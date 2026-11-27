@@ -30,6 +30,7 @@ type Victory struct {
 	Characters []string
 	Gold       int64
 	Item       ItemStack
+	OccurredAt time.Time
 }
 
 type BattleReward struct {
@@ -41,9 +42,10 @@ type BattleReward struct {
 }
 
 func (s *Store) AwardVictory(ctx context.Context, result Victory) error {
+	result.OccurredAt = result.OccurredAt.UTC().Truncate(time.Microsecond)
 	result.Characters = slices.Clone(result.Characters)
 	slices.Sort(result.Characters)
-	if !validKey(result.Room, 64) || !validKey(result.Mode, 64) || result.Epoch == 0 || result.Tick == 0 ||
+	if !validKey(result.Room, 64) || !validKey(result.Mode, 64) || result.Epoch == 0 || result.Tick == 0 || result.OccurredAt.IsZero() ||
 		len(result.Characters) == 0 || len(result.Characters) > 64 || result.Gold < 0 || result.Gold > 1_000_000 ||
 		!validKey(result.Item.Key, 64) || result.Item.Quantity <= 0 || result.Item.Quantity > 1_000_000 {
 		return ErrInvalid
@@ -78,6 +80,12 @@ func (s *Store) AwardVictory(ctx context.Context, result Victory) error {
 		if err := lockCharacters(ctx, tx, result.Characters); err != nil {
 			return struct{}{}, err
 		}
+		var season string
+		err = tx.QueryRowContext(ctx, `SELECT id FROM seasons WHERE mode_key = ? AND starts_at <= ? AND ends_at > ?`,
+			result.Mode, result.OccurredAt, result.OccurredAt).Scan(&season)
+		if err != nil && !isMissing(err) {
+			return struct{}{}, err
+		}
 		for _, id := range result.Characters {
 			if err := addGold(ctx, tx, id, result.Gold); err != nil {
 				return struct{}{}, err
@@ -87,6 +95,17 @@ func (s *Store) AwardVictory(ctx context.Context, result Victory) error {
 			}
 			if _, err := tx.ExecContext(ctx, `INSERT INTO battle_rewards (result_id, character_id, gold, item_key, quantity)
 				VALUES (?, ?, ?, ?, ?)`, key, id, result.Gold, result.Item.Key, result.Item.Quantity); err != nil {
+				return struct{}{}, err
+			}
+			if err := addRankedWin(ctx, tx, result.Mode, season, id); err != nil {
+				return struct{}{}, err
+			}
+			var account string
+			if err := tx.QueryRowContext(ctx, `SELECT account_id FROM characters WHERE id = ?`, id).Scan(&account); err != nil {
+				return struct{}{}, err
+			}
+			if err := notify(ctx, tx, account, "reward/"+key+"/"+id, "battle_reward",
+				map[string]any{"character_id": id, "result_id": key, "gold": result.Gold, "item": result.Item}); err != nil {
 				return struct{}{}, err
 			}
 		}

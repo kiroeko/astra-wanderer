@@ -1,0 +1,157 @@
+package backend
+
+import (
+	"net/http"
+	"slices"
+	"strconv"
+
+	netcode "github.com/kiroeko/astra-wanderer/server"
+)
+
+func (a *API) registerSocialRoutes() {
+	a.protect("GET /v1/social/accounts", func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		accounts, err := a.store.SearchAccounts(r.Context(), user.ID, r.URL.Query().Get("name"))
+		return respond(w, accounts, err)
+	})
+	a.protect("GET /v1/social/friends", func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		friends, err := a.store.Friends(r.Context(), user.ID)
+		return respond(w, friends, err)
+	})
+	a.protect("GET /v1/social/friend-requests", func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		requests, err := a.store.FriendRequests(r.Context(), user.ID)
+		return respond(w, requests, err)
+	})
+	a.protect("POST /v1/social/friends/{account}/request", func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		return emptyResponse(w, a.store.RequestFriend(r.Context(), user.ID, r.PathValue("account")))
+	})
+	a.protect("POST /v1/social/friends/{account}/accept", func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		return emptyResponse(w, a.store.AcceptFriend(r.Context(), user.ID, r.PathValue("account")))
+	})
+	a.protect("DELETE /v1/social/friends/{account}/request", func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		return emptyResponse(w, a.store.RemoveFriend(r.Context(), user.ID, r.PathValue("account"), true))
+	})
+	a.protect("DELETE /v1/social/friends/{account}", func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		return emptyResponse(w, a.store.RemoveFriend(r.Context(), user.ID, r.PathValue("account"), false))
+	})
+	a.protect("GET /v1/social/blocks", func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		blocks, err := a.store.Blocks(r.Context(), user.ID)
+		return respond(w, blocks, err)
+	})
+	a.protect("POST /v1/social/blocks/{account}", func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		return emptyResponse(w, a.store.BlockAccount(r.Context(), user.ID, r.PathValue("account")))
+	})
+	a.protect("DELETE /v1/social/blocks/{account}", func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		return emptyResponse(w, a.store.UnblockAccount(r.Context(), user.ID, r.PathValue("account")))
+	})
+	a.protect("GET /v1/social/notifications", func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		after, err := cursor(r)
+		if err != nil {
+			return err
+		}
+		list, err := a.store.Notifications(r.Context(), user.ID, after, r.URL.Query().Get("unread") == "true")
+		return respond(w, list, err)
+	})
+	a.protect("POST /v1/social/notifications/{id}/read", func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		id, err := strconv.ParseUint(r.PathValue("id"), 10, 64)
+		if err != nil || id == 0 {
+			return ErrInvalid
+		}
+		return emptyResponse(w, a.store.ReadNotification(r.Context(), user.ID, id))
+	})
+	a.protect("GET /v1/chat/{scope}/{channel}", func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		channel, err := a.resolveChat(r, user)
+		if err != nil {
+			return err
+		}
+		after, err := cursor(r)
+		if err != nil {
+			return err
+		}
+		list, err := a.store.chatHistory(r.Context(), user.ID, channel, after)
+		return respond(w, list, err)
+	})
+	a.protect("POST /v1/chat/{scope}/{channel}", func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		channel, err := a.resolveChat(r, user)
+		if err != nil {
+			return err
+		}
+		var message struct {
+			Body string `json:"body"`
+		}
+		if err := readJSON(w, r, &message); err != nil {
+			return err
+		}
+		posted, err := a.store.sendChat(r.Context(), user, channel, r.Header.Get("Idempotency-Key"), message.Body)
+		return respond(w, posted, err)
+	})
+}
+
+func (a *API) resolveChat(r *http.Request, user Identity) (chatChannel, error) {
+	channel := chatChannel{scope: r.PathValue("scope"), key: r.PathValue("channel")}
+	if !validKey(channel.key, 64) {
+		return chatChannel{}, ErrInvalid
+	}
+	switch channel.scope {
+	case "direct":
+		if channel.key == user.ID {
+			return chatChannel{}, ErrInvalid
+		}
+		channel.peer = channel.key
+		pair := orderedPair(user.ID, channel.peer)
+		channel.key = pair.first + "/" + pair.second
+	case "party":
+		party, err := a.store.PartyFor(r.Context(), user.ID)
+		if err != nil {
+			return chatChannel{}, err
+		}
+		if party == nil || party.ID != channel.key {
+			return chatChannel{}, ErrForbidden
+		}
+	case "room":
+		character := r.URL.Query().Get("character_id")
+		if err := a.store.ownsCharacter(r.Context(), user.ID, character); err != nil {
+			return chatChannel{}, err
+		}
+		room, found := a.rooms.network.Room(channel.key)
+		if !found || !slices.ContainsFunc(room.Members(), func(member netcode.RoomMember) bool {
+			return member.Principal == character && member.State == netcode.MemberConnected
+		}) {
+			return chatChannel{}, ErrForbidden
+		}
+	case "world":
+		if channel.key != "global" {
+			return chatChannel{}, ErrInvalid
+		}
+	default:
+		return chatChannel{}, ErrInvalid
+	}
+	return channel, nil
+}
+
+func cursor(r *http.Request) (uint64, error) {
+	text := r.URL.Query().Get("after")
+	if text == "" {
+		return 0, nil
+	}
+	value, err := strconv.ParseUint(text, 10, 64)
+	if err != nil {
+		return 0, ErrInvalid
+	}
+	return value, nil
+}
+
+func respond(w http.ResponseWriter, body any, err error) error {
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, body)
+	return nil
+}
+
+func emptyResponse(w http.ResponseWriter, err error) error {
+	if err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}

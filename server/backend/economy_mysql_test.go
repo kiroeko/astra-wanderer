@@ -28,8 +28,17 @@ func TestMySQLSettlementAndTradeAreAtomic(t *testing.T) {
 		return character
 	}
 	a, b := create("甲"), create("乙")
-	result := Victory{Room: rand.Text(), Mode: "arena", Epoch: 1, Tick: 80, Characters: []string{b.ID, a.ID},
-		Gold: 25, Item: ItemStack{Key: "arena-medal", Quantity: 1}}
+	mode := "arena-" + rand.Text()
+	now := time.Now().UTC()
+	season, err := store.CreateSeason(ctx, mode, "开荒赛季", now.Add(-10*time.Second), now.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.CreateSeason(ctx, mode, "重叠赛季", now, now.Add(2*time.Hour)); !errors.Is(err, ErrConflict) {
+		t.Fatalf("overlapping season was created: %v", err)
+	}
+	result := Victory{Room: rand.Text(), Mode: mode, Epoch: 1, Tick: 80, Characters: []string{b.ID, a.ID},
+		Gold: 25, Item: ItemStack{Key: "arena-medal", Quantity: 1}, OccurredAt: time.Now().UTC()}
 	awards := make(chan error, 2)
 	for range 2 {
 		go func() { awards <- store.AwardVictory(ctx, result) }()
@@ -94,5 +103,16 @@ func TestMySQLSettlementAndTradeAreAtomic(t *testing.T) {
 	items, err := restarted.BattleRewards(ctx, a.AccountID, a.ID)
 	if err != nil || len(items) != 1 || items[0].Gold != 25 {
 		t.Fatalf("duplicate or missing durable reward: %+v, %v", items, err)
+	}
+	page, err := restarted.Leaderboard(ctx, mode, season.ID, "", 1)
+	if err != nil || len(page.Entries) != 1 || page.Next == "" || page.Entries[0].Wins != 1 || page.Entries[0].Rank != 1 {
+		t.Fatalf("first season page: %+v (%v)", page, err)
+	}
+	next, err := restarted.Leaderboard(ctx, mode, season.ID, page.Next, 1)
+	if err != nil || len(next.Entries) != 1 || next.Entries[0].Rank != 2 || next.Entries[0].Wins != 1 || next.Next != "" {
+		t.Fatalf("second season page: %+v (%v)", next, err)
+	}
+	if _, err := restarted.Leaderboard(ctx, mode, "", page.Next, 1); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("season cursor was transferable to all-time ranking: %v", err)
 	}
 }

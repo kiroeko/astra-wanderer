@@ -48,6 +48,13 @@ func (s *Store) OfferTrade(ctx context.Context, account, seller, buyer, request 
 		if err := lockCharacters(ctx, tx, ids); err != nil {
 			return TradeOffer{}, err
 		}
+		var buyerAccount string
+		if err := tx.QueryRowContext(ctx, `SELECT account_id FROM characters WHERE id = ?`, buyer).Scan(&buyerAccount); err != nil {
+			return TradeOffer{}, err
+		}
+		if err := ensureUnblocked(ctx, tx, orderedPair(account, buyerAccount)); err != nil {
+			return TradeOffer{}, err
+		}
 		prior, err := scanTrade(tx.QueryRowContext(ctx, `SELECT `+tradeColumns+` FROM trade_offers WHERE seller_id = ? AND request_id = ?`, seller, request))
 		if err == nil {
 			if prior.Buyer != buyer || prior.Price != price || prior.Item != item {
@@ -79,7 +86,11 @@ func (s *Store) OfferTrade(ctx context.Context, account, seller, buyer, request 
 		_, err = tx.ExecContext(ctx, `INSERT INTO trade_offers
 			(id, seller_id, buyer_id, item_key, quantity, price, request_id, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 			offer.ID, seller, buyer, item.Key, item.Quantity, price, request, offer.ExpiresAt)
-		return offer, duplicateRecord(err)
+		if err != nil {
+			return TradeOffer{}, duplicateRecord(err)
+		}
+		return offer, notify(ctx, tx, buyerAccount, "trade-offer/"+offer.ID, "trade_offer",
+			map[string]string{"trade_id": offer.ID, "character_id": buyer})
 	})
 }
 

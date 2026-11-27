@@ -74,6 +74,8 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 	api.registerRoomRoutes()
 	api.registerPartyRoutes()
 	api.registerEconomyRoutes()
+	api.registerSocialRoutes()
+	api.registerLeaderboardRoutes()
 	api.handle("GET /healthz", func(w http.ResponseWriter, _ *http.Request) error {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 		return nil

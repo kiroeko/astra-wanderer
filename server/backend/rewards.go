@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"time"
 
 	netcode "github.com/kiroeko/astra-wanderer/server"
 )
@@ -24,7 +25,8 @@ func (q *RewardQueue) OnDefeat(mode string, eventKind uint32, target netcode.Act
 			if event.Kind != eventKind || event.Target != target || event.Source == target {
 				continue
 			}
-			result := Victory{Room: batch.Room, Epoch: batch.Epoch, Tick: uint64(batch.Tick), Mode: mode, Gold: gold, Item: item}
+			result := Victory{Room: batch.Room, Epoch: batch.Epoch, Tick: uint64(batch.Tick), Mode: mode, Gold: gold, Item: item,
+				OccurredAt: time.Now().UTC()}
 			for _, member := range batch.Members {
 				if member.Actor != 0 {
 					result.Characters = append(result.Characters, member.Principal)

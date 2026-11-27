@@ -94,6 +94,9 @@ func (s *Store) InviteParty(ctx context.Context, partyID, from, target string) (
 		if leader != from {
 			return PartyInvite{}, ErrForbidden
 		}
+		if err := ensureUnblocked(ctx, tx, orderedPair(from, target)); err != nil {
+			return PartyInvite{}, err
+		}
 		if err := checkPartyCapacity(ctx, tx, partyID, capacity); err != nil {
 			return PartyInvite{}, err
 		}
@@ -114,7 +117,11 @@ func (s *Store) InviteParty(ctx context.Context, partyID, from, target string) (
 		_, err = tx.ExecContext(ctx, `INSERT INTO party_invites (id, party_id, inviter_id, target_id, expires_at)
 			VALUES (?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE id = ?, inviter_id = ?, expires_at = ?`,
 			invite.ID, partyID, from, target, invite.ExpiresAt, invite.ID, from, invite.ExpiresAt)
-		return invite, err
+		if err != nil {
+			return PartyInvite{}, err
+		}
+		return invite, notify(ctx, tx, target, "party-invite/"+invite.ID, "party_invite",
+			map[string]string{"party_id": partyID, "invite_id": invite.ID, "account_id": from})
 	})
 }
 

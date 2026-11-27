@@ -139,3 +139,85 @@ CREATE TABLE IF NOT EXISTS trade_offers (
     CHECK (status IN ('open', 'accepted', 'cancelled')),
     CHECK (quantity > 0 AND price >= 0 AND seller_id <> buyer_id)
 ) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS friend_requests (
+    id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+    sender_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    target_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    UNIQUE KEY friend_request_pair (sender_id, target_id),
+    INDEX friend_requests_incoming (target_id, created_at),
+    FOREIGN KEY (sender_id) REFERENCES accounts(id),
+    FOREIGN KEY (target_id) REFERENCES accounts(id)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS friendships (
+    first_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    second_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    PRIMARY KEY (first_id, second_id),
+    INDEX friendships_second (second_id, first_id),
+    FOREIGN KEY (first_id) REFERENCES accounts(id),
+    FOREIGN KEY (second_id) REFERENCES accounts(id),
+    CHECK (first_id < second_id)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS account_blocks (
+    blocker_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    target_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    PRIMARY KEY (blocker_id, target_id),
+    FOREIGN KEY (blocker_id) REFERENCES accounts(id),
+    FOREIGN KEY (target_id) REFERENCES accounts(id)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS notifications (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    account_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    event_key VARCHAR(190) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    kind VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    body JSON NOT NULL,
+    read_at DATETIME(6) NULL,
+    created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    UNIQUE KEY notifications_event (account_id, event_key),
+    INDEX notifications_inbox (account_id, id),
+    FOREIGN KEY (account_id) REFERENCES accounts(id)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS chat_messages (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    sender_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    scope VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    channel_key VARCHAR(160) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    client_id VARCHAR(96) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    body VARCHAR(512) NOT NULL,
+    created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    removed_at DATETIME(6) NULL,
+    UNIQUE KEY chat_client_id (sender_id, client_id),
+    INDEX chat_history (scope, channel_key, id),
+    INDEX chat_sender_time (sender_id, created_at),
+    FOREIGN KEY (sender_id) REFERENCES accounts(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS ranked_modes (
+    mode_key VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS seasons (
+    id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+    mode_key VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    name VARCHAR(32) NOT NULL,
+    starts_at DATETIME(6) NOT NULL,
+    ends_at DATETIME(6) NOT NULL,
+    INDEX seasons_schedule (mode_key, starts_at, ends_at),
+    FOREIGN KEY (mode_key) REFERENCES ranked_modes(mode_key),
+    CHECK (starts_at < ends_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS leaderboard_scores (
+    mode_key VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    season_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    character_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    wins BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    PRIMARY KEY (mode_key, season_id, character_id),
+    INDEX leaderboard_order (mode_key, season_id, wins DESC, character_id),
+    FOREIGN KEY (character_id) REFERENCES characters(id)
+) ENGINE=InnoDB;
