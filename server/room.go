@@ -1,6 +1,7 @@
 package netcode
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/binary"
@@ -57,13 +58,19 @@ type Room struct {
 	err     atomic.Pointer[error]
 	cancel  context.CancelFunc // The server registry owns this field.
 
+	requireReservations bool // Set before the server starts the room.
+	control             chan func(*TickInput)
+	occupancy           atomic.Pointer[RoomOccupancy]
+
 	// The room loop owns all fields below.
-	tick       Tick
-	nextActor  ActorID
-	seats      map[ActorID]*seat
-	byPeer     map[*peer]*seat
-	byToken    map[[resumeTokenBytes]byte]*seat
-	identities map[string]*seat
+	tick         Tick
+	nextActor    ActorID
+	seats        map[ActorID]*seat
+	byPeer       map[*peer]*seat
+	byToken      map[[resumeTokenBytes]byte]*seat
+	identities   map[string]*seat
+	reservations map[[seatTicketBytes]byte]pendingSeat
+	accepting    bool
 }
 
 func newRoom(name string, options RoomOptions) (*Room, error) {
@@ -83,14 +90,17 @@ func newRoom(name string, options RoomOptions) (*Room, error) {
 	if err != nil {
 		return nil, errors.Join(err, world.Close())
 	}
-	return &Room{
+	room := &Room{
 		name: name, epoch: epoch, config: options.Config,
 		latest: newHistory(options.Config.RewindTicks, initial),
 		world:  world, inbox: make(chan roomInput, options.Config.InboxSize), journal: journal,
-		done:      make(chan struct{}),
+		done: make(chan struct{}), control: make(chan func(*TickInput), 64),
 		nextActor: 1, seats: make(map[ActorID]*seat), byPeer: make(map[*peer]*seat),
 		byToken: make(map[[resumeTokenBytes]byte]*seat), identities: make(map[string]*seat),
-	}, nil
+		reservations: make(map[[seatTicketBytes]byte]pendingSeat), accepting: true,
+	}
+	room.updateOccupancy()
+	return room, nil
 }
 
 func (r *Room) Name() string  { return r.name }
@@ -188,10 +198,7 @@ func (r *Room) detachExpired(tick Tick, input *TickInput) {
 			s.move = Direction{}
 		}
 		if s.peer == nil && tick >= s.expires {
-			delete(r.seats, s.id)
-			delete(r.byToken, s.token)
-			delete(r.identities, s.principal)
-			input.Seats = append(input.Seats, SeatChange{Actor: s.id})
+			r.removeSeat(s, input)
 		}
 	}
 }
@@ -214,6 +221,14 @@ func (r *Room) join(in roomInput, join *wire.Join, input *TickInput) error {
 			delete(r.byPeer, s.peer)
 		}
 	} else {
+		if r.requireReservations {
+			admission, ok := r.consumeReservation(join.Ticket, time.Now())
+			if !ok {
+				p.fail(wire.FailureCode_FAILURE_CODE_UNAUTHORIZED)
+				return nil
+			}
+			in.admission = admission
+		}
 		if r.identities[in.admission.Principal] != nil {
 			p.fail(wire.FailureCode_FAILURE_CODE_IDENTITY_IN_USE)
 			return nil
@@ -243,6 +258,12 @@ func (r *Room) join(in roomInput, join *wire.Join, input *TickInput) error {
 func (r *Room) advance() error {
 	input := TickInput{Tick: r.tick + 1}
 	r.detachExpired(input.Tick, &input)
+	if len(r.reservations) != 0 {
+		r.expireReservations(time.Now())
+	}
+	for range len(r.control) {
+		(<-r.control)(&input)
+	}
 	for count := len(r.inbox); count > 0; count-- {
 		in := <-r.inbox
 		in.peer.waiting.Add(-1)
@@ -265,6 +286,7 @@ func (r *Room) advance() error {
 		}
 		input.Players = append(input.Players, PlayerInput{Actor: id, Move: s.move})
 	}
+	slices.SortFunc(input.Seats, func(a, b SeatChange) int { return cmp.Compare(a.Actor, b.Actor) })
 	slices.SortFunc(input.Commands, func(a, b Command) int {
 		if a.Actor != b.Actor {
 			if a.Actor < b.Actor {
@@ -303,6 +325,7 @@ func (r *Room) advance() error {
 		r.resolve(r.seats[command.Actor], command.Sequence, r.tick, code)
 	}
 	r.publish(ids, frame)
+	r.updateOccupancy()
 	return nil
 }
 

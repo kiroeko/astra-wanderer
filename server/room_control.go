@@ -1,0 +1,221 @@
+package netcode
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"slices"
+	"time"
+)
+
+const seatTicketBytes = 32
+
+var (
+	ErrRoomClosed       = errors.New("room is closed")
+	ErrRoomLocked       = errors.New("room is not accepting reservations")
+	ErrRoomFull         = errors.New("room has no free seats")
+	ErrRoomBusy         = errors.New("room control queue is full")
+	ErrIdentityInUse    = errors.New("identity already holds a room seat")
+	ErrInvalidAdmission = errors.New("invalid seat admission")
+	ErrReservationsOff  = errors.New("room is using direct admission")
+)
+
+type RoomOccupancy struct {
+	Capacity     int
+	Connected    int
+	Reconnecting int
+	Reserved     int
+	Accepting    bool
+}
+
+func (r *Room) Occupancy() RoomOccupancy {
+	view := *r.occupancy.Load()
+	if r.Closed() {
+		return RoomOccupancy{Capacity: view.Capacity}
+	}
+	return view
+}
+
+type SeatReservation struct {
+	Ticket    [seatTicketBytes]byte
+	ExpiresAt time.Time
+}
+
+type pendingSeat struct {
+	admission Admission
+	grant     SeatReservation
+}
+
+// ReserveSeats allocates the entire group, or leaves existing reservations as
+// they were. Repeating a request for a pending identity returns its same grant.
+func (r *Room) ReserveSeats(ctx context.Context, admissions []Admission, ttl time.Duration) ([]SeatReservation, error) {
+	if !r.requireReservations {
+		return nil, ErrReservationsOff
+	}
+	if len(admissions) == 0 || len(admissions) > r.config.MaxPlayers || ttl <= 0 || ttl > 2*time.Minute {
+		return nil, ErrInvalidAdmission
+	}
+	owned := make([]Admission, len(admissions))
+	identities := make(map[string]bool, len(admissions))
+	for index, admission := range admissions {
+		if !validAdmission(admission) || identities[admission.Principal] {
+			return nil, ErrInvalidAdmission
+		}
+		identities[admission.Principal] = true
+		owned[index] = Admission{Principal: admission.Principal, ActorData: slices.Clone(admission.ActorData)}
+	}
+	return callRoom(ctx, r, func(_ *TickInput) ([]SeatReservation, error) {
+		return r.reserve(owned, ttl, time.Now())
+	})
+}
+
+// SetAccepting controls new reservations. Unexpired reservations and reconnect
+// credentials remain usable while the room is locked.
+func (r *Room) SetAccepting(ctx context.Context, accepting bool) error {
+	if !r.requireReservations {
+		return ErrReservationsOff
+	}
+	_, err := callRoom(ctx, r, func(_ *TickInput) (struct{}, error) {
+		r.accepting = accepting
+		return struct{}{}, nil
+	})
+	return err
+}
+
+// Leave releases a reservation or a seat, including disconnected seats. It is
+// safe to repeat after the seat has gone.
+func (r *Room) Leave(ctx context.Context, principal string) error {
+	_, err := callRoom(ctx, r, func(input *TickInput) (struct{}, error) {
+		for ticket, reservation := range r.reservations {
+			if reservation.admission.Principal == principal {
+				delete(r.reservations, ticket)
+				break
+			}
+		}
+		if s := r.identities[principal]; s != nil {
+			r.removeSeat(s, input)
+		}
+		return struct{}{}, nil
+	})
+	return err
+}
+
+func validAdmission(admission Admission) bool {
+	return len(admission.Principal) > 0 && len(admission.Principal) <= 256 && len(admission.ActorData) <= MaxSeatDataBytes
+}
+
+func (r *Room) reserve(admissions []Admission, ttl time.Duration, now time.Time) ([]SeatReservation, error) {
+	if !r.accepting {
+		return nil, ErrRoomLocked
+	}
+	r.expireReservations(now)
+	existing := make(map[string]SeatReservation, len(r.reservations))
+	for _, reservation := range r.reservations {
+		existing[reservation.admission.Principal] = reservation.grant
+	}
+	needed := 0
+	for _, admission := range admissions {
+		if r.identities[admission.Principal] != nil {
+			return nil, ErrIdentityInUse
+		}
+		if _, found := existing[admission.Principal]; !found {
+			needed++
+		}
+	}
+	pending := len(r.reservations) + needed
+	if len(r.seats)+pending > r.config.MaxPlayers || uint64(r.nextActor)+uint64(pending) > 1<<31 {
+		return nil, ErrRoomFull
+	}
+	grants := make([]SeatReservation, len(admissions))
+	for index, admission := range admissions {
+		grant, found := existing[admission.Principal]
+		if !found {
+			grant.ExpiresAt = now.Add(ttl)
+			if _, err := rand.Read(grant.Ticket[:]); err != nil {
+				return nil, err
+			}
+		}
+		grants[index] = grant
+	}
+	for index, grant := range grants {
+		if _, found := existing[admissions[index].Principal]; !found {
+			r.reservations[grant.Ticket] = pendingSeat{admission: admissions[index], grant: grant}
+		}
+	}
+	return grants, nil
+}
+
+func (r *Room) expireReservations(now time.Time) {
+	for ticket, reservation := range r.reservations {
+		if !now.Before(reservation.grant.ExpiresAt) {
+			delete(r.reservations, ticket)
+		}
+	}
+}
+
+func (r *Room) consumeReservation(ticketBytes []byte, now time.Time) (Admission, bool) {
+	if len(ticketBytes) != seatTicketBytes {
+		return Admission{}, false
+	}
+	ticket := [seatTicketBytes]byte(ticketBytes)
+	reservation, found := r.reservations[ticket]
+	delete(r.reservations, ticket)
+	return reservation.admission, found && now.Before(reservation.grant.ExpiresAt)
+}
+
+func (r *Room) removeSeat(s *seat, input *TickInput) {
+	if s.peer != nil {
+		s.peer.stop.Store(true)
+		delete(r.byPeer, s.peer)
+	}
+	delete(r.seats, s.id)
+	delete(r.byToken, s.token)
+	delete(r.identities, s.principal)
+	input.Seats = append(input.Seats, SeatChange{Actor: s.id})
+}
+
+func (r *Room) updateOccupancy() {
+	view := RoomOccupancy{
+		Capacity: r.config.MaxPlayers, Accepting: r.accepting, Reserved: len(r.reservations),
+		Connected: len(r.byPeer), Reconnecting: len(r.seats) - len(r.byPeer),
+	}
+	if previous := r.occupancy.Load(); previous == nil || *previous != view {
+		r.occupancy.Store(&view)
+	}
+}
+
+func callRoom[T any](ctx context.Context, room *Room, call func(*TickInput) (T, error)) (T, error) {
+	type result struct {
+		value T
+		err   error
+	}
+	var zero T
+	reply := make(chan result, 1)
+	if room.Closed() {
+		return zero, ErrRoomClosed
+	}
+	select {
+	case room.control <- func(input *TickInput) {
+		if ctx.Err() != nil {
+			return
+		}
+		value, err := call(input)
+		room.updateOccupancy()
+		reply <- result{value, err}
+	}:
+	case <-ctx.Done():
+		return zero, ctx.Err()
+	case <-room.done:
+		return zero, ErrRoomClosed
+	default:
+		return zero, ErrRoomBusy
+	}
+	select {
+	case out := <-reply:
+		return out.value, out.err
+	case <-room.done:
+		return zero, ErrRoomClosed
+	case <-ctx.Done():
+		return zero, ctx.Err()
+	}
+}

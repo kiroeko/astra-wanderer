@@ -29,6 +29,8 @@ type ServerConfig struct {
 	MaxConnections     int
 	MaxMessagesPerPoll int
 	Authorize          Authorizer
+	// RequireReservations accepts fresh joins only with tickets issued by the owning Room.
+	RequireReservations bool
 }
 
 func DefaultServerConfig(authorize Authorizer) ServerConfig {
@@ -56,7 +58,8 @@ type Server struct {
 
 // NewServer takes ownership of transport on success.
 func NewServer(transport Transport, config ServerConfig) (*Server, error) {
-	if transport == nil || config.Authorize == nil || config.PollInterval <= 0 ||
+	validAdmissionMode := config.RequireReservations != (config.Authorize != nil)
+	if transport == nil || !validAdmissionMode || config.PollInterval <= 0 ||
 		config.PollInterval > time.Second || config.JoinTimeout <= config.PollInterval ||
 		config.MaxRooms < 1 || config.MaxRooms > 4096 ||
 		config.MaxConnections < 1 || config.MaxConnections > 4096 ||
@@ -99,12 +102,21 @@ func (s *Server) AddRoom(name string, options RoomOptions) (*Room, error) {
 		room.finish(nil)
 		return nil, errors.Join(errors.New("server is shutting down"), room.Err())
 	}
+	room.requireReservations = s.config.RequireReservations
 	s.rooms[name] = room
 	if s.started {
 		s.startRoom(room)
 	}
 	s.mu.Unlock()
 	return room, nil
+}
+
+// Room returns the currently registered instance, including its closing state.
+func (s *Server) Room(name string) (*Room, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	room := s.rooms[name]
+	return room, room != nil
 }
 
 func (s *Server) startRoom(room *Room) {
@@ -324,11 +336,10 @@ func (s *Server) routeJoin(p *peer, packet *wire.Packet) {
 		return
 	}
 	var admission Admission
-	if len(join.ResumeToken) == 0 {
+	if len(join.ResumeToken) == 0 && !s.config.RequireReservations {
 		var err error
 		admission, err = s.config.Authorize(join.Room, join.Ticket)
-		if err != nil || len(admission.Principal) == 0 || len(admission.Principal) > 256 ||
-			len(admission.ActorData) > MaxSeatDataBytes {
+		if err != nil || !validAdmission(admission) {
 			p.fail(wire.FailureCode_FAILURE_CODE_UNAUTHORIZED)
 			return
 		}
