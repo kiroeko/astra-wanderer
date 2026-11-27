@@ -1,0 +1,136 @@
+syntax = "proto3";
+
+package astra.network.v1;
+option go_package = "github.com/kiroeko/astra-wanderer/server/wire;wire";
+option csharp_namespace = "Astra.Network.Wire";
+
+message Packet {
+  oneof body {
+    Join join = 1;
+    Welcome welcome = 2;
+    Move move = 3;
+    Action action = 4;
+    Snapshot snapshot = 5;
+    ActionResult result = 6;
+    Ping ping = 7;
+    Pong pong = 8;
+    Failure failure = 9;
+    Events events = 10;
+  }
+}
+
+message Join {
+  uint32 version = 1;
+  string room = 2;
+  bytes ticket = 3;
+  bytes resume_token = 4;
+}
+
+message Welcome {
+  uint32 version = 1;
+  string room = 2;
+  uint32 actor_id = 3;
+  bytes resume_token = 4;
+  uint32 ticks_per_second = 5;
+  uint32 move_interval_ticks = 6;
+  uint32 snapshot_interval_ticks = 7;
+  uint32 rewind_ticks = 8;
+  uint32 action_age_ticks = 9;
+  uint64 last_action_sequence = 10;
+  Snapshot baseline = 11;
+  uint32 max_pending_actions = 12;
+  uint32 max_action_lead_ticks = 13;
+}
+
+message Move {
+  uint64 epoch = 1;
+  uint64 sequence = 2;
+  sint32 x = 3;
+  sint32 z = 4;
+}
+
+message Action {
+  uint64 epoch = 1;
+  uint64 sequence = 2;
+  uint32 kind = 3;
+  uint64 issued_tick = 4;
+  uint64 view_tick = 5;
+  bytes payload = 6;
+}
+
+message Actor {
+  uint32 id = 1;
+  sint32 x = 2;
+  sint32 z = 3;
+  uint32 space = 4;
+  uint32 motion_revision = 5;
+  sint32 move_units_per_tick = 6;
+  sint32 health = 7;
+  sint32 max_health = 8;
+  uint32 hit_radius = 9;
+  uint64 attack_impact_tick = 10;
+  uint64 attack_ready_tick = 11;
+}
+
+message Snapshot {
+  uint64 epoch = 1;
+  uint64 tick = 2;
+  uint64 last_move_sequence = 3;
+  repeated Actor actors = 4;
+}
+
+enum ResultCode {
+  RESULT_CODE_UNSPECIFIED = 0;
+  RESULT_CODE_APPLIED = 1;
+  RESULT_CODE_REJECTED = 2;
+  RESULT_CODE_EXPIRED = 3;
+  RESULT_CODE_ALREADY_PROCESSED = 4;
+  RESULT_CODE_OUT_OF_ORDER = 5;
+}
+
+message ActionResult {
+  uint64 epoch = 1;
+  uint64 sequence = 2;
+  uint64 tick = 3;
+  ResultCode code = 4;
+}
+
+message WorldEvent {
+  uint32 kind = 1;
+  uint32 source = 2;
+  uint32 target = 3;
+  sint32 value = 4;
+  bytes payload = 5;
+}
+
+message Events {
+  uint64 epoch = 1;
+  uint64 tick = 2;
+  repeated WorldEvent items = 3;
+}
+
+message Ping {
+  uint64 epoch = 1;
+  uint64 nonce = 2;
+}
+
+message Pong {
+  uint64 epoch = 1;
+  uint64 nonce = 2;
+  uint64 server_tick = 3;
+}
+
+enum FailureCode {
+  FAILURE_CODE_UNSPECIFIED = 0;
+  FAILURE_CODE_PROTOCOL = 1;
+  FAILURE_CODE_ROOM_NOT_FOUND = 2;
+  FAILURE_CODE_UNAUTHORIZED = 3;
+  FAILURE_CODE_ROOM_FULL = 4;
+  FAILURE_CODE_RESUME_EXPIRED = 5;
+  FAILURE_CODE_OVERLOADED = 6;
+  FAILURE_CODE_ROOM_CLOSED = 7;
+}
+
+message Failure {
+  FailureCode code = 1;
+}

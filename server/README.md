@@ -1,0 +1,58 @@
+# Astra Network
+
+Go 的房间库维护权威状态。Windows C 接口把 GameNetworkingSockets 的 UDP 传输和现有 C++20 simulation 接到 Go 服务端与 Godot C# 客户端。两端共用同一份 [Protobuf v1 定义](../network/astra/v1/network.proto)。
+
+```mermaid
+flowchart LR
+    Godot[Godot 输入与渲染] --> CSharp[Astra.Network 本地预测与插值]
+    CSharp --> |UDP| Go[Astra Go 服务端]
+    Go --> RoomA[房间 A 固定 tick]
+    Go --> RoomB[房间 B 固定 tick]
+    RoomA --> WorldA[独立模拟实例]
+    RoomB --> WorldB[独立模拟实例]
+    CSharp --> Move[共享 C++ 位移函数]
+    WorldA --> Move
+    WorldB --> Move
+```
+
+房间与独立的快照频率参考 Colyseus。每房间串行 tick、有界输入队列和网络循环的分工参考 Nakama。GameNetworkingSockets 是实际传输依赖，提供 UDP 的拥塞控制和可靠消息交付。[Colyseus Room](https://github.com/colyseus/colyseus/blob/8ddb8531da217eb100054fd8d869cf109cbc72ce/packages/core/src/Room.ts) · [Nakama MatchHandler](https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/match_handler.go) · [GameNetworkingSockets](https://github.com/ValveSoftware/GameNetworkingSockets/tree/fb56c96a24aaf389cd712fbdcae6a3b7e5279987)
+
+## 服务端和登录接口
+
+调用方通过 `NewServer` 设置验票回调。应用服务可在运行时调用 `AddRoom` 和 `RemoveRoom` 开关房间，并决定谁有权执行这些操作。每个房间取得自己的 `World`、初始数据、tick 和 epoch。验票回调返回 `Admission`，含稳定的玩家身份和可选的角色初始数据。验票使用内存数据或本地校验签名，避免阻塞处理其他连接的网络循环。
+
+账号、房间成员关系和角色存档可由登录与角色服务持久化到 MySQL。应用层提前读取存档，经由验票回调将角色数据交给房间。新席位的 `SeatChange.Initial` 携带这份数据，录制也包含它。房间级初始数据交给世界工厂。当前房间与重连席位保存在进程内，整局重放可写文件。
+
+`World.Step` 接收这一 tick 的玩家进出、每个角色的持续移动方向、一次性指令及只读历史接口。房间框架默认支持八个席位。现有 C++ `Arena` 适配器每房间使用一个玩家席位和一个 NPC，有新玩家接替已失效的席位时重置这场对打。每房间使用独立的世界工厂结果。具体类型、状态和事件见 [网络协议与时序](../network/PROTOCOL.md)。
+
+## Windows x64 构建
+
+安装 VS 2026 C++ 工具链、Go、.NET SDK 和 vcpkg。以下命令在仓库根目录运行，使用本机的 GameNetworkingSockets 和 vcpkg。vcpkg 缓存 C++ Protobuf 并提供对应的 `protoc`，用于 GameNetworkingSockets 自身的协议。游戏协议由单独的生成脚本处理。
+
+```powershell
+C:/public/vcpkg/vcpkg.exe install protobuf:x64-windows-static-md --classic
+cmake -S server/bridge -B server/out/bridge -G 'Visual Studio 18 2026' -A x64 `
+  -DASTRA_GNS_SOURCE=C:/public/GameNetworkingSockets `
+  -DCMAKE_TOOLCHAIN_FILE=C:/public/vcpkg/scripts/buildsystems/vcpkg.cmake `
+  -DVCPKG_TARGET_TRIPLET=x64-windows-static-md
+cmake --build server/out/bridge --config Release --target astra_native
+./server/test-network.ps1
+```
+
+更新游戏协议后运行 `./network/generate.ps1`。默认使用本机 `protoc 36.2`，可通过 `-Protoc` 指定路径。Go 插件版本来自 `server/go.mod`。生成文件已随源代码保存。.NET 库使用 `Google.Protobuf 3.36.2`。
+
+## 本地原型
+
+在 `server` 目录运行 `go run ./cmd/arena`。示例在 `127.0.0.1:7000` 上开放 UDP，房间名是 `arena`，开发票据是 `local-player`。用 `-port 0` 选择动态端口，用 `-record out/arena.jsonl` 录制一场战斗。结束时用 Ctrl+C，让房间写入录制尾部。
+
+本地原型在两端显式开启直连开发模式。这种连接使用 GNS 加密，允许未认证的对端身份。公网部署需要合适的对端身份认证和正式入房票据。[Valve 的直连 API](https://github.com/ValveSoftware/GameNetworkingSockets/blob/master/include/steam/isteamnetworkingsockets.h)
+
+Godot C# 项目引用 [Astra.Network.csproj](../client/network/Astra.Network/Astra.Network.csproj)，首次连接前调用 `GameClient.LoadNativeLibrary(absoluteDllPath)`。在 Godot 编辑器里，可先将 DLL 放入项目的 `native` 目录，用 `ProjectSettings.GlobalizePath("res://native/astra_native.dll")` 取得路径。Windows 导出时，DLL 作为外部文件随程序交付。
+
+主线程调用 `Connect("127.0.0.1:7000", "arena", "local-player"u8)` 并每帧调用 `Update(direction)`。本地模式使用 `new ClientOptions { AllowDirectIp = true }`。方向使用 `-1/0/1` 两轴，渲染从 `TryRenderLocal` 和 `TryRenderRemote` 取位置，地图一格为 1000 个逻辑单位。用 `TryQueueAction` 提交动作，在每帧 `Update` 之后读取 `Results` 和 `Events`。Arena 的动作 `1` 为近战，`2` 为增伤 Buff，两者都使用空 payload。战斗事件 `1–4` 依次表示发起、命中、落空和击倒。
+
+`GameClient.Reconnect()` 会携带同一个席位的令牌，并重发当前客户端实例的未确认指令。`CopyResumeToken()` 可用于跨进程暂存席位凭证。网络事件供表现使用，断线之后由最新基线恢复状态。
+
+## 验证
+
+`cd server; go test ./...` 运行 Go 的房间、队列、历史和重放测试。仓库根目录的 `./server/test-network.ps1` 另会构建 C# 测试程序，启动真实 UDP 服务端，覆盖 C# 移动预测、心跳测量、战斗、断线重连、重复指令以及两个房间的隔离。测试使用独立 UDP 端口，注入延迟、抖动和丢包，并逐 tick 核对 C++ 对打的录制结果。

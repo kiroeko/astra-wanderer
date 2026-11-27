@@ -1,0 +1,161 @@
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+
+namespace Astra.Network;
+
+internal sealed class NativeTransport : IDisposable
+{
+    internal const int MaxPacketBytes = 64 * 1024;
+    private static readonly object LoadLock = new();
+    private static string? _libraryPath;
+    private static bool _bound;
+    private readonly EndpointHandle _endpoint;
+    private readonly uint _connection;
+    private readonly byte[] _buffer = new byte[MaxPacketBytes];
+
+    private NativeTransport(EndpointHandle endpoint, uint connection)
+    {
+        _endpoint = endpoint;
+        _connection = connection;
+    }
+
+    internal static void LoadLibrary(string path)
+    {
+        RequireWindowsX64();
+        var fullPath = Path.GetFullPath(path);
+        lock (LoadLock)
+        {
+            if (string.Equals(fullPath, _libraryPath, StringComparison.OrdinalIgnoreCase))
+                return;
+            if (_bound || _libraryPath is not null)
+                throw new InvalidOperationException("Astra native library is already configured.");
+            var handle = NativeLibrary.Load(fullPath);
+            try
+            {
+                NativeLibrary.SetDllImportResolver(typeof(NativeTransport).Assembly,
+                    (name, _, _) => name == Imports.Library ? handle : IntPtr.Zero);
+                _libraryPath = fullPath;
+            }
+            catch
+            {
+                NativeLibrary.Free(handle);
+                throw;
+            }
+        }
+    }
+
+    internal static NativeTransport Connect(string address, bool allowDirectIp)
+    {
+        RequireWindowsX64();
+        lock (LoadLock)
+        {
+            if (Imports.AbiVersion() != 1)
+                throw new InvalidOperationException("Astra native ABI v1 is required.");
+            _bound = true;
+        }
+        var status = Imports.Connect(address, allowDirectIp ? 1 : 0, out var endpoint, out var connection);
+        if (status != 1)
+        {
+            endpoint.Dispose();
+            throw new IOException($"Astra UDP connect returned {status}.");
+        }
+        return new NativeTransport(endpoint, connection);
+    }
+
+    private static void RequireWindowsX64()
+    {
+        if (!OperatingSystem.IsWindows() || RuntimeInformation.ProcessArchitecture != Architecture.X64)
+            throw new PlatformNotSupportedException("Astra UDP v1 requires Windows x64.");
+    }
+
+    internal static void Pump() => Imports.Pump();
+
+    internal bool Read(out TransportEvent item, out ReadOnlySpan<byte> payload)
+    {
+        var status = Imports.Read(_endpoint, out item, _buffer, (uint)_buffer.Length);
+        if (status < 0)
+            throw new IOException($"Astra UDP read returned {status}.");
+        payload = _buffer.AsSpan(0, checked((int)item.Length));
+        return status == 1;
+    }
+
+    internal bool Send(byte[] payload, bool reliable)
+    {
+        var status = Imports.Send(_endpoint, _connection, payload, (uint)payload.Length, reliable ? 1 : 0);
+        if (status < 0)
+            throw new IOException($"Astra UDP send returned {status}.");
+        return status == 1;
+    }
+
+    public void Dispose() => _endpoint.Dispose();
+
+    internal static uint SimulationTickRate => Imports.SimulationTickRate();
+
+    internal static Position StepMove(ActorState actor, MoveDirection input)
+    {
+        Imports.StepMove(actor.Position.X, actor.Position.Z, input.X, input.Z, actor.MoveUnitsPerTick,
+            out var x, out var z);
+        return new Position(x, z);
+    }
+
+    internal static void SetTestConditions(uint lagMs, uint jitterMs, uint lossBasisPoints)
+    {
+        var status = Imports.SetTestConditions(lagMs, jitterMs, lossBasisPoints);
+        if (status != 1)
+            throw new IOException($"Astra UDP test conditions returned {status}.");
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct TransportEvent
+    {
+        internal uint Kind;
+        internal uint Connection;
+        internal uint Length;
+        internal int Reason;
+    }
+
+    private sealed class EndpointHandle : SafeHandleZeroOrMinusOneIsInvalid
+    {
+        public EndpointHandle() : base(ownsHandle: true) { }
+
+        protected override bool ReleaseHandle()
+        {
+            Imports.Destroy(handle);
+            return true;
+        }
+    }
+
+    private static class Imports
+    {
+        internal const string Library = "astra_native";
+        private const CallingConvention Cdecl = CallingConvention.Cdecl;
+
+        [DllImport(Library, EntryPoint = "astra_abi_version", CallingConvention = Cdecl, ExactSpelling = true)]
+        internal static extern uint AbiVersion();
+
+        [DllImport(Library, EntryPoint = "astra_sim_tick_rate", CallingConvention = Cdecl, ExactSpelling = true)]
+        internal static extern uint SimulationTickRate();
+
+        [DllImport(Library, EntryPoint = "astra_step_move", CallingConvention = Cdecl, ExactSpelling = true)]
+        internal static extern void StepMove(int x, int z, int dx, int dz, int speed, out int nextX, out int nextZ);
+
+        [DllImport(Library, EntryPoint = "astra_net_connect", CallingConvention = Cdecl, ExactSpelling = true)]
+        internal static extern int Connect([MarshalAs(UnmanagedType.LPUTF8Str)] string address, int directIp,
+            out EndpointHandle endpoint, out uint connection);
+
+        [DllImport(Library, EntryPoint = "astra_net_destroy", CallingConvention = Cdecl, ExactSpelling = true)]
+        internal static extern void Destroy(IntPtr endpoint);
+
+        [DllImport(Library, EntryPoint = "astra_net_pump", CallingConvention = Cdecl, ExactSpelling = true)]
+        internal static extern void Pump();
+
+        [DllImport(Library, EntryPoint = "astra_net_read", CallingConvention = Cdecl, ExactSpelling = true)]
+        internal static extern int Read(EndpointHandle endpoint, out TransportEvent item, [Out] byte[] data, uint capacity);
+
+        [DllImport(Library, EntryPoint = "astra_net_send", CallingConvention = Cdecl, ExactSpelling = true)]
+        internal static extern int Send(EndpointHandle endpoint, uint connection, byte[] data, uint length, int reliable);
+
+        [DllImport(Library, EntryPoint = "astra_net_test_conditions", CallingConvention = Cdecl, ExactSpelling = true)]
+        internal static extern int SetTestConditions(uint lagMs, uint jitterMs, uint lossBasisPoints);
+    }
+}

@@ -1,0 +1,442 @@
+package netcode
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"slices"
+	"sync/atomic"
+	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/wire"
+)
+
+type RoomOptions struct {
+	Config   RoomConfig
+	Initial  []byte
+	NewWorld WorldFactory
+	// Record receives the replay header, every applied tick and a footer on clean shutdown.
+	// Writes are synchronous. The caller owns the writer and its lifecycle.
+	Record io.Writer
+}
+
+type roomInput struct {
+	peer      *peer
+	packet    *wire.Packet
+	admission Admission // Set by the network loop during a fresh join.
+}
+
+type seat struct {
+	id           ActorID
+	principal    string
+	token        [resumeTokenBytes]byte
+	peer         *peer
+	expires      Tick
+	welcomed     bool
+	move         Direction
+	moveTick     Tick
+	moveSequence uint64
+	actionSeq    uint64
+	results      []wire.ActionResult
+	lastPing     Tick
+}
+
+type Room struct {
+	name    string
+	epoch   uint64
+	config  RoomConfig
+	latest  *historyBuffer
+	world   World
+	inbox   chan roomInput
+	journal *journalWriter
+	done    chan struct{}
+	err     atomic.Pointer[error]
+	cancel  context.CancelFunc // The server registry owns this field.
+
+	// The room loop owns all fields below.
+	tick       Tick
+	nextActor  ActorID
+	seats      map[ActorID]*seat
+	byPeer     map[*peer]*seat
+	byToken    map[[resumeTokenBytes]byte]*seat
+	identities map[string]*seat
+}
+
+func newRoom(name string, options RoomOptions) (*Room, error) {
+	if err := options.Config.validate(); err != nil {
+		return nil, err
+	}
+	var epochBytes [8]byte
+	if _, err := rand.Read(epochBytes[:]); err != nil {
+		return nil, err
+	}
+	epoch := max(1, binary.LittleEndian.Uint64(epochBytes[:]))
+	world, initial, err := prepareWorld(options.Config, options.Initial, options.NewWorld)
+	if err != nil {
+		return nil, err
+	}
+	journal, err := newJournalWriter(options.Record, options.Config, options.Initial, initial)
+	if err != nil {
+		return nil, errors.Join(err, world.Close())
+	}
+	return &Room{
+		name: name, epoch: epoch, config: options.Config,
+		latest: newHistory(options.Config.RewindTicks, initial),
+		world:  world, inbox: make(chan roomInput, options.Config.InboxSize), journal: journal,
+		done:      make(chan struct{}),
+		nextActor: 1, seats: make(map[ActorID]*seat), byPeer: make(map[*peer]*seat),
+		byToken: make(map[[resumeTokenBytes]byte]*seat), identities: make(map[string]*seat),
+	}, nil
+}
+
+func (r *Room) Name() string  { return r.name }
+func (r *Room) Epoch() uint64 { return r.epoch }
+
+func (r *Room) State() (Tick, []ActorState) {
+	return r.latest.state()
+}
+
+func (r *Room) HistoricalActor(tick Tick, id ActorID) (ActorState, Tick, bool) {
+	return r.latest.ActorAt(tick, id)
+}
+
+// Err reports a room failure independently of the other rooms.
+func (r *Room) Err() error {
+	if err := r.err.Load(); err != nil {
+		return *err
+	}
+	return nil
+}
+
+func (r *Room) Closed() bool {
+	select {
+	case <-r.done:
+		return true
+	default:
+		return false
+	}
+}
+
+func (r *Room) submit(input roomInput) bool {
+	p := input.peer
+	if r.Closed() || p.gone.Load() || p.stop.Load() {
+		return false
+	}
+	if p.waiting.Add(1) > int32(r.config.PeerInboxSize) {
+		p.waiting.Add(-1)
+		return false
+	}
+	select {
+	case r.inbox <- input:
+		return true
+	default:
+		p.waiting.Add(-1)
+		return false
+	}
+}
+
+func (r *Room) run(ctx context.Context) {
+	var err error
+	defer func() { r.finish(err) }()
+	interval := time.Second / time.Duration(r.config.TicksPerSecond)
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	deadline := time.Now().Add(interval)
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			// Catch up a short scheduling delay while keeping the simulated delta fixed.
+			now := time.Now()
+			for steps := 0; steps < 4 && !now.Before(deadline); steps++ {
+				if err = r.advance(); err != nil {
+					return
+				}
+				deadline = deadline.Add(interval)
+			}
+			if deadline.Before(now) {
+				deadline = now.Add(interval)
+			}
+		}
+	}
+}
+
+func (r *Room) finish(err error) {
+	if err == nil && r.journal != nil {
+		err = r.journal.finish(r.tick)
+	}
+	err = errors.Join(err, r.world.Close())
+	if err != nil {
+		r.err.Store(&err)
+	}
+	close(r.done)
+}
+
+func (r *Room) detachExpired(tick Tick, input *TickInput) {
+	for _, id := range slices.Sorted(maps.Keys(r.seats)) {
+		s := r.seats[id]
+		if s.peer != nil && (s.peer.gone.Load() || s.peer.stop.Load()) {
+			delete(r.byPeer, s.peer)
+			s.peer = nil
+			s.welcomed = false
+			s.expires = tick + Tick(r.config.ResumeTicks)
+			s.move = Direction{}
+		}
+		if s.peer == nil && tick >= s.expires {
+			delete(r.seats, s.id)
+			delete(r.byToken, s.token)
+			delete(r.identities, s.principal)
+			input.Seats = append(input.Seats, SeatChange{Actor: s.id})
+		}
+	}
+}
+
+func (r *Room) join(in roomInput, join *wire.Join, input *TickInput) error {
+	p := in.peer
+	var s *seat
+	if len(join.ResumeToken) != 0 {
+		var token [resumeTokenBytes]byte
+		copy(token[:], join.ResumeToken)
+		s = r.byToken[token]
+		if s == nil {
+			p.fail(wire.FailureCode_FAILURE_CODE_RESUME_EXPIRED)
+			return nil
+		}
+		if s.peer != nil {
+			// A valid reconnect credential takes ownership even if the old link
+			// has yet to notice a silent disconnect.
+			s.peer.gone.Store(true)
+			delete(r.byPeer, s.peer)
+		}
+	} else {
+		if r.identities[in.admission.Principal] != nil {
+			p.fail(wire.FailureCode_FAILURE_CODE_UNAUTHORIZED)
+			return nil
+		}
+		if len(r.seats) >= r.config.MaxPlayers || r.nextActor >= 1<<31 {
+			p.fail(wire.FailureCode_FAILURE_CODE_ROOM_FULL)
+			return nil
+		}
+		s = &seat{id: r.nextActor, principal: in.admission.Principal, results: make([]wire.ActionResult, r.config.ResultHistorySize)}
+		if _, err := rand.Read(s.token[:]); err != nil {
+			return fmt.Errorf("generate session token: %w", err)
+		}
+		r.nextActor++
+		r.seats[s.id] = s
+		r.identities[s.principal] = s
+		r.byToken[s.token] = s
+		input.Seats = append(input.Seats, SeatChange{Actor: s.id, Join: true, Initial: in.admission.ActorData})
+	}
+	s.peer = p
+	s.move = Direction{}
+	s.lastPing = 0
+	s.welcomed = false
+	r.byPeer[p] = s
+	return nil
+}
+
+func (r *Room) advance() error {
+	input := TickInput{Tick: r.tick + 1}
+	r.detachExpired(input.Tick, &input)
+	for count := len(r.inbox); count > 0; count-- {
+		in := <-r.inbox
+		in.peer.waiting.Add(-1)
+		if in.peer.gone.Load() || in.peer.stop.Load() {
+			continue
+		}
+		if join := in.packet.GetJoin(); join != nil {
+			if err := r.join(in, join, &input); err != nil {
+				return err
+			}
+		} else if s := r.byPeer[in.peer]; s != nil && s.welcomed {
+			r.accept(s, in.packet, &input)
+		}
+	}
+	ids := slices.Sorted(maps.Keys(r.seats))
+	for _, id := range ids {
+		s := r.seats[id]
+		if s.peer == nil || s.peer.gone.Load() || s.peer.stop.Load() || input.Tick-s.moveTick > Tick(r.config.MoveTimeoutTicks) {
+			s.move = Direction{}
+		}
+		input.Players = append(input.Players, PlayerInput{Actor: id, Move: s.move})
+	}
+	slices.SortFunc(input.Commands, func(a, b Command) int {
+		if a.Actor != b.Actor {
+			if a.Actor < b.Actor {
+				return -1
+			}
+			return 1
+		}
+		if a.Sequence < b.Sequence {
+			return -1
+		}
+		if a.Sequence > b.Sequence {
+			return 1
+		}
+		return 0
+	})
+	frame, err := r.world.Step(input, r.latest)
+	if err != nil {
+		return fmt.Errorf("step world at tick %d: %w", input.Tick, err)
+	}
+	frame, err = normalizeFrame(frame, input, r.config)
+	if err != nil {
+		return err
+	}
+	if r.journal != nil {
+		if err := r.journal.append(input, frame); err != nil {
+			return err
+		}
+	}
+	r.tick = input.Tick
+	r.latest.append(r.tick, frame)
+	for i, command := range input.Commands {
+		code := wire.ResultCode_RESULT_CODE_REJECTED
+		if frame.CommandApplied[i] {
+			code = wire.ResultCode_RESULT_CODE_APPLIED
+		}
+		r.resolve(r.seats[command.Actor], command.Sequence, r.tick, code)
+	}
+	r.publish(ids, frame)
+	return nil
+}
+
+func (r *Room) accept(s *seat, packet *wire.Packet, input *TickInput) {
+	switch body := packet.Body.(type) {
+	case *wire.Packet_Move:
+		move := body.Move
+		if move.Epoch == r.epoch && move.Sequence > s.moveSequence &&
+			move.X >= -1 && move.X <= 1 && move.Z >= -1 && move.Z <= 1 {
+			s.move, s.moveTick, s.moveSequence = Direction{move.X, move.Z}, input.Tick, move.Sequence
+		}
+	case *wire.Packet_Action:
+		r.acceptAction(s, body.Action, input)
+	case *wire.Packet_Ping:
+		ping := body.Ping
+		if ping.Epoch == r.epoch && ping.Nonce != 0 &&
+			(s.lastPing == 0 || r.tick-s.lastPing >= Tick(max(1, r.config.TicksPerSecond/5))) {
+			s.lastPing = r.tick
+			data := packetBytes(&wire.Packet{Body: &wire.Packet_Pong{Pong: &wire.Pong{
+				Epoch: r.epoch, Nonce: ping.Nonce, ServerTick: uint64(r.tick),
+			}}})
+			s.peer.pong.Store(&datagram{data: data})
+		}
+	}
+}
+
+func (r *Room) acceptAction(s *seat, action *wire.Action, input *TickInput) {
+	seq := action.Sequence
+	if action.Epoch != r.epoch || seq == 0 {
+		return
+	}
+	entry := &s.results[seq%uint64(len(s.results))]
+	if seq <= s.actionSeq {
+		if entry.Sequence != seq {
+			r.sendResult(s, &wire.ActionResult{
+				Epoch: r.epoch, Sequence: seq, Tick: uint64(r.tick), Code: wire.ResultCode_RESULT_CODE_ALREADY_PROCESSED,
+			})
+		} else if entry.Code != wire.ResultCode_RESULT_CODE_UNSPECIFIED {
+			r.sendResult(s, entry)
+		}
+		return
+	}
+	if seq != s.actionSeq+1 {
+		r.sendResult(s, &wire.ActionResult{
+			Epoch: r.epoch, Sequence: seq, Tick: uint64(r.tick), Code: wire.ResultCode_RESULT_CODE_OUT_OF_ORDER,
+		})
+		return
+	}
+	s.actionSeq = seq
+	*entry = wire.ActionResult{Epoch: r.epoch, Sequence: seq}
+	issued := Tick(action.IssuedTick)
+	switch {
+	case action.Kind == 0 || len(action.Payload) > MaxActionPayload ||
+		issued > input.Tick && issued-input.Tick > Tick(r.config.MaxActionLeadTicks):
+		r.resolve(s, seq, input.Tick, wire.ResultCode_RESULT_CODE_REJECTED)
+	case issued < input.Tick && input.Tick-issued > Tick(r.config.MaxActionAgeTicks):
+		r.resolve(s, seq, input.Tick, wire.ResultCode_RESULT_CODE_EXPIRED)
+	default:
+		input.Commands = append(input.Commands, Command{
+			Actor: s.id, Sequence: seq, Kind: action.Kind,
+			ViewTick: r.latest.viewTick(Tick(action.ViewTick)), Payload: action.Payload,
+		})
+	}
+}
+
+func (r *Room) resolve(s *seat, seq uint64, tick Tick, code wire.ResultCode) {
+	result := &s.results[seq%uint64(len(s.results))]
+	*result = wire.ActionResult{Epoch: r.epoch, Sequence: seq, Tick: uint64(tick), Code: code}
+	r.sendResult(s, result)
+}
+
+func (r *Room) sendResult(s *seat, result *wire.ActionResult) {
+	if s.peer != nil && s.welcomed {
+		s.peer.sendReliable(packetBytes(&wire.Packet{Body: &wire.Packet_Result{Result: result}}))
+	}
+}
+
+func (r *Room) publish(ids []ActorID, frame Frame) {
+	var events []byte
+	if len(frame.Events) != 0 {
+		items := make([]*wire.WorldEvent, 0, len(frame.Events))
+		for _, event := range frame.Events {
+			items = append(items, &wire.WorldEvent{
+				Kind: event.Kind, Source: uint32(event.Source), Target: uint32(event.Target),
+				Value: event.Value, Payload: event.Payload,
+			})
+		}
+		events = packetBytes(&wire.Packet{Body: &wire.Packet_Events{Events: &wire.Events{
+			Epoch: r.epoch, Tick: uint64(r.tick), Items: items,
+		}}})
+	}
+	var actors []*wire.Actor
+	for _, id := range ids {
+		s := r.seats[id]
+		if s.peer == nil || s.peer.gone.Load() || s.peer.stop.Load() {
+			continue
+		}
+		sendSnapshot := !s.welcomed || r.tick%Tick(r.config.SnapshotIntervalTicks) == 0
+		if sendSnapshot && actors == nil {
+			actors = encodeActors(frame.Actors)
+		}
+		if !s.welcomed {
+			snapshot := &wire.Snapshot{Epoch: r.epoch, Tick: uint64(r.tick), LastMoveSequence: s.moveSequence, Actors: actors}
+			s.peer.sendReliable(packetBytes(&wire.Packet{Body: &wire.Packet_Welcome{Welcome: &wire.Welcome{
+				Version: ProtocolVersion, Room: r.name, ActorId: uint32(s.id), ResumeToken: s.token[:],
+				TicksPerSecond: r.config.TicksPerSecond, MoveIntervalTicks: r.config.MoveIntervalTicks,
+				SnapshotIntervalTicks: r.config.SnapshotIntervalTicks, RewindTicks: r.config.RewindTicks,
+				ActionAgeTicks: r.config.MaxActionAgeTicks, MaxActionLeadTicks: r.config.MaxActionLeadTicks,
+				LastActionSequence: s.actionSeq, MaxPendingActions: uint32(r.config.PeerInboxSize - 1), Baseline: snapshot,
+			}}}))
+			s.welcomed = true
+			s.peer.joined.Store(true)
+			continue
+		}
+		if sendSnapshot {
+			data := packetBytes(&wire.Packet{Body: &wire.Packet_Snapshot{Snapshot: &wire.Snapshot{
+				Epoch: r.epoch, Tick: uint64(r.tick), LastMoveSequence: s.moveSequence, Actors: actors,
+			}}})
+			s.peer.snapshot.Store(&datagram{data: data})
+		}
+		if events != nil {
+			s.peer.sendReliable(events)
+		}
+	}
+}
+
+func encodeActors(states []ActorState) []*wire.Actor {
+	actors := make([]*wire.Actor, 0, len(states))
+	for _, state := range states {
+		actors = append(actors, &wire.Actor{
+			Id: uint32(state.ID), X: state.X, Z: state.Z, Space: state.Space, MotionRevision: state.MotionRevision,
+			MoveUnitsPerTick: state.MoveUnitsPerTick, Health: state.Health, MaxHealth: state.MaxHealth,
+			HitRadius: state.HitRadius, AttackImpactTick: uint64(state.AttackImpactTick), AttackReadyTick: uint64(state.AttackReadyTick),
+		})
+	}
+	return actors
+}

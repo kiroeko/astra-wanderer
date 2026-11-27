@@ -1,0 +1,28 @@
+cmake_minimum_required(VERSION 3.28)
+project(astra_native LANGUAGES C CXX)
+
+if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+    message(FATAL_ERROR "The v1 native adapter currently targets Windows x64")
+endif()
+
+set(ASTRA_GNS_SOURCE "" CACHE PATH "Local GameNetworkingSockets source directory")
+if(NOT EXISTS "${ASTRA_GNS_SOURCE}/src/CMakeLists.txt")
+    message(FATAL_ERROR "Set ASTRA_GNS_SOURCE to the GameNetworkingSockets checkout")
+endif()
+
+set(BUILD_SHARED_LIB OFF CACHE BOOL "" FORCE)
+set(BUILD_STATIC_LIB ON CACHE BOOL "" FORCE)
+set(ENABLE_ICE OFF CACHE BOOL "" FORCE)
+set(USE_CRYPTO BCrypt CACHE STRING "" FORCE)
+set(USE_CRYPTO25519 Reference CACHE STRING "" FORCE)
+set(Protobuf_USE_STATIC_LIBS ON CACHE BOOL "" FORCE)
+if(MSVC)
+    add_compile_options(/utf-8)
+endif()
+add_subdirectory("${ASTRA_GNS_SOURCE}" gns EXCLUDE_FROM_ALL)
+add_subdirectory(../../simulation simulation EXCLUDE_FROM_ALL)
+
+add_library(astra_native SHARED arena.cpp transport.cpp)
+target_compile_features(astra_native PRIVATE cxx_std_20)
+target_link_libraries(astra_native PRIVATE astra_sim GameNetworkingSockets::static)
+target_compile_definitions(astra_native PRIVATE ASTRA_NATIVE_EXPORTS)

@@ -1,0 +1,229 @@
+package netcode
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+)
+
+const (
+	ProtocolVersion  = 1
+	MaxPacketBytes   = 64 * 1024
+	MaxActionPayload = 512
+	MaxTicketBytes   = 2048
+	MaxRoomNameBytes = 64
+	MaxSeatDataBytes = 16 * 1024
+	resumeTokenBytes = 32
+	maxInitialBytes  = 1 << 20
+)
+
+type Tick uint64
+type ActorID uint32
+
+type Direction struct {
+	X, Z int32
+}
+
+type ActorState struct {
+	ID                ActorID
+	X, Z              int32
+	Space             uint32
+	MotionRevision    uint32
+	MoveUnitsPerTick  int32
+	Health, MaxHealth int32
+	HitRadius         uint32
+	AttackImpactTick  Tick
+	AttackReadyTick   Tick
+}
+
+type WorldEvent struct {
+	Kind           uint32
+	Source, Target ActorID
+	Value          int32
+	Payload        []byte
+}
+
+type SeatChange struct {
+	Actor   ActorID
+	Join    bool
+	Initial []byte `json:",omitempty"`
+}
+
+type PlayerInput struct {
+	Actor ActorID
+	Move  Direction
+}
+
+type Command struct {
+	Actor    ActorID
+	Sequence uint64
+	Kind     uint32
+	ViewTick Tick
+	Payload  []byte
+}
+
+// TickInput lists departures, admissions, held movement and one-shot commands.
+// The room orders each list by actor ID and commands by sequence within an actor.
+type TickInput struct {
+	Tick     Tick
+	Seats    []SeatChange
+	Players  []PlayerInput
+	Commands []Command
+}
+
+type Frame struct {
+	Actors []ActorState
+	Events []WorldEvent
+	// One decision for each Command, in input order. False reports a rule rejection.
+	CommandApplied []bool
+}
+
+// History provides immutable actor state from ticks preceding the current Step.
+// Requests are clamped to available history. The return tick identifies the sample used.
+type History interface {
+	ActorAt(tick Tick, actor ActorID) (state ActorState, sampledTick Tick, found bool)
+}
+
+// World belongs to one room. Step uses only its state, the tick input and the
+// provided history. The input and history are read-only for the duration of Step.
+// A factory uses initial data for configuration and any RNG seed. The room
+// copies returned frame data before advancing again.
+type World interface {
+	TickRate() uint32
+	InitialFrame() (Frame, error)
+	Step(input TickInput, history History) (Frame, error)
+	Close() error
+}
+
+type WorldFactory func(initial []byte) (World, error)
+
+type RoomConfig struct {
+	TicksPerSecond        uint32
+	MoveIntervalTicks     uint32
+	SnapshotIntervalTicks uint32
+	MoveTimeoutTicks      uint32
+	ResumeTicks           uint32
+	RewindTicks           uint32
+	MaxActionAgeTicks     uint32
+	MaxActionLeadTicks    uint32
+	MaxPlayers            int
+	MaxActors             int
+	MaxEventsPerTick      int
+	InboxSize             int
+	PeerInboxSize         int
+	ReliableQueueSize     int
+	ResultHistorySize     int
+}
+
+func DefaultRoomConfig() RoomConfig {
+	return RoomConfig{
+		TicksPerSecond: 60, MoveIntervalTicks: 2, SnapshotIntervalTicks: 3,
+		MoveTimeoutTicks: 12, ResumeTicks: 900, RewindTicks: 12,
+		MaxActionAgeTicks: 60, MaxActionLeadTicks: 12,
+		MaxPlayers: 8, MaxActors: 64, MaxEventsPerTick: 64,
+		InboxSize: 512, PeerInboxSize: 32, ReliableQueueSize: 128, ResultHistorySize: 128,
+	}
+}
+
+func (c RoomConfig) validate() error {
+	if c.TicksPerSecond == 0 || c.TicksPerSecond > 240 ||
+		c.MoveIntervalTicks == 0 || c.MoveIntervalTicks > c.TicksPerSecond ||
+		c.SnapshotIntervalTicks == 0 || c.SnapshotIntervalTicks > c.TicksPerSecond ||
+		c.MoveTimeoutTicks < c.MoveIntervalTicks || c.MoveTimeoutTicks > c.TicksPerSecond*5 ||
+		c.ResumeTicks == 0 || c.ResumeTicks > c.TicksPerSecond*600 ||
+		c.RewindTicks > c.TicksPerSecond*3 ||
+		c.MaxActionAgeTicks == 0 || c.MaxActionAgeTicks > c.TicksPerSecond*10 ||
+		c.MaxActionLeadTicks > c.TicksPerSecond*2 {
+		return errors.New("invalid room timing")
+	}
+	if c.MaxPlayers < 1 || c.MaxPlayers > 64 || c.MaxActors < c.MaxPlayers || c.MaxActors > 256 ||
+		c.MaxEventsPerTick < 1 || c.MaxEventsPerTick > 64 ||
+		c.InboxSize < c.MaxPlayers || c.InboxSize > 4096 ||
+		c.PeerInboxSize < 2 || c.PeerInboxSize > min(c.InboxSize, 128) ||
+		c.ReliableQueueSize < c.PeerInboxSize+2 || c.ReliableQueueSize > 1024 ||
+		c.ResultHistorySize < c.PeerInboxSize || c.ResultHistorySize > 1024 {
+		return errors.New("invalid room capacity")
+	}
+	return nil
+}
+
+func prepareWorld(config RoomConfig, initial []byte, factory WorldFactory) (World, Frame, error) {
+	if factory == nil || len(initial) > maxInitialBytes {
+		return nil, Frame{}, errors.New("world factory and valid initial data are required")
+	}
+	world, err := factory(slices.Clone(initial))
+	if err != nil {
+		return nil, Frame{}, err
+	}
+	if world == nil {
+		return nil, Frame{}, errors.New("world factory returned nil")
+	}
+	if world.TickRate() != config.TicksPerSecond {
+		return nil, Frame{}, errors.Join(errors.New("world tick rate differs from room tick rate"), world.Close())
+	}
+	frame, err := world.InitialFrame()
+	if err == nil {
+		frame, err = normalizeFrame(frame, TickInput{}, config)
+	}
+	if err != nil {
+		return nil, Frame{}, errors.Join(err, world.Close())
+	}
+	return world, frame, nil
+}
+
+func normalizeFrame(frame Frame, input TickInput, config RoomConfig) (Frame, error) {
+	if len(frame.Actors) > config.MaxActors || len(frame.Events) > config.MaxEventsPerTick ||
+		len(frame.CommandApplied) != len(input.Commands) {
+		return Frame{}, fmt.Errorf("invalid world output sizes at tick %d", input.Tick)
+	}
+	frame.Actors = slices.Clone(frame.Actors)
+	slices.SortFunc(frame.Actors, func(a, b ActorState) int {
+		switch {
+		case a.ID < b.ID:
+			return -1
+		case a.ID > b.ID:
+			return 1
+		default:
+			return 0
+		}
+	})
+	var lastID ActorID
+	for _, actor := range frame.Actors {
+		if actor.ID <= lastID || actor.MoveUnitsPerTick < 0 {
+			return Frame{}, fmt.Errorf("invalid actor %d at tick %d", actor.ID, input.Tick)
+		}
+		lastID = actor.ID
+	}
+	for _, player := range input.Players {
+		if _, ok := findActor(frame.Actors, player.Actor); !ok {
+			return Frame{}, fmt.Errorf("actor %d missing at tick %d", player.Actor, input.Tick)
+		}
+	}
+	frame.Events = slices.Clone(frame.Events)
+	for i := range frame.Events {
+		event := &frame.Events[i]
+		if event.Kind == 0 || len(event.Payload) > MaxActionPayload {
+			return Frame{}, fmt.Errorf("invalid world event at tick %d", input.Tick)
+		}
+		event.Payload = slices.Clone(event.Payload)
+	}
+	frame.CommandApplied = slices.Clone(frame.CommandApplied)
+	return frame, nil
+}
+
+func findActor(actors []ActorState, id ActorID) (ActorState, bool) {
+	index, ok := slices.BinarySearchFunc(actors, id, func(actor ActorState, target ActorID) int {
+		switch {
+		case actor.ID < target:
+			return -1
+		case actor.ID > target:
+			return 1
+		default:
+			return 0
+		}
+	})
+	if !ok {
+		return ActorState{}, false
+	}
+	return actors[index], true
+}

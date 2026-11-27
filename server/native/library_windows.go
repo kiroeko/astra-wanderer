@@ -1,0 +1,49 @@
+//go:build windows && amd64
+
+// Package native connects the Go room to the Windows C ABI and UDP transport.
+package native
+
+import (
+	"fmt"
+	"path/filepath"
+	"syscall"
+)
+
+type Library struct {
+	listen, connect, destroy, pump, read, send, closeConn, conditions *syscall.LazyProc
+	arenaCreate, arenaDestroy, arenaState, arenaStep, tickRate        *syscall.LazyProc
+}
+
+func Load(path string) (*Library, error) {
+	path, err := filepath.Abs(path)
+	if err != nil {
+		return nil, err
+	}
+	dll := syscall.NewLazyDLL(path)
+	if err := dll.Load(); err != nil {
+		return nil, err
+	}
+	lib := &Library{
+		listen: dll.NewProc("astra_net_listen"), connect: dll.NewProc("astra_net_connect"),
+		destroy: dll.NewProc("astra_net_destroy"), pump: dll.NewProc("astra_net_pump"),
+		read: dll.NewProc("astra_net_read"), send: dll.NewProc("astra_net_send"), closeConn: dll.NewProc("astra_net_close"),
+		conditions:  dll.NewProc("astra_net_test_conditions"),
+		arenaCreate: dll.NewProc("astra_arena_create"), arenaDestroy: dll.NewProc("astra_arena_destroy"),
+		arenaState: dll.NewProc("astra_arena_state"), arenaStep: dll.NewProc("astra_arena_step"),
+		tickRate: dll.NewProc("astra_sim_tick_rate"),
+	}
+	abi := dll.NewProc("astra_abi_version")
+	for _, proc := range []*syscall.LazyProc{
+		abi, lib.listen, lib.connect, lib.destroy, lib.pump, lib.read, lib.send, lib.closeConn, lib.conditions,
+		lib.arenaCreate, lib.arenaDestroy, lib.arenaState, lib.arenaStep, lib.tickRate,
+	} {
+		if err := proc.Find(); err != nil {
+			return nil, err
+		}
+	}
+	version, _, _ := abi.Call()
+	if uint32(version) != 1 {
+		return nil, fmt.Errorf("astra native ABI %d, expected 1", uint32(version))
+	}
+	return lib, nil
+}

@@ -1,0 +1,118 @@
+using Astra.Network.Wire;
+
+namespace Astra.Network;
+
+public readonly record struct MoveDirection(int X, int Z)
+{
+    internal MoveDirection Normalized => new(Math.Sign(X), Math.Sign(Z));
+}
+
+public readonly record struct Position(int X, int Z);
+
+public readonly record struct ActorState(
+    uint Id,
+    Position Position,
+    uint Space,
+    uint MotionRevision,
+    int MoveUnitsPerTick,
+    int Health,
+    int MaxHealth,
+    uint HitRadius,
+    ulong AttackImpactTick,
+    ulong AttackReadyTick)
+{
+    internal bool ContinuousWith(ActorState other) =>
+        Space == other.Space && MotionRevision == other.MotionRevision;
+}
+
+public readonly record struct RenderActor(ActorState State, double X, double Z);
+public readonly record struct ActionReceipt(ulong Sequence, ulong Tick, ResultCode Code);
+public readonly record struct WorldNotice(
+    ulong Tick, int Index, uint Kind, uint Source, uint Target, int Value, ReadOnlyMemory<byte> Payload);
+
+public enum ClientState
+{
+    Idle,
+    Connecting,
+    Joining,
+    Active,
+    Disconnected,
+    Failed,
+}
+
+public sealed record ClientOptions
+{
+    public bool AllowDirectIp { get; init; }
+    public TimeSpan JoinTimeout { get; init; } = TimeSpan.FromSeconds(8);
+    public TimeSpan PingInterval { get; init; } = TimeSpan.FromSeconds(1);
+    public TimeSpan InterpolationDelay { get; init; } = TimeSpan.FromMilliseconds(100);
+    public bool AdaptInterpolationToJitter { get; init; } = true;
+    public TimeSpan CorrectionHalfLife { get; init; } = TimeSpan.FromMilliseconds(70);
+    public double SnapDistance { get; init; } = 1_000;
+    public uint PredictionLeadTicks { get; init; } = 1;
+    public uint ExtrapolationTicks { get; init; } = 2;
+    public int PredictionHistoryTicks { get; init; } = 256;
+    public int SnapshotHistorySize { get; init; } = 64;
+    public int MaxPacketsPerUpdate { get; init; } = 256;
+
+    internal void Validate()
+    {
+        if (JoinTimeout <= TimeSpan.Zero ||
+            PingInterval < TimeSpan.FromMilliseconds(250) || PingInterval > TimeSpan.FromSeconds(10) ||
+            InterpolationDelay < TimeSpan.Zero || InterpolationDelay > TimeSpan.FromSeconds(2) ||
+            CorrectionHalfLife <= TimeSpan.Zero || CorrectionHalfLife > TimeSpan.FromSeconds(2) ||
+            !double.IsFinite(SnapDistance) || SnapDistance <= 0 ||
+            PredictionLeadTicks > 120 || ExtrapolationTicks > 30 ||
+            PredictionHistoryTicks is < 8 or > 2048 || SnapshotHistorySize is < 2 or > 256 ||
+            MaxPacketsPerUpdate is < 1 or > 4096)
+        {
+            throw new ArgumentOutOfRangeException(nameof(ClientOptions));
+        }
+    }
+}
+
+internal sealed class SnapshotFrame(ulong tick, ActorState[] actors)
+{
+    internal ulong Tick { get; } = tick;
+    internal ActorState[] Actors { get; } = actors;
+
+    internal bool TryActor(uint id, out ActorState actor)
+    {
+        var lo = 0;
+        var hi = Actors.Length;
+        while (lo < hi)
+        {
+            var mid = (lo + hi) / 2;
+            if (Actors[mid].Id < id)
+                lo = mid + 1;
+            else
+                hi = mid;
+        }
+        if (lo < Actors.Length && Actors[lo].Id == id)
+        {
+            actor = Actors[lo];
+            return true;
+        }
+        actor = default;
+        return false;
+    }
+
+    internal static SnapshotFrame FromWire(Snapshot snapshot)
+    {
+        if (snapshot.Tick >= (1UL << 52) || snapshot.Actors.Count > 256)
+            throw new InvalidDataException("Invalid snapshot bounds.");
+        var actors = new ActorState[snapshot.Actors.Count];
+        uint previous = 0;
+        for (var i = 0; i < actors.Length; i++)
+        {
+            var actor = snapshot.Actors[i];
+            if (actor.Id <= previous || actor.MoveUnitsPerTick < 0)
+                throw new InvalidDataException("Invalid snapshot actor.");
+            previous = actor.Id;
+            actors[i] = new ActorState(actor.Id, new(actor.X, actor.Z), actor.Space, actor.MotionRevision,
+                actor.MoveUnitsPerTick, actor.Health, actor.MaxHealth, actor.HitRadius,
+                actor.AttackImpactTick, actor.AttackReadyTick);
+        }
+        return new SnapshotFrame(snapshot.Tick, actors);
+    }
+}

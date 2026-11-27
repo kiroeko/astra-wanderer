@@ -1,2 +1,5 @@
 /.cache/dependencies/
 /simulation/out/
+/server/out/
+/client/network/**/bin/
+/client/network/**/obj/
