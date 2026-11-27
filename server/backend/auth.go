@@ -83,6 +83,17 @@ func (s *Store) derivePassword(ctx context.Context, password string, salt []byte
 	return argon2.IDKey([]byte(password), salt, 2, 19*1024, 1, passwordDigest), nil
 }
 
+func (s *Store) passwordRecord(ctx context.Context, password string) ([]byte, error) {
+	record := make([]byte, 1+passwordSalt, 1+passwordSalt+passwordDigest)
+	record[0] = passwordFormat
+	rand.Read(record[1:])
+	digest, err := s.derivePassword(ctx, password, record[1:])
+	if err != nil {
+		return nil, err
+	}
+	return append(record, digest...), nil
+}
+
 // CreateAccount is also used by the local provisioning command. The public
 // registration route always supplies Player for the role.
 func (s *Store) CreateAccount(ctx context.Context, email, displayName, password string, role Role) (Account, error) {
@@ -96,16 +107,13 @@ func (s *Store) CreateAccount(ctx context.Context, email, displayName, password 
 	default:
 		return Account{}, ErrInvalid
 	}
-	record := make([]byte, 1+passwordSalt, 1+passwordSalt+passwordDigest)
-	record[0] = passwordFormat
-	rand.Read(record[1:])
-	digest, err := s.derivePassword(ctx, password, record[1:])
+	record, err := s.passwordRecord(ctx, password)
 	if err != nil {
 		return Account{}, err
 	}
 	account := Account{ID: rand.Text(), Email: email, DisplayName: displayName, Role: role}
 	_, err = s.db.ExecContext(ctx, `INSERT INTO accounts (id, email, display_name, password_hash, role) VALUES (?, ?, ?, ?, ?)`,
-		account.ID, account.Email, account.DisplayName, append(record, digest...), account.Role)
+		account.ID, account.Email, account.DisplayName, record, account.Role)
 	return account, duplicateRecord(err)
 }
 
@@ -144,9 +152,21 @@ func (s *Store) login(ctx context.Context, email, password, scope string) (Sessi
 		return Session{}, ErrUnauthorized
 	}
 	session, access, refresh := newSession(Identity{Account: account, SessionID: rand.Text(), Scope: scope})
-	_, err = s.db.ExecContext(ctx, `INSERT INTO auth_sessions
-		(id, account_id, scope, access_hash, refresh_hash, access_expires, refresh_expires) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		session.SessionID, account.ID, scope, access[:], refresh[:], session.AccessExpires, session.RefreshExpires)
+	// Recheck the credential and role at insertion, so a concurrent reset or
+	// role change cannot leave a new session authenticated by the old record.
+	result, err := s.db.ExecContext(ctx, `INSERT INTO auth_sessions
+		(id, account_id, scope, access_hash, refresh_hash, access_expires, refresh_expires)
+		SELECT ?, id, ?, ?, ?, ?, ? FROM accounts WHERE id = ? AND password_hash = ? AND role = ?
+		AND (banned_until IS NULL OR banned_until <= UTC_TIMESTAMP(6))`,
+		session.SessionID, scope, access[:], refresh[:], session.AccessExpires, session.RefreshExpires,
+		account.ID, record, account.Role)
+	if err != nil {
+		return Session{}, err
+	}
+	written, err := result.RowsAffected()
+	if err == nil && written != 1 {
+		return Session{}, ErrUnauthorized
+	}
 	return session, err
 }
 

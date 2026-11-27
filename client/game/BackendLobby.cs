@@ -72,6 +72,7 @@ public partial class BackendLobby : Control
         _logout.Pressed += () => Run(LogoutAsync);
         InitializeParties();
         InitializeCommunity();
+        InitializePasswordRecovery();
     }
 
     public override void _ExitTree()
@@ -100,7 +101,8 @@ public partial class BackendLobby : Control
     private void UpdatePanels()
     {
         var session = _backend?.Session;
-        _login.Visible = session is null;
+        _login.Visible = session is null && !_showRecovery;
+        _recovery.Visible = session is null && _showRecovery;
         _logout.Visible = session is not null && _roomCommunity is null;
         _back.Text = _roomCommunity is null ? "返回本地试玩" : "返回游戏";
         _worlds.Visible = session is not null && !_showParty && !_showCommunity;
@@ -284,6 +286,8 @@ public partial class BackendLobby : Control
         BackendException { Status: HttpStatusCode.Unauthorized } => "请检查邮箱和密码，或重新登录。",
         BackendException { Code: "room_full" } => "房间已满。",
         BackendException { Code: "room_locked" } => "房间暂时不接收新玩家。",
+        BackendException { Code: "invalid_reset_code" } => "重置码无效或已过期。",
+        BackendException { Code: "password_recovery_unavailable" } => "当前服务器未开启邮件找回。",
         BackendException { Code: "conflict" } => "请求与当前状态冲突，请刷新后再试。",
         BackendException { Code: "forbidden" } => "当前账号或角色不可执行此操作。",
         BackendException { Code: "not_found" } => "找不到相应记录。",

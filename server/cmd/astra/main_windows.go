@@ -211,11 +211,19 @@ func serve(args []string, logger *slog.Logger) error {
 			}
 		}()
 	}
+	var resetSender backend.PasswordResetSender
+	if address := os.Getenv("ASTRA_SMTP_ADDRESS"); address != "" {
+		resetSender, err = backend.NewSMTPResetSender(address, os.Getenv("ASTRA_SMTP_FROM"),
+			os.Getenv("ASTRA_SMTP_USER"), os.Getenv("ASTRA_SMTP_PASSWORD"))
+		if err != nil {
+			return err
+		}
+	}
 	api, err := backend.NewAPI(store, rooms, backend.APIOptions{
 		AdminOrigin: *adminOrigin, Logger: logger,
 		Templates: []backend.CharacterTemplate{{Key: "vanguard", Name: "海军先锋",
 			Initial: json.RawMessage(`{"level":1,"attributes":{"max_health":200,"move_units_per_tick":80,"attack_damage":10,"attack_range":1000}}`)}},
-		Rewards: rewards,
+		Rewards: rewards, PasswordReset: resetSender,
 	})
 	if err != nil {
 		return err
@@ -233,7 +241,15 @@ func supervise(logger *slog.Logger, server *http.Server, listener net.Listener, 
 	signals, cancelSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancelSignals()
 	runCtx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	mailDone := make(chan struct{})
+	go func() {
+		defer close(mailDone)
+		api.RunPasswordRecovery(runCtx)
+	}()
+	defer func() {
+		cancel()
+		<-mailDone
+	}()
 	httpDone, networkDone := make(chan error, 1), make(chan error, 1)
 	go func() { networkDone <- network.Run(runCtx) }()
 	go func() {

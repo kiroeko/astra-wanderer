@@ -195,6 +195,7 @@ tr.selected td { background: #f1f5ff; }
 .notice.error { color: #942b3a; background: #fff3f5; border-color: #efd0d6; }
 .notice.success { color: #21694c; background: #eaf8ef; border-color: #cce9d6; }
 .login-form .notice, .details .notice { margin: 0; }
+.recovery-fields { display: grid; gap: .85rem; }
 .modal {
   width: min(calc(100% - 2rem), 475px);
   max-height: calc(100vh - 2rem);

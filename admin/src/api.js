@@ -12,6 +12,8 @@ const messages = {
   conflict: '请求与现有记录冲突，请核对当前状态。',
   busy: '请求较多，请稍后再试。',
   timeout: '服务未在规定时间内响应。',
+  invalid_reset_code: '重置码无效或已过期。',
+  password_recovery_unavailable: '当前服务器未开启邮件找回。',
 };
 
 class ApiError extends Error {
@@ -89,5 +91,13 @@ export function useOperatorSession() {
     finally { replace(null); }
   }, [api, replace]);
 
-  return { session, login, logout, api };
+  async function requestPasswordReset(email) {
+    await send('/v1/accounts/password-reset/requests', { method: 'POST', body: { email } });
+  }
+
+  async function resetPassword(code, password) {
+    await send('/v1/accounts/password-reset', { method: 'POST', body: { code, password } });
+  }
+
+  return { session, login, logout, api, requestPasswordReset, resetPassword };
 }

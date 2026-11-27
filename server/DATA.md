@@ -28,6 +28,8 @@ MySQL 表结构由 [版本化 SQL](backend/migrations/) 定义，Go 用 `databas
 
 MySQL 的 `save_version` 和 HTTP 的 `revision` 是同一个并发修订号。匹配现有修订号的写入成功后加一。新增一个存档格式时，先发布能读旧格式的解码器，再按明确的转换规则迁移。存档修订号、SQL 迁移版本和网络协议版本各自演进。
 
+邮箱找回表 `password_resets` 保存账号、重置码的 SHA-256 摘要和有效期。重置成功时，改密、清除该账号所有重置码与撤销旧 HTTP 会话在同一事务中完成。登录发放会话前重新核对当前密码记录，保证改密和登录并发时的顺序。
+
 `reward_outbox.payload` 同样包含 `format_version: 1` 和 `data`。以下是一个完整的奖励任务。
 
 ```json

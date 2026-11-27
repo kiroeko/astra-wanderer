@@ -27,6 +27,16 @@ CREATE TABLE IF NOT EXISTS auth_sessions (
     CHECK (scope IN ('game', 'operator'))
 ) ENGINE=InnoDB;
 
+CREATE TABLE IF NOT EXISTS password_resets (
+    token_hash BINARY(32) PRIMARY KEY,
+    account_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    expires_at DATETIME(6) NOT NULL,
+    created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    INDEX password_resets_account (account_id, created_at),
+    INDEX password_resets_expiry (expires_at),
+    FOREIGN KEY (account_id) REFERENCES accounts(id)
+) ENGINE=InnoDB;
+
 CREATE TABLE IF NOT EXISTS characters (
     id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
     account_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,

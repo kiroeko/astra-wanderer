@@ -25,22 +25,25 @@ type CharacterTemplate struct {
 }
 
 type APIOptions struct {
-	AdminOrigin string
-	Logger      *slog.Logger
-	Templates   []CharacterTemplate
-	Rewards     *RewardQueue
+	AdminOrigin   string
+	Logger        *slog.Logger
+	Templates     []CharacterTemplate
+	Rewards       *RewardQueue
+	PasswordReset PasswordResetSender
 }
 
 type API struct {
-	store     *Store
-	rooms     *Rooms
-	mux       *http.ServeMux
-	origin    string
-	logger    *slog.Logger
-	templates map[string]CharacterTemplate
-	login     authLimiter
-	matcher   Matchmaker
-	rewards   *RewardQueue
+	store         *Store
+	rooms         *Rooms
+	mux           *http.ServeMux
+	origin        string
+	logger        *slog.Logger
+	templates     map[string]CharacterTemplate
+	login         authLimiter
+	matcher       Matchmaker
+	rewards       *RewardQueue
+	resetSender   PasswordResetSender
+	resetRequests chan string
 }
 
 type httpEndpoint func(http.ResponseWriter, *http.Request) error
@@ -59,8 +62,12 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 	api := &API{
 		store: store, rooms: rooms, mux: http.NewServeMux(), logger: options.Logger,
 		origin: options.AdminOrigin, templates: make(map[string]CharacterTemplate, len(options.Templates)),
-		matcher: Matchmaker{rooms: rooms, store: store},
-		rewards: options.Rewards,
+		matcher:     Matchmaker{rooms: rooms, store: store},
+		rewards:     options.Rewards,
+		resetSender: options.PasswordReset,
+	}
+	if api.resetSender != nil {
+		api.resetRequests = make(chan string, 64)
 	}
 	for _, template := range options.Templates {
 		if _, duplicate := api.templates[template.Key]; duplicate || !validKey(template.Key, 64) ||
@@ -72,6 +79,7 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 	}
 	rooms.store = store
 	api.registerAccountRoutes()
+	api.registerPasswordResetRoutes()
 	api.registerRoomRoutes()
 	api.registerPartyRoutes()
 	api.registerEconomyRoutes()
@@ -380,6 +388,10 @@ func (a *API) writeError(w http.ResponseWriter, pattern string, err error) {
 		status, code = http.StatusBadRequest, "invalid"
 	case errors.Is(err, ErrUnauthorized):
 		status, code = http.StatusUnauthorized, "unauthorized"
+	case errors.Is(err, errInvalidResetCode):
+		status, code = http.StatusBadRequest, "invalid_reset_code"
+	case errors.Is(err, errResetUnavailable):
+		status, code = http.StatusServiceUnavailable, "password_recovery_unavailable"
 	case errors.Is(err, ErrForbidden):
 		status, code = http.StatusForbidden, "forbidden"
 	case errors.Is(err, ErrNotFound):

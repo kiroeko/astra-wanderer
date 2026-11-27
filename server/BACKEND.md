@@ -35,7 +35,7 @@ React 运营台是独立的 `admin/` 项目，通过 Go 提供的管理 HTTP API
 - [x] MySQL 备份恢复演练。恢复后的角色存档、余额、流水、奖励收据与迁移记录和源库一致，脚本拒绝损坏文件和已存在的目标库。
 - [x] Godot 大厅与在线房间提供好友、聊天、未读通知、背包、交易和排行榜。真实账号与 UDP 场景验收通过。
 - [x] 运营角色存档、资产流水、战斗收据及幂等补发。双节点测试检查同一工单只生成一份审计和收据，Chromium 验证丢失响应后可用原工单重试。
-- [ ] 账号恢复与匹配条件
+- [x] 账号邮件找回与匹配条件。临时收件器验证重置码过期、跨连接一次性核销和双范围会话撤销。匹配支持区服、开局人数和角色等级差。
 
 ## MySQL 测试
 
@@ -70,6 +70,14 @@ go run ./cmd/astra serve
 默认 HTTP 为 `127.0.0.1:7080`，UDP 为 `127.0.0.1:7000`。公网 HTTP 由受信任的反向代理或 `-tls-cert` 与 `-tls-key` 提供 HTTPS。`-public-api` 和 `-public-udp` 用于声明客户端实际访问的地址。`-direct-ip` 用于受信任的局域网。正式 UDP 部署需要与客户端采用同一对端认证配置。
 
 HTTP 使用 `/v1`。客户端注册 `POST /v1/accounts`，用 `POST /v1/sessions` 登录，再以 `Authorization: Bearer <access_token>` 调用角色和房间接口。用 `GET /v1/templates` 查询可用角色模板，用 `POST /v1/characters` 创建并用 `GET /v1/characters` 选角色。`GET /v1/rooms` 列出房间，`POST /v1/rooms` 新建房间。`POST /v1/rooms/{room}/reservations` 接受 `character_id`，返回 UDP 地址、房间 ID 和 Base64URL 票据。UDP `Join.ticket` 使用解码后的原始字节。主动离房通过 `DELETE /v1/rooms/{room}/members/{character}`，断线则沿用 UDP 重连凭证。HTTP 可用性检查使用 `/healthz` 和 `/readyz`。持久化格式见 [数据协议](DATA.md)。
+
+### 邮箱找回
+
+为接收账号请求的节点配置 `ASTRA_SMTP_ADDRESS`（SMTP 主机和端口）与 `ASTRA_SMTP_FROM`（发件地址）。使用有认证的邮件中继时同时配置 `ASTRA_SMTP_USER` 和 `ASTRA_SMTP_PASSWORD`。邮件中继需要支持 STARTTLS，证书须受系统信任。两个客户端的登录界面都有「找回密码」。
+
+`POST /v1/accounts/password-reset/requests` 接受 `email` 并返回通用受理响应。邮件异步发送，同账号发码有一分钟间隔。将邮件里的重置码与新密码提交到 `POST /v1/accounts/password-reset`。重置码 20 分钟有效，改密成功会撤销账号已有的游戏和运营 HTTP 会话。已经建立的 UDP 房间席位按房间生命周期回收。邮件发送开启前，找回请求会显示当前服务未开启。验收使用临时收件器，实际邮件由部署方配置的中继投递。
+
+### 匹配、经济与社交
 
 队伍和邀请保存在 MySQL。客户端用 `POST /v1/presence` 续期在线状态，未续期的会话在 45 秒后离线。队长可通过 `POST /v1/matchmaking` 提交已选角色、在线且准备好的整队。给出 `room_id` 时整队预留指定房间，留空时按玩法等候玩家或其他队伍。可选 `region` 将队伍匹配到同地区组，`max_level_gap` 限制组内最高和最低角色存档等级之差。设置 `min_players` 后，在至少等待八秒且已到所选人数时可开局。队员各自通过 `GET /v1/matchmaking/current` 取自己的票据。排队阶段可取消，匹配成功后按普通房间规则离开。
 

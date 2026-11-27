@@ -20,9 +20,11 @@ function Brand() {
   return <div className="brand"><div className="brand-mark"><Compass size={25} /></div><div><b>Astra Wanderer</b><span>运营控制台</span></div></div>;
 }
 
-function Login({ login }) {
+function Login({ login, requestPasswordReset, resetPassword }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [recovering, setRecovering] = useState(false);
+  const [changed, setChanged] = useState(false);
 
   async function submit(event) {
     event.preventDefault();
@@ -36,14 +38,53 @@ function Login({ login }) {
 
   return <main className="login-page">
     <div className="login-side"><Brand /><div className="login-compass" aria-hidden="true"><Compass strokeWidth={0.75} /></div></div>
-    <section className="login-content"><form className="login-form" onSubmit={submit}>
+    <section className="login-content">{recovering ?
+      <PasswordRecovery request={requestPasswordReset} reset={resetPassword} close={() => setRecovering(false)}
+        finish={() => { setRecovering(false); setChanged(true); }} /> : <form className="login-form" onSubmit={submit}>
       <div className="login-icon"><ShieldCheck size={25} /></div><h1>运营账号登录</h1>
+      {changed && <p className="notice success" role="status">密码已重置，请重新登录。</p>}
       <label>邮箱<input name="email" type="email" autoComplete="username" required /></label>
       <label>密码<input name="password" type="password" autoComplete="current-password" required /></label>
       {error && <p className="notice error" role="alert"><CircleAlert size={17} />{error}</p>}
       <button className="primary" disabled={busy}>{busy ? '正在登录…' : '登录'}</button>
-    </form></section>
+      <button type="button" className="secondary" disabled={busy}
+        onClick={() => { setError(''); setChanged(false); setRecovering(true); }}>找回密码</button>
+    </form>}</section>
   </main>;
+}
+
+function PasswordRecovery({ request, reset, close, finish }) {
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState(null);
+  async function submit(event, action) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    setBusy(true);
+    setNotice(null);
+    try { await action(form); }
+    catch (error) { setNotice({ error: true, text: error.message }); }
+    finally { setBusy(false); }
+  }
+  return <div className="login-form">
+    <h1>找回密码</h1>
+    <form className="recovery-fields" onSubmit={(event) => submit(event, async (fields) => {
+      await request(String(fields.get('email')).trim());
+      setNotice({ text: '如果该邮箱已关联账号，将收到重置码。' });
+    })}>
+      <label>账号邮箱<input name="email" type="email" autoComplete="username" required /></label>
+      <button className="secondary" disabled={busy}>发送邮件重置码</button>
+    </form>
+    <form className="recovery-fields" onSubmit={(event) => submit(event, async (fields) => {
+      await reset(String(fields.get('code')).trim(), String(fields.get('password')));
+      finish();
+    })}>
+      <label>邮件重置码<input name="code" autoComplete="one-time-code" maxLength="43" required /></label>
+      <label>新密码<input name="password" type="password" autoComplete="new-password" minLength="12" maxLength="256" required /></label>
+      {notice && <p className={`notice ${notice.error ? 'error' : 'success'}`} role={notice.error ? 'alert' : 'status'}>{notice.text}</p>}
+      <button className="primary" disabled={busy}>重置密码</button>
+    </form>
+    <button type="button" className="secondary" disabled={busy} onClick={close}>返回登录</button>
+  </div>;
 }
 
 function Badge({ tone = 'neutral', children }) {
@@ -447,7 +488,7 @@ function Modal({ title, close, children }) {
 
 function App() {
   const operator = useOperatorSession();
-  return operator.session ? <Console {...operator} /> : <Login login={operator.login} />;
+  return operator.session ? <Console {...operator} /> : <Login {...operator} />;
 }
 
 createRoot(document.getElementById('root')).render(<App />);
