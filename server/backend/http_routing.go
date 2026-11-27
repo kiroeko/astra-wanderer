@@ -99,13 +99,6 @@ func (a *API) routeHost(w http.ResponseWriter, r *http.Request, host string) (bo
 	return true, a.forward(w, r, node)
 }
 
-func (a *API) routeLobby(w http.ResponseWriter, r *http.Request) (bool, error) {
-	if a.rooms.directory == nil {
-		return false, nil
-	}
-	return a.routeHost(w, r, a.rooms.directory.lobby)
-}
-
 type remotePartyAdmission struct {
 	Mode    string         `json:"mode"`
 	Members []admissionRef `json:"members"`

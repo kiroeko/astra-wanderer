@@ -48,6 +48,8 @@ MySQL 的 `save_version` 和 HTTP 的 `revision` 是同一个并发修订号。�
 
 `Epoch` 和 `Tick` 使用无符号 64 位整数。转换工具需要保持其整数精度。`OccurredAt` 用 UTC 的 RFC 3339 时间，精度为微秒。结果 ID 固定为 `room/epoch/tick`，其中 epoch 为 16 位十六进制。进入 MySQL 的奖励任务可以跨进程重试，由原结果 ID 和内容摘要校验收据。事务提交后的收据代表发奖成功。
 
+匹配票据的 `payload.format_version` 也是 1。它记录发起人、请求条件、队员的账号和角色 ID、等级区间及已发放的 UDP 票据。排队记录的有效期为三分钟，已匹配记录随最早到期的入房票据过期。`batch_id` 在申请创建房间和预留席位前提交，其他节点重试时使用同一批次与建房幂等键。
+
 ## 开服后的变更顺序
 
 1. 追加一份编号 SQL 迁移，例如 `00002_add_character_region.sql`，并将目标表结构版本随对应 Go 版本提交。MySQL DDL 逐条提交，迁移应能安全重试。先用同版本 MySQL 验证从备份恢复和迁移。

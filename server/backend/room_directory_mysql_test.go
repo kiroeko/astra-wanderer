@@ -21,12 +21,12 @@ func TestMySQLRoomHostLeasesAndAtomicPlacement(t *testing.T) {
 	}
 	first, second, duplicate := createHost(lobby), createHost(rand.Text()), createHost(lobby)
 	for _, node := range []*Rooms{first, second} {
-		if err := node.EnableCluster(ctx, store, lobby, key); err != nil {
+		if err := node.EnableCluster(ctx, store, key); err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { node.ReleaseHost(context.Background()) })
 	}
-	if err := duplicate.EnableCluster(ctx, store, lobby, key); !errors.Is(err, ErrConflict) {
+	if err := duplicate.EnableCluster(ctx, store, key); !errors.Is(err, ErrConflict) {
 		t.Fatalf("two incarnations own the same lease: %v", err)
 	}
 	email := strings.ToLower(rand.Text()) + "@example.test"

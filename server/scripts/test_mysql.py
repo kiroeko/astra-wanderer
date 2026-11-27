@@ -86,7 +86,7 @@ def game_host(binary: Path, native: Path, directory: Path, env: dict[str, str], 
     log = directory / f"{node}.log"
     with log.open("wb") as output:
         process = subprocess.Popen([
-            binary, "serve", "-node", node, "-cluster-lobby", "check-lobby",
+            binary, "serve", "-node", node, "-cluster",
             "-http", address, "-udp", "127.0.0.1:0", "-dll", native,
         ], env=env, stdout=output, stderr=output, creationflags=subprocess.CREATE_NO_WINDOW)
         try:
@@ -128,7 +128,50 @@ def check_cluster(directory: Path, native: Path, env: dict[str, str], godot: Pat
             if godot is not None:
                 check_godot(godot, lobby, native, env)
             check_operator_routing(lobby, worker, operator_email, operator_password)
+    check_queue_recovery(exe, native, directory, env)
     print("Dual-process HTTP routing and UDP room verified.")
+
+
+def check_queue_recovery(exe: Path, native: Path, directory: Path, env: dict[str, str]) -> None:
+    def request(origin, path, data=None, token=None, method=None):
+        headers = {"Content-Type": "application/json"}
+        if token is not None:
+            headers["Authorization"] = f"Bearer {token}"
+        encoded = json.dumps(data).encode() if data is not None else None
+        with urlopen(Request(origin + path, data=encoded, headers=headers, method=method), timeout=6) as response:
+            return json.load(response) if response.status != 204 else None
+
+    def create_player(origin, name):
+        email = f"{name}@example.test"
+        password = secrets.token_hex(24)
+        request(origin, "/v1/accounts", {"email": email, "password": password, "display_name": name})
+        session = request(origin, "/v1/sessions", {"email": email, "password": password})["access_token"]
+        character = request(origin, "/v1/characters", {"name": name, "template": "vanguard"}, session)
+        return session, character["id"]
+
+    def enqueue(origin, session, character, region):
+        return request(origin, "/v1/matchmaking", {"mode": "arena", "character_id": character, "region": region}, session)
+
+    with game_host(exe, native, directory, env, "queue-survivor") as survivor:
+        with game_host(exe, native, directory, env, "queue-before-stop") as original:
+            first_session, first_character = create_player(original, "queue-first")
+            queued = enqueue(original, first_session, first_character, "east")
+            if queued["state"] != "queued":
+                raise RuntimeError("the first player should wait in the queue")
+        resumed = request(survivor, "/v1/matchmaking/current", token=first_session)
+        if resumed["state"] != "queued" or resumed["id"] != queued["id"]:
+            raise RuntimeError("the queue entry was lost when its entry node stopped")
+        second_session, second_character = create_player(survivor, "queue-second")
+        if enqueue(survivor, second_session, second_character, "west")["state"] != "queued":
+            raise RuntimeError("players in different matchmaking regions were grouped together")
+        request(survivor, "/v1/matchmaking/current", token=second_session, method="DELETE")
+        second = enqueue(survivor, second_session, second_character, "east")
+        first = request(survivor, "/v1/matchmaking/current", token=first_session)
+        if first["state"] != "matched" or second["state"] != "matched":
+            raise RuntimeError("the surviving process did not finish the match")
+        if first["grant"]["room"]["id"] != second["grant"]["room"]["id"] or first["grant"]["ticket"] == second["grant"]["ticket"]:
+            raise RuntimeError("match recovery produced inconsistent room grants")
+    print("Queue and separate grants survived an abrupt entry-node stop.")
 
 
 def check_godot(executable: Path, origin: str, native: Path, env: dict[str, str]) -> None:

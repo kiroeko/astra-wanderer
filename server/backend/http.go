@@ -59,7 +59,7 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 	api := &API{
 		store: store, rooms: rooms, mux: http.NewServeMux(), logger: options.Logger,
 		origin: options.AdminOrigin, templates: make(map[string]CharacterTemplate, len(options.Templates)),
-		matcher: Matchmaker{rooms: rooms},
+		matcher: Matchmaker{rooms: rooms, store: store},
 		rewards: options.Rewards,
 	}
 	for _, template := range options.Templates {
@@ -109,8 +109,8 @@ func (a *API) Maintain(ctx context.Context) {
 	if err := a.FlushRewards(ctx); err != nil {
 		a.logger.Error("Reward settlement delayed", "error", err)
 	}
-	if a.rooms.directory == nil || a.rooms.node.ID == a.rooms.directory.lobby {
-		a.matcher.Tick(ctx)
+	if err := a.matcher.Tick(ctx); err != nil {
+		a.logger.Warn("Matchmaking delayed", "error", err)
 	}
 }
 
@@ -338,7 +338,6 @@ func (a *API) registerRoomRoutes() {
 		if err := a.rooms.Leave(r.Context(), r.PathValue("room"), character.ID); err != nil {
 			return err
 		}
-		a.matcher.roomLeft(user.ID, r.PathValue("room"))
 		w.WriteHeader(http.StatusNoContent)
 		return nil
 	})

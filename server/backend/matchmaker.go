@@ -3,9 +3,9 @@ package backend
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"slices"
-	"sync"
 	"time"
 
 	netcode "github.com/kiroeko/astra-wanderer/server"
@@ -16,6 +16,9 @@ type MatchRequest struct {
 	PartyID     string `json:"party_id"`
 	CharacterID string `json:"character_id"`
 	RoomID      string `json:"room_id"`
+	Region      string `json:"region,omitempty"`
+	MinPlayers  int    `json:"min_players,omitempty"`
+	MaxLevelGap int    `json:"max_level_gap,omitempty"`
 }
 
 type MatchStatus struct {
@@ -27,95 +30,143 @@ type MatchStatus struct {
 	Grant     *JoinGrant `json:"grant,omitempty"`
 }
 
+type matchData struct {
+	FormatVersion uint32         `json:"format_version"`
+	Leader        string         `json:"leader"`
+	Request       MatchRequest   `json:"request"`
+	Members       []admissionRef `json:"members"`
+	Grants        []JoinGrant    `json:"grants,omitempty"`
+	LowLevel      int            `json:"low_level"`
+	HighLevel     int            `json:"high_level"`
+}
+
 type matchTicket struct {
-	matchID    string
-	request    MatchRequest
-	leader     string
-	characters []Character
-	expires    time.Time
-	grants     []JoinGrant
-	left       []bool
-	failure    string
+	ID, State, Batch string
+	Created, Expires time.Time
+	Data             matchData
+}
+
+func (t *matchTicket) status(slot int) MatchStatus {
+	status := MatchStatus{ID: t.ID, Mode: t.Data.Request.Mode, State: t.State, Players: len(t.Data.Members), ExpiresAt: t.Expires}
+	if t.State == "allocating" {
+		status.State = "queued"
+	} else if t.State == "matched" && slot >= 0 && slot < len(t.Data.Grants) {
+		status.Grant = &t.Data.Grants[slot]
+	}
+	return status
 }
 
 type Matchmaker struct {
 	rooms *Rooms
-	mu    sync.Mutex
-	queue []*matchTicket
+	store *Store
 }
 
-func (m *Matchmaker) submit(ctx context.Context, user Identity, request MatchRequest, store *Store) (MatchStatus, error) {
+func (m *Matchmaker) submit(ctx context.Context, user Identity, request MatchRequest) (MatchStatus, error) {
 	mode, exists := m.rooms.modes[request.Mode]
-	if !exists || request.PartyID != "" && request.CharacterID != "" {
+	capacity := mode.Options.Config.MaxPlayers
+	if !exists || request.PartyID != "" && request.CharacterID != "" ||
+		request.MinPlayers < 0 || request.MinPlayers > capacity || request.MaxLevelGap < 0 || request.MaxLevelGap > 10_000 ||
+		request.Region != "" && !validKey(request.Region, 24) {
 		return MatchStatus{}, ErrInvalid
 	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.expire(time.Now())
-	if ticket, index, err := m.activeTicket(ctx, user.ID); err != nil {
-		return MatchStatus{}, err
-	} else if ticket != nil {
-		if ticket.request == request && ticket.leader == user.ID {
-			return ticket.status(index), nil
+	if request.MinPlayers == 0 {
+		request.MinPlayers = capacity
+	}
+	var result MatchStatus
+	err := m.coordinate(ctx, 1, func() error {
+		if err := m.prune(ctx); err != nil {
+			return err
 		}
-		return MatchStatus{}, ErrConflict
-	}
-	if m.rooms.Draining() {
-		return MatchStatus{}, netcode.ErrRoomLocked
-	}
-	if len(m.queue) >= 1024 {
-		return MatchStatus{}, netcode.ErrRoomBusy
-	}
-	characters, err := matchCharacters(ctx, store, user, request, mode.Options.Config.MaxPlayers)
-	if err != nil {
-		return MatchStatus{}, err
-	}
-	for _, character := range characters {
-		if prior, _, err := m.activeTicket(ctx, character.AccountID); err != nil {
-			return MatchStatus{}, err
-		} else if prior != nil {
-			return MatchStatus{}, ErrConflict
-		}
-	}
-	ticket := &matchTicket{
-		matchID: rand.Text(), request: request, leader: user.ID, characters: characters,
-		expires: time.Now().UTC().Add(3 * time.Minute),
-	}
-	if request.RoomID != "" {
-		room, err := m.rooms.lookup(ctx, request.RoomID)
+		existing, slot, err := m.activeTicket(ctx, user.ID, true)
 		if err != nil {
-			return MatchStatus{}, err
+			return err
 		}
-		if room.Mode != request.Mode {
-			return MatchStatus{}, ErrInvalid
+		if existing != nil {
+			if existing.Data.Leader != user.ID || existing.Data.Request != request {
+				return ErrConflict
+			}
+			result = existing.status(slot)
+			return nil
 		}
-		grants, err := m.rooms.reserveMatch(ctx, room, characters)
+		if m.rooms.directory == nil && m.rooms.Draining() {
+			return netcode.ErrRoomLocked
+		}
+		count, err := m.count(ctx)
 		if err != nil {
-			return MatchStatus{}, err
+			return err
 		}
-		ticket.resolve(grants)
-	}
-	m.queue = append(m.queue, ticket)
-	if request.RoomID == "" {
-		m.match(ctx, request.Mode, mode.Options.Config.MaxPlayers)
-	}
-	_, index := m.byAccount(user.ID)
-	return ticket.status(index), nil
+		if count >= 1024 {
+			return netcode.ErrRoomBusy
+		}
+		characters, err := matchCharacters(ctx, m.store, user.ID, request, capacity)
+		if err != nil {
+			return err
+		}
+		data := matchData{FormatVersion: 1, Leader: user.ID, Request: request, LowLevel: 10_000}
+		for _, character := range characters {
+			if old, _, err := m.activeTicket(ctx, character.AccountID, true); err != nil {
+				return err
+			} else if old != nil {
+				return ErrConflict
+			}
+			level := characterLevel(character)
+			data.Members = append(data.Members, admissionRef{Account: character.AccountID, Character: character.ID})
+			data.LowLevel, data.HighLevel = min(data.LowLevel, level), max(data.HighLevel, level)
+		}
+		if request.MaxLevelGap != 0 && data.HighLevel-data.LowLevel > request.MaxLevelGap {
+			return ErrConflict
+		}
+		now := time.Now().UTC().Truncate(time.Microsecond)
+		ticket := &matchTicket{ID: rand.Text(), State: "queued", Created: now, Expires: now.Add(3 * time.Minute), Data: data}
+		if request.RoomID != "" {
+			room, err := m.rooms.lookup(ctx, request.RoomID)
+			if err != nil {
+				return err
+			}
+			if room.Mode != request.Mode {
+				return ErrInvalid
+			}
+			ticket.State, ticket.Batch = "allocating", ticket.ID
+		}
+		if err := m.insert(ctx, ticket); err != nil {
+			return err
+		}
+		if request.RoomID != "" {
+			if err := m.assign(ctx, []*matchTicket{ticket}, capacity); err != nil {
+				return err
+			}
+		} else if err := m.fill(ctx, request.Mode, capacity, now); err != nil {
+			return err
+		}
+		result, err = m.Current(ctx, user.ID)
+		return err
+	})
+	return result, err
 }
 
-func matchCharacters(ctx context.Context, store *Store, user Identity, request MatchRequest, capacity int) ([]Character, error) {
+func characterLevel(character Character) int {
+	var stats struct {
+		Level int `json:"level"`
+	}
+	if err := json.Unmarshal(character.Save.Data, &stats); err != nil {
+		return 1
+	}
+	return min(max(1, stats.Level), 10_000)
+}
+
+func matchCharacters(ctx context.Context, store *Store, leader string, request MatchRequest, capacity int) ([]Character, error) {
 	if request.PartyID == "" {
-		character, err := store.Character(ctx, user.ID, request.CharacterID)
+		character, err := store.Character(ctx, leader, request.CharacterID)
 		if err != nil {
 			return nil, err
 		}
 		return []Character{character}, nil
 	}
-	party, err := store.PartyFor(ctx, user.ID)
+	party, err := store.PartyFor(ctx, leader)
 	if err != nil {
 		return nil, err
 	}
-	if party == nil || party.ID != request.PartyID || party.LeaderID != user.ID {
+	if party == nil || party.ID != request.PartyID || party.LeaderID != leader {
 		return nil, ErrForbidden
 	}
 	if len(party.Members) > capacity {
@@ -135,174 +186,216 @@ func matchCharacters(ctx context.Context, store *Store, user Identity, request M
 	return characters, nil
 }
 
-func (m *Matchmaker) Tick(ctx context.Context) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.expire(time.Now())
-	if m.rooms.Draining() {
-		return
+func (m *Matchmaker) Tick(ctx context.Context) error {
+	if m.rooms.directory == nil && m.rooms.Draining() {
+		return nil
 	}
-	for _, mode := range m.rooms.Modes() {
-		m.match(ctx, mode.Key, mode.Capacity)
-	}
+	return m.coordinate(ctx, 0, func() error {
+		if err := m.prune(ctx); err != nil {
+			return err
+		}
+		var delayed error
+		for _, mode := range m.rooms.Modes() {
+			delayed = errors.Join(delayed, m.resumeBatch(ctx, mode))
+			delayed = errors.Join(delayed, m.fill(ctx, mode.Key, mode.Capacity, time.Now().UTC()))
+		}
+		return delayed
+	})
 }
 
-func (m *Matchmaker) match(ctx context.Context, mode string, capacity int) {
-	var selected []*matchTicket
-	var characters []Character
-	for _, ticket := range m.queue {
-		if ticket.grants != nil || ticket.failure != "" || ticket.request.Mode != mode || len(characters)+len(ticket.characters) > capacity {
-			continue
-		}
-		selected = append(selected, ticket)
-		characters = append(characters, ticket.characters...)
-		if len(characters) == capacity {
-			break
-		}
+func (m *Matchmaker) resumeBatch(ctx context.Context, mode ModeView) error {
+	var batch string
+	err := m.store.db.QueryRowContext(ctx, `SELECT batch_id FROM match_tickets WHERE match_state = 'allocating'
+		AND mode_key = ? AND retry_at <= UTC_TIMESTAMP(6) ORDER BY retry_at, created_at, id LIMIT 1`, mode.Key).Scan(&batch)
+	if isMissing(err) {
+		return nil
 	}
-	if len(characters) != capacity {
-		return
-	}
-	room, err := m.rooms.allocate(ctx, selected[0].leader, CreateRoom{Name: "匹配房间", Mode: mode, Unlisted: true}, "match-"+selected[0].matchID, true)
 	if err != nil {
-		return
+		return err
+	}
+	tickets, err := m.candidates(ctx, mode.Key, batch)
+	if err != nil || len(tickets) == 0 {
+		return err
+	}
+	return m.assign(ctx, tickets, mode.Capacity)
+}
+
+func (m *Matchmaker) fill(ctx context.Context, mode string, capacity int, now time.Time) error {
+	tickets, err := m.candidates(ctx, mode, "")
+	if err != nil {
+		return err
+	}
+	chosen := chooseMatch(tickets, capacity, now)
+	if len(chosen) == 0 {
+		return nil
+	}
+	if err := m.beginBatch(ctx, chosen); err != nil {
+		return err
+	}
+	return m.assign(ctx, chosen, capacity)
+}
+
+func chooseMatch(tickets []*matchTicket, capacity int, now time.Time) []*matchTicket {
+	const fillWait = 8 * time.Second
+	for first, anchor := range tickets {
+		count := len(anchor.Data.Members)
+		chosen := []*matchTicket{anchor}
+		low, high := anchor.Data.LowLevel, anchor.Data.HighLevel
+		gap, minimum := anchor.Data.Request.MaxLevelGap, anchor.Data.Request.MinPlayers
+		for _, candidate := range tickets[first+1:] {
+			if count == capacity {
+				break
+			}
+			data := candidate.Data
+			if data.Request.Region != anchor.Data.Request.Region || count+len(data.Members) > capacity {
+				continue
+			}
+			newLow, newHigh := min(low, data.LowLevel), max(high, data.HighLevel)
+			newGap := data.Request.MaxLevelGap
+			if gap > 0 && (newGap == 0 || gap < newGap) {
+				newGap = gap
+			}
+			if newGap > 0 && newHigh-newLow > newGap {
+				continue
+			}
+			chosen = append(chosen, candidate)
+			count += len(data.Members)
+			low, high, gap = newLow, newHigh, newGap
+			minimum = max(minimum, data.Request.MinPlayers)
+		}
+		if count == capacity || count >= minimum && now.Sub(anchor.Created) >= fillWait {
+			return chosen
+		}
+	}
+	return nil
+}
+
+func (m *Matchmaker) assign(ctx context.Context, tickets []*matchTicket, capacity int) error {
+	first := tickets[0]
+	request := first.Data.Request
+	characters := make([]Character, 0, capacity)
+	for _, ticket := range tickets {
+		fresh, err := matchCharacters(ctx, m.store, ticket.Data.Leader, ticket.Data.Request, capacity)
+		if err != nil {
+			return m.assignmentFailed(ctx, first, RoomView{}, err)
+		}
+		if len(fresh) != len(ticket.Data.Members) {
+			return m.assignmentFailed(ctx, first, RoomView{}, ErrConflict)
+		}
+		for slot, character := range fresh {
+			if ticket.Data.Members[slot] != (admissionRef{Account: character.AccountID, Character: character.ID}) {
+				return m.assignmentFailed(ctx, first, RoomView{}, ErrConflict)
+			}
+		}
+		characters = append(characters, fresh...)
+	}
+
+	var room RoomView
+	var err error
+	if request.RoomID == "" {
+		room, err = m.rooms.allocate(ctx, first.Data.Leader,
+			CreateRoom{Name: "匹配房间", Mode: request.Mode, Unlisted: true}, "match-"+first.Batch, true)
+	} else {
+		room, err = m.rooms.lookup(ctx, request.RoomID)
+	}
+	if err != nil {
+		return m.assignmentFailed(ctx, first, room, err)
+	}
+	if room.Mode != request.Mode {
+		return m.assignmentFailed(ctx, first, room, ErrInvalid)
 	}
 	grants, err := m.rooms.reserveMatch(ctx, room, characters)
 	if err != nil {
-		m.rooms.closeAllocated(ctx, room)
-		// Invalid member placement requires a fresh request, while pressure may clear.
-		if errors.Is(err, ErrConflict) || errors.Is(err, netcode.ErrIdentityInUse) || errors.Is(err, ErrInvalid) || errors.Is(err, ErrForbidden) {
-			for _, ticket := range selected {
-				ticket.failure = "placement_conflict"
-			}
+		return m.assignmentFailed(ctx, first, room, err)
+	}
+	return m.complete(ctx, tickets, grants)
+}
+
+func (m *Matchmaker) assignmentFailed(ctx context.Context, first *matchTicket, room RoomView, cause error) error {
+	if errors.Is(cause, ErrNotFound) || errors.Is(cause, ErrConflict) || errors.Is(cause, ErrInvalid) ||
+		errors.Is(cause, ErrForbidden) || errors.Is(cause, netcode.ErrRoomFull) ||
+		errors.Is(cause, netcode.ErrIdentityInUse) || errors.Is(cause, netcode.ErrRoomClosed) ||
+		first.Data.Request.RoomID != "" && errors.Is(cause, netcode.ErrRoomLocked) {
+		if first.Data.Request.RoomID == "" && room.ID != "" {
+			m.rooms.closeAllocated(ctx, room)
 		}
-		return
+		_, err := m.store.db.ExecContext(ctx, `UPDATE match_tickets SET match_state = 'failed' WHERE batch_id = ? AND match_state = 'allocating'`, first.Batch)
+		return errors.Join(cause, err)
 	}
-	for _, ticket := range selected {
-		count := len(ticket.characters)
-		ticket.resolve(grants[:count])
-		grants = grants[count:]
+	_, err := m.store.db.ExecContext(ctx, `UPDATE match_tickets SET retry_at = UTC_TIMESTAMP(6) + INTERVAL 2 SECOND
+		WHERE batch_id = ? AND match_state = 'allocating'`, first.Batch)
+	return errors.Join(cause, err)
+}
+
+func (m *Matchmaker) activeTicket(ctx context.Context, account string, clearReleased bool) (*matchTicket, int, error) {
+	ticket, slot, err := m.ticketFor(ctx, account)
+	if ticket == nil || err != nil || ticket.State != "matched" {
+		return ticket, slot, err
 	}
+	if slot >= len(ticket.Data.Grants) {
+		return nil, 0, ErrInvalid
+	}
+	grant := ticket.Data.Grants[slot]
+	var held bool
+	if m.rooms.directory != nil {
+		held, err = m.rooms.directory.hasSeat(ctx, grant.Room.ID, grant.Character)
+	} else if room, found := m.rooms.network.Room(grant.Room.ID); found {
+		held = slices.ContainsFunc(room.Members(), func(member netcode.RoomMember) bool { return member.Principal == grant.Character })
+	}
+	if err != nil {
+		return nil, 0, err
+	}
+	if held {
+		return ticket, slot, nil
+	}
+	if clearReleased {
+		_, err = m.store.db.ExecContext(ctx, `DELETE FROM match_ticket_members WHERE account_id = ? AND ticket_id = ?`, account, ticket.ID)
+	}
+	return nil, 0, err
 }
 
 func (m *Matchmaker) Current(ctx context.Context, account string) (MatchStatus, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.expire(time.Now())
-	if ticket, index, err := m.activeTicket(ctx, account); err != nil {
+	ticket, slot, err := m.activeTicket(ctx, account, false)
+	if err != nil {
 		return MatchStatus{}, err
-	} else if ticket != nil {
-		return ticket.status(index), nil
 	}
-	return MatchStatus{State: "idle"}, nil
+	if ticket == nil {
+		return MatchStatus{State: "idle"}, nil
+	}
+	return ticket.status(slot), nil
 }
 
 func (m *Matchmaker) Cancel(ctx context.Context, account string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.expire(time.Now())
-	ticket, _, err := m.activeTicket(ctx, account)
-	if err != nil {
+	return m.coordinate(ctx, 1, func() error {
+		ticket, _, err := m.activeTicket(ctx, account, true)
+		if ticket == nil || err != nil {
+			return err
+		}
+		if ticket.State == "matched" || ticket.State == "allocating" {
+			return ErrConflict
+		}
+		_, err = m.store.db.ExecContext(ctx, `DELETE FROM match_tickets WHERE id = ?`, ticket.ID)
 		return err
-	}
-	if ticket == nil {
-		return nil
-	}
-	if ticket.grants != nil {
-		return ErrConflict
-	}
-	m.queue = slices.DeleteFunc(m.queue, func(item *matchTicket) bool { return ticket == item })
-	return nil
-}
-
-func (m *Matchmaker) activeTicket(ctx context.Context, account string) (*matchTicket, int, error) {
-	ticket, index := m.byAccount(account)
-	if ticket == nil || ticket.grants == nil {
-		return ticket, index, nil
-	}
-	grant := ticket.grants[index]
-	if grant.Room.Node.ID != m.rooms.node.ID {
-		held, err := m.rooms.directory.hasSeat(ctx, grant.Room.ID, grant.Character)
-		if err != nil {
-			return nil, -1, err
-		}
-		if !held {
-			ticket.left[index] = true
-			return nil, -1, nil
-		}
-	}
-	return ticket, index, nil
-}
-
-func (m *Matchmaker) byAccount(account string) (*matchTicket, int) {
-	for _, ticket := range m.queue {
-		for index, character := range ticket.characters {
-			if character.AccountID == account && (ticket.left == nil || !ticket.left[index]) {
-				return ticket, index
-			}
-		}
-	}
-	return nil, -1
-}
-
-func (m *Matchmaker) expire(now time.Time) {
-	m.queue = slices.DeleteFunc(m.queue, func(ticket *matchTicket) bool {
-		if !now.Before(ticket.expires) {
-			return true
-		}
-		if ticket.grants == nil {
-			return false
-		}
-		room := ticket.grants[0].Room
-		if room.Node.ID == m.rooms.node.ID {
-			if _, err := m.rooms.Get(room.ID); err != nil {
-				return true
-			}
-		}
-		return !slices.Contains(ticket.left, false)
 	})
 }
 
-func (m *Matchmaker) roomLeft(account, room string) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if ticket, index := m.byAccount(account); ticket != nil && ticket.grants != nil && ticket.grants[index].Room.ID == room {
-		ticket.left[index] = true
-	}
-}
-
-// A party edit invalidates queued membership. A confirmed match already
-// belongs to individual reserved players and is released through the room API.
-func (m *Matchmaker) editParty(partyID string, edit func() error) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if err := edit(); err != nil {
-		return err
-	}
-	m.queue = slices.DeleteFunc(m.queue, func(ticket *matchTicket) bool {
-		return ticket.request.PartyID == partyID && ticket.grants == nil
-	})
-	return nil
-}
-
-func (t *matchTicket) resolve(grants []JoinGrant) {
-	t.grants = grants
-	t.left = make([]bool, len(grants))
-	for _, grant := range grants {
-		if grant.ExpiresAt.Before(t.expires) {
-			t.expires = grant.ExpiresAt
+func (m *Matchmaker) editParty(ctx context.Context, id string, edit func() error) error {
+	return m.coordinate(ctx, 1, func() error {
+		if err := m.prune(ctx); err != nil {
+			return err
 		}
-	}
-}
-
-func (t *matchTicket) status(index int) MatchStatus {
-	status := MatchStatus{ID: t.matchID, Mode: t.request.Mode, State: "queued", Players: len(t.characters), ExpiresAt: t.expires}
-	if t.failure != "" {
-		status.State = "failed"
-	}
-	if t.grants != nil && index >= 0 {
-		grant := t.grants[index]
-		status.State, status.Grant = "matched", &grant
-	}
-	return status
+		var allocating int
+		if err := m.store.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM match_tickets WHERE party_id = ? AND match_state = 'allocating'`, id).
+			Scan(&allocating); err != nil {
+			return err
+		}
+		if allocating != 0 {
+			return netcode.ErrRoomBusy
+		}
+		if err := edit(); err != nil {
+			return err
+		}
+		_, err := m.store.db.ExecContext(ctx, `DELETE FROM match_tickets WHERE party_id = ? AND match_state = 'queued'`, id)
+		return err
+	})
 }

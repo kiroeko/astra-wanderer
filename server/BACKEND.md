@@ -30,7 +30,7 @@ React 运营台是独立的 `admin/` 项目，通过 Go 提供的管理 HTTP API
 
 - [x] MySQL 角色基础属性与地图位置接入 C++，权威位置写回并跨宿主重登恢复
 - [x] 八人实际地图和多 NPC，视野变化、弱网与命中历史验证
-- [ ] 空闲房回收、跨节点创建与匹配故障恢复
+- [x] 空闲房回收、跨节点创建与匹配故障恢复
 - [ ] GNS 公网认证、部署及 MySQL 备份恢复验证
 - [ ] Godot 好友、聊天通知、背包、交易与排行榜入口
 - [ ] 运营角色存档与资产审查、奖励收据和幂等补发
@@ -57,7 +57,7 @@ go run ./cmd/astra serve
 
 HTTP 使用 `/v1`。客户端注册 `POST /v1/accounts`，用 `POST /v1/sessions` 登录，再以 `Authorization: Bearer <access_token>` 调用角色和房间接口。用 `GET /v1/templates` 查询可用角色模板，用 `POST /v1/characters` 创建并用 `GET /v1/characters` 选角色。`GET /v1/rooms` 列出房间，`POST /v1/rooms` 新建房间。`POST /v1/rooms/{room}/reservations` 接受 `character_id`，返回 UDP 地址、房间 ID 和 Base64URL 票据。UDP `Join.ticket` 使用解码后的原始字节。主动离房通过 `DELETE /v1/rooms/{room}/members/{character}`，断线则沿用 UDP 重连凭证。HTTP 可用性检查使用 `/healthz` 和 `/readyz`。持久化格式见 [数据协议](DATA.md)。
 
-队伍和邀请保存在 MySQL。客户端用 `POST /v1/presence` 续期在线状态，未续期的会话在 45 秒后离线。队长可通过 `POST /v1/matchmaking` 提交已选角色、在线且准备好的整队。给出 `room_id` 时整队预留指定房间，留空时按玩法等候玩家或其他队伍。队员各自通过 `GET /v1/matchmaking/current` 取自己的票据。排队阶段可取消，匹配成功后按普通房间规则离开。
+队伍和邀请保存在 MySQL。客户端用 `POST /v1/presence` 续期在线状态，未续期的会话在 45 秒后离线。队长可通过 `POST /v1/matchmaking` 提交已选角色、在线且准备好的整队。给出 `room_id` 时整队预留指定房间，留空时按玩法等候玩家或其他队伍。可选 `region` 将队伍匹配到同地区组，`max_level_gap` 限制组内最高和最低角色存档等级之差。设置 `min_players` 后，在至少等待八秒且已到所选人数时可开局。队员各自通过 `GET /v1/matchmaking/current` 取自己的票据。排队阶段可取消，匹配成功后按普通房间规则离开。
 
 演武场根据 C++ 权威击倒事件发放金币和徽章。房间 ID、`epoch` 与结算 tick 组成结果 ID。待结算奖励先写入 MySQL，后续事务写入收据并更新所有获奖角色的余额和道具。服务启动后可继续处理已入库的待结算奖励。客户端通过角色的 `/inventory`、`/rewards` 查看已确认的结果。交易使用角色的 `/trades` 发起报价，目标角色所属账号可接受，发起者可取消。报价请求需要 `Idempotency-Key`。接受交易在同一事务里转移道具和金币。
 
@@ -87,15 +87,15 @@ go test -run '^TestEightPlayersAndBoundedQueues$' -bench '^BenchmarkRoomTickEigh
 
 ## 多节点房间
 
-各进程使用同一个 MySQL 数据库与 `ASTRA_CLUSTER_KEY`，给每个进程唯一的 `-node`，并给所有进程设置相同的 `-cluster-lobby`。共享密钥至少 32 字节。分别在两个终端执行以下命令即可在本机启动两个节点。
+各进程使用同一个 MySQL 数据库与 `ASTRA_CLUSTER_KEY`，带上 `-cluster`，并给每个进程唯一的 `-node`。共享密钥至少 32 字节。分别在两个终端执行以下命令即可在本机启动两个节点。
 
 ```powershell
-go run ./cmd/astra serve -node lobby -cluster-lobby lobby
-go run ./cmd/astra serve -node arena-worker -cluster-lobby lobby -http 127.0.0.1:7081 -udp 127.0.0.1:7001
+go run ./cmd/astra serve -node lobby -cluster
+go run ./cmd/astra serve -node arena-worker -cluster -http 127.0.0.1:7081 -udp 127.0.0.1:7001
 ```
 
-客户端可以通过任一入口请求房间与大厅操作。创建房间时优先选择房间数较少的可用宿主，房间数相同优先选接收请求的节点。入口遇到节点不可用或已满时会用相同幂等键试下一个宿主。端口和地址使用宿主回传的 `node.udp`，HTTP 保持使用原入口。各节点每两秒更新目录。席位事务确保一个角色在整个集群中最多占用一个席位。排队和队伍匹配请求集中到配置的大厅节点，指定房间的整队预留送到房间宿主。运营台可选择并操作各节点。
+客户端可以通过任一入口请求房间与大厅操作。创建房间时优先选择房间数较少的可用宿主，房间数相同优先选接收请求的节点。入口遇到节点不可用或已满时会用相同幂等键试下一个宿主。端口和地址使用宿主回传的 `node.udp`，HTTP 保持使用原入口。各节点每两秒更新目录。席位事务确保一个角色在整个集群中最多占用一个席位。匹配票据和已确定的匹配批次保存在 MySQL。各节点通过数据库会话锁协调修改，入口节点退出后其他节点可以继续处理原来的队列。指定房间的整队预留直接送到该房间的宿主。运营台可选择并操作各节点。
 
 普通房间空闲五分钟后回收，自动匹配房间的空闲期限为一分钟。活跃连接、重连席位和未过期的占位都算作房间占用。
 
-节点靠 12 秒 MySQL 租约注册。宿主失去租约后停止模拟，目录与角色席位随租约过期回收。断线重连使用原宿主和房间实例的令牌。宿主进程故障会结束该实例，玩家可以使用同一角色加入新房间。匹配队列随大厅进程生命周期保留。跨机器部署时给节点配置互相可访问的 `-public-api` HTTPS 源，再提供客户端可达的 `-public-udp`。
+节点靠 12 秒 MySQL 租约注册。宿主失去租约后停止模拟，目录与角色席位随租约过期回收。断线重连使用原宿主和房间实例的令牌。宿主进程故障会结束该实例，玩家可以使用同一角色加入新房间。跨机器部署时给节点配置互相可访问的 `-public-api` HTTPS 源，再提供客户端可达的 `-public-udp`。

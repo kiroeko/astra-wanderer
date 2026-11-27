@@ -116,6 +116,34 @@ CREATE TABLE IF NOT EXISTS party_invites (
     FOREIGN KEY (target_id) REFERENCES accounts(id)
 ) ENGINE=InnoDB;
 
+CREATE TABLE IF NOT EXISTS match_tickets (
+    id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+    mode_key VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    party_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL,
+    batch_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL,
+    match_state VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    payload JSON NOT NULL,
+    created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    expires_at DATETIME(6) NOT NULL,
+    retry_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    INDEX match_queue (match_state, mode_key, created_at, id),
+    INDEX match_batch (batch_id, match_state),
+    INDEX match_party (party_id, match_state),
+    INDEX match_expiry (expires_at),
+    INDEX match_retry (match_state, retry_at),
+    CHECK (match_state IN ('queued', 'allocating', 'matched', 'failed'))
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS match_ticket_members (
+    account_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+    ticket_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    slot TINYINT UNSIGNED NOT NULL,
+    UNIQUE KEY match_ticket_slot (ticket_id, slot),
+    FOREIGN KEY (ticket_id) REFERENCES match_tickets(id) ON DELETE CASCADE,
+    FOREIGN KEY (account_id) REFERENCES accounts(id),
+    CHECK (slot < 64)
+) ENGINE=InnoDB;
+
 CREATE TABLE IF NOT EXISTS wallets (
     character_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
     gold BIGINT NOT NULL DEFAULT 0,

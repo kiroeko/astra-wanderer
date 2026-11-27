@@ -99,7 +99,8 @@ func serve(args []string, logger *slog.Logger) error {
 	publicUDP := flags.String("public-udp", "", "UDP endpoint advertised to clients")
 	adminOrigin := flags.String("admin-origin", "", "trusted browser origin for the separate operator app")
 	nodeID := flags.String("node", "local", "room host identifier")
-	clusterLobby := flags.String("cluster-lobby", "", "ID of the shared matchmaking node, enables the MySQL room directory")
+	cluster := flags.Bool("cluster", false, "enable the shared MySQL room directory")
+	clusterLobby := flags.String("cluster-lobby", "", "legacy flag for enabling the shared MySQL room directory")
 	directIP := flags.Bool("direct-ip", false, "allow encrypted direct-IP UDP on a trusted LAN")
 	dll := flags.String("dll", "", "path to astra_native.dll")
 	cert := flags.String("tls-cert", "", "HTTP TLS certificate file")
@@ -197,8 +198,8 @@ func serve(args []string, logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	if *clusterLobby != "" {
-		if err := rooms.EnableCluster(startup, store, *clusterLobby, os.Getenv("ASTRA_CLUSTER_KEY")); err != nil {
+	if *cluster || *clusterLobby != "" {
+		if err := rooms.EnableCluster(startup, store, os.Getenv("ASTRA_CLUSTER_KEY")); err != nil {
 			return fmt.Errorf("register room host: %w", err)
 		}
 		defer func() {

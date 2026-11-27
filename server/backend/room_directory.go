@@ -25,7 +25,6 @@ var errHostUnavailable = errors.New("room host is unavailable")
 type roomDirectory struct {
 	store       *Store
 	node        Node
-	lobby       string
 	incarnation string
 	key         [32]byte
 	deadline    atomic.Pointer[time.Time]
@@ -33,16 +32,16 @@ type roomDirectory struct {
 }
 
 // EnableCluster acquires this process's host lease before starting its HTTP
-// and UDP listeners. All hosts share a database and use a single lobby ID.
-func (r *Rooms) EnableCluster(ctx context.Context, store *Store, lobby, key string) error {
-	if r.directory != nil || store == nil || !validKey(lobby, 64) || len(key) < 32 || len(key) > 256 ||
+// and UDP listeners. All hosts share a database and a host credential.
+func (r *Rooms) EnableCluster(ctx context.Context, store *Store, key string) error {
+	if r.directory != nil || store == nil || len(key) < 32 || len(key) > 256 ||
 		!validHostOrigin(r.node.API) {
 		return ErrInvalid
 	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = nil
 	d := &roomDirectory{
-		store: store, node: r.node, lobby: lobby, incarnation: rand.Text(), key: sha256.Sum256([]byte(key)),
+		store: store, node: r.node, incarnation: rand.Text(), key: sha256.Sum256([]byte(key)),
 		client: &http.Client{Transport: transport, Timeout: 4 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		}},

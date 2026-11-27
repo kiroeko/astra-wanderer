@@ -278,12 +278,7 @@ func (a *API) dashboard(r *http.Request) (Dashboard, error) {
 		}
 		data.PendingRewards += int(a.rewards.unstaged.Load())
 	}
-	a.matcher.mu.Lock()
-	for _, item := range a.matcher.queue {
-		if item.grants == nil && item.failure == "" && time.Now().Before(item.expires) {
-			data.QueuedGroups++
-		}
-	}
-	a.matcher.mu.Unlock()
-	return data, nil
+	count, err := a.matcher.count(r.Context())
+	data.QueuedGroups = count
+	return data, err
 }
