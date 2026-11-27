@@ -100,6 +100,7 @@ void same_tick_ko() {
 
 void stats_drive_movement_reach_and_health() {
     ArenaConfig config;
+    config.player.max_health = 100;
     config.npc.spawn = {1'500, 0};
     config.npc.move_units_per_tick = 0;
     config.npc.melee.range = 0;
@@ -129,6 +130,26 @@ void stats_drive_movement_reach_and_health() {
             "A caller must be able to inspect and remove an arena buff.");
     require(arena.snapshot().player.health == 60 && arena.snapshot().player.max_health == 100,
             "Restoring maximum health must preserve current damage.");
+}
+
+void player_survives_fifteen_seconds_in_melee_range() {
+    ArenaConfig config;
+    config.npc.spawn = config.player.spawn;
+    Arena arena(config);
+
+    for (Tick elapsed = 0; elapsed < 15 * ticks_per_second; ++elapsed) {
+        arena.step();
+    }
+
+    const auto player = arena.snapshot().player;
+    require(player.max_health == 200 && player.health == 32,
+            "A stationary player must survive fifteen seconds of uninterrupted NPC melee.");
+
+    // Also cover fifteen seconds measured from the first impact, after the opening windup.
+    for (Tick elapsed = 0; elapsed <= config.npc.melee.windup_ticks; ++elapsed) {
+        arena.step();
+    }
+    require(arena.snapshot().player.health == 24, "The player must still be alive fifteen seconds after the first hit.");
 }
 
 void arena_consumes_character_instances() {
@@ -277,5 +298,6 @@ int main() {
     replay_default_fight();
     two_players_share_one_enemy();
     departing_player_cancels_targeted_windup();
+    player_survives_fifteen_seconds_in_melee_range();
     std::cout << "Astra arena checks passed.\n";
 }

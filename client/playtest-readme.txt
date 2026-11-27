@@ -8,7 +8,7 @@ Astra Wanderer 双人演武场
 两台电脑各打开 AstraWanderer.exe，输入主机局域网 IP 和端口，例如 192.168.1.20:7000。房间名为 arena。玩家一使用 local-player，玩家二使用 local-player-2。如果 Windows 防火墙询问，给主机上的 UDP 试玩服务端放行专用网络。
 
 WASD 或方向键移动。空格或 J 近战。Q 增伤。
-两位玩家攻击同一个演武人偶。关闭并重新启动本机联机试玩会开一场新的演练。
+两位玩家各有 200 点生命，一起攻击同一个演武人偶。胜负结算后，任一玩家点击「再来一场」或按 R，就能在原房间一起开始下一场。
 
 第三方组件
 Godot Engine — https://godotengine.org/license/

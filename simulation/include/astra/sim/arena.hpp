@@ -44,7 +44,7 @@ struct FighterConfig {
 };
 
 struct ArenaConfig {
-    FighterConfig player{};
+    FighterConfig player{.max_health = 200};
     FighterConfig npc{
         .spawn = {3 * units_per_tile, 0},
         .move_units_per_tick = 50,

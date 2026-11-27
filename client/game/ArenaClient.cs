@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Net;
 using System.Text;
 using Astra.Network;
@@ -12,7 +13,7 @@ public partial class ArenaClient : Node2D
     private const float TilePixels = 82;
     private const float GroundDepth = 0.74f;
 
-    private enum ArenaAction : uint { Melee = 1, AttackBuff = 2 }
+    private enum ArenaAction : uint { Melee = 1, AttackBuff = 2, Restart = 3 }
     private enum ArenaEvent : uint { Windup = 1, Hit = 2, Miss = 3 }
 
     private ArenaHud _hud = null!;
@@ -25,6 +26,9 @@ public partial class ArenaClient : Node2D
     private ClientState _previousState;
     private readonly Dictionary<ulong, ArenaAction> _pending = new();
     private bool _sessionFinished;
+    private bool _restartPending;
+    private uint? _roundRevision;
+    private ulong _roundSnapshotTick;
     private uint _teammateId;
 
     public override void _Ready()
@@ -38,6 +42,7 @@ public partial class ArenaClient : Node2D
         _hud.LeaveRequested += Leave;
         _hud.AttackRequested += () => QueueAction(ArenaAction.Melee);
         _hud.BuffRequested += () => QueueAction(ArenaAction.AttackBuff);
+        _hud.RestartRequested += RequestRestart;
         RegisterInput();
         ReadLaunchArguments();
     }
@@ -62,6 +67,8 @@ public partial class ArenaClient : Node2D
             QueueAction(ArenaAction.Melee);
         if (Input.IsActionJustPressed("arena_buff"))
             QueueAction(ArenaAction.AttackBuff);
+        if (Input.IsActionJustPressed("arena_restart"))
+            RequestRestart();
 
         ApplyNotices();
         _hud.TickFeedback(delta);
@@ -95,6 +102,9 @@ public partial class ArenaClient : Node2D
                 _client = new GameClient(new ClientOptions { AllowDirectIp = IsPlaytestAddress(endpoint.Address) });
                 _pending.Clear();
                 _sessionFinished = false;
+                _restartPending = false;
+                _roundRevision = null;
+                _roundSnapshotTick = 0;
                 _player.ResetTo(Vector2.Zero);
                 _teammateId = 0;
                 _teammate.Hide();
@@ -137,6 +147,7 @@ public partial class ArenaClient : Node2D
                 break;
             case ClientState.Active:
                 _sessionFinished = false;
+                _restartPending = false;
                 _hud.ShowArena(_lastJoin.Room);
                 break;
             case ClientState.Disconnected:
@@ -167,17 +178,28 @@ public partial class ArenaClient : Node2D
         var client = _client!;
         if (!client.TryRenderLocal(out var local))
             return;
-        _player.ApplyState(local, Project(local.X, local.Z), movement);
+
+        var roundChanged = _roundRevision is uint previous && previous != local.State.MotionRevision;
+        _roundRevision = local.State.MotionRevision;
+        var playerPosition = Project(local.X, local.Z);
+        if (roundChanged)
+        {
+            _roundSnapshotTick = client.LatestTick;
+            _restartPending = false;
+            _pending.Clear();
+            _hud.ClearFeedback();
+            _player.ResetTo(playerPosition);
+        }
+        _player.ApplyState(local, playerPosition, movement);
         _hud.UpdatePlayer(local.State);
 
-        if (client.TryRenderRemote(DummyId, out var enemy))
-            _dummy.ApplyState(enemy, Project(enemy.X, enemy.Z));
         var targetDefeated = false;
         ActorState? teammate = null;
         foreach (var actor in client.LatestActors)
         {
             if (actor.Id == DummyId)
             {
+                ApplyRemote(_dummy, actor, roundChanged);
                 _hud.UpdateTarget(actor);
                 targetDefeated = actor.Health <= 0;
             }
@@ -186,22 +208,25 @@ public partial class ArenaClient : Node2D
                 teammate = actor;
             }
         }
-        UpdateTeammate(teammate);
+        UpdateTeammate(teammate, roundChanged);
         var teammateAlive = teammate is { Health: > 0 };
         _sessionFinished = targetDefeated || local.State.Health <= 0 && !teammateAlive;
-        _hud.UpdateOutcome(targetDefeated ? "演练胜利" :
-            _sessionFinished ? "演练结束" : local.State.Health <= 0 ? "已倒下 · 观战" : null);
+        var outcome = targetDefeated ? "演练胜利" :
+            _sessionFinished ? "演练结束" : local.State.Health <= 0 ? "已倒下 · 观战" : null;
+        _hud.UpdateOutcome(outcome, _sessionFinished, _restartPending);
 
         var focus = local.State.Health <= 0 && teammateAlive && _teammate.Visible ? _teammate.Position : _player.Position;
         var offset = (_dummy.Position - focus) * 0.34f;
         _camera.Position = focus + offset.LimitLength(118) - new Vector2(0, 20);
+        if (roundChanged)
+            _camera.ResetSmoothing();
         _hud.UpdateRoomStatus(client.RoundTripMilliseconds, teammate.HasValue ? 2 : 1);
         _hud.SetMeleeEnabled(!_sessionFinished && local.State.Health > 0 &&
             local.State.AttackImpactTick == 0 && local.State.AttackReadyTick <= client.LatestTick);
         _hud.SetBuffEnabled(!_sessionFinished && local.State.Health > 0);
     }
 
-    private void UpdateTeammate(ActorState? teammate)
+    private void UpdateTeammate(ActorState? teammate, bool roundChanged)
     {
         if (teammate is not { } actor)
         {
@@ -209,16 +234,19 @@ public partial class ArenaClient : Node2D
             _teammate.Hide();
             return;
         }
-        if (_teammateId != actor.Id)
-        {
-            _teammateId = actor.Id;
-            _teammate.ResetTo(Project(actor.Position.X, actor.Position.Z));
-        }
-        if (_client!.TryRenderRemote(actor.Id, out var remote))
-        {
-            _teammate.ApplyState(remote, Project(remote.X, remote.Z));
-            _teammate.Show();
-        }
+        ApplyRemote(_teammate, actor, roundChanged || _teammateId != actor.Id);
+        _teammateId = actor.Id;
+        _teammate.Show();
+    }
+
+    private void ApplyRemote(ArenaFighter fighter, ActorState state, bool reset)
+    {
+        var pose = _client!.TryRenderRemote(state.Id, out var delayed) && delayed.State.MotionRevision == state.MotionRevision
+            ? delayed : new RenderActor(state, state.Position.X, state.Position.Z);
+        var position = Project(pose.X, pose.Z);
+        if (reset)
+            fighter.ResetTo(position);
+        fighter.ApplyState(pose, position);
     }
 
     private void QueueAction(ArenaAction action)
@@ -227,8 +255,25 @@ public partial class ArenaClient : Node2D
             return;
         if (action == ArenaAction.Melee && (local.State.AttackImpactTick != 0 || local.State.AttackReadyTick > _client.LatestTick))
             return;
-        if (_client.TryQueueAction((uint)action, [], out var sequence))
-            _pending.Add(sequence, action);
+        TryQueueRoundAction(action);
+    }
+
+    private void RequestRestart()
+    {
+        if (_sessionFinished && !_restartPending && TryQueueRoundAction(ArenaAction.Restart))
+            _restartPending = true;
+    }
+
+    private bool TryQueueRoundAction(ArenaAction action)
+    {
+        if (_client is null || _roundRevision is not uint revision)
+            return false;
+        Span<byte> payload = stackalloc byte[4];
+        BinaryPrimitives.WriteUInt32LittleEndian(payload, revision);
+        if (!_client.TryQueueAction((uint)action, payload, out var sequence))
+            return false;
+        _pending.Add(sequence, action);
+        return true;
     }
 
     private void ApplyNotices()
@@ -237,6 +282,12 @@ public partial class ArenaClient : Node2D
         {
             if (!_pending.Remove(receipt.Sequence, out var action))
                 continue;
+            if (action == ArenaAction.Restart)
+            {
+                if (receipt.Code != ResultCode.Applied)
+                    _restartPending = false;
+                continue;
+            }
             if (receipt.Code == ResultCode.Applied && action == ArenaAction.AttackBuff)
             {
                 _player.ShowBuff();
@@ -250,6 +301,8 @@ public partial class ArenaClient : Node2D
 
         foreach (var notice in _client.Events)
         {
+            if (notice.Tick < _roundSnapshotTick)
+                continue;
             var source = Fighter(notice.Source);
             var target = Fighter(notice.Target);
             if (source is null || target is null)
@@ -327,6 +380,7 @@ public partial class ArenaClient : Node2D
         AddKeys("arena_down", Key.S, Key.Down);
         AddKeys("arena_attack", Key.Space, Key.J);
         AddKeys("arena_buff", Key.Q);
+        AddKeys("arena_restart", Key.R);
     }
 
     private static void AddKeys(string action, params Key[] keys)

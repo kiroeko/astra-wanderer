@@ -49,7 +49,9 @@ cmake --build server/out/bridge --config Release --target astra_native
 
 Godot C# 项目引用 [Astra.Network.csproj](../client/network/Astra.Network/Astra.Network.csproj)，首次连接前调用 `GameClient.LoadNativeLibrary(absoluteDllPath)`。在 Godot 编辑器里，可先将 DLL 放入项目的 `native` 目录，用 `ProjectSettings.GlobalizePath("res://native/astra_native.dll")` 取得路径。Windows 导出时，DLL 作为外部文件随程序交付。
 
-主线程调用 `Connect("127.0.0.1:7000", "arena", "local-player"u8)` 并每帧调用 `Update(direction)`。本地模式使用 `new ClientOptions { AllowDirectIp = true }`。方向使用 `-1/0/1` 两轴，渲染从 `TryRenderLocal` 和 `TryRenderRemote` 取位置，地图一格为 1000 个逻辑单位。用 `TryQueueAction` 提交动作，在每帧 `Update` 之后读取 `Results` 和 `Events`。Arena 的动作 `1` 为近战，`2` 为增伤 Buff，两者都使用空 payload。战斗事件 `1–4` 依次表示发起、命中、落空和击倒。
+主线程调用 `Connect("127.0.0.1:7000", "arena", "local-player"u8)` 并每帧调用 `Update(direction)`。本地模式使用 `new ClientOptions { AllowDirectIp = true }`。方向使用 `-1/0/1` 两轴，渲染从 `TryRenderLocal` 和 `TryRenderRemote` 取位置，地图一格为 1000 个逻辑单位。用 `TryQueueAction` 提交动作，在每帧 `Update` 之后读取 `Results` 和 `Events`。战斗事件 `1–4` 依次表示发起、命中、落空和击倒。
+
+Arena 的动作 `1` 为近战，`2` 为增伤 Buff，`3` 为重开。客户端将快照的 `motion_revision` 作为四字节小端整数写入动作 payload。近战和增伤也接受空载荷。重开仅在 NPC 倒下或所有玩家倒下时受理。同一场演练的有效重开只执行一次，复原各角色状态并递增 `motion_revision`。玩家席位、连接和房间 tick 继续使用原来的状态。
 
 `GameClient.Reconnect()` 会携带同一个席位的令牌，并重发当前客户端实例的未确认指令。`CopyResumeToken()` 可用于跨进程暂存席位凭证。网络事件供表现使用，断线之后由最新基线恢复状态。
 

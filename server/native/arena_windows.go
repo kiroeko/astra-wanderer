@@ -3,6 +3,7 @@
 package native
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"slices"
@@ -14,6 +15,7 @@ import (
 const (
 	ArenaMelee          = 1
 	ArenaAttackBuff     = 2
+	ArenaRestart        = 3
 	ArenaNPC            = netcode.ActorID(1 << 31)
 	ArenaPlayerCapacity = 2
 )
@@ -63,11 +65,22 @@ func (lib *Library) NewArena(initial []byte) (netcode.World, error) {
 }
 
 func (a *arena) reset() error {
-	a.Close()
-	a.handle, _, _ = a.lib.arenaCreate.Call()
-	if a.handle == 0 {
+	handle, _, _ := a.lib.arenaCreate.Call()
+	if handle == 0 {
 		return errors.New("cannot create C++ arena")
 	}
+	for seat, player := range a.players {
+		if player == 0 {
+			continue
+		}
+		status, _, _ := a.lib.arenaSetPlayer.Call(handle, uintptr(seat), 1)
+		if int32(status) < 0 {
+			a.lib.arenaDestroy.Call(handle)
+			return errors.New("cannot restore a C++ arena seat")
+		}
+	}
+	a.Close()
+	a.handle = handle
 	return nil
 }
 
@@ -85,12 +98,20 @@ func (a *arena) Close() error {
 }
 
 func (a *arena) InitialFrame() (netcode.Frame, error) {
+	raw, err := a.readFrame()
+	if err != nil {
+		return netcode.Frame{}, err
+	}
+	return a.frame(raw, nil), nil
+}
+
+func (a *arena) readFrame() (arenaFrame, error) {
 	var raw arenaFrame
 	status, _, _ := a.lib.arenaState.Call(a.handle, uintptr(unsafe.Pointer(&raw)))
 	if int32(status) < 0 {
-		return netcode.Frame{}, errors.New("cannot read C++ arena")
+		return arenaFrame{}, errors.New("cannot read C++ arena")
 	}
-	return a.frame(raw, nil), nil
+	return raw, nil
 }
 
 func (a *arena) Step(input netcode.TickInput, _ netcode.History) (netcode.Frame, error) {
@@ -121,10 +142,16 @@ func (a *arena) Step(input netcode.TickInput, _ netcode.History) (netcode.Frame,
 		seen[seat] = true
 		inputs[seat] = playerCommand{x: player.Move.X, z: player.Move.Z}
 	}
+
+	applied := make([]bool, len(input.Commands))
+	if restarted, ok, err := a.tryRestart(input, applied); ok || err != nil {
+		return restarted, err
+	}
+
 	first := [ArenaPlayerCapacity][2]int{{-1, -1}, {-1, -1}}
 	for index, command := range input.Commands {
 		seat := slices.Index(a.players[:], command.Actor)
-		if command.Actor == 0 || seat < 0 || len(command.Payload) != 0 ||
+		if command.Actor == 0 || seat < 0 || len(command.Payload) != 0 && !a.roundMatches(command.Payload) ||
 			command.Kind != ArenaMelee && command.Kind != ArenaAttackBuff {
 			continue
 		}
@@ -140,7 +167,6 @@ func (a *arena) Step(input netcode.TickInput, _ netcode.History) (netcode.Frame,
 	if int32(status) < 0 {
 		return netcode.Frame{}, fmt.Errorf("C++ arena step failed at tick %d", input.Tick)
 	}
-	applied := make([]bool, len(input.Commands))
 	for seat, commands := range first {
 		for flag, index := range commands {
 			if index != -1 {
@@ -149,6 +175,50 @@ func (a *arena) Step(input netcode.TickInput, _ netcode.History) (netcode.Frame,
 		}
 	}
 	return a.frame(raw, applied), nil
+}
+
+func (a *arena) tryRestart(input netcode.TickInput, applied []bool) (netcode.Frame, bool, error) {
+	for index, command := range input.Commands {
+		if command.Kind != ArenaRestart || command.Actor == 0 || !slices.Contains(a.players[:], command.Actor) ||
+			!a.roundMatches(command.Payload) {
+			continue
+		}
+		state, err := a.readFrame()
+		if err != nil {
+			return netcode.Frame{}, false, err
+		}
+		if !a.finished(state) {
+			return netcode.Frame{}, false, nil
+		}
+		if err := a.reset(); err != nil {
+			return netcode.Frame{}, false, err
+		}
+		a.origin = input.Tick
+		a.revision++
+		applied[index] = true
+		fresh, err := a.readFrame()
+		if err != nil {
+			return netcode.Frame{}, false, err
+		}
+		return a.frame(fresh, applied), true, nil
+	}
+	return netcode.Frame{}, false, nil
+}
+
+func (a *arena) finished(frame arenaFrame) bool {
+	if frame.npc.health == 0 {
+		return true
+	}
+	for seat, player := range a.players {
+		if player != 0 && frame.players[seat].health > 0 {
+			return false
+		}
+	}
+	return true
+}
+
+func (a *arena) roundMatches(payload []byte) bool {
+	return len(payload) == 4 && binary.LittleEndian.Uint32(payload) == a.revision
 }
 
 func (a *arena) updateSeat(change netcode.SeatChange, tick netcode.Tick) error {

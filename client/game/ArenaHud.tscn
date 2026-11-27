@@ -199,7 +199,8 @@ text = "阿斯特拉·玛琳"
 unique_name_in_owner = true
 custom_minimum_size = Vector2(0, 8)
 layout_mode = 2
-value = 100.0
+max_value = 200.0
+value = 200.0
 show_percentage = false
 
 [node name="PlayerHealthLabel" type="Label" parent="ArenaHud/Player/Contents/Vitals"]
@@ -207,7 +208,7 @@ unique_name_in_owner = true
 layout_mode = 2
 theme_override_colors/font_color = Color(0.72, 0.84, 0.8, 1)
 theme_override_font_sizes/font_size = 13
-text = "100 / 100"
+text = "200 / 200"
 
 [node name="RoomStatus" type="PanelContainer" parent="ArenaHud"]
 layout_mode = 1
@@ -350,9 +351,21 @@ offset_bottom = 29.0
 grow_horizontal = 2
 grow_vertical = 2
 
-[node name="OutcomeLabel" type="Label" parent="ArenaHud/Outcome"]
+[node name="Contents" type="VBoxContainer" parent="ArenaHud/Outcome"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="OutcomeLabel" type="Label" parent="ArenaHud/Outcome/Contents"]
 unique_name_in_owner = true
 layout_mode = 2
 theme_override_colors/font_color = Color(0.98, 0.89, 0.64, 1)
 theme_override_font_sizes/font_size = 25
 horizontal_alignment = 1
+
+[node name="Restart" type="Button" parent="ArenaHud/Outcome/Contents"]
+unique_name_in_owner = true
+visible = false
+custom_minimum_size = Vector2(0, 40)
+layout_mode = 2
+focus_mode = 0
+text = "再来一场  [R]"

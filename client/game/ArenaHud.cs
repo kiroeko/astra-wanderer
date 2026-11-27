@@ -9,6 +9,7 @@ public partial class ArenaHud : Control
     internal event Action? LeaveRequested;
     internal event Action? AttackRequested;
     internal event Action? BuffRequested;
+    internal event Action? RestartRequested;
 
     private Control _shade = null!;
     private Control _connection = null!;
@@ -28,6 +29,7 @@ public partial class ArenaHud : Control
     private Label _feedback = null!;
     private Control _outcome = null!;
     private Label _outcomeLabel = null!;
+    private Button _restart = null!;
     private double _feedbackRemaining;
     private string _activeRoom = "";
     private int _lastLatency;
@@ -66,11 +68,13 @@ public partial class ArenaHud : Control
         _feedback = GetNode<Label>("%Feedback");
         _outcome = GetNode<Control>("%Outcome");
         _outcomeLabel = GetNode<Label>("%OutcomeLabel");
+        _restart = GetNode<Button>("%Restart");
 
         _connect.Pressed += () => ConnectRequested?.Invoke();
         GetNode<Button>("%Leave").Pressed += () => LeaveRequested?.Invoke();
         _melee.Pressed += () => AttackRequested?.Invoke();
         _buff.Pressed += () => BuffRequested?.Invoke();
+        _restart.Pressed += () => RestartRequested?.Invoke();
         foreach (var field in new[] { _address, _room, _ticket })
             field.TextSubmitted += _ => ConnectRequested?.Invoke();
     }
@@ -122,6 +126,8 @@ public partial class ArenaHud : Control
         _feedbackRemaining = 1.6;
     }
 
+    internal void ClearFeedback() => _feedback.Hide();
+
     internal void TickFeedback(double delta)
     {
         if (!_feedback.Visible)
@@ -131,11 +137,14 @@ public partial class ArenaHud : Control
             _feedback.Hide();
     }
 
-    internal void UpdateOutcome(string? text)
+    internal void UpdateOutcome(string? text, bool canRestart, bool restarting)
     {
         _outcome.Visible = text is not null;
         if (text is not null && _outcomeLabel.Text != text)
             _outcomeLabel.Text = text;
+        _restart.Visible = canRestart;
+        _restart.Disabled = restarting;
+        _restart.Text = restarting ? "正在重开…" : "再来一场  [R]";
     }
 
     private static void UpdateHealth(ProgressBar bar, Label label, ActorState state)
