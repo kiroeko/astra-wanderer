@@ -4,12 +4,16 @@ package native
 
 import (
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"runtime"
 	"slices"
 	"unsafe"
 
 	netcode "github.com/kiroeko/astra-wanderer/server"
+	"github.com/kiroeko/astra-wanderer/server/exploration"
 )
 
 const (
@@ -46,17 +50,35 @@ type expedition struct {
 	profiles  [ExpeditionPlayerCapacity]nativePlayerProfile
 	revisions [ExpeditionPlayerCapacity]uint32
 	last      expeditionFrame
+	drops     bool
+	hits      [expeditionNPCs]map[netcode.ActorID]struct{}
 }
 
 func (lib *Library) NewExpedition(initial []byte) (netcode.World, error) {
-	if len(initial) != 0 {
-		return nil, errors.New("the expedition uses the built-in map")
+	var handle uintptr
+	var drops bool
+	if len(initial) == 0 {
+		handle, _, _ = lib.expeditionCreate.Call()
+	} else {
+		var layout exploration.Layout
+		if err := json.Unmarshal(initial, &layout); err != nil {
+			return nil, err
+		}
+		if err := layout.Validate(); err != nil {
+			return nil, err
+		}
+		handle, _, _ = lib.expeditionCreateMap.Call(
+			uintptr(unsafe.Pointer(&layout.Bounds)), uintptr(unsafe.Pointer(&layout.Camp)), uintptr(layout.DetectionRange),
+			uintptr(unsafe.Pointer(unsafe.SliceData(layout.Blockers))), uintptr(len(layout.Blockers)),
+			uintptr(unsafe.Pointer(unsafe.SliceData(layout.Guards))), uintptr(len(layout.Guards)),
+		)
+		runtime.KeepAlive(layout)
+		drops = layout.Drop != nil
 	}
-	handle, _, _ := lib.expeditionCreate.Call()
 	if handle == 0 {
 		return nil, errors.New("cannot load the C++ expedition map")
 	}
-	return &expedition{lib: lib, handle: handle}, nil
+	return &expedition{lib: lib, handle: handle, drops: drops}, nil
 }
 
 func (e *expedition) TickRate() uint32 {
@@ -97,6 +119,9 @@ func (e *expedition) changeSeat(change netcode.SeatChange) error {
 		}
 		e.players[seat] = 0
 		e.profiles[seat] = nativePlayerProfile{}
+		for _, hits := range e.hits {
+			delete(hits, change.Actor)
+		}
 		return nil
 	}
 	profile, err := decodePlayerProfile(change.Initial)
@@ -234,12 +259,36 @@ func (e *expedition) frame(applied []bool) netcode.Frame {
 		}
 	}
 	for slot, fighter := range e.last.npcs {
-		frame.Actors = append(frame.Actors, fighterState(ArenaNPC+netcode.ActorID(slot), fighter, 0, 0))
+		if fighter.maxHealth != 0 {
+			frame.Actors = append(frame.Actors, fighterState(ArenaNPC+netcode.ActorID(slot), fighter, 0, 0))
+		}
 	}
 	for _, event := range e.last.events[:e.last.count] {
-		frame.Events = append(frame.Events, netcode.WorldEvent{
+		world := netcode.WorldEvent{
 			Kind: event.kind, Source: e.actorID(event.source), Target: e.actorID(event.target), Value: event.value,
-		})
+		}
+		if e.drops && world.Source != 0 && world.Source < ArenaNPC && world.Target >= ArenaNPC {
+			e.trackDefeat(&world)
+		}
+		frame.Events = append(frame.Events, world)
 	}
 	return frame
+}
+
+func (e *expedition) trackDefeat(event *netcode.WorldEvent) {
+	slot := event.Target - ArenaNPC
+	switch event.Kind {
+	case 2: // A positive native hit contributes to this guard's eventual defeat.
+		if event.Value > 0 {
+			if e.hits[slot] == nil {
+				e.hits[slot] = make(map[netcode.ActorID]struct{})
+			}
+			e.hits[slot][event.Source] = struct{}{}
+		}
+	case ArenaDefeatedEvent:
+		guard := e.last.npcs[slot]
+		participants := slices.Sorted(maps.Keys(e.hits[slot]))
+		event.Payload = exploration.DefeatPayload(exploration.Point{X: guard.x, Z: guard.z}, participants)
+		e.hits[slot] = nil
+	}
 }

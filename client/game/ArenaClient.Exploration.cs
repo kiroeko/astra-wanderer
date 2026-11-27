@@ -1,0 +1,174 @@
+using Astra.Network;
+
+namespace Astra.Game;
+
+public partial class ArenaClient
+{
+    private const int PickupDistance = 1_500;
+    private BackendLoot[] _visibleLoot = [];
+    private double _explorationPollDue;
+    private bool _pollingExploration;
+    private bool _interacting;
+    private bool _traversing;
+    private (BackendGrant Grant, string Portal, string Request)? _pendingPassage;
+
+    private void ResetExplorationInteraction()
+    {
+        _visibleLoot = [];
+        _explorationPollDue = 0;
+        _pendingPassage = null;
+        _hud.UpdateExplorationProgress(null);
+        _hud.SetInteraction(null);
+    }
+
+    private void UpdateExplorationInteraction(double delta)
+    {
+        if (_managedGrant is not { Map: not null } grant)
+            return;
+        _explorationPollDue -= delta;
+        if (_explorationPollDue <= 0 && !_pollingExploration && !_interacting)
+            PollExploration(grant);
+
+        _hud.SetInteraction(InteractionLabel());
+    }
+
+    private string? InteractionLabel()
+    {
+        if (_interacting || _lobby.Visible)
+            return null;
+        if (_pendingPassage is not null)
+            return "重试传送";
+        if (!InteractionPosition(out var position))
+            return null;
+        var loot = NearbyLoot(position);
+        if (loot is not null)
+            return "拾取";
+        var portal = NearbyPortal(position);
+        return portal is null ? null : portal.Name;
+    }
+
+    private async void PollExploration(BackendGrant grant)
+    {
+        _pollingExploration = true;
+        _explorationPollDue = 1.5;
+        try
+        {
+            var status = await _lobby.ExplorationAsync(grant);
+            if (_exiting || _interacting || !ReferenceEquals(grant, _managedGrant))
+                return;
+            _visibleLoot = status.Drops;
+            _ground.SetLoot(_visibleLoot);
+            _hud.UpdateExplorationProgress(status.Progress);
+        }
+        catch (Exception error) when (BackendLobby.IsBackendError(error))
+        {
+            _explorationPollDue = 4;
+        }
+        finally { _pollingExploration = false; }
+    }
+
+    private bool InteractionPosition(out Position position)
+    {
+        position = default;
+        if (_client?.State != ClientState.Active || !_client.TryRenderLocal(out var actor) || actor.State.Health <= 0)
+            return false;
+        position = actor.State.Position;
+        return true;
+    }
+
+    private BackendLoot? NearbyLoot(Position position) => _visibleLoot
+        .Where(loot => DistanceSquared(loot.Position, position) <= PickupDistance * PickupDistance)
+        .MinBy(loot => DistanceSquared(loot.Position, position));
+
+    private BackendPortal? NearbyPortal(Position position) => (_managedGrant?.Map?.Portals ?? [])
+        .Where(portal => DistanceSquared(portal.Position, position) <= (long)portal.Radius * portal.Radius)
+        .MinBy(portal => DistanceSquared(portal.Position, position));
+
+    private static long DistanceSquared(Position a, Position b)
+    {
+        var x = (long)a.X - b.X;
+        var z = (long)a.Z - b.Z;
+        return x * x + z * z;
+    }
+
+    private async void Interact()
+    {
+        if (_interacting || _leaving || _lobby.Visible || _managedGrant is not { Map: not null } grant)
+            return;
+
+        // A retried transfer may already have retired the old UDP seat.
+        var pending = _pendingPassage is { } previous && ReferenceEquals(previous.Grant, grant) ? previous.Portal : null;
+        BackendLoot? loot = null;
+        if (pending is null && InteractionPosition(out var position))
+        {
+            loot = NearbyLoot(position);
+            if (loot is null)
+                pending = NearbyPortal(position)?.Key;
+        }
+        if (loot is null && pending is null)
+            return;
+
+        _interacting = true;
+        try
+        {
+            if (loot is not null)
+            {
+                var receipt = await _lobby.PickUpAsync(grant, loot.Id);
+                if (_exiting || !ReferenceEquals(grant, _managedGrant))
+                    return;
+                _visibleLoot = _visibleLoot.Where(item => item.Id != loot.Id).ToArray();
+                _ground.SetLoot(_visibleLoot);
+                _hud.UpdateExplorationProgress(receipt.Progress);
+                _hud.ShowFeedback($"获得 {receipt.Item.Key} × {receipt.Item.Quantity}，经验 +{receipt.Experience}");
+                return;
+            }
+            await TraverseAsync(grant, pending!);
+        }
+        catch (Exception error) when (BackendLobby.IsBackendError(error))
+        {
+            if (_exiting)
+                return;
+            var text = BackendLobby.Describe(error);
+            if (_client?.State is ClientState.Disconnected or ClientState.Failed)
+                _hud.ShowConnection(text, false, _pendingPassage is not null || CanResume());
+            else
+                _hud.ShowFeedback(text);
+        }
+        finally
+        {
+            _explorationPollDue = 0;
+            _interacting = false;
+            _traversing = false;
+        }
+    }
+
+    private async Task TraverseAsync(BackendGrant grant, string key)
+    {
+        _traversing = true;
+        if (_pendingPassage is not { } passage || !ReferenceEquals(passage.Grant, grant) || passage.Portal != key)
+            _pendingPassage = passage = (grant, key, Guid.NewGuid().ToString("N"));
+        BackendGrant destination;
+        try
+        {
+            try
+            {
+                destination = await _lobby.TraverseAsync(grant, key, passage.Request);
+            }
+            catch (Exception error) when (!_exiting && RetryPassage(error))
+            {
+                destination = await _lobby.TraverseAsync(grant, key, passage.Request);
+            }
+        }
+        catch (BackendException error) when (!RetryPassage(error))
+        {
+            _pendingPassage = null;
+            throw;
+        }
+        _pendingPassage = null;
+        if (!_exiting && ReferenceEquals(grant, _managedGrant))
+            JoinManaged(destination, _managedCharacterName);
+    }
+
+    private static bool RetryPassage(Exception error) => error is HttpRequestException or TaskCanceledException ||
+        error is BackendException backend && (int)backend.Status >= 500;
+}

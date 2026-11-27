@@ -447,3 +447,5 @@ if (args.Length is 2 or 3 && args[0] == "backend")
     await CheckBackendAsync(args[1], args.Length == 3 ? args[2] : null);
 if (args.Length == 3 && args[0] == "certified")
     await CheckCertifiedAsync(args[1], args[2]);
+if (args.Length == 3 && args[0] == "exploration")
+    await ExplorationChecks.RunAsync(args[1], args[2]);

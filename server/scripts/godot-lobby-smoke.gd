@@ -58,8 +58,61 @@ func run():
     if lobby.visible:
         fail("The online community panel could not return to the game.")
         return
+    if not await check_exploration(game, hud):
+        return
     print("Godot community and expedition scene passed.")
     quit(0)
+
+func check_exploration(game, hud):
+    var interact = hud.get_node("%Interact")
+    var progress = hud.get_node("%ExplorationProgress")
+    if not await until(func():
+        hud.get_node("%Melee").pressed.emit()
+        return interact.visible and "拾取" in interact.text
+    ):
+        fail("The defeated guard did not produce a visible pickup interaction.")
+        return false
+    interact.pressed.emit()
+    if not await until(func(): return progress.visible and "经验 100" in progress.text):
+        fail("The exploration HUD did not render the saved pickup experience.")
+        return false
+
+    var player = game.get_node("Fighters/Marin")
+    if not await walk_to(player, Vector2(492, -97)) or not await until(func(): return interact.visible and "林地石室" in interact.text):
+        fail("Walking the scene did not reveal the configured chamber portal.")
+        return false
+    interact.pressed.emit()
+    var status = hud.get_node("%RoomStatusLabel")
+    if not await until(func(): return hud.get_node("%ArenaHud").visible and "林地石室" in status.text):
+        fail("Godot did not switch its UDP session to the chamber.")
+        return false
+    if not await walk_to(player, Vector2(-205, 0)) or not await until(func(): return interact.visible and "返回林地" in interact.text):
+        fail("The chamber scene did not show its return portal.")
+        return false
+    interact.pressed.emit()
+    if not await until(func(): return hud.get_node("%ArenaHud").visible and "Smoke Expedition" in status.text):
+        fail("Godot did not return to the original forest.")
+        return false
+    return true
+
+func walk_to(player, destination):
+    var keys = ["arena_right", "arena_left", "arena_down", "arena_up"]
+    var arrived = false
+    for attempt in range(240):
+        var difference: Vector2 = destination - player.position
+        if difference.length() < 34:
+            arrived = true
+            break
+        var wanted = [difference.x > 9, difference.x < -9, difference.y > 9, difference.y < -9]
+        for index in keys.size():
+            if wanted[index]:
+                Input.action_press(keys[index])
+            else:
+                Input.action_release(keys[index])
+        await create_timer(0.025).timeout
+    for key in keys:
+        Input.action_release(key)
+    return arrived
 
 func check_community(lobby):
     lobby.get_node("%CommunityMenu").pressed.emit()

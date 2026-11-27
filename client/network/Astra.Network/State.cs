@@ -44,6 +44,7 @@ public sealed record ClientOptions
 {
     public bool AllowDirectIp { get; init; }
     public string? ExpectedUdpHost { get; init; }
+    public BackendMap? Map { get; init; }
     public TimeSpan JoinTimeout { get; init; } = TimeSpan.FromSeconds(8);
     public TimeSpan PingInterval { get; init; } = TimeSpan.FromSeconds(1);
     public TimeSpan InterpolationDelay { get; init; } = TimeSpan.FromMilliseconds(100);

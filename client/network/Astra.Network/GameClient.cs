@@ -48,7 +48,9 @@ public sealed class GameClient : IDisposable
         _options = options ?? new ClientOptions();
         _options.Validate();
         _nativeMovement = movement is null;
-        _movement = new MovementPredictor(_options, movement ?? NativeTransport.StepMove);
+        _movement = new MovementPredictor(_options, movement ?? (_options.Map is { } map
+            ? NativeTransport.MapMovement(map)
+            : NativeTransport.StepMove));
         _remote = new RemoteTimeline(_options.SnapshotHistorySize, _options.ExtrapolationTicks);
     }
 

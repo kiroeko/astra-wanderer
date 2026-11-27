@@ -22,6 +22,7 @@ import (
 
 	netcode "github.com/kiroeko/astra-wanderer/server"
 	"github.com/kiroeko/astra-wanderer/server/backend"
+	"github.com/kiroeko/astra-wanderer/server/exploration"
 	"github.com/kiroeko/astra-wanderer/server/native"
 )
 
@@ -114,6 +115,7 @@ func serve(args []string, logger *slog.Logger) error {
 	clusterLobby := flags.String("cluster-lobby", "", "legacy flag for enabling the shared MySQL room directory")
 	directIP := flags.Bool("direct-ip", false, "allow encrypted direct-IP UDP on a trusted LAN")
 	udpCA := flags.String("udp-ca", "", "Ed25519 authority key for authenticated UDP")
+	mapCatalog := flags.String("exploration-config", "", "path to a version 1 exploration map catalog")
 	dll := flags.String("dll", "", "path to astra_native.dll")
 	cert := flags.String("tls-cert", "", "HTTP TLS certificate file")
 	key := flags.String("tls-key", "", "HTTP TLS key file")
@@ -123,6 +125,10 @@ func serve(args []string, logger *slog.Logger) error {
 	}
 	if flags.NArg() != 0 || *grace < 0 || *grace > time.Minute || (*cert == "") != (*key == "") || *directIP && *udpCA != "" {
 		return errors.New("invalid serve flags")
+	}
+	layouts, err := exploration.Load(*mapCatalog)
+	if err != nil {
+		return fmt.Errorf("load exploration maps: %w", err)
 	}
 	httpAddr, err := netip.ParseAddrPort(*httpBind)
 	if err != nil {
@@ -227,20 +233,32 @@ func serve(args []string, logger *slog.Logger) error {
 	}
 	arena := netcode.DefaultRoomConfig()
 	arena.MaxPlayers = native.ArenaPlayerCapacity
-	expedition := netcode.DefaultRoomConfig()
-	expedition.MaxPlayers = native.ExpeditionPlayerCapacity
 	rewards := backend.NewRewardQueue()
 	admit, checkpoint := backend.PositionProgress("arena")
-	admitExpedition, checkpointExpedition := backend.PositionProgress("expedition")
-	rooms, err := backend.NewRooms(network, backend.Node{
-		ID: *nodeID, API: *publicAPI, UDP: *publicUDP, DirectIP: allowDirect, UDPIdentity: udpIdentity,
-	}, []backend.Mode{{Key: "arena", AdmissionData: admit, Checkpoint: checkpoint, Options: netcode.RoomOptions{
+	modes := []backend.Mode{{Key: "arena", AdmissionData: admit, Checkpoint: checkpoint, Options: netcode.RoomOptions{
 		Config: arena, NewWorld: library.NewArena,
 		VisibleActor:  func(receiver, other netcode.ActorState) bool { return receiver.Space == other.Space },
 		ObserveEvents: rewards.OnDefeat("arena", native.ArenaDefeatedEvent, native.ArenaNPC, 25, backend.ItemStack{Key: "arena-medal", Quantity: 1}),
-	}}, {Key: "expedition", AdmissionData: admitExpedition, Checkpoint: checkpointExpedition, Options: netcode.RoomOptions{
-		Config: expedition, NewWorld: library.NewExpedition, VisibleActor: native.ExpeditionVisible,
-	}}})
+	}}}
+	for _, layout := range layouts {
+		roomConfig := netcode.DefaultRoomConfig()
+		roomConfig.MaxPlayers = layout.Capacity
+		initial, err := json.Marshal(layout)
+		if err != nil {
+			return err
+		}
+		admit, checkpoint := backend.PositionProgress(layout.Key)
+		options := netcode.RoomOptions{Config: roomConfig, Initial: initial, NewWorld: library.NewExpedition,
+			VisibleActor: native.ExpeditionVisible}
+		if layout.Drop != nil {
+			options.ObserveEvents = rewards.OnGuardDefeat(native.ArenaDefeatedEvent, *layout.Drop)
+		}
+		modes = append(modes, backend.Mode{Key: layout.Key, Layout: &layout, AdmissionData: admit,
+			Checkpoint: checkpoint, Options: options})
+	}
+	rooms, err := backend.NewRooms(network, backend.Node{
+		ID: *nodeID, API: *publicAPI, UDP: *publicUDP, DirectIP: allowDirect, UDPIdentity: udpIdentity,
+	}, modes)
 	if err != nil {
 		return err
 	}

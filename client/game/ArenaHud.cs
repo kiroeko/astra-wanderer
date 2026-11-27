@@ -12,6 +12,7 @@ public partial class ArenaHud : Control
     internal event Action? AttackRequested;
     internal event Action? BuffRequested;
     internal event Action? RestartRequested;
+    internal event Action? InteractionRequested;
 
     private Control _shade = null!;
     private Control _connection = null!;
@@ -26,6 +27,8 @@ public partial class ArenaHud : Control
     private Button _connect = null!;
     private Button _melee = null!;
     private Button _buff = null!;
+    private Button _interact = null!;
+    private Label _progress = null!;
     private Label _message = null!;
     private Label _roomStatus = null!;
     private Label _playerName = null!;
@@ -74,6 +77,8 @@ public partial class ArenaHud : Control
         _connect = GetNode<Button>("%Connect");
         _melee = GetNode<Button>("%Melee");
         _buff = GetNode<Button>("%Buff");
+        _interact = GetNode<Button>("%Interact");
+        _progress = GetNode<Label>("%ExplorationProgress");
         _message = GetNode<Label>("%ConnectionMessage");
         _roomStatus = GetNode<Label>("%RoomStatusLabel");
         _playerName = GetNode<Label>("ArenaHud/Player/Contents/Vitals/Name");
@@ -96,6 +101,7 @@ public partial class ArenaHud : Control
         _melee.Pressed += () => AttackRequested?.Invoke();
         _buff.Pressed += () => BuffRequested?.Invoke();
         _restart.Pressed += () => RestartRequested?.Invoke();
+        _interact.Pressed += () => InteractionRequested?.Invoke();
         foreach (var field in new[] { _address, _room, _ticket })
             field.TextSubmitted += _ => ConnectRequested?.Invoke();
     }
@@ -147,6 +153,18 @@ public partial class ArenaHud : Control
 
     internal void SetMeleeEnabled(bool enabled) => _melee.Disabled = !enabled;
     internal void SetBuffEnabled(bool enabled) => _buff.Disabled = !enabled;
+
+    internal void SetInteraction(string? label)
+    {
+        _interact.Visible = label is not null;
+        _interact.Text = label is null ? "" : $"{label}  [F]";
+    }
+
+    internal void UpdateExplorationProgress(BackendProgress? progress)
+    {
+        _progress.Visible = progress is not null;
+        _progress.Text = progress is null ? "" : $"等级 {progress.Level} · 经验 {progress.Experience}";
+    }
 
     internal void UpdateRoomStatus(double milliseconds, int players)
     {

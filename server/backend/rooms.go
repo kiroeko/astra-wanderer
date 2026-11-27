@@ -14,6 +14,7 @@ import (
 	"time"
 
 	netcode "github.com/kiroeko/astra-wanderer/server"
+	"github.com/kiroeko/astra-wanderer/server/exploration"
 )
 
 const (
@@ -34,6 +35,7 @@ type Node struct {
 type Mode struct {
 	Key           string
 	Options       netcode.RoomOptions
+	Layout        *exploration.Layout
 	AdmissionData func(Character) ([]byte, error)
 	// Checkpoint returns the updated save, or nil when nothing changed.
 	Checkpoint func(Character, netcode.ActorState) (json.RawMessage, error)
@@ -42,6 +44,7 @@ type Mode struct {
 type ModeView struct {
 	Key      string `json:"key"`
 	Capacity int    `json:"capacity"`
+	Name     string `json:"name,omitempty"`
 }
 
 type CreateRoom struct {
@@ -54,6 +57,7 @@ type RoomView struct {
 	ID string `json:"id"`
 	CreateRoom
 	Owner        string `json:"owner"`
+	ParentRoom   string `json:"parent_room_id,omitempty"`
 	Node         Node   `json:"node"`
 	Capacity     int    `json:"capacity"`
 	Connected    int    `json:"connected"`
@@ -63,10 +67,11 @@ type RoomView struct {
 }
 
 type JoinGrant struct {
-	Room      RoomView  `json:"room"`
-	Character string    `json:"character_id"`
-	Ticket    string    `json:"ticket"`
-	ExpiresAt time.Time `json:"expires_at"`
+	Room      RoomView             `json:"room"`
+	Character string               `json:"character_id"`
+	Ticket    string               `json:"ticket"`
+	ExpiresAt time.Time            `json:"expires_at"`
+	Map       *exploration.MapView `json:"map,omitempty"`
 }
 
 type roomInstance struct {
@@ -75,6 +80,7 @@ type roomInstance struct {
 	owner      string
 	requestID  string
 	matchRoom  bool
+	parentRoom string
 	idleSince  time.Time
 }
 
@@ -82,6 +88,7 @@ type placement struct {
 	room     *netcode.Room
 	account  string
 	progress *characterProgress
+	passage  *passageReceipt
 }
 
 type characterProgress struct {
@@ -132,7 +139,15 @@ func NewRooms(network *netcode.Server, node Node, modes []Mode) (*Rooms, error) 
 func (r *Rooms) Modes() []ModeView {
 	result := make([]ModeView, 0, len(r.modes))
 	for _, key := range slices.Sorted(maps.Keys(r.modes)) {
-		result = append(result, ModeView{Key: key, Capacity: r.modes[key].Options.Config.MaxPlayers})
+		mode := r.modes[key]
+		view := ModeView{Key: key, Capacity: mode.Options.Config.MaxPlayers}
+		if mode.Layout != nil {
+			if mode.Layout.Parent != "" {
+				continue
+			}
+			view.Name = mode.Layout.Name
+		}
+		result = append(result, view)
 	}
 	return result
 }
@@ -142,10 +157,17 @@ func (r *Rooms) Create(ctx context.Context, owner string, request CreateRoom, re
 }
 
 func (r *Rooms) create(ctx context.Context, owner string, request CreateRoom, requestID string, matchRoom bool) (RoomView, error) {
+	return r.createRoom(ctx, owner, request, requestID, matchRoom, "")
+}
+
+func (r *Rooms) createRoom(ctx context.Context, owner string, request CreateRoom, requestID string, matchRoom bool, parent string) (RoomView, error) {
 	request.Name = strings.TrimSpace(request.Name)
 	mode, exists := r.modes[request.Mode]
 	if !exists || !validName(request.Name) || requestID != "" && !validKey(requestID, 96) {
 		return RoomView{}, ErrInvalid
+	}
+	if parent == "" && mode.Layout != nil && mode.Layout.Parent != "" {
+		return RoomView{}, ErrForbidden
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -157,7 +179,10 @@ func (r *Rooms) create(ctx context.Context, owner string, request CreateRoom, re
 		if item.room.Closed() {
 			continue
 		}
-		if item.owner == owner {
+		if parent != "" && item.parentRoom == parent && item.definition.Mode == request.Mode {
+			return r.view(item), nil
+		}
+		if item.owner == owner && item.parentRoom == "" {
 			count++
 			if requestID != "" && requestID == item.requestID {
 				if request != item.definition {
@@ -172,7 +197,7 @@ func (r *Rooms) create(ctx context.Context, owner string, request CreateRoom, re
 			return prior, err
 		}
 	}
-	if count >= maxRoomsPerAccount {
+	if parent == "" && count >= maxRoomsPerAccount {
 		return RoomView{}, netcode.ErrRoomBusy
 	}
 	if len(r.items) >= r.network.MaxRooms() {
@@ -188,12 +213,13 @@ func (r *Rooms) create(ctx context.Context, owner string, request CreateRoom, re
 		return RoomView{}, err
 	}
 	item := roomInstance{room: room, definition: request, owner: owner, requestID: requestID,
-		matchRoom: matchRoom, idleSince: time.Now()}
+		matchRoom: matchRoom, parentRoom: parent, idleSince: time.Now()}
 	r.items[room.Name()] = item
 	view := r.view(item)
 	if r.directory != nil {
 		if err := r.directory.publish(ctx, view, requestID); err != nil {
 			r.network.RemoveRoom(room.Name())
+			delete(r.items, room.Name())
 			if requestID != "" && (errors.Is(err, ErrConflict) || errors.Is(err, netcode.ErrRoomBusy)) {
 				if prior, lookupErr := r.previousRoom(ctx, owner, requestID, request); !errors.Is(lookupErr, ErrNotFound) {
 					return prior, lookupErr
@@ -219,7 +245,7 @@ func (r *Rooms) List(viewer, mode string, all bool) []RoomView {
 	result := make([]RoomView, 0, len(r.items))
 	for _, key := range slices.Sorted(maps.Keys(r.items)) {
 		item := r.items[key]
-		if !all && (item.room.Closed() || item.definition.Unlisted && item.owner != viewer) ||
+		if !all && (item.room.Closed() || item.parentRoom != "" || item.definition.Unlisted && item.owner != viewer) ||
 			mode != "" && item.definition.Mode != mode {
 			continue
 		}
@@ -279,7 +305,7 @@ func (r *Rooms) Draining() bool {
 func (r *Rooms) view(item roomInstance) RoomView {
 	occupancy := item.room.Occupancy()
 	return RoomView{
-		ID: item.room.Name(), CreateRoom: item.definition, Owner: item.owner, Node: r.node,
+		ID: item.room.Name(), CreateRoom: item.definition, Owner: item.owner, ParentRoom: item.parentRoom, Node: r.node,
 		Capacity: occupancy.Capacity, Connected: occupancy.Connected, Reserved: occupancy.Reserved,
 		Reconnecting: occupancy.Reconnecting, Accepting: occupancy.Accepting && !r.draining && r.LeaseActive(),
 	}
@@ -292,6 +318,9 @@ func (r *Rooms) Reserve(ctx context.Context, roomID string, characters []Charact
 	r.mu.RUnlock()
 	if !found {
 		return nil, ErrNotFound
+	}
+	if item.parentRoom != "" {
+		return nil, ErrForbidden
 	}
 	if draining {
 		return nil, netcode.ErrRoomLocked
@@ -357,6 +386,7 @@ func (r *Rooms) Reserve(ctx context.Context, roomID string, characters []Charact
 		id := characters[index].ID
 		grants[index] = JoinGrant{
 			Room: view, Character: id, Ticket: base64.RawURLEncoding.EncodeToString(seat.Ticket[:]), ExpiresAt: seat.ExpiresAt,
+			Map: mode.Layout.View(),
 		}
 	}
 	return grants, nil
@@ -396,6 +426,11 @@ func (r *Rooms) releaseSeat(ctx context.Context, roomID, character string) error
 		}
 	}
 	if r.directory != nil {
+		if placed.passage != nil && !placed.passage.committed {
+			if err := r.directory.releaseSeat(ctx, placed.passage.from, character); err != nil {
+				return err
+			}
+		}
 		if err := r.directory.releaseSeat(ctx, roomID, character); err != nil {
 			return err
 		}
@@ -548,6 +583,10 @@ func (r *Rooms) Reap(ctx context.Context) error {
 			if err := r.releaseSeat(ctx, room.Name(), id); err != nil {
 				failures = append(failures, err)
 			}
+		} else if placement.passage != nil && !placement.passage.committed {
+			if err := r.finishPassage(ctx, id, placement.passage); err != nil {
+				failures = append(failures, err)
+			}
 		} else if placement.progress != nil && r.LeaseActive() && !now.Before(placement.progress.nextSave) {
 			if err := r.checkpoint(ctx, placement); err != nil {
 				failures = append(failures, err)
@@ -563,6 +602,12 @@ func (r *Rooms) Reap(ctx context.Context) error {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	parentsWithVisitors := make(map[string]bool)
+	for _, item := range r.items {
+		if item.parentRoom != "" && occupied(item.room.Occupancy()) {
+			parentsWithVisitors[item.parentRoom] = true
+		}
+	}
 	for id, item := range r.items {
 		if item.room.Closed() {
 			if err := r.close(ctx, id, item); err != nil {
@@ -575,7 +620,7 @@ func (r *Rooms) Reap(ctx context.Context) error {
 			timeout = matchIdleTimeout
 		}
 		occupancy := item.room.Occupancy()
-		if occupancy.Connected+occupancy.Reconnecting+occupancy.Reserved > 0 {
+		if occupied(occupancy) || parentsWithVisitors[id] {
 			item.idleSince = now
 			r.items[id] = item
 		} else if now.Sub(item.idleSince) >= timeout {
@@ -585,4 +630,8 @@ func (r *Rooms) Reap(ctx context.Context) error {
 		}
 	}
 	return errors.Join(failures...)
+}
+
+func occupied(room netcode.RoomOccupancy) bool {
+	return room.Connected+room.Reconnecting+room.Reserved > 0
 }

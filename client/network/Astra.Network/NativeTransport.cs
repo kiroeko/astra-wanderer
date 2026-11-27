@@ -128,6 +128,28 @@ internal sealed class NativeTransport : IDisposable
         return new Position(x, z);
     }
 
+    internal static Func<ActorState, MoveDirection, Position> MapMovement(BackendMap map)
+    {
+        var bounds = new NativeMapRect(map.Bounds);
+        var blockers = (map.Blockers ?? []).Select(rect => new NativeMapRect(rect)).ToArray();
+        return (actor, direction) =>
+        {
+            if (Imports.StepMapMove(actor.Position.X, actor.Position.Z, direction.X, direction.Z,
+                    actor.MoveUnitsPerTick, in bounds, blockers, (uint)blockers.Length, out var x, out var z) != 0)
+                throw new InvalidDataException("The shared simulation rejected the room's collision map.");
+            return new Position(x, z);
+        };
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private readonly struct NativeMapRect(BackendMapRect rect)
+    {
+        private readonly int _minX = rect.Min.X;
+        private readonly int _minZ = rect.Min.Z;
+        private readonly int _maxX = rect.Max.X;
+        private readonly int _maxZ = rect.Max.Z;
+    }
+
     internal static void SetTestConditions(uint lagMs, uint jitterMs, uint lossBasisPoints)
     {
         var status = Imports.SetTestConditions(lagMs, jitterMs, lossBasisPoints);
@@ -168,6 +190,10 @@ internal sealed class NativeTransport : IDisposable
 
         [DllImport(Library, EntryPoint = "astra_step_move", CallingConvention = Cdecl, ExactSpelling = true)]
         internal static extern void StepMove(int x, int z, int dx, int dz, int speed, out int nextX, out int nextZ);
+
+        [DllImport(Library, EntryPoint = "astra_step_map_move", CallingConvention = Cdecl, ExactSpelling = true)]
+        internal static extern int StepMapMove(int x, int z, int dx, int dz, int speed, in NativeMapRect bounds,
+            [In] NativeMapRect[] blockers, uint blockerCount, out int nextX, out int nextZ);
 
         [DllImport(Library, EntryPoint = "astra_net_connect", CallingConvention = Cdecl, ExactSpelling = true)]
         internal static extern int Connect([MarshalAs(UnmanagedType.LPUTF8Str)] string address, int directIp,

@@ -1,0 +1,51 @@
+{
+  "format_version": 1,
+  "maps": [
+    {
+      "key": "expedition",
+      "name": "林地探索",
+      "capacity": 8,
+      "bounds": { "min": { "x": -36000, "z": -22000 }, "max": { "x": 36000, "z": 22000 } },
+      "camp": { "x": 0, "z": 0 },
+      "blockers": [
+        { "min": { "x": -6000, "z": -4500 }, "max": { "x": -3200, "z": -2600 } },
+        { "min": { "x": 3500, "z": 3800 }, "max": { "x": 5400, "z": 6300 } },
+        { "min": { "x": 9100, "z": -8100 }, "max": { "x": 11900, "z": -5800 } }
+      ],
+      "guards": [
+        { "x": 3000, "z": 0 }, { "x": 7000, "z": 4000 }, { "x": 13000, "z": -4500 },
+        { "x": 16000, "z": 6000 }, { "x": 24500, "z": 0 }, { "x": 28000, "z": 11000 },
+        { "x": 33000, "z": -13000 }, { "x": -9000, "z": 3000 }, { "x": -14800, "z": -7300 },
+        { "x": -21000, "z": 8500 }, { "x": -29000, "z": 5000 }, { "x": -32000, "z": -15000 }
+      ],
+      "detection_range": 5200,
+      "portals": [
+        {
+          "key": "chamber", "name": "林地石室", "position": { "x": 6000, "z": -1600 },
+          "arrival": { "x": 0, "z": 0 }, "radius": 1200, "destination": "forest-chamber"
+        }
+      ],
+      "drop": { "item": "forest-mark", "quantity": 1, "experience": 100 }
+    },
+    {
+      "key": "forest-chamber",
+      "name": "林地石室",
+      "parent": "expedition",
+      "capacity": 2,
+      "bounds": { "min": { "x": -4800, "z": -3500 }, "max": { "x": 4800, "z": 3500 } },
+      "camp": { "x": 0, "z": 0 },
+      "blockers": [
+        { "min": { "x": 1000, "z": -2800 }, "max": { "x": 2200, "z": -1100 } },
+        { "min": { "x": 1000, "z": 900 }, "max": { "x": 2200, "z": 2600 } }
+      ],
+      "guards": [{ "x": 3700, "z": 0 }],
+      "detection_range": 2200,
+      "portals": [
+        {
+          "key": "return", "name": "返回林地", "position": { "x": -2500, "z": 0 },
+          "arrival": { "x": 4600, "z": -1600 }, "radius": 1200, "destination": "expedition"
+        }
+      ]
+    }
+  ]
+}

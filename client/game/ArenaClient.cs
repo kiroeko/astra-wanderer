@@ -27,6 +27,7 @@ public partial class ArenaClient : Node2D
     private Camera2D _camera = null!;
     private GameClient? _client;
     private BackendGrant? _managedGrant;
+    private string _managedCharacterName = "";
     private bool _leaving;
     private bool _exiting;
     private bool _preparingUdp;
@@ -63,6 +64,7 @@ public partial class ArenaClient : Node2D
         _hud.AttackRequested += () => QueueAction(ArenaAction.Melee);
         _hud.BuffRequested += () => QueueAction(ArenaAction.AttackBuff);
         _hud.RestartRequested += RequestRestart;
+        _hud.InteractionRequested += Interact;
         RegisterInput();
         ReadLaunchArguments();
     }
@@ -79,7 +81,7 @@ public partial class ArenaClient : Node2D
         if (_client is null)
             return;
 
-        var gameInput = !_lobby.Visible;
+        var gameInput = !_lobby.Visible && !_traversing;
         var movement = gameInput && !_sessionFinished && _client.TryRenderLocal(out var previous) && previous.State.Health > 0
             ? Input.GetVector("arena_left", "arena_right", "arena_up", "arena_down")
             : Vector2.Zero;
@@ -95,6 +97,9 @@ public partial class ArenaClient : Node2D
             QueueAction(ArenaAction.AttackBuff);
         if (gameInput && Input.IsActionJustPressed("arena_restart"))
             RequestRestart();
+        UpdateExplorationInteraction(delta);
+        if (gameInput && Input.IsActionJustPressed("arena_interact"))
+            Interact();
 
         ApplyNotices();
         _hud.TickFeedback(delta);
@@ -107,6 +112,11 @@ public partial class ArenaClient : Node2D
 
         if (_managedGrant is { } grant)
         {
+            if (_pendingPassage is { } passage && ReferenceEquals(passage.Grant, grant))
+            {
+                Interact();
+                return;
+            }
             if (CanResume())
             {
                 if (!grant.Room.Node.DirectIp && _udpExpiresAt <= DateTimeOffset.UtcNow.AddMinutes(1) &&
@@ -144,6 +154,7 @@ public partial class ArenaClient : Node2D
         {
             var ticket = grant.GetTicketBytes();
             _managedGrant = grant;
+            _managedCharacterName = character;
             _hud.SetManagedConnection(true, character);
             var node = grant.Room.Node;
             var join = new JoinDetails(node.Udp, grant.Room.Id, grant.Ticket, node.DirectIp, node.UdpIdentity);
@@ -209,7 +220,12 @@ public partial class ArenaClient : Node2D
             else
             {
                 _client?.Dispose();
-                _client = new GameClient(new ClientOptions { AllowDirectIp = join.AllowDirectIp, ExpectedUdpHost = join.ExpectedUdpHost });
+                _client = new GameClient(new ClientOptions
+                {
+                    AllowDirectIp = join.AllowDirectIp,
+                    ExpectedUdpHost = join.ExpectedUdpHost,
+                    Map = _managedGrant?.Map,
+                });
                 _pending.Clear();
                 _sessionFinished = false;
                 _restartPending = false;
@@ -241,7 +257,7 @@ public partial class ArenaClient : Node2D
 
     private async void Leave()
     {
-        if (_leaving || _preparingUdp)
+        if (_leaving || _preparingUdp || _traversing)
             return;
         _client?.Disconnect();
         _previousState = ClientState.Disconnected;
@@ -292,6 +308,8 @@ public partial class ArenaClient : Node2D
                 _hud.ShowArena(_managedGrant?.Room.Name ?? _lastJoin.Room, IsExpedition);
                 break;
             case ClientState.Disconnected:
+                if (_traversing)
+                    break;
                 _hud.ShowConnection(_client.TransportReason == 4002 ? "UDP 宿主身份与入房信息不一致。" :
                     "连接已断开。确认服务端正在运行后重试。", false, CanResume());
                 break;
@@ -503,7 +521,7 @@ public partial class ArenaClient : Node2D
             bytes[0] == 192 && bytes[1] == 168);
     }
 
-    private static Vector2 Project(double x, double z) =>
+    internal static Vector2 Project(double x, double z) =>
         new((float)(x * TilePixels / 1000), (float)(z * TilePixels * GroundDepth / 1000));
 
     private static string FindNativeLibrary()
@@ -552,6 +570,7 @@ public partial class ArenaClient : Node2D
         AddKeys("arena_attack", Key.Space, Key.J);
         AddKeys("arena_buff", Key.Q);
         AddKeys("arena_restart", Key.R);
+        AddKeys("arena_interact", Key.F);
     }
 
     private static void AddKeys(string action, params Key[] keys)

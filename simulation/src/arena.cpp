@@ -186,6 +186,7 @@ ArenaDescription describe_arena(const ArenaConfig& config) {
         .npc = describe_fighter(config.npc),
         .player_capacity = config.player_capacity,
         .bounds = config.bounds,
+        .blockers = config.blockers,
         .npc_detection_range = config.npc_detection_range,
     };
     if (config.attack_buff_duration_ticks != 0) {
@@ -215,6 +216,44 @@ Position step_move(Position position, MoveDirection direction, std::int32_t unit
     return {clamp_to_int32(position.x + x * distance), clamp_to_int32(position.z + z * distance)};
 }
 
+Position clip_movement(Position from, Position to, const ArenaBounds* bounds,
+                       std::span<const ArenaBounds> blockers) noexcept {
+    if (bounds) {
+        to.x = std::clamp(to.x, bounds->minimum.x, bounds->maximum.x);
+        to.z = std::clamp(to.z, bounds->minimum.z, bounds->maximum.z);
+    }
+    // Sweep X first, then Z. Both authority and prediction use this order
+    // for corner slides and for steps longer than the obstacle is wide.
+    for (const auto& block : blockers) {
+        if (from.z < block.minimum.z || from.z > block.maximum.z) {
+            continue;
+        }
+        if (from.x < block.minimum.x && to.x >= block.minimum.x) {
+            to.x = block.minimum.x - 1;
+        } else if (from.x > block.maximum.x && to.x <= block.maximum.x) {
+            to.x = block.maximum.x + 1;
+        }
+    }
+    for (const auto& block : blockers) {
+        if (to.x < block.minimum.x || to.x > block.maximum.x) {
+            continue;
+        }
+        if (from.z < block.minimum.z && to.z >= block.minimum.z) {
+            to.z = block.minimum.z - 1;
+        } else if (from.z > block.maximum.z && to.z <= block.maximum.z) {
+            to.z = block.maximum.z + 1;
+        }
+    }
+    return to;
+}
+
+static bool inside_blocker(Position point, std::span<const ArenaBounds> blockers) noexcept {
+    return std::ranges::any_of(blockers, [point](const auto& block) {
+        return point.x >= block.minimum.x && point.x <= block.maximum.x &&
+            point.z >= block.minimum.z && point.z <= block.maximum.z;
+    });
+}
+
 bool is_in_range(Position origin, Position target, std::int32_t radius) noexcept {
     const auto x = std::abs(static_cast<std::int64_t>(target.x) - origin.x);
     const auto z = std::abs(static_cast<std::int64_t>(target.z) - origin.z);
@@ -228,7 +267,7 @@ struct Arena::State {
     explicit State(ArenaDescription description)
         : actors(std::move(description.attributes)), registry(actors.state_->registry),
           player_attack_buff(std::move(description.player_attack_buff)),
-          player_template(std::move(description.player)), bounds(description.bounds),
+          player_template(std::move(description.player)), bounds(description.bounds), blockers(std::move(description.blockers)),
           npc_detection_range(description.npc_detection_range) {
         if (description.player_capacity == 0 || description.player_capacity > arena_max_players ||
             description.additional_npcs.size() >= arena_max_npcs || npc_detection_range < 0 ||
@@ -297,7 +336,11 @@ struct Arena::State {
             throw std::invalid_argument("Current health must be between zero and the actor's maximum health.");
         }
         registry.emplace<FighterAttributes>(entity, fields);
-        registry.emplace<Position>(entity, in_bounds(description.spawn));
+        const auto position = in_bounds(description.spawn);
+        if (inside_blocker(position, blockers)) {
+            throw std::invalid_argument("Fighter spawn overlaps an obstacle.");
+        }
+        registry.emplace<Position>(entity, position);
         registry.emplace<Health>(entity, current);
         registry.emplace<MeleeAttack>(entity, description.windup_ticks, description.cooldown_ticks);
         registry.emplace<Intent>(entity);
@@ -322,6 +365,9 @@ struct Arena::State {
             const auto slot = static_cast<int>(seat) - 1;
             fighter.spawn.x = clamp_to_int32(static_cast<std::int64_t>(fighter.spawn.x) - 700 * (slot % 3));
             fighter.spawn.z = clamp_to_int32(static_cast<std::int64_t>(fighter.spawn.z) + 900 * (1 + slot / 3));
+        }
+        if (inside_blocker(in_bounds(fighter.spawn), blockers)) {
+            fighter.spawn = player_template.spawn;
         }
         entity = configure_fighter(fighter);
     }
@@ -436,7 +482,7 @@ struct Arena::State {
                 next.x = std::clamp(next.x, std::min(position.x, goal.x), std::max(position.x, goal.x));
                 next.z = std::clamp(next.z, std::min(position.z, goal.z), std::max(position.z, goal.z));
             }
-            position = in_bounds(next);
+            position = clip_movement(position, next, bounds ? &*bounds : nullptr, blockers);
         }
     }
 
@@ -570,6 +616,7 @@ struct Arena::State {
     std::optional<BuffDefinition> player_attack_buff;
     FighterDescription player_template;
     std::optional<ArenaBounds> bounds;
+    std::vector<ArenaBounds> blockers;
     std::int32_t npc_detection_range;
 };
 
@@ -599,6 +646,8 @@ void Arena::set_player_present(Combatant seat, bool present) {
 void Arena::spawn_player(Combatant seat, const FighterConfig& config, std::optional<Position> position) {
     state_->spawn_player(seat, describe_fighter(config), position);
 }
+
+Position Arena::camp() const noexcept { return state_->player_template.spawn; }
 
 std::optional<FighterSnapshot> Arena::fighter(Combatant who) const {
     if (state_->entity_for(who) == entt::null) {

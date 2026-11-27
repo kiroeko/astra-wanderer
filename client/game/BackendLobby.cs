@@ -101,6 +101,15 @@ public partial class BackendLobby : Control
     internal Task<DateTimeOffset> PrepareUdpAsync(BackendNode node) =>
         _backend!.PrepareUdpAsync(node, _lifetime.Token);
 
+    internal Task<BackendExploration> ExplorationAsync(BackendGrant grant) =>
+        _backend!.ExplorationAsync(grant.Room.Id, grant.CharacterId, _lifetime.Token);
+
+    internal Task<BackendPickup> PickUpAsync(BackendGrant grant, string loot) =>
+        _backend!.PickUpAsync(grant.Room.Id, grant.CharacterId, loot, _lifetime.Token);
+
+    internal Task<BackendGrant> TraverseAsync(BackendGrant grant, string portal, string request) =>
+        _backend!.TraverseAsync(grant.Room.Id, grant.CharacterId, portal, request, _lifetime.Token);
+
     private void UpdatePanels()
     {
         var session = _backend?.Session;
@@ -194,7 +203,7 @@ public partial class BackendLobby : Control
         SetOptions(_characters, characters.Select(item => item.Name), Array.FindIndex(characters, item => item.Id == selectedCharacter), "先创建一个角色");
         SetOptions(_rooms, rooms.Select(item => $"{item.Name} · {ModeName(item.Mode)} · {item.Connected + item.Reserved + item.Reconnecting}/{item.Capacity}"),
             Array.FindIndex(rooms, item => item.Id == selectedRoom), "暂无房间");
-        SetOptions(_modes, modes.Select(item => $"{ModeName(item.Key)} · {item.Capacity} 人"),
+        SetOptions(_modes, modes.Select(item => $"{item.Name ?? ModeName(item.Key)} · {item.Capacity} 人"),
             Array.FindIndex(modes, item => item.Key == mode), "暂无玩法");
     }
 
@@ -289,6 +298,7 @@ public partial class BackendLobby : Control
         BackendException { Status: HttpStatusCode.Unauthorized } => "请检查邮箱和密码，或重新登录。",
         BackendException { Code: "room_full" } => "房间已满。",
         BackendException { Code: "room_locked" } => "房间暂时不接收新玩家。",
+        BackendException { Code: "interaction_out_of_range" } => "请靠近目标，或检查掉落是否已经过期。",
         BackendException { Code: "invalid_reset_code" } => "重置码无效或已过期。",
         BackendException { Code: "password_recovery_unavailable" } => "当前服务器未开启邮件找回。",
         BackendException { Code: "conflict" } => "请求与当前状态冲突，请刷新后再试。",

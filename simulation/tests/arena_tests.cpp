@@ -286,6 +286,30 @@ void departing_player_cancels_targeted_windup() {
             "A newly occupied seat must not inherit the previous occupant's incoming hit.");
 }
 
+void authored_collision_clips_movement_and_recovers_blocked_spawn() {
+    const ArenaBounds bounds{{-2000, -2000}, {2000, 2000}};
+    const std::array blockers{ArenaBounds{{100, -200}, {180, 200}}};
+    require(clip_movement({0, 0}, {1500, 0}, &bounds, blockers) == Position{99, 0},
+            "A long input step must not tunnel through a thin obstacle.");
+    require(clip_movement({0, 0}, {400, 400}, &bounds, blockers) == Position{99, 400},
+            "Diagonal movement must slide along an obstacle in the shared axis order.");
+    require(clip_movement({0, 0}, {-2500, 0}, &bounds, blockers) == Position{-2000, 0},
+            "The room must clip movement at its authored boundary.");
+
+    ArenaConfig config;
+    config.bounds = bounds;
+    config.blockers.assign(blockers.begin(), blockers.end());
+    config.npc.spawn = {-1900, 0};
+    config.npc_detection_range = 1;
+    config.player.move_units_per_tick = 850;
+    Arena arena(config);
+    arena.set_player_present(Combatant::player, false);
+    arena.spawn_player(Combatant::player, config.player, Position{115, 0});
+    require(arena.snapshot().player.position == config.player.spawn, "A legacy save inside an obstacle must return to camp.");
+    arena.step({.move = {1, 0}});
+    require(arena.snapshot().player.position == Position{99, 0}, "The authoritative room must use the shared collision rule.");
+}
+
 } // namespace
 
 int main() {
@@ -298,6 +322,7 @@ int main() {
     replay_default_fight();
     two_players_share_one_enemy();
     departing_player_cancels_targeted_windup();
+    authored_collision_clips_movement_and_recovers_blocked_spawn();
     player_survives_fifteen_seconds_in_melee_range();
     std::cout << "Astra arena checks passed.\n";
 }

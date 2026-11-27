@@ -10,7 +10,7 @@ public partial class ArenaClient
     private readonly List<uint> _expeditionDeparted = new();
     private uint _expeditionTarget;
 
-    private bool IsExpedition => _managedGrant?.Room.Mode == "expedition";
+    private bool IsExpedition => _managedGrant?.Map is not null || _managedGrant?.Room.Mode == "expedition";
 
     private void ResetExpedition()
     {
@@ -19,7 +19,8 @@ public partial class ArenaClient
         _expeditionFighters.Clear();
         _expeditionTarget = 0;
         _dummy.Visible = !IsExpedition;
-        _ground.SetExpedition(IsExpedition);
+        _ground.SetExpedition(IsExpedition, _managedGrant?.Map);
+        ResetExplorationInteraction();
     }
 
     private void UpdateExpedition(GameClient client, RenderActor local, bool respawned)

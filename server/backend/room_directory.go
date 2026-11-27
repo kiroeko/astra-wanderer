@@ -185,7 +185,8 @@ const liveRoom = ` FROM hosted_rooms r JOIN room_hosts h ON h.id = r.host_id WHE
 
 func (d *roomDirectory) list(ctx context.Context, user, mode string) ([]RoomView, error) {
 	rows, err := d.store.db.QueryContext(ctx, `SELECT r.snapshot`+liveRoom+
-		` AND (r.unlisted = FALSE OR r.owner_id = ?) AND (? = '' OR r.mode_key = ?) ORDER BY r.id LIMIT 256`, user, mode, mode)
+		` AND r.parent_room_id IS NULL AND (r.unlisted = FALSE OR r.owner_id = ?)
+		AND (? = '' OR r.mode_key = ?) ORDER BY r.id LIMIT 256`, user, mode, mode)
 	if err != nil {
 		return nil, err
 	}
@@ -240,15 +241,18 @@ func (d *roomDirectory) publish(ctx context.Context, view RoomView, requestID st
 		if err := tx.QueryRowContext(ctx, `SELECT id FROM accounts WHERE id = ? FOR UPDATE`, view.Owner).Scan(&owner); err != nil {
 			return struct{}{}, err
 		}
-		var rooms int
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*)`+liveRoom+` AND r.owner_id = ?`, view.Owner).Scan(&rooms); err != nil {
-			return struct{}{}, err
+		if view.ParentRoom == "" {
+			var rooms int
+			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*)`+liveRoom+` AND r.owner_id = ? AND r.parent_room_id IS NULL`, view.Owner).Scan(&rooms); err != nil {
+				return struct{}{}, err
+			}
+			if rooms >= maxRoomsPerAccount {
+				return struct{}{}, netcode.ErrRoomBusy
+			}
 		}
-		if rooms >= maxRoomsPerAccount {
-			return struct{}{}, netcode.ErrRoomBusy
-		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO hosted_rooms (id, host_id, owner_id, mode_key, request_id, unlisted, snapshot)
-			VALUES (?, ?, ?, ?, NULLIF(?, ''), ?, ?)`, view.ID, d.node.ID, view.Owner, view.Mode, requestID, view.Unlisted, string(data))
+		_, err := tx.ExecContext(ctx, `INSERT INTO hosted_rooms (id, host_id, owner_id, mode_key, parent_room_id, request_id, unlisted, snapshot)
+			VALUES (?, ?, ?, ?, NULLIF(?, ''), NULLIF(?, ''), ?, ?)`, view.ID, d.node.ID, view.Owner, view.Mode,
+			view.ParentRoom, requestID, view.Unlisted, string(data))
 		return struct{}{}, duplicateRecord(err)
 	})
 	return err

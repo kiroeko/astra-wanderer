@@ -90,6 +90,7 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 	api.registerRoomRoutes()
 	api.registerPartyRoutes()
 	api.registerEconomyRoutes()
+	api.registerExplorationRoutes()
 	api.registerSocialRoutes()
 	api.registerLeaderboardRoutes()
 	api.registerAdminRoutes()
@@ -409,6 +410,8 @@ func (a *API) writeError(w http.ResponseWriter, pattern string, err error) {
 		status, code = http.StatusConflict, "room_full"
 	case errors.Is(err, netcode.ErrIdentityInUse), errors.Is(err, ErrConflict):
 		status, code = http.StatusConflict, "conflict"
+	case errors.Is(err, errInteractionOutOfRange):
+		status, code = http.StatusConflict, "interaction_out_of_range"
 	case errors.Is(err, netcode.ErrRoomLocked):
 		status, code = http.StatusConflict, "room_locked"
 	case errors.Is(err, errRateLimited), errors.Is(err, netcode.ErrRoomBusy):

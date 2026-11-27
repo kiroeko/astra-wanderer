@@ -77,11 +77,13 @@ CREATE TABLE IF NOT EXISTS hosted_rooms (
     host_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     owner_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     mode_key VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    parent_room_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL,
     request_id VARCHAR(96) CHARACTER SET ascii COLLATE ascii_bin NULL,
     unlisted BOOLEAN NOT NULL,
     snapshot JSON NOT NULL,
     UNIQUE KEY hosted_room_request (owner_id, request_id),
     INDEX hosted_rooms_mode (unlisted, mode_key, id),
+    UNIQUE KEY hosted_rooms_passage (parent_room_id, mode_key),
     FOREIGN KEY (host_id) REFERENCES room_hosts(id) ON DELETE CASCADE,
     FOREIGN KEY (owner_id) REFERENCES accounts(id)
 ) ENGINE=InnoDB;
@@ -216,6 +218,21 @@ CREATE TABLE IF NOT EXISTS operator_grants (
     FOREIGN KEY (operator_id) REFERENCES accounts(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE TABLE IF NOT EXISTS exploration_drops (
+    id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+    room_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    character_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    position_x INT NOT NULL,
+    position_z INT NOT NULL,
+    item_key VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    quantity BIGINT NOT NULL,
+    experience BIGINT NOT NULL,
+    expires_at DATETIME(6) NOT NULL,
+    claimed_at DATETIME(6) NULL,
+    INDEX exploration_room_drops (room_id, character_id, claimed_at, expires_at),
+    FOREIGN KEY (character_id) REFERENCES characters(id)
+) ENGINE=InnoDB;
+
 CREATE TABLE IF NOT EXISTS asset_ledger (
     id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
     character_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
@@ -228,7 +245,7 @@ CREATE TABLE IF NOT EXISTS asset_ledger (
     UNIQUE KEY asset_ledger_receipt (character_id, source, receipt_id),
     INDEX asset_ledger_character (character_id, id),
     FOREIGN KEY (character_id) REFERENCES characters(id),
-    CHECK (source IN ('battle', 'trade', 'grant'))
+    CHECK (source IN ('battle', 'trade', 'grant', 'loot'))
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS trade_offers (

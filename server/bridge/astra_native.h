@@ -76,6 +76,21 @@ typedef struct AstraExpeditionFrame {
 } AstraExpeditionFrame;
 
 ASTRA_API void* astra_expedition_create(void);
+
+typedef struct AstraMapPoint {
+    int32_t x, z;
+} AstraMapPoint;
+
+typedef struct AstraMapRect {
+    AstraMapPoint min, max;
+} AstraMapRect;
+
+ASTRA_API void* astra_expedition_create_map(const AstraMapRect* bounds, const AstraMapPoint* camp,
+    int32_t detection_range, const AstraMapRect* blockers, uint32_t blocker_count,
+    const AstraMapPoint* guards, uint32_t guard_count);
+ASTRA_API int32_t astra_step_map_move(int32_t x, int32_t z, int32_t dx, int32_t dz, int32_t speed,
+    const AstraMapRect* bounds, const AstraMapRect* blockers, uint32_t blocker_count,
+    int32_t* next_x, int32_t* next_z);
 // An empty profile pointer removes the player.
 ASTRA_API int32_t astra_expedition_set_player(void* handle, uint32_t seat, const AstraPlayerProfile* profile);
 ASTRA_API int32_t astra_expedition_state(void* handle, AstraExpeditionFrame* frame);

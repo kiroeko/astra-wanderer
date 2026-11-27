@@ -136,6 +136,7 @@ def check_cluster(directory: Path, native: Path, env: dict[str, str], godot: Pat
     with game_host(exe, native, directory, env, "check-lobby") as lobby:
         with game_host(exe, native, directory, env, "check-arena") as worker:
             subprocess.run(["dotnet", env["ASTRA_CLIENT_TEST_DLL"], "backend", lobby, worker], check=True, timeout=30)
+            subprocess.run(["dotnet", env["ASTRA_CLIENT_TEST_DLL"], "exploration", lobby, worker], check=True, timeout=45)
             if godot is not None and not certified:
                 check_godot(godot, lobby, native, env, operator_email, operator_password)
             check_operator_routing(lobby, worker, operator_email, operator_password)
@@ -344,6 +345,7 @@ def check_backup_restore(mysql_bin: Path, directory: Path) -> None:
                   "SELECT * FROM wallets ORDER BY character_id;"
                   "SELECT * FROM item_stacks ORDER BY character_id, item_key;"
                   "SELECT * FROM battle_rewards ORDER BY result_id, character_id;"
+                  "SELECT * FROM exploration_drops ORDER BY id;"
                   "SELECT * FROM asset_ledger ORDER BY id;"
                   "SELECT * FROM operator_grants ORDER BY id;"
                   "SELECT version_id, is_applied FROM goose_db_version ORDER BY id;")

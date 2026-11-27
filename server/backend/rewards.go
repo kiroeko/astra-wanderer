@@ -13,15 +13,20 @@ import (
 // RewardQueue transfers trusted victory intents out of the tick loop. The
 // MySQL outbox retains staged jobs until the payout transaction commits.
 type RewardQueue struct {
-	jobs     chan Victory
+	jobs     chan rewardWork
 	wake     chan struct{}
 	unstaged atomic.Int64
 	mu       sync.Mutex
-	current  *Victory
+	current  *rewardWork
+}
+
+type rewardWork struct {
+	victory *Victory
+	drops   []pendingDrop
 }
 
 func NewRewardQueue() *RewardQueue {
-	return &RewardQueue{jobs: make(chan Victory, 256), wake: make(chan struct{}, 1)}
+	return &RewardQueue{jobs: make(chan rewardWork, 256), wake: make(chan struct{}, 1)}
 }
 
 func (q *RewardQueue) OnDefeat(mode string, eventKind uint32, target netcode.ActorID, gold int64, item ItemStack) func(netcode.RoomEvents) error {
@@ -40,20 +45,24 @@ func (q *RewardQueue) OnDefeat(mode string, eventKind uint32, target netcode.Act
 			if len(result.Characters) == 0 {
 				return nil
 			}
-			q.unstaged.Add(1)
-			select {
-			case q.jobs <- result:
-				select {
-				case q.wake <- struct{}{}:
-				default:
-				}
-				return nil
-			default:
-				q.unstaged.Add(-1)
-				return errors.New("battle settlement queue is full")
-			}
+			return q.enqueue(rewardWork{victory: &result})
 		}
 		return nil
+	}
+}
+
+func (q *RewardQueue) enqueue(work rewardWork) error {
+	q.unstaged.Add(1)
+	select {
+	case q.jobs <- work:
+		select {
+		case q.wake <- struct{}{}:
+		default:
+		}
+		return nil
+	default:
+		q.unstaged.Add(-1)
+		return errors.New("battle settlement queue is full")
 	}
 }
 
@@ -74,7 +83,13 @@ func (q *RewardQueue) stage(ctx context.Context, store *Store) error {
 				return errors.Join(invalid...)
 			}
 		}
-		if err := store.stageVictory(ctx, *q.current); err != nil {
+		var err error
+		if q.current.victory != nil {
+			err = store.stageVictory(ctx, *q.current.victory)
+		} else {
+			err = store.stageDrops(ctx, q.current.drops)
+		}
+		if err != nil {
 			if !errors.Is(err, ErrInvalid) && !errors.Is(err, ErrConflict) {
 				return errors.Join(append(invalid, err)...)
 			}

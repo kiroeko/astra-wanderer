@@ -1,3 +1,4 @@
+using Astra.Network;
 using Godot;
 
 namespace Astra.Game;
@@ -6,10 +7,22 @@ public partial class ArenaGround : Node2D
 {
     [Export] public Texture2D Courtyard { get; set; } = null!;
     private bool _expedition;
+    private BackendMap? _map;
+    private BackendLoot[] _loot = [];
 
-    internal void SetExpedition(bool active)
+    internal void SetExpedition(bool active, BackendMap? map)
     {
         _expedition = active;
+        _map = map;
+        _loot = [];
+        QueueRedraw();
+    }
+
+    internal void SetLoot(BackendLoot[] drops)
+    {
+        if (_loot.SequenceEqual(drops))
+            return;
+        _loot = drops;
         QueueRedraw();
     }
 
@@ -17,11 +30,72 @@ public partial class ArenaGround : Node2D
     {
         if (_expedition)
         {
-            DrawExpedition();
+            if (_map is { } map)
+                DrawMap(map);
+            else
+                DrawExpedition();
             return;
         }
         DrawRect(new Rect2(-9600, -9600, 19200, 19200), new Color(0.77f, 0.72f, 0.59f));
         DrawTextureRect(Courtyard, new Rect2(-563, -430, 1372, 915), false);
+    }
+
+    private static Vector2 Project(Position p) => ArenaClient.Project(p.X, p.Z);
+
+    private static Rect2 Project(BackendMapRect region)
+    {
+        var start = Project(region.Min);
+        return new Rect2(start, Project(region.Max) - start);
+    }
+
+    private void DrawMap(BackendMap map)
+    {
+        var bounds = Project(map.Bounds);
+        var ground = map.Indoor ? new Color("#726d62") : new Color("#a4bc7d");
+        var edge = map.Indoor ? new Color("#453f39") : new Color("#537449");
+        DrawRect(bounds, ground);
+        if (map.Indoor)
+        {
+            for (var x = bounds.Position.X + 48; x < bounds.End.X; x += 48)
+                DrawLine(new Vector2(x, bounds.Position.Y), new Vector2(x, bounds.End.Y), edge.Lightened(0.28f), 1);
+        }
+        else
+        {
+            var random = new System.Random(6753);
+            for (var index = 0; index < 95; index++)
+            {
+                var point = bounds.Position + new Vector2((float)random.NextDouble() * bounds.Size.X,
+                    (float)random.NextDouble() * bounds.Size.Y);
+                DrawCircle(point, random.Next(5, 26), ground.Darkened(0.11f));
+            }
+            var camp = Project(map.Camp);
+            DrawTextureRect(Courtyard, new Rect2(camp - new Vector2(134, 90), new Vector2(268, 180)), false);
+        }
+
+        var portalColor = new Color("#9de2d9");
+        foreach (var portal in map.Portals ?? [])
+        {
+            var position = Project(portal.Position);
+            DrawCircle(position, 31, edge);
+            DrawArc(position, 28, MathF.PI, MathF.Tau, 24, portalColor, 5, true);
+            DrawLine(position + new Vector2(-24, 19), position + new Vector2(24, 19), portalColor, 3, true);
+        }
+        foreach (var obstacle in map.Blockers ?? [])
+        {
+            var area = Project(obstacle);
+            DrawRect(area, edge);
+            DrawRect(area.Grow(-4), edge.Lightened(0.25f), false, 3);
+        }
+        foreach (var drop in _loot)
+        {
+            var position = Project(drop.Position);
+            DrawCircle(position, 12, new Color("#443a23"));
+            DrawColoredPolygon([
+                position + new Vector2(0, -14), position + new Vector2(10, 0),
+                position + new Vector2(0, 14), position + new Vector2(-10, 0),
+            ], new Color("#f6d774"));
+        }
+        DrawRect(bounds, edge, false, 9);
     }
 
     private void DrawExpedition()

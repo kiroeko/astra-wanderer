@@ -48,6 +48,9 @@ struct ArenaBounds {
     Position maximum;
 };
 
+[[nodiscard]] Position clip_movement(Position from, Position to, const ArenaBounds* bounds,
+    std::span<const ArenaBounds> blockers) noexcept;
+
 inline constexpr std::size_t arena_max_players = 8;
 inline constexpr std::size_t arena_max_npcs = 12;
 
@@ -64,6 +67,7 @@ struct ArenaConfig {
     std::size_t player_capacity{2};
     std::vector<FighterConfig> additional_npcs{};
     std::optional<ArenaBounds> bounds{};
+    std::vector<ArenaBounds> blockers{};
     std::int32_t npc_detection_range{};
 };
 
@@ -91,6 +95,7 @@ struct ArenaDescription {
     std::size_t player_capacity{2};
     std::vector<FighterDescription> additional_npcs{};
     std::optional<ArenaBounds> bounds{};
+    std::vector<ArenaBounds> blockers{};
     std::int32_t npc_detection_range{};
 };
 
@@ -174,6 +179,7 @@ public:
     void step_inputs(std::span<const PlayerInput> inputs);
     void set_player_present(Combatant seat, bool present);
     void spawn_player(Combatant seat, const FighterConfig& config, std::optional<Position> position);
+    [[nodiscard]] Position camp() const noexcept;
     [[nodiscard]] std::optional<FighterSnapshot> fighter(Combatant who) const;
     [[nodiscard]] ArenaSnapshot snapshot() const;
     // Apply or remove effects at the arena's current tick, between steps.

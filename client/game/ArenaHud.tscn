@@ -221,6 +221,13 @@ theme_override_colors/font_color = Color(0.72, 0.84, 0.8, 1)
 theme_override_font_sizes/font_size = 13
 text = "200 / 200"
 
+[node name="ExplorationProgress" type="Label" parent="ArenaHud/Player/Contents/Vitals"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+theme_override_colors/font_color = Color(0.83, 0.86, 0.65, 1)
+theme_override_font_sizes/font_size = 13
+
 [node name="RoomStatus" type="PanelContainer" parent="ArenaHud"]
 layout_mode = 1
 anchor_left = 0.5
@@ -342,6 +349,14 @@ layout_mode = 2
 size_flags_horizontal = 3
 focus_mode = 0
 text = "增伤  [Q]"
+
+[node name="Interact" type="Button" parent="ArenaHud/Actions/Buttons"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+size_flags_horizontal = 3
+focus_mode = 0
+text = "互动  [F]"
 
 [node name="Feedback" type="Label" parent="ArenaHud"]
 unique_name_in_owner = true
