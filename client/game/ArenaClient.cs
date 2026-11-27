@@ -19,11 +19,15 @@ public partial class ArenaClient : Node2D
     private enum ArenaEvent : uint { Windup = 1, Hit = 2, Miss = 3 }
 
     private ArenaHud _hud = null!;
+    private BackendLobby _lobby = null!;
     private ArenaFighter _player = null!;
     private ArenaFighter _teammate = null!;
     private ArenaFighter _dummy = null!;
     private Camera2D _camera = null!;
     private GameClient? _client;
+    private BackendGrant? _managedGrant;
+    private bool _leaving;
+    private bool _exiting;
     private JoinDetails _lastJoin;
     private string _activeTicket = "";
     private ClientState _previousState;
@@ -37,11 +41,14 @@ public partial class ArenaClient : Node2D
     public override void _Ready()
     {
         _hud = GetNode<ArenaHud>("Interface/HUD");
+        _lobby = GetNode<BackendLobby>("Interface/BackendLobby");
         _player = GetNode<ArenaFighter>("Fighters/Marin");
         _teammate = GetNode<ArenaFighter>("Fighters/Teammate");
         _dummy = GetNode<ArenaFighter>("Fighters/SparringDummy");
         _camera = GetNode<Camera2D>("Camera");
         _hud.ConnectRequested += Join;
+        _hud.LobbyRequested += () => _lobby.Open();
+        _lobby.RoomRequested += JoinManaged;
         _hud.LeaveRequested += Leave;
         _hud.AttackRequested += () => QueueAction(ArenaAction.Melee);
         _hud.BuffRequested += () => QueueAction(ArenaAction.AttackBuff);
@@ -50,7 +57,11 @@ public partial class ArenaClient : Node2D
         ReadLaunchArguments();
     }
 
-    public override void _ExitTree() => _client?.Dispose();
+    public override void _ExitTree()
+    {
+        _exiting = true;
+        _client?.Dispose();
+    }
 
     public override void _Process(double delta)
     {
@@ -82,6 +93,15 @@ public partial class ArenaClient : Node2D
         if (_client?.State is ClientState.Connecting or ClientState.Joining or ClientState.Active)
             return;
 
+        if (_managedGrant is not null)
+        {
+            if (CanResume())
+                StartConnection(_lastJoin, resume: true, _lastJoin.Ticket);
+            else
+                Leave();
+            return;
+        }
+
         var address = _hud.Address.Trim();
         var room = _hud.Room.Trim();
         var ticket = _hud.Ticket;
@@ -101,7 +121,24 @@ public partial class ArenaClient : Node2D
             ticket: join.AutomaticSeat ? FirstPlaytestTicket : join.Ticket);
     }
 
-    private void StartConnection(JoinDetails join, bool resume, string ticket)
+    private void JoinManaged(BackendGrant grant, string character)
+    {
+        try
+        {
+            var ticket = grant.GetTicketBytes();
+            _managedGrant = grant;
+            _hud.SetManagedConnection(true, character);
+            _player.GetNode<Label>("Name").Text = character;
+            var join = new JoinDetails(grant.Room.Node.Udp, grant.Room.Id, grant.Ticket, grant.Room.Node.DirectIp);
+            StartConnection(join, resume: false, grant.Ticket, ticket);
+        }
+        catch (FormatException)
+        {
+            _lobby.Open(message: "服务器返回的入房票据无效。");
+        }
+    }
+
+    private void StartConnection(JoinDetails join, bool resume, string ticket, byte[]? ticketBytes = null)
     {
         try
         {
@@ -123,10 +160,11 @@ public partial class ArenaClient : Node2D
                 _teammateId = 0;
                 _teammate.Hide();
                 _dummy.ResetTo(new Vector2(3 * TilePixels, 0));
-                _client.Connect(join.Address, join.Room, Encoding.UTF8.GetBytes(ticket));
+                _client.Connect(join.Address, join.Room, ticketBytes ?? Encoding.UTF8.GetBytes(ticket));
                 _lastJoin = join;
                 _activeTicket = ticket;
-                GetWindow().Title = ticket == SecondPlaytestTicket ? "Astra Wanderer · 玩家 2" : "Astra Wanderer · 玩家 1";
+                GetWindow().Title = _managedGrant is not null ? "Astra Wanderer · 在线" :
+                    ticket == SecondPlaytestTicket ? "Astra Wanderer · 玩家 2" : "Astra Wanderer · 玩家 1";
             }
             _previousState = ClientState.Connecting;
             _hud.ShowConnection("正在连接服务端…", true, false);
@@ -142,10 +180,38 @@ public partial class ArenaClient : Node2D
         }
     }
 
-    private void Leave()
+    private async void Leave()
     {
+        if (_leaving)
+            return;
         _client?.Disconnect();
         _previousState = ClientState.Disconnected;
+        if (_managedGrant is { } grant)
+        {
+            _leaving = true;
+            _hud.ShowConnection("正在离开房间…", true, false);
+            var notice = "已离开房间。";
+            try
+            {
+                await _lobby.ReleaseAsync(grant);
+            }
+            catch (BackendException error) when (error.Status is HttpStatusCode.NotFound or HttpStatusCode.Gone) { }
+            catch (Exception error) when (BackendLobby.IsBackendError(error))
+            {
+                notice = "未能确认离房。席位会在重连窗口后释放。";
+            }
+            if (_exiting)
+                return;
+            _managedGrant = null;
+            _leaving = false;
+            _client?.Dispose();
+            _client = null;
+            _player.GetNode<Label>("Name").Text = "玛琳";
+            _hud.SetManagedConnection(false);
+            _hud.ShowConnection(notice, false, false);
+            _lobby.Open(message: notice);
+            return;
+        }
         _hud.ShowConnection("已离开房间。", false, CanResume());
     }
 
@@ -163,7 +229,7 @@ public partial class ArenaClient : Node2D
             case ClientState.Active:
                 _sessionFinished = false;
                 _restartPending = false;
-                _hud.ShowArena(_lastJoin.Room);
+                _hud.ShowArena(_managedGrant?.Room.Name ?? _lastJoin.Room);
                 break;
             case ClientState.Disconnected:
                 _hud.ShowConnection("连接已断开。确认服务端正在运行后重试。", false, CanResume());
@@ -382,17 +448,22 @@ public partial class ArenaClient : Node2D
     private void ReadLaunchArguments()
     {
         var connect = false;
+        var backend = OS.GetEnvironment("ASTRA_BACKEND_URL");
         foreach (var arg in OS.GetCmdlineUserArgs())
         {
             if (arg.StartsWith("--address=", StringComparison.Ordinal))
                 _hud.Address = arg["--address=".Length..];
             if (arg.StartsWith("--ticket=", StringComparison.Ordinal))
                 _hud.Ticket = arg["--ticket=".Length..];
+            if (arg.StartsWith("--backend=", StringComparison.Ordinal))
+                backend = arg["--backend=".Length..];
             if (arg == "--join")
                 connect = true;
         }
         if (connect)
             Join();
+        else if (!string.IsNullOrWhiteSpace(backend))
+            _lobby.Open(backend);
     }
 
     private static void RegisterInput()

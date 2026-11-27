@@ -1,0 +1,164 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text.Json;
+
+namespace Astra.Network;
+
+public sealed record BackendSession(string Id, string DisplayName, string AccessToken, string RefreshToken,
+    DateTimeOffset AccessExpires)
+{
+    public override string ToString() => $"Backend account {Id}";
+}
+
+public sealed record BackendTemplate(string Key, string Name);
+public sealed record BackendCharacter(string Id, string Name, string Template, ulong Revision);
+public sealed record BackendNode(string Id, string Api, string Udp, bool DirectIp);
+public sealed record BackendRoom(string Id, string Name, string Mode, BackendNode Node, int Capacity,
+    int Connected, int Reconnecting, int Reserved, bool Accepting);
+
+public sealed record BackendGrant(BackendRoom Room, string CharacterId, string Ticket, DateTimeOffset ExpiresAt)
+{
+    public override string ToString() => $"Reservation for room {Room.Id}";
+
+    public byte[] GetTicketBytes()
+    {
+        if (Ticket.Length != 43)
+            throw new FormatException("Invalid room ticket.");
+        var ticket = Convert.FromBase64String(Ticket.Replace('-', '+').Replace('_', '/') + "=");
+        if (ticket.Length != 32)
+            throw new FormatException("Invalid room ticket.");
+        return ticket;
+    }
+}
+
+public sealed class BackendException(HttpStatusCode status, string code) : Exception(code)
+{
+    public HttpStatusCode Status { get; } = status;
+    public string Code { get; } = code;
+}
+
+/// <summary>Account and room operations over HTTP. Real-time traffic remains in GameClient.</summary>
+public sealed class BackendClient : IDisposable
+{
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
+    };
+
+    private readonly HttpClient _http;
+    private readonly SemaphoreSlim _sessionLock = new(1);
+
+    public BackendClient(string origin)
+    {
+        if (!Uri.TryCreate(origin, UriKind.Absolute, out var address) ||
+            (address.Scheme != Uri.UriSchemeHttps && !(address.Scheme == Uri.UriSchemeHttp && address.IsLoopback)) ||
+            address.AbsolutePath != "/" || address.UserInfo.Length != 0 || address.Query.Length != 0 || address.Fragment.Length != 0)
+            throw new ArgumentException("Enter an HTTPS server origin or a local HTTP address.", nameof(origin));
+        _http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
+        {
+            BaseAddress = address,
+            Timeout = TimeSpan.FromSeconds(8),
+        };
+    }
+
+    public BackendSession? Session { get; private set; }
+
+    public async Task RegisterAsync(string email, string name, string password, CancellationToken stop = default) =>
+        await SendAsync<JsonElement>(HttpMethod.Post, "v1/accounts", new { Email = email, DisplayName = name, Password = password }, null, stop);
+
+    public async Task LoginAsync(string email, string password, CancellationToken stop = default)
+    {
+        await _sessionLock.WaitAsync(stop);
+        try
+        {
+            Session = await SendAsync<BackendSession>(HttpMethod.Post, "v1/sessions", new { Email = email, Password = password }, null, stop);
+        }
+        finally { _sessionLock.Release(); }
+    }
+
+    public async Task LogoutAsync(CancellationToken stop = default) =>
+        await AuthorizedAsync<object>(HttpMethod.Delete, "v1/sessions/current", null, stop, endSession: true);
+
+    public Task<BackendTemplate[]> TemplatesAsync(CancellationToken stop = default) =>
+        AuthorizedAsync<BackendTemplate[]>(HttpMethod.Get, "v1/templates", null, stop);
+
+    public Task<BackendCharacter[]> CharactersAsync(CancellationToken stop = default) =>
+        AuthorizedAsync<BackendCharacter[]>(HttpMethod.Get, "v1/characters", null, stop);
+
+    public Task<BackendCharacter> CreateCharacterAsync(string name, string template, CancellationToken stop = default) =>
+        AuthorizedAsync<BackendCharacter>(HttpMethod.Post, "v1/characters", new { Name = name, Template = template }, stop);
+
+    public Task<BackendRoom[]> RoomsAsync(CancellationToken stop = default) =>
+        AuthorizedAsync<BackendRoom[]>(HttpMethod.Get, "v1/rooms", null, stop);
+
+    public Task<BackendRoom> CreateRoomAsync(string name, string mode, bool unlisted, CancellationToken stop = default) =>
+        AuthorizedAsync<BackendRoom>(HttpMethod.Post, "v1/rooms", new { Name = name, Mode = mode, Unlisted = unlisted }, stop,
+            idempotencyKey: Guid.NewGuid().ToString("N"));
+
+    public Task<BackendGrant> ReserveAsync(string room, string character, CancellationToken stop = default) =>
+        AuthorizedAsync<BackendGrant>(HttpMethod.Post, $"v1/rooms/{Uri.EscapeDataString(room)}/reservations",
+            new { CharacterId = character }, stop);
+
+    public async Task LeaveAsync(string room, string character, CancellationToken stop = default) =>
+        await AuthorizedAsync<object>(HttpMethod.Delete,
+            $"v1/rooms/{Uri.EscapeDataString(room)}/members/{Uri.EscapeDataString(character)}", null, stop);
+
+    public async Task CloseRoomAsync(string room, CancellationToken stop = default) =>
+        await AuthorizedAsync<object>(HttpMethod.Delete, $"v1/rooms/{Uri.EscapeDataString(room)}", null, stop);
+
+    public void Dispose() => _http.Dispose();
+
+    private async Task<T> AuthorizedAsync<T>(HttpMethod method, string path, object? body, CancellationToken stop,
+        string? idempotencyKey = null, bool endSession = false)
+    {
+        await _sessionLock.WaitAsync(stop);
+        try
+        {
+            var session = Session ?? throw new BackendException(HttpStatusCode.Unauthorized, "unauthorized");
+            if (session.AccessExpires <= DateTimeOffset.UtcNow.AddSeconds(15))
+                Session = session = await SendAsync<BackendSession>(HttpMethod.Post, "v1/sessions/refresh",
+                    new { session.RefreshToken }, null, stop);
+            var result = await SendAsync<T>(method, path, body, session.AccessToken, stop, idempotencyKey);
+            if (endSession)
+                Session = null;
+            return result;
+        }
+        catch (BackendException error) when (error.Status == HttpStatusCode.Unauthorized)
+        {
+            Session = null;
+            throw;
+        }
+        finally { _sessionLock.Release(); }
+    }
+
+    private async Task<T> SendAsync<T>(HttpMethod method, string path, object? body, string? token, CancellationToken stop,
+        string? idempotencyKey = null)
+    {
+        using var request = new HttpRequestMessage(method, path);
+        if (body is not null)
+            request.Content = JsonContent.Create(body, options: JsonOptions);
+        if (token is not null)
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        if (idempotencyKey is not null)
+            request.Headers.Add("Idempotency-Key", idempotencyKey);
+        using var response = await _http.SendAsync(request, stop);
+        if (response.StatusCode == HttpStatusCode.NoContent)
+            return default!;
+        if (!response.IsSuccessStatusCode)
+        {
+            var code = response.StatusCode.ToString();
+            try
+            {
+                var error = await response.Content.ReadFromJsonAsync<JsonElement>(JsonOptions, stop);
+                if (error.ValueKind == JsonValueKind.Object && error.TryGetProperty("code", out var value) &&
+                    value.ValueKind == JsonValueKind.String)
+                    code = value.GetString() ?? code;
+            }
+            catch (JsonException) { }
+            throw new BackendException(response.StatusCode, code);
+        }
+        return await response.Content.ReadFromJsonAsync<T>(JsonOptions, stop)
+            ?? throw new JsonException("The backend returned an empty response.");
+    }
+}

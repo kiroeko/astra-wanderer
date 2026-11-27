@@ -6,6 +6,7 @@ namespace Astra.Game;
 public partial class ArenaHud : Control
 {
     internal event Action? ConnectRequested;
+    internal event Action? LobbyRequested;
     internal event Action? LeaveRequested;
     internal event Action? AttackRequested;
     internal event Action? BuffRequested;
@@ -17,11 +18,15 @@ public partial class ArenaHud : Control
     private LineEdit _address = null!;
     private LineEdit _room = null!;
     private LineEdit _ticket = null!;
+    private Control _directFields = null!;
+    private Button _openLobby = null!;
+    private Button _cancelOnlineSeat = null!;
     private Button _connect = null!;
     private Button _melee = null!;
     private Button _buff = null!;
     private Label _message = null!;
     private Label _roomStatus = null!;
+    private Label _playerName = null!;
     private ProgressBar _playerHealth = null!;
     private Label _playerHealthLabel = null!;
     private ProgressBar _targetHealth = null!;
@@ -34,6 +39,7 @@ public partial class ArenaHud : Control
     private string _activeRoom = "";
     private int _lastLatency;
     private int _lastOccupancy;
+    private bool _managed;
 
     internal string Address
     {
@@ -56,11 +62,15 @@ public partial class ArenaHud : Control
         _address = GetNode<LineEdit>("%Address");
         _room = GetNode<LineEdit>("%Room");
         _ticket = GetNode<LineEdit>("%Ticket");
+        _directFields = GetNode<Control>("Connection/Content/ConnectionFields");
+        _openLobby = GetNode<Button>("%OpenLobby");
+        _cancelOnlineSeat = GetNode<Button>("%CancelOnlineSeat");
         _connect = GetNode<Button>("%Connect");
         _melee = GetNode<Button>("%Melee");
         _buff = GetNode<Button>("%Buff");
         _message = GetNode<Label>("%ConnectionMessage");
         _roomStatus = GetNode<Label>("%RoomStatusLabel");
+        _playerName = GetNode<Label>("ArenaHud/Player/Contents/Vitals/Name");
         _playerHealth = GetNode<ProgressBar>("%PlayerHealth");
         _playerHealthLabel = GetNode<Label>("%PlayerHealthLabel");
         _targetHealth = GetNode<ProgressBar>("%TargetHealth");
@@ -71,6 +81,8 @@ public partial class ArenaHud : Control
         _restart = GetNode<Button>("%Restart");
 
         _connect.Pressed += () => ConnectRequested?.Invoke();
+        _openLobby.Pressed += () => LobbyRequested?.Invoke();
+        _cancelOnlineSeat.Pressed += () => LeaveRequested?.Invoke();
         GetNode<Button>("%Leave").Pressed += () => LeaveRequested?.Invoke();
         _melee.Pressed += () => AttackRequested?.Invoke();
         _buff.Pressed += () => BuffRequested?.Invoke();
@@ -86,9 +98,18 @@ public partial class ArenaHud : Control
         _shade.Show();
         _connection.Show();
         _message.Text = message;
-        _connect.Text = busy ? "连接中…" : resume ? "重新连接" : "进入房间";
+        _connect.Text = busy ? "连接中…" : resume ? "重新连接" : _managed ? "返回大厅" : "进入房间";
         _connect.Disabled = busy;
+        _openLobby.Disabled = busy;
         _address.Editable = _room.Editable = _ticket.Editable = !busy;
+    }
+
+    internal void SetManagedConnection(bool managed, string character = "阿斯特拉·玛琳")
+    {
+        _managed = managed;
+        _directFields.Visible = _openLobby.Visible = !managed;
+        _cancelOnlineSeat.Visible = managed;
+        _playerName.Text = character;
     }
 
     internal void ShowArena(string room)

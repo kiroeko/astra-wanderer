@@ -21,7 +21,7 @@ def available_port() -> int:
         return probe.getsockname()[1]
 
 
-def run_tests(mysql_bin: Path, packages: list[str], directory: Path) -> int:
+def run_tests(mysql_bin: Path, packages: list[str], directory: Path, test_client: bool) -> int:
     extension = ".exe" if os.name == "nt" else ""
     mysqld = mysql_bin / ("mysqld" + extension)
     mysql = mysql_bin / ("mysql" + extension)
@@ -66,6 +66,13 @@ def run_tests(mysql_bin: Path, packages: list[str], directory: Path) -> int:
         native = SERVER / "out/bridge/Release/astra_native.dll"
         if native.is_file():
             env.setdefault("ASTRA_NATIVE_DLL", str(native))
+        if test_client:
+            if not native.is_file():
+                raise RuntimeError("build astra_native.dll with server/scripts/setup.py to test the client")
+            client = SERVER.parent / "client/network/Astra.Network.Tests"
+            subprocess.run(["dotnet", "build", client, "-c", "Release", "--nologo", f"-p:AstraNativeDll={native}"],
+                           check=True)
+            env["ASTRA_CLIENT_TEST_DLL"] = str(client / "bin/Release/net8.0/Astra.Network.Tests.dll")
         return subprocess.run(["go", "test", "-count=1", *packages], cwd=SERVER, env=env).returncode
     finally:
         if process.poll() is None:
@@ -81,13 +88,14 @@ def run_tests(mysql_bin: Path, packages: list[str], directory: Path) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mysql-bin", type=Path, default=DEFAULT_BIN)
+    parser.add_argument("--client", action="store_true", help="also build and test the C# client")
     parser.add_argument("packages", nargs="*", default=["./..."])
     args = parser.parse_args()
     try:
         with tempfile.TemporaryDirectory(prefix="astra-mysql-test-") as temporary:
             directory = Path(temporary)
             try:
-                return run_tests(args.mysql_bin.resolve(), args.packages, directory)
+                return run_tests(args.mysql_bin.resolve(), args.packages, directory, args.client)
             except (OSError, RuntimeError, subprocess.SubprocessError):
                 log = directory / "mysql.log"
                 if log.is_file():

@@ -1,0 +1,183 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://BackendLobby.cs" id="1"]
+[ext_resource type="Theme" path="res://ArenaTheme.tres" id="2"]
+
+[node name="BackendLobby" type="Control"]
+visible = false
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme = ExtResource("2")
+script = ExtResource("1")
+
+[node name="Shade" type="ColorRect" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+mouse_filter = 2
+color = Color(0.034, 0.069, 0.101, 0.72)
+
+[node name="Center" type="CenterContainer" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+
+[node name="Card" type="PanelContainer" parent="Center"]
+custom_minimum_size = Vector2(488, 0)
+layout_mode = 2
+
+[node name="Content" type="VBoxContainer" parent="Center/Card"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="Title" type="Label" parent="Center/Card/Content"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 24
+text = "港湾大厅"
+
+[node name="Login" type="VBoxContainer" parent="Center/Card/Content"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="Origin" type="LineEdit" parent="Center/Card/Content/Login"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "http://127.0.0.1:7080"
+placeholder_text = "账号服务地址"
+
+[node name="Email" type="LineEdit" parent="Center/Card/Content/Login"]
+unique_name_in_owner = true
+layout_mode = 2
+placeholder_text = "邮箱"
+max_length = 254
+
+[node name="Password" type="LineEdit" parent="Center/Card/Content/Login"]
+unique_name_in_owner = true
+layout_mode = 2
+placeholder_text = "密码（至少 12 个字符）"
+secret = true
+max_length = 256
+
+[node name="DisplayName" type="LineEdit" parent="Center/Card/Content/Login"]
+unique_name_in_owner = true
+layout_mode = 2
+placeholder_text = "昵称（注册时填写）"
+max_length = 32
+
+[node name="Actions" type="HBoxContainer" parent="Center/Card/Content/Login"]
+layout_mode = 2
+
+[node name="SignIn" type="Button" parent="Center/Card/Content/Login/Actions"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+text = "登录"
+
+[node name="Register" type="Button" parent="Center/Card/Content/Login/Actions"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+text = "注册"
+
+[node name="Worlds" type="VBoxContainer" parent="Center/Card/Content"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="Identity" type="Label" parent="Center/Card/Content/Worlds"]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="Characters" type="OptionButton" parent="Center/Card/Content/Worlds"]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="CharacterCreate" type="HBoxContainer" parent="Center/Card/Content/Worlds"]
+layout_mode = 2
+
+[node name="CharacterName" type="LineEdit" parent="Center/Card/Content/Worlds/CharacterCreate"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+placeholder_text = "新角色名称"
+max_length = 32
+
+[node name="Templates" type="OptionButton" parent="Center/Card/Content/Worlds/CharacterCreate"]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="CreateCharacter" type="Button" parent="Center/Card/Content/Worlds/CharacterCreate"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "创建角色"
+
+[node name="RoomDivider" type="HSeparator" parent="Center/Card/Content/Worlds"]
+layout_mode = 2
+
+[node name="Rooms" type="OptionButton" parent="Center/Card/Content/Worlds"]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="RoomCode" type="LineEdit" parent="Center/Card/Content/Worlds"]
+unique_name_in_owner = true
+layout_mode = 2
+placeholder_text = "用房间编号进入（可选）"
+max_length = 64
+
+[node name="RoomActions" type="HBoxContainer" parent="Center/Card/Content/Worlds"]
+layout_mode = 2
+
+[node name="Refresh" type="Button" parent="Center/Card/Content/Worlds/RoomActions"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "刷新房间"
+
+[node name="Join" type="Button" parent="Center/Card/Content/Worlds/RoomActions"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+text = "加入房间"
+
+[node name="RoomCreate" type="HBoxContainer" parent="Center/Card/Content/Worlds"]
+layout_mode = 2
+
+[node name="RoomName" type="LineEdit" parent="Center/Card/Content/Worlds/RoomCreate"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+placeholder_text = "新房间名称"
+max_length = 32
+
+[node name="CreateRoom" type="Button" parent="Center/Card/Content/Worlds/RoomCreate"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "创建房间"
+
+[node name="Message" type="Label" parent="Center/Card/Content"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 22)
+layout_mode = 2
+autowrap_mode = 3
+
+[node name="Footer" type="HBoxContainer" parent="Center/Card/Content"]
+layout_mode = 2
+
+[node name="Back" type="Button" parent="Center/Card/Content/Footer"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+text = "返回本地试玩"
+
+[node name="Logout" type="Button" parent="Center/Card/Content/Footer"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+text = "退出账号"

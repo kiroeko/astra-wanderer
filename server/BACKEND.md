@@ -17,7 +17,8 @@ React 运营台是独立的 `admin/` 项目，通过 Go 提供的管理 HTTP API
 - [x] MySQL 账号、会话刷新与登出、角色列表和版本化存档的存储层
 - [x] 账号、会话和角色 HTTP API
 - [x] 房间列表、创建、加入、关闭、整队席位预留、主动离开和断线恢复
-- [ ] Godot 登录、选角、组队、进入同一 UDP 房间并战斗
+- [x] Godot 账号大厅、登录选角、创建或加入同一 UDP 房间、掉线重连和主动离开
+- [ ] Godot 组队、队伍匹配和整队入房
 - [ ] 队伍邀请和在线状态、单人及队伍排队与取消
 - [ ] 背包、交易、权威战斗奖励、重启恢复和重复请求测试
 - [ ] 好友、屏蔽、聊天和可重试通知
@@ -27,7 +28,7 @@ React 运营台是独立的 `admin/` 项目，通过 Go 提供的管理 HTTP API
 
 ## MySQL 测试
 
-在仓库根目录运行 `python ./server/scripts/test_mysql.py`。脚本使用本机 MySQL 程序，在临时目录和动态回环端口启动独立数据库。构建原生库后，该命令也会覆盖 HTTP 登录、两人真实 UDP 入房、战斗指令、席位重连和主动离开。
+在仓库根目录运行 `python ./server/scripts/test_mysql.py`。脚本使用本机 MySQL 程序，在临时目录和动态回环端口启动独立数据库。构建原生库后，该命令也会覆盖 HTTP 登录、两人真实 UDP 入房、战斗指令、席位重连和主动离开。用 `python ./server/scripts/test_mysql.py --client` 同时验证 Godot 使用的 C# HTTP 和 UDP 客户端库。
 
 ## 运行持久化后端
 

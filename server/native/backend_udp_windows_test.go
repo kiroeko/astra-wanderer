@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -180,6 +181,13 @@ func TestBackendHTTPAndManagedUDP(t *testing.T) {
 		t.Fatalf("leaving did not revoke the resume token: %v", stale)
 	}
 	call("DELETE", path, a.AccessToken, nil, nil, 204)
+	if client := os.Getenv("ASTRA_CLIENT_TEST_DLL"); client != "" {
+		output, err := exec.CommandContext(ctx, "dotnet", client, "backend", host.URL).CombinedOutput()
+		t.Logf("%s", output)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 func sendUDP(t *testing.T, endpoint *Endpoint, connection netcode.Connection, packet *wire.Packet) {

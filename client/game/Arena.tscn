@@ -1,4 +1,4 @@
-[gd_scene load_steps=10 format=3]
+[gd_scene load_steps=11 format=3]
 
 [ext_resource type="Script" path="res://ArenaClient.cs" id="1"]
 [ext_resource type="Script" path="res://ArenaGround.cs" id="2"]
@@ -8,6 +8,7 @@
 [ext_resource type="SpriteFrames" path="res://art/DummyFrames.tres" id="6"]
 [ext_resource type="Texture2D" path="res://art/courtyard.png" id="7"]
 [ext_resource type="Theme" path="res://ArenaTheme.tres" id="8"]
+[ext_resource type="PackedScene" path="res://BackendLobby.tscn" id="9"]
 
 [sub_resource type="SystemFont" id="SystemFont_Damage"]
 font_names = PackedStringArray("Segoe UI", "Arial")
@@ -80,3 +81,5 @@ position_smoothing_speed = 5.0
 [node name="Interface" type="CanvasLayer" parent="."]
 
 [node name="HUD" parent="Interface" instance=ExtResource("4")]
+
+[node name="BackendLobby" parent="Interface" instance=ExtResource("9")]

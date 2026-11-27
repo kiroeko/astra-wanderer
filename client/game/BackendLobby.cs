@@ -1,0 +1,251 @@
+using System.Net;
+using System.Text.Json;
+using Astra.Network;
+using Godot;
+
+namespace Astra.Game;
+
+public partial class BackendLobby : Control
+{
+    internal event Action<BackendGrant, string>? RoomRequested;
+
+    private readonly CancellationTokenSource _lifetime = new();
+    private BackendClient? _backend;
+    private Control _login = null!;
+    private Control _worlds = null!;
+    private LineEdit _origin = null!;
+    private LineEdit _email = null!;
+    private LineEdit _password = null!;
+    private LineEdit _displayName = null!;
+    private LineEdit _characterName = null!;
+    private LineEdit _roomName = null!;
+    private LineEdit _roomCode = null!;
+    private OptionButton _characters = null!;
+    private OptionButton _templates = null!;
+    private OptionButton _rooms = null!;
+    private Label _identity = null!;
+    private Label _message = null!;
+    private Button _logout = null!;
+    private Button[] _buttons = [];
+    private BackendCharacter[] _characterList = [];
+    private BackendTemplate[] _templateList = [];
+    private BackendRoom[] _roomList = [];
+    private bool _busy;
+
+    public override void _Ready()
+    {
+        _login = GetNode<Control>("%Login");
+        _worlds = GetNode<Control>("%Worlds");
+        _origin = GetNode<LineEdit>("%Origin");
+        _email = GetNode<LineEdit>("%Email");
+        _password = GetNode<LineEdit>("%Password");
+        _displayName = GetNode<LineEdit>("%DisplayName");
+        _characterName = GetNode<LineEdit>("%CharacterName");
+        _roomName = GetNode<LineEdit>("%RoomName");
+        _roomCode = GetNode<LineEdit>("%RoomCode");
+        _characters = GetNode<OptionButton>("%Characters");
+        _templates = GetNode<OptionButton>("%Templates");
+        _rooms = GetNode<OptionButton>("%Rooms");
+        _identity = GetNode<Label>("%Identity");
+        _message = GetNode<Label>("%Message");
+        var login = GetNode<Button>("%SignIn");
+        var register = GetNode<Button>("%Register");
+        var createCharacter = GetNode<Button>("%CreateCharacter");
+        var createRoom = GetNode<Button>("%CreateRoom");
+        var refresh = GetNode<Button>("%Refresh");
+        var join = GetNode<Button>("%Join");
+        var back = GetNode<Button>("%Back");
+        _logout = GetNode<Button>("%Logout");
+        _buttons = [login, register, createCharacter, createRoom, refresh, join, back, _logout];
+        login.Pressed += () => Run(stop => SignInAsync(false, stop));
+        register.Pressed += () => Run(stop => SignInAsync(true, stop));
+        createCharacter.Pressed += () => Run(CreateCharacterAsync);
+        createRoom.Pressed += () => Run(CreateRoomAsync);
+        refresh.Pressed += () => Run(stop => RefreshAsync(stop));
+        join.Pressed += () => Run(JoinAsync);
+        _rooms.ItemSelected += _ => _roomCode.Clear();
+        back.Pressed += Hide;
+        _logout.Pressed += () => Run(LogoutAsync);
+    }
+
+    public override void _ExitTree()
+    {
+        _lifetime.Cancel();
+        _backend?.Dispose();
+    }
+
+    internal void Open(string? origin = null, string message = "")
+    {
+        if (origin is not null)
+            _origin.Text = origin;
+        UpdatePanels();
+        _message.Text = message;
+        Show();
+    }
+
+    internal Task ReleaseAsync(BackendGrant grant) =>
+        _backend!.LeaveAsync(grant.Room.Id, grant.CharacterId, _lifetime.Token);
+
+    private void UpdatePanels()
+    {
+        var session = _backend?.Session;
+        _login.Visible = session is null;
+        _worlds.Visible = _logout.Visible = session is not null;
+        _identity.Text = session is null ? "" : session.DisplayName;
+    }
+
+    private async void Run(Func<CancellationToken, Task> action)
+    {
+        if (_busy)
+            return;
+        _busy = true;
+        foreach (var button in _buttons)
+            button.Disabled = true;
+        _message.Text = "请求处理中…";
+        try
+        {
+            await action(_lifetime.Token);
+            if (!_lifetime.IsCancellationRequested && _message.Text == "请求处理中…")
+                _message.Text = "";
+        }
+        catch (Exception error) when (IsBackendError(error))
+        {
+            if (!_lifetime.IsCancellationRequested)
+                _message.Text = Describe(error);
+        }
+        finally
+        {
+            if (!_lifetime.IsCancellationRequested)
+            {
+                _busy = false;
+                foreach (var button in _buttons)
+                    button.Disabled = false;
+                UpdatePanels();
+            }
+        }
+    }
+
+    private async Task SignInAsync(bool register, CancellationToken stop)
+    {
+        var next = new BackendClient(_origin.Text.Trim());
+        _backend?.Dispose();
+        _backend = next;
+        var email = _email.Text;
+        var password = _password.Text;
+        var displayName = _displayName.Text;
+        try
+        {
+            if (register)
+                await next.RegisterAsync(email, displayName, password, stop);
+            await next.LoginAsync(email, password, stop);
+        }
+        finally
+        {
+            if (!stop.IsCancellationRequested)
+                _password.Text = "";
+        }
+        await RefreshAsync(stop);
+    }
+
+    private async Task RefreshAsync(CancellationToken stop, string? selectedCharacter = null, string? selectedRoom = null)
+    {
+        selectedCharacter ??= SelectedCharacter()?.Id;
+        selectedRoom ??= SelectedRoom()?.Id;
+        var templates = await _backend!.TemplatesAsync(stop);
+        var characters = await _backend.CharactersAsync(stop);
+        var rooms = await _backend.RoomsAsync(stop);
+        stop.ThrowIfCancellationRequested();
+        _templateList = templates;
+        _characterList = characters;
+        _roomList = rooms;
+        SetOptions(_templates, templates.Select(item => item.Name), templates.Length > 0 ? 0 : -1, "暂无模板");
+        SetOptions(_characters, characters.Select(item => item.Name), Array.FindIndex(characters, item => item.Id == selectedCharacter), "先创建一个角色");
+        SetOptions(_rooms, rooms.Select(item => $"{item.Name} · {item.Connected + item.Reserved + item.Reconnecting}/{item.Capacity}"),
+            Array.FindIndex(rooms, item => item.Id == selectedRoom), "暂无房间");
+    }
+
+    private static void SetOptions(OptionButton picker, IEnumerable<string> items, int index, string empty)
+    {
+        picker.Clear();
+        foreach (var item in items)
+            picker.AddItem(item);
+        if (picker.ItemCount == 0)
+            picker.AddItem(empty);
+        picker.Select(Math.Max(0, index));
+    }
+
+    private async Task CreateCharacterAsync(CancellationToken stop)
+    {
+        if (_templateList.Length == 0 || string.IsNullOrWhiteSpace(_characterName.Text))
+        {
+            _message.Text = "输入角色名称并选择模板。";
+            return;
+        }
+        var character = await _backend!.CreateCharacterAsync(_characterName.Text, _templateList[_templates.Selected].Key, stop);
+        stop.ThrowIfCancellationRequested();
+        _characterName.Text = "";
+        await RefreshAsync(stop, selectedCharacter: character.Id);
+    }
+
+    private async Task CreateRoomAsync(CancellationToken stop)
+    {
+        if (string.IsNullOrWhiteSpace(_roomName.Text))
+        {
+            _message.Text = "输入房间名称。";
+            return;
+        }
+        var room = await _backend!.CreateRoomAsync(_roomName.Text, "arena", unlisted: false, stop);
+        stop.ThrowIfCancellationRequested();
+        _roomName.Text = "";
+        await RefreshAsync(stop, selectedRoom: room.Id);
+        _roomCode.Text = room.Id;
+        _message.Text = $"房间编号 {room.Id}";
+    }
+
+    private async Task JoinAsync(CancellationToken stop)
+    {
+        var character = SelectedCharacter();
+        var code = _roomCode.Text.Trim();
+        if (code.Length == 0)
+            code = SelectedRoom()?.Id ?? "";
+        if (character is null || code.Length == 0)
+        {
+            _message.Text = "选一个角色和房间。";
+            return;
+        }
+        var grant = await _backend!.ReserveAsync(code, character.Id, stop);
+        stop.ThrowIfCancellationRequested();
+        Hide();
+        RoomRequested?.Invoke(grant, character.Name);
+    }
+
+    private async Task LogoutAsync(CancellationToken stop)
+    {
+        await _backend!.LogoutAsync(stop);
+        _characterList = [];
+        _templateList = [];
+        _roomList = [];
+    }
+
+    private BackendCharacter? SelectedCharacter() => _characters.Selected >= 0 && _characters.Selected < _characterList.Length
+        ? _characterList[_characters.Selected] : null;
+
+    private BackendRoom? SelectedRoom() => _rooms.Selected >= 0 && _rooms.Selected < _roomList.Length
+        ? _roomList[_rooms.Selected] : null;
+
+    internal static bool IsBackendError(Exception error) => error is BackendException or HttpRequestException
+        or JsonException or ArgumentException or OperationCanceledException;
+
+    internal static string Describe(Exception error) => error switch
+    {
+        BackendException { Status: HttpStatusCode.Unauthorized } => "请检查邮箱和密码，或重新登录。",
+        BackendException { Code: "room_full" } => "房间已满。",
+        BackendException { Code: "room_locked" } => "房间暂时不接收新玩家。",
+        BackendException { Code: "conflict" } => "名称已存在，或角色已占用一个席位。",
+        BackendException { Code: "not_found" } => "找不到房间或角色。",
+        BackendException { Code: "invalid" } => "检查输入内容。密码至少需要 12 个字符。",
+        BackendException { Code: "busy" } => "请求太频繁，稍后重试。",
+        ArgumentException => "请输入 HTTPS 服务地址或本机 HTTP 地址。",
+        _ => "连接账号服务失败，请重试。",
+    };
+}

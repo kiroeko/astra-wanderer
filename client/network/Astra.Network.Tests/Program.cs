@@ -185,6 +185,68 @@ static void CheckUdp(string address)
     }
 }
 
+static async Task CheckBackendAsync(string origin)
+{
+    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+    var stop = timeout.Token;
+    using var first = new BackendClient(origin);
+    using var second = new BackendClient(origin);
+    var firstCharacter = await SignIn(first, "玛琳");
+    var secondCharacter = await SignIn(second, "领航员");
+    var room = await first.CreateRoomAsync("Godot 客户端联机测试", "arena", false, stop);
+    var grantA = await first.ReserveAsync(room.Id, firstCharacter.Id, stop);
+    var grantB = await second.ReserveAsync(room.Id, secondCharacter.Id, stop);
+
+    GameClient.LoadNativeLibrary(Path.Combine(AppContext.BaseDirectory, "astra_native.dll"));
+    using var a = new GameClient(new ClientOptions { AllowDirectIp = grantA.Room.Node.DirectIp });
+    using var b = new GameClient(new ClientOptions { AllowDirectIp = grantB.Room.Node.DirectIp });
+    a.Connect(grantA.Room.Node.Udp, grantA.Room.Id, grantA.GetTicketBytes());
+    b.Connect(grantB.Room.Node.Udp, grantB.Room.Id, grantB.GetTicketBytes());
+    await WaitForClients();
+    Check(a.ActorId != b.ActorId && a.Epoch == b.Epoch, "Managed clients are not in the same room.");
+    var firstActor = a.ActorId;
+    a.Disconnect();
+    a.Reconnect();
+    await WaitForClients();
+    Check(a.ActorId == firstActor, "Managed client lost its seat on reconnect.");
+
+    await first.LeaveAsync(room.Id, firstCharacter.Id, stop);
+    await second.LeaveAsync(room.Id, secondCharacter.Id, stop);
+    var empty = (await first.RoomsAsync(stop)).Single(item => item.Id == room.Id);
+    Check(empty.Connected + empty.Reserved + empty.Reconnecting == 0, "Managed leaves did not release both seats.");
+    await first.CloseRoomAsync(room.Id, stop);
+    await first.LogoutAsync(stop);
+    await second.LogoutAsync(stop);
+    Console.WriteLine("C# HTTP registration and character selection, managed UDP join, reconnect, and immediate leave passed.");
+
+    async Task<BackendCharacter> SignIn(BackendClient backend, string name)
+    {
+        var email = $"{Guid.NewGuid():N}@example.test";
+        var password = Guid.NewGuid().ToString("N");
+        await backend.RegisterAsync(email, name, password, stop);
+        await backend.LoginAsync(email, password, stop);
+        var template = (await backend.TemplatesAsync(stop)).Single();
+        var character = await backend.CreateCharacterAsync(name, template.Key, stop);
+        Check((await backend.CharactersAsync(stop)).Any(item => item.Id == character.Id && item.Revision == 1),
+            "The created character was absent from the account.");
+        return character;
+    }
+
+    async Task WaitForClients()
+    {
+        while (a.State != ClientState.Active || b.State != ClientState.Active)
+        {
+            stop.ThrowIfCancellationRequested();
+            a.Update();
+            b.Update();
+            Check(a.State != ClientState.Failed && b.State != ClientState.Failed, "A managed UDP join failed.");
+            await Task.Delay(5, stop);
+        }
+    }
+}
+
 CheckTimelines();
 if (args.Length == 2 && args[0] == "udp")
     CheckUdp(args[1]);
+if (args.Length == 2 && args[0] == "backend")
+    await CheckBackendAsync(args[1]);
