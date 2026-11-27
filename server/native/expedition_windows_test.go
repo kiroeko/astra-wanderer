@@ -1,0 +1,240 @@
+//go:build windows && amd64
+
+package native
+
+import (
+	"context"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"os"
+	"slices"
+	"testing"
+	"time"
+
+	netcode "github.com/kiroeko/astra-wanderer/server"
+	"github.com/kiroeko/astra-wanderer/server/wire"
+	"google.golang.org/protobuf/proto"
+)
+
+func expeditionLibrary(t *testing.T) *Library {
+	t.Helper()
+	dll := os.Getenv("ASTRA_NATIVE_DLL")
+	if dll == "" {
+		t.Skip("set ASTRA_NATIVE_DLL or run server/scripts/test_mysql.py")
+	}
+	lib, err := Load(dll)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return lib
+}
+
+func TestExpeditionEightPlayersAndVisibilityOverUDP(t *testing.T) {
+	lib := expeditionLibrary(t)
+	config := netcode.DefaultServerConfig(nil)
+	config.RequireReservations = true
+	transport, err := lib.Listen("127.0.0.1:0", config.MaxConnections, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, err := netcode.NewServer(transport, config)
+	if err != nil {
+		transport.Close()
+		t.Fatal(err)
+	}
+	defer server.Close()
+	if err := lib.SetTestConditions(35, 15, 500); err != nil {
+		t.Fatal(err)
+	}
+	defer lib.SetTestConditions(0, 0, 0)
+	room, err := server.AddRoom("expedition", netcode.RoomOptions{
+		Config: netcode.DefaultRoomConfig(), NewWorld: lib.NewExpedition, VisibleActor: ExpeditionVisible,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 14*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- server.Run(ctx) }()
+	admissions := make([]netcode.Admission, ExpeditionPlayerCapacity)
+	for i := range admissions {
+		admissions[i].Principal = fmt.Sprintf("expedition-%d", i)
+	}
+	admissions[len(admissions)-1].ActorData = []byte(`{"spawn":{"x":20000,"z":0}}`)
+	grants, err := room.ReserveSeats(ctx, admissions, 10*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := room.ReserveSeats(ctx, []netcode.Admission{{Principal: "ninth"}}, time.Second); !errors.Is(err, netcode.ErrRoomFull) {
+		t.Fatalf("expedition accepted a ninth reservation: %v", err)
+	}
+
+	type visitor struct {
+		endpoint *Endpoint
+		conn     netcode.Connection
+		welcome  *wire.Welcome
+		snapshot *wire.Snapshot
+	}
+	clients := make([]visitor, 0, len(grants))
+	for range grants {
+		ep, connection, err := lib.Dial(fmt.Sprintf("127.0.0.1:%d", transport.Port()), true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer ep.Close()
+		clients = append(clients, visitor{endpoint: ep, conn: connection})
+	}
+	pump := func() {
+		t.Helper()
+		for i := range clients {
+			client := &clients[i]
+			if err := client.endpoint.Pump(); err != nil {
+				t.Fatal(err)
+			}
+			for {
+				event, found, err := client.endpoint.Read()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !found {
+					break
+				}
+				switch event.Kind {
+				case netcode.Connected:
+					sendUDP(t, client.endpoint, client.conn, &wire.Packet{Body: &wire.Packet_Join{Join: &wire.Join{
+						Version: netcode.ProtocolVersion, Room: room.Name(), Ticket: grants[i].Ticket[:],
+					}}})
+				case netcode.Message:
+					var packet wire.Packet
+					if err := proto.Unmarshal(event.Data, &packet); err != nil {
+						t.Fatal(err)
+					}
+					if failure := packet.GetFailure(); failure != nil {
+						t.Fatalf("UDP client %d failed: %v", i, failure)
+					}
+					if welcome := packet.GetWelcome(); welcome != nil {
+						client.welcome, client.snapshot = welcome, welcome.Baseline
+					}
+					if update := packet.GetSnapshot(); update != nil && update.GetTick() > client.snapshot.GetTick() {
+						client.snapshot = update
+					}
+				case netcode.Disconnected:
+					t.Fatalf("UDP client %d disconnected: reason %d", i, event.Reason)
+				}
+			}
+		}
+	}
+	wait := func(what string, ready func() bool) {
+		t.Helper()
+		for ctx.Err() == nil {
+			pump()
+			if ready() {
+				return
+			}
+			time.Sleep(3 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %s: room error %v", what, room.Err())
+	}
+	wait("all eight UDP welcomes", func() bool {
+		return !slices.ContainsFunc(clients, func(client visitor) bool { return client.welcome == nil })
+	})
+	near, far := &clients[0], &clients[len(clients)-1]
+	visible := func(s *wire.Snapshot, id uint32) bool {
+		return slices.ContainsFunc(s.GetActors(), func(actor *wire.Actor) bool { return actor.Id == id })
+	}
+	remoteID, firstID := far.welcome.ActorId, near.welcome.ActorId
+	if visible(near.snapshot, remoteID) || visible(far.snapshot, firstID) {
+		t.Fatal("distance policy exposed the other side of the map")
+	}
+	if visible(near.snapshot, uint32(ArenaNPC+4)) || !visible(far.snapshot, uint32(ArenaNPC+4)) {
+		t.Fatal("NPC visibility did not depend on the receiving position")
+	}
+	_, all := room.State()
+	if len(all) != ExpeditionPlayerCapacity+expeditionNPCs {
+		t.Fatalf("authority had %d actors instead of %d", len(all), ExpeditionPlayerCapacity+expeditionNPCs)
+	}
+
+	var sequence uint64
+	nextInput := time.Now()
+	wait("the distant player enters the first player's view", func() bool {
+		if time.Now().After(nextInput) {
+			sequence++
+			nextInput = time.Now().Add(25 * time.Millisecond)
+			data, err := proto.Marshal(&wire.Packet{Body: &wire.Packet_Move{Move: &wire.Move{
+				Epoch: room.Epoch(), Sequence: sequence, X: -1,
+			}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := far.endpoint.Send(far.conn, data, netcode.Unreliable); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return visible(near.snapshot, remoteID)
+	})
+	t.Logf("weak network profile: 35 ms lag, 15 ms jitter, 5%% loss; tick metrics %+v", room.Metrics())
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+type expeditionHistory map[netcode.ActorID]netcode.ActorState
+
+func (h expeditionHistory) ActorAt(tick netcode.Tick, id netcode.ActorID) (netcode.ActorState, netcode.Tick, bool) {
+	actor, found := h[id]
+	return actor, tick, found
+}
+
+func TestExpeditionMeleeUsesAuthoritativeHistoricalPosition(t *testing.T) {
+	lib := expeditionLibrary(t)
+	world, err := lib.NewExpedition(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer world.Close()
+	const actor netcode.ActorID = 7
+	input := netcode.TickInput{Tick: 1, Seats: []netcode.SeatChange{{Actor: actor, Join: true}},
+		Players: []netcode.PlayerInput{{Actor: actor}}}
+	frame, err := world.Step(input, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	history := make(expeditionHistory)
+	for _, member := range frame.Actors {
+		history[member.ID] = member
+	}
+	player := history[actor]
+	payload := binary.LittleEndian.AppendUint32(nil, player.MotionRevision)
+	payload = binary.LittleEndian.AppendUint32(payload, uint32(ArenaNPC))
+	attack := netcode.Command{Actor: actor, Kind: ArenaMelee, Payload: payload, ViewTick: 1}
+	input.Seats = nil
+	input.Tick++
+	input.Commands = []netcode.Command{attack}
+	frame, err = world.Step(input, history)
+	if err != nil || frame.CommandApplied[0] {
+		t.Fatalf("out-of-range history unexpectedly hit: %v %v", frame.CommandApplied, err)
+	}
+	player.X = history[ArenaNPC].X - 350
+	history[actor] = player
+	input.Tick++
+	frame, err = world.Step(input, history)
+	if err != nil || !frame.CommandApplied[0] {
+		t.Fatalf("valid historical aim did not start the attack: %v %v", frame.CommandApplied, err)
+	}
+	input.Commands = nil
+	for range 6 {
+		input.Tick++
+		frame, err = world.Step(input, history)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !slices.ContainsFunc(frame.Events, func(event netcode.WorldEvent) bool {
+		return event.Source == actor && event.Target == ArenaNPC && event.Kind == 2 && event.Value == 10
+	}) {
+		t.Fatalf("the accepted historical attack did not apply damage on its impact tick: %+v", frame.Events)
+	}
+}

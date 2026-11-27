@@ -43,6 +43,14 @@ struct FighterConfig {
     MeleeConfig melee{};
 };
 
+struct ArenaBounds {
+    Position minimum;
+    Position maximum;
+};
+
+inline constexpr std::size_t arena_max_players = 8;
+inline constexpr std::size_t arena_max_npcs = 12;
+
 struct ArenaConfig {
     FighterConfig player{.max_health = 200};
     FighterConfig npc{
@@ -53,6 +61,10 @@ struct ArenaConfig {
     };
     std::int32_t attack_buff_bonus{5};
     std::uint32_t attack_buff_duration_ticks{3 * ticks_per_second};
+    std::size_t player_capacity{2};
+    std::vector<FighterConfig> additional_npcs{};
+    std::optional<ArenaBounds> bounds{};
+    std::int32_t npc_detection_range{};
 };
 
 // The arena binds its combat rules to fields already owned by each actor.
@@ -76,18 +88,38 @@ struct ArenaDescription {
     std::optional<bt::TreeDescription> npc_behavior{};
     std::size_t npc_trace_capacity{};
     std::vector<bt::VariableValue> npc_initial_variables{};
-};
-
-struct PlayerInput {
-    MoveDirection move{};
-    bool attack{};
-    bool activate_attack_buff{};
+    std::size_t player_capacity{2};
+    std::vector<FighterDescription> additional_npcs{};
+    std::optional<ArenaBounds> bounds{};
+    std::int32_t npc_detection_range{};
 };
 
 enum class Combatant : std::uint8_t {
     player,
     npc,
     second_player,
+};
+
+// Stable fighter codes retain the two original player codes and first NPC.
+[[nodiscard]] constexpr Combatant player_combatant(std::size_t slot) noexcept {
+    return static_cast<Combatant>(slot == 0 ? 0 : slot + 1);
+}
+
+[[nodiscard]] constexpr Combatant npc_combatant(std::size_t slot) noexcept {
+    return static_cast<Combatant>(slot == 0 ? 1 : arena_max_players + slot);
+}
+
+struct MeleeAim {
+    Combatant target;
+    Position player_at_view_tick;
+    Position target_at_view_tick;
+};
+
+struct PlayerInput {
+    MoveDirection move{};
+    bool attack{};
+    bool activate_attack_buff{};
+    std::optional<MeleeAim> historical_aim{};
 };
 
 enum class CombatEventKind : std::uint8_t {
@@ -139,6 +171,7 @@ public:
 
     void step(PlayerInput input = {});
     void step_players(const std::array<PlayerInput, 2>& inputs);
+    void step_inputs(std::span<const PlayerInput> inputs);
     void set_player_present(Combatant seat, bool present);
     void spawn_player(Combatant seat, const FighterConfig& config, std::optional<Position> position);
     [[nodiscard]] std::optional<FighterSnapshot> fighter(Combatant who) const;

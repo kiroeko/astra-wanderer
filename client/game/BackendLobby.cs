@@ -23,6 +23,7 @@ public partial class BackendLobby : Control
     private OptionButton _characters = null!;
     private OptionButton _templates = null!;
     private OptionButton _rooms = null!;
+    private OptionButton _modes = null!;
     private Label _identity = null!;
     private Label _message = null!;
     private Button _logout = null!;
@@ -30,6 +31,7 @@ public partial class BackendLobby : Control
     private BackendCharacter[] _characterList = [];
     private BackendTemplate[] _templateList = [];
     private BackendRoom[] _roomList = [];
+    private BackendMode[] _modeList = [];
     private bool _busy;
 
     public override void _Ready()
@@ -46,6 +48,7 @@ public partial class BackendLobby : Control
         _characters = GetNode<OptionButton>("%Characters");
         _templates = GetNode<OptionButton>("%Templates");
         _rooms = GetNode<OptionButton>("%Rooms");
+        _modes = GetNode<OptionButton>("%Modes");
         _identity = GetNode<Label>("%Identity");
         _message = GetNode<Label>("%Message");
         var login = GetNode<Button>("%SignIn");
@@ -158,14 +161,19 @@ public partial class BackendLobby : Control
         var templates = await _backend!.TemplatesAsync(stop);
         var characters = await _backend.CharactersAsync(stop);
         var rooms = await _backend.RoomsAsync(stop);
+        var mode = SelectedMode;
+        var modes = await _backend.ModesAsync(stop);
         stop.ThrowIfCancellationRequested();
         _templateList = templates;
         _characterList = characters;
         _roomList = rooms;
+        _modeList = modes;
         SetOptions(_templates, templates.Select(item => item.Name), templates.Length > 0 ? 0 : -1, "暂无模板");
         SetOptions(_characters, characters.Select(item => item.Name), Array.FindIndex(characters, item => item.Id == selectedCharacter), "先创建一个角色");
-        SetOptions(_rooms, rooms.Select(item => $"{item.Name} · {item.Connected + item.Reserved + item.Reconnecting}/{item.Capacity}"),
+        SetOptions(_rooms, rooms.Select(item => $"{item.Name} · {ModeName(item.Mode)} · {item.Connected + item.Reserved + item.Reconnecting}/{item.Capacity}"),
             Array.FindIndex(rooms, item => item.Id == selectedRoom), "暂无房间");
+        SetOptions(_modes, modes.Select(item => $"{ModeName(item.Key)} · {item.Capacity} 人"),
+            Array.FindIndex(modes, item => item.Key == mode), "暂无玩法");
     }
 
     private static void SetOptions(OptionButton picker, IEnumerable<string> items, int index, string empty)
@@ -198,7 +206,7 @@ public partial class BackendLobby : Control
             _message.Text = "输入房间名称。";
             return;
         }
-        var room = await _backend!.CreateRoomAsync(_roomName.Text, "arena", unlisted: false, stop);
+        var room = await _backend!.CreateRoomAsync(_roomName.Text, SelectedMode, unlisted: false, stop);
         stop.ThrowIfCancellationRequested();
         _roomName.Text = "";
         await RefreshAsync(stop, selectedRoom: room.Id);
@@ -229,6 +237,7 @@ public partial class BackendLobby : Control
         _characterList = [];
         _templateList = [];
         _roomList = [];
+        _modeList = [];
         _showParty = false;
         _party = null;
     }
@@ -238,6 +247,16 @@ public partial class BackendLobby : Control
 
     private BackendRoom? SelectedRoom() => _rooms.Selected >= 0 && _rooms.Selected < _roomList.Length
         ? _roomList[_rooms.Selected] : null;
+
+    private string SelectedMode => _modes.Selected >= 0 && _modes.Selected < _modeList.Length
+        ? _modeList[_modes.Selected].Key : "arena";
+
+    private static string ModeName(string mode) => mode switch
+    {
+        "arena" => "港湾演练",
+        "expedition" => "林地探索",
+        _ => mode,
+    };
 
     internal static bool IsBackendError(Exception error) => error is BackendException or HttpRequestException
         or JsonException or ArgumentException or OperationCanceledException;

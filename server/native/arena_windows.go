@@ -326,15 +326,19 @@ func (a *arena) frame(raw arenaFrame, applied []bool) netcode.Frame {
 }
 
 func (a *arena) actor(id netcode.ActorID, f fighterView) netcode.ActorState {
+	return fighterState(id, f, a.revision, a.origin)
+}
+
+func fighterState(id netcode.ActorID, f fighterView, revision uint32, origin netcode.Tick) netcode.ActorState {
 	impact, ready := f.impactTick, f.readyTick
 	if impact != 0 {
-		impact += a.origin
+		impact += origin
 	}
 	if ready != 0 {
-		ready += a.origin
+		ready += origin
 	}
 	return netcode.ActorState{
-		ID: id, X: f.x, Z: f.z, MotionRevision: a.revision, MoveUnitsPerTick: f.speed,
+		ID: id, X: f.x, Z: f.z, MotionRevision: revision, MoveUnitsPerTick: f.speed,
 		Health: f.health, MaxHealth: f.maxHealth, HitRadius: 200, AttackImpactTick: impact, AttackReadyTick: ready,
 	}
 }

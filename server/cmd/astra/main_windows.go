@@ -180,14 +180,19 @@ func serve(args []string, logger *slog.Logger) error {
 	}
 	arena := netcode.DefaultRoomConfig()
 	arena.MaxPlayers = native.ArenaPlayerCapacity
+	expedition := netcode.DefaultRoomConfig()
+	expedition.MaxPlayers = native.ExpeditionPlayerCapacity
 	rewards := backend.NewRewardQueue()
 	admit, checkpoint := backend.PositionProgress("arena")
+	admitExpedition, checkpointExpedition := backend.PositionProgress("expedition")
 	rooms, err := backend.NewRooms(network, backend.Node{
 		ID: *nodeID, API: *publicAPI, UDP: *publicUDP, DirectIP: allowDirect,
 	}, []backend.Mode{{Key: "arena", AdmissionData: admit, Checkpoint: checkpoint, Options: netcode.RoomOptions{
 		Config: arena, NewWorld: library.NewArena,
 		VisibleActor:  func(receiver, other netcode.ActorState) bool { return receiver.Space == other.Space },
 		ObserveEvents: rewards.OnDefeat("arena", native.ArenaDefeatedEvent, native.ArenaNPC, 25, backend.ItemStack{Key: "arena-medal", Quantity: 1}),
+	}}, {Key: "expedition", AdmissionData: admitExpedition, Checkpoint: checkpointExpedition, Options: netcode.RoomOptions{
+		Config: expedition, NewWorld: library.NewExpedition, VisibleActor: native.ExpeditionVisible,
 	}}})
 	if err != nil {
 		return err

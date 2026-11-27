@@ -110,7 +110,7 @@ def game_host(binary: Path, native: Path, directory: Path, env: dict[str, str], 
                 process.wait(timeout=6)
 
 
-def check_cluster(directory: Path, native: Path, env: dict[str, str]) -> None:
+def check_cluster(directory: Path, native: Path, env: dict[str, str], godot: Path | None) -> None:
     if os.name != "nt":
         raise RuntimeError("the bundled UDP bridge currently targets Windows x64")
     exe = directory / "astra.exe"
@@ -125,8 +125,23 @@ def check_cluster(directory: Path, native: Path, env: dict[str, str]) -> None:
     with game_host(exe, native, directory, env, "check-lobby") as lobby:
         with game_host(exe, native, directory, env, "check-arena") as worker:
             subprocess.run(["dotnet", env["ASTRA_CLIENT_TEST_DLL"], "backend", lobby, worker], check=True, timeout=30)
+            if godot is not None:
+                check_godot(godot, lobby, native, env)
             check_operator_routing(lobby, worker, operator_email, operator_password)
     print("Dual-process HTTP routing and UDP room verified.")
+
+
+def check_godot(executable: Path, origin: str, native: Path, env: dict[str, str]) -> None:
+    game = SERVER.parent / "client/game"
+    subprocess.run(["dotnet", "build", game / "Astra.Game.csproj", "--nologo"], check=True, timeout=45)
+    env = dict(env, ASTRA_SMOKE_ORIGIN=origin, ASTRA_NATIVE_DLL=str(native))
+    subprocess.run([executable, "--headless", "--path", game, "--editor", "--import"],
+                   check=True, timeout=45, capture_output=True)
+    result = subprocess.run([executable, "--headless", "--path", game, "--script", SERVER / "scripts/godot-lobby-smoke.gd"],
+                            env=env, timeout=30, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8", errors="replace")
+    if result.returncode != 0 or "Godot game lobby and expedition scene passed." not in result.stdout:
+        raise RuntimeError(f"Godot lobby smoke test failed.\n{result.stdout}")
+    print("Godot game lobby and expedition scene passed.")
 
 
 def check_operator_routing(lobby: str, worker: str, email: str, password: str) -> None:
@@ -161,7 +176,7 @@ def check_operator_routing(lobby: str, worker: str, email: str, password: str) -
             raise
 
 
-def run_tests(mysql_bin: Path, packages: list[str], directory: Path, test_client: bool, cluster: bool) -> int:
+def run_tests(mysql_bin: Path, packages: list[str], directory: Path, test_client: bool, cluster: bool, godot: Path | None) -> int:
     with temporary_mysql(mysql_bin, directory) as dsn:
         env = dict(os.environ, ASTRA_TEST_MYSQL_DSN=dsn)
         native = SERVER / "out/bridge/Release/astra_native.dll"
@@ -176,7 +191,7 @@ def run_tests(mysql_bin: Path, packages: list[str], directory: Path, test_client
             env["ASTRA_CLIENT_TEST_DLL"] = str(client / "bin/Release/net8.0/Astra.Network.Tests.dll")
         result = subprocess.run(["go", "test", "-count=1", *packages], cwd=SERVER, env=env).returncode
         if result == 0 and cluster:
-            check_cluster(directory, native, env)
+            check_cluster(directory, native, env, godot)
         return result
 
 
@@ -185,13 +200,16 @@ def main() -> int:
     parser.add_argument("--mysql-bin", type=Path, default=DEFAULT_BIN)
     parser.add_argument("--client", action="store_true", help="also build and test the C# client")
     parser.add_argument("--cluster", action="store_true", help="also test the C# client across two game processes")
+    parser.add_argument("--godot", type=Path, help="also run the Godot lobby against the two-process test")
     parser.add_argument("packages", nargs="*", default=["./..."])
     args = parser.parse_args()
     try:
         with tempfile.TemporaryDirectory(prefix="astra-mysql-test-") as temporary:
             directory = Path(temporary)
             try:
-                return run_tests(args.mysql_bin.resolve(), args.packages, directory, args.client or args.cluster, args.cluster)
+                cluster = args.cluster or args.godot is not None
+                godot = args.godot.resolve(strict=True) if args.godot is not None else None
+                return run_tests(args.mysql_bin.resolve(), args.packages, directory, args.client or cluster, cluster, godot)
             except (OSError, RuntimeError, subprocess.SubprocessError):
                 log = directory / "mysql.log"
                 if log.is_file():

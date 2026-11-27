@@ -60,6 +60,27 @@ ASTRA_API int32_t astra_arena_state(void* handle, AstraArenaFrame* frame);
 // Command and applied bits are 1 for melee and 2 for the attack buff.
 ASTRA_API int32_t astra_arena_step_players(void* handle, const AstraPlayerCommand commands[2],
                                          AstraArenaFrame* frame);
+
+enum { ASTRA_EXPEDITION_PLAYERS = 8, ASTRA_EXPEDITION_NPCS = 12 };
+typedef struct AstraExpeditionCommand {
+    AstraPlayerCommand input;
+    uint32_t target; // Nonzero native NPC code carries a server-validated historical aim.
+    int32_t player_view_x, player_view_z, target_view_x, target_view_z;
+} AstraExpeditionCommand;
+
+typedef struct AstraExpeditionFrame {
+    AstraFighterView players[ASTRA_EXPEDITION_PLAYERS], npcs[ASTRA_EXPEDITION_NPCS];
+    uint32_t applied[ASTRA_EXPEDITION_PLAYERS];
+    uint32_t event_count;
+    AstraCombatEvent events[64];
+} AstraExpeditionFrame;
+
+ASTRA_API void* astra_expedition_create(void);
+// An empty profile pointer removes the player.
+ASTRA_API int32_t astra_expedition_set_player(void* handle, uint32_t seat, const AstraPlayerProfile* profile);
+ASTRA_API int32_t astra_expedition_state(void* handle, AstraExpeditionFrame* frame);
+ASTRA_API int32_t astra_expedition_step(void* handle, const AstraExpeditionCommand commands[ASTRA_EXPEDITION_PLAYERS],
+                                      AstraExpeditionFrame* frame);
 ASTRA_API uint32_t astra_sim_tick_rate(void);
 ASTRA_API void astra_step_move(int32_t x, int32_t z, int32_t dx, int32_t dz, int32_t speed,
                               int32_t* next_x, int32_t* next_z);

@@ -12,6 +12,7 @@ public sealed record BackendSession(string Id, string DisplayName, string Access
 }
 
 public sealed record BackendTemplate(string Key, string Name);
+public sealed record BackendMode(string Key, int Capacity);
 public sealed record BackendCharacter(string Id, string Name, string Template, ulong Revision, BackendCharacterSave? Save = null);
 public sealed record BackendCharacterSave(uint FormatVersion, JsonElement Data);
 public sealed record BackendNode(string Id, string Api, string Udp, bool DirectIp);
@@ -92,6 +93,12 @@ public sealed partial class BackendClient : IDisposable
 
     public Task<BackendRoom[]> RoomsAsync(CancellationToken stop = default) =>
         AuthorizedAsync<BackendRoom[]>(HttpMethod.Get, "v1/rooms", null, stop);
+
+    public Task<BackendMode[]> ModesAsync(CancellationToken stop = default) =>
+        AuthorizedAsync<BackendMode[]>(HttpMethod.Get, "v1/modes", null, stop);
+
+    public Task<BackendRoom> RoomAsync(string room, CancellationToken stop = default) =>
+        AuthorizedAsync<BackendRoom>(HttpMethod.Get, $"v1/rooms/{Uri.EscapeDataString(room)}", null, stop);
 
     public Task<BackendRoom> CreateRoomAsync(string name, string mode, bool unlisted, CancellationToken stop = default) =>
         AuthorizedAsync<BackendRoom>(HttpMethod.Post, "v1/rooms", new { Name = name, Mode = mode, Unlisted = unlisted }, stop,

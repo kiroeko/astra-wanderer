@@ -198,8 +198,9 @@ public partial class BackendLobby
             _message.Text = "由队长发起匹配。";
             return;
         }
-        var status = await _backend!.MatchAsync("arena", _party?.Id ?? "", _party is null ? character.Id : "",
-            _matchRoom.Text.Trim(), stop);
+        var roomId = _matchRoom.Text.Trim();
+        var mode = roomId.Length == 0 ? SelectedMode : (await _backend!.RoomAsync(roomId, stop)).Mode;
+        var status = await _backend!.MatchAsync(mode, _party?.Id ?? "", _party is null ? character.Id : "", roomId, stop);
         stop.ThrowIfCancellationRequested();
         PresentMatch(status);
     }

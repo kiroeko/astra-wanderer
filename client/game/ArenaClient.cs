@@ -23,6 +23,7 @@ public partial class ArenaClient : Node2D
     private ArenaFighter _player = null!;
     private ArenaFighter _teammate = null!;
     private ArenaFighter _dummy = null!;
+    private ArenaGround _ground = null!;
     private Camera2D _camera = null!;
     private GameClient? _client;
     private BackendGrant? _managedGrant;
@@ -45,6 +46,7 @@ public partial class ArenaClient : Node2D
         _player = GetNode<ArenaFighter>("Fighters/Marin");
         _teammate = GetNode<ArenaFighter>("Fighters/Teammate");
         _dummy = GetNode<ArenaFighter>("Fighters/SparringDummy");
+        _ground = GetNode<ArenaGround>("Ground");
         _camera = GetNode<Camera2D>("Camera");
         _hud.ConnectRequested += Join;
         _hud.LobbyRequested += () => _lobby.Open();
@@ -128,7 +130,6 @@ public partial class ArenaClient : Node2D
             var ticket = grant.GetTicketBytes();
             _managedGrant = grant;
             _hud.SetManagedConnection(true, character);
-            _player.GetNode<Label>("Name").Text = character;
             var join = new JoinDetails(grant.Room.Node.Udp, grant.Room.Id, grant.Ticket, grant.Room.Node.DirectIp);
             StartConnection(join, resume: false, grant.Ticket, ticket);
         }
@@ -160,6 +161,7 @@ public partial class ArenaClient : Node2D
                 _teammateId = 0;
                 _teammate.Hide();
                 _dummy.ResetTo(new Vector2(3 * TilePixels, 0));
+                ResetExpedition();
                 _client.Connect(join.Address, join.Room, ticketBytes ?? Encoding.UTF8.GetBytes(ticket));
                 _lastJoin = join;
                 _activeTicket = ticket;
@@ -206,7 +208,7 @@ public partial class ArenaClient : Node2D
             _leaving = false;
             _client?.Dispose();
             _client = null;
-            _player.GetNode<Label>("Name").Text = "玛琳";
+            ResetExpedition();
             _hud.SetManagedConnection(false);
             _hud.ShowConnection(notice, false, false);
             _lobby.Open(message: notice);
@@ -229,7 +231,7 @@ public partial class ArenaClient : Node2D
             case ClientState.Active:
                 _sessionFinished = false;
                 _restartPending = false;
-                _hud.ShowArena(_managedGrant?.Room.Name ?? _lastJoin.Room);
+                _hud.ShowArena(_managedGrant?.Room.Name ?? _lastJoin.Room, IsExpedition);
                 break;
             case ClientState.Disconnected:
                 _hud.ShowConnection("连接已断开。确认服务端正在运行后重试。", false, CanResume());
@@ -281,6 +283,11 @@ public partial class ArenaClient : Node2D
         }
         _player.ApplyState(local, playerPosition, movement);
         _hud.UpdatePlayer(local.State);
+        if (IsExpedition)
+        {
+            UpdateExpedition(client, local, roundChanged);
+            return;
+        }
 
         var targetDefeated = false;
         ActorState? teammate = null;
@@ -357,8 +364,13 @@ public partial class ArenaClient : Node2D
     {
         if (_client is null || _roundRevision is not uint revision)
             return false;
-        Span<byte> payload = stackalloc byte[4];
+        var target = action == ArenaAction.Melee && IsExpedition ? _expeditionTarget : 0;
+        if (action == ArenaAction.Melee && IsExpedition && target == 0)
+            return false;
+        Span<byte> payload = stackalloc byte[target != 0 ? 8 : 4];
         BinaryPrimitives.WriteUInt32LittleEndian(payload, revision);
+        if (target != 0)
+            BinaryPrimitives.WriteUInt32LittleEndian(payload[4..], target);
         if (!_client.TryQueueAction((uint)action, payload, out var sequence))
             return false;
         _pending.Add(sequence, action);
@@ -412,8 +424,14 @@ public partial class ArenaClient : Node2D
         }
     }
 
-    private ArenaFighter? Fighter(uint actor) => actor == _client!.ActorId ? _player :
-        actor == DummyId ? _dummy : actor == _teammateId && _teammate.Visible ? _teammate : null;
+    private ArenaFighter? Fighter(uint actor)
+    {
+        if (actor == _client!.ActorId)
+            return _player;
+        if (IsExpedition)
+            return _expeditionFighters.GetValueOrDefault(actor);
+        return actor == DummyId ? _dummy : actor == _teammateId && _teammate.Visible ? _teammate : null;
+    }
 
     private static bool IsPlaytestAddress(IPAddress address)
     {

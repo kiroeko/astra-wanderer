@@ -30,6 +30,8 @@ public partial class ArenaHud : Control
     private ProgressBar _playerHealth = null!;
     private Label _playerHealthLabel = null!;
     private ProgressBar _targetHealth = null!;
+    private Control _target = null!;
+    private Label _targetName = null!;
     private Label _targetHealthLabel = null!;
     private Label _feedback = null!;
     private Control _outcome = null!;
@@ -40,6 +42,7 @@ public partial class ArenaHud : Control
     private int _lastLatency;
     private int _lastOccupancy;
     private bool _managed;
+    private bool _expedition;
 
     internal string Address
     {
@@ -74,6 +77,8 @@ public partial class ArenaHud : Control
         _playerHealth = GetNode<ProgressBar>("%PlayerHealth");
         _playerHealthLabel = GetNode<Label>("%PlayerHealthLabel");
         _targetHealth = GetNode<ProgressBar>("%TargetHealth");
+        _target = GetNode<Control>("ArenaHud/Target");
+        _targetName = GetNode<Label>("ArenaHud/Target/Vitals/Name");
         _targetHealthLabel = GetNode<Label>("%TargetHealthLabel");
         _feedback = GetNode<Label>("%Feedback");
         _outcome = GetNode<Control>("%Outcome");
@@ -112,12 +117,15 @@ public partial class ArenaHud : Control
         _playerName.Text = character;
     }
 
-    internal void ShowArena(string room)
+    internal void ShowArena(string room, bool expedition)
     {
         _connection.Hide();
         _shade.Hide();
         _outcome.Hide();
         _activeRoom = room;
+        _expedition = expedition;
+        _target.Visible = !expedition;
+        _targetName.Text = expedition ? "林地守卫" : "演武人偶";
         _lastLatency = -1;
         UpdateRoomStatus(0, 1);
         _arena.Show();
@@ -125,6 +133,12 @@ public partial class ArenaHud : Control
 
     internal void UpdatePlayer(ActorState state) => UpdateHealth(_playerHealth, _playerHealthLabel, state);
     internal void UpdateTarget(ActorState state) => UpdateHealth(_targetHealth, _targetHealthLabel, state);
+    internal void SetExpeditionTarget(ActorState? target)
+    {
+        _target.Visible = target.HasValue;
+        if (target is { } state)
+            UpdateTarget(state);
+    }
 
     internal void SetMeleeEnabled(bool enabled) => _melee.Disabled = !enabled;
     internal void SetBuffEnabled(bool enabled) => _buff.Disabled = !enabled;
@@ -136,7 +150,7 @@ public partial class ArenaHud : Control
             return;
         _lastLatency = rounded;
         _lastOccupancy = players;
-        var occupancy = $"{_activeRoom} · {players}/2";
+        var occupancy = _expedition ? $"{_activeRoom} · 可见 {players} 人" : $"{_activeRoom} · {players}/2";
         _roomStatus.Text = rounded > 0 ? $"{occupancy} · {rounded} ms" : occupancy;
     }
 
@@ -165,7 +179,9 @@ public partial class ArenaHud : Control
             _outcomeLabel.Text = text;
         _restart.Visible = canRestart;
         _restart.Disabled = restarting;
-        _restart.Text = restarting ? "正在重开…" : "再来一场  [R]";
+        _restart.Text = _expedition
+            ? (restarting ? "正在重生…" : "返回营地  [R]")
+            : (restarting ? "正在重开…" : "再来一场  [R]");
     }
 
     private static void UpdateHealth(ProgressBar bar, Label label, ActorState state)

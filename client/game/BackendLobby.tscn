@@ -149,6 +149,10 @@ text = "加入房间"
 [node name="RoomCreate" type="HBoxContainer" parent="Center/Card/Content/Worlds"]
 layout_mode = 2
 
+[node name="Modes" type="OptionButton" parent="Center/Card/Content/Worlds/RoomCreate"]
+unique_name_in_owner = true
+layout_mode = 2
+
 [node name="RoomName" type="LineEdit" parent="Center/Card/Content/Worlds/RoomCreate"]
 unique_name_in_owner = true
 layout_mode = 2
