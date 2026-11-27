@@ -28,6 +28,8 @@
 
 安装对应 Godot 4.7.2 .NET 的 Windows x64 导出模板并构建原生库后，在仓库根目录运行 `./client/export-playtest.ps1`。脚本在 `client/out/` 输出试玩目录和 ZIP，包含 Godot 客户端、Go 服务端、原生库、运行库以及试玩启动器。[Godot Windows 导出说明](https://docs.godotengine.org/en/stable/tutorials/export/exporting_for_windows.html)
 
+新版打包成功后会自动清理旧版试玩目录和 ZIP。正在运行的版本会在退出后的下一次清理时删除。运行 `./client/export-playtest.ps1 -CleanOnly` 可以单独清理。
+
 同机试玩时解压完整目录，再双击 `AstraPlaytest.exe`。它会同时打开两个已进房的窗口，关闭两个窗口后结束本地服务端。局域网试玩可以让一台电脑运行 `AstraArenaServer.exe -listen 0.0.0.0 -port 7000`，双方各启动 `AstraWanderer.exe`，用主机局域网地址加入 `arena` 房间。票据留空即可自动选席。
 
 ## UI 和角色
