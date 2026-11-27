@@ -10,9 +10,9 @@
 ./client/run-arena.ps1
 ```
 
-脚本构建并导入客户端，为本次试玩启动一个本地 UDP 房间，然后打开游戏窗口。点击「进入房间」即可开始。用 `-Godot <console.exe 的路径>` 可指定 Godot 安装位置。同一个房间支持两个席位，第二个客户端使用票据 `local-player-2`。
+脚本构建并导入客户端，为本次试玩启动一个本地 UDP 房间，然后打开游戏窗口。点击「进入房间」即可开始。用 `-Godot <console.exe 的路径>` 可指定 Godot 安装位置。
 
-也可以单独启动服务端，在 Godot 编辑器中按 F5，使用默认的 `127.0.0.1:7000`、`arena` 和 `local-player` 进入。客户端从当前仓库的原生构建目录、项目的 `native/` 目录或 `ASTRA_NATIVE_DLL` 指定的位置加载 DLL。
+也可以单独启动服务端，再启动两个客户端。使用默认的 `127.0.0.1:7000` 和 `arena`，入房票据留空即可自动选空席。也可填写 `local-player` 或 `local-player-2` 指定玩家。客户端从当前仓库的原生构建目录、项目的 `native/` 目录或 `ASTRA_NATIVE_DLL` 指定的位置加载 DLL。
 
 | 操作 | 输入 |
 | --- | --- |
@@ -28,7 +28,7 @@
 
 安装对应 Godot 4.7.2 .NET 的 Windows x64 导出模板并构建原生库后，在仓库根目录运行 `./client/export-playtest.ps1`。脚本在 `client/out/` 输出试玩目录和 ZIP，包含 Godot 客户端、Go 服务端、原生库、运行库以及试玩启动器。[Godot Windows 导出说明](https://docs.godotengine.org/en/stable/tutorials/export/exporting_for_windows.html)
 
-同机试玩时解压完整目录，再双击 `AstraPlaytest.exe`。它会同时打开两个已进房的窗口，关闭两个窗口后结束本地服务端。局域网试玩可以让一台电脑运行 `AstraArenaServer.exe -listen 0.0.0.0 -port 7000`，双方各启动 `AstraWanderer.exe`，用主机局域网地址和不同票据加入 `arena` 房间。
+同机试玩时解压完整目录，再双击 `AstraPlaytest.exe`。它会同时打开两个已进房的窗口，关闭两个窗口后结束本地服务端。局域网试玩可以让一台电脑运行 `AstraArenaServer.exe -listen 0.0.0.0 -port 7000`，双方各启动 `AstraWanderer.exe`，用主机局域网地址加入 `arena` 房间。票据留空即可自动选席。
 
 ## UI 和角色
 

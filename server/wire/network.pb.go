@@ -82,14 +82,15 @@ func (ResultCode) EnumDescriptor() ([]byte, []int) {
 type FailureCode int32
 
 const (
-	FailureCode_FAILURE_CODE_UNSPECIFIED    FailureCode = 0
-	FailureCode_FAILURE_CODE_PROTOCOL       FailureCode = 1
-	FailureCode_FAILURE_CODE_ROOM_NOT_FOUND FailureCode = 2
-	FailureCode_FAILURE_CODE_UNAUTHORIZED   FailureCode = 3
-	FailureCode_FAILURE_CODE_ROOM_FULL      FailureCode = 4
-	FailureCode_FAILURE_CODE_RESUME_EXPIRED FailureCode = 5
-	FailureCode_FAILURE_CODE_OVERLOADED     FailureCode = 6
-	FailureCode_FAILURE_CODE_ROOM_CLOSED    FailureCode = 7
+	FailureCode_FAILURE_CODE_UNSPECIFIED     FailureCode = 0
+	FailureCode_FAILURE_CODE_PROTOCOL        FailureCode = 1
+	FailureCode_FAILURE_CODE_ROOM_NOT_FOUND  FailureCode = 2
+	FailureCode_FAILURE_CODE_UNAUTHORIZED    FailureCode = 3
+	FailureCode_FAILURE_CODE_ROOM_FULL       FailureCode = 4
+	FailureCode_FAILURE_CODE_RESUME_EXPIRED  FailureCode = 5
+	FailureCode_FAILURE_CODE_OVERLOADED      FailureCode = 6
+	FailureCode_FAILURE_CODE_ROOM_CLOSED     FailureCode = 7
+	FailureCode_FAILURE_CODE_IDENTITY_IN_USE FailureCode = 8
 )
 
 // Enum value maps for FailureCode.
@@ -103,16 +104,18 @@ var (
 		5: "FAILURE_CODE_RESUME_EXPIRED",
 		6: "FAILURE_CODE_OVERLOADED",
 		7: "FAILURE_CODE_ROOM_CLOSED",
+		8: "FAILURE_CODE_IDENTITY_IN_USE",
 	}
 	FailureCode_value = map[string]int32{
-		"FAILURE_CODE_UNSPECIFIED":    0,
-		"FAILURE_CODE_PROTOCOL":       1,
-		"FAILURE_CODE_ROOM_NOT_FOUND": 2,
-		"FAILURE_CODE_UNAUTHORIZED":   3,
-		"FAILURE_CODE_ROOM_FULL":      4,
-		"FAILURE_CODE_RESUME_EXPIRED": 5,
-		"FAILURE_CODE_OVERLOADED":     6,
-		"FAILURE_CODE_ROOM_CLOSED":    7,
+		"FAILURE_CODE_UNSPECIFIED":     0,
+		"FAILURE_CODE_PROTOCOL":        1,
+		"FAILURE_CODE_ROOM_NOT_FOUND":  2,
+		"FAILURE_CODE_UNAUTHORIZED":    3,
+		"FAILURE_CODE_ROOM_FULL":       4,
+		"FAILURE_CODE_RESUME_EXPIRED":  5,
+		"FAILURE_CODE_OVERLOADED":      6,
+		"FAILURE_CODE_ROOM_CLOSED":     7,
+		"FAILURE_CODE_IDENTITY_IN_USE": 8,
 	}
 )
 
@@ -1369,7 +1372,7 @@ const file_astra_v1_network_proto_rawDesc = "" +
 	"\x14RESULT_CODE_REJECTED\x10\x02\x12\x17\n" +
 	"\x13RESULT_CODE_EXPIRED\x10\x03\x12!\n" +
 	"\x1dRESULT_CODE_ALREADY_PROCESSED\x10\x04\x12\x1c\n" +
-	"\x18RESULT_CODE_OUT_OF_ORDER\x10\x05*\xfe\x01\n" +
+	"\x18RESULT_CODE_OUT_OF_ORDER\x10\x05*\xa0\x02\n" +
 	"\vFailureCode\x12\x1c\n" +
 	"\x18FAILURE_CODE_UNSPECIFIED\x10\x00\x12\x19\n" +
 	"\x15FAILURE_CODE_PROTOCOL\x10\x01\x12\x1f\n" +
@@ -1378,7 +1381,8 @@ const file_astra_v1_network_proto_rawDesc = "" +
 	"\x16FAILURE_CODE_ROOM_FULL\x10\x04\x12\x1f\n" +
 	"\x1bFAILURE_CODE_RESUME_EXPIRED\x10\x05\x12\x1b\n" +
 	"\x17FAILURE_CODE_OVERLOADED\x10\x06\x12\x1c\n" +
-	"\x18FAILURE_CODE_ROOM_CLOSED\x10\aBIZ2github.com/kiroeko/astra-wanderer/server/wire;wire\xaa\x02\x12Astra.Network.Wireb\x06proto3"
+	"\x18FAILURE_CODE_ROOM_CLOSED\x10\a\x12 \n" +
+	"\x1cFAILURE_CODE_IDENTITY_IN_USE\x10\bBIZ2github.com/kiroeko/astra-wanderer/server/wire;wire\xaa\x02\x12Astra.Network.Wireb\x06proto3"
 
 var (
 	file_astra_v1_network_proto_rawDescOnce sync.Once

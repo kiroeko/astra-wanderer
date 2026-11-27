@@ -134,7 +134,7 @@ text = "入房票据"
 [node name="Ticket" type="LineEdit" parent="Connection/Content/ConnectionFields"]
 unique_name_in_owner = true
 layout_mode = 2
-text = "local-player"
+placeholder_text = "试玩房间可留空，自动选席位"
 secret = true
 
 [node name="Connect" type="Button" parent="Connection/Content"]

@@ -69,15 +69,16 @@ namespace Astra.Network.Wire {
             "b2RlEhsKF1JFU1VMVF9DT0RFX1VOU1BFQ0lGSUVEEAASFwoTUkVTVUxUX0NP",
             "REVfQVBQTElFRBABEhgKFFJFU1VMVF9DT0RFX1JFSkVDVEVEEAISFwoTUkVT",
             "VUxUX0NPREVfRVhQSVJFRBADEiEKHVJFU1VMVF9DT0RFX0FMUkVBRFlfUFJP",
-            "Q0VTU0VEEAQSHAoYUkVTVUxUX0NPREVfT1VUX09GX09SREVSEAUq/gEKC0Zh",
+            "Q0VTU0VEEAQSHAoYUkVTVUxUX0NPREVfT1VUX09GX09SREVSEAUqoAIKC0Zh",
             "aWx1cmVDb2RlEhwKGEZBSUxVUkVfQ09ERV9VTlNQRUNJRklFRBAAEhkKFUZB",
             "SUxVUkVfQ09ERV9QUk9UT0NPTBABEh8KG0ZBSUxVUkVfQ09ERV9ST09NX05P",
             "VF9GT1VORBACEh0KGUZBSUxVUkVfQ09ERV9VTkFVVEhPUklaRUQQAxIaChZG",
             "QUlMVVJFX0NPREVfUk9PTV9GVUxMEAQSHwobRkFJTFVSRV9DT0RFX1JFU1VN",
             "RV9FWFBJUkVEEAUSGwoXRkFJTFVSRV9DT0RFX09WRVJMT0FERUQQBhIcChhG",
-            "QUlMVVJFX0NPREVfUk9PTV9DTE9TRUQQB0JJWjJnaXRodWIuY29tL2tpcm9l",
-            "a28vYXN0cmEtd2FuZGVyZXIvc2VydmVyL3dpcmU7d2lyZaoCEkFzdHJhLk5l",
-            "dHdvcmsuV2lyZWIGcHJvdG8z"));
+            "QUlMVVJFX0NPREVfUk9PTV9DTE9TRUQQBxIgChxGQUlMVVJFX0NPREVfSURF",
+            "TlRJVFlfSU5fVVNFEAhCSVoyZ2l0aHViLmNvbS9raXJvZWtvL2FzdHJhLXdh",
+            "bmRlcmVyL3NlcnZlci93aXJlO3dpcmWqAhJBc3RyYS5OZXR3b3JrLldpcmVi",
+            "BnByb3RvMw=="));
       descriptor = pbr::FileDescriptor.FromGeneratedCode(descriptorData,
           new pbr::FileDescriptor[] { },
           new pbr::GeneratedClrTypeInfo(new[] {typeof(global::Astra.Network.Wire.ResultCode), typeof(global::Astra.Network.Wire.FailureCode), }, null, new pbr::GeneratedClrTypeInfo[] {
@@ -118,6 +119,7 @@ namespace Astra.Network.Wire {
     [pbr::OriginalName("FAILURE_CODE_RESUME_EXPIRED")] ResumeExpired = 5,
     [pbr::OriginalName("FAILURE_CODE_OVERLOADED")] Overloaded = 6,
     [pbr::OriginalName("FAILURE_CODE_ROOM_CLOSED")] RoomClosed = 7,
+    [pbr::OriginalName("FAILURE_CODE_IDENTITY_IN_USE")] IdentityInUse = 8,
   }
 
   #endregion

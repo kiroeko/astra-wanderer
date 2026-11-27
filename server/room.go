@@ -215,7 +215,7 @@ func (r *Room) join(in roomInput, join *wire.Join, input *TickInput) error {
 		}
 	} else {
 		if r.identities[in.admission.Principal] != nil {
-			p.fail(wire.FailureCode_FAILURE_CODE_UNAUTHORIZED)
+			p.fail(wire.FailureCode_FAILURE_CODE_IDENTITY_IN_USE)
 			return nil
 		}
 		if len(r.seats) >= r.config.MaxPlayers || r.nextActor >= 1<<31 {

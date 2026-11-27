@@ -223,6 +223,29 @@ func TestAdmissionCopiesAndRecordsInitialActorData(t *testing.T) {
 	}
 }
 
+func TestDuplicateIdentityLeavesOtherSeatAvailable(t *testing.T) {
+	config := DefaultRoomConfig()
+	config.MaxPlayers = 2
+	room, err := newRoom("test", RoomOptions{Config: config, NewWorld: makeTestWorld})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer room.finish(nil)
+
+	first, firstWelcome := joinTest(t, room, 1, "local-player", nil)
+	duplicate := newPeer(2, config.ReliableQueueSize)
+	enqueue(t, room, duplicate, "local-player", &wire.Packet{Body: &wire.Packet_Join{Join: &wire.Join{}}})
+	advanceTest(t, room, 1)
+	failure := recvTest(t, duplicate).GetFailure()
+	if failure.GetCode() != wire.FailureCode_FAILURE_CODE_IDENTITY_IN_USE {
+		t.Fatalf("duplicate identity returned %v", failure)
+	}
+	_, secondWelcome := joinTest(t, room, 3, "local-player-2", nil)
+	if first.gone.Load() || firstWelcome.ActorId == secondWelcome.ActorId {
+		t.Fatal("joining the remaining seat changed the first player's identity")
+	}
+}
+
 func TestEightPlayersAndBoundedQueues(t *testing.T) {
 	config := DefaultRoomConfig()
 	room, err := newRoom("eight", RoomOptions{Config: config, NewWorld: makeTestWorld})

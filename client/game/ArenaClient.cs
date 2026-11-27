@@ -12,6 +12,8 @@ public partial class ArenaClient : Node2D
     private const uint DummyId = 1u << 31;
     private const float TilePixels = 82;
     private const float GroundDepth = 0.74f;
+    private const string FirstPlaytestTicket = "local-player";
+    private const string SecondPlaytestTicket = "local-player-2";
 
     private enum ArenaAction : uint { Melee = 1, AttackBuff = 2, Restart = 3 }
     private enum ArenaEvent : uint { Windup = 1, Hit = 2, Miss = 3 }
@@ -23,6 +25,7 @@ public partial class ArenaClient : Node2D
     private Camera2D _camera = null!;
     private GameClient? _client;
     private JoinDetails _lastJoin;
+    private string _activeTicket = "";
     private ClientState _previousState;
     private readonly Dictionary<ulong, ArenaAction> _pending = new();
     private bool _sessionFinished;
@@ -88,18 +91,29 @@ public partial class ArenaClient : Node2D
             return;
         }
 
-        var join = new JoinDetails(endpoint.ToString(), room, ticket);
+        var join = new JoinDetails(endpoint.ToString(), room, ticket, IsPlaytestAddress(endpoint.Address));
+        if (join.AutomaticSeat && (!join.AllowDirectIp || join.Room != "arena"))
+        {
+            _hud.ShowConnection("请填写这个房间的入房票据。", false, false);
+            return;
+        }
+        StartConnection(join, resume: join == _lastJoin && CanResume(),
+            ticket: join.AutomaticSeat ? FirstPlaytestTicket : join.Ticket);
+    }
+
+    private void StartConnection(JoinDetails join, bool resume, string ticket)
+    {
         try
         {
             GameClient.LoadNativeLibrary(FindNativeLibrary());
-            if (join == _lastJoin && CanResume())
+            if (resume)
             {
                 _client!.Reconnect();
             }
             else
             {
                 _client?.Dispose();
-                _client = new GameClient(new ClientOptions { AllowDirectIp = IsPlaytestAddress(endpoint.Address) });
+                _client = new GameClient(new ClientOptions { AllowDirectIp = join.AllowDirectIp });
                 _pending.Clear();
                 _sessionFinished = false;
                 _restartPending = false;
@@ -109,9 +123,10 @@ public partial class ArenaClient : Node2D
                 _teammateId = 0;
                 _teammate.Hide();
                 _dummy.ResetTo(new Vector2(3 * TilePixels, 0));
-                _client.Connect(join.Address, join.Room, Encoding.UTF8.GetBytes(join.Ticket));
+                _client.Connect(join.Address, join.Room, Encoding.UTF8.GetBytes(ticket));
                 _lastJoin = join;
-                GetWindow().Title = join.Ticket == "local-player-2" ? "Astra Wanderer · 玩家 2" : "Astra Wanderer · 玩家 1";
+                _activeTicket = ticket;
+                GetWindow().Title = ticket == SecondPlaytestTicket ? "Astra Wanderer · 玩家 2" : "Astra Wanderer · 玩家 1";
             }
             _previousState = ClientState.Connecting;
             _hud.ShowConnection("正在连接服务端…", true, false);
@@ -154,6 +169,12 @@ public partial class ArenaClient : Node2D
                 _hud.ShowConnection("连接已断开。确认服务端正在运行后重试。", false, CanResume());
                 break;
             case ClientState.Failed:
+                if (_lastJoin.AutomaticSeat && _activeTicket == FirstPlaytestTicket &&
+                    _client.ServerFailure is FailureCode.IdentityInUse or FailureCode.Unauthorized)
+                {
+                    StartConnection(_lastJoin, resume: false, ticket: SecondPlaytestTicket);
+                    return;
+                }
                 _hud.ShowConnection(FailureMessage(_client.ServerFailure), false, CanResume());
                 break;
         }
@@ -163,9 +184,11 @@ public partial class ArenaClient : Node2D
         _client is not null && _client.ServerFailure != FailureCode.ResumeExpired &&
         _client.ServerFailure != FailureCode.RoomClosed && _client.CopyResumeToken().Length != 0;
 
-    private static string FailureMessage(FailureCode? failure) => failure switch
+    private string FailureMessage(FailureCode? failure) => failure switch
     {
         FailureCode.Unauthorized => "入房票据无效。",
+        FailureCode.IdentityInUse when _lastJoin.AutomaticSeat => "没有空闲的试玩席位。",
+        FailureCode.IdentityInUse => "该玩家席位已被占用，可清空票据自动选席。",
         FailureCode.RoomNotFound => "找不到这个房间。",
         FailureCode.RoomFull => "房间已满。",
         FailureCode.RoomClosed => "房间已关闭。",
@@ -392,5 +415,8 @@ public partial class ArenaClient : Node2D
             InputMap.ActionAddEvent(action, new InputEventKey { PhysicalKeycode = key });
     }
 
-    private readonly record struct JoinDetails(string Address, string Room, string Ticket);
+    private readonly record struct JoinDetails(string Address, string Room, string Ticket, bool AllowDirectIp)
+    {
+        internal bool AutomaticSeat => string.IsNullOrEmpty(Ticket);
+    }
 }
