@@ -1,0 +1,156 @@
+#pragma once
+
+#include <astra/sim/actors.hpp>
+#include <astra/sim/behavior_tree.hpp>
+#include <astra/sim/world_types.hpp>
+
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace astra::sim {
+
+inline constexpr std::uint32_t ticks_per_second = 60;
+inline constexpr std::int32_t units_per_tile = 1'000;
+
+// Each axis is reduced to its sign. Positive x is right and positive z is down.
+struct MoveDirection {
+    std::int32_t x{};
+    std::int32_t z{};
+};
+
+[[nodiscard]] Position step_move(
+    Position position, MoveDirection direction, std::int32_t units_per_tick) noexcept;
+[[nodiscard]] bool is_in_range(Position origin, Position target, std::int32_t radius) noexcept;
+
+struct MeleeConfig {
+    std::int32_t damage{10};
+    std::int32_t range{units_per_tile};
+    std::uint32_t windup_ticks{6};
+    std::uint32_t cooldown_ticks{12};
+};
+
+struct FighterConfig {
+    Position spawn{};
+    std::int32_t move_units_per_tick{80};
+    std::int32_t max_health{100};
+    MeleeConfig melee{};
+};
+
+struct ArenaConfig {
+    FighterConfig player{};
+    FighterConfig npc{
+        .spawn = {3 * units_per_tile, 0},
+        .move_units_per_tick = 50,
+        .max_health = 50,
+        .melee = {.damage = 8, .range = 900, .windup_ticks = 18, .cooldown_ticks = 24},
+    };
+    std::int32_t attack_buff_bonus{5};
+    std::uint32_t attack_buff_duration_ticks{3 * ticks_per_second};
+};
+
+// The arena binds its combat rules to fields already owned by each actor.
+struct FighterDescription {
+    ActorDescription actor;
+    Position spawn{};
+    std::string max_health_attribute;
+    std::string movement_attribute;
+    std::string damage_attribute;
+    std::string range_attribute;
+    std::optional<std::int32_t> current_health{};
+    std::uint32_t windup_ticks{6};
+    std::uint32_t cooldown_ticks{12};
+};
+
+struct ArenaDescription {
+    AttributeCatalog attributes;
+    FighterDescription player;
+    FighterDescription npc;
+    std::optional<BuffDefinition> player_attack_buff{};
+    std::optional<bt::TreeDescription> npc_behavior{};
+    std::size_t npc_trace_capacity{};
+    std::vector<bt::VariableValue> npc_initial_variables{};
+};
+
+struct PlayerInput {
+    MoveDirection move{};
+    bool attack{};
+    bool activate_attack_buff{};
+};
+
+enum class Combatant : std::uint8_t {
+    player,
+    npc,
+};
+
+enum class CombatEventKind : std::uint8_t {
+    attack_started,
+    attack_hit,
+    attack_missed,
+    defeated,
+};
+
+struct CombatEvent {
+    CombatEventKind kind;
+    Tick tick;
+    Combatant source;
+    Combatant target;
+    std::int32_t damage{};
+
+    bool operator==(const CombatEvent&) const = default;
+};
+
+struct FighterSnapshot {
+    Position position;
+    std::int32_t health;
+    std::int32_t max_health;
+    std::int32_t attack_damage;
+    std::int32_t attack_range;
+    // The impact tick marks the end of windup. An empty value means no attack is pending.
+    std::optional<Tick> attack_impact_tick;
+    Tick attack_ready_tick;
+
+    bool operator==(const FighterSnapshot&) const = default;
+};
+
+struct ArenaSnapshot {
+    Tick tick;
+    FighterSnapshot player;
+    FighterSnapshot npc;
+
+    bool operator==(const ArenaSnapshot&) const = default;
+};
+
+class Arena {
+public:
+    explicit Arena(const ArenaConfig& config = {});
+    explicit Arena(ArenaDescription description);
+    ~Arena();
+
+    Arena(const Arena&) = delete;
+    Arena& operator=(const Arena&) = delete;
+
+    void step(PlayerInput input = {});
+    [[nodiscard]] ArenaSnapshot snapshot() const;
+    // Apply or remove effects at the arena's current tick, between steps.
+    [[nodiscard]] BuffHandle apply_buff(Combatant target, BuffDefinition definition, BuffSource source);
+    bool remove_buff(Combatant target, BuffHandle handle);
+    std::size_t remove_buffs_from_source(Combatant target, BuffSource source);
+    [[nodiscard]] std::span<const BuffInstance> buffs(Combatant target) const;
+    [[nodiscard]] std::optional<AttributeValue> attribute(Combatant target, std::string_view name) const;
+    [[nodiscard]] const bt::Runner& npc_behavior() const noexcept;
+
+    // The view remains valid until the next step or the arena's destruction.
+    [[nodiscard]] std::span<const CombatEvent> events() const noexcept;
+
+private:
+    struct State;
+    std::unique_ptr<State> state_;
+};
+
+} // namespace astra::sim

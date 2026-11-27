@@ -1,0 +1,229 @@
+#include <astra/sim/arena.hpp>
+
+#include <algorithm>
+#include <cstdlib>
+#include <iostream>
+#include <limits>
+#include <string_view>
+
+namespace {
+
+using namespace astra::sim;
+
+void require(bool condition, std::string_view message) {
+    if (!condition) {
+        std::cerr << message << '\n';
+        std::exit(EXIT_FAILURE);
+    }
+}
+
+void movement_and_range() {
+    require(step_move({}, {1, 0}, 1'000) == Position{1'000, 0}, "Cardinal movement must use full speed.");
+    require(step_move({}, {1, -1}, 1'000) == Position{707, -707}, "Diagonal movement must be normalized.");
+    require(is_in_range({}, {300, 400}, 500), "Points on the attack radius must be in range.");
+    require(!is_in_range({}, {301, 400}, 500), "Attack range must be circular.");
+
+    constexpr auto high = std::numeric_limits<std::int32_t>::max();
+    constexpr auto low = std::numeric_limits<std::int32_t>::min();
+    require(step_move({high, low}, {1, -1}, 1'000) == Position{high, low},
+            "Movement must handle coordinate limits.");
+    require(!is_in_range({low, low}, {high, high}, high), "Distant coordinates must not overflow range checks.");
+}
+
+void npc_chase_and_dodge() {
+    ArenaConfig config;
+    config.npc.spawn = {1'200, 0};
+    config.npc.move_units_per_tick = 250;
+    config.npc.melee.range = 1'000;
+    config.npc.melee.windup_ticks = 2;
+    Arena arena(config);
+
+    arena.step();
+    require(arena.snapshot().npc.position == Position{950, 0}, "NPC should approach an out-of-range player.");
+    arena.step();
+    require(arena.snapshot().npc.attack_impact_tick == 4, "NPC should start a windup when in range.");
+    require(arena.events().size() == 1 &&
+                arena.events().front() == CombatEvent{CombatEventKind::attack_started, 2, Combatant::npc, Combatant::player},
+            "Windup should publish an attack-start event.");
+
+    arena.step({.move = {-1, 0}});
+    arena.step();
+    require(arena.snapshot().player.health == config.player.max_health, "Leaving range during windup must dodge the hit.");
+    require(arena.events().size() == 1 &&
+                arena.events().front() == CombatEvent{CombatEventKind::attack_missed, 4, Combatant::npc, Combatant::player},
+            "The attack must miss if its target is out of range on the impact tick.");
+}
+
+void player_attack_cooldown_and_buff() {
+    ArenaConfig config;
+    config.npc.spawn = {500, 0};
+    config.npc.move_units_per_tick = 0;
+    config.npc.melee.range = 0;
+    config.player.melee.windup_ticks = 0;
+    config.player.melee.cooldown_ticks = 2;
+    config.attack_buff_duration_ticks = 2;
+    Arena arena(config);
+
+    arena.step({.move = {1, 0}, .attack = true, .activate_attack_buff = true});
+    require(arena.snapshot().player.position == Position{80, 0}, "The player can move and attack on the same tick.");
+    require(arena.snapshot().npc.health == 35, "Buffed attacks must deal 15 damage.");
+
+    arena.step({.attack = true});
+    require(arena.snapshot().npc.health == 35 && arena.events().empty(), "Cooldown must block a second attack.");
+    require(arena.snapshot().player.attack_damage == 15, "The buff must remain active for its configured duration.");
+
+    arena.step({.attack = true});
+    require(arena.snapshot().player.attack_damage == 10 && arena.snapshot().npc.health == 25,
+            "Buff expiry must restore base damage while preserving damage already dealt.");
+}
+
+void same_tick_ko() {
+    ArenaConfig config;
+    config.player.max_health = 10;
+    config.npc.max_health = 10;
+    config.npc.spawn = {900, 0};
+    config.player.melee.windup_ticks = 0;
+    config.npc.melee.windup_ticks = 0;
+    config.npc.melee.damage = 10;
+    Arena arena(config);
+
+    arena.step({.attack = true});
+    const auto defeated = arena.snapshot();
+    require(defeated.player.health == 0 && defeated.npc.health == 0,
+            "Simultaneous lethal attacks must both land, including when the target is exactly in range.");
+    require(arena.events().size() == 6, "Each fighter should emit attack-start, hit, and defeat events.");
+
+    arena.step({.move = {1, 0}, .attack = true});
+    require(arena.snapshot().player.position == defeated.player.position && arena.events().empty(),
+            "A defeated fighter must stop moving and attacking.");
+}
+
+void stats_drive_movement_reach_and_health() {
+    ArenaConfig config;
+    config.npc.spawn = {1'500, 0};
+    config.npc.move_units_per_tick = 0;
+    config.npc.melee.range = 0;
+    config.player.melee.windup_ticks = 1;
+    Arena arena(config);
+    (void)arena.apply_buff(Combatant::player, {
+        .type = 10,
+        .modifiers = {{"move_units_per_tick", 20}, {"attack_range", 1'000}},
+        .duration_ticks = 2,
+    }, 10);
+
+    arena.step({.move = {1, 0}, .attack = true});
+    const auto started = arena.snapshot().player;
+    require(started.position.x == 100 && started.attack_range == 2'000 && started.attack_impact_tick == 2,
+            "Effective movement and reach must govern the actual simulation.");
+    arena.step();
+    require(arena.snapshot().npc.health == config.npc.max_health && arena.events().size() == 1 &&
+                arena.events().front().kind == CombatEventKind::attack_missed,
+            "An attack must miss if reach expires before impact.");
+
+    const auto injury = arena.apply_buff(Combatant::player, {
+        .type = 11, .modifiers = {{"max_health", -40}},
+    }, 11);
+    require(arena.snapshot().player.health == 60 && arena.snapshot().player.max_health == 60,
+            "Lowering maximum health must clamp current health.");
+    require(arena.buffs(Combatant::player).size() == 1 && arena.remove_buff(Combatant::player, injury),
+            "A caller must be able to inspect and remove an arena buff.");
+    require(arena.snapshot().player.health == 60 && arena.snapshot().player.max_health == 100,
+            "Restoring maximum health must preserve current damage.");
+}
+
+void arena_consumes_character_instances() {
+    Arena arena(ArenaDescription{
+        .attributes = AttributeCatalog({
+            {.name = "vitality", .type = AttributeType::integer, .minimum = 1},
+            {.name = "hull", .type = AttributeType::integer, .minimum = 1},
+            {.name = "stride", .type = AttributeType::integer, .minimum = 0},
+            {.name = "strike", .type = AttributeType::decimal, .minimum = FixedPoint{0}},
+            {.name = "bite", .type = AttributeType::integer, .minimum = 0},
+            {.name = "reach", .type = AttributeType::integer, .minimum = 0},
+            {.name = "focus", .type = AttributeType::integer, .minimum = 0},
+            {.name = "spore_resistance", .type = AttributeType::integer, .minimum = 0},
+        }),
+        .player = {
+            .actor = {{{"vitality", 120}, {"stride", 90}, {"strike", FixedPoint{14'250}},
+                       {"reach", 700}, {"focus", 3}}},
+            .max_health_attribute = "vitality", .movement_attribute = "stride",
+            .damage_attribute = "strike", .range_attribute = "reach", .current_health = 73,
+            .windup_ticks = 0,
+        },
+        .npc = {
+            .actor = {{{"hull", 45}, {"stride", 50}, {"bite", 8}, {"reach", 0}, {"spore_resistance", 60}}},
+            .spawn = {700, 0},
+            .max_health_attribute = "hull", .movement_attribute = "stride",
+            .damage_attribute = "bite", .range_attribute = "reach", .current_health = 31,
+        },
+        .player_attack_buff = BuffDefinition{
+            .type = 1, .modifiers = {{"strike", FixedPoint{6'500}}, {"focus", 2}}, .duration_ticks = 2,
+        },
+        .npc_behavior = bt::TreeDescription{
+            .root = {
+                .kind = bt::NodeKind::guard, .task = "can_fight",
+                .children = {{.kind = bt::NodeKind::action, .task = "hold_position"}},
+            },
+            .variables = {{"idle_anchor", bt::ValueType::position, bt::Value{Position{}}}},
+        },
+        .npc_trace_capacity = 32,
+        .npc_initial_variables = {{"idle_anchor", bt::Value{Position{700, 0}}}},
+    });
+
+    require(arena.snapshot().player.health == 73 && arena.snapshot().npc.max_health == 45,
+            "Arena initialization must consume supplied current health and bound capacity fields.");
+    arena.step({.move = {1, 0}, .attack = true, .activate_attack_buff = true});
+    require(arena.snapshot().player.position.x == 90 && arena.snapshot().npc.health == 11,
+            "Movement and damage must read bound fields with names supplied by actor data.");
+    const auto& behavior = arena.npc_behavior();
+    const auto* idle_anchor = std::get_if<Position>(behavior.blackboard().get("idle_anchor"));
+    require(idle_anchor && *idle_anchor == Position{700, 0},
+            "The arena must initialize the NPC's variables from the instance description.");
+    require(arena.snapshot().npc.position.x == 700 && !behavior.trace_truncated() &&
+                std::ranges::any_of(behavior.trace(), [&](const bt::TraceEvent& event) {
+                    return event.kind == bt::TraceKind::enter && behavior.tree().task_name(event.node) == "hold_position";
+                }),
+            "The arena must execute the configured NPC tree and expose its active task trace.");
+    require(arena.attribute(Combatant::player, "strike") == AttributeValue{FixedPoint{20'750}} &&
+                arena.snapshot().player.attack_damage == 20,
+            "Fractional damage must keep its precision until converting to whole health points.");
+    require(arena.attribute(Combatant::player, "focus") == AttributeValue{5} &&
+                !arena.attribute(Combatant::npc, "focus") &&
+                arena.attribute(Combatant::npc, "spore_resistance") == AttributeValue{60},
+            "The arena must preserve optional fields and apply buffs to custom attributes.");
+}
+
+void replay_default_fight() {
+    Arena first;
+    Arena replay;
+    for (Tick frame = 0; frame < 4 * ticks_per_second; ++frame) {
+        const auto state = first.snapshot();
+        const PlayerInput input{
+            .move = is_in_range(state.player.position, state.npc.position, state.player.attack_range)
+                ? MoveDirection{} : MoveDirection{1, 0},
+            .attack = true,
+            .activate_attack_buff = frame == 20,
+        };
+
+        first.step(input);
+        replay.step(input);
+        require(first.snapshot() == replay.snapshot(), "Replaying the same inputs must reproduce the same state.");
+        require(std::ranges::equal(first.events(), replay.events()), "Replay must preserve combat-event ordering.");
+    }
+
+    require(first.snapshot().npc.health == 0 && first.snapshot().player.health > 0,
+            "The player should be able to win the default fight through the input API.");
+}
+
+} // namespace
+
+int main() {
+    movement_and_range();
+    npc_chase_and_dodge();
+    player_attack_cooldown_and_buff();
+    same_tick_ko();
+    stats_drive_movement_reach_and_health();
+    arena_consumes_character_instances();
+    replay_default_fight();
+    std::cout << "Astra arena checks passed.\n";
+}
