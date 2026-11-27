@@ -95,3 +95,37 @@ func TestArenaRestartKeepsBothSeatsAfterDefeat(t *testing.T) {
 		}
 	}
 }
+
+func TestArenaSpawnUsesSavedPositionAndAttributes(t *testing.T) {
+	dll := os.Getenv("ASTRA_NATIVE_DLL")
+	if dll == "" {
+		t.Skip("set ASTRA_NATIVE_DLL or run server/test-network.ps1")
+	}
+	lib, err := Load(dll)
+	if err != nil {
+		t.Fatal(err)
+	}
+	world, err := lib.NewArena(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer world.Close()
+	const player netcode.ActorID = 7
+	frame, err := world.Step(netcode.TickInput{
+		Tick: 1,
+		Seats: []netcode.SeatChange{{Actor: player, Join: true, Initial: []byte(
+			`{"spawn":{"x":-1450,"z":250},"attributes":{"max_health":321,"move_units_per_tick":47}}`)}},
+		Players: []netcode.PlayerInput{{Actor: player, Move: netcode.Direction{X: 1}}},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	index := slices.IndexFunc(frame.Actors, func(actor netcode.ActorState) bool { return actor.ID == player })
+	if index < 0 {
+		t.Fatal("profile did not spawn a player")
+	}
+	actual := frame.Actors[index]
+	if actual.X != -1403 || actual.Z != 250 || actual.MoveUnitsPerTick != 47 || actual.Health != 321 || actual.MaxHealth != 321 {
+		t.Fatalf("wrong saved actor state: %+v", actual)
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -130,6 +131,10 @@ func (s *Store) SaveCharacter(ctx context.Context, accountID, id string, revisio
 	}
 	result, err := s.db.ExecContext(ctx, `UPDATE characters SET save_data = ?, save_version = save_version + 1
 		WHERE account_id = ? AND id = ? AND save_version = ?`, encoded, accountID, id, revision)
+	return changedSave(result, err)
+}
+
+func changedSave(result sql.Result, err error) error {
 	if err != nil {
 		return err
 	}

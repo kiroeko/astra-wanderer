@@ -85,7 +85,7 @@ func (r *Room) ReserveSeats(ctx context.Context, admissions []Admission, ttl tim
 			return nil, ErrInvalidAdmission
 		}
 		identities[admission.Principal] = true
-		owned[index] = Admission{Principal: admission.Principal, ActorData: slices.Clone(admission.ActorData)}
+		owned[index] = Admission{Principal: admission.Principal, ActorData: slices.Clone(admission.ActorData), Checkpoint: admission.Checkpoint}
 	}
 	return callRoom(ctx, r, func(_ *TickInput) ([]SeatReservation, error) {
 		return r.reserve(owned, ttl, time.Now())

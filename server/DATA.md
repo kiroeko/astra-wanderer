@@ -7,11 +7,24 @@ MySQL 表结构由 [版本化 SQL](backend/migrations/) 定义，Go 用 `databas
 ```json
 {
   "format_version": 1,
-  "data": {"level": 1}
+  "data": {
+    "level": 1,
+    "attributes": {
+      "max_health": 200,
+      "move_units_per_tick": 80,
+      "attack_damage": 10,
+      "attack_range": 1000
+    },
+    "positions": {"arena": {"x": 480, "z": 0}}
+  }
 }
 ```
 
 `format_version` 选择解码器。当前解码器读取版本 1 并要求 `data` 为 JSON 对象。具体字段由角色模板和玩法定义。房间加载前，Go 适配器按相应协议将持久角色投影成模拟初值。属性值遵循 [Simulation 属性协议](../simulation/PROTOCOL.md)，实时消息遵循 [Protobuf 网络 v1](../network/PROTOCOL.md)。
+
+演武场从相应地图键读取整数位置，并把存档中的整型基础属性传给 C++。缺省基础属性使用玩法模板默认值。角色没有该地图的位置时使用该席位的起点。血量当前值、Buff、前摇和冷却属于当前演练，新入场和演练重置都按基础属性重新初始化。演练重置使用地图起点。
+
+运行中的席位保存最后完成的权威 tick 投影。Go 每十秒尝试保存变更，并在主动离房、重连窗口到期、关闭房间和有序停服时保存最终位置。保存成功后释放角色占用。多节点写入同时校验席位、宿主租约和实例标识。玩法只合并自己负责的地图位置，角色属性及其他地图数据保留。宿主突然退出时可以恢复最近一次成功保存的位置。
 
 MySQL 的 `save_version` 和 HTTP 的 `revision` 是同一个并发修订号。匹配现有修订号的写入成功后加一。新增一个存档格式时，先发布能读旧格式的解码器，再按明确的转换规则迁移。存档修订号、SQL 迁移版本和网络协议版本各自演进。
 

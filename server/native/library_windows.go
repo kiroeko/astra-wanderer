@@ -12,6 +12,7 @@ import (
 type Library struct {
 	listen, connect, destroy, pump, read, send, closeConn, conditions *syscall.LazyProc
 	arenaCreate, arenaDestroy, arenaSetPlayer, arenaState, arenaStep  *syscall.LazyProc
+	arenaSpawn                                                        *syscall.LazyProc
 	tickRate                                                          *syscall.LazyProc
 }
 
@@ -31,13 +32,14 @@ func Load(path string) (*Library, error) {
 		conditions:  dll.NewProc("astra_net_test_conditions"),
 		arenaCreate: dll.NewProc("astra_arena_create"), arenaDestroy: dll.NewProc("astra_arena_destroy"),
 		arenaSetPlayer: dll.NewProc("astra_arena_set_player"),
+		arenaSpawn:     dll.NewProc("astra_arena_spawn_player"),
 		arenaState:     dll.NewProc("astra_arena_state"), arenaStep: dll.NewProc("astra_arena_step_players"),
 		tickRate: dll.NewProc("astra_sim_tick_rate"),
 	}
 	abi := dll.NewProc("astra_abi_version")
 	for _, proc := range []*syscall.LazyProc{
 		abi, lib.listen, lib.connect, lib.destroy, lib.pump, lib.read, lib.send, lib.closeConn, lib.conditions,
-		lib.arenaCreate, lib.arenaDestroy, lib.arenaSetPlayer, lib.arenaState, lib.arenaStep, lib.tickRate,
+		lib.arenaCreate, lib.arenaDestroy, lib.arenaSetPlayer, lib.arenaSpawn, lib.arenaState, lib.arenaStep, lib.tickRate,
 	} {
 		if err := proc.Find(); err != nil {
 			return nil, err

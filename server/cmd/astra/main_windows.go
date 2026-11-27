@@ -181,9 +181,10 @@ func serve(args []string, logger *slog.Logger) error {
 	arena := netcode.DefaultRoomConfig()
 	arena.MaxPlayers = native.ArenaPlayerCapacity
 	rewards := backend.NewRewardQueue()
+	admit, checkpoint := backend.PositionProgress("arena")
 	rooms, err := backend.NewRooms(network, backend.Node{
 		ID: *nodeID, API: *publicAPI, UDP: *publicUDP, DirectIP: allowDirect,
-	}, []backend.Mode{{Key: "arena", Options: netcode.RoomOptions{
+	}, []backend.Mode{{Key: "arena", AdmissionData: admit, Checkpoint: checkpoint, Options: netcode.RoomOptions{
 		Config: arena, NewWorld: library.NewArena,
 		VisibleActor:  func(receiver, other netcode.ActorState) bool { return receiver.Space == other.Space },
 		ObserveEvents: rewards.OnDefeat("arena", native.ArenaDefeatedEvent, native.ArenaNPC, 25, backend.ItemStack{Key: "arena-medal", Quantity: 1}),
@@ -206,8 +207,9 @@ func serve(args []string, logger *slog.Logger) error {
 	}
 	api, err := backend.NewAPI(store, rooms, backend.APIOptions{
 		AdminOrigin: *adminOrigin, Logger: logger,
-		Templates: []backend.CharacterTemplate{{Key: "vanguard", Name: "海军先锋", Initial: json.RawMessage(`{"level":1}`)}},
-		Rewards:   rewards,
+		Templates: []backend.CharacterTemplate{{Key: "vanguard", Name: "海军先锋",
+			Initial: json.RawMessage(`{"level":1,"attributes":{"max_health":200,"move_units_per_tick":80,"attack_damage":10,"attack_range":1000}}`)}},
+		Rewards: rewards,
 	})
 	if err != nil {
 		return err
@@ -301,7 +303,7 @@ func supervise(logger *slog.Logger, server *http.Server, listener net.Listener, 
 	}
 	settle, finishSettlement := context.WithTimeout(context.Background(), 5*time.Second)
 	defer finishSettlement()
-	result = errors.Join(result, api.FlushRewards(settle))
+	result = errors.Join(result, rooms.Reap(settle), api.FlushRewards(settle))
 	if httpDone != nil {
 		if err := <-httpDone; !errors.Is(err, http.ErrServerClosed) {
 			result = errors.Join(result, err)

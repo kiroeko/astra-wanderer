@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync/atomic"
 )
 
 const (
@@ -34,6 +35,20 @@ type ActorState struct {
 	HitRadius         uint32
 	AttackImpactTick  Tick
 	AttackReadyTick   Tick
+}
+
+// ActorCheckpoint keeps the last completed authoritative state for one
+// admission. The host can read it after the seat or the whole room closes.
+type ActorCheckpoint struct {
+	state atomic.Pointer[ActorState]
+}
+
+func (c *ActorCheckpoint) Latest() (ActorState, bool) {
+	state := c.state.Load()
+	if state == nil {
+		return ActorState{}, false
+	}
+	return *state, true
 }
 
 type WorldEvent struct {

@@ -52,6 +52,7 @@ type roomInput struct {
 type seat struct {
 	id           ActorID
 	principal    string
+	checkpoint   *ActorCheckpoint
 	token        [resumeTokenBytes]byte
 	peer         *peer
 	expires      Tick
@@ -303,7 +304,8 @@ func (r *Room) join(in roomInput, join *wire.Join, input *TickInput) error {
 			p.fail(wire.FailureCode_FAILURE_CODE_ROOM_FULL)
 			return nil
 		}
-		s = &seat{id: r.nextActor, principal: in.admission.Principal, results: make([]wire.ActionResult, r.config.ResultHistorySize)}
+		s = &seat{id: r.nextActor, principal: in.admission.Principal, checkpoint: in.admission.Checkpoint,
+			results: make([]wire.ActionResult, r.config.ResultHistorySize)}
 		if _, err := rand.Read(s.token[:]); err != nil {
 			return fmt.Errorf("generate session token: %w", err)
 		}
@@ -384,6 +386,12 @@ func (r *Room) advance() error {
 	}
 	r.tick = input.Tick
 	r.latest.append(r.tick, frame)
+	for index := range frame.Actors {
+		actor := &frame.Actors[index]
+		if seat := r.seats[actor.ID]; seat != nil && seat.checkpoint != nil {
+			seat.checkpoint.state.Store(actor)
+		}
+	}
 	r.updateOccupancy()
 	if r.observe != nil && len(frame.Events) != 0 {
 		if err := r.observe(RoomEvents{Room: r.name, Epoch: r.epoch, Tick: r.tick, Members: r.Members(), Events: frame.Events}); err != nil {

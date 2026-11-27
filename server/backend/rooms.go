@@ -32,6 +32,8 @@ type Mode struct {
 	Key           string
 	Options       netcode.RoomOptions
 	AdmissionData func(Character) ([]byte, error)
+	// Checkpoint returns the updated save, or nil when nothing changed.
+	Checkpoint func(Character, netcode.ActorState) (json.RawMessage, error)
 }
 
 type ModeView struct {
@@ -74,14 +76,23 @@ type roomInstance struct {
 }
 
 type placement struct {
-	room    *netcode.Room
-	account string
+	room     *netcode.Room
+	account  string
+	progress *characterProgress
+}
+
+type characterProgress struct {
+	character Character
+	actor     *netcode.ActorCheckpoint
+	capture   func(Character, netcode.ActorState) (json.RawMessage, error)
+	nextSave  time.Time
 }
 
 type Rooms struct {
 	network   *netcode.Server
 	node      Node
 	modes     map[string]Mode
+	store     *Store
 	directory *roomDirectory
 
 	mu       sync.RWMutex
@@ -280,43 +291,56 @@ func (r *Rooms) Reserve(ctx context.Context, roomID string, characters []Charact
 		return nil, netcode.ErrRoomLocked
 	}
 	mode := r.modes[item.definition.Mode]
-	admissions := make([]netcode.Admission, len(characters))
-	for index, character := range characters {
-		actorData, err := mode.actorData(character)
-		if err != nil {
-			return nil, err
-		}
-		admissions[index] = netcode.Admission{Principal: character.ID, ActorData: actorData}
+	if len(characters) == 0 || len(characters) > mode.Options.Config.MaxPlayers {
+		return nil, netcode.ErrInvalidAdmission
 	}
 	r.admitMu.Lock()
 	defer r.admitMu.Unlock()
+	distinct := make(map[string]bool, len(characters))
 	for _, character := range characters {
+		if distinct[character.ID] {
+			return nil, netcode.ErrInvalidAdmission
+		}
+		distinct[character.ID] = true
 		if time.Now().Before(r.bans[character.AccountID]) {
 			return nil, ErrForbidden
 		}
-		if other := r.placements[character.ID].room; other != nil && other != item.room {
-			if slices.ContainsFunc(other.Members(), func(m netcode.RoomMember) bool { return m.Principal == character.ID }) {
-				return nil, ErrConflict
+		if previous := r.placements[character.ID].room; previous != nil {
+			index := slices.IndexFunc(previous.Members(), func(m netcode.RoomMember) bool { return m.Principal == character.ID })
+			if index >= 0 {
+				if previous != item.room {
+					return nil, ErrConflict
+				}
+				continue
 			}
-			if err := r.releaseSeat(ctx, other.Name(), character.ID); err != nil {
+			if err := r.releaseSeat(ctx, previous.Name(), character.ID); err != nil {
 				return nil, err
 			}
 		}
 	}
-	if r.directory != nil {
-		for _, character := range characters {
+	for _, character := range characters {
+		if r.placements[character.ID].room == nil {
 			r.placements[character.ID] = placement{room: item.room, account: character.AccountID}
 		}
+	}
+	if r.directory != nil {
 		if err := r.directory.claim(ctx, roomID, characters); err != nil {
 			r.releaseAbsent(ctx, item.room, characters)
 			return nil, err
 		}
 	}
+	admissions := make([]netcode.Admission, len(characters))
+	for index, character := range characters {
+		admission, err := r.admission(ctx, mode, character)
+		if err != nil {
+			r.releaseAbsent(ctx, item.room, characters)
+			return nil, err
+		}
+		admissions[index] = admission
+	}
 	reserved, err := item.room.ReserveSeats(ctx, admissions, reservationTTL)
 	if err != nil {
-		if r.directory != nil {
-			r.releaseAbsent(ctx, item.room, characters)
-		}
+		r.releaseAbsent(ctx, item.room, characters)
 		return nil, err
 	}
 	r.mu.RLock()
@@ -325,7 +349,6 @@ func (r *Rooms) Reserve(ctx context.Context, roomID string, characters []Charact
 	grants := make([]JoinGrant, len(reserved))
 	for index, seat := range reserved {
 		id := characters[index].ID
-		r.placements[id] = placement{room: item.room, account: characters[index].AccountID}
 		grants[index] = JoinGrant{
 			Room: view, Character: id, Ticket: base64.RawURLEncoding.EncodeToString(seat.Ticket[:]), ExpiresAt: seat.ExpiresAt,
 		}
@@ -333,7 +356,39 @@ func (r *Rooms) Reserve(ctx context.Context, roomID string, characters []Charact
 	return grants, nil
 }
 
+func (r *Rooms) admission(ctx context.Context, mode Mode, character Character) (netcode.Admission, error) {
+	admission := netcode.Admission{Principal: character.ID}
+	if mode.Checkpoint != nil {
+		placed := r.placements[character.ID]
+		if placed.progress == nil {
+			if r.store == nil {
+				return netcode.Admission{}, ErrInvalid
+			}
+			// Read after claiming the character. An earlier request may have
+			// read a revision while another host was saving its departing seat.
+			latest, err := r.store.Character(ctx, character.AccountID, character.ID)
+			if err != nil {
+				return netcode.Admission{}, err
+			}
+			placed.progress = &characterProgress{character: latest, actor: new(netcode.ActorCheckpoint),
+				capture: mode.Checkpoint, nextSave: time.Now().Add(checkpointInterval)}
+			r.placements[character.ID] = placed
+		}
+		character = placed.progress.character
+		admission.Checkpoint = placed.progress.actor
+	}
+	var err error
+	admission.ActorData, err = mode.actorData(character)
+	return admission, err
+}
+
 func (r *Rooms) releaseSeat(ctx context.Context, roomID, character string) error {
+	placed := r.placements[character]
+	if placed.progress != nil && r.LeaseActive() {
+		if err := r.checkpoint(ctx, placed); err != nil {
+			return err
+		}
+	}
 	if r.directory != nil {
 		if err := r.directory.releaseSeat(ctx, roomID, character); err != nil {
 			return err
@@ -411,6 +466,8 @@ func (r *Rooms) EnforceBan(ctx context.Context, account string, until time.Time)
 }
 
 func (r *Rooms) Close(ctx context.Context, roomID, requester string, manage bool) error {
+	r.admitMu.Lock()
+	defer r.admitMu.Unlock()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	item, found := r.items[roomID]
@@ -430,6 +487,13 @@ func (r *Rooms) close(ctx context.Context, id string, item roomInstance) error {
 	}
 	if !item.room.Closed() {
 		return err
+	}
+	for character, placed := range r.placements {
+		if placed.room == item.room {
+			if save := r.releaseSeat(ctx, id, character); save != nil {
+				return errors.Join(err, save)
+			}
+		}
 	}
 	if r.directory != nil {
 		if remove := r.directory.remove(ctx, id); remove != nil {
@@ -460,6 +524,7 @@ func (r *Rooms) Reap(ctx context.Context) error {
 	r.admitMu.Lock()
 	defer r.admitMu.Unlock()
 	var failures []error
+	now := time.Now()
 	members := make(map[*netcode.Room][]netcode.RoomMember)
 	for id, placement := range r.placements {
 		room := placement.room
@@ -472,6 +537,12 @@ func (r *Rooms) Reap(ctx context.Context) error {
 			if err := r.releaseSeat(ctx, room.Name(), id); err != nil {
 				failures = append(failures, err)
 			}
+		} else if placement.progress != nil && r.LeaseActive() && !now.Before(placement.progress.nextSave) {
+			if err := r.checkpoint(ctx, placement); err != nil {
+				failures = append(failures, err)
+			} else {
+				placement.progress.nextSave = now.Add(checkpointInterval)
+			}
 		}
 	}
 	for id, until := range r.bans {
@@ -481,7 +552,6 @@ func (r *Rooms) Reap(ctx context.Context) error {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	now := time.Now()
 	for id, item := range r.items {
 		if item.room.Closed() {
 			if err := r.close(ctx, id, item); err != nil {

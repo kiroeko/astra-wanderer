@@ -8,6 +8,7 @@ using namespace astra::sim;
 
 static_assert(sizeof(AstraFighterView) == 40);
 static_assert(sizeof(AstraPlayerCommand) == 12);
+static_assert(sizeof(AstraPlayerProfile) == 28);
 static_assert(sizeof(AstraArenaFrame) == 328);
 
 namespace {
@@ -80,6 +81,36 @@ int32_t astra_arena_set_player(void* handle, uint32_t seat, uint32_t present) {
     }
     try {
         static_cast<Arena*>(handle)->set_player_present(seats[seat], present != 0);
+        return 0;
+    } catch (...) {
+        return -1;
+    }
+}
+
+int32_t astra_arena_spawn_player(void* handle, uint32_t seat, const AstraPlayerProfile* profile) {
+    if (!handle || !profile || seat >= seats.size()) {
+        return -1;
+    }
+    try {
+        auto config = ArenaConfig{}.player;
+        const auto fields = profile->fields;
+        if (fields & ASTRA_PROFILE_MAX_HEALTH) {
+            config.max_health = profile->max_health;
+        }
+        if (fields & ASTRA_PROFILE_SPEED) {
+            config.move_units_per_tick = profile->move_units_per_tick;
+        }
+        if (fields & ASTRA_PROFILE_DAMAGE) {
+            config.melee.damage = profile->attack_damage;
+        }
+        if (fields & ASTRA_PROFILE_RANGE) {
+            config.melee.range = profile->attack_range;
+        }
+        std::optional<Position> position;
+        if (fields & ASTRA_PROFILE_POSITION) {
+            position = Position{profile->x, profile->z};
+        }
+        static_cast<Arena*>(handle)->spawn_player(seats[seat], config, position);
         return 0;
     } catch (...) {
         return -1;

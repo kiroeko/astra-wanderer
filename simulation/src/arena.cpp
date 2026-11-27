@@ -268,18 +268,31 @@ struct Arena::State {
         return entity;
     }
 
-    void set_player_present(Combatant seat, bool present) {
+    entt::entity& player_entity(Combatant seat) {
         if (seat != Combatant::player && seat != Combatant::second_player) {
             throw std::invalid_argument("Expected a player seat.");
         }
-        auto& entity = player_entities[seat == Combatant::player ? 0 : 1];
+        return player_entities[seat == Combatant::player ? 0 : 1];
+    }
+
+    void spawn_player(Combatant seat, FighterDescription fighter, std::optional<Position> position) {
+        auto& entity = player_entity(seat);
+        if (entity != entt::null) {
+            throw std::invalid_argument("The player seat is occupied.");
+        }
+        if (position) {
+            fighter.spawn = *position;
+        } else if (seat == Combatant::second_player) {
+            fighter.spawn.x = clamp_to_int32(static_cast<std::int64_t>(fighter.spawn.x) - 700);
+            fighter.spawn.z = clamp_to_int32(static_cast<std::int64_t>(fighter.spawn.z) + 900);
+        }
+        entity = configure_fighter(fighter);
+    }
+
+    void set_player_present(Combatant seat, bool present) {
+        auto& entity = player_entity(seat);
         if (present && entity == entt::null) {
-            auto fighter = player_template;
-            if (seat == Combatant::second_player) {
-                fighter.spawn.x = clamp_to_int32(static_cast<std::int64_t>(fighter.spawn.x) - 700);
-                fighter.spawn.z = clamp_to_int32(static_cast<std::int64_t>(fighter.spawn.z) + 900);
-            }
-            entity = configure_fighter(fighter);
+            spawn_player(seat, player_template, std::nullopt);
         } else if (!present && entity != entt::null) {
             registry.destroy(entity);
             entity = entt::null;
@@ -514,6 +527,10 @@ void Arena::step_players(const std::array<PlayerInput, 2>& inputs) {
 
 void Arena::set_player_present(Combatant seat, bool present) {
     state_->set_player_present(seat, present);
+}
+
+void Arena::spawn_player(Combatant seat, const FighterConfig& config, std::optional<Position> position) {
+    state_->spawn_player(seat, describe_fighter(config), position);
 }
 
 std::optional<FighterSnapshot> Arena::fighter(Combatant who) const {

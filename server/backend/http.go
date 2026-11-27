@@ -70,6 +70,7 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 		template.Initial = slices.Clone(template.Initial)
 		api.templates[template.Key] = template
 	}
+	rooms.store = store
 	api.registerAccountRoutes()
 	api.registerRoomRoutes()
 	api.registerPartyRoutes()

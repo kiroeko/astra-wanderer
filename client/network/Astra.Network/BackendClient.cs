@@ -12,7 +12,8 @@ public sealed record BackendSession(string Id, string DisplayName, string Access
 }
 
 public sealed record BackendTemplate(string Key, string Name);
-public sealed record BackendCharacter(string Id, string Name, string Template, ulong Revision);
+public sealed record BackendCharacter(string Id, string Name, string Template, ulong Revision, BackendCharacterSave? Save = null);
+public sealed record BackendCharacterSave(uint FormatVersion, JsonElement Data);
 public sealed record BackendNode(string Id, string Api, string Udp, bool DirectIp);
 public sealed record BackendRoom(string Id, string Name, string Mode, BackendNode Node, int Capacity,
     int Connected, int Reconnecting, int Reserved, bool Accepting);

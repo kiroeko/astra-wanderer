@@ -4,6 +4,7 @@ package native
 
 import (
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -45,10 +46,48 @@ type playerCommand struct {
 	actions uint32
 }
 
+type nativePlayerProfile struct {
+	fields                          uint32
+	x, z                            int32
+	maxHealth, speed, damage, reach int32
+}
+
+const nativeProfilePosition = 1
+
+func decodePlayerProfile(data []byte) (nativePlayerProfile, error) {
+	var profile netcode.PlayerProfile
+	if len(data) != 0 {
+		if err := json.Unmarshal(data, &profile); err != nil {
+			return nativePlayerProfile{}, err
+		}
+	}
+	if err := profile.Validate(); err != nil {
+		return nativePlayerProfile{}, err
+	}
+	raw := nativePlayerProfile{}
+	if profile.Spawn != nil {
+		raw.fields |= nativeProfilePosition
+		raw.x, raw.z = profile.Spawn.X, profile.Spawn.Z
+	}
+	for index, field := range []struct{ value, destination *int32 }{
+		{profile.Attributes.MaxHealth, &raw.maxHealth},
+		{profile.Attributes.MoveSpeed, &raw.speed},
+		{profile.Attributes.Damage, &raw.damage},
+		{profile.Attributes.Range, &raw.reach},
+	} {
+		if field.value != nil {
+			raw.fields |= 1 << (index + 1)
+			*field.destination = *field.value
+		}
+	}
+	return raw, nil
+}
+
 type arena struct {
 	lib      *Library
 	handle   uintptr
 	players  [ArenaPlayerCapacity]netcode.ActorID
+	profiles [ArenaPlayerCapacity]nativePlayerProfile
 	origin   netcode.Tick
 	revision uint32
 }
@@ -74,7 +113,11 @@ func (a *arena) reset() error {
 		if player == 0 {
 			continue
 		}
-		status, _, _ := a.lib.arenaSetPlayer.Call(handle, uintptr(seat), 1)
+		profile := a.profiles[seat]
+		// An exercise reset keeps each person's base attributes and uses the
+		// exercise's authored starting positions for the new round.
+		profile.fields &^= nativeProfilePosition
+		status, _, _ := a.lib.arenaSpawn.Call(handle, uintptr(seat), uintptr(unsafe.Pointer(&profile)))
 		if int32(status) < 0 {
 			a.lib.arenaDestroy.Call(handle)
 			return errors.New("cannot restore a C++ arena seat")
@@ -239,13 +282,23 @@ func (a *arena) updateSeat(change netcode.SeatChange, tick netcode.Tick) error {
 	if seat < 0 {
 		return errors.New("Arena seat unavailable")
 	}
-	status, _, _ := a.lib.arenaSetPlayer.Call(a.handle, uintptr(seat), bit(change.Join))
-	if int32(status) < 0 {
-		return errors.New("cannot change the C++ Arena seat")
-	}
 	if change.Join {
+		profile, err := decodePlayerProfile(change.Initial)
+		if err != nil {
+			return fmt.Errorf("decode arena player profile: %w", err)
+		}
+		status, _, _ := a.lib.arenaSpawn.Call(a.handle, uintptr(seat), uintptr(unsafe.Pointer(&profile)))
+		if int32(status) < 0 {
+			return errors.New("cannot spawn the C++ Arena seat")
+		}
+		a.profiles[seat] = profile
 		a.players[seat] = change.Actor
 	} else {
+		status, _, _ := a.lib.arenaSetPlayer.Call(a.handle, uintptr(seat), 0)
+		if int32(status) < 0 {
+			return errors.New("cannot remove the C++ Arena seat")
+		}
+		a.profiles[seat] = nativePlayerProfile{}
 		a.players[seat] = 0
 		if a.players == [ArenaPlayerCapacity]netcode.ActorID{} {
 			a.revision++

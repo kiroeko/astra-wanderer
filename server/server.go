@@ -13,8 +13,9 @@ import (
 )
 
 type Admission struct {
-	Principal string
-	ActorData []byte // Trusted, encoded initial actor data for this World.
+	Principal  string
+	ActorData  []byte // Trusted, encoded initial actor data for this World.
+	Checkpoint *ActorCheckpoint
 }
 
 // Authorizer verifies a fresh ticket and resolves the seat's identity and
@@ -139,6 +140,9 @@ func (s *Server) RemoveRoom(name string) error {
 	room := s.rooms[name]
 	if s.stopping || room == nil {
 		s.mu.Unlock()
+		if room != nil && room.Closed() {
+			return room.Err()
+		}
 		return errors.New("room is unavailable")
 	}
 	s.rooms[name] = nil

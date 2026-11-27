@@ -191,8 +191,8 @@ static async Task CheckBackendAsync(string origin, string? roomHost)
     var stop = timeout.Token;
     using var first = new BackendClient(roomHost ?? origin);
     using var second = new BackendClient(origin);
-    var firstCharacter = await SignIn(first, "玛琳");
-    var secondCharacter = await SignIn(second, "领航员");
+    var (firstCharacter, firstEmail, firstPassword) = await SignIn(first, "玛琳");
+    var (secondCharacter, _, _) = await SignIn(second, "领航员");
     var room = await first.CreateRoomAsync("Godot 客户端联机测试", "arena", false, stop);
     if (roomHost is not null)
     {
@@ -265,7 +265,40 @@ static async Task CheckBackendAsync(string origin, string? roomHost)
     await second.LeavePartyAsync(party.Id, stop);
     await first.LogoutAsync(stop);
     await second.LogoutAsync(stop);
+    if (roomHost is not null)
+        await CheckSavedPosition();
     Console.WriteLine("C# registration, party matching, UDP reconnect, victory settlement and leave passed.");
+
+    async Task CheckSavedPosition()
+    {
+        // Start at the other API and UDP host with a new login session.
+        using var login = new BackendClient(origin);
+        await login.LoginAsync(firstEmail, firstPassword, stop);
+        var restored = (await login.CharactersAsync(stop)).Single(item => item.Id == firstCharacter.Id);
+        Check(restored.Revision > firstCharacter.Revision && restored.Save?.FormatVersion == 1,
+            "The departing actor's position did not create a new save revision.");
+        var point = restored.Save!.Data.GetProperty("positions").GetProperty("arena");
+        var expected = new Position(point.GetProperty("x").GetInt32(), point.GetProperty("z").GetInt32());
+        Check(expected != default, "The arena fight did not progress beyond the default spawn.");
+        var nextRoom = await login.CreateRoomAsync("角色进度恢复测试", "arena", false, stop);
+        var grant = await login.ReserveAsync(nextRoom.Id, restored.Id, stop);
+        using var returning = new GameClient(new ClientOptions { AllowDirectIp = grant.Room.Node.DirectIp });
+        returning.Connect(grant.Room.Node.Udp, grant.Room.Id, grant.GetTicketBytes());
+        while (returning.State != ClientState.Active)
+        {
+            stop.ThrowIfCancellationRequested();
+            returning.Update();
+            Check(returning.State != ClientState.Failed, "The restored character could not enter the arena.");
+            await Task.Delay(5, stop);
+        }
+        var actor = StateOf(returning, returning.ActorId);
+        Check(actor.Position == expected && actor.Health == actor.MaxHealth,
+            $"Saved position or fresh combat health was not restored: expected {expected}, got {actor}.");
+        await login.LeaveAsync(nextRoom.Id, restored.Id, stop);
+        await login.CloseRoomAsync(nextRoom.Id, stop);
+        await login.LogoutAsync(stop);
+        Console.WriteLine("MySQL character position survived logout and entry on another UDP host.");
+    }
 
     static void Fight(GameClient client)
     {
@@ -282,7 +315,7 @@ static async Task CheckBackendAsync(string origin, string? roomHost)
         client.Update(movement);
     }
 
-    async Task<BackendCharacter> SignIn(BackendClient backend, string name)
+    async Task<(BackendCharacter Character, string Email, string Password)> SignIn(BackendClient backend, string name)
     {
         var email = $"{Guid.NewGuid():N}@example.test";
         var password = Guid.NewGuid().ToString("N");
@@ -292,7 +325,7 @@ static async Task CheckBackendAsync(string origin, string? roomHost)
         var character = await backend.CreateCharacterAsync(name, template.Key, stop);
         Check((await backend.CharactersAsync(stop)).Any(item => item.Id == character.Id && item.Revision == 1),
             "The created character was absent from the account.");
-        return character;
+        return (character, email, password);
     }
 
     async Task WaitForClients()

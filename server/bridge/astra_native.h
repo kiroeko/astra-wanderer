@@ -31,6 +31,20 @@ typedef struct AstraPlayerCommand {
     uint32_t actions;
 } AstraPlayerCommand;
 
+enum AstraPlayerProfileFields {
+    ASTRA_PROFILE_POSITION = 1 << 0,
+    ASTRA_PROFILE_MAX_HEALTH = 1 << 1,
+    ASTRA_PROFILE_SPEED = 1 << 2,
+    ASTRA_PROFILE_DAMAGE = 1 << 3,
+    ASTRA_PROFILE_RANGE = 1 << 4,
+};
+
+typedef struct AstraPlayerProfile {
+    uint32_t fields;
+    int32_t x, z;
+    int32_t max_health, move_units_per_tick, attack_damage, attack_range;
+} AstraPlayerProfile;
+
 typedef struct AstraArenaFrame {
     AstraFighterView players[2], npc;
     uint32_t applied[2];
@@ -41,6 +55,7 @@ typedef struct AstraArenaFrame {
 ASTRA_API void* astra_arena_create(void);
 ASTRA_API void astra_arena_destroy(void* handle);
 ASTRA_API int32_t astra_arena_set_player(void* handle, uint32_t seat, uint32_t present);
+ASTRA_API int32_t astra_arena_spawn_player(void* handle, uint32_t seat, const AstraPlayerProfile* profile);
 ASTRA_API int32_t astra_arena_state(void* handle, AstraArenaFrame* frame);
 // Command and applied bits are 1 for melee and 2 for the attack buff.
 ASTRA_API int32_t astra_arena_step_players(void* handle, const AstraPlayerCommand commands[2],

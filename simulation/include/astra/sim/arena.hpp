@@ -140,6 +140,7 @@ public:
     void step(PlayerInput input = {});
     void step_players(const std::array<PlayerInput, 2>& inputs);
     void set_player_present(Combatant seat, bool present);
+    void spawn_player(Combatant seat, const FighterConfig& config, std::optional<Position> position);
     [[nodiscard]] std::optional<FighterSnapshot> fighter(Combatant who) const;
     [[nodiscard]] ArenaSnapshot snapshot() const;
     // Apply or remove effects at the arena's current tick, between steps.
