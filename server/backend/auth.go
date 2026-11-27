@@ -1,0 +1,223 @@
+package backend
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base64"
+	"net/mail"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"golang.org/x/crypto/argon2"
+)
+
+const (
+	accessLifetime  = 30 * time.Minute
+	refreshLifetime = 30 * 24 * time.Hour
+	passwordFormat  = 1
+	passwordSalt    = 16
+	passwordDigest  = 32
+)
+
+type Role string
+
+const (
+	Player    Role = "player"
+	Moderator Role = "moderator"
+	Operator  Role = "operator"
+	Admin     Role = "admin"
+)
+
+type Account struct {
+	ID          string `json:"id"`
+	Email       string `json:"email"`
+	DisplayName string `json:"display_name"`
+	Role        Role   `json:"role"`
+}
+
+type Identity struct {
+	Account
+	SessionID string `json:"session_id"`
+}
+
+type Session struct {
+	Identity
+	AccessToken    string    `json:"access_token"`
+	RefreshToken   string    `json:"refresh_token"`
+	AccessExpires  time.Time `json:"access_expires"`
+	RefreshExpires time.Time `json:"refresh_expires"`
+}
+
+func normalizeEmail(email string) (string, bool) {
+	email = strings.ToLower(strings.TrimSpace(email))
+	if email == "" || len(email) > 254 {
+		return "", false
+	}
+	for _, value := range email {
+		if value > 127 {
+			return "", false
+		}
+	}
+	address, err := mail.ParseAddress(email)
+	return email, err == nil && address.Address == email && address.Name == ""
+}
+
+func validName(name string) bool {
+	return name != "" && utf8.ValidString(name) && utf8.RuneCountInString(name) <= 32 &&
+		!strings.ContainsAny(name, "\x00\r\n\t")
+}
+
+func validPassword(password string) bool { return len(password) >= 12 && len(password) <= 256 }
+
+func (s *Store) derivePassword(ctx context.Context, password string, salt []byte) ([]byte, error) {
+	select {
+	case s.passwordSlots <- struct{}{}:
+		defer func() { <-s.passwordSlots }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	return argon2.IDKey([]byte(password), salt, 2, 19*1024, 1, passwordDigest), nil
+}
+
+// CreateAccount is also used by the local provisioning command. The public
+// registration route always supplies Player for the role.
+func (s *Store) CreateAccount(ctx context.Context, email, displayName, password string, role Role) (Account, error) {
+	email, ok := normalizeEmail(email)
+	displayName = strings.TrimSpace(displayName)
+	if !ok || !validName(displayName) || !validPassword(password) {
+		return Account{}, ErrInvalid
+	}
+	switch role {
+	case Player, Moderator, Operator, Admin:
+	default:
+		return Account{}, ErrInvalid
+	}
+	record := make([]byte, 1+passwordSalt, 1+passwordSalt+passwordDigest)
+	record[0] = passwordFormat
+	rand.Read(record[1:])
+	digest, err := s.derivePassword(ctx, password, record[1:])
+	if err != nil {
+		return Account{}, err
+	}
+	account := Account{ID: rand.Text(), Email: email, DisplayName: displayName, Role: role}
+	_, err = s.db.ExecContext(ctx, `INSERT INTO accounts (id, email, display_name, password_hash, role) VALUES (?, ?, ?, ?, ?)`,
+		account.ID, account.Email, account.DisplayName, append(record, digest...), account.Role)
+	return account, duplicateRecord(err)
+}
+
+func (s *Store) Login(ctx context.Context, email, password string) (Session, error) {
+	email, ok := normalizeEmail(email)
+	if !ok || !validPassword(password) {
+		return Session{}, ErrUnauthorized
+	}
+	var account Account
+	var record []byte
+	var allowed bool
+	err := s.db.QueryRowContext(ctx, `SELECT id, email, display_name, role, password_hash,
+		(banned_until IS NULL OR banned_until <= UTC_TIMESTAMP(6)) FROM accounts WHERE email = ?`, email).Scan(
+		&account.ID, &account.Email, &account.DisplayName, &account.Role, &record, &allowed)
+	if isMissing(err) {
+		// An unknown email costs the same password derivation as a valid email.
+		record = make([]byte, 1+passwordSalt+passwordDigest)
+	} else if err != nil {
+		return Session{}, err
+	}
+	if len(record) != 1+passwordSalt+passwordDigest {
+		return Session{}, ErrUnauthorized
+	}
+	digest, err := s.derivePassword(ctx, password, record[1:1+passwordSalt])
+	if err != nil {
+		return Session{}, err
+	}
+	if subtle.ConstantTimeCompare(digest, record[1+passwordSalt:]) != 1 || record[0] != passwordFormat || !allowed {
+		return Session{}, ErrUnauthorized
+	}
+	session, access, refresh := newSession(Identity{Account: account, SessionID: rand.Text()})
+	_, err = s.db.ExecContext(ctx, `INSERT INTO auth_sessions
+		(id, account_id, access_hash, refresh_hash, access_expires, refresh_expires) VALUES (?, ?, ?, ?, ?, ?)`,
+		session.SessionID, account.ID, access[:], refresh[:], session.AccessExpires, session.RefreshExpires)
+	return session, err
+}
+
+func (s *Store) Authenticate(ctx context.Context, accessToken string) (Identity, error) {
+	hash, ok := tokenHash(accessToken)
+	if !ok {
+		return Identity{}, ErrUnauthorized
+	}
+	var user Identity
+	err := s.db.QueryRowContext(ctx, `SELECT a.id, a.email, a.display_name, a.role, s.id
+		FROM auth_sessions s JOIN accounts a ON a.id = s.account_id
+		WHERE s.access_hash = ? AND s.revoked_at IS NULL AND s.access_expires > UTC_TIMESTAMP(6)
+		AND (a.banned_until IS NULL OR a.banned_until <= UTC_TIMESTAMP(6))`, hash[:]).Scan(
+		&user.ID, &user.Email, &user.DisplayName, &user.Role, &user.SessionID)
+	if isMissing(err) {
+		return Identity{}, ErrUnauthorized
+	}
+	return user, err
+}
+
+func (s *Store) Refresh(ctx context.Context, refreshToken string) (Session, error) {
+	hash, ok := tokenHash(refreshToken)
+	if !ok {
+		return Session{}, ErrUnauthorized
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Session{}, err
+	}
+	defer tx.Rollback()
+	var user Identity
+	err = tx.QueryRowContext(ctx, `SELECT a.id, a.email, a.display_name, a.role, s.id
+		FROM auth_sessions s JOIN accounts a ON a.id = s.account_id
+		WHERE s.refresh_hash = ? AND s.revoked_at IS NULL AND s.refresh_expires > UTC_TIMESTAMP(6)
+		AND (a.banned_until IS NULL OR a.banned_until <= UTC_TIMESTAMP(6)) FOR UPDATE`, hash[:]).Scan(
+		&user.ID, &user.Email, &user.DisplayName, &user.Role, &user.SessionID)
+	if isMissing(err) {
+		return Session{}, ErrUnauthorized
+	}
+	if err != nil {
+		return Session{}, err
+	}
+	session, access, refresh := newSession(user)
+	if _, err := tx.ExecContext(ctx, `UPDATE auth_sessions SET access_hash = ?, refresh_hash = ?, access_expires = ?, refresh_expires = ? WHERE id = ?`,
+		access[:], refresh[:], session.AccessExpires, session.RefreshExpires, user.SessionID); err != nil {
+		return Session{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Session{}, err
+	}
+	return session, nil
+}
+
+func (s *Store) Logout(ctx context.Context, user Identity) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE auth_sessions SET revoked_at = UTC_TIMESTAMP(6)
+		WHERE account_id = ? AND id = ? AND revoked_at IS NULL`, user.ID, user.SessionID)
+	return err
+}
+
+func newSession(identity Identity) (Session, [32]byte, [32]byte) {
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	var access, refresh [32]byte
+	rand.Read(access[:])
+	rand.Read(refresh[:])
+	return Session{
+		Identity: identity, AccessToken: base64.RawURLEncoding.EncodeToString(access[:]),
+		RefreshToken:  base64.RawURLEncoding.EncodeToString(refresh[:]),
+		AccessExpires: now.Add(accessLifetime), RefreshExpires: now.Add(refreshLifetime),
+	}, sha256.Sum256(access[:]), sha256.Sum256(refresh[:])
+}
+
+func tokenHash(token string) ([32]byte, bool) {
+	var bytes [32]byte
+	if len(token) != base64.RawURLEncoding.EncodedLen(len(bytes)) {
+		return bytes, false
+	}
+	length, err := base64.RawURLEncoding.Strict().Decode(bytes[:], []byte(token))
+	if err != nil || length != len(bytes) {
+		return bytes, false
+	}
+	return sha256.Sum256(bytes[:]), true
+}
