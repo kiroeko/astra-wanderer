@@ -24,7 +24,7 @@ func testStore(t *testing.T) *Store {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { store.Close() })
-	if err := store.InstallSchema(ctx); err != nil {
+	if err := store.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
 	return store
@@ -85,10 +85,10 @@ func TestMySQLAccountsSessionsAndCharacterSave(t *testing.T) {
 	if _, err := store.Character(ctx, rand.Text(), character.ID); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("another account could read the character: %v", err)
 	}
-	if err := store.SaveCharacter(ctx, identity.ID, character.ID, character.Version, json.RawMessage(`{"level":2}`)); err != nil {
+	if err := store.SaveCharacter(ctx, identity.ID, character.ID, character.Revision, json.RawMessage(`{"level":2}`)); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.SaveCharacter(ctx, identity.ID, character.ID, character.Version, json.RawMessage(`{"level":3}`)); !errors.Is(err, ErrConflict) {
+	if err := store.SaveCharacter(ctx, identity.ID, character.ID, character.Revision, json.RawMessage(`{"level":3}`)); !errors.Is(err, ErrConflict) {
 		t.Fatalf("stale save did not cause a version conflict: %v", err)
 	}
 	if err := store.Close(); err != nil {
@@ -96,13 +96,13 @@ func TestMySQLAccountsSessionsAndCharacterSave(t *testing.T) {
 	}
 	store = testStore(t)
 	characters, err := store.Characters(ctx, identity.ID)
-	if err != nil || len(characters) != 1 || characters[0].ID != character.ID || characters[0].Version != 2 {
+	if err != nil || len(characters) != 1 || characters[0].ID != character.ID || characters[0].Revision != 2 {
 		t.Fatalf("character did not survive reconnecting to MySQL: %v", err)
 	}
 	var save struct {
 		Level int `json:"level"`
 	}
-	if err := json.Unmarshal(characters[0].Save, &save); err != nil || save.Level != 2 {
+	if err := json.Unmarshal(characters[0].Save.Data, &save); err != nil || save.Level != 2 || characters[0].Save.FormatVersion != 1 {
 		t.Fatalf("wrong durable save: %+v (%v)", save, err)
 	}
 	if err := store.Logout(ctx, first.session.Identity); err != nil {

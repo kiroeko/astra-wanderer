@@ -15,8 +15,8 @@ React 运营台是独立的 `admin/` 项目，通过 Go 提供的管理 HTTP API
 ## 验收清单
 
 - [x] MySQL 账号、会话刷新与登出、角色列表和版本化存档的存储层
-- [ ] 账号、会话和角色 HTTP API
-- [ ] 房间列表、创建、加入、关闭、整队席位预留、主动离开和断线恢复
+- [x] 账号、会话和角色 HTTP API
+- [x] 房间列表、创建、加入、关闭、整队席位预留、主动离开和断线恢复
 - [ ] Godot 登录、选角、组队、进入同一 UDP 房间并战斗
 - [ ] 队伍邀请和在线状态、单人及队伍排队与取消
 - [ ] 背包、交易、权威战斗奖励、重启恢复和重复请求测试
@@ -27,4 +27,17 @@ React 运营台是独立的 `admin/` 项目，通过 Go 提供的管理 HTTP API
 
 ## MySQL 测试
 
-在仓库根目录运行 `python ./server/scripts/test_mysql.py ./backend`。脚本使用本机 MySQL 程序，在临时目录和动态回环端口启动独立数据库。测试包含刷新令牌并发消费、角色归属、存档版本冲突与重新连接数据库后的读取。
+在仓库根目录运行 `python ./server/scripts/test_mysql.py`。脚本使用本机 MySQL 程序，在临时目录和动态回环端口启动独立数据库。构建原生库后，该命令也会覆盖 HTTP 登录、两人真实 UDP 入房、战斗指令、席位重连和主动离开。
+
+## 运行持久化后端
+
+创建专用 MySQL 8 数据库，用环境变量 `ASTRA_MYSQL_DSN` 提供连接串。先用有迁移权限的账号初始化，再用可读写游戏表的账号启动服务。以下命令在 `server` 目录执行。
+
+```powershell
+go run ./cmd/astra migrate
+go run ./cmd/astra serve
+```
+
+默认 HTTP 为 `127.0.0.1:7080`，UDP 为 `127.0.0.1:7000`。公网 HTTP 由受信任的反向代理或 `-tls-cert` 与 `-tls-key` 提供 HTTPS。`-public-api` 和 `-public-udp` 用于声明客户端实际访问的地址。`-direct-ip` 用于受信任的局域网。正式 UDP 部署需要与客户端采用同一对端认证配置。
+
+HTTP 使用 `/v1`。客户端注册 `POST /v1/accounts`，用 `POST /v1/sessions` 登录，再以 `Authorization: Bearer <access_token>` 调用角色和房间接口。用 `GET /v1/templates` 查询可用角色模板，用 `POST /v1/characters` 创建并用 `GET /v1/characters` 选角色。`GET /v1/rooms` 列出房间，`POST /v1/rooms` 新建房间。`POST /v1/rooms/{room}/reservations` 接受 `character_id`，返回 UDP 地址、房间 ID 和 Base64URL 票据。UDP `Join.ticket` 使用解码后的原始字节。主动离房通过 `DELETE /v1/rooms/{room}/members/{character}`，断线则沿用 UDP 重连凭证。HTTP 可用性检查使用 `/healthz` 和 `/readyz`。持久化格式见 [数据协议](DATA.md)。

@@ -63,6 +63,9 @@ def run_tests(mysql_bin: Path, packages: list[str], directory: Path) -> int:
             raise RuntimeError("the temporary MySQL server did not become ready")
 
         env = dict(os.environ, ASTRA_TEST_MYSQL_DSN=f"root:{password}@tcp(127.0.0.1:{port})/astra_test")
+        native = SERVER / "out/bridge/Release/astra_native.dll"
+        if native.is_file():
+            env.setdefault("ASTRA_NATIVE_DLL", str(native))
         return subprocess.run(["go", "test", "-count=1", *packages], cwd=SERVER, env=env).returncode
     finally:
         if process.poll() is None:

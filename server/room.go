@@ -61,16 +61,18 @@ type Room struct {
 	requireReservations bool // Set before the server starts the room.
 	control             chan func(*TickInput)
 	occupancy           atomic.Pointer[RoomOccupancy]
+	members             atomic.Pointer[[]RoomMember]
 
 	// The room loop owns all fields below.
-	tick         Tick
-	nextActor    ActorID
-	seats        map[ActorID]*seat
-	byPeer       map[*peer]*seat
-	byToken      map[[resumeTokenBytes]byte]*seat
-	identities   map[string]*seat
-	reservations map[[seatTicketBytes]byte]pendingSeat
-	accepting    bool
+	tick           Tick
+	nextActor      ActorID
+	seats          map[ActorID]*seat
+	byPeer         map[*peer]*seat
+	byToken        map[[resumeTokenBytes]byte]*seat
+	identities     map[string]*seat
+	reservations   map[[seatTicketBytes]byte]pendingSeat
+	accepting      bool
+	membersChanged bool
 }
 
 func newRoom(name string, options RoomOptions) (*Room, error) {
@@ -97,7 +99,7 @@ func newRoom(name string, options RoomOptions) (*Room, error) {
 		done: make(chan struct{}), control: make(chan func(*TickInput), 64),
 		nextActor: 1, seats: make(map[ActorID]*seat), byPeer: make(map[*peer]*seat),
 		byToken: make(map[[resumeTokenBytes]byte]*seat), identities: make(map[string]*seat),
-		reservations: make(map[[seatTicketBytes]byte]pendingSeat), accepting: true,
+		reservations: make(map[[seatTicketBytes]byte]pendingSeat), accepting: true, membersChanged: true,
 	}
 	room.updateOccupancy()
 	return room, nil
@@ -193,6 +195,7 @@ func (r *Room) detachExpired(tick Tick, input *TickInput) {
 		if s.peer != nil && (s.peer.gone.Load() || s.peer.stop.Load()) {
 			delete(r.byPeer, s.peer)
 			s.peer = nil
+			r.membersChanged = true
 			s.welcomed = false
 			s.expires = tick + Tick(r.config.ResumeTicks)
 			s.move = Direction{}
@@ -248,6 +251,7 @@ func (r *Room) join(in roomInput, join *wire.Join, input *TickInput) error {
 		input.Seats = append(input.Seats, SeatChange{Actor: s.id, Join: true, Initial: in.admission.ActorData})
 	}
 	s.peer = p
+	r.membersChanged = true
 	s.move = Direction{}
 	s.lastPing = 0
 	s.welcomed = false

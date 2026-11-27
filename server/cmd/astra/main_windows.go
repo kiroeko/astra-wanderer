@@ -1,0 +1,272 @@
+//go:build windows && amd64
+
+// Command astra runs the MySQL-backed service and its UDP room host.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/netip"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"syscall"
+	"time"
+
+	netcode "github.com/kiroeko/astra-wanderer/server"
+	"github.com/kiroeko/astra-wanderer/server/backend"
+	"github.com/kiroeko/astra-wanderer/server/native"
+)
+
+func main() {
+	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
+	if err := run(os.Args[1:], logger); err != nil {
+		logger.Error("Astra stopped", "error", err)
+		os.Exit(1)
+	}
+}
+
+func run(args []string, logger *slog.Logger) error {
+	command := "serve"
+	if len(args) > 0 && len(args[0]) > 0 && args[0][0] != '-' {
+		command, args = args[0], args[1:]
+	}
+	switch command {
+	case "migrate":
+		if len(args) != 0 {
+			return errors.New("migrate reads ASTRA_MYSQL_DSN from the environment")
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		store, err := backend.OpenStore(ctx, os.Getenv("ASTRA_MYSQL_DSN"))
+		if err != nil {
+			return err
+		}
+		defer store.Close()
+		if err := store.Migrate(ctx); err != nil {
+			return err
+		}
+		logger.Info("MySQL migrations applied")
+		return nil
+	case "provision-admin":
+		flags := flag.NewFlagSet(command, flag.ContinueOnError)
+		email := flags.String("email", "", "operator email")
+		name := flags.String("name", "管理员", "display name")
+		if err := flags.Parse(args); err != nil {
+			return flagResult(err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		store, err := backend.OpenStore(ctx, os.Getenv("ASTRA_MYSQL_DSN"))
+		if err != nil {
+			return err
+		}
+		defer store.Close()
+		if err := store.CheckSchema(ctx); err != nil {
+			return err
+		}
+		account, err := store.CreateAccount(ctx, *email, *name, os.Getenv("ASTRA_ADMIN_PASSWORD"), backend.Admin)
+		if err != nil {
+			return err
+		}
+		logger.Info("Administrator provisioned", "account_id", account.ID)
+		return nil
+	case "serve":
+		return serve(args, logger)
+	default:
+		return fmt.Errorf("unknown command %q, use serve, migrate, or provision-admin", command)
+	}
+}
+
+func flagResult(err error) error {
+	if errors.Is(err, flag.ErrHelp) {
+		return nil
+	}
+	return err
+}
+
+func serve(args []string, logger *slog.Logger) error {
+	flags := flag.NewFlagSet("serve", flag.ContinueOnError)
+	httpBind := flags.String("http", "127.0.0.1:7080", "HTTP bind address")
+	udpBind := flags.String("udp", "127.0.0.1:7000", "UDP bind address")
+	publicAPI := flags.String("public-api", "", "HTTP origin advertised to clients")
+	publicUDP := flags.String("public-udp", "", "UDP endpoint advertised to clients")
+	adminOrigin := flags.String("admin-origin", "", "trusted browser origin for the separate operator app")
+	nodeID := flags.String("node", "local", "room host identifier")
+	directIP := flags.Bool("direct-ip", false, "allow encrypted direct-IP UDP on a trusted LAN")
+	dll := flags.String("dll", "", "path to astra_native.dll")
+	cert := flags.String("tls-cert", "", "HTTP TLS certificate file")
+	key := flags.String("tls-key", "", "HTTP TLS key file")
+	grace := flags.Duration("drain", 3*time.Second, "time for existing rooms to run during shutdown")
+	if err := flags.Parse(args); err != nil {
+		return flagResult(err)
+	}
+	if flags.NArg() != 0 || *grace < 0 || *grace > time.Minute || (*cert == "") != (*key == "") {
+		return errors.New("invalid serve flags")
+	}
+	httpAddr, err := netip.ParseAddrPort(*httpBind)
+	if err != nil {
+		return fmt.Errorf("parse HTTP bind: %w", err)
+	}
+	if *cert == "" && !httpAddr.Addr().IsLoopback() {
+		return errors.New("provide HTTP TLS credentials for a non-loopback listener")
+	}
+	udpAddr, err := netip.ParseAddrPort(*udpBind)
+	if err != nil {
+		return fmt.Errorf("parse UDP bind: %w", err)
+	}
+	if *publicUDP != "" {
+		advertised, err := netip.ParseAddrPort(*publicUDP)
+		if err != nil || advertised.Port() == 0 || advertised.Addr().IsUnspecified() {
+			return errors.New("invalid advertised UDP address")
+		}
+	} else if udpAddr.Addr().IsUnspecified() {
+		return errors.New("set -public-udp when binding UDP to a wildcard address")
+	}
+	if *publicAPI == "" && httpAddr.Addr().IsUnspecified() {
+		return errors.New("set -public-api when binding HTTP to a wildcard address")
+	}
+
+	startup, finishStartup := context.WithTimeout(context.Background(), 10*time.Second)
+	defer finishStartup()
+	store, err := backend.OpenStore(startup, os.Getenv("ASTRA_MYSQL_DSN"))
+	if err != nil {
+		return err
+	}
+	defer store.Close()
+	if err := store.CheckSchema(startup); err != nil {
+		return err
+	}
+	if *dll == "" {
+		*dll = defaultDLLPath()
+	}
+	library, err := native.Load(*dll)
+	if err != nil {
+		return err
+	}
+	config := netcode.DefaultServerConfig(nil)
+	config.RequireReservations = true
+	allowDirect := *directIP || udpAddr.Addr().IsLoopback()
+	transport, err := library.Listen(*udpBind, config.MaxConnections, allowDirect)
+	if err != nil {
+		return err
+	}
+	network, err := netcode.NewServer(transport, config)
+	if err != nil {
+		return errors.Join(err, transport.Close())
+	}
+	defer network.Close()
+	listener, err := net.Listen("tcp", *httpBind)
+	if err != nil {
+		return err
+	}
+	defer listener.Close()
+	if *publicUDP == "" {
+		*publicUDP = netip.AddrPortFrom(udpAddr.Addr(), transport.Port()).String()
+	}
+	if *publicAPI == "" {
+		scheme := "http://"
+		if *cert != "" {
+			scheme = "https://"
+		}
+		*publicAPI = scheme + listener.Addr().String()
+	}
+	arena := netcode.DefaultRoomConfig()
+	arena.MaxPlayers = native.ArenaPlayerCapacity
+	rooms, err := backend.NewRooms(network, backend.Node{
+		ID: *nodeID, API: *publicAPI, UDP: *publicUDP, DirectIP: allowDirect,
+	}, []backend.Mode{{Key: "arena", Options: netcode.RoomOptions{Config: arena, NewWorld: library.NewArena}}})
+	if err != nil {
+		return err
+	}
+	api, err := backend.NewAPI(store, rooms, backend.APIOptions{
+		AdminOrigin: *adminOrigin, Logger: logger,
+		Templates: []backend.CharacterTemplate{{Key: "vanguard", Name: "海军先锋", Initial: json.RawMessage(`{"level":1}`)}},
+	})
+	if err != nil {
+		return err
+	}
+	server := &http.Server{
+		Handler: api, ReadHeaderTimeout: 4 * time.Second, ReadTimeout: 8 * time.Second,
+		WriteTimeout: 8 * time.Second, IdleTimeout: time.Minute, MaxHeaderBytes: 16 << 10,
+	}
+	logger.Info("Astra ready", "node", *nodeID, "http", *publicAPI, "udp", *publicUDP)
+	return supervise(logger, server, listener, *cert, *key, network, rooms, *grace)
+}
+
+func supervise(logger *slog.Logger, server *http.Server, listener net.Listener, cert, key string,
+	network *netcode.Server, rooms *backend.Rooms, grace time.Duration) error {
+	signals, cancelSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancelSignals()
+	runCtx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	httpDone, networkDone := make(chan error, 1), make(chan error, 1)
+	go func() { networkDone <- network.Run(runCtx) }()
+	go func() {
+		if cert != "" {
+			httpDone <- server.ServeTLS(listener, cert, key)
+			return
+		}
+		httpDone <- server.Serve(listener)
+	}()
+	reap := time.NewTicker(2 * time.Second)
+	defer reap.Stop()
+	var result error
+	for running := true; running; {
+		select {
+		case <-signals.Done():
+			running = false
+		case err := <-httpDone:
+			result = err
+			httpDone = nil
+			running = false
+		case err := <-networkDone:
+			result = err
+			networkDone = nil
+			running = false
+		case <-reap.C:
+			rooms.Reap()
+		}
+	}
+	ctx, finish := context.WithTimeout(context.Background(), grace+5*time.Second)
+	defer finish()
+	if networkDone != nil {
+		logger.Info("Draining game rooms", "grace", grace)
+		result = errors.Join(result, rooms.Drain(ctx))
+		timer := time.NewTimer(grace)
+		select {
+		case <-timer.C:
+		case err := <-networkDone:
+			result = errors.Join(result, err)
+			networkDone = nil
+		}
+		timer.Stop()
+	}
+	result = errors.Join(result, server.Shutdown(ctx))
+	cancel()
+	if networkDone != nil {
+		result = errors.Join(result, <-networkDone)
+	}
+	if httpDone != nil {
+		if err := <-httpDone; !errors.Is(err, http.ErrServerClosed) {
+			result = errors.Join(result, err)
+		}
+	}
+	return result
+}
+
+func defaultDLLPath() string {
+	if executable, err := os.Executable(); err == nil {
+		bundled := filepath.Join(filepath.Dir(executable), "astra_native.dll")
+		if info, err := os.Stat(bundled); err == nil && !info.IsDir() {
+			return bundled
+		}
+	}
+	return "out/bridge/Release/astra_native.dll"
+}

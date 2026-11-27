@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"time"
 
@@ -12,15 +13,21 @@ import (
 )
 
 const maxCharactersPerAccount = 8
+const characterSaveFormat = 1
+
+type CharacterSave struct {
+	FormatVersion uint32          `json:"format_version"`
+	Data          json.RawMessage `json:"data"`
+}
 
 type Character struct {
-	ID        string          `json:"id"`
-	AccountID string          `json:"account_id"`
-	Name      string          `json:"name"`
-	Template  string          `json:"template"`
-	Save      json.RawMessage `json:"save"`
-	Version   uint64          `json:"version"`
-	UpdatedAt time.Time       `json:"updated_at"`
+	ID        string        `json:"id"`
+	AccountID string        `json:"account_id"`
+	Name      string        `json:"name"`
+	Template  string        `json:"template"`
+	Save      CharacterSave `json:"save"`
+	Revision  uint64        `json:"revision"`
+	UpdatedAt time.Time     `json:"updated_at"`
 }
 
 const characterColumns = "id, account_id, name, template_key, save_data, save_version, updated_at"
@@ -31,20 +38,32 @@ func scanCharacter(row rowScanner) (Character, error) {
 	var character Character
 	var save []byte
 	err := row.Scan(&character.ID, &character.AccountID, &character.Name, &character.Template,
-		&save, &character.Version, &character.UpdatedAt)
+		&save, &character.Revision, &character.UpdatedAt)
 	if isMissing(err) {
 		return Character{}, ErrNotFound
 	}
-	character.Save = json.RawMessage(save)
-	return character, err
+	if err != nil {
+		return Character{}, err
+	}
+	if err := json.Unmarshal(save, &character.Save); err != nil {
+		return Character{}, fmt.Errorf("decode character save: %w", err)
+	}
+	if character.Save.FormatVersion != characterSaveFormat || !validSave(character.Save.Data) {
+		return Character{}, fmt.Errorf("unsupported or invalid character save format %d", character.Save.FormatVersion)
+	}
+	return character, nil
 }
 
 // CreateCharacter accepts initial data from the registered template on the
 // server. Client-supplied values never become the initial character save.
 func (s *Store) CreateCharacter(ctx context.Context, accountID, name, template string, initial json.RawMessage) (Character, error) {
 	name = strings.TrimSpace(name)
-	if !validName(name) || !validKey(template, 64) || !validSave(initial) {
+	if !validName(name) || !validKey(template, 64) {
 		return Character{}, ErrInvalid
+	}
+	encoded, err := encodeSave(initial)
+	if err != nil {
+		return Character{}, err
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -67,7 +86,7 @@ func (s *Store) CreateCharacter(ctx context.Context, accountID, name, template s
 	}
 	id := rand.Text()
 	_, err = tx.ExecContext(ctx, `INSERT INTO characters (id, account_id, name, template_key, save_data) VALUES (?, ?, ?, ?, ?)`,
-		id, accountID, name, template, []byte(initial))
+		id, accountID, name, template, encoded)
 	if err != nil {
 		return Character{}, duplicateRecord(err)
 	}
@@ -101,12 +120,16 @@ func (s *Store) Character(ctx context.Context, accountID, id string) (Character,
 
 // SaveCharacter is a trusted world operation. A stale writer loses the version
 // check rather than overwriting the newer owner's save.
-func (s *Store) SaveCharacter(ctx context.Context, accountID, id string, version uint64, save json.RawMessage) error {
-	if version == 0 || !validSave(save) {
+func (s *Store) SaveCharacter(ctx context.Context, accountID, id string, revision uint64, save json.RawMessage) error {
+	if revision == 0 {
 		return ErrInvalid
 	}
+	encoded, err := encodeSave(save)
+	if err != nil {
+		return err
+	}
 	result, err := s.db.ExecContext(ctx, `UPDATE characters SET save_data = ?, save_version = save_version + 1
-		WHERE account_id = ? AND id = ? AND save_version = ?`, []byte(save), accountID, id, version)
+		WHERE account_id = ? AND id = ? AND save_version = ?`, encoded, accountID, id, revision)
 	if err != nil {
 		return err
 	}
@@ -119,7 +142,18 @@ func (s *Store) SaveCharacter(ctx context.Context, accountID, id string, version
 }
 
 func validSave(save json.RawMessage) bool {
-	return len(save) <= netcode.MaxSeatDataBytes && bytes.HasPrefix(bytes.TrimSpace(save), []byte{'{'}) && json.Valid(save)
+	if len(save) > 4*netcode.MaxSeatDataBytes || !bytes.HasPrefix(bytes.TrimSpace(save), []byte{'{'}) {
+		return false
+	}
+	var compact bytes.Buffer
+	return json.Compact(&compact, save) == nil && compact.Len() <= netcode.MaxSeatDataBytes
+}
+
+func encodeSave(data json.RawMessage) ([]byte, error) {
+	if !validSave(data) {
+		return nil, ErrInvalid
+	}
+	return json.Marshal(CharacterSave{FormatVersion: characterSaveFormat, Data: data})
 }
 
 func validKey(key string, maximum int) bool {

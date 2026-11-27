@@ -5,6 +5,8 @@ import (
 	"crypto/rand"
 	"errors"
 	"slices"
+	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -26,6 +28,27 @@ type RoomOccupancy struct {
 	Reconnecting int
 	Reserved     int
 	Accepting    bool
+}
+
+type MemberState string
+
+const (
+	MemberReserved     MemberState = "reserved"
+	MemberConnected    MemberState = "connected"
+	MemberReconnecting MemberState = "reconnecting"
+)
+
+type RoomMember struct {
+	Principal string
+	Actor     ActorID
+	State     MemberState
+}
+
+func (r *Room) Members() []RoomMember {
+	if r.Closed() {
+		return nil
+	}
+	return slices.Clone(*r.members.Load())
 }
 
 func (r *Room) Occupancy() RoomOccupancy {
@@ -89,6 +112,7 @@ func (r *Room) Leave(ctx context.Context, principal string) error {
 		for ticket, reservation := range r.reservations {
 			if reservation.admission.Principal == principal {
 				delete(r.reservations, ticket)
+				r.membersChanged = true
 				break
 			}
 		}
@@ -140,6 +164,7 @@ func (r *Room) reserve(admissions []Admission, ttl time.Duration, now time.Time)
 	for index, grant := range grants {
 		if _, found := existing[admissions[index].Principal]; !found {
 			r.reservations[grant.Ticket] = pendingSeat{admission: admissions[index], grant: grant}
+			r.membersChanged = true
 		}
 	}
 	return grants, nil
@@ -149,6 +174,7 @@ func (r *Room) expireReservations(now time.Time) {
 	for ticket, reservation := range r.reservations {
 		if !now.Before(reservation.grant.ExpiresAt) {
 			delete(r.reservations, ticket)
+			r.membersChanged = true
 		}
 	}
 }
@@ -159,7 +185,10 @@ func (r *Room) consumeReservation(ticketBytes []byte, now time.Time) (Admission,
 	}
 	ticket := [seatTicketBytes]byte(ticketBytes)
 	reservation, found := r.reservations[ticket]
-	delete(r.reservations, ticket)
+	if found {
+		delete(r.reservations, ticket)
+		r.membersChanged = true
+	}
 	return reservation.admission, found && now.Before(reservation.grant.ExpiresAt)
 }
 
@@ -171,6 +200,7 @@ func (r *Room) removeSeat(s *seat, input *TickInput) {
 	delete(r.seats, s.id)
 	delete(r.byToken, s.token)
 	delete(r.identities, s.principal)
+	r.membersChanged = true
 	input.Seats = append(input.Seats, SeatChange{Actor: s.id})
 }
 
@@ -182,6 +212,22 @@ func (r *Room) updateOccupancy() {
 	if previous := r.occupancy.Load(); previous == nil || *previous != view {
 		r.occupancy.Store(&view)
 	}
+	if r.membersChanged {
+		members := make([]RoomMember, 0, len(r.reservations)+len(r.seats))
+		for _, reservation := range r.reservations {
+			members = append(members, RoomMember{Principal: reservation.admission.Principal, State: MemberReserved})
+		}
+		for _, s := range r.seats {
+			state := MemberConnected
+			if s.peer == nil {
+				state = MemberReconnecting
+			}
+			members = append(members, RoomMember{Principal: s.principal, Actor: s.id, State: state})
+		}
+		slices.SortFunc(members, func(a, b RoomMember) int { return strings.Compare(a.Principal, b.Principal) })
+		r.members.Store(&members)
+		r.membersChanged = false
+	}
 }
 
 func callRoom[T any](ctx context.Context, room *Room, call func(*TickInput) (T, error)) (T, error) {
@@ -191,12 +237,18 @@ func callRoom[T any](ctx context.Context, room *Room, call func(*TickInput) (T, 
 	}
 	var zero T
 	reply := make(chan result, 1)
+	const (
+		queued = iota
+		applying
+		canceled
+	)
+	var phase atomic.Int32
 	if room.Closed() {
 		return zero, ErrRoomClosed
 	}
 	select {
 	case room.control <- func(input *TickInput) {
-		if ctx.Err() != nil {
+		if !phase.CompareAndSwap(queued, applying) {
 			return
 		}
 		value, err := call(input)
@@ -216,6 +268,16 @@ func callRoom[T any](ctx context.Context, room *Room, call func(*TickInput) (T, 
 	case <-room.done:
 		return zero, ErrRoomClosed
 	case <-ctx.Done():
-		return zero, ctx.Err()
+		if phase.CompareAndSwap(queued, canceled) {
+			return zero, ctx.Err()
+		}
+	}
+	// Once a call starts, report the committed result even if the caller timed
+	// out. Room control callbacks only mutate in-memory room state.
+	select {
+	case out := <-reply:
+		return out.value, out.err
+	case <-room.done:
+		return zero, ErrRoomClosed
 	}
 }

@@ -3,18 +3,13 @@ package backend
 import (
 	"context"
 	"database/sql"
-	_ "embed"
 	"errors"
 	"fmt"
 	"runtime"
-	"strings"
 	"time"
 
 	"github.com/go-sql-driver/mysql"
 )
-
-//go:embed schema.sql
-var schema string
 
 var (
 	ErrInvalid      = errors.New("invalid request")
@@ -71,19 +66,6 @@ func OpenStore(ctx context.Context, dsn string) (*Store, error) {
 func (s *Store) Close() error { return s.db.Close() }
 
 func (s *Store) Ping(ctx context.Context) error { return s.db.PingContext(ctx) }
-
-func (s *Store) InstallSchema(ctx context.Context) error {
-	for index, statement := range strings.Split(schema, ";") {
-		statement = strings.TrimSpace(statement)
-		if statement == "" {
-			continue
-		}
-		if _, err := s.db.ExecContext(ctx, statement); err != nil {
-			return fmt.Errorf("apply MySQL schema statement %d: %w", index+1, err)
-		}
-	}
-	return nil
-}
 
 func duplicateRecord(err error) error {
 	var mysqlError *mysql.MySQLError
