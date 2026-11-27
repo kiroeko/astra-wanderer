@@ -14,7 +14,8 @@
 namespace astra::sim {
 namespace {
 
-constexpr std::array combatants{Combatant::player, Combatant::npc};
+constexpr std::array players{Combatant::player, Combatant::second_player};
+constexpr std::array combatants{Combatant::player, Combatant::second_player, Combatant::npc};
 
 struct Health {
     std::int32_t current;
@@ -27,10 +28,15 @@ struct FighterAttributes {
     AttributeId range;
 };
 
+struct AttackImpact {
+    Tick tick;
+    Combatant target;
+};
+
 struct MeleeAttack {
     std::uint32_t windup_ticks;
     std::uint32_t cooldown_ticks;
-    std::optional<Tick> impact_tick{};
+    std::optional<AttackImpact> impact{};
     Tick ready_tick{};
 };
 
@@ -47,10 +53,6 @@ std::int32_t clamp_to_int32(std::int64_t value) noexcept {
 
 int sign(std::int32_t value) noexcept {
     return (value > 0) - (value < 0);
-}
-
-Combatant opponent(Combatant who) noexcept {
-    return who == Combatant::player ? Combatant::npc : Combatant::player;
 }
 
 enum class NpcTask : bt::TaskId {
@@ -222,15 +224,16 @@ struct Arena::State {
               .initial_variables = std::move(description.npc_initial_variables),
               .trace_capacity = description.npc_trace_capacity,
           }),
-          player_attack_buff(std::move(description.player_attack_buff)) {
-        player = configure_fighter(description.player);
+          player_attack_buff(std::move(description.player_attack_buff)),
+          player_template(std::move(description.player)) {
+        player_entities[0] = configure_fighter(player_template);
         npc = configure_fighter(description.npc);
         if (player_attack_buff) {
             // Use the same validation as an in-game application, on a copy of the initial attributes.
-            auto initial_attributes = registry.get<BuffSet>(player);
+            auto initial_attributes = registry.get<BuffSet>(player_entities[0]);
             (void)initial_attributes.apply(*player_attack_buff, 0);
         }
-        events.reserve(6);
+        events.reserve(9);
     }
 
     entt::entity configure_fighter(const FighterDescription& description) {
@@ -265,34 +268,86 @@ struct Arena::State {
         return entity;
     }
 
-    void step(PlayerInput input) {
+    void set_player_present(Combatant seat, bool present) {
+        if (seat != Combatant::player && seat != Combatant::second_player) {
+            throw std::invalid_argument("Expected a player seat.");
+        }
+        auto& entity = player_entities[seat == Combatant::player ? 0 : 1];
+        if (present && entity == entt::null) {
+            auto fighter = player_template;
+            if (seat == Combatant::second_player) {
+                fighter.spawn.x = clamp_to_int32(static_cast<std::int64_t>(fighter.spawn.x) - 700);
+                fighter.spawn.z = clamp_to_int32(static_cast<std::int64_t>(fighter.spawn.z) + 900);
+            }
+            entity = configure_fighter(fighter);
+        } else if (!present && entity != entt::null) {
+            registry.destroy(entity);
+            entity = entt::null;
+            for (const auto who : combatants) {
+                if (const auto remaining = entity_for(who); remaining != entt::null) {
+                    auto& attack = registry.get<MeleeAttack>(remaining);
+                    if (attack.impact && attack.impact->target == seat) {
+                        attack.impact.reset();
+                    }
+                }
+            }
+        }
+    }
+
+    [[nodiscard]] std::optional<Combatant> nearest_player() const {
+        const auto origin = registry.get<Position>(npc);
+        auto best_distance = std::numeric_limits<std::int64_t>::max();
+        std::optional<Combatant> nearest;
+        for (const auto player : players) {
+            if (!alive(player)) {
+                continue;
+            }
+            const auto target = registry.get<Position>(entity_for(player));
+            const auto distance = std::abs(static_cast<std::int64_t>(target.x) - origin.x) +
+                                  std::abs(static_cast<std::int64_t>(target.z) - origin.z);
+            if (distance < best_distance) {
+                best_distance = distance;
+                nearest = player;
+            }
+        }
+        return nearest;
+    }
+
+    void step(const std::array<PlayerInput, 2>& inputs) {
         ++tick;
         events.clear();
 
         actors.advance_to(tick);
-        clamp_health(player);
         clamp_health(npc);
-
-        registry.get<Intent>(player) = {.move = input.move, .attack = input.attack};
-        if (input.activate_attack_buff && player_attack_buff && alive(Combatant::player)) {
-            // Source zero is the arena's built-in player boost.
-            (void)registry.get<BuffSet>(player).apply(*player_attack_buff, 0);
-            clamp_health(player);
+        for (std::size_t i = 0; i < player_entities.size(); ++i) {
+            const auto entity = player_entities[i];
+            if (entity == entt::null) {
+                continue;
+            }
+            clamp_health(entity);
+            const auto& input = inputs[i];
+            registry.get<Intent>(entity) = {.move = input.move, .attack = input.attack};
+            if (input.activate_attack_buff && player_attack_buff && alive(players[i])) {
+                (void)registry.get<BuffSet>(entity).apply(*player_attack_buff, 0);
+                clamp_health(entity);
+            }
         }
 
+        const auto npc_target = nearest_player();
+        const auto npc_position = registry.get<Position>(npc);
         auto& npc_intent = registry.get<Intent>(npc);
         npc_intent = {};
         NpcTasks npc_tasks({
-            registry.get<Position>(npc),
-            registry.get<Position>(player),
+            npc_position,
+            npc_target ? registry.get<Position>(entity_for(*npc_target)) : npc_position,
             fighter_attribute(npc, &FighterAttributes::range),
-            alive(Combatant::npc) && alive(Combatant::player),
-            registry.get<MeleeAttack>(npc).impact_tick.has_value(),
+            alive(Combatant::npc) && npc_target.has_value(),
+            registry.get<MeleeAttack>(npc).impact.has_value(),
         }, npc_intent);
         (void)npc_behavior.tick(tick, npc_tasks);
 
         move_fighters();
-        start_attacks();
+        start_attacks(npc_target);
         resolve_attacks();
     }
 
@@ -314,20 +369,22 @@ struct Arena::State {
         }
     }
 
-    void start_attacks() {
+    void start_attacks(std::optional<Combatant> npc_target) {
         for (const Combatant source : combatants) {
-            const Combatant target = opponent(source);
+            const auto target = source == Combatant::npc ? npc_target : std::optional{Combatant::npc};
+            if (!alive(source) || !target || !alive(*target)) {
+                continue;
+            }
             const auto attacker = entity_for(source);
             auto& attack = registry.get<MeleeAttack>(attacker);
             const auto& intent = registry.get<Intent>(attacker);
-            if (!intent.attack || !alive(source) || !alive(target) || attack.impact_tick ||
-                tick < attack.ready_tick || !in_attack_range(source, target)) {
+            if (!intent.attack || attack.impact || tick < attack.ready_tick || !in_attack_range(source, *target)) {
                 continue;
             }
 
-            attack.impact_tick = tick + attack.windup_ticks;
-            attack.ready_tick = *attack.impact_tick + attack.cooldown_ticks;
-            events.push_back({CombatEventKind::attack_started, tick, source, target});
+            attack.impact = AttackImpact{tick + attack.windup_ticks, *target};
+            attack.ready_tick = attack.impact->tick + attack.cooldown_ticks;
+            events.push_back({CombatEventKind::attack_started, tick, source, *target});
         }
     }
 
@@ -337,17 +394,21 @@ struct Arena::State {
 
         // Evaluate all impacts before applying damage, so same-tick attacks can trade.
         for (const Combatant source : combatants) {
-            auto& attack = registry.get<MeleeAttack>(entity_for(source));
-            if (!attack.impact_tick || *attack.impact_tick > tick) {
+            const auto attacker = entity_for(source);
+            if (attacker == entt::null) {
                 continue;
             }
-            attack.impact_tick.reset();
+            auto& attack = registry.get<MeleeAttack>(attacker);
+            if (!attack.impact || attack.impact->tick > tick) {
+                continue;
+            }
 
-            const Combatant target = opponent(source);
+            const auto target = attack.impact->target;
+            attack.impact.reset();
             const bool hit = alive(target) && in_attack_range(source, target);
             impacts[impact_count++] = {
                 hit ? CombatEventKind::attack_hit : CombatEventKind::attack_missed,
-                tick, source, target, hit ? fighter_attribute(entity_for(source), &FighterAttributes::damage) : 0,
+                tick, source, target, hit ? fighter_attribute(attacker, &FighterAttributes::damage) : 0,
             };
         }
 
@@ -355,11 +416,12 @@ struct Arena::State {
             if (impact.kind == CombatEventKind::attack_hit) {
                 const auto victim = entity_for(impact.target);
                 auto& health = registry.get<Health>(victim);
+                const bool was_alive = health.current > 0;
                 impact.damage = std::min(impact.damage, health.current);
                 health.current -= impact.damage;
                 events.push_back(impact);
-                if (health.current == 0) {
-                    registry.get<MeleeAttack>(victim).impact_tick.reset();
+                if (was_alive && health.current == 0) {
+                    registry.get<MeleeAttack>(victim).impact.reset();
                     events.push_back({CombatEventKind::defeated, tick, impact.source, impact.target});
                 }
             } else {
@@ -369,13 +431,13 @@ struct Arena::State {
     }
 
     [[nodiscard]] FighterSnapshot fighter_snapshot(Combatant who) const {
-        const auto entity = entity_for(who);
+        const auto entity = require_fighter(who);
         const auto& health = registry.get<Health>(entity);
         const auto& attack = registry.get<MeleeAttack>(entity);
         return {
             registry.get<Position>(entity), health.current, fighter_attribute(entity, &FighterAttributes::max_health),
             fighter_attribute(entity, &FighterAttributes::damage), fighter_attribute(entity, &FighterAttributes::range),
-            attack.impact_tick, attack.ready_tick,
+            attack.impact ? std::optional{attack.impact->tick} : std::nullopt, attack.ready_tick,
         };
     }
 
@@ -396,17 +458,28 @@ struct Arena::State {
     }
 
     [[nodiscard]] bool alive(Combatant who) const {
-        return registry.get<Health>(entity_for(who)).current > 0;
+        const auto entity = entity_for(who);
+        return entity != entt::null && registry.get<Health>(entity).current > 0;
     }
 
     [[nodiscard]] entt::entity entity_for(Combatant who) const {
         switch (who) {
         case Combatant::player:
-            return player;
+            return player_entities[0];
+        case Combatant::second_player:
+            return player_entities[1];
         case Combatant::npc:
             return npc;
         }
         throw std::invalid_argument("Unknown combatant.");
+    }
+
+    [[nodiscard]] entt::entity require_fighter(Combatant who) const {
+        const auto entity = entity_for(who);
+        if (entity == entt::null) {
+            throw std::out_of_range("Combatant is not present.");
+        }
+        return entity;
     }
 
     void clamp_health(entt::entity entity) {
@@ -416,12 +489,13 @@ struct Arena::State {
 
     ActorStore actors;
     entt::registry& registry;
-    entt::entity player{entt::null};
+    std::array<entt::entity, 2> player_entities{entt::null, entt::null};
     entt::entity npc{entt::null};
     Tick tick{};
     std::vector<CombatEvent> events;
     bt::Runner npc_behavior;
     std::optional<BuffDefinition> player_attack_buff;
+    FighterDescription player_template;
 };
 
 Arena::Arena(const ArenaConfig& config) : Arena(describe_arena(config)) {}
@@ -431,40 +505,55 @@ Arena::Arena(ArenaDescription description) : state_(std::make_unique<State>(std:
 Arena::~Arena() = default;
 
 void Arena::step(PlayerInput input) {
-    state_->step(input);
+    step_players({input, {}});
+}
+
+void Arena::step_players(const std::array<PlayerInput, 2>& inputs) {
+    state_->step(inputs);
+}
+
+void Arena::set_player_present(Combatant seat, bool present) {
+    state_->set_player_present(seat, present);
+}
+
+std::optional<FighterSnapshot> Arena::fighter(Combatant who) const {
+    if (state_->entity_for(who) == entt::null) {
+        return std::nullopt;
+    }
+    return state_->fighter_snapshot(who);
 }
 
 ArenaSnapshot Arena::snapshot() const {
-    return {state_->tick, state_->fighter_snapshot(Combatant::player), state_->fighter_snapshot(Combatant::npc)};
+    return {state_->tick, fighter(Combatant::player).value_or(FighterSnapshot{}), state_->fighter_snapshot(Combatant::npc)};
 }
 
 BuffHandle Arena::apply_buff(Combatant target, BuffDefinition definition, BuffSource source) {
-    const auto entity = state_->entity_for(target);
+    const auto entity = state_->require_fighter(target);
     const auto handle = state_->registry.get<BuffSet>(entity).apply(std::move(definition), source);
     state_->clamp_health(entity);
     return handle;
 }
 
 bool Arena::remove_buff(Combatant target, BuffHandle handle) {
-    const auto entity = state_->entity_for(target);
+    const auto entity = state_->require_fighter(target);
     const bool removed = state_->registry.get<BuffSet>(entity).remove(handle);
     state_->clamp_health(entity);
     return removed;
 }
 
 std::size_t Arena::remove_buffs_from_source(Combatant target, BuffSource source) {
-    const auto entity = state_->entity_for(target);
+    const auto entity = state_->require_fighter(target);
     const auto removed = state_->registry.get<BuffSet>(entity).remove_source(source);
     state_->clamp_health(entity);
     return removed;
 }
 
 std::span<const BuffInstance> Arena::buffs(Combatant target) const {
-    return state_->registry.get<BuffSet>(state_->entity_for(target)).instances();
+    return state_->registry.get<BuffSet>(state_->require_fighter(target)).instances();
 }
 
 std::optional<AttributeValue> Arena::attribute(Combatant target, std::string_view name) const {
-    return state_->registry.get<BuffSet>(state_->entity_for(target)).effective(name);
+    return state_->registry.get<BuffSet>(state_->require_fighter(target)).effective(name);
 }
 
 const bt::Runner& Arena::npc_behavior() const noexcept {

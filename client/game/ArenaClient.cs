@@ -17,6 +17,7 @@ public partial class ArenaClient : Node2D
 
     private ArenaHud _hud = null!;
     private ArenaFighter _player = null!;
+    private ArenaFighter _teammate = null!;
     private ArenaFighter _dummy = null!;
     private Camera2D _camera = null!;
     private GameClient? _client;
@@ -24,11 +25,13 @@ public partial class ArenaClient : Node2D
     private ClientState _previousState;
     private readonly Dictionary<ulong, ArenaAction> _pending = new();
     private bool _sessionFinished;
+    private uint _teammateId;
 
     public override void _Ready()
     {
         _hud = GetNode<ArenaHud>("Interface/HUD");
         _player = GetNode<ArenaFighter>("Fighters/Marin");
+        _teammate = GetNode<ArenaFighter>("Fighters/Teammate");
         _dummy = GetNode<ArenaFighter>("Fighters/SparringDummy");
         _camera = GetNode<Camera2D>("Camera");
         _hud.ConnectRequested += Join;
@@ -46,7 +49,7 @@ public partial class ArenaClient : Node2D
         if (_client is null)
             return;
 
-        var movement = _client.State == ClientState.Active && !_sessionFinished
+        var movement = !_sessionFinished && _client.TryRenderLocal(out var previous) && previous.State.Health > 0
             ? Input.GetVector("arena_left", "arena_right", "arena_up", "arena_down")
             : Vector2.Zero;
         _client.Update(new MoveDirection(Math.Sign(movement.X), Math.Sign(movement.Y)));
@@ -89,13 +92,16 @@ public partial class ArenaClient : Node2D
             else
             {
                 _client?.Dispose();
-                _client = new GameClient(new ClientOptions { AllowDirectIp = IPAddress.IsLoopback(endpoint.Address) });
+                _client = new GameClient(new ClientOptions { AllowDirectIp = IsPlaytestAddress(endpoint.Address) });
                 _pending.Clear();
                 _sessionFinished = false;
                 _player.ResetTo(Vector2.Zero);
+                _teammateId = 0;
+                _teammate.Hide();
                 _dummy.ResetTo(new Vector2(3 * TilePixels, 0));
                 _client.Connect(join.Address, join.Room, Encoding.UTF8.GetBytes(join.Ticket));
                 _lastJoin = join;
+                GetWindow().Title = join.Ticket == "local-player-2" ? "Astra Wanderer · 玩家 2" : "Astra Wanderer · 玩家 1";
             }
             _previousState = ClientState.Connecting;
             _hud.ShowConnection("正在连接服务端…", true, false);
@@ -167,27 +173,52 @@ public partial class ArenaClient : Node2D
         if (client.TryRenderRemote(DummyId, out var enemy))
             _dummy.ApplyState(enemy, Project(enemy.X, enemy.Z));
         var targetDefeated = false;
+        ActorState? teammate = null;
         foreach (var actor in client.LatestActors)
         {
             if (actor.Id == DummyId)
             {
                 _hud.UpdateTarget(actor);
                 targetDefeated = actor.Health <= 0;
-                break;
+            }
+            else if (actor.Id != client.ActorId)
+            {
+                teammate = actor;
             }
         }
-        if (!_sessionFinished && (local.State.Health <= 0 || targetDefeated))
-        {
-            _sessionFinished = true;
-            _hud.ShowOutcome(local.State.Health > 0 ? "演练胜利" : "演练结束");
-        }
+        UpdateTeammate(teammate);
+        var teammateAlive = teammate is { Health: > 0 };
+        _sessionFinished = targetDefeated || local.State.Health <= 0 && !teammateAlive;
+        _hud.UpdateOutcome(targetDefeated ? "演练胜利" :
+            _sessionFinished ? "演练结束" : local.State.Health <= 0 ? "已倒下 · 观战" : null);
 
-        var offset = (_dummy.Position - _player.Position) * 0.34f;
-        _camera.Position = _player.Position + offset.LimitLength(118) - new Vector2(0, 20);
-        _hud.UpdateLatency(client.RoundTripMilliseconds);
+        var focus = local.State.Health <= 0 && teammateAlive && _teammate.Visible ? _teammate.Position : _player.Position;
+        var offset = (_dummy.Position - focus) * 0.34f;
+        _camera.Position = focus + offset.LimitLength(118) - new Vector2(0, 20);
+        _hud.UpdateRoomStatus(client.RoundTripMilliseconds, teammate.HasValue ? 2 : 1);
         _hud.SetMeleeEnabled(!_sessionFinished && local.State.Health > 0 &&
             local.State.AttackImpactTick == 0 && local.State.AttackReadyTick <= client.LatestTick);
         _hud.SetBuffEnabled(!_sessionFinished && local.State.Health > 0);
+    }
+
+    private void UpdateTeammate(ActorState? teammate)
+    {
+        if (teammate is not { } actor)
+        {
+            _teammateId = 0;
+            _teammate.Hide();
+            return;
+        }
+        if (_teammateId != actor.Id)
+        {
+            _teammateId = actor.Id;
+            _teammate.ResetTo(Project(actor.Position.X, actor.Position.Z));
+        }
+        if (_client!.TryRenderRemote(actor.Id, out var remote))
+        {
+            _teammate.ApplyState(remote, Project(remote.X, remote.Z));
+            _teammate.Show();
+        }
     }
 
     private void QueueAction(ArenaAction action)
@@ -239,7 +270,19 @@ public partial class ArenaClient : Node2D
         }
     }
 
-    private ArenaFighter? Fighter(uint actor) => actor == _client!.ActorId ? _player : actor == DummyId ? _dummy : null;
+    private ArenaFighter? Fighter(uint actor) => actor == _client!.ActorId ? _player :
+        actor == DummyId ? _dummy : actor == _teammateId && _teammate.Visible ? _teammate : null;
+
+    private static bool IsPlaytestAddress(IPAddress address)
+    {
+        if (IPAddress.IsLoopback(address))
+            return true;
+        if (address.IsIPv4MappedToIPv6)
+            address = address.MapToIPv4();
+        var bytes = address.GetAddressBytes();
+        return bytes.Length == 4 && (bytes[0] == 10 || bytes[0] == 172 && bytes[1] is >= 16 and <= 31 ||
+            bytes[0] == 192 && bytes[1] == 168);
+    }
 
     private static Vector2 Project(double x, double z) =>
         new((float)(x * TilePixels / 1000), (float)(z * TilePixels * GroundDepth / 1000));
@@ -250,9 +293,9 @@ public partial class ArenaClient : Node2D
         var candidates = new[]
         {
             configured,
+            Path.Combine(Path.GetDirectoryName(OS.GetExecutablePath())!, "astra_native.dll"),
             ProjectSettings.GlobalizePath("res://native/astra_native.dll"),
             ProjectSettings.GlobalizePath("res://../../server/out/bridge/Release/astra_native.dll"),
-            Path.Combine(Path.GetDirectoryName(OS.GetExecutablePath())!, "astra_native.dll"),
         };
         foreach (var path in candidates)
             if (File.Exists(path))
@@ -267,6 +310,8 @@ public partial class ArenaClient : Node2D
         {
             if (arg.StartsWith("--address=", StringComparison.Ordinal))
                 _hud.Address = arg["--address=".Length..];
+            if (arg.StartsWith("--ticket=", StringComparison.Ordinal))
+                _hud.Ticket = arg["--ticket=".Length..];
             if (arg == "--join")
                 connect = true;
         }

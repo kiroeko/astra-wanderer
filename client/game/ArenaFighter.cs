@@ -7,6 +7,7 @@ public partial class ArenaFighter : Node2D
 {
     [Export] public Font DamageFont { get; set; } = null!;
     [Export] public bool Player { get; set; }
+    [Export] public bool Teammate { get; set; }
 
     private static readonly string[] Directions = ["s", "sw", "w", "nw", "n", "ne", "e", "se"];
     private const float StrikeDuration = 0.22f;
@@ -116,7 +117,8 @@ public partial class ArenaFighter : Node2D
         _sprite.Position = _alive ? new Vector2(0, -bob) + _facing * lunge : Vector2.Zero;
         _sprite.Rotation = _alive ? -_facing.X * (_windup > 0 ? 0.065f : 0) : -0.17f;
         _sprite.Modulate = !_alive ? new Color(0.72f, 0.74f, 0.73f, 0.78f) :
-            _hurt > 0 ? new Color(1.32f, 0.72f, 0.68f) : Colors.White;
+            _hurt > 0 ? new Color(1.32f, 0.72f, 0.68f) :
+            Teammate ? new Color(0.84f, 0.97f, 1f) : Colors.White;
         QueueRedraw();
     }
 
@@ -124,8 +126,11 @@ public partial class ArenaFighter : Node2D
     {
         DrawSetTransform(Vector2.Zero, 0, new Vector2(1, 0.35f));
         DrawCircle(Vector2.Zero, 24, new Color(0.14f, 0.15f, 0.11f, 0.22f), antialiased: true);
-        if (Player && _alive)
-            DrawArc(Vector2.Zero, 29, 0, Mathf.Tau, 48, new Color(0.19f, 0.46f, 0.5f, 0.67f), 2, true);
+        if ((Player || Teammate) && _alive)
+        {
+            var ring = Player ? new Color(0.19f, 0.46f, 0.5f, 0.67f) : new Color(0.71f, 0.47f, 0.18f, 0.85f);
+            DrawArc(Vector2.Zero, 29, 0, Mathf.Tau, 48, ring, 2, true);
+        }
         if (_buff > 0)
         {
             var progress = 1 - _buff / BuffDuration;
@@ -144,7 +149,7 @@ public partial class ArenaFighter : Node2D
         {
             var remaining = _strike / StrikeDuration;
             var center = new Vector2(0, -19);
-            var tint = Player ? new Color(0.3f, 0.8f, 0.85f, remaining) : new Color(0.9f, 0.45f, 0.29f, remaining);
+            var tint = Player || Teammate ? new Color(0.3f, 0.8f, 0.85f, remaining) : new Color(0.9f, 0.45f, 0.29f, remaining);
             var radius = 49 + (1 - remaining) * 18;
             DrawArc(center, radius, angle - 0.93f, angle + 0.88f, 28, tint, 7 * remaining + 1, true);
             DrawArc(center, radius + 2, angle - 0.76f, angle + 0.63f, 24,

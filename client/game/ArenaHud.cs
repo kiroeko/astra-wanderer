@@ -31,6 +31,7 @@ public partial class ArenaHud : Control
     private double _feedbackRemaining;
     private string _activeRoom = "";
     private int _lastLatency;
+    private int _lastOccupancy;
 
     internal string Address
     {
@@ -39,7 +40,11 @@ public partial class ArenaHud : Control
     }
 
     internal string Room => _room.Text;
-    internal string Ticket => _ticket.Text;
+    internal string Ticket
+    {
+        get => _ticket.Text;
+        set => _ticket.Text = value;
+    }
 
     public override void _Ready()
     {
@@ -89,7 +94,7 @@ public partial class ArenaHud : Control
         _outcome.Hide();
         _activeRoom = room;
         _lastLatency = -1;
-        UpdateLatency(0);
+        UpdateRoomStatus(0, 1);
         _arena.Show();
     }
 
@@ -99,13 +104,15 @@ public partial class ArenaHud : Control
     internal void SetMeleeEnabled(bool enabled) => _melee.Disabled = !enabled;
     internal void SetBuffEnabled(bool enabled) => _buff.Disabled = !enabled;
 
-    internal void UpdateLatency(double milliseconds)
+    internal void UpdateRoomStatus(double milliseconds, int players)
     {
         var rounded = (int)Math.Round(milliseconds);
-        if (rounded == _lastLatency)
+        if (rounded == _lastLatency && players == _lastOccupancy)
             return;
         _lastLatency = rounded;
-        _roomStatus.Text = rounded > 0 ? $"{_activeRoom} · {rounded} ms" : _activeRoom;
+        _lastOccupancy = players;
+        var occupancy = $"{_activeRoom} · {players}/2";
+        _roomStatus.Text = rounded > 0 ? $"{occupancy} · {rounded} ms" : occupancy;
     }
 
     internal void ShowFeedback(string text)
@@ -124,10 +131,11 @@ public partial class ArenaHud : Control
             _feedback.Hide();
     }
 
-    internal void ShowOutcome(string text)
+    internal void UpdateOutcome(string? text)
     {
-        _outcomeLabel.Text = text;
-        _outcome.Show();
+        _outcome.Visible = text is not null;
+        if (text is not null && _outcomeLabel.Text != text)
+            _outcomeLabel.Text = text;
     }
 
     private static void UpdateHealth(ProgressBar bar, Label label, ActorState state)

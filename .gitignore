@@ -7,3 +7,4 @@
 /client/game/bin/
 /client/game/obj/
 /client/game/native/*.dll
+/client/out/

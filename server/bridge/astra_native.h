@@ -26,18 +26,25 @@ typedef struct AstraCombatEvent {
     int32_t value;
 } AstraCombatEvent;
 
+typedef struct AstraPlayerCommand {
+    int32_t x, z;
+    uint32_t actions;
+} AstraPlayerCommand;
+
 typedef struct AstraArenaFrame {
-    AstraFighterView player, npc;
+    AstraFighterView players[2], npc;
+    uint32_t applied[2];
     uint32_t event_count;
-    AstraCombatEvent events[8];
+    AstraCombatEvent events[12];
 } AstraArenaFrame;
 
 ASTRA_API void* astra_arena_create(void);
 ASTRA_API void astra_arena_destroy(void* handle);
+ASTRA_API int32_t astra_arena_set_player(void* handle, uint32_t seat, uint32_t present);
 ASTRA_API int32_t astra_arena_state(void* handle, AstraArenaFrame* frame);
-// Input and return bits: 1 is melee, 2 is the attack buff. Negative means an adapter failure.
-ASTRA_API int32_t astra_arena_step(void* handle, int32_t x, int32_t z, uint32_t actions,
-                                 AstraArenaFrame* frame);
+// Command and applied bits are 1 for melee and 2 for the attack buff.
+ASTRA_API int32_t astra_arena_step_players(void* handle, const AstraPlayerCommand commands[2],
+                                         AstraArenaFrame* frame);
 ASTRA_API uint32_t astra_sim_tick_rate(void);
 ASTRA_API void astra_step_move(int32_t x, int32_t z, int32_t dx, int32_t dz, int32_t speed,
                               int32_t* next_x, int32_t* next_z);

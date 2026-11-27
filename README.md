@@ -1,6 +1,6 @@
 # Astra Wanderer
 
-Astra Wanderer 是一个开发中的 2D 开放世界多人角色扮演游戏。当前原型在 Windows x64 上运行 Godot 港湾演武场，可以进房、八方向移动，并与 NPC 即时对打。
+Astra Wanderer 是一个开发中的 2D 开放世界多人角色扮演游戏。当前原型在 Windows x64 上运行 Godot 港湾演武场，两名玩家可以进同一个房间，八方向移动并一起攻击一个 NPC。
 
 ## 仓库目录
 
@@ -19,6 +19,6 @@ Astra Wanderer 是一个开发中的 2D 开放世界多人角色扮演游戏。�
 2. 在仓库根目录运行 `./server/test-network.ps1`，验证 Go 与 C# 的真实 UDP 链路。
 3. 在仓库根目录运行 `./client/run-arena.ps1`，启动服务端和 Godot 客户端。操作说明见 [本地试玩](client/game/README.md#本地试玩)。
 
-C++ 对打原型每房间有一名玩家和一个 NPC。Go 房间框架已验证八个玩家席位。
+运行 `./client/export-playtest.ps1` 生成 Windows 双人试玩包。包内的 `AstraPlaytest.exe` 会启动一个房间和两个窗口。需要 Godot 4.7.2 .NET 的 Windows 导出模板。[试玩与导出说明](client/game/README.md)
 
 进一步了解 [模拟库](simulation/README.md) 和 [网络协议与时序](network/PROTOCOL.md)。

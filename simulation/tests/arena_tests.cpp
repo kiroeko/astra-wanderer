@@ -215,6 +215,56 @@ void replay_default_fight() {
             "The player should be able to win the default fight through the input API.");
 }
 
+void two_players_share_one_enemy() {
+    ArenaConfig config;
+    config.player.melee.range = 1500;
+    config.player.melee.windup_ticks = 0;
+    config.npc.spawn = {0, 900};
+    config.npc.move_units_per_tick = 0;
+    config.npc.max_health = 25;
+    Arena arena(config);
+    arena.set_player_present(Combatant::second_player, true);
+    arena.step_players({
+        PlayerInput{.attack = true, .activate_attack_buff = true},
+        PlayerInput{.attack = true},
+    });
+
+    const auto hit = [&](Combatant source, std::int32_t damage) {
+        return std::ranges::any_of(arena.events(), [&](const CombatEvent& event) {
+            return event.kind == CombatEventKind::attack_hit && event.source == source &&
+                   event.target == Combatant::npc && event.damage == damage;
+        });
+    };
+    require(hit(Combatant::player, 15) && hit(Combatant::second_player, 10),
+            "Each player's damage and buff must resolve against the same enemy.");
+    require(arena.snapshot().npc.health == 0 && std::ranges::count_if(arena.events(), [](const CombatEvent& event) {
+        return event.kind == CombatEventKind::defeated && event.target == Combatant::npc;
+    }) == 1, "The shared enemy must be defeated once.");
+}
+
+void departing_player_cancels_targeted_windup() {
+    ArenaConfig config;
+    config.npc.spawn = {0, 850};
+    config.npc.move_units_per_tick = 0;
+    config.npc.melee.windup_ticks = 3;
+    Arena arena(config);
+    arena.set_player_present(Combatant::second_player, true);
+    arena.step_players({});
+    require(arena.snapshot().npc.attack_impact_tick.has_value() &&
+                arena.events().front().target == Combatant::second_player,
+            "The NPC should pick the closest living player.");
+
+    arena.set_player_present(Combatant::second_player, false);
+    require(!arena.fighter(Combatant::second_player) && !arena.snapshot().npc.attack_impact_tick,
+            "Removing the target must cancel the pending strike.");
+    arena.set_player_present(Combatant::second_player, true);
+    for (int i = 0; i < 3; ++i) {
+        arena.step_players({});
+    }
+    require(arena.fighter(Combatant::second_player)->health == config.player.max_health,
+            "A newly occupied seat must not inherit the previous occupant's incoming hit.");
+}
+
 } // namespace
 
 int main() {
@@ -225,5 +275,7 @@ int main() {
     stats_drive_movement_reach_and_health();
     arena_consumes_character_instances();
     replay_default_fight();
+    two_players_share_one_enemy();
+    departing_player_cancels_targeted_windup();
     std::cout << "Astra arena checks passed.\n";
 }

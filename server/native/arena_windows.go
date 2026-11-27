@@ -5,15 +5,17 @@ package native
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"unsafe"
 
 	netcode "github.com/kiroeko/astra-wanderer/server"
 )
 
 const (
-	ArenaMelee      = 1
-	ArenaAttackBuff = 2
-	ArenaNPC        = netcode.ActorID(1 << 31)
+	ArenaMelee          = 1
+	ArenaAttackBuff     = 2
+	ArenaNPC            = netcode.ActorID(1 << 31)
+	ArenaPlayerCapacity = 2
 )
 
 type fighterView struct {
@@ -28,20 +30,27 @@ type arenaEvent struct {
 }
 
 type arenaFrame struct {
-	player, npc fighterView
-	count       uint32
-	events      [8]arenaEvent
+	players [ArenaPlayerCapacity]fighterView
+	npc     fighterView
+	applied [ArenaPlayerCapacity]uint32
+	count   uint32
+	events  [12]arenaEvent
+}
+
+type playerCommand struct {
+	x, z    int32
+	actions uint32
 }
 
 type arena struct {
 	lib      *Library
 	handle   uintptr
-	player   netcode.ActorID
+	players  [ArenaPlayerCapacity]netcode.ActorID
 	origin   netcode.Tick
 	revision uint32
 }
 
-// NewArena constructs the current one-player C++ combat prototype.
+// NewArena constructs a C++ combat prototype with up to two player seats and one NPC.
 func (lib *Library) NewArena(initial []byte) (netcode.World, error) {
 	if len(initial) != 0 {
 		return nil, errors.New("the Arena prototype uses the built-in initial data")
@@ -86,59 +95,103 @@ func (a *arena) InitialFrame() (netcode.Frame, error) {
 
 func (a *arena) Step(input netcode.TickInput, _ netcode.History) (netcode.Frame, error) {
 	for _, change := range input.Seats {
-		if change.Join {
-			if a.player != 0 {
-				return netcode.Frame{}, errors.New("Arena capacity is one player")
-			}
-			a.player, a.origin = change.Actor, input.Tick-1
-		} else if change.Actor == a.player {
-			a.player = 0
-			a.revision++
-			if err := a.reset(); err != nil {
-				return netcode.Frame{}, err
-			}
+		if err := a.updateSeat(change, input.Tick); err != nil {
+			return netcode.Frame{}, err
 		}
 	}
-	if a.player == 0 {
+	playerCount := 0
+	for _, player := range a.players {
+		if player != 0 {
+			playerCount++
+		}
+	}
+	if len(input.Players) != playerCount {
+		return netcode.Frame{}, errors.New("invalid Arena player count")
+	}
+	if playerCount == 0 {
 		return a.InitialFrame()
 	}
-	if len(input.Players) != 1 || input.Players[0].Actor != a.player {
-		return netcode.Frame{}, errors.New("invalid Arena player input")
+	var inputs [ArenaPlayerCapacity]playerCommand
+	var seen [ArenaPlayerCapacity]bool
+	for _, player := range input.Players {
+		seat := slices.Index(a.players[:], player.Actor)
+		if player.Actor == 0 || seat < 0 || seen[seat] {
+			return netcode.Frame{}, errors.New("invalid Arena player input")
+		}
+		seen[seat] = true
+		inputs[seat] = playerCommand{x: player.Move.X, z: player.Move.Z}
 	}
-	var bits uint32
-	first := [2]int{-1, -1}
+	first := [ArenaPlayerCapacity][2]int{{-1, -1}, {-1, -1}}
 	for index, command := range input.Commands {
-		if command.Actor != a.player || len(command.Payload) != 0 ||
+		seat := slices.Index(a.players[:], command.Actor)
+		if command.Actor == 0 || seat < 0 || len(command.Payload) != 0 ||
 			command.Kind != ArenaMelee && command.Kind != ArenaAttackBuff {
 			continue
 		}
-		if bits&command.Kind == 0 {
-			bits |= command.Kind
-			first[command.Kind-1] = index
+		if inputs[seat].actions&command.Kind == 0 {
+			inputs[seat].actions |= command.Kind
+			first[seat][command.Kind-1] = index
 		}
 	}
-	move := input.Players[0].Move
+
 	var raw arenaFrame
-	status, _, _ := a.lib.arenaStep.Call(a.handle, uintptr(move.X), uintptr(move.Z), uintptr(bits),
+	status, _, _ := a.lib.arenaStep.Call(a.handle, uintptr(unsafe.Pointer(&inputs[0])),
 		uintptr(unsafe.Pointer(&raw)))
 	if int32(status) < 0 {
 		return netcode.Frame{}, fmt.Errorf("C++ arena step failed at tick %d", input.Tick)
 	}
 	applied := make([]bool, len(input.Commands))
-	for flag, index := range first {
-		if index != -1 {
-			applied[index] = uint32(status)&(1<<flag) != 0
+	for seat, commands := range first {
+		for flag, index := range commands {
+			if index != -1 {
+				applied[index] = raw.applied[seat]&(1<<flag) != 0
+			}
 		}
 	}
 	return a.frame(raw, applied), nil
 }
 
+func (a *arena) updateSeat(change netcode.SeatChange, tick netcode.Tick) error {
+	if change.Actor == 0 {
+		return errors.New("invalid Arena seat actor")
+	}
+	seat := slices.Index(a.players[:], change.Actor)
+	if change.Join {
+		if seat >= 0 {
+			return errors.New("Arena player already present")
+		}
+		seat = slices.Index(a.players[:], netcode.ActorID(0))
+		if a.players == [ArenaPlayerCapacity]netcode.ActorID{} {
+			a.origin = tick - 1
+		}
+	}
+	if seat < 0 {
+		return errors.New("Arena seat unavailable")
+	}
+	status, _, _ := a.lib.arenaSetPlayer.Call(a.handle, uintptr(seat), bit(change.Join))
+	if int32(status) < 0 {
+		return errors.New("cannot change the C++ Arena seat")
+	}
+	if change.Join {
+		a.players[seat] = change.Actor
+	} else {
+		a.players[seat] = 0
+		if a.players == [ArenaPlayerCapacity]netcode.ActorID{} {
+			a.revision++
+			return a.reset()
+		}
+	}
+	return nil
+}
+
 func (a *arena) frame(raw arenaFrame, applied []bool) netcode.Frame {
 	actors := []netcode.ActorState{a.actor(ArenaNPC, raw.npc)}
-	if a.player != 0 {
-		actors = append(actors, a.actor(a.player, raw.player))
+	for seat, player := range a.players {
+		if player != 0 {
+			actors = append(actors, a.actor(player, raw.players[seat]))
+		}
 	}
-	ids := [2]netcode.ActorID{a.player, ArenaNPC}
+	ids := [3]netcode.ActorID{a.players[0], ArenaNPC, a.players[1]}
 	var events []netcode.WorldEvent
 	for _, event := range raw.events[:raw.count] {
 		events = append(events, netcode.WorldEvent{

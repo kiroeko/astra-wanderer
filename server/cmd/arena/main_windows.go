@@ -9,38 +9,53 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net"
+	"net/netip"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"strconv"
 
 	netcode "github.com/kiroeko/astra-wanderer/server"
 	"github.com/kiroeko/astra-wanderer/server/native"
 )
 
 func main() {
-	address := flag.Uint("port", 7000, "loopback UDP port (0 selects a free port)")
-	dll := flag.String("dll", "out/bridge/Release/astra_native.dll", "Astra native DLL")
+	host := flag.String("listen", "127.0.0.1", "bind IP address")
+	port := flag.Uint("port", 7000, "UDP port (0 selects a free port)")
+	dll := flag.String("dll", "", "Astra native DLL path")
 	record := flag.String("record", "", "optional path for the room replay recording")
 	flag.Parse()
-	if err := run(*address, *dll, *record); err != nil {
+	if err := run(*host, *port, *dll, *record); err != nil {
 		log.Fatal(err)
 	}
 }
 
-func run(port uint, dll, record string) error {
+func run(host string, port uint, dll, record string) error {
+	ip, err := netip.ParseAddr(host)
+	if err != nil {
+		return fmt.Errorf("invalid bind IP address: %w", err)
+	}
 	if port > 65535 {
 		return errors.New("invalid UDP port")
+	}
+	if dll == "" {
+		dll = defaultDLLPath()
 	}
 	lib, err := native.Load(dll)
 	if err != nil {
 		return err
 	}
 	cfg := netcode.DefaultServerConfig(func(_ string, ticket []byte) (netcode.Admission, error) {
-		if string(ticket) != "local-player" {
+		principal := string(ticket)
+		switch principal {
+		case "local-player", "local-player-2":
+			return netcode.Admission{Principal: principal}, nil
+		default:
 			return netcode.Admission{}, errors.New("invalid local development ticket")
 		}
-		return netcode.Admission{Principal: "local-player"}, nil
 	})
-	transport, err := lib.Listen(fmt.Sprintf("127.0.0.1:%d", port), cfg.MaxConnections, true)
+	transport, err := lib.Listen(net.JoinHostPort(ip.String(), strconv.FormatUint(uint64(port), 10)), cfg.MaxConnections, true)
 	if err != nil {
 		return err
 	}
@@ -51,7 +66,7 @@ func run(port uint, dll, record string) error {
 	defer server.Close()
 
 	room := netcode.DefaultRoomConfig()
-	room.MaxPlayers = 1
+	room.MaxPlayers = native.ArenaPlayerCapacity
 	options := netcode.RoomOptions{Config: room, NewWorld: lib.NewArena}
 	if record != "" {
 		file, err := os.OpenFile(record, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
@@ -67,6 +82,16 @@ func run(port uint, dll, record string) error {
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer cancel()
-	fmt.Printf("Listening on 127.0.0.1:%d (room arena)\n", transport.Port())
+	fmt.Printf("Listening on %s (room arena)\n", net.JoinHostPort(ip.String(), strconv.Itoa(int(transport.Port()))))
 	return server.Run(ctx)
+}
+
+func defaultDLLPath() string {
+	if executable, err := os.Executable(); err == nil {
+		bundled := filepath.Join(filepath.Dir(executable), "astra_native.dll")
+		if info, err := os.Stat(bundled); err == nil && !info.IsDir() {
+			return bundled
+		}
+	}
+	return "out/bridge/Release/astra_native.dll"
 }

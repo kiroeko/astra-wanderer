@@ -23,7 +23,7 @@ flowchart LR
 
 账号、房间成员关系和角色存档可由登录与角色服务持久化到 MySQL。应用层提前读取存档，经由验票回调将角色数据交给房间。新席位的 `SeatChange.Initial` 携带这份数据，录制也包含它。房间级初始数据交给世界工厂。当前房间与重连席位保存在进程内，整局重放可写文件。
 
-`World.Step` 接收这一 tick 的玩家进出、每个角色的持续移动方向、一次性指令及只读历史接口。房间框架默认支持八个席位。现有 C++ `Arena` 适配器每房间使用一个玩家席位和一个 NPC，有新玩家接替已失效的席位时重置这场对打。每房间使用独立的世界工厂结果。具体类型、状态和事件见 [网络协议与时序](../network/PROTOCOL.md)。
+`World.Step` 接收这一 tick 的玩家进出、每个角色的持续移动方向、一次性指令及只读历史接口。房间框架默认支持八个席位。C++ `Arena` 适配器支持两个玩家席位与一个共享 NPC。当所有席位都失效后，下一位玩家加入时从一场新的对打开始。每房间使用独立的世界工厂结果。具体类型、状态和事件见 [网络协议与时序](../network/PROTOCOL.md)。
 
 ## Windows x64 构建
 
@@ -43,7 +43,7 @@ cmake --build server/out/bridge --config Release --target astra_native
 
 ## 本地原型
 
-在 `server` 目录运行 `go run ./cmd/arena`。示例在 `127.0.0.1:7000` 上开放 UDP，房间名是 `arena`，开发票据是 `local-player`。用 `-port 0` 选择动态端口，用 `-record out/arena.jsonl` 录制一场战斗。结束时用 Ctrl+C，让房间写入录制尾部。
+在 `server` 目录运行 `go run ./cmd/arena`。示例在 `127.0.0.1:7000` 上开放 UDP，房间名是 `arena`，两位玩家分别使用开发票据 `local-player` 和 `local-player-2`。用 `-port 0` 选择动态端口，用 `-listen 0.0.0.0` 在局域网试玩，用 `-record out/arena.jsonl` 录制一场战斗。结束时用 Ctrl+C，让房间写入录制尾部。
 
 本地原型在两端显式开启直连开发模式。这种连接使用 GNS 加密，允许未认证的对端身份。公网部署需要合适的对端身份认证和正式入房票据。[Valve 的直连 API](https://github.com/ValveSoftware/GameNetworkingSockets/blob/master/include/steam/isteamnetworkingsockets.h)
 

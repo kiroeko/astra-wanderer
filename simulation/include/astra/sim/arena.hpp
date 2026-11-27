@@ -4,6 +4,7 @@
 #include <astra/sim/behavior_tree.hpp>
 #include <astra/sim/world_types.hpp>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -86,6 +87,7 @@ struct PlayerInput {
 enum class Combatant : std::uint8_t {
     player,
     npc,
+    second_player,
 };
 
 enum class CombatEventKind : std::uint8_t {
@@ -136,6 +138,9 @@ public:
     Arena& operator=(const Arena&) = delete;
 
     void step(PlayerInput input = {});
+    void step_players(const std::array<PlayerInput, 2>& inputs);
+    void set_player_present(Combatant seat, bool present);
+    [[nodiscard]] std::optional<FighterSnapshot> fighter(Combatant who) const;
     [[nodiscard]] ArenaSnapshot snapshot() const;
     // Apply or remove effects at the arena's current tick, between steps.
     [[nodiscard]] BuffHandle apply_buff(Combatant target, BuffDefinition definition, BuffSource source);
