@@ -66,6 +66,7 @@ public partial class BackendLobby : Control
         _rooms.ItemSelected += _ => _roomCode.Clear();
         back.Pressed += Hide;
         _logout.Pressed += () => Run(LogoutAsync);
+        InitializeParties();
     }
 
     public override void _ExitTree()
@@ -90,7 +91,9 @@ public partial class BackendLobby : Control
     {
         var session = _backend?.Session;
         _login.Visible = session is null;
-        _worlds.Visible = _logout.Visible = session is not null;
+        _logout.Visible = session is not null;
+        _worlds.Visible = session is not null && !_showParty;
+        _partyPanel.Visible = session is not null && _showParty;
         _identity.Text = session is null ? "" : session.DisplayName;
     }
 
@@ -144,6 +147,7 @@ public partial class BackendLobby : Control
             if (!stop.IsCancellationRequested)
                 _password.Text = "";
         }
+        await next.HeartbeatAsync(stop);
         await RefreshAsync(stop);
     }
 
@@ -225,6 +229,8 @@ public partial class BackendLobby : Control
         _characterList = [];
         _templateList = [];
         _roomList = [];
+        _showParty = false;
+        _party = null;
     }
 
     private BackendCharacter? SelectedCharacter() => _characters.Selected >= 0 && _characters.Selected < _characterList.Length

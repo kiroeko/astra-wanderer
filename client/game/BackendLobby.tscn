@@ -161,6 +161,100 @@ unique_name_in_owner = true
 layout_mode = 2
 text = "创建房间"
 
+[node name="PartyMenu" type="Button" parent="Center/Card/Content/Worlds"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "队伍与匹配"
+
+[node name="PartyPanel" type="VBoxContainer" parent="Center/Card/Content"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="AccountID" type="LineEdit" parent="Center/Card/Content/PartyPanel"]
+unique_name_in_owner = true
+layout_mode = 2
+editable = false
+
+[node name="PartyStatus" type="Label" parent="Center/Card/Content/PartyPanel"]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="PartyActions" type="HBoxContainer" parent="Center/Card/Content/PartyPanel"]
+layout_mode = 2
+
+[node name="CreateParty" type="Button" parent="Center/Card/Content/PartyPanel/PartyActions"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "创建队伍"
+
+[node name="ReadyParty" type="Button" parent="Center/Card/Content/PartyPanel/PartyActions"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "设为准备"
+
+[node name="LeaveParty" type="Button" parent="Center/Card/Content/PartyPanel/PartyActions"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "离开队伍"
+
+[node name="InviteActions" type="HBoxContainer" parent="Center/Card/Content/PartyPanel"]
+layout_mode = 2
+
+[node name="InviteAccount" type="LineEdit" parent="Center/Card/Content/PartyPanel/InviteActions"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+placeholder_text = "队友账号 ID"
+max_length = 64
+
+[node name="InvitePlayer" type="Button" parent="Center/Card/Content/PartyPanel/InviteActions"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "邀请"
+
+[node name="InviteList" type="OptionButton" parent="Center/Card/Content/PartyPanel"]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="InviteReplies" type="HBoxContainer" parent="Center/Card/Content/PartyPanel"]
+layout_mode = 2
+
+[node name="AcceptInvite" type="Button" parent="Center/Card/Content/PartyPanel/InviteReplies"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "接受邀请"
+
+[node name="DeclineInvite" type="Button" parent="Center/Card/Content/PartyPanel/InviteReplies"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "拒绝邀请"
+
+[node name="MatchRoomID" type="LineEdit" parent="Center/Card/Content/PartyPanel"]
+unique_name_in_owner = true
+layout_mode = 2
+placeholder_text = "整队进房编号（留空自动匹配）"
+max_length = 64
+
+[node name="QueueActions" type="HBoxContainer" parent="Center/Card/Content/PartyPanel"]
+layout_mode = 2
+
+[node name="QueueMatch" type="Button" parent="Center/Card/Content/PartyPanel/QueueActions"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "匹配演武"
+
+[node name="CancelMatch" type="Button" parent="Center/Card/Content/PartyPanel/QueueActions"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "取消匹配"
+
+[node name="ReturnToRooms" type="Button" parent="Center/Card/Content/PartyPanel/QueueActions"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "返回房间列表"
+
 [node name="Message" type="Label" parent="Center/Card/Content"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(0, 22)

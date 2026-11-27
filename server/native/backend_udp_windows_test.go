@@ -117,9 +117,31 @@ func TestBackendHTTPAndManagedUDP(t *testing.T) {
 	call("POST", "/v1/rooms", a.AccessToken, backend.CreateRoom{Name: "双人演练", Mode: "arena"}, &room, 201)
 	path := "/v1/rooms/" + room.ID
 	call("POST", path+"/reservations", b.AccessToken, map[string]string{"character_id": first.ID}, nil, 404)
-	var grantA, grantB backend.JoinGrant
-	call("POST", path+"/reservations", a.AccessToken, map[string]string{"character_id": first.ID}, &grantA, 201)
-	call("POST", path+"/reservations", b.AccessToken, map[string]string{"character_id": second.ID}, &grantB, 201)
+	call("POST", "/v1/presence", a.AccessToken, nil, nil, 204)
+	call("POST", "/v1/presence", b.AccessToken, nil, nil, 204)
+	var party backend.Party
+	call("POST", "/v1/parties", a.AccessToken, map[string]int{"capacity": 2}, &party, 201)
+	partyPath := "/v1/parties/" + party.ID
+	var invite backend.PartyInvite
+	call("POST", partyPath+"/invites", a.AccessToken, map[string]string{"account_id": b.ID}, &invite, 201)
+	accept := partyPath + "/invites/" + invite.ID + "/accept"
+	call("POST", accept, c.AccessToken, nil, nil, 404)
+	call("POST", accept, b.AccessToken, nil, &party, 200)
+	if len(party.Members) != 2 || !party.Members[0].Online || !party.Members[1].Online {
+		t.Fatal("accepted party lacks members or presence")
+	}
+	group := backend.MatchRequest{Mode: "arena", PartyID: party.ID, RoomID: room.ID}
+	call("POST", "/v1/matchmaking", a.AccessToken, group, nil, 409)
+	call("PATCH", partyPath+"/members/me", a.AccessToken, map[string]any{"character_id": first.ID, "ready": true}, nil, 204)
+	call("PATCH", partyPath+"/members/me", b.AccessToken, map[string]any{"character_id": second.ID, "ready": true}, nil, 204)
+	var matchA, matchB backend.MatchStatus
+	call("POST", "/v1/matchmaking", a.AccessToken, group, &matchA, 201)
+	call("GET", "/v1/matchmaking/current", b.AccessToken, nil, &matchB, 200)
+	if matchA.State != "matched" || matchB.State != "matched" || matchA.Grant == nil || matchB.Grant == nil ||
+		matchA.Grant.Character != first.ID || matchB.Grant.Character != second.ID || matchA.Grant.Ticket == matchB.Grant.Ticket {
+		t.Fatal("party members did not receive their own room grants")
+	}
+	grantA, grantB := *matchA.Grant, *matchB.Grant
 	call("POST", path+"/reservations", c.AccessToken, map[string]string{"character_id": third.ID}, nil, 409)
 	call("DELETE", path, b.AccessToken, nil, nil, 403)
 
@@ -181,6 +203,23 @@ func TestBackendHTTPAndManagedUDP(t *testing.T) {
 		t.Fatalf("leaving did not revoke the resume token: %v", stale)
 	}
 	call("DELETE", path, a.AccessToken, nil, nil, 204)
+	soloA := backend.MatchRequest{Mode: "arena", CharacterID: first.ID}
+	soloC := backend.MatchRequest{Mode: "arena", CharacterID: third.ID}
+	call("POST", "/v1/matchmaking", a.AccessToken, soloA, &matchA, 201)
+	if matchA.State != "queued" {
+		t.Fatal("single player matched without a partner")
+	}
+	call("DELETE", "/v1/matchmaking/current", a.AccessToken, nil, nil, 204)
+	call("GET", "/v1/matchmaking/current", a.AccessToken, nil, &matchA, 200)
+	if matchA.State != "idle" {
+		t.Fatal("cancel did not clear the queue")
+	}
+	call("POST", "/v1/matchmaking", c.AccessToken, soloC, &matchB, 201)
+	call("POST", "/v1/matchmaking", a.AccessToken, soloA, &matchA, 201)
+	call("GET", "/v1/matchmaking/current", c.AccessToken, nil, &matchB, 200)
+	if matchA.State != "matched" || matchB.State != "matched" || matchA.Grant.Room.ID != matchB.Grant.Room.ID {
+		t.Fatal("players from the queue did not match into the same room")
+	}
 	if client := os.Getenv("ASTRA_CLIENT_TEST_DLL"); client != "" {
 		output, err := exec.CommandContext(ctx, "dotnet", client, "backend", host.URL).CombinedOutput()
 		t.Logf("%s", output)

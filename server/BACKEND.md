@@ -18,8 +18,8 @@ React 运营台是独立的 `admin/` 项目，通过 Go 提供的管理 HTTP API
 - [x] 账号、会话和角色 HTTP API
 - [x] 房间列表、创建、加入、关闭、整队席位预留、主动离开和断线恢复
 - [x] Godot 账号大厅、登录选角、创建或加入同一 UDP 房间、掉线重连和主动离开
-- [ ] Godot 组队、队伍匹配和整队入房
-- [ ] 队伍邀请和在线状态、单人及队伍排队与取消
+- [x] Godot 组队、队伍匹配和整队入房
+- [x] 队伍邀请和在线状态、单人及队伍排队与取消
 - [ ] 背包、交易、权威战斗奖励、重启恢复和重复请求测试
 - [ ] 好友、屏蔽、聊天和可重试通知
 - [ ] 排行榜、赛季和分页查询
@@ -42,3 +42,5 @@ go run ./cmd/astra serve
 默认 HTTP 为 `127.0.0.1:7080`，UDP 为 `127.0.0.1:7000`。公网 HTTP 由受信任的反向代理或 `-tls-cert` 与 `-tls-key` 提供 HTTPS。`-public-api` 和 `-public-udp` 用于声明客户端实际访问的地址。`-direct-ip` 用于受信任的局域网。正式 UDP 部署需要与客户端采用同一对端认证配置。
 
 HTTP 使用 `/v1`。客户端注册 `POST /v1/accounts`，用 `POST /v1/sessions` 登录，再以 `Authorization: Bearer <access_token>` 调用角色和房间接口。用 `GET /v1/templates` 查询可用角色模板，用 `POST /v1/characters` 创建并用 `GET /v1/characters` 选角色。`GET /v1/rooms` 列出房间，`POST /v1/rooms` 新建房间。`POST /v1/rooms/{room}/reservations` 接受 `character_id`，返回 UDP 地址、房间 ID 和 Base64URL 票据。UDP `Join.ticket` 使用解码后的原始字节。主动离房通过 `DELETE /v1/rooms/{room}/members/{character}`，断线则沿用 UDP 重连凭证。HTTP 可用性检查使用 `/healthz` 和 `/readyz`。持久化格式见 [数据协议](DATA.md)。
+
+队伍和邀请保存在 MySQL。客户端用 `POST /v1/presence` 续期在线状态，未续期的会话在 45 秒后离线。队长可通过 `POST /v1/matchmaking` 提交已选角色、在线且准备好的整队。给出 `room_id` 时整队预留指定房间，留空时按玩法等候玩家或其他队伍。队员各自通过 `GET /v1/matchmaking/current` 取自己的票据。排队阶段可取消，匹配成功后按普通房间规则离开。

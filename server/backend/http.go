@@ -38,6 +38,7 @@ type API struct {
 	logger    *slog.Logger
 	templates map[string]CharacterTemplate
 	login     authLimiter
+	matcher   Matchmaker
 }
 
 type httpEndpoint func(http.ResponseWriter, *http.Request) error
@@ -56,6 +57,7 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 	api := &API{
 		store: store, rooms: rooms, mux: http.NewServeMux(), logger: options.Logger,
 		origin: options.AdminOrigin, templates: make(map[string]CharacterTemplate, len(options.Templates)),
+		matcher: Matchmaker{rooms: rooms},
 	}
 	for _, template := range options.Templates {
 		if _, duplicate := api.templates[template.Key]; duplicate || !validKey(template.Key, 64) ||
@@ -67,6 +69,7 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 	}
 	api.registerAccountRoutes()
 	api.registerRoomRoutes()
+	api.registerPartyRoutes()
 	api.handle("GET /healthz", func(w http.ResponseWriter, _ *http.Request) error {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 		return nil
@@ -80,6 +83,11 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 		return nil
 	})
 	return api, nil
+}
+
+func (a *API) Maintain(ctx context.Context) {
+	a.rooms.Reap()
+	a.matcher.Tick(ctx)
 }
 
 func validOrigin(origin string) bool {
@@ -279,6 +287,7 @@ func (a *API) registerRoomRoutes() {
 		if err := a.rooms.Leave(r.Context(), r.PathValue("room"), character.ID); err != nil {
 			return err
 		}
+		a.matcher.roomLeft(user.ID, r.PathValue("room"))
 		w.WriteHeader(http.StatusNoContent)
 		return nil
 	})

@@ -69,6 +69,8 @@ type roomInstance struct {
 	definition CreateRoom
 	owner      string
 	requestID  string
+	matchRoom  bool
+	idleSince  time.Time
 }
 
 type Rooms struct {
@@ -112,6 +114,10 @@ func (r *Rooms) Modes() []ModeView {
 }
 
 func (r *Rooms) Create(owner string, request CreateRoom, requestID string) (RoomView, error) {
+	return r.create(owner, request, requestID, false)
+}
+
+func (r *Rooms) create(owner string, request CreateRoom, requestID string, matchRoom bool) (RoomView, error) {
 	request.Name = strings.TrimSpace(request.Name)
 	mode, exists := r.modes[request.Mode]
 	if !exists || !validName(request.Name) || requestID != "" && !validKey(requestID, 96) {
@@ -146,7 +152,8 @@ func (r *Rooms) Create(owner string, request CreateRoom, requestID string) (Room
 	if err != nil {
 		return RoomView{}, err
 	}
-	item := roomInstance{room: room, definition: request, owner: owner, requestID: requestID}
+	item := roomInstance{room: room, definition: request, owner: owner, requestID: requestID,
+		matchRoom: matchRoom, idleSince: time.Now()}
 	r.items[room.Name()] = item
 	return r.view(item), nil
 }
@@ -313,6 +320,22 @@ func (r *Rooms) Reap() {
 		}
 		if !slices.ContainsFunc(list, func(member netcode.RoomMember) bool { return member.Principal == id }) {
 			delete(r.placements, id)
+		}
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	now := time.Now()
+	for id, item := range r.items {
+		if !item.matchRoom {
+			continue
+		}
+		occupancy := item.room.Occupancy()
+		if occupancy.Connected+occupancy.Reconnecting+occupancy.Reserved > 0 {
+			item.idleSince = now
+			r.items[id] = item
+		} else if now.Sub(item.idleSince) >= time.Minute {
+			r.network.RemoveRoom(id)
+			delete(r.items, id)
 		}
 	}
 }

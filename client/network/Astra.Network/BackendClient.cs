@@ -39,7 +39,7 @@ public sealed class BackendException(HttpStatusCode status, string code) : Excep
 }
 
 /// <summary>Account and room operations over HTTP. Real-time traffic remains in GameClient.</summary>
-public sealed class BackendClient : IDisposable
+public sealed partial class BackendClient : IDisposable
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {

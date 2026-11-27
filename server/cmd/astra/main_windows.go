@@ -197,11 +197,11 @@ func serve(args []string, logger *slog.Logger) error {
 		WriteTimeout: 8 * time.Second, IdleTimeout: time.Minute, MaxHeaderBytes: 16 << 10,
 	}
 	logger.Info("Astra ready", "node", *nodeID, "http", *publicAPI, "udp", *publicUDP)
-	return supervise(logger, server, listener, *cert, *key, network, rooms, *grace)
+	return supervise(logger, server, listener, *cert, *key, network, rooms, api, *grace)
 }
 
 func supervise(logger *slog.Logger, server *http.Server, listener net.Listener, cert, key string,
-	network *netcode.Server, rooms *backend.Rooms, grace time.Duration) error {
+	network *netcode.Server, rooms *backend.Rooms, api *backend.API, grace time.Duration) error {
 	signals, cancelSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancelSignals()
 	runCtx, cancel := context.WithCancel(context.Background())
@@ -231,7 +231,9 @@ func supervise(logger *slog.Logger, server *http.Server, listener net.Listener, 
 			networkDone = nil
 			running = false
 		case <-reap.C:
-			rooms.Reap()
+			work, done := context.WithTimeout(runCtx, time.Second)
+			api.Maintain(work)
+			done()
 		}
 	}
 	ctx, finish := context.WithTimeout(context.Background(), grace+5*time.Second)

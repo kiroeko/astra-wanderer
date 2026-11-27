@@ -194,8 +194,18 @@ static async Task CheckBackendAsync(string origin)
     var firstCharacter = await SignIn(first, "玛琳");
     var secondCharacter = await SignIn(second, "领航员");
     var room = await first.CreateRoomAsync("Godot 客户端联机测试", "arena", false, stop);
-    var grantA = await first.ReserveAsync(room.Id, firstCharacter.Id, stop);
-    var grantB = await second.ReserveAsync(room.Id, secondCharacter.Id, stop);
+    var party = await first.CreatePartyAsync(2, stop);
+    await first.InviteAsync(party.Id, second.Session!.Id, stop);
+    var invite = (await second.PartyInvitesAsync(stop)).Single();
+    await second.AcceptInviteAsync(invite, stop);
+    await first.HeartbeatAsync(stop);
+    await second.HeartbeatAsync(stop);
+    await first.ReadyAsync(party.Id, firstCharacter.Id, true, stop);
+    await second.ReadyAsync(party.Id, secondCharacter.Id, true, stop);
+    var grantA = (await first.MatchAsync("arena", party.Id, "", room.Id, stop)).Grant
+        ?? throw new InvalidOperationException("The leader did not get a matched seat.");
+    var grantB = (await second.CurrentMatchAsync(stop)).Grant
+        ?? throw new InvalidOperationException("The teammate did not get a matched seat.");
 
     GameClient.LoadNativeLibrary(Path.Combine(AppContext.BaseDirectory, "astra_native.dll"));
     using var a = new GameClient(new ClientOptions { AllowDirectIp = grantA.Room.Node.DirectIp });
@@ -215,9 +225,12 @@ static async Task CheckBackendAsync(string origin)
     var empty = (await first.RoomsAsync(stop)).Single(item => item.Id == room.Id);
     Check(empty.Connected + empty.Reserved + empty.Reconnecting == 0, "Managed leaves did not release both seats.");
     await first.CloseRoomAsync(room.Id, stop);
+    await first.LeavePartyAsync(party.Id, stop);
+    Check((await second.PartyAsync(stop))?.LeaderId == second.Session!.Id, "Party leadership did not pass to the remaining member.");
+    await second.LeavePartyAsync(party.Id, stop);
     await first.LogoutAsync(stop);
     await second.LogoutAsync(stop);
-    Console.WriteLine("C# HTTP registration and character selection, managed UDP join, reconnect, and immediate leave passed.");
+    Console.WriteLine("C# registration, character selection, party matching, UDP join, reconnect and leave passed.");
 
     async Task<BackendCharacter> SignIn(BackendClient backend, string name)
     {
