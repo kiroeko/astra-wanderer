@@ -27,17 +27,15 @@ flowchart LR
 
 ## Windows x64 构建
 
-安装 VS 2026 C++ 工具链、Go、.NET SDK 和 vcpkg。以下命令在仓库根目录运行，使用本机的 GameNetworkingSockets 和 vcpkg。vcpkg 缓存 C++ Protobuf 并提供对应的 `protoc`，用于 GameNetworkingSockets 自身的协议。游戏协议由单独的生成脚本处理。
+准备 Python 3.10 及以上、Git、Go、VS 2026 C++ 工具链和支持 `Visual Studio 18 2026` 生成器的 CMake。在仓库根目录运行一次初始化脚本。
 
 ```powershell
-C:/public/vcpkg/vcpkg.exe install protobuf:x64-windows-static-md --classic
-cmake -S server/bridge -B server/out/bridge -G 'Visual Studio 18 2026' -A x64 `
-  -DASTRA_GNS_SOURCE=C:/public/GameNetworkingSockets `
-  -DCMAKE_TOOLCHAIN_FILE=C:/public/vcpkg/scripts/buildsystems/vcpkg.cmake `
-  -DVCPKG_TARGET_TRIPLET=x64-windows-static-md
-cmake --build server/out/bridge --config Release --target astra_native
-./server/test-network.ps1
+python ./server/scripts/setup.py
 ```
+
+脚本将固定版本的 GameNetworkingSockets 和 vcpkg 放在 `server/deps/`，用 vcpkg 安装 GNS 需要的 C++ Protobuf，再构建 `server/out/bridge/Release/astra_native.dll` 并验证 Go 代码能编译。EnTT 由现有 CMake 逻辑下载到 `server/deps/sources/`，Go 模块使用 Go 自己的缓存。重复运行会复用已下载的依赖。vcpkg 在系统临时目录解包和编译。
+
+已有源码或 vcpkg 安装时，可以通过 `--gns-source` 或 `--vcpkg-root` 指定路径。例如 `python ./server/scripts/setup.py --vcpkg-root C:/public/vcpkg`。
 
 更新游戏协议后运行 `./network/generate.ps1`。默认使用本机 `protoc 36.2`，可通过 `-Protoc` 指定路径。Go 插件版本来自 `server/go.mod`。生成文件已随源代码保存。.NET 库使用 `Google.Protobuf 3.36.2`。
 
@@ -57,4 +55,4 @@ Arena 的动作 `1` 为近战，`2` 为增伤 Buff，`3` 为重开。客户端�
 
 ## 验证
 
-`cd server; go test ./...` 运行 Go 的房间、队列、历史和重放测试。仓库根目录的 `./server/test-network.ps1` 另会构建 C# 测试程序，启动真实 UDP 服务端，覆盖 C# 移动预测、心跳测量、战斗、断线重连、重复指令以及两个房间的隔离。测试使用独立 UDP 端口，注入延迟、抖动和丢包，并逐 tick 核对 C++ 对打的录制结果。
+在 `server` 目录运行 `go test ./...` 可以验证房间、队列、历史和重放。安装 .NET SDK 后，在仓库根目录运行 `./server/test-network.ps1`。它会构建 C# 测试程序，启动真实 UDP 服务端，覆盖 C# 移动预测、心跳测量、战斗、断线重连、重复指令以及两个房间的隔离。测试使用独立 UDP 端口，注入延迟、抖动和丢包，并逐 tick 核对 C++ 对打的录制结果。

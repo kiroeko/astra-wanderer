@@ -15,7 +15,7 @@ Astra Wanderer 是一个开发中的 2D 开放世界多人角色扮演游戏。�
 
 ## 构建与运行
 
-1. 按 [Windows x64 构建说明](server/README.md#windows-x64-构建) 生成 `astra_native.dll`。
+1. 运行 `python ./server/scripts/setup.py` 下载服务端依赖并构建 `astra_native.dll`。 [Windows x64 构建说明](server/README.md#windows-x64-构建)
 2. 在仓库根目录运行 `./server/test-network.ps1`，验证 Go 与 C# 的真实 UDP 链路。
 3. 在仓库根目录运行 `./client/run-arena.ps1`，启动服务端和 Godot 客户端。操作说明见 [本地试玩](client/game/README.md#本地试玩)。
 
