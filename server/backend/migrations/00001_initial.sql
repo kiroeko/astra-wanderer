@@ -50,6 +50,37 @@ CREATE TABLE IF NOT EXISTS account_presence (
     FOREIGN KEY (account_id) REFERENCES accounts(id)
 ) ENGINE=InnoDB;
 
+CREATE TABLE IF NOT EXISTS room_hosts (
+    id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+    incarnation CHAR(26) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    api_origin VARCHAR(512) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    udp_endpoint VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    direct_ip BOOLEAN NOT NULL,
+    lease_until DATETIME(6) NOT NULL,
+    INDEX room_hosts_expiry (lease_until)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS hosted_rooms (
+    id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+    host_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    owner_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    mode_key VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    request_id VARCHAR(96) CHARACTER SET ascii COLLATE ascii_bin NULL,
+    unlisted BOOLEAN NOT NULL,
+    snapshot JSON NOT NULL,
+    UNIQUE KEY hosted_room_request (owner_id, request_id),
+    INDEX hosted_rooms_mode (unlisted, mode_key, id),
+    FOREIGN KEY (host_id) REFERENCES room_hosts(id) ON DELETE CASCADE,
+    FOREIGN KEY (owner_id) REFERENCES accounts(id)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS hosted_seats (
+    character_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+    room_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    FOREIGN KEY (character_id) REFERENCES characters(id),
+    FOREIGN KEY (room_id) REFERENCES hosted_rooms(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
 CREATE TABLE IF NOT EXISTS parties (
     id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
     leader_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,

@@ -1,0 +1,352 @@
+package backend
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	netcode "github.com/kiroeko/astra-wanderer/server"
+)
+
+const hostLease = 12 * time.Second
+
+var errHostUnavailable = errors.New("room host is unavailable")
+
+type roomDirectory struct {
+	store       *Store
+	node        Node
+	lobby       string
+	incarnation string
+	key         [32]byte
+	deadline    atomic.Pointer[time.Time]
+	client      *http.Client
+}
+
+// EnableCluster acquires this process's host lease before starting its HTTP
+// and UDP listeners. All hosts share a database and use a single lobby ID.
+func (r *Rooms) EnableCluster(ctx context.Context, store *Store, lobby, key string) error {
+	if r.directory != nil || store == nil || !validKey(lobby, 64) || len(key) < 32 || len(key) > 256 ||
+		!validHostOrigin(r.node.API) {
+		return ErrInvalid
+	}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = nil
+	d := &roomDirectory{
+		store: store, node: r.node, lobby: lobby, incarnation: rand.Text(), key: sha256.Sum256([]byte(key)),
+		client: &http.Client{Transport: transport, Timeout: 4 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		}},
+	}
+	started := time.Now()
+	_, err := withTx(ctx, store, func(tx *sql.Tx) (struct{}, error) {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM room_hosts WHERE id = ? AND lease_until <= UTC_TIMESTAMP(6)`, r.node.ID); err != nil {
+			return struct{}{}, err
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO room_hosts (id, incarnation, api_origin, udp_endpoint, direct_ip, lease_until)
+			VALUES (?, ?, ?, ?, ?, UTC_TIMESTAMP(6) + INTERVAL ? SECOND)`, r.node.ID, d.incarnation,
+			r.node.API, r.node.UDP, r.node.DirectIP, int(hostLease/time.Second))
+		return struct{}{}, duplicateRecord(err)
+	})
+	if err != nil {
+		return err
+	}
+	d.setDeadline(started)
+	r.directory = d
+	return nil
+}
+
+func validHostOrigin(origin string) bool {
+	if len(origin) > 512 || !validOrigin(origin) {
+		return false
+	}
+	value, _ := url.Parse(origin)
+	if value.Scheme == "https" {
+		return true
+	}
+	address, err := netip.ParseAddr(value.Hostname())
+	return err == nil && address.IsLoopback()
+}
+
+func (d *roomDirectory) setDeadline(started time.Time) {
+	// The renewal started at or before MySQL extended the lease. Retire this
+	// host earlier to leave time for a tick and transport shutdown.
+	deadline := started.Add(hostLease - time.Second)
+	d.deadline.Store(&deadline)
+}
+
+func (d *roomDirectory) active() bool {
+	return time.Now().Before(*d.deadline.Load())
+}
+
+func (d *roomDirectory) renew(ctx context.Context) error {
+	started := time.Now()
+	if !d.active() {
+		return errHostUnavailable
+	}
+	result, err := d.store.db.ExecContext(ctx, `UPDATE room_hosts SET lease_until = UTC_TIMESTAMP(6) + INTERVAL ? SECOND
+		WHERE id = ? AND incarnation = ? AND lease_until > UTC_TIMESTAMP(6)`,
+		int(hostLease/time.Second), d.node.ID, d.incarnation)
+	if err != nil {
+		return err
+	}
+	updated, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if updated != 1 {
+		d.deadline.Store(&started)
+		return errHostUnavailable
+	}
+	if !d.active() {
+		return errHostUnavailable
+	}
+	d.setDeadline(started)
+	return nil
+}
+
+func (r *Rooms) LeaseActive() bool { return r.directory == nil || r.directory.active() }
+
+func (r *Rooms) refreshDirectory(ctx context.Context) error {
+	d := r.directory
+	if d == nil || !d.active() {
+		return nil
+	}
+	if _, err := d.store.db.ExecContext(ctx, `DELETE FROM room_hosts WHERE lease_until <= UTC_TIMESTAMP(6)`); err != nil {
+		return err
+	}
+	bans, err := d.bannedAccounts(ctx)
+	if err != nil {
+		return err
+	}
+	for account, until := range bans {
+		if err := r.EnforceBan(ctx, account, until); err != nil {
+			return err
+		}
+	}
+	for _, view := range r.List("", "", true) {
+		if err := d.update(ctx, view); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ReleaseHost is called after the transport and its rooms have stopped.
+func (r *Rooms) ReleaseHost(ctx context.Context) error {
+	if r.directory == nil {
+		return nil
+	}
+	d := r.directory
+	d.client.CloseIdleConnections()
+	_, err := d.store.db.ExecContext(ctx, `DELETE FROM room_hosts WHERE id = ? AND incarnation = ?`, d.node.ID, d.incarnation)
+	return err
+}
+
+const liveRoom = ` FROM hosted_rooms r JOIN room_hosts h ON h.id = r.host_id WHERE h.lease_until > UTC_TIMESTAMP(6)`
+
+func (d *roomDirectory) list(ctx context.Context, user, mode string) ([]RoomView, error) {
+	rows, err := d.store.db.QueryContext(ctx, `SELECT r.snapshot`+liveRoom+
+		` AND (r.unlisted = FALSE OR r.owner_id = ?) AND (? = '' OR r.mode_key = ?) ORDER BY r.id LIMIT 256`, user, mode, mode)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	rooms := make([]RoomView, 0)
+	for rows.Next() {
+		room, err := scanRoom(rows)
+		if err != nil {
+			return nil, err
+		}
+		rooms = append(rooms, room)
+	}
+	return rooms, rows.Err()
+}
+
+func (d *roomDirectory) room(ctx context.Context, id string) (RoomView, error) {
+	return scanRoom(d.store.db.QueryRowContext(ctx, `SELECT r.snapshot`+liveRoom+` AND r.id = ?`, id))
+}
+
+func (d *roomDirectory) byRequest(ctx context.Context, owner, request string) (RoomView, error) {
+	return scanRoom(d.store.db.QueryRowContext(ctx, `SELECT r.snapshot`+liveRoom+` AND r.owner_id = ? AND r.request_id = ?`, owner, request))
+}
+
+func scanRoom(row rowScanner) (RoomView, error) {
+	var data []byte
+	if err := row.Scan(&data); err != nil {
+		if isMissing(err) {
+			return RoomView{}, ErrNotFound
+		}
+		return RoomView{}, err
+	}
+	var room RoomView
+	err := json.Unmarshal(data, &room)
+	return room, err
+}
+
+func (d *roomDirectory) publish(ctx context.Context, view RoomView, requestID string) error {
+	data, err := json.Marshal(view)
+	if err != nil {
+		return err
+	}
+	_, err = withTx(ctx, d.store, func(tx *sql.Tx) (struct{}, error) {
+		var count string
+		if err := tx.QueryRowContext(ctx, `SELECT id FROM room_hosts WHERE id = ? AND incarnation = ?
+			AND lease_until > UTC_TIMESTAMP(6) FOR UPDATE`, d.node.ID, d.incarnation).Scan(&count); err != nil {
+			if isMissing(err) {
+				return struct{}{}, errHostUnavailable
+			}
+			return struct{}{}, err
+		}
+		var owner string
+		if err := tx.QueryRowContext(ctx, `SELECT id FROM accounts WHERE id = ? FOR UPDATE`, view.Owner).Scan(&owner); err != nil {
+			return struct{}{}, err
+		}
+		var rooms int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*)`+liveRoom+` AND r.owner_id = ?`, view.Owner).Scan(&rooms); err != nil {
+			return struct{}{}, err
+		}
+		if rooms >= maxRoomsPerAccount {
+			return struct{}{}, netcode.ErrRoomBusy
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO hosted_rooms (id, host_id, owner_id, mode_key, request_id, unlisted, snapshot)
+			VALUES (?, ?, ?, ?, NULLIF(?, ''), ?, ?)`, view.ID, d.node.ID, view.Owner, view.Mode, requestID, view.Unlisted, string(data))
+		return struct{}{}, duplicateRecord(err)
+	})
+	return err
+}
+
+func (d *roomDirectory) update(ctx context.Context, view RoomView) error {
+	data, err := json.Marshal(view)
+	if err != nil {
+		return err
+	}
+	_, err = d.store.db.ExecContext(ctx, `UPDATE hosted_rooms r JOIN room_hosts h ON h.id = r.host_id SET r.snapshot = ?
+		WHERE r.id = ? AND h.id = ? AND h.incarnation = ? AND r.snapshot <> CAST(? AS JSON)`,
+		string(data), view.ID, d.node.ID, d.incarnation, string(data))
+	return err
+}
+
+func (d *roomDirectory) remove(ctx context.Context, id string) error {
+	_, err := d.store.db.ExecContext(ctx, `DELETE r FROM hosted_rooms r JOIN room_hosts h ON h.id = r.host_id
+		WHERE r.id = ? AND h.id = ? AND h.incarnation = ?`, id, d.node.ID, d.incarnation)
+	return err
+}
+
+// claim commits an all-or-nothing placement for this group before the runtime
+// room is allowed to issue UDP credentials. A row is held until the runtime
+// seat ends or its host lease expires.
+func (d *roomDirectory) claim(ctx context.Context, room string, characters []Character) error {
+	ordered := slices.Clone(characters)
+	slices.SortFunc(ordered, func(a, b Character) int { return strings.Compare(a.ID, b.ID) })
+	_, err := withTx(ctx, d.store, func(tx *sql.Tx) (struct{}, error) {
+		var owner string
+		if err := tx.QueryRowContext(ctx, `SELECT r.host_id`+liveRoom+
+			` AND r.id = ? AND h.incarnation = ? FOR SHARE`, room, d.incarnation).Scan(&owner); err != nil {
+			if isMissing(err) {
+				return struct{}{}, errHostUnavailable
+			}
+			return struct{}{}, err
+		}
+		for _, character := range ordered {
+			var banned bool
+			if err := tx.QueryRowContext(ctx, `SELECT COALESCE(banned_until > UTC_TIMESTAMP(6), FALSE) FROM accounts
+				WHERE id = ? FOR SHARE`, character.AccountID).Scan(&banned); err != nil {
+				return struct{}{}, err
+			}
+			if banned {
+				return struct{}{}, ErrForbidden
+			}
+			var placed string
+			err := tx.QueryRowContext(ctx, `SELECT room_id FROM hosted_seats WHERE character_id = ? FOR UPDATE`, character.ID).Scan(&placed)
+			if err == nil {
+				if placed != room {
+					return struct{}{}, ErrConflict
+				}
+				continue
+			}
+			if !isMissing(err) {
+				return struct{}{}, err
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT INTO hosted_seats (character_id, room_id) VALUES (?, ?)`, character.ID, room); err != nil {
+				return struct{}{}, duplicateRecord(err)
+			}
+		}
+		return struct{}{}, nil
+	})
+	return err
+}
+
+func (d *roomDirectory) bannedAccounts(ctx context.Context) (map[string]time.Time, error) {
+	rows, err := d.store.db.QueryContext(ctx, `SELECT DISTINCT a.id, a.banned_until FROM hosted_seats s
+		JOIN hosted_rooms r ON r.id = s.room_id JOIN characters c ON c.id = s.character_id
+		JOIN accounts a ON a.id = c.account_id WHERE r.host_id = ? AND a.banned_until > UTC_TIMESTAMP(6)`, d.node.ID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := make(map[string]time.Time)
+	for rows.Next() {
+		var account string
+		var until time.Time
+		if err := rows.Scan(&account, &until); err != nil {
+			return nil, err
+		}
+		result[account] = until
+	}
+	return result, rows.Err()
+}
+
+func (d *roomDirectory) releaseSeat(ctx context.Context, room, character string) error {
+	_, err := d.store.db.ExecContext(ctx, `DELETE s FROM hosted_seats s JOIN hosted_rooms r ON r.id = s.room_id
+		JOIN room_hosts h ON h.id = r.host_id WHERE s.character_id = ? AND r.id = ? AND h.incarnation = ?`, character, room, d.incarnation)
+	return err
+}
+
+func (d *roomDirectory) hasSeat(ctx context.Context, room, character string) (bool, error) {
+	var id string
+	err := d.store.db.QueryRowContext(ctx, `SELECT s.character_id FROM hosted_seats s JOIN hosted_rooms r ON r.id = s.room_id
+		JOIN room_hosts h ON h.id = r.host_id WHERE s.character_id = ? AND r.id = ? AND h.lease_until > UTC_TIMESTAMP(6)`,
+		character, room).Scan(&id)
+	if isMissing(err) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+func (d *roomDirectory) host(ctx context.Context, id string) (Node, error) {
+	var result Node
+	err := d.store.db.QueryRowContext(ctx, `SELECT id, api_origin, udp_endpoint, direct_ip FROM room_hosts
+		WHERE id = ? AND lease_until > UTC_TIMESTAMP(6)`, id).Scan(&result.ID, &result.API, &result.UDP, &result.DirectIP)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Node{}, errHostUnavailable
+	}
+	return result, err
+}
+
+func (d *roomDirectory) hosts(ctx context.Context) ([]Node, error) {
+	rows, err := d.store.db.QueryContext(ctx, `SELECT id, api_origin, udp_endpoint, direct_ip FROM room_hosts
+		WHERE lease_until > UTC_TIMESTAMP(6) ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := make([]Node, 0)
+	for rows.Next() {
+		var node Node
+		if err := rows.Scan(&node.ID, &node.API, &node.UDP, &node.DirectIP); err != nil {
+			return nil, err
+		}
+		result = append(result, node)
+	}
+	return result, rows.Err()
+}

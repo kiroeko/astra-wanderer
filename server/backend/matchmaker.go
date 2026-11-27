@@ -52,7 +52,9 @@ func (m *Matchmaker) submit(ctx context.Context, user Identity, request MatchReq
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.expire(time.Now())
-	if ticket, index := m.byAccount(user.ID); ticket != nil {
+	if ticket, index, err := m.activeTicket(ctx, user.ID); err != nil {
+		return MatchStatus{}, err
+	} else if ticket != nil {
 		if ticket.request == request && ticket.leader == user.ID {
 			return ticket.status(index), nil
 		}
@@ -69,7 +71,9 @@ func (m *Matchmaker) submit(ctx context.Context, user Identity, request MatchReq
 		return MatchStatus{}, err
 	}
 	for _, character := range characters {
-		if prior, _ := m.byAccount(character.AccountID); prior != nil {
+		if prior, _, err := m.activeTicket(ctx, character.AccountID); err != nil {
+			return MatchStatus{}, err
+		} else if prior != nil {
 			return MatchStatus{}, ErrConflict
 		}
 	}
@@ -78,14 +82,14 @@ func (m *Matchmaker) submit(ctx context.Context, user Identity, request MatchReq
 		expires: time.Now().UTC().Add(3 * time.Minute),
 	}
 	if request.RoomID != "" {
-		room, err := m.rooms.Get(request.RoomID)
+		room, err := m.rooms.lookup(ctx, request.RoomID)
 		if err != nil {
 			return MatchStatus{}, err
 		}
 		if room.Mode != request.Mode {
 			return MatchStatus{}, ErrInvalid
 		}
-		grants, err := m.rooms.Reserve(ctx, room.ID, characters)
+		grants, err := m.rooms.reserveMatch(ctx, room, characters)
 		if err != nil {
 			return MatchStatus{}, err
 		}
@@ -159,15 +163,15 @@ func (m *Matchmaker) match(ctx context.Context, mode string, capacity int) {
 	if len(characters) != capacity {
 		return
 	}
-	room, err := m.rooms.create(selected[0].leader, CreateRoom{Name: "匹配房间", Mode: mode, Unlisted: true}, "match-"+selected[0].matchID, true)
+	room, err := m.rooms.create(ctx, selected[0].leader, CreateRoom{Name: "匹配房间", Mode: mode, Unlisted: true}, "match-"+selected[0].matchID, true)
 	if err != nil {
 		return
 	}
 	grants, err := m.rooms.Reserve(ctx, room.ID, characters)
 	if err != nil {
-		m.rooms.Close(room.ID, "", true)
+		m.rooms.Close(ctx, room.ID, "", true)
 		// Invalid member placement requires a fresh request, while pressure may clear.
-		if errors.Is(err, ErrConflict) || errors.Is(err, netcode.ErrIdentityInUse) || errors.Is(err, ErrInvalid) {
+		if errors.Is(err, ErrConflict) || errors.Is(err, netcode.ErrIdentityInUse) || errors.Is(err, ErrInvalid) || errors.Is(err, ErrForbidden) {
 			for _, ticket := range selected {
 				ticket.failure = "placement_conflict"
 			}
@@ -181,21 +185,26 @@ func (m *Matchmaker) match(ctx context.Context, mode string, capacity int) {
 	}
 }
 
-func (m *Matchmaker) Current(account string) MatchStatus {
+func (m *Matchmaker) Current(ctx context.Context, account string) (MatchStatus, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.expire(time.Now())
-	if ticket, index := m.byAccount(account); ticket != nil {
-		return ticket.status(index)
+	if ticket, index, err := m.activeTicket(ctx, account); err != nil {
+		return MatchStatus{}, err
+	} else if ticket != nil {
+		return ticket.status(index), nil
 	}
-	return MatchStatus{State: "idle"}
+	return MatchStatus{State: "idle"}, nil
 }
 
-func (m *Matchmaker) Cancel(account string) error {
+func (m *Matchmaker) Cancel(ctx context.Context, account string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.expire(time.Now())
-	ticket, _ := m.byAccount(account)
+	ticket, _, err := m.activeTicket(ctx, account)
+	if err != nil {
+		return err
+	}
 	if ticket == nil {
 		return nil
 	}
@@ -204,6 +213,25 @@ func (m *Matchmaker) Cancel(account string) error {
 	}
 	m.queue = slices.DeleteFunc(m.queue, func(item *matchTicket) bool { return ticket == item })
 	return nil
+}
+
+func (m *Matchmaker) activeTicket(ctx context.Context, account string) (*matchTicket, int, error) {
+	ticket, index := m.byAccount(account)
+	if ticket == nil || ticket.grants == nil {
+		return ticket, index, nil
+	}
+	grant := ticket.grants[index]
+	if grant.Room.Node.ID != m.rooms.node.ID {
+		held, err := m.rooms.directory.hasSeat(ctx, grant.Room.ID, grant.Character)
+		if err != nil {
+			return nil, -1, err
+		}
+		if !held {
+			ticket.left[index] = true
+			return nil, -1, nil
+		}
+	}
+	return ticket, index, nil
 }
 
 func (m *Matchmaker) byAccount(account string) (*matchTicket, int) {
@@ -225,8 +253,13 @@ func (m *Matchmaker) expire(now time.Time) {
 		if ticket.grants == nil {
 			return false
 		}
-		_, err := m.rooms.Get(ticket.grants[0].Room.ID)
-		return err != nil || !slices.Contains(ticket.left, false)
+		room := ticket.grants[0].Room
+		if room.Node.ID == m.rooms.node.ID {
+			if _, err := m.rooms.Get(room.ID); err != nil {
+				return true
+			}
+		}
+		return !slices.Contains(ticket.left, false)
 	})
 }
 

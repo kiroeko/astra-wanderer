@@ -26,6 +26,13 @@ type RoomOptions struct {
 	// ObserveEvents may enqueue trusted gameplay effects. It runs in the room
 	// loop and must complete without blocking I/O or modifying the frame.
 	ObserveEvents func(RoomEvents) error
+	// VisibleActor decides which other actors a receiver sees. The room invokes
+	// it on the tick goroutine with authoritative states. The receiver always
+	// sees itself. A nil policy publishes the full frame to every receiver.
+	VisibleActor func(receiver, other ActorState) bool
+	// Active is checked before each tick. Returning false retires this room.
+	// A host can use it to fence a lost lease without putting I/O in the tick.
+	Active func() bool
 }
 
 type RoomEvents struct {
@@ -66,6 +73,8 @@ type Room struct {
 	inbox   chan roomInput
 	journal *journalWriter
 	observe func(RoomEvents) error
+	visible func(receiver, other ActorState) bool
+	active  func() bool
 	done    chan struct{}
 	err     atomic.Pointer[error]
 	cancel  context.CancelFunc // The server registry owns this field.
@@ -112,7 +121,8 @@ func newRoom(name string, options RoomOptions) (*Room, error) {
 	room := &Room{
 		name: name, epoch: epoch, config: options.Config,
 		latest: newHistory(options.Config.RewindTicks, initial),
-		world:  world, inbox: make(chan roomInput, options.Config.InboxSize), journal: journal, observe: options.ObserveEvents,
+		world:  world, inbox: make(chan roomInput, options.Config.InboxSize), journal: journal,
+		observe: options.ObserveEvents, visible: options.VisibleActor, active: options.Active,
 		done: make(chan struct{}), control: make(chan func(*TickInput), 64),
 		nextActor: 1, seats: make(map[ActorID]*seat), byPeer: make(map[*peer]*seat),
 		byToken: make(map[[resumeTokenBytes]byte]*seat), identities: make(map[string]*seat),
@@ -185,6 +195,9 @@ func (r *Room) run(ctx context.Context) {
 			// Catch up a short scheduling delay while keeping the simulated delta fixed.
 			now := time.Now()
 			for steps := 0; steps < 4 && !now.Before(deadline); steps++ {
+				if r.active != nil && !r.active() {
+					return
+				}
 				started := time.Now()
 				if err = r.advance(); err != nil {
 					return
@@ -463,28 +476,30 @@ func (r *Room) sendResult(s *seat, result *wire.ActionResult) {
 }
 
 func (r *Room) publish(ids []ActorID, frame Frame) {
-	var events []byte
-	if len(frame.Events) != 0 {
-		items := make([]*wire.WorldEvent, 0, len(frame.Events))
-		for _, event := range frame.Events {
-			items = append(items, &wire.WorldEvent{
-				Kind: event.Kind, Source: uint32(event.Source), Target: uint32(event.Target),
-				Value: event.Value, Payload: event.Payload,
-			})
-		}
-		events = packetBytes(&wire.Packet{Body: &wire.Packet_Events{Events: &wire.Events{
-			Epoch: r.epoch, Tick: uint64(r.tick), Items: items,
-		}}})
+	var fullEvents []byte
+	if r.visible == nil {
+		fullEvents = r.encodeEvents(frame.Events, nil, false)
 	}
-	var actors []*wire.Actor
+	var fullActors []*wire.Actor
 	for _, id := range ids {
 		s := r.seats[id]
 		if s.peer == nil || s.peer.gone.Load() || s.peer.stop.Load() {
 			continue
 		}
 		sendSnapshot := !s.welcomed || r.tick%Tick(r.config.SnapshotIntervalTicks) == 0
-		if sendSnapshot && actors == nil {
-			actors = encodeActors(frame.Actors)
+		var actors []*wire.Actor
+		events := fullEvents
+		if r.visible != nil && (sendSnapshot || len(frame.Events) != 0) {
+			visible := r.actorView(frame.Actors, id)
+			if sendSnapshot {
+				actors = encodeActors(visible)
+			}
+			events = r.encodeEvents(frame.Events, visible, true)
+		} else if sendSnapshot {
+			if fullActors == nil {
+				fullActors = encodeActors(frame.Actors)
+			}
+			actors = fullActors
 		}
 		if !s.welcomed {
 			snapshot := &wire.Snapshot{Epoch: r.epoch, Tick: uint64(r.tick), LastMoveSequence: s.moveSequence, Actors: actors}
@@ -509,6 +524,46 @@ func (r *Room) publish(ids []ActorID, frame Frame) {
 			s.peer.sendReliable(events)
 		}
 	}
+}
+
+func (r *Room) actorView(actors []ActorState, id ActorID) []ActorState {
+	receiver, found := findActor(actors, id)
+	if !found {
+		return nil
+	}
+	result := make([]ActorState, 0, len(actors))
+	for _, actor := range actors {
+		if actor.ID == id || r.visible(receiver, actor) {
+			result = append(result, actor)
+		}
+	}
+	return result
+}
+
+func (r *Room) encodeEvents(events []WorldEvent, actors []ActorState, restricted bool) []byte {
+	if len(events) == 0 {
+		return nil
+	}
+	items := make([]*wire.WorldEvent, 0, len(events))
+	for _, event := range events {
+		if restricted {
+			_, sourceVisible := findActor(actors, event.Source)
+			_, targetVisible := findActor(actors, event.Target)
+			if event.Source != 0 && !sourceVisible || event.Target != 0 && !targetVisible {
+				continue
+			}
+		}
+		items = append(items, &wire.WorldEvent{
+			Kind: event.Kind, Source: uint32(event.Source), Target: uint32(event.Target),
+			Value: event.Value, Payload: event.Payload,
+		})
+	}
+	if len(items) == 0 {
+		return nil
+	}
+	return packetBytes(&wire.Packet{Body: &wire.Packet_Events{Events: &wire.Events{
+		Epoch: r.epoch, Tick: uint64(r.tick), Items: items,
+	}}})
 }
 
 func encodeActors(states []ActorState) []*wire.Actor {

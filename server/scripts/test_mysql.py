@@ -10,6 +10,8 @@ import subprocess
 import sys
 import tempfile
 import time
+from urllib.error import URLError
+from urllib.request import urlopen
 
 
 SERVER = Path(__file__).resolve().parents[1]
@@ -76,7 +78,51 @@ def temporary_mysql(mysql_bin: Path, directory: Path):
                 process.wait()
 
 
-def run_tests(mysql_bin: Path, packages: list[str], directory: Path, test_client: bool) -> int:
+@contextmanager
+def game_host(binary: Path, native: Path, directory: Path, env: dict[str, str], node: str):
+    address = f"127.0.0.1:{available_port()}"
+    origin = f"http://{address}"
+    log = directory / f"{node}.log"
+    with log.open("wb") as output:
+        process = subprocess.Popen([
+            binary, "serve", "-node", node, "-cluster-lobby", "check-lobby",
+            "-http", address, "-udp", "127.0.0.1:0", "-dll", native,
+        ], env=env, stdout=output, stderr=output, creationflags=subprocess.CREATE_NO_WINDOW)
+        try:
+            deadline = time.monotonic() + 10
+            while process.poll() is None and time.monotonic() < deadline:
+                try:
+                    with urlopen(f"{origin}/readyz", timeout=0.5) as response:
+                        if response.status == 200:
+                            break
+                except (URLError, TimeoutError):
+                    time.sleep(0.15)
+            else:
+                raise RuntimeError(f"game host {node} did not become ready")
+            yield origin
+        except (OSError, RuntimeError, subprocess.SubprocessError):
+            print(log.read_text(encoding="utf-8", errors="replace"), file=sys.stderr)
+            raise
+        finally:
+            if process.poll() is None:
+                process.terminate()
+                process.wait(timeout=6)
+
+
+def check_cluster(directory: Path, native: Path, env: dict[str, str]) -> None:
+    if os.name != "nt":
+        raise RuntimeError("the bundled UDP bridge currently targets Windows x64")
+    exe = directory / "astra.exe"
+    subprocess.run(["go", "build", "-o", exe, "./cmd/astra"], cwd=SERVER, env=env, check=True, timeout=60)
+    env = dict(env, ASTRA_MYSQL_DSN=env["ASTRA_TEST_MYSQL_DSN"], ASTRA_CLUSTER_KEY=secrets.token_hex(32))
+    subprocess.run([exe, "migrate"], env=env, check=True, timeout=10, creationflags=subprocess.CREATE_NO_WINDOW)
+    with game_host(exe, native, directory, env, "check-lobby") as lobby:
+        with game_host(exe, native, directory, env, "check-arena") as worker:
+            subprocess.run(["dotnet", env["ASTRA_CLIENT_TEST_DLL"], "backend", lobby, worker], check=True, timeout=30)
+    print("Dual-process HTTP routing and UDP room verified.")
+
+
+def run_tests(mysql_bin: Path, packages: list[str], directory: Path, test_client: bool, cluster: bool) -> int:
     with temporary_mysql(mysql_bin, directory) as dsn:
         env = dict(os.environ, ASTRA_TEST_MYSQL_DSN=dsn)
         native = SERVER / "out/bridge/Release/astra_native.dll"
@@ -89,20 +135,24 @@ def run_tests(mysql_bin: Path, packages: list[str], directory: Path, test_client
             subprocess.run(["dotnet", "build", client, "-c", "Release", "--nologo", f"-p:AstraNativeDll={native}"],
                            check=True)
             env["ASTRA_CLIENT_TEST_DLL"] = str(client / "bin/Release/net8.0/Astra.Network.Tests.dll")
-        return subprocess.run(["go", "test", "-count=1", *packages], cwd=SERVER, env=env).returncode
+        result = subprocess.run(["go", "test", "-count=1", *packages], cwd=SERVER, env=env).returncode
+        if result == 0 and cluster:
+            check_cluster(directory, native, env)
+        return result
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mysql-bin", type=Path, default=DEFAULT_BIN)
     parser.add_argument("--client", action="store_true", help="also build and test the C# client")
+    parser.add_argument("--cluster", action="store_true", help="also test the C# client across two game processes")
     parser.add_argument("packages", nargs="*", default=["./..."])
     args = parser.parse_args()
     try:
         with tempfile.TemporaryDirectory(prefix="astra-mysql-test-") as temporary:
             directory = Path(temporary)
             try:
-                return run_tests(args.mysql_bin.resolve(), args.packages, directory, args.client)
+                return run_tests(args.mysql_bin.resolve(), args.packages, directory, args.client or args.cluster, args.cluster)
             except (OSError, RuntimeError, subprocess.SubprocessError):
                 log = directory / "mysql.log"
                 if log.is_file():

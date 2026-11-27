@@ -59,6 +59,11 @@ func (a *API) registerSocialRoutes() {
 		return emptyResponse(w, a.store.ReadNotification(r.Context(), user.ID, id))
 	})
 	a.protect("GET /v1/chat/{scope}/{channel}", func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		if r.PathValue("scope") == "room" {
+			if forwarded, err := a.routeRoom(w, r, r.PathValue("channel")); forwarded || err != nil {
+				return err
+			}
+		}
 		channel, err := a.resolveChat(r, user)
 		if err != nil {
 			return err
@@ -71,6 +76,11 @@ func (a *API) registerSocialRoutes() {
 		return respond(w, list, err)
 	})
 	a.protect("POST /v1/chat/{scope}/{channel}", func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		if r.PathValue("scope") == "room" {
+			if forwarded, err := a.routeRoom(w, r, r.PathValue("channel")); forwarded || err != nil {
+				return err
+			}
+		}
 		channel, err := a.resolveChat(r, user)
 		if err != nil {
 			return err

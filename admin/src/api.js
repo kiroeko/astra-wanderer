@@ -8,6 +8,7 @@ const messages = {
   not_found: '找不到对应记录。',
   room_closed: '房间已关闭。',
   room_locked: '节点正在排空，房间暂停接收新玩家。',
+  host_unavailable: '房间宿主暂时不可用。',
   conflict: '状态已经变更，或所选时段与已有赛季重叠。',
   busy: '请求较多，请稍后再试。',
   timeout: '服务未在规定时间内响应。',

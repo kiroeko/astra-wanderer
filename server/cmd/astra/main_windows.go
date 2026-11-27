@@ -99,6 +99,7 @@ func serve(args []string, logger *slog.Logger) error {
 	publicUDP := flags.String("public-udp", "", "UDP endpoint advertised to clients")
 	adminOrigin := flags.String("admin-origin", "", "trusted browser origin for the separate operator app")
 	nodeID := flags.String("node", "local", "room host identifier")
+	clusterLobby := flags.String("cluster-lobby", "", "ID of the shared matchmaking node, enables the MySQL room directory")
 	directIP := flags.Bool("direct-ip", false, "allow encrypted direct-IP UDP on a trusted LAN")
 	dll := flags.String("dll", "", "path to astra_native.dll")
 	cert := flags.String("tls-cert", "", "HTTP TLS certificate file")
@@ -184,10 +185,24 @@ func serve(args []string, logger *slog.Logger) error {
 		ID: *nodeID, API: *publicAPI, UDP: *publicUDP, DirectIP: allowDirect,
 	}, []backend.Mode{{Key: "arena", Options: netcode.RoomOptions{
 		Config: arena, NewWorld: library.NewArena,
+		VisibleActor:  func(receiver, other netcode.ActorState) bool { return receiver.Space == other.Space },
 		ObserveEvents: rewards.OnDefeat("arena", native.ArenaDefeatedEvent, native.ArenaNPC, 25, backend.ItemStack{Key: "arena-medal", Quantity: 1}),
 	}}})
 	if err != nil {
 		return err
+	}
+	if *clusterLobby != "" {
+		if err := rooms.EnableCluster(startup, store, *clusterLobby, os.Getenv("ASTRA_CLUSTER_KEY")); err != nil {
+			return fmt.Errorf("register room host: %w", err)
+		}
+		defer func() {
+			network.Close()
+			cleanup, finish := context.WithTimeout(context.Background(), 3*time.Second)
+			defer finish()
+			if err := rooms.ReleaseHost(cleanup); err != nil {
+				logger.Warn("Room host release delayed", "error", err)
+			}
+		}()
 	}
 	api, err := backend.NewAPI(store, rooms, backend.APIOptions{
 		AdminOrigin: *adminOrigin, Logger: logger,
@@ -239,6 +254,10 @@ func supervise(logger *slog.Logger, server *http.Server, listener net.Listener, 
 			work, done := context.WithTimeout(runCtx, time.Second)
 			api.Maintain(work)
 			done()
+			if !rooms.LeaseActive() {
+				result = errors.New("room host lease expired")
+				running = false
+			}
 		}
 	}
 	ctx, finish := context.WithTimeout(context.Background(), grace+5*time.Second)
@@ -247,11 +266,20 @@ func supervise(logger *slog.Logger, server *http.Server, listener net.Listener, 
 		logger.Info("Draining game rooms", "grace", grace)
 		result = errors.Join(result, rooms.Drain(ctx))
 		timer := time.NewTimer(grace)
-		select {
-		case <-timer.C:
-		case err := <-networkDone:
-			result = errors.Join(result, err)
-			networkDone = nil
+		for draining := true; draining; {
+			select {
+			case <-timer.C:
+				draining = false
+			case err := <-networkDone:
+				result = errors.Join(result, err)
+				networkDone = nil
+				draining = false
+			case <-reap.C:
+				work, done := context.WithTimeout(runCtx, time.Second)
+				api.Maintain(work)
+				done()
+				draining = rooms.LeaseActive() && ctx.Err() == nil
+			}
 		}
 		timer.Stop()
 	}

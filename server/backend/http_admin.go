@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -60,8 +61,18 @@ func (a *API) registerAdminRoutes() {
 		return emptyResponse(w, a.store.Logout(r.Context(), user))
 	})
 	a.operator("GET /v1/admin/dashboard", Moderator, func(w http.ResponseWriter, r *http.Request, _ Identity) error {
+		if forwarded, err := a.routeHost(w, r, r.URL.Query().Get("node")); forwarded || err != nil {
+			return err
+		}
 		data, err := a.dashboard(r)
 		return respond(w, data, err)
+	})
+	a.operator("GET /v1/admin/nodes", Moderator, func(w http.ResponseWriter, r *http.Request, _ Identity) error {
+		if a.rooms.directory == nil {
+			return respond(w, []Node{a.rooms.node}, nil)
+		}
+		hosts, err := a.rooms.directory.hosts(r.Context())
+		return respond(w, hosts, err)
 	})
 	a.operator("GET /v1/admin/accounts", Moderator, func(w http.ResponseWriter, r *http.Request, _ Identity) error {
 		people, err := a.store.adminAccounts(r.Context(), r.URL.Query().Get("search"))
@@ -91,6 +102,9 @@ func (a *API) registerAdminRoutes() {
 		}))
 	})
 	a.operator("POST /v1/admin/rooms/{room}/kick", Moderator, func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		if forwarded, err := a.routeRoom(w, r, r.PathValue("room")); forwarded || err != nil {
+			return err
+		}
 		var input struct {
 			Character string `json:"character_id"`
 		}
@@ -103,6 +117,9 @@ func (a *API) registerAdminRoutes() {
 		}))
 	})
 	a.operator("PATCH /v1/admin/rooms/{room}/admission", Operator, func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		if forwarded, err := a.routeRoom(w, r, r.PathValue("room")); forwarded || err != nil {
+			return err
+		}
 		var input struct {
 			Accepting *bool `json:"accepting"`
 		}
@@ -123,11 +140,17 @@ func (a *API) registerAdminRoutes() {
 	})
 	a.operator("DELETE /v1/admin/rooms/{room}", Operator, func(w http.ResponseWriter, r *http.Request, user Identity) error {
 		id := r.PathValue("room")
+		if forwarded, err := a.routeRoom(w, r, id); forwarded || err != nil {
+			return err
+		}
 		return emptyResponse(w, a.store.audit(r.Context(), user, "close_room", id, nil, func() error {
-			return a.rooms.Close(id, user.ID, true)
+			return a.rooms.Close(r.Context(), id, user.ID, true)
 		}))
 	})
 	a.operator("POST /v1/admin/node/drain", Operator, func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		if forwarded, err := a.routeHost(w, r, r.URL.Query().Get("node")); forwarded || err != nil {
+			return err
+		}
 		return emptyResponse(w, a.store.audit(r.Context(), user, "drain_node", a.rooms.node.ID, nil, func() error {
 			return a.rooms.Drain(r.Context())
 		}))
@@ -183,6 +206,9 @@ func (a *API) registerAdminRoutes() {
 		return respond(w, seasons, err)
 	})
 	a.operator("GET /metrics", Operator, func(w http.ResponseWriter, r *http.Request, _ Identity) error {
+		if forwarded, err := a.routeHost(w, r, r.URL.Query().Get("node")); forwarded || err != nil {
+			return err
+		}
 		data, err := a.dashboard(r)
 		if err != nil {
 			return err
@@ -217,10 +243,12 @@ func (a *API) banHandler(w http.ResponseWriter, r *http.Request, user Identity) 
 		if err := a.store.banAccount(r.Context(), user, name, &until); err != nil {
 			return err
 		}
-		if err := a.matcher.Cancel(name); err != nil && !errors.Is(err, ErrConflict) {
+		eviction, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), time.Second)
+		defer cancel()
+		if err := a.matcher.Cancel(eviction, name); err != nil && !errors.Is(err, ErrConflict) {
 			return err
 		}
-		return a.rooms.EnforceBan(r.Context(), name, until)
+		return a.rooms.EnforceBan(eviction, name, until)
 	})
 	return emptyResponse(w, err)
 }

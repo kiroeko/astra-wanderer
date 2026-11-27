@@ -60,6 +60,9 @@ func (a *API) registerPartyRoutes() {
 		return nil
 	})
 	a.protect("POST /v1/parties/{party}/invites/{invite}/accept", func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		if forwarded, err := a.routeLobby(w, r); forwarded || err != nil {
+			return err
+		}
 		id := r.PathValue("party")
 		var party *Party
 		err := a.matcher.editParty(id, func() error {
@@ -81,6 +84,9 @@ func (a *API) registerPartyRoutes() {
 		return nil
 	})
 	a.protect("PATCH /v1/parties/{party}/members/me", func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		if forwarded, err := a.routeLobby(w, r); forwarded || err != nil {
+			return err
+		}
 		var body struct {
 			CharacterID string `json:"character_id"`
 			Ready       bool   `json:"ready"`
@@ -98,6 +104,9 @@ func (a *API) registerPartyRoutes() {
 		return nil
 	})
 	a.protect("DELETE /v1/parties/{party}/members/me", func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		if forwarded, err := a.routeLobby(w, r); forwarded || err != nil {
+			return err
+		}
 		id := r.PathValue("party")
 		if err := a.matcher.editParty(id, func() error {
 			return a.store.LeaveParty(r.Context(), user.ID, id)
@@ -107,11 +116,17 @@ func (a *API) registerPartyRoutes() {
 		w.WriteHeader(http.StatusNoContent)
 		return nil
 	})
-	a.protect("GET /v1/matchmaking/current", func(w http.ResponseWriter, _ *http.Request, user Identity) error {
-		writeJSON(w, http.StatusOK, a.matcher.Current(user.ID))
-		return nil
+	a.protect("GET /v1/matchmaking/current", func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		if forwarded, err := a.routeLobby(w, r); forwarded || err != nil {
+			return err
+		}
+		status, err := a.matcher.Current(r.Context(), user.ID)
+		return respond(w, status, err)
 	})
 	a.protect("POST /v1/matchmaking", func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		if forwarded, err := a.routeLobby(w, r); forwarded || err != nil {
+			return err
+		}
 		var request MatchRequest
 		if err := readJSON(w, r, &request); err != nil {
 			return err
@@ -123,8 +138,11 @@ func (a *API) registerPartyRoutes() {
 		writeJSON(w, http.StatusCreated, ticket)
 		return nil
 	})
-	a.protect("DELETE /v1/matchmaking/current", func(w http.ResponseWriter, _ *http.Request, user Identity) error {
-		if err := a.matcher.Cancel(user.ID); err != nil {
+	a.protect("DELETE /v1/matchmaking/current", func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		if forwarded, err := a.routeLobby(w, r); forwarded || err != nil {
+			return err
+		}
+		if err := a.matcher.Cancel(r.Context(), user.ID); err != nil {
 			return err
 		}
 		w.WriteHeader(http.StatusNoContent)

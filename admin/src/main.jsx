@@ -204,6 +204,8 @@ function Audit({ events, older, open }) {
 function Console({ session, logout, api }) {
   const [tab, setTab] = useState('overview');
   const [dashboard, setDashboard] = useState(null);
+  const [nodes, setNodes] = useState([]);
+  const [node, setNode] = useState('');
   const [people, setPeople] = useState([]);
   const [messages, setMessages] = useState([]);
   const [events, setEvents] = useState([]);
@@ -215,11 +217,13 @@ function Console({ session, logout, api }) {
   const [details, setDetails] = useState(null);
   const [busy, setBusy] = useState(false);
   const level = roleLevel[session.role] ?? 0;
+  const dashboardPath = node ? `/v1/admin/dashboard?node=${encoded(node)}` : '/v1/admin/dashboard';
 
   async function refresh(active = tab) {
     try {
-      const snapshot = await api('/v1/admin/dashboard');
+      const [snapshot, hosts] = await Promise.all([api(dashboardPath), api('/v1/admin/nodes')]);
       setDashboard(snapshot);
+      setNodes(hosts);
       if (active === 'accounts') setPeople(await api(`/v1/admin/accounts?search=${encoded(query)}`));
       if (active === 'chat') setMessages(await api('/v1/admin/chat'));
       if (active === 'seasons') setSeasons(await api(`/v1/admin/seasons/${encoded(mode)}`));
@@ -230,11 +234,15 @@ function Console({ session, logout, api }) {
   useEffect(() => {
     refresh();
     const interval = setInterval(async () => {
-      try { setDashboard(await api('/v1/admin/dashboard')); }
+      try {
+        const [snapshot, hosts] = await Promise.all([api(dashboardPath), api('/v1/admin/nodes')]);
+        setDashboard(snapshot);
+        setNodes(hosts);
+      }
       catch (error) { setNotice({ error: true, text: error.message }); }
     }, 5500);
     return () => clearInterval(interval);
-  }, [tab, query, mode, api]);
+  }, [tab, query, mode, dashboardPath, api]);
 
   async function confirm() {
     if (!confirmation || busy) return;
@@ -267,9 +275,13 @@ function Console({ session, logout, api }) {
     </aside>
     <main className="mainpane"><header className="topbar"><div><h1>{navigation.find(([key]) => key === tab)?.[1]}</h1>
       <Badge tone={dashboard?.draining ? 'amber' : dashboard ? 'green' : 'neutral'}>{dashboard?.draining ? '节点排空' : dashboard ? '节点运行中' : '连接待确认'}</Badge></div>
-      <div className="button-row"><button className="secondary" onClick={() => refresh()}><RefreshCw size={16} />刷新</button>
+      <div className="button-row">{nodes.length > 1 && <select aria-label="房间宿主" value={node || dashboard?.node.id || ''}
+        onChange={(event) => { setDashboard(null); setNode(event.target.value); }}>
+        {nodes.map((host) => <option key={host.id} value={host.id}>{host.id}</option>)}
+      </select>}<button className="secondary" onClick={() => refresh()}><RefreshCw size={16} />刷新</button>
         {level >= 2 && dashboard && !dashboard.draining && <button className="secondary" onClick={() => setConfirmation({ title: '排空节点',
-          target: `${dashboard.node.id} 停止创建房间和发放新席位`, path: '/v1/admin/node/drain', method: 'POST' })}>排空节点</button>}</div></header>
+          target: `${dashboard.node.id} 停止创建房间和发放新席位`,
+          path: `/v1/admin/node/drain?node=${encoded(dashboard.node.id)}`, method: 'POST' })}>排空节点</button>}</div></header>
       <div className="content">
         {notice && <div className={`notice ${notice.error ? 'error' : 'success'}`} role={notice.error ? 'alert' : 'status'}>
           {notice.error ? <CircleAlert size={18} /> : <ShieldCheck size={18} />}{notice.text}<button className="icon-button" onClick={() => setNotice(null)} aria-label="关闭提示"><X size={16} /></button>

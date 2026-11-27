@@ -185,15 +185,23 @@ static void CheckUdp(string address)
     }
 }
 
-static async Task CheckBackendAsync(string origin)
+static async Task CheckBackendAsync(string origin, string? roomHost)
 {
     using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
     var stop = timeout.Token;
-    using var first = new BackendClient(origin);
+    using var first = new BackendClient(roomHost ?? origin);
     using var second = new BackendClient(origin);
     var firstCharacter = await SignIn(first, "玛琳");
     var secondCharacter = await SignIn(second, "领航员");
     var room = await first.CreateRoomAsync("Godot 客户端联机测试", "arena", false, stop);
+    if (roomHost is not null)
+    {
+        Check(room.Node.Api == roomHost && (await second.RoomsAsync(stop)).Any(item => item.Id == room.Id),
+            "The lobby did not list the room on the other process.");
+        var grant = await second.ReserveAsync(room.Id, secondCharacter.Id, stop);
+        Check(grant.Room.Node.Udp == room.Node.Udp, "A proxied reservation returned the wrong UDP listener.");
+        await second.LeaveAsync(room.Id, secondCharacter.Id, stop);
+    }
     var party = await first.CreatePartyAsync(2, stop);
     await first.InviteAsync(party.Id, second.Session!.Id, stop);
     var invite = (await second.PartyInvitesAsync(stop)).Single();
@@ -248,6 +256,7 @@ static async Task CheckBackendAsync(string origin)
 
     await first.LeaveAsync(room.Id, firstCharacter.Id, stop);
     await second.LeaveAsync(room.Id, secondCharacter.Id, stop);
+    Check((await second.CurrentMatchAsync(stop)).State == "idle", "An explicitly released seat kept its match ticket.");
     var empty = (await first.RoomsAsync(stop)).Single(item => item.Id == room.Id);
     Check(empty.Connected + empty.Reserved + empty.Reconnecting == 0, "Managed leaves did not release both seats.");
     await first.CloseRoomAsync(room.Id, stop);
@@ -302,5 +311,5 @@ static async Task CheckBackendAsync(string origin)
 CheckTimelines();
 if (args.Length == 2 && args[0] == "udp")
     CheckUdp(args[1]);
-if (args.Length == 2 && args[0] == "backend")
-    await CheckBackendAsync(args[1]);
+if (args.Length is 2 or 3 && args[0] == "backend")
+    await CheckBackendAsync(args[1], args.Length == 3 ? args[2] : null);

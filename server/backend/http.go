@@ -77,6 +77,7 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 	api.registerSocialRoutes()
 	api.registerLeaderboardRoutes()
 	api.registerAdminRoutes()
+	api.registerHostRoutes()
 	api.handle("GET /healthz", func(w http.ResponseWriter, _ *http.Request) error {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 		return nil
@@ -93,11 +94,23 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 }
 
 func (a *API) Maintain(ctx context.Context) {
+	if d := a.rooms.directory; d != nil {
+		if err := d.renew(ctx); err != nil {
+			a.logger.Error("Room host lease renewal failed", "error", err)
+		}
+	}
+	if err := a.rooms.Reap(ctx); err != nil {
+		a.logger.Error("Room cleanup delayed", "error", err)
+	}
+	if err := a.rooms.refreshDirectory(ctx); err != nil {
+		a.logger.Error("Room directory update delayed", "error", err)
+	}
 	if err := a.FlushRewards(ctx); err != nil {
 		a.logger.Error("Reward settlement delayed", "error", err)
 	}
-	a.rooms.Reap()
-	a.matcher.Tick(ctx)
+	if a.rooms.directory == nil || a.rooms.node.ID == a.rooms.directory.lobby {
+		a.matcher.Tick(ctx)
+	}
 }
 
 func (a *API) FlushRewards(ctx context.Context) error {
@@ -262,11 +275,11 @@ func (a *API) registerRoomRoutes() {
 		return nil
 	})
 	a.protect("GET /v1/rooms", func(w http.ResponseWriter, r *http.Request, user Identity) error {
-		writeJSON(w, http.StatusOK, a.rooms.List(user.ID, r.URL.Query().Get("mode"), false))
-		return nil
+		rooms, err := a.rooms.browse(r.Context(), user.ID, r.URL.Query().Get("mode"))
+		return respond(w, rooms, err)
 	})
 	a.protect("GET /v1/rooms/{room}", func(w http.ResponseWriter, r *http.Request, _ Identity) error {
-		room, err := a.rooms.Get(r.PathValue("room"))
+		room, err := a.rooms.lookup(r.Context(), r.PathValue("room"))
 		if err != nil {
 			return err
 		}
@@ -278,7 +291,7 @@ func (a *API) registerRoomRoutes() {
 		if err := readJSON(w, r, &input); err != nil {
 			return err
 		}
-		room, err := a.rooms.Create(user.ID, input, r.Header.Get("Idempotency-Key"))
+		room, err := a.rooms.Create(r.Context(), user.ID, input, r.Header.Get("Idempotency-Key"))
 		if err != nil {
 			return err
 		}
@@ -286,6 +299,9 @@ func (a *API) registerRoomRoutes() {
 		return nil
 	})
 	a.protect("POST /v1/rooms/{room}/reservations", func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		if forwarded, err := a.routeRoom(w, r, r.PathValue("room")); forwarded || err != nil {
+			return err
+		}
 		var input struct {
 			Character string `json:"character_id"`
 		}
@@ -304,6 +320,9 @@ func (a *API) registerRoomRoutes() {
 		return nil
 	})
 	a.protect("DELETE /v1/rooms/{room}/members/{character}", func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		if forwarded, err := a.routeRoom(w, r, r.PathValue("room")); forwarded || err != nil {
+			return err
+		}
 		character, err := a.store.Character(r.Context(), user.ID, r.PathValue("character"))
 		if err != nil {
 			return err
@@ -316,7 +335,10 @@ func (a *API) registerRoomRoutes() {
 		return nil
 	})
 	a.protect("DELETE /v1/rooms/{room}", func(w http.ResponseWriter, r *http.Request, user Identity) error {
-		if err := a.rooms.Close(r.PathValue("room"), user.ID, false); err != nil {
+		if forwarded, err := a.routeRoom(w, r, r.PathValue("room")); forwarded || err != nil {
+			return err
+		}
+		if err := a.rooms.Close(r.Context(), r.PathValue("room"), user.ID, false); err != nil {
 			return err
 		}
 		w.WriteHeader(http.StatusNoContent)
@@ -365,6 +387,8 @@ func (a *API) writeError(w http.ResponseWriter, pattern string, err error) {
 		status, code = http.StatusConflict, "room_locked"
 	case errors.Is(err, errRateLimited), errors.Is(err, netcode.ErrRoomBusy):
 		status, code = http.StatusTooManyRequests, "busy"
+	case errors.Is(err, errHostUnavailable):
+		status, code = http.StatusServiceUnavailable, "host_unavailable"
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		status, code = http.StatusServiceUnavailable, "timeout"
 	default:

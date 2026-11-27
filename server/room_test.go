@@ -64,14 +64,14 @@ func (w *testWorld) Step(input TickInput, history History) (Frame, error) {
 	return frame, nil
 }
 
-func enqueue(t *testing.T, room *Room, p *peer, principal string, packet *wire.Packet) {
+func enqueue(t testing.TB, room *Room, p *peer, principal string, packet *wire.Packet) {
 	t.Helper()
 	if !room.submit(roomInput{peer: p, packet: packet, admission: Admission{Principal: principal}}) {
 		t.Fatal("room rejected inbox input")
 	}
 }
 
-func advanceTest(t *testing.T, room *Room, count int) {
+func advanceTest(t testing.TB, room *Room, count int) {
 	t.Helper()
 	for range count {
 		if err := room.advance(); err != nil {
@@ -80,7 +80,7 @@ func advanceTest(t *testing.T, room *Room, count int) {
 	}
 }
 
-func recvTest(t *testing.T, p *peer) *wire.Packet {
+func recvTest(t testing.TB, p *peer) *wire.Packet {
 	t.Helper()
 	select {
 	case data := <-p.reliable:
@@ -95,7 +95,7 @@ func recvTest(t *testing.T, p *peer) *wire.Packet {
 	}
 }
 
-func joinTest(t *testing.T, room *Room, id Connection, principal string, token []byte) (*peer, *wire.Welcome) {
+func joinTest(t testing.TB, room *Room, id Connection, principal string, token []byte) (*peer, *wire.Welcome) {
 	t.Helper()
 	p := newPeer(id, room.config.ReliableQueueSize)
 	enqueue(t, room, p, principal, &wire.Packet{Body: &wire.Packet_Join{Join: &wire.Join{
@@ -304,5 +304,25 @@ func TestEightPlayersAndBoundedQueues(t *testing.T) {
 	}
 	if !peers[0].gone.Load() || peers[1].gone.Load() {
 		t.Fatal("congestion was not isolated to the slow connection")
+	}
+}
+
+func BenchmarkRoomTickEightPlayers(b *testing.B) {
+	config := DefaultRoomConfig()
+	room, err := newRoom("capacity", RoomOptions{Config: config, NewWorld: makeTestWorld,
+		VisibleActor: func(receiver, other ActorState) bool { return receiver.Space == other.Space },
+	})
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer room.finish(nil)
+	for index := 1; index <= config.MaxPlayers; index++ {
+		joinTest(b, room, Connection(index), fmt.Sprintf("player-%d", index), nil)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		if err := room.advance(); err != nil {
+			b.Fatal(err)
+		}
 	}
 }

@@ -56,6 +56,8 @@ type Server struct {
 	closeErr error
 }
 
+func (s *Server) MaxRooms() int { return s.config.MaxRooms }
+
 // NewServer takes ownership of transport on success.
 func NewServer(transport Transport, config ServerConfig) (*Server, error) {
 	validAdmissionMode := config.RequireReservations != (config.Authorize != nil)
