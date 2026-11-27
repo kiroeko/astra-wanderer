@@ -29,7 +29,7 @@ func TestBackendHTTPAndManagedUDP(t *testing.T) {
 	if dsn == "" || dll == "" {
 		t.Skip("build astra_native.dll and run server/scripts/test_mysql.py")
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	store, err := backend.OpenStore(ctx, dsn)
 	if err != nil {
@@ -59,12 +59,16 @@ func TestBackendHTTPAndManagedUDP(t *testing.T) {
 	address := fmt.Sprintf("127.0.0.1:%d", transport.Port())
 	arena := netcode.DefaultRoomConfig()
 	arena.MaxPlayers = ArenaPlayerCapacity
+	rewards := backend.NewRewardQueue()
 	rooms, err := backend.NewRooms(network, backend.Node{ID: "test", UDP: address, API: "http://127.0.0.1", DirectIP: true},
-		[]backend.Mode{{Key: "arena", Options: netcode.RoomOptions{Config: arena, NewWorld: lib.NewArena}}})
+		[]backend.Mode{{Key: "arena", Options: netcode.RoomOptions{
+			Config: arena, NewWorld: lib.NewArena,
+			ObserveEvents: rewards.OnDefeat("arena", ArenaDefeatedEvent, ArenaNPC, 25, backend.ItemStack{Key: "arena-medal", Quantity: 1}),
+		}}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	api, err := backend.NewAPI(store, rooms, backend.APIOptions{Templates: []backend.CharacterTemplate{{
+	api, err := backend.NewAPI(store, rooms, backend.APIOptions{Rewards: rewards, Templates: []backend.CharacterTemplate{{
 		Key: "vanguard", Name: "海军先锋", Initial: json.RawMessage(`{"level":1}`),
 	}}})
 	if err != nil {
@@ -221,7 +225,24 @@ func TestBackendHTTPAndManagedUDP(t *testing.T) {
 		t.Fatal("players from the queue did not match into the same room")
 	}
 	if client := os.Getenv("ASTRA_CLIENT_TEST_DLL"); client != "" {
+		settlement, stop := context.WithCancel(ctx)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			ticker := time.NewTicker(100 * time.Millisecond)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-settlement.Done():
+					return
+				case <-ticker.C:
+					api.Maintain(settlement)
+				}
+			}
+		}()
 		output, err := exec.CommandContext(ctx, "dotnet", client, "backend", host.URL).CombinedOutput()
+		stop()
+		<-done
 		t.Logf("%s", output)
 		if err != nil {
 			t.Fatal(err)

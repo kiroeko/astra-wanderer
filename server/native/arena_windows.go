@@ -18,6 +18,7 @@ const (
 	ArenaRestart        = 3
 	ArenaNPC            = netcode.ActorID(1 << 31)
 	ArenaPlayerCapacity = 2
+	ArenaDefeatedEvent  = 4
 )
 
 type fighterView struct {

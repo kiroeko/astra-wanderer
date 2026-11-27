@@ -23,6 +23,17 @@ type RoomOptions struct {
 	// Record receives the replay header, every applied tick and a footer on clean shutdown.
 	// Writes are synchronous. The caller owns the writer and its lifecycle.
 	Record io.Writer
+	// ObserveEvents may enqueue trusted gameplay effects. It runs in the room
+	// loop and must complete without blocking I/O or modifying the frame.
+	ObserveEvents func(RoomEvents) error
+}
+
+type RoomEvents struct {
+	Room    string
+	Epoch   uint64
+	Tick    Tick
+	Members []RoomMember
+	Events  []WorldEvent
 }
 
 type roomInput struct {
@@ -54,6 +65,7 @@ type Room struct {
 	world   World
 	inbox   chan roomInput
 	journal *journalWriter
+	observe func(RoomEvents) error
 	done    chan struct{}
 	err     atomic.Pointer[error]
 	cancel  context.CancelFunc // The server registry owns this field.
@@ -95,7 +107,7 @@ func newRoom(name string, options RoomOptions) (*Room, error) {
 	room := &Room{
 		name: name, epoch: epoch, config: options.Config,
 		latest: newHistory(options.Config.RewindTicks, initial),
-		world:  world, inbox: make(chan roomInput, options.Config.InboxSize), journal: journal,
+		world:  world, inbox: make(chan roomInput, options.Config.InboxSize), journal: journal, observe: options.ObserveEvents,
 		done: make(chan struct{}), control: make(chan func(*TickInput), 64),
 		nextActor: 1, seats: make(map[ActorID]*seat), byPeer: make(map[*peer]*seat),
 		byToken: make(map[[resumeTokenBytes]byte]*seat), identities: make(map[string]*seat),
@@ -321,6 +333,12 @@ func (r *Room) advance() error {
 	}
 	r.tick = input.Tick
 	r.latest.append(r.tick, frame)
+	r.updateOccupancy()
+	if r.observe != nil && len(frame.Events) != 0 {
+		if err := r.observe(RoomEvents{Room: r.name, Epoch: r.epoch, Tick: r.tick, Members: r.Members(), Events: frame.Events}); err != nil {
+			return fmt.Errorf("observe events at tick %d: %w", r.tick, err)
+		}
+	}
 	for i, command := range input.Commands {
 		code := wire.ResultCode_RESULT_CODE_REJECTED
 		if frame.CommandApplied[i] {
@@ -329,7 +347,6 @@ func (r *Room) advance() error {
 		r.resolve(r.seats[command.Actor], command.Sequence, r.tick, code)
 	}
 	r.publish(ids, frame)
-	r.updateOccupancy()
 	return nil
 }
 

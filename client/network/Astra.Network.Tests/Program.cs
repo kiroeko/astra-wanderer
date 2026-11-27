@@ -187,7 +187,7 @@ static void CheckUdp(string address)
 
 static async Task CheckBackendAsync(string origin)
 {
-    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
     var stop = timeout.Token;
     using var first = new BackendClient(origin);
     using var second = new BackendClient(origin);
@@ -220,6 +220,32 @@ static async Task CheckBackendAsync(string origin)
     await WaitForClients();
     Check(a.ActorId == firstActor, "Managed client lost its seat on reconnect.");
 
+    const uint dummy = 1U << 31;
+    a.TryQueueAction(2, [], out _);
+    while (StateOf(a, dummy).Health > 0)
+    {
+        stop.ThrowIfCancellationRequested();
+        Fight(a);
+        Fight(b);
+        await Task.Delay(5, stop);
+    }
+
+    BackendInventory bag;
+    do
+    {
+        stop.ThrowIfCancellationRequested();
+        a.Update();
+        b.Update();
+        bag = await first.InventoryAsync(firstCharacter.Id, stop);
+        if (bag.Gold == 0)
+            await Task.Delay(80, stop);
+    } while (bag.Gold == 0);
+    Check(bag.Gold == 25 && bag.Items is [{ Key: "arena-medal", Quantity: 1 }],
+        "The arena payout was absent or duplicated.");
+    var teammateBag = await second.InventoryAsync(secondCharacter.Id, stop);
+    Check(teammateBag.Gold == 25 && teammateBag.Items is [{ Key: "arena-medal", Quantity: 1 }],
+        "The co-op payout did not include both players.");
+
     await first.LeaveAsync(room.Id, firstCharacter.Id, stop);
     await second.LeaveAsync(room.Id, secondCharacter.Id, stop);
     var empty = (await first.RoomsAsync(stop)).Single(item => item.Id == room.Id);
@@ -230,7 +256,22 @@ static async Task CheckBackendAsync(string origin)
     await second.LeavePartyAsync(party.Id, stop);
     await first.LogoutAsync(stop);
     await second.LogoutAsync(stop);
-    Console.WriteLine("C# registration, character selection, party matching, UDP join, reconnect and leave passed.");
+    Console.WriteLine("C# registration, party matching, UDP reconnect, victory settlement and leave passed.");
+
+    static void Fight(GameClient client)
+    {
+        const uint npc = 1U << 31;
+        var player = StateOf(client, client.ActorId);
+        var target = StateOf(client, npc);
+        var x = target.Position.X - player.Position.X;
+        var z = target.Position.Z - player.Position.Z;
+        var inRange = (long)x * x + (long)z * z <= 650L * 650L;
+        if (inRange && client.PendingActions == 0 && player.Health > 0 &&
+            player.AttackImpactTick == 0 && player.AttackReadyTick <= client.LatestTick)
+            client.TryQueueAction(1, [], out _);
+        var movement = inRange ? default : new MoveDirection(Math.Sign(x), Math.Sign(z));
+        client.Update(movement);
+    }
 
     async Task<BackendCharacter> SignIn(BackendClient backend, string name)
     {

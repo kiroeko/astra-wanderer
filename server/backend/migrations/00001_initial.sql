@@ -81,3 +81,61 @@ CREATE TABLE IF NOT EXISTS party_invites (
     FOREIGN KEY (inviter_id) REFERENCES accounts(id),
     FOREIGN KEY (target_id) REFERENCES accounts(id)
 ) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS wallets (
+    character_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+    gold BIGINT NOT NULL DEFAULT 0,
+    FOREIGN KEY (character_id) REFERENCES characters(id),
+    CHECK (gold BETWEEN 0 AND 1000000000000)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS item_stacks (
+    character_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    item_key VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    quantity BIGINT NOT NULL,
+    PRIMARY KEY (character_id, item_key),
+    FOREIGN KEY (character_id) REFERENCES characters(id),
+    CHECK (quantity BETWEEN 0 AND 1000000000000)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS battle_results (
+    id VARCHAR(160) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+    room_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    room_epoch BIGINT UNSIGNED NOT NULL,
+    tick BIGINT UNSIGNED NOT NULL,
+    mode_key VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    digest BINARY(32) NOT NULL,
+    committed_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS battle_rewards (
+    result_id VARCHAR(160) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    character_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    gold BIGINT NOT NULL,
+    item_key VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    quantity BIGINT NOT NULL,
+    PRIMARY KEY (result_id, character_id),
+    INDEX battle_rewards_character (character_id, result_id),
+    FOREIGN KEY (result_id) REFERENCES battle_results(id),
+    FOREIGN KEY (character_id) REFERENCES characters(id)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS trade_offers (
+    id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+    seller_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    buyer_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    item_key VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    quantity BIGINT NOT NULL,
+    price BIGINT NOT NULL,
+    status VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT 'open',
+    request_id VARCHAR(96) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    expires_at DATETIME(6) NOT NULL,
+    created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    UNIQUE KEY trade_seller_request (seller_id, request_id),
+    INDEX trades_for_buyer (buyer_id, created_at),
+    INDEX trades_for_seller (seller_id, created_at),
+    FOREIGN KEY (seller_id) REFERENCES characters(id),
+    FOREIGN KEY (buyer_id) REFERENCES characters(id),
+    CHECK (status IN ('open', 'accepted', 'cancelled')),
+    CHECK (quantity > 0 AND price >= 0 AND seller_id <> buyer_id)
+) ENGINE=InnoDB;

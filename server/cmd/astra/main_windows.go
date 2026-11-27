@@ -179,15 +179,20 @@ func serve(args []string, logger *slog.Logger) error {
 	}
 	arena := netcode.DefaultRoomConfig()
 	arena.MaxPlayers = native.ArenaPlayerCapacity
+	rewards := backend.NewRewardQueue()
 	rooms, err := backend.NewRooms(network, backend.Node{
 		ID: *nodeID, API: *publicAPI, UDP: *publicUDP, DirectIP: allowDirect,
-	}, []backend.Mode{{Key: "arena", Options: netcode.RoomOptions{Config: arena, NewWorld: library.NewArena}}})
+	}, []backend.Mode{{Key: "arena", Options: netcode.RoomOptions{
+		Config: arena, NewWorld: library.NewArena,
+		ObserveEvents: rewards.OnDefeat("arena", native.ArenaDefeatedEvent, native.ArenaNPC, 25, backend.ItemStack{Key: "arena-medal", Quantity: 1}),
+	}}})
 	if err != nil {
 		return err
 	}
 	api, err := backend.NewAPI(store, rooms, backend.APIOptions{
 		AdminOrigin: *adminOrigin, Logger: logger,
 		Templates: []backend.CharacterTemplate{{Key: "vanguard", Name: "海军先锋", Initial: json.RawMessage(`{"level":1}`)}},
+		Rewards:   rewards,
 	})
 	if err != nil {
 		return err
@@ -255,6 +260,9 @@ func supervise(logger *slog.Logger, server *http.Server, listener net.Listener, 
 	if networkDone != nil {
 		result = errors.Join(result, <-networkDone)
 	}
+	settle, finishSettlement := context.WithTimeout(context.Background(), 5*time.Second)
+	defer finishSettlement()
+	result = errors.Join(result, api.FlushRewards(settle))
 	if httpDone != nil {
 		if err := <-httpDone; !errors.Is(err, http.ErrServerClosed) {
 			result = errors.Join(result, err)

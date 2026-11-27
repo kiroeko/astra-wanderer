@@ -20,7 +20,7 @@ React 运营台是独立的 `admin/` 项目，通过 Go 提供的管理 HTTP API
 - [x] Godot 账号大厅、登录选角、创建或加入同一 UDP 房间、掉线重连和主动离开
 - [x] Godot 组队、队伍匹配和整队入房
 - [x] 队伍邀请和在线状态、单人及队伍排队与取消
-- [ ] 背包、交易、权威战斗奖励、重启恢复和重复请求测试
+- [x] 背包、交易、权威战斗奖励、重启恢复和重复请求测试
 - [ ] 好友、屏蔽、聊天和可重试通知
 - [ ] 排行榜、赛季和分页查询
 - [ ] React 运营台、管理权限、审计、健康检查、指标和停服排空
@@ -44,3 +44,5 @@ go run ./cmd/astra serve
 HTTP 使用 `/v1`。客户端注册 `POST /v1/accounts`，用 `POST /v1/sessions` 登录，再以 `Authorization: Bearer <access_token>` 调用角色和房间接口。用 `GET /v1/templates` 查询可用角色模板，用 `POST /v1/characters` 创建并用 `GET /v1/characters` 选角色。`GET /v1/rooms` 列出房间，`POST /v1/rooms` 新建房间。`POST /v1/rooms/{room}/reservations` 接受 `character_id`，返回 UDP 地址、房间 ID 和 Base64URL 票据。UDP `Join.ticket` 使用解码后的原始字节。主动离房通过 `DELETE /v1/rooms/{room}/members/{character}`，断线则沿用 UDP 重连凭证。HTTP 可用性检查使用 `/healthz` 和 `/readyz`。持久化格式见 [数据协议](DATA.md)。
 
 队伍和邀请保存在 MySQL。客户端用 `POST /v1/presence` 续期在线状态，未续期的会话在 45 秒后离线。队长可通过 `POST /v1/matchmaking` 提交已选角色、在线且准备好的整队。给出 `room_id` 时整队预留指定房间，留空时按玩法等候玩家或其他队伍。队员各自通过 `GET /v1/matchmaking/current` 取自己的票据。排队阶段可取消，匹配成功后按普通房间规则离开。
+
+演武场根据 C++ 权威击倒事件发放金币和徽章。房间 ID、`epoch` 与结算 tick 组成结果 ID。一次事务写入收据并更新所有获奖角色的余额和道具。客户端通过角色的 `/inventory`、`/rewards` 查看已确认的结果。交易使用角色的 `/trades` 发起报价，目标角色所属账号可接受，发起者可取消。报价请求需要 `Idempotency-Key`。接受交易在同一事务里转移道具和金币。
