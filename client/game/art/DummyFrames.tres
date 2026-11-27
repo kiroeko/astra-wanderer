@@ -1,0 +1,16 @@
+[gd_resource type="SpriteFrames" load_steps=3 format=3]
+
+[ext_resource type="Texture2D" path="res://art/sparring-dummy.png" id="1"]
+
+[sub_resource type="AtlasTexture" id="Dummy_S"]
+atlas = ExtResource("1")
+region = Rect2(215, 98, 822, 1060)
+filter_clip = true
+
+[resource]
+animations = [{
+"frames": [{"duration": 1.0, "texture": SubResource("Dummy_S")}],
+"loop": true,
+"name": &"idle_s",
+"speed": 6.0
+}]

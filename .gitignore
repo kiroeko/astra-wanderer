@@ -3,3 +3,7 @@
 /server/out/
 /client/network/**/bin/
 /client/network/**/obj/
+/client/game/.godot/
+/client/game/bin/
+/client/game/obj/
+/client/game/native/*.dll

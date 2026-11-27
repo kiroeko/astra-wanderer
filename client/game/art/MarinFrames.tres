@@ -1,0 +1,86 @@
+[gd_resource type="SpriteFrames" load_steps=10 format=3]
+
+[ext_resource type="Texture2D" path="res://art/marin-directions.png" id="1"]
+
+[sub_resource type="AtlasTexture" id="Marin_S"]
+atlas = ExtResource("1")
+region = Rect2(68, 32, 288, 432)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="Marin_SW"]
+atlas = ExtResource("1")
+region = Rect2(417, 32, 288, 432)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="Marin_W"]
+atlas = ExtResource("1")
+region = Rect2(792, 32, 288, 432)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="Marin_NW"]
+atlas = ExtResource("1")
+region = Rect2(1175, 32, 288, 432)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="Marin_N"]
+atlas = ExtResource("1")
+region = Rect2(59, 547, 288, 432)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="Marin_NE"]
+atlas = ExtResource("1")
+region = Rect2(438, 547, 288, 432)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="Marin_E"]
+atlas = ExtResource("1")
+region = Rect2(830, 547, 288, 432)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="Marin_SE"]
+atlas = ExtResource("1")
+region = Rect2(1212, 547, 288, 432)
+filter_clip = true
+
+[resource]
+animations = [{
+"frames": [{"duration": 1.0, "texture": SubResource("Marin_S")}],
+"loop": true,
+"name": &"idle_s",
+"speed": 6.0
+}, {
+"frames": [{"duration": 1.0, "texture": SubResource("Marin_SW")}],
+"loop": true,
+"name": &"idle_sw",
+"speed": 6.0
+}, {
+"frames": [{"duration": 1.0, "texture": SubResource("Marin_W")}],
+"loop": true,
+"name": &"idle_w",
+"speed": 6.0
+}, {
+"frames": [{"duration": 1.0, "texture": SubResource("Marin_NW")}],
+"loop": true,
+"name": &"idle_nw",
+"speed": 6.0
+}, {
+"frames": [{"duration": 1.0, "texture": SubResource("Marin_N")}],
+"loop": true,
+"name": &"idle_n",
+"speed": 6.0
+}, {
+"frames": [{"duration": 1.0, "texture": SubResource("Marin_NE")}],
+"loop": true,
+"name": &"idle_ne",
+"speed": 6.0
+}, {
+"frames": [{"duration": 1.0, "texture": SubResource("Marin_E")}],
+"loop": true,
+"name": &"idle_e",
+"speed": 6.0
+}, {
+"frames": [{"duration": 1.0, "texture": SubResource("Marin_SE")}],
+"loop": true,
+"name": &"idle_se",
+"speed": 6.0
+}]

@@ -1,0 +1,141 @@
+using Astra.Network;
+using Godot;
+
+namespace Astra.Game;
+
+public partial class ArenaHud : Control
+{
+    internal event Action? ConnectRequested;
+    internal event Action? LeaveRequested;
+    internal event Action? AttackRequested;
+    internal event Action? BuffRequested;
+
+    private Control _shade = null!;
+    private Control _connection = null!;
+    private Control _arena = null!;
+    private LineEdit _address = null!;
+    private LineEdit _room = null!;
+    private LineEdit _ticket = null!;
+    private Button _connect = null!;
+    private Button _melee = null!;
+    private Button _buff = null!;
+    private Label _message = null!;
+    private Label _roomStatus = null!;
+    private ProgressBar _playerHealth = null!;
+    private Label _playerHealthLabel = null!;
+    private ProgressBar _targetHealth = null!;
+    private Label _targetHealthLabel = null!;
+    private Label _feedback = null!;
+    private Control _outcome = null!;
+    private Label _outcomeLabel = null!;
+    private double _feedbackRemaining;
+    private string _activeRoom = "";
+    private int _lastLatency;
+
+    internal string Address
+    {
+        get => _address.Text;
+        set => _address.Text = value;
+    }
+
+    internal string Room => _room.Text;
+    internal string Ticket => _ticket.Text;
+
+    public override void _Ready()
+    {
+        _shade = GetNode<Control>("%ConnectionShade");
+        _connection = GetNode<Control>("%Connection");
+        _arena = GetNode<Control>("%ArenaHud");
+        _address = GetNode<LineEdit>("%Address");
+        _room = GetNode<LineEdit>("%Room");
+        _ticket = GetNode<LineEdit>("%Ticket");
+        _connect = GetNode<Button>("%Connect");
+        _melee = GetNode<Button>("%Melee");
+        _buff = GetNode<Button>("%Buff");
+        _message = GetNode<Label>("%ConnectionMessage");
+        _roomStatus = GetNode<Label>("%RoomStatusLabel");
+        _playerHealth = GetNode<ProgressBar>("%PlayerHealth");
+        _playerHealthLabel = GetNode<Label>("%PlayerHealthLabel");
+        _targetHealth = GetNode<ProgressBar>("%TargetHealth");
+        _targetHealthLabel = GetNode<Label>("%TargetHealthLabel");
+        _feedback = GetNode<Label>("%Feedback");
+        _outcome = GetNode<Control>("%Outcome");
+        _outcomeLabel = GetNode<Label>("%OutcomeLabel");
+
+        _connect.Pressed += () => ConnectRequested?.Invoke();
+        GetNode<Button>("%Leave").Pressed += () => LeaveRequested?.Invoke();
+        _melee.Pressed += () => AttackRequested?.Invoke();
+        _buff.Pressed += () => BuffRequested?.Invoke();
+        foreach (var field in new[] { _address, _room, _ticket })
+            field.TextSubmitted += _ => ConnectRequested?.Invoke();
+    }
+
+    internal void ShowConnection(string message, bool busy, bool resume)
+    {
+        _arena.Hide();
+        _feedback.Hide();
+        _shade.Show();
+        _connection.Show();
+        _message.Text = message;
+        _connect.Text = busy ? "连接中…" : resume ? "重新连接" : "进入房间";
+        _connect.Disabled = busy;
+        _address.Editable = _room.Editable = _ticket.Editable = !busy;
+    }
+
+    internal void ShowArena(string room)
+    {
+        _connection.Hide();
+        _shade.Hide();
+        _outcome.Hide();
+        _activeRoom = room;
+        _lastLatency = -1;
+        UpdateLatency(0);
+        _arena.Show();
+    }
+
+    internal void UpdatePlayer(ActorState state) => UpdateHealth(_playerHealth, _playerHealthLabel, state);
+    internal void UpdateTarget(ActorState state) => UpdateHealth(_targetHealth, _targetHealthLabel, state);
+
+    internal void SetMeleeEnabled(bool enabled) => _melee.Disabled = !enabled;
+    internal void SetBuffEnabled(bool enabled) => _buff.Disabled = !enabled;
+
+    internal void UpdateLatency(double milliseconds)
+    {
+        var rounded = (int)Math.Round(milliseconds);
+        if (rounded == _lastLatency)
+            return;
+        _lastLatency = rounded;
+        _roomStatus.Text = rounded > 0 ? $"{_activeRoom} · {rounded} ms" : _activeRoom;
+    }
+
+    internal void ShowFeedback(string text)
+    {
+        _feedback.Text = text;
+        _feedback.Show();
+        _feedbackRemaining = 1.6;
+    }
+
+    internal void TickFeedback(double delta)
+    {
+        if (!_feedback.Visible)
+            return;
+        _feedbackRemaining -= delta;
+        if (_feedbackRemaining <= 0)
+            _feedback.Hide();
+    }
+
+    internal void ShowOutcome(string text)
+    {
+        _outcomeLabel.Text = text;
+        _outcome.Show();
+    }
+
+    private static void UpdateHealth(ProgressBar bar, Label label, ActorState state)
+    {
+        if (bar.Value == state.Health && bar.MaxValue == state.MaxHealth)
+            return;
+        bar.MaxValue = Math.Max(1, state.MaxHealth);
+        bar.Value = state.Health;
+        label.Text = $"{state.Health} / {state.MaxHealth}";
+    }
+}

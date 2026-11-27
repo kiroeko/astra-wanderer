@@ -1,6 +1,6 @@
 # Astra Wanderer
 
-Astra Wanderer 是一个开发中的 2D 开放世界多人角色扮演游戏。当前原型聚焦即时战斗，已在 Windows x64 上验证玩家与 NPC 的对打、UDP 状态同步以及 Godot C# 接入。
+Astra Wanderer 是一个开发中的 2D 开放世界多人角色扮演游戏。当前原型在 Windows x64 上运行 Godot 港湾演武场，可以进房、八方向移动，并与 NPC 即时对打。
 
 ## 仓库目录
 
@@ -8,7 +8,7 @@ Astra Wanderer 是一个开发中的 2D 开放世界多人角色扮演游戏。�
 | --- | --- |
 | [`simulation/`](simulation/) | 客户端与服务端共用的 C++20 游戏规则库。负责角色属性、Buff、NPC 行为树、移动和战斗结算。 |
 | [`server/`](server/) | Go 服务端。维护房间、会话、权威 tick、指令确认和战斗录制。`server/bridge/` 把模拟库和 GameNetworkingSockets 构建成两端都可加载的 `astra_native.dll`。 |
-| [`client/`](client/) | Godot C# 客户端代码。目前包含联网库和测试，负责发送输入、本机移动预测、权威校正和远端插值。 |
+| [`client/`](client/) | Godot 游戏客户端与 C# 联网库。包含演武场、角色素材、HUD，以及本机预测、权威校正和远端插值。 |
 | [`network/`](network/) | 两端共用的 Protobuf v1 消息定义、时序约定和代码生成脚本。Go 和 C# 的消息类型从同一份协议生成。 |
 
 客户端通过 UDP 发送输入。Go 房间按 tick 调用 C++ 模拟，再向客户端发送权威快照和战斗事件。客户端同时用共享的 C++ 位移规则预测本机角色。
@@ -17,7 +17,7 @@ Astra Wanderer 是一个开发中的 2D 开放世界多人角色扮演游戏。�
 
 1. 按 [Windows x64 构建说明](server/README.md#windows-x64-构建) 生成 `astra_native.dll`。
 2. 在仓库根目录运行 `./server/test-network.ps1`，验证 Go 与 C# 的真实 UDP 链路。
-3. 在 `server/` 目录运行 `go run ./cmd/arena`，启动本地对打房间。连接参数和 Godot 接入步骤见 [本地原型](server/README.md#本地原型)。
+3. 在仓库根目录运行 `./client/run-arena.ps1`，启动服务端和 Godot 客户端。操作说明见 [本地试玩](client/game/README.md#本地试玩)。
 
 C++ 对打原型每房间有一名玩家和一个 NPC。Go 房间框架已验证八个玩家席位。
 
