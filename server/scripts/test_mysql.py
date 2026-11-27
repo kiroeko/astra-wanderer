@@ -1,12 +1,15 @@
 """Run Go tests against a disposable local MySQL server."""
 
 import argparse
+import base64
 from contextlib import contextmanager
+import ctypes
 import json
 import os
 from pathlib import Path
 import secrets
 import socket
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -80,20 +83,27 @@ def temporary_mysql(mysql_bin: Path, directory: Path):
 
 
 @contextmanager
-def game_host(binary: Path, native: Path, directory: Path, env: dict[str, str], node: str):
+def game_host(binary: Path, native: Path, directory: Path, env: dict[str, str], node: str,
+              authority: Path | None = None, tls_paths: tuple[Path, Path] | None = None):
     address = f"127.0.0.1:{available_port()}"
-    origin = f"http://{address}"
+    origin = f"{'https' if tls_paths else 'http'}://{address}"
     log = directory / f"{node}.log"
+    credentials = ["-udp-ca", authority] if authority is not None else []
+    trust = None
+    if tls_paths is not None:
+        certificate, key = tls_paths
+        credentials += ["-tls-cert", certificate, "-tls-key", key]
+        trust = ssl.create_default_context(cafile=str(certificate))
     with log.open("wb") as output:
         process = subprocess.Popen([
             binary, "serve", "-node", node, "-cluster",
-            "-http", address, "-udp", "127.0.0.1:0", "-dll", native,
+            "-http", address, "-udp", "127.0.0.1:0", "-dll", native, *credentials,
         ], env=env, stdout=output, stderr=output, creationflags=subprocess.CREATE_NO_WINDOW)
         try:
             deadline = time.monotonic() + 10
             while process.poll() is None and time.monotonic() < deadline:
                 try:
-                    with urlopen(f"{origin}/readyz", timeout=0.5) as response:
+                    with urlopen(f"{origin}/readyz", timeout=0.5, context=trust) as response:
                         if response.status == 200:
                             break
                 except (URLError, TimeoutError):
@@ -110,7 +120,8 @@ def game_host(binary: Path, native: Path, directory: Path, env: dict[str, str], 
                 process.wait(timeout=6)
 
 
-def check_cluster(directory: Path, native: Path, env: dict[str, str], godot: Path | None) -> None:
+def check_cluster(directory: Path, native: Path, env: dict[str, str], godot: Path | None, certified: bool,
+                  openssl: Path | None) -> None:
     if os.name != "nt":
         raise RuntimeError("the bundled UDP bridge currently targets Windows x64")
     exe = directory / "astra.exe"
@@ -125,22 +136,76 @@ def check_cluster(directory: Path, native: Path, env: dict[str, str], godot: Pat
     with game_host(exe, native, directory, env, "check-lobby") as lobby:
         with game_host(exe, native, directory, env, "check-arena") as worker:
             subprocess.run(["dotnet", env["ASTRA_CLIENT_TEST_DLL"], "backend", lobby, worker], check=True, timeout=30)
-            if godot is not None:
+            if godot is not None and not certified:
                 check_godot(godot, lobby, native, env, operator_email, operator_password)
             check_operator_routing(lobby, worker, operator_email, operator_password)
     check_queue_recovery(exe, native, directory, env)
     print("Dual-process HTTP routing and UDP room verified.")
+    if certified:
+        authority_a = directory / "authority-a.pem"
+        authority_b = directory / "authority-b.pem"
+        for path in [authority_a, authority_b]:
+            subprocess.run([exe, "udp-keygen", "-out", path], env=env, check=True, timeout=10, creationflags=hidden)
+        with game_host(exe, native, directory, env, "secure-entry", authority_a) as lobby:
+            with game_host(exe, native, directory, env, "secure-room", authority_b) as worker:
+                subprocess.run(["dotnet", env["ASTRA_CLIENT_TEST_DLL"], "certified", lobby, worker], check=True, timeout=40)
+                if godot is not None:
+                    check_godot(godot, lobby, native, env, operator_email, operator_password)
+        if openssl is not None:
+            check_https_credentials(exe, native, directory, env, authority_b, openssl)
 
 
-def request(origin, path, data=None, token=None, method=None, request_key=None):
+def request(origin, path, data=None, token=None, method=None, request_key=None, tls=None):
     headers = {"Content-Type": "application/json"}
     if token is not None:
         headers["Authorization"] = f"Bearer {token}"
     if request_key is not None:
         headers["Idempotency-Key"] = request_key
     encoded = json.dumps(data).encode() if data is not None else None
-    with urlopen(Request(origin + path, data=encoded, headers=headers, method=method), timeout=6) as response:
+    with urlopen(Request(origin + path, data=encoded, headers=headers, method=method), timeout=6, context=tls) as response:
         return json.load(response) if response.status != 204 else None
+
+
+def check_https_credentials(exe: Path, native: Path, directory: Path, env: dict[str, str], authority: Path, openssl: Path) -> None:
+    certificate, key = directory / "tls-cert.pem", directory / "tls-key.pem"
+    subprocess.run([
+        openssl, "req", "-x509", "-newkey", "rsa:2048", "-sha256", "-nodes", "-days", "1",
+        "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1",
+        "-out", certificate, "-keyout", key,
+    ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True, timeout=15)
+    trust = ssl.create_default_context(cafile=str(certificate))
+    with game_host(exe, native, directory, env, "secure-https", authority, tls_paths=(certificate, key)) as origin:
+        try:
+            request(origin, "/healthz")
+            raise RuntimeError("an unknown HTTPS root was accepted")
+        except URLError as error:
+            if not isinstance(error.reason, ssl.SSLCertVerificationError):
+                raise
+        email, password = "tls-credentials@example.test", secrets.token_hex(24)
+        request(origin, "/v1/accounts", {"email": email, "display_name": "TLS fixture", "password": password}, tls=trust)
+        token = request(origin, "/v1/sessions", {"email": email, "password": password}, tls=trust)["access_token"]
+        dll = ctypes.CDLL(str(native))
+        dll.astra_net_certificate_request.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint32)]
+        dll.astra_net_set_certificate.argtypes = [ctypes.c_char_p, ctypes.c_void_p, ctypes.c_uint32]
+        buffer, size = ctypes.create_string_buffer(4096), ctypes.c_uint32()
+        try:
+            if dll.astra_net_certificate_request(buffer, len(buffer), ctypes.byref(size)) != 1:
+                raise RuntimeError("GNS failed to generate a certificate request")
+            body = {"request": base64.b64encode(buffer.raw[:size.value]).decode("ascii")}
+            path = "/v1/network/udp-certificate"
+            try:
+                request(origin, path, body, tls=trust)
+                raise RuntimeError("the certificate endpoint accepted an anonymous request")
+            except HTTPError as error:
+                if error.code != 401:
+                    raise
+            bundle = request(origin, path, body, token, tls=trust)
+            leaf = ctypes.create_string_buffer(base64.b64decode(bundle["certificate"], validate=True))
+            if dll.astra_net_set_certificate(bundle["authority"].encode("ascii"), leaf, len(leaf) - 1) != 1:
+                raise RuntimeError("GNS rejected the leaf issued over HTTPS")
+        finally:
+            dll.astra_net_clear_credentials()
+    print("Verified HTTPS trust, authenticated certificate issuance and native installation.")
 
 
 def create_player(origin, name):
@@ -298,7 +363,7 @@ def check_backup_restore(mysql_bin: Path, directory: Path) -> None:
 
 
 def run_tests(mysql_bin: Path, packages: list[str], directory: Path, test_client: bool, cluster: bool, godot: Path | None,
-              backup: bool) -> int:
+              backup: bool, certified: bool, openssl: Path | None) -> int:
     with temporary_mysql(mysql_bin, directory) as dsn:
         env = dict(os.environ, ASTRA_TEST_MYSQL_DSN=dsn)
         native = SERVER / "out/bridge/Release/astra_native.dll"
@@ -313,7 +378,7 @@ def run_tests(mysql_bin: Path, packages: list[str], directory: Path, test_client
             env["ASTRA_CLIENT_TEST_DLL"] = str(client / "bin/Release/net8.0/Astra.Network.Tests.dll")
         result = subprocess.run(["go", "test", "-count=1", *packages], cwd=SERVER, env=env).returncode
         if result == 0 and cluster:
-            check_cluster(directory, native, env, godot)
+            check_cluster(directory, native, env, godot, certified, openssl)
         if result == 0 and backup:
             check_backup_restore(mysql_bin, directory)
         return result
@@ -326,15 +391,20 @@ def main() -> int:
     parser.add_argument("--cluster", action="store_true", help="also test the C# client across two game processes")
     parser.add_argument("--godot", type=Path, help="also run the Godot lobby against the two-process test")
     parser.add_argument("--backup", action="store_true", help="also verify backup and restore into a new test schema")
+    parser.add_argument("--certified", action="store_true", help="also verify the signed GNS handshake across two hosts")
+    parser.add_argument("--tls-openssl", type=Path, help="OpenSSL executable for the optional HTTPS certificate fixture")
     parser.add_argument("packages", nargs="*", default=["./..."])
     args = parser.parse_args()
     try:
         with tempfile.TemporaryDirectory(prefix="astra-mysql-test-") as temporary:
             directory = Path(temporary)
             try:
-                cluster = args.cluster or args.godot is not None
+                certified = args.certified or args.tls_openssl is not None
+                cluster = args.cluster or args.godot is not None or certified
                 godot = args.godot.resolve(strict=True) if args.godot is not None else None
-                return run_tests(args.mysql_bin.resolve(), args.packages, directory, args.client or cluster, cluster, godot, args.backup)
+                openssl = args.tls_openssl.resolve(strict=True) if args.tls_openssl is not None else None
+                return run_tests(args.mysql_bin.resolve(), args.packages, directory, args.client or cluster, cluster, godot,
+                                 args.backup, certified, openssl)
             except (OSError, RuntimeError, subprocess.SubprocessError):
                 log = directory / "mysql.log"
                 if log.is_file():

@@ -31,7 +31,7 @@ React 运营台是独立的 `admin/` 项目，通过 Go 提供的管理 HTTP API
 - [x] MySQL 角色基础属性与地图位置接入 C++，权威位置写回并跨宿主重登恢复
 - [x] 八人实际地图和多 NPC，视野变化、弱网与命中历史验证
 - [x] 空闲房回收、跨节点创建与匹配故障恢复
-- [ ] GNS 公网认证与部署验证
+- [x] 公网配置下的 GNS 双向认证与部署步骤。本地双节点验证签名入房、续证重连和拒绝错误对端，并通过本地 HTTPS 签发测试。
 - [x] MySQL 备份恢复演练。恢复后的角色存档、余额、流水、奖励收据与迁移记录和源库一致，脚本拒绝损坏文件和已存在的目标库。
 - [x] Godot 大厅与在线房间提供好友、聊天、未读通知、背包、交易和排行榜。真实账号与 UDP 场景验收通过。
 - [x] 运营角色存档、资产流水、战斗收据及幂等补发。双节点测试检查同一工单只生成一份审计和收据，Chromium 验证丢失响应后可用原工单重试。
@@ -68,6 +68,38 @@ go run ./cmd/astra serve
 ```
 
 默认 HTTP 为 `127.0.0.1:7080`，UDP 为 `127.0.0.1:7000`。公网 HTTP 由受信任的反向代理或 `-tls-cert` 与 `-tls-key` 提供 HTTPS。`-public-api` 和 `-public-udp` 用于声明客户端实际访问的地址。`-direct-ip` 用于受信任的局域网。正式 UDP 部署需要与客户端采用同一对端认证配置。
+
+### 公网部署
+
+运行 [依赖与原生库构建](README.md#windows-x64-构建)，在 `server` 目录生成 Go 程序，并把原生 DLL 与它放在一起。先在私有目录为各宿主生成 Ed25519 签发密钥。命令使用示例地址和证书路径，请替换为宿主可达的域名、IP 和本机实际路径。
+
+```powershell
+go build -o out/release/astra.exe ./cmd/astra
+Copy-Item out/bridge/Release/astra_native.dll out/release/
+./out/release/astra.exe udp-keygen -out C:/astra/secrets/forest-1.pem
+./out/release/astra.exe migrate
+./out/release/astra.exe serve -node forest-1 -cluster `
+  -http 0.0.0.0:7443 -udp 0.0.0.0:7000 `
+  -public-api https://forest-1.example.com:7443 -public-udp 203.0.113.10:7000 `
+  -tls-cert C:/astra/certs/fullchain.pem -tls-key C:/astra/certs/privkey.pem `
+  -udp-ca C:/astra/secrets/forest-1.pem
+```
+
+对外提供 HTTPS TCP 端口和游戏 UDP 端口。多节点运行时使用同一个 MySQL 和 `ASTRA_CLUSTER_KEY`，每个节点使用唯一的 `-node`，并可通过公布的 HTTPS 源互相转发请求。单节点可省去 `-cluster`。有 HTTPS 反向代理时，可将 `-http` 绑定到回环地址，由代理提供公布的 HTTPS 源。运营台使用独立的 React 静态部署。停服时先在运营台排空节点，给房间留出写回与结算时间。
+
+使用 `-udp-ca` 启用严格 GNS 模式。房间回传 `node.udp_identity`，客户端向 `POST /v1/network/udp-certificate?node=<id>` 提交原生库生成的公钥请求。目标宿主根据已登录账号签发 15 分钟的证书，并返回本宿主的公开签发证书。客户端验证对端的签名和宿主身份后发送现有 Protobuf v1 入房票据。宿主证书每小时续期，客户端在需要重连且证书即将到期时续期。HTTPS 证书与 GNS 签发密钥分别配置。[GNS 证书接口](https://github.com/ValveSoftware/GameNetworkingSockets/blob/fb56c96a24aaf389cd712fbdcae6a3b7e5279987/include/steam/isteamnetworkingsockets.h)
+
+从仓库根目录运行以下验收，可启动临时 MySQL、双 Go 宿主，并在严格模式下运行 Godot 场景，同时测试备份恢复。提供 `--tls-openssl` 可以额外用临时证书验证 HTTPS 信任、登录签发和原生证书安装。
+
+```powershell
+python ./server/scripts/test_mysql.py --certified --backup `
+  --godot C:/path/to/Godot_v4.7.2-stable_mono_win64_console.exe `
+  --tls-openssl C:/path/to/openssl.exe
+```
+
+验收使用 Windows x64 回环网络和独立临时数据库。生产部署后可从外部网络通过账号大厅验证公开 HTTPS、UDP 地址和断线重连，再用同库的运营台检查席位与 tick 指标。
+
+### 账号、角色和入房
 
 HTTP 使用 `/v1`。客户端注册 `POST /v1/accounts`，用 `POST /v1/sessions` 登录，再以 `Authorization: Bearer <access_token>` 调用角色和房间接口。用 `GET /v1/templates` 查询可用角色模板，用 `POST /v1/characters` 创建并用 `GET /v1/characters` 选角色。`GET /v1/rooms` 列出房间，`POST /v1/rooms` 新建房间。`POST /v1/rooms/{room}/reservations` 接受 `character_id`，返回 UDP 地址、房间 ID 和 Base64URL 票据。UDP `Join.ticket` 使用解码后的原始字节。主动离房通过 `DELETE /v1/rooms/{room}/members/{character}`，断线则沿用 UDP 重连凭证。HTTP 可用性检查使用 `/healthz` 和 `/readyz`。持久化格式见 [数据协议](DATA.md)。
 

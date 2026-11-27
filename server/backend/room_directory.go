@@ -51,9 +51,9 @@ func (r *Rooms) EnableCluster(ctx context.Context, store *Store, key string) err
 		if _, err := tx.ExecContext(ctx, `DELETE FROM room_hosts WHERE id = ? AND lease_until <= UTC_TIMESTAMP(6)`, r.node.ID); err != nil {
 			return struct{}{}, err
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO room_hosts (id, incarnation, api_origin, udp_endpoint, direct_ip, lease_until)
-			VALUES (?, ?, ?, ?, ?, UTC_TIMESTAMP(6) + INTERVAL ? SECOND)`, r.node.ID, d.incarnation,
-			r.node.API, r.node.UDP, r.node.DirectIP, int(hostLease/time.Second))
+		_, err := tx.ExecContext(ctx, `INSERT INTO room_hosts (id, incarnation, api_origin, udp_endpoint, direct_ip, udp_identity, lease_until)
+			VALUES (?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(6) + INTERVAL ? SECOND)`, r.node.ID, d.incarnation,
+			r.node.API, r.node.UDP, r.node.DirectIP, r.node.UDPIdentity, int(hostLease/time.Second))
 		return struct{}{}, duplicateRecord(err)
 	})
 	if err != nil {
@@ -122,7 +122,7 @@ func (d *roomDirectory) stopAllocation(ctx context.Context) error {
 }
 
 func (d *roomDirectory) allocationHosts(ctx context.Context) ([]Node, error) {
-	rows, err := d.store.db.QueryContext(ctx, `SELECT h.id, h.api_origin, h.udp_endpoint, h.direct_ip FROM room_hosts h
+	rows, err := d.store.db.QueryContext(ctx, `SELECT h.id, h.api_origin, h.udp_endpoint, h.direct_ip, h.udp_identity FROM room_hosts h
 		WHERE h.accepts_rooms AND h.lease_until > UTC_TIMESTAMP(6)
 		ORDER BY (SELECT COUNT(*) FROM hosted_rooms r WHERE r.host_id = h.id), h.id <> ?, h.id`, d.node.ID)
 	if err != nil {
@@ -132,7 +132,7 @@ func (d *roomDirectory) allocationHosts(ctx context.Context) ([]Node, error) {
 	var hosts []Node
 	for rows.Next() {
 		var node Node
-		if err := rows.Scan(&node.ID, &node.API, &node.UDP, &node.DirectIP); err != nil {
+		if err := rows.Scan(&node.ID, &node.API, &node.UDP, &node.DirectIP, &node.UDPIdentity); err != nil {
 			return nil, err
 		}
 		hosts = append(hosts, node)
@@ -354,8 +354,8 @@ func (d *roomDirectory) hasSeat(ctx context.Context, room, character string) (bo
 
 func (d *roomDirectory) host(ctx context.Context, id string) (Node, error) {
 	var result Node
-	err := d.store.db.QueryRowContext(ctx, `SELECT id, api_origin, udp_endpoint, direct_ip FROM room_hosts
-		WHERE id = ? AND lease_until > UTC_TIMESTAMP(6)`, id).Scan(&result.ID, &result.API, &result.UDP, &result.DirectIP)
+	err := d.store.db.QueryRowContext(ctx, `SELECT id, api_origin, udp_endpoint, direct_ip, udp_identity FROM room_hosts
+		WHERE id = ? AND lease_until > UTC_TIMESTAMP(6)`, id).Scan(&result.ID, &result.API, &result.UDP, &result.DirectIP, &result.UDPIdentity)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Node{}, errHostUnavailable
 	}
@@ -363,7 +363,7 @@ func (d *roomDirectory) host(ctx context.Context, id string) (Node, error) {
 }
 
 func (d *roomDirectory) hosts(ctx context.Context) ([]Node, error) {
-	rows, err := d.store.db.QueryContext(ctx, `SELECT id, api_origin, udp_endpoint, direct_ip FROM room_hosts
+	rows, err := d.store.db.QueryContext(ctx, `SELECT id, api_origin, udp_endpoint, direct_ip, udp_identity FROM room_hosts
 		WHERE lease_until > UTC_TIMESTAMP(6) ORDER BY id`)
 	if err != nil {
 		return nil, err
@@ -372,7 +372,7 @@ func (d *roomDirectory) hosts(ctx context.Context) ([]Node, error) {
 	result := make([]Node, 0)
 	for rows.Next() {
 		var node Node
-		if err := rows.Scan(&node.ID, &node.API, &node.UDP, &node.DirectIP); err != nil {
+		if err := rows.Scan(&node.ID, &node.API, &node.UDP, &node.DirectIP, &node.UDPIdentity); err != nil {
 			return nil, err
 		}
 		result = append(result, node)

@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -38,6 +39,16 @@ func run(args []string, logger *slog.Logger) error {
 		command, args = args[0], args[1:]
 	}
 	switch command {
+	case "udp-keygen":
+		flags := flag.NewFlagSet(command, flag.ContinueOnError)
+		output := flags.String("out", "", "path for a new GNS authority key")
+		if err := flags.Parse(args); err != nil {
+			return flagResult(err)
+		}
+		if *output == "" || flags.NArg() != 0 {
+			return errors.New("udp-keygen requires -out with a new key path")
+		}
+		return backend.GenerateUDPAuthority(*output)
 	case "migrate":
 		if len(args) != 0 {
 			return errors.New("migrate reads ASTRA_MYSQL_DSN from the environment")
@@ -80,7 +91,7 @@ func run(args []string, logger *slog.Logger) error {
 	case "serve":
 		return serve(args, logger)
 	default:
-		return fmt.Errorf("unknown command %q, use serve, migrate, or provision-admin", command)
+		return fmt.Errorf("unknown command %q, use serve, migrate, provision-admin, or udp-keygen", command)
 	}
 }
 
@@ -102,6 +113,7 @@ func serve(args []string, logger *slog.Logger) error {
 	cluster := flags.Bool("cluster", false, "enable the shared MySQL room directory")
 	clusterLobby := flags.String("cluster-lobby", "", "legacy flag for enabling the shared MySQL room directory")
 	directIP := flags.Bool("direct-ip", false, "allow encrypted direct-IP UDP on a trusted LAN")
+	udpCA := flags.String("udp-ca", "", "Ed25519 authority key for authenticated UDP")
 	dll := flags.String("dll", "", "path to astra_native.dll")
 	cert := flags.String("tls-cert", "", "HTTP TLS certificate file")
 	key := flags.String("tls-key", "", "HTTP TLS key file")
@@ -109,7 +121,7 @@ func serve(args []string, logger *slog.Logger) error {
 	if err := flags.Parse(args); err != nil {
 		return flagResult(err)
 	}
-	if flags.NArg() != 0 || *grace < 0 || *grace > time.Minute || (*cert == "") != (*key == "") {
+	if flags.NArg() != 0 || *grace < 0 || *grace > time.Minute || (*cert == "") != (*key == "") || *directIP && *udpCA != "" {
 		return errors.New("invalid serve flags")
 	}
 	httpAddr, err := netip.ParseAddrPort(*httpBind)
@@ -123,16 +135,25 @@ func serve(args []string, logger *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("parse UDP bind: %w", err)
 	}
+	advertisedUDP := udpAddr.Addr()
 	if *publicUDP != "" {
 		advertised, err := netip.ParseAddrPort(*publicUDP)
 		if err != nil || advertised.Port() == 0 || advertised.Addr().IsUnspecified() {
 			return errors.New("invalid advertised UDP address")
 		}
+		advertisedUDP = advertised.Addr()
 	} else if udpAddr.Addr().IsUnspecified() {
 		return errors.New("set -public-udp when binding UDP to a wildcard address")
 	}
 	if *publicAPI == "" && httpAddr.Addr().IsUnspecified() {
 		return errors.New("set -public-api when binding HTTP to a wildcard address")
+	}
+	if *udpCA == "" && !*directIP && (!udpAddr.Addr().IsLoopback() || !advertisedUDP.IsLoopback()) {
+		return errors.New("provide -udp-ca for public UDP, or explicitly enable -direct-ip on a trusted LAN")
+	}
+	if *udpCA != "" && !advertisedUDP.IsLoopback() &&
+		!strings.HasPrefix(*publicAPI, "https://") && !(*publicAPI == "" && *cert != "") {
+		return errors.New("authenticated public UDP requires an HTTPS API origin")
 	}
 
 	startup, finishStartup := context.WithTimeout(context.Background(), 10*time.Second)
@@ -154,7 +175,32 @@ func serve(args []string, logger *slog.Logger) error {
 	}
 	config := netcode.DefaultServerConfig(nil)
 	config.RequireReservations = true
-	allowDirect := *directIP || udpAddr.Addr().IsLoopback()
+	allowDirect := *udpCA == ""
+	var authority *backend.UDPAuthority
+	var udpIdentity string
+	var refreshUDP func() error
+	if *udpCA != "" {
+		authority, err = backend.LoadUDPAuthority(*udpCA)
+		if err != nil {
+			return fmt.Errorf("load UDP certificate authority: %w", err)
+		}
+		udpIdentity = backend.UDPHostIdentity(*nodeID)
+		request, err := library.CertificateRequest()
+		if err != nil {
+			return err
+		}
+		defer library.ClearCredentials()
+		refreshUDP = func() error {
+			credentials, err := authority.HostCredentials(request, *nodeID)
+			if err != nil {
+				return err
+			}
+			return library.SetCertificate(credentials.Authority, credentials.Certificate)
+		}
+		if err := refreshUDP(); err != nil {
+			return err
+		}
+	}
 	transport, err := library.Listen(*udpBind, config.MaxConnections, allowDirect)
 	if err != nil {
 		return err
@@ -187,7 +233,7 @@ func serve(args []string, logger *slog.Logger) error {
 	admit, checkpoint := backend.PositionProgress("arena")
 	admitExpedition, checkpointExpedition := backend.PositionProgress("expedition")
 	rooms, err := backend.NewRooms(network, backend.Node{
-		ID: *nodeID, API: *publicAPI, UDP: *publicUDP, DirectIP: allowDirect,
+		ID: *nodeID, API: *publicAPI, UDP: *publicUDP, DirectIP: allowDirect, UDPIdentity: udpIdentity,
 	}, []backend.Mode{{Key: "arena", AdmissionData: admit, Checkpoint: checkpoint, Options: netcode.RoomOptions{
 		Config: arena, NewWorld: library.NewArena,
 		VisibleActor:  func(receiver, other netcode.ActorState) bool { return receiver.Space == other.Space },
@@ -223,7 +269,7 @@ func serve(args []string, logger *slog.Logger) error {
 		AdminOrigin: *adminOrigin, Logger: logger,
 		Templates: []backend.CharacterTemplate{{Key: "vanguard", Name: "海军先锋",
 			Initial: json.RawMessage(`{"level":1,"attributes":{"max_health":200,"move_units_per_tick":80,"attack_damage":10,"attack_range":1000}}`)}},
-		Rewards: rewards, PasswordReset: resetSender,
+		Rewards: rewards, PasswordReset: resetSender, UDPAuthority: authority,
 	})
 	if err != nil {
 		return err
@@ -233,11 +279,11 @@ func serve(args []string, logger *slog.Logger) error {
 		WriteTimeout: 8 * time.Second, IdleTimeout: time.Minute, MaxHeaderBytes: 16 << 10,
 	}
 	logger.Info("Astra ready", "node", *nodeID, "http", *publicAPI, "udp", *publicUDP)
-	return supervise(logger, server, listener, *cert, *key, network, rooms, api, *grace)
+	return supervise(logger, server, listener, *cert, *key, network, rooms, api, *grace, refreshUDP)
 }
 
 func supervise(logger *slog.Logger, server *http.Server, listener net.Listener, cert, key string,
-	network *netcode.Server, rooms *backend.Rooms, api *backend.API, grace time.Duration) error {
+	network *netcode.Server, rooms *backend.Rooms, api *backend.API, grace time.Duration, refreshUDP func() error) error {
 	signals, cancelSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancelSignals()
 	runCtx, cancel := context.WithCancel(context.Background())
@@ -261,6 +307,12 @@ func supervise(logger *slog.Logger, server *http.Server, listener net.Listener, 
 	}()
 	reap := time.NewTicker(2 * time.Second)
 	defer reap.Stop()
+	var renew <-chan time.Time
+	if refreshUDP != nil {
+		ticker := time.NewTicker(time.Hour)
+		defer ticker.Stop()
+		renew = ticker.C
+	}
 	flushRewards := func() {
 		work, done := context.WithTimeout(runCtx, time.Second)
 		defer done()
@@ -283,6 +335,10 @@ func supervise(logger *slog.Logger, server *http.Server, listener net.Listener, 
 			running = false
 		case <-api.RewardWake():
 			flushRewards()
+		case <-renew:
+			if err := refreshUDP(); err != nil {
+				logger.Error("GNS host certificate renewal failed", "error", err)
+			}
 		case <-reap.C:
 			work, done := context.WithTimeout(runCtx, time.Second)
 			api.Maintain(work)

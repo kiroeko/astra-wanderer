@@ -11,6 +11,7 @@ import (
 
 type Library struct {
 	listen, connect, destroy, pump, read, send, closeConn, conditions      *syscall.LazyProc
+	certificateRequest, setCertificate, clearCredentials                   *syscall.LazyProc
 	arenaCreate, arenaDestroy, arenaSetPlayer, arenaState, arenaStep       *syscall.LazyProc
 	arenaSpawn                                                             *syscall.LazyProc
 	expeditionCreate, expeditionSetPlayer, expeditionState, expeditionStep *syscall.LazyProc
@@ -30,8 +31,11 @@ func Load(path string) (*Library, error) {
 		listen: dll.NewProc("astra_net_listen"), connect: dll.NewProc("astra_net_connect"),
 		destroy: dll.NewProc("astra_net_destroy"), pump: dll.NewProc("astra_net_pump"),
 		read: dll.NewProc("astra_net_read"), send: dll.NewProc("astra_net_send"), closeConn: dll.NewProc("astra_net_close"),
-		conditions:  dll.NewProc("astra_net_test_conditions"),
-		arenaCreate: dll.NewProc("astra_arena_create"), arenaDestroy: dll.NewProc("astra_arena_destroy"),
+		conditions:         dll.NewProc("astra_net_test_conditions"),
+		certificateRequest: dll.NewProc("astra_net_certificate_request"),
+		setCertificate:     dll.NewProc("astra_net_set_certificate"),
+		clearCredentials:   dll.NewProc("astra_net_clear_credentials"),
+		arenaCreate:        dll.NewProc("astra_arena_create"), arenaDestroy: dll.NewProc("astra_arena_destroy"),
 		arenaSetPlayer: dll.NewProc("astra_arena_set_player"),
 		arenaSpawn:     dll.NewProc("astra_arena_spawn_player"),
 		arenaState:     dll.NewProc("astra_arena_state"), arenaStep: dll.NewProc("astra_arena_step_players"),

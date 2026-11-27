@@ -44,7 +44,21 @@ internal sealed class NativeTransport : IDisposable
         }
     }
 
-    internal static NativeTransport Connect(string address, bool allowDirectIp)
+    internal static NativeTransport Connect(string address, bool allowDirectIp, string? expectedHost)
+    {
+        Bind();
+        var status = expectedHost is null
+            ? Imports.Connect(address, allowDirectIp ? 1 : 0, out var endpoint, out var connection)
+            : Imports.ConnectAuthenticated(address, expectedHost, out endpoint, out connection);
+        if (status != 1)
+        {
+            endpoint.Dispose();
+            throw new IOException($"Astra UDP connect returned {status}.");
+        }
+        return new NativeTransport(endpoint, connection);
+    }
+
+    private static void Bind()
     {
         RequireWindowsX64();
         lock (LoadLock)
@@ -53,13 +67,29 @@ internal sealed class NativeTransport : IDisposable
                 throw new InvalidOperationException("Astra native ABI v1 is required.");
             _bound = true;
         }
-        var status = Imports.Connect(address, allowDirectIp ? 1 : 0, out var endpoint, out var connection);
-        if (status != 1)
-        {
-            endpoint.Dispose();
-            throw new IOException($"Astra UDP connect returned {status}.");
-        }
-        return new NativeTransport(endpoint, connection);
+    }
+
+    internal static byte[] RequestCertificate()
+    {
+        Bind();
+        var bytes = new byte[4096];
+        if (Imports.CertificateRequest(bytes, (uint)bytes.Length, out var size) != 1 || size == 0 || size > bytes.Length)
+            throw new IOException("The native socket did not generate a certificate request.");
+        return bytes[..(int)size];
+    }
+
+    internal static void InstallCertificate(string authority, byte[] certificate)
+    {
+        if (string.IsNullOrEmpty(authority) || authority.Contains('\0') || certificate is not { Length: > 0 and <= 4096 } ||
+            Imports.InstallCertificate(authority, certificate, (uint)certificate.Length) != 1)
+            throw new IOException("The native socket rejected the UDP certificate.");
+    }
+
+    internal static void ResetUdpCredentials()
+    {
+        Bind();
+        if (Imports.ClearCredentials() != 1)
+            throw new IOException("Close active native endpoints before resetting UDP credentials.");
     }
 
     private static void RequireWindowsX64()
@@ -142,6 +172,19 @@ internal sealed class NativeTransport : IDisposable
         [DllImport(Library, EntryPoint = "astra_net_connect", CallingConvention = Cdecl, ExactSpelling = true)]
         internal static extern int Connect([MarshalAs(UnmanagedType.LPUTF8Str)] string address, int directIp,
             out EndpointHandle endpoint, out uint connection);
+
+        [DllImport(Library, EntryPoint = "astra_net_connect_authenticated", CallingConvention = Cdecl, ExactSpelling = true)]
+        internal static extern int ConnectAuthenticated([MarshalAs(UnmanagedType.LPUTF8Str)] string address,
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string expectedHost, out EndpointHandle endpoint, out uint connection);
+
+        [DllImport(Library, EntryPoint = "astra_net_certificate_request", CallingConvention = Cdecl, ExactSpelling = true)]
+        internal static extern int CertificateRequest([Out] byte[] bytes, uint capacity, out uint size);
+
+        [DllImport(Library, EntryPoint = "astra_net_set_certificate", CallingConvention = Cdecl, ExactSpelling = true)]
+        internal static extern int InstallCertificate([MarshalAs(UnmanagedType.LPUTF8Str)] string authority, byte[] certificate, uint size);
+
+        [DllImport(Library, EntryPoint = "astra_net_clear_credentials", CallingConvention = Cdecl, ExactSpelling = true)]
+        internal static extern int ClearCredentials();
 
         [DllImport(Library, EntryPoint = "astra_net_destroy", CallingConvention = Cdecl, ExactSpelling = true)]
         internal static extern void Destroy(IntPtr endpoint);

@@ -76,6 +76,9 @@ public sealed class GameClient : IDisposable
     /// <summary>Bind the Windows DLL by path before the first connection.</summary>
     public static void LoadNativeLibrary(string path) => NativeTransport.LoadLibrary(path);
 
+    /// <summary>Drop the process's UDP trust and identity when no socket is active.</summary>
+    public static void ResetUdpCredentials() => NativeTransport.ResetUdpCredentials();
+
     public byte[] CopyResumeToken() => _token.ToByteArray();
 
     /// <summary>Start a fresh join or restore a saved seat with its resume token.</summary>
@@ -119,7 +122,7 @@ public sealed class GameClient : IDisposable
         ServerFailure = null;
         Error = null;
         TransportReason = 0;
-        _transport = NativeTransport.Connect(_address, _options.AllowDirectIp);
+        _transport = NativeTransport.Connect(_address, _options.AllowDirectIp, _options.ExpectedUdpHost);
         _joinDeadline = _time.Elapsed.TotalSeconds + _options.JoinTimeout.TotalSeconds;
         State = ClientState.Connecting;
     }

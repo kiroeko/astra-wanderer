@@ -30,6 +30,7 @@ type APIOptions struct {
 	Templates     []CharacterTemplate
 	Rewards       *RewardQueue
 	PasswordReset PasswordResetSender
+	UDPAuthority  *UDPAuthority
 }
 
 type API struct {
@@ -44,6 +45,7 @@ type API struct {
 	rewards       *RewardQueue
 	resetSender   PasswordResetSender
 	resetRequests chan string
+	udpAuthority  *UDPAuthority
 }
 
 type httpEndpoint func(http.ResponseWriter, *http.Request) error
@@ -51,6 +53,9 @@ type accountEndpoint func(http.ResponseWriter, *http.Request, Identity) error
 
 func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 	if store == nil || rooms == nil || len(options.Templates) == 0 {
+		return nil, ErrInvalid
+	}
+	if (rooms.node.UDPIdentity != "") != (options.UDPAuthority != nil) {
 		return nil, ErrInvalid
 	}
 	if options.AdminOrigin != "" && !validOrigin(options.AdminOrigin) {
@@ -62,9 +67,10 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 	api := &API{
 		store: store, rooms: rooms, mux: http.NewServeMux(), logger: options.Logger,
 		origin: options.AdminOrigin, templates: make(map[string]CharacterTemplate, len(options.Templates)),
-		matcher:     Matchmaker{rooms: rooms, store: store},
-		rewards:     options.Rewards,
-		resetSender: options.PasswordReset,
+		matcher:      Matchmaker{rooms: rooms, store: store},
+		rewards:      options.Rewards,
+		resetSender:  options.PasswordReset,
+		udpAuthority: options.UDPAuthority,
 	}
 	if api.resetSender != nil {
 		api.resetRequests = make(chan string, 64)
@@ -80,6 +86,7 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 	rooms.store = store
 	api.registerAccountRoutes()
 	api.registerPasswordResetRoutes()
+	api.registerUDPCredentialRoutes()
 	api.registerRoomRoutes()
 	api.registerPartyRoutes()
 	api.registerEconomyRoutes()

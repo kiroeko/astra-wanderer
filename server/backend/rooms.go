@@ -24,10 +24,11 @@ const (
 )
 
 type Node struct {
-	ID       string `json:"id"`
-	API      string `json:"api"`
-	UDP      string `json:"udp"`
-	DirectIP bool   `json:"direct_ip"`
+	ID          string `json:"id"`
+	API         string `json:"api"`
+	UDP         string `json:"udp"`
+	DirectIP    bool   `json:"direct_ip"`
+	UDPIdentity string `json:"udp_identity,omitempty"`
 }
 
 type Mode struct {
@@ -110,6 +111,9 @@ type Rooms struct {
 
 func NewRooms(network *netcode.Server, node Node, modes []Mode) (*Rooms, error) {
 	if network == nil || !validKey(node.ID, 64) || !validOrigin(node.API) || node.UDP == "" || len(modes) == 0 {
+		return nil, ErrInvalid
+	}
+	if node.UDPIdentity != "" && (node.DirectIP || node.UDPIdentity != UDPHostIdentity(node.ID) || !validHostOrigin(node.API)) {
 		return nil, ErrInvalid
 	}
 	rooms := &Rooms{

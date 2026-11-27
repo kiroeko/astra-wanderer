@@ -43,6 +43,7 @@ public enum ClientState
 public sealed record ClientOptions
 {
     public bool AllowDirectIp { get; init; }
+    public string? ExpectedUdpHost { get; init; }
     public TimeSpan JoinTimeout { get; init; } = TimeSpan.FromSeconds(8);
     public TimeSpan PingInterval { get; init; } = TimeSpan.FromSeconds(1);
     public TimeSpan InterpolationDelay { get; init; } = TimeSpan.FromMilliseconds(100);
@@ -57,7 +58,8 @@ public sealed record ClientOptions
 
     internal void Validate()
     {
-        if (JoinTimeout <= TimeSpan.Zero ||
+        if (ExpectedUdpHost is { } host && (AllowDirectIp || host.Contains('\0') || !host.StartsWith("astra-h-", StringComparison.Ordinal)) ||
+            JoinTimeout <= TimeSpan.Zero ||
             PingInterval < TimeSpan.FromMilliseconds(250) || PingInterval > TimeSpan.FromSeconds(10) ||
             InterpolationDelay < TimeSpan.Zero || InterpolationDelay > TimeSpan.FromSeconds(2) ||
             CorrectionHalfLife <= TimeSpan.Zero || CorrectionHalfLife > TimeSpan.FromSeconds(2) ||

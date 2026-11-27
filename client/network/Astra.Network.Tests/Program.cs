@@ -378,8 +378,72 @@ static async Task CheckBackendAsync(string origin, string? roomHost)
     }
 }
 
+static async Task CheckCertifiedAsync(string origin, string workerOrigin)
+{
+    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+    var stop = timeout.Token;
+    using var entry = new BackendClient(origin);
+    using var worker = new BackendClient(workerOrigin);
+    var email = $"{Guid.NewGuid():N}@example.test";
+    var password = Guid.NewGuid().ToString("N");
+    await entry.RegisterAsync(email, "证书测试", password, stop);
+    await entry.LoginAsync(email, password, stop);
+    await worker.LoginAsync(email, password, stop);
+    var character = await entry.CreateCharacterAsync("证书测试", "vanguard", stop);
+    var room = await worker.CreateRoomAsync("签名 UDP", "expedition", false, stop);
+    var grant = await entry.ReserveAsync(room.Id, character.Id, stop);
+    Check(!grant.Room.Node.DirectIp && grant.Room.Node.Api == workerOrigin &&
+        grant.Room.Node.UdpIdentity is { Length: > 0 }, "The routed grant was missing the UDP host identity.");
+    var host = grant.Room.Node;
+    GameClient.LoadNativeLibrary(Path.Combine(AppContext.BaseDirectory, "astra_native.dll"));
+    try
+    {
+        await Reject(new ClientOptions { AllowDirectIp = true, JoinTimeout = TimeSpan.FromSeconds(2) });
+        GameClient.ResetUdpCredentials();
+
+        await entry.PrepareUdpAsync(host with { Id = "secure-entry" }, stop);
+        await Reject(new ClientOptions { ExpectedUdpHost = host.UdpIdentity, JoinTimeout = TimeSpan.FromSeconds(2) });
+        GameClient.ResetUdpCredentials();
+
+        await entry.PrepareUdpAsync(host, stop);
+        await Reject(new ClientOptions { ExpectedUdpHost = "astra-h-00000000000000000000", JoinTimeout = TimeSpan.FromSeconds(2) }, 4002);
+        using var trusted = new GameClient(new ClientOptions { ExpectedUdpHost = host.UdpIdentity });
+        trusted.Connect(host.Udp, room.Id, grant.GetTicketBytes());
+        await FinishHandshake(trusted);
+        Check(trusted.State == ClientState.Active, $"The signed join failed: {trusted.Error}, UDP {trusted.TransportReason}.");
+        var actor = trusted.ActorId;
+        await entry.PrepareUdpAsync(host, stop);
+        trusted.Reconnect();
+        await FinishHandshake(trusted);
+        Check(trusted.State == ClientState.Active && trusted.ActorId == actor, "The signed reconnect did not restore the seat.");
+        await entry.LeaveAsync(room.Id, character.Id, stop);
+        Console.WriteLine("Signed GNS join and reconnect passed. Unsigned clients, a different authority and the wrong host identity were rejected.");
+    }
+    finally { GameClient.ResetUdpCredentials(); }
+
+    async Task Reject(ClientOptions options, int? reason = null)
+    {
+        using var client = new GameClient(options);
+        client.Connect(host.Udp, room.Id, grant.GetTicketBytes());
+        await FinishHandshake(client);
+        Check(client.State is ClientState.Failed or ClientState.Disconnected && client.ServerFailure is null &&
+            (reason is null || client.TransportReason == reason), $"An invalid UDP peer was not rejected at transport: {client.State}, UDP {client.TransportReason}.");
+    }
+
+    async Task FinishHandshake(GameClient client)
+    {
+        while (client.State is ClientState.Connecting or ClientState.Joining)
+        {
+            client.Update();
+            await Task.Delay(5, stop);
+        }
+    }
+}
+
 CheckTimelines();
 if (args.Length == 2 && args[0] == "udp")
     CheckUdp(args[1]);
 if (args.Length is 2 or 3 && args[0] == "backend")
     await CheckBackendAsync(args[1], args.Length == 3 ? args[2] : null);
+if (args.Length == 3 && args[0] == "certified")
+    await CheckCertifiedAsync(args[1], args[2]);

@@ -29,6 +29,9 @@ public partial class ArenaClient : Node2D
     private BackendGrant? _managedGrant;
     private bool _leaving;
     private bool _exiting;
+    private bool _preparingUdp;
+    private bool _preparedUdp;
+    private DateTimeOffset _udpExpiresAt;
     private JoinDetails _lastJoin;
     private string _activeTicket = "";
     private ClientState _previousState;
@@ -68,6 +71,7 @@ public partial class ArenaClient : Node2D
     {
         _exiting = true;
         _client?.Dispose();
+        ClearManagedUdp();
     }
 
     public override void _Process(double delta)
@@ -96,15 +100,20 @@ public partial class ArenaClient : Node2D
         _hud.TickFeedback(delta);
     }
 
-    private void Join()
+    private async void Join()
     {
-        if (_client?.State is ClientState.Connecting or ClientState.Joining or ClientState.Active)
+        if (_preparingUdp || _leaving || _client?.State is ClientState.Connecting or ClientState.Joining or ClientState.Active)
             return;
 
-        if (_managedGrant is not null)
+        if (_managedGrant is { } grant)
         {
             if (CanResume())
+            {
+                if (!grant.Room.Node.DirectIp && _udpExpiresAt <= DateTimeOffset.UtcNow.AddMinutes(1) &&
+                    !await PrepareManagedUdpAsync(grant.Room.Node, fresh: false))
+                    return;
                 StartConnection(_lastJoin, resume: true, _lastJoin.Ticket);
+            }
             else
                 Leave();
             return;
@@ -129,14 +138,17 @@ public partial class ArenaClient : Node2D
             ticket: join.AutomaticSeat ? FirstPlaytestTicket : join.Ticket);
     }
 
-    private void JoinManaged(BackendGrant grant, string character)
+    private async void JoinManaged(BackendGrant grant, string character)
     {
         try
         {
             var ticket = grant.GetTicketBytes();
             _managedGrant = grant;
             _hud.SetManagedConnection(true, character);
-            var join = new JoinDetails(grant.Room.Node.Udp, grant.Room.Id, grant.Ticket, grant.Room.Node.DirectIp);
+            var node = grant.Room.Node;
+            var join = new JoinDetails(node.Udp, grant.Room.Id, grant.Ticket, node.DirectIp, node.UdpIdentity);
+            if (!node.DirectIp && !await PrepareManagedUdpAsync(node, fresh: true))
+                return;
             StartConnection(join, resume: false, grant.Ticket, ticket);
         }
         catch (FormatException)
@@ -144,6 +156,46 @@ public partial class ArenaClient : Node2D
             _lobby.Open(message: "服务器返回的入房票据无效。");
         }
     }
+
+    private async Task<bool> PrepareManagedUdpAsync(BackendNode host, bool fresh)
+    {
+        _preparingUdp = true;
+        _hud.ShowConnection("正在验证 UDP 宿主…", true, false);
+        try
+        {
+            if (fresh)
+            {
+                GameClient.LoadNativeLibrary(FindNativeLibrary());
+                _client?.Dispose();
+                _client = null;
+                GameClient.ResetUdpCredentials();
+                _preparedUdp = true;
+            }
+            _udpExpiresAt = await _lobby.PrepareUdpAsync(host);
+            return !_exiting;
+        }
+        catch (Exception error) when (BackendLobby.IsBackendError(error) || IsNativeConnectionError(error))
+        {
+            if (!_exiting)
+                _hud.ShowConnection("无法取得有效的 UDP 证书。请检查账号服务和宿主配置。", false, CanResume());
+            return false;
+        }
+        finally { _preparingUdp = false; }
+    }
+
+    private void ClearManagedUdp()
+    {
+        if (_preparedUdp)
+        {
+            GameClient.ResetUdpCredentials();
+            _preparedUdp = false;
+            _udpExpiresAt = default;
+        }
+    }
+
+    private static bool IsNativeConnectionError(Exception error) => error is IOException or ArgumentException
+        or InvalidOperationException or BadImageFormatException or PlatformNotSupportedException or DllNotFoundException
+        or EntryPointNotFoundException;
 
     private void StartConnection(JoinDetails join, bool resume, string ticket, byte[]? ticketBytes = null)
     {
@@ -157,7 +209,7 @@ public partial class ArenaClient : Node2D
             else
             {
                 _client?.Dispose();
-                _client = new GameClient(new ClientOptions { AllowDirectIp = join.AllowDirectIp });
+                _client = new GameClient(new ClientOptions { AllowDirectIp = join.AllowDirectIp, ExpectedUdpHost = join.ExpectedUdpHost });
                 _pending.Clear();
                 _sessionFinished = false;
                 _restartPending = false;
@@ -177,8 +229,7 @@ public partial class ArenaClient : Node2D
             _previousState = ClientState.Connecting;
             _hud.ShowConnection("正在连接服务端…", true, false);
         }
-        catch (Exception error) when (error is IOException or ArgumentException or InvalidOperationException
-            or BadImageFormatException or PlatformNotSupportedException or DllNotFoundException or EntryPointNotFoundException)
+        catch (Exception error) when (IsNativeConnectionError(error))
         {
             GD.PushWarning(error.Message);
             var message = error is FileNotFoundException or DllNotFoundException
@@ -190,7 +241,7 @@ public partial class ArenaClient : Node2D
 
     private async void Leave()
     {
-        if (_leaving)
+        if (_leaving || _preparingUdp)
             return;
         _client?.Disconnect();
         _previousState = ClientState.Disconnected;
@@ -214,6 +265,7 @@ public partial class ArenaClient : Node2D
             _leaving = false;
             _client?.Dispose();
             _client = null;
+            ClearManagedUdp();
             ResetExpedition();
             _hud.SetManagedConnection(false);
             _hud.ShowConnection(notice, false, false);
@@ -240,7 +292,8 @@ public partial class ArenaClient : Node2D
                 _hud.ShowArena(_managedGrant?.Room.Name ?? _lastJoin.Room, IsExpedition);
                 break;
             case ClientState.Disconnected:
-                _hud.ShowConnection("连接已断开。确认服务端正在运行后重试。", false, CanResume());
+                _hud.ShowConnection(_client.TransportReason == 4002 ? "UDP 宿主身份与入房信息不一致。" :
+                    "连接已断开。确认服务端正在运行后重试。", false, CanResume());
                 break;
             case ClientState.Failed:
                 if (_lastJoin.AutomaticSeat && _activeTicket == FirstPlaytestTicket &&
@@ -510,7 +563,7 @@ public partial class ArenaClient : Node2D
             InputMap.ActionAddEvent(action, new InputEventKey { PhysicalKeycode = key });
     }
 
-    private readonly record struct JoinDetails(string Address, string Room, string Ticket, bool AllowDirectIp)
+    private readonly record struct JoinDetails(string Address, string Room, string Ticket, bool AllowDirectIp, string? ExpectedUdpHost = null)
     {
         internal bool AutomaticSeat => string.IsNullOrEmpty(Ticket);
     }

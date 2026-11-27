@@ -20,6 +20,8 @@ if(MSVC)
     add_compile_options(/utf-8)
 endif()
 add_subdirectory("${ASTRA_GNS_SOURCE}" gns EXCLUDE_FROM_ALL)
+include(gns_local_authority.cmake)
+target_compile_definitions(GameNetworkingSockets_s PRIVATE STEAMNETWORKINGSOCKETS_ALLOW_DYNAMIC_SELFSIGNED_CERTS)
 add_subdirectory(../../simulation simulation EXCLUDE_FROM_ALL)
 
 add_library(astra_native SHARED arena.cpp transport.cpp)

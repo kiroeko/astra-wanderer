@@ -97,6 +97,12 @@ ASTRA_API int32_t astra_net_listen(const char* address, uint32_t capacity, int32
                                  void** endpoint, uint16_t* port);
 ASTRA_API int32_t astra_net_connect(const char* address, int32_t allow_direct_ip,
                                   void** endpoint, uint32_t* connection);
+ASTRA_API int32_t astra_net_connect_authenticated(const char* address, const char* expected_host,
+                                                 void** endpoint, uint32_t* connection);
+// Certificate requests contain only the native socket's public key.
+ASTRA_API int32_t astra_net_certificate_request(void* bytes, uint32_t capacity, uint32_t* size);
+ASTRA_API int32_t astra_net_set_certificate(const char* authority, const void* bytes, uint32_t size);
+ASTRA_API int32_t astra_net_clear_credentials(void);
 ASTRA_API void astra_net_destroy(void* endpoint);
 ASTRA_API void astra_net_pump(void);
 ASTRA_API int32_t astra_net_read(void* endpoint, AstraNetEvent* event, void* bytes, uint32_t capacity);

@@ -98,6 +98,9 @@ public partial class BackendLobby : Control
     internal Task ReleaseAsync(BackendGrant grant) =>
         _backend!.LeaveAsync(grant.Room.Id, grant.CharacterId, _lifetime.Token);
 
+    internal Task<DateTimeOffset> PrepareUdpAsync(BackendNode node) =>
+        _backend!.PrepareUdpAsync(node, _lifetime.Token);
+
     private void UpdatePanels()
     {
         var session = _backend?.Session;
