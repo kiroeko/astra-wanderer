@@ -1,6 +1,7 @@
 """Run Go tests against a disposable local MySQL server."""
 
 import argparse
+from contextlib import contextmanager
 import os
 from pathlib import Path
 import secrets
@@ -21,7 +22,8 @@ def available_port() -> int:
         return probe.getsockname()[1]
 
 
-def run_tests(mysql_bin: Path, packages: list[str], directory: Path, test_client: bool) -> int:
+@contextmanager
+def temporary_mysql(mysql_bin: Path, directory: Path):
     extension = ".exe" if os.name == "nt" else ""
     mysqld = mysql_bin / ("mysqld" + extension)
     mysql = mysql_bin / ("mysql" + extension)
@@ -62,7 +64,21 @@ def run_tests(mysql_bin: Path, packages: list[str], directory: Path, test_client
         else:
             raise RuntimeError("the temporary MySQL server did not become ready")
 
-        env = dict(os.environ, ASTRA_TEST_MYSQL_DSN=f"root:{password}@tcp(127.0.0.1:{port})/astra_test")
+        yield f"root:{password}@tcp(127.0.0.1:{port})/astra_test"
+    finally:
+        if process.poll() is None:
+            try:
+                subprocess.run([mysqladmin, *client_options, "shutdown"], timeout=6, creationflags=hidden,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                process.wait(timeout=6)
+            except (OSError, subprocess.TimeoutExpired):
+                process.kill()
+                process.wait()
+
+
+def run_tests(mysql_bin: Path, packages: list[str], directory: Path, test_client: bool) -> int:
+    with temporary_mysql(mysql_bin, directory) as dsn:
+        env = dict(os.environ, ASTRA_TEST_MYSQL_DSN=dsn)
         native = SERVER / "out/bridge/Release/astra_native.dll"
         if native.is_file():
             env.setdefault("ASTRA_NATIVE_DLL", str(native))
@@ -74,15 +90,6 @@ def run_tests(mysql_bin: Path, packages: list[str], directory: Path, test_client
                            check=True)
             env["ASTRA_CLIENT_TEST_DLL"] = str(client / "bin/Release/net8.0/Astra.Network.Tests.dll")
         return subprocess.run(["go", "test", "-count=1", *packages], cwd=SERVER, env=env).returncode
-    finally:
-        if process.poll() is None:
-            try:
-                subprocess.run([mysqladmin, *client_options, "shutdown"], timeout=6, creationflags=hidden,
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                process.wait(timeout=6)
-            except (OSError, subprocess.TimeoutExpired):
-                process.kill()
-                process.wait()
 
 
 def main() -> int:

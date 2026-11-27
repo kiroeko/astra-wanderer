@@ -1,0 +1,258 @@
+package backend
+
+import (
+	"errors"
+	"fmt"
+	"net/http"
+	"runtime"
+	"strconv"
+	"strings"
+	"time"
+
+	netcode "github.com/kiroeko/astra-wanderer/server"
+)
+
+type ManagedRoom struct {
+	RoomView
+	Members []netcode.RoomMember `json:"members"`
+	Metrics netcode.RoomMetrics  `json:"metrics"`
+	Failure string               `json:"failure,omitempty"`
+}
+
+type Dashboard struct {
+	Node           Node          `json:"node"`
+	Draining       bool          `json:"draining"`
+	Accounts       int           `json:"accounts"`
+	Online         int           `json:"online"`
+	Rooms          []ManagedRoom `json:"rooms"`
+	Modes          []ModeView    `json:"modes"`
+	QueuedGroups   int           `json:"queued_groups"`
+	PendingRewards int           `json:"pending_rewards"`
+	Goroutines     int           `json:"goroutines"`
+}
+
+func (a *API) operator(pattern string, minimum Role, handler accountEndpoint) {
+	a.protectScope(pattern, "operator", func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		if roleLevel(user.Role) < roleLevel(minimum) {
+			return ErrForbidden
+		}
+		return handler(w, r, user)
+	})
+}
+
+func (a *API) registerAdminRoutes() {
+	a.handle("POST /v1/admin/sessions", a.rateAuth(func(w http.ResponseWriter, r *http.Request) error {
+		var input struct {
+			Email    string `json:"email"`
+			Password string `json:"password"`
+		}
+		if err := readJSON(w, r, &input); err != nil {
+			return err
+		}
+		session, err := a.store.login(r.Context(), input.Email, input.Password, "operator")
+		if err != nil {
+			return err
+		}
+		writeJSON(w, http.StatusCreated, session)
+		return nil
+	}))
+	a.operator("DELETE /v1/admin/sessions/current", Moderator, func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		return emptyResponse(w, a.store.Logout(r.Context(), user))
+	})
+	a.operator("GET /v1/admin/dashboard", Moderator, func(w http.ResponseWriter, r *http.Request, _ Identity) error {
+		data, err := a.dashboard(r)
+		return respond(w, data, err)
+	})
+	a.operator("GET /v1/admin/accounts", Moderator, func(w http.ResponseWriter, r *http.Request, _ Identity) error {
+		people, err := a.store.adminAccounts(r.Context(), r.URL.Query().Get("search"))
+		return respond(w, people, err)
+	})
+	a.operator("POST /v1/admin/accounts/{account}/ban", Moderator, a.banHandler)
+	a.operator("DELETE /v1/admin/accounts/{account}/ban", Moderator, func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		id := r.PathValue("account")
+		err := a.store.audit(r.Context(), user, "remove_ban", id, nil, func() error {
+			if err := a.store.banAccount(r.Context(), user, id, nil); err != nil {
+				return err
+			}
+			return a.rooms.EnforceBan(r.Context(), id, time.Time{})
+		})
+		return emptyResponse(w, err)
+	})
+	a.operator("PATCH /v1/admin/accounts/{account}/role", Admin, func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		var input struct {
+			Role Role `json:"role"`
+		}
+		if err := readJSON(w, r, &input); err != nil {
+			return err
+		}
+		id := r.PathValue("account")
+		return emptyResponse(w, a.store.audit(r.Context(), user, "change_role", id, input, func() error {
+			return a.store.changeRole(r.Context(), user, id, input.Role)
+		}))
+	})
+	a.operator("POST /v1/admin/rooms/{room}/kick", Moderator, func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		var input struct {
+			Character string `json:"character_id"`
+		}
+		if err := readJSON(w, r, &input); err != nil || !validKey(input.Character, 64) {
+			return ErrInvalid
+		}
+		room := r.PathValue("room")
+		return emptyResponse(w, a.store.audit(r.Context(), user, "kick", room, input, func() error {
+			return a.rooms.Leave(r.Context(), room, input.Character)
+		}))
+	})
+	a.operator("PATCH /v1/admin/rooms/{room}/admission", Operator, func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		var input struct {
+			Accepting *bool `json:"accepting"`
+		}
+		if err := readJSON(w, r, &input); err != nil || input.Accepting == nil {
+			return ErrInvalid
+		}
+		roomID := r.PathValue("room")
+		return emptyResponse(w, a.store.audit(r.Context(), user, "room_admission", roomID, input, func() error {
+			room, found := a.rooms.network.Room(roomID)
+			if !found {
+				return ErrNotFound
+			}
+			if *input.Accepting && a.rooms.Draining() {
+				return netcode.ErrRoomLocked
+			}
+			return room.SetAccepting(r.Context(), *input.Accepting)
+		}))
+	})
+	a.operator("DELETE /v1/admin/rooms/{room}", Operator, func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		id := r.PathValue("room")
+		return emptyResponse(w, a.store.audit(r.Context(), user, "close_room", id, nil, func() error {
+			return a.rooms.Close(id, user.ID, true)
+		}))
+	})
+	a.operator("POST /v1/admin/node/drain", Operator, func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		return emptyResponse(w, a.store.audit(r.Context(), user, "drain_node", a.rooms.node.ID, nil, func() error {
+			return a.rooms.Drain(r.Context())
+		}))
+	})
+	a.operator("GET /v1/admin/audit", Operator, func(w http.ResponseWriter, r *http.Request, _ Identity) error {
+		before := uint64(0)
+		if raw := r.URL.Query().Get("before"); raw != "" {
+			var err error
+			if before, err = strconv.ParseUint(raw, 10, 64); err != nil {
+				return ErrInvalid
+			}
+		}
+		history, err := a.store.auditHistory(r.Context(), before)
+		return respond(w, history, err)
+	})
+	a.operator("GET /v1/admin/chat", Moderator, func(w http.ResponseWriter, r *http.Request, _ Identity) error {
+		messages, err := a.store.adminChat(r.Context())
+		return respond(w, messages, err)
+	})
+	a.operator("DELETE /v1/admin/chat/{message}", Moderator, func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		id := r.PathValue("message")
+		message, err := strconv.ParseUint(id, 10, 64)
+		if err != nil || message == 0 {
+			return ErrInvalid
+		}
+		return emptyResponse(w, a.store.audit(r.Context(), user, "remove_chat", id, nil, func() error {
+			return a.store.removeChat(r.Context(), message)
+		}))
+	})
+	a.operator("POST /v1/admin/seasons", Operator, func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		var input struct {
+			Mode     string    `json:"mode"`
+			Name     string    `json:"name"`
+			StartsAt time.Time `json:"starts_at"`
+			EndsAt   time.Time `json:"ends_at"`
+		}
+		if err := readJSON(w, r, &input); err != nil {
+			return err
+		}
+		if _, found := a.rooms.modes[input.Mode]; !found {
+			return ErrNotFound
+		}
+		var season Season
+		err := a.store.audit(r.Context(), user, "create_season", input.Mode, input, func() error {
+			var err error
+			season, err = a.store.CreateSeason(r.Context(), input.Mode, input.Name, input.StartsAt, input.EndsAt)
+			return err
+		})
+		return respond(w, season, err)
+	})
+	a.operator("GET /v1/admin/seasons/{mode}", Moderator, func(w http.ResponseWriter, r *http.Request, _ Identity) error {
+		seasons, err := a.store.Seasons(r.Context(), r.PathValue("mode"))
+		return respond(w, seasons, err)
+	})
+	a.operator("GET /metrics", Operator, func(w http.ResponseWriter, r *http.Request, _ Identity) error {
+		data, err := a.dashboard(r)
+		if err != nil {
+			return err
+		}
+		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+		fmt.Fprintf(w, "astra_accounts %d\nastra_online %d\nastra_rooms %d\nastra_pending_rewards %d\nastra_matchmaking_groups %d\n",
+			data.Accounts, data.Online, len(data.Rooms), data.PendingRewards, data.QueuedGroups)
+		for _, room := range data.Rooms {
+			fmt.Fprintf(w, "astra_room_tick{room=%q} %d\nastra_room_step_milliseconds{room=%q} %f\n"+
+				"astra_room_dropped_inputs_total{room=%q} %d\n", room.ID, room.Metrics.Tick, room.ID,
+				room.Metrics.MeanStepMillis, room.ID, room.Metrics.DroppedInputs)
+		}
+		return nil
+	})
+}
+
+func (a *API) banHandler(w http.ResponseWriter, r *http.Request, user Identity) error {
+	var input struct {
+		Minutes int    `json:"minutes"`
+		Reason  string `json:"reason"`
+	}
+	if err := readJSON(w, r, &input); err != nil {
+		return err
+	}
+	input.Reason = strings.TrimSpace(input.Reason)
+	if input.Minutes < 1 || input.Minutes > 365*24*60 || len(input.Reason) == 0 || len(input.Reason) > 512 {
+		return ErrInvalid
+	}
+	name := r.PathValue("account")
+	until := time.Now().UTC().Add(time.Duration(input.Minutes) * time.Minute).Truncate(time.Microsecond)
+	err := a.store.audit(r.Context(), user, "ban", name, input, func() error {
+		if err := a.store.banAccount(r.Context(), user, name, &until); err != nil {
+			return err
+		}
+		if err := a.matcher.Cancel(name); err != nil && !errors.Is(err, ErrConflict) {
+			return err
+		}
+		return a.rooms.EnforceBan(r.Context(), name, until)
+	})
+	return emptyResponse(w, err)
+}
+
+func (a *API) dashboard(r *http.Request) (Dashboard, error) {
+	data := Dashboard{Node: a.rooms.node, Draining: a.rooms.Draining(), Rooms: make([]ManagedRoom, 0), Modes: a.rooms.Modes(), Goroutines: runtime.NumGoroutine()}
+	if err := a.store.db.QueryRowContext(r.Context(), `SELECT COUNT(*) FROM accounts`).Scan(&data.Accounts); err != nil {
+		return Dashboard{}, err
+	}
+	if err := a.store.db.QueryRowContext(r.Context(), `SELECT COUNT(DISTINCT p.account_id) FROM account_presence p
+		JOIN auth_sessions s ON s.id = p.session_id WHERE p.expires_at > UTC_TIMESTAMP(6) AND s.revoked_at IS NULL
+		AND s.access_expires > UTC_TIMESTAMP(6)`).Scan(&data.Online); err != nil {
+		return Dashboard{}, err
+	}
+	for _, view := range a.rooms.List("", "", true) {
+		if room, found := a.rooms.network.Room(view.ID); found {
+			entry := ManagedRoom{RoomView: view, Members: room.Members(), Metrics: room.Metrics()}
+			if room.Err() != nil {
+				entry.Failure = "房间运行失败"
+			}
+			data.Rooms = append(data.Rooms, entry)
+		}
+	}
+	if a.rewards != nil {
+		data.PendingRewards = len(a.rewards.jobs)
+	}
+	a.matcher.mu.Lock()
+	for _, item := range a.matcher.queue {
+		if item.grants == nil && item.failure == "" && time.Now().Before(item.expires) {
+			data.QueuedGroups++
+		}
+	}
+	a.matcher.mu.Unlock()
+	return data, nil
+}

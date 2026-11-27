@@ -9,3 +9,7 @@
 /client/game/obj/
 /client/game/native/*.dll
 /client/out/
+/admin/node_modules/
+/admin/dist/
+/admin/.env.local
+/admin/.env.*.local

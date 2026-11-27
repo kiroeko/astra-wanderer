@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS accounts (
 CREATE TABLE IF NOT EXISTS auth_sessions (
     id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
     account_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    scope VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT 'game',
     access_hash BINARY(32) NOT NULL UNIQUE,
     refresh_hash BINARY(32) NOT NULL UNIQUE,
     access_expires DATETIME(6) NOT NULL,
@@ -22,7 +23,8 @@ CREATE TABLE IF NOT EXISTS auth_sessions (
     revoked_at DATETIME(6) NULL,
     created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
     INDEX auth_sessions_expiry (refresh_expires),
-    FOREIGN KEY (account_id) REFERENCES accounts(id)
+    FOREIGN KEY (account_id) REFERENCES accounts(id),
+    CHECK (scope IN ('game', 'operator'))
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS characters (
@@ -220,4 +222,18 @@ CREATE TABLE IF NOT EXISTS leaderboard_scores (
     PRIMARY KEY (mode_key, season_id, character_id),
     INDEX leaderboard_order (mode_key, season_id, wins DESC, character_id),
     FOREIGN KEY (character_id) REFERENCES characters(id)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS audit_log (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    actor_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    action VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    target VARCHAR(160) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    outcome VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT 'pending',
+    details JSON NOT NULL,
+    created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    completed_at DATETIME(6) NULL,
+    INDEX audit_actor (actor_id, id),
+    FOREIGN KEY (actor_id) REFERENCES accounts(id),
+    CHECK (outcome IN ('pending', 'success', 'failed'))
 ) ENGINE=InnoDB;

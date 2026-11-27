@@ -1,0 +1,309 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import {
+  Activity, BellRing, CircleAlert, ClipboardList, Compass, LayoutDashboard, LogOut,
+  MessageSquare, RefreshCw, Search, Server, ShieldCheck, Trophy, Users, X,
+} from 'lucide-react';
+import { useOperatorSession } from './api.js';
+import './style.css';
+
+const navigation = [
+  ['overview', '总览', LayoutDashboard], ['rooms', '房间', Server], ['accounts', '账号', Users],
+  ['chat', '聊天管理', MessageSquare], ['seasons', '赛季', Trophy], ['audit', '审计记录', ClipboardList],
+];
+const roleName = { player: '玩家', moderator: '版主', operator: '运营', admin: '管理员' };
+const roleLevel = { player: 0, moderator: 1, operator: 2, admin: 3 };
+const formatTime = (value) => value ? new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'short' }).format(new Date(value)) : '—';
+const encoded = encodeURIComponent;
+
+function Brand() {
+  return <div className="brand"><div className="brand-mark"><Compass size={25} /></div><div><b>Astra Wanderer</b><span>运营控制台</span></div></div>;
+}
+
+function Login({ login }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  async function submit(event) {
+    event.preventDefault();
+    const values = new FormData(event.currentTarget);
+    setBusy(true);
+    setError('');
+    try { await login(String(values.get('email')).trim(), String(values.get('password'))); }
+    catch (failure) { setError(failure.message); }
+    finally { setBusy(false); }
+  }
+
+  return <main className="login-page">
+    <div className="login-side"><Brand /><div className="login-compass" aria-hidden="true"><Compass strokeWidth={0.75} /></div></div>
+    <section className="login-content"><form className="login-form" onSubmit={submit}>
+      <div className="login-icon"><ShieldCheck size={25} /></div><h1>运营账号登录</h1>
+      <label>邮箱<input name="email" type="email" autoComplete="username" required /></label>
+      <label>密码<input name="password" type="password" autoComplete="current-password" required /></label>
+      {error && <p className="notice error" role="alert"><CircleAlert size={17} />{error}</p>}
+      <button className="primary" disabled={busy}>{busy ? '正在登录…' : '登录'}</button>
+    </form></section>
+  </main>;
+}
+
+function Badge({ tone = 'neutral', children }) {
+  return <span className={`badge ${tone}`}>{children}</span>;
+}
+
+function Table({ headers, rows, empty = '暂无记录' }) {
+  return <div className="table-scroll"><table><thead><tr>{headers.map((header) => <th key={header}>{header}</th>)}</tr></thead>
+    <tbody>{rows.length ? rows : <tr><td className="empty" colSpan={headers.length}>{empty}</td></tr>}</tbody>
+  </table></div>;
+}
+
+function Card({ title, action, children, className = '' }) {
+  return <section className={`card ${className}`}><div className="card-heading"><h2>{title}</h2>{action}</div>{children}</section>;
+}
+
+function RoomStatus({ room }) {
+  return room.failure ? <Badge tone="red">失败</Badge> : room.accepting ? <Badge tone="green">开放</Badge> : <Badge tone="amber">已锁定</Badge>;
+}
+
+function SeatMeter({ room }) {
+  const used = room.connected + room.reserved + room.reconnecting;
+  return <div className="seat-meter"><progress max={room.capacity} value={used} aria-label="席位使用量" /><span>{used} / {room.capacity}</span></div>;
+}
+
+function Overview({ data, openRooms }) {
+  const rooms = data?.rooms ?? [];
+  const stats = [
+    ['在线玩家', data?.online, `${data?.accounts ?? '—'} 个账号`, Users, 'blue'],
+    ['活跃房间', data ? rooms.filter((room) => !room.failure).length : null, data?.node.id || '—', Server, 'teal'],
+    ['等待匹配', data?.queued_groups, '排队组数', Activity, 'violet'],
+    ['待结算', data?.pending_rewards, '战斗奖励', BellRing, 'amber'],
+  ];
+  return <>
+    <div className="stat-grid">{stats.map(([label, value, detail, Icon, tone]) => <article className="stat card" key={label}>
+      <div className={`stat-icon ${tone}`}><Icon size={21} /></div><div><p>{label}</p><strong>{value ?? '—'}</strong><small>{detail}</small></div>
+    </article>)}</div>
+    <Card title="房间运行" action={<button className="secondary" onClick={openRooms}>查看房间</button>}>
+      <Table headers={['房间', '状态', '席位', '平均 tick 耗时', '丢弃输入']} empty="当前节点没有活跃房间"
+        rows={rooms.slice(0, 8).map((room) => <tr key={room.id}><td><b>{room.name}</b><small>{room.mode}</small></td>
+          <td><RoomStatus room={room} /></td><td><SeatMeter room={room} /></td>
+          <td className="mono">{room.metrics.mean_step_ms.toFixed(2)} ms</td><td>{room.metrics.dropped_inputs}</td></tr>)} />
+    </Card>
+    {data && <div className="node-line"><Activity size={17} /> <span>{data.node.id}</span><span className="mono">{data.node.udp}</span><span>{data.goroutines} 个 goroutine</span></div>}
+  </>;
+}
+
+function RoomDirectory({ data, level, action }) {
+  const [query, setQuery] = useState('');
+  const [selected, setSelected] = useState(null);
+  const rooms = data?.rooms ?? [];
+  const room = rooms.find((item) => item.id === selected);
+  const filter = query.trim().toLowerCase();
+  return <div className={room ? 'split' : ''}>
+    <Card title="房间列表" action={<label className="search"><Search size={17} /><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="房间名或 ID" aria-label="搜索房间" /></label>}>
+      <Table headers={['房间', '状态', '席位', '详情']} rows={rooms.filter((item) => `${item.name} ${item.id}`.toLowerCase().includes(filter))
+        .map((item) => <tr key={item.id} className={item.id === selected ? 'selected' : ''}><td><b>{item.name}</b><small>{item.mode}</small></td><td><RoomStatus room={item} /></td><td><SeatMeter room={item} /></td>
+          <td><button className="secondary" onClick={() => setSelected(item.id)}>查看</button></td></tr>)} />
+    </Card>
+    {room && <Card title={room.name} action={<button className="icon-button" onClick={() => setSelected(null)} aria-label="关闭房间详情"><X size={18} /></button>}>
+      <div className="details"><span className="mono identifier">{room.id}</span><RoomStatus room={room} />
+        <dl className="key-values"><div><dt>权威 tick</dt><dd>{room.metrics.tick}</dd></div><div><dt>峰值耗时</dt><dd>{room.metrics.peak_step_ms.toFixed(2)} ms</dd></div>
+          <div><dt>输入队列</dt><dd>{room.metrics.input_queue}</dd></div><div><dt>慢帧</dt><dd>{room.metrics.slow_steps}</dd></div></dl>
+        {level >= 2 && <div className="button-row"><button className="secondary" disabled={data.draining && !room.accepting}
+          onClick={() => action({ title: room.accepting ? '暂停接收新玩家' : '恢复接收新玩家', target: room.name,
+            path: `/v1/admin/rooms/${encoded(room.id)}/admission`, method: 'PATCH', body: { accepting: !room.accepting } })}>
+          {room.accepting ? '暂停接收' : '恢复接收'}</button>
+          <button className="danger" onClick={() => action({ title: '关闭房间', target: room.name, path: `/v1/admin/rooms/${encoded(room.id)}`, method: 'DELETE' })}>关闭房间</button></div>}
+      </div>
+      <Table headers={['角色', '席位', '操作']} rows={(room.members ?? []).map((member) => <tr key={member.character_id}>
+        <td><span className="mono identifier">{member.character_id}</span><small>{member.actor_id ? `Actor ${member.actor_id}` : '尚未入房'}</small></td>
+        <td>{({ reserved: '已预留', connected: '已连接', reconnecting: '待重连' })[member.state] || member.state}</td>
+        <td><button className="danger" onClick={() => action({ title: '移除席位', target: member.character_id,
+          path: `/v1/admin/rooms/${encoded(room.id)}/kick`, method: 'POST', body: { character_id: member.character_id } })}>踢出</button></td></tr>)} />
+    </Card>}
+  </div>;
+}
+
+function AccountDirectory({ people, setQuery, level, ownId, action }) {
+  const [selected, setSelected] = useState(null);
+  const account = people.find((item) => item.id === selected);
+  const searchable = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'short' });
+  const banned = account?.banned_until && Date.parse(account.banned_until) > Date.now();
+  const canManage = account && account.id !== ownId && level > (roleLevel[account.role] ?? 0);
+  return <div className={account ? 'split' : ''}>
+    <Card title="账号列表" action={<form className="search" onSubmit={(event) => { event.preventDefault(); setQuery(String(new FormData(event.currentTarget).get('query')).trim()); }}>
+      <Search size={17} /><input name="query" placeholder="昵称、邮箱或 ID" aria-label="搜索账号" /><button className="secondary">搜索</button></form>}>
+      <Table headers={['账号', '权限', '状态', '详情']} rows={people.map((item) => <tr key={item.id} className={item.id === selected ? 'selected' : ''}>
+        <td><b>{item.display_name}</b><small>{item.email}</small></td><td>{roleName[item.role] || item.role}</td>
+        <td>{item.banned_until && Date.parse(item.banned_until) > Date.now() ? <Badge tone="red">封禁</Badge> : <Badge tone="green">正常</Badge>}</td>
+        <td><button className="secondary" onClick={() => setSelected(item.id)}>查看</button></td></tr>)} />
+    </Card>
+    {account && <Card title={account.display_name} action={<button className="icon-button" aria-label="关闭账号详情" onClick={() => setSelected(null)}><X size={18} /></button>}>
+      <div className="details"><span className="mono identifier">{account.id}</span><span>{account.email}</span>
+        <dl className="key-values"><div><dt>权限</dt><dd>{roleName[account.role] || account.role}</dd></div><div><dt>创建时间</dt><dd>{searchable.format(new Date(account.created_at))}</dd></div></dl>
+        {banned && <p className="notice error">封禁至 {formatTime(account.banned_until)}</p>}
+        {canManage && (banned ? <button className="secondary" onClick={() => action({ title: '解除封禁', target: account.display_name,
+          path: `/v1/admin/accounts/${encoded(account.id)}/ban`, method: 'DELETE' })}>解除封禁</button> :
+          <form className="inline-form" onSubmit={(event) => {
+            event.preventDefault();
+            const fields = new FormData(event.currentTarget);
+            action({ title: '封禁账号', target: account.display_name, path: `/v1/admin/accounts/${encoded(account.id)}/ban`,
+              method: 'POST', body: { minutes: Number(fields.get('minutes')), reason: String(fields.get('reason')).trim() } });
+          }}><label>时长（分钟）<input name="minutes" type="number" min="1" max="525600" defaultValue="60" required /></label>
+            <label>原因<input name="reason" maxLength="150" required /></label><button className="danger">封禁账号</button></form>)}
+        {canManage && level === 3 && <form className="inline-form" key={account.id + account.role} onSubmit={(event) => {
+          event.preventDefault();
+          const role = new FormData(event.currentTarget).get('role');
+          action({ title: '更新账号权限', target: account.display_name, path: `/v1/admin/accounts/${encoded(account.id)}/role`, method: 'PATCH', body: { role } });
+        }}><label>账号权限<select name="role" defaultValue={account.role}>
+          <option value="player">玩家</option><option value="moderator">版主</option><option value="operator">运营</option>
+        </select></label><button className="secondary">保存权限</button></form>}
+      </div>
+    </Card>}
+  </div>;
+}
+
+function ChatReview({ messages, action }) {
+  const scope = { direct: '私聊', party: '队伍', room: '房间', world: '全局' };
+  return <Card title="近期消息"><Table headers={['时间', '发送者', '频道', '消息', '操作']} rows={messages.map((message) => <tr key={message.id}>
+    <td>{formatTime(message.created_at)}</td><td>{message.sender_name}</td><td><Badge>{scope[message.scope] || message.scope}</Badge></td>
+    <td className="message-body">{message.body}</td><td><button className="danger" onClick={() => action({ title: '移除聊天消息', target: message.sender_name,
+      path: `/v1/admin/chat/${message.id}`, method: 'DELETE' })}>移除</button></td></tr>)} /></Card>;
+}
+
+function Seasons({ seasons, modes, mode, setMode, level, action }) {
+  return <><Card title="赛季列表" action={<select value={mode} onChange={(event) => setMode(event.target.value)} aria-label="玩法">
+    {modes.map((item) => <option key={item.key} value={item.key}>{item.key}</option>)}</select>}>
+    <Table headers={['名称', '开始时间', '结束时间', '状态']} rows={seasons.map((season) => {
+      const previous = Date.parse(season.ends_at) <= Date.now();
+      const future = Date.parse(season.starts_at) > Date.now();
+      return <tr key={season.id}><td><b>{season.name}</b></td><td>{formatTime(season.starts_at)}</td><td>{formatTime(season.ends_at)}</td>
+        <td><Badge tone={previous ? 'neutral' : future ? 'amber' : 'green'}>{previous ? '已结束' : future ? '待开始' : '进行中'}</Badge></td></tr>;
+    })} />
+  </Card>{level >= 2 && <Card title="创建赛季"><form className="season-form" onSubmit={(event) => {
+    event.preventDefault();
+    const fields = new FormData(event.currentTarget);
+    const name = String(fields.get('name')).trim();
+    action({ title: '创建赛季', target: name, path: '/v1/admin/seasons', method: 'POST', body: {
+      mode, name, starts_at: new Date(String(fields.get('starts'))).toISOString(), ends_at: new Date(String(fields.get('ends'))).toISOString(),
+    } });
+  }}><label>赛季名称<input name="name" maxLength="32" required /></label><label>开始时间<input name="starts" type="datetime-local" required /></label>
+    <label>结束时间<input name="ends" type="datetime-local" required /></label><button className="primary">创建赛季</button></form></Card>}</>;
+}
+
+function Audit({ events, older, open }) {
+  const actions = { ban: '封禁账号', remove_ban: '解除封禁', change_role: '更改权限', kick: '移除席位', close_room: '关闭房间',
+    room_admission: '调整房间准入', drain_node: '排空节点', remove_chat: '移除消息', create_season: '创建赛季' };
+  return <Card title="操作记录" action={events.length > 0 && <button className="secondary" onClick={older}>加载更早</button>}>
+    <Table headers={['时间', '操作者', '操作', '目标', '结果', '详情']} rows={events.map((event) => <tr key={event.id}>
+      <td>{formatTime(event.created_at)}</td><td>{event.actor}</td><td>{actions[event.action] || event.action}</td>
+      <td><span className="mono identifier">{event.target}</span></td><td><Badge tone={event.outcome === 'success' ? 'green' : event.outcome === 'failed' ? 'red' : 'amber'}>
+        {({ success: '成功', failed: '失败', pending: '待确认' })[event.outcome] || event.outcome}</Badge></td>
+      <td><button className="secondary" onClick={() => open(event)}>查看</button></td></tr>)} />
+  </Card>;
+}
+
+function Console({ session, logout, api }) {
+  const [tab, setTab] = useState('overview');
+  const [dashboard, setDashboard] = useState(null);
+  const [people, setPeople] = useState([]);
+  const [messages, setMessages] = useState([]);
+  const [events, setEvents] = useState([]);
+  const [seasons, setSeasons] = useState([]);
+  const [query, setQuery] = useState('');
+  const [mode, setMode] = useState('arena');
+  const [notice, setNotice] = useState(null);
+  const [confirmation, setConfirmation] = useState(null);
+  const [details, setDetails] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const level = roleLevel[session.role] ?? 0;
+
+  async function refresh(active = tab) {
+    try {
+      const snapshot = await api('/v1/admin/dashboard');
+      setDashboard(snapshot);
+      if (active === 'accounts') setPeople(await api(`/v1/admin/accounts?search=${encoded(query)}`));
+      if (active === 'chat') setMessages(await api('/v1/admin/chat'));
+      if (active === 'seasons') setSeasons(await api(`/v1/admin/seasons/${encoded(mode)}`));
+      if (active === 'audit' && level >= 2) setEvents(await api('/v1/admin/audit'));
+    } catch (error) { setNotice({ error: true, text: error.message }); }
+  }
+
+  useEffect(() => {
+    refresh();
+    const interval = setInterval(async () => {
+      try { setDashboard(await api('/v1/admin/dashboard')); }
+      catch (error) { setNotice({ error: true, text: error.message }); }
+    }, 5500);
+    return () => clearInterval(interval);
+  }, [tab, query, mode, api]);
+
+  async function confirm() {
+    if (!confirmation || busy) return;
+    setBusy(true);
+    try {
+      await api(confirmation.path, { method: confirmation.method, body: confirmation.body });
+      setNotice({ text: `${confirmation.title}成功。` });
+      setConfirmation(null);
+      await refresh();
+    } catch (error) {
+      setNotice({ error: true, text: error.message });
+      setConfirmation(null);
+    } finally { setBusy(false); }
+  }
+
+  async function older() {
+    if (events.length === 0) return;
+    try {
+      const extra = await api(`/v1/admin/audit?before=${events.at(-1).id}`);
+      if (extra.length) setEvents((current) => [...current, ...extra]);
+      else setNotice({ text: '已显示全部操作记录。' });
+    } catch (error) { setNotice({ error: true, text: error.message }); }
+  }
+
+  return <div className="console">
+    <aside className="sidebar"><Brand /><nav aria-label="运营台导航">{navigation.filter(([key]) => key !== 'audit' || level >= 2)
+      .map(([key, title, Icon]) => <button key={key} aria-current={tab === key ? 'page' : undefined} onClick={() => setTab(key)}><Icon size={19} />{title}</button>)}</nav>
+      <div className="sidebar-foot"><div className="avatar">{Array.from(session.display_name)[0] || 'A'}</div><div><b>{session.display_name}</b><span>{roleName[session.role]}</span></div>
+        <button className="icon-button logout" aria-label="退出运营账号" onClick={() => logout().catch(() => {})}><LogOut size={18} /></button></div>
+    </aside>
+    <main className="mainpane"><header className="topbar"><div><h1>{navigation.find(([key]) => key === tab)?.[1]}</h1>
+      <Badge tone={dashboard?.draining ? 'amber' : dashboard ? 'green' : 'neutral'}>{dashboard?.draining ? '节点排空' : dashboard ? '节点运行中' : '连接待确认'}</Badge></div>
+      <div className="button-row"><button className="secondary" onClick={() => refresh()}><RefreshCw size={16} />刷新</button>
+        {level >= 2 && dashboard && !dashboard.draining && <button className="secondary" onClick={() => setConfirmation({ title: '排空节点',
+          target: `${dashboard.node.id} 停止创建房间和发放新席位`, path: '/v1/admin/node/drain', method: 'POST' })}>排空节点</button>}</div></header>
+      <div className="content">
+        {notice && <div className={`notice ${notice.error ? 'error' : 'success'}`} role={notice.error ? 'alert' : 'status'}>
+          {notice.error ? <CircleAlert size={18} /> : <ShieldCheck size={18} />}{notice.text}<button className="icon-button" onClick={() => setNotice(null)} aria-label="关闭提示"><X size={16} /></button>
+        </div>}
+        {tab === 'overview' && <Overview data={dashboard} openRooms={() => setTab('rooms')} />}
+        {tab === 'rooms' && <RoomDirectory data={dashboard} level={level} action={setConfirmation} />}
+        {tab === 'accounts' && <AccountDirectory people={people} setQuery={setQuery} level={level} ownId={session.id} action={setConfirmation} />}
+        {tab === 'chat' && <ChatReview messages={messages} action={setConfirmation} />}
+        {tab === 'seasons' && <Seasons seasons={seasons} modes={dashboard?.modes ?? []} mode={mode} setMode={setMode} level={level} action={setConfirmation} />}
+        {tab === 'audit' && level >= 2 && <Audit events={events} older={older} open={setDetails} />}
+      </div>
+    </main>
+    {(confirmation || details) && <Modal title={confirmation?.title || '操作详情'} close={() => { if (!busy) { setConfirmation(null); setDetails(null); } }}>
+      {confirmation ? <><p>{confirmation.target}</p><div className="modal-actions"><button className="secondary" disabled={busy} onClick={() => setConfirmation(null)}>取消</button>
+        <button className="primary" disabled={busy} onClick={confirm}>{busy ? '提交中…' : '确认'}</button></div></> : <pre>{JSON.stringify(details?.details ?? {}, null, 2)}</pre>}
+    </Modal>}
+  </div>;
+}
+
+function Modal({ title, close, children }) {
+  const dialog = useRef(null);
+  useEffect(() => {
+    const element = dialog.current;
+    element.showModal();
+    return () => element.close();
+  }, []);
+  return <dialog ref={dialog} className="modal" aria-label={title} onCancel={(event) => { event.preventDefault(); close(); }}>
+    <div className="card-heading"><h2>{title}</h2><button className="icon-button" onClick={close} aria-label="关闭对话框"><X size={20} /></button></div>
+    <div className="modal-content">{children}</div></dialog>;
+}
+
+function App() {
+  const operator = useOperatorSession();
+  return operator.session ? <Console {...operator} /> : <Login login={operator.login} />;
+}
+
+createRoot(document.getElementById('root')).render(<App />);

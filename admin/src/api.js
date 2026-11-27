@@ -1,0 +1,91 @@
+import { useCallback, useRef, useState } from 'react';
+
+const endpoint = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
+const messages = {
+  unauthorized: '请检查账号和密码，或重新登录。',
+  forbidden: '当前账号无权执行此操作。',
+  invalid: '请检查输入内容。',
+  not_found: '找不到对应记录。',
+  room_closed: '房间已关闭。',
+  room_locked: '节点正在排空，房间暂停接收新玩家。',
+  conflict: '状态已经变更，或所选时段与已有赛季重叠。',
+  busy: '请求较多，请稍后再试。',
+  timeout: '服务未在规定时间内响应。',
+};
+
+class ApiError extends Error {
+  constructor(status, code) {
+    super(messages[code] || '运营接口暂时不可用，请检查服务状态。');
+    this.status = status;
+  }
+}
+
+async function send(path, { token, method = 'GET', body } = {}) {
+  const headers = { Accept: 'application/json' };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  let result;
+  try {
+    result = await fetch(endpoint + path, {
+      method, headers, body: body === undefined ? undefined : JSON.stringify(body),
+      cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(9000),
+    });
+  } catch {
+    throw new Error('无法连接运营服务，请检查 Go 服务和 API 地址。');
+  }
+  if (result.status === 204) return null;
+  const data = await result.json().catch(() => null);
+  if (!result.ok || data === null) throw new ApiError(result.status, data?.code);
+  return data;
+}
+
+export function useOperatorSession() {
+  const [session, setSession] = useState(null);
+  const current = useRef(null);
+  const refreshing = useRef(null);
+
+  const replace = useCallback((value) => {
+    current.current = value;
+    setSession(value);
+  }, []);
+
+  const login = useCallback(async (email, password) => {
+    const result = await send('/v1/admin/sessions', { method: 'POST', body: { email, password } });
+    replace(result);
+  }, [replace]);
+
+  const api = useCallback(async (path, options) => {
+    let active = current.current;
+    if (!active) throw new ApiError(401, 'unauthorized');
+    if (Date.parse(active.access_expires) <= Date.now() + 15000) {
+      const previous = active;
+      const pending = refreshing.current || send('/v1/sessions/refresh', {
+        method: 'POST', body: { refresh_token: previous.refresh_token },
+      });
+      refreshing.current = pending;
+      try {
+        active = await pending;
+        if (current.current === previous) replace(active);
+      } catch (error) {
+        if (current.current === previous && error.status === 401) replace(null);
+        throw error;
+      } finally {
+        if (refreshing.current === pending) refreshing.current = null;
+      }
+    }
+    if (current.current !== active) throw new ApiError(401, 'unauthorized');
+    try {
+      return await send(path, { ...options, token: active.access_token });
+    } catch (error) {
+      if (error.status === 401 && current.current === active) replace(null);
+      throw error;
+    }
+  }, [replace]);
+
+  const logout = useCallback(async () => {
+    try { await api('/v1/admin/sessions/current', { method: 'DELETE' }); }
+    finally { replace(null); }
+  }, [api, replace]);
+
+  return { session, login, logout, api };
+}

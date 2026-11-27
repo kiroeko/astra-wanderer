@@ -73,6 +73,11 @@ type roomInstance struct {
 	idleSince  time.Time
 }
 
+type placement struct {
+	room    *netcode.Room
+	account string
+}
+
 type Rooms struct {
 	network *netcode.Server
 	node    Node
@@ -85,7 +90,8 @@ type Rooms struct {
 	// A character can have one reservation or live seat across local rooms.
 	// This lock never enters the network loop or holds a database connection.
 	admitMu    sync.Mutex
-	placements map[string]*netcode.Room
+	placements map[string]placement
+	bans       map[string]time.Time
 }
 
 func NewRooms(network *netcode.Server, node Node, modes []Mode) (*Rooms, error) {
@@ -94,7 +100,7 @@ func NewRooms(network *netcode.Server, node Node, modes []Mode) (*Rooms, error) 
 	}
 	rooms := &Rooms{
 		network: network, node: node, modes: make(map[string]Mode, len(modes)),
-		items: make(map[string]roomInstance), placements: make(map[string]*netcode.Room),
+		items: make(map[string]roomInstance), placements: make(map[string]placement), bans: make(map[string]time.Time),
 	}
 	for _, mode := range modes {
 		if _, duplicate := rooms.modes[mode.Key]; duplicate || !validKey(mode.Key, 64) || mode.Options.NewWorld == nil {
@@ -221,7 +227,10 @@ func (r *Rooms) Reserve(ctx context.Context, roomID string, characters []Charact
 	r.admitMu.Lock()
 	defer r.admitMu.Unlock()
 	for _, character := range characters {
-		if other := r.placements[character.ID]; other != nil && other != item.room {
+		if time.Now().Before(r.bans[character.AccountID]) {
+			return nil, ErrForbidden
+		}
+		if other := r.placements[character.ID].room; other != nil && other != item.room {
 			if slices.ContainsFunc(other.Members(), func(m netcode.RoomMember) bool { return m.Principal == character.ID }) {
 				return nil, ErrConflict
 			}
@@ -238,7 +247,7 @@ func (r *Rooms) Reserve(ctx context.Context, roomID string, characters []Charact
 	grants := make([]JoinGrant, len(reserved))
 	for index, seat := range reserved {
 		id := characters[index].ID
-		r.placements[id] = item.room
+		r.placements[id] = placement{room: item.room, account: characters[index].AccountID}
 		grants[index] = JoinGrant{
 			Room: view, Character: id, Ticket: base64.RawURLEncoding.EncodeToString(seat.Ticket[:]), ExpiresAt: seat.ExpiresAt,
 		}
@@ -269,10 +278,32 @@ func (r *Rooms) Leave(ctx context.Context, roomID, characterID string) error {
 	if err := item.room.Leave(ctx, characterID); err != nil {
 		return err
 	}
-	if r.placements[characterID] == item.room {
+	if r.placements[characterID].room == item.room {
 		delete(r.placements, characterID)
 	}
 	return nil
+}
+
+func (r *Rooms) EnforceBan(ctx context.Context, account string, until time.Time) error {
+	r.admitMu.Lock()
+	defer r.admitMu.Unlock()
+	if until.IsZero() {
+		delete(r.bans, account)
+		return nil
+	}
+	r.bans[account] = until
+	var failures []error
+	for id, placement := range r.placements {
+		if placement.account != account {
+			continue
+		}
+		if err := placement.room.Leave(ctx, id); err != nil && !errors.Is(err, netcode.ErrRoomClosed) {
+			failures = append(failures, err)
+			continue
+		}
+		delete(r.placements, id)
+	}
+	return errors.Join(failures...)
 }
 
 func (r *Rooms) Close(roomID, requester string, manage bool) error {
@@ -312,7 +343,8 @@ func (r *Rooms) Reap() {
 	r.admitMu.Lock()
 	defer r.admitMu.Unlock()
 	members := make(map[*netcode.Room][]netcode.RoomMember)
-	for id, room := range r.placements {
+	for id, placement := range r.placements {
+		room := placement.room
 		list, read := members[room]
 		if !read {
 			list = room.Members()
@@ -320,6 +352,11 @@ func (r *Rooms) Reap() {
 		}
 		if !slices.ContainsFunc(list, func(member netcode.RoomMember) bool { return member.Principal == id }) {
 			delete(r.placements, id)
+		}
+	}
+	for id, until := range r.bans {
+		if !time.Now().Before(until) {
+			delete(r.bans, id)
 		}
 	}
 	r.mu.Lock()

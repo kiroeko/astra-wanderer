@@ -69,6 +69,11 @@ type Room struct {
 	done    chan struct{}
 	err     atomic.Pointer[error]
 	cancel  context.CancelFunc // The server registry owns this field.
+	steps   atomic.Uint64
+	stepNS  atomic.Uint64
+	maxNS   atomic.Uint64
+	late    atomic.Uint64
+	dropped atomic.Uint64
 
 	requireReservations bool // Set before the server starts the room.
 	control             chan func(*TickInput)
@@ -152,6 +157,7 @@ func (r *Room) submit(input roomInput) bool {
 	}
 	if p.waiting.Add(1) > int32(r.config.PeerInboxSize) {
 		p.waiting.Add(-1)
+		r.dropped.Add(1)
 		return false
 	}
 	select {
@@ -159,6 +165,7 @@ func (r *Room) submit(input roomInput) bool {
 		return true
 	default:
 		p.waiting.Add(-1)
+		r.dropped.Add(1)
 		return false
 	}
 }
@@ -178,15 +185,46 @@ func (r *Room) run(ctx context.Context) {
 			// Catch up a short scheduling delay while keeping the simulated delta fixed.
 			now := time.Now()
 			for steps := 0; steps < 4 && !now.Before(deadline); steps++ {
+				started := time.Now()
 				if err = r.advance(); err != nil {
 					return
 				}
+				r.recordStep(time.Since(started), interval)
 				deadline = deadline.Add(interval)
 			}
 			if deadline.Before(now) {
 				deadline = now.Add(interval)
 			}
 		}
+	}
+}
+
+type RoomMetrics struct {
+	Tick           uint64  `json:"tick"`
+	MeanStepMillis float64 `json:"mean_step_ms"`
+	PeakStepMillis float64 `json:"peak_step_ms"`
+	SlowSteps      uint64  `json:"slow_steps"`
+	DroppedInputs  uint64  `json:"dropped_inputs"`
+	InputQueue     int     `json:"input_queue"`
+	ControlQueue   int     `json:"control_queue"`
+}
+
+func (r *Room) Metrics() RoomMetrics {
+	tick := r.steps.Load()
+	return RoomMetrics{Tick: tick, MeanStepMillis: float64(r.stepNS.Load()) / float64(max(tick, 1)) / 1e6,
+		PeakStepMillis: float64(r.maxNS.Load()) / 1e6, SlowSteps: r.late.Load(), DroppedInputs: r.dropped.Load(),
+		InputQueue: len(r.inbox), ControlQueue: len(r.control)}
+}
+
+func (r *Room) recordStep(duration, budget time.Duration) {
+	ns := uint64(duration.Nanoseconds())
+	r.steps.Add(1)
+	r.stepNS.Add(ns)
+	if ns > r.maxNS.Load() {
+		r.maxNS.Store(ns) // Only the owning tick goroutine writes this value.
+	}
+	if duration > budget {
+		r.late.Add(1)
 	}
 }
 

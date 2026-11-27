@@ -41,6 +41,7 @@ type Account struct {
 type Identity struct {
 	Account
 	SessionID string `json:"session_id"`
+	Scope     string `json:"scope"`
 }
 
 type Session struct {
@@ -109,6 +110,10 @@ func (s *Store) CreateAccount(ctx context.Context, email, displayName, password 
 }
 
 func (s *Store) Login(ctx context.Context, email, password string) (Session, error) {
+	return s.login(ctx, email, password, "game")
+}
+
+func (s *Store) login(ctx context.Context, email, password, scope string) (Session, error) {
 	email, ok := normalizeEmail(email)
 	if !ok || !validPassword(password) {
 		return Session{}, ErrUnauthorized
@@ -135,10 +140,13 @@ func (s *Store) Login(ctx context.Context, email, password string) (Session, err
 	if subtle.ConstantTimeCompare(digest, record[1+passwordSalt:]) != 1 || record[0] != passwordFormat || !allowed {
 		return Session{}, ErrUnauthorized
 	}
-	session, access, refresh := newSession(Identity{Account: account, SessionID: rand.Text()})
+	if scope == "operator" && roleLevel(account.Role) < roleLevel(Moderator) {
+		return Session{}, ErrUnauthorized
+	}
+	session, access, refresh := newSession(Identity{Account: account, SessionID: rand.Text(), Scope: scope})
 	_, err = s.db.ExecContext(ctx, `INSERT INTO auth_sessions
-		(id, account_id, access_hash, refresh_hash, access_expires, refresh_expires) VALUES (?, ?, ?, ?, ?, ?)`,
-		session.SessionID, account.ID, access[:], refresh[:], session.AccessExpires, session.RefreshExpires)
+		(id, account_id, scope, access_hash, refresh_hash, access_expires, refresh_expires) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		session.SessionID, account.ID, scope, access[:], refresh[:], session.AccessExpires, session.RefreshExpires)
 	return session, err
 }
 
@@ -148,11 +156,11 @@ func (s *Store) Authenticate(ctx context.Context, accessToken string) (Identity,
 		return Identity{}, ErrUnauthorized
 	}
 	var user Identity
-	err := s.db.QueryRowContext(ctx, `SELECT a.id, a.email, a.display_name, a.role, s.id
+	err := s.db.QueryRowContext(ctx, `SELECT a.id, a.email, a.display_name, a.role, s.id, s.scope
 		FROM auth_sessions s JOIN accounts a ON a.id = s.account_id
 		WHERE s.access_hash = ? AND s.revoked_at IS NULL AND s.access_expires > UTC_TIMESTAMP(6)
 		AND (a.banned_until IS NULL OR a.banned_until <= UTC_TIMESTAMP(6))`, hash[:]).Scan(
-		&user.ID, &user.Email, &user.DisplayName, &user.Role, &user.SessionID)
+		&user.ID, &user.Email, &user.DisplayName, &user.Role, &user.SessionID, &user.Scope)
 	if isMissing(err) {
 		return Identity{}, ErrUnauthorized
 	}
@@ -170,16 +178,19 @@ func (s *Store) Refresh(ctx context.Context, refreshToken string) (Session, erro
 	}
 	defer tx.Rollback()
 	var user Identity
-	err = tx.QueryRowContext(ctx, `SELECT a.id, a.email, a.display_name, a.role, s.id
+	err = tx.QueryRowContext(ctx, `SELECT a.id, a.email, a.display_name, a.role, s.id, s.scope
 		FROM auth_sessions s JOIN accounts a ON a.id = s.account_id
 		WHERE s.refresh_hash = ? AND s.revoked_at IS NULL AND s.refresh_expires > UTC_TIMESTAMP(6)
 		AND (a.banned_until IS NULL OR a.banned_until <= UTC_TIMESTAMP(6)) FOR UPDATE`, hash[:]).Scan(
-		&user.ID, &user.Email, &user.DisplayName, &user.Role, &user.SessionID)
+		&user.ID, &user.Email, &user.DisplayName, &user.Role, &user.SessionID, &user.Scope)
 	if isMissing(err) {
 		return Session{}, ErrUnauthorized
 	}
 	if err != nil {
 		return Session{}, err
+	}
+	if user.Scope == "operator" && roleLevel(user.Role) < roleLevel(Moderator) {
+		return Session{}, ErrUnauthorized
 	}
 	session, access, refresh := newSession(user)
 	if _, err := tx.ExecContext(ctx, `UPDATE auth_sessions SET access_hash = ?, refresh_hash = ?, access_expires = ?, refresh_expires = ? WHERE id = ?`,

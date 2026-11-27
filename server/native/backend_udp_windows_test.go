@@ -117,9 +117,30 @@ func TestBackendHTTPAndManagedUDP(t *testing.T) {
 	a, first := newPlayer("玛琳")
 	b, second := newPlayer("领航员")
 	c, third := newPlayer("观众")
+	adminEmail, adminPassword := strings.ToLower(rand.Text())+"@example.test", rand.Text()
+	if _, err := store.CreateAccount(ctx, adminEmail, "运营", adminPassword, backend.Admin); err != nil {
+		t.Fatal(err)
+	}
+	var operator backend.Session
+	credentials := map[string]string{"email": adminEmail, "password": adminPassword}
+	call("POST", "/v1/admin/sessions", "", credentials, &operator, 201)
+	call("GET", "/v1/admin/dashboard", a.AccessToken, nil, nil, 403)
+	call("GET", "/v1/characters", operator.AccessToken, nil, nil, 403)
+	var gameAdmin backend.Session
+	call("POST", "/v1/sessions", "", credentials, &gameAdmin, 201)
+	call("GET", "/v1/admin/dashboard", gameAdmin.AccessToken, nil, nil, 403)
 	var room backend.RoomView
 	call("POST", "/v1/rooms", a.AccessToken, backend.CreateRoom{Name: "双人演练", Mode: "arena"}, &room, 201)
 	path := "/v1/rooms/" + room.ID
+	adminRoom := "/v1/admin/rooms/" + room.ID + "/admission"
+	call("PATCH", adminRoom, operator.AccessToken, map[string]bool{"accepting": false}, nil, 204)
+	call("POST", path+"/reservations", a.AccessToken, map[string]string{"character_id": first.ID}, nil, 409)
+	call("PATCH", adminRoom, operator.AccessToken, map[string]bool{"accepting": true}, nil, 204)
+	var dashboard backend.Dashboard
+	call("GET", "/v1/admin/dashboard", operator.AccessToken, nil, &dashboard, 200)
+	if len(dashboard.Rooms) != 1 || len(dashboard.Modes) == 0 || !dashboard.Rooms[0].Accepting {
+		t.Fatal("operator could not observe the changed room")
+	}
 	call("POST", path+"/reservations", b.AccessToken, map[string]string{"character_id": first.ID}, nil, 404)
 	call("POST", "/v1/presence", a.AccessToken, nil, nil, 204)
 	call("POST", "/v1/presence", b.AccessToken, nil, nil, 204)
@@ -223,6 +244,14 @@ func TestBackendHTTPAndManagedUDP(t *testing.T) {
 	call("GET", "/v1/matchmaking/current", c.AccessToken, nil, &matchB, 200)
 	if matchA.State != "matched" || matchB.State != "matched" || matchA.Grant.Room.ID != matchB.Grant.Room.ID {
 		t.Fatal("players from the queue did not match into the same room")
+	}
+	call("POST", "/v1/admin/accounts/"+c.ID+"/ban", operator.AccessToken, map[string]any{"minutes": 5, "reason": "test"}, nil, 204)
+	call("GET", "/v1/characters", c.AccessToken, nil, nil, 401)
+	call("DELETE", "/v1/admin/accounts/"+c.ID+"/ban", operator.AccessToken, nil, nil, 204)
+	var events []backend.AuditEvent
+	call("GET", "/v1/admin/audit", operator.AccessToken, nil, &events, 200)
+	if len(events) != 4 || events[0].Action != "remove_ban" || events[1].Action != "ban" || events[1].Outcome != "success" {
+		t.Fatalf("operator changes were not audited: %v", events)
 	}
 	if client := os.Getenv("ASTRA_CLIENT_TEST_DLL"); client != "" {
 		settlement, stop := context.WithCancel(ctx)

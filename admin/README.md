@@ -1,0 +1,29 @@
+# Astra Wanderer 运营台
+
+运营台和游戏客户端各自部署。React 前端调用 Go 的 `/v1/admin`，可以查看房间、账号、聊天、赛季和管理操作审计。权限按 Go 后端的角色生效。
+
+## 本地开发
+
+先初始化 MySQL 并启动 Go 服务。设置环境变量 `ASTRA_MYSQL_DSN` 和 `ASTRA_ADMIN_PASSWORD` 后，在 `server` 目录创建首次登录的管理员。
+
+```powershell
+go run ./cmd/astra provision-admin -email ops@example.com -name AstraOps
+```
+
+安装 Node.js 22.12 或更新版本。在 `admin` 目录运行以下命令，再打开 Vite 输出的地址。
+
+```powershell
+npm ci
+npm run dev
+```
+
+Vite 默认把 `/v1` 代理到 `http://127.0.0.1:7080`。用环境变量 `ASTRA_ADMIN_API` 指向本地开发用的其他 Go 地址。
+
+## 部署
+
+运行 `npm run build`，将 `dist/` 交给静态站点或反向代理提供 HTTPS。
+
+- 同源部署时，将站点上的 `/v1` 反向代理到 Go。
+- 跨域部署时，构建前设置 `VITE_API_URL` 为 Go 的 HTTPS 源，并为 Go 配置 `-admin-origin` 为运营台的 HTTPS 源。
+
+运营访问令牌和刷新令牌只在当前页面的内存中保留，刷新页面需要重新登录。MySQL 和游戏宿主配置见 [持久化后端](../server/BACKEND.md)。

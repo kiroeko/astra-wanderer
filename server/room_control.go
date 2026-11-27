@@ -39,9 +39,9 @@ const (
 )
 
 type RoomMember struct {
-	Principal string
-	Actor     ActorID
-	State     MemberState
+	Principal string      `json:"character_id"`
+	Actor     ActorID     `json:"actor_id"`
+	State     MemberState `json:"state"`
 }
 
 func (r *Room) Members() []RoomMember {

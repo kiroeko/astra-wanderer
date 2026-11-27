@@ -76,6 +76,7 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 	api.registerEconomyRoutes()
 	api.registerSocialRoutes()
 	api.registerLeaderboardRoutes()
+	api.registerAdminRoutes()
 	api.handle("GET /healthz", func(w http.ResponseWriter, _ *http.Request) error {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 		return nil
@@ -141,6 +142,10 @@ func (a *API) handle(pattern string, handler httpEndpoint) {
 }
 
 func (a *API) protect(pattern string, handler accountEndpoint) {
+	a.protectScope(pattern, "game", handler)
+}
+
+func (a *API) protectScope(pattern, scope string, handler accountEndpoint) {
 	a.handle(pattern, func(w http.ResponseWriter, r *http.Request) error {
 		kind, token, found := strings.Cut(r.Header.Get("Authorization"), " ")
 		if !found || !strings.EqualFold(kind, "Bearer") {
@@ -149,6 +154,9 @@ func (a *API) protect(pattern string, handler accountEndpoint) {
 		user, err := a.store.Authenticate(r.Context(), token)
 		if err != nil {
 			return err
+		}
+		if user.Scope != scope {
+			return ErrForbidden
 		}
 		return handler(w, r, user)
 	})
