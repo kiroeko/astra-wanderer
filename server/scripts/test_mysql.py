@@ -267,7 +267,38 @@ def check_operator_assets(lobby: str, worker: str, operator: str) -> None:
     print("Cross-node character, ledger and audited grant receipt verified.")
 
 
-def run_tests(mysql_bin: Path, packages: list[str], directory: Path, test_client: bool, cluster: bool, godot: Path | None) -> int:
+def check_backup_restore(mysql_bin: Path, directory: Path) -> None:
+    option_file = directory / "client.ini"
+    path = directory / "astra.sql"
+    backup = [sys.executable, SERVER / "scripts/mysql_backup.py", "--mysql-bin", mysql_bin, "--defaults-file", option_file]
+    subprocess.run([*backup, "backup", "astra_test", path], check=True, timeout=30)
+    subprocess.run([*backup, "restore", "astra_restored", path], check=True, timeout=30)
+    mysql = mysql_bin / ("mysql.exe" if os.name == "nt" else "mysql")
+    options = [mysql, f"--defaults-file={option_file}", "--batch", "--skip-column-names", "--default-character-set=utf8mb4"]
+    statements = ("SELECT id, name, save_data, save_version FROM characters ORDER BY id;"
+                  "SELECT * FROM wallets ORDER BY character_id;"
+                  "SELECT * FROM item_stacks ORDER BY character_id, item_key;"
+                  "SELECT * FROM battle_rewards ORDER BY result_id, character_id;"
+                  "SELECT * FROM asset_ledger ORDER BY id;"
+                  "SELECT * FROM operator_grants ORDER BY id;"
+                  "SELECT version_id, is_applied FROM goose_db_version ORDER BY id;")
+    original = subprocess.check_output([*options, "astra_test", "--execute", statements], timeout=10)
+    restored = subprocess.check_output([*options, "astra_restored", "--execute", statements], timeout=10)
+    if restored != original:
+        raise RuntimeError("restored MySQL data differs from the backup source")
+    repeated = subprocess.run([*backup, "restore", "astra_restored", path], timeout=15, capture_output=True)
+    if repeated.returncode == 0 or b"1007" not in repeated.stderr:
+        raise RuntimeError("restore did not refuse an already existing database")
+    with path.open("ab") as output:
+        output.write(b"-- damaged after backup\n")
+    damaged = subprocess.run([*backup, "restore", "astra_damaged", path], timeout=15, capture_output=True)
+    if damaged.returncode == 0 or b"checksum" not in damaged.stderr:
+        raise RuntimeError("restore accepted a damaged SQL dump")
+    print("MySQL backup restored identical character, economy and schema data into a new database.")
+
+
+def run_tests(mysql_bin: Path, packages: list[str], directory: Path, test_client: bool, cluster: bool, godot: Path | None,
+              backup: bool) -> int:
     with temporary_mysql(mysql_bin, directory) as dsn:
         env = dict(os.environ, ASTRA_TEST_MYSQL_DSN=dsn)
         native = SERVER / "out/bridge/Release/astra_native.dll"
@@ -283,6 +314,8 @@ def run_tests(mysql_bin: Path, packages: list[str], directory: Path, test_client
         result = subprocess.run(["go", "test", "-count=1", *packages], cwd=SERVER, env=env).returncode
         if result == 0 and cluster:
             check_cluster(directory, native, env, godot)
+        if result == 0 and backup:
+            check_backup_restore(mysql_bin, directory)
         return result
 
 
@@ -292,6 +325,7 @@ def main() -> int:
     parser.add_argument("--client", action="store_true", help="also build and test the C# client")
     parser.add_argument("--cluster", action="store_true", help="also test the C# client across two game processes")
     parser.add_argument("--godot", type=Path, help="also run the Godot lobby against the two-process test")
+    parser.add_argument("--backup", action="store_true", help="also verify backup and restore into a new test schema")
     parser.add_argument("packages", nargs="*", default=["./..."])
     args = parser.parse_args()
     try:
@@ -300,7 +334,7 @@ def main() -> int:
             try:
                 cluster = args.cluster or args.godot is not None
                 godot = args.godot.resolve(strict=True) if args.godot is not None else None
-                return run_tests(args.mysql_bin.resolve(), args.packages, directory, args.client or cluster, cluster, godot)
+                return run_tests(args.mysql_bin.resolve(), args.packages, directory, args.client or cluster, cluster, godot, args.backup)
             except (OSError, RuntimeError, subprocess.SubprocessError):
                 log = directory / "mysql.log"
                 if log.is_file():

@@ -31,7 +31,8 @@ React 运营台是独立的 `admin/` 项目，通过 Go 提供的管理 HTTP API
 - [x] MySQL 角色基础属性与地图位置接入 C++，权威位置写回并跨宿主重登恢复
 - [x] 八人实际地图和多 NPC，视野变化、弱网与命中历史验证
 - [x] 空闲房回收、跨节点创建与匹配故障恢复
-- [ ] GNS 公网认证、部署及 MySQL 备份恢复验证
+- [ ] GNS 公网认证与部署验证
+- [x] MySQL 备份恢复演练。恢复后的角色存档、余额、流水、奖励收据与迁移记录和源库一致，脚本拒绝损坏文件和已存在的目标库。
 - [x] Godot 大厅与在线房间提供好友、聊天、未读通知、背包、交易和排行榜。真实账号与 UDP 场景验收通过。
 - [x] 运营角色存档、资产流水、战斗收据及幂等补发。双节点测试检查同一工单只生成一份审计和收据，Chromium 验证丢失响应后可用原工单重试。
 - [ ] 账号恢复与匹配条件
@@ -43,6 +44,19 @@ React 运营台是独立的 `admin/` 项目，通过 Go 提供的管理 HTTP API
 `python ./server/scripts/test_mysql.py --cluster` 额外启动两个 Go 进程。C# 客户端跨进程查房、预留、组队匹配和离开，在目标宿主通过同一个 UDP 房间完成重连、战斗和奖励查询。测试还会跨节点读取运营指标、执行排空并检查健康探针。Go 的 MySQL 测试检查宿主租约唯一、过期回收，以及跨宿主同时预留同一个角色时只有一个成功。
 
 把 `--godot` 和本机 Godot .NET 控制台程序的路径传给同一个测试脚本，可同时运行 Godot 大厅验收。它使用临时账号创建角色，验收好友接受、通知已读、交易接受与撤回、排行榜，以及实际 UDP 入场后的视野内守卫和房间聊天。
+
+## 备份与恢复
+
+在 MySQL 的迁移任务以外安排备份。脚本使用 `mysqldump` 的 InnoDB 一致性快照导出 Astra 库，生成 SQL 文件与相邻的 SHA-256 校验文件。使用 Python 3.11 或更新版本，将 MySQL 工具加入 PATH，或使用 `--mysql-bin` 指定工具目录。通过 `mysql_config_editor` 配置相应的登录路径，也可使用受当前运维账号保护的 `--defaults-file`。
+
+```powershell
+python ./server/scripts/mysql_backup.py --login-path astra-backup backup astra D:/backups/astra.sql
+python ./server/scripts/mysql_backup.py --login-path astra-restore restore astra_restored D:/backups/astra.sql
+```
+
+恢复先校验文件，再创建一个新的库名并导入。目标账号需要新库的建表和写入权限。导入中断时，保留临时库供排查，并用另一个新库名重试。确认数据后再修改服务的 `ASTRA_MYSQL_DSN`。正式切流前排空宿主、停写原库，并清理恢复点的旧登录会话、重置票据和过期房间目录。SQL 文件包含账号与存档数据，和校验文件一起存入受控的备份目录。[MySQL 一致性导出选项](https://dev.mysql.com/doc/refman/8.0/en/mysqldump.html)
+
+`python ./server/scripts/test_mysql.py --cluster --backup` 在临时实例上生成真实角色、交易和战斗奖励，然后还原到新库，比较存档、钱包、背包、流水和收据并验证校验失败路径。
 
 ## 运行持久化后端
 
