@@ -116,10 +116,40 @@ func (d *roomDirectory) renew(ctx context.Context) error {
 
 func (r *Rooms) LeaseActive() bool { return r.directory == nil || r.directory.active() }
 
+func (d *roomDirectory) stopAllocation(ctx context.Context) error {
+	_, err := d.store.db.ExecContext(ctx, `UPDATE room_hosts SET accepts_rooms = FALSE WHERE id = ? AND incarnation = ?`,
+		d.node.ID, d.incarnation)
+	return err
+}
+
+func (d *roomDirectory) allocationHosts(ctx context.Context) ([]Node, error) {
+	rows, err := d.store.db.QueryContext(ctx, `SELECT h.id, h.api_origin, h.udp_endpoint, h.direct_ip FROM room_hosts h
+		WHERE h.accepts_rooms AND h.lease_until > UTC_TIMESTAMP(6)
+		ORDER BY (SELECT COUNT(*) FROM hosted_rooms r WHERE r.host_id = h.id), h.id <> ?, h.id`, d.node.ID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var hosts []Node
+	for rows.Next() {
+		var node Node
+		if err := rows.Scan(&node.ID, &node.API, &node.UDP, &node.DirectIP); err != nil {
+			return nil, err
+		}
+		hosts = append(hosts, node)
+	}
+	return hosts, rows.Err()
+}
+
 func (r *Rooms) refreshDirectory(ctx context.Context) error {
 	d := r.directory
 	if d == nil || !d.active() {
 		return nil
+	}
+	if r.Draining() {
+		if err := d.stopAllocation(ctx); err != nil {
+			return err
+		}
 	}
 	if _, err := d.store.db.ExecContext(ctx, `DELETE FROM room_hosts WHERE lease_until <= UTC_TIMESTAMP(6)`); err != nil {
 		return err

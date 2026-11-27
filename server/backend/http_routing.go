@@ -3,12 +3,14 @@ package backend
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
+	"strings"
 
 	netcode "github.com/kiroeko/astra-wanderer/server"
 )
@@ -114,11 +116,38 @@ type admissionRef struct {
 	Character string `json:"character_id"`
 }
 
+type remoteRoomAllocation struct {
+	Owner     string     `json:"owner"`
+	Request   CreateRoom `json:"request"`
+	RequestID string     `json:"request_id"`
+	Match     bool       `json:"match"`
+}
+
 func (a *API) registerHostRoutes() {
 	d := a.rooms.directory
 	if d == nil {
 		return
 	}
+	a.handle("POST /internal/v1/rooms", func(w http.ResponseWriter, r *http.Request) error {
+		if !d.authenticated(r) {
+			return ErrForbidden
+		}
+		var input remoteRoomAllocation
+		if err := readJSON(w, r, &input); err != nil {
+			return err
+		}
+		if !validKey(input.Owner, 64) || !validKey(input.RequestID, 96) {
+			return ErrInvalid
+		}
+		room, err := a.rooms.create(r.Context(), input.Owner, input.Request, input.RequestID, input.Match)
+		return respond(w, room, err)
+	})
+	a.handle("DELETE /internal/v1/rooms/{room}", func(w http.ResponseWriter, r *http.Request) error {
+		if !d.authenticated(r) {
+			return ErrForbidden
+		}
+		return emptyResponse(w, a.rooms.Close(r.Context(), r.PathValue("room"), "", true))
+	})
 	a.handle("POST /internal/v1/rooms/{room}/reservations", func(w http.ResponseWriter, r *http.Request) error {
 		if !d.authenticated(r) {
 			return ErrForbidden
@@ -147,6 +176,60 @@ func (a *API) registerHostRoutes() {
 	})
 }
 
+func (r *Rooms) allocate(ctx context.Context, owner string, request CreateRoom, requestID string, match bool) (RoomView, error) {
+	d := r.directory
+	if d == nil {
+		return r.create(ctx, owner, request, requestID, match)
+	}
+	if requestID == "" {
+		requestID = rand.Text()
+	}
+	request.Name = strings.TrimSpace(request.Name)
+	if _, ok := r.modes[request.Mode]; !ok || !validName(request.Name) || !validKey(requestID, 96) {
+		return RoomView{}, ErrInvalid
+	}
+	if prior, err := r.previousRoom(ctx, owner, requestID, request); !errors.Is(err, ErrNotFound) {
+		return prior, err
+	}
+	hosts, err := d.allocationHosts(ctx)
+	if err != nil {
+		return RoomView{}, err
+	}
+	if len(hosts) == 0 {
+		return RoomView{}, netcode.ErrRoomLocked
+	}
+	last := errHostUnavailable
+	for _, host := range hosts {
+		var room RoomView
+		var createErr error
+		if host.ID == r.node.ID {
+			room, createErr = r.create(ctx, owner, request, requestID, match)
+		} else {
+			room, createErr = hostCall[RoomView](ctx, d, host, http.MethodPost, "/internal/v1/rooms",
+				remoteRoomAllocation{Owner: owner, Request: request, RequestID: requestID, Match: match})
+		}
+		if createErr == nil {
+			return room, nil
+		}
+		if !errors.Is(createErr, errHostUnavailable) && !errors.Is(createErr, netcode.ErrRoomBusy) && !errors.Is(createErr, netcode.ErrRoomLocked) {
+			return RoomView{}, createErr
+		}
+		last = createErr
+		if prior, err := r.previousRoom(ctx, owner, requestID, request); !errors.Is(err, ErrNotFound) {
+			return prior, err
+		}
+	}
+	return RoomView{}, last
+}
+
+func (r *Rooms) closeAllocated(ctx context.Context, room RoomView) error {
+	if room.Node.ID == r.node.ID {
+		return r.Close(ctx, room.ID, "", true)
+	}
+	_, err := hostCall[struct{}](ctx, r.directory, room.Node, http.MethodDelete, "/internal/v1/rooms/"+room.ID, nil)
+	return err
+}
+
 func (r *Rooms) reserveMatch(ctx context.Context, room RoomView, characters []Character) ([]JoinGrant, error) {
 	if room.Node.ID == r.node.ID {
 		return r.Reserve(ctx, room.ID, characters)
@@ -159,30 +242,12 @@ func (r *Rooms) reserveMatch(ctx context.Context, room RoomView, characters []Ch
 	for _, character := range characters {
 		members = append(members, admissionRef{Account: character.AccountID, Character: character.ID})
 	}
-	body, err := json.Marshal(remotePartyAdmission{Mode: room.Mode, Members: members})
+	grants, err := hostCall[[]JoinGrant](ctx, d, room.Node, http.MethodPost, "/internal/v1/rooms/"+room.ID+"/reservations",
+		remotePartyAdmission{Mode: room.Mode, Members: members})
 	if err != nil {
 		return nil, err
 	}
-	req, err := d.request(ctx, room.Node, http.MethodPost, "/internal/v1/rooms/"+room.ID+"/reservations", bytes.NewReader(body))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	res, err := d.client.Do(req)
-	if err != nil {
-		return nil, errors.Join(errHostUnavailable, err)
-	}
-	defer res.Body.Close()
-	decoder := json.NewDecoder(io.LimitReader(res.Body, 64<<10))
-	if res.StatusCode != http.StatusOK {
-		var failure struct{ Code string }
-		if err := decoder.Decode(&failure); err != nil {
-			return nil, errHostUnavailable
-		}
-		return nil, roomRoutingError(failure.Code)
-	}
-	var grants []JoinGrant
-	if err := decoder.Decode(&grants); err != nil || len(grants) != len(characters) {
+	if len(grants) != len(characters) {
 		return nil, errHostUnavailable
 	}
 	for i, grant := range grants {
@@ -191,6 +256,46 @@ func (r *Rooms) reserveMatch(ctx context.Context, room RoomView, characters []Ch
 		}
 	}
 	return grants, nil
+}
+
+func hostCall[T any](ctx context.Context, directory *roomDirectory, node Node, method, path string, input any) (T, error) {
+	var output T
+	var body io.Reader
+	if input != nil {
+		encoded, err := json.Marshal(input)
+		if err != nil {
+			return output, err
+		}
+		body = bytes.NewReader(encoded)
+	}
+	req, err := directory.request(ctx, node, method, path, body)
+	if err != nil {
+		return output, err
+	}
+	if input != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	res, err := directory.client.Do(req)
+	if err != nil {
+		return output, errors.Join(errHostUnavailable, err)
+	}
+	defer res.Body.Close()
+	decoder := json.NewDecoder(io.LimitReader(res.Body, 64<<10))
+	switch res.StatusCode {
+	case http.StatusOK:
+		if err := decoder.Decode(&output); err != nil {
+			return output, errHostUnavailable
+		}
+		return output, nil
+	case http.StatusNoContent:
+		return output, nil
+	default:
+		var failure struct{ Code string }
+		if err := decoder.Decode(&failure); err != nil {
+			return output, errHostUnavailable
+		}
+		return output, roomRoutingError(failure.Code)
+	}
 }
 
 func roomRoutingError(code string) error {

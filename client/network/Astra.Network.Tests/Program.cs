@@ -198,6 +198,9 @@ static async Task CheckBackendAsync(string origin, string? roomHost)
     {
         Check(room.Node.Api == roomHost && (await second.RoomsAsync(stop)).Any(item => item.Id == room.Id),
             "The lobby did not list the room on the other process.");
+        var secondRoom = await first.CreateRoomAsync("负载分配测试", "arena", false, stop);
+        Check(secondRoom.Node.Api == origin, "The new room did not use the host with fewer rooms.");
+        await first.CloseRoomAsync(secondRoom.Id, stop);
         var grant = await second.ReserveAsync(room.Id, secondCharacter.Id, stop);
         Check(grant.Room.Node.Udp == room.Node.Udp, "A proxied reservation returned the wrong UDP listener.");
         await second.LeaveAsync(room.Id, secondCharacter.Id, stop);

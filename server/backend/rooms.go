@@ -19,6 +19,8 @@ import (
 const (
 	reservationTTL     = 20 * time.Second
 	maxRoomsPerAccount = 4
+	roomIdleTimeout    = 5 * time.Minute
+	matchIdleTimeout   = time.Minute
 )
 
 type Node struct {
@@ -132,7 +134,7 @@ func (r *Rooms) Modes() []ModeView {
 }
 
 func (r *Rooms) Create(ctx context.Context, owner string, request CreateRoom, requestID string) (RoomView, error) {
-	return r.create(ctx, owner, request, requestID, false)
+	return r.allocate(ctx, owner, request, requestID, false)
 }
 
 func (r *Rooms) create(ctx context.Context, owner string, request CreateRoom, requestID string, matchRoom bool) (RoomView, error) {
@@ -510,6 +512,11 @@ func (r *Rooms) Drain(ctx context.Context) error {
 	rooms := slices.Collect(maps.Values(r.items))
 	r.mu.Unlock()
 	var errorsFound []error
+	if r.directory != nil {
+		if err := r.directory.stopAllocation(ctx); err != nil {
+			errorsFound = append(errorsFound, err)
+		}
+	}
 	for _, item := range rooms {
 		if err := item.room.SetAccepting(ctx, false); err != nil && !errors.Is(err, netcode.ErrRoomClosed) {
 			errorsFound = append(errorsFound, err)
@@ -559,14 +566,15 @@ func (r *Rooms) Reap(ctx context.Context) error {
 			}
 			continue
 		}
-		if !item.matchRoom {
-			continue
+		timeout := roomIdleTimeout
+		if item.matchRoom {
+			timeout = matchIdleTimeout
 		}
 		occupancy := item.room.Occupancy()
 		if occupancy.Connected+occupancy.Reconnecting+occupancy.Reserved > 0 {
 			item.idleSince = now
 			r.items[id] = item
-		} else if now.Sub(item.idleSince) >= time.Minute {
+		} else if now.Sub(item.idleSince) >= timeout {
 			if err := r.close(ctx, id, item); err != nil {
 				failures = append(failures, err)
 			}

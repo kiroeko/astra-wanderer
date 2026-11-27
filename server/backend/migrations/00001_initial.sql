@@ -56,6 +56,7 @@ CREATE TABLE IF NOT EXISTS room_hosts (
     api_origin VARCHAR(512) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     udp_endpoint VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     direct_ip BOOLEAN NOT NULL,
+    accepts_rooms BOOLEAN NOT NULL DEFAULT TRUE,
     lease_until DATETIME(6) NOT NULL,
     INDEX room_hosts_expiry (lease_until)
 ) ENGINE=InnoDB;

@@ -163,13 +163,13 @@ func (m *Matchmaker) match(ctx context.Context, mode string, capacity int) {
 	if len(characters) != capacity {
 		return
 	}
-	room, err := m.rooms.create(ctx, selected[0].leader, CreateRoom{Name: "匹配房间", Mode: mode, Unlisted: true}, "match-"+selected[0].matchID, true)
+	room, err := m.rooms.allocate(ctx, selected[0].leader, CreateRoom{Name: "匹配房间", Mode: mode, Unlisted: true}, "match-"+selected[0].matchID, true)
 	if err != nil {
 		return
 	}
-	grants, err := m.rooms.Reserve(ctx, room.ID, characters)
+	grants, err := m.rooms.reserveMatch(ctx, room, characters)
 	if err != nil {
-		m.rooms.Close(ctx, room.ID, "", true)
+		m.rooms.closeAllocated(ctx, room)
 		// Invalid member placement requires a fresh request, while pressure may clear.
 		if errors.Is(err, ErrConflict) || errors.Is(err, netcode.ErrIdentityInUse) || errors.Is(err, ErrInvalid) || errors.Is(err, ErrForbidden) {
 			for _, ticket := range selected {
