@@ -50,6 +50,11 @@ public partial class ArenaClient : Node2D
         _camera = GetNode<Camera2D>("Camera");
         _hud.ConnectRequested += Join;
         _hud.LobbyRequested += () => _lobby.Open();
+        _hud.CommunityRequested += () =>
+        {
+            if (_managedGrant is { } grant && _client?.State == ClientState.Active)
+                _lobby.OpenCommunityInRoom(grant);
+        };
         _lobby.RoomRequested += JoinManaged;
         _hud.LeaveRequested += Leave;
         _hud.AttackRequested += () => QueueAction(ArenaAction.Melee);
@@ -70,7 +75,8 @@ public partial class ArenaClient : Node2D
         if (_client is null)
             return;
 
-        var movement = !_sessionFinished && _client.TryRenderLocal(out var previous) && previous.State.Health > 0
+        var gameInput = !_lobby.Visible;
+        var movement = gameInput && !_sessionFinished && _client.TryRenderLocal(out var previous) && previous.State.Health > 0
             ? Input.GetVector("arena_left", "arena_right", "arena_up", "arena_down")
             : Vector2.Zero;
         _client.Update(new MoveDirection(Math.Sign(movement.X), Math.Sign(movement.Y)));
@@ -79,11 +85,11 @@ public partial class ArenaClient : Node2D
             return;
 
         UpdateFighters(movement);
-        if (Input.IsActionJustPressed("arena_attack"))
+        if (gameInput && Input.IsActionJustPressed("arena_attack"))
             QueueAction(ArenaAction.Melee);
-        if (Input.IsActionJustPressed("arena_buff"))
+        if (gameInput && Input.IsActionJustPressed("arena_buff"))
             QueueAction(ArenaAction.AttackBuff);
-        if (Input.IsActionJustPressed("arena_restart"))
+        if (gameInput && Input.IsActionJustPressed("arena_restart"))
             RequestRestart();
 
         ApplyNotices();

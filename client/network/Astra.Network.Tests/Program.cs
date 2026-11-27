@@ -193,6 +193,23 @@ static async Task CheckBackendAsync(string origin, string? roomHost)
     using var second = new BackendClient(origin);
     var (firstCharacter, firstEmail, firstPassword) = await SignIn(first, "玛琳");
     var (secondCharacter, _, _) = await SignIn(second, "领航员");
+    var firstAccount = first.Session!.Id;
+    var secondAccount = second.Session!.Id;
+    Check((await first.SearchAccountsAsync("领航员", stop)).Any(account => account.Id == secondAccount) &&
+        (await first.FriendCharactersAsync(secondAccount, stop)).Length == 0, "Public search exposed a non-friend's character or missed the player.");
+    await first.RequestFriendAsync(secondAccount, stop);
+    Check((await second.FriendRequestsAsync(stop)).Single().From == firstAccount, "The request did not reach the other account.");
+    await second.AcceptFriendAsync(firstAccount, stop);
+    Check((await first.FriendsAsync(stop)).Single().Id == secondAccount &&
+        (await first.FriendCharactersAsync(secondAccount, stop)).Single().Id == secondCharacter.Id,
+        "The accepted friend or their tradeable character was missing.");
+    var sent = await first.SendChatAsync("direct", secondAccount, "结队探索吧", Guid.NewGuid().ToString("N"), stop: stop);
+    Check((await second.ChatHistoryAsync("direct", firstAccount, stop: stop)).Single() == sent,
+        "The recipient did not retrieve the same direct message.");
+    var alert = (await second.NotificationsAsync(true, stop: stop)).Single(item => item.Kind == "direct_message");
+    await second.ReadNotificationAsync(alert.Id, stop);
+    Check((await second.NotificationsAsync(true, stop: stop)).All(item => item.Id != alert.Id), "The read notification still appeared as unread.");
+
     var room = await first.CreateRoomAsync("Godot 客户端联机测试", "arena", false, stop);
     if (roomHost is not null)
     {
@@ -256,6 +273,23 @@ static async Task CheckBackendAsync(string origin, string? roomHost)
     var teammateBag = await second.InventoryAsync(secondCharacter.Id, stop);
     Check(teammateBag.Gold == 25 && teammateBag.Items is [{ Key: "arena-medal", Quantity: 1 }],
         "The co-op payout did not include both players.");
+    var trade = await first.OfferTradeAsync(firstCharacter.Id, secondCharacter.Id, bag.Items.Single(), 7,
+        Guid.NewGuid().ToString("N"), stop);
+    Check((await second.TradesAsync(secondCharacter.Id, stop)).Single().Id == trade.Id, "The buyer did not receive the trade offer.");
+    await second.AcceptTradeAsync(trade.Id, stop);
+    var sold = await first.InventoryAsync(firstCharacter.Id, stop);
+    var bought = await second.InventoryAsync(secondCharacter.Id, stop);
+    Check(sold.Gold == 32 && sold.Items.Length == 0 && bought.Gold == 18 &&
+        bought.Items is [{ Key: "arena-medal", Quantity: 2 }], "The trade did not exchange assets.");
+    var ranks = await second.LeaderboardAsync("arena", stop: stop);
+    Check(ranks.Entries.Any(entry => entry.CharacterId == firstCharacter.Id && entry.Wins == 1) &&
+        ranks.Entries.Any(entry => entry.CharacterId == secondCharacter.Id && entry.Wins == 1),
+        "The co-op players did not appear on the board.");
+    await second.BlockAsync(firstAccount, stop);
+    Check((await second.BlocksAsync(stop)).Single().Id == firstAccount &&
+        (await first.FriendCharactersAsync(secondAccount, stop)).Length == 0, "Blocking did not end character discovery.");
+    await second.UnblockAsync(firstAccount, stop);
+    Console.WriteLine("C# friendships, private chat, unread notifications, asset trading and leaderboard verified.");
 
     await first.LeaveAsync(room.Id, firstCharacter.Id, stop);
     await second.LeaveAsync(room.Id, secondCharacter.Id, stop);

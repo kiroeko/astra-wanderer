@@ -17,6 +17,10 @@ func (a *API) registerSocialRoutes() {
 		friends, err := a.store.Friends(r.Context(), user.ID)
 		return respond(w, friends, err)
 	})
+	a.protect("GET /v1/social/friends/{account}/characters", func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		list, err := a.store.FriendCharacters(r.Context(), user.ID, r.PathValue("account"))
+		return respond(w, list, err)
+	})
 	a.protect("GET /v1/social/friend-requests", func(w http.ResponseWriter, r *http.Request, user Identity) error {
 		requests, err := a.store.FriendRequests(r.Context(), user.ID)
 		return respond(w, requests, err)

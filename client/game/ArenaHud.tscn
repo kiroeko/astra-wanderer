@@ -284,6 +284,19 @@ offset_bottom = 167.0
 focus_mode = 0
 text = "离开"
 
+[node name="OpenCommunity" type="Button" parent="ArenaHud"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 1
+anchor_left = 1.0
+anchor_right = 1.0
+offset_left = -247.0
+offset_top = 128.0
+offset_right = -132.0
+offset_bottom = 167.0
+focus_mode = 0
+text = "玩家面板"
+
 [node name="MovementHint" type="Label" parent="ArenaHud"]
 layout_mode = 1
 anchor_top = 1.0

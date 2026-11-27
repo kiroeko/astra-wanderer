@@ -170,6 +170,11 @@ unique_name_in_owner = true
 layout_mode = 2
 text = "队伍与匹配"
 
+[node name="CommunityMenu" type="Button" parent="Center/Card/Content/Worlds"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "玩家面板"
+
 [node name="PartyPanel" type="VBoxContainer" parent="Center/Card/Content"]
 unique_name_in_owner = true
 visible = false

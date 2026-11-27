@@ -9,6 +9,9 @@ public partial class BackendLobby
     private LineEdit _accountId = null!;
     private LineEdit _inviteAccount = null!;
     private LineEdit _matchRoom = null!;
+    private LineEdit _matchRegion = null!;
+    private SpinBox _matchMinimum = null!;
+    private SpinBox _matchLevelGap = null!;
     private Label _partyStatus = null!;
     private OptionButton _inviteList = null!;
     private Button _readyParty = null!;
@@ -26,6 +29,13 @@ public partial class BackendLobby
         _accountId = GetNode<LineEdit>("%AccountID");
         _inviteAccount = GetNode<LineEdit>("%InviteAccount");
         _matchRoom = GetNode<LineEdit>("%MatchRoomID");
+        var filters = AddRow((Container)_partyPanel);
+        _partyPanel.MoveChild(filters, _matchRoom.GetIndex() + 1);
+        _matchRegion = AddField(filters, "MatchRegion", "区服（可选）", 24);
+        _matchMinimum = AddQuantity(filters, "MatchMinimum", "最少人数", 0, 8);
+        _matchMinimum.TooltipText = "0 表示等待满员。指定最少人数后，排队满 8 秒可提前开局。";
+        _matchLevelGap = AddQuantity(filters, "MatchLevelGap", "最大等级差", 0, 10_000);
+        _matchLevelGap.TooltipText = "0 表示不限制等级差。";
         _partyStatus = GetNode<Label>("%PartyStatus");
         _inviteList = GetNode<OptionButton>("%InviteList");
         _readyParty = GetNode<Button>("%ReadyParty");
@@ -86,15 +96,17 @@ public partial class BackendLobby
     {
         _heartbeatDue -= delta;
         _partyPollDue -= delta;
+        _communityPollDue -= delta;
         if (_backend?.Session is null || _polling || _busy)
             return;
         var heartbeat = _heartbeatDue <= 0;
         var pollParty = Visible && _showParty && _partyPollDue <= 0;
-        if (heartbeat || pollParty)
-            PollAsync(heartbeat, pollParty);
+        var pollCommunity = PollingCommunity && _communityPollDue <= 0;
+        if (heartbeat || pollParty || pollCommunity)
+            PollAsync(heartbeat, pollParty, pollCommunity);
     }
 
-    private async void PollAsync(bool heartbeat, bool pollParty)
+    private async void PollAsync(bool heartbeat, bool pollParty, bool pollCommunity)
     {
         _polling = true;
         try
@@ -109,10 +121,16 @@ public partial class BackendLobby
                 _partyPollDue = 1.5;
                 await RefreshPartyAsync(_lifetime.Token);
             }
+            if (pollCommunity && !_busy && PollingCommunity)
+            {
+                _communityPollDue = _community.CurrentTab == ChatTab ? 2 : 4;
+                await PollCommunityAsync(_lifetime.Token);
+            }
         }
         catch (Exception error) when (IsBackendError(error))
         {
             _partyPollDue = 5;
+            _communityPollDue = 5;
             if (!_lifetime.IsCancellationRequested && Visible && !_busy)
             {
                 _message.Text = Describe(error);
@@ -200,7 +218,10 @@ public partial class BackendLobby
         }
         var roomId = _matchRoom.Text.Trim();
         var mode = roomId.Length == 0 ? SelectedMode : (await _backend!.RoomAsync(roomId, stop)).Mode;
-        var status = await _backend!.MatchAsync(mode, _party?.Id ?? "", _party is null ? character.Id : "", roomId, stop);
+        var options = roomId.Length == 0
+            ? new BackendMatchOptions(_matchRegion.Text.Trim(), (int)_matchMinimum.Value, (int)_matchLevelGap.Value)
+            : null;
+        var status = await _backend!.MatchAsync(mode, _party?.Id ?? "", _party is null ? character.Id : "", roomId, stop, options);
         stop.ThrowIfCancellationRequested();
         PresentMatch(status);
     }

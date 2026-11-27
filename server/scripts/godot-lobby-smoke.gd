@@ -8,15 +8,16 @@ func run():
     root.add_child(game)
     var lobby = game.get_node("Interface/BackendLobby")
     lobby.get_node("%Origin").text = OS.get_environment("ASTRA_SMOKE_ORIGIN")
-    lobby.get_node("%Email").text = "godot-smoke@example.test"
-    lobby.get_node("%Password").text = "Temporary.Lobby.Fixture.123"
-    lobby.get_node("%DisplayName").text = "Smoke Player"
+    lobby.get_node("%Email").text = OS.get_environment("ASTRA_SMOKE_EMAIL")
+    lobby.get_node("%Password").text = OS.get_environment("ASTRA_SMOKE_PASSWORD")
     lobby.show()
-    lobby.get_node("%Register").pressed.emit()
+    lobby.get_node("%SignIn").pressed.emit()
     if not await until(func(): return lobby.get_node("%Worlds").visible):
         fail("Account lobby sign-in failed: " + lobby.get_node("%Message").text)
         return
 
+    if not await check_community(lobby):
+        return
     var modes = lobby.get_node("%Modes")
     for i in range(modes.item_count):
         if modes.get_item_text(i).begins_with("林地探索"):
@@ -25,11 +26,12 @@ func run():
     if not modes.get_item_text(modes.selected).begins_with("林地探索"):
         fail("Expedition was missing from the mode selector.")
         return
-    lobby.get_node("%CharacterName").text = "Smoke Character"
+    lobby.get_node("%CharacterName").text = "Smoke Reserve"
     lobby.get_node("%CreateCharacter").pressed.emit()
-    if not await until(func(): return lobby.get_node("%Characters").get_item_text(0) == "Smoke Character"):
+    if not await until(func(): return lobby.get_node("%Characters").item_count == 2):
         fail("The new character was absent from the lobby.")
         return
+    lobby.get_node("%Characters").select(0)
     lobby.get_node("%RoomName").text = "Smoke Expedition"
     lobby.get_node("%CreateRoom").pressed.emit()
     if not await until(func(): return lobby.get_node("%RoomCode").text.length() > 0):
@@ -40,8 +42,77 @@ func run():
     if not await until(func(): return hud.get_node("%ArenaHud").visible and game.get_node("Fighters").get_child_count() >= 4):
         fail("Godot did not join the UDP room or render a remote fighter.")
         return
-    print("Godot game lobby and expedition scene passed.")
+    hud.get_node("%OpenCommunity").pressed.emit()
+    var scope = lobby.find_child("ChatScope", true, false)
+    var history = lobby.find_child("ChatHistory", true, false)
+    if not await until(func(): return lobby.visible and scope.selected == 3 and history.text.length() > 0):
+        fail("Room chat was unavailable. Panel %s, channel %d, message %s" %
+            [lobby.visible, scope.selected, lobby.get_node("%Message").text])
+        return
+    lobby.find_child("ChatBody", true, false).text = "Room smoke message"
+    lobby.find_child("SendChat", true, false).pressed.emit()
+    if not await until(func(): return "Room smoke message" in history.text):
+        fail("The active room did not render the new chat message.")
+        return
+    lobby.get_node("%Back").pressed.emit()
+    if lobby.visible:
+        fail("The online community panel could not return to the game.")
+        return
+    print("Godot community and expedition scene passed.")
     quit(0)
+
+func check_community(lobby):
+    lobby.get_node("%CommunityMenu").pressed.emit()
+    var tabs = lobby.find_child("CommunityTabs", true, false)
+    var requests = tabs.find_child("FriendRequests", true, false)
+    var friends = tabs.find_child("Friends", true, false)
+    if not await until(func(): return requests.item_count > 0 and "godot-peer" in requests.get_item_text(0)):
+        fail("The friend request did not appear in the player panel.")
+        return false
+    tabs.find_child("AcceptFriend", true, false).pressed.emit()
+    if not await until(func(): return friends.item_count > 0 and "godot-peer" in friends.get_item_text(0)):
+        fail("The accepted player did not appear among friends.")
+        return false
+
+    tabs.current_tab = 2
+    var notices = tabs.find_child("UnreadNotices", true, false)
+    if not await until(func(): return notices.item_count >= 3):
+        fail("The player panel was missing durable unread notifications.")
+        return false
+    var count = notices.item_count
+    notices.select(0)
+    tabs.find_child("ReadNotice", true, false).pressed.emit()
+    if not await until(func(): return notices.item_count == count - 1):
+        fail("Marking a notice as read did not update the player panel.")
+        return false
+
+    tabs.current_tab = 3
+    var wallet = tabs.find_child("Wallet", true, false)
+    var offers = tabs.find_child("TradeOffers", true, false)
+    if not await until(func(): return "12 金币" in wallet.text and offers.item_count > 0 and "smoke-pearl" in offers.get_item_text(0)):
+        fail("The backpack or incoming trade offer was missing.")
+        return false
+    tabs.find_child("AcceptTrade", true, false).pressed.emit()
+    if not await until(func(): return "5 金币" in wallet.text and "已成交" in offers.get_item_text(0)):
+        fail("The player's trade did not settle in the Godot UI.")
+        return false
+    tabs.find_child("OfferTrade", true, false).pressed.emit()
+    if not await until(func(): return offers.item_count == 2):
+        fail("Godot could not issue a trade offer to a friend's character.")
+        return false
+    offers.select(0)
+    tabs.find_child("CancelTrade", true, false).pressed.emit()
+    if not await until(func(): return "已撤回" in offers.get_item_text(0)):
+        fail("Godot could not withdraw the outgoing offer.")
+        return false
+
+    tabs.current_tab = 4
+    var ranks = tabs.find_child("Leaderboard", true, false)
+    if not await until(func(): return ranks.item_count > 0 and "胜" in ranks.get_item_text(0)):
+        fail("The battle result did not appear on the leaderboard.")
+        return false
+    lobby.find_child("CommunityBack", true, false).pressed.emit()
+    return true
 
 func until(check):
     for i in range(240):

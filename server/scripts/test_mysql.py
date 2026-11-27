@@ -126,7 +126,7 @@ def check_cluster(directory: Path, native: Path, env: dict[str, str], godot: Pat
         with game_host(exe, native, directory, env, "check-arena") as worker:
             subprocess.run(["dotnet", env["ASTRA_CLIENT_TEST_DLL"], "backend", lobby, worker], check=True, timeout=30)
             if godot is not None:
-                check_godot(godot, lobby, native, env)
+                check_godot(godot, lobby, native, env, operator_email, operator_password)
             check_operator_routing(lobby, worker, operator_email, operator_password)
     check_queue_recovery(exe, native, directory, env)
     print("Dual-process HTTP routing and UDP room verified.")
@@ -177,17 +177,32 @@ def check_queue_recovery(exe: Path, native: Path, directory: Path, env: dict[str
     print("Queue and separate grants survived an abrupt entry-node stop.")
 
 
-def check_godot(executable: Path, origin: str, native: Path, env: dict[str, str]) -> None:
+def check_godot(executable: Path, origin: str, native: Path, env: dict[str, str], admin_email: str, admin_password: str) -> None:
+    smoke_email, smoke_password = "godot-smoke@example.test", secrets.token_hex(24)
+    account = request(origin, "/v1/accounts", {"email": smoke_email, "password": smoke_password, "display_name": "Smoke Player"})
+    session = request(origin, "/v1/sessions", {"email": smoke_email, "password": smoke_password})["access_token"]
+    character = request(origin, "/v1/characters", {"name": "Smoke Character", "template": "vanguard"}, session)
+    peer, other = create_player(origin, "godot-peer")
+    request(origin, f"/v1/social/friends/{account['id']}/request", token=peer, method="POST")
+    admin = request(origin, "/v1/admin/sessions", {"email": admin_email, "password": admin_password})["access_token"]
+    item = {"key": "smoke-pearl", "quantity": 1}
+    for ident, gold, stack in [(character["id"], 12, {"key": "smoke-kit", "quantity": 3}), (other["id"], 0, item)]:
+        request(origin, f"/v1/admin/characters/{ident}/grants",
+                {"gold": gold, "item": stack, "reason": "Godot smoke setup"}, admin, request_key="godot-smoke")
+    request(origin, f"/v1/characters/{other['id']}/trades",
+            {"buyer_id": character["id"], "item": item, "price": 7}, peer, request_key="godot-incoming")
+
     game = SERVER.parent / "client/game"
     subprocess.run(["dotnet", "build", game / "Astra.Game.csproj", "--nologo"], check=True, timeout=45)
-    env = dict(env, ASTRA_SMOKE_ORIGIN=origin, ASTRA_NATIVE_DLL=str(native))
+    env = dict(env, ASTRA_SMOKE_ORIGIN=origin, ASTRA_NATIVE_DLL=str(native),
+               ASTRA_SMOKE_EMAIL=smoke_email, ASTRA_SMOKE_PASSWORD=smoke_password)
     subprocess.run([executable, "--headless", "--path", game, "--editor", "--import"],
                    check=True, timeout=45, capture_output=True)
     result = subprocess.run([executable, "--headless", "--path", game, "--script", SERVER / "scripts/godot-lobby-smoke.gd"],
-                            env=env, timeout=30, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8", errors="replace")
-    if result.returncode != 0 or "Godot game lobby and expedition scene passed." not in result.stdout:
+                            env=env, timeout=45, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8", errors="replace")
+    if result.returncode != 0 or "Godot community and expedition scene passed." not in result.stdout:
         raise RuntimeError(f"Godot lobby smoke test failed.\n{result.stdout}")
-    print("Godot game lobby and expedition scene passed.")
+    print("Godot community and expedition scene passed.")
 
 
 def check_operator_routing(lobby: str, worker: str, email: str, password: str) -> None:

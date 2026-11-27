@@ -22,6 +22,34 @@ type FriendRequest struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
+type PublicCharacter struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+func (s *Store) FriendCharacters(ctx context.Context, viewer, friend string) ([]PublicCharacter, error) {
+	if !validKey(friend, 64) || viewer == friend {
+		return nil, ErrInvalid
+	}
+	pair := orderedPair(viewer, friend)
+	rows, err := s.db.QueryContext(ctx, `SELECT c.id, c.name FROM characters c
+		JOIN friendships f ON f.first_id = ? AND f.second_id = ?
+		WHERE c.account_id = ? ORDER BY c.created_at, c.id`, pair.first, pair.second, friend)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	list := make([]PublicCharacter, 0, maxCharactersPerAccount)
+	for rows.Next() {
+		var item PublicCharacter
+		if err := rows.Scan(&item.ID, &item.Name); err != nil {
+			return nil, err
+		}
+		list = append(list, item)
+	}
+	return list, rows.Err()
+}
+
 const onlineSQL = `EXISTS (SELECT 1 FROM account_presence p JOIN auth_sessions ss ON p.session_id = ss.id
 	WHERE p.account_id = a.id AND p.expires_at > UTC_TIMESTAMP(6) AND ss.revoked_at IS NULL
 	AND ss.access_expires > UTC_TIMESTAMP(6))`

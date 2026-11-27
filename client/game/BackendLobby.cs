@@ -27,6 +27,7 @@ public partial class BackendLobby : Control
     private Label _identity = null!;
     private Label _message = null!;
     private Button _logout = null!;
+    private Button _back = null!;
     private Button[] _buttons = [];
     private BackendCharacter[] _characterList = [];
     private BackendTemplate[] _templateList = [];
@@ -57,9 +58,9 @@ public partial class BackendLobby : Control
         var createRoom = GetNode<Button>("%CreateRoom");
         var refresh = GetNode<Button>("%Refresh");
         var join = GetNode<Button>("%Join");
-        var back = GetNode<Button>("%Back");
+        _back = GetNode<Button>("%Back");
         _logout = GetNode<Button>("%Logout");
-        _buttons = [login, register, createCharacter, createRoom, refresh, join, back, _logout];
+        _buttons = [login, register, createCharacter, createRoom, refresh, join, _back, _logout];
         login.Pressed += () => Run(stop => SignInAsync(false, stop));
         register.Pressed += () => Run(stop => SignInAsync(true, stop));
         createCharacter.Pressed += () => Run(CreateCharacterAsync);
@@ -67,9 +68,10 @@ public partial class BackendLobby : Control
         refresh.Pressed += () => Run(stop => RefreshAsync(stop));
         join.Pressed += () => Run(JoinAsync);
         _rooms.ItemSelected += _ => _roomCode.Clear();
-        back.Pressed += Hide;
+        _back.Pressed += Hide;
         _logout.Pressed += () => Run(LogoutAsync);
         InitializeParties();
+        InitializeCommunity();
     }
 
     public override void _ExitTree()
@@ -82,6 +84,11 @@ public partial class BackendLobby : Control
     {
         if (origin is not null)
             _origin.Text = origin;
+        if (_roomCommunity is not null)
+        {
+            _roomCommunity = null;
+            _showCommunity = false;
+        }
         UpdatePanels();
         _message.Text = message;
         Show();
@@ -94,9 +101,12 @@ public partial class BackendLobby : Control
     {
         var session = _backend?.Session;
         _login.Visible = session is null;
-        _logout.Visible = session is not null;
-        _worlds.Visible = session is not null && !_showParty;
-        _partyPanel.Visible = session is not null && _showParty;
+        _logout.Visible = session is not null && _roomCommunity is null;
+        _back.Text = _roomCommunity is null ? "返回本地试玩" : "返回游戏";
+        _worlds.Visible = session is not null && !_showParty && !_showCommunity;
+        _partyPanel.Visible = session is not null && _showParty && !_showCommunity;
+        _community.Visible = session is not null && _showCommunity;
+        _communityBack.Visible = session is not null && _showCommunity && _roomCommunity is null;
         _identity.Text = session is null ? "" : session.DisplayName;
     }
 
@@ -127,6 +137,12 @@ public partial class BackendLobby : Control
                 foreach (var button in _buttons)
                     button.Disabled = false;
                 UpdatePanels();
+                if (_communityNeedsRefresh)
+                {
+                    _communityNeedsRefresh = false;
+                    if (_community.Visible && Visible)
+                        Run(RefreshCommunityAsync);
+                }
             }
         }
     }
@@ -136,6 +152,7 @@ public partial class BackendLobby : Control
         var next = new BackendClient(_origin.Text.Trim());
         _backend?.Dispose();
         _backend = next;
+        ResetCommunity();
         var email = _email.Text;
         var password = _password.Text;
         var displayName = _displayName.Text;
@@ -240,6 +257,7 @@ public partial class BackendLobby : Control
         _modeList = [];
         _showParty = false;
         _party = null;
+        ResetCommunity();
     }
 
     private BackendCharacter? SelectedCharacter() => _characters.Selected >= 0 && _characters.Selected < _characterList.Length
@@ -266,8 +284,9 @@ public partial class BackendLobby : Control
         BackendException { Status: HttpStatusCode.Unauthorized } => "请检查邮箱和密码，或重新登录。",
         BackendException { Code: "room_full" } => "房间已满。",
         BackendException { Code: "room_locked" } => "房间暂时不接收新玩家。",
-        BackendException { Code: "conflict" } => "名称已存在，或角色已占用一个席位。",
-        BackendException { Code: "not_found" } => "找不到房间或角色。",
+        BackendException { Code: "conflict" } => "请求与当前状态冲突，请刷新后再试。",
+        BackendException { Code: "forbidden" } => "当前账号或角色不可执行此操作。",
+        BackendException { Code: "not_found" } => "找不到相应记录。",
         BackendException { Code: "invalid" } => "检查输入内容。密码至少需要 12 个字符。",
         BackendException { Code: "busy" } => "请求太频繁，稍后重试。",
         ArgumentException => "请输入 HTTPS 服务地址或本机 HTTP 地址。",

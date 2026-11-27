@@ -1,0 +1,75 @@
+using System.Text.Json;
+
+namespace Astra.Network;
+
+public sealed record BackendPublicAccount(string Id, string DisplayName, bool Online);
+public sealed record BackendPublicCharacter(string Id, string Name);
+public sealed record BackendFriendRequest(string Id, string From, string To, string Name, DateTimeOffset CreatedAt);
+public sealed record BackendMessage(ulong Id, string SenderId, string SenderName, string Scope, string Channel,
+    string Body, DateTimeOffset CreatedAt);
+public sealed record BackendNotification(ulong Id, string Kind, JsonElement Data, DateTimeOffset? ReadAt, DateTimeOffset CreatedAt);
+public sealed record BackendSeason(string Id, string Mode, string Name, DateTimeOffset StartsAt, DateTimeOffset EndsAt);
+public sealed record BackendRank(string CharacterId, string Name, ulong Wins, ulong Rank);
+public sealed record BackendLeaderboard(BackendRank[] Entries, string? NextCursor);
+
+public sealed partial class BackendClient
+{
+    public Task<BackendPublicAccount[]> SearchAccountsAsync(string name, CancellationToken stop = default) =>
+        AuthorizedAsync<BackendPublicAccount[]>(HttpMethod.Get, $"v1/social/accounts?name={Uri.EscapeDataString(name)}", null, stop);
+
+    public Task<BackendPublicAccount[]> FriendsAsync(CancellationToken stop = default) =>
+        AuthorizedAsync<BackendPublicAccount[]>(HttpMethod.Get, "v1/social/friends", null, stop);
+
+    public Task<BackendPublicCharacter[]> FriendCharactersAsync(string account, CancellationToken stop = default) =>
+        AuthorizedAsync<BackendPublicCharacter[]>(HttpMethod.Get, $"v1/social/friends/{Uri.EscapeDataString(account)}/characters", null, stop);
+
+    public Task<BackendFriendRequest[]> FriendRequestsAsync(CancellationToken stop = default) =>
+        AuthorizedAsync<BackendFriendRequest[]>(HttpMethod.Get, "v1/social/friend-requests", null, stop);
+
+    public Task RequestFriendAsync(string account, CancellationToken stop = default) =>
+        AuthorizedAsync<object>(HttpMethod.Post, $"v1/social/friends/{Uri.EscapeDataString(account)}/request", null, stop);
+
+    public Task AcceptFriendAsync(string account, CancellationToken stop = default) =>
+        AuthorizedAsync<object>(HttpMethod.Post, $"v1/social/friends/{Uri.EscapeDataString(account)}/accept", null, stop);
+
+    public Task RemoveFriendRequestAsync(string account, CancellationToken stop = default) =>
+        AuthorizedAsync<object>(HttpMethod.Delete, $"v1/social/friends/{Uri.EscapeDataString(account)}/request", null, stop);
+
+    public Task RemoveFriendAsync(string account, CancellationToken stop = default) =>
+        AuthorizedAsync<object>(HttpMethod.Delete, $"v1/social/friends/{Uri.EscapeDataString(account)}", null, stop);
+
+    public Task<BackendPublicAccount[]> BlocksAsync(CancellationToken stop = default) =>
+        AuthorizedAsync<BackendPublicAccount[]>(HttpMethod.Get, "v1/social/blocks", null, stop);
+
+    public Task BlockAsync(string account, CancellationToken stop = default) =>
+        AuthorizedAsync<object>(HttpMethod.Post, $"v1/social/blocks/{Uri.EscapeDataString(account)}", null, stop);
+
+    public Task UnblockAsync(string account, CancellationToken stop = default) =>
+        AuthorizedAsync<object>(HttpMethod.Delete, $"v1/social/blocks/{Uri.EscapeDataString(account)}", null, stop);
+
+    public Task<BackendNotification[]> NotificationsAsync(bool unread, ulong after = 0, CancellationToken stop = default) =>
+        AuthorizedAsync<BackendNotification[]>(HttpMethod.Get,
+            FormattableString.Invariant($"v1/social/notifications?unread={(unread ? "true" : "false")}&after={after}"), null, stop);
+
+    public Task ReadNotificationAsync(ulong id, CancellationToken stop = default) =>
+        AuthorizedAsync<object>(HttpMethod.Post, FormattableString.Invariant($"v1/social/notifications/{id}/read"), null, stop);
+
+    public Task<BackendMessage[]> ChatHistoryAsync(string scope, string channel, string character = "", ulong after = 0,
+        CancellationToken stop = default) =>
+        AuthorizedAsync<BackendMessage[]>(HttpMethod.Get, ChatPath(scope, channel, character) +
+            FormattableString.Invariant($"&after={after}"), null, stop);
+
+    public Task<BackendMessage> SendChatAsync(string scope, string channel, string body, string requestId,
+        string character = "", CancellationToken stop = default) =>
+        AuthorizedAsync<BackendMessage>(HttpMethod.Post, ChatPath(scope, channel, character), new { Body = body }, stop, requestId);
+
+    private static string ChatPath(string scope, string channel, string character) =>
+        $"v1/chat/{Uri.EscapeDataString(scope)}/{Uri.EscapeDataString(channel)}?character_id={Uri.EscapeDataString(character)}";
+
+    public Task<BackendSeason[]> SeasonsAsync(string mode, CancellationToken stop = default) =>
+        AuthorizedAsync<BackendSeason[]>(HttpMethod.Get, $"v1/leaderboards/{Uri.EscapeDataString(mode)}/seasons", null, stop);
+
+    public Task<BackendLeaderboard> LeaderboardAsync(string mode, string season = "", string after = "", CancellationToken stop = default) =>
+        AuthorizedAsync<BackendLeaderboard>(HttpMethod.Get,
+            $"v1/leaderboards/{Uri.EscapeDataString(mode)}?season={Uri.EscapeDataString(season)}&after={Uri.EscapeDataString(after)}", null, stop);
+}

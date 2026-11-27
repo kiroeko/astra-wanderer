@@ -7,6 +7,7 @@ public partial class ArenaHud : Control
 {
     internal event Action? ConnectRequested;
     internal event Action? LobbyRequested;
+    internal event Action? CommunityRequested;
     internal event Action? LeaveRequested;
     internal event Action? AttackRequested;
     internal event Action? BuffRequested;
@@ -20,6 +21,7 @@ public partial class ArenaHud : Control
     private LineEdit _ticket = null!;
     private Control _directFields = null!;
     private Button _openLobby = null!;
+    private Button _openCommunity = null!;
     private Button _cancelOnlineSeat = null!;
     private Button _connect = null!;
     private Button _melee = null!;
@@ -67,6 +69,7 @@ public partial class ArenaHud : Control
         _ticket = GetNode<LineEdit>("%Ticket");
         _directFields = GetNode<Control>("Connection/Content/ConnectionFields");
         _openLobby = GetNode<Button>("%OpenLobby");
+        _openCommunity = GetNode<Button>("%OpenCommunity");
         _cancelOnlineSeat = GetNode<Button>("%CancelOnlineSeat");
         _connect = GetNode<Button>("%Connect");
         _melee = GetNode<Button>("%Melee");
@@ -87,6 +90,7 @@ public partial class ArenaHud : Control
 
         _connect.Pressed += () => ConnectRequested?.Invoke();
         _openLobby.Pressed += () => LobbyRequested?.Invoke();
+        _openCommunity.Pressed += () => CommunityRequested?.Invoke();
         _cancelOnlineSeat.Pressed += () => LeaveRequested?.Invoke();
         GetNode<Button>("%Leave").Pressed += () => LeaveRequested?.Invoke();
         _melee.Pressed += () => AttackRequested?.Invoke();
@@ -114,6 +118,7 @@ public partial class ArenaHud : Control
         _managed = managed;
         _directFields.Visible = _openLobby.Visible = !managed;
         _cancelOnlineSeat.Visible = managed;
+        _openCommunity.Visible = managed;
         _playerName.Text = character;
     }
 
