@@ -208,6 +208,12 @@ tr.selected td { background: #f1f5ff; }
 .modal::backdrop { background: #14203980; }
 .modal-content { display: grid; gap: 1rem; padding: 0 1.1rem 1.1rem; overflow-wrap: anywhere; }
 .modal-content pre { padding: .75rem; overflow: auto; margin: 0; border-radius: 7px; background: #f0f4fa; }
+.character-assets { justify-items: stretch; }
+.character-assets > * { min-width: 0; }
+.character-assets h3 { margin: .4rem 0 .5rem; font-size: .95rem; }
+.character-assets summary { cursor: pointer; font-weight: 650; }
+.character-assets pre { max-height: 24rem; overflow: auto; margin-bottom: 0; padding: .75rem; border-radius: 7px; background: #f0f4fa; }
+.character-assets section > button { margin-top: .5rem; }
 .modal-actions { display: flex; justify-content: flex-end; gap: .6rem; }
 
 @media (max-width: 1090px) {

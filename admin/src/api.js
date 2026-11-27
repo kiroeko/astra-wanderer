@@ -9,7 +9,7 @@ const messages = {
   room_closed: '房间已关闭。',
   room_locked: '节点正在排空，房间暂停接收新玩家。',
   host_unavailable: '房间宿主暂时不可用。',
-  conflict: '状态已经变更，或所选时段与已有赛季重叠。',
+  conflict: '请求与现有记录冲突，请核对当前状态。',
   busy: '请求较多，请稍后再试。',
   timeout: '服务未在规定时间内响应。',
 };
@@ -21,10 +21,11 @@ class ApiError extends Error {
   }
 }
 
-async function send(path, { token, method = 'GET', body } = {}) {
+async function send(path, { token, method = 'GET', body, requestKey } = {}) {
   const headers = { Accept: 'application/json' };
   if (token) headers.Authorization = `Bearer ${token}`;
   if (body !== undefined) headers['Content-Type'] = 'application/json';
+  if (requestKey) headers['Idempotency-Key'] = requestKey;
   let result;
   try {
     result = await fetch(endpoint + path, {

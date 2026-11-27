@@ -184,7 +184,14 @@ func exchange(ctx context.Context, tx *sql.Tx, offer TradeOffer) error {
 			return err
 		}
 	}
-	return addItem(ctx, tx, offer.Buyer, offer.Item)
+	if err := addItem(ctx, tx, offer.Buyer, offer.Item); err != nil {
+		return err
+	}
+	sold := ItemStack{Key: offer.Item.Key, Quantity: -offer.Item.Quantity}
+	if err := recordAssets(ctx, tx, offer.Seller, "trade", offer.ID, offer.Price, sold); err != nil {
+		return err
+	}
+	return recordAssets(ctx, tx, offer.Buyer, "trade", offer.ID, -offer.Price, offer.Item)
 }
 
 func mustChange(result sql.Result, err error) error {

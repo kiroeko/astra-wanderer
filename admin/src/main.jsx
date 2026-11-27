@@ -122,13 +122,13 @@ function RoomDirectory({ data, level, action }) {
   </div>;
 }
 
-function AccountDirectory({ people, setQuery, level, ownId, action }) {
+function AccountDirectory({ people, setQuery, level, ownId, action, api, assetRefresh }) {
   const [selected, setSelected] = useState(null);
   const account = people.find((item) => item.id === selected);
   const searchable = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'short' });
   const banned = account?.banned_until && Date.parse(account.banned_until) > Date.now();
   const canManage = account && account.id !== ownId && level > (roleLevel[account.role] ?? 0);
-  return <div className={account ? 'split' : ''}>
+  return <><div className={account ? 'split' : ''}>
     <Card title="账号列表" action={<form className="search" onSubmit={(event) => { event.preventDefault(); setQuery(String(new FormData(event.currentTarget).get('query')).trim()); }}>
       <Search size={17} /><input name="query" placeholder="昵称、邮箱或 ID" aria-label="搜索账号" /><button className="secondary">搜索</button></form>}>
       <Table headers={['账号', '权限', '状态', '详情']} rows={people.map((item) => <tr key={item.id} className={item.id === selected ? 'selected' : ''}>
@@ -158,6 +158,111 @@ function AccountDirectory({ people, setQuery, level, ownId, action }) {
         </select></label><button className="secondary">保存权限</button></form>}
       </div>
     </Card>}
+  </div>{account && level >= 2 && <AccountCharacters key={account.id} account={account} api={api}
+    canGrant={level === 3} action={action} refresh={assetRefresh} />}</>;
+}
+
+function AccountCharacters({ account, api, canGrant, action, refresh }) {
+  const [characters, setCharacters] = useState([]);
+  const [selected, setSelected] = useState('');
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let active = true;
+    setError('');
+    api(`/v1/admin/accounts/${encoded(account.id)}/characters`).then((data) => {
+      if (active) {
+        setCharacters(data);
+        setSelected((previous) => data.some((character) => character.id === previous) ? previous : data[0]?.id || '');
+      }
+    }).catch((failure) => { if (active) setError(failure.message); });
+    return () => { active = false; };
+  }, [account.id, api, refresh]);
+
+  return <Card title={`${account.display_name} 的角色`} action={characters.length > 0 &&
+    <select value={selected} onChange={(event) => setSelected(event.target.value)} aria-label="选择角色">
+      {characters.map((character) => <option key={character.id} value={character.id}>{character.name}</option>)}</select>}>
+    {error ? <p className="details notice error" role="alert">{error}</p> : selected ?
+      <CharacterAssets key={selected} id={selected} api={api} canGrant={canGrant} action={action} refresh={refresh} /> :
+      <p className="details">暂无角色。</p>}
+  </Card>;
+}
+
+function CharacterAssets({ id, api, canGrant, action, refresh }) {
+  const [data, setData] = useState(null);
+  const [error, setError] = useState('');
+  const [paging, setPaging] = useState(false);
+  const [older, setOlder] = useState(true);
+  const path = `/v1/admin/characters/${encoded(id)}`;
+  useEffect(() => {
+    let active = true;
+    setError('');
+    setOlder(true);
+    api(path).then((snapshot) => { if (active) setData(snapshot); })
+      .catch((failure) => { if (active) setError(failure.message); });
+    return () => { active = false; };
+  }, [path, api, refresh]);
+
+  if (!data) return <p className={error ? 'details notice error' : 'details'} role={error ? 'alert' : 'status'}>{error || '正在读取角色…'}</p>;
+  const { character, inventory, rewards, ledger } = data;
+  const sources = { battle: '战斗', trade: '交易', grant: '运营补发' };
+
+  async function nextPage() {
+    setPaging(true);
+    setError('');
+    const before = ledger.at(-1).id;
+    try {
+      const rows = await api(`${path}/ledger?before=${encoded(before)}`);
+      if (rows.length === 0) setOlder(false);
+      else setData((current) => current.ledger.at(-1)?.id === before ?
+        { ...current, ledger: [...current.ledger, ...rows] } : current);
+    } catch (failure) { setError(failure.message); }
+    finally { setPaging(false); }
+  }
+
+  function requestGrant(event) {
+    event.preventDefault();
+    const fields = new FormData(event.currentTarget);
+    const gold = Number(fields.get('gold'));
+    const quantity = Number(fields.get('quantity'));
+    const key = String(fields.get('item')).trim();
+    const reason = String(fields.get('reason')).trim();
+    const requestKey = String(fields.get('request')).trim();
+    if ((!gold && !quantity) || Boolean(key) !== Boolean(quantity) || !reason) {
+      setError('请输入补发数量和原因。填写物品时，请同时指定物品键和数量。');
+      return;
+    }
+    setError('');
+    const items = quantity ? `，${key} × ${quantity}` : '';
+    action({ title: '补发资产', target: `${character.name} · ${gold} 金币${items} · ${reason}`,
+      path: `${path}/grants`, method: 'POST', body: { gold, item: { key, quantity }, reason }, requestKey,
+      onSuccess: (receipt) => `补发已入账。收据 ${receipt.id}` });
+  }
+
+  return <div className="details character-assets">
+    {error && <p className="notice error" role="alert">{error}</p>}
+    <dl className="key-values"><div><dt>角色 ID</dt><dd className="mono identifier">{id}</dd></div>
+      <div><dt>模板</dt><dd>{character.template}</dd></div><div><dt>存档修订</dt><dd>{character.revision}</dd></div>
+      <div><dt>保存时间</dt><dd>{formatTime(character.updated_at)}</dd></div><div><dt>金币</dt><dd>{inventory.gold}</dd></div></dl>
+    <details><summary>存档内容</summary><pre>{JSON.stringify(character.save, null, 2)}</pre></details>
+    <section><h3>背包</h3><Table headers={['物品键', '数量']} rows={inventory.items.map((item) =>
+      <tr key={item.key}><td>{item.key}</td><td>{item.quantity}</td></tr>)} /></section>
+    <section><h3>资产流水</h3><Table headers={['时间', '来源', '金币变动', '物品变动', '收据与说明']}
+      rows={ledger.map((entry) => <tr key={entry.id}><td>{formatTime(entry.at)}</td><td>{sources[entry.source]}</td>
+        <td>{entry.gold_delta}</td><td>{entry.item.key ? `${entry.item.key} × ${entry.item.quantity}` : '—'}</td>
+        <td><span className="mono identifier">{entry.receipt_id}</span>
+          {entry.request_key && <small>工单号 {entry.request_key}</small>}{entry.reason && <small>{entry.reason}</small>}</td></tr>)} />
+      {ledger.length >= 50 && older && <button className="secondary" disabled={paging} onClick={nextPage}>加载更早流水</button>}</section>
+    <details><summary>战斗奖励收据（最近 50 笔）</summary>
+      <Table headers={['时间', '玩法', '收据', '金币', '物品']} rows={rewards.map((reward) =>
+        <tr key={reward.result_id}><td>{formatTime(reward.at)}</td><td>{reward.mode}</td>
+          <td className="mono identifier">{reward.result_id}</td><td>{reward.gold}</td><td>{reward.item.key} × {reward.item.quantity}</td></tr>)} /></details>
+    {canGrant && <section><h3>补发资产</h3><form className="inline-form" onSubmit={requestGrant}>
+      <label>工单号<input name="request" pattern="[A-Za-z0-9_.\-]+" maxLength="64" required /></label>
+      <label>金币<input name="gold" type="number" min="0" max="1000000" defaultValue="0" required /></label>
+      <label>物品键<input name="item" pattern="[A-Za-z0-9_.\-]+" maxLength="64" /></label>
+      <label>物品数量<input name="quantity" type="number" min="0" max="1000000" defaultValue="0" required /></label>
+      <label>原因<input name="reason" maxLength="128" required /></label><button className="primary">核对补发</button>
+    </form></section>}
   </div>;
 }
 
@@ -191,7 +296,7 @@ function Seasons({ seasons, modes, mode, setMode, level, action }) {
 
 function Audit({ events, older, open }) {
   const actions = { ban: '封禁账号', remove_ban: '解除封禁', change_role: '更改权限', kick: '移除席位', close_room: '关闭房间',
-    room_admission: '调整房间准入', drain_node: '排空节点', remove_chat: '移除消息', create_season: '创建赛季' };
+    room_admission: '调整房间准入', drain_node: '排空节点', remove_chat: '移除消息', create_season: '创建赛季', grant_assets: '补发资产' };
   return <Card title="操作记录" action={events.length > 0 && <button className="secondary" onClick={older}>加载更早</button>}>
     <Table headers={['时间', '操作者', '操作', '目标', '结果', '详情']} rows={events.map((event) => <tr key={event.id}>
       <td>{formatTime(event.created_at)}</td><td>{event.actor}</td><td>{actions[event.action] || event.action}</td>
@@ -214,6 +319,8 @@ function Console({ session, logout, api }) {
   const [mode, setMode] = useState('arena');
   const [notice, setNotice] = useState(null);
   const [confirmation, setConfirmation] = useState(null);
+  const [confirmationError, setConfirmationError] = useState('');
+  const [assetRefresh, setAssetRefresh] = useState(0);
   const [details, setDetails] = useState(null);
   const [busy, setBusy] = useState(false);
   const dashboardRequest = useRef(0);
@@ -261,15 +368,23 @@ function Console({ session, logout, api }) {
   async function confirm() {
     if (!confirmation || busy) return;
     setBusy(true);
+    setConfirmationError('');
     try {
-      await api(confirmation.path, { method: confirmation.method, body: confirmation.body });
-      setNotice({ text: `${confirmation.title}成功。` });
+      const receipt = await api(confirmation.path, {
+        method: confirmation.method, body: confirmation.body, requestKey: confirmation.requestKey,
+      });
+      setNotice({ text: confirmation.onSuccess ? confirmation.onSuccess(receipt) : `${confirmation.title}成功。` });
+      if (confirmation.requestKey) setAssetRefresh((value) => value + 1);
       setConfirmation(null);
       await refresh();
     } catch (error) {
-      setNotice({ error: true, text: error.message });
-      setConfirmation(null);
+      setConfirmationError(error.message);
     } finally { setBusy(false); }
+  }
+
+  function openConfirmation(value) {
+    setConfirmationError('');
+    setConfirmation(value);
   }
 
   async function older() {
@@ -292,8 +407,8 @@ function Console({ session, logout, api }) {
       <div className="button-row">{nodes.length > 1 && <select aria-label="房间宿主" value={node || dashboard?.node.id || ''}
         onChange={(event) => selectNode(event.target.value)}>
         {nodes.map((host) => <option key={host.id} value={host.id}>{host.id}</option>)}
-      </select>}<button className="secondary" onClick={() => refresh()}><RefreshCw size={16} />刷新</button>
-        {level >= 2 && dashboard && !dashboard.draining && <button className="secondary" onClick={() => setConfirmation({ title: '排空节点',
+      </select>}<button className="secondary" onClick={() => { refresh(); setAssetRefresh((value) => value + 1); }}><RefreshCw size={16} />刷新</button>
+        {level >= 2 && dashboard && !dashboard.draining && <button className="secondary" onClick={() => openConfirmation({ title: '排空节点',
           target: `${dashboard.node.id} 停止创建房间和发放新席位`,
           path: `/v1/admin/node/drain?node=${encoded(dashboard.node.id)}`, method: 'POST' })}>排空节点</button>}</div></header>
       <div className="content">
@@ -301,15 +416,18 @@ function Console({ session, logout, api }) {
           {notice.error ? <CircleAlert size={18} /> : <ShieldCheck size={18} />}{notice.text}<button className="icon-button" onClick={() => setNotice(null)} aria-label="关闭提示"><X size={16} /></button>
         </div>}
         {tab === 'overview' && <Overview data={dashboard} openRooms={() => setTab('rooms')} />}
-        {tab === 'rooms' && <RoomDirectory data={dashboard} level={level} action={setConfirmation} />}
-        {tab === 'accounts' && <AccountDirectory people={people} setQuery={setQuery} level={level} ownId={session.id} action={setConfirmation} />}
-        {tab === 'chat' && <ChatReview messages={messages} action={setConfirmation} />}
-        {tab === 'seasons' && <Seasons seasons={seasons} modes={dashboard?.modes ?? []} mode={mode} setMode={setMode} level={level} action={setConfirmation} />}
+        {tab === 'rooms' && <RoomDirectory data={dashboard} level={level} action={openConfirmation} />}
+        {tab === 'accounts' && <AccountDirectory people={people} setQuery={setQuery} level={level} ownId={session.id}
+          action={openConfirmation} api={api} assetRefresh={assetRefresh} />}
+        {tab === 'chat' && <ChatReview messages={messages} action={openConfirmation} />}
+        {tab === 'seasons' && <Seasons seasons={seasons} modes={dashboard?.modes ?? []} mode={mode} setMode={setMode} level={level} action={openConfirmation} />}
         {tab === 'audit' && level >= 2 && <Audit events={events} older={older} open={setDetails} />}
       </div>
     </main>
     {(confirmation || details) && <Modal title={confirmation?.title || '操作详情'} close={() => { if (!busy) { setConfirmation(null); setDetails(null); } }}>
-      {confirmation ? <><p>{confirmation.target}</p><div className="modal-actions"><button className="secondary" disabled={busy} onClick={() => setConfirmation(null)}>取消</button>
+      {confirmation ? <><p>{confirmation.target}</p>{confirmation.requestKey && <p>工单号 {confirmation.requestKey}</p>}
+        {confirmationError && <p className="notice error" role="alert">{confirmationError}</p>}
+        <div className="modal-actions"><button className="secondary" disabled={busy} onClick={() => openConfirmation(null)}>取消</button>
         <button className="primary" disabled={busy} onClick={confirm}>{busy ? '提交中…' : '确认'}</button></div></> : <pre>{JSON.stringify(details?.details ?? {}, null, 2)}</pre>}
     </Modal>}
   </div>;

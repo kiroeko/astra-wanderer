@@ -42,6 +42,7 @@ func (a *API) operator(pattern string, minimum Role, handler accountEndpoint) {
 }
 
 func (a *API) registerAdminRoutes() {
+	a.registerOperationsEconomyRoutes()
 	a.handle("POST /v1/admin/sessions", a.rateAuth(func(w http.ResponseWriter, r *http.Request) error {
 		var input struct {
 			Email    string `json:"email"`

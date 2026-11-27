@@ -22,6 +22,11 @@ type Inventory struct {
 	Items []ItemStack `json:"items"`
 }
 
+type economyReader interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
 type Victory struct {
 	Room       string
 	Epoch      uint64
@@ -109,6 +114,9 @@ func (s *Store) AwardVictory(ctx context.Context, result Victory) error {
 				VALUES (?, ?, ?, ?, ?)`, key, id, result.Gold, result.Item.Key, result.Item.Quantity); err != nil {
 				return struct{}{}, err
 			}
+			if err := recordAssets(ctx, tx, id, "battle", key, result.Gold, result.Item); err != nil {
+				return struct{}{}, err
+			}
 			if err := addRankedWin(ctx, tx, result.Mode, season, id); err != nil {
 				return struct{}{}, err
 			}
@@ -136,12 +144,20 @@ func (s *Store) Inventory(ctx context.Context, account, character string) (Inven
 		return Inventory{}, err
 	}
 	defer tx.Rollback()
+	bag, err := readInventory(ctx, tx, character)
+	if err != nil {
+		return Inventory{}, err
+	}
+	return bag, tx.Commit()
+}
+
+func readInventory(ctx context.Context, query economyReader, character string) (Inventory, error) {
 	bag := Inventory{Items: make([]ItemStack, 0)}
-	err = tx.QueryRowContext(ctx, `SELECT gold FROM wallets WHERE character_id = ?`, character).Scan(&bag.Gold)
+	err := query.QueryRowContext(ctx, `SELECT gold FROM wallets WHERE character_id = ?`, character).Scan(&bag.Gold)
 	if err != nil && !isMissing(err) {
 		return Inventory{}, err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT item_key, quantity FROM item_stacks WHERE character_id = ? AND quantity > 0 ORDER BY item_key`, character)
+	rows, err := query.QueryContext(ctx, `SELECT item_key, quantity FROM item_stacks WHERE character_id = ? AND quantity > 0 ORDER BY item_key`, character)
 	if err != nil {
 		return Inventory{}, err
 	}
@@ -156,14 +172,18 @@ func (s *Store) Inventory(ctx context.Context, account, character string) (Inven
 	if err := rows.Err(); err != nil {
 		return Inventory{}, err
 	}
-	return bag, tx.Commit()
+	return bag, nil
 }
 
 func (s *Store) BattleRewards(ctx context.Context, account, character string) ([]BattleReward, error) {
 	if err := s.ownsCharacter(ctx, account, character); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT b.id, b.mode_key, r.gold, r.item_key, r.quantity, b.committed_at
+	return readBattleRewards(ctx, s.db, character)
+}
+
+func readBattleRewards(ctx context.Context, query economyReader, character string) ([]BattleReward, error) {
+	rows, err := query.QueryContext(ctx, `SELECT b.id, b.mode_key, r.gold, r.item_key, r.quantity, b.committed_at
 		FROM battle_rewards r JOIN battle_results b ON r.result_id = b.id WHERE character_id = ?
 		ORDER BY b.committed_at DESC, b.id DESC LIMIT 50`, character)
 	if err != nil {

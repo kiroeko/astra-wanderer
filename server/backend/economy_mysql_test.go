@@ -104,6 +104,19 @@ func TestMySQLSettlementAndTradeAreAtomic(t *testing.T) {
 	if err != nil || len(items) != 1 || items[0].Gold != 25 {
 		t.Fatalf("duplicate or missing durable reward: %+v, %v", items, err)
 	}
+	aLedger, err := assetHistory(ctx, restarted.db, a.ID, 0)
+	if err != nil || len(aLedger) != 2 || aLedger[0].Source != "trade" || aLedger[0].ReceiptID != offer.ID ||
+		aLedger[0].GoldDelta != 7 || aLedger[0].Item.Quantity != -1 || aLedger[1].ReceiptID != items[0].ResultID {
+		t.Fatalf("seller ledger differs from settlements: %+v (%v)", aLedger, err)
+	}
+	bLedger, err := assetHistory(ctx, restarted.db, b.ID, 0)
+	if err != nil || len(bLedger) != 2 || bLedger[0].GoldDelta != -7 || bLedger[0].Item.Quantity != 1 {
+		t.Fatalf("buyer ledger differs from settlements: %+v (%v)", bLedger, err)
+	}
+	earlier, err := assetHistory(ctx, restarted.db, a.ID, aLedger[0].ID)
+	if err != nil || len(earlier) != 1 || earlier[0].Source != "battle" {
+		t.Fatalf("ledger cursor did not retrieve earlier changes: %+v (%v)", earlier, err)
+	}
 	page, err := restarted.Leaderboard(ctx, mode, season.ID, "", 1)
 	if err != nil || len(page.Entries) != 1 || page.Next == "" || page.Entries[0].Wins != 1 || page.Entries[0].Rank != 1 {
 		t.Fatalf("first season page: %+v (%v)", page, err)

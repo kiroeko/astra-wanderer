@@ -190,6 +190,36 @@ CREATE TABLE IF NOT EXISTS battle_rewards (
     FOREIGN KEY (character_id) REFERENCES characters(id)
 ) ENGINE=InnoDB;
 
+CREATE TABLE IF NOT EXISTS operator_grants (
+    id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+    character_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    operator_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    request_key VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    gold BIGINT NOT NULL,
+    item_key VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    quantity BIGINT NOT NULL,
+    reason VARCHAR(512) NOT NULL,
+    created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    UNIQUE KEY operator_grants_request (character_id, request_key),
+    FOREIGN KEY (character_id) REFERENCES characters(id),
+    FOREIGN KEY (operator_id) REFERENCES accounts(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS asset_ledger (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    character_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    source VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    receipt_id VARCHAR(160) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    gold_delta BIGINT NOT NULL,
+    item_key VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    item_delta BIGINT NOT NULL,
+    created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    UNIQUE KEY asset_ledger_receipt (character_id, source, receipt_id),
+    INDEX asset_ledger_character (character_id, id),
+    FOREIGN KEY (character_id) REFERENCES characters(id),
+    CHECK (source IN ('battle', 'trade', 'grant'))
+) ENGINE=InnoDB;
+
 CREATE TABLE IF NOT EXISTS trade_offers (
     id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
     seller_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,

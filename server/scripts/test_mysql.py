@@ -132,40 +132,43 @@ def check_cluster(directory: Path, native: Path, env: dict[str, str], godot: Pat
     print("Dual-process HTTP routing and UDP room verified.")
 
 
+def request(origin, path, data=None, token=None, method=None, request_key=None):
+    headers = {"Content-Type": "application/json"}
+    if token is not None:
+        headers["Authorization"] = f"Bearer {token}"
+    if request_key is not None:
+        headers["Idempotency-Key"] = request_key
+    encoded = json.dumps(data).encode() if data is not None else None
+    with urlopen(Request(origin + path, data=encoded, headers=headers, method=method), timeout=6) as response:
+        return json.load(response) if response.status != 204 else None
+
+
+def create_player(origin, name):
+    email = f"{name}@example.test"
+    password = secrets.token_hex(24)
+    request(origin, "/v1/accounts", {"email": email, "password": password, "display_name": name})
+    session = request(origin, "/v1/sessions", {"email": email, "password": password})["access_token"]
+    return session, request(origin, "/v1/characters", {"name": name, "template": "vanguard"}, session)
+
+
 def check_queue_recovery(exe: Path, native: Path, directory: Path, env: dict[str, str]) -> None:
-    def request(origin, path, data=None, token=None, method=None):
-        headers = {"Content-Type": "application/json"}
-        if token is not None:
-            headers["Authorization"] = f"Bearer {token}"
-        encoded = json.dumps(data).encode() if data is not None else None
-        with urlopen(Request(origin + path, data=encoded, headers=headers, method=method), timeout=6) as response:
-            return json.load(response) if response.status != 204 else None
-
-    def create_player(origin, name):
-        email = f"{name}@example.test"
-        password = secrets.token_hex(24)
-        request(origin, "/v1/accounts", {"email": email, "password": password, "display_name": name})
-        session = request(origin, "/v1/sessions", {"email": email, "password": password})["access_token"]
-        character = request(origin, "/v1/characters", {"name": name, "template": "vanguard"}, session)
-        return session, character["id"]
-
     def enqueue(origin, session, character, region):
         return request(origin, "/v1/matchmaking", {"mode": "arena", "character_id": character, "region": region}, session)
 
     with game_host(exe, native, directory, env, "queue-survivor") as survivor:
         with game_host(exe, native, directory, env, "queue-before-stop") as original:
             first_session, first_character = create_player(original, "queue-first")
-            queued = enqueue(original, first_session, first_character, "east")
+            queued = enqueue(original, first_session, first_character["id"], "east")
             if queued["state"] != "queued":
                 raise RuntimeError("the first player should wait in the queue")
         resumed = request(survivor, "/v1/matchmaking/current", token=first_session)
         if resumed["state"] != "queued" or resumed["id"] != queued["id"]:
             raise RuntimeError("the queue entry was lost when its entry node stopped")
         second_session, second_character = create_player(survivor, "queue-second")
-        if enqueue(survivor, second_session, second_character, "west")["state"] != "queued":
+        if enqueue(survivor, second_session, second_character["id"], "west")["state"] != "queued":
             raise RuntimeError("players in different matchmaking regions were grouped together")
         request(survivor, "/v1/matchmaking/current", token=second_session, method="DELETE")
-        second = enqueue(survivor, second_session, second_character, "east")
+        second = enqueue(survivor, second_session, second_character["id"], "east")
         first = request(survivor, "/v1/matchmaking/current", token=first_session)
         if first["state"] != "matched" or second["state"] != "matched":
             raise RuntimeError("the surviving process did not finish the match")
@@ -204,6 +207,7 @@ def check_operator_routing(lobby: str, worker: str, email: str, password: str) -
     with urlopen(metrics, timeout=5) as response:
         if not response.read().startswith(b"astra_accounts "):
             raise RuntimeError("the host did not return Prometheus metrics")
+    check_operator_assets(lobby, worker, headers["Authorization"].removeprefix("Bearer "))
     drain = Request(lobby + "/v1/admin/node/drain?node=check-arena", headers=headers, method="POST")
     with urlopen(drain, timeout=5) as response:
         if response.status != 204:
@@ -217,6 +221,35 @@ def check_operator_routing(lobby: str, worker: str, email: str, password: str) -
     except HTTPError as error:
         if error.code != 503:
             raise
+
+
+def check_operator_assets(lobby: str, worker: str, operator: str) -> None:
+    player, character = create_player(lobby, "asset-check")
+    ident = character["id"]
+    roster = request(worker, f"/v1/admin/accounts/{character['account_id']}/characters", token=operator)
+    if roster != [character]:
+        raise RuntimeError("the operator character listing changed the stored save")
+    path = f"/v1/admin/characters/{ident}"
+    grant = {"gold": 17, "item": {"key": "test-compensation", "quantity": 3}, "reason": "fixture"}
+    for token, data, status in [(player, grant, 403), (operator, grant, 200), (operator, dict(grant, gold=18), 409)]:
+        try:
+            receipt = request(lobby, path + "/grants", data, token, request_key="compensation-fixture")
+            if status != 200:
+                raise RuntimeError("the grant accepted an unauthorized or conflicting request")
+        except HTTPError as error:
+            if error.code != status:
+                raise
+    retry = request(worker, path + "/grants", grant, operator, request_key="compensation-fixture")
+    assets = request(worker, path, token=operator)
+    ledger = assets["ledger"]
+    if retry != receipt or len(ledger) != 1 or ledger[0]["receipt_id"] != receipt["id"] or ledger[0]["gold_delta"] != 17:
+        raise RuntimeError("grant retries across nodes did not return the same receipt")
+    if assets["inventory"] != {"gold": 17, "items": [grant["item"]]} or assets["character"]["save"] != character["save"]:
+        raise RuntimeError("compensation did not preserve the stored character and exact granted balances")
+    audit = request(worker, "/v1/admin/audit", token=operator)
+    if len([event for event in audit if event["action"] == "grant_assets" and event["target"] == ident]) != 1:
+        raise RuntimeError("a compensation must produce exactly one successful audit record")
+    print("Cross-node character, ledger and audited grant receipt verified.")
 
 
 def run_tests(mysql_bin: Path, packages: list[str], directory: Path, test_client: bool, cluster: bool, godot: Path | None) -> int:
