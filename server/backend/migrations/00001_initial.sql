@@ -122,6 +122,14 @@ CREATE TABLE IF NOT EXISTS wallets (
     CHECK (gold BETWEEN 0 AND 1000000000000)
 ) ENGINE=InnoDB;
 
+CREATE TABLE IF NOT EXISTS reward_outbox (
+    result_id VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+    payload JSON NOT NULL,
+    payload_hash BINARY(32) NOT NULL,
+    retry_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    INDEX reward_outbox_ready (retry_at, result_id)
+) ENGINE=InnoDB;
+
 CREATE TABLE IF NOT EXISTS item_stacks (
     character_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     item_key VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,

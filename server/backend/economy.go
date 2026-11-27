@@ -41,26 +41,38 @@ type BattleReward struct {
 	At       time.Time `json:"at"`
 }
 
-func (s *Store) AwardVictory(ctx context.Context, result Victory) error {
+func (result Victory) normalized() (Victory, error) {
 	result.OccurredAt = result.OccurredAt.UTC().Truncate(time.Microsecond)
 	result.Characters = slices.Clone(result.Characters)
 	slices.Sort(result.Characters)
 	if !validKey(result.Room, 64) || !validKey(result.Mode, 64) || result.Epoch == 0 || result.Tick == 0 || result.OccurredAt.IsZero() ||
 		len(result.Characters) == 0 || len(result.Characters) > 64 || result.Gold < 0 || result.Gold > 1_000_000 ||
 		!validKey(result.Item.Key, 64) || result.Item.Quantity <= 0 || result.Item.Quantity > 1_000_000 {
-		return ErrInvalid
+		return Victory{}, ErrInvalid
 	}
 	for index, id := range result.Characters {
 		if !validKey(id, 64) || index > 0 && id == result.Characters[index-1] {
-			return ErrInvalid
+			return Victory{}, ErrInvalid
 		}
+	}
+	return result, nil
+}
+
+func (result Victory) key() string {
+	return fmt.Sprintf("%s/%016x/%d", result.Room, result.Epoch, result.Tick)
+}
+
+func (s *Store) AwardVictory(ctx context.Context, result Victory) error {
+	result, err := result.normalized()
+	if err != nil {
+		return err
 	}
 	encoded, err := json.Marshal(result)
 	if err != nil {
 		return err
 	}
 	digest := sha256.Sum256(encoded)
-	key := fmt.Sprintf("%s/%016x/%d", result.Room, result.Epoch, result.Tick)
+	key := result.key()
 	_, err = withTx(ctx, s, func(tx *sql.Tx) (struct{}, error) {
 		_, err := tx.ExecContext(ctx, `INSERT INTO battle_results (id, room_id, room_epoch, tick, mode_key, digest)
 			VALUES (?, ?, ?, ?, ?, ?)`, key, result.Room, result.Epoch, result.Tick, result.Mode, digest[:])

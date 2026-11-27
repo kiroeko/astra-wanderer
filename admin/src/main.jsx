@@ -216,14 +216,32 @@ function Console({ session, logout, api }) {
   const [confirmation, setConfirmation] = useState(null);
   const [details, setDetails] = useState(null);
   const [busy, setBusy] = useState(false);
+  const dashboardRequest = useRef(0);
   const level = roleLevel[session.role] ?? 0;
   const dashboardPath = node ? `/v1/admin/dashboard?node=${encoded(node)}` : '/v1/admin/dashboard';
 
+  async function refreshDashboard() {
+    const request = ++dashboardRequest.current;
+    const hosts = await api('/v1/admin/nodes');
+    if (request !== dashboardRequest.current) return;
+    setNodes(hosts);
+    if (node && !hosts.some((host) => host.id === node)) {
+      selectNode('');
+      return;
+    }
+    const snapshot = await api(dashboardPath);
+    if (request === dashboardRequest.current) setDashboard(snapshot);
+  }
+
+  function selectNode(host) {
+    dashboardRequest.current++;
+    setDashboard(null);
+    setNode(host);
+  }
+
   async function refresh(active = tab) {
     try {
-      const [snapshot, hosts] = await Promise.all([api(dashboardPath), api('/v1/admin/nodes')]);
-      setDashboard(snapshot);
-      setNodes(hosts);
+      await refreshDashboard();
       if (active === 'accounts') setPeople(await api(`/v1/admin/accounts?search=${encoded(query)}`));
       if (active === 'chat') setMessages(await api('/v1/admin/chat'));
       if (active === 'seasons') setSeasons(await api(`/v1/admin/seasons/${encoded(mode)}`));
@@ -234,11 +252,7 @@ function Console({ session, logout, api }) {
   useEffect(() => {
     refresh();
     const interval = setInterval(async () => {
-      try {
-        const [snapshot, hosts] = await Promise.all([api(dashboardPath), api('/v1/admin/nodes')]);
-        setDashboard(snapshot);
-        setNodes(hosts);
-      }
+      try { await refreshDashboard(); }
       catch (error) { setNotice({ error: true, text: error.message }); }
     }, 5500);
     return () => clearInterval(interval);
@@ -276,7 +290,7 @@ function Console({ session, logout, api }) {
     <main className="mainpane"><header className="topbar"><div><h1>{navigation.find(([key]) => key === tab)?.[1]}</h1>
       <Badge tone={dashboard?.draining ? 'amber' : dashboard ? 'green' : 'neutral'}>{dashboard?.draining ? '节点排空' : dashboard ? '节点运行中' : '连接待确认'}</Badge></div>
       <div className="button-row">{nodes.length > 1 && <select aria-label="房间宿主" value={node || dashboard?.node.id || ''}
-        onChange={(event) => { setDashboard(null); setNode(event.target.value); }}>
+        onChange={(event) => selectNode(event.target.value)}>
         {nodes.map((host) => <option key={host.id} value={host.id}>{host.id}</option>)}
       </select>}<button className="secondary" onClick={() => refresh()}><RefreshCw size={16} />刷新</button>
         {level >= 2 && dashboard && !dashboard.draining && <button className="secondary" onClick={() => setConfirmation({ title: '排空节点',

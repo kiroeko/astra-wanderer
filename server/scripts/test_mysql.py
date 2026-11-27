@@ -2,6 +2,7 @@
 
 import argparse
 from contextlib import contextmanager
+import json
 import os
 from pathlib import Path
 import secrets
@@ -10,8 +11,8 @@ import subprocess
 import sys
 import tempfile
 import time
-from urllib.error import URLError
-from urllib.request import urlopen
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
 
 
 SERVER = Path(__file__).resolve().parents[1]
@@ -115,11 +116,49 @@ def check_cluster(directory: Path, native: Path, env: dict[str, str]) -> None:
     exe = directory / "astra.exe"
     subprocess.run(["go", "build", "-o", exe, "./cmd/astra"], cwd=SERVER, env=env, check=True, timeout=60)
     env = dict(env, ASTRA_MYSQL_DSN=env["ASTRA_TEST_MYSQL_DSN"], ASTRA_CLUSTER_KEY=secrets.token_hex(32))
-    subprocess.run([exe, "migrate"], env=env, check=True, timeout=10, creationflags=subprocess.CREATE_NO_WINDOW)
+    hidden = subprocess.CREATE_NO_WINDOW
+    subprocess.run([exe, "migrate"], env=env, check=True, timeout=10, creationflags=hidden)
+    operator_email = "cluster-check@example.test"
+    operator_password = secrets.token_hex(24)
+    subprocess.run([exe, "provision-admin", "-email", operator_email, "-name", "Cluster check"],
+                   env=dict(env, ASTRA_ADMIN_PASSWORD=operator_password), check=True, timeout=10, creationflags=hidden)
     with game_host(exe, native, directory, env, "check-lobby") as lobby:
         with game_host(exe, native, directory, env, "check-arena") as worker:
             subprocess.run(["dotnet", env["ASTRA_CLIENT_TEST_DLL"], "backend", lobby, worker], check=True, timeout=30)
+            check_operator_routing(lobby, worker, operator_email, operator_password)
     print("Dual-process HTTP routing and UDP room verified.")
+
+
+def check_operator_routing(lobby: str, worker: str, email: str, password: str) -> None:
+    login = Request(lobby + "/v1/admin/sessions", data=json.dumps({"email": email, "password": password}).encode(),
+                    headers={"Content-Type": "application/json"})
+    with urlopen(login, timeout=5) as response:
+        headers = {"Authorization": "Bearer " + json.load(response)["access_token"]}
+    nodes = Request(lobby + "/v1/admin/nodes", headers=headers)
+    with urlopen(nodes, timeout=5) as response:
+        if {host["id"] for host in json.load(response)} != {"check-lobby", "check-arena"}:
+            raise RuntimeError("the operator could not list both hosts")
+    dashboard = Request(lobby + "/v1/admin/dashboard?node=check-arena", headers=headers)
+    with urlopen(dashboard, timeout=5) as response:
+        if json.load(response)["node"]["id"] != "check-arena":
+            raise RuntimeError("the operator dashboard did not reach the room host")
+    metrics = Request(lobby + "/metrics?node=check-arena", headers=headers)
+    with urlopen(metrics, timeout=5) as response:
+        if not response.read().startswith(b"astra_accounts "):
+            raise RuntimeError("the host did not return Prometheus metrics")
+    drain = Request(lobby + "/v1/admin/node/drain?node=check-arena", headers=headers, method="POST")
+    with urlopen(drain, timeout=5) as response:
+        if response.status != 204:
+            raise RuntimeError("the remote host did not accept drain")
+    with urlopen(dashboard, timeout=5) as response:
+        if not json.load(response)["draining"]:
+            raise RuntimeError("the other host was not drained")
+    try:
+        with urlopen(worker + "/readyz", timeout=5):
+            raise RuntimeError("a draining host still accepts traffic")
+    except HTTPError as error:
+        if error.code != 503:
+            raise
 
 
 def run_tests(mysql_bin: Path, packages: list[str], directory: Path, test_client: bool, cluster: bool) -> int:

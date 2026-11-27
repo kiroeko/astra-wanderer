@@ -116,3 +116,56 @@ func TestMySQLSettlementAndTradeAreAtomic(t *testing.T) {
 		t.Fatalf("season cursor was transferable to all-time ranking: %v", err)
 	}
 }
+
+func TestMySQLRewardOutboxRecoversAcrossRestart(t *testing.T) {
+	store := testStore(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	account, err := store.CreateAccount(ctx, strings.ToLower(rand.Text())+"@example.test", "结算测试", rand.Text(), Player)
+	if err != nil {
+		t.Fatal(err)
+	}
+	character, err := store.CreateCharacter(ctx, account.ID, "测试角色", "vanguard", json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := Victory{Room: rand.Text(), Mode: "arena", Epoch: 1, Tick: 40, Characters: []string{character.ID},
+		Gold: 25, Item: ItemStack{Key: "arena-medal", Quantity: 1}, OccurredAt: time.Now().UTC()}
+	for range 2 {
+		if err := store.stageVictory(ctx, result); err != nil {
+			t.Fatal(err)
+		}
+	}
+	conflict := result
+	conflict.Gold++
+	if err := store.stageVictory(ctx, conflict); !errors.Is(err, ErrConflict) {
+		t.Fatalf("pending reward accepted a conflicting payload: %v", err)
+	}
+	if bag, err := store.Inventory(ctx, account.ID, character.ID); err != nil || bag.Gold != 0 {
+		t.Fatalf("staging already changed assets: %+v %v", bag, err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	restarted, err := OpenStore(ctx, os.Getenv("ASTRA_TEST_MYSQL_DSN"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer restarted.Close()
+	results := make(chan error, 2)
+	for range 2 {
+		go func() { results <- restarted.settlePendingVictories(ctx) }()
+	}
+	for range 2 {
+		if err := <-results; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if bag, err := restarted.Inventory(ctx, account.ID, character.ID); err != nil || bag.Gold != 25 ||
+		len(bag.Items) != 1 || bag.Items[0] != result.Item {
+		t.Fatalf("outbox recovery changed the payout: %+v %v", bag, err)
+	}
+	if items, err := restarted.dueRewards(ctx); err != nil || len(items) != 0 {
+		t.Fatalf("committed payout remained queued: %v %v", items, err)
+	}
+}

@@ -237,6 +237,13 @@ func supervise(logger *slog.Logger, server *http.Server, listener net.Listener, 
 	}()
 	reap := time.NewTicker(2 * time.Second)
 	defer reap.Stop()
+	flushRewards := func() {
+		work, done := context.WithTimeout(runCtx, time.Second)
+		defer done()
+		if err := api.FlushRewards(work); err != nil {
+			logger.Error("Reward settlement delayed", "error", err)
+		}
+	}
 	var result error
 	for running := true; running; {
 		select {
@@ -250,6 +257,8 @@ func supervise(logger *slog.Logger, server *http.Server, listener net.Listener, 
 			result = err
 			networkDone = nil
 			running = false
+		case <-api.RewardWake():
+			flushRewards()
 		case <-reap.C:
 			work, done := context.WithTimeout(runCtx, time.Second)
 			api.Maintain(work)
@@ -274,6 +283,8 @@ func supervise(logger *slog.Logger, server *http.Server, listener net.Listener, 
 				result = errors.Join(result, err)
 				networkDone = nil
 				draining = false
+			case <-api.RewardWake():
+				flushRewards()
 			case <-reap.C:
 				work, done := context.WithTimeout(runCtx, time.Second)
 				api.Maintain(work)

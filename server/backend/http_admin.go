@@ -273,7 +273,10 @@ func (a *API) dashboard(r *http.Request) (Dashboard, error) {
 		}
 	}
 	if a.rewards != nil {
-		data.PendingRewards = len(a.rewards.jobs)
+		if err := a.store.db.QueryRowContext(r.Context(), `SELECT COUNT(*) FROM reward_outbox`).Scan(&data.PendingRewards); err != nil {
+			return Dashboard{}, err
+		}
+		data.PendingRewards += int(a.rewards.unstaged.Load())
 	}
 	a.matcher.mu.Lock()
 	for _, item := range a.matcher.queue {

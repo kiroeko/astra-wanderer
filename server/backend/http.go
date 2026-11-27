@@ -120,6 +120,13 @@ func (a *API) FlushRewards(ctx context.Context) error {
 	return a.rewards.Flush(ctx, a.store)
 }
 
+func (a *API) RewardWake() <-chan struct{} {
+	if a.rewards == nil {
+		return nil
+	}
+	return a.rewards.wake
+}
+
 func validOrigin(origin string) bool {
 	value, err := url.Parse(origin)
 	return err == nil && (value.Scheme == "https" || value.Scheme == "http") && value.Host != "" &&

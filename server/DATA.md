@@ -15,6 +15,26 @@ MySQL 表结构由 [版本化 SQL](backend/migrations/) 定义，Go 用 `databas
 
 MySQL 的 `save_version` 和 HTTP 的 `revision` 是同一个并发修订号。匹配现有修订号的写入成功后加一。新增一个存档格式时，先发布能读旧格式的解码器，再按明确的转换规则迁移。存档修订号、SQL 迁移版本和网络协议版本各自演进。
 
+`reward_outbox.payload` 同样包含 `format_version: 1` 和 `data`。以下是一个完整的奖励任务。
+
+```json
+{
+  "format_version": 1,
+  "data": {
+    "Room": "arena-room-id",
+    "Epoch": 42,
+    "Tick": 180,
+    "Mode": "arena",
+    "Characters": ["character-id"],
+    "Gold": 25,
+    "Item": {"key": "arena-medal", "quantity": 1},
+    "OccurredAt": "2026-11-28T00:00:00Z"
+  }
+}
+```
+
+`Epoch` 和 `Tick` 使用无符号 64 位整数。转换工具需要保持其整数精度。`OccurredAt` 用 UTC 的 RFC 3339 时间，精度为微秒。结果 ID 固定为 `room/epoch/tick`，其中 epoch 为 16 位十六进制。进入 MySQL 的奖励任务可以跨进程重试，由原结果 ID 和内容摘要校验收据。事务提交后的收据代表发奖成功。
+
 ## 开服后的变更顺序
 
 1. 追加一份编号 SQL 迁移，例如 `00002_add_character_region.sql`，并将目标表结构版本随对应 Go 版本提交。MySQL DDL 逐条提交，迁移应能安全重试。先用同版本 MySQL 验证从备份恢复和迁移。

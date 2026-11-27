@@ -4,20 +4,25 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	netcode "github.com/kiroeko/astra-wanderer/server"
 )
 
-// RewardQueue transfers trusted victory intents out of the tick loop. Only the
-// MySQL receipt reports a reward as granted. A failed write keeps its intent.
+// RewardQueue transfers trusted victory intents out of the tick loop. The
+// MySQL outbox retains staged jobs until the payout transaction commits.
 type RewardQueue struct {
-	jobs    chan Victory
-	mu      sync.Mutex
-	current *Victory
+	jobs     chan Victory
+	wake     chan struct{}
+	unstaged atomic.Int64
+	mu       sync.Mutex
+	current  *Victory
 }
 
-func NewRewardQueue() *RewardQueue { return &RewardQueue{jobs: make(chan Victory, 256)} }
+func NewRewardQueue() *RewardQueue {
+	return &RewardQueue{jobs: make(chan Victory, 256), wake: make(chan struct{}, 1)}
+}
 
 func (q *RewardQueue) OnDefeat(mode string, eventKind uint32, target netcode.ActorID, gold int64, item ItemStack) func(netcode.RoomEvents) error {
 	return func(batch netcode.RoomEvents) error {
@@ -35,10 +40,16 @@ func (q *RewardQueue) OnDefeat(mode string, eventKind uint32, target netcode.Act
 			if len(result.Characters) == 0 {
 				return nil
 			}
+			q.unstaged.Add(1)
 			select {
 			case q.jobs <- result:
+				select {
+				case q.wake <- struct{}{}:
+				default:
+				}
 				return nil
 			default:
+				q.unstaged.Add(-1)
 				return errors.New("battle settlement queue is full")
 			}
 		}
@@ -49,19 +60,28 @@ func (q *RewardQueue) OnDefeat(mode string, eventKind uint32, target netcode.Act
 func (q *RewardQueue) Flush(ctx context.Context, store *Store) error {
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	return errors.Join(q.stage(ctx, store), store.settlePendingVictories(ctx))
+}
+
+func (q *RewardQueue) stage(ctx context.Context, store *Store) error {
+	var invalid []error
 	for ctx.Err() == nil {
 		if q.current == nil {
 			select {
 			case job := <-q.jobs:
 				q.current = &job
 			default:
-				return nil
+				return errors.Join(invalid...)
 			}
 		}
-		if err := store.AwardVictory(ctx, *q.current); err != nil {
-			return err
+		if err := store.stageVictory(ctx, *q.current); err != nil {
+			if !errors.Is(err, ErrInvalid) && !errors.Is(err, ErrConflict) {
+				return errors.Join(append(invalid, err)...)
+			}
+			invalid = append(invalid, err)
 		}
 		q.current = nil
+		q.unstaged.Add(-1)
 	}
-	return ctx.Err()
+	return errors.Join(append(invalid, ctx.Err())...)
 }
