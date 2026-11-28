@@ -61,6 +61,7 @@ func checkConfig(args []string, output io.Writer) error {
 	}
 	summary := map[string]any{
 		"config_file": settings.source, "node": settings.Host.Node, "http": settings.Host.HTTP, "udp": settings.Host.UDP,
+		"effect_journal": settings.Host.effectJournalPath(), "effect_journal_max_pending": settings.Host.EffectJournalMaxPending,
 		"database": map[string]string{"address": db.Addr, "name": db.DBName, "user": db.User},
 		"modes":    modes, "character_templates": templates, "cluster_enabled": settings.Host.Cluster,
 		"smtp_enabled": services.resetSender != nil, "steam_enabled": len(services.platforms) > 0,

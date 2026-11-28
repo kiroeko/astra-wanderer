@@ -80,8 +80,11 @@ func TestRegionMetricsObserveSeatsEditsAndActualQueuedBytes(t *testing.T) {
 	}
 	var packets, bytes uint64
 	for _, p := range peers {
-		for len(p.reliable) > 0 {
-			data := <-p.reliable
+		if len(p.reliable) != 0 {
+			t.Fatal("unexpected reliable control messages after subscription setup")
+		}
+		for len(p.pages) > 0 {
+			data := <-p.pages
 			var packet wire.Packet
 			if err := proto.Unmarshal(data, &packet); err != nil || packet.GetRecords() == nil {
 				t.Fatalf("unexpected message in reliable mailbox: %v", err)

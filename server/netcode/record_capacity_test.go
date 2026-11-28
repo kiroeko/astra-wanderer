@@ -61,7 +61,7 @@ func TestThirteenthTenFieldDeviceUpdatesVisibleSeat(t *testing.T) {
 	if patch := recvTest(t, p).GetRecords(); len(patch.GetUpserts()) != 10 || patch.MoreParts || p.stop.Load() {
 		t.Fatal("the thirteenth device did not extend the current view")
 	}
-	if other.stop.Load() || len(other.reliable) != 0 {
+	if other.stop.Load() || other.queuedReliable() != 0 {
 		t.Fatal("out-of-view devices interrupted the other seat")
 	}
 }
@@ -98,7 +98,7 @@ func BenchmarkRoomFieldPublicationEightSeats(b *testing.B) {
 				}
 				for _, p := range peers {
 					select {
-					case <-p.reliable:
+					case <-p.pages:
 					default:
 						b.Fatal("seat missed its field change")
 					}
@@ -126,7 +126,7 @@ func subscriptionRecords(collection string, first, count, chargedBytes int) []Ro
 func readRecordTransaction(t *testing.T, room *Room, p *peer, tick, input uint64) (upserts []*wire.StateRecord, removed []*wire.RecordKey) {
 	t.Helper()
 	for part := uint32(0); part <= 2*MaxVisibleRecords; part++ {
-		if len(p.reliable) == 0 {
+		if p.queuedReliable() == 0 {
 			advanceTest(t, room, 1)
 		}
 		packet := recvTest(t, p)
@@ -186,7 +186,7 @@ func TestRoomManyDisjointRecordSubscriptionsAndFullViewTurnover(t *testing.T) {
 		}
 	}
 	for _, p := range peers[1:] {
-		if p.stop.Load() || len(p.reliable) != 0 {
+		if p.stop.Load() || p.queuedReliable() != 0 {
 			t.Fatal("unrelated subscriber was interrupted")
 		}
 	}
@@ -220,7 +220,7 @@ func TestRoomDenseRecordTransferBackpressureAndResume(t *testing.T) {
 		Epoch: room.epoch, FirstSequence: 1, Samples: []*wire.InputSample{{ClientTick: tick}},
 	}}})
 	advanceTest(t, room, 5)
-	if first.gone.Load() || first.stop.Load() || len(first.reliable) != 1 || first.snapshot.Load() == nil {
+	if first.gone.Load() || first.stop.Load() || first.queuedReliable() != 1 || first.snapshot.Load() == nil {
 		t.Fatal("a stalled baseline overflowed the peer or interrupted actor snapshots")
 	}
 	var snapshot wire.Packet

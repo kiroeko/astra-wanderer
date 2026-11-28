@@ -77,7 +77,7 @@ func run(host string, port uint, dll, record string) error {
 		defer file.Close()
 		options.Record = file
 		options.RecordQueueSize = 64
-		options.Ruleset = "arena/v1"
+		options.Ruleset = native.ArenaRuleset
 	}
 	if _, err := server.AddRoom("arena", options); err != nil {
 		return err

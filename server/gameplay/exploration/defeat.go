@@ -6,26 +6,28 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/netcode"
 )
 
-// DefeatPayload attaches the authoritative drop position and contributing
-// actor IDs to an expedition defeat event. The room translates IDs to owners.
-func DefeatPayload(point Point, participants []netcode.ActorID) []byte {
-	data := make([]byte, 0, 8+4*len(participants))
-	data = binary.LittleEndian.AppendUint32(data, uint32(point.X))
-	data = binary.LittleEndian.AppendUint32(data, uint32(point.Z))
-	for _, id := range participants {
-		data = binary.LittleEndian.AppendUint32(data, uint32(id))
+// GuardDefeatEvent exposes the impact position to observers. Only the host
+// resolves the contributing actor IDs into personal rewards.
+func GuardDefeatEvent(event netcode.WorldEvent, point Point, participants []netcode.ActorID) netcode.WorldEvent {
+	event.Payload = make([]byte, 8)
+	binary.LittleEndian.PutUint32(event.Payload, uint32(point.X))
+	binary.LittleEndian.PutUint32(event.Payload[4:], uint32(point.Z))
+	event.ServerData = make([]byte, 4*len(participants))
+	for i, id := range participants {
+		binary.LittleEndian.PutUint32(event.ServerData[4*i:], uint32(id))
 	}
-	return data
+	return event
 }
 
-func DecodeDefeat(data []byte) (Point, []netcode.ActorID, bool) {
-	if len(data) < 12 || len(data) > 40 || len(data)%4 != 0 {
+func decodeGuardDefeat(event netcode.WorldEvent) (Point, []netcode.ActorID, bool) {
+	data := event.ServerData
+	if len(event.Payload) != 8 || len(data) < 4 || len(data) > 32 || len(data)%4 != 0 {
 		return Point{}, nil, false
 	}
-	point := Point{X: int32(binary.LittleEndian.Uint32(data)), Z: int32(binary.LittleEndian.Uint32(data[4:]))}
-	participants := make([]netcode.ActorID, 0, (len(data)-8)/4)
-	for data = data[8:]; len(data) != 0; data = data[4:] {
-		participants = append(participants, netcode.ActorID(binary.LittleEndian.Uint32(data)))
+	point := Point{X: int32(binary.LittleEndian.Uint32(event.Payload)), Z: int32(binary.LittleEndian.Uint32(event.Payload[4:]))}
+	participants := make([]netcode.ActorID, len(data)/4)
+	for i := range participants {
+		participants[i] = netcode.ActorID(binary.LittleEndian.Uint32(data[4*i:]))
 	}
 	return point, participants, true
 }

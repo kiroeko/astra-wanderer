@@ -53,16 +53,28 @@ internal static class ExpeditionSoak
             await Until(() => seats.All(s => s.FirstHit), "eight distinct guard contributors", 30);
             foreach (var s in seats) s.AllowRepeat = true;
             await Until(() => Find(seats[0].Client, FirstGuard) is { Health: 0 }, "guard defeat");
-            var drops = await WhilePlaying(Task.WhenAll(seats.Select(s => s.Api.ExplorationAsync(room.Id, s.Character, stop))));
+            async Task<BackendLoot> ReadPersonalDrop(Seat seat)
+            {
+                var timer = Stopwatch.StartNew();
+                while (timer.Elapsed < TimeSpan.FromSeconds(15))
+                {
+                    var status = await seat.Api.ExplorationAsync(room.Id, seat.Character, stop);
+                    if (status.Drops.Length > 0)
+                        return status.Drops.Single();
+                    await Task.Delay(100, stop);
+                }
+                throw new TimeoutException("Personal guard drop did not become available after defeat.");
+            }
+            var drops = await WhilePlaying(Task.WhenAll(seats.Select(ReadPersonalDrop)));
             var ids = new HashSet<string>();
             for (var i = 0; i < seats.Length; i++)
             {
-                var loot = drops[i].Drops.Single();
+                var loot = drops[i];
                 Require(ids.Add(loot.Id), "Two contributors shared a personal drop.");
                 seats[i].Waypoint = loot.Position;
             }
-            var receipts = await WhilePlaying(Task.WhenAll(seats.Select((s, i) => s.Api.PickUpAsync(room.Id, s.Character, drops[i].Drops[0].Id, stop))));
-            var repeated = await WhilePlaying(Task.WhenAll(seats.Select((s, i) => s.Api.PickUpAsync(room.Id, s.Character, drops[i].Drops[0].Id, stop))));
+            var receipts = await WhilePlaying(Task.WhenAll(seats.Select((s, i) => s.Api.PickUpAsync(room.Id, s.Character, drops[i].Id, stop))));
+            var repeated = await WhilePlaying(Task.WhenAll(seats.Select((s, i) => s.Api.PickUpAsync(room.Id, s.Character, drops[i].Id, stop))));
             Require(receipts.SequenceEqual(repeated) && receipts.All(r => r.Item == new BackendItem("forest-mark", 1) &&
                 r.Progress == new BackendProgress(2, 100)), "The eight pickup receipts did not settle exactly once.");
             foreach (var s in seats)

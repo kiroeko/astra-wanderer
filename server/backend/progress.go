@@ -6,6 +6,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/gameplay/combat"
 	"github.com/kiroeko/astra-wanderer/server/netcode"
 )
 
@@ -69,13 +70,13 @@ func (d *roomDirectory) saveCharacter(ctx context.Context, room string, characte
 func PositionProgress(mapID string) (func(Character) ([]byte, error), func(Character, netcode.ActorState) (json.RawMessage, error)) {
 	admission := func(character Character) ([]byte, error) {
 		var data struct {
-			Attributes netcode.FighterAttributes        `json:"attributes"`
-			Positions  map[string]netcode.SpawnPosition `json:"positions"`
+			Attributes combat.FighterAttributes        `json:"attributes"`
+			Positions  map[string]combat.SpawnPosition `json:"positions"`
 		}
 		if err := json.Unmarshal(character.Save.Data, &data); err != nil {
 			return nil, errors.Join(ErrInvalid, err)
 		}
-		profile := netcode.PlayerProfile{Attributes: data.Attributes}
+		profile := combat.PlayerProfile{Attributes: data.Attributes}
 		if point, found := data.Positions[mapID]; found {
 			profile.Spawn = &point
 		}
@@ -98,9 +99,9 @@ func PositionProgress(mapID string) (func(Character) ([]byte, error), func(Chara
 				positions = make(map[string]json.RawMessage)
 			}
 		}
-		position := netcode.SpawnPosition{X: actor.X, Z: actor.Z}
+		position := combat.SpawnPosition{X: actor.X, Z: actor.Z}
 		if value, found := positions[mapID]; found {
-			var previous netcode.SpawnPosition
+			var previous combat.SpawnPosition
 			if err := json.Unmarshal(value, &previous); err != nil {
 				return nil, err
 			}

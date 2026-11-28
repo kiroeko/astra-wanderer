@@ -23,6 +23,7 @@ flowchart LR
 | --- | --- |
 | [cmd/](../../server/cmd/) | `astra` 启动正式账号和游戏宿主，执行配置检查、数据库迁移和回放。`arena` 与 `playtest` 提供本地演练入口。 |
 | [netcode/](../../server/netcode/) | Go 房间循环、连接和席位、输入与快照、历史回溯、状态契约、录制和回放。 |
+| [internal/outbox/](../../server/internal/outbox/) | 按消息类型接收、持久保存和重试投递，处理器由启动入口注册。[框架与玩法分层、同步调度](SCHEDULING.md) |
 | [gameplay/farm/](../../server/gameplay/farm/) · [gameplay/exploration/](../../server/gameplay/exploration/) | 持久农场的权威世界，以及探索地图、守卫与掉落的配置和规则。 |
 | [backend/](../../server/backend/) | HTTP 账号与角色、入房和匹配、MySQL 存档与迁移、节点目录和运营接口。 |
 | [native/](../../server/native/) · [bridge/](../../server/bridge/) | Go 对原生 DLL 的调用和真实 UDP 集成测试，以及连接 GameNetworkingSockets、C++ simulation 的 C 接口实现。 |

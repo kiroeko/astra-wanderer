@@ -1,10 +1,12 @@
 package backend
 
 import (
+	"context"
 	"crypto/rand"
 	"database/sql"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -13,6 +15,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/gameplay/exploration"
+	"github.com/kiroeko/astra-wanderer/server/internal/outbox"
 	"github.com/kiroeko/astra-wanderer/server/netcode"
 )
 
@@ -34,11 +37,46 @@ func TestMySQLGuardDropBurst(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	commit := NewRewardQueue(store, DefaultRewardCommitTimeout).OnGuardDefeat(1, exploration.Drop{Item: "ore", Quantity: 1, Experience: 1})
+	rule := exploration.Drop{Item: "ore", Quantity: 1, Experience: 1}
 	for _, rooms := range []int{1, 8, 16, 32, 64} {
 		t.Run(fmt.Sprintf("rooms-%d", rooms), func(t *testing.T) {
 			prefix := "burst-" + rand.Text() + "-"
 			batches := guardBurstFixtures(t, store, account.ID, prefix, rooms)
+			commit := NewRewardQueue(store, DefaultRewardCommitTimeout).synchronousGuardDefeat(1, rule)
+			var journal *outbox.Journal
+			mode := os.Getenv("ASTRA_TEST_DROP_DELIVERY")
+			if mode != "" {
+				var options []outbox.BatchDelivery
+				switch mode {
+				case "journal-batch":
+					options = append(options, outbox.BatchDelivery{Kind: GuardDropKind, Handle: store.PersistGuardDropBatch})
+				case "journal":
+				default:
+					t.Fatalf("unknown ASTRA_TEST_DROP_DELIVERY %q", mode)
+				}
+				journal, err = outbox.Open(filepath.Join(t.TempDir(), "effects.db"), map[string]outbox.Handler{GuardDropKind: store.PersistGuardDrops}, DefaultRewardCommitTimeout, rooms*(rounds+4), options...)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() {
+					if err := journal.Close(); err != nil {
+						t.Error(err)
+					}
+				})
+				commit = GuardDropCommitter(journal.Submit, 1, rule, "expedition")
+			}
+			drain := func() {
+				if journal == nil {
+					return
+				}
+				deadline, cancel := context.WithTimeout(ctx, time.Minute*3)
+				defer cancel()
+				for _, b := range batches {
+					if err := journal.WaitScope(deadline, b.Room); err != nil {
+						t.Fatalf("drain: %v (%+v)", err, journal.Stats())
+					}
+				}
+			}
 			const warmups = 3
 			runWave := func(tick netcode.Tick) []time.Duration {
 				var ready, done sync.WaitGroup
@@ -71,6 +109,7 @@ func TestMySQLGuardDropBurst(t *testing.T) {
 			for i := range warmups {
 				runWave(netcode.Tick(i + 1))
 			}
+			drain()
 			connections := func() uint64 {
 				var name string
 				var count uint64
@@ -82,9 +121,17 @@ func TestMySQLGuardDropBurst(t *testing.T) {
 			beforeConnections := connections()
 			before := store.db.Stats()
 			samples := make([]time.Duration, 0, rooms*rounds)
+			started := time.Now()
+			maxPending := 0
 			for i := range rounds {
 				samples = append(samples, runWave(netcode.Tick(warmups+i+1))...)
+				if journal != nil {
+					maxPending = max(maxPending, journal.Stats().Pending)
+				}
 			}
+			lastAcceptance := time.Now()
+			drain()
+			t.Logf("delivery=%s accept_window=%v drain_after_final_wave=%v delivered_rooms_per_second=%.2f largest_post_wave_pending=%d", mode, lastAcceptance.Sub(started), time.Since(lastAcceptance), float64(len(samples))/time.Since(started).Seconds(), maxPending)
 			after := store.db.Stats()
 			newConnections := connections() - beforeConnections
 			slices.Sort(samples)
@@ -131,7 +178,7 @@ func guardBurstFixtures(t *testing.T, store *Store, account, prefix string, room
 				members = append(members, netcode.RoomMember{Actor: actor, Principal: id})
 			}
 			batches[i] = netcode.RoomEvents{Room: room, Epoch: 1, Members: members,
-				Events: []netcode.WorldEvent{{Kind: 1, Target: 100, Payload: exploration.DefeatPayload(exploration.Point{X: 5}, actors)}}}
+				Events: []netcode.WorldEvent{exploration.GuardDefeatEvent(netcode.WorldEvent{Kind: 1, Target: 100}, exploration.Point{X: 5}, actors)}}
 		}
 		return struct{}{}, nil
 	})

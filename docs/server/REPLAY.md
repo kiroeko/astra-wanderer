@@ -15,6 +15,8 @@ go run ./cmd/astra replay -file ./out/replays/room.jsonl -ticks 8,0,3
 
 服务端工具通过 `ReplayRulesets` 将规则标识映射到可执行的 `WorldFactory`。发布会改变模拟结果的新规则时，给它一个新的规则标识，并为历史录制保留旧实现。缺少对应规则时，验证器返回录制中的标识。对早期没有标识的文件，可以在注册表中给空字符串显式指定匹配的工厂。
 
+当前演练与林地分别录成 `arena/public-status/v1`、`expedition/public-status/v1`。两者的摘要包含玩法公开的角色状态，林地击倒事件还将公开坐标和内部贡献者分别计入摘要。回放工具根据文件头自动选择规则。旧 `arena/v1` 和 `expedition/v1` 使用当时的帧表示，重现省略增益字段的角色及在同一字段中依次编码位置、贡献者的击倒事件。未标注规则的早期录制默认按 `arena/v1` 校验，林地文件可显式传 `-legacy-ruleset expedition/v1`。战斗回放文件和网络协议的格式版本仍为 1。[原始录制摘要回归](../../server/cmd/astra/replay_windows_test.go)
+
 `rules.Verify(reader, observer, false)` 从初始状态模拟每个 tick，检查输出摘要和终止记录。`allowPrefix=true` 可读取异常中断的录制，并报告最后验证的 tick。两种读取方式都会报告完整行中的内容错误。摘要分歧返回 `ReplayDivergence`，包括 tick、预期摘要和实际摘要。
 
 ## 定位某一个 tick

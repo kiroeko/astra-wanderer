@@ -71,6 +71,21 @@ static void CheckTimelines()
     timeline.Advance(16);
     Check(!timeline.TrySample(1, out _), "An actor was rendered after leaving view.");
 
+    var wireActor = new Astra.Network.Wire.Actor { Id = 1 };
+    var snapshot = new Astra.Network.Wire.Snapshot { Tick = 10, Actors = { wireActor } };
+    wireActor.Statuses.Add(new Astra.Network.Wire.ActorStatus { Id = 2, ExpiresAtTick = 12 });
+    wireActor.Statuses.Add(new Astra.Network.Wire.ActorStatus { Id = 5 });
+    timeline.Reset(SnapshotFrame.FromWire(snapshot));
+    wireActor.Statuses.Clear();
+    snapshot.Tick = 13;
+    timeline.Insert(SnapshotFrame.FromWire(snapshot));
+    timeline.Advance(11);
+    Check(timeline.TrySample(1, out sample) && sample.State.TryGetStatus(2, out var buff) &&
+        buff.IsActiveAt(11) && !buff.IsActiveAt(12) && sample.State.TryGetStatus(5, out var durable) && durable.IsActiveAt(99),
+        "The rendered actor did not preserve the authority's active and indefinite statuses.");
+    timeline.Advance(13);
+    Check(timeline.TrySample(1, out sample) && sample.State.Statuses.IsEmpty, "A removed status survived its authoritative snapshot.");
+
     var clock = new ServerClock(60, 3, 100, 0);
     clock.Pong(110, 0.1, 0.2);
     var first = clock.Estimate(0.2);
@@ -699,12 +714,16 @@ if (args.Length == 2 && args[0] == "regional-doors")
     RegionalDoors.Run(args[1]);
 if (args.Length == 2 && args[0] == "nine-cells")
     NineCellNeighborhood.Run(args[1]);
+if (args.Length == 2 && args[0] == "hot-objects")
+    HotObjectCombat.Run(args[1]);
 if (args.Length is 2 or 3 && args[0] == "backend")
     await CheckBackendAsync(args[1], args.Length == 3 ? args[2] : null);
 if (args.Length == 3 && args[0] == "certified")
     await CheckCertifiedAsync(args[1], args[2]);
 if (args.Length == 3 && args[0] == "exploration")
     await ExplorationChecks.RunAsync(args[1], args[2]);
+if (args.Length == 2 && args[0] == "drop-journal")
+    await ExplorationChecks.RecoverDropsAsync(args[1]);
 if (args.Length == 4 && args[0] == "expedition-soak")
     await ExpeditionSoak.RunAsync(args[1], args[2], int.Parse(args[3]));
 if (args.Length == 4 && args[0] == "expedition-profile")

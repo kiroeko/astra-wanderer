@@ -30,6 +30,18 @@ func testStore(t *testing.T) *Store {
 	return store
 }
 
+func TestMySQLCheckSchemaDetectsOldExplorationDrops(t *testing.T) {
+	store := testStore(t)
+	// A connection-local table shadows the fixture table without changing it.
+	store.db.SetMaxOpenConns(1)
+	if _, err := store.db.ExecContext(t.Context(), "CREATE TEMPORARY TABLE exploration_drops (id INT)"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CheckSchema(t.Context()); err == nil || !strings.Contains(err.Error(), "exploration_drops.map_key") {
+		t.Fatalf("no actionable schema error for an old v1 database: %v", err)
+	}
+}
+
 func TestMySQLAccountsSessionsAndCharacterSave(t *testing.T) {
 	store := testStore(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)

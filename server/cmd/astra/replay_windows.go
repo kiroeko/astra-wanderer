@@ -40,8 +40,13 @@ func inspectReplay(args []string) error {
 			return create(lib, initial)
 		}
 	}
-	rules := netcode.ReplayRulesets{"arena/v1": nativeWorld((*native.Library).NewArena),
-		"expedition/v1": nativeWorld((*native.Library).NewExpedition), farm.ReplayRuleset: farm.NewWorld}
+	rules := netcode.ReplayRulesets{
+		"arena/v1":               nativeWorld((*native.Library).ReplayArenaV1),
+		"expedition/v1":          nativeWorld((*native.Library).ReplayExpeditionV1),
+		native.ArenaRuleset:      nativeWorld((*native.Library).NewArena),
+		native.ExpeditionRuleset: nativeWorld((*native.Library).NewExpedition),
+		farm.ReplayRuleset:       farm.NewWorld,
+	}
 	if rules[*legacy] == nil {
 		return fmt.Errorf("unknown legacy ruleset %q", *legacy)
 	}

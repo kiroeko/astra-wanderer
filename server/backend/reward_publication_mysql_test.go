@@ -35,7 +35,7 @@ func (world *defeatWorld) Step(input netcode.TickInput, _ netcode.History) (netc
 		world.defeated = true
 		defeat := netcode.WorldEvent{Kind: 1, Source: input.Players[0].Actor, Target: 100}
 		if world.guard {
-			defeat.Payload = exploration.DefeatPayload(exploration.Point{X: 5}, []netcode.ActorID{input.Players[0].Actor, input.Players[1].Actor})
+			defeat = exploration.GuardDefeatEvent(defeat, exploration.Point{X: 5}, []netcode.ActorID{input.Players[0].Actor, input.Players[1].Actor})
 			frame.Events = []netcode.WorldEvent{defeat}
 		} else {
 			frame.Events = []netcode.WorldEvent{defeat, defeat}
@@ -204,7 +204,7 @@ func runDefeatCrashHost(t *testing.T, name string, ids []string, guard bool) {
 	rewards := NewRewardQueue(store, DefaultRewardCommitTimeout)
 	commit := rewards.OnDefeat("arena", 1, 100, 25, ItemStack{"arena-medal", 1})
 	if guard {
-		commit = rewards.OnGuardDefeat(1, exploration.Drop{Item: "ore", Quantity: 2, Experience: 4})
+		commit = rewards.synchronousGuardDefeat(1, exploration.Drop{Item: "ore", Quantity: 2, Experience: 4})
 	}
 	room, err := host.AddRoom(name, netcode.RoomOptions{Config: netcode.DefaultRoomConfig(),
 		NewWorld: func([]byte) (netcode.World, error) { return &defeatWorld{guard: guard}, nil },
@@ -237,11 +237,12 @@ func TestMySQLGuardDropsCommitAsOneBatch(t *testing.T) {
 	}
 	queue := NewRewardQueue(store, DefaultRewardCommitTimeout)
 	drop := exploration.Drop{Item: "ore", Quantity: 2, Experience: 4}
-	commit := queue.OnGuardDefeat(1, drop)
+	commit := queue.synchronousGuardDefeat(1, drop)
 	batch := netcode.RoomEvents{Room: "loot-" + rand.Text(), Epoch: 2, Tick: 3, OccurredAt: time.Now().UTC(),
 		Members: []netcode.RoomMember{{Actor: 1, Principal: character.ID}, {Actor: 2, Principal: "absent-" + rand.Text()}},
-		Events: []netcode.WorldEvent{{Kind: 1, Target: 100, Payload: exploration.DefeatPayload(exploration.Point{X: 5}, []netcode.ActorID{1})},
-			{Kind: 1, Target: 101, Payload: exploration.DefeatPayload(exploration.Point{Z: 5}, []netcode.ActorID{1, 2})}}}
+		Events: []netcode.WorldEvent{
+			exploration.GuardDefeatEvent(netcode.WorldEvent{Kind: 1, Target: 100}, exploration.Point{X: 5}, []netcode.ActorID{1}),
+			exploration.GuardDefeatEvent(netcode.WorldEvent{Kind: 1, Target: 101}, exploration.Point{Z: 5}, []netcode.ActorID{1, 2})}}
 	check := func(want int) {
 		t.Helper()
 		var count int
@@ -261,7 +262,7 @@ func TestMySQLGuardDropsCommitAsOneBatch(t *testing.T) {
 	}
 	check(2)
 	drop.Quantity++
-	if err := queue.OnGuardDefeat(1, drop)(ctx, batch); !errors.Is(err, ErrConflict) {
+	if err := queue.synchronousGuardDefeat(1, drop)(ctx, batch); !errors.Is(err, ErrConflict) {
 		t.Fatalf("already published conflicting drop: %v", err)
 	}
 	check(2)
@@ -271,7 +272,7 @@ func TestMySQLGuardDropsCommitAsOneBatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	defeat := func(target netcode.ActorID, x int32) netcode.WorldEvent {
-		return netcode.WorldEvent{Kind: 1, Target: target, Payload: exploration.DefeatPayload(exploration.Point{X: x}, []netcode.ActorID{1})}
+		return exploration.GuardDefeatEvent(netcode.WorldEvent{Kind: 1, Target: target}, exploration.Point{X: x}, []netcode.ActorID{1})
 	}
 	batch.Events = append(batch.Events, batch.Events[0], defeat(102, 6))
 	if err := commit(ctx, batch); err != nil {
@@ -289,7 +290,7 @@ func TestMySQLGuardDropsCommitAsOneBatch(t *testing.T) {
 	}
 	check(3)
 
-	// A conflict after a full successful INSERT must roll back every chunk.
+	// The same logical drop cannot change position within one defeat tick.
 	batch.Events = nil
 	for i := range dropRowsPerInsert {
 		batch.Events = append(batch.Events, defeat(netcode.ActorID(1000+i), 1))
@@ -300,6 +301,19 @@ func TestMySQLGuardDropsCommitAsOneBatch(t *testing.T) {
 	}
 	check(3)
 	batch.Events[dropRowsPerInsert] = defeat(1000+dropRowsPerInsert, 1)
+	// The persistence worker can combine enough messages to need multiple
+	// SQL statements. A constraint failure after the first statement must
+	// leave no partial drops visible, so individual messages can be retried.
+	resolved, err := exploration.ResolveGuardRewards(batch, 1, drop, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := pendingGuardDrops(resolved)
+	rows[dropRowsPerInsert].character = rand.Text()
+	if err := store.stageDrops(ctx, rows); err == nil {
+		t.Fatal("invalid character in second drop INSERT was accepted")
+	}
+	check(3)
 	if err := commit(ctx, batch); err != nil {
 		t.Fatal(err)
 	}
@@ -322,4 +336,19 @@ func TestMySQLGuardDropsCommitAsOneBatch(t *testing.T) {
 		}
 	}
 	check(3 + dropRowsPerInsert + 1 + 2)
+}
+
+// Synchronous MySQL baseline for the original crash tests and load comparison.
+func (q *RewardQueue) synchronousGuardDefeat(defeated uint32, drop exploration.Drop) func(context.Context, netcode.RoomEvents) error {
+	return func(ctx context.Context, batch netcode.RoomEvents) error {
+		rewards, err := exploration.ResolveGuardRewards(batch, defeated, drop, "")
+		if errors.Is(err, exploration.ErrDropConflict) {
+			return ErrConflict
+		}
+		if err != nil || len(rewards.Drops) == 0 {
+			return err
+		}
+		pending := pendingGuardDrops(rewards)
+		return q.commit(ctx, func(ctx context.Context) error { return q.store.stageDrops(ctx, pending) })
+	}
 }

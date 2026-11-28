@@ -244,7 +244,7 @@ func TestRegionalViewCacheStaysLocalWithEightSeats(t *testing.T) {
 			t.Fatal("distant write rebuilt seat", actor.ID)
 		}
 		room.publishRecords(s, view)
-		if len(s.peer.reliable) != 0 {
+		if s.peer.queuedReliable() != 0 {
 			t.Fatal("distant write emitted a patch")
 		}
 	}
@@ -367,7 +367,7 @@ func TestMapResidentBudgetExceedsOneSeatWorkingSet(t *testing.T) {
 		t.Fatal(err)
 	}
 	p, welcome := joinTest(t, room, 1, "local", nil)
-	if len(welcome.Records) != 100 || welcome.Records[0].Key.Id != seed[0].Record.ID || welcome.Records[99].Key.Id != seed[99].Record.ID || len(p.reliable) != 0 {
+	if len(welcome.Records) != 100 || welcome.Records[0].Key.Id != seed[0].Record.ID || welcome.Records[99].Key.Id != seed[99].Record.ID || p.queuedReliable() != 0 {
 		t.Fatal("welcome did not contain only the nearby hundred records")
 	}
 	last := seed[total-1]

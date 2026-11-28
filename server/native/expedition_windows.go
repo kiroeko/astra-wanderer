@@ -46,7 +46,9 @@ type expeditionFrame struct {
 
 type expedition struct {
 	lib       *Library
+	replayV1  bool
 	rate      uint32
+	tick      netcode.Tick
 	layout    *exploration.Layout
 	handle    uintptr
 	players   [ExpeditionPlayerCapacity]netcode.ActorID
@@ -58,7 +60,11 @@ type expedition struct {
 }
 
 func (lib *Library) NewExpedition(initial []byte) (netcode.World, error) {
-	e := &expedition{lib: lib}
+	return lib.newExpedition(initial, false)
+}
+
+func (lib *Library) newExpedition(initial []byte, replayV1 bool) (netcode.World, error) {
+	e := &expedition{lib: lib, replayV1: replayV1}
 	if len(initial) > 0 {
 		var layout exploration.Layout
 		if err := json.Unmarshal(initial, &layout); err != nil {
@@ -192,6 +198,7 @@ func (e *expedition) spawn(seat int, profile nativePlayerProfile) error {
 }
 
 func (e *expedition) Step(input netcode.TickInput, history netcode.History) (netcode.Frame, error) {
+	e.tick = input.Tick
 	for _, change := range input.Seats {
 		if err := e.changeSeat(change); err != nil {
 			return netcode.Frame{}, err
@@ -301,12 +308,12 @@ func (e *expedition) frame(applied []bool) netcode.Frame {
 	frame := netcode.Frame{Actors: make([]netcode.ActorState, 0, ExpeditionPlayerCapacity+expeditionNPCs), CommandApplied: applied}
 	for seat, id := range e.players {
 		if id != 0 {
-			frame.Actors = append(frame.Actors, fighterState(id, e.last.players[seat], e.revisions[seat], 0))
+			frame.Actors = append(frame.Actors, fighterState(id, e.last.players[seat], e.revisions[seat], 0, e.tick))
 		}
 	}
 	for slot, fighter := range e.last.npcs {
 		if fighter.maxHealth != 0 {
-			frame.Actors = append(frame.Actors, fighterState(ArenaNPC+netcode.ActorID(slot), fighter, 0, 0))
+			frame.Actors = append(frame.Actors, fighterState(ArenaNPC+netcode.ActorID(slot), fighter, 0, 0, e.tick))
 		}
 	}
 	for _, event := range e.last.events[:e.last.count] {
@@ -317,6 +324,9 @@ func (e *expedition) frame(applied []bool) netcode.Frame {
 			e.trackDefeat(&world)
 		}
 		frame.Events = append(frame.Events, world)
+	}
+	if e.replayV1 {
+		projectCombatReplayV1(&frame)
 	}
 	return frame
 }
@@ -334,7 +344,7 @@ func (e *expedition) trackDefeat(event *netcode.WorldEvent) {
 	case ArenaDefeatedEvent:
 		guard := e.last.npcs[slot]
 		participants := slices.Sorted(maps.Keys(e.hits[slot]))
-		event.Payload = exploration.DefeatPayload(exploration.Point{X: guard.x, Z: guard.z}, participants)
+		*event = exploration.GuardDefeatEvent(*event, exploration.Point{X: guard.x, Z: guard.z}, participants)
 		e.hits[slot] = nil
 	}
 }

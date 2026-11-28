@@ -34,24 +34,26 @@ func (d *duration) Set(s string) error {
 func (d *duration) UnmarshalText(data []byte) error { return d.Set(string(data)) }
 
 type hostSettings struct {
-	HTTP                string   `json:"http"`
-	UDP                 string   `json:"udp"`
-	PublicAPI           string   `json:"public_api"`
-	PublicUDP           string   `json:"public_udp"`
-	AdminOrigin         string   `json:"admin_origin"`
-	Node                string   `json:"node"`
-	Cluster             bool     `json:"cluster"`
-	ClusterKey          *string  `json:"cluster_key"`
-	ClusterKeyEnv       *string  `json:"cluster_key_env"`
-	DirectIP            bool     `json:"direct_ip"`
-	UDPCA               string   `json:"udp_ca"`
-	ExplorationConfig   string   `json:"exploration_config"`
-	RecordDirectory     string   `json:"record_directory"`
-	DLL                 string   `json:"dll"`
-	TLSCert             string   `json:"tls_cert"`
-	TLSKey              string   `json:"tls_key"`
-	Drain               duration `json:"drain"`
-	RewardCommitTimeout duration `json:"reward_commit_timeout"`
+	HTTP                    string   `json:"http"`
+	UDP                     string   `json:"udp"`
+	PublicAPI               string   `json:"public_api"`
+	PublicUDP               string   `json:"public_udp"`
+	AdminOrigin             string   `json:"admin_origin"`
+	Node                    string   `json:"node"`
+	Cluster                 bool     `json:"cluster"`
+	ClusterKey              *string  `json:"cluster_key"`
+	ClusterKeyEnv           *string  `json:"cluster_key_env"`
+	DirectIP                bool     `json:"direct_ip"`
+	UDPCA                   string   `json:"udp_ca"`
+	ExplorationConfig       string   `json:"exploration_config"`
+	RecordDirectory         string   `json:"record_directory"`
+	EffectJournalDirectory  string   `json:"effect_journal_directory"`
+	EffectJournalMaxPending int      `json:"effect_journal_max_pending"`
+	DLL                     string   `json:"dll"`
+	TLSCert                 string   `json:"tls_cert"`
+	TLSKey                  string   `json:"tls_key"`
+	Drain                   duration `json:"drain"`
+	RewardCommitTimeout     duration `json:"reward_commit_timeout"`
 }
 
 type networkSettings struct {
@@ -60,6 +62,11 @@ type networkSettings struct {
 	MaxRooms           int      `json:"max_rooms"`
 	MaxConnections     int      `json:"max_connections"`
 	MaxMessagesPerPoll int      `json:"max_messages_per_poll"`
+}
+
+func (h hostSettings) effectJournalPath() string {
+	// Hex preserves case-sensitive node identities on Windows filesystems.
+	return filepath.Join(h.EffectJournalDirectory, fmt.Sprintf("node-%x.db", h.Node))
 }
 
 // Keep the public configuration names independent of the replay's Go field names.
@@ -103,9 +110,10 @@ type serveSettings struct {
 func defaultServeSettings() serveSettings {
 	n := netcode.DefaultServerConfig(nil)
 	return serveSettings{
-		Version:      1,
-		Database:     databaseSettings{Host: "127.0.0.1", Port: 3306},
-		Host:         hostSettings{HTTP: "127.0.0.1:7080", UDP: "127.0.0.1:7000", Node: "local", Drain: duration(3 * time.Second), RewardCommitTimeout: duration(backend.DefaultRewardCommitTimeout)},
+		Version:  1,
+		Database: databaseSettings{Host: "127.0.0.1", Port: 3306},
+		Host: hostSettings{HTTP: "127.0.0.1:7080", UDP: "127.0.0.1:7000", Node: "local", Drain: duration(3 * time.Second), RewardCommitTimeout: duration(backend.DefaultRewardCommitTimeout),
+			EffectJournalDirectory: "state/effects", EffectJournalMaxPending: 8192},
 		Network:      networkSettings{duration(n.PollInterval), duration(n.JoinTimeout), n.MaxRooms, n.MaxConnections, n.MaxMessagesPerPoll},
 		RoomDefaults: roomSettings(netcode.DefaultRoomConfig()),
 		StorageIndexes: map[string][]backend.StorageIndex{
@@ -175,6 +183,9 @@ func loadServeSettings(args []string) (serveSettings, error) {
 	if c.Host.RewardCommitTimeout <= 0 {
 		return c, errors.New("host.reward_commit_timeout must be positive")
 	}
+	if c.Host.EffectJournalDirectory == "" || c.Host.EffectJournalMaxPending <= 0 {
+		return c, errors.New("host requires an effect_journal_directory and a positive effect_journal_max_pending")
+	}
 	if err := c.Network.config().Validate(); err != nil {
 		return c, fmt.Errorf("network: %w", err)
 	}
@@ -239,9 +250,9 @@ func loadConfigFile(path string) (serveSettings, error) {
 		if c.Version != 1 {
 			return c, errors.New("config requires format_version 1")
 		}
-		for _, field := range []*string{&c.Host.UDPCA, &c.Host.ExplorationConfig, &c.Host.DLL, &c.Host.TLSCert, &c.Host.TLSKey, &c.Host.RecordDirectory} {
+		for _, field := range []*string{&c.Host.UDPCA, &c.Host.ExplorationConfig, &c.Host.DLL, &c.Host.TLSCert, &c.Host.TLSKey, &c.Host.RecordDirectory, &c.Host.EffectJournalDirectory} {
 			if *field != "" && !filepath.IsAbs(*field) {
-				*field = filepath.Join(filepath.Dir(path), *field)
+				*field = filepath.Join(filepath.Dir(absolute), *field)
 			}
 		}
 	}

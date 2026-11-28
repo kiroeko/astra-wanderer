@@ -376,30 +376,36 @@ func (s *Server) routeJoin(p *peer, packet *wire.Packet) {
 	}
 }
 
-func (s *Server) flush(p *peer) bool {
-	for range 8 {
-		if p.staged == nil {
+func (s *Server) flushReliable(p *peer, queue <-chan []byte, staged *[]byte, limit int) int {
+	for sent := 0; sent < limit; sent++ {
+		if *staged == nil {
 			select {
-			case p.staged = <-p.reliable:
+			case *staged = <-queue:
 			default:
-			}
-			if p.staged == nil {
-				break
+				return sent
 			}
 		}
-		ok, err := s.transport.Send(p.id, p.staged, Reliable)
+		ok, err := s.transport.Send(p.id, *staged, Reliable)
 		if err != nil {
 			p.gone.Store(true)
-			return false
+			return sent
 		}
 		if !ok {
-			// Keep this reliable message for the next poll. A congested
-			// region transfer can still leave room for a small movement
-			// snapshot or clock response on the unreliable channel.
-			break
+			return sent // This queue retains its exact head for the next poll.
 		}
-		p.staged = nil
+		*staged = nil
 	}
+	return limit
+}
+
+func (s *Server) flush(p *peer) bool {
+	const budget = 8
+	controlLimit := budget
+	if p.stagedPage != nil || len(p.pages) > 0 {
+		controlLimit-- // Keep a send opportunity for a long-running transfer.
+	}
+	controls := s.flushReliable(p, p.reliable, &p.staged, controlLimit)
+	p.sentControl = p.sentControl || controls > 0
 	if p.gone.Load() {
 		return false
 	}
@@ -414,5 +420,10 @@ func (s *Server) flush(p *peer) bool {
 			}
 		}
 	}
-	return true
+	// Receive-side record assembly starts with Welcome. The room can enqueue
+	// Welcome and a deferred baseline between two polls of these queues.
+	if p.sentControl {
+		s.flushReliable(p, p.pages, &p.stagedPage, min(recordBurst, budget-controls))
+	}
+	return !p.gone.Load()
 }

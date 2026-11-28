@@ -96,9 +96,9 @@ def temporary_mysql(mysql_bin: Path, directory: Path):
 
 @contextmanager
 def game_host(binary: Path, native: Path, directory: Path, env: dict[str, str], node: str,
-              authority: Path | None = None, tls_paths: tuple[Path, Path] | None = None, cluster: bool = True):
-    address = f"127.0.0.1:{available_port()}"
-    origin = f"{'https' if tls_paths else 'http'}://{address}"
+              authority: Path | None = None, tls_paths: tuple[Path, Path] | None = None, cluster: bool = True,
+              expose_process: bool = False):
+    origin = None
     log = directory / f"{node}.log"
     credentials = ["-udp-ca", authority] if authority is not None else []
     trust = None
@@ -109,11 +109,23 @@ def game_host(binary: Path, native: Path, directory: Path, env: dict[str, str], 
     with log.open("wb") as output:
         process = subprocess.Popen([
             binary, "serve", "-node", node, f"-cluster={str(cluster).lower()}",
-            "-http", address, "-udp", "127.0.0.1:0", "-dll", native, *credentials,
+            "-http", "127.0.0.1:0", "-udp", "127.0.0.1:0", "-dll", native, *credentials,
         ], env=env, stdout=output, stderr=output, creationflags=subprocess.CREATE_NO_WINDOW)
         try:
             deadline = time.monotonic() + 10
             while process.poll() is None and time.monotonic() < deadline:
+                if origin is None:
+                    # Ask the OS to reserve the port for the host itself. Only
+                    # parse complete log lines, since the process is writing it.
+                    for line in log.read_bytes().splitlines(keepends=True):
+                        if line.startswith(b"{") and line.endswith(b"\n"):
+                            entry = json.loads(line)
+                            if entry.get("msg") == "Astra ready":
+                                origin = entry["http"]
+                                break
+                    if origin is None:
+                        time.sleep(0.05)
+                        continue
                 try:
                     with urlopen(f"{origin}/readyz", timeout=0.5, context=trust) as response:
                         if response.status == 200:
@@ -122,7 +134,7 @@ def game_host(binary: Path, native: Path, directory: Path, env: dict[str, str], 
                     time.sleep(0.15)
             else:
                 raise RuntimeError(f"game host {node} did not become ready")
-            yield origin
+            yield (origin, process) if expose_process else origin
         except (OSError, RuntimeError, subprocess.SubprocessError):
             print(log.read_text(encoding="utf-8", errors="replace"), file=sys.stderr)
             raise
@@ -663,8 +675,96 @@ def check_backup_restore(mysql_bin: Path, directory: Path) -> None:
     print("MySQL backup restored identical character, economy and schema data into a new database.")
 
 
+def check_drop_journal(mysql_bin: Path, directory: Path, native: Path, env: dict[str, str]) -> None:
+    binary = directory / "drop-host.exe"
+    subprocess.run(["go", "build", "-o", binary, "./cmd/astra"], cwd=SERVER, check=True)
+    subprocess.run([binary, "migrate"], env=env, cwd=directory, check=True, timeout=15)
+    sql_client = [mysql_bin / "mysql.exe", f"--defaults-file={directory / 'client.ini'}",
+                  "--batch", "--skip-column-names", "astra_test", "-e"]
+
+    def sql(query):
+        return subprocess.check_output([*sql_client, query], text=True, timeout=5).strip()
+
+    def await_value(read, seconds, message):
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            value = read()
+            if value:
+                return value
+            time.sleep(0.05)
+        raise RuntimeError(message)
+
+    @contextmanager
+    def hold_characters(ids):
+        if len(ids) != 2 or not all(value.isascii() and value.isalnum() for value in ids):
+            raise RuntimeError("SDK did not return two character IDs")
+        sleep_query = f"SELECT SLEEP(70) AS drop_lock_{secrets.token_hex(6)}"
+        query = (f"START TRANSACTION; SELECT id FROM characters WHERE id IN ('{ids[0]}','{ids[1]}') "
+                 f"ORDER BY id FOR UPDATE; {sleep_query}")
+        with subprocess.Popen([*sql_client, query], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL):
+            lock_id = await_value(lambda: sql(f"SELECT ID FROM information_schema.PROCESSLIST WHERE INFO='{sleep_query}'"),
+                                  6, "MySQL did not acquire the two character locks")
+            try:
+                yield
+            finally:
+                sql(f"KILL CONNECTION {int(lock_id)}")
+
+    with game_host(binary, native, directory, env, "drop-recovery", cluster=False, expose_process=True) as (origin, host):
+        output_path = directory / "drop-sdk.log"
+        with output_path.open("wb") as output, subprocess.Popen(
+                ["dotnet", env["ASTRA_CLIENT_TEST_DLL"], "drop-journal", origin],
+                stdin=subprocess.PIPE, stdout=output, stderr=subprocess.STDOUT) as sdk:
+            def signal(value):
+                sdk.stdin.write((value + "\n").encode())
+                sdk.stdin.flush()
+
+            def marker(key):
+                log = output_path.read_text(encoding="utf-8", errors="replace")
+                if sdk.poll() is not None:
+                    raise RuntimeError(f"SDK exited before the crash boundary.\n{log}")
+                return next((line.split()[1:] for line in log.splitlines() if line.startswith(key + " ")), None)
+
+            try:
+                ids = await_value(lambda: marker("DROP_JOURNAL_SEATS"), 20, "SDK did not establish two UDP seats")
+                with hold_characters(ids):
+                    signal("fight")
+                    # The INSERT's foreign-key checks must wait on our parent-row locks.
+                    blocked_query = ("SELECT ID FROM information_schema.PROCESSLIST WHERE "
+                                     "INFO LIKE 'INSERT INTO exploration_drops%'")
+                    blocked = await_value(lambda: sql(blocked_query), 15, "No MySQL drop writer reached the locked characters")
+                    started = time.monotonic()
+                    signal("sql-blocked")
+                    room, = await_value(lambda: marker("DROP_JOURNAL_CRASH"), 12,
+                                        "SDK did not observe defeat and subsequent movement during the MySQL delay")
+                    if not room.isascii() or not room.isalnum():
+                        raise RuntimeError(f"Unexpected generated room ID: {room}")
+                    if sql(f"SELECT COUNT(*) FROM exploration_drops WHERE room_id='{room}'") != "0":
+                        raise RuntimeError("Drops were already committed before the host crash")
+                    host.kill()
+                    host.wait(timeout=6)
+                    # Fence any orphaned SQL statement until its session has rolled back.
+                    for ident in sql(blocked_query).splitlines():
+                        sql(f"KILL CONNECTION {int(ident)}")
+                    print(f"Blocked MySQL writer {blocked} for {time.monotonic()-started:.2f}s through host kill; "
+                          f"room {room} had zero committed drops.")
+                if sql(f"SELECT COUNT(*) FROM exploration_drops WHERE room_id='{room}'") != "0":
+                    raise RuntimeError("An orphan SQL session materialized drops before recovery")
+                with game_host(binary, native, directory, env, "drop-recovery", cluster=False) as restarted:
+                    signal(restarted)
+                    if sdk.wait(timeout=30) != 0:
+                        raise RuntimeError("The SDK could not claim both rewards after process loss")
+                    counts = sql(f"SELECT COUNT(*), COUNT(DISTINCT character_id), COUNT(claimed_at) "
+                                 f"FROM exploration_drops WHERE room_id='{room}'")
+                    if counts.split() != ["2", "2", "2"]:
+                        raise RuntimeError(f"Unexpected recovered rows/beneficiaries/claimed counts: {counts}")
+            finally:
+                if sdk.poll() is None:
+                    sdk.kill()
+                print(output_path.read_text(encoding="utf-8", errors="replace"), flush=True)
+
+
 def run_tests(mysql_bin: Path, packages: list[str], directory: Path, test_client: bool, cluster: bool, godot: Path | None,
-              backup: bool, certified: bool, openssl: Path | None, soak: int = 0) -> int:
+              backup: bool, certified: bool, openssl: Path | None, soak: int = 0, drop_journal: bool = False) -> int:
     with temporary_mysql(mysql_bin, directory) as dsn:
         config = directory / "isolated.json"
         config.write_text(json.dumps({"format_version": 1, "host": {"record_directory": "journals"},
@@ -688,6 +788,8 @@ def run_tests(mysql_bin: Path, packages: list[str], directory: Path, test_client
             check_cluster(directory, native, env, godot, certified, openssl, mysql_bin)
         if result == 0 and soak:
             check_expedition_soak(directory, native, env, soak)
+        if result == 0 and drop_journal:
+            check_drop_journal(mysql_bin, directory, native, env)
         if result == 0 and backup:
             check_backup_restore(mysql_bin, directory)
         return result
@@ -703,6 +805,7 @@ def main() -> int:
     parser.add_argument("--certified", action="store_true", help="also verify the signed GNS handshake across two hosts")
     parser.add_argument("--tls-openssl", type=Path, help="OpenSSL executable for the optional HTTPS certificate fixture")
     parser.add_argument("--expedition-soak", type=int, metavar="SECONDS", help="run the eight-player UDP expedition for at least 30 seconds")
+    parser.add_argument("--drop-journal", action="store_true", help="block personal drop writes, kill the game process, and recover through real SDK sessions")
     parser.add_argument("packages", nargs="*", default=["./..."])
     args = parser.parse_args()
     if args.expedition_soak is not None and args.expedition_soak < 30:
@@ -715,8 +818,8 @@ def main() -> int:
                 cluster = args.cluster or args.godot is not None or certified
                 godot = args.godot.resolve(strict=True) if args.godot is not None else None
                 openssl = args.tls_openssl.resolve(strict=True) if args.tls_openssl is not None else None
-                return run_tests(args.mysql_bin.resolve(), args.packages, directory, args.client or cluster or bool(args.expedition_soak),
-                                 cluster, godot, args.backup, certified, openssl, args.expedition_soak or 0)
+                return run_tests(args.mysql_bin.resolve(), args.packages, directory, args.client or cluster or bool(args.expedition_soak) or args.drop_journal,
+                                 cluster, godot, args.backup, certified, openssl, args.expedition_soak or 0, args.drop_journal)
             except (OSError, RuntimeError, subprocess.SubprocessError):
                 log = directory / "mysql.log"
                 if log.is_file():

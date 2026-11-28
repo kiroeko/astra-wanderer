@@ -203,7 +203,7 @@ ArenaDescription describe_arena(const ArenaConfig& config, std::uint32_t rate) {
     };
     if (config.attack_buff_duration_ticks != 0) {
         description.player_attack_buff = BuffDefinition{
-            .type = 1,
+            .type = arena_attack_buff_type,
             .modifiers = {{description.player.damage_attribute, config.attack_buff_bonus}},
             .duration_ticks = duration_at_rate(config.attack_buff_duration_ticks, rate),
         };
@@ -672,6 +672,10 @@ std::optional<FighterSnapshot> Arena::fighter(Combatant who) const {
 
 ArenaSnapshot Arena::snapshot() const {
     return {state_->tick, fighter(Combatant::player).value_or(FighterSnapshot{}), state_->fighter_snapshot(Combatant::npc)};
+}
+
+Tick Arena::tick() const noexcept {
+    return state_->tick;
 }
 
 BuffHandle Arena::apply_buff(Combatant target, BuffDefinition definition, BuffSource source) {

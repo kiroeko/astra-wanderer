@@ -74,7 +74,7 @@ func TestRegionalEventsShareRecordAOIAndActorPolicy(t *testing.T) {
 			check := func(p *peer, tick uint64, want ...uint32) {
 				t.Helper()
 				if len(want) == 0 {
-					if len(p.reliable) != 0 {
+					if p.queuedReliable() != 0 {
 						t.Fatalf("seat %d received stale or out-of-area event", p.id)
 					}
 					return
@@ -84,7 +84,7 @@ func TestRegionalEventsShareRecordAOIAndActorPolicy(t *testing.T) {
 				for _, e := range batch.GetItems() {
 					got = append(got, e.Kind)
 				}
-				if batch.GetTick() != tick || !slices.Equal(got, want) || len(p.reliable) != 0 {
+				if batch.GetTick() != tick || !slices.Equal(got, want) || p.queuedReliable() != 0 {
 					t.Fatalf("seat %d tick %d: got %v want %v", p.id, tick, got, want)
 				}
 			}
@@ -145,17 +145,18 @@ func TestPositionedEventsRequireGridBeforeInitialAndStepCommit(t *testing.T) {
 	}
 }
 
-func TestEventPositionIsFrozenAndVerifiedDuringReplay(t *testing.T) {
+func TestServerEventDetailsAreFrozenAndVerifiedDuringReplay(t *testing.T) {
 	position := &EventPosition{Space: 3, X: -7, Z: 12}
-	event := WorldEvent{Kind: 1, Area: position}
+	event := WorldEvent{Kind: 1, Area: position, ServerData: []byte{71}}
 	frame, err := normalizeFrame(Frame{Events: []WorldEvent{event}}, TickInput{Tick: 1}, DefaultRoomConfig())
 	if err != nil {
 		t.Fatal(err)
 	}
 	digest := frameDigest(frame)
 	position.X++
-	if frame.Events[0].Area.X != -7 || frameDigest(frame) != digest {
-		t.Fatal("normalized event retained mutable world position")
+	event.ServerData[0]++
+	if frame.Events[0].Area.X != -7 || frame.Events[0].ServerData[0] != 71 || frameDigest(frame) != digest {
+		t.Fatal("normalized event retained mutable world data")
 	}
 	factory := func([]byte) (World, error) {
 		return &regionalEventTestWorld{&eventTestWorld{testWorld: &testWorld{players: make(map[ActorID]ActorState)}, events: map[Tick][]WorldEvent{1: {event}}}}, nil
@@ -175,5 +176,10 @@ func TestEventPositionIsFrozenAndVerifiedDuringReplay(t *testing.T) {
 	var divergence *ReplayDivergence
 	if _, err := rules.Verify(bytes.NewReader(journal.Bytes()), nil, false); !errors.As(err, &divergence) || divergence.Tick != 1 {
 		t.Fatalf("position drift escaped replay: %v", err)
+	}
+	position.Space--
+	event.ServerData[0]++
+	if _, err := rules.Verify(bytes.NewReader(journal.Bytes()), nil, false); !errors.As(err, &divergence) || divergence.Tick != 1 {
+		t.Fatalf("server data drift escaped replay: %v", err)
 	}
 }

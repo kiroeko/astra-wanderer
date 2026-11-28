@@ -71,7 +71,7 @@ func TestExpeditionManyRooms(t *testing.T) {
 	peers := make([]loadPeer, 0, config.MaxConnections)
 	for n := range number {
 		room, err := server.AddRoom(fmt.Sprintf("load-%d", n), netcode.RoomOptions{
-			Config: netcode.DefaultRoomConfig(), NewWorld: lib.NewExpedition, Initial: initial, Ruleset: "expedition/v1",
+			Config: netcode.DefaultRoomConfig(), NewWorld: lib.NewExpedition, Initial: initial, Ruleset: ExpeditionRuleset,
 		})
 		if err != nil {
 			t.Fatal(err)

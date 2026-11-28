@@ -287,6 +287,7 @@ CREATE TABLE IF NOT EXISTS operator_grants (
 CREATE TABLE IF NOT EXISTS exploration_drops (
     id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
     room_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    map_key VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     character_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     position_x INT NOT NULL,
     position_z INT NOT NULL,
@@ -296,6 +297,7 @@ CREATE TABLE IF NOT EXISTS exploration_drops (
     expires_at DATETIME(6) NOT NULL,
     claimed_at DATETIME(6) NULL,
     INDEX exploration_room_drops (room_id, character_id, claimed_at, expires_at),
+    INDEX exploration_personal_map_drops (character_id, map_key, claimed_at, expires_at),
     FOREIGN KEY (character_id) REFERENCES characters(id)
 ) ENGINE=InnoDB;
 

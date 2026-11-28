@@ -28,6 +28,8 @@
 
 位置预测与远端插值由 `Astra.Network` 处理。两位玩家各有 200 点初始生命，攻击结算到同一个 NPC。生命值、命中和胜负以服务端状态为准。NPC 追击最近的存活玩家，倒下后可以在队友的视角继续观战。击倒 NPC 或两位玩家都倒下后，任一玩家可以在结算面板重开，原房间的生命、位置、Buff 和攻击状态会一起复原。
 
+施放增伤后，施放者与附近队友能看到角色脚下的金色光环。光环按角色快照中的增益状态与到期 tick 显示。中途进入视野或重连时，客户端从当前快照恢复剩余时间。
+
 ## Windows 试玩包
 
 安装对应 Godot 4.7.2 .NET 的 Windows x64 导出模板并构建原生库后，在仓库根目录运行 `./client/export-playtest.ps1`。脚本在 `client/out/` 输出试玩目录和 ZIP，包含 Godot 客户端、Go 服务端、原生库、运行库以及试玩启动器。[试玩打包脚本](../../client/export-playtest.ps1) · [Godot Windows 导出说明](https://docs.godotengine.org/en/stable/tutorials/export/exporting_for_windows.html)

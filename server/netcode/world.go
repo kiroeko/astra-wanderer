@@ -1,10 +1,13 @@
 package netcode
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"slices"
 	"sync/atomic"
+
+	"google.golang.org/protobuf/encoding/protowire"
 )
 
 const (
@@ -25,6 +28,13 @@ type Direction struct {
 	X, Z int32
 }
 
+// ActorStatus is the public projection selected by the world. The identifier
+// belongs to the mode. The exclusive expiry uses the room clock; zero is indefinite.
+type ActorStatus struct {
+	ID            uint32
+	ExpiresAtTick Tick
+}
+
 type ActorState struct {
 	ID                ActorID
 	X, Z              int32
@@ -35,6 +45,12 @@ type ActorState struct {
 	HitRadius         uint32
 	AttackImpactTick  Tick
 	AttackReadyTick   Tick
+	Statuses          []ActorStatus `json:",omitempty"`
+}
+
+func (a ActorState) clone() ActorState {
+	a.Statuses = slices.Clone(a.Statuses)
+	return a
 }
 
 // ActorCheckpoint keeps the last completed authoritative state for one
@@ -48,7 +64,7 @@ func (c *ActorCheckpoint) Latest() (ActorState, bool) {
 	if state == nil {
 		return ActorState{}, false
 	}
-	return *state, true
+	return state.clone(), true
 }
 
 // EventPosition scopes delivery to seats in this position's RecordGrid neighborhood.
@@ -62,8 +78,11 @@ type WorldEvent struct {
 	Kind           uint32
 	Source, Target ActorID
 	Value          int32
-	Payload        []byte
-	Area           *EventPosition `json:",omitempty"`
+	// Payload is sent to authorized observers. ServerData is reserved for
+	// trusted event consumers and participates in replay verification.
+	Payload    []byte
+	ServerData []byte         `json:",omitempty"`
+	Area       *EventPosition `json:",omitempty"`
 }
 
 func hasPositionedEvents(events []WorldEvent) bool {
@@ -288,12 +307,42 @@ func normalizeFrame(frame Frame, input TickInput, config RoomConfig) (Frame, err
 			return 0
 		}
 	})
+	// A Welcome can always defer its regional records. Reserve room for its
+	// contract and envelope, and for the worst-case ordinary scalar actor fields
+	// (76 bytes plus the length-delimited actor entry). Check variable statuses
+	// before publishing, even when all actors become visible to the same seat.
+	statusBytes := MaxPacketBytes - maxStateContractsBytes - 512 - len(frame.Actors)*80
 	var lastID ActorID
-	for _, actor := range frame.Actors {
+	for i := range frame.Actors {
+		actor := &frame.Actors[i]
 		if actor.ID <= lastID || actor.MoveUnitsPerTick < 0 {
 			return Frame{}, fmt.Errorf("invalid actor %d at tick %d", actor.ID, input.Tick)
 		}
 		lastID = actor.ID
+		if len(actor.Statuses) == 0 {
+			continue
+		}
+		// A nonzero id takes at least four bytes with both protobuf tags.
+		if len(actor.Statuses) > statusBytes/4 {
+			return Frame{}, fmt.Errorf("public actor statuses exceed snapshot budget at tick %d", input.Tick)
+		}
+		actor.Statuses = slices.Clone(actor.Statuses)
+		slices.SortFunc(actor.Statuses, func(a, b ActorStatus) int { return cmp.Compare(a.ID, b.ID) })
+		var previous uint32
+		for _, status := range actor.Statuses {
+			if status.ID <= previous || status.ExpiresAtTick != 0 && status.ExpiresAtTick <= input.Tick {
+				return Frame{}, fmt.Errorf("invalid public status on actor %d at tick %d", actor.ID, input.Tick)
+			}
+			previous = status.ID
+			// status payload fits a one-byte length; its outer tag also takes one byte.
+			statusBytes -= 3 + protowire.SizeVarint(uint64(status.ID))
+			if status.ExpiresAtTick != 0 {
+				statusBytes -= 1 + protowire.SizeVarint(uint64(status.ExpiresAtTick))
+			}
+		}
+		if statusBytes < 0 {
+			return Frame{}, fmt.Errorf("public actor statuses exceed snapshot budget at tick %d", input.Tick)
+		}
 	}
 	for _, player := range input.Players {
 		if _, ok := findActor(frame.Actors, player.Actor); !ok {
@@ -307,6 +356,7 @@ func normalizeFrame(frame Frame, input TickInput, config RoomConfig) (Frame, err
 			return Frame{}, fmt.Errorf("invalid world event at tick %d", input.Tick)
 		}
 		event.Payload = slices.Clone(event.Payload)
+		event.ServerData = slices.Clone(event.ServerData)
 		if event.Area != nil {
 			position := *event.Area
 			event.Area = &position

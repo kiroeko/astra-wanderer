@@ -14,6 +14,8 @@
     "cluster": false,
     "cluster_key_env": "ASTRA_CLUSTER_KEY",
     "drain": "3s",
+    "effect_journal_directory": "state/effects",
+    "effect_journal_max_pending": 8192,
     "reward_commit_timeout": "2s"
   },
   "smtp": {

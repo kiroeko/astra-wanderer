@@ -14,4 +14,7 @@
 /admin/.env.local
 /admin/.env.*.local
 /server/configs/*.local.json
+/server/configs/state/
+/server/state/
+/state/
 __pycache__/

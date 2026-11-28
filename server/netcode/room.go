@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/wire"
+	"google.golang.org/protobuf/proto"
 )
 
 type RoomOptions struct {
@@ -684,7 +685,7 @@ func (r *Room) publish(ids []ActorID, frame Frame) {
 			records, inline := inlineRecordBaseline(recordsView)
 			snapshot := &wire.Snapshot{Epoch: r.epoch, Tick: uint64(r.tick), LastMoveSequence: s.moveSequence,
 				LastInputSequence: s.stepInputs.consumed, Actors: actors}
-			s.peer.sendReliable(packetBytes(&wire.Packet{Body: &wire.Packet_Welcome{Welcome: &wire.Welcome{
+			welcome := &wire.Welcome{
 				Version: ProtocolVersion, Room: r.name, ActorId: uint32(s.id), ResumeToken: s.token[:],
 				TicksPerSecond: r.config.TicksPerSecond, MoveIntervalTicks: r.config.MoveIntervalTicks,
 				SnapshotIntervalTicks: r.config.SnapshotIntervalTicks, RewindTicks: r.config.RewindTicks,
@@ -694,7 +695,13 @@ func (r *Room) publish(ids []ActorID, frame Frame) {
 				MaxViewExtrapolationTicks: &r.config.MaxViewExtrapolationTicks,
 				StateContracts:            r.stateContracts,
 				RecordBaselinePending:     !inline,
-			}}}))
+			}
+			packet := &wire.Packet{Body: &wire.Packet_Welcome{Welcome: welcome}}
+			if inline && len(records) > 0 && proto.Size(packet) > MaxPacketBytes {
+				inline = false
+				welcome.Records, welcome.RecordBaselinePending = nil, true
+			}
+			s.peer.sendReliable(packetBytes(packet))
 			s.welcomed = true
 			s.baselineTick = r.tick
 			s.peer.joined.Store(true)
@@ -758,11 +765,18 @@ func (r *Room) encodeEvents(events []WorldEvent, actors []ActorState, receiver A
 func encodeActors(states []ActorState) []*wire.Actor {
 	actors := make([]*wire.Actor, 0, len(states))
 	for _, state := range states {
-		actors = append(actors, &wire.Actor{
+		actor := &wire.Actor{
 			Id: uint32(state.ID), X: state.X, Z: state.Z, Space: state.Space, MotionRevision: state.MotionRevision,
 			MoveUnitsPerTick: state.MoveUnitsPerTick, Health: state.Health, MaxHealth: state.MaxHealth,
 			HitRadius: state.HitRadius, AttackImpactTick: uint64(state.AttackImpactTick), AttackReadyTick: uint64(state.AttackReadyTick),
-		})
+		}
+		if len(state.Statuses) > 0 {
+			actor.Statuses = make([]*wire.ActorStatus, len(state.Statuses))
+			for i, status := range state.Statuses {
+				actor.Statuses[i] = &wire.ActorStatus{Id: status.ID, ExpiresAtTick: uint64(status.ExpiresAtTick)}
+			}
+		}
+		actors = append(actors, actor)
 	}
 	return actors
 }

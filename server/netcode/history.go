@@ -56,7 +56,7 @@ func (h *historyBuffer) ActorAt(tick Tick, actor ActorID) (ActorState, Tick, boo
 	defer h.mu.RUnlock()
 	sampled := h.clamp(tick)
 	state, found := findActor(h.frames[sampled%Tick(len(h.frames))].actors, actor)
-	return state, sampled, found
+	return state.clone(), sampled, found
 }
 
 func (h *historyBuffer) RecordAt(tick Tick, collection, id string) (RoomRecord, Tick, bool) {
@@ -111,5 +111,9 @@ func (h *historyBuffer) viewTick(tick Tick) Tick {
 func (h *historyBuffer) state() (Tick, []ActorState) {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
-	return h.latest, slices.Clone(h.frames[h.latest%Tick(len(h.frames))].actors)
+	states := slices.Clone(h.frames[h.latest%Tick(len(h.frames))].actors)
+	for i := range states {
+		states[i] = states[i].clone()
+	}
+	return h.latest, states
 }

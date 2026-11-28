@@ -1,4 +1,5 @@
-package netcode
+// Package combat describes the game data consumed by the native combat worlds.
+package combat
 
 import "errors"
 

@@ -54,7 +54,7 @@ func TestManagedClientUDP(t *testing.T) {
 	roomAConfig := roomConfig
 	roomAConfig.TicksPerSecond = 30
 	roomA, err := server.AddRoom("arena-a", netcode.RoomOptions{
-		Config: roomAConfig, NewWorld: lib.NewArena, Record: &recordA, RecordQueueSize: 64, Ruleset: "arena/v1",
+		Config: roomAConfig, NewWorld: lib.NewArena, Record: &recordA, RecordQueueSize: 64, Ruleset: ArenaRuleset,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -75,7 +75,7 @@ func TestManagedClientUDP(t *testing.T) {
 		}
 	}
 	roomB, err := server.AddRoom("arena-b", netcode.RoomOptions{
-		Config: roomConfig, NewWorld: lib.NewArena, Record: &recordB,
+		Config: roomConfig, NewWorld: lib.NewArena, Record: &recordB, Ruleset: ArenaRuleset,
 	})
 	if err != nil {
 		t.Fatal(err)

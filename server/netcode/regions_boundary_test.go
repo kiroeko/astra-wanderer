@@ -60,7 +60,7 @@ func BenchmarkEightSeatsCrossNineCellBoundary(b *testing.B) {
 					}
 					room.publishRecords(s, view)
 					select {
-					case <-s.peer.reliable:
+					case <-s.peer.pages:
 					default:
 						b.Fatal("no edge patch")
 					}
@@ -184,7 +184,7 @@ func TestVisibleKeyMigrationAcrossCellsGlobalAndOwner(t *testing.T) {
 		t.Helper()
 		p := room.seats[id].peer
 		if want == "" && !remove {
-			if len(p.reliable) != 0 {
+			if p.queuedReliable() != 0 {
 				t.Fatal("unchanged intersecting key was retransmitted", id)
 			}
 			return
@@ -255,7 +255,7 @@ func BenchmarkEightSeatsNineActiveCells(b *testing.B) {
 					s := room.seats[a.ID]
 					room.publishRecords(s, view)
 					select {
-					case <-s.peer.reliable:
+					case <-s.peer.pages:
 					default:
 						b.Fatal("missing hot cells patch")
 					}

@@ -84,17 +84,21 @@ func advanceTest(t testing.TB, room *Room, count int) {
 
 func recvTest(t testing.TB, p *peer) *wire.Packet {
 	t.Helper()
+	var data []byte
 	select {
-	case data := <-p.reliable:
-		var out wire.Packet
-		if err := proto.Unmarshal(data, &out); err != nil {
-			t.Fatal(err)
-		}
-		return &out
+	case data = <-p.reliable:
 	default:
-		t.Fatal("no reliable packet")
-		return nil
+		select {
+		case data = <-p.pages:
+		default:
+			t.Fatal("no reliable packet")
+		}
 	}
+	var out wire.Packet
+	if err := proto.Unmarshal(data, &out); err != nil {
+		t.Fatal(err)
+	}
+	return &out
 }
 
 func joinTest(t testing.TB, room *Room, id Connection, principal string, token []byte) (*peer, *wire.Welcome) {
@@ -139,7 +143,7 @@ func TestDurableEventFailureStopsBeforePublication(t *testing.T) {
 	}
 	room.finish(err)
 	if tick, _ := room.State(); tick != 2 || room.tick != 2 || journal.Len() != journalSize ||
-		checkpoint.state.Load() != beforeCheckpoint || p.snapshot.Load() != beforeSnapshot || len(p.reliable) != 0 {
+		checkpoint.state.Load() != beforeCheckpoint || p.snapshot.Load() != beforeSnapshot || p.queuedReliable() != 0 {
 		t.Fatal("uncommitted frame leaked through state, checkpoint, replay or transport")
 	}
 }
@@ -174,7 +178,7 @@ func TestRoomHistoryReconnectAndReplay(t *testing.T) {
 		t.Fatalf("historic hit was not applied: %v", result)
 	}
 	packet = recvTest(t, p)
-	if len(packet.GetEvents().GetItems()) != 1 || len(p.reliable) != 0 {
+	if len(packet.GetEvents().GetItems()) != 1 || p.queuedReliable() != 0 {
 		t.Fatal("same command was resolved or applied more than once")
 	}
 

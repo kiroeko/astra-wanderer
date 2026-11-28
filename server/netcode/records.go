@@ -191,18 +191,19 @@ func (r *Room) publishRecords(s *seat, view *recordSelection) {
 	}
 	// The room is the sole gameplay writer for this joined peer. Keep room
 	// for action receipts and events, even when the transport stops draining.
-	limit := min(recordBurst, cap(s.peer.reliable)-r.config.PeerInboxSize-1)
+	limit := cap(s.peer.reliable) - r.config.PeerInboxSize - 1
 	for range recordBurst {
-		if len(s.peer.reliable) >= limit {
+		if len(s.peer.pages) == cap(s.peer.pages) || s.peer.queuedReliable() >= limit {
 			r.regionTelemetry.backpressured++
 			return
 		}
 		t := s.recordTransfer
 		patch := t.nextPart(r.epoch)
 		data := packetBytes(&wire.Packet{Body: &wire.Packet_Records{Records: patch}})
-		if s.peer.sendReliable(data) {
-			r.regionTelemetry.sent(len(data))
-		}
+		// Only the room writes this queue. Its capacity was checked before
+		// consuming the next part, so the send cannot block a simulation step.
+		s.peer.pages <- data
+		r.regionTelemetry.sent(len(data))
 		if !patch.MoreParts {
 			s.records = t.view
 			s.recordTransfer = nil

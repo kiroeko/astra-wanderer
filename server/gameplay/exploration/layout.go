@@ -12,13 +12,14 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/kiroeko/astra-wanderer/server/gameplay/combat"
 	"github.com/kiroeko/astra-wanderer/server/netcode"
 )
 
 //go:embed layouts.json
 var defaultLayouts []byte
 
-type Point = netcode.SpawnPosition
+type Point = combat.SpawnPosition
 
 type Rect struct {
 	Min Point `json:"min"`

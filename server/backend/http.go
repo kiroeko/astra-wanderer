@@ -15,6 +15,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/gameplay/combat"
+	"github.com/kiroeko/astra-wanderer/server/internal/outbox"
 	"github.com/kiroeko/astra-wanderer/server/netcode"
 )
 
@@ -38,16 +40,16 @@ func (t CharacterTemplate) ValidateGameplay() error {
 		return err
 	}
 	var known struct {
-		Level      *int                             `json:"level"`
-		Experience int64                            `json:"experience"`
-		Attributes netcode.FighterAttributes        `json:"attributes"`
-		Positions  map[string]netcode.SpawnPosition `json:"positions"`
+		Level      *int                            `json:"level"`
+		Experience int64                           `json:"experience"`
+		Attributes combat.FighterAttributes        `json:"attributes"`
+		Positions  map[string]combat.SpawnPosition `json:"positions"`
 	}
 	if err := json.Unmarshal(t.Initial, &known); err != nil || known.Level != nil && (*known.Level < 1 || *known.Level > 10_000) ||
 		known.Experience < 0 || known.Experience > xpLimit {
 		return errors.New("invalid initial level, experience, positions or combat attributes")
 	}
-	return (netcode.PlayerProfile{Attributes: known.Attributes}).Validate()
+	return (combat.PlayerProfile{Attributes: known.Attributes}).Validate()
 }
 
 type APIOptions struct {
@@ -55,6 +57,7 @@ type APIOptions struct {
 	Logger        *slog.Logger
 	Templates     []CharacterTemplate
 	Rewards       *RewardQueue
+	EffectStats   func() outbox.Stats
 	PasswordReset PasswordResetSender
 	UDPAuthority  *UDPAuthority
 	Collections   []StorageCollection
@@ -73,6 +76,7 @@ type API struct {
 	login         authLimiter
 	matcher       Matchmaker
 	rewards       *RewardQueue
+	effectStats   func() outbox.Stats
 	resetSender   PasswordResetSender
 	resetRequests chan string
 	udpAuthority  *UDPAuthority
@@ -101,6 +105,7 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 		collections:  make(map[string]StorageCollection, len(options.Collections)),
 		matcher:      Matchmaker{rooms: rooms, store: store},
 		rewards:      options.Rewards,
+		effectStats:  options.EffectStats,
 		resetSender:  options.PasswordReset,
 		udpAuthority: options.UDPAuthority,
 		live:         newLiveHub(),

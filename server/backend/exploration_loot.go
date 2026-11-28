@@ -2,9 +2,7 @@ package backend
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,7 +15,7 @@ import (
 )
 
 const (
-	lootLifetime = 20 * time.Minute
+	lootLifetime = exploration.LootLifetime
 	pickupRange  = 1_500
 	xpPerLevel   = 100
 	xpLimit      = 1_000_000_000_000
@@ -32,8 +30,8 @@ type Loot struct {
 
 type pendingDrop struct {
 	Loot
-	room, character string
-	expiresAt       time.Time
+	room, mapKey, character string
+	expiresAt               time.Time
 }
 
 type ExplorationProgress struct {
@@ -51,47 +49,16 @@ type PickupReceipt struct {
 	Progress ExplorationProgress `json:"progress"`
 }
 
-func (q *RewardQueue) OnGuardDefeat(defeated uint32, drop exploration.Drop) func(context.Context, netcode.RoomEvents) error {
-	return func(ctx context.Context, batch netcode.RoomEvents) error {
-		var pending []pendingDrop
-		for _, event := range batch.Events {
-			if event.Kind != defeated || len(event.Payload) == 0 {
-				continue
-			}
-			position, contributors, ok := exploration.DecodeDefeat(event.Payload)
-			if !ok {
-				return fmt.Errorf("invalid exploration defeat payload")
-			}
-			for _, member := range batch.Members {
-				if !slices.Contains(contributors, member.Actor) {
-					continue
-				}
-				key := fmt.Sprintf("%s/%d/%d/%d/%s", batch.Room, batch.Epoch, batch.Tick, event.Target, member.Principal)
-				digest := sha256.Sum256([]byte(key))
-				pending = append(pending, pendingDrop{
-					Loot: Loot{ID: hex.EncodeToString(digest[:]), Position: position,
-						Item: ItemStack{Key: drop.Item, Quantity: drop.Quantity}, Experience: drop.Experience},
-					room: batch.Room, character: member.Principal, expiresAt: batch.OccurredAt.Add(lootLifetime),
-				})
-			}
-		}
-		if len(pending) == 0 {
-			return nil
-		}
-		return q.commit(ctx, func(ctx context.Context) error { return q.store.stageDrops(ctx, pending) })
-	}
-}
-
 // Bound each statement's packet size independently of the number of drops per tick.
 const dropRowsPerInsert = 128
 
 func dropInsert(drops []pendingDrop) (string, []any) {
 	const prefix = `INSERT INTO exploration_drops
-		(id, room_id, character_id, position_x, position_z, item_key, quantity, experience, expires_at) VALUES `
-	const tuple = "(?,?,?,?,?,?,?,?,?)"
-	args := make([]any, 0, 9*len(drops))
+		(id, room_id, map_key, character_id, position_x, position_z, item_key, quantity, experience, expires_at) VALUES `
+	const tuple = "(?,?,?,?,?,?,?,?,?,?)"
+	args := make([]any, 0, 10*len(drops))
 	for _, d := range drops {
-		args = append(args, d.ID, d.room, d.character, d.Position.X, d.Position.Z, d.Item.Key, d.Item.Quantity,
+		args = append(args, d.ID, d.room, d.mapKey, d.character, d.Position.X, d.Position.Z, d.Item.Key, d.Item.Quantity,
 			d.Experience, d.expiresAt.Truncate(time.Microsecond))
 	}
 	return prefix + strings.Repeat(tuple+",", len(drops)-1) + tuple, args
@@ -130,9 +97,9 @@ func (s *Store) stageDrops(ctx context.Context, drops []pendingDrop) error {
 			}
 			for _, d := range part {
 				var same bool
-				err := tx.QueryRowContext(ctx, `SELECT room_id = ? AND character_id = ? AND position_x = ? AND position_z = ?
+				err := tx.QueryRowContext(ctx, `SELECT room_id = ? AND map_key = ? AND character_id = ? AND position_x = ? AND position_z = ?
 					AND item_key = ? AND quantity = ? AND experience = ? AND expires_at = ? FROM exploration_drops WHERE id = ?`,
-					d.room, d.character, d.Position.X, d.Position.Z, d.Item.Key, d.Item.Quantity, d.Experience,
+					d.room, d.mapKey, d.character, d.Position.X, d.Position.Z, d.Item.Key, d.Item.Quantity, d.Experience,
 					d.expiresAt.Truncate(time.Microsecond), d.ID).Scan(&same)
 				if err != nil {
 					return struct{}{}, err
@@ -163,37 +130,55 @@ func within(point exploration.Point, actor netcode.ActorState, radius int32) boo
 	return x >= -limit && x <= limit && z >= -limit && z <= limit && x*x+z*z <= limit*limit
 }
 
-func (s *Store) nearbyLoot(ctx context.Context, room string, character Character, actor netcode.ActorState, grid netcode.RecordGrid) (ExplorationStatus, error) {
+// An expired room can no longer be revisited. Its owner-only drops can still
+// be picked up at the same coordinates in another instance of the same map.
+// The directory covers clustered rooms, and localLive also covers standalone rooms.
+type lootLocation struct {
+	room, mapKey string
+	localLive    func(string) bool
+}
+
+const lootSourceFilter = `(d.room_id = ? OR (d.map_key <> '' AND d.map_key = ? AND NOT EXISTS (
+	SELECT 1 FROM hosted_rooms h WHERE h.id = d.room_id)))`
+
+func (l lootLocation) permits(source string) bool {
+	return source == l.room || (l.localLive != nil && !l.localLive(source))
+}
+
+func (s *Store) nearbyLoot(ctx context.Context, place lootLocation, character Character, actor netcode.ActorState, grid netcode.RecordGrid) (ExplorationStatus, error) {
 	progress, err := readProgress(character)
 	if err != nil {
 		return ExplorationStatus{}, err
 	}
-	const columns = "id, position_x, position_z, item_key, quantity, experience"
+	const columns = "d.room_id, d.id, d.position_x, d.position_z, d.item_key, d.quantity, d.experience"
 	result := ExplorationStatus{Progress: progress, Drops: make([]Loot, 0)}
 	// Each expedition map is a separate room; its authored loot is in space 0.
 	if actor.Space != 0 {
 		return result, nil
 	}
 	minX, minZ, maxX, maxZ := grid.ViewBounds(actor)
-	rows, err := s.db.QueryContext(ctx, `SELECT `+columns+` FROM exploration_drops WHERE room_id = ? AND character_id = ?
+	rows, err := s.db.QueryContext(ctx, `SELECT `+columns+` FROM exploration_drops d WHERE d.character_id = ? AND `+lootSourceFilter+`
 		AND claimed_at IS NULL AND expires_at > UTC_TIMESTAMP(6)
 		AND position_x BETWEEN ? AND ? AND position_z BETWEEN ? AND ? ORDER BY id`,
-		room, character.ID, minX, maxX, minZ, maxZ)
+		character.ID, place.room, place.mapKey, minX, maxX, minZ, maxZ)
 	if err != nil {
 		return ExplorationStatus{}, err
 	}
 	defer rows.Close()
 	for rows.Next() {
+		var source string
 		var drop Loot
-		if err := rows.Scan(&drop.ID, &drop.Position.X, &drop.Position.Z, &drop.Item.Key, &drop.Item.Quantity, &drop.Experience); err != nil {
+		if err := rows.Scan(&source, &drop.ID, &drop.Position.X, &drop.Position.Z, &drop.Item.Key, &drop.Item.Quantity, &drop.Experience); err != nil {
 			return ExplorationStatus{}, err
 		}
-		result.Drops = append(result.Drops, drop)
+		if place.permits(source) {
+			result.Drops = append(result.Drops, drop)
+		}
 	}
 	return result, rows.Err()
 }
 
-func (s *Store) pickUp(ctx context.Context, room, account, character, dropID string, actor netcode.ActorState, grid netcode.RecordGrid) (PickupReceipt, error) {
+func (s *Store) pickUp(ctx context.Context, place lootLocation, account, character, dropID string, actor netcode.ActorState, grid netcode.RecordGrid) (PickupReceipt, error) {
 	return withTx(ctx, s, func(tx *sql.Tx) (PickupReceipt, error) {
 		profile, err := scanCharacter(tx.QueryRowContext(ctx, `SELECT `+characterColumns+` FROM characters
 			WHERE id = ? AND account_id = ? FOR UPDATE`, character, account))
@@ -206,11 +191,12 @@ func (s *Store) pickUp(ctx context.Context, room, account, character, dropID str
 		}
 		receipt := PickupReceipt{Loot: Loot{ID: dropID}, Progress: progress}
 		var claimed, expired bool
-		err = tx.QueryRowContext(ctx, `SELECT position_x, position_z, item_key, quantity, experience, claimed_at IS NOT NULL,
-			expires_at <= UTC_TIMESTAMP(6) FROM exploration_drops WHERE id = ? AND character_id = ? AND room_id = ? FOR UPDATE`,
-			dropID, character, room).Scan(&receipt.Position.X, &receipt.Position.Z, &receipt.Item.Key,
+		var source string
+		err = tx.QueryRowContext(ctx, `SELECT d.room_id, position_x, position_z, item_key, quantity, experience, claimed_at IS NOT NULL,
+			expires_at <= UTC_TIMESTAMP(6) FROM exploration_drops d WHERE d.id = ? AND d.character_id = ? AND `+lootSourceFilter+` FOR UPDATE`,
+			dropID, character, place.room, place.mapKey).Scan(&source, &receipt.Position.X, &receipt.Position.Z, &receipt.Item.Key,
 			&receipt.Item.Quantity, &receipt.Experience, &claimed, &expired)
-		if isMissing(err) {
+		if isMissing(err) || (err == nil && !place.permits(source)) {
 			return PickupReceipt{}, ErrNotFound
 		}
 		if err != nil || claimed {

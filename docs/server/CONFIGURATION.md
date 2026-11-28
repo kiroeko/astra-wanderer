@@ -36,7 +36,14 @@ go run ./cmd/astra serve
 
 可选的 `host.record_directory` 指定回放目录，启动后为每个新房间分别录制，每房缓冲 64 个模拟步。默认关闭录制。[回放文件与校验](REPLAY.md)
 
-`host.reward_commit_timeout` 控制演练奖励或探索掉落入库的总等待时间，默认 `"2s"`。连接中断或数据库死锁可以在该期限内重试一次。数据库长时间不可用时，影响结算的房间停在上一已发布 tick。普通移动和未产生奖励的攻击沿用内存计算。[奖励发布与恢复](BACKEND.md#战斗结算与交易)
+`host.reward_commit_timeout` 默认 `"2s"`。它限定演练奖励在房间内提交 MySQL 的等待时间，以及林地后台每次尝试写入 MySQL 的期限。林地公开击倒前等待本地日志持久接收，已开始的磁盘提交需要等待其实际结果。普通移动和未产生奖励的攻击沿用内存计算。[奖励发布与恢复](BACKEND.md#战斗结算与交易)
+
+| 启动配置 | 默认值 | 如何使用 |
+| --- | --- | --- |
+| `host.effect_journal_directory` | `"state/effects"` | 每个节点各有一个本地持久日志。相对路径从所加载的 JSON 所在目录计算；未使用配置文件时从工作目录计算。正式部署请指定持久卷目录。 |
+| `host.effect_journal_max_pending` | `8192` | 本节点可同时等待后台处理的意图数，必须为正整数。林地同一房间同一 tick 的一组个人掉落占一项。 |
+
+节点重启时使用原 `host.node`、原卷和对应的 MySQL 业务库，即可重试尚未入库的意图。同一节点文件只允许一个进程使用。不同部署环境请分别设置日志目录，避免切数据库时把旧环境待交付的数据送入新库。迁移宿主时先停用旧进程并移交卷。若日志正在积压，仅备份 MySQL 会漏掉已公开但尚待入库的结果。运营面板 API 提供积压、容量和最近的处理错误，Prometheus 提供 `astra_effect_journal_pending` 和 `astra_effect_journal_capacity`。[持久交付与调度](SCHEDULING.md)
 
 ## 可选邮件与 Steam 服务
 

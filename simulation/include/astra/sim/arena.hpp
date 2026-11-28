@@ -53,6 +53,7 @@ struct ArenaBounds {
 
 inline constexpr std::size_t arena_max_players = 8;
 inline constexpr std::size_t arena_max_npcs = 12;
+inline constexpr BuffType arena_attack_buff_type = 1;
 
 struct ArenaConfig {
     FighterConfig player{.max_health = 200};
@@ -180,6 +181,7 @@ public:
     void set_player_present(Combatant seat, bool present);
     void spawn_player(Combatant seat, const FighterConfig& config, std::optional<Position> position);
     [[nodiscard]] Position camp() const noexcept;
+    [[nodiscard]] Tick tick() const noexcept;
     [[nodiscard]] std::optional<FighterSnapshot> fighter(Combatant who) const;
     [[nodiscard]] ArenaSnapshot snapshot() const;
     // Apply or remove effects at the arena's current tick, between steps.

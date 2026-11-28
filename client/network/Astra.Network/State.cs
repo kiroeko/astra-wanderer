@@ -9,6 +9,12 @@ public readonly record struct MoveDirection(int X, int Z)
 
 public readonly record struct Position(int X, int Z);
 
+/// <summary>A mode-defined public status. A zero expiry lasts until the authority removes it.</summary>
+public readonly record struct ActorStatus(uint Id, ulong ExpiresAtTick)
+{
+    public bool IsActiveAt(ulong tick) => ExpiresAtTick == 0 || tick < ExpiresAtTick;
+}
+
 public readonly record struct ActorState(
     uint Id,
     Position Position,
@@ -21,6 +27,22 @@ public readonly record struct ActorState(
     ulong AttackImpactTick,
     ulong AttackReadyTick)
 {
+    public ReadOnlyMemory<ActorStatus> Statuses { get; init; }
+
+    public bool TryGetStatus(uint id, out ActorStatus status)
+    {
+        foreach (var item in Statuses.Span)
+        {
+            if (item.Id == id)
+            {
+                status = item;
+                return true;
+            }
+        }
+        status = default;
+        return false;
+    }
+
     internal bool ContinuousWith(ActorState other) =>
         Space == other.Space && MotionRevision == other.MotionRevision;
 }
@@ -130,8 +152,25 @@ internal sealed class SnapshotFrame(ulong tick, ActorState[] actors)
             previous = actor.Id;
             actors[i] = new ActorState(actor.Id, new(actor.X, actor.Z), actor.Space, actor.MotionRevision,
                 actor.MoveUnitsPerTick, actor.Health, actor.MaxHealth, actor.HitRadius,
-                actor.AttackImpactTick, actor.AttackReadyTick);
+                actor.AttackImpactTick, actor.AttackReadyTick) { Statuses = ReadStatuses(actor, snapshot.Tick) };
         }
         return new SnapshotFrame(snapshot.Tick, actors);
+    }
+
+    private static ReadOnlyMemory<ActorStatus> ReadStatuses(Actor actor, ulong tick)
+    {
+        if (actor.Statuses.Count == 0)
+            return default;
+        var statuses = new ActorStatus[actor.Statuses.Count];
+        uint previous = 0;
+        for (var i = 0; i < statuses.Length; i++)
+        {
+            var status = actor.Statuses[i];
+            if (status.Id <= previous || (status.ExpiresAtTick != 0 && status.ExpiresAtTick <= tick))
+                throw new InvalidDataException("Invalid snapshot actor status.");
+            previous = status.Id;
+            statuses[i] = new ActorStatus(status.Id, status.ExpiresAtTick);
+        }
+        return statuses;
     }
 }

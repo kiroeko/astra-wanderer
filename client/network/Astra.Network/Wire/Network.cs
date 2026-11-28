@@ -75,38 +75,40 @@ namespace Astra.Network.Wire {
             "EioKBHZpZXcYByABKAsyHC5hc3RyYS5uZXR3b3JrLnYxLlJlbmRlclZpZXci",
             "YgoKUmVuZGVyVmlldxIRCglmcm9tX3RpY2sYASABKAQSDwoHdG9fdGljaxgC",
             "IAEoBBIQCghmcmFjdGlvbhgDIAEoDRIeChZleHRyYXBvbGF0aW9uX2ZyYWN0",
-            "aW9uGAQgASgNIt0BCgVBY3RvchIKCgJpZBgBIAEoDRIJCgF4GAIgASgREgkK",
-            "AXoYAyABKBESDQoFc3BhY2UYBCABKA0SFwoPbW90aW9uX3JldmlzaW9uGAUg",
-            "ASgNEhsKE21vdmVfdW5pdHNfcGVyX3RpY2sYBiABKBESDgoGaGVhbHRoGAcg",
-            "ASgREhIKCm1heF9oZWFsdGgYCCABKBESEgoKaGl0X3JhZGl1cxgJIAEoDRIa",
-            "ChJhdHRhY2tfaW1wYWN0X3RpY2sYCiABKAQSGQoRYXR0YWNrX3JlYWR5X3Rp",
-            "Y2sYCyABKAQiiQEKCFNuYXBzaG90Eg0KBWVwb2NoGAEgASgEEgwKBHRpY2sY",
-            "AiABKAQSGgoSbGFzdF9tb3ZlX3NlcXVlbmNlGAMgASgEEicKBmFjdG9ycxgE",
-            "IAMoCzIXLmFzdHJhLm5ldHdvcmsudjEuQWN0b3ISGwoTbGFzdF9pbnB1dF9z",
-            "ZXF1ZW5jZRgFIAEoBCJpCgxBY3Rpb25SZXN1bHQSDQoFZXBvY2gYASABKAQS",
-            "EAoIc2VxdWVuY2UYAiABKAQSDAoEdGljaxgDIAEoBBIqCgRjb2RlGAQgASgO",
-            "MhwuYXN0cmEubmV0d29yay52MS5SZXN1bHRDb2RlIloKCldvcmxkRXZlbnQS",
-            "DAoEa2luZBgBIAEoDRIOCgZzb3VyY2UYAiABKA0SDgoGdGFyZ2V0GAMgASgN",
-            "Eg0KBXZhbHVlGAQgASgREg8KB3BheWxvYWQYBSABKAwiUgoGRXZlbnRzEg0K",
-            "BWVwb2NoGAEgASgEEgwKBHRpY2sYAiABKAQSKwoFaXRlbXMYAyADKAsyHC5h",
-            "c3RyYS5uZXR3b3JrLnYxLldvcmxkRXZlbnQiJAoEUGluZxINCgVlcG9jaBgB",
-            "IAEoBBINCgVub25jZRgCIAEoBCI5CgRQb25nEg0KBWVwb2NoGAEgASgEEg0K",
-            "BW5vbmNlGAIgASgEEhMKC3NlcnZlcl90aWNrGAMgASgEIjYKB0ZhaWx1cmUS",
-            "KwoEY29kZRgBIAEoDjIdLmFzdHJhLm5ldHdvcmsudjEuRmFpbHVyZUNvZGUq",
-            "tgEKClJlc3VsdENvZGUSGwoXUkVTVUxUX0NPREVfVU5TUEVDSUZJRUQQABIX",
-            "ChNSRVNVTFRfQ09ERV9BUFBMSUVEEAESGAoUUkVTVUxUX0NPREVfUkVKRUNU",
-            "RUQQAhIXChNSRVNVTFRfQ09ERV9FWFBJUkVEEAMSIQodUkVTVUxUX0NPREVf",
-            "QUxSRUFEWV9QUk9DRVNTRUQQBBIcChhSRVNVTFRfQ09ERV9PVVRfT0ZfT1JE",
-            "RVIQBSrEAgoLRmFpbHVyZUNvZGUSHAoYRkFJTFVSRV9DT0RFX1VOU1BFQ0lG",
-            "SUVEEAASGQoVRkFJTFVSRV9DT0RFX1BST1RPQ09MEAESHwobRkFJTFVSRV9D",
-            "T0RFX1JPT01fTk9UX0ZPVU5EEAISHQoZRkFJTFVSRV9DT0RFX1VOQVVUSE9S",
-            "SVpFRBADEhoKFkZBSUxVUkVfQ09ERV9ST09NX0ZVTEwQBBIfChtGQUlMVVJF",
-            "X0NPREVfUkVTVU1FX0VYUElSRUQQBRIbChdGQUlMVVJFX0NPREVfT1ZFUkxP",
-            "QURFRBAGEhwKGEZBSUxVUkVfQ09ERV9ST09NX0NMT1NFRBAHEiAKHEZBSUxV",
-            "UkVfQ09ERV9JREVOVElUWV9JTl9VU0UQCBIiCh5GQUlMVVJFX0NPREVfUkVD",
-            "T1JEX1ZJRVdfTElNSVQQCUJJWjJnaXRodWIuY29tL2tpcm9la28vYXN0cmEt",
-            "d2FuZGVyZXIvc2VydmVyL3dpcmU7d2lyZaoCEkFzdHJhLk5ldHdvcmsuV2ly",
-            "ZWIGcHJvdG8z"));
+            "aW9uGAQgASgNIjIKC0FjdG9yU3RhdHVzEgoKAmlkGAEgASgNEhcKD2V4cGly",
+            "ZXNfYXRfdGljaxgCIAEoBCKOAgoFQWN0b3ISCgoCaWQYASABKA0SCQoBeBgC",
+            "IAEoERIJCgF6GAMgASgREg0KBXNwYWNlGAQgASgNEhcKD21vdGlvbl9yZXZp",
+            "c2lvbhgFIAEoDRIbChNtb3ZlX3VuaXRzX3Blcl90aWNrGAYgASgREg4KBmhl",
+            "YWx0aBgHIAEoERISCgptYXhfaGVhbHRoGAggASgREhIKCmhpdF9yYWRpdXMY",
+            "CSABKA0SGgoSYXR0YWNrX2ltcGFjdF90aWNrGAogASgEEhkKEWF0dGFja19y",
+            "ZWFkeV90aWNrGAsgASgEEi8KCHN0YXR1c2VzGAwgAygLMh0uYXN0cmEubmV0",
+            "d29yay52MS5BY3RvclN0YXR1cyKJAQoIU25hcHNob3QSDQoFZXBvY2gYASAB",
+            "KAQSDAoEdGljaxgCIAEoBBIaChJsYXN0X21vdmVfc2VxdWVuY2UYAyABKAQS",
+            "JwoGYWN0b3JzGAQgAygLMhcuYXN0cmEubmV0d29yay52MS5BY3RvchIbChNs",
+            "YXN0X2lucHV0X3NlcXVlbmNlGAUgASgEImkKDEFjdGlvblJlc3VsdBINCgVl",
+            "cG9jaBgBIAEoBBIQCghzZXF1ZW5jZRgCIAEoBBIMCgR0aWNrGAMgASgEEioK",
+            "BGNvZGUYBCABKA4yHC5hc3RyYS5uZXR3b3JrLnYxLlJlc3VsdENvZGUiWgoK",
+            "V29ybGRFdmVudBIMCgRraW5kGAEgASgNEg4KBnNvdXJjZRgCIAEoDRIOCgZ0",
+            "YXJnZXQYAyABKA0SDQoFdmFsdWUYBCABKBESDwoHcGF5bG9hZBgFIAEoDCJS",
+            "CgZFdmVudHMSDQoFZXBvY2gYASABKAQSDAoEdGljaxgCIAEoBBIrCgVpdGVt",
+            "cxgDIAMoCzIcLmFzdHJhLm5ldHdvcmsudjEuV29ybGRFdmVudCIkCgRQaW5n",
+            "Eg0KBWVwb2NoGAEgASgEEg0KBW5vbmNlGAIgASgEIjkKBFBvbmcSDQoFZXBv",
+            "Y2gYASABKAQSDQoFbm9uY2UYAiABKAQSEwoLc2VydmVyX3RpY2sYAyABKAQi",
+            "NgoHRmFpbHVyZRIrCgRjb2RlGAEgASgOMh0uYXN0cmEubmV0d29yay52MS5G",
+            "YWlsdXJlQ29kZSq2AQoKUmVzdWx0Q29kZRIbChdSRVNVTFRfQ09ERV9VTlNQ",
+            "RUNJRklFRBAAEhcKE1JFU1VMVF9DT0RFX0FQUExJRUQQARIYChRSRVNVTFRf",
+            "Q09ERV9SRUpFQ1RFRBACEhcKE1JFU1VMVF9DT0RFX0VYUElSRUQQAxIhCh1S",
+            "RVNVTFRfQ09ERV9BTFJFQURZX1BST0NFU1NFRBAEEhwKGFJFU1VMVF9DT0RF",
+            "X09VVF9PRl9PUkRFUhAFKsQCCgtGYWlsdXJlQ29kZRIcChhGQUlMVVJFX0NP",
+            "REVfVU5TUEVDSUZJRUQQABIZChVGQUlMVVJFX0NPREVfUFJPVE9DT0wQARIf",
+            "ChtGQUlMVVJFX0NPREVfUk9PTV9OT1RfRk9VTkQQAhIdChlGQUlMVVJFX0NP",
+            "REVfVU5BVVRIT1JJWkVEEAMSGgoWRkFJTFVSRV9DT0RFX1JPT01fRlVMTBAE",
+            "Eh8KG0ZBSUxVUkVfQ09ERV9SRVNVTUVfRVhQSVJFRBAFEhsKF0ZBSUxVUkVf",
+            "Q09ERV9PVkVSTE9BREVEEAYSHAoYRkFJTFVSRV9DT0RFX1JPT01fQ0xPU0VE",
+            "EAcSIAocRkFJTFVSRV9DT0RFX0lERU5USVRZX0lOX1VTRRAIEiIKHkZBSUxV",
+            "UkVfQ09ERV9SRUNPUkRfVklFV19MSU1JVBAJQklaMmdpdGh1Yi5jb20va2ly",
+            "b2Vrby9hc3RyYS13YW5kZXJlci9zZXJ2ZXIvd2lyZTt3aXJlqgISQXN0cmEu",
+            "TmV0d29yay5XaXJlYgZwcm90bzM="));
       descriptor = pbr::FileDescriptor.FromGeneratedCode(descriptorData,
           new pbr::FileDescriptor[] { },
           new pbr::GeneratedClrTypeInfo(new[] {typeof(global::Astra.Network.Wire.ResultCode), typeof(global::Astra.Network.Wire.FailureCode), }, null, new pbr::GeneratedClrTypeInfo[] {
@@ -123,7 +125,8 @@ namespace Astra.Network.Wire {
             new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Wire.Move), global::Astra.Network.Wire.Move.Parser, new[]{ "Epoch", "Sequence", "X", "Z" }, null, null, null, null),
             new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Wire.Action), global::Astra.Network.Wire.Action.Parser, new[]{ "Epoch", "Sequence", "Kind", "IssuedTick", "ViewTick", "Payload", "View" }, null, null, null, null),
             new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Wire.RenderView), global::Astra.Network.Wire.RenderView.Parser, new[]{ "FromTick", "ToTick", "Fraction", "ExtrapolationFraction" }, null, null, null, null),
-            new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Wire.Actor), global::Astra.Network.Wire.Actor.Parser, new[]{ "Id", "X", "Z", "Space", "MotionRevision", "MoveUnitsPerTick", "Health", "MaxHealth", "HitRadius", "AttackImpactTick", "AttackReadyTick" }, null, null, null, null),
+            new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Wire.ActorStatus), global::Astra.Network.Wire.ActorStatus.Parser, new[]{ "Id", "ExpiresAtTick" }, null, null, null, null),
+            new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Wire.Actor), global::Astra.Network.Wire.Actor.Parser, new[]{ "Id", "X", "Z", "Space", "MotionRevision", "MoveUnitsPerTick", "Health", "MaxHealth", "HitRadius", "AttackImpactTick", "AttackReadyTick", "Statuses" }, null, null, null, null),
             new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Wire.Snapshot), global::Astra.Network.Wire.Snapshot.Parser, new[]{ "Epoch", "Tick", "LastMoveSequence", "Actors", "LastInputSequence" }, null, null, null, null),
             new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Wire.ActionResult), global::Astra.Network.Wire.ActionResult.Parser, new[]{ "Epoch", "Sequence", "Tick", "Code" }, null, null, null, null),
             new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Wire.WorldEvent), global::Astra.Network.Wire.WorldEvent.Parser, new[]{ "Kind", "Source", "Target", "Value", "Payload" }, null, null, null, null),
@@ -4992,6 +4995,244 @@ namespace Astra.Network.Wire {
 
   }
 
+  /// <summary>
+  /// Mode-selected public status. A zero expiry denotes an indefinite duration.
+  /// </summary>
+  [global::System.Diagnostics.DebuggerDisplayAttribute("{ToString(),nq}")]
+  public sealed partial class ActorStatus : pb::IMessage<ActorStatus>
+  #if !GOOGLE_PROTOBUF_REFSTRUCT_COMPATIBILITY_MODE
+      , pb::IBufferMessage
+  #endif
+  {
+    private static readonly pb::MessageParser<ActorStatus> _parser = new pb::MessageParser<ActorStatus>(() => new ActorStatus());
+    private pb::UnknownFieldSet _unknownFields;
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public static pb::MessageParser<ActorStatus> Parser { get { return _parser; } }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public static pbr::MessageDescriptor Descriptor {
+      get { return global::Astra.Network.Wire.NetworkReflection.Descriptor.MessageTypes[13]; }
+    }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    pbr::MessageDescriptor pb::IMessage.Descriptor {
+      get { return Descriptor; }
+    }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public ActorStatus() {
+      OnConstruction();
+    }
+
+    partial void OnConstruction();
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public ActorStatus(ActorStatus other) : this() {
+      id_ = other.id_;
+      expiresAtTick_ = other.expiresAtTick_;
+      _unknownFields = pb::UnknownFieldSet.Clone(other._unknownFields);
+    }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public ActorStatus Clone() {
+      return new ActorStatus(this);
+    }
+
+    /// <summary>Field number for the "id" field.</summary>
+    public const int IdFieldNumber = 1;
+    private uint id_;
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public uint Id {
+      get { return id_; }
+      set {
+        id_ = value;
+      }
+    }
+
+    /// <summary>Field number for the "expires_at_tick" field.</summary>
+    public const int ExpiresAtTickFieldNumber = 2;
+    private ulong expiresAtTick_;
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public ulong ExpiresAtTick {
+      get { return expiresAtTick_; }
+      set {
+        expiresAtTick_ = value;
+      }
+    }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public override bool Equals(object other) {
+      return Equals(other as ActorStatus);
+    }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public bool Equals(ActorStatus other) {
+      if (ReferenceEquals(other, null)) {
+        return false;
+      }
+      if (ReferenceEquals(other, this)) {
+        return true;
+      }
+      if (Id != other.Id) return false;
+      if (ExpiresAtTick != other.ExpiresAtTick) return false;
+      return Equals(_unknownFields, other._unknownFields);
+    }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public override int GetHashCode() {
+      int hash = 1;
+      if (Id != 0) hash ^= Id.GetHashCode();
+      if (ExpiresAtTick != 0UL) hash ^= ExpiresAtTick.GetHashCode();
+      if (_unknownFields != null) {
+        hash ^= _unknownFields.GetHashCode();
+      }
+      return hash;
+    }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public override string ToString() {
+      return pb::JsonFormatter.ToDiagnosticString(this);
+    }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public void WriteTo(pb::CodedOutputStream output) {
+    #if !GOOGLE_PROTOBUF_REFSTRUCT_COMPATIBILITY_MODE
+      output.WriteRawMessage(this);
+    #else
+      if (Id != 0) {
+        output.WriteRawTag(8);
+        output.WriteUInt32(Id);
+      }
+      if (ExpiresAtTick != 0UL) {
+        output.WriteRawTag(16);
+        output.WriteUInt64(ExpiresAtTick);
+      }
+      if (_unknownFields != null) {
+        _unknownFields.WriteTo(output);
+      }
+    #endif
+    }
+
+    #if !GOOGLE_PROTOBUF_REFSTRUCT_COMPATIBILITY_MODE
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    void pb::IBufferMessage.InternalWriteTo(ref pb::WriteContext output) {
+      if (Id != 0) {
+        output.WriteRawTag(8);
+        output.WriteUInt32(Id);
+      }
+      if (ExpiresAtTick != 0UL) {
+        output.WriteRawTag(16);
+        output.WriteUInt64(ExpiresAtTick);
+      }
+      if (_unknownFields != null) {
+        _unknownFields.WriteTo(ref output);
+      }
+    }
+    #endif
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public int CalculateSize() {
+      int size = 0;
+      if (Id != 0) {
+        size += 1 + pb::CodedOutputStream.ComputeUInt32Size(Id);
+      }
+      if (ExpiresAtTick != 0UL) {
+        size += 1 + pb::CodedOutputStream.ComputeUInt64Size(ExpiresAtTick);
+      }
+      if (_unknownFields != null) {
+        size += _unknownFields.CalculateSize();
+      }
+      return size;
+    }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public void MergeFrom(ActorStatus other) {
+      if (other == null) {
+        return;
+      }
+      if (other.Id != 0) {
+        Id = other.Id;
+      }
+      if (other.ExpiresAtTick != 0UL) {
+        ExpiresAtTick = other.ExpiresAtTick;
+      }
+      _unknownFields = pb::UnknownFieldSet.MergeFrom(_unknownFields, other._unknownFields);
+    }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public void MergeFrom(pb::CodedInputStream input) {
+    #if !GOOGLE_PROTOBUF_REFSTRUCT_COMPATIBILITY_MODE
+      input.ReadRawMessage(this);
+    #else
+      uint tag;
+      while ((tag = input.ReadTag()) != 0) {
+      if ((tag & 7) == 4) {
+        // Abort on any end group tag.
+        return;
+      }
+      switch(tag) {
+          default:
+            _unknownFields = pb::UnknownFieldSet.MergeFieldFrom(_unknownFields, input);
+            break;
+          case 8: {
+            Id = input.ReadUInt32();
+            break;
+          }
+          case 16: {
+            ExpiresAtTick = input.ReadUInt64();
+            break;
+          }
+        }
+      }
+    #endif
+    }
+
+    #if !GOOGLE_PROTOBUF_REFSTRUCT_COMPATIBILITY_MODE
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    void pb::IBufferMessage.InternalMergeFrom(ref pb::ParseContext input) {
+      uint tag;
+      while ((tag = input.ReadTag()) != 0) {
+      if ((tag & 7) == 4) {
+        // Abort on any end group tag.
+        return;
+      }
+      switch(tag) {
+          default:
+            _unknownFields = pb::UnknownFieldSet.MergeFieldFrom(_unknownFields, ref input);
+            break;
+          case 8: {
+            Id = input.ReadUInt32();
+            break;
+          }
+          case 16: {
+            ExpiresAtTick = input.ReadUInt64();
+            break;
+          }
+        }
+      }
+    }
+    #endif
+
+  }
+
   [global::System.Diagnostics.DebuggerDisplayAttribute("{ToString(),nq}")]
   public sealed partial class Actor : pb::IMessage<Actor>
   #if !GOOGLE_PROTOBUF_REFSTRUCT_COMPATIBILITY_MODE
@@ -5007,7 +5248,7 @@ namespace Astra.Network.Wire {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::Astra.Network.Wire.NetworkReflection.Descriptor.MessageTypes[13]; }
+      get { return global::Astra.Network.Wire.NetworkReflection.Descriptor.MessageTypes[14]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -5038,6 +5279,7 @@ namespace Astra.Network.Wire {
       hitRadius_ = other.hitRadius_;
       attackImpactTick_ = other.attackImpactTick_;
       attackReadyTick_ = other.attackReadyTick_;
+      statuses_ = other.statuses_.Clone();
       _unknownFields = pb::UnknownFieldSet.Clone(other._unknownFields);
     }
 
@@ -5179,6 +5421,17 @@ namespace Astra.Network.Wire {
       }
     }
 
+    /// <summary>Field number for the "statuses" field.</summary>
+    public const int StatusesFieldNumber = 12;
+    private static readonly pb::FieldCodec<global::Astra.Network.Wire.ActorStatus> _repeated_statuses_codec
+        = pb::FieldCodec.ForMessage(98, global::Astra.Network.Wire.ActorStatus.Parser);
+    private readonly pbc::RepeatedField<global::Astra.Network.Wire.ActorStatus> statuses_ = new pbc::RepeatedField<global::Astra.Network.Wire.ActorStatus>();
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public pbc::RepeatedField<global::Astra.Network.Wire.ActorStatus> Statuses {
+      get { return statuses_; }
+    }
+
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public override bool Equals(object other) {
@@ -5205,6 +5458,7 @@ namespace Astra.Network.Wire {
       if (HitRadius != other.HitRadius) return false;
       if (AttackImpactTick != other.AttackImpactTick) return false;
       if (AttackReadyTick != other.AttackReadyTick) return false;
+      if(!statuses_.Equals(other.statuses_)) return false;
       return Equals(_unknownFields, other._unknownFields);
     }
 
@@ -5223,6 +5477,7 @@ namespace Astra.Network.Wire {
       if (HitRadius != 0) hash ^= HitRadius.GetHashCode();
       if (AttackImpactTick != 0UL) hash ^= AttackImpactTick.GetHashCode();
       if (AttackReadyTick != 0UL) hash ^= AttackReadyTick.GetHashCode();
+      hash ^= statuses_.GetHashCode();
       if (_unknownFields != null) {
         hash ^= _unknownFields.GetHashCode();
       }
@@ -5285,6 +5540,7 @@ namespace Astra.Network.Wire {
         output.WriteRawTag(88);
         output.WriteUInt64(AttackReadyTick);
       }
+      statuses_.WriteTo(output, _repeated_statuses_codec);
       if (_unknownFields != null) {
         _unknownFields.WriteTo(output);
       }
@@ -5339,6 +5595,7 @@ namespace Astra.Network.Wire {
         output.WriteRawTag(88);
         output.WriteUInt64(AttackReadyTick);
       }
+      statuses_.WriteTo(ref output, _repeated_statuses_codec);
       if (_unknownFields != null) {
         _unknownFields.WriteTo(ref output);
       }
@@ -5382,6 +5639,7 @@ namespace Astra.Network.Wire {
       if (AttackReadyTick != 0UL) {
         size += 1 + pb::CodedOutputStream.ComputeUInt64Size(AttackReadyTick);
       }
+      size += statuses_.CalculateSize(_repeated_statuses_codec);
       if (_unknownFields != null) {
         size += _unknownFields.CalculateSize();
       }
@@ -5427,6 +5685,7 @@ namespace Astra.Network.Wire {
       if (other.AttackReadyTick != 0UL) {
         AttackReadyTick = other.AttackReadyTick;
       }
+      statuses_.Add(other.statuses_);
       _unknownFields = pb::UnknownFieldSet.MergeFrom(_unknownFields, other._unknownFields);
     }
 
@@ -5488,6 +5747,10 @@ namespace Astra.Network.Wire {
           }
           case 88: {
             AttackReadyTick = input.ReadUInt64();
+            break;
+          }
+          case 98: {
+            statuses_.AddEntriesFrom(input, _repeated_statuses_codec);
             break;
           }
         }
@@ -5553,6 +5816,10 @@ namespace Astra.Network.Wire {
             AttackReadyTick = input.ReadUInt64();
             break;
           }
+          case 98: {
+            statuses_.AddEntriesFrom(ref input, _repeated_statuses_codec);
+            break;
+          }
         }
       }
     }
@@ -5575,7 +5842,7 @@ namespace Astra.Network.Wire {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::Astra.Network.Wire.NetworkReflection.Descriptor.MessageTypes[14]; }
+      get { return global::Astra.Network.Wire.NetworkReflection.Descriptor.MessageTypes[15]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -5910,7 +6177,7 @@ namespace Astra.Network.Wire {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::Astra.Network.Wire.NetworkReflection.Descriptor.MessageTypes[15]; }
+      get { return global::Astra.Network.Wire.NetworkReflection.Descriptor.MessageTypes[16]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -6219,7 +6486,7 @@ namespace Astra.Network.Wire {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::Astra.Network.Wire.NetworkReflection.Descriptor.MessageTypes[16]; }
+      get { return global::Astra.Network.Wire.NetworkReflection.Descriptor.MessageTypes[17]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -6565,7 +6832,7 @@ namespace Astra.Network.Wire {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::Astra.Network.Wire.NetworkReflection.Descriptor.MessageTypes[17]; }
+      get { return global::Astra.Network.Wire.NetworkReflection.Descriptor.MessageTypes[18]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -6826,7 +7093,7 @@ namespace Astra.Network.Wire {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::Astra.Network.Wire.NetworkReflection.Descriptor.MessageTypes[18]; }
+      get { return global::Astra.Network.Wire.NetworkReflection.Descriptor.MessageTypes[19]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -7061,7 +7328,7 @@ namespace Astra.Network.Wire {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::Astra.Network.Wire.NetworkReflection.Descriptor.MessageTypes[19]; }
+      get { return global::Astra.Network.Wire.NetworkReflection.Descriptor.MessageTypes[20]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -7333,7 +7600,7 @@ namespace Astra.Network.Wire {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::Astra.Network.Wire.NetworkReflection.Descriptor.MessageTypes[20]; }
+      get { return global::Astra.Network.Wire.NetworkReflection.Descriptor.MessageTypes[21]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]

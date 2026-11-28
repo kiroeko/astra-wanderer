@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"time"
 
+	"github.com/go-sql-driver/mysql"
 	"github.com/pressly/goose/v3"
 )
 
@@ -80,7 +81,17 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 	if count != 3 {
 		return errMissingV1IndexTables
 	}
-	return nil
+	// Earlier pre-release v1 databases can share the same migration number
+	// while lacking the map identity needed to recover a closed room's drops.
+	rows, err := s.db.QueryContext(ctx, "SELECT map_key FROM exploration_drops LIMIT 0")
+	if err != nil {
+		var dbErr *mysql.MySQLError
+		if errors.As(err, &dbErr) && dbErr.Number == 1054 {
+			return fmt.Errorf("development v1 schema lacks exploration_drops.map_key; back up data and initialize a fresh database with the current v1 schema: %w", err)
+		}
+		return fmt.Errorf("check exploration_drops schema: %w", err)
+	}
+	return rows.Close()
 }
 
 const schemaLockName = `CONCAT('astra-schema-', LEFT(SHA2(DATABASE(), 256), 40))`

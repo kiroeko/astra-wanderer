@@ -36,7 +36,8 @@ func TestServeConfigPrecedenceAndRoomSnapshots(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Host.HTTP != "127.0.0.1:0" || c.Host.UDP != "127.0.0.1:8098" || c.Host.Cluster || c.Host.DLL != "custom.dll" ||
+	if c.Host.effectJournalPath() != filepath.Join(filepath.Dir(path), "state", "effects", "node-6c6f63616c.db") ||
+		c.Host.HTTP != "127.0.0.1:0" || c.Host.UDP != "127.0.0.1:8098" || c.Host.Cluster || c.Host.DLL != "custom.dll" ||
 		c.Host.UDPCA != filepath.Join(filepath.Dir(path), "config", "ca.pem") || time.Duration(c.Host.Drain) != 4*time.Second {
 		t.Fatalf("host flags or file-relative paths lost: %+v", c.Host)
 	}
@@ -73,6 +74,8 @@ func TestServeRejectsInvalidConfigsBeforeOpeningStore(t *testing.T) {
 		{"empty password variable", `{"format_version":1,"database":{"password_env":""}}`},
 		{"duration without unit", `{"format_version":1,"host":{"drain":5}}`},
 		{"invalid reward deadline", `{"format_version":1,"host":{"reward_commit_timeout":"0s"}}`},
+		{"missing effect directory", `{"format_version":1,"host":{"effect_journal_directory":""}}`},
+		{"empty effect capacity", `{"format_version":1,"host":{"effect_journal_max_pending":0}}`},
 		{"duplicate key", `{"format_version":1,"host":{"node":"a","node":"b"}}`},
 		{"null", `{"format_version":1,"network":null}`},
 		{"trailing data", `{"format_version":1}{}`},
@@ -187,6 +190,8 @@ func TestServeShippedExampleAndFilelessDefaults(t *testing.T) {
 		t.Fatal("example must reference the cluster key by name")
 	}
 	example.Host.ClusterKeyEnv = nil // The sample spells out the builtin fallback variable.
+	// JSON paths are resolved relative to the file, including the builtin path.
+	def.Host.EffectJournalDirectory = filepath.Join(filepath.Dir(example.source), def.Host.EffectJournalDirectory)
 	if def.Network != example.Network || def.Host != example.Host {
 		t.Fatal("example network/host differs from defaults")
 	}

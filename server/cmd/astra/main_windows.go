@@ -21,6 +21,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/backend"
 	"github.com/kiroeko/astra-wanderer/server/gameplay/exploration"
+	"github.com/kiroeko/astra-wanderer/server/internal/outbox"
 	"github.com/kiroeko/astra-wanderer/server/native"
 	"github.com/kiroeko/astra-wanderer/server/netcode"
 )
@@ -253,12 +254,24 @@ func serve(args []string, logger *slog.Logger) error {
 		host.PublicAPI = scheme + listener.Addr().String()
 	}
 	rewards := backend.NewRewardQueue(store, time.Duration(host.RewardCommitTimeout))
+	effects, err := outbox.Open(host.effectJournalPath(), map[string]outbox.Handler{
+		backend.GuardDropKind: store.PersistGuardDrops,
+	}, time.Duration(host.RewardCommitTimeout), host.EffectJournalMaxPending,
+		outbox.BatchDelivery{Kind: backend.GuardDropKind, Handle: store.PersistGuardDropBatch})
+	if err != nil {
+		return fmt.Errorf("open durable effect journal: %w", err)
+	}
+	defer func() {
+		if err := effects.Close(); err != nil {
+			logger.Error("Close effect journal", "error", err)
+		}
+	}()
 	var modes []backend.Mode
 	if _, enabled := roomConfigs["arena"]; enabled {
 		admit, checkpoint := backend.PositionProgress("arena")
 		payout := settings.Gameplay.victory()
 		modes = append(modes, backend.Mode{Key: "arena", Ranked: true, Labels: []string{"language", "purpose"}, AdmissionData: admit, Checkpoint: checkpoint, Options: netcode.RoomOptions{
-			NewWorld: library.NewArena, Ruleset: "arena/v1",
+			NewWorld: library.NewArena, Ruleset: native.ArenaRuleset,
 			VisibleActor: func(receiver, other netcode.ActorState) bool { return receiver.Space == other.Space },
 			CommitEvents: rewards.OnDefeat("arena", native.ArenaDefeatedEvent, native.ArenaNPC, payout.Gold, payout.Item),
 		}})
@@ -277,9 +290,9 @@ func serve(args []string, logger *slog.Logger) error {
 			return err
 		}
 		admit, checkpoint := backend.PositionProgress(layout.Key)
-		options := netcode.RoomOptions{Initial: initial, NewWorld: library.NewExpedition, Ruleset: "expedition/v1"}
+		options := netcode.RoomOptions{Initial: initial, NewWorld: library.NewExpedition, Ruleset: native.ExpeditionRuleset}
 		if layout.Drop != nil {
-			options.CommitEvents = rewards.OnGuardDefeat(native.ArenaDefeatedEvent, *layout.Drop)
+			options.CommitEvents = backend.GuardDropCommitter(effects.Submit, native.ArenaDefeatedEvent, *layout.Drop, layout.Key)
 		}
 		modes = append(modes, backend.Mode{Key: layout.Key, Layout: &layout, AdmissionData: admit, Labels: []string{"language", "purpose"},
 			Checkpoint: checkpoint, Options: options})
@@ -328,7 +341,7 @@ func serve(args []string, logger *slog.Logger) error {
 	api, err := backend.NewAPI(store, rooms, backend.APIOptions{
 		AdminOrigin: host.AdminOrigin, Logger: logger,
 		Templates: templates,
-		Rewards:   rewards, PasswordReset: services.resetSender, UDPAuthority: authority, Platforms: services.platforms,
+		Rewards:   rewards, EffectStats: effects.Stats, PasswordReset: services.resetSender, UDPAuthority: authority, Platforms: services.platforms,
 		Collections: []backend.StorageCollection{
 			{Key: "preferences", ClientWritable: true, Indexes: settings.StorageIndexes["preferences"]},
 			{Key: "profile", PublicRead: true, ClientWritable: true, Indexes: settings.StorageIndexes["profile"]},

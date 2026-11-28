@@ -51,18 +51,23 @@ type peer struct {
 	joined   atomic.Bool
 	waiting  atomic.Int32
 	reliable chan []byte
+	pages    chan []byte
 	snapshot atomic.Pointer[datagram]
 	pong     atomic.Pointer[datagram]
 
 	// The network loop owns these fields.
 	room         *Room
 	staged       []byte
+	stagedPage   []byte
+	sentControl  bool
 	joinDeadline time.Time
 }
 
 func newPeer(id Connection, queueSize int) *peer {
-	return &peer{id: id, reliable: make(chan []byte, queueSize)}
+	return &peer{id: id, reliable: make(chan []byte, queueSize), pages: make(chan []byte, recordBurst)}
 }
+
+func (p *peer) queuedReliable() int { return len(p.reliable) + len(p.pages) }
 
 func packetBytes(packet *wire.Packet) []byte {
 	data, err := proto.Marshal(packet)
@@ -75,6 +80,10 @@ func packetBytes(packet *wire.Packet) []byte {
 
 func (p *peer) sendReliable(data []byte) bool {
 	if p.stop.Load() || p.gone.Load() {
+		return false
+	}
+	if p.queuedReliable() >= cap(p.reliable) {
+		p.gone.Store(true)
 		return false
 	}
 	select {

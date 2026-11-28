@@ -10,21 +10,23 @@ import (
 	"slices"
 	"unsafe"
 
+	"github.com/kiroeko/astra-wanderer/server/gameplay/combat"
 	"github.com/kiroeko/astra-wanderer/server/netcode"
 )
 
 const (
-	ArenaMelee          = 1
-	ArenaAttackBuff     = 2
-	ArenaRestart        = 3
-	ArenaNPC            = netcode.ActorID(1 << 31)
-	ArenaPlayerCapacity = 2
-	ArenaDefeatedEvent  = 4
+	ArenaMelee                   = 1
+	ArenaAttackBuff              = 2
+	ArenaRestart                 = 3
+	ArenaNPC                     = netcode.ActorID(1 << 31)
+	ArenaPlayerCapacity          = 2
+	ArenaDefeatedEvent           = 4
+	ArenaAttackBuffStatus uint32 = 1 // Public status ID from the simulation's attack buff definition.
 )
 
 type fighterView struct {
 	x, z, speed, health, maxHealth int32
-	reserved                       uint32
+	attackBuffTicksLeft            uint32
 	impactTick, readyTick          netcode.Tick
 }
 
@@ -55,7 +57,7 @@ type nativePlayerProfile struct {
 const nativeProfilePosition = 1
 
 func decodePlayerProfile(data []byte) (nativePlayerProfile, error) {
-	var profile netcode.PlayerProfile
+	var profile combat.PlayerProfile
 	if len(data) != 0 {
 		if err := json.Unmarshal(data, &profile); err != nil {
 			return nativePlayerProfile{}, err
@@ -85,20 +87,26 @@ func decodePlayerProfile(data []byte) (nativePlayerProfile, error) {
 
 type arena struct {
 	lib      *Library
+	replayV1 bool
 	rate     uint32
 	handle   uintptr
 	players  [ArenaPlayerCapacity]netcode.ActorID
 	profiles [ArenaPlayerCapacity]nativePlayerProfile
 	origin   netcode.Tick
+	tick     netcode.Tick
 	revision uint32
 }
 
 // NewArena constructs a C++ combat prototype with up to two player seats and one NPC.
 func (lib *Library) NewArena(initial []byte) (netcode.World, error) {
+	return lib.newArena(initial, false)
+}
+
+func (lib *Library) newArena(initial []byte, replayV1 bool) (netcode.World, error) {
 	if len(initial) != 0 {
 		return nil, errors.New("the Arena prototype uses the built-in initial data")
 	}
-	world := &arena{lib: lib, rate: netcode.DefaultRoomConfig().TicksPerSecond}
+	world := &arena{lib: lib, rate: netcode.DefaultRoomConfig().TicksPerSecond, replayV1: replayV1}
 	if err := world.reset(); err != nil {
 		return nil, err
 	}
@@ -162,6 +170,7 @@ func (a *arena) readFrame() (arenaFrame, error) {
 }
 
 func (a *arena) Step(input netcode.TickInput, _ netcode.History) (netcode.Frame, error) {
+	a.tick = input.Tick
 	for _, change := range input.Seats {
 		if err := a.updateSeat(change, input.Tick); err != nil {
 			return netcode.Frame{}, err
@@ -325,14 +334,18 @@ func (a *arena) frame(raw arenaFrame, applied []bool) netcode.Frame {
 			Kind: event.kind, Source: ids[event.source], Target: ids[event.target], Value: event.value,
 		})
 	}
-	return netcode.Frame{Actors: actors, Events: events, CommandApplied: applied}
+	frame := netcode.Frame{Actors: actors, Events: events, CommandApplied: applied}
+	if a.replayV1 {
+		projectCombatReplayV1(&frame)
+	}
+	return frame
 }
 
 func (a *arena) actor(id netcode.ActorID, f fighterView) netcode.ActorState {
-	return fighterState(id, f, a.revision, a.origin)
+	return fighterState(id, f, a.revision, a.origin, a.tick)
 }
 
-func fighterState(id netcode.ActorID, f fighterView, revision uint32, origin netcode.Tick) netcode.ActorState {
+func fighterState(id netcode.ActorID, f fighterView, revision uint32, origin, roomTick netcode.Tick) netcode.ActorState {
 	impact, ready := f.impactTick, f.readyTick
 	if impact != 0 {
 		impact += origin
@@ -340,8 +353,12 @@ func fighterState(id netcode.ActorID, f fighterView, revision uint32, origin net
 	if ready != 0 {
 		ready += origin
 	}
-	return netcode.ActorState{
+	actor := netcode.ActorState{
 		ID: id, X: f.x, Z: f.z, MotionRevision: revision, MoveUnitsPerTick: f.speed,
 		Health: f.health, MaxHealth: f.maxHealth, HitRadius: 200, AttackImpactTick: impact, AttackReadyTick: ready,
 	}
+	if f.attackBuffTicksLeft != 0 {
+		actor.Statuses = []netcode.ActorStatus{{ID: ArenaAttackBuffStatus, ExpiresAtTick: roomTick + netcode.Tick(f.attackBuffTicksLeft)}}
+	}
+	return actor
 }

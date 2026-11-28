@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/internal/outbox"
 	"github.com/kiroeko/astra-wanderer/server/netcode"
 )
 
@@ -30,6 +31,7 @@ type Dashboard struct {
 	Modes          []ModeView    `json:"modes"`
 	QueuedGroups   int           `json:"queued_groups"`
 	PendingRewards int           `json:"pending_rewards"`
+	EffectJournal  *outbox.Stats `json:"effect_journal,omitempty"`
 	Goroutines     int           `json:"goroutines"`
 }
 
@@ -220,6 +222,9 @@ func (a *API) registerAdminRoutes() {
 			data.Accounts, data.Online, len(data.Rooms), data.PendingRewards, data.QueuedGroups)
 		writeTickDurations(w, a.rooms.network.TickDurations())
 		writeRegionMetrics(w, data.Rooms)
+		if journal := data.EffectJournal; journal != nil {
+			fmt.Fprintf(w, "astra_effect_journal_pending %d\nastra_effect_journal_capacity %d\n", journal.Pending, journal.MaxPending)
+		}
 		for _, room := range data.Rooms {
 			fmt.Fprintf(w, "astra_room_tick{room=%q} %d\nastra_room_step_milliseconds{room=%q} %f\n"+
 				"astra_room_dropped_inputs_total{room=%q} %d\n", room.ID, room.Metrics.Tick, room.ID,
@@ -274,6 +279,10 @@ func (a *API) banHandler(w http.ResponseWriter, r *http.Request, user Identity) 
 
 func (a *API) dashboard(r *http.Request) (Dashboard, error) {
 	data := Dashboard{Node: a.rooms.node, Draining: a.rooms.Draining(), Rooms: make([]ManagedRoom, 0), Modes: a.rooms.Modes(), Goroutines: runtime.NumGoroutine()}
+	if a.effectStats != nil {
+		stats := a.effectStats()
+		data.EffectJournal = &stats
+	}
 	if err := a.store.db.QueryRowContext(r.Context(), `SELECT COUNT(*) FROM accounts`).Scan(&data.Accounts); err != nil {
 		return Dashboard{}, err
 	}

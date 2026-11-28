@@ -1,7 +1,7 @@
 using System.Buffers.Binary;
 using Astra.Network;
 
-internal static class ExplorationChecks
+internal static partial class ExplorationChecks
 {
     private const uint Guard = 1U << 31;
 
@@ -32,6 +32,7 @@ internal static class ExplorationChecks
 
         await DriveUntil(() => Actor(playerA, Guard) is { Health: 0 },
             () => { AttackGuard(playerA); AttackGuard(playerB); }, stop);
+        await CheckBuffResume(playerA, playerB, stop);
         var lootA = await FindDrop(first, forest.Id, a.Id, playerA, playerB, stop);
         var lootB = await FindDrop(second, forest.Id, b.Id, playerA, playerB, stop);
         Require(lootA.Id != lootB.Id && lootA.Position == lootB.Position, "Both contributors must have their own loot at the defeat position.");
@@ -136,6 +137,45 @@ internal static class ExplorationChecks
         return null;
     }
 
+    private static ActorStatus? AttackBuffOn(GameClient client, uint actorId) =>
+        Actor(client, actorId) is { } state && state.TryGetStatus(1, out var status) ? status : null;
+
+    private static async Task CheckBuffResume(GameClient caster, GameClient observer, CancellationToken stop)
+    {
+        var actor = caster.ActorId;
+        var command = new byte[4];
+        BinaryPrimitives.WriteUInt32LittleEndian(command, Actor(caster, actor)!.Value.MotionRevision);
+        Require(caster.TryQueueAction(2, command, out _), "Cannot queue the caster's attack buff.");
+        await DriveUntil(() => AttackBuffOn(caster, actor).HasValue && AttackBuffOn(observer, actor).HasValue,
+            () => Update(caster, observer), stop);
+        var effect = AttackBuffOn(caster, actor)!.Value;
+        Require(effect == AttackBuffOn(observer, actor) && effect.ExpiresAtTick > observer.LatestTick &&
+            AttackBuffOn(observer, observer.ActorId) is null, "Public buff expiry or actor ownership was lost.");
+
+        ActorStatus? resumed = null;
+        void ReadBaseline(AuthorityUpdate update)
+        {
+            if (update.Stream == AuthorityStream.Snapshot && update.Baseline)
+                resumed = AttackBuffOn(observer, actor);
+        }
+        observer.AuthorityUpdated += ReadBaseline;
+        try
+        {
+            observer.Reconnect();
+            await DriveUntil(() => Active(caster, observer), () => Update(caster, observer), stop);
+            Require(resumed == effect, "The reconnect baseline omitted or restarted the teammate's active buff.");
+        }
+        finally
+        {
+            observer.AuthorityUpdated -= ReadBaseline;
+        }
+        await DriveUntil(() => caster.LatestTick >= effect.ExpiresAtTick && observer.LatestTick >= effect.ExpiresAtTick,
+            () => Update(caster, observer), stop);
+        Require(AttackBuffOn(caster, actor) is null && AttackBuffOn(observer, actor) is null,
+            "The expired buff survived in a new authoritative snapshot.");
+        Console.WriteLine($"The peer observed the buff, recovered its original expiry on reconnect, and observed removal at tick {effect.ExpiresAtTick}.");
+    }
+
     private static void AttackGuard(GameClient client)
     {
         var self = Actor(client, client.ActorId);
@@ -171,25 +211,27 @@ internal static class ExplorationChecks
         throw new InvalidOperationException("A combat contributor did not receive their drop.");
     }
 
-    private static void MoveTo(GameClient client, BackendPortal portal)
+    private static void MoveTo(GameClient client, BackendPortal portal) => MoveTo(client, portal.Position, portal.Radius / 2);
+
+    private static void MoveTo(GameClient client, Position point, int radius)
     {
-        if (At(client, portal) || Actor(client, client.ActorId) is not { } actor)
+        if (At(client, point, radius) || Actor(client, client.ActorId) is not { } actor)
         {
             client.Update();
             return;
         }
-        client.Update(new MoveDirection(Math.Sign(portal.Position.X - actor.Position.X),
-            Math.Sign(portal.Position.Z - actor.Position.Z)));
+        client.Update(new MoveDirection(Math.Sign(point.X - actor.Position.X), Math.Sign(point.Z - actor.Position.Z)));
     }
 
-    private static bool At(GameClient client, BackendPortal portal)
+    private static bool At(GameClient client, BackendPortal portal) => At(client, portal.Position, portal.Radius / 2);
+
+    private static bool At(GameClient client, Position point, int radius)
     {
         if (Actor(client, client.ActorId) is not { Health: > 0 } actor)
             return false;
-        var x = (long)actor.Position.X - portal.Position.X;
-        var z = (long)actor.Position.Z - portal.Position.Z;
-        var target = portal.Radius / 2;
-        return x * x + z * z <= (long)target * target;
+        var x = (long)actor.Position.X - point.X;
+        var z = (long)actor.Position.Z - point.Z;
+        return x * x + z * z <= (long)radius * radius;
     }
 
     private static bool Active(params GameClient[] clients) => clients.All(client => client.State == ClientState.Active);

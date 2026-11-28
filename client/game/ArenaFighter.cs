@@ -12,7 +12,7 @@ public partial class ArenaFighter : Node2D
     private static readonly string[] Directions = ["s", "sw", "w", "nw", "n", "ne", "e", "se"];
     private const float StrikeDuration = 0.22f;
     private const float DamageDuration = 0.65f;
-    private const float BuffDuration = 0.52f;
+    private const uint AttackBuffStatus = 1;
     private AnimatedSprite2D _sprite = null!;
     private readonly List<DamageNumber> _damage = new(4);
     private Vector2 _facing = Vector2.Down;
@@ -23,7 +23,7 @@ public partial class ArenaFighter : Node2D
     private float _windup;
     private float _strike;
     private float _hurt;
-    private float _buff;
+    private bool _attackBuff;
 
     public override void _Ready()
     {
@@ -38,15 +38,17 @@ public partial class ArenaFighter : Node2D
         _moving = false;
         _facing = Vector2.Down;
         _direction = 0;
-        _windup = _strike = _hurt = _buff = 0;
+        _windup = _strike = _hurt = 0;
+        _attackBuff = false;
         _damage.Clear();
     }
 
-    internal void ApplyState(RenderActor actor, Vector2 position, Vector2? input = null)
+    internal void ApplyState(RenderActor actor, Vector2 position, ulong renderTick, Vector2? input = null)
     {
         var travel = position - Position;
         Position = position;
         _alive = actor.State.Health > 0;
+        _attackBuff = _alive && actor.State.TryGetStatus(AttackBuffStatus, out var buff) && buff.IsActiveAt(renderTick);
         _moving = _alive && travel.LengthSquared() > 0.015f;
         if (input is { } direction && direction != Vector2.Zero)
             Face(direction);
@@ -75,8 +77,6 @@ public partial class ArenaFighter : Node2D
         _damage.Add(new DamageNumber(value, 0, (_damage.Count % 2 == 0 ? -1 : 1) * 9));
     }
 
-    internal void ShowBuff() => _buff = BuffDuration;
-
     private void Face(Vector2 direction)
     {
         if (direction.LengthSquared() < 0.001f)
@@ -92,7 +92,6 @@ public partial class ArenaFighter : Node2D
         _windup = Mathf.Max(0, _windup - dt);
         _strike = Mathf.Max(0, _strike - dt);
         _hurt = Mathf.Max(0, _hurt - dt);
-        _buff = Mathf.Max(0, _buff - dt);
         for (var i = _damage.Count - 1; i >= 0; i--)
         {
             var number = _damage[i];
@@ -131,11 +130,9 @@ public partial class ArenaFighter : Node2D
             var ring = Player ? new Color(0.19f, 0.46f, 0.5f, 0.67f) : new Color(0.71f, 0.47f, 0.18f, 0.85f);
             DrawArc(Vector2.Zero, 29, 0, Mathf.Tau, 48, ring, 2, true);
         }
-        if (_buff > 0)
+        if (_attackBuff)
         {
-            var progress = 1 - _buff / BuffDuration;
-            DrawArc(Vector2.Zero, 30 + progress * 27, 0, Mathf.Tau, 58,
-                new Color(1, 0.81f, 0.37f, 1 - progress), 3, true);
+            DrawArc(Vector2.Zero, 35, 0, Mathf.Tau, 58, new Color(1, 0.81f, 0.37f, 0.86f), 3, true);
         }
         DrawSetTransform(Vector2.Zero);
 

@@ -44,8 +44,9 @@ func Load(path string) (*Library, error) {
 		expeditionState:     dll.NewProc("astra_expedition_state"), expeditionStep: dll.NewProc("astra_expedition_step"),
 	}
 	abi := dll.NewProc("astra_abi_version")
+	attackBuffType := dll.NewProc("astra_arena_attack_buff_type")
 	for _, proc := range []*syscall.LazyProc{
-		abi, lib.listen, lib.connect, lib.destroy, lib.pump, lib.read, lib.send, lib.closeConn, lib.conditions,
+		abi, attackBuffType, lib.listen, lib.connect, lib.destroy, lib.pump, lib.read, lib.send, lib.closeConn, lib.conditions,
 		lib.arenaCreate, lib.arenaDestroy, lib.arenaSetPlayer, lib.arenaSpawn, lib.arenaState, lib.arenaStep,
 		lib.expeditionCreate, lib.expeditionCreateMap, lib.expeditionSetPlayer, lib.expeditionState, lib.expeditionStep,
 	} {
@@ -56,6 +57,10 @@ func Load(path string) (*Library, error) {
 	version, _, _ := abi.Call()
 	if uint32(version) != 1 {
 		return nil, fmt.Errorf("astra native ABI %d, expected 1", uint32(version))
+	}
+	statusID, _, _ := attackBuffType.Call()
+	if uint32(statusID) != ArenaAttackBuffStatus {
+		return nil, fmt.Errorf("native attack buff status %d, expected %d", uint32(statusID), ArenaAttackBuffStatus)
 	}
 	return lib, nil
 }

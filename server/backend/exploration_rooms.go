@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/gameplay/combat"
 	"github.com/kiroeko/astra-wanderer/server/gameplay/exploration"
 	"github.com/kiroeko/astra-wanderer/server/netcode"
 )
@@ -53,44 +54,49 @@ func (r *Rooms) explorationActor(room, account, character string) (placement, ne
 	return placed, state, nil
 }
 
-func (r *Rooms) explorationStatus(ctx context.Context, room, account, character string) (ExplorationStatus, error) {
+// Authorize the interaction against the latest published actor state. Once
+// accepted, its private database transaction can run independently of room admission.
+func (r *Rooms) lootInteraction(room, account, character string) (lootLocation, netcode.ActorState, netcode.RecordGrid, error) {
 	r.admitMu.Lock()
+	defer r.admitMu.Unlock()
 	_, actor, err := r.explorationActor(room, account, character)
-	r.admitMu.Unlock()
 	if err != nil {
-		return ExplorationStatus{}, err
+		return lootLocation{}, actor, netcode.RecordGrid{}, err
 	}
 	view, err := r.Get(room)
 	if err != nil {
-		return ExplorationStatus{}, err
+		return lootLocation{}, actor, netcode.RecordGrid{}, err
 	}
 	layout := r.modes[view.Mode].Layout
 	if layout == nil {
-		return ExplorationStatus{}, ErrNotFound
+		return lootLocation{}, actor, netcode.RecordGrid{}, ErrNotFound
+	}
+	return lootLocation{room: room, mapKey: layout.Key, localLive: r.liveLootSource}, actor, layout.InterestGrid(), nil
+}
+
+func (r *Rooms) liveLootSource(id string) bool {
+	source, ok := r.network.Room(id)
+	return ok && !source.Closed()
+}
+
+func (r *Rooms) explorationStatus(ctx context.Context, room, account, character string) (ExplorationStatus, error) {
+	place, actor, grid, err := r.lootInteraction(room, account, character)
+	if err != nil {
+		return ExplorationStatus{}, err
 	}
 	profile, err := r.store.Character(ctx, account, character)
 	if err != nil {
 		return ExplorationStatus{}, err
 	}
-	return r.store.nearbyLoot(ctx, room, profile, actor, layout.InterestGrid())
+	return r.store.nearbyLoot(ctx, place, profile, actor, grid)
 }
 
 func (r *Rooms) collect(ctx context.Context, room, account, character, drop string) (PickupReceipt, error) {
-	r.admitMu.Lock()
-	defer r.admitMu.Unlock()
-	_, actor, err := r.explorationActor(room, account, character)
+	place, actor, grid, err := r.lootInteraction(room, account, character)
 	if err != nil {
 		return PickupReceipt{}, err
 	}
-	view, err := r.Get(room)
-	if err != nil {
-		return PickupReceipt{}, err
-	}
-	layout := r.modes[view.Mode].Layout
-	if layout == nil {
-		return PickupReceipt{}, ErrNotFound
-	}
-	return r.store.pickUp(ctx, room, account, character, drop, actor, layout.InterestGrid())
+	return r.store.pickUp(ctx, place, account, character, drop, actor, grid)
 }
 
 func (r *Rooms) traverse(ctx context.Context, from, account, character, key, request string) (JoinGrant, error) {
@@ -180,7 +186,7 @@ func (r *Rooms) beginPassage(ctx context.Context, source placement, destination 
 	if err != nil {
 		return JoinGrant{}, err
 	}
-	var actorProfile netcode.PlayerProfile
+	var actorProfile combat.PlayerProfile
 	if err := json.Unmarshal(data, &actorProfile); err != nil {
 		return JoinGrant{}, err
 	}

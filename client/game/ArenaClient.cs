@@ -374,7 +374,7 @@ public partial class ArenaClient : Node2D
             _hud.ClearFeedback();
             _player.ResetTo(playerPosition);
         }
-        _player.ApplyState(local, playerPosition, movement);
+        _player.ApplyState(local, playerPosition, client.PredictedTick, movement);
         _hud.UpdatePlayer(local.State);
         if (IsExpedition)
         {
@@ -430,12 +430,13 @@ public partial class ArenaClient : Node2D
 
     private void ApplyRemote(ArenaFighter fighter, ActorState state, bool reset)
     {
-        var pose = _client!.TryRenderRemote(state.Id, out var delayed) && delayed.State.MotionRevision == state.MotionRevision
-            ? delayed : new RenderActor(state, state.Position.X, state.Position.Z);
+        var client = _client!;
+        var useDelayed = client.TryRenderRemote(state.Id, out var delayed) && delayed.State.MotionRevision == state.MotionRevision;
+        var pose = useDelayed ? delayed : new RenderActor(state, state.Position.X, state.Position.Z);
         var position = Project(pose.X, pose.Z);
         if (reset)
             fighter.ResetTo(position);
-        fighter.ApplyState(pose, position);
+        fighter.ApplyState(pose, position, useDelayed ? (ulong)client.RemoteRenderTick : client.LatestTick);
     }
 
     private void QueueAction(ArenaAction action)
@@ -484,7 +485,6 @@ public partial class ArenaClient : Node2D
             }
             if (receipt.Code == ResultCode.Applied && action == ArenaAction.AttackBuff)
             {
-                _player.ShowBuff();
                 _hud.ShowFeedback("增伤已施加");
             }
             else if (receipt.Code is ResultCode.Expired or ResultCode.Rejected)

@@ -120,6 +120,12 @@ message RenderView {
   uint32 extrapolation_fraction = 4;
 }
 
+// Mode-selected public status. A zero expiry denotes an indefinite duration.
+message ActorStatus {
+  uint32 id = 1;
+  uint64 expires_at_tick = 2;
+}
+
 message Actor {
   uint32 id = 1;
   sint32 x = 2;
@@ -132,6 +138,7 @@ message Actor {
   uint32 hit_radius = 9;
   uint64 attack_impact_tick = 10;
   uint64 attack_ready_tick = 11;
+  repeated ActorStatus statuses = 12;
 }
 
 message Snapshot {

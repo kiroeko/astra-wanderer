@@ -61,7 +61,7 @@ func TestRoomRecordsReplicateChangesAndRebuildOnReconnect(t *testing.T) {
 		}
 	}
 	advanceTest(t, room, 1)
-	if len(first.reliable)+len(second.reliable) != 0 {
+	if first.queuedReliable()+second.queuedReliable() != 0 {
 		t.Fatal("unchanged records retransmitted on the next tick")
 	}
 	second.gone.Store(true)

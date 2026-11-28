@@ -2,6 +2,7 @@
 
 #include <astra/sim/arena.hpp>
 
+#include <algorithm>
 #include <variant>
 
 using namespace astra::sim;
@@ -65,12 +66,21 @@ AstraFighterView view(const Arena& arena, Combatant target) {
         return {};
     }
     const auto speed = arena.attribute(target, "move_units_per_tick");
+    uint32_t attack_buff_ticks_left = 0;
+    for (const auto& buff : arena.buffs(target)) {
+        if (buff.effective && buff.definition.type == arena_attack_buff_type && buff.expires_at) {
+            // Timed buffs use uint32_t durations; keep a stacked effect visible until its last expiry.
+            attack_buff_ticks_left = std::max(attack_buff_ticks_left,
+                static_cast<uint32_t>(*buff.expires_at - arena.tick()));
+        }
+    }
     return {
         .x = fighter->position.x,
         .z = fighter->position.z,
         .move_units_per_tick = fighter->health > 0 && speed ? std::get<std::int32_t>(*speed) : 0,
         .health = fighter->health,
         .max_health = fighter->max_health,
+        .attack_buff_ticks_left = attack_buff_ticks_left,
         .impact_tick = fighter->attack_impact_tick.value_or(0),
         .ready_tick = fighter->attack_ready_tick,
     };
@@ -124,6 +134,10 @@ int32_t copy_frame(const Arena& arena, AstraExpeditionFrame& frame,
 
 uint32_t astra_abi_version() {
     return 1;
+}
+
+uint32_t astra_arena_attack_buff_type() {
+    return arena_attack_buff_type;
 }
 
 void* astra_arena_create() {

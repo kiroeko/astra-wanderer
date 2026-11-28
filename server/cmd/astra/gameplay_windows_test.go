@@ -8,8 +8,8 @@ import (
 	"testing"
 
 	"github.com/kiroeko/astra-wanderer/server/backend"
+	"github.com/kiroeko/astra-wanderer/server/gameplay/combat"
 	"github.com/kiroeko/astra-wanderer/server/gameplay/exploration"
-	"github.com/kiroeko/astra-wanderer/server/netcode"
 )
 
 func TestGameplayRuleSelectionAndFullCharacterSave(t *testing.T) {
@@ -34,7 +34,7 @@ func TestGameplayRuleSelectionAndFullCharacterSave(t *testing.T) {
 	}
 	admit, _ := backend.PositionProgress("arena")
 	data, err := admit(backend.Character{Save: backend.CharacterSave{FormatVersion: 1, Data: templates[0].Initial}})
-	var profile netcode.PlayerProfile
+	var profile combat.PlayerProfile
 	if err != nil || json.Unmarshal(data, &profile) != nil || profile.Attributes.MaxHealth == nil || *profile.Attributes.MaxHealth != 427 {
 		t.Fatal("configured combat attribute did not reach the native profile", err)
 	}

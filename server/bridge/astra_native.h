@@ -17,7 +17,8 @@ ASTRA_API uint32_t astra_abi_version(void);
 typedef struct AstraFighterView {
     int32_t x, z;
     int32_t move_units_per_tick, health, max_health;
-    uint32_t reserved;
+    // Remaining simulated ticks of the authored attack increase, zero when absent.
+    uint32_t attack_buff_ticks_left;
     uint64_t impact_tick, ready_tick;
 } AstraFighterView;
 
@@ -58,6 +59,8 @@ ASTRA_API void astra_arena_destroy(void* handle);
 ASTRA_API int32_t astra_arena_set_player(void* handle, uint32_t seat, uint32_t present);
 ASTRA_API int32_t astra_arena_spawn_player(void* handle, uint32_t seat, const AstraPlayerProfile* profile);
 ASTRA_API int32_t astra_arena_state(void* handle, AstraArenaFrame* frame);
+// The public status type represented by attack_buff_ticks_left in both combat modes.
+ASTRA_API uint32_t astra_arena_attack_buff_type(void);
 // Command and applied bits are 1 for melee and 2 for the attack buff.
 ASTRA_API int32_t astra_arena_step_players(void* handle, const AstraPlayerCommand commands[2],
                                          AstraArenaFrame* frame);
