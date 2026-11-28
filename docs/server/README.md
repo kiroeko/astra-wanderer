@@ -1,6 +1,6 @@
 # Astra 游戏服务端
 
-Go 的房间库位于 `server/netcode/`，导入路径为 `github.com/kiroeko/astra-wanderer/server/netcode`。它维护房间的权威状态、输入队列、同步与回放。Windows C 接口把 GameNetworkingSockets 的 UDP 传输和现有 C++20 simulation 接到 Go 服务端与 Godot C# 客户端。两端共用同一份 [Protobuf v1 定义](../../network/astra/v1/network.proto)。
+通用游戏服务以独立 Go 模块放在 `server/platform`。项目模块 `server` 装配平台和 `server/game` 的玩法。Godot C# 客户端与 Go 宿主使用同一份网络 Protobuf，战斗属性有单独的玩法协议。Windows 原生交付将 GNS 传输和共享 C++ 模拟库组合为一份 DLL。[网络协议](../../network/astra/v1/network.proto) · [战斗载荷](../../network/astra/game/v1/combat.proto) · [依赖方向](SCHEDULING.md)
 
 ```mermaid
 flowchart LR
@@ -21,13 +21,10 @@ flowchart LR
 
 | 目录 | 内容 |
 | --- | --- |
-| [cmd/](../../server/cmd/) | `astra` 启动正式账号和游戏宿主，执行配置检查、数据库迁移和回放。`arena` 与 `playtest` 提供本地演练入口。 |
-| [netcode/](../../server/netcode/) | Go 房间循环、连接和席位、输入与快照、历史回溯、状态契约、录制和回放。 |
-| [internal/outbox/](../../server/internal/outbox/) | 按消息类型接收、持久保存和重试投递，处理器由启动入口注册。[框架与玩法分层、同步调度](SCHEDULING.md) |
-| [gameplay/farm/](../../server/gameplay/farm/) · [gameplay/exploration/](../../server/gameplay/exploration/) | 持久农场的权威世界，以及探索地图、守卫与掉落的配置和规则。 |
-| [backend/](../../server/backend/) | HTTP 账号与角色、入房和匹配、MySQL 存档与迁移、节点目录和运营接口。 |
-| [native/](../../server/native/) · [bridge/](../../server/bridge/) | Go 对原生 DLL 的调用和真实 UDP 集成测试，以及连接 GameNetworkingSockets、C++ simulation 的 C 接口实现。 |
-| [wire/](../../server/wire/) | 从共享网络协议生成的 Go 消息。 |
+| [platform/](../../server/platform/) | 独立 Go 模块。包含 [房间、同步和回放](../../server/platform/netcode/)、[账号、房间服务和平台 MySQL](../../server/platform/backend/)、[持久交付队列](../../server/platform/outbox/)、[GNS 原生传输](../../server/platform/gns/) 与 [Go 网络消息](../../server/platform/wire/)。 |
+| [game/](../../server/game/) | [玩法目录](../../server/game/catalog/) 注册模式、角色模板和默认规则。游戏侧维护存档映射、结算、领取、传送和游戏表。子目录维护 [战斗数据](../../server/game/combat/)、[探索规则](../../server/game/exploration/)、[农场](../../server/game/farm/) 及 [C++ 模拟适配](../../server/game/native/)。 |
+| [cmd/](../../server/cmd/) | `astra` 组合平台和游戏，执行配置检查、迁移、开服和回放。`arena`、`playtest` 提供本地演练入口。 |
+| [bridge/](../../server/bridge/) | 产品 CMake 入口将平台的 [GNS C 接口](../../server/platform/gns/bridge/) 与项目的 [模拟 C 接口](../../server/game/native/bridge/) 装配成 `astra_native.dll`。 |
 | [configs/](../../server/configs/) | 正式宿主的启动配置示例与本机私有文件。 |
 | [scripts/](../../server/scripts/) | 依赖安装、原生构建、联网测试、临时 MySQL 验收与备份脚本。 |
 | [docs/server/](./) | [启动和运行配置](CONFIGURATION.md)、[后端部署与运营](BACKEND.md)、[持久数据格式](DATA.md)、[回放工具](REPLAY.md)、[能力对照与验收](CAPABILITIES.md)。 |
@@ -77,4 +74,4 @@ Arena 的动作 `1` 为近战，`2` 为增伤 Buff，`3` 为重开。客户端�
 
 ## 验证
 
-在 `server` 目录运行 `go test ./netcode` 可以单独验证房间、队列、历史和重放，`go test ./...` 运行整个服务端模块的测试。安装 .NET SDK 后，在仓库根目录运行 `./server/scripts/test-network.ps1`。它会构建 C# 测试程序，使用独立的真实 UDP 端口，注入延迟、抖动和丢包，覆盖移动预测、长 RTT、房间流量静默、重连和房间隔离，并逐 tick 核对 C++ 战斗和自定义状态的录制结果。
+在仓库根目录执行 `go -C server/platform test ./...` 验证平台模块，执行 `go -C server test ./...` 验证项目游戏与宿主。只验证房间、队列、历史和重放时使用 `go -C server/platform test ./netcode`。安装 .NET SDK 后，在仓库根目录运行 `./server/scripts/test-network.ps1`。它会构建 C# 测试程序，使用独立的真实 UDP 端口，注入延迟、抖动和丢包，覆盖移动预测、长 RTT、房间流量静默、重连和房间隔离，并逐 tick 核对 C++ 战斗和自定义状态的录制结果。

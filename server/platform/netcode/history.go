@@ -1,0 +1,113 @@
+package netcode
+
+import (
+	"bytes"
+	"slices"
+	"sync"
+)
+
+type historyBuffer struct {
+	mu      sync.RWMutex
+	frames  []historyFrame
+	latest  Tick
+	regions *regionIndex
+}
+
+type historyFrame struct {
+	actors  []ActorState
+	records []RoomRecord
+	// Entries before this tick's regional changes. A zero record marks an insertion.
+	before map[regionRecordKey]regionEntry
+}
+
+func newHistory(rewindTicks uint32, initial Frame) *historyBuffer {
+	history := &historyBuffer{frames: make([]historyFrame, rewindTicks+1), regions: newRegionIndex(initial.RegionGrid)}
+	history.regions.apply(initial.RegionChanges, false)
+	history.frames[0] = historyFrame{actors: initial.Actors, records: initial.Records}
+	return history
+}
+
+// Return the canonical global slice used for this tick. Its identity is stable
+// across equal outputs even when a world creates a fresh slice on every Step.
+func (h *historyBuffer) append(tick Tick, frame Frame) []RoomRecord {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	previous := h.frames[h.latest%Tick(len(h.frames))].records
+	if slices.EqualFunc(previous, frame.Records, sameHistoricalRecord) {
+		frame.Records = previous
+	}
+	before := h.regions.apply(frame.RegionChanges, true)
+	h.frames[tick%Tick(len(h.frames))] = historyFrame{actors: frame.Actors, records: frame.Records, before: before}
+	h.latest = tick
+	return frame.Records
+}
+
+func (h *historyBuffer) clamp(tick Tick) Tick {
+	width := Tick(len(h.frames) - 1)
+	tick = min(tick, h.latest)
+	if h.latest > width {
+		tick = max(tick, h.latest-width)
+	}
+	return tick
+}
+
+func (h *historyBuffer) ActorAt(tick Tick, actor ActorID) (ActorState, Tick, bool) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	sampled := h.clamp(tick)
+	state, found := findActor(h.frames[sampled%Tick(len(h.frames))].actors, actor)
+	return state.clone(), sampled, found
+}
+
+func (h *historyBuffer) RecordAt(tick Tick, collection, id string) (RoomRecord, Tick, bool) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	sampled := h.clamp(tick)
+	records := h.frames[sampled%Tick(len(h.frames))].records
+	index, found := slices.BinarySearchFunc(records, RoomRecord{Collection: collection, ID: id}, compareRecordKey)
+	var record RoomRecord
+	if found {
+		record = records[index]
+	} else {
+		record = h.regionAt(sampled, regionRecordKey{collection, id}).record
+	}
+	record.Data = slices.Clone(record.Data)
+	return record, sampled, record.ID != ""
+}
+
+func (h *historyBuffer) RegionAt(tick Tick, collection, id string) (RegionChange, Tick, bool) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	sampled := h.clamp(tick)
+	entry := h.regionAt(sampled, regionRecordKey{collection, id})
+	entry.record.Data = slices.Clone(entry.record.Data)
+	return RegionChange{Record: entry.record, Space: entry.cell.space, X: entry.x, Z: entry.z}, sampled, entry.record.ID != ""
+}
+
+// Called under the history lock. Undo only this key across the bounded window.
+func (h *historyBuffer) regionAt(sampled Tick, key regionRecordKey) regionEntry {
+	if h.regions == nil {
+		return regionEntry{}
+	}
+	entry := h.regions.entries[key]
+	for cursor := h.latest; cursor > sampled; cursor-- {
+		if old, changed := h.frames[cursor%Tick(len(h.frames))].before[key]; changed {
+			entry = old
+		}
+	}
+	return entry
+}
+
+func sameHistoricalRecord(a, b RoomRecord) bool {
+	return a.ID == b.ID && a.Collection == b.Collection && a.Owner == b.Owner && bytes.Equal(a.Data, b.Data)
+}
+
+func (h *historyBuffer) state() (Tick, []ActorState) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	states := slices.Clone(h.frames[h.latest%Tick(len(h.frames))].actors)
+	for i := range states {
+		states[i] = states[i].clone()
+	}
+	return h.latest, states
+}

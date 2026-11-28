@@ -44,7 +44,7 @@ func TestExternalServicesUseExplicitSettings(t *testing.T) {
 	}
 }
 
-func TestExternalServicesLegacyAndFailures(t *testing.T) {
+func TestExternalServicesRequireOptInAndResolveCredentials(t *testing.T) {
 	env := map[string]string{
 		"ASTRA_CLUSTER_KEY":  strings.Repeat("x", 32),
 		"ASTRA_SMTP_ADDRESS": "mail.example.test:587", "ASTRA_SMTP_FROM": "sender@example.test",
@@ -53,11 +53,15 @@ func TestExternalServicesLegacyAndFailures(t *testing.T) {
 	}
 	lookup := func(key string) (string, bool) { value, ok := env[key]; return value, ok }
 	cfg := defaultServeSettings()
-	cfg.Host.Cluster = true
 	services, err := cfg.externalServices(lookup)
+	if err != nil || services.resetSender != nil || len(services.platforms) != 0 {
+		t.Fatal("credentials must not enable external services", err)
+	}
+	cfg.Host.Cluster, cfg.SMTP.Enabled, cfg.Steam.Enabled = true, true, true
+	services, err = cfg.externalServices(lookup)
 	if err != nil || services.clusterKey != env["ASTRA_CLUSTER_KEY"] || services.resetSender == nil ||
 		len(services.platforms) != 1 || services.platforms[0].Products["11"].Gold != 23 {
-		t.Fatal("legacy service environment failed", err)
+		t.Fatal("enabled service environment failed", err)
 	}
 	for _, body := range []string{
 		`"host":{"cluster":true,"cluster_key":"short"}`,

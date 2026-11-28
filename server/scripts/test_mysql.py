@@ -144,40 +144,8 @@ def game_host(binary: Path, native: Path, directory: Path, env: dict[str, str], 
                 process.wait(timeout=6)
 
 
-def check_existing_v1(exe: Path, mysql_bin: Path, directory: Path, env: dict[str, str], config: Path) -> None:
-    mysql = mysql_bin / "mysql.exe"
-    client = [mysql, f"--defaults-file={directory / 'client.ini'}", "--batch", "--skip-column-names"]
-    # A pre-index development database already has a v1 ledger and character data.
-    subprocess.run([*client, "--execute", """
-        CREATE DATABASE astra_early_v1;
-        USE astra_early_v1;
-        CREATE TABLE goose_db_version LIKE astra_test.goose_db_version;
-        INSERT INTO goose_db_version SELECT * FROM astra_test.goose_db_version;
-        CREATE TABLE characters LIKE astra_test.characters;
-        INSERT INTO characters SELECT * FROM astra_test.characters;
-    """], check=True, timeout=10)
-    query = "SELECT id, save_data, save_version FROM characters ORDER BY id"
-    saved = subprocess.check_output([*client, "astra_early_v1", "--execute", query], timeout=10)
-    if not saved:
-        raise RuntimeError("empty character fixture for legacy v1")
-    settings = json.loads(config.read_text(encoding="utf-8"))
-    settings["database"]["name"] = "astra_early_v1"
-    legacy = directory / "early-v1.json"
-    legacy.write_text(json.dumps(settings), encoding="utf-8")
-    subprocess.run([exe, "migrate", "-config", legacy], env=env, check=True, timeout=20)
-    counts = subprocess.check_output([*client, "astra_early_v1", "--execute", """
-        SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE()
-            AND table_name IN ('storage_index_scopes','storage_index_definitions','storage_index_values');
-        SELECT COUNT(*) FROM goose_db_version WHERE version_id=1 AND is_applied;
-    """], timeout=10)
-    after = subprocess.check_output([*client, "astra_early_v1", "--execute", query], timeout=10)
-    if counts.splitlines() != [b"3", b"1"] or after != saved:
-        raise RuntimeError("v1 bootstrap lost data, index tables or the migration ledger")
-    print("Earlier v1 character saves survived provisioning the new index tables.")
-
-
 def check_cluster(directory: Path, native: Path, env: dict[str, str], godot: Path | None, certified: bool,
-                  openssl: Path | None, mysql_bin: Path) -> None:
+                  openssl: Path | None) -> None:
     if os.name != "nt":
         raise RuntimeError("the bundled UDP bridge currently targets Windows x64")
     exe = directory / "astra.exe"
@@ -205,7 +173,6 @@ def check_cluster(directory: Path, native: Path, env: dict[str, str], godot: Pat
     check_gameplay_rules(exe, native, directory, env)
     check_queue_recovery(exe, native, directory, env)
     check_world_recovery(exe, native, directory, env)
-    check_existing_v1(exe, mysql_bin, directory, file_env, config)
     recordings = sorted((directory / "journals").glob("*.jsonl"), key=lambda path: path.stat().st_size, reverse=True)
     for recording in recordings:
         with recording.open(encoding="utf-8") as source:
@@ -643,7 +610,9 @@ def check_backup_restore(mysql_bin: Path, directory: Path) -> None:
     statements = ("SELECT id, name, save_data, save_version FROM characters ORDER BY id;"
                   "SELECT * FROM wallets ORDER BY character_id;"
                   "SELECT * FROM item_stacks ORDER BY character_id, item_key;"
-                  "SELECT * FROM battle_rewards ORDER BY result_id, character_id;"
+                  "SELECT * FROM room_reward_results ORDER BY id;"
+                  "SELECT * FROM room_reward_receipts ORDER BY result_id, character_id;"
+                  "SELECT * FROM reward_outbox ORDER BY result_id;"
                   "SELECT * FROM exploration_drops ORDER BY id;"
                   "SELECT * FROM world_states ORDER BY id;"
                   "SELECT * FROM farm_actions ORDER BY id;"
@@ -659,7 +628,8 @@ def check_backup_restore(mysql_bin: Path, directory: Path) -> None:
                   "SELECT * FROM platform_purchases ORDER BY provider_key, order_id;"
                   "SELECT * FROM asset_ledger ORDER BY id;"
                   "SELECT * FROM operator_grants ORDER BY id;"
-                  "SELECT version_id, is_applied FROM goose_db_version ORDER BY id;")
+                  "SELECT version_id, is_applied FROM goose_db_version ORDER BY id;"
+                  "SELECT version_id, is_applied FROM game_schema_version ORDER BY id;")
     original = subprocess.check_output([*options, "astra_test", "--execute", statements], timeout=10)
     restored = subprocess.check_output([*options, "astra_restored", "--execute", statements], timeout=10)
     if restored != original:
@@ -785,7 +755,7 @@ def run_tests(mysql_bin: Path, packages: list[str], directory: Path, test_client
             env["ASTRA_CLIENT_TEST_DLL"] = str(client_out / "Astra.Network.Tests.dll")
         result = subprocess.run(["go", "test", "-count=1", *packages], cwd=SERVER, env=env).returncode
         if result == 0 and cluster:
-            check_cluster(directory, native, env, godot, certified, openssl, mysql_bin)
+            check_cluster(directory, native, env, godot, certified, openssl)
         if result == 0 and soak:
             check_expedition_soak(directory, native, env, soak)
         if result == 0 and drop_journal:
@@ -806,7 +776,7 @@ def main() -> int:
     parser.add_argument("--tls-openssl", type=Path, help="OpenSSL executable for the optional HTTPS certificate fixture")
     parser.add_argument("--expedition-soak", type=int, metavar="SECONDS", help="run the eight-player UDP expedition for at least 30 seconds")
     parser.add_argument("--drop-journal", action="store_true", help="block personal drop writes, kill the game process, and recover through real SDK sessions")
-    parser.add_argument("packages", nargs="*", default=["./..."])
+    parser.add_argument("packages", nargs="*", default=["./...", "github.com/kiroeko/astra-wanderer/server/platform/..."])
     args = parser.parse_args()
     if args.expedition_soak is not None and args.expedition_soak < 30:
         parser.error("--expedition-soak requires at least 30 seconds")

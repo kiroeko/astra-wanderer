@@ -1,0 +1,277 @@
+package backend
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"slices"
+	"time"
+)
+
+type ItemStack struct {
+	Key      string `json:"key"`
+	Quantity int64  `json:"quantity"`
+}
+
+type Payout struct {
+	Gold int64     `json:"gold"`
+	Item ItemStack `json:"item"`
+}
+
+func (p Payout) Validate() error {
+	if p.Gold < 0 || p.Gold > 1_000_000 || p.Item.Quantity < 0 || p.Item.Quantity > 1_000_000 ||
+		p.Item.Quantity == 0 && (p.Item.Key != "" || p.Gold == 0) || p.Item.Quantity > 0 && !ValidKey(p.Item.Key, 64) {
+		return ErrInvalid
+	}
+	return nil
+}
+
+type Inventory struct {
+	Gold  int64       `json:"gold"`
+	Items []ItemStack `json:"items"`
+}
+
+type economyReader interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
+// RoomReward describes one game-defined payout to its recipients. ID identifies
+// the same intent across retries. Source labels the asset ledger; an empty
+// NotificationKind suppresses inbox delivery. CountWin opts into ranking.
+type RoomReward struct {
+	ID               string    `json:"id"`
+	Source           string    `json:"source"`
+	NotificationKind string    `json:"notification_kind,omitempty"`
+	CountWin         bool      `json:"count_win"`
+	Room             string    `json:"room"`
+	Epoch            uint64    `json:"epoch"`
+	Tick             uint64    `json:"tick"`
+	Mode             string    `json:"mode"`
+	Characters       []string  `json:"characters"`
+	Gold             int64     `json:"gold"`
+	Item             ItemStack `json:"item"`
+	OccurredAt       time.Time `json:"occurred_at"`
+}
+
+type RewardReceipt struct {
+	ResultID string    `json:"result_id"`
+	Mode     string    `json:"mode"`
+	Gold     int64     `json:"gold"`
+	Item     ItemStack `json:"item"`
+	At       time.Time `json:"at"`
+}
+
+func (result RoomReward) normalized() (RoomReward, error) {
+	result.OccurredAt = result.OccurredAt.UTC().Truncate(time.Microsecond)
+	result.Characters = slices.Clone(result.Characters)
+	slices.Sort(result.Characters)
+	// The longest notification key is "reward/" + ID + "/" + a 64-byte character key.
+	if !ValidKey(result.ID, 118) || !ValidKey(result.Source, 16) ||
+		result.NotificationKind != "" && !ValidKey(result.NotificationKind, 32) ||
+		!ValidKey(result.Room, 64) || !ValidKey(result.Mode, 64) || result.Epoch == 0 || result.Tick == 0 || result.OccurredAt.IsZero() ||
+		len(result.Characters) == 0 || len(result.Characters) > 64 || (Payout{Gold: result.Gold, Item: result.Item}).Validate() != nil {
+		return RoomReward{}, ErrInvalid
+	}
+	for index, id := range result.Characters {
+		if !ValidKey(id, 64) || index > 0 && id == result.Characters[index-1] {
+			return RoomReward{}, ErrInvalid
+		}
+	}
+	return result, nil
+}
+
+func (s *Store) ApplyRoomReward(ctx context.Context, result RoomReward) error {
+	result, err := result.normalized()
+	if err != nil {
+		return err
+	}
+	encoded, err := json.Marshal(result)
+	if err != nil {
+		return err
+	}
+	digest := sha256.Sum256(encoded)
+	key := result.ID
+	_, err = InTx(ctx, s, func(tx *sql.Tx) (struct{}, error) {
+		_, err := tx.ExecContext(ctx, `INSERT INTO room_reward_results (id, room_id, room_epoch, tick, mode_key, digest)
+			VALUES (?, ?, ?, ?, ?, ?)`, key, result.Room, result.Epoch, result.Tick, result.Mode, digest[:])
+		if errors.Is(DuplicateRecord(err), ErrConflict) {
+			var previous []byte
+			if err := tx.QueryRowContext(ctx, `SELECT digest FROM room_reward_results WHERE id = ?`, key).Scan(&previous); err != nil {
+				return struct{}{}, err
+			}
+			if !bytes.Equal(previous, digest[:]) {
+				return struct{}{}, ErrConflict
+			}
+			return struct{}{}, nil
+		}
+		if err != nil {
+			return struct{}{}, err
+		}
+		var tournaments []string
+		var season string
+		if result.CountWin {
+			tournaments, err = eligibleTournaments(ctx, tx, result.Mode, result.OccurredAt)
+			if err != nil {
+				return struct{}{}, err
+			}
+			err = tx.QueryRowContext(ctx, `SELECT id FROM seasons WHERE mode_key = ? AND starts_at <= ? AND ends_at > ?`,
+				result.Mode, result.OccurredAt, result.OccurredAt).Scan(&season)
+			if err != nil && !IsMissing(err) {
+				return struct{}{}, err
+			}
+		}
+		if err := lockCharacters(ctx, tx, result.Characters); err != nil {
+			return struct{}{}, err
+		}
+		for _, id := range result.Characters {
+			if err := addGold(ctx, tx, id, result.Gold); err != nil {
+				return struct{}{}, err
+			}
+			if result.Item.Quantity > 0 {
+				if err := AddItem(ctx, tx, id, result.Item); err != nil {
+					return struct{}{}, err
+				}
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT INTO room_reward_receipts (result_id, character_id, gold, item_key, quantity)
+				VALUES (?, ?, ?, ?, ?)`, key, id, result.Gold, result.Item.Key, result.Item.Quantity); err != nil {
+				return struct{}{}, err
+			}
+			if err := RecordAssets(ctx, tx, id, result.Source, key, result.Gold, result.Item); err != nil {
+				return struct{}{}, err
+			}
+			if result.CountWin {
+				if err := addRankedWin(ctx, tx, result.Mode, season, id); err != nil {
+					return struct{}{}, err
+				}
+				for _, tournament := range tournaments {
+					if err := tournamentWin(ctx, tx, tournament, id, result.OccurredAt); err != nil {
+						return struct{}{}, err
+					}
+				}
+			}
+			if result.NotificationKind == "" {
+				continue
+			}
+			var account string
+			if err := tx.QueryRowContext(ctx, `SELECT account_id FROM characters WHERE id = ?`, id).Scan(&account); err != nil {
+				return struct{}{}, err
+			}
+			if err := notify(ctx, tx, account, "reward/"+key+"/"+id, result.NotificationKind,
+				map[string]any{"character_id": id, "result_id": key, "gold": result.Gold, "item": result.Item}); err != nil {
+				return struct{}{}, err
+			}
+		}
+		return struct{}{}, nil
+	})
+	return err
+}
+
+func (s *Store) Inventory(ctx context.Context, account, character string) (Inventory, error) {
+	if err := s.ownsCharacter(ctx, account, character); err != nil {
+		return Inventory{}, err
+	}
+	// A consistent snapshot keeps wallet and item balances in the same trade revision.
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	if err != nil {
+		return Inventory{}, err
+	}
+	defer tx.Rollback()
+	bag, err := readInventory(ctx, tx, character)
+	if err != nil {
+		return Inventory{}, err
+	}
+	return bag, tx.Commit()
+}
+
+func readInventory(ctx context.Context, query economyReader, character string) (Inventory, error) {
+	bag := Inventory{Items: make([]ItemStack, 0)}
+	err := query.QueryRowContext(ctx, `SELECT gold FROM wallets WHERE character_id = ?`, character).Scan(&bag.Gold)
+	if err != nil && !IsMissing(err) {
+		return Inventory{}, err
+	}
+	rows, err := query.QueryContext(ctx, `SELECT item_key, quantity FROM item_stacks WHERE character_id = ? AND quantity > 0 ORDER BY item_key`, character)
+	if err != nil {
+		return Inventory{}, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var stack ItemStack
+		if err := rows.Scan(&stack.Key, &stack.Quantity); err != nil {
+			return Inventory{}, err
+		}
+		bag.Items = append(bag.Items, stack)
+	}
+	if err := rows.Err(); err != nil {
+		return Inventory{}, err
+	}
+	return bag, nil
+}
+
+func (s *Store) RewardReceipts(ctx context.Context, account, character string) ([]RewardReceipt, error) {
+	if err := s.ownsCharacter(ctx, account, character); err != nil {
+		return nil, err
+	}
+	return readRewardReceipts(ctx, s.db, character)
+}
+
+func readRewardReceipts(ctx context.Context, query economyReader, character string) ([]RewardReceipt, error) {
+	rows, err := query.QueryContext(ctx, `SELECT b.id, b.mode_key, r.gold, r.item_key, r.quantity, b.committed_at
+		FROM room_reward_receipts r JOIN room_reward_results b ON r.result_id = b.id WHERE character_id = ?
+		ORDER BY b.committed_at DESC, b.id DESC LIMIT 50`, character)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := make([]RewardReceipt, 0)
+	for rows.Next() {
+		var reward RewardReceipt
+		if err := rows.Scan(&reward.ResultID, &reward.Mode, &reward.Gold, &reward.Item.Key, &reward.Item.Quantity, &reward.At); err != nil {
+			return nil, err
+		}
+		result = append(result, reward)
+	}
+	return result, rows.Err()
+}
+
+func (s *Store) ownsCharacter(ctx context.Context, account, character string) error {
+	var id string
+	err := s.db.QueryRowContext(ctx, `SELECT id FROM characters WHERE account_id = ? AND id = ?`, account, character).Scan(&id)
+	if IsMissing(err) {
+		return ErrNotFound
+	}
+	return err
+}
+
+// Every economy transaction locks participating characters in ID order before
+// changing any wallet or item. This also covers creating the first balance row.
+func lockCharacters(ctx context.Context, tx *sql.Tx, ids []string) error {
+	for _, id := range ids {
+		var locked string
+		if err := tx.QueryRowContext(ctx, `SELECT id FROM characters WHERE id = ? FOR UPDATE`, id).Scan(&locked); err != nil {
+			if IsMissing(err) {
+				return ErrNotFound
+			}
+			return err
+		}
+	}
+	return nil
+}
+
+func addGold(ctx context.Context, tx *sql.Tx, id string, amount int64) error {
+	if amount == 0 {
+		return nil
+	}
+	_, err := tx.ExecContext(ctx, `INSERT INTO wallets (character_id, gold) VALUES (?, ?) ON DUPLICATE KEY UPDATE gold = gold + ?`,
+		id, amount, amount)
+	return err
+}
+
+func AddItem(ctx context.Context, tx *sql.Tx, id string, item ItemStack) error {
+	_, err := tx.ExecContext(ctx, `INSERT INTO item_stacks (character_id, item_key, quantity) VALUES (?, ?, ?)
+		ON DUPLICATE KEY UPDATE quantity = quantity + ?`, id, item.Key, item.Quantity, item.Quantity)
+	return err
+}

@@ -1,3 +1,0 @@
-{"Version":1,"Config":{"TicksPerSecond":30,"MoveIntervalTicks":2,"SnapshotIntervalTicks":3,"MoveTimeoutTicks":12,"ResumeTicks":900,"RewindTicks":18,"MaxActionAgeTicks":60,"MaxActionLeadTicks":12,"MaxPlayers":8,"MaxActors":64,"MaxEventsPerTick":64,"InboxSize":512,"PeerInboxSize":32,"ReliableQueueSize":128,"ResultHistorySize":128,"InputQueueSize":32,"InputsPerTick":1,"MaxViewExtrapolationTicks":2},"Initial":null,"Digest":"edf0e015c15075a38881f1a02518c72e07b1c032eb6f69fd0d68457ac47c02a2","Ruleset":"arena/v1"}
-{"Input":{"Tick":1,"Seats":[{"Actor":7,"Join":true}],"Players":[{"Actor":7,"Move":{"X":0,"Z":0}}],"Commands":[{"Actor":7,"Sequence":1,"Kind":2,"ViewTick":0,"Payload":null}]},"Digest":"a533bf1c6f7b83e43e0388cc087555c72f6be20841694a6c8d249c469065fd2e"}
-{"End":1}

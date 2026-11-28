@@ -1,6 +1,6 @@
 # 持久化数据协议 v1
 
-Go 用 `database/sql` 读取和写入 MySQL。Goose 记录已执行版本，迁移命令在操作期间持有当前数据库的连接级锁。服务启动时检查版本和所需索引表。已有 v1 开发库更新代码后，执行 `go run ./cmd/astra migrate` 可补建此次新增的存档索引表，原有角色存档和 v1 版本记录保留。首次公开部署后，结构和数据变动通过后续编号迁移应用。[版本化 SQL](../../server/backend/migrations/)
+Go 通过 `database/sql` 访问 MySQL。`astra migrate` 先安装平台表并校验 `goose_db_version`，再安装玩法表并校验 `game_schema_version`。两组迁移分别持有同一数据库的连接级锁。正式宿主启动时只读校验两组结构。开发阶段直接更新 v1 建表 SQL，结构变化时在新开发库执行迁移。[平台建表 SQL](../../server/platform/backend/migrations/) · [玩法建表 SQL](../../server/game/migrations/)
 
 角色行的 `save_data` 是以下形式的 JSON 对象。
 
@@ -36,23 +36,36 @@ MySQL 的 `save_version` 和 HTTP 的 `revision` 是同一个并发修订号。�
 {
   "format_version": 1,
   "data": {
-    "Room": "arena-room-id",
-    "Epoch": 42,
-    "Tick": 180,
-    "Mode": "arena",
-    "Characters": ["character-id"],
-    "Gold": 25,
-    "Item": {"key": "arena-medal", "quantity": 1},
-    "OccurredAt": "2026-11-28T00:00:00Z"
+    "id": "arena-room-id.000000000000002a.180",
+    "source": "battle",
+    "notification_kind": "battle_reward",
+    "count_win": true,
+    "room": "arena-room-id",
+    "epoch": 42,
+    "tick": 180,
+    "mode": "arena",
+    "characters": [
+      "character-id"
+    ],
+    "gold": 25,
+    "item": {
+      "key": "arena-medal",
+      "quantity": 1
+    },
+    "occurred_at": "2026-11-28T00:00:00Z"
   }
 }
 ```
 
-`Epoch` 和 `Tick` 使用无符号 64 位整数。转换工具需要保持其整数精度。`OccurredAt` 用 UTC 的 RFC 3339 时间，精度为微秒。结果 ID 固定为 `room/epoch/tick`，其中 epoch 为 16 位十六进制。进入 MySQL 的奖励任务可以跨进程重试，由原结果 ID 和内容摘要校验收据。事务提交后的收据代表发奖成功。
+`epoch` 和 `tick` 为无符号 64 位整数，转换工具需要保持整数精度。`occurred_at` 是微秒精度的 UTC RFC 3339 时间。奖励 ID 最长 118 个字节，可使用 ASCII 字母、数字、下划线、连字符或点。演练将房间 ID、16 位十六进制 epoch 和十进制 tick 以点分隔形成这个 ID。
+
+玩法提交 `RoomReward` 时给出稳定的奖励 ID、房间、epoch、tick、模式、发生时刻和收件角色。玩法选择金币和道具、账本来源、通知类型及是否记胜。通知类型留空可静默发放。演练将同一次击倒归成一笔奖励，使用 `battle` 账本来源、`battle_reward` 通知，并为各获奖者记一次胜场。
+
+`reward_outbox` 持久保存完整 v1 意图。相同 ID 和内容可以重试，同 ID 的资产、收件人或记分策略不一致时返回冲突。结算在一个 MySQL 事务内写入 `room_reward_results`、各人的 `room_reward_receipts`、余额和流水，并按意图写入榜单与收件箱。赛事结束等待相应模式与时段内待记胜的意图，普通资产发放积压期间仍可关账。[奖励结算](../../server/platform/backend/economy.go) · [演练的奖励规则](../../server/game/arena_rewards.go)
 
 资产流水 `asset_ledger` 和余额变动同事务提交。每条流水包含角色、来源、收据、金币与物品的有符号增量。来源为战斗时关联战斗结果，来源为交易时双方各有一条流水，来源为补发时关联 `operator_grants`。补发以角色和工单为唯一键，同时保存管理员、原因和原始发放内容。运营详情在同一数据库快照中读取存档、资产与收据。分页流水的 ID 在 JSON 中以十进制字符串传递。
 
-探索地图配置以 [`layouts.json`](../../server/gameplay/exploration/layouts.json) 的 v1 结构为准。边界、障碍、守卫、营地与传送门都使用整数逻辑坐标，每格 1000 单位。地图边界和障碍矩形包含最小及最大坐标。每张地图最多配置 8 个席位、12 名守卫和 32 个障碍矩形。传送门的 `arrival` 位于目标地图，入口与落点须可通行。子地图声明 `parent`，回程门指向该父地图。
+探索地图配置以 [`layouts.json`](../../server/game/exploration/layouts.json) 的 v1 结构为准。边界、障碍、守卫、营地与传送门都使用整数逻辑坐标，每格 1000 单位。地图边界和障碍矩形包含最小及最大坐标。每张地图最多配置 8 个席位、12 名守卫和 32 个障碍矩形。传送门的 `arrival` 位于目标地图，入口与落点须可通行。子地图声明 `parent`，回程门指向该父地图。
 
 每张探索地图可配置 `"record_grid": {"cell_size": 8000, "radius": 1}`。默认每个订阅格边长为 8 个地图格，玩家订阅以自己为中心的 3 × 3 个订阅格。`radius` 按订阅格计，允许 0 到 8。格子向负坐标方向延伸。`Space` 区分独立的网络空间，一个空间内的区块可以包含多个高度。传送交互同时检查门是否在玩家的订阅格内、玩家是否进入门的交互半径。若只订阅本格（`radius: 0`），走过格线才会发现和使用另一格的门。默认配置会提前订阅相邻格。[区块、空间与高度](../network/OPEN_WORLD_AOI.md#区块空间与高度)
 

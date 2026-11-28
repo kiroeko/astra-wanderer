@@ -1,0 +1,55 @@
+package exploration
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/netcode"
+)
+
+func TestLargePortalCatalogStaysOutOfAdmission(t *testing.T) {
+	layouts, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	forest := &layouts[0]
+	prototype := forest.Portals[0]
+	for i := range 5000 {
+		portal := prototype
+		portal.Key = fmt.Sprintf("door-%04d", i)
+		portal.Position = Point{X: int32(i%100)*90 - 15_000, Z: int32(i/100)*90 + 10_000}
+		forest.Portals = append(forest.Portals, portal)
+	}
+	forest.RecordGrid = &netcode.RecordGrid{CellSize: 2000, Radius: 2}
+	data, err := json.Marshal(map[string]any{"format_version": 1, "maps": layouts})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "layouts.json")
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := loaded[0]
+	public, err := json.Marshal(m.View())
+	if err != nil || bytes.Contains(public, []byte("portals")) || len(public) > 1024 {
+		t.Fatalf("public admission unexpectedly contains a portal catalog (%d bytes): %v", len(public), err)
+	}
+	records, err := m.PortalRecords()
+	if err != nil || len(records) != 5001 || *m.RecordGrid != forest.InterestGrid() {
+		t.Fatalf("lost regional catalog or grid: %d portals, %v", len(records), err)
+	}
+	last := records[len(records)-1]
+	portal, found := m.Portal("door-4999")
+	if !found || last.X != portal.Position.X || last.Z != portal.Position.Z ||
+		!bytes.Contains(last.Record.Data, []byte(portal.Key)) || bytes.Contains(last.Record.Data, []byte("arrival")) {
+		t.Fatalf("wrong public or authoritative portal: %+v %s", portal, last.Record.Data)
+	}
+}

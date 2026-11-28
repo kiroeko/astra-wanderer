@@ -10,11 +10,9 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"sync"
 
-	"github.com/kiroeko/astra-wanderer/server/gameplay/farm"
-	"github.com/kiroeko/astra-wanderer/server/native"
-	"github.com/kiroeko/astra-wanderer/server/netcode"
+	"github.com/kiroeko/astra-wanderer/server/game/catalog"
+	"github.com/kiroeko/astra-wanderer/server/platform/netcode"
 )
 
 func inspectReplay(args []string) error {
@@ -22,7 +20,6 @@ func inspectReplay(args []string) error {
 	path := flags.String("file", "", "room journal to verify")
 	dll := flags.String("dll", defaultDLLPath(), "native rules library")
 	frames := flags.String("ticks", "", "comma-separated frame ticks to display in the given order")
-	legacy := flags.String("legacy-ruleset", "arena/v1", "rules for unlabelled journals")
 	prefix := flags.Bool("allow-prefix", false, "accept a verified prefix of an interrupted recording")
 	if err := flags.Parse(args); err != nil {
 		return flagResult(err)
@@ -30,27 +27,7 @@ func inspectReplay(args []string) error {
 	if *path == "" || flags.NArg() != 0 {
 		return errors.New("replay requires -file")
 	}
-	load := sync.OnceValues(func() (*native.Library, error) { return native.Load(*dll) })
-	nativeWorld := func(create func(*native.Library, []byte) (netcode.World, error)) netcode.WorldFactory {
-		return func(initial []byte) (netcode.World, error) {
-			lib, err := load()
-			if err != nil {
-				return nil, err
-			}
-			return create(lib, initial)
-		}
-	}
-	rules := netcode.ReplayRulesets{
-		"arena/v1":               nativeWorld((*native.Library).ReplayArenaV1),
-		"expedition/v1":          nativeWorld((*native.Library).ReplayExpeditionV1),
-		native.ArenaRuleset:      nativeWorld((*native.Library).NewArena),
-		native.ExpeditionRuleset: nativeWorld((*native.Library).NewExpedition),
-		farm.ReplayRuleset:       farm.NewWorld,
-	}
-	if rules[*legacy] == nil {
-		return fmt.Errorf("unknown legacy ruleset %q", *legacy)
-	}
-	rules[""] = rules[*legacy]
+	rules := catalog.ReplayRulesets(*dll)
 	file, err := os.Open(*path)
 	if err != nil {
 		return err

@@ -1,0 +1,107 @@
+package backend
+
+import (
+	"context"
+	"database/sql"
+	"database/sql/driver"
+	"embed"
+	"errors"
+	"fmt"
+	"io/fs"
+	"time"
+
+	"github.com/pressly/goose/v3"
+)
+
+const schemaVersion int64 = 1
+
+//go:embed migrations/*.sql
+var migrations embed.FS
+
+// WithSchemaLock serializes schema installation for this database.
+func (s *Store) WithSchemaLock(ctx context.Context, run func() error) (result error) {
+	// Goose checks pending versions before taking its provider lock. MySQL DDL
+	// commits immediately, so guard both that check and the migration itself.
+	lock, err := s.db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if err := lockSchema(ctx, lock); err != nil {
+		return err
+	}
+	defer func() { result = errors.Join(result, unlockSchema(ctx, lock)) }()
+
+	return run()
+}
+
+func (s *Store) Migrate(ctx context.Context) error {
+	return s.WithSchemaLock(ctx, func() error {
+		files, err := fs.Sub(migrations, "migrations")
+		if err != nil {
+			return err
+		}
+		provider, err := goose.NewProvider(goose.DialectMySQL, s.db, files)
+		if err != nil {
+			return err
+		}
+		if _, err := provider.Up(ctx); err != nil {
+			return fmt.Errorf("apply MySQL migrations: %w", err)
+		}
+		return s.CheckSchema(ctx)
+	})
+}
+
+// CheckSchema is read-only so the running game can use a MySQL account with no
+// DDL permissions. Run migrations with a separate provisioning credential.
+func (s *Store) CheckSchema(ctx context.Context) error {
+	var applied sql.NullInt64
+	err := s.db.QueryRowContext(ctx, `SELECT MAX(version_id) FROM goose_db_version WHERE is_applied = TRUE`).Scan(&applied)
+	if err != nil {
+		return fmt.Errorf("check installed schema, run the migrate command first: %w", err)
+	}
+	if !applied.Valid || applied.Int64 != schemaVersion {
+		return fmt.Errorf("database schema is %d, server requires %d", applied.Int64, schemaVersion)
+	}
+	var count int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE()
+		AND table_name IN ('storage_index_scopes', 'storage_index_definitions', 'storage_index_values')`).Scan(&count); err != nil {
+		return err
+	}
+	if count != 3 {
+		return errors.New("database is missing required storage index tables")
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT o.count_win, r.digest, p.character_id
+		FROM reward_outbox o LEFT JOIN room_reward_results r ON o.result_id = r.id
+		LEFT JOIN room_reward_receipts p ON p.result_id = r.id LIMIT 0`)
+	if err != nil {
+		return fmt.Errorf("check room reward schema: %w", err)
+	}
+	return rows.Close()
+}
+
+const schemaLockName = `CONCAT('astra-schema-', LEFT(SHA2(DATABASE(), 256), 40))`
+
+func lockSchema(ctx context.Context, conn *sql.Conn) error {
+	var locked sql.NullInt64
+	if err := conn.QueryRowContext(ctx, `SELECT GET_LOCK(`+schemaLockName+`, 3)`).Scan(&locked); err != nil {
+		return err
+	}
+	if !locked.Valid || locked.Int64 != 1 {
+		return errors.New("another process owns the MySQL migration lock")
+	}
+	return nil
+}
+
+func unlockSchema(ctx context.Context, conn *sql.Conn) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer cancel()
+	var released sql.NullInt64
+	err := conn.QueryRowContext(ctx, `SELECT RELEASE_LOCK(`+schemaLockName+`)`).Scan(&released)
+	if err == nil && released.Valid && released.Int64 == 1 {
+		return nil
+	}
+	// Discard the connection so an uncertain lock cannot return to the pool.
+	conn.Raw(func(any) error { return driver.ErrBadConn })
+	return errors.Join(err, errors.New("release MySQL migration lock"))
+}

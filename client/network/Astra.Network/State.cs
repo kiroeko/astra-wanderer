@@ -150,9 +150,10 @@ internal sealed class SnapshotFrame(ulong tick, ActorState[] actors)
             if (actor.Id <= previous || actor.MoveUnitsPerTick < 0)
                 throw new InvalidDataException("Invalid snapshot actor.");
             previous = actor.Id;
+            var fighter = Gameplay.View.Parser.ParseFrom(actor.Data);
             actors[i] = new ActorState(actor.Id, new(actor.X, actor.Z), actor.Space, actor.MotionRevision,
-                actor.MoveUnitsPerTick, actor.Health, actor.MaxHealth, actor.HitRadius,
-                actor.AttackImpactTick, actor.AttackReadyTick) { Statuses = ReadStatuses(actor, snapshot.Tick) };
+                actor.MoveUnitsPerTick, fighter.Health, fighter.MaxHealth, fighter.HitRadius,
+                fighter.AttackImpactTick, fighter.AttackReadyTick) { Statuses = ReadStatuses(actor, snapshot.Tick) };
         }
         return new SnapshotFrame(snapshot.Tick, actors);
     }

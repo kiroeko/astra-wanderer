@@ -69,46 +69,44 @@ namespace Astra.Network.Wire {
             "cmEubmV0d29yay52MS5SZWNvcmRLZXkSGwoTbGFzdF9pbnB1dF9zZXF1ZW5j",
             "ZRgFIAEoBBISCgpwYXJ0X2luZGV4GAYgASgNEhIKCm1vcmVfcGFydHMYByAB",
             "KAgiPQoETW92ZRINCgVlcG9jaBgBIAEoBBIQCghzZXF1ZW5jZRgCIAEoBBIJ",
-            "CgF4GAMgASgREgkKAXoYBCABKBEinAEKBkFjdGlvbhINCgVlcG9jaBgBIAEo",
+            "CgF4GAMgASgREgkKAXoYBCABKBEiiQEKBkFjdGlvbhINCgVlcG9jaBgBIAEo",
             "BBIQCghzZXF1ZW5jZRgCIAEoBBIMCgRraW5kGAMgASgNEhMKC2lzc3VlZF90",
-            "aWNrGAQgASgEEhEKCXZpZXdfdGljaxgFIAEoBBIPCgdwYXlsb2FkGAYgASgM",
-            "EioKBHZpZXcYByABKAsyHC5hc3RyYS5uZXR3b3JrLnYxLlJlbmRlclZpZXci",
-            "YgoKUmVuZGVyVmlldxIRCglmcm9tX3RpY2sYASABKAQSDwoHdG9fdGljaxgC",
-            "IAEoBBIQCghmcmFjdGlvbhgDIAEoDRIeChZleHRyYXBvbGF0aW9uX2ZyYWN0",
-            "aW9uGAQgASgNIjIKC0FjdG9yU3RhdHVzEgoKAmlkGAEgASgNEhcKD2V4cGly",
-            "ZXNfYXRfdGljaxgCIAEoBCKOAgoFQWN0b3ISCgoCaWQYASABKA0SCQoBeBgC",
-            "IAEoERIJCgF6GAMgASgREg0KBXNwYWNlGAQgASgNEhcKD21vdGlvbl9yZXZp",
-            "c2lvbhgFIAEoDRIbChNtb3ZlX3VuaXRzX3Blcl90aWNrGAYgASgREg4KBmhl",
-            "YWx0aBgHIAEoERISCgptYXhfaGVhbHRoGAggASgREhIKCmhpdF9yYWRpdXMY",
-            "CSABKA0SGgoSYXR0YWNrX2ltcGFjdF90aWNrGAogASgEEhkKEWF0dGFja19y",
-            "ZWFkeV90aWNrGAsgASgEEi8KCHN0YXR1c2VzGAwgAygLMh0uYXN0cmEubmV0",
-            "d29yay52MS5BY3RvclN0YXR1cyKJAQoIU25hcHNob3QSDQoFZXBvY2gYASAB",
-            "KAQSDAoEdGljaxgCIAEoBBIaChJsYXN0X21vdmVfc2VxdWVuY2UYAyABKAQS",
-            "JwoGYWN0b3JzGAQgAygLMhcuYXN0cmEubmV0d29yay52MS5BY3RvchIbChNs",
-            "YXN0X2lucHV0X3NlcXVlbmNlGAUgASgEImkKDEFjdGlvblJlc3VsdBINCgVl",
-            "cG9jaBgBIAEoBBIQCghzZXF1ZW5jZRgCIAEoBBIMCgR0aWNrGAMgASgEEioK",
-            "BGNvZGUYBCABKA4yHC5hc3RyYS5uZXR3b3JrLnYxLlJlc3VsdENvZGUiWgoK",
-            "V29ybGRFdmVudBIMCgRraW5kGAEgASgNEg4KBnNvdXJjZRgCIAEoDRIOCgZ0",
-            "YXJnZXQYAyABKA0SDQoFdmFsdWUYBCABKBESDwoHcGF5bG9hZBgFIAEoDCJS",
-            "CgZFdmVudHMSDQoFZXBvY2gYASABKAQSDAoEdGljaxgCIAEoBBIrCgVpdGVt",
-            "cxgDIAMoCzIcLmFzdHJhLm5ldHdvcmsudjEuV29ybGRFdmVudCIkCgRQaW5n",
-            "Eg0KBWVwb2NoGAEgASgEEg0KBW5vbmNlGAIgASgEIjkKBFBvbmcSDQoFZXBv",
-            "Y2gYASABKAQSDQoFbm9uY2UYAiABKAQSEwoLc2VydmVyX3RpY2sYAyABKAQi",
-            "NgoHRmFpbHVyZRIrCgRjb2RlGAEgASgOMh0uYXN0cmEubmV0d29yay52MS5G",
-            "YWlsdXJlQ29kZSq2AQoKUmVzdWx0Q29kZRIbChdSRVNVTFRfQ09ERV9VTlNQ",
-            "RUNJRklFRBAAEhcKE1JFU1VMVF9DT0RFX0FQUExJRUQQARIYChRSRVNVTFRf",
-            "Q09ERV9SRUpFQ1RFRBACEhcKE1JFU1VMVF9DT0RFX0VYUElSRUQQAxIhCh1S",
-            "RVNVTFRfQ09ERV9BTFJFQURZX1BST0NFU1NFRBAEEhwKGFJFU1VMVF9DT0RF",
-            "X09VVF9PRl9PUkRFUhAFKsQCCgtGYWlsdXJlQ29kZRIcChhGQUlMVVJFX0NP",
-            "REVfVU5TUEVDSUZJRUQQABIZChVGQUlMVVJFX0NPREVfUFJPVE9DT0wQARIf",
-            "ChtGQUlMVVJFX0NPREVfUk9PTV9OT1RfRk9VTkQQAhIdChlGQUlMVVJFX0NP",
-            "REVfVU5BVVRIT1JJWkVEEAMSGgoWRkFJTFVSRV9DT0RFX1JPT01fRlVMTBAE",
-            "Eh8KG0ZBSUxVUkVfQ09ERV9SRVNVTUVfRVhQSVJFRBAFEhsKF0ZBSUxVUkVf",
-            "Q09ERV9PVkVSTE9BREVEEAYSHAoYRkFJTFVSRV9DT0RFX1JPT01fQ0xPU0VE",
-            "EAcSIAocRkFJTFVSRV9DT0RFX0lERU5USVRZX0lOX1VTRRAIEiIKHkZBSUxV",
-            "UkVfQ09ERV9SRUNPUkRfVklFV19MSU1JVBAJQklaMmdpdGh1Yi5jb20va2ly",
-            "b2Vrby9hc3RyYS13YW5kZXJlci9zZXJ2ZXIvd2lyZTt3aXJlqgISQXN0cmEu",
-            "TmV0d29yay5XaXJlYgZwcm90bzM="));
+            "aWNrGAQgASgEEg8KB3BheWxvYWQYBiABKAwSKgoEdmlldxgHIAEoCzIcLmFz",
+            "dHJhLm5ldHdvcmsudjEuUmVuZGVyVmlldyJiCgpSZW5kZXJWaWV3EhEKCWZy",
+            "b21fdGljaxgBIAEoBBIPCgd0b190aWNrGAIgASgEEhAKCGZyYWN0aW9uGAMg",
+            "ASgNEh4KFmV4dHJhcG9sYXRpb25fZnJhY3Rpb24YBCABKA0iMgoLQWN0b3JT",
+            "dGF0dXMSCgoCaWQYASABKA0SFwoPZXhwaXJlc19hdF90aWNrGAIgASgEIq0B",
+            "CgVBY3RvchIKCgJpZBgBIAEoDRIJCgF4GAIgASgREgkKAXoYAyABKBESDQoF",
+            "c3BhY2UYBCABKA0SFwoPbW90aW9uX3JldmlzaW9uGAUgASgNEhsKE21vdmVf",
+            "dW5pdHNfcGVyX3RpY2sYBiABKBESDAoEZGF0YRgHIAEoDBIvCghzdGF0dXNl",
+            "cxgMIAMoCzIdLmFzdHJhLm5ldHdvcmsudjEuQWN0b3JTdGF0dXMiiQEKCFNu",
+            "YXBzaG90Eg0KBWVwb2NoGAEgASgEEgwKBHRpY2sYAiABKAQSGgoSbGFzdF9t",
+            "b3ZlX3NlcXVlbmNlGAMgASgEEicKBmFjdG9ycxgEIAMoCzIXLmFzdHJhLm5l",
+            "dHdvcmsudjEuQWN0b3ISGwoTbGFzdF9pbnB1dF9zZXF1ZW5jZRgFIAEoBCJp",
+            "CgxBY3Rpb25SZXN1bHQSDQoFZXBvY2gYASABKAQSEAoIc2VxdWVuY2UYAiAB",
+            "KAQSDAoEdGljaxgDIAEoBBIqCgRjb2RlGAQgASgOMhwuYXN0cmEubmV0d29y",
+            "ay52MS5SZXN1bHRDb2RlIloKCldvcmxkRXZlbnQSDAoEa2luZBgBIAEoDRIO",
+            "CgZzb3VyY2UYAiABKA0SDgoGdGFyZ2V0GAMgASgNEg0KBXZhbHVlGAQgASgR",
+            "Eg8KB3BheWxvYWQYBSABKAwiUgoGRXZlbnRzEg0KBWVwb2NoGAEgASgEEgwK",
+            "BHRpY2sYAiABKAQSKwoFaXRlbXMYAyADKAsyHC5hc3RyYS5uZXR3b3JrLnYx",
+            "LldvcmxkRXZlbnQiJAoEUGluZxINCgVlcG9jaBgBIAEoBBINCgVub25jZRgC",
+            "IAEoBCI5CgRQb25nEg0KBWVwb2NoGAEgASgEEg0KBW5vbmNlGAIgASgEEhMK",
+            "C3NlcnZlcl90aWNrGAMgASgEIjYKB0ZhaWx1cmUSKwoEY29kZRgBIAEoDjId",
+            "LmFzdHJhLm5ldHdvcmsudjEuRmFpbHVyZUNvZGUqtgEKClJlc3VsdENvZGUS",
+            "GwoXUkVTVUxUX0NPREVfVU5TUEVDSUZJRUQQABIXChNSRVNVTFRfQ09ERV9B",
+            "UFBMSUVEEAESGAoUUkVTVUxUX0NPREVfUkVKRUNURUQQAhIXChNSRVNVTFRf",
+            "Q09ERV9FWFBJUkVEEAMSIQodUkVTVUxUX0NPREVfQUxSRUFEWV9QUk9DRVNT",
+            "RUQQBBIcChhSRVNVTFRfQ09ERV9PVVRfT0ZfT1JERVIQBSrEAgoLRmFpbHVy",
+            "ZUNvZGUSHAoYRkFJTFVSRV9DT0RFX1VOU1BFQ0lGSUVEEAASGQoVRkFJTFVS",
+            "RV9DT0RFX1BST1RPQ09MEAESHwobRkFJTFVSRV9DT0RFX1JPT01fTk9UX0ZP",
+            "VU5EEAISHQoZRkFJTFVSRV9DT0RFX1VOQVVUSE9SSVpFRBADEhoKFkZBSUxV",
+            "UkVfQ09ERV9ST09NX0ZVTEwQBBIfChtGQUlMVVJFX0NPREVfUkVTVU1FX0VY",
+            "UElSRUQQBRIbChdGQUlMVVJFX0NPREVfT1ZFUkxPQURFRBAGEhwKGEZBSUxV",
+            "UkVfQ09ERV9ST09NX0NMT1NFRBAHEiAKHEZBSUxVUkVfQ09ERV9JREVOVElU",
+            "WV9JTl9VU0UQCBIiCh5GQUlMVVJFX0NPREVfUkVDT1JEX1ZJRVdfTElNSVQQ",
+            "CUJSWjtnaXRodWIuY29tL2tpcm9la28vYXN0cmEtd2FuZGVyZXIvc2VydmVy",
+            "L3BsYXRmb3JtL3dpcmU7d2lyZaoCEkFzdHJhLk5ldHdvcmsuV2lyZWIGcHJv",
+            "dG8z"));
       descriptor = pbr::FileDescriptor.FromGeneratedCode(descriptorData,
           new pbr::FileDescriptor[] { },
           new pbr::GeneratedClrTypeInfo(new[] {typeof(global::Astra.Network.Wire.ResultCode), typeof(global::Astra.Network.Wire.FailureCode), }, null, new pbr::GeneratedClrTypeInfo[] {
@@ -123,10 +121,10 @@ namespace Astra.Network.Wire {
             new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Wire.StateRecord), global::Astra.Network.Wire.StateRecord.Parser, new[]{ "Key", "Data" }, null, null, null, null),
             new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Wire.RecordPatch), global::Astra.Network.Wire.RecordPatch.Parser, new[]{ "Epoch", "Tick", "Upserts", "Removed", "LastInputSequence", "PartIndex", "MoreParts" }, null, null, null, null),
             new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Wire.Move), global::Astra.Network.Wire.Move.Parser, new[]{ "Epoch", "Sequence", "X", "Z" }, null, null, null, null),
-            new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Wire.Action), global::Astra.Network.Wire.Action.Parser, new[]{ "Epoch", "Sequence", "Kind", "IssuedTick", "ViewTick", "Payload", "View" }, null, null, null, null),
+            new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Wire.Action), global::Astra.Network.Wire.Action.Parser, new[]{ "Epoch", "Sequence", "Kind", "IssuedTick", "Payload", "View" }, null, null, null, null),
             new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Wire.RenderView), global::Astra.Network.Wire.RenderView.Parser, new[]{ "FromTick", "ToTick", "Fraction", "ExtrapolationFraction" }, null, null, null, null),
             new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Wire.ActorStatus), global::Astra.Network.Wire.ActorStatus.Parser, new[]{ "Id", "ExpiresAtTick" }, null, null, null, null),
-            new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Wire.Actor), global::Astra.Network.Wire.Actor.Parser, new[]{ "Id", "X", "Z", "Space", "MotionRevision", "MoveUnitsPerTick", "Health", "MaxHealth", "HitRadius", "AttackImpactTick", "AttackReadyTick", "Statuses" }, null, null, null, null),
+            new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Wire.Actor), global::Astra.Network.Wire.Actor.Parser, new[]{ "Id", "X", "Z", "Space", "MotionRevision", "MoveUnitsPerTick", "Data", "Statuses" }, null, null, null, null),
             new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Wire.Snapshot), global::Astra.Network.Wire.Snapshot.Parser, new[]{ "Epoch", "Tick", "LastMoveSequence", "Actors", "LastInputSequence" }, null, null, null, null),
             new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Wire.ActionResult), global::Astra.Network.Wire.ActionResult.Parser, new[]{ "Epoch", "Sequence", "Tick", "Code" }, null, null, null, null),
             new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Wire.WorldEvent), global::Astra.Network.Wire.WorldEvent.Parser, new[]{ "Kind", "Source", "Target", "Value", "Payload" }, null, null, null, null),
@@ -4292,7 +4290,6 @@ namespace Astra.Network.Wire {
       sequence_ = other.sequence_;
       kind_ = other.kind_;
       issuedTick_ = other.issuedTick_;
-      viewTick_ = other.viewTick_;
       payload_ = other.payload_;
       view_ = other.view_ != null ? other.view_.Clone() : null;
       _unknownFields = pb::UnknownFieldSet.Clone(other._unknownFields);
@@ -4352,18 +4349,6 @@ namespace Astra.Network.Wire {
       }
     }
 
-    /// <summary>Field number for the "view_tick" field.</summary>
-    public const int ViewTickFieldNumber = 5;
-    private ulong viewTick_;
-    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
-    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
-    public ulong ViewTick {
-      get { return viewTick_; }
-      set {
-        viewTick_ = value;
-      }
-    }
-
     /// <summary>Field number for the "payload" field.</summary>
     public const int PayloadFieldNumber = 6;
     private pb::ByteString payload_ = pb::ByteString.Empty;
@@ -4407,7 +4392,6 @@ namespace Astra.Network.Wire {
       if (Sequence != other.Sequence) return false;
       if (Kind != other.Kind) return false;
       if (IssuedTick != other.IssuedTick) return false;
-      if (ViewTick != other.ViewTick) return false;
       if (Payload != other.Payload) return false;
       if (!object.Equals(View, other.View)) return false;
       return Equals(_unknownFields, other._unknownFields);
@@ -4421,7 +4405,6 @@ namespace Astra.Network.Wire {
       if (Sequence != 0UL) hash ^= Sequence.GetHashCode();
       if (Kind != 0) hash ^= Kind.GetHashCode();
       if (IssuedTick != 0UL) hash ^= IssuedTick.GetHashCode();
-      if (ViewTick != 0UL) hash ^= ViewTick.GetHashCode();
       if (Payload.Length != 0) hash ^= Payload.GetHashCode();
       if (view_ != null) hash ^= View.GetHashCode();
       if (_unknownFields != null) {
@@ -4458,10 +4441,6 @@ namespace Astra.Network.Wire {
         output.WriteRawTag(32);
         output.WriteUInt64(IssuedTick);
       }
-      if (ViewTick != 0UL) {
-        output.WriteRawTag(40);
-        output.WriteUInt64(ViewTick);
-      }
       if (Payload.Length != 0) {
         output.WriteRawTag(50);
         output.WriteBytes(Payload);
@@ -4496,10 +4475,6 @@ namespace Astra.Network.Wire {
         output.WriteRawTag(32);
         output.WriteUInt64(IssuedTick);
       }
-      if (ViewTick != 0UL) {
-        output.WriteRawTag(40);
-        output.WriteUInt64(ViewTick);
-      }
       if (Payload.Length != 0) {
         output.WriteRawTag(50);
         output.WriteBytes(Payload);
@@ -4530,9 +4505,6 @@ namespace Astra.Network.Wire {
       if (IssuedTick != 0UL) {
         size += 1 + pb::CodedOutputStream.ComputeUInt64Size(IssuedTick);
       }
-      if (ViewTick != 0UL) {
-        size += 1 + pb::CodedOutputStream.ComputeUInt64Size(ViewTick);
-      }
       if (Payload.Length != 0) {
         size += 1 + pb::CodedOutputStream.ComputeBytesSize(Payload);
       }
@@ -4562,9 +4534,6 @@ namespace Astra.Network.Wire {
       }
       if (other.IssuedTick != 0UL) {
         IssuedTick = other.IssuedTick;
-      }
-      if (other.ViewTick != 0UL) {
-        ViewTick = other.ViewTick;
       }
       if (other.Payload.Length != 0) {
         Payload = other.Payload;
@@ -4608,10 +4577,6 @@ namespace Astra.Network.Wire {
           }
           case 32: {
             IssuedTick = input.ReadUInt64();
-            break;
-          }
-          case 40: {
-            ViewTick = input.ReadUInt64();
             break;
           }
           case 50: {
@@ -4658,10 +4623,6 @@ namespace Astra.Network.Wire {
           }
           case 32: {
             IssuedTick = input.ReadUInt64();
-            break;
-          }
-          case 40: {
-            ViewTick = input.ReadUInt64();
             break;
           }
           case 50: {
@@ -5274,11 +5235,7 @@ namespace Astra.Network.Wire {
       space_ = other.space_;
       motionRevision_ = other.motionRevision_;
       moveUnitsPerTick_ = other.moveUnitsPerTick_;
-      health_ = other.health_;
-      maxHealth_ = other.maxHealth_;
-      hitRadius_ = other.hitRadius_;
-      attackImpactTick_ = other.attackImpactTick_;
-      attackReadyTick_ = other.attackReadyTick_;
+      data_ = other.data_;
       statuses_ = other.statuses_.Clone();
       _unknownFields = pb::UnknownFieldSet.Clone(other._unknownFields);
     }
@@ -5361,63 +5318,18 @@ namespace Astra.Network.Wire {
       }
     }
 
-    /// <summary>Field number for the "health" field.</summary>
-    public const int HealthFieldNumber = 7;
-    private int health_;
+    /// <summary>Field number for the "data" field.</summary>
+    public const int DataFieldNumber = 7;
+    private pb::ByteString data_ = pb::ByteString.Empty;
+    /// <summary>
+    /// The mode defines its actor projection; the room transports these bytes unchanged.
+    /// </summary>
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
-    public int Health {
-      get { return health_; }
+    public pb::ByteString Data {
+      get { return data_; }
       set {
-        health_ = value;
-      }
-    }
-
-    /// <summary>Field number for the "max_health" field.</summary>
-    public const int MaxHealthFieldNumber = 8;
-    private int maxHealth_;
-    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
-    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
-    public int MaxHealth {
-      get { return maxHealth_; }
-      set {
-        maxHealth_ = value;
-      }
-    }
-
-    /// <summary>Field number for the "hit_radius" field.</summary>
-    public const int HitRadiusFieldNumber = 9;
-    private uint hitRadius_;
-    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
-    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
-    public uint HitRadius {
-      get { return hitRadius_; }
-      set {
-        hitRadius_ = value;
-      }
-    }
-
-    /// <summary>Field number for the "attack_impact_tick" field.</summary>
-    public const int AttackImpactTickFieldNumber = 10;
-    private ulong attackImpactTick_;
-    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
-    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
-    public ulong AttackImpactTick {
-      get { return attackImpactTick_; }
-      set {
-        attackImpactTick_ = value;
-      }
-    }
-
-    /// <summary>Field number for the "attack_ready_tick" field.</summary>
-    public const int AttackReadyTickFieldNumber = 11;
-    private ulong attackReadyTick_;
-    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
-    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
-    public ulong AttackReadyTick {
-      get { return attackReadyTick_; }
-      set {
-        attackReadyTick_ = value;
+        data_ = pb::ProtoPreconditions.CheckNotNull(value, "value");
       }
     }
 
@@ -5453,11 +5365,7 @@ namespace Astra.Network.Wire {
       if (Space != other.Space) return false;
       if (MotionRevision != other.MotionRevision) return false;
       if (MoveUnitsPerTick != other.MoveUnitsPerTick) return false;
-      if (Health != other.Health) return false;
-      if (MaxHealth != other.MaxHealth) return false;
-      if (HitRadius != other.HitRadius) return false;
-      if (AttackImpactTick != other.AttackImpactTick) return false;
-      if (AttackReadyTick != other.AttackReadyTick) return false;
+      if (Data != other.Data) return false;
       if(!statuses_.Equals(other.statuses_)) return false;
       return Equals(_unknownFields, other._unknownFields);
     }
@@ -5472,11 +5380,7 @@ namespace Astra.Network.Wire {
       if (Space != 0) hash ^= Space.GetHashCode();
       if (MotionRevision != 0) hash ^= MotionRevision.GetHashCode();
       if (MoveUnitsPerTick != 0) hash ^= MoveUnitsPerTick.GetHashCode();
-      if (Health != 0) hash ^= Health.GetHashCode();
-      if (MaxHealth != 0) hash ^= MaxHealth.GetHashCode();
-      if (HitRadius != 0) hash ^= HitRadius.GetHashCode();
-      if (AttackImpactTick != 0UL) hash ^= AttackImpactTick.GetHashCode();
-      if (AttackReadyTick != 0UL) hash ^= AttackReadyTick.GetHashCode();
+      if (Data.Length != 0) hash ^= Data.GetHashCode();
       hash ^= statuses_.GetHashCode();
       if (_unknownFields != null) {
         hash ^= _unknownFields.GetHashCode();
@@ -5520,25 +5424,9 @@ namespace Astra.Network.Wire {
         output.WriteRawTag(48);
         output.WriteSInt32(MoveUnitsPerTick);
       }
-      if (Health != 0) {
-        output.WriteRawTag(56);
-        output.WriteSInt32(Health);
-      }
-      if (MaxHealth != 0) {
-        output.WriteRawTag(64);
-        output.WriteSInt32(MaxHealth);
-      }
-      if (HitRadius != 0) {
-        output.WriteRawTag(72);
-        output.WriteUInt32(HitRadius);
-      }
-      if (AttackImpactTick != 0UL) {
-        output.WriteRawTag(80);
-        output.WriteUInt64(AttackImpactTick);
-      }
-      if (AttackReadyTick != 0UL) {
-        output.WriteRawTag(88);
-        output.WriteUInt64(AttackReadyTick);
+      if (Data.Length != 0) {
+        output.WriteRawTag(58);
+        output.WriteBytes(Data);
       }
       statuses_.WriteTo(output, _repeated_statuses_codec);
       if (_unknownFields != null) {
@@ -5575,25 +5463,9 @@ namespace Astra.Network.Wire {
         output.WriteRawTag(48);
         output.WriteSInt32(MoveUnitsPerTick);
       }
-      if (Health != 0) {
-        output.WriteRawTag(56);
-        output.WriteSInt32(Health);
-      }
-      if (MaxHealth != 0) {
-        output.WriteRawTag(64);
-        output.WriteSInt32(MaxHealth);
-      }
-      if (HitRadius != 0) {
-        output.WriteRawTag(72);
-        output.WriteUInt32(HitRadius);
-      }
-      if (AttackImpactTick != 0UL) {
-        output.WriteRawTag(80);
-        output.WriteUInt64(AttackImpactTick);
-      }
-      if (AttackReadyTick != 0UL) {
-        output.WriteRawTag(88);
-        output.WriteUInt64(AttackReadyTick);
+      if (Data.Length != 0) {
+        output.WriteRawTag(58);
+        output.WriteBytes(Data);
       }
       statuses_.WriteTo(ref output, _repeated_statuses_codec);
       if (_unknownFields != null) {
@@ -5624,20 +5496,8 @@ namespace Astra.Network.Wire {
       if (MoveUnitsPerTick != 0) {
         size += 1 + pb::CodedOutputStream.ComputeSInt32Size(MoveUnitsPerTick);
       }
-      if (Health != 0) {
-        size += 1 + pb::CodedOutputStream.ComputeSInt32Size(Health);
-      }
-      if (MaxHealth != 0) {
-        size += 1 + pb::CodedOutputStream.ComputeSInt32Size(MaxHealth);
-      }
-      if (HitRadius != 0) {
-        size += 1 + pb::CodedOutputStream.ComputeUInt32Size(HitRadius);
-      }
-      if (AttackImpactTick != 0UL) {
-        size += 1 + pb::CodedOutputStream.ComputeUInt64Size(AttackImpactTick);
-      }
-      if (AttackReadyTick != 0UL) {
-        size += 1 + pb::CodedOutputStream.ComputeUInt64Size(AttackReadyTick);
+      if (Data.Length != 0) {
+        size += 1 + pb::CodedOutputStream.ComputeBytesSize(Data);
       }
       size += statuses_.CalculateSize(_repeated_statuses_codec);
       if (_unknownFields != null) {
@@ -5670,20 +5530,8 @@ namespace Astra.Network.Wire {
       if (other.MoveUnitsPerTick != 0) {
         MoveUnitsPerTick = other.MoveUnitsPerTick;
       }
-      if (other.Health != 0) {
-        Health = other.Health;
-      }
-      if (other.MaxHealth != 0) {
-        MaxHealth = other.MaxHealth;
-      }
-      if (other.HitRadius != 0) {
-        HitRadius = other.HitRadius;
-      }
-      if (other.AttackImpactTick != 0UL) {
-        AttackImpactTick = other.AttackImpactTick;
-      }
-      if (other.AttackReadyTick != 0UL) {
-        AttackReadyTick = other.AttackReadyTick;
+      if (other.Data.Length != 0) {
+        Data = other.Data;
       }
       statuses_.Add(other.statuses_);
       _unknownFields = pb::UnknownFieldSet.MergeFrom(_unknownFields, other._unknownFields);
@@ -5729,24 +5577,8 @@ namespace Astra.Network.Wire {
             MoveUnitsPerTick = input.ReadSInt32();
             break;
           }
-          case 56: {
-            Health = input.ReadSInt32();
-            break;
-          }
-          case 64: {
-            MaxHealth = input.ReadSInt32();
-            break;
-          }
-          case 72: {
-            HitRadius = input.ReadUInt32();
-            break;
-          }
-          case 80: {
-            AttackImpactTick = input.ReadUInt64();
-            break;
-          }
-          case 88: {
-            AttackReadyTick = input.ReadUInt64();
+          case 58: {
+            Data = input.ReadBytes();
             break;
           }
           case 98: {
@@ -5796,24 +5628,8 @@ namespace Astra.Network.Wire {
             MoveUnitsPerTick = input.ReadSInt32();
             break;
           }
-          case 56: {
-            Health = input.ReadSInt32();
-            break;
-          }
-          case 64: {
-            MaxHealth = input.ReadSInt32();
-            break;
-          }
-          case 72: {
-            HitRadius = input.ReadUInt32();
-            break;
-          }
-          case 80: {
-            AttackImpactTick = input.ReadUInt64();
-            break;
-          }
-          case 88: {
-            AttackReadyTick = input.ReadUInt64();
+          case 58: {
+            Data = input.ReadBytes();
             break;
           }
           case 98: {

@@ -1,0 +1,13 @@
+syntax = "proto3";
+
+package astra.game.v1;
+option go_package = "github.com/kiroeko/astra-wanderer/server/game/combat;combat";
+option csharp_namespace = "Astra.Network.Gameplay";
+
+message View {
+  sint32 health = 1;
+  sint32 max_health = 2;
+  uint32 hit_radius = 3;
+  uint64 attack_impact_tick = 4;
+  uint64 attack_ready_tick = 5;
+}

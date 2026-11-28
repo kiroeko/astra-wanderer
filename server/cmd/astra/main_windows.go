@@ -19,11 +19,12 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/kiroeko/astra-wanderer/server/backend"
-	"github.com/kiroeko/astra-wanderer/server/gameplay/exploration"
-	"github.com/kiroeko/astra-wanderer/server/internal/outbox"
-	"github.com/kiroeko/astra-wanderer/server/native"
-	"github.com/kiroeko/astra-wanderer/server/netcode"
+	"github.com/kiroeko/astra-wanderer/server/game"
+	"github.com/kiroeko/astra-wanderer/server/game/native"
+	"github.com/kiroeko/astra-wanderer/server/platform/backend"
+	"github.com/kiroeko/astra-wanderer/server/platform/gns"
+	"github.com/kiroeko/astra-wanderer/server/platform/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/outbox"
 )
 
 func main() {
@@ -75,6 +76,9 @@ func run(args []string, logger *slog.Logger) error {
 		}
 		defer store.Close()
 		if err := store.Migrate(ctx); err != nil {
+			return err
+		}
+		if err := game.Migrate(ctx, store); err != nil {
 			return err
 		}
 		logger.Info("MySQL migrations applied")
@@ -172,14 +176,6 @@ func serve(args []string, logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	layouts, err := exploration.Load(host.ExplorationConfig)
-	if err != nil {
-		return fmt.Errorf("load exploration maps: %w", err)
-	}
-	roomConfigs, err := settings.modeConfigs(layouts)
-	if err != nil {
-		return err
-	}
 	services, err := settings.externalServices(os.LookupEnv)
 	if err != nil {
 		return err
@@ -195,10 +191,17 @@ func serve(args []string, logger *slog.Logger) error {
 	if err := store.CheckSchema(startup); err != nil {
 		return err
 	}
+	if err := game.CheckSchema(startup, store); err != nil {
+		return err
+	}
 	if host.DLL == "" {
 		host.DLL = defaultDLLPath()
 	}
 	library, err := native.Load(host.DLL)
+	if err != nil {
+		return err
+	}
+	sockets, err := gns.Load(host.DLL)
 	if err != nil {
 		return err
 	}
@@ -213,23 +216,23 @@ func serve(args []string, logger *slog.Logger) error {
 			return fmt.Errorf("load UDP certificate authority: %w", err)
 		}
 		udpIdentity = backend.UDPHostIdentity(host.Node)
-		request, err := library.CertificateRequest()
+		request, err := sockets.CertificateRequest()
 		if err != nil {
 			return err
 		}
-		defer library.ClearCredentials()
+		defer sockets.ClearCredentials()
 		refreshUDP = func() error {
 			credentials, err := authority.HostCredentials(request, host.Node)
 			if err != nil {
 				return err
 			}
-			return library.SetCertificate(credentials.Authority, credentials.Certificate)
+			return sockets.SetCertificate(credentials.Authority, credentials.Certificate)
 		}
 		if err := refreshUDP(); err != nil {
 			return err
 		}
 	}
-	transport, err := library.Listen(host.UDP, config.MaxConnections, allowDirect)
+	transport, err := sockets.Listen(host.UDP, config.MaxConnections, allowDirect)
 	if err != nil {
 		return err
 	}
@@ -254,10 +257,11 @@ func serve(args []string, logger *slog.Logger) error {
 		host.PublicAPI = scheme + listener.Addr().String()
 	}
 	rewards := backend.NewRewardQueue(store, time.Duration(host.RewardCommitTimeout))
+	gameService := &game.Service{Store: store, Layouts: settings.catalog.Layouts}
 	effects, err := outbox.Open(host.effectJournalPath(), map[string]outbox.Handler{
-		backend.GuardDropKind: store.PersistGuardDrops,
+		game.GuardDropKind: gameService.PersistGuardDrops,
 	}, time.Duration(host.RewardCommitTimeout), host.EffectJournalMaxPending,
-		outbox.BatchDelivery{Kind: backend.GuardDropKind, Handle: store.PersistGuardDropBatch})
+		outbox.BatchDelivery{Kind: game.GuardDropKind, Handle: gameService.PersistGuardDropBatch})
 	if err != nil {
 		return fmt.Errorf("open durable effect journal: %w", err)
 	}
@@ -266,53 +270,14 @@ func serve(args []string, logger *slog.Logger) error {
 			logger.Error("Close effect journal", "error", err)
 		}
 	}()
-	var modes []backend.Mode
-	if _, enabled := roomConfigs["arena"]; enabled {
-		admit, checkpoint := backend.PositionProgress("arena")
-		payout := settings.Gameplay.victory()
-		modes = append(modes, backend.Mode{Key: "arena", Ranked: true, Labels: []string{"language", "purpose"}, AdmissionData: admit, Checkpoint: checkpoint, Options: netcode.RoomOptions{
-			NewWorld: library.NewArena, Ruleset: native.ArenaRuleset,
-			VisibleActor: func(receiver, other netcode.ActorState) bool { return receiver.Space == other.Space },
-			CommitEvents: rewards.OnDefeat("arena", native.ArenaDefeatedEvent, native.ArenaNPC, payout.Gold, payout.Item),
-		}})
-	}
-	if _, enabled := roomConfigs["farm"]; enabled {
-		modes = append(modes, backend.FarmMode())
-	}
-	for _, layout := range layouts {
-		roomConfig, enabled := roomConfigs[layout.Key]
-		if !enabled {
-			continue
-		}
-		layout.Capacity = roomConfig.MaxPlayers
-		initial, err := layout.RoomInitial()
-		if err != nil {
-			return err
-		}
-		admit, checkpoint := backend.PositionProgress(layout.Key)
-		options := netcode.RoomOptions{Initial: initial, NewWorld: library.NewExpedition, Ruleset: native.ExpeditionRuleset}
-		if layout.Drop != nil {
-			options.CommitEvents = backend.GuardDropCommitter(effects.Submit, native.ArenaDefeatedEvent, *layout.Drop, layout.Key)
-		}
-		modes = append(modes, backend.Mode{Key: layout.Key, Layout: &layout, AdmissionData: admit, Labels: []string{"language", "purpose"},
-			Checkpoint: checkpoint, Options: options})
-	}
+	modes := settings.catalog.Modes(library, rewards, effects)
 	if host.RecordDirectory != "" {
 		if err := os.MkdirAll(host.RecordDirectory, 0700); err != nil {
 			return fmt.Errorf("create replay directory: %w", err)
 		}
-	}
-	for i := range modes {
-		mode := &modes[i]
-		mode.Options.Config = roomConfigs[mode.Key]
-		if host.RecordDirectory != "" {
-			mode.Options.RecordDirectory = host.RecordDirectory
-			mode.Options.RecordQueueSize = 64
-		}
-		if props, ok := settings.MatchmakingProperties[mode.Key]; ok {
-			mode.NumericProperties = props
-		} else if mode.Key == "arena" || mode.Layout != nil {
-			mode.NumericProperties = []string{"pace", "rating"}
+		for i := range modes {
+			modes[i].Options.RecordDirectory = host.RecordDirectory
+			modes[i].Options.RecordQueueSize = 64
 		}
 	}
 	rooms, err := backend.NewRooms(network, backend.Node{
@@ -334,13 +299,9 @@ func serve(args []string, logger *slog.Logger) error {
 			}
 		}()
 	}
-	templates, err := settings.Gameplay.templates()
-	if err != nil {
-		return err
-	}
 	api, err := backend.NewAPI(store, rooms, backend.APIOptions{
 		AdminOrigin: host.AdminOrigin, Logger: logger,
-		Templates: templates,
+		Templates: settings.catalog.Templates,
 		Rewards:   rewards, EffectStats: effects.Stats, PasswordReset: services.resetSender, UDPAuthority: authority, Platforms: services.platforms,
 		Collections: []backend.StorageCollection{
 			{Key: "preferences", ClientWritable: true, Indexes: settings.StorageIndexes["preferences"]},
@@ -351,6 +312,9 @@ func serve(args []string, logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	gameService.Rooms = rooms
+	gameService.RegisterFarmRoutes(api)
+	gameService.RegisterExplorationRoutes(api)
 	server := &http.Server{
 		Handler: api, ReadHeaderTimeout: 4 * time.Second, ReadTimeout: 8 * time.Second,
 		WriteTimeout: 8 * time.Second, IdleTimeout: time.Minute, MaxHeaderBytes: 16 << 10,

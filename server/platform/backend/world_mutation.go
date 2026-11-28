@@ -1,0 +1,67 @@
+package backend
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"slices"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/netcode"
+)
+
+// UpdateMemberWorld serializes the member's operation with seat changes and
+// host reassignment. Domain receipts share the revision's MySQL transaction.
+// A nil replacement republishes the current revision after commit.
+func (r *Rooms) UpdateMemberWorld(ctx context.Context, room, account, character, mode string, mutate func(*sql.Tx, WorldSnapshot) (json.RawMessage, error)) error {
+	if mutate == nil {
+		return ErrInvalid
+	}
+	return r.WithMember(room, account, character, func(member MemberRoom) error {
+		if member.Room.Mode != mode || member.Room.WorldID == "" {
+			return ErrNotFound
+		}
+		return r.updateWorld(ctx, member, mutate)
+	})
+}
+
+func (r *Rooms) updateWorld(ctx context.Context, member MemberRoom, mutate func(*sql.Tx, WorldSnapshot) (json.RawMessage, error)) error {
+	world, err := InTx(ctx, r.store, func(tx *sql.Tx) (WorldSnapshot, error) {
+		if host := r.directory; host != nil {
+			var id string
+			err := tx.QueryRowContext(ctx, `SELECT h.id FROM hosted_rooms r
+				JOIN room_hosts h ON r.host_id = h.id WHERE r.id = ? AND r.world_id = ?
+				AND h.id = ? AND h.incarnation = ? AND h.lease_until > UTC_TIMESTAMP(6) FOR UPDATE`,
+				member.Room.ID, member.Room.WorldID, host.node.ID, host.incarnation).Scan(&id)
+			if IsMissing(err) {
+				return WorldSnapshot{}, errHostUnavailable
+			}
+			if err != nil {
+				return WorldSnapshot{}, err
+			}
+		}
+		world, err := scanWorld(tx.QueryRowContext(ctx, `SELECT `+worldColumns+` FROM world_states WHERE id = ? FOR UPDATE`, member.Room.WorldID))
+		if err != nil {
+			return WorldSnapshot{}, err
+		}
+		input := world
+		input.Data = slices.Clone(world.Data)
+		data, err := mutate(tx, input)
+		if err != nil || data == nil {
+			return world, err
+		}
+		if len(data) > netcode.MaxWorldStateBytes || !json.Valid(data) {
+			return WorldSnapshot{}, ErrInvalid
+		}
+		world.Data, world.Revision = data, world.Revision+1
+		_, err = tx.ExecContext(ctx, `UPDATE world_states SET state_data = ?, revision = ? WHERE id = ?`, world.Data, world.Revision, world.ID)
+		return world, err
+	})
+	if err != nil {
+		return err
+	}
+	if err := member.room.OfferWorldState(world.Revision, world.Data); !errors.Is(err, netcode.ErrRoomClosed) {
+		return err
+	}
+	return nil
+}

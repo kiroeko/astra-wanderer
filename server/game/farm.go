@@ -1,0 +1,141 @@
+package game
+
+import (
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"encoding/json"
+	"net/http"
+	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/game/farm"
+	"github.com/kiroeko/astra-wanderer/server/platform/backend"
+	"github.com/kiroeko/astra-wanderer/server/platform/netcode"
+)
+
+func FarmMode() backend.Mode {
+	return backend.Mode{Key: farm.Mode, Name: "共耕农场", Labels: []string{"language", "purpose"}, Persistent: true, Options: netcode.RoomOptions{
+		Config: netcode.DefaultRoomConfig(), Initial: []byte(`{"plots":{}}`), NewWorld: farm.NewWorld, Ruleset: farm.ReplayRuleset,
+	}}
+}
+
+type farmOperation struct {
+	Character string `json:"character_id"`
+	Operation string `json:"operation"`
+}
+
+type FarmReceipt struct {
+	ID        string             `json:"id"`
+	Operation string             `json:"operation"`
+	Plot      string             `json:"plot"`
+	Revision  uint64             `json:"revision"`
+	Reward    *backend.ItemStack `json:"reward,omitempty"`
+}
+
+var harvestedCrop = backend.ItemStack{Key: "farm-turnip", Quantity: 1}
+
+func (s *Service) RegisterFarmRoutes(a *backend.API) {
+	a.Protect("POST /v1/rooms/{room}/farm/{plot}", func(w http.ResponseWriter, r *http.Request, user backend.Identity) error {
+		room, plot := r.PathValue("room"), r.PathValue("plot")
+		if forwarded, err := a.RouteRoom(w, r, room); forwarded || err != nil {
+			return err
+		}
+		var input farmOperation
+		if err := backend.ReadJSON(w, r, &input); err != nil {
+			return err
+		}
+		receipt, err := s.farmAction(r.Context(), room, user.ID, plot, r.Header.Get("Idempotency-Key"), input)
+		return backend.Respond(w, receipt, err)
+	})
+}
+
+func (s *Service) farmAction(ctx context.Context, room, account, plot, request string, input farmOperation) (FarmReceipt, error) {
+	if !backend.ValidKey(request, 96) || !backend.ValidKey(input.Character, 64) || !farm.ValidPlot(plot) ||
+		input.Operation != "plant" && input.Operation != "harvest" {
+		return FarmReceipt{}, backend.ErrInvalid
+	}
+	var receipt FarmReceipt
+	err := s.Rooms.UpdateMemberWorld(ctx, room, account, input.Character, farm.Mode, func(tx *sql.Tx, world backend.WorldSnapshot) (json.RawMessage, error) {
+		previous, err := previousFarmAction(ctx, tx, world.ID, input.Character, request)
+		if err != nil {
+			return nil, err
+		}
+		if previous.ID != "" {
+			if previous.Operation != input.Operation || previous.Plot != plot {
+				return nil, backend.ErrConflict
+			}
+			receipt = previous
+			return nil, nil
+		}
+		var state json.RawMessage
+		receipt, state, err = applyFarmAction(ctx, tx, world, plot, request, input)
+		return state, err
+	})
+	if err != nil {
+		return FarmReceipt{}, err
+	}
+	return receipt, nil
+}
+
+func previousFarmAction(ctx context.Context, tx *sql.Tx, world, character, request string) (FarmReceipt, error) {
+	var receipt FarmReceipt
+	var reward backend.ItemStack
+	err := tx.QueryRowContext(ctx, `SELECT f.id, f.operation, f.plot, f.revision, COALESCE(l.item_key, ''), COALESCE(l.item_delta, 0)
+		FROM farm_actions f LEFT JOIN asset_ledger l ON l.character_id = f.character_id AND l.source = 'farm' AND l.receipt_id = f.id
+		WHERE f.world_id = ? AND f.character_id = ? AND f.request_id = ?`, world, character, request).
+		Scan(&receipt.ID, &receipt.Operation, &receipt.Plot, &receipt.Revision, &reward.Key, &reward.Quantity)
+	if backend.IsMissing(err) {
+		return FarmReceipt{}, nil
+	}
+	if err == nil && reward.Key != "" {
+		receipt.Reward = &reward
+	}
+	return receipt, err
+}
+
+func applyFarmAction(ctx context.Context, tx *sql.Tx, world backend.WorldSnapshot, plot, request string, input farmOperation) (FarmReceipt, json.RawMessage, error) {
+	state, err := farm.Load(world.Data)
+	if err != nil {
+		return FarmReceipt{}, nil, err
+	}
+	var now time.Time
+	if err := tx.QueryRowContext(ctx, `SELECT UTC_TIMESTAMP(6)`).Scan(&now); err != nil {
+		return FarmReceipt{}, nil, err
+	}
+	crop, occupied := state.Plots[plot]
+	receipt := FarmReceipt{ID: rand.Text(), Operation: input.Operation, Plot: plot, Revision: world.Revision + 1}
+	if input.Operation == "plant" {
+		if occupied {
+			return FarmReceipt{}, nil, backend.ErrConflict
+		}
+		state.Plots[plot] = farm.Crop{Planter: input.Character, ReadyAt: now.Add(farm.GrowTime)}
+	} else {
+		if !occupied {
+			return FarmReceipt{}, nil, backend.ErrConflict
+		}
+		if crop.Planter != input.Character {
+			return FarmReceipt{}, nil, backend.ErrForbidden
+		}
+		if now.Before(crop.ReadyAt) {
+			return FarmReceipt{}, nil, backend.ErrConflict
+		}
+		delete(state.Plots, plot)
+		reward := harvestedCrop
+		receipt.Reward = &reward
+		if err := backend.AddItem(ctx, tx, input.Character, reward); err != nil {
+			return FarmReceipt{}, nil, err
+		}
+		if err := backend.RecordAssets(ctx, tx, input.Character, "farm", receipt.ID, 0, reward); err != nil {
+			return FarmReceipt{}, nil, err
+		}
+	}
+	data, err := json.Marshal(state)
+	if err != nil {
+		return FarmReceipt{}, nil, err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO farm_actions (id, world_id, character_id, request_id, operation, plot, revision)
+		VALUES (?, ?, ?, ?, ?, ?, ?)`, receipt.ID, world.ID, input.Character, request, input.Operation, plot, receipt.Revision); err != nil {
+		return FarmReceipt{}, nil, err
+	}
+	return receipt, data, nil
+}

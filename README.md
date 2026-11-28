@@ -6,6 +6,7 @@ Astra Wanderer 是一个开发中的 2D 开放世界多人角色扮演游戏。�
 
 - **本地试玩**　准备 Godot .NET、构建原生库、启动两个窗口或导出 Windows 试玩包。[构建环境](docs/server/README.md#windows-x64-构建) · [试玩与导出](docs/client/README.md)
 - **配置服务器**　在 `server/configs/config.local.json` 选择数据库、启用的玩法、创角模板、奖励与房间频率。运行 `go -C server run ./cmd/astra check-config` 可在开服前查看实际设置。[启动 JSON 指南](docs/server/CONFIGURATION.md) · [可复制的配置模板](server/configs/config.example.json)
+- **框架与玩法**　通用 Go 模块、项目玩法和启动程序各有独立入口。[分层与依赖方向](docs/server/SCHEDULING.md) · [两库功能差距总表](docs/server/CAPABILITIES.md) · [Colyseus 明细](docs/server/COLYSEUS_PARITY.md) · [Nakama 明细](docs/server/NAKAMA_PARITY.md)
 - **运行与运维**　初始化 MySQL，部署 HTTP 和 UDP 服务，使用 React 运营台调整匹配、管理房间及查看指标。[部署与备份](docs/server/BACKEND.md) · [运营台](docs/admin/README.md)
 
 ## 开发文档
@@ -13,8 +14,8 @@ Astra Wanderer 是一个开发中的 2D 开放世界多人角色扮演游戏。�
 | 领域 | 源码 | 文档 |
 | --- | --- | --- |
 | 服务端与持久化 | [Go 服务端](server/) | [目录与构建](docs/server/README.md) · [框架与玩法分层、同步调度](docs/server/SCHEDULING.md) · [数据所有权与存储](docs/server/DATA.md) · [能力对照与验收](docs/server/CAPABILITIES.md) · [多房间硬件与延迟实测](docs/server/LOAD_PROFILE.md) |
-| 实时联网 | [房间库](server/netcode/) · [Protobuf](network/) · [C# SDK](client/network/) | [协议与时序](docs/network/PROTOCOL.md) · [开放世界九宫格与热点](docs/network/OPEN_WORLD_AOI.md) · [字段同步](docs/network/STATE_SCHEMA.md) · [预测、回溯与弱网验收](docs/network/QUALITY.md) · [录制与回放](docs/server/REPLAY.md) |
-| 游戏模拟 | [C++ 模拟](simulation/) · [Go 玩法](server/gameplay/) | [模拟边界](docs/simulation/README.md) · [角色、属性与 Buff 协议](docs/simulation/PROTOCOL.md) · [NPC 行为树](docs/simulation/BEHAVIOR_TREE.md) |
+| 实时联网 | [房间库](server/platform/netcode/) · [Protobuf](network/) · [C# SDK](client/network/) | [协议与时序](docs/network/PROTOCOL.md) · [开放世界九宫格与热点](docs/network/OPEN_WORLD_AOI.md) · [字段同步](docs/network/STATE_SCHEMA.md) · [预测、回溯与弱网验收](docs/network/QUALITY.md) · [录制与回放](docs/server/REPLAY.md) |
+| 游戏模拟 | [C++ 模拟](simulation/) · [Go 玩法](server/game/) | [模拟边界](docs/simulation/README.md) · [角色、属性与 Buff 协议](docs/simulation/PROTOCOL.md) · [NPC 行为树](docs/simulation/BEHAVIOR_TREE.md) |
 | 客户端与美术 | [Godot 工程](client/game/) | [客户端与操作](docs/client/README.md) · [美术资源](docs/client/ART.md) |
 | 运营工具 | [React 前端](admin/) | [运营台的启动与使用](docs/admin/README.md) |
 

@@ -8,8 +8,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/kiroeko/astra-wanderer/server/gameplay/exploration"
 )
 
 func writeServeConfig(t *testing.T, body string) string {
@@ -45,14 +43,7 @@ func TestServeConfigPrecedenceAndRoomSnapshots(t *testing.T) {
 	if n.PollInterval != 3*time.Millisecond || n.MaxRooms != 7 || n.JoinTimeout != 5*time.Second || !n.RequireReservations {
 		t.Fatalf("network configuration %+v", n)
 	}
-	layouts, err := exploration.Load("")
-	if err != nil {
-		t.Fatal(err)
-	}
-	modes, err := c.modeConfigs(layouts)
-	if err != nil {
-		t.Fatal(err)
-	}
+	modes := c.catalog.Configs
 	if modes["expedition"].MaxPlayers != 4 || modes["arena"].MaxPlayers != 2 || modes["farm"].MaxPlayers != 12 ||
 		modes["farm"].TicksPerSecond != 120 || modes["expedition"].TicksPerSecond != 30 || modes["expedition"].SnapshotIntervalTicks != 2 ||
 		modes["expedition"].RewindTicks != 0 || len(c.StorageIndexes["profile"]) != 0 || len(c.StorageIndexes["preferences"]) != 1 {
@@ -90,14 +81,7 @@ func TestServeRejectsInvalidConfigsBeforeOpeningStore(t *testing.T) {
 		{"override too slow", `{"format_version":1,"modes":{"farm":{"ticks_per_second":0}}}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg, err := loadServeSettings([]string{"-config", writeServeConfig(t, tc.body)})
-			if err == nil {
-				layouts, loadErr := exploration.Load("")
-				if loadErr != nil {
-					t.Fatal(loadErr)
-				}
-				_, err = cfg.modeConfigs(layouts)
-			}
+			_, err := loadServeSettings([]string{"-config", writeServeConfig(t, tc.body)})
 			if err == nil {
 				t.Fatal("invalid config accepted")
 			}
@@ -169,18 +153,8 @@ func TestServeShippedExampleAndFilelessDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	layouts, err := exploration.Load("")
-	if err != nil {
-		t.Fatal(err)
-	}
-	a, err := def.modeConfigs(layouts)
-	if err != nil {
-		t.Fatal(err)
-	}
-	b, err := example.modeConfigs(layouts)
-	if err != nil {
-		t.Fatal(err)
-	}
+	a := def.catalog.Configs
+	b := example.catalog.Configs
 	for key, room := range a {
 		if room != b[key] {
 			t.Fatalf("shipped example changed %s defaults: %+v vs %+v", key, room, b[key])

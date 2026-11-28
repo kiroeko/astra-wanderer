@@ -12,7 +12,7 @@ import (
 	"strings"
 
 	"github.com/go-sql-driver/mysql"
-	"github.com/kiroeko/astra-wanderer/server/backend"
+	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 )
 
 type databaseSettings struct {

@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/kiroeko/astra-wanderer/server/backend"
+	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 )
 
 type envLookup func(string) (string, bool)
@@ -46,7 +46,7 @@ func secretValue(field string, value, env *string, fallback string, lookup envLo
 }
 
 type smtpSettings struct {
-	Enabled     *bool   `json:"enabled"`
+	Enabled     bool    `json:"enabled"`
 	Address     *string `json:"address"`
 	From        *string `json:"from"`
 	User        *string `json:"user"`
@@ -55,13 +55,10 @@ type smtpSettings struct {
 }
 
 func (s smtpSettings) sender(lookup envLookup) (backend.PasswordResetSender, error) {
-	if s.Enabled != nil && !*s.Enabled {
+	if !s.Enabled {
 		return nil, nil
 	}
 	address := valueOrEnv(s.Address, "ASTRA_SMTP_ADDRESS", lookup)
-	if s.Enabled == nil && address == "" {
-		return nil, nil
-	}
 	password, err := secretValue("smtp.password", s.Password, s.PasswordEnv, "ASTRA_SMTP_PASSWORD", lookup)
 	if err != nil {
 		return nil, err
@@ -71,7 +68,7 @@ func (s smtpSettings) sender(lookup envLookup) (backend.PasswordResetSender, err
 }
 
 type steamSettings struct {
-	Enabled   *bool                              `json:"enabled"`
+	Enabled   bool                               `json:"enabled"`
 	AppID     *json.Number                       `json:"app_id"`
 	WebKey    *string                            `json:"web_key"`
 	WebKeyEnv *string                            `json:"web_key_env"`
@@ -79,7 +76,7 @@ type steamSettings struct {
 }
 
 func (s steamSettings) platforms(lookup envLookup) ([]backend.PlatformConfig, error) {
-	if s.Enabled != nil && !*s.Enabled {
+	if !s.Enabled {
 		return nil, nil
 	}
 	var app string
@@ -99,9 +96,6 @@ func (s steamSettings) platforms(lookup envLookup) ([]backend.PlatformConfig, er
 				return nil, errors.New("invalid ASTRA_STEAM_PRODUCTS catalogue")
 			}
 		}
-	}
-	if s.Enabled == nil && app == "" && key == "" && len(products) == 0 {
-		return nil, nil
 	}
 	steam, err := backend.NewSteamVerifier(app, key)
 	if err != nil {

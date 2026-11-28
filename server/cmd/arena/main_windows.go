@@ -8,6 +8,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/kiroeko/astra-wanderer/server/platform/gns"
 	"log"
 	"net"
 	"net/netip"
@@ -16,8 +17,8 @@ import (
 	"path/filepath"
 	"strconv"
 
-	"github.com/kiroeko/astra-wanderer/server/native"
-	"github.com/kiroeko/astra-wanderer/server/netcode"
+	"github.com/kiroeko/astra-wanderer/server/game/native"
+	"github.com/kiroeko/astra-wanderer/server/platform/netcode"
 )
 
 func main() {
@@ -46,6 +47,10 @@ func run(host string, port uint, dll, record string) error {
 	if err != nil {
 		return err
 	}
+	sockets, err := gns.Load(dll)
+	if err != nil {
+		return err
+	}
 	cfg := netcode.DefaultServerConfig(func(_ string, ticket []byte) (netcode.Admission, error) {
 		principal := string(ticket)
 		switch principal {
@@ -55,7 +60,7 @@ func run(host string, port uint, dll, record string) error {
 			return netcode.Admission{}, errors.New("invalid local development ticket")
 		}
 	})
-	transport, err := lib.Listen(net.JoinHostPort(ip.String(), strconv.FormatUint(uint64(port), 10)), cfg.MaxConnections, true)
+	transport, err := sockets.Listen(net.JoinHostPort(ip.String(), strconv.FormatUint(uint64(port), 10)), cfg.MaxConnections, true)
 	if err != nil {
 		return err
 	}

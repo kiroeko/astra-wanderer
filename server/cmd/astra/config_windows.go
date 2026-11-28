@@ -13,10 +13,9 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/kiroeko/astra-wanderer/server/backend"
-	"github.com/kiroeko/astra-wanderer/server/gameplay/exploration"
-	"github.com/kiroeko/astra-wanderer/server/native"
-	"github.com/kiroeko/astra-wanderer/server/netcode"
+	"github.com/kiroeko/astra-wanderer/server/game/catalog"
+	"github.com/kiroeko/astra-wanderer/server/platform/backend"
+	"github.com/kiroeko/astra-wanderer/server/platform/netcode"
 )
 
 type duration time.Duration
@@ -69,39 +68,17 @@ func (h hostSettings) effectJournalPath() string {
 	return filepath.Join(h.EffectJournalDirectory, fmt.Sprintf("node-%x.db", h.Node))
 }
 
-// Keep the public configuration names independent of the replay's Go field names.
-// Conversion to netcode.RoomConfig checks completeness at compile time.
-type roomSettings struct {
-	TicksPerSecond            uint32 `json:"ticks_per_second"`
-	MoveIntervalTicks         uint32 `json:"move_interval_ticks"`
-	SnapshotIntervalTicks     uint32 `json:"snapshot_interval_ticks"`
-	MoveTimeoutTicks          uint32 `json:"move_timeout_ticks"`
-	ResumeTicks               uint32 `json:"resume_ticks"`
-	RewindTicks               uint32 `json:"rewind_ticks"`
-	MaxActionAgeTicks         uint32 `json:"max_action_age_ticks"`
-	MaxActionLeadTicks        uint32 `json:"max_action_lead_ticks"`
-	MaxPlayers                int    `json:"max_players"`
-	MaxActors                 int    `json:"max_actors"`
-	MaxEventsPerTick          int    `json:"max_events_per_tick"`
-	InboxSize                 int    `json:"inbox_size"`
-	PeerInboxSize             int    `json:"peer_inbox_size"`
-	ReliableQueueSize         int    `json:"reliable_queue_size"`
-	ResultHistorySize         int    `json:"result_history_size"`
-	InputQueueSize            int    `json:"input_queue_size"`
-	InputsPerTick             int    `json:"inputs_per_tick"`
-	MaxViewExtrapolationTicks uint32 `json:"max_view_extrapolation_ticks"`
-}
-
 type serveSettings struct {
 	source                string
+	catalog               *catalog.Catalog
 	Version               int                               `json:"format_version"`
 	Database              databaseSettings                  `json:"database"`
-	Gameplay              gameplaySettings                  `json:"gameplay"`
+	Gameplay              catalog.Settings                  `json:"gameplay"`
 	SMTP                  smtpSettings                      `json:"smtp"`
 	Steam                 steamSettings                     `json:"steam"`
 	Host                  hostSettings                      `json:"host"`
 	Network               networkSettings                   `json:"network"`
-	RoomDefaults          roomSettings                      `json:"room_defaults"`
+	RoomDefaults          catalog.RoomSettings              `json:"room_defaults"`
 	Modes                 map[string]json.RawMessage        `json:"modes"`
 	MatchmakingProperties map[string][]string               `json:"matchmaking_properties"`
 	StorageIndexes        map[string][]backend.StorageIndex `json:"storage_indexes"`
@@ -115,7 +92,7 @@ func defaultServeSettings() serveSettings {
 		Host: hostSettings{HTTP: "127.0.0.1:7080", UDP: "127.0.0.1:7000", Node: "local", Drain: duration(3 * time.Second), RewardCommitTimeout: duration(backend.DefaultRewardCommitTimeout),
 			EffectJournalDirectory: "state/effects", EffectJournalMaxPending: 8192},
 		Network:      networkSettings{duration(n.PollInterval), duration(n.JoinTimeout), n.MaxRooms, n.MaxConnections, n.MaxMessagesPerPoll},
-		RoomDefaults: roomSettings(netcode.DefaultRoomConfig()),
+		RoomDefaults: catalog.RoomSettings(netcode.DefaultRoomConfig()),
 		StorageIndexes: map[string][]backend.StorageIndex{
 			"preferences": {{Name: "volume", Path: "audio.volume", Kind: "number"}},
 			"profile":     {{Name: "title", Path: "title", Kind: "string"}},
@@ -130,10 +107,9 @@ func (n networkSettings) config() netcode.ServerConfig {
 	}
 }
 
-func bindServeFlags(h *hostSettings) (*flag.FlagSet, *string, *string) {
+func bindServeFlags(h *hostSettings) (*flag.FlagSet, *string) {
 	f := flag.NewFlagSet("serve", flag.ContinueOnError)
 	path := configPathFlag(f)
-	legacyLobby := f.String("cluster-lobby", "", "legacy flag for enabling the shared MySQL room directory")
 	f.StringVar(&h.HTTP, "http", h.HTTP, "HTTP bind address")
 	f.StringVar(&h.UDP, "udp", h.UDP, "UDP bind address")
 	f.StringVar(&h.PublicAPI, "public-api", h.PublicAPI, "HTTP origin advertised to clients")
@@ -149,13 +125,13 @@ func bindServeFlags(h *hostSettings) (*flag.FlagSet, *string, *string) {
 	f.StringVar(&h.TLSKey, "tls-key", h.TLSKey, "HTTP TLS key file")
 	f.Var(&h.Drain, "drain", "time for existing rooms to run during shutdown")
 	f.Var(&h.RewardCommitTimeout, "reward-commit-timeout", "deadline for persisting rewards before publishing the tick")
-	return f, path, legacyLobby
+	return f, path
 }
 
 func loadServeSettings(args []string) (serveSettings, error) {
 	c := defaultServeSettings()
 	cli := c.Host
-	flags, path, legacyLobby := bindServeFlags(&cli)
+	flags, path := bindServeFlags(&cli)
 	if err := flags.Parse(args); err != nil {
 		return c, err
 	}
@@ -167,7 +143,7 @@ func loadServeSettings(args []string) (serveSettings, error) {
 		return c, err
 	}
 	// Reapply only explicitly supplied flags to the loaded values, including false and zero.
-	overrides, _, _ := bindServeFlags(&c.Host)
+	overrides, _ := bindServeFlags(&c.Host)
 	var overrideErr error
 	flags.Visit(func(f *flag.Flag) {
 		if overrideErr == nil {
@@ -176,9 +152,6 @@ func loadServeSettings(args []string) (serveSettings, error) {
 	})
 	if overrideErr != nil {
 		return c, overrideErr
-	}
-	if *legacyLobby != "" {
-		c.Host.Cluster = true
 	}
 	if c.Host.RewardCommitTimeout <= 0 {
 		return c, errors.New("host.reward_commit_timeout must be positive")
@@ -192,11 +165,9 @@ func loadServeSettings(args []string) (serveSettings, error) {
 	if err := netcode.RoomConfig(c.RoomDefaults).Validate(); err != nil {
 		return c, fmt.Errorf("room_defaults: %w", err)
 	}
-	if _, err := c.Gameplay.templates(); err != nil {
+	c.catalog, err = catalog.Load(c.Gameplay, c.Host.ExplorationConfig, c.RoomDefaults, c.Modes, c.MatchmakingProperties)
+	if err != nil {
 		return c, err
-	}
-	if err := c.Gameplay.victory().Validate(); err != nil {
-		return c, errors.New("gameplay.arena_victory requires a valid gold or item award")
 	}
 	for key, indexes := range c.StorageIndexes {
 		if key != "preferences" && key != "profile" && key != "progress" {
@@ -321,44 +292,4 @@ func checkJSONValue(d *json.Decoder) error {
 	}
 	_, err = d.Token()
 	return err
-}
-
-func (c serveSettings) modeConfigs(layouts []exploration.Layout) (map[string]netcode.RoomConfig, error) {
-	type bounds struct{ capacity, npcs int }
-	modes := map[string]bounds{"arena": {native.ArenaPlayerCapacity, 1}, "farm": {64, 0}}
-	for _, layout := range layouts {
-		if _, exists := modes[layout.Key]; exists {
-			return nil, fmt.Errorf("duplicate or reserved mode %q", layout.Key)
-		}
-		modes[layout.Key] = bounds{layout.Capacity, len(layout.Guards)}
-	}
-	for key := range c.Modes {
-		if _, ok := modes[key]; !ok {
-			return nil, fmt.Errorf("modes: unknown mode %q", key)
-		}
-	}
-	for key := range c.MatchmakingProperties {
-		if _, ok := modes[key]; !ok {
-			return nil, fmt.Errorf("matchmaking_properties: unknown mode %q", key)
-		}
-	}
-	result := make(map[string]netcode.RoomConfig, len(modes))
-	for key, limit := range modes {
-		cfg := c.RoomDefaults
-		cfg.MaxPlayers = min(cfg.MaxPlayers, limit.capacity)
-		if raw, ok := c.Modes[key]; ok {
-			if err := strictDecode(raw, &cfg); err != nil {
-				return nil, fmt.Errorf("mode %s: %w", key, err)
-			}
-		}
-		if cfg.MaxPlayers > limit.capacity || cfg.MaxActors < cfg.MaxPlayers+limit.npcs {
-			return nil, fmt.Errorf("mode %s: player capacity is %d; max_actors must cover players and %d NPCs", key, limit.capacity, limit.npcs)
-		}
-		room := netcode.RoomConfig(cfg)
-		if err := room.Validate(); err != nil {
-			return nil, fmt.Errorf("mode %s: %w", key, err)
-		}
-		result[key] = room
-	}
-	return c.Gameplay.selectModes(result, layouts)
 }

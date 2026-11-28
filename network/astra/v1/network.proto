@@ -1,7 +1,7 @@
 syntax = "proto3";
 
 package astra.network.v1;
-option go_package = "github.com/kiroeko/astra-wanderer/server/wire;wire";
+option go_package = "github.com/kiroeko/astra-wanderer/server/platform/wire;wire";
 option csharp_namespace = "Astra.Network.Wire";
 
 message Packet {
@@ -106,7 +106,6 @@ message Action {
   uint64 sequence = 2;
   uint32 kind = 3;
   uint64 issued_tick = 4;
-  uint64 view_tick = 5;
   bytes payload = 6;
   RenderView view = 7;
 }
@@ -133,11 +132,8 @@ message Actor {
   uint32 space = 4;
   uint32 motion_revision = 5;
   sint32 move_units_per_tick = 6;
-  sint32 health = 7;
-  sint32 max_health = 8;
-  uint32 hit_radius = 9;
-  uint64 attack_impact_tick = 10;
-  uint64 attack_ready_tick = 11;
+  // The mode defines its actor projection; the room transports these bytes unchanged.
+  bytes data = 7;
   repeated ActorStatus statuses = 12;
 }
 

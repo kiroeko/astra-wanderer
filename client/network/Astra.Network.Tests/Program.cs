@@ -54,7 +54,6 @@ static void CheckTimelines()
     view = timeline.CaptureView();
     Check(view.FromTick == 13 && view.ToTick == 16 && view.ExtrapolationFraction == 2 * 65_536,
         "An extrapolated pose lost its authoritative samples or bounded lead.");
-    Check(timeline.CaptureView(false).FromTick == 16, "Legacy rewind needs a held authoritative view.");
     timeline.Reset(new SnapshotFrame(10, [Actor(0)]));
     timeline.Insert(new SnapshotFrame(16, [Actor(1_000, 1)]));
     timeline.Advance(15);

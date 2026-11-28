@@ -134,10 +134,10 @@ python server/scripts/profile_expedition.py --rooms 8 --seconds 55 --cpus 4,6 --
 ```powershell
 $env:ASTRA_NATIVE_DLL = (Resolve-Path 'server/out/bridge/Release/astra_native.dll').Path
 $env:ASTRA_LOAD_ROOMS = '32'
-go -C server test ./native -count=1 -v '-run=^TestExpeditionManyRooms$'
+go -C server test ./game/native -count=1 -v '-run=^TestExpeditionManyRooms$'
 
 $env:ASTRA_TEST_DROP_BURST_ROUNDS = '50'
-python server/scripts/test_mysql.py -- ./backend '-run=^TestMySQLGuardDropBurst$' -v
+python server/scripts/test_mysql.py -- ./game '-run=^TestMySQLGuardDropBurst$' -v
 ```
 
 数据库命令创建临时实例、运行五档后清理。重现原波数时分别用 `/rooms-1$`、`/rooms-8$` 等子测试筛选并设置对应波数。复测双核档时，从单独的 PowerShell 窗口先设置 `(Get-Process -Id $PID).ProcessorAffinity = 0x50` 和 `$env:GOMAXPROCS = '2'`，让新建测试进程和数据库继承同一 CPU 配额。
@@ -151,7 +151,7 @@ python server/scripts/test_mysql.py -- ./backend '-run=^TestMySQLGuardDropBurst$
 在仓库根目录运行以下命令。脚本启动临时 MySQL、正式 Go 宿主和两个使用 GameNetworkingSockets 的 C# 客户端，结束时清理测试实例。
 
 ```powershell
-python server/scripts/test_mysql.py --drop-journal -- ./backend '-run=^$'
+python server/scripts/test_mysql.py --drop-journal -- github.com/kiroeko/astra-wanderer/server/platform/backend '-run=^$'
 ```
 
 两个角色在林地击败同一守卫。脚本提前锁住角色行，并向 MySQL 查询确认掉落写入正在等待行锁。两个客户端均收到守卫死亡事件和生命值为零的快照，这时个人掉落列表与背包仍为空。保持数据库阻塞，两个客户端继续发送移动输入，各自观察到队友移动，并收到攻击增益指令的成功回执。每个客户端都从角色快照核对了自己和队友的增益及到期 tick。
@@ -160,7 +160,7 @@ python server/scripts/test_mysql.py --drop-journal -- ./backend '-run=^$'
 
 脚本在释放行锁前强制结束宿主和它留下的数据库写入连接，并核对尚无掉落记录。随后使用相同节点标识和日志目录重启宿主，两名玩家重新登录，在新建的同地图房间走到原掉落位置，各自领取一份奖励。脚本核对公开死亡事件仅带两个坐标，并与恢复后的实际掉落位置一致，同时检查领取他人的掉落被拒绝、重复领取没有增加物品或经验，以及数据库最后恰有两份已领取的个人掉落。
 
-另运行 `python server/scripts/test_mysql.py --cluster -- ./backend '-run=^$'` 验证公开增益的重连路径。观察者在增益生效时重连，欢迎快照仍包含队友同一个到期 tick，两人都在到期后的权威快照中观察到增益移除。
+另运行 `python server/scripts/test_mysql.py --cluster -- github.com/kiroeko/astra-wanderer/server/platform/backend '-run=^$'` 验证公开增益的重连路径。观察者在增益生效时重连，欢迎快照仍包含队友同一个到期 tick，两人都在到期后的权威快照中观察到增益移除。
 
 ## 64 房同时击杀的本地持久接受耗时
 
@@ -184,7 +184,7 @@ Go 与真实 MySQL 的 InnoDB 进程共用逻辑 CPU 4 和 6，每轮在独立�
 
 完成速度使用第一波开始到该轮所有掉落已提交 MySQL 且本地消息已确认的总用时计算。每轮核对 512 位受益角色、含预热的 27,136 份个人掉落。四轮均通过，共 108,544 份。正式配置两轮游戏测试进程的峰值工作集约 59–60 MiB，InnoDB 约 232 MiB。核对文件使用同一块本地 NVMe，未施加云盘 IOPS 限额。高频输入无需等待该积压清空，玩家的个人掉落需到 MySQL 提交后才变得可查询、可拾取。
 
-复测时设置 `ASTRA_TEST_DROP_BURST_ROUNDS=50`，另外设置 `ASTRA_TEST_DROP_DELIVERY` 为 `journal` 或 `journal-batch`。运行 `python server/scripts/test_mysql.py -- ./backend '-run=^TestMySQLGuardDropBurst$/^rooms-64$' -v`。输出含逐房分位数、超预算数、峰值积压、最后一波后的排空时间和完成速度。
+复测时设置 `ASTRA_TEST_DROP_BURST_ROUNDS=50`，另外设置 `ASTRA_TEST_DROP_DELIVERY` 为 `journal` 或 `journal-batch`。运行 `python server/scripts/test_mysql.py -- ./game '-run=^TestMySQLGuardDropBurst$/^rooms-64$' -v`。输出含逐房分位数、超预算数、峰值积压、最后一波后的排空时间和完成速度。
 
 ## 分层调度后的八房实战
 

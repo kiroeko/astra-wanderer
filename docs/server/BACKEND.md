@@ -126,7 +126,7 @@ HTTP 使用 `/v1`。客户端注册 `POST /v1/accounts`，用 `POST /v1/sessions
 
 林地在同一回调中把该 tick 的个人掉落意图交给本节点日志持久接收，随后即可公开击倒、继续推进模拟。后台合并已就绪的同类意图，MySQL 提交后玩家才查得到个人掉落。恢复未入库的结果需保留原节点标识和日志卷，入库后的掉落由 MySQL 保存。[框架与玩法的责任](SCHEDULING.md) · [写入阻塞与强制重启验收](LOAD_PROFILE.md#个人掉落写入阻塞时的双人联机验收)
 
-`python server/scripts/test_mysql.py ./backend` 覆盖两个角色的胜利发布。测试在房间交付首个胜利数据包时强制结束生产进程，再通过独立的数据库连接恢复，核对待发意图与两名角色各自的最终余额。
+`python server/scripts/test_mysql.py ./game` 覆盖两个角色的胜利发布。测试在房间交付首个胜利数据包时强制结束生产进程，再通过独立的数据库连接恢复，核对待发意图与两名角色各自的最终余额。
 
 交易使用角色的 `/trades` 发起报价，目标角色所属账号可接受，发起者可取消。报价请求需要 `Idempotency-Key`。接受交易在同一事务里转移道具和金币。
 
@@ -175,7 +175,7 @@ Go 进程启动时注册玩法 `Mode`。`Options.NewWorld` 创建该房间独立
 
 账号大厅可以创建「林地探索」房间。它的地图范围为 72 × 44 格，最多八人，共有 12 名守卫。玩家连续移动时，角色、机关和局部事件按同一空间内的平面九宫格同步，每个区块边长 8 个地图格。守卫在 5.2 格内感知玩家。玩家使用菜单或 R 从倒下状态返回营地。环境边界由 C++ 模拟校验，角色基础属性和该地图的位置沿用 MySQL 存档。[开放世界九宫格与热点](../network/OPEN_WORLD_AOI.md)
 
-林地与石室采用地图配置 v1。服务端可用 `-exploration-config` 指向同格式 JSON 文件。入房票据包含边界、障碍和营地，预测和权威移动调用同一套 C++ 碰撞函数。房间按角色所在区域通过 UDP 发布附近传送门的键、名称、位置和交互半径。目的地与落点由服务器保存。Godot 绘制和交互都使用已经完整收到的区域视图。[默认地图](../../server/gameplay/exploration/layouts.json) · [区域订阅](../network/PROTOCOL.md#开放世界的区域订阅)
+林地与石室采用地图配置 v1。服务端可用 `-exploration-config` 指向同格式 JSON 文件。入房票据包含边界、障碍和营地，预测和权威移动调用同一套 C++ 碰撞函数。房间按角色所在区域通过 UDP 发布附近传送门的键、名称、位置和交互半径。目的地与落点由服务器保存。Godot 绘制和交互都使用已经完整收到的区域视图。[默认地图](../../server/game/exploration/layouts.json) · [区域订阅](../network/PROTOCOL.md#开放世界的区域订阅)
 
 对同一个守卫造成伤害，并在击倒时仍占用林地席位的玩家，各自获得一件可拾取物。守卫每个房间实例结算一次。掉落进入 MySQL 后才供客户端查看和拾取，从击倒时算起有效 20 分钟。原房间关闭并从目录移除后，可在同一地图新实例的原坐标领取。拾取需要在线且存活，权威距离最多 1.5 格。事务写入物品、经验、角色修订和资产流水。默认林地印记和 100 经验，每累计 100 经验提升一级。
 
@@ -188,7 +188,7 @@ Go 进程启动时注册玩法 `Mode`。`Options.NewWorld` 创建该房间独立
 在 `server` 目录运行八人容量测试与 Go 房间基准。
 
 ```powershell
-go test ./netcode -run '^TestEightPlayersAndBoundedQueues$' -bench '^BenchmarkRoomTickEightPlayers$' -benchmem
+go -C platform test ./netcode -run '^TestEightPlayersAndBoundedQueues$' -bench '^BenchmarkRoomTickEightPlayers$' -benchmem
 ```
 
 容量测试覆盖第九人拒绝、输入队列上限和慢连接隔离。基准测量使用测试规则的单房间 tick 与 Protobuf 快照编码。部署容量还取决于实际 C++ 玩法、GNS 流量和连接规模。
@@ -234,7 +234,7 @@ go run ./cmd/astra serve -node arena-worker -cluster -http 127.0.0.1:7081 -udp 1
 
 对象的正文是 MySQL `storage_objects.value_data` 的 JSON 列。同一行还保存归属账号、集合、对象键和修订。角色快照和持久世界分别进入 `characters` 与 `world_states`，钱包余额、道具和资产流水使用各自的关系表。三类数据都由 MySQL 持久化。
 
-集合可声明 `StorageIndex{Name, Path, Kind}`，以点分路径选取嵌套对象字段，`Kind` 取 `number` 或 `string`。新声明在启动事务中回填原有对象，后续写入和索引更新同事务提交，删除对象通过外键清除索引行。索引按严格 JSON 类型取值，跳过缺失字段、null、类型不符及超过 256 个 UTF-8 字节的字符串。字符串按字节精确比较，数值按双精度浮点数比较。字段意义变更时使用新的索引名。同一集群内注册过的定义保留在 MySQL，以便运行旧版本的宿主在写入时也维护这些字段；每个节点只接受自己启动配置中开放的索引名。
+集合可声明 `StorageIndex{Name, Path, Kind}`，以点分路径选取嵌套对象字段，`Kind` 取 `number` 或 `string`。新声明在启动事务中回填原有对象，后续写入和索引更新同事务提交，删除对象通过外键清除索引行。索引按严格 JSON 类型取值，跳过缺失字段、null、类型不符及超过 256 个 UTF-8 字节的字符串。字符串按字节精确比较，数值按双精度浮点数比较。字段意义变更时使用新的索引名。同一集群内注册过的定义保留在 MySQL，写入时维护已注册的索引字段。各节点仅提供其启动配置中开放的索引查询。
 
 `POST /v1/storage/{collection}/query` 接受索引名 `index`、精确值 `value`，或数值端点 `min` 和 `max`。省略条件会列出具备该索引字段的对象。缺省查询本人数据，公开集合可指定 `?owner_id=*` 跨账号查询。按 `owner_id` 和对象键稳定排序，最多返回 64 条。下一页将返回的 `next` 原样传入 `after`。例如查询自己的音量偏好时，向 `/v1/storage/preferences/query` 发送下列内容。
 
@@ -258,6 +258,6 @@ React 运营台的「运营配置」可发布 JSON、指定生效时间和玩家
 
 ## 多房间负载检查
 
-在仓库根目录设置 `ASTRA_NATIVE_DLL` 为构建好的原生 DLL 路径及 `ASTRA_LOAD_ROOMS` 为房间数，再运行 `go -C server test ./native -run '^TestExpeditionManyRooms$' -count=1 -v`。每房使用八个独立的本机 UDP 客户端。持续八秒发送移动并检查快照、确认序号和房间隔离，输出 tick 峰值、慢 tick 和快照数据量。
+在仓库根目录设置 `ASTRA_NATIVE_DLL` 为构建好的原生 DLL 路径及 `ASTRA_LOAD_ROOMS` 为房间数，再运行 `go -C server test ./game/native -run '^TestExpeditionManyRooms$' -count=1 -v`。每房使用八个独立的本机 UDP 客户端。持续八秒发送移动并检查快照、确认序号和房间隔离，输出 tick 峰值、慢 tick 和快照数据量。
 
 要同时验证匹配、战斗、掉落、存档和席位重连，运行八人探索验收。它使用临时 MySQL、新建角色和正式林地玩法，运行时长由命令行指定。[验收命令与测量范围](../network/QUALITY.md#八人探索与可见字段容量)

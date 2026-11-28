@@ -37,11 +37,8 @@ public sealed class StateSchema
     public StateBinding<T> Bind<T>(GameClient client, string id, int historySize = 64) where T : class, new() =>
         new(this, client, id, historySize);
 
-    internal void CheckContract(Wire.StateContracts? contracts)
+    internal void CheckContract(Wire.StateContracts contracts)
     {
-        // A v1 server predating the handshake extension has no contract directory.
-        if (contracts == null)
-            return;
         var collection = contracts.Collections.SingleOrDefault(c => c.Collection == Collection);
         if (collection == null)
             throw new InvalidDataException($"Room lacks required state collection '{Collection}'.");

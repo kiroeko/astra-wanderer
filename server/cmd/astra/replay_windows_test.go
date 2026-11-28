@@ -3,44 +3,70 @@
 package main
 
 import (
-	"bytes"
-	"errors"
+	"github.com/kiroeko/astra-wanderer/server/platform/gns"
 	"os"
 	"path/filepath"
 	"testing"
 
-	"github.com/kiroeko/astra-wanderer/server/native"
-	"github.com/kiroeko/astra-wanderer/server/netcode"
+	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/game/native"
+	"github.com/kiroeko/astra-wanderer/server/platform/netcode"
 )
 
-func TestCLIReplaysHistoricalCombatDigests(t *testing.T) {
+func TestCLIReplaysCurrentCombatRooms(t *testing.T) {
 	dll := os.Getenv("ASTRA_NATIVE_DLL")
 	if dll == "" {
 		t.Skip("set ASTRA_NATIVE_DLL or use the integration test script")
 	}
-	// Golden output from commit 01dcff5 includes an active buff in both
-	// fixtures and the original two-contributor death payload in the expedition.
-	for _, mode := range []struct{ name, current string }{{"arena", native.ArenaRuleset}, {"expedition", native.ExpeditionRuleset}} {
+	lib, err := native.Load(dll)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sockets, err := gns.Load(dll)
+	if err != nil {
+		t.Fatal(err)
+	}
+	layouts, err := exploration.Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	initial, err := layouts[0].RoomInitial()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []struct {
+		name, rules string
+		initial     []byte
+		create      netcode.WorldFactory
+	}{{"arena", native.ArenaRuleset, nil, lib.NewArena}, {"expedition", native.ExpeditionRuleset, initial, lib.NewExpedition}} {
 		t.Run(mode.name, func(t *testing.T) {
-			path := filepath.Join("..", "..", "native", "testdata", mode.name+"-v1.jsonl")
-			args := []string{"-dll", dll, "-file", path}
-			if err := inspectReplay(args); err != nil {
-				t.Fatal(err)
-			}
-			data, err := os.ReadFile(path)
+			cfg := netcode.DefaultServerConfig(nil)
+			cfg.RequireReservations = true
+			transport, err := sockets.Listen("127.0.0.1:0", cfg.MaxConnections, true)
 			if err != nil {
 				t.Fatal(err)
 			}
-			// Both generations use the same input and v1 journal schema; only
-			// the named frame projection differs. The first buff changes tick 1.
-			data = bytes.Replace(data, []byte(mode.name+"/v1"), []byte(mode.current), 1)
-			path = filepath.Join(t.TempDir(), "current-rules.jsonl")
-			if err := os.WriteFile(path, data, 0600); err != nil {
+			host, err := netcode.NewServer(transport, cfg)
+			if err != nil {
+				transport.Close()
 				t.Fatal(err)
 			}
-			var drift *netcode.ReplayDivergence
-			if err := inspectReplay([]string{"-dll", dll, "-file", path}); !errors.As(err, &drift) || drift.Tick != 1 {
-				t.Fatalf("using current rules on the historical file: %v", err)
+			defer host.Close()
+			dir := t.TempDir()
+			_, err = host.AddRoom(mode.name, netcode.RoomOptions{Config: netcode.DefaultRoomConfig(),
+				Ruleset: mode.rules, RecordDirectory: dir, NewWorld: mode.create, Initial: mode.initial})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := host.Close(); err != nil {
+				t.Fatal(err)
+			}
+			files, err := filepath.Glob(filepath.Join(dir, "*.jsonl"))
+			if err != nil || len(files) != 1 {
+				t.Fatalf("expected one room journal, got %v (%v)", files, err)
+			}
+			if err := inspectReplay([]string{"-dll", dll, "-file", files[0]}); err != nil {
+				t.Fatal(err)
 			}
 		})
 	}

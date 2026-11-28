@@ -2,7 +2,7 @@
 
 同一份 JSON 文件声明一类对象的记录集合和字段。Go 的 `ParseStateSchema` 和 C# 的 `StateSchema.Parse` 在载入时校验版本、字段类型和重名。玩法负责分发该文件，并在两端绑定对象。例如北门可声明开合角度、已使用次数及提示文字。[完整示例](../../network/examples/switch.schema.json)
 
-创建房间时将声明加入 `RoomOptions.StateSchemas`。使用托管玩法时，入口在 `backend.Mode.Options.StateSchemas`。首次加入和重连均通过 `Welcome.state_contracts` 发布集合和字段类型，目录上限 8 KiB。SDK 在激活房间前检查已绑定的声明，运行中新增绑定时也检查当前目录。服务端可以增加字段。客户端要求的集合或字段缺失、同名字段类型改变时，错误包含具体名称，类型不同时还会报告双方类型。单个对象的可选字段仍可在运行中出现和移除。连接早期 v1 宿主时，缺省目录沿用收到字段值时校验的行为。
+创建房间时将声明加入 `RoomOptions.StateSchemas`。使用托管玩法时，入口在 `backend.Mode.Options.StateSchemas`。首次加入和重连均通过 `Welcome.state_contracts` 发布集合和字段类型，目录上限 8 KiB。SDK 在激活房间前检查已绑定的声明，运行中新增绑定时也检查当前目录。服务端可以增加字段。客户端要求的集合或字段缺失、同名字段类型改变时，错误包含具体名称，类型不同时还会报告双方类型。单个对象的可选字段仍可在运行中出现和移除。房间没有声明集合时发送空目录。握手缺少目录时，SDK 会拒绝进入房间。
 
 | Schema 类型 | Go | C# | 渲染 |
 | --- | --- | --- | --- |

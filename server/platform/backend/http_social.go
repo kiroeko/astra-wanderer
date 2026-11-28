@@ -1,0 +1,190 @@
+package backend
+
+import (
+	"net/http"
+	"slices"
+	"strconv"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/netcode"
+)
+
+func (a *API) registerSocialRoutes() {
+	a.Protect("GET /v1/social/accounts", func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		accounts, err := a.store.SearchAccounts(r.Context(), user.ID, r.URL.Query().Get("name"))
+		return Respond(w, accounts, err)
+	})
+	a.Protect("GET /v1/social/friends", func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		friends, err := a.store.Friends(r.Context(), user.ID)
+		return Respond(w, friends, err)
+	})
+	a.Protect("GET /v1/social/friends/{account}/characters", func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		list, err := a.store.FriendCharacters(r.Context(), user.ID, r.PathValue("account"))
+		return Respond(w, list, err)
+	})
+	a.Protect("GET /v1/social/friend-requests", func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		requests, err := a.store.FriendRequests(r.Context(), user.ID)
+		return Respond(w, requests, err)
+	})
+	a.Protect("POST /v1/social/friends/{account}/request", func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		return emptyResponse(w, a.store.RequestFriend(r.Context(), user.ID, r.PathValue("account")))
+	})
+	a.Protect("POST /v1/social/friends/{account}/accept", func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		return emptyResponse(w, a.store.AcceptFriend(r.Context(), user.ID, r.PathValue("account")))
+	})
+	a.Protect("DELETE /v1/social/friends/{account}/request", func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		return emptyResponse(w, a.store.RemoveFriend(r.Context(), user.ID, r.PathValue("account"), true))
+	})
+	a.Protect("DELETE /v1/social/friends/{account}", func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		return emptyResponse(w, a.store.RemoveFriend(r.Context(), user.ID, r.PathValue("account"), false))
+	})
+	a.Protect("GET /v1/social/blocks", func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		blocks, err := a.store.Blocks(r.Context(), user.ID)
+		return Respond(w, blocks, err)
+	})
+	a.Protect("POST /v1/social/blocks/{account}", func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		return emptyResponse(w, a.store.BlockAccount(r.Context(), user.ID, r.PathValue("account")))
+	})
+	a.Protect("DELETE /v1/social/blocks/{account}", func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		return emptyResponse(w, a.store.UnblockAccount(r.Context(), user.ID, r.PathValue("account")))
+	})
+	a.Protect("GET /v1/social/notifications", func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		after, err := cursor(r)
+		if err != nil {
+			return err
+		}
+		list, err := a.store.Notifications(r.Context(), user.ID, after, r.URL.Query().Get("unread") == "true")
+		return Respond(w, list, err)
+	})
+	a.Protect("POST /v1/social/notifications/{id}/read", func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		id, err := strconv.ParseUint(r.PathValue("id"), 10, 64)
+		if err != nil || id == 0 {
+			return ErrInvalid
+		}
+		return emptyResponse(w, a.store.ReadNotification(r.Context(), user.ID, id))
+	})
+	a.Protect("GET /v1/chat/{scope}/{channel}", func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		if r.PathValue("scope") == "room" {
+			if forwarded, err := a.RouteRoom(w, r, r.PathValue("channel")); forwarded || err != nil {
+				return err
+			}
+		}
+		channel, err := a.resolveChat(r, user)
+		if err != nil {
+			return err
+		}
+		after, err := cursor(r)
+		if err != nil {
+			return err
+		}
+		list, err := a.store.chatHistory(r.Context(), user.ID, channel, after)
+		return Respond(w, list, err)
+	})
+	a.Protect("POST /v1/chat/{scope}/{channel}", func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		if r.PathValue("scope") == "room" {
+			if forwarded, err := a.RouteRoom(w, r, r.PathValue("channel")); forwarded || err != nil {
+				return err
+			}
+		}
+		channel, err := a.resolveChat(r, user)
+		if err != nil {
+			return err
+		}
+		var message struct {
+			Body string `json:"body"`
+		}
+		if err := ReadJSON(w, r, &message); err != nil {
+			return err
+		}
+		posted, err := a.store.sendChat(r.Context(), user, channel, r.Header.Get("Idempotency-Key"), message.Body)
+		return Respond(w, posted, err)
+	})
+}
+
+func (a *API) resolveChat(r *http.Request, user Identity) (chatChannel, error) {
+	channel := chatChannel{scope: r.PathValue("scope"), key: r.PathValue("channel")}
+	if !ValidKey(channel.key, 64) {
+		return chatChannel{}, ErrInvalid
+	}
+	switch channel.scope {
+	case "direct":
+		if channel.key == user.ID {
+			return chatChannel{}, ErrInvalid
+		}
+		channel.peer = channel.key
+		pair := orderedPair(user.ID, channel.peer)
+		channel.key = pair.first + "/" + pair.second
+	case "party":
+		party, err := a.store.PartyFor(r.Context(), user.ID)
+		if err != nil {
+			return chatChannel{}, err
+		}
+		if party == nil || party.ID != channel.key {
+			return chatChannel{}, ErrForbidden
+		}
+	case "room":
+		character := r.URL.Query().Get("character_id")
+		if err := a.store.ownsCharacter(r.Context(), user.ID, character); err != nil {
+			return chatChannel{}, err
+		}
+		if a.rooms.directory != nil {
+			view, err := a.rooms.lookup(r.Context(), channel.key)
+			if err != nil {
+				return chatChannel{}, err
+			}
+			if view.Node.ID != a.rooms.node.ID {
+				_, err := hostCall[struct{}](r.Context(), a.rooms.directory, view.Node, http.MethodGet,
+					"/internal/v1/rooms/"+channel.key+"/connected/"+character, nil)
+				return channel, err
+			}
+		}
+		if !a.rooms.connectedTo(channel.key, character) {
+			return chatChannel{}, ErrForbidden
+		}
+	case "world":
+		if channel.key != "global" {
+			return chatChannel{}, ErrInvalid
+		}
+	case "guild":
+		if _, err := guildRole(r.Context(), a.store.db, channel.key, user.ID); err != nil {
+			return chatChannel{}, err
+		}
+	default:
+		return chatChannel{}, ErrInvalid
+	}
+	return channel, nil
+}
+
+func (r *Rooms) connectedTo(roomID, character string) bool {
+	room, found := r.network.Room(roomID)
+	return found && slices.ContainsFunc(room.Members(), func(member netcode.RoomMember) bool {
+		return member.Principal == character && member.State == netcode.MemberConnected
+	})
+}
+
+func cursor(r *http.Request) (uint64, error) {
+	text := r.URL.Query().Get("after")
+	if text == "" {
+		return 0, nil
+	}
+	value, err := strconv.ParseUint(text, 10, 64)
+	if err != nil {
+		return 0, ErrInvalid
+	}
+	return value, nil
+}
+
+func Respond(w http.ResponseWriter, body any, err error) error {
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, body)
+	return nil
+}
+
+func emptyResponse(w http.ResponseWriter, err error) error {
+	if err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}

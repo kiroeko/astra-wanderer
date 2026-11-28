@@ -16,6 +16,10 @@ try {
     go build -o $plugin google.golang.org/protobuf/cmd/protoc-gen-go
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     & $compiler "-I$PSScriptRoot" "--plugin=protoc-gen-go=$plugin" --go_out=. "--go_opt=module=$module" "--csharp_out=$managedOutput" $schema
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    $gameOutput = Join-Path $managedOutput '../Gameplay'
+    New-Item -ItemType Directory -Force $gameOutput | Out-Null
+    & $compiler "-I$PSScriptRoot" "--plugin=protoc-gen-go=$plugin" --go_out=. "--go_opt=module=$module" "--csharp_out=$gameOutput" (Join-Path $PSScriptRoot 'astra/game/v1/combat.proto')
     exit $LASTEXITCODE
 } finally {
     Pop-Location

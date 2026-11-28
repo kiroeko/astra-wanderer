@@ -7,9 +7,9 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/kiroeko/astra-wanderer/server/backend"
-	"github.com/kiroeko/astra-wanderer/server/gameplay/combat"
-	"github.com/kiroeko/astra-wanderer/server/gameplay/exploration"
+	"github.com/kiroeko/astra-wanderer/server/game"
+	"github.com/kiroeko/astra-wanderer/server/game/combat"
+	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 )
 
 func TestGameplayRuleSelectionAndFullCharacterSave(t *testing.T) {
@@ -20,34 +20,26 @@ func TestGameplayRuleSelectionAndFullCharacterSave(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	layouts, err := exploration.Load("")
-	if err != nil {
-		t.Fatal(err)
+	modes := c.catalog.Configs
+	if len(modes) != 2 || modes["farm"].MaxPlayers < 1 || modes["arena"].MaxPlayers < 1 {
+		t.Fatalf("wrong enabled modes: %v", modes)
 	}
-	modes, err := c.modeConfigs(layouts)
-	if err != nil || len(modes) != 2 || modes["farm"].MaxPlayers < 1 || modes["arena"].MaxPlayers < 1 {
-		t.Fatalf("wrong enabled modes %v: %v", modes, err)
+	templates := c.catalog.Templates
+	if len(templates) != 1 || templates[0].Key != "pilot" || string(templates[0].Initial) != initial {
+		t.Fatalf("template or its extra designer fields changed: %+v", templates)
 	}
-	templates, err := c.Gameplay.templates()
-	if err != nil || len(templates) != 1 || templates[0].Key != "pilot" || string(templates[0].Initial) != initial {
-		t.Fatalf("template or its extra designer fields changed: %v", err)
-	}
-	admit, _ := backend.PositionProgress("arena")
+	admit, _ := game.PositionProgress("arena")
 	data, err := admit(backend.Character{Save: backend.CharacterSave{FormatVersion: 1, Data: templates[0].Initial}})
 	var profile combat.PlayerProfile
 	if err != nil || json.Unmarshal(data, &profile) != nil || profile.Attributes.MaxHealth == nil || *profile.Attributes.MaxHealth != 427 {
 		t.Fatal("configured combat attribute did not reach the native profile", err)
 	}
-	if reward := c.Gameplay.victory(); reward.Gold != 41 || reward.Item.Quantity != 0 || reward.Validate() != nil {
+	if reward := c.catalog.ArenaVictory; reward == nil || reward.Gold != 41 || reward.Item.Quantity != 0 || reward.Validate() != nil {
 		t.Fatal("gold-only victory retained the default item")
 	}
 }
 
 func TestGameplayInvalidRules(t *testing.T) {
-	layouts, err := exploration.Load("")
-	if err != nil {
-		t.Fatal(err)
-	}
 	for name, rules := range map[string]string{
 		"typo":           `"arena_loot":{}`,
 		"empty modes":    `"enabled_modes":[]`,
@@ -69,10 +61,7 @@ func TestGameplayInvalidRules(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			file := writeServeConfig(t, `{"format_version":1,"gameplay":{`+rules+`}}`)
-			settings, err := loadServeSettings([]string{"-config", file})
-			if err == nil {
-				_, err = settings.modeConfigs(layouts)
-			}
+			_, err := loadServeSettings([]string{"-config", file})
 			if err == nil {
 				t.Fatal("accepted invalid gameplay configuration")
 			}
@@ -85,14 +74,15 @@ func TestShippedGameplayRulesMatchDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	templates, err := c.Gameplay.templates()
+	t.Setenv("ASTRA_CONFIG", "")
+	t.Chdir(t.TempDir())
+	defaults, err := loadServeSettings(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defaults := defaultServeSettings().Gameplay
-	base, err := defaults.templates()
-	if err != nil || len(templates) != 1 || templates[0].Name != base[0].Name || templates[0].Key != base[0].Key ||
-		c.Gameplay.victory() != defaults.victory() {
+	templates, base := c.catalog.Templates, defaults.catalog.Templates
+	if len(templates) != 1 || templates[0].Name != base[0].Name || templates[0].Key != base[0].Key ||
+		*c.catalog.ArenaVictory != *defaults.catalog.ArenaVictory {
 		t.Fatal("shipped gameplay differs from built-in defaults", err)
 	}
 	var configured, embedded map[string]any

@@ -9,14 +9,14 @@ internal sealed class RemoteTimeline(int capacity, uint extrapolationTicks)
     internal void Insert(SnapshotFrame frame) => _timeline.Insert(frame.Tick, frame);
     internal void Advance(double tick) => _timeline.Advance(tick);
 
-    internal Wire.RenderView CaptureView(bool stampExtrapolation = true)
+    internal Wire.RenderView CaptureView()
     {
         if (!_timeline.TrySample(out var sample))
             throw new InvalidOperationException("No authoritative view to stamp.");
-        if (sample.Extrapolated && stampExtrapolation)
+        if (sample.Extrapolated)
             return new Wire.RenderView { FromTick = sample.From.Tick, ToTick = sample.To.Tick,
                 ExtrapolationFraction = (uint)Math.Max(1, Math.Round((RenderTick - sample.To.Tick) * 65_536)) };
-        if (sample.Extrapolated || sample.From.Tick == sample.To.Tick)
+        if (sample.From.Tick == sample.To.Tick)
             return new Wire.RenderView { FromTick = sample.To.Tick, ToTick = sample.To.Tick };
         return new Wire.RenderView
         {

@@ -24,7 +24,7 @@ go run ./cmd/astra serve
 
 `database.host` 接受主机名或 IP，默认 `127.0.0.1`。`database.port` 默认 3306。`database.name` 和 `database.user` 分别指定已有数据库和登录账号。密码使用 `password` 或 `password_env` 二选一。通过 `password_env` 选中的环境变量需要在启动前设置。
 
-非空的 `ASTRA_MYSQL_DSN` 对上述三个命令优先，可用于旧部署、分权迁移账号或需要 DSN 参数的连接。此时使用整个 DSN 并跳过配置文件中的密码读取。管理员初始化账号的 `ASTRA_ADMIN_PASSWORD` 和 MySQL 密码分开配置。
+非空的 `ASTRA_MYSQL_DSN` 对上述三个命令优先，可用于分权迁移账号或需要 DSN 参数的连接。此时使用整个 DSN 并跳过配置文件中的密码读取。管理员初始化账号的 `ASTRA_ADMIN_PASSWORD` 和 MySQL 密码分开配置。
 
 ## 宿主和传输
 
@@ -47,7 +47,7 @@ go run ./cmd/astra serve
 
 ## 可选邮件与 Steam 服务
 
-`smtp.enabled` 和 `steam.enabled` 分别控制密码找回邮件和 Steam 平台服务。示例均为 `false`，单机启动无需外部账号。改为 `true` 时校验该服务的必填参数。配置中省略开关时沿用旧部署的启用规则，有邮件地址时启用 SMTP，有 Steam 应用、密钥或商品配置时启用 Steam。
+`smtp.enabled` 和 `steam.enabled` 分别控制密码找回邮件和 Steam 平台服务。示例均为 `false`，单机启动无需外部账号。改为 `true` 时校验该服务的必填参数。省略开关时服务保持关闭。
 
 | 服务 | JSON 字段 | 字段缺省时采用的环境变量 |
 | --- | --- | --- |
@@ -56,16 +56,16 @@ go run ./cmd/astra serve
 | Steam | `steam.app_id`、`steam.products` | `ASTRA_STEAM_APP_ID`、`ASTRA_STEAM_PRODUCTS` |
 | Steam 密钥 | `steam.web_key` 或 `steam.web_key_env` | `ASTRA_STEAM_WEB_KEY` |
 
-表中每个 JSON 字段优先于对应的旧环境变量。密码和密钥允许直接填写本机值，或指定一个环境变量名，二者互斥。显式关闭服务后无需设置这些环境变量。SMTP 的 `address` 填主机和端口，`from` 填发件地址，中继需要支持 STARTTLS。使用认证中继时同时配置账号和密码。
+表中每个 JSON 字段优先于对应的环境变量。密码和密钥允许直接填写本机值，或指定一个环境变量名，二者互斥。显式关闭服务后无需设置这些环境变量。SMTP 的 `address` 填主机和端口，`from` 填发件地址，中继需要支持 STARTTLS。使用认证中继时同时配置账号和密码。
 
-Steam 的 `app_id` 填应用编号，`products` 接受以商品编号为键的 JSON 对象，例如 `{"1001":{"currency":"USD","amount":199,"gold":25}}`。空对象表示仅启用身份验证，清空从旧环境继承的商品目录。[平台身份与订单验单](BACKEND.md#平台身份与订单验单)
+Steam 的 `app_id` 填应用编号，`products` 接受以商品编号为键的 JSON 对象，例如 `{"1001":{"currency":"USD","amount":199,"gold":25}}`。空对象表示仅启用身份验证，清空从环境变量继承的商品目录。[平台身份与订单验单](BACKEND.md#平台身份与订单验单)
 
 ## 玩法与角色
 
 | 启动字段 | 运行效果 |
 | --- | --- |
 | `gameplay.enabled_modes` | 本节点可以承载的玩法键列表。例如 `["arena","farm"]` 仅开放演练和农场。省略列表时启用全部内置玩法及当前地图目录的所有地图。显式列表至少一个键，每个键应存在且唯一。 |
-| `host.exploration_config` | 探索地图目录文件的路径。省略时读取随程序编入的地图。启用的室内地图需要同时启用父地图，启用的传送门需要同时启用目的地。[默认地图目录](../../server/gameplay/exploration/layouts.json) |
+| `host.exploration_config` | 探索地图目录文件的路径。省略时读取随程序编入的地图。启用的室内地图需要同时启用父地图，启用的传送门需要同时启用目的地。[默认地图目录](../../server/game/exploration/layouts.json) |
 | `gameplay.character_templates` | 创角界面的完整模板列表。每项包含唯一的 `key`、显示名 `name` 和存档对象 `initial`。创建角色时服务把所选模板的完整初始数据写入 MySQL；已有角色再次登录时读取自己的存档。 |
 | `gameplay.arena_victory` | 演练击败目标 NPC 时，给每名参与角色发放 `gold` 和 `item`。可只写金币或只写物品，例如 `{"gold":40}`。金币和道具数量各不超过 1,000,000，至少一项大于零。 |
 

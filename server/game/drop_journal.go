@@ -1,0 +1,70 @@
+package game
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/platform/backend"
+	"github.com/kiroeko/astra-wanderer/server/platform/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/outbox"
+)
+
+const GuardDropKind = "exploration.guard-drops"
+
+func (s *Service) PersistGuardDrops(ctx context.Context, m outbox.Message) error {
+	return s.PersistGuardDropBatch(ctx, []outbox.Message{m})
+}
+
+func (s *Service) PersistGuardDropBatch(ctx context.Context, messages []outbox.Message) error {
+	var pending []pendingDrop
+	for _, m := range messages {
+		if m.Kind != GuardDropKind || m.Version != 1 {
+			return fmt.Errorf("unsupported guard-drop kind %q or format %d", m.Kind, m.Version)
+		}
+		var rewards exploration.GuardRewards
+		if err := json.Unmarshal(m.Payload, &rewards); err != nil {
+			return err
+		}
+		if rewards.Room != m.Scope || len(rewards.Drops) == 0 {
+			return errors.New("invalid guard-drop delivery")
+		}
+		pending = append(pending, pendingGuardDrops(rewards)...)
+	}
+	return s.stageDrops(ctx, pending)
+}
+
+func pendingGuardDrops(rewards exploration.GuardRewards) []pendingDrop {
+	drops := make([]pendingDrop, 0, len(rewards.Drops))
+	for _, d := range rewards.Drops {
+		drops = append(drops, pendingDrop{Loot: Loot{ID: d.ID, Position: d.Position,
+			Item: backend.ItemStack{Key: d.Reward.Item, Quantity: d.Reward.Quantity}, Experience: d.Reward.Experience},
+			room: rewards.Room, character: d.Character, mapKey: rewards.MapKey, expiresAt: rewards.ExpiresAt})
+	}
+	return drops
+}
+
+// GuardDropCommitter binds the exploration rules to the host's durable acceptance function.
+func GuardDropCommitter(submit func(context.Context, outbox.Message) error, kind uint32, drop exploration.Drop, mapKey string) func(context.Context, netcode.RoomEvents) error {
+	return func(ctx context.Context, batch netcode.RoomEvents) error {
+		rewards, err := exploration.ResolveGuardRewards(batch, kind, drop, mapKey)
+		if errors.Is(err, exploration.ErrDropConflict) {
+			return backend.ErrConflict
+		}
+		if err != nil || len(rewards.Drops) == 0 {
+			return err
+		}
+		payload, err := json.Marshal(rewards)
+		if err != nil {
+			return err
+		}
+		key := fmt.Sprintf("%s/%d/%d", batch.Room, batch.Epoch, batch.Tick)
+		err = submit(ctx, outbox.Message{Kind: GuardDropKind, Version: 1, Key: key, Scope: batch.Room, Payload: payload})
+		if errors.Is(err, outbox.ErrConflict) {
+			return backend.ErrConflict
+		}
+		return err
+	}
+}

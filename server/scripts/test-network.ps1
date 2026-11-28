@@ -15,7 +15,7 @@ Push-Location -LiteralPath $serverDirectory
 try {
     $env:ASTRA_NATIVE_DLL = $nativePath
     $env:ASTRA_CLIENT_TEST_DLL = (Resolve-Path (Join-Path $clientProject 'bin/Release/net8.0/Astra.Network.Tests.dll')).Path
-    go test -count=1 -v ./...
+    go test -count=1 -v ./... github.com/kiroeko/astra-wanderer/server/platform/...
     $testExitCode = $LASTEXITCODE
 } finally {
     Pop-Location

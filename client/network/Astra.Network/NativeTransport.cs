@@ -181,7 +181,7 @@ internal sealed class NativeTransport : IDisposable
         internal const string Library = "astra_native";
         private const CallingConvention Cdecl = CallingConvention.Cdecl;
 
-        [DllImport(Library, EntryPoint = "astra_abi_version", CallingConvention = Cdecl, ExactSpelling = true)]
+        [DllImport(Library, EntryPoint = "astra_net_abi_version", CallingConvention = Cdecl, ExactSpelling = true)]
         internal static extern uint AbiVersion();
 
         [DllImport(Library, EntryPoint = "astra_step_move", CallingConvention = Cdecl, ExactSpelling = true)]

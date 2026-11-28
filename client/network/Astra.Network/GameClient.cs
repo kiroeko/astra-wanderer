@@ -13,7 +13,6 @@ public sealed class GameClient : IDisposable
     private readonly ClientOptions _options;
     private readonly MovementPredictor _movement;
     private RemoteTimeline _remote;
-    private bool _stampExtrapolation;
     private readonly HeartbeatProbes _probes;
     private readonly SnapshotTiming _snapshotTiming;
     private readonly StepInputQueue _stepInputs = new();
@@ -98,8 +97,8 @@ public sealed class GameClient : IDisposable
     public event System.Action<PredictionStep>? PredictionStepped;
     /// <summary>Reports an applied baseline, snapshot or record patch during Update.</summary>
     public event System.Action<AuthorityUpdate>? AuthorityUpdated;
-    internal StateContracts? ActiveStateContracts { get; private set; }
-    internal event System.Action<StateContracts?>? CheckingStateContracts;
+    internal StateContracts ActiveStateContracts { get; private set; } = new();
+    internal event System.Action<StateContracts>? CheckingStateContracts;
 
     /// <summary>Bind the Windows DLL by path before the first connection.</summary>
     public static void LoadNativeLibrary(string path) => NativeTransport.LoadLibrary(path);
@@ -163,7 +162,7 @@ public sealed class GameClient : IDisposable
         _transport?.Dispose();
         _transport = null;
         _records.Reset();
-        ActiveStateContracts = null;
+        ActiveStateContracts = new();
         State = ClientState.Disconnected;
     }
 
@@ -201,9 +200,8 @@ public sealed class GameClient : IDisposable
             Sequence = sequence,
             Kind = kind,
             IssuedTick = Math.Max(LatestTick, _movement.Tick) + 1,
-            ViewTick = (ulong)_remote.RenderTick,
             Payload = ByteString.CopyFrom(payload),
-            View = _remote.CaptureView(_stampExtrapolation),
+            View = _remote.CaptureView(),
         };
         var pending = new PendingAction(sequence, kind, predicted, new Packet { Action = action }.ToByteArray());
         _pending.Add(pending);
@@ -358,7 +356,7 @@ public sealed class GameClient : IDisposable
     private void AcceptWelcome(Welcome welcome, double now)
     {
         var baseline = welcome.Baseline;
-        if (welcome.Version != ProtocolVersion || welcome.Room != _room || welcome.ResumeToken.Length != 32 ||
+        if (!welcome.HasMaxViewExtrapolationTicks || welcome.Version != ProtocolVersion || welcome.Room != _room || welcome.ResumeToken.Length != 32 ||
             baseline is null || baseline.Epoch == 0 || _epoch != 0 && _epoch != baseline.Epoch ||
             welcome.TicksPerSecond is 0 or > 240 ||
             welcome.MoveIntervalTicks == 0 || welcome.MoveIntervalTicks > welcome.TicksPerSecond ||
@@ -371,8 +369,8 @@ public sealed class GameClient : IDisposable
             throw new InvalidDataException("Invalid local seat.");
 
         var contracts = welcome.StateContracts;
-        if (contracts != null && (contracts.CalculateSize() > 8 * 1024 ||
-            contracts.Collections.Select(c => c.Collection).Distinct(StringComparer.Ordinal).Count() != contracts.Collections.Count))
+        if (contracts == null || contracts.CalculateSize() > 8 * 1024 ||
+            contracts.Collections.Select(c => c.Collection).Distinct(StringComparer.Ordinal).Count() != contracts.Collections.Count)
             throw new InvalidDataException("Invalid room state contracts.");
         CheckingStateContracts?.Invoke(contracts);
         ActiveStateContracts = contracts;
@@ -395,8 +393,7 @@ public sealed class GameClient : IDisposable
         _clock = new ServerClock(_rate, welcome.SnapshotIntervalTicks, frame.Tick, now);
         _snapshotTiming.Reset(_rate, frame.Tick, now);
         _movement.Reset(frame.Tick, local);
-        _stampExtrapolation = welcome.HasMaxViewExtrapolationTicks;
-        var maxLead = _stampExtrapolation ? Math.Min(_options.ExtrapolationTicks, welcome.MaxViewExtrapolationTicks) : _options.ExtrapolationTicks;
+        var maxLead = Math.Min(_options.ExtrapolationTicks, welcome.MaxViewExtrapolationTicks);
         _remote = new RemoteTimeline(_options.SnapshotHistorySize, maxLead);
         _remote.Reset(frame);
         foreach (var pending in _pending)
