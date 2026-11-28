@@ -27,6 +27,7 @@
 | `GET /v1/guilds/applications?after=&limit=32` | 当前玩家的待处理申请。 |
 | `GET /v1/guilds/{id}/applications?after=&limit=32` | 会长和干部查看该公会的待处理申请。 |
 | `PATCH /v1/guilds/{id}/applications/{application}` | 会长和干部提交 `{"decision":"approve"}` 或 `{"decision":"reject"}`。成功返回 204。 |
+| `PATCH /v1/guilds/{id}/applications` | 会长或干部提交 `application_ids` 和 `decision`，在同一事务批准或拒绝一批申请。 |
 | `DELETE /v1/guilds/{id}/applications/{application}` | 申请人撤回自己的请求，成功返回 204。 |
 
 两种列表都返回 `applications` 和可选的 `next_cursor`，续页将该游标传给 `after`。游标绑定原账号或公会。每个申请带有 `id`、`guild_id`、`guild_name`、`account_id`、`display_name`、`state`、`created_at` 及可选的 `decided_at`。C# SDK 提供 `ApplyToGuildAsync`、`MyGuildApplicationsAsync`、`GuildApplicationsAsync`、`DecideGuildApplicationAsync` 和 `WithdrawGuildApplicationAsync`。
@@ -34,6 +35,22 @@
 申请处于待处理状态时，公会可以满员，申请人也可以同时申请其他公会。批准时才核对当前容量、账号封禁和已有成员关系。批准成功后，成员资格和申请结果同时提交。同一账号在其他公会的待处理申请自动关闭。直接接受邀请、加入开放公会、创建公会及运营批量加入也会清理该账号的待处理申请。成功之前，申请人仍按普通访客访问公会。
 
 提交时会长和干部收到一条持久收件箱通知。批准和拒绝时申请人收到结果。请求重试沿用原 ID 和处理结果，撤回或被拒后重新申请会取得新 ID。对原申请的相同处理可重试，改做相反处理返回 409。[申请实现](../../server/platform/backend/guild_applications.go)
+
+批量审批每次接收 1 至 64 个 ID，相同 ID 去重。只要一项找不到、状态冲突、账号不可加入或公会没有足够空位，本批的审批、席位和通知都回滚。C# SDK 的批量入口为 `DecideGuildApplicationsAsync`。[批量实现](../../server/platform/backend/guild_application_batches.go)
+
+## 公会禁入
+
+禁入记录属于指定公会。批量禁入可以针对成员、申请人或其他已存在的账号。操作生效时移除本公会成员关系、清除邀请、拒绝待审申请，并向被禁入账号发送持久通知。原频道连接会在宿主重新核对权限时关闭。有效禁入期间，开放加入、接受邀请、提交申请、审批加入和运营直接加入都受限制。
+
+| 请求 | 行为 |
+| --- | --- |
+| `GET /v1/guilds/{id}/bans?after=&limit=32` | 会长和干部查看当前有效记录。返回 `bans` 和可选的 `next_cursor`。 |
+| `POST /v1/guilds/{id}/bans` | 提交 1 至 64 个 `account_ids` 与可选的 `duration_seconds`，同一事务执行。成功返回 204。 |
+| `DELETE /v1/guilds/{id}/bans/{account}` | 解除指定账号的公会禁入。成功返回 204。 |
+
+会长始终受到保护。干部可处理普通成员和非成员，不能覆盖或解除会长和运营发出的禁入。会长可处理干部与更低角色，运营发出的有效禁入由运营解除。时长省略或填零表示永久，定时上限为 365 天。有效期间由同级权限重发相同时长时，已有截止时间保持原值。到期或解除后，账号可按当时的规则重新申请或加入。旧邀请和旧成员关系在禁入时已经失效。
+
+Godot 的「公会」页提供禁入名单与操作。SDK 入口为 `GuildBansAsync`、`BanGuildAccountsAsync` 和 `UnbanGuildAccountAsync`。[禁入实现](../../server/platform/backend/guild_bans.go) · [双宿主验收](../../server/scripts/postgres_guild_moderation.py)
 
 ## 运营查询
 
@@ -47,6 +64,7 @@
 | `GET /v1/admin/accounts/{account}/guild` | `guilds.read`，返回该账号的 `guild` 和 `member`。未加入公会时两值均为 `null`。 |
 | `GET /v1/admin/guilds/{id}/export` | `guilds.export`，下载 `format_version: 1` 的公会资料及成员名单。 |
 | `GET /v1/admin/guilds/{id}/applications?after=&limit=32` | `guilds.read`，分页查看本公会的待处理申请。 |
+| `GET /v1/admin/guilds/{id}/bans?after=&limit=32` | `guilds.read`，分页查看本公会当前有效的禁入记录。 |
 
 ## 运营写入
 
@@ -62,6 +80,8 @@
 | `DELETE /v1/admin/guilds/{id}` | `guilds.delete`，解散公会并清除成员和待接受的邀请。 |
 
 运营台在公会详情提供待处理申请列表。代提交使用 `POST /v1/admin/guilds/{id}/applications`，提交 `account_id` 和 `reason`。审批使用 `PATCH /v1/admin/guilds/{id}/applications/{application}`，提交 `decision` 和 `reason`。两种操作都要 `guilds.write` 权限和请求幂等键。申请 ID 标识具体的一次尝试，所以审批以该 ID 核对状态。[运营申请实现](../../server/platform/backend/operator_guild_applications.go)
+
+批量代提交使用 `POST /v1/admin/guilds/{id}/applications/batch`，提交 `account_ids` 和 `reason`，返回 `applications`。批量审批使用 `PATCH /v1/admin/guilds/{id}/applications`，提交 `application_ids`、`decision` 和 `reason`。两种操作使用 `guilds.write` 并要求幂等键。运营禁入和解除分别使用 `POST /v1/admin/guilds/{id}/bans` 和 `DELETE /v1/admin/guilds/{id}/bans/{account}`，同样使用 `guilds.write`，提交原因、幂等键和相应的禁入字段。
 
 容量可在 1 至 64 之间配置，最低可调到当前成员数。批量加入会核对账号、封禁状态、所属公会和剩余容量。新成员收到持久收件箱通知。同公会已有成员计为原状态，任一目标属于其他公会、被封禁或会导致超额时整批回滚。封禁成员仍可被降级或移除。运营用 `metadata` 接收 JSON 对象，限 4 KiB，仅运营查询和导出返回，审计记录其摘要。
 

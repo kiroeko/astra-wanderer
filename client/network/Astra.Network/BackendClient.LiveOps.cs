@@ -9,6 +9,8 @@ public sealed record BackendGuild(string Id, string Name, string OwnerId, bool O
 public sealed record BackendGuildApplication(string Id, string GuildId, string? GuildName, string AccountId, string? DisplayName,
     string State, DateTimeOffset CreatedAt, DateTimeOffset? DecidedAt);
 public sealed record BackendGuildApplicationPage(BackendGuildApplication[] Applications, string? NextCursor);
+public sealed record BackendGuildBan(string AccountId, string? DisplayName, DateTimeOffset BannedAt, DateTimeOffset? ExpiresAt);
+public sealed record BackendGuildBanPage(BackendGuildBan[] Bans, string? NextCursor);
 public sealed record BackendTournament(string Id, string Mode, string Name, DateTimeOffset StartsAt, DateTimeOffset EndsAt,
     long RewardGold, BackendItem RewardItem, string? Winner, DateTimeOffset? SettledAt, string? SeriesId,
     uint MaxEntrants, uint MaxAttempts, ulong EntrantCount);
@@ -52,12 +54,31 @@ public sealed partial class BackendClient
         AuthorizedAsync<object>(HttpMethod.Patch, $"{GuildApplicationsPath(guild)}/{Uri.EscapeDataString(application)}",
             new { Decision = approve ? "approve" : "reject" }, stop);
 
+    public Task DecideGuildApplicationsAsync(string guild, IReadOnlyList<string> applicationIds, bool approve,
+        CancellationToken stop = default) =>
+        AuthorizedAsync<object>(HttpMethod.Patch, GuildApplicationsPath(guild),
+            new { ApplicationIds = applicationIds, Decision = approve ? "approve" : "reject" }, stop);
+
+    public Task<BackendGuildBanPage> GuildBansAsync(string guild, string after = "", int limit = 20,
+        CancellationToken stop = default) =>
+        AuthorizedAsync<BackendGuildBanPage>(HttpMethod.Get,
+            FormattableString.Invariant($"{GuildBansPath(guild)}?after={Uri.EscapeDataString(after)}&limit={limit}"), null, stop);
+
+    public Task BanGuildAccountsAsync(string guild, IReadOnlyList<string> accountIds, int durationSeconds = 0,
+        CancellationToken stop = default) =>
+        AuthorizedAsync<object>(HttpMethod.Post, GuildBansPath(guild), new { AccountIds = accountIds, DurationSeconds = durationSeconds }, stop);
+
+    public Task UnbanGuildAccountAsync(string guild, string account, CancellationToken stop = default) =>
+        AuthorizedAsync<object>(HttpMethod.Delete, $"{GuildBansPath(guild)}/{Uri.EscapeDataString(account)}", null, stop);
+
     private Task<BackendGuildApplicationPage> ReadGuildApplicationsAsync(string path, string after, int limit, CancellationToken stop) =>
         AuthorizedAsync<BackendGuildApplicationPage>(HttpMethod.Get,
             FormattableString.Invariant($"{path}?after={Uri.EscapeDataString(after)}&limit={limit}"), null, stop);
 
     private static string GuildApplicationsPath(string guild) =>
         $"v1/guilds/{Uri.EscapeDataString(guild)}/applications";
+
+    private static string GuildBansPath(string guild) => $"v1/guilds/{Uri.EscapeDataString(guild)}/bans";
 
     public async Task InviteToGuildAsync(string guild, string account, CancellationToken stop = default) =>
         await AuthorizedAsync<object>(HttpMethod.Post, $"v1/guilds/{Uri.EscapeDataString(guild)}/invites", new { AccountId = account }, stop);

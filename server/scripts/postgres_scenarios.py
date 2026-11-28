@@ -520,6 +520,9 @@ def check_operator_routing(lobby: str, worker: str, username: str, password: str
     from postgres_guild_applications import check_guild_applications
     check_guild_applications(lobby, worker, headers["Authorization"].removeprefix("Bearer "), players,
                              request=request, expect_http=expect_http)
+    from postgres_guild_moderation import check_guild_moderation
+    check_guild_moderation(lobby, worker, headers["Authorization"].removeprefix("Bearer "), players,
+                           request=request, expect_http=expect_http)
     check_operator_notes(lobby, worker, headers["Authorization"].removeprefix("Bearer "), players[0])
     check_party_management(lobby, worker, players)
     drain = Request(lobby + "/v1/admin/node/drain?node=check-arena", headers=headers, method="POST")

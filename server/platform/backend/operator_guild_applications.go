@@ -4,13 +4,14 @@ import (
 	"context"
 	"database/sql"
 	"net/http"
-	"slices"
 )
 
 func (a *API) registerOperatorGuildApplicationRoutes() {
 	const path = "/v1/admin/guilds/{guild}/applications"
 	a.operator("GET "+path, "guilds.read", a.listOperatorGuildApplications)
 	a.operator("POST "+path, operatorGuildWrite, a.submitOperatorGuildApplication)
+	a.operator("POST "+path+"/batch", operatorGuildWrite, a.submitOperatorGuildApplicationBatch)
+	a.operator("PATCH "+path, operatorGuildWrite, a.decideOperatorGuildApplicationBatch)
 	a.operator("PATCH "+path+"/{application}", operatorGuildWrite, a.decideOperatorGuildApplication)
 }
 
@@ -65,7 +66,7 @@ func (a *API) submitOperatorGuildApplication(w http.ResponseWriter, r *http.Requ
 	ctx := r.Context()
 	application, err := recordOperatorChange(ctx, a.store, actor, operatorGuildWrite, r.Header.Get("Idempotency-Key"),
 		"submit_guild_application", guild, input.Reason, audit, func(tx *sql.Tx) (GuildApplication, error) {
-			if err := lockOperatorGuildApplicationChange(ctx, tx, actor, guild, input.Account, true); err != nil {
+			if err := lockOperatorGuildApplicationChange(ctx, tx, actor, guild, []string{input.Account}, true); err != nil {
 				return GuildApplication{}, err
 			}
 			return submitGuildApplication(ctx, tx, guild, input.Account)
@@ -98,7 +99,7 @@ func (a *API) decideOperatorGuildApplication(w http.ResponseWriter, r *http.Requ
 			if err != nil {
 				return struct{}{}, err
 			}
-			if err := lockOperatorGuildApplicationChange(ctx, tx, actor, guild, account, input.Decision == "approve"); err != nil {
+			if err := lockOperatorGuildApplicationChange(ctx, tx, actor, guild, []string{account}, input.Decision == "approve"); err != nil {
 				return struct{}{}, err
 			}
 			return struct{}{}, decideGuildApplication(ctx, tx, guild, id, account, input.Decision)
@@ -106,12 +107,10 @@ func (a *API) decideOperatorGuildApplication(w http.ResponseWriter, r *http.Requ
 	return emptyResponse(w, err)
 }
 
-func lockOperatorGuildApplicationChange(ctx context.Context, tx *sql.Tx, actor Identity, guild, account string, admit bool) error {
+func lockOperatorGuildApplicationChange(ctx context.Context, tx *sql.Tx, actor Identity, guild string, applicants []string, admit bool) error {
 	// The audit record references the actor as well. Hold both account locks
 	// in order before locking the guild, regardless of who filed the request.
-	accounts := []string{actor.ID, account}
-	slices.Sort(accounts)
-	accounts = slices.Compact(accounts)
+	accounts := orderedGuildApplicationAccounts(actor.ID, applicants)
 	var err error
 	if admit {
 		err = lockOperatorGuildAccounts(ctx, tx, accounts)

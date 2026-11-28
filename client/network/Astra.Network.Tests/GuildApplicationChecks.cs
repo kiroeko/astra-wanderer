@@ -27,12 +27,19 @@ internal static class GuildApplicationChecks
         if (next.Id == pending.Id)
             throw new InvalidOperationException("A new application reused the withdrawn application's ID.");
 
-        await owner.DecideGuildApplicationAsync(guild.Id, next.Id, approve: true, stop);
+        await owner.DecideGuildApplicationsAsync(guild.Id, [next.Id], approve: true, stop);
         var joined = await applicant.CurrentGuildAsync(stop);
         if (joined?.Id != guild.Id || joined.Size != 2 ||
             (await applicant.MyGuildApplicationsAsync(stop: stop)).Applications.Length != 0)
             throw new InvalidOperationException("The cross-host decision did not update membership and the applicant queue.");
-        Console.WriteLine("C# SDK guild application, withdrawal, review and admission verified across hosts.");
+        await owner.BanGuildAccountsAsync(guild.Id, [next.AccountId], durationSeconds: 60, stop);
+        var banned = (await owner.GuildBansAsync(guild.Id, stop: stop)).Bans.Single();
+        if (banned.AccountId != next.AccountId || banned.ExpiresAt is null || await applicant.CurrentGuildAsync(stop) is not null)
+            throw new InvalidOperationException("The timed guild ban did not round-trip or revoke membership.");
+        await owner.UnbanGuildAccountAsync(guild.Id, next.AccountId, stop);
+        if ((await owner.GuildBansAsync(guild.Id, stop: stop)).Bans.Length != 0)
+            throw new InvalidOperationException("Unban did not remove the applicant from the active moderation list.");
+        Console.WriteLine("C# SDK guild application, withdrawal, batch review, admission and moderation verified across hosts.");
     }
 
     private static async Task LoginFreshAsync(BackendClient client, string displayName, CancellationToken stop)

@@ -10,6 +10,7 @@ public sealed record BackendMessage(ulong Id, string SenderId, string SenderName
 public sealed record BackendChatPage(BackendMessage[] Messages, string? Older, string Newer);
 public sealed record BackendAnnouncement(string Id, string Title, string Body);
 public sealed record BackendGuildApplicationNotice(string? GuildName, string? DisplayName);
+public sealed record BackendGuildBanNotice(string? GuildId, string? GuildName, DateTimeOffset? ExpiresAt);
 public sealed record BackendNotification(ulong Id, string Kind, JsonElement Data, DateTimeOffset? ReadAt, DateTimeOffset CreatedAt)
 {
     public BackendAnnouncement? ReadAnnouncement()
@@ -28,6 +29,15 @@ public sealed record BackendNotification(ulong Id, string Kind, JsonElement Data
             !TryReadPayload(out var payload))
             return null;
         return new BackendGuildApplicationNotice(OptionalText(payload, "guild_name"), OptionalText(payload, "display_name"));
+    }
+
+    public BackendGuildBanNotice? ReadGuildBan()
+    {
+        if (Kind != "guild_banned" || !TryReadPayload(out var payload))
+            return null;
+        var expiresAt = payload.TryGetProperty("expires_at", out var value) && value.ValueKind == JsonValueKind.String &&
+            value.TryGetDateTimeOffset(out var expiry) ? expiry : (DateTimeOffset?)null;
+        return new BackendGuildBanNotice(OptionalText(payload, "guild_id"), OptionalText(payload, "guild_name"), expiresAt);
     }
 
     private static string? OptionalText(JsonElement payload, string field) =>

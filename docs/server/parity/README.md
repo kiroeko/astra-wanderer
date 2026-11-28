@@ -109,6 +109,8 @@
 | 按频道审核与撤回聊天消息 | 对照 Nakama `ListChannelMessages`、`DeleteChannelMessages`。运营网页可筛选、向前后翻页、按 ID 或 UTC 区间撤回；私聊独立授权。双宿主验证游标绑定、撤回收据及玩家实时更新。[运营协议](../BACKEND.md#运营聊天审核) · [双宿主验收](../../../server/scripts/postgres_operator_chat.py) |
 | 公会目录、成员治理及解散 | 对照 Nakama 运营公会与成员接口。React 运营台支持查找、反查、编辑、调配成员、转让、导出和解散。双宿主验证容量、通知、幂等、成员角色和原频道连接关闭。[公会协议](../GUILDS.md) · [双宿主验收](../../../server/scripts/postgres_operator_guilds.py) |
 | 公会加入申请和审批 | 对照 Nakama `JoinGroup` 的待审批成员及 `AddGroupUsers` 的运营入口。Godot 与 C# SDK 支持申请、撤回、审阅和审批，运营网页可代提交并审批。双宿主验证分页、并发末席、通知、聊天室权限和幂等审计。[申请协议](../GUILDS.md#申请和审批) · [真机验收](../../../server/scripts/postgres_guild_applications.py) |
+| 公会批量代提交和审批 | 对照 Nakama `AddGroupUsers`，公会管理者可批量审批，运营台可批量代提交或审批。验证整个批次在容量不足或状态冲突时回滚，跨宿主重试保留原收据。[申请协议](../GUILDS.md#申请和审批) · [双宿主验收](../../../server/scripts/postgres_guild_moderation.py) |
+| 公会级限时和永久禁入 | 对照 Nakama `BanGroupUsers`。公会和运营管理者可按权限设置和解除。双宿主验证原席位及频道连接撤销、邀请和申请失效、各入会入口被阻止，以及到期后恢复正常加入。[禁入协议](../GUILDS.md#公会禁入) · [双宿主验收](../../../server/scripts/postgres_guild_moderation.py) |
 | 玩家与宿主自定义事件 | 对照 Nakama `Event`、`RegisterEvent` 和玩家事件前后置钩子。真实 PostgreSQL 与 HTTP 验证当前凭证、事件来源、前置拒绝、过载及回调隔离，C# SDK 提供上报入口。交付使用宿主内有界异步队列。[事件协议](../PLATFORM_EVENTS.md) · [回归](../../../server/platform/backend/platform_events_test.go) |
 
 ## 覆盖边界

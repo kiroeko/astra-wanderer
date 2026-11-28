@@ -607,6 +607,18 @@ CREATE INDEX guild_applications_pending_account ON guild_applications (account_i
 CREATE INDEX guild_applications_guild_id_fk_idx ON guild_applications (guild_id);
 CREATE INDEX guild_applications_account_id_fk_idx ON guild_applications (account_id);
 
+CREATE TABLE guild_bans (
+    guild_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
+    account_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES accounts(id),
+    banned_by VARCHAR(64) COLLATE "C" NOT NULL REFERENCES accounts(id),
+    issuer_kind VARCHAR(16) COLLATE "C" NOT NULL CHECK (issuer_kind IN ('officer', 'owner', 'operator')),
+    banned_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
+    expires_at TIMESTAMPTZ(6) CHECK (expires_at > banned_at),
+    PRIMARY KEY (guild_id, account_id)
+);
+CREATE INDEX guild_bans_account_id_fk_idx ON guild_bans (account_id);
+CREATE INDEX guild_bans_banned_by_fk_idx ON guild_bans (banned_by);
+
 CREATE TABLE live_topics (
     topic VARCHAR(200) COLLATE "C" PRIMARY KEY CHECK (octet_length(topic) BETWEEN 1 AND 200 AND topic !~ '[^!-~]'),
     revision NUMERIC(20, 0) NOT NULL DEFAULT 1 CHECK (revision BETWEEN 0 AND 18446744073709551615)

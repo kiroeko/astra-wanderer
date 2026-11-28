@@ -160,6 +160,9 @@ func (s *Store) joinGuild(ctx context.Context, guild, account string) (Guild, er
 
 // admitGuildMember runs under the applicant's account lock and the guild lock.
 func admitGuildMember(ctx context.Context, tx *sql.Tx, guild, account string) error {
+	if err := requireGuildAdmissionAllowed(ctx, tx, guild, account); err != nil {
+		return err
+	}
 	var allowed bool
 	if err := tx.QueryRowContext(ctx, `SELECT banned_until IS NULL OR banned_until <= statement_timestamp()
 		FROM accounts WHERE id = $1`, account).Scan(&allowed); err != nil {
@@ -216,6 +219,9 @@ func (s *Store) inviteGuild(ctx context.Context, guild, from, to string) error {
 		}
 		if role == "member" {
 			return struct{}{}, ErrForbidden
+		}
+		if err := requireGuildAdmissionAllowed(ctx, tx, guild, to); err != nil {
+			return struct{}{}, err
 		}
 		var already bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM guild_members WHERE account_id = $1)`, to).Scan(&already); err != nil {
@@ -299,6 +305,7 @@ func deleteGuild(ctx context.Context, tx *sql.Tx, guild string) error {
 
 func (a *API) registerGuildRoutes() {
 	a.registerGuildApplicationRoutes()
+	a.registerGuildBanRoutes()
 	a.Protect("GET /v1/guilds", func(w http.ResponseWriter, r *http.Request, _ Identity) error {
 		guilds, err := a.store.guildDirectory(r.Context())
 		return Respond(w, guilds, err)

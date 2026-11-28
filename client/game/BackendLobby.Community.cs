@@ -109,6 +109,7 @@ public partial class BackendLobby
         SetGuildApplicationChoices(new([], null), false);
         SetGuildApplicationChoices(new([], null), true);
         PresentGuildApplications();
+        ResetGuildModeration();
         _guildRoster.Text = "尚未加入公会。";
         _tournaments = [];
         _tradeFriends = [];
@@ -455,6 +456,13 @@ public partial class BackendLobby
                 _ => body,
             };
         }
+        if (notice?.ReadGuildBan() is { } ban)
+        {
+            var name = ban.GuildName ?? ban.GuildId ?? "该公会";
+            body = ban.ExpiresAt is { } until
+                ? $"你已被「{name}」封禁至 {until.LocalDateTime:yyyy-MM-dd HH:mm}。"
+                : $"你已被「{name}」永久封禁。";
+        }
         _noticeBody.Text = body ?? "";
         _noticeBody.Visible = body is not null;
     }
@@ -472,6 +480,7 @@ public partial class BackendLobby
         "guild_application" => "收到公会入会申请",
         "guild_application_approved" => "公会申请已通过",
         "guild_application_rejected" => "公会申请未通过",
+        "guild_banned" => "公会封禁通知",
         "tournament_reward" => "赛事奖励已到账",
         "trade_offer" => "收到交易报价",
         "announcement" => "收到公告",

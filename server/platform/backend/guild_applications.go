@@ -110,6 +110,9 @@ func requireGuildApplicationReviewer(ctx context.Context, db rowQuery, guild, ac
 // submitGuildApplication requires the applicant and then the guild to be locked.
 func submitGuildApplication(ctx context.Context, tx *sql.Tx, guild, account string) (GuildApplication, error) {
 	item := GuildApplication{GuildID: guild, AccountID: account, State: "pending"}
+	if err := requireGuildAdmissionAllowed(ctx, tx, guild, account); err != nil {
+		return GuildApplication{}, err
+	}
 	var active, member bool
 	err := tx.QueryRowContext(ctx, `SELECT a.display_name, g.name,
 		(a.banned_until IS NULL OR a.banned_until <= statement_timestamp()),
@@ -238,31 +241,7 @@ func (s *Store) withdrawGuildApplication(ctx context.Context, guild, id, actor s
 }
 
 func (s *Store) reviewGuildApplication(ctx context.Context, actor, guild, id, decision string) error {
-	if decision != "approve" && decision != "reject" {
-		return ErrInvalid
-	}
-	_, err := InTx(ctx, s, func(tx *sql.Tx) (struct{}, error) {
-		// Gate the applicant lookup, then check the role again after acquiring the guild lock.
-		if err := requireGuildApplicationReviewer(ctx, tx, guild, actor); err != nil {
-			return struct{}{}, err
-		}
-		account, err := readGuildApplicationAccount(ctx, tx, guild, id)
-		if err != nil {
-			return struct{}{}, err
-		}
-		pair := orderedPair(account, actor)
-		if err := lockAccounts(ctx, tx, pair.first, pair.second); err != nil {
-			return struct{}{}, err
-		}
-		if _, err := lockGuild(ctx, tx, guild); err != nil {
-			return struct{}{}, err
-		}
-		if err := requireGuildApplicationReviewer(ctx, tx, guild, actor); err != nil {
-			return struct{}{}, err
-		}
-		return struct{}{}, decideGuildApplication(ctx, tx, guild, id, account, decision)
-	})
-	return err
+	return s.reviewGuildApplications(ctx, actor, guild, guildApplicationDecisionBatch{IDs: []string{id}, Decision: decision})
 }
 
 func (s *Store) reviewableGuildApplications(ctx context.Context, guild, actor, after string, limit int) (GuildApplicationPage, error) {
@@ -322,6 +301,7 @@ func (a *API) registerGuildApplicationRoutes() {
 		page, err := a.store.reviewableGuildApplications(r.Context(), id, user.ID, after, limit)
 		return Respond(w, page, err)
 	})
+	a.Protect("PATCH "+collection, a.reviewGuildApplicationBatch)
 	a.Protect("DELETE "+item, func(w http.ResponseWriter, r *http.Request, user Identity) error {
 		guild, id := r.PathValue("guild"), r.PathValue("application")
 		if !ValidKey(guild, 64) || !ValidKey(id, 64) {

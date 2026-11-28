@@ -1,5 +1,7 @@
 import React, { useCallback, useState } from 'react';
 import { GuildApplicationsPanel } from './GuildApplicationsPanel.jsx';
+import { GuildBansPanel } from './GuildBansPanel.jsx';
+import { guildAccountIDs, guildReason, maxGuildAccountInput } from './guildForms.js';
 import { Badge, Card, PageStatus, Pagination, queryPath, Table, usePage, usePager } from './OperatorUI.jsx';
 
 const guildsPath = '/v1/admin/guilds';
@@ -65,14 +67,6 @@ function AccountGuild({ api, refreshKey, choose }) {
   </Card>;
 }
 
-function membershipIDs(value) {
-  const ids = [...new Set(String(value).trim().split(/[\s,，]+/).filter(Boolean))];
-  if (!ids.length || ids.length > 64 || ids.some((id) => !/^[A-Za-z0-9_.-]{1,64}$/.test(id))) {
-    throw new Error('请填写 1 至 64 个有效账号 ID，每行一个，也可用逗号分隔。');
-  }
-  return ids;
-}
-
 function profileChanges(form, guild) {
   const name = String(form.get('name')).trim();
   const description = String(form.get('description'));
@@ -132,8 +126,7 @@ function GuildEditor({ draft, action, close, changed, conflict }) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     try {
-      const reason = String(form.get('reason')).trim();
-      if (!reason || [...reason].length > 160) throw new Error('操作原因需要 1 至 160 个字符。');
+      const reason = guildReason(form.get('reason'));
       let path = guildsPath + '/' + encodeURIComponent(guild.id);
       let body = { revision: guild.revision, reason };
       let rawBody;
@@ -144,7 +137,7 @@ function GuildEditor({ draft, action, close, changed, conflict }) {
         if (metadata !== undefined) rawBody = JSON.stringify(body).slice(0, -1) + ',"metadata":' + metadata + '}';
       }
       if (kind === 'add') {
-        body.accounts = membershipIDs(form.get('accounts'));
+        body.accounts = guildAccountIDs(form.get('accounts'));
         path += '/members';
         summary += '。将添加 ' + body.accounts.length + ' 个账号。';
       }
@@ -179,7 +172,7 @@ function GuildEditor({ draft, action, close, changed, conflict }) {
   return <Card title={title}><form className="details guild-editor" onSubmit={submit}>
     <p className="identifier">{target}</p>
     {kind === 'profile' && <GuildProfileFields guild={guild} />}
-    {kind === 'add' && <label>成员账号 ID<textarea name="accounts" rows={4} maxLength={4200}
+    {kind === 'add' && <label>成员账号 ID<textarea name="accounts" rows={4} maxLength={maxGuildAccountInput}
       placeholder="每行一个账号 ID，也可用逗号分隔" required autoFocus /></label>}
     {kind === 'role' && <label><span id="guild-member-role-label">成员角色</span><select name="role"
       aria-labelledby="guild-member-role-label" defaultValue={member.role}>
@@ -278,6 +271,7 @@ function GuildDetail({ api, selected, canWrite, canDelete, canExport, action, re
       </div>}
     </Card>}
     {guild && <GuildApplicationsPanel guild={guild} api={api} action={action} canWrite={canWrite} refreshKey={refreshKey} />}
+    {guild && <GuildBansPanel guild={guild} api={api} action={action} canWrite={canWrite} refreshKey={refreshKey} />}
   </>;
 }
 

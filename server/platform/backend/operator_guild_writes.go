@@ -264,12 +264,17 @@ func applyOperatorGuildAddMembers(ctx context.Context, tx *sql.Tx, guild string,
 	accounts []string) (operatorGuildAddReceipt, error) {
 	var empty operatorGuildAddReceipt
 	var size, existing int
-	var elsewhere bool
+	var elsewhere, guildBanned bool
 	if err := tx.QueryRowContext(ctx, `SELECT
 		(SELECT COUNT(*) FROM guild_members WHERE guild_id = $1),
-		COUNT(*) FILTER (WHERE guild_id = $1), COALESCE(BOOL_OR(guild_id <> $1), FALSE)
-		FROM guild_members WHERE account_id = ANY($2::varchar[])`, guild, accounts).Scan(&size, &existing, &elsewhere); err != nil {
+		COUNT(*) FILTER (WHERE guild_id = $1), COALESCE(BOOL_OR(guild_id <> $1), FALSE),
+		EXISTS (SELECT 1 FROM guild_bans WHERE guild_id = $1 AND account_id = ANY($2::varchar[])
+			AND (expires_at IS NULL OR expires_at > statement_timestamp()))
+		FROM guild_members WHERE account_id = ANY($2::varchar[])`, guild, accounts).Scan(&size, &existing, &elsewhere, &guildBanned); err != nil {
 		return empty, err
+	}
+	if guildBanned {
+		return empty, ErrForbidden
 	}
 	if elsewhere || size+len(accounts)-existing > state.maxMembers {
 		return empty, ErrConflict

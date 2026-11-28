@@ -13,11 +13,13 @@ public partial class BackendLobby
     private HBoxContainer _guildManagement = null!, _myApplicationRow = null!, _reviewApplicationRow = null!;
     private OptionButton _myGuildApplicationChoices = null!, _reviewGuildApplicationChoices = null!;
     private Button _joinGuild = null!, _applyGuild = null!, _withdrawApplication = null!,
-        _approveApplication = null!, _rejectApplication = null!, _moreMyApplications = null!, _moreReviewApplications = null!;
+        _approveApplication = null!, _rejectApplication = null!, _moreMyApplications = null!, _moreReviewApplications = null!,
+        _toggleGuildApproval = null!, _clearGuildApprovals = null!;
     private ItemList _eventRanks = null!;
     private BackendGuild? _guild;
     private BackendGuild[] _guilds = [];
     private BackendGuildApplicationPage _myGuildApplications = new([], null), _reviewGuildApplications = new([], null);
+    private readonly HashSet<string> _guildApprovalSelection = new(StringComparer.Ordinal);
     private BackendTournament[] _tournaments = [];
 
     private void BuildGuilds()
@@ -73,6 +75,7 @@ public partial class BackendLobby
             }
         }));
         BuildGuildApplicationRows(tab);
+        BuildGuildModeration(tab, _guildManagement);
         var roster = new ScrollContainer { SizeFlagsVertical = SizeFlags.ExpandFill };
         _guildRoster = new Label { Name = "GuildRoster", AutowrapMode = TextServer.AutowrapMode.WordSmart,
             SizeFlagsHorizontal = SizeFlags.ExpandFill };
@@ -99,6 +102,14 @@ public partial class BackendLobby
         _reviewApplicationRow = AddRow(tab);
         _reviewApplicationRow.AddChild(new Label { Text = "入会审批" });
         _reviewGuildApplicationChoices = AddPicker(_reviewApplicationRow, "ReviewGuildApplications");
+        _reviewGuildApplicationChoices.ItemSelected += _ => UpdateGuildApprovalButtons();
+        _toggleGuildApproval = AddControlButton(_reviewApplicationRow, "选中申请", ToggleGuildApproval, "ToggleGuildApproval");
+        _clearGuildApprovals = AddControlButton(_reviewApplicationRow, "清除选择", () =>
+        {
+            _guildApprovalSelection.Clear();
+            SetGuildApplicationChoices(_reviewGuildApplications, true);
+            UpdateGuildApprovalButtons();
+        });
         _approveApplication = AddControlButton(_reviewApplicationRow, "同意", () => Run(stop => ReviewGuildApplicationAsync(true, stop)),
             "ApproveGuildApplication");
         _rejectApplication = AddControlButton(_reviewApplicationRow, "拒绝", () => Run(stop => ReviewGuildApplicationAsync(false, stop)),
@@ -111,9 +122,31 @@ public partial class BackendLobby
     {
         if (Picked(_reviewGuildApplicationChoices, _reviewGuildApplications.Applications) is not { } application)
             return;
-        await _backend!.DecideGuildApplicationAsync(application.GuildId, application.Id, approve, stop);
+        var selected = _guildApprovalSelection.ToArray();
+        if (selected.Length == 0)
+            await _backend!.DecideGuildApplicationAsync(application.GuildId, application.Id, approve, stop);
+        else
+            await _backend!.DecideGuildApplicationsAsync(application.GuildId, selected, approve, stop);
+        _guildApprovalSelection.Clear();
         await RefreshGuildsAsync(stop);
         _message.Text = approve ? "已通过入会申请。" : "已拒绝入会申请。";
+    }
+
+    private void ToggleGuildApproval()
+    {
+        if (Picked(_reviewGuildApplicationChoices, _reviewGuildApplications.Applications) is not { } application)
+            return;
+        if (!_guildApprovalSelection.Remove(application.Id))
+        {
+            if (_guildApprovalSelection.Count == 64)
+            {
+                _message.Text = "一次最多处理 64 项入会申请。";
+                return;
+            }
+            _guildApprovalSelection.Add(application.Id);
+        }
+        SetGuildApplicationChoices(_reviewGuildApplications, true);
+        UpdateGuildApprovalButtons();
     }
 
     private async Task LoadMoreGuildApplicationsAsync(bool review, CancellationToken stop)
@@ -150,6 +183,7 @@ public partial class BackendLobby
                 ? _reviewGuildApplications : await backend.GuildApplicationsAsync(guild!.Id, limit: GuildApplicationPageSize, stop: stop);
         }
         var guilds = directory ? await backend.GuildsAsync(stop) : _guilds;
+        var bans = await ReadGuildModerationAsync(backend, guild, directory, stop);
         stop.ThrowIfCancellationRequested();
         if (!ReferenceEquals(backend, _backend) || backend.Session is null ||
             (!directory && (_busy || !PollingCommunity || _community.CurrentTab != GuildTab)))
@@ -165,6 +199,7 @@ public partial class BackendLobby
         SetGuildApplicationChoices(outgoing, false);
         SetGuildApplicationChoices(incoming, true);
         PresentGuildApplications();
+        PresentGuildModeration(bans);
         _guildRoster.Text = _guild is null ? "尚未加入公会。" : _guild.Name + "\n" +
             string.Join("\n", (_guild.Members ?? []).Select(member => $"{member.DisplayName} · {GuildRole(member.Role)}"));
     }
@@ -175,14 +210,18 @@ public partial class BackendLobby
         var current = review ? _reviewGuildApplications : _myGuildApplications;
         var selected = Picked(picker, current.Applications)?.Id;
         if (review)
+        {
+            _guildApprovalSelection.IntersectWith(page.Applications.Select(application => application.Id));
             _reviewGuildApplications = page;
+        }
         else
             _myGuildApplications = page;
         var names = page.Applications.Select(application =>
         {
             var name = review ? application.DisplayName : application.GuildName;
             var id = review ? application.AccountId : application.GuildId;
-            return string.IsNullOrEmpty(name) ? id : name;
+            var label = string.IsNullOrEmpty(name) ? id : name;
+            return review && _guildApprovalSelection.Contains(application.Id) ? $"✓ {label}" : label;
         });
         SetOptions(picker, names,
             Array.FindIndex(page.Applications, application => application.Id == selected), "暂无待处理的申请");
@@ -194,10 +233,21 @@ public partial class BackendLobby
         _myApplicationRow.Visible = _guild is null;
         _reviewApplicationRow.Visible = ReviewsGuildApplications(_guild, _backend?.Session?.Id);
         _withdrawApplication.Visible = _myGuildApplications.Applications.Length > 0;
-        _approveApplication.Visible = _rejectApplication.Visible = _reviewGuildApplications.Applications.Length > 0;
         _moreMyApplications.Visible = !string.IsNullOrEmpty(_myGuildApplications.NextCursor);
         _moreReviewApplications.Visible = !string.IsNullOrEmpty(_reviewGuildApplications.NextCursor);
         UpdateGuildJoinButtons();
+        UpdateGuildApprovalButtons();
+    }
+
+    private void UpdateGuildApprovalButtons()
+    {
+        var selected = Picked(_reviewGuildApplicationChoices, _reviewGuildApplications.Applications);
+        var count = _guildApprovalSelection.Count;
+        _approveApplication.Visible = _rejectApplication.Visible = _toggleGuildApproval.Visible = selected is not null;
+        _clearGuildApprovals.Visible = count > 0;
+        _toggleGuildApproval.Text = selected is not null && _guildApprovalSelection.Contains(selected.Id) ? "取消选中" : "选中申请";
+        _approveApplication.Text = count == 0 ? "同意" : $"同意 {count} 项";
+        _rejectApplication.Text = count == 0 ? "拒绝" : $"拒绝 {count} 项";
     }
 
     private void UpdateGuildJoinButtons()
