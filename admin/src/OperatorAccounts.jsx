@@ -6,6 +6,7 @@ import { AccountReconciliation, CharacterAssets } from './AccountCharacters.jsx'
 import { AccountDataActions, AccountDeletionTracker } from './AccountDataActions.jsx';
 import { AccountArchiveImport } from './AccountArchiveImport.jsx';
 import { AccountSaveSlots } from './AccountSaveSlots.jsx';
+import { AccountSecurity } from './AccountSecurity.jsx';
 import { Badge, Card, formatTime, PageStatus, Pagination, queryPath, roleLevel, roleName, Table, usePage, usePager } from './OperatorUI.jsx';
 
 const accountsPath = '/v1/admin/accounts';
@@ -159,6 +160,8 @@ export function AccountDirectory({ level, ownId, can, templates, action, api, re
   const path = selected ? `${accountsPath}/${encoded(selected.id)}` : null;
   const detail = usePage(api, path, `${revision}/${showIdentity}/${showCharacters}/${showACL}`);
   const account = detail.data?.account;
+  const securityAccount = account ?? selected;
+  const manageSecurity = securityAccount && securityAccount.id !== ownId && level > (roleLevel[securityAccount.role] ?? 0);
   const profileAction = (request) => action({ ...request, onSuccess: (receipt) => {
     setProfileRefresh((current) => current + 1);
     return request.onSuccess ? request.onSuccess(receipt) : `${request.title}成功。`;
@@ -220,13 +223,17 @@ export function AccountDirectory({ level, ownId, can, templates, action, api, re
         onImport={(target) => setArchiveTarget({ account: target })} reload={detail.refresh} />}
     </Card>}
   </div>
-    {selected && can('accounts.social.read') && <AccountRelations key={selected.id} account={account ?? selected}
+    {selected && (showIdentity || manageSecurity && can('accounts.sessions.revoke')) &&
+      <AccountSecurity key={`security-${selected.id}`} account={securityAccount} path={path} api={api} action={profileAction}
+        showBindings={showIdentity} canUnlink={manageSecurity && can('accounts.identity.unlink')}
+        canRevoke={manageSecurity && can('accounts.sessions.revoke')} refreshKey={revision} />}
+    {selected && can('accounts.social.read') && <AccountRelations key={`relations-${selected.id}`} account={account ?? selected}
       api={api} canWrite={can('accounts.social.write')} action={action} refreshKey={refreshKey} />}
-    {selected && can('notes.read') && <AccountNotes key={selected.id} account={account ?? selected} api={api}
+    {selected && can('notes.read') && <AccountNotes key={`notes-${selected.id}`} account={account ?? selected} api={api}
       canWrite={can('notes.write')} canDelete={can('notes.delete')} action={action} refreshKey={refreshKey} />}
-    {selected && can('storage.read') && <AccountSaveSlots key={selected.id} account={account ?? selected} api={api}
+    {selected && can('storage.read') && <AccountSaveSlots key={`slots-${selected.id}`} account={account ?? selected} api={api}
       canWrite={can('storage.write')} canDelete={can('storage.delete')} action={action} refreshKey={refreshKey} />}
-    {selected && showCharacters && <AccountCharacters key={selected.id} account={account ?? selected}
+    {selected && showCharacters && <AccountCharacters key={`characters-${selected.id}`} account={account ?? selected}
       characters={detail.data?.characters} api={api} canGrant={can('characters.grant')} canReconcile={can('characters.reconcile')}
       action={action} refreshKey={refreshKey} />}
   </>;

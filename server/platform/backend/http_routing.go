@@ -119,8 +119,9 @@ type remotePartyAdmission struct {
 }
 
 type admissionRef struct {
-	Account   string `json:"account_id"`
-	Character string `json:"character_id"`
+	Account    string         `json:"account_id"`
+	Character  string         `json:"character_id"`
+	RoomAccess *roomAccessRef `json:"room_access,omitempty"`
 }
 
 type remoteJoinCandidate struct {
@@ -143,6 +144,7 @@ func (a *API) registerHostRoutes() {
 	}
 	a.registerRoomChatPresenceRoute(d)
 	a.registerAccountRoomCleanupRoute(d)
+	a.registerRoomAccessCleanup(d)
 	a.handle("POST /internal/v1/rooms", func(w http.ResponseWriter, r *http.Request) error {
 		if !d.authenticated(r) {
 			return ErrForbidden
@@ -192,6 +194,7 @@ func (a *API) registerHostRoutes() {
 		if err != nil {
 			return err
 		}
+		member.roomAccess = input.Member.RoomAccess
 		grant, err := a.rooms.reserveLocalJoinCandidate(r.Context(), member, input.Filter)
 		return Respond(w, grant, err)
 	})
@@ -217,6 +220,7 @@ func (a *API) registerHostRoutes() {
 			if err != nil {
 				return err
 			}
+			member.roomAccess = ref.RoomAccess
 			members = append(members, member)
 		}
 		grants, err := a.rooms.reserve(r.Context(), view.ID, members, input.Filter)
@@ -313,7 +317,7 @@ func (r *Rooms) reserveMatch(ctx context.Context, room RoomView, characters []Ch
 
 func (d *roomDirectory) reserveJoinOnHost(ctx context.Context, host Node, character Character, filter JoinRoomFilter) (JoinGrant, error) {
 	grant, err := hostCall[JoinGrant](ctx, d, host, http.MethodPost, roomJoinCandidatePath, remoteJoinCandidate{
-		Member: admissionRef{Account: character.AccountID, Character: character.ID},
+		Member: admissionMember(character),
 		Filter: filter,
 	})
 	if err == nil && (grant.Character != character.ID || grant.Room.Node.ID != host.ID ||
@@ -333,7 +337,7 @@ func (r *Rooms) reserveHosted(ctx context.Context, room RoomView, characters []C
 	}
 	members := make([]admissionRef, 0, len(characters))
 	for _, character := range characters {
-		members = append(members, admissionRef{Account: character.AccountID, Character: character.ID})
+		members = append(members, admissionMember(character))
 	}
 	grants, err := hostCall[[]JoinGrant](ctx, d, room.Node, http.MethodPost, "/internal/v1/rooms/"+room.ID+"/reservations",
 		remotePartyAdmission{Mode: room.Mode, Members: members, Filter: filter})
@@ -395,6 +399,8 @@ func roomRoutingError(code string) error {
 	switch code {
 	case "invalid":
 		return ErrInvalid
+	case "unauthorized":
+		return ErrUnauthorized
 	case "not_found":
 		return ErrNotFound
 	case "forbidden":

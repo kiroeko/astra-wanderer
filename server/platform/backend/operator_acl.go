@@ -14,6 +14,7 @@ import (
 var operatorRules = map[string]Role{
 	"accounts.read": Moderator, "accounts.ban": Moderator,
 	"accounts.identity": Operator, "accounts.social.read": Operator, "accounts.social.write": Operator,
+	unlinkPlatformPermission: Admin, revokeGameSessionsPermission: Operator,
 	accountProfileWritePermission: Operator,
 	"accounts.role":               Admin, "accounts.mfa": Admin, "accounts.password": Admin,
 	"accounts.export": Admin, "accounts.delete": Admin, accountImportPermission: Admin,

@@ -273,11 +273,21 @@ func (m *Matchmaker) submit(ctx context.Context, user Identity, request MatchReq
 			if mode.MatchLevel != nil {
 				level = min(max(1, mode.MatchLevel(character)), 10_000)
 			}
-			data.Members = append(data.Members, admissionRef{Account: character.AccountID, Character: character.ID})
+			if character.AccountID == user.ID {
+				character.roomAccess = user.roomAccess()
+			}
+			data.Members = append(data.Members, admissionMember(character))
 			data.LowLevel, data.HighLevel = min(data.LowLevel, level), max(data.HighLevel, level)
 		}
 		if request.MaxLevelGap != 0 && data.HighLevel-data.LowLevel > request.MaxLevelGap {
 			return ErrConflict
+		}
+		access, err := m.store.checkRoomAccess(ctx, data.Members)
+		if err != nil {
+			return err
+		}
+		for index, state := range access {
+			data.Members[index].RoomAccess = &roomAccessRef{Session: state.session, Generation: &state.generation}
 		}
 		var now time.Time
 		if err := m.store.db.QueryRowContext(ctx, `SELECT statement_timestamp()`).Scan(&now); err != nil {
@@ -807,9 +817,11 @@ func (m *Matchmaker) assign(ctx context.Context, tickets []*matchTicket, capacit
 			return m.assignmentFailed(ctx, tickets, RoomView{}, ErrConflict)
 		}
 		for slot, character := range fresh {
-			if ticket.Data.Members[slot] != (admissionRef{Account: character.AccountID, Character: character.ID}) {
+			member := ticket.Data.Members[slot]
+			if member.Account != character.AccountID || member.Character != character.ID {
 				return m.assignmentFailed(ctx, tickets, RoomView{}, ErrConflict)
 			}
+			fresh[slot].roomAccess = member.RoomAccess
 		}
 		characters = append(characters, fresh...)
 	}
@@ -870,7 +882,7 @@ func (m *Matchmaker) assignmentFailed(ctx context.Context, tickets []*matchTicke
 		return work()
 	}
 	if errors.Is(cause, ErrNotFound) || errors.Is(cause, ErrConflict) || errors.Is(cause, ErrInvalid) ||
-		errors.Is(cause, ErrForbidden) || errors.Is(cause, netcode.ErrRoomFull) ||
+		errors.Is(cause, ErrForbidden) || errors.Is(cause, ErrUnauthorized) || errors.Is(cause, netcode.ErrRoomFull) ||
 		errors.Is(cause, netcode.ErrIdentityInUse) || errors.Is(cause, netcode.ErrRoomClosed) ||
 		roomID != "" && errors.Is(cause, netcode.ErrRoomLocked) {
 		if roomID == "" && room.ID != "" {

@@ -7,6 +7,7 @@ const keyPattern = '[A-Za-z0-9_.\\u002d]+';
 const actions = {
   ban: '封禁账号', remove_ban: '解除封禁', change_role: '更改权限', kick: '移除席位', close_room: '关闭房间',
   inspect_account_relations: '查看账号关系', remove_account_relation: '移除账号关系',
+  inspect_platform_identities: '查询账号渠道身份', unlink_platform_identity: '解除渠道身份绑定', revoke_game_sessions: '撤销玩家游戏会话',
   add_account_note: '添加客服备注', remove_account_note: '删除客服备注',
   invoke_operation: '调用已登记接口',
   room_admission: '调整房间准入', drain_node: '排空节点', remove_chat_batch: '移除聊天消息', purge_chat_range: '按时间清理聊天消息',

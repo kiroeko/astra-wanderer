@@ -14,6 +14,7 @@ const messages = {
   account_export_too_large: '账号数据超出单次导出的大小上限。',
   timeout: '服务未在规定时间内响应。',
   invalid_reset_code: '重置码无效或已过期。',
+  last_login_identity: '此账号需要保留至少一种登录方式。',
   invalid_operator_invitation: '邀请无效或已过期，请联系管理员重新签发。',
   stale_room_epoch: '房间实例已变化，请重新获取摘要。',
   cpu_profile_disabled: '此节点未启用 CPU 采样。',

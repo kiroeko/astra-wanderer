@@ -182,7 +182,7 @@ func (r *Rooms) beginPassage(ctx context.Context, source placement, destination 
 		Ticket: base64.RawURLEncoding.EncodeToString(reserved[0].Ticket[:]), ExpiresAt: reserved[0].ExpiresAt,
 		Map: slices.Clone(mode.PublicMap)}
 	passage := &passageReceipt{from: source.room.Name(), key: key, request: request, grant: grant}
-	r.placements[character] = placement{room: target, account: source.account, passage: passage,
+	r.placements[character] = placement{room: target, account: source.account, access: source.access, passage: passage,
 		progress: progress}
 	return grant, r.finishPassage(work, character, passage)
 }

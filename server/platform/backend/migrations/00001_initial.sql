@@ -47,6 +47,7 @@ CREATE TABLE accounts (
     operator_acl_key VARCHAR(48) COLLATE "C" NULL CHECK (octet_length(operator_acl_key) = char_length(operator_acl_key)),
     role VARCHAR(16) COLLATE "C" NOT NULL DEFAULT 'player' CHECK (octet_length(role) = char_length(role)),
     banned_until TIMESTAMPTZ(6) NULL,
+    room_access_generation BIGINT NOT NULL DEFAULT 0 CHECK (room_access_generation >= 0),
     deletion_requested_at TIMESTAMPTZ(6) NULL,
     created_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
     FOREIGN KEY (operator_acl_key) REFERENCES operator_acl_templates(template_key),
@@ -111,6 +112,7 @@ CREATE TABLE auth_sessions (
     access_expires TIMESTAMPTZ(6) NOT NULL,
     refresh_expires TIMESTAMPTZ(6) NOT NULL,
     revoked_at TIMESTAMPTZ(6) NULL,
+    room_access_revoked BOOLEAN NOT NULL DEFAULT FALSE,
     created_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
     FOREIGN KEY (account_id) REFERENCES accounts(id),
     CHECK (scope IN ('game', 'operator'))
@@ -138,11 +140,17 @@ CREATE TABLE platform_identities (
     provider_key VARCHAR(24) COLLATE "C" NOT NULL CHECK (octet_length(provider_key) = char_length(provider_key)),
     external_id VARCHAR(96) COLLATE "C" NOT NULL CHECK (octet_length(external_id) = char_length(external_id)),
     account_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(account_id) = char_length(account_id)),
+    revision VARCHAR(26) COLLATE "C" NOT NULL CHECK (octet_length(revision) = 26),
     PRIMARY KEY (provider_key, external_id),
     CONSTRAINT platform_account UNIQUE (provider_key, account_id),
     FOREIGN KEY (account_id) REFERENCES accounts(id)
 );
 CREATE INDEX platform_identities_account_id_fk_idx ON platform_identities (account_id);
+
+CREATE TABLE room_access_changes (
+    account_id VARCHAR(64) COLLATE "C" PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+    revision BIGINT NOT NULL UNIQUE CHECK (revision > 0)
+);
 
 CREATE TABLE operator_factors (
     account_id VARCHAR(64) COLLATE "C" PRIMARY KEY CHECK (octet_length(account_id) = char_length(account_id)),

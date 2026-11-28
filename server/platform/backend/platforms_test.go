@@ -3,6 +3,7 @@ package backend
 import (
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -59,6 +60,26 @@ func TestSteamVerifierRejectsIncompleteOrRefundedOrders(t *testing.T) {
 	if _, err := steam.VerifyIdentity(t.Context(), "not-hex"); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("accepted malformed ticket: %v", err)
 	}
+}
+
+func (s *Store) linkPlatform(ctx context.Context, account, provider, external string) error {
+	_, err := InTx(ctx, s, func(tx *sql.Tx) (struct{}, error) {
+		if err := lockAccounts(ctx, tx, account); err != nil {
+			return struct{}{}, err
+		}
+		return struct{}{}, linkPlatformInTx(ctx, tx, account, provider, external)
+	})
+	return err
+}
+
+func (s *Store) unlinkPlatform(ctx context.Context, account, provider string) error {
+	_, err := InTx(ctx, s, func(tx *sql.Tx) (int64, error) {
+		if err := lockAccounts(ctx, tx, account); err != nil {
+			return 0, err
+		}
+		return unlinkPlatformInTx(ctx, tx, account, provider, "")
+	})
+	return err
 }
 
 func TestPostgresPlatformIdentityAndExactlyOnceRedemption(t *testing.T) {

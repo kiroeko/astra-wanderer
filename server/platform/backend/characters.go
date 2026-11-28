@@ -22,13 +22,14 @@ type CharacterSave struct {
 }
 
 type Character struct {
-	ID        string        `json:"id"`
-	AccountID string        `json:"account_id"`
-	Name      string        `json:"name"`
-	Template  string        `json:"template"`
-	Save      CharacterSave `json:"save"`
-	Revision  uint64        `json:"revision"`
-	UpdatedAt time.Time     `json:"updated_at"`
+	ID         string        `json:"id"`
+	AccountID  string        `json:"account_id"`
+	Name       string        `json:"name"`
+	Template   string        `json:"template"`
+	Save       CharacterSave `json:"save"`
+	Revision   uint64        `json:"revision"`
+	UpdatedAt  time.Time     `json:"updated_at"`
+	roomAccess *roomAccessRef
 }
 
 const CharacterColumns = "id, account_id, name, template_key, save_data, save_version, updated_at"

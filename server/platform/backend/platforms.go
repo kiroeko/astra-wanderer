@@ -77,41 +77,70 @@ func validCurrency(value string) bool {
 	return len(value) == 3 && strings.IndexFunc(value, func(r rune) bool { return r < 'A' || r > 'Z' }) == -1
 }
 
-func (s *Store) linkPlatform(ctx context.Context, account, provider, external string) error {
-	_, err := InTx(ctx, s, func(tx *sql.Tx) (struct{}, error) {
-		if err := lockAccounts(ctx, tx, account); err != nil {
-			return struct{}{}, err
+func linkPlatformInTx(ctx context.Context, tx *sql.Tx, account, provider, external string) error {
+	var previous string
+	err := tx.QueryRowContext(ctx, `SELECT external_id FROM platform_identities WHERE provider_key = $1 AND account_id = $2`,
+		provider, account).Scan(&previous)
+	if err == nil {
+		if previous != external {
+			return ErrConflict
 		}
-		var previous string
-		err := tx.QueryRowContext(ctx, `SELECT external_id FROM platform_identities WHERE provider_key = $1 AND account_id = $2`,
-			provider, account).Scan(&previous)
-		if err == nil {
-			if previous != external {
-				return struct{}{}, ErrConflict
-			}
-			return struct{}{}, nil
-		}
-		if !IsMissing(err) {
-			return struct{}{}, err
-		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO platform_identities (provider_key, external_id, account_id) VALUES ($1, $2, $3)`,
-			provider, external, account)
-		return struct{}{}, DuplicateRecord(err)
-	})
-	return err
+		return nil
+	}
+	if !IsMissing(err) {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO platform_identities (provider_key, external_id, account_id, revision) VALUES ($1, $2, $3, $4)`,
+		provider, external, account, rand.Text())
+	return DuplicateRecord(err)
 }
 
-func (s *Store) unlinkPlatform(ctx context.Context, account, provider string) error {
-	_, err := InTx(ctx, s, func(tx *sql.Tx) (struct{}, error) {
-		if err := lockAccounts(ctx, tx, account); err != nil {
+var errLastPlatformIdentity = &HTTPError{Status: http.StatusConflict, Code: "last_login_identity"}
+
+// The caller holds the mutable account lock. An expected revision identifies
+// the binding the operator inspected, including when the same ID was re-linked.
+func unlinkPlatformInTx(ctx context.Context, tx *sql.Tx, account, provider, expected string) (int64, error) {
+	var revision string
+	err := tx.QueryRowContext(ctx, `SELECT revision FROM platform_identities WHERE provider_key = $1 AND account_id = $2`,
+		provider, account).Scan(&revision)
+	if expected != "" && (IsMissing(err) || err == nil && expected != revision) {
+		return 0, ErrConflict
+	}
+	if IsMissing(err) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	var alternate bool
+	if err := tx.QueryRowContext(ctx, `SELECT guest OR (email <> '' AND octet_length(password_hash) = $3)
+		OR EXISTS (SELECT 1 FROM platform_identities p WHERE p.account_id = accounts.id AND p.provider_key <> $2)
+		FROM accounts WHERE id = $1`, account, provider, 1+passwordSalt+passwordDigest).Scan(&alternate); err != nil {
+		return 0, err
+	}
+	if !alternate {
+		return 0, errLastPlatformIdentity
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM platform_identities WHERE provider_key = $1 AND account_id = $2`, provider, account); err != nil {
+		return 0, err
+	}
+	return revokeGameSessions(ctx, tx, account, provider)
+}
+
+func (a *API) changeOwnPlatform(r *http.Request, user Identity, change func(*sql.Tx) error) error {
+	access, err := requestBearerHash(r)
+	if err != nil {
+		return err
+	}
+	ctx := r.Context()
+	_, err = InTx(ctx, a.store, func(tx *sql.Tx) (struct{}, error) {
+		if err := lockAccounts(ctx, tx, user.ID); err != nil {
 			return struct{}{}, err
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM platform_identities WHERE provider_key = $1 AND account_id = $2`, provider, account); err != nil {
+		if err := lockAccessSession(ctx, tx, user, access); err != nil {
 			return struct{}{}, err
 		}
-		_, err := tx.ExecContext(ctx, `UPDATE auth_sessions SET revoked_at = statement_timestamp()
-			WHERE account_id = $1 AND platform_key = $2 AND revoked_at IS NULL`, account, provider)
-		return struct{}{}, err
+		return struct{}{}, change(tx)
 	})
 	return err
 }
@@ -238,14 +267,23 @@ func (a *API) registerPlatformRoutes() {
 		if err != nil {
 			return err
 		}
-		return emptyResponse(w, a.store.linkPlatform(r.Context(), user.ID, config.Key, external))
+		return emptyResponse(w, a.changeOwnPlatform(r, user, func(tx *sql.Tx) error {
+			return linkPlatformInTx(r.Context(), tx, user.ID, config.Key, external)
+		}))
 	})
 	a.Protect("DELETE /v1/platforms/{provider}/identity", func(w http.ResponseWriter, r *http.Request, user Identity) error {
 		config, exists := a.platforms[r.PathValue("provider")]
 		if !exists {
 			return errPlatformUnavailable
 		}
-		return emptyResponse(w, a.store.unlinkPlatform(r.Context(), user.ID, config.Key))
+		err := a.changeOwnPlatform(r, user, func(tx *sql.Tx) error {
+			_, err := unlinkPlatformInTx(r.Context(), tx, user.ID, config.Key, "")
+			return err
+		})
+		if err == nil {
+			a.expediteRoomAccessCleanup(r.Context(), user.ID)
+		}
+		return emptyResponse(w, err)
 	})
 	a.Protect("POST /v1/platforms/{provider}/purchases", func(w http.ResponseWriter, r *http.Request, user Identity) error {
 		config, exists := a.platforms[r.PathValue("provider")]

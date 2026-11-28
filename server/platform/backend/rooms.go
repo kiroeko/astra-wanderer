@@ -108,6 +108,7 @@ type roomInstance struct {
 type placement struct {
 	room     *netcode.Room
 	account  string
+	access   roomAccessState
 	progress *characterProgress
 	passage  *passageReceipt
 }
@@ -134,9 +135,10 @@ type Rooms struct {
 
 	// A character can have one reservation or live seat across local rooms.
 	// Local placement mutations are serialized around tick control and claims.
-	admitMu    sync.Mutex
-	placements map[string]placement
-	bans       map[string]time.Time
+	admitMu         sync.Mutex
+	placements      map[string]placement
+	bans            map[string]time.Time
+	roomAccessAfter int64
 }
 
 func NewRooms(network *netcode.Server, node Node, modes []Mode) (*Rooms, error) {
@@ -498,8 +500,29 @@ func (r *Rooms) reserve(ctx context.Context, roomID string, characters []Charact
 			return nil, err
 		}
 	}
+	access := make([]roomAccessState, len(characters))
+	if r.store != nil {
+		if len(r.placements) == 0 {
+			// Take the bookmark before checking grants. A later revocation
+			// has either invalidated that grant or remains visible to Reap.
+			after, err := r.store.roomAccessBookmark(ctx)
+			if err != nil {
+				return nil, err
+			}
+			r.roomAccessAfter = after
+		}
+		members := make([]admissionRef, len(characters))
+		for index, character := range characters {
+			members[index] = admissionMember(character)
+		}
+		var err error
+		access, err = r.store.checkRoomAccess(ctx, members)
+		if err != nil {
+			return nil, err
+		}
+	}
 	distinct := make(map[string]bool, len(characters))
-	for _, character := range characters {
+	for index, character := range characters {
 		if distinct[character.ID] {
 			return nil, netcode.ErrInvalidAdmission
 		}
@@ -512,7 +535,14 @@ func (r *Rooms) reserve(ctx context.Context, roomID string, characters []Charact
 				return nil, err
 			}
 		}
-		if previous := r.placements[character.ID].room; previous != nil {
+		if placed := r.placements[character.ID]; placed.room != nil {
+			previous := placed.room
+			if placed.access.generation != access[index].generation {
+				if err := r.revokePlacement(ctx, character.ID, placed); err != nil {
+					return nil, err
+				}
+				continue
+			}
 			index := slices.IndexFunc(previous.Members(), func(m netcode.RoomMember) bool { return m.Principal == character.ID })
 			if index >= 0 {
 				if previous != item.room {
@@ -525,9 +555,9 @@ func (r *Rooms) reserve(ctx context.Context, roomID string, characters []Charact
 			}
 		}
 	}
-	for _, character := range characters {
+	for index, character := range characters {
 		if r.placements[character.ID].room == nil {
-			r.placements[character.ID] = placement{room: item.room, account: character.AccountID}
+			r.placements[character.ID] = placement{room: item.room, account: character.AccountID, access: access[index]}
 		}
 	}
 	if r.directory != nil {
@@ -742,6 +772,9 @@ func (r *Rooms) Reap(ctx context.Context) error {
 	r.admitMu.Lock()
 	defer r.admitMu.Unlock()
 	var failures []error
+	if err := r.reapRoomAccessLocked(ctx); err != nil {
+		failures = append(failures, err)
+	}
 	now := time.Now()
 	members := make(map[*netcode.Room][]netcode.RoomMember)
 	for id, placement := range r.placements {

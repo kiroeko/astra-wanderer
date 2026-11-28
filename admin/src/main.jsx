@@ -709,6 +709,7 @@ function StaffPanel({ members, invites, templates, ownId, action, more }) {
 
 const permissionNames = {
   'accounts.identity': '查看账号登录身份', 'accounts.social.read': '查看账号社交关系', 'accounts.social.write': '解除好友或撤销申请',
+  'accounts.identity.unlink': '解除渠道身份绑定', 'accounts.sessions.revoke': '撤销玩家游戏会话',
   'accounts.profile.write': '修改玩家昵称',
   'segments.read': '查看玩家分群',
   'hosts.profile': '采样宿主 CPU 并下载结果',

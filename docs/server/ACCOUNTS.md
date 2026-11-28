@@ -59,6 +59,14 @@ SDK 的 `LoginGuestAsync` 可以在另一宿主用原密钥登录。相同密钥
 
 队伍与公会有其他成员时会移交所有权。其他玩家自己的聊天和已发资产保留，同一次战斗的延迟发奖也仍可为其他玩家完成。保留去重所需的订单记录、摘要、已删除角色的标识和部分运营审计记录。旧备份和历史房间录制按各自的保留流程管理。[数据库回归](../../server/platform/backend/account_delete_store_postgres_test.go) · [Windows 双宿主 GNS 联测](../../client/network/Astra.Network.Tests/AccountDataChecks.cs)
 
+## 运营撤销会话和解除渠道绑定
+
+运营台的玩家账号页可查询渠道绑定、解除指定绑定和撤销游戏会话。`GET /v1/admin/accounts/{account}/platform-identities` 使用 `accounts.identity`，列出渠道、外部 ID、已启用状态和绑定修订。读取写入运营审计。
+
+`DELETE /v1/admin/accounts/{account}/platform-identities/{provider}` 使用 `accounts.identity.unlink`。提交 `reason`、查询得到的 `revision` 和 `Idempotency-Key`。解绑会撤销该渠道产生的会话与对应房间席位，密码会话以及源自密码会话的席位继续有效。无法解除账号的最后一种登录方式。同一请求键的重试返回原收据。
+
+`POST /v1/admin/accounts/{account}/game-sessions/revoke` 使用 `accounts.sessions.revoke`，提交 `reason` 和 `Idempotency-Key`。所有旧游戏令牌、相关排队资格和房间准入代次失效。玩家可以重新登录与领票。受信队伍代领的其他成员席位属于账号级授权，由该成员的全会话撤销处理。运营登录使用独立作用域。宿主在主动通知失败时按持久修订分批完成清理。[跨宿主回归](../../server/platform/backend/operator_account_security_postgres_test.go)
+
 ## 运营导出与注销
 
 管理员以运营会话处理指定玩家账号。导出使用 `accounts.export`，提交注销和查询回执使用 `accounts.delete`。已封禁的玩家也可以处理。运营人员的账号和自身账号通过运营人员管理流程处理。

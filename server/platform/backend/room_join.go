@@ -260,6 +260,7 @@ func (a *API) joinExistingRoom(w http.ResponseWriter, r *http.Request, user Iden
 	if err != nil {
 		return err
 	}
+	character.roomAccess = user.roomAccess()
 	grant, err := a.rooms.JoinExisting(r.Context(), character, input.JoinRoomFilter)
 	if err == nil {
 		writeJSON(w, http.StatusCreated, grant)
@@ -280,6 +281,7 @@ func (a *API) joinOrCreateRoom(w http.ResponseWriter, r *http.Request, user Iden
 	if err != nil {
 		return err
 	}
+	character.roomAccess = user.roomAccess()
 	grant, err := a.rooms.JoinOrCreate(r.Context(), character, input.JoinRoomFilter, input.Name)
 	if err == nil {
 		writeJSON(w, http.StatusCreated, grant)

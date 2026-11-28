@@ -52,6 +52,7 @@ func (a *API) registerOperatorAccountRoutes() {
 	a.operator("GET "+path+"/{account}/deletion", "accounts.delete", a.operatorAccountDeletion)
 	a.registerOperatorAccountImport(path)
 	a.registerOperatorSaveSlotRoutes(path + "/{account}/save-slots")
+	a.registerOperatorAccountSecurityRoutes(path + "/{account}")
 	a.operator("GET "+path+"/{account}/relations", "accounts.social.read", a.listOperatorAccountRelations)
 	a.operator("DELETE "+path+"/{account}/relations/{other}", "accounts.social.write", a.removeOperatorAccountRelation)
 }
