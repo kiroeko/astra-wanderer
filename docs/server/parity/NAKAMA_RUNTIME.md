@@ -128,7 +128,7 @@
 | 接口 | 上游方法 | 状态 | Astra 接入点与独立验收 |
 | --- | --- | --- | --- |
 | Match | `MatchInit` | 已有 | [WorldFactory / InitialFrame][world] 接收初始配置，生成首帧并检查 tick 率。 |
-| Match | `MatchJoinAttempt` | 部分 | 每房插件的 `Authorize` 在认证及容量校验之后、占用席位之前运行。跨房测试验证实例隔离和拒绝接管保留原连接。待补受控权威状态输入和对玩家公开的安全领域原因。 [插件回归](../../../server/platform/netcode/room_plugins_test.go) |
+| Match | `MatchJoinAttempt` | 已有 | 每房插件用最近提交的只读权威状态检查已认证申请，并可返回已登记的拒绝原因。真实 GNS 和 C# 验证一次性票、拒绝接管和保留原席位。[房间插件](../ROOM_PLUGINS.md#生命周期与顺序) · [跨进程回归](../../../server/game/native/room_authority_udp_windows_test.go) |
 | Match | `MatchJoin` | 已有 | [TickInput.Seats][world] 把经过确认的入席和初始载荷交给模拟。 |
 | Match | `MatchLeave` | 已有 | [TickInput.Seats][world] 将离席交给模拟，房间区分断线恢复与席位最终回收。 |
 | Match | `MatchLoop` | 已有 | [World.Step][world] 在权威 tick 消费输入并返回角色、记录和事件。 |
@@ -136,7 +136,7 @@
 | Match | `MatchSignal` | 已有 | 名称明确的受信请求进入权威 tick，支持跨宿主路由、应答、期限、有限队列及权威输入重放。[信号验收](../../../server/platform/backend/room_signal_postgres_test.go) |
 | MatchDispatcher | `BroadcastMessage` | 已有 | `Frame.Events` 支持按名单和可见性发送，可逐条选择可靠或可丢弃交付。真实 GNS 验证同 tick 混合投递、原始索引、指定席位与区域筛选。[事件协议](../../network/PROTOCOL.md#可丢弃的房间事件) |
 | MatchDispatcher | `BroadcastMessageDeferred` | 已有 | `Frame.Events` 在权威帧提交后投递，保留每条事件的交付选择。可靠事件还可用 `AfterRecords` 等待接收端的完整记录。拥塞联测验证可丢弃事件丢失时，可靠记录、回执和快照继续交付。[状态和效果顺序](../../network/PROTOCOL.md#状态和效果的顺序) |
-| MatchDispatcher | `MatchKick` | 部分 | 可信服务和运营可用 [Room.Leave][control] 回收席位并撤销旧恢复票据。待补同一权威步提出踢出请求，并由房间在提交后处理。 |
+| MatchDispatcher | `MatchKick` | 已有 | 权威步用 `Frame.KickActors` 提出处置，提交成功后收回席位和恢复凭据。可信服务和运营也可从 [Room.Leave][control] 发起。[跨进程回归](../../../server/game/native/room_authority_udp_windows_test.go) |
 | MatchDispatcher | `MatchLabelUpdate` | 已有 | 运行中可以更新房间标签。双宿主回归验证新标签找到原房、旧标签移除、出入容量变化期间的显式设置。 [房间目录回归](../../../server/platform/backend/room_listing_postgres_test.go) |
 
 ## NakamaModule 服务调用
@@ -146,7 +146,7 @@
 | `Authenticate`、`AuthenticateEmail`、`AuthenticateSteam` | 部分 | [账号][auth] 有邮箱注册、登录和渠道登录。验收统一提供方调用能拿到账号 ID 与是否新建，同一提供方标识并发首登只建一次。 |
 | `AuthenticateApple`、`AuthenticateCustom`、`AuthenticateDevice`、`AuthenticateFacebook`、`AuthenticateFacebookInstantGame`、`AuthenticateGameCenter`、`AuthenticateGoogle` | 按需 | 根据终端和发行渠道决定。已接入的各个渠道分别验初登、账号绑定、撤销和重放。 |
 | `AuthenticateTokenGenerate` | 部分 | [登录和刷新][auth] 签发受平台会话表约束的凭据。验收受信游戏代码能选择受限的附加会话变量和过期时间，刷新保留或显式替换这些变量。 |
-| `AccountGetId`、`AccountsGetId` | 部分 | [运营路由][operations] 可查单账号和列表。需要按明确 ID 读取受信的单条或多条资料、限制调用权限，定义输入重复与缺失账号。 |
+| `AccountGetId`、`AccountsGetId` | 等价 | 受信 Go 和运营按稳定账号 ID 批查，保持首次顺序并跳过缺失或正在删除的账号。凭据和设备标识独立于账号资料，运营身份字段按 ACL 裁切。[批查协议](../ACCOUNTS.md#按-id-批量读取账号) · [上游账号投影](https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/runtime_go_nakama.go#L510) |
 | `AccountUpdateId` | 部分 | 注册时可写显示名。[账号入口][http] 需支持经校验的已存在账号资料更新，跨节点即时可读。 |
 | `AccountDeleteId`、`AccountExportId`、`AccountImportId` | 已有 | 运营删除、账号数据导出，以及预览后导入各有权限、审计及双宿主回归。 [账号协议](../ACCOUNTS.md) · [导入回归](../../../server/platform/backend/account_import_apply_postgres_test.go) |
 | `UsersGetId`、`UsersGetUsername`、`UsersGetFriendStatus` | 部分 | [社交][social] 支持账号名称搜索及好友在线信息。补按 ID 或名称批量取指定用户、每个关系的屏蔽/在线可见性和空结果处理。 |
@@ -160,36 +160,36 @@
 | `StreamUserJoin`、`StreamUserUpdate`、`StreamUserLeave` | 等价 | 受权游戏会话可通过 HTTP 加入、修改自身状态及离开。双宿主验证去重、同会话接管、过期与旧连接撤销。[实时流](../REALTIME_STREAMS.md) |
 | `StreamUserKick`、`StreamClose` | 已有 | 受信 Go 可以指定当前成员或关闭整条流，其余成员继续收取，重开的流具有新代次。[实时流](../REALTIME_STREAMS.md) |
 | `StreamSend`、`StreamSendRaw` | 等价 | 按收件席位发送文本或二进制，双宿主验证跨宿主投递、可靠补读、最新值、容量及 Redis 回退。[实时流](../REALTIME_STREAMS.md) |
-| `SessionDisconnect`、`SessionLogout` | 部分 | [Logout][auth] 撤销会话，有房间踢人。补按授权会话关闭实时连接并携带原因，明确单会话与账号全部会话的区别。 |
-| `MatchCreate`、`MatchGet`、`MatchList` | 部分 | [Rooms][rooms] 可新建、取房摘要与列房。补运行时调用的名单/可见性语义和匹配标签查询。 |
+| `SessionDisconnect`、`SessionLogout` | 等价 | 受信 Go 按账号及登录会话定位当时的连接并定向断开，验证双宿主 SSE、GNS、同账号其他登录和 Redis 回退。[Logout][auth] 处理身份凭据的撤销。Astra 绑定当前请求凭据或明确的运营撤销范围。[实时断开协议](../PLATFORM_EVENTS.md#定向断开一次游戏登录的实时连接) · [上游会话入口](https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/runtime_go_nakama.go#L1634) |
+| `MatchCreate`、`MatchGet`、`MatchList` | 已有 | [Rooms][rooms] 可新建，并可按实例 ID 取共享摘要或按玩法、标签、可见性和连接人数分页。真实 PostgreSQL 验证跨宿主、私有房、子房和租约过期。名单由授权的房间详情提供。[受信目录](../ROOM_INSPECTION.md#可信-go-目录查询) |
 | `MatchSignal` | 已有 | 与 `Match.MatchSignal` 共用跨宿主应答及其错误、超时、房间关闭和回放验收。[信号回归](../../../server/platform/backend/room_signal_postgres_test.go) |
 | `NotificationSend`、`NotificationsSend`、`NotificationSendAll` | 已有 | 受信 Go 支持单条或整批持久通知、定向在线通知和活跃订阅广播。持续全服公告沿用后台分页。真实 PostgreSQL、Redis 和 C# 验证整批回滚、跨宿主重试、接收者隔离、断开重连以及广播受众的时间边界。[批量协议](../BACKEND.md#批量业务通知与在线投递) · [上游实现](https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/core_notification.go#L58) |
 | `NotificationsList`、`NotificationsGetId` | 已有 | 玩家按权限分页。受信模块按明确的接收账号与通知 ID 批读，结果限定活跃通知。 [通知维护](../BACKEND.md#受信通知维护) |
 | `NotificationsUpdate`、`NotificationsDelete`、`NotificationsDeleteId` | 已有 | 受信模块可原子更正业务通知内容并批量删除通知。原生类型的关联数据继续由其业务路径产生。真实 PostgreSQL 验证跨宿主、失败回滚、接收者隔离与原投递重试。 [通知回归](../../../server/platform/backend/notification_maintenance_postgres_test.go) |
 | `WalletUpdate`、`WalletsUpdate` | 已有 | 单个或多个角色的具名币种增量由受信的 `Store.MultiUpdate` 原子提交。真实 PostgreSQL 验证跨币种整批回滚、并发余额争用、幂等回执和强制流水。[钱包协议](../DATA.md#钱包与资产流水) |
-| `WalletLedgerUpdate`、`WalletLedgerList` | 部分 | 有可追溯资产流水及运营分页。验收原交易金额保持稳定、可受控补充说明、多游标页稳定。 |
+| `WalletLedgerUpdate`、`WalletLedgerList` | 等价 | 运营可分页阅读角色和账号流水，受信 Go 和运营可按原流水追加具名说明。真实 PostgreSQL 验证并发幂等、页边界、审计原子性及原金额和收据完整。[流水附注](../BACKEND.md#资产流水附注) · [上游流水元数据](https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/runtime_go_nakama.go#L2085) |
 | `StorageList`、`StorageRead` | 已有 | 支持集合分页、按对象权限读取、批量及服务端系统所有者访问。[存档协议](../DATA.md) |
 | `StorageWrite`、`StorageDelete` | 已有 | 批次原子写删、按修订条件执行和同事务更新索引。跨拥有者导入另见运营入口。[批量回归](../../../server/platform/backend/storage_batch_postgres_test.go) |
 | `StorageWriteRetry` | 已有 | 受信 Go 可以重算有版本冲突的读写批次。验证只读依赖、预算和业务拒绝。[重试回归](../../../server/platform/backend/storage_retry_postgres_test.go) |
 | `StorageIndexList` | 已有 | 已声明字段支持必选和备选条件、最多两级排序、稳定键集分页和权限限制。真实 PostgreSQL、Chromium 与 C# SDK 验证并列和缺值、精确数字、游标和集合撤权。 [索引][index] · [组合查询回归](../../../server/platform/backend/storage_query_postgres_test.go) · [上游查询与排序](https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/storage_index.go#L254) |
 | `MultiUpdate` | 已有 | 账号显示名、存档对象写删与索引、具名钱包及流水可一起提交。真实 PostgreSQL 验证最后一项失败回滚及并发重试。受信 Go 调用方负责目标授权。[行为回归](../../../server/platform/backend/multi_update_postgres_test.go) |
-| `LeaderboardCreate`、`LeaderboardDelete` | 部分 | [胜场榜][leaderboard] 有赛季配置。补独立建榜与删榜、周期和评分方向声明，历史留存与删除权限各自验收。 |
-| `LeaderboardList`、`LeaderboardsGetId` | 部分 | 有当前项目的模式/赛季入口。补目录分页与按指定榜单 ID 批查。 |
+| `LeaderboardCreate`、`LeaderboardDelete` | 已有 | 受信 Go 和运营可管理独立分数榜，支持固定或日历周期、评分方向、更新规则和每期次数限制。同名重建使用新的实例 ID。[独立分数榜](../LEADERBOARDS.md) |
+| `LeaderboardList`、`LeaderboardsGetId` | 已有 | 分数榜目录支持分页，受信 Go 按明确榜单实例 ID 批查，跳过不可用定义。同键重建与已删除实例的行为使用真实 PostgreSQL 验证。[定义批查回归](../../../server/platform/backend/definition_lookup_postgres_test.go) |
 | `LeaderboardRanksDisable` | 架构选择 | Astra 在 PostgreSQL 读取权威成绩的绝对名次，没有须按榜停用的独立排名缓存。 |
 | `LeaderboardRecordsList`、`LeaderboardRecordsListCursorFromRank`、`LeaderboardRecordsHaystack` | 已有 | 分数榜支持键集页、按绝对名次取页或生成游标、指定角色附近排名，并列按角色 ID 稳定排序。验证历史窗、删除上个锚点和跨宿主继续。 [榜单协议](../LEADERBOARDS.md#玩家查询) · [专项回归](../../../server/platform/backend/leaderboards_rank_cursor_postgres_test.go) |
-| `LeaderboardRecordWrite` | 部分 | [平台结算][economy] 按玩法选择记录胜场。补独立评分入口、同分附加分数、每榜指定覆盖/最大/最小/累加。 |
+| `LeaderboardRecordWrite` | 已有 | 受信 Go 支持主分、副分、升降排序、覆盖、最好、累加和递减。写入绑定周期和请求键，真实 PostgreSQL 验证竞争、超时和重试。[独立分数榜](../LEADERBOARDS.md) |
 | `LeaderboardRecordDelete` | 已有 | 受信 Go 和运营可移除指定榜单窗口的成绩，剩余成绩重新排名。[分数榜](../LEADERBOARDS.md) |
 | `PurchaseValidate`、`PurchaseValidateApple`、`PurchaseValidateGoogle`、`PurchaseValidateHuawei`、`PurchaseValidateFacebookInstant`、`PurchaseValidateSamsung` | 部分 | [Steam 渠道][platforms] 可验证和幂等交付一次性订单。其他提供方根据发行选择逐个验同一订单重发与异常状态。 |
 | `PurchasesList`、`PurchaseGetByTransactionId` | 部分 | 有商店订单唯一键与流水。补业务侧交易查单、运营分页对账、渠道和用户边界。 |
 | `SubscriptionValidate`、`SubscriptionValidateApple`、`SubscriptionValidateGoogle`、`SubscriptionsList`、`SubscriptionGetByProductId` | 按需 | 订阅验证、续期/退款、按商品读取权益与历史分页独立验收。 |
-| `TournamentCreate`、`TournamentDelete`、`TournamentJoin` | 部分 | [赛事][tournament] 有固定时间窗口创建与报名。补取消/删除及报名上限，取消时验证已发奖励与保留记录。 |
+| `TournamentCreate`、`TournamentDelete`、`TournamentJoin` | 等价 | [赛事][tournament] 支持单期与周期创建、报名上限和尝试次数。可提前取消未结算实例，阻止剩余工作并保留历史。真实双宿主验证最后一席争抢、取消和结算竞态、审计失败及下一期独立运行。[取消回归](../../../server/platform/backend/tournaments_cancel_postgres_test.go) · [上游删除入口](https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/runtime_go_nakama.go#L3036) |
 | `TournamentAddAttempt` | 已有 | 受信 Go 与运营按赛事和角色补发尝试次数，回归覆盖时间边界、幂等和配额。[赛事尝试](../TOURNAMENTS.md) |
-| `TournamentsGetId`、`TournamentList` | 部分 | 可读当前赛程列表。补按明确 ID 查多个事件并定义已结束和不可见事件的边界。 |
+| `TournamentsGetId`、`TournamentList` | 已有 | [赛事][tournament] 支持按时间和模式分页查日程。受信 Go 按实例 ID 批查，包含已结束和取消的实例，缺失项省略。[定义批查回归](../../../server/platform/backend/definition_lookup_postgres_test.go) |
 | `TournamentRanksDisable` | 架构选择 | 赛事名次读取 PostgreSQL 公开成绩，没有须按期停用的独立排名缓存。 |
-| `TournamentRecordsList`、`TournamentRecordsHaystack` | 部分 | 有胜场计分和冠军结算。验收完整成绩分页与指定玩家附近位次。 |
-| `TournamentRecordWrite`、`TournamentRecordDelete` | 部分 | 权威奖励可计胜场。补通用成绩录入及按权限单条删除，检查截止/关账与积分修订的顺序。 |
-| `GroupsGetId`、`GroupCreate`、`GroupUpdate`、`GroupDelete` | 部分 | [公会][guilds] 有创建、查询与解散。补资料/容量维护及批量按 ID 查询，权限和审计分开验收。 |
-| `GroupUserJoin`、`GroupUserLeave`、`GroupUsersAdd` | 部分 | 公会具备公开/邀请加入、退出。补批量添加持有不同资格的成员时的原子性与授权。 |
+| `TournamentRecordsList`、`TournamentRecordsHaystack` | 已有 | 赛事支持从榜首或指定角色附近分页，可批查绝对名次，游标绑定赛期和范围。[赛事分页回归](../../../server/platform/backend/tournaments_around_postgres_test.go) |
+| `TournamentRecordWrite`、`TournamentRecordDelete` | 部分 | 权威结果记录胜场和尝试次数，已有按角色隐藏、更正及资格操作。赛事目前使用胜场排序，通用主分、副分及计分策略还需接入赛事生命周期。[赛事](../TOURNAMENTS.md) |
+| `GroupsGetId`、`GroupCreate`、`GroupUpdate`、`GroupDelete` | 已有 | [公会][guilds] 支持创建、资料和容量维护及解散。受信 Go 可按公会实例 ID 批查公开投影。[定义批查回归](../../../server/platform/backend/definition_lookup_postgres_test.go) |
+| `GroupUserJoin`、`GroupUserLeave`、`GroupUsersAdd` | 已有 | [公会][guilds] 支持公开或邀请加入、退出和授权批量接纳。批次校验资格和容量，并原子变更。 |
 | `GroupUsersBan`、`GroupUsersKick` | 部分 | 可移除成员。禁入和踢出各自验收，旧邀请和并发重新加入应遵循当前状态。 |
 | `GroupUsersPromote`、`GroupUsersDemote` | 已有 | [公会角色][guilds] 管理干部升降级。 |
 | `GroupUsersList`、`GroupsList`、`GroupsGetRandom`、`UserGroupsList` | 部分 | 有公会目录及成员列表。补按角色筛名单、按用户跨组检索、受控随机样本，验证分页和可见性。 |
