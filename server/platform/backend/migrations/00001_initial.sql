@@ -684,11 +684,17 @@ CREATE TABLE IF NOT EXISTS config_releases (
     effective_at DATETIME(6) NOT NULL,
     rollout_percent TINYINT UNSIGNED NOT NULL,
     format_version INT UNSIGNED NOT NULL,
-    value_data JSON NOT NULL,
+    value_data JSON NULL,
+    is_reset BOOLEAN NOT NULL DEFAULT FALSE,
+    notice_pending BOOLEAN NOT NULL DEFAULT FALSE,
     UNIQUE KEY config_request (operator_id, request_id),
     INDEX config_timeline (config_key, effective_at DESC, id DESC),
+    INDEX config_reset (config_key, is_reset, id),
+    INDEX config_notice_due (notice_pending, effective_at, id),
     FOREIGN KEY (operator_id) REFERENCES accounts(id),
-    CHECK (rollout_percent BETWEEN 1 AND 100)
+    CHECK (rollout_percent BETWEEN 1 AND 100),
+    CHECK ((is_reset = FALSE AND value_data IS NOT NULL) OR
+           (is_reset = TRUE AND value_data IS NULL AND rollout_percent = 100 AND notice_pending = FALSE))
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS audit_log (

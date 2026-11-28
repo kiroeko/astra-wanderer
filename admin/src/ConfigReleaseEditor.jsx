@@ -129,7 +129,11 @@ export function ConfigReleaseEditor({ definitions, writable, action }) {
           <label>JSON 配置<textarea className="mono" rows="5" value={raw} required
             onChange={(e) => change({ raw: e.target.value, fields: null })} /></label>}
       </div>
-      <button className="primary">发布配置</button>{error && <span role="alert">{error}</span>}
+      <div className="modal-actions"><button className="primary">发布配置</button>
+        <button type="button" className="secondary" disabled={!/^[A-Za-z0-9_.-]{1,48}$/.test(key)}
+          onClick={() => action({ title: '恢复配置默认值', target: `${key} 的当前和计划发布将停止生效，历史记录会保留。`,
+            path: `/v1/admin/configs/${encodeURIComponent(key)}`, method: 'DELETE', requestKey: crypto.randomUUID() })}>恢复默认</button></div>
+      {error && <span role="alert">{error}</span>}
     </>}
   </form>;
 }

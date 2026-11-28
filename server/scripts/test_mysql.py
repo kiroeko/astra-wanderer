@@ -20,6 +20,8 @@ import time
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
+from mysql_live_recovery import check_cross_host_live_recovery
+
 
 SERVER = Path(__file__).resolve().parents[1]
 DEFAULT_BIN = Path("C:/Program Files/MySQL/MySQL Server 8.0/bin")
@@ -186,6 +188,8 @@ def check_cluster(directory: Path, native: Path, env: dict[str, str], godot: Pat
     check_gameplay_rules(exe, native, directory, env)
     check_queue_recovery(exe, native, directory, env)
     check_match_confirmation(exe, native, directory, env)
+    check_sdk_fixtures(exe, native, directory, env, operator_email, operator_password)
+    check_cross_host_live_recovery(exe, native, directory, env, start_host=game_host, request=request, create_player=create_player)
     check_world_recovery(exe, native, directory, env)
     recordings = sorted((directory / "journals").glob("*.jsonl"), key=lambda path: path.stat().st_size, reverse=True)
     for recording in recordings:
@@ -423,6 +427,16 @@ def check_match_confirmation(exe: Path, native: Path, directory: Path, env: dict
                            check=True, timeout=18)
 
 
+def check_sdk_fixtures(exe: Path, native: Path, directory: Path, env: dict[str, str], email: str, password: str) -> None:
+    with game_host(exe, native, directory, env, "sdk-fixture-entry") as entry:
+        with game_host(exe, native, directory, env, "sdk-fixture-worker") as worker:
+            client = ["dotnet", env["ASTRA_CLIENT_TEST_DLL"]]
+            subprocess.run([*client, "room-fixture", entry], check=True, timeout=45)
+            access = request(entry, "/v1/admin/sessions", {"email": email, "password": password})["access_token"]
+            subprocess.run([*client, "config-live", entry, worker], check=True, timeout=18,
+                           env=dict(env, ASTRA_TEST_OPERATOR_ACCESS=access))
+
+
 def check_world_recovery(exe: Path, native: Path, directory: Path, env: dict[str, str]) -> None:
     checkpoint = directory / "farm-test.json"
     client = ["dotnet", env["ASTRA_CLIENT_TEST_DLL"]]
@@ -640,6 +654,18 @@ def check_config_contracts(entry, host, operator, player, account):
     for origin in (entry, host):
         if request(origin, read_path, token=player) != (rollout if bucket < 50 else first):
             raise RuntimeError("the typed release selected a different cohort on another host")
+    reset_path = f"{path}/{key}"
+    expect_http(403, lambda: request(entry, reset_path, token=player, method="DELETE", request_key="farm-reset-denied"))
+    reset = request(entry, reset_path, token=operator, method="DELETE", request_key="farm-reset")
+    if not reset["reset"] or request(host, reset_path, token=operator, method="DELETE", request_key="farm-reset") != reset:
+        raise RuntimeError("reset on another host did not return the same receipt")
+    for origin in (entry, host):
+        fallback = request(origin, read_path, token=player)
+        if not fallback["default"] or fallback["value"] != farm["default_value"]:
+            raise RuntimeError("reset did not make all players see the registered default")
+    audit = request(host, "/v1/admin/audit", token=operator)
+    if sum(row["action"] == "reset_config" and row["target"] == key for row in audit) != 1:
+        raise RuntimeError("the reset retry created another audit record")
     request(host, path, dict(base, value={"turnip_quantity": 4}, effective_at="2022-01-01T00:00:00Z"),
             operator, request_key="farm-playtest")
     print("Cross-host gameplay contract, field errors, default and stable scheduled rollout verified.")
@@ -970,7 +996,9 @@ def run_tests(mysql_bin: Path, packages: list[str], directory: Path, test_client
                             f"-p:AstraNativeDll={native}"],
                            check=True)
             env["ASTRA_CLIENT_TEST_DLL"] = str(client_out / "Astra.Network.Tests.dll")
-        result = subprocess.run(["go", "test", "-count=1", *packages], cwd=SERVER, env=env).returncode
+        # Suites share the directory, outbox and test DSN. Do not let another
+        # package's real host change their fixtures while a test is running.
+        result = subprocess.run(["go", "test", "-p=1", "-count=1", *packages], cwd=SERVER, env=env).returncode
         if result == 0 and cluster:
             check_cluster(directory, native, env, godot, certified, openssl)
         if result == 0 and soak:

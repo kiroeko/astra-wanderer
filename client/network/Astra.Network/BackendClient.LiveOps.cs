@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 
 namespace Astra.Network;
@@ -12,6 +13,8 @@ public sealed record BackendTournamentRank(string CharacterId, string Name, ulon
 public sealed record BackendTournamentEntry(string CharacterId, DateTimeOffset JoinedAt, ulong Wins,
     ulong AttemptsUsed, ulong MaxAttempts, uint ExtraAttempts);
 public sealed record BackendConfig(string Id, string Key, DateTimeOffset EffectiveAt, int RolloutPercent, uint FormatVersion, JsonElement Value, bool Default = false);
+public sealed record BackendConfigPage(BackendConfig[] Items, string? Next);
+public sealed record BackendConfigUpdate(string Key, BackendConfig? Release, bool Snapshot);
 
 public sealed partial class BackendClient
 {
@@ -52,6 +55,34 @@ public sealed partial class BackendClient
 
     public Task<BackendConfig> ConfigAsync(string key, CancellationToken stop = default) =>
         AuthorizedAsync<BackendConfig>(HttpMethod.Get, $"v1/configs/{Uri.EscapeDataString(key)}", null, stop);
+
+    public Task<BackendConfigPage> ConfigsAsync(string after = "", int limit = 32, CancellationToken stop = default) =>
+        AuthorizedAsync<BackendConfigPage>(HttpMethod.Get,
+            FormattableString.Invariant($"v1/configs?after={Uri.EscapeDataString(after)}&limit={limit}"), null, stop);
+
+    /// <summary>Read each requested key's current value, then receive changes for this account. Reopen to resync.</summary>
+    public async IAsyncEnumerable<BackendConfigUpdate> ConfigsLiveAsync(IReadOnlyList<string> keys,
+        [EnumeratorCancellation] CancellationToken stop = default)
+    {
+        var query = string.Join("&", keys.Select(key => $"key={Uri.EscapeDataString(key)}"));
+        using var response = await OpenEventStreamAsync($"v1/live/configs?{query}", stop);
+        using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(stop));
+        string? kind = null, data = null;
+        while (await reader.ReadLineAsync(stop) is { } line)
+        {
+            if (line.StartsWith("event: ", StringComparison.Ordinal))
+                kind = line[7..];
+            else if (line.StartsWith("data: ", StringComparison.Ordinal))
+                data = line[6..];
+            else if (line.Length == 0)
+            {
+                if (kind == "config" && data is not null)
+                    yield return JsonSerializer.Deserialize<BackendConfigUpdate>(data, JsonOptions)
+                        ?? throw new InvalidDataException("Missing the configuration update.");
+                kind = data = null;
+            }
+        }
+    }
 
     private sealed record GuildResponse(BackendGuild? Guild);
 }

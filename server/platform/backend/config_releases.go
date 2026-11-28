@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"time"
 )
 
@@ -21,6 +22,7 @@ type ConfigRelease struct {
 	FormatVersion  uint32          `json:"format_version"`
 	Value          json.RawMessage `json:"value"`
 	Default        bool            `json:"default,omitempty"`
+	Reset          bool            `json:"reset,omitempty"`
 }
 
 type configPublish struct {
@@ -28,14 +30,15 @@ type configPublish struct {
 	EffectiveAt    *time.Time      `json:"effective_at"`
 	RolloutPercent int             `json:"rollout_percent"`
 	Value          json.RawMessage `json:"value"`
+	Reset          bool            `json:"reset,omitempty"`
 }
 
-const configColumns = `CAST(id AS CHAR), config_key, effective_at, rollout_percent, format_version, value_data`
+const configColumns = `CAST(id AS CHAR), config_key, effective_at, rollout_percent, format_version, value_data, is_reset`
 
 func scanConfig(row rowScanner, extra ...any) (ConfigRelease, error) {
 	var config ConfigRelease
 	var value []byte
-	fields := []any{&config.ID, &config.Key, &config.EffectiveAt, &config.RolloutPercent, &config.FormatVersion, &value}
+	fields := []any{&config.ID, &config.Key, &config.EffectiveAt, &config.RolloutPercent, &config.FormatVersion, &value, &config.Reset}
 	if err := row.Scan(append(fields, extra...)...); err != nil {
 		if IsMissing(err) {
 			return ConfigRelease{}, ErrNotFound
@@ -52,7 +55,7 @@ func scanConfig(row rowScanner, extra ...any) (ConfigRelease, error) {
 // ReadConfig resolves an account's currently effective release or the
 // registered default.
 func (s *Store) ReadConfig(ctx context.Context, account, key string) (ConfigRelease, error) {
-	return s.resolveConfig(ctx, s.db, account, key)
+	return s.resolveConfig(ctx, s.db, account, key, nil)
 }
 
 // ReadConfigTx uses the connection already held for a gameplay transaction.
@@ -60,10 +63,10 @@ func (s *Store) ReadConfigTx(ctx context.Context, tx *sql.Tx, account, key strin
 	if tx == nil {
 		return ConfigRelease{}, ErrInvalid
 	}
-	return s.resolveConfig(ctx, tx, account, key)
+	return s.resolveConfig(ctx, tx, account, key, nil)
 }
 
-func (s *Store) resolveConfig(ctx context.Context, query configQueryer, account, key string) (ConfigRelease, error) {
+func (s *Store) resolveConfig(ctx context.Context, query configQueryer, account, key string, at *time.Time) (ConfigRelease, error) {
 	if !ValidKey(key, 48) || !ValidKey(account, 64) {
 		return ConfigRelease{}, ErrInvalid
 	}
@@ -74,8 +77,9 @@ func (s *Store) resolveConfig(ctx context.Context, query configQueryer, account,
 	sum := sha256.Sum256([]byte(key + ":" + account))
 	bucket := binary.BigEndian.Uint64(sum[:8]) % 100
 	release, err := scanConfig(query.QueryRowContext(ctx, `SELECT `+configColumns+` FROM config_releases
-		WHERE config_key = ? AND effective_at <= UTC_TIMESTAMP(6) AND rollout_percent > ?
-		ORDER BY effective_at DESC, id DESC LIMIT 1`, key, bucket))
+		WHERE config_key = ? AND effective_at <= COALESCE(?, UTC_TIMESTAMP(6)) AND rollout_percent > ? AND is_reset = FALSE
+		AND id > COALESCE((SELECT MAX(id) FROM config_releases WHERE config_key = ? AND is_reset = TRUE), 0)
+		ORDER BY effective_at DESC, id DESC LIMIT 1`, key, at, bucket, key))
 	if contract == nil || (err != nil && !errors.Is(err, ErrNotFound)) {
 		return release, err
 	}
@@ -83,6 +87,63 @@ func (s *Store) resolveConfig(ctx context.Context, query configQueryer, account,
 		return release, nil
 	}
 	return contract.defaultRelease()
+}
+
+type ConfigPage struct {
+	Items []ConfigRelease `json:"items"`
+	Next  string          `json:"next,omitempty"`
+}
+
+const maxConfigPageSize = 32
+
+// ReadConfigPage resolves the declared or previously published keys in order.
+// Next is a key cursor, including on pages with few visible values.
+func (s *Store) ReadConfigPage(ctx context.Context, account, after string, limit int) (ConfigPage, error) {
+	if !ValidKey(account, 64) || (after != "" && !ValidKey(after, 48)) || limit < 1 || limit > maxConfigPageSize {
+		return ConfigPage{}, ErrInvalid
+	}
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	if err != nil {
+		return ConfigPage{}, err
+	}
+	defer tx.Rollback()
+	var at time.Time
+	if err := tx.QueryRowContext(ctx, `SELECT UTC_TIMESTAMP(6)`).Scan(&at); err != nil {
+		return ConfigPage{}, err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT config_key FROM config_contracts
+		WHERE config_key > ? ORDER BY config_key LIMIT ?`, after, limit+1)
+	if err != nil {
+		return ConfigPage{}, err
+	}
+	defer rows.Close()
+	keys := make([]string, 0, limit+1)
+	for rows.Next() {
+		var key string
+		if err := rows.Scan(&key); err != nil {
+			return ConfigPage{}, err
+		}
+		keys = append(keys, key)
+	}
+	if err := rows.Err(); err != nil {
+		return ConfigPage{}, err
+	}
+	page := ConfigPage{Items: make([]ConfigRelease, 0, len(keys))}
+	if len(keys) > limit {
+		page.Next = keys[limit-1]
+		keys = keys[:limit]
+	}
+	for _, key := range keys {
+		release, err := s.resolveConfig(ctx, tx, account, key, &at)
+		if errors.Is(err, ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return ConfigPage{}, err
+		}
+		page.Items = append(page.Items, release)
+	}
+	return page, tx.Commit()
 }
 
 func (s *Store) configHistory(ctx context.Context) ([]ConfigRelease, error) {
@@ -104,14 +165,21 @@ func (s *Store) configHistory(ctx context.Context) ([]ConfigRelease, error) {
 }
 
 func (s *Store) publishConfig(ctx context.Context, operator Identity, request string, input configPublish) (ConfigRelease, error) {
-	if !ValidKey(input.Key, 48) {
+	if !ValidKey(input.Key, 48) || input.Reset {
 		return ConfigRelease{}, ErrInvalid
 	}
 	return s.writeConfigRelease(ctx, operator, request, input, "publish_config")
 }
 
+func (s *Store) resetConfig(ctx context.Context, operator Identity, request, key string) (ConfigRelease, error) {
+	if !ValidKey(key, 48) {
+		return ConfigRelease{}, ErrInvalid
+	}
+	return s.writeConfigRelease(ctx, operator, request, configPublish{Key: key, RolloutPercent: 100, Reset: true}, "reset_config")
+}
+
 func (s *Store) writeConfigRelease(ctx context.Context, operator Identity, request string, input configPublish, auditAction string) (ConfigRelease, error) {
-	if !ValidKey(request, 96) || !validSave(input.Value) || input.RolloutPercent < 1 || input.RolloutPercent > 100 {
+	if !ValidKey(request, 96) || (!input.Reset && !validSave(input.Value)) || input.RolloutPercent < 1 || input.RolloutPercent > 100 {
 		return ConfigRelease{}, ErrInvalid
 	}
 	if input.EffectiveAt != nil {
@@ -174,10 +242,27 @@ func (s *Store) writeConfigRelease(ctx context.Context, operator Identity, reque
 				}
 			}
 		}
+		var value any = []byte(input.Value)
+		if input.Reset {
+			var key string
+			err := tx.QueryRowContext(ctx, `SELECT config_key FROM config_contracts WHERE config_key = ? FOR UPDATE`, input.Key).Scan(&key)
+			if IsMissing(err) {
+				return ConfigRelease{}, ErrNotFound
+			}
+			if err != nil {
+				return ConfigRelease{}, err
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE config_releases SET notice_pending = FALSE
+				WHERE config_key = ? AND notice_pending = TRUE`, key); err != nil {
+				return ConfigRelease{}, err
+			}
+			value = nil
+		}
 		result, err := tx.ExecContext(ctx, `INSERT INTO config_releases
-			(config_key, operator_id, request_id, request_hash, effective_at, rollout_percent, format_version, value_data)
-			VALUES (?, ?, ?, ?, COALESCE(?, UTC_TIMESTAMP(6)), ?, 1, ?)`, input.Key, operator.ID, request,
-			digest[:], input.EffectiveAt, input.RolloutPercent, []byte(input.Value))
+			(config_key, operator_id, request_id, request_hash, effective_at, rollout_percent, format_version, value_data,
+			 is_reset, notice_pending)
+			VALUES (?, ?, ?, ?, COALESCE(?, UTC_TIMESTAMP(6)), ?, 1, ?, ?, COALESCE(? > UTC_TIMESTAMP(6), FALSE))`,
+			input.Key, operator.ID, request, digest[:], input.EffectiveAt, input.RolloutPercent, value, input.Reset, input.EffectiveAt)
 		if err != nil {
 			return ConfigRelease{}, err
 		}
@@ -189,6 +274,11 @@ func (s *Store) writeConfigRelease(ctx context.Context, operator Identity, reque
 		if err != nil {
 			return ConfigRelease{}, err
 		}
+		if ValidKey(input.Key, 48) {
+			if err := markLive(ctx, tx, configTopic(input.Key)); err != nil {
+				return ConfigRelease{}, err
+			}
+		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO audit_log (actor_id, action, target, outcome, details, completed_at)
 			VALUES (?, ?, ?, 'success', JSON_OBJECT('id', ?, 'rollout_percent', ?), UTC_TIMESTAMP(6))`,
 			operator.ID, auditAction, release.Key, release.ID, release.RolloutPercent)
@@ -198,6 +288,18 @@ func (s *Store) writeConfigRelease(ctx context.Context, operator Identity, reque
 
 func (a *API) registerConfigRoutes() {
 	a.registerRuntimeSettings()
+	a.Protect("GET /v1/configs", func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		limit := maxConfigPageSize
+		if value := r.URL.Query().Get("limit"); value != "" {
+			var err error
+			limit, err = strconv.Atoi(value)
+			if err != nil {
+				return ErrInvalid
+			}
+		}
+		page, err := a.store.ReadConfigPage(r.Context(), user.ID, r.URL.Query().Get("after"), limit)
+		return Respond(w, page, err)
+	})
 	a.Protect("GET /v1/configs/{key}", func(w http.ResponseWriter, r *http.Request, user Identity) error {
 		release, err := a.store.ReadConfig(r.Context(), user.ID, r.PathValue("key"))
 		return Respond(w, release, err)
@@ -216,6 +318,10 @@ func (a *API) registerConfigRoutes() {
 			return err
 		}
 		release, err := a.store.publishConfig(r.Context(), operator, r.Header.Get("Idempotency-Key"), input)
+		return Respond(w, release, err)
+	})
+	a.operator("DELETE /v1/admin/configs/{key}", "configs.write", func(w http.ResponseWriter, r *http.Request, operator Identity) error {
+		release, err := a.store.resetConfig(r.Context(), operator, r.Header.Get("Idempotency-Key"), r.PathValue("key"))
 		return Respond(w, release, err)
 	})
 }

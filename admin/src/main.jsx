@@ -477,7 +477,7 @@ function RuntimeSettings({ settings, action, writable, openRooms }) {
 function ConfigReleases({ releases, definitions, writable, action }) {
   return <><Card title="业务配置版本"><Table headers={['配置键', '版本', '生效时间', '玩家比例', '内容']} rows={releases.map((release) =>
     <tr key={release.id}><td>{release.key}</td><td className="mono">{release.id}</td><td>{formatTime(release.effective_at)}</td>
-      <td>{release.rollout_percent}%</td><td className="message-body">{JSON.stringify(release.value)}</td></tr>)} /></Card>
+      <td>{release.rollout_percent}%</td><td className="message-body">{release.reset ? '恢复默认' : JSON.stringify(release.value)}</td></tr>)} /></Card>
     <Card title={writable ? '发布业务配置' : '已注册业务配置'}>
       <ConfigReleaseEditor definitions={definitions} writable={writable} action={action} />
     </Card></>;

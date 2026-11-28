@@ -139,3 +139,13 @@ Steam 的 `app_id` 填应用编号，`products` 接受以商品编号为键的 J
 玩家从 `GET /v1/configs/{key}` 读取适用的发布。玩法可调用 `Store.ReadConfig`，或在已有数据库事务内使用 `Store.ReadConfigTx`。发布按账号灰度和生效时间选取。选中的发布缺失或不符合当前契约时返回默认值，响应带 `"default":true` 和空发布 ID。没有默认值时返回 404。运营台的 `GET /v1/admin/config-definitions` 需 `configs.read`，返回登记的规则和默认值。
 
 共耕农场已登记 `farm-harvest`。默认值为 `{"turnip_quantity":1}`，可发布 1 至 20 的整数。服务端在成功采收、写入库存和收据的同一个事务中取该账号的有效值。重复请求返回原收据。模拟频率仍由启动 JSON 决定。[验证用例](../../server/platform/backend/config_contracts_mysql_test.go) · [双宿主与客户端联测](../../server/scripts/test_mysql.py)
+
+### 批读和订阅
+
+`GET /v1/configs?after=&limit=32` 按键排序返回当前账号可用的配置和键游标 `next`。每页最多检查 32 个键。没有生效值或默认值的键省略，空页也可能返回下一页游标。C# SDK 对应 `ConfigsAsync`。
+
+`GET /v1/live/configs?key=farm-harvest&key=festival` 可订阅 1 至 16 个不同的键。每个键先收到 `config` 快照，之后在该账号的生效发布变化时收到更新。响应 `{key, release, snapshot}` 中，`release:null` 表示该键无可用值。定时发布达到生效时间后由宿主发现并推送，按当前账号的灰度规则解析。客户端断开后重新订阅即可取得当前值。C# SDK 通过 `ConfigsLiveAsync` 读取，取消枚举会关闭订阅。[SDK 联测](../../client/network/Astra.Network.Tests/ConfigLiveChecks.cs)
+
+### 恢复默认
+
+运营可在配置编辑器选择键并点击「恢复默认」，或用 `configs.write` 权限调用 `DELETE /v1/admin/configs/{key}`，附 `Idempotency-Key`。重置立即对全部账号生效。此前的发布和排期留在历史中，生效查询只考虑重置后新发布的版本。已有默认值时返回默认值，无默认值时该键读为 404。重复请求返回同一条重置记录，审计仅记一次。[回归测例](../../server/platform/backend/config_lifecycle_mysql_test.go)

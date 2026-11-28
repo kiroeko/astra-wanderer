@@ -31,7 +31,7 @@ git submodule status
 | --- | --- | --- |
 | CL-I01 | RedisDriver 按 ID 批读时使用分批 HMGET 并略过不存在的 ID。按通用条件查询时以 HGETALL 读取目录后筛选，同时到达的查询可共享读取。Mongoose 用数据库查询、排序和按进程清理。Drizzle 独立包导出 `PostgresDriver`，按 ID 批读和条件查询在 PostgreSQL 执行。[Redis][redis-driver] · [Mongo][mongo] · [Postgres][pg] | **已有 MySQL 替代**。Astra 按标签和空位在 SQL 筛选，排序再以房间 ID 打破平局。以活动租约排除失效宿主。应按实际房量测过滤查询的执行计划、扫描行数、结果耗时及对发票延迟的影响。验收混合公开、私密和过期房间时结果与权限正确，而非要求采用某个目录数据库。[目录查询](../../../server/platform/backend/room_search.go) · [租约回归](../../../server/platform/backend/room_directory_mysql_test.go) |
 | CL-I02 | `@colyseus/database` 自带 `DatabaseDriver`，可复用 GameDatabase 或调用方已有的 Drizzle 客户端，支持 pg 或 sqlite 方言。原始客户端模式可配置 shutdown 是否关闭调用者的连接。此处存取房间目录，玩家存档另有独立服务。[目录驱动][database-driver] | **已有替代**。Astra 的共享 MySQL Store、目录和房间宿主有独立职责。已有测试覆盖租约过期清理和失效宿主拒绝续租。实际运维还可验证停掉一个进程后，另一宿主持续读写账号与世界，回收旧房间的席位。[房间目录](../../../server/platform/backend/room_directory.go) · [世界数据](../../../server/platform/backend/world_store.go) |
-| CL-I03 | RedisPresence 记录本地仍有监听者的主题，在 Redis 连接 ready 后重订阅。单个回调退出不会移除同主题其他回调。阻塞队列弹出另用连接，结束时释放，避免堵住主连接的操作。[恢复订阅][redis-presence] · [阻塞命令][redis-block] | **已有不同的恢复路径，实际故障待验收**。Astra 的 MySQL 主题修订及 SSE 重建投影，已有测试模拟无通知的宿主租约过期。补测数据库连接真正断开后又恢复：大厅与在线列表恢复到当前状态，已经取消的订阅不重新投递，其他连接仍能接受请求。注明数据库不可用时间与重建耗时。[大厅测试](../../../server/platform/backend/room_lobby_mysql_test.go) · [在线状态](../../../server/platform/backend/presence_live.go) |
+| CL-I03 | RedisPresence 记录本地仍有监听者的主题，在 Redis 连接 ready 后重订阅。单个回调退出不会移除同主题其他回调。阻塞队列弹出另用连接，结束时释放，避免堵住主连接的操作。[恢复订阅][redis-presence] · [阻塞命令][redis-block] | **短暂数据库断连后的当前投影已验收**。双进程测试切断了观察宿主的 MySQL TCP 连接，另一宿主在此期间提交房间与在线状态变更。连接恢复后，原 SSE 与新基线均反映当前状态，已取消订阅的连接槽可重用，取消关注的账号保持移除。四轮本地测试各断连约 2 秒，原流在恢复后 47–734 毫秒同步，新基线验收在恢复后 797–1484 毫秒完成。长期故障与宿主租约失效另见 CL-I11。[双进程回归](../../../server/scripts/mysql_live_recovery.py) |
 | CL-I04 | Node ws 可挂载已有 HTTP server，共用 HTTP/WS 端口，pong 复位失活计数。uWS 在异步升级前安装中止回调。Bun 的 HTTP fetch 处理匹配后升级连接。三者提供同类 WebSocket 能力，具体运行时及断开行为分别实现。[Node ws][ws] · [uWS][uws] · [Bun][bun] | **浏览器发行按需**。Astra 通过 HTTP 请求席位、原生 GNS 建立实时连接，两个生命周期可分开验收。重点是发票后取消、握手超时与重连时的席位回收。若发行浏览器再验证浏览器到房间的同一套准入条件。[UDP 入口](../../../server/platform/gns/udp_windows.go) · [入房联测](../../../server/platform/backend/room_join_mysql_test.go) |
 | CL-I05 | H3Client 将可靠流中的字节重组成带长度前缀的帧。不可靠帧超过运行时报告的 datagram 上限时整帧丢弃。流重组和不可靠帧超限有各自可观察结果。[可靠流重组][h3-frames] · [不可靠发送][h3-data] | **GNS 替代，交付边界待验收**。Astra 已有稠密记录、慢接收者和恢复用例。应在真实 GNS 客户端制造热点房间和下行丢包，同时观察可靠事件、可被取代的快照和另一席的进度。实测载荷、重传与最终基线，依据本项目的线上协议判断。[记录压力回归](../../../server/platform/netcode/record_capacity_test.go) · [网络质量](../../network/QUALITY.md) |
 
@@ -55,9 +55,9 @@ git submodule status
 
 ## 建议的验证顺序
 
-1. **先测 CL-I01、CL-I03、CL-I11 的同一次事故。** 两台宿主经真实入口开放多人房。暂时中断目录连接、恢复，然后终止其中一台宿主。记录最后一次有效发票、租约过期、旧房从大厅移除、新票成功入房的时间。跟踪同一张票和角色，检查同一角色始终只有一个权威席位。现有 MySQL 用例通过人工令租约过期验证了数据库条件，这个联测还覆盖网络隔离、实际连接池和反向代理。
+1. **扩展 CL-I01 和 CL-I11 的跨宿主故障验收。** CL-I03 已覆盖 MySQL 短断连和实时投影恢复。下一组验收应让两台宿主经真实入口开放多人房，再终止其中一台，记录最后一次有效发票、租约过期、旧房从大厅移除、新票成功入房的时间。跟踪同一张票和角色，检查同一角色始终只有一个权威席位。
 2. **再测 CL-I05 的真实玩家路径。** 两个实际客户端在同一热点房活动，只劣化其中一个的下行。检查另一席的 tick 进度、可靠事件与最新可见快照，以及恢复后客户端和权威状态是否收敛。指标给出载荷层级、网络条件和观察窗口。[现有质量基线](../../network/QUALITY.md)
-3. **分项核对配置运营和数据查询。** CL-I06 已通过真实采收链路验收。配置订阅和恢复默认继续按 CL-D03、CL-D04 验收。CL-I07 至 CL-I10 各自按游玩及运营用例验证。
+3. **分项核对数据服务。** CL-I06 已通过真实采收链路验收，CL-D03 和 CL-D04 已通过双宿主配置订阅与重置验收。CL-I07 至 CL-I10 各自按游玩及运营用例验证。
 
 [workspace]: https://github.com/colyseus/colyseus/blob/8ddb8531da217eb100054fd8d869cf109cbc72ce/pnpm-workspace.yaml
 [gitmodules]: https://github.com/colyseus/colyseus/blob/8ddb8531da217eb100054fd8d869cf109cbc72ce/.gitmodules

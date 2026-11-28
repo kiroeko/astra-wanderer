@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"testing"
 	"time"
 )
@@ -36,8 +37,10 @@ func TestMySQLHostConfigScopeAndRouting(t *testing.T) {
 	}
 	var nodes []Node
 	roomTestRequest(t, ctx, entry, http.MethodGet, path+"/nodes", operator.AccessToken, "", 200, &nodes)
-	if len(nodes) != 2 {
-		t.Fatalf("expected both live nodes: %+v", nodes)
+	for _, expected := range []string{first.node.ID, second.node.ID} {
+		if !slices.ContainsFunc(nodes, func(node Node) bool { return node.ID == expected }) {
+			t.Fatalf("expected live node %s among %+v", expected, nodes)
+		}
 	}
 	const templates = "/v1/admin/acl/templates"
 	template := operatorTemplate{Key: rand.Text(), Name: "Host configuration", Permissions: []string{"hosts.config"}}

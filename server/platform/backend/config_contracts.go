@@ -167,6 +167,9 @@ func (s *Store) RegisterConfig(ctx context.Context, definition ConfigDefinition)
 		// loading a definition applies the same limits as its registrar.
 		_, err = tx.ExecContext(ctx, `UPDATE config_contracts SET definition_hash = ?, schema_data = ?, default_data = ?
 			WHERE config_key = ?`, digest[:], string(contract.definition.Schema), defaultValue, definition.Key)
+		if err == nil {
+			err = markLive(ctx, tx, configTopic(definition.Key))
+		}
 		return struct{}{}, err
 	})
 	if err == nil {

@@ -62,6 +62,10 @@
 | 可插拔匹配比较与房间计划 | 对照 Colyseus CL-M18 的 `compare` 和 `onGroupReady`。真实双宿主验证候选限制、持久化房间计划接手、计划前取消及回调异常时其他玩法继续运行。[玩法扩展](../MATCHMAKING.md) · [MySQL 回归](../../../server/platform/backend/match_policy_mysql_test.go) |
 | 自动匹配的分组确认 | 对照 Colyseus CL-M21 与 CL-C16。可按模式要求全员同意后才分配席位。双宿主验证整队、拒绝、超时、旧批次、SSE 进度及并发最后一票。[匹配确认](../MATCHMAKING.md#匹配确认) · [MySQL 回归](../../../server/platform/backend/match_confirmation_mysql_test.go) |
 | 按键注册与校验玩法配置 | 对照 Colyseus CL-I06、CL-D01 和 CL-D02。React 运营端展示规则及默认值，服务端拒绝错误字段。真 MySQL 和双宿主验证默认、无效旧值及定时灰度，Godot 使用的 C# SDK 连进恢复农场并实际采收获奖。[玩法配置](../CONFIGURATION.md#玩法配置发布) · [联测](../../../server/scripts/test_mysql.py) |
+| 玩法配置批读、订阅与恢复默认 | 对照 Colyseus CL-D01、CL-D03 和 CL-D04。双宿主 SDK 验证逐键订阅、按时激活、分页、重置和重连。MySQL 验证取消的旧排期不会重新生效，跨宿主重试只记一条审计。[配置订阅](../CONFIGURATION.md#批读和订阅) · [联测](../../../client/network/Astra.Network.Tests/ConfigLiveChecks.cs) |
+| 数据库短断连后的实时投影 | 对照 Colyseus CL-I03。真实断开一台宿主到 MySQL 的 TCP 路径，同时在另一宿主写入变更。连接恢复后验证现有大厅和在线订阅追平，新连接重建当前投影，取消的关注与订阅保持移除。[故障验收](../../../server/scripts/mysql_live_recovery.py) |
+| 可复用房间 SDK 测试夹具 | 对照 Colyseus CL-X13。演练与农场使用同一个夹具。验收覆盖同步基线、下一权威快照、指定动作回执、记录变更和超时诊断。[房间测试](../ROOM_TESTING.md) |
+| 宿主关闭前后钩子 | 对照 Colyseus CL-H04。正式 Windows 宿主验证关闭前钩子、排空期间拒绝新房，以及释放 HTTP、GNS、MySQL 租约和效果日志后运行关闭后钩子。错误仍会进入停机结果。[关闭流程](../BACKEND.md#宿主关闭钩子) |
 | 可搜索队伍与入队审批 | 对照 Nakama `ListParties`、`party_create`、`party_join`、`party_accept` 和 `party_join_request_list`。双宿主验证目录过滤、申请与审批、末席并发、到期及成员变动原子撤票。[队伍协议](../PARTIES.md) · [MySQL 回归](../../../server/platform/backend/party_directory_mysql_test.go) |
 | 实时队伍变更与队内数据中继 | 对照 Nakama `party_presence_event`、`party_leader`、`party_close` 和 `party_data_send`。MySQL 与双宿主 SDK 验证成员、队长、解散、二进制数据、原发送会话免回显以及过期和慢连接缺口。保留账号级持久成员，队内数据面按游戏会话授权。[实时队伍协议](../PARTIES.md#实时队伍与数据中继) · [MySQL 回归](../../../server/platform/backend/party_live_mysql_test.go) |
 | 好友在线状态订阅 | 对照 Nakama `status_follow`、`status_unfollow`、`status_update` 和 `status_presence_event`。双宿主经 MySQL 和 C# SDK 验证快照、状态、在线期限、主动离线、取消关注和断线后重建。关注只授予好友，拉黑和解除好友会移除订阅。通用实时流另行跟踪。[在线协议](../BACKEND.md#好友在线状态订阅) · [MySQL 回归](../../../server/platform/backend/presence_mysql_test.go) |

@@ -793,6 +793,10 @@ if (args.Length == 3 && args[0] == "live")
     await LiveChecks.RunAsync(args[1], args[2]);
 if (args.Length == 3 && args[0] == "match-confirmation")
     await MatchConfirmationChecks.RunAsync(args[1], args[2]);
+if (args.Length == 2 && args[0] == "room-fixture")
+    await RoomFixtureChecks.RunAsync(args[1]);
+if (args.Length == 3 && args[0] == "config-live")
+    await ConfigLiveChecks.RunAsync(args[1], args[2]);
 if (args.Length == 2 && args[0] == "gameplay-config")
     await GameplayRuleChecks.RunAsync(args[1]);
 if (args.Length == 8 && args[0] == "scoreboard-window")

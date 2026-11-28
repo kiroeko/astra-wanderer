@@ -153,13 +153,19 @@ func (a *API) pollLive(ctx context.Context) error {
 		return nil
 	}
 	topics := make(map[string]uint64)
+	configsWatched := false
 	if len(lobbies) != 0 {
 		topics[roomTopic] = 0
 	}
 	for _, client := range clients {
 		for _, watch := range client.watches {
 			topics[watch.topic] = 0
+			configsWatched = configsWatched || strings.HasPrefix(watch.topic, configTopicPrefix)
 		}
+	}
+	var noticesErr error
+	if configsWatched {
+		noticesErr = a.store.activateConfigNotices(ctx)
 	}
 	if err := a.store.liveVersions(ctx, topics); err != nil {
 		return err
@@ -192,7 +198,7 @@ func (a *API) pollLive(ctx context.Context) error {
 			}
 		}
 	}
-	return errors.Join(a.pollPresence(ctx, clients), a.pollRoomLobbies(ctx, lobbies, topics[roomTopic]))
+	return errors.Join(noticesErr, a.pollPresence(ctx, clients), a.pollRoomLobbies(ctx, lobbies, topics[roomTopic]))
 }
 
 func (s *Store) liveVersions(ctx context.Context, topics map[string]uint64) error {
@@ -241,6 +247,7 @@ func (a *API) registerLiveRoutes() {
 		}
 	})
 	a.registerPresenceRoutes()
+	a.handle("GET /v1/live/configs", a.streamConfigs)
 	const presence = "GET /v1/presence/live"
 	a.mux.HandleFunc(presence, func(w http.ResponseWriter, r *http.Request) {
 		if err := a.streamPresence(w, r); err != nil {

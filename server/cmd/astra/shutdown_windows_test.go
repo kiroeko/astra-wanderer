@@ -1,0 +1,229 @@
+//go:build windows && amd64
+
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/game"
+	"github.com/kiroeko/astra-wanderer/server/platform/backend"
+	"github.com/kiroeko/astra-wanderer/server/platform/hostlifecycle"
+	"github.com/kiroeko/astra-wanderer/server/platform/outbox"
+)
+
+func TestWindowsHostShutdownPhases(t *testing.T) {
+	dsn, dll := os.Getenv("ASTRA_TEST_MYSQL_DSN"), os.Getenv("ASTRA_NATIVE_DLL")
+	if dsn == "" || dll == "" {
+		t.Skip("use server/scripts/test_mysql.py with the built native bridge")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	observer, err := backend.OpenStore(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer observer.Close()
+	if err := observer.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := game.Migrate(ctx, observer); err != nil {
+		t.Fatal(err)
+	}
+	work := t.TempDir()
+	node := "shutdown-" + rand.Text()
+	settings := hostSettings{Node: node, EffectJournalDirectory: filepath.Join(work, "effects")}
+	config, err := json.Marshal(map[string]any{"format_version": 1, "host": map[string]any{
+		"http": "127.0.0.1:0", "udp": "127.0.0.1:0", "node": node, "drain": "700ms",
+		"cluster": true, "effect_journal_directory": settings.EffectJournalDirectory, "dll": dll,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(work, "host.json")
+	if err := os.WriteFile(configPath, config, 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ASTRA_MYSQL_DSN", dsn)
+	t.Setenv("ASTRA_CLUSTER_KEY", rand.Text()+rand.Text())
+	client := &http.Client{Timeout: time.Second}
+	defer client.CloseIdleConnections()
+	var host readyHostLog
+	var room backend.RoomView
+	beforeCalled := make(chan struct{}, 1)
+	afterCalled := make(chan struct{}, 1)
+	beforeError := errors.New("reported shutdown hook failure")
+	hooks := hostlifecycle.Hooks{
+		BeforeShutdown: []hostlifecycle.Hook{func(ctx context.Context) error {
+			response, err := shutdownHostRequest(ctx, client, http.MethodGet, host.HTTP+"/readyz", "", "")
+			if err != nil {
+				return fmt.Errorf("before hook cannot use the serving host: %v", err)
+			}
+			response.Body.Close()
+			if response.StatusCode != http.StatusOK {
+				return fmt.Errorf("before hook found host readiness HTTP %d", response.StatusCode)
+			}
+			beforeCalled <- struct{}{}
+			return beforeError
+		}},
+		AfterShutdown: []hostlifecycle.Hook{func(ctx context.Context) error {
+			var hostPresent, roomPresent bool
+			if err := observer.DB().QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM room_hosts WHERE id = ?),
+				EXISTS (SELECT 1 FROM hosted_rooms WHERE id = ?)`, node, room.ID).Scan(&hostPresent, &roomPresent); err != nil {
+				return err
+			}
+			if hostPresent || roomPresent {
+				return errors.New("after hook ran before releasing the host and room directory records")
+			}
+			if response, err := shutdownHostRequest(ctx, client, http.MethodGet, host.HTTP+"/healthz", "", ""); err == nil {
+				response.Body.Close()
+				return errors.New("after hook ran while HTTP was still serving")
+			}
+			udp, err := net.ListenPacket("udp", host.UDP)
+			if err != nil {
+				return fmt.Errorf("after hook could not reopen original UDP port: %w", err)
+			}
+			if err := udp.Close(); err != nil {
+				return err
+			}
+			journal, err := outbox.Open(settings.effectJournalPath(), map[string]outbox.Handler{
+				game.GuardDropKind: func(context.Context, outbox.Message) error { return nil },
+			}, time.Second, 16)
+			if err != nil {
+				return fmt.Errorf("after hook could not open the closed effect journal: %w", err)
+			}
+			if err := journal.Close(); err != nil {
+				return err
+			}
+			afterCalled <- struct{}{}
+			return nil
+		}},
+	}
+	stop, shutdown := context.WithCancel(ctx)
+	closed, completed := make(chan error, 1), make(chan struct{})
+	logs := make(chan readyHostLog, 1)
+	logger := slog.New(slog.NewJSONHandler(readyHostWriter{logs}, nil))
+	go func() {
+		defer close(completed)
+		closed <- serve(stop, []string{"-config", configPath}, logger, hooks)
+	}()
+	defer func() {
+		shutdown()
+		select {
+		case <-completed:
+		case <-time.After(8 * time.Second):
+			t.Error("host failed to stop")
+		}
+	}()
+	select {
+	case host = <-logs:
+	case err := <-closed:
+		t.Fatalf("host stopped during startup: %v", err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	email, password := rand.Text()+"@example.test", rand.Text()
+	if _, err := observer.CreateAccount(ctx, email, "Shutdown test", password, backend.Player); err != nil {
+		t.Fatal(err)
+	}
+	user, err := observer.Login(ctx, email, password)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err := shutdownHostRequest(ctx, client, http.MethodPost, host.HTTP+"/v1/rooms", user.AccessToken,
+		`{"name":"Shutdown arena","mode":"arena"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	status := response.StatusCode
+	err = json.NewDecoder(response.Body).Decode(&room)
+	response.Body.Close()
+	if err != nil || status != http.StatusCreated || room.ID == "" {
+		t.Fatalf("failed to create room for shutdown: HTTP %d, %+v, %v", status, room, err)
+	}
+	shutdown()
+	select {
+	case <-beforeCalled:
+	case err := <-closed:
+		t.Fatalf("host returned before its shutdown hook ran: %v", err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		response, err := shutdownHostRequest(ctx, client, http.MethodGet, host.HTTP+"/readyz", "", "")
+		if err != nil {
+			t.Fatalf("host did not offer a draining readiness state: %v", err)
+		}
+		response.Body.Close()
+		if response.StatusCode == http.StatusServiceUnavailable {
+			break
+		}
+		select {
+		case <-ticker.C:
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
+	response, err = shutdownHostRequest(ctx, client, http.MethodPost, host.HTTP+"/v1/rooms", user.AccessToken,
+		`{"name":"New arena","mode":"arena"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := io.ReadAll(response.Body)
+	response.Body.Close()
+	if err != nil || response.StatusCode != http.StatusConflict || !strings.Contains(string(body), `"room_locked"`) {
+		t.Fatalf("draining host admitted a new room: HTTP %d %s, %v", response.StatusCode, body, err)
+	}
+	select {
+	case err := <-closed:
+		if !errors.Is(err, beforeError) || len(afterCalled) != 1 {
+			t.Fatalf("erred before hook interrupted host cleanup: %v", err)
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+}
+
+func shutdownHostRequest(ctx context.Context, client *http.Client, method, url, token, body string) (*http.Response, error) {
+	request, err := http.NewRequestWithContext(ctx, method, url, strings.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	if body != "" {
+		request.Header.Set("Content-Type", "application/json")
+	}
+	if token != "" {
+		request.Header.Set("Authorization", "Bearer "+token)
+	}
+	return client.Do(request)
+}
+
+type readyHostLog struct {
+	Message string `json:"msg"`
+	HTTP    string `json:"http"`
+	UDP     string `json:"udp"`
+}
+
+type readyHostWriter struct{ ready chan<- readyHostLog }
+
+func (w readyHostWriter) Write(data []byte) (int, error) {
+	var log readyHostLog
+	if err := json.Unmarshal(data, &log); err == nil && log.Message == "Astra ready" {
+		w.ready <- log
+	}
+	return len(data), nil
+}
