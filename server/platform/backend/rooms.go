@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/netcode"
@@ -127,6 +128,8 @@ type Rooms struct {
 	store       *Store
 	directory   *roomDirectory
 	chatWatches roomChatWatches
+
+	analyticsFailures atomic.Uint64
 
 	mu       sync.RWMutex
 	items    map[string]roomInstance
@@ -353,6 +356,8 @@ func (r *Rooms) createRoom(ctx context.Context, owner string, request CreateRoom
 				return RoomView{}, errors.Join(err, r.directory.remove(ctx, room.Name()))
 			}
 		}
+	} else if r.store != nil {
+		r.recordLocalRoomAnalytics(ctx, item, roomCreatedAnalytics)
 	}
 	return view, nil
 }
@@ -742,6 +747,8 @@ func (r *Rooms) close(ctx context.Context, id string, item roomInstance) error {
 		if remove := r.directory.remove(ctx, id); remove != nil {
 			return errors.Join(err, remove)
 		}
+	} else if r.store != nil {
+		r.recordLocalRoomAnalytics(ctx, item, roomRemovedAnalytics)
 	}
 	delete(r.items, id)
 	return err

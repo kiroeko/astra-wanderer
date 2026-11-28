@@ -95,6 +95,8 @@ func (a *API) serveMetrics(w http.ResponseWriter, r *http.Request) error {
 
 func (a *API) writeLocalGameMetrics(w io.Writer, data Dashboard) {
 	fmt.Fprintf(w, "astra_rooms %d\n", len(data.Rooms))
+	fmt.Fprintf(w, "# TYPE astra_local_room_analytics_failures_total counter\nastra_local_room_analytics_failures_total %d\n",
+		a.rooms.LocalRoomAnalyticsFailures())
 	if a.rooms.network != nil {
 		writeTickDurations(w, a.rooms.network.TickDurations())
 		writeReceiveQuotaMetrics(w, data.ReceiveQuota)

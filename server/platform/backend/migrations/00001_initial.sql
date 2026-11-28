@@ -378,6 +378,55 @@ $$;
 CREATE TRIGGER hosted_rooms_publish_listing AFTER INSERT ON hosted_rooms
     FOR EACH ROW WHEN (NEW.parent_room_id IS NULL) EXECUTE FUNCTION astra_publish_room_listing();
 
+CREATE TABLE analytics_event_kinds (
+    kind VARCHAR(64) COLLATE "C" PRIMARY KEY CHECK (kind ~ '^[A-Za-z0-9_.-]+$')
+);
+INSERT INTO analytics_event_kinds (kind) VALUES ('room.created'), ('room.removed');
+
+CREATE TABLE analytics_events (
+    sequence BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    kind VARCHAR(64) COLLATE "C" NOT NULL REFERENCES analytics_event_kinds (kind),
+    event_key VARCHAR(96) COLLATE "C" NOT NULL CHECK (event_key ~ '^[A-Za-z0-9_.-]+$'),
+    mode_key VARCHAR(64) COLLATE "C" NULL,
+    room_id VARCHAR(64) COLLATE "C" NULL,
+    account_id VARCHAR(64) COLLATE "C" NULL REFERENCES accounts (id) ON DELETE SET NULL,
+    properties JSONB NOT NULL CHECK (jsonb_typeof(properties) = 'object' AND octet_length(properties::text) <= 4096),
+    recorded_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
+    UNIQUE (kind, event_key)
+);
+CREATE INDEX analytics_events_kind_sequence ON analytics_events (kind, sequence);
+CREATE INDEX analytics_events_mode_sequence ON analytics_events (mode_key, sequence) WHERE mode_key IS NOT NULL;
+CREATE INDEX analytics_events_room_sequence ON analytics_events (room_id, sequence) WHERE room_id IS NOT NULL;
+CREATE INDEX analytics_events_account ON analytics_events (account_id) WHERE account_id IS NOT NULL;
+CREATE INDEX analytics_events_retention ON analytics_events (recorded_at, sequence);
+
+-- A directory transition and its record share one commit. Deleting a host
+-- lease can remove many rooms through the existing foreign key cascade.
+-- +goose StatementBegin
+CREATE FUNCTION astra_capture_room_analytics() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog AS $$
+DECLARE
+    lifecycle_kind text;
+    room_row record;
+BEGIN
+    IF TG_OP = 'INSERT' THEN
+        lifecycle_kind := 'room.created';
+        room_row := NEW;
+    ELSE
+        lifecycle_kind := 'room.removed';
+        room_row := OLD;
+    END IF;
+    INSERT INTO public.analytics_events (kind, event_key, mode_key, room_id, properties)
+    VALUES (lifecycle_kind, room_row.id, room_row.mode_key, room_row.id, jsonb_build_object(
+        'host', room_row.host_id, 'source', 'directory', 'top_level', room_row.parent_room_id IS NULL))
+    ON CONFLICT (kind, event_key) DO NOTHING;
+    RETURN NULL;
+END;
+$$;
+-- +goose StatementEnd
+CREATE TRIGGER astra_room_analytics AFTER INSERT OR DELETE ON hosted_rooms
+    FOR EACH ROW EXECUTE FUNCTION astra_capture_room_analytics();
+
 CREATE TABLE hosted_seats (
     character_id VARCHAR(64) COLLATE "C" PRIMARY KEY CHECK (octet_length(character_id) = char_length(character_id)),
     room_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(room_id) = char_length(room_id)),
