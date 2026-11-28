@@ -40,9 +40,17 @@ URL 未配置或 Redis 不可用时，宿主每 750 毫秒按需从 PostgreSQL �
 
 ## 宿主和传输
 
-`host` 接受 `http`、`udp`、`public_api`、`public_udp`、`admin_origin`、`node`、`cluster`、`direct_ip`、`udp_ca`、`exploration_config`、`dll`、`tls_cert`、`tls_key`、`drain`。端口可设为 0 以选择临时端口。证书、私钥、地图目录文件和 DLL 填写路径。公开监听沿用正式服务的 TLS、公告地址和 GNS 身份校验。
+`host` 接受 `http`、`udp`、`public_api`、`public_udp`、`admin_origin`、`node`、`role`、`cluster`、`direct_ip`、`udp_ca`、`exploration_config`、`dll`、`tls_cert`、`tls_key`、`drain`。端口可设为 0 以选择临时端口。证书、私钥、地图目录文件和 DLL 填写路径。公开监听沿用正式服务的 TLS、公告地址和 GNS 身份校验。
 
 启用 `host.cluster` 的各宿主需要同一个 32 至 256 字节共享密钥。可在本机 JSON 填 `host.cluster_key`，或用 `host.cluster_key_env` 指定环境变量名。两项均省略时读取 `ASTRA_CLUSTER_KEY`。单节点关闭集群时跳过密钥读取。
+
+| `host.role` | 节点职责 |
+| --- | --- |
+| `combined` | 默认。处理匹配、运行房间并接受 UDP。单机和集群都可用。 |
+| `matchmaker` | 需要集群。运行匹配调度，通过 HTTP 将房间操作路由到对应宿主。部署只需 Go 程序及共享服务的配置。 |
+| `room` | 需要集群。运行房间并接受 UDP。HTTP 可接收匹配申请和玩家确认，由调度节点处理后续分配。 |
+
+拆分部署时至少启动一个匹配节点和一个房间节点，并为每个节点分配独立的 `host.node`。集群节点共享由当前程序从空库初始化的 v1 PostgreSQL schema，匹配节点与相关房间节点部署一致的玩法目录和规则。首次启动仍使用上文的 `migrate` 和生产初始化入口。可用 `-role` 覆盖角色并用 `check-config` 核对。[调度、迟答与故障恢复](MATCHMAKING.md#集群调度)
 
 `host.placement` 配置本节点接收新房时的区域和负载条件。`region` 是至多 24 字符的键，例如 `cn-east`。`max_cpu_percent`、`max_memory_percent` 按宿主机资源占用百分比判断，0 或省略关闭对应限制。到达阈值后跳过该宿主，低于阈值后随租约续期恢复，缺失采样不触发限制。已建房间和它们的出入房照常运行。自动匹配优先选票据 `region` 相同的合格宿主，也可用其他合格宿主。手动建房按房间和连接使用比例选址。[集群选址与运营入口](HOST_RESOURCES.md#新建房间选址)
 

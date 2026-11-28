@@ -39,17 +39,34 @@ internal static class HostFailoverChecks
 
         using var first = Dial(next[0]);
         using var second = Dial(next[1]);
-        await UntilAsync(() => ShareRoom(first, second), stop, first, second);
-        var firstBaseline = first.LatestTick;
-        var secondBaseline = second.LatestTick;
-        await UntilAsync(() => first.LatestTick > firstBaseline && second.LatestTick > secondBaseline, stop, first, second);
+        await ObserveSharedRoomAsync(first, second, stop);
         Require(first.Epoch != epoch, "Replacement room did not publish a new authority epoch.");
         Console.WriteLine("Both GNS clients resumed play in the replacement room; the old grant was rejected.");
     }
 
+    internal static async Task CheckGrantsAsync()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var stop = timeout.Token;
+        GameClient.LoadNativeLibrary(Path.Combine(AppContext.BaseDirectory, "astra_native.dll"));
+        var grants = await ReadGrantsAsync(stop);
+        using var first = Dial(grants[0]);
+        using var second = Dial(grants[1]);
+        await ObserveSharedRoomAsync(first, second, stop);
+        Console.WriteLine("Both matching grants reached the same GNS room and advanced its snapshots.");
+    }
+
+    private static async Task ObserveSharedRoomAsync(GameClient first, GameClient second, CancellationToken stop)
+    {
+        await UntilAsync(() => ShareRoom(first, second), stop, first, second);
+        var firstBaseline = first.LatestTick;
+        var secondBaseline = second.LatestTick;
+        await UntilAsync(() => first.LatestTick > firstBaseline && second.LatestTick > secondBaseline, stop, first, second);
+    }
+
     private static async Task<BackendGrant[]> ReadGrantsAsync(CancellationToken stop)
     {
-        var line = await Console.In.ReadLineAsync(stop) ?? throw new InvalidDataException("Missing failover fixture grants.");
+        var line = await Console.In.ReadLineAsync(stop) ?? throw new InvalidDataException("Missing fixture room grants.");
         var grants = JsonSerializer.Deserialize<BackendGrant[]>(line, Json);
         if (grants is not [var first, var second] || first.Room.Id != second.Room.Id || first.CharacterId == second.CharacterId)
             throw new InvalidDataException("The fixture must supply two different characters in the same room.");

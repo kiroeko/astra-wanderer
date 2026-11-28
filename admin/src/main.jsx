@@ -20,6 +20,13 @@ const navigation = [
 ];
 const roleName = { player: '玩家', moderator: '版主', operator: '运营', admin: '管理员' };
 const roleLevel = { player: 0, moderator: 1, operator: 2, admin: 3 };
+const nodeRoleName = { combined: '综合节点', matchmaker: '匹配节点', room: '房间节点' };
+const nodeDrainEffect = {
+  combined: '停止本节点的匹配调度、建房和发放新席位。',
+  matchmaker: '停止本节点的匹配调度，集群中的排队请求保留。',
+  room: '停止本节点建房和发放新席位。',
+};
+const nodeOptionLabel = (node) => `${node.id} · ${nodeRoleName[node.role]}`;
 const formatTime = (value) => value ? new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'short' }).format(new Date(value)) : '—';
 const encoded = encodeURIComponent;
 
@@ -188,23 +195,26 @@ function RegionHotspots({ region }) {
 
 function Overview({ data, openRooms }) {
   const rooms = data?.rooms ?? [];
+  const hasRooms = data?.node.role !== 'matchmaker';
   const stats = [
     ['在线玩家', data?.online, `${data?.accounts ?? '—'} 个账号`, Users, 'blue'],
-    ['活跃房间', data ? rooms.filter((room) => !room.failure).length : null, data?.node.id || '—', Server, 'teal'],
+    ...(hasRooms ? [['活跃房间', data ? rooms.filter((room) => !room.failure).length : null, data?.node.id || '—', Server, 'teal']] : []),
     ['等待匹配', data?.queued_groups, '排队组数', Activity, 'violet'],
-    ['待结算', data?.pending_rewards, '战斗奖励', BellRing, 'amber'],
+    ...(hasRooms ? [['待结算', data?.pending_rewards, '战斗奖励', BellRing, 'amber']] : []),
   ];
   return <>
-    <div className="stat-grid">{stats.map(([label, value, detail, Icon, tone]) => <article className="stat card" key={label}>
+    <div className={hasRooms ? 'stat-grid' : 'stat-grid matching-stats'}>{stats.map(([label, value, detail, Icon, tone]) => <article className="stat card" key={label}>
       <div className={`stat-icon ${tone}`}><Icon size={21} /></div><div><p>{label}</p><strong>{value ?? '—'}</strong><small>{detail}</small></div>
     </article>)}</div>
-    <Card title="房间运行" action={<button className="secondary" onClick={openRooms}>查看房间</button>}>
+    {hasRooms && <Card title="房间运行" action={<button className="secondary" onClick={openRooms}>查看房间</button>}>
       <Table headers={['房间', '状态', '席位', '平均 tick 耗时', '丢弃输入']} empty="当前节点没有活跃房间"
         rows={rooms.slice(0, 8).map((room) => <tr key={room.id}><td><b>{room.name}</b><small>{room.mode}</small></td>
           <td><RoomStatus room={room} /></td><td><SeatMeter room={room} /></td>
           <td className="mono">{room.metrics.mean_step_ms.toFixed(2)} ms</td><td>{room.metrics.dropped_inputs}</td></tr>)} />
-    </Card>
-    {data && <div className="node-line"><Activity size={17} /> <span>{data.node.id}</span><span className="mono">{data.node.udp}</span><span>{data.goroutines} 个 goroutine</span></div>}
+    </Card>}
+    {data && <div className="node-line"><Activity size={17} /><NodeIdentity node={data.node} />
+      {data.node.udp && <span className="mono">{data.node.udp}</span>}<span>{data.goroutines} 个 goroutine</span>
+    </div>}
   </>;
 }
 
@@ -246,6 +256,9 @@ function RoomDirectory({ data, can, action, api }) {
   const rooms = data?.rooms ?? [];
   const room = rooms.find((item) => item.id === selected);
   const filter = query.trim().toLowerCase();
+  if (data?.node.role === 'matchmaker') {
+    return <Card title="房间列表"><p className="details">从顶部切换到承载房间的节点即可查看房间。</p></Card>;
+  }
   return <div className={room ? 'split' : ''}>
     <Card title="房间列表" action={<label className="search"><Search size={17} /><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="房间名或 ID" aria-label="搜索房间" /></label>}>
       <Table headers={['房间', '状态', '席位', '详情']} rows={rooms.filter((item) => `${item.name} ${item.id}`.toLowerCase().includes(filter))
@@ -515,10 +528,14 @@ function useNodeView(api, path, interval = 0) {
 
 function NodeViewControls({ view, refreshLabel }) {
   return <div className="button-row">
-    <select aria-label="检查宿主" value={view.selected} onChange={(event) => view.setSelected(event.target.value)}>
-      <option value="">当前入口</option>{view.nodes.map((node) => <option key={node.id} value={node.id}>{node.id}</option>)}
+    <select aria-label="检查节点" value={view.selected} onChange={(event) => view.setSelected(event.target.value)}>
+      <option value="">当前入口</option>{view.nodes.map((node) => <option key={node.id} value={node.id}>{nodeOptionLabel(node)}</option>)}
     </select><button className="secondary" onClick={view.reload}>{refreshLabel}</button>
   </div>;
+}
+
+function NodeIdentity({ node }) {
+  return <div className="button-row"><strong>{node.id}</strong><Badge>{nodeRoleName[node.role]}</Badge></div>;
 }
 
 function HostResources({ api, canPlace, action, refreshKey }) {
@@ -527,9 +544,10 @@ function HostResources({ api, canPlace, action, refreshKey }) {
   const mib = (bytes) => bytes == null ? '—' : `${(bytes / 1048576).toFixed(1)} MiB`;
   return <><Card title="宿主资源" action={<NodeViewControls view={view} refreshLabel="刷新采样" />}>
     {error ? <p className="details notice error" role="alert">{error}</p> : report ? <div className="details">
-      <strong>{report.node.id}</strong><small>采样时间 {formatTime(report.sampled_at)}</small>
+      <NodeIdentity node={report.node} /><small>采样时间 {formatTime(report.sampled_at)}</small>
       <h3>Astra 进程</h3><dl className="key-values">
-        <div><dt>PID</dt><dd>{report.process.pid}</dd></div><div><dt>UDP 连接</dt><dd>{report.transport_connections}</dd></div>
+        <div><dt>PID</dt><dd>{report.process.pid}</dd></div>
+        {report.node.role !== 'matchmaker' && <div><dt>UDP 连接</dt><dd>{report.transport_connections}</dd></div>}
         <div><dt>进程 CPU</dt><dd>{percent(report.process.cpu_percent)}</dd></div>
         <div><dt>驻留内存</dt><dd>{mib(report.process.working_set_bytes)}</dd></div>
       </dl>
@@ -606,7 +624,7 @@ function HostPlacement({ api, writable, action, refreshKey }) {
         : !snapshot.cluster ? <p className="details">当前为单机宿主，房间在本机创建。</p>
         : <Table headers={headers} empty="当前没有持有租约的宿主" rows={snapshot.hosts.map((host) =>
           <tr key={host.node.id}>
-            <td className="placement-host"><strong>{host.node.id}</strong><small>{host.region || '未设置地区'}</small>
+            <td className="placement-host"><strong>{host.node.id}</strong><small>{nodeRoleName[host.node.role]} · {host.region || '未设置地区'}</small>
               {host.modes?.length > 0 && <small>{host.modes.join('、')}</small>}</td>
             <td><PlacementStatus host={host} /></td>
             <td className="mono">{host.rooms} / {host.room_limit}</td>
@@ -624,22 +642,27 @@ function HostPlacement({ api, writable, action, refreshKey }) {
 function HostConfig({ api }) {
   const view = useNodeView(api, '/v1/admin/host/config');
   const { report, error } = view;
+  const network = report?.network;
 
   const basics = report && [
     ['配置来源', { defaults: '内置默认值', file: '启动配置文件', embedded: '嵌入式宿主' }[report.source]],
     ['配置格式版本', report.format_version],
-    ['HTTP 监听', report.http.bind], ['UDP 监听', report.udp_bind], ['HTTP TLS', report.http.tls],
+    ['HTTP 监听', report.http.bind], ['HTTP TLS', report.http.tls],
     ['读取请求头超时', report.http.read_header_timeout], ['读取请求超时', report.http.read_timeout],
     ['写入响应超时', report.http.write_timeout], ['空闲连接超时', report.http.idle_timeout],
-    ['请求头字节上限', report.http.max_header_bytes], ['HTTP 公告地址', report.node.api], ['UDP 公告地址', report.node.udp],
-    ['网络轮询', report.network.poll_interval], ['入房超时', report.network.join_timeout],
-    ['房间上限', report.network.max_rooms], ['连接上限', report.network.max_connections],
-    ['每轮读取上限', report.network.max_messages_per_poll], ['每秒入站消息上限', report.network.receive_quota.messages_per_second],
-    ['每秒入站字节上限', report.network.receive_quota.bytes_per_second], ['数据库连接池上限', report.database_max_connections],
-    ['排空期限', report.drain_timeout], ['奖励提交超时', report.reward_commit_timeout], ['待写日志上限', report.effect_journal_capacity],
+    ['请求头字节上限', report.http.max_header_bytes], ['HTTP 公告地址', report.node.api],
+    ...(network ? [
+      ['UDP 监听', report.udp_bind], ['UDP 公告地址', report.node.udp],
+      ['网络轮询', network.poll_interval], ['入房超时', network.join_timeout],
+      ['房间上限', network.max_rooms], ['连接上限', network.max_connections],
+      ['每轮读取上限', network.max_messages_per_poll], ['每秒入站消息上限', network.receive_quota.messages_per_second],
+      ['每秒入站字节上限', network.receive_quota.bytes_per_second],
+      ['排空期限', report.drain_timeout], ['奖励提交超时', report.reward_commit_timeout], ['待写日志上限', report.effect_journal_capacity],
+    ] : []),
+    ['数据库连接池上限', report.database_max_connections],
     ['集群', report.features.cluster], ['运营验证器', report.features.operator_mfa], ['邮件找回', report.features.password_recovery],
     ['平台供应器', report.features.providers?.join('、') || '—'],
-    ...(report.features.cluster ? [
+    ...(network && report.features.cluster ? [
       ['选址地区', report.placement.region || '未设置'],
       ['选址 CPU 上限', report.placement.max_cpu_percent ? `${report.placement.max_cpu_percent}%` : '关闭'],
       ['选址内存上限', report.placement.max_memory_percent ? `${report.placement.max_memory_percent}%` : '关闭'],
@@ -647,11 +670,11 @@ function HostConfig({ api }) {
   ];
   return <><Card title="宿主启动配置" action={<NodeViewControls view={view} refreshLabel="刷新配置" />}>
     {error ? <p className="details notice error" role="alert">{error}</p> : report ? <div className="details">
-      <strong>{report.node.id}</strong><dl className="key-values">{basics.map(([name, value]) => <div key={name}>
+      <NodeIdentity node={report.node} /><dl className="key-values">{basics.map(([name, value]) => <div key={name}>
         <dt>{name}</dt><dd>{typeof value === 'boolean' ? value ? '启用' : '关闭' : value ?? '—'}</dd>
       </div>)}</dl>
     </div> : <p className="details" role="status">正在读取生效配置…</p>}
-  </Card>{report && <Card title="玩法启动预算"><Table headers={['玩法', '模拟 Hz', '移动 Hz', '快照 Hz', '玩家 / 实体上限', '回溯 tick', '录制']}
+  </Card>{network && <Card title="玩法启动预算"><Table headers={['玩法', '模拟 Hz', '移动 Hz', '快照 Hz', '玩家 / 实体上限', '回溯 tick', '录制']}
     rows={report.modes.map((mode) => <tr key={mode.key}><td>{mode.key}</td><td>{mode.simulation_hz}</td>
       <td>{Number(mode.move_hz.toFixed(2))}</td><td>{Number(mode.snapshot_hz.toFixed(2))}</td><td>{mode.max_players} / {mode.max_actors}</td>
       <td>{mode.rewind_ticks}</td><td>{mode.recording ? '启用' : '关闭'}</td></tr>)} /></Card>}</>;
@@ -1043,12 +1066,12 @@ function Console({ session, logout, api }) {
     </aside>
     <main className="mainpane"><header className="topbar"><div><h1>{navigation.find(([key]) => key === tab)?.[1] || '运营台'}</h1>
       {can('rooms.read') && <Badge tone={dashboard?.draining ? 'amber' : dashboard ? 'green' : 'neutral'}>{dashboard?.draining ? '节点排空' : dashboard ? '节点运行中' : '连接待确认'}</Badge>}</div>
-      <div className="button-row">{nodes.length > 1 && <select aria-label="房间宿主" value={node || dashboard?.node.id || ''}
+      <div className="button-row">{nodes.length > 1 && <select aria-label="切换节点" value={node || dashboard?.node.id || ''}
         onChange={(event) => selectNode(event.target.value)}>
-        {nodes.map((host) => <option key={host.id} value={host.id}>{host.id}</option>)}
+        {nodes.map((host) => <option key={host.id} value={host.id}>{nodeOptionLabel(host)}</option>)}
       </select>}<button className="secondary" onClick={() => { refresh(); setAssetRefresh((value) => value + 1); }}><RefreshCw size={16} />刷新</button>
         {can('nodes.drain') && dashboard && !dashboard.draining && <button className="secondary" onClick={() => openConfirmation({ title: '排空节点',
-          target: `${dashboard.node.id} 停止创建房间和发放新席位`,
+          target: `${nodeOptionLabel(dashboard.node)}。${nodeDrainEffect[dashboard.node.role]}`,
           path: `/v1/admin/node/drain?node=${encoded(dashboard.node.id)}`, method: 'POST' })}>排空节点</button>}</div></header>
       <div className="content">
         {notice && <div className={`notice ${notice.error ? 'error' : 'success'}`} role={notice.error ? 'alert' : 'status'}>

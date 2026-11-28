@@ -74,7 +74,7 @@ func (r *Rooms) WithMember(room, account, character string, run func(MemberRoom)
 }
 
 func (r *Rooms) LocalRoomActive(id string) bool {
-	room, ok := r.network.Room(id)
+	room, ok := r.localRoom(id)
 	return ok && !room.Closed()
 }
 
@@ -135,7 +135,7 @@ func (r *Rooms) linkedRoom(ctx context.Context, source RoomView, modeKey string)
 
 func (r *Rooms) beginPassage(ctx context.Context, source placement, destination RoomView, character, key, request string,
 	prepare func([]byte) ([]byte, error)) (JoinGrant, error) {
-	target, found := r.network.Room(destination.ID)
+	target, found := r.localRoom(destination.ID)
 	if !found {
 		return JoinGrant{}, ErrNotFound
 	}

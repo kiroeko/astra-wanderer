@@ -787,6 +787,8 @@ if (args.Length == 4 && args[0] == "expedition-profile")
     await ExpeditionSoak.RunAsync(args[1], args[2], int.Parse(args[3]), profile: true);
 if (args.Length == 1 && args[0] == "host-failover")
     await HostFailoverChecks.RunAsync();
+if (args.Length == 1 && args[0] == "shared-room-grants")
+    await HostFailoverChecks.CheckGrantsAsync();
 if (args.Length == 4 && args[0] == "farm-plant")
     await FarmChecks.PlantAsync(args[1], args[2], args[3]);
 if (args.Length == 4 && args[0] == "farm-restore")

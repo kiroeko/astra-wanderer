@@ -25,11 +25,12 @@ SERVER = Path(__file__).resolve().parents[1]
 
 
 @contextmanager
-def game_host(binary: Path, native: Path, directory: Path, env: dict[str, str], node: str,
+def game_host(binary: Path, native: Path | None, directory: Path, env: dict[str, str], node: str,
               authority: Path | None = None, tls_paths: tuple[Path, Path] | None = None, cluster: bool = True,
               expose_process: bool = False):
     origin = None
     log = directory / f"{node}.log"
+    udp_flags = ["-udp", "127.0.0.1:0", "-dll", native] if native is not None else []
     credentials = ["-udp-ca", authority] if authority is not None else []
     trust = None
     if tls_paths is not None:
@@ -39,8 +40,9 @@ def game_host(binary: Path, native: Path, directory: Path, env: dict[str, str], 
     with log.open("wb") as output:
         process = subprocess.Popen([
             binary, "serve", "-node", node, f"-cluster={str(cluster).lower()}",
-            "-http", "127.0.0.1:0", "-udp", "127.0.0.1:0", "-dll", native, *credentials,
-        ], env=env, stdout=output, stderr=output, creationflags=subprocess.CREATE_NO_WINDOW)
+            "-http", "127.0.0.1:0", *udp_flags, *credentials,
+        ], cwd=directory if native is None else None,
+            env=env, stdout=output, stderr=output, creationflags=subprocess.CREATE_NO_WINDOW)
         try:
             deadline = time.monotonic() + 10
             while process.poll() is None and time.monotonic() < deadline:

@@ -213,11 +213,13 @@ func (a *API) registerAdminRoutes() {
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 		fmt.Fprintf(w, "astra_accounts %d\nastra_online %d\nastra_rooms %d\nastra_pending_rewards %d\nastra_matchmaking_groups %d\n",
 			data.Accounts, data.Online, len(data.Rooms), data.PendingRewards, data.QueuedGroups)
-		writeTickDurations(w, a.rooms.network.TickDurations())
+		if a.rooms.network != nil {
+			writeTickDurations(w, a.rooms.network.TickDurations())
+			writeReceiveQuotaMetrics(w, data.ReceiveQuota)
+		}
 		writeRegionMetrics(w, data.Rooms)
 		a.live.writeMetrics(w)
-		writeReceiveQuotaMetrics(w, data.ReceiveQuota)
-		writeHostResourcesMetrics(w, a.hostResources.Snapshot(), a.rooms.network.PeerCount())
+		writeHostResourcesMetrics(w, a.hostResources.Snapshot(), a.rooms.peerCount())
 		if journal := data.EffectJournal; journal != nil {
 			fmt.Fprintf(w, "astra_effect_journal_pending %d\nastra_effect_journal_capacity %d\n", journal.Pending, journal.MaxPending)
 		}
@@ -287,7 +289,10 @@ func (a *API) banHandler(w http.ResponseWriter, r *http.Request, user Identity) 
 
 func (a *API) dashboard(r *http.Request) (Dashboard, error) {
 	data := Dashboard{Node: a.rooms.node, Draining: a.rooms.Draining(), Rooms: make([]ManagedRoom, 0),
-		Modes: a.rooms.Modes(), Goroutines: runtime.NumGoroutine(), ReceiveQuota: a.rooms.network.ReceiveQuotaMetrics()}
+		Modes: a.rooms.Modes(), Goroutines: runtime.NumGoroutine()}
+	if a.rooms.network != nil {
+		data.ReceiveQuota = a.rooms.network.ReceiveQuotaMetrics()
+	}
 	if a.effectStats != nil {
 		stats := a.effectStats()
 		data.EffectJournal = &stats
@@ -301,7 +306,7 @@ func (a *API) dashboard(r *http.Request) (Dashboard, error) {
 		return Dashboard{}, err
 	}
 	for _, view := range a.rooms.List("", "", true) {
-		if room, found := a.rooms.network.Room(view.ID); found {
+		if room, found := a.rooms.localRoom(view.ID); found {
 			entry := ManagedRoom{RoomView: view, Members: room.Members(), Metrics: room.Metrics()}
 			if room.Err() != nil {
 				entry.Failure = "房间运行失败"

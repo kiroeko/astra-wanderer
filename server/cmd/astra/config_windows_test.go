@@ -74,6 +74,9 @@ func TestServeRejectsInvalidConfigsBeforeOpeningStore(t *testing.T) {
 	for _, tc := range []struct{ name, body string }{
 		{"missing version", `{}`}, {"unsupported version", `{"format_version":2}`},
 		{"unknown host setting", `{"format_version":1,"host":{"http_bnd":"127.0.0.1:7080"}}`},
+		{"unknown role", `{"format_version":1,"host":{"role":"worker","cluster":true}}`},
+		{"matcher requires cluster", `{"format_version":1,"host":{"role":"matchmaker"}}`},
+		{"room-only requires cluster", `{"format_version":1,"host":{"role":"room"}}`},
 		{"unexpected secret", `{"format_version":1,"db_password":"sample"}`},
 		{"ambiguous password", `{"format_version":1,"database":{"password":"unused","password_env":"A_TEST_SECRET"}}`},
 		{"empty password variable", `{"format_version":1,"database":{"password_env":""}}`},

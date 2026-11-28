@@ -11,6 +11,7 @@ import (
 	"math"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/netcode"
@@ -161,6 +162,7 @@ type matchData struct {
 	LowLevel            int            `json:"low_level"`
 	HighLevel           int            `json:"high_level"`
 	RoomPlan            *MatchRoomPlan `json:"room_plan,omitempty"`
+	ConfirmationNext    string         `json:"confirmation_next_state,omitempty"`
 	ConfirmationFailure string         `json:"confirmation_failure,omitempty"`
 	DeclinedBy          string         `json:"confirmation_declined_by,omitempty"`
 }
@@ -198,6 +200,9 @@ type Matchmaker struct {
 	store         *Store
 	logger        *slog.Logger
 	policyRunning sync.Map
+	wake          chan struct{}
+	started       atomic.Bool
+	modeCursor    atomic.Uint64
 }
 
 func (m *Matchmaker) submit(ctx context.Context, user Identity, request MatchRequest) (MatchStatus, error) {
@@ -287,20 +292,25 @@ func (m *Matchmaker) submit(ctx context.Context, user Identity, request MatchReq
 		if err := m.insert(ctx, ticket); err != nil {
 			return err
 		}
-		if request.RoomID != "" {
-			if err := m.assign(ctx, []*matchTicket{ticket}, capacity); err != nil {
-				return err
+		if m.matchesInline() {
+			if request.RoomID != "" {
+				if err := m.assign(ctx, []*matchTicket{ticket}, capacity); err != nil {
+					return err
+				}
+			} else if err := m.fill(ctx, request.Mode, capacity, now); err != nil {
+				var policyErr *matchPolicyError
+				if !errors.As(err, &policyErr) {
+					return err
+				}
+				m.logger.Warn("Match policy did not complete", "error", err)
 			}
-		} else if err := m.fill(ctx, request.Mode, capacity, now); err != nil {
-			var policyErr *matchPolicyError
-			if !errors.As(err, &policyErr) {
-				return err
-			}
-			m.logger.Warn("Match policy did not complete", "error", err)
 		}
 		result, err = m.Current(ctx, user.ID)
 		return err
 	})
+	if err == nil && result.State == "queued" {
+		m.requestSweep()
+	}
 	return result, err
 }
 
@@ -337,10 +347,13 @@ func matchCharacters(ctx context.Context, store *Store, leader string, request M
 }
 
 func (m *Matchmaker) Tick(ctx context.Context) error {
-	if m.rooms.directory == nil && m.rooms.Draining() {
+	if !m.canSchedule() {
 		return nil
 	}
 	return m.coordinate(ctx, 0, func() error {
+		if !m.canSchedule() {
+			return nil
+		}
 		if err := m.prune(ctx); err != nil {
 			return err
 		}
@@ -348,12 +361,23 @@ func (m *Matchmaker) Tick(ctx context.Context) error {
 		if err := m.store.db.QueryRowContext(ctx, `SELECT statement_timestamp()`).Scan(&now); err != nil {
 			return err
 		}
-		var delayed error
-		for _, mode := range m.rooms.Modes() {
-			delayed = errors.Join(delayed, m.resumeBatch(ctx, mode))
-			delayed = errors.Join(delayed, m.fill(ctx, mode.Key, mode.Capacity, now))
+		modes := m.rooms.Modes()
+		if len(modes) == 0 {
+			return nil
 		}
-		return delayed
+		start := int((m.modeCursor.Add(1) - 1) % uint64(len(modes)))
+		var delayed error
+		for i := range modes {
+			if !m.canSchedule() || ctx.Err() != nil {
+				break
+			}
+			mode := modes[(i+start)%len(modes)]
+			delayed = errors.Join(delayed, m.resumeBatch(ctx, mode))
+			if m.canSchedule() && ctx.Err() == nil {
+				delayed = errors.Join(delayed, m.fill(ctx, mode.Key, mode.Capacity, now))
+			}
+		}
+		return errors.Join(delayed, ctx.Err())
 	})
 }
 
@@ -395,13 +419,10 @@ func (m *Matchmaker) fill(ctx context.Context, mode string, capacity int, now ti
 		return nil
 	}
 	state := matchAssignmentState(policy)
-	if policy.ConfirmationTimeout != 0 {
-		state = "confirming"
-	}
 	if err := m.beginBatch(ctx, chosen, state, policy.ConfirmationTimeout); err != nil {
 		return err
 	}
-	if state == "confirming" {
+	if policy.ConfirmationTimeout != 0 {
 		return nil
 	}
 	return m.assign(ctx, chosen, capacity)
@@ -591,6 +612,9 @@ func choosePolicyMatch(ctx context.Context, tickets []*matchTicket, capacity int
 }
 
 func (m *Matchmaker) assign(ctx context.Context, tickets []*matchTicket, capacity int) error {
+	if !m.canSchedule() {
+		return errHostUnavailable
+	}
 	first := tickets[0]
 	request := first.Data.Request
 	characters := make([]Character, 0, capacity)
@@ -623,6 +647,9 @@ func (m *Matchmaker) assign(ctx context.Context, tickets []*matchTicket, capacit
 			return err
 		}
 	}
+	if !m.canSchedule() {
+		return errHostUnavailable
+	}
 	roomID := first.destinationRoom()
 	var room RoomView
 	var err error
@@ -641,6 +668,9 @@ func (m *Matchmaker) assign(ctx context.Context, tickets []*matchTicket, capacit
 	}
 	if room.Mode != request.Mode || !matchesLabels(room.Labels, request.Labels) {
 		return m.assignmentFailed(ctx, tickets, room, ErrInvalid)
+	}
+	if !m.canSchedule() {
+		return errHostUnavailable
 	}
 	grants, err := m.rooms.reserveMatch(ctx, room, characters)
 	if err != nil {
@@ -682,7 +712,7 @@ func (m *Matchmaker) activeTicket(ctx context.Context, account string, clearRele
 	var held bool
 	if m.rooms.directory != nil {
 		held, err = m.rooms.directory.hasSeat(ctx, grant.Room.ID, grant.Character)
-	} else if room, found := m.rooms.network.Room(grant.Room.ID); found {
+	} else if room, found := m.rooms.localRoom(grant.Room.ID); found {
 		held = slices.ContainsFunc(room.Members(), func(member netcode.RoomMember) bool { return member.Principal == grant.Character })
 	}
 	if err != nil {

@@ -16,6 +16,9 @@ type hostPlacementLoad struct {
 }
 
 func (d *roomDirectory) placementLoad() hostPlacementLoad {
+	if d.network == nil {
+		return hostPlacementLoad{}
+	}
 	snapshot := d.snapshot()
 	load := hostPlacementLoad{connections: d.network.PeerCount(), cpu: snapshot.System.CPUPercent}
 	if memory := snapshot.System.Memory; memory != nil && memory.TotalBytes != 0 {
@@ -45,12 +48,12 @@ type hostPlacementStatus struct {
 // A nonempty mode queries only eligible destinations. The operator view uses
 // the same directory and also shows why each live node may be excluded.
 func (d *roomDirectory) placementStatuses(ctx context.Context, mode string) ([]hostPlacementStatus, error) {
-	rows, err := d.store.db.QueryContext(ctx, `SELECT h.id, h.api_origin, h.udp_endpoint, h.direct_ip, h.udp_identity,
+	rows, err := d.store.db.QueryContext(ctx, `SELECT h.id, h.role, h.api_origin, h.udp_endpoint, h.direct_ip, h.udp_identity,
 		h.region, h.mode_keys, usage.rooms, h.max_rooms, h.connections, h.max_connections,
 		h.cpu_percent, h.memory_percent, NOT h.accepts_rooms, h.placement_paused, h.load_high, h.lease_until
 		FROM room_hosts h
 		CROSS JOIN LATERAL (SELECT COUNT(*) AS rooms FROM hosted_rooms r WHERE r.host_id = h.id) usage
-		WHERE h.lease_until > statement_timestamp()
+		WHERE h.role <> 'matchmaker' AND h.lease_until > statement_timestamp()
 		AND ($1 = '' OR ($1 = ANY(h.mode_keys) AND h.accepts_rooms AND NOT h.placement_paused AND NOT h.load_high
 			AND usage.rooms < h.max_rooms AND h.connections < h.max_connections))
 		ORDER BY h.id`, mode)
@@ -62,7 +65,7 @@ func (d *roomDirectory) placementStatuses(ctx context.Context, mode string) ([]h
 	results := make([]hostPlacementStatus, 0)
 	for rows.Next() {
 		var host hostPlacementStatus
-		if err := rows.Scan(&host.Node.ID, &host.Node.API, &host.Node.UDP, &host.Node.DirectIP, &host.Node.UDPIdentity,
+		if err := rows.Scan(&host.Node.ID, &host.Node.Role, &host.Node.API, &host.Node.UDP, &host.Node.DirectIP, &host.Node.UDPIdentity,
 			&host.Region, scanner.SQLScanner(&host.Modes), &host.Rooms, &host.RoomLimit, &host.Connections, &host.ConnectionLimit,
 			&host.CPUPercent, &host.MemoryPercent, &host.Draining, &host.Paused, &host.Overloaded, &host.LeaseUntil); err != nil {
 			return nil, err
@@ -99,7 +102,7 @@ func (d *roomDirectory) setPlacementPaused(ctx context.Context, operator, node s
 	_, err := InTx(ctx, d.store, func(tx *sql.Tx) (struct{}, error) {
 		var accepts, previous bool
 		err := tx.QueryRowContext(ctx, `SELECT accepts_rooms, placement_paused FROM room_hosts
-			WHERE id = $1 AND lease_until > clock_timestamp() FOR UPDATE`, node).Scan(&accepts, &previous)
+			WHERE id = $1 AND role <> 'matchmaker' AND lease_until > clock_timestamp() FOR UPDATE`, node).Scan(&accepts, &previous)
 		if IsMissing(err) {
 			return struct{}{}, ErrNotFound
 		}

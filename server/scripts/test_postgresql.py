@@ -131,6 +131,7 @@ def main() -> int:
     parser.add_argument("--expedition-soak", type=int, metavar="SECONDS", help="verify the eight-player expedition under sustained play")
     parser.add_argument("--drop-journal", action="store_true", help="force a database wait, kill the host and recover personal drops")
     parser.add_argument("--host-failover", action="store_true", help="kill a clustered host and confirm its players rejoin on a survivor")
+    parser.add_argument("--match-roles", action="store_true", help="exercise two room workers and replacement HTTP-only matchmakers")
     parser.add_argument("go_args", nargs=argparse.REMAINDER, help="Go packages and flags after --")
     args = parser.parse_args()
     if args.expedition_soak is not None and args.expedition_soak < 30:
@@ -173,7 +174,7 @@ def run_tests(database: PostgreSQLFixture, directory: Path, args, packages: list
     openssl = args.tls_openssl.resolve(strict=True) if args.tls_openssl else None
     certified = args.certified or openssl is not None
     cluster = args.cluster or godot is not None or certified
-    if args.client or cluster or args.expedition_soak or args.drop_journal or args.host_failover:
+    if args.client or cluster or args.expedition_soak or args.drop_journal or args.host_failover or args.match_roles:
         if not native.is_file():
             raise RuntimeError("Build astra_native.dll with server/scripts/setup.py, or specify it with --native.")
         client = SERVER.parent / "client/network/Astra.Network.Tests"
@@ -198,6 +199,9 @@ def run_tests(database: PostgreSQLFixture, directory: Path, args, packages: list
     if args.drop_journal:
         from postgres_fault_tests import check_drop_journal
         check_drop_journal(database, directory, native, env, start_host=scenarios.game_host)
+    if args.match_roles:
+        from postgres_match_roles import check_match_roles
+        check_match_roles(directory, native, env, database)
     if args.backup:
         from postgres_fault_tests import check_backup_restore
         check_backup_restore(database, directory)

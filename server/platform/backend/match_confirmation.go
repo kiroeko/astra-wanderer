@@ -65,18 +65,15 @@ func (m *Matchmaker) DecideConfirmation(ctx context.Context, account, id, batch 
 				return err
 			}
 		} else {
-			mode, found := m.rooms.modes[ticket.Data.Request.Mode]
-			if !found {
-				return ErrConflict
-			}
-			ready, err := m.agreeConfirmation(ctx, account, ticket, matchAssignmentState(mode.Matchmaking))
+			ready, err := m.agreeConfirmation(ctx, account, ticket)
 			if errors.Is(err, errMatchConfirmationExpired) {
 				return m.rejectExpiredConfirmation(ctx, batch)
 			}
 			if err != nil {
 				return err
 			}
-			if ready {
+			mode, found := m.rooms.modes[ticket.Data.Request.Mode]
+			if ready && found && m.matchesInline() {
 				tickets, err := m.candidates(ctx, mode.Key, batch)
 				if err != nil {
 					return err
@@ -91,6 +88,9 @@ func (m *Matchmaker) DecideConfirmation(ctx context.Context, account, id, batch 
 		status, err = m.Current(ctx, account)
 		return err
 	})
+	if err == nil && status.State == "queued" {
+		m.requestSweep()
+	}
 	return status, err
 }
 
@@ -101,7 +101,7 @@ func (m *Matchmaker) rejectExpiredConfirmation(ctx context.Context, batch string
 	return errMatchConfirmationExpired
 }
 
-func (m *Matchmaker) agreeConfirmation(ctx context.Context, account string, ticket *matchTicket, next string) (bool, error) {
+func (m *Matchmaker) agreeConfirmation(ctx context.Context, account string, ticket *matchTicket) (bool, error) {
 	return InTx(ctx, m.store, func(tx *sql.Tx) (bool, error) {
 		updated, err := tx.ExecContext(ctx, `UPDATE match_ticket_members m SET confirmed_at = clock_timestamp()
 			FROM match_tickets t WHERE t.id = m.ticket_id
@@ -123,8 +123,9 @@ func (m *Matchmaker) agreeConfirmation(ctx context.Context, account string, tick
 		if err != nil || pending {
 			return false, err
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE match_tickets SET match_state = $1, retry_at = statement_timestamp()
-			WHERE batch_id = $2 AND match_state = 'confirming'`, next, ticket.Batch)
+		_, err = tx.ExecContext(ctx, `UPDATE match_tickets SET match_state = $1, retry_at = statement_timestamp(),
+			payload = payload - 'confirmation_next_state'
+			WHERE batch_id = $2 AND match_state = 'confirming'`, ticket.Data.ConfirmationNext, ticket.Batch)
 		return err == nil, err
 	})
 }
@@ -167,7 +168,7 @@ func (m *Matchmaker) resolveConfirmation(ctx context.Context, batch, decliningTi
 			// A party waits or fails as a unit. Only tickets whose every
 			// member accepted the prior proposal are eligible to requeue.
 			if _, err := tx.ExecContext(ctx, `UPDATE match_tickets t SET match_state = 'failed',
-				payload = t.payload || jsonb_build_object('confirmation_failure', $1::text)
+				payload = (t.payload - 'confirmation_next_state') || jsonb_build_object('confirmation_failure', $1::text)
 				WHERE t.batch_id = $2 AND t.match_state = 'confirming'
 				AND EXISTS (SELECT 1 FROM match_ticket_members m WHERE m.ticket_id = t.id AND m.confirmed_at IS NULL)`,
 				confirmationTimeout, batch); err != nil {
@@ -181,7 +182,8 @@ func (m *Matchmaker) resolveConfirmation(ctx context.Context, batch, decliningTi
 			}
 		default:
 			updated, err := tx.ExecContext(ctx, `UPDATE match_tickets SET match_state = 'failed',
-				payload = payload || jsonb_build_object('confirmation_failure', $1::text, 'confirmation_declined_by', $2::text)
+				payload = (payload - 'confirmation_next_state') ||
+					jsonb_build_object('confirmation_failure', $1::text, 'confirmation_declined_by', $2::text)
 				WHERE id = $3 AND batch_id = $4 AND match_state = 'confirming'`,
 				confirmationDeclined, account, decliningTicket, batch)
 			if err := expectMatchChanges(updated, err, 1); err != nil {
@@ -192,6 +194,7 @@ func (m *Matchmaker) resolveConfirmation(ctx context.Context, batch, decliningTi
 			return struct{}{}, err
 		}
 		_, err := tx.ExecContext(ctx, `UPDATE match_tickets SET match_state = 'queued', batch_id = NULL,
+			payload = payload - 'confirmation_next_state',
 			confirm_until = NULL, retry_at = statement_timestamp() WHERE batch_id = $1 AND match_state = 'confirming'`, batch)
 		return struct{}{}, err
 	})

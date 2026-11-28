@@ -83,21 +83,21 @@ type hostFeatureConfig struct {
 }
 
 type hostConfigView struct {
-	Node                   Node                 `json:"node"`
-	Source                 HostConfigSource     `json:"source"`
-	FormatVersion          int                  `json:"format_version,omitempty"`
-	HTTP                   hostHTTPConfig       `json:"http"`
-	UDPBind                string               `json:"udp_bind,omitempty"`
-	Network                netcode.ServerLimits `json:"network"`
-	Placement              HostPlacementConfig  `json:"placement"`
-	Features               hostFeatureConfig    `json:"features"`
-	Modes                  []hostModeConfig     `json:"modes"`
-	CharacterTemplates     []string             `json:"character_templates"`
-	StorageIndexes         map[string][]string  `json:"storage_indexes"`
-	DrainTimeout           string               `json:"drain_timeout"`
-	RewardCommitTimeout    string               `json:"reward_commit_timeout"`
-	EffectJournalCapacity  int                  `json:"effect_journal_capacity"`
-	DatabaseMaxConnections int                  `json:"database_max_connections"`
+	Node                   Node                  `json:"node"`
+	Source                 HostConfigSource      `json:"source"`
+	FormatVersion          int                   `json:"format_version,omitempty"`
+	HTTP                   hostHTTPConfig        `json:"http"`
+	UDPBind                string                `json:"udp_bind,omitempty"`
+	Network                *netcode.ServerLimits `json:"network,omitempty"`
+	Placement              HostPlacementConfig   `json:"placement"`
+	Features               hostFeatureConfig     `json:"features"`
+	Modes                  []hostModeConfig      `json:"modes"`
+	CharacterTemplates     []string              `json:"character_templates"`
+	StorageIndexes         map[string][]string   `json:"storage_indexes"`
+	DrainTimeout           string                `json:"drain_timeout"`
+	RewardCommitTimeout    string                `json:"reward_commit_timeout"`
+	EffectJournalCapacity  int                   `json:"effect_journal_capacity"`
+	DatabaseMaxConnections int                   `json:"database_max_connections"`
 }
 
 func (a *API) hostConfig() hostConfigView {
@@ -105,7 +105,7 @@ func (a *API) hostConfig() hostConfigView {
 	if startup.Source == "" {
 		startup.Source = HostConfigEmbedded
 	}
-	view := hostConfigView{Node: a.rooms.node, Source: startup.Source, FormatVersion: startup.FormatVersion, Network: a.rooms.network.Limits(),
+	view := hostConfigView{Node: a.rooms.node, Source: startup.Source, FormatVersion: startup.FormatVersion,
 		HTTP: hostHTTPConfig{TLS: startup.TLSEnabled, ReadHeaderTimeout: startup.ReadHeaderTimeout.String(),
 			ReadTimeout: startup.ReadTimeout.String(), WriteTimeout: startup.WriteTimeout.String(),
 			IdleTimeout: startup.IdleTimeout.String(), MaxHeaderBytes: startup.MaxHeaderBytes},
@@ -120,8 +120,12 @@ func (a *API) hostConfig() hostConfigView {
 	if startup.HTTPBind.IsValid() {
 		view.HTTP.Address = startup.HTTPBind.String()
 	}
-	if a.rooms.directory != nil {
-		view.Placement = a.rooms.directory.placement.Placement
+	if a.rooms.network != nil {
+		limits := a.rooms.network.Limits()
+		view.Network = &limits
+		if a.rooms.directory != nil {
+			view.Placement = a.rooms.directory.placement.Placement
+		}
 	}
 	if startup.UDPBind.IsValid() {
 		view.UDPBind = startup.UDPBind.String()

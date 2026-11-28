@@ -50,7 +50,7 @@ func ValidClusterKey(key string) bool { return len(key) >= 32 && len(key) <= 256
 // EnableCluster acquires this process's host lease before starting its HTTP
 // and UDP listeners. All hosts share a database and a host credential.
 func (r *Rooms) EnableCluster(ctx context.Context, store *Store, key string, options HostClusterOptions) error {
-	if r.directory != nil || r.network == nil || store == nil || !ValidClusterKey(key) ||
+	if r.directory != nil || !r.node.Role.Valid() || store == nil || !ValidClusterKey(key) ||
 		!validHostOrigin(r.node.API) {
 		return ErrInvalid
 	}
@@ -69,7 +69,10 @@ func (r *Rooms) EnableCluster(ctx context.Context, store *Store, key string, opt
 	}
 	started := time.Now()
 	load := d.placementLoad()
-	limits := r.network.Limits()
+	var limits netcode.ServerLimits
+	if r.network != nil {
+		limits = r.network.Limits()
+	}
 	modes := make([]string, 0, len(r.modes))
 	for key, mode := range r.modes {
 		if mode.Parent == "" {
@@ -82,12 +85,12 @@ func (r *Rooms) EnableCluster(ctx context.Context, store *Store, key string, opt
 			return struct{}{}, err
 		}
 		_, err := tx.ExecContext(ctx, `INSERT INTO room_hosts (id, incarnation, api_origin, udp_endpoint, direct_ip, udp_identity, lease_until,
-			region, mode_keys, max_rooms, max_connections, connections, cpu_percent, memory_percent, load_high)
+			region, mode_keys, max_rooms, max_connections, connections, cpu_percent, memory_percent, load_high, role, accepts_rooms)
 			VALUES ($1, $2, $3, $4, $5, $6, clock_timestamp() + $7::integer * INTERVAL '1 second',
-			$8, $9, $10, $11, $12, $13, $14, $15)`, r.node.ID, d.incarnation,
+			$8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`, r.node.ID, d.incarnation,
 			r.node.API, r.node.UDP, r.node.DirectIP, r.node.UDPIdentity, int(hostLease/time.Second),
 			options.Placement.Region, modes, limits.MaxRooms, limits.MaxConnections,
-			load.connections, load.cpu, load.memory, load.high)
+			load.connections, load.cpu, load.memory, load.high, r.node.Role, r.node.Role.AllowsRooms())
 		return struct{}{}, DuplicateRecord(err)
 	})
 	if err != nil {
@@ -331,7 +334,7 @@ func (d *roomDirectory) publish(ctx context.Context, view RoomView, requestID, j
 		}
 		var acceptsRooms, placementPaused, loadHigh bool
 		if err := tx.QueryRowContext(ctx, `SELECT accepts_rooms, placement_paused, load_high FROM room_hosts
-			WHERE id = $1 AND incarnation = $2 AND lease_until > clock_timestamp() FOR UPDATE`,
+			WHERE id = $1 AND incarnation = $2 AND role <> 'matchmaker' AND lease_until > clock_timestamp() FOR UPDATE`,
 			d.node.ID, d.incarnation).Scan(&acceptsRooms, &placementPaused, &loadHigh); err != nil {
 			if IsMissing(err) {
 				return struct{}{}, errHostUnavailable
@@ -538,8 +541,8 @@ func (d *roomDirectory) hasSeat(ctx context.Context, room, character string) (bo
 
 func (d *roomDirectory) host(ctx context.Context, id string) (Node, error) {
 	var result Node
-	err := d.store.db.QueryRowContext(ctx, `SELECT id, api_origin, udp_endpoint, direct_ip, udp_identity FROM room_hosts
-		WHERE id = $1 AND lease_until > statement_timestamp()`, id).Scan(&result.ID, &result.API, &result.UDP, &result.DirectIP, &result.UDPIdentity)
+	err := d.store.db.QueryRowContext(ctx, `SELECT id, role, api_origin, udp_endpoint, direct_ip, udp_identity FROM room_hosts
+		WHERE id = $1 AND lease_until > statement_timestamp()`, id).Scan(&result.ID, &result.Role, &result.API, &result.UDP, &result.DirectIP, &result.UDPIdentity)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Node{}, errHostUnavailable
 	}
@@ -547,7 +550,7 @@ func (d *roomDirectory) host(ctx context.Context, id string) (Node, error) {
 }
 
 func (d *roomDirectory) hosts(ctx context.Context) ([]Node, error) {
-	rows, err := d.store.db.QueryContext(ctx, `SELECT id, api_origin, udp_endpoint, direct_ip, udp_identity FROM room_hosts
+	rows, err := d.store.db.QueryContext(ctx, `SELECT id, role, api_origin, udp_endpoint, direct_ip, udp_identity FROM room_hosts
 		WHERE lease_until > statement_timestamp() ORDER BY id`)
 	if err != nil {
 		return nil, err
@@ -556,7 +559,7 @@ func (d *roomDirectory) hosts(ctx context.Context) ([]Node, error) {
 	result := make([]Node, 0)
 	for rows.Next() {
 		var node Node
-		if err := rows.Scan(&node.ID, &node.API, &node.UDP, &node.DirectIP, &node.UDPIdentity); err != nil {
+		if err := rows.Scan(&node.ID, &node.Role, &node.API, &node.UDP, &node.DirectIP, &node.UDPIdentity); err != nil {
 			return nil, err
 		}
 		result = append(result, node)

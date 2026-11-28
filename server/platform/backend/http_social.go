@@ -200,7 +200,7 @@ func (a *API) resolveChat(r *http.Request, user Identity) (chatChannel, error) {
 }
 
 func (r *Rooms) connectedTo(roomID, character string) bool {
-	room, found := r.network.Room(roomID)
+	room, found := r.localRoom(roomID)
 	return found && slices.ContainsFunc(room.Members(), func(member netcode.RoomMember) bool {
 		return member.Principal == character && member.State == netcode.MemberConnected
 	})

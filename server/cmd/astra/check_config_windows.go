@@ -47,15 +47,19 @@ func checkConfig(args []string, output io.Writer) error {
 			float64(room.TicksPerSecond) / float64(room.SnapshotIntervalTicks), room.MaxPlayers}
 	}
 	summary := map[string]any{
-		"config_file": settings.source, "node": settings.Host.Node, "http": settings.Host.HTTP, "udp": settings.Host.UDP,
-		"effect_journal": settings.Host.effectJournalPath(), "effect_journal_max_pending": settings.Host.EffectJournalMaxPending,
+		"config_file": settings.source, "node": settings.Host.Node, "role": settings.Host.Role, "http": settings.Host.HTTP,
 		"database": map[string]string{"address": net.JoinHostPort(db.Host, strconv.Itoa(int(db.Port))), "name": db.Database, "user": db.User},
 		"modes":    modes, "character_templates": settings.catalog.Templates, "cluster_enabled": settings.Host.Cluster,
-		"host_placement": settings.Host.Placement,
-		"receive_quota":  settings.Network.ReceiveQuota,
-		"smtp_enabled":   services.resetSender != nil, "steam_enabled": len(services.platforms) > 0,
+		"smtp_enabled": services.resetSender != nil, "steam_enabled": len(services.platforms) > 0,
 		"operator_mfa_configured": services.operatorMFA != nil,
 		"redis_configured":        redis != nil,
+	}
+	if settings.Host.Role.AllowsRooms() {
+		summary["udp"] = settings.Host.UDP
+		summary["effect_journal"] = settings.Host.effectJournalPath()
+		summary["effect_journal_max_pending"] = settings.Host.EffectJournalMaxPending
+		summary["host_placement"] = settings.Host.Placement
+		summary["receive_quota"] = settings.Network.ReceiveQuota
 	}
 	if payout := settings.catalog.ArenaVictory; payout != nil {
 		summary["arena_victory"] = payout

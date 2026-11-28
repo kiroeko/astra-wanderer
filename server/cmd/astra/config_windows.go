@@ -39,6 +39,7 @@ type hostSettings struct {
 	PublicUDP               string                      `json:"public_udp"`
 	AdminOrigin             string                      `json:"admin_origin"`
 	Node                    string                      `json:"node"`
+	Role                    backend.NodeRole            `json:"role"`
 	Cluster                 bool                        `json:"cluster"`
 	Placement               backend.HostPlacementConfig `json:"placement"`
 	ClusterKey              *string                     `json:"cluster_key"`
@@ -96,7 +97,7 @@ func defaultServeSettings() serveSettings {
 		Version:  1,
 		Database: databaseSettings{Host: "127.0.0.1", Port: 5432},
 		Redis:    redisSettings{Channel: "astra:live:v1"},
-		Host: hostSettings{HTTP: "127.0.0.1:7080", UDP: "127.0.0.1:7000", Node: "local", Drain: duration(3 * time.Second), RewardCommitTimeout: duration(backend.DefaultRewardCommitTimeout),
+		Host: hostSettings{HTTP: "127.0.0.1:7080", UDP: "127.0.0.1:7000", Node: "local", Role: backend.NodeCombined, Drain: duration(3 * time.Second), RewardCommitTimeout: duration(backend.DefaultRewardCommitTimeout),
 			EffectJournalDirectory: "state/effects", EffectJournalMaxPending: 8192},
 		Network: networkSettings{
 			PollInterval: duration(n.PollInterval), JoinTimeout: duration(n.JoinTimeout),
@@ -125,7 +126,8 @@ func bindServeFlags(h *hostSettings) (*flag.FlagSet, *string) {
 	f.StringVar(&h.PublicAPI, "public-api", h.PublicAPI, "HTTP origin advertised to clients")
 	f.StringVar(&h.PublicUDP, "public-udp", h.PublicUDP, "UDP endpoint advertised to clients")
 	f.StringVar(&h.AdminOrigin, "admin-origin", h.AdminOrigin, "trusted browser origin for the separate operator app")
-	f.StringVar(&h.Node, "node", h.Node, "room host identifier")
+	f.StringVar(&h.Node, "node", h.Node, "cluster node identifier")
+	f.StringVar((*string)(&h.Role), "role", string(h.Role), "node role: combined, matchmaker or room")
 	f.BoolVar(&h.Cluster, "cluster", h.Cluster, "enable the shared PostgreSQL room directory")
 	f.BoolVar(&h.DirectIP, "direct-ip", h.DirectIP, "allow encrypted direct-IP UDP on a trusted LAN")
 	f.StringVar(&h.UDPCA, "udp-ca", h.UDPCA, "Ed25519 authority key for authenticated UDP")
@@ -162,6 +164,12 @@ func loadServeSettings(args []string) (serveSettings, error) {
 	})
 	if overrideErr != nil {
 		return c, overrideErr
+	}
+	if !c.Host.Role.Valid() {
+		return c, errors.New("host.role must be combined, matchmaker or room")
+	}
+	if c.Host.Role != backend.NodeCombined && !c.Host.Cluster {
+		return c, errors.New("host.role matchmaker or room requires host.cluster")
 	}
 	if c.Host.RewardCommitTimeout <= 0 {
 		return c, errors.New("host.reward_commit_timeout must be positive")

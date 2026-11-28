@@ -26,7 +26,7 @@ func (r *Rooms) Signal(ctx context.Context, id, name string, payload []byte) ([]
 		len(payload) > netcode.MaxRoomSignalBytes {
 		return nil, netcode.ErrInvalidSignal
 	}
-	if room, found := r.network.Room(id); found {
+	if room, found := r.localRoom(id); found {
 		if !r.LeaseActive() {
 			return nil, errHostUnavailable
 		}
@@ -68,7 +68,7 @@ func (r *Rooms) Signal(ctx context.Context, id, name string, payload []byte) ([]
 
 func (a *API) registerRoomSignalRoute() {
 	directory := a.rooms.directory
-	if directory == nil {
+	if directory == nil || !a.rooms.node.Role.AllowsRooms() {
 		return
 	}
 	a.handle("POST /internal/v1/rooms/{room}/signals", func(w http.ResponseWriter, r *http.Request) error {
@@ -78,7 +78,7 @@ func (a *API) registerRoomSignalRoute() {
 		if !a.rooms.LeaseActive() {
 			return errHostUnavailable
 		}
-		room, found := a.rooms.network.Room(r.PathValue("room"))
+		room, found := a.rooms.localRoom(r.PathValue("room"))
 		if !found {
 			return netcode.ErrRoomClosed
 		}

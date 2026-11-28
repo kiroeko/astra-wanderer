@@ -23,11 +23,12 @@ const (
 )
 
 type Node struct {
-	ID          string `json:"id"`
-	API         string `json:"api"`
-	UDP         string `json:"udp"`
-	DirectIP    bool   `json:"direct_ip"`
-	UDPIdentity string `json:"udp_identity,omitempty"`
+	ID          string   `json:"id"`
+	Role        NodeRole `json:"role"`
+	API         string   `json:"api"`
+	UDP         string   `json:"udp,omitempty"`
+	DirectIP    bool     `json:"direct_ip"`
+	UDPIdentity string   `json:"udp_identity,omitempty"`
 }
 
 type Mode struct {
@@ -138,7 +139,12 @@ type Rooms struct {
 }
 
 func NewRooms(network *netcode.Server, node Node, modes []Mode) (*Rooms, error) {
-	if network == nil || !ValidKey(node.ID, 64) || !validOrigin(node.API) || node.UDP == "" || len(modes) == 0 {
+	if node.Role == "" {
+		node.Role = NodeCombined
+	}
+	hosting := node.Role.AllowsRooms()
+	if !node.Role.Valid() || !ValidKey(node.ID, 64) || !validOrigin(node.API) || len(modes) == 0 ||
+		hosting != (network != nil) || hosting != (node.UDP != "") || !hosting && (node.DirectIP || node.UDPIdentity != "") {
 		return nil, ErrInvalid
 	}
 	if node.UDPIdentity != "" && (node.DirectIP || node.UDPIdentity != UDPHostIdentity(node.ID) || !validHostOrigin(node.API)) {
@@ -149,7 +155,7 @@ func NewRooms(network *netcode.Server, node Node, modes []Mode) (*Rooms, error) 
 		items: make(map[string]roomInstance), placements: make(map[string]placement), bans: make(map[string]time.Time),
 	}
 	for _, mode := range modes {
-		if _, duplicate := rooms.modes[mode.Key]; duplicate || !ValidKey(mode.Key, 64) || mode.Options.NewWorld == nil {
+		if _, duplicate := rooms.modes[mode.Key]; duplicate || !ValidKey(mode.Key, 64) || hosting && mode.Options.NewWorld == nil {
 			return nil, ErrInvalid
 		}
 		if mode.Persistent && (mode.Parent != "" || !validSave(mode.Options.Initial)) ||
@@ -182,6 +188,20 @@ func NewRooms(network *netcode.Server, node Node, modes []Mode) (*Rooms, error) 
 	return rooms, nil
 }
 
+func (r *Rooms) localRoom(id string) (*netcode.Room, bool) {
+	if r.network == nil {
+		return nil, false
+	}
+	return r.network.Room(id)
+}
+
+func (r *Rooms) peerCount() int {
+	if r.network == nil {
+		return 0
+	}
+	return r.network.PeerCount()
+}
+
 func (r *Rooms) Modes() []ModeView {
 	result := make([]ModeView, 0, len(r.modes))
 	for _, key := range slices.Sorted(maps.Keys(r.modes)) {
@@ -207,6 +227,9 @@ func (r *Rooms) create(ctx context.Context, owner string, request CreateRoom, re
 
 func (r *Rooms) createRoom(ctx context.Context, owner string, request CreateRoom, requestID string, matchRoom bool,
 	parent, joinFilterKey string) (RoomView, error) {
+	if r.network == nil {
+		return RoomView{}, netcode.ErrRoomLocked
+	}
 	request.Name = strings.TrimSpace(request.Name)
 	mode, exists := r.modes[request.Mode]
 	if !exists || !validName(request.Name) || !mode.validLabels(request.Labels) || requestID != "" && !ValidKey(requestID, 96) {

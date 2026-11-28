@@ -21,9 +21,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/game"
-	"github.com/kiroeko/astra-wanderer/server/game/native"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
-	"github.com/kiroeko/astra-wanderer/server/platform/gns"
 	"github.com/kiroeko/astra-wanderer/server/platform/hostlifecycle"
 	"github.com/kiroeko/astra-wanderer/server/platform/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/outbox"
@@ -133,8 +131,8 @@ func flagResult(err error) error {
 }
 
 func (host hostSettings) checkedBindings() (netip.AddrPort, error) {
-	if host.Drain < 0 || time.Duration(host.Drain) > time.Minute || (host.TLSCert == "") != (host.TLSKey == "") || host.DirectIP && host.UDPCA != "" {
-		return netip.AddrPort{}, errors.New("invalid serve configuration: check drain, TLS key pair and UDP mode")
+	if host.Drain < 0 || time.Duration(host.Drain) > time.Minute || (host.TLSCert == "") != (host.TLSKey == "") {
+		return netip.AddrPort{}, errors.New("invalid serve configuration: check drain and TLS key pair")
 	}
 	httpAddr, err := netip.ParseAddrPort(host.HTTP)
 	if err != nil {
@@ -142,6 +140,15 @@ func (host hostSettings) checkedBindings() (netip.AddrPort, error) {
 	}
 	if host.TLSCert == "" && !httpAddr.Addr().IsLoopback() {
 		return netip.AddrPort{}, errors.New("provide HTTP TLS credentials for a non-loopback listener")
+	}
+	if host.PublicAPI == "" && httpAddr.Addr().IsUnspecified() {
+		return netip.AddrPort{}, errors.New("set -public-api when binding HTTP to a wildcard address")
+	}
+	if !host.Role.AllowsRooms() {
+		return netip.AddrPort{}, nil
+	}
+	if host.DirectIP && host.UDPCA != "" {
+		return netip.AddrPort{}, errors.New("direct-IP UDP and a UDP certificate authority are mutually exclusive")
 	}
 	udpAddr, err := netip.ParseAddrPort(host.UDP)
 	if err != nil {
@@ -156,9 +163,6 @@ func (host hostSettings) checkedBindings() (netip.AddrPort, error) {
 		advertisedUDP = advertised.Addr()
 	} else if udpAddr.Addr().IsUnspecified() {
 		return netip.AddrPort{}, errors.New("set -public-udp when binding UDP to a wildcard address")
-	}
-	if host.PublicAPI == "" && httpAddr.Addr().IsUnspecified() {
-		return netip.AddrPort{}, errors.New("set -public-api when binding HTTP to a wildcard address")
 	}
 	if host.UDPCA == "" && !host.DirectIP && (!udpAddr.Addr().IsLoopback() || !advertisedUDP.IsLoopback()) {
 		return netip.AddrPort{}, errors.New("provide -udp-ca for public UDP, or explicitly enable -direct-ip on a trusted LAN")
@@ -205,17 +209,19 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 		return err
 	}
 	resources = append(resources, store.Close)
-	var closeNetwork, releaseLease func() error
+	var room roomRuntime
+	var releaseLease func() error
 	closeResources := func() error {
 		var result error
-		if closeNetwork != nil {
-			result = errors.Join(result, closeNetwork())
-			closeNetwork = nil
+		if room.network != nil {
+			result = errors.Join(result, room.network.Close())
+			room.network = nil
 		}
 		if releaseLease != nil {
 			result = errors.Join(result, releaseLease())
 			releaseLease = nil
 		}
+		result = errors.Join(result, room.closeServices())
 		for index := len(resources) - 1; index >= 0; index-- {
 			result = errors.Join(result, resources[index]())
 		}
@@ -229,53 +235,6 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 	if err := game.CheckSchema(startup, store); err != nil {
 		return err
 	}
-	if host.DLL == "" {
-		host.DLL = defaultDLLPath()
-	}
-	library, err := native.Load(host.DLL)
-	if err != nil {
-		return err
-	}
-	sockets, err := gns.Load(host.DLL)
-	if err != nil {
-		return err
-	}
-	config := settings.Network.config()
-	allowDirect := host.UDPCA == ""
-	var authority *backend.UDPAuthority
-	var udpIdentity string
-	var refreshUDP func() error
-	if host.UDPCA != "" {
-		authority, err = backend.LoadUDPAuthority(host.UDPCA)
-		if err != nil {
-			return fmt.Errorf("load UDP certificate authority: %w", err)
-		}
-		udpIdentity = backend.UDPHostIdentity(host.Node)
-		request, err := sockets.CertificateRequest()
-		if err != nil {
-			return err
-		}
-		resources = append(resources, sockets.ClearCredentials)
-		refreshUDP = func() error {
-			credentials, err := authority.HostCredentials(request, host.Node)
-			if err != nil {
-				return err
-			}
-			return sockets.SetCertificate(credentials.Authority, credentials.Certificate)
-		}
-		if err := refreshUDP(); err != nil {
-			return err
-		}
-	}
-	transport, err := sockets.Listen(host.UDP, config.MaxConnections, allowDirect)
-	if err != nil {
-		return err
-	}
-	network, err := netcode.NewServer(transport, config)
-	if err != nil {
-		return errors.Join(err, transport.Close())
-	}
-	closeNetwork = network.Close
 	listener, err := net.Listen("tcp", host.HTTP)
 	if err != nil {
 		return err
@@ -286,9 +245,6 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 		}
 		return nil
 	})
-	if host.PublicUDP == "" {
-		host.PublicUDP = netip.AddrPortFrom(udpAddr.Addr(), transport.Port()).String()
-	}
 	if host.PublicAPI == "" {
 		scheme := "http://"
 		if host.TLSCert != "" {
@@ -296,33 +252,24 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 		}
 		host.PublicAPI = scheme + listener.Addr().String()
 	}
-	rewards := backend.NewRewardQueue(store, time.Duration(host.RewardCommitTimeout))
 	if _, enabled := settings.catalog.Configs["farm"]; enabled {
 		if err := game.RegisterFarmConfig(startup, store); err != nil {
 			return err
 		}
 	}
 	gameService := &game.Service{Store: store, Layouts: settings.catalog.Layouts}
-	effects, err := outbox.Open(host.effectJournalPath(), map[string]outbox.Handler{
-		game.GuardDropKind: gameService.PersistGuardDrops,
-	}, time.Duration(host.RewardCommitTimeout), host.EffectJournalMaxPending,
-		outbox.BatchDelivery{Kind: game.GuardDropKind, Handle: gameService.PersistGuardDropBatch})
-	if err != nil {
-		return fmt.Errorf("open durable effect journal: %w", err)
-	}
-	resources = append(resources, effects.Close)
-	modes := settings.catalog.Modes(library, rewards, effects)
-	if host.RecordDirectory != "" {
-		if err := os.MkdirAll(host.RecordDirectory, 0700); err != nil {
-			return fmt.Errorf("create replay directory: %w", err)
+	var modes []backend.Mode
+	if host.Role.AllowsRooms() {
+		modes, err = room.open(&settings, udpAddr, gameService)
+		if err != nil {
+			return err
 		}
-		for i := range modes {
-			modes[i].Options.RecordDirectory = host.RecordDirectory
-			modes[i].Options.RecordQueueSize = 64
-		}
+	} else {
+		modes = settings.catalog.Definitions()
+		host.PublicUDP = ""
 	}
-	rooms, err := backend.NewRooms(network, backend.Node{
-		ID: host.Node, API: host.PublicAPI, UDP: host.PublicUDP, DirectIP: allowDirect, UDPIdentity: udpIdentity,
+	rooms, err := backend.NewRooms(room.network, backend.Node{
+		ID: host.Node, Role: host.Role, API: host.PublicAPI, UDP: host.PublicUDP, DirectIP: room.directIP, UDPIdentity: room.identity,
 	}, modes)
 	if err != nil {
 		return err
@@ -345,18 +292,24 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 	if settings.source != "" {
 		configSource = backend.HostConfigFile
 	}
+	var effectStats func() outbox.Stats
+	var journalCapacity int
+	if room.effects != nil {
+		effectStats = room.effects.Stats
+		journalCapacity = host.EffectJournalMaxPending
+	}
 	api, err := backend.NewAPI(store, rooms, backend.APIOptions{
 		AdminOrigin: host.AdminOrigin, Logger: logger,
 		Templates: settings.catalog.Templates,
-		Rewards:   rewards, EffectStats: effects.Stats, PasswordReset: services.resetSender, UDPAuthority: authority, Platforms: services.platforms,
+		Rewards:   room.rewards, EffectStats: effectStats, PasswordReset: services.resetSender, UDPAuthority: room.authority, Platforms: services.platforms,
 		OperatorMFA: services.operatorMFA,
 		LiveBus:     liveBus,
 		HostStartup: backend.HostStartupConfig{Source: configSource, FormatVersion: settings.Version,
-			HTTPBind: listener.Addr().(*net.TCPAddr).AddrPort(), UDPBind: netip.AddrPortFrom(udpAddr.Addr(), transport.Port()),
+			HTTPBind: listener.Addr().(*net.TCPAddr).AddrPort(), UDPBind: room.udpBind,
 			TLSEnabled: host.TLSCert != "", ReadHeaderTimeout: server.ReadHeaderTimeout, ReadTimeout: server.ReadTimeout,
 			WriteTimeout: server.WriteTimeout, IdleTimeout: server.IdleTimeout, MaxHeaderBytes: server.MaxHeaderBytes,
 			DrainTimeout: time.Duration(host.Drain), RewardCommitTimeout: time.Duration(host.RewardCommitTimeout),
-			EffectJournalCapacity: host.EffectJournalMaxPending},
+			EffectJournalCapacity: journalCapacity},
 		Collections: []backend.StorageCollection{
 			{Key: "preferences", ClientWritable: true, Indexes: settings.StorageIndexes["preferences"]},
 			{Key: "profile", PublicRead: true, ClientWritable: true, Indexes: settings.StorageIndexes["profile"]},
@@ -371,10 +324,10 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 	gameService.RegisterExplorationRoutes(api)
 	server.Handler = api
 	finishStartup()
-	logger.Info("Astra ready", "node", host.Node, "http", host.PublicAPI, "udp", host.PublicUDP, "redis_configured", liveBus != nil)
-	return supervise(stop, logger, server, listener, host.TLSCert, host.TLSKey, network, rooms, api, time.Duration(host.Drain), refreshUDP, hooks, func() error {
+	logger.Info("Astra ready", "node", host.Node, "role", host.Role, "http", host.PublicAPI, "udp", host.PublicUDP, "redis_configured", liveBus != nil)
+	return supervise(stop, logger, server, listener, host.TLSCert, host.TLSKey, room.network, rooms, api, time.Duration(host.Drain), room.refreshUDP, hooks, func() error {
 		// Run has already stopped the transport and returned its close result.
-		closeNetwork = nil
+		room.network = nil
 		return closeResources()
 	})
 }
@@ -385,8 +338,10 @@ func supervise(stop context.Context, logger *slog.Logger, server *http.Server, l
 	runCtx, cancel := context.WithCancel(context.Background())
 	liveCtx, stopLive := context.WithCancel(runCtx)
 	defer stopLive()
+	matchCtx, stopMatching := context.WithCancel(runCtx)
+	defer stopMatching()
 	var workers sync.WaitGroup
-	workers.Add(4)
+	workers.Add(5)
 	go func() {
 		defer workers.Done()
 		api.RunLive(liveCtx)
@@ -403,12 +358,21 @@ func supervise(stop context.Context, logger *slog.Logger, server *http.Server, l
 		defer workers.Done()
 		api.RunTournamentLifecycle(runCtx)
 	}()
+	go func() {
+		defer workers.Done()
+		api.RunMatchmaking(matchCtx)
+	}()
 	defer func() {
 		cancel()
 		workers.Wait()
 	}()
-	httpDone, networkDone := make(chan error, 1), make(chan error, 1)
-	go func() { networkDone <- network.Run(runCtx) }()
+	httpDone := make(chan error, 1)
+	var networkDone chan error
+	if network != nil {
+		finished := make(chan error, 1)
+		networkDone = finished
+		go func() { finished <- network.Run(runCtx) }()
+	}
 	go func() {
 		if cert != "" {
 			httpDone <- server.ServeTLS(listener, cert, key)
@@ -455,11 +419,12 @@ func supervise(stop context.Context, logger *slog.Logger, server *http.Server, l
 			api.Maintain(work)
 			done()
 			if !rooms.LeaseActive() {
-				result = errors.New("room host lease expired")
+				result = errors.New("cluster node lease expired")
 				running = false
 			}
 		}
 	}
+	stopMatching()
 	return hooks.Shutdown(context.WithoutCancel(stop), time.Second, func() error {
 		ctx, finish := context.WithTimeout(context.Background(), grace+5*time.Second)
 		defer finish()
@@ -487,6 +452,8 @@ func supervise(stop context.Context, logger *slog.Logger, server *http.Server, l
 				}
 			}
 			timer.Stop()
+		} else if network == nil {
+			result = errors.Join(result, rooms.Drain(ctx))
 		}
 		stopLive()
 		if err := server.Shutdown(ctx); err != nil {

@@ -19,7 +19,7 @@ func (a *API) registerHostResources() {
 		if forwarded, err := a.routeHost(w, r, r.URL.Query().Get("node")); forwarded || err != nil {
 			return err
 		}
-		return Respond(w, hostResourcesView{Node: a.rooms.node, TransportConnections: a.rooms.network.PeerCount(),
+		return Respond(w, hostResourcesView{Node: a.rooms.node, TransportConnections: a.rooms.peerCount(),
 			Snapshot: a.hostResources.Snapshot()}, nil)
 	})
 	a.operator("GET /v1/admin/host/resources/nodes", "metrics.read", func(w http.ResponseWriter, r *http.Request, _ Identity) error {

@@ -84,6 +84,9 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 	if store == nil || rooms == nil || len(options.Templates) == 0 || !options.HostStartup.Source.valid() {
 		return nil, ErrInvalid
 	}
+	if rooms.node.Role != "" && rooms.node.Role != NodeCombined && rooms.directory == nil {
+		return nil, ErrInvalid
+	}
 	if options.ScoreboardResets != nil && options.ScoreboardResets.store != store {
 		return nil, ErrInvalid
 	}
@@ -103,7 +106,7 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 		store: store, rooms: rooms, mux: http.NewServeMux(), logger: options.Logger,
 		origin: options.AdminOrigin, templates: make(map[string]CharacterTemplate, len(options.Templates)),
 		collections:  make(map[string]StorageCollection, len(options.Collections)),
-		matcher:      Matchmaker{rooms: rooms, store: store, logger: options.Logger},
+		matcher:      Matchmaker{rooms: rooms, store: store, logger: options.Logger, wake: make(chan struct{}, 1)},
 		rewards:      options.Rewards,
 		effectStats:  options.EffectStats,
 		resetSender:  options.PasswordReset,
@@ -204,9 +207,6 @@ func (a *API) Maintain(ctx context.Context) {
 	}
 	if err := a.store.settleTournaments(ctx); err != nil {
 		a.logger.Error("Tournament settlement delayed", "error", err)
-	}
-	if err := a.matcher.Tick(ctx); err != nil {
-		a.logger.Warn("Matchmaking delayed", "error", err)
 	}
 	if err := a.store.prunePartyApplications(ctx); err != nil {
 		a.logger.Warn("Party application cleanup delayed", "error", err)

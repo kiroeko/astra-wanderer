@@ -215,6 +215,7 @@ CREATE TRIGGER world_states_updated_at BEFORE UPDATE ON world_states
 
 CREATE TABLE room_hosts (
     id VARCHAR(64) COLLATE "C" PRIMARY KEY CHECK (octet_length(id) = char_length(id)),
+    role TEXT NOT NULL DEFAULT 'combined' CHECK (role IN ('combined', 'room', 'matchmaker')),
     incarnation VARCHAR(26) COLLATE "C" NOT NULL CHECK (octet_length(incarnation) = char_length(incarnation)),
     api_origin VARCHAR(512) COLLATE "C" NOT NULL CHECK (octet_length(api_origin) = char_length(api_origin)),
     udp_endpoint VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(udp_endpoint) = char_length(udp_endpoint)),
@@ -224,13 +225,18 @@ CREATE TABLE room_hosts (
     placement_paused BOOLEAN NOT NULL DEFAULT FALSE,
     region VARCHAR(24) COLLATE "C" NOT NULL DEFAULT '' CHECK (octet_length(region) = char_length(region)),
     mode_keys TEXT[] NOT NULL DEFAULT '{}',
-    max_rooms INTEGER NOT NULL DEFAULT 64 CHECK (max_rooms BETWEEN 1 AND 4096),
-    max_connections INTEGER NOT NULL DEFAULT 1024 CHECK (max_connections BETWEEN 1 AND 4096),
+    max_rooms INTEGER NOT NULL DEFAULT 64 CHECK (max_rooms BETWEEN 0 AND 4096),
+    max_connections INTEGER NOT NULL DEFAULT 1024 CHECK (max_connections BETWEEN 0 AND 4096),
     connections INTEGER NOT NULL DEFAULT 0 CHECK (connections BETWEEN 0 AND max_connections),
     cpu_percent DOUBLE PRECISION CHECK (cpu_percent BETWEEN 0 AND 100),
     memory_percent DOUBLE PRECISION CHECK (memory_percent BETWEEN 0 AND 100),
     load_high BOOLEAN NOT NULL DEFAULT FALSE,
-    lease_until TIMESTAMPTZ(6) NOT NULL
+    lease_until TIMESTAMPTZ(6) NOT NULL,
+    CHECK (
+        (role = 'matchmaker' AND udp_endpoint = '' AND udp_identity = '' AND NOT direct_ip
+            AND NOT accepts_rooms AND NOT placement_paused AND max_rooms = 0 AND max_connections = 0)
+        OR (role <> 'matchmaker' AND udp_endpoint <> '' AND max_rooms > 0 AND max_connections > 0)
+    )
 );
 CREATE INDEX room_hosts_expiry ON room_hosts (lease_until);
 
@@ -351,7 +357,8 @@ CREATE TABLE match_tickets (
     expires_at TIMESTAMPTZ(6) NOT NULL,
     retry_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
     confirm_until TIMESTAMPTZ(6) NULL,
-    CHECK (match_state IN ('queued', 'confirming', 'preparing', 'allocating', 'matched', 'failed'))
+    CHECK (match_state IN ('queued', 'confirming', 'preparing', 'allocating', 'matched', 'failed')),
+    CHECK (match_state <> 'confirming' OR COALESCE(payload->>'confirmation_next_state', '') IN ('preparing', 'allocating'))
 );
 CREATE INDEX match_queue ON match_tickets (match_state, mode_key, created_at, id);
 CREATE INDEX match_batch ON match_tickets (batch_id, match_state);

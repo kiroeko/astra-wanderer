@@ -92,9 +92,12 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 	return c, nil
 }
 
+// Definitions adapts the same mode catalog for a matcher with no local simulation.
+func (c *Catalog) Definitions() []backend.Mode { return slices.Clone(c.modes) }
+
 // Modes binds the validated definitions to the simulation and durable effects.
 func (c *Catalog) Modes(lib *native.Library, rewards *backend.RewardQueue, effects *outbox.Journal) []backend.Mode {
-	modes := slices.Clone(c.modes)
+	modes := c.Definitions()
 	for i := range modes {
 		mode := &modes[i]
 		if mode.Key == "arena" {

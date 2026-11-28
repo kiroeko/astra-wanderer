@@ -98,7 +98,8 @@ func fetchTicket(row rowScanner, slot *int) (*matchTicket, error) {
 		return nil, errors.New("invalid stored matchmaking ticket")
 	}
 	if ticket.State == "confirming" {
-		if ticket.Batch == "" || !ticket.ConfirmUntil.Valid || slot == nil {
+		if ticket.Batch == "" || !ticket.ConfirmUntil.Valid || slot == nil ||
+			ticket.Data.ConfirmationNext != "preparing" && ticket.Data.ConfirmationNext != "allocating" {
 			return nil, errors.New("invalid stored match confirmation")
 		}
 		if err := json.Unmarshal(confirmation, &ticket.Confirmation); err != nil {
@@ -192,6 +193,10 @@ func (m *Matchmaker) insert(ctx context.Context, ticket *matchTicket) error {
 
 func (m *Matchmaker) beginBatch(ctx context.Context, tickets []*matchTicket, state string, timeout time.Duration) error {
 	batch := tickets[0].ID
+	var confirmationNext string
+	if timeout != 0 {
+		confirmationNext, state = state, "confirming"
+	}
 	if state != "allocating" {
 		// A cancellation can requeue the oldest ticket into a different batch.
 		batch = rand.Text()
@@ -213,8 +218,11 @@ func (m *Matchmaker) beginBatch(ctx context.Context, tickets []*matchTicket, sta
 		}
 		for _, ticket := range tickets {
 			updated, err := tx.ExecContext(ctx, `UPDATE match_tickets SET batch_id = $1, match_state = $2, confirm_until = $3,
-				retry_at = clock_timestamp() WHERE id = $4 AND match_state = 'queued' AND expires_at > clock_timestamp()`,
-				batch, state, deadline, ticket.ID)
+				retry_at = clock_timestamp(),
+				payload = CASE WHEN $5::text = '' THEN payload
+					ELSE payload || jsonb_build_object('confirmation_next_state', $5::text) END
+				WHERE id = $4 AND match_state = 'queued' AND expires_at > clock_timestamp()`,
+				batch, state, deadline, ticket.ID, confirmationNext)
 			if err := expectMatchChanges(updated, err, 1); err != nil {
 				return struct{}{}, err
 			}
@@ -227,6 +235,7 @@ func (m *Matchmaker) beginBatch(ctx context.Context, tickets []*matchTicket, sta
 	if err == nil {
 		for _, ticket := range tickets {
 			ticket.Batch, ticket.State = batch, state
+			ticket.Data.ConfirmationNext = confirmationNext
 		}
 	}
 	return err

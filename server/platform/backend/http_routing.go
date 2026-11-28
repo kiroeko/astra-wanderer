@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/netcode"
 )
@@ -120,7 +121,7 @@ type remoteRoomAllocation struct {
 
 func (a *API) registerHostRoutes() {
 	d := a.rooms.directory
-	if d == nil {
+	if d == nil || !a.rooms.node.Role.AllowsRooms() {
 		return
 	}
 	a.handle("POST /internal/v1/rooms", func(w http.ResponseWriter, r *http.Request) error {
@@ -229,12 +230,15 @@ func (r *Rooms) allocateRoom(ctx context.Context, owner string, request CreateRo
 	}
 	last := errHostUnavailable
 	for _, host := range hosts {
+		if err := ctx.Err(); err != nil {
+			return RoomView{}, err
+		}
 		var room RoomView
 		var createErr error
 		if host.ID == r.node.ID {
 			room, createErr = r.createRoom(ctx, owner, request, requestID, match, "", joinFilterKey)
 		} else {
-			room, createErr = hostCall[RoomView](ctx, d, host, http.MethodPost, "/internal/v1/rooms",
+			room, createErr = d.createOnHost(ctx, host,
 				remoteRoomAllocation{Owner: owner, Request: request, RequestID: requestID, Match: match, JoinFilterKey: joinFilterKey})
 		}
 		if createErr == nil {
@@ -244,11 +248,23 @@ func (r *Rooms) allocateRoom(ctx context.Context, owner string, request CreateRo
 			return RoomView{}, createErr
 		}
 		last = createErr
+		// A transport failure can follow a successful commit on the recipient.
 		if prior, err := r.previousRoom(ctx, owner, requestID, request); !errors.Is(err, ErrNotFound) {
 			return prior, err
 		}
 	}
 	return RoomView{}, last
+}
+
+func (d *roomDirectory) createOnHost(ctx context.Context, host Node, input remoteRoomAllocation) (RoomView, error) {
+	if deadline, bounded := ctx.Deadline(); bounded {
+		var cancel context.CancelFunc
+		// Retain half the remaining caller budget for durable reconciliation,
+		// another candidate, and (for matches) ticket issuance.
+		ctx, cancel = context.WithTimeout(ctx, time.Until(deadline)/2)
+		defer cancel()
+	}
+	return hostCall[RoomView](ctx, d, host, http.MethodPost, "/internal/v1/rooms", input)
 }
 
 func (r *Rooms) closeAllocated(ctx context.Context, room RoomView) error {
