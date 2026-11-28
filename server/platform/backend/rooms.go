@@ -256,6 +256,11 @@ func (r *Rooms) createRoom(ctx context.Context, owner string, request CreateRoom
 	if r.draining || !r.LeaseActive() {
 		return RoomView{}, netcode.ErrRoomLocked
 	}
+	if r.store != nil && r.directory == nil {
+		if err := r.store.requireRoomAccount(ctx, owner); err != nil {
+			return RoomView{}, err
+		}
+	}
 	count := 0
 	for _, item := range r.items {
 		if item.room.Closed() {
@@ -481,6 +486,11 @@ func (r *Rooms) Reserve(ctx context.Context, roomID string, characters []Charact
 	}
 	r.admitMu.Lock()
 	defer r.admitMu.Unlock()
+	if r.store != nil && r.directory == nil {
+		if err := r.store.requireRoomAccount(ctx, item.owner); err != nil {
+			return nil, err
+		}
+	}
 	distinct := make(map[string]bool, len(characters))
 	for _, character := range characters {
 		if distinct[character.ID] {
@@ -489,6 +499,11 @@ func (r *Rooms) Reserve(ctx context.Context, roomID string, characters []Charact
 		distinct[character.ID] = true
 		if time.Now().Before(r.bans[character.AccountID]) {
 			return nil, ErrForbidden
+		}
+		if r.store != nil && r.directory == nil && character.AccountID != item.owner {
+			if err := r.store.requireRoomAccount(ctx, character.AccountID); err != nil {
+				return nil, err
+			}
 		}
 		if previous := r.placements[character.ID].room; previous != nil {
 			index := slices.IndexFunc(previous.Members(), func(m netcode.RoomMember) bool { return m.Principal == character.ID })

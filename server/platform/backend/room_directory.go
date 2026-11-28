@@ -345,7 +345,10 @@ func (d *roomDirectory) publish(ctx context.Context, view RoomView, requestID, j
 			return struct{}{}, netcode.ErrRoomLocked
 		}
 		var owner string
-		if err := tx.QueryRowContext(ctx, `SELECT id FROM accounts WHERE id = $1 FOR UPDATE`, view.Owner).Scan(&owner); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT id FROM accounts WHERE id = $1 AND deletion_requested_at IS NULL FOR UPDATE`, view.Owner).Scan(&owner); err != nil {
+			if IsMissing(err) {
+				return struct{}{}, ErrForbidden
+			}
 			return struct{}{}, err
 		}
 		if conflictKey {
@@ -434,7 +437,9 @@ func (d *roomDirectory) claim(ctx context.Context, room string, characters []Cha
 		}
 		var owner string
 		if err := tx.QueryRowContext(ctx, `SELECT r.host_id`+liveRoom+
-			` AND r.id = $1 AND h.id = $2 AND h.incarnation = $3 FOR SHARE OF r`, room, d.node.ID, d.incarnation).Scan(&owner); err != nil {
+			` AND r.id = $1 AND h.id = $2 AND h.incarnation = $3 AND EXISTS (
+				SELECT 1 FROM accounts a WHERE a.id = r.owner_id AND a.deletion_requested_at IS NULL) FOR SHARE OF r`,
+			room, d.node.ID, d.incarnation).Scan(&owner); err != nil {
 			if IsMissing(err) {
 				return struct{}{}, errHostUnavailable
 			}
@@ -443,7 +448,10 @@ func (d *roomDirectory) claim(ctx context.Context, room string, characters []Cha
 		for _, character := range ordered {
 			var banned bool
 			if err := tx.QueryRowContext(ctx, `SELECT COALESCE(banned_until > clock_timestamp(), FALSE) FROM accounts
-				WHERE id = $1 FOR SHARE`, character.AccountID).Scan(&banned); err != nil {
+				WHERE id = $1 AND deletion_requested_at IS NULL FOR SHARE`, character.AccountID).Scan(&banned); err != nil {
+				if IsMissing(err) {
+					return struct{}{}, ErrForbidden
+				}
 				return struct{}{}, err
 			}
 			if banned {

@@ -136,6 +136,7 @@ func (a *API) registerHostRoutes() {
 		return
 	}
 	a.registerRoomChatPresenceRoute(d)
+	a.registerAccountRoomCleanupRoute(d)
 	a.handle("POST /internal/v1/rooms", func(w http.ResponseWriter, r *http.Request) error {
 		if !d.authenticated(r) {
 			return ErrForbidden

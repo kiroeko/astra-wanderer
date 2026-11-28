@@ -110,6 +110,8 @@ internal static partial class ExplorationChecks
         Require(Actor(restored, restored.ActorId)?.Position == returned, "The new room did not load the saved position.");
         await resumed.LeaveAsync(newForest.Id, a.Id, stop);
         await resumed.CloseRoomAsync(newForest.Id, stop);
+        await resumed.CloseRoomAsync(chamberA.Room.Id, stop);
+        await resumed.CloseRoomAsync(forest.Id, stop);
         Console.WriteLine("Co-op expedition combat, personal loot, idempotent pickup, full portal, return and cross-host progress verified.");
     }
 

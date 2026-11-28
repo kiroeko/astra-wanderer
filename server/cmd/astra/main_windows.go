@@ -308,6 +308,7 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 		Templates: settings.catalog.Templates,
 		Rewards:   room.rewards, EffectStats: effectStats, PasswordReset: services.resetSender, UDPAuthority: room.authority, Platforms: services.platforms,
 		GuestAuthEnabled: settings.GuestAuthEnabled, VerifyEmail: services.verifyEmailSender,
+		ExportGameData: game.ExportAccountData, PurgeGameData: game.PurgeAccountData,
 		OperatorMFA: services.operatorMFA,
 		LiveBus:     liveBus,
 		HostStartup: backend.HostStartupConfig{Source: configSource, FormatVersion: settings.Version,
@@ -347,7 +348,7 @@ func supervise(stop context.Context, logger *slog.Logger, server *http.Server, l
 	matchCtx, stopMatching := context.WithCancel(runCtx)
 	defer stopMatching()
 	var workers sync.WaitGroup
-	workers.Add(6)
+	workers.Add(7)
 	go func() {
 		defer workers.Done()
 		api.RunLive(liveCtx)
@@ -355,6 +356,10 @@ func supervise(stop context.Context, logger *slog.Logger, server *http.Server, l
 	go func() {
 		defer workers.Done()
 		api.RunAuthMaintenance(runCtx)
+	}()
+	go func() {
+		defer workers.Done()
+		api.RunAccountDeletions(runCtx)
 	}()
 	go func() {
 		defer workers.Done()

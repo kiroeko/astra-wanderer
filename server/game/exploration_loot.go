@@ -5,7 +5,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -84,11 +83,37 @@ func (s *Service) stageDrops(ctx context.Context, drops []pendingDrop) error {
 		// PostgreSQL commits this entire statement before returning. A duplicate
 		// rejects the entire insert, so the replay path starts with zero new rows.
 		_, err := s.Store.DB().ExecContext(ctx, query, args...)
-		if !errors.Is(backend.DuplicateRecord(err), backend.ErrConflict) {
+		if state := backend.SQLState(err); state != "23505" && state != "23503" {
 			return err
 		}
 	}
 	_, err := backend.InTx(ctx, s.Store, func(tx *sql.Tx) (struct{}, error) {
+		// Journal entries may outlive deleted accounts. Skip those recipients
+		// without dropping surviving players' rewards from the same batch.
+		recipients := make([]string, len(drops))
+		for i, drop := range drops {
+			recipients[i] = drop.character
+		}
+		rows, err := tx.QueryContext(ctx, `SELECT id FROM deleted_characters WHERE id = ANY($1::varchar[])`, recipients)
+		if err != nil {
+			return struct{}{}, err
+		}
+		deleted := make(map[string]struct{})
+		defer rows.Close()
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				return struct{}{}, err
+			}
+			deleted[id] = struct{}{}
+		}
+		if err := rows.Err(); err != nil {
+			return struct{}{}, err
+		}
+		drops = slices.DeleteFunc(drops, func(drop pendingDrop) bool {
+			_, removed := deleted[drop.character]
+			return removed
+		})
 		for part := range slices.Chunk(drops, dropRowsPerInsert) {
 			query, args := dropInsert(part)
 			// ON CONFLICT preserves the transaction when a replay mixes new

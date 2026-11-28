@@ -361,6 +361,42 @@ func TestPostgresGuardDropsCommitAsOneBatch(t *testing.T) {
 	check(3 + dropRowsPerInsert + 1 + 2)
 }
 
+func TestPostgresGuardDropsReplayForDeletedCharacter(t *testing.T) {
+	store := testStore(t)
+	ctx := t.Context()
+	account, err := store.CreateAccount(ctx, strings.ToLower(rand.Text())+"@example.test", "守卫", rand.Text(), backend.Player)
+	if err != nil {
+		t.Fatal(err)
+	}
+	character, err := store.CreateCharacter(ctx, account.ID, "旅人", "vanguard", json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	deleted := rand.Text()
+	if _, err := store.DB().ExecContext(ctx, "INSERT INTO deleted_characters (id) VALUES ($1)", deleted); err != nil {
+		t.Fatal(err)
+	}
+	room := "loot-" + rand.Text()
+	drops := []pendingDrop{
+		{Loot: Loot{ID: rand.Text(), Item: backend.ItemStack{Key: "ore", Quantity: 2}}, room: room, character: character.ID, expiresAt: time.Now().Add(time.Hour)},
+		{Loot: Loot{ID: rand.Text(), Item: backend.ItemStack{Key: "ore", Quantity: 2}}, room: room, character: deleted, expiresAt: time.Now().Add(time.Hour)},
+	}
+	service := &Service{Store: store}
+	for range 2 {
+		if err := service.stageDrops(ctx, drops); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var owner string
+	if err := store.DB().QueryRowContext(ctx, "SELECT character_id FROM exploration_drops WHERE room_id = $1", room).Scan(&owner); err != nil || owner != character.ID {
+		t.Fatalf("surviving player drop: %q (%v)", owner, err)
+	}
+	var count int
+	if err := store.DB().QueryRowContext(ctx, "SELECT COUNT(*) FROM exploration_drops WHERE room_id = $1", room).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("expected exactly one surviving drop: %d (%v)", count, err)
+	}
+}
+
 // Synchronous PostgreSQL baseline for the original crash tests and load comparison.
 func (s *Service) synchronousGuardDefeat(defeated uint32, drop exploration.Drop) func(context.Context, netcode.RoomEvents) error {
 	return func(ctx context.Context, batch netcode.RoomEvents) error {

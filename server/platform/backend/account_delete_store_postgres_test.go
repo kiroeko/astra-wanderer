@@ -1,0 +1,226 @@
+package backend
+
+import (
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"testing"
+	"time"
+)
+
+func TestPostgresAccountPurgePreservesSharedState(t *testing.T) {
+	store, ctx := testPostgresStore(t), t.Context()
+	target := accountPurgeTestCharacter(t, store, "Departing")
+	peer := accountPurgeTestCharacter(t, store, "Staying")
+	party, err := store.CreateParty(ctx, target.AccountID, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	execAccountPurgeFixture(t, store, `INSERT INTO party_members (party_id, account_id, member_instance) VALUES ($1, $2, $3)`,
+		party.ID, peer.AccountID, rand.Text())
+	guild, err := store.createGuild(ctx, target.AccountID, rand.Text(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.joinGuild(ctx, guild.ID, peer.AccountID); err != nil {
+		t.Fatal(err)
+	}
+	execAccountPurgeFixture(t, store, `INSERT INTO chat_messages (sender_id, scope, channel_key, client_id, body)
+		VALUES ($1, 'guild', $3, 'one', 'remove'), ($2, 'guild', $3, 'two', 'keep')`, target.AccountID, peer.AccountID, guild.ID)
+	if err := store.RequestFriend(ctx, target.AccountID, peer.AccountID); err != nil {
+		t.Fatal(err)
+	}
+	order := rand.Text()
+	execAccountPurgeFixture(t, store, `INSERT INTO platform_purchases (provider_key, order_id, account_id, character_id,
+		product_key, gold, item_key, quantity, amount, currency) VALUES ('fixture', $1, $2, $3, 'token', 10, '', 0, 50, 'USD')`,
+		order, target.AccountID, target.ID)
+	operation := MultiUpdateRequest{RequestKey: rand.Text(), Gold: []GoldWalletUpdate{{CharacterID: target.ID, Delta: 1}, {CharacterID: peer.ID, Delta: 2}}}
+	if _, err := store.MultiUpdate(ctx, operation); err != nil {
+		t.Fatal(err)
+	}
+	board, err := store.CreateScoreboard(ctx, ScoreboardDefinition{Key: rand.Text(), Name: "Fixture", Order: ScoreDescending, Rule: ScoreReplace})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.SubmitScore(ctx, board.ID, target.ID, "score", 5, 0); err != nil {
+		t.Fatal(err)
+	}
+
+	reward := RoomReward{ID: rand.Text(), Source: "fixture", Room: rand.Text(), Epoch: 1, Tick: 1, Mode: "fixture", Gold: 7,
+		Characters: []string{target.ID, peer.ID}, OccurredAt: time.Now(), NotificationKind: "fixture_reward"}
+	if err := store.stageRoomReward(ctx, reward); err != nil {
+		t.Fatal(err)
+	}
+	execAccountPurgeFixture(t, store, `UPDATE accounts SET deletion_requested_at = statement_timestamp() WHERE id = $1`, target.AccountID)
+	purge := func(game AccountPurgeGameData) error {
+		_, err := InTx(ctx, store, func(tx *sql.Tx) (struct{}, error) {
+			return struct{}{}, purgeAccountData(ctx, tx, target.AccountID, game)
+		})
+		return err
+	}
+	forced := errors.New("game cleanup failed")
+	if err := purge(func(context.Context, *sql.Tx, string) error { return forced }); !errors.Is(err, forced) {
+		t.Fatalf("game cleanup failure did not abort purge: %v", err)
+	}
+	var leader string
+	if err := store.db.QueryRowContext(ctx, `SELECT leader_id FROM parties WHERE id = $1`, party.ID).Scan(&leader); err != nil || leader != target.AccountID {
+		t.Fatalf("failure changed leader: %q, %v", leader, err)
+	}
+	if err := purge(nil); err != nil {
+		t.Fatal(err)
+	}
+	var ownedParty, ownedGuild, remainingMessage string
+	var removed, dedup bool
+	err = store.db.QueryRowContext(ctx, `SELECT p.leader_id, g.owner_id,
+		(SELECT string_agg(body, ',' ORDER BY id) FROM chat_messages WHERE scope = 'guild' AND channel_key = $2),
+		NOT EXISTS (SELECT 1 FROM accounts WHERE id = $3) AND NOT EXISTS (SELECT 1 FROM characters WHERE id = $4)
+		AND NOT EXISTS (SELECT 1 FROM notifications WHERE body->'data'->>'account_id' = $3),
+		EXISTS (SELECT 1 FROM platform_purchases WHERE provider_key = 'fixture' AND order_id = $5)
+		FROM parties p CROSS JOIN guilds g WHERE p.id = $1 AND g.id = $2`,
+		party.ID, guild.ID, target.AccountID, target.ID, order).Scan(&ownedParty, &ownedGuild, &remainingMessage, &removed, &dedup)
+	if err != nil || ownedParty != peer.AccountID || ownedGuild != peer.AccountID || remainingMessage != "keep" || !removed || !dedup {
+		t.Fatalf("bad purge state party %q, guild %q, chat %q, removed %v, order reserved %v: %v",
+			ownedParty, ownedGuild, remainingMessage, removed, dedup, err)
+	}
+	if got, err := store.MultiUpdate(ctx, operation); err != nil || len(got.Gold) != 1 || got.Gold[0].CharacterID != peer.ID {
+		t.Fatalf("shared receipt did not preserve surviving payout: %+v, %v", got, err)
+	}
+	if _, err := store.SubmitScore(ctx, board.ID, target.ID, "score", 5, 0); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("deleted score was kept in the retry receipt: %v", err)
+	}
+	var pending pendingReward
+	if err := store.db.QueryRowContext(ctx, `SELECT result_id, payload, payload_hash FROM reward_outbox WHERE result_id = $1`,
+		reward.ID).Scan(&pending.key, &pending.data, &pending.hash); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.deliverReward(ctx, pending); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ApplyRoomReward(ctx, reward); err != nil {
+		t.Fatalf("original reward no longer retries: %v", err)
+	}
+	altered := reward
+	altered.Characters = []string{peer.ID}
+	if err := store.ApplyRoomReward(ctx, altered); !errors.Is(err, ErrConflict) {
+		t.Fatalf("changed recipient set reused the result ID: %v", err)
+	}
+	altered.ID = rand.Text()
+	altered.Characters = []string{peer.ID, rand.Text()}
+	if err := store.ApplyRoomReward(ctx, altered); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unrecognized character was treated as deleted: %v", err)
+	}
+	if bag, err := store.Inventory(ctx, peer.AccountID, peer.ID); err != nil || bag.Gold != 9 {
+		t.Fatalf("survivor did not receive reward exactly once: %+v, %v", bag, err)
+	}
+}
+
+func TestPostgresAccountPurgeFencesMatchAllocationAndRequeuesPeers(t *testing.T) {
+	store, ctx := testPostgresStore(t), t.Context()
+	target := accountPurgeTestCharacter(t, store, "Departing")
+	peer := accountPurgeTestCharacter(t, store, "Staying")
+	batch := rand.Text()
+	addTicket := func(character Character) string {
+		t.Helper()
+		id := rand.Text()
+		data := matchData{FormatVersion: 1, Leader: character.AccountID, Members: []admissionRef{{Account: character.AccountID, Character: character.ID}},
+			Request: MatchRequest{Mode: "fixture", CharacterID: character.ID}, ConfirmationNext: "allocating"}
+		payload, err := json.Marshal(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		execAccountPurgeFixture(t, store, `INSERT INTO match_tickets (id, mode_key, batch_id, match_state, payload, expires_at)
+			VALUES ($1, 'fixture', $2, 'allocating', $3, statement_timestamp() + INTERVAL '60 seconds')`, id, batch, payload)
+		execAccountPurgeFixture(t, store, `INSERT INTO match_ticket_members (account_id, ticket_id, slot, confirmed_at)
+			VALUES ($1, $2, 0, statement_timestamp())`, character.AccountID, id)
+		return id
+	}
+	removed, remaining := addTicket(target), addTicket(peer)
+	execAccountPurgeFixture(t, store, `UPDATE accounts SET deletion_requested_at = statement_timestamp() WHERE id = $1`, target.AccountID)
+	purge := func() error {
+		_, err := InTx(ctx, store, func(tx *sql.Tx) (struct{}, error) {
+			return struct{}{}, purgeAccountData(ctx, tx, target.AccountID, nil)
+		})
+		return err
+	}
+	if err := purge(); !errors.Is(err, ErrAccountDeletionPending) {
+		t.Fatalf("active allocation was not fenced: %v", err)
+	}
+	execAccountPurgeFixture(t, store, `UPDATE match_tickets SET match_state = 'confirming',
+		confirm_until = statement_timestamp() + INTERVAL '20 seconds' WHERE batch_id = $1`, batch)
+	if err := purge(); err != nil {
+		t.Fatal(err)
+	}
+	var state string
+	var standalone, removedTicket, noVote bool
+	err := store.db.QueryRowContext(ctx, `SELECT t.match_state, t.batch_id IS NULL AND t.confirm_until IS NULL
+		AND NOT (t.payload ? 'confirmation_next_state'), NOT EXISTS (SELECT 1 FROM match_tickets WHERE id = $1),
+		m.confirmed_at IS NULL FROM match_tickets t JOIN match_ticket_members m ON m.ticket_id = t.id WHERE t.id = $2`,
+		removed, remaining).Scan(&state, &standalone, &removedTicket, &noVote)
+	if err != nil || state != "queued" || !standalone || !removedTicket || !noVote {
+		t.Fatalf("peer not returned to queue: state %q, independent %v, removed %v, vote reset %v, %v",
+			state, standalone, removedTicket, noVote, err)
+	}
+}
+
+func TestPostgresAccountPurgePreservesSurvivingMatchGrant(t *testing.T) {
+	store, ctx := testPostgresStore(t), t.Context()
+	target := accountPurgeTestCharacter(t, store, "Departing")
+	peer := accountPurgeTestCharacter(t, store, "Staying")
+	ticket, room := rand.Text(), rand.Text()
+	expires := time.Now().Add(time.Minute).UTC().Truncate(time.Microsecond)
+	view := RoomView{ID: room, Owner: peer.AccountID}
+	data := matchData{FormatVersion: 1, Leader: target.AccountID,
+		Members: []admissionRef{{Account: target.AccountID, Character: target.ID}, {Account: peer.AccountID, Character: peer.ID}},
+		Request: MatchRequest{Mode: "fixture", CharacterID: target.ID},
+		Grants: []JoinGrant{{Room: view, Character: target.ID, Ticket: "remove", ExpiresAt: expires},
+			{Room: view, Character: peer.ID, Ticket: "keep", ExpiresAt: expires}}}
+	payload, err := json.Marshal(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	execAccountPurgeFixture(t, store, `INSERT INTO match_tickets (id, mode_key, match_state, payload, expires_at)
+		VALUES ($1, 'fixture', 'matched', $2, $3)`, ticket, payload, expires)
+	execAccountPurgeFixture(t, store, `INSERT INTO match_ticket_members (account_id, ticket_id, slot)
+		VALUES ($1, $3, 0), ($2, $3, 1)`, target.AccountID, peer.AccountID, ticket)
+	execAccountPurgeFixture(t, store, `UPDATE accounts SET deletion_requested_at = statement_timestamp() WHERE id = $1`, target.AccountID)
+	if _, err := InTx(ctx, store, func(tx *sql.Tx) (struct{}, error) {
+		return struct{}{}, purgeAccountData(ctx, tx, target.AccountID, nil)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var slot int
+	var body []byte
+	err = store.db.QueryRowContext(ctx, `SELECT m.slot, t.payload FROM match_tickets t JOIN match_ticket_members m ON m.ticket_id = t.id
+		WHERE t.id = $1 AND m.account_id = $2`, ticket, peer.AccountID).Scan(&slot, &body)
+	if err != nil || slot != 0 {
+		t.Fatalf("surviving grant moved to mismatched slot %d: %v", slot, err)
+	}
+	var actual matchData
+	if err := json.Unmarshal(body, &actual); err != nil || actual.Leader != peer.AccountID || actual.Request.CharacterID != peer.ID ||
+		len(actual.Members) != 1 || actual.Members[0].Account != peer.AccountID || len(actual.Grants) != 1 || actual.Grants[0].Ticket != "keep" {
+		t.Fatalf("surviving match grant lost or references removed account: %+v, %v", actual, err)
+	}
+}
+
+func accountPurgeTestCharacter(t *testing.T, store *Store, name string) Character {
+	t.Helper()
+	ctx := t.Context()
+	account, err := store.CreateAccount(ctx, rand.Text()+"@example.test", name, rand.Text(), Player)
+	if err != nil {
+		t.Fatal(err)
+	}
+	character, err := store.CreateCharacter(ctx, account.ID, name, "fixture", json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return character
+}
+
+func execAccountPurgeFixture(t *testing.T, store *Store, query string, args ...any) {
+	t.Helper()
+	if _, err := store.db.ExecContext(t.Context(), query, args...); err != nil {
+		t.Fatal(err)
+	}
+}

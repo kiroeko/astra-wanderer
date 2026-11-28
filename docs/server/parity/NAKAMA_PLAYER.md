@@ -12,7 +12,7 @@
 | --- | --- | --- | --- |
 | `GetAccount` | 部分 | [GET /v1/accounts/me][accounts] 返回会话中的账号资料。 | 如需完整玩家视图，分别核对自有设备、绑定身份及资料字段的可见性。 |
 | `UpdateAccount` | 缺失 | [Account 和创角接口][accounts]支持创建时填写显示名。 | 玩家可改本人公开资料。测试重名约束、长度和其他人只看到公开字段。 |
-| `DeleteAccount` | 缺失 | [运营账号管理][operators]可封禁账号。 | 玩家自助删除，定义资产、社交、聊天和审计数据的清理规则。验收旧会话撤销和重复执行。 |
+| `DeleteAccount` | 等价 | 玩家用当前会话和原凭据提交永久删除，凭私有回执查进度。 | 跨宿主验证旧会话撤销、GNS 房间清理及后台结案。账号自助导出使用同一归属检查。[接口和清理范围](../ACCOUNTS.md#自助导出与删除) |
 | `GetUsers` | 部分 | [账号搜索][social]支持按名称搜索并附基础在线状态。 | 按一组 ID 或用户名批查，验证屏蔽和批量上限。 |
 | `SessionRefresh` | 部分 | [POST /v1/sessions/refresh][accounts] 轮换访问和刷新凭证。 | Nakama 可随刷新保留或换入会话变量。验收变量作用域、旧凭证和并发刷新。[上游刷新][up-session] |
 | `SessionLogout` | 部分 | [DELETE /v1/sessions/current][accounts] 撤销当前会话。 | 核对请求携带指定访问或刷新凭证时的定向撤销、凭证归属和重复登出。[上游登出][up-logout] |

@@ -129,11 +129,17 @@ func (s *Store) ApplyRoomReward(ctx context.Context, result RoomReward) error {
 				return struct{}{}, err
 			}
 		}
-		owners, err := lockEconomyCharacters(ctx, tx, result.Characters)
+		recipients, owners, err := roomRewardRecipients(ctx, tx, result.Characters)
 		if err != nil {
 			return struct{}{}, err
 		}
-		for _, id := range result.Characters {
+		if err := lockEconomyAccounts(ctx, tx, owners, nil, nil); err != nil {
+			return struct{}{}, err
+		}
+		if err := lockCharacters(ctx, tx, recipients); err != nil {
+			return struct{}{}, err
+		}
+		for _, id := range recipients {
 			if err := addGold(ctx, tx, id, result.Gold); err != nil {
 				return struct{}{}, err
 			}
@@ -170,6 +176,38 @@ func (s *Store) ApplyRoomReward(ctx context.Context, result RoomReward) error {
 		return struct{}{}, nil
 	})
 	return err
+}
+
+// A durable result keeps its original digest even if an account was removed
+// before delivery. Unknown character IDs still fail the whole transaction.
+func roomRewardRecipients(ctx context.Context, tx *sql.Tx, ids []string) ([]string, map[string]string, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT recipient.id, c.account_id, d.id IS NOT NULL
+		FROM unnest($1::varchar[]) WITH ORDINALITY AS recipient(id, ord)
+		LEFT JOIN characters c ON c.id = recipient.id
+		LEFT JOIN deleted_characters d ON d.id = recipient.id ORDER BY recipient.ord`, ids)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	recipients := make([]string, 0, len(ids))
+	owners := make(map[string]string, len(ids))
+	for rows.Next() {
+		var id string
+		var owner sql.NullString
+		var deleted bool
+		if err := rows.Scan(&id, &owner, &deleted); err != nil {
+			return nil, nil, err
+		}
+		if deleted {
+			continue
+		}
+		if !owner.Valid {
+			return nil, nil, ErrNotFound
+		}
+		recipients = append(recipients, id)
+		owners[id] = owner.String
+	}
+	return recipients, owners, rows.Err()
 }
 
 func (s *Store) Inventory(ctx context.Context, account, character string) (Inventory, error) {

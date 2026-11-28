@@ -268,7 +268,8 @@ func lockAccounts(ctx context.Context, tx *sql.Tx, orderedIDs ...string) error {
 	// (such as inbox notifications) compatible with these ordered row locks.
 	for _, id := range orderedIDs {
 		var found string
-		if err := tx.QueryRowContext(ctx, `SELECT id FROM accounts WHERE id = $1 FOR NO KEY UPDATE`, id).Scan(&found); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT id FROM accounts WHERE id = $1 AND deletion_requested_at IS NULL
+			FOR NO KEY UPDATE`, id).Scan(&found); err != nil {
 			if IsMissing(err) {
 				return ErrNotFound
 			}

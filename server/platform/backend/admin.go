@@ -159,8 +159,8 @@ func (s *Store) auditHistory(ctx context.Context, filter auditFilter) ([]AuditEv
 		!filter.From.IsZero() && !filter.Until.IsZero() && !filter.From.Before(filter.Until) {
 		return nil, ErrInvalid
 	}
-	query := `SELECT l.id, l.actor_id, a.display_name, l.action, l.target, l.outcome, l.details, l.created_at
-		FROM audit_log l JOIN accounts a ON a.id = l.actor_id WHERE TRUE`
+	query := `SELECT l.id, l.actor_id, COALESCE(a.display_name, ''), l.action, l.target, l.outcome, l.details, l.created_at
+		FROM audit_log l LEFT JOIN accounts a ON a.id = l.actor_id WHERE TRUE`
 	args := make([]any, 0, 7)
 	bind := func(value any) string {
 		args = append(args, value)

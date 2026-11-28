@@ -42,6 +42,8 @@ type APIOptions struct {
 	PasswordReset       PasswordResetSender
 	GuestAuthEnabled    bool
 	VerifyEmail         EmailVerificationSender
+	ExportGameData      AccountExportGameData
+	PurgeGameData       AccountPurgeGameData
 	UDPAuthority        *UDPAuthority
 	OperatorMFA         *OperatorMFA
 	Collections         []StorageCollection
@@ -71,6 +73,9 @@ type API struct {
 	guestAuthEnabled          bool
 	emailVerificationSender   EmailVerificationSender
 	emailVerificationRequests chan emailVerificationRequest
+	exportGameData            AccountExportGameData
+	purgeGameData             AccountPurgeGameData
+	accountExports            chan struct{}
 	udpAuthority              *UDPAuthority
 	operatorMFA               *OperatorMFA
 	live                      *liveHub
@@ -117,6 +122,9 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 		resetSender:             options.PasswordReset,
 		guestAuthEnabled:        options.GuestAuthEnabled,
 		emailVerificationSender: options.VerifyEmail,
+		exportGameData:           options.ExportGameData,
+		purgeGameData:            options.PurgeGameData,
+		accountExports:           make(chan struct{}, 2),
 		udpAuthority:            options.UDPAuthority,
 		operatorMFA:             options.OperatorMFA,
 		live:                    newLiveHub(),
@@ -166,6 +174,7 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 	api.registerAccountRoutes()
 	api.registerGuestRoutes()
 	api.registerEmailVerificationRoutes()
+	api.registerAccountDataRoutes()
 	api.Protect("POST /v1/events", api.submitPlatformEvent)
 	api.registerPasswordResetRoutes()
 	api.registerUDPCredentialRoutes()

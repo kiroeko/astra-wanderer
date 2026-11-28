@@ -29,3 +29,19 @@ SDK 的 `LoginGuestAsync` 可以在另一宿主用原密钥登录。相同密钥
 三个接口都要求当前玩家会话。每个地址的发送间隔为一分钟，验证码有效期为 20 分钟，同一账号只接受最新的一条。发件节点和确认节点可以不同。确认成功后，在验证码有效期内可以安全重试并保留首次确认时间。邮箱地址改变时旧验证码和旧确认状态立即失效。验证码和游客凭据都以摘要存储。
 
 运营账号详情对具有 `accounts.identity` 的人员展示邮箱及验证状态。游客状态可在运营账号列表查看。邮箱投递使用测试发送器验证收件人和验证码，真实 SMTP 中继由部署配置提供。[双宿主游客验收](../../server/platform/backend/guest_auth_postgres_test.go) · [跨宿主验证邮件](../../server/platform/backend/email_verification_postgres_test.go) · [Windows C# 联测](../../server/scripts/postgres_scenarios.py)
+
+## 自助导出与删除
+
+导出与删除需要玩家自己的游戏会话，并再次核对当前密码或游客密钥。请求 JSON 只传 `password`、`guest_key` 中与当前账号类型匹配的一项。
+
+| 请求 | C# SDK | 结果 |
+| --- | --- | --- |
+| `POST /v1/accounts/me/export` | `ExportAccountDataAsync` / `ExportGuestAccountDataAsync` | 下载 `astra-account-v1.json`，其 `format_version` 为 1。 |
+| `DELETE /v1/accounts/me` | `DeleteAccountAsync` / `DeleteGuestAccountAsync` | 另外提交本人账号 ID `confirm_account_id` 和 `deletion_key`。HTTP 202 表示已接单，状态为 `pending`。 |
+| `GET /v1/account-deletions/current` | `AccountDeletionAsync` | 通过 `Authorization: Bearer <deletion_key>` 查询。返回 `pending` 或 `complete`、请求时间和完成时间。回执键未知或结案已满 30 天时返回 404。 |
+
+导出从一次 PostgreSQL 只读快照读取本人资料、角色与存档、对象、资产、成绩、社交关系、自己发出的消息和个人通知。字段按白名单选取，登录密钥、渠道收据原文、运营备注与别人发来的私聊正文不在归档内。玩法可在同一快照附加 `game_data`，目前有个人探索掉落、自己的农场操作与自有农场的作物状态。快照超过数据预算时返回 `413 account_export_too_large`，没有部分下载。[平台归档格式](../../server/platform/backend/account_export.go) · [玩法归档格式](../../server/game/account_data.go)
+
+提交前用 `CreateAccountDeletionKey()` 生成并保存随机回执键。服务端仅保留摘要。若提交后连接中断，可先用这把键确认是否已接单。需要持续展示进度时，每两秒查询一次。请求提交的同一事务会撤销所有 HTTP 会话、刷新令牌、登录绑定与密码重置凭据。后台宿主接手断开房间连接、撤回房间席位和关闭该账号自有的房间，然后删除活跃数据库中的账号、角色、存档及关联资料。宿主中断后其他节点可以继续处理。[后台接手与回执过期回归](../../server/platform/backend/account_deletion_worker_postgres_test.go)
+
+队伍与公会有其他成员时会移交所有权。其他玩家自己的聊天和已发资产保留，同一次战斗的延迟发奖也仍可为其他玩家完成。保留去重所需的订单记录、摘要、已删除角色的标识和部分运营审计记录。旧备份和历史房间录制按各自的保留流程管理。[数据库回归](../../server/platform/backend/account_delete_store_postgres_test.go) · [Windows 双宿主 GNS 联测](../../client/network/Astra.Network.Tests/AccountDataChecks.cs)

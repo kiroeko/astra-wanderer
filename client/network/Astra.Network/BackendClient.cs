@@ -132,13 +132,13 @@ public sealed partial class BackendClient : IDisposable
     public void Dispose() => _http.Dispose();
 
     private async Task<T> AuthorizedAsync<T>(HttpMethod method, string path, object? body, CancellationToken stop,
-        string? idempotencyKey = null, bool endSession = false)
+        string? idempotencyKey = null, bool endSession = false, HttpCompletionOption completion = HttpCompletionOption.ResponseContentRead)
     {
         await _sessionLock.WaitAsync(stop);
         try
         {
             var session = await ActiveSessionAsync(stop);
-            var result = await SendAsync<T>(method, path, body, session.AccessToken, stop, idempotencyKey);
+            var result = await SendAsync<T>(method, path, body, session.AccessToken, stop, idempotencyKey, completion);
             if (endSession)
                 Session = null;
             return result;
@@ -161,7 +161,7 @@ public sealed partial class BackendClient : IDisposable
     }
 
     private async Task<T> SendAsync<T>(HttpMethod method, string path, object? body, string? token, CancellationToken stop,
-        string? idempotencyKey = null)
+        string? idempotencyKey = null, HttpCompletionOption completion = HttpCompletionOption.ResponseContentRead)
     {
         using var request = new HttpRequestMessage(method, path);
         if (body is not null)
@@ -170,7 +170,7 @@ public sealed partial class BackendClient : IDisposable
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         if (idempotencyKey is not null)
             request.Headers.Add("Idempotency-Key", idempotencyKey);
-        using var response = await _http.SendAsync(request, stop);
+        using var response = await _http.SendAsync(request, completion, stop);
         if (response.StatusCode == HttpStatusCode.NoContent)
             return default!;
         await EnsureSuccessAsync(response, stop);

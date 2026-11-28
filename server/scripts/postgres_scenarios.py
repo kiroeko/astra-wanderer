@@ -124,20 +124,35 @@ def check_cluster(directory: Path, native: Path, env: dict[str, str], godot: Pat
     with game_host(exe, native, directory, env, "check-lobby", config=config, expose_process=True) as (lobby, lobby_process):
         with game_host(exe, native, directory, env, "check-arena", config=worker_config, expose_process=True) as (worker, worker_process):
             subprocess.run(["dotnet", env["ASTRA_CLIENT_TEST_DLL"], "backend", lobby, worker], check=True, timeout=30)
+            # Wait for closed connections to clear from the next lease sample.
+            # The expedition scenario checks the local tie-break on idle hosts.
+            operator = request(lobby, "/v1/admin/sessions", {"identifier": operator_username,
+                                                              "password": operator_password})["access_token"]
+            deadline = time.monotonic() + 8
+            while time.monotonic() < deadline:
+                hosts = request(lobby, "/v1/admin/host/placement", token=operator)["hosts"]
+                if len(hosts) == 2 and all(not host["rooms"] and not host["connections"] for host in hosts):
+                    break
+                time.sleep(0.15)
+            else:
+                raise RuntimeError("both hosts must return to an idle placement sample before the expedition")
             subprocess.run(["dotnet", env["ASTRA_CLIENT_TEST_DLL"], "exploration", lobby, worker], check=True, timeout=45)
             subprocess.run(["dotnet", env["ASTRA_CLIENT_TEST_DLL"], "live", lobby, worker], check=True, timeout=28)
             check_storage(lobby, worker)
             if godot is not None and not certified:
                 check_godot(godot, lobby, native, env, operator_username, operator_password, database_now)
-            check_host_config(lobby, worker, operator_username, operator_password, wait_stages["arena"], (
+            check_host_config(lobby, worker, operator, wait_stages["arena"], (
                 str(config), str(worker_config), str(native), cluster_key, explicit_database["password"], explicit_database["name"],
             ))
-            check_host_resources(lobby, operator_username, operator_password, lobby_process.pid, worker_process.pid)
-            check_operator_routing(lobby, worker, operator_username, operator_password, postgres)
+            check_host_resources(lobby, operator, lobby_process.pid, worker_process.pid)
+            check_operator_routing(lobby, worker, operator, postgres)
     guest_config = host_config(directory, "guest-auth.json", guest_auth_enabled=True)
     with game_host(exe, native, directory, env, "guest-entry", config=guest_config) as lobby:
         with game_host(exe, native, directory, env, "guest-worker", config=guest_config) as worker:
             subprocess.run(["dotnet", env["ASTRA_CLIENT_TEST_DLL"], "guest-account", lobby, worker], check=True, timeout=30)
+    with game_host(exe, native, directory, env, "data-entry", config=guest_config) as lobby:
+        with game_host(exe, native, directory, env, "data-worker", config=guest_config) as worker:
+            subprocess.run(["dotnet", env["ASTRA_CLIENT_TEST_DLL"], "account-data", lobby, worker], check=True, timeout=45)
     check_gameplay_rules(exe, native, directory, env)
     check_queue_recovery(exe, native, directory, env)
     check_match_confirmation(exe, native, directory, env)
@@ -456,9 +471,8 @@ def check_godot(executable: Path, origin: str, native: Path, env: dict[str, str]
     print(summary)
 
 
-def check_host_config(lobby: str, worker: str, username: str, password: str, wait_stages: list,
+def check_host_config(lobby: str, worker: str, token: str, wait_stages: list,
                       secrets_to_exclude: tuple[str, ...]) -> None:
-    token = request(lobby, "/v1/admin/sessions", {"identifier": username, "password": password})["access_token"]
     path = "/v1/admin/host/config"
     targets = [("", lobby, "check-lobby", 64, 1, 0), ("?node=check-arena", worker, "check-arena", 72, 6, 15)]
     for suffix, origin, node, max_rooms, record_interval, projection_interval in targets:
@@ -480,8 +494,7 @@ def check_host_config(lobby: str, worker: str, username: str, password: str, wai
     print("Effective startup configuration, remote host overrides and secret exclusion verified.")
 
 
-def check_host_resources(lobby: str, username: str, password: str, lobby_pid: int, worker_pid: int) -> None:
-    token = request(lobby, "/v1/admin/sessions", {"identifier": username, "password": password})["access_token"]
+def check_host_resources(lobby: str, token: str, lobby_pid: int, worker_pid: int) -> None:
     path = "/v1/admin/host/resources"
     nodes = request(lobby, path + "/nodes", token=token)
     if {node["id"] for node in nodes} != {"check-lobby", "check-arena"}:
@@ -507,11 +520,8 @@ def check_host_resources(lobby: str, username: str, password: str, lobby_pid: in
     print("Resources and metrics reported the actual PID, CPU and resident memory of each host.")
 
 
-def check_operator_routing(lobby: str, worker: str, username: str, password: str, postgres) -> None:
-    login = Request(lobby + "/v1/admin/sessions", data=json.dumps({"identifier": username, "password": password}).encode(),
-                    headers={"Content-Type": "application/json"})
-    with urlopen(login, timeout=5) as response:
-        headers = {"Authorization": "Bearer " + json.load(response)["access_token"]}
+def check_operator_routing(lobby: str, worker: str, token: str, postgres) -> None:
+    headers = {"Authorization": "Bearer " + token}
     nodes = Request(lobby + "/v1/admin/nodes", headers=headers)
     with urlopen(nodes, timeout=5) as response:
         if {host["id"] for host in json.load(response)} != {"check-lobby", "check-arena"}:
@@ -525,28 +535,28 @@ def check_operator_routing(lobby: str, worker: str, username: str, password: str
         samples = response.read()
         if not samples.startswith(b"astra_accounts ") or b"# TYPE astra_room_tick_duration_seconds histogram\n" not in samples:
             raise RuntimeError("the host did not return Prometheus metrics")
-    check_operator_assets(lobby, worker, headers["Authorization"].removeprefix("Bearer "))
+    check_operator_assets(lobby, worker, token)
     from postgres_operator_storage import check_operator_storage
-    check_operator_storage(lobby, worker, headers["Authorization"].removeprefix("Bearer "),
+    check_operator_storage(lobby, worker, token,
                            request=request, expect_http=expect_http, create_player=create_player)
-    check_operator_configs(lobby, worker, headers["Authorization"].removeprefix("Bearer "), postgres.now)
+    check_operator_configs(lobby, worker, token, postgres.now)
     from postgres_operator_rankings import check_operator_rankings
-    check_operator_rankings(lobby, worker, headers["Authorization"].removeprefix("Bearer "), postgres,
+    check_operator_rankings(lobby, worker, token, postgres,
                             request=request, expect_http=expect_http, create_player=create_player)
     from postgres_operator_chat import check_operator_chat
-    check_operator_chat(lobby, worker, headers["Authorization"].removeprefix("Bearer "),
+    check_operator_chat(lobby, worker, token,
                         request=request, expect_http=expect_http, create_player=create_player)
     players = check_guilds(lobby, worker)
     from postgres_operator_guilds import check_operator_guilds
-    check_operator_guilds(lobby, worker, headers["Authorization"].removeprefix("Bearer "), players,
+    check_operator_guilds(lobby, worker, token, players,
                           request=request, expect_http=expect_http)
     from postgres_guild_applications import check_guild_applications
-    check_guild_applications(lobby, worker, headers["Authorization"].removeprefix("Bearer "), players,
+    check_guild_applications(lobby, worker, token, players,
                              request=request, expect_http=expect_http)
     from postgres_guild_moderation import check_guild_moderation
-    check_guild_moderation(lobby, worker, headers["Authorization"].removeprefix("Bearer "), players,
+    check_guild_moderation(lobby, worker, token, players,
                            request=request, expect_http=expect_http)
-    check_operator_notes(lobby, worker, headers["Authorization"].removeprefix("Bearer "), players[0])
+    check_operator_notes(lobby, worker, token, players[0])
     check_party_management(lobby, worker, players)
     drain = Request(lobby + "/v1/admin/node/drain?node=check-arena", headers=headers, method="POST")
     with urlopen(drain, timeout=5) as response:

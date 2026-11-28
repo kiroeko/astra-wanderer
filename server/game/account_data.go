@@ -1,0 +1,148 @@
+package game
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/game/farm"
+	"github.com/kiroeko/astra-wanderer/server/platform/backend"
+)
+
+type accountGameExport struct {
+	ExplorationDrops json.RawMessage    `json:"exploration_drops"`
+	FarmActions      json.RawMessage    `json:"farm_actions"`
+	FarmWorld        *accountFarmExport `json:"farm_world,omitempty"`
+}
+
+type accountFarmExport struct {
+	ID       string                     `json:"id"`
+	Revision string                     `json:"revision"`
+	Plots    map[string]accountFarmCrop `json:"plots"`
+}
+
+type accountFarmCrop struct {
+	Planter string    `json:"planter,omitempty"`
+	ReadyAt time.Time `json:"ready_at"`
+}
+
+// ExportAccountData is the game's projection of one account within the
+// platform's export transaction.
+func ExportAccountData(ctx context.Context, tx *sql.Tx, account string) (json.RawMessage, error) {
+	var archive accountGameExport
+	rows, bytes := 100_000, 32<<20
+	var err error
+	archive.ExplorationDrops, err = exportGameRows(ctx, tx, account, &rows, &bytes, `SELECT
+		d.id, d.room_id, d.map_key, d.character_id, d.position_x, d.position_z, d.item_key,
+		d.quantity, d.experience, d.expires_at, d.claimed_at
+		FROM characters c JOIN exploration_drops d ON d.character_id = c.id
+		WHERE c.account_id = $1 ORDER BY d.id`)
+	if err != nil {
+		return nil, fmt.Errorf("export exploration drops: %w", err)
+	}
+	archive.FarmActions, err = exportGameRows(ctx, tx, account, &rows, &bytes, `SELECT
+		a.id, a.world_id, a.character_id, a.operation, a.plot, a.revision::text AS revision, a.delivered_at
+		FROM characters c JOIN farm_actions a ON a.character_id = c.id
+		WHERE c.account_id = $1 ORDER BY a.id`)
+	if err != nil {
+		return nil, fmt.Errorf("export farm actions: %w", err)
+	}
+	archive.FarmWorld, err = exportOwnedFarm(ctx, tx, account)
+	if err != nil {
+		return nil, fmt.Errorf("export farm world: %w", err)
+	}
+	return json.Marshal(archive)
+}
+
+func exportGameRows(ctx context.Context, tx *sql.Tx, account string, remainingRows, remainingBytes *int,
+	query string) (json.RawMessage, error) {
+	var count int
+	var payload []byte
+	err := tx.QueryRowContext(ctx, `SELECT entry_count,
+		CASE WHEN entry_count <= $2 AND octet_length(data::text) <= $3 THEN data END
+		FROM (SELECT count(*) AS entry_count, COALESCE(json_agg(entry), '[]'::json) AS data
+			FROM (`+query+` LIMIT $2::bigint + 1) entry) encoded`,
+		account, *remainingRows, *remainingBytes).Scan(&count, &payload)
+	if err != nil {
+		return nil, err
+	}
+	if payload == nil {
+		return nil, backend.ErrAccountExportTooLarge
+	}
+	*remainingRows -= count
+	*remainingBytes -= len(payload)
+	return payload, nil
+}
+
+func exportOwnedFarm(ctx context.Context, tx *sql.Tx, account string) (*accountFarmExport, error) {
+	var world accountFarmExport
+	var raw []byte
+	err := tx.QueryRowContext(ctx, `SELECT id, revision::text, state_data FROM world_states
+		WHERE owner_id = $1 AND mode_key = $2`, account, farm.Mode).Scan(&world.ID, &world.Revision, &raw)
+	if backend.IsMissing(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	state, err := farm.Load(raw)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT id FROM characters WHERE account_id = $1`, account)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	owned := make(map[string]struct{})
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		owned[id] = struct{}{}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	world.Plots = make(map[string]accountFarmCrop, len(state.Plots))
+	for plot, crop := range state.Plots {
+		entry := accountFarmCrop{ReadyAt: crop.ReadyAt.UTC()}
+		if _, ok := owned[crop.Planter]; ok {
+			entry.Planter = crop.Planter
+		}
+		world.Plots[plot] = entry
+	}
+	return &world, nil
+}
+
+// PurgeAccountData removes the account's crops from other players' farms
+// before the platform deletes its characters and owned worlds.
+func PurgeAccountData(ctx context.Context, tx *sql.Tx, account string) error {
+	// Planting records are created in the same transaction as the plots.
+	// The platform already holds the departing character locks, fencing new
+	// plantings. Recheck ownership in locked worlds because other players
+	// can still update their farms while the deletion runs.
+	_, err := tx.ExecContext(ctx, `WITH departing AS MATERIALIZED (
+		SELECT id FROM characters WHERE account_id = $1
+	), affected AS (
+		SELECT DISTINCT a.world_id FROM departing c
+		JOIN farm_actions a ON a.character_id = c.id
+		JOIN world_states w ON w.id = a.world_id
+		WHERE a.operation = 'plant' AND w.mode_key = $2 AND w.owner_id <> $1
+			AND w.state_data->'plots'->a.plot->>'planter' = c.id
+	), locked AS MATERIALIZED (
+		SELECT w.id, w.state_data FROM world_states w JOIN affected a ON a.world_id = w.id
+		ORDER BY w.id FOR UPDATE OF w
+	), removed AS (
+		SELECT w.id, array_agg(p.plot) AS plot_keys FROM locked w
+		CROSS JOIN LATERAL jsonb_each(w.state_data->'plots') AS p(plot, crop)
+		JOIN departing c ON c.id = p.crop->>'planter'
+		GROUP BY w.id
+	)
+	UPDATE world_states w SET state_data = jsonb_set(w.state_data, '{plots}', (w.state_data->'plots') - r.plot_keys),
+		revision = w.revision + 1 FROM removed r WHERE w.id = r.id`, account, farm.Mode)
+	return err
+}
