@@ -59,6 +59,7 @@ type seat struct {
 	peer         *peer
 	expires      Tick
 	welcomed     bool
+	baselineTick Tick
 	move         Direction
 	moveTick     Tick
 	moveSequence uint64
@@ -88,6 +89,9 @@ type Room struct {
 	maxNS         atomic.Uint64
 	late          atomic.Uint64
 	dropped       atomic.Uint64
+	pongReplies   atomic.Uint64
+	viewSamples   atomic.Uint64
+	viewFallbacks atomic.Uint64
 
 	requireReservations bool // Set before the server starts the room.
 	control             chan func(*TickInput)
@@ -148,6 +152,10 @@ func (r *Room) State() (Tick, []ActorState) {
 
 func (r *Room) HistoricalActor(tick Tick, id ActorID) (ActorState, Tick, bool) {
 	return r.latest.ActorAt(tick, id)
+}
+
+func (r *Room) HistoricalRecord(tick Tick, collection, id string) (RoomRecord, Tick, bool) {
+	return r.latest.RecordAt(tick, collection, id)
 }
 
 // Err reports a room failure independently of the other rooms.
@@ -227,13 +235,17 @@ type RoomMetrics struct {
 	DroppedInputs  uint64  `json:"dropped_inputs"`
 	InputQueue     int     `json:"input_queue"`
 	ControlQueue   int     `json:"control_queue"`
+	PongReplies    uint64  `json:"pong_replies"`
+	ViewSamples    uint64  `json:"view_samples"`
+	ViewFallbacks  uint64  `json:"view_fallbacks"`
 }
 
 func (r *Room) Metrics() RoomMetrics {
 	tick := r.steps.Load()
 	return RoomMetrics{Tick: tick, MeanStepMillis: float64(r.stepNS.Load()) / float64(max(tick, 1)) / 1e6,
 		PeakStepMillis: float64(r.maxNS.Load()) / 1e6, SlowSteps: r.late.Load(), DroppedInputs: r.dropped.Load(),
-		InputQueue: len(r.inbox), ControlQueue: len(r.control)}
+		InputQueue: len(r.inbox), ControlQueue: len(r.control), PongReplies: r.pongReplies.Load(),
+		ViewSamples: r.viewSamples.Load(), ViewFallbacks: r.viewFallbacks.Load()}
 }
 
 func (r *Room) recordStep(duration, budget time.Duration) {
@@ -439,6 +451,7 @@ func (r *Room) accept(s *seat, packet *wire.Packet, input *TickInput) {
 				Epoch: r.epoch, Nonce: ping.Nonce, ServerTick: uint64(r.tick),
 			}}})
 			s.peer.pong.Store(&datagram{data: data})
+			r.pongReplies.Add(1)
 		}
 	}
 }
@@ -475,11 +488,34 @@ func (r *Room) acceptAction(s *seat, action *wire.Action, input *TickInput) {
 	case issued < input.Tick && input.Tick-issued > Tick(r.config.MaxActionAgeTicks):
 		r.resolve(s, seq, input.Tick, wire.ResultCode_RESULT_CODE_EXPIRED)
 	default:
+		viewTick, view := r.resolveActionView(s, action)
+		if view != nil {
+			r.viewSamples.Add(1)
+		} else if action.View != nil {
+			r.viewFallbacks.Add(1)
+		}
 		input.Commands = append(input.Commands, Command{
 			Actor: s.id, Sequence: seq, Kind: action.Kind,
-			ViewTick: r.latest.viewTick(Tick(action.ViewTick)), Payload: action.Payload,
+			ViewTick: viewTick, View: view, Payload: action.Payload,
 		})
 	}
+}
+
+func (r *Room) resolveActionView(s *seat, action *wire.Action) (Tick, *RenderView) {
+	if action.View == nil {
+		return r.latest.viewTick(Tick(action.ViewTick)), nil
+	}
+	view := &RenderView{Tick(action.View.FromTick), Tick(action.View.ToTick), action.View.Fraction}
+	if !view.valid() || view.FromTick < s.baselineTick || view.ToTick > r.tick ||
+		r.tick-view.FromTick > Tick(r.config.RewindTicks) {
+		return r.tick, nil
+	}
+	interval := Tick(r.config.SnapshotIntervalTicks)
+	if (view.FromTick != s.baselineTick && view.FromTick%interval != 0) ||
+		(view.ToTick != s.baselineTick && view.ToTick%interval != 0) {
+		return r.tick, nil
+	}
+	return view.FromTick, view
 }
 
 func (r *Room) resolve(s *seat, seq uint64, tick Tick, code wire.ResultCode) {
@@ -535,6 +571,7 @@ func (r *Room) publish(ids []ActorID, frame Frame) {
 				LastActionSequence: s.actionSeq, MaxPendingActions: uint32(r.config.PeerInboxSize - 1), Baseline: snapshot, Records: records,
 			}}}))
 			s.welcomed = true
+			s.baselineTick = r.tick
 			s.peer.joined.Store(true)
 			continue
 		}

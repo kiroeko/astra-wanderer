@@ -75,6 +75,7 @@ type Command struct {
 	Kind     uint32
 	ViewTick Tick
 	Payload  []byte
+	View     *RenderView `json:",omitempty"`
 }
 
 // TickInput lists departures, admissions, held movement and one-shot commands.
@@ -107,6 +108,13 @@ type Frame struct {
 // Requests are clamped to available history. The return tick identifies the sample used.
 type History interface {
 	ActorAt(tick Tick, actor ActorID) (state ActorState, sampledTick Tick, found bool)
+}
+
+// RecordHistory extends the room and replay history to named gameplay data.
+// RecordAt returns a private copy and reports the tick sampled after clamping.
+type RecordHistory interface {
+	History
+	RecordAt(tick Tick, collection, id string) (record RoomRecord, sampledTick Tick, found bool)
 }
 
 // World belongs to one room. Step uses only its state, the tick input and the
@@ -143,7 +151,7 @@ type RoomConfig struct {
 func DefaultRoomConfig() RoomConfig {
 	return RoomConfig{
 		TicksPerSecond: 60, MoveIntervalTicks: 2, SnapshotIntervalTicks: 3,
-		MoveTimeoutTicks: 12, ResumeTicks: 900, RewindTicks: 12,
+		MoveTimeoutTicks: 12, ResumeTicks: 900, RewindTicks: 18,
 		MaxActionAgeTicks: 60, MaxActionLeadTicks: 12,
 		MaxPlayers: 8, MaxActors: 64, MaxEventsPerTick: 64,
 		InboxSize: 512, PeerInboxSize: 32, ReliableQueueSize: 128, ResultHistorySize: 128,

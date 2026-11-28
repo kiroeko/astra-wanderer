@@ -15,6 +15,8 @@ public sealed class GameClient : IDisposable
     private readonly bool _nativeMovement;
     private readonly MovementPredictor _movement;
     private readonly RemoteTimeline _remote;
+    private readonly HeartbeatProbes _probes;
+    private readonly SnapshotTiming _snapshotTiming;
     private readonly List<PendingAction> _pending = [];
     private readonly List<ActionReceipt> _results = [];
     private readonly List<WorldNotice> _events = [];
@@ -39,10 +41,9 @@ public sealed class GameClient : IDisposable
     private ulong _actionSequence;
     private ulong _nextMoveTick;
     private ulong _pingId;
-    private ulong _waitingPing;
-    private double _pingSent;
     private double _nextPing;
     private double _lastUpdate;
+    private double _lastRoomActivity;
     private bool _disposed;
 
     public GameClient(ClientOptions? options = null, Func<ActorState, MoveDirection, Position>? movement = null)
@@ -54,6 +55,8 @@ public sealed class GameClient : IDisposable
             ? NativeTransport.MapMovement(map)
             : NativeTransport.StepMove));
         _remote = new RemoteTimeline(_options.SnapshotHistorySize, _options.ExtrapolationTicks);
+        _probes = new HeartbeatProbes(_options.ProbeTimeout);
+        _snapshotTiming = new SnapshotTiming(_options);
         Records = new ReadOnlyDictionary<RoomRecordKey, ReadOnlyMemory<byte>>(_records);
     }
 
@@ -70,6 +73,12 @@ public sealed class GameClient : IDisposable
     public double RemoteRenderTick => _remote.RenderTick;
     public double RoundTripMilliseconds => 1_000 * (_clock?.RttSeconds ?? 0);
     public double JitterMilliseconds => 1_000 * (_clock?.JitterSeconds ?? 0);
+    public double SnapshotJitterMilliseconds => 1_000 * _snapshotTiming.JitterSeconds;
+    public double EffectiveInterpolationMilliseconds => 1_000 * _snapshotTiming.DelaySeconds;
+    public ProbeStatistics Probes => _probes.Statistics;
+    public TimeSpan? LastPongAge => _probes.LastReceived is { } received
+        ? TimeSpan.FromSeconds(_time.Elapsed.TotalSeconds - received) : null;
+    public bool RoomTimedOut { get; private set; }
     public ulong Corrections => _movement.CorrectionCount;
     public ulong ReplayedTicks => _movement.ReplayedTicks;
     public int PendingActions => _pending.Count;
@@ -80,6 +89,10 @@ public sealed class GameClient : IDisposable
     public IReadOnlyDictionary<RoomRecordKey, ReadOnlyMemory<byte>> Records { get; }
     public ulong RecordsTick { get; private set; }
     public event System.Action<ActionPrediction>? PredictionChanged;
+    /// <summary>Reports each new predicted tick during Update.</summary>
+    public event System.Action<PredictionStep>? PredictionStepped;
+    /// <summary>Reports an applied baseline, snapshot or record patch during Update.</summary>
+    public event System.Action<AuthorityUpdate>? AuthorityUpdated;
 
     /// <summary>Bind the Windows DLL by path before the first connection.</summary>
     public static void LoadNativeLibrary(string path) => NativeTransport.LoadLibrary(path);
@@ -123,7 +136,9 @@ public sealed class GameClient : IDisposable
         Disconnect();
         _clock = null;
         _rate = 0;
-        _waitingPing = 0;
+        _probes.Reset();
+        _snapshotTiming.Reset(1, 0, _time.Elapsed.TotalSeconds);
+        RoomTimedOut = false;
         _joinPacket = new Packet
         {
             Join = new Join { Version = ProtocolVersion, Room = _room, Ticket = ticket, ResumeToken = _token },
@@ -174,6 +189,7 @@ public sealed class GameClient : IDisposable
             IssuedTick = Math.Max(LatestTick, _movement.Tick) + 1,
             ViewTick = (ulong)_remote.RenderTick,
             Payload = ByteString.CopyFrom(payload),
+            View = _remote.CaptureView(),
         };
         var pending = new PendingAction(sequence, kind, predicted, new Packet { Action = action }.ToByteArray());
         _pending.Add(pending);
@@ -213,7 +229,17 @@ public sealed class GameClient : IDisposable
             if (State == ClientState.Joining && _joinPacket is not null && transport.Send(_joinPacket, reliable: true))
                 _joinPacket = null;
             if (State == ClientState.Active)
-                UpdateActive(transport, direction.Normalized, now);
+            {
+                _probes.Expire(now);
+                if (_options.RoomIdleTimeout != TimeSpan.Zero && now - _lastRoomActivity >= _options.RoomIdleTimeout.TotalSeconds)
+                {
+                    RoomTimedOut = true;
+                    Error = "No authoritative room traffic within the application timeout.";
+                    Disconnect();
+                }
+                else
+                    UpdateActive(transport, direction.Normalized, now, delta);
+            }
             else if ((State == ClientState.Connecting || State == ClientState.Joining) && now >= _joinDeadline)
                 Fail("Join timed out.");
         }
@@ -279,24 +305,32 @@ public sealed class GameClient : IDisposable
                 if (!frame.TryActor(ActorId, out var local))
                     throw new InvalidDataException("Local actor missing from snapshot.");
                 _latest = frame;
+                _lastRoomActivity = now;
                 LastMoveAcknowledged = snapshot.LastMoveSequence;
                 _clock!.Observe(frame.Tick, now);
+                _snapshotTiming.Observe(frame.Tick, now);
                 _movement.Reconcile(frame.Tick, local);
+                AuthorityUpdated?.Invoke(new(frame.Tick, AuthorityStream.Snapshot, false));
             }
         }
-        if (packet.Pong is { } pong && pong.Epoch == _epoch && pong.Nonce == _waitingPing &&
-            _waitingPing != 0 && pong.ServerTick >= _baselineTick && pong.ServerTick < (1UL << 52))
+        if (packet.Pong is { } pong && pong.Epoch == _epoch && pong.ServerTick >= _baselineTick && pong.ServerTick < (1UL << 52) &&
+            _probes.Acknowledge(pong.Nonce, now, out var sent))
         {
-            _clock!.Pong(pong.ServerTick, _pingSent, now);
-            _waitingPing = 0;
+            _clock!.Pong(pong.ServerTick, sent, now);
+            _lastRoomActivity = now;
         }
-        if (packet.Result is { } result && result.Epoch == _epoch)
-            ReceiveResult(result);
+        if (packet.Result is { } result && result.Epoch == _epoch && ReceiveResult(result))
+            _lastRoomActivity = now;
         if (packet.Records is { } records && records.Epoch == _epoch && records.Tick > RecordsTick)
+        {
             ApplyRecords(records.Tick, records.Upserts, records.Removed);
+            _lastRoomActivity = now;
+            AuthorityUpdated?.Invoke(new(records.Tick, AuthorityStream.Records, false));
+        }
         if (packet.Events is { } events && events.Epoch == _epoch && events.Tick > _eventTick)
         {
             _eventTick = events.Tick;
+            _lastRoomActivity = now;
             for (var i = 0; i < events.Items.Count; i++)
             {
                 var item = events.Items[i];
@@ -336,12 +370,16 @@ public sealed class GameClient : IDisposable
         _actionSequence = Math.Max(_actionSequence, welcome.LastActionSequence);
         _nextMoveTick = frame.Tick;
         _nextPing = now;
+        _lastRoomActivity = now;
         _clock = new ServerClock(_rate, welcome.SnapshotIntervalTicks, frame.Tick, now);
+        _snapshotTiming.Reset(_rate, frame.Tick, now);
         _movement.Reset(frame.Tick, local);
         _remote.Reset(frame);
         foreach (var pending in _pending)
             pending.Sent = false;
         State = ClientState.Active;
+        AuthorityUpdated?.Invoke(new(frame.Tick, AuthorityStream.Snapshot, true));
+        AuthorityUpdated?.Invoke(new(frame.Tick, AuthorityStream.Records, true));
     }
 
     private void ApplyRecords(ulong tick, IList<StateRecord> upserts, IList<Wire.RecordKey> removed)
@@ -392,11 +430,11 @@ public sealed class GameClient : IDisposable
         return true;
     }
 
-    private void ReceiveResult(ActionResult result)
+    private bool ReceiveResult(ActionResult result)
     {
         var index = _pending.FindIndex(p => p.Sequence == result.Sequence);
         if (index < 0)
-            return;
+            return false;
         if (result.Code is ResultCode.Unspecified or ResultCode.OutOfOrder)
             throw new InvalidDataException($"Server rejected action sequence {result.Sequence}.");
         _results.Add(new ActionReceipt(result.Sequence, result.Tick, result.Code));
@@ -408,19 +446,21 @@ public sealed class GameClient : IDisposable
             ResultCode.AlreadyProcessed => PredictionStatus.Uncertain,
             _ => PredictionStatus.Rejected,
         });
+        return true;
     }
 
-    private void UpdateActive(NativeTransport transport, MoveDirection direction, double now)
+    private void UpdateActive(NativeTransport transport, MoveDirection direction, double now, double delta)
     {
         var clock = _clock!;
         var estimate = clock.Estimate(now);
         var targetTick = (ulong)Math.Floor(estimate) + _predictionLead;
         for (var i = 0; i < 8 && _movement.Tick < targetTick; i++)
+        {
             _movement.Step(direction);
-        var buffer = _options.InterpolationDelay.TotalSeconds;
-        if (_options.AdaptInterpolationToJitter)
-            buffer += Math.Min(0.1, 2 * clock.JitterSeconds);
-        _remote.Advance(estimate - buffer * _rate);
+            PredictionStepped?.Invoke(new(_movement.Tick, direction));
+        }
+        _snapshotTiming.Advance(delta, clock.JitterSeconds);
+        _remote.Advance(estimate - _snapshotTiming.DelaySeconds * _rate);
 
         foreach (var pending in _pending)
         {
@@ -441,11 +481,10 @@ public sealed class GameClient : IDisposable
         if (now >= _nextPing)
         {
             var ping = new Ping { Epoch = _epoch, Nonce = ++_pingId };
+            if (ping.Nonce == 0)
+                ping.Nonce = ++_pingId;
             if (transport.Send(new Packet { Ping = ping }.ToByteArray(), reliable: false))
-            {
-                _waitingPing = ping.Nonce;
-                _pingSent = now;
-            }
+                _probes.Sent(ping.Nonce, now);
             _nextPing = now + _options.PingInterval.TotalSeconds;
         }
     }

@@ -2,6 +2,7 @@ package netcode
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -64,52 +65,87 @@ func frameDigest(frame Frame) string {
 	return hex.EncodeToString(sum[:])
 }
 
+type ReplayReport struct {
+	LastTick Tick
+	Complete bool
+}
+
+// ReplayDivergence identifies the first output that differs from the recording.
+type ReplayDivergence struct {
+	Tick     Tick
+	Expected string
+	Actual   string
+}
+
+func (d *ReplayDivergence) Error() string {
+	return fmt.Sprintf("world differs from recording at tick %d: expected %s, got %s", d.Tick, d.Expected, d.Actual)
+}
+
 // Replay rebuilds the world from tick zero, checks every recorded output and
 // requires a complete recording. An observer may read each frame during its
 // call. Its slices are owned by Replay and must not be modified.
-func Replay(stream io.Reader, factory WorldFactory, observe func(Tick, Frame) error) (tick Tick, err error) {
+func Replay(stream io.Reader, factory WorldFactory, observe func(Tick, Frame) error) (Tick, error) {
+	report, err := replay(stream, factory, observe, false)
+	return report.LastTick, err
+}
+
+// ReplayPrefix also accepts a missing footer or a partially written last line.
+// Complete is true only when the footer was verified. A gap, corrupt record or
+// simulation divergence remains an error and LastTick is the verified boundary.
+func ReplayPrefix(stream io.Reader, factory WorldFactory, observe func(Tick, Frame) error) (ReplayReport, error) {
+	return replay(stream, factory, observe, true)
+}
+
+func replay(stream io.Reader, factory WorldFactory, observe func(Tick, Frame) error, allowPrefix bool) (report ReplayReport, err error) {
 	scanner := bufio.NewScanner(stream)
 	scanner.Buffer(make([]byte, 4096), 8<<20)
+	scanner.Split(splitJournalLine)
 	var header journalHeader
 	if !scanner.Scan() {
-		return 0, errors.Join(errors.New("missing replay header"), scanner.Err())
+		return report, errors.Join(errors.New("missing replay header"), scanner.Err())
 	}
 	if err := json.Unmarshal(scanner.Bytes(), &header); err != nil {
-		return 0, fmt.Errorf("read replay header: %w", err)
+		return report, fmt.Errorf("read replay header: %w", err)
 	}
 	if header.Version != ProtocolVersion {
-		return 0, errors.New("unsupported replay version")
+		return report, errors.New("unsupported replay version")
 	}
 	if err := header.Config.validate(); err != nil {
-		return 0, err
+		return report, err
 	}
 	world, initial, err := prepareWorld(header.Config, header.Initial, factory)
 	if err != nil {
-		return 0, err
+		return report, err
 	}
 	defer func() { err = errors.Join(err, world.Close()) }()
-	if header.Digest != frameDigest(initial) {
-		return 0, errors.New("world differs from recording at tick 0")
+	if actual := frameDigest(initial); header.Digest != actual {
+		return report, &ReplayDivergence{Tick: 0, Expected: header.Digest, Actual: actual}
 	}
 	if observe != nil {
 		if err := observe(0, initial); err != nil {
-			return 0, err
+			return report, err
 		}
 	}
 	history := newHistory(header.Config.RewindTicks, initial)
 	for scanner.Scan() {
+		line := scanner.Bytes()
+		next := report.LastTick + 1
 		var record journalRecord
-		if err := json.Unmarshal(scanner.Bytes(), &record); err != nil {
-			return tick, fmt.Errorf("read replay tick %d: %w", tick+1, err)
+		if err := json.Unmarshal(line, &record); err != nil {
+			if allowPrefix && scanner.Err() == nil && isPartialJournalLine(line) {
+				return report, nil
+			}
+			return report, fmt.Errorf("read replay tick %d: %w", next, err)
 		}
 		if record.End != nil {
-			if *record.End != tick || record.Input != nil || record.Digest != "" || scanner.Scan() {
-				return tick, errors.New("invalid replay footer")
+			if *record.End != report.LastTick || record.Input != nil || record.Digest != "" || scanner.Scan() {
+				return report, errors.New("invalid replay footer")
 			}
-			return tick, scanner.Err()
+			report.Complete = scanner.Err() == nil
+			return report, scanner.Err()
 		}
-		if record.Input == nil || record.Input.Tick != tick+1 {
-			return tick, errors.New("nonconsecutive replay tick")
+		if record.Input == nil || record.Input.Tick != next {
+			return report, fmt.Errorf("nonconsecutive replay tick: expected %d", next)
 		}
 		input := *record.Input
 		frame, err := world.Step(input, history)
@@ -117,18 +153,37 @@ func Replay(stream io.Reader, factory WorldFactory, observe func(Tick, Frame) er
 			frame, err = normalizeFrame(frame, input, header.Config)
 		}
 		if err != nil {
-			return tick, fmt.Errorf("replay tick %d: %w", input.Tick, err)
+			return report, fmt.Errorf("replay tick %d: %w", input.Tick, err)
 		}
-		if record.Digest != frameDigest(frame) {
-			return tick, fmt.Errorf("world differs from recording at tick %d", input.Tick)
+		if actual := frameDigest(frame); record.Digest != actual {
+			return report, &ReplayDivergence{Tick: input.Tick, Expected: record.Digest, Actual: actual}
 		}
-		tick = input.Tick
-		history.append(tick, frame)
+		report.LastTick = input.Tick
+		history.append(report.LastTick, frame)
 		if observe != nil {
-			if err := observe(tick, frame); err != nil {
-				return tick, err
+			if err := observe(report.LastTick, frame); err != nil {
+				return report, err
 			}
 		}
 	}
-	return tick, errors.Join(errors.New("missing replay footer"), scanner.Err())
+	if !allowPrefix && scanner.Err() == nil {
+		return report, errors.New("missing replay footer")
+	}
+	return report, scanner.Err()
+}
+
+func splitJournalLine(data []byte, atEOF bool) (int, []byte, error) {
+	if i := bytes.IndexByte(data, '\n'); i >= 0 {
+		return i + 1, data[:i+1], nil
+	}
+	if atEOF && len(data) != 0 {
+		return len(data), data, nil
+	}
+	return 0, nil, nil
+}
+
+func isPartialJournalLine(line []byte) bool {
+	var value json.RawMessage
+	return line[len(line)-1] != '\n' &&
+		errors.Is(json.NewDecoder(bytes.NewReader(line)).Decode(&value), io.ErrUnexpectedEOF)
 }

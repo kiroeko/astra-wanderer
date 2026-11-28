@@ -32,6 +32,9 @@ public readonly record struct WorldNotice(
 public readonly record struct RoomRecordKey(string Collection, string Id);
 public enum PredictionStatus { Pending, Confirmed, Rejected, Uncertain }
 public readonly record struct ActionPrediction(ulong Sequence, uint Kind, PredictionStatus Status);
+public readonly record struct PredictionStep(ulong Tick, MoveDirection Movement);
+public enum AuthorityStream { Snapshot, Records }
+public readonly record struct AuthorityUpdate(ulong Tick, AuthorityStream Stream, bool Baseline);
 
 public enum ClientState
 {
@@ -50,8 +53,11 @@ public sealed record ClientOptions
     public BackendMap? Map { get; init; }
     public TimeSpan JoinTimeout { get; init; } = TimeSpan.FromSeconds(8);
     public TimeSpan PingInterval { get; init; } = TimeSpan.FromSeconds(1);
+    public TimeSpan ProbeTimeout { get; init; } = TimeSpan.FromSeconds(4);
+    public TimeSpan RoomIdleTimeout { get; init; } = TimeSpan.FromSeconds(8);
     public TimeSpan InterpolationDelay { get; init; } = TimeSpan.FromMilliseconds(100);
     public bool AdaptInterpolationToJitter { get; init; } = true;
+    public TimeSpan MaxAdaptiveInterpolationDelay { get; init; } = TimeSpan.FromMilliseconds(100);
     public TimeSpan CorrectionHalfLife { get; init; } = TimeSpan.FromMilliseconds(70);
     public double SnapDistance { get; init; } = 1_000;
     public uint PredictionLeadTicks { get; init; } = 1;
@@ -65,7 +71,10 @@ public sealed record ClientOptions
         if (ExpectedUdpHost is { } host && (AllowDirectIp || host.Contains('\0') || !host.StartsWith("astra-h-", StringComparison.Ordinal)) ||
             JoinTimeout <= TimeSpan.Zero ||
             PingInterval < TimeSpan.FromMilliseconds(250) || PingInterval > TimeSpan.FromSeconds(10) ||
+            ProbeTimeout < TimeSpan.FromMilliseconds(250) || ProbeTimeout > TimeSpan.FromSeconds(30) ||
+            RoomIdleTimeout < TimeSpan.Zero || RoomIdleTimeout > TimeSpan.FromMinutes(2) ||
             InterpolationDelay < TimeSpan.Zero || InterpolationDelay > TimeSpan.FromSeconds(2) ||
+            MaxAdaptiveInterpolationDelay < TimeSpan.Zero || MaxAdaptiveInterpolationDelay > TimeSpan.FromSeconds(1) ||
             CorrectionHalfLife <= TimeSpan.Zero || CorrectionHalfLife > TimeSpan.FromSeconds(2) ||
             !double.IsFinite(SnapDistance) || SnapDistance <= 0 ||
             PredictionLeadTicks > 120 || ExtrapolationTicks > 30 ||

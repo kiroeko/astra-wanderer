@@ -221,6 +221,9 @@ func (a *API) registerAdminRoutes() {
 			fmt.Fprintf(w, "astra_room_tick{room=%q} %d\nastra_room_step_milliseconds{room=%q} %f\n"+
 				"astra_room_dropped_inputs_total{room=%q} %d\n", room.ID, room.Metrics.Tick, room.ID,
 				room.Metrics.MeanStepMillis, room.ID, room.Metrics.DroppedInputs)
+			fmt.Fprintf(w, "astra_room_pong_replies_total{room=%q} %d\n"+
+				"astra_room_rewind_views_total{room=%q} %d\nastra_room_rewind_fallbacks_total{room=%q} %d\n",
+				room.ID, room.Metrics.PongReplies, room.ID, room.Metrics.ViewSamples, room.ID, room.Metrics.ViewFallbacks)
 		}
 		return nil
 	})

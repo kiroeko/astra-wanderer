@@ -75,6 +75,15 @@ message Action {
   uint64 issued_tick = 4;
   uint64 view_tick = 5;
   bytes payload = 6;
+  RenderView view = 7;
+}
+
+// The authoritative snapshot endpoints of the render sample. A held frame
+// uses equal ticks and a zero fraction. Otherwise fraction is in 1..65535.
+message RenderView {
+  uint64 from_tick = 1;
+  uint64 to_tick = 2;
+  uint32 fraction = 3;
 }
 
 message Actor {

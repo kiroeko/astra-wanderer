@@ -8,6 +8,7 @@ internal sealed class ServerClock(uint tickRate, uint snapshotInterval, ulong ti
     private double _anchorTick = tick;
     private double _lastEstimate = tick;
     private bool _hasSample;
+    private ulong _latestPong = tick;
 
     internal double RttSeconds { get; private set; }
     internal double JitterSeconds { get; private set; }
@@ -37,6 +38,9 @@ internal sealed class ServerClock(uint tickRate, uint snapshotInterval, ulong ti
             RttSeconds = sample;
             _hasSample = true;
         }
+        if (serverTick < _latestPong)
+            return;
+        _latestPong = serverTick;
         var current = Math.Clamp(Raw(received), _observed, _observed + _advanceLimit);
         _observed = Math.Max(_observed, serverTick);
         var inferred = Math.Max(_observed, serverTick + RttSeconds * tickRate / 2);

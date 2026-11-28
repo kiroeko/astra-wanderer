@@ -55,6 +55,8 @@ Arena 的动作 `1` 为近战，`2` 为增伤 Buff，`3` 为重开。客户端�
 
 `GameClient.Reconnect()` 会携带同一个席位的令牌，并重发当前客户端实例的未确认指令。`CopyResumeToken()` 可用于跨进程暂存席位凭证。网络事件供表现使用，断线之后由最新基线恢复状态。
 
+新玩法通过 `WorldFactory` 接入权威模拟，使用 `Frame.Actors` 发布可见实体，使用 `Frame.Records` 发布离散状态。C# SDK 的 `RollbackBuffer` 和 `SnapshotTimeline` 可用于这些玩法自己的值。Go 的 `Command.ViewedActor` 和 `RecordHistory` 提供回溯读取，`ReplayPrefix` 可检查异常中断的录制。[协议与时序](../network/PROTOCOL.md) · [功能差距与验收](../network/QUALITY.md)
+
 ## 验证
 
-在 `server` 目录运行 `go test ./...` 可以验证房间、队列、历史和重放。安装 .NET SDK 后，在仓库根目录运行 `./server/test-network.ps1`。它会构建 C# 测试程序，启动真实 UDP 服务端，覆盖 C# 移动预测、心跳测量、战斗、断线重连、重复指令以及两个房间的隔离。测试使用独立 UDP 端口，注入延迟、抖动和丢包，并逐 tick 核对 C++ 对打的录制结果。
+在 `server` 目录运行 `go test ./...` 可以验证房间、队列、历史和重放。安装 .NET SDK 后，在仓库根目录运行 `./server/test-network.ps1`。它会构建 C# 测试程序，使用独立的真实 UDP 端口，注入延迟、抖动和丢包，覆盖移动预测、长 RTT、房间流量静默、重连和房间隔离，并逐 tick 核对 C++ 战斗和自定义状态的录制结果。

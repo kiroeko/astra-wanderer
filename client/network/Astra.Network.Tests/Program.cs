@@ -43,17 +43,32 @@ static void CheckTimelines()
     timeline.Insert(new SnapshotFrame(13, [Actor(15)]));
     timeline.Advance(14);
     Check(timeline.TrySample(1, out var sample) && sample.X == 30, "Out-of-order snapshot was lost.");
+    var view = timeline.CaptureView();
+    Check(view.FromTick == 13 && view.ToTick == 16 && view.Fraction == 21_845,
+        "Command view did not retain the same endpoints as rendering.");
     timeline.Advance(12);
     Check(timeline.RenderTick == 14, "Remote render clock went backward.");
     timeline.Advance(30);
     Check(timeline.RenderTick == 18 && timeline.TrySample(1, out sample) && sample.X == 90,
         "Remote extrapolation or reported view tick exceeded its cap.");
+    view = timeline.CaptureView();
+    Check(view.FromTick == 16 && view.ToTick == 16 && view.Fraction == 0,
+        "An extrapolated pose was offered as authoritative history.");
     timeline.Reset(new SnapshotFrame(10, [Actor(0)]));
     timeline.Insert(new SnapshotFrame(16, [Actor(1_000, 1)]));
     timeline.Advance(15);
     Check(timeline.TrySample(1, out sample) && sample.X == 0, "Interpolation crossed a teleport.");
     timeline.Advance(16);
     Check(timeline.TrySample(1, out sample) && sample.X == 1_000, "Teleport was not rendered at its tick.");
+    timeline.Reset(new SnapshotFrame(10, []));
+    timeline.Insert(new SnapshotFrame(13, [Actor(15)]));
+    timeline.Insert(new SnapshotFrame(16, []));
+    timeline.Advance(12);
+    Check(!timeline.TrySample(1, out _), "An actor was rendered before entering view.");
+    timeline.Advance(15);
+    Check(timeline.TrySample(1, out sample) && sample.X == 15, "Actor did not hold its pose before leaving view.");
+    timeline.Advance(16);
+    Check(!timeline.TrySample(1, out _), "An actor was rendered after leaving view.");
 
     var clock = new ServerClock(60, 3, 100, 0);
     clock.Pong(110, 0.1, 0.2);
@@ -63,6 +78,154 @@ static void CheckTimelines()
     Check(second >= first && clock.JitterSeconds > 0 && clock.RttSeconds > 0.1, "Clock did not smooth RTT.");
     Check(clock.Estimate(60) <= 140, "Clock extrapolated indefinitely in a blackout.");
     Console.WriteLine("Prediction, remote interpolation and clock tests passed.");
+}
+
+static void CheckAdvancedNetcode()
+{
+    var probes = new HeartbeatProbes(TimeSpan.FromSeconds(2));
+    probes.Sent(1, 0);
+    probes.Sent(2, 0.25);
+    probes.Sent(3, 0.5);
+    Check(probes.Acknowledge(2, 0.9, out var second) && second == 0.25 &&
+        probes.Acknowledge(1, 1.2, out var first) && first == 0 &&
+        !probes.Acknowledge(1, 1.3, out _), "A slower or reordered heartbeat was replaced or counted twice.");
+    probes.Expire(2.6);
+    Check(probes.Statistics == new ProbeStatistics(3, 2, 1, 0) && probes.LastReceived == 1.2 &&
+        !probes.Acknowledge(3, 2.61, out _), "Probe expiry or counts were incorrect.");
+    probes.Reset();
+    Check(probes.Statistics == default && probes.LastReceived is null, "Old probes survived reconnect.");
+
+    var options = new ClientOptions { MaxAdaptiveInterpolationDelay = TimeSpan.FromMilliseconds(50) };
+    var timing = new SnapshotTiming(options);
+    timing.Reset(60, 10, 0);
+    timing.Observe(12, 0.04);
+    timing.Observe(15, 0.09);
+    timing.Observe(18, 0.34);
+    timing.Advance(0.001, 0);
+    Check(timing.JitterSeconds > 0.049 && timing.DelaySeconds is > 0.149 and < 0.151,
+        "A late snapshot did not increase interpolation delay to its cap.");
+    timing.Observe(16, 0.48);
+    Check(timing.JitterSeconds is > 0.049 and < 0.051, "A reordered snapshot polluted the arrival estimate.");
+    for (var i = 1; i <= 12; i++)
+        timing.Observe(18 + 3ul * (ulong)i, 0.34 + 0.05 * i);
+    timing.Advance(0.02, 0);
+    Check(timing.DelaySeconds is > 0.144 and < 0.146, "Recovered delivery removed the buffer too quickly.");
+    timing.Advance(1, 0);
+    Check(timing.DelaySeconds is > 0.1 and < 0.105, "Recovered delivery did not shrink the buffer.");
+    var fixedDelay = new SnapshotTiming(options with { AdaptInterpolationToJitter = false });
+    fixedDelay.Reset(60, 10, 0);
+    fixedDelay.Advance(1, 1);
+    Check(fixedDelay.DelaySeconds == 0.1, "Fixed delay mode adapted.");
+
+    var door = new SnapshotTimeline<double>(3, extrapolationTicks: 1);
+    door.Reset(10, 0);
+    Check(door.Insert(14, 90) && door.Insert(12, 45) && !door.Insert(12, 60), "An out-of-order custom state was lost.");
+    door.Advance(13);
+    Check(door.TrySample(out var angle) && angle.From.State == 45 && angle.To.State == 90 &&
+        angle.Fraction == 0.5, "A custom rotational state did not get its interpolation endpoints.");
+    door.Advance(100);
+    Check(door.RenderTick == 15 && door.TrySample(out angle) && angle.Extrapolated && angle.Fraction == 1.5,
+        "A custom timeline sampled beyond its extrapolation budget.");
+
+    var rollback = new RollbackBuffer<(int Charge, ulong LastUse), int>(3, (state, use, tick) =>
+        use == 0 ? state : (state.Charge - use, tick));
+    rollback.Reset(4, (9, 0));
+    rollback.Step(1);
+    rollback.Step(2);
+    rollback.Step(3);
+    Check(rollback.Reconcile(5, (7, 5)) == new RollbackResult(RollbackOutcome.Replayed, 2) &&
+        rollback.State == (2, 7ul) && rollback.AuthoritativeTick == 5, "A custom state replayed the wrong app inputs.");
+    Check(rollback.Reconcile(5, (99, 0)).Outcome == RollbackOutcome.Ignored && rollback.State == (2, 7ul),
+        "An old authoritative frame modified the latest state.");
+    for (var i = 0; i < 5; i++)
+        rollback.Step(0);
+    Check(rollback.Reconcile(6, (5, 6)).Outcome == RollbackOutcome.Resynchronized && rollback.Tick == 6 &&
+        rollback.State == (5, 6ul), "A custom timeline reused overwritten input.");
+    rollback.Step(1);
+    Check(rollback.Reconcile(8, (3, 7)).Outcome == RollbackOutcome.Applied && rollback.Tick == 8,
+        "A newer baseline did not advance the prediction tick.");
+    Console.WriteLine("Parallel probes, adaptive buffering and custom state rollback tests passed.");
+}
+
+static void CheckRealtimeRoom(string address)
+{
+    using var client = new GameClient(new ClientOptions
+    {
+        AllowDirectIp = true,
+        PingInterval = TimeSpan.FromMilliseconds(250),
+        ProbeTimeout = TimeSpan.FromMilliseconds(1_600),
+        RoomIdleTimeout = TimeSpan.FromMilliseconds(1_900),
+    });
+    var roomKey = new RoomRecordKey("fixture", "switch");
+    var snapshots = 0;
+    var steps = 0;
+    var states = new List<(ulong Tick, bool Baseline, byte Value)>();
+    client.PredictionStepped += step =>
+    {
+        Check(step.Tick == client.PredictedTick, "Prediction hook reported a different timeline.");
+        steps++;
+    };
+    client.AuthorityUpdated += update =>
+    {
+        if (update.Stream == AuthorityStream.Snapshot)
+        {
+            Check(update.Tick == client.LatestTick, "Snapshot hook ran before the frame was applied.");
+            snapshots++;
+        }
+        else
+        {
+            Check(update.Tick == client.RecordsTick, "Record hook ran before the patch was applied.");
+            states.Add((update.Tick, update.Baseline, client.Records[roomKey].Span[0]));
+        }
+    };
+    client.Connect(address, "realtime", "player"u8);
+    Until(() => client.State == ClientState.Active, "joining the reusable room");
+    var id = client.ActorId;
+    var epoch = client.Epoch;
+    var token = client.CopyResumeToken();
+
+    NativeTransport.SetTestConditions(650, 15, 0);
+    var inFlight = 0;
+    Until(() => client.Probes.Acknowledged >= 5 && client.RoundTripMilliseconds > 300,
+        "receiving heartbeat replies longer than the probe interval", () => inFlight = Math.Max(inFlight, client.Probes.InFlight));
+    Check(inFlight >= 3 && client.LastPongAge is { TotalMilliseconds: < 500 } && steps > 0 && snapshots > 1,
+        "The client did not retain concurrent probes or continue simulation at high RTT.");
+    Console.WriteLine($"Room clock retained {inFlight} in-flight probes at {client.RoundTripMilliseconds:F0} ms smoothed RTT.");
+    NativeTransport.SetTestConditions(0, 0, 0);
+    var drain = Stopwatch.StartNew();
+    Until(() => drain.ElapsedMilliseconds >= 900, "letting delayed outbound packets drain");
+
+    Check(client.TryQueueAction(7, [], out var sequence), "Unable to enqueue a custom room action.");
+    var receiptApplied = false;
+    Until(() => receiptApplied && states.Count >= 2, "authoritative switch change", () =>
+    {
+        foreach (var receipt in client.Results)
+            receiptApplied |= receipt.Sequence == sequence && receipt.Code == ResultCode.Applied;
+    });
+    Check(states[0].Baseline && states[0].Value == 0 && !states[1].Baseline && states[1].Value == 1 &&
+        states[1].Tick > states[0].Tick, "Custom state updates did not carry the authoritative tick.");
+
+    Until(() => client.State == ClientState.Disconnected, "detecting silent room traffic over an active UDP transport");
+    Check(client.RoomTimedOut && client.TransportReason == 0 && client.Probes.Lost != 0,
+        $"Room silence was not identified at the application level ({client.State}, transport {client.TransportReason}).");
+    client.Reconnect();
+    Until(() => client.State == ClientState.Active, "resuming after application heartbeat timeout");
+    Check(!client.RoomTimedOut && client.ActorId == id && client.Epoch == epoch && client.CopyResumeToken().SequenceEqual(token) &&
+        states is [_, _, { Baseline: true, Value: 1 }], "Reconnect lost the seat or the custom authoritative state.");
+    Console.WriteLine("Custom room records, view-stamped action, application timeout and seat resume passed.");
+
+    void Until(Func<bool> ready, string operation, Action? observe = null)
+    {
+        var timer = Stopwatch.StartNew();
+        while (!ready())
+        {
+            if (timer.Elapsed > TimeSpan.FromSeconds(10) || client.State == ClientState.Failed)
+                throw new TimeoutException($"{operation}: {client.State} {client.Error}.");
+            client.Update();
+            observe?.Invoke();
+            Thread.Sleep(5);
+        }
+    }
 }
 
 static ActorState StateOf(GameClient client, uint id)
@@ -441,8 +604,11 @@ static async Task CheckCertifiedAsync(string origin, string workerOrigin)
 }
 
 CheckTimelines();
+CheckAdvancedNetcode();
 if (args.Length == 2 && args[0] == "udp")
     CheckUdp(args[1]);
+if (args.Length == 2 && args[0] == "realtime")
+    CheckRealtimeRoom(args[1]);
 if (args.Length is 2 or 3 && args[0] == "backend")
     await CheckBackendAsync(args[1], args.Length == 3 ? args[2] : null);
 if (args.Length == 3 && args[0] == "certified")

@@ -222,10 +222,10 @@ func (e *expedition) aim(history netcode.History, command netcode.Command, seat 
 	if history == nil || target < ArenaNPC || target >= ArenaNPC+expeditionNPCs {
 		return false
 	}
-	player, tick, playerFound := history.ActorAt(command.ViewTick, command.Actor)
-	npc, npcTick, npcFound := history.ActorAt(command.ViewTick, target)
-	if !playerFound || !npcFound || tick != npcTick || player.MotionRevision != e.revisions[seat] ||
-		player.Health <= 0 || npc.Health <= 0 || !ExpeditionVisible(player, npc) {
+	player, playerFound := command.ViewedActor(history, command.Actor, nil)
+	npc, npcFound := command.ViewedActor(history, target, ExpeditionVisible)
+	if !playerFound || !npcFound || player.MotionRevision != e.revisions[seat] ||
+		player.Health <= 0 || npc.Health <= 0 {
 		return false
 	}
 	code := uint32(target - ArenaNPC)
