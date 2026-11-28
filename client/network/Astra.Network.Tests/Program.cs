@@ -554,6 +554,9 @@ static async Task CheckBackendAsync(string origin, string? roomHost)
     Check(ranks.Entries.Any(entry => entry.CharacterId == firstCharacter.Id && entry.Wins == 1) &&
         ranks.Entries.Any(entry => entry.CharacterId == secondCharacter.Id && entry.Wins == 1),
         "The co-op players did not appear on the board.");
+    var nearby = await second.LeaderboardAroundAsync("arena", secondCharacter.Id, limit: 1, stop: stop);
+    Check(nearby.Entries.Single() == ranks.Entries.Single(entry => entry.CharacterId == secondCharacter.Id),
+        "The nearby leaderboard did not return the same absolute rank.");
     await second.BlockAsync(firstAccount, stop);
     Check((await second.BlocksAsync(stop)).Single().Id == firstAccount &&
         (await first.FriendCharactersAsync(secondAccount, stop)).Length == 0, "Blocking did not end character discovery.");

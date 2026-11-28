@@ -1,0 +1,138 @@
+package backend
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"slices"
+	"testing"
+	"time"
+)
+
+func TestMySQLRoomAdmissionUpdateAcrossHosts(t *testing.T) {
+	store := testStore(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	_, host, entry := roomTestHosts(t, ctx, store)
+	owner := roomTestSession(t, ctx, store, Player, "game")
+	other := roomTestSession(t, ctx, store, Player, "game")
+	operator := roomTestSession(t, ctx, store, Operator, "operator")
+	room, err := host.create(ctx, owner.ID, CreateRoom{Name: "Admission fixture", Mode: "listing"}, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roomPath := "/v1/rooms/" + room.ID
+	adminPath := "/v1/admin/rooms/" + room.ID + "/admission"
+	edit := func(path string, player Session, payload string, status int) {
+		t.Helper()
+		roomTestRequest(t, ctx, entry, http.MethodPatch, path, player.AccessToken, payload, status, nil)
+	}
+	listed := func() bool {
+		var results []RoomView
+		roomTestRequest(t, ctx, entry, http.MethodGet, "/v1/rooms?mode=listing&min_seats=1",
+			other.AccessToken, "", http.StatusOK, &results)
+		return slices.ContainsFunc(results, func(view RoomView) bool { return view.ID == room.ID })
+	}
+	view := func() RoomView {
+		var result RoomView
+		roomTestRequest(t, ctx, entry, http.MethodGet, roomPath, owner.AccessToken, "", http.StatusOK, &result)
+		return result
+	}
+	newCharacter := func(owner Session, name string) Character {
+		t.Helper()
+		character, err := store.CreateCharacter(ctx, owner.ID, name, "fixture", json.RawMessage(`{}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return character
+	}
+	reserve := func(owner Session, character Character, status int) JoinGrant {
+		t.Helper()
+		var grant JoinGrant
+		var output any
+		if status == http.StatusCreated {
+			output = &grant
+		}
+		roomTestRequest(t, ctx, entry, http.MethodPost, roomPath+"/reservations", owner.AccessToken,
+			`{"character_id":"`+character.ID+`"}`, status, output)
+		return grant
+	}
+
+	first := newCharacter(owner, "First")
+	second := newCharacter(other, "Second")
+	third := newCharacter(other, "Third")
+	grant := reserve(owner, first, http.StatusCreated)
+	reserve(other, second, http.StatusCreated)
+	edit(roomPath+"/admission", other, `{"capacity":1}`, http.StatusForbidden)
+	edit(roomPath+"/admission", owner, `{"capacity":100}`, http.StatusBadRequest)
+	edit(roomPath+"/admission", owner, `{"reservation_seconds":0}`, http.StatusBadRequest)
+	edit(roomPath+"/admission", owner, `{"capacity":1,"reservation_seconds":73}`, http.StatusNoContent)
+	changed := view()
+	if changed.Capacity != 1 || changed.ReservationSeconds != 73 || changed.Reserved != 2 || !changed.Accepting || listed() {
+		t.Fatalf("cross-host shrink did not preserve tickets and hide the full room from open-seat search: %+v", changed)
+	}
+	retry := reserve(owner, first, http.StatusCreated)
+	if grant.Ticket != retry.Ticket || !grant.ExpiresAt.Equal(retry.ExpiresAt) {
+		t.Fatalf("old grant changed after editing admission: %v vs %v", grant.ExpiresAt, retry.ExpiresAt)
+	}
+	reserve(other, third, http.StatusConflict)
+
+	edit(adminPath, operator, `{"accepting":false}`, http.StatusNoContent)
+	edit(roomPath+"/admission", owner, `{"capacity":5}`, http.StatusNoContent)
+	if actual := view(); actual.Capacity != 5 || actual.Accepting || listed() {
+		t.Fatalf("growing the room reopened a manually locked room: %+v", actual)
+	}
+	reserve(other, third, http.StatusConflict)
+	edit(adminPath, operator, `{"accepting":true}`, http.StatusNoContent)
+	if !listed() {
+		t.Fatal("remote open-seat query did not observe manual unlock")
+	}
+	start := time.Now()
+	newGrant := reserve(other, third, http.StatusCreated)
+	if ttl := newGrant.ExpiresAt.Sub(start); ttl < 73*time.Second || ttl > 74*time.Second {
+		t.Fatalf("new cross-host reservation used the wrong TTL: %v", ttl)
+	}
+	// Let maintenance and a policy edit reach the same directory writer.
+	// Maintenance must sample the room after acquiring the publication lock.
+	host.directory.occupancyMu.Lock()
+	locked := true
+	defer func() {
+		if locked {
+			host.directory.occupancyMu.Unlock()
+		}
+	}()
+	refreshDone, updateDone := make(chan error, 1), make(chan error, 1)
+	go func() {
+		_, err := host.publishOccupancy(ctx, room.ID, false)
+		refreshDone <- err
+	}()
+	newCapacity := 4
+	go func() {
+		_, err := host.UpdateAdmission(ctx, room.ID, owner.ID, false, RoomAdmissionUpdate{Capacity: &newCapacity})
+		updateDone <- err
+	}()
+	for {
+		local, err := host.Get(room.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if local.Capacity == newCapacity {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("room did not apply the pending policy update")
+		case <-time.After(time.Millisecond):
+		}
+	}
+	host.directory.occupancyMu.Unlock()
+	locked = false
+	for _, done := range []chan error{refreshDone, updateDone} {
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if current := view(); current.Capacity != newCapacity || current.Reserved != 3 {
+		t.Fatalf("concurrent directory publication lost newest occupancy: %+v", current)
+	}
+}

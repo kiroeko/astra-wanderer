@@ -17,7 +17,6 @@ import (
 )
 
 const (
-	reservationTTL     = 20 * time.Second
 	maxRoomsPerAccount = 4
 	roomIdleTimeout    = 5 * time.Minute
 	matchIdleTimeout   = time.Minute
@@ -70,15 +69,16 @@ type CreateRoom struct {
 type RoomView struct {
 	ID string `json:"id"`
 	CreateRoom
-	Owner        string `json:"owner"`
-	ParentRoom   string `json:"parent_room_id,omitempty"`
-	WorldID      string `json:"world_id,omitempty"`
-	Node         Node   `json:"node"`
-	Capacity     int    `json:"capacity"`
-	Connected    int    `json:"connected"`
-	Reconnecting int    `json:"reconnecting"`
-	Reserved     int    `json:"reserved"`
-	Accepting    bool   `json:"accepting"`
+	Owner              string `json:"owner"`
+	ParentRoom         string `json:"parent_room_id,omitempty"`
+	WorldID            string `json:"world_id,omitempty"`
+	Node               Node   `json:"node"`
+	Capacity           int    `json:"capacity"`
+	Connected          int    `json:"connected"`
+	Reconnecting       int    `json:"reconnecting"`
+	Reserved           int    `json:"reserved"`
+	Accepting          bool   `json:"accepting"`
+	ReservationSeconds int    `json:"reservation_seconds"`
 }
 
 type JoinGrant struct {
@@ -409,6 +409,7 @@ func (r *Rooms) withOccupancy(view RoomView, room *netcode.Room) RoomView {
 	view.Capacity, view.Connected, view.Reserved = occupancy.Capacity, occupancy.Connected, occupancy.Reserved
 	view.Reconnecting = occupancy.Reconnecting
 	view.Accepting = occupancy.Accepting && !r.draining && r.LeaseActive()
+	view.ReservationSeconds = int(occupancy.ReservationTTL / time.Second)
 	return view
 }
 
@@ -474,7 +475,7 @@ func (r *Rooms) Reserve(ctx context.Context, roomID string, characters []Charact
 		}
 		admissions[index] = admission
 	}
-	reserved, err := item.room.ReserveSeats(ctx, admissions, reservationTTL)
+	reserved, err := item.room.ReserveSeats(ctx, admissions, 0)
 	if err != nil {
 		r.releaseAbsent(ctx, item.room, characters)
 		return nil, err

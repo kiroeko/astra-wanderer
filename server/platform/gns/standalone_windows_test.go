@@ -37,6 +37,7 @@ func TestStandaloneTransport(t *testing.T) {
 	}
 	defer client.Close()
 	payload := []byte("independent transport")
+	wantReliable := true
 	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); {
 		if err := client.Pump(); err != nil {
 			t.Fatal(err)
@@ -55,12 +56,18 @@ func TestStandaloneTransport(t *testing.T) {
 			t.Fatal(err)
 		}
 		if ok && event.Kind == netcode.Message {
-			if !bytes.Equal(event.Data, payload) {
-				t.Fatalf("server received %q", event.Data)
+			if !bytes.Equal(event.Data, payload) || event.Unreliable == wantReliable {
+				t.Fatalf("server received %q, unreliable = %v, expected reliable = %v", event.Data, event.Unreliable, wantReliable)
 			}
-			return
+			if !wantReliable {
+				return
+			}
+			wantReliable = false
+			if sent, err := client.Send(connection, payload, netcode.Unreliable); err != nil || !sent {
+				t.Fatalf("client unreliable send = %v, %v", sent, err)
+			}
 		}
 		time.Sleep(2 * time.Millisecond)
 	}
-	t.Fatal("standalone endpoints timed out before delivery")
+	t.Fatal("standalone endpoints timed out before both delivery classes")
 }

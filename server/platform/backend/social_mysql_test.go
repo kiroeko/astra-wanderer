@@ -77,6 +77,26 @@ func TestMySQLFriendChatAndNotificationVisibility(t *testing.T) {
 	if err != nil || len(page.Messages) != 1 || page.Messages[0].Body != "晚上好" {
 		t.Fatalf("missing received chat: %+v (%v)", page, err)
 	}
+	text := "晚上好，一起探索"
+	if _, err := store.changeOwnChat(ctx, b.ID, chat, first.ID, &text); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("recipient edited another player's message: %v", err)
+	}
+	authorChannel := chat
+	authorChannel.peer = b.ID
+	edited, err := store.changeOwnChat(ctx, a.ID, authorChannel, first.ID, &text)
+	if err != nil || edited.ID != first.ID || edited.EditedAt == nil || edited.Body != text {
+		t.Fatalf("author edit = %+v, %v", edited, err)
+	}
+	duplicate, err = store.sendChat(ctx, a, authorChannel, key, "晚上好")
+	if err != nil || duplicate.ID != first.ID || duplicate.Body != text {
+		t.Fatalf("a send retry lost the existing edit: %+v, %v", duplicate, err)
+	}
+	if _, err := store.changeOwnChat(ctx, a.ID, authorChannel, first.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.sendChat(ctx, a, authorChannel, key, "晚上好"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("a send retry restored a removed message: %v", err)
+	}
 	if err := store.BlockAccount(ctx, b.ID, a.ID); err != nil {
 		t.Fatal(err)
 	}

@@ -130,6 +130,8 @@ type Room struct {
 	identities     map[string]*seat
 	reservations   map[[seatTicketBytes]byte]pendingSeat
 	accepting      bool
+	seatLimit      int
+	reservationTTL time.Duration
 	membersChanged bool
 	stateRevision  uint64
 	chunkActivity  chunkActivity
@@ -165,7 +167,8 @@ func newRoom(name string, options RoomOptions) (*Room, error) {
 		done: make(chan struct{}), control: make(chan func(*TickInput), 64),
 		nextActor: 1, seats: make(map[ActorID]*seat), byPeer: make(map[*peer]*seat),
 		byToken: make(map[[resumeTokenBytes]byte]*seat), identities: make(map[string]*seat),
-		reservations: make(map[[seatTicketBytes]byte]pendingSeat), accepting: true, membersChanged: true,
+		reservations: make(map[[seatTicketBytes]byte]pendingSeat), accepting: true, seatLimit: options.Config.MaxPlayers,
+		reservationTTL: DefaultReservationTTL, membersChanged: true,
 	}
 	room.updateOccupancy()
 	return room, nil
@@ -385,7 +388,13 @@ func (r *Room) join(in roomInput, join *wire.Join, input *TickInput) error {
 			p.fail(wire.FailureCode_FAILURE_CODE_IDENTITY_IN_USE)
 			return nil
 		}
-		if len(r.seats) >= r.config.MaxPlayers || r.nextActor >= 1<<31 {
+		limit := r.seatLimit
+		if r.requireReservations {
+			// A valid ticket already holds a slot in the world's capacity,
+			// even if the room subsequently lowered its discovery limit.
+			limit = r.config.MaxPlayers
+		}
+		if len(r.seats) >= limit || r.nextActor >= 1<<31 {
 			p.fail(wire.FailureCode_FAILURE_CODE_ROOM_FULL)
 			return nil
 		}

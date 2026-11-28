@@ -15,10 +15,8 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/netcode"
 )
 
-func TestMySQLRoomListingUpdateAcrossHosts(t *testing.T) {
-	store := testStore(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
+func roomTestHosts(t *testing.T, ctx context.Context, store *Store) (*Rooms, *Rooms, *httptest.Server) {
+	t.Helper()
 	key := rand.Text() + rand.Text()
 	createHost := func() (*Rooms, *httptest.Server) {
 		t.Helper()
@@ -57,20 +55,53 @@ func TestMySQLRoomListingUpdateAcrossHosts(t *testing.T) {
 	first, entry := createHost()
 	second, _ := createHost()
 	go func() { _ = second.network.Run(ctx) }()
+	return first, second, entry
+}
 
-	login := func(role Role, scope string) Session {
-		t.Helper()
-		email, password := strings.ToLower(rand.Text())+"@example.test", rand.Text()
-		if _, err := store.CreateAccount(ctx, email, "Listing fixture", password, role); err != nil {
-			t.Fatal(err)
-		}
-		session, err := store.login(ctx, email, password, scope)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return session
+func roomTestSession(t *testing.T, ctx context.Context, store *Store, role Role, scope string) Session {
+	t.Helper()
+	email, password := strings.ToLower(rand.Text())+"@example.test", rand.Text()
+	if _, err := store.CreateAccount(ctx, email, "Listing fixture", password, role); err != nil {
+		t.Fatal(err)
 	}
-	owner, other, operator := login(Player, "game"), login(Player, "game"), login(Operator, "operator")
+	session, err := store.login(ctx, email, password, scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return session
+}
+
+func roomTestRequest(t *testing.T, ctx context.Context, entry *httptest.Server, method, path, token, body string, want int, output any) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(ctx, method, entry.URL+path, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := entry.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != want {
+		data, _ := io.ReadAll(resp.Body)
+		t.Fatalf("%s %s returned %d (want %d): %s", method, path, resp.StatusCode, want, data)
+	}
+	if output != nil {
+		if err := json.NewDecoder(resp.Body).Decode(output); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestMySQLRoomListingUpdateAcrossHosts(t *testing.T) {
+	store := testStore(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	first, second, entry := roomTestHosts(t, ctx, store)
+
+	owner, other, operator := roomTestSession(t, ctx, store, Player, "game"), roomTestSession(t, ctx, store, Player, "game"), roomTestSession(t, ctx, store, Operator, "operator")
 	created := CreateRoom{Name: "Fixture room", Mode: "listing", Labels: map[string]string{"phase": "waiting", "zone": "east"}}
 	requestID := rand.Text()
 	room, err := second.create(ctx, owner.ID, created, requestID, false)
@@ -89,33 +120,10 @@ func TestMySQLRoomListingUpdateAcrossHosts(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	request := func(method, path, token, body string, want int, output any) {
-		t.Helper()
-		req, err := http.NewRequestWithContext(ctx, method, entry.URL+path, strings.NewReader(body))
-		if err != nil {
-			t.Fatal(err)
-		}
-		req.Header.Set("Authorization", "Bearer "+token)
-		req.Header.Set("Content-Type", "application/json")
-		resp, err := entry.Client().Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode != want {
-			data, _ := io.ReadAll(resp.Body)
-			t.Fatalf("%s %s returned %d (want %d): %s", method, path, resp.StatusCode, want, data)
-		}
-		if output != nil {
-			if err := json.NewDecoder(resp.Body).Decode(output); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
 	listed := func(viewer Session, filter string, want bool) {
 		t.Helper()
 		var results []RoomView
-		request(http.MethodGet, "/v1/rooms?mode=listing"+filter, viewer.AccessToken, "", http.StatusOK, &results)
+		roomTestRequest(t, ctx, entry, http.MethodGet, "/v1/rooms?mode=listing"+filter, viewer.AccessToken, "", http.StatusOK, &results)
 		for _, item := range results {
 			if item.ID == room.ID {
 				if !want {
@@ -140,19 +148,19 @@ func TestMySQLRoomListingUpdateAcrossHosts(t *testing.T) {
 	route := "/v1/rooms/" + room.ID + "/listing"
 	adminRoute := "/v1/admin/rooms/" + room.ID + "/listing"
 	listed(other, "&label.phase=waiting", true)
-	request(http.MethodPatch, route, other.AccessToken, `{"labels":{"phase":"playing"}}`, http.StatusForbidden, nil)
-	request(http.MethodPatch, route, owner.AccessToken, `{"labels":{"undeclared":"value"}}`, http.StatusBadRequest, nil)
-	request(http.MethodPatch, route, owner.AccessToken, `{}`, http.StatusBadRequest, nil)
+	roomTestRequest(t, ctx, entry, http.MethodPatch, route, other.AccessToken, `{"labels":{"phase":"playing"}}`, http.StatusForbidden, nil)
+	roomTestRequest(t, ctx, entry, http.MethodPatch, route, owner.AccessToken, `{"labels":{"undeclared":"value"}}`, http.StatusBadRequest, nil)
+	roomTestRequest(t, ctx, entry, http.MethodPatch, route, owner.AccessToken, `{}`, http.StatusBadRequest, nil)
 	before := revision()
 	var updated RoomView
-	request(http.MethodPatch, route, owner.AccessToken, `{"labels":{"phase":"playing"}}`, http.StatusOK, &updated)
+	roomTestRequest(t, ctx, entry, http.MethodPatch, route, owner.AccessToken, `{"labels":{"phase":"playing"}}`, http.StatusOK, &updated)
 	if updated.ID != room.ID || updated.Accepting || updated.Labels["phase"] != "playing" || len(updated.Labels) != 1 {
 		t.Fatalf("listing update changed room identity, admission, or failed to replace labels: %+v", updated)
 	}
 	if revision() != before+1 {
 		t.Fatal("room topic was not advanced with the listing")
 	}
-	request(http.MethodPatch, route, owner.AccessToken, `{"labels":{"phase":"playing"}}`, http.StatusOK, nil)
+	roomTestRequest(t, ctx, entry, http.MethodPatch, route, owner.AccessToken, `{"labels":{"phase":"playing"}}`, http.StatusOK, nil)
 	if revision() != before+1 {
 		t.Fatal("same update caused a second directory notification")
 	}
@@ -177,15 +185,15 @@ func TestMySQLRoomListingUpdateAcrossHosts(t *testing.T) {
 		t.Fatalf("original create key failed on the owner node: %v", err)
 	}
 
-	request(http.MethodPatch, adminRoute, operator.AccessToken, `{"unlisted":true}`, http.StatusOK, nil)
+	roomTestRequest(t, ctx, entry, http.MethodPatch, adminRoute, operator.AccessToken, `{"unlisted":true}`, http.StatusOK, nil)
 	listed(other, "", false)
 	listed(other, "&label.phase=playing", false)
 	listed(owner, "&label.phase=playing", true)
-	request(http.MethodGet, "/v1/rooms/"+room.ID, other.AccessToken, "", http.StatusOK, &updated)
+	roomTestRequest(t, ctx, entry, http.MethodGet, "/v1/rooms/"+room.ID, other.AccessToken, "", http.StatusOK, &updated)
 	if !updated.Unlisted || updated.Labels["phase"] != "playing" {
 		t.Fatalf("direct lookup lost listing state: %+v", updated)
 	}
-	request(http.MethodPatch, route, owner.AccessToken, `{"labels":{},"unlisted":false}`, http.StatusOK, nil)
+	roomTestRequest(t, ctx, entry, http.MethodPatch, route, owner.AccessToken, `{"labels":{},"unlisted":false}`, http.StatusOK, nil)
 	listed(other, "", true)
 	listed(other, "&label.phase=playing", false)
 

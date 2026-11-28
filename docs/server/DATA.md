@@ -81,7 +81,9 @@ MySQL 的 `save_version` 和 HTTP 的 `revision` 是同一个并发修订号。�
 
 `storage_objects` 以集合、账号和键唯一标识一个 JSON 对象，`format_version` 当前为 1。`revision` 是每次写入生成的修订字符串。条件修改与删除按完整主键和旧修订执行。重建同一个键会取得新的修订，之前的写入请求无法覆盖重建数据。分页按区分大小写的对象键向后读取。
 
-`POST /v1/storage/batch/read`、`/write` 和 `/delete` 接受 `{"objects":[…]}`，每项指定 `collection` 与 `key`。每批最多 64 项，并受 32 KiB 请求体上限约束。读操作可对公开集合提供 `owner_id`，同一对象只返回一次，缺失对象省略。写入包含 `value`，无 `revision` 时仅创建，否则按修订更新。删除要求 `revision`。读写响应使用 `objects`，删除返回 204。写删先校验所有项目的集合权限，随后在同一 MySQL 事务内修改对象及索引。一项修订冲突会回滚全批，客户端需重新读取当前修订。
+`POST /v1/storage/batch/read`、`POST /v1/storage/batch/write` 和 `POST /v1/storage/batch/delete` 接受 `{"objects":[…]}`，每项指定 `collection` 与 `key`。每批最多 64 项，并受 32 KiB 请求体上限约束。读操作可对公开集合提供 `owner_id`，同一对象只返回一次，缺失对象省略。写入包含 `value`，无 `revision` 时仅创建，否则按修订更新。删除要求 `revision`。读写响应使用 `objects`，删除返回 204。写删先校验所有项目的集合权限，随后在同一 MySQL 事务内修改对象及索引。一项修订冲突会回滚全批，客户端需重新读取当前修订。
+
+受信服务端 Go 调用可使用 `Store.PutStorageObjectsWithRetry`。回调读取一次快照，提交前验证声明的全部键，含只读依赖和此前不存在的对象。观察到对象变化才回到回调重算。回调在事务外执行，可以重复调用，需遵守传入的取消上下文并避免外部副作用。最多允许八次重试，以五秒上下文为预算。提交结果不明确时返回数据库错误，由调用方进行核对。
 
 `live_topics` 保存大厅、个人通知和匹配及聊天频道的变化修订。通知或聊天写入在同一事务增加相应修订。每个宿主集中读取当前订阅的修订。业务记录和历史从各自查询接口恢复。
 

@@ -36,7 +36,13 @@
     "join_timeout": "5s",
     "max_rooms": 64,
     "max_connections": 1024,
-    "max_messages_per_poll": 256
+    "max_messages_per_poll": 256,
+    "receive_quota": {
+      "messages_per_second": 1024,
+      "bytes_per_second": 1048576,
+      "burst_messages": 256,
+      "burst_bytes": 131072
+    }
   },
   "gameplay": {
     "enabled_modes": ["arena", "farm", "expedition", "forest-chamber"],

@@ -129,6 +129,17 @@ func TestMySQLSettlementAndTradeAreAtomic(t *testing.T) {
 	if _, err := restarted.Leaderboard(ctx, mode, "", page.Next, 1); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("season cursor was transferable to all-time ranking: %v", err)
 	}
+	near, err := restarted.LeaderboardAround(ctx, mode, season.ID, next.Entries[0].Character, 2)
+	if err != nil || len(near.Entries) != 2 || near.Entries[0] != page.Entries[0] || near.Entries[1] != next.Entries[0] || near.Next != "" {
+		t.Fatalf("nearby ranking at the end did not fill from above: %+v (%v)", near, err)
+	}
+	only, err := restarted.LeaderboardAround(ctx, mode, season.ID, next.Entries[0].Character, 1)
+	if err != nil || len(only.Entries) != 1 || only.Entries[0] != next.Entries[0] {
+		t.Fatalf("single-entry nearby ranking did not center the requested character: %+v (%v)", only, err)
+	}
+	if _, err := restarted.LeaderboardAround(ctx, mode, season.ID, rand.Text(), 5); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("an unranked character gave a nearby ranking: %v", err)
+	}
 }
 
 func TestMySQLRewardOutboxRecoversAcrossRestart(t *testing.T) {

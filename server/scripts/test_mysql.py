@@ -602,6 +602,20 @@ def check_guilds(entry, host):
         raise RuntimeError("cross-node guild history cursor drift, duplication or ordering mismatch")
     expect_http(400, lambda: request(host, "/v1/chat/world/global?after=" + tail["newer"], token=friend))
     expect_http(400, lambda: request(host, chat + "?before=" + tail["older"] + "&after=" + tail["newer"], token=friend))
+    last_path = chat + f"/{messages[2]['id']}"
+    expect_http(404, lambda: request(entry, last_path, {"body": "Not the author"}, friend, "PATCH"))
+    expect_http(404, lambda: request(host, last_path, token=friend, method="DELETE"))
+    amended = request(host, last_path, {"body": "edited on another host"}, guest, "PATCH")
+    if amended["id"] != messages[2]["id"] or amended["edited_at"] is None:
+        raise RuntimeError("editing changed the message ID or omitted its revision time")
+    duplicate = request(entry, chat, {"body": "Private guild chat 2"}, guest, request_key="guild-invitee-chat-2")
+    if duplicate != amended or request(entry, chat + "?limit=1", token=friend)["messages"] != [amended]:
+        raise RuntimeError("editing broke the original send receipt or cross-node visibility")
+    request(entry, last_path, token=guest, method="DELETE")
+    request(host, last_path, token=guest, method="DELETE")
+    if request(host, chat, token=friend)["messages"] != messages[:2]:
+        raise RuntimeError("a withdrawn message remains visible or removed its neighbors")
+    expect_http(404, lambda: request(entry, chat, {"body": "Private guild chat 2"}, guest, request_key="guild-invitee-chat-2"))
     request(host, path + f"/members/{c['account_id']}", token=guest, method="DELETE")
     expect_http(403, lambda: request(host, chat + "?after=" + tail["newer"], token=guest))
     expect_http(403, lambda: request(host, path, token=friend, method="DELETE"))

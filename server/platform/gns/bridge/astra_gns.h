@@ -18,7 +18,7 @@ typedef struct AstraNetEvent {
     uint32_t kind; // 1 connected, 2 disconnected, 3 payload
     uint32_t connection;
     uint32_t size;
-    int32_t reason;
+    int32_t detail; // Disconnect reason, or 1 for an unreliable payload.
 } AstraNetEvent;
 
 // Inputs use numeric IPv4:port or [IPv6]:port. Status codes are defined in transport.cpp.

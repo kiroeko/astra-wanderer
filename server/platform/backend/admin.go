@@ -186,6 +186,16 @@ func (s *Store) adminChat(ctx context.Context) ([]ChatMessage, error) {
 }
 
 func (s *Store) removeChat(ctx context.Context, id uint64) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE chat_messages SET removed_at = COALESCE(removed_at, UTC_TIMESTAMP(6)) WHERE id = ?`, id)
+	_, err := InTx(ctx, s, func(tx *sql.Tx) (struct{}, error) {
+		var channel chatChannel
+		err := tx.QueryRowContext(ctx, "SELECT scope, channel_key FROM chat_messages WHERE id = ?", id).Scan(&channel.scope, &channel.key)
+		if IsMissing(err) {
+			return struct{}{}, nil
+		}
+		if err != nil {
+			return struct{}{}, err
+		}
+		return struct{}{}, removeChatMessage(ctx, tx, channel, id)
+	})
 	return err
 }

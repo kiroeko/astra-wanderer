@@ -166,7 +166,7 @@ func (r *Rooms) beginPassage(ctx context.Context, source placement, destination 
 		progress = &characterProgress{character: profile, actor: admission.Checkpoint, capture: mode.Checkpoint,
 			nextSave: time.Now().Add(checkpointInterval)}
 	}
-	reserved, err := target.ReserveSeats(ctx, []netcode.Admission{admission}, reservationTTL)
+	reserved, err := target.ReserveSeats(ctx, []netcode.Admission{admission}, 0)
 	if err != nil {
 		return JoinGrant{}, err
 	}
@@ -175,8 +175,9 @@ func (r *Rooms) beginPassage(ctx context.Context, source placement, destination 
 	if err := source.room.Leave(work, character); err != nil {
 		return JoinGrant{}, errors.Join(err, target.Leave(work, character))
 	}
-	occupancy := target.Occupancy()
-	destination.Reserved, destination.Connected, destination.Reconnecting = occupancy.Reserved, occupancy.Connected, occupancy.Reconnecting
+	r.mu.RLock()
+	destination = r.withOccupancy(destination, target)
+	r.mu.RUnlock()
 	grant := JoinGrant{Room: destination, Character: character,
 		Ticket: base64.RawURLEncoding.EncodeToString(reserved[0].Ticket[:]), ExpiresAt: reserved[0].ExpiresAt,
 		Map: slices.Clone(mode.PublicMap)}

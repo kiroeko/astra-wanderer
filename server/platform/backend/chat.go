@@ -18,13 +18,14 @@ type chatChannel struct {
 }
 
 type ChatMessage struct {
-	ID         uint64    `json:"id"`
-	Sender     string    `json:"sender_id"`
-	SenderName string    `json:"sender_name"`
-	Scope      string    `json:"scope"`
-	Channel    string    `json:"channel"`
-	Body       string    `json:"body"`
-	CreatedAt  time.Time `json:"created_at"`
+	ID         uint64     `json:"id"`
+	Sender     string     `json:"sender_id"`
+	SenderName string     `json:"sender_name"`
+	Scope      string     `json:"scope"`
+	Channel    string     `json:"channel"`
+	Body       string     `json:"body"`
+	CreatedAt  time.Time  `json:"created_at"`
+	EditedAt   *time.Time `json:"edited_at,omitempty"`
 }
 
 type ChatPage struct {
@@ -35,17 +36,34 @@ type ChatPage struct {
 
 const defaultChatPageSize = 50
 
-const chatColumns = `m.id, m.sender_id, a.display_name, m.scope, m.channel_key, m.body, m.created_at`
+const chatColumns = `m.id, m.sender_id, a.display_name, m.scope, m.channel_key, COALESCE(m.edited_body, m.body), m.created_at, m.edited_at`
 
 func scanChat(row rowScanner) (ChatMessage, error) {
 	var message ChatMessage
-	err := row.Scan(&message.ID, &message.Sender, &message.SenderName, &message.Scope, &message.Channel, &message.Body, &message.CreatedAt)
+	err := row.Scan(&message.ID, &message.Sender, &message.SenderName, &message.Scope, &message.Channel, &message.Body, &message.CreatedAt, &message.EditedAt)
 	return message, err
 }
 
-func (s *Store) sendChat(ctx context.Context, user Identity, channel chatChannel, requestID, text string) (ChatMessage, error) {
+func readChat(ctx context.Context, db rowQuery, id uint64) (ChatMessage, error) {
+	message, err := scanChat(db.QueryRowContext(ctx, `SELECT `+chatColumns+` FROM chat_messages m
+		JOIN accounts a ON a.id = m.sender_id WHERE m.id = ? AND m.removed_at IS NULL`, id))
+	if IsMissing(err) {
+		return ChatMessage{}, ErrNotFound
+	}
+	return message, err
+}
+
+func chatText(text string) (string, error) {
 	text = strings.TrimSpace(text)
-	if !ValidKey(requestID, 96) || text == "" || !utf8.ValidString(text) || utf8.RuneCountInString(text) > 512 || strings.ContainsAny(text, "\x00\r\n") {
+	if text == "" || !utf8.ValidString(text) || utf8.RuneCountInString(text) > 512 || strings.ContainsAny(text, "\x00\r\n") {
+		return "", ErrInvalid
+	}
+	return text, nil
+}
+
+func (s *Store) sendChat(ctx context.Context, user Identity, channel chatChannel, requestID, text string) (ChatMessage, error) {
+	text, err := chatText(text)
+	if err != nil || !ValidKey(requestID, 96) {
 		return ChatMessage{}, ErrInvalid
 	}
 	return InTx(ctx, s, func(tx *sql.Tx) (ChatMessage, error) {
@@ -60,13 +78,15 @@ func (s *Store) sendChat(ctx context.Context, user Identity, channel chatChannel
 		if err := checkChatAccess(ctx, tx, user.ID, channel); err != nil {
 			return ChatMessage{}, err
 		}
-		previous, err := scanChat(tx.QueryRowContext(ctx, `SELECT `+chatColumns+` FROM chat_messages m
-			JOIN accounts a ON a.id = m.sender_id WHERE m.sender_id = ? AND m.client_id = ?`, user.ID, requestID))
+		var previousID uint64
+		var originalScope, originalChannel, originalText string
+		err := tx.QueryRowContext(ctx, `SELECT id, scope, channel_key, body FROM chat_messages
+			WHERE sender_id = ? AND client_id = ?`, user.ID, requestID).Scan(&previousID, &originalScope, &originalChannel, &originalText)
 		if err == nil {
-			if previous.Scope != channel.scope || previous.Channel != channel.key || previous.Body != text {
+			if originalScope != channel.scope || originalChannel != channel.key || originalText != text {
 				return ChatMessage{}, ErrConflict
 			}
-			return previous, nil
+			return readChat(ctx, tx, previousID)
 		}
 		if !IsMissing(err) {
 			return ChatMessage{}, err
@@ -100,8 +120,50 @@ func (s *Store) sendChat(ctx context.Context, user Identity, channel chatChannel
 				return ChatMessage{}, err
 			}
 		}
-		return scanChat(tx.QueryRowContext(ctx, `SELECT `+chatColumns+` FROM chat_messages m JOIN accounts a ON a.id = m.sender_id WHERE m.id = ?`, id))
+		return readChat(ctx, tx, uint64(id))
 	})
+}
+
+// A nil edit withdraws the message. Editing keeps the original send request
+// for retries; withdrawal keeps the message ID for pagination and deduplication.
+func (s *Store) changeOwnChat(ctx context.Context, account string, channel chatChannel, id uint64, edit *string) (ChatMessage, error) {
+	var text string
+	if edit != nil {
+		var err error
+		text, err = chatText(*edit)
+		if err != nil {
+			return ChatMessage{}, err
+		}
+	}
+	return InTx(ctx, s, func(tx *sql.Tx) (ChatMessage, error) {
+		if err := checkChatAccess(ctx, tx, account, channel); err != nil {
+			return ChatMessage{}, err
+		}
+		var removed bool
+		err := tx.QueryRowContext(ctx, `SELECT removed_at IS NOT NULL FROM chat_messages
+			WHERE id = ? AND sender_id = ? AND scope = ? AND channel_key = ? FOR UPDATE`,
+			id, account, channel.scope, channel.key).Scan(&removed)
+		if IsMissing(err) || err == nil && removed && edit != nil {
+			return ChatMessage{}, ErrNotFound
+		}
+		if err != nil || removed {
+			return ChatMessage{}, err
+		}
+		if edit == nil {
+			return ChatMessage{}, removeChatMessage(ctx, tx, channel, id)
+		}
+		result, err := tx.ExecContext(ctx, `UPDATE chat_messages SET edited_body = ?, edited_at = UTC_TIMESTAMP(6)
+			WHERE id = ? AND CAST(COALESCE(edited_body, body) AS BINARY) <> CAST(? AS BINARY)`, text, id, text)
+		if err := markLiveChange(ctx, tx, chatTopic(channel), result, err); err != nil {
+			return ChatMessage{}, err
+		}
+		return readChat(ctx, tx, id)
+	})
+}
+
+func removeChatMessage(ctx context.Context, tx *sql.Tx, channel chatChannel, id uint64) error {
+	result, err := tx.ExecContext(ctx, `UPDATE chat_messages SET removed_at = UTC_TIMESTAMP(6) WHERE id = ? AND removed_at IS NULL`, id)
+	return markLiveChange(ctx, tx, chatTopic(channel), result, err)
 }
 
 func chatCursor(channel chatChannel, id uint64) string {

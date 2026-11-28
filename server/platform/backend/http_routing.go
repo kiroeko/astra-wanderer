@@ -163,7 +163,8 @@ func (a *API) registerHostRoutes() {
 		if err := ReadJSON(w, r, &input); err != nil {
 			return err
 		}
-		if input.Mode != view.Mode || len(input.Members) < 1 || len(input.Members) > view.Capacity {
+		if input.Mode != view.Mode || len(input.Members) < 1 ||
+			len(input.Members) > a.rooms.modes[view.Mode].Options.Config.MaxPlayers {
 			return ErrInvalid
 		}
 		members := make([]Character, 0, len(input.Members))

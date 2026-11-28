@@ -32,6 +32,11 @@
 | 单房间 Go 回调故障隔离 | 对照 Colyseus CL-R08 的异常隔离。房间报告故障原因并清理，另一房间继续工作。录制写入异常单独停止录制。回放可验证错误前已经写入的前缀。[故障回归](../../../server/platform/netcode/room_fault_test.go) |
 | 聊天历史双向分页与续读 | 对照 `ListChannelMessages`、`ChannelMessagesList`。双节点分别验证旧历史和新消息、跨频道游标无效、失去成员资格后不能继续读。[实现](../../../server/platform/backend/chat.go) · [联测](../../../server/scripts/test_mysql.py) |
 | 收件人批量删除通知 | 对照 `DeleteNotifications`。C# 验证另一玩家不能删除、收件人可批量删除且可重试。保留事件键以防重复交付恢复已删除消息。运营通知管理单独跟踪。[收件箱](../../../server/platform/backend/notifications.go) |
+| 每连接入站限额 | 对照 Colyseus CL-C04。解码前按消息数与载荷字节扣减额度，可靠消息超限时通知客户端并关闭连接。正常房间和重连路径通过真实 UDP 验收，Prometheus 可查触发原因。[配置](../CONFIGURATION.md) · [回归](../../../server/platform/netcode/receive_quota_test.go) |
+| 运行中调整新席位容量与发票期限 | 对照 Colyseus CL-R15/CL-R16。降低容量不回收原席或原票，人工锁在扩容后仍须显式取消。双节点验证目录、座位校验与原票重试。[入口](../../../server/platform/backend/room_admission.go) |
+| 乐观计算与存档冲突重试 | 对照 Nakama `StorageWriteRetry`。真实 MySQL 用两个连接修改与新增依赖，校验读集变化后重算、取消和预算耗尽。[实现](../../../server/platform/backend/storage_retry.go) · [回归](../../../server/platform/backend/storage_retry_mysql_test.go) |
+| 作者编辑与撤回聊天 | 对照 Nakama `ChannelMessageUpdate` 和 `ChannelMessageRemove` 的作者操作。双节点验证原 ID、内容时间戳、权限和幂等发送。客户端通过现有频道更新提示重新读取当前页。[入口](../../../server/platform/backend/http_social.go) |
+| 角色附近名次 | 对照 Nakama `ListLeaderboardRecordsAroundOwner` 和 Colyseus CL-D07。验证同分稳定排序、榜单边缘、绝对位次和无成绩响应。胜场榜的评分类型仍按现有规则。[入口](../../../server/platform/backend/http_leaderboards.go) |
 
 ## 覆盖边界
 

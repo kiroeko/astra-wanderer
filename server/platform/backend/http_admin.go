@@ -23,16 +23,17 @@ type ManagedRoom struct {
 }
 
 type Dashboard struct {
-	Node           Node          `json:"node"`
-	Draining       bool          `json:"draining"`
-	Accounts       int           `json:"accounts"`
-	Online         int           `json:"online"`
-	Rooms          []ManagedRoom `json:"rooms"`
-	Modes          []ModeView    `json:"modes"`
-	QueuedGroups   int           `json:"queued_groups"`
-	PendingRewards int           `json:"pending_rewards"`
-	EffectJournal  *outbox.Stats `json:"effect_journal,omitempty"`
-	Goroutines     int           `json:"goroutines"`
+	Node           Node                        `json:"node"`
+	Draining       bool                        `json:"draining"`
+	Accounts       int                         `json:"accounts"`
+	Online         int                         `json:"online"`
+	Rooms          []ManagedRoom               `json:"rooms"`
+	Modes          []ModeView                  `json:"modes"`
+	QueuedGroups   int                         `json:"queued_groups"`
+	PendingRewards int                         `json:"pending_rewards"`
+	EffectJournal  *outbox.Stats               `json:"effect_journal,omitempty"`
+	ReceiveQuota   netcode.ReceiveQuotaMetrics `json:"receive_quota"`
+	Goroutines     int                         `json:"goroutines"`
 }
 
 func (a *API) operator(pattern string, minimum Role, handler accountEndpoint) {
@@ -120,28 +121,6 @@ func (a *API) registerAdminRoutes() {
 			return a.rooms.Leave(r.Context(), room, input.Character)
 		}))
 	})
-	a.operator("PATCH /v1/admin/rooms/{room}/admission", Operator, func(w http.ResponseWriter, r *http.Request, user Identity) error {
-		if forwarded, err := a.RouteRoom(w, r, r.PathValue("room")); forwarded || err != nil {
-			return err
-		}
-		var input struct {
-			Accepting *bool `json:"accepting"`
-		}
-		if err := ReadJSON(w, r, &input); err != nil || input.Accepting == nil {
-			return ErrInvalid
-		}
-		roomID := r.PathValue("room")
-		return emptyResponse(w, a.store.audit(r.Context(), user, "room_admission", roomID, input, func() error {
-			room, found := a.rooms.network.Room(roomID)
-			if !found {
-				return ErrNotFound
-			}
-			if *input.Accepting && a.rooms.Draining() {
-				return netcode.ErrRoomLocked
-			}
-			return room.SetAccepting(r.Context(), *input.Accepting)
-		}))
-	})
 	a.operator("DELETE /v1/admin/rooms/{room}", Operator, func(w http.ResponseWriter, r *http.Request, user Identity) error {
 		id := r.PathValue("room")
 		if forwarded, err := a.RouteRoom(w, r, id); forwarded || err != nil {
@@ -222,6 +201,7 @@ func (a *API) registerAdminRoutes() {
 			data.Accounts, data.Online, len(data.Rooms), data.PendingRewards, data.QueuedGroups)
 		writeTickDurations(w, a.rooms.network.TickDurations())
 		writeRegionMetrics(w, data.Rooms)
+		writeReceiveQuotaMetrics(w, data.ReceiveQuota)
 		if journal := data.EffectJournal; journal != nil {
 			fmt.Fprintf(w, "astra_effect_journal_pending %d\nastra_effect_journal_capacity %d\n", journal.Pending, journal.MaxPending)
 		}
@@ -247,6 +227,18 @@ func writeTickDurations(w io.Writer, histogram netcode.TickDurationHistogram) {
 	}
 	fmt.Fprintf(w, name+"_bucket{le=\"+Inf\"} %d\n"+name+"_sum %g\n"+name+"_count %d\n",
 		histogram.Count, histogram.SumSeconds, histogram.Count)
+}
+
+func writeReceiveQuotaMetrics(w io.Writer, quota netcode.ReceiveQuotaMetrics) {
+	fmt.Fprintln(w, "# TYPE astra_receive_quota_hits_total counter")
+	fmt.Fprintf(w, "astra_receive_quota_hits_total{limit=\"messages\"} %d\nastra_receive_quota_hits_total{limit=\"bytes\"} %d\n",
+		quota.MessageLimitHits, quota.ByteLimitHits)
+	fmt.Fprintln(w, "# TYPE astra_receive_quota_unreliable_drops_total counter")
+	fmt.Fprintf(w, "astra_receive_quota_unreliable_drops_total %d\n", quota.UnreliableDrops)
+	fmt.Fprintln(w, "# TYPE astra_receive_quota_closed_connections_total counter")
+	fmt.Fprintf(w, "astra_receive_quota_closed_connections_total{cause=\"reliable\"} %d\n"+
+		"astra_receive_quota_closed_connections_total{cause=\"sustained_unreliable\"} %d\n",
+		quota.ReliableCloses, quota.SustainedUnreliableCloses)
 }
 
 func (a *API) banHandler(w http.ResponseWriter, r *http.Request, user Identity) error {
@@ -278,7 +270,8 @@ func (a *API) banHandler(w http.ResponseWriter, r *http.Request, user Identity) 
 }
 
 func (a *API) dashboard(r *http.Request) (Dashboard, error) {
-	data := Dashboard{Node: a.rooms.node, Draining: a.rooms.Draining(), Rooms: make([]ManagedRoom, 0), Modes: a.rooms.Modes(), Goroutines: runtime.NumGoroutine()}
+	data := Dashboard{Node: a.rooms.node, Draining: a.rooms.Draining(), Rooms: make([]ManagedRoom, 0),
+		Modes: a.rooms.Modes(), Goroutines: runtime.NumGoroutine(), ReceiveQuota: a.rooms.network.ReceiveQuotaMetrics()}
 	if a.effectStats != nil {
 		stats := a.effectStats()
 		data.EffectJournal = &stats

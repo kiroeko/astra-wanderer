@@ -106,6 +106,8 @@ HTTP 使用 `/v1`。客户端注册 `POST /v1/accounts`，用 `POST /v1/sessions
 
 房主可通过 `PATCH /v1/rooms/{room}/listing` 修改大厅目录，也可由运营调用 `PATCH /v1/admin/rooms/{room}/listing`。提交 `labels` 会替换标签，空对象会清空标签。可单独提交 `unlisted` 来改变发现范围。只接受模式声明的标签。更新由当前权威宿主处理，提交后其他节点的筛选使用新目录。重新提交原建房请求仍返回原房间的当前视图。
 
+`PATCH /v1/rooms/{room}/admission` 和运营对应入口可分别设置 `accepting`、`capacity` 和 `reservation_seconds`。容量上限取自开房时的模式配置，票据期限默认 20 秒，可设 1 至 120 秒。降容会停止新预留，已占席位和此前签发的未过期票据仍可使用。提高容量后，手动关闭的房间仍须显式开启。新期限用于后续新发的票据。
+
 ### 邮箱找回
 
 在接收账号请求的节点启动配置中启用 `smtp.enabled`，设置 `smtp.address` 与 `smtp.from`。使用有认证的邮件中继时同时配置 `smtp.user` 和 `smtp.password` 或 `smtp.password_env`。邮件中继需要支持 STARTTLS，证书须受系统信任。两个客户端的登录界面都有「找回密码」。
@@ -134,7 +136,11 @@ HTTP 使用 `/v1`。客户端注册 `POST /v1/accounts`，用 `POST /v1/sessions
 
 好友、申请和屏蔽使用 `/v1/social`。聊天按私聊、队伍、房间、公会和全局频道授权。消息通过 `Idempotency-Key` 去重。`GET /v1/chat/{scope}/{channel}` 返回按消息 ID 升序排列的 `messages`、可向旧历史翻页的 `older` 和可保存做续读的 `newer` 游标。默认取最新 50 条，`limit` 可设为 1 至 100。传 `before=<older>` 向旧消息翻页，传 `after=<newer>` 依次补读新消息。游标限定同一频道，空页也会给出可继续轮询的 `newer`。
 
-通知与触发它的写入共用事务，由收件人读取并确认。`DELETE /v1/social/notifications` 接受 `{"ids":[…]}`，最多 100 项，只隐藏当前收件人的指定通知。重复删除与源事件重试均保持同一结果。赛季和总榜使用 `/v1/leaderboards/{mode}`。每个角色的名次按胜场降序和角色 ID 排序，翻页使用 `next_cursor`。
+作者用 `PATCH /v1/chat/{scope}/{channel}/{message}` 提交 `body` 编辑仍可访问频道内的消息，或用 `DELETE` 撤回。编辑保留原消息 ID，响应包含 `edited_at`。频道订阅者会收到更新提示并重新读取当前页。旧页也可以重新读取，`after` 游标仍只补读新消息。重试原发送请求时会得到当前内容，已撤回的消息返回 404。
+
+通知与触发它的写入共用事务，由收件人读取并确认。`DELETE /v1/social/notifications` 接受 `{"ids":[…]}`，最多 100 项，只隐藏当前收件人的指定通知。重复删除与源事件重试均保持同一结果。
+
+赛季和总榜使用 `/v1/leaderboards/{mode}`。每个角色的名次按胜场降序和角色 ID 排序，翻页使用 `next_cursor`。`GET /v1/leaderboards/{mode}/around/{character}` 返回该角色的绝对名次与附近成绩。可选 `season` 和 `limit`，默认返回 11 条，最多 100 条。临近榜单边缘时从另一侧补齐，角色无成绩时返回 404。
 
 ## 运营
 

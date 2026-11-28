@@ -13,6 +13,7 @@ func TestCheckConfigReportsEffectiveSettingsWithoutCredentials(t *testing.T) {
 	path := writeServeConfig(t, `{"format_version":1,
 		"database":{"host":"db.example.invalid","name":"preview","user":"game","password":"sensitive-fixture"},
 		"smtp":{"enabled":false},"steam":{"enabled":false},
+		"network":{"receive_quota":{"burst_messages":128}},
 		"gameplay":{"enabled_modes":["arena"]},"modes":{"arena":{"ticks_per_second":30,"snapshot_interval_ticks":2}}}`)
 	var output bytes.Buffer
 	if err := checkConfig([]string{"-config", path}, &output); err != nil {
@@ -27,12 +28,16 @@ func TestCheckConfigReportsEffectiveSettingsWithoutCredentials(t *testing.T) {
 		Modes    map[string]struct {
 			SnapshotHz float64 `json:"snapshot_hz"`
 		}
+		Quota struct {
+			BurstMessages int `json:"burst_messages"`
+		} `json:"receive_quota"`
 	}
 	if err := json.Unmarshal(output.Bytes(), &view); err != nil {
 		t.Fatal(err)
 	}
 	if view.File != path || view.Database.Address != "db.example.invalid:3306" || view.Database.Name != "preview" ||
-		view.Database.User != "game" || len(view.Modes) != 1 || view.Modes["arena"].SnapshotHz != 15 {
+		view.Database.User != "game" || len(view.Modes) != 1 || view.Modes["arena"].SnapshotHz != 15 ||
+		view.Quota.BurstMessages != 128 {
 		t.Fatalf("incorrect effective configuration: %+v", view)
 	}
 }

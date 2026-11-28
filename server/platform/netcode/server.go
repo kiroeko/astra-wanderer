@@ -29,6 +29,7 @@ type ServerConfig struct {
 	MaxRooms           int
 	MaxConnections     int
 	MaxMessagesPerPoll int
+	ReceiveQuota       ReceiveQuotaConfig
 	Authorize          Authorizer
 	// RequireReservations accepts fresh joins only with tickets issued by the owning Room.
 	RequireReservations bool
@@ -38,6 +39,9 @@ func DefaultServerConfig(authorize Authorizer) ServerConfig {
 	return ServerConfig{
 		PollInterval: 2 * time.Millisecond, JoinTimeout: 5 * time.Second,
 		MaxRooms: 64, MaxConnections: 1024, MaxMessagesPerPoll: 256, Authorize: authorize,
+		ReceiveQuota: ReceiveQuotaConfig{
+			MessagesPerSecond: 1024, BytesPerSecond: 1 << 20, BurstMessages: 256, BurstBytes: 128 << 10,
+		},
 	}
 }
 
@@ -48,6 +52,7 @@ type Server struct {
 	peers     map[Connection]*peer
 	// The random room epoch spreads tick writers across fixed, host-lifetime counters.
 	tickDurations [16]tickDurationShard
+	receiveQuota  receiveQuotaCounters
 
 	mu       sync.RWMutex
 	started  bool
@@ -71,7 +76,7 @@ func (config ServerConfig) Validate() error {
 		config.MaxMessagesPerPoll < 1 || config.MaxMessagesPerPoll > 4096 {
 		return errors.New("invalid server configuration")
 	}
-	return nil
+	return config.ReceiveQuota.validate()
 }
 
 // NewServer takes ownership of transport on success.
@@ -287,7 +292,7 @@ func (s *Server) poll(now time.Time) error {
 				delete(s.peers, event.Connection)
 			}
 		case Message:
-			if p := s.peers[event.Connection]; p != nil {
+			if p := s.peers[event.Connection]; p != nil && s.acceptReceive(p, event, now) {
 				s.receive(p, event.Data)
 			}
 		}
@@ -317,7 +322,7 @@ func (s *Server) receive(p *peer, data []byte) {
 	}
 	var packet wire.Packet
 	decode := proto.UnmarshalOptions{DiscardUnknown: true, RecursionLimit: 16}
-	if len(data) == 0 || len(data) > MaxTicketBytes+MaxRoomNameBytes+128 || decode.Unmarshal(data, &packet) != nil {
+	if len(data) == 0 || len(data) > maxInboundPacketBytes || decode.Unmarshal(data, &packet) != nil {
 		p.fail(wire.FailureCode_FAILURE_CODE_PROTOCOL)
 		return
 	}

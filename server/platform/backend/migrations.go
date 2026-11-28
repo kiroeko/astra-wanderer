@@ -73,11 +73,12 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 	}
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE()
 		AND ((table_name = 'hosted_rooms' AND column_name = 'create_request')
-		OR (table_name = 'notifications' AND column_name = 'deleted_at'))`).Scan(&count); err != nil {
+		OR (table_name = 'notifications' AND column_name = 'deleted_at')
+		OR (table_name = 'chat_messages' AND column_name IN ('edited_body', 'edited_at')))`).Scan(&count); err != nil {
 		return err
 	}
-	if count != 2 {
-		return errors.New("database is missing current room listing or notification columns")
+	if count != 4 {
+		return errors.New("database is missing current room listing, chat, or notification columns")
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT o.count_win, r.digest, p.character_id
 		FROM reward_outbox o LEFT JOIN room_reward_results r ON o.result_id = r.id

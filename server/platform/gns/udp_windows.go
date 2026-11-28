@@ -24,7 +24,7 @@ type networkEvent struct {
 	kind       netcode.EventKind
 	connection netcode.Connection
 	size       uint32
-	reason     int32
+	detail     int32
 }
 
 func bit(value bool) uintptr {
@@ -114,9 +114,14 @@ func (ep *Endpoint) Read() (netcode.TransportEvent, bool, error) {
 	if status == 0 {
 		return netcode.TransportEvent{}, false, nil
 	}
-	return netcode.TransportEvent{
-		Kind: event.kind, Connection: event.connection, Data: ep.buffer[:event.size:event.size], Reason: event.reason,
-	}, true, nil
+	received := netcode.TransportEvent{Kind: event.kind, Connection: event.connection, Data: ep.buffer[:event.size:event.size]}
+	switch event.kind {
+	case netcode.Disconnected:
+		received.Reason = event.detail
+	case netcode.Message:
+		received.Unreliable = event.detail == 1
+	}
+	return received, true, nil
 }
 
 func (ep *Endpoint) Send(connection netcode.Connection, data []byte, delivery netcode.Delivery) (bool, error) {

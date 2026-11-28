@@ -42,7 +42,8 @@ func checkConfig(args []string, output io.Writer) error {
 		"effect_journal": settings.Host.effectJournalPath(), "effect_journal_max_pending": settings.Host.EffectJournalMaxPending,
 		"database": map[string]string{"address": db.Addr, "name": db.DBName, "user": db.User},
 		"modes":    modes, "character_templates": settings.catalog.Templates, "cluster_enabled": settings.Host.Cluster,
-		"smtp_enabled": services.resetSender != nil, "steam_enabled": len(services.platforms) > 0,
+		"receive_quota": settings.Network.ReceiveQuota,
+		"smtp_enabled":  services.resetSender != nil, "steam_enabled": len(services.platforms) > 0,
 	}
 	if payout := settings.catalog.ArenaVictory; payout != nil {
 		summary["arena_victory"] = payout

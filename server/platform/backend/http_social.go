@@ -111,6 +111,38 @@ func (a *API) registerSocialRoutes() {
 		posted, err := a.store.sendChat(r.Context(), user, channel, r.Header.Get("Idempotency-Key"), message.Body)
 		return Respond(w, posted, err)
 	})
+	a.Protect("PATCH /v1/chat/{scope}/{channel}/{message}", a.changeChat(true))
+	a.Protect("DELETE /v1/chat/{scope}/{channel}/{message}", a.changeChat(false))
+}
+
+func (a *API) changeChat(edit bool) accountEndpoint {
+	return func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		if r.PathValue("scope") == "room" {
+			if forwarded, err := a.RouteRoom(w, r, r.PathValue("channel")); forwarded || err != nil {
+				return err
+			}
+		}
+		channel, err := a.resolveChat(r, user)
+		if err != nil {
+			return err
+		}
+		id, err := strconv.ParseUint(r.PathValue("message"), 10, 64)
+		if err != nil || id == 0 {
+			return ErrInvalid
+		}
+		if !edit {
+			_, err := a.store.changeOwnChat(r.Context(), user.ID, channel, id, nil)
+			return emptyResponse(w, err)
+		}
+		var body struct {
+			Body string `json:"body"`
+		}
+		if err := ReadJSON(w, r, &body); err != nil {
+			return err
+		}
+		message, err := a.store.changeOwnChat(r.Context(), user.ID, channel, id, &body.Body)
+		return Respond(w, message, err)
+	}
 }
 
 func (a *API) resolveChat(r *http.Request, user Identity) (chatChannel, error) {

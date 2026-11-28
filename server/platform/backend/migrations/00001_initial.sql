@@ -420,6 +420,8 @@ CREATE TABLE IF NOT EXISTS chat_messages (
     channel_key VARCHAR(160) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     client_id VARCHAR(96) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     body VARCHAR(512) NOT NULL,
+    edited_body VARCHAR(512) NULL,
+    edited_at DATETIME(6) NULL,
     created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
     removed_at DATETIME(6) NULL,
     UNIQUE KEY chat_client_id (sender_id, client_id),

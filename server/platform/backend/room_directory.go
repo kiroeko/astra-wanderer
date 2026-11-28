@@ -7,11 +7,13 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"net/netip"
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -29,6 +31,7 @@ type roomDirectory struct {
 	key         [32]byte
 	deadline    atomic.Pointer[time.Time]
 	client      *http.Client
+	occupancyMu sync.Mutex
 }
 
 // ValidClusterKey checks whether a shared host credential can be used for routing.
@@ -166,12 +169,46 @@ func (r *Rooms) refreshDirectory(ctx context.Context) error {
 			return err
 		}
 	}
-	for _, view := range r.List("", "", true) {
-		if err := d.update(ctx, view); err != nil {
+	r.mu.RLock()
+	roomIDs := slices.Sorted(maps.Keys(r.items))
+	r.mu.RUnlock()
+	for _, id := range roomIDs {
+		if _, err := r.publishOccupancy(ctx, id, false); err != nil && !errors.Is(err, ErrNotFound) {
 			return err
 		}
 	}
 	return nil
+}
+
+func (r *Rooms) publishOccupancy(ctx context.Context, id string, confirm bool) (RoomView, error) {
+	d := r.directory
+	if d == nil {
+		return r.Get(id)
+	}
+	// Maintenance and immediate admission edits use the same lock to
+	// sample and publish. Neither can later overwrite newer occupancy.
+	d.occupancyMu.Lock()
+	defer d.occupancyMu.Unlock()
+	view, err := r.Get(id)
+	if err != nil {
+		return RoomView{}, err
+	}
+	if confirm {
+		_, err = InTx(ctx, d.store, func(tx *sql.Tx) (struct{}, error) {
+			var current string
+			err := tx.QueryRowContext(ctx, `SELECT r.id`+liveRoom+
+				` AND r.id = ? AND h.id = ? AND h.incarnation = ? FOR UPDATE`, id, d.node.ID, d.incarnation).Scan(&current)
+			if IsMissing(err) {
+				err = errHostUnavailable
+			}
+			if err != nil {
+				return struct{}{}, err
+			}
+			return struct{}{}, d.patchOccupancy(ctx, tx, view)
+		})
+		return view, err
+	}
+	return view, d.update(ctx, view)
 }
 
 // ReleaseHost is called after the transport and its rooms have stopped.
@@ -278,21 +315,25 @@ func (d *roomDirectory) publish(ctx context.Context, view RoomView, requestID st
 }
 
 func (d *roomDirectory) update(ctx context.Context, view RoomView) error {
+	return d.patchOccupancy(ctx, d.store.db, view)
+}
+
+func (d *roomDirectory) patchOccupancy(ctx context.Context, writer liveWriter, view RoomView) error {
 	// Refresh views may predate a listing update. Only write fields that the
 	// simulation produces so a stale view cannot restore old discovery data.
 	data, err := json.Marshal(map[string]any{
 		"accepting": view.Accepting, "capacity": view.Capacity, "connected": view.Connected,
-		"reconnecting": view.Reconnecting, "reserved": view.Reserved,
+		"reconnecting": view.Reconnecting, "reserved": view.Reserved, "reservation_seconds": view.ReservationSeconds,
 	})
 	if err != nil {
 		return err
 	}
-	result, err := d.store.db.ExecContext(ctx, `UPDATE hosted_rooms r JOIN room_hosts h ON h.id = r.host_id
+	result, err := writer.ExecContext(ctx, `UPDATE hosted_rooms r JOIN room_hosts h ON h.id = r.host_id
 		SET r.snapshot = JSON_MERGE_PATCH(r.snapshot, CAST(? AS JSON))
 		WHERE r.id = ? AND h.id = ? AND h.incarnation = ? AND h.lease_until > UTC_TIMESTAMP(6)
 		AND NOT JSON_CONTAINS(r.snapshot, CAST(? AS JSON))`,
 		string(data), view.ID, d.node.ID, d.incarnation, string(data))
-	return markLiveChange(ctx, d.store.db, roomTopic, result, err)
+	return markLiveChange(ctx, writer, roomTopic, result, err)
 }
 
 func (d *roomDirectory) remove(ctx context.Context, id string) error {

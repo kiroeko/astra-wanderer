@@ -22,6 +22,9 @@ type TransportEvent struct {
 	Connection Connection
 	Data       []byte
 	Reason     int32
+	// Unreliable is only set on messages known to permit dropping. A transport
+	// that does not report delivery class leaves this false.
+	Unreliable bool
 }
 
 type Delivery bool
@@ -61,6 +64,7 @@ type peer struct {
 	stagedPage   []byte
 	sentControl  bool
 	joinDeadline time.Time
+	receive      receiveAllowance
 }
 
 func newPeer(id Connection, queueSize int) *peer {

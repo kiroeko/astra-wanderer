@@ -30,6 +30,10 @@ type StorageWriteRequest struct {
 	Value      json.RawMessage
 }
 
+func (write StorageWriteRequest) objectRef() StorageObjectRef {
+	return StorageObjectRef{Collection: write.Collection.Key, Owner: write.Owner, Key: write.Key}
+}
+
 type StorageDeleteRequest struct {
 	StorageObjectRef
 	Revision string `json:"revision"`
@@ -99,7 +103,7 @@ func (s *Store) PutStorageObjects(ctx context.Context, inputs []StorageWriteRequ
 	targets := make([]storageBatchTarget, len(inputs))
 	var createOwners []string
 	for i, input := range inputs {
-		targets[i] = storageBatchTarget{StorageObjectRef{Collection: input.Collection.Key, Owner: input.Owner, Key: input.Key}, i}
+		targets[i] = storageBatchTarget{input.objectRef(), i}
 		if input.Revision == "" {
 			createOwners = append(createOwners, input.Owner)
 		}

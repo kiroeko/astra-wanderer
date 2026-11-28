@@ -380,7 +380,8 @@ int32_t astra_net_read(void* handle, AstraNetEvent* event, void* bytes, uint32_t
         close(endpoint, message->m_conn, end_message_too_large, false);
     } else {
         const auto size = static_cast<uint32_t>(message->m_cbSize);
-        *event = {3, message->m_conn, size, 0};
+        const auto unreliable = (message->m_nFlags & k_nSteamNetworkingSend_Reliable) == 0 ? 1 : 0;
+        *event = {3, message->m_conn, size, unreliable};
         std::memcpy(bytes, message->m_pData, size);
     }
     message->Release();

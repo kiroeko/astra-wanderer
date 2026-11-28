@@ -34,6 +34,19 @@ go run ./cmd/astra serve
 
 `network` 的 `poll_interval` 决定服务端网络循环的轮询周期，`join_timeout` 是新连接等待入房的期限，两者及 `host.drain` 使用 Go 的时长字符串，例如 `"2ms"` 或 `"5s"`。`max_rooms`、`max_connections`、`max_messages_per_poll` 控制单个宿主的资源上限。
 
+### 每连接入站限额
+
+`network.receive_quota` 同时限制单连接的消息数和载荷字节数，费用在 protobuf 解码前计算。新连接获得完整的突发额度，已用额度按每秒速率补充。配额与宿主每次轮询上限、房间每连接排队上限分别生效。
+
+| 启动字段 | 默认值 | 作用 |
+| --- | ---: | --- |
+| `messages_per_second` | 1024 | 每秒恢复的消息额度。 |
+| `bytes_per_second` | 1048576 | 每秒恢复的应用载荷字节额度。 |
+| `burst_messages` | 256 | 连接最多可积累的消息额度。 |
+| `burst_bytes` | 131072 | 连接最多可积累的字节额度，至少覆盖一条允许的最大入站消息（2240 字节）。 |
+
+少量超额的不可靠移动或心跳可以丢弃。同一连接在一秒内第 33 次超额不可靠消息会触发过载关闭。可靠消息一旦超额即返回过载并关闭连接。客户端可以用原席位的重连令牌重发尚未确认的动作和逐步输入。用 `check-config` 查看实际配置，用运营 API 的 `receive_quota` 和 Prometheus 的 `astra_receive_quota_*` 计数器查看消息限额、字节限额、丢包和断开的累计结果。
+
 可选的 `host.record_directory` 指定回放目录，启动后为每个新房间分别录制，每房缓冲 64 个模拟步。默认关闭录制。[回放文件与校验](REPLAY.md)
 
 `host.reward_commit_timeout` 默认 `"2s"`。它限定演练奖励在房间内提交 MySQL 的等待时间，以及林地后台每次尝试写入 MySQL 的期限。林地公开击倒前等待本地日志持久接收，已开始的磁盘提交需要等待其实际结果。普通移动和未产生奖励的攻击沿用内存计算。[奖励发布与恢复](BACKEND.md#战斗结算与交易)

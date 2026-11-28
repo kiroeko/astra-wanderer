@@ -33,15 +33,9 @@ func (r *Rooms) UpdateListing(ctx context.Context, roomID, requester string, man
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	item, found := r.items[roomID]
-	if !found || item.room.Closed() {
-		return RoomView{}, ErrNotFound
-	}
-	if !manage && requester != item.owner {
-		return RoomView{}, ErrForbidden
-	}
-	if !r.LeaseActive() {
-		return RoomView{}, errHostUnavailable
+	item, err := r.editableRoomLocked(roomID, requester, manage)
+	if err != nil {
+		return RoomView{}, err
 	}
 	if update.Unlisted != nil && !*update.Unlisted && item.parentRoom != "" {
 		return RoomView{}, ErrForbidden
@@ -136,4 +130,6 @@ func (a *API) registerRoomListingRoutes() {
 	}
 	a.Protect("PATCH /v1/rooms/{room}/listing", handler(false))
 	a.operator("PATCH /v1/admin/rooms/{room}/listing", Operator, handler(true))
+	a.Protect("PATCH /v1/rooms/{room}/admission", a.admissionHandler(false))
+	a.operator("PATCH /v1/admin/rooms/{room}/admission", Operator, a.admissionHandler(true))
 }

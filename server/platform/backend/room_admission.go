@@ -1,0 +1,83 @@
+package backend
+
+import (
+	"context"
+	"net/http"
+	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/netcode"
+)
+
+// RoomAdmissionUpdate changes the policy for new seats. Nil fields are omitted.
+type RoomAdmissionUpdate struct {
+	Capacity           *int  `json:"capacity,omitempty"`
+	Accepting          *bool `json:"accepting,omitempty"`
+	ReservationSeconds *int  `json:"reservation_seconds,omitempty"`
+}
+
+// UpdateAdmission changes a local room's admission policy and publishes its
+// latest occupancy. The caller supplies manage only for authorized operations.
+func (r *Rooms) UpdateAdmission(ctx context.Context, roomID, requester string, manage bool, input RoomAdmissionUpdate) (RoomView, error) {
+	change := netcode.AdmissionUpdate{Capacity: input.Capacity, Accepting: input.Accepting}
+	if input.ReservationSeconds != nil {
+		seconds := *input.ReservationSeconds
+		if seconds < 1 || seconds > int(netcode.MaxReservationTTL/time.Second) {
+			return RoomView{}, ErrInvalid
+		}
+		ttl := time.Duration(seconds) * time.Second
+		change.ReservationTTL = &ttl
+	}
+	r.mu.RLock()
+	item, err := r.editableRoomLocked(roomID, requester, manage)
+	if err == nil && r.draining && input.Accepting != nil && *input.Accepting {
+		err = netcode.ErrRoomLocked
+	}
+	r.mu.RUnlock()
+	if err != nil {
+		return RoomView{}, err
+	}
+	if err := item.room.UpdateAdmission(ctx, change); err != nil {
+		return RoomView{}, err
+	}
+	// The room already applied the change. Try to publish it even if the
+	// request ended after the operation entered the room loop.
+	work, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer cancel()
+	return r.publishOccupancy(work, roomID, true)
+}
+
+// The caller holds r.mu while reading and checking the room.
+func (r *Rooms) editableRoomLocked(roomID, requester string, manage bool) (roomInstance, error) {
+	item, found := r.items[roomID]
+	if !found || item.room.Closed() {
+		return roomInstance{}, ErrNotFound
+	}
+	if !manage && requester != item.owner {
+		return roomInstance{}, ErrForbidden
+	}
+	if !r.LeaseActive() {
+		return roomInstance{}, errHostUnavailable
+	}
+	return item, nil
+}
+
+func (a *API) admissionHandler(manage bool) accountEndpoint {
+	return func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		id := r.PathValue("room")
+		if forwarded, err := a.RouteRoom(w, r, id); forwarded || err != nil {
+			return err
+		}
+		var input RoomAdmissionUpdate
+		if err := ReadJSON(w, r, &input); err != nil {
+			return err
+		}
+		update := func() error {
+			_, err := a.rooms.UpdateAdmission(r.Context(), id, user.ID, manage, input)
+			return err
+		}
+		if manage {
+			return emptyResponse(w, a.store.audit(r.Context(), user, "room_admission", id, input, update))
+		}
+		return emptyResponse(w, update())
+	}
+}

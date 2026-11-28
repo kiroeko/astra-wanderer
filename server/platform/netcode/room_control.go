@@ -10,7 +10,11 @@ import (
 	"time"
 )
 
-const seatTicketBytes = 32
+const (
+	seatTicketBytes       = 32
+	DefaultReservationTTL = 20 * time.Second
+	MaxReservationTTL     = 2 * time.Minute
+)
 
 var (
 	ErrRoomClosed        = errors.New("room is closed")
@@ -50,11 +54,12 @@ func (r *Room) OfferWorldState(revision uint64, data []byte) error {
 }
 
 type RoomOccupancy struct {
-	Capacity     int
-	Connected    int
-	Reconnecting int
-	Reserved     int
-	Accepting    bool
+	Capacity       int
+	Connected      int
+	Reconnecting   int
+	Reserved       int
+	Accepting      bool
+	ReservationTTL time.Duration
 }
 
 type MemberState string
@@ -81,7 +86,7 @@ func (r *Room) Members() []RoomMember {
 func (r *Room) Occupancy() RoomOccupancy {
 	view := *r.occupancy.Load()
 	if r.Closed() {
-		return RoomOccupancy{Capacity: view.Capacity}
+		return RoomOccupancy{Capacity: view.Capacity, ReservationTTL: view.ReservationTTL}
 	}
 	return view
 }
@@ -98,11 +103,12 @@ type pendingSeat struct {
 
 // ReserveSeats allocates the entire group, or leaves existing reservations as
 // they were. Repeating a request for a pending identity returns its same grant.
+// A zero TTL uses the room's policy at the time of reservation.
 func (r *Room) ReserveSeats(ctx context.Context, admissions []Admission, ttl time.Duration) ([]SeatReservation, error) {
 	if !r.requireReservations {
 		return nil, ErrReservationsOff
 	}
-	if len(admissions) == 0 || len(admissions) > r.config.MaxPlayers || ttl <= 0 || ttl > 2*time.Minute {
+	if len(admissions) == 0 || len(admissions) > r.config.MaxPlayers || ttl < 0 || ttl > MaxReservationTTL {
 		return nil, ErrInvalidAdmission
 	}
 	owned := make([]Admission, len(admissions))
@@ -119,17 +125,58 @@ func (r *Room) ReserveSeats(ctx context.Context, admissions []Admission, ttl tim
 	})
 }
 
-// SetAccepting controls new reservations. Unexpired reservations and reconnect
-// credentials remain usable while the room is locked.
-func (r *Room) SetAccepting(ctx context.Context, accepting bool) error {
+// AdmissionUpdate changes the selected fields together on the room loop.
+// Capacity is a reservation limit within the configured simulation budget.
+type AdmissionUpdate struct {
+	Capacity       *int
+	Accepting      *bool
+	ReservationTTL *time.Duration
+}
+
+// UpdateAdmission changes room policy for future reservations. Current seats,
+// unexpired tickets and reconnect credentials retain their existing grants.
+func (r *Room) UpdateAdmission(ctx context.Context, update AdmissionUpdate) error {
 	if !r.requireReservations {
 		return ErrReservationsOff
 	}
+	if update.Capacity == nil && update.Accepting == nil && update.ReservationTTL == nil {
+		return ErrInvalidAdmission
+	}
+	var capacity int
+	if update.Capacity != nil {
+		capacity = *update.Capacity
+		if capacity < 1 || capacity > r.config.MaxPlayers {
+			return ErrInvalidAdmission
+		}
+	}
+	var ttl time.Duration
+	if update.ReservationTTL != nil {
+		ttl = *update.ReservationTTL
+		if ttl < time.Second || ttl > MaxReservationTTL || ttl%time.Second != 0 {
+			return ErrInvalidAdmission
+		}
+	}
+	hasAccepting := update.Accepting != nil
+	accepting := hasAccepting && *update.Accepting
 	_, err := callRoom(ctx, r, func(_ *TickInput) (struct{}, error) {
-		r.accepting = accepting
+		if capacity != 0 {
+			r.seatLimit = capacity
+		}
+		if ttl != 0 {
+			r.reservationTTL = ttl
+		}
+		if hasAccepting {
+			r.accepting = accepting
+		}
 		return struct{}{}, nil
 	})
 	return err
+}
+
+// SetAccepting controls new reservations. Unexpired reservations and reconnect
+// credentials remain usable while the room is locked.
+func (r *Room) SetAccepting(ctx context.Context, accepting bool) error {
+	return r.UpdateAdmission(ctx, AdmissionUpdate{Accepting: &accepting})
 }
 
 // Leave releases a reservation or a seat, including disconnected seats. It is
@@ -174,8 +221,11 @@ func (r *Room) reserve(admissions []Admission, ttl time.Duration, now time.Time)
 		}
 	}
 	pending := len(r.reservations) + needed
-	if len(r.seats)+pending > r.config.MaxPlayers || uint64(r.nextActor)+uint64(pending) > 1<<31 {
+	if needed > 0 && (len(r.seats)+pending > r.seatLimit || uint64(r.nextActor)+uint64(pending) > 1<<31) {
 		return nil, ErrRoomFull
+	}
+	if ttl == 0 {
+		ttl = r.reservationTTL
 	}
 	grants := make([]SeatReservation, len(admissions))
 	for index, admission := range admissions {
@@ -233,7 +283,7 @@ func (r *Room) removeSeat(s *seat, input *TickInput) {
 
 func (r *Room) updateOccupancy() {
 	view := RoomOccupancy{
-		Capacity: r.config.MaxPlayers, Accepting: r.accepting, Reserved: len(r.reservations),
+		Capacity: r.seatLimit, Accepting: r.accepting, Reserved: len(r.reservations), ReservationTTL: r.reservationTTL,
 		Connected: len(r.byPeer), Reconnecting: len(r.seats) - len(r.byPeer),
 	}
 	if previous := r.occupancy.Load(); previous == nil || *previous != view {

@@ -6,7 +6,7 @@ public sealed record BackendPublicAccount(string Id, string DisplayName, bool On
 public sealed record BackendPublicCharacter(string Id, string Name);
 public sealed record BackendFriendRequest(string Id, string From, string To, string Name, DateTimeOffset CreatedAt);
 public sealed record BackendMessage(ulong Id, string SenderId, string SenderName, string Scope, string Channel,
-    string Body, DateTimeOffset CreatedAt);
+    string Body, DateTimeOffset CreatedAt, DateTimeOffset? EditedAt);
 public sealed record BackendChatPage(BackendMessage[] Messages, string? Older, string Newer);
 public sealed record BackendNotification(ulong Id, string Kind, JsonElement Data, DateTimeOffset? ReadAt, DateTimeOffset CreatedAt);
 public sealed record BackendSeason(string Id, string Mode, string Name, DateTimeOffset StartsAt, DateTimeOffset EndsAt);
@@ -70,8 +70,20 @@ public sealed partial class BackendClient
         string character = "", CancellationToken stop = default) =>
         AuthorizedAsync<BackendMessage>(HttpMethod.Post, ChatPath(scope, channel, character), new { Body = body }, stop, requestId);
 
-    private static string ChatPath(string scope, string channel, string character) =>
-        $"v1/chat/{Uri.EscapeDataString(scope)}/{Uri.EscapeDataString(channel)}?character_id={Uri.EscapeDataString(character)}";
+    public Task<BackendMessage> EditChatAsync(string scope, string channel, ulong id, string body,
+        string character = "", CancellationToken stop = default) =>
+        AuthorizedAsync<BackendMessage>(HttpMethod.Patch, ChatPath(scope, channel, character, id), new { Body = body }, stop);
+
+    public Task WithdrawChatAsync(string scope, string channel, ulong id, string character = "", CancellationToken stop = default) =>
+        AuthorizedAsync<object>(HttpMethod.Delete, ChatPath(scope, channel, character, id), null, stop);
+
+    private static string ChatPath(string scope, string channel, string character, ulong? message = null)
+    {
+        var path = $"v1/chat/{Uri.EscapeDataString(scope)}/{Uri.EscapeDataString(channel)}";
+        if (message is { } id)
+            path += FormattableString.Invariant($"/{id}");
+        return $"{path}?character_id={Uri.EscapeDataString(character)}";
+    }
 
     public Task<BackendSeason[]> SeasonsAsync(string mode, CancellationToken stop = default) =>
         AuthorizedAsync<BackendSeason[]>(HttpMethod.Get, $"v1/leaderboards/{Uri.EscapeDataString(mode)}/seasons", null, stop);
@@ -79,4 +91,10 @@ public sealed partial class BackendClient
     public Task<BackendLeaderboard> LeaderboardAsync(string mode, string season = "", string after = "", CancellationToken stop = default) =>
         AuthorizedAsync<BackendLeaderboard>(HttpMethod.Get,
             $"v1/leaderboards/{Uri.EscapeDataString(mode)}?season={Uri.EscapeDataString(season)}&after={Uri.EscapeDataString(after)}", null, stop);
+
+    public Task<BackendLeaderboard> LeaderboardAroundAsync(string mode, string character, string season = "", int limit = 11,
+        CancellationToken stop = default) =>
+        AuthorizedAsync<BackendLeaderboard>(HttpMethod.Get,
+            FormattableString.Invariant($"v1/leaderboards/{Uri.EscapeDataString(mode)}/around/{Uri.EscapeDataString(character)}?season={Uri.EscapeDataString(season)}&limit={limit}"),
+            null, stop);
 }

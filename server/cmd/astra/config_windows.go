@@ -56,11 +56,12 @@ type hostSettings struct {
 }
 
 type networkSettings struct {
-	PollInterval       duration `json:"poll_interval"`
-	JoinTimeout        duration `json:"join_timeout"`
-	MaxRooms           int      `json:"max_rooms"`
-	MaxConnections     int      `json:"max_connections"`
-	MaxMessagesPerPoll int      `json:"max_messages_per_poll"`
+	PollInterval       duration                   `json:"poll_interval"`
+	JoinTimeout        duration                   `json:"join_timeout"`
+	MaxRooms           int                        `json:"max_rooms"`
+	MaxConnections     int                        `json:"max_connections"`
+	MaxMessagesPerPoll int                        `json:"max_messages_per_poll"`
+	ReceiveQuota       netcode.ReceiveQuotaConfig `json:"receive_quota"`
 }
 
 func (h hostSettings) effectJournalPath() string {
@@ -91,7 +92,10 @@ func defaultServeSettings() serveSettings {
 		Database: databaseSettings{Host: "127.0.0.1", Port: 3306},
 		Host: hostSettings{HTTP: "127.0.0.1:7080", UDP: "127.0.0.1:7000", Node: "local", Drain: duration(3 * time.Second), RewardCommitTimeout: duration(backend.DefaultRewardCommitTimeout),
 			EffectJournalDirectory: "state/effects", EffectJournalMaxPending: 8192},
-		Network:      networkSettings{duration(n.PollInterval), duration(n.JoinTimeout), n.MaxRooms, n.MaxConnections, n.MaxMessagesPerPoll},
+		Network: networkSettings{
+			PollInterval: duration(n.PollInterval), JoinTimeout: duration(n.JoinTimeout),
+			MaxRooms: n.MaxRooms, MaxConnections: n.MaxConnections, MaxMessagesPerPoll: n.MaxMessagesPerPoll, ReceiveQuota: n.ReceiveQuota,
+		},
 		RoomDefaults: catalog.RoomSettings(netcode.DefaultRoomConfig()),
 		StorageIndexes: map[string][]backend.StorageIndex{
 			"preferences": {{Name: "volume", Path: "audio.volume", Kind: "number"}},
@@ -103,7 +107,7 @@ func defaultServeSettings() serveSettings {
 func (n networkSettings) config() netcode.ServerConfig {
 	return netcode.ServerConfig{
 		PollInterval: time.Duration(n.PollInterval), JoinTimeout: time.Duration(n.JoinTimeout), MaxRooms: n.MaxRooms,
-		MaxConnections: n.MaxConnections, MaxMessagesPerPoll: n.MaxMessagesPerPoll, RequireReservations: true,
+		MaxConnections: n.MaxConnections, MaxMessagesPerPoll: n.MaxMessagesPerPoll, ReceiveQuota: n.ReceiveQuota, RequireReservations: true,
 	}
 }
 
