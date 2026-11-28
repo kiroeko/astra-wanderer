@@ -145,7 +145,7 @@
 | --- | --- | --- |
 | `Authenticate`、`AuthenticateEmail`、`AuthenticateSteam` | 部分 | [账号][auth] 有邮箱注册、登录和渠道登录。验收统一提供方调用能拿到账号 ID 与是否新建，同一提供方标识并发首登只建一次。 |
 | `AuthenticateApple`、`AuthenticateCustom`、`AuthenticateDevice`、`AuthenticateFacebook`、`AuthenticateFacebookInstantGame`、`AuthenticateGameCenter`、`AuthenticateGoogle` | 按需 | 根据终端和发行渠道决定。已接入的各个渠道分别验初登、账号绑定、撤销和重放。 |
-| `AuthenticateTokenGenerate` | 部分 | [登录和刷新][auth] 签发受平台会话表约束的凭据。验收受信游戏代码能选择受限的附加会话变量和过期时间，刷新保留或显式替换这些变量。 |
+| `AuthenticateTokenGenerate` | 架构选择 | [登录和刷新][auth] 统一签发并撤销与会话表关联的凭据。玩法通过具名操作和准入参数传递调用上下文。独立签发方或逐会话寿命随认证渠道评估。 |
 | `AccountGetId`、`AccountsGetId` | 等价 | 受信 Go 和运营按稳定账号 ID 批查，保持首次顺序并跳过缺失或正在删除的账号。凭据和设备标识独立于账号资料，运营身份字段按 ACL 裁切。[批查协议](../ACCOUNTS.md#按-id-批量读取账号) · [上游账号投影](https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/runtime_go_nakama.go#L510) |
 | `AccountUpdateId` | 部分 | 注册时可写显示名。[账号入口][http] 需支持经校验的已存在账号资料更新，跨节点即时可读。 |
 | `AccountDeleteId`、`AccountExportId`、`AccountImportId` | 已有 | 运营删除、账号数据导出，以及预览后导入各有权限、审计及双宿主回归。 [账号协议](../ACCOUNTS.md) · [导入回归](../../../server/platform/backend/account_import_apply_postgres_test.go) |
