@@ -99,13 +99,13 @@ Windows x64 本机回环负载记录为 8 个林地房间、64 个 UDP 客户端
 
 双人演武场的首包崩溃测试在发布击倒时强制终止宿主，使用独立连接池恢复 PostgreSQL 中的待发奖励。林地慢库验收在本节点等待数据库行锁时检查双方仍收到战斗快照和动作确认。强制结束宿主后用原日志卷重启，两位角色均能在同地图新房间领取一次各自的奖励。当前 PostgreSQL 联测用 `--drop-journal` 验证这个场景，早期 MySQL 实测保留原有测量。宿主的 tick 时长直方图可用于观察实际部署的 p95 和 p99。[演练首包验收](../../server/game/reward_publication_postgres_test.go) · [林地慢库实测](LOAD_PROFILE.md#个人掉落写入阻塞时的双人联机验收)
 
-## 已核实的功能差距
+## 当前采用边界
 
 | 领域 | Astra 当前边界 | 对照或验收 |
 | --- | --- | --- |
 | 战斗房故障恢复 | 同一存活宿主可重连原席位，农场可从数据库重开。当前探索房只接了角色位置等进度，宿主退出后无法在另一节点还原该帧的 NPC AI、Buff、攻击阶段和输入确认 | 这是本项目的大世界可靠性需求。验收应在出招中途终止宿主，逐项核对恢复后的权威状态。[正式玩法挂接](../../server/cmd/astra/main_windows.go) · [恢复验收条件](../network/QUALITY.md#已知边界与验收方法) |
 | 匹配和大厅扩容 | 按玩法协调搜索和分房，单模式最多 4,096 张候选票，预算用完可跨宿主续跑。真实负载验证旧窗口两端能组队、热点分房阻塞不影响另一玩法的入队和取消。Redis 为订阅定向唤醒，双宿主验证断连时回退至 PostgreSQL，恢复后重订。 | 运营台记录等待及取消的分位数。本机测量和可重跑条件已登记，部署规模及弱网验收仍见基础设施项。[匹配验收](MATCHMAKING.md#队列监控) · [Redis 故障回归](../../server/scripts/redis_live_recovery.py) |
-| 玩法数据表达 | 已有九宫格、按席位可见的增量字段。嵌套对象、集合要手拆成稳定 ID 的记录。存档可按单个已声明索引等值或范围查询，排序固定 | Colyseus 接入 Schema 对象图和按席位视图。Nakama 的存档搜索支持查询表达式和已声明字段的排序。新玩法需要跨字段筛选或复杂装备状态时，这两项会影响开发成本。[Astra 字段](../../server/platform/netcode/state_schema.go) · [存档索引](../../server/platform/backend/storage_index.go) · [Nakama 查询](https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/storage_index.go#L254) |
-| 运营与渠道 | 已支持单次赛程结算和冠军发奖、运营权限和审计、Steam 查单发货。周期赛事自动重开、后台多因素认证、Apple/Google 订阅验证及退款跟踪尚缺 | Nakama 有周期重置调度、控制台 MFA 恢复码和移动端订阅处理。运营入口开放时可先验收 MFA，商店订阅随发行平台决定。[Astra 赛事](../../server/platform/backend/tournaments.go) · [Steam](../../server/platform/backend/steam.go) · [Nakama 赛程](https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/core_tournament.go#L714) · [MFA](https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/console_authenticate.go#L361) · [订阅](https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/core_subscription.go#L521) |
+| 玩法数据表达 | 已有九宫格与按席位可见的增量字段，玩法用稳定记录 ID 表达嵌套对象和集合。存档支持复合查询、声明字段排序、持久筛选以及 ACL。 | Colyseus 的 Schema 对象图自动跟踪嵌套集合。Astra 确定性模拟与 C# 采用显式 v1 记录。复合存档查询已通过双宿主回归。[状态契约](../network/STATE_SCHEMA.md) · [存档查询回归](../../server/platform/backend/storage_query_postgres_test.go) |
+| 运营与渠道 | 周期赛事自动开窗和结算、后台多因素认证及恢复码、Steam 查单发货已经接入。 | Apple 与 Google 的订阅验证、退款和推送按发行渠道单独采用。双宿主验收周期实例隔离、结算及运营二次验证。[周期赛事回归](../../server/platform/backend/tournaments_series_postgres_test.go) · [运营 MFA 回归](../../server/platform/backend/operator_mfa_postgres_test.go) · [Steam](../../server/platform/backend/steam.go) |
 
 对八人即时战斗，近期优先看掉落结算的尾延迟、宿主故障的恢复范围、目标部署机器的长期负载。Windows 本机短时负载已经可复现，云盘和公网需要在目标环境验收。多语言扩展、更多商店和数据库驱动可以随实际玩法与发行渠道决定。[多房间负载实测](LOAD_PROFILE.md) · [弱网、回滚与 AOI 验收](../network/QUALITY.md)
