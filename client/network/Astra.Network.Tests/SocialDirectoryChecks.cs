@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Astra.Network;
 
 internal static class SocialDirectoryChecks
@@ -17,9 +18,22 @@ internal static class SocialDirectoryChecks
 
         await viewer.RequestFriendsAsync([mutualId, mutualId], stop);
         var incoming = (await mutual.SocialRelationsAsync("incoming", stop: stop)).Relations.Single();
-        if (incoming.Account.Id != viewerId || incoming.RequestId is null || incoming.CreatedAt == default || incoming.Account.Online)
+        if (incoming.Account.Id != viewerId || incoming.RequestId is null || incoming.CreatedAt == default ||
+            incoming.Account.Online || incoming.Metadata is not null)
             throw new InvalidOperationException("The cross-host relationship row did not round-trip its public fields.");
         await mutual.AcceptFriendAsync(viewerId, stop);
+        await viewer.SetFriendMetadataAsync(mutualId, JsonSerializer.SerializeToElement(new { obsolete = true }), stop);
+        await mutual.SetFriendMetadataAsync(viewerId, JsonSerializer.SerializeToElement(new { alias = "mutual" }), stop);
+        await viewer.SetFriendMetadataAsync(mutualId,
+            JsonSerializer.SerializeToElement(new { alias = "viewer", sequence = 9_007_199_254_740_993L }), stop);
+        var own = (await viewer.SocialRelationsAsync("friend", stop: stop)).Relations.Single();
+        var reverse = (await mutual.SocialRelationsAsync("friend", stop: stop)).Relations.Single();
+        if (own.Metadata is not { } ownerMetadata || ownerMetadata.TryGetProperty("obsolete", out _) ||
+            ownerMetadata.GetProperty("alias").GetString() != "viewer" ||
+            ownerMetadata.GetProperty("sequence").GetInt64() != 9_007_199_254_740_993L ||
+            reverse.Metadata is not { } peerMetadata || peerMetadata.GetProperty("alias").GetString() != "mutual" ||
+            peerMetadata.TryGetProperty("sequence", out _))
+            throw new InvalidOperationException("The two owners' private friendship metadata was not isolated and replaced.");
         await mutual.RequestFriendsAsync([candidateId, otherId], stop);
         await candidate.AcceptFriendAsync(mutualId, stop);
         await other.AcceptFriendAsync(mutualId, stop);
@@ -32,8 +46,9 @@ internal static class SocialDirectoryChecks
             throw new InvalidOperationException("The suggestion pages dropped or repeated a two-hop candidate.");
 
         await viewer.BlockAccountsAsync([candidateId, otherId], stop);
+        var blocked = (await viewer.SocialRelationsAsync("blocked", stop: stop)).Relations;
         if ((await viewer.FriendSuggestionsAsync(stop: stop)).Suggestions.Length != 0 ||
-            (await viewer.SocialRelationsAsync("blocked", stop: stop)).Relations.Length != 2)
+            blocked.Length != 2 || blocked.Any(item => item.Metadata is not null))
             throw new InvalidOperationException("A blocked account remained visible as a suggestion.");
 
         await mutual.FollowPresenceAsync(viewerId, stop);
@@ -41,7 +56,7 @@ internal static class SocialDirectoryChecks
         if ((await mutual.SocialRelationsAsync("friend", stop: stop)).Relations.Any(item => item.Account.Id == viewerId) ||
             (await mutual.FollowedPresenceAsync(stop)).Any(account => account.AccountId == viewerId))
             throw new InvalidOperationException("Batch removal did not clean up the reciprocal relationship and presence follow.");
-        Console.WriteLine("C# SDK social pages, two-hop discovery, batch invitations, blocking and removal verified across hosts.");
+        Console.WriteLine("C# SDK social pages, private friend metadata, two-hop discovery and batch operations verified across hosts.");
     }
 
     private static async Task<string> LoginAsync(BackendClient client, string displayName, CancellationToken stop)

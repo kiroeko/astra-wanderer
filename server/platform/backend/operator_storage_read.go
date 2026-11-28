@@ -40,7 +40,7 @@ type operatorStorageCollection struct {
 
 func (a *API) operatorStorageCollections(ctx context.Context) ([]operatorStorageCollection, error) {
 	keys := slices.Sorted(maps.Keys(a.collections))
-	rows, err := a.store.db.QueryContext(ctx, `SELECT collection_key, index_name, json_path, value_kind
+	rows, err := a.store.db.QueryContext(ctx, `SELECT collection_key, index_name, json_path, value_kind, object_filter
 		FROM storage_index_definitions WHERE collection_key = ANY($1) ORDER BY collection_key, index_name`, keys)
 	if err != nil {
 		return nil, err
@@ -49,8 +49,12 @@ func (a *API) operatorStorageCollections(ctx context.Context) ([]operatorStorage
 	indexes := make(map[string][]StorageIndex)
 	for rows.Next() {
 		var collection, path string
+		var filter []byte
 		var index StorageIndex
-		if err := rows.Scan(&collection, &index.Name, &path, &index.Kind); err != nil {
+		if err := rows.Scan(&collection, &index.Name, &path, &index.Kind, &filter); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal(filter, &index.Filter); err != nil {
 			return nil, err
 		}
 		// Registration stores validated dot paths as PostgreSQL JSONPath.

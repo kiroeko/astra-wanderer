@@ -97,8 +97,8 @@
 | `DeleteLeaderboardRecord` | 已有 | 当前成绩可移出独立榜或按赛事资格处理。指定关闭窗或已结算赛事可隐藏公开成绩并重新排名，同时保留原始结算与奖励证据。[独立榜运营](../LEADERBOARDS.md#运营管理) · [赛事榜运营](../TOURNAMENTS.md#运营排行管理) · [上游榜单][console-rank] |
 | `GetWalletLedger` | 部分 | 运营可分页读角色资产流水，或在同一快照核对账号下全部角色余额。跨角色的流水分页与通用钱包币种仍单列。[角色资产对账](../BACKEND.md#角色资产对账) · [上游账号][accounts] |
 | `DeleteWalletLedger` | 按需 | Astra 用原始流水作为对账凭据。修正余额由管理员核对后执行，并审计实际改动。流水删除取决于部署的留存策略。[角色资产对账](../BACKEND.md#角色资产对账) · [上游账号][accounts] |
-| `GetPurchase` | 部分 | 有 Steam 验单和按角色受保护的资产入账。缺运营按渠道和交易号读一笔购买的状态与发货记录。[Astra 渠道][platforms] · [上游购买][purchase] |
-| `ListPurchases` | 部分 | 有交易记录和资产流水。缺运营查全部已验证购买，按渠道、账户等筛选并稳定分页。[Astra 渠道][platforms] · [上游购买][purchase] |
+| `GetPurchase` | 已有 | 运营用渠道和交易号精确查看已发货收据、精确金额及仍存在的流水。验证停用渠道和注销后的保留行为。退款和支付中状态按实际渠道接入。[Astra 查单](../BACKEND.md#运营渠道订单) · [上游购买][purchase] |
+| `ListPurchases` | 已有 | `purchases.read` 可筛选渠道、账号、订单号和发货记录时间。双宿主和 Chromium 核对同一时间的翻页、金额保真和权限隔离。[Astra 查单](../BACKEND.md#运营渠道订单) · [回归](../../../server/platform/backend/operator_purchases_postgres_test.go) |
 | `GetSubscription` | 按需 | 打通订阅状态后按渠道与原始交易号读取详情，验收续费、取消、退款的现状一致。[上游订阅][subscription] |
 | `ListSubscriptions` | 按需 | 打通订阅状态后列出订阅并以玩家或状态过滤。验收到期、取消及续订分开查阅。[上游订阅][subscription] |
 

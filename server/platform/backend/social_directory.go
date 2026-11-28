@@ -3,15 +3,17 @@ package backend
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"net/http"
 	"time"
 )
 
 type SocialRelation struct {
-	Account   PublicAccount `json:"account"`
-	State     string        `json:"state"`
-	CreatedAt time.Time     `json:"created_at"`
-	RequestID string        `json:"request_id,omitempty"`
+	Account   PublicAccount   `json:"account"`
+	State     string          `json:"state"`
+	CreatedAt time.Time       `json:"created_at"`
+	RequestID string          `json:"request_id,omitempty"`
+	Metadata  json.RawMessage `json:"metadata,omitempty"`
 }
 
 type SocialRelationPage struct {
@@ -53,10 +55,11 @@ func (a *API) listFriendSuggestions(w http.ResponseWriter, r *http.Request, view
 
 // SocialRelations lists one category of relationships from the account's perspective.
 func (s *Store) SocialRelations(ctx context.Context, account, state, after string, limit int) (SocialRelationPage, error) {
-	return readSocialRelations(ctx, s.db, account, state, after, limit)
+	return readSocialRelations(ctx, s.db, account, state, after, limit, true)
 }
 
-func readSocialRelations(ctx context.Context, db socialRelationReader, account, state, after string, limit int) (SocialRelationPage, error) {
+func readSocialRelations(ctx context.Context, db socialRelationReader, account, state, after string, limit int,
+	includeOwnedMetadata bool) (SocialRelationPage, error) {
 	if !ValidKey(account, 64) || limit < 1 || limit > 100 {
 		return SocialRelationPage{}, ErrInvalid
 	}
@@ -64,19 +67,23 @@ func readSocialRelations(ctx context.Context, db socialRelationReader, account, 
 	presence := "FALSE"
 	switch state {
 	case "friend":
-		edges = `SELECT second_id AS peer_id, created_at, ''::varchar AS request_id
+		firstMetadata, secondMetadata := "NULL::jsonb", "NULL::jsonb"
+		if includeOwnedMetadata {
+			firstMetadata, secondMetadata = "first_metadata", "second_metadata"
+		}
+		edges = `SELECT second_id AS peer_id, created_at, ''::varchar AS request_id, ` + firstMetadata + ` AS metadata
 			FROM friendships WHERE first_id = $1 AND second_id > $2
-			UNION ALL SELECT first_id, created_at, ''::varchar
+			UNION ALL SELECT first_id, created_at, ''::varchar, ` + secondMetadata + `
 			FROM friendships WHERE second_id = $1 AND first_id > $2`
 		presence = `(a.banned_until IS NULL OR a.banned_until <= statement_timestamp()) AND ` + onlineSQL
 	case "incoming":
-		edges = `SELECT sender_id AS peer_id, created_at, id AS request_id
+		edges = `SELECT sender_id AS peer_id, created_at, id AS request_id, NULL::jsonb AS metadata
 			FROM friend_requests WHERE target_id = $1 AND sender_id > $2`
 	case "outgoing":
-		edges = `SELECT target_id AS peer_id, created_at, id AS request_id
+		edges = `SELECT target_id AS peer_id, created_at, id AS request_id, NULL::jsonb AS metadata
 			FROM friend_requests WHERE sender_id = $1 AND target_id > $2`
 	case "blocked":
-		edges = `SELECT target_id AS peer_id, created_at, ''::varchar AS request_id
+		edges = `SELECT target_id AS peer_id, created_at, ''::varchar AS request_id, NULL::jsonb AS metadata
 			FROM account_blocks WHERE blocker_id = $1 AND target_id > $2`
 	default:
 		return SocialRelationPage{}, ErrInvalid
@@ -87,7 +94,7 @@ func readSocialRelations(ctx context.Context, db socialRelationReader, account, 
 	if err != nil {
 		return SocialRelationPage{}, err
 	}
-	rows, err := db.QueryContext(ctx, `SELECT a.id, a.display_name, `+presence+`, r.created_at, r.request_id
+	rows, err := db.QueryContext(ctx, `SELECT a.id, a.display_name, `+presence+`, r.created_at, r.request_id, r.metadata
 		FROM (SELECT * FROM (`+edges+`) edges ORDER BY peer_id LIMIT $3) r
 		JOIN accounts a ON a.id = r.peer_id ORDER BY r.peer_id`, account, boundary, limit+1)
 	if err != nil {
@@ -101,9 +108,12 @@ func readSocialRelations(ctx context.Context, db socialRelationReader, account, 
 			break
 		}
 		item := SocialRelation{State: state}
-		if err := rows.Scan(&item.Account.ID, &item.Account.DisplayName, &item.Account.Online, &item.CreatedAt, &item.RequestID); err != nil {
+		var metadata []byte
+		if err := rows.Scan(&item.Account.ID, &item.Account.DisplayName, &item.Account.Online,
+			&item.CreatedAt, &item.RequestID, &metadata); err != nil {
 			return SocialRelationPage{}, err
 		}
+		item.Metadata = metadata
 		page.Relations = append(page.Relations, item)
 	}
 	return page, rows.Err()

@@ -49,7 +49,7 @@ func compactSaveSlot(value json.RawMessage) (string, error) {
 		return "", ErrInvalid
 	}
 	var compact bytes.Buffer
-	if json.Compact(&compact, value) != nil || compact.Len() > maxSaveSlotBytes || !validSaveSlotDepth(compact.Bytes()) {
+	if json.Compact(&compact, value) != nil || compact.Len() > maxSaveSlotBytes || !validJSONDepth(compact.Bytes(), maxSaveSlotDepth) {
 		return "", ErrInvalid
 	}
 	return compact.String(), nil
@@ -57,7 +57,7 @@ func compactSaveSlot(value json.RawMessage) (string, error) {
 
 // The input is already valid JSON. Count containers outside strings so API
 // envelopes also fit within the SDK's JSON decoder limit.
-func validSaveSlotDepth(encoded []byte) bool {
+func validJSONDepth(encoded []byte, maximum int) bool {
 	depth := 0
 	inString := false
 	for index := 0; index < len(encoded); index++ {
@@ -75,7 +75,7 @@ func validSaveSlotDepth(encoded []byte) bool {
 			inString = true
 		case '{', '[':
 			depth++
-			if depth > maxSaveSlotDepth {
+			if depth > maximum {
 				return false
 			}
 		case '}', ']':

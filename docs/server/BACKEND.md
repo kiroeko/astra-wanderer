@@ -375,6 +375,12 @@ go run ./cmd/astra serve -node arena-worker -cluster -http 127.0.0.1:7081 -udp 1
 {"index":"volume","min":25,"max":75,"limit":20}
 ```
 
+### 按对象条件进入存档索引
+
+`StorageIndex.Filter` 按对象 JSON 值决定该对象是否进入指定索引。可通过 Go 的 `APIOptions.Collections` 或启动配置的 `storage_indexes` 注册，最多八条条件且全部成立才投影。省略条件时按原字段规则投影。`exists` 接受已经存在的值，包括 JSON `null` 或容器。`eq` 比较字符串、布尔、精确数字或 JSON `null`。`lt`、`lte`、`gt` 和 `gte` 只比较数字。点分路径只访问对象成员，缺席字段或比较的类型不符时不匹配。
+
+PostgreSQL 保存相同索引名的统一定义，新注册时回填已有对象。值更新后，对象可在同一事务进入或退出索引。批写、账户导入和运营写入使用同一路径，对象读取权限仍按集合和对象生效。筛选判断保持十进制精度，被投影为 `number` 的索引字段仍按原双精度接口查询。变更已登记规则时使用新索引名。[启动配置示例](CONFIGURATION.md#匹配与存档) · [跨宿主和回滚验收](../../server/platform/backend/storage_index_filters_postgres_test.go)
+
 ## 公会、赛事和配置发布
 
 公会 API 提供玩家加入、邀请、聊天和成员管理，运营台可跨公会核对资料、管理成员与会长以及导出名单。[公会与运营协议](GUILDS.md)
@@ -390,6 +396,12 @@ React 运营台的「运营配置」可发布 JSON、指定生效时间和玩家
 在启动配置中启用 `steam.enabled`，填写 `steam.app_id` 和 `steam.web_key`。客户端通过 Steamworks `GetAuthTicketForWebApi` 以 `astra-wanderer` 作为 identity 取得票据，向 `PUT /v1/platforms/steam/identity` 绑定已登录的 Astra 账号。绑定后可通过 `POST /v1/platforms/steam/sessions` 用票据登录。解绑会撤销该渠道签发的游戏会话。[Steam 票据 Web API](https://partner.steamgames.com/doc/webapi/ISteamUserAuth)
 
 `steam.products` 是以 Steam 商品编号为键的 JSON 字典，每项包含 `currency`、含税 `amount` 和游戏奖励 `gold` 或 `item`。`POST /v1/platforms/steam/purchases` 接受 `order_id` 和 `character_id`。服务端读取 `QueryTxn` 的已成功单商品订单，核对绑定账号、价格和货币，再把收据、道具或金币一同入库。订单编号全渠道内去重。自动化测试使用模拟响应，发行前用 Steam 测试应用和测试订单联验。[Steam 订单 Web API](https://partner.steamgames.com/doc/webapi/ISteamMicroTxn#QueryTxn)
+
+### 运营渠道订单
+
+`GET /v1/admin/platform-purchases` 和 `GET /v1/admin/platform-purchases/{provider}/{order}` 均要求 `purchases.read`。列表可组合 `provider`、`account_id`、`order_id` 及 RFC 3339 时间范围 `from`（含）和 `until`（不含），返回 `purchases` 和可选 `next`。续页用原条件及 `after=next`，单页最多 100 条。详情按渠道和订单号定位，返回用于发货的账号、角色、商品、金额、币种、金币和道具。仍可查询相应资产流水时，详情附 `ledger_id`。金额与流水 ID 是十进制字符串，金额使用渠道最小货币单位。
+
+`recorded_at` 是本服首次成功写入发货收据的时间，与收据及发货在同一事务内提交，重试沿用原值。停用渠道、解绑或账号注销后，可继续查保留的收据。页面只查询已发货记录。接入渠道支付时间、退款或支付中状态时，需要处理对应的渠道事件。[运营台](../admin/README.md) · [双宿主验收](../../server/platform/backend/operator_purchases_postgres_test.go)
 
 ## 多房间负载检查
 

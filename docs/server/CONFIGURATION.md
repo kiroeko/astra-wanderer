@@ -167,6 +167,21 @@ Steam 的 `app_id` 填应用编号，`web_key` 填平台密钥，`products` 接�
 
 `matchmaking_properties` 按模式键声明可用于匹配的数值属性。`storage_indexes` 按现有存档集合声明索引，每项包含 `name`、点分 `path` 和 `kind`（`number` 或 `string`）。对应键的数组整体覆盖默认声明，空数组清除该键的默认项。新启动的宿主使用这份声明，集群中服务同一模式的宿主应使用相同的声明。
 
+每个存档索引可附 `filter`。例如以下索引只收录已发布且等级至少为 10 的对象，并按这些对象的 `summary.title` 建立字符串索引。
+
+```json
+{
+  "storage_indexes": {
+    "profile": [{"name":"published_titles","path":"summary.title","kind":"string","filter":[
+      {"path":"summary.published","op":"eq","value":true},
+      {"path":"summary.level","op":"gte","value":10}
+    ]}]
+  }
+}
+```
+
+`exists` 只填写 `path` 和 `op`。其余操作需填写 `value`，每项值最多 1,024 字节，数字最多展开到 256 位。运行中的宿主依据数据库已提交的规则写入索引，同名索引需要相同条件，条件顺序不影响匹配。[索引行为](BACKEND.md#按对象条件进入存档索引)
+
 `matchmaking_string_properties` 按模式声明一个属性名到枚举值数组的字典。例如 `"matchmaking_string_properties":{"arena":{"role":["healer","fighter","scout"],"locale":[]}}`。空数组允许任意合法值。每个模式最多声明 8 个属性，每个枚举最多声明 16 个不同值。属性名最多 24 个字符，接受小写 ASCII 字母、数字、下划线、连字符和点。值最多 48 个字符，可使用相同字符以及大写 ASCII 字母。所有承担同一模式的宿主应部署相同声明。[匹配请求](BACKEND.md#匹配经济与社交)
 
 `matchmaking_confirmation_seconds` 按模式设置自动匹配的确认时长。例如 `"matchmaking_confirmation_seconds":{"arena":15}`。1 至 120 秒要求每位玩家在分配席位前确认，缺省和 0 保留立即分配。客户端可使用确认 API 处理接受、拒绝和过期状态。[匹配确认](MATCHMAKING.md#匹配确认)

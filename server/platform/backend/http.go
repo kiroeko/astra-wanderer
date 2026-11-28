@@ -178,6 +178,13 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 			return nil, err
 		}
 		collection.Indexes = slices.Clone(collection.Indexes)
+		for i := range collection.Indexes {
+			index := &collection.Indexes[i]
+			index.Filter = slices.Clone(index.Filter)
+			for j := range index.Filter {
+				index.Filter[j].Value = slices.Clone(index.Filter[j].Value)
+			}
+		}
 		api.collections[collection.Key] = collection
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)

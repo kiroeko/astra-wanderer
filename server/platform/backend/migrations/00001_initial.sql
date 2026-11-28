@@ -259,6 +259,7 @@ CREATE TABLE storage_index_definitions (
     index_name VARCHAR(48) COLLATE "C" NOT NULL CHECK (octet_length(index_name) = char_length(index_name)),
     json_path VARCHAR(192) COLLATE "C" NOT NULL CHECK (octet_length(json_path) = char_length(json_path)),
     value_kind VARCHAR(16) COLLATE "C" NOT NULL CHECK (value_kind IN ('string', 'number')),
+    object_filter JSONB NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(object_filter) = 'array' AND jsonb_array_length(object_filter) <= 8),
     PRIMARY KEY (collection_key, index_name),
     FOREIGN KEY (collection_key) REFERENCES storage_index_scopes(collection_key)
 );
@@ -602,9 +603,13 @@ CREATE TABLE platform_purchases (
     quantity BIGINT NOT NULL,
     amount BIGINT NOT NULL,
     currency VARCHAR(3) COLLATE "C" NOT NULL CHECK (octet_length(currency) = char_length(currency)),
+    recorded_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
     PRIMARY KEY (provider_key, order_id)
 );
-CREATE INDEX platform_purchases_account_id_fk_idx ON platform_purchases (account_id);
+CREATE INDEX platform_purchases_recent ON platform_purchases (recorded_at DESC, provider_key DESC, order_id DESC);
+CREATE INDEX platform_purchases_provider_recent ON platform_purchases (provider_key, recorded_at DESC, order_id DESC);
+CREATE INDEX platform_purchases_account_recent ON platform_purchases (account_id, recorded_at DESC, provider_key DESC, order_id DESC);
+CREATE INDEX platform_purchases_order ON platform_purchases (order_id);
 CREATE INDEX platform_purchases_character_id_fk_idx ON platform_purchases (character_id);
 
 CREATE TABLE trade_offers (
@@ -643,6 +648,8 @@ CREATE TABLE friendships (
     first_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(first_id) = char_length(first_id)),
     second_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(second_id) = char_length(second_id)),
     created_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
+    first_metadata JSONB NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(first_metadata) = 'object' AND octet_length(first_metadata::text) <= 4096),
+    second_metadata JSONB NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(second_metadata) = 'object' AND octet_length(second_metadata::text) <= 4096),
     PRIMARY KEY (first_id, second_id),
     FOREIGN KEY (first_id) REFERENCES accounts(id),
     FOREIGN KEY (second_id) REFERENCES accounts(id),

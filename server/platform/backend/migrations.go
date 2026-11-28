@@ -61,11 +61,12 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 		return errors.New("database is missing required storage index tables")
 	}
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = current_schema()
-		AND table_name = 'storage_objects' AND column_name IN ('read_access', 'server_write_only')`).Scan(&count); err != nil {
+		AND ((table_name = 'storage_objects' AND column_name IN ('read_access', 'server_write_only'))
+		OR (table_name = 'storage_index_definitions' AND column_name = 'object_filter'))`).Scan(&count); err != nil {
 		return err
 	}
-	if count != 2 {
-		return errors.New("database is missing current storage object policy columns")
+	if count != 3 {
+		return errors.New("database is missing current storage object policy or index filter columns")
 	}
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = current_schema()
 		AND ((table_name = 'hosted_rooms' AND column_name = 'create_request')
@@ -122,6 +123,8 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 		{"wallet ledger", `SELECT l.wallet_delta_count, d.currency_key, d.delta FROM asset_ledger l
 			LEFT JOIN asset_ledger_wallet_deltas d ON d.ledger_id = l.id LIMIT 0`},
 		{"wallet grants", `SELECT currency_deltas FROM operator_grants LIMIT 0`},
+		{"platform purchase receipts", `SELECT provider_key, order_id, account_id, character_id, product_key,
+			gold, item_key, quantity, amount, currency, recorded_at FROM platform_purchases LIMIT 0`},
 		{"account deletions", `SELECT account_id, request_hash, requested_at, retry_at, completed_at FROM account_deletions LIMIT 0`},
 		{"deleted characters", `SELECT id FROM deleted_characters LIMIT 0`},
 		{"account email verification", `SELECT account_id, email, token_hash, created_at, expires_at, verified_at
@@ -142,7 +145,8 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 		{"guild directory", `SELECT description, language, avatar_url, metadata, max_members, revision, created_at FROM guilds LIMIT 0`},
 		{"guild applications", `SELECT guild_id, account_id, state, created_at, decided_at FROM guild_applications LIMIT 0`},
 		{"guild bans", `SELECT guild_id, account_id, banned_by, issuer_kind, banned_at, expires_at FROM guild_bans LIMIT 0`},
-		{"social relationship dates", `SELECT f.created_at, b.created_at FROM friendships f CROSS JOIN account_blocks b LIMIT 0`},
+		{"social relationships", `SELECT f.created_at, f.first_metadata, f.second_metadata, b.created_at
+			FROM friendships f CROSS JOIN account_blocks b LIMIT 0`},
 		{"game config contracts", `SELECT config_key, definition_hash, schema_data, default_data FROM config_contracts LIMIT 0`},
 		{"game config releases", `SELECT is_reset, notice_pending, segment_id FROM config_releases LIMIT 0`},
 		{"account segments", `SELECT id, description, rule_hash FROM account_segments LIMIT 0`},

@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
   Activity, BellRing, CalendarDays, CircleAlert, ClipboardList, Compass, Database, Inbox, LayoutDashboard, LogOut,
-  Flag, ListFilter, Megaphone, MessageSquare, RefreshCw, Search, Server, ShieldCheck, SlidersHorizontal, Swords, Trophy, Users, X,
+  Flag, ListFilter, Megaphone, MessageSquare, ReceiptText, RefreshCw, Search, Server, ShieldCheck, SlidersHorizontal, Swords, Trophy, Users, X,
 } from 'lucide-react';
 import { useOperatorSession } from './api.js';
 import { ChatReview } from './ChatReview.jsx';
@@ -13,6 +13,7 @@ import { OperatorAudit } from './OperatorAudit.jsx';
 import { Badge, Card, formatTime, roleLevel, roleName, Table } from './OperatorUI.jsx';
 import { AnnouncementsPanel, NotificationsPanel } from './OperatorNotices.jsx';
 import { OperatorGuilds } from './OperatorGuilds.jsx';
+import { OperatorPurchases } from './OperatorPurchases.jsx';
 import { OperatorRankings } from './OperatorRankings.jsx';
 import { OperatorSegments } from './OperatorSegments.jsx';
 import { RoomInspection } from './RoomInspection.jsx';
@@ -26,6 +27,7 @@ const navigation = [
   ['guilds', '公会', Flag, ['guilds.read']],
   ['announcements', '公告', Megaphone, ['announcements.read']],
   ['notifications', '玩家通知', Inbox, ['notifications.read']],
+  ['purchases', '渠道订单', ReceiptText, ['purchases.read']],
   ['storage', '存档', Database, ['storage.read']],
   ['seasons', '排位赛季', CalendarDays, ['seasons.read']], ['tournaments', '活动赛事', Swords, ['tournaments.read']],
   ['rankings', '榜单', Trophy, ['rankings.read']],
@@ -715,6 +717,7 @@ const permissionNames = {
   'storage.read': '读取玩家存档', 'storage.write': '写入玩家存档', 'storage.delete': '删除玩家存档',
   'announcements.read': '查看运营公告', 'announcements.send': '发布运营公告',
   'notifications.read': '查看玩家通知', 'notifications.delete': '删除玩家通知',
+  'purchases.read': '查询渠道订单',
   'rankings.read': '查看榜单', 'rankings.write': '创建榜单和修正成绩', 'rankings.delete': '移除榜单和取消参赛资格',
   'guilds.read': '查看公会及成员', 'guilds.write': '修改公会与成员', 'guilds.delete': '强制解散公会', 'guilds.export': '导出公会及成员',
 };
@@ -931,6 +934,7 @@ function Console({ session, logout, api }) {
           action={openConfirmation} refreshKey={assetRefresh} />}
         {tab === 'notifications' && <NotificationsPanel api={api} deletable={can('notifications.delete')}
           action={openConfirmation} refreshKey={assetRefresh} />}
+        {tab === 'purchases' && <OperatorPurchases api={api} refreshKey={assetRefresh} />}
         {tab === 'seasons' && <Seasons seasons={seasons} modes={modes ?? []} mode={mode} setMode={setMode} writable={can('seasons.write')} action={openConfirmation} />}
         {tab === 'configs' && <>
           {can('runtime.read') && <RuntimeSettings settings={runtimeSettings} writable={can('runtime.write')} action={openConfirmation}

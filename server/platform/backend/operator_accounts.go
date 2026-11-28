@@ -186,7 +186,7 @@ func (a *API) listOperatorAccountRelations(w http.ResponseWriter, r *http.Reques
 		if !exists {
 			return SocialRelationPage{}, ErrNotFound
 		}
-		page, err := readSocialRelations(ctx, tx, id, state, query.Get("after"), limit)
+		page, err := readSocialRelations(ctx, tx, id, state, query.Get("after"), limit, false)
 		if err != nil {
 			return SocialRelationPage{}, err
 		}

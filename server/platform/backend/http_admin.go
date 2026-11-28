@@ -41,6 +41,7 @@ func (a *API) registerAdminRoutes() {
 	a.registerAccountNoteRoutes()
 	a.registerOperatorAccountRoutes()
 	a.registerOperationsEconomyRoutes()
+	a.registerOperatorPurchaseRoutes()
 	a.registerOperatorMFARoutes()
 	a.registerOperatorPasswordRoutes()
 	a.registerOperatorACL()

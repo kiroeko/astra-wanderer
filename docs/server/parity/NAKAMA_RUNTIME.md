@@ -23,7 +23,7 @@
 | `RegisterEvent` | 基线部分，已补 | Go 宿主可注册多个进程内消费者。队列、回调预算、繁忙响应与失败计数经慢回调和异常用例验证。[自定义平台事件](../PLATFORM_EVENTS.md) |
 | `RegisterEventSessionStart`、`RegisterEventSessionEnd` | 部分 | [账号会话][auth] 和实时席位各有生命周期。验收能分别观察登录/撤销及实时接入/断线，刷新令牌时事件语义明确。 |
 | `RegisterStorageIndex` | 部分 | [存储索引][index] 可声明单字段索引。验收多索引注册、查询稳定排序、写入与回填一致性。 |
-| `RegisterStorageIndexFilter` | 缺失 | 验收同一集合中，只有符合已登记规则的对象进入索引，更新对象可立即改变索引资格。 |
+| `RegisterStorageIndexFilter` | 已有 | Go 或启动 JSON 可注册按对象值判断索引资格的声明式规则。PostgreSQL 跨宿主执行相同规则，并验证回填、进入退出和事务回滚。依赖外部数据或时间的动态回调需要另外定义重投影触发条件。[索引协议](../BACKEND.md#按对象条件进入存档索引) · [回归](../../../server/platform/backend/storage_index_filters_postgres_test.go) |
 | `RegisterFleetManager`、`RegisterFleetManagerByName` | 缺失 | 节点目录选择已有宿主。验收注册两个供应器，按名称选取，创建回调去重，失败能撤销临时预留。 |
 | `RegisterShutdown` | 部分 | [宿主关服][host] 排空房间并清理服务。验收注册的游戏收尾回调可在明确顺序和限定时长内运行，截止后资源照常关闭。 |
 | `RegisterHttp` | 已有 | [API.Protect][http] 已在正常入口用于挂带账号认证的自定义路由。 |
@@ -193,7 +193,7 @@
 | `GroupUsersBan`、`GroupUsersKick` | 部分 | 可移除成员。禁入和踢出各自验收，旧邀请和并发重新加入应遵循当前状态。 |
 | `GroupUsersPromote`、`GroupUsersDemote` | 已有 | [公会角色][guilds] 管理干部升降级。 |
 | `GroupUsersList`、`GroupsList`、`GroupsGetRandom`、`UserGroupsList` | 部分 | 有公会目录及成员列表。补按角色筛名单、按用户跨组检索、受控随机样本，验证分页和可见性。 |
-| `FriendMetadataUpdate` | 缺失 | 验收好友关系的元数据可按归属更新，删除关系时清理，屏蔽后不能透过元数据读到对方。 |
+| `FriendMetadataUpdate` | 已有 | 已接受的关系允许各方整份更新自己的 JSON 对象。HTTP 与 C# 验证自己一侧可读、分页顺序、管理员的常规关系目录省略私有值，以及解除和屏蔽后对象清空。[好友协议](../SOCIAL.md#私有好友元数据) · [回归](../../../server/platform/backend/friend_metadata_postgres_test.go) |
 | `FriendsList`、`FriendsAdd`、`FriendsDelete`、`FriendsBlock` | 部分 | 受信 Go 调用支持按关系状态分页，以及对账号 ID 批量申请、解除与屏蔽，整批执行并去重。自定义关系元数据和用户名批量解析还有差距。[好友 Go 入口](../SOCIAL.md#玩家接口) |
 | `FriendsOfFriendsList` | 已有 | `Store.FriendSuggestions` 支持按游标获取去重的二度推荐，排除好友、待审申请、屏蔽和封禁账号。结果只提供候选人的基本公开资料。[好友 Go 入口](../SOCIAL.md#玩家接口) |
 | `Event` | 基线部分，已补 | `PublishRuntime` 使用与玩家上报相同的异步队列，带可信来源与独立的取消语义。[自定义平台事件](../PLATFORM_EVENTS.md) |

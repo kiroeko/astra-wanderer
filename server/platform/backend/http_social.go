@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"encoding/json"
 	"net/http"
 	"slices"
 	"strconv"
@@ -32,6 +33,15 @@ func (a *API) registerSocialRoutes() {
 	})
 	a.Protect("POST /v1/social/friends/{account}/accept", func(w http.ResponseWriter, r *http.Request, user Identity) error {
 		return emptyResponse(w, a.store.AcceptFriend(r.Context(), user.ID, r.PathValue("account")))
+	})
+	a.Protect("PUT /v1/social/friends/{account}/metadata", func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		var input struct {
+			Metadata json.RawMessage `json:"metadata"`
+		}
+		if err := ReadJSON(w, r, &input); err != nil {
+			return err
+		}
+		return emptyResponse(w, a.store.SetFriendMetadata(r.Context(), user.ID, r.PathValue("account"), input.Metadata))
 	})
 	a.Protect("DELETE /v1/social/friends/{account}/request", func(w http.ResponseWriter, r *http.Request, user Identity) error {
 		return emptyResponse(w, a.store.RemoveFriend(r.Context(), user.ID, r.PathValue("account"), true))

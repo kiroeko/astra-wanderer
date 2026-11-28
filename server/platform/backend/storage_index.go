@@ -2,20 +2,37 @@ package backend
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
+	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // A registered scalar JSON field. Path uses dot-separated object keys.
 type StorageIndex struct {
-	Name string `json:"name"`
-	Path string `json:"path"`
-	Kind string `json:"kind"`
+	Name   string               `json:"name"`
+	Path   string               `json:"path"`
+	Kind   string               `json:"kind"`
+	Filter []StorageIndexFilter `json:"filter,omitempty"`
 }
+
+// StorageIndexFilter tests a single object path. The index applies all its
+// filters before projecting the indexed field.
+type StorageIndexFilter struct {
+	Path  string          `json:"path"`
+	Op    string          `json:"op"`
+	Value json.RawMessage `json:"value,omitempty"`
+}
+
+const maxStorageIndexFilters = 8
+const maxStorageIndexFilterValueBytes = 1024
+const maxStorageIndexFilterNumberDigits = 256
 
 func ValidateStorageIndexes(indexes []StorageIndex) error {
 	if len(indexes) > 16 {
@@ -26,42 +43,139 @@ func ValidateStorageIndexes(indexes []StorageIndex) error {
 		if !ValidKey(index.Name, 48) || names[index.Name] || (index.Kind != "string" && index.Kind != "number") {
 			return fmt.Errorf("%w: invalid or duplicate storage index %q", ErrInvalid, index.Name)
 		}
-		parts := strings.Split(index.Path, ".")
-		if len(parts) > 8 || len(index.Path) > 120 {
+		if !validStorageIndexPath(index.Path) {
 			return fmt.Errorf("%w: invalid storage index path %q", ErrInvalid, index.Path)
 		}
-		for _, part := range parts {
-			if !ValidKey(part, 48) {
-				return fmt.Errorf("%w: invalid storage index path %q", ErrInvalid, index.Path)
-			}
+		if err := validateStorageIndexFilters(index.Filter); err != nil {
+			return fmt.Errorf("storage index %q: %w", index.Name, err)
 		}
 		names[index.Name] = true
 	}
 	return nil
 }
 
+func validStorageIndexPath(path string) bool {
+	if len(path) > 120 {
+		return false
+	}
+	parts := strings.Split(path, ".")
+	if len(parts) > 8 {
+		return false
+	}
+	for _, part := range parts {
+		if !ValidKey(part, 48) {
+			return false
+		}
+	}
+	return true
+}
+
+func validateStorageIndexFilters(filters []StorageIndexFilter) error {
+	if len(filters) > maxStorageIndexFilters {
+		return fmt.Errorf("%w: a storage index supports up to %d filters", ErrInvalid, maxStorageIndexFilters)
+	}
+	seen := make(map[[2]string]bool, len(filters))
+	for _, condition := range filters {
+		key := [2]string{condition.Path, condition.Op}
+		if !validStorageIndexPath(condition.Path) || seen[key] {
+			return fmt.Errorf("%w: invalid path or duplicate storage index filter", ErrInvalid)
+		}
+		seen[key] = true
+		if !validStorageIndexFilterOperand(condition.Op, condition.Value) {
+			return fmt.Errorf("%w: invalid storage index filter operand or operator", ErrInvalid)
+		}
+	}
+	return nil
+}
+
+func validStorageIndexFilterOperand(op string, operand json.RawMessage) bool {
+	if op == "exists" {
+		return len(operand) == 0
+	}
+	if len(operand) > maxStorageIndexFilterValueBytes || !utf8.Valid(operand) || !json.Valid(operand) {
+		return false
+	}
+	value := bytes.TrimSpace(operand)
+	if value[0] == '-' || value[0] >= '0' && value[0] <= '9' {
+		switch op {
+		case "eq", "lt", "lte", "gt", "gte":
+			return validStorageIndexFilterNumber(value)
+		}
+		return false
+	}
+	switch op {
+	case "eq":
+		return value[0] == '"' || value[0] == 't' || value[0] == 'f' || value[0] == 'n'
+	default:
+		return false
+	}
+}
+
+func validStorageIndexFilterNumber(value []byte) bool {
+	// JSONB stores normalized decimals. Bound the expanded width before
+	// accepting exponent notation as durable configuration.
+	value = bytes.TrimPrefix(value, []byte("-"))
+	power := 0
+	if exponent := bytes.IndexAny(value, "eE"); exponent >= 0 {
+		var err error
+		power, err = strconv.Atoi(string(value[exponent+1:]))
+		if err != nil || power < -maxStorageIndexFilterNumberDigits || power > maxStorageIndexFilterNumberDigits {
+			return false
+		}
+		value = value[:exponent]
+	}
+	whole, fraction, _ := bytes.Cut(value, []byte("."))
+	return max(1, len(whole)+power)+max(0, len(fraction)-power) <= maxStorageIndexFilterNumberDigits
+}
+
+func canonicalStorageIndexFilters(filters []StorageIndexFilter) ([]byte, error) {
+	ordered := append(make([]StorageIndexFilter, 0, len(filters)), filters...)
+	slices.SortFunc(ordered, func(a, b StorageIndexFilter) int {
+		return cmp.Or(cmp.Compare(a.Path, b.Path), cmp.Compare(a.Op, b.Op))
+	})
+	return json.Marshal(ordered)
+}
+
+func storageIndexDefinitionError(err error) error {
+	switch SQLState(err) {
+	case "22P02", "22P05", "22003":
+		return fmt.Errorf("%w: storage index filter cannot be stored as PostgreSQL JSONB", ErrInvalid)
+	default:
+		return err
+	}
+}
+
 func (s *Store) registerStorageIndexes(ctx context.Context, collection StorageCollection) error {
+	if err := ValidateStorageIndexes(collection.Indexes); err != nil {
+		return err
+	}
 	_, err := InTx(ctx, s, func(tx *sql.Tx) (struct{}, error) {
 		if err := lockStorageScope(ctx, tx, collection.Key, true); err != nil {
 			return struct{}{}, err
 		}
 		for _, index := range collection.Indexes {
 			path := `$."` + strings.ReplaceAll(index.Path, ".", `"."`) + `"`
+			filter, err := canonicalStorageIndexFilters(index.Filter)
+			if err != nil {
+				return struct{}{}, err
+			}
 			var existingPath, kind string
-			err := tx.QueryRowContext(ctx, `SELECT json_path, value_kind FROM storage_index_definitions
-				WHERE collection_key = $1 AND index_name = $2`, collection.Key, index.Name).Scan(&existingPath, &kind)
+			var sameFilter bool
+			err = tx.QueryRowContext(ctx, `SELECT json_path, value_kind, object_filter = $3::jsonb FROM storage_index_definitions
+				WHERE collection_key = $1 AND index_name = $2`, collection.Key, index.Name, filter).Scan(&existingPath, &kind, &sameFilter)
 			if err == nil {
-				if existingPath != path || kind != index.Kind {
-					return struct{}{}, fmt.Errorf("%w: %s.%s already indexes %s as %s", ErrConflict, collection.Key, index.Name, existingPath, kind)
+				if existingPath != path || kind != index.Kind || !sameFilter {
+					return struct{}{}, fmt.Errorf("%w: %s.%s differs from its committed index definition", ErrConflict, collection.Key, index.Name)
 				}
 				continue
 			}
 			if !IsMissing(err) {
-				return struct{}{}, err
+				return struct{}{}, storageIndexDefinitionError(err)
 			}
 			if _, err := tx.ExecContext(ctx, `INSERT INTO storage_index_definitions
-				(collection_key, index_name, json_path, value_kind) VALUES ($1, $2, $3, $4)`, collection.Key, index.Name, path, index.Kind); err != nil {
-				return struct{}{}, err
+				(collection_key, index_name, json_path, value_kind, object_filter) VALUES ($1, $2, $3, $4, $5::jsonb)`,
+				collection.Key, index.Name, path, index.Kind, filter); err != nil {
+				return struct{}{}, storageIndexDefinitionError(err)
 			}
 			if err := projectStorageIndex(ctx, tx, "d.collection_key = $1 AND d.index_name = $2", collection.Key, index.Name); err != nil {
 				return struct{}{}, err
@@ -103,13 +217,37 @@ func refreshStorageIndexValues(ctx context.Context, tx *sql.Tx, collection, owne
 	return projectStorageIndex(ctx, tx, "o.collection_key = $1 AND o.owner_id = $2 AND o.object_key = $3", collection, owner, key)
 }
 
+// A strict object-member path never navigates into arrays. A JSON null is
+// still a value, while an absent path produces SQL NULL. Every condition must
+// be true. Numeric comparisons retain JSONB numeric precision.
+const storageIndexFilterMatches = `(d.object_filter = '[]'::jsonb OR NOT EXISTS (
+	SELECT 1 FROM jsonb_array_elements(d.object_filter) AS filters(rule)
+	CROSS JOIN LATERAL (
+		SELECT jsonb_path_query_first(o.value_data,
+			('strict $."' || replace(rule->>'path', '.', '"."') || '"')::jsonpath, '{}'::jsonb, true) AS actual,
+			rule->'value' AS expected
+	) operand
+	WHERE (CASE rule->>'op'
+		WHEN 'exists' THEN actual IS NOT NULL
+		WHEN 'eq' THEN CASE WHEN jsonb_typeof(actual) = 'string' AND jsonb_typeof(expected) = 'string'
+			THEN (actual #>> '{}') COLLATE "C" = (expected #>> '{}') COLLATE "C"
+			ELSE actual = expected END
+		WHEN 'lt' THEN jsonb_typeof(actual) = 'number' AND jsonb_typeof(expected) = 'number' AND actual < expected
+		WHEN 'lte' THEN jsonb_typeof(actual) = 'number' AND jsonb_typeof(expected) = 'number' AND actual <= expected
+		WHEN 'gt' THEN jsonb_typeof(actual) = 'number' AND jsonb_typeof(expected) = 'number' AND actual > expected
+		WHEN 'gte' THEN jsonb_typeof(actual) = 'number' AND jsonb_typeof(expected) = 'number' AND actual >= expected
+		ELSE FALSE
+	END) IS NOT TRUE
+))`
+
 func projectStorageIndex(ctx context.Context, tx *sql.Tx, predicate string, args ...any) error {
 	// JSONB can store numbers beyond the range of the existing double index.
 	// Preserve the document and index only values representable by that index.
 	_, err := tx.ExecContext(ctx, `WITH fields AS (
 		SELECT o.collection_key, d.index_name, o.owner_id, o.object_key, d.value_kind,
 			jsonb_path_query_first(o.value_data, ('strict ' || d.json_path)::jsonpath, '{}'::jsonb, true) AS field_value
-		FROM storage_objects o JOIN storage_index_definitions d ON d.collection_key = o.collection_key WHERE `+predicate+`
+		FROM storage_objects o JOIN storage_index_definitions d ON d.collection_key = o.collection_key
+		WHERE `+predicate+" AND "+storageIndexFilterMatches+`
 	), scalar AS (
 		SELECT collection_key, index_name, owner_id, object_key,
 			CASE WHEN value_kind = 'string' AND jsonb_typeof(field_value) = 'string'

@@ -9,6 +9,7 @@
 | `GET /v1/social/relations?state=friend` | 查看一种关系。`friend` 是已接受的好友，`incoming` 是收到的待处理申请，`outgoing` 是发出的待处理申请，`blocked` 是本人设置的屏蔽。 |
 | `GET /v1/social/friends/suggestions` | 查看好友的好友。多个共同好友指向同一账号时只返回一条。 |
 | `POST /v1/social/friends/requests` | 批量发送申请。收到对方申请后，用原有的 `POST /v1/social/friends/{account}/accept` 明确接受。 |
+| `PUT /v1/social/friends/{account}/metadata` | 为已接受的好友关系整份替换本人一侧的 JSON 对象，成功返回 204。 |
 | `DELETE /v1/social/friends` | 批量解除好友或清理双方之间的待处理申请。解除本人屏蔽继续使用 `DELETE /v1/social/blocks/{account}`。 |
 | `POST /v1/social/blocks` | 批量设置屏蔽，同时清理相关好友关系和待处理申请。 |
 
@@ -19,6 +20,12 @@
 C# SDK 提供 `SocialRelationsAsync`、`FriendSuggestionsAsync`、`RequestFriendsAsync`、`RemoveFriendsAsync` 和 `BlockAccountsAsync`。[SDK 双宿主验收](../../client/network/Astra.Network.Tests/SocialDirectoryChecks.cs)
 
 受信 Go 扩展可调用 `Store.SocialRelations`、`Store.FriendSuggestions`、`Store.RequestFriends`、`Store.RemoveFriends` 和 `Store.BlockAccounts`。HTTP 层负责根据当前会话确定账号，直接调用 Store 的宿主代码负责确认操作者身份。[查询实现](../../server/platform/backend/social_directory.go) · [写入实现](../../server/platform/backend/social_batches.go)
+
+### 私有好友元数据
+
+每段好友关系为双方各保存一个私有 JSON 对象。发起方提交例如 `{"metadata":{"group":"探索队"}}`，用 `{"metadata":{}}` 清空本人一侧。对象输入及 PostgreSQL 规范化后的表示各限 4 KiB，最多嵌套 60 层。仍在申请、已经解除或存在屏蔽的关系返回 `404 not_found`。解除或屏蔽会删除双方的对象，重新添加好友从空对象开始。
+
+`GET /v1/social/relations?state=friend` 与本人账号归档只提供当前账号自己一侧的 `metadata`。常规运营关系目录继续提供关系状态、名称和 ID。C# 使用 `BackendSocialRelation.Metadata` 和 `SetFriendMetadataAsync`，受信 Go 扩展使用 `Store.SetFriendMetadata`。[双宿主隐私和删除竞态验收](../../server/platform/backend/friend_metadata_postgres_test.go)
 
 ## 聊天频道成员流
 

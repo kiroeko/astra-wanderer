@@ -240,7 +240,8 @@ func (export *AccountExport) sections() []accountExportSection {
 			FROM tournament_entries e JOIN characters c ON c.id = e.character_id
 			WHERE c.account_id = $1 ORDER BY e.tournament_id, e.character_id`},
 		{"friends", &export.Friends, `SELECT CASE WHEN first_id = $1 THEN second_id ELSE first_id END AS account_id,
-			created_at FROM friendships WHERE first_id = $1 OR second_id = $1 ORDER BY account_id`},
+			created_at, CASE WHEN first_id = $1 THEN first_metadata ELSE second_metadata END AS metadata
+			FROM friendships WHERE first_id = $1 OR second_id = $1 ORDER BY account_id`},
 		{"friend_requests", &export.FriendRequests, `SELECT id, sender_id, target_id, created_at FROM friend_requests
 			WHERE sender_id = $1 OR target_id = $1 ORDER BY id`},
 		{"blocked_accounts", &export.BlockedAccounts, `SELECT target_id AS account_id, created_at FROM account_blocks

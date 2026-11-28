@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -80,7 +81,7 @@ func TestPostgresOperatorStorageReadsAcrossHosts(t *testing.T) {
 	request(primary, operator, http.MethodGet, root+"/collections", "", 200, &catalog)
 	if len(catalog.Collections) != 2 || catalog.Collections[0].Key != private.Key ||
 		!catalog.Collections[0].ClientWritable || catalog.Collections[0].PublicRead ||
-		!slices.Equal(catalog.Collections[0].Indexes, indexes) ||
+		!reflect.DeepEqual(catalog.Collections[0].Indexes, indexes) ||
 		catalog.Collections[1].Key != shared.Key || !catalog.Collections[1].PublicRead ||
 		catalog.Collections[1].ClientWritable || catalog.Collections[1].Indexes == nil {
 		t.Fatalf("wrong operator catalog: %+v", catalog)

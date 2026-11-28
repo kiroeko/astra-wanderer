@@ -5,7 +5,10 @@ namespace Astra.Network;
 public sealed record BackendPublicAccount(string Id, string DisplayName, bool Online);
 public sealed record BackendPublicCharacter(string Id, string Name);
 public sealed record BackendFriendRequest(string Id, string From, string To, string Name, DateTimeOffset CreatedAt);
-public sealed record BackendSocialRelation(BackendPublicAccount Account, string State, DateTimeOffset CreatedAt, string? RequestId);
+public sealed record BackendSocialRelation(BackendPublicAccount Account, string State, DateTimeOffset CreatedAt, string? RequestId)
+{
+    public JsonElement? Metadata { get; init; }
+}
 public sealed record BackendSocialRelationPage(BackendSocialRelation[] Relations, string? NextCursor);
 public sealed record BackendFriendSuggestionsPage(BackendPublicAccount[] Suggestions, string? NextCursor);
 public sealed record BackendMessage(ulong Id, string SenderId, string SenderName, string Scope, string Channel,
@@ -91,6 +94,9 @@ public sealed partial class BackendClient
 
     public Task AcceptFriendAsync(string account, CancellationToken stop = default) =>
         AuthorizedAsync<object>(HttpMethod.Post, $"v1/social/friends/{Uri.EscapeDataString(account)}/accept", null, stop);
+
+    public Task SetFriendMetadataAsync(string account, JsonElement metadata, CancellationToken stop = default) =>
+        AuthorizedAsync<object>(HttpMethod.Put, $"v1/social/friends/{Uri.EscapeDataString(account)}/metadata", new { Metadata = metadata }, stop);
 
     public Task RemoveFriendRequestAsync(string account, CancellationToken stop = default) =>
         AuthorizedAsync<object>(HttpMethod.Delete, $"v1/social/friends/{Uri.EscapeDataString(account)}/request", null, stop);
