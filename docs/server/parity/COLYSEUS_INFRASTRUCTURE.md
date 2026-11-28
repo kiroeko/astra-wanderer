@@ -23,7 +23,12 @@ git submodule status
 | `legacy-schema-serializer` | 适配器 ID 为 `schema-v2`，调用外部 Schema 的全量、增量和按连接过滤。Astra 维护单一 v1 Protobuf 与记录协议，旧 Schema 读写器不在发行范围。[适配器][legacy] · [Astra 协议](../../network/PROTOCOL.md) |
 | `geoip`、`monitor`、`playground`、`testing`、`loadtest` | 扩展、检查器与测试客户端已列为 CL-X01 至 CL-X13。聚合包附带的四个插件、Cocos 嵌套扩展也在同页。[配套工具核对](COLYSEUS_COMPANIONS.md) |
 
-`packages/better-call` 的 Git 类型为 `160000`，提交 `f075d3b3c8e2b21211a6796fb2176174b741a857`，本地 `git submodule status` 前缀为 `-`。可检查 core 和 auth 如何调用路由器，子模块内部实现留作未查。Schema 编解码核心来自外部 `@colyseus/schema`，core 声明版本范围 `^5.0.8`。当前仓库可检查 SchemaSerializer 和 SDK 的接入层。以上两处不能用本仓源码行数或包名推定内部能力。[子模块][gitmodules] · [core 依赖][dependencies] · [服务端 Schema 接入][serializer]
+`packages/better-call` 的子模块固定为 `f075d3b3c8e2b21211a6796fb2176174b741a857`。`@colyseus/schema` 在 core 的依赖范围为 `^5.0.8`，锁定版本为 `5.0.51`。已从两个项目的固定源码核对行为，并对照 core 的实际接入。[子模块][gitmodules] · [core 依赖][dependencies] · [服务端 Schema 接入][serializer]
+
+| 固定依赖 | 采用情况与待验收行为 |
+| --- | --- |
+| `@colyseus/schema` `5.0.51` | 支持共享引用、集合元素、动态类型反射及保留存活对象身份的重同步。每席 `StateView` 还可按元素优先级与配额逐步交付。Astra 采用 v1 Protobuf 信封、标量记录契约、原子基线和 AOI；对象图表达及逐席元素队列仍按 CL-S01、CL-S02 核对。[重同步][schema-resync] · [每席视图][schema-views] · [Astra 状态协议](../../network/STATE_SCHEMA.md) |
+| `@colyseus/better-call` `1.3.4` | 固定源码可查请求校验、直接调用、HTTP 中间件和可选 OpenAPI。Astra 采用 Go `net/http`、严格 JSON 读取、显式权限与 C# 类型化调用，HTTP-only 匹配进程已验证。可发现的 HTTP 操作描述和统一输入契约仍按 CL-P07 核对。[路由器][better-call-router] · [输入校验][better-call-validator] · [Astra 角色联测](../../../server/scripts/postgres_match_roles.py) |
 
 ## 目录与消息交付
 
@@ -49,16 +54,20 @@ git submodule status
 
 | 编号 | 上游可观察行为 | 对本项目的意义 |
 | --- | --- | --- |
-| CL-I11 | Traefik 插件同时登记单宿主路由和全部宿主 HTTP 服务，向 Redis 写路由键并在正常关闭时撤销。HTTP provider 模式从 Redis 生成配置，Redis provider 模式还检查 keyspace 通知。[发布与关闭][traefik] | **内置入口已验收，外部代理随部署选型**。测试从存活 HTTP 入口强停远端宿主，核对过期公告、现有大厅移除、旧票拒绝、新票指向存活宿主，以及两席通过 GNS 重入。正式环境还需从真实外网代理验证公共 API、UDP 公告地址和排空。[宿主路由](../../../server/platform/backend/http_routing.go) · [强停回归](../../../server/scripts/postgres_host_failover.py) |
+| CL-I11 | Traefik 插件同时登记单宿主路由和全部宿主 HTTP 服务，向 Redis 写路由键并在正常关闭时撤销。HTTP provider 模式从 Redis 生成配置，Redis provider 模式还检查 keyspace 通知。[发布与关闭][traefik] | **真实代理已验收**。部署文件维护共享入口和各宿主固定 HTTP 地址。Traefik 通过 `/readyz` 分流，排空停止新分配，排空前已发票仍可接入原 GNS 宿主。强停后共享入口可用，同一大厅 SSE 移除旧房并显示新房，旧票被拒绝，两名玩家取得新票并在不同的 UDP 端点重入。公网地址验证由实际部署执行。[宿主配置](../CONFIGURATION.md#http-入口代理) · [代理回归](../../../server/scripts/postgres_proxy_routes.py) |
 | CL-I12 | tools 的 listen、传输初始化和 cloud 分支能选 Bun/ws 或 Redis 适配器。包还声明 system-boot、post-deploy、report-stats 三个部署命令。PM2 部署代理在排空旧进程前检查补充进程是否开始接受连接。聚合包的 Vite 插件支持共享开发 HTTP 服务器、重新载入房间和生成生产入口。[tools][tools] · [CLI 声明][tools-cli] · [PM2 就绪检查][pm2-ready] · [Vite][vite] | **工具链替代**。Astra 的 Windows 构建与依赖脚手架、统一宿主启动 JSON、Godot 客户端和独立 React 运营前端覆盖日常开发与发布。匹配从共享目录发现补充的合格宿主并继续原批次，已通过真实进程验收。补充宿主的启动由部署方负责。PM2 和游戏 Web 开发集成随部署工作流选用。[宿主回补](../MATCHMAKING.md#集群调度) · [环境脚手架](../../../server/scripts/setup.py) · [启动配置](../CONFIGURATION.md) |
 | CL-I13 | tunnel 提供登录、打开/关闭隧道和 QR 码。可从参数、环境或已有登录取凭据，启动与平台匹配的代理。五个 npm 包仅列平台发行信息，构建脚本要求另一个 routez 源码检出。[隧道 API][tunnel] · [代理构建来源][tunnel-build] | **外部开发分享服务按需**。Astra 的自托管 UDP 宿主若要供外网试玩，需要测从不同网络经真实公共地址入房。一个能打开网页的开发隧道，不足以证明原生 GNS 数据路径可达。[原生传输](../../../server/platform/gns/udp_windows.go) |
 
 ## 建议的验证顺序
 
-1. **扩展 CL-I11 的部署验收。** 内置入口的宿主强停已覆盖有效发票、租约过期、旧房从大厅移除及双席换宿主。通过实际入口代理再核对 HTTP、实时订阅与各宿主的 UDP 公告地址。
+1. **部署验证。** CL-I11 已用真实 Traefik 完成回环验证，实际环境继续核对所选公网 DNS、TLS 和 GNS 地址。
 2. **分项核对数据服务。** CL-I06 已通过真实采收链路验收，CL-D03 和 CL-D04 已通过双宿主配置订阅与重置验收。CL-I07 至 CL-I10 各自按游玩及运营用例验证。
 
 [workspace]: https://github.com/colyseus/colyseus/blob/8ddb8531da217eb100054fd8d869cf109cbc72ce/pnpm-workspace.yaml
+[schema-resync]: https://github.com/colyseus/schema/blob/9e114e22ab7aaca9949c66c53127df2e02d38d64/src/decoder/Decoder.ts#L129
+[schema-views]: https://github.com/colyseus/schema/blob/9e114e22ab7aaca9949c66c53127df2e02d38d64/src/encoder/StateView.ts#L903
+[better-call-router]: https://github.com/colyseus/better-call/blob/f075d3b3c8e2b21211a6796fb2176174b741a857/packages/better-call/src/router.ts#L106
+[better-call-validator]: https://github.com/colyseus/better-call/blob/f075d3b3c8e2b21211a6796fb2176174b741a857/packages/better-call/src/validator.ts#L23
 [pm2-ready]: https://github.com/colyseus/colyseus/blob/8ddb8531da217eb100054fd8d869cf109cbc72ce/packages/tools/pm2/post-deploy-agent.cjs#L259
 [nakama-matches]: https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/match_registry.go#L380
 [gitmodules]: https://github.com/colyseus/colyseus/blob/8ddb8531da217eb100054fd8d869cf109cbc72ce/.gitmodules

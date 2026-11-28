@@ -182,7 +182,7 @@ func (a *API) registerHostRoutes() {
 			return err
 		}
 		mode, enabled := a.rooms.modes[input.Filter.Mode]
-		if !enabled || mode.Persistent || mode.Parent != "" || !mode.validLabels(input.Filter.Labels) {
+		if !enabled || mode.Parent != "" || !mode.validLabels(input.Filter.Labels) {
 			return ErrNotFound // The entry may use a different mode catalog.
 		}
 		if !ValidKey(input.Member.Account, 64) || !ValidKey(input.Member.Character, 64) {

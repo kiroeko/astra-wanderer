@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -287,7 +288,7 @@ func TestServeShippedExampleAndFilelessDefaults(t *testing.T) {
 	}
 	// JSON paths are resolved relative to the file, including the builtin path.
 	def.Host.EffectJournalDirectory = filepath.Join(filepath.Dir(example.source), def.Host.EffectJournalDirectory)
-	if def.Network != example.Network || def.Host != example.Host {
+	if def.Network != example.Network || !reflect.DeepEqual(def.Host, example.Host) {
 		t.Fatal("example network/host differs from defaults")
 	}
 }

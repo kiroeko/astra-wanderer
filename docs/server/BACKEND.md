@@ -119,6 +119,10 @@ HTTP 使用 `/v1`。客户端注册 `POST /v1/accounts`，用 `POST /v1/sessions
 
 `POST /v1/rooms/join-or-create` 接受 `character_id`、`mode`、可选 `labels` 和用于新建房间的 `name`，返回普通入房票据。C# SDK 提供 `JoinOrCreateAsync`。同组筛选请求跨节点协调，先检查角色已有的预留，再按目录找含匹配公开房的存活宿主。先查本宿主，随后按宿主 ID 查询，其内部按房间 ID 检查实时空位、标签和准入状态。确实找不到可用房时才创建。如果发票响应超时，下次请求先检查已提交的席位。房内传送和持久世界有各自的进入流程。[目录规模验收](LOAD_PROFILE.md#房间目录规模验收)
 
+`POST /v1/rooms/join` 接受 `character_id`、`mode` 和可选 `labels`。它只给已存在且接受新席位的公开顶层房间预留席位，包括公开的持久房。无合格房间时返回 `404 not_found`。相同角色重试可取回尚有效的原票。C# SDK 提供 `JoinExistingAsync`。[跨宿主验收](../../server/platform/backend/room_join_postgres_test.go)
+
+`POST /v1/rooms/lookup` 接受形如 `{"ids":["room-a","room-b"]}` 的对象，单次可提交 1 至 256 个 ID。返回房间数组，按每个 ID 第一次出现的顺序去重。可查看公开顶层房和账号自己创建的隐藏顶层房。过期、删除、其他账号的隐藏房及子房均忽略。C# SDK 提供 `LookupRoomsAsync`。[跨宿主验收](../../server/platform/backend/room_lookup_postgres_test.go)
+
 `GET /v1/rooms/live` 可用房间列表的筛选和分页参数订阅公开房。新连接先收 `rooms_snapshot`，再按顺序收含新增或变更房间、移除 ID 的 `rooms_patch`。排序变化时补发 `order`。服务端可用新的快照替换落后订阅的视图，改筛选或重连也会收到新快照。
 
 ### 邮箱找回

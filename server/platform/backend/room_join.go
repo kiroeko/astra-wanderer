@@ -44,12 +44,36 @@ func (filter JoinRoomFilter) key() string {
 	return hex.EncodeToString(digest[:])
 }
 
+func (r *Rooms) joinMode(character Character, filter JoinRoomFilter) (Mode, error) {
+	mode, found := r.modes[filter.Mode]
+	if !found || !mode.validLabels(filter.Labels) || !ValidKey(character.ID, 64) || !ValidKey(character.AccountID, 64) {
+		return Mode{}, ErrInvalid
+	}
+	return mode, nil
+}
+
+// JoinExisting reserves a seat in a matching public room without allocating a room.
+func (r *Rooms) JoinExisting(ctx context.Context, character Character, filter JoinRoomFilter) (JoinGrant, error) {
+	mode, err := r.joinMode(character, filter)
+	if err != nil {
+		return JoinGrant{}, err
+	}
+	if mode.Parent != "" {
+		return JoinGrant{}, ErrNotFound
+	}
+	filter.Labels = maps.Clone(filter.Labels)
+	ctx, cancel := context.WithTimeout(ctx, roomJoinRequestTimeout)
+	defer cancel()
+	grant, _, err := r.reserveMatchingRoom(ctx, character, filter)
+	return grant, err
+}
+
 // JoinOrCreate reserves one seat for a verified character. When no matching
 // public room accepts the character, it creates one using the same labels.
 func (r *Rooms) JoinOrCreate(ctx context.Context, character Character, filter JoinRoomFilter, name string) (JoinGrant, error) {
-	mode, found := r.modes[filter.Mode]
-	if !found || !mode.validLabels(filter.Labels) || !ValidKey(character.ID, 64) || !ValidKey(character.AccountID, 64) {
-		return JoinGrant{}, ErrInvalid
+	mode, err := r.joinMode(character, filter)
+	if err != nil {
+		return JoinGrant{}, err
 	}
 	if mode.Persistent || mode.Parent != "" {
 		return JoinGrant{}, ErrForbidden
@@ -78,36 +102,44 @@ func (r *Rooms) JoinOrCreate(ctx context.Context, character Character, filter Jo
 }
 
 func (r *Rooms) joinOrCreate(ctx context.Context, character Character, filter JoinRoomFilter, name, key, token string) (JoinGrant, error) {
-	if err := ctx.Err(); err != nil {
-		return JoinGrant{}, err
-	}
-	member := []Character{character}
-	reserve := func(room RoomView) (JoinGrant, error) {
-		grants, err := r.reserveHosted(ctx, room, member, &filter)
-		if err != nil {
-			return JoinGrant{}, err
-		}
-		return grants[0], nil
-	}
-	held, err := r.joinHeldRoom(ctx, character.ID)
-	if err == nil {
-		if !filter.matches(held) {
-			return JoinGrant{}, ErrConflict
-		}
-		return reserve(held)
-	}
-	if !errors.Is(err, ErrNotFound) {
-		return JoinGrant{}, err
-	}
-
-	if grant, err := r.reserveJoinCandidate(ctx, character, filter); !errors.Is(err, ErrNotFound) {
+	grant, noCandidate, err := r.reserveMatchingRoom(ctx, character, filter)
+	if !noCandidate {
 		return grant, err
 	}
 	room, err := r.allocateRoom(ctx, character.AccountID, CreateRoom{Name: name, Mode: filter.Mode, Labels: filter.Labels}, token, false, key, "")
 	if err != nil {
 		return JoinGrant{}, err
 	}
-	return reserve(room)
+	return r.reserveJoinRoom(ctx, room, character, filter)
+}
+
+func (r *Rooms) reserveJoinRoom(ctx context.Context, room RoomView, character Character, filter JoinRoomFilter) (JoinGrant, error) {
+	grants, err := r.reserveHosted(ctx, room, []Character{character}, &filter)
+	if err != nil {
+		return JoinGrant{}, err
+	}
+	return grants[0], nil
+}
+
+// noCandidate permits allocation only after a definitive empty discovery.
+// A failed attempt to replay a known seat keeps its original result.
+func (r *Rooms) reserveMatchingRoom(ctx context.Context, character Character, filter JoinRoomFilter) (grant JoinGrant, noCandidate bool, err error) {
+	if err := ctx.Err(); err != nil {
+		return JoinGrant{}, false, err
+	}
+	held, err := r.joinHeldRoom(ctx, character.ID)
+	if err == nil {
+		if !filter.matches(held) {
+			return JoinGrant{}, false, ErrConflict
+		}
+		grant, err := r.reserveJoinRoom(ctx, held, character, filter)
+		return grant, false, err
+	}
+	if !errors.Is(err, ErrNotFound) {
+		return JoinGrant{}, false, err
+	}
+	grant, err = r.reserveJoinCandidate(ctx, character, filter)
+	return grant, errors.Is(err, ErrNotFound), err
 }
 
 func (r *Rooms) reserveJoinCandidate(ctx context.Context, character Character, filter JoinRoomFilter) (JoinGrant, error) {
@@ -214,6 +246,25 @@ func (d *roomDirectory) withJoinClaim(ctx context.Context, key, token string, wo
 		case <-time.After(25 * time.Millisecond):
 		}
 	}
+}
+
+func (a *API) joinExistingRoom(w http.ResponseWriter, r *http.Request, user Identity) error {
+	var input struct {
+		JoinRoomFilter
+		Character string `json:"character_id"`
+	}
+	if err := ReadJSON(w, r, &input); err != nil || !ValidKey(input.Character, 64) {
+		return ErrInvalid
+	}
+	character, err := a.store.Character(r.Context(), user.ID, input.Character)
+	if err != nil {
+		return err
+	}
+	grant, err := a.rooms.JoinExisting(r.Context(), character, input.JoinRoomFilter)
+	if err == nil {
+		writeJSON(w, http.StatusCreated, grant)
+	}
+	return err
 }
 
 func (a *API) joinOrCreateRoom(w http.ResponseWriter, r *http.Request, user Identity) error {

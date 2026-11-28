@@ -110,6 +110,9 @@ public sealed partial class BackendClient : IDisposable
     public Task<BackendRoom> RoomAsync(string room, CancellationToken stop = default) =>
         AuthorizedAsync<BackendRoom>(HttpMethod.Get, $"v1/rooms/{Uri.EscapeDataString(room)}", null, stop);
 
+    public Task<BackendRoom[]> LookupRoomsAsync(IReadOnlyList<string> ids, CancellationToken stop = default) =>
+        AuthorizedAsync<BackendRoom[]>(HttpMethod.Post, "v1/rooms/lookup", new { Ids = ids }, stop);
+
     public Task<BackendRoom> CreateRoomAsync(string name, string mode, bool unlisted, CancellationToken stop = default) =>
         CreateRoomWithLabelsAsync(name, mode, unlisted, null, stop);
 
@@ -122,6 +125,11 @@ public sealed partial class BackendClient : IDisposable
         string? name = null, CancellationToken stop = default) =>
         AuthorizedAsync<BackendGrant>(HttpMethod.Post, "v1/rooms/join-or-create",
             new { Mode = mode, CharacterId = character, Labels = labels, Name = name }, stop);
+
+    public Task<BackendGrant> JoinExistingAsync(string mode, string character, IReadOnlyDictionary<string, string>? labels = null,
+        CancellationToken stop = default) =>
+        AuthorizedAsync<BackendGrant>(HttpMethod.Post, "v1/rooms/join",
+            new { Mode = mode, CharacterId = character, Labels = labels }, stop);
 
     public Task<BackendGrant> ReserveAsync(string room, string character, CancellationToken stop = default) =>
         AuthorizedAsync<BackendGrant>(HttpMethod.Post, $"v1/rooms/{Uri.EscapeDataString(room)}/reservations",

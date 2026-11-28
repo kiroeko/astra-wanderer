@@ -16,6 +16,7 @@
   "host": {
     "http": "127.0.0.1:7080",
     "udp": "127.0.0.1:7000",
+    "trusted_proxy_cidrs": [],
     "node": "local",
     "role": "combined",
     "cluster": false,

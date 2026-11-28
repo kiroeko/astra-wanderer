@@ -45,10 +45,11 @@ def provision_admin(binary: Path, directory: Path, env: dict[str, str], username
 @contextmanager
 def game_host(binary: Path, native: Path | None, directory: Path, env: dict[str, str], node: str,
               authority: Path | None = None, tls_paths: tuple[Path, Path] | None = None, cluster: bool = True,
-              expose_process: bool = False, config: Path | None = None):
+              expose_process: bool = False, config: Path | None = None, *,
+              http_bind: str = "127.0.0.1:0", udp_bind: str = "127.0.0.1:0", ready_origin: str | None = None):
     origin = None
     log = directory / f"{node}.log"
-    udp_flags = ["-udp", "127.0.0.1:0", "-dll", native] if native is not None else []
+    udp_flags = ["-udp", udp_bind, "-dll", native] if native is not None else []
     credentials = ["-udp-ca", authority] if authority is not None else []
     trust = None
     if tls_paths is not None:
@@ -58,7 +59,7 @@ def game_host(binary: Path, native: Path | None, directory: Path, env: dict[str,
     with log.open("wb") as output:
         process = subprocess.Popen([
             binary, "serve", "-config", config or directory / "isolated.json", "-node", node, f"-cluster={str(cluster).lower()}",
-            "-http", "127.0.0.1:0", *udp_flags, *credentials,
+            "-http", http_bind, *udp_flags, *credentials,
         ], cwd=directory if native is None else None,
             env=env, stdout=output, stderr=output, creationflags=subprocess.CREATE_NO_WINDOW)
         try:
@@ -77,7 +78,7 @@ def game_host(binary: Path, native: Path | None, directory: Path, env: dict[str,
                         time.sleep(0.05)
                         continue
                 try:
-                    with urlopen(f"{origin}/readyz", timeout=0.5, context=trust) as response:
+                    with urlopen(f"{ready_origin or origin}/readyz", timeout=0.5, context=trust) as response:
                         if response.status == 200:
                             break
                 except (URLError, TimeoutError):

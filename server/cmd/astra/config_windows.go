@@ -9,6 +9,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"time"
@@ -37,6 +38,7 @@ type hostSettings struct {
 	UDP                     string                      `json:"udp"`
 	PublicAPI               string                      `json:"public_api"`
 	PublicUDP               string                      `json:"public_udp"`
+	TrustedProxyCIDRs       []netip.Prefix              `json:"trusted_proxy_cidrs"`
 	AdminOrigin             string                      `json:"admin_origin"`
 	Node                    string                      `json:"node"`
 	Role                    backend.NodeRole            `json:"role"`
@@ -100,7 +102,7 @@ func defaultServeSettings() serveSettings {
 		Version:  1,
 		Database: databaseSettings{Host: "127.0.0.1", Port: 5432},
 		Redis:    redisSettings{Channel: "astra:live:v1"},
-		Host: hostSettings{HTTP: "127.0.0.1:7080", UDP: "127.0.0.1:7000", Node: "local", Role: backend.NodeCombined, Drain: duration(3 * time.Second), RewardCommitTimeout: duration(backend.DefaultRewardCommitTimeout),
+		Host: hostSettings{HTTP: "127.0.0.1:7080", UDP: "127.0.0.1:7000", Node: "local", Role: backend.NodeCombined, TrustedProxyCIDRs: []netip.Prefix{}, Drain: duration(3 * time.Second), RewardCommitTimeout: duration(backend.DefaultRewardCommitTimeout),
 			EffectJournalDirectory: "state/effects", EffectJournalMaxPending: 8192},
 		Network: networkSettings{
 			PollInterval: duration(n.PollInterval), JoinTimeout: duration(n.JoinTimeout),

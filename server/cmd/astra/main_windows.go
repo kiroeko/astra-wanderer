@@ -139,6 +139,11 @@ func (host hostSettings) checkedBindings() (netip.AddrPort, error) {
 	if host.Drain < 0 || time.Duration(host.Drain) > time.Minute || (host.TLSCert == "") != (host.TLSKey == "") {
 		return netip.AddrPort{}, errors.New("invalid serve configuration: check drain and TLS key pair")
 	}
+	for _, prefix := range host.TrustedProxyCIDRs {
+		if !prefix.IsValid() || prefix.Addr().Is4In6() {
+			return netip.AddrPort{}, errors.New("host.trusted_proxy_cidrs requires IPv4 or IPv6 CIDR prefixes")
+		}
+	}
 	httpAddr, err := netip.ParseAddrPort(host.HTTP)
 	if err != nil {
 		return netip.AddrPort{}, fmt.Errorf("parse HTTP bind: %w", err)
@@ -307,7 +312,7 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 		journalCapacity = host.EffectJournalMaxPending
 	}
 	api, err := backend.NewAPI(store, rooms, backend.APIOptions{
-		AdminOrigin: host.AdminOrigin, Logger: logger,
+		AdminOrigin: host.AdminOrigin, TrustedProxyCIDRs: host.TrustedProxyCIDRs, Logger: logger,
 		Templates: settings.catalog.Templates,
 		Rewards:   room.rewards, EffectStats: effectStats, PasswordReset: services.resetSender, UDPAuthority: room.authority, Platforms: services.platforms,
 		GuestAuthEnabled: settings.GuestAuthEnabled, VerifyEmail: services.verifyEmailSender,

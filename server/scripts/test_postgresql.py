@@ -150,6 +150,7 @@ def main() -> int:
     parser.add_argument("--drop-journal", action="store_true", help="force a database wait, kill the host and recover personal drops")
     parser.add_argument("--host-failover", action="store_true", help="kill a clustered host and confirm its players rejoin on a survivor")
     parser.add_argument("--match-roles", action="store_true", help="exercise room-worker capacity recovery and replacement HTTP-only matchmakers")
+    parser.add_argument("--traefik", type=Path, help="portable Windows Traefik executable for public HTTP/SSE and GNS failover")
     parser.add_argument("go_args", nargs=argparse.REMAINDER, help="Go packages and flags after --")
     args = parser.parse_args()
     if args.expedition_soak is not None and args.expedition_soak < 30:
@@ -190,9 +191,12 @@ def run_tests(database: PostgreSQLFixture, directory: Path, args, packages: list
         env["ASTRA_NATIVE_DLL"] = str(native)
     godot = args.godot.resolve(strict=True) if args.godot else None
     openssl = args.tls_openssl.resolve(strict=True) if args.tls_openssl else None
+    traefik = args.traefik.resolve(strict=True) if args.traefik else None
+    if traefik is not None and not traefik.is_file():
+        raise RuntimeError("--traefik must point to a Windows executable file.")
     certified = args.certified or openssl is not None
     cluster = args.cluster or godot is not None or certified
-    if args.client or cluster or args.expedition_soak or args.drop_journal or args.host_failover or args.match_roles:
+    if args.client or cluster or args.expedition_soak or args.drop_journal or args.host_failover or args.match_roles or traefik:
         if not native.is_file():
             raise RuntimeError("Build astra_native.dll with server/scripts/setup.py, or specify it with --native.")
         client = SERVER.parent / "client/network/Astra.Network.Tests"
@@ -220,6 +224,9 @@ def run_tests(database: PostgreSQLFixture, directory: Path, args, packages: list
     if args.match_roles:
         from postgres_match_roles import check_match_roles
         check_match_roles(directory, native, env, database)
+    if traefik is not None:
+        from postgres_proxy_routes import check_proxy_routes
+        check_proxy_routes(directory, native, env, database, traefik)
     if args.backup:
         from postgres_fault_tests import check_backup_restore
         check_backup_restore(database, directory)

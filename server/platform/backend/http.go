@@ -7,8 +7,8 @@ import (
 	"io"
 	"log/slog"
 	"maps"
-	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"slices"
 	"strings"
@@ -35,6 +35,7 @@ func (t CharacterTemplate) Validate() error {
 
 type APIOptions struct {
 	AdminOrigin         string
+	TrustedProxyCIDRs   []netip.Prefix
 	Logger              *slog.Logger
 	Templates           []CharacterTemplate
 	Rewards             *RewardQueue
@@ -62,6 +63,7 @@ type API struct {
 	rooms                     *Rooms
 	mux                       *http.ServeMux
 	origin                    string
+	trustedProxyCIDRs         []netip.Prefix
 	logger                    *slog.Logger
 	templates                 map[string]CharacterTemplate
 	collections               map[string]StorageCollection
@@ -115,12 +117,18 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 	if options.AdminOrigin != "" && !validOrigin(options.AdminOrigin) {
 		return nil, ErrInvalid
 	}
+	for _, prefix := range options.TrustedProxyCIDRs {
+		if !prefix.IsValid() || prefix.Addr().Is4In6() {
+			return nil, ErrInvalid
+		}
+	}
 	if options.Logger == nil {
 		options.Logger = slog.Default()
 	}
 	api := &API{
 		store: store, rooms: rooms, mux: http.NewServeMux(), logger: options.Logger,
 		origin: options.AdminOrigin, templates: make(map[string]CharacterTemplate, len(options.Templates)),
+		trustedProxyCIDRs:       slices.Clone(options.TrustedProxyCIDRs),
 		collections:             make(map[string]StorageCollection, len(options.Collections)),
 		matcher:                 Matchmaker{rooms: rooms, store: store, logger: options.Logger, wake: make(chan struct{}, 1)},
 		rewards:                 options.Rewards,
@@ -445,7 +453,9 @@ func (a *API) registerAccountRoutes() {
 }
 
 func (a *API) registerRoomRoutes() {
+	a.Protect("POST /v1/rooms/join", a.joinExistingRoom)
 	a.Protect("POST /v1/rooms/join-or-create", a.joinOrCreateRoom)
+	a.Protect("POST /v1/rooms/lookup", a.lookupRooms)
 	a.Protect("GET /v1/modes", func(w http.ResponseWriter, _ *http.Request, _ Identity) error {
 		writeJSON(w, http.StatusOK, a.rooms.Modes())
 		return nil
@@ -599,10 +609,7 @@ type authLimiter struct {
 
 func (a *API) rateAuth(handler httpEndpoint) httpEndpoint {
 	return func(w http.ResponseWriter, r *http.Request) error {
-		address, _, err := net.SplitHostPort(r.RemoteAddr)
-		if err != nil {
-			address = r.RemoteAddr
-		}
+		address := authClientAddress(r, a.trustedProxyCIDRs)
 		now := time.Now()
 		a.login.mu.Lock()
 		if now.After(a.login.deadline) {

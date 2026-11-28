@@ -522,17 +522,26 @@ static async Task CheckBackendAsync(string origin, string? roomHost)
         var secondRoom = await first.CreateRoomAsync("负载分配测试", "arena", false, stop);
         Check(secondRoom.Node.Api == origin, "The new room did not use the host with fewer rooms.");
         await first.CloseRoomAsync(secondRoom.Id, stop);
+        var hidden = await first.CreateRoomAsync("私密目录测试", "arena", true, stop);
+        string[] lookup = [hidden.Id, secondRoom.Id, room.Id, hidden.Id];
+        Check((await first.LookupRoomsAsync(lookup, stop)).Select(item => item.Id).SequenceEqual([hidden.Id, room.Id]) &&
+            (await second.LookupRoomsAsync(lookup, stop)).Select(item => item.Id).SequenceEqual([room.Id]),
+            "Room lookup changed request order, leaked a private room, or returned a deleted room.");
+        await first.CloseRoomAsync(hidden.Id, stop);
         var grant = await second.ReserveAsync(room.Id, secondCharacter.Id, stop);
         Check(grant.Room.Node.Udp == room.Node.Udp, "A proxied reservation returned the wrong UDP listener.");
         await second.LeaveAsync(room.Id, secondCharacter.Id, stop);
 
-        var discovered = await second.JoinOrCreateAsync("arena", secondCharacter.Id, discoveryLabels, stop: stop);
+        var discovered = await second.JoinExistingAsync("arena", secondCharacter.Id, discoveryLabels, stop);
+        var retried = await second.JoinOrCreateAsync("arena", secondCharacter.Id, discoveryLabels, stop: stop);
         Check(discovered.Room.Id == room.Id && discovered.Room.Node.Udp == room.Node.Udp,
             "A filtered admission did not reuse the remote room and its UDP endpoint.");
+        Check(retried.Ticket == discovered.Ticket && retried.ExpiresAt == discovered.ExpiresAt,
+            "Retrying a filtered admission replaced the original reservation.");
         using (var joined = await RoomTestClient.ConnectAsync(second, discovered, TimeSpan.FromSeconds(6), stop))
             await joined.NextSnapshotAsync(stop);
         await second.LeaveAsync(room.Id, secondCharacter.Id, stop);
-        Console.WriteLine("Filtered room discovery reused the remote authority and issued a working GNS grant.");
+        Console.WriteLine("Filtered room admission and batch lookup verified across hosts with a working GNS grant.");
     }
     var party = await first.CreatePartyAsync(2, stop);
     await first.InviteAsync(party.Id, second.Session!.Id, stop);

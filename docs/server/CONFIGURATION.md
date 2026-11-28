@@ -57,7 +57,7 @@ URL 未配置或 Redis 不可用时，宿主每 750 毫秒按需从 PostgreSQL �
 
 ## 宿主和传输
 
-`host` 接受 `http`、`udp`、`public_api`、`public_udp`、`admin_origin`、`node`、`role`、`cluster`、`direct_ip`、`udp_ca`、`exploration_config`、`dll`、`tls_cert`、`tls_key`、`drain`。端口可设为 0 以选择临时端口。证书、私钥、地图目录文件和 DLL 填写路径。公开监听沿用正式服务的 TLS、公告地址和 GNS 身份校验。
+`host` 接受 `http`、`udp`、`public_api`、`public_udp`、`trusted_proxy_cidrs`、`admin_origin`、`node`、`role`、`cluster`、`direct_ip`、`udp_ca`、`exploration_config`、`dll`、`tls_cert`、`tls_key`、`drain`。端口可设为 0 以选择临时端口。证书、私钥、地图目录文件和 DLL 填写路径。公开监听沿用正式服务的 TLS、公告地址和 GNS 身份校验。
 
 启用 `host.cluster` 的各宿主在 JSON 中设置同一个 32 至 256 字节的 `host.cluster_key`。单节点关闭集群时可以省略该项。
 
@@ -100,6 +100,18 @@ URL 未配置或 Redis 不可用时，宿主每 750 毫秒按需从 PostgreSQL �
 | `host.effect_journal_max_pending` | `8192` | 本节点可同时等待后台处理的意图数，必须为正整数。林地同一房间同一 tick 的一组个人掉落占一项。 |
 
 节点重启时使用原 `host.node`、原卷和对应的 PostgreSQL 业务库，即可重试尚未入库的意图。同一节点文件只允许一个进程使用。不同部署环境请分别设置日志目录，避免切数据库时把旧环境待交付的数据送入新库。迁移宿主时先停用旧进程并移交卷。若日志正在积压，仅备份 PostgreSQL 会漏掉已公开但尚待入库的结果。运营面板 API 提供积压、容量和最近的处理错误，Prometheus 提供 `astra_effect_journal_pending` 和 `astra_effect_journal_capacity`。[持久交付与调度](SCHEDULING.md)
+
+### HTTP 入口代理
+
+共享 HTTP 入口用各宿主的 `/readyz` 选择可接收流量的后端。每个宿主的 `host.public_api` 使用可固定路由到这台宿主的独立 HTTP 地址，供客户端及集群定位房间和带签名的宿主请求。宿主排空后，共享入口停止向它分发新的请求，固定地址继续服务旧房直到进程退出。代理应保留 `GET /v1/rooms/live` 的流式投递。宿主的 `host.public_udp` 填玩家可达的 GNS 端点，各权威房间按出票时的 UDP 地址接入。
+
+反向代理后可在 `host.trusted_proxy_cidrs` 填实际可信代理的 IPv4 或 IPv6 网段，例如同机部署时的 `["127.0.0.1/32"]`。认证限流只有在直接连接来自受信地址时才读取 `X-Forwarded-For`，并从离宿主最近的一跳开始找到客户端地址。默认空数组使用直接连接地址。边缘代理应清理不受信来源提交的转发头，宿主监听只允许可信来源接入。[Traefik 转发头设置](https://doc.traefik.io/traefik/reference/install-configuration/entrypoints/#forwarded-headers)
+
+Windows 本机联测使用真实 Traefik 的文件 provider、临时 PostgreSQL、两台房间宿主和 C# GNS 客户端。用 `--traefik` 指定已解压的官方 Windows 可执行文件。文件 provider 中的宿主清单由部署配置维护。回环测试覆盖代理转发与两台宿主公告的实际 UDP 端点，部署时还需核对公网 DNS、TLS 和防火墙可达性。[Traefik 发行包](https://github.com/traefik/traefik/releases/tag/v3.7.19) · [联测脚本](../../server/scripts/postgres_proxy_routes.py)
+
+```powershell
+python -B -u server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04 --traefik C:/tools/traefik.exe -- github.com/kiroeko/astra-wanderer/server/platform/backend '-run=^TestAuth(ClientAddress|RateLimitSeparatesClientsBehindTrustedProxy)$'
+```
 
 ## 可选游客、邮件与 Steam 服务
 

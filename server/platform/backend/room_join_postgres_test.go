@@ -329,6 +329,190 @@ func TestPostgresJoinOrCreateRecoversLostCandidateReply(t *testing.T) {
 	}
 }
 
+func TestPostgresJoinExistingOnlyReservesEligibleRooms(t *testing.T) {
+	store := testPostgresStore(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	mode := useMatchPolicy(rand.Text(), MatchPolicy{})
+	mode.Options.Config.MaxPlayers = 1
+	child := useMatchPolicy(rand.Text(), MatchPolicy{})
+	child.Name, child.Parent = "Linked child", mode.Key
+	persistent := useMatchPolicy(rand.Text(), MatchPolicy{})
+	persistent.Persistent = true
+	persistent.Options.Initial = []byte(`{}`)
+	first, second, entry, worker := roomTestHostsWithWorker(t, ctx, store, mode, child, persistent)
+	go func() { _ = first.network.Run(ctx) }()
+	owner, _ := roomTestPlayer(t, ctx, store)
+	firstPlayer, firstCharacter := roomTestPlayer(t, ctx, store)
+	secondPlayer, secondCharacter := roomTestPlayer(t, ctx, store)
+	filter := JoinRoomFilter{Mode: mode.Key, Labels: map[string]string{"phase": rand.Text()}}
+	request := func(host *httptest.Server, player Session, character string, filter JoinRoomFilter, path string, wantStatus int) JoinGrant {
+		t.Helper()
+		body := existingJoinRequest(t, character, filter)
+		var grant JoinGrant
+		if wantStatus == http.StatusCreated {
+			roomTestRequest(t, ctx, host, http.MethodPost, path, player.AccessToken, body, wantStatus, &grant)
+		} else {
+			var failure struct{ Code string }
+			roomTestRequest(t, ctx, host, http.MethodPost, path, player.AccessToken, body, wantStatus, &failure)
+			wantCode := map[int]string{http.StatusBadRequest: "invalid", http.StatusNotFound: "not_found",
+				http.StatusConflict: "conflict", http.StatusForbidden: "forbidden"}
+			if failure.Code != wantCode[wantStatus] {
+				t.Fatalf("join returned the wrong failure code: %q", failure.Code)
+			}
+		}
+		return grant
+	}
+	create := func(spec CreateRoom) RoomView {
+		t.Helper()
+		room, err := second.create(ctx, owner.ID, spec, "", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return room
+	}
+	countRooms := func(mode string, expected int) {
+		t.Helper()
+		var count int
+		if err := store.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM hosted_rooms WHERE mode_key = $1`, mode).Scan(&count); err != nil ||
+			count != expected {
+			t.Fatalf("joining changed the number of rooms: got %d, want %d, %v", count, expected, err)
+		}
+	}
+	const join = "/v1/rooms/join"
+	create(CreateRoom{Name: "Private", Mode: mode.Key, Unlisted: true, Labels: filter.Labels})
+	locked := create(CreateRoom{Name: "Locked", Mode: mode.Key, Labels: filter.Labels})
+	closed := false
+	if _, err := second.UpdateAdmission(ctx, locked.ID, owner.ID, false, RoomAdmissionUpdate{Accepting: &closed}); err != nil {
+		t.Fatal(err)
+	}
+	create(CreateRoom{Name: "Different labels", Mode: mode.Key, Labels: map[string]string{"phase": rand.Text()}})
+	request(entry, firstPlayer, firstCharacter.ID, filter, join, http.StatusNotFound)
+	request(entry, firstPlayer, firstCharacter.ID, JoinRoomFilter{Mode: mode.Key, Labels: map[string]string{"unknown": "invalid"}}, join,
+		http.StatusBadRequest)
+	request(entry, firstPlayer, secondCharacter.ID, filter, join, http.StatusNotFound)
+	countRooms(mode.Key, 3)
+
+	public := create(CreateRoom{Name: "Eligible", Mode: mode.Key, Labels: filter.Labels})
+	childRoom, err := second.createRoom(ctx, owner.ID, CreateRoom{Name: "Linked child", Mode: child.Key, Unlisted: true}, "", false, public.ID, "")
+	if err != nil || childRoom.ParentRoom != public.ID {
+		t.Fatalf("expected an actual linked room: %v", err)
+	}
+	request(entry, firstPlayer, firstCharacter.ID, JoinRoomFilter{Mode: child.Key}, join, http.StatusNotFound)
+	countRooms(child.Key, 1)
+
+	type attempt struct {
+		host      *Rooms
+		player    Session
+		character Character
+		grant     JoinGrant
+		err       error
+	}
+	start := make(chan struct{})
+	results := make(chan attempt, 2)
+	for _, candidate := range []attempt{{host: first, player: firstPlayer, character: firstCharacter},
+		{host: second, player: secondPlayer, character: secondCharacter}} {
+		go func() {
+			<-start
+			candidate.grant, candidate.err = candidate.host.JoinExisting(ctx, candidate.character, filter)
+			results <- candidate
+		}()
+	}
+	close(start)
+	winner, loser := <-results, <-results
+	if winner.err != nil {
+		winner, loser = loser, winner
+	}
+	if winner.err != nil || winner.grant.Room.ID != public.ID || winner.grant.Character != winner.character.ID ||
+		!errors.Is(loser.err, ErrNotFound) {
+		t.Fatalf("two entries competing for one eligible seat should produce one grant and one not_found: winner=%v loser=%v",
+			winner.err, loser.err)
+	}
+	replayed := request(worker, winner.player, winner.character.ID, filter, join, http.StatusCreated)
+	if replayed.Ticket != winner.grant.Ticket || !replayed.ExpiresAt.Equal(winner.grant.ExpiresAt) {
+		t.Fatal("the full room did not replay the existing seat")
+	}
+	request(entry, loser.player, loser.character.ID, filter, join, http.StatusNotFound)
+	request(entry, winner.player, winner.character.ID, JoinRoomFilter{Mode: mode.Key, Labels: map[string]string{"phase": rand.Text()}},
+		join, http.StatusConflict)
+	countRooms(mode.Key, 4)
+
+	persistentOwner, _ := roomTestPlayer(t, ctx, store)
+	persistentRoom, err := second.create(ctx, persistentOwner.ID, CreateRoom{Name: "Existing world", Mode: persistent.Key}, "", false)
+	if err != nil || persistentRoom.WorldID == "" {
+		t.Fatalf("failed to create the persistent fixture: %v", err)
+	}
+	persistentFilter := JoinRoomFilter{Mode: persistent.Key}
+	request(entry, loser.player, loser.character.ID, persistentFilter, "/v1/rooms/join-or-create", http.StatusForbidden)
+	persistentGrant := request(entry, loser.player, loser.character.ID, persistentFilter, join, http.StatusCreated)
+	if persistentGrant.Room.ID != persistentRoom.ID || persistentGrant.Room.WorldID != persistentRoom.WorldID ||
+		persistentGrant.Room.Node.ID != second.node.ID {
+		t.Fatal("join-only did not reserve the existing remote persistent world")
+	}
+	countRooms(persistent.Key, 1)
+}
+
+func TestPostgresJoinExistingReplaysLostCandidateGrant(t *testing.T) {
+	store := testPostgresStore(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+	defer cancel()
+	first, second, entry, worker := roomTestHostsWithWorker(t, ctx, store)
+	go func() { _ = first.network.Run(ctx) }()
+	owner, _ := roomTestPlayer(t, ctx, store)
+	player, character := roomTestPlayer(t, ctx, store)
+	filter := JoinRoomFilter{Mode: "listing", Labels: map[string]string{"phase": rand.Text()}}
+	room, err := second.create(ctx, owner.ID, CreateRoom{Name: "Remote", Mode: filter.Mode, Labels: filter.Labels}, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lost := make(chan JoinGrant, 1)
+	transport := first.directory.client.Transport
+	first.directory.client.Transport = roomJoinRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+		response, err := transport.RoundTrip(request)
+		if err != nil || request.URL.Path != roomJoinCandidatePath || response.StatusCode != http.StatusOK {
+			return response, err
+		}
+		defer response.Body.Close()
+		var grant JoinGrant
+		if err := json.NewDecoder(response.Body).Decode(&grant); err != nil {
+			return nil, err
+		}
+		lost <- grant
+		return nil, io.ErrUnexpectedEOF
+	})
+	const join = "/v1/rooms/join"
+	body := existingJoinRequest(t, character.ID, filter)
+	var failure struct{ Code string }
+	roomTestRequest(t, ctx, entry, http.MethodPost, join, player.AccessToken, body, http.StatusServiceUnavailable, &failure)
+	if failure.Code != "host_unavailable" {
+		t.Fatalf("ambiguous join response was reported as %q", failure.Code)
+	}
+	var committed JoinGrant
+	select {
+	case committed = <-lost:
+	case <-ctx.Done():
+		t.Fatal("room host did not commit a seat before losing the response")
+	}
+	var retry JoinGrant
+	roomTestRequest(t, ctx, worker, http.MethodPost, join, player.AccessToken, body, http.StatusCreated, &retry)
+	if committed.Room.ID != room.ID || retry.Room.ID != room.ID || retry.Character != character.ID ||
+		retry.Ticket != committed.Ticket || !retry.ExpiresAt.Equal(committed.ExpiresAt) {
+		t.Fatal("cross-entry retry did not return the original committed seat")
+	}
+}
+
+func existingJoinRequest(t *testing.T, character string, filter JoinRoomFilter) string {
+	t.Helper()
+	data, err := json.Marshal(struct {
+		JoinRoomFilter
+		Character string `json:"character_id"`
+	}{filter, character})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
 type roomJoinRoundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roomJoinRoundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
