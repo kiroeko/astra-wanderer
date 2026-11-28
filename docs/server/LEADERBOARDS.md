@@ -8,6 +8,8 @@
 
 受信 Go 调用方使用 `Store.CreateScoreboard` 登记榜的 `Key`、`Name`、`Order` 与 `Rule`。默认降序并保留最好成绩。相同键和定义重复登记时返回当前榜的 `ID`，更改已有定义会返回冲突。公开查询用 `Key`，提交和删除用实例 `ID`。同名榜删掉再建会获得新 `ID`，此前的提交和游标对新实例无效。
 
+受信 Go 可用 `Store.LookupScoreboards(ctx, ids)` 一次读取最多 64 个独立榜的定义，使用实例 ID。结果按首次请求顺序去重，省略缺失记录。同键重建后用新 ID 查询。[双宿主回归](../../server/platform/backend/definition_lookup_postgres_test.go)
+
 | 规则 | 含义 |
 | --- | --- |
 | `replace` | 把本次主分和次分替换到记录。 |

@@ -22,6 +22,8 @@
 
 `UpdateGuildProfileAsync` 与 `PATCH` 可修改 `name`、`description`、`language`、`avatar_url` 和 `open`。只提交要改的字段。简介、语言和头像可用空串清空。过期 `revision` 返回 409，可重新读取当前公会，再确定本次修改。人数上限和运营元数据仍由专属运营入口管理。[玩家写入和跨宿主验收](../../server/platform/backend/guild_directory_postgres_test.go)
 
+受信 Go 可用 `Store.LookupGuilds(ctx, ids)` 一次按 ID 读取最多 64 个公会。结果按首次请求顺序去重，省略缺失记录，并返回和玩家目录相同的公开资料及成员总数。成员名单和运营元数据沿用各自的权限入口。[双宿主回归](../../server/platform/backend/definition_lookup_postgres_test.go)
+
 ## 申请和审批
 
 玩家可以主动申请加入邀请制公会。开放公会直接加入，已有邀请时走接受邀请。Godot 的「公会」页可查看并撤回自己的待处理申请。会长和干部可分页查看本公会的申请，并批准或拒绝。
