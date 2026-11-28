@@ -132,7 +132,7 @@ func TestPostgresChatPresenceGlobalHiddenAndLeave(t *testing.T) {
 		t.Fatal("bystander received an invalid access token")
 	}
 	key := chatPresenceKey{scope: "world", channel: "global"}
-	if err := workerStore.joinChatPresence(ctx, key, bystander.Identity, hash, rand.Text(), "world", "", false); err != nil {
+	if err := workerStore.joinChatPresence(ctx, key, bystander.Identity, hash, rand.Text(), "world", "", false, ""); err != nil {
 		t.Fatal(err)
 	}
 	var restart chatPresenceFixtureDelta

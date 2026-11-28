@@ -36,8 +36,10 @@ type roomPresenceRead struct {
 }
 
 type chatPresenceSnapshot struct {
-	Self    chatPresenceMember   `json:"self"`
-	Members []chatPresenceMember `json:"members"`
+	Self           chatPresenceMember   `json:"self"`
+	Members        []chatPresenceMember `json:"members"`
+	SubscriptionID string               `json:"subscription_id,omitempty"`
+	Delivery       chatDeliveryMode     `json:"delivery,omitempty"`
 }
 
 type chatPresenceDelta struct {
@@ -172,6 +174,7 @@ func (a *API) pollChatPresence(ctx context.Context, clients []*liveClient, selec
 }
 
 func (a *API) registerChatPresenceRoute() {
+	a.Protect("POST /v1/chat/{scope}/{channel}/presence/messages", a.postJoinedChat)
 	const pattern = "GET /v1/chat/{scope}/{channel}/presence/live"
 	a.mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 		if err := a.streamChatPresence(w, r); err != nil {
@@ -198,6 +201,10 @@ func (a *API) streamChatPresence(w http.ResponseWriter, r *http.Request) error {
 	}
 	query := r.URL.Query()
 	hidden, character := query.Get("hidden"), query.Get("character_id")
+	delivery := chatDeliveryMode(query.Get("delivery"))
+	if delivery != "" && delivery != chatPersistent && delivery != chatTemporary {
+		return ErrInvalid
+	}
 	if hidden != "" && hidden != "true" && hidden != "false" || character != "" && channel.scope != "room" {
 		return ErrInvalid
 	}
@@ -206,7 +213,11 @@ func (a *API) streamChatPresence(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	key := presenceKey(channel)
-	client, err := a.live.subscribe(user.ID, liveSubscription{chatPresence: &key})
+	options := liveSubscription{chatPresence: &key}
+	if delivery != "" {
+		options.watches = []liveWatch{{topic: chatDeliveryTopic(channel), event: chatDeliveryEvent}}
+	}
+	client, err := a.live.subscribe(user.ID, options)
 	if err != nil {
 		return err
 	}
@@ -221,7 +232,7 @@ func (a *API) streamChatPresence(w http.ResponseWriter, r *http.Request) error {
 		defer done()
 		_ = a.store.leaveChatPresence(cleanup, key, user.SessionID, owner)
 	}()
-	if err := a.store.joinChatPresence(setup, key, user, access, owner, binding, character, hidden == "true"); err != nil {
+	if err := a.store.joinChatPresence(setup, key, user, access, owner, binding, character, hidden == "true", delivery); err != nil {
 		return err
 	}
 	joined = true
@@ -234,7 +245,13 @@ func (a *API) streamChatPresence(w http.ResponseWriter, r *http.Request) error {
 	if self.owner != owner {
 		return ErrForbidden
 	}
-	initial, err := json.Marshal(chatPresenceSnapshot{Self: self.member, Members: current.members})
+	snapshot := chatPresenceSnapshot{Self: self.member, Members: current.members}
+	var reader *chatDeliveryReader
+	if delivery != "" {
+		snapshot.SubscriptionID, snapshot.Delivery = owner, delivery
+		reader = &chatDeliveryReader{user: user, owner: owner, character: character, binding: binding}
+	}
+	initial, err := json.Marshal(snapshot)
 	if err != nil {
 		return err
 	}
@@ -251,16 +268,17 @@ func (a *API) streamChatPresence(w http.ResponseWriter, r *http.Request) error {
 		ChannelScope: key.scope, Channel: key.channel, PresenceID: self.member.ID})
 	reason := RealtimeTransportError
 	defer func() { finishRealtime(reason) }()
-	reason = a.runChatPresenceStream(w, writer, r, user.SessionID, owner, client, current)
+	reason = a.runChatPresenceStream(w, writer, r, user.SessionID, owner, client, current, reader)
 	return nil
 }
 
 func (a *API) runChatPresenceStream(w http.ResponseWriter, writer *http.ResponseController, r *http.Request,
-	session, owner string, client *liveClient, current *chatPresenceRoster) RealtimeEndReason {
+	session, owner string, client *liveClient, current *chatPresenceRoster, reader *chatDeliveryReader) RealtimeEndReason {
 	renew := time.NewTicker(chatPresenceRenew)
 	defer renew.Stop()
 	estimatedExpiry := time.Now().Add(chatPresenceLease)
 	for {
+		readMessages := false
 		select {
 		case <-r.Context().Done():
 			return RealtimeDisconnected
@@ -284,22 +302,37 @@ func (a *API) runChatPresenceStream(w http.ResponseWriter, writer *http.Response
 			if !writeLive(w, writer, nil) {
 				return RealtimeTransportError
 			}
+			readMessages = reader != nil
 		case <-client.wake:
-			next := client.chatGroup.roster.Load()
-			if next == nil {
-				continue
+			readMessages = reader != nil && client.updates.Swap(0) != 0
+			if next := client.chatGroup.roster.Load(); next != nil {
+				if next.sessions[session].owner != owner {
+					if reader == nil {
+						writeLiveJSON(w, writer, "revoked", []byte("{}"))
+						return RealtimeAuthorizationLost
+					}
+					// A delivery wake may arrive before the shared roster catches
+					// up with this connection. Recheck its authority directly.
+					readMessages = true
+				} else {
+					delta := diffChatPresence(current.members, next.members)
+					current = next
+					if len(delta.Joins)+len(delta.Leaves) != 0 {
+						payload, err := json.Marshal(delta)
+						if err != nil || !writeLiveJSON(w, writer, "members", payload) {
+							return RealtimeTransportError
+						}
+					}
+				}
 			}
-			if next.sessions[session].owner != owner {
+		}
+		if readMessages {
+			messages, err := a.refreshChatDeliveries(r.Context(), client.chatKey, reader)
+			if errors.Is(err, ErrForbidden) || errors.Is(err, ErrUnauthorized) || errors.Is(err, ErrNotFound) {
 				writeLiveJSON(w, writer, "revoked", []byte("{}"))
 				return RealtimeAuthorizationLost
 			}
-			delta := diffChatPresence(current.members, next.members)
-			current = next
-			if len(delta.Joins)+len(delta.Leaves) == 0 {
-				continue
-			}
-			payload, err := json.Marshal(delta)
-			if err != nil || !writeLiveJSON(w, writer, "members", payload) {
+			if err == nil && !writeChatDeliveries(w, writer, messages) {
 				return RealtimeTransportError
 			}
 		}

@@ -125,11 +125,11 @@
 | Nakama 字段 | 状态 | 方向 | Astra 当前入口与验收 |
 | --- | --- | --- | --- |
 | `channel` | 从属 | 响应 | 随 `channel_join` 验收频道标识、本人及可见成员的初始快照。 |
-| `channel_join` | 等价 | 请求 | 可向指定已授权频道打开独立 SSE，得到本人信息和当前可见成员，并支持隐藏观看。同一会话可以跨宿主接管。[频道成员流](../SOCIAL.md#聊天频道成员流) |
+| `channel_join` | 等价 | 请求 | 可向指定已授权频道打开独立 SSE，得到本人信息和当前可见成员，并支持隐藏观看及选择该连接的消息保存策略。同一会话可以跨宿主接管。[频道成员流](../SOCIAL.md#聊天频道成员流) |
 | `channel_leave` | 等价 | 请求 | 关闭该频道的独立流，其他订阅继续运行。已验证离开、租约到期和权限撤销。[频道成员流](../SOCIAL.md#聊天频道成员流) |
-| `channel_message` | 部分 | 推送 | [SSE][live]提示聊天变更，客户端通过[消息历史][chat]取数据。缺完整内容推送、临时消息以及事件顺序约定。 |
-| `channel_message_ack` | 从属 | 响应 | [HTTP 发送响应][social]返回已保存消息。随发送、编辑、撤回验收稳定消息 ID 和重试去重。 |
-| `channel_message_send` | 部分 | 请求 | [POST /v1/chat/{scope}/{channel}][social]发送持久消息并去重。缺临时消息的保留政策。 |
+| `channel_message` | 等价 | 推送 | 已授权订阅按提交顺序接收完整持久和临时新消息，发送前后校验屏蔽和归属。持久编辑和撤回按现有更新提示刷新。[实时投递](../SOCIAL.md#聊天消息实时投递) |
+| `channel_message_ack` | 从属 | 响应 | [实时发送](../SOCIAL.md#聊天消息实时投递)返回稳定的持久消息 ID 或临时投递序号，并验证同一请求去重。 |
+| `channel_message_send` | 等价 | 请求 | [实时发送](../SOCIAL.md#聊天消息实时投递)按原连接选择保存或仅实时投递，临时内容无历史和离线收件箱。[固定上游实现][up-channel-delivery] |
 | `channel_message_update` | 已有 | 请求 | [聊天][social]支持作者编辑，验证归属、编辑时间和授权频道变更提示。 |
 | `channel_message_remove` | 已有 | 请求 | [聊天][social]支持作者撤回，运营审核使用独立权限。 |
 | `channel_presence_event` | 等价 | 推送 | 向有资格的参与者发送可见成员的加入和离开。真实 PostgreSQL 验证五类频道的授权边界，房间通过 GNS 连接验收。[名单事件](../SOCIAL.md#聊天频道成员流) |
@@ -190,6 +190,7 @@
 [up-pipeline]: https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/pipeline.go#L84
 [up-session]: https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/api_session.go#L58
 [up-logout]: https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/api_session.go#L95
+[up-channel-delivery]: https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/pipeline_channel.go#L190
 [up-chat]: https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/core_channel.go#L63
 [up-board]: https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/core_leaderboard.go#L581
 [up-event]: https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/core_tournament.go#L637

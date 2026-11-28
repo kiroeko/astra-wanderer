@@ -886,6 +886,8 @@ if (args.Length == 3 && args[0] == "live")
     await LiveChecks.RunAsync(args[1], args[2]);
 if (args.Length == 1 && args[0] == "realtime-stream")
     await RealtimeStreamChecks.RunAsync();
+if (args.Length == 1 && args[0] == "chat-delivery")
+    await ChatDeliveryChecks.RunAsync();
 if (args.Length == 1 && args[0] == "business-notifications")
     await BusinessNotificationChecks.RunAsync();
 if (args.Length == 3 && args[0] == "match-confirmation")

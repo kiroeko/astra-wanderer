@@ -68,58 +68,90 @@ func (s *Store) sendChat(ctx context.Context, user Identity, channel chatChannel
 		return ChatMessage{}, ErrInvalid
 	}
 	return InTx(ctx, s, func(tx *sql.Tx) (ChatMessage, error) {
-		ids := []string{user.ID}
-		if channel.peer != "" {
-			pair := orderedPair(user.ID, channel.peer)
-			ids = []string{pair.first, pair.second}
-		}
-		if err := lockAccounts(ctx, tx, ids...); err != nil {
+		if err := lockChatWriter(ctx, tx, user.ID, channel); err != nil {
 			return ChatMessage{}, err
 		}
-		if err := checkChatMutationAccess(ctx, tx, user.ID, channel); err != nil {
-			return ChatMessage{}, err
-		}
-		var previousID uint64
-		var originalScope, originalChannel, originalText string
-		err := tx.QueryRowContext(ctx, `SELECT id, scope, channel_key, body FROM chat_messages
-			WHERE sender_id = $1 AND client_id = $2`, user.ID, requestID).Scan(&previousID, &originalScope, &originalChannel, &originalText)
-		if err == nil {
-			if originalScope != channel.scope || originalChannel != channel.key || originalText != text {
-				return ChatMessage{}, ErrConflict
-			}
-			return readChat(ctx, tx, previousID)
-		}
-		if !IsMissing(err) {
-			return ChatMessage{}, err
-		}
-		var sent int
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM chat_messages WHERE sender_id = $1
-			AND created_at > statement_timestamp() - INTERVAL '1 minute'`, user.ID).Scan(&sent); err != nil {
-			return ChatMessage{}, err
-		}
-		if sent >= 40 {
-			return ChatMessage{}, errRateLimited
-		}
-		// Take the channel's transaction lock before allocating a message ID.
-		// This keeps higher IDs from being visible before a lower ID commits.
-		if err := markLive(ctx, tx, chatTopic(channel)); err != nil {
-			return ChatMessage{}, err
-		}
-		var id uint64
-		err = tx.QueryRowContext(ctx, `INSERT INTO chat_messages (sender_id, scope, channel_key, client_id, body)
-			VALUES ($1, $2, $3, $4, $5) RETURNING id`, user.ID, channel.scope, channel.key, requestID, text).Scan(&id)
-		if err != nil {
-			return ChatMessage{}, err
-		}
-		if channel.peer != "" {
-			if err := notify(ctx, tx, channel.peer, "chat/"+user.ID+"/"+requestID, "direct_message", map[string]any{
-				"account_id": user.ID, "message_id": id,
-			}); err != nil {
-				return ChatMessage{}, err
-			}
-		}
-		return readChat(ctx, tx, id)
+		return postPersistentChat(ctx, tx, user, channel, requestID, text)
 	})
+}
+
+func lockChatWriter(ctx context.Context, tx *sql.Tx, account string, channel chatChannel) error {
+	ids := []string{account}
+	if channel.peer != "" {
+		pair := orderedPair(account, channel.peer)
+		ids = []string{pair.first, pair.second}
+	}
+	if err := lockAccounts(ctx, tx, ids...); err != nil {
+		return err
+	}
+	return checkChatMutationAccess(ctx, tx, account, channel)
+}
+
+func postPersistentChat(ctx context.Context, tx *sql.Tx, user Identity, channel chatChannel, requestID, text string) (ChatMessage, error) {
+	var previousID uint64
+	var originalScope, originalChannel, originalText string
+	err := tx.QueryRowContext(ctx, `SELECT id, scope, channel_key, body FROM chat_messages
+		WHERE sender_id = $1 AND client_id = $2`, user.ID, requestID).Scan(&previousID, &originalScope, &originalChannel, &originalText)
+	if err == nil {
+		if originalScope != channel.scope || originalChannel != channel.key || originalText != text {
+			return ChatMessage{}, ErrConflict
+		}
+		return readChat(ctx, tx, previousID)
+	}
+	if !IsMissing(err) {
+		return ChatMessage{}, err
+	}
+	var temporary bool
+	err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM chat_temporary_receipts WHERE sender_id = $1 AND request_key = $2
+		AND created_at > statement_timestamp() - INTERVAL '1 minute')`, user.ID, requestID).Scan(&temporary)
+	if err != nil {
+		return ChatMessage{}, err
+	}
+	if temporary {
+		return ChatMessage{}, ErrConflict
+	}
+	if err := checkChatSendRate(ctx, tx, user.ID); err != nil {
+		return ChatMessage{}, err
+	}
+	// Take the channel's transaction lock before allocating a message ID.
+	// This keeps higher IDs from being visible before a lower ID commits.
+	if err := markLive(ctx, tx, chatTopic(channel)); err != nil {
+		return ChatMessage{}, err
+	}
+	var id uint64
+	err = tx.QueryRowContext(ctx, `INSERT INTO chat_messages (sender_id, scope, channel_key, client_id, body)
+		VALUES ($1, $2, $3, $4, $5) RETURNING id`, user.ID, channel.scope, channel.key, requestID, text).Scan(&id)
+	if err != nil {
+		return ChatMessage{}, err
+	}
+	if channel.peer != "" {
+		if err := notify(ctx, tx, channel.peer, "chat/"+user.ID+"/"+requestID, "direct_message", map[string]any{
+			"account_id": user.ID, "message_id": id,
+		}); err != nil {
+			return ChatMessage{}, err
+		}
+	}
+	message, err := readChat(ctx, tx, id)
+	if err != nil {
+		return ChatMessage{}, err
+	}
+	_, err = queueChatDelivery(ctx, tx, channel, message, true)
+	return message, err
+}
+
+func checkChatSendRate(ctx context.Context, tx *sql.Tx, account string) error {
+	var sent int
+	err := tx.QueryRowContext(ctx, `SELECT
+		(SELECT COUNT(*) FROM chat_messages WHERE sender_id = $1 AND created_at > statement_timestamp() - INTERVAL '1 minute')
+		+ (SELECT COUNT(*) FROM chat_temporary_receipts WHERE sender_id = $1 AND created_at > statement_timestamp() - INTERVAL '1 minute')`,
+		account).Scan(&sent)
+	if err != nil {
+		return err
+	}
+	if sent >= 40 {
+		return errRateLimited
+	}
+	return nil
 }
 
 // A nil edit withdraws the message. Editing keeps the original send request

@@ -38,7 +38,8 @@ def backup(command, database, path, *, env=None):
     if checksum.exists():
         raise FileExistsError(f"Backup checksum already exists: {checksum}")
     with new_file(path) as output:
-        subprocess.run(command("pg_dump", "--format=custom", "--no-password", f"--dbname={database}"),
+        subprocess.run(command("pg_dump", "--format=custom", "--no-password", "--no-unlogged-table-data",
+                               f"--dbname={database}"),
                        stdout=output, env=env, check=True)
         output.flush()
         os.fsync(output.fileno())

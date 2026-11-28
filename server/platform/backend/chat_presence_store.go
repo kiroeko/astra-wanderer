@@ -42,6 +42,20 @@ type chatPresenceRoster struct {
 	members  []chatPresenceMember
 }
 
+// chatPresenceAuthority uses aliases p (presence), s (login) and a (account).
+const chatPresenceAuthority = `
+		JOIN auth_sessions s ON s.id = p.session_id AND s.scope = 'game' AND s.access_hash = p.access_hash AND s.revoked_at IS NULL
+			AND s.access_expires > statement_timestamp()
+		JOIN accounts a ON a.id = s.account_id AND a.deletion_requested_at IS NULL AND (a.banned_until IS NULL OR a.banned_until <= statement_timestamp())
+		WHERE p.expires_at > statement_timestamp() AND CASE p.channel_scope
+		WHEN 'party' THEN EXISTS (SELECT 1 FROM party_members m WHERE m.party_id = p.channel_key AND m.account_id = a.id AND m.member_instance = p.binding)
+		WHEN 'guild' THEN EXISTS (SELECT 1 FROM guild_members m WHERE m.guild_id = p.channel_key AND m.account_id = a.id AND m.joined_at::text = p.binding)
+		WHEN 'direct' THEN EXISTS (SELECT 1 FROM friendships f WHERE f.first_id = split_part(p.channel_key, '/', 1)
+			AND f.second_id = split_part(p.channel_key, '/', 2) AND a.id IN (f.first_id, f.second_id) AND f.created_at::text = p.binding
+			AND NOT EXISTS (SELECT 1 FROM account_blocks b WHERE (b.blocker_id, b.target_id) IN ((f.first_id, f.second_id), (f.second_id, f.first_id))))
+		ELSE TRUE END
+`
+
 func (a *API) chatPresenceBinding(ctx context.Context, account, character string, channel chatChannel) (string, error) {
 	var query, binding string
 	var args []any
@@ -72,20 +86,20 @@ func (a *API) chatPresenceBinding(ctx context.Context, account, character string
 }
 
 func (s *Store) joinChatPresence(ctx context.Context, key chatPresenceKey, user Identity, access [32]byte,
-	owner, binding, character string, hidden bool) error {
+	owner, binding, character string, hidden bool, delivery chatDeliveryMode) error {
 	_, err := InTx(ctx, s, func(tx *sql.Tx) (struct{}, error) {
 		result, err := tx.ExecContext(ctx, `INSERT INTO chat_channel_presence AS previous
-			(channel_scope, channel_key, session_id, presence_id, owner_id, access_hash, binding, character_id, hidden, expires_at)
-			SELECT $1, $2, session.id, $5, $6, $4, $7, $8, $9, statement_timestamp() + $10 * INTERVAL '1 second'
+			(channel_scope, channel_key, session_id, presence_id, owner_id, access_hash, binding, character_id, hidden, expires_at, delivery)
+			SELECT $1, $2, session.id, $5, $6, $4, $7, $8, $9, statement_timestamp() + $10 * INTERVAL '1 second', $11
 			FROM auth_sessions session JOIN accounts a ON a.id = session.account_id
 			WHERE session.id = $3 AND session.access_hash = $4 AND session.scope = 'game' AND session.revoked_at IS NULL
-			AND session.access_expires > statement_timestamp() AND (a.banned_until IS NULL OR a.banned_until <= statement_timestamp())
+			AND session.access_expires > statement_timestamp() AND a.deletion_requested_at IS NULL AND (a.banned_until IS NULL OR a.banned_until <= statement_timestamp())
 			ON CONFLICT (channel_scope, channel_key, session_id) DO UPDATE SET
 			presence_id = CASE WHEN previous.expires_at > statement_timestamp() AND previous.binding = EXCLUDED.binding
 				AND previous.character_id = EXCLUDED.character_id THEN previous.presence_id ELSE EXCLUDED.presence_id END,
 			owner_id = EXCLUDED.owner_id, access_hash = EXCLUDED.access_hash, binding = EXCLUDED.binding,
-			character_id = EXCLUDED.character_id, hidden = EXCLUDED.hidden, expires_at = EXCLUDED.expires_at`,
-			key.scope, key.channel, user.SessionID, access[:], rand.Text(), owner, binding, character, hidden, int(chatPresenceLease/time.Second))
+			character_id = EXCLUDED.character_id, hidden = EXCLUDED.hidden, expires_at = EXCLUDED.expires_at, delivery = EXCLUDED.delivery`,
+			key.scope, key.channel, user.SessionID, access[:], rand.Text(), owner, binding, character, hidden, int(chatPresenceLease/time.Second), delivery)
 		if err != nil {
 			return struct{}{}, err
 		}
@@ -149,17 +163,7 @@ func (s *Store) readChatPresenceBatch(ctx context.Context, scopes, channels []st
 	rows, err := s.db.QueryContext(ctx, `SELECT p.channel_scope, p.channel_key, p.session_id, p.presence_id, a.id, a.display_name,
 		p.owner_id, p.character_id, p.binding, p.hidden
 		FROM unnest($1::text[], $2::text[]) AS wanted(scope, channel)
-		JOIN chat_channel_presence p ON p.channel_scope = wanted.scope AND p.channel_key = wanted.channel
-		JOIN auth_sessions s ON s.id = p.session_id AND s.access_hash = p.access_hash AND s.revoked_at IS NULL
-			AND s.access_expires > statement_timestamp()
-		JOIN accounts a ON a.id = s.account_id AND (a.banned_until IS NULL OR a.banned_until <= statement_timestamp())
-		WHERE p.expires_at > statement_timestamp() AND CASE p.channel_scope
-		WHEN 'party' THEN EXISTS (SELECT 1 FROM party_members m WHERE m.party_id = p.channel_key AND m.account_id = a.id AND m.member_instance = p.binding)
-		WHEN 'guild' THEN EXISTS (SELECT 1 FROM guild_members m WHERE m.guild_id = p.channel_key AND m.account_id = a.id AND m.joined_at::text = p.binding)
-		WHEN 'direct' THEN EXISTS (SELECT 1 FROM friendships f WHERE f.first_id = split_part(p.channel_key, '/', 1)
-			AND f.second_id = split_part(p.channel_key, '/', 2) AND a.id IN (f.first_id, f.second_id) AND f.created_at::text = p.binding
-			AND NOT EXISTS (SELECT 1 FROM account_blocks b WHERE (b.blocker_id, b.target_id) IN ((f.first_id, f.second_id), (f.second_id, f.first_id))))
-		ELSE TRUE END`, scopes, channels)
+		JOIN chat_channel_presence p ON p.channel_scope = wanted.scope AND p.channel_key = wanted.channel`+chatPresenceAuthority, scopes, channels)
 	if err != nil {
 		return err
 	}

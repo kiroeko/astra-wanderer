@@ -40,13 +40,19 @@ def seed_backup_probe(database):
             VALUES ('{probe}', 'backup-probe', '{probe}', 2, 'backup-item', 9) RETURNING id
         ) INSERT INTO asset_ledger_wallet_deltas (ledger_id, currency_key, delta)
         SELECT id, key, amount FROM event CROSS JOIN (VALUES ('gold', 140), ('backup-credit', 8)) AS entry(key, amount);
+        INSERT INTO chat_live_deliveries (scope, channel_key, sequence, sender_id, payload, recipients)
+        VALUES ('room', '{probe}', 1, '{probe}', '{{"body":"backup should omit this live frame"}}',
+                ARRAY[repeat('A', 26)]);
+        INSERT INTO chat_temporary_receipts (sender_id, request_key, payload_hash, sequence)
+        VALUES ('{probe}', '{probe}', decode(repeat('a3', 32), 'hex'), 1);
         COMMIT;
     """)
+    return probe
 
 
 def check_backup_restore(database, directory):
     # Keep this acceptance meaningful even without the cluster scenarios.
-    seed_backup_probe(database)
+    probe = seed_backup_probe(database)
     path = directory / "astra.dump"
     restored_database = "astra_restored"
     damaged_database = "astra_damaged"
@@ -94,6 +100,12 @@ def check_backup_restore(database, directory):
         raise RuntimeError("The backup fixture did not round-trip UTF-8 character names.")
     if psql(database, statements, name=restored_database) != original:
         raise RuntimeError("Restored PostgreSQL data or schema differs from the backup source.")
+    live_chat_rows = f"""
+        SELECT (SELECT count(*) FROM chat_live_deliveries WHERE sender_id = '{probe}'),
+               (SELECT count(*) FROM chat_temporary_receipts WHERE sender_id = '{probe}');
+    """
+    if psql(database, live_chat_rows) != "1 1" or psql(database, live_chat_rows, name=restored_database) != "0 0":
+        raise RuntimeError("The backup did not exclude temporary chat payloads and receipts.")
     try:
         restore(database.command, restored_database, path)
     except subprocess.CalledProcessError as error:

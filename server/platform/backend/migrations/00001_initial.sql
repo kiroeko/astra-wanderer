@@ -130,6 +130,7 @@ CREATE TABLE chat_channel_presence (
     binding TEXT NOT NULL,
     character_id VARCHAR(64) COLLATE "C" NOT NULL,
     hidden BOOLEAN NOT NULL,
+    delivery VARCHAR(12) COLLATE "C" NOT NULL DEFAULT '' CHECK (delivery IN ('', 'persistent', 'temporary')),
     expires_at TIMESTAMPTZ(6) NOT NULL,
     PRIMARY KEY (channel_scope, channel_key, session_id)
 );
@@ -958,6 +959,29 @@ CREATE INDEX chat_operator_recent ON chat_messages (id) WHERE removed_at IS NULL
 CREATE INDEX chat_operator_scope ON chat_messages (scope, id) WHERE removed_at IS NULL;
 CREATE INDEX chat_operator_sender ON chat_messages (sender_id, id) WHERE removed_at IS NULL;
 CREATE INDEX chat_operator_active_time ON chat_messages (scope, channel_key, created_at, id) WHERE removed_at IS NULL;
+
+CREATE UNLOGGED TABLE chat_live_deliveries (
+    scope VARCHAR(12) COLLATE "C" NOT NULL,
+    channel_key VARCHAR(129) COLLATE "C" NOT NULL,
+    sequence BIGINT NOT NULL CHECK (sequence > 0),
+    sender_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    payload JSONB NOT NULL,
+    recipients VARCHAR(26)[] COLLATE "C" NOT NULL CHECK (cardinality(recipients) BETWEEN 1 AND 4096),
+    expires_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp() + INTERVAL '10 seconds',
+    PRIMARY KEY (scope, channel_key, sequence)
+);
+CREATE INDEX chat_live_deliveries_expiry ON chat_live_deliveries (expires_at);
+CREATE INDEX chat_live_deliveries_sender ON chat_live_deliveries (sender_id);
+
+CREATE UNLOGGED TABLE chat_temporary_receipts (
+    sender_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    request_key VARCHAR(96) COLLATE "C" NOT NULL,
+    payload_hash BYTEA NOT NULL CHECK (octet_length(payload_hash) = 32),
+    sequence BIGINT NOT NULL CHECK (sequence > 0),
+    created_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
+    PRIMARY KEY (sender_id, request_key)
+);
+CREATE INDEX chat_temporary_receipts_expiry ON chat_temporary_receipts (created_at);
 
 CREATE TABLE operator_chat_removal_receipts (
     actor_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,

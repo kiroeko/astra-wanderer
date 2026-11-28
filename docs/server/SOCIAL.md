@@ -54,6 +54,18 @@ C# SDK 提供 `SocialRelationsAsync`、`FriendSuggestionsAsync`、`RequestFriend
 
 租约每八秒续期、二十四秒到期。宿主通过同一频道共享名单查询，复用 PostgreSQL 实时主题和可选 Redis 提示。房间宿主按实际连接变化发提示，周期校验补足遗漏。暂时无法查询房间时等待下一次成功校验。相关测试覆盖隐藏观看、离开、重连、会员资格失效、租约到期及远端短故障恢复。[双宿主频道回归](../../server/platform/backend/chat_presence_postgres_test.go) · [房间连接回归](../../server/platform/backend/chat_presence_room_postgres_test.go)
 
+### 聊天消息实时投递
+
+在成员流上添加 `delivery=persistent` 或 `delivery=temporary` 后，`snapshot` 还返回本连接的 `subscription_id` 和所选 `delivery`。两种模式都能接收已授权的持久和临时消息。模式决定用该连接发出的消息如何保存，值在连接生命周期内固定。
+
+发送使用 `POST /v1/chat/{scope}/{channel}/presence/messages`，请求头传 `Idempotency-Key`，正文传 `{"subscription_id":"…","body":"…"}`。房间同时在查询参数传 `character_id`。服务端校验当前游戏令牌、订阅归属和频道权限。持久发送返回 `{"persistent":true,"message_id":…}`。临时发送返回 `{"persistent":false,"sequence":…}`，同一请求在原连接上可在一分钟内去重。两种模式合计每账号每分钟最多发送 40 条。
+
+`messages` 事件载荷为 `{"messages":[{"sequence":…,"persistent":…,"message":{…}}]}`。每个频道按提交顺序递增，同一连接可收到多个事件的批次。每条包含发送者、昵称、频道、创建时间和正文。临时消息的 `message.id` 为 0，不能编辑、撤回，也没有离线补发、聊天历史或私聊收件箱通知。持久聊天的发送、历史、编辑和撤回仍可走原接口。持久消息创建也投递到这个新流，后续编辑和撤回沿用原有变更提示与历史刷新。
+
+服务端只向发送时选中的频道订阅投递，在输出前重新检查当前游戏会话、频道归属、屏蔽关系和房间连接。重新连接会获取新的订阅 ID。临时转发最多保留最近 64 条、有效期十秒，缓慢的订阅或暂时故障可能产生序号缺口。单条最多覆盖 4096 个订阅，超过上限时拒绝临时发送，持久发送继续保存到历史。Redis 提示不可用时由 PostgreSQL 轮询接续。备份排除短期投递数据和临时发送收据。
+
+C# 使用 `ChatChannelLiveAsync`、`SendChatChannelAsync` 和 `BackendChatPresenceUpdate.Messages`。真实 PostgreSQL 验证双宿主的混合顺序、同会话接管、屏蔽和队伍撤权，以及房间传输连接换代后的权限。真实 Redis 验证提示与失效回退，C# 独立进程验收临时私聊及持久历史隔离。[协议验收](../../server/platform/backend/chat_live_postgres_test.go) · [Redis 和 SDK 验收](../../server/platform/backend/chat_live_sdk_postgres_test.go)
+
 ## 运营账号和社交关系
 
 | 请求 | 权限与行为 |
