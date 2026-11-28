@@ -20,25 +20,26 @@ import (
 // Keep the public configuration names independent of the replay's Go field names.
 // Conversion to netcode.RoomConfig checks completeness at compile time.
 type RoomSettings struct {
-	TicksPerSecond            uint32 `json:"ticks_per_second"`
-	MoveIntervalTicks         uint32 `json:"move_interval_ticks"`
-	SnapshotIntervalTicks     uint32 `json:"snapshot_interval_ticks"`
-	RecordIntervalTicks       uint32 `json:"record_interval_ticks"`
-	MoveTimeoutTicks          uint32 `json:"move_timeout_ticks"`
-	ResumeTicks               uint32 `json:"resume_ticks"`
-	RewindTicks               uint32 `json:"rewind_ticks"`
-	MaxActionAgeTicks         uint32 `json:"max_action_age_ticks"`
-	MaxActionLeadTicks        uint32 `json:"max_action_lead_ticks"`
-	MaxPlayers                int    `json:"max_players"`
-	MaxActors                 int    `json:"max_actors"`
-	MaxEventsPerTick          int    `json:"max_events_per_tick"`
-	InboxSize                 int    `json:"inbox_size"`
-	PeerInboxSize             int    `json:"peer_inbox_size"`
-	ReliableQueueSize         int    `json:"reliable_queue_size"`
-	ResultHistorySize         int    `json:"result_history_size"`
-	InputQueueSize            int    `json:"input_queue_size"`
-	InputsPerTick             int    `json:"inputs_per_tick"`
-	MaxViewExtrapolationTicks uint32 `json:"max_view_extrapolation_ticks"`
+	TicksPerSecond                uint32 `json:"ticks_per_second"`
+	MoveIntervalTicks             uint32 `json:"move_interval_ticks"`
+	SnapshotIntervalTicks         uint32 `json:"snapshot_interval_ticks"`
+	RecordIntervalTicks           uint32 `json:"record_interval_ticks"`
+	RecordProjectionIntervalTicks uint32 `json:"record_projection_interval_ticks"`
+	MoveTimeoutTicks              uint32 `json:"move_timeout_ticks"`
+	ResumeTicks                   uint32 `json:"resume_ticks"`
+	RewindTicks                   uint32 `json:"rewind_ticks"`
+	MaxActionAgeTicks             uint32 `json:"max_action_age_ticks"`
+	MaxActionLeadTicks            uint32 `json:"max_action_lead_ticks"`
+	MaxPlayers                    int    `json:"max_players"`
+	MaxActors                     int    `json:"max_actors"`
+	MaxEventsPerTick              int    `json:"max_events_per_tick"`
+	InboxSize                     int    `json:"inbox_size"`
+	PeerInboxSize                 int    `json:"peer_inbox_size"`
+	ReliableQueueSize             int    `json:"reliable_queue_size"`
+	ResultHistorySize             int    `json:"result_history_size"`
+	InputQueueSize                int    `json:"input_queue_size"`
+	InputsPerTick                 int    `json:"inputs_per_tick"`
+	MaxViewExtrapolationTicks     uint32 `json:"max_view_extrapolation_ticks"`
 }
 
 type Settings struct {

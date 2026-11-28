@@ -97,60 +97,64 @@ type roomInput struct {
 }
 
 type seat struct {
-	id             ActorID
-	principal      string
-	checkpoint     *ActorCheckpoint
-	token          [resumeTokenBytes]byte
-	peer           *peer
-	expires        Tick
-	welcomed       bool
-	baselineTick   Tick
-	move           Direction
-	moveTick       Tick
-	moveSequence   uint64
-	stepInputs     seatInputs
-	actionSeq      uint64
-	results        []wire.ActionResult
-	lastPing       Tick
-	records        *recordSelection
-	regionView     regionViewCache
-	recordTransfer *recordTransfer
-	recordRevision Tick // Last record tick enqueued to this connection (including Welcome).
-	recordsThrough Tick // Latest authority tick covered by the enqueued record view.
-	recordEvents   recordEventQueue
+	id                ActorID
+	principal         string
+	checkpoint        *ActorCheckpoint
+	token             [resumeTokenBytes]byte
+	peer              *peer
+	expires           Tick
+	welcomed          bool
+	baselineTick      Tick
+	move              Direction
+	moveTick          Tick
+	moveSequence      uint64
+	stepInputs        seatInputs
+	actionSeq         uint64
+	results           []wire.ActionResult
+	lastPing          Tick
+	records           *recordSelection
+	regionView        regionViewCache
+	recordTransfer    *recordTransfer
+	recordRevision    Tick // Last record tick enqueued to this connection (including Welcome).
+	recordsThrough    Tick // Latest authority tick covered by the enqueued record view.
+	recordEvents      recordEventQueue
+	projectionAnchors []recordProjectionAnchor
+	projectionStart   regionRecordKey
+	projectionCursor  regionRecordKey
 }
 
 type Room struct {
-	name            string
-	epoch           uint64
-	config          RoomConfig
-	stateContracts  *wire.StateContracts
-	latest          *historyBuffer
-	world           World
-	inbox           chan roomInput
-	journal         *journalWriter
-	commitEvents    func(context.Context, RoomEvents) error
-	observe         func(RoomEvents) error
-	visible         func(receiver, other ActorState) bool
-	visibleRecord   func(receiver ActorState, record RoomRecord) bool
-	inspectState    func(RoomInspectionSource) (map[string]any, error)
-	active          func() bool
-	signals         *signalQueue
-	actions         map[uint32]ActionRegistration
-	plugins         roomPlugins
-	done            chan struct{}
-	err             atomic.Pointer[error]
-	cancel          context.CancelFunc // The server registry owns this field.
-	steps           atomic.Uint64
-	tickDurations   *tickDurationShard
-	regionTelemetry regionTelemetry
-	stepNS          atomic.Uint64
-	maxNS           atomic.Uint64
-	late            atomic.Uint64
-	dropped         atomic.Uint64
-	pongReplies     atomic.Uint64
-	viewSamples     atomic.Uint64
-	viewFallbacks   atomic.Uint64
+	name             string
+	epoch            uint64
+	config           RoomConfig
+	stateContracts   *wire.StateContracts
+	projectionFields recordProjectionFields
+	latest           *historyBuffer
+	world            World
+	inbox            chan roomInput
+	journal          *journalWriter
+	commitEvents     func(context.Context, RoomEvents) error
+	observe          func(RoomEvents) error
+	visible          func(receiver, other ActorState) bool
+	visibleRecord    func(receiver ActorState, record RoomRecord) bool
+	inspectState     func(RoomInspectionSource) (map[string]any, error)
+	active           func() bool
+	signals          *signalQueue
+	actions          map[uint32]ActionRegistration
+	plugins          roomPlugins
+	done             chan struct{}
+	err              atomic.Pointer[error]
+	cancel           context.CancelFunc // The server registry owns this field.
+	steps            atomic.Uint64
+	tickDurations    *tickDurationShard
+	regionTelemetry  regionTelemetry
+	stepNS           atomic.Uint64
+	maxNS            atomic.Uint64
+	late             atomic.Uint64
+	dropped          atomic.Uint64
+	pongReplies      atomic.Uint64
+	viewSamples      atomic.Uint64
+	viewFallbacks    atomic.Uint64
 
 	requireReservations bool // Set before the server starts the room.
 	control             chan func(*TickInput) error
@@ -178,6 +182,7 @@ type Room struct {
 	recordInterval       Tick
 	nextRecordPublish    Tick
 	recordPublishThrough Tick // Latest tick selected for projection by the room's publication schedule.
+	projectionRequested  Tick
 }
 
 func newRoom(name string, options RoomOptions) (*Room, error) {
@@ -212,6 +217,10 @@ func newRoom(name string, options RoomOptions) (*Room, error) {
 	if err != nil {
 		return nil, plugins.shutdown(nil, 0, err)
 	}
+	fields := projectionFields(contracts)
+	if err := fields.markLifetimes(0, initial, nil, nil); err != nil {
+		return nil, plugins.shutdown(world, 0, err)
+	}
 	if err := runPluginHooks(plugins.create.after, RoomPluginLifecycle{}, 0); err != nil {
 		return nil, plugins.shutdown(world, 0, err)
 	}
@@ -220,7 +229,7 @@ func newRoom(name string, options RoomOptions) (*Room, error) {
 		return nil, plugins.shutdown(world, 0, err)
 	}
 	room := &Room{
-		name: name, epoch: epoch, config: options.Config, stateContracts: contracts,
+		name: name, epoch: epoch, config: options.Config, stateContracts: contracts, projectionFields: fields,
 		latest: newHistory(options.Config.RewindTicks, initial),
 		world:  world, inbox: make(chan roomInput, options.Config.InboxSize), journal: journal,
 		commitEvents: options.CommitEvents, observe: options.ObserveEvents, visible: options.VisibleActor, visibleRecord: options.VisibleRecord, active: options.Active,
@@ -606,6 +615,12 @@ func (r *Room) advance(ctx context.Context) (advanceErr error) {
 	if err := r.latest.regions.validate(frame); err != nil {
 		return fmt.Errorf("invalid regional world output at tick %d: %w", input.Tick, err)
 	}
+	if len(r.projectionFields) != 0 {
+		previousRecords := r.latest.frames[r.tick%Tick(len(r.latest.frames))].records
+		if err := r.projectionFields.markLifetimes(input.Tick, frame, previousRecords, r.latest.regions); err != nil {
+			return fmt.Errorf("invalid projected world output at tick %d: %w", input.Tick, err)
+		}
+	}
 	r.updateOccupancy()
 	var batch RoomEvents
 	hasEvents := len(frame.Events) != 0 && (r.commitEvents != nil || r.observe != nil)
@@ -795,6 +810,7 @@ func (r *Room) publish(ids []ActorID, frame Frame) {
 		r.recordPublishThrough = r.tick
 		r.nextRecordPublish = r.tick + r.recordInterval
 	}
+	projectRecords := len(r.projectionFields) != 0 && r.recordProjectionDue()
 	var spatial *actorInterest
 	if idx := r.latest.regions; idx != nil && idx.grid.SpatialActors {
 		spatial = &actorInterest{grid: idx.grid}
@@ -880,6 +896,9 @@ func (r *Room) publish(ids []ActorID, frame Frame) {
 			if inline {
 				s.records = recordsView
 				s.recordRevision, s.recordsThrough = r.tick, r.tick
+				if len(r.projectionFields) != 0 {
+					s.anchorInlineRecords(recordsView, r.tick)
+				}
 			} else {
 				r.publishRecords(s, recordsView)
 			}
@@ -905,6 +924,9 @@ func (r *Room) publish(ids []ActorID, frame Frame) {
 		}
 		if events.unreliable != nil {
 			s.peer.unreliableEvents.Store(events.unreliable)
+		}
+		if projectRecords {
+			r.publishRecordProjection(s, frame)
 		}
 	}
 }

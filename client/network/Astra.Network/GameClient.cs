@@ -99,11 +99,15 @@ public sealed partial class GameClient : IDisposable
     public bool RecordsReady => _records.Ready;
     public ulong RecordsTick => _records.Tick;
     public ulong RecordsInputAcknowledged => _records.InputAcknowledged;
+    /// <summary>Read a live field's latest presentation sample or its reliable initial value.</summary>
+    public bool TryGetProjectedRecord(RoomRecordKey key, out ProjectedRoomRecord record) => _records.TryGetProjection(key, out record);
     public event System.Action<ActionPrediction>? PredictionChanged;
     /// <summary>Reports each new predicted tick during Update.</summary>
     public event System.Action<PredictionStep>? PredictionStepped;
     /// <summary>Reports an applied baseline, snapshot or record patch during Update.</summary>
     public event System.Action<AuthorityUpdate>? AuthorityUpdated;
+    /// <summary>Reports the source tick of a packet that updated at least one presentation field during Update.</summary>
+    public event System.Action<ulong>? RecordProjectionUpdated;
     internal StateContracts ActiveStateContracts { get; private set; } = new();
     internal event System.Action<StateContracts>? CheckingStateContracts;
 
@@ -385,6 +389,16 @@ public sealed partial class GameClient : IDisposable
                 _events.Release(_records);
             }
             _lastRoomActivity = now;
+        }
+        if (packet.RecordProjection is { } projection && projection.Epoch == _epoch)
+        {
+            if (!unreliable)
+                throw new InvalidDataException("Record projections require unreliable delivery.");
+            if (_records.ApplyProjection(projection))
+            {
+                _lastRoomActivity = now;
+                RecordProjectionUpdated?.Invoke(projection.Tick);
+            }
         }
         if (packet.Events is { } events && events.Epoch == _epoch && _events.Receive(events, _records, unreliable))
             _lastRoomActivity = now;

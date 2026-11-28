@@ -61,6 +61,8 @@ public readonly record struct WorldNotice(
     public bool Unreliable { get; init; }
 }
 public readonly record struct RoomRecordKey(string Collection, string Id);
+/// <summary>The newest presentation value for a live field. AnchorTick identifies its reliable creation or replacement.</summary>
+public readonly record struct ProjectedRoomRecord(ulong AnchorTick, ulong Tick, ReadOnlyMemory<byte> Data);
 public enum PredictionStatus { Pending, Confirmed, Rejected, Uncertain }
 public readonly record struct ActionPrediction(ulong Sequence, uint Kind, PredictionStatus Status);
 public readonly record struct PredictionStep(ulong Tick, MoveDirection Movement);

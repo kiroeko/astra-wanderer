@@ -169,7 +169,7 @@ func normalizeRegionChanges(input []RegionChange, tick Tick, grid *RecordGrid) (
 		if i > 0 && compareRecordKey(changes[i-1].Record, *record) == 0 {
 			return nil, fmt.Errorf("duplicate regional change %s/%s", record.Collection, record.ID)
 		}
-		if change.Remove && (tick == 0 || record.Owner != 0 || len(record.Data) != 0 || change.Space != 0 || change.X != 0 || change.Z != 0) {
+		if change.Remove && (tick == 0 || record.Owner != 0 || len(record.Data) != 0 || record.Incarnation != 0 || change.Space != 0 || change.X != 0 || change.Z != 0) {
 			return nil, errors.New("regional deletion requires an existing key only")
 		}
 		if tick == 0 {
@@ -179,6 +179,7 @@ func normalizeRegionChanges(input []RegionChange, tick Tick, grid *RecordGrid) (
 			}
 		}
 		record.Data = slices.Clone(record.Data)
+		record.projectionGeneration = 0
 	}
 	return changes, nil
 }

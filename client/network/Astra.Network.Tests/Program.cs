@@ -823,6 +823,8 @@ if (args.Length == 2 && args[0] == "record-cadence")
     RecordCadenceChecks.Run(args[1]);
 if (args.Length == 2 && args[0] == "event-delivery")
     EventDeliveryChecks.Run(args[1]);
+if (args.Length == 2 && args[0] == "record-projection")
+    RecordProjectionChecks.Run(args[1]);
 if (args.Length == 2 && args[0] == "nine-cells")
     NineCellNeighborhood.Run(args[1]);
 if (args.Length == 2 && args[0] == "hot-objects")

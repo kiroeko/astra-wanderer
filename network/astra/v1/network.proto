@@ -18,6 +18,7 @@ message Packet {
     Events events = 10;
     RecordPatch records = 11;
     InputBatch inputs = 12;
+    RecordProjection record_projection = 13;
   }
 }
 
@@ -58,6 +59,7 @@ message StateContracts {
 message CollectionContract {
   string collection = 1;
   map<string, string> fields = 2;
+  repeated string unreliable_fields = 3;
 }
 
 // Reliable, consecutive samples from a mode-defined fixed-step input stream.
@@ -92,6 +94,20 @@ message RecordPatch {
   // watermark. Indices start at zero. Only the final part commits the view.
   uint32 part_index = 6;
   bool more_parts = 7;
+}
+
+// Absolute values for schema fields already established by a reliable view.
+message RecordProjection {
+  uint64 epoch = 1;
+  uint64 tick = 2;
+  repeated ProjectedRecord items = 3;
+}
+
+message ProjectedRecord {
+  RecordKey key = 1;
+  // Welcome or RecordPatch tick that last established this key for the seat.
+  uint64 anchor_tick = 2;
+  bytes data = 3;
 }
 
 message Move {

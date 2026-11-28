@@ -35,21 +35,27 @@ func checkConfig(args []string, output io.Writer) error {
 		defer redis.Close()
 	}
 	type roomRates struct {
-		SimulationHz        uint32  `json:"simulation_hz"`
-		MoveHz              float64 `json:"move_hz"`
-		SnapshotHz          float64 `json:"snapshot_hz"`
-		RecordIntervalTicks uint32  `json:"record_interval_ticks"`
-		RecordHz            float64 `json:"record_hz"`
-		MaxPlayers          int     `json:"max_players"`
+		SimulationHz                  uint32  `json:"simulation_hz"`
+		MoveHz                        float64 `json:"move_hz"`
+		SnapshotHz                    float64 `json:"snapshot_hz"`
+		RecordIntervalTicks           uint32  `json:"record_interval_ticks"`
+		RecordHz                      float64 `json:"record_hz"`
+		RecordProjectionIntervalTicks uint32  `json:"record_projection_interval_ticks"`
+		RecordProjectionHz            float64 `json:"record_projection_hz"`
+		MaxPlayers                    int     `json:"max_players"`
 	}
 	modes := make(map[string]roomRates, len(settings.catalog.Configs))
 	for key, room := range settings.catalog.Configs {
 		rate := roomRates{SimulationHz: room.TicksPerSecond,
 			MoveHz:              float64(room.TicksPerSecond) / float64(room.MoveIntervalTicks),
 			SnapshotHz:          float64(room.TicksPerSecond) / float64(room.SnapshotIntervalTicks),
-			RecordIntervalTicks: room.RecordIntervalTicks, MaxPlayers: room.MaxPlayers}
+			RecordIntervalTicks: room.RecordIntervalTicks, RecordProjectionIntervalTicks: room.RecordProjectionIntervalTicks,
+			MaxPlayers: room.MaxPlayers}
 		if room.RecordIntervalTicks != 0 {
 			rate.RecordHz = float64(room.TicksPerSecond) / float64(room.RecordIntervalTicks)
+		}
+		if interval := room.EffectiveRecordProjectionIntervalTicks(); interval != 0 {
+			rate.RecordProjectionHz = float64(room.TicksPerSecond) / float64(interval)
 		}
 		modes[key] = rate
 	}

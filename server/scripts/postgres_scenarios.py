@@ -115,7 +115,8 @@ def check_cluster(directory: Path, native: Path, env: dict[str, str], godot: Pat
     operator_password = secrets.token_hex(24)
     provision_admin(exe, directory, env, operator_username, operator_password, "Cluster check")
     worker_config = host_config(directory, "worker.json", network={"max_rooms": 72}, matchmaking_string_properties=properties,
-                                modes={"farm": {"ticks_per_second": 30, "record_interval_ticks": 6}})
+                                modes={"farm": {"ticks_per_second": 30, "record_interval_ticks": 6,
+                                                "record_projection_interval_ticks": 15}})
     cluster_key = json.loads(config.read_text(encoding="utf-8"))["host"]["cluster_key"]
     with game_host(exe, native, directory, env, "check-lobby", config=config, expose_process=True) as (lobby, lobby_process):
         with game_host(exe, native, directory, env, "check-arena", config=worker_config, expose_process=True) as (worker, worker_process):
@@ -451,15 +452,17 @@ def check_godot(executable: Path, origin: str, native: Path, env: dict[str, str]
 def check_host_config(lobby: str, worker: str, username: str, password: str, secrets_to_exclude: tuple[str, ...]) -> None:
     token = request(lobby, "/v1/admin/sessions", {"identifier": username, "password": password})["access_token"]
     path = "/v1/admin/host/config"
-    targets = [("", lobby, "check-lobby", 64, 1), ("?node=check-arena", worker, "check-arena", 72, 6)]
-    for suffix, origin, node, max_rooms, record_interval in targets:
+    targets = [("", lobby, "check-lobby", 64, 1, 0), ("?node=check-arena", worker, "check-arena", 72, 6, 15)]
+    for suffix, origin, node, max_rooms, record_interval, projection_interval in targets:
         report = request(lobby, path + suffix, token=token)
         farm = next((mode for mode in report["modes"] if mode["key"] == "farm"), None)
         if (report["source"] != "file" or report["format_version"] != 1 or report["node"]["id"] != node or report["node"]["api"] != origin or
                 report["http"]["bind"] != origin.split("://", 1)[1] or report["udp_bind"] != report["node"]["udp"] or
                 report["network"]["max_rooms"] != max_rooms or not report["features"]["cluster"] or
                 not farm or farm["simulation_hz"] != 30 or not farm["recording"] or
-                farm["record_interval_ticks"] != record_interval or farm["record_hz"] != 30 / record_interval):
+                farm["record_interval_ticks"] != record_interval or farm["record_hz"] != 30 / record_interval or
+                farm["record_projection_interval_ticks"] != projection_interval or
+                farm["record_projection_hz"] != 30 / (projection_interval or record_interval)):
             raise RuntimeError("the effective host report did not reflect the selected running node")
         encoded_report = json.dumps(report)
         if any(secret in encoded_report or json.dumps(secret)[1:-1] in encoded_report for secret in secrets_to_exclude):

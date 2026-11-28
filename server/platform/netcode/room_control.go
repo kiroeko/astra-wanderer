@@ -55,6 +55,17 @@ func (r *Room) PublishRecordsNow(ctx context.Context) error {
 	return err
 }
 
+// PublishRecordProjectionNow requests one disposable field publication on the
+// tick applying the control. The reliable and periodic schedules are unchanged.
+// Call from outside the room's synchronous callbacks.
+func (r *Room) PublishRecordProjectionNow(ctx context.Context) error {
+	_, err := callRoom(ctx, r, func(input *TickInput) (struct{}, error) {
+		r.projectionRequested = input.Tick
+		return struct{}{}, nil
+	})
+	return err
+}
+
 // OfferWorldState publishes a complete committed state for the next tick.
 // Publication is bounded to one revision. Slower or retried writes cannot
 // replace newer data. The room copies the caller's bytes before retaining them.

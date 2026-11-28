@@ -118,7 +118,7 @@ func (r *Room) projectGroup(records []RoomRecord, actor ActorState) (recordGroup
 		if record.Owner != 0 {
 			group.private = true
 		}
-		if record.Owner != 0 && record.Owner != actor.ID || r.visibleRecord != nil && !r.visibleRecord(actor, record) {
+		if !r.recordVisible(actor, record) {
 			if !filtered {
 				group.records = slices.Clone(records[:i])
 				filtered = true
@@ -138,6 +138,17 @@ func (r *Room) projectGroup(records []RoomRecord, actor ActorState) (recordGroup
 		group.records = records
 	}
 	return group, true
+}
+
+func (r *Room) recordVisible(actor ActorState, record RoomRecord) bool {
+	if record.Owner != 0 && record.Owner != actor.ID {
+		return false
+	}
+	if r.visibleRecord == nil {
+		return true
+	}
+	record.projectionGeneration = 0
+	return r.visibleRecord(actor, record)
 }
 
 func (r *Room) recordView(receiver ActorID, frame Frame) (*recordSelection, bool) {

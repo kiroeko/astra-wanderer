@@ -131,6 +131,7 @@ Steam 的 `app_id` 填应用编号，`web_key` 填平台密钥，`products` 接�
 | `ticks_per_second` | 权威模拟每秒 tick 数。客户端从入房基线取得同一频率。 |
 | `move_interval_ticks`、`snapshot_interval_ticks` | 两次连续发送之间的 tick 数。实际 Hz 等于模拟 Hz 除以间隔。 |
 | `record_interval_ticks` | 两次自动发布可靠玩法记录之间的 tick 数。默认 `1`。设为 `0` 时，由可信服务端代码主动发布，入房和重连仍发送完整基线。 |
+| `record_projection_interval_ticks` | 可丢弃字段的发送间隔。默认 `0`，随可靠记录的发布节奏。正值使用独立的 tick 间隔。玩法通过状态 Schema 按字段启用。 |
 | `move_timeout_ticks`、`resume_ticks` | 持续输入停止后保持方向的时间，以及断线后的席位保留时间。 |
 | `rewind_ticks`、`max_view_extrapolation_ticks` | 服务端历史窗口和接受的视图外推上限。 |
 | `max_action_age_ticks`、`max_action_lead_ticks` | 玩法动作允许迟到或提前的 tick 数。 |
@@ -141,6 +142,8 @@ Steam 的 `app_id` 填应用编号，`web_key` 填平台密钥，`products` 接�
 默认模拟为 60 Hz，移动间隔 2 tick 即 30 Hz，快照间隔 3 tick 即 20 Hz，每个 tick 都可发布有变化的可靠玩法记录。要让农场使用 30 Hz 模拟、30 Hz 移动发送、15 Hz 快照及 5 Hz 记录发布，可写 `"modes": {"farm": {"ticks_per_second": 30, "move_interval_ticks": 1, "snapshot_interval_ticks": 2, "record_interval_ticks": 6}}`。`check-config` 和运营宿主配置报告同时显示 `record_interval_ticks` 与 `record_hz`。手动发布模式两项均为 `0`，正值的 Hz 是检查发布的频率，记录无变化时不会发送补丁。同一补丁的分片可以跨多个 tick 发送。[记录发布协议](../network/PROTOCOL.md#记录发布节奏)
 
 手动模式下，依赖记录的可靠事件仍受每席 256 批及 1 MiB 的等待预算约束。房间可主动发布以释放已满足条件的事件。[事件等待规则](../network/PROTOCOL.md#状态和效果的顺序)
+
+例如，一个 60 Hz 的房间可用 `"record_interval_ticks": 12, "record_projection_interval_ticks": 3`，每秒检查 5 次可靠记录和 20 次可丢弃字段。`check-config` 和宿主配置报告提供原始配置 `record_projection_interval_ticks` 与启动时等效频率 `record_projection_hz`。两种间隔均为 `0` 时，发布由可信 Go 调用安排。[字段声明和客户端接入](../network/STATE_SCHEMA.md#可丢弃字段)
 
 以 tick 为单位的窗口换算为秒后随模拟频率变化。例如要在 30 Hz 保持 15 秒重连窗口，还应设置 `resume_ticks` 为 450。客户端主动发送心跳的周期、应用层静默期限和插值缓冲可在 C# SDK 的 `ClientOptions` 中调整。[网络协议](../network/PROTOCOL.md)
 

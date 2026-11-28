@@ -207,25 +207,35 @@ type World interface {
 type WorldFactory func(initial []byte) (World, error)
 
 type RoomConfig struct {
-	TicksPerSecond            uint32
-	MoveIntervalTicks         uint32
-	SnapshotIntervalTicks     uint32
-	RecordIntervalTicks       uint32 // Zero publishes records only on explicit requests and admission.
-	MoveTimeoutTicks          uint32
-	ResumeTicks               uint32
-	RewindTicks               uint32
-	MaxActionAgeTicks         uint32
-	MaxActionLeadTicks        uint32
-	MaxPlayers                int
-	MaxActors                 int
-	MaxEventsPerTick          int
-	InboxSize                 int
-	PeerInboxSize             int
-	ReliableQueueSize         int
-	ResultHistorySize         int
-	InputQueueSize            int
-	InputsPerTick             int
-	MaxViewExtrapolationTicks uint32
+	TicksPerSecond                uint32
+	MoveIntervalTicks             uint32
+	SnapshotIntervalTicks         uint32
+	RecordIntervalTicks           uint32 // Zero publishes records only on explicit requests and admission.
+	RecordProjectionIntervalTicks uint32 // Zero follows reliable record publication.
+	MoveTimeoutTicks              uint32
+	ResumeTicks                   uint32
+	RewindTicks                   uint32
+	MaxActionAgeTicks             uint32
+	MaxActionLeadTicks            uint32
+	MaxPlayers                    int
+	MaxActors                     int
+	MaxEventsPerTick              int
+	InboxSize                     int
+	PeerInboxSize                 int
+	ReliableQueueSize             int
+	ResultHistorySize             int
+	InputQueueSize                int
+	InputsPerTick                 int
+	MaxViewExtrapolationTicks     uint32
+}
+
+// EffectiveRecordProjectionIntervalTicks reports the startup cadence. Zero
+// indicates that inherited publication is driven by manual record requests.
+func (c RoomConfig) EffectiveRecordProjectionIntervalTicks() uint32 {
+	if c.RecordProjectionIntervalTicks == 0 {
+		return c.RecordIntervalTicks
+	}
+	return c.RecordProjectionIntervalTicks
 }
 
 func DefaultRoomConfig() RoomConfig {

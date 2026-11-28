@@ -30,6 +30,7 @@ Godot 客户端会尝试从短暂断网恢复原席位。嵌入 C# SDK 的调用
 | 持续移动 `Move` | 每 2 tick，约 30 次/s | `MoveIntervalTicks` |
 | 位置和状态 `Snapshot` | 每 3 tick，约 20 次/s | `SnapshotIntervalTicks` |
 | 可靠玩法记录 `RecordPatch` | 每 tick 检查变化 | `RecordIntervalTicks` |
+| 可丢弃字段 `RecordProjection` | 随可靠记录的发布节奏 | `RecordProjectionIntervalTicks` |
 | 无新移动时回中立 | 12 tick，约 200 ms | `MoveTimeoutTicks` |
 | 应用心跳 `Ping/Pong` | 1 s | `ClientOptions.PingInterval` |
 | 单次心跳应答期限 | 4 s | `ClientOptions.ProbeTimeout` |
@@ -100,6 +101,14 @@ C# SDK 的 `GameClient.RequestAsync` 在现有动作序号上独立等待 `Actio
 持有 `netcode.Room` 的可信 Go 调用方可以用 `PublishRecordsNow(ctx)` 在房间应用请求的 tick 安排发布。它返回时表示房间已接受安排。分片积压的席位随后按最新的权威视图补上所欠的发布。`SetRecordInterval(ctx, everyTicks)` 调整本房的自动间隔，`0` 暂停后续安排，正值从调用被应用的 tick 起算，间隔到期后开始发布。多次同 tick 请求合并为一次发布，既定的周期继续按原相位运行。
 
 这两个方法都等待房间处理请求，调用方应在房间同步回调外使用。
+
+### 可丢弃的字段更新
+
+`Welcome.state_contracts` 在 `unreliable_fields` 列出玩法声明的字段。`Welcome.records` 或可靠 `RecordPatch` 提供字段初值和可见范围内的新增或移除。通过 GNS 不可靠发送的 `RecordProjection` 携带来源 `epoch`、`tick` 与若干个当前绝对值。每项的 `anchor_tick` 指向该席位最近一次接收这条键的可靠建立版本，记录分片在最终一片抵达后一起提交。SDK 按键验证已提交的建立版本和递增的来源 tick。更新先于可靠建立抵达、对象已移除或来源属于其他连接时，SDK 丢弃不适用的值。
+
+服务端在发布时重查区域、所有者及玩法可见性。每席最多一批待发，每包最多 128 项且编码上限 16 KiB。记录较多时按预算轮转取值。稳定值也会再次发送，接收后可补齐丢失的变化。可丢弃包单独维护字段的来源 tick，`RecordsTick`、已消费输入序号和 `AfterRecords` 继续基于可靠记录。[Schema 和 C# 接入](STATE_SCHEMA.md#可丢弃字段)
+
+设置 `record_projection_interval_ticks` 为正值时独立发布，为 `0` 时跟随可靠记录。可信 Go 代码也可从房间同步回调外请求 `PublishRecordProjectionNow(ctx)`，在指定步安排一次字段采样。字段尚未建立的席位等可靠记录到达后才能接收其更新。[启动配置](../server/CONFIGURATION.md#房间频率和容量)
 
 ### 状态和效果的顺序
 

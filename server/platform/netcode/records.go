@@ -30,6 +30,10 @@ type RoomRecord struct {
 	ID         string
 	Owner      ActorID
 	Data       []byte
+	// Incarnation is a gameplay-defined lifetime token. Change it when a
+	// projected record is replaced in-place under the same key.
+	Incarnation          uint64 `json:",omitempty"`
+	projectionGeneration Tick
 }
 
 // budgetSize includes both keys and a conservative allowance for protobuf framing.
@@ -59,6 +63,7 @@ func normalizeRecords(input []RoomRecord) ([]RoomRecord, error) {
 			return nil, errors.New("record payloads exceed the room budget")
 		}
 		records[i].Data = slices.Clone(record.Data)
+		records[i].projectionGeneration = 0
 	}
 	return records, nil
 }
@@ -104,6 +109,7 @@ type recordTransfer struct {
 	remove, hasNext   bool
 	tick, input       uint64
 	part              uint32
+	projectionEdits   []recordProjectionAnchor
 }
 
 func (t *recordTransfer) advance() bool {
@@ -116,7 +122,8 @@ func (t *recordTransfer) advance() bool {
 			if len(t.previous) > 0 && compareRecordKey(t.previous[0], t.next) == 0 {
 				old := t.previous[0]
 				t.previous = t.previous[1:]
-				if bytes.Equal(old.Data, t.next.Data) {
+				if old.projectionGeneration == t.next.projectionGeneration &&
+					(t.next.projectionGeneration != 0 || bytes.Equal(old.Data, t.next.Data)) {
 					continue
 				}
 			}
@@ -145,6 +152,13 @@ func (t *recordTransfer) nextPart(epoch uint64) *wire.RecordPatch {
 		} else {
 			patch.Upserts = append(patch.Upserts, wireRecord(t.next))
 		}
+		if t.next.projectionGeneration != 0 {
+			edit := recordProjectionAnchor{key: regionKey(t.next)}
+			if !t.remove {
+				edit.generation, edit.anchorTick = t.next.projectionGeneration, t.tick
+			}
+			t.projectionEdits = append(t.projectionEdits, edit)
+		}
 		if !t.advance() {
 			break
 		}
@@ -170,6 +184,9 @@ func (s *seat) resetRecords() {
 	s.regionView = regionViewCache{}
 	s.recordRevision, s.recordsThrough = 0, 0
 	s.recordEvents = recordEventQueue{}
+	s.projectionAnchors = nil
+	s.projectionStart = regionRecordKey{}
+	s.projectionCursor = regionRecordKey{}
 }
 
 func (r *Room) publishRecords(s *seat, view *recordSelection) int {
@@ -236,6 +253,7 @@ func (r *Room) publishRecordParts(s *seat, view *recordSelection, budget int) in
 		if !patch.MoreParts {
 			s.records = t.view
 			s.recordRevision, s.recordsThrough = Tick(t.tick), Tick(t.tick)
+			s.commitProjectionEdits(t.projectionEdits)
 			s.recordTransfer = nil
 			break
 		}

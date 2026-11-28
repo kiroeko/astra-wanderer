@@ -36,6 +36,9 @@ func stateContracts(schemas []*StateSchema) (*wire.StateContracts, error) {
 		contract := &wire.CollectionContract{Collection: schema.collection, Fields: make(map[string]string, len(schema.fields))}
 		for _, field := range schema.fields {
 			contract.Fields[field.Name] = field.Type
+			if field.Unreliable {
+				contract.UnreliableFields = append(contract.UnreliableFields, field.Name)
+			}
 		}
 		contracts.Collections = append(contracts.Collections, contract)
 		if proto.Size(contracts) > maxStateContractsBytes {
@@ -49,6 +52,7 @@ type schemaField struct {
 	Name        string `json:"name"`
 	Type        string `json:"type"`
 	Interpolate bool   `json:"interpolate,omitempty"`
+	Unreliable  bool   `json:"unreliable,omitempty"`
 }
 
 var scalarKinds = map[string]reflect.Kind{
@@ -94,10 +98,11 @@ type BoundState struct {
 }
 
 type boundSchemaField struct {
-	index     int
-	record    RoomRecord
-	last      any
-	published []byte // last value emitted via AppendRegionChanges, nil when absent
+	index                int
+	record               RoomRecord
+	last                 any
+	published            []byte // last value emitted via AppendRegionChanges, nil when absent
+	publishedIncarnation uint64
 }
 
 // Bind maps fields by their JSON name or case-insensitive exported field name.
@@ -140,6 +145,14 @@ func (s *StateSchema) Bind(id string, owner ActorID, source any) (*BoundState, e
 		bound.fields = append(bound.fields, boundSchemaField{index: index, record: RoomRecord{Collection: s.collection, ID: key, Owner: owner}})
 	}
 	return bound, nil
+}
+
+// SetIncarnation sets a gameplay-defined lifetime token. Change it to replace
+// a projected object under the same key without an intervening absent tick.
+func (b *BoundState) SetIncarnation(incarnation uint64) {
+	for i := range b.fields {
+		b.fields[i].record.Incarnation = incarnation
+	}
 }
 
 // AppendRecords publishes the current fields. The normal room diff sends only
@@ -203,9 +216,10 @@ func (b *BoundState) AppendRegionChanges(dst []RegionChange, space uint32, x, z 
 		}
 		record := current[0]
 		current = current[1:]
-		if moved || !bytes.Equal(record.Data, field.published) {
+		if moved || record.Incarnation != field.publishedIncarnation || !bytes.Equal(record.Data, field.published) {
 			dst = append(dst, RegionChange{Record: record, Space: space, X: x, Z: z})
 			field.published = record.Data
+			field.publishedIncarnation = record.Incarnation
 		}
 	}
 	return dst, nil

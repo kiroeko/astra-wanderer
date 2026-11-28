@@ -58,6 +58,7 @@ type peer struct {
 	snapshot         atomic.Pointer[datagram]
 	pong             atomic.Pointer[datagram]
 	unreliableEvents atomic.Pointer[datagram]
+	recordProjection atomic.Pointer[datagram]
 
 	// The network loop owns these fields.
 	room         *Room

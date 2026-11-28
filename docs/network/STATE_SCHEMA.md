@@ -2,7 +2,7 @@
 
 同一份 JSON 文件声明一类对象的记录集合和字段。Go 的 `ParseStateSchema` 和 C# 的 `StateSchema.Parse` 在载入时校验版本、字段类型和重名。玩法负责分发该文件，并在两端绑定对象。例如北门可声明开合角度、已使用次数及提示文字。[完整示例](../../network/examples/switch.schema.json)
 
-创建房间时将声明加入 `RoomOptions.StateSchemas`。使用托管玩法时，入口在 `backend.Mode.Options.StateSchemas`。首次加入和重连均通过 `Welcome.state_contracts` 发布集合和字段类型，目录上限 8 KiB。SDK 在激活房间前检查已绑定的声明，运行中新增绑定时也检查当前目录。服务端可以增加字段。客户端要求的集合或字段缺失、同名字段类型改变时，错误包含具体名称，类型不同时还会报告双方类型。单个对象的可选字段仍可在运行中出现和移除。房间没有声明集合时发送空目录。握手缺少目录时，SDK 会拒绝进入房间。
+创建房间时将声明加入 `RoomOptions.StateSchemas`。使用托管玩法时，入口在 `backend.Mode.Options.StateSchemas`。首次加入和重连均通过 `Welcome.state_contracts` 发布集合、字段类型和可丢弃字段，目录上限 8 KiB。SDK 在激活房间前检查已绑定的声明，运行中新增绑定时也检查当前目录。服务端可以增加字段。客户端要求的集合或字段缺失、字段类型或交付方式改变时，错误包含具体名称，类型不同时还会报告双方类型。单个对象的可选字段仍可在运行中出现和移除。房间没有声明集合时发送空目录。握手缺少目录时，SDK 会拒绝进入房间。
 
 | Schema 类型 | Go | C# | 渲染 |
 | --- | --- | --- | --- |
@@ -32,7 +32,7 @@ if err != nil { return err }
 frame.Records, err = binding.AppendRecords(frame.Records)
 ```
 
-默认按导出成员名的小写形式绑定，也可用 Go 的 `json` 标签指定名字。每个字段有独立的值，房间只向接收者发送变化的字段。Go 指针为 nil 时省略字段，接收者会收到移除。整个对象停止发布时，其所有字段退出视野。`Bind` 的第二个参数指定字段所有者，0 表示公开，房间仍可用 `VisibleRecord` 收窄可见范围。
+默认按导出成员名的小写形式绑定，也可用 Go 的 `json` 标签指定名字。每个字段有独立的值，普通字段在值变化时发可靠补丁。Go 指针为 nil 时省略字段，接收者会收到移除。整个对象停止发布时，其所有字段退出视野。`Bind` 的第二个参数指定字段所有者，0 表示公开，房间仍可用 `VisibleRecord` 收窄可见范围。
 
 ### 发布区域机关
 
@@ -66,3 +66,15 @@ if (binding.RenderInto(client.RemoteRenderTick, rendered))
 `Gate` 是具备无参构造函数的普通类。SDK 按公开可写属性或字段名的小写形式绑定，也可用 `JsonPropertyName` 指定名字。可选标量用 nullable 类型表达。缺失字段恢复为成员类型的默认值。全部字段缺失时，`Latest` 为 null。业务把 `Latest` 作为只读权威值，`RenderInto` 使用调用方提供的展示对象。
 
 `Updated` 携带这次记录状态的权威 tick 与已消费输入序号。按世界 tick 预测的模型把 tick 交给 `RollbackBuffer.Reconcile`。只随输入步进的模型可以用消费序号作为重演索引。加入和重连时用基线重设缓冲，并依次补回待确认的本地样本。门的测试覆盖输入先行预测、权威纠偏、角度插值、可选字段移除和同一席位恢复。
+
+## 可丢弃字段
+
+可以在同一对象里可靠地同步机关开关，并用可丢弃更新同步展示用的角度。两端从同一份 Schema 读取 `unreliable` 属性。
+
+```json
+{"name":"angle","type":"float64","interpolate":true,"unreliable":true}
+```
+
+房间通过可靠基线或补丁发送字段的初值和移除。之后按发布节奏发送当前绝对值，重复发送稳定值可弥补最后一次变化恰好丢包。服务器只向当前有权限且已建立可靠字段的席位投影。重建字段、重新入区或重连时，客户端使用新建立的值，旧订阅的包会被丢弃。玩法在同一 tick 复用仍在输出中的对象键时，可调用 `BoundState.SetIncarnation` 设置新的确定性实例标识，直接构造记录的玩法使用 `RoomRecord.Incarnation`。每次同键重建应给出不同的标识。[发布配置](../server/CONFIGURATION.md#房间频率和容量) · [网络协议](PROTOCOL.md#可丢弃的字段更新)
+
+`StateBinding.RenderInto` 按更新的来源 tick 单独采样可丢弃字段，并对声明了 `interpolate: true` 的字段插值。`GameClient.TryGetProjectedRecord` 可直接读取某字段当前的值和来源 tick，初值来自可靠记录。`RecordProjectionUpdated` 在接受一批更新后报告该批的来源 tick。`StateBinding.Latest`、`Updated` 和回滚输入水位仍按可靠记录推进。依赖 `AfterRecords` 的玩法状态应以可靠字段表达。

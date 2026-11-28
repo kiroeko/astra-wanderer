@@ -27,8 +27,8 @@ func TestServeConfigPrecedenceAndRoomSnapshots(t *testing.T) {
         "format_version":1,
         "host":{"http":"127.0.0.1:8099","udp":"127.0.0.1:8098","cluster":true,"drain":"4s","dll":"native/from-file.dll","udp_ca":"config/ca.pem"},
         "network":{"poll_interval":"3ms","max_rooms":7,"receive_quota":{"messages_per_second":600,"burst_bytes":8192}},
-        "room_defaults":{"ticks_per_second":30,"snapshot_interval_ticks":2,"record_interval_ticks":6,"max_players":4,"rewind_ticks":0},
-        "modes":{"farm":{"ticks_per_second":120,"record_interval_ticks":0,"max_players":12}},
+        "room_defaults":{"ticks_per_second":30,"snapshot_interval_ticks":2,"record_interval_ticks":6,"record_projection_interval_ticks":4,"max_players":4,"rewind_ticks":0},
+        "modes":{"farm":{"ticks_per_second":120,"record_interval_ticks":0,"record_projection_interval_ticks":0,"max_players":12}},
         "matchmaking_properties":{"arena":["rating"]},
         "matchmaking_string_properties":{"arena":{"role":["healer","fighter"],"locale":[]}},
         "matchmaking_confirmation_seconds":{"arena":15},
@@ -53,6 +53,7 @@ func TestServeConfigPrecedenceAndRoomSnapshots(t *testing.T) {
 	if modes["expedition"].MaxPlayers != 4 || modes["arena"].MaxPlayers != 2 || modes["farm"].MaxPlayers != 12 ||
 		modes["farm"].TicksPerSecond != 120 || modes["expedition"].TicksPerSecond != 30 || modes["expedition"].SnapshotIntervalTicks != 2 ||
 		modes["expedition"].RecordIntervalTicks != 6 || modes["farm"].RecordIntervalTicks != 0 ||
+		modes["expedition"].RecordProjectionIntervalTicks != 4 || modes["farm"].RecordProjectionIntervalTicks != 0 ||
 		modes["expedition"].RewindTicks != 0 || len(c.StorageIndexes["profile"]) != 0 || len(c.StorageIndexes["preferences"]) != 1 ||
 		len(c.MatchmakingStringProperties["arena"]["role"]) != 2 || c.MatchmakingConfirmationSeconds["arena"] != 15 {
 		t.Fatalf("room settings or storage overrides lost: %+v", modes)
@@ -94,6 +95,7 @@ func TestServeRejectsInvalidConfigsBeforeOpeningStore(t *testing.T) {
 		{"invalid defaults", `{"format_version":1,"room_defaults":{"snapshot_interval_ticks":0}}`},
 		{"negative record interval", `{"format_version":1,"room_defaults":{"record_interval_ticks":-1}}`},
 		{"record interval overflows uint32", `{"format_version":1,"modes":{"farm":{"record_interval_ticks":4294967296}}}`},
+		{"negative record projection interval", `{"format_version":1,"room_defaults":{"record_projection_interval_ticks":-1}}`},
 		{"unknown mode", `{"format_version":1,"modes":{"areen":{}}}`},
 		{"unknown override", `{"format_version":1,"modes":{"farm":{"step_ticks":2}}}`},
 		{"unknown collection", `{"format_version":1,"storage_indexes":{"typo":[]}}`},

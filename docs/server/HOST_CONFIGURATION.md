@@ -4,7 +4,7 @@
 
 `node.role` 给出组合、匹配或房间节点的实际职责。只有承载房间的节点发布 `udp_bind` 与 `network`。匹配节点的模式表来自供配对使用的玩法目录。选址页面只列可承载房间的节点。[角色配置](CONFIGURATION.md#宿主和传输)
 
-模式报告包含可靠记录的启动间隔 `record_interval_ticks` 和等效频率 `record_hz`。两项都为 `0` 时，运营台将该模式的记录发布频率显示为「手动」。单间房通过可信 Go 接口调整的节奏由该房自身维护。[房间配置](CONFIGURATION.md#房间频率和容量)
+模式报告包含可靠记录的启动间隔 `record_interval_ticks` 和等效频率 `record_hz`，以及可丢弃字段的 `record_projection_interval_ticks` 和 `record_projection_hz`。可靠记录频率为 `0` 时，运营台显示「手动」。字段间隔设为 `0` 时，运营台显示「随记录」。实际发送需要玩法 Schema 声明相应字段。单间房通过可信 Go 接口调整的节奏由该房自身维护。[房间配置](CONFIGURATION.md#房间频率和容量)
 
 | HTTP | 返回内容 |
 | --- | --- |

@@ -72,6 +72,7 @@ func (h *historyBuffer) RecordAt(tick Tick, collection, id string) (RoomRecord, 
 		record = h.regionAt(sampled, regionRecordKey{collection, id}).record
 	}
 	record.Data = slices.Clone(record.Data)
+	record.projectionGeneration = 0 // Transport lifetime is private to the publishing room.
 	return record, sampled, record.ID != ""
 }
 
@@ -81,6 +82,7 @@ func (h *historyBuffer) RegionAt(tick Tick, collection, id string) (RegionChange
 	sampled := h.clamp(tick)
 	entry := h.regionAt(sampled, regionRecordKey{collection, id})
 	entry.record.Data = slices.Clone(entry.record.Data)
+	entry.record.projectionGeneration = 0
 	return RegionChange{Record: entry.record, Space: entry.cell.space, X: entry.x, Z: entry.z}, sampled, entry.record.ID != ""
 }
 
@@ -99,7 +101,8 @@ func (h *historyBuffer) regionAt(sampled Tick, key regionRecordKey) regionEntry 
 }
 
 func sameHistoricalRecord(a, b RoomRecord) bool {
-	return a.ID == b.ID && a.Collection == b.Collection && a.Owner == b.Owner && bytes.Equal(a.Data, b.Data)
+	return a.ID == b.ID && a.Collection == b.Collection && a.Owner == b.Owner && a.Incarnation == b.Incarnation &&
+		a.projectionGeneration == b.projectionGeneration && bytes.Equal(a.Data, b.Data)
 }
 
 func (h *historyBuffer) state() (Tick, []ActorState) {
