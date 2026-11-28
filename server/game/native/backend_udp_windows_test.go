@@ -254,7 +254,7 @@ func TestBackendHTTPAndManagedUDP(t *testing.T) {
 	call("GET", "/v1/characters", c.AccessToken, nil, nil, 401)
 	call("DELETE", "/v1/admin/accounts/"+c.ID+"/ban", operator.AccessToken, nil, nil, 204)
 	var events []backend.AuditEvent
-	call("GET", "/v1/admin/audit", operator.AccessToken, nil, &events, 200)
+	call("GET", "/v1/admin/audit?actor_id="+operator.ID, operator.AccessToken, nil, &events, 200)
 	if len(events) != 4 || events[0].Action != "remove_ban" || events[1].Action != "ban" || events[1].Outcome != "success" {
 		t.Fatalf("operator changes were not audited: %v", events)
 	}

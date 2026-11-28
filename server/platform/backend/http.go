@@ -45,6 +45,7 @@ type APIOptions struct {
 	Platforms        []PlatformConfig
 	Events           *PlatformEvents
 	ScoreboardResets *ScoreboardResetDispatcher
+	HostStartup      HostStartupConfig
 }
 
 type API struct {
@@ -67,13 +68,14 @@ type API struct {
 	live             *liveHub
 	events           *PlatformEvents
 	scoreboardResets *ScoreboardResetDispatcher
+	hostStartup      HostStartupConfig
 }
 
 type httpEndpoint func(http.ResponseWriter, *http.Request) error
 type accountEndpoint func(http.ResponseWriter, *http.Request, Identity) error
 
 func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
-	if store == nil || rooms == nil || len(options.Templates) == 0 {
+	if store == nil || rooms == nil || len(options.Templates) == 0 || !options.HostStartup.Source.valid() {
 		return nil, ErrInvalid
 	}
 	if options.ScoreboardResets != nil && options.ScoreboardResets.store != store {
@@ -100,6 +102,7 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 		operatorMFA:  options.OperatorMFA,
 		live:         newLiveHub(),
 		events:       options.Events, scoreboardResets: options.ScoreboardResets,
+		hostStartup: options.HostStartup,
 	}
 	if api.resetSender != nil {
 		api.resetRequests = make(chan string, 64)

@@ -44,6 +44,7 @@ func (a *API) registerAdminRoutes() {
 	a.registerOperatorACL()
 	a.registerOperatorStaff()
 	a.registerRoomInspection()
+	a.registerHostConfig()
 	a.handle("POST /v1/admin/sessions", a.rateAuth(func(w http.ResponseWriter, r *http.Request) error {
 		var input struct {
 			Email    string `json:"email"`
@@ -71,10 +72,7 @@ func (a *API) registerAdminRoutes() {
 		return Respond(w, data, err)
 	})
 	a.operator("GET /v1/admin/nodes", "rooms.read", func(w http.ResponseWriter, r *http.Request, _ Identity) error {
-		if a.rooms.directory == nil {
-			return Respond(w, []Node{a.rooms.node}, nil)
-		}
-		hosts, err := a.rooms.directory.hosts(r.Context())
+		hosts, err := a.hostNodes(r.Context())
 		return Respond(w, hosts, err)
 	})
 	a.operator("GET /v1/admin/accounts", "accounts.read", func(w http.ResponseWriter, r *http.Request, _ Identity) error {

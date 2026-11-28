@@ -67,22 +67,42 @@ internal static class LiveChecks
             Require(chat.Current != BackendChange.Chat, "A removed seat kept receiving live chat signals.");
 
         await owner.LeaveAsync(room.Id, a.Id, stop);
+        var stringRules = (await observer.ModesAsync(stop)).Single(mode => mode.Key == "arena").StringProperties;
+        Require(stringRules is not null && stringRules["role"].SequenceEqual(["healer", "fighter", "scout"]) && stringRules["locale"].Length == 0,
+            "The mode did not advertise its enum and free string rules.");
         var labels = new BackendMatchOptions
         {
             Labels = practice,
             NumericProperties = new Dictionary<string, double> { ["pace"] = 1.75 },
             NumericFilters = new Dictionary<string, BackendNumericRange> { ["pace"] = new(1.5, 2.0) },
+            StringProperties = new Dictionary<string, string> { ["role"] = "healer", ["locale"] = "zh" },
+            StringFilters = new Dictionary<string, string[]> { ["role"] = ["scout", "fighter"], ["locale"] = ["zh"] },
         };
-        Require((await observer.MatchAsync("arena", "", b.Id, stop: stop, options: labels)).State == "queued", "Expected a waiting match.");
+        var waiting = await observer.MatchAsync("arena", "", b.Id, stop: stop, options: labels);
+        Require(waiting.State == "queued", "Expected a waiting match.");
+        var retry = labels with { StringFilters = new Dictionary<string, string[]> { ["locale"] = ["zh"], ["role"] = ["fighter", "scout", "fighter"] } };
+        using var otherObserver = new BackendClient(host);
+        await otherObserver.LoginAsync(observerEmail, observerPassword, stop);
+        Require((await otherObserver.MatchAsync("arena", "", b.Id, stop: stop, options: retry)).Id == waiting.Id,
+            "A reordered string filter created a different cross-host ticket.");
         await WaitFor(directory, BackendChange.Matchmaking);
-        Require((await outsider.MatchAsync("arena", "", c.Id, stop: stop, options: labels with { Labels = other })).State == "queued",
+        var teammate = labels with
+        {
+            StringProperties = new Dictionary<string, string> { ["role"] = "fighter", ["locale"] = "zh" },
+            StringFilters = new Dictionary<string, string[]> { ["role"] = ["healer"] },
+        };
+        Require((await outsider.MatchAsync("arena", "", c.Id, stop: stop, options: teammate with { Labels = other })).State == "queued",
             "Incompatible labels matched.");
         await outsider.CancelMatchAsync(stop);
-        var incompatible = labels with { NumericProperties = new Dictionary<string, double> { ["pace"] = 2.1 } };
+        var incompatible = teammate with { NumericProperties = new Dictionary<string, double> { ["pace"] = 2.1 } };
         Require((await owner.MatchAsync("arena", "", a.Id, stop: stop, options: incompatible)).State == "queued",
             "A numeric property outside the other ticket's range matched.");
         await owner.CancelMatchAsync(stop);
-        Require((await owner.MatchAsync("arena", "", a.Id, stop: stop, options: labels)).Grant?.Room.Labels?["purpose"] == "practice",
+        var oneWay = teammate with { StringFilters = new Dictionary<string, string[]> { ["role"] = ["scout"] } };
+        Require((await owner.MatchAsync("arena", "", a.Id, stop: stop, options: oneWay)).State == "queued",
+            "An incoming ticket accepted only in one direction matched.");
+        await owner.CancelMatchAsync(stop);
+        Require((await owner.MatchAsync("arena", "", a.Id, stop: stop, options: teammate)).Grant?.Room.Labels?["purpose"] == "practice",
             "The matched room did not retain its compatible labels.");
         await WaitFor(directory, BackendChange.Matchmaking);
         Require((await observer.CurrentMatchAsync(stop)).State == "matched", "The matched ticket was unavailable after its live signal.");
@@ -100,7 +120,7 @@ internal static class LiveChecks
             "Deleted objects remained in a cross-host index.");
         await Expect("forbidden", () => outsider.SearchStorageAsync("preferences", new("volume", Min: 0), "*", stop));
         await CheckPresence(owner, observer, stop);
-        Console.WriteLine("Label and numeric matchmaking, room and chat updates, storage index visibility, presence and cross-host pagination verified.");
+        Console.WriteLine("Label, numeric and string matchmaking, room and chat updates, storage visibility, presence and cross-host pagination verified.");
     }
 
     private static async Task CheckPresence(BackendClient publisher, BackendClient subscriber, CancellationToken stop)

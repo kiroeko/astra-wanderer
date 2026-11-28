@@ -12,6 +12,7 @@ const navigation = [
   ['accounts', '账号', Users, ['accounts.read']], ['chat', '聊天管理', MessageSquare, ['chat.read']],
   ['seasons', '赛季', Trophy, ['seasons.read']], ['tournaments', '赛事', Trophy, ['tournaments.read']],
   ['configs', '运营配置', SlidersHorizontal, ['configs.read', 'runtime.read']],
+  ['host-config', '宿主配置', Server, ['hosts.config']],
   ['audit', '审计记录', ClipboardList, ['audit.read']], ['acl', '权限模板', ShieldCheck, ['acl.manage']],
   ['staff', '运营人员', Users, ['staff.manage']],
 ];
@@ -502,10 +503,140 @@ function ConfigReleases({ releases, writable, action }) {
     </form></Card>}</>;
 }
 
-function Tournaments({ tournaments, modes, writable, action }) {
+function HostConfig({ api }) {
+  const [nodes, setNodes] = useState([]);
+  const [selected, setSelected] = useState('');
+  const [report, setReport] = useState(null);
+  const [error, setError] = useState('');
+  const [refresh, setRefresh] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    setReport(null);
+    setError('');
+    const query = selected ? `?node=${encoded(selected)}` : '';
+    Promise.all([api('/v1/admin/host/config/nodes'), api(`/v1/admin/host/config${query}`)]).then(([hosts, config]) => {
+      if (!active) return;
+      setNodes(hosts);
+      setReport(config);
+    }).catch((failure) => { if (active) setError(failure.message); });
+    return () => { active = false; };
+  }, [api, selected, refresh]);
+
+  const basics = report && [
+    ['配置来源', { defaults: '内置默认值', file: '启动配置文件', embedded: '嵌入式宿主' }[report.source]],
+    ['配置格式版本', report.format_version],
+    ['HTTP 监听', report.http.bind], ['UDP 监听', report.udp_bind], ['HTTP TLS', report.http.tls],
+    ['读取请求头超时', report.http.read_header_timeout], ['读取请求超时', report.http.read_timeout],
+    ['写入响应超时', report.http.write_timeout], ['空闲连接超时', report.http.idle_timeout],
+    ['请求头字节上限', report.http.max_header_bytes], ['HTTP 公告地址', report.node.api], ['UDP 公告地址', report.node.udp],
+    ['网络轮询', report.network.poll_interval], ['入房超时', report.network.join_timeout],
+    ['房间上限', report.network.max_rooms], ['连接上限', report.network.max_connections],
+    ['每轮读取上限', report.network.max_messages_per_poll], ['每秒入站消息上限', report.network.receive_quota.messages_per_second],
+    ['每秒入站字节上限', report.network.receive_quota.bytes_per_second], ['MySQL 池连接上限', report.mysql_max_connections],
+    ['排空期限', report.drain_timeout], ['奖励提交超时', report.reward_commit_timeout], ['待写日志上限', report.effect_journal_capacity],
+    ['集群', report.features.cluster], ['运营验证器', report.features.operator_mfa], ['邮件找回', report.features.password_recovery],
+    ['平台供应器', report.features.providers?.join('、') || '—'],
+  ];
+  return <><Card title="宿主启动配置" action={<div className="button-row">
+    <select aria-label="检查宿主" value={selected} onChange={(event) => setSelected(event.target.value)}>
+      <option value="">当前入口</option>{nodes.map((node) => <option key={node.id} value={node.id}>{node.id}</option>)}
+    </select><button className="secondary" onClick={() => setRefresh((value) => value + 1)}>刷新配置</button>
+  </div>}>
+    {error ? <p className="details notice error" role="alert">{error}</p> : report ? <div className="details">
+      <strong>{report.node.id}</strong><dl className="key-values">{basics.map(([name, value]) => <div key={name}>
+        <dt>{name}</dt><dd>{typeof value === 'boolean' ? value ? '启用' : '关闭' : value ?? '—'}</dd>
+      </div>)}</dl>
+    </div> : <p className="details" role="status">正在读取生效配置…</p>}
+  </Card>{report && <Card title="玩法启动预算"><Table headers={['玩法', '模拟 Hz', '移动 Hz', '快照 Hz', '玩家 / 实体上限', '回溯 tick', '录制']}
+    rows={report.modes.map((mode) => <tr key={mode.key}><td>{mode.key}</td><td>{mode.simulation_hz}</td>
+      <td>{Number(mode.move_hz.toFixed(2))}</td><td>{Number(mode.snapshot_hz.toFixed(2))}</td><td>{mode.max_players} / {mode.max_actors}</td>
+      <td>{mode.rewind_ticks}</td><td>{mode.recording ? '启用' : '关闭'}</td></tr>)} /></Card>}</>;
+}
+
+const tournamentSeriesPath = '/v1/admin/tournaments/series';
+
+function TournamentSeries({ series, modes, writable, action, api }) {
+  const [schedule, setSchedule] = useState('fixed');
+  const [selected, setSelected] = useState('');
+  const [history, setHistory] = useState(null);
+  const [historyError, setHistoryError] = useState('');
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const instancesPath = `${tournamentSeriesPath}/${encoded(selected)}/instances`;
+
+  useEffect(() => {
+    if (!selected) return;
+    let active = true;
+    setHistory(null);
+    setHistoryError('');
+    api(instancesPath).then((page) => { if (active) setHistory(page); })
+      .catch((failure) => { if (active) setHistoryError(failure.message); });
+    return () => { active = false; };
+  }, [api, selected, instancesPath]);
+
+  async function older() {
+    if (loadingOlder || !history?.next_before) return;
+    setLoadingOlder(true);
+    setHistoryError('');
+    try {
+      const page = await api(`${instancesPath}?before=${encoded(history.next_before)}`);
+      setHistory((previous) => previous?.series.key === page.series.key ?
+        { ...page, instances: [...previous.instances, ...page.instances] } : previous);
+    } catch (failure) { setHistoryError(failure.message); }
+    finally { setLoadingOlder(false); }
+  }
+  function create(event) {
+    event.preventDefault();
+    const fields = new FormData(event.currentTarget);
+    const key = String(fields.get('key')).trim();
+    const end = String(fields.get('ends_at'));
+    const item = String(fields.get('item')).trim();
+    action({ title: '创建周期赛事', target: key, path: tournamentSeriesPath, method: 'POST', body: {
+      key, name: String(fields.get('name')).trim(), mode: fields.get('mode'), starts_at: new Date(String(fields.get('starts_at'))).toISOString(),
+      ends_at: end ? new Date(end).toISOString() : undefined, duration_seconds: Number(fields.get('duration_seconds')),
+      reset_seconds: schedule === 'fixed' ? Number(fields.get('reset_seconds')) : undefined,
+      reset_offset_seconds: schedule === 'fixed' ? Number(fields.get('offset')) : undefined,
+      reset_cron: schedule === 'calendar' ? String(fields.get('reset_cron')).trim() : undefined,
+      reward_gold: Number(fields.get('gold')), reward_item: item ? { key: item, quantity: Number(fields.get('quantity')) } : undefined,
+    } });
+  }
+
+  return <><Card title="周期赛事"><Table headers={['系列', '玩法', '首期开始', '周期', '每期时长', '计划结束', '各期']} rows={series.map((item) =>
+    <tr key={item.id}><td><b>{item.name}</b><small>{item.key}</small></td><td>{item.mode}</td><td>{formatTime(item.starts_at)}</td>
+      <td>{item.reset_cron || `${item.reset_seconds} 秒`}{item.reset_offset_seconds > 0 && <small>UTC 偏移 {item.reset_offset_seconds} 秒</small>}</td>
+      <td>{item.duration_seconds} 秒</td><td>{formatTime(item.ends_at)}</td>
+      <td><button className="secondary" onClick={() => setSelected(item.key)}>查看赛事</button></td></tr>)} /></Card>
+    {selected && <Card title={`${history?.series.name || selected}的各期赛事`} action={<button className="secondary" onClick={() => setSelected('')}>关闭</button>}>
+      {historyError && <p className="details notice error" role="alert">{historyError}</p>}
+      {history ? <Table headers={['开始', '结束', '结算', '优胜角色']} rows={history.instances.map((item) =>
+        <tr key={item.id}><td>{formatTime(item.starts_at)}</td><td>{formatTime(item.ends_at)}</td>
+          <td>{item.settled_at ? formatTime(item.settled_at) : '待结算'}</td><td className="mono">{item.winner || '—'}</td></tr>)} /> :
+        !historyError && <p className="details" role="status">正在读取各期赛事…</p>}
+      {history?.next_before && <div className="details"><button className="secondary" disabled={loadingOlder} onClick={older}>加载更早的赛事</button></div>}
+    </Card>}
+    {writable && modes.length > 0 && <Card title="创建周期赛事"><form className="season-form" onSubmit={create}>
+      <label>系列键<input name="key" maxLength="48" pattern="[A-Za-z0-9_.\u002d]+" required /></label>
+      <label>名称<input name="name" maxLength="32" required /></label>
+      <label>玩法<select name="mode">{modes.map((mode) => <option key={mode.key} value={mode.key}>{mode.name || mode.key}</option>)}</select></label>
+      <label>首期开始<input name="starts_at" type="datetime-local" required /></label>
+      <label>计划结束<input name="ends_at" type="datetime-local" /></label>
+      <label>每期秒数<input name="duration_seconds" type="number" min="1" required /></label>
+      <label>周期规则<select value={schedule} onChange={(event) => setSchedule(event.target.value)}><option value="fixed">固定间隔</option>
+        <option value="calendar">UTC 日历</option></select></label>
+      {schedule === 'fixed' ? <><label>周期秒数<input name="reset_seconds" type="number" min="1" required /></label>
+        <label>UTC 对齐偏移（秒）<input name="offset" type="number" min="0" defaultValue="0" required /></label></> :
+        <label>UTC cron<input name="reset_cron" maxLength="128" placeholder="0 0 1 * *" required /></label>}
+      <label>冠军金币<input name="gold" type="number" min="0" max="1000000" defaultValue="100" required /></label>
+      <label>冠军物品键<input name="item" maxLength="64" /></label>
+      <label>物品数量<input name="quantity" type="number" min="1" max="1000000" defaultValue="1" /></label>
+      <button className="primary">创建周期赛事</button>
+    </form></Card>}</>;
+}
+
+function Tournaments({ tournaments, series, modes, writable, action, api }) {
   const ranked = modes.filter((mode) => mode.ranked);
   return <><Card title="赛事安排"><Table headers={['赛事', '玩法', '开赛时间', '结束时间', '结算', '优胜角色']} rows={tournaments.map((tournament) =>
-    <tr key={tournament.id}><td>{tournament.name}</td><td>{tournament.mode}</td><td>{formatTime(tournament.starts_at)}</td>
+    <tr key={tournament.id}><td>{tournament.name}{tournament.series_id && <small>{series.find((item) => item.id === tournament.series_id)?.key || '周期赛事'}</small>}</td><td>{tournament.mode}</td><td>{formatTime(tournament.starts_at)}</td>
       <td>{formatTime(tournament.ends_at)}</td><td>{tournament.settled_at ? formatTime(tournament.settled_at) : '待结算'}</td>
       <td className="mono">{tournament.winner || '—'}</td></tr>)} /></Card>
     {writable && ranked.length > 0 && <Card title="创建赛事"><form className="season-form" onSubmit={(event) => {
@@ -520,7 +651,8 @@ function Tournaments({ tournaments, modes, writable, action }) {
       <label>名称<input name="name" maxLength="32" required /></label><label>开始<input name="start" type="datetime-local" required /></label>
       <label>结束<input name="end" type="datetime-local" required /></label>
       <label>冠军金币<input name="gold" type="number" min="1" max="1000000" defaultValue="100" required /></label>
-      <button className="primary">创建赛事</button></form></Card>}</>;
+      <button className="primary">创建赛事</button></form></Card>}
+    <TournamentSeries series={series} modes={ranked} writable={writable} action={action} api={api} /></>;
 }
 
 function Audit({ events, older, open }) {
@@ -627,6 +759,7 @@ function Console({ session, logout, api }) {
   const [releases, setReleases] = useState([]);
   const [runtimeSettings, setRuntimeSettings] = useState({});
   const [tournaments, setTournaments] = useState([]);
+  const [tournamentSeries, setTournamentSeries] = useState([]);
   const [modes, setModes] = useState([]);
   const [query, setQuery] = useState('');
   const [mode, setMode] = useState('arena');
@@ -688,7 +821,11 @@ function Console({ session, logout, api }) {
         setReleases(releases);
         setRuntimeSettings(settings);
       }
-      if (active === 'tournaments') setTournaments(await api('/v1/admin/tournaments'));
+      if (active === 'tournaments') {
+        const [instances, series] = await Promise.all([api('/v1/admin/tournaments'), api(tournamentSeriesPath)]);
+        setTournaments(instances);
+        setTournamentSeries(series);
+      }
       if (active === 'audit') setEvents(await api('/v1/admin/audit'));
       if (active === 'acl' || active === 'staff' || active === 'accounts' && granted('acl.manage')) setTemplatePage(await api(templatesPath));
       if (active === 'staff') {
@@ -785,7 +922,9 @@ function Console({ session, logout, api }) {
             openRooms={can('rooms.read') ? () => setTab('rooms') : null} />}
           {can('configs.read') && <ConfigReleases releases={releases} writable={can('configs.write')} action={openConfirmation} />}
         </>}
-        {tab === 'tournaments' && <Tournaments tournaments={tournaments} modes={modes} writable={can('tournaments.write')} action={openConfirmation} />}
+        {tab === 'tournaments' && <Tournaments tournaments={tournaments} series={tournamentSeries} modes={modes} writable={can('tournaments.write')}
+          action={openConfirmation} api={api} />}
+        {tab === 'host-config' && <HostConfig api={api} />}
         {tab === 'audit' && <Audit events={events} older={older} open={setDetails} />}
         {tab === 'acl' && <AccessTemplates page={templatePage} action={openConfirmation} more={moreTemplates} />}
         {tab === 'staff' && <StaffPanel members={staff} invites={invitations} templates={templatePage.templates}

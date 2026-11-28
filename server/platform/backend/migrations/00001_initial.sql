@@ -564,6 +564,29 @@ CREATE TABLE IF NOT EXISTS leaderboard_scores (
     FOREIGN KEY (character_id) REFERENCES characters(id)
 ) ENGINE=InnoDB;
 
+CREATE TABLE IF NOT EXISTS tournament_series (
+    id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+    series_key VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL UNIQUE,
+    mode_key VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    name VARCHAR(32) NOT NULL,
+    starts_at DATETIME(6) NOT NULL,
+    ends_at DATETIME(6) NULL,
+    duration_seconds INT UNSIGNED NOT NULL,
+    reset_seconds INT UNSIGNED NOT NULL DEFAULT 0,
+    reset_offset_seconds INT UNSIGNED NOT NULL DEFAULT 0,
+    reset_cron VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT '',
+    reward_gold BIGINT NOT NULL,
+    reward_item VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    reward_qty BIGINT NOT NULL,
+    next_starts_at DATETIME(6) NULL,
+    last_scan_at DATETIME(6) NULL,
+    INDEX tournament_series_due (next_starts_at, id),
+    CHECK (ends_at IS NULL OR starts_at < ends_at),
+    CHECK (duration_seconds > 0),
+    CHECK ((reset_cron <> '' AND reset_seconds = 0 AND reset_offset_seconds = 0) OR
+        (reset_cron = '' AND reset_offset_seconds < reset_seconds))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE IF NOT EXISTS tournaments (
     id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
     mode_key VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
@@ -575,10 +598,14 @@ CREATE TABLE IF NOT EXISTS tournaments (
     reward_qty BIGINT NOT NULL,
     winner_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL,
     settled_at DATETIME(6) NULL,
-    UNIQUE KEY tournament_schedule (mode_key, starts_at, name),
+    series_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL,
+    one_off_name VARCHAR(32) GENERATED ALWAYS AS (CASE WHEN series_id IS NULL THEN name END) STORED,
+    UNIQUE KEY tournament_schedule (mode_key, starts_at, one_off_name),
+    UNIQUE KEY tournament_series_start (series_id, starts_at),
     INDEX tournament_mode (mode_key, starts_at, ends_at),
     INDEX tournament_settlement (settled_at, ends_at),
     FOREIGN KEY (winner_id) REFERENCES characters(id),
+    FOREIGN KEY (series_id) REFERENCES tournament_series(id),
     CHECK (starts_at < ends_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 

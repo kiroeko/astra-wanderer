@@ -1,0 +1,28 @@
+using Astra.Network;
+
+internal static class TournamentSeriesChecks
+{
+    public static async Task RunAsync(string host, string email, string password, string key, string first, string second)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var stop = timeout.Token;
+        using var client = new BackendClient(host);
+        await client.LoginAsync(email, password, stop);
+
+        var series = (await client.TournamentSeriesAsync(stop: stop)).Single(item => item.Key == key);
+        if (series is not { DurationSeconds: 12, ResetSeconds: 30, ResetOffsetSeconds: 5, EndsAt: not null })
+            throw new InvalidOperationException("The SDK lost the recurring tournament schedule.");
+        var recent = await client.TournamentInstancesAsync(key, limit: 1, stop: stop);
+        if (recent.Series.Id != series.Id || recent.Instances is not [{ Winner: null, SeriesId: not null }] ||
+            recent.Instances[0].SeriesId != series.Id || recent.NextBefore is not { } before)
+            throw new InvalidOperationException("The standing upcoming instance failed to round-trip.");
+        var history = await client.TournamentInstancesAsync(key, before, 2, stop);
+        if (history.Instances is not [{ SettledAt: not null }, { SettledAt: not null }] ||
+            history.Instances[0].Id != second || history.Instances[1].Id != first || history.NextBefore is not null)
+            throw new InvalidOperationException("Tournament history did not follow the instance cursor.");
+        var firstRank = await client.TournamentBoardAsync(first, stop);
+        var secondRank = await client.TournamentBoardAsync(second, stop);
+        if (firstRank.Length != 1 || secondRank.Length != 1 || firstRank[0].CharacterId == secondRank[0].CharacterId)
+            throw new InvalidOperationException("The SDK did not recover separate tournament rankings.");
+    }
+}

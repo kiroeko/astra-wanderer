@@ -27,6 +27,7 @@ func TestServeConfigPrecedenceAndRoomSnapshots(t *testing.T) {
         "room_defaults":{"ticks_per_second":30,"snapshot_interval_ticks":2,"max_players":4,"rewind_ticks":0},
         "modes":{"farm":{"ticks_per_second":120,"max_players":12}},
         "matchmaking_properties":{"arena":["rating"]},
+        "matchmaking_string_properties":{"arena":{"role":["healer","fighter"],"locale":[]}},
         "storage_indexes":{"profile":[]}
     }`)
 	t.Setenv("ASTRA_CONFIG", path)
@@ -48,7 +49,8 @@ func TestServeConfigPrecedenceAndRoomSnapshots(t *testing.T) {
 	modes := c.catalog.Configs
 	if modes["expedition"].MaxPlayers != 4 || modes["arena"].MaxPlayers != 2 || modes["farm"].MaxPlayers != 12 ||
 		modes["farm"].TicksPerSecond != 120 || modes["expedition"].TicksPerSecond != 30 || modes["expedition"].SnapshotIntervalTicks != 2 ||
-		modes["expedition"].RewindTicks != 0 || len(c.StorageIndexes["profile"]) != 0 || len(c.StorageIndexes["preferences"]) != 1 {
+		modes["expedition"].RewindTicks != 0 || len(c.StorageIndexes["profile"]) != 0 || len(c.StorageIndexes["preferences"]) != 1 ||
+		len(c.MatchmakingStringProperties["arena"]["role"]) != 2 {
 		t.Fatalf("room settings or storage overrides lost: %+v", modes)
 	}
 	t.Setenv("ASTRA_CONFIG", filepath.Join(t.TempDir(), "missing.json"))
@@ -80,6 +82,9 @@ func TestServeRejectsInvalidConfigsBeforeOpeningStore(t *testing.T) {
 		{"unknown override", `{"format_version":1,"modes":{"farm":{"step_ticks":2}}}`},
 		{"unknown collection", `{"format_version":1,"storage_indexes":{"typo":[]}}`},
 		{"unknown matching mode", `{"format_version":1,"matchmaking_properties":{"typo":["rate"]}}`},
+		{"unknown string matching mode", `{"format_version":1,"matchmaking_string_properties":{"typo":{"role":[]}}}`},
+		{"invalid string matching property key", `{"format_version":1,"matchmaking_string_properties":{"arena":{"Role":[]}}}`},
+		{"duplicate string matching value", `{"format_version":1,"matchmaking_string_properties":{"arena":{"role":["scout","scout"]}}}`},
 		{"arena too large", `{"format_version":1,"modes":{"arena":{"max_players":3}}}`},
 		{"actors cannot hold guards", `{"format_version":1,"modes":{"expedition":{"max_actors":8}}}`},
 		{"override too slow", `{"format_version":1,"modes":{"farm":{"ticks_per_second":0}}}`},

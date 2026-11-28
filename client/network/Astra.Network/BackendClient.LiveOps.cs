@@ -5,7 +5,7 @@ namespace Astra.Network;
 public sealed record BackendGuildMember(string AccountId, string DisplayName, string Role);
 public sealed record BackendGuild(string Id, string Name, string OwnerId, bool Open, int Size, BackendGuildMember[]? Members);
 public sealed record BackendTournament(string Id, string Mode, string Name, DateTimeOffset StartsAt, DateTimeOffset EndsAt,
-    long RewardGold, BackendItem RewardItem, string? Winner, DateTimeOffset? SettledAt);
+    long RewardGold, BackendItem RewardItem, string? Winner, DateTimeOffset? SettledAt, string? SeriesId);
 public sealed record BackendConfig(string Id, string Key, DateTimeOffset EffectiveAt, int RolloutPercent, uint FormatVersion, JsonElement Value);
 
 public sealed partial class BackendClient

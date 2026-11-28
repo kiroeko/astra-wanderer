@@ -35,6 +35,7 @@ type Mode struct {
 	Name              string
 	Labels            []string
 	NumericProperties []string
+	StringProperties  map[string][]string
 	Ranked            bool
 	Options           netcode.RoomOptions
 	// Parent designates a linked child mode which cannot be entered directly.
@@ -51,12 +52,13 @@ type Mode struct {
 }
 
 type ModeView struct {
-	Key               string   `json:"key"`
-	Capacity          int      `json:"capacity"`
-	Name              string   `json:"name,omitempty"`
-	Labels            []string `json:"labels,omitempty"`
-	NumericProperties []string `json:"numeric_properties,omitempty"`
-	Ranked            bool     `json:"ranked,omitempty"`
+	Key               string              `json:"key"`
+	Capacity          int                 `json:"capacity"`
+	Name              string              `json:"name,omitempty"`
+	Labels            []string            `json:"labels,omitempty"`
+	NumericProperties []string            `json:"numeric_properties,omitempty"`
+	StringProperties  map[string][]string `json:"string_properties,omitempty"`
+	Ranked            bool                `json:"ranked,omitempty"`
 }
 
 type CreateRoom struct {
@@ -156,9 +158,13 @@ func NewRooms(network *netcode.Server, node Node, modes []Mode) (*Rooms, error) 
 		if !validLabelKeys(mode.Labels) || !validLabelKeys(mode.NumericProperties) {
 			return nil, ErrInvalid
 		}
+		if err := ValidateMatchStringProperties(mode.StringProperties); err != nil {
+			return nil, err
+		}
 		mode.PublicMap = slices.Clone(mode.PublicMap)
 		mode.Labels = slices.Clone(mode.Labels)
 		mode.NumericProperties = slices.Clone(mode.NumericProperties)
+		mode.StringProperties = cloneMatchStringProperties(mode.StringProperties)
 		rooms.modes[mode.Key] = mode
 	}
 	for _, mode := range rooms.modes {
@@ -178,6 +184,7 @@ func (r *Rooms) Modes() []ModeView {
 		mode := r.modes[key]
 		view := ModeView{Key: key, Capacity: mode.Options.Config.MaxPlayers, Name: mode.Name, Labels: slices.Clone(mode.Labels), Ranked: mode.Ranked}
 		view.NumericProperties = slices.Clone(mode.NumericProperties)
+		view.StringProperties = cloneMatchStringProperties(mode.StringProperties)
 		if mode.Parent != "" {
 			continue
 		}

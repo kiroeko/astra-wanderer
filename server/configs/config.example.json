@@ -87,6 +87,12 @@
     "arena": ["pace", "rating"],
     "expedition": ["pace", "rating"]
   },
+  "matchmaking_string_properties": {
+    "arena": {
+      "role": ["healer", "fighter", "scout"],
+      "locale": []
+    }
+  },
   "storage_indexes": {
     "preferences": [{ "name": "volume", "path": "audio.volume", "kind": "number" }],
     "profile": [{ "name": "title", "path": "title", "kind": "string" }]

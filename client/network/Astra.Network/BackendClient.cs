@@ -15,6 +15,7 @@ public sealed record BackendTemplate(string Key, string Name);
 public sealed record BackendMode(string Key, int Capacity, string? Name = null)
 {
     public string[]? NumericProperties { get; init; }
+    public IReadOnlyDictionary<string, string[]>? StringProperties { get; init; }
     public string[]? Labels { get; init; }
 }
 public sealed record BackendCharacter(string Id, string Name, string Template, ulong Revision, BackendCharacterSave? Save = null);

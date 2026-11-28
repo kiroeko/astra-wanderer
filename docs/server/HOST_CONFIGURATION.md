@@ -1,0 +1,15 @@
+# 宿主生效配置
+
+运营台「宿主配置」可独立选择一个在线节点。页面读取该节点当前使用的启动参数，包括实际绑定端口、公告地址、HTTP 超时、网络预算、每种玩法的频率和回溯上限。资料来自启动后的宿主和模式注册，启动文件改动后需等节点重启才会出现在报告中。集群运行参数和业务灰度配置仍在「运营配置」查看。[启动配置](CONFIGURATION.md) · [Nakama 配置查看对照](https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/console_config.go#L33)
+
+| HTTP | 返回内容 |
+| --- | --- |
+| `GET /v1/admin/host/config` | 入口节点的配置。来源为 `file`、`defaults` 或 `embedded`。 |
+| `GET /v1/admin/host/config?node={id}` | 指定在线节点的配置。入口根据租约转发，目标宿主以原运营凭证重新授权。 |
+| `GET /v1/admin/host/config/nodes` | 能选择的节点及其地址。 |
+
+三个入口都要求运营会话和 `hosts.config` 权限。权限可从模板撤销，默认最低角色为运营。其他运营页面的读取权限可以独立配置。远端租约过期或节点不可用时返回 503。
+
+报告包括注册供应器的名称、服务启用状态、角色模板键和存档索引名。MySQL 只报告连接数上限。凭据、连接串、数据库名、本机路径、角色模板数据和业务配置内容都留在各自的受控入口。平台的 `HostStartupConfig` 通过显式字段接收监听信息，嵌入式宿主省略它时仍可查看从平台运行对象取得的限制和模式。
+
+跨宿主集成测试启动两个配置不同的真实进程，从同一 API 读取各自的端口与房间数，并校验私有启动值不会出现在响应中。权限回归另覆盖只授予配置查看、旧会话撤权和过期租约。[双进程核验](../../server/scripts/test_mysql.py) · [权限回归](../../server/platform/backend/host_config_mysql_test.go)

@@ -262,6 +262,17 @@ go run ./cmd/astra serve -node arena-worker -cluster -http 127.0.0.1:7081 -udp 1
 
 自动匹配还接受票据自己的数值属性和对其他票据的闭区间条件。玩法在 `Mode.NumericProperties` 声明可用名。`POST /v1/matchmaking` 可以携带 `"numeric_properties":{"pace":1.75},"numeric_filters":{"pace":{"min":1.5,"max":2}}`。上下界可单独设置。候选组中任意两张票据必须双向满足全部条件，缺少被要求的属性就不能配对。组队以整张票据为单位，等级仍来自服务端角色数据。数值偏好由申请者填写，适用于选队偏好；排名结算使用玩法的权威数据。指定已有房间的请求使用房间标签，数值匹配参数仅用于自动组队。条件随票据存入 MySQL，重复提交核对同一组值和区间。
 
+玩法也可通过 `Mode.StringProperties` 声明字符串匹配属性。`GET /v1/modes` 的 `string_properties` 提供每个属性可用的枚举值，空数组表示接受任意合法值。`POST /v1/matchmaking` 的 `string_properties` 描述这张票据，`string_filters` 为它声明对其他票据的偏好。下例声明本票是中文治疗角色，希望其他票使用相同语言，角色为战士或斥候。
+
+```json
+{
+  "string_properties": {"role": "healer", "locale": "zh-Hans"},
+  "string_filters": {"role": ["fighter", "scout"], "locale": ["zh-Hans"]}
+}
+```
+
+候选组中的每对票据均需双向满足筛选。所有属性名都需通过，每个属性可命中任一候选值。每个条件可写 1 到 16 个候选值，比较区分大小写。未提供所需属性的票据无法配对。相同候选集合的重复提交复用原票，更改任一条件需先取消。字符串条件和数值条件可以同时使用。字符串属性随自动匹配票据保存，业务房间属性仍通过 `labels` 指定。C# 客户端通过 `BackendMatchOptions` 提交这些字段。[启动配置](CONFIGURATION.md)
+
 `GET /v1/rooms` 保持返回房间数组。查询参数 `mode`、`label.<名>` 和 `min_seats` 限制候选范围。`sort` 可以是 `name`、`fullest` 或 `emptiest`。`limit` 和 `offset` 翻页。集群通过近两秒内的宿主目录快照完成筛选。
 
 经过游戏账号验证的 `GET /v1/live` 用 SSE 推送 `ready`、`rooms`、`notifications` 和 `matchmaking`。加 `scope`、`channel` 可以监听 `chat`，房间频道还要提供 `character_id`。变化只携带事件名，客户端按原有权限接口重新读取数据。服务端在发送前复核会话与聊天权限。Godot 在重连收到 `ready` 时重新读取相关状态，并保留查询作为断网时的补充。代理需允许流式返回，每十二秒有一次保活。每账号可同时打开三个订阅。
@@ -295,6 +306,8 @@ go run ./cmd/astra serve -node arena-worker -cluster -http 127.0.0.1:7081 -udp 1
 `GET /v1/guilds` 返回公会目录，`GET /v1/guilds/current` 返回当前公会和成员。用 `POST /v1/guilds` 创建。会长或干部可通过 `POST /v1/guilds/{id}/invites` 邀请。开放公会和受邀账号通过 `POST /v1/guilds/{id}/join` 加入。会长可调整干部、移除成员或解散公会。成员可自行退出。`guild` 聊天范围及对应 SSE 订阅会验证当前成员身份。
 
 赛事由运营台为 `Mode.Ranked` 玩法创建，包含开始、结束和冠军奖品。`GET /v1/tournaments` 返回赛程，`POST /v1/tournaments/{id}/entries` 按角色报名，`GET /v1/tournaments/{id}/leaderboard` 查询胜场。已报名角色在赛期内的权威战斗结果自动计分。赛程结束五秒后开始尝试结算，相关战斗奖励仍在队列时继续等待。排序为胜场降序、角色 ID 升序，至少一胜的第一名获得奖励。
+
+周期赛事支持固定间隔和 UTC 日历规则，按期独立生成报名、排名和奖励记录。[赛事协议](TOURNAMENTS.md)
 
 React 运营台的「运营配置」可发布 JSON、指定生效时间和玩家比例。发布请求需要 `Idempotency-Key`，同一次发布与审计记录一同入库。客户端从 `GET /v1/configs/{key}` 读取当前版本，由该键和账号稳定分桶。未进入新版本的账号可以取其符合条件的较早版本。
 

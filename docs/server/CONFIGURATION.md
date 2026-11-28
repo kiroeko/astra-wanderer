@@ -14,6 +14,8 @@ go run ./cmd/astra serve
 
 `check-config` 使用与 `serve` 相同的配置和覆盖顺序。它在本地检查规则与设置，列出命中的配置文件、有效的 MySQL 地址和库名、启用的玩法、频率、模板名及演练奖励。也可以传 `-config ./configs/staging.json` 查看其他部署的设置。连接可用性、监听地址能否绑定以及数据库授权在真正启动时检查。
 
+宿主启动后，具有 `hosts.config` 权限的运营人员可以在运营台对照节点的实际生效值。[查看宿主生效配置](HOST_CONFIGURATION.md)
+
 `serve`、`migrate`、`provision-admin` 共用同一个启动配置。选文件的顺序是命令行 `-config`、环境变量 `ASTRA_CONFIG`、自动发现的本机文件。自动发现依次检查工作目录的 `configs/config.local.json`、可执行文件旁的同名相对路径，以及工作目录的 `server/configs/config.local.json`。只读取首个命中的文件，显式选中的文件必须存在。没有发现本机文件时使用内置默认值。示例文件供复制，程序不会自动读取。
 
 各字段先取内置默认值，再读取选中的 JSON，最后应用显式命令行参数，包括 `-cluster=false`。例如 `go run ./cmd/astra serve -config ./configs/staging.json -node test-2` 只读取 staging 文件，节点名取命令行的值。配置只在进程启动时读取。修改部署中的文件后排空并重启相应宿主。每个集群节点都读取自己的文件。
@@ -112,6 +114,8 @@ Steam 的 `app_id` 填应用编号，`products` 接受以商品编号为键的 J
 ## 匹配与存档
 
 `matchmaking_properties` 按模式键声明可用于匹配的数值属性。`storage_indexes` 按现有存档集合声明索引，每项包含 `name`、点分 `path` 和 `kind`（`number` 或 `string`）。对应键的数组整体覆盖默认声明，空数组清除该键的默认项。新启动的宿主使用这份声明，集群中服务同一模式的宿主应使用相同的声明。
+
+`matchmaking_string_properties` 按模式声明一个属性名到枚举值数组的字典。例如 `"matchmaking_string_properties":{"arena":{"role":["healer","fighter","scout"],"locale":[]}}`。空数组允许任意合法值。每个模式最多声明 8 个属性，每个枚举最多声明 16 个不同值。属性名最多 24 个字符，接受小写 ASCII 字母、数字、下划线、连字符和点。值最多 48 个字符，可使用相同字符以及大写 ASCII 字母。所有承担同一模式的宿主应部署相同声明。[匹配请求](BACKEND.md#匹配经济与社交)
 
 ## 运行时设置
 

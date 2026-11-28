@@ -116,7 +116,7 @@ func (g Settings) selectModes(all map[string]netcode.RoomConfig, layouts []explo
 }
 
 func (g Settings) roomConfigs(layouts []exploration.Layout, defaults RoomSettings, overrides map[string]json.RawMessage,
-	properties map[string][]string) (map[string]netcode.RoomConfig, error) {
+	properties map[string][]string, stringProperties map[string]map[string][]string) (map[string]netcode.RoomConfig, error) {
 	type bounds struct{ capacity, npcs int }
 	modes := map[string]bounds{"arena": {native.ArenaPlayerCapacity, 1}, farm.Mode: {64, 0}}
 	for _, layout := range layouts {
@@ -133,6 +133,14 @@ func (g Settings) roomConfigs(layouts []exploration.Layout, defaults RoomSetting
 	for key := range properties {
 		if _, ok := modes[key]; !ok {
 			return nil, fmt.Errorf("matchmaking_properties: unknown mode %q", key)
+		}
+	}
+	for key, rules := range stringProperties {
+		if _, ok := modes[key]; !ok {
+			return nil, fmt.Errorf("matchmaking_string_properties: unknown mode %q", key)
+		}
+		if err := backend.ValidateMatchStringProperties(rules); err != nil {
+			return nil, fmt.Errorf("matchmaking_string_properties: mode %q: %w", key, err)
 		}
 	}
 	result := make(map[string]netcode.RoomConfig, len(modes))

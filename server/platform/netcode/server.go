@@ -66,6 +66,25 @@ type Server struct {
 
 func (s *Server) MaxRooms() int { return s.config.MaxRooms }
 
+// ServerLimits describes the effective admission and polling limits without
+// exposing the transport, the authorization callback, or live connection state.
+type ServerLimits struct {
+	PollInterval        string             `json:"poll_interval"`
+	JoinTimeout         string             `json:"join_timeout"`
+	MaxRooms            int                `json:"max_rooms"`
+	MaxConnections      int                `json:"max_connections"`
+	MaxMessagesPerPoll  int                `json:"max_messages_per_poll"`
+	ReceiveQuota        ReceiveQuotaConfig `json:"receive_quota"`
+	RequireReservations bool               `json:"require_reservations"`
+}
+
+func (s *Server) Limits() ServerLimits {
+	config := s.config
+	return ServerLimits{PollInterval: config.PollInterval.String(), JoinTimeout: config.JoinTimeout.String(),
+		MaxRooms: config.MaxRooms, MaxConnections: config.MaxConnections, MaxMessagesPerPoll: config.MaxMessagesPerPoll,
+		ReceiveQuota: config.ReceiveQuota, RequireReservations: config.RequireReservations}
+}
+
 // Validate checks connection admission, network timing and capacity limits.
 func (config ServerConfig) Validate() error {
 	validAdmissionMode := config.RequireReservations != (config.Authorize != nil)

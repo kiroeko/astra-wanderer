@@ -22,16 +22,18 @@ type TournamentSchedule struct {
 type Tournament struct {
 	TournamentSchedule
 	ID        string     `json:"id"`
+	SeriesID  string     `json:"series_id,omitempty"`
 	Winner    string     `json:"winner,omitempty"`
 	SettledAt *time.Time `json:"settled_at,omitempty"`
 }
 
-const tournamentColumns = `id, mode_key, name, starts_at, ends_at, reward_gold, reward_item, reward_qty, COALESCE(winner_id, ''), settled_at`
+const tournamentColumns = `id, mode_key, name, starts_at, ends_at, reward_gold, reward_item, reward_qty,
+	COALESCE(series_id, ''), COALESCE(winner_id, ''), settled_at`
 
 func scanTournament(row rowScanner) (Tournament, error) {
 	var t Tournament
 	err := row.Scan(&t.ID, &t.Mode, &t.Name, &t.StartsAt, &t.EndsAt,
-		&t.RewardGold, &t.RewardItem.Key, &t.RewardItem.Quantity, &t.Winner, &t.SettledAt)
+		&t.RewardGold, &t.RewardItem.Key, &t.RewardItem.Quantity, &t.SeriesID, &t.Winner, &t.SettledAt)
 	if IsMissing(err) {
 		return Tournament{}, ErrNotFound
 	}
@@ -44,9 +46,7 @@ func (s *Store) createTournament(ctx context.Context, operator string, input Tou
 	input.EndsAt = input.EndsAt.UTC().Truncate(time.Microsecond)
 	if !ValidKey(input.Mode, 64) || !validName(input.Name) || !input.StartsAt.Before(input.EndsAt) ||
 		input.StartsAt.Year() < 1000 || input.EndsAt.Year() > 9999 || !input.EndsAt.After(time.Now()) ||
-		input.RewardGold < 0 || input.RewardGold > 1_000_000 || input.RewardItem.Quantity < 0 || input.RewardItem.Quantity > 1_000_000 ||
-		input.RewardItem.Quantity == 0 && input.RewardItem.Key != "" || input.RewardItem.Quantity > 0 && !ValidKey(input.RewardItem.Key, 64) ||
-		input.RewardGold == 0 && input.RewardItem.Quantity == 0 {
+		!validTournamentReward(input.RewardGold, input.RewardItem) {
 		return Tournament{}, ErrInvalid
 	}
 	return InTx(ctx, s, func(tx *sql.Tx) (Tournament, error) {
@@ -59,6 +59,12 @@ func (s *Store) createTournament(ctx context.Context, operator string, input Tou
 			VALUES (?, 'create_tournament', ?, 'success', JSON_OBJECT('mode', ?, 'name', ?), UTC_TIMESTAMP(6))`, operator, t.ID, t.Mode, t.Name)
 		return t, err
 	})
+}
+
+func validTournamentReward(gold int64, item ItemStack) bool {
+	return gold >= 0 && gold <= 1_000_000 && item.Quantity >= 0 && item.Quantity <= 1_000_000 &&
+		(item.Quantity == 0 && item.Key == "" || item.Quantity > 0 && ValidKey(item.Key, 64)) &&
+		(gold > 0 || item.Quantity > 0)
 }
 
 func (s *Store) tournaments(ctx context.Context) ([]Tournament, error) {
@@ -86,19 +92,25 @@ func (s *Store) enterTournament(ctx context.Context, tournament, account, charac
 		return err
 	}
 	_, err := InTx(ctx, s, func(tx *sql.Tx) (struct{}, error) {
-		var open bool
-		err := tx.QueryRowContext(ctx, `SELECT ends_at > UTC_TIMESTAMP(6) FROM tournaments WHERE id = ? FOR UPDATE`, tournament).Scan(&open)
+		var start, end time.Time
+		var recurring bool
+		err := tx.QueryRowContext(ctx, `SELECT starts_at, ends_at, series_id IS NOT NULL
+			FROM tournaments WHERE id = ? FOR UPDATE`, tournament).Scan(&start, &end, &recurring)
 		if IsMissing(err) {
 			return struct{}{}, ErrNotFound
 		}
 		if err != nil {
 			return struct{}{}, err
 		}
-		if !open {
+		var now time.Time
+		if err := tx.QueryRowContext(ctx, `SELECT UTC_TIMESTAMP(6)`).Scan(&now); err != nil {
+			return struct{}{}, err
+		}
+		if !now.Before(end) || recurring && now.Before(start) {
 			return struct{}{}, ErrConflict
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO tournament_entries (tournament_id, character_id) VALUES (?, ?)
-			ON DUPLICATE KEY UPDATE joined_at = joined_at`, tournament, character)
+		_, err = tx.ExecContext(ctx, `INSERT INTO tournament_entries (tournament_id, character_id, joined_at) VALUES (?, ?, ?)
+			ON DUPLICATE KEY UPDATE joined_at = joined_at`, tournament, character, now)
 		return struct{}{}, err
 	})
 	return err
@@ -155,19 +167,20 @@ func tournamentWin(ctx context.Context, tx *sql.Tx, tournament, character string
 }
 
 func (s *Store) settleTournaments(ctx context.Context) error {
+	materialization := s.materializeDueTournamentSeries(ctx)
 	rows, err := s.db.QueryContext(ctx, `SELECT id FROM tournaments WHERE settled_at IS NULL AND ends_at <= UTC_TIMESTAMP(6) - INTERVAL 5 SECOND
 		ORDER BY ends_at, id LIMIT 16`)
 	if err != nil {
-		return err
+		return errors.Join(materialization, err)
 	}
 	ids, err := readTournamentIDs(rows)
 	if err != nil {
-		return err
+		return errors.Join(materialization, err)
 	}
 	for _, id := range ids {
 		err = errors.Join(err, s.settleTournament(ctx, id))
 	}
-	return err
+	return errors.Join(materialization, err)
 }
 
 func (s *Store) settleTournament(ctx context.Context, id string) error {
@@ -221,6 +234,7 @@ func payTournament(ctx context.Context, tx *sql.Tx, t Tournament, winner string)
 }
 
 func (a *API) registerTournamentRoutes() {
+	a.registerTournamentSeriesRoutes()
 	list := func(w http.ResponseWriter, r *http.Request, _ Identity) error {
 		tournaments, err := a.store.tournaments(r.Context())
 		return Respond(w, tournaments, err)

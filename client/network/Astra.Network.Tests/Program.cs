@@ -797,3 +797,5 @@ if (args.Length == 8 && args[0] == "scoreboard-window")
     await ScoreboardWindowChecks.RunAsync(args[1], args[2], args[3], args[4], args[5], args[6], args[7]);
 if (args.Length == 5 && args[0] == "scoreboard-calendar")
     await ScoreboardWindowChecks.RunCalendarAsync(args[1], args[2], args[3], args[4]);
+if (args.Length == 7 && args[0] == "tournament-series")
+    await TournamentSeriesChecks.RunAsync(args[1], args[2], args[3], args[4], args[5], args[6]);

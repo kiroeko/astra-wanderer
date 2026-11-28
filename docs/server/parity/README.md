@@ -9,6 +9,7 @@
 | [Nakama 启动配置逐项对照](NAKAMA_CONFIGURATION.md) | 22 个根键与 140 个配置叶子路径，区分生效行为、替代方案和按需能力。 |
 | [Nakama Go 扩展](NAKAMA_RUNTIME.md) | `Initializer` 的 203 个方法、`NakamaModule` 的 151 个方法、`Match` 和 `MatchDispatcher` 的 11 个方法。 |
 | [Nakama JavaScript、Lua 与 Go 的扩展差异](NAKAMA_SCRIPTING.md) | 对照实际导出与调用上下文，记录玩家事件、调用身份、进程缓存及宿主工具的缺口。 |
+| [Nakama 身份与商店适配器](NAKAMA_PROVIDERS.md) | 对照 43 个玩家入口及各供应器的身份、收据、订阅、退款与对账边界。 |
 | [Colyseus 核心与配套服务](COLYSEUS.md) | 103 个核心方法入口、98 条行为记录和 21 个顶层包目录。 |
 | [Colyseus 房间扩展、运营检查与压力测试](COLYSEUS_COMPANIONS.md) | 按插件、运营检查、负载客户端及测试工具列出 13 组可观察行为。 |
 
@@ -51,8 +52,10 @@
 | 客服备注与审计筛选 | 对照 Colyseus `NotesService` 和 Nakama `ListAuditLogs` 的筛选行为。真实双节点验证运营权限、新增重试、删除、分页和按操作者、动作、目标及时间检索。备注审计只记 ID。[备注入口](../../../server/platform/backend/account_notes.go) · [审计入口](../../../server/platform/backend/http_admin.go) |
 | 独立分数榜 | 对照 Nakama `LeaderboardCreate`、`LeaderboardDelete`、评分操作及 Colyseus CL-D07。真实 MySQL 验证升降序、次分、同分排序、附近排名、并发幂等及同名重建隔离。提供玩家 HTTP 与 C# SDK。[榜单规则](../LEADERBOARDS.md) · [MySQL 回归](../../../server/platform/backend/leaderboards_generic_mysql_test.go) |
 | 分数榜定期重置、历史与提分限额 | 对照 Nakama 的榜单重置、历史记录与 `maxNumScore`。使用在 MySQL UTC 时间上对齐的固定周期。双宿主验证切窗、旧收据重放、历史排名、关闭周期的游标和每角色每周期提交限额。[周期与限额](../LEADERBOARDS.md) · [MySQL 回归](../../../server/platform/backend/leaderboards_windows_mysql_test.go) |
-| 分数榜 UTC 日历周期 | 对照 Nakama 的 cron 重置规则。支持五字段 UTC cron，真实 MySQL 和 C# 验证月初、闰日、跨年、历史空窗和迟到写入。秒与年份字段和赛事自动重开仍在清单中。[日历规则](../LEADERBOARDS.md) · [MySQL 回归](../../../server/platform/backend/leaderboards_calendar_mysql_test.go) |
+| 分数榜 UTC 日历周期 | 对照 Nakama 的 cron 重置规则。支持五字段 UTC cron，真实 MySQL 和 C# 验证月初、闰日、跨年、历史空窗和迟到写入。秒与年份字段仍在清单中。[日历规则](../LEADERBOARDS.md) · [MySQL 回归](../../../server/platform/backend/leaderboards_calendar_mysql_test.go) |
 | 分数榜周期结算回调 | 对照 Nakama `RegisterLeaderboardReset`。真实 MySQL 验证两个宿主并发尝试、等待截止前在途成绩、结算失败回滚、另一个宿主接手和按序补跑。结算副作用与检查点使用同一个 MySQL 事务。[回调规则](../LEADERBOARDS.md#周期结算回调) · [MySQL 回归](../../../server/platform/backend/leaderboards_resets_mysql_test.go) |
+| 周期赛事自动重开及历史 | 对照 Nakama 的开放时长、周期和赛事重置。双宿主与 C# 验证固定与日历计划、停机后分批补齐、每期独立报名、迟到胜场及一次性冠军奖励。独立的赛事回调、报名容量和尝试次数仍在清单中。[赛事文档](../TOURNAMENTS.md) · [MySQL 回归](../../../server/platform/backend/tournaments_series_mysql_test.go) |
+| 字符串和枚举匹配条件 | 对照 Nakama `StringProperties` 和 Colyseus CL-M18 的候选组比较。各属性条件须同时满足，每个属性命中任一候选值即可。组内任意两张票都须双向通过。真实双宿主验证约束和幂等，并通过 C# SDK 联测。任意查询、可插拔比较和等待放宽另行跟踪。[匹配协议](../BACKEND.md#大厅筛选与实时更新) · [MySQL 回归](../../../server/platform/backend/match_strings_mysql_test.go) |
 | 可搜索队伍与入队审批 | 对照 Nakama `ListParties`、`party_create`、`party_join`、`party_accept` 和 `party_join_request_list`。双宿主验证目录过滤、申请与审批、末席并发、到期及成员变动原子撤票。[队伍协议](../PARTIES.md) · [MySQL 回归](../../../server/platform/backend/party_directory_mysql_test.go) |
 | 实时队伍变更与队内数据中继 | 对照 Nakama `party_presence_event`、`party_leader`、`party_close` 和 `party_data_send`。MySQL 与双宿主 SDK 验证成员、队长、解散、二进制数据、原发送会话免回显以及过期和慢连接缺口。保留账号级持久成员，队内数据面按游戏会话授权。[实时队伍协议](../PARTIES.md#实时队伍与数据中继) · [MySQL 回归](../../../server/platform/backend/party_live_mysql_test.go) |
 | 好友在线状态订阅 | 对照 Nakama `status_follow`、`status_unfollow`、`status_update` 和 `status_presence_event`。双宿主经 MySQL 和 C# SDK 验证快照、状态、在线期限、主动离线、取消关注和断线后重建。关注只授予好友，拉黑和解除好友会移除订阅。通用实时流另行跟踪。[在线协议](../BACKEND.md#好友在线状态订阅) · [MySQL 回归](../../../server/platform/backend/presence_mysql_test.go) |
@@ -62,10 +65,11 @@
 | 运营资源权限及模板 | 对照 Nakama `AddAclTemplate`、`UpdateAclTemplate`、`ListAclTemplates`、`DeleteAclTemplate` 和运营人员权限分配。真实双宿主验证角色上限、读与删分离、同一凭证即时撤权、引用约束和过期修订。React 运营台可配置模板及账号绑定。[权限说明](../OPERATOR_ACCESS.md) · [MySQL 回归](../../../server/platform/backend/operator_acl_mysql_test.go) |
 | 房间生命周期插件 | 对照 Colyseus CL-X01/CL-X02。按房间构造和清理实例，支持依赖顺序、准入、重连及动作登记。测试覆盖多房间隔离、循环或动作冲突、异常清理和原席保留。动作状态仍由玩法模拟计算。[Go 接入](../ROOM_PLUGINS.md) · [房间回归](../../../server/platform/netcode/room_plugins_test.go) |
 | 运营房间检查与只读投影 | 对照 Colyseus CL-X07。双宿主验证同名房间定位、epoch、关房、独立展开权限和宿主失效。展开受截断预算限制，玩法选取字段。农场投影只展示公开地块状态和成熟时间。[检查接口](../ROOM_INSPECTION.md) · [MySQL 回归](../../../server/platform/backend/room_inspection_mysql_test.go) |
+| 查看宿主生效配置 | 对照 Nakama `GetConfig`。以明确的字段报告宿主实际监听、配置来源、网络限制、玩法频率及服务启用。双进程验证节点各自生效值和私有参数排除，真实 MySQL 验证读权限与撤权。[宿主配置](../HOST_CONFIGURATION.md) · [权限回归](../../../server/platform/backend/host_config_mysql_test.go) |
 | 玩家与宿主自定义事件 | 对照 Nakama `Event`、`RegisterEvent` 和玩家事件前后置钩子。真实 MySQL 与 HTTP 验证当前凭证、事件来源、前置拒绝、过载及回调隔离，C# SDK 提供上报入口。交付使用宿主内有界异步队列。[事件协议](../PLATFORM_EVENTS.md) · [回归](../../../server/platform/backend/platform_events_test.go) |
 
 ## 覆盖边界
 
 用两个仓库的固定 Git 对象反查了上述 RPC、实时字段和核心方法。每个入口都对应到明细，登记集合没有漏项或重名。后续更新上游版本时，应重新比较源码和明细中的入口名称，再核对新增行为、调用权限和失败语义。
 
-本轮可以核对已列协议和接口的方法集合。Colyseus 已抽查房间扩展、运营和负载测试等配套包。Nakama 已对照 JavaScript、Lua 和 Go 运行时的公开导出，并逐项核验服务端配置，供应器内部方法仍待核验。Colyseus 其他配套包的剩余导出、外部 `@colyseus/schema` 实现和未初始化的 `better-call` 子模块也留在审核范围。两套参考库各自的商业产品、云服务及插件以能查到的开源实现为准。跨宿主接续活跃战斗帧等 Astra 专项需求在总表保留独立记录。
+本轮可以核对已列协议和接口的方法集合。Colyseus 已抽查房间扩展、运营和负载测试等配套包。Nakama 已对照 JavaScript、Lua 和 Go 运行时的公开导出、服务端配置和固定版本可见的身份及商店适配器。真实商户联调随渠道决定。Colyseus 其他配套包的剩余导出、外部 `@colyseus/schema` 实现和未初始化的 `better-call` 子模块留在审核范围。两套参考库各自的商业产品、云服务及插件以能查到的开源实现为准。跨宿主接续活跃战斗帧等 Astra 专项需求在总表保留独立记录。

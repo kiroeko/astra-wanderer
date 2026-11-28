@@ -25,6 +25,8 @@ type MatchRequest struct {
 	Labels            map[string]string       `json:"labels,omitempty"`
 	NumericProperties NumericProperties       `json:"numeric_properties,omitempty"`
 	NumericFilters    map[string]NumericRange `json:"numeric_filters,omitempty"`
+	StringProperties  map[string]string       `json:"string_properties,omitempty"`
+	StringFilters     map[string][]string     `json:"string_filters,omitempty"`
 }
 
 type NumericRange struct {
@@ -86,17 +88,29 @@ type matchFilter struct {
 	NumericRange
 }
 
+type stringMatchFilter struct {
+	key    string
+	values []string
+}
+
 // Each queue pass reads the declared filters once. The compatibility checks
 // below run for many pairs, including both directions for every selected party.
 type searchParty struct {
 	*matchTicket
-	filters []matchFilter
+	filters       []matchFilter
+	stringFilters []stringMatchFilter
 }
 
 func (p *searchParty) accepts(other *searchParty) bool {
 	for _, filter := range p.filters {
 		value, ok := other.Data.Request.NumericProperties[filter.key]
 		if !ok || filter.Min != nil && value < *filter.Min || filter.Max != nil && value > *filter.Max {
+			return false
+		}
+	}
+	for _, filter := range p.stringFilters {
+		value, exists := other.Data.Request.StringProperties[filter.key]
+		if _, allowed := slices.BinarySearch(filter.values, value); !exists || !allowed {
 			return false
 		}
 	}
@@ -119,6 +133,7 @@ func compatibleGroup(group []*searchParty, other *searchParty) bool {
 func sameMatchRequest(a, b MatchRequest) bool {
 	return a.Mode == b.Mode && a.PartyID == b.PartyID && a.CharacterID == b.CharacterID && a.RoomID == b.RoomID &&
 		a.Region == b.Region && a.MinPlayers == b.MinPlayers && a.MaxLevelGap == b.MaxLevelGap && maps.Equal(a.Labels, b.Labels) &&
+		maps.Equal(a.StringProperties, b.StringProperties) && maps.EqualFunc(a.StringFilters, b.StringFilters, slices.Equal) &&
 		maps.Equal(a.NumericProperties, b.NumericProperties) && maps.EqualFunc(a.NumericFilters, b.NumericFilters, func(left, right NumericRange) bool {
 		return sameBound(left.Min, right.Min) && sameBound(left.Max, right.Max)
 	})
@@ -174,6 +189,9 @@ func (m *Matchmaker) submit(ctx context.Context, user Identity, request MatchReq
 	}
 	if mode.Parent != "" || mode.Persistent && request.RoomID == "" {
 		return MatchStatus{}, ErrForbidden
+	}
+	if err := normalizeMatchStrings(mode, &request); err != nil {
+		return MatchStatus{}, err
 	}
 	if request.MinPlayers == 0 {
 		request.MinPlayers = capacity
@@ -373,7 +391,7 @@ func (s *partySearch) pack(pool []*searchParty, target int, levels matchLevels) 
 	}
 	// FIFO packing with only party sizes visits at most len(pool) candidates.
 	// Reserve a second linear pass plus a small fixed allowance for mutually
-	// incompatible numeric or level constraints before yielding the DB lock.
+	// incompatible property or level constraints before yielding the DB lock.
 	s.probes = 2*len(pool) + 64
 	return s.pick(pool, 0, target-len(s.path[0].Data.Members), target, levels)
 }
@@ -419,19 +437,24 @@ func chooseMatch(tickets []*matchTicket, capacity int, now time.Time) []*matchTi
 	// Cheap impossibility check before scanning any anchor's compatibility.
 	// This superset includes the anchor itself, so it can only overestimate.
 	possibleSizes := uint64(1)
-	filterCount := 0
+	filterCount, stringFilterCount := 0, 0
 	for _, ticket := range tickets {
 		possibleSizes |= possibleSizes << len(ticket.Data.Members)
 		filterCount += len(ticket.Data.Request.NumericFilters)
+		stringFilterCount += len(ticket.Data.Request.StringFilters)
 	}
 	parties := make([]searchParty, len(tickets))
 	filters := make([]matchFilter, 0, filterCount)
+	stringFilters := make([]stringMatchFilter, 0, stringFilterCount)
 	for i, ticket := range tickets {
-		start := len(filters)
+		start, stringStart := len(filters), len(stringFilters)
 		for key, bounds := range ticket.Data.Request.NumericFilters {
 			filters = append(filters, matchFilter{key, bounds})
 		}
-		parties[i] = searchParty{ticket, filters[start:]}
+		for key, values := range ticket.Data.Request.StringFilters {
+			stringFilters = append(stringFilters, stringMatchFilter{key, values})
+		}
+		parties[i] = searchParty{ticket, filters[start:], stringFilters[stringStart:]}
 	}
 	search := partySearch{path: make([]*searchParty, 1, capacity), reachable: make([]uint64, len(tickets)+1)}
 	// The second half is scratch for retrying a constrained search in a different order.

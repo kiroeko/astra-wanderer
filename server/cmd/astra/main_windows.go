@@ -300,11 +300,25 @@ func serve(args []string, logger *slog.Logger) error {
 			}
 		}()
 	}
+	server := &http.Server{
+		ReadHeaderTimeout: 4 * time.Second, ReadTimeout: 8 * time.Second,
+		WriteTimeout: 8 * time.Second, IdleTimeout: time.Minute, MaxHeaderBytes: 16 << 10,
+	}
+	configSource := backend.HostConfigDefaults
+	if settings.source != "" {
+		configSource = backend.HostConfigFile
+	}
 	api, err := backend.NewAPI(store, rooms, backend.APIOptions{
 		AdminOrigin: host.AdminOrigin, Logger: logger,
 		Templates: settings.catalog.Templates,
 		Rewards:   rewards, EffectStats: effects.Stats, PasswordReset: services.resetSender, UDPAuthority: authority, Platforms: services.platforms,
 		OperatorMFA: services.operatorMFA,
+		HostStartup: backend.HostStartupConfig{Source: configSource, FormatVersion: settings.Version,
+			HTTPBind: listener.Addr().(*net.TCPAddr).AddrPort(), UDPBind: netip.AddrPortFrom(udpAddr.Addr(), transport.Port()),
+			TLSEnabled: host.TLSCert != "", ReadHeaderTimeout: server.ReadHeaderTimeout, ReadTimeout: server.ReadTimeout,
+			WriteTimeout: server.WriteTimeout, IdleTimeout: server.IdleTimeout, MaxHeaderBytes: server.MaxHeaderBytes,
+			DrainTimeout: time.Duration(host.Drain), RewardCommitTimeout: time.Duration(host.RewardCommitTimeout),
+			EffectJournalCapacity: host.EffectJournalMaxPending},
 		Collections: []backend.StorageCollection{
 			{Key: "preferences", ClientWritable: true, Indexes: settings.StorageIndexes["preferences"]},
 			{Key: "profile", PublicRead: true, ClientWritable: true, Indexes: settings.StorageIndexes["profile"]},
@@ -317,10 +331,7 @@ func serve(args []string, logger *slog.Logger) error {
 	gameService.Rooms = rooms
 	gameService.RegisterFarmRoutes(api)
 	gameService.RegisterExplorationRoutes(api)
-	server := &http.Server{
-		Handler: api, ReadHeaderTimeout: 4 * time.Second, ReadTimeout: 8 * time.Second,
-		WriteTimeout: 8 * time.Second, IdleTimeout: time.Minute, MaxHeaderBytes: 16 << 10,
-	}
+	server.Handler = api
 	logger.Info("Astra ready", "node", host.Node, "http", host.PublicAPI, "udp", host.PublicUDP)
 	return supervise(logger, server, listener, host.TLSCert, host.TLSKey, network, rooms, api, time.Duration(host.Drain), refreshUDP)
 }

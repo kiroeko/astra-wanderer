@@ -25,6 +25,8 @@ public sealed record BackendMatchOptions(string Region = "", int MinPlayers = 0,
     public IReadOnlyDictionary<string, string>? Labels { get; init; }
     public IReadOnlyDictionary<string, double>? NumericProperties { get; init; }
     public IReadOnlyDictionary<string, BackendNumericRange>? NumericFilters { get; init; }
+    public IReadOnlyDictionary<string, string>? StringProperties { get; init; }
+    public IReadOnlyDictionary<string, string[]>? StringFilters { get; init; }
 }
 
 public sealed partial class BackendClient
@@ -119,6 +121,8 @@ public sealed partial class BackendClient
                 Labels = options?.Labels,
                 NumericProperties = options?.NumericProperties,
                 NumericFilters = options?.NumericFilters,
+                StringProperties = options?.StringProperties,
+                StringFilters = options?.StringFilters,
             }, stop);
 
     public Task<BackendMatch> CurrentMatchAsync(CancellationToken stop = default) =>

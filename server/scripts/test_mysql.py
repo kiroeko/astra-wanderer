@@ -63,6 +63,7 @@ def temporary_mysql(mysql_bin: Path, directory: Path):
         "format_version": 1,
         "host": {"record_directory": "../journals", "cluster_key_env": "ASTRA_TEST_CLUSTER_KEY"},
         "smtp": {"enabled": False}, "steam": {"enabled": False},
+        "matchmaking_string_properties": {"arena": {"role": ["healer", "fighter", "scout"], "locale": []}},
         "modes": {"farm": {"ticks_per_second": 30}},
         "database": {"host": "127.0.0.1", "port": port, "name": "astra_test", "user": "root", "password": password},
     }), encoding="ascii")
@@ -161,14 +162,23 @@ def check_cluster(directory: Path, native: Path, env: dict[str, str], godot: Pat
     operator_password = secrets.token_hex(24)
     subprocess.run([exe, "provision-admin", "-config", config, "-email", operator_email, "-name", "Cluster check"],
                    env=dict(file_env, ASTRA_ADMIN_PASSWORD=operator_password), check=True, timeout=10, creationflags=hidden)
+    worker_config = config.with_name("worker.json")
+    worker_settings = json.loads(config.read_text(encoding="ascii"))
+    worker_settings["host"].pop("cluster_key_env")
+    worker_settings.setdefault("network", {}).update(max_rooms=72)
+    worker_config.write_text(json.dumps(worker_settings), encoding="ascii")
     with game_host(exe, native, directory, dict(file_env, ASTRA_CONFIG=str(config)), "check-lobby") as lobby:
-        with game_host(exe, native, directory, env, "check-arena") as worker:
+        with game_host(exe, native, directory, dict(env, ASTRA_CONFIG=str(worker_config)), "check-arena") as worker:
             subprocess.run(["dotnet", env["ASTRA_CLIENT_TEST_DLL"], "backend", lobby, worker], check=True, timeout=30)
             subprocess.run(["dotnet", env["ASTRA_CLIENT_TEST_DLL"], "exploration", lobby, worker], check=True, timeout=45)
             subprocess.run(["dotnet", env["ASTRA_CLIENT_TEST_DLL"], "live", lobby, worker], check=True, timeout=28)
             check_storage(lobby, worker)
             if godot is not None and not certified:
                 check_godot(godot, lobby, native, env, operator_email, operator_password)
+            check_host_config(lobby, worker, operator_email, operator_password, (
+                str(config), str(worker_config), str(native), env["ASTRA_CLUSTER_KEY"], worker_settings["database"]["password"],
+                worker_settings["database"]["name"],
+            ))
             check_operator_routing(lobby, worker, operator_email, operator_password)
     check_gameplay_rules(exe, native, directory, env)
     check_queue_recovery(exe, native, directory, env)
@@ -437,6 +447,23 @@ def check_godot(executable: Path, origin: str, native: Path, env: dict[str, str]
     if result.returncode != 0 or summary not in result.stdout:
         raise RuntimeError(f"Godot lobby smoke test failed.\n{result.stdout}")
     print(summary)
+
+
+def check_host_config(lobby: str, worker: str, email: str, password: str, secrets_to_exclude: tuple[str, ...]) -> None:
+    token = request(lobby, "/v1/admin/sessions", {"email": email, "password": password})["access_token"]
+    path = "/v1/admin/host/config"
+    for suffix, origin, node, max_rooms in [("", lobby, "check-lobby", 64), ("?node=check-arena", worker, "check-arena", 72)]:
+        report = request(lobby, path + suffix, token=token)
+        farm = next((mode for mode in report["modes"] if mode["key"] == "farm"), None)
+        if (report["source"] != "file" or report["format_version"] != 1 or report["node"]["id"] != node or report["node"]["api"] != origin or
+                report["http"]["bind"] != origin.split("://", 1)[1] or report["udp_bind"] != report["node"]["udp"] or
+                report["network"]["max_rooms"] != max_rooms or not report["features"]["cluster"] or
+                not farm or farm["simulation_hz"] != 30 or not farm["recording"]):
+            raise RuntimeError("the effective host report did not reflect the selected running node")
+        encoded_report = json.dumps(report)
+        if any(secret in encoded_report or json.dumps(secret)[1:-1] in encoded_report for secret in secrets_to_exclude):
+            raise RuntimeError("the host report disclosed private startup configuration")
+    print("Effective startup configuration, remote host overrides and secret exclusion verified.")
 
 
 def check_operator_routing(lobby: str, worker: str, email: str, password: str) -> None:
