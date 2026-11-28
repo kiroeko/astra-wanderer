@@ -422,7 +422,8 @@ static void CheckUdp(string address)
             receipts.Add(receipt.Sequence, receipt.Code);
         foreach (var item in a.Events)
             didHit |= item.Kind == 2 && item.Source == a.ActorId && item.Target == npc && item.Value == 15;
-    });
+    }, detail: () => $"hit={didHit}, RTT={a.RoundTripMilliseconds:F1} ms, tick={a.LatestTick}, " +
+        $"receipts={string.Join(", ", receipts.OrderBy(receipt => receipt.Key))}");
     Check(receipts[buff] == ResultCode.Applied && receipts[attack] == ResultCode.Applied, "Combat did not apply.");
     Check(a.TryRenderRemote(npc, out _), "Remote actor could not be sampled.");
     Check(StateOf(b, b.ActorId).Position.X == 0 && StateOf(b, npc).Health == 50,
@@ -466,13 +467,13 @@ static void CheckUdp(string address)
         b.Update();
     }
 
-    void Until(Func<bool> condition, string name, Action run, int seconds = 10)
+    void Until(Func<bool> condition, string name, Action run, int seconds = 10, Func<string>? detail = null)
     {
         var timer = Stopwatch.StartNew();
         while (!condition())
         {
             if (timer.Elapsed.TotalSeconds > seconds)
-                throw new TimeoutException($"{name}: client A {a.State} {a.Error}, client B {b.State} {b.Error}.");
+                throw new TimeoutException($"{name}: client A {a.State} {a.Error}, client B {b.State} {b.Error}. {detail?.Invoke()}");
             run();
             Thread.Sleep(5);
         }
