@@ -1,11 +1,18 @@
 package backend
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"testing"
 )
+
+func (s *Store) searchStorage(ctx context.Context, collection, owner, viewer string, index StorageIndex, query storageQuery) (storageResults, error) {
+	query.Index = index.Name
+	scope := storageIndexScope{Collection: collection, Owner: owner, Actor: viewer, Viewer: viewer, IncludeSystem: viewer == ""}
+	return queryStorageIndexPage(ctx, s.db, scope, []StorageIndex{index}, query, ErrInvalid)
+}
 
 func TestPostgresStorageIndexBackfillAndUpdates(t *testing.T) {
 	store := testPostgresStore(t)
@@ -43,13 +50,18 @@ func TestPostgresStorageIndexBackfillAndUpdates(t *testing.T) {
 		}
 		return result.Objects
 	}
-	from, to := 1.25, 2.0
-	query := storageQuery{Min: &from, Max: &to}
+	query := storageQuery{Min: json.RawMessage("1.25"), Max: json.RawMessage("2.0")}
 	if rows := search(index, query); len(rows) != 1 || rows[0].Key != first.Key {
 		t.Fatalf("backfill or numeric type check failed: %+v", rows)
 	}
-	if rows := search(index, storageQuery{Value: json.RawMessage(`0`)}); len(rows) != 1 || rows[0].Key != "tiny" {
-		t.Fatalf("subnormal indexed value did not round to zero: %+v", rows)
+	if rows := search(index, storageQuery{Value: json.RawMessage(`0`)}); len(rows) != 0 {
+		t.Fatalf("tiny numeric index value rounded into a false match: %+v", rows)
+	}
+	if rows := search(index, storageQuery{Value: json.RawMessage(`1e-600`)}); len(rows) != 1 || rows[0].Key != "tiny" {
+		t.Fatalf("tiny numeric index value was lost: %+v", rows)
+	}
+	if rows := search(index, storageQuery{Value: json.RawMessage(`1e400`)}); len(rows) != 1 || rows[0].Key != "huge" {
+		t.Fatalf("large numeric index value was lost: %+v", rows)
 	}
 	if rows := search(name, storageQuery{Value: json.RawMessage(`"A"`)}); len(rows) != 1 || rows[0].Key != first.Key {
 		t.Fatalf("case-sensitive string lookup failed: %+v", rows)

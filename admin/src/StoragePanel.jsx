@@ -2,9 +2,9 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Badge, Card, Table } from './OperatorUI.jsx';
 import { StorageCollectionGrants } from './StorageCollectionGrants.jsx';
 import { OperatorStorageImport } from './OperatorStorageImport.jsx';
+import { CollectionSelect, StorageFilters, emptyFilters, searchOptions } from './StorageFilters.jsx';
 
 const base = '/v1/admin/storage';
-const emptyFilters = { collection: '', owner_id: '', key: '', index: '', comparison: '', value: '', min: '', max: '' };
 const readLabels = ['继承集合', '仅账号本人', '仅服务端'];
 const keyPattern = '[A-Za-z0-9_.\\u002d]+';
 const systemOwner = '@system';
@@ -16,78 +16,6 @@ export function formatStorageJSON(text) {
   if (typeof JSON.rawJSON !== 'function') return text;
   return JSON.stringify(JSON.parse(text, (_key, value, context) =>
     typeof value === 'number' ? JSON.rawJSON(context.source) : value), null, 2);
-}
-
-function searchOptions(filters, index) {
-  const { collection } = filters;
-  const owner_id = filters.owner_id.trim();
-  if (!index) return { collection, owner_id, key: filters.key.trim() };
-  const query = { index: index.name };
-  if (filters.comparison === 'exact') {
-    if (index.kind === 'number' && (!filters.value || !Number.isFinite(Number(filters.value)))) {
-      throw new Error('请输入有效的数值。');
-    }
-    query.value = index.kind === 'number' ? Number(filters.value) : filters.value;
-  } else if (filters.comparison === 'range') {
-    for (const bound of ['min', 'max']) {
-      if (filters[bound] !== '') query[bound] = Number(filters[bound]);
-    }
-    if ((!Object.hasOwn(query, 'min') && !Object.hasOwn(query, 'max')) ||
-        [query.min, query.max].some((value) => value !== undefined && !Number.isFinite(value)) ||
-        query.min > query.max) {
-      throw new Error('请输入有效的数值区间。');
-    }
-  }
-  return { collection, owner_id, query };
-}
-
-function CollectionSelect({ value, onChange, collections, required = false }) {
-  return <label>集合<select aria-label="集合" value={value} onChange={(event) => onChange(event.target.value)} required={required}>
-    <option value="">{required ? '选择集合' : '全部集合'}</option>
-    {collections.map(({ key }) => <option key={key} value={key}>{key}</option>)}
-  </select></label>;
-}
-
-function StorageFilters({ filters, change, collections, onSearch, busy, systemAccess }) {
-  const definition = collections.find(({ key }) => key === filters.collection);
-  const indexes = definition?.indexes ?? [];
-  const index = indexes.find(({ name }) => name === filters.index);
-  return <form className="storage-filters" onSubmit={(event) => {
-    event.preventDefault();
-    onSearch(index);
-  }}>
-    <div className="storage-fields">
-      <CollectionSelect value={filters.collection} collections={collections}
-        onChange={(collection) => change({ collection, index: '', comparison: '', value: '', min: '', max: '' })} />
-      <label>拥有者<input value={filters.owner_id} pattern={systemAccess ? `${keyPattern}|@system` : keyPattern} maxLength={64}
-        onChange={(event) => change({ owner_id: event.target.value })} /></label>
-      {indexes.length > 0 && <label>查询方式<select aria-label="查询方式" value={filters.index}
-        onChange={(event) => change({ index: event.target.value, comparison: '', value: '', min: '', max: '' })}>
-        <option value="">按对象键</option>
-        {indexes.map(({ name }) => <option key={name} value={name}>索引 · {name}</option>)}
-      </select></label>}
-      {index ? <label>索引条件<select aria-label="索引条件" value={filters.comparison} onChange={(event) => change({ comparison: event.target.value })}>
-        <option value="">浏览索引</option><option value="exact">精确值</option>
-        {index.kind === 'number' && <option value="range">数值区间</option>}
-      </select></label> : <label>对象键<input value={filters.key} pattern={keyPattern} maxLength={64}
-        onChange={(event) => change({ key: event.target.value })} /></label>}
-      {index && filters.comparison === 'exact' && <label>索引值
-        <input type={index.kind === 'number' ? 'number' : 'text'} step="any" value={filters.value}
-          required={index.kind === 'number'} maxLength={256} onChange={(event) => change({ value: event.target.value })} />
-      </label>}
-      {index && filters.comparison === 'range' && <>
-        <label>下限<input type="number" step="any" value={filters.min} onChange={(event) => change({ min: event.target.value })} /></label>
-        <label>上限<input type="number" step="any" value={filters.max} onChange={(event) => change({ max: event.target.value })} /></label>
-      </>}
-    </div>
-    <div className="button-row"><button className="primary" disabled={busy}>查询存档</button>
-      {definition && <details className="storage-collection"><summary>集合权限与索引</summary>
-        <p>{definition.public_read ? '玩家可公开读取' : '玩家按账号读取'} · {definition.client_writable ? '玩家可写' : '仅服务端可写'}</p>
-        {indexes.map(({ name, path, kind }) =>
-          <p key={name}><span className="mono">{name} · {path}</span> · {kind === 'number' ? '数值' : '字符串'}</p>)}
-      </details>}
-    </div>
-  </form>;
 }
 
 function StorageEditor({ editor, collections, update, onSubmit, cancel, conflicted, policyAccess }) {
@@ -162,7 +90,7 @@ export function StoragePanel({ api, manageGrants, importEnabled, action, refresh
       let result;
       if (options.query) {
         result = await api(`${base}/${encodeURIComponent(options.collection)}/query?${params}`, {
-          method: 'POST', body: { ...options.query, ...(after ? { after } : {}) },
+          method: 'POST', rawBody: options.query(after),
         });
       } else {
         if (options.collection) params.set('collection', options.collection);
@@ -210,9 +138,9 @@ export function StoragePanel({ api, manageGrants, importEnabled, action, refresh
     }
   }
 
-  function runSearch(index) {
+  function runSearch(indexes) {
     try {
-      setSearch(searchOptions(filters, index));
+      setSearch(searchOptions(filters, indexes));
       setSearchError('');
     } catch (error) { setSearchError(error.message); }
   }

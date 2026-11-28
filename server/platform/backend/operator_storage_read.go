@@ -2,6 +2,7 @@ package backend
 
 import (
 	"context"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -199,7 +200,7 @@ func (a *API) registerOperatorStorageReads() {
 	})
 	read("GET /v1/admin/storage/objects", a.operatorStorageList)
 	read("GET /v1/admin/storage/objects/{collection}/{owner}/{key}", a.operatorStorageDetail)
-	read("POST /v1/admin/storage/{collection}/query", a.operatorStorageQuery)
+	a.operatorSession("POST /v1/admin/storage/{collection}/query", a.operatorStorageQuery)
 	a.registerOperatorStorageGrants()
 }
 
@@ -259,7 +260,21 @@ func (a *API) operatorStorageDetail(w http.ResponseWriter, r *http.Request, righ
 	}{storageRecord(object), string(object.Value)}, err)
 }
 
-func (a *API) operatorStorageQuery(w http.ResponseWriter, r *http.Request, rights operatorStorageRights) error {
+func (a *API) operatorStorageQuery(w http.ResponseWriter, r *http.Request, actor Identity) error {
+	ctx, cancel := context.WithTimeout(r.Context(), storageIndexQueryTimeout)
+	defer cancel()
+	tx, err := a.store.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	rights, err := operatorStorageAccess(ctx, tx, actor)
+	if err != nil {
+		return err
+	}
+	if !rights.canOpen() {
+		return ErrForbidden
+	}
 	collection := r.PathValue("collection")
 	if !ValidKey(collection, 48) {
 		return ErrInvalid
@@ -287,31 +302,39 @@ func (a *API) operatorStorageQuery(w http.ResponseWriter, r *http.Request, right
 	if err := ReadJSON(w, r, &query); err != nil {
 		return err
 	}
-	if !ValidKey(query.Index, 48) {
-		return ErrInvalid
-	}
-	if query.After != nil && !rights.canReadOwner(collection, query.After.Owner) {
-		return ErrForbidden
-	}
-	index := StorageIndex{Name: query.Index}
-	err = a.store.db.QueryRowContext(r.Context(), `SELECT value_kind FROM storage_index_definitions
-		WHERE collection_key = $1 AND index_name = $2`, collection, index.Name).Scan(&index.Kind)
-	if IsMissing(err) {
-		return ErrNotFound
-	}
+	indexes, err := queryOperatorStorageIndexes(ctx, tx, collection)
 	if err != nil {
 		return err
 	}
-	page, err := a.store.searchStorageOperatorPage(r.Context(), collection, owner, index, query, rights.canReadSystem())
+	scope := storageIndexScope{Collection: collection, Owner: owner, Actor: actor.ID,
+		Operator: true, IncludeSystem: rights.canReadSystem(), Scoped: !rights.has("storage.read")}
+	page, err := queryStorageIndexPage(ctx, tx, scope, indexes, query, ErrNotFound)
 	if err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
 		return err
 	}
 	objects := make([]operatorStorageRecord, 0, len(page.Objects))
 	for _, object := range page.Objects {
 		objects = append(objects, storageRecord(object))
 	}
-	return Respond(w, struct {
-		Objects []operatorStorageRecord `json:"objects"`
-		Next    *storagePosition        `json:"next,omitempty"`
-	}{Objects: objects, Next: page.Next}, nil)
+	return Respond(w, operatorStoragePage{Objects: objects, Next: page.Next}, nil)
+}
+
+func queryOperatorStorageIndexes(ctx context.Context, db operatorStorageReader, collection string) ([]StorageIndex, error) {
+	rows, err := db.QueryContext(ctx, `SELECT index_name, value_kind FROM storage_index_definitions WHERE collection_key = $1`, collection)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var indexes []StorageIndex
+	for rows.Next() {
+		var index StorageIndex
+		if err := rows.Scan(&index.Name, &index.Kind); err != nil {
+			return nil, err
+		}
+		indexes = append(indexes, index)
+	}
+	return indexes, rows.Err()
 }

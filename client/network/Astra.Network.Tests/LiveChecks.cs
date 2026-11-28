@@ -138,7 +138,17 @@ internal static class LiveChecks
         await observer.DeleteStorageAsync("profile", saved.Key, saved.Revision, stop);
         Require((await owner.SearchStorageAsync("profile", search, "*", stop)).Next is null,
             "Deleted objects remained in a cross-host index.");
-        await Expect("forbidden", () => outsider.SearchStorageAsync("preferences", new("volume", Min: 0), "*", stop));
+        await Expect("forbidden", () => outsider.SearchStorageAsync("preferences", new("volume", Min: JsonSerializer.SerializeToElement(0)), "*", stop));
+        using var preciseRange = JsonDocument.Parse("9007199254740993");
+        using var preciseSave = JsonDocument.Parse("""{"audio":{"volume":9007199254740993}}""");
+        var precise = await owner.WriteStorageAsync("preferences", "precise-volume", preciseSave.RootElement, stop: stop);
+        var filtered = await owner.SearchStorageAsync("preferences", new(
+            All: [new("volume", Min: preciseRange.RootElement)],
+            Any: [new("volume", Value: preciseRange.RootElement), new("volume", Value: JsonSerializer.SerializeToElement(0))],
+            Order: [new("volume", Descending: true)]), stop: stop);
+        Require(filtered.Objects.Length == 1 && filtered.Objects[0].Value.GetProperty("audio").GetProperty("volume").GetRawText() == "9007199254740993",
+            "The compound index query or its exact JSON value did not traverse the SDK.");
+        await owner.DeleteStorageAsync("preferences", precise.Key, precise.Revision, stop);
         await CheckPresence(owner, observer, stop);
         await CheckDirectChatPresence(owner, observer, stop);
         Console.WriteLine("Matchmaking, room and chat updates, storage visibility, presence and channel rosters verified across hosts.");

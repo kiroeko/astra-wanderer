@@ -62,11 +62,12 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 	}
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = current_schema()
 		AND ((table_name = 'storage_objects' AND column_name IN ('read_access', 'server_write_only'))
-		OR (table_name = 'storage_index_definitions' AND column_name = 'object_filter'))`).Scan(&count); err != nil {
+		OR (table_name = 'storage_index_definitions' AND column_name = 'object_filter')
+		OR (table_name = 'storage_index_values' AND column_name = 'number_value' AND data_type = 'numeric'))`).Scan(&count); err != nil {
 		return err
 	}
-	if count != 3 {
-		return errors.New("database is missing current storage object policy or index filter columns")
+	if count != 4 {
+		return errors.New("database is missing current storage object policy or index columns")
 	}
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = current_schema()
 		AND ((table_name = 'hosted_rooms' AND column_name = 'create_request')

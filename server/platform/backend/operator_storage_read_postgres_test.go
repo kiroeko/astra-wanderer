@@ -139,23 +139,21 @@ func TestPostgresOperatorStorageReadsAcrossHosts(t *testing.T) {
 		request(peer, operator, http.MethodGet, objects+filters, "", 400, nil)
 	}
 
-	var result struct {
-		Objects []operatorStorageRecord `json:"objects"`
-		Next    *storagePosition        `json:"next"`
-	}
+	var result operatorStoragePage
 	request(primary, operator, http.MethodPost, indexURL, `{"index":"tag","value":"red","limit":1}`, 200, &result)
 	if len(result.Objects) != 1 || result.Objects[0].Key != "alpha" || result.Objects[0].Policy.Read != StorageReadServer ||
 		result.Objects[0].Value != nil ||
-		result.Next == nil || result.Next.Key != "alpha" || result.Next.Owner != owner.ID {
+		result.Next == "" {
 		t.Fatalf("string query failed on private server-only data: %+v", result)
 	}
 	continued, err := json.Marshal(storageQuery{Index: "tag", Value: json.RawMessage(`"red"`), After: result.Next, Limit: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
-	result.Next = nil
-	request(peer, operator, http.MethodPost, indexURL+"?owner_id="+owner.ID, string(continued), 200, &result)
-	if len(result.Objects) != 1 || result.Objects[0].Key != "beta" || result.Next != nil {
+	request(peer, operator, http.MethodPost, indexURL+"?owner_id="+owner.ID, string(continued), 400, nil)
+	result.Next = ""
+	request(peer, operator, http.MethodPost, indexURL, string(continued), 200, &result)
+	if len(result.Objects) != 1 || result.Objects[0].Key != "beta" || result.Next != "" {
 		t.Fatalf("typed index continuation failed: %+v", result)
 	}
 	request(primary, operator, http.MethodPost, indexURL, `{"index":"level","min":2.5,"max":4}`, 200, &result)

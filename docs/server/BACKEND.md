@@ -381,19 +381,34 @@ go run ./cmd/astra serve -node arena-worker -cluster -http 127.0.0.1:7081 -udp 1
 
 对象的正文是 PostgreSQL `storage_objects.value_data` 的 JSONB 列。同一行还保存归属账号、集合、对象键和修订。角色快照和持久世界分别进入 `characters` 与 `world_states`，钱包余额、道具和资产流水使用各自的关系表。三类数据都由 PostgreSQL 持久化。
 
-集合可声明 `StorageIndex{Name, Path, Kind}`，以点分路径选取嵌套对象字段，`Kind` 取 `number` 或 `string`。新声明在启动事务中回填原有对象，后续写入和索引更新同事务提交，删除对象通过外键清除索引行。索引按严格 JSON 类型取值，跳过缺失字段、null、类型不符及超过 256 个 UTF-8 字节的字符串。字符串按字节精确比较，数值按双精度浮点数比较。字段意义变更时使用新的索引名。同一集群内注册过的定义保留在 PostgreSQL，写入时维护已注册的索引字段。各节点仅提供其启动配置中开放的索引查询。
+集合可声明 `StorageIndex{Name, Path, Kind}`，以点分路径选取嵌套对象字段，`Kind` 取 `number` 或 `string`。新声明在启动事务中回填原有对象，后续写入和索引更新同事务提交，删除对象通过外键清除索引行。索引按严格 JSON 类型取值，跳过缺失字段、JSON null 和类型不符的值。字符串最多 256 个 UTF-8 字节，按字节比较。数字使用 PostgreSQL `NUMERIC` 精确比较，展开为十进制后整数与小数位合计最多 1024 位，超出索引范围的字段在原对象内保留。字段意义变更时使用新的索引名。同一集群内注册过的定义保留在 PostgreSQL，写入时维护已注册的索引字段。各节点按启动配置向玩家公开索引。
 
-`POST /v1/storage/{collection}/query` 接受索引名 `index`、精确值 `value`，或数值端点 `min` 和 `max`。省略条件会列出具备该索引字段的对象。缺省查询本人数据，公开集合可指定 `?owner_id=*` 跨账号查询。按 `owner_id` 和对象键稳定排序，最多返回 64 条。下一页将返回的 `next` 原样传入 `after`。例如查询自己的音量偏好时，向 `/v1/storage/preferences/query` 发送下列内容。
+`POST /v1/storage/{collection}/query` 缺省查询本人数据，公开集合可指定 `?owner_id=*` 跨账号查询。结果始终按集合和对象的读取权限筛选。单字段简写接受索引名 `index`、精确值 `value`，或闭区间的端点 `min`、`max`。省略操作数时筛选有投影值的对象。查询自己的音量偏好时，可向 `/v1/storage/preferences/query` 发送下列内容。
 
 ```json
 {"index":"volume","min":25,"max":75,"limit":20}
 ```
 
+`all` 接受一组必须同时满足的条件。非空的 `any` 要求至少满足其中一项。顶层单字段条件也计入必选项，总共最多八项。每项使用已声明的索引名和同样的操作数，字符串支持精确匹配，数字支持精确匹配和区间。数字使用 JSON 数字，省略或提供 JSON null 表示没有操作数。类型不符、上下限倒置或未向玩家开放索引会返回 400。
+
+`order` 最多引用两个不同的已声明索引，从第一项到第二项依次比较。默认升序，`descending: true` 为降序。排序字段缺席、类型不符或未进入该索引的对象，在对应字段一律排在有值对象后面。合格对象按各排序字段比较，最后以账号 ID 和对象键升序确定并列顺序。可仅指定排序，也可组合使用条件和排序。
+
+```json
+{
+  "all": [{"index":"category","value":"exploration"}],
+  "any": [{"index":"difficulty","min":3},{"index":"featured","value":"yes"}],
+  "order":[{"index":"score","descending":true},{"index":"title"}],
+  "limit":20
+}
+```
+
+响应为 `{"objects":[…],"next":"…"}`，默认每页 32 项，最多 64 项。若有下一页，保持调用账号、集合、拥有者、条件、排序和页大小，原样传回字符串 `next` 作为 `after`。续页根据上页末项的排序值和对象标识定位，可跨宿主。对象在翻页期间变动时，各页读取当时已提交的数据。单页数据库查询有四秒预算。C# SDK 的 `BackendStorageQuery` 提供 `All`、`Any` 和 `Order`，数值操作数用 `JsonElement` 保留原始数字。[跨宿主查询验收](../../server/platform/backend/storage_query_postgres_test.go)
+
 ### 按对象条件进入存档索引
 
 `StorageIndex.Filter` 按对象 JSON 值决定该对象是否进入指定索引。可通过 Go 的 `APIOptions.Collections` 或启动配置的 `storage_indexes` 注册，最多八条条件且全部成立才投影。省略条件时按原字段规则投影。`exists` 接受已经存在的值，包括 JSON `null` 或容器。`eq` 比较字符串、布尔、精确数字或 JSON `null`。`lt`、`lte`、`gt` 和 `gte` 只比较数字。点分路径只访问对象成员，缺席字段或比较的类型不符时不匹配。
 
-PostgreSQL 保存相同索引名的统一定义，新注册时回填已有对象。值更新后，对象可在同一事务进入或退出索引。批写、账户导入和运营写入使用同一路径，对象读取权限仍按集合和对象生效。筛选判断保持十进制精度，被投影为 `number` 的索引字段仍按原双精度接口查询。变更已登记规则时使用新索引名。[启动配置示例](CONFIGURATION.md#匹配与存档) · [跨宿主和回滚验收](../../server/platform/backend/storage_index_filters_postgres_test.go)
+PostgreSQL 保存相同索引名的统一定义，新注册时回填已有对象。值更新后，对象可在同一事务进入或退出索引。批写、账户导入和运营写入使用同一路径，对象读取权限仍按集合和对象生效。索引的进入条件与查询端的数字比较均保留十进制精度。变更已登记规则时使用新索引名。[启动配置示例](CONFIGURATION.md#匹配与存档) · [跨宿主和回滚验收](../../server/platform/backend/storage_index_filters_postgres_test.go)
 
 ## 公会、赛事和配置发布
 

@@ -3,11 +3,22 @@ using System.Text.Json;
 namespace Astra.Network;
 
 public sealed record BackendStorageObject(string Collection, string OwnerId, string Key, uint FormatVersion, string Revision, JsonElement Value);
-public sealed record BackendStoragePosition(string OwnerId, string Key);
-public sealed record BackendStorageResults(BackendStorageObject[] Objects, BackendStoragePosition? Next);
+public sealed record BackendStorageResults(BackendStorageObject[] Objects, string? Next);
 public sealed record BackendStoragePage(BackendStorageObject[] Objects, string? NextKey);
-public sealed record BackendStorageQuery(string Index, JsonElement? Value = null, double? Min = null, double? Max = null,
-    int Limit = 32, BackendStoragePosition? After = null);
+/// <summary>Matches an indexed scalar exactly, by an inclusive numeric range, or by presence when operands are omitted.</summary>
+public sealed record BackendStorageCondition(string Index, JsonElement? Value = null, JsonElement? Min = null, JsonElement? Max = null);
+
+/// <summary>Sorts on a declared index. Objects without a projected value sort last.</summary>
+public sealed record BackendStorageOrder(string Index, bool Descending = false);
+
+/// <summary>
+/// Requires all conditions in <paramref name="All"/> and, when supplied, at least one in <paramref name="Any"/>.
+/// The optional <paramref name="Index"/> and its operands add a required condition.
+/// Pass the opaque <see cref="BackendStorageResults.Next"/> as <paramref name="After"/> with the same scope and query.
+/// </summary>
+public sealed record BackendStorageQuery(string Index = "", JsonElement? Value = null, JsonElement? Min = null, JsonElement? Max = null,
+    int Limit = 32, string? After = null, BackendStorageCondition[]? All = null, BackendStorageCondition[]? Any = null,
+    BackendStorageOrder[]? Order = null);
 
 public sealed partial class BackendClient
 {

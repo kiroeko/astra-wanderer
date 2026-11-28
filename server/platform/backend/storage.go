@@ -48,10 +48,15 @@ const SystemStorageOwner = "@system"
 const objectColumns = `collection_key, owner_id, object_key, format_version, revision, value_data, read_access, server_write_only`
 
 func scanObject(row rowScanner) (StorageObject, error) {
+	return scanObjectWithColumns(row)
+}
+
+func scanObjectWithColumns(row rowScanner, extra ...any) (StorageObject, error) {
 	var object StorageObject
 	var value []byte
-	err := row.Scan(&object.Collection, &object.Owner, &object.Key, &object.FormatVersion, &object.Revision, &value,
-		&object.Policy.Read, &object.Policy.ServerWriteOnly)
+	columns := append([]any{&object.Collection, &object.Owner, &object.Key, &object.FormatVersion, &object.Revision, &value,
+		&object.Policy.Read, &object.Policy.ServerWriteOnly}, extra...)
+	err := row.Scan(columns...)
 	if IsMissing(err) {
 		return StorageObject{}, ErrNotFound
 	}

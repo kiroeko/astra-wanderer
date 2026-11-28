@@ -7,7 +7,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"net/http"
 	"slices"
 	"strconv"
 	"strings"
@@ -112,6 +111,10 @@ func validStorageIndexFilterOperand(op string, operand json.RawMessage) bool {
 }
 
 func validStorageIndexFilterNumber(value []byte) bool {
+	return validStorageDecimalWidth(value, maxStorageIndexFilterNumberDigits)
+}
+
+func validStorageDecimalWidth(value []byte, digits int) bool {
 	// JSONB stores normalized decimals. Bound the expanded width before
 	// accepting exponent notation as durable configuration.
 	value = bytes.TrimPrefix(value, []byte("-"))
@@ -119,13 +122,13 @@ func validStorageIndexFilterNumber(value []byte) bool {
 	if exponent := bytes.IndexAny(value, "eE"); exponent >= 0 {
 		var err error
 		power, err = strconv.Atoi(string(value[exponent+1:]))
-		if err != nil || power < -maxStorageIndexFilterNumberDigits || power > maxStorageIndexFilterNumberDigits {
+		if err != nil || power < -digits || power > digits {
 			return false
 		}
 		value = value[:exponent]
 	}
 	whole, fraction, _ := bytes.Cut(value, []byte("."))
-	return max(1, len(whole)+power)+max(0, len(fraction)-power) <= maxStorageIndexFilterNumberDigits
+	return max(1, len(whole)+power)+max(0, len(fraction)-power) <= digits
 }
 
 func canonicalStorageIndexFilters(filters []StorageIndexFilter) ([]byte, error) {
@@ -241,8 +244,8 @@ const storageIndexFilterMatches = `(d.object_filter = '[]'::jsonb OR NOT EXISTS 
 ))`
 
 func projectStorageIndex(ctx context.Context, tx *sql.Tx, predicate string, args ...any) error {
-	// JSONB can store numbers beyond the range of the existing double index.
-	// Preserve the document and index only values representable by that index.
+	// The full document retains PostgreSQL JSONB precision. Project only
+	// bounded scalars so these values also fit our B-tree keys and cursors.
 	_, err := tx.ExecContext(ctx, `WITH fields AS (
 		SELECT o.collection_key, d.index_name, o.owner_id, o.object_key, d.value_kind,
 			jsonb_path_query_first(o.value_data, ('strict ' || d.json_path)::jsonpath, '{}'::jsonb, true) AS field_value
@@ -253,148 +256,14 @@ func projectStorageIndex(ctx context.Context, tx *sql.Tx, predicate string, args
 			CASE WHEN value_kind = 'string' AND jsonb_typeof(field_value) = 'string'
 			     THEN convert_to(field_value #>> '{}', 'UTF8') END AS text_value,
 			CASE WHEN value_kind = 'number' AND jsonb_typeof(field_value) = 'number'
-			     THEN (field_value #>> '{}')::numeric END AS numeric_value
+			     THEN trim_scale((field_value #>> '{}')::numeric) END AS numeric_value
 		FROM fields
 	)
 	INSERT INTO storage_index_values (collection_key, index_name, owner_id, object_key, text_value, number_value)
-		SELECT collection_key, index_name, owner_id, object_key, text_value,
-			CASE WHEN abs(numeric_value) BETWEEN 2.5e-324 AND 1.7976931348623157e308 THEN numeric_value::double precision
-			     WHEN abs(numeric_value) < 2.5e-324 THEN 0 END
+		SELECT collection_key, index_name, owner_id, object_key, text_value, numeric_value
 		FROM scalar
-		WHERE octet_length(text_value) <= 256 OR abs(numeric_value) <= 1.7976931348623157e308`, args...)
+		WHERE octet_length(text_value) <= 256 OR (
+			abs(numeric_value) < 1e1024 AND scale(numeric_value) < 1024
+			AND length(translate(numeric_value::text, '.-', '')) <= 1024)`, args...)
 	return err
-}
-
-type storagePosition struct {
-	Owner string `json:"owner_id"`
-	Key   string `json:"key"`
-}
-
-type storageQuery struct {
-	Index string           `json:"index"`
-	Value json.RawMessage  `json:"value,omitempty"`
-	Min   *float64         `json:"min,omitempty"`
-	Max   *float64         `json:"max,omitempty"`
-	Limit int              `json:"limit,omitempty"`
-	After *storagePosition `json:"after,omitempty"`
-}
-
-type storageResults struct {
-	Objects []StorageObject  `json:"objects"`
-	Next    *storagePosition `json:"next,omitempty"`
-}
-
-func (a *API) queryStorage(w http.ResponseWriter, r *http.Request, user Identity) error {
-	collection, owner, err := a.storageScope(r, user)
-	if err != nil {
-		return err
-	}
-	var query storageQuery
-	if err := ReadJSON(w, r, &query); err != nil {
-		return err
-	}
-	for _, index := range collection.Indexes {
-		if query.Index == index.Name {
-			page, err := a.store.searchStorage(r.Context(), collection.Key, owner, user.ID, index, query)
-			return Respond(w, page, err)
-		}
-	}
-	return ErrInvalid
-}
-
-func (s *Store) searchStorage(ctx context.Context, collection, owner, viewer string, index StorageIndex, query storageQuery) (storageResults, error) {
-	return s.searchStoragePage(ctx, collection, owner, viewer, index, query, true, viewer == "")
-}
-
-func (s *Store) searchStorageOperatorPage(ctx context.Context, collection, owner string, index StorageIndex, query storageQuery,
-	includeSystem bool,
-) (storageResults, error) {
-	return s.searchStoragePage(ctx, collection, owner, "", index, query, false, includeSystem)
-}
-
-func (s *Store) searchStoragePage(ctx context.Context, collection, owner, viewer string, index StorageIndex, query storageQuery,
-	includeValues, includeSystem bool,
-) (storageResults, error) {
-	var result storageResults
-	if query.Limit == 0 {
-		query.Limit = 32
-	}
-	if query.Limit < 1 || query.Limit > 64 {
-		return result, ErrInvalid
-	}
-	filter := "i.collection_key = $2 AND i.index_name = $3 AND " + storageVisible
-	args := []any{viewer, collection, index.Name}
-	bind := func(value any) string {
-		args = append(args, value)
-		return fmt.Sprintf("$%d", len(args))
-	}
-	if owner != "*" {
-		filter += " AND i.owner_id = " + bind(owner)
-	}
-	if !includeSystem && viewer == "" {
-		filter += " AND i.owner_id <> " + bind(SystemStorageOwner)
-	}
-	exact := len(query.Value) != 0 && !bytes.Equal(bytes.TrimSpace(query.Value), []byte("null"))
-	if exact {
-		if query.Min != nil || query.Max != nil {
-			return result, ErrInvalid
-		}
-		if index.Kind == "string" {
-			var value string
-			if err := json.Unmarshal(query.Value, &value); err != nil || len(value) > 256 {
-				return result, ErrInvalid
-			}
-			filter += " AND i.text_value = " + bind([]byte(value))
-		} else {
-			var value float64
-			if err := json.Unmarshal(query.Value, &value); err != nil || !finite(value) {
-				return result, ErrInvalid
-			}
-			filter += " AND i.number_value = " + bind(value)
-		}
-	} else if query.Min != nil || query.Max != nil {
-		if index.Kind != "number" || !(NumericRange{Min: query.Min, Max: query.Max}).valid() {
-			return result, ErrInvalid
-		}
-		if query.Min != nil {
-			filter += " AND i.number_value >= " + bind(*query.Min)
-		}
-		if query.Max != nil {
-			filter += " AND i.number_value <= " + bind(*query.Max)
-		}
-	}
-	if after := query.After; after != nil {
-		if !validStorageOwner(after.Owner) || after.Owner == SystemStorageOwner && !includeSystem ||
-			!ValidKey(after.Key, 64) || owner != "*" && owner != after.Owner {
-			return result, ErrInvalid
-		}
-		filter += " AND (i.owner_id, i.object_key) > (" + bind(after.Owner) + ", " + bind(after.Key) + ")"
-	}
-	limit := bind(query.Limit + 1)
-	valueColumn := "o.value_data"
-	if !includeValues {
-		valueColumn = "NULL"
-	}
-	rows, err := s.db.QueryContext(ctx, `SELECT o.collection_key, o.owner_id, o.object_key, o.format_version, o.revision, `+valueColumn+`,
-		o.read_access, o.server_write_only
-		FROM storage_index_values i JOIN storage_objects o USING (collection_key, owner_id, object_key)
-		WHERE `+filter+" ORDER BY i.owner_id, i.object_key LIMIT "+limit, args...)
-	if err != nil {
-		return result, err
-	}
-	defer rows.Close()
-	result.Objects = make([]StorageObject, 0, query.Limit)
-	for rows.Next() {
-		if len(result.Objects) == query.Limit {
-			last := result.Objects[len(result.Objects)-1]
-			result.Next = &storagePosition{Owner: last.Owner, Key: last.Key}
-			break
-		}
-		object, err := scanObject(rows)
-		if err != nil {
-			return result, err
-		}
-		result.Objects = append(result.Objects, object)
-	}
-	return result, rows.Err()
 }

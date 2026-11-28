@@ -214,6 +214,11 @@ tr.selected td { background: #f1f5ff; }
 .storage-filters, .storage-editor { display: grid; gap: .8rem; min-width: 0; }
 .storage-filters { padding: .1rem 1.1rem 1rem; }
 .storage-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); align-items: end; gap: .75rem; }
+.storage-query-builder { display: grid; gap: .75rem; }
+.storage-query-builder fieldset { display: grid; justify-items: start; gap: .65rem; min-width: 0; margin: 0; border: 1px solid var(--border); border-radius: 7px; }
+.storage-query-builder legend { padding-inline: .35rem; }
+.storage-query-builder p { margin: 0; color: var(--muted); font-size: .875rem; }
+.storage-query-builder .storage-fields { width: 100%; }
 .storage-collection { color: var(--muted); font-size: .875rem; overflow-wrap: anywhere; }
 .storage-collection summary { cursor: pointer; color: var(--accent); }
 .storage-collection p { margin-top: .35rem; }

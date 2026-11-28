@@ -118,12 +118,12 @@ func TestPostgresStorageObjectPolicy(t *testing.T) {
 	page(request(visitor, http.MethodPost, path+"/query"+byOwner, `{"index":"tag","value":"one"}`), "a", "b")
 	page(request(owner, http.MethodPost, path+"/query?owner_id=*", `{"index":"tag"}`), "a", "b", "c")
 	first := page(request(visitor, http.MethodPost, path+"/query?owner_id=*", `{"index":"tag","limit":1}`), "a")
-	if first.Next == nil {
+	if first.Next == "" {
 		t.Fatal("query omitted the next result")
 	}
 	query, _ := json.Marshal(storageQuery{Index: "tag", Limit: 1, After: first.Next})
 	last := page(request(visitor, http.MethodPost, path+"/query?owner_id=*", string(query)), "b")
-	if last.Next != nil {
+	if last.Next != "" {
 		t.Fatal("hidden index rows made the query advertise another page")
 	}
 

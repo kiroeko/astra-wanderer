@@ -281,7 +281,7 @@ CREATE TABLE storage_index_values (
     owner_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(owner_id) = char_length(owner_id)),
     object_key VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(object_key) = char_length(object_key)),
     text_value BYTEA NULL CHECK (octet_length(text_value) <= 256),
-    number_value DOUBLE PRECISION NULL,
+    number_value NUMERIC NULL,
     PRIMARY KEY (collection_key, index_name, owner_id, object_key),
     FOREIGN KEY (collection_key, index_name) REFERENCES storage_index_definitions(collection_key, index_name) ON DELETE CASCADE,
     FOREIGN KEY (collection_key, owner_id, object_key) REFERENCES storage_objects(collection_key, owner_id, object_key) ON DELETE CASCADE

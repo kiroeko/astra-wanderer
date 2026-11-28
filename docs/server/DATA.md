@@ -97,20 +97,20 @@ PostgreSQL 的 `save_version` 和 HTTP 的 `revision` 是同一个并发修订�
 
 ### 运营存档管理
 
-运营台「存档」支持按集合、账号 ID、对象键跨账号查找。列表和索引命中提供对象标识、修订及策略，点进详情可复制数据库中的 JSON 文本。页面用原始文本编辑和提交，保留超出 JavaScript 安全整数范围的数字。索引面板读已提交的集合定义，可执行精确值和数值范围查询。数值索引沿用双精度投影。
+运营台「存档」支持按集合、账号 ID、对象键跨账号查找。列表和索引命中提供对象标识、修订及策略，点进详情可复制数据库中的 JSON 文本。页面用原始文本编辑和提交，保留超出 JavaScript 安全整数范围的数字。选择集合后，可对已提交的索引定义执行单字段查询，或使用「组合筛选与排序」添加必选和备选条件、指定首要和次要排序字段。数值查询保留输入的十进制精度。
 
 | 路径 | 权限与行为 |
 | --- | --- |
 | `GET /v1/admin/storage/collections` | 列出获准查看的注册集合、操作能力、玩家权限与已提交索引。 |
 | `GET /v1/admin/storage/objects` | 可组合使用 `collection`、`owner_id`、`key` 三个精确过滤条件，用响应的 `next` 作为下一页的 `after`。每页默认 32，最多 64。游标绑定筛选条件。 |
 | `GET /v1/admin/storage/objects/{collection}/{owner}/{key}` | 精确读取有权访问的对象、修订、策略和 `value_json`。 |
-| `POST /v1/admin/storage/{collection}/query` | 可用 `owner_id` 约束归属，请求沿用存档索引的 `index`、`value` 或 `min`、`max`，以及 `after`。 |
+| `POST /v1/admin/storage/{collection}/query` | 可用 `owner_id` 约束归属，省略时查所有获准查看的拥有者。请求沿用玩家接口的索引条件、组合筛选、排序与分页结构，查询使用数据库中已提交的集合索引。未声明索引返回 404。 |
 | `PUT /v1/admin/storage/objects/{collection}/{owner}/{key}` | 提供 `revision`、JSON 对象 `value` 与 `reason`。持有 `storage.write` 时可选 `policy`，明确传空修订时仅创建。 |
 | `DELETE /v1/admin/storage/objects/{collection}/{owner}/{key}` | `storage.delete`。提交对象当前的 `revision` 和 `reason`，删除成功时返回 204。 |
 
 全局权限使用 `storage.read`、`storage.write` 和 `storage.delete`。带 `storage.moderate` 且获得集合授权的运营人员可查找该集合内的玩家对象，并按当前修订更新现有对象的值。创建、删除和修改策略使用全局写删权限。系统对象由具备全局存档权限的管理员处理。策略 `policy.read_access` 取 0（继承集合）、1（仅玩家所有者可读）或 2（仅服务端可读），`server_write_only` 控制玩家写入。更新时省略 `policy` 会保留原策略。
 
-具备 `storage.grants` 的管理员，可在存档页管理较低权限运营账号的集合授权，也可调用 `GET /v1/admin/storage/grants/{account}` 或对 `/{collection}` 执行 `PUT` 和 `DELETE`。写入需要原因和 `Idempotency-Key`。授权覆盖目录、详情、索引、单项更新和批量导入。撤权跨宿主生效，原成功请求的重试也重新校验当前权限。[权限回归](../../server/platform/backend/operator_storage_scope_postgres_test.go)
+具备 `storage.grants` 的管理员，可在存档页管理较低权限运营账号的集合授权，也可调用 `GET /v1/admin/storage/grants/{account}` 或对 `/{collection}` 执行 `PUT` 和 `DELETE`。写入需要原因和 `Idempotency-Key`。授权覆盖目录、详情、索引、单项更新和批量导入。撤权跨宿主生效，原成功请求的重试也重新校验当前权限。索引续页按当前场景重新读取集合授权，游标绑定操作者、所有者筛选、有效权限范围和完整查询。[存档索引协议](BACKEND.md#通用存档集合) · [权限回归](../../server/platform/backend/operator_storage_scope_postgres_test.go)
 
 写删都需要 `Idempotency-Key`。同一操作者复用原请求可查回原结果。原因须有 1 至 160 个字符，成功审计记录对象标识、原因及修订。操作收据记录请求摘要和结果修订。对象、索引、审计和收据一并提交。过期修订返回 409，运营台可重新载入最新对象后再核对及提交。[双宿主验收](../../server/scripts/postgres_operator_storage.py)
 
