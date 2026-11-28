@@ -81,20 +81,35 @@ func validMatchNumbers(mode Mode, request MatchRequest) bool {
 	return true
 }
 
-func acceptsNumbers(filters map[string]NumericRange, properties map[string]float64) bool {
-	for key, bounds := range filters {
-		value, ok := properties[key]
-		if !ok || bounds.Min != nil && value < *bounds.Min || bounds.Max != nil && value > *bounds.Max {
+type matchFilter struct {
+	key string
+	NumericRange
+}
+
+// Each queue pass reads the declared filters once. The compatibility checks
+// below run for many pairs, including both directions for every selected party.
+type searchParty struct {
+	*matchTicket
+	filters []matchFilter
+}
+
+func (p *searchParty) accepts(other *searchParty) bool {
+	for _, filter := range p.filters {
+		value, ok := other.Data.Request.NumericProperties[filter.key]
+		if !ok || filter.Min != nil && value < *filter.Min || filter.Max != nil && value > *filter.Max {
 			return false
 		}
 	}
 	return true
 }
 
-func compatibleNumbers(group []*matchTicket, other MatchRequest) bool {
-	for _, ticket := range group {
-		member := ticket.Data.Request
-		if !acceptsNumbers(member.NumericFilters, other.NumericProperties) || !acceptsNumbers(other.NumericFilters, member.NumericProperties) {
+func (p *searchParty) compatible(other *searchParty) bool {
+	return p.accepts(other) && other.accepts(p)
+}
+
+func compatibleGroup(group []*searchParty, other *searchParty) bool {
+	for _, member := range group {
+		if !member.compatible(other) {
 			return false
 		}
 	}
@@ -331,37 +346,157 @@ func (m *Matchmaker) fill(ctx context.Context, mode string, capacity int, now ti
 	return m.assign(ctx, chosen, capacity)
 }
 
+type matchLevels struct {
+	low, high, gap int
+}
+
+func (l matchLevels) add(data *matchData) (matchLevels, bool) {
+	l.low = min(l.low, data.LowLevel)
+	l.high = max(l.high, data.HighLevel)
+	gap := data.Request.MaxLevelGap
+	if gap > 0 && (l.gap == 0 || gap < l.gap) {
+		l.gap = gap
+	}
+	return l, l.gap == 0 || l.high-l.low <= l.gap
+}
+
+type partySearch struct {
+	path      []*searchParty
+	reachable []uint64
+	probes    int
+}
+
+// With an anchor already occupying at least one of at most 64 seats, all
+// remaining seat counts fit in a 64-bit subset-sum mask. Bit k of suffix i
+// says whether the parties from i onward could supply exactly k more seats.
+func (s *partySearch) pack(pool []*searchParty, target int, levels matchLevels) bool {
+	s.reachable[len(pool)] = 1
+	for i := len(pool) - 1; i >= 0; i-- {
+		mask := s.reachable[i+1]
+		if pool[i].Data.Request.MinPlayers <= target {
+			mask |= mask << len(pool[i].Data.Members)
+		}
+		s.reachable[i] = mask
+	}
+	// FIFO packing with only party sizes visits at most len(pool) candidates.
+	// Reserve a second linear pass plus a small fixed allowance for mutually
+	// incompatible numeric or level constraints before yielding the DB lock.
+	s.probes = 2*len(pool) + 64
+	return s.pick(pool, 0, target-len(s.path[0].Data.Members), target, levels)
+}
+
+func (s *partySearch) pick(pool []*searchParty, start, seats, target int, levels matchLevels) bool {
+	if seats == 0 {
+		return true
+	}
+	for i := start; i < len(pool) && s.probes > 0 && s.reachable[i]&(uint64(1)<<seats) != 0; i++ {
+		s.probes--
+		t := pool[i]
+		left := seats - len(t.Data.Members)
+		if left < 0 || t.Data.Request.MinPlayers > target || s.reachable[i+1]&(uint64(1)<<left) == 0 {
+			continue
+		}
+		next, ok := levels.add(&t.Data)
+		// Every party in the pool has already passed the anchor's filters.
+		if !ok || !compatibleGroup(s.path[1:], t) {
+			continue
+		}
+		s.path = append(s.path, t)
+		if s.pick(pool, i+1, left, target, next) {
+			return true
+		}
+		s.path = s.path[:len(s.path)-1]
+	}
+	return false
+}
+
+func (s *partySearch) tickets() []*matchTicket {
+	result := make([]*matchTicket, len(s.path))
+	for i, party := range s.path {
+		result[i] = party.matchTicket
+	}
+	return result
+}
+
 func chooseMatch(tickets []*matchTicket, capacity int, now time.Time) []*matchTicket {
 	const fillWait = 8 * time.Second
-	for first, anchor := range tickets {
-		count := len(anchor.Data.Members)
-		chosen := []*matchTicket{anchor}
-		low, high := anchor.Data.LowLevel, anchor.Data.HighLevel
-		gap, minimum := anchor.Data.Request.MaxLevelGap, anchor.Data.Request.MinPlayers
-		for _, candidate := range tickets[first+1:] {
-			if count == capacity {
-				break
-			}
-			data := candidate.Data
-			if data.Request.Region != anchor.Data.Request.Region || !maps.Equal(data.Request.Labels, anchor.Data.Request.Labels) ||
-				count+len(data.Members) > capacity || !compatibleNumbers(chosen, data.Request) {
-				continue
-			}
-			newLow, newHigh := min(low, data.LowLevel), max(high, data.HighLevel)
-			newGap := data.Request.MaxLevelGap
-			if gap > 0 && (newGap == 0 || gap < newGap) {
-				newGap = gap
-			}
-			if newGap > 0 && newHigh-newLow > newGap {
-				continue
-			}
-			chosen = append(chosen, candidate)
-			count += len(data.Members)
-			low, high, gap = newLow, newHigh, newGap
-			minimum = max(minimum, data.Request.MinPlayers)
+	if len(tickets) == 0 {
+		return nil
+	}
+	// Cheap impossibility check before scanning any anchor's compatibility.
+	// This superset includes the anchor itself, so it can only overestimate.
+	possibleSizes := uint64(1)
+	filterCount := 0
+	for _, ticket := range tickets {
+		possibleSizes |= possibleSizes << len(ticket.Data.Members)
+		filterCount += len(ticket.Data.Request.NumericFilters)
+	}
+	parties := make([]searchParty, len(tickets))
+	filters := make([]matchFilter, 0, filterCount)
+	for i, ticket := range tickets {
+		start := len(filters)
+		for key, bounds := range ticket.Data.Request.NumericFilters {
+			filters = append(filters, matchFilter{key, bounds})
 		}
-		if count == capacity || count >= minimum && now.Sub(anchor.Created) >= fillWait {
-			return chosen
+		parties[i] = searchParty{ticket, filters[start:]}
+	}
+	search := partySearch{path: make([]*searchParty, 1, capacity), reachable: make([]uint64, len(tickets)+1)}
+	// The second half is scratch for retrying a constrained search in a different order.
+	pool := make([]*searchParty, 0, len(tickets)*2)
+	for first := range parties {
+		anchor := &parties[first]
+		data := &anchor.Data
+		count := len(data.Members)
+		if count > capacity || data.Request.MinPlayers > capacity {
+			continue // persisted under an earlier room capacity
+		}
+		if count == capacity {
+			return []*matchTicket{anchor.matchTicket}
+		}
+		minimum := capacity
+		age := now.Sub(anchor.Created)
+		if age >= fillWait {
+			minimum = max(count, data.Request.MinPlayers)
+		}
+		if minimum == capacity && possibleSizes&(uint64(1)<<(capacity-count)) == 0 {
+			continue
+		}
+		search.path[0] = anchor
+		levels := matchLevels{data.LowLevel, data.HighLevel, data.Request.MaxLevelGap}
+		pool = pool[:0]
+		total := count
+		for j := first + 1; j < len(parties); j++ {
+			candidate := &parties[j]
+			other := &candidate.Data
+			if count+len(other.Members) > capacity || other.Request.MinPlayers > capacity ||
+				other.Request.Region != data.Request.Region {
+				continue
+			}
+			if len(data.Request.Labels) != len(other.Request.Labels) || len(data.Request.Labels) > 0 && !maps.Equal(data.Request.Labels, other.Request.Labels) {
+				continue
+			}
+			if _, ok := levels.add(other); !ok || !anchor.compatible(candidate) {
+				continue
+			}
+			pool = append(pool, candidate)
+			total += len(other.Members)
+		}
+
+		for target := min(total, capacity); target >= minimum; target-- {
+			if search.pack(pool, target, levels) {
+				return search.tickets()
+			}
+			if search.probes == 0 && len(pool) > 1 && age >= time.Second {
+				// Keep the oldest anchor. A static queue gets a new secondary
+				// search order on later sweeps rather than repeating a cutoff.
+				offset := int(age/time.Second) % len(pool)
+				if offset > 0 {
+					rotated := append(pool, pool[:offset]...)[offset:]
+					if search.pack(rotated, target, levels) {
+						return search.tickets()
+					}
+				}
+			}
 		}
 	}
 	return nil

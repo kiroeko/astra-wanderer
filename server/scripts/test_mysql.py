@@ -299,6 +299,50 @@ def check_gameplay_rules(exe: Path, native: Path, directory: Path, env: dict[str
         subprocess.run(["dotnet", env["ASTRA_CLIENT_TEST_DLL"], "gameplay-config", origin], check=True, timeout=20)
 
 
+def check_expedition_soak(directory: Path, native: Path, env: dict[str, str], seconds: int) -> None:
+    exe = directory / "expedition-soak.exe"
+    subprocess.run(["go", "build", "-o", exe, "./cmd/astra"], cwd=SERVER, env=env, check=True, timeout=60)
+    config = directory / "soak.json"
+    # A 50 HP guard must survive long enough for all eight players to contribute.
+    config.write_text(json.dumps({"format_version": 1, "smtp": {"enabled": False}, "steam": {"enabled": False},
+        "gameplay": {"character_templates": [{"key": "vanguard", "name": "Soak vanguard", "initial": {
+            "level": 1, "attributes": {"max_health": 8000, "move_units_per_tick": 80,
+                                       "attack_damage": 1, "attack_range": 1000}}}]}}), encoding="utf-8")
+    env = dict(env, ASTRA_CONFIG=str(config), ASTRA_CLUSTER_KEY=secrets.token_hex(32))
+    subprocess.run([exe, "migrate"], env=env, check=True, timeout=20)
+    email = "soak-operator@example.test"
+    password = secrets.token_hex(24)
+    subprocess.run([exe, "provision-admin", "-email", email, "-name", "Soak observer"],
+                   env=dict(env, ASTRA_ADMIN_PASSWORD=password), check=True, timeout=10)
+    with game_host(exe, native, directory, env, "soak-entry") as entrance:
+        with game_host(exe, native, directory, env, "soak-world") as peer:
+            subprocess.run(["dotnet", env["ASTRA_CLIENT_TEST_DLL"], "expedition-soak", entrance, peer, str(seconds)],
+                           check=True, timeout=seconds + 120)
+            token = request(entrance, "/v1/admin/sessions", {"email": email, "password": password})["access_token"]
+            for node in ("soak-entry", "soak-world"):
+                req = Request(f"{entrance}/metrics?node={node}", headers={"Authorization": f"Bearer {token}"})
+                histogram = {}
+                with urlopen(req, timeout=5) as response:
+                    for line in response.read().decode().splitlines():
+                        if line.startswith("astra_room_tick_duration_seconds_"):
+                            key, value = line.split()
+                            histogram[key.removeprefix("astra_room_tick_duration_seconds_")] = float(value)
+                count = int(histogram["count"])
+                if count:
+                    buckets = sorted((float(key.split('"')[1]) * 1000, total) for key, total in histogram.items()
+                                     if key.startswith("bucket{"))
+                    p95 = next(upper for upper, total in buckets if total >= count * 0.95)
+                    p99 = next(upper for upper, total in buckets if total >= count * 0.99)
+                    print(f"{node} server tick duration (all rooms, includes portal room): {count} samples, "
+                          f"mean={1000*histogram['sum']/count:.3f} ms, p95<={p95:g} ms, p99<={p99:g} ms (bucket upper bounds).")
+                dashboard = request(entrance, f"/v1/admin/dashboard?node={node}", token=token)
+                for room in dashboard["rooms"]:
+                    stats = room["metrics"]
+                    print(f"{node} {room['mode']}: ticks={stats['tick']}, peak={stats['peak_step_ms']:.2f} ms, "
+                          f"over-budget={stats['slow_steps']}, dropped inputs={stats['dropped_inputs']}, "
+                          f"view samples={stats['view_samples']}, view fallbacks={stats['view_fallbacks']}.")
+
+
 def check_https_credentials(exe: Path, native: Path, directory: Path, env: dict[str, str], authority: Path, openssl: Path) -> None:
     certificate, key = directory / "tls-cert.pem", directory / "tls-key.pem"
     subprocess.run([
@@ -620,7 +664,7 @@ def check_backup_restore(mysql_bin: Path, directory: Path) -> None:
 
 
 def run_tests(mysql_bin: Path, packages: list[str], directory: Path, test_client: bool, cluster: bool, godot: Path | None,
-              backup: bool, certified: bool, openssl: Path | None) -> int:
+              backup: bool, certified: bool, openssl: Path | None, soak: int = 0) -> int:
     with temporary_mysql(mysql_bin, directory) as dsn:
         config = directory / "isolated.json"
         config.write_text(json.dumps({"format_version": 1, "host": {"record_directory": "journals"},
@@ -642,6 +686,8 @@ def run_tests(mysql_bin: Path, packages: list[str], directory: Path, test_client
         result = subprocess.run(["go", "test", "-count=1", *packages], cwd=SERVER, env=env).returncode
         if result == 0 and cluster:
             check_cluster(directory, native, env, godot, certified, openssl, mysql_bin)
+        if result == 0 and soak:
+            check_expedition_soak(directory, native, env, soak)
         if result == 0 and backup:
             check_backup_restore(mysql_bin, directory)
         return result
@@ -656,8 +702,11 @@ def main() -> int:
     parser.add_argument("--backup", action="store_true", help="also verify backup and restore into a new test schema")
     parser.add_argument("--certified", action="store_true", help="also verify the signed GNS handshake across two hosts")
     parser.add_argument("--tls-openssl", type=Path, help="OpenSSL executable for the optional HTTPS certificate fixture")
+    parser.add_argument("--expedition-soak", type=int, metavar="SECONDS", help="run the eight-player UDP expedition for at least 30 seconds")
     parser.add_argument("packages", nargs="*", default=["./..."])
     args = parser.parse_args()
+    if args.expedition_soak is not None and args.expedition_soak < 30:
+        parser.error("--expedition-soak requires at least 30 seconds")
     try:
         with tempfile.TemporaryDirectory(prefix="astra-mysql-test-") as temporary:
             directory = Path(temporary)
@@ -666,8 +715,8 @@ def main() -> int:
                 cluster = args.cluster or args.godot is not None or certified
                 godot = args.godot.resolve(strict=True) if args.godot is not None else None
                 openssl = args.tls_openssl.resolve(strict=True) if args.tls_openssl is not None else None
-                return run_tests(args.mysql_bin.resolve(), args.packages, directory, args.client or cluster, cluster, godot,
-                                 args.backup, certified, openssl)
+                return run_tests(args.mysql_bin.resolve(), args.packages, directory, args.client or cluster or bool(args.expedition_soak),
+                                 cluster, godot, args.backup, certified, openssl, args.expedition_soak or 0)
             except (OSError, RuntimeError, subprocess.SubprocessError):
                 log = directory / "mysql.log"
                 if log.is_file():

@@ -21,21 +21,93 @@ func (w *subscriptionTestWorld) Step(input TickInput, history History) (Frame, e
 	return frame, err
 }
 
-func subscribedRoom(t *testing.T, subscriptions map[ActorID]string) (*Room, *subscriptionTestWorld) {
+func subscribedRoom(t testing.TB, subscriptions map[ActorID]string) (*Room, *subscriptionTestWorld) {
+	t.Helper()
+	return roomWithRecordView(t, func(receiver ActorState, record RoomRecord) bool {
+		return subscriptions[receiver.ID] == record.Collection
+	})
+}
+
+func roomWithRecordView(t testing.TB, view func(ActorState, RoomRecord) bool) (*Room, *subscriptionTestWorld) {
 	t.Helper()
 	world := &subscriptionTestWorld{testWorld: &testWorld{players: make(map[ActorID]ActorState)}}
 	room, err := newRoom("subscriptions", RoomOptions{
-		Config:   DefaultRoomConfig(),
-		NewWorld: func([]byte) (World, error) { return world, nil },
-		VisibleRecord: func(receiver ActorState, record RoomRecord) bool {
-			return subscriptions[receiver.ID] == record.Collection
-		},
+		Config:        DefaultRoomConfig(),
+		NewWorld:      func([]byte) (World, error) { return world, nil },
+		VisibleRecord: view,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { room.finish(nil) })
 	return room, world
+}
+
+func TestThirteenthTenFieldDeviceExceedsSeatBudget(t *testing.T) {
+	room, world := subscribedRoom(t, map[ActorID]string{1: "devices", 2: "other"})
+	for i := range 13 {
+		for _, field := range []string{"x", "z", "angle", "open", "locked", "uses", "phase", "owner", "target", "cooldown"} {
+			world.records = append(world.records, RoomRecord{Collection: "devices", ID: fmt.Sprintf("gate-%02d.%s", i, field), Data: []byte("0")})
+		}
+	}
+	all := world.records
+	world.records = all[:120]
+	p, welcome := joinTest(t, room, 1, "nearby", nil)
+	other, _ := joinTest(t, room, 2, "elsewhere", nil)
+	if len(welcome.Records) != 120 {
+		t.Fatalf("expected the fields of 12 devices in the baseline, got %d", len(welcome.Records))
+	}
+	world.records = all
+	advanceTest(t, room, 1)
+	if got := recvTest(t, p).GetFailure().GetCode(); got != wire.FailureCode_FAILURE_CODE_RECORD_VIEW_LIMIT || !p.stop.Load() {
+		t.Fatalf("expected seat to stop with record-view limit, got %v", got)
+	}
+	if other.stop.Load() || len(other.reliable) != 0 {
+		t.Fatal("out-of-view devices interrupted the other seat")
+	}
+}
+
+// Exercise production normalization, rewind history, per-seat visibility, diff
+// and packet encoding. Drain the peer mailboxes locally to exclude socket I/O.
+func BenchmarkRoomFieldPublicationEightSeats(b *testing.B) {
+	for _, visible := range []int{16, 120} {
+		b.Run(fmt.Sprintf("visible-%d", visible), func(b *testing.B) {
+			lastVisible := fmt.Sprintf("field-%03d", visible-1)
+			room, world := roomWithRecordView(b, func(_ ActorState, r RoomRecord) bool {
+				return r.ID <= lastVisible
+			})
+			// Keep the world and its changed-field count identical in both cases.
+			for i := range 128 {
+				world.records = append(world.records, RoomRecord{Collection: "devices", ID: fmt.Sprintf("field-%03d", i), Data: []byte("0")})
+			}
+			var peers [8]*peer
+			for i := range peers {
+				p, welcome := joinTest(b, room, Connection(i+1), fmt.Sprint("player-", i), nil)
+				if len(welcome.Records) != visible {
+					b.Fatalf("got %d visible fields, want %d", len(welcome.Records), visible)
+				}
+				peers[i] = p
+			}
+			values := [2][]byte{[]byte("1"), []byte("0")}
+			next := 0
+			b.ReportAllocs()
+			for b.Loop() {
+				world.records[0].Data = values[next]
+				next ^= 1
+				if err := room.advance(b.Context()); err != nil {
+					b.Fatal(err)
+				}
+				for _, p := range peers {
+					select {
+					case <-p.reliable:
+					default:
+						b.Fatal("seat missed its field change")
+					}
+					p.snapshot.Swap(nil)
+				}
+			}
+		})
+	}
 }
 
 // Full-length keys maximize the encoded size of the removal half of a patch.
