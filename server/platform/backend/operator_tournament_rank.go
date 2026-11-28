@@ -7,10 +7,12 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoring"
 )
 
 type operatorTournamentRank struct {
-	*ScoreValue
+	*scoring.Value
 	position         tournamentScorePosition
 	Character        string `json:"character_id"`
 	Name             string `json:"name"`
@@ -171,7 +173,7 @@ func readOperatorTournamentRanks(ctx context.Context, tx *sql.Tx, tournament, ch
 			&entry.position.primary, &entry.position.secondary); err != nil {
 			return nil, err
 		}
-		entry.ScoreValue = scorePair(score, secondary)
+		entry.Value = scorePair(score, secondary)
 		entries = append(entries, entry)
 	}
 	return entries, rows.Err()
@@ -197,7 +199,7 @@ func (c tournamentRankCorrection) validate() error {
 		_, err := parseTournamentWinCount(*c.Wins)
 		return err
 	}
-	if c.Score == nil || c.Secondary == nil || !validScore(*c.Score) || !validScore(*c.Secondary) {
+	if c.Score == nil || c.Secondary == nil || !scoring.Valid(*c.Score) || !scoring.Valid(*c.Secondary) {
 		return ErrInvalid
 	}
 	return nil

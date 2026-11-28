@@ -4,6 +4,8 @@ import (
 	"database/sql"
 	"net/http"
 	"strconv"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoring"
 )
 
 const (
@@ -166,7 +168,7 @@ func (a *API) operatorCorrectScoreboardEntry(w http.ResponseWriter, r *http.Requ
 	if err := ReadJSON(w, r, &input); err != nil {
 		return err
 	}
-	if input.Score == nil || input.Secondary == nil || !validScore(*input.Score) || !validScore(*input.Secondary) {
+	if input.Score == nil || input.Secondary == nil || !scoring.Valid(*input.Score) || !scoring.Valid(*input.Secondary) {
 		return ErrInvalid
 	}
 	err := a.changeOperatorScoreboardEntry(r, actor, operatorScoreboardCorrect, input.operatorScoreboardEntryVersion, input.operatorScoreboardEntryScore)

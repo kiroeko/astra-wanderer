@@ -69,8 +69,13 @@ Go 依赖由玩法指向平台服务和核心，由平台服务指向核心。�
 | Go 包 | 手写生产代码 | 直接依赖 | 路由、数据与任务 |
 | --- | ---: | --- | --- |
 | `services/liveops/announcements` | 191 行（cloc） | Go 标准库 | 负责公告文本规则、分页读取、幂等发布、定向公告清理和每批 128 人的持久投递。平台 HTTP 层装配运营授权与脱敏审计。面向玩家的收件箱仍使用现有通知表。 |
+| `services/competition/seasons` | 117 行（cloc） | Go 标准库 | 持有赛季表的创建、同模式重叠校验、翻页、按 ID 校验模式和按结算时间归属分数。运营授权与签名游标由平台 HTTP 层装配。 |
+| `services/competition/scoring` | 78 行（cloc） | Go 标准库 | 通用分数榜和赛事共用主分、次分的排序规则、更新和整数边界。 |
+| `services/competition/schedule` | 48 行（cloc） | Go 标准库、gronx | 通用分数榜和周期赛事共用 UTC 时间桶、Cron 校验与时间边界计算。 |
 
 发布在授权事务中调用公告包，只有第一次写入才同时登记审计。投递在同一事务追加玩家通知、提交实时唤醒修订并保存游标。后台任务在调用方保持自己的超时与轮询节奏。双宿主 PostgreSQL 与 Redis 验证了定向和全服投递、续页、幂等、软删除与实时唤醒。[公告与通知](BACKEND.md#运营公告与玩家通知) · [公告包](../../server/platform/services/liveops/announcements) · [双宿主检查](../../server/scripts/postgres_announcement_checks.py)
+
+创建赛季时在同一事务锁住对应模式，再检查时间区间。房间成绩在原来的计分事务内按实际结束时间查询赛季。赛季查询、榜单和赛事共用的规则已经独立构建，榜单存取与赛事编排仍由平台后端持有。[榜单与赛季](LEADERBOARDS.md) · [赛事](TOURNAMENTS.md) · [赛季双宿主检查](../../server/platform/backend/competition_seasons_postgres_test.go)
 
 ## 拆分顺序与验收
 

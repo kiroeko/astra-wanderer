@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/seasons"
 )
 
 func TestPostgresSettlementAndTradeAreAtomic(t *testing.T) {
@@ -32,11 +34,11 @@ func TestPostgresSettlementAndTradeAreAtomic(t *testing.T) {
 	a, b := create("甲"), create("乙")
 	mode := "arena-" + rand.Text()
 	now := time.Now().UTC()
-	season, err := store.CreateSeason(ctx, mode, "开荒赛季", now.Add(-10*time.Second), now.Add(time.Hour))
+	season, err := seasons.Create(ctx, store.db, mode, "开荒赛季", now.Add(-10*time.Second), now.Add(time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.CreateSeason(ctx, mode, "重叠赛季", now, now.Add(2*time.Hour)); !errors.Is(err, ErrConflict) {
+	if _, err := seasons.Create(ctx, store.db, mode, "重叠赛季", now, now.Add(2*time.Hour)); !errors.Is(err, seasons.ErrOverlap) {
 		t.Fatalf("overlapping season was created: %v", err)
 	}
 	result := RoomReward{ID: rand.Text(), Source: "contest", NotificationKind: "contest_award", CountWin: true, Room: rand.Text(), Mode: mode, Epoch: uint64(1)<<63 + 31, Tick: 80, Characters: []string{b.ID, a.ID},

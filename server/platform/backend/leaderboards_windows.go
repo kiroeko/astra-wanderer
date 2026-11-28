@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/schedule"
 )
 
 type ScoreboardWindow struct {
@@ -46,18 +48,10 @@ func readScoreboardClock(ctx context.Context, query rowQuery, board Scoreboard) 
 		return clock, err
 	}
 	offset := int64(board.ResetOffsetSeconds)
-	clock.first = utcBucketStart(board.CreatedAt.Unix(), clock.width, offset)
-	active := utcBucketStart(now.Unix(), clock.width, offset)
+	clock.first = schedule.BucketStart(board.CreatedAt.Unix(), clock.width, offset)
+	active := schedule.BucketStart(now.Unix(), clock.width, offset)
 	clock.current = 1 + uint64((active-clock.first)/clock.width)
 	return clock, nil
-}
-
-func utcBucketStart(seconds, width, offset int64) int64 {
-	remainder := (seconds - offset) % width
-	if remainder < 0 {
-		remainder += width
-	}
-	return seconds - remainder
 }
 
 func (clock scoreboardClock) window(id uint64) (ScoreboardWindow, error) {

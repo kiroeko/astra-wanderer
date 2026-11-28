@@ -8,6 +8,8 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoring"
 )
 
 func TestPostgresDefinitionLookupsAcrossHosts(t *testing.T) {
@@ -17,14 +19,14 @@ func TestPostgresDefinitionLookupsAcrossHosts(t *testing.T) {
 
 	t.Run("scoreboards", func(t *testing.T) {
 		one, err := first.CreateScoreboard(ctx, ScoreboardDefinition{
-			Key: rand.Text(), Name: "First board", Order: ScoreAscending, Rule: ScoreBest,
+			Key: rand.Text(), Name: "First board", Order: scoring.Ascending, Rule: scoring.Best,
 			ResetSeconds: 60, MaxSubmissions: 7,
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
 		two, err := second.CreateScoreboard(ctx, ScoreboardDefinition{
-			Key: rand.Text(), Name: "Second board", Order: ScoreDescending, Rule: ScoreIncrement,
+			Key: rand.Text(), Name: "Second board", Order: scoring.Descending, Rule: scoring.Increment,
 		})
 		if err != nil {
 			t.Fatal(err)

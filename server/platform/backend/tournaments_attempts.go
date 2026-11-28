@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"net/http"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoring"
 )
 
 var (
@@ -23,14 +25,14 @@ type TournamentAllowance struct {
 
 type TournamentRank struct {
 	LeaderboardEntry
-	*ScoreValue
+	*scoring.Value
 	position tournamentScorePosition
 	TournamentAllowance
 }
 
 type TournamentEntry struct {
 	TournamentAllowance
-	*ScoreValue
+	*scoring.Value
 	Character    string    `json:"character_id"`
 	JoinedAt     time.Time `json:"joined_at"`
 	Wins         uint64    `json:"wins"`
@@ -81,7 +83,7 @@ func (s *Store) tournamentEntry(ctx context.Context, tournament, account, charac
 	if IsMissing(err) {
 		return TournamentEntry{}, ErrNotFound
 	}
-	entry.ScoreValue = scorePair(score, secondary)
+	entry.Value = scorePair(score, secondary)
 	entry.MaxAttempts = attemptLimit(base, entry.ExtraAttempts)
 	return entry, err
 }

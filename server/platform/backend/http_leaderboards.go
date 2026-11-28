@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/seasons"
 )
 
 func (a *API) registerLeaderboardRoutes() {
@@ -32,14 +34,15 @@ func (a *API) registerLeaderboardRoutes() {
 			return ErrNotFound
 		}
 		scope := RankScopeHookInput{Resource: mode}
-		seasons, err := runGameREST(a, r, user, "leaderboards.seasons", scope,
-			func(ctx context.Context, projected RankScopeHookInput) ([]Season, error) {
+		result, err := runGameREST(a, r, user, "leaderboards.seasons", scope,
+			func(ctx context.Context, projected RankScopeHookInput) ([]seasons.Season, error) {
 				if projected != scope {
 					return nil, ErrInvalid
 				}
-				return a.store.Seasons(ctx, mode)
+				page, err := seasons.List(ctx, a.store.db, mode, "", 50)
+				return page.Seasons, seasonServiceError(err)
 			})
-		return Respond(w, seasons, err)
+		return Respond(w, result, err)
 	})
 	a.Protect("GET /v1/leaderboards/{mode}", func(w http.ResponseWriter, r *http.Request, user Identity) error {
 		mode := r.PathValue("mode")

@@ -3,6 +3,8 @@ package backend
 import (
 	"testing"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/schedule"
 )
 
 func TestScoreboardCalendarBoundaries(t *testing.T) {
@@ -16,11 +18,11 @@ func TestScoreboardCalendarBoundaries(t *testing.T) {
 		{"named weekday range", "0 22 * * MON-FRI", time.Date(2025, time.January, 3, 22, 0, 0, 0, time.UTC), time.Date(2025, time.January, 6, 22, 0, 0, 0, time.UTC)},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			expression, err := normalizeScoreboardCron(test.expression)
+			expression, err := schedule.NormalizeCron(test.expression)
 			if err != nil {
 				t.Fatal(err)
 			}
-			end, err := nextCalendarBoundary(expression, test.start)
+			end, err := schedule.NextCron(expression, test.start)
 			if err != nil || !end.Equal(test.end) {
 				t.Fatalf("next scheduled boundary %v, %v, want %v", end, err, test.end)
 			}

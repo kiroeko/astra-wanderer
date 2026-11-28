@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoring"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/seasons"
 )
 
 func TestPostgresPublicRankLookupAcrossHosts(t *testing.T) {
@@ -34,7 +36,7 @@ func TestPostgresPublicRankLookupAcrossHosts(t *testing.T) {
 	}
 	slices.Sort(players)
 	start := time.Now().Add(time.Minute)
-	season, err := first.CreateSeason(ctx, mode, "Rank lookup season", start, start.Add(time.Hour))
+	season, err := seasons.Create(ctx, first.db, mode, "Rank lookup season", start, start.Add(time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,12 +67,12 @@ func TestPostgresPublicRankLookupAcrossHosts(t *testing.T) {
 		t.Fatal(err)
 	}
 	roomTestRequest(t, ctx, hosts[1], http.MethodPost, path, viewer.AccessToken, string(oversize), http.StatusBadRequest, nil)
-	for _, order := range []ScoreboardOrder{ScoreAscending, ScoreDescending} {
-		board, err := first.CreateScoreboard(ctx, ScoreboardDefinition{Key: "lookup-" + rand.Text(), Name: "Lookup ranks", Order: order, Rule: ScoreReplace})
+	for _, order := range []scoring.Order{scoring.Ascending, scoring.Descending} {
+		board, err := first.CreateScoreboard(ctx, ScoreboardDefinition{Key: "lookup-" + rand.Text(), Name: "Lookup ranks", Order: order, Rule: scoring.Replace})
 		if err != nil {
 			t.Fatal(err)
 		}
-		for index, score := range []int64{maxScore, 20, 20, -1} {
+		for index, score := range []int64{scoring.MaxScore, 20, 20, -1} {
 			if _, err := first.SubmitScore(ctx, board.ID, players[index], "lookup-"+players[index], score, int64(index%2)); err != nil {
 				t.Fatal(err)
 			}
@@ -124,9 +126,9 @@ func TestPostgresScoreboardPagingTiesAndAuthorityDeletion(t *testing.T) {
 	}
 	ties := []string{entries[0].id, entries[1].id}
 	slices.Sort(ties)
-	for _, order := range []ScoreboardOrder{ScoreAscending, ScoreDescending} {
+	for _, order := range []scoring.Order{scoring.Ascending, scoring.Descending} {
 		t.Run(string(order), func(t *testing.T) {
-			definition := ScoreboardDefinition{Key: "rank-" + rand.Text(), Name: "Rank test", Order: order, Rule: ScoreReplace}
+			definition := ScoreboardDefinition{Key: "rank-" + rand.Text(), Name: "Rank test", Order: order, Rule: scoring.Replace}
 			board, err := store.CreateScoreboard(ctx, definition)
 			if err != nil {
 				t.Fatal(err)
@@ -146,7 +148,7 @@ func TestPostgresScoreboardPagingTiesAndAuthorityDeletion(t *testing.T) {
 				}
 			}
 			wanted := []string{entries[2].id, ties[0], ties[1], entries[3].id, entries[4].id}
-			if order == ScoreAscending {
+			if order == scoring.Ascending {
 				wanted = []string{entries[4].id, entries[3].id, ties[0], ties[1], entries[2].id}
 			}
 			var actual []string
@@ -289,7 +291,7 @@ func TestPostgresScoreboardRulesAndConcurrentRetry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	boardFor := func(order ScoreboardOrder, rule ScoreboardRule) Scoreboard {
+	boardFor := func(order scoring.Order, rule scoring.Rule) Scoreboard {
 		t.Helper()
 		board, err := store.CreateScoreboard(ctx, ScoreboardDefinition{Key: "score-" + rand.Text(), Name: "Scoring", Order: order, Rule: rule})
 		if err != nil {
@@ -300,14 +302,14 @@ func TestPostgresScoreboardRulesAndConcurrentRetry(t *testing.T) {
 	score := func(target *Store, board Scoreboard, key string, primary, secondary int64) (ScoreSubmission, error) {
 		return target.SubmitScore(ctx, board.ID, character.ID, key, primary, secondary)
 	}
-	replace := boardFor(ScoreDescending, ScoreReplace)
+	replace := boardFor(scoring.Descending, scoring.Replace)
 	if _, err := score(store, replace, "first", 20, 5); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := score(store, replace, "replaced", -4, -2); err != nil || got.Score != -4 || got.Secondary != -2 || !got.Applied {
 		t.Fatalf("replacement kept previous scores: %+v, %v", got, err)
 	}
-	best := boardFor(ScoreDescending, ScoreBest)
+	best := boardFor(scoring.Descending, scoring.Best)
 	if _, err := score(store, best, "first", 50, 9); err != nil {
 		t.Fatal(err)
 	}
@@ -317,14 +319,14 @@ func TestPostgresScoreboardRulesAndConcurrentRetry(t *testing.T) {
 	if got, err := score(store, best, "better", 50, 10); err != nil || got.Secondary != 10 || !got.Applied {
 		t.Fatalf("best ignored the improved tie breaker: %+v, %v", got, err)
 	}
-	ascending := boardFor(ScoreAscending, ScoreBest)
+	ascending := boardFor(scoring.Ascending, scoring.Best)
 	if _, err := score(store, ascending, "first", 100, 20); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := score(store, ascending, "faster", 90, 40); err != nil || got.Score != 90 || got.Secondary != 40 || !got.Applied {
 		t.Fatalf("ascending best kept the slower pair: %+v, %v", got, err)
 	}
-	decrement := boardFor(ScoreDescending, ScoreDecrement)
+	decrement := boardFor(scoring.Descending, scoring.Decrement)
 	if got, err := score(store, decrement, "penalty", 3, 2); err != nil || got.Score != -3 || got.Secondary != -2 {
 		t.Fatalf("decrement could not produce a signed penalty: %+v, %v", got, err)
 	}
@@ -332,7 +334,7 @@ func TestPostgresScoreboardRulesAndConcurrentRetry(t *testing.T) {
 		t.Fatalf("decrement accepted a negative magnitude: %v", err)
 	}
 
-	increment := boardFor(ScoreDescending, ScoreIncrement)
+	increment := boardFor(scoring.Descending, scoring.Increment)
 	type reply struct {
 		score ScoreSubmission
 		err   error
@@ -369,8 +371,8 @@ func TestPostgresScoreboardRulesAndConcurrentRetry(t *testing.T) {
 			t.Fatal(got.err)
 		}
 	}
-	atBound, err := score(store, increment, "bound", maxScore-13, 0)
-	if err != nil || atBound.Score != maxScore {
+	atBound, err := score(store, increment, "bound", scoring.MaxScore-13, 0)
+	if err != nil || atBound.Score != scoring.MaxScore {
 		t.Fatalf("concurrent increments lost updates or were not applied: %+v, %v", atBound, err)
 	}
 	if _, err := score(peer, increment, "too-far", 1, 0); !errors.Is(err, ErrConflict) {

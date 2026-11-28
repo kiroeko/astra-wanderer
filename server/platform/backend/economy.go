@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/seasons"
 )
 
 type ItemStack struct {
@@ -116,10 +118,8 @@ func (s *Store) recordRoomResultScores(ctx context.Context, result RoomReward, d
 		if err != nil {
 			return struct{}{}, err
 		}
-		var season string
-		err = tx.QueryRowContext(ctx, `SELECT id FROM seasons WHERE mode_key = $1 AND starts_at <= $2 AND ends_at > $2`,
-			result.Mode, result.OccurredAt).Scan(&season)
-		if err != nil && !IsMissing(err) {
+		season, err := seasons.ActiveID(ctx, tx, result.Mode, result.OccurredAt)
+		if err != nil {
 			return struct{}{}, err
 		}
 		recipients, _, err := lockRoomRewardRecipients(ctx, tx, result.Characters)

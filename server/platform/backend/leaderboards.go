@@ -2,21 +2,12 @@ package backend
 
 import (
 	"context"
-	"crypto/rand"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
-	"strings"
-	"time"
-)
 
-type Season struct {
-	ID       string    `json:"id"`
-	Mode     string    `json:"mode"`
-	Name     string    `json:"name"`
-	StartsAt time.Time `json:"starts_at"`
-	EndsAt   time.Time `json:"ends_at"`
-}
+	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/seasons"
+)
 
 type LeaderboardEntry struct {
 	Character string `json:"character_id"`
@@ -35,52 +26,6 @@ type boardPosition struct {
 	Season    string
 	Wins      uint64
 	Character string
-}
-
-func (s *Store) CreateSeason(ctx context.Context, mode, name string, start, end time.Time) (Season, error) {
-	name = strings.TrimSpace(name)
-	start, end = start.UTC().Truncate(time.Microsecond), end.UTC().Truncate(time.Microsecond)
-	if !ValidKey(mode, 64) || !validName(name) || !start.Before(end) || start.Before(time.Now().UTC().Add(-time.Minute)) {
-		return Season{}, ErrInvalid
-	}
-	return InTx(ctx, s, func(tx *sql.Tx) (Season, error) {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO ranked_modes (mode_key) VALUES ($1) ON CONFLICT (mode_key) DO UPDATE SET mode_key = EXCLUDED.mode_key`, mode); err != nil {
-			return Season{}, err
-		}
-		var overlaps bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM seasons WHERE mode_key = $1 AND starts_at < $2 AND ends_at > $3)`,
-			mode, end, start).Scan(&overlaps); err != nil {
-			return Season{}, err
-		}
-		if overlaps {
-			return Season{}, ErrConflict
-		}
-		season := Season{ID: rand.Text(), Mode: mode, Name: name, StartsAt: start, EndsAt: end}
-		_, err := tx.ExecContext(ctx, `INSERT INTO seasons (id, mode_key, name, starts_at, ends_at) VALUES ($1, $2, $3, $4, $5)`,
-			season.ID, season.Mode, season.Name, season.StartsAt, season.EndsAt)
-		return season, err
-	})
-}
-
-func (s *Store) Seasons(ctx context.Context, mode string) ([]Season, error) {
-	if !ValidKey(mode, 64) {
-		return nil, ErrInvalid
-	}
-	rows, err := s.db.QueryContext(ctx, `SELECT id, mode_key, name, starts_at, ends_at FROM seasons
-		WHERE mode_key = $1 ORDER BY starts_at DESC, id LIMIT 50`, mode)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	list := make([]Season, 0)
-	for rows.Next() {
-		var season Season
-		if err := rows.Scan(&season.ID, &season.Mode, &season.Name, &season.StartsAt, &season.EndsAt); err != nil {
-			return nil, err
-		}
-		list = append(list, season)
-	}
-	return list, rows.Err()
 }
 
 func (s *Store) Leaderboard(ctx context.Context, mode, season, after string, limit int) (LeaderboardPage, error) {
@@ -127,8 +72,8 @@ func (s *Store) requireLeaderboardSeason(ctx context.Context, mode, season strin
 	if season == "" {
 		return nil
 	}
-	var exists bool
-	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM seasons WHERE id = $1 AND mode_key = $2)`, season, mode).Scan(&exists); err != nil {
+	exists, err := seasons.Exists(ctx, s.db, mode, season)
+	if err != nil {
 		return err
 	}
 	if !exists {

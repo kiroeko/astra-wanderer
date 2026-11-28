@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoring"
 )
 
 type TournamentScoringKind string
@@ -20,22 +22,22 @@ const (
 // TournamentScoring fixes the scoring policy for one scheduled instance or series.
 type TournamentScoring struct {
 	Scoring TournamentScoringKind `json:"scoring"`
-	Order   ScoreboardOrder       `json:"sort_order"`
-	Rule    ScoreboardRule        `json:"score_rule"`
+	Order   scoring.Order         `json:"sort_order"`
+	Rule    scoring.Rule          `json:"score_rule"`
 }
 
-func (scoring TournamentScoring) normalize() (TournamentScoring, error) {
-	switch scoring.Scoring {
+func (policy TournamentScoring) normalize() (TournamentScoring, error) {
+	switch policy.Scoring {
 	case "", TournamentWins:
-		if scoring.Order != "" && scoring.Order != ScoreDescending ||
-			scoring.Rule != "" && scoring.Rule != ScoreIncrement {
+		if policy.Order != "" && policy.Order != scoring.Descending ||
+			policy.Rule != "" && policy.Rule != scoring.Increment {
 			return TournamentScoring{}, ErrInvalid
 		}
-		return TournamentScoring{Scoring: TournamentWins, Order: ScoreDescending, Rule: ScoreIncrement}, nil
+		return TournamentScoring{Scoring: TournamentWins, Order: scoring.Descending, Rule: scoring.Increment}, nil
 	case TournamentScores:
 		var err error
-		scoring.Order, scoring.Rule, err = normalizeScorePolicy(scoring.Order, scoring.Rule)
-		return scoring, err
+		policy.Order, policy.Rule, err = scoring.Normalize(policy.Order, policy.Rule)
+		return policy, scoreServiceError(err)
 	default:
 		return TournamentScoring{}, ErrInvalid
 	}
@@ -188,7 +190,7 @@ func scanTournamentRank(row rowScanner, maxAttempts uint32, withRank bool) (Tour
 		fields = append(fields, &entry.Rank)
 	}
 	err := row.Scan(fields...)
-	entry.ScoreValue = scorePair(score, secondary)
+	entry.Value = scorePair(score, secondary)
 	entry.MaxAttempts = attemptLimit(maxAttempts, entry.ExtraAttempts)
 	return entry, err
 }

@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/schedule"
 )
 
 type TournamentSeriesDefinition struct {
@@ -74,7 +76,7 @@ func normalizeTournamentSeries(input TournamentSeriesDefinition) (TournamentSeri
 			return TournamentSeriesDefinition{}, ErrInvalid
 		}
 	}
-	cron, err := normalizeScoreboardCron(input.ResetCron)
+	cron, err := schedule.NormalizeCron(input.ResetCron)
 	if err != nil || !ValidKey(input.Key, 64) || !ValidKey(input.Mode, 64) || !validName(input.Name) ||
 		input.StartsAt.Year() < 1000 || !input.StartsAt.Before(lastTournamentTime) || input.DurationSeconds == 0 ||
 		!validTournamentReward(input.RewardGold, input.RewardItem) {
@@ -143,10 +145,10 @@ func (s *Store) CreateTournamentSeries(ctx context.Context, operator string, inp
 
 func (t TournamentSeriesDefinition) nextAfter(start time.Time) (time.Time, error) {
 	if t.ResetCron != "" {
-		return nextCalendarBoundary(t.ResetCron, start)
+		return schedule.NextCron(t.ResetCron, start)
 	}
 	width := int64(t.ResetSeconds)
-	return time.Unix(utcBucketStart(start.Unix(), width, int64(t.ResetOffsetSeconds))+width, 0).UTC(), nil
+	return time.Unix(schedule.BucketStart(start.Unix(), width, int64(t.ResetOffsetSeconds))+width, 0).UTC(), nil
 }
 
 func (t TournamentSeriesDefinition) hasOccurrence(start time.Time) bool {
@@ -172,16 +174,16 @@ func (t TournamentSeriesDefinition) latestStart(now time.Time) (time.Time, error
 		return t.StartsAt, nil
 	}
 	if t.ResetCron != "" {
-		id, err := calendarWindowAt(t.ResetCron, t.StartsAt, now)
+		previous, err := schedule.PreviousCron(t.ResetCron, now, true)
 		if err != nil {
 			return time.Time{}, err
 		}
-		if id > 1 {
-			return calendarWindowStart(id), nil
+		if previous.After(t.StartsAt) {
+			return previous, nil
 		}
 		return t.StartsAt, nil
 	}
-	start := time.Unix(utcBucketStart(now.Unix(), int64(t.ResetSeconds), int64(t.ResetOffsetSeconds)), 0).UTC()
+	start := time.Unix(schedule.BucketStart(now.Unix(), int64(t.ResetSeconds), int64(t.ResetOffsetSeconds)), 0).UTC()
 	if start.Before(t.StartsAt) {
 		return t.StartsAt, nil
 	}

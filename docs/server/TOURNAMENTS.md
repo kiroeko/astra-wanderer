@@ -37,9 +37,9 @@
 
 ## 主分和次分
 
-单次赛事和周期定义都可设置 `scoring: "score"`。为该实例选择 `sort_order`（`ascending` 或 `descending`）及 `score_rule`（`best`、`replace`、`increment` 或 `decrement`）。默认高分优先、保留最佳成绩对。主分相同时比较次分，再按角色 ID 升序。同一个系列的各期继承固定规则，成绩和报名独立。主分和次分都支持 `−(2^53−1)` 至 `2^53−1` 的精确整数。累加和递减接收非负变动量，最终越界时整个提交失败。[共享计分规则](../../server/platform/backend/score_rules.go)
+单次赛事和周期定义都可设置 `scoring: "score"`。为该实例选择 `sort_order`（`ascending` 或 `descending`）及 `score_rule`（`best`、`replace`、`increment` 或 `decrement`）。默认高分优先、保留最佳成绩对。主分相同时比较次分，再按角色 ID 升序。同一个系列的各期继承固定规则，成绩和报名独立。主分和次分都支持 `−(2^53−1)` 至 `2^53−1` 的精确整数。累加和递减接收非负变动量，最终越界时整个提交失败。[共享计分规则](../../server/platform/services/competition/scoring/scoring.go)
 
-已报名角色由受信玩法调用 `Store.SubmitTournamentScore(ctx, instanceID, characterID, requestID, backend.ScoreValue{Score: 1200, Secondary: 30})`。结果返回该次操作后的主分、次分、尝试额度和 `applied`。已接受的较差成绩仍消耗一次尝试。`RecordTournamentAttempt(..., false)` 可记录没有成绩的失败。`Store.DeleteTournamentScore(ctx, instanceID, characterID, requestID)` 移除当前成绩，保留报名和已用次数。之后合法提交从新成绩开始。同一实例、角色和请求 ID 跨宿主返回原收据，更换动作、结果或数值时返回冲突。开放期结束或取消后可重试成功收据，新的提交或移除会被拒绝。所有操作使用 PostgreSQL 锁保护同一实例和角色记录。[Go 计分入口](../../server/platform/backend/tournaments_scoring.go)
+已报名角色由受信玩法调用 `Store.SubmitTournamentScore(ctx, instanceID, characterID, requestID, scoring.Value{Score: 1200, Secondary: 30})`。结果返回该次操作后的主分、次分、尝试额度和 `applied`。已接受的较差成绩仍消耗一次尝试。`RecordTournamentAttempt(..., false)` 可记录没有成绩的失败。`Store.DeleteTournamentScore(ctx, instanceID, characterID, requestID)` 移除当前成绩，保留报名和已用次数。之后合法提交从新成绩开始。同一实例、角色和请求 ID 跨宿主返回原收据，更换动作、结果或数值时返回冲突。开放期结束或取消后可重试成功收据，新的提交或移除会被拒绝。所有操作使用 PostgreSQL 锁保护同一实例和角色记录。[Go 计分入口](../../server/platform/backend/tournaments_scoring.go)
 
 未提交成绩和移除成绩的角色不占公开名次。零分和负分可以获胜，也可以被运营按当前权限更正。显式计分赛事结算时，使用原成绩对确定冠军；公示修正进入单独的历史字段。普通房间奖励和赛季胜场仍由原有流程发放。客户端从既有赛事名次与报名接口读取 `score` 和 `secondary_score`，无成绩时省略。[双宿主回归](../../server/platform/backend/tournaments_scoring_postgres_test.go)
 

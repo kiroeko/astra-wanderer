@@ -13,6 +13,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/outbox"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/seasons"
 )
 
 type ManagedRoom struct {
@@ -191,17 +192,17 @@ func (a *API) registerAdminRoutes() {
 		if _, found := a.rooms.modes[input.Mode]; !found {
 			return ErrNotFound
 		}
-		var season Season
+		var season seasons.Season
 		err := a.store.audit(r.Context(), user, "create_season", input.Mode, input, func() error {
 			var err error
-			season, err = a.store.CreateSeason(r.Context(), input.Mode, input.Name, input.StartsAt, input.EndsAt)
-			return err
+			season, err = seasons.Create(r.Context(), a.store.db, input.Mode, input.Name, input.StartsAt, input.EndsAt)
+			return seasonServiceError(err)
 		})
 		return Respond(w, season, err)
 	})
 	a.operator("GET /v1/admin/seasons/{mode}", "seasons.read", func(w http.ResponseWriter, r *http.Request, _ Identity) error {
-		seasons, err := a.store.Seasons(r.Context(), r.PathValue("mode"))
-		return Respond(w, seasons, err)
+		page, err := seasons.List(r.Context(), a.store.db, r.PathValue("mode"), "", 50)
+		return Respond(w, page.Seasons, seasonServiceError(err))
 	})
 	a.handle("GET /metrics", a.serveMetrics)
 }

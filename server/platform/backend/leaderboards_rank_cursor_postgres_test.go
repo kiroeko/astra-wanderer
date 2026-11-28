@@ -9,6 +9,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoring"
 )
 
 func TestPostgresScoreboardCursorFromRankAcrossHosts(t *testing.T) {
@@ -29,7 +31,7 @@ func TestPostgresScoreboardCursorFromRankAcrossHosts(t *testing.T) {
 		roomTestRequest(t, ctx, host, http.MethodGet, path, who.AccessToken, "", code, output)
 	}
 
-	scores := [][2]int64{{-maxScore, maxScore}, {maxScore, -maxScore}, {7, 0}, {7, 0}, {7, maxScore}, {3, 0}}
+	scores := [][2]int64{{-scoring.MaxScore, scoring.MaxScore}, {scoring.MaxScore, -scoring.MaxScore}, {7, 0}, {7, 0}, {7, scoring.MaxScore}, {3, 0}}
 	characters := make([]string, len(scores))
 	for i := range characters {
 		character, err := writer.CreateCharacter(ctx, owner.ID, fmt.Sprintf("Score %d", i), "test", []byte("{}"))
@@ -40,10 +42,10 @@ func TestPostgresScoreboardCursorFromRankAcrossHosts(t *testing.T) {
 	}
 	tie := slices.Clone(characters[2:4])
 	slices.Sort(tie)
-	for _, order := range []ScoreboardOrder{ScoreAscending, ScoreDescending} {
+	for _, order := range []scoring.Order{scoring.Ascending, scoring.Descending} {
 		t.Run(string(order), func(t *testing.T) {
 			setClock(boundary.Add(-time.Second))
-			definition := ScoreboardDefinition{Key: "rank-cursor-" + rand.Text(), Name: "Rank cursor", Order: order, Rule: ScoreReplace, ResetSeconds: 60}
+			definition := ScoreboardDefinition{Key: "rank-cursor-" + rand.Text(), Name: "Rank cursor", Order: order, Rule: scoring.Replace, ResetSeconds: 60}
 			board, err := writer.CreateScoreboard(ctx, definition)
 			if err != nil {
 				t.Fatal(err)
@@ -59,7 +61,7 @@ func TestPostgresScoreboardCursorFromRankAcrossHosts(t *testing.T) {
 				t.Fatalf("hide fixture score: %v %v", removed, err)
 			}
 			expected := []string{characters[0], tie[0], tie[1], characters[4], characters[1]}
-			if order == ScoreDescending {
+			if order == scoring.Descending {
 				expected = []string{characters[1], characters[4], tie[0], tie[1], characters[0]}
 			}
 			requestPath := "/v1/scoreboards/" + key
@@ -73,9 +75,9 @@ func TestPostgresScoreboardCursorFromRankAcrossHosts(t *testing.T) {
 			request(firstHTTP, Session{}, requestPath+"?from_rank=2", 401, nil)
 			request(firstHTTP, operator, requestPath+"?from_rank=2", 403, nil)
 			otherOrder := board
-			otherOrder.Order = ScoreDescending
-			if order == ScoreDescending {
-				otherOrder.Order = ScoreAscending
+			otherOrder.Order = scoring.Descending
+			if order == scoring.Descending {
+				otherOrder.Order = scoring.Ascending
 			}
 			wrongOrder, err := encodeScoreCursor(otherOrder, firstWindow, nil)
 			if err != nil {
@@ -110,8 +112,8 @@ func TestPostgresScoreboardCursorFromRankAcrossHosts(t *testing.T) {
 					entry.Rank != uint64(rank) {
 					t.Fatalf("rank %d expected character %s, got %+v / %+v", rank, expected[rank-1], entry, throughHTTP.Entries)
 				}
-				if (entry.Character == characters[0] && (entry.Score != -maxScore || entry.Secondary != maxScore)) ||
-					(entry.Character == characters[1] && (entry.Score != maxScore || entry.Secondary != -maxScore)) {
+				if (entry.Character == characters[0] && (entry.Score != -scoring.MaxScore || entry.Secondary != scoring.MaxScore)) ||
+					(entry.Character == characters[1] && (entry.Score != scoring.MaxScore || entry.Secondary != -scoring.MaxScore)) {
 					t.Fatalf("rank seek rounded exact signed score boundaries: %+v", entry)
 				}
 			}

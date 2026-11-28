@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoring"
 )
 
 const publicTournamentRanks = ` FROM tournament_entries e WHERE e.tournament_id = $1 AND e.published_ranked`
@@ -32,7 +34,7 @@ func parseTournamentScorePosition(primary, secondary string) (tournamentScorePos
 		return tournamentScorePosition{}, ErrInvalid
 	}
 	sub, err := strconv.ParseInt(secondary, 10, 64)
-	if err != nil || !validScore(sub) || strconv.FormatInt(sub, 10) != secondary {
+	if err != nil || !scoring.Valid(sub) || strconv.FormatInt(sub, 10) != secondary {
 		return tournamentScorePosition{}, ErrInvalid
 	}
 	return tournamentScorePosition{primary: primary, secondary: sub}, nil

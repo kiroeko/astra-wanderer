@@ -8,17 +8,19 @@ import (
 	"encoding/json"
 	"errors"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoring"
 )
 
-func scorePair(score, secondary *int64) *ScoreValue {
+func scorePair(score, secondary *int64) *scoring.Value {
 	if score == nil || secondary == nil {
 		return nil
 	}
-	return &ScoreValue{Score: *score, Secondary: *secondary}
+	return &scoring.Value{Score: *score, Secondary: *secondary}
 }
 
 type TournamentScoreSubmission struct {
-	ScoreValue
+	scoring.Value
 	TournamentAllowance
 	Applied bool `json:"applied"`
 }
@@ -26,8 +28,8 @@ type TournamentScoreSubmission struct {
 // SubmitTournamentScore consumes one attempt in a joined, open score-mode
 // instance. Replaying a successful request returns its original score and
 // allowance even after settlement or cancellation.
-func (s *Store) SubmitTournamentScore(ctx context.Context, tournament, character, request string, value ScoreValue) (TournamentScoreSubmission, error) {
-	if !validScore(value.Score) || !validScore(value.Secondary) {
+func (s *Store) SubmitTournamentScore(ctx context.Context, tournament, character, request string, value scoring.Value) (TournamentScoreSubmission, error) {
+	if !scoring.Valid(value.Score) || !scoring.Valid(value.Secondary) {
 		return TournamentScoreSubmission{}, ErrInvalid
 	}
 	receipt, err := s.mutateTournamentEntry(ctx, tournament, character, request, "", tournamentEntryMutation{Action: "score", Score: value})
@@ -37,7 +39,7 @@ func (s *Store) SubmitTournamentScore(ctx context.Context, tournament, character
 	if receipt.Score == nil {
 		return TournamentScoreSubmission{}, errors.New("missing tournament score receipt")
 	}
-	return TournamentScoreSubmission{ScoreValue: *receipt.Score, TournamentAllowance: receipt.TournamentAllowance, Applied: receipt.Applied}, nil
+	return TournamentScoreSubmission{Value: *receipt.Score, TournamentAllowance: receipt.TournamentAllowance, Applied: receipt.Applied}, nil
 }
 
 // DeleteTournamentScore removes a joined character's score in an open
@@ -50,14 +52,14 @@ func (s *Store) DeleteTournamentScore(ctx context.Context, tournament, character
 type tournamentEntryMutation struct {
 	Action string
 	Amount uint32
-	Score  ScoreValue
+	Score  scoring.Value
 }
 
 type tournamentEntryReceipt struct {
 	TournamentAllowance
-	Score   *ScoreValue `json:"value,omitempty"`
-	Applied bool        `json:"applied,omitempty"`
-	Removed bool        `json:"removed,omitempty"`
+	Score   *scoring.Value `json:"value,omitempty"`
+	Applied bool           `json:"applied,omitempty"`
+	Removed bool           `json:"removed,omitempty"`
 }
 
 func (s *Store) mutateTournamentEntry(ctx context.Context, tournament, character, request, operator string,
@@ -113,7 +115,7 @@ func (s *Store) mutateTournamentEntry(ctx context.Context, tournament, character
 		if entry.Disqualified {
 			return tournamentEntryReceipt{}, ErrTournamentEntryDisqualified
 		}
-		entry.ScoreValue = scorePair(score, secondary)
+		entry.Value = scorePair(score, secondary)
 		result, err := applyTournamentEntryMutation(ctx, tx, instance, character, entry, now, mutation)
 		if err != nil {
 			return tournamentEntryReceipt{}, err
@@ -166,7 +168,7 @@ func applyTournamentEntryMutation(ctx context.Context, tx *sql.Tx, instance Tour
 		if instance.Scoring != TournamentScores {
 			return tournamentEntryReceipt{}, ErrInvalid
 		}
-		if entry.ScoreValue != nil {
+		if entry.Value != nil {
 			_, err = tx.ExecContext(ctx, `UPDATE tournament_entries SET score = NULL, secondary_score = NULL, revision = revision + 1
 				WHERE tournament_id = $1 AND character_id = $2`, instance.ID, character)
 			result.Removed = true
@@ -186,14 +188,14 @@ func applyTournamentEntryMutation(ctx context.Context, tx *sql.Tx, instance Tour
 		}
 		result.AttemptsUsed++
 		if mutation.Action == "score" {
-			var previous ScoreValue
-			if entry.ScoreValue != nil {
-				previous = *entry.ScoreValue
+			var previous scoring.Value
+			if entry.Value != nil {
+				previous = *entry.Value
 			}
-			var current ScoreValue
-			current, result.Applied, err = nextScore(instance.Order, instance.Rule, previous, mutation.Score, entry.ScoreValue != nil)
+			var current scoring.Value
+			current, result.Applied, err = scoring.Apply(instance.Order, instance.Rule, previous, mutation.Score, entry.Value != nil)
 			if err != nil {
-				return tournamentEntryReceipt{}, err
+				return tournamentEntryReceipt{}, scoreServiceError(err)
 			}
 			result.Score = &current
 			if result.Applied {

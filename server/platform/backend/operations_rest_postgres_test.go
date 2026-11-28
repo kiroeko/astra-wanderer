@@ -11,6 +11,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoring"
 )
 
 func TestPostgresRESTAuthenticationAndProfileHooks(t *testing.T) {
@@ -224,7 +226,7 @@ func TestPostgresRESTStorageSocialAndRankingHooks(t *testing.T) {
 		t.Fatalf("lookup hook bypassed public visibility or observed unauthenticated input: %+v", found)
 	}
 	for range 2 {
-		if _, err := primary.CreateScoreboard(ctx, ScoreboardDefinition{Key: "hooks-" + rand.Text(), Name: "Hook", Order: ScoreDescending, Rule: ScoreReplace}); err != nil {
+		if _, err := primary.CreateScoreboard(ctx, ScoreboardDefinition{Key: "hooks-" + rand.Text(), Name: "Hook", Order: scoring.Descending, Rule: scoring.Replace}); err != nil {
 			t.Fatal(err)
 		}
 	}

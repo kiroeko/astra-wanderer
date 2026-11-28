@@ -4,6 +4,8 @@ import (
 	"context"
 	"net/http"
 	"strconv"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/seasons"
 )
 
 type RankScopeHookInput struct {
@@ -35,7 +37,7 @@ type TournamentRankPage = tournamentRankWindow
 func rankingRESTOperations() []Operation {
 	return []Operation{
 		restOperation[RankLookupHookInput, LeaderboardPage]("leaderboards.lookup"),
-		restOperation[RankScopeHookInput, []Season]("leaderboards.seasons"),
+		restOperation[RankScopeHookInput, []seasons.Season]("leaderboards.seasons"),
 		restOperation[RankPageHookInput, LeaderboardPage]("leaderboards.list"),
 		restOperation[RankPageHookInput, LeaderboardPage]("leaderboards.around"),
 		restOperation[RankLookupHookInput, ScoreboardPage]("scoreboards.lookup"),

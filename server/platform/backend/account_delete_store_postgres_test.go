@@ -8,6 +8,8 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoring"
 )
 
 func TestPostgresAccountPurgePreservesSharedState(t *testing.T) {
@@ -58,7 +60,7 @@ func TestPostgresAccountPurgePreservesSharedState(t *testing.T) {
 	if _, err := store.MultiUpdate(ctx, operation); err != nil {
 		t.Fatal(err)
 	}
-	board, err := store.CreateScoreboard(ctx, ScoreboardDefinition{Key: rand.Text(), Name: "Fixture", Order: ScoreDescending, Rule: ScoreReplace})
+	board, err := store.CreateScoreboard(ctx, ScoreboardDefinition{Key: rand.Text(), Name: "Fixture", Order: scoring.Descending, Rule: scoring.Replace})
 	if err != nil {
 		t.Fatal(err)
 	}

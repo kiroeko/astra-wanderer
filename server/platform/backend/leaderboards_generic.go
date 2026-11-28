@@ -11,37 +11,20 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/schedule"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoring"
 )
-
-type ScoreboardOrder string
-
-const (
-	ScoreAscending  ScoreboardOrder = "ascending"
-	ScoreDescending ScoreboardOrder = "descending"
-)
-
-type ScoreboardRule string
-
-const (
-	ScoreReplace   ScoreboardRule = "replace"
-	ScoreBest      ScoreboardRule = "best"
-	ScoreIncrement ScoreboardRule = "increment"
-	ScoreDecrement ScoreboardRule = "decrement"
-)
-
-// Both score fields stay exact for JSON consumers using either int64 or a
-// JavaScript number. The signed range allows penalties and low-is-better games.
-const maxScore = 1<<53 - 1
 
 type ScoreboardDefinition struct {
-	Key                string          `json:"key"`
-	Name               string          `json:"name"`
-	Order              ScoreboardOrder `json:"order"`
-	Rule               ScoreboardRule  `json:"rule"`
-	ResetSeconds       uint32          `json:"reset_seconds"`
-	ResetOffsetSeconds uint32          `json:"reset_offset_seconds"`
-	ResetCron          string          `json:"reset_cron"`
-	MaxSubmissions     uint32          `json:"max_submissions"`
+	Key                string        `json:"key"`
+	Name               string        `json:"name"`
+	Order              scoring.Order `json:"order"`
+	Rule               scoring.Rule  `json:"rule"`
+	ResetSeconds       uint32        `json:"reset_seconds"`
+	ResetOffsetSeconds uint32        `json:"reset_offset_seconds"`
+	ResetCron          string        `json:"reset_cron"`
+	MaxSubmissions     uint32        `json:"max_submissions"`
 }
 
 type Scoreboard struct {
@@ -93,15 +76,15 @@ func (s *Store) CreateScoreboard(ctx context.Context, definition ScoreboardDefin
 func normalizeScoreboardDefinition(definition ScoreboardDefinition) (ScoreboardDefinition, error) {
 	definition.Name = strings.TrimSpace(definition.Name)
 	var err error
-	definition.Order, definition.Rule, err = normalizeScorePolicy(definition.Order, definition.Rule)
+	definition.Order, definition.Rule, err = scoring.Normalize(definition.Order, definition.Rule)
 	if err != nil {
-		return ScoreboardDefinition{}, err
+		return ScoreboardDefinition{}, scoreServiceError(err)
 	}
 	if !ValidKey(definition.Key, 64) || !validName(definition.Name) ||
 		definition.ResetOffsetSeconds != 0 && definition.ResetOffsetSeconds >= definition.ResetSeconds {
 		return ScoreboardDefinition{}, ErrInvalid
 	}
-	cron, err := normalizeScoreboardCron(definition.ResetCron)
+	cron, err := schedule.NormalizeCron(definition.ResetCron)
 	if err != nil || cron != "" && definition.ResetSeconds != 0 {
 		return ScoreboardDefinition{}, ErrInvalid
 	}
@@ -125,7 +108,7 @@ func createScoreboard(ctx context.Context, tx *sql.Tx, definition ScoreboardDefi
 		return Scoreboard{}, ErrConflict
 	}
 	if err == nil && board.ResetCron != "" {
-		if _, err := nextCalendarBoundary(board.ResetCron, board.CreatedAt); err != nil {
+		if _, err := schedule.NextCron(board.ResetCron, board.CreatedAt); err != nil {
 			return Scoreboard{}, fmt.Errorf("%w: calendar schedule has no next reset: %v", ErrInvalid, err)
 		}
 	}
@@ -179,7 +162,7 @@ func (s *Store) SubmitScore(ctx context.Context, boardID, character, key string,
 // perpetual board). The request key stays reserved across windows, so retries
 // return the original result even after reset.
 func (s *Store) SubmitScoreInWindow(ctx context.Context, boardID, character, key string, windowID uint64, score, secondary int64) (ScoreSubmission, error) {
-	if !validScore(score) || !validScore(secondary) {
+	if !scoring.Valid(score) || !scoring.Valid(secondary) {
 		return ScoreSubmission{}, ErrInvalid
 	}
 	result, err := s.applyScoreMutation(ctx, boardID, key, scoreMutation{
@@ -299,11 +282,11 @@ func changeScore(ctx context.Context, tx *sql.Tx, board Scoreboard, mutation sco
 	if !active {
 		previous.Score, previous.Secondary = 0, 0
 	}
-	value, applied, err := nextScore(board.Order, board.Rule,
-		ScoreValue{Score: previous.Score, Secondary: previous.Secondary},
-		ScoreValue{Score: mutation.Score, Secondary: mutation.Secondary}, active)
+	value, applied, err := scoring.Apply(board.Order, board.Rule,
+		scoring.Value{Score: previous.Score, Secondary: previous.Secondary},
+		scoring.Value{Score: mutation.Score, Secondary: mutation.Secondary}, active)
 	if err != nil {
-		return scoreMutationReceipt{}, err
+		return scoreMutationReceipt{}, scoreServiceError(err)
 	}
 	if previous.Submissions == ^uint32(0) || board.MaxSubmissions != 0 && previous.Submissions >= board.MaxSubmissions {
 		return scoreMutationReceipt{}, ErrScoreQuotaExceeded

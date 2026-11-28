@@ -1,11 +1,11 @@
 package backend
 
 import (
-	"context"
 	"errors"
 	"net/http"
 	"strconv"
-	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/seasons"
 )
 
 type operatorModeWin struct {
@@ -21,8 +21,8 @@ type operatorModeWinPage struct {
 }
 
 type operatorModeSeasonPage struct {
-	Seasons    []Season `json:"seasons"`
-	NextCursor string   `json:"next_cursor,omitempty"`
+	Seasons    []seasons.Season `json:"seasons"`
+	NextCursor string           `json:"next_cursor,omitempty"`
 }
 
 func (a *API) registerOperatorModeWinsRoutes() {
@@ -79,44 +79,18 @@ func (a *API) operatorModeSeasons(w http.ResponseWriter, r *http.Request, _ Iden
 	if err != nil {
 		return err
 	}
-	page, err := a.store.listOperatorModeSeasons(r.Context(), mode, query.Get("after"), limit)
-	return Respond(w, page, err)
-}
-
-func (s *Store) listOperatorModeSeasons(ctx context.Context, mode, cursor string, limit int) (operatorModeSeasonPage, error) {
 	scope := "operator-mode-seasons:" + mode
-	after, err := parseKeysetCursor(scope, cursor)
+	after, err := parseKeysetCursor(scope, query.Get("after"))
 	if err != nil {
-		return operatorModeSeasonPage{}, err
+		return err
 	}
-	var startsAt time.Time
-	if after != "" {
-		err := s.db.QueryRowContext(ctx, `SELECT starts_at FROM seasons WHERE id = $1 AND mode_key = $2`, after, mode).Scan(&startsAt)
-		if IsMissing(err) {
-			return operatorModeSeasonPage{}, ErrInvalid
-		}
-		if err != nil {
-			return operatorModeSeasonPage{}, err
-		}
-	}
-	rows, err := s.db.QueryContext(ctx, `SELECT id, mode_key, name, starts_at, ends_at FROM seasons WHERE mode_key = $1
-		AND ($2 = '' OR starts_at < $3 OR (starts_at = $3 AND id > $2))
-		ORDER BY starts_at DESC, id LIMIT $4`, mode, after, startsAt, limit+1)
+	page, err := seasons.List(r.Context(), a.store.db, mode, after, limit)
 	if err != nil {
-		return operatorModeSeasonPage{}, err
+		return seasonServiceError(err)
 	}
-	defer rows.Close()
-	page := operatorModeSeasonPage{Seasons: make([]Season, 0, limit)}
-	for rows.Next() {
-		if len(page.Seasons) == limit {
-			page.NextCursor = keysetCursor(scope, page.Seasons[limit-1].ID)
-			break
-		}
-		var season Season
-		if err := rows.Scan(&season.ID, &season.Mode, &season.Name, &season.StartsAt, &season.EndsAt); err != nil {
-			return operatorModeSeasonPage{}, err
-		}
-		page.Seasons = append(page.Seasons, season)
+	result := operatorModeSeasonPage{Seasons: page.Seasons}
+	if page.NextAnchor != "" {
+		result.NextCursor = keysetCursor(scope, page.NextAnchor)
 	}
-	return page, rows.Err()
+	return Respond(w, result, nil)
 }

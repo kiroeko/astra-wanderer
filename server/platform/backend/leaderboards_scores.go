@@ -6,6 +6,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"slices"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoring"
 )
 
 type ScoreboardEntry struct {
@@ -37,10 +39,10 @@ type scorePosition struct {
 }
 
 type scoreCursor struct {
-	BoardID  string          `json:"board"`
-	WindowID uint64          `json:"window"`
-	Order    ScoreboardOrder `json:"order"`
-	Position *scorePosition  `json:"position,omitempty"`
+	BoardID  string         `json:"board"`
+	WindowID uint64         `json:"window"`
+	Order    scoring.Order  `json:"order"`
+	Position *scorePosition `json:"position,omitempty"`
 }
 
 func (entry ScoreboardEntry) position() scorePosition {
@@ -91,11 +93,11 @@ func (s *Store) scoreboardEntries(ctx context.Context, key string, windowID *uin
 	if after != "" {
 		data, err := base64.RawURLEncoding.Strict().DecodeString(after)
 		if err != nil || json.Unmarshal(data, &cursor) != nil || !validScoreboardID(cursor.BoardID) ||
-			cursor.Order != ScoreAscending && cursor.Order != ScoreDescending ||
+			cursor.Order != scoring.Ascending && cursor.Order != scoring.Descending ||
 			windowID != nil && *windowID != cursor.WindowID {
 			return ScoreboardPage{}, ErrInvalid
 		}
-		if p := cursor.Position; p != nil && (!ValidKey(p.Character, 64) || !validScore(p.Score) || !validScore(p.Secondary)) {
+		if p := cursor.Position; p != nil && (!ValidKey(p.Character, 64) || !scoring.Valid(p.Score) || !scoring.Valid(p.Secondary)) {
 			return ScoreboardPage{}, ErrInvalid
 		}
 		windowID = &cursor.WindowID
@@ -343,9 +345,9 @@ func scanScoreboardEntry(row rowScanner) (ScoreboardEntry, error) {
 	return entry, err
 }
 
-func scoreOrdering(order ScoreboardOrder, reversed bool, score, secondary string) string {
+func scoreOrdering(order scoring.Order, reversed bool, score, secondary string) string {
 	scores, id := "DESC", "ASC"
-	if (order == ScoreAscending) != reversed {
+	if (order == scoring.Ascending) != reversed {
 		scores = "ASC"
 	}
 	if reversed {
@@ -354,9 +356,9 @@ func scoreOrdering(order ScoreboardOrder, reversed bool, score, secondary string
 	return score + " " + scores + ", " + secondary + " " + scores + ", e.character_id " + id
 }
 
-func scoreBoundary(order ScoreboardOrder, before bool) string {
+func scoreBoundary(order scoring.Order, before bool) string {
 	scores, id := "<", ">"
-	if (order == ScoreAscending) != before {
+	if (order == scoring.Ascending) != before {
 		scores = ">"
 	}
 	if before {
