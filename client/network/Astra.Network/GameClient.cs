@@ -23,6 +23,7 @@ public sealed partial class GameClient : IDisposable
     private readonly RoomEventStream _events = new();
     private readonly RoomRecordReplica _records = new();
     private readonly Stopwatch _time = Stopwatch.StartNew();
+    private ApplicationTraffic _closedTraffic;
     private NativeTransport? _transport;
     private ServerClock? _clock;
     private SnapshotFrame? _latest;
@@ -86,6 +87,10 @@ public sealed partial class GameClient : IDisposable
     public double SnapshotJitterMilliseconds => 1_000 * _snapshotTiming.JitterSeconds;
     public double EffectiveInterpolationMilliseconds => 1_000 * _snapshotTiming.DelaySeconds;
     public ProbeStatistics Probes => _probes.Statistics;
+    /// <summary>A snapshot of application traffic over this client's lifetime, including across connection changes.</summary>
+    /// <remarks>Read from the same serial loop as <see cref="Update"/>. A new client starts with zero counters.</remarks>
+    public ApplicationTraffic ApplicationTraffic => _transport is { } transport
+        ? _closedTraffic.Add(transport.ApplicationTraffic) : _closedTraffic;
     public TimeSpan? LastPongAge => _probes.LastReceived is { } received
         ? TimeSpan.FromSeconds(_time.Elapsed.TotalSeconds - received) : null;
     public bool RoomTimedOut { get; private set; }
@@ -186,7 +191,11 @@ public sealed partial class GameClient : IDisposable
 
     private void CloseTransport()
     {
-        _transport?.Dispose();
+        if (_transport is { } transport)
+        {
+            transport.Dispose();
+            _closedTraffic = _closedTraffic.Add(transport.ApplicationTraffic);
+        }
         _transport = null;
         _joinPacket = null;
         _snapshots.Reset();

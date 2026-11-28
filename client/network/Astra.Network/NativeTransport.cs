@@ -12,6 +12,14 @@ internal sealed class NativeTransport : IDisposable
     private readonly EndpointHandle _endpoint;
     private readonly uint _connection;
     private readonly byte[] _buffer = new byte[MaxPacketBytes];
+    private ulong _sentReliableMessages, _sentReliableBytes;
+    private ulong _sentUnreliableMessages, _sentUnreliableBytes;
+    private ulong _receivedReliableMessages, _receivedReliableBytes;
+    private ulong _receivedUnreliableMessages, _receivedUnreliableBytes;
+
+    internal ApplicationTraffic ApplicationTraffic => new(
+        _sentReliableMessages, _sentReliableBytes, _sentUnreliableMessages, _sentUnreliableBytes,
+        _receivedReliableMessages, _receivedReliableBytes, _receivedUnreliableMessages, _receivedUnreliableBytes);
 
     private NativeTransport(EndpointHandle endpoint, uint connection)
     {
@@ -106,6 +114,19 @@ internal sealed class NativeTransport : IDisposable
         if (status < 0)
             throw new IOException($"Astra UDP read returned {status}.");
         payload = _buffer.AsSpan(0, checked((int)item.Length));
+        if (status == 1 && item.Kind == 3)
+        {
+            if (item.MessageIsUnreliable)
+            {
+                _receivedUnreliableMessages++;
+                _receivedUnreliableBytes += item.Length;
+            }
+            else
+            {
+                _receivedReliableMessages++;
+                _receivedReliableBytes += item.Length;
+            }
+        }
         return status == 1;
     }
 
@@ -114,7 +135,19 @@ internal sealed class NativeTransport : IDisposable
         var status = Imports.Send(_endpoint, _connection, payload, (uint)payload.Length, reliable ? 1 : 0);
         if (status < 0)
             throw new IOException($"Astra UDP send returned {status}.");
-        return status == 1;
+        if (status != 1)
+            return false;
+        if (reliable)
+        {
+            _sentReliableMessages++;
+            _sentReliableBytes += (uint)payload.Length;
+        }
+        else
+        {
+            _sentUnreliableMessages++;
+            _sentUnreliableBytes += (uint)payload.Length;
+        }
+        return true;
     }
 
     public void Dispose() => _endpoint.Dispose();

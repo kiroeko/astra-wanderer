@@ -31,12 +31,12 @@
 
 | 编号 | 参考实现的可观察行为 | Astra 对照与验收 |
 | --- | --- | --- |
-| CL-X10 | 场景收到 endpoint、房间名或 ID、clientId 等参数。工具逐一等待 `main` 返回，再等待配置的 delay 后启动下一个连接。这是串行发起节奏，实际到达间隔还包含场景耗时。[启动循环][arrival] | **部分**。`profile_expedition.py` 支持房间数、时长及 CPU 亲和性，固定启动 `expedition-profile` 场景。保留同一套宿主和数据库监测，只替换客户端场景为探索或农场。验收目标席位、实际入房时间分布、成功失败数，确认发生器等待慢客户端时报告的是实测到达率。[现有发生器](../../../server/scripts/profile_expedition.py) |
-| CL-X11 | 批量重建会关闭已记录的连接，清空列表并重跑场景回调。恢复原席位取决于场景逻辑。`retryFailed` 有参数解析。在该版本中，失败处理只记录错误和次数，工具自身没有按该参数重新连接的执行分支。[失败处理与批量重建][arrival] | **部分**。Astra 已有 SDK 断线恢复和真实 UDP 专项验收。通用压测入口应分开模拟原席恢复、首次发票重新加入和入房失败重试，校对 epoch、角色、消费序号，以及新建与找回席位各自的计数。[当前弱网验收](../../network/QUALITY.md) |
-| CL-X12 | 工具累计发送与接收的 WebSocket 消息字节，记录连上、离开、失败次数。按需把运行日志写入文件。这些字节计数反映客户端消息层。[消息计量][load-bytes] | **部分**。Astra 可以导出真实 SDK 快照率、RTT、宿主 tick 直方图、PostgreSQL I/O 和进程占用。已有原生负载用例还统计快照载荷字节。拟在多场景报告中说明每项指标的观测层，按连接阶段归类错误，并分别给出双向应用载荷。GNS 协议开销若单独提供，应注明计数来源。[硬件实测](../LOAD_PROFILE.md) · [快照载荷计数](../../../server/game/native/load_windows_test.go) |
+| CL-X10 | 场景收到 endpoint、房间名或 ID、clientId 等参数。工具逐一等待 `main` 返回，再等待配置的 delay 后启动下一个连接。这是串行发起节奏，实际到达间隔还包含场景耗时。[启动循环][arrival] | **等价**。同一脚本驱动真实 GNS 探索和农场。支持房间数、席位数、入房间隔和测量时长。记录实际发起入房的间隔、成功入房间隔及等待基线时长。多房同时运行，全部就绪后才进入测量。[通用负载报告](../LOAD_PROFILE.md#通用房间负载报告) |
+| CL-X11 | 批量重建会关闭已记录的连接，清空列表并重跑场景回调。恢复原席位取决于场景逻辑。`retryFailed` 有参数解析。在该版本中，失败处理只记录错误和次数，工具自身没有按该参数重新连接的执行分支。[失败处理与批量重建][arrival] | **等价**。SDK 分开验证真实无效票后重试、批量恢复原席、全部离房后重新领票。原席保留房间代次、Actor、令牌和输入进度。重新入房获得新 Actor 和令牌，核对完整基线与后续输入确认。[批次流程](../../../client/network/Astra.Network.Tests/RoomLoad.cs) |
+| CL-X12 | 工具累计发送与接收的 WebSocket 消息字节，记录连上、离开、失败次数。按需把运行日志写入文件。这些字节计数反映客户端消息层。[消息计量][load-bytes] | **等价**。SDK 分可靠和不可靠通道记录收发的应用消息及字节数。v1 JSON 同时报告各阶段、工作负载、宿主和 PostgreSQL 的实测量。入房失败时保留已取得的记录，并以退出码标明未完成。[脚本](../../../server/scripts/profile_rooms.py) · [SDK 计量口径](../../network/QUALITY.md#sdk-应用消息流量) |
 | CL-X13 | `@colyseus/testing` 可启动测试宿主、建立 SDK 连接，并分别等下一条指定消息、模拟步或状态补丁。可以写出按事件条件推进的玩法测试。[测试宿主][testing] · [事件等待][testing-wait] | **等价**。双宿主运行入口接入可复用 C# 房间夹具，在演练和农场分别验证权威快照、指定序号回执与实际记录变更。测试同时覆盖序号关联、不同记录、超时诊断和取消。[SDK 房间测试](../ROOM_TESTING.md) |
 
-上述工具中，最先能检验本项目规模假设的是 **CL-X10、CL-X11**。同一批客户端分别执行正常入房、批量断线和恢复，可以在同一份报告里关联登录/发票、席位恢复与 tick 延迟。其次是 **CL-X07**：定位某个繁忙房间时，运营者需要知道自己读取的是哪个权威 tick、哪些字段，以及哪台宿主。Cocos Creator 的只读 SDK 资源挂载服务于其他编辑器生态，当前 Godot 客户端使用 C# SDK，故在客户端发行候选中单列。[Cocos 扩展声明][cocos]
+定位压测中的繁忙房间时，可从报告中的房间 ID 进入 CL-X07 的运营快照与记录检查。Cocos Creator 的只读 SDK 资源挂载服务于其他编辑器生态，当前 Godot 客户端使用 C# SDK，故在客户端发行候选中单列。[房间检查](../ROOM_INSPECTION.md) · [Cocos 扩展声明][cocos]
 
 [workspace]: https://github.com/colyseus/colyseus/blob/8ddb8531da217eb100054fd8d869cf109cbc72ce/pnpm-workspace.yaml
 [exports]: https://github.com/colyseus/colyseus/blob/8ddb8531da217eb100054fd8d869cf109cbc72ce/bundles/colyseus/package.json#L25

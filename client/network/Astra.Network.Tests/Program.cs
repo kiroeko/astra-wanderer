@@ -804,6 +804,12 @@ static async Task CheckCertifiedAsync(string origin, string workerOrigin)
     }
 }
 
+if (args.Length > 0 && args[0] == "room-load")
+{
+    await RoomLoad.RunAsync(args);
+    return;
+}
+
 CheckTimelines();
 CheckAdvancedNetcode();
 RecordAssemblyChecks.Run();

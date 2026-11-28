@@ -52,10 +52,11 @@ def reading(process):
 def summarize(samples):
     seconds = samples[-1][0] - samples[0][0]
     first, last = samples[0][1], samples[-1][1]
+    interval_cores = ((b[1][0] - a[1][0]) / (b[0] - a[0])
+                      for a, b in zip(samples, samples[1:]) if b[0] > a[0])
     return {
         "average_cores": round((last[0] - first[0]) / seconds, 3),
-        "peak_interval_cores": round(max((b[1][0] - a[1][0]) / (b[0] - a[0])
-                                         for a, b in zip(samples, samples[1:])), 3),
+        "peak_interval_cores": round(max(interval_cores, default=0), 3),
         "peak_working_set_mib": round(max(v[1] for _, v in samples) / 2**20, 1),
         "peak_private_mib": round(max(v[2] for _, v in samples) / 2**20, 1),
         "process_io_read_mib": round((last[3] - first[3]) / 2**20, 2),

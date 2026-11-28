@@ -21,6 +21,12 @@ Colyseus 的重点对照为客户端 `Reconciler` 和 `SimReconciler`、`RoomClo
 - [Colyseus 预测与回溯约定](https://github.com/colyseus/colyseus/blob/8ddb8531da217eb100054fd8d869cf109cbc72ce/PREDICTION.md)
 - [Nakama 对局循环](https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/match_handler.go) · [WebSocket 会话](https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/session_ws.go)
 
+### SDK 应用消息流量
+
+C# 的 `GameClient.ApplicationTraffic` 分别返回收发方向、可靠和不可靠通道的消息数和字节数。在驱动 `Update()` 的同一循环读取。计数从创建客户端开始，经过断开、重连及重新 `Connect()` 继续累加。比较前后两次读数即可得到所选时间段的流量。
+
+发送量以 GNS 接受的消息为准。接收量以原生接口交给 SDK 的完整应用消息为准，在解析和应用房间状态前计数。快照的每个应用层分片分别计数。字节包含序列化后的 Astra 消息，GNS 或 UDP 包头及 GNS 内部重传不计入。 [SDK 接口](../../client/network/Astra.Network/ApplicationTraffic.cs)
+
 ## 已知边界与验收方法
 
 | 场景 | 当前边界 | 怎样验证 |
