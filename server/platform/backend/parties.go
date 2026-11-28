@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
+	"encoding/json"
 	"time"
 )
 
@@ -12,6 +13,7 @@ type Party struct {
 	LeaderID string        `json:"leader_id"`
 	Capacity int           `json:"capacity"`
 	Members  []PartyMember `json:"members"`
+	PartySettings
 }
 
 type PartyMember struct {
@@ -30,15 +32,8 @@ type PartyInvite struct {
 	ExpiresAt time.Time `json:"expires_at"`
 }
 
-func (s *Store) Heartbeat(ctx context.Context, user Identity) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO account_presence (session_id, account_id, expires_at)
-		VALUES (?, ?, UTC_TIMESTAMP(6) + INTERVAL 45 SECOND)
-		ON DUPLICATE KEY UPDATE expires_at = UTC_TIMESTAMP(6) + INTERVAL 45 SECOND`, user.SessionID, user.ID)
-	return err
-}
-
 func (s *Store) PartyFor(ctx context.Context, accountID string) (*Party, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT p.id, p.leader_id, p.capacity, m.account_id, a.display_name,
+	rows, err := s.db.QueryContext(ctx, `SELECT p.id, p.leader_id, p.capacity, p.join_policy, p.listed, p.labels, m.account_id, a.display_name,
 		COALESCE(m.character_id, ''), m.ready, EXISTS (
 			SELECT 1 FROM account_presence pr JOIN auth_sessions ss ON pr.session_id = ss.id
 			WHERE pr.account_id = m.account_id AND pr.expires_at > UTC_TIMESTAMP(6) AND ss.revoked_at IS NULL
@@ -55,9 +50,15 @@ func (s *Store) PartyFor(ctx context.Context, accountID string) (*Party, error) 
 			party = new(Party)
 		}
 		var member PartyMember
-		if err := rows.Scan(&party.ID, &party.LeaderID, &party.Capacity, &member.AccountID, &member.DisplayName,
+		var labels []byte
+		if err := rows.Scan(&party.ID, &party.LeaderID, &party.Capacity, &party.JoinPolicy, &party.Listed, &labels, &member.AccountID, &member.DisplayName,
 			&member.CharacterID, &member.Ready, &member.Online); err != nil {
 			return nil, err
+		}
+		if party.Labels == nil {
+			if err := json.Unmarshal(labels, &party.Labels); err != nil {
+				return nil, err
+			}
 		}
 		party.Members = append(party.Members, member)
 	}
@@ -65,16 +66,33 @@ func (s *Store) PartyFor(ctx context.Context, accountID string) (*Party, error) 
 }
 
 func (s *Store) CreateParty(ctx context.Context, owner string, capacity int) (*Party, error) {
-	if capacity < 2 || capacity > 8 {
+	return s.CreatePartyWithSettings(ctx, owner, capacity, PartySettings{JoinPolicy: PartyInviteOnly})
+}
+
+func (s *Store) CreatePartyWithSettings(ctx context.Context, owner string, capacity int, settings PartySettings) (*Party, error) {
+	if settings.JoinPolicy == "" {
+		settings.JoinPolicy = PartyInviteOnly
+	}
+	if capacity < 2 || capacity > 8 || !validPartyPolicy(settings.JoinPolicy) || !validPartyLabels(settings.Labels) {
 		return nil, ErrInvalid
 	}
-	_, err := InTx(ctx, s, func(tx *sql.Tx) (struct{}, error) {
-		id := rand.Text()
-		if _, err := tx.ExecContext(ctx, `INSERT INTO parties (id, leader_id, capacity) VALUES (?, ?, ?)`, id, owner, capacity); err != nil {
+	labels, err := encodePartyLabels(settings.Labels)
+	if err != nil {
+		return nil, err
+	}
+	_, err = InTx(ctx, s, func(tx *sql.Tx) (struct{}, error) {
+		if err := lockAccounts(ctx, tx, owner); err != nil {
 			return struct{}{}, err
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO party_members (party_id, account_id) VALUES (?, ?)`, id, owner)
-		return struct{}{}, DuplicateRecord(err)
+		id := rand.Text()
+		if _, err := tx.ExecContext(ctx, `INSERT INTO parties (id, leader_id, capacity, join_policy, listed, labels)
+			VALUES (?, ?, ?, ?, ?, ?)`, id, owner, capacity, settings.JoinPolicy, settings.Listed, labels); err != nil {
+			return struct{}{}, err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO party_members (party_id, account_id) VALUES (?, ?)`, id, owner); err != nil {
+			return struct{}{}, DuplicateRecord(err)
+		}
+		return struct{}{}, clearPartyApplications(ctx, tx, owner)
 	})
 	if err != nil {
 		return nil, err
@@ -146,11 +164,14 @@ func (s *Store) PartyInvites(ctx context.Context, accountID string) ([]PartyInvi
 
 func (s *Store) AcceptPartyInvite(ctx context.Context, accountID, partyID, inviteID string) (*Party, error) {
 	_, err := InTx(ctx, s, func(tx *sql.Tx) (struct{}, error) {
-		_, capacity, err := lockParty(ctx, tx, partyID)
+		leader, capacity, err := lockParty(ctx, tx, partyID)
 		if err != nil {
 			return struct{}{}, err
 		}
 		if err := checkPartyCapacity(ctx, tx, partyID, capacity); err != nil {
+			return struct{}{}, err
+		}
+		if err := verifyPartyApplicant(ctx, tx, partyID, leader, accountID); err != nil {
 			return struct{}{}, err
 		}
 		result, err := tx.ExecContext(ctx, `DELETE FROM party_invites WHERE id = ? AND party_id = ? AND target_id = ?
@@ -164,8 +185,10 @@ func (s *Store) AcceptPartyInvite(ctx context.Context, accountID, partyID, invit
 			}
 			return struct{}{}, err
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO party_members (party_id, account_id) VALUES (?, ?)`, partyID, accountID)
-		return struct{}{}, DuplicateRecord(err)
+		if err := addPartyMember(ctx, tx, partyID, accountID); err != nil {
+			return struct{}{}, err
+		}
+		return struct{}{}, cancelPartyQueue(ctx, tx, partyID)
 	})
 	if err != nil {
 		return nil, err
@@ -200,7 +223,10 @@ func (s *Store) ReadyParty(ctx context.Context, accountID, partyID, characterID 
 		}
 		_, err = tx.ExecContext(ctx, `UPDATE party_members SET character_id = NULLIF(?, ''), ready = ? WHERE account_id = ? AND party_id = ?`,
 			characterID, ready, accountID, partyID)
-		return struct{}{}, err
+		if err != nil {
+			return struct{}{}, err
+		}
+		return struct{}{}, cancelPartyQueue(ctx, tx, partyID)
 	})
 	return err
 }
@@ -211,7 +237,18 @@ func (s *Store) LeaveParty(ctx context.Context, accountID, partyID string) error
 		if err != nil {
 			return struct{}{}, err
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM party_members WHERE party_id = ? AND account_id = ?`, partyID, accountID); err != nil {
+		deleted, err := tx.ExecContext(ctx, `DELETE FROM party_members WHERE party_id = ? AND account_id = ?`, partyID, accountID)
+		if err != nil {
+			return struct{}{}, err
+		}
+		count, err := deleted.RowsAffected()
+		if err != nil {
+			return struct{}{}, err
+		}
+		if count == 0 {
+			return struct{}{}, ErrForbidden
+		}
+		if err := cancelPartyQueue(ctx, tx, partyID); err != nil {
 			return struct{}{}, err
 		}
 		if leader != accountID {

@@ -21,33 +21,70 @@ function Brand() {
   return <div className="brand"><div className="brand-mark"><Compass size={25} /></div><div><b>Astra Wanderer</b><span>运营控制台</span></div></div>;
 }
 
-function Login({ login, requestPasswordReset, resetPassword }) {
+function Login({ login, requestPasswordReset, resetPassword, beginEnrollment, confirmEnrollment, finishEnrollment }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [recovering, setRecovering] = useState(false);
   const [changed, setChanged] = useState(false);
+  const [needsCode, setNeedsCode] = useState(false);
+  const [enrollment, setEnrollment] = useState(null);
+  const [confirmed, setConfirmed] = useState(null);
 
   async function submit(event) {
     event.preventDefault();
     const values = new FormData(event.currentTarget);
     setBusy(true);
     setError('');
-    try { await login(String(values.get('email')).trim(), String(values.get('password'))); }
-    catch (failure) { setError(failure.message); }
+    const email = String(values.get('email')).trim();
+    const password = String(values.get('password'));
+    try {
+      if (event.nativeEvent.submitter?.value === 'enroll') setEnrollment(await beginEnrollment(email, password));
+      else await login(email, password, String(values.get('code') ?? '').trim());
+    } catch (failure) {
+      if (failure.code === 'mfa_required') setNeedsCode(true);
+      setError(failure.message);
+    }
+    finally { setBusy(false); }
+  }
+
+  async function confirm(event) {
+    event.preventDefault();
+    const code = String(new FormData(event.currentTarget).get('code')).trim();
+    setBusy(true);
+    setError('');
+    try {
+      setConfirmed(await confirmEnrollment(enrollment.challenge, code));
+      setEnrollment(null);
+    } catch (failure) { setError(failure.message); }
     finally { setBusy(false); }
   }
 
   return <main className="login-page">
     <div className="login-side"><Brand /><div className="login-compass" aria-hidden="true"><Compass strokeWidth={0.75} /></div></div>
-    <section className="login-content">{recovering ?
+    <section className="login-content">{confirmed ? <section className="login-form">
+      <h1>保存恢复码</h1>
+      <p>验证器无法使用时，可以用一个恢复码登录。每个码只能用一次，此页只显示一次。</p>
+      <pre>{confirmed.recovery_codes.join('\n')}</pre>
+      <button className="primary" onClick={() => finishEnrollment(confirmed.session)}>已保存，进入控制台</button>
+    </section> : enrollment ? <form className="login-form" onSubmit={confirm}>
+      <h1>绑定验证器</h1>
+      <p>在验证器中添加基于时间的账号，将下面的密钥输入验证器，再输入它显示的六位代码。</p>
+      <p><code>{enrollment.secret}</code></p>
+      <label>验证器代码<input name="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" required /></label>
+      {error && <p className="notice error" role="alert"><CircleAlert size={17} />{error}</p>}
+      <button className="primary" disabled={busy}>确认绑定</button>
+      <button type="button" className="secondary" disabled={busy} onClick={() => { setEnrollment(null); setError(''); }}>返回登录</button>
+    </form> : recovering ?
       <PasswordRecovery request={requestPasswordReset} reset={resetPassword} close={() => setRecovering(false)}
         finish={() => { setRecovering(false); setChanged(true); }} /> : <form className="login-form" onSubmit={submit}>
       <div className="login-icon"><ShieldCheck size={25} /></div><h1>运营账号登录</h1>
       {changed && <p className="notice success" role="status">密码已重置，请重新登录。</p>}
-      <label>邮箱<input name="email" type="email" autoComplete="username" required /></label>
+      <label>邮箱<input name="email" type="email" autoComplete="username" required onChange={() => setNeedsCode(false)} /></label>
       <label>密码<input name="password" type="password" autoComplete="current-password" required /></label>
+      {needsCode && <label>验证器代码或恢复码<input name="code" autoComplete="one-time-code" required /></label>}
       {error && <p className="notice error" role="alert"><CircleAlert size={17} />{error}</p>}
       <button className="primary" disabled={busy}>{busy ? '正在登录…' : '登录'}</button>
+      {!needsCode && <button className="secondary" value="enroll" disabled={busy}>绑定验证器</button>}
       <button type="button" className="secondary" disabled={busy}
         onClick={() => { setError(''); setChanged(false); setRecovering(true); }}>找回密码</button>
     </form>}</section>

@@ -122,34 +122,12 @@ func (s *Store) Login(ctx context.Context, email, password string) (Session, err
 }
 
 func (s *Store) login(ctx context.Context, email, password, scope string) (Session, error) {
-	email, ok := normalizeEmail(email)
-	if !ok || !validPassword(password) {
-		return Session{}, ErrUnauthorized
+	if scope == "operator" {
+		return s.loginOperator(ctx, nil, email, password, "")
 	}
-	var account Account
-	var record []byte
-	var allowed bool
-	err := s.db.QueryRowContext(ctx, `SELECT id, email, display_name, role, password_hash,
-		(banned_until IS NULL OR banned_until <= UTC_TIMESTAMP(6)) FROM accounts WHERE email = ?`, email).Scan(
-		&account.ID, &account.Email, &account.DisplayName, &account.Role, &record, &allowed)
-	if IsMissing(err) {
-		// An unknown email costs the same password derivation as a valid email.
-		record = make([]byte, 1+passwordSalt+passwordDigest)
-	} else if err != nil {
-		return Session{}, err
-	}
-	if len(record) != 1+passwordSalt+passwordDigest {
-		return Session{}, ErrUnauthorized
-	}
-	digest, err := s.derivePassword(ctx, password, record[1:1+passwordSalt])
+	account, record, err := s.verifyPassword(ctx, email, password)
 	if err != nil {
 		return Session{}, err
-	}
-	if subtle.ConstantTimeCompare(digest, record[1+passwordSalt:]) != 1 || record[0] != passwordFormat || !allowed {
-		return Session{}, ErrUnauthorized
-	}
-	if scope == "operator" && roleLevel(account.Role) < roleLevel(Moderator) {
-		return Session{}, ErrUnauthorized
 	}
 	session, access, refresh := newSession(Identity{Account: account, SessionID: rand.Text(), Scope: scope})
 	// Recheck the credential and role at insertion, so a concurrent reset or
@@ -168,6 +146,36 @@ func (s *Store) login(ctx context.Context, email, password, scope string) (Sessi
 		return Session{}, ErrUnauthorized
 	}
 	return session, err
+}
+
+func (s *Store) verifyPassword(ctx context.Context, email, password string) (Account, []byte, error) {
+	email, ok := normalizeEmail(email)
+	if !ok || !validPassword(password) {
+		return Account{}, nil, ErrUnauthorized
+	}
+	var account Account
+	var record []byte
+	var allowed bool
+	err := s.db.QueryRowContext(ctx, `SELECT id, email, display_name, role, password_hash,
+		(banned_until IS NULL OR banned_until <= UTC_TIMESTAMP(6)) FROM accounts WHERE email = ?`, email).Scan(
+		&account.ID, &account.Email, &account.DisplayName, &account.Role, &record, &allowed)
+	if IsMissing(err) {
+		// An unknown email costs the same password derivation as a valid email.
+		record = make([]byte, 1+passwordSalt+passwordDigest)
+	} else if err != nil {
+		return Account{}, nil, err
+	}
+	if len(record) != 1+passwordSalt+passwordDigest {
+		return Account{}, nil, ErrUnauthorized
+	}
+	digest, err := s.derivePassword(ctx, password, record[1:1+passwordSalt])
+	if err != nil {
+		return Account{}, nil, err
+	}
+	if subtle.ConstantTimeCompare(digest, record[1+passwordSalt:]) != 1 || record[0] != passwordFormat || !allowed {
+		return Account{}, nil, ErrUnauthorized
+	}
+	return account, record, nil
 }
 
 func (s *Store) Authenticate(ctx context.Context, accessToken string) (Identity, error) {

@@ -99,7 +99,29 @@ internal static class LiveChecks
         Require((await owner.SearchStorageAsync("profile", search, "*", stop)).Next is null,
             "Deleted objects remained in a cross-host index.");
         await Expect("forbidden", () => outsider.SearchStorageAsync("preferences", new("volume", Min: 0), "*", stop));
-        Console.WriteLine("Label and numeric matchmaking, room and chat updates, storage index visibility and cross-host pagination verified.");
+        await CheckPresence(owner, observer, stop);
+        Console.WriteLine("Label and numeric matchmaking, room and chat updates, storage index visibility, presence and cross-host pagination verified.");
+    }
+
+    private static async Task CheckPresence(BackendClient publisher, BackendClient subscriber, CancellationToken stop)
+    {
+        var publisherId = publisher.Session!.Id;
+        await subscriber.AcceptFriendAsync(publisherId, stop);
+        await subscriber.FollowPresenceAsync(publisherId, stop);
+        await using var stream = subscriber.PresenceLiveAsync(stop).GetAsyncEnumerator(stop);
+        Require(await stream.MoveNextAsync() && stream.Current is { IsSnapshot: true, Upsert: [{ Online: false }], Remove: [] } &&
+            stream.Current.Upsert[0].AccountId == publisherId, "Presence baseline lost the followed account.");
+        await publisher.SetPresenceStatusAsync("探索中", stop);
+        Require(await stream.MoveNextAsync() && stream.Current is { IsSnapshot: false, Upsert: [{ Online: true, Text: "探索中" }], Remove: [] },
+            "The status change did not cross hosts.");
+        Require((await subscriber.FollowedPresenceAsync(stop)) is [{ Online: true, Text: "探索中" }],
+            "The presence snapshot API disagreed with the stream.");
+        await publisher.LeavePresenceAsync(stop);
+        Require(await stream.MoveNextAsync() && stream.Current is { IsSnapshot: false, Upsert: [{ Online: false, Text: null }], Remove: [] },
+            "Leaving presence did not clear the session's status.");
+        await subscriber.UnfollowPresenceAsync(publisherId, stop);
+        Require(await stream.MoveNextAsync() && stream.Current is { IsSnapshot: false, Upsert: [], Remove: [var removed] } && removed == publisherId,
+            "Unfollow did not revoke the streamed status.");
     }
 
     private static async Task<BackendCharacter> Register(BackendClient api, string name, CancellationToken stop,

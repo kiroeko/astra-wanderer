@@ -3,6 +3,7 @@
 package main
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -109,6 +110,7 @@ func (s steamSettings) platforms(lookup envLookup) ([]backend.PlatformConfig, er
 
 type externalServices struct {
 	clusterKey  string
+	operatorMFA *backend.OperatorMFA
 	resetSender backend.PasswordResetSender
 	platforms   []backend.PlatformConfig
 }
@@ -116,6 +118,21 @@ type externalServices struct {
 func (c serveSettings) externalServices(lookup envLookup) (externalServices, error) {
 	var services externalServices
 	var err error
+	mfaKey, err := secretValue("host.operator_mfa_key", nil, c.Host.OperatorMFAKeyEnv, "ASTRA_OPERATOR_MFA_KEY", lookup)
+	if err != nil {
+		return services, err
+	}
+	if mfaKey != "" || c.Host.OperatorMFAKeyEnv != nil {
+		key, decodeErr := base64.StdEncoding.Strict().DecodeString(mfaKey)
+		if decodeErr != nil || len(key) != 32 {
+			return services, errors.New("operator MFA key must contain 32 bytes encoded as standard Base64")
+		}
+		services.operatorMFA, err = backend.NewOperatorMFA(key)
+		clear(key)
+		if err != nil {
+			return services, err
+		}
+	}
 	if c.Host.Cluster {
 		services.clusterKey, err = secretValue("host.cluster_key", c.Host.ClusterKey, c.Host.ClusterKeyEnv, "ASTRA_CLUSTER_KEY", lookup)
 		if err != nil {

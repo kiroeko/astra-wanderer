@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -45,13 +46,21 @@ func markLiveChange(ctx context.Context, db liveWriter, topic string, result sql
 
 type liveWatch struct{ topic, event string }
 
+type liveSubscription struct {
+	watches         []liveWatch
+	lobby           *roomQuery
+	presenceSession string
+}
+
 type liveClient struct {
-	account string
-	watches []liveWatch
-	updates atomic.Uint32
-	wake    chan struct{}
-	lobby   *roomLobby
-	// Only the polling goroutine accesses last.
+	account         string
+	watches         []liveWatch
+	updates         atomic.Uint32
+	wake            chan struct{}
+	lobby           *roomLobby
+	presenceSession string
+	presenceView    atomic.Pointer[presenceBaseline]
+	// Only the polling goroutine accesses the last topic revisions.
 	last []uint64
 }
 
@@ -73,14 +82,15 @@ func newLiveHub() *liveHub {
 	}
 }
 
-func (h *liveHub) subscribe(account string, watches []liveWatch, query *roomQuery) (*liveClient, error) {
+func (h *liveHub) subscribe(account string, options liveSubscription) (*liveClient, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if len(h.clients) >= 1024 || h.perAccount[account] >= 3 {
 		return nil, errRateLimited
 	}
-	client := &liveClient{account: account, watches: watches, last: make([]uint64, len(watches)), wake: make(chan struct{}, 1)}
-	if query != nil {
+	client := &liveClient{account: account, watches: options.watches, last: make([]uint64, len(options.watches)),
+		presenceSession: options.presenceSession, wake: make(chan struct{}, 1)}
+	if query := options.lobby; query != nil {
 		key := lobbyQueryKey(*query)
 		group := h.lobbies[key]
 		if group == nil {
@@ -182,7 +192,7 @@ func (a *API) pollLive(ctx context.Context) error {
 			}
 		}
 	}
-	return a.pollRoomLobbies(ctx, lobbies, topics[roomTopic])
+	return errors.Join(a.pollPresence(ctx, clients), a.pollRoomLobbies(ctx, lobbies, topics[roomTopic]))
 }
 
 func (s *Store) liveVersions(ctx context.Context, topics map[string]uint64) error {
@@ -230,6 +240,13 @@ func (a *API) registerLiveRoutes() {
 			a.writeError(w, lobby, err)
 		}
 	})
+	a.registerPresenceRoutes()
+	const presence = "GET /v1/presence/live"
+	a.mux.HandleFunc(presence, func(w http.ResponseWriter, r *http.Request) {
+		if err := a.streamPresence(w, r); err != nil {
+			a.writeError(w, presence, err)
+		}
+	})
 }
 
 func (a *API) streamLive(w http.ResponseWriter, r *http.Request) error {
@@ -252,7 +269,7 @@ func (a *API) streamLive(w http.ResponseWriter, r *http.Request) error {
 		watches = append(watches, liveWatch{chatTopic(channel), "chat"})
 	}
 	done()
-	client, err := a.live.subscribe(user.ID, watches, nil)
+	client, err := a.live.subscribe(user.ID, liveSubscription{watches: watches})
 	if err != nil {
 		return err
 	}

@@ -181,7 +181,7 @@ func (a *API) streamRoomLobby(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	client, err := a.live.subscribe(user.ID, nil, &query)
+	client, err := a.live.subscribe(user.ID, liveSubscription{lobby: &query})
 	if err != nil {
 		return err
 	}
@@ -207,7 +207,7 @@ func (a *API) streamRoomLobby(w http.ResponseWriter, r *http.Request) error {
 	w.Header().Set("X-Accel-Buffering", "no")
 	w.Header().Set("Cache-Control", "no-store")
 	writer := http.NewResponseController(w)
-	if !writeRoomLobby(w, writer, "rooms_snapshot", frame.snapshot) {
+	if !writeLiveJSON(w, writer, "rooms_snapshot", frame.snapshot) {
 		return nil
 	}
 	last := frame.revision
@@ -239,7 +239,7 @@ func (a *API) streamRoomLobby(w http.ResponseWriter, r *http.Request) error {
 			// Only the newest frame is retained. If a slow connection
 			// missed a patch, the complete view replaces its stale state.
 			event, data := frame.eventSince(last)
-			if !writeRoomLobby(w, writer, event, data) {
+			if !writeLiveJSON(w, writer, event, data) {
 				return nil
 			}
 		}
@@ -247,7 +247,7 @@ func (a *API) streamRoomLobby(w http.ResponseWriter, r *http.Request) error {
 	}
 }
 
-func writeRoomLobby(w http.ResponseWriter, writer *http.ResponseController, event string, data []byte) bool {
+func writeLiveJSON(w http.ResponseWriter, writer *http.ResponseController, event string, data []byte) bool {
 	if err := writer.SetWriteDeadline(time.Now().Add(5 * time.Second)); err != nil {
 		return false
 	}

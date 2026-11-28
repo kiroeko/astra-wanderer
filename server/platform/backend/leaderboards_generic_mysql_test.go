@@ -1,0 +1,288 @@
+package backend
+
+import (
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"testing"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/netcode"
+)
+
+func TestMySQLScoreboardPagingTiesAndAuthorityDeletion(t *testing.T) {
+	store := testStore(t)
+	ctx := t.Context()
+	email, password := rand.Text()+"@example.test", rand.Text()
+	account, err := store.CreateAccount(ctx, email, "Rank test", password, Player)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries := []struct {
+		name      string
+		score     int64
+		secondary int64
+		id        string
+	}{
+		{name: "A", score: 10, secondary: 3},
+		{name: "B", score: 10, secondary: 3},
+		{name: "C", score: 10, secondary: 5},
+		{name: "D", score: 9, secondary: 9},
+		{name: "E", score: -5, secondary: 100},
+	}
+	for i := range entries {
+		character, err := store.CreateCharacter(ctx, account.ID, entries[i].name, "test", json.RawMessage(`{}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		entries[i].id = character.ID
+	}
+	ties := []string{entries[0].id, entries[1].id}
+	slices.Sort(ties)
+	for _, order := range []ScoreboardOrder{ScoreAscending, ScoreDescending} {
+		t.Run(string(order), func(t *testing.T) {
+			definition := ScoreboardDefinition{Key: "rank-" + rand.Text(), Name: "Rank test", Order: order, Rule: ScoreReplace}
+			board, err := store.CreateScoreboard(ctx, definition)
+			if err != nil {
+				t.Fatal(err)
+			}
+			duplicate, err := store.CreateScoreboard(ctx, definition)
+			if err != nil || duplicate != board {
+				t.Fatalf("same definition changed board identity: %+v, %v", duplicate, err)
+			}
+			changed := definition
+			changed.Name = "Different"
+			if _, err := store.CreateScoreboard(ctx, changed); !errors.Is(err, ErrConflict) {
+				t.Fatalf("existing definition was overwritten: %v", err)
+			}
+			for _, entry := range entries {
+				if _, err := store.SubmitScore(ctx, board.ID, entry.id, "initial."+entry.name, entry.score, entry.secondary); err != nil {
+					t.Fatal(err)
+				}
+			}
+			wanted := []string{entries[2].id, ties[0], ties[1], entries[3].id, entries[4].id}
+			if order == ScoreAscending {
+				wanted = []string{entries[4].id, entries[3].id, ties[0], ties[1], entries[2].id}
+			}
+			var actual []string
+			var cursor, firstCursor string
+			for range 3 {
+				page, err := store.ScoreboardEntries(ctx, board.Key, cursor, 2)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, row := range page.Entries {
+					actual = append(actual, row.Character)
+					if row.Rank != uint64(len(actual)) {
+						t.Fatalf("wrong absolute rank: %+v", row)
+					}
+				}
+				cursor = page.Next
+				if firstCursor == "" {
+					firstCursor = cursor
+				}
+			}
+			if !slices.Equal(actual, wanted) || cursor != "" || firstCursor == "" {
+				t.Fatalf("unexpected pagination order: %v, want %v (last cursor %q)", actual, wanted, cursor)
+			}
+			for _, position := range []int{0, 2, 4} {
+				window, err := store.ScoreboardAround(ctx, board.Key, wanted[position], 3)
+				if err != nil || len(window.Entries) != 3 {
+					t.Fatalf("score window at %d: %+v, %v", position, window, err)
+				}
+				first := max(0, min(position-1, len(wanted)-3))
+				for i, row := range window.Entries {
+					if row.Character != wanted[first+i] || row.Rank != uint64(first+i+1) {
+						t.Fatalf("wrong window at %d: %+v", position, window.Entries)
+					}
+				}
+			}
+			checkMySQLScoreboardHTTP(t, store, email, password, board, wanted[0])
+			removed, err := store.DeleteScore(ctx, board.ID, wanted[0], "remove.first")
+			if err != nil || !removed {
+				t.Fatalf("remove score: %v, %v", removed, err)
+			}
+			page, err := store.ScoreboardEntries(ctx, board.Key, "", 10)
+			if err != nil || len(page.Entries) != 4 || page.Entries[0].Character != wanted[1] || page.Entries[0].Rank != 1 {
+				t.Fatalf("deletion did not rerank the survivors: %+v, %v", page, err)
+			}
+			if _, err := store.SubmitScore(ctx, board.ID, wanted[0], "resubmit", 42, 18); err != nil {
+				t.Fatal(err)
+			}
+			if removed, err := store.DeleteScore(ctx, board.ID, wanted[0], "remove.first"); err != nil || !removed {
+				t.Fatalf("replay did not return original remove receipt: %v, %v", removed, err)
+			}
+			if _, err := store.ScoreboardAround(ctx, board.Key, wanted[0], 1); err != nil {
+				t.Fatalf("replaying the deletion erased a later entry: %v", err)
+			}
+			if err := store.DeleteScoreboard(ctx, board.ID); err != nil {
+				t.Fatal(err)
+			}
+			recreated, err := store.CreateScoreboard(ctx, definition)
+			if err != nil || recreated.ID == board.ID {
+				t.Fatalf("board recreation reused an instance: %+v, %v", recreated, err)
+			}
+			if _, err := store.SubmitScore(ctx, board.ID, wanted[0], "resubmit", 42, 18); !errors.Is(err, ErrNotFound) {
+				t.Fatalf("old submission reached the replacement board: %v", err)
+			}
+			if _, err := store.ScoreboardEntries(ctx, board.Key, firstCursor, 2); !errors.Is(err, ErrInvalid) {
+				t.Fatalf("old pagination cursor reached the replacement board: %v", err)
+			}
+		})
+	}
+}
+
+func checkMySQLScoreboardHTTP(t *testing.T, store *Store, email, password string, board Scoreboard, first string) {
+	t.Helper()
+	ctx := t.Context()
+	session, err := store.Login(ctx, email, password)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := netcode.DefaultServerConfig(nil)
+	config.RequireReservations = true
+	network, err := netcode.NewServer(idleTransport{}, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer network.Close()
+	rooms, err := NewRooms(network, Node{ID: "board", API: "http://127.0.0.1:7080", UDP: "127.0.0.1:7000"},
+		[]Mode{{Key: "idle", Options: netcode.RoomOptions{Config: netcode.DefaultRoomConfig(),
+			NewWorld: func([]byte) (netcode.World, error) { return idleWorld{}, nil }}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	api, err := NewAPI(store, rooms, APIOptions{Templates: []CharacterTemplate{{Key: "idle", Name: "Idle", Initial: json.RawMessage(`{}`)}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	send := func(method, path, token string, status int) []byte {
+		t.Helper()
+		r := httptest.NewRequestWithContext(ctx, method, path, nil)
+		if token != "" {
+			r.Header.Set("Authorization", "Bearer "+token)
+		}
+		w := httptest.NewRecorder()
+		api.ServeHTTP(w, r)
+		if w.Code != status {
+			t.Fatalf("%s %s: HTTP %d, want %d: %s", method, path, w.Code, status, w.Body)
+		}
+		return w.Body.Bytes()
+	}
+	path := "/v1/scoreboards/" + board.Key
+	send(http.MethodGet, path, "", http.StatusUnauthorized)
+	send(http.MethodPost, path, session.AccessToken, http.StatusMethodNotAllowed)
+	var result ScoreboardPage
+	if err := json.Unmarshal(send(http.MethodGet, path+"/around/"+first+"?limit=1", session.AccessToken, http.StatusOK), &result); err != nil ||
+		result.Board.ID != board.ID || len(result.Entries) != 1 || result.Entries[0].Character != first || result.Entries[0].Rank != 1 {
+		t.Fatalf("invalid scoreboard HTTP response: %+v, %v", result, err)
+	}
+	var directory ScoreboardDirectory
+	if err := json.Unmarshal(send(http.MethodGet, "/v1/scoreboards?limit=100", session.AccessToken, http.StatusOK), &directory); err != nil ||
+		!slices.Contains(directory.Boards, board) {
+		t.Fatalf("board missing from public directory: %+v, %v", directory, err)
+	}
+}
+
+func TestMySQLScoreboardRulesAndConcurrentRetry(t *testing.T) {
+	store, peer := testStore(t), testStore(t)
+	ctx := t.Context()
+	account, err := store.CreateAccount(ctx, rand.Text()+"@example.test", "Score test", rand.Text(), Player)
+	if err != nil {
+		t.Fatal(err)
+	}
+	character, err := store.CreateCharacter(ctx, account.ID, "Score", "test", json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	boardFor := func(order ScoreboardOrder, rule ScoreboardRule) Scoreboard {
+		t.Helper()
+		board, err := store.CreateScoreboard(ctx, ScoreboardDefinition{Key: "score-" + rand.Text(), Name: "Scoring", Order: order, Rule: rule})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return board
+	}
+	score := func(target *Store, board Scoreboard, key string, primary, secondary int64) (ScoreSubmission, error) {
+		return target.SubmitScore(ctx, board.ID, character.ID, key, primary, secondary)
+	}
+	replace := boardFor(ScoreDescending, ScoreReplace)
+	if _, err := score(store, replace, "first", 20, 5); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := score(store, replace, "replaced", -4, -2); err != nil || got.Score != -4 || got.Secondary != -2 || !got.Applied {
+		t.Fatalf("replacement kept previous scores: %+v, %v", got, err)
+	}
+	best := boardFor(ScoreDescending, ScoreBest)
+	if _, err := score(store, best, "first", 50, 9); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := score(store, best, "worse", 49, 999); err != nil || got.Score != 50 || got.Secondary != 9 || got.Applied {
+		t.Fatalf("best spliced the scores of different attempts: %+v, %v", got, err)
+	}
+	if got, err := score(store, best, "better", 50, 10); err != nil || got.Secondary != 10 || !got.Applied {
+		t.Fatalf("best ignored the improved tie breaker: %+v, %v", got, err)
+	}
+	ascending := boardFor(ScoreAscending, ScoreBest)
+	if _, err := score(store, ascending, "first", 100, 20); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := score(store, ascending, "faster", 90, 40); err != nil || got.Score != 90 || got.Secondary != 40 || !got.Applied {
+		t.Fatalf("ascending best kept the slower pair: %+v, %v", got, err)
+	}
+	decrement := boardFor(ScoreDescending, ScoreDecrement)
+	if got, err := score(store, decrement, "penalty", 3, 2); err != nil || got.Score != -3 || got.Secondary != -2 {
+		t.Fatalf("decrement could not produce a signed penalty: %+v, %v", got, err)
+	}
+	if _, err := score(store, decrement, "invalid", -4, 1); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("decrement accepted a negative magnitude: %v", err)
+	}
+
+	increment := boardFor(ScoreDescending, ScoreIncrement)
+	type reply struct {
+		score ScoreSubmission
+		err   error
+	}
+	start, replies := make(chan struct{}), make(chan reply, 8)
+	for i := range 8 {
+		target := store
+		if i%2 != 0 {
+			target = peer
+		}
+		go func() {
+			<-start
+			got, err := score(target, increment, "retry.same", 5, 2)
+			replies <- reply{got, err}
+		}()
+	}
+	close(start)
+	for range 8 {
+		if got := <-replies; got.err != nil || got.score.Score != 5 || got.score.Secondary != 2 || !got.score.Applied {
+			t.Fatalf("concurrent retries applied more than once: %+v", got)
+		}
+	}
+	if _, err := score(peer, increment, "retry.same", 6, 2); !errors.Is(err, ErrConflict) {
+		t.Fatalf("same key accepted changed score: %v", err)
+	}
+	for i := range 8 {
+		go func() {
+			got, err := score(peer, increment, fmt.Sprintf("new.%d", i), 1, 0)
+			replies <- reply{got, err}
+		}()
+	}
+	for range 8 {
+		if got := <-replies; got.err != nil {
+			t.Fatal(got.err)
+		}
+	}
+	atBound, err := score(store, increment, "bound", maxScore-13, 0)
+	if err != nil || atBound.Score != maxScore {
+		t.Fatalf("concurrent increments lost updates or were not applied: %+v, %v", atBound, err)
+	}
+	if _, err := score(peer, increment, "too-far", 1, 0); !errors.Is(err, ErrConflict) {
+		t.Fatalf("counter silently overflowed: %v", err)
+	}
+}

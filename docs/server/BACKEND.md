@@ -124,6 +124,8 @@ HTTP 使用 `/v1`。客户端注册 `POST /v1/accounts`，用 `POST /v1/sessions
 
 `DELETE /v1/matchmaking/tickets/{ticket}` 只取消请求账号当前持有的指定排队票，旧请求无法取消后来提交的新票。队长可通过 `PATCH /v1/parties/{party}/leader` 传 `account_id` 移交队长，也可删除 `/v1/parties/{party}/members/{account}` 中的其他成员，或删除队伍本身。队伍变动与撤销其排队票一并提交。正在分配席位的队伍会收到忙碌响应，解散后原邀请失效。
 
+队伍也可以公开招募。目录支持按标签、加入方式和剩余席位过滤，队长可选择允许直接加入或逐个审批。[队伍与匹配](PARTIES.md)
+
 匹配器按入队时间优先为最早能开局的队伍找人。它会跳过人数凑不齐或条件不符的票，队伍始终整队进入。比如八人房按顺序来了四人、一人、四人，两支四人队立即开局，单人的票保留原排队时间。允许提前开局时，以最早入选票的等待时间计算八秒，并检查每张入选票的最低开局人数。整个房间须满足其中最严格的等级差，每两张票都须通过彼此的数值条件。
 
 只按人数凑队时，匹配器能查出剩余席位的可行组合。叠加数值、等级等限制后，每轮对每个目标人数限制尝试次数，等待中的票会在之后的扫描中轮换候选顺序。复杂条件可能需要多轮。多宿主目前共用一把 MySQL 匹配锁。[匹配与房间验收](../network/QUALITY.md#八人探索与可见字段容量)
@@ -146,7 +148,7 @@ HTTP 使用 `/v1`。客户端注册 `POST /v1/accounts`，用 `POST /v1/sessions
 
 通知与触发它的写入共用事务，由收件人读取并确认。`DELETE /v1/social/notifications` 接受 `{"ids":[…]}`，最多 100 项，只隐藏当前收件人的指定通知。重复删除与源事件重试均保持同一结果。
 
-赛季和总榜使用 `/v1/leaderboards/{mode}`。每个角色的名次按胜场降序和角色 ID 排序，翻页使用 `next_cursor`。`GET /v1/leaderboards/{mode}/around/{character}` 返回该角色的绝对名次与附近成绩。可选 `season` 和 `limit`，默认返回 11 条，最多 100 条。临近榜单边缘时从另一侧补齐，角色无成绩时返回 404。
+赛季和总榜使用 `/v1/leaderboards/{mode}`。每个角色的名次按胜场降序和角色 ID 排序，翻页使用 `next_cursor`。`GET /v1/leaderboards/{mode}/around/{character}` 返回该角色的绝对名次与附近成绩。可选 `season` 和 `limit`，默认返回 11 条，最多 100 条。临近榜单边缘时从另一侧补齐，角色无成绩时返回 404。玩法也可以使用独立的积分或竞速榜。[通用分数榜](LEADERBOARDS.md)
 
 ## 运营
 
@@ -157,6 +159,14 @@ HTTP 使用 `/v1`。客户端注册 `POST /v1/accounts`，用 `POST /v1/sessions
 `GET /v1/admin/audit` 支持按 `actor_id`、`action`、`target` 及 RFC 3339 时间区间 `from`、`until` 筛选。结果按审计 ID 降序排列，下一页用末条 ID 作为 `before`，`limit` 最多 100。
 
 运营可读写 `/v1/admin/accounts/{account}/notes`。新备注用 POST 提交 `body` 与 `Idempotency-Key`。备注仍存在时，同一请求重发返回原备注。GET 按新到旧分页，DELETE `/v1/admin/accounts/{account}/notes/{note}` 删除备注内容并保留请求键，旧重试会收到冲突。写入和删除与审计同事务提交，审计只保存备注 ID。
+
+### 运营二次验证
+
+为接收运营登录的宿主配置验证器密钥后，可在 React 运营台登录页绑定验证器。运营账号填邮箱和密码，选择「绑定验证器」，把页面提供的密钥录入验证器 App，然后提交当期六位代码。开始绑定使用 `POST /v1/admin/mfa/enrollment`，用返回的挑战和验证器代码提交 `POST /v1/admin/mfa/enrollment/confirm`。挑战五分钟内有效，只有最近开启的挑战可以确认。绑定时撤销该账号原有的运营会话，并返回八枚只展示一次的恢复码。[密钥配置](CONFIGURATION.md#宿主和传输) · [TOTP 标准](https://datatracker.ietf.org/doc/html/rfc6238)
+
+绑定后，`POST /v1/admin/sessions` 通过 `code` 接受六位代码或一枚恢复码。同一验证器时间步和同一恢复码都只可成功使用一次。错误尝试按账号在各宿主间累计，五分钟内累计五次后暂停接收代码。种子加密保存，恢复码使用摘要保存。登录使用相同密钥的任一宿主均可验证。已绑定或被要求绑定的账号遇到未配置密钥的节点时，运营登录返回 503。
+
+管理员可用自己的运营会话调用 `PATCH /v1/admin/accounts/{account}/mfa`，提交 `{"required":true}` 要求权限低于自己的运营账号先绑定再登录；设置为 `false` 取消强制绑定要求，已绑定的验证器继续生效。对同一路径执行 DELETE 会删除旧绑定及恢复码，并强制重新绑定。策略变化和重置撤销目标账号的运营会话，并写入审计。管理员可自行绑定，重置接口只接受对权限较低账号的请求。
 
 ### 房间 tick 耗时分位数
 
@@ -247,6 +257,14 @@ go run ./cmd/astra serve -node arena-worker -cluster -http 127.0.0.1:7081 -udp 1
 `GET /v1/rooms` 保持返回房间数组。查询参数 `mode`、`label.<名>` 和 `min_seats` 限制候选范围。`sort` 可以是 `name`、`fullest` 或 `emptiest`。`limit` 和 `offset` 翻页。集群通过近两秒内的宿主目录快照完成筛选。
 
 经过游戏账号验证的 `GET /v1/live` 用 SSE 推送 `ready`、`rooms`、`notifications` 和 `matchmaking`。加 `scope`、`channel` 可以监听 `chat`，房间频道还要提供 `character_id`。变化只携带事件名，客户端按原有权限接口重新读取数据。服务端在发送前复核会话与聊天权限。Godot 在重连收到 `ready` 时重新读取相关状态，并保留查询作为断网时的补充。代理需允许流式返回，每十二秒有一次保活。每账号可同时打开三个订阅。
+
+### 好友在线状态订阅
+
+游戏会话调用 `PUT /v1/presence/follows/{account}` 关注当前好友，调用 `DELETE` 取消。每个会话可关注 64 人，刷新凭证保留关注，另一次登录使用独立的关注名单。解除好友或任一方拉黑会删除双方所有会话之间的关注，重建好友关系后需要重新关注。`GET /v1/presence/follows` 返回当前可见好友的 `account_id`、`online` 和可选的 `text`。
+
+客户端调用 `POST /v1/presence` 续期 45 秒。`PUT /v1/presence/status` 接受 `{"text":"探索中"}`，更新状态文字并续期。文字最多 160 个 Unicode 字符，提交空串清空。只要账号还有有效的在线会话就显示在线，状态文字取各在线会话中最近一次发布。`DELETE /v1/presence` 让当前会话立即离线并丢弃它的状态文字。异常断线由心跳超时处理，注销后该会话不再计入在线状态。
+
+`GET /v1/presence/live` 首先返回 `presence_snapshot`（`accounts` 数组），之后发送 `presence_delta`（`upsert` 和 `remove` 数组）。客户端用快照替换本地视图，按账号 ID 写入 `upsert`，再移除 `remove` 中的账号。各宿主从共享 MySQL 检查变化，默认轮询周期为 750 毫秒。推送前会重新验证凭证、好友与屏蔽关系。断线重连使用新快照，短时间内的中间状态可以合并。C# SDK 提供 `FollowedPresenceAsync`、`FollowPresenceAsync`、`UnfollowPresenceAsync`、`SetPresenceStatusAsync`、`LeavePresenceAsync` 和 `PresenceLiveAsync`。
 
 ## 通用存档集合
 

@@ -44,6 +44,7 @@ func checkConfig(args []string, output io.Writer) error {
 		"modes":    modes, "character_templates": settings.catalog.Templates, "cluster_enabled": settings.Host.Cluster,
 		"receive_quota": settings.Network.ReceiveQuota,
 		"smtp_enabled":  services.resetSender != nil, "steam_enabled": len(services.platforms) > 0,
+		"operator_mfa_configured": services.operatorMFA != nil,
 	}
 	if payout := settings.catalog.ArenaVictory; payout != nil {
 		summary["arena_victory"] = payout

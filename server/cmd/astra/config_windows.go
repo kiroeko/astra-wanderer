@@ -42,6 +42,7 @@ type hostSettings struct {
 	Cluster                 bool     `json:"cluster"`
 	ClusterKey              *string  `json:"cluster_key"`
 	ClusterKeyEnv           *string  `json:"cluster_key_env"`
+	OperatorMFAKeyEnv       *string  `json:"operator_mfa_key_env"`
 	DirectIP                bool     `json:"direct_ip"`
 	UDPCA                   string   `json:"udp_ca"`
 	ExplorationConfig       string   `json:"exploration_config"`
@@ -237,6 +238,7 @@ func loadConfigFile(path string) (serveSettings, error) {
 	}{
 		{"database.password", c.Database.Password, c.Database.PasswordEnv},
 		{"host.cluster_key", c.Host.ClusterKey, c.Host.ClusterKeyEnv},
+		{"host.operator_mfa_key", nil, c.Host.OperatorMFAKeyEnv},
 		{"smtp.password", c.SMTP.Password, c.SMTP.PasswordEnv},
 		{"steam.web_key", c.Steam.WebKey, c.Steam.WebKeyEnv},
 	} {

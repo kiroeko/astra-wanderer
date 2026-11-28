@@ -1,8 +1,20 @@
 namespace Astra.Network;
 
 public sealed record BackendPartyMember(string AccountId, string DisplayName, string CharacterId, bool Ready, bool Online);
-public sealed record BackendParty(string Id, string LeaderId, int Capacity, BackendPartyMember[] Members);
+public sealed record BackendParty(string Id, string LeaderId, int Capacity, BackendPartyMember[] Members)
+{
+    public string JoinPolicy { get; init; } = "invite";
+    public bool Listed { get; init; }
+    public Dictionary<string, string>? Labels { get; init; }
+}
 public sealed record BackendPartyInvite(string Id, string PartyId, string FromName, DateTimeOffset ExpiresAt);
+public sealed record BackendPartySettings(string? JoinPolicy = null, bool? Listed = null, IReadOnlyDictionary<string, string>? Labels = null);
+public sealed record BackendPartyListing(string Id, string LeaderId, int Capacity, int MemberCount, string JoinPolicy,
+    Dictionary<string, string>? Labels);
+public sealed record BackendPartyDirectoryPage(BackendPartyListing[] Parties, string? Next);
+public sealed record BackendPartyJoinRequest(string Id, string PartyId, string AccountId, string DisplayName,
+    DateTimeOffset CreatedAt, DateTimeOffset ExpiresAt);
+public sealed record BackendPartyJoinResult(string State, BackendParty? Party, BackendPartyJoinRequest? Request);
 public sealed record BackendMatch(string State, BackendGrant? Grant)
 {
     public string? Id { get; init; }
@@ -25,6 +37,42 @@ public sealed partial class BackendClient
 
     public Task<BackendParty> CreatePartyAsync(int capacity, CancellationToken stop = default) =>
         AuthorizedAsync<BackendParty>(HttpMethod.Post, "v1/parties", new { Capacity = capacity }, stop);
+
+    public Task<BackendParty> CreatePartyWithSettingsAsync(int capacity, BackendPartySettings settings, CancellationToken stop = default) =>
+        AuthorizedAsync<BackendParty>(HttpMethod.Post, "v1/parties",
+            new { Capacity = capacity, settings.JoinPolicy, settings.Listed, settings.Labels }, stop);
+
+    public Task<BackendPartyDirectoryPage> ListPartiesAsync(string? joinPolicy = null,
+        IReadOnlyDictionary<string, string>? labels = null, int minSeats = 0, int limit = 50, string? after = null,
+        CancellationToken stop = default)
+    {
+        var query = new List<string> { FormattableString.Invariant($"min_seats={minSeats}"), FormattableString.Invariant($"limit={limit}") };
+        if (joinPolicy is not null)
+            query.Add($"join_policy={Uri.EscapeDataString(joinPolicy)}");
+        if (after is not null)
+            query.Add($"after={Uri.EscapeDataString(after)}");
+        if (labels is not null)
+            foreach (var (key, value) in labels)
+                query.Add($"label.{Uri.EscapeDataString(key)}={Uri.EscapeDataString(value)}");
+        return AuthorizedAsync<BackendPartyDirectoryPage>(HttpMethod.Get, $"v1/parties?{string.Join('&', query)}", null, stop);
+    }
+
+    public Task UpdatePartySettingsAsync(string party, BackendPartySettings settings, CancellationToken stop = default) =>
+        AuthorizedAsync<object>(HttpMethod.Patch, $"v1/parties/{Uri.EscapeDataString(party)}", settings, stop);
+
+    public Task<BackendPartyJoinResult> JoinPartyAsync(string party, CancellationToken stop = default) =>
+        AuthorizedAsync<BackendPartyJoinResult>(HttpMethod.Post, $"v1/parties/{Uri.EscapeDataString(party)}/join", null, stop);
+
+    public Task<BackendPartyJoinRequest[]> PartyJoinRequestsAsync(string party, CancellationToken stop = default) =>
+        AuthorizedAsync<BackendPartyJoinRequest[]>(HttpMethod.Get, $"v1/parties/{Uri.EscapeDataString(party)}/join-requests", null, stop);
+
+    public Task ApprovePartyJoinAsync(BackendPartyJoinRequest request, CancellationToken stop = default) =>
+        AuthorizedAsync<object>(HttpMethod.Post,
+            $"v1/parties/{Uri.EscapeDataString(request.PartyId)}/join-requests/{Uri.EscapeDataString(request.Id)}/accept", null, stop);
+
+    public Task RemovePartyJoinRequestAsync(BackendPartyJoinRequest request, CancellationToken stop = default) =>
+        AuthorizedAsync<object>(HttpMethod.Delete,
+            $"v1/parties/{Uri.EscapeDataString(request.PartyId)}/join-requests/{Uri.EscapeDataString(request.Id)}", null, stop);
 
     public Task<BackendPartyInvite[]> PartyInvitesAsync(CancellationToken stop = default) =>
         AuthorizedAsync<BackendPartyInvite[]>(HttpMethod.Get, "v1/party-invites", null, stop);

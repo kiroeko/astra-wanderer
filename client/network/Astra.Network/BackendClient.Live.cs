@@ -24,19 +24,9 @@ public sealed partial class BackendClient
     public async IAsyncEnumerable<BackendChange> LiveAsync(BackendChatSubscription? chat = null,
         [EnumeratorCancellation] CancellationToken stop = default)
     {
-        BackendSession session;
-        await _sessionLock.WaitAsync(stop);
-        try { session = await ActiveSessionAsync(stop); }
-        finally { _sessionLock.Release(); }
         var path = chat is null ? "v1/live" : $"v1/live?scope={Uri.EscapeDataString(chat.Scope)}" +
             $"&channel={Uri.EscapeDataString(chat.Channel)}&character_id={Uri.EscapeDataString(chat.CharacterId)}";
-        using var request = new HttpRequestMessage(HttpMethod.Get, path);
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", session.AccessToken);
-        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
-        using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, stop);
-        await EnsureSuccessAsync(response, stop);
-        if (response.Content.Headers.ContentType?.MediaType != "text/event-stream")
-            throw new InvalidDataException("Expected the Astra event stream.");
+        using var response = await OpenEventStreamAsync(path, stop);
         using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(stop));
         BackendChange? pending = null;
         while (await reader.ReadLineAsync(stop) is { } line)
@@ -56,6 +46,31 @@ public sealed partial class BackendClient
                     "chat" => BackendChange.Chat,
                     _ => null,
                 };
+        }
+    }
+
+    private async Task<HttpResponseMessage> OpenEventStreamAsync(string path, CancellationToken stop)
+    {
+        BackendSession session;
+        await _sessionLock.WaitAsync(stop);
+        try { session = await ActiveSessionAsync(stop); }
+        finally { _sessionLock.Release(); }
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, path);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", session.AccessToken);
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
+        var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, stop);
+        try
+        {
+            await EnsureSuccessAsync(response, stop);
+            if (response.Content.Headers.ContentType?.MediaType != "text/event-stream")
+                throw new InvalidDataException("Expected the Astra event stream.");
+            return response;
+        }
+        catch
+        {
+            response.Dispose();
+            throw;
         }
     }
 }

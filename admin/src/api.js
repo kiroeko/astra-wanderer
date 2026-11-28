@@ -13,6 +13,9 @@ const messages = {
   busy: '请求较多，请稍后再试。',
   timeout: '服务未在规定时间内响应。',
   invalid_reset_code: '重置码无效或已过期。',
+  mfa_required: '请输入验证器代码或恢复码。',
+  mfa_setup_required: '请绑定验证器后再登录。',
+  mfa_unavailable: '当前节点无法提供运营验证器服务。',
   password_recovery_unavailable: '当前服务器未开启邮件找回。',
 };
 
@@ -20,6 +23,7 @@ class ApiError extends Error {
   constructor(status, code) {
     super(messages[code] || '运营接口暂时不可用，请检查服务状态。');
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -53,8 +57,8 @@ export function useOperatorSession() {
     setSession(value);
   }, []);
 
-  const login = useCallback(async (email, password) => {
-    const result = await send('/v1/admin/sessions', { method: 'POST', body: { email, password } });
+  const login = useCallback(async (email, password, code) => {
+    const result = await send('/v1/admin/sessions', { method: 'POST', body: { email, password, code } });
     replace(result);
   }, [replace]);
 
@@ -99,5 +103,13 @@ export function useOperatorSession() {
     await send('/v1/accounts/password-reset', { method: 'POST', body: { code, password } });
   }
 
-  return { session, login, logout, api, requestPasswordReset, resetPassword };
+  function beginEnrollment(email, password) {
+    return send('/v1/admin/mfa/enrollment', { method: 'POST', body: { email, password } });
+  }
+
+  function confirmEnrollment(challenge, code) {
+    return send('/v1/admin/mfa/enrollment/confirm', { method: 'POST', body: { challenge, code } });
+  }
+
+  return { session, login, logout, api, requestPasswordReset, resetPassword, beginEnrollment, confirmEnrollment, finishEnrollment: replace };
 }

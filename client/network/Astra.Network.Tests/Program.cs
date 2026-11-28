@@ -584,6 +584,25 @@ static async Task CheckBackendAsync(string origin, string? roomHost)
     await first.LeavePartyAsync(party.Id, stop);
     Check((await second.PartyAsync(stop))?.LeaderId == second.Session!.Id, "Party leadership did not pass to the remaining member.");
     await second.LeavePartyAsync(party.Id, stop);
+
+    var labels = new Dictionary<string, string> { ["activity"] = Guid.NewGuid().ToString("N") };
+    var advertised = await first.CreatePartyWithSettingsAsync(2, new BackendPartySettings("approval", true, labels), stop);
+    var partyPage = await second.ListPartiesAsync("approval", labels, minSeats: 1, stop: stop);
+    Check(partyPage.Parties is [{ MemberCount: 1, JoinPolicy: "approval" }] && partyPage.Parties[0].Id == advertised.Id,
+        "The C# directory failed to find the advertised party and its available seat.");
+    var pendingJoin = await second.JoinPartyAsync(advertised.Id, stop);
+    var application = pendingJoin.Request ?? throw new InvalidOperationException("The party application receipt was missing.");
+    Check(pendingJoin.State == "pending" && (await first.PartyJoinRequestsAsync(advertised.Id, stop)).Single() == application,
+        "The two clients did not read the same pending application.");
+    await first.ApprovePartyJoinAsync(application, stop);
+    Check((await second.PartyAsync(stop)) is { Members.Length: 2 } joinedParty && joinedParty.Id == advertised.Id,
+        "Approving a C# application did not add the applicant to the roster.");
+    await first.UpdatePartySettingsAsync(advertised.Id, new BackendPartySettings(Listed: false), stop);
+    Check((await second.ListPartiesAsync(labels: labels, stop: stop)).Parties.Length == 0,
+        "A party hidden by the SDK remained in the directory.");
+    await first.ClosePartyAsync(advertised.Id, stop);
+    Console.WriteLine("C# party discovery, approvals and directory visibility verified.");
+
     await first.LogoutAsync(stop);
     await second.LogoutAsync(stop);
     if (roomHost is not null)

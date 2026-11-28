@@ -28,7 +28,7 @@
 | 行为 | 当前边界与验收 |
 | --- | --- |
 | 运行中修改房间标签与列表可见性 | 对照 Nakama `MatchLabelUpdate` 和 Colyseus CL-R13/CL-R14 的目录行为。双节点验证房主和运营权限、旧标签移除、新标签发现、创建重试与宿主租约。运行中调容另行跟踪。[目录入口](../../../server/platform/backend/room_listing.go) · [双节点回归](../../../server/platform/backend/room_listing_mysql_test.go) |
-| 存档批读、条件批写和批删 | 对照 `ReadStorageObjects`、`WriteStorageObjects`、`DeleteStorageObjects`。真实 MySQL 验证跨集合、权限、并发冲突及对象与索引整批回滚。当前使用集合权限。逐对象 ACL 和跨资源 `MultiUpdate` 仍待交付。[批量接口](../../../server/platform/backend/storage_batch.go) · [持久数据](../DATA.md) |
+| 存档批读、条件批写和批删 | 对照 `ReadStorageObjects`、`WriteStorageObjects`、`DeleteStorageObjects`。真实 MySQL 验证跨集合、权限、并发冲突及对象与索引整批回滚。对象权限与跨资源 `MultiUpdate` 的增补验收见下表。[批量接口](../../../server/platform/backend/storage_batch.go) · [持久数据](../DATA.md) |
 | 单房间 Go 回调故障隔离 | 对照 Colyseus CL-R08 的异常隔离。房间报告故障原因并清理，另一房间继续工作。录制写入异常单独停止录制。回放可验证错误前已经写入的前缀。[故障回归](../../../server/platform/netcode/room_fault_test.go) |
 | 聊天历史双向分页与续读 | 对照 `ListChannelMessages`、`ChannelMessagesList`。双节点分别验证旧历史和新消息、跨频道游标无效、失去成员资格后不能继续读。[实现](../../../server/platform/backend/chat.go) · [联测](../../../server/scripts/test_mysql.py) |
 | 收件人批量删除通知 | 对照 `DeleteNotifications`。C# 验证另一玩家不能删除、收件人可批量删除且可重试。保留事件键以防重复交付恢复已删除消息。运营通知管理单独跟踪。[收件箱](../../../server/platform/backend/notifications.go) |
@@ -46,6 +46,10 @@
 | 按筛选订阅大厅快照与增量 | 对照 Colyseus CL-M16/CL-M17。验证双节点标签变化、可见性、离开结果集及重新订阅。慢客户端可收替换快照。[实现](../../../server/platform/backend/room_lobby.go) |
 | 玩法注册玩家请求与应答 | 对照 Colyseus 的消息登记和请求应答。玩法可验证身份和载荷，回复只发原请求方，复用动作序号、缓存和可重放输入。弱网验证并发请求、错误载荷、超时及重连补发原结果。[时序和协议](../../network/PROTOCOL.md) |
 | 客服备注与审计筛选 | 对照 Colyseus `NotesService` 和 Nakama `ListAuditLogs` 的筛选行为。真实双节点验证运营权限、新增重试、删除、分页和按操作者、动作、目标及时间检索。备注审计只记 ID。[备注入口](../../../server/platform/backend/account_notes.go) · [审计入口](../../../server/platform/backend/http_admin.go) |
+| 独立分数榜 | 对照 Nakama `LeaderboardCreate`、`LeaderboardDelete`、评分操作及 Colyseus CL-D07。真实 MySQL 验证升降序、次分、同分排序、附近排名、并发幂等及同名重建隔离。提供玩家 HTTP 与 C# SDK。重置周期、历史周期和提分次数仍待验收。[榜单规则](../LEADERBOARDS.md) · [MySQL 回归](../../../server/platform/backend/leaderboards_generic_mysql_test.go) |
+| 可搜索队伍与入队审批 | 对照 Nakama `ListParties`、`party_create`、`party_join`、`party_accept` 和 `party_join_request_list`。双宿主验证目录过滤、申请与审批、末席并发、到期及成员变动原子撤票。成员生命周期按账号保存，队伍数据中继与实时成员推送仍待交付。[队伍协议](../PARTIES.md) · [MySQL 回归](../../../server/platform/backend/party_directory_mysql_test.go) |
+| 好友在线状态订阅 | 对照 Nakama `status_follow`、`status_unfollow`、`status_update` 和 `status_presence_event`。双宿主经 MySQL 和 C# SDK 验证快照、状态、在线期限、主动离线、取消关注和断线后重建。关注只授予好友，拉黑和解除好友会移除订阅。通用实时流另行跟踪。[在线协议](../BACKEND.md#好友在线状态订阅) · [MySQL 回归](../../../server/platform/backend/presence_mysql_test.go) |
+| 运营 TOTP 绑定、登录和恢复 | 对照 Nakama `AuthenticateMFASetup`、`RequireUserMfa` 和 `ResetUserMfa`。真实双宿主验证挑战替换、验证步重放拒绝、恢复码竞争、账号级验证码限流、策略更改与会话撤销。支持 React 登录/绑定，策略管理通过运营 API。密码失败的账号级锁定另行跟踪。[验证器流程](../BACKEND.md#运营二次验证) · [MySQL 回归](../../../server/platform/backend/operator_mfa_mysql_test.go) |
 
 ## 覆盖边界
 

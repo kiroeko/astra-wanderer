@@ -48,15 +48,17 @@ func (a *API) operator(pattern string, minimum Role, handler accountEndpoint) {
 func (a *API) registerAdminRoutes() {
 	a.registerAccountNoteRoutes()
 	a.registerOperationsEconomyRoutes()
+	a.registerOperatorMFARoutes()
 	a.handle("POST /v1/admin/sessions", a.rateAuth(func(w http.ResponseWriter, r *http.Request) error {
 		var input struct {
 			Email    string `json:"email"`
 			Password string `json:"password"`
+			Code     string `json:"code"`
 		}
 		if err := ReadJSON(w, r, &input); err != nil {
 			return err
 		}
-		session, err := a.store.login(r.Context(), input.Email, input.Password, "operator")
+		session, err := a.store.loginOperator(r.Context(), a.operatorMFA, input.Email, input.Password, input.Code)
 		if err != nil {
 			return err
 		}

@@ -22,19 +22,49 @@ func (a *API) registerPartyRoutes() {
 		}{party})
 		return nil
 	})
+	a.Protect("GET /v1/parties", func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		query, err := readPartyDirectoryQuery(r.URL.Query())
+		if err != nil {
+			return err
+		}
+		parties, err := a.store.ListParties(r.Context(), user.ID, query)
+		return Respond(w, parties, err)
+	})
 	a.Protect("POST /v1/parties", func(w http.ResponseWriter, r *http.Request, user Identity) error {
 		var body struct {
 			Capacity int `json:"capacity"`
+			PartySettings
 		}
 		if err := ReadJSON(w, r, &body); err != nil {
 			return err
 		}
-		party, err := a.store.CreateParty(r.Context(), user.ID, body.Capacity)
+		party, err := a.store.CreatePartyWithSettings(r.Context(), user.ID, body.Capacity, body.PartySettings)
 		if err != nil {
 			return err
 		}
 		writeJSON(w, http.StatusCreated, party)
 		return nil
+	})
+	a.Protect("PATCH /v1/parties/{party}", func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		var body PartySettingsUpdate
+		if err := ReadJSON(w, r, &body); err != nil {
+			return err
+		}
+		return emptyResponse(w, a.store.UpdatePartySettings(r.Context(), r.PathValue("party"), user.ID, body))
+	})
+	a.Protect("POST /v1/parties/{party}/join", func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		result, err := a.matcher.JoinParty(r.Context(), r.PathValue("party"), user.ID)
+		return Respond(w, result, err)
+	})
+	a.Protect("GET /v1/parties/{party}/join-requests", func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		requests, err := a.store.PartyJoinRequests(r.Context(), r.PathValue("party"), user.ID)
+		return Respond(w, requests, err)
+	})
+	a.Protect("POST /v1/parties/{party}/join-requests/{request}/accept", func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		return emptyResponse(w, a.matcher.AcceptPartyJoin(r.Context(), r.PathValue("party"), user.ID, r.PathValue("request")))
+	})
+	a.Protect("DELETE /v1/parties/{party}/join-requests/{request}", func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		return emptyResponse(w, a.store.RemovePartyJoinRequest(r.Context(), r.PathValue("party"), user.ID, r.PathValue("request")))
 	})
 	a.Protect("GET /v1/party-invites", func(w http.ResponseWriter, r *http.Request, user Identity) error {
 		invites, err := a.store.PartyInvites(r.Context(), user.ID)
@@ -62,7 +92,7 @@ func (a *API) registerPartyRoutes() {
 	a.Protect("POST /v1/parties/{party}/invites/{invite}/accept", func(w http.ResponseWriter, r *http.Request, user Identity) error {
 		id := r.PathValue("party")
 		var party *Party
-		err := a.matcher.editParty(r.Context(), id, func() error {
+		err := a.matcher.withEditableParty(r.Context(), id, func() error {
 			var err error
 			party, err = a.store.AcceptPartyInvite(r.Context(), user.ID, id, r.PathValue("invite"))
 			return err
@@ -89,7 +119,7 @@ func (a *API) registerPartyRoutes() {
 			return err
 		}
 		id := r.PathValue("party")
-		if err := a.matcher.editParty(r.Context(), id, func() error {
+		if err := a.matcher.withEditableParty(r.Context(), id, func() error {
 			return a.store.ReadyParty(r.Context(), user.ID, id, body.CharacterID, body.Ready)
 		}); err != nil {
 			return err
@@ -99,7 +129,7 @@ func (a *API) registerPartyRoutes() {
 	})
 	a.Protect("DELETE /v1/parties/{party}/members/me", func(w http.ResponseWriter, r *http.Request, user Identity) error {
 		id := r.PathValue("party")
-		if err := a.matcher.editParty(r.Context(), id, func() error {
+		if err := a.matcher.withEditableParty(r.Context(), id, func() error {
 			return a.store.LeaveParty(r.Context(), user.ID, id)
 		}); err != nil {
 			return err

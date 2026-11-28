@@ -6,6 +6,7 @@ CREATE TABLE IF NOT EXISTS accounts (
     email VARCHAR(254) CHARACTER SET ascii COLLATE ascii_bin NOT NULL UNIQUE,
     display_name VARCHAR(32) NOT NULL,
     password_hash VARBINARY(128) NOT NULL,
+    operator_mfa_required BOOLEAN NOT NULL DEFAULT FALSE,
     role VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT 'player',
     banned_until DATETIME(6) NULL,
     created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
@@ -35,6 +36,26 @@ CREATE TABLE IF NOT EXISTS platform_identities (
     PRIMARY KEY (provider_key, external_id),
     UNIQUE KEY platform_account (provider_key, account_id),
     FOREIGN KEY (account_id) REFERENCES accounts(id)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS operator_factors (
+    account_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+    seed VARBINARY(64) NOT NULL,
+    enabled BOOLEAN NOT NULL DEFAULT FALSE,
+    last_counter BIGINT NOT NULL DEFAULT -1,
+    failed_attempts TINYINT UNSIGNED NOT NULL DEFAULT 0,
+    attempt_until DATETIME(6) NULL,
+    challenge_hash BINARY(32) NULL UNIQUE,
+    credential_hash BINARY(32) NULL,
+    challenge_expires DATETIME(6) NULL,
+    FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS operator_recovery_codes (
+    account_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    code_hash BINARY(32) NOT NULL,
+    PRIMARY KEY (account_id, code_hash),
+    FOREIGN KEY (account_id) REFERENCES operator_factors(account_id) ON DELETE CASCADE
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS password_resets (
@@ -173,9 +194,14 @@ CREATE TABLE IF NOT EXISTS parties (
     id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
     leader_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     capacity TINYINT UNSIGNED NOT NULL,
+    join_policy VARCHAR(8) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT 'invite',
+    listed BOOLEAN NOT NULL DEFAULT FALSE,
+    labels JSON NOT NULL DEFAULT (JSON_OBJECT()),
     created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    INDEX parties_listed (listed, id),
     FOREIGN KEY (leader_id) REFERENCES accounts(id),
-    CHECK (capacity BETWEEN 2 AND 8)
+    CHECK (capacity BETWEEN 2 AND 8),
+    CHECK (join_policy IN ('invite', 'approval', 'open'))
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS party_members (
@@ -201,6 +227,19 @@ CREATE TABLE IF NOT EXISTS party_invites (
     FOREIGN KEY (party_id) REFERENCES parties(id) ON DELETE CASCADE,
     FOREIGN KEY (inviter_id) REFERENCES accounts(id),
     FOREIGN KEY (target_id) REFERENCES accounts(id)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS party_join_requests (
+    id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+    party_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    account_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    created_at DATETIME(6) NOT NULL,
+    expires_at DATETIME(6) NOT NULL,
+    UNIQUE KEY party_join_request_member (party_id, account_id),
+    INDEX party_join_request_account (account_id, expires_at),
+    INDEX party_join_request_expiry (expires_at),
+    FOREIGN KEY (party_id) REFERENCES parties(id) ON DELETE CASCADE,
+    FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS match_tickets (
@@ -546,4 +585,54 @@ CREATE TABLE IF NOT EXISTS account_notes (
     INDEX account_notes_timeline (account_id, id),
     FOREIGN KEY (account_id) REFERENCES accounts(id),
     FOREIGN KEY (author_id) REFERENCES accounts(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS scoreboards (
+    id CHAR(26) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+    board_key VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL UNIQUE,
+    name VARCHAR(32) NOT NULL,
+    sort_order ENUM('ascending', 'descending') NOT NULL,
+    score_rule ENUM('replace', 'best', 'increment', 'decrement') NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS scoreboard_entries (
+    board_id CHAR(26) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    character_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    score BIGINT NOT NULL,
+    secondary_score BIGINT NOT NULL,
+    PRIMARY KEY (board_id, character_id),
+    INDEX scoreboards_high (board_id, score DESC, secondary_score DESC, character_id),
+    INDEX scoreboards_low (board_id, score, secondary_score, character_id),
+    FOREIGN KEY (board_id) REFERENCES scoreboards(id) ON DELETE CASCADE,
+    FOREIGN KEY (character_id) REFERENCES characters(id) ON DELETE CASCADE,
+    CHECK (score BETWEEN -9007199254740991 AND 9007199254740991),
+    CHECK (secondary_score BETWEEN -9007199254740991 AND 9007199254740991)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS scoreboard_requests (
+    board_id CHAR(26) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    request_key VARCHAR(96) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    payload_hash BINARY(32) NOT NULL,
+    response_data JSON NULL,
+    PRIMARY KEY (board_id, request_key),
+    FOREIGN KEY (board_id) REFERENCES scoreboards(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS presence_follows (
+    session_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    watcher_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    target_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    PRIMARY KEY (session_id, target_id),
+    INDEX presence_follow_pair (watcher_id, target_id),
+    FOREIGN KEY (session_id) REFERENCES auth_sessions(id) ON DELETE CASCADE,
+    FOREIGN KEY (watcher_id) REFERENCES accounts(id) ON DELETE CASCADE,
+    FOREIGN KEY (target_id) REFERENCES accounts(id) ON DELETE CASCADE,
+    CHECK (watcher_id <> target_id)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS presence_statuses (
+    session_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+    status_text VARCHAR(160) NOT NULL,
+    updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    FOREIGN KEY (session_id) REFERENCES account_presence(session_id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

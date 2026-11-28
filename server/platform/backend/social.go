@@ -52,7 +52,7 @@ func (s *Store) FriendCharacters(ctx context.Context, viewer, friend string) ([]
 
 const onlineSQL = `EXISTS (SELECT 1 FROM account_presence p JOIN auth_sessions ss ON p.session_id = ss.id
 	WHERE p.account_id = a.id AND p.expires_at > UTC_TIMESTAMP(6) AND ss.revoked_at IS NULL
-	AND ss.access_expires > UTC_TIMESTAMP(6))`
+	AND ss.scope = 'game' AND ss.access_expires > UTC_TIMESTAMP(6))`
 
 const notBlockedSQL = `NOT EXISTS (SELECT 1 FROM account_blocks b WHERE (b.blocker_id = a.id AND b.target_id = ?)
 	OR (b.blocker_id = ? AND b.target_id = a.id))`
@@ -192,6 +192,9 @@ func (s *Store) RemoveFriend(ctx context.Context, account, other string, pending
 			if _, err := tx.ExecContext(ctx, `DELETE FROM friendships WHERE first_id = ? AND second_id = ?`, pair.first, pair.second); err != nil {
 				return err
 			}
+			if err := removePresenceFollows(ctx, tx, pair); err != nil {
+				return err
+			}
 		}
 		return removeFriendRequests(ctx, tx, pair)
 	})
@@ -218,6 +221,9 @@ func (s *Store) BlockAccount(ctx context.Context, account, target string) error 
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM friendships WHERE first_id = ? AND second_id = ?`, pair.first, pair.second); err != nil {
+			return err
+		}
+		if err := removePresenceFollows(ctx, tx, pair); err != nil {
 			return err
 		}
 		return removeFriendRequests(ctx, tx, pair)

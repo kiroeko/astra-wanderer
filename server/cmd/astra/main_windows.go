@@ -303,6 +303,7 @@ func serve(args []string, logger *slog.Logger) error {
 		AdminOrigin: host.AdminOrigin, Logger: logger,
 		Templates: settings.catalog.Templates,
 		Rewards:   rewards, EffectStats: effects.Stats, PasswordReset: services.resetSender, UDPAuthority: authority, Platforms: services.platforms,
+		OperatorMFA: services.operatorMFA,
 		Collections: []backend.StorageCollection{
 			{Key: "preferences", ClientWritable: true, Indexes: settings.StorageIndexes["preferences"]},
 			{Key: "profile", PublicRead: true, ClientWritable: true, Indexes: settings.StorageIndexes["profile"]},

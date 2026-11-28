@@ -108,7 +108,31 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("check account note schema: %w", err)
 	}
-	return rows.Close()
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	checks := []struct{ name, query string }{
+		{"operator MFA", `SELECT a.operator_mfa_required, f.seed, f.enabled, f.last_counter, f.failed_attempts, f.attempt_until,
+			f.challenge_hash, f.credential_hash, f.challenge_expires, c.code_hash FROM accounts a
+			LEFT JOIN operator_factors f ON f.account_id = a.id LEFT JOIN operator_recovery_codes c ON c.account_id = f.account_id LIMIT 0`},
+		{"scoreboards", `SELECT b.id, b.board_key, b.name, b.sort_order, b.score_rule, e.character_id, e.score, e.secondary_score,
+			r.request_key, r.payload_hash, r.response_data FROM scoreboards b LEFT JOIN scoreboard_entries e ON e.board_id = b.id
+			LEFT JOIN scoreboard_requests r ON r.board_id = b.id LIMIT 0`},
+		{"party directory", `SELECT p.join_policy, p.listed, p.labels, r.id, r.account_id, r.created_at, r.expires_at
+			FROM parties p LEFT JOIN party_join_requests r ON r.party_id = p.id LIMIT 0`},
+		{"presence subscriptions", `SELECT f.session_id, f.watcher_id, f.target_id, t.status_text, t.updated_at
+			FROM presence_follows f LEFT JOIN presence_statuses t ON t.session_id = f.session_id LIMIT 0`},
+	}
+	for _, check := range checks {
+		rows, err := s.db.QueryContext(ctx, check.query)
+		if err != nil {
+			return fmt.Errorf("check %s schema: %w", check.name, err)
+		}
+		if err := rows.Close(); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 const schemaLockName = `CONCAT('astra-schema-', LEFT(SHA2(DATABASE(), 256), 40))`

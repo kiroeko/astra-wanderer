@@ -40,6 +40,7 @@ type APIOptions struct {
 	EffectStats   func() outbox.Stats
 	PasswordReset PasswordResetSender
 	UDPAuthority  *UDPAuthority
+	OperatorMFA   *OperatorMFA
 	Collections   []StorageCollection
 	Platforms     []PlatformConfig
 }
@@ -60,6 +61,7 @@ type API struct {
 	resetSender   PasswordResetSender
 	resetRequests chan string
 	udpAuthority  *UDPAuthority
+	operatorMFA   *OperatorMFA
 	live          *liveHub
 }
 
@@ -88,6 +90,7 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 		effectStats:  options.EffectStats,
 		resetSender:  options.PasswordReset,
 		udpAuthority: options.UDPAuthority,
+		operatorMFA:  options.OperatorMFA,
 		live:         newLiveHub(),
 	}
 	if api.resetSender != nil {
@@ -177,6 +180,9 @@ func (a *API) Maintain(ctx context.Context) {
 	}
 	if err := a.matcher.Tick(ctx); err != nil {
 		a.logger.Warn("Matchmaking delayed", "error", err)
+	}
+	if err := a.store.prunePartyApplications(ctx); err != nil {
+		a.logger.Warn("Party application cleanup delayed", "error", err)
 	}
 }
 

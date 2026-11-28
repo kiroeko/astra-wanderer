@@ -628,16 +628,6 @@ func (m *Matchmaker) cancel(ctx context.Context, account, id string) error {
 	})
 }
 
-func (m *Matchmaker) editParty(ctx context.Context, id string, edit func() error) error {
-	return m.withEditableParty(ctx, id, func() error {
-		if err := edit(); err != nil {
-			return err
-		}
-		_, err := m.store.db.ExecContext(ctx, `DELETE FROM match_tickets WHERE party_id = ? AND match_state = 'queued'`, id)
-		return err
-	})
-}
-
 func (m *Matchmaker) withEditableParty(ctx context.Context, id string, edit func() error) error {
 	return m.coordinate(ctx, 1, func() error {
 		if err := m.prune(ctx); err != nil {
