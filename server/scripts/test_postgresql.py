@@ -122,15 +122,16 @@ def temporary_workspace():
     try:
         yield Path(directory.name)
     finally:
-        # Windows can briefly retain a handle to a fixture executable after exit.
-        for attempt in range(6):
+        # Windows can retain a handle to a fixture executable after exit.
+        deadline = time.monotonic() + 15
+        while True:
             try:
                 directory.cleanup()
                 break
             except OSError as error:
-                if getattr(error, "winerror", None) != 32 or attempt == 5:
+                if getattr(error, "winerror", None) != 32 or time.monotonic() >= deadline:
                     raise
-                time.sleep(0.25 * (attempt + 1))
+                time.sleep(0.5)
 
 
 def main() -> int:

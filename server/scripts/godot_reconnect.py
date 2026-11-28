@@ -52,7 +52,9 @@ def relay_godot(godot, native, directory, env, server, target):
             while process.poll() is None and time.monotonic() < deadline:
                 try:
                     data, source = relay.recvfrom(65_536)
-                except TimeoutError:
+                except (TimeoutError, ConnectionResetError):
+                    # A closed UDP peer can send an ICMP port-unreachable
+                    # response that Windows reports on the next receive.
                     continue
                 if block.exists():
                     blocked += 1
