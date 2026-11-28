@@ -72,7 +72,7 @@ func (a *API) operatorCharacterReconciliation(w http.ResponseWriter, r *http.Req
 	if err := requireOperatorPermissions(ctx, tx, actor, "characters.read"); err != nil {
 		return err
 	}
-	owner, err := reconciliationOwner(ctx, tx, character)
+	owner, err := activeCharacterOwner(ctx, tx, character)
 	if err != nil {
 		return err
 	}
@@ -135,16 +135,6 @@ func (a *API) operatorAccountReconciliation(w http.ResponseWriter, r *http.Reque
 	}{reports}, tx.Commit())
 }
 
-func reconciliationOwner(ctx context.Context, tx *sql.Tx, character string) (string, error) {
-	var owner string
-	err := tx.QueryRowContext(ctx, `SELECT c.account_id FROM characters c JOIN accounts a ON a.id = c.account_id
-		WHERE c.id = $1 AND a.deletion_requested_at IS NULL`, character).Scan(&owner)
-	if IsMissing(err) {
-		return "", ErrNotFound
-	}
-	return owner, err
-}
-
 func (a *API) reconcileOperatorCharacter(w http.ResponseWriter, r *http.Request, actor Identity) error {
 	character := r.PathValue("character")
 	if !ValidKey(character, 64) || r.URL.RawQuery != "" {
@@ -170,7 +160,7 @@ func (a *API) reconcileOperatorCharacter(w http.ResponseWriter, r *http.Request,
 	var owner string
 	guard := func(tx *sql.Tx) error {
 		var err error
-		owner, err = reconciliationOwner(ctx, tx, character)
+		owner, err = activeCharacterOwner(ctx, tx, character)
 		if err != nil {
 			return err
 		}

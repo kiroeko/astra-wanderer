@@ -250,7 +250,7 @@ Go 世界在首次可处理的权威 tick 从 `TickInput.Termination` 读取 `ro
 
 写入使用同一路径的 `POST`，同时需要 `characters.read` 和 `characters.ledger.annotate`。提交 `Idempotency-Key` 及 `{"metadata":{"note":"已核对发货工单"},"reason":"处理客服反馈"}`。理由去除首尾空白后为 1–160 字符，元数据必须是有效 JSON 对象，最多 4,096 字节和 16 层容器。PostgreSQL 规范化后的文本另限 8,192 字节。响应 201 返回附注 ID、流水 ID、来源、作者、元数据和时间，两个 ID 都是十进制字符串。
 
-受信 Go 用 `Store.AppendAssetLedgerAnnotation` 和 `Store.AssetLedgerAnnotations` 写入及查询。请求键按流水、作者类型和作者隔离，等价元数据及理由重试返回原附注，内容冲突返回 409。运营写入和成功审计原子提交，审计包含理由和 ID，备注正文保存在附注表。原流水、资产和发放收据保持不变。进入删除流程的账号停止对该接口开放，清除流水时级联清除附注。[双宿主回归](../../server/platform/backend/asset_ledger_annotations_postgres_test.go)
+受信 Go 可先用 `Store.CharacterAssetLedger(ctx, character, before)` 找到流水，再用 `Store.AppendAssetLedgerAnnotation` 和 `Store.AssetLedgerAnnotations` 写入及查询附注。角色流水最多返回 50 条，传 `before=0` 取最新页，用最后一条的 ID 继续。请求键按流水、作者类型和作者隔离，等价元数据及理由重试返回原附注，内容冲突返回 409。运营写入和成功审计原子提交，审计包含理由和 ID，备注正文保存在附注表。原流水、资产和发放收据保持不变。进入删除流程的账号停止对该接口开放，清除流水时级联清除附注。[双宿主回归](../../server/platform/backend/asset_ledger_annotations_postgres_test.go)
 
 ### 资产对账报告
 

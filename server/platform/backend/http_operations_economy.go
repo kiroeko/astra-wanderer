@@ -31,7 +31,7 @@ func (a *API) registerOperationsEconomyRoutes() {
 				return ErrInvalid
 			}
 		}
-		items, err := assetHistory(r.Context(), a.store.db, r.PathValue("character"), before)
+		items, err := a.store.CharacterAssetLedger(r.Context(), r.PathValue("character"), before)
 		return Respond(w, items, err)
 	})
 	a.operator("POST /v1/admin/characters/{character}/grants", "characters.grant", func(w http.ResponseWriter, r *http.Request, actor Identity) error {

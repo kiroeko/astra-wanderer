@@ -64,6 +64,37 @@ func scanAssetChange(row rowScanner, change *AssetChange, prefix ...any) error {
 	return json.Unmarshal(currencies, &change.CurrencyDeltas)
 }
 
+// CharacterAssetLedger lists up to 50 committed transactions in descending ID
+// order. Pass zero for the most recent page and the last returned ID to continue.
+func (s *Store) CharacterAssetLedger(ctx context.Context, character string, before uint64) ([]AssetChange, error) {
+	if !ValidKey(character, 64) {
+		return nil, ErrInvalid
+	}
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	if _, err := activeCharacterOwner(ctx, tx, character); err != nil {
+		return nil, err
+	}
+	entries, err := assetHistory(ctx, tx, character, before)
+	if err != nil {
+		return nil, err
+	}
+	return entries, tx.Commit()
+}
+
+func activeCharacterOwner(ctx context.Context, query rowQuery, character string) (string, error) {
+	var owner string
+	err := query.QueryRowContext(ctx, `SELECT c.account_id FROM characters c JOIN accounts a ON a.id = c.account_id
+		WHERE c.id = $1 AND a.deletion_requested_at IS NULL`, character).Scan(&owner)
+	if IsMissing(err) {
+		return "", ErrNotFound
+	}
+	return owner, err
+}
+
 func assetHistory(ctx context.Context, query economyReader, character string, before uint64) ([]AssetChange, error) {
 	if before > math.MaxInt64 {
 		before = 0

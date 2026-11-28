@@ -39,7 +39,7 @@ func TestPostgresAssetLedgerAnnotationsAcrossHosts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	original, err := assetHistory(ctx, left.db, character, 0)
+	original, err := left.CharacterAssetLedger(ctx, character, 0)
 	if err != nil || len(original) != 1 || original[0].ReceiptID != grant.ID {
 		t.Fatalf("original ledger: %+v, %v", original, err)
 	}
@@ -161,9 +161,13 @@ func TestPostgresAssetLedgerAnnotationsAcrossHosts(t *testing.T) {
 		t.Fatalf("append disturbed continuation: %+v", older)
 	}
 	roomTestRequest(t, ctx, second, http.MethodGet, annotationPath(other, ledgerID)+query, reader.AccessToken, "", http.StatusBadRequest, nil)
-	current, err := assetHistory(ctx, right.db, character, 0)
+	current, err := right.CharacterAssetLedger(ctx, character, 0)
 	if err != nil || !reflect.DeepEqual(current, original) {
 		t.Fatalf("annotation changed original ledger: %+v, %v", current, err)
+	}
+	earlier, err := right.CharacterAssetLedger(ctx, character, ledgerID)
+	if err != nil || earlier == nil || len(earlier) != 0 {
+		t.Fatalf("ledger page crossed its ID boundary: %+v, %v", earlier, err)
 	}
 	updated, err := right.Inventory(ctx, player.ID, character)
 	if err != nil || !reflect.DeepEqual(updated, inventory) {
@@ -174,6 +178,9 @@ func TestPostgresAssetLedgerAnnotationsAcrossHosts(t *testing.T) {
 		t.Fatalf("annotation changed original grant receipt: %+v, %v", originalReceipt, err)
 	}
 	exec(`UPDATE accounts SET deletion_requested_at = statement_timestamp() WHERE id = $1`, player.ID)
+	if _, err := right.CharacterAssetLedger(ctx, character, 0); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("trusted ledger for a deleting character: %v", err)
+	}
 	roomTestRequest(t, ctx, first, http.MethodGet, path, reader.AccessToken, "", http.StatusNotFound, nil)
 	post(second, path, operator.AccessToken, rand.Text(), payload, http.StatusNotFound)
 }

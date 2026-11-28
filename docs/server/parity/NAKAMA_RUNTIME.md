@@ -167,7 +167,7 @@
 | `NotificationsList`、`NotificationsGetId` | 已有 | 玩家按权限分页。受信模块按明确的接收账号与通知 ID 批读，结果限定活跃通知。 [通知维护](../BACKEND.md#受信通知维护) |
 | `NotificationsUpdate`、`NotificationsDelete`、`NotificationsDeleteId` | 已有 | 受信模块可原子更正业务通知内容并批量删除通知。原生类型的关联数据继续由其业务路径产生。真实 PostgreSQL 验证跨宿主、失败回滚、接收者隔离与原投递重试。 [通知回归](../../../server/platform/backend/notification_maintenance_postgres_test.go) |
 | `WalletUpdate`、`WalletsUpdate` | 已有 | 单个或多个角色的具名币种增量由受信的 `Store.MultiUpdate` 原子提交。真实 PostgreSQL 验证跨币种整批回滚、并发余额争用、幂等回执和强制流水。[钱包协议](../DATA.md#钱包与资产流水) |
-| `WalletLedgerUpdate`、`WalletLedgerList` | 等价 | 运营可分页阅读角色和账号流水，受信 Go 和运营可按原流水追加具名说明。真实 PostgreSQL 验证并发幂等、页边界、审计原子性及原金额和收据完整。[流水附注](../BACKEND.md#资产流水附注) · [上游流水元数据](https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/runtime_go_nakama.go#L2085) |
+| `WalletLedgerUpdate`、`WalletLedgerList` | 等价 | 受信 Go 和运营可分页阅读角色流水，并按原流水追加具名说明。运营还可检索账号全部角色的流水。真实 PostgreSQL 验证并发幂等、页边界、审计原子性及原金额和收据完整。[流水附注](../BACKEND.md#资产流水附注) · [上游流水元数据](https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/runtime_go_nakama.go#L2085) |
 | `StorageList`、`StorageRead` | 已有 | 支持集合分页、按对象权限读取、批量及服务端系统所有者访问。[存档协议](../DATA.md) |
 | `StorageWrite`、`StorageDelete` | 已有 | 批次原子写删、按修订条件执行和同事务更新索引。跨拥有者导入另见运营入口。[批量回归](../../../server/platform/backend/storage_batch_postgres_test.go) |
 | `StorageWriteRetry` | 已有 | 受信 Go 可以重算有版本冲突的读写批次。验证只读依赖、预算和业务拒绝。[重试回归](../../../server/platform/backend/storage_retry_postgres_test.go) |
