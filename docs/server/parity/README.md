@@ -18,7 +18,7 @@
 
 ## 当前进度估计
 
-按目前 100 个适用能力组估算，已有 91 组通过验收。Go、HTTP 和 C# 提供的同一行为只计一组。运营流程在需要独立权限、审计及网页操作时单独计入。部分实现、尚缺联测或缺少相应运营操作的流程计入待完成。发行平台专属适配、浏览器和引擎专属工具、商业服务及与本项目已有方案等价的重复实现不计。分组粒度会影响比例。
+按目前 100 个适用能力组估算，已有 92 组通过验收。Go、HTTP 和 C# 提供的同一行为只计一组。运营流程在需要独立权限、审计及网页操作时单独计入。部分实现、尚缺联测或缺少相应运营操作的流程计入待完成。发行平台专属适配、浏览器和引擎专属工具、商业服务及与本项目已有方案等价的重复实现不计。分组粒度会影响比例。
 
 | 能力分组 | 通过 / 适用估计 | 尚待验收的主要范围 |
 | --- | ---: | --- |
@@ -27,7 +27,7 @@
 | 大厅、匹配和队伍 | 11 / 11 | 当前估算的能力组均已验收。特定匹配扩展及行为差异见上游细项。[匹配验收](../MATCHMAKING.md#队列监控) |
 | 账号与社区 | 13 / 13 | 目前纳入估算的能力组已通过验收。细项状态见上游 RPC 对照。[Nakama 玩家能力](NAKAMA_PLAYER.md) |
 | 持久化与经济 | 12 / 12 | 当前估算的能力组均已验收。账本附注及上游扩展接口逐条状态另见明细。[Nakama 运行时](NAKAMA_RUNTIME.md) |
-| 排名、赛事与配置 | 9 / 11 | 历史成绩的结算后处理、业务动态分群。[Colyseus 数据服务](COLYSEUS.md#配置状态同步平台服务和客户端配套) |
+| 排名、赛事与配置 | 10 / 11 | 历史成绩的结算后处理。[Colyseus 数据服务](COLYSEUS.md#配置状态同步平台服务和客户端配套) |
 | 运营工作流 | 17 / 17 | 目前纳入估算的能力组已通过验收。细项状态见上游接口对照。[Nakama 运营能力](NAKAMA_CONSOLE.md) · [运营台](../../admin/README.md) |
 | 基础设施与工具 | 4 / 9 | 通用诊断和负载报告、目录规模及网络劣化验收、已采用组件的覆盖核查。[Colyseus 配套工具](COLYSEUS_COMPANIONS.md) |
 
@@ -90,6 +90,7 @@
 | 聊天频道成员流 | 对照 Nakama `channel_join`、`channel_leave` 和 `channel_presence_event`。真实 PostgreSQL 双宿主验证隐身、独立会话、跨宿主接管、退出与归属撤销、过期清理。C# 双宿主验收实际 GNS 房间和私聊。远端房间短暂不可达时保留原名单，恢复后可继续收增量。[接口与事件](../SOCIAL.md#聊天频道成员流) · [频道回归](../../../server/platform/backend/chat_presence_postgres_test.go) · [房间回归](../../../server/platform/backend/chat_presence_room_postgres_test.go) |
 | 自动匹配的分组确认 | 对照 Colyseus CL-M21 与 CL-C16。可按模式要求全员同意后才分配席位。双宿主验证整队、拒绝、超时、旧批次、SSE 进度及并发最后一票。[匹配确认](../MATCHMAKING.md#匹配确认) · [PostgreSQL 回归](../../../server/platform/backend/match_confirmation_postgres_test.go) |
 | 按键注册与校验玩法配置 | 对照 Colyseus CL-I06、CL-D01 和 CL-D02。React 运营端展示规则及默认值，服务端拒绝错误字段。真 PostgreSQL 和双宿主验证默认、无效旧值及定时灰度，Godot 使用的 C# SDK 连进恢复农场并实际采收获奖。[玩法配置](../CONFIGURATION.md#玩法配置发布) · [联测](../../../server/scripts/test_postgresql.py) |
+| 玩家动态分群与按受众发布配置 | 对照 Colyseus CL-D08。可信 Go 代码登记规则，运营按需查人数及有限字段的成员目录。真 PostgreSQL 和双宿主验证创角后即时入群、注册时间基准、运营权限、原桶灰度交集和非成员回退。回归也覆盖定时生效、幂等审计、恢复默认和玩家响应中的分群标识隐藏。[分群协议](../CONFIGURATION.md#玩家分群) · [双宿主联测](../../../server/scripts/postgres_segments.py) |
 | 玩法配置批读、订阅与恢复默认 | 对照 Colyseus CL-D01、CL-D03 和 CL-D04。双宿主 SDK 验证逐键订阅、按时激活、分页、重置和重连。PostgreSQL 验证取消的旧排期不会重新生效，跨宿主重试只记一条审计。[配置订阅](../CONFIGURATION.md#批读和订阅) · [联测](../../../client/network/Astra.Network.Tests/ConfigLiveChecks.cs) |
 | 数据库短断连后的实时投影 | 对照 Colyseus CL-I03。真实断开一台宿主到 PostgreSQL 的 TCP 路径，同时在另一宿主写入变更。连接恢复后验证现有大厅和在线订阅追平，新连接重建当前投影，取消的关注与订阅保持移除。[故障验收](../../../server/scripts/postgres_live_recovery.py) |
 | Redis 跨宿主唤醒与断线重订 | 对照 Colyseus CL-P01、CL-I03 的跨宿主通知。数据库提交后才发布提示。双宿主通过真实 Redis 验证配置、大厅、匹配、在线状态的定向刷新，首次启动不可达和活动连接中断时都能走 PostgreSQL 补读。重新订阅后原 SSE 继续，重复提示只读取同一个持久修订。[Redis 回归](../../../server/scripts/redis_live_recovery.py) · [启动配置](../CONFIGURATION.md#redis-跨宿主通知) |

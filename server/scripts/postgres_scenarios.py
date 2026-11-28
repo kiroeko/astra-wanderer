@@ -565,6 +565,8 @@ def check_operator_routing(lobby: str, worker: str, token: str, postgres) -> Non
     check_operator_storage(lobby, worker, token,
                            request=request, expect_http=expect_http, create_player=create_player)
     check_operator_configs(lobby, worker, token, postgres.now)
+    from postgres_segments import check_segments
+    check_segments(lobby, worker, token, request=request, expect_http=expect_http)
     from postgres_operator_rankings import check_operator_rankings
     check_operator_rankings(lobby, worker, token, postgres,
                             request=request, expect_http=expect_http, create_player=create_player)

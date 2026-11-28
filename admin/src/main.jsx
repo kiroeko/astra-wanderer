@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
   Activity, BellRing, CalendarDays, CircleAlert, ClipboardList, Compass, Database, Inbox, LayoutDashboard, LogOut,
-  Flag, Megaphone, MessageSquare, RefreshCw, Search, Server, ShieldCheck, SlidersHorizontal, Swords, Trophy, Users, X,
+  Flag, ListFilter, Megaphone, MessageSquare, RefreshCw, Search, Server, ShieldCheck, SlidersHorizontal, Swords, Trophy, Users, X,
 } from 'lucide-react';
 import { useOperatorSession } from './api.js';
 import { ChatReview } from './ChatReview.jsx';
@@ -12,12 +12,14 @@ import { Badge, Card, formatTime, roleLevel, roleName, Table } from './OperatorU
 import { AnnouncementsPanel, NotificationsPanel } from './OperatorNotices.jsx';
 import { OperatorGuilds } from './OperatorGuilds.jsx';
 import { OperatorRankings } from './OperatorRankings.jsx';
+import { OperatorSegments } from './OperatorSegments.jsx';
 import { StoragePanel } from './StoragePanel.jsx';
 import './style.css';
 
 const navigation = [
   ['overview', '总览', LayoutDashboard, ['rooms.read']], ['rooms', '房间', Server, ['rooms.read']],
-  ['accounts', '账号', Users, ['accounts.read']], ['chat', '聊天管理', MessageSquare, ['chat.read']],
+  ['accounts', '账号', Users, ['accounts.read']], ['segments', '玩家分群', ListFilter, ['segments.read']],
+  ['chat', '聊天管理', MessageSquare, ['chat.read']],
   ['guilds', '公会', Flag, ['guilds.read']],
   ['announcements', '公告', Megaphone, ['announcements.read']],
   ['notifications', '玩家通知', Inbox, ['notifications.read']],
@@ -320,12 +322,13 @@ function RuntimeSettings({ settings, action, writable, openRooms }) {
   </Card>;
 }
 
-function ConfigReleases({ releases, definitions, writable, action }) {
-  return <><Card title="业务配置版本"><Table headers={['配置键', '版本', '生效时间', '玩家比例', '内容']} rows={releases.map((release) =>
+function ConfigReleases({ releases, definitions, writable, action, api, refreshKey }) {
+  return <><Card title="业务配置版本"><Table headers={['配置键', '版本', '生效时间', '发布范围', '覆盖比例', '内容']} rows={releases.map((release) =>
     <tr key={release.id}><td>{release.key}</td><td className="mono">{release.id}</td><td>{formatTime(release.effective_at)}</td>
+      <td>{release.reset ? '全部范围' : release.segment_id ? <span className="mono identifier">{release.segment_id}</span> : '全服'}</td>
       <td>{release.rollout_percent}%</td><td className="message-body">{release.reset ? '恢复默认' : JSON.stringify(release.value)}</td></tr>)} /></Card>
     <Card title={writable ? '发布业务配置' : '已注册业务配置'}>
-      <ConfigReleaseEditor definitions={definitions} writable={writable} action={action} />
+      <ConfigReleaseEditor definitions={definitions} writable={writable} action={action} api={api} refreshKey={refreshKey} />
     </Card></>;
 }
 
@@ -756,6 +759,7 @@ function StaffPanel({ members, invites, templates, ownId, action, more }) {
 const permissionNames = {
   'accounts.identity': '查看账号登录身份', 'accounts.social.read': '查看账号社交关系', 'accounts.social.write': '解除好友或撤销申请',
   'accounts.profile.write': '修改玩家昵称',
+  'segments.read': '查看玩家分群',
   'accounts.export': '导出账号归档', 'accounts.import': '导入账号归档', 'accounts.delete': '注销玩家账号',
   'characters.reconcile': '按流水修复资产余额',
   'notes.read': '查看客服备注', 'notes.write': '添加客服备注', 'notes.delete': '删除客服备注',
@@ -981,6 +985,7 @@ function Console({ session, logout, api }) {
         {tab === 'accounts' && <AccountDirectory key={String(can('accounts.identity'))} level={level} ownId={session.id}
           can={can} templates={templatePage.templates} action={openConfirmation} api={api} refreshKey={assetRefresh}
           deletionTracking={accountDeletionTracking} setDeletionTracking={setAccountDeletionTracking} />}
+        {tab === 'segments' && <OperatorSegments api={api} canReadMembers={can('accounts.read')} refreshKey={assetRefresh} />}
         {tab === 'chat' && <ChatReview key={String(can('chat.private'))} api={api} canDelete={can('chat.delete')}
           canReadPrivate={can('chat.private')} canPurge={can('chat.purge')} action={openConfirmation} refreshKey={assetRefresh} />}
         {tab === 'guilds' && <OperatorGuilds api={api} refreshKey={assetRefresh} action={openConfirmation}
@@ -993,7 +998,8 @@ function Console({ session, logout, api }) {
         {tab === 'configs' && <>
           {can('runtime.read') && <RuntimeSettings settings={runtimeSettings} writable={can('runtime.write')} action={openConfirmation}
             openRooms={can('rooms.read') ? () => setTab('rooms') : null} />}
-          {can('configs.read') && <ConfigReleases releases={releases} definitions={configDefinitions} writable={can('configs.write')} action={openConfirmation} />}
+          {can('configs.read') && <ConfigReleases releases={releases} definitions={configDefinitions} writable={can('configs.write')}
+            action={openConfirmation} api={api} refreshKey={assetRefresh} />}
         </>}
         {tab === 'tournaments' && <Tournaments tournaments={tournaments} series={tournamentSeries} modes={modes ?? []} writable={can('tournaments.write')}
           action={openConfirmation} api={api} />}

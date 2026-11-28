@@ -19,6 +19,7 @@ type ConfigRelease struct {
 	Key            string          `json:"key"`
 	EffectiveAt    time.Time       `json:"effective_at"`
 	RolloutPercent int             `json:"rollout_percent"`
+	SegmentID      string          `json:"segment_id,omitempty"`
 	FormatVersion  uint32          `json:"format_version"`
 	Value          json.RawMessage `json:"value"`
 	Default        bool            `json:"default,omitempty"`
@@ -29,16 +30,17 @@ type configPublish struct {
 	Key            string          `json:"key"`
 	EffectiveAt    *time.Time      `json:"effective_at"`
 	RolloutPercent int             `json:"rollout_percent"`
+	SegmentID      string          `json:"segment_id,omitempty"`
 	Value          json.RawMessage `json:"value"`
 	Reset          bool            `json:"reset,omitempty"`
 }
 
-const configColumns = `id::text, config_key, effective_at, rollout_percent, format_version, value_data, is_reset`
+const configColumns = `id::text, config_key, effective_at, rollout_percent, COALESCE(segment_id, ''), format_version, value_data, is_reset`
 
 func scanConfig(row rowScanner, extra ...any) (ConfigRelease, error) {
 	var config ConfigRelease
 	var value []byte
-	fields := []any{&config.ID, &config.Key, &config.EffectiveAt, &config.RolloutPercent, &config.FormatVersion, &value, &config.Reset}
+	fields := []any{&config.ID, &config.Key, &config.EffectiveAt, &config.RolloutPercent, &config.SegmentID, &config.FormatVersion, &value, &config.Reset}
 	if err := row.Scan(append(fields, extra...)...); err != nil {
 		if IsMissing(err) {
 			return ConfigRelease{}, ErrNotFound
@@ -80,7 +82,11 @@ func (s *Store) resolveConfig(ctx context.Context, query configQueryer, account,
 		WHERE config_key = $1 AND effective_at <= COALESCE($2::timestamptz, statement_timestamp())
 		AND rollout_percent > $3 AND is_reset = FALSE
 		AND id > COALESCE((SELECT MAX(id) FROM config_releases WHERE config_key = $1 AND is_reset = TRUE), 0)
-		ORDER BY effective_at DESC, id DESC LIMIT 1`, key, at, int(bucket)))
+		AND (`+s.segmentConfigFilter()+`)
+		ORDER BY effective_at DESC, id DESC LIMIT 1`, key, at, int(bucket), account))
+	// Audience keys belong to release management, including when this result
+	// is forwarded through the configuration stream or a gameplay transaction.
+	release.SegmentID = ""
 	if contract == nil || (err != nil && !errors.Is(err, ErrNotFound)) {
 		return release, err
 	}
@@ -180,7 +186,8 @@ func (s *Store) resetConfig(ctx context.Context, operator Identity, request, key
 }
 
 func (s *Store) writeConfigRelease(ctx context.Context, operator Identity, request string, input configPublish, auditAction string) (ConfigRelease, error) {
-	if !ValidKey(request, 96) || (!input.Reset && !validSave(input.Value)) || input.RolloutPercent < 1 || input.RolloutPercent > 100 {
+	if !ValidKey(request, 96) || (!input.Reset && !validSave(input.Value)) || input.RolloutPercent < 1 || input.RolloutPercent > 100 ||
+		(input.SegmentID != "" && (auditAction != "publish_config" || input.Reset)) {
 		return ConfigRelease{}, ErrInvalid
 	}
 	if input.EffectiveAt != nil {
@@ -219,6 +226,9 @@ func (s *Store) writeConfigRelease(ctx context.Context, operator Identity, reque
 			return ConfigRelease{}, err
 		}
 		if auditAction == "publish_config" {
+			if input.SegmentID != "" && !s.segmentKnown(input.SegmentID) {
+				return ConfigRelease{}, fmt.Errorf("%w: unknown config audience %q", ErrInvalid, input.SegmentID)
+			}
 			// Coordinate validation with a developer registering a previously
 			// free-form key on another host.
 			if err := ensureConfigContract(ctx, tx, input.Key); err != nil {
@@ -263,11 +273,11 @@ func (s *Store) writeConfigRelease(ctx context.Context, operator Identity, reque
 		}
 		release, err := scanConfig(tx.QueryRowContext(ctx, `INSERT INTO config_releases
 			(config_key, operator_id, request_id, request_hash, effective_at, rollout_percent, format_version, value_data,
-			 is_reset, notice_pending)
+			 is_reset, notice_pending, segment_id)
 			VALUES ($1, $2, $3, $4, COALESCE($5::timestamptz, statement_timestamp()), $6, 1, $7::jsonb, $8,
-			 COALESCE($5 > statement_timestamp(), FALSE))
+			 COALESCE($5 > statement_timestamp(), FALSE), NULLIF($9, ''))
 			RETURNING `+configColumns,
-			input.Key, operator.ID, request, digest[:], input.EffectiveAt, input.RolloutPercent, value, input.Reset))
+			input.Key, operator.ID, request, digest[:], input.EffectiveAt, input.RolloutPercent, value, input.Reset, input.SegmentID))
 		if err != nil {
 			if state := SQLState(err); state == "22P02" || state == "22P05" || state == "22003" {
 				return ConfigRelease{}, fmt.Errorf("%w: config %q cannot be stored as JSON", ErrInvalid, input.Key)
@@ -280,8 +290,9 @@ func (s *Store) writeConfigRelease(ctx context.Context, operator Identity, reque
 			}
 		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO audit_log (actor_id, action, target, outcome, details, completed_at)
-			VALUES ($1, $2, $3, 'success', jsonb_build_object('id', $4::text, 'rollout_percent', $5::integer), statement_timestamp())`,
-			operator.ID, auditAction, release.Key, release.ID, release.RolloutPercent)
+			VALUES ($1, $2, $3, 'success', jsonb_strip_nulls(jsonb_build_object('id', $4::text, 'rollout_percent', $5::integer,
+			'segment_id', NULLIF($6::text, ''))), statement_timestamp())`,
+			operator.ID, auditAction, release.Key, release.ID, release.RolloutPercent, release.SegmentID)
 		return release, err
 	})
 }

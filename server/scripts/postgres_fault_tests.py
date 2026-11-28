@@ -66,6 +66,7 @@ def check_backup_restore(database, directory):
         SELECT * FROM storage_index_scopes ORDER BY collection_key;
         SELECT * FROM storage_index_definitions ORDER BY collection_key, index_name;
         SELECT * FROM storage_index_values ORDER BY collection_key, index_name, owner_id, object_key;
+        SELECT * FROM account_segments ORDER BY id;
         SELECT * FROM config_releases ORDER BY id;
         SELECT * FROM tournaments ORDER BY id;
         SELECT * FROM tournament_entries ORDER BY tournament_id, character_id;

@@ -174,17 +174,32 @@ Steam 的 `app_id` 填应用编号，`web_key` 填平台密钥，`products` 接�
 
 玩法通过 `Store.RegisterConfig(ctx, backend.ConfigDefinition{…})` 登记配置键、JSON Schema 和可选的完整默认值。默认使用 JSON Schema 2020-12，定义可引用自身片段和内置的元 schema。发布值与默认值沿用配置对象的大小限制，并使用 PostgreSQL JSONB 支持的数值范围。所有宿主读同一库时使用同一份登记。重复登记相同定义成功，同名不同定义会报冲突。要改变已登记键的结构，请使用新键。
 
-运营在「运营配置」选择已注册键即可查看字段要求和默认值。简单对象可逐字段输入，复杂结构可直接编辑 JSON。服务端校验发布内容及 PostgreSQL 存储后的值，错误会指出字段。通过后才写入发布历史和审计。未注册的键继续接受通用 JSON 对象。
+运营在「运营配置」选择已注册键即可查看字段要求和默认值。简单对象可逐字段输入，复杂结构可直接编辑 JSON。服务端校验发布内容及 PostgreSQL 存储后的值，错误会指出字段。通过后写入发布历史和审计。未注册的键继续接受通用 JSON 对象。
 
-玩家从 `GET /v1/configs/{key}` 读取适用的发布。玩法可调用 `Store.ReadConfig`，或在已有数据库事务内使用 `Store.ReadConfigTx`。发布按账号灰度和生效时间选取。选中的发布缺失或不符合当前契约时返回默认值，响应带 `"default":true` 和空发布 ID。没有默认值时返回 404。运营台的 `GET /v1/admin/config-definitions` 需 `configs.read`，返回登记的规则和默认值。
+玩家从 `GET /v1/configs/{key}` 读取适用的发布。玩法可调用 `Store.ReadConfig`，或在已有数据库事务内使用 `Store.ReadConfigTx`。服务端按生效时间从新到旧查找，同时检查发布的受众条件和账号的稳定灰度桶。没有适用发布或选中值不符合当前契约时返回默认值，响应带 `"default":true` 和空发布 ID。没有默认值时返回 404。运营台通过 `GET /v1/admin/config-definitions` 读取规则和默认值，需要 `configs.read`。
 
 共耕农场已登记 `farm-harvest`。默认值为 `{"turnip_quantity":1}`，可发布 1 至 20 的整数。服务端在成功采收、写入库存和收据的同一个事务中取该账号的有效值。重复请求返回原收据。模拟频率仍由启动 JSON 决定。[验证用例](../../server/platform/backend/config_contracts_postgres_test.go) · [双宿主与客户端联测](../../server/scripts/test_postgresql.py)
+
+### 玩家分群
+
+玩法在宿主启动时通过 `Store.RegisterSegments` 注册分群。规则是可信 Go 代码定义的 PostgreSQL 布尔表达式，可读取账号别名 `a`、相关玩法表和统一的 `segment_time.as_of`。外部受众可以由玩法同步到自己的表，再由规则查询。平台核对同库各宿主的规则摘要。修改规则时使用新 ID，仍在使用的发布继续由原 ID 的规则处理。当前游戏登记了已创角玩家、游客和最近七天注册的玩家。[游戏规则](../../server/game/account_segments.go)
+
+分群候选为当前可用的玩家账号。人数、单账号判定和成员目录都直接读取 PostgreSQL。成员分页按账号 ID 续读，并在游标中保持首屏的时间基准。后续页仍读取当前成员状态。可信 Go 可用 `ForEachSegmentBatch` 逐批处理，回调在数据库查询完成后运行。
+
+| 运营入口 | 权限和返回值 |
+| --- | --- |
+| `GET /v1/admin/segments` | `segments.read`，返回已注册的 ID 和描述。 |
+| `GET /v1/admin/segments/{id}/count` | `segments.read`，返回 `count` 和 UTC `as_of`。 |
+| `GET /v1/admin/segments/{id}/members?after=&limit=32` | `segments.read` 及 `accounts.read`，返回成员的账号 ID、显示名、注册时间及分页时间。每页最多 100 个成员，游标只适用于原分群。 |
+| `GET /v1/admin/config-segments` | `configs.read`，供配置发布编辑器读取分群目录。 |
+
+`POST /v1/admin/configs` 可选传入 `segment_id`。发布范围选全服时省略该字段。指定分群时，玩家须同时符合分群规则并命中 `rollout_percent`。灰度使用原有的配置键与账号稳定分桶，同一个账号加入分群后仍使用原来的桶。运营发布历史和审计显示分群，玩家配置响应只包含生效值和版本信息。服务器运行设置的范围仍是集群。[跨宿主发布与权限](../../server/scripts/postgres_segments.py) · [判定和定时回归](../../server/platform/backend/config_segments_postgres_test.go)
 
 ### 批读和订阅
 
 `GET /v1/configs?after=&limit=32` 按键排序返回当前账号可用的配置和键游标 `next`。每页最多检查 32 个键。没有生效值或默认值的键省略，空页也可能返回下一页游标。C# SDK 对应 `ConfigsAsync`。
 
-`GET /v1/live/configs?key=farm-harvest&key=festival` 可订阅 1 至 16 个不同的键。每个键先收到 `config` 快照，之后在该账号的生效发布变化时收到更新。响应 `{key, release, snapshot}` 中，`release:null` 表示该键无可用值。定时发布达到生效时间后由宿主发现并推送，按当前账号的灰度规则解析。客户端断开后重新订阅即可取得当前值。C# SDK 通过 `ConfigsLiveAsync` 读取，取消枚举会关闭订阅。[SDK 联测](../../client/network/Astra.Network.Tests/ConfigLiveChecks.cs)
+`GET /v1/live/configs?key=farm-harvest&key=festival` 可订阅 1 至 16 个不同的键。每个键先收到 `config` 快照。即时发布、定时发布生效和恢复默认时，宿主会按当前分群和灰度重新解析，并推送适用发布的变化。独立的成员资格变化在下次读取、重连或相关配置发布事件中重新判定。响应 `{key, release, snapshot}` 中，`release:null` 表示该键无可用值。C# SDK 通过 `ConfigsLiveAsync` 读取，取消枚举会关闭订阅。[SDK 联测](../../client/network/Astra.Network.Tests/ConfigLiveChecks.cs)
 
 ### 恢复默认
 

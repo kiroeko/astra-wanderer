@@ -240,6 +240,9 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 	if err := game.CheckSchema(startup, store); err != nil {
 		return err
 	}
+	if err := store.RegisterSegments(startup, game.AccountSegments()); err != nil {
+		return fmt.Errorf("register account segments: %w", err)
+	}
 	listener, err := net.Listen("tcp", host.HTTP)
 	if err != nil {
 		return err

@@ -27,6 +27,9 @@ type Store struct {
 	db                   *sql.DB
 	passwordSlots        chan struct{}
 	configSchemas        sync.Map // string config key -> *configContract
+	segmentMu            sync.RWMutex
+	segments             map[string]SegmentDefinition
+	segmentFilter        string
 	livePublisherConfig  *pgx.ConnConfig
 	livePublisherContext context.Context
 	stopLivePublishers   context.CancelFunc
