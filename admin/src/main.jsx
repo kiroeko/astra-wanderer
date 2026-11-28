@@ -9,6 +9,7 @@ import { LanguageSelect, LocaleProvider, useLocale } from './i18n/LocaleProvider
 import { formatMessage, operatorTimeInput, utcInstant } from './i18n/catalog.js';
 import { Brand, Login } from './OperatorLogin.jsx';
 import { Tournaments } from './OperatorTournaments.jsx';
+import { invitationPath, staffPath, StaffPanel } from './OperatorStaff.jsx';
 import { ChatReview } from './ChatReview.jsx';
 import { ConfigReleaseEditor } from './ConfigReleaseEditor.jsx';
 import { HostCPUProfile } from './HostCPUProfile.jsx';
@@ -350,47 +351,6 @@ function HostConfig({ api }) {
 }
 
 const templatesPath = '/v1/admin/acl/templates';
-const staffPath = '/v1/admin/staff';
-const invitationPath = `${staffPath}/invitations`;
-
-function StaffPanel({ members, invites, templates, ownId, action, more }) {
-  function issue(event) {
-    event.preventDefault();
-    const fields = new FormData(event.currentTarget);
-    const username = String(fields.get('username')).trim();
-    const email = String(fields.get('email')).trim();
-    action({ title: '签发运营邀请', target: email ? `${username} · ${email}` : username, path: invitationPath,
-      method: 'POST', showInvitationCode: true,
-      body: { username, email: email || undefined, display_name: String(fields.get('display_name')).trim(), role: fields.get('role'),
-        template: String(fields.get('template')).trim() || undefined, mfa_required: fields.has('mfa') } });
-  }
-
-  return <><Card title="签发邀请"><form className="season-form" onSubmit={issue}>
-    <label>用户名<input name="username" autoCapitalize="none" spellCheck={false} minLength={3} maxLength={32}
-      pattern="[A-Za-z0-9_.\u002d]+" title="3 至 32 位英文字母、数字、点、下划线或连字符" required /></label>
-    <label>邮箱（选填）<input name="email" type="email" maxLength={254} /></label>
-    <label>显示名称<input name="display_name" maxLength="32" required /></label>
-    <label>运营角色<select name="role"><option value="moderator">版主</option><option value="operator">运营</option></select></label>
-    <label>权限模板键<input name="template" list="staff-acl-keys" maxLength="48" /></label>
-    <datalist id="staff-acl-keys">{templates.map((template) => <option key={template.key} value={template.key}>{template.name}</option>)}</datalist>
-    <label>要求绑定验证器<input name="mfa" type="checkbox" /></label>
-    <button className="primary">签发邀请</button>
-  </form></Card>
-    <Card title="待接受的邀请"><Table headers={['受邀账号', '角色', '到期时间', '操作']} rows={invites.invitations.map((invite) => <tr key={invite.id}>
-      <td><b>{invite.username}</b>{invite.email && <small>{invite.email}</small>}</td><td>{roleName[invite.role]}</td><td>{formatTime(invite.expires_at)}</td>
-      <td><button className="danger" onClick={() => action({ title: '撤销邀请', target: invite.username,
-        path: `${invitationPath}/${encoded(invite.id)}`, method: 'DELETE' })}>撤销</button></td></tr>)} />
-      {invites.next && <div className="details"><button className="secondary" onClick={() => more('invitations')}>加载更多邀请</button></div>}
-    </Card>
-    <Card title="运营人员"><Table headers={['账号', '角色', '模板', '验证器', '操作']} rows={members.staff.map((member) => <tr key={member.id}>
-      <td><b>{member.display_name}</b>{member.username && <small>{member.username}</small>}{member.email && <small>{member.email}</small>}</td>
-      <td>{roleName[member.role]}</td><td>{member.acl_template || '角色默认权限'}</td>
-      <td>{member.mfa_enabled ? '已绑定' : member.mfa_required ? '待绑定' : '未启用'}{member.password_reset_pending && <small>待重置密码</small>}</td>
-      <td>{member.id !== ownId && member.role !== 'admin' && <button className="danger" onClick={() => action({ title: '移除运营权限',
-        target: `${member.display_name} 将退出运营台。`, path: `${staffPath}/${encoded(member.id)}`, method: 'DELETE' })}>移除运营权限</button>}</td>
-    </tr>)} />{members.next && <div className="details"><button className="secondary" onClick={() => more('staff')}>加载更多人员</button></div>}</Card></>;
-}
-
 const permissionNames = {
   'accounts.identity': '查看账号登录身份', 'accounts.social.read': '查看账号社交关系', 'accounts.social.write': '解除好友或撤销申请',
   'accounts.identity.unlink': '解除渠道身份绑定', 'accounts.sessions.revoke': '撤销玩家游戏会话',
@@ -699,7 +659,7 @@ function Console({ session, logout, api }) {
         {tab === 'audit' && <OperatorAudit api={api} refreshKey={assetRefresh} open={setDetails} />}
         {tab === 'acl' && <AccessTemplates page={templatePage} action={openConfirmation} more={moreTemplates} />}
         {tab === 'staff' && <StaffPanel members={staff} invites={invitations} templates={templatePage.templates}
-          action={openConfirmation} ownId={session.id} more={moreStaff} />}
+          action={openConfirmation} ownId={session.id} canManageFactors={can('accounts.mfa')} more={moreStaff} />}
         {accessLoaded && !tab && <p className="details">{t('app.noAccess')}</p>}
       </div>
     </main>

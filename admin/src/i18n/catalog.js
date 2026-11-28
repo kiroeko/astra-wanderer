@@ -33,7 +33,8 @@ export function describeError(locale, error) {
   if (error.detail) return error.detail;
   const key = 'error.' + error.code;
   if (Object.hasOwn(catalogs[locale], key)) return translate(locale, key);
-  return error.status === undefined && error.message || translate(locale, 'error.unknown');
+  if (error.status === undefined && error.message) return error.message;
+  return translate(locale, 'error.unknown');
 }
 
 export function legacyErrorMessage(code, detail) {
