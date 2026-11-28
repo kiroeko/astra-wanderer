@@ -13,14 +13,15 @@ import (
 type RealtimeTransport string
 
 const (
-	RealtimeLobbySSE     RealtimeTransport = "lobby_sse"
-	RealtimeStreamSSE    RealtimeTransport = "stream_sse"
-	RealtimeRoomGNS      RealtimeTransport = "room_gns"
-	RealtimeDirectorySSE RealtimeTransport = "room_directory_sse"
-	RealtimePartySSE     RealtimeTransport = "party_sse"
-	RealtimePresenceSSE  RealtimeTransport = "presence_sse"
-	RealtimeConfigSSE    RealtimeTransport = "config_sse"
-	RealtimeChatSSE      RealtimeTransport = "chat_sse"
+	RealtimeLobbySSE       RealtimeTransport = "lobby_sse"
+	RealtimeStreamSSE      RealtimeTransport = "stream_sse"
+	RealtimeRoomGNS        RealtimeTransport = "room_gns"
+	RealtimeDirectorySSE   RealtimeTransport = "room_directory_sse"
+	RealtimePartySSE       RealtimeTransport = "party_sse"
+	RealtimePresenceSSE    RealtimeTransport = "presence_sse"
+	RealtimeConfigSSE      RealtimeTransport = "config_sse"
+	RealtimeChatSSE        RealtimeTransport = "chat_sse"
+	RealtimeRoomMembersSSE RealtimeTransport = "room_members_sse"
 )
 
 type RealtimeStage string

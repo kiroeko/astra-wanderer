@@ -20,12 +20,12 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-type openMembershipWorker func(*testing.T, context.Context, *Store, string, Mode) (*Rooms, *httptest.Server, dialMembershipSeat)
+type openMembershipWorker func(*testing.T, context.Context, *Store, string, Mode, *PlatformEvents) (*Rooms, *httptest.Server, dialMembershipSeat)
 type dialMembershipSeat func(room string, ticket, resume []byte) (*wire.Welcome, func())
 
 func TestPostgresRoomMembershipAcrossHosts(t *testing.T) {
-	checkRoomMembershipAcrossHosts(t, func(t *testing.T, ctx context.Context, store *Store, key string, mode Mode) (*Rooms, *httptest.Server, dialMembershipSeat) {
-		rooms, server, transport := lateRoomTestHost(t, ctx, store, key, mode, "", nil)
+	checkRoomMembershipAcrossHosts(t, func(t *testing.T, ctx context.Context, store *Store, key string, mode Mode, events *PlatformEvents) (*Rooms, *httptest.Server, dialMembershipSeat) {
+		rooms, server, transport := lateRoomTestHost(t, ctx, store, key, mode, "", membershipLifecycleFixture(events))
 		var next netcode.Connection
 		return rooms, server, func(room string, ticket, resume []byte) (*wire.Welcome, func()) {
 			next++
@@ -61,10 +61,30 @@ func TestPostgresRoomMembershipAcrossHosts(t *testing.T) {
 	})
 }
 
+func membershipLifecycleFixture(events *PlatformEvents) func(*API) http.Handler {
+	return func(api *API) http.Handler {
+		api.events, api.rooms.events = events, events
+		return api
+	}
+}
+
 func checkRoomMembershipAcrossHosts(t *testing.T, startWorker openMembershipWorker) {
 	entryStore, workerStore := testPostgresStore(t), testPostgresStore(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 14*time.Second)
 	defer cancel()
+	observations := make(chan PlatformEvent, 20)
+	events, err := NewPlatformEvents(ctx, PlatformEventOptions{Handlers: []PlatformEventHandler{
+		func(_ context.Context, event PlatformEvent) error {
+			if event.Realtime != nil && event.Realtime.Transport == RealtimeRoomMembersSSE {
+				observations <- event
+			}
+			return nil
+		},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { cancel(); events.Wait() }()
 	owner, first := roomTestPlayer(t, ctx, entryStore)
 	peer, second := roomTestPlayer(t, ctx, entryStore)
 	hidden, third := roomTestPlayer(t, ctx, entryStore)
@@ -82,8 +102,8 @@ func checkRoomMembershipAcrossHosts(t *testing.T, startWorker openMembershipWork
 	mode.Options.VisibleActor = func(_, _ netcode.ActorState) bool { return false }
 	mode.HideRoomMember = func(character Character) bool { return character.ID == third.ID }
 	key := rand.Text() + rand.Text()
-	_, entry, _ := lateRoomTestHost(t, ctx, entryStore, key, mode, "", nil)
-	worker, authority, dial := startWorker(t, ctx, workerStore, key, mode)
+	_, entry, _ := lateRoomTestHost(t, ctx, entryStore, key, mode, "", membershipLifecycleFixture(events))
+	worker, authority, dial := startWorker(t, ctx, workerStore, key, mode, events)
 	room, err := worker.create(ctx, owner.ID, CreateRoom{Name: "Private membership fixture", Mode: mode.Key, Unlisted: true}, "", false)
 	if err != nil {
 		t.Fatal(err)
@@ -104,6 +124,8 @@ func checkRoomMembershipAcrossHosts(t *testing.T, startWorker openMembershipWork
 		}
 		return data
 	}
+	ids := make(map[*bufio.Reader]string)
+	var observedEnds []*RealtimeSessionEvent
 	open := func(h *httptest.Server, session Session, character Character) (*bufio.Reader, roomRosterSnapshot) {
 		t.Helper()
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, h.URL+path(character), nil)
@@ -128,6 +150,17 @@ func checkRoomMembershipAcrossHosts(t *testing.T, startWorker openMembershipWork
 			snapshot.Self.Actor == 0 || snapshot.Members == nil {
 			t.Fatalf("invalid snapshot: %+v", snapshot)
 		}
+		observed := waitRealtimeLifecycle(t, ctx, observations)
+		for observed.Realtime.Stage == RealtimeEnded {
+			observedEnds = append(observedEnds, observed.Realtime)
+			observed = waitRealtimeLifecycle(t, ctx, observations)
+		}
+		if observed.AccountID != session.ID || observed.SessionID != session.SessionID || observed.Realtime.Node != worker.node.ID ||
+			observed.Realtime.Room != room.ID || observed.Realtime.Principal != character.ID || observed.Realtime.Actor != snapshot.Self.Actor ||
+			observed.Realtime.Stage != RealtimeStarted || observed.Realtime.Sequence != 1 {
+			t.Fatalf("roster observer did not run exactly on the authority: %+v, %+v", observed, observed.Realtime)
+		}
+		ids[stream] = observed.Realtime.ID
 		return stream, snapshot
 	}
 	assertChanges := func(stream *bufio.Reader, self *roomRosterMember, joins, updates, leaves []roomRosterMember) {
@@ -139,6 +172,7 @@ func checkRoomMembershipAcrossHosts(t *testing.T, startWorker openMembershipWork
 			t.Fatalf("unexpected change: self=%+v joins=%+v updates=%+v leaves=%+v", change.Self, change.Joins, change.Updates, change.Leaves)
 		}
 	}
+	ends := make(map[string]RealtimeEndReason)
 	assertRevoked := func(stream *bufio.Reader, reason string) {
 		t.Helper()
 		var event struct{ Reason string }
@@ -147,6 +181,11 @@ func checkRoomMembershipAcrossHosts(t *testing.T, startWorker openMembershipWork
 			t.Fatalf("expected %s, got %s", reason, event.Reason)
 		}
 		assertPresenceStreamClosed(t, stream)
+		if reason == "session_revoked" {
+			ends[ids[stream]] = RealtimeAuthorizationLost
+		} else {
+			ends[ids[stream]] = RealtimeEndReason(reason)
+		}
 	}
 	request(entry, Session{}, http.MethodGet, path(first), "", 401, nil)
 	request(entry, owner, http.MethodHead, path(first), "", 405, nil)
@@ -258,4 +297,19 @@ func checkRoomMembershipAcrossHosts(t *testing.T, startWorker openMembershipWork
 	}
 	assertRevoked(fenced, "authority_lost")
 	request(entry, owner, http.MethodGet, path(first), "", 404, nil)
+	for len(observedEnds) < len(ids) {
+		observedEnds = append(observedEnds, waitRealtimeLifecycle(t, ctx, observations).Realtime)
+	}
+	for _, rt := range observedEnds {
+		reason, found := ends[rt.ID]
+		if !found || rt.EndReason != reason || rt.Sequence != 2 || rt.Node != worker.node.ID || rt.Stage != RealtimeEnded {
+			t.Fatalf("invalid or duplicate membership close: %+v", rt)
+		}
+		delete(ends, rt.ID)
+	}
+	select {
+	case extra := <-observations:
+		t.Fatalf("failed or forwarded request emitted extra lifecycle event: %+v", extra.Realtime)
+	default:
+	}
 }

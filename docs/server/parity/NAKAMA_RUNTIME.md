@@ -31,74 +31,74 @@
 
 ### 玩家 API 前置与后置钩子
 
-以下入口共同需要可登记的钩子。对每个操作分别验证前置钩子是否可以拒绝或校验修改后的参数，后置钩子获得何种结果，失败和超时是否隔离。以实际启用的功能验收，身份和商店渠道的范围以[玩家入口明细](NAKAMA_PLAYER.md)为准。Astra 的 [Protect 与平台端点][http] 已有认证和错误映射，缺按操作注册通用前后钩子的入口。
+前置钩子可拒绝请求或改写允许的输入。后置钩子只观察成功结果，回调超时或失败时保留原响应与已提交结果。账号、社交、存档、榜单与其他已启用入口使用同一个 Go 注册器。玩家事件保留已有的独立类型化入口。渠道或产品未启用的操作按采用决定登记。[端点、作用域与回归][rest] · [玩家入口明细](NAKAMA_PLAYER.md)
 
 | 上游方法 | 状态 | 验收面 |
 | --- | --- | --- |
-| `RegisterBeforeGetAccount`、`RegisterAfterGetAccount` | 缺失 | `GetAccount` 需要同一操作的前置与后置行为验收。 |
-| `RegisterBeforeUpdateAccount`、`RegisterAfterUpdateAccount` | 缺失 | `UpdateAccount` 需要同一操作的前置与后置行为验收。 |
-| `RegisterBeforeDeleteAccount`、`RegisterAfterDeleteAccount` | 缺失 | `DeleteAccount` 需要同一操作的前置与后置行为验收。 |
-| `RegisterBeforeSessionRefresh`、`RegisterAfterSessionRefresh` | 缺失 | `SessionRefresh` 需要同一操作的前置与后置行为验收。 |
-| `RegisterBeforeSessionLogout`、`RegisterAfterSessionLogout` | 缺失 | `SessionLogout` 需要同一操作的前置与后置行为验收。 |
+| `RegisterBeforeGetAccount`、`RegisterAfterGetAccount` | 已有 | `accounts.get` 使用已认证的账号与会话，回调只读安全的账号资料。[身份回归][rest-identity] |
+| `RegisterBeforeUpdateAccount`、`RegisterAfterUpdateAccount` | 已有 | `accounts.update` 允许改写显示名，仍检查当前资料修订。[账号回归][rest-core] |
+| `RegisterBeforeDeleteAccount`、`RegisterAfterDeleteAccount` | 已有 | `accounts.delete` 保持删除证明和账号边界，后置观察已受理的删除。[覆盖表][rest] |
+| `RegisterBeforeSessionRefresh`、`RegisterAfterSessionRefresh` | 已有 | `sessions.refresh` 仅对已验证的游戏刷新凭据调用，原令牌在签发事务中复核。[认证回归][rest-core] |
+| `RegisterBeforeSessionLogout`、`RegisterAfterSessionLogout` | 已有 | `sessions.logout` 作用于当前已认证会话。[覆盖表][rest] |
 | `RegisterBeforeAuthenticateApple`、`RegisterAfterAuthenticateApple` | 按需 | `AuthenticateApple` 接入对应渠道后，验证该操作的前后置钩子。 |
 | `RegisterBeforeAuthenticateCustom`、`RegisterAfterAuthenticateCustom` | 按需 | `AuthenticateCustom` 接入对应渠道后，验证该操作的前后置钩子。 |
-| `RegisterBeforeAuthenticateDevice`、`RegisterAfterAuthenticateDevice` | 按需 | `AuthenticateDevice` 接入对应渠道后，验证该操作的前后置钩子。 |
-| `RegisterBeforeAuthenticateEmail`、`RegisterAfterAuthenticateEmail` | 缺失 | `AuthenticateEmail` 需要同一操作的前置与后置行为验收。 |
+| `RegisterBeforeAuthenticateDevice`、`RegisterAfterAuthenticateDevice` | 已有 | 可配置的 `sessions.guest` 验证游客密钥并在恢复后观察同一账号。逐设备事后绑定走独立采用决定。[身份回归][rest-identity] |
+| `RegisterBeforeAuthenticateEmail`、`RegisterAfterAuthenticateEmail` | 已有 | `accounts.create` 与 `sessions.login` 分别承载注册和邮箱登录，凭据在原认证流程验证。[认证回归][rest-core] |
 | `RegisterBeforeAuthenticateFacebook`、`RegisterAfterAuthenticateFacebook` | 按需 | `AuthenticateFacebook` 接入对应渠道后，验证该操作的前后置钩子。 |
 | `RegisterBeforeAuthenticateFacebookInstantGame`、`RegisterAfterAuthenticateFacebookInstantGame` | 按需 | `AuthenticateFacebookInstantGame` 接入对应渠道后，验证该操作的前后置钩子。 |
 | `RegisterBeforeAuthenticateGameCenter`、`RegisterAfterAuthenticateGameCenter` | 按需 | `AuthenticateGameCenter` 接入对应渠道后，验证该操作的前后置钩子。 |
 | `RegisterBeforeAuthenticateGoogle`、`RegisterAfterAuthenticateGoogle` | 按需 | `AuthenticateGoogle` 接入对应渠道后，验证该操作的前后置钩子。 |
-| `RegisterBeforeAuthenticate`、`RegisterAfterAuthenticate` | 缺失 | `Authenticate` 需要同一操作的前置与后置行为验收。 |
-| `RegisterBeforeAuthenticateSteam`、`RegisterAfterAuthenticateSteam` | 缺失 | `AuthenticateSteam` 需要同一操作的前置与后置行为验收。 |
-| `RegisterBeforeListChannelMessages`、`RegisterAfterListChannelMessages` | 缺失 | `ListChannelMessages` 需要同一操作的前置与后置行为验收。 |
-| `RegisterBeforeListFriends`、`RegisterAfterListFriends` | 缺失 | `ListFriends` 需要同一操作的前置与后置行为验收。 |
-| `RegisterBeforeListFriendsOfFriends`、`RegisterAfterListFriendsOfFriends` | 缺失 | `ListFriendsOfFriends` 需要同一操作的前置与后置行为验收。 |
-| `RegisterBeforeAddFriends`、`RegisterAfterAddFriends` | 缺失 | `AddFriends` 需要同一操作的前置与后置行为验收。 |
-| `RegisterBeforeDeleteFriends`、`RegisterAfterDeleteFriends` | 缺失 | `DeleteFriends` 需要同一操作的前置与后置行为验收。 |
-| `RegisterBeforeBlockFriends`、`RegisterAfterBlockFriends` | 缺失 | `BlockFriends` 需要同一操作的前置与后置行为验收。 |
+| `RegisterBeforeAuthenticate`、`RegisterAfterAuthenticate` | 已有 | 启用的提供方走 `sessions.platform_login`，签发前不向钩子暴露平台票据。[覆盖表][rest] |
+| `RegisterBeforeAuthenticateSteam`、`RegisterAfterAuthenticateSteam` | 已有 | 启用 Steam 时，使用 `sessions.platform_login`，仍验证渠道凭据原件。[覆盖表][rest] |
+| `RegisterBeforeListChannelMessages`、`RegisterAfterListChannelMessages` | 已有 | `chat.history` 复核频道权限与页游标。[覆盖表][rest] |
+| `RegisterBeforeListFriends`、`RegisterAfterListFriends` | 已有 | `social.friends.list` 和关系目录均可登记，分页保持原权限。[覆盖表][rest] |
+| `RegisterBeforeListFriendsOfFriends`、`RegisterAfterListFriendsOfFriends` | 已有 | `social.friends.suggestions` 的二度好友建议通过既有可见性筛选。[覆盖表][rest] |
+| `RegisterBeforeAddFriends`、`RegisterAfterAddFriends` | 已有 | `social.friends.request` 与 `social.friends.request_batch` 可登记。双方的同意流程仍然生效。[社交回归][rest-core] |
+| `RegisterBeforeDeleteFriends`、`RegisterAfterDeleteFriends` | 已有 | 单项与批次均走 `social.friends.remove` 或 `social.friends.remove_batch`。[覆盖表][rest] |
+| `RegisterBeforeBlockFriends`、`RegisterAfterBlockFriends` | 已有 | 单项与批次均有 `social.blocks.add` 和 `social.blocks.add_batch`。[覆盖表][rest] |
 | `RegisterBeforeImportFacebookFriends`、`RegisterAfterImportFacebookFriends` | 按需 | `ImportFacebookFriends` 接入对应渠道后，验证该操作的前后置钩子。 |
 | `RegisterBeforeImportSteamFriends`、`RegisterAfterImportSteamFriends` | 按需 | `ImportSteamFriends` 接入对应渠道后，验证该操作的前后置钩子。 |
-| `RegisterBeforeCreateGroup`、`RegisterAfterCreateGroup` | 缺失 | `CreateGroup` 需要同一操作的前置与后置行为验收。 |
-| `RegisterBeforeUpdateGroup`、`RegisterAfterUpdateGroup` | 缺失 | `UpdateGroup` 需要同一操作的前置与后置行为验收。 |
-| `RegisterBeforeDeleteGroup`、`RegisterAfterDeleteGroup` | 缺失 | `DeleteGroup` 需要同一操作的前置与后置行为验收。 |
-| `RegisterBeforeJoinGroup`、`RegisterAfterJoinGroup` | 缺失 | `JoinGroup` 需要同一操作的前置与后置行为验收。 |
-| `RegisterBeforeLeaveGroup`、`RegisterAfterLeaveGroup` | 缺失 | `LeaveGroup` 需要同一操作的前置与后置行为验收。 |
-| `RegisterBeforeAddGroupUsers`、`RegisterAfterAddGroupUsers` | 缺失 | `AddGroupUsers` 需要同一操作的前置与后置行为验收。 |
-| `RegisterBeforeBanGroupUsers`、`RegisterAfterBanGroupUsers` | 缺失 | `BanGroupUsers` 需要同一操作的前置与后置行为验收。 |
-| `RegisterBeforeKickGroupUsers`、`RegisterAfterKickGroupUsers` | 缺失 | `KickGroupUsers` 需要同一操作的前置与后置行为验收。 |
-| `RegisterBeforePromoteGroupUsers`、`RegisterAfterPromoteGroupUsers` | 缺失 | `PromoteGroupUsers` 需要同一操作的前置与后置行为验收。 |
-| `RegisterBeforeDemoteGroupUsers`、`RegisterAfterDemoteGroupUsers` | 缺失 | `DemoteGroupUsers` 需要同一操作的前置与后置行为验收。 |
-| `RegisterBeforeListGroupUsers`、`RegisterAfterListGroupUsers` | 缺失 | `ListGroupUsers` 需要同一操作的前置与后置行为验收。 |
-| `RegisterBeforeListUserGroups`、`RegisterAfterListUserGroups` | 缺失 | `ListUserGroups` 需要同一操作的前置与后置行为验收。 |
-| `RegisterBeforeListGroups`、`RegisterAfterListGroups` | 缺失 | `ListGroups` 需要同一操作的前置与后置行为验收。 |
-| `RegisterBeforeDeleteLeaderboardRecord`、`RegisterAfterDeleteLeaderboardRecord` | 缺失 | `DeleteLeaderboardRecord` 需要同一操作的前置与后置行为验收。 |
-| `RegisterBeforeDeleteTournamentRecord`、`RegisterAfterDeleteTournamentRecord` | 缺失 | `DeleteTournamentRecord` 需要同一操作的前置与后置行为验收。 |
-| `RegisterBeforeListLeaderboardRecords`、`RegisterAfterListLeaderboardRecords` | 缺失 | `ListLeaderboardRecords` 需要同一操作的前置与后置行为验收。 |
-| `RegisterBeforeWriteLeaderboardRecord`、`RegisterAfterWriteLeaderboardRecord` | 缺失 | `WriteLeaderboardRecord` 需要同一操作的前置与后置行为验收。 |
-| `RegisterBeforeListLeaderboardRecordsAroundOwner`、`RegisterAfterListLeaderboardRecordsAroundOwner` | 缺失 | `ListLeaderboardRecordsAroundOwner` 需要同一操作的前置与后置行为验收。 |
+| `RegisterBeforeCreateGroup`、`RegisterAfterCreateGroup` | 已有 | `guilds.create` 校验改写后的名称、可见性及申请策略。[公会回归][rest-domains] |
+| `RegisterBeforeUpdateGroup`、`RegisterAfterUpdateGroup` | 已有 | `guilds.update` 维护公会角色权限和资料修订。[公会回归][rest-domains] |
+| `RegisterBeforeDeleteGroup`、`RegisterAfterDeleteGroup` | 已有 | `guilds.delete` 仍由公会当前权限决定。[覆盖表][rest] |
+| `RegisterBeforeJoinGroup`、`RegisterAfterJoinGroup` | 已有 | 公开加入使用 `guilds.join`，封闭加入使用独立申请及审批钩子。[公会回归][rest-domains] |
+| `RegisterBeforeLeaveGroup`、`RegisterAfterLeaveGroup` | 已有 | 通过 `guilds.remove_member` 走原自离与角色权限规则。[覆盖表][rest] |
+| `RegisterBeforeAddGroupUsers`、`RegisterAfterAddGroupUsers` | 已有 | 邀请和申请审批的注册点为 `guilds.invite`、`guilds.applications.review` 与 `guilds.applications.review_batch`。公会规则决定加入路径。[公会回归][rest-domains] |
+| `RegisterBeforeBanGroupUsers`、`RegisterAfterBanGroupUsers` | 已有 | `guilds.ban` 按公会核对管理员角色与目标，允许修改封禁时长。[覆盖表][rest] |
+| `RegisterBeforeKickGroupUsers`、`RegisterAfterKickGroupUsers` | 已有 | `guilds.remove_member` 冻结目标公会和成员，群组权限照常检查。[覆盖表][rest] |
+| `RegisterBeforePromoteGroupUsers`、`RegisterAfterPromoteGroupUsers` | 已有 | `guilds.change_member_role` 可登记，并保留公会角色约束。[公会回归][rest-domains] |
+| `RegisterBeforeDemoteGroupUsers`、`RegisterAfterDemoteGroupUsers` | 已有 | `guilds.change_member_role` 也承载降级。[公会回归][rest-domains] |
+| `RegisterBeforeListGroupUsers`、`RegisterAfterListGroupUsers` | 已有 | `guilds.current` 返回调用者所在公会及其成员。其他公会成员读取按运营权限开放。[覆盖表][rest] |
+| `RegisterBeforeListUserGroups`、`RegisterAfterListUserGroups` | 已有 | `guilds.current` 对应项目的单公会成员关系。[覆盖表][rest] |
+| `RegisterBeforeListGroups`、`RegisterAfterListGroups` | 已有 | `guilds.directory` 筛选玩家可见公会。[覆盖表][rest] |
+| `RegisterBeforeDeleteLeaderboardRecord`、`RegisterAfterDeleteLeaderboardRecord` | 按项目方案 | 由授信服务和运营路由删除指定周期成绩，玩家只读该榜。[榜单协议][board] |
+| `RegisterBeforeDeleteTournamentRecord`、`RegisterAfterDeleteTournamentRecord` | 按项目方案 | 赛事成绩由权威玩法写入和运营校正。玩家入口允许报名与读取。[赛事协议](../TOURNAMENTS.md) |
+| `RegisterBeforeListLeaderboardRecords`、`RegisterAfterListLeaderboardRecords` | 已有 | `leaderboards.list` 与通用 `scoreboards.list` 读取榜单数据。[排名回归][rest-core] |
+| `RegisterBeforeWriteLeaderboardRecord`、`RegisterAfterWriteLeaderboardRecord` | 按项目方案 | 权威玩法和可信 Go 模块用提交接口，玩家会话不能自行上报比分。[榜单协议][board] |
+| `RegisterBeforeListLeaderboardRecordsAroundOwner`、`RegisterAfterListLeaderboardRecordsAroundOwner` | 已有 | `leaderboards.around` 与 `scoreboards.around` 保留请求的角色锚点和周期。[排名回归][rest-core] |
 | `RegisterBeforeLinkApple`、`RegisterAfterLinkApple` | 按需 | `LinkApple` 接入对应渠道后，验证该操作的前后置钩子。 |
 | `RegisterBeforeLinkCustom`、`RegisterAfterLinkCustom` | 按需 | `LinkCustom` 接入对应渠道后，验证该操作的前后置钩子。 |
-| `RegisterBeforeLink`、`RegisterAfterLink` | 缺失 | `Link` 需要同一操作的前置与后置行为验收。 |
-| `RegisterBeforeLinkDevice`、`RegisterAfterLinkDevice` | 按需 | `LinkDevice` 接入对应渠道后，验证该操作的前后置钩子。 |
-| `RegisterBeforeLinkEmail`、`RegisterAfterLinkEmail` | 缺失 | `LinkEmail` 需要同一操作的前置与后置行为验收。 |
+| `RegisterBeforeLink`、`RegisterAfterLink` | 已有 | 已启用的提供方经 `accounts.platform_link` 进入账户绑定流程。[覆盖表][rest] |
+| `RegisterBeforeLinkDevice`、`RegisterAfterLinkDevice` | 按项目方案 | 首次游客账号创建与恢复使用 `sessions.guest`，当前账号模型没有多设备凭据绑定入口。 [身份回归][rest-identity] |
+| `RegisterBeforeLinkEmail`、`RegisterAfterLinkEmail` | 已有 | `accounts.guest_upgrade` 一次事务设置邮箱与密码，并退役游客密钥。[身份回归][rest-identity] |
 | `RegisterBeforeLinkFacebook`、`RegisterAfterLinkFacebook` | 按需 | `LinkFacebook` 接入对应渠道后，验证该操作的前后置钩子。 |
 | `RegisterBeforeLinkFacebookInstantGame`、`RegisterAfterLinkFacebookInstantGame` | 按需 | `LinkFacebookInstantGame` 接入对应渠道后，验证该操作的前后置钩子。 |
 | `RegisterBeforeLinkGameCenter`、`RegisterAfterLinkGameCenter` | 按需 | `LinkGameCenter` 接入对应渠道后，验证该操作的前后置钩子。 |
 | `RegisterBeforeLinkGoogle`、`RegisterAfterLinkGoogle` | 按需 | `LinkGoogle` 接入对应渠道后，验证该操作的前后置钩子。 |
-| `RegisterBeforeLinkSteam`、`RegisterAfterLinkSteam` | 缺失 | `LinkSteam` 需要同一操作的前置与后置行为验收。 |
-| `RegisterBeforeListMatches`、`RegisterAfterListMatches` | 缺失 | `ListMatches` 需要同一操作的前置与后置行为验收。 |
-| `RegisterBeforeGetMatchmakerStats`、`RegisterAfterGetMatchmakerStats` | 缺失 | `GetMatchmakerStats` 需要同一操作的前置与后置行为验收。 |
-| `RegisterBeforeListNotifications`、`RegisterAfterListNotifications` | 缺失 | `ListNotifications` 需要同一操作的前置与后置行为验收。 |
-| `RegisterBeforeDeleteNotifications`、`RegisterAfterDeleteNotifications` | 缺失 | `DeleteNotifications` 需要同一操作的前置与后置行为验收。 |
-| `RegisterBeforeListStorageObjects`、`RegisterAfterListStorageObjects` | 缺失 | `ListStorageObjects` 需要同一操作的前置与后置行为验收。 |
-| `RegisterBeforeReadStorageObjects`、`RegisterAfterReadStorageObjects` | 缺失 | `ReadStorageObjects` 需要同一操作的前置与后置行为验收。 |
-| `RegisterBeforeWriteStorageObjects`、`RegisterAfterWriteStorageObjects` | 缺失 | `WriteStorageObjects` 需要同一操作的前置与后置行为验收。 |
-| `RegisterBeforeDeleteStorageObjects`、`RegisterAfterDeleteStorageObjects` | 缺失 | `DeleteStorageObjects` 需要同一操作的前置与后置行为验收。 |
-| `RegisterBeforeJoinTournament`、`RegisterAfterJoinTournament` | 缺失 | `JoinTournament` 需要同一操作的前置与后置行为验收。 |
-| `RegisterBeforeListTournamentRecords`、`RegisterAfterListTournamentRecords` | 缺失 | `ListTournamentRecords` 需要同一操作的前置与后置行为验收。 |
-| `RegisterBeforeListTournaments`、`RegisterAfterListTournaments` | 缺失 | `ListTournaments` 需要同一操作的前置与后置行为验收。 |
-| `RegisterBeforeWriteTournamentRecord`、`RegisterAfterWriteTournamentRecord` | 缺失 | `WriteTournamentRecord` 需要同一操作的前置与后置行为验收。 |
-| `RegisterBeforeListTournamentRecordsAroundOwner`、`RegisterAfterListTournamentRecordsAroundOwner` | 缺失 | 角色附近的赛事入口已通过双宿主验收。按操作注册前置与后置钩子仍待实现。[赛事协议](../TOURNAMENTS.md#http-和客户端) |
+| `RegisterBeforeLinkSteam`、`RegisterAfterLinkSteam` | 已有 | 已启用 Steam 时使用共用 `accounts.platform_link`。[覆盖表][rest] |
+| `RegisterBeforeListMatches`、`RegisterAfterListMatches` | 已有 | `rooms.list` 钩子保持房间可见范围，允许改写合法筛选。[覆盖表][rest] |
+| `RegisterBeforeGetMatchmakerStats`、`RegisterAfterGetMatchmakerStats` | 已有 | `matchmaking.queues` 可登记并保留匿名队列投影。[覆盖表][rest] |
+| `RegisterBeforeListNotifications`、`RegisterAfterListNotifications` | 已有 | `notifications.list` 只读取当前账号的收件箱。[覆盖表][rest] |
+| `RegisterBeforeDeleteNotifications`、`RegisterAfterDeleteNotifications` | 已有 | `notifications.delete` 可缩减或调整本人收件箱中的待删除项，查询复核收件归属。[覆盖表][rest] |
+| `RegisterBeforeListStorageObjects`、`RegisterAfterListStorageObjects` | 已有 | `storage.list` 固定集合与所有者，保留对象 ACL。[存档回归][rest-core] |
+| `RegisterBeforeReadStorageObjects`、`RegisterAfterReadStorageObjects` | 已有 | `storage.read` 与 `storage.batch_read` 复核每项 ACL。[存档回归][rest-core] |
+| `RegisterBeforeWriteStorageObjects`、`RegisterAfterWriteStorageObjects` | 已有 | `storage.write` 与 `storage.batch_write` 允许改写属性值，保留所有者、键与修订。[存档回归][rest-core] |
+| `RegisterBeforeDeleteStorageObjects`、`RegisterAfterDeleteStorageObjects` | 已有 | `storage.delete` 与 `storage.batch_delete` 保留所有者、键与修订。[存档回归][rest-core] |
+| `RegisterBeforeJoinTournament`、`RegisterAfterJoinTournament` | 已有 | `tournaments.join` 沿用公开报名周期、角色资格及冷却。[覆盖表][rest] |
+| `RegisterBeforeListTournamentRecords`、`RegisterAfterListTournamentRecords` | 已有 | `tournaments.ranks` 读取指定赛事周期。[覆盖表][rest] |
+| `RegisterBeforeListTournaments`、`RegisterAfterListTournaments` | 已有 | `tournaments.directory` 支持目录筛选。[覆盖表][rest] |
+| `RegisterBeforeWriteTournamentRecord`、`RegisterAfterWriteTournamentRecord` | 按项目方案 | 权威玩法和可信 Go 模块控制成绩，玩家入口沿用报名与读取。[赛事协议](../TOURNAMENTS.md) |
+| `RegisterBeforeListTournamentRecordsAroundOwner`、`RegisterAfterListTournamentRecordsAroundOwner` | 已有 | `tournaments.around` 在同一赛期保留角色查询的锚点。[覆盖表][rest] |
 | `RegisterBeforeValidatePurchaseApple`、`RegisterAfterValidatePurchaseApple` | 按需 | `ValidatePurchaseApple` 接入对应渠道后，验证该操作的前后置钩子。 |
 | `RegisterBeforeValidateSubscriptionApple`、`RegisterAfterValidateSubscriptionApple` | 按需 | `ValidateSubscriptionApple` 接入对应渠道后，验证该操作的前后置钩子。 |
 | `RegisterBeforeValidatePurchaseGoogle`、`RegisterAfterValidatePurchaseGoogle` | 按需 | `ValidatePurchaseGoogle` 接入对应渠道后，验证该操作的前后置钩子。 |
@@ -106,22 +106,22 @@
 | `RegisterBeforeValidatePurchaseHuawei`、`RegisterAfterValidatePurchaseHuawei` | 按需 | `ValidatePurchaseHuawei` 接入对应渠道后，验证该操作的前后置钩子。 |
 | `RegisterBeforeValidatePurchaseFacebookInstant`、`RegisterAfterValidatePurchaseFacebookInstant` | 按需 | `ValidatePurchaseFacebookInstant` 接入对应渠道后，验证该操作的前后置钩子。 |
 | `RegisterBeforeValidatePurchaseSamsung`、`RegisterAfterValidatePurchaseSamsung` | 按需 | `ValidatePurchaseSamsung` 接入对应渠道后，验证该操作的前后置钩子。 |
-| `RegisterBeforeValidatePurchase`、`RegisterAfterValidatePurchase` | 缺失 | `ValidatePurchase` 需要同一操作的前置与后置行为验收。 |
-| `RegisterBeforeValidateSubscription`、`RegisterAfterValidateSubscription` | 缺失 | `ValidateSubscription` 需要同一操作的前置与后置行为验收。 |
-| `RegisterBeforeListSubscriptions`、`RegisterAfterListSubscriptions` | 缺失 | `ListSubscriptions` 需要同一操作的前置与后置行为验收。 |
-| `RegisterBeforeGetSubscription`、`RegisterAfterGetSubscription` | 缺失 | `GetSubscription` 需要同一操作的前置与后置行为验收。 |
+| `RegisterBeforeValidatePurchase`、`RegisterAfterValidatePurchase` | 已有 | 启用的购买凭据在 `purchases.redeem` 中由平台适配器验证，可观察验证后的商品和奖励。[覆盖表][rest] |
+| `RegisterBeforeValidateSubscription`、`RegisterAfterValidateSubscription` | 按需 | 采用续订类产品后扩充独立的凭据、权益和退款验证。 [渠道采用决定](NAKAMA_PROVIDERS.md) |
+| `RegisterBeforeListSubscriptions`、`RegisterAfterListSubscriptions` | 按需 | 续订类产品的已购权益列表随渠道和产品选择。 [渠道采用决定](NAKAMA_PROVIDERS.md) |
+| `RegisterBeforeGetSubscription`、`RegisterAfterGetSubscription` | 按需 | 续订类产品的当前权益随渠道和产品选择。 [渠道采用决定](NAKAMA_PROVIDERS.md) |
 | `RegisterBeforeUnlinkApple`、`RegisterAfterUnlinkApple` | 按需 | `UnlinkApple` 接入对应渠道后，验证该操作的前后置钩子。 |
 | `RegisterBeforeUnlinkCustom`、`RegisterAfterUnlinkCustom` | 按需 | `UnlinkCustom` 接入对应渠道后，验证该操作的前后置钩子。 |
-| `RegisterBeforeUnlink`、`RegisterAfterUnlink` | 缺失 | `Unlink` 需要同一操作的前置与后置行为验收。 |
-| `RegisterBeforeUnlinkDevice`、`RegisterAfterUnlinkDevice` | 按需 | `UnlinkDevice` 接入对应渠道后，验证该操作的前后置钩子。 |
-| `RegisterBeforeUnlinkEmail`、`RegisterAfterUnlinkEmail` | 缺失 | `UnlinkEmail` 需要同一操作的前置与后置行为验收。 |
+| `RegisterBeforeUnlink`、`RegisterAfterUnlink` | 已有 | 启用的提供方经 `accounts.platform_unlink` 复核最后登录手段及凭据。[覆盖表][rest] |
+| `RegisterBeforeUnlinkDevice`、`RegisterAfterUnlinkDevice` | 按项目方案 | 游客转正撤下原密钥。当前账号模型使用该事务完成退役。[身份回归][rest-identity] |
+| `RegisterBeforeUnlinkEmail`、`RegisterAfterUnlinkEmail` | 按项目方案 | 邮箱账号保留邮箱登录方式。账号可按已启用的身份提供方规则管理外部绑定。 [覆盖表][rest] |
 | `RegisterBeforeUnlinkFacebook`、`RegisterAfterUnlinkFacebook` | 按需 | `UnlinkFacebook` 接入对应渠道后，验证该操作的前后置钩子。 |
 | `RegisterBeforeUnlinkFacebookInstantGame`、`RegisterAfterUnlinkFacebookInstantGame` | 按需 | `UnlinkFacebookInstantGame` 接入对应渠道后，验证该操作的前后置钩子。 |
 | `RegisterBeforeUnlinkGameCenter`、`RegisterAfterUnlinkGameCenter` | 按需 | `UnlinkGameCenter` 接入对应渠道后，验证该操作的前后置钩子。 |
 | `RegisterBeforeUnlinkGoogle`、`RegisterAfterUnlinkGoogle` | 按需 | `UnlinkGoogle` 接入对应渠道后，验证该操作的前后置钩子。 |
-| `RegisterBeforeUnlinkSteam`、`RegisterAfterUnlinkSteam` | 缺失 | `UnlinkSteam` 需要同一操作的前置与后置行为验收。 |
-| `RegisterBeforeGetUsers`、`RegisterAfterGetUsers` | 缺失 | `GetUsers` 需要同一操作的前置与后置行为验收。 |
-| `RegisterBeforeListParties`、`RegisterAfterListParties` | 缺失 | `ListParties` 需要同一操作的前置与后置行为验收。 |
+| `RegisterBeforeUnlinkSteam`、`RegisterAfterUnlinkSteam` | 已有 | Steam 身份解除走现有 `accounts.platform_unlink`。[覆盖表][rest] |
+| `RegisterBeforeGetUsers`、`RegisterAfterGetUsers` | 已有 | `social.accounts.lookup` 服从账号公开范围和屏蔽规则。[社交回归][rest-core] |
+| `RegisterBeforeListParties`、`RegisterAfterListParties` | 已有 | `parties.directory` 读取允许玩家发现的队伍。[覆盖表][rest] |
 
 ## Match 与 MatchDispatcher
 
@@ -231,3 +231,8 @@
 [guilds]: ../../../server/platform/backend/guilds.go
 [chat]: ../../../server/platform/backend/chat.go
 [party]: ../../../server/platform/backend/parties.go
+[board]: ../LEADERBOARDS.md
+[rest]: ../OPERATIONS.md#现有-rest-入口
+[rest-core]: ../../../server/platform/backend/operations_rest_postgres_test.go
+[rest-domains]: ../../../server/platform/backend/operations_rest_domains_postgres_test.go
+[rest-identity]: ../../../server/platform/backend/operations_rest_identity_postgres_test.go

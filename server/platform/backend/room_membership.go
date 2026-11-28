@@ -183,13 +183,16 @@ func (a *API) writeRoomMembership(w http.ResponseWriter, r *http.Request, room *
 			Reason string `json:"reason"`
 		}{reason})
 	}
+	reason := RealtimeTransportError
 	closed := func() bool {
 		if !a.rooms.LeaseActive() {
 			revoke("authority_lost")
+			reason = RealtimeEndReason(netcode.SeatAuthorityLost)
 			return true
 		}
 		if room.Closed() {
 			revoke("room_closed")
+			reason = RealtimeEndReason(netcode.SeatRoomClosed)
 			return true
 		}
 		return false
@@ -200,14 +203,19 @@ func (a *API) writeRoomMembership(w http.ResponseWriter, r *http.Request, room *
 	if !snapshot(view, self) {
 		return nil
 	}
+	end := a.beginRealtimeHTTP(user, RealtimeSessionEvent{Transport: RealtimeRoomMembersSSE,
+		Room: room.Name(), Epoch: room.Epoch(), Actor: self.Actor, Principal: self.Principal})
+	defer func() { end(reason) }()
 	ping := time.NewTicker(roomMembershipHeartbeat)
 	defer ping.Stop()
 	for {
 		var heartbeat bool
 		select {
 		case <-r.Context().Done():
+			reason = RealtimeDisconnected
 			return nil
 		case <-a.live.done:
+			reason = RealtimeHostShutdown
 			return nil
 		case <-room.Done():
 			closed()
@@ -223,6 +231,7 @@ func (a *API) writeRoomMembership(w http.ResponseWriter, r *http.Request, room *
 		current, found := roomRosterSelf(view.Members, self.Principal)
 		if !found || current.Actor != self.Actor {
 			revoke("left")
+			reason = RealtimeEndReason(netcode.SeatExplicitLeave)
 			return nil
 		}
 		var changes []roomRosterChanges
@@ -240,9 +249,14 @@ func (a *API) writeRoomMembership(w http.ResponseWriter, r *http.Request, room *
 		if errors.Is(err, ErrUnauthorized) || errors.Is(err, ErrForbidden) || err == nil &&
 			(currentUser.SessionID != user.SessionID || currentUser.ID != user.ID) {
 			revoke("session_revoked")
+			reason = RealtimeAuthorizationLost
 			return nil
 		}
-		if err != nil || closed() {
+		if err != nil {
+			reason = realtimeFailureReason(err)
+			return nil
+		}
+		if closed() {
 			return nil
 		}
 		if view.Reset && !snapshot(view, current) {

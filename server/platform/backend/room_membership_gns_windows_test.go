@@ -26,7 +26,7 @@ func TestPostgresRoomMembershipAcrossHostsGNS(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	checkRoomMembershipAcrossHosts(t, func(t *testing.T, ctx context.Context, store *Store, key string, mode Mode) (*Rooms, *httptest.Server, dialMembershipSeat) {
+	checkRoomMembershipAcrossHosts(t, func(t *testing.T, ctx context.Context, store *Store, key string, mode Mode, events *PlatformEvents) (*Rooms, *httptest.Server, dialMembershipSeat) {
 		socket, err := lib.Listen("127.0.0.1:0", 8, true)
 		if err != nil {
 			t.Fatal(err)
@@ -50,7 +50,7 @@ func TestPostgresRoomMembershipAcrossHostsGNS(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = rooms.ReleaseHost(context.Background()) })
-		api, err := NewAPI(store, rooms, APIOptions{Templates: []CharacterTemplate{
+		api, err := NewAPI(store, rooms, APIOptions{Events: events, Templates: []CharacterTemplate{
 			{Key: "fixture", Name: "Fixture", Initial: json.RawMessage("{}")},
 		}})
 		if err != nil {
