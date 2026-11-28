@@ -17,7 +17,7 @@
 | `RegisterMatch` | 已有 | [backend.Mode][rooms] 和 [netcode.World][world] 用 Go 注册编译期玩法。验收至少两模式在宿主内各自使用所属的世界工厂。 |
 | `RegisterTournamentEnd` | 等价 | 赛事结束后，可由受信 Go 回调读取结算结果及最终排名。回调使用稳定操作 ID，处理效果与投递确认可在同一事务提交。双宿主验证失败重试和恢复接手。[赛事结算][tournament] |
 | `RegisterTournamentReset` | 等价 | Astra 为周期赛事创建各自独立的实例。监听新一期开放边界可初始化该场状态，旧实例继续按各自的赛程结算。停机跨过多次边界后，可补发开放和结束回调。[赛事结算][tournament] |
-| `RegisterLeaderboardReset` | 缺失 | [胜场榜][leaderboard] 按指定赛季查询。验收周期边界自动切换、重试不会重复记一次重置。 |
+| `RegisterLeaderboardReset` | 已有 | 独立榜周期切换后提供可重复投递的受信回调。跨宿主验收租约、幂等和恢复。[重置回归](../../../server/platform/backend/leaderboards_resets_postgres_test.go) |
 | `RegisterPurchaseNotificationApple`、`RegisterIAPPurchaseNotification`、`RegisterPurchaseNotificationGoogle` | 按需 | 按商店接入。验收购买事件带原始交易引用，重复通知只交付一次权益，后到的旧状态有明确处理。 |
 | `RegisterSubscriptionNotificationApple`、`RegisterIAPSubscriptionNotification`、`RegisterSubscriptionNotificationGoogle` | 按需 | 订阅生命周期独立于一次性购买。验收续期、过期、退款/撤销以及重复回调产生一致的最终权益。 |
 | `RegisterEvent` | 基线部分，已补 | Go 宿主可注册多个进程内消费者。队列、回调预算、繁忙响应与失败计数经慢回调和异常用例验证。[自定义平台事件](../PLATFORM_EVENTS.md) |
@@ -25,7 +25,7 @@
 | `RegisterStorageIndex` | 部分 | [存储索引][index] 可声明单字段索引。验收多索引注册、查询稳定排序、写入与回填一致性。 |
 | `RegisterStorageIndexFilter` | 已有 | Go 或启动 JSON 可注册按对象值判断索引资格的声明式规则。PostgreSQL 跨宿主执行相同规则，并验证回填、进入退出和事务回滚。依赖外部数据或时间的动态回调需要另外定义重投影触发条件。[索引协议](../BACKEND.md#按对象条件进入存档索引) · [回归](../../../server/platform/backend/storage_index_filters_postgres_test.go) |
 | `RegisterFleetManager`、`RegisterFleetManagerByName` | 缺失 | 节点目录选择已有宿主。验收注册两个供应器，按名称选取，创建回调去重，失败能撤销临时预留。 |
-| `RegisterShutdown` | 部分 | [宿主关服][host] 排空房间并清理服务。验收注册的游戏收尾回调可在明确顺序和限定时长内运行，截止后资源照常关闭。 |
+| `RegisterShutdown` | 已有 | 宿主支持受信关闭前后钩子，回归覆盖顺序、超时、异常隔离和清理。[关服钩子](../BACKEND.md#宿主关闭钩子) |
 | `RegisterHttp` | 已有 | [API.Protect][http] 已在正常入口用于挂带账号认证的自定义路由。 |
 | `RegisterConsoleHttp` | 部分 | [运营路由][operations] 已共享身份与角色处理。验收游戏可登记一条扩展运营路由并沿用权限、错误映射与审计。 |
 
@@ -162,30 +162,30 @@
 | `StreamSend`、`StreamSendRaw` | 等价 | 按收件席位发送文本或二进制，双宿主验证跨宿主投递、可靠补读、最新值、容量及 Redis 回退。[实时流](../REALTIME_STREAMS.md) |
 | `SessionDisconnect`、`SessionLogout` | 部分 | [Logout][auth] 撤销会话，有房间踢人。补按授权会话关闭实时连接并携带原因，明确单会话与账号全部会话的区别。 |
 | `MatchCreate`、`MatchGet`、`MatchList` | 部分 | [Rooms][rooms] 可新建、取房摘要与列房。补运行时调用的名单/可见性语义和匹配标签查询。 |
-| `MatchSignal` | 缺失 | 与上节 `Match.MatchSignal` 共用一个端到端验收。发送方还需确认跨宿主错误和超时。 |
+| `MatchSignal` | 已有 | 与 `Match.MatchSignal` 共用跨宿主应答及其错误、超时、房间关闭和回放验收。[信号回归](../../../server/platform/backend/room_signal_postgres_test.go) |
 | `NotificationSend`、`NotificationsSend`、`NotificationSendAll` | 部分 | [通知表和订阅][notification] 已覆盖个人持久投递。分别验单发、数组批发、全服分段投递，以及只在在线时显示的临时通知。 |
 | `NotificationsList`、`NotificationsGetId` | 部分 | 有本人分页读取和已读状态。补运营或受信代码按明确 ID 批查，验证接收者隔离。 |
 | `NotificationsUpdate`、`NotificationsDelete`、`NotificationsDeleteId` | 部分 | [收件箱][notification] 有已读。补内容变更和删除，区分接收者请求与运营请求，一次传多个 ID 的失败语义单验。 |
 | `WalletUpdate`、`WalletsUpdate` | 已有 | 单个或多个角色的具名币种增量由受信的 `Store.MultiUpdate` 原子提交。真实 PostgreSQL 验证跨币种整批回滚、并发余额争用、幂等回执和强制流水。[钱包协议](../DATA.md#钱包与资产流水) |
 | `WalletLedgerUpdate`、`WalletLedgerList` | 部分 | 有可追溯资产流水及运营分页。验收原交易金额保持稳定、可受控补充说明、多游标页稳定。 |
-| `StorageList`、`StorageRead` | 部分 | [存储服务][storage] 单对象按键读取、按集合分页。补批读、逐对象授权及系统对象独立可见性。 |
-| `StorageWrite`、`StorageDelete` | 部分 | 有单对象 CAS 写和删。两个动作各自验原子批处理、重复键与最后一项冲突时是否整批回滚。 |
-| `StorageWriteRetry` | 缺失 | 验收 CAS 失败后重新读取最新值、重新执行更新函数并受限重试，业务错误直接返回。 |
+| `StorageList`、`StorageRead` | 已有 | 支持集合分页、按对象权限读取、批量及服务端系统所有者访问。[存档协议](../DATA.md) |
+| `StorageWrite`、`StorageDelete` | 已有 | 批次原子写删、按修订条件执行和同事务更新索引。跨拥有者导入另见运营入口。[批量回归](../../../server/platform/backend/storage_batch_postgres_test.go) |
+| `StorageWriteRetry` | 已有 | 受信 Go 可以重算有版本冲突的读写批次。验证只读依赖、预算和业务拒绝。[重试回归](../../../server/platform/backend/storage_retry_postgres_test.go) |
 | `StorageIndexList` | 部分 | [索引][index] 支持单字段等值或范围。补多条件表达式、结果排序、稳定分页和 ACL。 |
 | `MultiUpdate` | 已有 | 账号显示名、存档对象写删与索引、具名钱包及流水可一起提交。真实 PostgreSQL 验证最后一项失败回滚及并发重试。受信 Go 调用方负责目标授权。[行为回归](../../../server/platform/backend/multi_update_postgres_test.go) |
 | `LeaderboardCreate`、`LeaderboardDelete` | 部分 | [胜场榜][leaderboard] 有赛季配置。补独立建榜与删榜、周期和评分方向声明，历史留存与删除权限各自验收。 |
 | `LeaderboardList`、`LeaderboardsGetId` | 部分 | 有当前项目的模式/赛季入口。补目录分页与按指定榜单 ID 批查。 |
-| `LeaderboardRanksDisable` | 缺失 | 按榜关闭名次缓存并释放资源，重复关闭无副作用，关闭后分数仍正常保存。 |
+| `LeaderboardRanksDisable` | 架构选择 | Astra 在 PostgreSQL 读取权威成绩的绝对名次，没有须按榜停用的独立排名缓存。 |
 | `LeaderboardRecordsList`、`LeaderboardRecordsListCursorFromRank`、`LeaderboardRecordsHaystack` | 部分 | 有胜场排序分页。分别补指定名次起点的游标、本人附近排名、同分稳定排序。 |
 | `LeaderboardRecordWrite` | 部分 | [平台结算][economy] 按玩法选择记录胜场。补独立评分入口、同分附加分数、每榜指定覆盖/最大/最小/累加。 |
-| `LeaderboardRecordDelete` | 缺失 | 验收权限和所属赛季，删除一条结果后其他玩家看到正确的名次。 |
+| `LeaderboardRecordDelete` | 已有 | 受信 Go 和运营可移除指定榜单窗口的成绩，剩余成绩重新排名。[分数榜](../LEADERBOARDS.md) |
 | `PurchaseValidate`、`PurchaseValidateApple`、`PurchaseValidateGoogle`、`PurchaseValidateHuawei`、`PurchaseValidateFacebookInstant`、`PurchaseValidateSamsung` | 部分 | [Steam 渠道][platforms] 可验证和幂等交付一次性订单。其他提供方根据发行选择逐个验同一订单重发与异常状态。 |
 | `PurchasesList`、`PurchaseGetByTransactionId` | 部分 | 有商店订单唯一键与流水。补业务侧交易查单、运营分页对账、渠道和用户边界。 |
 | `SubscriptionValidate`、`SubscriptionValidateApple`、`SubscriptionValidateGoogle`、`SubscriptionsList`、`SubscriptionGetByProductId` | 按需 | 订阅验证、续期/退款、按商品读取权益与历史分页独立验收。 |
 | `TournamentCreate`、`TournamentDelete`、`TournamentJoin` | 部分 | [赛事][tournament] 有固定时间窗口创建与报名。补取消/删除及报名上限，取消时验证已发奖励与保留记录。 |
-| `TournamentAddAttempt` | 缺失 | 验收按玩家、赛事周期管理参与/提交配额，重复请求与边界并发只扣一次。 |
+| `TournamentAddAttempt` | 已有 | 受信 Go 与运营按赛事和角色补发尝试次数，回归覆盖时间边界、幂等和配额。[赛事尝试](../TOURNAMENTS.md) |
 | `TournamentsGetId`、`TournamentList` | 部分 | 可读当前赛程列表。补按明确 ID 查多个事件并定义已结束和不可见事件的边界。 |
-| `TournamentRanksDisable` | 缺失 | 按赛事关闭名次缓存，验收对应资源释放、重复关闭无副作用。 |
+| `TournamentRanksDisable` | 架构选择 | 赛事名次读取 PostgreSQL 公开成绩，没有须按期停用的独立排名缓存。 |
 | `TournamentRecordsList`、`TournamentRecordsHaystack` | 部分 | 有胜场计分和冠军结算。验收完整成绩分页与指定玩家附近位次。 |
 | `TournamentRecordWrite`、`TournamentRecordDelete` | 部分 | 权威奖励可计胜场。补通用成绩录入及按权限单条删除，检查截止/关账与积分修订的顺序。 |
 | `GroupsGetId`、`GroupCreate`、`GroupUpdate`、`GroupDelete` | 部分 | [公会][guilds] 有创建、查询与解散。补资料/容量维护及批量按 ID 查询，权限和审计分开验收。 |

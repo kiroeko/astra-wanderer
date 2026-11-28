@@ -84,7 +84,7 @@
 | --- | --- | --- |
 | `GetStorage` | 已有 | 独立运营读权限按集合、拥有者和键精确读取私有对象和策略。网页以原始文本保留大整数和小数。[运营存档](../DATA.md#运营存档管理) · [上游存储][console-storage] |
 | `ListStorage` | 已有 | 跨拥有者按集合、键或账号筛选，返回元数据和绑定筛选的游标。双宿主以相同筛选续页，并拒绝把游标用在不同筛选上。[运营验收](../../../server/scripts/postgres_operator_storage.py) · [上游存储][console-storage] |
-| `ListStorageCollections` | 已有 | 运营台展示可用集合和玩家权限，读取宿主启用的集合目录。[运营存档](../DATA.md#运营存档管理) · [上游存储][console-storage] |
+| `ListStorageCollections` | 已有 | 运营台展示账号有权管理的已注册集合及玩家权限和运营动作能力。[运营存档](../DATA.md#运营存档管理) · [上游存储][console-storage] |
 | `ListStorageIndexes` | 已有 | 集合目录随附已提交索引的名称、JSON 路径及值类型。回归验证一台宿主注册和回填后，另一台可发现并查询。[Astra 索引][indexes] · [上游存储][console-storage] |
 | `QueryStorageIndex` | 已有 | 使用已登记的类型化投影跨账号查精确值或数值区间。结果按账号和键排序分页，详情按需读取。上游索引查询语法根据实际多字段查询需求另行登记。[运营存档](../DATA.md#运营存档管理) · [上游存储][console-storage] |
 | `WriteStorageObject` | 已有 | 具有写权限的运营账号按修订创建或更新对象和读写策略，变更和索引、审计、收据一起提交。双宿主验证旧修订拒绝和幂等结果。[运营验收](../../../server/scripts/postgres_operator_storage.py) · [上游存储][console-storage] |
@@ -95,7 +95,7 @@
 | `ListLeaderboards` | 部分 | 独立榜和赛事实例各自有运营分页目录。模式赛季有独立入口，跨三类的一体筛选待核。[独立榜运营](../LEADERBOARDS.md#运营管理) · [赛事榜运营](../TOURNAMENTS.md#运营排行管理) · [上游榜单][console-rank] |
 | `DeleteLeaderboard` | 已有 | 管理员可按独立榜的实例 ID 下架，关联成绩、玩法收据和未来回调随实例删除。跨宿主重试不会删除同名新榜。[独立榜运营](../LEADERBOARDS.md#运营管理) · [上游榜单][console-rank] |
 | `DeleteLeaderboardRecord` | 已有 | 当前成绩可移出独立榜或按赛事资格处理。指定关闭窗或已结算赛事可隐藏公开成绩并重新排名，同时保留原始结算与奖励证据。[独立榜运营](../LEADERBOARDS.md#运营管理) · [赛事榜运营](../TOURNAMENTS.md#运营排行管理) · [上游榜单][console-rank] |
-| `GetWalletLedger` | 部分 | 运营可分页读角色资产流水，或在同一快照核对账号下全部角色余额。跨角色的流水分页与通用钱包币种仍单列。[角色资产对账](../BACKEND.md#角色资产对账) · [上游账号][accounts] |
+| `GetWalletLedger` | 已有 | 运营可分页查单角色或按账号和日期合并多个角色的流水，支持具名钱包币种及精确的流水 ID。[角色资产对账](../BACKEND.md#角色资产对账) · [上游账号][accounts] |
 | `DeleteWalletLedger` | 按需 | Astra 用原始流水作为对账凭据。修正余额由管理员核对后执行，并审计实际改动。流水删除取决于部署的留存策略。[角色资产对账](../BACKEND.md#角色资产对账) · [上游账号][accounts] |
 | `GetPurchase` | 已有 | 运营用渠道和交易号精确查看已发货收据、精确金额及仍存在的流水。验证停用渠道和注销后的保留行为。退款和支付中状态按实际渠道接入。[Astra 查单](../BACKEND.md#运营渠道订单) · [上游购买][purchase] |
 | `ListPurchases` | 已有 | `purchases.read` 可筛选渠道、账号、订单号和发货记录时间。双宿主和 Chromium 核对同一时间的翻页、金额保真和权限隔离。[Astra 查单](../BACKEND.md#运营渠道订单) · [回归](../../../server/platform/backend/operator_purchases_postgres_test.go) |
@@ -106,18 +106,18 @@
 
 | Console RPC | 状态 | Astra 现状及验收 |
 | --- | --- | --- |
-| `GetConfig` | 部分 | `check-config` 可查看已校验的配置摘要，运营另可读运行时设置。缺按运行实例查脱敏启动配置、生效选项与警告。[Astra 配置校验][check-config] · [上游配置][configrpc] |
+| `GetConfig` | 已有 | `check-config` 和按宿主读取的脱敏配置报告提供已生效的启动选项。运行时配置有独立目录。[宿主配置](../HOST_CONFIGURATION.md) · [上游配置][configrpc] |
 | `GetSetting` | 部分 | 运营从运行时设置目录可读当前注册项的值。缺按名字独立获取与明确返回不存在语义。上游此处是运营设置能力，与启动配置分别维护。[Astra 运行时设置][settings] · [上游设置][console-settings] |
 | `ListSettings` | 部分 | `GET /v1/admin/runtime-settings` 返回注册项、范围、生效条件、默认值和修订。上游允许按名字筛选，按所需键批读可独立验收。[Astra 运行时设置][settings] · [上游设置][console-settings] |
 | `UpdateSetting` | 已有 | `PUT /v1/admin/runtime-settings/{key}` 校验注册键及边界，写入审计和修订。当前开放两个匹配设置，按各设置生效条件验收。[Astra 运行时设置][settings] |
 | `GetStatus` | 部分 | 运营可列节点并分别查房间、在线人数和局内指标。上游开源宿主返回当前节点的请求率、流量、连接、Presence 和队伍等状态，Astra 仪表盘缺这些维度。分别验收宿主不可达、未就绪和指标无样本。[Astra 运营路由][admin] · [上游状态][status] · [上游本地状态][local-status] |
-| `ListMatches` | 部分 | 运营仪表盘按宿主列房间、成员与指标。缺运营按匹配 ID 精确查看、按人数或标签表达式筛选，并按权限展示未公开房间。[Astra 运营路由][admin] · [上游匹配][matches] |
-| `GetMatchState` | 部分 | 已有成员与指标、离线回放。缺在线读取指定房当前 tick 的诊断状态，由玩法选择可展示字段。验收并发查询有时限且不阻塞模拟。[Astra 运营路由][admin] · [上游匹配][matches] |
+| `ListMatches` | 已有 | 跨宿主分页查询公开、私密和子房，按 ID、宿主、标签和人数筛选。万房只查询一次目录，单房详情按需联系权威宿主。[运营房间](../ROOM_INSPECTION.md#跨宿主房间目录) · [上游匹配][matches] |
+| `GetMatchState` | 已有 | 对获准查看的单房按 epoch 读取玩法登记的诊断状态，投影在模拟循环外执行并限大小、层数和字段数。[运营房间](../ROOM_INSPECTION.md#展开状态) · [上游匹配][matches] |
 | `ListAuditLogs` | 已有 | React 审计页和 `GET /v1/admin/audit` 支持按操作者、动作、目标和时间组合筛选，以十进制审计 ID 稳定翻页。[Astra 审计](../BACKEND.md#运营审计) · [上游审计][audit] |
 | `ListAuditLogsUsers` | 已有 | `audit.read` 允许按显示名或 ID 查有审计历史的操作者。跨宿主核对更名、撤出运营角色、删除账号及游标绑定。网页可选择操作者后筛选。[Astra 审计](../BACKEND.md#运营审计) · [跨宿主回归](../../../server/platform/backend/operator_audit_postgres_test.go) |
 | `ListApiEndpoints` | 已有 | 权限过滤的目录和 OpenAPI 来自运行中的操作注册，网页按调用权限展示输入契约。[运营接口操作](../OPERATIONS.md#运营台) · [上游 API 浏览器][explorer] |
 | `CallApiEndpoint` | 等价 | 运营执行明确允许的只读操作，按领域权限和玩家范围重新授权，记录实际调用人、目标和结果审计。[运营接口操作](../OPERATIONS.md#运营台) |
-| `CallRpcEndpoint` | 缺失 | 缺具名扩展 RPC 的交互式调用。应依赖同一套扩展登记和授权机制，覆盖超时和找不到方法。[上游 API 浏览器][explorer] |
+| `CallRpcEndpoint` | 等价 | 同一操作登记表支持具名只读调用。网页验证了玩家目标、领域权限和审计，双宿主验证超时和未知操作。[运营接口操作](../OPERATIONS.md#运营台) · [上游 API 浏览器][explorer] |
 | `GetRuntime` | 部分 | Astra 仪表盘可看已注册玩法，缺按宿主读扩展、RPC 和渠道适配的运行清单。可直接展示在用的 Go 扩展及版本。[Astra 运营路由][admin] · [上游运行时][runtime] |
 | `RegisteredExtensions` | 按需 | 上游通过已注册运营路由识别 Hiro 系统。采用外部系统时再登记具体系统，通用扩展发现与 `GetRuntime` 有共用基础。[上游扩展][extensions] |
 | `SatoriListTemplates` | 按需 | 外部 Satori 消息模板目录。Astra 的内部通知与运营配置已有，启用该产品或有独立模板管理需求后验收。[上游 Satori][satori] |

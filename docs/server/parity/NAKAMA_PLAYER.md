@@ -54,7 +54,7 @@
 | `AddFriends` | 已有 | [好友批量申请](../SOCIAL.md#玩家接口)可在同一事务发送一批。接受入站申请使用独立操作。 | 双宿主验收屏蔽、重复 ID、容量冲突和通知去重。 |
 | `DeleteFriends` | 已有 | [好友批量解除](../SOCIAL.md#玩家接口)移除双向好友关系、申请和关注。解除屏蔽使用单独操作。 | 验证重试、事务回滚和旧私聊失权。 |
 | `BlockFriends` | 已有 | [批量屏蔽](../SOCIAL.md#玩家接口)设置单向屏蔽，并清理双向好友和申请。 | 验证批量上限、双向关注撤销、屏蔽方向和私聊失权。 |
-| `ListFriends` | 部分 | [好友关系分页](../SOCIAL.md#玩家接口)分别查询好友、收到或发出的申请和本人屏蔽名单，返回关系时间及适用的申请 ID。 | 已验收 146 条入站申请跨页。自定义关系元数据由 Nakama 扩展写入，另随扩展能力登记。 |
+| `ListFriends` | 已有 | [好友关系分页](../SOCIAL.md#玩家接口)按关系查询好友、申请和本人屏蔽名单，含私有关系元数据。 | 双宿主验收超过 100 条入站申请续页、关系可见性及双方私有值隔离。 |
 | `ListFriendsOfFriends` | 已有 | [二度好友推荐](../SOCIAL.md#玩家接口)按账号去重，排除本人、好友、互有申请或屏蔽和封禁账号。 | 双宿主验收稳定续页，推荐仅提供账号 ID 和昵称。 |
 | `ImportFacebookFriends` | 按需 | [好友关系层][social]可供导入程序使用。 | 发行需要时核对渠道授权、重复导入与屏蔽优先。 |
 | `ImportSteamFriends` | 按需 | [Steam 身份][steam]和 [好友关系层][social]已接通各自流程。 | 核对获授权的好友映射、未绑定好友以及重复导入。 |
@@ -71,9 +71,9 @@
 | `PromoteGroupUsers` | 部分 | [公会成员更新][guilds]可由会长提升一名成员为干部。 | 批量、分级提升及所有权转移单独验收。 |
 | `DemoteGroupUsers` | 部分 | [公会成员更新][guilds]可由会长将干部降为成员。 | 批量降级及最后管理员保护单独验收。 |
 | `UpdateGroup` | 已有 | 会长及干部可修改名称、简介、语言、头像和加入规则，使用字符串 `revision`。 | 双宿主验证编辑权限、陈旧修订、申请与开放加入、生效后的目录和运营私有字段保留。[公会协议](../GUILDS.md#玩家入口) · [回归](../../../server/platform/backend/guild_directory_postgres_test.go) |
-| `ListChannelMessages` | 部分 | [聊天历史][chat]支持最近 50 条及 `after` 补读。 | 双向游标、上一页和下一页、按频道绑定恢复游标。[上游历史][up-chat] |
+| `ListChannelMessages` | 已有 | [聊天历史][chat]可向早期翻页及按已有进度补读，游标绑定所选频道。 | 验证跨授权频道混用游标和权限撤销。[上游历史][up-chat] |
 | `ListNotifications` | 已有 | [通知列表][social]可按 `after` 追加读取，支持未读筛选和标已读。 | 断线后按上次序号补读。 |
-| `DeleteNotifications` | 缺失 | [通知入口][social]只支持标已读。 | 支持收件人删除指定通知，测试跨账号拒绝、重复删除和查询一致性。 |
+| `DeleteNotifications` | 已有 | [通知入口][social]支持删除本人的指定通知。 | 验证账号隔离、重复删除和已读查询。 |
 
 ### 房间、匹配、存储和扩展
 
@@ -81,12 +81,12 @@
 | --- | --- | --- | --- |
 | `ListMatches` | 部分 | [GET /v1/rooms][rooms]采用[房间目录筛选][room-search]按模式、空位、标签等值和排序查询。 | 复杂标签表达式及运行中更新标签需各自验收。跨宿主旧标签消失，新标签可查。[上游标签更新][up-label] |
 | `GetMatchmakerStats` | 部分 | 玩家可查各模式的匿名队列规模和最久等待，运营可查按处理节点的近期匹配等待与取消分布。双宿主验证可见范围。 | 上游玩家接口还会给出最近完成时间样本。Astra 将完成统计用于运营队列诊断。[队列报告](../MATCHMAKING.md#队列监控) |
-| `ListParties` | 部分 | [GET /v1/parties/current][parties]返回本人队伍。 | 可发现队伍的标签、人数过滤及分页，邀请制队伍仍由策略控制可见性。 |
+| `ListParties` | 已有 | [队伍目录](../PARTIES.md)支持带标签及人数条件的分页。 | 跨宿主验收可见性、邀请和加入审批。 |
 | `Healthcheck` | 已有 | [GET /healthz 与 GET /readyz][health] 分别表示进程可响应与可接纳业务。 | 排空或数据库不通时 readiness 降级。 |
-| `ListStorageObjects` | 部分 | [GET /v1/storage/{collection}][storage]按已注册集合、授权所有者和键游标分页。 | 按对象访问权限过滤，并覆盖服务端全局对象列表。 |
-| `ReadStorageObjects` | 部分 | [GET /v1/storage/{collection}/{key}][storage]读一个对象。 | 多集合、多所有者的授权批读，明确缺失项和无权项表示。 |
-| `WriteStorageObjects` | 部分 | [PUT 单对象][storage]有修订检查，事务同时更新查询索引。 | 批写原子回滚，测试批内重复键、新增与更新混合及一项版本冲突。 |
-| `DeleteStorageObjects` | 部分 | [DELETE 单对象][storage]按所有者及修订号删除。 | 批内最后一项权限或修订失败时，所有已尝试删除的对象与索引都保留。 |
+| `ListStorageObjects` | 已有 | [GET /v1/storage/{collection}][storage]按集合、授权所有者和键续页。 | 玩家按对象权限过滤，系统对象使用可信 Go 和运营入口。 |
+| `ReadStorageObjects` | 已有 | [存档批处理](../DATA.md)可按多个集合和对象引用读取。 | 验收按对象授权、重复键去重和缺失项。 |
+| `WriteStorageObjects` | 已有 | [存档批处理](../DATA.md)以修订为条件，批写与索引原子提交。 | 验收重复键、新增与更新混合及末项冲突回滚。 |
+| `DeleteStorageObjects` | 已有 | [存档批处理](../DATA.md)按所有者和修订批量删除。 | 任一权限或修订错误回滚整批数据和索引。 |
 | `Event` | 基线缺失，已补 | 已认证玩家通过 `POST /v1/events` 上报带属性的通用事件，SDK 提供 `SubmitEventAsync`。 | 两账号分别到达已注册的 Go 消费端，前置拒绝与队列繁忙各有独立的返回值。[自定义平台事件](../PLATFORM_EVENTS.md) |
 | `RpcFunc` | 已有 | [具名 HTTP RPC](../OPERATIONS.md)和 C# SDK 按名调用有权限的业务函数。 | 验证真实两种玩法、输入契约、超时及调用结果。非房间实时 RPC 另见 `rpc`。 |
 
@@ -130,8 +130,8 @@
 | `channel_message` | 部分 | 推送 | [SSE][live]提示聊天变更，客户端通过[消息历史][chat]取数据。缺完整内容推送、临时消息以及事件顺序约定。 |
 | `channel_message_ack` | 从属 | 响应 | [HTTP 发送响应][social]返回已保存消息。随发送、编辑、撤回验收稳定消息 ID 和重试去重。 |
 | `channel_message_send` | 部分 | 请求 | [POST /v1/chat/{scope}/{channel}][social]发送持久消息并去重。缺临时消息的保留政策。 |
-| `channel_message_update` | 缺失 | 请求 | [聊天][social]有发送和历史。作者编辑同一消息时需验证归属、更新时间及对原授权观察者的通知。 |
-| `channel_message_remove` | 部分 | 请求 | [运营路由][operators]可删消息。缺作者撤回及对原授权观察者的删除信号。 |
+| `channel_message_update` | 已有 | 请求 | [聊天][social]支持作者编辑，验证归属、编辑时间和授权频道变更提示。 |
+| `channel_message_remove` | 已有 | 请求 | [聊天][social]支持作者撤回，运营审核使用独立权限。 |
 | `channel_presence_event` | 等价 | 推送 | 向有资格的参与者发送可见成员的加入和离开。真实 PostgreSQL 验证五类频道的授权边界，房间通过 GNS 连接验收。[名单事件](../SOCIAL.md#聊天频道成员流) |
 | `error` | 从属 | 响应或推送 | [UDP Failure、ActionResult][wire]及 [HTTP 错误映射][http-ext]表达固定协议失败。通用业务调用错误随 `rpc` 对照。 |
 | `match` | 从属 | 响应 | [HTTP RoomView 和 UDP Welcome][rooms]分别提供目录信息及权威基线。随 `match_create` 和 `match_join` 验收初始可见状态。 |
@@ -153,10 +153,10 @@
 | `notifications` | 部分 | 推送 | [持久收件箱][social]配合 [SSE 变更][live]。缺通用在线临时通知、批量发件和整组推送载荷。 |
 | `rpc` | 部分 | 双向 | [具名 HTTP RPC](../OPERATIONS.md)可调用服务操作，[UDP 动作回执][wire]覆盖房间权威动作。GNS 通用具名调用的并发关联与超时待单独核对。 |
 | `status` | 从属 | 响应 | 随 `status_follow` 验收首次订阅的人及会话状态快照。[当前好友列表][social-profile]可读取基础在线。 |
-| `status_follow` | 缺失 | 请求 | [好友查询][social-profile]能轮询基础在线。缺随账号/状态集合建立的明确订阅和初始快照。 |
+| `status_follow` | 等价 | 请求 | 以游戏会话对当前好友建立订阅并取得初始快照。跨宿主校验屏蔽和会话隔离。[状态订阅](../BACKEND.md#好友在线状态订阅) |
 | `status_presence_event` | 从属 | 推送 | 随 `status_follow` 验收获授权的增量、掉线清理及被屏蔽者即时停止接收。 |
-| `status_unfollow` | 缺失 | 请求 | [SSE][live]按连接撤订固定主题。缺按用户取消状态订阅并停止后续推送。 |
-| `status_update` | 部分 | 请求 | [POST /v1/presence][parties]更新基础在线时间。缺具名可见状态文本及订阅者通知。 |
+| `status_unfollow` | 等价 | 请求 | 可从当前会话的关注集合撤掉指定账号，后续增量移除该账号。[状态订阅](../BACKEND.md#好友在线状态订阅) |
+| `status_update` | 等价 | 请求 | 游戏会话可发布状态文本，获准订阅者接收合并的在线状态变化。[状态订阅](../BACKEND.md#好友在线状态订阅) |
 | `stream_data` | 等价 | 推送 | [通用实时流](../REALTIME_STREAMS.md)支持广播或定向发送文本与二进制，分别提供短期可靠补读和最新值合并。 |
 | `stream_presence_event` | 等价 | 推送 | [通用实时流](../REALTIME_STREAMS.md)以游戏会话维护名册快照，支持隐藏订户、明确离开、租约及同会话接管。 |
 | `ping` | 已有 | 请求 | [UDP Ping 与 Pong][wire]由客户端探测并估算时钟。GNS 和 SSE 也保活。 |
@@ -167,23 +167,23 @@
 | Nakama 字段 | 状态 | 方向 | Astra 当前入口与验收 |
 | --- | --- | --- | --- |
 | `party` | 从属 | 响应 | [创建或读当前队伍][parties]返回成员及队长，随创建/加入验收初始视图。 |
-| `party_create` | 部分 | 请求 | [POST /v1/parties][parties] 按人数上限创建邀请制队伍。缺创建时设置开放性、标签、目录可见性。 |
-| `party_join` | 部分 | 请求 | [接受邀请][parties]后加入。缺开放队直接加入，以及未获邀请的玩家主动递交请求。 |
+| `party_create` | 已有 | 请求 | [队伍协议](../PARTIES.md)支持容量、开放方式、标签和目录可见性。 |
+| `party_join` | 已有 | 请求 | [队伍协议](../PARTIES.md)支持直接加入开放队、接受邀请和加入申请。 |
 | `party_leave` | 已有 | 请求 | [DELETE /v1/parties/{party}/members/me][parties]离队，并在队长离开时继任。 |
-| `party_promote` | 缺失 | 请求 | [离队后的自动继任][party-store]已有。缺现任队长授权的主动转移。 |
+| `party_promote` | 已有 | 请求 | [队伍协议](../PARTIES.md)允许现任队长主动转移队长。 |
 | `party_leader` | 从属 | 推送 | [队伍快照][parties]可查队长。随自动继任和主动转移的授权事件验收。 |
-| `party_accept` | 部分 | 请求 | [邀请被接受][parties]已存在。缺队长接受成员主动提出的加入申请。 |
-| `party_remove` | 缺失 | 请求 | [成员可自退、受邀者可拒绝][parties]。缺队长移除指定成员或拒绝其加入申请。 |
-| `party_close` | 缺失 | 请求 | [队伍存储][party-store]在最后一人离开后关闭。缺队长显式结束、批量清席和使旧邀请失效。 |
-| `party_join_request_list` | 缺失 | 请求 | [GET /v1/party-invites][parties]列收到的邀请。缺队长查看待批的加入请求列表。 |
+| `party_accept` | 已有 | 请求 | 队长可批准主动提交的加入申请。[队伍协议](../PARTIES.md) |
+| `party_remove` | 已有 | 请求 | 队长可移除指定成员或拒绝其待处理申请。[队伍协议](../PARTIES.md) |
+| `party_close` | 已有 | 请求 | 队长可结束队伍，清理成员、匹配资格和旧邀请。[队伍协议](../PARTIES.md) |
+| `party_join_request_list` | 已有 | 请求 | 队长可查询该队的待批准申请。[队伍协议](../PARTIES.md) |
 | `party_join_request` | 从属 | 响应或推送 | 随 `party_join` 和 `party_join_request_list` 验收待批列表、定向通知和拒绝后的清除。 |
 | `party_matchmaker_add` | 部分 | 请求 | [匹配提交][parties]支持队伍 ID，由队长发起并携所有就绪角色。沿用 `matchmaker_add` 差距，另验队伍变更取消策略。 |
 | `party_matchmaker_remove` | 部分 | 请求 | [匹配取消][parties]由队长对当前票据发起。按票取消及队员获知变更随通用匹配验收。 |
 | `party_matchmaker_ticket` | 从属 | 响应或推送 | [匹配状态读取与 SSE][parties]、[实时提示][live]支持各成员读取当前情况。随队伍提交验收结果交付。 |
-| `party_data` | 缺失 | 推送 | [队伍聊天][social]有独立文本与历史。缺队内可带业务类型和载荷的实时数据路由。 |
-| `party_data_send` | 缺失 | 请求 | [队伍聊天][social]是文本发送入口。通用队伍数据需验发送者成员资格和退出后的隔离。 |
-| `party_presence_event` | 缺失 | 推送 | [队伍查询][parties]返回成员快照，现有 [SSE][live]无队伍成员主题。 |
-| `party_update` | 缺失 | 请求 | [队伍 HTTP][parties]支持就绪和角色变更。缺队长调整标签、开放政策、目录更新。 |
+| `party_data` | 等价 | 推送 | [队伍实时数据](../PARTIES.md)提供获授权的类型和载荷推送。 |
+| `party_data_send` | 等价 | 请求 | [队伍实时数据](../PARTIES.md)校验实际成员和队伍归属，退出后失去权限。 |
+| `party_presence_event` | 等价 | 推送 | [队伍实时数据](../PARTIES.md)支持带初始视图的队伍成员推送。 |
+| `party_update` | 已有 | 请求 | 队长可调整标签、加入政策和目录可见性。[队伍协议](../PARTIES.md) |
 
 [up-api]: https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/apigrpc/apigrpc.proto#L89
 [up-rt]: https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/vendor/github.com/heroiclabs/nakama-common/rtapi/realtime.proto#L35
