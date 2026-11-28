@@ -341,7 +341,7 @@ func supervise(stop context.Context, logger *slog.Logger, server *http.Server, l
 	matchCtx, stopMatching := context.WithCancel(runCtx)
 	defer stopMatching()
 	var workers sync.WaitGroup
-	workers.Add(5)
+	workers.Add(6)
 	go func() {
 		defer workers.Done()
 		api.RunLive(liveCtx)
@@ -361,6 +361,10 @@ func supervise(stop context.Context, logger *slog.Logger, server *http.Server, l
 	go func() {
 		defer workers.Done()
 		api.RunMatchmaking(matchCtx)
+	}()
+	go func() {
+		defer workers.Done()
+		api.RunAnnouncements(runCtx)
 	}()
 	defer func() {
 		cancel()

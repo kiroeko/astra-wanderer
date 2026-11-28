@@ -101,6 +101,8 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 		return err
 	}
 	checks := []struct{ name, query string }{
+		{"announcements", `SELECT id, created_by, request_key, audience, account_id, title, body,
+			delivered, created_at, cursor_at, cursor_id, completed_at FROM announcements LIMIT 0`},
 		{"host placement", `SELECT role, placement_paused, region, mode_keys, max_rooms, max_connections,
 			connections, cpu_percent, memory_percent, load_high FROM room_hosts LIMIT 0`},
 		{"operator storage receipts", `SELECT actor_id, request_key, payload_hash, result_revision FROM operator_storage_receipts LIMIT 0`},

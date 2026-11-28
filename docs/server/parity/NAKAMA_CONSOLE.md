@@ -73,10 +73,10 @@
 | `UpdateGroup` | 缺失 | 缺运营修改名称、描述、开放规则或其他公会属性的接口。验收名字冲突、会长变更与关联合规规则。[上游群组][groups] |
 | `DeleteChannelMessages` | 部分 | `DELETE /v1/admin/chat/{message}` 可删除单条并审计。缺批量 ID 或时间范围清理以及清理结果。验收未授权频道与历史翻页边界。[运营路由][admin] · [上游频道][channels] |
 | `ListChannelMessages` | 部分 | `GET /v1/admin/chat` 读取最近消息。缺选定公共频道、公会或私聊后用双向游标读历史。在多频道与分批写入下验证分页。[运营路由][admin] · [上游频道][channels] |
-| `GetNotification` | 缺失 | 玩家可查本人收件箱和标记已读。缺客服用 ID 查询通知及收件人、来源和内容的权限分级。[Astra 社交][social] · [上游通知][notification] |
-| `ListNotifications` | 部分 | 玩家可按当前账号读收件箱并增量追读。缺运营全局或按指定收件人翻页，验收分页和查询授权。[Astra 社交][social] · [上游通知][notification] |
-| `DeleteNotification` | 缺失 | 已读状态与删除为独立行为。缺运营删除指定持久通知的入口，验收删除后收件箱和重连呈现。[Astra 社交][social] · [上游通知][notification] |
-| `SendNotification` | 部分 | 平台内部投递持久通知，覆盖邀请、结算等。缺运营按指定收件人或全服发送，及持久与仅在线的交付选项。[Astra 通知][notices] · [上游通知][notification] |
+| `GetNotification` | 已有 | 专用读权限按编号查询收件账号、通知正文、已读及撤回时间。运营界面可核对单条记录。[运营通知](../BACKEND.md#运营公告与玩家通知) · [上游通知][notification] |
+| `ListNotifications` | 已有 | 运营可跨账号或者按一个收件人按编号翻页。真实 PostgreSQL 验证跨宿主分页与权限边界。[运营通知](../BACKEND.md#运营公告与玩家通知) · [上游通知][notification] |
+| `DeleteNotification` | 已有 | 管理员按编号撤回单条持久通知。通知状态、SSE 修订和脱敏审计同事务提交，源事件重放继续保留原事件键。[双宿主验收](../../../server/scripts/postgres_announcement_checks.py) · [上游通知][notification] |
+| `SendNotification` | 部分 | 已有网页定向和全服持久公告。后台分批投递，管理员可查进度，玩家可离线补读。仅向在线会话交付的临时消息尚未覆盖。[运营公告](../BACKEND.md#运营公告与玩家通知) · [上游通知][notification] |
 
 ## 对象存储、排行榜及账务
 

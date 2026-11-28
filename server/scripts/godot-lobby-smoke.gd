@@ -172,11 +172,24 @@ func check_community(lobby):
 
     tabs.current_tab = 2
     var notices = tabs.find_child("UnreadNotices", true, false)
-    if not await until(func(): return notices.item_count >= 3):
+    if not await until(func(): return notices.item_count >= 4):
         fail("The player panel was missing durable unread notifications.")
         return false
+    var announcement = -1
+    for i in notices.item_count:
+        if "玩家公告验收" in notices.get_item_text(i):
+            announcement = i
+            break
+    if announcement == -1:
+        fail("The player panel did not show the delivered announcement title.")
+        return false
+    notices.select(announcement)
+    notices.item_selected.emit(announcement)
+    var body = tabs.find_child("NoticeBody", true, false)
+    if not body.visible or body.bbcode_enabled or body.text != "服务维护公告\n[测试] 正文按纯文本显示。":
+        fail("The player panel did not show the announcement body as plain text.")
+        return false
     var count = notices.item_count
-    notices.select(0)
     tabs.find_child("ReadNotice", true, false).pressed.emit()
     if not await until(func(): return notices.item_count == count - 1):
         fail("Marking a notice as read did not update the player panel.")

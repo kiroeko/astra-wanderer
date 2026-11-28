@@ -6,6 +6,8 @@
 
 存档浏览、详情与索引使用 `storage.read`，最低角色为运营。跨账号创建和修改使用 `storage.write`，删除使用 `storage.delete`，最低均为管理员。[运营存档管理](DATA.md#运营存档管理)
 
+公告历史和玩家通知分别用 `announcements.read`、`notifications.read`，最低角色为运营。发布用 `announcements.send`，撤回用 `notifications.delete`，最低角色均为管理员。[公告与玩家通知](BACKEND.md#运营公告与玩家通知)
+
 ## HTTP 接口
 
 | 请求 | 用途 |

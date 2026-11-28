@@ -157,6 +157,21 @@ HTTP 使用 `/v1`。客户端注册 `POST /v1/accounts`，用 `POST /v1/sessions
 
 通知与触发它的写入共用事务，由收件人读取并确认。`DELETE /v1/social/notifications` 接受 `{"ids":[…]}`，最多 100 项，只隐藏当前收件人的指定通知。重复删除与源事件重试均保持同一结果。
 
+### 运营公告与玩家通知
+
+运营台「公告」可向一个账号或发布时已创建的全部账号写入持久收件箱。标题最多 100 字符，正文最多 2,000 字符。在线玩家收到现有 SSE 通知后刷新收件箱，离线玩家登录后可读。Godot 在「通知」里显示公告标题，选中后显示纯文本正文。公告沿用通知的数据封套 `{"format_version":1,"data":{"announcement_id":"1","title":"…","body":"…"}}`。
+
+发布请求用 `Idempotency-Key` 查重。相同发布者和相同内容复用原公告，内容改变时返回 409。发布和审计同事务提交。后台宿主每次最多为 128 个账号写入收件箱。在同一事务中写入通知、推进游标并更新实时订阅修订，其他宿主可接着处理。队列区分待投递、投递中和完成。页面上的投递数表示成功写入收件箱的数量。
+
+| 运营路径 | 权限与操作 |
+| --- | --- |
+| `GET /v1/admin/announcements`、`GET /v1/admin/announcements/{id}` | `announcements.read`。按公告编号翻页或读取单条状态。列表可带 `before` 和 `limit`。 |
+| `POST /v1/admin/announcements` | `announcements.send`。提交 `audience`（`account` 或 `all`）、`title`、`body`。定向发布填写 `account_id`。 |
+| `GET /v1/admin/notifications`、`GET /v1/admin/notifications/{id}` | `notifications.read`。列表可按 `account_id` 查收件人，用 `before` 和 `limit` 翻页。详情可查已撤回的通知。 |
+| `DELETE /v1/admin/notifications/{id}` | `notifications.delete`。提供 1 至 160 字符的 `reason`，从指定玩家收件箱隐藏这条通知，并唤醒在线客户端。 |
+
+运营角色默认可读，管理员可发布和撤回。运营接口中的公告和通知编号用十进制字符串。撤回保留原事件键，重复请求和源事件重试不会重新显示通知。发布审计记录操作者和受众，撤回审计记录操作者、收件账号和原因，正文留在通知详情。付款、奖励、队伍等原事件继续由各自系统负责。[双宿主验收](../../server/scripts/postgres_announcement_checks.py) · [运营台](../admin/README.md)
+
 赛季和总榜使用 `/v1/leaderboards/{mode}`。每个角色的名次按胜场降序和角色 ID 排序，翻页使用 `next_cursor`。`GET /v1/leaderboards/{mode}/around/{character}` 返回该角色的绝对名次与附近成绩。可选 `season` 和 `limit`，默认返回 11 条，最多 100 条。临近榜单边缘时从另一侧补齐，角色无成绩时返回 404。玩法也可以使用独立的积分或竞速榜。[通用分数榜](LEADERBOARDS.md)
 
 ## 运营

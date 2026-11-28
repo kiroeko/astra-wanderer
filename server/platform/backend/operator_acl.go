@@ -25,6 +25,8 @@ var operatorRules = map[string]Role{
 	"configs.read": Operator, "configs.write": Operator,
 	"runtime.read": Operator, "runtime.write": Operator,
 	"storage.read": Operator, "storage.write": Admin, "storage.delete": Admin,
+	"announcements.read": Operator, "announcements.send": Admin,
+	"notifications.read": Operator, "notifications.delete": Admin,
 	"acl.manage": Admin,
 }
 

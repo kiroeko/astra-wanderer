@@ -32,6 +32,7 @@ public partial class BackendLobby
     private string? _chatPartyId;
     private (ChatChannel Channel, string Body, string Key)? _pendingChat;
     private ItemList _notices = null!;
+    private RichTextLabel _noticeBody = null!;
     private BackendNotification[] _notificationPage = [];
 
     private void InitializeCommunity()
@@ -115,6 +116,7 @@ public partial class BackendLobby
         _chatHistory.Clear();
         _notificationPage = [];
         _notices.Clear();
+        ShowNotice(-1);
         _wallet.Text = "";
         _ranks.Clear();
         foreach (var picker in new[] { _friendPicker, _chatPeer, _requestPicker, _blockPicker, _tradeFriend, _tradeBuyer, _itemPicker, _tradePicker })
@@ -389,6 +391,12 @@ public partial class BackendLobby
         var tab = AddCommunityTab("通知");
         _notices = new ItemList { Name = "UnreadNotices", SizeFlagsVertical = SizeFlags.ExpandFill };
         tab.AddChild(_notices);
+        _noticeBody = new RichTextLabel
+        {
+            Name = "NoticeBody", CustomMinimumSize = new Vector2(0, 76), Visible = false,
+        };
+        tab.AddChild(_noticeBody);
+        _notices.ItemSelected += index => ShowNotice((int)index);
         AddControlButton(tab, "将选中通知标为已读", () => Run(async stop =>
         {
             var selection = _notices.GetSelectedItems();
@@ -410,13 +418,25 @@ public partial class BackendLobby
         ulong id = selected.Length == 0 ? 0 : _notificationPage[selected[0]].Id;
         _notificationPage = items;
         _notices.Clear();
+        ShowNotice(-1);
         for (int index = 0; index < items.Length; index++)
         {
             var notice = items[index];
-            _notices.AddItem($"{notice.CreatedAt.ToLocalTime():MM-dd HH:mm} · {NoticeTitle(notice.Kind)}");
+            var title = notice.ReadAnnouncement()?.Title ?? NoticeTitle(notice.Kind);
+            _notices.AddItem($"{notice.CreatedAt.ToLocalTime():MM-dd HH:mm} · {title}");
             if (notice.Id == id)
+            {
                 _notices.Select(index);
+                ShowNotice(index);
+            }
         }
+    }
+
+    private void ShowNotice(int index)
+    {
+        var notice = (uint)index < (uint)_notificationPage.Length ? _notificationPage[index].ReadAnnouncement() : null;
+        _noticeBody.Text = notice?.Body ?? "";
+        _noticeBody.Visible = notice is not null;
     }
 
     private static string NoticeTitle(string kind) => kind switch
@@ -430,6 +450,7 @@ public partial class BackendLobby
         "guild_invite" => "收到公会邀请",
         "tournament_reward" => "赛事奖励已到账",
         "trade_offer" => "收到交易报价",
+        "announcement" => "收到公告",
         _ => "收到通知",
     };
 }

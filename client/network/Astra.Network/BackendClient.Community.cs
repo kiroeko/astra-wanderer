@@ -8,7 +8,22 @@ public sealed record BackendFriendRequest(string Id, string From, string To, str
 public sealed record BackendMessage(ulong Id, string SenderId, string SenderName, string Scope, string Channel,
     string Body, DateTimeOffset CreatedAt, DateTimeOffset? EditedAt);
 public sealed record BackendChatPage(BackendMessage[] Messages, string? Older, string Newer);
-public sealed record BackendNotification(ulong Id, string Kind, JsonElement Data, DateTimeOffset? ReadAt, DateTimeOffset CreatedAt);
+public sealed record BackendAnnouncement(string Id, string Title, string Body);
+public sealed record BackendNotification(ulong Id, string Kind, JsonElement Data, DateTimeOffset? ReadAt, DateTimeOffset CreatedAt)
+{
+    public BackendAnnouncement? ReadAnnouncement()
+    {
+        if (Kind != "announcement" || Data.ValueKind != JsonValueKind.Object ||
+            !Data.TryGetProperty("format_version", out var version) || version.ValueKind != JsonValueKind.Number ||
+            !version.TryGetInt32(out var number) || number != 1 ||
+            !Data.TryGetProperty("data", out var payload) || payload.ValueKind != JsonValueKind.Object ||
+            !payload.TryGetProperty("announcement_id", out var id) || id.ValueKind != JsonValueKind.String ||
+            !payload.TryGetProperty("title", out var title) || title.ValueKind != JsonValueKind.String ||
+            !payload.TryGetProperty("body", out var body) || body.ValueKind != JsonValueKind.String)
+            return null;
+        return new BackendAnnouncement(id.GetString()!, title.GetString()!, body.GetString()!);
+    }
+}
 public sealed record BackendSeason(string Id, string Mode, string Name, DateTimeOffset StartsAt, DateTimeOffset EndsAt);
 public sealed record BackendRank(string CharacterId, string Name, ulong Wins, ulong Rank);
 public sealed record BackendLeaderboard(BackendRank[] Entries, string? NextCursor);

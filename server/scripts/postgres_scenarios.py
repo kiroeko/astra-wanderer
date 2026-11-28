@@ -130,6 +130,9 @@ def check_cluster(directory: Path, native: Path, env: dict[str, str], godot: Pat
     check_queue_recovery(exe, native, directory, env)
     check_match_confirmation(exe, native, directory, env)
     check_sdk_fixtures(exe, native, directory, env, operator_email, operator_password)
+    from postgres_announcement_checks import check_announcements
+    check_announcements(exe, native, directory, env, operator_email, operator_password,
+                        start_host=game_host, request=request, expect_http=expect_http, create_player=create_player)
     check_cross_host_live_recovery(exe, native, directory, env, start_host=game_host, request=request, create_player=create_player)
     if redis is not None:
         from redis_live_recovery import check_redis_live_recovery
@@ -412,6 +415,12 @@ def check_godot(executable: Path, origin: str, native: Path, env: dict[str, str]
     peer, other = create_player(origin, "godot-peer")
     request(origin, f"/v1/social/friends/{account['id']}/request", token=peer, method="POST")
     admin = request(origin, "/v1/admin/sessions", {"email": admin_email, "password": admin_password})["access_token"]
+    from postgres_announcement_checks import ANNOUNCEMENTS, wait_for_announcement
+    notice = request(origin, ANNOUNCEMENTS, {
+        "audience": "account", "account_id": account["id"], "title": "玩家公告验收",
+        "body": "服务维护公告\n[测试] 正文按纯文本显示。",
+    }, admin, request_key="godot-announcement")
+    wait_for_announcement(origin, notice["id"], admin, request)
     now = database_now()
     request(origin, "/v1/admin/tournaments", {"mode": "arena", "name": "Smoke Tournament", "reward_gold": 1,
             "starts_at": now.isoformat(), "ends_at": (now + timedelta(minutes=2)).isoformat()}, admin)
