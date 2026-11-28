@@ -51,6 +51,7 @@ func (a *API) registerAdminRoutes() {
 	a.registerOperatorStorageWrites()
 	a.registerAnnouncementRoutes()
 	a.registerOperatorNotificationRoutes()
+	a.registerOperatorRankingRoutes()
 	a.handle("POST /v1/admin/sessions", a.rateAuth(func(w http.ResponseWriter, r *http.Request) error {
 		var input struct {
 			Email    string `json:"email"`

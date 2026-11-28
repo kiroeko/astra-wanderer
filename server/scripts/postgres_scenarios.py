@@ -125,7 +125,7 @@ def check_cluster(directory: Path, native: Path, env: dict[str, str], godot: Pat
                 worker_settings["database"]["name"],
             ))
             check_host_resources(lobby, operator_email, operator_password, lobby_process.pid, worker_process.pid)
-            check_operator_routing(lobby, worker, operator_email, operator_password, database_now)
+            check_operator_routing(lobby, worker, operator_email, operator_password, postgres)
     check_gameplay_rules(exe, native, directory, env)
     check_queue_recovery(exe, native, directory, env)
     check_match_confirmation(exe, native, directory, env)
@@ -489,7 +489,7 @@ def check_host_resources(lobby: str, email: str, password: str, lobby_pid: int, 
     print("Resources and metrics reported the actual PID, CPU and resident memory of each host.")
 
 
-def check_operator_routing(lobby: str, worker: str, email: str, password: str, database_now) -> None:
+def check_operator_routing(lobby: str, worker: str, email: str, password: str, postgres) -> None:
     login = Request(lobby + "/v1/admin/sessions", data=json.dumps({"email": email, "password": password}).encode(),
                     headers={"Content-Type": "application/json"})
     with urlopen(login, timeout=5) as response:
@@ -511,7 +511,10 @@ def check_operator_routing(lobby: str, worker: str, email: str, password: str, d
     from postgres_operator_storage import check_operator_storage
     check_operator_storage(lobby, worker, headers["Authorization"].removeprefix("Bearer "),
                            request=request, expect_http=expect_http, create_player=create_player)
-    check_operator_configs(lobby, worker, headers["Authorization"].removeprefix("Bearer "), database_now)
+    check_operator_configs(lobby, worker, headers["Authorization"].removeprefix("Bearer "), postgres.now)
+    from postgres_operator_rankings import check_operator_rankings
+    check_operator_rankings(lobby, worker, headers["Authorization"].removeprefix("Bearer "), postgres,
+                            request=request, expect_http=expect_http, create_player=create_player)
     players = check_guilds(lobby, worker)
     check_operator_notes(lobby, worker, headers["Authorization"].removeprefix("Bearer "), players[0])
     check_party_management(lobby, worker, players)

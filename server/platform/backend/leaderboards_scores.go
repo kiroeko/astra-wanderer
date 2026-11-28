@@ -15,6 +15,7 @@ type ScoreboardEntry struct {
 	Secondary   int64  `json:"secondary_score"`
 	Rank        uint64 `json:"rank"`
 	Submissions uint32 `json:"submissions"`
+	revision    int64
 }
 
 type ScoreboardPage struct {
@@ -138,6 +139,28 @@ func (s *Store) ScoreboardAroundInWindow(ctx context.Context, key, character str
 	return s.scoreboardAround(ctx, key, character, &window, limit)
 }
 
+func (s *Store) scoreboardCharacter(ctx context.Context, key, character string, windowID *uint64) (ScoreboardPage, error) {
+	if !ValidKey(character, 64) {
+		return ScoreboardPage{}, ErrInvalid
+	}
+	return readScoreboard(ctx, s, key, func(tx *sql.Tx, board Scoreboard, clock scoreboardClock) (ScoreboardPage, error) {
+		window, err := clock.selectedWindow(windowID)
+		if err != nil {
+			return ScoreboardPage{}, err
+		}
+		page := ScoreboardPage{Board: board, Window: window, Entries: []ScoreboardEntry{}}
+		entry, err := scoreboardEntryAt(ctx, tx, board.ID, window.ID, character)
+		if err == ErrNotFound {
+			return page, nil
+		}
+		if err != nil {
+			return ScoreboardPage{}, err
+		}
+		page.Entries = append(page.Entries, entry)
+		return page, setScoreRanks(ctx, tx, board, window.ID, page.Entries, false)
+	})
+}
+
 func (s *Store) scoreboardAround(ctx context.Context, key, character string, windowID *uint64, limit int) (ScoreboardPage, error) {
 	if !ValidKey(character, 64) || limit < 1 || limit > 100 {
 		return ScoreboardPage{}, ErrInvalid
@@ -147,8 +170,7 @@ func (s *Store) scoreboardAround(ctx context.Context, key, character string, win
 		if err != nil {
 			return ScoreboardPage{}, err
 		}
-		at, err := scanScoreboardEntry(tx.QueryRowContext(ctx, scoreboardEntryQuery+
-			` WHERE e.board_id = $1 AND e.window_id = $2 AND e.character_id = $3 AND e.active = TRUE`, board.ID, window.ID, character))
+		at, err := scoreboardEntryAt(ctx, tx, board.ID, window.ID, character)
 		if err != nil {
 			return ScoreboardPage{}, err
 		}
@@ -200,8 +222,13 @@ func readScoreboard[T any](ctx context.Context, s *Store, key string, read func(
 	return page, tx.Commit()
 }
 
-const scoreboardEntryQuery = `SELECT e.character_id, c.name, e.score, e.secondary_score, e.submissions
+const scoreboardEntryQuery = `SELECT e.character_id, c.name, e.score, e.secondary_score, e.submissions, e.revision
 	FROM scoreboard_entries e JOIN characters c ON c.id = e.character_id`
+
+func scoreboardEntryAt(ctx context.Context, tx *sql.Tx, boardID string, windowID uint64, character string) (ScoreboardEntry, error) {
+	return scanScoreboardEntry(tx.QueryRowContext(ctx, scoreboardEntryQuery+
+		` WHERE e.board_id = $1 AND e.window_id = $2 AND e.character_id = $3 AND e.active = TRUE`, boardID, windowID, character))
+}
 
 func queryScoreboardEntries(ctx context.Context, tx *sql.Tx, board Scoreboard, windowID uint64, position *scorePosition, before bool, limit int) ([]ScoreboardEntry, error) {
 	entries := make([]ScoreboardEntry, 0, limit)
@@ -234,7 +261,7 @@ func queryScoreboardEntries(ctx context.Context, tx *sql.Tx, board Scoreboard, w
 
 func scanScoreboardEntry(row rowScanner) (ScoreboardEntry, error) {
 	var entry ScoreboardEntry
-	err := row.Scan(&entry.Character, &entry.Name, &entry.Score, &entry.Secondary, &entry.Submissions)
+	err := row.Scan(&entry.Character, &entry.Name, &entry.Score, &entry.Secondary, &entry.Submissions, &entry.revision)
 	if IsMissing(err) {
 		return ScoreboardEntry{}, ErrNotFound
 	}

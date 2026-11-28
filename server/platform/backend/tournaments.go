@@ -110,9 +110,13 @@ func (s *Store) enterTournament(ctx context.Context, tournament, account, charac
 		if !now.Before(instance.EndsAt) || instance.SeriesID != "" && now.Before(instance.StartsAt) {
 			return struct{}{}, ErrConflict
 		}
-		var joined bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM tournament_entries WHERE tournament_id = $1 AND character_id = $2)`,
-			tournament, character).Scan(&joined); err != nil || joined {
+		var disqualified bool
+		err = tx.QueryRowContext(ctx, `SELECT disqualified FROM tournament_entries WHERE tournament_id = $1 AND character_id = $2`,
+			tournament, character).Scan(&disqualified)
+		if err == nil && disqualified {
+			return struct{}{}, ErrTournamentEntryDisqualified
+		}
+		if !IsMissing(err) {
 			return struct{}{}, err
 		}
 		if instance.MaxEntrants != 0 && instance.EntrantCount >= uint64(instance.MaxEntrants) {
@@ -138,7 +142,8 @@ func (s *Store) tournamentBoard(ctx context.Context, tournament string) ([]Tourn
 
 func tournamentRanks(ctx context.Context, reader economyReader, tournament string, maxAttempts uint32, limit int) ([]TournamentRank, error) {
 	rows, err := reader.QueryContext(ctx, `SELECT e.character_id, c.name, e.wins, e.attempts_used, e.extra_attempts FROM tournament_entries e
-		JOIN characters c ON c.id = e.character_id WHERE e.tournament_id = $1 ORDER BY e.wins DESC, e.character_id LIMIT $2`, tournament, limit)
+		JOIN characters c ON c.id = e.character_id WHERE e.tournament_id = $1 AND NOT e.disqualified
+		ORDER BY e.wins DESC, e.character_id LIMIT $2`, tournament, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -218,7 +223,7 @@ func (s *Store) settleTournament(ctx context.Context, id string) error {
 			return struct{}{}, err
 		}
 		var winner string
-		err = tx.QueryRowContext(ctx, `SELECT character_id FROM tournament_entries WHERE tournament_id = $1 AND wins > 0
+		err = tx.QueryRowContext(ctx, `SELECT character_id FROM tournament_entries WHERE tournament_id = $1 AND NOT disqualified AND wins > 0
 			ORDER BY wins DESC, character_id LIMIT 1`, id).Scan(&winner)
 		if err != nil && !IsMissing(err) {
 			return struct{}{}, err

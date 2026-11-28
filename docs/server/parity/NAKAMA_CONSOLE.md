@@ -90,11 +90,11 @@
 | `WriteStorageObject` | 已有 | 具有写权限的运营账号按修订创建或更新对象和读写策略，变更和索引、审计、收据一起提交。双宿主验证旧修订拒绝和幂等结果。[运营验收](../../../server/scripts/postgres_operator_storage.py) · [上游存储][console-storage] |
 | `DeleteStorageObject` | 已有 | 独立删除权限按当前修订删除跨账号单对象及其索引，保留可重试的收据和脱敏审计。[运营验收](../../../server/scripts/postgres_operator_storage.py) · [上游存储][console-storage] |
 | `DeleteStorage` | 按需 | 先明确是否开放大范围存储清除及目标环境。按集合恢复和清除后索引一致性可在隔离库验收。[上游存储][console-storage] |
-| `GetLeaderboard` | 部分 | 运维可查指定模式赛季，玩家可读取胜场榜。缺按榜单 ID 查类型、分数合并策略、排序和重置方案的管理详情。[运营路由][admin] · [Astra 榜单][leaderboard] · [上游榜单][console-rank] |
-| `ListLeaderboardRecords` | 部分 | 胜场榜有按模式与赛季分页。缺指定任意榜单或赛事实例、属主和周期的运营查阅。验收与玩家所见名次一致。[Astra 榜单][leaderboard] · [上游榜单][console-rank] |
-| `ListLeaderboards` | 部分 | 可列指定模式赛季和全部赛事。缺跨赛季和赛事的通用榜单目录与筛选。[运营路由][admin] · [Astra 赛事][tournament] · [上游榜单][console-rank] |
-| `DeleteLeaderboard` | 缺失 | 缺运营删除自定义榜单，需明确定义关联成绩和计划任务的处理，并验收取消未来结算。[上游榜单][console-rank] |
-| `DeleteLeaderboardRecord` | 缺失 | 缺精确移除某周期下某个属主的成绩。验收删除后其他人的排名同步正确，历史周期分隔且有审计。[上游榜单][console-rank] |
+| `GetLeaderboard` | 已有 | 运营详情按榜键查独立榜的实例 ID、计分规则、排序、重置计划和限额，赛事详情按实例 ID 查。[独立榜运营](../LEADERBOARDS.md#运营管理) · [赛事榜运营](../TOURNAMENTS.md#运营排行管理) · [上游榜单][console-rank] |
+| `ListLeaderboardRecords` | 部分 | 独立榜可按周期及角色精确查，赛事榜可按实例及角色查，名次与玩家口径一致。模式胜场榜的网页查阅待补。[独立榜运营](../LEADERBOARDS.md#运营管理) · [赛事榜运营](../TOURNAMENTS.md#运营排行管理) · [上游榜单][console-rank] |
+| `ListLeaderboards` | 部分 | 独立榜和赛事实例各自有运营分页目录。模式赛季有独立入口，跨三类的一体筛选待核。[独立榜运营](../LEADERBOARDS.md#运营管理) · [赛事榜运营](../TOURNAMENTS.md#运营排行管理) · [上游榜单][console-rank] |
+| `DeleteLeaderboard` | 已有 | 管理员可按独立榜的实例 ID 下架，关联成绩、玩法收据和未来回调随实例删除。跨宿主重试不会删除同名新榜。[独立榜运营](../LEADERBOARDS.md#运营管理) · [上游榜单][console-rank] |
+| `DeleteLeaderboardRecord` | 部分 | 当前成绩可移出独立榜或按赛事资格处理，操作保留计分限额并即时重新排名。已关闭窗和已结束赛事保留用于核对，结算后数据处理待核。[独立榜运营](../LEADERBOARDS.md#运营管理) · [赛事榜运营](../TOURNAMENTS.md#运营排行管理) · [上游榜单][console-rank] |
 | `GetWalletLedger` | 部分 | `GET /v1/admin/characters/{character}/ledger` 分页读某角色资产流水。缺按玩家账号跨角色汇总和通用钱包币种元数据。[Astra 运营经济][ops] · [上游账号][accounts] |
 | `DeleteWalletLedger` | 按需 | Astra 的基线用带审计补发处理资产。若提供单条流水删除，须另行定义财务保留、余额对账和审计策略。[Astra 运营经济][ops] · [上游账号][accounts] |
 | `GetPurchase` | 部分 | 有 Steam 验单和按角色受保护的资产入账。缺运营按渠道和交易号读一笔购买的状态与发货记录。[Astra 渠道][platforms] · [上游购买][purchase] |

@@ -11,7 +11,7 @@ public sealed record BackendTournament(string Id, string Mode, string Name, Date
 public sealed record BackendTournamentRank(string CharacterId, string Name, ulong Wins, ulong Rank,
     ulong AttemptsUsed, ulong MaxAttempts, uint ExtraAttempts);
 public sealed record BackendTournamentEntry(string CharacterId, DateTimeOffset JoinedAt, ulong Wins,
-    ulong AttemptsUsed, ulong MaxAttempts, uint ExtraAttempts);
+    ulong AttemptsUsed, ulong MaxAttempts, uint ExtraAttempts, bool Disqualified);
 public sealed record BackendConfig(string Id, string Key, DateTimeOffset EffectiveAt, int RolloutPercent, uint FormatVersion, JsonElement Value, bool Default = false);
 public sealed record BackendConfigPage(BackendConfig[] Items, string? Next);
 public sealed record BackendConfigUpdate(string Key, BackendConfig? Release, bool Snapshot);

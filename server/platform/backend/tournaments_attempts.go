@@ -11,6 +11,8 @@ var (
 	ErrTournamentFull              = &HTTPError{Status: http.StatusConflict, Code: "tournament_full", Message: "The tournament is full."}
 	ErrTournamentAttemptsExhausted = &HTTPError{Status: http.StatusConflict, Code: "tournament_attempts_exhausted",
 		Message: "The tournament attempt allowance is exhausted."}
+	ErrTournamentEntryDisqualified = &HTTPError{Status: http.StatusConflict, Code: "tournament_entry_disqualified",
+		Message: "The entry is disqualified from the tournament."}
 )
 
 type TournamentAllowance struct {
@@ -26,9 +28,10 @@ type TournamentRank struct {
 
 type TournamentEntry struct {
 	TournamentAllowance
-	Character string    `json:"character_id"`
-	JoinedAt  time.Time `json:"joined_at"`
-	Wins      uint64    `json:"wins"`
+	Character    string    `json:"character_id"`
+	JoinedAt     time.Time `json:"joined_at"`
+	Wins         uint64    `json:"wins"`
+	Disqualified bool      `json:"disqualified"`
 }
 
 func attemptLimit(base, extra uint32) uint64 {
@@ -45,8 +48,10 @@ type tournamentAttemptTarget struct {
 
 func consumeTournamentAttempt(ctx context.Context, tx *sql.Tx, target tournamentAttemptTarget,
 	character string, occurred time.Time, won bool) (bool, error) {
-	result, err := tx.ExecContext(ctx, `UPDATE tournament_entries SET attempts_used = attempts_used + 1, wins = wins + CASE WHEN $1 THEN 1 ELSE 0 END
-		WHERE tournament_id = $2 AND character_id = $3 AND joined_at <= $4
+	result, err := tx.ExecContext(ctx, `UPDATE tournament_entries SET attempts_used = attempts_used + 1,
+		wins = wins + CASE WHEN $1 THEN 1 ELSE 0 END, revision = revision + 1
+		WHERE tournament_id = $2 AND character_id = $3 AND joined_at <= $4 AND NOT disqualified
+		AND attempts_used < 18446744073709551615
 		AND ($5::bigint = 0 OR attempts_used < $5 + extra_attempts)`, won, target.id, character, occurred, target.maxAttempts)
 	if err != nil {
 		return false, err
@@ -64,9 +69,9 @@ func (s *Store) tournamentEntry(ctx context.Context, tournament, account, charac
 	}
 	entry := TournamentEntry{Character: character}
 	var base uint32
-	err := s.db.QueryRowContext(ctx, `SELECT e.joined_at, e.wins, e.attempts_used, e.extra_attempts, t.max_attempts
+	err := s.db.QueryRowContext(ctx, `SELECT e.joined_at, e.wins, e.attempts_used, e.extra_attempts, t.max_attempts, e.disqualified
 		FROM tournament_entries e JOIN tournaments t ON e.tournament_id = t.id WHERE e.tournament_id = $1 AND e.character_id = $2`,
-		tournament, character).Scan(&entry.JoinedAt, &entry.Wins, &entry.AttemptsUsed, &entry.ExtraAttempts, &base)
+		tournament, character).Scan(&entry.JoinedAt, &entry.Wins, &entry.AttemptsUsed, &entry.ExtraAttempts, &base, &entry.Disqualified)
 	if IsMissing(err) {
 		return TournamentEntry{}, ErrNotFound
 	}
@@ -103,9 +108,10 @@ func (s *Store) changeTournamentAllowance(ctx context.Context, tournament, chara
 			return TournamentAllowance{}, err
 		}
 		var entry TournamentAllowance
-		if err := tx.QueryRowContext(ctx, `SELECT attempts_used, extra_attempts FROM tournament_entries
+		var disqualified bool
+		if err := tx.QueryRowContext(ctx, `SELECT attempts_used, extra_attempts, disqualified FROM tournament_entries
 			WHERE tournament_id = $1 AND character_id = $2 FOR UPDATE`, tournament, character).
-			Scan(&entry.AttemptsUsed, &entry.ExtraAttempts); err != nil {
+			Scan(&entry.AttemptsUsed, &entry.ExtraAttempts, &disqualified); err != nil {
 			if IsMissing(err) {
 				return TournamentAllowance{}, ErrNotFound
 			}
@@ -133,12 +139,16 @@ func (s *Store) changeTournamentAllowance(ctx context.Context, tournament, chara
 		if instance.SettledAt != nil || now.Before(instance.StartsAt) || !now.Before(instance.EndsAt) {
 			return TournamentAllowance{}, ErrConflict
 		}
+		if disqualified {
+			return TournamentAllowance{}, ErrTournamentEntryDisqualified
+		}
 		if action == "grant" {
 			if instance.MaxAttempts == 0 || amount > ^uint32(0)-entry.ExtraAttempts {
 				return TournamentAllowance{}, ErrInvalid
 			}
 			entry.ExtraAttempts += amount
-			if _, err := tx.ExecContext(ctx, `UPDATE tournament_entries SET extra_attempts = $1 WHERE tournament_id = $2 AND character_id = $3`,
+			if _, err := tx.ExecContext(ctx, `UPDATE tournament_entries SET extra_attempts = $1, revision = revision + 1
+				WHERE tournament_id = $2 AND character_id = $3`,
 				entry.ExtraAttempts, tournament, character); err != nil {
 				return TournamentAllowance{}, err
 			}

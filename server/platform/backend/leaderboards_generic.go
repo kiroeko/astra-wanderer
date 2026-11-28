@@ -81,6 +81,16 @@ func scanScoreboard(row rowScanner) (Scoreboard, error) {
 // CreateScoreboard registers a standalone authority-only board. Recreating the
 // same key with the same definition returns its current instance.
 func (s *Store) CreateScoreboard(ctx context.Context, definition ScoreboardDefinition) (Scoreboard, error) {
+	definition, err := normalizeScoreboardDefinition(definition)
+	if err != nil {
+		return Scoreboard{}, err
+	}
+	return InTx(ctx, s, func(tx *sql.Tx) (Scoreboard, error) {
+		return createScoreboard(ctx, tx, definition, true)
+	})
+}
+
+func normalizeScoreboardDefinition(definition ScoreboardDefinition) (ScoreboardDefinition, error) {
 	definition.Name = strings.TrimSpace(definition.Name)
 	if definition.Order == "" {
 		definition.Order = ScoreDescending
@@ -91,38 +101,41 @@ func (s *Store) CreateScoreboard(ctx context.Context, definition ScoreboardDefin
 	if !ValidKey(definition.Key, 64) || !validName(definition.Name) ||
 		definition.Order != ScoreAscending && definition.Order != ScoreDescending ||
 		definition.ResetOffsetSeconds != 0 && definition.ResetOffsetSeconds >= definition.ResetSeconds {
-		return Scoreboard{}, ErrInvalid
+		return ScoreboardDefinition{}, ErrInvalid
 	}
 	cron, err := normalizeScoreboardCron(definition.ResetCron)
 	if err != nil || cron != "" && definition.ResetSeconds != 0 {
-		return Scoreboard{}, ErrInvalid
+		return ScoreboardDefinition{}, ErrInvalid
 	}
 	definition.ResetCron = cron
 	switch definition.Rule {
 	case ScoreBest, ScoreReplace, ScoreIncrement, ScoreDecrement:
 	default:
-		return Scoreboard{}, ErrInvalid
+		return ScoreboardDefinition{}, ErrInvalid
 	}
-	return InTx(ctx, s, func(tx *sql.Tx) (Scoreboard, error) {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO scoreboards
+	return definition, nil
+}
+
+func createScoreboard(ctx context.Context, tx *sql.Tx, definition ScoreboardDefinition, allowExisting bool) (Scoreboard, error) {
+	id := rand.Text()
+	if _, err := tx.ExecContext(ctx, `INSERT INTO scoreboards
 			(id, board_key, name, sort_order, score_rule, reset_seconds, reset_offset_seconds, reset_cron, max_submissions, created_at)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, statement_timestamp())
 			ON CONFLICT (board_key) DO UPDATE SET board_key = EXCLUDED.board_key`,
-			rand.Text(), definition.Key, definition.Name, definition.Order, definition.Rule, definition.ResetSeconds,
-			definition.ResetOffsetSeconds, definition.ResetCron, definition.MaxSubmissions); err != nil {
-			return Scoreboard{}, err
+		id, definition.Key, definition.Name, definition.Order, definition.Rule, definition.ResetSeconds,
+		definition.ResetOffsetSeconds, definition.ResetCron, definition.MaxSubmissions); err != nil {
+		return Scoreboard{}, err
+	}
+	board, err := scoreboardByKey(ctx, tx, definition.Key)
+	if err == nil && (board.ScoreboardDefinition != definition || !allowExisting && board.ID != id) {
+		return Scoreboard{}, ErrConflict
+	}
+	if err == nil && board.ResetCron != "" {
+		if _, err := nextCalendarBoundary(board.ResetCron, board.CreatedAt); err != nil {
+			return Scoreboard{}, fmt.Errorf("%w: calendar schedule has no next reset: %v", ErrInvalid, err)
 		}
-		board, err := scoreboardByKey(ctx, tx, definition.Key)
-		if err == nil && board.ScoreboardDefinition != definition {
-			return Scoreboard{}, ErrConflict
-		}
-		if err == nil && board.ResetCron != "" {
-			if _, err := nextCalendarBoundary(board.ResetCron, board.CreatedAt); err != nil {
-				return Scoreboard{}, fmt.Errorf("%w: calendar schedule has no next reset: %v", ErrInvalid, err)
-			}
-		}
-		return board, err
-	})
+	}
+	return board, err
 }
 
 func scoreboardByKey(ctx context.Context, query rowQuery, key string) (Scoreboard, error) {
@@ -130,6 +143,28 @@ func scoreboardByKey(ctx context.Context, query rowQuery, key string) (Scoreboar
 }
 
 func validScoreboardID(id string) bool { return len(id) == 26 && ValidKey(id, 26) }
+
+func lockScoreboard(ctx context.Context, tx *sql.Tx, id string) (Scoreboard, error) {
+	return scanScoreboard(tx.QueryRowContext(ctx, `SELECT `+scoreboardColumns+`
+		FROM scoreboards WHERE id = $1 FOR SHARE`, id))
+}
+
+func lockScoreboardCharacter(ctx context.Context, tx *sql.Tx, board Scoreboard, character string, windowID uint64) error {
+	// The character lock also serializes submissions before the entry first exists.
+	if err := lockCharacters(ctx, tx, []string{character}); err != nil {
+		return err
+	}
+	// Sample PostgreSQL after the lock wait. A queued request cannot cross into
+	// the next window, and the shared board lock fences the reset dispatcher.
+	clock, err := readScoreboardClock(ctx, tx, board)
+	if err != nil {
+		return err
+	}
+	if windowID != clock.current {
+		return ErrScoreWindowChanged
+	}
+	return nil
+}
 
 // DeleteScoreboard retires a particular board instance and its entries.
 // An old instance ID cannot delete or write a board recreated with its name.
@@ -203,8 +238,7 @@ func (s *Store) applyScoreMutation(ctx context.Context, boardID, key string, mut
 	return InTx(ctx, s, func(tx *sql.Tx) (scoreMutationReceipt, error) {
 		// Prevent deletion or replacement of the board while its score and
 		// idempotency receipt are changed.
-		board, err := scanScoreboard(tx.QueryRowContext(ctx, `SELECT `+scoreboardColumns+`
-			FROM scoreboards WHERE id = $1 FOR SHARE`, boardID))
+		board, err := lockScoreboard(ctx, tx, boardID)
 		if err != nil {
 			return scoreMutationReceipt{}, err
 		}
@@ -230,19 +264,8 @@ func (s *Store) applyScoreMutation(ctx context.Context, boardID, key string, mut
 			}
 			return receipt, nil
 		}
-		// The character row serializes concurrent score creation even when
-		// there is no entry row yet.
-		if err := lockCharacters(ctx, tx, []string{mutation.Character}); err != nil {
+		if err := lockScoreboardCharacter(ctx, tx, board, mutation.Character, mutation.WindowID); err != nil {
 			return scoreMutationReceipt{}, err
-		}
-		// Sample PostgreSQL after waiting for the character lock. A fresh mutation
-		// that queued before a deadline cannot move to the next window.
-		clock, err := readScoreboardClock(ctx, tx, board)
-		if err != nil {
-			return scoreMutationReceipt{}, err
-		}
-		if mutation.WindowID != clock.current {
-			return scoreMutationReceipt{}, ErrScoreWindowChanged
 		}
 		receipt, err := changeScore(ctx, tx, board, mutation)
 		if err != nil {
@@ -261,7 +284,7 @@ func (s *Store) applyScoreMutation(ctx context.Context, boardID, key string, mut
 func changeScore(ctx context.Context, tx *sql.Tx, board Scoreboard, mutation scoreMutation) (scoreMutationReceipt, error) {
 	receipt := scoreMutationReceipt{FormatVersion: 1}
 	if mutation.Remove {
-		result, err := tx.ExecContext(ctx, `UPDATE scoreboard_entries SET active = FALSE
+		result, err := tx.ExecContext(ctx, `UPDATE scoreboard_entries SET active = FALSE, revision = revision + 1
 			WHERE board_id = $1 AND window_id = $2 AND character_id = $3 AND active = TRUE`,
 			board.ID, mutation.WindowID, mutation.Character)
 		if err != nil {
@@ -293,7 +316,8 @@ func changeScore(ctx context.Context, tx *sql.Tx, board Scoreboard, mutation sco
 	if _, err := tx.ExecContext(ctx, `INSERT INTO scoreboard_entries
 		(board_id, window_id, character_id, score, secondary_score, submissions) VALUES ($1, $2, $3, $4, $5, $6)
 		ON CONFLICT (board_id, window_id, character_id) DO UPDATE
-		SET score = EXCLUDED.score, secondary_score = EXCLUDED.secondary_score, submissions = EXCLUDED.submissions, active = TRUE`,
+		SET score = EXCLUDED.score, secondary_score = EXCLUDED.secondary_score, submissions = EXCLUDED.submissions,
+			active = TRUE, revision = scoreboard_entries.revision + 1`,
 		board.ID, mutation.WindowID, current.Character, current.Score, current.Secondary, current.Submissions); err != nil {
 		return scoreMutationReceipt{}, err
 	}

@@ -1,6 +1,6 @@
 # 持久化数据协议 v1
 
-Go 通过 `database/sql` 和 pgx 驱动访问 PostgreSQL。`astra migrate` 先安装平台表并校验 `goose_db_version`，再安装玩法表并校验 `game_schema_version`。两组迁移分别持有 PostgreSQL 会话级 advisory lock。正式宿主启动时只读校验两组结构。开发阶段直接更新 v1 建表 SQL，结构变化时在新开发库执行迁移。[平台建表 SQL](../../server/platform/backend/migrations/) · [玩法建表 SQL](../../server/game/migrations/)
+Go 通过 `database/sql` 和 pgx 驱动访问 PostgreSQL。`astra migrate` 先安装平台表并校验 `goose_db_version`，再安装玩法表并校验 `game_schema_version`。两组初始化分别持有 PostgreSQL 会话级 advisory lock。宿主启动时只读校验两组结构。首次上线前只维护当前 v1 建表 SQL。结构变化时，新建空开发库并执行 `astra migrate`，再通过当前的创建入口生成账号、角色和运营数据。[平台建表 SQL](../../server/platform/backend/migrations/) · [玩法建表 SQL](../../server/game/migrations/)
 
 角色行的 `save_data` 是以下形式的 JSON 对象。
 
@@ -26,7 +26,7 @@ Go 通过 `database/sql` 和 pgx 驱动访问 PostgreSQL。`astra migrate` 先�
 
 运行中的席位保存最后完成的权威 tick 投影。Go 每十秒尝试保存变更，并在主动离房、重连窗口到期、关闭房间和有序停服时保存最终位置。保存成功后释放角色占用。多节点写入同时校验席位、宿主租约和实例标识。玩法只合并自己负责的地图位置，角色属性及其他地图数据保留。宿主突然退出时可以恢复最近一次成功保存的位置。
 
-PostgreSQL 的 `save_version` 和 HTTP 的 `revision` 是同一个并发修订号。匹配现有修订号的写入成功后加一。新增一个存档格式时，先发布能读旧格式的解码器，再按明确的转换规则迁移。存档修订号、SQL 迁移版本和网络协议版本各自演进。
+PostgreSQL 的 `save_version` 和 HTTP 的 `revision` 是同一个并发修订号。匹配现有修订号的写入成功后加一。当前开发阶段的角色存档始终以 v1 格式建立。正式开服后的格式变更按本页末尾流程执行。
 
 邮箱找回表 `password_resets` 保存账号、重置码的 SHA-256 摘要和有效期。重置成功时，改密、清除该账号所有重置码与撤销旧 HTTP 会话在同一事务中完成。登录发放会话前重新核对当前密码记录，保证改密和登录并发时的顺序。
 
@@ -120,5 +120,3 @@ PostgreSQL 的 `save_version` 和 HTTP 的 `revision` 是同一个并发修订�
 2. 如需改变存档语义，发布可同时读取旧格式和新格式的解码器，继续使用旧格式写入，直到所有写入进程都已认识新格式。
 3. 开启新格式写入。对历史数据分批转换，按 `format_version` 和读取时的 `save_version` 更新，发生并发冲突时重新读取再转换。保留转换失败的角色标识和失败原因。
 4. 老格式的数据清点完毕后，再移除兼容读写路径或清理旧字段。Protobuf v1 的字段号照常保留。
-
-当前处于发布前，开发库从空库执行 `migrate`，直接应用仓库里的当前 v1 SQL。

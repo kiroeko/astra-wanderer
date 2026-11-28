@@ -1,6 +1,6 @@
 # 服务端启动配置
 
-在 `server` 目录把示例复制为 `configs/config.local.json`，填入本机 PostgreSQL 数据库名和账号。示例使用环境变量 `ASTRA_POSTGRES_PASSWORD` 取密码，也可以将 `password_env` 一行换为 `"password": "你的本机密码"`。Git 忽略 `configs/*.local.json`。首次运行需要预先创建数据库，再执行迁移。[配置示例](../../server/configs/config.example.json) · [数据库和认证部署](BACKEND.md)
+在 `server` 目录把示例复制为 `configs/config.local.json`，填入本机 PostgreSQL 数据库名和账号。示例使用环境变量 `ASTRA_POSTGRES_PASSWORD` 取密码，也可以将 `password_env` 一行换为 `"password": "你的本机密码"`。Git 忽略 `configs/*.local.json`。首次运行或开发期调整结构后，先建一个空开发库并更新本机配置，再运行 `migrate` 安装当前 v1 表结构。[配置示例](../../server/configs/config.example.json) · [持久化数据协议](DATA.md)
 
 ```powershell
 if (!(Test-Path ./configs/config.local.json)) {

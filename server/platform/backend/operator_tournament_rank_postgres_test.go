@@ -1,0 +1,244 @@
+package backend
+
+import (
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestPostgresOperatorTournamentRankModeration(t *testing.T) {
+	store, peer := testPostgresStore(t), testPostgresStore(t)
+	ctx := t.Context()
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	at := testPostgresRankClock(t, ctx, store, peer)
+	at(now)
+	newSession := func(role Role) Session {
+		t.Helper()
+		email, password := rand.Text()+"@example.test", rand.Text()
+		if _, err := store.CreateAccount(ctx, email, "Tournament operator", password, role); err != nil {
+			t.Fatal(err)
+		}
+		session, err := store.login(ctx, email, password, "operator")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return session
+	}
+	admin, operator := newSession(Admin), newSession(Operator)
+	first, _, _ := tournamentSeriesTestCharacter(t, ctx, store, "First entrant")
+	second, _, _ := tournamentSeriesTestCharacter(t, ctx, store, "Second entrant")
+	waiting, _, _ := tournamentSeriesTestCharacter(t, ctx, peer, "Waiting entrant")
+	instance, err := store.createTournament(ctx, admin.ID, TournamentSchedule{
+		Mode: "moderated-" + rand.Text(), Name: "Tournament rank moderation", StartsAt: now.Add(10 * time.Second),
+		EndsAt: now.Add(time.Minute), RewardGold: 50, MaxEntrants: 2, MaxAttempts: 3,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, character := range []Character{first, second} {
+		if err := store.enterTournament(ctx, instance.ID, character.AccountID, character.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	host := operatorTestHost(t, peer, nil)
+	path := "/v1/admin/tournaments/" + instance.ID + "/rankings"
+	readEntry := func(character string) operatorTournamentRank {
+		t.Helper()
+		var page operatorTournamentRankPage
+		roomTestRequest(t, ctx, host, "GET", path+"?character_id="+character, operator.AccessToken, "", 200, &page)
+		if page.Tournament.EntrantCount != 2 || !page.Editable || len(page.Entries) != 1 || page.Entries[0].Character != character {
+			t.Fatalf("incorrect tournament rank lookup: %+v", page)
+		}
+		return page.Entries[0]
+	}
+	change := func(session Session, method, character, key, body string, status int) {
+		t.Helper()
+		request, err := http.NewRequestWithContext(ctx, method, host.URL+path+"/"+character, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.Header.Set("Authorization", "Bearer "+session.AccessToken)
+		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set("Idempotency-Key", key)
+		response, err := host.Client().Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		if response.StatusCode != status {
+			var detail map[string]any
+			json.NewDecoder(response.Body).Decode(&detail)
+			t.Fatalf("%s %s returned %d, want %d: %v", method, character, response.StatusCode, status, detail)
+		}
+	}
+	correction := func(revision, wins, reason string) string {
+		return fmt.Sprintf(`{"revision":%q,"wins":%q,"reason":%q}`, revision, wins, reason)
+	}
+	scheduled, err := peer.operatorTournamentRanks(ctx, instance.ID, first.ID, "", 50)
+	if err != nil || scheduled.Editable || len(scheduled.Entries) != 1 {
+		t.Fatalf("moderation opened before the start: %+v %v", scheduled, err)
+	}
+	change(admin, "PUT", first.ID, "scheduled-attempt", correction(scheduled.Entries[0].Revision, "0", "Scheduled round"), 409)
+	at(instance.StartsAt)
+	for _, character := range []Character{first, second} {
+		if _, err := peer.RecordTournamentAttempt(ctx, instance.ID, character.ID, "initial-win", true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := readEntry(first.ID)
+	if _, err := store.RecordTournamentAttempt(ctx, instance.ID, first.ID, "a-loss", false); err != nil {
+		t.Fatal(err)
+	}
+	change(admin, "PUT", first.ID, "stale", correction(before.Revision, "2", "Judge review"), 409)
+	afterLoss := readEntry(first.ID)
+	if _, err := store.GrantTournamentAttempts(ctx, instance.ID, first.ID, "extra", 2); err != nil {
+		t.Fatal(err)
+	}
+	current := readEntry(first.ID)
+	if current.AttemptsUsed != "2" || current.ExtraAttempts != 2 || current.Wins != "1" ||
+		current.Revision == afterLoss.Revision || afterLoss.Revision == before.Revision {
+		t.Fatalf("unexpected current tournament rank: %+v", current)
+	}
+	body := correction(current.Revision, "2", "Judge review")
+	change(operator, "PUT", first.ID, "role-denied", body, 403)
+	change(admin, "PUT", first.ID, "no-reason", correction(current.Revision, "2", ""), 400)
+	change(admin, "PUT", first.ID, "too-many", correction(current.Revision, "3", "Too many wins"), 400)
+	change(admin, "PUT", first.ID, "correction", body, 204)
+	change(admin, "PUT", first.ID, "correction", body, 204)
+	change(admin, "PUT", first.ID, "correction", correction(current.Revision, "1", "Judge review"), 409)
+	corrected := readEntry(first.ID)
+	if corrected.Wins != "2" || corrected.Rank != 1 || corrected.Revision == current.Revision || corrected.AttemptsUsed != "2" {
+		t.Fatalf("incorrect corrected tournament rank: %+v", corrected)
+	}
+	if runnerUp := readEntry(second.ID); runnerUp.Rank != 2 {
+		t.Fatalf("filtered result lost global rank: %+v", runnerUp)
+	}
+	disqualifyBody := fmt.Sprintf(`{"revision":%q,"reason":"Rule violation"}`, corrected.Revision)
+	change(operator, "DELETE", first.ID, "role-delete-denied", disqualifyBody, 403)
+	change(admin, "DELETE", first.ID, "disqualification", disqualifyBody, 204)
+	entry := readEntry(first.ID)
+	if !entry.Disqualified || entry.Rank != 0 || entry.Wins != "2" || entry.AttemptsUsed != "2" ||
+		entry.ExtraAttempts != 2 || entry.Revision == corrected.Revision {
+		t.Fatalf("disqualification lost entry history: %+v", entry)
+	}
+	if err := store.enterTournament(ctx, instance.ID, first.AccountID, first.ID); !errors.Is(err, ErrTournamentEntryDisqualified) {
+		t.Fatalf("disqualified entrant rejoined: %v", err)
+	}
+	if err := store.enterTournament(ctx, instance.ID, waiting.AccountID, waiting.ID); !errors.Is(err, ErrTournamentFull) {
+		t.Fatalf("disqualification reopened capacity: %v", err)
+	}
+	if _, err := store.GrantTournamentAttempts(ctx, instance.ID, first.ID, "new-grant", 1); !errors.Is(err, ErrTournamentEntryDisqualified) {
+		t.Fatalf("new grant accepted for disqualified entrant: %v", err)
+	}
+	if _, err := store.RecordTournamentAttempt(ctx, instance.ID, first.ID, "new-win", true); !errors.Is(err, ErrTournamentEntryDisqualified) {
+		t.Fatalf("new win accepted for disqualified entrant: %v", err)
+	}
+	if retry, err := store.RecordTournamentAttempt(ctx, instance.ID, first.ID, "initial-win", true); err != nil || retry.AttemptsUsed != 1 {
+		t.Fatalf("previous attempt receipt changed: %+v %v", retry, err)
+	}
+	reward := RoomReward{ID: rand.Text(), Source: "tournament-test", CountWin: true, Room: rand.Text(), Epoch: 1, Tick: 1,
+		Mode: instance.Mode, Characters: []string{first.ID}, Gold: 5, OccurredAt: instance.StartsAt}
+	if err := store.ApplyRoomReward(ctx, reward); err != nil {
+		t.Fatalf("disqualification broke match rewards: %v", err)
+	}
+	if current := readEntry(first.ID); current != entry {
+		t.Fatalf("match reward changed disqualified entry: %+v", current)
+	}
+	modeRanks, err := store.Leaderboard(ctx, instance.Mode, "", "", 10)
+	if err != nil || len(modeRanks.Entries) != 1 || modeRanks.Entries[0].Character != first.ID || modeRanks.Entries[0].Wins != 1 {
+		t.Fatalf("disqualification affected competition outside this round: %+v %v", modeRanks, err)
+	}
+	board, err := store.tournamentBoard(ctx, instance.ID)
+	if err != nil || len(board) != 1 || board[0].Character != second.ID || board[0].Rank != 1 {
+		t.Fatalf("incorrect public tournament board: %+v %v", board, err)
+	}
+	active := readEntry(second.ID)
+	at(instance.EndsAt)
+	closed, err := peer.operatorTournamentRanks(ctx, instance.ID, "", "", 50)
+	if err != nil || closed.Editable || closed.Tournament.SettledAt != nil {
+		t.Fatalf("moderation did not close at the finish: %+v %v", closed, err)
+	}
+	change(admin, "DELETE", second.ID, "closed-attempt", fmt.Sprintf(`{"revision":%q,"reason":"Expired round"}`, active.Revision), 409)
+	at(instance.EndsAt.Add(5 * time.Second))
+	for _, host := range []*Store{store, peer} {
+		if err := host.settleTournament(ctx, instance.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	change(admin, "DELETE", first.ID, "disqualification", disqualifyBody, 204)
+	settled, err := peer.operatorTournamentRanks(ctx, instance.ID, "", "", 50)
+	if err != nil || settled.Editable || settled.Tournament.Winner != second.ID || settled.Tournament.SettledAt == nil {
+		t.Fatalf("settled tournament chose wrong winner: %+v %v", settled, err)
+	}
+	firstBag, err := store.Inventory(ctx, first.AccountID, first.ID)
+	if err != nil || firstBag.Gold != 5 {
+		t.Fatalf("incorrect match-only payout for disqualified entrant: %+v %v", firstBag, err)
+	}
+	secondBag, err := peer.Inventory(ctx, second.AccountID, second.ID)
+	if err != nil || secondBag.Gold != 50 {
+		t.Fatalf("incorrect winner payout: %+v %v", secondBag, err)
+	}
+	var audited int
+	err = peer.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM audit_log WHERE actor_id = $1 AND target = $2
+		AND outcome = 'success' AND details->'change'->>'character_id' = $3
+		AND action IN ('correct_tournament_rank', 'disqualify_tournament_entry')`, admin.ID, instance.ID, first.ID).Scan(&audited)
+	if err != nil || audited != 2 {
+		t.Fatalf("expected two audited rank changes, got %d: %v", audited, err)
+	}
+}
+
+func TestPostgresOperatorTournamentRankPages(t *testing.T) {
+	store := testPostgresStore(t)
+	ctx := t.Context()
+	now := time.Now().UTC()
+	a, _, _ := tournamentSeriesTestCharacter(t, ctx, store, "Tournament tie A")
+	b, _, _ := tournamentSeriesTestCharacter(t, ctx, store, "Tournament tie B")
+	c, _, _ := tournamentSeriesTestCharacter(t, ctx, store, "Tournament disqualified")
+	instance, err := store.createTournament(ctx, a.AccountID, TournamentSchedule{
+		Mode: "paged-" + rand.Text(), Name: "Page tournament", StartsAt: now.Add(-time.Minute),
+		EndsAt: now.Add(time.Minute), RewardGold: 50,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, character := range []Character{a, b, c} {
+		if err := store.enterTournament(ctx, instance.ID, character.AccountID, character.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const wins = "18446744073709551615"
+	if _, err := store.db.ExecContext(ctx, `UPDATE tournament_entries SET wins = $2::text::numeric,
+		attempts_used = $2::text::numeric, disqualified = character_id = $3 WHERE tournament_id = $1`, instance.ID, wins, c.ID); err != nil {
+		t.Fatal(err)
+	}
+	order := []string{a.ID, b.ID}
+	slices.Sort(order)
+	order = append(order, c.ID)
+	after := ""
+	for i, character := range order {
+		page, err := store.operatorTournamentRanks(ctx, instance.ID, "", after, 1)
+		if err != nil || len(page.Entries) != 1 || page.Entries[0].Character != character {
+			t.Fatalf("page %d got %+v %v", i, page, err)
+		}
+		entry := page.Entries[0]
+		if entry.Wins != wins || entry.AttemptsUsed != wins || entry.Disqualified != (i == 2) ||
+			!entry.Disqualified && entry.Rank != uint64(i+1) || entry.Disqualified && entry.Rank != 0 {
+			t.Fatalf("incorrect exact counters or rank: %+v", entry)
+		}
+		after = page.NextCursor
+		if (after == "") != (i == len(order)-1) {
+			t.Fatalf("page %d cursor=%q", i, after)
+		}
+		if i == 0 {
+			if _, err := store.operatorTournamentRanks(ctx, rand.Text(), "", after, 1); !errors.Is(err, ErrInvalid) {
+				t.Fatalf("cursor was accepted against the wrong tournament: %v", err)
+			}
+		}
+	}
+}

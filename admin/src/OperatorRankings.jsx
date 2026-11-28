@@ -1,0 +1,324 @@
+import React, { useEffect, useState } from 'react';
+import { Badge, Card, Table } from './OperatorUI.jsx';
+
+const boardsPath = '/v1/admin/scoreboards';
+const tournamentsPath = '/v1/admin/tournaments';
+const tournamentCatalogPath = '/v1/admin/rankings/tournaments';
+const keyPattern = '[A-Za-z0-9_.\\u002d]+';
+const orders = { descending: '高分优先', ascending: '低分优先' };
+const rules = { best: '保留最佳成绩', replace: '以新成绩替换', increment: '累计加分', decrement: '累计扣分' };
+const timeFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'short' });
+const windowTimeFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'medium' });
+const formatTime = (value) => value ? timeFormat.format(new Date(value)) : '—';
+
+function queryPath(path, fields) {
+  const query = new URLSearchParams({ limit: '20' });
+  for (const [key, value] of Object.entries(fields)) {
+    if (value !== '' && value !== undefined) query.set(key, value);
+  }
+  return `${path}?${query}`;
+}
+
+function usePage(api, path, refreshKey) {
+  const [result, setResult] = useState(null);
+  const [retry, setRetry] = useState(0);
+  useEffect(() => {
+    if (!path) return;
+    let active = true;
+    api(path).then((data) => {
+      if (active) setResult({ api, path, refreshKey, retry, data });
+    }).catch((error) => {
+      if (active) setResult({ api, path, refreshKey, retry, error: error.message });
+    });
+    return () => { active = false; };
+  }, [api, path, refreshKey, retry]);
+  const current = result?.api === api && result.path === path && result.refreshKey === refreshKey && result.retry === retry;
+  return { ...(current ? result : {}), loading: Boolean(path) && !current, refresh: () => setRetry((previous) => previous + 1) };
+}
+
+function usePager() {
+  const [pages, setPages] = useState(['']);
+  return {
+    cursor: pages.at(-1),
+    previous: pages.length > 1 ? () => setPages((current) => current.slice(0, -1)) : null,
+    next: (cursor) => setPages((current) => [...current, cursor]),
+    reset: () => setPages(['']),
+  };
+}
+
+function Pagination({ pager, next, label = '下一页', previousLabel = '上一页', onMove }) {
+  if (!pager.previous && !next) return null;
+  return <div className="button-row">
+    {pager.previous && <button className="secondary" onClick={() => { pager.previous(); onMove?.(); }}>{previousLabel}</button>}
+    {next && <button className="secondary" onClick={() => { pager.next(next); onMove?.(); }}>{label}</button>}
+  </div>;
+}
+
+function PageStatus({ page }) {
+  if (page.loading) return <div className="details"><p role="status">加载中…</p></div>;
+  if (!page.error) return null;
+  return <div className="details"><p className="notice error" role="alert">{page.error}</p>
+    <button className="secondary" onClick={page.refresh}>重试</button></div>;
+}
+
+function writeReason(value) {
+  const reason = String(value).trim();
+  if (!reason || [...reason].length > 160) throw new Error('操作原因需要 1 至 160 个字符。');
+  return reason;
+}
+
+function exactScore(value) {
+  const text = String(value).trim();
+  const score = Number(text);
+  if (!/^-?\d+$/.test(text) || !Number.isSafeInteger(score)) throw new Error('分数必须是有效的安全范围整数。');
+  return score;
+}
+
+function exactWins(value) {
+  const wins = String(value).trim();
+  if (!/^\d{1,20}$/.test(wins) || BigInt(wins) > (1n << 64n) - 1n) throw new Error('胜场必须是有效的非负整数。');
+  return BigInt(wins).toString();
+}
+
+function CreateBoard({ action, close, created }) {
+  const [schedule, setSchedule] = useState('none');
+  const [error, setError] = useState('');
+  function submit(event) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    try {
+      const reason = writeReason(form.get('reason'));
+      const name = String(form.get('name')).trim();
+      if (!name || [...name].length > 32) throw new Error('榜单名称需要 1 至 32 个字符。');
+      const resetSeconds = Number(form.get('reset_seconds'));
+      const offset = Number(form.get('reset_offset_seconds'));
+      if (offset > 0 && offset >= resetSeconds) throw new Error('周期偏移必须小于重置周期。');
+      setError('');
+      action({
+        title: '创建普通榜', target: name, path: boardsPath, method: 'POST', requestKey: crypto.randomUUID(),
+        body: { key: form.get('key'), name, order: form.get('order'), rule: form.get('rule'), reason,
+          reset_seconds: resetSeconds, reset_offset_seconds: offset, reset_cron: String(form.get('reset_cron') ?? '').trim(),
+          max_submissions: Number(form.get('max_submissions')) },
+        onSuccess: (board) => { created(board); return `已创建榜单「${board.name}」。`; },
+      });
+    } catch (failure) { setError(failure.message); }
+  }
+  return <Card title="创建普通榜"><form className="ranking-form details" onSubmit={submit}>
+    <div className="ranking-fields">
+      <label>榜单键<input name="key" pattern={keyPattern} maxLength={64} required autoFocus /></label>
+      <label>榜单名称<input name="name" maxLength={64} required /></label>
+      <label>排序方式<select aria-label="排序方式" name="order">
+        {Object.entries(orders).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+      </select></label>
+      <label>提交规则<select aria-label="提交规则" name="rule">
+        {Object.entries(rules).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+      </select></label>
+      <label>每窗口提交上限（0 为不限）<input name="max_submissions" type="number" min="0" max="4294967295" defaultValue="0" required /></label>
+      <label>重置方式<select aria-label="重置方式" value={schedule} onChange={(event) => setSchedule(event.target.value)}>
+        <option value="none">永久</option><option value="interval">固定周期</option><option value="cron">Cron（UTC）</option>
+      </select></label>
+      {schedule === 'interval' && <><label>重置周期（秒）<input name="reset_seconds" type="number" min="1" max="4294967295" required /></label>
+        <label>周期偏移（秒）<input name="reset_offset_seconds" type="number" min="0" max="4294967295" defaultValue="0" required /></label></>}
+      {schedule === 'cron' && <label>五字段 Cron（UTC）<input name="reset_cron" placeholder="0 0 * * *" maxLength={128} required /></label>}
+    </div>
+    <label>操作原因<input name="reason" maxLength={320} required /></label>
+    {error && <p className="notice error" role="alert">{error}</p>}
+    <div className="button-row"><button className="primary">提交创建</button>
+      <button className="secondary" type="button" onClick={close}>取消</button></div>
+  </form></Card>;
+}
+
+function ScoreboardDirectory({ page, pager, selected, choose }) {
+  return <><PageStatus page={page} />{page.data && <>
+    <Table headers={['普通榜', '排序', '提交规则', '重置', '操作']} rows={(page.data.boards ?? []).map((board) => <tr
+      key={board.id} className={board.id === selected?.id ? 'selected' : undefined}>
+      <td><b>{board.name}</b><small className="mono">{board.key}</small></td><td>{orders[board.order]}</td><td>{rules[board.rule]}</td>
+      <td>{board.reset_cron ? `${board.reset_cron} UTC` : board.reset_seconds ? `每 ${board.reset_seconds} 秒` : '永久'}</td>
+      <td><button className="secondary" onClick={() => choose(board)} aria-label={`查看普通榜 ${board.name}`}>查看榜单</button></td>
+    </tr>)} />
+    {(pager.previous || page.data.next_key) && <div className="ranking-pagination details"><Pagination pager={pager} next={page.data.next_key} /></div>}
+  </>}</>;
+}
+
+function TournamentDirectory({ page, pager, selected, choose }) {
+  return <><PageStatus page={page} />{page.data && <>
+    <Table headers={['赛事', '开赛时间', '结束时间', '报名', '操作']} rows={(page.data.tournaments ?? []).map((tournament) => <tr
+      key={tournament.id} className={tournament.id === selected?.id ? 'selected' : undefined}>
+      <td><b>{tournament.name}</b><small className="mono">{tournament.mode}</small></td><td>{formatTime(tournament.starts_at)}</td>
+      <td>{formatTime(tournament.ends_at)}</td><td>{tournament.entrant_count}</td>
+      <td><button className="secondary" onClick={() => choose(tournament)} aria-label={`查看赛事榜 ${tournament.name}`}>查看榜单</button></td>
+    </tr>)} />
+    {(pager.previous || page.data.next_cursor) && <div className="ranking-pagination details"><Pagination pager={pager} next={page.data.next_cursor} /></div>}
+  </>}</>;
+}
+
+function ScoreWindows({ page, pager, selected, choose }) {
+  const closed = page.data?.closed ?? [];
+  const options = selected && !closed.some((window) => window.id === selected.id) ? [selected, ...closed] : closed;
+  return <><PageStatus page={page} />{page.data && <div className="ranking-window-picker">
+    <label>榜单窗口<select aria-label="榜单窗口" value={selected?.id ?? ''} onChange={(event) =>
+      choose(options.find((window) => String(window.id) === event.target.value) ?? null)}>
+      <option value="">当前窗口</option>{options.map((window) => <option key={window.id} value={window.id}>
+        {windowTimeFormat.format(new Date(window.starts_at))} 至 {windowTimeFormat.format(new Date(window.ends_at))}（{window.id}）
+      </option>)}
+    </select></label>
+    <Pagination pager={pager} next={page.data.next_before} label="更早窗口" previousLabel="较新窗口" />
+  </div>}</>;
+}
+
+function CharacterFilter({ selected, filter }) {
+  const [value, setValue] = useState(selected);
+  return <form className="inline-form ranking-filter" onSubmit={(event) => { event.preventDefault(); filter(value.trim()); }}>
+    <label>角色 ID<input value={value} placeholder="按完整 ID 查询" maxLength={64} pattern={keyPattern}
+      onChange={(event) => setValue(event.target.value)} /></label>
+    <button className="secondary">查询成绩</button>
+    {selected && <button className="secondary" type="button" onClick={() => { setValue(''); filter(''); }}>清除筛选</button>}
+  </form>;
+}
+
+const editorTitles = {
+  score: '修正普通榜成绩', wins: '修正赛事胜场', remove: '移除榜单记录', disqualify: '取消参赛资格', retire: '下架普通榜',
+};
+const destructiveEffects = {
+  remove: '该角色的成绩将从当前窗口移除。',
+  disqualify: '该角色将退出赛事排名，且无法重新报名本场赛事。',
+  retire: '该榜单与所有窗口的成绩将永久删除。',
+};
+
+function RankingEditor({ draft, action, close, changed, conflict }) {
+  const [error, setError] = useState('');
+  const { kind, target, path, revision, windowID, row } = draft;
+  const effect = destructiveEffects[kind];
+  const destructive = Boolean(effect);
+  function submit(event) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    try {
+      const body = { reason: writeReason(form.get('reason')) };
+      if (revision !== undefined) body.revision = revision;
+      if (windowID !== undefined) body.window_id = windowID;
+      if (kind === 'score') {
+        body.score = exactScore(form.get('score'));
+        body.secondary_score = exactScore(form.get('secondary_score'));
+      }
+      if (kind === 'wins') {
+        body.wins = exactWins(form.get('wins'));
+        if (BigInt(body.wins) > BigInt(row.attempts_used)) throw new Error('胜场不能超过已用次数。');
+      }
+      setError('');
+      action({
+        title: editorTitles[kind], target: effect ? `${target}。${effect}` : target,
+        path, body, method: destructive ? 'DELETE' : 'PUT', destructive,
+        requestKey: crypto.randomUUID(),
+        onSuccess: () => { changed(kind); return `${editorTitles[kind]}成功。`; },
+        onError: (failure) => {
+          if (failure.status !== 404 && failure.status !== 409) return false;
+          conflict('榜单状态已经变化。已重新加载，请重新选择操作对象。');
+          return true;
+        },
+      });
+    } catch (failure) { setError(failure.message); }
+  }
+  return <Card title={editorTitles[kind]}><form className="ranking-form details" onSubmit={submit}>
+    <p className="ranking-identifier">{target}</p>
+    {kind === 'score' && <div className="ranking-fields"><label>分数<input name="score" defaultValue={row.score} required autoFocus /></label>
+      <label>次分<input name="secondary_score" defaultValue={row.secondary_score} required /></label></div>}
+    {kind === 'wins' && <label>胜场<input name="wins" inputMode="numeric" defaultValue={row.wins} required autoFocus /></label>}
+    <label>操作原因<input name="reason" maxLength={320} required autoFocus={destructive} /></label>
+    {error && <p className="notice error" role="alert">{error}</p>}
+    <div className="button-row"><button className={destructive ? 'danger' : 'primary'}>提交操作</button>
+      <button className="secondary" type="button" onClick={close}>取消</button></div>
+  </form></Card>;
+}
+
+function Results({ api, action, writable, deletable, refreshKey, selection, tournament, retired }) {
+  const [character, setCharacter] = useState('');
+  const [window, setWindow] = useState(null);
+  const [draft, setDraft] = useState(null);
+  const [message, setMessage] = useState('');
+  const pager = usePager();
+  const windowsPager = usePager();
+  const readPath = tournament ? `${tournamentsPath}/${encodeURIComponent(selection.id)}/rankings` : `${boardsPath}/${encodeURIComponent(selection.key)}`;
+  const page = usePage(api, queryPath(readPath, { character_id: character, after: pager.cursor, window: window?.id }), refreshKey);
+  const windowsPath = tournament ? null : queryPath(`${readPath}/windows`, { before: windowsPager.cursor });
+  const windowsPage = usePage(api, windowsPath, refreshKey);
+  const editable = tournament ? page.data?.editable :
+    page.data && !page.data.window.closed && page.data.board.id === selection.id;
+  const showActions = Boolean(editable && (writable || deletable));
+  const showEditor = editable && draft && (destructiveEffects[draft.kind] ? deletable : writable);
+  const writePath = tournament ? readPath : `${boardsPath}/${encodeURIComponent(selection.id)}`;
+  const context = tournament ? selection.name : `${selection.name}（${selection.key}）`;
+  function clear() { setDraft(null); setMessage(''); }
+  function selectContext(update) { update(); pager.reset(); clear(); }
+  function start(kind, row) {
+    clear();
+    const path = row ? `${writePath}${tournament ? '' : '/entries'}/${encodeURIComponent(row.character_id)}` : writePath;
+    setDraft({ kind, row, target: row ? `${context} · ${row.name || row.character_id}（${row.character_id}）` : context,
+      path, revision: row?.revision, windowID: row && !tournament ? page.data.window.id : undefined });
+  }
+  function updated(kind) {
+    clear();
+    pager.reset();
+    if (kind === 'retire') retired();
+  }
+  const headers = tournament ? ['名次', '角色', '胜场', '已用次数', '额外次数', '参赛状态'] : ['名次', '角色', '分数', '次分', '提交次数'];
+  const editLabel = tournament ? '修正胜场' : '修正分数';
+  const deleteLabel = tournament ? '取消参赛资格' : '移除记录';
+  return <>
+    <Card title={context} action={page.data && <Badge tone={editable ? 'green' : 'neutral'}>{editable ? '当前榜单' : '只读'}</Badge>}>
+      <div className="details ranking-controls">
+        {!tournament && <ScoreWindows page={windowsPage} pager={windowsPager} selected={window}
+          choose={(selected) => selectContext(() => setWindow(selected))} />}
+        <CharacterFilter selected={character} filter={(value) => selectContext(() => setCharacter(value))} />
+        <div className="button-row">
+          <button className="secondary" onClick={() => { pager.reset(); windowsPager.reset(); page.refresh(); if (!tournament) windowsPage.refresh(); clear(); }}>刷新成绩</button>
+          {!tournament && editable && deletable && <button className="danger" onClick={() => start('retire')}>下架普通榜</button>}
+        </div>
+        {message && <p className="notice error" role="alert">{message}</p>}
+      </div>
+      <PageStatus page={page} />{page.data && <>
+        <Table headers={showActions ? [...headers, '操作'] : headers} rows={(page.data.entries ?? []).map((row) => <tr key={row.character_id}>
+          <td>{row.rank || '—'}</td><td><b>{row.name}</b><small className="mono">{row.character_id}</small></td>
+          {tournament ? <><td>{row.wins}</td><td>{row.attempts_used}</td><td>{row.extra_attempts}</td>
+            <td>{row.disqualified ? <Badge tone="red">资格已取消</Badge> : '有效'}</td></> :
+            <><td>{row.score}</td><td>{row.secondary_score}</td><td>{row.submissions}</td></>}
+          {showActions && <td>{row.revision && !row.disqualified && <div className="button-row">
+            {writable && <button className="secondary" onClick={() => start(tournament ? 'wins' : 'score', row)}>{editLabel}</button>}
+            {deletable && <button className="danger" onClick={() => start(tournament ? 'disqualify' : 'remove', row)}>{deleteLabel}</button>}
+          </div>}</td>}
+        </tr>)} empty={character ? '未找到该角色的成绩' : '暂无成绩'} />
+        {(pager.previous || page.data.next_cursor) && <div className="ranking-pagination details"><Pagination pager={pager} next={page.data.next_cursor} onMove={clear} /></div>}
+      </>}
+    </Card>
+    {showEditor && <RankingEditor key={`${draft.kind}:${draft.row?.character_id ?? ''}`} draft={draft} action={action}
+      close={clear} changed={updated} conflict={(notice) => { setDraft(null); setMessage(notice); pager.reset(); page.refresh(); if (!tournament) windowsPage.refresh(); }} />}
+  </>;
+}
+
+function RankingCatalog({ tournament, api, action, writable, deletable, refreshKey }) {
+  const [selected, setSelected] = useState(null);
+  const [creating, setCreating] = useState(false);
+  const pager = usePager();
+  const page = usePage(api, queryPath(tournament ? tournamentCatalogPath : boardsPath, { after: pager.cursor }), refreshKey);
+  const showCreate = creating && writable;
+  const directory = { page, pager, selected, choose: (item) => { setCreating(false); setSelected(item); } };
+  return <>
+    <Card title={tournament ? '赛事榜目录' : '普通榜目录'} action={!tournament && writable && !showCreate &&
+      <button className="primary" onClick={() => setCreating(true)}>创建普通榜</button>}>
+      {tournament ? <TournamentDirectory {...directory} /> : <ScoreboardDirectory {...directory} />}
+    </Card>
+    {showCreate && <CreateBoard action={action} close={() => setCreating(false)} created={(board) => {
+      setCreating(false); setSelected(board); pager.reset();
+    }} />}
+    {!showCreate && selected && <Results key={selected.id} api={api} action={action} writable={writable} deletable={deletable}
+      refreshKey={refreshKey} selection={selected} tournament={tournament} retired={() => { setSelected(null); pager.reset(); }} />}
+  </>;
+}
+
+export function OperatorRankings(props) {
+  const [tab, setTab] = useState('boards');
+  return <><div className="button-row" role="group" aria-label="榜单类型">
+    <button className={tab === 'boards' ? 'primary' : 'secondary'} aria-pressed={tab === 'boards'} onClick={() => setTab('boards')}>普通榜</button>
+    <button className={tab === 'tournaments' ? 'primary' : 'secondary'} aria-pressed={tab === 'tournaments'} onClick={() => setTab('tournaments')}>赛事榜</button>
+  </div><RankingCatalog key={tab} tournament={tab === 'tournaments'} {...props} /></>;
+}

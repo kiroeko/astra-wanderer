@@ -40,12 +40,20 @@
 | `GET /v1/tournaments/series?after=&limit=50` | 周期定义按键升序。下一页可以用本页末尾的 `key`。 | `TournamentSeriesAsync` |
 | `GET /v1/tournaments/series/{key}/instances?before=&limit=50` | 按开始时间倒序查询实例。续页使用返回的 RFC 3339 `next_before`。 | `TournamentInstancesAsync` |
 | `POST /v1/tournaments/{id}/entries` | 对具体实例报名，输入 `character_id`。 | `EnterTournamentAsync` |
-| `GET /v1/tournaments/{id}/entries?character_id=...` | 查询本人角色的报名时间、胜场、已用次数 `attempts_used`、计入补发的上限 `max_attempts` 和补发次数 `extra_attempts`。 | `TournamentEntryAsync` |
+| `GET /v1/tournaments/{id}/entries?character_id=...` | 查询本人角色的报名时间、胜场、已用次数 `attempts_used`、计入补发的上限 `max_attempts`、补发次数 `extra_attempts` 及资格状态 `disqualified`。 | `TournamentEntryAsync` |
 | `GET /v1/tournaments/{id}/leaderboard` | 查看具体实例的排行、胜场与次数。 | `TournamentBoardAsync` |
 | `POST /v1/admin/tournaments/{id}/attempts` | 增加一个参赛角色的尝试次数，需 `tournaments.write`。 | |
 | `GET /v1/admin/tournaments/series` | 运营周期目录，需 `tournaments.read`。 | |
 | `POST /v1/admin/tournaments/series` | 运营创建周期，需 `tournaments.write`。 | |
 | `GET /v1/admin/tournaments/series/{key}/instances` | 运营查周期历史，需 `tournaments.read`。 | |
+
+## 运营排行管理
+
+从运营台「榜单 → 赛事榜」选择单次或周期实例。`GET /v1/admin/rankings/tournaments?after=&limit=32` 按开始时间和实例 ID 倒序，续页用 `next_cursor`。`GET /v1/admin/tournaments/{id}/rankings?character_id=&after=&limit=50` 查看成绩、已用次数、补发次数和资格状态。有效成绩排在前面，取消资格的记录保留且没有名次。指定角色时省略 `after`。两个入口都使用 `rankings.read`。
+
+响应中的 `editable` 来自 PostgreSQL 时钟和结算状态，赛程开放期间为真。修正胜场用 `PUT /v1/admin/tournaments/{id}/rankings/{character}`，提交 `wins`、`revision` 和 `reason`，需要 `rankings.write`。`wins` 和 `revision` 使用十进制字符串，胜场上限为已用尝试次数。取消资格使用同一路径的 `DELETE`，提交 `revision` 和 `reason`，需要 `rankings.delete`。两种操作共用[榜单请求键和审计规则](LEADERBOARDS.md#运营管理)，并校验最新修订与赛事开放时间。
+
+取消资格保留原胜场、占用的报名名额和已消耗次数。该角色从赛事排名移除，失去赛事冠军资格。开放期内再次报名、新赛事计分和补发尝试次数返回 `409 tournament_entry_disqualified`。已成功操作的原收据可重试，普通对局奖励和赛季榜仍按原规则结算。赛程截止后保留终局和奖励记录供查阅。[运营实现](../../server/platform/backend/operator_tournament_rank.go)
 
 ## 开放和结束回调
 

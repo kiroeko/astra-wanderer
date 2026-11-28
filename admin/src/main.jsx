@@ -8,6 +8,7 @@ import { useOperatorSession } from './api.js';
 import { ConfigReleaseEditor } from './ConfigReleaseEditor.jsx';
 import { Badge, Card, Table } from './OperatorUI.jsx';
 import { AnnouncementsPanel, NotificationsPanel } from './OperatorNotices.jsx';
+import { OperatorRankings } from './OperatorRankings.jsx';
 import { StoragePanel } from './StoragePanel.jsx';
 import './style.css';
 
@@ -18,6 +19,7 @@ const navigation = [
   ['notifications', '玩家通知', Inbox, ['notifications.read']],
   ['storage', '存档', Database, ['storage.read']],
   ['seasons', '赛季', Trophy, ['seasons.read']], ['tournaments', '赛事', Trophy, ['tournaments.read']],
+  ['rankings', '榜单', Trophy, ['rankings.read']],
   ['configs', '运营配置', SlidersHorizontal, ['configs.read', 'runtime.read']],
   ['host-config', '宿主配置', Server, ['hosts.config']],
   ['host-resources', '宿主资源', Activity, ['metrics.read']],
@@ -815,7 +817,9 @@ function Audit({ events, older, open }) {
     room_admission: '调整房间准入', drain_node: '排空节点', remove_chat: '移除消息', create_season: '创建赛季', grant_assets: '补发资产',
     publish_config: '发布业务配置', set_runtime_setting: '更新运行设置', create_tournament: '创建赛事',
     write_storage_object: '写入存档', delete_storage_object: '删除存档',
-    publish_announcement: '发布公告', delete_notification: '删除玩家通知' };
+    publish_announcement: '发布公告', delete_notification: '删除玩家通知',
+    create_scoreboard: '创建普通榜', delete_scoreboard: '下架普通榜', correct_scoreboard_entry: '修正普通榜成绩',
+    delete_scoreboard_entry: '移除榜单记录', correct_tournament_rank: '修正赛事胜场', disqualify_tournament_entry: '取消参赛资格' };
   return <Card title="操作记录" action={events.length > 0 && <button className="secondary" onClick={older}>加载更早</button>}>
     <Table headers={['时间', '操作者', '操作', '目标', '结果', '详情']} rows={events.map((event) => <tr key={event.id}>
       <td>{formatTime(event.created_at)}</td><td>{event.actor}</td><td>{actions[event.action] || event.action}</td>
@@ -866,6 +870,7 @@ const permissionNames = {
   'storage.read': '读取玩家存档', 'storage.write': '写入玩家存档', 'storage.delete': '删除玩家存档',
   'announcements.read': '查看运营公告', 'announcements.send': '发布运营公告',
   'notifications.read': '查看玩家通知', 'notifications.delete': '删除玩家通知',
+  'rankings.read': '查看榜单', 'rankings.write': '创建榜单和修正成绩', 'rankings.delete': '移除榜单和取消参赛资格',
 };
 
 function AccessTemplates({ page, action, more }) {
@@ -1095,6 +1100,8 @@ function Console({ session, logout, api }) {
         </>}
         {tab === 'tournaments' && <Tournaments tournaments={tournaments} series={tournamentSeries} modes={modes} writable={can('tournaments.write')}
           action={openConfirmation} api={api} />}
+        {tab === 'rankings' && <OperatorRankings api={api} writable={can('rankings.write')} deletable={can('rankings.delete')}
+          action={openConfirmation} refreshKey={assetRefresh} />}
         {tab === 'host-config' && <HostConfig api={api} />}
         {tab === 'storage' && <StoragePanel api={api} writable={can('storage.write')} deletable={can('storage.delete')}
           action={openConfirmation} refreshKey={assetRefresh} />}

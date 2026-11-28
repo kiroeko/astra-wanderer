@@ -4,7 +4,7 @@
 
 ## 本地开发
 
-先在 `server/configs/config.local.json` 配置 PostgreSQL 并完成迁移。设置环境变量 `ASTRA_ADMIN_PASSWORD` 后，在仓库的 `server/` 目录创建首次登录的管理员。该命令和 Go 服务默认读取同一个启动配置。[数据库和启动配置](../server/CONFIGURATION.md#postgresql-连接)
+首次启动前，在 `server/configs/config.local.json` 指向一个空的 PostgreSQL 数据库，在仓库的 `server/` 目录运行 `go run ./cmd/astra migrate` 建立当前 v1 结构。设置环境变量 `ASTRA_ADMIN_PASSWORD` 后，在同一目录创建首次登录的管理员。两条命令和 Go 服务默认读取同一个启动配置。[数据库和启动配置](../server/CONFIGURATION.md#postgresql-连接)
 
 ```powershell
 go run ./cmd/astra provision-admin -email ops@example.com -name AstraOps
@@ -39,6 +39,8 @@ Vite 默认把 `/v1` 代理到 `http://127.0.0.1:7080`。用环境变量 `ASTRA_
 「存档」按集合、账号 ID 和键查找对象，也可以查询已登记索引。具有对应权限时可创建、更新或删除单个对象。修改前确认修订并填写原因。版本冲突时可加载当前数据，核对后再提交。[存档接口和审计](../server/DATA.md#运营存档管理)
 
 「公告」可定向或全服发送，并查看写入收件箱的数量。「玩家通知」按收件账号检查通知及已读状态，授权后可填写原因并撤回单条通知。[公告接口与投递](../server/BACKEND.md#运营公告与玩家通知)
+
+「榜单」可浏览独立分数榜及赛事榜，按周期或角色 ID 找到具体成绩。管理员可建榜、删榜、修正当前成绩和取消赛事资格，每次操作填写原因并写入审计。历史窗口和结束赛事可以浏览。提示修订冲突时，重新读取当前记录再决定是否修改。[分数榜](../server/LEADERBOARDS.md#运营管理) · [赛事榜](../server/TOURNAMENTS.md#运营排行管理)
 
 管理员可在「运营人员」页面为新邮箱签发邀请、检查验证器状态和移除运营权限。被邀请的人在登录页选择「接受运营邀请」，设置自己的密码。[运营人员与邀请](../server/OPERATOR_STAFF.md)
 

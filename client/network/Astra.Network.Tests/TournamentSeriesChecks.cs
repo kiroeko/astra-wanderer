@@ -25,7 +25,7 @@ internal static class TournamentSeriesChecks
         if (firstRank.Length != 1 || secondRank.Length != 1 || firstRank[0].CharacterId == secondRank[0].CharacterId)
             throw new InvalidOperationException("The SDK did not recover separate tournament rankings.");
         var allowance = await client.TournamentEntryAsync(first, firstRank[0].CharacterId, stop);
-        if (allowance is not { Wins: 1, AttemptsUsed: 1, MaxAttempts: 0, ExtraAttempts: 0 } || firstRank[0].AttemptsUsed != 1 ||
+        if (allowance is not { Wins: 1, AttemptsUsed: 1, MaxAttempts: 0, ExtraAttempts: 0, Disqualified: false } || firstRank[0].AttemptsUsed != 1 ||
             history.Instances[1].EntrantCount != 1)
             throw new InvalidOperationException("Unlimited tournament attempt counts failed to round-trip.");
     }

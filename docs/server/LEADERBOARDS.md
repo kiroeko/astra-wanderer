@@ -78,4 +78,20 @@ options.ScoreboardResets = resets
 
 分数查询使用有序索引取有限条目，需要绝对名次的页面以第一条记录为锚点统计其前方记录数。跨宿主直接读取 PostgreSQL 的同一份成绩。[排序与分页](../../server/platform/backend/leaderboards_scores.go) · [客户端入口](../../client/network/Astra.Network/BackendClient.Scoreboards.cs)
 
+## 运营管理
+
+「榜单」页面可创建独立榜，查看排序、计分规则、限制、周期和指定角色的名次。读取使用 `rankings.read`，建榜和修正使用 `rankings.write`，删除使用 `rankings.delete`。所有写操作都要求填写 `reason`（去掉首尾空白后最多 160 个字符）并发送 `Idempotency-Key`（最多 96 个字母、数字、点、下划线或连字符）。相同管理员、请求键和内容的成功请求可在其他宿主重试。更改请求内容返回 409。操作、收据及审计在同一个 PostgreSQL 事务中提交。
+
+| HTTP | 用途 |
+| --- | --- |
+| `GET /v1/admin/scoreboards?after=&limit=32` | 按榜键分页，续页使用 `next_key`。 |
+| `POST /v1/admin/scoreboards` | 提交榜定义和 `reason`，成功返回独立榜实例。 |
+| `GET /v1/admin/scoreboards/{key}?window=&character_id=&after=&limit=20` | 默认读当前窗。可指定周期，或用 `character_id` 精确查一名角色。指定角色时省略 `after`。运营成绩额外返回字符串 `revision`。 |
+| `GET /v1/admin/scoreboards/{key}/windows?before=&limit=20` | 当前窗与历史窗。续页使用 `next_before`。 |
+| `PUT /v1/admin/scoreboards/{id}/entries/{character}` | 提交 `window_id`、`revision`、`score`、`secondary_score`、`reason`，直接更正当前成绩。 |
+| `DELETE /v1/admin/scoreboards/{id}/entries/{character}` | 提交 `window_id`、`revision`、`reason`，将当前成绩移出排行。 |
+| `DELETE /v1/admin/scoreboards/{id}` | 提交 `reason`，按实例删除整个榜，级联清除成绩、玩法提交收据和该实例待处理的周期回调。运营审计和删除收据保留。 |
+
+修正和单条删除保留已用提交次数。玩法提交和运营修改都会更新记录修订。修订冲突或窗口已经关闭时，重新读取榜或当前成绩后再提交。单条删除后，角色在还有提交机会时可以用合法的新成绩重新上榜。关闭窗可继续查询，用于核对当期结果。重新创建同名榜会产生新实例 ID，重试原实例的删除只返回原收据。[运营实现](../../server/platform/backend/operator_scoreboards.go) · [赛事榜维护](TOURNAMENTS.md#运营排行管理)
+
 Nakama 的秒、年份表达式扩展及独立于排行榜的赛事参与次数仍需后续覆盖。

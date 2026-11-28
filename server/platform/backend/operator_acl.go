@@ -22,6 +22,7 @@ var operatorRules = map[string]Role{
 	"metrics.read": Operator, "hosts.config": Operator, "audit.read": Operator, "chat.read": Moderator, "chat.delete": Moderator,
 	"seasons.read": Moderator, "seasons.write": Operator,
 	"tournaments.read": Operator, "tournaments.write": Operator,
+	"rankings.read": Operator, "rankings.write": Admin, "rankings.delete": Admin,
 	"configs.read": Operator, "configs.write": Operator,
 	"runtime.read": Operator, "runtime.write": Operator,
 	"storage.read": Operator, "storage.write": Admin, "storage.delete": Admin,

@@ -116,10 +116,11 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 		{"operator invitations", `SELECT email, id, inviter_id, display_name, role, template_key, template_revision, mfa_required,
 			token_hash, expires_at FROM operator_invitations LIMIT 0`},
 		{"scoreboards", `SELECT b.id, b.board_key, b.name, b.sort_order, b.score_rule, b.created_at, b.reset_seconds,
-			b.reset_offset_seconds, b.reset_cron, b.max_submissions, e.character_id, e.score, e.secondary_score, e.window_id, e.submissions, e.active,
+			b.reset_offset_seconds, b.reset_cron, b.max_submissions, e.character_id, e.score, e.secondary_score, e.window_id, e.submissions, e.active, e.revision,
 			r.request_key, r.payload_hash, r.response_data FROM scoreboards b LEFT JOIN scoreboard_entries e ON e.board_id = b.id
 			LEFT JOIN scoreboard_requests r ON r.board_id = b.id LIMIT 0`},
 		{"scoreboard reset listeners", `SELECT board_id, listener_key, next_window_id, next_at FROM scoreboard_reset_listeners LIMIT 0`},
+		{"operator rank receipts", `SELECT actor_id, request_key, payload_hash, response_data FROM operator_rank_receipts LIMIT 0`},
 		{"game config contracts", `SELECT config_key, definition_hash, schema_data, default_data FROM config_contracts LIMIT 0`},
 		{"game config releases", `SELECT is_reset, notice_pending FROM config_releases LIMIT 0`},
 		{"match confirmation", `SELECT t.confirm_until, m.confirmed_at FROM match_tickets t
@@ -132,7 +133,7 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 			s.reset_seconds, s.reset_offset_seconds, s.reset_cron, s.reward_gold, s.reward_item, s.reward_qty, s.next_starts_at, s.last_scan_at,
 			s.max_entrants, s.max_attempts, t.series_id, t.one_off_name, t.max_entrants, t.max_attempts, t.entrant_count
 			FROM tournament_series s LEFT JOIN tournaments t ON t.series_id = s.id LIMIT 0`},
-		{"tournament attempts", `SELECT e.attempts_used, e.extra_attempts, o.tournament_id, o.character_id,
+		{"tournament entries", `SELECT e.attempts_used, e.extra_attempts, e.revision, e.disqualified, o.tournament_id, o.character_id,
 			o.request_key, o.action, o.amount, o.attempts_used, o.max_attempts, o.extra_attempts FROM tournament_entries e
 			LEFT JOIN tournament_entry_operations o ON o.tournament_id = e.tournament_id AND o.character_id = e.character_id LIMIT 0`},
 		{"party directory", `SELECT p.join_policy, p.listed, p.labels, r.id, r.account_id, r.created_at, r.expires_at
