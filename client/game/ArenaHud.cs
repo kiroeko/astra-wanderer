@@ -125,7 +125,7 @@ public partial class ArenaHud : Control
             field.TextSubmitted += _ => ConnectRequested?.Invoke();
     }
 
-    internal void ShowConnection(string message, bool busy, bool resume)
+    internal void ShowConnection(string message, bool busy, bool resume, bool reconnecting = false)
     {
         _arena.Hide();
         _farm.Hide();
@@ -136,6 +136,8 @@ public partial class ArenaHud : Control
         _connect.Text = busy ? "连接中…" : resume ? "重新连接" : _managed ? "返回大厅" : "进入房间";
         _connect.Disabled = busy;
         _openLobby.Disabled = busy;
+        _cancelOnlineSeat.Visible = _managed || reconnecting;
+        _cancelOnlineSeat.Text = _managed ? "离开在线房间" : "取消重连";
         _address.Editable = _room.Editable = _ticket.Editable = !busy;
     }
 

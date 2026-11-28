@@ -212,16 +212,20 @@ func TestManagedRealtimeRoom(t *testing.T) {
 		t.Fatalf("custom room UDP: client=%v server=%v", clientErr, runErr)
 	}
 	metrics := room.Metrics()
-	if transport.suppressed == 0 || !transport.withheldReply || metrics.PongReplies < 5 || metrics.ViewSamples < 1 {
-		t.Fatalf("app silence or view sampling was not exercised: suppressed=%d metrics=%+v", transport.suppressed, metrics)
+	if transport.suppressed == 0 || !transport.withheldReply || !transport.withheldAction || metrics.PongReplies < 5 || metrics.ViewSamples < 1 {
+		t.Fatalf("app silence or view sampling was not exercised: suppressed=%d reply=%v action=%v metrics=%+v",
+			transport.suppressed, transport.withheldReply, transport.withheldAction, metrics)
 	}
-	var changes, replies int
+	var changes, replies, switchCommands int
 	var consumed byte
 	end, err := netcode.Replay(bytes.NewReader(journal.Bytes()), newWorld, func(_ netcode.Tick, frame netcode.Frame) error {
 		changes += len(frame.Events)
 		for _, response := range frame.CommandResponses {
 			if len(response) != 0 {
 				replies++
+			}
+			if bytes.Equal(response, []byte("opened")) {
+				switchCommands++
 			}
 		}
 		for _, record := range frame.Records {
@@ -232,9 +236,9 @@ func TestManagedRealtimeRoom(t *testing.T) {
 		return nil
 	})
 	stop, _ := room.State()
-	if err != nil || end != stop || changes != 1 || replies < 3 || consumed != 6 {
-		t.Fatalf("custom room replay: ticks %d/%d, switch changes %d, replies %d, input count %d, err %v",
-			end, stop, changes, replies, consumed, err)
+	if err != nil || end != stop || changes != 1 || switchCommands != 1 || replies != 5 || consumed != 6 {
+		t.Fatalf("custom room replay: ticks %d/%d, switch changes %d, switch commands %d, replies %d, input count %d, err %v",
+			end, stop, changes, switchCommands, replies, consumed, err)
 	}
 }
 
@@ -242,9 +246,29 @@ func TestManagedRealtimeRoom(t *testing.T) {
 // The embedded endpoint continues sending and receiving transport traffic.
 type silentRoomTransport struct {
 	*gns.Endpoint
-	muted         netcode.Connection
-	suppressed    int
-	withheldReply bool
+	muted          netcode.Connection
+	suppressed     int
+	withheldReply  bool
+	withheldAction bool
+}
+
+// Hold one request until the resumed client resends it with its original tick.
+func (t *silentRoomTransport) Read() (netcode.TransportEvent, bool, error) {
+	for {
+		event, ok, err := t.Endpoint.Read()
+		if !ok || err != nil || event.Connection != t.muted || event.Kind != netcode.Message || event.Unreliable {
+			return event, ok, err
+		}
+		var packet wire.Packet
+		if proto.Unmarshal(event.Data, &packet) != nil {
+			return event, ok, err
+		}
+		action := packet.GetAction()
+		if action.GetKind() != 8 || !bytes.Equal(action.GetPayload(), []byte{11}) {
+			return event, ok, err
+		}
+		t.withheldAction = true
+	}
 }
 
 func (t *silentRoomTransport) Send(id netcode.Connection, data []byte, delivery netcode.Delivery) (bool, error) {

@@ -94,11 +94,15 @@ public partial class ArenaClient
         try
         {
             var receipt = await _lobby.TendFarmAsync(grant, (index + 1).ToString(CultureInfo.InvariantCulture), action.Operation, action.Request);
+            if (_exiting || _leaving || !ReferenceEquals(grant, _managedGrant))
+                return;
             _farmPending = null;
             _farmMessage = receipt.Reward is { } reward ? $"已收获萝卜 ×{reward.Quantity}。" : "播种成功。";
         }
         catch (Exception error) when (BackendLobby.IsBackendError(error))
         {
+            if (_exiting || _leaving || !ReferenceEquals(grant, _managedGrant))
+                return;
             if (error is BackendException { Status: HttpStatusCode.Conflict or HttpStatusCode.Forbidden or HttpStatusCode.BadRequest })
                 _farmPending = null;
             _farmMessage = error is BackendException { Status: HttpStatusCode.Conflict } && operation == "harvest"
@@ -106,8 +110,11 @@ public partial class ArenaClient
         }
         finally
         {
-            _farmBusy = false;
-            _farmDirty = true;
+            if (!_exiting && ReferenceEquals(grant, _managedGrant))
+            {
+                _farmBusy = false;
+                _farmDirty = true;
+            }
         }
     }
 }

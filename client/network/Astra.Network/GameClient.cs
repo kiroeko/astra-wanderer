@@ -6,7 +6,7 @@ using Google.Protobuf;
 namespace Astra.Network;
 
 /// <summary>Drive the client from the Godot main thread or another serial game loop.</summary>
-public sealed class GameClient : IDisposable
+public sealed partial class GameClient : IDisposable
 {
     private const uint ProtocolVersion = 1;
     private const int MaxPayloadBytes = 512;
@@ -43,12 +43,18 @@ public sealed class GameClient : IDisposable
     private double _nextPing;
     private double _lastUpdate;
     private double _lastRoomActivity;
+    private bool _resumeInvalidated;
     private bool _disposed;
 
-    public GameClient(ClientOptions? options = null, Func<ActorState, MoveDirection, Position>? movement = null)
+    /// <param name="options">Room client options.</param>
+    /// <param name="movement">Optional deterministic movement step.</param>
+    /// <param name="prepareReconnect">Optional asynchronous preparation before an automatic attempt. Honor cancellation before changing transport credentials.</param>
+    public GameClient(ClientOptions? options = null, Func<ActorState, MoveDirection, Position>? movement = null,
+        Func<CancellationToken, Task>? prepareReconnect = null)
     {
         _options = options ?? new ClientOptions();
         _options.Validate();
+        _prepareReconnect = prepareReconnect;
         _movement = new MovementPredictor(_options, movement ?? (_options.Map is { } map
             ? NativeTransport.MapMovement(map)
             : NativeTransport.StepMove));
@@ -108,6 +114,9 @@ public sealed class GameClient : IDisposable
     public static void ResetUdpCredentials() => NativeTransport.ResetUdpCredentials();
 
     public byte[] CopyResumeToken() => _token.ToByteArray();
+    /// <summary>Whether this client has a resume token and has received no definitive seat failure.</summary>
+    public bool CanResume => !_disposed && !_token.IsEmpty && !_resumeInvalidated &&
+        (ServerFailure is null or FailureCode.Overloaded) && !ReconnectSchedule.IsApplicationClose(TransportReason);
 
     /// <summary>Start a fresh join or restore a saved seat with its resume token.</summary>
     public void Connect(string address, string room, ReadOnlySpan<byte> ticket,
@@ -121,6 +130,7 @@ public sealed class GameClient : IDisposable
         _address = address;
         _room = room;
         _token = ByteString.CopyFrom(resumeToken);
+        _resumeInvalidated = false;
         _epoch = _actionSequence = 0;
         ActorId = 0;
         _latest = null;
@@ -135,12 +145,14 @@ public sealed class GameClient : IDisposable
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (_token.IsEmpty)
             throw new InvalidOperationException("The server has not issued a resume token.");
+        if (!CanResume)
+            throw new InvalidOperationException("The previous room seat cannot be resumed.");
+        Disconnect();
         StartConnection(ByteString.Empty);
     }
 
-    private void StartConnection(ByteString ticket)
+    private void StartConnection(ByteString ticket, double? deadline = null)
     {
-        Disconnect();
         _clock = null;
         _rate = 0;
         _probes.Reset();
@@ -154,14 +166,22 @@ public sealed class GameClient : IDisposable
         Error = null;
         TransportReason = 0;
         _transport = NativeTransport.Connect(_address, _options.AllowDirectIp, _options.ExpectedUdpHost);
-        _joinDeadline = _time.Elapsed.TotalSeconds + _options.JoinTimeout.TotalSeconds;
+        _joinDeadline = deadline ?? _time.Elapsed.TotalSeconds + _options.JoinTimeout.TotalSeconds;
         State = ClientState.Connecting;
     }
 
     public void Disconnect()
     {
+        StopReconnect();
+        ReconnectAttempts = 0;
+        CloseTransport();
+    }
+
+    private void CloseTransport()
+    {
         _transport?.Dispose();
         _transport = null;
+        _joinPacket = null;
         _records.Reset();
         _events.Reset();
         ActiveStateContracts = new();
@@ -243,18 +263,22 @@ public sealed class GameClient : IDisposable
         ObjectDisposedException.ThrowIf(_disposed, this);
         _results.Clear();
         _events.ClearDelivered();
-        var transport = _transport;
-        if (transport is null)
-            return;
         var now = _time.Elapsed.TotalSeconds;
         var delta = now - _lastUpdate;
         _lastUpdate = now;
+        if (_reconnect is { } recovery && UpdateReconnect(recovery, now))
+            return;
+        var transport = _transport;
+        if (transport is null)
+            return;
         try
         {
             if (State == ClientState.Active)
                 _movement.Decay(delta);
             NativeTransport.Pump();
             ReadPackets(transport, now);
+            if (!ReferenceEquals(_transport, transport))
+                return;
             if (State == ClientState.Joining && _joinPacket is not null && transport.Send(_joinPacket, reliable: true))
                 _joinPacket = null;
             if (State == ClientState.Active)
@@ -263,8 +287,7 @@ public sealed class GameClient : IDisposable
                 if (_options.RoomIdleTimeout != TimeSpan.Zero && now - _lastRoomActivity >= _options.RoomIdleTimeout.TotalSeconds)
                 {
                     RoomTimedOut = true;
-                    Error = "No authoritative room traffic within the application timeout.";
-                    Disconnect();
+                    ConnectionLost("No authoritative room traffic within the application timeout.", now, retryable: true);
                 }
                 else
                     UpdateActive(transport, direction.Normalized, now, delta);
@@ -274,16 +297,15 @@ public sealed class GameClient : IDisposable
         }
         catch (InvalidProtocolBufferException)
         {
-            Fail("Malformed Astra network packet.");
+            Fail("Malformed Astra network packet.", invalidateResume: true);
         }
         catch (InvalidDataException exception)
         {
-            Fail(exception.Message);
+            Fail(exception.Message, invalidateResume: true);
         }
         catch (IOException exception)
         {
-            Error = exception.Message;
-            Disconnect();
+            ConnectionLost(exception.Message, now, retryable: false);
         }
     }
 
@@ -298,11 +320,11 @@ public sealed class GameClient : IDisposable
                     break;
                 case 2:
                     TransportReason = item.Reason;
-                    Disconnect();
+                    ConnectionLost($"UDP connection closed ({TransportReason}).", now, ReconnectSchedule.IsTransportTimeout(item.Reason));
                     return;
                 case 3:
                     Receive(Packet.Parser.ParseFrom(payload), now);
-                    if (_transport is null)
+                    if (!ReferenceEquals(_transport, transport))
                         return;
                     break;
             }
@@ -314,7 +336,11 @@ public sealed class GameClient : IDisposable
         if (packet.Failure is { } failure)
         {
             ServerFailure = failure.Code;
-            Fail($"Server refused the connection ({failure.Code}).");
+            var message = $"Server refused the connection ({failure.Code}).";
+            if (IsReconnecting && failure.Code == FailureCode.Overloaded)
+                ConnectionLost(message, now, retryable: true);
+            else
+                Fail(message);
             return;
         }
         if (State == ClientState.Joining && packet.Welcome is { } welcome)
@@ -410,6 +436,7 @@ public sealed class GameClient : IDisposable
         _remote.Reset(frame);
         foreach (var pending in _pending)
             pending.Sent = false;
+        StopReconnect();
         State = ClientState.Active;
         AuthorityUpdated?.Invoke(new(frame.Tick, AuthorityStream.Snapshot, true) { ConsumedInputSequence = baseline.LastInputSequence });
         if (RecordsReady)
@@ -481,12 +508,14 @@ public sealed class GameClient : IDisposable
         }
     }
 
-    private void Fail(string error)
+    private void Fail(string error, bool invalidateResume = false)
     {
         Error = error;
-        Disconnect();
+        _resumeInvalidated |= invalidateResume;
+        StopReconnect();
+        CloseTransport();
         State = ClientState.Failed;
-        if (_token.IsEmpty || ServerFailure is FailureCode.ResumeExpired or FailureCode.RoomClosed or FailureCode.RoomNotFound)
+        if (!CanResume)
             AbandonPredictions();
     }
 

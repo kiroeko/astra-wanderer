@@ -99,8 +99,11 @@ public partial class BackendLobby : Control
     internal Task ReleaseAsync(BackendGrant grant) =>
         _backend!.LeaveAsync(grant.Room.Id, grant.CharacterId, _lifetime.Token);
 
-    internal Task<DateTimeOffset> PrepareUdpAsync(BackendNode node) =>
-        _backend!.PrepareUdpAsync(node, _lifetime.Token);
+    internal async Task<DateTimeOffset> PrepareUdpAsync(BackendNode node, CancellationToken stop = default)
+    {
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, stop);
+        return await _backend!.PrepareUdpAsync(node, cancellation.Token);
+    }
 
     internal Task<BackendExploration> ExplorationAsync(BackendGrant grant) =>
         _backend!.ExplorationAsync(grant.Room.Id, grant.CharacterId, _lifetime.Token);

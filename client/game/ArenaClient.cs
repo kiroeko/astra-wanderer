@@ -14,6 +14,7 @@ public partial class ArenaClient : Node2D
     private const float GroundDepth = 0.74f;
     private const string FirstPlaytestTicket = "local-player";
     private const string SecondPlaytestTicket = "local-player-2";
+    private const int UdpIdentityMismatch = 2002;
 
     private enum ArenaAction : uint { Melee = 1, AttackBuff = 2, Restart = 3 }
     private enum ArenaEvent : uint { Windup = 1, Hit = 2, Miss = 3 }
@@ -36,6 +37,7 @@ public partial class ArenaClient : Node2D
     private JoinDetails _lastJoin;
     private string _activeTicket = "";
     private ClientState _previousState;
+    private int _previousReconnectAttempt;
     private readonly Dictionary<ulong, ArenaAction> _pending = new();
     private bool _sessionFinished;
     private bool _restartPending;
@@ -114,7 +116,8 @@ public partial class ArenaClient : Node2D
 
     private async void Join()
     {
-        if (_preparingUdp || _leaving || _client?.State is ClientState.Connecting or ClientState.Joining or ClientState.Active)
+        if (_preparingUdp || _leaving || _client?.IsReconnecting == true ||
+            _client?.State is ClientState.Connecting or ClientState.Joining or ClientState.Active)
             return;
 
         if (_managedGrant is { } grant)
@@ -211,6 +214,16 @@ public partial class ArenaClient : Node2D
         }
     }
 
+    private async Task PrepareReconnectAsync(CancellationToken stop)
+    {
+        if (_managedGrant is not { Room.Node: { DirectIp: false } host } ||
+            _udpExpiresAt > DateTimeOffset.UtcNow.AddMinutes(1))
+            return;
+        var expires = await _lobby.PrepareUdpAsync(host, stop);
+        stop.ThrowIfCancellationRequested();
+        _udpExpiresAt = expires;
+    }
+
     private static bool IsNativeConnectionError(Exception error) => error is IOException or ArgumentException
         or InvalidOperationException or BadImageFormatException or PlatformNotSupportedException or DllNotFoundException
         or EntryPointNotFoundException;
@@ -232,7 +245,8 @@ public partial class ArenaClient : Node2D
                     AllowDirectIp = join.AllowDirectIp,
                     ExpectedUdpHost = join.ExpectedUdpHost,
                     Map = _managedGrant?.Map,
-                });
+                    Reconnect = new ReconnectPolicy(),
+                }, prepareReconnect: PrepareReconnectAsync);
                 _pending.Clear();
                 _sessionFinished = false;
                 _restartPending = false;
@@ -251,6 +265,7 @@ public partial class ArenaClient : Node2D
                     ticket == SecondPlaytestTicket ? "Astra Wanderer · 玩家 2" : "Astra Wanderer · 玩家 1";
             }
             _previousState = ClientState.Connecting;
+            _previousReconnectAttempt = 0;
             _hud.ShowConnection("正在连接服务端…", true, false);
         }
         catch (Exception error) when (IsNativeConnectionError(error))
@@ -265,7 +280,8 @@ public partial class ArenaClient : Node2D
 
     private async void Leave()
     {
-        if (_leaving || _preparingUdp || _traversing || _farmBusy)
+        var reconnecting = _client?.IsReconnecting == true;
+        if (_leaving || _preparingUdp || _traversing || _farmBusy && !reconnecting)
             return;
         _client?.Disconnect();
         _previousState = ClientState.Disconnected;
@@ -297,15 +313,25 @@ public partial class ArenaClient : Node2D
             _lobby.Open(message: notice);
             return;
         }
-        _hud.ShowConnection("已离开房间。", false, CanResume());
+        _hud.ShowConnection(reconnecting ? "已取消自动重连。" : "已离开房间。", false, CanResume());
     }
 
     private void HandleConnectionState()
     {
-        var state = _client!.State;
-        if (state == _previousState)
+        var client = _client!;
+        var state = client.State;
+        var attempt = client.IsReconnecting ? client.ReconnectAttempts : 0;
+        if (state == _previousState && attempt == _previousReconnectAttempt)
             return;
         _previousState = state;
+        _previousReconnectAttempt = attempt;
+        if (client.IsReconnecting)
+        {
+            var message = attempt == 0 ? "连接中断，正在恢复原席位…" : $"正在恢复原席位（第 {attempt} 次）…";
+            _hud.ShowConnection(message, true, false, reconnecting: true);
+            return;
+        }
+
         switch (state)
         {
             case ClientState.Joining:
@@ -326,24 +352,25 @@ public partial class ArenaClient : Node2D
             case ClientState.Disconnected:
                 if (_traversing)
                     break;
-                _hud.ShowConnection(_client.TransportReason == 4002 ? "UDP 宿主身份与入房信息不一致。" :
+                _hud.ShowConnection(client.TransportReason == UdpIdentityMismatch ? "UDP 宿主身份与入房信息不一致。" :
                     "连接已断开。确认服务端正在运行后重试。", false, CanResume());
                 break;
             case ClientState.Failed:
-                if (_lastJoin.AutomaticSeat && _activeTicket == FirstPlaytestTicket &&
-                    _client.ServerFailure is FailureCode.IdentityInUse or FailureCode.Unauthorized)
+                if (client.ActorId == 0 && _lastJoin.AutomaticSeat && _activeTicket == FirstPlaytestTicket &&
+                    client.ServerFailure is FailureCode.IdentityInUse or FailureCode.Unauthorized)
                 {
                     StartConnection(_lastJoin, resume: false, ticket: SecondPlaytestTicket);
                     return;
                 }
-                _hud.ShowConnection(FailureMessage(_client.ServerFailure), false, CanResume());
+                var failure = client.TransportReason == UdpIdentityMismatch ? "UDP 宿主身份与入房信息不一致。" :
+                    client.ReconnectAttempts > 0 && client.ServerFailure is null ? "自动重连未能恢复房间，请检查网络后重试。" :
+                    FailureMessage(client.ServerFailure);
+                _hud.ShowConnection(failure, false, CanResume());
                 break;
         }
     }
 
-    private bool CanResume() =>
-        _client is not null && _client.ServerFailure != FailureCode.ResumeExpired &&
-        _client.ServerFailure != FailureCode.RoomClosed && _client.CopyResumeToken().Length != 0;
+    private bool CanResume() => _client?.CanResume == true;
 
     private string FailureMessage(FailureCode? failure) => failure switch
     {

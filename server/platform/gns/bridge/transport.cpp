@@ -19,9 +19,11 @@ bool install_gns_certificate(const char* authority, const void* leaf, int size);
 namespace {
 
 constexpr int max_message_bytes = 64 * 1024;
-constexpr int end_application_closed = 4000;
-constexpr int end_message_too_large = 4001;
-constexpr int end_wrong_identity = 4002;
+// Keep local application reasons distinct from GNS transport failures and
+// within the range CloseConnection forwards unchanged to the remote peer.
+constexpr int end_application_closed = k_ESteamNetConnectionEnd_App_Generic;
+constexpr int end_message_too_large = k_ESteamNetConnectionEnd_AppException_Min + 1;
+constexpr int end_wrong_identity = k_ESteamNetConnectionEnd_AppException_Min + 2;
 constexpr uint32_t max_credential_bytes = 4096;
 
 enum Status : int32_t {

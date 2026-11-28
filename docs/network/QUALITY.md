@@ -31,6 +31,8 @@ Colyseus 的重点对照为客户端 `Reconciler` 和 `SimReconciler`、`RoomClo
 
 运行 `./server/scripts/test-network.ps1` 验证弱网、长 RTT、应用层静默和重连，运行 `python -u ./server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04 --cluster --certified` 验证持久状态和跨节点的签名 UDP 握手。房间时序、数据边界和回溯参数见 [v1 网络协议](PROTOCOL.md)。
 
+自动重连回归同时注入应用消息静默和真实 UDP 完全断流。测试核对原 Actor 和 epoch、未确认动作的回执、逾期指令、输入续号、主动取消、席位过期、重试上限和已经被其他连接接管的席位。`--godot` 另外通过本机 UDP 转发测试客户端恢复界面和取消按钮。[SDK 策略](PROTOCOL.md#自动重连原席位) · [真实 UDP 回归](../../server/game/native/reconnect_udp_windows_test.go)
+
 ## 八人探索与可见字段容量
 
 在仓库根目录运行以下命令。第一项通过 Docker 启动临时 PostgreSQL 数据库，并运行两个正式服务进程。C# SDK 先经 HTTP 组队匹配，再用八张独立票据通过真实 UDP 进入同一张默认林地地图。首次构建原生 DLL 可运行 `python ./server/scripts/setup.py`。第二项用 Go 房间的收发队列独立测量字段发布成本，第三项测量内存中的匹配耗时。[服务端构建环境](../server/README.md)

@@ -75,6 +75,7 @@ public enum ClientState
     Active,
     Disconnected,
     Failed,
+    Reconnecting,
 }
 
 public sealed record ClientOptions
@@ -86,6 +87,8 @@ public sealed record ClientOptions
     public TimeSpan PingInterval { get; init; } = TimeSpan.FromSeconds(1);
     public TimeSpan ProbeTimeout { get; init; } = TimeSpan.FromSeconds(4);
     public TimeSpan RoomIdleTimeout { get; init; } = TimeSpan.FromSeconds(8);
+    /// <summary>Set a recovery policy to resume established room connections after transient loss.</summary>
+    public ReconnectPolicy? Reconnect { get; init; }
     public TimeSpan InterpolationDelay { get; init; } = TimeSpan.FromMilliseconds(100);
     public bool AdaptInterpolationToJitter { get; init; } = true;
     public TimeSpan MaxAdaptiveInterpolationDelay { get; init; } = TimeSpan.FromMilliseconds(100);
@@ -114,6 +117,7 @@ public sealed record ClientOptions
         {
             throw new ArgumentOutOfRangeException(nameof(ClientOptions));
         }
+        Reconnect?.Validate();
     }
 }
 

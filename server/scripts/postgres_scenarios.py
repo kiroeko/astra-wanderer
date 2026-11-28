@@ -171,6 +171,9 @@ def check_cluster(directory: Path, native: Path, env: dict[str, str], godot: Pat
                     check_godot(godot, lobby, native, env, operator_username, operator_password, database_now)
         if openssl is not None:
             check_https_credentials(exe, native, directory, env, authority_b, openssl)
+    if godot is not None:
+        from godot_reconnect import check_godot_reconnect
+        check_godot_reconnect(godot, native, directory, env, SERVER)
 
 
 def request(origin, path, data=None, token=None, method=None, request_key=None, tls=None):

@@ -185,6 +185,7 @@ static void CheckRealtimeRoom(string address, string schemaPath)
         PingInterval = TimeSpan.FromMilliseconds(250),
         ProbeTimeout = TimeSpan.FromMilliseconds(1_600),
         RoomIdleTimeout = TimeSpan.FromMilliseconds(1_900),
+        Reconnect = new ReconnectPolicy(),
     });
     var roomKey = new RoomRecordKey("fixture", "switch");
     var snapshots = 0;
@@ -288,18 +289,30 @@ static void CheckRealtimeRoom(string address, string schemaPath)
         states[1].Tick > states[0].Tick, "Custom state updates did not carry the authoritative tick.");
     Queue(4);
     Queue(5);
+    var staleDuringOutage = client.RequestAsync(8, new byte[] { 11 }, TimeSpan.FromSeconds(8));
 
-    Until(() => client.State == ClientState.Disconnected, "detecting silent room traffic over an active UDP transport");
+    Until(() => client.State == ClientState.Reconnecting, "detecting silent room traffic over an active UDP transport");
     Check(client.RoomTimedOut && client.TransportReason == 0 && client.Probes.Lost != 0,
         $"Room silence was not identified at the application level ({client.State}, transport {client.TransportReason}).");
-    client.Reconnect();
-    Until(() => client.State == ClientState.Active, "resuming after application heartbeat timeout");
-    Until(() => switchReply.IsCompleted, "resolving the original request from the room's receipt cache");
-    Check(switchReply.Result is { Code: ResultCode.Applied } opened && opened.Payload.Span.SequenceEqual("opened"u8),
+    var historicalEffects = 0;
+    Until(() => client.State == ClientState.Active && !client.IsReconnecting,
+        "automatically resuming after application heartbeat timeout", ObserveEffects);
+    Until(() => switchReply.IsCompleted && staleDuringOutage.IsCompleted,
+        "resolving cached and expired requests on the original seat", ObserveEffects);
+    var opened = switchReply.GetAwaiter().GetResult();
+    Check(opened.Code == ResultCode.Applied && opened.Payload.Span.SequenceEqual("opened"u8),
         "The cached switch reply did not survive the reconnect.");
+    var stale = staleDuringOutage.GetAwaiter().GetResult();
+    Check(stale.Code == ResultCode.Expired && stale.Payload.IsEmpty && stale.Sequence == opened.Sequence + 1,
+        "The original seat accepted an action that arrived after its authority deadline.");
     Check(!client.RoomTimedOut && client.ActorId == id && client.Epoch == epoch && client.CopyResumeToken().SequenceEqual(token) &&
-        states is [_, _, { Baseline: true, Value: 1 }], "Reconnect lost the seat or the custom authoritative state.");
+        states is [_, _, { Baseline: true, Value: 1 }] && client.ReconnectAttempts == 1 && historicalEffects == 0,
+        "Automatic reconnect lost the seat or its state, retried unexpectedly, or replayed an old effect.");
     Until(() => client.LastInputAcknowledged == 5 && inputsAtRecord == 5, "confirming inputs consumed during room silence");
+    var followUp = client.RequestAsync(8, new byte[] { 10 }, TimeSpan.FromSeconds(5));
+    Until(() => followUp.IsCompleted, "processing the next action after automatic recovery");
+    Check(followUp.Result is { Code: ResultCode.Applied } afterResume && afterResume.Sequence == stale.Sequence + 1 &&
+        afterResume.Payload.Span.SequenceEqual(new byte[] { 0x5a, 10 }), "The resumed seat lost its action sequence.");
     Queue(6);
     client.Reconnect(); // This sample has not been handed to the transport yet.
     Until(() => client.State == ClientState.Active && client.LastInputAcknowledged == 6 && inputsAtRecord == 6,
@@ -307,7 +320,14 @@ static void CheckRealtimeRoom(string address, string schemaPath)
     Check(client.PendingStepInputs.IsEmpty, "Acknowledged inputs were retained after reconnect.");
     Check(predictedGate.State == 60 && gate.Latest is { Uses: 6, Open: true },
         "Typed prediction and authoritative state did not reconcile across reconnect.");
-    Console.WriteLine("Registered weak-UDP requests, independent timeout, cached reply after seat resume and room records passed.");
+    Console.WriteLine("Registered weak-UDP requests, automatic same-seat recovery, one cached reply, stale action expiry and input reconciliation passed.");
+
+    void ObserveEffects()
+    {
+        foreach (var effect in client.Events)
+            if (effect.Kind == 7)
+                historicalEffects++;
+    }
 
     void Queue(byte index)
     {
@@ -700,7 +720,7 @@ static async Task CheckBackendAsync(string origin, string? roomHost)
 
 static async Task CheckCertifiedAsync(string origin, string workerOrigin)
 {
-    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(35));
     var stop = timeout.Token;
     using var entry = new BackendClient(origin);
     using var worker = new BackendClient(workerOrigin);
@@ -726,18 +746,42 @@ static async Task CheckCertifiedAsync(string origin, string workerOrigin)
         GameClient.ResetUdpCredentials();
 
         await entry.PrepareUdpAsync(host, stop);
-        await Reject(new ClientOptions { ExpectedUdpHost = "astra-h-00000000000000000000", JoinTimeout = TimeSpan.FromSeconds(2) }, 4002);
-        using var trusted = new GameClient(new ClientOptions { ExpectedUdpHost = host.UdpIdentity });
+        await Reject(new ClientOptions { ExpectedUdpHost = "astra-h-00000000000000000000", JoinTimeout = TimeSpan.FromSeconds(2) }, 2002);
+        var preparations = 0;
+        using var trusted = new GameClient(new ClientOptions
+        {
+            ExpectedUdpHost = host.UdpIdentity, RoomIdleTimeout = TimeSpan.Zero, Reconnect = new ReconnectPolicy(),
+        }, prepareReconnect: async cancellation =>
+        {
+            await entry.PrepareUdpAsync(host, cancellation);
+            Interlocked.Increment(ref preparations);
+        });
         trusted.Connect(host.Udp, room.Id, grant.GetTicketBytes());
         await FinishHandshake(trusted);
         Check(trusted.State == ClientState.Active, $"The signed join failed: {trusted.Error}, UDP {trusted.TransportReason}.");
         var actor = trusted.ActorId;
-        await entry.PrepareUdpAsync(host, stop);
-        trusted.Reconnect();
-        await FinishHandshake(trusted);
-        Check(trusted.State == ClientState.Active && trusted.ActorId == actor, "The signed reconnect did not restore the seat.");
+        var epoch = trusted.Epoch;
+        NativeTransport.SetTestConditions(0, 0, 10_000);
+        try
+        {
+            while (trusted.State == ClientState.Active)
+            {
+                trusted.Update();
+                await Task.Delay(5, stop);
+            }
+            Check(trusted.IsReconnecting, $"Signed transport loss ended the seat: {trusted.Error}.");
+        }
+        finally { NativeTransport.SetTestConditions(0, 0, 0); }
+        while (trusted.IsReconnecting)
+        {
+            trusted.Update();
+            await Task.Delay(5, stop);
+        }
+        Check(trusted.State == ClientState.Active && trusted.ActorId == actor && trusted.Epoch == epoch &&
+            preparations > 0 && preparations == trusted.ReconnectAttempts,
+            $"Signed automatic recovery did not renew credentials and restore the seat: {trusted.Error}.");
         await entry.LeaveAsync(room.Id, character.Id, stop);
-        Console.WriteLine("Signed GNS join and reconnect passed. Unsigned clients, a different authority and the wrong host identity were rejected.");
+        Console.WriteLine("Signed GNS join, credential renewal and automatic same-seat recovery passed. Invalid transport credentials were rejected.");
     }
     finally { GameClient.ResetUdpCredentials(); }
 
@@ -764,10 +808,13 @@ CheckTimelines();
 CheckAdvancedNetcode();
 RecordAssemblyChecks.Run();
 EventBarrierChecks.Run();
+ReconnectPolicyChecks.Run();
 if (args.Length == 2 && args[0] == "udp")
     CheckUdp(args[1]);
 if (args.Length == 3 && args[0] == "realtime")
     CheckRealtimeRoom(args[1], args[2]);
+if (args.Length == 2 && args[0] == "reconnect-termination")
+    AutoReconnectChecks.Run(args[1]);
 if (args.Length == 2 && args[0] == "regional-doors")
     RegionalDoors.Run(args[1]);
 if (args.Length == 2 && args[0] == "nine-cells")
