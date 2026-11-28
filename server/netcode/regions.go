@@ -14,7 +14,7 @@ const (
 )
 
 // RecordGrid uses the same units and spaces as ActorState. Radius is the number
-// of neighboring cells in each direction on the actor's own floor or map.
+// of neighboring horizontal cells in each direction in the actor's Space.
 type RecordGrid struct {
 	CellSize int32  `json:"cell_size"`
 	Radius   uint32 `json:"radius"`

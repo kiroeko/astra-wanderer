@@ -126,7 +126,7 @@ function RegionHotspots({ region }) {
         <div><dt>近 {region.window_ticks} tick 入队</dt><dd>{(region.patch_bytes / 1024).toFixed(1)} KiB</dd></div>
         <div><dt>背压席位 tick</dt><dd>{region.backpressured_seat_ticks}</dd></div></dl>
     </div>
-    <Table headers={['楼层 / 格坐标', '玩家', '订阅', '记录', '事件']} empty="当前没有热点格子"
+    <Table headers={['空间 / 格坐标', '玩家', '订阅', '记录', '事件']} empty="当前没有热点格子"
       rows={(region[ranking] ?? []).map((cell) => <tr key={`${cell.space}/${cell.x}/${cell.z}`}>
         <td className="mono">{cell.space} / ({cell.x}, {cell.z})</td><td>{cell.players}</td>
         <td>{cell.subscribers}</td><td>{cell.records}</td><td>{cell.events}</td></tr>)} />
