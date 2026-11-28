@@ -130,6 +130,7 @@ def main() -> int:
     parser.add_argument("--tls-openssl", type=Path, help="OpenSSL executable for the optional HTTPS fixture")
     parser.add_argument("--expedition-soak", type=int, metavar="SECONDS", help="verify the eight-player expedition under sustained play")
     parser.add_argument("--drop-journal", action="store_true", help="force a database wait, kill the host and recover personal drops")
+    parser.add_argument("--host-failover", action="store_true", help="kill a clustered host and confirm its players rejoin on a survivor")
     parser.add_argument("go_args", nargs=argparse.REMAINDER, help="Go packages and flags after --")
     args = parser.parse_args()
     if args.expedition_soak is not None and args.expedition_soak < 30:
@@ -172,7 +173,7 @@ def run_tests(database: PostgreSQLFixture, directory: Path, args, packages: list
     openssl = args.tls_openssl.resolve(strict=True) if args.tls_openssl else None
     certified = args.certified or openssl is not None
     cluster = args.cluster or godot is not None or certified
-    if args.client or cluster or args.expedition_soak or args.drop_journal:
+    if args.client or cluster or args.expedition_soak or args.drop_journal or args.host_failover:
         if not native.is_file():
             raise RuntimeError("Build astra_native.dll with server/scripts/setup.py, or specify it with --native.")
         client = SERVER.parent / "client/network/Astra.Network.Tests"
@@ -186,10 +187,12 @@ def run_tests(database: PostgreSQLFixture, directory: Path, args, packages: list
     result = subprocess.run(["go", "test", "-p=1", "-count=1", *packages], cwd=SERVER, env=env).returncode
     if result != 0:
         return result
-    if cluster or args.expedition_soak or args.drop_journal:
+    if cluster or args.expedition_soak or args.drop_journal or args.host_failover:
         import postgres_scenarios as scenarios
         if cluster:
             scenarios.check_cluster(directory, native, env, godot, certified, openssl, database, redis=redis)
+        elif args.host_failover:
+            scenarios.check_lease_failover(directory, native, env, database)
         if args.expedition_soak:
             scenarios.check_expedition_soak(directory, native, env, args.expedition_soak)
     if args.drop_journal:

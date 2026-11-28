@@ -45,7 +45,7 @@ func roomTestHostsWithWorker(t *testing.T, ctx context.Context, store *Store, ex
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := rooms.EnableCluster(ctx, store, key); err != nil {
+		if err := rooms.EnableCluster(ctx, store, key, HostClusterOptions{}); err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = rooms.ReleaseHost(context.Background()) })

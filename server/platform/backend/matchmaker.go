@@ -631,8 +631,8 @@ func (m *Matchmaker) assign(ctx context.Context, tickets []*matchTicket, capacit
 		if first.Data.RoomPlan != nil && first.Data.RoomPlan.RoomName != "" {
 			name = first.Data.RoomPlan.RoomName
 		}
-		room, err = m.rooms.allocate(ctx, first.Data.Leader,
-			CreateRoom{Name: name, Mode: request.Mode, Unlisted: true, Labels: request.Labels}, "match-"+first.Batch, true)
+		room, err = m.rooms.allocateRoom(ctx, first.Data.Leader,
+			CreateRoom{Name: name, Mode: request.Mode, Unlisted: true, Labels: request.Labels}, "match-"+first.Batch, true, "", request.Region)
 	} else {
 		room, err = m.rooms.lookup(ctx, roomID)
 	}

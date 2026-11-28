@@ -28,7 +28,7 @@
 
 | 能力 | Astra 基线与证据 | 差距或下一项验收 |
 | --- | --- | --- |
-| 节点目录、负载分配、下线排空 | 已接入。`backend/room_directory.go`、`http_routing.go` 用 PostgreSQL 租约、可用模式和房间数挑选宿主，支持排空节点。 | `MatchMaker.ts:selectProcessIdToCreateRoom` 可插入选址策略，并可只跑匹配进程。Astra 缺少按地区、资源水位组合的宿主选择接口及独立匹配角色。两节点测试应能排除过载节点并解释最终选址。 |
+| 节点目录、负载分配、下线排空 | 按模式与有效租约筛选，按地区和资源容量选址。Go 可注入排序策略，运营台可查看阻塞原因并暂停或恢复新房。内置 HTTP 入口和 GNS 双宿主强停测试已验收。[选址](HOST_RESOURCES.md#新建房间选址) | `MatchMaker.ts:selectProcessIdToCreateRoom` 对应 Astra 可插拔策略。独立匹配角色和远端建房迟答后的恢复仍需验收。[明细](parity/COLYSEUS.md) |
 | 节点间房间操作与 RPC | 部分。`http_routing.go:hostCall` 转发已注册的内部 HTTP 操作，`Room.OfferWorldState` 投递可合并的完整版本。 | `core/src/IPC.ts`、`MatchMaker.ts:remoteRoomCall` 支持通用请求路由。需在服务端注册有名、授权的房间指令，验证进入串行执行、超时、队满和跨宿主返回。 |
 | Presence、订阅、进程间即时唤醒 | 固定主题通过 Redis 定向唤醒，PostgreSQL 保存持久状态和修订，Redis 断线时进入轮询并重订。双宿主已验收。[迁移记录](POSTGRESQL_MIGRATION.md#redis-的职责) | `core/src/presence/Presence.ts` 提供任意房间主题和其它键空间操作，详见 CL-P01、CL-P02。[能力明细](parity/COLYSEUS.md) |
 | 大厅筛选与变更 | 部分。`room_search.go` 支持标签、容量、排序、分页，大厅主题改变后重新读取。 | `core/src/rooms/LobbyRoom.ts` 可给各订阅筛选器发进入、更新、移出的差异。Astra 的大厅通知未逐个投影筛选条件。验收多订阅者筛选互不干扰及漏通知后恢复。 |

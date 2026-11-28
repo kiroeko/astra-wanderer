@@ -2,6 +2,16 @@
 
 运营台「宿主资源」按节点读真实进程 PID、CPU、驻留内存、UDP 连接数，以及操作系统的 CPU 与可用物理内存。`GET /v1/admin/host/resources` 默认读取当前入口进程。传 `?node={id}` 可查询同集群的在线宿主，转发后原运营凭证仍会被校验。节点目录使用 `GET /v1/admin/host/resources/nodes`。两个接口和 `GET /metrics` 都要求运营会话及 `metrics.read` 权限。[运营权限](OPERATOR_ACCESS.md) · [Colyseus Monitor 参考](https://github.com/colyseus/colyseus/blob/8ddb8531da217eb100054fd8d869cf109cbc72ce/packages/monitor/src-backend/index.ts)
 
+## 新建房间选址
+
+「宿主资源」下方显示每个持有租约的宿主的地区、可承载玩法、房间与连接用量、CPU、内存和租约截止时间。面板列出当前跳过该节点的原因。已有房间和保留席位沿用原宿主。集群入口可以继续服务账号并把新房转发给其他节点。
+
+拥有 `nodes.placement` 权限的运营人员可在面板暂停或恢复某台宿主接收新房。暂停只对当前租约有效，进程重启后解除。排空中的节点继续由停机流程管理。写入和审计同 PostgreSQL 事务提交，重复设置同一个值不会新增审计记录。读取使用 `GET /v1/admin/host/placement` 和 `metrics.read`，修改使用 `PUT /v1/admin/host/placement/{node}`，请求体为 `{"paused":true}` 或 `{"paused":false}`。[权限模板](OPERATOR_ACCESS.md)
+
+选址只考虑租约有效、支持所请求玩法、可接收新房且容量未满的宿主。负载采样随租约定期更新。匹配优先选票据地区内可用节点，接着按房间使用比例、连接使用比例、本节点和稳定节点 ID 排序。目标节点在房间公布事务中复核租约和新房准入，目录与运营台共用已登记的状态。嵌入 Go 服务时，可通过 `HostClusterOptions.SelectHost` 对合格节点重排或缩小名单，路由地址仍从目录读取。[启动设置](CONFIGURATION.md#宿主和传输) · [选址回归](../../server/platform/backend/host_placement_postgres_test.go)
+
+双宿主回环强停测试中，两个 GNS 客户端在进程终止后约 8.2–12.5 秒收到新票并在替代房间继续操作，活跃租约期间只有原席位有效。恢复时间受终止时的租约剩余时间与下一次续期周期影响。只断开房间宿主的 PostgreSQL 路径时，现场探针收到原宿主主动关房，再观察到租约过期后重新发票。[强停验收](../../server/scripts/postgres_host_failover.py)
+
 ## 读数范围
 
 | 读数 | 计算方法 |

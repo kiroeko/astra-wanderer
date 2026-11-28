@@ -104,9 +104,9 @@ def _database_gate(dsn):
 
 
 class _LiveStream:
-    def __init__(self, origin, path, token):
+    def __init__(self, origin, path, token, *, timeout=6):
         host = urlsplit(origin)
-        self.connection = http.client.HTTPConnection(host.hostname, host.port, timeout=6)
+        self.connection = http.client.HTTPConnection(host.hostname, host.port, timeout=timeout)
         try:
             self.connection.request("GET", path, headers={
                 "Authorization": f"Bearer {token}",

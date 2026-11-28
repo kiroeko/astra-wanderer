@@ -221,6 +221,15 @@ CREATE TABLE room_hosts (
     direct_ip BOOLEAN NOT NULL,
     udp_identity VARCHAR(32) COLLATE "C" NOT NULL DEFAULT '' CHECK (octet_length(udp_identity) = char_length(udp_identity)),
     accepts_rooms BOOLEAN NOT NULL DEFAULT TRUE,
+    placement_paused BOOLEAN NOT NULL DEFAULT FALSE,
+    region VARCHAR(24) COLLATE "C" NOT NULL DEFAULT '' CHECK (octet_length(region) = char_length(region)),
+    mode_keys TEXT[] NOT NULL DEFAULT '{}',
+    max_rooms INTEGER NOT NULL DEFAULT 64 CHECK (max_rooms BETWEEN 1 AND 4096),
+    max_connections INTEGER NOT NULL DEFAULT 1024 CHECK (max_connections BETWEEN 1 AND 4096),
+    connections INTEGER NOT NULL DEFAULT 0 CHECK (connections BETWEEN 0 AND max_connections),
+    cpu_percent DOUBLE PRECISION CHECK (cpu_percent BETWEEN 0 AND 100),
+    memory_percent DOUBLE PRECISION CHECK (memory_percent BETWEEN 0 AND 100),
+    load_high BOOLEAN NOT NULL DEFAULT FALSE,
     lease_until TIMESTAMPTZ(6) NOT NULL
 );
 CREATE INDEX room_hosts_expiry ON room_hosts (lease_until);

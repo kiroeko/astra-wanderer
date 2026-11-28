@@ -33,27 +33,28 @@ func (d *duration) Set(s string) error {
 func (d *duration) UnmarshalText(data []byte) error { return d.Set(string(data)) }
 
 type hostSettings struct {
-	HTTP                    string   `json:"http"`
-	UDP                     string   `json:"udp"`
-	PublicAPI               string   `json:"public_api"`
-	PublicUDP               string   `json:"public_udp"`
-	AdminOrigin             string   `json:"admin_origin"`
-	Node                    string   `json:"node"`
-	Cluster                 bool     `json:"cluster"`
-	ClusterKey              *string  `json:"cluster_key"`
-	ClusterKeyEnv           *string  `json:"cluster_key_env"`
-	OperatorMFAKeyEnv       *string  `json:"operator_mfa_key_env"`
-	DirectIP                bool     `json:"direct_ip"`
-	UDPCA                   string   `json:"udp_ca"`
-	ExplorationConfig       string   `json:"exploration_config"`
-	RecordDirectory         string   `json:"record_directory"`
-	EffectJournalDirectory  string   `json:"effect_journal_directory"`
-	EffectJournalMaxPending int      `json:"effect_journal_max_pending"`
-	DLL                     string   `json:"dll"`
-	TLSCert                 string   `json:"tls_cert"`
-	TLSKey                  string   `json:"tls_key"`
-	Drain                   duration `json:"drain"`
-	RewardCommitTimeout     duration `json:"reward_commit_timeout"`
+	HTTP                    string                      `json:"http"`
+	UDP                     string                      `json:"udp"`
+	PublicAPI               string                      `json:"public_api"`
+	PublicUDP               string                      `json:"public_udp"`
+	AdminOrigin             string                      `json:"admin_origin"`
+	Node                    string                      `json:"node"`
+	Cluster                 bool                        `json:"cluster"`
+	Placement               backend.HostPlacementConfig `json:"placement"`
+	ClusterKey              *string                     `json:"cluster_key"`
+	ClusterKeyEnv           *string                     `json:"cluster_key_env"`
+	OperatorMFAKeyEnv       *string                     `json:"operator_mfa_key_env"`
+	DirectIP                bool                        `json:"direct_ip"`
+	UDPCA                   string                      `json:"udp_ca"`
+	ExplorationConfig       string                      `json:"exploration_config"`
+	RecordDirectory         string                      `json:"record_directory"`
+	EffectJournalDirectory  string                      `json:"effect_journal_directory"`
+	EffectJournalMaxPending int                         `json:"effect_journal_max_pending"`
+	DLL                     string                      `json:"dll"`
+	TLSCert                 string                      `json:"tls_cert"`
+	TLSKey                  string                      `json:"tls_key"`
+	Drain                   duration                    `json:"drain"`
+	RewardCommitTimeout     duration                    `json:"reward_commit_timeout"`
 }
 
 type networkSettings struct {
@@ -170,6 +171,9 @@ func loadServeSettings(args []string) (serveSettings, error) {
 	}
 	if err := c.Network.config().Validate(); err != nil {
 		return c, fmt.Errorf("network: %w", err)
+	}
+	if err := c.Host.Placement.Validate(); err != nil {
+		return c, fmt.Errorf("host.placement: %w", err)
 	}
 	if err := netcode.RoomConfig(c.RoomDefaults).Validate(); err != nil {
 		return c, fmt.Errorf("room_defaults: %w", err)

@@ -116,6 +116,9 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 		hostStartup:         options.HostStartup,
 		hostResources:       hoststats.NewSampler(),
 	}
+	if rooms.directory != nil {
+		api.hostResources = rooms.directory.sampler
+	}
 	if api.resetSender != nil {
 		api.resetRequests = make(chan string, 64)
 	}
@@ -171,7 +174,7 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 		return nil
 	})
 	api.handle("GET /readyz", func(w http.ResponseWriter, r *http.Request) error {
-		if api.rooms.Draining() || api.store.Ping(r.Context()) != nil {
+		if api.rooms.Draining() || !api.rooms.LeaseActive() || api.store.Ping(r.Context()) != nil {
 			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "unavailable"})
 			return nil
 		}

@@ -30,7 +30,7 @@ git submodule status
 | 编号 | 上游可观察行为 | Astra 的实现与验收 |
 | --- | --- | --- |
 | CL-I01 | RedisDriver 按 ID 批读时使用分批 HMGET 并略过不存在的 ID。按通用条件查询时以 HGETALL 读取目录后筛选，同时到达的查询可共享读取。Mongoose 用数据库查询、排序和按进程清理。Drizzle 独立包导出 `PostgresDriver`，按 ID 批读和条件查询在 PostgreSQL 执行。[Redis][redis-driver] · [Mongo][mongo] · [Postgres][pg] | **已有 PostgreSQL 替代**。Astra 按标签和空位在 SQL 筛选，排序再以房间 ID 打破平局。以活动租约排除失效宿主。应按实际房量测过滤查询的执行计划、扫描行数、结果耗时及对发票延迟的影响。验收混合公开、私密和过期房间时结果与权限正确，而非要求采用某个目录数据库。[目录查询](../../../server/platform/backend/room_search.go) · [租约回归](../../../server/platform/backend/room_directory_postgres_test.go) |
-| CL-I02 | `@colyseus/database` 自带 `DatabaseDriver`，可复用 GameDatabase 或调用方已有的 Drizzle 客户端，支持 pg 或 sqlite 方言。原始客户端模式可配置 shutdown 是否关闭调用者的连接。此处存取房间目录，玩家存档另有独立服务。[目录驱动][database-driver] | **已有替代**。Astra 的共享 PostgreSQL Store、目录和房间宿主有独立职责。已有测试覆盖租约过期清理和失效宿主拒绝续租。实际运维还可验证停掉一个进程后，另一宿主持续读写账号与世界，回收旧房间的席位。[房间目录](../../../server/platform/backend/room_directory.go) · [世界数据](../../../server/platform/backend/world_store.go) |
+| CL-I02 | `@colyseus/database` 自带 `DatabaseDriver`，可复用 GameDatabase 或调用方已有的 Drizzle 客户端，支持 pg 或 sqlite 方言。原始客户端模式可配置 shutdown 是否关闭调用者的连接。此处存取房间目录，玩家存档另有独立服务。[目录驱动][database-driver] | **已有 PostgreSQL 替代**。持久世界和席位置于共享库中。真实 PostgreSQL 验证在租约过期后可立即重新占用持久房和旧建房键，回收与续租竞争时保留仍有效的权威。强停宿主后两名玩家在存活宿主获得新席位。[租约事务](../../../server/platform/backend/room_directory_postgres_test.go) · [双宿主回归](../../../server/scripts/postgres_host_failover.py) |
 | CL-I03 | RedisPresence 记录本地仍有监听者的主题，在 Redis 连接 ready 后重订阅。单个回调退出不会移除同主题其他回调。阻塞队列弹出另用连接，结束时释放，避免堵住主连接的操作。[恢复订阅][redis-presence] · [阻塞命令][redis-block] | **实时订阅恢复已验收**。Astra 使用专用 Redis 订阅连接和宿主本地观察列表。双进程先后切断 PostgreSQL、Redis 的应用 TCP 路径，验证现有 SSE 与新基线追平、Redis 自动重订、重复提示未发布额外变化、已取消订阅释放连接槽以及已取消关注保持移除。通用阻塞队列按 CL-P02 登记，宿主租约失效另见 CL-I11。[断库回归](../../../server/scripts/postgres_live_recovery.py) · [Redis 回归](../../../server/scripts/redis_live_recovery.py) |
 | CL-I04 | Node ws 可挂载已有 HTTP server，共用 HTTP/WS 端口，pong 复位失活计数。uWS 在异步升级前安装中止回调。Bun 的 HTTP fetch 处理匹配后升级连接。三者提供同类 WebSocket 能力，具体运行时及断开行为分别实现。[Node ws][ws] · [uWS][uws] · [Bun][bun] | **浏览器发行按需**。Astra 通过 HTTP 请求席位、原生 GNS 建立实时连接，两个生命周期可分开验收。重点是发票后取消、握手超时与重连时的席位回收。若发行浏览器再验证浏览器到房间的同一套准入条件。[UDP 入口](../../../server/platform/gns/udp_windows.go) · [入房联测](../../../server/platform/backend/room_join_postgres_test.go) |
 | CL-I05 | H3Client 将可靠流中的字节重组成带长度前缀的帧。不可靠帧超过运行时报告的 datagram 上限时整帧丢弃。流重组和不可靠帧超限有各自可观察结果。[可靠流重组][h3-frames] · [不可靠发送][h3-data] | **GNS 替代，交付边界待验收**。Astra 已有稠密记录、慢接收者和恢复用例。应在真实 GNS 客户端制造热点房间和下行丢包，同时观察可靠事件、可被取代的快照和另一席的进度。实测载荷、重传与最终基线，依据本项目的线上协议判断。[记录压力回归](../../../server/platform/netcode/record_capacity_test.go) · [网络质量](../../network/QUALITY.md) |
@@ -49,13 +49,13 @@ git submodule status
 
 | 编号 | 上游可观察行为 | 对本项目的意义 |
 | --- | --- | --- |
-| CL-I11 | Traefik 插件同时登记单宿主路由和全部宿主 HTTP 服务，向 Redis 写路由键并在正常关闭时撤销。HTTP provider 模式从 Redis 生成配置，Redis provider 模式还检查 keyspace 通知。[发布与关闭][traefik] | **部署选型**。Astra 的 HTTP 网关按租约路由，GNS 客户端使用票据对应宿主的 UDP 地址。上线前在实际代理后测试公共 API、票据中的外部地址、排空、进程异常退出和新席再分配。只有部署选定 Traefik 才需要该产品集成。[宿主路由](../../../server/platform/backend/http_routing.go) · [租约](../../../server/platform/backend/room_directory.go) |
+| CL-I11 | Traefik 插件同时登记单宿主路由和全部宿主 HTTP 服务，向 Redis 写路由键并在正常关闭时撤销。HTTP provider 模式从 Redis 生成配置，Redis provider 模式还检查 keyspace 通知。[发布与关闭][traefik] | **内置入口已验收，外部代理随部署选型**。测试从存活 HTTP 入口强停远端宿主，核对过期公告、现有大厅移除、旧票拒绝、新票指向存活宿主，以及两席通过 GNS 重入。正式环境还需从真实外网代理验证公共 API、UDP 公告地址和排空。[宿主路由](../../../server/platform/backend/http_routing.go) · [强停回归](../../../server/scripts/postgres_host_failover.py) |
 | CL-I12 | tools 的 listen、传输初始化和 cloud 分支能选 Bun/ws 或 Redis 适配器。包还声明 system-boot、post-deploy、report-stats 三个部署命令。聚合包的 Vite 插件支持共享开发 HTTP 服务器、重新载入房间和生成生产入口。[tools][tools] · [CLI 声明][tools-cli] · [Vite][vite] | **工具链替代**。Astra 的 Windows 构建与依赖脚手架、统一宿主启动 JSON、Godot 客户端和独立 React 运营前端处理同项目的开发与发布。Go 热替换房间逻辑、PM2 和游戏 Web 开发集成只在采用相应工作流时另立任务。[环境脚手架](../../../server/scripts/setup.py) · [启动配置](../CONFIGURATION.md) |
 | CL-I13 | tunnel 提供登录、打开/关闭隧道和 QR 码。可从参数、环境或已有登录取凭据，启动与平台匹配的代理。五个 npm 包仅列平台发行信息，构建脚本要求另一个 routez 源码检出。[隧道 API][tunnel] · [代理构建来源][tunnel-build] | **外部开发分享服务按需**。Astra 的自托管 UDP 宿主若要供外网试玩，需要测从不同网络经真实公共地址入房。一个能打开网页的开发隧道，不足以证明原生 GNS 数据路径可达。[原生传输](../../../server/platform/gns/udp_windows.go) |
 
 ## 建议的验证顺序
 
-1. **扩展 CL-I01 和 CL-I11 的跨宿主故障验收。** CL-I03 已覆盖 PostgreSQL 和 Redis 短断连与实时投影恢复。下一组验收应让两台宿主经真实入口开放多人房，再终止其中一台，记录最后一次有效发票、租约过期、旧房从大厅移除、新票成功入房的时间。跟踪同一张票和角色，检查同一角色始终只有一个权威席位。
+1. **扩展 CL-I01 和 CL-I11 的部署验收。** 内置入口的宿主强停已覆盖有效发票、租约过期、旧房从大厅移除及双席换宿主。继续测目录规模与查询计划，并在正式入口代理部署后复用此场景。
 2. **再测 CL-I05 的真实玩家路径。** 两个实际客户端在同一热点房活动，只劣化其中一个的下行。检查另一席的 tick 进度、可靠事件与最新可见快照，以及恢复后客户端和权威状态是否收敛。指标给出载荷层级、网络条件和观察窗口。[现有质量基线](../../network/QUALITY.md)
 3. **分项核对数据服务。** CL-I06 已通过真实采收链路验收，CL-D03 和 CL-D04 已通过双宿主配置订阅与重置验收。CL-I07 至 CL-I10 各自按游玩及运营用例验证。
 

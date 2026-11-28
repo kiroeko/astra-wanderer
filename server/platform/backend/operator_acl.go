@@ -18,7 +18,7 @@ var operatorRules = map[string]Role{
 	"notes.read":   Operator, "notes.write": Operator, "notes.delete": Operator,
 	"characters.read": Operator, "characters.grant": Admin,
 	"rooms.read": Moderator, "rooms.kick": Moderator, "rooms.close": Operator,
-	"rooms.listing": Operator, "rooms.admission": Operator, "rooms.inspect": Operator, "nodes.drain": Operator,
+	"rooms.listing": Operator, "rooms.admission": Operator, "rooms.inspect": Operator, "nodes.drain": Operator, "nodes.placement": Operator,
 	"metrics.read": Operator, "hosts.config": Operator, "audit.read": Operator, "chat.read": Moderator, "chat.delete": Moderator,
 	"seasons.read": Moderator, "seasons.write": Operator,
 	"tournaments.read": Operator, "tournaments.write": Operator,

@@ -170,6 +170,8 @@ tr.selected td { background: #f1f5ff; }
 .badge.green { background: #e4f5eb; color: #1c6c4a; }
 .badge.amber { background: #fff2d8; color: #794a15; }
 .badge.red { background: #fce9ed; color: #992c3c; }
+.placement-host { min-width: 8rem; max-width: 18rem; overflow-wrap: anywhere; }
+.placement-status { display: flex; flex-wrap: wrap; gap: .35rem; min-width: 7rem; }
 .seat-meter { display: flex; gap: .5rem; align-items: center; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .seat-meter progress { width: 62px; height: .4rem; appearance: none; border: 0; border-radius: 99px; background: #e5ebf5; }
 .seat-meter progress::-webkit-progress-bar { border-radius: 99px; background: #e5ebf5; }

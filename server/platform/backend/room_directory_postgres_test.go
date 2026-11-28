@@ -5,9 +5,12 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/netcode"
 )
 
 func TestPostgresRoomHostLeasesAndAtomicPlacement(t *testing.T) {
@@ -17,16 +20,16 @@ func TestPostgresRoomHostLeasesAndAtomicPlacement(t *testing.T) {
 	lobby := rand.Text()
 	key := rand.Text() + rand.Text()
 	createHost := func(id string) *Rooms {
-		return &Rooms{node: Node{ID: id, API: "http://127.0.0.1:7080", UDP: "127.0.0.1:7000"}}
+		return newDirectoryTestHost(t, id)
 	}
 	first, second, duplicate := createHost(lobby), createHost(rand.Text()), createHost(lobby)
 	for _, node := range []*Rooms{first, second} {
-		if err := node.EnableCluster(ctx, store, key); err != nil {
+		if err := node.EnableCluster(ctx, store, key, HostClusterOptions{}); err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { node.ReleaseHost(context.Background()) })
 	}
-	if err := duplicate.EnableCluster(ctx, store, key); !errors.Is(err, ErrConflict) {
+	if err := duplicate.EnableCluster(ctx, store, key, HostClusterOptions{}); !errors.Is(err, ErrConflict) {
 		t.Fatalf("two incarnations own the same lease: %v", err)
 	}
 	email := strings.ToLower(rand.Text()) + "@example.test"
@@ -89,6 +92,9 @@ func TestPostgresRoomHostLeasesAndAtomicPlacement(t *testing.T) {
 	if held, err := loser.directory.hasSeat(ctx, other.ID, right.ID); held || err != nil {
 		t.Fatalf("failed party claim kept a partial seat: %v %v", held, err)
 	}
+	checkPlacementWhileRenewing(t, ctx, store, winner.node.ID, func() error {
+		return loser.directory.claim(ctx, other.ID, []Character{left})
+	})
 	if _, err := store.db.ExecContext(ctx, `UPDATE room_hosts SET lease_until = clock_timestamp() - INTERVAL '1 second' WHERE id = $1`, winner.node.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -98,10 +104,146 @@ func TestPostgresRoomHostLeasesAndAtomicPlacement(t *testing.T) {
 	if _, err := loser.directory.room(ctx, active.ID); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("expired host is still listed: %v", err)
 	}
+	if err := loser.directory.claim(ctx, other.ID, []Character{left, right}); err != nil {
+		t.Fatalf("expired host still held the character before sweeping: %v", err)
+	}
 	if err := loser.refreshDirectory(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := loser.directory.claim(ctx, other.ID, []Character{left, right}); err != nil {
-		t.Fatalf("expired host still held the character: %v", err)
+	for _, character := range []Character{left, right} {
+		if held, err := loser.directory.hasSeat(ctx, other.ID, character.ID); err != nil || !held {
+			t.Fatalf("sweeping the dead host removed the replacement seat: %v, %v", held, err)
+		}
+	}
+}
+
+func TestPostgresRoomPublishReusesExpiredKeysBeforeSweeping(t *testing.T) {
+	store := testPostgresStore(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	newHost := func() *Rooms {
+		return newDirectoryTestHost(t, rand.Text())
+	}
+	old, replacement := newHost(), newHost()
+	key := rand.Text() + rand.Text()
+	for _, host := range []*Rooms{old, replacement} {
+		if err := host.EnableCluster(ctx, store, key, HostClusterOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { host.ReleaseHost(context.Background()) })
+	}
+	account, err := store.CreateAccount(ctx, strings.ToLower(rand.Text())+"@example.test", "Room recovery", rand.Text(), Player)
+	if err != nil {
+		t.Fatal(err)
+	}
+	world, err := store.openWorld(ctx, account.ID, "farm", []byte(`{"plots":{}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	views := []RoomView{
+		{ID: rand.Text(), Owner: account.ID, Node: old.node, Capacity: 2, Accepting: true, CreateRoom: CreateRoom{Name: "Request", Mode: "arena"}},
+		{ID: rand.Text(), Owner: account.ID, Node: old.node, Capacity: 2, Accepting: true, WorldID: world.ID,
+			CreateRoom: CreateRoom{Name: "Persistent", Mode: "farm"}},
+	}
+	keys := []string{rand.Text(), ""}
+	next := slices.Clone(views)
+	for index, view := range views {
+		if err := old.directory.publish(ctx, view, keys[index], ""); err != nil {
+			t.Fatal(err)
+		}
+		next[index].ID, next[index].Node = rand.Text(), replacement.node
+		if err := replacement.directory.publish(ctx, next[index], keys[index], ""); !errors.Is(err, ErrConflict) {
+			t.Fatalf("live key was stolen by another host: %v", err)
+		}
+	}
+	checkPlacementWhileRenewing(t, ctx, store, old.node.ID, func() error {
+		return replacement.directory.publish(ctx, next[0], keys[0], "")
+	})
+	if _, err := store.db.ExecContext(ctx, `UPDATE room_hosts SET lease_until = clock_timestamp() - INTERVAL '1 second' WHERE id = $1`, old.node.ID); err != nil {
+		t.Fatal(err)
+	}
+	for index, view := range next {
+		if err := replacement.directory.publish(ctx, view, keys[index], ""); err != nil {
+			t.Fatalf("expired conflict prevented replacement room before maintenance: %v", err)
+		}
+	}
+	var expiredHostExists bool
+	if err := store.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM room_hosts WHERE id = $1)`, old.node.ID).Scan(&expiredHostExists); err != nil || !expiredHostExists {
+		t.Fatalf("fixture unexpectedly removed the host without maintenance: %v, %v", expiredHostExists, err)
+	}
+	if err := replacement.refreshDirectory(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, view := range next {
+		if got, err := replacement.directory.room(ctx, view.ID); err != nil || got.Node.ID != replacement.node.ID || got.WorldID != view.WorldID {
+			t.Fatalf("sweeping the dead host affected the replacement room: %v, %v", got, err)
+		}
+	}
+}
+
+func newDirectoryTestHost(t *testing.T, id string) *Rooms {
+	t.Helper()
+	config := netcode.DefaultServerConfig(nil)
+	config.RequireReservations = true
+	network, err := netcode.NewServer(idleTransport{}, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = network.Close() })
+	modes := []Mode{{Key: "arena", Options: netcode.RoomOptions{
+		Config:   netcode.DefaultRoomConfig(),
+		NewWorld: func([]byte) (netcode.World, error) { return idleWorld{}, nil },
+	}}}
+	rooms, err := NewRooms(network, Node{ID: id, API: "http://127.0.0.1:7080", UDP: "127.0.0.1:7000"}, modes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rooms
+}
+
+func checkPlacementWhileRenewing(t *testing.T, ctx context.Context, store *Store, host string, place func() error) {
+	t.Helper()
+	// Expose the old timestamp to competing readers while a valid renewal has
+	// already locked the row and will commit a future timestamp.
+	if _, err := store.db.ExecContext(ctx, `UPDATE room_hosts SET lease_until = clock_timestamp() + INTERVAL '1 second' WHERE id = $1`, host); err != nil {
+		t.Fatal(err)
+	}
+	renewal, err := store.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer renewal.Rollback()
+	var pid int
+	if err := renewal.QueryRowContext(ctx, `UPDATE room_hosts SET lease_until = clock_timestamp() + INTERVAL '12 seconds'
+		WHERE id = $1 AND lease_until > clock_timestamp() RETURNING pg_backend_pid()`, host).Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.ExecContext(ctx, `SELECT pg_sleep(GREATEST(0, EXTRACT(EPOCH FROM lease_until - clock_timestamp())))
+		FROM room_hosts WHERE id = $1`, host); err != nil {
+		t.Fatal(err)
+	}
+	result := make(chan error, 1)
+	go func() { result <- place() }()
+	for {
+		select {
+		case err := <-result:
+			t.Fatalf("placement completed before the competing lease renewal resolved: %v", err)
+		default:
+		}
+		var blocked bool
+		if err := store.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+			WHERE $1 = ANY(pg_blocking_pids(pid)))`, pid).Scan(&blocked); err != nil {
+			t.Fatal(err)
+		}
+		if blocked {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := renewal.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-result; !errors.Is(err, ErrConflict) {
+		t.Fatalf("placement stole the room or seat from a renewed host: %v", err)
 	}
 }

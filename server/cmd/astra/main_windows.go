@@ -328,7 +328,7 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 		return err
 	}
 	if host.Cluster {
-		if err := rooms.EnableCluster(startup, store, services.clusterKey); err != nil {
+		if err := rooms.EnableCluster(startup, store, services.clusterKey, backend.HostClusterOptions{Placement: host.Placement}); err != nil {
 			return fmt.Errorf("register room host: %w", err)
 		}
 		releaseLease = func() error {

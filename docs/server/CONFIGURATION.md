@@ -44,6 +44,8 @@ URL 未配置或 Redis 不可用时，宿主每 750 毫秒按需从 PostgreSQL �
 
 启用 `host.cluster` 的各宿主需要同一个 32 至 256 字节共享密钥。可在本机 JSON 填 `host.cluster_key`，或用 `host.cluster_key_env` 指定环境变量名。两项均省略时读取 `ASTRA_CLUSTER_KEY`。单节点关闭集群时跳过密钥读取。
 
+`host.placement` 配置本节点接收新房时的区域和负载条件。`region` 是至多 24 字符的键，例如 `cn-east`。`max_cpu_percent`、`max_memory_percent` 按宿主机资源占用百分比判断，0 或省略关闭对应限制。到达阈值后跳过该宿主，低于阈值后随租约续期恢复，缺失采样不触发限制。已建房间和它们的出入房照常运行。自动匹配优先选票据 `region` 相同的合格宿主，也可用其他合格宿主。手动建房按房间和连接使用比例选址。[集群选址与运营入口](HOST_RESOURCES.md#新建房间选址)
+
 `host.operator_mfa_key_env` 指定运营验证器加密密钥的环境变量名。省略时读取 `ASTRA_OPERATOR_MFA_KEY`，该变量也未设置时不开放绑定。密钥为随机 32 字节的标准 Base64 编码。接收同一套运营账号的节点使用相同密钥，重启与恢复 PostgreSQL 时也需保留该密钥。`check-config` 用 `operator_mfa_configured` 显示密钥是否已正确加载。[绑定与恢复流程](BACKEND.md#运营二次验证)
 
 `network` 的 `poll_interval` 决定服务端网络循环的轮询周期，`join_timeout` 是新连接等待入房的期限，两者及 `host.drain` 使用 Go 的时长字符串，例如 `"2ms"` 或 `"5s"`。`max_rooms`、`max_connections`、`max_messages_per_poll` 控制单个宿主的资源上限。

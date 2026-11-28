@@ -521,12 +521,11 @@ function NodeViewControls({ view, refreshLabel }) {
   </div>;
 }
 
-function HostResources({ api }) {
+function HostResources({ api, canPlace, action, refreshKey }) {
   const view = useNodeView(api, '/v1/admin/host/resources', 2500);
   const { report, error } = view;
   const mib = (bytes) => bytes == null ? '—' : `${(bytes / 1048576).toFixed(1)} MiB`;
-  const percent = (value) => value == null ? '—' : `${value.toFixed(1)}%`;
-  return <Card title="宿主资源" action={<NodeViewControls view={view} refreshLabel="刷新采样" />}>
+  return <><Card title="宿主资源" action={<NodeViewControls view={view} refreshLabel="刷新采样" />}>
     {error ? <p className="details notice error" role="alert">{error}</p> : report ? <div className="details">
       <strong>{report.node.id}</strong><small>采样时间 {formatTime(report.sampled_at)}</small>
       <h3>Astra 进程</h3><dl className="key-values">
@@ -541,6 +540,84 @@ function HostResources({ api }) {
         <div><dt>可用物理内存</dt><dd>{mib(report.system.memory?.available_bytes)}</dd></div>
       </dl>
     </div> : <p className="details" role="status">正在采样宿主资源…</p>}
+  </Card>
+  <HostPlacement api={api} writable={canPlace} action={action} refreshKey={refreshKey} /></>;
+}
+
+const placementPath = '/v1/admin/host/placement';
+const placementLeaseTime = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'medium' });
+const percent = (value) => value == null ? '—' : `${value.toFixed(1)}%`;
+
+function PlacementStatus({ host }) {
+  const reasons = [
+    host.draining && ['red', '正在排空'],
+    host.paused && ['amber', '已暂停'],
+    host.overloaded && ['amber', '资源超限'],
+    host.rooms >= host.room_limit && ['amber', '房间已满'],
+    host.connections >= host.connection_limit && ['amber', '连接已满'],
+    !host.modes?.length && ['amber', '无可承载玩法'],
+  ].filter(Boolean);
+  return <div className="placement-status">{reasons.length
+    ? reasons.map(([tone, label]) => <Badge key={label} tone={tone}>{label}</Badge>)
+    : <Badge tone="green">可接新房</Badge>}</div>;
+}
+
+function HostPlacement({ api, writable, action, refreshKey }) {
+  const [snapshot, setSnapshot] = useState(null);
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [revision, setRevision] = useState(0);
+  const reload = () => setRevision((value) => value + 1);
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setError('');
+    api(placementPath).then((report) => {
+      if (active) setSnapshot(report);
+    }).catch((failure) => {
+      if (active) setError(failure.message);
+    }).finally(() => {
+      if (active) setLoading(false);
+    });
+    return () => { active = false; };
+  }, [api, revision, refreshKey]);
+
+  function toggle(host) {
+    const paused = !host.paused;
+    const id = host.node.id;
+    action({ title: paused ? '暂停选址' : '恢复选址',
+      target: paused ? `${id} 将暂停接收新建房间，已有房间照常运行。重启后自动解除暂停。`
+        : `${id} 将重新参与新房选址，仍需满足负载和容量限制。`,
+      path: `${placementPath}/${encoded(id)}`, method: 'PUT', body: { paused },
+      onSuccess: () => {
+        reload();
+        return paused ? `已暂停 ${id} 的新房选址。` : `${id} 已恢复参与新房选址。`;
+      },
+    });
+  }
+
+  const headers = ['节点', '选址状态', '房间数 / 上限', '连接数 / 上限', 'CPU / 内存', '租约截止'];
+  if (writable) headers.push('操作');
+  return <Card title="新建房间选址" action={<button className="secondary" disabled={loading} onClick={reload}>刷新选址</button>}>
+    <div aria-busy={loading}>
+      {error ? <div className="details"><p className="notice error" role="alert">{error}</p></div>
+        : !snapshot ? <p className="details" role="status">正在读取集群选址…</p>
+        : !snapshot.cluster ? <p className="details">当前为单机宿主，房间在本机创建。</p>
+        : <Table headers={headers} empty="当前没有持有租约的宿主" rows={snapshot.hosts.map((host) =>
+          <tr key={host.node.id}>
+            <td className="placement-host"><strong>{host.node.id}</strong><small>{host.region || '未设置地区'}</small>
+              {host.modes?.length > 0 && <small>{host.modes.join('、')}</small>}</td>
+            <td><PlacementStatus host={host} /></td>
+            <td className="mono">{host.rooms} / {host.room_limit}</td>
+            <td className="mono">{host.connections} / {host.connection_limit}</td>
+            <td className="mono"><span title="宿主 CPU 与内存占用">{percent(host.cpu_percent)} / {percent(host.memory_percent)}</span></td>
+            <td><time className="mono" dateTime={host.lease_until}>{placementLeaseTime.format(new Date(host.lease_until))}</time></td>
+            {writable && <td>{host.draining ? '—' : <button className="secondary" disabled={loading}
+              aria-label={`${host.paused ? '恢复' : '暂停'} ${host.node.id} 选址`} onClick={() => toggle(host)}>
+              {host.paused ? '恢复选址' : '暂停选址'}</button>}</td>}
+          </tr>)} />}
+    </div>
   </Card>;
 }
 
@@ -562,6 +639,11 @@ function HostConfig({ api }) {
     ['排空期限', report.drain_timeout], ['奖励提交超时', report.reward_commit_timeout], ['待写日志上限', report.effect_journal_capacity],
     ['集群', report.features.cluster], ['运营验证器', report.features.operator_mfa], ['邮件找回', report.features.password_recovery],
     ['平台供应器', report.features.providers?.join('、') || '—'],
+    ...(report.features.cluster ? [
+      ['选址地区', report.placement.region || '未设置'],
+      ['选址 CPU 上限', report.placement.max_cpu_percent ? `${report.placement.max_cpu_percent}%` : '关闭'],
+      ['选址内存上限', report.placement.max_memory_percent ? `${report.placement.max_memory_percent}%` : '关闭'],
+    ] : []),
   ];
   return <><Card title="宿主启动配置" action={<NodeViewControls view={view} refreshLabel="刷新配置" />}>
     {error ? <p className="details notice error" role="alert">{error}</p> : report ? <div className="details">
@@ -986,7 +1068,7 @@ function Console({ session, logout, api }) {
         {tab === 'tournaments' && <Tournaments tournaments={tournaments} series={tournamentSeries} modes={modes} writable={can('tournaments.write')}
           action={openConfirmation} api={api} />}
         {tab === 'host-config' && <HostConfig api={api} />}
-        {tab === 'host-resources' && <HostResources api={api} />}
+        {tab === 'host-resources' && <HostResources api={api} canPlace={can('nodes.placement')} action={openConfirmation} refreshKey={assetRefresh} />}
         {tab === 'audit' && <Audit events={events} older={older} open={setDetails} />}
         {tab === 'acl' && <AccessTemplates page={templatePage} action={openConfirmation} more={moreTemplates} />}
         {tab === 'staff' && <StaffPanel members={staff} invites={invitations} templates={templatePage.templates}

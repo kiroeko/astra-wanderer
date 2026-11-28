@@ -15,6 +15,7 @@ func TestCheckConfigReportsEffectiveSettingsWithoutCredentials(t *testing.T) {
 	t.Setenv("ASTRA_REDIS_URL", "rediss://:redis-secret@cache.example.invalid:6380/0")
 	path := writeServeConfig(t, `{"format_version":1,
 		"database":{"host":"db.example.invalid","name":"preview","user":"game","password":"sensitive-fixture"},
+		"host":{"placement":{"region":"cn-east","max_cpu_percent":85.5,"max_memory_percent":90}},
 		"smtp":{"enabled":false},"steam":{"enabled":false},
 		"network":{"receive_quota":{"burst_messages":128}},
 		"gameplay":{"enabled_modes":["arena"]},"modes":{"arena":{"ticks_per_second":30,"snapshot_interval_ticks":2}}}`)
@@ -38,13 +39,19 @@ func TestCheckConfigReportsEffectiveSettingsWithoutCredentials(t *testing.T) {
 		Quota struct {
 			BurstMessages int `json:"burst_messages"`
 		} `json:"receive_quota"`
+		Placement struct {
+			Region           string  `json:"region"`
+			MaxCPUPercent    float64 `json:"max_cpu_percent"`
+			MaxMemoryPercent float64 `json:"max_memory_percent"`
+		} `json:"host_placement"`
 	}
 	if err := json.Unmarshal(output.Bytes(), &view); err != nil {
 		t.Fatal(err)
 	}
 	if view.File != path || !view.Redis || view.Database.Address != "db.example.invalid:5432" || view.Database.Name != "preview" ||
 		view.Database.User != "game" || len(view.Modes) != 1 || view.Modes["arena"].SnapshotHz != 15 ||
-		view.Quota.BurstMessages != 128 {
+		view.Quota.BurstMessages != 128 || view.Placement.Region != "cn-east" ||
+		view.Placement.MaxCPUPercent != 85.5 || view.Placement.MaxMemoryPercent != 90 {
 		t.Fatalf("incorrect effective configuration: %+v", view)
 	}
 }

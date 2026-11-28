@@ -133,6 +133,7 @@ def check_cluster(directory: Path, native: Path, env: dict[str, str], godot: Pat
         from redis_live_recovery import check_redis_live_recovery
         check_redis_live_recovery(redis, postgres, exe, native, directory, env, operator_email, operator_password,
                                   start_host=game_host, request=request, create_player=create_player)
+    check_lease_failover(directory, native, env, postgres, binary=exe)
     check_world_recovery(exe, native, directory, env)
     recordings = sorted((directory / "journals").glob("*.jsonl"), key=lambda path: path.stat().st_size, reverse=True)
     for recording in recordings:
@@ -387,6 +388,17 @@ def check_world_recovery(exe: Path, native: Path, directory: Path, env: dict[str
         with game_host(exe, native, directory, env, "farm-before-stop") as original:
             subprocess.run([*client, "farm-plant", survivor, original, checkpoint], check=True, timeout=22)
         subprocess.run([*client, "farm-restore", survivor, checkpoint, "4"], check=True, timeout=35)
+
+
+def check_lease_failover(directory: Path, native: Path, env: dict[str, str], postgres, *, binary: Path | None = None) -> None:
+    if binary is None:
+        binary = directory / "lease-failover.exe"
+        env = dict(env, ASTRA_CLUSTER_KEY=secrets.token_hex(32))
+        subprocess.run(["go", "build", "-o", binary, "./cmd/astra"], cwd=SERVER, env=env, check=True, timeout=60)
+        subprocess.run([binary, "migrate"], cwd=directory, env=env, check=True, timeout=20)
+    from postgres_host_failover import check_host_failover
+    check_host_failover(binary, native, directory, env, postgres,
+                        start_host=game_host, request=request, create_player=create_player)
 
 
 def check_godot(executable: Path, origin: str, native: Path, env: dict[str, str], admin_email: str,

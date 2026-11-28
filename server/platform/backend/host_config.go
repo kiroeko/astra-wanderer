@@ -89,6 +89,7 @@ type hostConfigView struct {
 	HTTP                   hostHTTPConfig       `json:"http"`
 	UDPBind                string               `json:"udp_bind,omitempty"`
 	Network                netcode.ServerLimits `json:"network"`
+	Placement              HostPlacementConfig  `json:"placement"`
 	Features               hostFeatureConfig    `json:"features"`
 	Modes                  []hostModeConfig     `json:"modes"`
 	CharacterTemplates     []string             `json:"character_templates"`
@@ -118,6 +119,9 @@ func (a *API) hostConfig() hostConfigView {
 	}
 	if startup.HTTPBind.IsValid() {
 		view.HTTP.Address = startup.HTTPBind.String()
+	}
+	if a.rooms.directory != nil {
+		view.Placement = a.rooms.directory.placement.Placement
 	}
 	if startup.UDPBind.IsValid() {
 		view.UDPBind = startup.UDPBind.String()

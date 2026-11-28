@@ -192,11 +192,11 @@ func (a *API) registerHostRoutes() {
 }
 
 func (r *Rooms) allocate(ctx context.Context, owner string, request CreateRoom, requestID string, match bool) (RoomView, error) {
-	return r.allocateRoom(ctx, owner, request, requestID, match, "")
+	return r.allocateRoom(ctx, owner, request, requestID, match, "", "")
 }
 
 func (r *Rooms) allocateRoom(ctx context.Context, owner string, request CreateRoom, requestID string, match bool,
-	joinFilterKey string) (RoomView, error) {
+	joinFilterKey, preferredRegion string) (RoomView, error) {
 	d := r.directory
 	if d == nil {
 		return r.create(ctx, owner, request, requestID, match)
@@ -209,6 +209,9 @@ func (r *Rooms) allocateRoom(ctx context.Context, owner string, request CreateRo
 	if !found || !validName(request.Name) || !mode.validLabels(request.Labels) || !ValidKey(requestID, 96) {
 		return RoomView{}, ErrInvalid
 	}
+	if mode.Parent != "" {
+		return RoomView{}, ErrForbidden
+	}
 	if prior, err := r.previousRoom(ctx, owner, requestID, request); !errors.Is(err, ErrNotFound) {
 		return prior, err
 	}
@@ -217,7 +220,7 @@ func (r *Rooms) allocateRoom(ctx context.Context, owner string, request CreateRo
 			return prior, err
 		}
 	}
-	hosts, err := d.allocationHosts(ctx)
+	hosts, err := d.allocationHosts(ctx, HostPlacementRequest{Mode: request.Mode, PreferredRegion: preferredRegion})
 	if err != nil {
 		return RoomView{}, err
 	}

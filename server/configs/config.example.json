@@ -16,6 +16,7 @@
     "node": "local",
     "cluster": false,
     "cluster_key_env": "ASTRA_CLUSTER_KEY",
+    "placement": {},
     "drain": "3s",
     "effect_journal_directory": "state/effects",
     "effect_journal_max_pending": 8192,

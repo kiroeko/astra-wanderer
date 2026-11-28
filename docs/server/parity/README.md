@@ -16,6 +16,23 @@
 
 **已有**和**部分**依据 Astra 的对应入口及语义。**缺失**记录下一项可验证的行为。**从属**用于随请求交付的回执或同一能力的包装。**按需**用于渠道、部署形态和外部产品。**待核**表示覆盖或等价性仍需查证。入口数量用于检查登记是否漏项，一个行为可对应多个入口。
 
+## 当前进度估计
+
+目前适用通用能力约完成三分之二，运营网页与后台工作流约完成六成。按下表把两套参考库中可验收的行为合并成约 100 组，同一行为的 Go、HTTP 和 C# 入口只计一组。运营流程只有在需要独立权限、审计及网页操作时才单独计入。部分实现、尚缺联测或缺少相应运营操作的流程计入待完成。发行平台专属适配、浏览器和引擎专属工具、商业服务及与本项目已有方案等价的重复实现不计。这里估算功能覆盖，分组粒度会影响比例。
+
+| 能力分组 | 通过 / 适用估计 | 尚待验收的主要范围 |
+| --- | ---: | --- |
+| 宿主、部署与租约 | 8 / 12 | 独立匹配进程、远端建房迟答重试、实际入口代理故障。[Colyseus 基础设施](COLYSEUS_INFRASTRUCTURE.md) |
+| 实时网络与房间扩展 | 10 / 15 | 预测实体配对、可靠事件与状态修订屏障、可复用自动重连。[Colyseus 核心](COLYSEUS.md) |
+| 大厅、匹配和队伍 | 9 / 11 | 候选索引和可终止的逐级放宽搜索、热点排队公平性。[匹配差距](../CAPABILITIES.md#已核实的功能差距) |
+| 账号与社区 | 8 / 13 | 游客升级、邮箱验证、频道成员流及账号自助数据权利。[Nakama 玩家能力](NAKAMA_PLAYER.md) |
+| 持久化与经济 | 8 / 12 | 应用级文件槽、通用钱包键、多资源范围和资产对账。[Nakama 运行时](NAKAMA_RUNTIME.md) |
+| 排名、赛事与配置 | 9 / 11 | 通用成绩管理剩余行为、业务动态分群。[Colyseus 数据服务](COLYSEUS.md#配置状态同步平台服务和客户端配套) |
+| 运营工作流 | 10 / 17 | 账号导入导出、跨账号存档管理、细粒度社区审核、运营公告、排名与对账工具。[Nakama 运营能力](NAKAMA_CONSOLE.md) · [运营台](../../admin/README.md) |
+| 基础设施与工具 | 4 / 9 | 通用诊断和负载报告、目录规模及网络劣化验收、已采用组件的覆盖核查。[Colyseus 配套工具](COLYSEUS_COMPANIONS.md) |
+
+下面的交付记录是具体通过的验收项，能力分组可以对应多条记录。后续用同一范围更新估计。新增上游或部署目标时在本节标注分母的变化。
+
 ## 从明细转成通用层任务
 
 | 行为 | 对照 | 验收 |
@@ -78,6 +95,9 @@
 | 运营房间检查与只读投影 | 对照 Colyseus CL-X07。双宿主验证同名房间定位、epoch、关房、独立展开权限和宿主失效。展开受截断预算限制，玩法选取字段。农场投影只展示公开地块状态和成熟时间。[检查接口](../ROOM_INSPECTION.md) · [PostgreSQL 回归](../../../server/platform/backend/room_inspection_postgres_test.go) |
 | 查看宿主生效配置 | 对照 Nakama `GetConfig`。以明确的字段报告宿主实际监听、配置来源、网络限制、玩法频率及服务启用。双进程验证节点各自生效值和私有参数排除，真实 PostgreSQL 验证读权限与撤权。[宿主配置](../HOST_CONFIGURATION.md) · [权限回归](../../../server/platform/backend/host_config_postgres_test.go) |
 | 查看进程与宿主资源 | 对照 Colyseus CL-X06 的 CPU、进程 RSS、物理内存和连接数。两个真实 Windows 进程核验 PID、远端指标和原生计数，UDP 测试核验活跃连接数。[资源接口](../HOST_RESOURCES.md) · [双进程回归](../../../server/scripts/test_postgresql.py) |
+| 按玩法、地区和负载选择宿主 | 对照 Colyseus CL-C11 的选址扩展。真实 PostgreSQL 验证玩法注册、租约、房间和连接用量、CPU 与内存门限、地区偏好及回退。HTTP 匹配测试核对最终票据节点。自定义 Go 策略只能在合格节点中选择。[启动规则](../CONFIGURATION.md#宿主和传输) · [回归](../../../server/platform/backend/host_placement_postgres_test.go) |
+| 宿主异常退出后的目录和席位恢复 | 对照 Colyseus CL-I01、CL-I02、CL-I11 的目录清理与转发。两台真实宿主加 GNS 客户端验证生效租约阻止抢占，过期后旧房从订阅移除，两名原玩家使用新票在另一宿主重入。持久房及同创建键在过期后可重新使用。[Windows 双进程回归](../../../server/scripts/postgres_host_failover.py) · [租约事务](../../../server/platform/backend/room_directory_postgres_test.go) |
+| 从运营台暂停和恢复新房分配 | Chromium 与两个实际宿主验证地区、资源门限、暂停和恢复，以及现有房间仍由原宿主服务。真实 PostgreSQL 验证只读权限、请求幂等和审计。[运营台](../../admin/README.md) · [权限回归](../../../server/platform/backend/host_placement_postgres_test.go) |
 | 玩家与宿主自定义事件 | 对照 Nakama `Event`、`RegisterEvent` 和玩家事件前后置钩子。真实 PostgreSQL 与 HTTP 验证当前凭证、事件来源、前置拒绝、过载及回调隔离，C# SDK 提供上报入口。交付使用宿主内有界异步队列。[事件协议](../PLATFORM_EVENTS.md) · [回归](../../../server/platform/backend/platform_events_test.go) |
 
 ## 覆盖边界

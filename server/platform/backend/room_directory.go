@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/platform/hoststats"
 	"github.com/kiroeko/astra-wanderer/server/platform/netcode"
 )
 
@@ -32,6 +33,15 @@ type roomDirectory struct {
 	deadline    atomic.Pointer[time.Time]
 	client      *http.Client
 	occupancyMu sync.Mutex
+	placement   HostClusterOptions
+	sampler     *hoststats.Sampler
+	snapshot    func() hoststats.Snapshot
+	network     *netcode.Server
+}
+
+type HostClusterOptions struct {
+	Placement  HostPlacementConfig
+	SelectHost HostPlacementPolicy
 }
 
 // ValidClusterKey checks whether a shared host credential can be used for routing.
@@ -39,27 +49,45 @@ func ValidClusterKey(key string) bool { return len(key) >= 32 && len(key) <= 256
 
 // EnableCluster acquires this process's host lease before starting its HTTP
 // and UDP listeners. All hosts share a database and a host credential.
-func (r *Rooms) EnableCluster(ctx context.Context, store *Store, key string) error {
-	if r.directory != nil || store == nil || !ValidClusterKey(key) ||
+func (r *Rooms) EnableCluster(ctx context.Context, store *Store, key string, options HostClusterOptions) error {
+	if r.directory != nil || r.network == nil || store == nil || !ValidClusterKey(key) ||
 		!validHostOrigin(r.node.API) {
 		return ErrInvalid
 	}
+	if err := options.Placement.Validate(); err != nil {
+		return err
+	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = nil
+	sampler := hoststats.NewSampler()
 	d := &roomDirectory{
 		store: store, node: r.node, incarnation: rand.Text(), key: sha256.Sum256([]byte(key)),
+		placement: options, sampler: sampler, snapshot: sampler.Snapshot, network: r.network,
 		client: &http.Client{Transport: transport, Timeout: 4 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		}},
 	}
 	started := time.Now()
+	load := d.placementLoad()
+	limits := r.network.Limits()
+	modes := make([]string, 0, len(r.modes))
+	for key, mode := range r.modes {
+		if mode.Parent == "" {
+			modes = append(modes, key)
+		}
+	}
+	slices.Sort(modes)
 	_, err := InTx(ctx, store, func(tx *sql.Tx) (struct{}, error) {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM room_hosts WHERE id = $1 AND lease_until <= clock_timestamp()`, r.node.ID); err != nil {
 			return struct{}{}, err
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO room_hosts (id, incarnation, api_origin, udp_endpoint, direct_ip, udp_identity, lease_until)
-			VALUES ($1, $2, $3, $4, $5, $6, clock_timestamp() + $7::integer * INTERVAL '1 second')`, r.node.ID, d.incarnation,
-			r.node.API, r.node.UDP, r.node.DirectIP, r.node.UDPIdentity, int(hostLease/time.Second))
+		_, err := tx.ExecContext(ctx, `INSERT INTO room_hosts (id, incarnation, api_origin, udp_endpoint, direct_ip, udp_identity, lease_until,
+			region, mode_keys, max_rooms, max_connections, connections, cpu_percent, memory_percent, load_high)
+			VALUES ($1, $2, $3, $4, $5, $6, clock_timestamp() + $7::integer * INTERVAL '1 second',
+			$8, $9, $10, $11, $12, $13, $14, $15)`, r.node.ID, d.incarnation,
+			r.node.API, r.node.UDP, r.node.DirectIP, r.node.UDPIdentity, int(hostLease/time.Second),
+			options.Placement.Region, modes, limits.MaxRooms, limits.MaxConnections,
+			load.connections, load.cpu, load.memory, load.high)
 		return struct{}{}, DuplicateRecord(err)
 	})
 	if err != nil {
@@ -98,9 +126,11 @@ func (d *roomDirectory) renew(ctx context.Context) error {
 	if !d.active() {
 		return errHostUnavailable
 	}
-	result, err := d.store.db.ExecContext(ctx, `UPDATE room_hosts SET lease_until = clock_timestamp() + $1::integer * INTERVAL '1 second'
+	load := d.placementLoad()
+	result, err := d.store.db.ExecContext(ctx, `UPDATE room_hosts SET lease_until = clock_timestamp() + $1::integer * INTERVAL '1 second',
+		connections = $4, cpu_percent = $5, memory_percent = $6, load_high = $7
 		WHERE id = $2 AND incarnation = $3 AND lease_until > clock_timestamp()`,
-		int(hostLease/time.Second), d.node.ID, d.incarnation)
+		int(hostLease/time.Second), d.node.ID, d.incarnation, load.connections, load.cpu, load.memory, load.high)
 	if err != nil {
 		return err
 	}
@@ -127,25 +157,6 @@ func (d *roomDirectory) stopAllocation(ctx context.Context) error {
 	return err
 }
 
-func (d *roomDirectory) allocationHosts(ctx context.Context) ([]Node, error) {
-	rows, err := d.store.db.QueryContext(ctx, `SELECT h.id, h.api_origin, h.udp_endpoint, h.direct_ip, h.udp_identity FROM room_hosts h
-		WHERE h.accepts_rooms AND h.lease_until > statement_timestamp()
-		ORDER BY (SELECT COUNT(*) FROM hosted_rooms r WHERE r.host_id = h.id), h.id <> $1, h.id`, d.node.ID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var hosts []Node
-	for rows.Next() {
-		var node Node
-		if err := rows.Scan(&node.ID, &node.API, &node.UDP, &node.DirectIP, &node.UDPIdentity); err != nil {
-			return nil, err
-		}
-		hosts = append(hosts, node)
-	}
-	return hosts, rows.Err()
-}
-
 func (r *Rooms) refreshDirectory(ctx context.Context) error {
 	d := r.directory
 	if d == nil || !d.active() {
@@ -156,8 +167,14 @@ func (r *Rooms) refreshDirectory(ctx context.Context) error {
 			return err
 		}
 	}
-	removed, err := d.store.db.ExecContext(ctx, `DELETE FROM room_hosts WHERE lease_until <= statement_timestamp()`)
-	if err := markLiveChange(ctx, d.store.db, roomTopic, removed, err); err != nil {
+	_, err := InTx(ctx, d.store, func(tx *sql.Tx) (struct{}, error) {
+		removed, err := tx.ExecContext(ctx, `WITH expired AS (
+			SELECT id FROM room_hosts WHERE lease_until <= statement_timestamp()
+			ORDER BY id FOR UPDATE SKIP LOCKED
+		) DELETE FROM room_hosts h USING expired WHERE h.id = expired.id`)
+		return struct{}{}, markLiveChange(ctx, tx, roomTopic, removed, err)
+	})
+	if err != nil {
 		return err
 	}
 	if _, err := d.store.db.ExecContext(ctx, `DELETE FROM room_join_claims WHERE filter_key IN (
@@ -298,17 +315,43 @@ func (d *roomDirectory) publish(ctx context.Context, view RoomView, requestID, j
 				return struct{}{}, err
 			}
 		}
-		var count string
-		if err := tx.QueryRowContext(ctx, `SELECT id FROM room_hosts WHERE id = $1 AND incarnation = $2
-			AND lease_until > clock_timestamp() FOR UPDATE`, d.node.ID, d.incarnation).Scan(&count); err != nil {
+		var lockedHosts []string
+		conflictKey := requestID != "" || view.WorldID != ""
+		if conflictKey {
+			// Lock the destination and any conflicting owner/world placement in host ID
+			// order. A lease renewal already in flight must resolve before pruning.
+			locked, err := lockDirectoryHosts(ctx, tx, `SELECT h.id FROM room_hosts h
+				WHERE h.id = $1 OR h.id IN (SELECT r.host_id FROM hosted_rooms r
+					WHERE (r.owner_id = $2 AND r.request_id = NULLIF($3, '')) OR r.world_id = NULLIF($4, ''))
+				ORDER BY h.id FOR UPDATE`, d.node.ID, view.Owner, requestID, view.WorldID)
+			if err != nil {
+				return struct{}{}, err
+			}
+			lockedHosts = locked
+		}
+		var acceptsRooms, placementPaused, loadHigh bool
+		if err := tx.QueryRowContext(ctx, `SELECT accepts_rooms, placement_paused, load_high FROM room_hosts
+			WHERE id = $1 AND incarnation = $2 AND lease_until > clock_timestamp() FOR UPDATE`,
+			d.node.ID, d.incarnation).Scan(&acceptsRooms, &placementPaused, &loadHigh); err != nil {
 			if IsMissing(err) {
 				return struct{}{}, errHostUnavailable
 			}
 			return struct{}{}, err
 		}
+		if view.ParentRoom == "" && (!acceptsRooms || placementPaused || loadHigh) {
+			return struct{}{}, netcode.ErrRoomLocked
+		}
 		var owner string
 		if err := tx.QueryRowContext(ctx, `SELECT id FROM accounts WHERE id = $1 FOR UPDATE`, view.Owner).Scan(&owner); err != nil {
 			return struct{}{}, err
+		}
+		if conflictKey {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM hosted_rooms r USING room_hosts h
+				WHERE h.id = r.host_id AND h.id = ANY($1) AND h.lease_until <= clock_timestamp()
+				AND ((r.owner_id = $2 AND r.request_id = NULLIF($3, '')) OR r.world_id = NULLIF($4, ''))`,
+				lockedHosts, view.Owner, requestID, view.WorldID); err != nil {
+				return struct{}{}, err
+			}
 		}
 		if view.ParentRoom == "" {
 			var rooms int
@@ -375,10 +418,20 @@ func (d *roomDirectory) remove(ctx context.Context, id string) error {
 func (d *roomDirectory) claim(ctx context.Context, room string, characters []Character) error {
 	ordered := slices.Clone(characters)
 	slices.SortFunc(ordered, func(a, b Character) int { return strings.Compare(a.ID, b.ID) })
+	ids := make([]string, len(ordered))
+	for i, character := range ordered {
+		ids[i] = character.ID
+	}
 	_, err := InTx(ctx, d.store, func(tx *sql.Tx) (struct{}, error) {
+		lockedHosts, err := lockDirectoryHosts(ctx, tx, `SELECT h.id FROM room_hosts h
+			WHERE h.id = $1 OR h.id IN (SELECT r.host_id FROM hosted_seats s JOIN hosted_rooms r ON s.room_id = r.id
+				WHERE s.character_id = ANY($2)) ORDER BY h.id FOR SHARE`, d.node.ID, ids)
+		if err != nil {
+			return struct{}{}, err
+		}
 		var owner string
 		if err := tx.QueryRowContext(ctx, `SELECT r.host_id`+liveRoom+
-			` AND r.id = $1 AND h.incarnation = $2 FOR SHARE`, room, d.incarnation).Scan(&owner); err != nil {
+			` AND r.id = $1 AND h.id = $2 AND h.incarnation = $3 FOR SHARE OF r`, room, d.node.ID, d.incarnation).Scan(&owner); err != nil {
 			if IsMissing(err) {
 				return struct{}{}, errHostUnavailable
 			}
@@ -397,7 +450,22 @@ func (d *roomDirectory) claim(ctx context.Context, room string, characters []Cha
 			err := tx.QueryRowContext(ctx, `SELECT room_id FROM hosted_seats WHERE character_id = $1 FOR UPDATE`, character.ID).Scan(&placed)
 			if err == nil {
 				if placed != room {
-					return struct{}{}, ErrConflict
+					// The directory sweeper can lag the lease deadline. Move the existing
+					// unique seat only after its locked authoritative lease has expired.
+					result, err := tx.ExecContext(ctx, `UPDATE hosted_seats s SET room_id = $1
+						FROM hosted_rooms r JOIN room_hosts h ON h.id = r.host_id
+						WHERE s.character_id = $2 AND s.room_id = r.id AND h.id = ANY($3)
+						AND h.lease_until <= clock_timestamp()`, room, character.ID, lockedHosts)
+					if err != nil {
+						return struct{}{}, err
+					}
+					changed, err := result.RowsAffected()
+					if err != nil {
+						return struct{}{}, err
+					}
+					if changed != 1 {
+						return struct{}{}, ErrConflict
+					}
 				}
 				continue
 			}
@@ -411,6 +479,23 @@ func (d *roomDirectory) claim(ctx context.Context, room string, characters []Cha
 		return struct{}{}, nil
 	})
 	return err
+}
+
+func lockDirectoryHosts(ctx context.Context, tx *sql.Tx, query string, args ...any) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var locked []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		locked = append(locked, id)
+	}
+	return locked, rows.Err()
 }
 
 func (d *roomDirectory) bannedAccounts(ctx context.Context) (map[string]time.Time, error) {

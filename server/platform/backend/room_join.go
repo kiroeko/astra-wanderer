@@ -117,7 +117,7 @@ func (r *Rooms) joinOrCreate(ctx context.Context, character Character, filter Jo
 			break
 		}
 	}
-	room, err := r.allocateRoom(ctx, character.AccountID, CreateRoom{Name: name, Mode: filter.Mode, Labels: filter.Labels}, token, false, key)
+	room, err := r.allocateRoom(ctx, character.AccountID, CreateRoom{Name: name, Mode: filter.Mode, Labels: filter.Labels}, token, false, key, "")
 	if err != nil {
 		return JoinGrant{}, err
 	}

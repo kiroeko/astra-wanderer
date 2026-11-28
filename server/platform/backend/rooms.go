@@ -265,6 +265,9 @@ func (r *Rooms) createRoom(ctx context.Context, owner string, request CreateRoom
 	if len(r.items) >= r.network.MaxRooms() {
 		return RoomView{}, netcode.ErrRoomBusy
 	}
+	if r.directory != nil && parent == "" && r.network.PeerCount() >= r.network.Limits().MaxConnections {
+		return RoomView{}, netcode.ErrRoomBusy
+	}
 	options := mode.Options
 	var saved WorldSnapshot
 	if mode.Persistent {
