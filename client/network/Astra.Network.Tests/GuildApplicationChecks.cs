@@ -11,6 +11,12 @@ internal static class GuildApplicationChecks
         await LoginFreshAsync(owner, "Guild reviewer", stop);
         await LoginFreshAsync(applicant, "Guild applicant", stop);
         var guild = await owner.CreateGuildAsync($"SDK Guild {Guid.NewGuid():N}"[..27], open: false, stop);
+        guild = await owner.UpdateGuildProfileAsync(guild.Id,
+            new(guild.Revision, Description: "Discoverable guild", Language: "zh-CN"), stop);
+        var directory = await applicant.GuildDirectoryAsync(guild.Name, "zh-cn", open: false, minSize: 1, maxSize: 1, stop: stop);
+        if (directory.Guilds is not [var listed] || listed.Id != guild.Id || listed.Revision != guild.Revision ||
+            listed.Description != "Discoverable guild" || directory.NextCursor is not null)
+            throw new InvalidOperationException("The edited guild could not be found from another host with its directory filters.");
 
         var pending = await applicant.ApplyToGuildAsync(guild.Id, stop);
         if (pending.State != "pending" || pending.GuildId != guild.Id || pending.GuildName != guild.Name)
@@ -39,7 +45,7 @@ internal static class GuildApplicationChecks
         await owner.UnbanGuildAccountAsync(guild.Id, next.AccountId, stop);
         if ((await owner.GuildBansAsync(guild.Id, stop: stop)).Bans.Length != 0)
             throw new InvalidOperationException("Unban did not remove the applicant from the active moderation list.");
-        Console.WriteLine("C# SDK guild application, withdrawal, batch review, admission and moderation verified across hosts.");
+        Console.WriteLine("C# SDK guild discovery, profile, application, withdrawal, batch review, admission and moderation verified across hosts.");
     }
 
     private static async Task LoginFreshAsync(BackendClient client, string displayName, CancellationToken stop)

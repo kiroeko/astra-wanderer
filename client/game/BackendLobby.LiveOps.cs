@@ -9,6 +9,9 @@ public partial class BackendLobby
     private const int TournamentTab = 6;
     private const int GuildApplicationPageSize = 20;
     private OptionButton _guildChoices = null!, _eventChoices = null!;
+    private OptionButton _guildJoinFilter = null!;
+    private LineEdit _guildSearch = null!, _guildLanguageFilter = null!;
+    private Button _moreGuilds = null!;
     private Label _guildRoster = null!;
     private HBoxContainer _guildManagement = null!, _myApplicationRow = null!, _reviewApplicationRow = null!;
     private OptionButton _myGuildApplicationChoices = null!, _reviewGuildApplicationChoices = null!;
@@ -18,6 +21,8 @@ public partial class BackendLobby
     private ItemList _eventRanks = null!;
     private BackendGuild? _guild;
     private BackendGuild[] _guilds = [];
+    private (string Search, string Language, bool? Open) _guildFilter = ("", "", null);
+    private string? _guildDirectoryNext;
     private BackendGuildApplicationPage _myGuildApplications = new([], null), _reviewGuildApplications = new([], null);
     private readonly HashSet<string> _guildApprovalSelection = new(StringComparer.Ordinal);
     private BackendTournament[] _tournaments = [];
@@ -35,6 +40,14 @@ public partial class BackendLobby
             guildName.Clear();
             await RefreshGuildsAsync(stop);
         }), "CreateGuild");
+        var search = AddRow(tab);
+        _guildSearch = AddField(search, "GuildSearch", "搜索公会名称或 ID", 64);
+        _guildLanguageFilter = AddField(search, "GuildLanguageFilter", "语言，如 zh-CN", 35);
+        _guildJoinFilter = AddPicker(search, "GuildJoinFilter");
+        _guildJoinFilter.AddItem("所有加入方式");
+        _guildJoinFilter.AddItem("开放加入");
+        _guildJoinFilter.AddItem("申请或邀请");
+        AddControlButton(search, "搜索", () => Run(SearchGuildDirectoryAsync), "SearchGuildDirectory");
         var join = AddRow(tab);
         _guildChoices = AddPicker(join, "GuildChoices");
         _guildChoices.ItemSelected += _ => UpdateGuildJoinButtons();
@@ -55,6 +68,8 @@ public partial class BackendLobby
             _message.Text = "入会申请已提交。";
         }), "ApplyToGuild");
         AddControlButton(join, "刷新公会", () => Run(RefreshGuildsAsync), "RefreshGuilds");
+        _moreGuilds = AddControlButton(join, "更多", () => Run(LoadMoreGuildsAsync), "MoreGuilds");
+        _moreGuilds.Disabled = true;
         _guildManagement = AddRow(tab);
         var invitee = AddField(_guildManagement, "GuildInvitee", "玩家账号 ID", 64);
         AddControlButton(_guildManagement, "邀请", () => Run(async stop =>
@@ -182,26 +197,64 @@ public partial class BackendLobby
             incoming = !directory && sameGuild && _reviewGuildApplications.Applications.Length > GuildApplicationPageSize
                 ? _reviewGuildApplications : await backend.GuildApplicationsAsync(guild!.Id, limit: GuildApplicationPageSize, stop: stop);
         }
-        var guilds = directory ? await backend.GuildsAsync(stop) : _guilds;
+        var listed = directory ? await ReadGuildDirectoryAsync(backend, _guildFilter, "", stop) : null;
         var bans = await ReadGuildModerationAsync(backend, guild, directory, stop);
         stop.ThrowIfCancellationRequested();
         if (!ReferenceEquals(backend, _backend) || backend.Session is null ||
             (!directory && (_busy || !PollingCommunity || _community.CurrentTab != GuildTab)))
             return;
-        var selected = Picked(_guildChoices, _guilds)?.Id;
         _guild = guild;
-        _guilds = guilds;
-        if (directory)
-        {
-            SetOptions(_guildChoices, _guilds.Select(g => $"{g.Name} · {g.Size} 人 · {(g.Open ? "开放" : "申请或邀请")}"),
-                Array.FindIndex(_guilds, g => g.Id == selected), "暂无公会");
-        }
+        if (listed is not null)
+            PresentGuildDirectory(listed.Guilds, listed.NextCursor);
         SetGuildApplicationChoices(outgoing, false);
         SetGuildApplicationChoices(incoming, true);
         PresentGuildApplications();
         PresentGuildModeration(bans);
         _guildRoster.Text = _guild is null ? "尚未加入公会。" : _guild.Name + "\n" +
             string.Join("\n", (_guild.Members ?? []).Select(member => $"{member.DisplayName} · {GuildRole(member.Role)}"));
+    }
+
+    private async Task SearchGuildDirectoryAsync(CancellationToken stop)
+    {
+        bool? open = _guildJoinFilter.Selected switch { 1 => true, 2 => false, _ => null };
+        var filter = (_guildSearch.Text.Trim(), _guildLanguageFilter.Text.Trim(), open);
+        var page = await ReadGuildDirectoryAsync(_backend!, filter, "", stop);
+        stop.ThrowIfCancellationRequested();
+        _guildFilter = filter;
+        PresentGuildDirectory(page.Guilds, page.NextCursor);
+    }
+
+    private async Task LoadMoreGuildsAsync(CancellationToken stop)
+    {
+        if (_guildDirectoryNext is not { } after)
+            return;
+        var page = await ReadGuildDirectoryAsync(_backend!, _guildFilter, after, stop);
+        stop.ThrowIfCancellationRequested();
+        PresentGuildDirectory([.. _guilds, .. page.Guilds], page.NextCursor);
+    }
+
+    private static Task<BackendGuildDirectoryPage> ReadGuildDirectoryAsync(BackendClient backend,
+        (string Search, string Language, bool? Open) filter, string after, CancellationToken stop) =>
+        backend.GuildDirectoryAsync(filter.Search, filter.Language, filter.Open, after: after, stop: stop);
+
+    private void PresentGuildDirectory(BackendGuild[] guilds, string? next)
+    {
+        var selected = Picked(_guildChoices, _guilds)?.Id;
+        _guilds = guilds;
+        _guildDirectoryNext = next;
+        SetOptions(_guildChoices, _guilds.Select(g => $"{g.Name} · {g.Size} 人 · {(g.Open ? "开放" : "申请或邀请")}"),
+            Array.FindIndex(_guilds, g => g.Id == selected), "暂无公会");
+        _moreGuilds.Disabled = next is null;
+        UpdateGuildJoinButtons();
+    }
+
+    private void ResetGuildDirectory()
+    {
+        _guildFilter = ("", "", null);
+        _guildSearch.Clear();
+        _guildLanguageFilter.Clear();
+        _guildJoinFilter.Select(0);
+        PresentGuildDirectory([], null);
     }
 
     private void SetGuildApplicationChoices(BackendGuildApplicationPage page, bool review)

@@ -195,8 +195,8 @@ func TestPostgresGuildInvitesAndChatCursors(t *testing.T) {
 	if _, err := store.createGuild(ctx, member.ID, strings.ToLower(guild.Name), false); !errors.Is(err, ErrConflict) {
 		t.Fatalf("duplicate case-insensitive name: %v", err)
 	}
-	directory, err := store.guildDirectory(ctx)
-	if err != nil || !slices.ContainsFunc(directory, func(item Guild) bool { return item.ID == guild.ID }) {
+	directory, err := store.guildDirectory(ctx, guildDirectoryFilter{search: guild.Name, minSize: 1, maxSize: 64}, "", 32)
+	if err != nil || !slices.ContainsFunc(directory.Guilds, func(item Guild) bool { return item.ID == guild.ID }) {
 		t.Fatalf("guild directory: %+v, %v", directory, err)
 	}
 	if _, err := store.joinGuild(ctx, guild.ID, member.ID); !errors.Is(err, ErrForbidden) {

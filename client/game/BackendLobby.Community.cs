@@ -95,8 +95,7 @@ public partial class BackendLobby
         _chatFriends = [];
         _chatPartyId = null;
         _guild = null;
-        _guilds = [];
-        SetOptions(_guildChoices, [], -1, "暂无公会");
+        ResetGuildDirectory();
         SetGuildApplicationChoices(new([], null), false);
         SetGuildApplicationChoices(new([], null), true);
         PresentGuildApplications();

@@ -65,12 +65,12 @@
 | `JoinGroup` | 已有 | [公会加入和申请](../GUILDS.md#申请和审批)支持开放加入、接受邀请和主动申请。待处理记录单独分页，可撤回，批准前没有成员权限。 | 双宿主与 C# SDK 验证申请、容量、审批、通知与成员权限。 |
 | `KickGroupUsers` | 部分 | [PATCH/DELETE 公会成员][guilds]可按角色检查后移除单个成员。 | 批量踢人时验权限边界、原频道立即失权及重加入政策。 |
 | `LeaveGroup` | 部分 | [DELETE 公会成员][guilds]允许普通成员自退。 | 定义末名管理员、会长转让及可能解散的规则。 |
-| `ListGroups` | 部分 | [GET /v1/guilds][guilds] 返回固定上限的公会列表。 | 需要按名称、语言、人数、开放状态筛选及稳定分页。 |
+| `ListGroups` | 已有 | HTTP、C# 和现有大厅支持带筛选的公会目录。 | 双宿主验证名称、完整 ID、语言、当前人数、加入方式和游标绑定。[公会协议](../GUILDS.md#玩家入口) · [回归](../../../server/platform/backend/guild_directory_postgres_test.go) |
 | `ListGroupUsers` | 部分 | [GET /v1/guilds/current][guilds]含本公会成员。 | 核对指定公会、按成员状态过滤和分页的查阅权限。 |
 | `ListUserGroups` | 部分 | [GET /v1/guilds/current][guilds]只获取当前用户的公会。 | 多公会及按指定用户查公开成员关系需独立验收。 |
 | `PromoteGroupUsers` | 部分 | [公会成员更新][guilds]可由会长提升一名成员为干部。 | 批量、分级提升及所有权转移单独验收。 |
 | `DemoteGroupUsers` | 部分 | [公会成员更新][guilds]可由会长将干部降为成员。 | 批量降级及最后管理员保护单独验收。 |
-| `UpdateGroup` | 缺失 | [公会 HTTP 路由][guilds]提供创建和成员管理。 | 公会负责人可修改名称、介绍、语言、头像和公开状态，变更后同步更新目录。 |
+| `UpdateGroup` | 已有 | 会长及干部可修改名称、简介、语言、头像和加入规则，使用字符串 `revision`。 | 双宿主验证编辑权限、陈旧修订、申请与开放加入、生效后的目录和运营私有字段保留。[公会协议](../GUILDS.md#玩家入口) · [回归](../../../server/platform/backend/guild_directory_postgres_test.go) |
 | `ListChannelMessages` | 部分 | [聊天历史][chat]支持最近 50 条及 `after` 补读。 | 双向游标、上一页和下一页、按频道绑定恢复游标。[上游历史][up-chat] |
 | `ListNotifications` | 已有 | [通知列表][social]可按 `after` 追加读取，支持未读筛选和标已读。 | 断线后按上次序号补读。 |
 | `DeleteNotifications` | 缺失 | [通知入口][social]只支持标已读。 | 支持收件人删除指定通知，测试跨账号拒绝、重复删除和查询一致性。 |

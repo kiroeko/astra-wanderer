@@ -5,7 +5,10 @@ namespace Astra.Network;
 
 public sealed record BackendGuildMember(string AccountId, string DisplayName, string Role);
 public sealed record BackendGuild(string Id, string Name, string OwnerId, bool Open, int Size,
-    string Description, string Language, string AvatarUrl, int MaxMembers, BackendGuildMember[]? Members);
+    string Description, string Language, string AvatarUrl, int MaxMembers, string Revision, BackendGuildMember[]? Members);
+public sealed record BackendGuildDirectoryPage(BackendGuild[] Guilds, string? NextCursor);
+public sealed record BackendGuildProfilePatch(string Revision, string? Name = null, bool? Open = null,
+    string? Description = null, string? Language = null, string? AvatarUrl = null);
 public sealed record BackendGuildApplication(string Id, string GuildId, string? GuildName, string AccountId, string? DisplayName,
     string State, DateTimeOffset CreatedAt, DateTimeOffset? DecidedAt);
 public sealed record BackendGuildApplicationPage(BackendGuildApplication[] Applications, string? NextCursor);
@@ -25,14 +28,28 @@ public sealed record BackendConfigUpdate(string Key, BackendConfig? Release, boo
 
 public sealed partial class BackendClient
 {
-    public Task<BackendGuild[]> GuildsAsync(CancellationToken stop = default) =>
-        AuthorizedAsync<BackendGuild[]>(HttpMethod.Get, "v1/guilds", null, stop);
+    public Task<BackendGuildDirectoryPage> GuildDirectoryAsync(string search = "", string language = "", bool? open = null,
+        int? minSize = null, int? maxSize = null, string after = "", int limit = 32, CancellationToken stop = default)
+    {
+        var query = FormattableString.Invariant(
+            $"v1/guilds?search={Uri.EscapeDataString(search)}&language={Uri.EscapeDataString(language)}&after={Uri.EscapeDataString(after)}&limit={limit}");
+        if (open is { } accepting)
+            query += accepting ? "&open=true" : "&open=false";
+        if (minSize is { } minimum)
+            query += FormattableString.Invariant($"&min_size={minimum}");
+        if (maxSize is { } maximum)
+            query += FormattableString.Invariant($"&max_size={maximum}");
+        return AuthorizedAsync<BackendGuildDirectoryPage>(HttpMethod.Get, query, null, stop);
+    }
 
     public async Task<BackendGuild?> CurrentGuildAsync(CancellationToken stop = default) =>
         (await AuthorizedAsync<GuildResponse>(HttpMethod.Get, "v1/guilds/current", null, stop)).Guild;
 
     public Task<BackendGuild> CreateGuildAsync(string name, bool open, CancellationToken stop = default) =>
         AuthorizedAsync<BackendGuild>(HttpMethod.Post, "v1/guilds", new { Name = name, Open = open }, stop);
+
+    public Task<BackendGuild> UpdateGuildProfileAsync(string guild, BackendGuildProfilePatch patch, CancellationToken stop = default) =>
+        AuthorizedAsync<BackendGuild>(HttpMethod.Patch, $"v1/guilds/{Uri.EscapeDataString(guild)}", patch, stop);
 
     public Task<BackendGuild> JoinGuildAsync(string guild, CancellationToken stop = default) =>
         AuthorizedAsync<BackendGuild>(HttpMethod.Post, $"v1/guilds/{Uri.EscapeDataString(guild)}/join", null, stop);

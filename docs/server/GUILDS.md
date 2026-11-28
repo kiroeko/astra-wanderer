@@ -6,9 +6,10 @@
 
 | 请求 | 行为 |
 | --- | --- |
-| `GET /v1/guilds` | 返回公会目录。 |
+| `GET /v1/guilds?search=&language=&open=true&min_size=1&max_size=64&after=&limit=32` | 返回 `guilds` 和可选的 `next_cursor`。所有筛选项可省略。 |
 | `GET /v1/guilds/current` | 返回自己的公会和成员。无公会时返回 `{"guild":null}`。 |
 | `POST /v1/guilds` | 玩家提交 `name` 和 `open` 创建公会，成为会长。 |
+| `PATCH /v1/guilds/{id}` | 会长和干部按当前字符串 `revision` 写入公开资料，返回更新后的公会。 |
 | `POST /v1/guilds/{id}/join` | 加入开放公会或接受有效邀请。 |
 | `POST /v1/guilds/{id}/invites` | 会长或干部用 `account_id` 发送两天有效的邀请。 |
 | `PATCH /v1/guilds/{id}/members/{account}` | 会长将其他成员调整为 `officer` 或 `member`。 |
@@ -16,6 +17,10 @@
 | `DELETE /v1/guilds/{id}` | 会长解散公会。 |
 
 公会公开资料包括名称、简介、语言、头像地址、加入规则和人数上限，C# SDK 的 `BackendGuild` 提供对应字段。新公会默认上限为 64，加入和接受邀请使用当前上限。公会聊天只允许当前成员读写和订阅。[玩家 API](../../server/platform/backend/guilds.go) · [C# SDK](../../client/network/Astra.Network/BackendClient.LiveOps.cs)
+
+目录可按名称文字或完整公会 ID 搜索，亦可筛选语言、是否开放加入及当前成员数上下限。目录按公会 ID 升序，`limit` 可设 1 至 100。续页用原条件并把 `next_cursor` 传给 `after`。Godot 公会页支持搜索名称或 ID、语言、加入方式及继续加载，全部筛选也可经 C# `GuildDirectoryAsync` 使用。
+
+`UpdateGuildProfileAsync` 与 `PATCH` 可修改 `name`、`description`、`language`、`avatar_url` 和 `open`。只提交要改的字段。简介、语言和头像可用空串清空。过期 `revision` 返回 409，可重新读取当前公会，再确定本次修改。人数上限和运营元数据仍由专属运营入口管理。[玩家写入和跨宿主验收](../../server/platform/backend/guild_directory_postgres_test.go)
 
 ## 申请和审批
 

@@ -21,6 +21,7 @@ type Guild struct {
 	Language    string        `json:"language"`
 	AvatarURL   string        `json:"avatar_url"`
 	MaxMembers  int           `json:"max_members"`
+	Revision    string        `json:"revision"`
 	Members     []GuildMember `json:"members,omitempty"`
 }
 
@@ -48,34 +49,18 @@ func lockGuild(ctx context.Context, tx *sql.Tx, id string) (bool, error) {
 	return open, err
 }
 
-const guildView = `SELECT g.id, g.name, g.owner_id, g.open_join, (SELECT COUNT(*) FROM guild_members m WHERE m.guild_id = g.id),
-	g.description, g.language, g.avatar_url, g.max_members FROM guilds g`
+const guildView = `SELECT g.id, g.name, g.owner_id, g.open_join, size.members,
+	g.description, g.language, g.avatar_url, g.max_members, g.revision::text FROM guilds g
+	CROSS JOIN LATERAL (SELECT COUNT(*) AS members FROM guild_members m WHERE m.guild_id = g.id) size`
 
 func scanGuild(row rowScanner) (Guild, error) {
 	var guild Guild
 	err := row.Scan(&guild.ID, &guild.Name, &guild.Owner, &guild.Open, &guild.Size,
-		&guild.Description, &guild.Language, &guild.AvatarURL, &guild.MaxMembers)
+		&guild.Description, &guild.Language, &guild.AvatarURL, &guild.MaxMembers, &guild.Revision)
 	if IsMissing(err) {
 		return Guild{}, ErrNotFound
 	}
 	return guild, err
-}
-
-func (s *Store) guildDirectory(ctx context.Context) ([]Guild, error) {
-	rows, err := s.db.QueryContext(ctx, guildView+` ORDER BY g.name, g.id LIMIT 100`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	result := make([]Guild, 0)
-	for rows.Next() {
-		guild, err := scanGuild(rows)
-		if err != nil {
-			return nil, err
-		}
-		result = append(result, guild)
-	}
-	return result, rows.Err()
 }
 
 func (s *Store) currentGuild(ctx context.Context, account string) (*Guild, error) {
@@ -306,10 +291,8 @@ func deleteGuild(ctx context.Context, tx *sql.Tx, guild string) error {
 func (a *API) registerGuildRoutes() {
 	a.registerGuildApplicationRoutes()
 	a.registerGuildBanRoutes()
-	a.Protect("GET /v1/guilds", func(w http.ResponseWriter, r *http.Request, _ Identity) error {
-		guilds, err := a.store.guildDirectory(r.Context())
-		return Respond(w, guilds, err)
-	})
+	a.Protect("GET /v1/guilds", a.readGuildDirectory)
+	a.Protect("PATCH /v1/guilds/{guild}", a.patchGuildProfile)
 	a.Protect("GET /v1/guilds/current", func(w http.ResponseWriter, r *http.Request, user Identity) error {
 		guild, err := a.store.currentGuild(r.Context(), user.ID)
 		return Respond(w, struct {

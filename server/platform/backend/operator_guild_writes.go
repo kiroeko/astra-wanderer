@@ -9,12 +9,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/url"
-	"regexp"
 	"slices"
 	"strconv"
-	"strings"
-	"unicode/utf8"
 )
 
 const (
@@ -22,21 +18,15 @@ const (
 	operatorGuildDelete = "guilds.delete"
 )
 
-var operatorGuildLanguage = regexp.MustCompile(`^[A-Za-z]{1,8}(-[A-Za-z0-9]{1,8})*$`)
-
 type operatorGuildCommand struct {
 	Revision string `json:"revision"`
 	Reason   string `json:"reason"`
 }
 
 type operatorGuildProfilePatch struct {
-	Name        *string         `json:"name,omitempty"`
-	Open        *bool           `json:"open,omitempty"`
-	Description *string         `json:"description,omitempty"`
-	Language    *string         `json:"language,omitempty"`
-	AvatarURL   *string         `json:"avatar_url,omitempty"`
-	Metadata    json.RawMessage `json:"metadata,omitempty"`
-	MaxMembers  *int            `json:"max_members,omitempty"`
+	guildProfileFields
+	Metadata   json.RawMessage `json:"metadata,omitempty"`
+	MaxMembers *int            `json:"max_members,omitempty"`
 }
 
 type operatorGuildAddReceipt struct {
@@ -139,28 +129,11 @@ func lockOperatorGuildState(ctx context.Context, tx *sql.Tx, guild string, revis
 }
 
 func (p *operatorGuildProfilePatch) validate() error {
-	if p.Name == nil && p.Open == nil && p.Description == nil && p.Language == nil && p.AvatarURL == nil && p.Metadata == nil && p.MaxMembers == nil {
+	if p.guildProfileFields.empty() && p.Metadata == nil && p.MaxMembers == nil {
 		return ErrInvalid
 	}
-	if p.Name != nil {
-		*p.Name = strings.TrimSpace(*p.Name)
-		if !validName(*p.Name) {
-			return ErrInvalid
-		}
-	}
-	if p.Description != nil && (!utf8.ValidString(*p.Description) || utf8.RuneCountInString(*p.Description) > 512 ||
-		strings.ContainsRune(*p.Description, '\x00')) {
-		return ErrInvalid
-	}
-	if p.Language != nil && *p.Language != "" && (len(*p.Language) > 35 || !operatorGuildLanguage.MatchString(*p.Language)) {
-		return ErrInvalid
-	}
-	if p.AvatarURL != nil && *p.AvatarURL != "" {
-		parsed, err := url.Parse(*p.AvatarURL)
-		if err != nil || len(*p.AvatarURL) > 2048 || parsed.Hostname() == "" || parsed.User != nil ||
-			(parsed.Scheme != "https" && parsed.Scheme != "http") {
-			return ErrInvalid
-		}
+	if err := p.guildProfileFields.validate(); err != nil {
+		return err
 	}
 	if p.Metadata != nil {
 		var metadata map[string]any
@@ -205,31 +178,9 @@ func (a *API) patchOperatorGuildProfile(w http.ResponseWriter, r *http.Request, 
 	ctx := r.Context()
 	_, err := recordOperatorGuildChange(a, r, actor, operatorGuildWrite, "update_guild", input.operatorGuildCommand, audit, nil,
 		func(tx *sql.Tx, guild string, _ operatorGuildState) (struct{}, error) {
-			return struct{}{}, applyOperatorGuildProfile(ctx, tx, guild, patch)
+			return struct{}{}, applyGuildProfile(ctx, tx, guild, patch.guildProfileFields, patch.Metadata, patch.MaxMembers)
 		})
 	return emptyResponse(w, err)
-}
-
-func applyOperatorGuildProfile(ctx context.Context, tx *sql.Tx, guild string, patch operatorGuildProfilePatch) error {
-	if patch.MaxMembers != nil {
-		var size int
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM guild_members WHERE guild_id = $1`, guild).Scan(&size); err != nil {
-			return err
-		}
-		if *patch.MaxMembers < size {
-			return ErrConflict
-		}
-	}
-	_, err := tx.ExecContext(ctx, `UPDATE guilds SET name = COALESCE($2, name), open_join = COALESCE($3, open_join),
-		description = COALESCE($4, description), language = COALESCE($5, language),
-		avatar_url = COALESCE($6, avatar_url), metadata = COALESCE($7::jsonb, metadata),
-		max_members = COALESCE($8, max_members), revision = revision + 1 WHERE id = $1`,
-		guild, patch.Name, patch.Open, patch.Description, patch.Language, patch.AvatarURL, patch.Metadata, patch.MaxMembers)
-	switch SQLState(err) {
-	case "22P02", "22P05", "22003":
-		return ErrInvalid
-	}
-	return DuplicateRecord(err)
 }
 
 func (a *API) addOperatorGuildMembers(w http.ResponseWriter, r *http.Request, actor Identity) error {
