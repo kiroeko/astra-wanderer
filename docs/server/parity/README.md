@@ -18,7 +18,7 @@
 
 ## 当前进度估计
 
-按目前 100 个适用能力组估算，已有 88 组通过验收。Go、HTTP 和 C# 提供的同一行为只计一组。运营流程在需要独立权限、审计及网页操作时单独计入。部分实现、尚缺联测或缺少相应运营操作的流程计入待完成。发行平台专属适配、浏览器和引擎专属工具、商业服务及与本项目已有方案等价的重复实现不计。分组粒度会影响比例。
+按目前 100 个适用能力组估算，已有 89 组通过验收。Go、HTTP 和 C# 提供的同一行为只计一组。运营流程在需要独立权限、审计及网页操作时单独计入。部分实现、尚缺联测或缺少相应运营操作的流程计入待完成。发行平台专属适配、浏览器和引擎专属工具、商业服务及与本项目已有方案等价的重复实现不计。分组粒度会影响比例。
 
 | 能力分组 | 通过 / 适用估计 | 尚待验收的主要范围 |
 | --- | ---: | --- |
@@ -26,7 +26,7 @@
 | 实时网络与房间扩展 | 15 / 15 | 当前估算的能力组均已验收。细项状态及部署差异见核心对照。[Colyseus 核心](COLYSEUS.md) |
 | 大厅、匹配和队伍 | 11 / 11 | 当前估算的能力组均已验收。特定匹配扩展及行为差异见上游细项。[匹配验收](../MATCHMAKING.md#队列监控) |
 | 账号与社区 | 13 / 13 | 目前纳入估算的能力组已通过验收。细项状态见上游 RPC 对照。[Nakama 玩家能力](NAKAMA_PLAYER.md) |
-| 持久化与经济 | 9 / 12 | 应用级文件槽、通用钱包键和多资源提交范围。[Nakama 运行时](NAKAMA_RUNTIME.md) |
+| 持久化与经济 | 10 / 12 | 通用钱包键和具名钱包参与的多资源提交。[Nakama 运行时](NAKAMA_RUNTIME.md) |
 | 排名、赛事与配置 | 9 / 11 | 历史成绩的结算后处理、业务动态分群。[Colyseus 数据服务](COLYSEUS.md#配置状态同步平台服务和客户端配套) |
 | 运营工作流 | 17 / 17 | 目前纳入估算的能力组已通过验收。细项状态见上游接口对照。[Nakama 运营能力](NAKAMA_CONSOLE.md) · [运营台](../../admin/README.md) |
 | 基础设施与工具 | 4 / 9 | 通用诊断和负载报告、目录规模及网络劣化验收、已采用组件的覆盖核查。[Colyseus 配套工具](COLYSEUS_COMPANIONS.md) |
@@ -51,6 +51,7 @@
 | --- | --- |
 | 运行中修改房间标签与列表可见性 | 对照 Nakama `MatchLabelUpdate` 和 Colyseus CL-R13/CL-R14 的目录行为。双节点验证房主和运营权限、旧标签移除、新标签发现、创建重试与宿主租约。运行中调容另行跟踪。[目录入口](../../../server/platform/backend/room_listing.go) · [双节点回归](../../../server/platform/backend/room_listing_postgres_test.go) |
 | 存档批读、条件批写和批删 | 对照 `ReadStorageObjects`、`WriteStorageObjects`、`DeleteStorageObjects`。真实 PostgreSQL 验证跨集合、权限、并发冲突及对象与索引整批回滚。对象权限与跨资源 `MultiUpdate` 的增补验收见下表。[批量接口](../../../server/platform/backend/storage_batch.go) · [持久数据](../DATA.md) |
+| 账号云存档槽 | 对照 Colyseus CL-D06。玩家与运营能按账号和槽号使用条件读写、删除及只含元数据的目录。两个宿主验证同槽争用、重建后旧修订失效、JSON 大整数精度和大小限制。运营写删保留审计和原回执，账号注销清除槽位，归档恢复生成新修订。[协议](../DATA.md#账号云存档槽) · [玩家回归](../../../server/platform/backend/save_slots_postgres_test.go) · [运营回归](../../../server/platform/backend/operator_save_slots_postgres_test.go) |
 | 单房间 Go 回调故障隔离 | 对照 Colyseus CL-R08 的异常隔离。房间报告故障原因并清理，另一房间继续工作。录制写入异常单独停止录制。回放可验证错误前已经写入的前缀。[故障回归](../../../server/platform/netcode/room_fault_test.go) |
 | 聊天历史双向分页与续读 | 对照 `ListChannelMessages`、`ChannelMessagesList`。双节点分别验证旧历史和新消息、跨频道游标无效、失去成员资格后不能继续读。[实现](../../../server/platform/backend/chat.go) · [联测](../../../server/scripts/test_postgresql.py) |
 | 收件人批量删除通知 | 对照 `DeleteNotifications`。C# 验证另一玩家不能删除、收件人可批量删除且可重试。保留事件键以防重复交付恢复已删除消息。运营通知管理单独跟踪。[收件箱](../../../server/platform/backend/notifications.go) |

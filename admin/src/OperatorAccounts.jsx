@@ -5,6 +5,7 @@ import { AccountRelations } from './AccountRelations.jsx';
 import { AccountReconciliation, CharacterAssets } from './AccountCharacters.jsx';
 import { AccountDataActions, AccountDeletionTracker } from './AccountDataActions.jsx';
 import { AccountArchiveImport } from './AccountArchiveImport.jsx';
+import { AccountSaveSlots } from './AccountSaveSlots.jsx';
 import { Badge, Card, formatTime, PageStatus, Pagination, queryPath, roleLevel, roleName, Table, usePage, usePager } from './OperatorUI.jsx';
 
 const accountsPath = '/v1/admin/accounts';
@@ -223,6 +224,8 @@ export function AccountDirectory({ level, ownId, can, templates, action, api, re
       api={api} canWrite={can('accounts.social.write')} action={action} refreshKey={refreshKey} />}
     {selected && can('notes.read') && <AccountNotes key={selected.id} account={account ?? selected} api={api}
       canWrite={can('notes.write')} canDelete={can('notes.delete')} action={action} refreshKey={refreshKey} />}
+    {selected && can('storage.read') && <AccountSaveSlots key={selected.id} account={account ?? selected} api={api}
+      canWrite={can('storage.write')} canDelete={can('storage.delete')} action={action} refreshKey={refreshKey} />}
     {selected && showCharacters && <AccountCharacters key={selected.id} account={account ?? selected}
       characters={detail.data?.characters} api={api} canGrant={can('characters.grant')} canReconcile={can('characters.reconcile')}
       action={action} refreshKey={refreshKey} />}

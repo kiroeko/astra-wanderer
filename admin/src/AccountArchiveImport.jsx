@@ -111,8 +111,8 @@ export function AccountArchiveImport({ accountsPath, account, api, action, onClo
     action({
       title: account ? '恢复目标账号数据' : '从归档建立新账号',
       target: account
-        ? `将替换 ${account.display_name}（${account.id}）的存档对象，并恢复归档中的角色和资产。`
-        : `将使用 ${destination.email} 建立 ${preview.display_name}，并恢复 ${preview.characters} 个角色和 ${preview.storage_objects} 项存档对象。`,
+        ? `将替换 ${account.display_name}（${account.id}）的存档对象与全部存档槽，并恢复归档中的角色和资产。`
+        : `将使用 ${destination.email} 建立 ${preview.display_name}，并恢复 ${preview.characters} 个角色、${preview.storage_objects} 项存档对象和 ${preview.save_slots} 个存档槽。`,
       method: 'POST',
       path: account ? `${accountsPath}/${encodeURIComponent(account.id)}/import` : `${accountsPath}/import`,
       requestKey: lastIntent.current.key,
@@ -122,7 +122,7 @@ export function AccountArchiveImport({ accountsPath, account, api, action, onClo
       onSuccess: (receipt) => {
         onImported(receipt.account_id, preview.display_name);
         const characters = Object.keys(receipt.characters ?? {}).length;
-        return `已为账号 ${receipt.account_id} 恢复 ${characters} 个角色和 ${receipt.storage_objects} 项存档对象。`;
+        return `已为账号 ${receipt.account_id} 恢复 ${characters} 个角色、${receipt.storage_objects} 项存档对象和 ${receipt.save_slots} 个存档槽。`;
       },
       onError: (failure) => {
         if (![400, 409, 413, 422].includes(failure.status)) return false;
@@ -153,9 +153,11 @@ export function AccountArchiveImport({ accountsPath, account, api, action, onClo
           <div><dt>归档来源</dt><dd>{prepared.preview.display_name} <span className="mono identifier">{prepared.preview.source_account_id}</span></dd></div>
           <div><dt>角色</dt><dd>{prepared.preview.characters}</dd></div>
           <div><dt>存档对象</dt><dd>{prepared.preview.storage_objects}</dd></div>
+          <div><dt>存档槽</dt><dd>{prepared.preview.save_slots}</dd></div>
           <div><dt>钱包余额</dt><dd>{prepared.preview.wallets}</dd></div>
           <div><dt>物品条目</dt><dd>{prepared.preview.items}</dd></div>
         </dl>
+        {account && <p>恢复会替换目标账号的全部存档槽，归档中缺少的槽位将被清空。</p>}
         {prepared.preview.game_sections?.length > 0 && <p>
           将恢复的玩法数据 {prepared.preview.game_sections.map((name) => archiveLabels[name] ?? name).join('、')}
         </p>}

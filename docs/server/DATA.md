@@ -106,6 +106,21 @@ PostgreSQL 的 `save_version` 和 HTTP 的 `revision` 是同一个并发修订�
 
 写删都需要 `Idempotency-Key`。同一操作者复用原请求可查回原结果。原因须有 1 至 160 个字符，成功审计记录对象标识、原因及修订。操作收据记录请求摘要和结果修订。对象、索引、审计和收据一并提交。过期修订返回 409，运营台可重新载入最新对象后再核对及提交。[双宿主验收](../../server/scripts/postgres_operator_storage.py)
 
+### 账号云存档槽
+
+每个账号有 0 至 63 号可独立使用的槽位。内容可为 JSON 对象、数组、标量或 `null`，对象和数组最多嵌套 60 层。压缩后每槽最多 16 KiB，写入请求体最多 32 KiB。PostgreSQL 以 `json` 保存压缩原文，读写和归档保留整数精度。读目录按槽号升序返回 `slot`、`revision`、`updated_at`。账号注销时槽位随账号删除，账号归档可独立恢复全部槽位。[账号归档](ACCOUNTS.md#导入账号归档)
+
+| 玩家接口 | 行为 |
+| --- | --- |
+| `GET /v1/save-slots` | 返回本人目录 `{"slots":[…]}`。 |
+| `GET /v1/save-slots/{slot}` | 返回某个槽位的元数据和 `value`。槽位未创建或已删除时返回 404。 |
+| `PUT /v1/save-slots/{slot}` | 提供 `value`。省略 `revision` 或传空字符串时只允许创建新槽。已有槽位须提供当前修订。 |
+| `DELETE /v1/save-slots/{slot}?revision={revision}` | 按当前修订删除，成功返回 204。 |
+
+创建和更新产生新的不透明修订，删除后再创建也发新修订。同一槽位的竞争写入只允许一个成功。遇到 409，重新读当前槽位后由应用决定如何处理差异。C# SDK 提供 `ListSaveSlotsAsync`、`ReadSaveSlotAsync`、`WriteSaveSlotAsync` 和 `DeleteSaveSlotAsync`。应用决定何时保存，房间进出和自动检查点沿用房间自己的持久化规则。[玩家接口回归](../../server/platform/backend/save_slots_postgres_test.go)
+
+运营台从账号详情打开「云存档」。运营列表和详情对应 `/v1/admin/accounts/{account}/save-slots` 及其 `/{slot}` 子路径，使用 `storage.read`。详情提供精确保留数值的 `value_json` 文本。运营 PUT 使用 `storage.write`，显式提供 `revision`、`value` 和 `reason`。DELETE 使用 `storage.delete`，请求体为 `revision` 和 `reason`。写删以 `Idempotency-Key` 去重。审计记录槽号、原因和修订，归档正文只保存在存档本身。[运营双宿主回归](../../server/platform/backend/operator_save_slots_postgres_test.go)
+
 `live_topics` 保存大厅、个人通知和匹配及聊天频道的变化修订。通知或聊天写入在同一事务增加相应修订。每个宿主集中读取当前订阅的修订。业务记录和历史从各自查询接口恢复。
 
 `config_releases` 记录生效时间、稳定分桶比例、格式版本和 JSON 内容。发布由操作者与请求编号去重。`tournament_entries` 保存报名时间与胜场，身份和时序由数据库及权威战斗结果核对。赛事奖品使用 `tournament` 流水来源，关联同一个赛事编号。`platform_identities` 绑定平台身份与账号，`platform_purchases` 以渠道和订单编号记录已交付资产，流水来源为 `purchase`。

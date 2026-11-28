@@ -9,7 +9,7 @@ const objectID = ({ collection, owner_id, key }) => `${collection}/${owner_id}/$
 const objectPath = ({ collection, owner_id, key }) =>
   `${base}/objects/${[collection, owner_id, key].map(encodeURIComponent).join('/')}`;
 
-function objectJSON(text) {
+export function formatStorageJSON(text) {
   if (typeof JSON.rawJSON !== 'function') return text;
   return JSON.stringify(JSON.parse(text, (_key, value, context) =>
     typeof value === 'number' ? JSON.rawJSON(context.source) : value), null, 2);
@@ -195,7 +195,7 @@ export function StoragePanel({ api, writable, deletable, action, refreshKey }) {
     setDetail({ ref });
     try {
       const object = await api(objectPath(ref));
-      if (version === detailVersion.current) setDetail({ ref, object, raw: objectJSON(object.value_json) });
+      if (version === detailVersion.current) setDetail({ ref, object, raw: formatStorageJSON(object.value_json) });
     } catch (error) {
       if (version === detailVersion.current) setDetail({ ref, error: error.message });
     }

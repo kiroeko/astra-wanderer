@@ -16,6 +16,7 @@ type accountImportPlan struct {
 	DisplayName   string
 	Characters    []accountImportCharacter
 	Storage       []StorageWriteRequest
+	SaveSlots     []accountImportSaveSlot
 	Wallets       map[string]int64
 	Items         map[string]map[string]int64
 	GameData      json.RawMessage
@@ -29,6 +30,11 @@ type accountImportCharacter struct {
 	Save     json.RawMessage
 }
 
+type accountImportSaveSlot struct {
+	Slot  int
+	Value json.RawMessage
+}
+
 func (a *API) prepareAccountImport(archive json.RawMessage) (accountImportPlan, error) {
 	var input AccountExport
 	if !decodeAccountArchive(archive, &input) || input.FormatVersion != 1 ||
@@ -37,7 +43,7 @@ func (a *API) prepareAccountImport(archive json.RawMessage) (accountImportPlan, 
 	}
 	displayName := strings.TrimSpace(input.Account.DisplayName)
 	if !validName(displayName) || input.Characters == nil || input.StorageObjects == nil ||
-		input.Wallets == nil || input.Items == nil || len(input.Characters) > maxCharactersPerAccount {
+		input.SaveSlots == nil || input.Wallets == nil || input.Items == nil || len(input.Characters) > maxCharactersPerAccount {
 		return accountImportPlan{}, ErrInvalid
 	}
 	plan := accountImportPlan{
@@ -51,7 +57,7 @@ func (a *API) prepareAccountImport(archive json.RawMessage) (accountImportPlan, 
 		rows := len(*section.destination)
 		totalRows += rows
 		switch section.name {
-		case "characters", "storage_objects", "wallets", "items":
+		case "characters", "storage_objects", "save_slots", "wallets", "items":
 		default:
 			if rows != 0 {
 				plan.Skipped = append(plan.Skipped, section.name)
@@ -68,6 +74,9 @@ func (a *API) prepareAccountImport(archive json.RawMessage) (accountImportPlan, 
 	if err := a.planImportedStorage(&plan, input.StorageObjects); err != nil {
 		return accountImportPlan{}, err
 	}
+	if err := planImportedSaveSlots(&plan, input.SaveSlots); err != nil {
+		return accountImportPlan{}, err
+	}
 	if err := planImportedBalances(&plan, owners, input.Wallets, input.Items); err != nil {
 		return accountImportPlan{}, err
 	}
@@ -78,6 +87,23 @@ func decodeAccountArchive(data json.RawMessage, destination any) bool {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
 	return decoder.Decode(destination) == nil && decoder.Decode(new(any)) == io.EOF
+}
+
+func planImportedSaveSlots(plan *accountImportPlan, rows []json.RawMessage) error {
+	seen := make(map[int]bool)
+	for index, row := range rows {
+		var entry struct {
+			Slot  *int            `json:"slot"`
+			Value json.RawMessage `json:"value"`
+		}
+		if !decodeAccountArchive(row, &entry) || entry.Slot == nil || !validSaveSlotNumber(*entry.Slot) ||
+			seen[*entry.Slot] || !validSaveSlotValue(entry.Value) {
+			return invalidAccountImportRow("save_slots", index)
+		}
+		seen[*entry.Slot] = true
+		plan.SaveSlots = append(plan.SaveSlots, accountImportSaveSlot{Slot: *entry.Slot, Value: entry.Value})
+	}
+	return nil
 }
 
 func (a *API) planImportedCharacters(plan *accountImportPlan, rows []json.RawMessage) (map[string]bool, error) {

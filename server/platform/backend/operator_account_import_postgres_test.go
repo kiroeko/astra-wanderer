@@ -42,7 +42,7 @@ func TestPostgresOperatorAccountImportIsolatesOtherStorageOwners(t *testing.T) {
 	})
 	archive, err := json.Marshal(AccountExport{
 		FormatVersion: 1, Account: AccountExportProfile{ID: rand.Text(), DisplayName: "Source", Role: Player},
-		Characters: []json.RawMessage{}, StorageObjects: []json.RawMessage{},
+		Characters: []json.RawMessage{}, StorageObjects: []json.RawMessage{}, SaveSlots: []json.RawMessage{},
 		Wallets: []json.RawMessage{}, Items: []json.RawMessage{}, GameData: json.RawMessage(`{"late":true}`),
 	})
 	if err != nil {

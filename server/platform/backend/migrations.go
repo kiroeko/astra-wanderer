@@ -115,6 +115,7 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 			LEFT JOIN operator_acl_templates t ON t.template_key = a.operator_acl_key LIMIT 0`},
 		{"account login identities", `SELECT email, username, guest, guest_key_hash, deletion_requested_at FROM accounts LIMIT 0`},
 		{"account profile revision", `SELECT profile_revision FROM accounts LIMIT 0`},
+		{"account save slots", `SELECT owner_id, slot, revision, updated_at, value_data FROM account_save_slots LIMIT 0`},
 		{"account deletions", `SELECT account_id, request_hash, requested_at, retry_at, completed_at FROM account_deletions LIMIT 0`},
 		{"deleted characters", `SELECT id FROM deleted_characters LIMIT 0`},
 		{"account email verification", `SELECT account_id, email, token_hash, created_at, expires_at, verified_at

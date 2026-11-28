@@ -47,6 +47,9 @@ func applyAccountImport(ctx context.Context, tx *sql.Tx, target, restoreID strin
 	if err := restoreAccountImportStorage(ctx, tx, target, plan.Storage); err != nil {
 		return nil, err
 	}
+	if err := restoreAccountImportSaveSlots(ctx, tx, target, plan.SaveSlots); err != nil {
+		return nil, err
+	}
 	for _, character := range plan.Characters {
 		id := mapping[character.ID]
 		if err := restoreAccountImportGold(ctx, tx, id, restoreID, plan.Wallets[character.ID]); err != nil {
@@ -152,6 +155,19 @@ func restoreAccountImportStorage(ctx context.Context, tx *sql.Tx, target string,
 		return accountImportWriteError(err)
 	}
 	return projectStorageIndex(ctx, tx, "o.owner_id = $1", target)
+}
+
+func restoreAccountImportSaveSlots(ctx context.Context, tx *sql.Tx, target string, slots []accountImportSaveSlot) error {
+	// The account lock excludes ordinary save writers until replacement commits.
+	if _, err := tx.ExecContext(ctx, `DELETE FROM account_save_slots WHERE owner_id = $1`, target); err != nil {
+		return err
+	}
+	for _, slot := range slots {
+		if _, err := putSaveSlot(ctx, tx, target, slot.Slot, "", slot.Value); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func restoreAccountImportGold(ctx context.Context, tx *sql.Tx, character, restoreID string, gold int64) error {

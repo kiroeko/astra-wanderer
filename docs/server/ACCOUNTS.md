@@ -53,7 +53,7 @@ SDK 的 `LoginGuestAsync` 可以在另一宿主用原密钥登录。相同密钥
 | `DELETE /v1/accounts/me` | `DeleteAccountAsync` / `DeleteGuestAccountAsync` | 另外提交本人账号 ID `confirm_account_id` 和 `deletion_key`。HTTP 202 表示已接单，状态为 `pending`。 |
 | `GET /v1/account-deletions/current` | `AccountDeletionAsync` | 通过 `Authorization: Bearer <deletion_key>` 查询。返回 `pending` 或 `complete`、请求时间和完成时间。回执键未知或结案已满 30 天时返回 404。 |
 
-导出从一次 PostgreSQL 只读快照读取本人资料、角色与存档、对象、资产、成绩、社交关系、自己发出的消息和个人通知。字段按白名单选取，登录密钥、渠道收据原文、运营备注与别人发来的私聊正文不在归档内。玩法可在同一快照附加 `game_data`，目前有个人探索掉落、自己的农场操作与自有农场的作物状态。快照超过数据预算时返回 `413 account_export_too_large`，没有部分下载。[平台归档格式](../../server/platform/backend/account_export.go) · [玩法归档格式](../../server/game/account_data.go)
+导出从一次 PostgreSQL 只读快照读取本人资料、角色与存档、对象、账号云存档槽、资产、成绩、社交关系、自己发出的消息和个人通知。`save_slots` 按槽号排序，每项为 `{"slot": 0, "value": …}`。字段按白名单选取，登录密钥、渠道收据原文、运营备注与别人发来的私聊正文不在归档内。玩法可在同一快照附加 `game_data`，目前有个人探索掉落、自己的农场操作与自有农场的作物状态。快照超过数据预算时返回 `413 account_export_too_large`，没有部分下载。[平台归档格式](../../server/platform/backend/account_export.go) · [玩法归档格式](../../server/game/account_data.go)
 
 提交前用 `CreateAccountDeletionKey()` 生成并保存随机回执键。服务端仅保留摘要。若提交后连接中断，可先用这把键确认是否已接单。需要持续展示进度时，每两秒查询一次。请求提交的同一事务会撤销所有 HTTP 会话、刷新令牌、登录绑定与密码重置凭据。后台宿主接手断开房间连接、撤回房间席位和关闭该账号自有的房间，然后删除活跃数据库中的账号、角色、存档及关联资料。宿主中断后其他节点可以继续处理。[后台接手与回执过期回归](../../server/platform/backend/account_deletion_worker_postgres_test.go)
 
@@ -73,7 +73,7 @@ SDK 的 `LoginGuestAsync` 可以在另一宿主用原密钥登录。相同密钥
 
 ## 导入账号归档
 
-管理员持运营会话和 `accounts.import` 权限可导入当前 v1 JSON 归档，单份文件上限为 40 MiB。在运营台先预览归档，再填写原因和目标资料。预览列出可恢复的角色、存档对象、钱包、物品、玩法数据，以及归档中仅供查阅的章节。
+管理员持运营会话和 `accounts.import` 权限可导入当前 v1 JSON 归档，单份文件上限为 40 MiB。在运营台先预览归档，再填写原因和目标资料。预览列出可恢复的角色、存档对象、云存档槽、钱包、物品、玩法数据，以及归档中仅供查阅的章节。
 
 | 请求 | 附加字段 | 结果 |
 | --- | --- | --- |
@@ -81,8 +81,8 @@ SDK 的 `LoginGuestAsync` 可以在另一宿主用原密钥登录。相同密钥
 | `POST /v1/admin/accounts/{account}/import` | `archive`、`reason`、与路径一致的 `confirm_account_id` | 覆盖指定玩家的自有存档集合及匹配角色的可恢复数据。目标仍有房间、席位或进行中的匹配时返回 `409 account_import_active`。 |
 | `POST /v1/admin/accounts/import` | `archive`、`reason`、新的 `email` 与 `password` | 创建可直接用该邮箱和密码登录的新玩家。账号、角色和农场使用新的 ID。 |
 
-两个写入接口均使用 `Idempotency-Key`，返回目标账号 ID、归档角色到目标角色的 ID 映射以及已恢复的存档对象数量。原请求可跨宿主重试。更换归档、原因或新账号凭据后复用原键会返回 409。审计保留操作者、目标、原因、归档摘要和数量。
+两个写入接口均使用 `Idempotency-Key`，返回目标账号 ID、归档角色到目标角色的 ID 映射，以及已恢复的存档对象和云存档槽数量。原请求可跨宿主重试。更换归档、原因或新账号凭据后复用原键会返回 409。审计保留操作者、目标、原因、归档摘要和数量。
 
-覆盖时用目标名下的原角色 ID 优先匹配，再按名称和模板匹配。未匹配的归档角色生成新 ID，目标账号仍用原凭据登录。自有存档按归档完整替换，空集合会清空目标的自有存档对象。保存和索引修订使用目标端的新值。金币和道具恢复归档余额，资产流水记录对应的净增减。
+覆盖时用目标名下的原角色 ID 优先匹配，再按名称和模板匹配。未匹配的归档角色生成新 ID，目标账号仍用原凭据登录。自有存档对象和云存档槽分别按归档完整替换，对应的空数组会清空目标原有数据。保存和索引修订使用目标端的新值。金币和道具恢复归档余额，资产流水记录对应的净增减。[槽位协议](DATA.md#账号云存档槽)
 
 当前玩法恢复可重映射自有农场作物。目标农场现有访客作物保留，重叠地块触发整笔回滚。历史支付、奖励、交易、榜单、社交、聊天和通知随归档可查阅，归档中的身份与历史记录不参与登录、结算或权益发放。角色、资产、存档、玩法恢复和审计在同一个 PostgreSQL 事务提交。[双宿主验收](../../server/scripts/postgres_operator_accounts.py) · [事务回滚](../../server/platform/backend/operator_account_import_postgres_test.go) · [农场恢复](../../server/game/account_import_postgres_test.go)

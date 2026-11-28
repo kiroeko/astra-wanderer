@@ -22,6 +22,8 @@ internal static class AccountDataChecks
         var ownerId = account.Session!.Id;
         var peerId = peer.Session!.Id;
 
+        await CheckSaveSlotsAsync(account, secondLogin, peer, stop);
+
         var template = (await account.TemplatesAsync(stop)).First();
         var character = await account.CreateCharacterAsync("Export owner", template.Key, stop);
         var peerCharacter = await peer.CreateCharacterAsync("Export peer", template.Key, stop);
@@ -67,6 +69,55 @@ internal static class AccountDataChecks
 
         await CheckGuestDeletionAsync(entry, worker, peer, peerCharacter, stop);
         Console.WriteLine("C# account export, proof, receipts, guest room eviction and surviving GNS peer verified across hosts.");
+    }
+
+    private static async Task CheckSaveSlotsAsync(BackendClient account, BackendClient secondLogin, BackendClient peer,
+        CancellationToken stop)
+    {
+        const int slot = 12;
+        if ((await account.ListSaveSlotsAsync(stop)).Length != 0)
+            throw new InvalidOperationException("A new account had existing save slots.");
+
+        var emptySave = await account.WriteSaveSlotAsync(slot, JsonSerializer.SerializeToElement<object?>(null), stop: stop);
+        var loaded = await secondLogin.ReadSaveSlotAsync(slot, stop);
+        var metadata = (await secondLogin.ListSaveSlotsAsync(stop)).Single();
+        if (emptySave.Value.ValueKind != JsonValueKind.Null || loaded.Value.ValueKind != JsonValueKind.Null ||
+            loaded.Slot != slot || loaded.Revision != emptySave.Revision || loaded.UpdatedAt != emptySave.UpdatedAt ||
+            metadata != new BackendSaveSlotMetadata(slot, emptySave.Revision, emptySave.UpdatedAt) || metadata.UpdatedAt == default)
+            throw new InvalidOperationException("A JSON null save or its metadata changed across hosts.");
+        await ExpectStatusAsync(peer.ReadSaveSlotAsync(slot, stop), HttpStatusCode.NotFound, "not_found");
+
+        var value = JsonSerializer.SerializeToElement(new[] { ulong.MaxValue });
+        await ExpectStatusAsync(secondLogin.WriteSaveSlotAsync(slot, value, stop: stop), HttpStatusCode.Conflict, "conflict");
+        var updated = await secondLogin.WriteSaveSlotAsync(slot, value, emptySave.Revision, stop);
+        if (updated.Revision == emptySave.Revision || (await account.ReadSaveSlotAsync(slot, stop)).Value[0].GetUInt64() != ulong.MaxValue)
+            throw new InvalidOperationException("An array or its exact numeric value changed across hosts.");
+        await ExpectStatusAsync(account.DeleteSaveSlotAsync(slot, emptySave.Revision, stop), HttpStatusCode.Conflict, "conflict");
+
+        const int maxStringLength = 16 * 1024 - 2;
+        var stringValue = new string('<', maxStringLength);
+        using var boundary = JsonDocument.Parse($"\"{stringValue}\"");
+        await account.WriteSaveSlotAsync(slot, boundary.RootElement, updated.Revision, stop);
+        var fullSave = await secondLogin.ReadSaveSlotAsync(slot, stop);
+        updated = await secondLogin.WriteSaveSlotAsync(slot, fullSave.Value, fullSave.Revision, stop);
+        if (updated.Value.GetString() != stringValue)
+            throw new InvalidOperationException("Reading and writing an exact 16 KiB save changed its contents.");
+
+        var nestedValue = new string('[', 60) + "0" + new string(']', 60);
+        using var nested = JsonDocument.Parse(nestedValue);
+        using var tooDeep = JsonDocument.Parse($"[{nestedValue}]");
+        updated = await account.WriteSaveSlotAsync(slot, nested.RootElement, updated.Revision, stop);
+        await ExpectStatusAsync(account.WriteSaveSlotAsync(slot, tooDeep.RootElement, updated.Revision, stop),
+            HttpStatusCode.BadRequest, "invalid");
+        var nestedSave = await secondLogin.ReadSaveSlotAsync(slot, stop);
+        if (nestedSave.Revision != updated.Revision || nestedSave.Value.GetRawText() != nestedValue)
+            throw new InvalidOperationException("A save at the nesting limit changed after rejecting a deeper value.");
+
+        await account.DeleteSaveSlotAsync(slot, updated.Revision, stop);
+        if ((await secondLogin.ListSaveSlotsAsync(stop)).Length != 0)
+            throw new InvalidOperationException("The deleted slot remained in the remote account directory.");
+
+        Console.WriteLine("C# save slot CRUD, 16 KiB JSON round trip, nesting limit and owner isolation verified across hosts.");
     }
 
     private static async Task CheckGuestDeletionAsync(string entry, string worker, BackendClient peer, BackendCharacter peerCharacter,

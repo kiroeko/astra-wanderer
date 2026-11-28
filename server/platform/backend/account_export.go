@@ -51,6 +51,7 @@ type AccountExport struct {
 	PlatformIdentities []json.RawMessage    `json:"platform_identities"`
 	Characters         []json.RawMessage    `json:"characters"`
 	StorageObjects     []json.RawMessage    `json:"storage_objects"`
+	SaveSlots          []json.RawMessage    `json:"save_slots"`
 	Worlds             []json.RawMessage    `json:"worlds"`
 	Wallets            []json.RawMessage    `json:"wallets"`
 	Items              []json.RawMessage    `json:"items"`
@@ -195,6 +196,8 @@ func (export *AccountExport) sections() []accountExportSection {
 		{"storage_objects", &export.StorageObjects, `SELECT collection_key AS collection, object_key AS key, format_version,
 			revision, value_data AS value, read_access, server_write_only FROM storage_objects
 			WHERE owner_id = $1 ORDER BY collection_key, object_key`},
+		{"save_slots", &export.SaveSlots, `SELECT slot, value_data AS value FROM account_save_slots
+			WHERE owner_id = $1 ORDER BY slot`},
 		// A shared world's internal snapshot may contain data about visitors.
 		{"worlds", &export.Worlds, `SELECT id, mode_key AS mode, format_version, revision::text AS revision, updated_at
 			FROM world_states WHERE owner_id = $1 ORDER BY mode_key, id`},

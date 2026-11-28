@@ -14,6 +14,11 @@ func TestPostgresAccountPurgePreservesSharedState(t *testing.T) {
 	store, ctx := testPostgresStore(t), t.Context()
 	target := accountPurgeTestCharacter(t, store, "Departing")
 	peer := accountPurgeTestCharacter(t, store, "Staying")
+	for _, account := range []string{target.AccountID, peer.AccountID} {
+		if _, err := store.PutSaveSlot(ctx, account, 0, "", json.RawMessage(`"fixture"`)); err != nil {
+			t.Fatal(err)
+		}
+	}
 	party, err := store.CreateParty(ctx, target.AccountID, 2)
 	if err != nil {
 		t.Fatal(err)
@@ -54,6 +59,12 @@ func TestPostgresAccountPurgePreservesSharedState(t *testing.T) {
 		t.Fatal(err)
 	}
 	execAccountPurgeFixture(t, store, `UPDATE accounts SET deletion_requested_at = statement_timestamp() WHERE id = $1`, target.AccountID)
+	if _, err := store.ListSaveSlots(ctx, target.AccountID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("a deleted player's directory is visible before purge: %v", err)
+	}
+	if _, err := store.PutSaveSlot(ctx, target.AccountID, 63, "", json.RawMessage(`null`)); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("a deleted player can write while purge is pending: %v", err)
+	}
 	purge := func(game AccountPurgeGameData) error {
 		_, err := InTx(ctx, store, func(tx *sql.Tx) (struct{}, error) {
 			return struct{}{}, purgeAccountData(ctx, tx, target.AccountID, game)
@@ -70,6 +81,14 @@ func TestPostgresAccountPurgePreservesSharedState(t *testing.T) {
 	}
 	if err := purge(nil); err != nil {
 		t.Fatal(err)
+	}
+	var slots int
+	if err := store.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM account_save_slots WHERE owner_id = $1`, target.AccountID).
+		Scan(&slots); err != nil || slots != 0 {
+		t.Fatalf("purge retained %d account save slots: %v", slots, err)
+	}
+	if _, err := store.ReadSaveSlot(ctx, peer.AccountID, 0); err != nil {
+		t.Fatalf("purge lost another account's save: %v", err)
 	}
 	var ownedParty, ownedGuild, remainingMessage string
 	var removed, dedup bool

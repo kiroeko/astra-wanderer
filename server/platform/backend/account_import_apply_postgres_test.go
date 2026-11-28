@@ -57,6 +57,18 @@ func TestPostgresAccountImportRestoresOwnedStateAndLedger(t *testing.T) {
 	old := saveObject(target, "replace")
 	saveObject(target, "remove")
 	saveObject(source, "replace")
+	putSlot := func(owner string, slot int, value string) SaveSlot {
+		t.Helper()
+		saved, err := store.PutSaveSlot(ctx, owner, slot, "", json.RawMessage(value))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return saved
+	}
+	oldSlot := putSlot(target, 0, `"before"`)
+	putSlot(target, 1, `"remove"`)
+	putSlot(source, 63, `["portable",3]`)
+	sourceSlot := putSlot(source, 0, `null`)
 	_, err := InTx(ctx, store, func(tx *sql.Tx) (struct{}, error) {
 		for _, character := range []string{match.ID, sourceMatch.ID} {
 			if err := addGold(ctx, tx, character, 70); err != nil {
@@ -77,6 +89,16 @@ func TestPostgresAccountImportRestoresOwnedStateAndLedger(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	archive, err := store.ExportAccount(ctx, source, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	api := &API{collections: collections, templates: map[string]CharacterTemplate{"fixture": {Key: "fixture"}}}
+	exported, err := api.prepareAccountImport(marshalAccountImportFixture(t, archive))
+	if err != nil || len(exported.SaveSlots) != 2 || exported.SaveSlots[0].Slot != 0 || exported.SaveSlots[1].Slot != 63 {
+		t.Fatalf("portable slots missing or out of order: %+v (%v)", exported.SaveSlots, err)
+	}
+
 	restoreID := rand.Text()
 	plan := accountImportPlan{
 		SourceAccount: source,
@@ -86,8 +108,9 @@ func TestPostgresAccountImportRestoresOwnedStateAndLedger(t *testing.T) {
 		},
 		Storage: []StorageWriteRequest{{Collection: collection, Owner: source, Key: "replace", Revision: old.Revision,
 			Value: json.RawMessage(`{"tag":"portable"}`), Policy: &StoragePolicy{Read: StorageReadOwner, ServerWriteOnly: true}}},
-		Wallets: map[string]int64{sourceMatch.ID: 20},
-		Items:   map[string]map[string]int64{sourceMatch.ID: {"increase": 9, "new": 3, "remove": 0}},
+		SaveSlots: exported.SaveSlots,
+		Wallets:   map[string]int64{sourceMatch.ID: 20},
+		Items:     map[string]map[string]int64{sourceMatch.ID: {"increase": 9, "new": 3, "remove": 0}},
 	}
 	apply := func(plan accountImportPlan, id string) (map[string]string, error) {
 		t.Helper()
@@ -139,6 +162,21 @@ func TestPostgresAccountImportRestoresOwnedStateAndLedger(t *testing.T) {
 	if err != nil || string(sourceObject.Value) != `{"tag": "previous"}` {
 		t.Fatalf("restore wrote to source storage: %+v, %v", sourceObject, err)
 	}
+	slot, err := store.ReadSaveSlot(ctx, target, 0)
+	if err != nil || slot.Revision == oldSlot.Revision || slot.Revision == sourceSlot.Revision ||
+		slot.Revision == "" || string(slot.Value) != `null` {
+		t.Fatalf("save slot replacement did not carry the value and assign a fresh revision: %+v (%v)", slot, err)
+	}
+	if _, err := store.PutSaveSlot(ctx, target, 0, oldSlot.Revision, json.RawMessage(`false`)); !errors.Is(err, ErrConflict) {
+		t.Fatalf("old save slot writer can overwrite import: %v", err)
+	}
+	if _, err := store.ReadSaveSlot(ctx, target, 1); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("omitted save slot was not removed: %v", err)
+	}
+	addedSlot, err := store.ReadSaveSlot(ctx, target, 63)
+	if err != nil || string(addedSlot.Value) != `["portable",3]` {
+		t.Fatalf("new save slot did not carry the exported array: %+v (%v)", addedSlot, err)
+	}
 	inventory, err := store.Inventory(ctx, target, match.ID)
 	if err != nil || inventory.Gold != 20 || len(inventory.Items) != 2 {
 		t.Fatalf("incorrect absolute asset balances: %+v, %v", inventory, err)
@@ -157,10 +195,11 @@ func TestPostgresAccountImportRestoresOwnedStateAndLedger(t *testing.T) {
 		t.Fatalf("unexpected asset import deltas: %v", deltas)
 	}
 
-	// The ledger collision comes after the character, storage and wallet
-	// writes. The parent transaction must roll all three back.
+	// The ledger collision comes after the character, storage, slots and wallet
+	// writes. The parent transaction must roll all of them back.
 	plan.Wallets[sourceMatch.ID] = 90
 	plan.Storage = nil
+	plan.SaveSlots = nil
 	if _, err := apply(plan, restoreID); SQLState(err) != "23505" {
 		t.Fatalf("expected late ledger conflict, got %v", err)
 	}
@@ -172,6 +211,10 @@ func TestPostgresAccountImportRestoresOwnedStateAndLedger(t *testing.T) {
 	if err != nil || stillStored.Revision != replacement.Revision {
 		t.Fatalf("failed import changed owned storage: %+v, %v", stillStored, err)
 	}
+	stillSaved, err := store.ReadSaveSlot(ctx, target, 0)
+	if err != nil || stillSaved.Revision != slot.Revision || string(stillSaved.Value) != `null` {
+		t.Fatalf("failed import changed owned save slot: %+v (%v)", stillSaved, err)
+	}
 	inventory, err = store.Inventory(ctx, target, match.ID)
 	if err != nil || inventory.Gold != 20 {
 		t.Fatalf("failed import changed wallet: %+v, %v", inventory, err)
@@ -181,5 +224,12 @@ func TestPostgresAccountImportRestoresOwnedStateAndLedger(t *testing.T) {
 	}
 	if _, err := store.storageObject(ctx, collection.Key, target, "replace", ""); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("empty archive did not replace the target's owned storage: %v", err)
+	}
+	if _, err := store.ReadSaveSlot(ctx, target, 0); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("empty archive did not clear the target's save slots: %v", err)
+	}
+	stillSource, err := store.ReadSaveSlot(ctx, source, 0)
+	if err != nil || stillSource.Revision != sourceSlot.Revision {
+		t.Fatalf("restore changed the source save slot: %+v (%v)", stillSource, err)
 	}
 }

@@ -693,6 +693,7 @@ function Audit({ events, older, open }) {
     create_season: '创建赛季', grant_assets: '补发资产',
     publish_config: '发布业务配置', set_runtime_setting: '更新运行设置', create_tournament: '创建赛事',
     write_storage_object: '写入存档', delete_storage_object: '删除存档',
+    write_account_save_slot: '写入账号存档槽', delete_account_save_slot: '删除账号存档槽',
     publish_announcement: '发布公告', delete_notification: '删除玩家通知',
     create_scoreboard: '创建普通榜', delete_scoreboard: '下架普通榜', correct_scoreboard_entry: '修正普通榜成绩',
     delete_scoreboard_entry: '移除榜单记录', correct_tournament_rank: '修正赛事胜场', disqualify_tournament_entry: '取消参赛资格',

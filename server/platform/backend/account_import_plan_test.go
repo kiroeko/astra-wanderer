@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -29,6 +30,10 @@ func TestPrepareAccountImportArchive(t *testing.T) {
 		*plan.Storage[0].Policy != (StoragePolicy{Read: StorageReadOwner, ServerWriteOnly: true}) {
 		t.Fatalf("unexpected object restore: %+v", plan.Storage)
 	}
+	if len(plan.SaveSlots) != 2 || plan.SaveSlots[0].Slot != 0 || string(plan.SaveSlots[0].Value) != `null` ||
+		plan.SaveSlots[1].Slot != 63 || string(plan.SaveSlots[1].Value) != `[17,"旅人"]` {
+		t.Fatalf("unexpected save-slot restore: %+v", plan.SaveSlots)
+	}
 	if plan.Wallets["hero-one"] != maxWalletGold || plan.Items["hero-one"]["ore"] != maxImportedItemQuantity ||
 		plan.Items["hero-one"]["used"] != 0 || len(plan.Items["hero-one"]) != 2 ||
 		!bytes.Equal(plan.GameData, []byte(`{"farm_world":{"plots":{}}}`)) {
@@ -37,10 +42,11 @@ func TestPrepareAccountImportArchive(t *testing.T) {
 
 	archive.Characters = []json.RawMessage{}
 	archive.StorageObjects = []json.RawMessage{}
+	archive.SaveSlots = []json.RawMessage{}
 	archive.Wallets = []json.RawMessage{}
 	archive.Items = []json.RawMessage{}
 	empty, err := api.prepareAccountImport(marshalAccountImportFixture(t, archive))
-	if err != nil || len(empty.Characters)+len(empty.Storage)+len(empty.Wallets)+len(empty.Items) != 0 {
+	if err != nil || len(empty.Characters)+len(empty.Storage)+len(empty.SaveSlots)+len(empty.Wallets)+len(empty.Items) != 0 {
 		t.Fatalf("empty archive sections are valid replacement sets: %+v (%v)", empty, err)
 	}
 }
@@ -51,6 +57,7 @@ func TestPrepareAccountImportRejectsInvalidRestoreData(t *testing.T) {
 		"obsolete format": func(a *AccountExport) { a.FormatVersion = 0 },
 		"staff archive":   func(a *AccountExport) { a.Account.Role = Operator },
 		"null storage":    func(a *AccountExport) { a.StorageObjects = nil },
+		"null save slots": func(a *AccountExport) { a.SaveSlots = nil },
 		"null wallets":    func(a *AccountExport) { a.Wallets = nil },
 		"duplicate character ID": func(a *AccountExport) {
 			a.Characters = append(a.Characters, json.RawMessage(`{"id":"hero-one","name":"Two","template":"vanguard","save":{"format_version":1,"data":{}}}`))
@@ -74,6 +81,22 @@ func TestPrepareAccountImportRejectsInvalidRestoreData(t *testing.T) {
 			a.StorageObjects[0] = json.RawMessage(`{"collection":"profiles","key":"config","format_version":1,"value":{"level":1},"read_access":1}`)
 		},
 		"duplicate storage object": func(a *AccountExport) { a.StorageObjects = append(a.StorageObjects, a.StorageObjects[0]) },
+		"duplicate save slot":      func(a *AccountExport) { a.SaveSlots = append(a.SaveSlots, a.SaveSlots[0]) },
+		"invalid save slot number": func(a *AccountExport) {
+			a.SaveSlots[0] = json.RawMessage(`{"slot":64,"value":null}`)
+		},
+		"missing save slot number": func(a *AccountExport) {
+			a.SaveSlots[0] = json.RawMessage(`{"value":null}`)
+		},
+		"missing save slot value": func(a *AccountExport) {
+			a.SaveSlots[0] = json.RawMessage(`{"slot":5}`)
+		},
+		"nonportable save slot field": func(a *AccountExport) {
+			a.SaveSlots[0] = json.RawMessage(`{"slot":5,"value":{},"revision":"portable"}`)
+		},
+		"oversized save slot": func(a *AccountExport) {
+			a.SaveSlots[0] = json.RawMessage(`{"slot":5,"value":"` + strings.Repeat("x", maxSaveSlotBytes) + `"}`)
+		},
 		"storage collection limit": func(a *AccountExport) {
 			for i := range maxObjectsPerOwner {
 				a.StorageObjects = append(a.StorageObjects, json.RawMessage(fmt.Sprintf(
@@ -138,7 +161,8 @@ func accountImportArchiveFixture() AccountExport {
 			`{"id":"hero-one","name":"One","template":"vanguard","save":{"format_version":1,"data":{"xp":17}},"revision":"1"}`)},
 		StorageObjects: []json.RawMessage{json.RawMessage(
 			`{"collection":"profiles","key":"config","format_version":1,"value":{"level":1},"read_access":1,"server_write_only":true}`)},
-		Wallets: []json.RawMessage{json.RawMessage(`{"character_id":"hero-one","gold":1000000000000}`)},
+		SaveSlots: []json.RawMessage{json.RawMessage(`{"slot":0,"value":null}`), json.RawMessage(`{"slot":63,"value":[17,"旅人"]}`)},
+		Wallets:   []json.RawMessage{json.RawMessage(`{"character_id":"hero-one","gold":1000000000000}`)},
 		Items: []json.RawMessage{
 			json.RawMessage(`{"character_id":"hero-one","item_key":"ore","quantity":1000000000000}`),
 			json.RawMessage(`{"character_id":"hero-one","item_key":"used","quantity":0}`),

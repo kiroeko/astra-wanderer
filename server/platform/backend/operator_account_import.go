@@ -48,6 +48,7 @@ type accountImportPreview struct {
 	DisplayName    string   `json:"display_name"`
 	Characters     int      `json:"characters"`
 	StorageObjects int      `json:"storage_objects"`
+	SaveSlots      int      `json:"save_slots"`
 	Wallets        int      `json:"wallets"`
 	Items          int      `json:"items"`
 	GameSections   []string `json:"game_sections,omitempty"`
@@ -58,6 +59,7 @@ type operatorAccountImportReceipt struct {
 	AccountID      string            `json:"account_id"`
 	Characters     map[string]string `json:"characters"`
 	StorageObjects int               `json:"storage_objects"`
+	SaveSlots      int               `json:"save_slots"`
 }
 
 func (a *API) registerOperatorAccountImport(path string) {
@@ -136,8 +138,9 @@ func (a *API) describeAccountImport(archive json.RawMessage) (accountImportPlan,
 	}
 	preview := accountImportPreview{
 		SourceAccount: plan.SourceAccount, DisplayName: plan.DisplayName, Characters: len(plan.Characters),
-		StorageObjects: len(plan.Storage), Wallets: len(plan.Wallets), GameSections: game.Sections,
-		Skipped: append(append([]string{}, plan.Skipped...), game.Skipped...),
+		StorageObjects: len(plan.Storage), SaveSlots: len(plan.SaveSlots), Wallets: len(plan.Wallets),
+		GameSections: game.Sections,
+		Skipped:      append(append([]string{}, plan.Skipped...), game.Skipped...),
 	}
 	for _, items := range plan.Items {
 		preview.Items += len(items)
@@ -220,7 +223,11 @@ func (a *API) restoreOperatorAccount(ctx context.Context, actor Identity, access
 		SHA256     string `json:"archive_sha256"`
 		Characters int    `json:"characters"`
 		Objects    int    `json:"storage_objects"`
-	}{hex.EncodeToString(hash[:]), preview.Characters, preview.StorageObjects}
+		SaveSlots  int    `json:"save_slots"`
+	}{
+		SHA256: hex.EncodeToString(hash[:]), Characters: preview.Characters,
+		Objects: preview.StorageObjects, SaveSlots: preview.SaveSlots,
+	}
 
 	var lockedLocalRooms bool
 	defer func() {
@@ -285,7 +292,9 @@ func (a *API) restoreOperatorAccount(ctx context.Context, actor Identity, access
 					return empty, err
 				}
 			}
-			return operatorAccountImportReceipt{AccountID: account, Characters: characters, StorageObjects: len(plan.Storage)}, nil
+			return operatorAccountImportReceipt{
+				AccountID: account, Characters: characters, StorageObjects: len(plan.Storage), SaveSlots: len(plan.SaveSlots),
+			}, nil
 		}, guard)
 	if err == nil && result.AccountID == "" {
 		return empty, ErrNotFound
