@@ -247,7 +247,7 @@ func TestPostgresAnnouncementHistoryUsesNumericCursorOrder(t *testing.T) {
 	for _, id := range []int64{9007199254740999, 90071992547410000} {
 		if _, err := store.db.ExecContext(ctx, `INSERT INTO announcements
 			(id, created_by, request_key, audience, account_id, title, body) OVERRIDING SYSTEM VALUE
-			VALUES ($1, $2, $1::text, 'account', $3, 'Test title', 'Test message')`, id, admin.ID, recipient.ID); err != nil {
+			VALUES ($1, $2, $1::bigint::text, 'account', $3, 'Test title', 'Test message')`, id, admin.ID, recipient.ID); err != nil {
 			t.Fatal(err)
 		}
 	}
