@@ -120,6 +120,9 @@ func (s *Store) createGuild(ctx context.Context, owner, name string, open bool) 
 		if _, err := tx.ExecContext(ctx, `INSERT INTO guild_members (guild_id, account_id, member_role) VALUES ($1, $2, 'owner')`, id, owner); err != nil {
 			return Guild{}, DuplicateRecord(err)
 		}
+		if err := resolveGuildApplicationsOnAdmission(ctx, tx, id, owner); err != nil {
+			return Guild{}, err
+		}
 		return scanGuild(tx.QueryRowContext(ctx, guildView+` WHERE g.id = $1`, id))
 	})
 }
@@ -148,25 +151,48 @@ func (s *Store) joinGuild(ctx context.Context, guild, account string) (Guild, er
 				return Guild{}, ErrForbidden
 			}
 		}
-		var size, capacity int
-		if err := tx.QueryRowContext(ctx, `SELECT g.max_members, (SELECT COUNT(*) FROM guild_members gm WHERE gm.guild_id = g.id)
-			FROM guilds g WHERE g.id = $1`, guild).Scan(&capacity, &size); err != nil {
-			return Guild{}, err
-		}
-		if size >= capacity {
-			return Guild{}, ErrConflict
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO guild_members (guild_id, account_id, member_role) VALUES ($1, $2, 'member')`, guild, account); err != nil {
-			return Guild{}, DuplicateRecord(err)
-		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM guild_invites WHERE guild_id = $1 AND account_id = $2`, guild, account); err != nil {
-			return Guild{}, err
-		}
-		if err := markGuildMembershipChanged(ctx, tx, guild); err != nil {
+		if err := admitGuildMember(ctx, tx, guild, account); err != nil {
 			return Guild{}, err
 		}
 		return scanGuild(tx.QueryRowContext(ctx, guildView+` WHERE g.id = $1`, guild))
 	})
+}
+
+// admitGuildMember runs under the applicant's account lock and the guild lock.
+func admitGuildMember(ctx context.Context, tx *sql.Tx, guild, account string) error {
+	var allowed bool
+	if err := tx.QueryRowContext(ctx, `SELECT banned_until IS NULL OR banned_until <= statement_timestamp()
+		FROM accounts WHERE id = $1`, account).Scan(&allowed); err != nil {
+		return err
+	}
+	if !allowed {
+		return ErrForbidden
+	}
+	var size, capacity int
+	if err := tx.QueryRowContext(ctx, `SELECT g.max_members, (SELECT COUNT(*) FROM guild_members gm WHERE gm.guild_id = g.id)
+		FROM guilds g WHERE g.id = $1`, guild).Scan(&capacity, &size); err != nil {
+		return err
+	}
+	if size >= capacity {
+		return ErrConflict
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO guild_members (guild_id, account_id, member_role) VALUES ($1, $2, 'member')`, guild, account); err != nil {
+		return DuplicateRecord(err)
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM guild_invites WHERE guild_id = $1 AND account_id = $2`, guild, account); err != nil {
+		return err
+	}
+	if err := resolveGuildApplicationsOnAdmission(ctx, tx, guild, account); err != nil {
+		return err
+	}
+	return markGuildMembershipChanged(ctx, tx, guild)
+}
+
+func resolveGuildApplicationsOnAdmission(ctx context.Context, tx *sql.Tx, guild, account string) error {
+	_, err := tx.ExecContext(ctx, `UPDATE guild_applications
+		SET state = CASE WHEN guild_id = $1 THEN 'approved' ELSE 'withdrawn' END, decided_at = statement_timestamp()
+		WHERE account_id = $2 AND state = 'pending'`, guild, account)
+	return err
 }
 
 func (s *Store) inviteGuild(ctx context.Context, guild, from, to string) error {
@@ -272,6 +298,7 @@ func deleteGuild(ctx context.Context, tx *sql.Tx, guild string) error {
 }
 
 func (a *API) registerGuildRoutes() {
+	a.registerGuildApplicationRoutes()
 	a.Protect("GET /v1/guilds", func(w http.ResponseWriter, r *http.Request, _ Identity) error {
 		guilds, err := a.store.guildDirectory(r.Context())
 		return Respond(w, guilds, err)

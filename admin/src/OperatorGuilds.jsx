@@ -1,4 +1,5 @@
 import React, { useCallback, useState } from 'react';
+import { GuildApplicationsPanel } from './GuildApplicationsPanel.jsx';
 import { Badge, Card, PageStatus, Pagination, queryPath, Table, usePage, usePager } from './OperatorUI.jsx';
 
 const guildsPath = '/v1/admin/guilds';
@@ -6,7 +7,7 @@ const accountPattern = '[A-Za-z0-9_.\\u002d]{1,64}';
 const roles = { owner: '会长', officer: '干部', member: '成员' };
 const timeFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'short' });
 const formatTime = (value) => timeFormat.format(new Date(value));
-const openLabel = (open) => open ? '开放加入' : '仅限邀请';
+const openLabel = (open) => open ? '开放加入' : '申请或邀请';
 const guildLabel = (guild) => guild.name + '（' + guild.id + '）';
 const memberLabel = (member) => member.display_name + '（' + member.account_id + '）';
 
@@ -97,7 +98,7 @@ function GuildProfileFields({ guild }) {
     <div className="guild-fields">
       <label>公会名称<input name="name" defaultValue={guild.name} maxLength={64} required autoFocus /></label>
       <label><span id="guild-open-label">加入方式</span><select name="open" aria-labelledby="guild-open-label" defaultValue={String(guild.open)}>
-        <option value="true">开放加入</option><option value="false">仅限邀请</option>
+        <option value="true">开放加入</option><option value="false">申请或邀请</option>
       </select></label>
       <label>成员上限<input name="max_members" type="number" min={Math.max(1, guild.size)} max={64}
         step="1" defaultValue={guild.max_members} required /></label>
@@ -276,6 +277,7 @@ function GuildDetail({ api, selected, canWrite, canDelete, canExport, action, re
         <Pagination pager={pager} next={page.data.next_cursor} label="下一页成员" previousLabel="上一页成员" />
       </div>}
     </Card>}
+    {guild && <GuildApplicationsPanel guild={guild} api={api} action={action} canWrite={canWrite} refreshKey={refreshKey} />}
   </>;
 }
 

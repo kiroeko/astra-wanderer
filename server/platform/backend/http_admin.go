@@ -56,6 +56,7 @@ func (a *API) registerAdminRoutes() {
 	a.operator("GET /v1/admin/chat", "chat.read", a.operatorChatHistory)
 	a.registerOperatorGuildReadRoutes()
 	a.registerOperatorGuildWriteRoutes()
+	a.registerOperatorGuildApplicationRoutes()
 	a.handle("POST /v1/admin/sessions", a.rateAuth(func(w http.ResponseWriter, r *http.Request) error {
 		var input struct {
 			Identifier string `json:"identifier"`

@@ -9,19 +9,37 @@ public sealed record BackendMessage(ulong Id, string SenderId, string SenderName
     string Body, DateTimeOffset CreatedAt, DateTimeOffset? EditedAt);
 public sealed record BackendChatPage(BackendMessage[] Messages, string? Older, string Newer);
 public sealed record BackendAnnouncement(string Id, string Title, string Body);
+public sealed record BackendGuildApplicationNotice(string? GuildName, string? DisplayName);
 public sealed record BackendNotification(ulong Id, string Kind, JsonElement Data, DateTimeOffset? ReadAt, DateTimeOffset CreatedAt)
 {
     public BackendAnnouncement? ReadAnnouncement()
     {
-        if (Kind != "announcement" || Data.ValueKind != JsonValueKind.Object ||
-            !Data.TryGetProperty("format_version", out var version) || version.ValueKind != JsonValueKind.Number ||
-            !version.TryGetInt32(out var number) || number != 1 ||
-            !Data.TryGetProperty("data", out var payload) || payload.ValueKind != JsonValueKind.Object ||
+        if (Kind != "announcement" || !TryReadPayload(out var payload) ||
             !payload.TryGetProperty("announcement_id", out var id) || id.ValueKind != JsonValueKind.String ||
             !payload.TryGetProperty("title", out var title) || title.ValueKind != JsonValueKind.String ||
             !payload.TryGetProperty("body", out var body) || body.ValueKind != JsonValueKind.String)
             return null;
         return new BackendAnnouncement(id.GetString()!, title.GetString()!, body.GetString()!);
+    }
+
+    public BackendGuildApplicationNotice? ReadGuildApplication()
+    {
+        if (Kind is not ("guild_application" or "guild_application_approved" or "guild_application_rejected") ||
+            !TryReadPayload(out var payload))
+            return null;
+        return new BackendGuildApplicationNotice(OptionalText(payload, "guild_name"), OptionalText(payload, "display_name"));
+    }
+
+    private static string? OptionalText(JsonElement payload, string field) =>
+        payload.TryGetProperty(field, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+
+    private bool TryReadPayload(out JsonElement payload)
+    {
+        payload = default;
+        return Data.ValueKind == JsonValueKind.Object &&
+            Data.TryGetProperty("format_version", out var version) && version.ValueKind == JsonValueKind.Number &&
+            version.TryGetInt32(out var number) && number == 1 &&
+            Data.TryGetProperty("data", out payload) && payload.ValueKind == JsonValueKind.Object;
     }
 }
 public sealed record BackendSeason(string Id, string Mode, string Name, DateTimeOffset StartsAt, DateTimeOffset EndsAt);

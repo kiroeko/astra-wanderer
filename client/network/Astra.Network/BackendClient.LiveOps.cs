@@ -6,6 +6,9 @@ namespace Astra.Network;
 public sealed record BackendGuildMember(string AccountId, string DisplayName, string Role);
 public sealed record BackendGuild(string Id, string Name, string OwnerId, bool Open, int Size,
     string Description, string Language, string AvatarUrl, int MaxMembers, BackendGuildMember[]? Members);
+public sealed record BackendGuildApplication(string Id, string GuildId, string? GuildName, string AccountId, string? DisplayName,
+    string State, DateTimeOffset CreatedAt, DateTimeOffset? DecidedAt);
+public sealed record BackendGuildApplicationPage(BackendGuildApplication[] Applications, string? NextCursor);
 public sealed record BackendTournament(string Id, string Mode, string Name, DateTimeOffset StartsAt, DateTimeOffset EndsAt,
     long RewardGold, BackendItem RewardItem, string? Winner, DateTimeOffset? SettledAt, string? SeriesId,
     uint MaxEntrants, uint MaxAttempts, ulong EntrantCount);
@@ -30,6 +33,31 @@ public sealed partial class BackendClient
 
     public Task<BackendGuild> JoinGuildAsync(string guild, CancellationToken stop = default) =>
         AuthorizedAsync<BackendGuild>(HttpMethod.Post, $"v1/guilds/{Uri.EscapeDataString(guild)}/join", null, stop);
+
+    public Task<BackendGuildApplication> ApplyToGuildAsync(string guild, CancellationToken stop = default) =>
+        AuthorizedAsync<BackendGuildApplication>(HttpMethod.Post, GuildApplicationsPath(guild), null, stop);
+
+    public Task<BackendGuildApplicationPage> MyGuildApplicationsAsync(string after = "", int limit = 20,
+        CancellationToken stop = default) =>
+        ReadGuildApplicationsAsync("v1/guilds/applications", after, limit, stop);
+
+    public Task<BackendGuildApplicationPage> GuildApplicationsAsync(string guild, string after = "", int limit = 20,
+        CancellationToken stop = default) =>
+        ReadGuildApplicationsAsync(GuildApplicationsPath(guild), after, limit, stop);
+
+    public Task WithdrawGuildApplicationAsync(string guild, string application, CancellationToken stop = default) =>
+        AuthorizedAsync<object>(HttpMethod.Delete, $"{GuildApplicationsPath(guild)}/{Uri.EscapeDataString(application)}", null, stop);
+
+    public Task DecideGuildApplicationAsync(string guild, string application, bool approve, CancellationToken stop = default) =>
+        AuthorizedAsync<object>(HttpMethod.Patch, $"{GuildApplicationsPath(guild)}/{Uri.EscapeDataString(application)}",
+            new { Decision = approve ? "approve" : "reject" }, stop);
+
+    private Task<BackendGuildApplicationPage> ReadGuildApplicationsAsync(string path, string after, int limit, CancellationToken stop) =>
+        AuthorizedAsync<BackendGuildApplicationPage>(HttpMethod.Get,
+            FormattableString.Invariant($"{path}?after={Uri.EscapeDataString(after)}&limit={limit}"), null, stop);
+
+    private static string GuildApplicationsPath(string guild) =>
+        $"v1/guilds/{Uri.EscapeDataString(guild)}/applications";
 
     public async Task InviteToGuildAsync(string guild, string account, CancellationToken stop = default) =>
         await AuthorizedAsync<object>(HttpMethod.Post, $"v1/guilds/{Uri.EscapeDataString(guild)}/invites", new { AccountId = account }, stop);

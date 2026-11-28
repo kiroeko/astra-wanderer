@@ -824,7 +824,8 @@ function Audit({ events, older, open }) {
     create_scoreboard: '创建普通榜', delete_scoreboard: '下架普通榜', correct_scoreboard_entry: '修正普通榜成绩',
     delete_scoreboard_entry: '移除榜单记录', correct_tournament_rank: '修正赛事胜场', disqualify_tournament_entry: '取消参赛资格',
     update_guild: '编辑公会资料', add_guild_members: '添加公会成员', update_guild_member: '修改公会成员角色',
-    remove_guild_member: '移除公会成员', transfer_guild_owner: '转让会长', disband_guild: '强制解散公会' };
+    remove_guild_member: '移除公会成员', transfer_guild_owner: '转让会长', disband_guild: '强制解散公会',
+    submit_guild_application: '代为提交入会申请', decide_guild_application: '处理入会申请' };
   return <Card title="操作记录" action={events.length > 0 && <button className="secondary" onClick={older}>加载更早</button>}>
     <Table headers={['时间', '操作者', '操作', '目标', '结果', '详情']} rows={events.map((event) => <tr key={event.id}>
       <td>{formatTime(event.created_at)}</td><td>{event.actor}</td><td>{actions[event.action] || event.action}</td>

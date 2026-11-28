@@ -304,6 +304,9 @@ func applyOperatorGuildAddMembers(ctx context.Context, tx *sql.Tx, guild string,
 		state.revision++
 		event := "guild-join/" + guild + "/" + strconv.FormatInt(state.revision, 10)
 		for _, account := range added {
+			if err := resolveGuildApplicationsOnAdmission(ctx, tx, guild, account); err != nil {
+				return empty, err
+			}
 			if err := notify(ctx, tx, account, event, "guild_joined", map[string]string{"guild_id": guild, "name": state.name}); err != nil {
 				return empty, err
 			}

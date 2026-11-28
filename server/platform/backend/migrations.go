@@ -124,6 +124,7 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 		{"operator change receipts", `SELECT actor_id, request_key, payload_hash, response_data FROM operator_mutation_receipts LIMIT 0`},
 		{"operator chat removal receipts", `SELECT actor_id, request_key, payload_hash, removed, more FROM operator_chat_removal_receipts LIMIT 0`},
 		{"guild directory", `SELECT description, language, avatar_url, metadata, max_members, revision, created_at FROM guilds LIMIT 0`},
+		{"guild applications", `SELECT guild_id, account_id, state, created_at, decided_at FROM guild_applications LIMIT 0`},
 		{"game config contracts", `SELECT config_key, definition_hash, schema_data, default_data FROM config_contracts LIMIT 0`},
 		{"game config releases", `SELECT is_reset, notice_pending FROM config_releases LIMIT 0`},
 		{"match confirmation", `SELECT t.confirm_until, m.confirmed_at FROM match_tickets t

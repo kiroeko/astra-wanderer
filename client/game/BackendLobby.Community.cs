@@ -105,6 +105,11 @@ public partial class BackendLobby
         _chatPartyId = null;
         _guild = null;
         _guilds = [];
+        SetOptions(_guildChoices, [], -1, "暂无公会");
+        SetGuildApplicationChoices(new([], null), false);
+        SetGuildApplicationChoices(new([], null), true);
+        PresentGuildApplications();
+        _guildRoster.Text = "尚未加入公会。";
         _tournaments = [];
         _tradeFriends = [];
         _tradeBuyers = [];
@@ -135,11 +140,14 @@ public partial class BackendLobby
         _ => OpenRankingsAsync(stop),
     };
 
-    private bool PollingCommunity => Visible && _showCommunity && _community.CurrentTab is ChatTab or NoticesTab;
+    private bool PollingCommunity => Visible && _showCommunity && _community.CurrentTab is ChatTab or NoticesTab or GuildTab;
 
-    private Task PollCommunityAsync(CancellationToken stop) => _community.CurrentTab == ChatTab
-        ? RefreshChatAsync(stop)
-        : RefreshNoticesAsync(stop);
+    private Task PollCommunityAsync(CancellationToken stop) => _community.CurrentTab switch
+    {
+        ChatTab => RefreshChatAsync(stop),
+        GuildTab => RefreshGuildsAsync(false, stop),
+        _ => RefreshNoticesAsync(stop),
+    };
 
     private VBoxContainer AddCommunityTab(string title)
     {
@@ -434,9 +442,21 @@ public partial class BackendLobby
 
     private void ShowNotice(int index)
     {
-        var notice = (uint)index < (uint)_notificationPage.Length ? _notificationPage[index].ReadAnnouncement() : null;
-        _noticeBody.Text = notice?.Body ?? "";
-        _noticeBody.Visible = notice is not null;
+        var notice = (uint)index < (uint)_notificationPage.Length ? _notificationPage[index] : null;
+        var body = notice?.ReadAnnouncement()?.Body;
+        if (notice?.ReadGuildApplication() is { GuildName: { Length: > 0 } guild } application)
+        {
+            var applicant = application.DisplayName is { Length: > 0 } name ? name : "有玩家";
+            body = notice.Kind switch
+            {
+                "guild_application" => $"{applicant}申请加入「{guild}」。",
+                "guild_application_approved" => $"你已加入「{guild}」。",
+                "guild_application_rejected" => $"「{guild}」拒绝了你的入会申请。",
+                _ => body,
+            };
+        }
+        _noticeBody.Text = body ?? "";
+        _noticeBody.Visible = body is not null;
     }
 
     private static string NoticeTitle(string kind) => kind switch
@@ -449,6 +469,9 @@ public partial class BackendLobby
         "asset_grant" => "补发资产已到账",
         "guild_invite" => "收到公会邀请",
         "guild_joined" => "已加入公会",
+        "guild_application" => "收到公会入会申请",
+        "guild_application_approved" => "公会申请已通过",
+        "guild_application_rejected" => "公会申请未通过",
         "tournament_reward" => "赛事奖励已到账",
         "trade_offer" => "收到交易报价",
         "announcement" => "收到公告",

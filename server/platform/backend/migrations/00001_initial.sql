@@ -591,6 +591,22 @@ CREATE TABLE guild_invites (
 );
 CREATE INDEX guild_invites_account_id_fk_idx ON guild_invites (account_id);
 
+CREATE TABLE guild_applications (
+    id VARCHAR(26) COLLATE "C" PRIMARY KEY CHECK (octet_length(id) = 26),
+    guild_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
+    account_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES accounts(id),
+    state VARCHAR(16) COLLATE "C" NOT NULL DEFAULT 'pending'
+        CHECK (state IN ('pending', 'approved', 'rejected', 'withdrawn')),
+    created_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
+    decided_at TIMESTAMPTZ(6),
+    CHECK ((state = 'pending') = (decided_at IS NULL))
+);
+CREATE UNIQUE INDEX guild_applications_pending_pair ON guild_applications (guild_id, account_id) WHERE state = 'pending';
+CREATE INDEX guild_applications_pending_guild ON guild_applications (guild_id, id) WHERE state = 'pending';
+CREATE INDEX guild_applications_pending_account ON guild_applications (account_id, id) WHERE state = 'pending';
+CREATE INDEX guild_applications_guild_id_fk_idx ON guild_applications (guild_id);
+CREATE INDEX guild_applications_account_id_fk_idx ON guild_applications (account_id);
+
 CREATE TABLE live_topics (
     topic VARCHAR(200) COLLATE "C" PRIMARY KEY CHECK (octet_length(topic) BETWEEN 1 AND 200 AND topic !~ '[^!-~]'),
     revision NUMERIC(20, 0) NOT NULL DEFAULT 1 CHECK (revision BETWEEN 0 AND 18446744073709551615)

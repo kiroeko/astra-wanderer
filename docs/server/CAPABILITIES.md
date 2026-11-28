@@ -81,7 +81,7 @@
 | 可筛选的房间列表 | 已支持注册标签、空位筛选、排序和分页 | 双节点验证分页和私有可见性，子地图依旧只从父地图进入 | Colyseus `RegisteredHandler`、`LobbyRoom` |
 | 可配置的队列条件 | 支持区服、人数、等级、标签与玩法声明的数值属性。每组可为属性指定自身值和接受范围 | 验证多组间双向范围约束、边界值、未知属性和组队入房 | Nakama `LocalMatchmaker`，Colyseus `QueueRoom` |
 | 实时订阅 | 已实现房间、通知、匹配和授权聊天的 SSE 变更提示，Godot 接入 | 验证跨节点变更、HTTP 恢复和聊天成员权限，退出后关闭无权限的旧订阅 | Colyseus `LobbyRoom`，Nakama `Tracker`、`StreamManager` |
-| 公会 | 支持开放或邀请加入、会长与干部权限、持久化公会频道，以及运营目录、成员反查、调整、转让、解散和导出。 | 双节点验收玩家邀请及退出、运营批量加入与通知、会长转让及解散后的频道权限撤销。主动申请与审批仍在明细中。[公会协议](GUILDS.md) | Nakama `api_group.go`、`pipeline_channel.go`、`console_group.go` |
+| 公会 | 支持开放、邀请或申请加入、会长与干部权限、持久化公会频道，以及运营目录、成员反查、调整、转让、解散和导出。 | 双节点验收邀请、申请审批、运营批量加入、通知、会长转让和频道权限撤销。[公会协议](GUILDS.md) | Nakama `api_group.go`、`pipeline_channel.go`、`console_group.go` |
 | 赛事 | 支持配置赛程、报名、权威胜场和冠军奖励 | 临时 PostgreSQL 验证已入队的迟到结算、报名时间、重复计分和多宿主并发发奖。Godot 提供报名和榜单，React 提供赛程配置 | Nakama `api_tournament.go`、`leaderboard_scheduler.go` |
 
 ## 数据、运营与部署
