@@ -3,8 +3,10 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/netip"
 	"os"
 	"time"
@@ -21,6 +23,7 @@ type roomRuntime struct {
 	network    *netcode.Server
 	rewards    *backend.RewardQueue
 	effects    *outbox.Journal
+	analytics  *backend.SeatAnalytics
 	authority  *backend.UDPAuthority
 	udpBind    netip.AddrPort
 	identity   string
@@ -88,6 +91,14 @@ func (r *roomRuntime) open(settings *serveSettings, address netip.AddrPort, serv
 		return nil, fmt.Errorf("open durable effect journal: %w", err)
 	}
 	modes := settings.catalog.Modes(library, r.rewards, r.effects)
+	r.analytics, err = backend.OpenSeatAnalytics(service.Store, host.effectJournalPath()+".analytics", host.Node, nil)
+	if err != nil {
+		slog.Warn("Seat analytics journal unavailable", "error", err)
+	} else {
+		for i := range modes {
+			modes[i].Options.ObserveSeats = r.analytics.Observer(modes[i].Key)
+		}
+	}
 	if host.RecordDirectory != "" {
 		if err := os.MkdirAll(host.RecordDirectory, 0700); err != nil {
 			return nil, fmt.Errorf("create replay directory: %w", err)
@@ -102,6 +113,14 @@ func (r *roomRuntime) open(settings *serveSettings, address netip.AddrPort, serv
 
 func (r *roomRuntime) closeServices() error {
 	var err error
+	if r.analytics != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		if err := r.analytics.Close(ctx); err != nil {
+			slog.Warn("Seat analytics close incomplete", "error", err)
+		}
+		cancel()
+		r.analytics = nil
+	}
 	if r.effects != nil {
 		err = r.effects.Close()
 		r.effects = nil

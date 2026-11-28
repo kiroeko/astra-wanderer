@@ -205,6 +205,14 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 			return err
 		}
 	}
+	var analyticsKinds int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM analytics_event_kinds WHERE kind IN ($1,$2,$3,$4,$5)`,
+		roomCreatedAnalytics, roomRemovedAnalytics, seatJoinedAnalytics, seatResumedAnalytics, seatLeftAnalytics).Scan(&analyticsKinds); err != nil {
+		return fmt.Errorf("check built-in analytics kinds: %w", err)
+	}
+	if analyticsKinds != 5 {
+		return errors.New("database is missing current room and seat analytics kinds")
+	}
 	return nil
 }
 

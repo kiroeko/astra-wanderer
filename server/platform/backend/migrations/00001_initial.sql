@@ -391,7 +391,7 @@ CREATE TRIGGER hosted_rooms_publish_listing AFTER INSERT ON hosted_rooms
 CREATE TABLE analytics_event_kinds (
     kind VARCHAR(64) COLLATE "C" PRIMARY KEY CHECK (kind ~ '^[A-Za-z0-9_.-]+$')
 );
-INSERT INTO analytics_event_kinds (kind) VALUES ('room.created'), ('room.removed');
+INSERT INTO analytics_event_kinds (kind) VALUES ('room.created'), ('room.removed'), ('seat.joined'), ('seat.resumed'), ('seat.left');
 
 CREATE TABLE analytics_events (
     sequence BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,

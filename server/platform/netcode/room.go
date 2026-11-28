@@ -50,6 +50,9 @@ type RoomOptions struct {
 	// ObserveEvents may enqueue trusted gameplay effects. It runs in the room
 	// loop and must complete without blocking I/O or modifying the frame.
 	ObserveEvents func(RoomEvents) error
+	// ObserveSeats receives newly welcomed links and terminal departures. It
+	// runs on the room goroutine and must hand off without blocking or I/O.
+	ObserveSeats func(SeatLifecycleEvent)
 	// VisibleActor decides which other actors a receiver sees. The room invokes
 	// it on the tick goroutine with authoritative states. The receiver always
 	// sees itself. A spatial actor grid selects local candidates first.
@@ -100,6 +103,7 @@ type seat struct {
 	id                ActorID
 	principal         string
 	linkVersion       uint64
+	lifecycleSequence uint64
 	checkpoint        *ActorCheckpoint
 	token             [resumeTokenBytes]byte
 	peer              *peer
@@ -136,6 +140,7 @@ type Room struct {
 	journal          *journalWriter
 	commitEvents     func(context.Context, RoomEvents) error
 	observe          func(RoomEvents) error
+	observeSeats     func(SeatLifecycleEvent)
 	visible          func(receiver, other ActorState) bool
 	visibleRecord    func(receiver ActorState, record RoomRecord) bool
 	inspectState     func(RoomInspectionSource) (map[string]any, error)
@@ -156,6 +161,8 @@ type Room struct {
 	pongReplies      atomic.Uint64
 	viewSamples      atomic.Uint64
 	viewFallbacks    atomic.Uint64
+
+	seatObserverFailures atomic.Uint64
 
 	requireReservations bool // Set before the server starts the room.
 	control             chan func(*TickInput) error
@@ -233,7 +240,8 @@ func newRoom(name string, options RoomOptions) (*Room, error) {
 		name: name, epoch: epoch, config: options.Config, stateContracts: contracts, projectionFields: fields,
 		latest: newHistory(options.Config.RewindTicks, initial),
 		world:  world, inbox: make(chan roomInput, options.Config.InboxSize), journal: journal,
-		commitEvents: options.CommitEvents, observe: options.ObserveEvents, visible: options.VisibleActor, visibleRecord: options.VisibleRecord, active: options.Active,
+		commitEvents: options.CommitEvents, observe: options.ObserveEvents, observeSeats: options.ObserveSeats,
+		visible: options.VisibleActor, visibleRecord: options.VisibleRecord, active: options.Active,
 		inspectState: options.InspectState,
 		signals:      signals, actions: actions, plugins: plugins, done: make(chan struct{}), control: make(chan func(*TickInput) error, 64),
 		nextActor: 1, seats: make(map[ActorID]*seat), byPeer: make(map[*peer]*seat),
@@ -304,7 +312,8 @@ func (r *Room) submit(input roomInput) bool {
 
 func (r *Room) run(ctx context.Context) {
 	var err error
-	defer func() { r.finish(err) }()
+	seatReason := SeatRoomClosed
+	defer func() { r.finishSeats(err, seatReason) }()
 	operation := "run room"
 	defer recoverRoomPanic(&err, &operation, 0)
 	interval := time.Second / time.Duration(r.config.TicksPerSecond)
@@ -321,6 +330,7 @@ func (r *Room) run(ctx context.Context) {
 			for steps := 0; steps < 4 && !now.Before(deadline); steps++ {
 				operation = "check room activity"
 				if r.active != nil && !r.active() {
+					seatReason = SeatAuthorityLost
 					return
 				}
 				operation = "run room"
@@ -351,6 +361,8 @@ type RoomMetrics struct {
 	PongReplies     uint64         `json:"pong_replies"`
 	ViewSamples     uint64         `json:"view_samples"`
 	ViewFallbacks   uint64         `json:"view_fallbacks"`
+
+	SeatObserverFailures uint64 `json:"seat_observer_failures,omitempty"`
 }
 
 func (r *Room) Metrics() RoomMetrics {
@@ -358,7 +370,7 @@ func (r *Room) Metrics() RoomMetrics {
 	return RoomMetrics{Region: r.regionTelemetry.snapshot(), RecordingFailed: r.RecordingError() != nil, Tick: tick, MeanStepMillis: float64(r.stepNS.Load()) / float64(max(tick, 1)) / 1e6,
 		PeakStepMillis: float64(r.maxNS.Load()) / 1e6, SlowSteps: r.late.Load(), DroppedInputs: r.dropped.Load(),
 		InputQueue: len(r.inbox), ControlQueue: len(r.control), PongReplies: r.pongReplies.Load(),
-		ViewSamples: r.viewSamples.Load(), ViewFallbacks: r.viewFallbacks.Load()}
+		ViewSamples: r.viewSamples.Load(), ViewFallbacks: r.viewFallbacks.Load(), SeatObserverFailures: r.seatObserverFailures.Load()}
 }
 
 func (r *Room) recordStep(duration, budget time.Duration) {
@@ -387,6 +399,10 @@ func (r *Room) RecordingError() error {
 }
 
 func (r *Room) finish(err error) {
+	r.finishSeats(err, SeatRoomClosed)
+}
+
+func (r *Room) finishSeats(err error, seatReason SeatLeaveReason) {
 	if r.signals != nil {
 		r.signals.close()
 	}
@@ -412,6 +428,17 @@ func (r *Room) finish(err error) {
 	err = r.plugins.shutdown(r.world, r.tick, err)
 	if err != nil {
 		r.err.Store(&err)
+		if seatReason == SeatRoomClosed {
+			seatReason = SeatRoomFailed
+		}
+	}
+	if r.observeSeats != nil {
+		for _, id := range slices.Sorted(maps.Keys(r.seats)) {
+			s := r.seats[id]
+			if s.lifecycleSequence != 0 {
+				r.observeSeat(s, r.tick, SeatLeft, seatReason)
+			}
+		}
 	}
 	close(r.done)
 }
@@ -893,10 +920,17 @@ func (r *Room) publish(ids []ActorID, frame Frame) {
 				inline = false
 				welcome.Records, welcome.RecordBaselinePending = nil, true
 			}
-			s.peer.sendReliable(packetBytes(packet))
+			queued := s.peer.sendReliable(packetBytes(packet))
 			s.welcomed = true
 			s.baselineTick = r.tick
 			s.peer.joined.Store(true)
+			if queued && r.observeSeats != nil {
+				kind := SeatJoined
+				if s.lifecycleSequence != 0 {
+					kind = SeatResumed
+				}
+				r.observeSeat(s, r.tick, kind, "")
+			}
 			if inline {
 				s.records = recordsView
 				s.recordRevision, s.recordsThrough = r.tick, r.tick

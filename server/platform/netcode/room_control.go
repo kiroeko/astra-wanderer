@@ -333,6 +333,13 @@ func (r *Room) removeSeat(s *seat, input *TickInput, departure RoomPluginDepartu
 	delete(r.identities, s.principal)
 	r.membersChanged = true
 	input.Seats = append(input.Seats, SeatChange{Actor: s.id})
+	if s.lifecycleSequence != 0 {
+		reason := SeatExplicitLeave
+		if departure == RoomPluginResumeExpired {
+			reason = SeatResumeExpired
+		}
+		r.observeSeat(s, input.Tick, SeatLeft, reason)
+	}
 	return errors.Join(before, closePluginHooks(r.plugins.leave.after, event, input.Tick))
 }
 

@@ -57,6 +57,7 @@ func (a *API) registerAdminRoutes() {
 	a.registerOperatorStorageImport()
 	a.registerAnnouncementRoutes()
 	a.registerOperatorNotificationRoutes()
+	a.registerOperatorAnalytics()
 	a.registerOperatorRankingRoutes()
 	a.registerOperatorChatRemovalRoutes()
 	a.operator("GET /v1/admin/chat", "chat.read", a.operatorChatHistory)

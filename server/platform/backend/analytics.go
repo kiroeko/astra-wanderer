@@ -15,6 +15,9 @@ const (
 	analyticsRetentionSQL  = `statement_timestamp() - INTERVAL '30 days'`
 	roomCreatedAnalytics   = "room.created"
 	roomRemovedAnalytics   = "room.removed"
+	seatJoinedAnalytics    = "seat.joined"
+	seatResumedAnalytics   = "seat.resumed"
+	seatLeftAnalytics      = "seat.left"
 )
 
 // AnalyticsEvent is written by trusted Go code. Key identifies a single
@@ -47,7 +50,11 @@ type AnalyticsPage struct {
 }
 
 func reservedAnalyticsKind(kind string) bool {
-	return kind == roomCreatedAnalytics || kind == roomRemovedAnalytics
+	return kind == roomCreatedAnalytics || kind == roomRemovedAnalytics || seatAnalyticsKind(kind)
+}
+
+func seatAnalyticsKind(kind string) bool {
+	return kind == seatJoinedAnalytics || kind == seatResumedAnalytics || kind == seatLeftAnalytics
 }
 
 // RegisterAnalyticsKinds installs startup names durably. Identical names can

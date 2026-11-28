@@ -54,7 +54,13 @@ defer func() {
 
 可信 Go 代码可以调用 `Store.RegisterAnalyticsKinds` 登记业务名称，再用 `TrackAnalytics` 写入每次发生的事件。`kind` 和 `key` 一起标识某次发生，重试应沿用原键。相同内容返回原序号，修改内容返回冲突。属性为最多 4 KiB、深度不超过 16 的 JSON 对象。`ReadAnalytics` 可按种类、玩法和房间筛选并续页，结果含十进制序号和 PostgreSQL 记录时间。事件保留三十天，由宿主维护任务分批清理。这套接口面向受信服务器代码，玩家 `POST /v1/events` 仍投递到进程内分派器。[持久实现](../../server/platform/backend/analytics.go)
 
-集群对 `room.created` 和 `room.removed` 的记录与权威房间目录处于同一事务，宿主租约过期移除也会记录。单机宿主在房间控制路径尝试记录，数据库错误计入 `astra_local_room_analytics_failures_total`，房间照常创建与关闭。房间已经建立时的玩家接入、离开和重连属于另一类事件。[双宿主与单机回归](../../server/platform/backend/analytics_postgres_test.go)
+集群对 `room.created` 和 `room.removed` 的记录与权威房间目录处于同一事务，宿主租约过期移除也会记录。单机宿主在房间控制路径尝试记录，数据库错误计入 `astra_local_room_analytics_failures_total`，房间照常创建与关闭。[双宿主与单机回归](../../server/platform/backend/analytics_postgres_test.go)
+
+席位分析记录首次通过 UDP 接入的 `seat.joined`、恢复原席的 `seat.resumed` 与最终释放的 `seat.left`。接入事件以宿主成功排入 Welcome 为边界。断线保留席位时不会记录最终离开，恢复窗口到期、主动离开、关房和权威失效有各自原因。每个席位可用房间、`epoch`、`actor` 和 `seat_sequence` 还原观察顺序。事件只使用房间级标识，查询结果不含入场票、会话令牌或玩家账号 ID。
+
+模拟循环以非阻塞方式写入有界内存队列。宿主在后台把事件追加到独立日志，再幂等写入 PostgreSQL。已落盘事件可在宿主重启后补投。队列饱和、日志拒绝及交付失败会计数和记录。进程突然退出时，尚未落盘的尾部事件可能丢失，集群仍会在租约清理时记录房间移除。[真实 GNS 回归](../../server/platform/backend/analytics_gns_windows_test.go) · [日志回归](../../server/platform/backend/analytics_seats_postgres_test.go)
+
+运营台「分析事件」调用 `GET /v1/admin/analytics`，使用 `analytics.read`。可按 `kind`、`mode`、`room` 筛选，通过 `limit` 和 `after` 续页。受信业务自行关联的账号字段需要额外的 `accounts.read`。事件返回按 PostgreSQL 入库序号倒序，重放补投可使较早观察的事件晚于后续事件到达。[接口权限回归](../../server/platform/backend/analytics_seats_postgres_test.go)
 
 ## 对照和验证
 
