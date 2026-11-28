@@ -187,7 +187,7 @@
 | `TournamentsGetId`、`TournamentList` | 已有 | [赛事][tournament] 支持按时间和模式分页查日程。受信 Go 按实例 ID 批查，包含已结束和取消的实例，缺失项省略。[定义批查回归](../../../server/platform/backend/definition_lookup_postgres_test.go) |
 | `TournamentRanksDisable` | 架构选择 | 赛事名次读取 PostgreSQL 公开成绩，没有须按期停用的独立排名缓存。 |
 | `TournamentRecordsList`、`TournamentRecordsHaystack` | 已有 | 赛事支持从榜首或指定角色附近分页，可批查绝对名次，游标绑定赛期和范围。[赛事分页回归](../../../server/platform/backend/tournaments_around_postgres_test.go) |
-| `TournamentRecordWrite`、`TournamentRecordDelete` | 部分 | 权威结果记录胜场和尝试次数，已有按角色隐藏、更正及资格操作。赛事目前使用胜场排序，通用主分、副分及计分策略还需接入赛事生命周期。[赛事](../TOURNAMENTS.md) |
+| `TournamentRecordWrite`、`TournamentRecordDelete` | 等价 | 受信 Go 提交或移除主分和次分，实例固定规则接入报名、次数、取消和结算。运营可审计地修正公开成绩。真实 PostgreSQL 验证同分、零分和负分、并发幂等、周期及结算后历史。[主分和次分](../TOURNAMENTS.md#主分和次分) · [上游计分入口](https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/runtime_go_nakama.go#L3219) |
 | `GroupsGetId`、`GroupCreate`、`GroupUpdate`、`GroupDelete` | 已有 | [公会][guilds] 支持创建、资料和容量维护及解散。受信 Go 可按公会实例 ID 批查公开投影。[定义批查回归](../../../server/platform/backend/definition_lookup_postgres_test.go) |
 | `GroupUserJoin`、`GroupUserLeave`、`GroupUsersAdd` | 已有 | [公会][guilds] 支持公开或邀请加入、退出和授权批量接纳。批次校验资格和容量，并原子变更。 |
 | `GroupUsersBan`、`GroupUsersKick` | 已有 | 公会有授权批量禁入或踢出。验证旧邀请失效、重新加入、批次原子性和踢出后撤销聊天访问。[批量成员回归](../../../server/platform/backend/guild_members_postgres_test.go) |
