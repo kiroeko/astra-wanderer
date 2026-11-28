@@ -229,6 +229,22 @@ tr.selected td { background: #f1f5ff; }
 .ranking-window-picker label, .ranking-window-picker select { min-width: 0; max-width: 100%; }
 .ranking-pagination { padding-top: .8rem; }
 .ranking-identifier { overflow-wrap: anywhere; }
+.guild-search { display: flex; flex-wrap: wrap; align-items: end; }
+.guild-search label { flex: 0 1 24rem; }
+.guild-detail, .guild-editor { grid-template-columns: minmax(0, 1fr); }
+.guild-detail > *, .guild-editor > * { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.guild-description { white-space: pre-wrap; }
+.guild-metadata { width: min(100%, 42rem); }
+.guild-metadata summary { cursor: pointer; margin-bottom: .45rem; }
+.guild-member-actions { min-width: 10rem; }
+.guild-pagination { padding-top: .8rem; }
+.guild-editor > label { width: min(100%, 42rem); }
+.guild-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); gap: .8rem; width: 100%; }
+.guild-editor textarea {
+  width: 100%; min-width: 0; padding: .67rem .75rem; border: 1px solid #cbd5e4; border-radius: 7px;
+  color: inherit; background: white; font-size: .875rem; resize: vertical;
+}
+.guild-editor textarea:focus-visible { outline: 2px solid #5b83f5; outline-offset: 3px; }
 .chat-filter-fields, .chat-removal { width: 100%; }
 .chat-history h2 { overflow-wrap: anywhere; }
 .chat-history th, .chat-history td { vertical-align: top; }

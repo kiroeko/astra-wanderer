@@ -1,9 +1,6 @@
 package backend
 
 import (
-	"context"
-	"database/sql"
-	"slices"
 	"strconv"
 	"strings"
 )
@@ -36,20 +33,4 @@ func parseOperatorChatMessageID(raw string) (int64, error) {
 		return 0, ErrInvalid
 	}
 	return id, nil
-}
-
-func requireOperatorChatPermissions(ctx context.Context, tx *sql.Tx, actor Identity, keys ...string) error {
-	if actor.Scope != "operator" {
-		return ErrForbidden
-	}
-	access, err := readOperatorAccess(ctx, tx, actor)
-	if err != nil {
-		return err
-	}
-	for _, key := range keys {
-		if !slices.Contains(access.Permissions, key) {
-			return ErrForbidden
-		}
-	}
-	return nil
 }

@@ -1,0 +1,76 @@
+package backend
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/json"
+	"strings"
+	"unicode/utf8"
+)
+
+func recordOperatorChange[T any](ctx context.Context, s *Store, actor Identity, permission, requestKey, action, target, reason string,
+	input any, change func(*sql.Tx) (T, error)) (T, error) {
+	var empty T
+	reason = strings.TrimSpace(reason)
+	if !ValidKey(requestKey, 96) || reason == "" || !utf8.ValidString(reason) ||
+		utf8.RuneCountInString(reason) > 160 || strings.ContainsRune(reason, '\x00') {
+		return empty, ErrInvalid
+	}
+	payload, err := json.Marshal(struct {
+		Action string
+		Target string
+		Reason string
+		Change any
+	}{action, target, reason, input})
+	if err != nil {
+		return empty, err
+	}
+	hash := sha256.Sum256(payload)
+	return InTx(ctx, s, func(tx *sql.Tx) (T, error) {
+		if err := requireOperatorPermissions(ctx, tx, actor, permission); err != nil {
+			return empty, err
+		}
+		result, err := tx.ExecContext(ctx, `INSERT INTO operator_mutation_receipts (actor_id, request_key, payload_hash)
+			VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`, actor.ID, requestKey, hash[:])
+		if err != nil {
+			return empty, err
+		}
+		inserted, err := result.RowsAffected()
+		if err != nil {
+			return empty, err
+		}
+		if inserted == 0 {
+			var priorHash, response []byte
+			if err := tx.QueryRowContext(ctx, `SELECT payload_hash, response_data FROM operator_mutation_receipts
+				WHERE actor_id = $1 AND request_key = $2`, actor.ID, requestKey).Scan(&priorHash, &response); err != nil {
+				return empty, err
+			}
+			if !bytes.Equal(hash[:], priorHash) {
+				return empty, ErrConflict
+			}
+			var previous T
+			err := json.Unmarshal(response, &previous)
+			return previous, err
+		}
+		updated, err := change(tx)
+		if err != nil {
+			return empty, err
+		}
+		if err := writeCompletedAudit(ctx, tx, actor.ID, action, target, struct {
+			Reason     string `json:"reason"`
+			RequestKey string `json:"request_key"`
+			Change     any    `json:"change"`
+		}{reason, requestKey, input}); err != nil {
+			return empty, err
+		}
+		response, err := json.Marshal(updated)
+		if err != nil {
+			return empty, err
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE operator_mutation_receipts SET response_data = $3
+			WHERE actor_id = $1 AND request_key = $2`, actor.ID, requestKey, response)
+		return updated, err
+	})
+}

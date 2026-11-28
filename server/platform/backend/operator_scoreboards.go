@@ -123,7 +123,7 @@ func (a *API) operatorCreateScoreboard(w http.ResponseWriter, r *http.Request, a
 		return err
 	}
 	ctx := r.Context()
-	board, err := recordOperatorRankChange(ctx, a.store, actor, r.Header.Get("Idempotency-Key"),
+	board, err := recordOperatorChange(ctx, a.store, actor, "rankings.write", r.Header.Get("Idempotency-Key"),
 		operatorScoreboardCreate, definition.Key, input.Reason, definition, func(tx *sql.Tx) (Scoreboard, error) {
 			return createScoreboard(ctx, tx, definition, false)
 		})
@@ -142,7 +142,7 @@ func (a *API) operatorDeleteScoreboard(w http.ResponseWriter, r *http.Request, a
 		return err
 	}
 	ctx := r.Context()
-	_, err := recordOperatorRankChange(ctx, a.store, actor, r.Header.Get("Idempotency-Key"),
+	_, err := recordOperatorChange(ctx, a.store, actor, "rankings.delete", r.Header.Get("Idempotency-Key"),
 		operatorScoreboardDelete, id, input.Reason, struct{}{}, func(tx *sql.Tx) (struct{}, error) {
 			var deleted string
 			err := tx.QueryRowContext(ctx, `DELETE FROM scoreboards WHERE id = $1 RETURNING id`, id).Scan(&deleted)
@@ -189,7 +189,11 @@ func (a *API) changeOperatorScoreboardEntry(r *http.Request, actor Identity, act
 	change := operatorScoreboardEntryChange{
 		Character: character, WindowID: *version.WindowID, Revision: version.Revision, operatorScoreboardEntryScore: score,
 	}
-	_, err = recordOperatorRankChange(ctx, a.store, actor, r.Header.Get("Idempotency-Key"),
+	permission := "rankings.write"
+	if action == operatorScoreboardDeleteEntry {
+		permission = "rankings.delete"
+	}
+	_, err = recordOperatorChange(ctx, a.store, actor, permission, r.Header.Get("Idempotency-Key"),
 		action, id, version.Reason, change, func(tx *sql.Tx) (struct{}, error) {
 			board, err := lockScoreboard(ctx, tx, id)
 			if err != nil {

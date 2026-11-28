@@ -4,7 +4,8 @@ using System.Text.Json;
 namespace Astra.Network;
 
 public sealed record BackendGuildMember(string AccountId, string DisplayName, string Role);
-public sealed record BackendGuild(string Id, string Name, string OwnerId, bool Open, int Size, BackendGuildMember[]? Members);
+public sealed record BackendGuild(string Id, string Name, string OwnerId, bool Open, int Size,
+    string Description, string Language, string AvatarUrl, int MaxMembers, BackendGuildMember[]? Members);
 public sealed record BackendTournament(string Id, string Mode, string Name, DateTimeOffset StartsAt, DateTimeOffset EndsAt,
     long RewardGold, BackendItem RewardItem, string? Winner, DateTimeOffset? SettledAt, string? SeriesId,
     uint MaxEntrants, uint MaxAttempts, ulong EntrantCount);

@@ -21,6 +21,7 @@ var operatorRules = map[string]Role{
 	"rooms.listing": Operator, "rooms.admission": Operator, "rooms.inspect": Operator, "nodes.drain": Operator, "nodes.placement": Operator,
 	"metrics.read": Operator, "hosts.config": Operator, "audit.read": Operator, "chat.read": Moderator, "chat.delete": Moderator,
 	"chat.private": Operator, "chat.purge": Operator,
+	"guilds.read": Operator, "guilds.write": Operator, "guilds.delete": Admin, "guilds.export": Admin,
 	"seasons.read": Moderator, "seasons.write": Operator,
 	"tournaments.read": Operator, "tournaments.write": Operator,
 	"rankings.read": Operator, "rankings.write": Admin, "rankings.delete": Admin,
@@ -33,6 +34,22 @@ var operatorRules = map[string]Role{
 }
 
 var operatorRuleKeys = slices.Sorted(maps.Keys(operatorRules))
+
+func requireOperatorPermissions(ctx context.Context, tx *sql.Tx, actor Identity, keys ...string) error {
+	if actor.Scope != "operator" {
+		return ErrForbidden
+	}
+	access, err := readOperatorAccess(ctx, tx, actor)
+	if err != nil {
+		return err
+	}
+	for _, key := range keys {
+		if !slices.Contains(access.Permissions, key) {
+			return ErrForbidden
+		}
+	}
+	return nil
+}
 
 type operatorAccess struct {
 	Role        Role     `json:"role"`

@@ -17,7 +17,7 @@ Astra Wanderer 是一个开发中的 2D 开放世界多人角色扮演游戏。�
 | 实时联网 | [房间库](server/platform/netcode/) · [Protobuf](network/) · [C# SDK](client/network/) | [协议与时序](docs/network/PROTOCOL.md) · [房间插件](docs/server/ROOM_PLUGINS.md) · [房间检查](docs/server/ROOM_INSPECTION.md) · [SDK 房间测试](docs/server/ROOM_TESTING.md) · [开放世界九宫格与热点](docs/network/OPEN_WORLD_AOI.md) · [字段同步](docs/network/STATE_SCHEMA.md) · [预测、回溯与弱网验收](docs/network/QUALITY.md) · [录制与回放](docs/server/REPLAY.md) |
 | 游戏模拟 | [C++ 模拟](simulation/) · [Go 玩法](server/game/) | [模拟边界](docs/simulation/README.md) · [角色、属性与 Buff 协议](docs/simulation/PROTOCOL.md) · [NPC 行为树](docs/simulation/BEHAVIOR_TREE.md) |
 | 客户端与美术 | [Godot 工程](client/game/) | [客户端与操作](docs/client/README.md) · [美术资源](docs/client/ART.md) |
-| 运营工具 | [React 前端](admin/) | [运营台的启动与使用](docs/admin/README.md) · [权限模板](docs/server/OPERATOR_ACCESS.md) · [运营人员与邀请](docs/server/OPERATOR_STAFF.md) · [宿主生效配置](docs/server/HOST_CONFIGURATION.md) · [宿主资源](docs/server/HOST_RESOURCES.md) |
+| 运营工具 | [React 前端](admin/) | [运营台的启动与使用](docs/admin/README.md) · [权限模板](docs/server/OPERATOR_ACCESS.md) · [运营人员与邀请](docs/server/OPERATOR_STAFF.md) · [公会管理](docs/server/GUILDS.md) · [宿主生效配置](docs/server/HOST_CONFIGURATION.md) · [宿主资源](docs/server/HOST_RESOURCES.md) |
 
 项目的详细说明统一维护在 [docs/](docs/)。
 

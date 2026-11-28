@@ -12,12 +12,16 @@ import (
 const maxGuildMembers = 64
 
 type Guild struct {
-	ID      string        `json:"id"`
-	Name    string        `json:"name"`
-	Owner   string        `json:"owner_id"`
-	Open    bool          `json:"open"`
-	Size    int           `json:"size"`
-	Members []GuildMember `json:"members,omitempty"`
+	ID          string        `json:"id"`
+	Name        string        `json:"name"`
+	Owner       string        `json:"owner_id"`
+	Open        bool          `json:"open"`
+	Size        int           `json:"size"`
+	Description string        `json:"description"`
+	Language    string        `json:"language"`
+	AvatarURL   string        `json:"avatar_url"`
+	MaxMembers  int           `json:"max_members"`
+	Members     []GuildMember `json:"members,omitempty"`
 }
 
 type GuildMember struct {
@@ -44,11 +48,13 @@ func lockGuild(ctx context.Context, tx *sql.Tx, id string) (bool, error) {
 	return open, err
 }
 
-const guildView = `SELECT g.id, g.name, g.owner_id, g.open_join, (SELECT COUNT(*) FROM guild_members m WHERE m.guild_id = g.id) FROM guilds g`
+const guildView = `SELECT g.id, g.name, g.owner_id, g.open_join, (SELECT COUNT(*) FROM guild_members m WHERE m.guild_id = g.id),
+	g.description, g.language, g.avatar_url, g.max_members FROM guilds g`
 
 func scanGuild(row rowScanner) (Guild, error) {
 	var guild Guild
-	err := row.Scan(&guild.ID, &guild.Name, &guild.Owner, &guild.Open, &guild.Size)
+	err := row.Scan(&guild.ID, &guild.Name, &guild.Owner, &guild.Open, &guild.Size,
+		&guild.Description, &guild.Language, &guild.AvatarURL, &guild.MaxMembers)
 	if IsMissing(err) {
 		return Guild{}, ErrNotFound
 	}
@@ -142,17 +148,21 @@ func (s *Store) joinGuild(ctx context.Context, guild, account string) (Guild, er
 				return Guild{}, ErrForbidden
 			}
 		}
-		var size int
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM guild_members WHERE guild_id = $1`, guild).Scan(&size); err != nil {
+		var size, capacity int
+		if err := tx.QueryRowContext(ctx, `SELECT g.max_members, (SELECT COUNT(*) FROM guild_members gm WHERE gm.guild_id = g.id)
+			FROM guilds g WHERE g.id = $1`, guild).Scan(&capacity, &size); err != nil {
 			return Guild{}, err
 		}
-		if size >= maxGuildMembers {
+		if size >= capacity {
 			return Guild{}, ErrConflict
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO guild_members (guild_id, account_id, member_role) VALUES ($1, $2, 'member')`, guild, account); err != nil {
 			return Guild{}, DuplicateRecord(err)
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM guild_invites WHERE guild_id = $1 AND account_id = $2`, guild, account); err != nil {
+			return Guild{}, err
+		}
+		if err := markGuildMembershipChanged(ctx, tx, guild); err != nil {
 			return Guild{}, err
 		}
 		return scanGuild(tx.QueryRowContext(ctx, guildView+` WHERE g.id = $1`, guild))
@@ -237,9 +247,28 @@ func (s *Store) editGuildMember(ctx context.Context, guild, actor, member, role 
 		if err != nil {
 			return struct{}{}, err
 		}
-		return struct{}{}, markLive(ctx, tx, chatTopic(chatChannel{scope: "guild", key: guild}))
+		return struct{}{}, markGuildMembershipChanged(ctx, tx, guild)
 	})
 	return err
+}
+
+func markGuildMembershipChanged(ctx context.Context, tx *sql.Tx, guild string) error {
+	if _, err := tx.ExecContext(ctx, `UPDATE guilds SET revision = revision + 1 WHERE id = $1`, guild); err != nil {
+		return err
+	}
+	return markLive(ctx, tx, chatTopic(chatChannel{scope: "guild", key: guild}))
+}
+
+func deleteGuild(ctx context.Context, tx *sql.Tx, guild string) error {
+	var deleted string
+	err := tx.QueryRowContext(ctx, `DELETE FROM guilds WHERE id = $1 RETURNING id`, guild).Scan(&deleted)
+	if IsMissing(err) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	return markLive(ctx, tx, chatTopic(chatChannel{scope: "guild", key: guild}))
 }
 
 func (a *API) registerGuildRoutes() {
@@ -293,14 +322,19 @@ func (a *API) registerGuildRoutes() {
 		return emptyResponse(w, a.store.editGuildMember(r.Context(), r.PathValue("guild"), user.ID, r.PathValue("account"), ""))
 	})
 	a.Protect("DELETE /v1/guilds/{guild}", func(w http.ResponseWriter, r *http.Request, user Identity) error {
-		result, err := a.store.db.ExecContext(r.Context(), `DELETE FROM guilds WHERE id = $1 AND owner_id = $2`, r.PathValue("guild"), user.ID)
-		if err == nil {
-			var count int64
-			count, err = result.RowsAffected()
-			if err == nil && count == 0 {
-				err = ErrForbidden
+		ctx := r.Context()
+		guild := r.PathValue("guild")
+		_, err := InTx(ctx, a.store, func(tx *sql.Tx) (struct{}, error) {
+			var owner string
+			err := tx.QueryRowContext(ctx, `SELECT owner_id FROM guilds WHERE id = $1 FOR UPDATE`, guild).Scan(&owner)
+			if IsMissing(err) || err == nil && owner != user.ID {
+				return struct{}{}, ErrForbidden
 			}
-		}
+			if err != nil {
+				return struct{}{}, err
+			}
+			return struct{}{}, deleteGuild(ctx, tx, guild)
+		})
 		return emptyResponse(w, err)
 	})
 }

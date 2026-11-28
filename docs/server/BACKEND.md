@@ -345,7 +345,7 @@ go run ./cmd/astra serve -node arena-worker -cluster -http 127.0.0.1:7081 -udp 1
 
 ## 公会、赛事和配置发布
 
-`GET /v1/guilds` 返回公会目录，`GET /v1/guilds/current` 返回当前公会和成员。用 `POST /v1/guilds` 创建。会长或干部可通过 `POST /v1/guilds/{id}/invites` 邀请。开放公会和受邀账号通过 `POST /v1/guilds/{id}/join` 加入。会长可调整干部、移除成员或解散公会。成员可自行退出。`guild` 聊天范围及对应 SSE 订阅会验证当前成员身份。
+公会 API 提供玩家加入、邀请、聊天和成员管理，运营台可跨公会核对资料、管理成员与会长以及导出名单。[公会与运营协议](GUILDS.md)
 
 赛事由运营台为 `Mode.Ranked` 玩法创建，包含开始、结束和冠军奖品。`GET /v1/tournaments` 返回赛程，`POST /v1/tournaments/{id}/entries` 按角色报名，`GET /v1/tournaments/{id}/leaderboard` 查询胜场。已报名角色在赛期内的权威战斗结果自动计分。赛程结束五秒后开始尝试结算，相关战斗奖励仍在队列时继续等待。排序为胜场降序、角色 ID 升序，至少一胜的第一名获得奖励。
 

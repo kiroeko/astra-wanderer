@@ -513,6 +513,9 @@ def check_operator_routing(lobby: str, worker: str, username: str, password: str
     check_operator_chat(lobby, worker, headers["Authorization"].removeprefix("Bearer "),
                         request=request, expect_http=expect_http, create_player=create_player)
     players = check_guilds(lobby, worker)
+    from postgres_operator_guilds import check_operator_guilds
+    check_operator_guilds(lobby, worker, headers["Authorization"].removeprefix("Bearer "), players,
+                          request=request, expect_http=expect_http)
     check_operator_notes(lobby, worker, headers["Authorization"].removeprefix("Bearer "), players[0])
     check_party_management(lobby, worker, players)
     drain = Request(lobby + "/v1/admin/node/drain?node=check-arena", headers=headers, method="POST")

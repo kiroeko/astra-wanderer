@@ -109,7 +109,7 @@ func (s *Store) removeOperatorChat(ctx context.Context, actor Identity, requestK
 		permissions = append(permissions, "chat.private")
 	}
 	return InTx(ctx, s, func(tx *sql.Tx) (operatorChatRemovalReceipt, error) {
-		if err := requireOperatorChatPermissions(ctx, tx, actor, permissions...); err != nil {
+		if err := requireOperatorPermissions(ctx, tx, actor, permissions...); err != nil {
 			return empty, err
 		}
 		result, err := tx.ExecContext(ctx, `INSERT INTO operator_chat_removal_receipts (actor_id, request_key, payload_hash)

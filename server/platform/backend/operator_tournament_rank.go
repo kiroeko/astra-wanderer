@@ -176,6 +176,7 @@ func (s *Store) changeOperatorTournamentRank(ctx context.Context, actor Identity
 		return ErrInvalid
 	}
 	action := "disqualify_tournament_entry"
+	permission := "rankings.delete"
 	var newWins uint64
 	if wins != nil {
 		newWins, err = parseTournamentWinCount(*wins)
@@ -183,13 +184,14 @@ func (s *Store) changeOperatorTournamentRank(ctx context.Context, actor Identity
 			return err
 		}
 		action = "correct_tournament_rank"
+		permission = "rankings.write"
 	}
 	auditInput := struct {
 		Character string  `json:"character_id"`
 		Revision  string  `json:"revision"`
 		Wins      *string `json:"wins,omitempty"`
 	}{Character: character, Revision: input.Revision, Wins: wins}
-	_, err = recordOperatorRankChange(ctx, s, actor, requestKey, action, tournament, input.Reason, auditInput, func(tx *sql.Tx) (struct{}, error) {
+	_, err = recordOperatorChange(ctx, s, actor, permission, requestKey, action, tournament, input.Reason, auditInput, func(tx *sql.Tx) (struct{}, error) {
 		return struct{}{}, updateTournamentRank(ctx, tx, tournament, character, revision, newWins, wins == nil)
 	})
 	return err

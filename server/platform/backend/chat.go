@@ -76,7 +76,7 @@ func (s *Store) sendChat(ctx context.Context, user Identity, channel chatChannel
 		if err := lockAccounts(ctx, tx, ids...); err != nil {
 			return ChatMessage{}, err
 		}
-		if err := checkChatAccess(ctx, tx, user.ID, channel); err != nil {
+		if err := checkChatMutationAccess(ctx, tx, user.ID, channel); err != nil {
 			return ChatMessage{}, err
 		}
 		var previousID uint64
@@ -134,7 +134,7 @@ func (s *Store) changeOwnChat(ctx context.Context, account string, channel chatC
 		}
 	}
 	return InTx(ctx, s, func(tx *sql.Tx) (ChatMessage, error) {
-		if err := checkChatAccess(ctx, tx, account, channel); err != nil {
+		if err := checkChatMutationAccess(ctx, tx, account, channel); err != nil {
 			return ChatMessage{}, err
 		}
 		if id > math.MaxInt64 {
@@ -262,6 +262,20 @@ func checkChatAccess(ctx context.Context, db rowQuery, account string, channel c
 	}
 	friend, err := isFriend(ctx, db, pair)
 	if err == nil && !friend {
+		return ErrForbidden
+	}
+	return err
+}
+
+func checkChatMutationAccess(ctx context.Context, tx *sql.Tx, account string, channel chatChannel) error {
+	if channel.scope != "guild" {
+		return checkChatAccess(ctx, tx, account, channel)
+	}
+	// An in-flight chat write must finish before membership is removed.
+	var role string
+	err := tx.QueryRowContext(ctx, `SELECT member_role FROM guild_members WHERE guild_id = $1 AND account_id = $2 FOR SHARE`,
+		channel.key, account).Scan(&role)
+	if IsMissing(err) {
 		return ErrForbidden
 	}
 	return err

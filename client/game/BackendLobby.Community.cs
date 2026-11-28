@@ -448,6 +448,7 @@ public partial class BackendLobby
         "battle_reward" => "战斗奖励已到账",
         "asset_grant" => "补发资产已到账",
         "guild_invite" => "收到公会邀请",
+        "guild_joined" => "已加入公会",
         "tournament_reward" => "赛事奖励已到账",
         "trade_offer" => "收到交易报价",
         "announcement" => "收到公告",

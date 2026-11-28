@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 
 export function Badge({ tone = 'neutral', children }) {
   return <span className={`badge ${tone}`}>{children}</span>;
@@ -12,4 +12,54 @@ export function Table({ headers, rows, empty = '暂无记录' }) {
 
 export function Card({ title, action, children, className = '' }) {
   return <section className={`card ${className}`}><div className="card-heading"><h2>{title}</h2>{action}</div>{children}</section>;
+}
+
+export function queryPath(path, fields) {
+  const query = new URLSearchParams({ limit: '20' });
+  for (const [key, value] of Object.entries(fields)) {
+    if (value !== '' && value !== undefined) query.set(key, value);
+  }
+  return `${path}?${query}`;
+}
+
+export function usePage(api, path, refreshKey) {
+  const [result, setResult] = useState(null);
+  const [retry, setRetry] = useState(0);
+  useEffect(() => {
+    if (!path) return;
+    let active = true;
+    api(path).then((data) => {
+      if (active) setResult({ api, path, refreshKey, retry, data });
+    }).catch((error) => {
+      if (active) setResult({ api, path, refreshKey, retry, error: error.message });
+    });
+    return () => { active = false; };
+  }, [api, path, refreshKey, retry]);
+  const current = result?.api === api && result.path === path && result.refreshKey === refreshKey && result.retry === retry;
+  return { ...(current ? result : {}), loading: Boolean(path) && !current, refresh: () => setRetry((previous) => previous + 1) };
+}
+
+export function usePager() {
+  const [pages, setPages] = useState(['']);
+  return {
+    cursor: pages.at(-1),
+    previous: pages.length > 1 ? () => setPages((current) => current.slice(0, -1)) : null,
+    next: (cursor) => setPages((current) => [...current, cursor]),
+    reset: () => setPages(['']),
+  };
+}
+
+export function Pagination({ pager, next, label = '下一页', previousLabel = '上一页', onMove }) {
+  if (!pager.previous && !next) return null;
+  return <div className="button-row">
+    {pager.previous && <button className="secondary" onClick={() => { pager.previous(); onMove?.(); }}>{previousLabel}</button>}
+    {next && <button className="secondary" onClick={() => { pager.next(next); onMove?.(); }}>{label}</button>}
+  </div>;
+}
+
+export function PageStatus({ page }) {
+  if (page.loading) return <div className="details"><p role="status">加载中…</p></div>;
+  if (!page.error) return null;
+  return <div className="details"><p className="notice error" role="alert">{page.error}</p>
+    <button className="secondary" onClick={page.refresh}>重试</button></div>;
 }

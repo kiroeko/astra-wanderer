@@ -556,6 +556,13 @@ CREATE TABLE guilds (
     name VARCHAR(32) COLLATE astra_display_name NOT NULL UNIQUE,
     owner_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(owner_id) = char_length(owner_id)),
     open_join BOOLEAN NOT NULL,
+    description VARCHAR(512) NOT NULL DEFAULT '',
+    language VARCHAR(35) NOT NULL DEFAULT '',
+    avatar_url VARCHAR(2048) NOT NULL DEFAULT '',
+    metadata JSONB NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(metadata) = 'object'),
+    max_members SMALLINT NOT NULL DEFAULT 64 CHECK (max_members BETWEEN 1 AND 64),
+    revision BIGINT NOT NULL DEFAULT 1 CHECK (revision > 0),
+    created_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
     FOREIGN KEY (owner_id) REFERENCES accounts(id)
 );
 CREATE INDEX guilds_owner_id_fk_idx ON guilds (owner_id);
@@ -570,6 +577,9 @@ CREATE TABLE guild_members (
     FOREIGN KEY (account_id) REFERENCES accounts(id),
     CHECK (member_role IN ('owner', 'officer', 'member'))
 );
+CREATE UNIQUE INDEX guild_members_single_owner ON guild_members (guild_id) WHERE member_role = 'owner';
+ALTER TABLE guilds ADD CONSTRAINT guild_owner_membership FOREIGN KEY (id, owner_id)
+    REFERENCES guild_members(guild_id, account_id) DEFERRABLE INITIALLY DEFERRED;
 
 CREATE TABLE guild_invites (
     guild_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(guild_id) = char_length(guild_id)),
@@ -850,8 +860,8 @@ CREATE INDEX audit_action ON audit_log (action, id);
 CREATE INDEX audit_target ON audit_log (target, id);
 CREATE INDEX audit_time ON audit_log (created_at, id);
 
-CREATE TABLE operator_rank_receipts (
-    actor_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+CREATE TABLE operator_mutation_receipts (
+    actor_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES accounts(id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED,
     request_key VARCHAR(96) COLLATE "C" NOT NULL,
     payload_hash BYTEA NOT NULL CHECK (octet_length(payload_hash) = 32),
     response_data JSONB,

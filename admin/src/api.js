@@ -43,7 +43,7 @@ function configDefinitions(text) {
   }));
 }
 
-async function send(path, { token, method = 'GET', body, rawBody, requestKey } = {}) {
+async function send(path, { token, method = 'GET', body, rawBody, requestKey, responseType } = {}) {
   const headers = { Accept: 'application/json' };
   if (token) headers.Authorization = `Bearer ${token}`;
   if (body !== undefined || rawBody !== undefined) headers['Content-Type'] = 'application/json';
@@ -58,6 +58,7 @@ async function send(path, { token, method = 'GET', body, rawBody, requestKey } =
     throw new Error('无法连接运营服务，请检查 Go 服务和 API 地址。');
   }
   if (result.status === 204) return null;
+  if (result.ok && responseType === 'text') return result.text();
   if (result.ok && path === '/v1/admin/config-definitions') return configDefinitions(await result.text());
   const data = await result.json().catch(() => null);
   if (!result.ok || data === null) {
