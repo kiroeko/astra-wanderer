@@ -1,5 +1,7 @@
 #include <astra/sim/behavior_tree.hpp>
 
+#include "checkpoint.hpp"
+
 #include <algorithm>
 #include <stdexcept>
 #include <utility>
@@ -177,6 +179,77 @@ Runner::Runner(RunnerDescription description)
 
 bool Runner::active(NodeId node) const noexcept {
     return node < memory_.size() && memory_[node].active;
+}
+
+void Runner::write_checkpoint(checkpoint::Writer& writer) const {
+    writer.flag(last_tick_.has_value());
+    if (last_tick_) writer.number(*last_tick_);
+    writer.count(memory_.size());
+    for (NodeId id = 0; id < memory_.size(); ++id) {
+        const auto& memory = memory_[id];
+        writer.flag(memory.active);
+        writer.number(memory.started_at);
+        writer.count(memory.cursor);
+        writer.flag(memory.running_branch.has_value());
+        if (memory.running_branch) writer.count(*memory.running_branch);
+        writer.flag(memory.completed.has_value());
+        if (memory.completed) writer.number(static_cast<std::uint8_t>(*memory.completed));
+        writer.flag(condition_values_[id]);
+        const auto& branches = rankings_[id];
+        writer.count(branches.size());
+        for (const auto& branch : branches) {
+            writer.count(branch.node);
+            writer.integer(branch.score);
+        }
+    }
+    writer.count(blackboard_.values_.size());
+    for (const auto& value : blackboard_.values_) {
+        writer.flag(value.has_value());
+        if (value) writer.value(*value);
+    }
+}
+
+void Runner::read_checkpoint(checkpoint::Reader& reader, Tick now) {
+    using checkpoint::require;
+    last_tick_ = reader.flag() ? std::optional{reader.number<Tick>()} : std::nullopt;
+    require(last_tick_.value_or(0) == now && reader.count(memory_.size()) == memory_.size());
+    for (NodeId id = 0; id < memory_.size(); ++id) {
+        auto& memory = memory_[id];
+        const auto& node = tree_->nodes_[id];
+        memory.active = reader.flag();
+        memory.started_at = reader.number<Tick>();
+        require(memory.started_at <= now);
+        const auto cursor_limit = node.kind == NodeKind::repeat ? node.parameter : node.children.size();
+        memory.cursor = reader.count(cursor_limit);
+        const auto is_child = [&](NodeId candidate) { return std::ranges::find(node.children, candidate) != node.children.end(); };
+        if (reader.flag()) {
+            memory.running_branch = reader.count(memory_.size() - 1);
+            require(is_child(*memory.running_branch));
+        }
+        if (reader.flag()) {
+            const auto completed = reader.number<std::uint8_t>();
+            require(completed <= static_cast<std::uint8_t>(Status::failure));
+            memory.completed = static_cast<Status>(completed);
+        }
+        condition_values_[id] = reader.flag();
+        const bool ranked = node.kind == NodeKind::ranked_selector || node.kind == NodeKind::utility_selector;
+        const auto count = reader.count(ranked ? node.children.size() : 0);
+        auto& branches = rankings_[id];
+        for (std::uint32_t i = 0; i < count; ++i) {
+            const auto child = reader.count(memory_.size() - 1);
+            require(is_child(child) && std::ranges::find(branches, child, &RankedBranch::node) == branches.end());
+            branches.push_back({child, reader.integer()});
+        }
+        require(!ranked || memory.cursor <= branches.size());
+    }
+    require(reader.count(blackboard_.values_.size()) == blackboard_.values_.size());
+    for (std::size_t index = 0; index < blackboard_.values_.size(); ++index) {
+        if (reader.flag()) {
+            require(blackboard_.set_at(index, reader.value<Value>()));
+        } else {
+            blackboard_.values_[index].reset();
+        }
+    }
 }
 
 Status Runner::tick(Tick now, Tasks& tasks) {

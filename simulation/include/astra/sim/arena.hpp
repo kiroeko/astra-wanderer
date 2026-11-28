@@ -192,11 +192,16 @@ public:
     [[nodiscard]] std::optional<AttributeValue> attribute(Combatant target, std::string_view name) const;
     [[nodiscard]] const bt::Runner& npc_behavior() const noexcept;
 
+    // A private state image of a completed step. Restore requires the same arena configuration.
+    [[nodiscard]] std::vector<std::uint8_t> save_checkpoint() const;
+    void restore_checkpoint(std::span<const std::uint8_t> bytes);
+
     // The view remains valid until the next step or the arena's destruction.
     [[nodiscard]] std::span<const CombatEvent> events() const noexcept;
 
 private:
     struct State;
+    ArenaDescription description_;
     std::unique_ptr<State> state_;
     std::uint32_t rate_{ticks_per_second};
 };

@@ -67,6 +67,10 @@ ASTRA_SIM_API uint32_t astra_arena_attack_buff_type(void);
 ASTRA_SIM_API int32_t astra_arena_step_players(void* handle, const AstraPlayerCommand commands[2],
                                          AstraArenaFrame* frame);
 
+// A null destination returns the required length. Other calls return the bytes written or -1.
+ASTRA_SIM_API int32_t astra_combat_save(void* handle, uint8_t* data, uint32_t capacity);
+ASTRA_SIM_API int32_t astra_combat_restore(void* handle, const uint8_t* data, uint32_t length);
+
 enum { ASTRA_EXPEDITION_PLAYERS = 8, ASTRA_EXPEDITION_NPCS = 12 };
 typedef struct AstraExpeditionCommand {
     AstraPlayerCommand input;

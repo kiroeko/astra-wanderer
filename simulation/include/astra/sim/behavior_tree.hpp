@@ -8,6 +8,8 @@
 #include <optional>
 #include <vector>
 
+namespace astra::sim { class Arena; namespace checkpoint { class Writer; class Reader; } }
+
 namespace astra::sim::bt {
 
 enum class Status : std::uint8_t { success, failure, running };
@@ -165,6 +167,8 @@ private:
     void end_node(NodeId id, Tick now, Tasks& tasks, EndReason reason) noexcept;
     void record(TraceEvent event) noexcept;
     void clear_trace() noexcept;
+    void write_checkpoint(checkpoint::Writer& writer) const;
+    void read_checkpoint(checkpoint::Reader& reader, Tick now);
 
     std::shared_ptr<const Tree> tree_;
     Blackboard blackboard_;
@@ -175,6 +179,8 @@ private:
     std::size_t trace_capacity_;
     std::vector<TraceEvent> trace_;
     bool trace_truncated_{};
+
+    friend class astra::sim::Arena;
 };
 
 } // namespace astra::sim::bt

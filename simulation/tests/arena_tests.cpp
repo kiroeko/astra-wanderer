@@ -310,6 +310,50 @@ void authored_collision_clips_movement_and_recovers_blocked_spawn() {
     require(arena.snapshot().player.position == Position{99, 0}, "The authoritative room must use the shared collision rule.");
 }
 
+void checkpoint_resumes_buffs_and_windup() {
+    ArenaConfig config;
+    config.npc.spawn = {800, 0};
+    config.npc.move_units_per_tick = 20;
+    config.attack_buff_duration_ticks = 28;
+    Arena original(config);
+    original.set_player_present(Combatant::second_player, true);
+    original.step({.attack = true, .activate_attack_buff = true});
+    const auto checkpoint = original.save_checkpoint();
+    require(original.snapshot().player.attack_impact_tick.has_value() && original.snapshot().npc.attack_impact_tick.has_value(),
+            "The checkpoint must have both attack windups in flight.");
+    const auto custom = original.apply_buff(Combatant::player,
+        {.type = 19, .modifiers = {{"attack_damage", 2}}, .duration_ticks = 11, .exclusive_group = 3}, 7);
+
+    Arena restored(config);
+    const auto initial = restored.snapshot();
+    for (const auto size : {std::size_t{0}, checkpoint.size() - 1}) {
+        try {
+            restored.restore_checkpoint(std::span(checkpoint).first(size));
+            require(false, "A truncated checkpoint should fail.");
+        } catch (const std::invalid_argument&) {
+            require(restored.snapshot() == initial, "A failed restore should leave the old arena intact.");
+        }
+    }
+    restored.restore_checkpoint(original.save_checkpoint());
+    require(original.save_checkpoint() == restored.save_checkpoint(), "All private checkpoint data must round trip.");
+    bool applied_hit = false, expired = false;
+    for (int i = 0; i < 45; ++i) {
+        if (i == 10) {
+            require(original.remove_buff(Combatant::player, custom) == restored.remove_buff(Combatant::player, custom),
+                    "Restored buffs must retain their handles.");
+        }
+        const PlayerInput next{.move = {.z = i > 5 && i < 13}, .attack = i % 8 == 0};
+        original.step(next);
+        restored.step(next);
+        require(original.save_checkpoint() == restored.save_checkpoint(), "A restored arena must continue the same simulation.");
+        applied_hit = applied_hit || std::ranges::any_of(restored.events(), [](const CombatEvent& event) {
+            return event.kind == CombatEventKind::attack_hit && event.source == Combatant::player;
+        });
+        expired = expired || restored.buffs(Combatant::player).empty();
+    }
+    require(applied_hit && expired, "Continuation must resolve the pending attack and run through buff expiry.");
+}
+
 } // namespace
 
 int main() {
@@ -323,6 +367,7 @@ int main() {
     two_players_share_one_enemy();
     departing_player_cancels_targeted_windup();
     authored_collision_clips_movement_and_recovers_blocked_spawn();
+    checkpoint_resumes_buffs_and_windup();
     player_survives_fifteen_seconds_in_melee_range();
     std::cout << "Astra arena checks passed.\n";
 }

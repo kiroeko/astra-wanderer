@@ -126,6 +126,23 @@ func TestManagedClientUDP(t *testing.T) {
 	if err != nil || a != stopA || hitsA != 1 || appliedA != 3 {
 		t.Fatalf("room A replay tick=%d/%d, hits=%d, commands=%d, error=%v", a, stopA, hitsA, appliedA, err)
 	}
+	index, err := netcode.BuildReplayIndex(bytes.NewReader(recordA.Bytes()), int64(recordA.Len()),
+		netcode.ReplayRulesets{ArenaRuleset: lib.NewArena}, 7)
+	if err != nil {
+		t.Fatalf("index the live native replay: %v", err)
+	}
+	first := stopA / 2
+	verified := netcode.Tick(0)
+	err = index.ReadRange(first, stopA, func(tick netcode.Tick, _ netcode.Frame) error {
+		if tick != first+verified {
+			t.Fatalf("native replay seek skipped tick %d", first+verified)
+		}
+		verified++
+		return nil
+	})
+	if err != nil || verified != stopA-first+1 {
+		t.Fatalf("seek restored %d frames through tick %d: %v", verified, stopA, err)
+	}
 	b, err := netcode.Replay(bytes.NewReader(recordB.Bytes()), lib.NewArena, func(_ netcode.Tick, frame netcode.Frame) error {
 		for _, event := range frame.Events {
 			if event.Kind == 2 && event.Source < ArenaNPC {

@@ -12,6 +12,9 @@
 
 namespace astra::sim {
 
+class Arena;
+namespace checkpoint { class Writer; class Reader; }
+
 struct AttributeModifier {
     std::string attribute;
     std::optional<AttributeValue> flat{};
@@ -88,6 +91,8 @@ private:
     [[nodiscard]] std::size_t require_slot(std::string_view name) const;
     void validate_modifier(AttributeId id, const AttributeModifier& modifier) const;
     void recalculate() noexcept;
+    void write_checkpoint(checkpoint::Writer& writer) const;
+    void read_checkpoint(checkpoint::Reader& reader, Tick now);
 
     std::shared_ptr<const AttributeCatalog> catalog_;
     std::vector<AttributeState> attributes_;
@@ -96,6 +101,8 @@ private:
     BuffHandle next_handle_{1};
     std::optional<Tick> next_expiration_;
     std::vector<BuffInstance> buffs_;
+
+    friend class Arena;
 };
 
 } // namespace astra::sim

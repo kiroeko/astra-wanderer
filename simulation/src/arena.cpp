@@ -2,6 +2,7 @@
 #include <astra/sim/behavior_tree.hpp>
 
 #include "actor_store_state.hpp"
+#include "checkpoint.hpp"
 
 #include <algorithm>
 #include <array>
@@ -636,9 +637,100 @@ Arena::Arena(const ArenaConfig& config, std::uint32_t rate) : Arena(describe_are
     rate_ = rate;
 }
 
-Arena::Arena(ArenaDescription description) : state_(std::make_unique<State>(std::move(description))) {}
+Arena::Arena(ArenaDescription description)
+    : description_(std::move(description)), state_(std::make_unique<State>(description_)) {}
 
 Arena::~Arena() = default;
+
+std::vector<std::uint8_t> Arena::save_checkpoint() const {
+    checkpoint::Writer writer;
+    writer.number<std::uint32_t>(1);
+    writer.number(rate_);
+    writer.number(state_->tick);
+    writer.count(state_->players.size());
+    writer.count(state_->npcs.size());
+    for (const auto who : state_->combatants) {
+        const auto entity = state_->entity_for(who);
+        writer.flag(entity != entt::null);
+        if (entity == entt::null) continue;
+        const auto& [position, health, attack, buffs] = state_->registry.get<Position, Health, MeleeAttack, BuffSet>(entity);
+        writer.position(position);
+        writer.integer(health.current);
+        writer.number(attack.windup_ticks);
+        writer.number(attack.cooldown_ticks);
+        writer.number(attack.ready_tick);
+        writer.flag(attack.impact.has_value());
+        if (attack.impact) {
+            writer.number(attack.impact->tick);
+            writer.number(static_cast<std::uint8_t>(attack.impact->target));
+            writer.flag(attack.impact->confirmed_in_history);
+        }
+        buffs.write_checkpoint(writer);
+    }
+    for (const auto& runner : state_->npc_behaviors) {
+        runner->write_checkpoint(writer);
+    }
+    writer.count(state_->events.size());
+    for (const auto& event : state_->events) {
+        writer.number(static_cast<std::uint8_t>(event.kind));
+        writer.number(static_cast<std::uint8_t>(event.source));
+        writer.number(static_cast<std::uint8_t>(event.target));
+        writer.integer(event.damage);
+    }
+    return std::move(writer).finish();
+}
+
+void Arena::restore_checkpoint(std::span<const std::uint8_t> bytes) {
+    using checkpoint::require;
+    checkpoint::Reader reader(bytes);
+    require(reader.number<std::uint32_t>() == 1 && reader.number<std::uint32_t>() == rate_);
+    auto next = std::make_unique<State>(description_);
+    next->tick = reader.number<Tick>();
+    require(next->tick < std::numeric_limits<Tick>::max() - std::numeric_limits<std::uint32_t>::max());
+    require(reader.count(next->players.size()) == next->players.size() && reader.count(next->npcs.size()) == next->npcs.size());
+    const auto read_combatant = [&] {
+        const auto target = static_cast<Combatant>(reader.number<std::uint8_t>());
+        require(std::ranges::find(next->combatants, target) != next->combatants.end());
+        return target;
+    };
+    for (const auto who : next->combatants) {
+        const bool present = reader.flag();
+        if (std::ranges::find(next->players, who) != next->players.end()) {
+            next->set_player_present(who, present);
+        } else {
+            require(present);
+        }
+        if (!present) continue;
+        const auto entity = next->require_fighter(who);
+        auto [position, health, attack, buffs] = next->registry.get<Position, Health, MeleeAttack, BuffSet>(entity);
+        position = reader.position();
+        require(position == next->in_bounds(position) && !inside_blocker(position, next->blockers));
+        health.current = reader.integer();
+        attack.windup_ticks = reader.number<std::uint32_t>();
+        attack.cooldown_ticks = reader.number<std::uint32_t>();
+        attack.ready_tick = reader.number<Tick>();
+        if (reader.flag()) {
+            const auto impact = reader.number<Tick>();
+            require(impact > next->tick && impact <= attack.ready_tick &&
+                attack.ready_tick - impact == attack.cooldown_ticks && health.current > 0);
+            attack.impact = AttackImpact{impact, read_combatant(), reader.flag()};
+        }
+        buffs.read_checkpoint(reader, next->tick);
+        require(health.current >= 0 && health.current <= next->fighter_attribute(entity, &FighterAttributes::max_health));
+    }
+    next->actors.state_->tick = next->tick;
+    for (const auto& runner : next->npc_behaviors) {
+        runner->read_checkpoint(reader, next->tick);
+    }
+    const auto events = reader.count(next->combatants.size() * 3);
+    for (std::uint32_t i = 0; i < events; ++i) {
+        const auto kind = reader.number<std::uint8_t>();
+        require(kind <= static_cast<std::uint8_t>(CombatEventKind::defeated));
+        next->events.push_back({static_cast<CombatEventKind>(kind), next->tick, read_combatant(), read_combatant(), reader.integer()});
+    }
+    require(reader.remaining() == 0);
+    state_ = std::move(next);
+}
 
 void Arena::step(PlayerInput input) {
     const std::array<PlayerInput, arena_max_players> inputs{input};

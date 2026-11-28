@@ -25,6 +25,12 @@ static int32_t read_arena(void *fn, uintptr_t handle, AstraArenaFrame *frame) {
 static int32_t step_arena(void *fn, uintptr_t handle, const AstraPlayerCommand *commands, AstraArenaFrame *frame) {
 	return CALL(astra_arena_step_players, fn, (void *)handle, commands, frame);
 }
+static int32_t save_combat(void *fn, uintptr_t handle, uint8_t *data, uint32_t capacity) {
+	return CALL(astra_combat_save, fn, (void *)handle, data, capacity);
+}
+static int32_t restore_combat(void *fn, uintptr_t handle, const uint8_t *data, uint32_t length) {
+	return CALL(astra_combat_restore, fn, (void *)handle, data, length);
+}
 static uintptr_t create_expedition(void *fn, const AstraMapRect *bounds, const AstraMapPoint *camp, int32_t detection,
                                   const AstraMapRect *blockers, uint32_t blocker_count, const AstraMapPoint *guards,
                                   uint32_t guard_count, uint32_t rate) {
@@ -72,6 +78,14 @@ func (lib *Library) readArena(handle uintptr, frame *arenaFrame) int32 {
 func (lib *Library) stepArena(handle uintptr, commands *[ArenaPlayerCapacity]playerCommand, frame *arenaFrame) int32 {
 	return int32(C.step_arena(lib.arenaStep, C.uintptr_t(handle), (*C.AstraPlayerCommand)(unsafe.Pointer(commands)),
 		(*C.AstraArenaFrame)(unsafe.Pointer(frame))))
+}
+
+func (lib *Library) saveCombat(handle uintptr, data []byte) int32 {
+	return int32(C.save_combat(lib.combatSave, C.uintptr_t(handle), (*C.uint8_t)(unsafe.SliceData(data)), C.uint32_t(len(data))))
+}
+
+func (lib *Library) restoreCombat(handle uintptr, data []byte) int32 {
+	return int32(C.restore_combat(lib.combatRestore, C.uintptr_t(handle), (*C.uint8_t)(unsafe.SliceData(data)), C.uint32_t(len(data))))
 }
 
 func (lib *Library) createExpedition(layout *exploration.Layout, rate uint32) uintptr {

@@ -158,6 +158,30 @@ void astra_arena_destroy(void* handle) {
     delete static_cast<Arena*>(handle);
 }
 
+int32_t astra_combat_save(void* handle, uint8_t* data, uint32_t capacity) {
+    if (!handle) return -1;
+    try {
+        const auto bytes = static_cast<Arena*>(handle)->save_checkpoint();
+        if (data) {
+            if (capacity < bytes.size()) return -1;
+            std::ranges::copy(bytes, data);
+        }
+        return static_cast<int32_t>(bytes.size());
+    } catch (...) {
+        return -1;
+    }
+}
+
+int32_t astra_combat_restore(void* handle, const uint8_t* data, uint32_t length) {
+    if (!handle || !data) return -1;
+    try {
+        static_cast<Arena*>(handle)->restore_checkpoint({data, length});
+        return 0;
+    } catch (...) {
+        return -1;
+    }
+}
+
 int32_t astra_arena_set_player(void* handle, uint32_t seat, uint32_t present) {
     if (!handle || seat >= seats.size()) {
         return -1;

@@ -36,6 +36,18 @@ func (lib *Library) stepArena(handle uintptr, commands *[ArenaPlayerCapacity]pla
 	return int32(status)
 }
 
+func (lib *Library) saveCombat(handle uintptr, data []byte) int32 {
+	status, _, _ := lib.combatSave.Call(handle, uintptr(unsafe.Pointer(unsafe.SliceData(data))), uintptr(len(data)))
+	runtime.KeepAlive(data)
+	return int32(status)
+}
+
+func (lib *Library) restoreCombat(handle uintptr, data []byte) int32 {
+	status, _, _ := lib.combatRestore.Call(handle, uintptr(unsafe.Pointer(unsafe.SliceData(data))), uintptr(len(data)))
+	runtime.KeepAlive(data)
+	return int32(status)
+}
+
 func (lib *Library) createExpedition(layout *exploration.Layout, rate uint32) uintptr {
 	handle, _, _ := lib.expeditionCreateMap.Call(
 		uintptr(unsafe.Pointer(&layout.Bounds)), uintptr(unsafe.Pointer(&layout.Camp)), uintptr(layout.DetectionRange),

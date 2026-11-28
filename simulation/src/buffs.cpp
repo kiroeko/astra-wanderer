@@ -1,5 +1,7 @@
 #include <astra/sim/buffs.hpp>
 
+#include "checkpoint.hpp"
+
 #include <algorithm>
 #include <limits>
 #include <stdexcept>
@@ -47,6 +49,90 @@ bool higher_priority(const BuffInstance& first, const BuffInstance& second) noex
 }
 
 } // namespace
+
+void BuffSet::write_checkpoint(checkpoint::Writer& writer) const {
+    writer.count(attributes_.size());
+    for (const auto& attribute : attributes_) {
+        writer.string(catalog_->definition(attribute.id).name);
+        writer.value(attribute.base);
+    }
+    writer.number(next_handle_);
+    writer.count(buffs_.size());
+    for (const auto& buff : buffs_) {
+        writer.number(buff.handle);
+        writer.number(buff.source);
+        writer.number(buff.applied_at);
+        const auto& definition = buff.definition;
+        writer.number(definition.type);
+        writer.number(definition.duration_ticks.value_or(0));
+        writer.number(definition.max_stacks);
+        writer.number(definition.exclusive_group);
+        writer.integer(definition.priority);
+        writer.count(definition.modifiers.size());
+        for (const auto& modifier : definition.modifiers) {
+            writer.string(modifier.attribute);
+            writer.integer(modifier.basis_points);
+            writer.flag(modifier.flat.has_value());
+            if (modifier.flat) writer.value(*modifier.flat);
+            writer.flag(modifier.set.has_value());
+            if (modifier.set) writer.value(*modifier.set);
+        }
+    }
+}
+
+void BuffSet::read_checkpoint(checkpoint::Reader& reader, Tick now) {
+    using checkpoint::require;
+    require(reader.count(attributes_.size()) == attributes_.size());
+    for (auto& attribute : attributes_) {
+        require(reader.string() == catalog_->definition(attribute.id).name);
+        auto base = reader.value<AttributeValue>();
+        catalog_->validate_base(attribute.id, base);
+        attribute.base = std::move(base);
+    }
+    tick_ = now;
+    next_handle_ = reader.number<BuffHandle>();
+    const auto count = reader.count(reader.remaining() / 48);
+    buffs_.clear();
+    buffs_.reserve(count);
+    std::vector<BuffHandle> handles;
+    handles.reserve(count);
+    for (std::uint32_t i = 0; i < count; ++i) {
+        BuffInstance buff;
+        buff.handle = reader.number<BuffHandle>();
+        buff.source = reader.number<BuffSource>();
+        buff.applied_at = reader.number<Tick>();
+        require(buff.handle != 0 && (next_handle_ == 0 || buff.handle < next_handle_) && buff.applied_at <= now);
+        handles.push_back(buff.handle);
+        auto& definition = buff.definition;
+        definition.type = reader.number<BuffType>();
+        const auto duration = reader.number<std::uint32_t>();
+        if (duration != 0) {
+            require(duration <= std::numeric_limits<Tick>::max() - buff.applied_at);
+            definition.duration_ticks = duration;
+            buff.expires_at = buff.applied_at + duration;
+            require(*buff.expires_at > now);
+        }
+        definition.max_stacks = reader.number<std::uint32_t>();
+        require(definition.max_stacks != 0);
+        definition.exclusive_group = reader.number<std::uint32_t>();
+        definition.priority = reader.integer();
+        const auto modifiers = reader.count(reader.remaining() / 10);
+        for (std::uint32_t j = 0; j < modifiers; ++j) {
+            AttributeModifier modifier{.attribute = reader.string()};
+            modifier.basis_points = reader.integer();
+            if (reader.flag()) modifier.flat = reader.value<AttributeValue>();
+            if (reader.flag()) modifier.set = reader.value<AttributeValue>();
+            const auto slot = require_slot(modifier.attribute);
+            validate_modifier(attributes_[slot].id, modifier);
+            buff.slots_.push_back(slot);
+            definition.modifiers.push_back(std::move(modifier));
+        }
+        buffs_.push_back(std::move(buff));
+    }
+    std::ranges::sort(handles);
+    require(std::ranges::adjacent_find(handles) == handles.end());
+    recalculate();
+}
 
 BuffSet::BuffSet(std::shared_ptr<const AttributeCatalog> catalog, std::span<const NamedAttributeValue> initial)
     : catalog_(std::move(catalog)) {
