@@ -50,6 +50,15 @@ defer func() {
 
 `QueueCapacity` 取 1 至 4096，零值采用 128。存在消费端时，它限定等待交付的事件数，另外可有一条处于处理中的事件。存在玩家前置或后置钩子时，同一参数还限定同时进入玩家钩子的请求数。每个回调的 `CallbackTimeout` 默认 2 秒，上限 1 分钟，玩家钩子还受 HTTP 请求截止时间约束。`Stats()` 提供进程累计的接收数、过载拒绝数及后置或消费者错误数。多个宿主各自维护队列与计数。
 
+## 认证实时会话的生命周期
+
+同一个 `PlatformEventHandler` 可读取 `PlatformEvent.Realtime`。宿主在实际接受实时连接后投递 `realtime.session_started`，在断开、撤权、租约失效或正常关闭后投递 `realtime.session_ended`。事件的 `Source` 为 `EventFromRuntime`。玩家上报同名事件时没有 `Realtime` 字段。回调收到独立副本，账号、会话和角色标识来自宿主，事件不含令牌或恢复凭据。
+
+- SSE 按已成功发送初始帧的物理连接计数。一条连接内订阅多个主题只产生同一个连接 ID 的一对事件。游戏会话 ID 和账号 ID 随事件提供。通用实时流换宿主恢复时，新连接有新 ID，并报告原有 `PresenceID` 和 `Resumed`。
+- GNS 按实际发出 Welcome 的逻辑席位计数。邀请和预留不产生接入事件。网络断开后的保席期继续使用同一个 ID，恢复时投递 `realtime.session_resumed`，主动离开、保席到期、关房或权威丢失才终止。事件含房间、模式、Actor、角色标识和单席序号。
+
+这是进程内观察接口。队列满和宿主强停可能丢事件，已有席位持久分析仍走自己的日志。正常停机时可以先关闭连接和房间，再取消事件分派器的上下文。 [SSE 双宿主回归](../../server/platform/backend/realtime_lifecycle_postgres_test.go) · [GNS 回归](../../server/platform/backend/analytics_gns_windows_test.go)
+
 ## PostgreSQL 持久分析
 
 可信 Go 代码可以调用 `Store.RegisterAnalyticsKinds` 登记业务名称，再用 `TrackAnalytics` 写入每次发生的事件。`kind` 和 `key` 一起标识某次发生，重试应沿用原键。相同内容返回原序号，修改内容返回冲突。属性为最多 4 KiB、深度不超过 16 的 JSON 对象。`ReadAnalytics` 可按种类、玩法和房间筛选并续页，结果含十进制序号和 PostgreSQL 记录时间。事件保留三十天，由宿主维护任务分批清理。这套接口面向受信服务器代码，玩家 `POST /v1/events` 仍投递到进程内分派器。[持久实现](../../server/platform/backend/analytics.go)

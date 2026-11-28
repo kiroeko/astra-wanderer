@@ -21,7 +21,7 @@
 | `RegisterPurchaseNotificationApple`、`RegisterIAPPurchaseNotification`、`RegisterPurchaseNotificationGoogle` | 按需 | 按商店接入。验收购买事件带原始交易引用，重复通知只交付一次权益，后到的旧状态有明确处理。 |
 | `RegisterSubscriptionNotificationApple`、`RegisterIAPSubscriptionNotification`、`RegisterSubscriptionNotificationGoogle` | 按需 | 订阅生命周期独立于一次性购买。验收续期、过期、退款/撤销以及重复回调产生一致的最终权益。 |
 | `RegisterEvent` | 基线部分，已补 | Go 宿主可注册多个进程内消费者。队列、回调预算、繁忙响应与失败计数经慢回调和异常用例验证。[自定义平台事件](../PLATFORM_EVENTS.md) |
-| `RegisterEventSessionStart`、`RegisterEventSessionEnd` | 部分 | [账号会话][auth] 和实时席位各有生命周期。验收能分别观察登录/撤销及实时接入/断线，刷新令牌时事件语义明确。 |
+| `RegisterEventSessionStart`、`RegisterEventSessionEnd` | 已有 | 可信 Go 事件处理器观察实际通过认证的 SSE 连接及 GNS 逻辑席位。双宿主验证合并订阅、恢复和撤权，真实 GNS 验证原席接管、主动离开、到期和权威失效。账号登录和刷新另由会话操作钩子观察。 [实时生命周期](../PLATFORM_EVENTS.md#认证实时会话的生命周期) · [上游接入边界](https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/session_ws.go#L188) |
 | `RegisterStorageIndex` | 部分 | [存储索引][index] 可声明单字段索引。验收多索引注册、查询稳定排序、写入与回填一致性。 |
 | `RegisterStorageIndexFilter` | 已有 | Go 或启动 JSON 可注册按对象值判断索引资格的声明式规则。PostgreSQL 跨宿主执行相同规则，并验证回填、进入退出和事务回滚。依赖外部数据或时间的动态回调需要另外定义重投影触发条件。[索引协议](../BACKEND.md#按对象条件进入存档索引) · [回归](../../../server/platform/backend/storage_index_filters_postgres_test.go) |
 | `RegisterFleetManager`、`RegisterFleetManagerByName` | 缺失 | 节点目录选择已有宿主。验收注册两个供应器，按名称选取，创建回调去重，失败能撤销临时预留。 |
@@ -171,7 +171,7 @@
 | `StorageList`、`StorageRead` | 已有 | 支持集合分页、按对象权限读取、批量及服务端系统所有者访问。[存档协议](../DATA.md) |
 | `StorageWrite`、`StorageDelete` | 已有 | 批次原子写删、按修订条件执行和同事务更新索引。跨拥有者导入另见运营入口。[批量回归](../../../server/platform/backend/storage_batch_postgres_test.go) |
 | `StorageWriteRetry` | 已有 | 受信 Go 可以重算有版本冲突的读写批次。验证只读依赖、预算和业务拒绝。[重试回归](../../../server/platform/backend/storage_retry_postgres_test.go) |
-| `StorageIndexList` | 部分 | [索引][index] 支持单字段等值或范围。补多条件表达式、结果排序、稳定分页和 ACL。 |
+| `StorageIndexList` | 已有 | 已声明字段支持必选和备选条件、最多两级排序、稳定键集分页和权限限制。真实 PostgreSQL、Chromium 与 C# SDK 验证并列和缺值、精确数字、游标和集合撤权。 [索引][index] · [组合查询回归](../../../server/platform/backend/storage_query_postgres_test.go) · [上游查询与排序](https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/storage_index.go#L254) |
 | `MultiUpdate` | 已有 | 账号显示名、存档对象写删与索引、具名钱包及流水可一起提交。真实 PostgreSQL 验证最后一项失败回滚及并发重试。受信 Go 调用方负责目标授权。[行为回归](../../../server/platform/backend/multi_update_postgres_test.go) |
 | `LeaderboardCreate`、`LeaderboardDelete` | 部分 | [胜场榜][leaderboard] 有赛季配置。补独立建榜与删榜、周期和评分方向声明，历史留存与删除权限各自验收。 |
 | `LeaderboardList`、`LeaderboardsGetId` | 部分 | 有当前项目的模式/赛季入口。补目录分页与按指定榜单 ID 批查。 |

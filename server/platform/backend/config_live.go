@@ -126,6 +126,9 @@ func (a *API) streamConfigs(w http.ResponseWriter, r *http.Request) error {
 	if !writeConfigUpdates(w, writer, initial) {
 		return nil
 	}
+	finishRealtime := a.beginRealtimeHTTP(user, RealtimeSessionEvent{Transport: RealtimeConfigSSE})
+	reason := RealtimeDisconnected
+	defer func() { finishRealtime(reason) }()
 	keepalive := time.NewTicker(12 * time.Second)
 	defer keepalive.Stop()
 	for {
@@ -134,6 +137,7 @@ func (a *API) streamConfigs(w http.ResponseWriter, r *http.Request) error {
 		case <-r.Context().Done():
 			return nil
 		case <-a.live.done:
+			reason = RealtimeHostShutdown
 			return nil
 		case <-client.wake:
 			mask = client.updates.Swap(0)
@@ -142,11 +146,13 @@ func (a *API) streamConfigs(w http.ResponseWriter, r *http.Request) error {
 			}
 		case <-keepalive.C:
 		}
-		if !a.validateLive(r, user, false) {
+		if err := a.validateLive(r, user, false); err != nil {
+			reason = realtimeFailureReason(err)
 			return nil
 		}
 		if mask == 0 {
 			if !writeLive(w, writer, nil) {
+				reason = RealtimeTransportError
 				return nil
 			}
 			continue
@@ -155,6 +161,7 @@ func (a *API) streamConfigs(w http.ResponseWriter, r *http.Request) error {
 		updates, err := a.configUpdates(active, user.ID, keys, mask, last, false)
 		cancel()
 		if err != nil || !writeConfigUpdates(w, writer, updates) {
+			reason = realtimeFailureReason(err)
 			return nil
 		}
 	}

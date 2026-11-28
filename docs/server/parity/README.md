@@ -18,15 +18,15 @@
 
 ## 当前进度估计
 
-此前登记的 120 组均已通过各自验收。复查固定版本源码后另登记九组扩展差距。本表当前为 123 / 129。同一行为跨 Go、HTTP、GNS 和 SDK 暴露时只计一组。预发布 v1 的具体入口按仓库协议验证。独立发行渠道、商业服务和已有行为的重复实现从采用决策中另行说明。[逐项明细](NAKAMA_RUNTIME.md) · [运营与配套](COLYSEUS.md)
+此前登记的 120 组均已通过各自验收。复查固定版本源码后另登记九组扩展差距。本表当前为 126 / 129。同一行为跨 Go、HTTP、GNS 和 SDK 暴露时只计一组。预发布 v1 的具体入口按仓库协议验证。独立发行渠道、商业服务和已有行为的重复实现从采用决策中另行说明。[逐项明细](NAKAMA_RUNTIME.md) · [运营与配套](COLYSEUS.md)
 
 | 能力分组 | 通过 / 适用估计 | 尚待验收的主要范围 |
 | --- | ---: | --- |
 | 宿主、部署与租约 | 13 / 13 | 当前登记的能力组均已验收。实际部署分别核对公网地址、安全凭据和入口配置。[Colyseus 基础设施](COLYSEUS_INFRASTRUCTURE.md) |
-| 实时网络与房间扩展 | 17 / 19 | 已认证实时连接的通用生命周期、权威房间名单推送。[Nakama Go 扩展](NAKAMA_RUNTIME.md) |
+| 实时网络与房间扩展 | 18 / 19 | 权威房间名单推送。[Nakama Go 扩展](NAKAMA_RUNTIME.md) |
 | 大厅、匹配和队伍 | 14 / 14 | 当前登记的适用能力组均已验收。[匹配和大厅细项](COLYSEUS.md#匹配远程调用大厅和队列) |
-| 账号与社区 | 16 / 18 | 可信服务批量通知及在线投递策略、聊天频道的临时消息与有序负载。[Nakama 玩家能力](NAKAMA_PLAYER.md) |
-| 持久化与经济 | 13 / 14 | 存档索引多条件组合和字段排序。扩展索引的外部依赖和再投影另见明细。[Nakama Go 扩展](NAKAMA_RUNTIME.md) |
+| 账号与社区 | 17 / 18 | 聊天频道的临时消息与有序载荷。[Nakama 玩家能力](NAKAMA_PLAYER.md) |
+| 持久化与经济 | 14 / 14 | 当前登记的适用能力组均已验收。扩展索引的外部依赖和再投影另见明细。[Nakama Go 扩展](NAKAMA_RUNTIME.md) |
 | 排名、赛事与配置 | 13 / 13 | 当前登记的适用能力组均已验收。[Nakama 玩家能力](NAKAMA_PLAYER.md) |
 | 运营工作流 | 26 / 26 | 当前登记的能力组通过专项联测。完整运营和运行时覆盖继续按明细核对。[Nakama 运营能力](NAKAMA_CONSOLE.md) · [Colyseus 运营能力](COLYSEUS.md#配置状态同步平台服务和客户端配套) |
 | 基础设施与工具 | 11 / 12 | 已有 REST 操作的统一钩子接入。[Nakama Go 扩展](NAKAMA_RUNTIME.md) · [Colyseus 基础设施](COLYSEUS_INFRASTRUCTURE.md) |
@@ -38,11 +38,8 @@
 | 能力 | 通过条件 |
 | --- | --- |
 | 已有 REST 操作接入类型化钩子 | 扩展已有登记器，核对账号、社交、存档、排名等当前入口的输入改写、撤回、成功后观察、超时和已提交结果。认证接入另需保持会话签发边界。 |
-| 认证实时连接的生命周期 | 允许业务登记会话在实际实时服务上的开始和结束。以实际连接或指定的逻辑接管边界验收首次接入、恢复、主动关闭、失效与多订阅去重。 |
 | 权威房间名单推送 | 从实际连接状态提供独立于聊天订阅和 AOI 的授权名单及入退变化。验证双宿主路由、断线保席、原席恢复、关房失权及有意隐藏的成员。 |
-| 批量业务通知与在线投递 | 可信业务可在同一请求送多条持久通知，支持限量、接收者隔离和重复提交。声明临时投递时只到活跃订阅，后续离线补读省略临时消息。 |
 | 聊天临时消息及有序载荷 | 在已授权频道配置短期投递，验证载荷、顺序、屏蔽与成员撤权。保留持久聊天编辑和恢复接口的现有行为。 |
-| 存档索引组合查询及字段排序 | 通过已经声明的字段做有界组合条件与字段排序，验证稳定键集游标、相同值、缺失字段、玩家及按集合运营授权。 |
 
 ## 从明细转成通用层任务
 
@@ -104,6 +101,9 @@
 | 可插拔匹配比较与房间计划 | 对照 Colyseus CL-M18 的 `compare` 和 `onGroupReady`。真实双宿主验证候选限制、持久化房间计划接手、计划前取消及回调异常时其他玩法继续运行。[玩法扩展](../MATCHMAKING.md) · [PostgreSQL 回归](../../../server/platform/backend/match_policy_postgres_test.go) |
 | 有界批次匹配策略 | 对照 Nakama `RegisterMatchmakerProcessor`。同一玩法一次选择多组，以真实 PostgreSQL 验证候选上限、整队约束、超时、跨宿主游标和确认，以及最后一张票到期时回滚全部认领。[整批选择](../MATCHMAKING.md#一轮选择多组) · [回归](../../../server/platform/backend/match_group_postgres_test.go) |
 | GNS 动作钩子 | 按已登记的动作种类校验或改写输入，提交后观察权威回执。测试覆盖超时、原席重连、原始载荷和最终命令的回放校验，并通过真实 UDP 交付验证。 [测试](../../../server/platform/netcode/room_action_hooks_test.go) · [真实 GNS](../../../server/game/native/action_hooks_udp_windows_test.go) |
+| 认证实时会话生命周期 | 对照 Nakama 的实时会话开始和结束回调。真实双宿主 SSE 验证多个订阅共用一条连接事件、原 presence 恢复、撤权和宿主关闭。真实 GNS 验证首次、原席恢复、主动离开、到期和失去权威。 [Go 接口及验收](../PLATFORM_EVENTS.md#认证实时会话的生命周期) |
+| 批量业务通知和在线投递 | 可信 Go 可原子写入多账号持久通知、定向在线通知和显式广播。真实 PostgreSQL、Redis 与 C# 验证回滚、跨宿主幂等、活跃连接隔离及断线不补发。 [调用规则](../BACKEND.md#批量业务通知与在线投递) |
+| 存档索引组合查询和字段排序 | 在已声明索引上使用必选及备选条件、两级排序、并列和缺值分页。真实 PostgreSQL、Chromium、C# SDK 验证超安全整数精度、ACL、跨宿主游标及集合撤权。 [查询协议](../BACKEND.md#按对象条件进入存档索引) · [回归](../../../server/platform/backend/storage_query_postgres_test.go) |
 | 候选索引与逐票放宽 | 对照 Nakama 的候选索引和 Colyseus CL-M20 的等待规则。按地区、标签和字段缩小候选，再双向核验约束。每轮有工作上限，搜索可取消并从后续票据继续。真实双宿主验证独立等待阶段、硬约束、跨宿主确认和席位分配。启动校验和运营台可查自定义阶段。[等待阶段](../MATCHMAKING.md#等待阶段) · [PostgreSQL 回归](../../../server/platform/backend/match_wait_postgres_test.go) |
 | 大队列公平性与排队监控 | 对照 Nakama 候选检索、`GetMatchmakerStats` 和 Colyseus CL-M19/20 队列推进。双调度宿主验证超过旧窗口的同模式配对、进程接手续跑，以及实际分房阻塞期间另一模式入队、成组和取消。玩家可读匿名摘要，运营台有各节点延迟分位数。[负载回归](../../../server/platform/backend/match_load_postgres_test.go) · [权限和指标回归](../../../server/platform/backend/match_queue_stats_postgres_test.go) |
 | 游客登录与原账号转正 | 对照 Nakama `AuthenticateDevice`、`LinkEmail` 和 Colyseus CL-I07 的匿名转正。真实 PostgreSQL 验证跨宿主并发创号、已占用邮箱、重试、原会话与房间预留，以及角色、存档和资产归属。C# SDK 在两个 Windows 宿主上验证关闭 SMTP 时照常转正。[玩家接口](../ACCOUNTS.md#游客登录和转正) · [PostgreSQL 回归](../../../server/platform/backend/guest_auth_postgres_test.go) |

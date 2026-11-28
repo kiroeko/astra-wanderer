@@ -42,10 +42,15 @@ type PlatformEvent struct {
 	Source               EventSource
 	AccountID, SessionID string
 	ReceivedAt           time.Time
+	Realtime             *RealtimeSessionEvent
 }
 
 func (e PlatformEvent) clone() PlatformEvent {
 	e.Properties = maps.Clone(e.Properties)
+	if e.Realtime != nil {
+		realtime := *e.Realtime
+		e.Realtime = &realtime
+	}
 	return e
 }
 

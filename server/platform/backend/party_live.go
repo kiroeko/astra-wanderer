@@ -115,6 +115,9 @@ func (a *API) streamParty(w http.ResponseWriter, r *http.Request) error {
 	if !writePartyState(w, writer, "party_snapshot", current.view.party) {
 		return nil
 	}
+	finishRealtime := a.beginRealtimeHTTP(user, RealtimeSessionEvent{Transport: RealtimePartySSE})
+	reason := RealtimeDisconnected
+	defer func() { finishRealtime(reason) }()
 	keepalive := time.NewTicker(12 * time.Second)
 	defer keepalive.Stop()
 	for {
@@ -124,6 +127,7 @@ func (a *API) streamParty(w http.ResponseWriter, r *http.Request) error {
 			case <-r.Context().Done():
 				return nil
 			case <-a.live.done:
+				reason = RealtimeHostShutdown
 				return nil
 			case <-client.wake:
 				client.updates.Swap(0)
@@ -131,13 +135,15 @@ func (a *API) streamParty(w http.ResponseWriter, r *http.Request) error {
 				ping = true
 			}
 		}
-		if !a.validateLive(r, user, false) {
+		if err := a.validateLive(r, user, false); err != nil {
+			reason = realtimeFailureReason(err)
 			return nil
 		}
 		query, done := context.WithTimeout(r.Context(), 3*time.Second)
 		next, err := a.store.readPartyStream(query, user, current.view, current.cursor)
 		done()
 		if err != nil || !writePartyUpdates(w, writer, current, next, ping) {
+			reason = realtimeFailureReason(err)
 			return nil
 		}
 		current = next

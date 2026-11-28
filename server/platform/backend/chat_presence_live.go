@@ -247,37 +247,42 @@ func (a *API) streamChatPresence(w http.ResponseWriter, r *http.Request) error {
 	if !writeLiveJSON(w, writer, "snapshot", initial) {
 		return nil
 	}
-	return a.runChatPresenceStream(w, writer, r, user.SessionID, owner, client, current)
+	finishRealtime := a.beginRealtimeHTTP(user, RealtimeSessionEvent{ID: owner, Transport: RealtimeChatSSE,
+		ChannelScope: key.scope, Channel: key.channel, PresenceID: self.member.ID})
+	reason := RealtimeTransportError
+	defer func() { finishRealtime(reason) }()
+	reason = a.runChatPresenceStream(w, writer, r, user.SessionID, owner, client, current)
+	return nil
 }
 
 func (a *API) runChatPresenceStream(w http.ResponseWriter, writer *http.ResponseController, r *http.Request,
-	session, owner string, client *liveClient, current *chatPresenceRoster) error {
+	session, owner string, client *liveClient, current *chatPresenceRoster) RealtimeEndReason {
 	renew := time.NewTicker(chatPresenceRenew)
 	defer renew.Stop()
 	estimatedExpiry := time.Now().Add(chatPresenceLease)
 	for {
 		select {
 		case <-r.Context().Done():
-			return nil
+			return RealtimeDisconnected
 		case <-a.live.done:
-			return nil
+			return RealtimeHostShutdown
 		case <-renew.C:
 			ctx, cancel := context.WithTimeout(r.Context(), time.Second)
 			err := a.store.renewChatPresence(ctx, client.chatKey, session, owner)
 			cancel()
 			if errors.Is(err, ErrUnauthorized) {
 				writeLiveJSON(w, writer, "revoked", []byte("{}"))
-				return nil
+				return RealtimeAuthorizationLost
 			}
 			if err != nil {
 				if time.Now().Before(estimatedExpiry) {
 					continue
 				}
-				return nil
+				return RealtimeLeaseExpired
 			}
 			estimatedExpiry = time.Now().Add(chatPresenceLease)
 			if !writeLive(w, writer, nil) {
-				return nil
+				return RealtimeTransportError
 			}
 		case <-client.wake:
 			next := client.chatGroup.roster.Load()
@@ -286,7 +291,7 @@ func (a *API) runChatPresenceStream(w http.ResponseWriter, writer *http.Response
 			}
 			if next.sessions[session].owner != owner {
 				writeLiveJSON(w, writer, "revoked", []byte("{}"))
-				return nil
+				return RealtimeAuthorizationLost
 			}
 			delta := diffChatPresence(current.members, next.members)
 			current = next
@@ -295,7 +300,7 @@ func (a *API) runChatPresenceStream(w http.ResponseWriter, writer *http.Response
 			}
 			payload, err := json.Marshal(delta)
 			if err != nil || !writeLiveJSON(w, writer, "members", payload) {
-				return nil
+				return RealtimeTransportError
 			}
 		}
 	}

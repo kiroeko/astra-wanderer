@@ -92,6 +92,9 @@ func (a *API) streamPresence(w http.ResponseWriter, r *http.Request) error {
 	if !writeLiveJSON(w, writer, "presence_snapshot", payload) {
 		return nil
 	}
+	finishRealtime := a.beginRealtimeHTTP(user, RealtimeSessionEvent{Transport: RealtimePresenceSSE})
+	reason := RealtimeDisconnected
+	defer func() { finishRealtime(reason) }()
 	client.presenceView.Store(&presenceBaseline{Accounts: current})
 	keepalive := time.NewTicker(12 * time.Second)
 	defer keepalive.Stop()
@@ -101,6 +104,7 @@ func (a *API) streamPresence(w http.ResponseWriter, r *http.Request) error {
 		case <-r.Context().Done():
 			return nil
 		case <-a.live.done:
+			reason = RealtimeHostShutdown
 			return nil
 		case <-client.wake:
 		case <-keepalive.C:
@@ -108,24 +112,28 @@ func (a *API) streamPresence(w http.ResponseWriter, r *http.Request) error {
 		}
 		// The poller's read only wakes streams. Revalidate the bearer token
 		// and query the current visible set before sending any account data.
-		if !a.validateLive(r, user, false) {
+		if err := a.validateLive(r, user, false); err != nil {
+			reason = realtimeFailureReason(err)
 			return nil
 		}
 		query, done := context.WithTimeout(r.Context(), 3*time.Second)
 		next, err := a.store.FollowedPresence(query, user)
 		done()
 		if err != nil {
+			reason = realtimeFailureReason(err)
 			return nil
 		}
 		delta := diffPresence(current, next)
 		if len(delta.Upsert) == 0 && len(delta.Remove) == 0 {
 			if ping && !writeLive(w, writer, nil) {
+				reason = RealtimeTransportError
 				return nil
 			}
 			continue
 		}
 		payload, err := json.Marshal(delta)
 		if err != nil || !writeLiveJSON(w, writer, "presence_delta", payload) {
+			reason = RealtimeTransportError
 			return nil
 		}
 		current = next

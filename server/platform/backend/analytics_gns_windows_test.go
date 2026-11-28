@@ -4,7 +4,6 @@ package backend
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -74,12 +73,39 @@ func TestPostgresSeatAnalyticsGNS(t *testing.T) {
 	online.Store(true)
 	roomConfig := netcode.DefaultRoomConfig()
 	roomConfig.ResumeTicks = 90
-	room, err := network.AddRoom(rand.Text(), netcode.RoomOptions{
+	lifecycle := make(chan PlatformEvent, 8)
+	dispatchCtx, stopDispatch := context.WithCancel(context.Background())
+	events, err := NewPlatformEvents(dispatchCtx, PlatformEventOptions{Handlers: []PlatformEventHandler{
+		func(_ context.Context, event PlatformEvent) error { lifecycle <- event; return nil },
+	}})
+	if err != nil {
+		stopDispatch()
+		t.Fatal(err)
+	}
+	defer func() {
+		stopDispatch()
+		events.Wait()
+	}()
+	rooms, err := NewRooms(network, Node{ID: "native-seat-fixture", API: "http://127.0.0.1:8080",
+		UDP: fmt.Sprintf("127.0.0.1:%d", endpoint.Port())}, []Mode{{Key: "fixture", Options: netcode.RoomOptions{
 		Config: roomConfig, NewWorld: func([]byte) (netcode.World, error) { return analyticsGNSWorld{}, nil },
 		ObserveSeats: analytics.Observer("fixture"), Active: online.Load,
-	})
+	}}})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if _, err := NewAPI(store, rooms, APIOptions{Events: events,
+		Templates: []CharacterTemplate{{Key: "fixture", Name: "Fixture", Initial: json.RawMessage(`{}`)}}}); err != nil {
+		t.Fatal(err)
+	}
+	owner := roomTestSession(t, ctx, store, Player, "game")
+	view, err := rooms.Create(ctx, owner.ID, CreateRoom{Name: "Lifecycle fixture", Mode: "fixture"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	room, exists := network.Room(view.ID)
+	if !exists {
+		t.Fatal("local authority did not create a room")
 	}
 	go func() { _ = network.Run(ctx) }()
 	reserve := func(principal string) []byte {
@@ -149,13 +175,14 @@ func TestPostgresSeatAnalyticsGNS(t *testing.T) {
 		var events []row
 		analyticsEventually(t, ctx, func() bool {
 			page, err := reader.ReadAnalytics(ctx, AnalyticsQuery{Room: room.Name()})
-			if err != nil || len(page.Events) > expected {
+			if err != nil {
 				t.Fatalf("seat analytics returned unexpected records: %+v, err %v, want %d", page, err, expected)
 			}
-			if len(page.Events) != expected {
-				return false
-			}
+			events = events[:0]
 			for _, event := range page.Events {
+				if event.Kind == roomCreatedAnalytics {
+					continue
+				}
 				item := row{kind: event.Kind}
 				if err := json.Unmarshal(event.Properties, &item); err != nil || event.Account != "" || item.Epoch != strconv.FormatUint(room.Epoch(), 10) {
 					t.Fatalf("invalid GNS analytics metadata: %+v %v", event, err)
@@ -163,7 +190,10 @@ func TestPostgresSeatAnalyticsGNS(t *testing.T) {
 				events = append(events, item)
 			}
 			slices.Reverse(events)
-			return true
+			if len(events) > expected {
+				t.Fatalf("more seat events than expected: %+v", events)
+			}
+			return len(events) == expected
 		})
 		return events
 	}
@@ -213,5 +243,39 @@ func TestPostgresSeatAnalyticsGNS(t *testing.T) {
 	analyticsEventually(t, ctx, func() bool { return analytics.Stats().Journaled == 7 })
 	if stats := analytics.Stats(); stats.Dropped != 0 || stats.JournalRejected != 0 || stats.Journaled != 7 {
 		t.Fatalf("unexpected observation losses: %+v", stats)
+	}
+	var primaryID string
+	for i, want := range []struct {
+		stage     RealtimeStage
+		sequence  uint64
+		principal string
+		reason    netcode.SeatLeaveReason
+	}{
+		{RealtimeStarted, 1, "primary-character", ""},
+		{RealtimeResumed, 2, "primary-character", ""},
+		{RealtimeEnded, 3, "primary-character", netcode.SeatExplicitLeave},
+		{RealtimeStarted, 1, "timeout-character", ""},
+		{RealtimeEnded, 2, "timeout-character", netcode.SeatResumeExpired},
+		{RealtimeStarted, 1, "authority-character", ""},
+		{RealtimeEnded, 2, "authority-character", netcode.SeatAuthorityLost},
+	} {
+		event := waitRealtimeLifecycle(t, ctx, lifecycle)
+		rt := event.Realtime
+		if rt.Transport != RealtimeRoomGNS || rt.Node != "native-seat-fixture" || rt.Mode != "fixture" ||
+			rt.Room != view.ID || rt.Epoch != room.Epoch() || rt.Stage != want.stage || rt.Sequence != want.sequence ||
+			rt.Principal != want.principal || rt.EndReason != RealtimeEndReason(want.reason) {
+			t.Fatalf("GNS lifecycle event %d: %+v", i, rt)
+		}
+		if i == 0 {
+			primaryID = rt.ID
+		}
+		if i < 3 && (rt.ID != primaryID || rt.Resumed != (i == 1)) {
+			t.Fatalf("recovery changed the logical session: %+v", rt)
+		}
+	}
+	select {
+	case extra := <-lifecycle:
+		t.Fatalf("unexpected lifecycle event: %+v", extra.Realtime)
+	default:
 	}
 }

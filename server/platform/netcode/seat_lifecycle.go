@@ -26,6 +26,7 @@ type SeatLifecycleEvent struct {
 	Room       string
 	Epoch      uint64
 	Actor      ActorID
+	Principal  string // Authenticated actor identifier, not written to automatic seat analytics.
 	Sequence   uint64
 	Link       uint64
 	Tick       Tick
@@ -45,7 +46,7 @@ func (r *Room) observeSeat(s *seat, tick Tick, kind SeatLifecycleKind, reason Se
 		}
 	}()
 	r.observeSeats(SeatLifecycleEvent{
-		Room: r.name, Epoch: r.epoch, Actor: s.id, Sequence: s.lifecycleSequence,
+		Room: r.name, Epoch: r.epoch, Actor: s.id, Principal: s.principal, Sequence: s.lifecycleSequence,
 		Link: s.linkVersion, Tick: tick, Kind: kind, Reason: reason, ObservedAt: time.Now().UTC(),
 	})
 }

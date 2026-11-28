@@ -210,6 +210,9 @@ func (a *API) streamRoomLobby(w http.ResponseWriter, r *http.Request) error {
 	if !writeLiveJSON(w, writer, "rooms_snapshot", frame.snapshot) {
 		return nil
 	}
+	finishRealtime := a.beginRealtimeHTTP(user, RealtimeSessionEvent{Transport: RealtimeDirectorySSE})
+	reason := RealtimeDisconnected
+	defer func() { finishRealtime(reason) }()
 	last := frame.revision
 	keepalive := time.NewTicker(12 * time.Second)
 	defer keepalive.Stop()
@@ -219,6 +222,7 @@ func (a *API) streamRoomLobby(w http.ResponseWriter, r *http.Request) error {
 		case <-r.Context().Done():
 			return nil
 		case <-a.live.done:
+			reason = RealtimeHostShutdown
 			return nil
 		case <-client.wake:
 		case <-keepalive.C:
@@ -228,11 +232,13 @@ func (a *API) streamRoomLobby(w http.ResponseWriter, r *http.Request) error {
 		if frame.revision == last && !ping {
 			continue
 		}
-		if !a.validateLive(r, user, false) {
+		if err := a.validateLive(r, user, false); err != nil {
+			reason = realtimeFailureReason(err)
 			return nil
 		}
 		if frame.revision == last {
 			if !writeLive(w, writer, nil) {
+				reason = RealtimeTransportError
 				return nil
 			}
 		} else {
@@ -240,6 +246,7 @@ func (a *API) streamRoomLobby(w http.ResponseWriter, r *http.Request) error {
 			// missed a patch, the complete view replaces its stale state.
 			event, data := frame.eventSince(last)
 			if !writeLiveJSON(w, writer, event, data) {
+				reason = RealtimeTransportError
 				return nil
 			}
 		}

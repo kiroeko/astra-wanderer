@@ -356,6 +356,9 @@ func (a *API) streamLive(w http.ResponseWriter, r *http.Request) error {
 	if !writeLive(w, writer, []string{"ready"}) {
 		return nil
 	}
+	finishRealtime := a.beginRealtimeHTTP(user, RealtimeSessionEvent{Transport: RealtimeLobbySSE, ChannelScope: scope, Channel: target})
+	reason := RealtimeDisconnected
+	defer func() { finishRealtime(reason) }()
 	keepalive := time.NewTicker(12 * time.Second)
 	defer keepalive.Stop()
 	for {
@@ -365,6 +368,7 @@ func (a *API) streamLive(w http.ResponseWriter, r *http.Request) error {
 		case <-r.Context().Done():
 			return nil
 		case <-a.live.done:
+			reason = RealtimeHostShutdown
 			return nil
 		case <-client.wake:
 			updates = client.updates.Swap(0)
@@ -374,7 +378,8 @@ func (a *API) streamLive(w http.ResponseWriter, r *http.Request) error {
 		case <-keepalive.C:
 			renew = true
 		}
-		if !a.validateLive(r, user, scope != "") {
+		if err := a.validateLive(r, user, scope != ""); err != nil {
+			reason = realtimeFailureReason(err)
 			return nil
 		}
 		if renew && onlineID != "" {
@@ -382,6 +387,10 @@ func (a *API) streamLive(w http.ResponseWriter, r *http.Request) error {
 			err := a.store.renewOnlineNotifications(ctx, onlineID)
 			cancel()
 			if err != nil {
+				reason = RealtimeLeaseExpired
+				if errors.Is(err, ErrUnauthorized) {
+					reason = RealtimeAuthorizationLost
+				}
 				return nil
 			}
 		}
@@ -398,9 +407,11 @@ func (a *API) streamLive(w http.ResponseWriter, r *http.Request) error {
 			}
 		}
 		if (len(events) != 0 || !onlineChanged) && !writeLive(w, writer, events) {
+			reason = RealtimeTransportError
 			return nil
 		}
 		if onlineChanged && !a.writeOnlineNotificationEvents(r.Context(), w, writer, onlineID) {
+			reason = RealtimeTransportError
 			return nil
 		}
 	}
@@ -427,18 +438,21 @@ func (a *API) authorizeLiveChat(r *http.Request, user Identity) (chatChannel, er
 	return channel, checkChatAccess(r.Context(), a.store.db, user.ID, channel)
 }
 
-func (a *API) validateLive(r *http.Request, previous Identity, hasChat bool) bool {
+func (a *API) validateLive(r *http.Request, previous Identity, hasChat bool) error {
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 	defer cancel()
 	check := r.WithContext(ctx)
 	user, err := a.authenticate(check, "game")
-	if err != nil || user.ID != previous.ID || user.SessionID != previous.SessionID {
-		return false
+	if err != nil {
+		return err
+	}
+	if user.ID != previous.ID || user.SessionID != previous.SessionID {
+		return ErrUnauthorized
 	}
 	if hasChat {
 		_, err = a.authorizeLiveChat(check, user)
 	}
-	return err == nil
+	return err
 }
 
 func writeLive(w http.ResponseWriter, writer *http.ResponseController, events []string) bool {

@@ -211,6 +211,7 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 		return nil, err
 	}
 	rooms.store = store
+	rooms.events = options.Events
 	api.registerAccountRoutes()
 	api.registerGuestRoutes()
 	api.registerEmailVerificationRoutes()

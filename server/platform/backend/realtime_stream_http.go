@@ -118,9 +118,15 @@ func (a *API) streamRealtime(w http.ResponseWriter, r *http.Request) error {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Accel-Buffering", "no")
 	writer := http.NewResponseController(w)
-	if streamEvent(w, writer, "snapshot", realtimeStreamSnapshot{view.RealtimeStream, view.self, view.members, session.after, session.resumed}) &&
-		writeRealtimeMessages(w, writer, &session, view) {
-		a.runRealtimeStream(w, writer, r.Context(), listener, session, realtimeStreamRoster{view.self, view.members})
+	if !streamEvent(w, writer, "snapshot", realtimeStreamSnapshot{view.RealtimeStream, view.self, view.members, session.after, session.resumed}) {
+		return nil
+	}
+	finishRealtime := a.beginRealtimeHTTP(user, RealtimeSessionEvent{ID: session.lease.connection, Transport: RealtimeStreamSSE,
+		Stream: stream, PresenceID: session.presence, Resumed: session.resumed})
+	reason := RealtimeTransportError
+	defer func() { finishRealtime(reason) }()
+	if writeRealtimeMessages(w, writer, &session, view) {
+		reason = a.runRealtimeStream(w, writer, r.Context(), listener, session, realtimeStreamRoster{view.self, view.members})
 	}
 	return nil
 }
@@ -166,7 +172,7 @@ func appendRealtimeFrame(frame *bytes.Buffer, event string, value any) bool {
 }
 
 func (a *API) runRealtimeStream(w http.ResponseWriter, writer *http.ResponseController, ctx context.Context,
-	listener *liveClient, session streamSession, current realtimeStreamRoster) {
+	listener *liveClient, session streamSession, current realtimeStreamRoster) RealtimeEndReason {
 	clock := time.NewTicker(streamRenew)
 	defer clock.Stop()
 	deadline := time.Now().Add(streamLease)
@@ -175,9 +181,9 @@ func (a *API) runRealtimeStream(w http.ResponseWriter, writer *http.ResponseCont
 		select {
 		case <-ctx.Done():
 			// A dropped transport may resume this game session until its lease expires.
-			return
+			return RealtimeDisconnected
 		case <-a.live.done:
-			return
+			return RealtimeHostShutdown
 		case <-clock.C:
 			renew = true
 		case <-listener.wake:
@@ -190,10 +196,10 @@ func (a *API) runRealtimeStream(w http.ResponseWriter, writer *http.ResponseCont
 				cancel()
 				if errors.Is(err, ErrUnauthorized) {
 					streamEvent(w, writer, "revoked", struct{}{})
-					return
+					return RealtimeAuthorizationLost
 				}
 				if time.Now().After(deadline) {
-					return
+					return RealtimeLeaseExpired
 				}
 				continue
 			}
@@ -203,17 +209,17 @@ func (a *API) runRealtimeStream(w http.ResponseWriter, writer *http.ResponseCont
 		cancel()
 		if errors.Is(err, ErrUnauthorized) {
 			streamEvent(w, writer, "revoked", struct{}{})
-			return
+			return RealtimeAuthorizationLost
 		}
 		if err != nil {
 			continue
 		}
 		if (current.Self != next.self || !slices.Equal(current.Members, next.members)) &&
 			!streamEvent(w, writer, "members", realtimeStreamRoster{next.self, next.members}) {
-			return
+			return RealtimeTransportError
 		}
 		if !writeRealtimeMessages(w, writer, &session, next) || renew && !writeLive(w, writer, nil) {
-			return
+			return RealtimeTransportError
 		}
 		current = realtimeStreamRoster{next.self, next.members}
 	}

@@ -126,6 +126,7 @@ type Rooms struct {
 	node        Node
 	modes       map[string]Mode
 	store       *Store
+	events      *PlatformEvents
 	directory   *roomDirectory
 	chatWatches roomChatWatches
 
@@ -307,6 +308,9 @@ func (r *Rooms) createRoom(ctx context.Context, owner string, request CreateRoom
 		return RoomView{}, netcode.ErrRoomBusy
 	}
 	options := mode.Options
+	if r.events != nil && r.events.queue != nil {
+		options.ObserveSeats = r.events.observeRoomSeats(r.node.ID, mode.Key, options.ObserveSeats)
+	}
 	var saved WorldSnapshot
 	if mode.Persistent {
 		if r.store == nil {
