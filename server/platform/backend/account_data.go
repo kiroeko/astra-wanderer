@@ -53,7 +53,7 @@ func (a *API) accountDataAuthorization(r *http.Request, user Identity, input acc
 		digest, valid := tokenHash(input.GuestKey)
 		matches = valid && subtle.ConstantTimeCompare(digest[:], auth.record) == 1
 	} else if validPassword(input.Password) {
-		matches, err = a.store.passwordMatches(r.Context(), input.Password, auth.record)
+		matches, err = a.store.passwords.Matches(r.Context(), input.Password, auth.record)
 	}
 	if err != nil {
 		return accountDataAuthorization{}, err

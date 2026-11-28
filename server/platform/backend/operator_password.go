@@ -2,14 +2,13 @@ package backend
 
 import (
 	"context"
-	"crypto/rand"
-	"crypto/sha256"
 	"crypto/subtle"
 	"database/sql"
-	"encoding/base64"
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/credentials"
 )
 
 const (
@@ -53,7 +52,7 @@ func withOperatorPassword[T any](ctx context.Context, s *Store, identifier, pass
 	if err != nil {
 		return zero, err
 	}
-	matches, err := s.passwordMatches(ctx, password, expected)
+	matches, err := s.passwords.Matches(ctx, password, expected)
 	if err != nil {
 		return zero, err
 	}
@@ -125,9 +124,7 @@ func (s *Store) issueOperatorPasswordReset(ctx context.Context, actor Identity, 
 	if !ValidKey(target, 64) {
 		return operatorPasswordReset{}, ErrInvalid
 	}
-	var raw [32]byte
-	rand.Read(raw[:])
-	hash := sha256.Sum256(raw[:])
+	code, hash := credentials.NewToken()
 	return InTx(ctx, s, func(tx *sql.Tx) (operatorPasswordReset, error) {
 		if actor.Scope != "operator" || actor.Role != Admin {
 			return operatorPasswordReset{}, ErrForbidden
@@ -158,7 +155,7 @@ func (s *Store) issueOperatorPasswordReset(ctx context.Context, actor Identity, 
 		}
 		_, err := tx.ExecContext(ctx, `INSERT INTO audit_log (actor_id, action, target, outcome, details, completed_at)
 			VALUES ($1, 'issue_operator_password_reset', $2, 'success', '{}'::jsonb, statement_timestamp())`, actor.ID, target)
-		return operatorPasswordReset{Code: base64.RawURLEncoding.EncodeToString(raw[:]), Expires: expires}, err
+		return operatorPasswordReset{Code: code, Expires: expires}, err
 	})
 }
 
@@ -179,7 +176,7 @@ func (s *Store) redeemOperatorPasswordReset(ctx context.Context, code, password 
 	if err != nil {
 		return err
 	}
-	record, err := s.passwordRecord(ctx, password)
+	record, err := s.passwords.Record(ctx, password)
 	if err != nil {
 		return err
 	}

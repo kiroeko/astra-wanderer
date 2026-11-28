@@ -84,6 +84,7 @@ Go 依赖由玩法指向平台服务和核心，由平台服务指向核心。�
 | `services/competition/scoring` | 78 行（cloc） | Go 标准库 | 通用分数榜和赛事共用主分、次分的排序规则、更新和整数边界。 |
 | `services/competition/schedule` | 48 行（cloc） | Go 标准库、gronx | 通用分数榜和周期赛事共用 UTC 时间桶、Cron 校验与时间边界计算。 |
 | `services/economy/assets` | 158 行（cloc） | `core/keys` | 钱包读写、变化规则、投影修复与资产流水写入。调用方提供保留的主币种，获得角色锁后传入同一个事务。运营授权、库存写入与跨领域结算由上层协调。 |
+| `services/identity/credentials` | 73 行（cloc） | `x/crypto/argon2` | 密码记录、并发派生预算、访问令牌与一次性口令。账号状态、会话事务和运营权限由上层持有。 |
 
 发布在授权事务中调用公告包，只有第一次写入才同时登记审计。投递在同一事务追加玩家通知、提交实时唤醒修订并保存游标。后台任务在调用方保持自己的超时与轮询节奏。双宿主 PostgreSQL 与 Redis 验证了定向和全服投递、续页、幂等、软删除与实时唤醒。[公告与通知](BACKEND.md#运营公告与玩家通知) · [公告包](../../server/platform/services/liveops/announcements) · [双宿主检查](../../server/scripts/postgres_announcement_checks.py)
 

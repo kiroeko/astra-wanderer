@@ -77,7 +77,7 @@ func TestPostgresOperatorReissueWhileInvitationIsClaimed(t *testing.T) {
 	if _, err := store.inviteOperator(ctx, actor, input); err != nil {
 		t.Fatal(err)
 	}
-	credential, err := store.passwordRecord(ctx, rand.Text())
+	credential, err := store.passwords.Record(ctx, rand.Text())
 	if err != nil {
 		t.Fatal(err)
 	}

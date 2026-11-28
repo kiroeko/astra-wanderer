@@ -3,12 +3,12 @@ package backend
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/base64"
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/credentials"
 )
 
 const operatorInvitationLifetime = 24 * time.Hour
@@ -44,9 +44,7 @@ func (s *Store) inviteOperator(ctx context.Context, actor Identity, input operat
 		return operatorInvitationGrant{}, ErrInvalid
 	}
 	invite := operatorInvitation{operatorInvitationInput: input, ID: rand.Text()}
-	var token [32]byte
-	rand.Read(token[:])
-	hash := sha256.Sum256(token[:])
+	code, hash := credentials.NewToken()
 	return InTx(ctx, s, func(tx *sql.Tx) (operatorInvitationGrant, error) {
 		if err := ensureInvitationRecipientAvailable(ctx, tx, username, email); err != nil {
 			return operatorInvitationGrant{}, err
@@ -79,7 +77,7 @@ func (s *Store) inviteOperator(ctx context.Context, actor Identity, input operat
 		if err := ensureInvitationRecipientAvailable(ctx, tx, username, email); err != nil {
 			return operatorInvitationGrant{}, err
 		}
-		grant := operatorInvitationGrant{Invitation: invite, Code: base64.RawURLEncoding.EncodeToString(token[:])}
+		grant := operatorInvitationGrant{Invitation: invite, Code: code}
 		return grant, writeCompletedAudit(ctx, tx, actor.ID, "invite_operator", invite.ID, invite)
 	})
 }
@@ -124,7 +122,7 @@ func (s *Store) redeemOperatorInvitation(ctx context.Context, code, password str
 	if err != nil {
 		return err
 	}
-	passwordRecord, err := s.passwordRecord(ctx, password)
+	passwordRecord, err := s.passwords.Record(ctx, password)
 	if err != nil {
 		return err
 	}

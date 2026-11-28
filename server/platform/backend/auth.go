@@ -3,24 +3,18 @@ package backend
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
-	"crypto/subtle"
 	"database/sql"
-	"encoding/base64"
 	"net/mail"
 	"strings"
 	"time"
 	"unicode/utf8"
 
-	"golang.org/x/crypto/argon2"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/credentials"
 )
 
 const (
 	accessLifetime  = 30 * time.Minute
 	refreshLifetime = 30 * 24 * time.Hour
-	passwordFormat  = 1
-	passwordSalt    = 16
-	passwordDigest  = 32
 )
 
 type Role string
@@ -90,28 +84,7 @@ func validName(name string) bool {
 		!strings.ContainsAny(name, "\x00\r\n\t")
 }
 
-func validPassword(password string) bool { return len(password) >= 12 && len(password) <= 256 }
-
-func (s *Store) derivePassword(ctx context.Context, password string, salt []byte) ([]byte, error) {
-	select {
-	case s.passwordSlots <- struct{}{}:
-		defer func() { <-s.passwordSlots }()
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
-	return argon2.IDKey([]byte(password), salt, 2, 19*1024, 1, passwordDigest), nil
-}
-
-func (s *Store) passwordRecord(ctx context.Context, password string) ([]byte, error) {
-	record := make([]byte, 1+passwordSalt, 1+passwordSalt+passwordDigest)
-	record[0] = passwordFormat
-	rand.Read(record[1:])
-	digest, err := s.derivePassword(ctx, password, record[1:])
-	if err != nil {
-		return nil, err
-	}
-	return append(record, digest...), nil
-}
+func validPassword(password string) bool { return credentials.ValidPassword(password) }
 
 // CreateAccount creates an email-based account. The public registration route
 // always supplies Player for the role.
@@ -126,7 +99,7 @@ func (s *Store) CreateAccount(ctx context.Context, email, displayName, password 
 	default:
 		return Account{}, ErrInvalid
 	}
-	record, err := s.passwordRecord(ctx, password)
+	record, err := s.passwords.Record(ctx, password)
 	if err != nil {
 		return Account{}, err
 	}
@@ -182,7 +155,7 @@ func (s *Store) verifyPassword(ctx context.Context, email, password string) (Acc
 	if err != nil {
 		return Account{}, nil, err
 	}
-	matches, err := s.passwordMatches(ctx, password, record)
+	matches, err := s.passwords.Matches(ctx, password, record)
 	if err != nil {
 		return Account{}, nil, err
 	}
@@ -205,23 +178,12 @@ func (s *Store) readPasswordCredential(ctx context.Context, identifier string, b
 		&account.ID, &account.Email, &account.Username, &account.DisplayName, &account.Role, &record, &allowed)
 	if IsMissing(err) {
 		// Unknown credentials cost the same password derivation as known ones.
-		record = make([]byte, 1+passwordSalt+passwordDigest)
+		record = make([]byte, credentials.RecordSize)
 		err = nil
 	} else if err != nil {
 		return Account{}, nil, false, err
 	}
 	return account, record, allowed, err
-}
-
-func (s *Store) passwordMatches(ctx context.Context, password string, record []byte) (bool, error) {
-	if len(record) != 1+passwordSalt+passwordDigest {
-		return false, nil
-	}
-	digest, err := s.derivePassword(ctx, password, record[1:1+passwordSalt])
-	if err != nil {
-		return false, err
-	}
-	return subtle.ConstantTimeCompare(digest, record[1+passwordSalt:]) == 1 && record[0] == passwordFormat, nil
 }
 
 func (s *Store) Authenticate(ctx context.Context, accessToken string) (Identity, error) {
@@ -332,23 +294,11 @@ func issueSession(ctx context.Context, tx *sql.Tx, identity Identity, platform s
 }
 
 func newSession(identity Identity) (Session, [32]byte, [32]byte) {
-	var access, refresh [32]byte
-	rand.Read(access[:])
-	rand.Read(refresh[:])
+	access, accessHash := credentials.NewToken()
+	refresh, refreshHash := credentials.NewToken()
 	return Session{
-		Identity: identity, AccessToken: base64.RawURLEncoding.EncodeToString(access[:]),
-		RefreshToken: base64.RawURLEncoding.EncodeToString(refresh[:]),
-	}, sha256.Sum256(access[:]), sha256.Sum256(refresh[:])
+		Identity: identity, AccessToken: access, RefreshToken: refresh,
+	}, accessHash, refreshHash
 }
 
-func tokenHash(token string) ([32]byte, bool) {
-	var bytes [32]byte
-	if len(token) != base64.RawURLEncoding.EncodedLen(len(bytes)) {
-		return bytes, false
-	}
-	length, err := base64.RawURLEncoding.Strict().Decode(bytes[:], []byte(token))
-	if err != nil || length != len(bytes) {
-		return bytes, false
-	}
-	return sha256.Sum256(bytes[:]), true
-}
+func tokenHash(token string) ([32]byte, bool) { return credentials.TokenHash(token) }

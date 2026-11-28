@@ -70,7 +70,7 @@ func (s *Store) upgradeGuest(ctx context.Context, user Identity, key, email, pas
 			if account.Email != email {
 				return Account{}, ErrConflict
 			}
-			matches, err := s.passwordMatches(ctx, password, passwordHash)
+			matches, err := s.passwords.Matches(ctx, password, passwordHash)
 			if err != nil {
 				return Account{}, err
 			}
@@ -79,7 +79,7 @@ func (s *Store) upgradeGuest(ctx context.Context, user Identity, key, email, pas
 			}
 			return account, nil
 		}
-		record, err := s.passwordRecord(ctx, password)
+		record, err := s.passwords.Record(ctx, password)
 		if err != nil {
 			return Account{}, err
 		}

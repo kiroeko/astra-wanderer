@@ -8,6 +8,8 @@ import (
 	"maps"
 	"net/http"
 	"strings"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/credentials"
 )
 
 var errPlatformUnavailable = errors.New("platform verification unavailable")
@@ -115,7 +117,7 @@ func unlinkPlatformInTx(ctx context.Context, tx *sql.Tx, account, provider, expe
 	var alternate bool
 	if err := tx.QueryRowContext(ctx, `SELECT guest OR (email <> '' AND octet_length(password_hash) = $3)
 		OR EXISTS (SELECT 1 FROM platform_identities p WHERE p.account_id = accounts.id AND p.provider_key <> $2)
-		FROM accounts WHERE id = $1`, account, provider, 1+passwordSalt+passwordDigest).Scan(&alternate); err != nil {
+		FROM accounts WHERE id = $1`, account, provider, credentials.RecordSize).Scan(&alternate); err != nil {
 		return 0, err
 	}
 	if !alternate {

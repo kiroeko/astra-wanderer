@@ -2,14 +2,13 @@ package backend
 
 import (
 	"context"
-	"crypto/rand"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/base64"
 	"errors"
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/credentials"
 )
 
 var (
@@ -35,12 +34,10 @@ func (s *Store) startPasswordReset(ctx context.Context, email string) (string, e
 		if err != nil || recent {
 			return "", err
 		}
-		var random [32]byte
-		rand.Read(random[:])
-		hash := sha256.Sum256(random[:])
+		code, hash := credentials.NewToken()
 		_, err = tx.ExecContext(ctx, `INSERT INTO password_resets (token_hash, account_id, expires_at)
 			VALUES ($1, $2, statement_timestamp() + INTERVAL '20 minutes')`, hash[:], account)
-		return base64.RawURLEncoding.EncodeToString(random[:]), err
+		return code, err
 	})
 }
 
@@ -61,7 +58,7 @@ func (s *Store) resetPassword(ctx context.Context, code, password string) error 
 	if err != nil {
 		return err
 	}
-	record, err := s.passwordRecord(ctx, password)
+	record, err := s.passwords.Record(ctx, password)
 	if err != nil {
 		return err
 	}

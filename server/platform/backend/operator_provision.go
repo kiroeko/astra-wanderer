@@ -63,7 +63,7 @@ func (s *Store) provisionAdministrator(ctx context.Context, tx *sql.Tx, requeste
 		WHERE username = $1 AND username <> '' FOR UPDATE`, requested.Username).
 		Scan(&existing.ID, &existing.Email, &existing.DisplayName, &existing.Role, &record)
 	if IsMissing(err) {
-		record, err = s.passwordRecord(ctx, password)
+		record, err = s.passwords.Record(ctx, password)
 		if err != nil {
 			return Account{}, err
 		}
@@ -77,7 +77,7 @@ func (s *Store) provisionAdministrator(ctx context.Context, tx *sql.Tx, requeste
 	if requested != existing {
 		return Account{}, ErrConflict
 	}
-	matches, err := s.passwordMatches(ctx, password, record)
+	matches, err := s.passwords.Matches(ctx, password, record)
 	if err != nil {
 		return Account{}, err
 	}

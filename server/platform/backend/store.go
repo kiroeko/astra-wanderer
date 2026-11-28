@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -13,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/credentials"
 )
 
 var (
@@ -26,7 +26,7 @@ var (
 type Store struct {
 	db                   *sql.DB
 	pool                 DatabasePoolConfig
-	passwordSlots        chan struct{}
+	passwords            *credentials.Passwords
 	configSchemas        sync.Map // string config key -> *configContract
 	segmentMu            sync.RWMutex
 	segments             map[string]SegmentDefinition
@@ -106,7 +106,7 @@ func OpenPostgreSQLWithPool(ctx context.Context, dsn string, pool DatabasePoolCo
 		return nil, fmt.Errorf("connect to PostgreSQL: %w", err)
 	}
 	publisherContext, stopPublishers := context.WithCancel(context.Background())
-	return &Store{db: db, pool: pool, passwordSlots: make(chan struct{}, min(4, runtime.GOMAXPROCS(0))),
+	return &Store{db: db, pool: pool, passwords: credentials.NewPasswords(),
 		livePublisherConfig: config.Copy(), livePublisherContext: publisherContext, stopLivePublishers: stopPublishers,
 	}, nil
 }

@@ -215,7 +215,7 @@ func (a *API) restoreOperatorAccount(ctx context.Context, actor Identity, access
 		// Reuse with different credentials conflicts. The password is never
 		// input to the audit or an unsalted stored request fingerprint.
 		salt := sha256.Sum256([]byte("account-import:" + actor.ID + ":" + key))
-		digest, err := a.store.derivePassword(ctx, input.Password, salt[:passwordSalt])
+		digest, err := a.store.passwords.Fingerprint(ctx, input.Password, salt)
 		if err != nil {
 			return empty, err
 		}
@@ -274,7 +274,7 @@ func (a *API) restoreOperatorAccount(ctx context.Context, actor Identity, access
 		func(tx *sql.Tx) (operatorAccountImportReceipt, error) {
 			account := target
 			if account == "" {
-				record, err := a.store.passwordRecord(ctx, input.Password)
+				record, err := a.store.passwords.Record(ctx, input.Password)
 				if err != nil {
 					return empty, err
 				}

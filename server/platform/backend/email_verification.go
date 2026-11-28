@@ -2,13 +2,12 @@ package backend
 
 import (
 	"context"
-	"crypto/rand"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/base64"
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/credentials"
 )
 
 const emailVerificationPath = "/v1/accounts/email-verification"
@@ -64,14 +63,12 @@ func (s *Store) startEmailVerification(ctx context.Context, request emailVerific
 			request.account, email).Scan(&blocked); err != nil || blocked {
 			return "", err
 		}
-		var random [32]byte
-		rand.Read(random[:])
-		hash := sha256.Sum256(random[:])
+		code, hash := credentials.NewToken()
 		_, err = tx.ExecContext(ctx, `INSERT INTO account_email_verifications (account_id, email, token_hash, expires_at)
 			VALUES ($1, $2, $3, statement_timestamp() + INTERVAL '20 minutes') ON CONFLICT (account_id) DO UPDATE SET
 			email = EXCLUDED.email, token_hash = EXCLUDED.token_hash, expires_at = EXCLUDED.expires_at,
 			created_at = EXCLUDED.created_at, verified_at = NULL`, request.account, email, hash[:])
-		return base64.RawURLEncoding.EncodeToString(random[:]), err
+		return code, err
 	})
 }
 
