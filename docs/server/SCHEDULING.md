@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | 确定性模拟 | [simulation](../../simulation/) | 根据输入、属性、Buff 与碰撞计算生命和击倒时刻。 |
 | 通用房间、传输与消息 | [netcode](../../server/platform/core/netcode/) · [GNS 适配](../../server/platform/core/gns/) · [网络协议](../../server/platform/core/wire/) | 维护 tick 和回溯历史，按区域、观察者和所有者传输状态。房间接受通用 Actor 数据、具名状态及不透明玩法载荷。 |
-| 平台服务与持久交付 | [backend](../../server/platform/backend/) · [outbox](../../server/platform/core/outbox/) | 提供账号、房间目录、匹配、存储以及按消息类型登记的可靠投递。平台负责重试、限量与调度，处理器解释消息内容。 |
+| 平台服务与持久交付 | [services](../../server/platform/services/) · [backend](../../server/platform/backend/) · [outbox](../../server/platform/core/outbox/) | 提供账号、房间目录、匹配、存储以及按消息类型登记的可靠投递。领域包持有各自的规则与存取，后端装配 HTTP 与跨域事务。 |
 | 项目规则与持久适配 | [game](../../server/game/) · [探索](../../server/game/exploration/) · [农场](../../server/game/farm/) | 游戏定义贡献者资格、掉落、有效期及拾取事务，注册游戏 HTTP 路由与持久化处理器。游戏表的 v1 建表 SQL 随该层维护。 |
 | 战斗表现数据与原生桥 | [战斗协议](../../network/astra/game/v1/combat.proto) · [Go 玩法适配](../../server/game/native/) | 玩法把生命、攻击和命中体积编码到 Actor 的 `data`，将模拟击倒转换成供平台调度的事件。 |
 | 启动装配 | [cmd](../../server/cmd/) · [DLL 装配](../../server/bridge/) | 根据 JSON 初始化平台和游戏服务，绑定模拟、认证和存储。产品 DLL 将 GNS 与游戏 C 接口一起交付。 |
@@ -23,7 +23,7 @@ go -C server list -deps ./cmd/astra
 
 Go 包的依赖方向与运行时的数据流可以相反。林地房间先调用玩法的 `World.Step`，玩法将本 tick 的权威结果交回房间。需要持久承诺的事件通过 `RoomOptions.CommitEvents` 进入玩法登记的处理器。通用房间、outbox、GNS 和平台 PostgreSQL 组件各自有清晰的接入点。[启动与目录](README.md) · [持久化协议](DATA.md)
 
-以演练奖励为例，玩法决定哪些击倒算胜利、给谁发奖、是否记胜场、发什么通知。它直接把这些值传给平台的 Go 方法。平台用一笔 PostgreSQL 事务完成结算，并保证同一结果重试只入账一次。调整胜利条件只需改玩法；调整结算事务影响所有使用它的玩法。[演练规则](../../server/game/arena_rewards.go) · [平台结算](../../server/platform/backend/economy.go)
+以演练奖励为例，玩法决定哪些击倒算胜利、给谁发奖、是否记胜场、发什么通知。它直接把这些值传给平台的 Go 方法。平台先登记结果，再分别提交计分与资产交付。钱包余额、流水和奖励收据在同一笔事务提交，重复交付只会入账一次。胜利条件由玩法维护，资产交付由平台维护。[演练规则](../../server/game/arena_rewards.go) · [平台结算](../../server/platform/backend/economy.go)
 
 ## 宿主租约与后台任务
 

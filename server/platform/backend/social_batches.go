@@ -65,8 +65,8 @@ func (a *API) socialBatchEndpoint(id string, change func(context.Context, string
 // RequestFriends sends invitations together. Accepting an incoming invitation
 // remains an explicit operation.
 func (s *Store) RequestFriends(ctx context.Context, sender string, targets []string) error {
-	return s.changeSocialBatch(ctx, sender, targets, func(tx *sql.Tx, pair relationship, target string) error {
-		return requestFriend(ctx, tx, pair, sender, target)
+	return s.changeSocialBatch(ctx, sender, targets, func(tx *sql.Tx, _ relationship, target string) error {
+		return requestFriend(ctx, tx, sender, target)
 	})
 }
 
