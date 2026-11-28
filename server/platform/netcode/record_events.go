@@ -80,7 +80,7 @@ func (r *Room) projectEvents(events []WorldEvent, audience eventAudience, exclud
 			continue
 		}
 		item := &wire.WorldEvent{Kind: event.Kind, Source: uint32(event.Source), Target: uint32(event.Target),
-			Value: event.Value, Payload: event.Payload, Index: uint32(index)}
+			Value: event.Value, Payload: event.Payload, Index: uint32(index), PredictionOrigin: event.Origin.wire()}
 		switch {
 		case event.Unreliable:
 			if unreliable == nil {
@@ -117,7 +117,11 @@ func (r *Room) projectEvents(events []WorldEvent, audience eventAudience, exclud
 func recordEventCharge(item *wire.WorldEvent) int {
 	// Include a conservative allowance for the wire object, its audience, and
 	// backlog storage in addition to the mode-defined payload.
-	return len(item.Payload) + 128
+	charge := len(item.Payload) + 128
+	if item.PredictionOrigin != nil {
+		charge += 64 // The queued wire origin is a distinct object.
+	}
+	return charge
 }
 
 type recordEventQueue struct {

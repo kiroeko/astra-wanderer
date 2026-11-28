@@ -88,11 +88,14 @@ internal sealed class RoomEventStream
         if (batch.Tick >= (1UL << 52) || batch.Items.Count is 0 or > MaxItems)
             throw new InvalidDataException("Invalid world event batch bounds.");
         var previous = -1;
+        HashSet<PredictionOrigin>? origins = null;
         foreach (var item in batch.Items)
         {
             if (item.Kind == 0 || item.Index >= MaxItems || (int)item.Index <= previous || item.Payload.Length > MaxPayloadBytes)
                 throw new InvalidDataException("Invalid world event index, kind or payload.");
             previous = (int)item.Index;
+            if (PredictionOrigin.Read(item.PredictionOrigin) is { } source && !(origins ??= []).Add(source))
+                throw new InvalidDataException("Duplicate room effect prediction origin.");
         }
     }
 
@@ -100,6 +103,6 @@ internal sealed class RoomEventStream
     {
         foreach (var item in batch.Items)
             _delivered.Add(new WorldNotice(batch.Tick, (int)item.Index, item.Kind, item.Source, item.Target, item.Value,
-                item.Payload.Memory) { Unreliable = unreliable });
+                item.Payload.Memory) { Unreliable = unreliable, Origin = PredictionOrigin.Read(item.PredictionOrigin) });
     }
 }

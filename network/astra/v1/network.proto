@@ -142,6 +142,20 @@ message ActorStatus {
   uint64 expires_at_tick = 2;
 }
 
+enum InputOriginStream {
+  INPUT_ORIGIN_STREAM_UNSPECIFIED = 0;
+  INPUT_ORIGIN_STREAM_ACTION = 1;
+  INPUT_ORIGIN_STREAM_STEP = 2;
+}
+
+// A server-assigned correlation with a validated input in this room epoch.
+message PredictionOrigin {
+  uint32 actor_id = 1;
+  InputOriginStream stream = 2;
+  uint64 sequence = 3;
+  uint32 ordinal = 4;
+}
+
 message Actor {
   uint32 id = 1;
   sint32 x = 2;
@@ -152,6 +166,7 @@ message Actor {
   // The mode defines its actor projection; the room transports these bytes unchanged.
   bytes data = 7;
   repeated ActorStatus statuses = 12;
+  PredictionOrigin prediction_origin = 13;
 }
 
 message Snapshot {
@@ -198,6 +213,7 @@ message WorldEvent {
   bytes payload = 5;
   // Zero-based position in the authority frame, before visibility filtering.
   uint32 index = 6;
+  PredictionOrigin prediction_origin = 7;
 }
 
 message Events {

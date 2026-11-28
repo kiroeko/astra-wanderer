@@ -130,3 +130,35 @@ func TestViewedActorExtrapolatesOnlyContinuousVisibleHistory(t *testing.T) {
 		t.Fatal("extrapolated a removed actor")
 	}
 }
+
+func TestViewedActorKeepsPredictionOriginLifetimesSeparate(t *testing.T) {
+	const viewer, object = 1, 2
+	input := Command{Actor: viewer, Sequence: 7}
+	frame := func(x int32, origin *PredictionOrigin) Frame {
+		return Frame{Actors: []ActorState{{ID: viewer}, {ID: object, X: x, Space: 3, MotionRevision: 7, Origin: origin}}}
+	}
+	history := newHistory(6, frame(4, input.PredictionOrigin(0)))
+	history.append(1, frame(8, input.PredictionOrigin(0)))
+	history.append(2, frame(20, input.PredictionOrigin(1)))
+	history.append(3, frame(26, nil))
+
+	for _, tc := range []struct {
+		name string
+		view RenderView
+		want int32
+	}{
+		{"interpolate within a lifetime", RenderView{FromTick: 0, ToTick: 1, Fraction: 32768}, 6},
+		{"extrapolate within a lifetime", RenderView{FromTick: 0, ToTick: 1, ExtrapolationFraction: 32768}, 10},
+		{"hold old pose across replaced origin", RenderView{FromTick: 1, ToTick: 2, Fraction: 32768}, 8},
+		{"hold new pose across replaced origin", RenderView{FromTick: 1, ToTick: 2, ExtrapolationFraction: 32768}, 20},
+		{"hold old pose across missing origin", RenderView{FromTick: 2, ToTick: 3, Fraction: 32768}, 20},
+		{"hold new pose across missing origin", RenderView{FromTick: 2, ToTick: 3, ExtrapolationFraction: 32768}, 26},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input.View = &tc.view
+			if actor, found := input.ViewedActor(history, object, nil); !found || actor.X != tc.want {
+				t.Fatalf("rewound position = %d, found = %t, want %d", actor.X, found, tc.want)
+			}
+		})
+	}
+}

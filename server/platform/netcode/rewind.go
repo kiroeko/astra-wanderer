@@ -35,7 +35,7 @@ func (c Command) ViewedActor(history History, id ActorID, visible func(viewer, o
 	from, found := c.actorAt(history, view.FromTick, id, visible)
 	if view.ExtrapolationFraction > 0 {
 		to, present := c.actorAt(history, view.ToTick, id, visible)
-		if present && found && to.Space == from.Space && to.MotionRevision == from.MotionRevision {
+		if present && found && from.continuousWith(to) {
 			to.X = extrapolatePosition(from.X, to.X, view)
 			to.Z = extrapolatePosition(from.Z, to.Z, view)
 		}
@@ -45,11 +45,21 @@ func (c Command) ViewedActor(history History, id ActorID, visible func(viewer, o
 		return from, found
 	}
 	to, found := c.actorAt(history, view.ToTick, id, visible)
-	if found && to.Space == from.Space && to.MotionRevision == from.MotionRevision {
+	if found && from.continuousWith(to) {
 		from.X = interpolatePosition(from.X, to.X, view.Fraction)
 		from.Z = interpolatePosition(from.Z, to.Z, view.Fraction)
 	}
 	return from, true
+}
+
+func (a ActorState) continuousWith(other ActorState) bool {
+	if a.Space != other.Space || a.MotionRevision != other.MotionRevision {
+		return false
+	}
+	if a.Origin == other.Origin {
+		return true
+	}
+	return a.Origin != nil && other.Origin != nil && *a.Origin == *other.Origin
 }
 
 func extrapolatePosition(from, to int32, view RenderView) int32 {

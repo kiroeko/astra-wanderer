@@ -183,3 +183,25 @@ frame.Events = append(frame.Events, netcode.WorldEvent{
 `GameClient.PredictionStepped` 通知新预测的固定 tick。`AuthorityUpdated` 在快照或记录更新已应用后通知，可在回调内读取对应数据。遇到加入和重连的基线时用 `RollbackBuffer.Reset`，后续把同一条权威流的状态和 tick 交给 `Reconcile`。记录补丁只在状态变化时产生。
 
 `GameClient.TryQueuePredictedAction` 使用原有 `Action` 和序号。`PredictionChanged` 在入队、确认或拒绝时通知应用。可靠指令重连时保留原序号和待确认表现。收到已处理但具体结果已被回收的响应，或失去原席位时，应用收到 `Uncertain` 并从权威状态重建相关表现。预测通知不提交游戏数据。
+
+### 配对预测实体与表现事件
+
+权威世界可用 `Command.PredictionOrigin(ordinal)` 或 `StepInput.PredictionOrigin(ordinal)` 给 `ActorState.Origin` 或 `WorldEvent.Origin` 赋值。标识由当前房间 epoch、发起席位的 Actor ID、输入流、输入序号和输出序号组成。一次输入可产生多个实体或事件，各自使用不同的输出序号。实体与事件分别配对，同一个输出序号可在两类中各用一次。权威实体保留自己的 Actor ID，并在同一实体的各帧保留来源标识。来源由受信的玩法模拟写入，随可见实体、已授权事件和回放校验一起传递。
+
+客户端成功排入一次动作或固定步输入后，可用已分配的序号注册本地表现。例如一个动作生成一枚投射物和一次施法闪光。
+
+```csharp
+if (client.TryQueueAction(kind, payload, out var sequence))
+{
+    if (client.TryPredictSpawn(PredictionStream.Action, sequence, 0, out var handle))
+        ShowPredictedProjectile(handle);
+    if (client.TryPredictEffect(PredictionStream.Action, sequence, 0))
+        PlayCastFlash();
+}
+```
+
+`PredictedSpawnChanged` 报告本地实体的生命周期。收到匹配实体时，使用同一个 `Handle` 关联权威 Actor ID。遍历 `LatestActors` 时可用 `TryGetPredictedSpawn` 取得已经存在的表现句柄。已确认的实体从当前可见快照消失时收到 `Removed`。同一个 Actor ID 换了来源标识时，插值和命中回溯将两段运动视为不连续。`PredictedEffectChanged` 报告表现事件的确认和撤回。一次性声音或粒子可消费 `PresentationEvents`，其中匹配到本地展示记录的权威事件会去重。需要权威结果的玩法继续读取完整的 `Events`。
+
+成功的动作回执允许预测继续等待对应输出。快照确认输入序号时，依赖记录的事件仍可能在路上。SDK 依据实际实体或事件标识确认，按拒绝、过期或不可确定状态通知玩法，并按 `ClientOptions.PredictionHistoryTicks` 保留近期去重状态。`RollbackBuffer.Reconcile` 重演期间会拦住新预测表现。原席重连时，已匹配和待确认的实体都可按可靠基线重新关联。换到新席位或房间时会清理旧预测。[预测实体参考实现](https://github.com/colyseus/colyseus/blob/8ddb8531da217eb100054fd8d869cf109cbc72ce/packages/sdk/src/predict/predictedSpawns.ts) · [预测事件参考实现](https://github.com/colyseus/colyseus/blob/8ddb8531da217eb100054fd8d869cf109cbc72ce/packages/sdk/src/predict/predictedEventChannel.ts)
+
+每个客户端最多跟踪 1,024 个本地预测实体、1,024 个本地预测事件和 4,096 个近期权威表现事件来源。预测注册达到容量上限时返回 `false`，权威实体和事件仍沿原有路径接收。

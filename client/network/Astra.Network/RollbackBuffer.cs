@@ -3,6 +3,13 @@ namespace Astra.Network;
 public enum RollbackOutcome { Ignored, Applied, Replayed, Resynchronized }
 public readonly record struct RollbackResult(RollbackOutcome Outcome, ulong ReplayedTicks);
 
+internal static class RollbackReplay
+{
+    // A nested replay restores its caller's state, even across buffer types.
+    [ThreadStatic]
+    internal static bool Active;
+}
+
 /// <summary>Reconciles an arbitrary deterministic simulation with authority on the room tick timeline.</summary>
 /// <remarks>Inputs and states are immutable values. The step must return state without producing external effects.</remarks>
 public sealed class RollbackBuffer<TState, TInput>
@@ -54,17 +61,23 @@ public sealed class RollbackBuffer<TState, TInput>
 
         var state = authoritative;
         var end = Math.Max(Tick, tick);
-        for (var replayed = tick; replayed < end;)
+        var wasReplaying = RollbackReplay.Active;
+        try
         {
-            var next = ++replayed;
-            var sample = _inputs[next % (ulong)_inputs.Length];
-            if (sample.Tick != next)
+            RollbackReplay.Active = true;
+            for (var replayed = tick; replayed < end;)
             {
-                Reset(tick, authoritative);
-                return new(RollbackOutcome.Resynchronized, 0);
+                var next = ++replayed;
+                var sample = _inputs[next % (ulong)_inputs.Length];
+                if (sample.Tick != next)
+                {
+                    Reset(tick, authoritative);
+                    return new(RollbackOutcome.Resynchronized, 0);
+                }
+                state = _step(state, sample.Input, next);
             }
-            state = _step(state, sample.Input, next);
         }
+        finally { RollbackReplay.Active = wasReplaying; }
         State = state;
         Tick = end;
         AuthoritativeTick = tick;

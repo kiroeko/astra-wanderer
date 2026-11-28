@@ -73,8 +73,8 @@ type RoomEvents struct {
 	Events     []WorldEvent
 }
 
-func (batch RoomEvents) forHook(targeted bool) RoomEvents {
-	if !targeted {
+func (batch RoomEvents) forHook(isolate bool) RoomEvents {
+	if !isolate {
 		return batch
 	}
 	// Keep hook-owned event data separate from the publication frame.
@@ -624,13 +624,15 @@ func (r *Room) advance(ctx context.Context) (advanceErr error) {
 	r.updateOccupancy()
 	var batch RoomEvents
 	hasEvents := len(frame.Events) != 0 && (r.commitEvents != nil || r.observe != nil)
-	var targetedEvents bool
+	var isolateEvents bool
 	if hasEvents {
 		batch = RoomEvents{Room: r.name, Epoch: r.epoch, Tick: input.Tick, OccurredAt: time.Now().UTC(), Members: r.Members(), Events: frame.Events}
-		targetedEvents = targetedEventMask(frame.Events) != 0
+		isolateEvents = slices.ContainsFunc(frame.Events, func(event WorldEvent) bool {
+			return event.Recipients != nil || event.Origin != nil
+		})
 		if r.commitEvents != nil {
 			operation = "commit room events"
-			if err := r.commitEvents(ctx, batch.forHook(targetedEvents)); err != nil {
+			if err := r.commitEvents(ctx, batch.forHook(isolateEvents)); err != nil {
 				return fmt.Errorf("commit events at tick %d: %w", input.Tick, err)
 			}
 		}
@@ -652,7 +654,7 @@ func (r *Room) advance(ctx context.Context) (advanceErr error) {
 	}
 	if hasEvents && r.observe != nil {
 		operation = "observe room events"
-		if err := r.observe(batch.forHook(targetedEvents)); err != nil {
+		if err := r.observe(batch.forHook(isolateEvents)); err != nil {
 			return fmt.Errorf("observe events at tick %d: %w", r.tick, err)
 		}
 	}
@@ -935,7 +937,7 @@ func encodeActors(states []ActorState) []*wire.Actor {
 	for _, state := range states {
 		actor := &wire.Actor{
 			Id: uint32(state.ID), X: state.X, Z: state.Z, Space: state.Space, MotionRevision: state.MotionRevision,
-			MoveUnitsPerTick: state.MoveUnitsPerTick, Data: state.Data,
+			MoveUnitsPerTick: state.MoveUnitsPerTick, Data: state.Data, PredictionOrigin: state.Origin.wire(),
 		}
 		if len(state.Statuses) > 0 {
 			actor.Statuses = make([]*wire.ActorStatus, len(state.Statuses))

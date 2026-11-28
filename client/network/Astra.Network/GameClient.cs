@@ -55,6 +55,8 @@ public sealed partial class GameClient : IDisposable
     {
         _options = options ?? new ClientOptions();
         _options.Validate();
+        _outputs = new PredictionOutputs(_options.PredictionHistoryTicks);
+        _hasPendingPredictionInput = HasPendingPredictionInput;
         _prepareReconnect = prepareReconnect;
         _movement = new MovementPredictor(_options, movement ?? (_options.Map is { } map
             ? NativeTransport.MapMovement(map)
@@ -190,6 +192,7 @@ public sealed partial class GameClient : IDisposable
         _snapshots.Reset();
         _records.Reset();
         _events.Reset();
+        _outputs.ClearPresentation();
         ActiveStateContracts = new();
         State = ClientState.Disconnected;
     }
@@ -269,6 +272,7 @@ public sealed partial class GameClient : IDisposable
         ObjectDisposedException.ThrowIf(_disposed, this);
         _results.Clear();
         _events.ClearDelivered();
+        _outputs.ClearPresentation();
         var now = _time.Elapsed.TotalSeconds;
         var delta = now - _lastUpdate;
         _lastUpdate = now;
@@ -378,7 +382,9 @@ public sealed partial class GameClient : IDisposable
             if (_records.Apply(records) is { } update)
             {
                 AuthorityUpdated?.Invoke(update);
+                var delivered = _events.Delivered.Length;
                 _events.Release(_records);
+                PresentEffectsAfter(delivered);
             }
             _lastRoomActivity = now;
         }
@@ -392,8 +398,15 @@ public sealed partial class GameClient : IDisposable
                 RecordProjectionUpdated?.Invoke(projection.Tick);
             }
         }
-        if (packet.Events is { } events && events.Epoch == _epoch && _events.Receive(events, _records, unreliable))
-            _lastRoomActivity = now;
+        if (packet.Events is { } events && events.Epoch == _epoch)
+        {
+            var delivered = _events.Delivered.Length;
+            if (_events.Receive(events, _records, unreliable))
+            {
+                _lastRoomActivity = now;
+                PresentEffectsAfter(delivered);
+            }
+        }
     }
 
     private void ApplySnapshot(Snapshot snapshot, double now)
@@ -412,6 +425,10 @@ public sealed partial class GameClient : IDisposable
         _clock!.Observe(frame.Tick, now);
         _snapshotTiming.Observe(frame.Tick, now);
         _movement.Reconcile(frame.Tick, local);
+        _outputs.ObserveActors(frame.Actors, frame.Tick);
+        PublishOutputChanges();
+        if (State != ClientState.Active || _latest != frame)
+            return;
         AuthorityUpdated?.Invoke(new(frame.Tick, AuthorityStream.Snapshot, false) { ConsumedInputSequence = snapshot.LastInputSequence });
     }
 
@@ -464,6 +481,11 @@ public sealed partial class GameClient : IDisposable
             pending.Sent = false;
         StopReconnect();
         State = ClientState.Active;
+        _outputs.Begin(_epoch, ActorId);
+        _outputs.ObserveActors(frame.Actors, frame.Tick);
+        PublishOutputChanges();
+        if (State != ClientState.Active || _latest != frame)
+            return;
         AuthorityUpdated?.Invoke(new(frame.Tick, AuthorityStream.Snapshot, true) { ConsumedInputSequence = baseline.LastInputSequence });
         if (RecordsReady)
             AuthorityUpdated?.Invoke(new(frame.Tick, AuthorityStream.Records, true) { ConsumedInputSequence = baseline.LastInputSequence });
@@ -484,12 +506,14 @@ public sealed partial class GameClient : IDisposable
         var pending = _pending[index];
         _pending.RemoveAt(index);
         pending.Reply?.TrySetResult(receipt);
+        _outputs.ObserveReceipt(result.Sequence, result.Code);
         ReportPrediction(pending, result.Code switch
         {
             ResultCode.Applied => PredictionStatus.Confirmed,
             ResultCode.AlreadyProcessed => PredictionStatus.Uncertain,
             _ => PredictionStatus.Rejected,
         });
+        PublishOutputChanges();
         return true;
     }
 
@@ -532,6 +556,8 @@ public sealed partial class GameClient : IDisposable
                 _probes.Sent(ping.Nonce, now);
             _nextPing = now + _options.PingInterval.TotalSeconds;
         }
+        _outputs.Advance(Math.Max(_movement.Tick, LatestTick), _hasPendingPredictionInput);
+        PublishOutputChanges();
     }
 
     private void Fail(string error, bool invalidateResume = false)
@@ -548,12 +574,14 @@ public sealed partial class GameClient : IDisposable
     private void AbandonPredictions()
     {
         _stepInputs.Reset();
+        _outputs.Reset();
         var abandoned = _pending.FindAll(pending => pending.Predicted);
         foreach (var pending in _pending)
             pending.Reply?.TrySetCanceled();
         _pending.Clear();
         foreach (var pending in abandoned)
             ReportPrediction(pending, PredictionStatus.Uncertain);
+        PublishOutputChanges();
     }
 
     private void ReportPrediction(PendingAction pending, PredictionStatus status)

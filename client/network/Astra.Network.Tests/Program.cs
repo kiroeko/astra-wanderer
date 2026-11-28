@@ -827,6 +827,8 @@ if (args.Length == 2 && args[0] == "record-projection")
     RecordProjectionChecks.Run(args[1]);
 if (args.Length == 2 && args[0] == "large-snapshots")
     LargeSnapshotChecks.Run(args[1]);
+if (args.Length == 2 && args[0] == "room-predictions")
+    RoomPredictionChecks.Run(args[1]);
 if (args.Length == 2 && args[0] == "nine-cells")
     NineCellNeighborhood.Run(args[1]);
 if (args.Length == 2 && args[0] == "hot-objects")

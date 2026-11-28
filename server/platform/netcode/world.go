@@ -42,13 +42,15 @@ type ActorState struct {
 	Space            uint32
 	MotionRevision   uint32
 	MoveUnitsPerTick int32
-	Data             []byte        `json:",omitempty"`
-	Statuses         []ActorStatus `json:",omitempty"`
+	Data             []byte            `json:",omitempty"`
+	Statuses         []ActorStatus     `json:",omitempty"`
+	Origin           *PredictionOrigin `json:",omitempty"`
 }
 
 func (a ActorState) clone() ActorState {
 	a.Data = slices.Clone(a.Data)
 	a.Statuses = slices.Clone(a.Statuses)
+	a.Origin = a.Origin.clone()
 	return a
 }
 
@@ -88,11 +90,14 @@ type WorldEvent struct {
 	Unreliable bool `json:",omitempty"`
 	// Recipients restricts delivery to particular seats within the visible audience.
 	Recipients *EventRecipients `json:",omitempty"`
+	// Origin identifies a presentation consequence of a validated gameplay input.
+	Origin *PredictionOrigin `json:",omitempty"`
 }
 
 func (event WorldEvent) cloneData() WorldEvent {
 	event.Payload = slices.Clone(event.Payload)
 	event.ServerData = slices.Clone(event.ServerData)
+	event.Origin = event.Origin.clone()
 	if event.Area != nil {
 		position := *event.Area
 		event.Area = &position
@@ -358,9 +363,10 @@ func normalizeFrame(frame Frame, input TickInput, config RoomConfig) (Frame, err
 	})
 	// A Welcome can always defer its regional records. Reserve room for its
 	// contract and envelope, and for the worst-case ordinary scalar actor fields
-	// (including their length prefix). Check game data and statuses
+	// (including their length prefix). Check game data, origins and statuses
 	// before publishing, even when all actors become visible to the same seat.
 	remainingBytes := MaxPacketBytes - maxStateContractsBytes - 512 - len(frame.Actors)*80
+	var actorOrigins predictionOrigins
 	var lastID ActorID
 	for i := range frame.Actors {
 		actor := &frame.Actors[i]
@@ -368,6 +374,16 @@ func normalizeFrame(frame Frame, input TickInput, config RoomConfig) (Frame, err
 			return Frame{}, fmt.Errorf("invalid actor %d at tick %d", actor.ID, input.Tick)
 		}
 		lastID = actor.ID
+		if actor.Origin != nil {
+			if err := actorOrigins.add(actor.Origin); err != nil {
+				return Frame{}, fmt.Errorf("actor %d at tick %d: %w", actor.ID, input.Tick, err)
+			}
+			remainingBytes -= actor.Origin.actorWireBytes()
+			if remainingBytes < 0 {
+				return Frame{}, fmt.Errorf("actor prediction origins exceed snapshot budget at tick %d", input.Tick)
+			}
+			actor.Origin = actor.Origin.clone()
+		}
 		if len(actor.Data) > 0 {
 			remainingBytes -= 1 + protowire.SizeBytes(len(actor.Data))
 			if remainingBytes < 0 {
@@ -406,6 +422,7 @@ func normalizeFrame(frame Frame, input TickInput, config RoomConfig) (Frame, err
 		}
 	}
 	frame.Events = slices.Clone(frame.Events)
+	var eventOrigins predictionOrigins
 	for i := range frame.Events {
 		event := &frame.Events[i]
 		if event.Kind == 0 || len(event.Payload) > MaxActionPayload {
@@ -413,6 +430,11 @@ func normalizeFrame(frame Frame, input TickInput, config RoomConfig) (Frame, err
 		}
 		if event.Unreliable && event.AfterRecords {
 			return Frame{}, fmt.Errorf("record-dependent world event requires reliable delivery at tick %d", input.Tick)
+		}
+		if event.Origin != nil {
+			if err := eventOrigins.add(event.Origin); err != nil {
+				return Frame{}, fmt.Errorf("world event %d at tick %d: %w", i, input.Tick, err)
+			}
 		}
 		*event = event.cloneData()
 		var valid bool

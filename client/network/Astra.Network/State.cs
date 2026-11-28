@@ -28,6 +28,8 @@ public readonly record struct ActorState(
     ulong AttackReadyTick)
 {
     public ReadOnlyMemory<ActorStatus> Statuses { get; init; }
+    /// <summary>The input responsible for this actor, when the room supplies a prediction origin.</summary>
+    public PredictionOrigin? Origin { get; init; }
 
     public bool TryGetStatus(uint id, out ActorStatus status)
     {
@@ -44,7 +46,7 @@ public readonly record struct ActorState(
     }
 
     internal bool ContinuousWith(ActorState other) =>
-        Space == other.Space && MotionRevision == other.MotionRevision;
+        Space == other.Space && MotionRevision == other.MotionRevision && Origin == other.Origin;
 }
 
 public readonly record struct RenderActor(ActorState State, double X, double Z);
@@ -59,6 +61,8 @@ public readonly record struct WorldNotice(
 {
     /// <summary>Whether this effect was delivered without reliable transport or retry.</summary>
     public bool Unreliable { get; init; }
+    /// <summary>The input responsible for this effect, when the room supplies a prediction origin.</summary>
+    public PredictionOrigin? Origin { get; init; }
 }
 public readonly record struct RoomRecordKey(string Collection, string Id);
 /// <summary>The newest presentation value for a live field. AnchorTick identifies its reliable creation or replacement.</summary>
@@ -159,6 +163,7 @@ internal sealed class SnapshotFrame(ulong tick, ActorState[] actors)
             throw new InvalidDataException("Invalid snapshot bounds.");
         var actors = new ActorState[snapshot.Actors.Count];
         uint previous = 0;
+        HashSet<PredictionOrigin>? origins = null;
         for (var i = 0; i < actors.Length; i++)
         {
             var actor = snapshot.Actors[i];
@@ -166,9 +171,12 @@ internal sealed class SnapshotFrame(ulong tick, ActorState[] actors)
                 throw new InvalidDataException("Invalid snapshot actor.");
             previous = actor.Id;
             var fighter = Gameplay.View.Parser.ParseFrom(actor.Data);
+            var origin = PredictionOrigin.Read(actor.PredictionOrigin);
+            if (origin is { } source && !(origins ??= []).Add(source))
+                throw new InvalidDataException("Duplicate snapshot prediction origin.");
             actors[i] = new ActorState(actor.Id, new(actor.X, actor.Z), actor.Space, actor.MotionRevision,
                 actor.MoveUnitsPerTick, fighter.Health, fighter.MaxHealth, fighter.HitRadius,
-                fighter.AttackImpactTick, fighter.AttackReadyTick) { Statuses = ReadStatuses(actor, snapshot.Tick) };
+                fighter.AttackImpactTick, fighter.AttackReadyTick) { Statuses = ReadStatuses(actor, snapshot.Tick), Origin = origin };
         }
         return new SnapshotFrame(snapshot.Tick, actors);
     }
