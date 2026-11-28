@@ -198,6 +198,12 @@ HTTP 使用 `/v1`。客户端注册 `POST /v1/accounts`，用 `POST /v1/sessions
 
 客户端用 C# `BackendClient.LiveEventsAsync(onlineNotifications: true)` 订阅同一条 `/v1/live`，同时接收状态变更提示和每批 `online_notifications` 载荷。启用 Redis 时由它唤醒其他宿主，断开时用 PostgreSQL 轮询在保留期内继续取短期队列。 [C# 与数据库回归](../../server/platform/backend/notification_sdk_postgres_test.go) · [Redis 回归](../../server/platform/backend/notification_redis_postgres_test.go)
 
+#### 受信通知维护
+
+受信 Go 调用方使用 `NotificationRef{AccountID, ID}` 指定每条通知的接收者和编号。调用方负责授权。 `Store.NotificationsByID` 每次最多查询 100 条，按数字 ID 升序返回仍可见的指定通知。 `Store.DeleteNotificationsByID` 最多批量隐藏 100 条，返回实际隐藏数量。接收者不匹配、通知缺失或已隐藏时跳过。删除保留原投递键和已读时间，原投递重试仍沿用原回执。
+
+`Store.CorrectNotifications` 每次可替换最多 64 条业务通知的 `data` 对象，沿用业务发送的 4 KiB 单条和 64 KiB 整批上限。任一条不匹配、已隐藏或不可修改时整批撤回。业务通知保留接收者、ID、种类、数据版本、投递键、创建时间和已读时间。原生通知由各业务系统维护结构化内容与归属。多条修改提交后，每个有变更的收件箱更新一次 SSE 修订，提交内容与当前值相同时返回零条变更。现有玩家读删和运营撤回权限继续适用。[维护实现](../../server/platform/backend/notification_maintenance.go) · [真实双宿主回归](../../server/platform/backend/notification_maintenance_postgres_test.go)
+
 赛季和总榜使用 `/v1/leaderboards/{mode}`。每个角色的名次按胜场降序和角色 ID 排序，翻页使用 `next_cursor`。`GET /v1/leaderboards/{mode}/around/{character}` 返回该角色的绝对名次与附近成绩。可选 `season` 和 `limit`，默认返回 11 条，最多 100 条。临近榜单边缘时从另一侧补齐，角色无成绩时返回 404。玩法也可以使用独立的积分或竞速榜。[通用分数榜](LEADERBOARDS.md)
 
 ## 运营

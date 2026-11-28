@@ -67,25 +67,25 @@ func (s *Store) ReadNotification(ctx context.Context, account string, id uint64)
 // DeleteNotifications hides the recipient's selected entries and preserves their
 // event keys so delivery retries cannot recreate a deleted notification.
 func (s *Store) DeleteNotifications(ctx context.Context, account string, ids []uint64) error {
-	if len(ids) < 1 || len(ids) > 100 {
+	if len(ids) < 1 || len(ids) > maxNotificationTargets {
 		return ErrInvalid
 	}
-	selected := make([]int64, 0, len(ids))
+	targets := make([]NotificationRef, 0, len(ids))
 	for _, id := range ids {
 		if id == 0 {
 			return ErrInvalid
 		}
 		if id <= math.MaxInt64 {
-			selected = append(selected, int64(id))
+			targets = append(targets, NotificationRef{account, id})
 		}
 	}
-	if len(selected) == 0 {
+	if len(targets) == 0 {
 		return nil
 	}
-	_, err := InTx(ctx, s, func(tx *sql.Tx) (struct{}, error) {
-		result, err := tx.ExecContext(ctx, `UPDATE notifications SET deleted_at = statement_timestamp()
-			WHERE account_id = $1 AND deleted_at IS NULL AND id = ANY($2::bigint[])`, account, selected)
-		return struct{}{}, markLiveChange(ctx, tx, inboxTopic(account), result, err)
-	})
+	encoded, err := json.Marshal(targets)
+	if err != nil {
+		return err
+	}
+	_, err = s.deleteNotificationTargets(ctx, encoded)
 	return err
 }

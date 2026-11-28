@@ -12,6 +12,7 @@ import (
 )
 
 const (
+	businessNotificationPrefix   = "business:"
 	maxBusinessNotificationBatch = 64
 	maxBusinessNotificationData  = 4 << 10
 	maxBusinessNotificationBytes = 64 << 10
@@ -103,7 +104,7 @@ func (s *Store) SendNotificationBatch(ctx context.Context, source, requestKey st
 	}
 	entries := make([]storedNotificationInput, 0, len(batch.items))
 	for _, item := range batch.items {
-		entries = append(entries, storedNotificationInput{item.AccountID, "business:" + source + ":" + requestKey + ":" + item.Key, item.Kind, item.Data})
+		entries = append(entries, storedNotificationInput{item.AccountID, businessNotificationPrefix + source + ":" + requestKey + ":" + item.Key, item.Kind, item.Data})
 	}
 	data, err := json.Marshal(entries)
 	if err != nil {
