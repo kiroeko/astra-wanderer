@@ -13,10 +13,10 @@
 *, *::before, *::after { box-sizing: border-box; }
 body { margin: 0; min-width: 320px; }
 h1, h2, p { margin: 0; }
-button, input, select { font: inherit; }
+button, input, select, .reward-retry textarea { font: inherit; }
 button { cursor: pointer; }
 button:disabled { cursor: default; opacity: .55; }
-button:focus-visible, input:focus-visible, select:focus-visible {
+button:focus-visible, input:focus-visible, select:focus-visible, .reward-retry textarea:focus-visible {
   outline: 2px solid #5b83f5;
   outline-offset: 3px;
 }
@@ -343,6 +343,13 @@ tr.selected td { background: #f1f5ff; }
 .permission-list label { display: flex; align-items: center; gap: .45rem; }
 .permission-list input { width: auto; min-height: auto; }
 .permission-list small { font-weight: 400; }
+.reward-filters { display: flex; align-items: end; flex-wrap: wrap; gap: .7rem; padding: 0 1.1rem 1rem; }
+.reward-filters label { min-width: min(100%, 9rem); }
+.reward-filters :is(input, select) { width: 100%; }
+.reward-detail .details > * { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.reward-retry { display: grid; gap: .65rem; width: 100%; }
+.reward-retry p { margin: 0; color: var(--muted); font-size: .875rem; }
+.reward-retry textarea { width: 100%; resize: vertical; }
 .room-filter-form { display: grid; gap: .7rem; padding: 0 1.1rem 1rem; }
 .room-filter-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(8.5rem, 100%), 1fr)); gap: .6rem; }
 .room-filter-fields label { min-width: 0; align-content: start; }
@@ -352,6 +359,7 @@ tr.selected td { background: #f1f5ff; }
 
 @media (max-width: 1090px) {
   .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .reward-detail { order: -1; }
   .split { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .room-workspace > .card:nth-child(2), .account-directory > .card:nth-child(2) { grid-row: 1; }
 }

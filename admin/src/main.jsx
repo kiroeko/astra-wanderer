@@ -27,6 +27,7 @@ import { OperatorRoomDirectory, RoomStatus, SeatMeter } from './OperatorRoomDire
 import { StoragePanel } from './StoragePanel.jsx';
 import './style.css';
 
+const RewardDeliveries = lazy(() => import('./RewardDeliveries.jsx').then((module) => ({ default: module.RewardDeliveries })));
 const AccountDirectory = lazy(() => import('./OperatorAccounts.jsx').then((module) => ({ default: module.AccountDirectory })));
 
 const nodeRoleName = { combined: '综合节点', matchmaker: '匹配节点', room: '房间节点' };
@@ -575,6 +576,8 @@ function Console({ session, logout, api }) {
         {tab === 'overview' && <Overview data={dashboard} openRooms={() => setTab('rooms')} />}
         {tab === 'rooms' && <OperatorRoomDirectory nodes={nodes} can={can} action={openConfirmation} api={api} refreshKey={assetRefresh}
           activeId={activeId('rooms')} open={(id) => setTab('rooms', id)} />}
+        {tab === 'rewards' && <Suspense fallback={<p role="status">{t('common.loading')}</p>}><RewardDeliveries api={api} can={can}
+          action={openConfirmation} refreshKey={assetRefresh} activeId={activeId('rewards')} navigate={setTab} /></Suspense>}
         {tab === 'accounts' && <Suspense fallback={<p role="status">{t('common.loading')}</p>}><AccountDirectory key={String(can('accounts.identity'))} level={level} ownId={session.id}
           can={can} templates={templatePage.templates} action={openConfirmation} api={api} refreshKey={assetRefresh}
           deletionTracking={accountDeletionTracking} setDeletionTracking={setAccountDeletionTracking}

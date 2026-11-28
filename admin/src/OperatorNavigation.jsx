@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import {
   Activity, CalendarDays, ChevronDown, ClipboardList, Database, Flag, Inbox, LayoutDashboard,
-  ListFilter, Megaphone, Menu, MessageSquare, ReceiptText, Server, ShieldCheck,
+  ListFilter, Megaphone, Menu, MessageSquare, PackageCheck, ReceiptText, Server, ShieldCheck,
   SlidersHorizontal, Swords, Trophy, Users,
 } from 'lucide-react';
 import { consoleHref, followConsoleLink } from './consoleLocation.js';
@@ -10,6 +10,7 @@ import { useLocale } from './i18n/LocaleProvider.jsx';
 const groups = [
   ['duty', [
     ['overview', LayoutDashboard, ['rooms.read']], ['rooms', Server, ['rooms.read']],
+    ['rewards', PackageCheck, ['rewards.read']],
     ['match-queues', Activity, ['metrics.read']], ['host-resources', Activity, ['metrics.read']],
   ]],
   ['players', [
