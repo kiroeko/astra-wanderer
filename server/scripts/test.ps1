@@ -36,7 +36,7 @@ while ($pending.Count -gt 0) {
         }
     }
 }
-$filter = "Name='astra-profile.exe' OR Name='mysqld.exe' OR Name='dotnet.exe'"
+$filter = "Name='astra-profile.exe' OR Name='dotnet.exe'"
 foreach ($process in (Get-CimInstance Win32_Process -Filter $filter)) {
     if ("$($process.ExecutablePath) $($process.CommandLine)".IndexOf(
         "$fixture\", [StringComparison]::OrdinalIgnoreCase) -ge 0) {

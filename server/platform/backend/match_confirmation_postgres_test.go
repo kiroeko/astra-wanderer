@@ -35,8 +35,8 @@ func createConfirmationParty(t *testing.T, ctx context.Context, store *Store, en
 	return leader, member, party.ID
 }
 
-func TestMySQLMatchConfirmationNeverAllocatesAnExpiredPartialBatch(t *testing.T) {
-	store := testStore(t)
+func TestPostgresMatchConfirmationNeverAllocatesAnExpiredPartialBatch(t *testing.T) {
+	store := testPostgresStore(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	const mode = "confirm-expiring"
@@ -68,7 +68,7 @@ func TestMySQLMatchConfirmationNeverAllocatesAnExpiredPartialBatch(t *testing.T)
 		if !ready {
 			return errors.New("last vote left the batch unconfirmed")
 		}
-		if _, err := store.db.ExecContext(ctx, `UPDATE match_tickets SET expires_at = UTC_TIMESTAMP(6) - INTERVAL 1 SECOND WHERE id = ?`, a.ID); err != nil {
+		if _, err := store.db.ExecContext(ctx, `UPDATE match_tickets SET expires_at = statement_timestamp() - INTERVAL '1 second' WHERE id = $1`, a.ID); err != nil {
 			return err
 		}
 		group, err := matcher.candidates(ctx, mode, b.Confirmation.ID)
@@ -90,7 +90,7 @@ func TestMySQLMatchConfirmationNeverAllocatesAnExpiredPartialBatch(t *testing.T)
 		t.Fatalf("an incomplete batch allocated after a ticket expired: %+v", status)
 	}
 	var rooms int
-	if err := store.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM hosted_rooms WHERE mode_key = ?`, mode).Scan(&rooms); err != nil || rooms != 0 {
+	if err := store.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM hosted_rooms WHERE mode_key = $1`, mode).Scan(&rooms); err != nil || rooms != 0 {
 		t.Fatalf("an expired batch created a room: %d %v", rooms, err)
 	}
 }
@@ -114,8 +114,8 @@ func confirmMatch(t *testing.T, ctx context.Context, host *httptest.Server, play
 	return status
 }
 
-func TestMySQLMatchConfirmationAcrossHosts(t *testing.T) {
-	store := testStore(t)
+func TestPostgresMatchConfirmationAcrossHosts(t *testing.T) {
+	store := testPostgresStore(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	const mode = "confirm-seats"
@@ -174,7 +174,7 @@ func TestMySQLMatchConfirmationAcrossHosts(t *testing.T) {
 		t.Fatalf("party leader confirmed on behalf of another account: %+v", status)
 	}
 	var rooms int
-	if err := store.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM hosted_rooms WHERE mode_key = ?`, mode).Scan(&rooms); err != nil ||
+	if err := store.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM hosted_rooms WHERE mode_key = $1`, mode).Scan(&rooms); err != nil ||
 		rooms != 0 || plans.Load() != 0 {
 		t.Fatalf("confirmation allocated a room or ran the planner before all members agreed: %d %v", rooms, err)
 	}
@@ -225,7 +225,7 @@ func TestMySQLMatchConfirmationAcrossHosts(t *testing.T) {
 		t.Fatalf("replaying a committed confirmation reassigned the group: %+v", repeat)
 	}
 	var seats int
-	if err := store.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM hosted_seats WHERE room_id = ?`, roomID).Scan(&seats); err != nil || seats != 3 {
+	if err := store.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM hosted_seats WHERE room_id = $1`, roomID).Scan(&seats); err != nil || seats != 3 {
 		t.Fatalf("confirmed group did not reserve three seats: %d %v", seats, err)
 	}
 	direct, directCharacter := roomTestPlayer(t, ctx, store)
@@ -240,8 +240,8 @@ func TestMySQLMatchConfirmationAcrossHosts(t *testing.T) {
 	}
 }
 
-func TestMySQLMatchConfirmationDeclineAndExpiry(t *testing.T) {
-	store := testStore(t)
+func TestPostgresMatchConfirmationDeclineAndExpiry(t *testing.T) {
+	store := testPostgresStore(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	const mode = "confirm-expiry"
@@ -284,8 +284,8 @@ func TestMySQLMatchConfirmationDeclineAndExpiry(t *testing.T) {
 	batch := second.Confirmation.ID
 	confirmMatch(t, ctx, entry, solo, original.ID, batch, true, http.StatusOK)
 	confirmMatch(t, ctx, worker, leader, second.ID, batch, true, http.StatusOK)
-	if _, err := store.db.ExecContext(ctx, `UPDATE match_tickets SET confirm_until = UTC_TIMESTAMP(6) - INTERVAL 1 SECOND
-		WHERE batch_id = ? AND match_state = 'confirming'`, batch); err != nil {
+	if _, err := store.db.ExecContext(ctx, `UPDATE match_tickets SET confirm_until = statement_timestamp() - INTERVAL '1 second'
+		WHERE batch_id = $1 AND match_state = 'confirming'`, batch); err != nil {
 		t.Fatal(err)
 	}
 	workerMatcher := &worker.Config.Handler.(*API).matcher
@@ -314,8 +314,8 @@ func TestMySQLMatchConfirmationDeclineAndExpiry(t *testing.T) {
 	if fourth.Confirmation == nil {
 		t.Fatal("deadline cancellation proposal missing")
 	}
-	if _, err := store.db.ExecContext(ctx, `UPDATE match_tickets SET confirm_until = UTC_TIMESTAMP(6) - INTERVAL 1 SECOND
-		WHERE batch_id = ? AND match_state = 'confirming'`, fourth.Confirmation.ID); err != nil {
+	if _, err := store.db.ExecContext(ctx, `UPDATE match_tickets SET confirm_until = statement_timestamp() - INTERVAL '1 second'
+		WHERE batch_id = $1 AND match_state = 'confirming'`, fourth.Confirmation.ID); err != nil {
 		t.Fatal(err)
 	}
 	roomTestRequest(t, ctx, entry, http.MethodDelete, "/v1/matchmaking/tickets/"+fourth.ID, leader.AccessToken, "", http.StatusNoContent, nil)
@@ -324,7 +324,7 @@ func TestMySQLMatchConfirmationDeclineAndExpiry(t *testing.T) {
 		t.Fatalf("late cancellation bypassed the deadline for the other unconfirmed ticket: %+v", status)
 	}
 	var rooms int
-	if err := store.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM hosted_rooms WHERE mode_key = ?`, mode).Scan(&rooms); err != nil || rooms != 0 {
+	if err := store.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM hosted_rooms WHERE mode_key = $1`, mode).Scan(&rooms); err != nil || rooms != 0 {
 		t.Fatalf("cancelled confirmation created a room: %d %v", rooms, err)
 	}
 }

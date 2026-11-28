@@ -154,7 +154,7 @@ func verifyStorageReadSet(ctx context.Context, tx *sql.Tx, targets []storageBatc
 		var revision string
 		ref := target.ref
 		err := tx.QueryRowContext(ctx, `SELECT revision FROM storage_objects
-			WHERE collection_key = ? AND owner_id = ? AND object_key = ? FOR UPDATE`,
+			WHERE collection_key = $1 AND owner_id = $2 AND object_key = $3 FOR UPDATE`,
 			ref.Collection, ref.Owner, ref.Key).Scan(&revision)
 		if err != nil && !IsMissing(err) {
 			return err

@@ -11,20 +11,12 @@ import (
 	"time"
 )
 
-func TestMySQLScoreboardResetDispatchIsFencedAndAtomic(t *testing.T) {
-	writer, peer := testStore(t), testStore(t)
+func TestPostgresScoreboardResetDispatchIsFencedAndAtomic(t *testing.T) {
+	writer, peer := testPostgresStore(t), testPostgresStore(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
-	for _, host := range []*Store{writer, peer} {
-		host.db.SetMaxOpenConns(1)
-		host.db.SetMaxIdleConns(1)
-	}
+	advance := testPostgresRankClock(t, ctx, writer, peer)
 	boundary := time.Date(2025, time.February, 1, 0, 0, 0, 0, time.UTC)
-	advance := func(now time.Time) {
-		t.Helper()
-		setScoreboardResetTestTime(t, ctx, writer, now)
-		setScoreboardResetTestTime(t, ctx, peer, now)
-	}
 	advance(boundary.Add(-time.Second))
 	account, err := writer.CreateAccount(ctx, rand.Text()+"@example.test", "Settlement actor", rand.Text(), Player)
 	if err != nil {
@@ -59,13 +51,13 @@ func TestMySQLScoreboardResetDispatchIsFencedAndAtomic(t *testing.T) {
 			}
 		}
 		_, err := tx.ExecContext(ctx, `INSERT INTO audit_log (actor_id, action, target, outcome, details)
-			VALUES (?, ?, ?, 'success', '{}')`, account.ID, key, fmt.Sprintf("%s/%d", board.ID, reset.ClosedWindow.ID))
+			VALUES ($1, $2, $3, 'success', '{}')`, account.ID, key, fmt.Sprintf("%s/%d", board.ID, reset.ClosedWindow.ID))
 		return err
 	}
 	count := func(key string, window uint64, want int) {
 		t.Helper()
 		var total int
-		err := peer.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM audit_log WHERE action = ? AND target = ?`, key,
+		err := peer.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM audit_log WHERE action = $1 AND target = $2`, key,
 			fmt.Sprintf("%s/%d", board.ID, window)).Scan(&total)
 		if err != nil || total != want {
 			t.Fatalf("committed effects for %s/%d: %d, %v, want %d", key, window, total, err, want)
@@ -103,14 +95,14 @@ func TestMySQLScoreboardResetDispatchIsFencedAndAtomic(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer scoreTx.Rollback()
-	if err := scoreTx.QueryRowContext(ctx, `SELECT id FROM scoreboards WHERE id = ? FOR SHARE`, board.ID).Scan(&board.ID); err != nil {
+	if err := scoreTx.QueryRowContext(ctx, `SELECT id FROM scoreboards WHERE id = $1 FOR SHARE`, board.ID).Scan(&board.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := scoreTx.ExecContext(ctx, `INSERT INTO scoreboard_entries (board_id, window_id, character_id, score, secondary_score, submissions)
-		VALUES (?, 1, ?, 900, 0, 1)`, board.ID, character.ID); err != nil {
+		VALUES ($1, 1, $2, 900, 0, 1)`, board.ID, character.ID); err != nil {
 		t.Fatal(err)
 	}
-	setScoreboardResetTestTime(t, ctx, peer, boundary)
+	setPostgresRankTestTime(t, ctx, peer, boundary)
 	assertScoreboardResetDispatch(t, ctx, second, 4, 0)
 	if err := scoreTx.Commit(); err != nil {
 		t.Fatal(err)
@@ -163,20 +155,17 @@ func TestMySQLScoreboardResetDispatchIsFencedAndAtomic(t *testing.T) {
 		t.Fatal(err)
 	}
 	var listeners int
-	if err := peer.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM scoreboard_reset_listeners WHERE board_id = ?`, board.ID).Scan(&listeners); err != nil || listeners != 0 {
+	if err := peer.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM scoreboard_reset_listeners WHERE board_id = $1`, board.ID).Scan(&listeners); err != nil || listeners != 0 {
 		t.Fatalf("retired board kept %d reset listeners: %v", listeners, err)
 	}
 }
 
-func TestMySQLScoreboardResetCalendarRecoversAfterHostCancellation(t *testing.T) {
-	first, second := testStore(t), testStore(t)
+func TestPostgresScoreboardResetCalendarRecoversAfterHostCancellation(t *testing.T) {
+	first, second := testPostgresStore(t), testPostgresStore(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	for _, host := range []*Store{first, second} {
-		host.db.SetMaxOpenConns(1)
-		host.db.SetMaxIdleConns(1)
-		setScoreboardResetTestTime(t, ctx, host, time.Date(2024, time.January, 30, 1, 0, 0, 0, time.UTC))
-	}
+	advance := testPostgresRankClock(t, ctx, first, second)
+	advance(time.Date(2024, time.January, 30, 1, 0, 0, 0, time.UTC))
 	definition := ScoreboardDefinition{Key: "calendar-reset-" + rand.Text(), Name: "Calendar reset", ResetCron: "@monthly"}
 	board, err := first.CreateScoreboard(ctx, definition)
 	if err != nil {
@@ -190,16 +179,14 @@ func TestMySQLScoreboardResetCalendarRecoversAfterHostCancellation(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, host := range []*Store{first, second} {
-		setScoreboardResetTestTime(t, ctx, host, time.Date(2024, time.April, 1, 0, 0, 0, 0, time.UTC))
-	}
+	advance(time.Date(2024, time.April, 1, 0, 0, 0, 0, time.UTC))
 	apply := func(ctx context.Context, tx *sql.Tx, reset ScoreboardReset) error {
 		if reset.Board.ID != board.ID || !reset.ClosedWindow.Closed || reset.ClosedWindow.EndsAt == nil ||
 			!reset.ClosedWindow.EndsAt.Equal(reset.NextWindow.StartsAt) {
 			return fmt.Errorf("incorrect calendar reset %+v", reset)
 		}
 		_, err := tx.ExecContext(ctx, `INSERT INTO audit_log (actor_id, action, target, outcome, details)
-			VALUES (?, ?, ?, 'success', '{}')`, operator.ID, listenerKey, reset.ClosedWindow.EndsAt.Format(time.DateOnly))
+			VALUES ($1, $2, $3, 'success', '{}')`, operator.ID, listenerKey, reset.ClosedWindow.EndsAt.Format(time.DateOnly))
 		return err
 	}
 	hostContext, stopHost := context.WithCancel(ctx)
@@ -217,7 +204,7 @@ func TestMySQLScoreboardResetCalendarRecoversAfterHostCancellation(t *testing.T)
 		t.Fatalf("canceled host completed %d: %v", n, err)
 	}
 	var effects int
-	if err := second.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM audit_log WHERE action = ?`, listenerKey).Scan(&effects); err != nil || effects != 0 {
+	if err := second.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM audit_log WHERE action = $1`, listenerKey).Scan(&effects); err != nil || effects != 0 {
 		t.Fatalf("canceled host committed %d effects: %v", effects, err)
 	}
 	if err := first.Close(); err != nil {
@@ -242,7 +229,7 @@ func TestMySQLScoreboardResetCalendarRecoversAfterHostCancellation(t *testing.T)
 		case <-ctx.Done():
 			t.Fatalf("replacement host only committed %d calendar windows: %v", effects, ctx.Err())
 		case <-check.C:
-			if err := second.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM audit_log WHERE action = ?`, listenerKey).Scan(&effects); err != nil {
+			if err := second.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM audit_log WHERE action = $1`, listenerKey).Scan(&effects); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -251,17 +238,10 @@ func TestMySQLScoreboardResetCalendarRecoversAfterHostCancellation(t *testing.T)
 	<-done
 	assertScoreboardResetDispatch(t, ctx, restarted, 2, 0)
 	for _, day := range []string{"2024-02-01", "2024-03-01", "2024-04-01"} {
-		if err := second.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM audit_log WHERE action = ? AND target = ?`, listenerKey,
+		if err := second.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM audit_log WHERE action = $1 AND target = $2`, listenerKey,
 			day).Scan(&effects); err != nil || effects != 1 {
 			t.Fatalf("calendar boundary %s settled %d times: %v", day, effects, err)
 		}
-	}
-}
-
-func setScoreboardResetTestTime(t *testing.T, ctx context.Context, host *Store, now time.Time) {
-	t.Helper()
-	if _, err := host.db.ExecContext(ctx, `SET timestamp = ?`, now.Unix()); err != nil {
-		t.Fatal(err)
 	}
 }
 

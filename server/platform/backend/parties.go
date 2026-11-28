@@ -52,10 +52,10 @@ func readPartyView(ctx context.Context, db partyQuery, accountID string) (partyV
 		p.relay_sequence, caller.member_instance, m.account_id, a.display_name,
 		COALESCE(m.character_id, ''), m.ready, EXISTS (
 			SELECT 1 FROM account_presence pr JOIN auth_sessions ss ON pr.session_id = ss.id
-			WHERE pr.account_id = m.account_id AND pr.expires_at > UTC_TIMESTAMP(6) AND ss.revoked_at IS NULL
-			AND ss.access_expires > UTC_TIMESTAMP(6))
+			WHERE pr.account_id = m.account_id AND pr.expires_at > statement_timestamp() AND ss.revoked_at IS NULL
+			AND ss.access_expires > statement_timestamp())
 		FROM party_members caller JOIN parties p ON caller.party_id = p.id JOIN party_members m ON m.party_id = p.id
-		JOIN accounts a ON m.account_id = a.id WHERE caller.account_id = ? ORDER BY m.joined_at, m.account_id`, accountID)
+		JOIN accounts a ON m.account_id = a.id WHERE caller.account_id = $1 ORDER BY m.joined_at, m.account_id`, accountID)
 	if err != nil {
 		return partyView{}, err
 	}
@@ -103,7 +103,7 @@ func (s *Store) CreatePartyWithSettings(ctx context.Context, owner string, capac
 		}
 		id := rand.Text()
 		if _, err := tx.ExecContext(ctx, `INSERT INTO parties (id, leader_id, capacity, join_policy, listed, labels)
-			VALUES (?, ?, ?, ?, ?, ?)`, id, owner, capacity, settings.JoinPolicy, settings.Listed, labels); err != nil {
+			VALUES ($1, $2, $3, $4, $5, $6::jsonb)`, id, owner, capacity, settings.JoinPolicy, settings.Listed, labels); err != nil {
 			return struct{}{}, err
 		}
 		if err := insertPartyMember(ctx, tx, id, owner); err != nil {
@@ -140,7 +140,7 @@ func (s *Store) InviteParty(ctx context.Context, partyID, from, target string) (
 		}
 		var busy bool
 		err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM party_members WHERE account_id = a.id)
-			FROM accounts a WHERE a.id = ? AND (banned_until IS NULL OR banned_until <= UTC_TIMESTAMP(6))`, target).Scan(&busy)
+			FROM accounts a WHERE a.id = $1 AND (banned_until IS NULL OR banned_until <= statement_timestamp())`, target).Scan(&busy)
 		if IsMissing(err) {
 			return PartyInvite{}, ErrNotFound
 		}
@@ -153,8 +153,9 @@ func (s *Store) InviteParty(ctx context.Context, partyID, from, target string) (
 		invite := PartyInvite{ID: rand.Text(), PartyID: partyID, From: from,
 			ExpiresAt: time.Now().UTC().Add(5 * time.Minute).Truncate(time.Microsecond)}
 		_, err = tx.ExecContext(ctx, `INSERT INTO party_invites (id, party_id, inviter_id, target_id, expires_at)
-			VALUES (?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE id = ?, inviter_id = ?, expires_at = ?`,
-			invite.ID, partyID, from, target, invite.ExpiresAt, invite.ID, from, invite.ExpiresAt)
+			VALUES ($1, $2, $3, $4, $5) ON CONFLICT (party_id, target_id) DO UPDATE
+			SET id = EXCLUDED.id, inviter_id = EXCLUDED.inviter_id, expires_at = EXCLUDED.expires_at`,
+			invite.ID, partyID, from, target, invite.ExpiresAt)
 		if err != nil {
 			return PartyInvite{}, err
 		}
@@ -165,8 +166,8 @@ func (s *Store) InviteParty(ctx context.Context, partyID, from, target string) (
 
 func (s *Store) PartyInvites(ctx context.Context, accountID string) ([]PartyInvite, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT i.id, i.party_id, i.inviter_id, a.display_name, i.expires_at
-		FROM party_invites i JOIN accounts a ON a.id = i.inviter_id WHERE i.target_id = ?
-		AND i.expires_at > UTC_TIMESTAMP(6) ORDER BY i.expires_at DESC LIMIT 50`, accountID)
+		FROM party_invites i JOIN accounts a ON a.id = i.inviter_id WHERE i.target_id = $1
+		AND i.expires_at > statement_timestamp() ORDER BY i.expires_at DESC LIMIT 50`, accountID)
 	if err != nil {
 		return nil, err
 	}
@@ -194,8 +195,8 @@ func (s *Store) AcceptPartyInvite(ctx context.Context, accountID, partyID, invit
 		if err := verifyPartyApplicant(ctx, tx, partyID, leader, accountID); err != nil {
 			return struct{}{}, err
 		}
-		result, err := tx.ExecContext(ctx, `DELETE FROM party_invites WHERE id = ? AND party_id = ? AND target_id = ?
-			AND expires_at > UTC_TIMESTAMP(6)`, inviteID, partyID, accountID)
+		result, err := tx.ExecContext(ctx, `DELETE FROM party_invites WHERE id = $1 AND party_id = $2 AND target_id = $3
+			AND expires_at > statement_timestamp()`, inviteID, partyID, accountID)
 		if err != nil {
 			return struct{}{}, err
 		}
@@ -217,7 +218,7 @@ func (s *Store) AcceptPartyInvite(ctx context.Context, accountID, partyID, invit
 }
 
 func (s *Store) DeclinePartyInvite(ctx context.Context, accountID, inviteID string) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM party_invites WHERE id = ? AND target_id = ?`, inviteID, accountID)
+	_, err := s.db.ExecContext(ctx, `DELETE FROM party_invites WHERE id = $1 AND target_id = $2`, inviteID, accountID)
 	return err
 }
 
@@ -234,14 +235,14 @@ func (s *Store) ReadyParty(ctx context.Context, accountID, partyID, characterID 
 			return struct{}{}, err
 		}
 		var member string
-		err := tx.QueryRowContext(ctx, `SELECT account_id FROM party_members WHERE account_id = ? AND party_id = ?`, accountID, partyID).Scan(&member)
+		err := tx.QueryRowContext(ctx, `SELECT account_id FROM party_members WHERE account_id = $1 AND party_id = $2`, accountID, partyID).Scan(&member)
 		if IsMissing(err) {
 			return struct{}{}, ErrForbidden
 		}
 		if err != nil {
 			return struct{}{}, err
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE party_members SET character_id = NULLIF(?, ''), ready = ? WHERE account_id = ? AND party_id = ?`,
+		_, err = tx.ExecContext(ctx, `UPDATE party_members SET character_id = NULLIF($1, ''), ready = $2 WHERE account_id = $3 AND party_id = $4`,
 			characterID, ready, accountID, partyID)
 		if err != nil {
 			return struct{}{}, err
@@ -263,7 +264,7 @@ func (s *Store) LeaveParty(ctx context.Context, accountID, partyID string) error
 		if err := publishPartyChange(ctx, tx, partyID); err != nil {
 			return struct{}{}, err
 		}
-		deleted, err := tx.ExecContext(ctx, `DELETE FROM party_members WHERE party_id = ? AND account_id = ?`, partyID, accountID)
+		deleted, err := tx.ExecContext(ctx, `DELETE FROM party_members WHERE party_id = $1 AND account_id = $2`, partyID, accountID)
 		if err != nil {
 			return struct{}{}, err
 		}
@@ -281,11 +282,11 @@ func (s *Store) LeaveParty(ctx context.Context, accountID, partyID string) error
 			return struct{}{}, nil
 		}
 		var successor string
-		err = tx.QueryRowContext(ctx, `SELECT account_id FROM party_members WHERE party_id = ? ORDER BY joined_at, account_id LIMIT 1`, partyID).Scan(&successor)
+		err = tx.QueryRowContext(ctx, `SELECT account_id FROM party_members WHERE party_id = $1 ORDER BY joined_at, account_id LIMIT 1`, partyID).Scan(&successor)
 		if IsMissing(err) {
-			_, err = tx.ExecContext(ctx, `DELETE FROM parties WHERE id = ?`, partyID)
+			_, err = tx.ExecContext(ctx, `DELETE FROM parties WHERE id = $1`, partyID)
 		} else if err == nil {
-			_, err = tx.ExecContext(ctx, `UPDATE parties SET leader_id = ? WHERE id = ?`, successor, partyID)
+			_, err = tx.ExecContext(ctx, `UPDATE parties SET leader_id = $1 WHERE id = $2`, successor, partyID)
 		}
 		return struct{}{}, err
 	})
@@ -293,7 +294,7 @@ func (s *Store) LeaveParty(ctx context.Context, accountID, partyID string) error
 }
 
 func insertPartyMember(ctx context.Context, tx *sql.Tx, partyID, account string) error {
-	_, err := tx.ExecContext(ctx, `INSERT INTO party_members (party_id, account_id, member_instance) VALUES (?, ?, ?)`,
+	_, err := tx.ExecContext(ctx, `INSERT INTO party_members (party_id, account_id, member_instance) VALUES ($1, $2, $3)`,
 		partyID, account, rand.Text())
 	return DuplicateRecord(err)
 }
@@ -301,7 +302,7 @@ func insertPartyMember(ctx context.Context, tx *sql.Tx, partyID, account string)
 func lockParty(ctx context.Context, tx *sql.Tx, partyID string) (string, int, error) {
 	var leader string
 	var capacity int
-	err := tx.QueryRowContext(ctx, `SELECT leader_id, capacity FROM parties WHERE id = ? FOR UPDATE`, partyID).Scan(&leader, &capacity)
+	err := tx.QueryRowContext(ctx, `SELECT leader_id, capacity FROM parties WHERE id = $1 FOR UPDATE`, partyID).Scan(&leader, &capacity)
 	if IsMissing(err) {
 		err = ErrNotFound
 	}
@@ -310,7 +311,7 @@ func lockParty(ctx context.Context, tx *sql.Tx, partyID string) (string, int, er
 
 func checkPartyCapacity(ctx context.Context, tx *sql.Tx, partyID string, capacity int) error {
 	var count int
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM party_members WHERE party_id = ?`, partyID).Scan(&count); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM party_members WHERE party_id = $1`, partyID).Scan(&count); err != nil {
 		return err
 	}
 	if count >= capacity {

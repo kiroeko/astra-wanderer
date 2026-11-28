@@ -28,7 +28,7 @@ type GuildMember struct {
 
 func guildRole(ctx context.Context, db rowQuery, guild, account string) (string, error) {
 	var role string
-	err := db.QueryRowContext(ctx, `SELECT member_role FROM guild_members WHERE guild_id = ? AND account_id = ?`, guild, account).Scan(&role)
+	err := db.QueryRowContext(ctx, `SELECT member_role FROM guild_members WHERE guild_id = $1 AND account_id = $2`, guild, account).Scan(&role)
 	if IsMissing(err) {
 		return "", ErrForbidden
 	}
@@ -37,7 +37,7 @@ func guildRole(ctx context.Context, db rowQuery, guild, account string) (string,
 
 func lockGuild(ctx context.Context, tx *sql.Tx, id string) (bool, error) {
 	var open bool
-	err := tx.QueryRowContext(ctx, `SELECT open_join FROM guilds WHERE id = ? FOR UPDATE`, id).Scan(&open)
+	err := tx.QueryRowContext(ctx, `SELECT open_join FROM guilds WHERE id = $1 FOR UPDATE`, id).Scan(&open)
 	if IsMissing(err) {
 		return false, ErrNotFound
 	}
@@ -73,7 +73,7 @@ func (s *Store) guildDirectory(ctx context.Context) ([]Guild, error) {
 }
 
 func (s *Store) currentGuild(ctx context.Context, account string) (*Guild, error) {
-	guild, err := scanGuild(s.db.QueryRowContext(ctx, guildView+` JOIN guild_members mine ON mine.guild_id = g.id AND mine.account_id = ?`, account))
+	guild, err := scanGuild(s.db.QueryRowContext(ctx, guildView+` JOIN guild_members mine ON mine.guild_id = g.id AND mine.account_id = $1`, account))
 	if errors.Is(err, ErrNotFound) {
 		return nil, nil
 	}
@@ -81,8 +81,8 @@ func (s *Store) currentGuild(ctx context.Context, account string) (*Guild, error
 		return nil, err
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT gm.account_id, a.display_name, gm.member_role FROM guild_members gm
-		JOIN accounts a ON a.id = gm.account_id WHERE gm.guild_id = ? AND EXISTS
-		(SELECT 1 FROM guild_members mine WHERE mine.guild_id = ? AND mine.account_id = ?) ORDER BY gm.joined_at, gm.account_id`,
+		JOIN accounts a ON a.id = gm.account_id WHERE gm.guild_id = $1 AND EXISTS
+		(SELECT 1 FROM guild_members mine WHERE mine.guild_id = $2 AND mine.account_id = $3) ORDER BY gm.joined_at, gm.account_id`,
 		guild.ID, guild.ID, account)
 	if err != nil {
 		return nil, err
@@ -108,13 +108,13 @@ func (s *Store) createGuild(ctx context.Context, owner, name string, open bool) 
 			return Guild{}, err
 		}
 		id := rand.Text()
-		if _, err := tx.ExecContext(ctx, `INSERT INTO guilds (id, name, owner_id, open_join) VALUES (?, ?, ?, ?)`, id, name, owner, open); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO guilds (id, name, owner_id, open_join) VALUES ($1, $2, $3, $4)`, id, name, owner, open); err != nil {
 			return Guild{}, DuplicateRecord(err)
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO guild_members (guild_id, account_id, member_role) VALUES (?, ?, 'owner')`, id, owner); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO guild_members (guild_id, account_id, member_role) VALUES ($1, $2, 'owner')`, id, owner); err != nil {
 			return Guild{}, DuplicateRecord(err)
 		}
-		return scanGuild(tx.QueryRowContext(ctx, guildView+` WHERE g.id = ?`, id))
+		return scanGuild(tx.QueryRowContext(ctx, guildView+` WHERE g.id = $1`, id))
 	})
 }
 
@@ -128,14 +128,14 @@ func (s *Store) joinGuild(ctx context.Context, guild, account string) (Guild, er
 			return Guild{}, err
 		}
 		if _, err := guildRole(ctx, tx, guild, account); err == nil {
-			return scanGuild(tx.QueryRowContext(ctx, guildView+` WHERE g.id = ?`, guild))
+			return scanGuild(tx.QueryRowContext(ctx, guildView+` WHERE g.id = $1`, guild))
 		} else if !errors.Is(err, ErrForbidden) {
 			return Guild{}, err
 		}
 		if !open {
 			var invited bool
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM guild_invites WHERE guild_id = ? AND account_id = ?
-				AND expires_at > UTC_TIMESTAMP(6))`, guild, account).Scan(&invited); err != nil {
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM guild_invites WHERE guild_id = $1 AND account_id = $2
+				AND expires_at > statement_timestamp())`, guild, account).Scan(&invited); err != nil {
 				return Guild{}, err
 			}
 			if !invited {
@@ -143,19 +143,19 @@ func (s *Store) joinGuild(ctx context.Context, guild, account string) (Guild, er
 			}
 		}
 		var size int
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM guild_members WHERE guild_id = ?`, guild).Scan(&size); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM guild_members WHERE guild_id = $1`, guild).Scan(&size); err != nil {
 			return Guild{}, err
 		}
 		if size >= maxGuildMembers {
 			return Guild{}, ErrConflict
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO guild_members (guild_id, account_id, member_role) VALUES (?, ?, 'member')`, guild, account); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO guild_members (guild_id, account_id, member_role) VALUES ($1, $2, 'member')`, guild, account); err != nil {
 			return Guild{}, DuplicateRecord(err)
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM guild_invites WHERE guild_id = ? AND account_id = ?`, guild, account); err != nil {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM guild_invites WHERE guild_id = $1 AND account_id = $2`, guild, account); err != nil {
 			return Guild{}, err
 		}
-		return scanGuild(tx.QueryRowContext(ctx, guildView+` WHERE g.id = ?`, guild))
+		return scanGuild(tx.QueryRowContext(ctx, guildView+` WHERE g.id = $1`, guild))
 	})
 }
 
@@ -182,18 +182,18 @@ func (s *Store) inviteGuild(ctx context.Context, guild, from, to string) error {
 			return struct{}{}, ErrForbidden
 		}
 		var already bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM guild_members WHERE account_id = ?)`, to).Scan(&already); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM guild_members WHERE account_id = $1)`, to).Scan(&already); err != nil {
 			return struct{}{}, err
 		}
 		if already {
 			return struct{}{}, ErrConflict
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM guild_invites WHERE guild_id = ? AND account_id = ? AND expires_at <= UTC_TIMESTAMP(6)`, guild, to); err != nil {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM guild_invites WHERE guild_id = $1 AND account_id = $2 AND expires_at <= statement_timestamp()`, guild, to); err != nil {
 			return struct{}{}, err
 		}
 		id := rand.Text()
 		result, err := tx.ExecContext(ctx, `INSERT INTO guild_invites (guild_id, account_id, expires_at)
-			VALUES (?, ?, UTC_TIMESTAMP(6) + INTERVAL 2 DAY) ON DUPLICATE KEY UPDATE expires_at = expires_at`, guild, to)
+			VALUES ($1, $2, statement_timestamp() + INTERVAL '2 day') ON CONFLICT (guild_id, account_id) DO NOTHING`, guild, to)
 		if err != nil {
 			return struct{}{}, err
 		}
@@ -230,9 +230,9 @@ func (s *Store) editGuildMember(ctx context.Context, guild, actor, member, role 
 			return struct{}{}, err
 		}
 		if role == "" {
-			_, err = tx.ExecContext(ctx, `DELETE FROM guild_members WHERE guild_id = ? AND account_id = ?`, guild, member)
+			_, err = tx.ExecContext(ctx, `DELETE FROM guild_members WHERE guild_id = $1 AND account_id = $2`, guild, member)
 		} else {
-			_, err = tx.ExecContext(ctx, `UPDATE guild_members SET member_role = ? WHERE guild_id = ? AND account_id = ?`, role, guild, member)
+			_, err = tx.ExecContext(ctx, `UPDATE guild_members SET member_role = $1 WHERE guild_id = $2 AND account_id = $3`, role, guild, member)
 		}
 		if err != nil {
 			return struct{}{}, err
@@ -293,7 +293,7 @@ func (a *API) registerGuildRoutes() {
 		return emptyResponse(w, a.store.editGuildMember(r.Context(), r.PathValue("guild"), user.ID, r.PathValue("account"), ""))
 	})
 	a.Protect("DELETE /v1/guilds/{guild}", func(w http.ResponseWriter, r *http.Request, user Identity) error {
-		result, err := a.store.db.ExecContext(r.Context(), `DELETE FROM guilds WHERE id = ? AND owner_id = ?`, r.PathValue("guild"), user.ID)
+		result, err := a.store.db.ExecContext(r.Context(), `DELETE FROM guilds WHERE id = $1 AND owner_id = $2`, r.PathValue("guild"), user.ID)
 		if err == nil {
 			var count int64
 			count, err = result.RowsAffected()

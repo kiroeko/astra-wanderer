@@ -558,7 +558,7 @@ function HostConfig({ api }) {
     ['网络轮询', report.network.poll_interval], ['入房超时', report.network.join_timeout],
     ['房间上限', report.network.max_rooms], ['连接上限', report.network.max_connections],
     ['每轮读取上限', report.network.max_messages_per_poll], ['每秒入站消息上限', report.network.receive_quota.messages_per_second],
-    ['每秒入站字节上限', report.network.receive_quota.bytes_per_second], ['MySQL 池连接上限', report.mysql_max_connections],
+    ['每秒入站字节上限', report.network.receive_quota.bytes_per_second], ['数据库连接池上限', report.database_max_connections],
     ['排空期限', report.drain_timeout], ['奖励提交超时', report.reward_commit_timeout], ['待写日志上限', report.effect_journal_capacity],
     ['集群', report.features.cluster], ['运营验证器', report.features.operator_mfa], ['邮件找回', report.features.password_recovery],
     ['平台供应器', report.features.providers?.join('、') || '—'],

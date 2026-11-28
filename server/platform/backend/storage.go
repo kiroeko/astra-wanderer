@@ -59,13 +59,13 @@ func scanObject(row rowScanner) (StorageObject, error) {
 
 func (s *Store) storageObject(ctx context.Context, collection, owner, key, viewer string) (StorageObject, error) {
 	return scanObject(s.db.QueryRowContext(ctx, `SELECT `+objectColumns+` FROM storage_objects o
-		WHERE collection_key = ? AND owner_id = ? AND object_key = ? AND `+storageVisible, collection, owner, key, viewer, viewer))
+		WHERE collection_key = $2 AND owner_id = $3 AND object_key = $4 AND `+storageVisible, viewer, collection, owner, key))
 }
 
 func (s *Store) storageList(ctx context.Context, collection, owner, after, viewer string, limit int) (storagePage, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT `+objectColumns+` FROM storage_objects o
-		WHERE collection_key = ? AND owner_id = ? AND object_key > ? AND `+storageVisible+` ORDER BY object_key LIMIT ?`,
-		collection, owner, after, viewer, viewer, limit+1)
+		WHERE collection_key = $2 AND owner_id = $3 AND object_key > $4 AND `+storageVisible+` ORDER BY object_key LIMIT $5`,
+		viewer, collection, owner, after, limit+1)
 	if err != nil {
 		return storagePage{}, err
 	}
@@ -103,7 +103,7 @@ func putStorageObject(ctx context.Context, tx *sql.Tx, input StorageWriteRequest
 	next := rand.Text()
 	if input.Revision == "" {
 		var objects int
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM storage_objects WHERE collection_key = ? AND owner_id = ?`,
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM storage_objects WHERE collection_key = $1 AND owner_id = $2`,
 			collection, owner).Scan(&objects); err != nil {
 			return StorageObject{}, err
 		}
@@ -116,8 +116,11 @@ func putStorageObject(ctx context.Context, tx *sql.Tx, input StorageWriteRequest
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO storage_objects
 			(collection_key, owner_id, object_key, format_version, revision, value_data, read_access, server_write_only)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, collection, owner, key, storageFormat, next, []byte(input.Value),
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, collection, owner, key, storageFormat, next, []byte(input.Value),
 			policy.Read, policy.ServerWriteOnly); err != nil {
+			if SQLState(err) == "22P05" || SQLState(err) == "22003" {
+				return StorageObject{}, ErrInvalid
+			}
 			return StorageObject{}, DuplicateRecord(err)
 		}
 	} else {
@@ -125,10 +128,13 @@ func putStorageObject(ctx context.Context, tx *sql.Tx, input StorageWriteRequest
 		if input.Policy != nil {
 			readAccess, serverWriteOnly = input.Policy.Read, input.Policy.ServerWriteOnly
 		}
-		changed, err := tx.ExecContext(ctx, `UPDATE storage_objects SET value_data = ?, revision = ?,
-			read_access = COALESCE(?, read_access), server_write_only = COALESCE(?, server_write_only)
-			WHERE collection_key = ? AND owner_id = ? AND object_key = ? AND revision = ? AND format_version = ?`,
+		changed, err := tx.ExecContext(ctx, `UPDATE storage_objects SET value_data = $1, revision = $2,
+			read_access = COALESCE($3, read_access), server_write_only = COALESCE($4, server_write_only)
+			WHERE collection_key = $5 AND owner_id = $6 AND object_key = $7 AND revision = $8 AND format_version = $9`,
 			[]byte(input.Value), next, readAccess, serverWriteOnly, collection, owner, key, input.Revision, storageFormat)
+		if SQLState(err) == "22P05" || SQLState(err) == "22003" {
+			return StorageObject{}, ErrInvalid
+		}
 		if err := ChangedSave(changed, err); err != nil {
 			return StorageObject{}, err
 		}
@@ -137,7 +143,7 @@ func putStorageObject(ctx context.Context, tx *sql.Tx, input StorageWriteRequest
 		return StorageObject{}, err
 	}
 	return scanObject(tx.QueryRowContext(ctx, `SELECT `+objectColumns+` FROM storage_objects
-		WHERE collection_key = ? AND owner_id = ? AND object_key = ?`, collection, owner, key))
+		WHERE collection_key = $1 AND owner_id = $2 AND object_key = $3`, collection, owner, key))
 }
 
 func validateStorageWrite(input StorageWriteRequest) error {

@@ -7,8 +7,8 @@ import (
 	"testing"
 )
 
-func TestMySQLStorageIndexBackfillAndUpdates(t *testing.T) {
-	store := testStore(t)
+func TestPostgresStorageIndexBackfillAndUpdates(t *testing.T) {
+	store := testPostgresStore(t)
 	ctx := t.Context()
 	collection := StorageCollection{Key: "test-" + rand.Text()}
 	account, err := store.CreateAccount(ctx, rand.Text()+"@example.test", "寻路者", rand.Text(), Player)
@@ -32,6 +32,9 @@ func TestMySQLStorageIndexBackfillAndUpdates(t *testing.T) {
 	if err := store.registerStorageIndexes(ctx, definition); err != nil {
 		t.Fatal(err)
 	}
+	write("array", "", `{"door":[{"angle":1.25}]}`)
+	write("huge", "", `{"door":{"angle":1e400}}`)
+	write("tiny", "", `{"door":{"angle":1e-600}}`)
 	search := func(index StorageIndex, query storageQuery) []StorageObject {
 		t.Helper()
 		result, err := store.searchStorage(ctx, collection.Key, account.ID, "", index, query)
@@ -44,6 +47,9 @@ func TestMySQLStorageIndexBackfillAndUpdates(t *testing.T) {
 	query := storageQuery{Min: &from, Max: &to}
 	if rows := search(index, query); len(rows) != 1 || rows[0].Key != first.Key {
 		t.Fatalf("backfill or numeric type check failed: %+v", rows)
+	}
+	if rows := search(index, storageQuery{Value: json.RawMessage(`0`)}); len(rows) != 1 || rows[0].Key != "tiny" {
+		t.Fatalf("subnormal indexed value did not round to zero: %+v", rows)
 	}
 	if rows := search(name, storageQuery{Value: json.RawMessage(`"A"`)}); len(rows) != 1 || rows[0].Key != first.Key {
 		t.Fatalf("case-sensitive string lookup failed: %+v", rows)

@@ -10,8 +10,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-
-	"github.com/go-sql-driver/mysql"
 )
 
 const (
@@ -96,11 +94,11 @@ func (s *Store) MultiUpdate(ctx context.Context, request MultiUpdateRequest) (Mu
 		result, err := InTx(ctx, s, func(tx *sql.Tx) (MultiUpdateResult, error) {
 			return plan.apply(ctx, tx)
 		})
-		var rejected *mysql.MySQLError
-		if attempt == 2 || !errors.As(err, &rejected) || rejected.Number != 1213 {
+		state := SQLState(err)
+		if attempt == 2 || (state != "40P01" && state != "40001") {
 			return result, err
 		}
-		// MySQL rolled back this transaction after detecting a deadlock.
+		// PostgreSQL rejected this transaction before it could commit.
 		// Other failures can hide a successful COMMIT, so return them.
 		select {
 		case <-ctx.Done():
@@ -193,7 +191,7 @@ func (plan *multiUpdatePlan) prepareStorage() error {
 
 func (plan multiUpdatePlan) readReceipt(ctx context.Context, query rowQuery) (MultiUpdateResult, bool, error) {
 	var digest, raw []byte
-	err := query.QueryRowContext(ctx, `SELECT payload_hash, response_data FROM multi_update_receipts WHERE request_key = ?`,
+	err := query.QueryRowContext(ctx, `SELECT payload_hash, response_data FROM multi_update_receipts WHERE request_key = $1`,
 		plan.request.RequestKey).Scan(&digest, &raw)
 	if IsMissing(err) {
 		return MultiUpdateResult{}, false, nil
@@ -221,8 +219,8 @@ func (plan multiUpdatePlan) apply(ctx context.Context, tx *sql.Tx) (MultiUpdateR
 	request := plan.request
 	// The claim and response commit together. Concurrent calls for this key
 	// wait behind the same row and then read the completed response.
-	_, err := tx.ExecContext(ctx, `INSERT INTO multi_update_receipts (request_key, payload_hash) VALUES (?, ?)
-		ON DUPLICATE KEY UPDATE request_key = request_key`, request.RequestKey, plan.digest[:])
+	_, err := tx.ExecContext(ctx, `INSERT INTO multi_update_receipts (request_key, payload_hash) VALUES ($1, $2)
+		ON CONFLICT (request_key) DO UPDATE SET request_key = EXCLUDED.request_key`, request.RequestKey, plan.digest[:])
 	if err != nil {
 		return MultiUpdateResult{}, err
 	}
@@ -244,7 +242,7 @@ func (plan multiUpdatePlan) apply(ctx context.Context, tx *sql.Tx) (MultiUpdateR
 		return MultiUpdateResult{}, err
 	}
 	for _, profile := range request.Profiles {
-		if _, err := tx.ExecContext(ctx, `UPDATE accounts SET display_name = ? WHERE id = ?`,
+		if _, err := tx.ExecContext(ctx, `UPDATE accounts SET display_name = $1 WHERE id = $2`,
 			profile.DisplayName, profile.AccountID); err != nil {
 			return MultiUpdateResult{}, err
 		}
@@ -276,13 +274,13 @@ func (plan multiUpdatePlan) apply(ctx context.Context, tx *sql.Tx) (MultiUpdateR
 	if err != nil {
 		return MultiUpdateResult{}, err
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE multi_update_receipts SET response_data = ? WHERE request_key = ?`, payload, request.RequestKey)
+	_, err = tx.ExecContext(ctx, `UPDATE multi_update_receipts SET response_data = $1 WHERE request_key = $2`, payload, request.RequestKey)
 	return result, err
 }
 
 func applyMultiUpdateGold(ctx context.Context, tx *sql.Tx, request string, change GoldWalletUpdate) (GoldWalletChange, error) {
 	result := GoldWalletChange{CharacterID: change.CharacterID}
-	err := tx.QueryRowContext(ctx, `SELECT gold FROM wallets WHERE character_id = ? FOR UPDATE`, change.CharacterID).Scan(&result.Previous)
+	err := tx.QueryRowContext(ctx, `SELECT gold FROM wallets WHERE character_id = $1 FOR UPDATE`, change.CharacterID).Scan(&result.Previous)
 	if err != nil && !IsMissing(err) {
 		return GoldWalletChange{}, err
 	}
@@ -290,8 +288,8 @@ func applyMultiUpdateGold(ctx context.Context, tx *sql.Tx, request string, chang
 	if result.Current < 0 || result.Current > maxWalletGold {
 		return GoldWalletChange{}, ErrConflict
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO wallets (character_id, gold) VALUES (?, ?)
-		ON DUPLICATE KEY UPDATE gold = ?`, change.CharacterID, result.Current, result.Current); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO wallets (character_id, gold) VALUES ($1, $2)
+		ON CONFLICT (character_id) DO UPDATE SET gold = EXCLUDED.gold`, change.CharacterID, result.Current); err != nil {
 		return GoldWalletChange{}, err
 	}
 	return result, RecordAssets(ctx, tx, change.CharacterID, multiUpdateSource, request, change.Delta, ItemStack{})

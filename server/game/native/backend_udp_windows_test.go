@@ -27,9 +27,9 @@ import (
 )
 
 func TestBackendHTTPAndManagedUDP(t *testing.T) {
-	dsn, dll := os.Getenv("ASTRA_TEST_MYSQL_DSN"), os.Getenv("ASTRA_NATIVE_DLL")
+	dsn, dll := os.Getenv("ASTRA_TEST_POSTGRES_DSN"), os.Getenv("ASTRA_NATIVE_DLL")
 	if dsn == "" || dll == "" {
-		t.Skip("build astra_native.dll and run server/scripts/test_mysql.py")
+		t.Skip("build astra_native.dll and run server/scripts/test_postgresql.py")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()

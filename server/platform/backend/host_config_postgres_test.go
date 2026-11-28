@@ -10,8 +10,8 @@ import (
 	"time"
 )
 
-func TestMySQLHostConfigScopeAndRouting(t *testing.T) {
-	store := testStore(t)
+func TestPostgresHostConfigScopeAndRouting(t *testing.T) {
+	store := testPostgresStore(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	first, second, entry, worker := roomTestHostsWithWorker(t, ctx, store)
@@ -32,7 +32,7 @@ func TestMySQLHostConfigScopeAndRouting(t *testing.T) {
 	roomTestRequest(t, ctx, entry, http.MethodGet, targeted, operator.AccessToken, "", 200, &report)
 	if report.Node.ID != second.node.ID || report.Network.PollInterval != second.network.Limits().PollInterval ||
 		len(report.Modes) != 1 || report.Modes[0].Key != "listing" || report.Modes[0].SimulationHz != 60 ||
-		report.Modes[0].MoveHz != 30 || report.Modes[0].SnapshotHz != 20 || report.MySQLMaxConnections != 24 {
+		report.Modes[0].MoveHz != 30 || report.Modes[0].SnapshotHz != 20 || report.DatabaseMaxConnections != 24 {
 		t.Fatalf("wrong effective settings for selected runtime: %+v", report)
 	}
 	var nodes []Node

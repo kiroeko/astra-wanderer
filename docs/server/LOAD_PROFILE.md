@@ -1,5 +1,7 @@
 # 游戏服负载实测
 
+本页保留迁移前的 Windows 宿主、原生 MySQL 8.0 和 NVMe 实测，包括下文的耗时、吞吐与资源占用表。当前脚本运行同一八人远征流程，使用 Docker PostgreSQL，并独立报告游戏进程和数据库容器的用量。两套环境的 CPU 调度和存储介质不同。[当前复测方法](#复现)
+
 2026-11-28，在游戏服与 MySQL 共用两个 P 核的测试中，64 个八人房间同时击倒守卫时，等待本地日志持久接收的房间回调有 **1.97%–11.53%** 超过 60 Hz 单帧预算。此前同步等待 MySQL 的单房批写版本为 **54.5%–55.8%**。后台合批将最后一波奖励提交到 MySQL 的积压消化时间控制在两轮 **1.60–1.65 秒**。这里分别计量公开击倒前的等待和个人掉落变得可领取前的等待。[本地持久接收](#64-房同时击杀的本地持久接受耗时) · [后台消化速度](#个人掉落积压和数据库消化速度)
 
 ## 测试环境
@@ -90,7 +92,7 @@ QPC 使用 Windows 高精度计时器包围每次 `room.advance`，合并各房�
 
 C 在预热后消除了 64 房每 50 波新建的 800 个连接，但两个样本的 p99 都高于 B，MySQL 结束工作集也增到 **305–307 MiB**。这组测量支持保留 8 个空闲连接的默认值。8 房的尾部波动较大。集中击杀与普通游玩时击杀的频率不同，仍应单独看实战步进。六轮合计 **32,640** 笔计时事务均成功，逐档查询核对的总数为 **276,096 份**个人掉落，含预热。
 
-原始逐笔时延、每档硬件与 InnoDB 计数、冻结的源码与试验脚本位于本机 `%TEMP%/astra-guard-ab-ekz99wvr/`。其中 `A1`、`B1`、`C1`、`C2`、`B2`、`A2` 是独立运行，`summary.json` 是对逐笔样本的汇总。下节的 `TestMySQLGuardDropBurst` 可在目标主机上重复相同的房数和波次。
+原始逐笔时延、每档硬件与 InnoDB 计数、冻结的源码与试验脚本位于本机 `%TEMP%/astra-guard-ab-ekz99wvr/`。其中 `A1`、`B1`、`C1`、`C2`、`B2`、`A2` 是独立运行，`summary.json` 是对逐笔样本的汇总。下节的 `TestPostgresGuardDropBurst` 可在 PostgreSQL 上重复相同的房数和波次。
 
 另测 D 候选，允许同宿主并发的多个房间合并其 SQL。4 个直接写入通道都忙时，后到的房间等待下一条多行语句，单条上限 128 行。此次按 D、B、D 顺序开三个新库，在相同的 8、32、64 房阶段前增加 1 房 150 波。同期 B 对照位于 `B3`，D 的两轮位于 `D1`、`D2`，与上表使用的六轮独立。
 
@@ -121,13 +123,16 @@ D 的 64 房吞吐达到每秒 **2,445–2,499** 个房间回调，实际落表�
 
 ## 复现
 
-正式宿主的实战脚本需要 Windows x64、Python 的 `psutil`、MySQL 8.0 工具和已构建的 `astra_native.dll`。脚本编译 Go 宿主和 C# SDK 压测端，创建临时数据库，在本机组建互相独立的八人林地房。注册与登录遵守正式 API 的每 IP 限额，64 个账号准备约需四分钟，该阶段排除在采样之外。以下 CPU 编号适用于本报告的机器，其他主机可省略两个 CPU 参数，或按实际拓扑选择。
+正式宿主的实战脚本需要 Windows x64、Go、.NET SDK、Python 的 `psutil`、可运行 Linux 容器的 Docker 和已构建的 `astra_native.dll`。脚本编译 Go 宿主和 C# SDK 压测端，在本机组建互相独立的八人林地房。注册与登录遵守正式 API 的每 IP 限额，64 个账号准备约需四分钟，该阶段排除在采样之外。先用一房运行即可验证全流程。Docker 在特定 WSL 发行版中时添加 `--wsl-distro Ubuntu-24.04`，原生桥在其他位置时使用 `--native <DLL路径>`。
 
 ```powershell
-python server/scripts/profile_expedition.py --rooms 8 --seconds 55 --cpus 4,6 --client-cpus 8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31 --output "$env:TEMP/astra-host-profile.json"
+python server/scripts/profile_expedition.py --rooms 1 --seconds 30 --output "$env:TEMP/astra-postgres-smoke.json"
+python server/scripts/profile_expedition.py --rooms 8 --seconds 55 --cpus 4,6 --client-cpus 8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31 --output "$env:TEMP/astra-postgres-8x8.json"
 ```
 
-正常退出会删除临时数据库。如果压测中途退出后留下了 `astra-host-profile-*` 目录，运行 `./server/scripts/test.ps1 -FixtureName <临时目录名> -WhatIf` 可核对清理目标，去掉 `-WhatIf` 即可执行。脚本只接受当前用户临时目录下的压测实例，并检查标志文件、目录链接和正在使用该实例的进程。
+`--cpus` 和 `--client-cpus` 分别约束 Windows 游戏进程及 SDK 压测端，CPU 编号应按本机拓扑选择。数据库的 Linux CPU 编号和配额由 Docker 管理。报告中 `windows_host` 是 Windows 进程的累计 CPU、工作集、私有内存和 I/O 采样摘要。`postgresql_container` 用容器 cgroup 在采样前后的 CPU 秒差计算平均等效核，并列出边界时刻的内存、Linux CPU 集合及配额。它覆盖 PostgreSQL 所有后台进程和短时采样命令。容器内存包含缓存和记入该组的 tmpfs 页。
+
+临时 PostgreSQL 17 数据目录位于 tmpfs。`postgresql_counters_delta` 记录当前数据库的提交和回滚、块读取、缓冲命中和临时文件字节，以及整个独立 PostgreSQL 实例的 WAL 字节和记录数。这些累计统计有刷新延迟，块读取也可能命中 Linux 页缓存。部署盘的写入吞吐和 fsync 尾延迟需要在目标存储上复测。运行结束会清理容器和临时文件，指定的 JSON 报告保存在 `--output` 路径。
 
 从仓库根目录使用 PowerShell。移动测试依赖已构建的 Windows 原生桥。将 `ASTRA_LOAD_ROOMS` 改为 `8` 可复测小档。仓库测试输出实发输入及实收快照。上表的 QPC p99 来自实验计时探针，常规输出使用 Go 房间计时。
 
@@ -137,10 +142,10 @@ $env:ASTRA_LOAD_ROOMS = '32'
 go -C server test ./game/native -count=1 -v '-run=^TestExpeditionManyRooms$'
 
 $env:ASTRA_TEST_DROP_BURST_ROUNDS = '50'
-python server/scripts/test_mysql.py -- ./game '-run=^TestMySQLGuardDropBurst$' -v
+python server/scripts/test_postgresql.py -- ./game '-run=^TestPostgresGuardDropBurst$' -v
 ```
 
-数据库命令创建临时实例、运行五档后清理。重现原波数时分别用 `/rooms-1$`、`/rooms-8$` 等子测试筛选并设置对应波数。复测双核档时，从单独的 PowerShell 窗口先设置 `(Get-Process -Id $PID).ProcessorAffinity = 0x50` 和 `$env:GOMAXPROCS = '2'`，让新建测试进程和数据库继承同一 CPU 配额。
+数据库命令创建临时实例、运行五档后清理。重现原波数时分别用 `/rooms-1$`、`/rooms-8$` 等子测试筛选并设置对应波数。需要限制 Windows 测试进程时，可在单独的 PowerShell 窗口设置 `(Get-Process -Id $PID).ProcessorAffinity = 0x50` 和 `$env:GOMAXPROCS = '2'`。Docker 容器仍使用 Linux 侧分配的资源。
 
 本机原始移动样本保存在 `%TEMP%/astra-room-bench-nu5n9oq3/{results.json,qpc/results.json,qpc/ecores/results.json}`。掉落首批原始数据在 `%TEMP%/astra-drop-burst-d40263b7e9/`，双 P 核 8 / 16 房的补测在 `%TEMP%/astra-drop-burst-extra-c4ce6ad307/`。两处的 `transactions.jsonl`、`hardware.jsonl`、`machine.json` 分别记录逐事务时延与行数、系统采样、机器配置。
 
@@ -148,19 +153,19 @@ python server/scripts/test_mysql.py -- ./game '-run=^TestMySQLGuardDropBurst$' -
 
 ## 个人掉落写入阻塞时的双人联机验收
 
-在仓库根目录运行以下命令。脚本启动临时 MySQL、正式 Go 宿主和两个使用 GameNetworkingSockets 的 C# 客户端，结束时清理测试实例。
+在仓库根目录运行以下命令。脚本启动临时 PostgreSQL、正式 Go 宿主和两个使用 GameNetworkingSockets 的 C# 客户端，结束时清理测试实例。
 
 ```powershell
-python server/scripts/test_mysql.py --drop-journal -- github.com/kiroeko/astra-wanderer/server/platform/backend '-run=^$'
+python server/scripts/test_postgresql.py --drop-journal -- github.com/kiroeko/astra-wanderer/server/platform/backend '-run=^$'
 ```
 
-两个角色在林地击败同一守卫。脚本提前锁住角色行，并向 MySQL 查询确认掉落写入正在等待行锁。两个客户端均收到守卫死亡事件和生命值为零的快照，这时个人掉落列表与背包仍为空。保持数据库阻塞，两个客户端继续发送移动输入，各自观察到队友移动，并收到攻击增益指令的成功回执。每个客户端都从角色快照核对了自己和队友的增益及到期 tick。
+两个角色在林地击败同一守卫。脚本提前锁住角色行，并查询数据库确认掉落写入正在等待行锁。两个客户端均收到守卫死亡事件和生命值为零的快照，这时个人掉落列表与背包仍为空。保持数据库阻塞，两个客户端继续发送移动输入，各自观察到队友移动，并收到攻击增益指令的成功回执。每个客户端都从角色快照核对了自己和队友的增益及到期 tick。
 
 本机连续两次运行中，从确认写入受阻到强制结束宿主均经过 1.39 秒。两名玩家分别在 1.25 秒和 1.26 秒的观察窗口内各收到 25 个快照，服务端时钟各前进 75 tick；最新移动确认序号第一轮各前进 36，第二轮各前进 37。该测量覆盖一个房间、两名走本机回环网络的客户端。
 
 脚本在释放行锁前强制结束宿主和它留下的数据库写入连接，并核对尚无掉落记录。随后使用相同节点标识和日志目录重启宿主，两名玩家重新登录，在新建的同地图房间走到原掉落位置，各自领取一份奖励。脚本核对公开死亡事件仅带两个坐标，并与恢复后的实际掉落位置一致，同时检查领取他人的掉落被拒绝、重复领取没有增加物品或经验，以及数据库最后恰有两份已领取的个人掉落。
 
-另运行 `python server/scripts/test_mysql.py --cluster -- github.com/kiroeko/astra-wanderer/server/platform/backend '-run=^$'` 验证公开增益的重连路径。观察者在增益生效时重连，欢迎快照仍包含队友同一个到期 tick，两人都在到期后的权威快照中观察到增益移除。
+另运行 `python server/scripts/test_postgresql.py --cluster -- github.com/kiroeko/astra-wanderer/server/platform/backend '-run=^$'` 验证公开增益的重连路径。观察者在增益生效时重连，欢迎快照仍包含队友同一个到期 tick，两人都在到期后的权威快照中观察到增益移除。
 
 ## 64 房同时击杀的本地持久接受耗时
 
@@ -184,7 +189,7 @@ Go 与真实 MySQL 的 InnoDB 进程共用逻辑 CPU 4 和 6，每轮在独立�
 
 完成速度使用第一波开始到该轮所有掉落已提交 MySQL 且本地消息已确认的总用时计算。每轮核对 512 位受益角色、含预热的 27,136 份个人掉落。四轮均通过，共 108,544 份。正式配置两轮游戏测试进程的峰值工作集约 59–60 MiB，InnoDB 约 232 MiB。核对文件使用同一块本地 NVMe，未施加云盘 IOPS 限额。高频输入无需等待该积压清空，玩家的个人掉落需到 MySQL 提交后才变得可查询、可拾取。
 
-复测时设置 `ASTRA_TEST_DROP_BURST_ROUNDS=50`，另外设置 `ASTRA_TEST_DROP_DELIVERY` 为 `journal` 或 `journal-batch`。运行 `python server/scripts/test_mysql.py -- ./game '-run=^TestMySQLGuardDropBurst$/^rooms-64$' -v`。输出含逐房分位数、超预算数、峰值积压、最后一波后的排空时间和完成速度。
+复测时设置 `ASTRA_TEST_DROP_BURST_ROUNDS=50`，另外设置 `ASTRA_TEST_DROP_DELIVERY` 为 `journal` 或 `journal-batch`。运行 `python server/scripts/test_postgresql.py -- ./game '-run=^TestPostgresGuardDropBurst$/^rooms-64$' -v`。输出含逐房分位数、超预算数、峰值积压、最后一波后的排空时间和完成速度。
 
 ## 分层调度后的八房实战
 

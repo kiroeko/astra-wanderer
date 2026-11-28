@@ -4,7 +4,7 @@
 
 ## 本地开发
 
-先在 `server/configs/config.local.json` 配置 MySQL 并完成迁移。设置环境变量 `ASTRA_ADMIN_PASSWORD` 后，在仓库的 `server/` 目录创建首次登录的管理员。该命令和 Go 服务默认读取同一个启动配置。[数据库和启动配置](../server/CONFIGURATION.md#mysql-连接)
+先在 `server/configs/config.local.json` 配置 PostgreSQL 并完成迁移。设置环境变量 `ASTRA_ADMIN_PASSWORD` 后，在仓库的 `server/` 目录创建首次登录的管理员。该命令和 Go 服务默认读取同一个启动配置。[数据库和启动配置](../server/CONFIGURATION.md#postgresql-连接)
 
 ```powershell
 go run ./cmd/astra provision-admin -email ops@example.com -name AstraOps
@@ -26,7 +26,7 @@ Vite 默认把 `/v1` 代理到 `http://127.0.0.1:7080`。用环境变量 `ASTRA_
 - 同源部署时，将站点上的 `/v1` 反向代理到 Go。
 - 跨域部署时，构建前设置 `VITE_API_URL` 为 Go 的 HTTPS 源，并为 Go 配置 `-admin-origin` 为运营台的 HTTPS 源。
 
-运营访问令牌和刷新令牌只在当前页面的内存中保留，刷新页面需要重新登录。MySQL 和游戏宿主配置见 [持久化后端](../server/BACKEND.md)。
+运营访问令牌和刷新令牌只在当前页面的内存中保留，刷新页面需要重新登录。PostgreSQL 和游戏宿主配置见 [持久化后端](../server/BACKEND.md)。
 
 后端开启邮件找回后，运营账号也可以在登录页申请重置码。改密成功后需要重新登录。
 
@@ -38,7 +38,7 @@ Vite 默认把 `/v1` 代理到 `http://127.0.0.1:7080`。用环境变量 `ASTRA_
 
 管理员可在「运营人员」页面为新邮箱签发邀请、检查验证器状态和移除运营权限。被邀请的人在登录页选择「接受运营邀请」，设置自己的密码。[运营人员与邀请](../server/OPERATOR_STAFF.md)
 
-运行多节点时，顶部的宿主选择框可切换房间、指标和节点排空操作。账号、聊天和审计等共享数据仍由同一个 MySQL 数据库提供。
+运行多节点时，顶部的宿主选择框可切换房间、指标和节点排空操作。账号、聊天和审计等共享数据仍由同一个 PostgreSQL 数据库提供。
 
 「宿主配置」可独立选择节点，核对实际监听、玩法频率、连接和入站预算。启动配置改动后可在节点重启时核对生效值。[宿主配置接口](../server/HOST_CONFIGURATION.md)
 

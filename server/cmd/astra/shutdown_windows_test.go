@@ -25,9 +25,9 @@ import (
 )
 
 func TestWindowsHostShutdownPhases(t *testing.T) {
-	dsn, dll := os.Getenv("ASTRA_TEST_MYSQL_DSN"), os.Getenv("ASTRA_NATIVE_DLL")
+	dsn, dll := os.Getenv("ASTRA_TEST_POSTGRES_DSN"), os.Getenv("ASTRA_NATIVE_DLL")
 	if dsn == "" || dll == "" {
-		t.Skip("use server/scripts/test_mysql.py with the built native bridge")
+		t.Skip("use server/scripts/test_postgresql.py with the built native bridge")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
@@ -56,7 +56,7 @@ func TestWindowsHostShutdownPhases(t *testing.T) {
 	if err := os.WriteFile(configPath, config, 0600); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("ASTRA_MYSQL_DSN", dsn)
+	t.Setenv("ASTRA_POSTGRES_DSN", dsn)
 	t.Setenv("ASTRA_CLUSTER_KEY", rand.Text()+rand.Text())
 	client := &http.Client{Timeout: time.Second}
 	defer client.CloseIdleConnections()
@@ -80,8 +80,8 @@ func TestWindowsHostShutdownPhases(t *testing.T) {
 		}},
 		AfterShutdown: []hostlifecycle.Hook{func(ctx context.Context) error {
 			var hostPresent, roomPresent bool
-			if err := observer.DB().QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM room_hosts WHERE id = ?),
-				EXISTS (SELECT 1 FROM hosted_rooms WHERE id = ?)`, node, room.ID).Scan(&hostPresent, &roomPresent); err != nil {
+			if err := observer.DB().QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM room_hosts WHERE id = $1),
+				EXISTS (SELECT 1 FROM hosted_rooms WHERE id = $2)`, node, room.ID).Scan(&hostPresent, &roomPresent); err != nil {
 				return err
 			}
 			if hostPresent || roomPresent {

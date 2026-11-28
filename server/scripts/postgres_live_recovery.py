@@ -1,9 +1,8 @@
-"""Test recovery of revision-backed subscriptions through a real MySQL disconnect."""
+"""Test recovery of revision-backed subscriptions through a real PostgreSQL disconnect."""
 
 from contextlib import ExitStack, contextmanager
 import http.client
 import json
-import re
 import secrets
 import select
 import socket
@@ -11,10 +10,10 @@ import socketserver
 import threading
 import time
 from urllib.error import HTTPError
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
 
-class _MySQLConnection(socketserver.BaseRequestHandler):
+class _PostgresConnection(socketserver.BaseRequestHandler):
     def handle(self):
         proxy = self.server
         with proxy.lock:
@@ -46,11 +45,11 @@ class _MySQLConnection(socketserver.BaseRequestHandler):
             return
 
 
-class _MySQLGate(socketserver.ThreadingTCPServer):
+class _PostgresGate(socketserver.ThreadingTCPServer):
     daemon_threads = True
 
     def __init__(self, upstream_port):
-        super().__init__(("127.0.0.1", 0), _MySQLConnection)
+        super().__init__(("127.0.0.1", 0), _PostgresConnection)
         self.upstream = ("127.0.0.1", upstream_port)
         self.lock = threading.Lock()
         self.connections = set()
@@ -77,14 +76,21 @@ class _MySQLGate(socketserver.ThreadingTCPServer):
 
 @contextmanager
 def _database_gate(dsn):
-    target = re.fullmatch(r"(.+)@tcp\(127\.0\.0\.1:(\d+)\)/astra_test", dsn)
-    if target is None:
-        raise RuntimeError("the recovery fixture requires its disposable loopback MySQL DSN")
-    with _MySQLGate(int(target[2])) as gate:
+    target = urlsplit(dsn)
+    if (target.scheme not in {"postgres", "postgresql"} or target.hostname != "127.0.0.1"
+            or target.path != "/astra_test" or target.port is None or target.fragment
+            or any(key in {"host", "hostaddr", "port", "service", "dbname"}
+                   for key, _ in parse_qsl(target.query, keep_blank_values=True))):
+        raise RuntimeError("the recovery fixture requires its disposable loopback PostgreSQL DSN")
+    # Keep the original encoded credentials and connection options. Only the
+    # host socket changes; both nodes must still use the same disposable database.
+    userinfo, separator, _ = target.netloc.rpartition("@")
+    with _PostgresGate(target.port) as gate:
+        authority = f"{userinfo}{separator}127.0.0.1:{gate.server_address[1]}"
         runner = threading.Thread(target=gate.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
         runner.start()
         try:
-            yield gate, f"{target[1]}@tcp(127.0.0.1:{gate.server_address[1]})/astra_test"
+            yield gate, target._replace(netloc=authority).geturl()
         finally:
             gate.disconnect()
             gate.shutdown()
@@ -146,9 +152,9 @@ def _expect_status(request, origin, path, expected, token=None):
 
 
 def check_cross_host_live_recovery(binary, native, directory, env, *, start_host, request, create_player):
-    with _database_gate(env["ASTRA_TEST_MYSQL_DSN"]) as (gate, proxy_dsn):
+    with _database_gate(env["ASTRA_TEST_POSTGRES_DSN"]) as (gate, proxy_dsn):
         with start_host(binary, native, directory, env, "live-db-writer") as writer:
-            observer_env = dict(env, ASTRA_MYSQL_DSN=proxy_dsn)
+            observer_env = dict(env, ASTRA_POSTGRES_DSN=proxy_dsn)
             with start_host(binary, native, directory, observer_env, "live-db-observer", expose_process=True) as (observer, process):
                 _check_projections(gate, writer, observer, process, request, create_player)
 
@@ -252,6 +258,6 @@ def _check_projections(gate, writer, observer, process, request, create_player):
                 if roster(change.get("upsert", [])) != {visible_id: "committed after recovery"} or change.get("remove"):
                     raise RuntimeError(f"live presence restored an unsubscribed target: {change}")
         request(observer, "/readyz")
-        print(f"Live MySQL recovery: cut {closed} pooled TCP connections for {restored-disconnected:.3f}s; "
+        print(f"Live PostgreSQL recovery: cut {closed} pooled TCP connections for {restored-disconnected:.3f}s; "
               f"open streams reconciled in {(reconciled-restored)*1000:.0f}ms, fresh baselines in {(projected-restored)*1000:.0f}ms. "
               "Cancelled stream slot freed and unfollow remained in effect.")

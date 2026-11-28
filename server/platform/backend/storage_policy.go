@@ -29,7 +29,7 @@ func (policy StoragePolicy) valid() bool {
 // All player reads apply the object policy after authorizing collection access.
 // An empty viewer is used only by trusted server code. Keep the SQL values
 // aligned with StorageReadCollection and StorageReadOwner.
-const storageVisible = "(? = '' OR o.read_access = 0 OR (o.read_access = 1 AND o.owner_id = ?))"
+const storageVisible = "($1::text = '' OR o.read_access = 0 OR (o.read_access = 1 AND o.owner_id = $1))"
 
 // SetStorageObjectPolicy changes an object's policy and advances its revision
 // without changing its value. Only trusted callers can invoke this API.
@@ -41,14 +41,14 @@ func (s *Store) SetStorageObjectPolicy(ctx context.Context, ref StorageObjectRef
 		if err := lockStorageScope(ctx, tx, ref.Collection, false); err != nil {
 			return StorageObject{}, err
 		}
-		result, err := tx.ExecContext(ctx, `UPDATE storage_objects SET read_access = ?, server_write_only = ?, revision = ?
-			WHERE collection_key = ? AND owner_id = ? AND object_key = ? AND revision = ? AND format_version = ?`,
+		result, err := tx.ExecContext(ctx, `UPDATE storage_objects SET read_access = $1, server_write_only = $2, revision = $3
+			WHERE collection_key = $4 AND owner_id = $5 AND object_key = $6 AND revision = $7 AND format_version = $8`,
 			policy.Read, policy.ServerWriteOnly, rand.Text(), ref.Collection, ref.Owner, ref.Key, revision, storageFormat)
 		if err := ChangedSave(result, err); err != nil {
 			return StorageObject{}, err
 		}
 		return scanObject(tx.QueryRowContext(ctx, `SELECT `+objectColumns+` FROM storage_objects
-			WHERE collection_key = ? AND owner_id = ? AND object_key = ?`, ref.Collection, ref.Owner, ref.Key))
+			WHERE collection_key = $1 AND owner_id = $2 AND object_key = $3`, ref.Collection, ref.Owner, ref.Key))
 	})
 }
 
@@ -57,7 +57,7 @@ func (s *Store) SetStorageObjectPolicy(ctx context.Context, ref StorageObjectRef
 func requireStorageOwnerWrite(ctx context.Context, tx *sql.Tx, ref StorageObjectRef) error {
 	var policy StoragePolicy
 	err := tx.QueryRowContext(ctx, `SELECT read_access, server_write_only FROM storage_objects
-		WHERE collection_key = ? AND owner_id = ? AND object_key = ? FOR UPDATE`,
+		WHERE collection_key = $1 AND owner_id = $2 AND object_key = $3 FOR UPDATE`,
 		ref.Collection, ref.Owner, ref.Key).Scan(&policy.Read, &policy.ServerWriteOnly)
 	if IsMissing(err) {
 		return nil

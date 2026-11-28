@@ -55,7 +55,7 @@ func (s *Store) joinParty(ctx context.Context, partyID, account string, canEditR
 		var leader string
 		var capacity int
 		var policy PartyJoinPolicy
-		err := tx.QueryRowContext(ctx, `SELECT leader_id, capacity, join_policy FROM parties WHERE id = ? FOR UPDATE`,
+		err := tx.QueryRowContext(ctx, `SELECT leader_id, capacity, join_policy FROM parties WHERE id = $1 FOR UPDATE`,
 			partyID).Scan(&leader, &capacity, &policy)
 		if IsMissing(err) {
 			err = ErrNotFound
@@ -64,7 +64,7 @@ func (s *Store) joinParty(ctx context.Context, partyID, account string, canEditR
 			return PartyJoinResult{}, err
 		}
 		var existing string
-		err = tx.QueryRowContext(ctx, `SELECT party_id FROM party_members WHERE account_id = ?`, account).Scan(&existing)
+		err = tx.QueryRowContext(ctx, `SELECT party_id FROM party_members WHERE account_id = $1`, account).Scan(&existing)
 		if err == nil {
 			if existing == partyID {
 				return PartyJoinResult{State: "joined"}, nil
@@ -110,14 +110,14 @@ func verifyPartyApplicant(ctx context.Context, tx *sql.Tx, partyID, leader, acco
 	}
 	var active, member, blocked bool
 	err := tx.QueryRowContext(ctx, `SELECT
-			(a.banned_until IS NULL OR a.banned_until <= UTC_TIMESTAMP(6))
-			AND (l.banned_until IS NULL OR l.banned_until <= UTC_TIMESTAMP(6)),
+			(a.banned_until IS NULL OR a.banned_until <= statement_timestamp())
+			AND (l.banned_until IS NULL OR l.banned_until <= statement_timestamp()),
 		EXISTS (SELECT 1 FROM party_members WHERE account_id = a.id),
 		EXISTS (SELECT 1 FROM party_members peer JOIN account_blocks b
 			ON (b.blocker_id = a.id AND b.target_id = peer.account_id)
 			OR (b.target_id = a.id AND b.blocker_id = peer.account_id)
-			WHERE peer.party_id = ?)
-		FROM accounts a JOIN accounts l ON l.id = ? WHERE a.id = ?`, partyID, leader, account).Scan(&active, &member, &blocked)
+			WHERE peer.party_id = $1)
+		FROM accounts a JOIN accounts l ON l.id = $2 WHERE a.id = $3`, partyID, leader, account).Scan(&active, &member, &blocked)
 	if err != nil {
 		return err
 	}
@@ -134,7 +134,7 @@ func requestPartyApproval(ctx context.Context, tx *sql.Tx, partyID string, capac
 	item := PartyJoinRequest{PartyID: partyID, AccountID: account}
 	err := tx.QueryRowContext(ctx, `SELECT r.id, a.display_name, r.created_at, r.expires_at
 		FROM party_join_requests r JOIN accounts a ON a.id = r.account_id
-		WHERE r.party_id = ? AND r.account_id = ? AND r.expires_at > UTC_TIMESTAMP(6)`, partyID, account).
+		WHERE r.party_id = $1 AND r.account_id = $2 AND r.expires_at > statement_timestamp()`, partyID, account).
 		Scan(&item.ID, &item.DisplayName, &item.CreatedAt, &item.ExpiresAt)
 	if !IsMissing(err) {
 		return item, err
@@ -142,14 +142,14 @@ func requestPartyApproval(ctx context.Context, tx *sql.Tx, partyID string, capac
 	if err := checkPartyCapacity(ctx, tx, partyID, capacity); err != nil {
 		return PartyJoinRequest{}, err
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM party_join_requests WHERE party_id = ? AND expires_at <= UTC_TIMESTAMP(6)`, partyID); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM party_join_requests WHERE party_id = $1 AND expires_at <= statement_timestamp()`, partyID); err != nil {
 		return PartyJoinRequest{}, err
 	}
 	var partyPending, accountPending int
 	err = tx.QueryRowContext(ctx, `SELECT
-		(SELECT COUNT(*) FROM party_join_requests WHERE party_id = ?),
-		(SELECT COUNT(*) FROM party_join_requests WHERE account_id = ? AND expires_at > UTC_TIMESTAMP(6)),
-		display_name, UTC_TIMESTAMP(6) FROM accounts WHERE id = ?`, partyID, account, account).
+		(SELECT COUNT(*) FROM party_join_requests WHERE party_id = $1),
+		(SELECT COUNT(*) FROM party_join_requests WHERE account_id = $2 AND expires_at > statement_timestamp()),
+		display_name, statement_timestamp() FROM accounts WHERE id = $3`, partyID, account, account).
 		Scan(&partyPending, &accountPending, &item.DisplayName, &item.CreatedAt)
 	if err != nil {
 		return PartyJoinRequest{}, err
@@ -159,7 +159,7 @@ func requestPartyApproval(ctx context.Context, tx *sql.Tx, partyID string, capac
 	}
 	item.ID, item.ExpiresAt = rand.Text(), item.CreatedAt.Add(5*time.Minute)
 	if _, err := tx.ExecContext(ctx, `INSERT INTO party_join_requests (id, party_id, account_id, created_at, expires_at)
-		VALUES (?, ?, ?, ?, ?)`, item.ID, partyID, account, item.CreatedAt, item.ExpiresAt); err != nil {
+		VALUES ($1, $2, $3, $4, $5)`, item.ID, partyID, account, item.CreatedAt, item.ExpiresAt); err != nil {
 		return PartyJoinRequest{}, err
 	}
 	return item, notify(ctx, tx, leader, "party-join/"+item.ID, "party_join_request", partyJoinNotice(item))
@@ -170,7 +170,7 @@ func partyJoinNotice(item PartyJoinRequest) map[string]string {
 }
 
 func clearPartyApplications(ctx context.Context, tx *sql.Tx, account string) error {
-	_, err := tx.ExecContext(ctx, `DELETE FROM party_join_requests WHERE account_id = ?`, account)
+	_, err := tx.ExecContext(ctx, `DELETE FROM party_join_requests WHERE account_id = $1`, account)
 	return err
 }
 
@@ -181,7 +181,7 @@ func addPartyMember(ctx context.Context, tx *sql.Tx, partyID, account string) er
 	var id, state string
 	err := tx.QueryRowContext(ctx, `SELECT t.id, t.match_state FROM match_ticket_members m
 		JOIN match_tickets t ON t.id = m.ticket_id
-		WHERE m.account_id = ? AND t.expires_at > UTC_TIMESTAMP(6)`, account).Scan(&id, &state)
+		WHERE m.account_id = $1 AND t.expires_at > statement_timestamp()`, account).Scan(&id, &state)
 	if err != nil && !IsMissing(err) {
 		return err
 	}
@@ -189,7 +189,7 @@ func addPartyMember(ctx context.Context, tx *sql.Tx, partyID, account string) er
 	case "confirming", "preparing", "allocating":
 		return netcode.ErrRoomBusy
 	case "queued":
-		if _, err := tx.ExecContext(ctx, `DELETE FROM match_tickets WHERE id = ? AND match_state = 'queued'`, id); err != nil {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM match_tickets WHERE id = $1 AND match_state = 'queued'`, id); err != nil {
 			return err
 		}
 		if err := markLive(ctx, tx, matchTopic(account)); err != nil {
@@ -216,7 +216,7 @@ func (s *Store) PartyJoinRequests(ctx context.Context, partyID, actor string) ([
 		}
 		rows, err := tx.QueryContext(ctx, `SELECT r.id, r.account_id, a.display_name, r.created_at, r.expires_at
 			FROM party_join_requests r JOIN accounts a ON a.id = r.account_id
-			WHERE r.party_id = ? AND r.expires_at > UTC_TIMESTAMP(6) ORDER BY r.created_at, r.id`, partyID)
+			WHERE r.party_id = $1 AND r.expires_at > statement_timestamp() ORDER BY r.created_at, r.id`, partyID)
 		if err != nil {
 			return nil, err
 		}
@@ -240,7 +240,7 @@ func (m *Matchmaker) AcceptPartyJoin(ctx context.Context, partyID, leader, reque
 	return m.changePartyAsLeader(ctx, partyID, leader, func(tx *sql.Tx) error {
 		var policy PartyJoinPolicy
 		var capacity int
-		if err := tx.QueryRowContext(ctx, `SELECT join_policy, capacity FROM parties WHERE id = ?`, partyID).Scan(&policy, &capacity); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT join_policy, capacity FROM parties WHERE id = $1`, partyID).Scan(&policy, &capacity); err != nil {
 			return err
 		}
 		if policy != PartyApproval {
@@ -287,8 +287,8 @@ func (s *Store) RemovePartyJoinRequest(ctx context.Context, partyID, actor, requ
 		if err := lockAccounts(ctx, tx, item.AccountID); err != nil {
 			return struct{}{}, err
 		}
-		result, err := tx.ExecContext(ctx, `DELETE FROM party_join_requests WHERE id = ? AND party_id = ?
-			AND expires_at > UTC_TIMESTAMP(6)`, requestID, partyID)
+		result, err := tx.ExecContext(ctx, `DELETE FROM party_join_requests WHERE id = $1 AND party_id = $2
+			AND expires_at > statement_timestamp()`, requestID, partyID)
 		if err != nil {
 			return struct{}{}, err
 		}
@@ -316,7 +316,7 @@ func (s *Store) RemovePartyJoinRequest(ctx context.Context, partyID, actor, requ
 func readPartyApplication(ctx context.Context, tx *sql.Tx, partyID, requestID string) (PartyJoinRequest, error) {
 	item := PartyJoinRequest{ID: requestID, PartyID: partyID}
 	err := tx.QueryRowContext(ctx, `SELECT account_id FROM party_join_requests
-		WHERE id = ? AND party_id = ? AND expires_at > UTC_TIMESTAMP(6)`, requestID, partyID).Scan(&item.AccountID)
+		WHERE id = $1 AND party_id = $2 AND expires_at > statement_timestamp()`, requestID, partyID).Scan(&item.AccountID)
 	if IsMissing(err) {
 		err = ErrNotFound
 	}
@@ -324,6 +324,9 @@ func readPartyApplication(ctx context.Context, tx *sql.Tx, partyID, requestID st
 }
 
 func (s *Store) prunePartyApplications(ctx context.Context) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM party_join_requests WHERE expires_at <= UTC_TIMESTAMP(6) LIMIT 128`)
+	_, err := s.db.ExecContext(ctx, `DELETE FROM party_join_requests WHERE id IN (
+		SELECT id FROM party_join_requests WHERE expires_at <= statement_timestamp()
+		ORDER BY expires_at, id LIMIT 128 FOR UPDATE SKIP LOCKED
+	)`)
 	return err
 }

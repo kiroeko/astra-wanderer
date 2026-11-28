@@ -28,13 +28,13 @@
 
 | 能力 | Astra 基线与证据 | 差距或下一项验收 |
 | --- | --- | --- |
-| 节点目录、负载分配、下线排空 | 已接入。`backend/room_directory.go`、`http_routing.go` 用 MySQL 租约、可用模式和房间数挑选宿主，支持排空节点。 | `MatchMaker.ts:selectProcessIdToCreateRoom` 可插入选址策略，并可只跑匹配进程。Astra 缺少按地区、资源水位组合的宿主选择接口及独立匹配角色。两节点测试应能排除过载节点并解释最终选址。 |
+| 节点目录、负载分配、下线排空 | 已接入。`backend/room_directory.go`、`http_routing.go` 用 PostgreSQL 租约、可用模式和房间数挑选宿主，支持排空节点。 | `MatchMaker.ts:selectProcessIdToCreateRoom` 可插入选址策略，并可只跑匹配进程。Astra 缺少按地区、资源水位组合的宿主选择接口及独立匹配角色。两节点测试应能排除过载节点并解释最终选址。 |
 | 节点间房间操作与 RPC | 部分。`http_routing.go:hostCall` 转发已注册的内部 HTTP 操作，`Room.OfferWorldState` 投递可合并的完整版本。 | `core/src/IPC.ts`、`MatchMaker.ts:remoteRoomCall` 支持通用请求路由。需在服务端注册有名、授权的房间指令，验证进入串行执行、超时、队满和跨宿主返回。 |
-| Presence、订阅、进程间即时唤醒 | 部分。`backend/live.go` 按 750 ms 集中读取有订阅的 MySQL 主题修订，以 SSE 通知客户端重新读取。 | `core/src/presence/Presence.ts`、`presence/redis-presence/src/index.ts` 含本地/Redis 实现、发布订阅、键过期、断线后重订。Astra 无可插拔跨宿主即时通知通道。验收第二宿主即刻醒来，失联后依持久修订补读。 |
+| Presence、订阅、进程间即时唤醒 | 部分。`backend/live.go` 按 750 ms 集中读取有订阅的 PostgreSQL 主题修订，以 SSE 通知客户端重新读取。 | `core/src/presence/Presence.ts`、`presence/redis-presence/src/index.ts` 含本地/Redis 实现、发布订阅、键过期、断线后重订。Astra 无可插拔跨宿主即时通知通道。验收第二宿主即刻醒来，失联后依持久修订补读。 |
 | 大厅筛选与变更 | 部分。`room_search.go` 支持标签、容量、排序、分页，大厅主题改变后重新读取。 | `core/src/rooms/LobbyRoom.ts` 可给各订阅筛选器发进入、更新、移出的差异。Astra 的大厅通知未逐个投影筛选条件。验收多订阅者筛选互不干扰及漏通知后恢复。 |
 | 队伍匹配、规则扩展 | 部分。`match_store.go`、`matchmaker.go` 支持持久票据、整队、条件、超时缩编；同库用命名锁扫描。 | `rooms/QueueRoom.ts` 支持可插入比较函数、等待周期放宽、组就绪回调与确认。这些是独立选项。吞吐应按多个模式同时排队测 p95/p99、取消等待与公平性。 |
-| 唯一会话与活跃席位 | 部分。MySQL 保证每个角色全局只有一席，GNS 断线检测和席位保留已接入。 | `bundles/colyseus/src/plugins/{unique-session,track-user-sessions,idle-kick}.ts` 另有账号/玩法范围选择、拒绝或顶替旧席、按真实应用互动踢空闲席。验收同账号多角色政策、心跳活跃但操作空闲的区别。 |
-| 目录与部署适配器 | 按需。Astra 目前主库、房间目录、席位事务统一使用 MySQL，节点在配置中发布自己的 HTTP/UDP 地址。 | 上游 `drivers/{redis-driver,mongoose-driver,drizzle-driver}` 对应房间目录，`traefik/src/index.ts` 注册后端路由。等价验收可采用目标游戏自己的基础设施，不要求引入同款产品。 |
+| 唯一会话与活跃席位 | 部分。PostgreSQL 保证每个角色全局只有一席，GNS 断线检测和席位保留已接入。 | `bundles/colyseus/src/plugins/{unique-session,track-user-sessions,idle-kick}.ts` 另有账号/玩法范围选择、拒绝或顶替旧席、按真实应用互动踢空闲席。验收同账号多角色政策、心跳活跃但操作空闲的区别。 |
+| 目录与部署适配器 | 按需。Astra 目前主库、房间目录、席位事务统一使用 PostgreSQL，节点在配置中发布自己的 HTTP/UDP 地址。 | 上游 `drivers/{redis-driver,mongoose-driver,drizzle-driver}` 对应房间目录，`traefik/src/index.ts` 注册后端路由。等价验收可采用目标游戏自己的基础设施，不要求引入同款产品。 |
 
 参考 [匹配调度](https://github.com/colyseus/colyseus/blob/8ddb8531da217eb100054fd8d869cf109cbc72ce/packages/core/src/MatchMaker.ts)、[Presence 接口](https://github.com/colyseus/colyseus/blob/8ddb8531da217eb100054fd8d869cf109cbc72ce/packages/core/src/presence/Presence.ts) 和 [可选房间插件](https://github.com/colyseus/colyseus/tree/8ddb8531da217eb100054fd8d869cf109cbc72ce/bundles/colyseus/src/plugins)。
 
@@ -43,12 +43,12 @@
 | 能力 | Astra 基线与证据 | 差距或下一项验收 |
 | --- | --- | --- |
 | 账号、匿名升级、OAuth | 部分。`backend/auth.go`、`platforms.go`、`password_reset.go` 有邮箱、会话、找回与 Steam 身份。 | `auth/src/oauth*.ts` 和 `database/src/services/AuthService.ts` 支持匿名身份升级与 OAuth。考核账号关联、冲突、撤销与保留既有资产。 |
-| 云存档、排行榜、配置 | 部分。有 MySQL 角色/世界存档、对象 CAS、分页榜单、赛季和分桶配置，见 `storage.go`、`world_store.go`、`leaderboards.go`、`config_releases.go`。 | 对照 `CloudSaveService.ts` 专门的槽位 API、`LeaderboardsService.ts:aroundMe` 与 `ConfigService.ts:subscribe`。验证同一槽位并发写、按个人名次附近取数、两节点配置通知。 |
+| 云存档、排行榜、配置 | 部分。有 PostgreSQL 角色/世界存档、对象 CAS、分页榜单、赛季和分桶配置，见 `storage.go`、`world_store.go`、`leaderboards.go`、`config_releases.go`。 | 对照 `CloudSaveService.ts` 专门的槽位 API、`LeaderboardsService.ts:aroundMe` 与 `ConfigService.ts:subscribe`。验证同一槽位并发写、按个人名次附近取数、两节点配置通知。 |
 | 分群与行为事件 | 缺口。`config_releases.go` 是按账号稳定分桶，`http_admin.go` 与 `region_metrics.go` 面向运行指标。 | `SegmentsService.ts` 支持预定义受众、计数及枚举，`AnalyticsService.ts:track` 接收事件及属性。可按业务需要验收受众投放与事件查询，双方都不能只凭 track 断言已有留存或漏斗产品。 |
 | 权限、审计、用户备注 | 部分。`backend/admin.go`、`http_admin.go` 有角色、封禁、审计、补发等操作。 | `ModerationService.ts` 可把版主授权限制到指定集合，`NotesService.ts` 有运营内部备注；对照实际工单需求分别验收授权边界与备注可见范围。 |
 | 实时运营台与调试面板 | 部分。`admin/src/main.jsx`、`backend/http_admin.go` 支持房间与成员、踢人、节点、AOI 热点、Prometheus 与排空。 | `monitor/src/components/RoomInspect.tsx`、`playground/src/sections` 另有状态树、连接/消息交互、Presence 检查与 CPU 剖析面板。敏感工具应限定权限，验收数据脱敏与操作审计。 |
-| 接口发现、测试工具 | 部分。Protobuf 统一生成 Go/C#，房间测试有内存假传输、真实 GNS、SDK、MySQL、弱网与双节点故障检验。 | `core/src/router` 和 `bundles/colyseus/test/RouterOpenAPI.test.ts` 涵盖 HTTP 路由描述。`testing/src/TestServer.ts`、`Room.ext.ts` 可供新玩法复用等下一步/补丁/消息工具。Astra 缺通用 HTTP 描述与可导入的玩法测试工具包。 |
-| 压测、诊断 SDK | 部分。`scripts/profile_expedition.py`、`test-network.ps1`、`test_mysql.py` 复现正式场景，`tick_histogram.go` 与运营 API 提供数据。 | `loadtest/src/index.ts` 可加载用户压测脚本、控制客户端到达和批量重连。`sdk/src/debug` 提供状态/预测调试。Astra 可先验收同一压测入口替换两种玩法和批量断线场景。[现有硬件实测](LOAD_PROFILE.md) |
+| 接口发现、测试工具 | 部分。Protobuf 统一生成 Go/C#，房间测试有内存假传输、真实 GNS、SDK、PostgreSQL、弱网与双节点故障检验。 | `core/src/router` 和 `bundles/colyseus/test/RouterOpenAPI.test.ts` 涵盖 HTTP 路由描述。`testing/src/TestServer.ts`、`Room.ext.ts` 可供新玩法复用等下一步/补丁/消息工具。Astra 缺通用 HTTP 描述与可导入的玩法测试工具包。 |
+| 压测、诊断 SDK | 部分。`scripts/profile_expedition.py`、`test-network.ps1`、`test_postgresql.py` 复现正式场景，`tick_histogram.go` 与运营 API 提供数据。 | `loadtest/src/index.ts` 可加载用户压测脚本、控制客户端到达和批量重连。`sdk/src/debug` 提供状态/预测调试。Astra 可先验收同一压测入口替换两种玩法和批量断线场景。[现有硬件实测](LOAD_PROFILE.md) |
 | 本地开发隧道、热重载、GeoIP | 按需。`scripts/setup.py`、Godot 与 CLI 提供本地开发路径，排空是生产能力。 | `tools`、`bundles/colyseus/src/vite.ts`、`tunnel`、`room-plugins/geoip` 分别涉及工具与开发部署、联调隧道、可选 IP 地理数据。发布前兼容旧 Schema serializer 属于本项目明确排除项。 |
 
 参考 [数据库服务](https://github.com/colyseus/colyseus/tree/8ddb8531da217eb100054fd8d869cf109cbc72ce/packages/database/src/services)、[运维监视器](https://github.com/colyseus/colyseus/tree/8ddb8531da217eb100054fd8d869cf109cbc72ce/packages/monitor)、[测试工具](https://github.com/colyseus/colyseus/tree/8ddb8531da217eb100054fd8d869cf109cbc72ce/packages/testing)。

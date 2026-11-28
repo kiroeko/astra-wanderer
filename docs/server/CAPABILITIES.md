@@ -1,6 +1,6 @@
 # 服务端功能对照与验收
 
-实现对照本地 Colyseus `8ddb8531` 和 Nakama `e33f5e72`。Astra 复用 GameNetworkingSockets `fb56c96` 的 UDP 加密、可靠消息、拥塞控制和连接保活。表中的验收以 Astra 的 Go、MySQL、C++ 模拟和 Godot 客户端为准。
+实现对照本地 Colyseus `8ddb8531` 和 Nakama `e33f5e72`。Astra 复用 GameNetworkingSockets `fb56c96` 的 UDP 加密、可靠消息、拥塞控制和连接保活。表中的验收以 Astra 的 Go、PostgreSQL、C++ 模拟和 Godot 客户端为准。
 
 本页汇总能力差距。逐项开发和验收可查[服务端能力明细](parity/README.md)，其中登记了上游入口、拆层后 Astra 的对应实现及尚待核验的范围。
 
@@ -15,13 +15,13 @@
 | 锁房、满员、原票、重连 | 房间控制与运营 API 可单房开关新预留，整队原子占位，重连恢复原席 | 满员与手动关闭是两种判断，跨节点可见性和竞争时序需分别核对。见下节。 |
 | 房间生命周期、消息和插件 | 串行权威 tick、入退席、动作回执、可靠提交和观察钩子 | 缺通用注册式房间 RPC、超时答复和可组合的生命周期插件。基线返回错误可关房，玩法 panic 的进程隔离还有缺口。[Colyseus 核心](COLYSEUS_PARITY.md#核心房间传输与表现) · [Nakama 房间](NAKAMA_PARITY.md#房间连接与消息分发) |
 | 实时同步、回溯与表现 | 心跳测时、输入确认与重演、插值和限量外推、基于视图的命中回溯、快照与区域增量 | 缺预测生成物与权威对象配对、任意自定义字段选择可靠/覆盖式交付、可靠事件等待指定状态修订的通用机制。断线自动重试及用户态输入策略另见矩阵。[同步验收](../network/QUALITY.md) · [Colyseus 核心](COLYSEUS_PARITY.md#核心房间传输与表现) |
-| 套接字与房间过载、宿主故障 | GNS 拥塞控制、有界队列、热区分包、慢席隔离、录制检查。农场可从 MySQL 重开 | 缺按连接时间窗限流的调度策略及活跃战斗的完整跨宿主检查点。用一台噪声客户和一台健康客户验公平性。出招中途停进程验 NPC、Buff、输入确认和资产。[Nakama 房间](NAKAMA_PARITY.md#房间连接与消息分发) · [弱网验收](../network/QUALITY.md) |
-| 大厅、匹配、部署与 Presence | 已有房间筛选、MySQL 租约、整队条件匹配、跨节点 HTTP 转发与 SSE 主题通知 | 缺候选索引与可插拔匹配、筛选后大厅逐条增删、任意成员流订阅、跨进程即时唤醒、按资源水位选址及弹性供应接口。[Colyseus 跨进程](COLYSEUS_PARITY.md#跨进程分配与会话) · [Nakama 匹配](NAKAMA_PARITY.md#匹配实例和玩法扩展) |
+| 套接字与房间过载、宿主故障 | GNS 拥塞控制、有界队列、热区分包、慢席隔离、录制检查。农场可从 PostgreSQL 重开 | 缺按连接时间窗限流的调度策略及活跃战斗的完整跨宿主检查点。用一台噪声客户和一台健康客户验公平性。出招中途停进程验 NPC、Buff、输入确认和资产。[Nakama 房间](NAKAMA_PARITY.md#房间连接与消息分发) · [弱网验收](../network/QUALITY.md) |
+| 大厅、匹配、部署与 Presence | 已有房间筛选、PostgreSQL 租约、整队条件匹配、跨节点 HTTP 转发与 SSE 主题通知 | 缺候选索引与可插拔匹配、筛选后大厅逐条增删、任意成员流订阅、跨进程即时唤醒、按资源水位选址及弹性供应接口。[Colyseus 跨进程](COLYSEUS_PARITY.md#跨进程分配与会话) · [Nakama 匹配](NAKAMA_PARITY.md#匹配实例和玩法扩展) |
 | 玩家与资产事务、查询 | 对象 CAS、修订号、JSON 单字段索引、金币和道具领域交易、幂等流水 | 缺通用对象批读、原子批写/删除、对象级 ACL、跨资源组合提交、多币种钱包、多条件检索和排序。数据库连接池预算和提交结果不明确时的处置也需验收。[Nakama 数据](NAKAMA_PARITY.md#数据资产和经济交易) |
 | 账号、队伍、好友与频道 | 邮箱找回、Steam、会话、好友与屏蔽、公会、整队匹配、聊天和持久通知 | 缺按多维主体限流、账号导出/删除、队长主动移交与踢人、频道在线成员变化、关注状态推送等独立操作。渠道登录和好友导入随发行平台选择。[Nakama 社交](NAKAMA_PARITY.md#登录账号与社交) |
 | 排行、赛事、订单与权益 | 胜场榜、固定赛程、截止结算、Steam 单笔订单核验及发货 | 缺个人附近名次、周期自动重置、订阅生命周期、退款/重发对账。核对跨宿主幂等及权益变化的先后顺序。[Nakama 排行与支付](NAKAMA_PARITY.md#排行支付与运维) |
 | 运营与可观测性 | 已有权限角色、封禁、审计、灰度设置、节点排空、AOI 和 tick 指标 | 缺 MFA、细粒度授权、按操作者/动作检索、客服备注、受众分群、路由级性能指标与跨进程状态检查。[Nakama 运维](NAKAMA_PARITY.md#排行支付与运维) · [Colyseus 运营](COLYSEUS_PARITY.md#持久服务运维与开发工具) |
-| 新玩法开发与部署选择 | 已有 Go/C# 协议生成、真实 UDP/MySQL/双节点用例和专项压测 | 缺可导入的通用玩法测试工具、路由发现与通用负载脚本入口。WebSocket/WebTransport、玩家中继、多语言解释器、替代数据库驱动按目标平台和运行方式选择。[Colyseus 工具](COLYSEUS_PARITY.md#持久服务运维与开发工具) · [Nakama 扩展](NAKAMA_PARITY.md#匹配实例和玩法扩展) |
+| 新玩法开发与部署选择 | 已有 Go/C# 协议生成、真实 UDP/PostgreSQL/双节点用例和专项压测 | 缺可导入的通用玩法测试工具、路由发现与通用负载脚本入口。WebSocket/WebTransport、玩家中继、多语言解释器、替代数据库驱动按目标平台和运行方式选择。[Colyseus 工具](COLYSEUS_PARITY.md#持久服务运维与开发工具) · [Nakama 扩展](NAKAMA_PARITY.md#匹配实例和玩法扩展) |
 
 ### 单房准入的实际边界
 
@@ -82,29 +82,29 @@
 | 可配置的队列条件 | 支持区服、人数、等级、标签与玩法声明的数值属性。每组可为属性指定自身值和接受范围 | 验证多组间双向范围约束、边界值、未知属性和组队入房 | Nakama `LocalMatchmaker`，Colyseus `QueueRoom` |
 | 实时订阅 | 已实现房间、通知、匹配和授权聊天的 SSE 变更提示，Godot 接入 | 验证跨节点变更、HTTP 恢复和聊天成员权限，退出后关闭无权限的旧订阅 | Colyseus `LobbyRoom`，Nakama `Tracker`、`StreamManager` |
 | 公会 | 已有开放或邀请加入的公会、会长和干部权限、持久化公会频道 | 双节点验收创建、邀请、干部授权、频道读取、退出和解散。Godot 提供公会入口与聊天频道 | Nakama `api_group.go`、`pipeline_channel.go` |
-| 赛事 | 支持配置赛程、报名、权威胜场和冠军奖励 | 临时 MySQL 验证已入队的迟到结算、报名时间、重复计分和多宿主并发发奖。Godot 提供报名和榜单，React 提供赛程配置 | Nakama `api_tournament.go`、`leaderboard_scheduler.go` |
+| 赛事 | 支持配置赛程、报名、权威胜场和冠军奖励 | 临时 PostgreSQL 验证已入队的迟到结算、报名时间、重复计分和多宿主并发发奖。Godot 提供报名和榜单，React 提供赛程配置 | Nakama `api_tournament.go`、`leaderboard_scheduler.go` |
 
 ## 数据、运营与部署
 
 | 功能 | Astra 基线 | 补齐后的验收 | 参考实现 |
 | --- | --- | --- | --- |
-| 可复用的玩法存档 | 注册集合、权限、修订及 MySQL JSON 文档。可为内部字符串或数值字段声明索引 | 真实 MySQL 验证索引回填、更新、删除和读取权限，竞争写入只允许一个成功 | Nakama `api_storage.go`、`storage_index.go` |
+| 可复用的玩法存档 | 注册集合、权限、修订及 PostgreSQL JSONB 文档。可为内部字符串或数值字段声明索引 | 真实 PostgreSQL 验证索引回填、更新、删除和读取权限，竞争写入只允许一个成功 | Nakama `api_storage.go`、`storage_index.go` |
 | 运营配置和观察 | React 新增配置发布记录和表单，支持按时间生效、按账号比例分发和审计 | 双节点验证版本选择、访问权限、幂等重试与审计，运行指标接入已有 Prometheus | Colyseus `GameDatabase`、`ConfigService`，Nakama 运营接口 |
-| 登录平台与支付 | 可配置 Steam 验票、账号绑定、游戏会话和已成功订单的查单发货 | 模拟 Web API 验证签发身份和拒绝退款状态，MySQL 验证账号归属、金额、解绑和重复发货。真实 Steam 测试应用与凭证用于发行前联调 | Nakama `api_link.go`、`api_purchase.go`，Colyseus OAuth |
+| 登录平台与支付 | 可配置 Steam 验票、账号绑定、游戏会话和已成功订单的查单发货 | 模拟 Web API 验证签发身份和拒绝退款状态，PostgreSQL 验证账号归属、金额、解绑和重复发货。真实 Steam 测试应用与凭证用于发行前联调 | Nakama `api_link.go`、`api_purchase.go`，Colyseus OAuth |
 | 发布与故障恢复 | Windows x64 构建、跨节点房间、停服排空、备份恢复和多房 UDP 负载测试 | 本机同时启动多房间和真实 UDP 客户端，检查快照、输入确认和 tick 耗时。外部构建环境与公网容量各用部署记录验收 | Colyseus 服务与路由，Nakama 运行指标与排空 |
 
-已有协议与开发数据库保持版本 v1，新能力使用新增字段和现有初始迁移。自动化验收只使用临时 MySQL 与测试账号。实时记录与持久农场的入口见 [网络协议](../network/PROTOCOL.md#自定义玩法记录) 和 [后端说明](BACKEND.md#持久玩法与共耕农场)。
+已有协议与开发数据库保持版本 v1，新能力使用新增字段和现有初始迁移。自动化验收只使用临时 PostgreSQL 与测试账号。实时记录与持久农场的入口见 [网络协议](../network/PROTOCOL.md#自定义玩法记录) 和 [后端说明](BACKEND.md#持久玩法与共耕农场)。
 
 Windows x64 本机回环负载记录为 8 个林地房间、64 个 UDP 客户端，持续 8 秒接收 10,304 份快照。观察到 0 次超预算 tick，房间单次 tick 耗时峰值为 0.42 毫秒。[复现命令](BACKEND.md#多房间负载检查)
 
-双人演武场的首包崩溃测试在发布击倒时强制终止宿主，使用独立连接池恢复 MySQL 中的待发奖励。正式林地另有慢库验收，在掉落写入等待 MySQL 行锁期间验证双方继续收到战斗快照和动作确认，随后强杀宿主、用原日志卷重启，两位角色均能在同地图新房间领取一次各自的奖励。宿主的 tick 时长直方图可用于观察实际部署的 p95 和 p99。[演练首包验收](../../server/game/reward_publication_mysql_test.go) · [林地慢库实测](LOAD_PROFILE.md#个人掉落写入阻塞时的双人联机验收)
+双人演武场的首包崩溃测试在发布击倒时强制终止宿主，使用独立连接池恢复 PostgreSQL 中的待发奖励。林地慢库验收在本节点等待数据库行锁时检查双方仍收到战斗快照和动作确认。强制结束宿主后用原日志卷重启，两位角色均能在同地图新房间领取一次各自的奖励。当前 PostgreSQL 联测用 `--drop-journal` 验证这个场景，早期 MySQL 实测保留原有测量。宿主的 tick 时长直方图可用于观察实际部署的 p95 和 p99。[演练首包验收](../../server/game/reward_publication_postgres_test.go) · [林地慢库实测](LOAD_PROFILE.md#个人掉落写入阻塞时的双人联机验收)
 
 ## 已核实的功能差距
 
 | 领域 | Astra 当前边界 | 对照或验收 |
 | --- | --- | --- |
 | 战斗房故障恢复 | 同一存活宿主可重连原席位，农场可从数据库重开。当前探索房只接了角色位置等进度，宿主退出后无法在另一节点还原该帧的 NPC AI、Buff、攻击阶段和输入确认 | 这是本项目的大世界可靠性需求。验收应在出招中途终止宿主，逐项核对恢复后的权威状态。[正式玩法挂接](../../server/cmd/astra/main_windows.go) · [恢复验收条件](../network/QUALITY.md#已知边界与验收方法) |
-| 匹配和大厅扩容 | 已能整队匹配与跨节点通知。同库协调匹配用一把 MySQL 命名锁，一次读最多 1,024 张候选票，大厅订阅按 750 ms 轮询主题版本 | Nakama 本地匹配器按索引查询候选，Colyseus 的 Redis Presence 支持发布、订阅和断线重订。对 Astra 分别测排队 p99、取消公平性及跨宿主通知延迟。[Astra 匹配](../../server/platform/backend/match_store.go) · [大厅订阅](../../server/platform/backend/live.go) · [Nakama 候选索引](https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/matchmaker_process.go#L66) · [Colyseus 跨进程订阅](https://github.com/colyseus/colyseus/blob/8ddb8531da217eb100054fd8d869cf109cbc72ce/packages/presence/redis-presence/src/index.ts#L49) |
+| 匹配和大厅扩容 | 已能整队匹配与跨节点通知。同库协调匹配用一把 PostgreSQL 会话级 advisory lock，一次读最多 1,024 张候选票，大厅订阅按 750 ms 轮询主题版本 | Nakama 本地匹配器按索引查询候选，Colyseus 的 Redis Presence 支持发布、订阅和断线重订。对 Astra 分别测排队 p99、取消公平性及跨宿主通知延迟。[Astra 匹配](../../server/platform/backend/match_store.go) · [大厅订阅](../../server/platform/backend/live.go) · [Nakama 候选索引](https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/matchmaker_process.go#L66) · [Colyseus 跨进程订阅](https://github.com/colyseus/colyseus/blob/8ddb8531da217eb100054fd8d869cf109cbc72ce/packages/presence/redis-presence/src/index.ts#L49) |
 | 玩法数据表达 | 已有九宫格、按席位可见的增量字段。嵌套对象、集合要手拆成稳定 ID 的记录。存档可按单个已声明索引等值或范围查询，排序固定 | Colyseus 接入 Schema 对象图和按席位视图。Nakama 的存档搜索支持查询表达式和已声明字段的排序。新玩法需要跨字段筛选或复杂装备状态时，这两项会影响开发成本。[Astra 字段](../../server/platform/netcode/state_schema.go) · [存档索引](../../server/platform/backend/storage_index.go) · [Nakama 查询](https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/storage_index.go#L254) |
 | 运营与渠道 | 已支持单次赛程结算和冠军发奖、运营权限和审计、Steam 查单发货。周期赛事自动重开、后台多因素认证、Apple/Google 订阅验证及退款跟踪尚缺 | Nakama 有周期重置调度、控制台 MFA 恢复码和移动端订阅处理。运营入口开放时可先验收 MFA，商店订阅随发行平台决定。[Astra 赛事](../../server/platform/backend/tournaments.go) · [Steam](../../server/platform/backend/steam.go) · [Nakama 赛程](https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/core_tournament.go#L714) · [MFA](https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/console_authenticate.go#L361) · [订阅](https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/core_subscription.go#L521) |
 

@@ -37,10 +37,10 @@ internal static partial class ExplorationChecks
                 }
             }
         }, stop);
-        Require(await Console.In.ReadLineAsync(stop) == "sql-blocked", "Expected the fixture to observe the waiting MySQL writer.");
+        Require(await Console.In.ReadLineAsync(stop) == "sql-blocked", "Expected the fixture to observe the waiting PostgreSQL writer.");
         var listings = await Task.WhenAll(first.ExplorationAsync(forest.Id, a.Character.Id, stop),
             second.ExplorationAsync(forest.Id, b.Character.Id, stop));
-        Require(listings.All(list => list.Drops.Length == 0), "An uncommitted drop was exposed while MySQL was locked.");
+        Require(listings.All(list => list.Drops.Length == 0), "An uncommitted drop was exposed while PostgreSQL was locked.");
 
         var snapshots = new int[2];
         var buffs = new ulong[2];
@@ -74,7 +74,7 @@ internal static partial class ExplorationChecks
             var moves = client.LastMoveAcknowledged - before[i].LastMoveAcknowledged;
             Require(confirmed[i] && snapshots[i] >= 12 && advances >= 40 && moves >= 12 &&
                 remote is { } actor && actor.Position.X > before[i].Position.X,
-                $"Seat {i} stalled while MySQL was locked: ticks={advances}, snapshots={snapshots[i]}, moves={moves}, buff={confirmed[i]}.");
+                $"Seat {i} stalled while PostgreSQL was locked: ticks={advances}, snapshots={snapshots[i]}, moves={moves}, buff={confirmed[i]}.");
             var localBuff = AttackBuffOn(client, client.ActorId);
             var peerBuff = AttackBuffOn(clients[1 - i], client.ActorId);
             Require(localBuff is { ExpiresAtTick: > 0 } && localBuff == peerBuff &&

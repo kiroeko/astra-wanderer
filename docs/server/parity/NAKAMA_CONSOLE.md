@@ -132,7 +132,7 @@
 | `StartConsoleServer` 管理地址和控制面 | 部分 | Astra 在 HTTP 服务保护运营路由，并用 `admin_origin` 设置浏览器的 CORS 许可。若与玩家端拆监听，验收只暴露选定地址、认证、配置和探活路径。[上游 Console 挂载][console-go] · [Astra 配置说明](../CONFIGURATION.md#宿主和传输) |
 | `metrics.go`、`metrics_grpc_handler.go` 指标 | 部分 | Astra 出口有房间、tick、AOI、排队和奖励积压指标。补稳定路由的请求次数、耗时、字节和连接池，并验收数据库不可用时本地指标仍可读。[上游指标][metrics] · [Astra 运营路由][admin] |
 | `shutdown.go` 关服 | 部分 | Astra 收到信号排空节点并关闭 HTTP，排空期间拒绝新入房。补玩法可登记且有时限的收尾。验收阻塞收尾与强制退出期间的持久回执和租约释放。[上游关服][shutdown] · [Astra 宿主][host] |
-| 容器构建和数据库运维 | 部分 | Astra 有 Windows x64 构建、MySQL 初始化、备份和恢复。待验收生产 Linux 或容器的构建产物、配置、网络与停止信号。不同数据库产品作为部署选择登记。[Nakama 构建][builddir] · [Astra 部署](../README.md) · [Astra 备份][backup] |
+| 容器构建和数据库运维 | 部分 | Astra 有 Windows x64 构建、PostgreSQL 初始化、备份和恢复。待验收生产 Linux 或容器的构建产物、配置、网络与停止信号。不同数据库产品作为部署选择登记。[Nakama 构建][builddir] · [Astra 部署](../README.md) · [Astra 备份][backup] |
 
 ## 启动和运维配置族
 
@@ -145,7 +145,7 @@
 | `metrics` | 部分 | 运营权限下可拉取 Prometheus 文本。待明确指标监听、导出间隔、稳定标签及数据库故障时采集行为。[Astra 运营路由][admin] |
 | `session` | 部分 | 玩家和运营令牌、刷新与过期已有。会话时长、按用户的实时连接策略和运营 MFA 配置未形成统一入口。[Astra 会话][session] |
 | `socket` | 部分 | HTTP 和 GNS 有地址、TLS、证书、连接数和每次轮询的取包上限。每条连接的流量限制、HTTP 时限与背压策略需按各传输的语义验收。[Astra 配置][astra-config] · [Astra 网络][netcode] |
-| `database` | 部分 | MySQL 支持地址、账号和加密连接。连接池限额与寿命目前在代码设置，可按部署预算独立配置并以压力验收。[Astra 配置说明](../CONFIGURATION.md#mysql-连接) · [Astra 连接池][store] |
+| `database` | 部分 | PostgreSQL 支持地址、账号和加密连接。连接池限额与寿命目前在代码设置，可按部署预算独立配置并以压力验收。[Astra 配置说明](../CONFIGURATION.md#postgresql-连接) · [Astra 连接池][store] |
 | `social`、`google_auth` | 按需 | Steam 可配置。其余登录或社交提供方随发行渠道接入，检查密钥加载、绑定规则与撤销。[Astra 渠道][platforms] |
 | `runtime` | 按需 | Astra 在启动时组装 Go 和 C++ 玩法。若引入额外运行时，登记模块搜索路径、资源额度、事件队列和隔离策略各项。[Astra 宿主][host] · [上游配置结构][config] |
 | `match` | 部分 | 可配固定 tick、频率、容量和入站队列。待细分玩法钩子执行预算、限时关房及跨宿主的调度公平。[Astra 房间配置](../CONFIGURATION.md#房间频率和容量) |
@@ -157,7 +157,7 @@
 | `storage` | 部分 | 有集合及字段索引配置、数据容量限制。开放通用多条件检索时应验证索引选择与重建开关。[Astra 索引][indexes] |
 | `mfa` | 缺失 | 缺运营 MFA 注册和恢复的配置。验收各环境密钥分离、恢复码生命周期和强制启用范围。[上游认证][auth] |
 | `party` | 部分 | 有队伍和组队匹配。可配置跨队政策、开放队发现和队级权限扩充随队伍功能独立验收。[Astra 队伍][parties] |
-| `limit` | 按需 | 上游迁移命令的批次限制。Astra 发布前以单一 v1 完整结构初始化，按 MySQL 建库与恢复交付验收。[Astra 数据文档](../DATA.md#开服后的变更顺序) |
+| `limit` | 按需 | 上游迁移命令的批次限制。Astra 发布前以单一 v1 完整结构初始化，按 PostgreSQL 建库与恢复交付验收。[Astra 数据文档](../DATA.md#开服后的变更顺序) |
 
 [console]: https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/console/console.proto#L79
 [auth]: https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/console_authenticate.go
@@ -192,7 +192,7 @@
 [adminstore]: ../../../server/platform/backend/admin.go
 [host]: ../../../server/cmd/astra/main_windows.go
 [ops]: ../../../server/platform/backend/http_operations_economy.go
-[backup]: ../../../server/scripts/mysql_backup.py
+[backup]: ../../../server/scripts/postgresql_backup.py
 [platforms]: ../../../server/platform/backend/platforms.go
 [http]: ../../../server/platform/backend/http.go
 [social]: ../../../server/platform/backend/http_social.go

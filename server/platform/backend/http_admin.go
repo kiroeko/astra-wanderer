@@ -294,8 +294,8 @@ func (a *API) dashboard(r *http.Request) (Dashboard, error) {
 		return Dashboard{}, err
 	}
 	if err := a.store.db.QueryRowContext(r.Context(), `SELECT COUNT(DISTINCT p.account_id) FROM account_presence p
-		JOIN auth_sessions s ON s.id = p.session_id WHERE p.expires_at > UTC_TIMESTAMP(6) AND s.revoked_at IS NULL
-		AND s.access_expires > UTC_TIMESTAMP(6)`).Scan(&data.Online); err != nil {
+		JOIN auth_sessions s ON s.id = p.session_id WHERE p.expires_at > statement_timestamp() AND s.revoked_at IS NULL
+		AND s.scope = 'game' AND s.access_expires > statement_timestamp()`).Scan(&data.Online); err != nil {
 		return Dashboard{}, err
 	}
 	for _, view := range a.rooms.List("", "", true) {

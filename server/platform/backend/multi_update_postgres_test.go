@@ -11,8 +11,8 @@ import (
 	"time"
 )
 
-func TestMySQLMultiUpdateRollsBackAndReplays(t *testing.T) {
-	store, peer := testStore(t), testStore(t)
+func TestPostgresMultiUpdateRollsBackAndReplays(t *testing.T) {
+	store, peer := testPostgresStore(t), testPostgresStore(t)
 	ctx := t.Context()
 	account, err := store.CreateAccount(ctx, rand.Text()+"@example.test", "Before", rand.Text(), Player)
 	if err != nil {
@@ -58,7 +58,7 @@ func TestMySQLMultiUpdateRollsBackAndReplays(t *testing.T) {
 	displayName := func() string {
 		t.Helper()
 		var name string
-		if err := store.db.QueryRowContext(ctx, "SELECT display_name FROM accounts WHERE id = ?", account.ID).Scan(&name); err != nil {
+		if err := store.db.QueryRowContext(ctx, "SELECT display_name FROM accounts WHERE id = $1", account.ID).Scan(&name); err != nil {
 			t.Fatal(err)
 		}
 		return name
@@ -94,7 +94,7 @@ func TestMySQLMultiUpdateRollsBackAndReplays(t *testing.T) {
 	checkWallet(first, 0, 0)
 	checkWallet(second, 0, 0)
 	var receipts int
-	if err := store.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM multi_update_receipts WHERE request_key = ?", request.RequestKey).
+	if err := store.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM multi_update_receipts WHERE request_key = $1", request.RequestKey).
 		Scan(&receipts); err != nil || receipts != 0 {
 		t.Fatalf("rolled-back request left %d receipts, %v", receipts, err)
 	}
@@ -138,8 +138,8 @@ func TestMySQLMultiUpdateRollsBackAndReplays(t *testing.T) {
 	checkWallet(second, 3, 1)
 }
 
-func TestMySQLMultiUpdateAndNotifyingRoomRewardsShareLockOrder(t *testing.T) {
-	store, peer := testStore(t), testStore(t)
+func TestPostgresMultiUpdateAndNotifyingRoomRewardsShareLockOrder(t *testing.T) {
+	store, peer := testPostgresStore(t), testPostgresStore(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	account, err := store.CreateAccount(ctx, rand.Text()+"@example.test", "Before", rand.Text(), Player)

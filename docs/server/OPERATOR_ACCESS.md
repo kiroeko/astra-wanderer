@@ -16,4 +16,4 @@
 | `DELETE /v1/admin/acl/templates/{key}?revision=…` | 管理员删除指定修订的模板。模板仍有账号引用时返回 409。 |
 | `PATCH /v1/admin/accounts/{account}/access` | 管理员为低权限运营账号分配模板。请求传 `previous` 和 `template`。`template` 为空时恢复角色默认权限，`previous` 必须匹配当前绑定。 |
 
-修改和删除用修订防止覆盖已经更新或同名重建的模板。模板操作和账号绑定的成功记录与业务写入同事务提交。客户端应以实际请求结果为准，React 运营台会定期刷新自身权限。[双宿主验收](../../server/platform/backend/operator_acl_mysql_test.go) · [运营人员与邀请](OPERATOR_STAFF.md)
+修改和删除用修订防止覆盖已经更新或同名重建的模板。模板操作和账号绑定的成功记录与业务写入同事务提交。客户端应以实际请求结果为准，React 运营台会定期刷新自身权限。[双宿主验收](../../server/platform/backend/operator_acl_postgres_test.go) · [运营人员与邀请](OPERATOR_STAFF.md)

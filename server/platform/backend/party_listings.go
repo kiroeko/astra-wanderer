@@ -87,7 +87,7 @@ func (s *Store) UpdatePartySettings(ctx context.Context, partyID, actor string, 
 		var settings PartySettings
 		var labels []byte
 		err := tx.QueryRowContext(ctx, `SELECT leader_id, join_policy, listed, labels
-			FROM parties WHERE id = ? FOR UPDATE`, partyID).Scan(&leader, &settings.JoinPolicy, &settings.Listed, &labels)
+			FROM parties WHERE id = $1 FOR UPDATE`, partyID).Scan(&leader, &settings.JoinPolicy, &settings.Listed, &labels)
 		if IsMissing(err) {
 			err = ErrNotFound
 		}
@@ -111,12 +111,12 @@ func (s *Store) UpdatePartySettings(ctx context.Context, partyID, actor string, 
 			}
 			labels = []byte(encoded)
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE parties SET join_policy = ?, listed = ?, labels = ? WHERE id = ?`,
+		if _, err := tx.ExecContext(ctx, `UPDATE parties SET join_policy = $1, listed = $2, labels = $3::jsonb WHERE id = $4`,
 			settings.JoinPolicy, settings.Listed, string(labels), partyID); err != nil {
 			return struct{}{}, err
 		}
 		if oldPolicy == PartyApproval && settings.JoinPolicy != PartyApproval {
-			if _, err := tx.ExecContext(ctx, `DELETE FROM party_join_requests WHERE party_id = ?`, partyID); err != nil {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM party_join_requests WHERE party_id = $1`, partyID); err != nil {
 				return struct{}{}, err
 			}
 		}
@@ -170,25 +170,27 @@ func (s *Store) ListParties(ctx context.Context, viewer string, query PartyDirec
 	const members = `(SELECT COUNT(*) FROM party_members m WHERE m.party_id = p.id)`
 	statement := `SELECT p.id, p.leader_id, p.capacity, p.join_policy, p.labels, ` + members + `
 		FROM parties p JOIN accounts a ON a.id = p.leader_id
-		WHERE p.listed = TRUE AND p.id > ? AND (a.banned_until IS NULL OR a.banned_until <= UTC_TIMESTAMP(6))
+		WHERE p.listed = TRUE AND p.id > $1 AND (a.banned_until IS NULL OR a.banned_until <= statement_timestamp())
 		AND NOT EXISTS (SELECT 1 FROM party_members peer JOIN account_blocks b
-			ON (b.blocker_id = ? AND b.target_id = peer.account_id)
-			OR (b.target_id = ? AND b.blocker_id = peer.account_id)
+			ON (b.blocker_id = $2 AND b.target_id = peer.account_id)
+			OR (b.target_id = $2 AND b.blocker_id = peer.account_id)
 			WHERE peer.party_id = p.id)`
-	args := []any{query.After, viewer, viewer}
+	args := []any{query.After, viewer}
+	bind := func(value any) string {
+		args = append(args, value)
+		return "$" + strconv.Itoa(len(args))
+	}
 	if query.JoinPolicy != "" {
-		statement += ` AND p.join_policy = ?`
-		args = append(args, query.JoinPolicy)
+		statement += ` AND p.join_policy = ` + bind(query.JoinPolicy)
 	}
 	if query.MinSeats > 0 {
-		statement += ` AND CAST(p.capacity AS SIGNED) - ` + members + ` >= ?`
-		args = append(args, query.MinSeats)
+		statement += ` AND p.capacity - ` + members + ` >= ` + bind(query.MinSeats)
 	}
 	for _, key := range slices.Sorted(maps.Keys(query.Labels)) {
-		statement += ` AND CAST(JSON_UNQUOTE(JSON_EXTRACT(p.labels, ?)) AS BINARY) = CAST(? AS BINARY)`
-		args = append(args, `$."`+key+`"`, query.Labels[key])
+		statement += ` AND (p.labels->>` + bind(key) + `::text) COLLATE "C" = ` + bind(query.Labels[key])
 	}
-	rows, err := s.db.QueryContext(ctx, statement+` ORDER BY p.id LIMIT ?`, append(args, query.Limit+1)...)
+	statement += ` ORDER BY p.id LIMIT ` + bind(query.Limit+1)
+	rows, err := s.db.QueryContext(ctx, statement, args...)
 	if err != nil {
 		return PartyDirectoryPage{}, err
 	}

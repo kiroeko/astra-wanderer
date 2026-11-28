@@ -33,7 +33,7 @@ Nakama 的 `LocalStreamManager.UserJoin` 验证 session 所属节点，`LocalMat
 | API、实时、会话和关服钩子 | 部分 | 房间事件有 Commit/Observe。缺覆盖玩家 API 前后、实时消息前后、会话起止、排行榜重置和停机的公共扩展点。 | 明确定义回调顺序、取消与错误，记录耗时并保护房间。 |
 | 非关键异步事件与持久投递 | 部分 | 本地 outbox 有持久接收、合批、恢复与幂等处理。缺面向临时遥测/通知的有界工人池和丢弃计数。Nakama RuntimeEventQueue 是内存队列。 | 慢分析回调不阻塞模拟，队列过载能区分丢弃和需重试的事件。 |
 | Go 插件、Lua/JS、模块工具 | 可选 | Nakama 有语言运行时、上下文、日志、本地缓存和模块注册。Astra 当前在构建时链接 Go/C++。这些包装只计一次底层能力。 | 有独立加载模块的产品需求后，再验上下文隔离、资源和故障界限。 |
-| 发行宿主与部署 | 部分 | Astra 有 Windows x64 正式宿主、打包和排空。无已验收的 Linux 发行宿主及容器链路。 | Linux 产物通过 GNS、MySQL、双客户端与终止信号收尾验收。 |
+| 发行宿主与部署 | 部分 | Astra 有 Windows x64 正式宿主、打包和排空。无已验收的 Linux 发行宿主及容器链路。 | Linux 产物通过 GNS、PostgreSQL、双客户端与终止信号收尾验收。 |
 
 [Nakama 候选索引][mm] · [Go 扩展注册][go-runtime] · [事件工作池][events] · [舰队回调][fleet] · [Astra 匹配规则](https://github.com/kiroeko/astra-wanderer/blob/8f53e30d8670d7454a6a2a5a0679e35f07fe65f2/server/backend/matchmaker.go) · [匹配锁与恢复](https://github.com/kiroeko/astra-wanderer/blob/8f53e30d8670d7454a6a2a5a0679e35f07fe65f2/server/backend/match_store.go) · [节点目录](https://github.com/kiroeko/astra-wanderer/blob/8f53e30d8670d7454a6a2a5a0679e35f07fe65f2/server/backend/room_directory.go) · [宿主装配](https://github.com/kiroeko/astra-wanderer/blob/8f53e30d8670d7454a6a2a5a0679e35f07fe65f2/server/cmd/astra/main_windows.go) · [持久交付](https://github.com/kiroeko/astra-wanderer/blob/8f53e30d8670d7454a6a2a5a0679e35f07fe65f2/server/internal/outbox/journal.go)
 
@@ -47,7 +47,7 @@ Nakama 的 `LocalStreamManager.UserJoin` 验证 session 所属节点，`LocalMat
 | 搜索与索引策略 | 部分 | 已声明字符串/数值字段单条件检索和在线回填。缺多字段表达式、自定义排序、可注册的索引投影过滤。 | 多条件稳定分页，边写边回填既不遗漏也不泄漏。 |
 | 多币种钱包与账本 | 部分 | 金币、道具、交易、补发、资产流水已有。缺按名币种、批钱包变更与账本扩展元数据。 | 两币种原子更新、冲突回滚、幂等重试和管理员追溯。 |
 | 数据库连接池、故障和备份 | 部分 | 有读写超时、有限的奖励重试、备份/恢复。起点池常量为 24 个打开/8 个空闲，缺可配置池预算及通用的提交结果不明确分类。 | 通过配置控制连接数，查到等待与占用，断连时只对安全操作重试。 |
-| 多数据库与历史迁移链 | 可选 | Astra 的产品数据库为 MySQL，以当前 v1 初始结构验收。Nakama 的 PostgreSQL/Cockroach 驱动和历史文件不在当前产品范围。 | 当前结构能建库、备份、恢复，并以最小应用权限运行。 |
+| 多数据库与历史迁移链 | 可选 | Astra 与 Nakama 均可使用 PostgreSQL。Astra 以当前 v1 初始结构验收，Nakama 另有 CockroachDB 支持和历史迁移链。 | 当前结构能建库、备份、恢复，并以最小应用权限运行。 |
 
 [Nakama 对象持久化][storage] · [跨资源事务][multi] · [存档搜索][index] · [钱包][wallet] · [Astra 对象](https://github.com/kiroeko/astra-wanderer/blob/8f53e30d8670d7454a6a2a5a0679e35f07fe65f2/server/backend/storage.go) · [索引](https://github.com/kiroeko/astra-wanderer/blob/8f53e30d8670d7454a6a2a5a0679e35f07fe65f2/server/backend/storage_index.go) · [数据库](https://github.com/kiroeko/astra-wanderer/blob/8f53e30d8670d7454a6a2a5a0679e35f07fe65f2/server/backend/store.go) · [资产操作](https://github.com/kiroeko/astra-wanderer/blob/8f53e30d8670d7454a6a2a5a0679e35f07fe65f2/server/backend/operations_economy.go)
 

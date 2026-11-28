@@ -3,8 +3,7 @@ package backend
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
-	"errors"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -32,10 +31,10 @@ func (s *Store) accountNotes(ctx context.Context, account string, before uint64)
 	if !ValidKey(account, 64) {
 		return nil, ErrInvalid
 	}
-	query := `SELECT ` + noteColumns + ` FROM account_notes WHERE account_id = ? AND deleted_at IS NULL`
+	query := `SELECT ` + noteColumns + ` FROM account_notes WHERE account_id = $1 AND deleted_at IS NULL`
 	args := []any{account}
-	if before != 0 {
-		query += " AND id < ?"
+	if before != 0 && before <= math.MaxInt64 {
+		query += " AND id < $2"
 		args = append(args, before)
 	}
 	rows, err := s.db.QueryContext(ctx, query+" ORDER BY id DESC LIMIT 100", args...)
@@ -64,24 +63,16 @@ func (s *Store) addAccountNote(ctx context.Context, actor Identity, account, req
 		if err := checkNoteOperator(ctx, tx, actor, account); err != nil {
 			return AccountNote{}, err
 		}
-		result, err := tx.ExecContext(ctx, `INSERT INTO account_notes (account_id, author_id, request_id, body)
-			VALUES (?, ?, ?, ?)`, account, actor.ID, request, body)
-		if errors.Is(DuplicateRecord(err), ErrConflict) {
+		note, err := scanNote(tx.QueryRowContext(ctx, `INSERT INTO account_notes (account_id, author_id, request_id, body)
+			VALUES ($1, $2, $3, $4) ON CONFLICT (author_id, request_id) DO NOTHING RETURNING `+noteColumns, account, actor.ID, request, body))
+		if IsMissing(err) {
 			note, findErr := scanNote(tx.QueryRowContext(ctx, `SELECT `+noteColumns+` FROM account_notes
-				WHERE author_id = ? AND request_id = ? AND deleted_at IS NULL`, actor.ID, request))
+				WHERE author_id = $1 AND request_id = $2 AND deleted_at IS NULL`, actor.ID, request))
 			if IsMissing(findErr) || findErr == nil && (note.Account != account || note.Body != body) {
 				return AccountNote{}, ErrConflict
 			}
 			return note, findErr
 		}
-		if err != nil {
-			return AccountNote{}, err
-		}
-		id, err := result.LastInsertId()
-		if err != nil {
-			return AccountNote{}, err
-		}
-		note, err := scanNote(tx.QueryRowContext(ctx, `SELECT `+noteColumns+` FROM account_notes WHERE id = ?`, id))
 		if err != nil {
 			return AccountNote{}, err
 		}
@@ -97,8 +88,11 @@ func (s *Store) deleteAccountNote(ctx context.Context, actor Identity, account s
 		if err := checkNoteOperator(ctx, tx, actor, account); err != nil {
 			return struct{}{}, err
 		}
-		result, err := tx.ExecContext(ctx, `UPDATE account_notes SET body = '', deleted_at = UTC_TIMESTAMP(6)
-			WHERE account_id = ? AND id = ? AND deleted_at IS NULL`, account, id)
+		if id > math.MaxInt64 {
+			return struct{}{}, nil
+		}
+		result, err := tx.ExecContext(ctx, `UPDATE account_notes SET body = '', deleted_at = statement_timestamp()
+			WHERE account_id = $1 AND id = $2 AND deleted_at IS NULL`, account, id)
 		if err != nil {
 			return struct{}{}, err
 		}
@@ -117,7 +111,7 @@ func checkNoteOperator(ctx context.Context, tx *sql.Tx, actor Identity, account 
 		return err
 	}
 	var role Role
-	if err := tx.QueryRowContext(ctx, "SELECT role FROM accounts WHERE id = ?", actor.ID).Scan(&role); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT role FROM accounts WHERE id = $1", actor.ID).Scan(&role); err != nil {
 		return err
 	}
 	if actor.Scope != "operator" || roleLevel(role) < roleLevel(Operator) {
@@ -127,13 +121,7 @@ func checkNoteOperator(ctx context.Context, tx *sql.Tx, actor Identity, account 
 }
 
 func insertNoteAudit(ctx context.Context, tx *sql.Tx, actor, action, account string, id uint64) error {
-	details, err := json.Marshal(map[string]uint64{"note_id": id})
-	if err != nil {
-		return err
-	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO audit_log (actor_id, action, target, outcome, details, completed_at)
-		VALUES (?, ?, ?, 'success', ?, UTC_TIMESTAMP(6))`, actor, action, account, details)
-	return err
+	return writeCompletedAudit(ctx, tx, actor, action, account, map[string]uint64{"note_id": id})
 }
 
 func (a *API) registerAccountNoteRoutes() {

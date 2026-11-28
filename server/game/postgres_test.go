@@ -11,9 +11,9 @@ import (
 
 func testStore(t *testing.T) *backend.Store {
 	t.Helper()
-	dsn := os.Getenv("ASTRA_TEST_MYSQL_DSN")
+	dsn := os.Getenv("ASTRA_TEST_POSTGRES_DSN")
 	if dsn == "" {
-		t.Skip("use server/scripts/test_mysql.py for an isolated MySQL instance")
+		t.Skip("use server/scripts/test_postgresql.py for an isolated PostgreSQL instance")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()

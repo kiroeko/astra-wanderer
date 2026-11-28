@@ -2,6 +2,9 @@
 
 import argparse
 from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import datetime
+import json
 import os
 from pathlib import Path
 import secrets
@@ -9,14 +12,40 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 
 
 SERVER = Path(__file__).resolve().parents[1]
 DEFAULT_PACKAGES = [
-    "./cmd/astra",
-    "github.com/kiroeko/astra-wanderer/server/platform/backend",
+    "./...",
+    "github.com/kiroeko/astra-wanderer/server/platform/...",
 ]
+
+
+@dataclass(frozen=True)
+class PostgreSQLFixture:
+    docker: list[str]
+    container: str
+    name: str
+    user: str
+    dsn: str
+
+    def command(self, program, *args):
+        return [*self.docker, "exec", "-i", self.container, program, "--username", self.user, *args]
+
+    def exec(self, *args, **kwargs):
+        kwargs.setdefault("check", True)
+        kwargs.setdefault("timeout", 15)
+        if kwargs.get("text"):
+            kwargs.setdefault("encoding", "utf-8")
+        command = self.command("psql", "--no-psqlrc", "--set", "ON_ERROR_STOP=1", "--dbname", self.name, *args)
+        return subprocess.run(command, **kwargs)
+
+    def now(self):
+        result = self.exec("--tuples-only", "--no-align", "--command", "SELECT statement_timestamp()",
+                           capture_output=True, text=True)
+        return datetime.fromisoformat(result.stdout.strip())
 
 
 def docker_command(distro: str | None) -> list[str]:
@@ -77,7 +106,8 @@ def temporary_postgresql(docker: list[str], image: str):
             time.sleep(0.25)
         else:
             raise RuntimeError("Temporary PostgreSQL did not become reachable on the loopback address.")
-        yield f"postgres://{user}:{password}@{host}:{port}/{database}?sslmode=disable"
+        dsn = f"postgres://{user}:{password}@{host}:{port}/{database}?sslmode=disable"
+        yield PostgreSQLFixture(docker, name, database, user, dsn)
     finally:
         if monitor is not None and monitor.poll() is not None:
             print("Temporary PostgreSQL stopped before cleanup.", file=sys.stderr)
@@ -90,16 +120,24 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--image", default="postgres:17-bookworm")
     parser.add_argument("--wsl-distro", help="run Docker from this WSL distribution")
+    parser.add_argument("--native", type=Path, help="use an existing Windows astra_native.dll")
+    parser.add_argument("--client", action="store_true", help="build and run native C# client fixtures")
+    parser.add_argument("--cluster", action="store_true", help="test the actual Windows host and C# SDK across processes")
+    parser.add_argument("--godot", type=Path, help="run Godot scenes against the two-host fixture")
+    parser.add_argument("--backup", action="store_true", help="verify backup and restore into a separate database")
+    parser.add_argument("--certified", action="store_true", help="also verify the signed GNS handshake across two hosts")
+    parser.add_argument("--tls-openssl", type=Path, help="OpenSSL executable for the optional HTTPS fixture")
+    parser.add_argument("--expedition-soak", type=int, metavar="SECONDS", help="verify the eight-player expedition under sustained play")
+    parser.add_argument("--drop-journal", action="store_true", help="force a database wait, kill the host and recover personal drops")
     parser.add_argument("go_args", nargs=argparse.REMAINDER, help="Go packages and flags after --")
     args = parser.parse_args()
+    if args.expedition_soak is not None and args.expedition_soak < 30:
+        parser.error("--expedition-soak requires at least 30 seconds")
     packages = args.go_args[1:] if args.go_args[:1] == ["--"] else args.go_args
     try:
-        with temporary_postgresql(docker_command(args.wsl_distro), args.image) as dsn:
-            env = {key: value for key, value in os.environ.items()
-                   if key not in {"ASTRA_MYSQL_DSN", "ASTRA_TEST_MYSQL_DSN"}}
-            env.update(ASTRA_POSTGRES_DSN=dsn, ASTRA_TEST_POSTGRES_DSN=dsn)
-            return subprocess.run(["go", "test", "-p=1", "-count=1", *(packages or DEFAULT_PACKAGES)],
-                                  cwd=SERVER, env=env, check=False).returncode
+        with tempfile.TemporaryDirectory(prefix="astra-pg-test-") as work:
+            with temporary_postgresql(docker_command(args.wsl_distro), args.image) as database:
+                return run_tests(database, Path(work), args, packages or DEFAULT_PACKAGES)
     except subprocess.CalledProcessError as error:
         print(f"PostgreSQL test fixture command exited with status {error.returncode}.", file=sys.stderr)
     except subprocess.TimeoutExpired:
@@ -107,6 +145,48 @@ def main() -> int:
     except (OSError, RuntimeError) as error:
         print(f"PostgreSQL test setup failed: {error}", file=sys.stderr)
     return 1
+
+
+def run_tests(database: PostgreSQLFixture, directory: Path, args, packages: list[str]) -> int:
+    config = directory / "isolated.json"
+    config.write_text(json.dumps({"format_version": 1, "host": {"record_directory": "journals"},
+                                  "smtp": {"enabled": False}, "steam": {"enabled": False},
+                                  "modes": {"farm": {"ticks_per_second": 30}}}), encoding="utf-8")
+    env = dict(os.environ, ASTRA_POSTGRES_DSN=database.dsn, ASTRA_TEST_POSTGRES_DSN=database.dsn, ASTRA_CONFIG=str(config))
+    native = args.native.resolve(strict=True) if args.native else SERVER / "out/bridge/Release/astra_native.dll"
+    if native.is_file():
+        env["ASTRA_NATIVE_DLL"] = str(native)
+    godot = args.godot.resolve(strict=True) if args.godot else None
+    openssl = args.tls_openssl.resolve(strict=True) if args.tls_openssl else None
+    certified = args.certified or openssl is not None
+    cluster = args.cluster or godot is not None or certified
+    if args.client or cluster or args.expedition_soak or args.drop_journal:
+        if not native.is_file():
+            raise RuntimeError("Build astra_native.dll with server/scripts/setup.py, or specify it with --native.")
+        client = SERVER.parent / "client/network/Astra.Network.Tests"
+        output = directory / "managed-client"
+        subprocess.run(["dotnet", "build", client, "-c", "Release", "--nologo", "-o", output,
+                        f"-p:AstraNativeDll={native}"], check=True, timeout=90)
+        env["ASTRA_CLIENT_TEST_DLL"] = str(output / "Astra.Network.Tests.dll")
+
+    # Packages share the same real database and local hosts. Isolate their
+    # scheduling while allowing controlled intra-test concurrency.
+    result = subprocess.run(["go", "test", "-p=1", "-count=1", *packages], cwd=SERVER, env=env).returncode
+    if result != 0:
+        return result
+    if cluster or args.expedition_soak or args.drop_journal:
+        import postgres_scenarios as scenarios
+        if cluster:
+            scenarios.check_cluster(directory, native, env, godot, certified, openssl, database.now)
+        if args.expedition_soak:
+            scenarios.check_expedition_soak(directory, native, env, args.expedition_soak)
+    if args.drop_journal:
+        from postgres_fault_tests import check_drop_journal
+        check_drop_journal(database, directory, native, env, start_host=scenarios.game_host)
+    if args.backup:
+        from postgres_fault_tests import check_backup_restore
+        check_backup_restore(database, directory)
+    return 0
 
 
 if __name__ == "__main__":

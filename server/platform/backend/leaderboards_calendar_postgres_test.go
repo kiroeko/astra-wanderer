@@ -12,22 +12,11 @@ import (
 	"time"
 )
 
-func TestMySQLScoreboardCalendarBoundariesAndReceipts(t *testing.T) {
+func TestPostgresScoreboardCalendarBoundariesAndReceipts(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 18*time.Second)
 	defer cancel()
-	writer, reader := testStore(t), testStore(t)
-	for _, host := range []*Store{writer, reader} {
-		host.db.SetMaxOpenConns(1)
-		host.db.SetMaxIdleConns(1)
-	}
-	at := func(now time.Time) {
-		t.Helper()
-		for _, host := range []*Store{writer, reader} {
-			if _, err := host.db.ExecContext(ctx, "SET timestamp = ?", now.Unix()); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
+	writer, reader := testPostgresStore(t), testPostgresStore(t)
+	at := testPostgresRankClock(t, ctx, writer, reader)
 	// Keep the fixture dates before the actual wall clock. Authentication
 	// issues session deadlines using real time, independently of this clock.
 	created := time.Date(2024, time.January, 31, 23, 59, 58, 0, time.UTC)

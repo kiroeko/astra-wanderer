@@ -14,8 +14,8 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/netcode"
 )
 
-func TestMySQLStorageObjectPolicy(t *testing.T) {
-	store, peer := testStore(t), testStore(t)
+func TestPostgresStorageObjectPolicy(t *testing.T) {
+	store, peer := testPostgresStore(t), testPostgresStore(t)
 	ctx := t.Context()
 	login := func() Session {
 		t.Helper()

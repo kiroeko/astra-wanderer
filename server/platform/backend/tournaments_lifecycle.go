@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
-	"strings"
 	"time"
 )
 
@@ -58,20 +57,20 @@ func (s *Store) RegisterTournamentLifecycleListener(ctx context.Context, key str
 		return ErrInvalid
 	}
 	_, err := s.db.ExecContext(ctx, `INSERT INTO tournament_lifecycle_listeners (listener_key, registered_at)
-		VALUES (?, UTC_TIMESTAMP(6)) ON DUPLICATE KEY UPDATE listener_key = listener_key`, key)
+		VALUES ($1, statement_timestamp()) ON CONFLICT (listener_key) DO NOTHING`, key)
 	return err
 }
 
 func enqueueTournamentPhase(ctx context.Context, tx *sql.Tx, tournament string, phase TournamentLifecyclePhase, boundary time.Time) error {
 	_, err := tx.ExecContext(ctx, `INSERT INTO tournament_lifecycle_deliveries (tournament_id, listener_key, phase, next_at)
-		SELECT ?, listener_key, ?, ? FROM tournament_lifecycle_listeners WHERE registered_at <= ?`, tournament, phase, boundary, boundary)
+		SELECT $1, listener_key, $2, $3 FROM tournament_lifecycle_listeners WHERE registered_at <= $3`, tournament, phase, boundary)
 	return err
 }
 
 // The caller holds the tournament row lock. A settled instance must have its
 // opening tasks in the queue before any listener can observe its end task.
 func enqueueTournamentOpening(ctx context.Context, tx *sql.Tx, tournament string, starts time.Time) error {
-	result, err := tx.ExecContext(ctx, `UPDATE tournaments SET open_event_queued = TRUE WHERE id = ? AND open_event_queued = FALSE`, tournament)
+	result, err := tx.ExecContext(ctx, `UPDATE tournaments SET open_event_queued = TRUE WHERE id = $1 AND open_event_queued = FALSE`, tournament)
 	if err != nil {
 		return err
 	}
@@ -83,7 +82,7 @@ func enqueueTournamentOpening(ctx context.Context, tx *sql.Tx, tournament string
 }
 
 func (s *Store) enqueueDueTournamentOpenings(ctx context.Context) error {
-	rows, err := s.db.QueryContext(ctx, `SELECT id FROM tournaments WHERE open_event_queued = FALSE AND starts_at <= UTC_TIMESTAMP(6)
+	rows, err := s.db.QueryContext(ctx, `SELECT id FROM tournaments WHERE open_event_queued = FALSE AND starts_at <= statement_timestamp()
 		ORDER BY starts_at, id LIMIT 16`)
 	if err != nil {
 		return err
@@ -96,8 +95,8 @@ func (s *Store) enqueueDueTournamentOpenings(ctx context.Context) error {
 	for _, id := range ids {
 		_, err := InTx(ctx, s, func(tx *sql.Tx) (struct{}, error) {
 			var starts time.Time
-			err := tx.QueryRowContext(ctx, `SELECT starts_at FROM tournaments WHERE id = ? AND open_event_queued = FALSE
-				AND starts_at <= UTC_TIMESTAMP(6) FOR UPDATE SKIP LOCKED`, id).Scan(&starts)
+			err := tx.QueryRowContext(ctx, `SELECT starts_at FROM tournaments WHERE id = $1 AND open_event_queued = FALSE
+				AND starts_at <= statement_timestamp() FOR UPDATE SKIP LOCKED`, id).Scan(&starts)
 			if IsMissing(err) {
 				return struct{}{}, nil
 			}
@@ -122,8 +121,7 @@ type TournamentLifecycleHandler func(context.Context, *sql.Tx, TournamentLifecyc
 type TournamentLifecycleDispatcher struct {
 	store    *Store
 	handlers map[string]TournamentLifecycleHandler
-	keys     []any
-	dueQuery string
+	keys     []string
 }
 
 // NewTournamentLifecycleDispatcher binds each registered listener to trusted
@@ -132,19 +130,13 @@ func NewTournamentLifecycleDispatcher(store *Store, handlers map[string]Tourname
 	if store == nil || len(handlers) == 0 || len(handlers) > 64 {
 		return nil, ErrInvalid
 	}
-	d := &TournamentLifecycleDispatcher{store: store, handlers: maps.Clone(handlers), keys: make([]any, 0, len(handlers))}
+	d := &TournamentLifecycleDispatcher{store: store, handlers: maps.Clone(handlers), keys: make([]string, 0, len(handlers))}
 	for key, handler := range handlers {
 		if !ValidKey(key, 64) || handler == nil {
 			return nil, ErrInvalid
 		}
 		d.keys = append(d.keys, key)
 	}
-	d.dueQuery = `SELECT d.tournament_id, d.listener_key, d.phase FROM tournament_lifecycle_deliveries d
-		WHERE d.listener_key IN (` + strings.Repeat("?,", len(d.keys)-1) + `?) AND d.completed_at IS NULL
-		AND d.next_at <= UTC_TIMESTAMP(6) AND (d.phase = 'open' OR NOT EXISTS (
-			SELECT 1 FROM tournament_lifecycle_deliveries opening WHERE opening.tournament_id = d.tournament_id
-			AND opening.listener_key = d.listener_key AND opening.phase = 'open' AND opening.completed_at IS NULL))
-		ORDER BY d.next_at, d.tournament_id, d.phase, d.listener_key LIMIT ?`
 	return d, nil
 }
 
@@ -173,7 +165,7 @@ func loadTournamentLifecycleSeries(ctx context.Context, tx *sql.Tx, event *Tourn
 		return nil
 	}
 	series, err := scanTournamentSeries(tx.QueryRowContext(ctx, `SELECT `+tournamentSeriesColumns+`
-		FROM tournament_series WHERE id = ?`, event.SeriesID))
+		FROM tournament_series WHERE id = $1`, event.SeriesID))
 	if err != nil {
 		return err
 	}
@@ -186,9 +178,13 @@ func loadTournamentLifecycleSeries(ctx context.Context, tx *sql.Tx, event *Tourn
 }
 
 func (d *TournamentLifecycleDispatcher) due(ctx context.Context, limit int) ([]tournamentLifecycleJob, error) {
-	args := make([]any, 0, len(d.keys)+1)
-	args = append(args, d.keys...)
-	rows, err := d.store.db.QueryContext(ctx, d.dueQuery, append(args, limit)...)
+	rows, err := d.store.db.QueryContext(ctx, `SELECT d.tournament_id, d.listener_key, d.phase
+		FROM tournament_lifecycle_deliveries d
+		WHERE d.listener_key = ANY($1::text[]) AND d.completed_at IS NULL
+		AND d.next_at <= statement_timestamp() AND (d.phase = 'open' OR NOT EXISTS (
+			SELECT 1 FROM tournament_lifecycle_deliveries opening WHERE opening.tournament_id = d.tournament_id
+			AND opening.listener_key = d.listener_key AND opening.phase = 'open' AND opening.completed_at IS NULL))
+		ORDER BY d.next_at, d.tournament_id, CASE WHEN d.phase = 'open' THEN 0 ELSE 1 END, d.listener_key LIMIT $2`, d.keys, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -239,8 +235,8 @@ func (d *TournamentLifecycleDispatcher) dispatchOne(ctx context.Context, job tou
 		// Lock only the delivery receipt. Gameplay can still record scores or
 		// admit players while an opening callback writes its own SQL effects.
 		lock := tx.QueryRowContext(work, `SELECT tournament_id FROM tournament_lifecycle_deliveries
-			WHERE tournament_id = ? AND listener_key = ? AND phase = ? AND completed_at IS NULL
-			AND next_at <= UTC_TIMESTAMP(6) FOR UPDATE SKIP LOCKED`, job.tournament, job.listener, job.phase)
+			WHERE tournament_id = $1 AND listener_key = $2 AND phase = $3 AND completed_at IS NULL
+			AND next_at <= statement_timestamp() FOR UPDATE SKIP LOCKED`, job.tournament, job.listener, job.phase)
 		var id string
 		if err := lock.Scan(&id); err != nil {
 			if IsMissing(err) {
@@ -248,7 +244,7 @@ func (d *TournamentLifecycleDispatcher) dispatchOne(ctx context.Context, job tou
 			}
 			return false, err
 		}
-		instance, err := scanTournament(tx.QueryRowContext(work, `SELECT `+tournamentColumns+` FROM tournaments WHERE id = ?`, id))
+		instance, err := scanTournament(tx.QueryRowContext(work, `SELECT `+tournamentColumns+` FROM tournaments WHERE id = $1`, id))
 		if err != nil {
 			return false, err
 		}
@@ -263,13 +259,13 @@ func (d *TournamentLifecycleDispatcher) dispatchOne(ctx context.Context, job tou
 			callbackFailed = true
 			return false, err
 		}
-		_, err = tx.ExecContext(work, `UPDATE tournament_lifecycle_deliveries SET completed_at = UTC_TIMESTAMP(6)
-			WHERE tournament_id = ? AND listener_key = ? AND phase = ?`, id, job.listener, job.phase)
+		_, err = tx.ExecContext(work, `UPDATE tournament_lifecycle_deliveries SET completed_at = statement_timestamp()
+			WHERE tournament_id = $1 AND listener_key = $2 AND phase = $3`, id, job.listener, job.phase)
 		return err == nil, err
 	})
 	if callbackFailed && ctx.Err() == nil {
-		_, retryErr := d.store.db.ExecContext(ctx, `UPDATE tournament_lifecycle_deliveries SET next_at = TIMESTAMPADD(SECOND, 5, UTC_TIMESTAMP(6))
-			WHERE tournament_id = ? AND listener_key = ? AND phase = ? AND completed_at IS NULL AND next_at <= UTC_TIMESTAMP(6)`,
+		_, retryErr := d.store.db.ExecContext(ctx, `UPDATE tournament_lifecycle_deliveries SET next_at = statement_timestamp() + INTERVAL '5 seconds'
+			WHERE tournament_id = $1 AND listener_key = $2 AND phase = $3 AND completed_at IS NULL AND next_at <= statement_timestamp()`,
 			job.tournament, job.listener, job.phase)
 		err = errors.Join(err, retryErr)
 	}

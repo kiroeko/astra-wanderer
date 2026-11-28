@@ -34,7 +34,7 @@ func readScoreboardClock(ctx context.Context, query rowQuery, board Scoreboard) 
 		return clock, nil
 	}
 	var now time.Time
-	if err := query.QueryRowContext(ctx, "SELECT UTC_TIMESTAMP(6)").Scan(&now); err != nil {
+	if err := query.QueryRowContext(ctx, "SELECT statement_timestamp()").Scan(&now); err != nil {
 		return scoreboardClock{}, err
 	}
 	if now.Before(board.CreatedAt) {
@@ -101,7 +101,7 @@ func (s *Store) CurrentScoreboardWindow(ctx context.Context, boardID string) (Sc
 	if !validScoreboardID(boardID) {
 		return ScoreboardWindow{}, ErrInvalid
 	}
-	board, err := scanScoreboard(s.db.QueryRowContext(ctx, `SELECT `+scoreboardColumns+` FROM scoreboards WHERE id = ?`, boardID))
+	board, err := scanScoreboard(s.db.QueryRowContext(ctx, `SELECT `+scoreboardColumns+` FROM scoreboards WHERE id = $1`, boardID))
 	if err != nil {
 		return ScoreboardWindow{}, err
 	}

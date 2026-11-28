@@ -17,9 +17,9 @@
 | Facebook | 先尝试 Limited Login token，再尝试 Graph API 身份。登录/绑定可触发好友导入，也有独立 `ImportFacebookFriends`。 | 按渠道。好友同步要与登录成功、导入权限不足和外部账号尚未绑定的情况分别验收。[上游身份选择][facebook-auth] · [好友拉取][friends] |
 | Facebook Instant Game | 用应用密钥验证签名玩家数据并取出该应用的玩家标识。 | 按渠道。Instant Game 的身份、Facebook 登录和 Instant Game 付款是三个不同入口。[签名玩家数据][instant-auth] |
 | Steam | 通过 Steam Partner 的 `AuthenticateUserTicket` 验证票据。登录可选首次创号。可用 `GetFriendList` 导入好友，也提供 `ImportSteamFriends`。 | 已有票据验证、绑定、登录、解绑和关联会话撤销。当前要求先绑定已有 Astra 账号。首次 Steam 自动创号与好友导入仍待产品选择及测试。[上游 Steam 认证][steam-auth] · [好友查询][friends] · [Astra 启动和 SDK 使用](../BACKEND.md#平台身份与订单验单) |
-| 命名 Go 提供器 | 可登记独立身份实现，名字折叠大小写并检查重复。提供器返回外部 ID，还可返回用户名、会话变量、供拉取好友使用的元数据。新账号及外部绑定在一个事务创建，好友导入失败不推翻认证。服务端变量覆盖客户端同名变量。 | Astra 的 `PlatformVerifier` 同时要求身份和购买两个方法。`VerifyIdentity` 返回受信外部 ID，MySQL 维护渠道内唯一绑定。若接入只做登录的厂商，可拆分能力，独立测试同名冲突、首次创建竞争和最后一种登录方式解绑。[上游注册][auth-register] · [认证事务][auth-core] · [返回身份与会话][auth-vars] |
+| 命名 Go 提供器 | 可登记独立身份实现，名字折叠大小写并检查重复。提供器返回外部 ID，还可返回用户名、会话变量、供拉取好友使用的元数据。新账号及外部绑定在一个事务创建，好友导入失败不推翻认证。服务端变量覆盖客户端同名变量。 | Astra 的 `PlatformVerifier` 同时要求身份和购买两个方法。`VerifyIdentity` 返回受信外部 ID，PostgreSQL 维护渠道内唯一绑定。若接入只做登录的厂商，可拆分能力，独立测试同名冲突、首次创建竞争和最后一种登录方式解绑。[上游注册][auth-register] · [认证事务][auth-core] · [返回身份与会话][auth-vars] |
 
-Nakama 自带的签名校验、社交 HTTP 适配器和商店请求代码在固定提交的 `social`、`iap` 两个目录可读。邮箱与自定义标识使用本地账号处理。Astra 的假 Steam HTTP 服务与临时 MySQL 测试覆盖登录票据、归属冲突、解绑撤销和重复兑换。真实外部服务端的策略及商家后台均在源码审计范围之外。[上游社会化身份实现][social] · [Astra 现有用例](../../../server/platform/backend/platforms_test.go)
+Nakama 自带的签名校验、社交 HTTP 适配器和商店请求代码在固定提交的 `social`、`iap` 两个目录可读。邮箱与自定义标识使用本地账号处理。Astra 的假 Steam HTTP 服务与临时 PostgreSQL 测试覆盖登录票据、归属冲突、解绑撤销和重复兑换。真实外部服务端的策略及商家后台均在源码审计范围之外。[上游社会化身份实现][social] · [Astra 现有用例](../../../server/platform/backend/platforms_test.go)
 
 ## 商店验证、持久化和权益
 
@@ -33,7 +33,7 @@ Nakama 自带的签名校验、社交 HTTP 适配器和商店请求代码在固�
 | Facebook Instant | 验证签名付款数据并转换为一次性购买记录。 | 按渠道。使用独立付款测试数据验证签名与交易标识。[付款验证][facebook-pay] |
 | Samsung Galaxy Store | 通过 purchase ID 查收据和状态，配置及返回都提供包名时再比对包名。 | 按渠道。当前登记的是一次性购买，不能据此计入 Samsung 订阅或通知。[Samsung 查单][samsung] |
 | 命名 Go IAP 提供器 | 独立于身份提供器。注册时检查唯一名称和存储代码，预留内置商店名/代码。可返回多笔购买或订阅，支持可信 Go 调用传入覆盖参数。还可登记通知端点。 | Astra 常规验单接口只返回单笔 `VerifiedPurchase`。多笔、只验证、订阅、查询、通知接口须按实际渠道扩展。支付和身份提供器应可独立替换。[接口约定][provider-types] · [注册校验][iap-registry] · [多笔验证与去重][generic-buy] |
-| Astra Steam | Nakama 该版本未提供内置 Steam IAP 验证 RPC。Astra 使用 `QueryTxn` 查询已存在的订单，要求状态成功、单商品且数量为 1，校验 Steam 账户、角色归属、含税金额及货币。 | `(provider_key, order_id)` 唯一，收据、金币及道具在同一 MySQL 事务提交。两次并发兑换只获一次奖励。建立/完成付款、购买历史查询、已发货后退款回收和定时对账均超出当前兑换流程。[Astra 适配器](../../../server/platform/backend/steam.go) · [兑换事务](../../../server/platform/backend/platforms.go) · [C# 入口](../../../client/network/Astra.Network/BackendClient.Platform.cs) |
+| Astra Steam | Nakama 该版本未提供内置 Steam IAP 验证 RPC。Astra 使用 `QueryTxn` 查询已存在的订单，要求状态成功、单商品且数量为 1，校验 Steam 账户、角色归属、含税金额及货币。 | `(provider_key, order_id)` 唯一，收据、金币及道具在同一 PostgreSQL 事务提交。两次并发兑换只获一次奖励。建立/完成付款、购买历史查询、已发货后退款回收和定时对账均超出当前兑换流程。[Astra 适配器](../../../server/platform/backend/steam.go) · [兑换事务](../../../server/platform/backend/platforms.go) · [C# 入口](../../../client/network/Astra.Network/BackendClient.Platform.cs) |
 
 ## 通知与对账能保证什么
 

@@ -11,8 +11,8 @@ import (
 	"time"
 )
 
-func TestMySQLPartyDirectoryAndAdmissionAcrossHosts(t *testing.T) {
-	store := testStore(t)
+func TestPostgresPartyDirectoryAndAdmissionAcrossHosts(t *testing.T) {
+	store := testPostgresStore(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	_, _, entry, worker := roomTestHostsWithWorker(t, ctx, store)
@@ -165,7 +165,7 @@ func TestMySQLPartyDirectoryAndAdmissionAcrossHosts(t *testing.T) {
 	}
 	for _, account := range []string{leader.ID, winner.application.AccountID} {
 		var ticket int
-		if err := store.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM match_ticket_members WHERE account_id = ?`, account).Scan(&ticket); err != nil || ticket != 0 {
+		if err := store.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM match_ticket_members WHERE account_id = $1`, account).Scan(&ticket); err != nil || ticket != 0 {
 			t.Fatalf("acceptance failed to invalidate matchmaking for %s: %d %v", account, ticket, err)
 		}
 	}
@@ -192,8 +192,8 @@ func TestMySQLPartyDirectoryAndAdmissionAcrossHosts(t *testing.T) {
 	}
 }
 
-func TestMySQLPartyApprovalRevalidatesEligibility(t *testing.T) {
-	store := testStore(t)
+func TestPostgresPartyApprovalRevalidatesEligibility(t *testing.T) {
+	store := testPostgresStore(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	_, _, entry, worker := roomTestHostsWithWorker(t, ctx, store)
@@ -239,7 +239,7 @@ func TestMySQLPartyApprovalRevalidatesEligibility(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := store.db.ExecContext(ctx, `UPDATE party_join_requests
-		SET expires_at = UTC_TIMESTAMP(6) - INTERVAL 1 SECOND WHERE id = ?`, old.ID); err != nil {
+		SET expires_at = statement_timestamp() - INTERVAL '1 second' WHERE id = $1`, old.ID); err != nil {
 		t.Fatal(err)
 	}
 	approve(old, http.StatusNotFound)

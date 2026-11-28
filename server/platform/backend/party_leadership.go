@@ -11,7 +11,7 @@ func (m *Matchmaker) TransferPartyLeadership(ctx context.Context, party, leader,
 	}
 	return m.changePartyAsLeader(ctx, party, leader, func(tx *sql.Tx) error {
 		var member string
-		err := tx.QueryRowContext(ctx, `SELECT account_id FROM party_members WHERE party_id = ? AND account_id = ?`,
+		err := tx.QueryRowContext(ctx, `SELECT account_id FROM party_members WHERE party_id = $1 AND account_id = $2`,
 			party, next).Scan(&member)
 		if IsMissing(err) {
 			return ErrNotFound
@@ -19,7 +19,7 @@ func (m *Matchmaker) TransferPartyLeadership(ctx context.Context, party, leader,
 		if err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE parties SET leader_id = ? WHERE id = ?`, next, party)
+		_, err = tx.ExecContext(ctx, `UPDATE parties SET leader_id = $1 WHERE id = $2`, next, party)
 		return err
 	})
 }
@@ -29,7 +29,7 @@ func (m *Matchmaker) RemovePartyMember(ctx context.Context, party, leader, membe
 		return ErrInvalid
 	}
 	return m.changePartyAsLeader(ctx, party, leader, func(tx *sql.Tx) error {
-		result, err := tx.ExecContext(ctx, `DELETE FROM party_members WHERE party_id = ? AND account_id = ?`, party, member)
+		result, err := tx.ExecContext(ctx, `DELETE FROM party_members WHERE party_id = $1 AND account_id = $2`, party, member)
 		if err != nil {
 			return err
 		}
@@ -40,14 +40,14 @@ func (m *Matchmaker) RemovePartyMember(ctx context.Context, party, leader, membe
 		if changed == 0 {
 			return ErrNotFound
 		}
-		_, err = tx.ExecContext(ctx, `DELETE FROM party_invites WHERE party_id = ? AND target_id = ?`, party, member)
+		_, err = tx.ExecContext(ctx, `DELETE FROM party_invites WHERE party_id = $1 AND target_id = $2`, party, member)
 		return err
 	})
 }
 
 func (m *Matchmaker) CloseParty(ctx context.Context, party, leader string) error {
 	return m.changePartyAsLeader(ctx, party, leader, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `DELETE FROM parties WHERE id = ?`, party)
+		_, err := tx.ExecContext(ctx, `DELETE FROM parties WHERE id = $1`, party)
 		return err
 	})
 }
@@ -80,7 +80,7 @@ func (m *Matchmaker) changePartyAsLeader(ctx context.Context, party, account str
 func cancelPartyQueue(ctx context.Context, tx *sql.Tx, party string) error {
 	rows, err := tx.QueryContext(ctx, `SELECT m.account_id FROM match_tickets t
 		JOIN match_ticket_members m ON m.ticket_id = t.id
-		WHERE t.party_id = ? AND t.match_state = 'queued' ORDER BY m.account_id`, party)
+		WHERE t.party_id = $1 AND t.match_state = 'queued' ORDER BY m.account_id`, party)
 	if err != nil {
 		return err
 	}
@@ -99,7 +99,7 @@ func cancelPartyQueue(ctx context.Context, tx *sql.Tx, party string) error {
 	if len(accounts) == 0 {
 		return nil
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM match_tickets WHERE party_id = ? AND match_state = 'queued'`, party); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM match_tickets WHERE party_id = $1 AND match_state = 'queued'`, party); err != nil {
 		return err
 	}
 	for _, account := range accounts {

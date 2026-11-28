@@ -49,7 +49,7 @@ func (s *Store) registerStorageIndexes(ctx context.Context, collection StorageCo
 			path := `$."` + strings.ReplaceAll(index.Path, ".", `"."`) + `"`
 			var existingPath, kind string
 			err := tx.QueryRowContext(ctx, `SELECT json_path, value_kind FROM storage_index_definitions
-				WHERE collection_key = ? AND index_name = ?`, collection.Key, index.Name).Scan(&existingPath, &kind)
+				WHERE collection_key = $1 AND index_name = $2`, collection.Key, index.Name).Scan(&existingPath, &kind)
 			if err == nil {
 				if existingPath != path || kind != index.Kind {
 					return struct{}{}, fmt.Errorf("%w: %s.%s already indexes %s as %s", ErrConflict, collection.Key, index.Name, existingPath, kind)
@@ -60,10 +60,10 @@ func (s *Store) registerStorageIndexes(ctx context.Context, collection StorageCo
 				return struct{}{}, err
 			}
 			if _, err := tx.ExecContext(ctx, `INSERT INTO storage_index_definitions
-				(collection_key, index_name, json_path, value_kind) VALUES (?, ?, ?, ?)`, collection.Key, index.Name, path, index.Kind); err != nil {
+				(collection_key, index_name, json_path, value_kind) VALUES ($1, $2, $3, $4)`, collection.Key, index.Name, path, index.Kind); err != nil {
 				return struct{}{}, err
 			}
-			if err := projectStorageIndex(ctx, tx, "d.collection_key = ? AND d.index_name = ?", collection.Key, index.Name); err != nil {
+			if err := projectStorageIndex(ctx, tx, "d.collection_key = $1 AND d.index_name = $2", collection.Key, index.Name); err != nil {
 				return struct{}{}, err
 			}
 		}
@@ -80,34 +80,50 @@ func lockStorageScope(ctx context.Context, tx *sql.Tx, collection string, exclus
 	if exclusive {
 		clause = "FOR UPDATE"
 	}
+	query := "SELECT collection_key FROM storage_index_scopes WHERE collection_key = $1 " + clause
 	var key string
-	err := tx.QueryRowContext(ctx, "SELECT collection_key FROM storage_index_scopes WHERE collection_key = ? "+clause, collection).Scan(&key)
-	if IsMissing(err) {
-		_, err = tx.ExecContext(ctx, `INSERT INTO storage_index_scopes (collection_key) VALUES (?)
-			ON DUPLICATE KEY UPDATE collection_key = collection_key`, collection)
+	err := tx.QueryRowContext(ctx, query, collection).Scan(&key)
+	if !IsMissing(err) {
+		return err
 	}
-	return err
+	if _, err := tx.ExecContext(ctx, `INSERT INTO storage_index_scopes (collection_key) VALUES ($1)
+		ON CONFLICT (collection_key) DO NOTHING`, collection); err != nil {
+		return err
+	}
+	// The other host may have created the scope while we were waiting to
+	// insert. Acquire the requested lock in either case.
+	return tx.QueryRowContext(ctx, query, collection).Scan(&key)
 }
 
 func refreshStorageIndexValues(ctx context.Context, tx *sql.Tx, collection, owner, key string) error {
 	if _, err := tx.ExecContext(ctx, `DELETE FROM storage_index_values
-		WHERE collection_key = ? AND owner_id = ? AND object_key = ?`, collection, owner, key); err != nil {
+		WHERE collection_key = $1 AND owner_id = $2 AND object_key = $3`, collection, owner, key); err != nil {
 		return err
 	}
-	return projectStorageIndex(ctx, tx, "o.collection_key = ? AND o.owner_id = ? AND o.object_key = ?", collection, owner, key)
+	return projectStorageIndex(ctx, tx, "o.collection_key = $1 AND o.owner_id = $2 AND o.object_key = $3", collection, owner, key)
 }
 
 func projectStorageIndex(ctx context.Context, tx *sql.Tx, predicate string, args ...any) error {
-	_, err := tx.ExecContext(ctx, `INSERT INTO storage_index_values
-		(collection_key, index_name, owner_id, object_key, text_value, number_value)
+	// JSONB can store numbers beyond the range of the existing double index.
+	// Preserve the document and index only values representable by that index.
+	_, err := tx.ExecContext(ctx, `WITH fields AS (
+		SELECT o.collection_key, d.index_name, o.owner_id, o.object_key, d.value_kind,
+			jsonb_path_query_first(o.value_data, ('strict ' || d.json_path)::jsonpath, '{}'::jsonb, true) AS field_value
+		FROM storage_objects o JOIN storage_index_definitions d ON d.collection_key = o.collection_key WHERE `+predicate+`
+	), scalar AS (
 		SELECT collection_key, index_name, owner_id, object_key,
-			IF(value_kind = 'string', JSON_UNQUOTE(field_value), NULL),
-			IF(value_kind = 'number', CAST(JSON_UNQUOTE(field_value) AS DOUBLE), NULL)
-		FROM (SELECT o.collection_key, d.index_name, o.owner_id, o.object_key, d.value_kind,
-			JSON_EXTRACT(o.value_data, d.json_path) AS field_value FROM storage_objects o
-			JOIN storage_index_definitions d ON d.collection_key = o.collection_key WHERE `+predicate+`) AS fields
-		WHERE (value_kind = 'string' AND JSON_TYPE(field_value) = 'STRING' AND OCTET_LENGTH(JSON_UNQUOTE(field_value)) <= 256)
-		   OR (value_kind = 'number' AND JSON_TYPE(field_value) IN ('INTEGER', 'UNSIGNED INTEGER', 'DOUBLE', 'DECIMAL'))`, args...)
+			CASE WHEN value_kind = 'string' AND jsonb_typeof(field_value) = 'string'
+			     THEN convert_to(field_value #>> '{}', 'UTF8') END AS text_value,
+			CASE WHEN value_kind = 'number' AND jsonb_typeof(field_value) = 'number'
+			     THEN (field_value #>> '{}')::numeric END AS numeric_value
+		FROM fields
+	)
+	INSERT INTO storage_index_values (collection_key, index_name, owner_id, object_key, text_value, number_value)
+		SELECT collection_key, index_name, owner_id, object_key, text_value,
+			CASE WHEN abs(numeric_value) BETWEEN 2.5e-324 AND 1.7976931348623157e308 THEN numeric_value::double precision
+			     WHEN abs(numeric_value) < 2.5e-324 THEN 0 END
+		FROM scalar
+		WHERE octet_length(text_value) <= 256 OR abs(numeric_value) <= 1.7976931348623157e308`, args...)
 	return err
 }
 
@@ -156,11 +172,14 @@ func (s *Store) searchStorage(ctx context.Context, collection, owner, viewer str
 	if query.Limit < 1 || query.Limit > 64 {
 		return result, ErrInvalid
 	}
-	filter := "i.collection_key = ? AND i.index_name = ? AND " + storageVisible
-	args := []any{collection, index.Name, viewer, viewer}
+	filter := "i.collection_key = $2 AND i.index_name = $3 AND " + storageVisible
+	args := []any{viewer, collection, index.Name}
+	bind := func(value any) string {
+		args = append(args, value)
+		return fmt.Sprintf("$%d", len(args))
+	}
 	if owner != "*" {
-		filter += " AND i.owner_id = ?"
-		args = append(args, owner)
+		filter += " AND i.owner_id = " + bind(owner)
 	}
 	exact := len(query.Value) != 0 && !bytes.Equal(bytes.TrimSpace(query.Value), []byte("null"))
 	if exact {
@@ -172,41 +191,36 @@ func (s *Store) searchStorage(ctx context.Context, collection, owner, viewer str
 			if err := json.Unmarshal(query.Value, &value); err != nil || len(value) > 256 {
 				return result, ErrInvalid
 			}
-			filter += " AND i.text_value = ?"
-			args = append(args, []byte(value))
+			filter += " AND i.text_value = " + bind([]byte(value))
 		} else {
 			var value float64
 			if err := json.Unmarshal(query.Value, &value); err != nil || !finite(value) {
 				return result, ErrInvalid
 			}
-			filter += " AND i.number_value = ?"
-			args = append(args, value)
+			filter += " AND i.number_value = " + bind(value)
 		}
 	} else if query.Min != nil || query.Max != nil {
 		if index.Kind != "number" || !(NumericRange{Min: query.Min, Max: query.Max}).valid() {
 			return result, ErrInvalid
 		}
 		if query.Min != nil {
-			filter += " AND i.number_value >= ?"
-			args = append(args, *query.Min)
+			filter += " AND i.number_value >= " + bind(*query.Min)
 		}
 		if query.Max != nil {
-			filter += " AND i.number_value <= ?"
-			args = append(args, *query.Max)
+			filter += " AND i.number_value <= " + bind(*query.Max)
 		}
 	}
 	if after := query.After; after != nil {
 		if !ValidKey(after.Owner, 64) || !ValidKey(after.Key, 64) || owner != "*" && owner != after.Owner {
 			return result, ErrInvalid
 		}
-		filter += " AND (i.owner_id, i.object_key) > (?, ?)"
-		args = append(args, after.Owner, after.Key)
+		filter += " AND (i.owner_id, i.object_key) > (" + bind(after.Owner) + ", " + bind(after.Key) + ")"
 	}
-	args = append(args, query.Limit+1)
+	limit := bind(query.Limit + 1)
 	rows, err := s.db.QueryContext(ctx, `SELECT o.collection_key, o.owner_id, o.object_key, o.format_version, o.revision, o.value_data,
 		o.read_access, o.server_write_only
 		FROM storage_index_values i JOIN storage_objects o USING (collection_key, owner_id, object_key)
-		WHERE `+filter+" ORDER BY i.owner_id, i.object_key LIMIT ?", args...)
+		WHERE `+filter+" ORDER BY i.owner_id, i.object_key LIMIT "+limit, args...)
 	if err != nil {
 		return result, err
 	}

@@ -52,4 +52,4 @@ defer func() {
 
 ## 对照和验证
 
-固定版本 Nakama 的 Event API 运行玩家前置和后置钩子，固定外部来源，并把订阅者投递到进程内有界队列。其队列满时记录丢弃并让 API 正常返回。Astra 向发布者返回可见的过载结果。真实 MySQL 会话和 HTTP 的测试覆盖两个玩家、运营作用域、伪造来源、拒绝与改写、慢消费者和满队列。Go 测试另验关闭、超时、panic 隔离和数据副本。[Nakama 玩家入口](https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/api_event.go#L28-L70) · [Nakama 排队与关闭](https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/runtime_event.go#L32-L69) · [Astra 验收用例](../../server/platform/backend/platform_events_test.go)
+固定版本 Nakama 的 Event API 运行玩家前置和后置钩子，固定外部来源，并把订阅者投递到进程内有界队列。其队列满时记录丢弃并让 API 正常返回。Astra 向发布者返回可见的过载结果。真实 PostgreSQL 会话和 HTTP 的测试覆盖两个玩家、运营作用域、伪造来源、拒绝与改写、慢消费者和满队列。Go 测试另验关闭、超时、panic 隔离和数据副本。[Nakama 玩家入口](https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/api_event.go#L28-L70) · [Nakama 排队与关闭](https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/runtime_event.go#L32-L69) · [Astra 验收用例](../../server/platform/backend/platform_events_test.go)

@@ -21,12 +21,12 @@ flowchart LR
 
 | 目录 | 内容 |
 | --- | --- |
-| [platform/](../../server/platform/) | 独立 Go 模块。包含 [房间、同步和回放](../../server/platform/netcode/)、[账号、房间服务和平台 MySQL](../../server/platform/backend/)、[持久交付队列](../../server/platform/outbox/)、[GNS 原生传输](../../server/platform/gns/) 与 [Go 网络消息](../../server/platform/wire/)。 |
+| [platform/](../../server/platform/) | 独立 Go 模块。包含 [房间、同步和回放](../../server/platform/netcode/)、[账号、房间服务和平台 PostgreSQL](../../server/platform/backend/)、[持久交付队列](../../server/platform/outbox/)、[GNS 原生传输](../../server/platform/gns/) 与 [Go 网络消息](../../server/platform/wire/)。 |
 | [game/](../../server/game/) | [玩法目录](../../server/game/catalog/) 注册模式、角色模板和默认规则。游戏侧维护存档映射、结算、领取、传送和游戏表。子目录维护 [战斗数据](../../server/game/combat/)、[探索规则](../../server/game/exploration/)、[农场](../../server/game/farm/) 及 [C++ 模拟适配](../../server/game/native/)。 |
 | [cmd/](../../server/cmd/) | `astra` 组合平台和游戏，执行配置检查、迁移、开服和回放。`arena`、`playtest` 提供本地演练入口。 |
 | [bridge/](../../server/bridge/) | 产品 CMake 入口将平台的 [GNS C 接口](../../server/platform/gns/bridge/) 与项目的 [模拟 C 接口](../../server/game/native/bridge/) 装配成 `astra_native.dll`。 |
 | [configs/](../../server/configs/) | 正式宿主的启动配置示例与本机私有文件。 |
-| [scripts/](../../server/scripts/) | 依赖安装、原生构建、联网测试、临时 MySQL 验收与备份脚本。 |
+| [scripts/](../../server/scripts/) | 依赖安装、原生构建、联网测试、临时 PostgreSQL 验收与备份脚本。 |
 | [docs/server/](./) | [启动和运行配置](CONFIGURATION.md)、[后端部署与运营](BACKEND.md)、[持久数据格式](DATA.md)、[回放工具](REPLAY.md)、[能力对照与验收](CAPABILITIES.md)。 |
 | `deps/` · `out/` | 本机初始化下载的第三方依赖，以及构建、测试、打包产生的文件。 |
 
@@ -34,7 +34,7 @@ flowchart LR
 
 调用方通过 `NewServer` 设置验票回调。应用服务可在运行时调用 `AddRoom` 和 `RemoveRoom` 开关房间，并决定谁有权执行这些操作。每个房间取得自己的 `World`、初始数据、tick 和 epoch。验票回调返回 `Admission`，含稳定的玩家身份和可选的角色初始数据。验票使用内存数据或本地校验签名，避免阻塞处理其他连接的网络循环。
 
-账号、房间成员关系和角色存档可由登录与角色服务持久化到 MySQL。应用层提前读取存档，经由验票回调将角色数据交给房间。新席位的 `SeatChange.Initial` 携带这份数据，录制也包含它。房间级初始数据交给世界工厂。当前房间与重连席位保存在进程内，整局重放可写文件。
+账号、房间成员关系和角色存档可由登录与角色服务持久化到 PostgreSQL。应用层提前读取存档，经由验票回调将角色数据交给房间。新席位的 `SeatChange.Initial` 携带这份数据，录制也包含它。房间级初始数据交给世界工厂。当前房间与重连席位保存在进程内，整局重放可写文件。
 
 `World.Step` 接收这一 tick 的玩家进出、每个角色的持续移动方向、一次性指令及只读历史接口。房间框架默认支持八个席位。C++ `Arena` 适配器支持两个玩家席位与一个共享 NPC。当所有席位都失效后，下一位玩家加入时从一场新的对打开始。每房间使用独立的世界工厂结果。具体类型、状态和事件见 [网络协议与时序](../network/PROTOCOL.md)。
 
@@ -42,7 +42,7 @@ flowchart LR
 
 ## Windows x64 构建
 
-准备 Python 3.10 及以上、Git、Go、VS 2026 C++ 工具链和支持 `Visual Studio 18 2026` 生成器的 CMake。在仓库根目录运行一次初始化脚本。
+准备 Python 3.10 及以上、Git、Go 1.25 及以上、VS 2026 C++ 工具链和支持 `Visual Studio 18 2026` 生成器的 CMake。在仓库根目录运行一次初始化脚本。
 
 ```powershell
 python ./server/scripts/setup.py
@@ -58,7 +58,7 @@ python ./server/scripts/setup.py
 
 正式宿主的网络轮询、权威 tick、移动与快照频率均可在启动 JSON 设置。每个玩法可以覆盖全局默认值。设置 `host.record_directory` 可启用每房独立回放录制，默认关闭。[启动配置与示例](CONFIGURATION.md)
 
-MySQL 后端的运行方式、集成测试和 HTTP 入房契约见 [后端说明](BACKEND.md)。
+PostgreSQL 后端的运行方式、集成测试和 HTTP 入房契约见 [后端说明](BACKEND.md)。
 
 在 `server` 目录运行 `go run ./cmd/arena`。示例在 `127.0.0.1:7000` 上开放 UDP，房间名是 `arena`，两位玩家分别使用开发票据 `local-player` 和 `local-player-2`。用 `-port 0` 选择动态端口，用 `-listen 0.0.0.0` 在局域网试玩，用 `-record out/arena.jsonl` 录制一场战斗。结束时用 Ctrl+C，让房间写入录制尾部。
 

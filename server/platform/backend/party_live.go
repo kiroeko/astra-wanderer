@@ -35,7 +35,7 @@ func (s *Store) readPartyStream(ctx context.Context, user Identity, previous par
 	}
 	result := partyStreamRead{view: current, cursor: current.head}
 	if previous.instance != current.instance && previous.party != nil {
-		err = tx.QueryRowContext(ctx, `SELECT NOT EXISTS(SELECT 1 FROM parties WHERE id = ?)`,
+		err = tx.QueryRowContext(ctx, `SELECT NOT EXISTS(SELECT 1 FROM parties WHERE id = $1)`,
 			previous.party.ID).Scan(&result.closed)
 		if err != nil {
 			return partyStreamRead{}, err
@@ -52,10 +52,10 @@ func (s *Store) readPartyStream(ctx context.Context, user Identity, previous par
 
 func (r *partyStreamRead) readData(ctx context.Context, tx *sql.Tx, session string) error {
 	after := r.cursor
-	rows, err := tx.QueryContext(ctx, `SELECT sequence, sender_account_id, op_code, sender_session_id <> ?,
-		CASE WHEN sender_session_id = ? THEN NULL ELSE payload END FROM party_data_messages
-		WHERE party_id = ? AND sequence > ? AND created_at > UTC_TIMESTAMP(6) - INTERVAL 10 SECOND
-		ORDER BY sequence LIMIT ?`, session, session, r.view.party.ID, r.cursor, maxPartyDataRead)
+	rows, err := tx.QueryContext(ctx, `SELECT sequence, sender_account_id, op_code, sender_session_id <> $1,
+		CASE WHEN sender_session_id = $2 THEN NULL ELSE payload END FROM party_data_messages
+		WHERE party_id = $3 AND sequence > $4 AND created_at > statement_timestamp() - INTERVAL '10 seconds'
+		ORDER BY sequence LIMIT $5`, session, session, r.view.party.ID, r.cursor, maxPartyDataRead)
 	if err != nil {
 		return err
 	}

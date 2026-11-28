@@ -48,7 +48,7 @@ func (a *API) managedCharacter(w http.ResponseWriter, r *http.Request, _ Identit
 		return err
 	}
 	defer tx.Rollback()
-	character, err := ScanCharacter(tx.QueryRowContext(ctx, `SELECT `+CharacterColumns+` FROM characters WHERE id = ?`, id))
+	character, err := ScanCharacter(tx.QueryRowContext(ctx, `SELECT `+CharacterColumns+` FROM characters WHERE id = $1`, id))
 	if err != nil {
 		return err
 	}

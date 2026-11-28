@@ -15,7 +15,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/netcode"
 )
 
-func TestMySQLPersonalLootGridVisibilityAndPickup(t *testing.T) {
+func TestPostgresPersonalLootGridVisibilityAndPickup(t *testing.T) {
 	store := testStore(t)
 	service := &Service{Store: store}
 	ctx := t.Context()
@@ -106,21 +106,21 @@ func TestMySQLPersonalLootGridVisibilityAndPickup(t *testing.T) {
 	// entry still confines the drop to that live instance.
 	node := rand.Text()
 	if _, err := store.DB().ExecContext(ctx, `INSERT INTO room_hosts (id, incarnation, api_origin, udp_endpoint, direct_ip, lease_until)
-		VALUES (?, ?, 'http://127.0.0.1:7080', '127.0.0.1:7000', TRUE, UTC_TIMESTAMP(6) + INTERVAL 1 MINUTE)`, node, rand.Text()); err != nil {
+		VALUES ($1, $2, 'http://127.0.0.1:7080', '127.0.0.1:7000', TRUE, statement_timestamp() + INTERVAL '1 minute')`, node, rand.Text()); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if _, err := store.DB().ExecContext(context.Background(), "DELETE FROM room_hosts WHERE id = ?", node); err != nil {
+		if _, err := store.DB().ExecContext(context.Background(), "DELETE FROM room_hosts WHERE id = $1", node); err != nil {
 			t.Error(err)
 		}
 	})
 	if _, err := store.DB().ExecContext(ctx, `INSERT INTO hosted_rooms (id, host_id, owner_id, mode_key, unlisted, snapshot)
-		VALUES (?, ?, ?, 'forest', TRUE, JSON_OBJECT())`, room, node, account.ID); err != nil {
+		VALUES ($1, $2, $3, 'forest', TRUE, '{}'::jsonb)`, room, node, account.ID); err != nil {
 		t.Fatal(err)
 	}
 	visible(observer, grid)
 	reject(diagonal.ID, observer, grid, backend.ErrNotFound)
-	if _, err := store.DB().ExecContext(ctx, "DELETE FROM hosted_rooms WHERE id = ?", room); err != nil {
+	if _, err := store.DB().ExecContext(ctx, "DELETE FROM hosted_rooms WHERE id = $1", room); err != nil {
 		t.Fatal(err)
 	}
 	visible(observer, grid, diagonal.ID)

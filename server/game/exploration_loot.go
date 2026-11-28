@@ -1,6 +1,7 @@
 package game
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -55,24 +56,32 @@ type PickupReceipt struct {
 const dropRowsPerInsert = 128
 
 func dropInsert(drops []pendingDrop) (string, []any) {
-	const prefix = `INSERT INTO exploration_drops
-		(id, room_id, map_key, character_id, position_x, position_z, item_key, quantity, experience, expires_at) VALUES `
-	const tuple = "(?,?,?,?,?,?,?,?,?,?)"
+	var query strings.Builder
+	query.WriteString(`INSERT INTO exploration_drops
+		(id, room_id, map_key, character_id, position_x, position_z, item_key, quantity, experience, expires_at) VALUES `)
 	args := make([]any, 0, 10*len(drops))
-	for _, d := range drops {
+	for i, d := range drops {
+		if i != 0 {
+			query.WriteByte(',')
+		}
+		start := len(args) + 1
+		fmt.Fprintf(&query, "($%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d)",
+			start, start+1, start+2, start+3, start+4, start+5, start+6, start+7, start+8, start+9)
 		args = append(args, d.ID, d.room, d.mapKey, d.character, d.Position.X, d.Position.Z, d.Item.Key, d.Item.Quantity,
 			d.Experience, d.expiresAt.Truncate(time.Microsecond))
 	}
-	return prefix + strings.Repeat(tuple+",", len(drops)-1) + tuple, args
+	return query.String(), args
 }
 
 func (s *Service) stageDrops(ctx context.Context, drops []pendingDrop) error {
 	if len(drops) == 0 {
 		return nil
 	}
+	drops = slices.Clone(drops)
+	slices.SortFunc(drops, func(a, b pendingDrop) int { return cmp.Compare(a.ID, b.ID) })
 	if len(drops) <= dropRowsPerInsert {
 		query, args := dropInsert(drops)
-		// InnoDB commits this entire statement before returning. A duplicate
+		// PostgreSQL commits this entire statement before returning. A duplicate
 		// rejects the entire insert, so the replay path starts with zero new rows.
 		_, err := s.Store.DB().ExecContext(ctx, query, args...)
 		if !errors.Is(backend.DuplicateRecord(err), backend.ErrConflict) {
@@ -82,25 +91,23 @@ func (s *Service) stageDrops(ctx context.Context, drops []pendingDrop) error {
 	_, err := backend.InTx(ctx, s.Store, func(tx *sql.Tx) (struct{}, error) {
 		for part := range slices.Chunk(drops, dropRowsPerInsert) {
 			query, args := dropInsert(part)
-			if len(drops) > dropRowsPerInsert {
-				_, err := tx.ExecContext(ctx, query, args...)
-				if err == nil {
-					continue
-				}
-				if !errors.Is(backend.DuplicateRecord(err), backend.ErrConflict) {
-					return struct{}{}, err
-				}
-			}
-			// Replays may mix existing and new keys, including duplicates inside
-			// this tick. Lock or insert every row, then verify all immutable values.
-			_, err := tx.ExecContext(ctx, query+" ON DUPLICATE KEY UPDATE id = exploration_drops.id", args...)
+			// ON CONFLICT preserves the transaction when a replay mixes new
+			// and existing keys, including duplicate IDs in the same batch.
+			result, err := tx.ExecContext(ctx, query+" ON CONFLICT (id) DO NOTHING", args...)
 			if err != nil {
 				return struct{}{}, err
 			}
+			inserted, err := result.RowsAffected()
+			if err != nil {
+				return struct{}{}, err
+			}
+			if inserted == int64(len(part)) {
+				continue
+			}
 			for _, d := range part {
 				var same bool
-				err := tx.QueryRowContext(ctx, `SELECT room_id = ? AND map_key = ? AND character_id = ? AND position_x = ? AND position_z = ?
-					AND item_key = ? AND quantity = ? AND experience = ? AND expires_at = ? FROM exploration_drops WHERE id = ?`,
+				err := tx.QueryRowContext(ctx, `SELECT room_id = $1 AND map_key = $2 AND character_id = $3 AND position_x = $4 AND position_z = $5
+					AND item_key = $6 AND quantity = $7 AND experience = $8 AND expires_at = $9 FROM exploration_drops WHERE id = $10`,
 					d.room, d.mapKey, d.character, d.Position.X, d.Position.Z, d.Item.Key, d.Item.Quantity, d.Experience,
 					d.expiresAt.Truncate(time.Microsecond), d.ID).Scan(&same)
 				if err != nil {
@@ -135,7 +142,7 @@ type lootLocation struct {
 	localLive    func(string) bool
 }
 
-const lootSourceFilter = `(d.room_id = ? OR (d.map_key <> '' AND d.map_key = ? AND NOT EXISTS (
+const lootSourceFilter = `(d.room_id = $1 OR (d.map_key <> '' AND d.map_key = $2 AND NOT EXISTS (
 	SELECT 1 FROM hosted_rooms h WHERE h.id = d.room_id)))`
 
 func (l lootLocation) permits(source string) bool {
@@ -154,10 +161,10 @@ func (s *Service) nearbyLoot(ctx context.Context, place lootLocation, character 
 		return result, nil
 	}
 	minX, minZ, maxX, maxZ := grid.ViewBounds(actor)
-	rows, err := s.Store.DB().QueryContext(ctx, `SELECT `+columns+` FROM exploration_drops d WHERE d.character_id = ? AND `+lootSourceFilter+`
-		AND claimed_at IS NULL AND expires_at > UTC_TIMESTAMP(6)
-		AND position_x BETWEEN ? AND ? AND position_z BETWEEN ? AND ? ORDER BY id`,
-		character.ID, place.room, place.mapKey, minX, maxX, minZ, maxZ)
+	rows, err := s.Store.DB().QueryContext(ctx, `SELECT `+columns+` FROM exploration_drops d WHERE d.character_id = $3 AND `+lootSourceFilter+`
+		AND claimed_at IS NULL AND expires_at > statement_timestamp()
+		AND position_x BETWEEN $4 AND $5 AND position_z BETWEEN $6 AND $7 ORDER BY id`,
+		place.room, place.mapKey, character.ID, minX, maxX, minZ, maxZ)
 	if err != nil {
 		return ExplorationStatus{}, err
 	}
@@ -178,7 +185,7 @@ func (s *Service) nearbyLoot(ctx context.Context, place lootLocation, character 
 func (s *Service) pickUp(ctx context.Context, place lootLocation, account, character, dropID string, actor netcode.ActorState, grid netcode.RecordGrid) (PickupReceipt, error) {
 	return backend.InTx(ctx, s.Store, func(tx *sql.Tx) (PickupReceipt, error) {
 		profile, err := backend.ScanCharacter(tx.QueryRowContext(ctx, `SELECT `+backend.CharacterColumns+` FROM characters
-			WHERE id = ? AND account_id = ? FOR UPDATE`, character, account))
+			WHERE id = $1 AND account_id = $2 FOR UPDATE`, character, account))
 		if err != nil {
 			return PickupReceipt{}, err
 		}
@@ -190,8 +197,8 @@ func (s *Service) pickUp(ctx context.Context, place lootLocation, account, chara
 		var claimed, expired bool
 		var source string
 		err = tx.QueryRowContext(ctx, `SELECT d.room_id, position_x, position_z, item_key, quantity, experience, claimed_at IS NOT NULL,
-			expires_at <= UTC_TIMESTAMP(6) FROM exploration_drops d WHERE d.id = ? AND d.character_id = ? AND `+lootSourceFilter+` FOR UPDATE`,
-			dropID, character, place.room, place.mapKey).Scan(&source, &receipt.Position.X, &receipt.Position.Z, &receipt.Item.Key,
+			expires_at <= statement_timestamp() FROM exploration_drops d WHERE d.id = $4 AND d.character_id = $3 AND `+lootSourceFilter+` FOR UPDATE`,
+			place.room, place.mapKey, character, dropID).Scan(&source, &receipt.Position.X, &receipt.Position.Z, &receipt.Item.Key,
 			&receipt.Item.Quantity, &receipt.Experience, &claimed, &expired)
 		if backend.IsMissing(err) || (err == nil && !place.permits(source)) {
 			return PickupReceipt{}, backend.ErrNotFound
@@ -225,7 +232,7 @@ func settlePickup(ctx context.Context, tx *sql.Tx, character backend.Character, 
 	if err != nil {
 		return PickupReceipt{}, err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE characters SET save_data = ?, save_version = save_version+1 WHERE id = ?`,
+	if _, err := tx.ExecContext(ctx, `UPDATE characters SET save_data = $1, save_version = save_version+1 WHERE id = $2`,
 		save, character.ID); err != nil {
 		return PickupReceipt{}, err
 	}
@@ -235,6 +242,6 @@ func settlePickup(ctx context.Context, tx *sql.Tx, character backend.Character, 
 	if err := backend.RecordAssets(ctx, tx, character.ID, "loot", receipt.ID, 0, receipt.Item); err != nil {
 		return PickupReceipt{}, err
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE exploration_drops SET claimed_at = UTC_TIMESTAMP(6) WHERE id = ?`, receipt.ID)
+	_, err = tx.ExecContext(ctx, `UPDATE exploration_drops SET claimed_at = statement_timestamp() WHERE id = $1`, receipt.ID)
 	return receipt, err
 }

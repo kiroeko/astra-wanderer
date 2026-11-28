@@ -46,7 +46,7 @@ func loadMatchPolicyTicket(t *testing.T, ctx context.Context, host *httptest.Ser
 
 func flushMatchRetry(t *testing.T, ctx context.Context, store *Store, batch string) {
 	t.Helper()
-	if _, err := store.db.ExecContext(ctx, `UPDATE match_tickets SET retry_at = UTC_TIMESTAMP(6) WHERE batch_id = ?`, batch); err != nil {
+	if _, err := store.db.ExecContext(ctx, `UPDATE match_tickets SET retry_at = statement_timestamp() WHERE batch_id = $1`, batch); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -73,8 +73,8 @@ func expectMatchTick(t *testing.T, ctx context.Context, matcher *Matchmaker, wan
 	}
 }
 
-func TestMySQLMatchPolicyAcrossHosts(t *testing.T) {
-	store := testStore(t)
+func TestPostgresMatchPolicyAcrossHosts(t *testing.T) {
+	store := testPostgresStore(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	const mode = "policy-test"
@@ -124,7 +124,7 @@ func TestMySQLMatchPolicyAcrossHosts(t *testing.T) {
 	}
 	flushMatchRetry(t, ctx, store, pending.Batch)
 	// Allow the plan to commit while every fixture host declines allocations.
-	if _, err := store.db.ExecContext(ctx, `UPDATE room_hosts SET accepts_rooms = FALSE WHERE id IN (?, ?)`,
+	if _, err := store.db.ExecContext(ctx, `UPDATE room_hosts SET accepts_rooms = FALSE WHERE id IN ($1, $2)`,
 		entryRooms.node.ID, workerRooms.node.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -143,7 +143,7 @@ func TestMySQLMatchPolicyAcrossHosts(t *testing.T) {
 	// Host selection is retried by both independent nodes but only the
 	// worker is now eligible to create and reserve the room.
 	flushMatchRetry(t, ctx, store, pending.Batch)
-	if _, err := store.db.ExecContext(ctx, `UPDATE room_hosts SET accepts_rooms = TRUE WHERE id = ?`, workerRooms.node.ID); err != nil {
+	if _, err := store.db.ExecContext(ctx, `UPDATE room_hosts SET accepts_rooms = TRUE WHERE id = $1`, workerRooms.node.ID); err != nil {
 		t.Fatal(err)
 	}
 	start, outcomes := make(chan struct{}), make(chan error, 2)
@@ -173,7 +173,7 @@ func TestMySQLMatchPolicyAcrossHosts(t *testing.T) {
 		t.Fatalf("retry did not use the same committed match plan: %+v %+v", left, right)
 	}
 	var count int
-	if err := store.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM hosted_rooms WHERE mode_key = ?`, mode).Scan(&count); err != nil || count != 1 {
+	if err := store.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM hosted_rooms WHERE mode_key = $1`, mode).Scan(&count); err != nil || count != 1 {
 		t.Fatalf("duplicate match rooms after concurrent recovery: %d %v", count, err)
 	}
 	if stillQueued := loadMatchPolicyTicket(t, ctx, entry, incompatible); stillQueued.ID != other.ID || stillQueued.State != "queued" {
@@ -181,8 +181,8 @@ func TestMySQLMatchPolicyAcrossHosts(t *testing.T) {
 	}
 }
 
-func TestMySQLMatchPolicyCancelsTimedOutPreparation(t *testing.T) {
-	store := testStore(t)
+func TestPostgresMatchPolicyCancelsTimedOutPreparation(t *testing.T) {
+	store := testPostgresStore(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	const mode = "policy-timeout"
@@ -235,16 +235,17 @@ func TestMySQLMatchPolicyCancelsTimedOutPreparation(t *testing.T) {
 		t.Fatal(ctx.Err())
 	}
 	var count int
-	if err := store.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM hosted_rooms WHERE mode_key = ?`, mode).Scan(&count); err != nil || count != 1 {
+	if err := store.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM hosted_rooms WHERE mode_key = $1`, mode).Scan(&count); err != nil || count != 1 {
 		t.Fatalf("the late hook result created an abandoned room: %d %v", count, err)
 	}
 }
 
-func TestMySQLMatchPolicyPanicDoesNotBlockStockMode(t *testing.T) {
-	store := testStore(t)
+func TestPostgresMatchPolicyPanicDoesNotBlockStockMode(t *testing.T) {
+	store := testPostgresStore(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
-	const compareMode, readyMode, stockMode = "a-panic", "b-panic", "z-stock"
+	namespace := rand.Text()
+	compareMode, readyMode, stockMode := "a-panic-"+namespace, "b-panic-"+namespace, "z-stock-"+namespace
 	_, _, entry, worker := roomTestHostsWithWorker(t, ctx, store,
 		useMatchPolicy(compareMode, MatchPolicy{Compare: func(context.Context, MatchTicketView, MatchGroupView) bool {
 			panic("fixture comparison panic")
@@ -264,7 +265,7 @@ func TestMySQLMatchPolicyPanicDoesNotBlockStockMode(t *testing.T) {
 	}
 	player, character := roomTestPlayer(t, ctx, store)
 	stock := submitMatchPolicy(t, ctx, entry, player, MatchRequest{Mode: stockMode, CharacterID: character.ID, MinPlayers: 1})
-	if _, err := store.db.ExecContext(ctx, `UPDATE match_tickets SET created_at = UTC_TIMESTAMP(6) - INTERVAL 9 SECOND WHERE id = ?`, stock.ID); err != nil {
+	if _, err := store.db.ExecContext(ctx, `UPDATE match_tickets SET created_at = statement_timestamp() - INTERVAL '9 seconds' WHERE id = $1`, stock.ID); err != nil {
 		t.Fatal(err)
 	}
 	expectMatchTick(t, ctx, &worker.Config.Handler.(*API).matcher, errMatchPolicyPanic)
@@ -276,8 +277,8 @@ func TestMySQLMatchPolicyPanicDoesNotBlockStockMode(t *testing.T) {
 	}
 }
 
-func TestMySQLMatchPolicyExistingRoomKeepsLabelAndOwnershipChecks(t *testing.T) {
-	store := testStore(t)
+func TestPostgresMatchPolicyExistingRoomKeepsLabelAndOwnershipChecks(t *testing.T) {
+	store := testPostgresStore(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	const mode = "policy-existing"

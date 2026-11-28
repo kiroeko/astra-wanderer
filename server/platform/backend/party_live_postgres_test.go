@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -11,8 +12,8 @@ import (
 	"time"
 )
 
-func TestMySQLPartyLiveAcrossHosts(t *testing.T) {
-	store := testStore(t)
+func TestPostgresPartyLiveAcrossHosts(t *testing.T) {
+	store := testPostgresStore(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	_, _, entry, worker := roomTestHostsWithWorker(t, ctx, store)
@@ -137,8 +138,8 @@ func TestMySQLPartyLiveAcrossHosts(t *testing.T) {
 	send(entry, owner, 7, binary, http.StatusForbidden)
 }
 
-func TestMySQLPartyDataBounds(t *testing.T) {
-	store := testStore(t)
+func TestPostgresPartyDataBounds(t *testing.T) {
+	store := testPostgresStore(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	_, _, entry, worker := roomTestHostsWithWorker(t, ctx, store)
@@ -168,7 +169,7 @@ func TestMySQLPartyDataBounds(t *testing.T) {
 	for i := maxPartyDataRate; i < total; i++ {
 		if i%maxPartyDataRate == 0 {
 			if _, err := store.db.ExecContext(ctx, `UPDATE party_data_messages
-				SET created_at = UTC_TIMESTAMP(6) - INTERVAL 2 SECOND WHERE party_id = ?`, party.ID); err != nil {
+				SET created_at = statement_timestamp() - INTERVAL '2 seconds' WHERE party_id = $1`, party.ID); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -189,7 +190,7 @@ func TestMySQLPartyDataBounds(t *testing.T) {
 		t.Fatalf("relay retained %d messages, want %d", delivered, maxPartyDataRetained)
 	}
 	if _, err := store.db.ExecContext(ctx, `UPDATE party_data_messages
-		SET created_at = UTC_TIMESTAMP(6) - INTERVAL 11 SECOND WHERE party_id = ?`, party.ID); err != nil {
+		SET created_at = statement_timestamp() - INTERVAL '11 seconds' WHERE party_id = $1`, party.ID); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.prunePartyData(ctx); err != nil {
@@ -198,6 +199,17 @@ func TestMySQLPartyDataBounds(t *testing.T) {
 	expired, err := store.readPartyStream(ctx, member.Identity, baseline.view, 0)
 	if err != nil || !expired.gap || expired.cursor != uint64(total) || len(expired.data) != 0 {
 		t.Fatalf("an expired relay remained visible or failed to advance: %+v %v", expired, err)
+	}
+	if _, err := store.db.ExecContext(ctx, `UPDATE parties SET relay_sequence = $1 WHERE id = $2`,
+		uint64(math.MaxUint64-1), party.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := send(); err != nil {
+		t.Fatalf("the durable relay must retain the unsigned protocol sequence range: %v", err)
+	}
+	last, err := store.readPartyStream(ctx, member.Identity, baseline.view, math.MaxUint64-1)
+	if err != nil || last.cursor != math.MaxUint64 || last.gap || len(last.data) != 1 || last.data[0].Sequence != math.MaxUint64 {
+		t.Fatalf("wrong high relay sequence: %+v, %v", last, err)
 	}
 }
 

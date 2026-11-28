@@ -86,9 +86,11 @@ func normalizeTournamentSeries(input TournamentSeriesDefinition) (TournamentSeri
 }
 
 func sameTournamentSeries(a, b TournamentSeriesDefinition) bool {
-	if (a.EndsAt == nil) != (b.EndsAt == nil) || a.EndsAt != nil && !a.EndsAt.Equal(*b.EndsAt) {
+	if !a.StartsAt.Equal(b.StartsAt) || (a.EndsAt == nil) != (b.EndsAt == nil) ||
+		a.EndsAt != nil && !a.EndsAt.Equal(*b.EndsAt) {
 		return false
 	}
+	a.StartsAt, b.StartsAt = time.Time{}, time.Time{}
 	a.EndsAt, b.EndsAt = nil, nil
 	return a == b
 }
@@ -105,7 +107,7 @@ func (s *Store) CreateTournamentSeries(ctx context.Context, operator string, inp
 		if _, err := tx.ExecContext(ctx, `INSERT INTO tournament_series
 			(id, series_key, mode_key, name, starts_at, ends_at, duration_seconds, reset_seconds, reset_offset_seconds,
 			 reset_cron, max_entrants, max_attempts, reward_gold, reward_item, reward_qty, next_starts_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE series_key = series_key`,
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) ON CONFLICT (series_key) DO UPDATE SET series_key = EXCLUDED.series_key`,
 			id, input.Key, input.Mode, input.Name, input.StartsAt, input.EndsAt, input.DurationSeconds, input.ResetSeconds,
 			input.ResetOffsetSeconds, input.ResetCron, input.MaxEntrants, input.MaxAttempts,
 			input.RewardGold, input.RewardItem.Key, input.RewardItem.Quantity,
@@ -113,7 +115,7 @@ func (s *Store) CreateTournamentSeries(ctx context.Context, operator string, inp
 			return TournamentSeries{}, err
 		}
 		series, err := scanTournamentSeries(tx.QueryRowContext(ctx, `SELECT `+tournamentSeriesColumns+`
-			FROM tournament_series WHERE series_key = ?`, input.Key))
+			FROM tournament_series WHERE series_key = $1`, input.Key))
 		if err != nil {
 			return TournamentSeries{}, err
 		}
@@ -127,7 +129,7 @@ func (s *Store) CreateTournamentSeries(ctx context.Context, operator string, inp
 			return TournamentSeries{}, err
 		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO audit_log (actor_id, action, target, outcome, details, completed_at)
-			VALUES (?, 'create_tournament_series', ?, 'success', JSON_OBJECT('key', ?, 'mode', ?), UTC_TIMESTAMP(6))`,
+			VALUES ($1, 'create_tournament_series', $2, 'success', jsonb_build_object('key', $3::text, 'mode', $4::text), statement_timestamp())`,
 			operator, series.ID, series.Key, series.Mode)
 		return series.TournamentSeries, err
 	})
@@ -187,7 +189,7 @@ func materializeTournament(ctx context.Context, tx *sql.Tx, s TournamentSeries, 
 	end := s.occurrenceEnd(start, next)
 	_, err := tx.ExecContext(ctx, `INSERT INTO tournaments (id, series_id, mode_key, name, starts_at, ends_at,
 		reward_gold, reward_item, reward_qty, max_entrants, max_attempts)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE id = id`,
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) ON CONFLICT (series_id, starts_at) DO NOTHING`,
 		rand.Text(), s.ID, s.Mode, s.Name, start, end, s.RewardGold, s.RewardItem.Key, s.RewardItem.Quantity, s.MaxEntrants, s.MaxAttempts)
 	return err
 }
@@ -196,7 +198,7 @@ func materializeTournament(ctx context.Context, tx *sql.Tx, s TournamentSeries, 
 // prioritized live and upcoming instances don't wait for the historical cursor.
 func advanceTournamentSeries(ctx context.Context, tx *sql.Tx, s tournamentSeriesProgress) error {
 	var now time.Time
-	if err := tx.QueryRowContext(ctx, `SELECT UTC_TIMESTAMP(6)`).Scan(&now); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT statement_timestamp()`).Scan(&now); err != nil {
 		return err
 	}
 	if s.EndsAt == nil || now.Before(*s.EndsAt) {
@@ -236,14 +238,14 @@ func advanceTournamentSeries(ctx context.Context, tx *sql.Tx, s tournamentSeries
 	if s.hasOccurrence(position) {
 		next = &position
 	}
-	_, err := tx.ExecContext(ctx, `UPDATE tournament_series SET next_starts_at = ?, last_scan_at = ? WHERE id = ?`,
+	_, err := tx.ExecContext(ctx, `UPDATE tournament_series SET next_starts_at = $1, last_scan_at = $2 WHERE id = $3`,
 		next, now, s.ID)
 	return err
 }
 
 func (s *Store) materializeDueTournamentSeries(ctx context.Context) error {
-	rows, err := s.db.QueryContext(ctx, `SELECT id FROM tournament_series WHERE next_starts_at <= UTC_TIMESTAMP(6)
-		ORDER BY last_scan_at, next_starts_at, id LIMIT 16`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id FROM tournament_series WHERE next_starts_at <= statement_timestamp()
+		ORDER BY last_scan_at NULLS FIRST, next_starts_at, id LIMIT 16`)
 	if err != nil {
 		return err
 	}
@@ -255,7 +257,7 @@ func (s *Store) materializeDueTournamentSeries(ctx context.Context) error {
 	for _, id := range ids {
 		_, err := InTx(ctx, s, func(tx *sql.Tx) (struct{}, error) {
 			series, err := scanTournamentSeries(tx.QueryRowContext(ctx, `SELECT `+tournamentSeriesColumns+`
-				FROM tournament_series WHERE id = ? AND next_starts_at <= UTC_TIMESTAMP(6) FOR UPDATE SKIP LOCKED`, id))
+				FROM tournament_series WHERE id = $1 AND next_starts_at <= statement_timestamp() FOR UPDATE SKIP LOCKED`, id))
 			if errors.Is(err, ErrNotFound) {
 				return struct{}{}, nil
 			}
@@ -279,7 +281,7 @@ func (s *Store) ListTournamentSeries(ctx context.Context, after string, limit in
 		return nil, ErrInvalid
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT `+tournamentSeriesColumns+`
-		FROM tournament_series WHERE series_key > ? ORDER BY series_key LIMIT ?`, after, limit)
+		FROM tournament_series WHERE series_key > $1 ORDER BY series_key LIMIT $2`, after, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -307,17 +309,17 @@ func (s *Store) TournamentSeriesInstances(ctx context.Context, key string, befor
 		before = &boundary
 	}
 	series, err := scanTournamentSeries(s.db.QueryRowContext(ctx, `SELECT `+tournamentSeriesColumns+`
-		FROM tournament_series WHERE series_key = ?`, key))
+		FROM tournament_series WHERE series_key = $1`, key))
 	if err != nil {
 		return TournamentInstancesPage{}, err
 	}
-	query := `SELECT ` + tournamentColumns + ` FROM tournaments WHERE series_id = ?`
-	args := []any{series.ID}
+	query := `SELECT ` + tournamentColumns + ` FROM tournaments WHERE series_id = $1`
+	args := []any{series.ID, limit + 1}
 	if before != nil {
-		query += ` AND starts_at < ?`
+		query += ` AND starts_at < $3`
 		args = append(args, *before)
 	}
-	rows, err := s.db.QueryContext(ctx, query+` ORDER BY starts_at DESC LIMIT ?`, append(args, limit+1)...)
+	rows, err := s.db.QueryContext(ctx, query+` ORDER BY starts_at DESC LIMIT $2`, args...)
 	if err != nil {
 		return TournamentInstancesPage{}, err
 	}

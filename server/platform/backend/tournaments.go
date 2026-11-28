@@ -57,12 +57,12 @@ func (s *Store) createTournament(ctx context.Context, operator string, input Tou
 		t := Tournament{ID: rand.Text(), TournamentSchedule: input}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO tournaments
 			(id, mode_key, name, starts_at, ends_at, reward_gold, reward_item, reward_qty, max_entrants, max_attempts)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, t.ID, t.Mode, t.Name, t.StartsAt, t.EndsAt,
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`, t.ID, t.Mode, t.Name, t.StartsAt, t.EndsAt,
 			t.RewardGold, t.RewardItem.Key, t.RewardItem.Quantity, t.MaxEntrants, t.MaxAttempts); err != nil {
 			return Tournament{}, DuplicateRecord(err)
 		}
 		_, err := tx.ExecContext(ctx, `INSERT INTO audit_log (actor_id, action, target, outcome, details, completed_at)
-			VALUES (?, 'create_tournament', ?, 'success', JSON_OBJECT('mode', ?, 'name', ?), UTC_TIMESTAMP(6))`, operator, t.ID, t.Mode, t.Name)
+			VALUES ($1, 'create_tournament', $2, 'success', jsonb_build_object('mode', $3::text, 'name', $4::text), statement_timestamp())`, operator, t.ID, t.Mode, t.Name)
 		return t, err
 	})
 }
@@ -99,37 +99,37 @@ func (s *Store) enterTournament(ctx context.Context, tournament, account, charac
 	}
 	_, err := InTx(ctx, s, func(tx *sql.Tx) (struct{}, error) {
 		instance, err := scanTournament(tx.QueryRowContext(ctx, `SELECT `+tournamentColumns+`
-			FROM tournaments WHERE id = ? FOR UPDATE`, tournament))
+			FROM tournaments WHERE id = $1 FOR UPDATE`, tournament))
 		if err != nil {
 			return struct{}{}, err
 		}
 		var now time.Time
-		if err := tx.QueryRowContext(ctx, `SELECT UTC_TIMESTAMP(6)`).Scan(&now); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT statement_timestamp()`).Scan(&now); err != nil {
 			return struct{}{}, err
 		}
 		if !now.Before(instance.EndsAt) || instance.SeriesID != "" && now.Before(instance.StartsAt) {
 			return struct{}{}, ErrConflict
 		}
 		var joined bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM tournament_entries WHERE tournament_id = ? AND character_id = ?)`,
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM tournament_entries WHERE tournament_id = $1 AND character_id = $2)`,
 			tournament, character).Scan(&joined); err != nil || joined {
 			return struct{}{}, err
 		}
 		if instance.MaxEntrants != 0 && instance.EntrantCount >= uint64(instance.MaxEntrants) {
 			return struct{}{}, ErrTournamentFull
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO tournament_entries (tournament_id, character_id, joined_at) VALUES (?, ?, ?)`,
+		if _, err := tx.ExecContext(ctx, `INSERT INTO tournament_entries (tournament_id, character_id, joined_at) VALUES ($1, $2, $3)`,
 			tournament, character, now); err != nil {
 			return struct{}{}, err
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE tournaments SET entrant_count = entrant_count + 1 WHERE id = ?`, tournament)
+		_, err = tx.ExecContext(ctx, `UPDATE tournaments SET entrant_count = entrant_count + 1 WHERE id = $1`, tournament)
 		return struct{}{}, err
 	})
 	return err
 }
 
 func (s *Store) tournamentBoard(ctx context.Context, tournament string) ([]TournamentRank, error) {
-	instance, err := scanTournament(s.db.QueryRowContext(ctx, `SELECT `+tournamentColumns+` FROM tournaments WHERE id = ?`, tournament))
+	instance, err := scanTournament(s.db.QueryRowContext(ctx, `SELECT `+tournamentColumns+` FROM tournaments WHERE id = $1`, tournament))
 	if err != nil {
 		return nil, err
 	}
@@ -138,7 +138,7 @@ func (s *Store) tournamentBoard(ctx context.Context, tournament string) ([]Tourn
 
 func tournamentRanks(ctx context.Context, reader economyReader, tournament string, maxAttempts uint32, limit int) ([]TournamentRank, error) {
 	rows, err := reader.QueryContext(ctx, `SELECT e.character_id, c.name, e.wins, e.attempts_used, e.extra_attempts FROM tournament_entries e
-		JOIN characters c ON c.id = e.character_id WHERE e.tournament_id = ? ORDER BY e.wins DESC, e.character_id LIMIT ?`, tournament, limit)
+		JOIN characters c ON c.id = e.character_id WHERE e.tournament_id = $1 ORDER BY e.wins DESC, e.character_id LIMIT $2`, tournament, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -190,7 +190,7 @@ func readTournamentIDs(rows *sql.Rows) ([]string, error) {
 
 func (s *Store) settleTournaments(ctx context.Context) error {
 	materialization := s.materializeDueTournamentSeries(ctx)
-	rows, err := s.db.QueryContext(ctx, `SELECT id FROM tournaments WHERE settled_at IS NULL AND ends_at <= UTC_TIMESTAMP(6) - INTERVAL 5 SECOND
+	rows, err := s.db.QueryContext(ctx, `SELECT id FROM tournaments WHERE settled_at IS NULL AND ends_at <= statement_timestamp() - INTERVAL '5 seconds'
 		ORDER BY ends_at, id LIMIT 16`)
 	if err != nil {
 		return errors.Join(materialization, err)
@@ -207,18 +207,18 @@ func (s *Store) settleTournaments(ctx context.Context) error {
 
 func (s *Store) settleTournament(ctx context.Context, id string) error {
 	_, err := InTx(ctx, s, func(tx *sql.Tx) (struct{}, error) {
-		t, err := scanTournament(tx.QueryRowContext(ctx, `SELECT `+tournamentColumns+` FROM tournaments WHERE id = ?
-			AND ends_at <= UTC_TIMESTAMP(6) - INTERVAL 5 SECOND FOR UPDATE`, id))
+		t, err := scanTournament(tx.QueryRowContext(ctx, `SELECT `+tournamentColumns+` FROM tournaments WHERE id = $1
+			AND ends_at <= statement_timestamp() - INTERVAL '5 seconds' FOR UPDATE`, id))
 		if err != nil || t.SettledAt != nil {
 			return struct{}{}, err
 		}
 		var pending bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM reward_outbox WHERE mode_key = ? AND count_win = TRUE AND occurred_at >= ? AND occurred_at < ?)`,
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM reward_outbox WHERE mode_key = $1 AND count_win = TRUE AND occurred_at >= $2 AND occurred_at < $3)`,
 			t.Mode, t.StartsAt, t.EndsAt).Scan(&pending); err != nil || pending {
 			return struct{}{}, err
 		}
 		var winner string
-		err = tx.QueryRowContext(ctx, `SELECT character_id FROM tournament_entries WHERE tournament_id = ? AND wins > 0
+		err = tx.QueryRowContext(ctx, `SELECT character_id FROM tournament_entries WHERE tournament_id = $1 AND wins > 0
 			ORDER BY wins DESC, character_id LIMIT 1`, id).Scan(&winner)
 		if err != nil && !IsMissing(err) {
 			return struct{}{}, err
@@ -228,7 +228,7 @@ func (s *Store) settleTournament(ctx context.Context, id string) error {
 				return struct{}{}, err
 			}
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE tournaments SET winner_id = NULLIF(?, ''), settled_at = UTC_TIMESTAMP(6) WHERE id = ?`, winner, id); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE tournaments SET winner_id = NULLIF($1, ''), settled_at = statement_timestamp() WHERE id = $2`, winner, id); err != nil {
 			return struct{}{}, err
 		}
 		if err := enqueueTournamentOpening(ctx, tx, t.ID, t.StartsAt); err != nil {

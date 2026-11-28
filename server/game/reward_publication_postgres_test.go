@@ -76,7 +76,7 @@ func (*crashOnVictory) Send(_ netcode.Connection, data []byte, _ netcode.Deliver
 	return true, nil
 }
 
-func TestMySQLPublishedVictorySurvivesProcessLoss(t *testing.T) {
+func TestPostgresPublishedVictorySurvivesProcessLoss(t *testing.T) {
 	if roomName := os.Getenv("ASTRA_TEST_CRASH_ROOM"); roomName != "" {
 		runDefeatCrashHost(t, roomName, strings.Split(os.Getenv("ASTRA_TEST_CRASH_SEATS"), ","), false)
 		return
@@ -107,17 +107,17 @@ func TestMySQLPublishedVictorySurvivesProcessLoss(t *testing.T) {
 	defer hold.Rollback()
 	for _, id := range ids {
 		var locked string
-		if err := hold.QueryRowContext(ctx, "SELECT id FROM characters WHERE id = ? FOR UPDATE", id).Scan(&locked); err != nil {
+		if err := hold.QueryRowContext(ctx, "SELECT id FROM characters WHERE id = $1 FOR UPDATE", id).Scan(&locked); err != nil {
 			t.Fatal(err)
 		}
 	}
 	roomName := "crash-" + rand.Text()
 	crashOnPublishedDefeat(t, ctx, roomName, ids)
 	var pending, paid int
-	if err := store.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM reward_outbox WHERE result_id LIKE CONCAT(?, '.%')`, roomName).Scan(&pending); err != nil {
+	if err := store.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM reward_outbox WHERE result_id LIKE ($1 || '.%')`, roomName).Scan(&pending); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM room_reward_results WHERE room_id = ?`, roomName).Scan(&paid); err != nil {
+	if err := store.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM room_reward_results WHERE room_id = $1`, roomName).Scan(&paid); err != nil {
 		t.Fatal(err)
 	}
 	if pending != 1 || paid != 0 {
@@ -126,7 +126,7 @@ func TestMySQLPublishedVictorySurvivesProcessLoss(t *testing.T) {
 	if err := hold.Rollback(); err != nil {
 		t.Fatal(err)
 	}
-	recovery, err := backend.OpenStore(ctx, os.Getenv("ASTRA_TEST_MYSQL_DSN"))
+	recovery, err := backend.OpenStore(ctx, os.Getenv("ASTRA_TEST_POSTGRES_DSN"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,16 +149,16 @@ func TestMySQLPublishedVictorySurvivesProcessLoss(t *testing.T) {
 		var source, notice string
 		var wins int
 		if err := recovery.DB().QueryRowContext(ctx, `SELECT l.source, n.kind, s.wins FROM asset_ledger l
-			JOIN notifications n ON n.account_id = ? AND n.event_key = CONCAT('reward/', l.receipt_id, '/', l.character_id)
-			JOIN leaderboard_scores s ON s.character_id = l.character_id AND s.mode_key = ? AND s.season_id = ''
-			WHERE l.character_id = ? AND l.receipt_id = ?`, character.AccountID, receipts[0].Mode, character.ID, receipts[0].ResultID).
+			JOIN notifications n ON n.account_id = $1 AND n.event_key = CONCAT('reward/', l.receipt_id, '/', l.character_id)
+			JOIN leaderboard_scores s ON s.character_id = l.character_id AND s.mode_key = $2 AND s.season_id = ''
+			WHERE l.character_id = $3 AND l.receipt_id = $4`, character.AccountID, receipts[0].Mode, character.ID, receipts[0].ResultID).
 			Scan(&source, &notice, &wins); err != nil || source != "battle" || notice != "battle_reward" || wins != 1 {
 			t.Fatalf("replayed arena award: source=%q notification=%q wins=%d (%v)", source, notice, wins, err)
 		}
 	}
 }
 
-func TestMySQLPublishedGuardDropsSurviveProcessLoss(t *testing.T) {
+func TestPostgresPublishedGuardDropsSurviveProcessLoss(t *testing.T) {
 	if roomName := os.Getenv("ASTRA_TEST_CRASH_ROOM"); roomName != "" {
 		runDefeatCrashHost(t, roomName, strings.Split(os.Getenv("ASTRA_TEST_CRASH_SEATS"), ","), true)
 		return
@@ -183,7 +183,7 @@ func TestMySQLPublishedGuardDropsSurviveProcessLoss(t *testing.T) {
 	for _, id := range ids {
 		var count int
 		if err := store.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM exploration_drops
-			WHERE room_id = ? AND character_id = ? AND item_key = 'ore' AND quantity = 2
+			WHERE room_id = $1 AND character_id = $2 AND item_key = 'ore' AND quantity = 2
 			  AND experience = 4 AND position_x = 5 AND claimed_at IS NULL`, room, id).Scan(&count); err != nil || count != 1 {
 			t.Fatalf("durable drops for %s after first published defeat: %d, want 1 (%v)", id, count, err)
 		}
@@ -247,7 +247,7 @@ func runDefeatCrashHost(t *testing.T, name string, ids []string, guard bool) {
 	t.Fatalf("host stopped before delivering victory: %v (room %v)", err, room.Err())
 }
 
-func TestMySQLGuardDropsCommitAsOneBatch(t *testing.T) {
+func TestPostgresGuardDropsCommitAsOneBatch(t *testing.T) {
 	store := testStore(t)
 	ctx := t.Context()
 	account, err := store.CreateAccount(ctx, strings.ToLower(rand.Text())+"@example.test", "守卫", rand.Text(), backend.Player)
@@ -269,7 +269,7 @@ func TestMySQLGuardDropsCommitAsOneBatch(t *testing.T) {
 	check := func(want int) {
 		t.Helper()
 		var count int
-		if err := store.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM exploration_drops WHERE room_id = ?`, batch.Room).Scan(&count); err != nil || count != want {
+		if err := store.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM exploration_drops WHERE room_id = $1`, batch.Room).Scan(&count); err != nil || count != want {
 			t.Fatalf("personal drops after batch: %d, want %d (%v)", count, want, err)
 		}
 	}
@@ -291,7 +291,7 @@ func TestMySQLGuardDropsCommitAsOneBatch(t *testing.T) {
 	check(2)
 
 	// A partially replayed tick may add new keys after old drops were claimed.
-	if _, err := store.DB().ExecContext(ctx, "UPDATE exploration_drops SET claimed_at = UTC_TIMESTAMP(6) WHERE room_id = ?", batch.Room); err != nil {
+	if _, err := store.DB().ExecContext(ctx, "UPDATE exploration_drops SET claimed_at = statement_timestamp() WHERE room_id = $1", batch.Room); err != nil {
 		t.Fatal(err)
 	}
 	defeat := func(target netcode.ActorID, x int32) netcode.WorldEvent {
@@ -303,7 +303,7 @@ func TestMySQLGuardDropsCommitAsOneBatch(t *testing.T) {
 	}
 	check(3)
 	var claimed int
-	if err := store.DB().QueryRowContext(ctx, "SELECT COUNT(*) FROM exploration_drops WHERE room_id = ? AND claimed_at IS NOT NULL", batch.Room).Scan(&claimed); err != nil || claimed != 2 {
+	if err := store.DB().QueryRowContext(ctx, "SELECT COUNT(*) FROM exploration_drops WHERE room_id = $1 AND claimed_at IS NOT NULL", batch.Room).Scan(&claimed); err != nil || claimed != 2 {
 		t.Fatalf("claimed drops after replay: %d, want 2 (%v)", claimed, err)
 	}
 
@@ -361,7 +361,7 @@ func TestMySQLGuardDropsCommitAsOneBatch(t *testing.T) {
 	check(3 + dropRowsPerInsert + 1 + 2)
 }
 
-// Synchronous MySQL baseline for the original crash tests and load comparison.
+// Synchronous PostgreSQL baseline for the original crash tests and load comparison.
 func (s *Service) synchronousGuardDefeat(defeated uint32, drop exploration.Drop) func(context.Context, netcode.RoomEvents) error {
 	return func(ctx context.Context, batch netcode.RoomEvents) error {
 		rewards, err := exploration.ResolveGuardRewards(batch, defeated, drop, "")

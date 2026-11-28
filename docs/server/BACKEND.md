@@ -1,6 +1,6 @@
 # Astra Wanderer 后端
 
-Go 服务端负责账号、房间和持久化。Godot 通过 HTTPS 完成登录和进房准备，再通过 GNS UDP 连接房间宿主。每个房间有独立的权威 tick，C++ simulation 接受经过验证的数据并返回本次模拟结果。MySQL 保存跨重启的数据。
+Go 服务端负责账号、房间和持久化。Godot 通过 HTTPS 完成登录和进房准备，再通过 GNS UDP 连接房间宿主。每个房间有独立的权威 tick，C++ simulation 接受经过验证的数据并返回本次模拟结果。PostgreSQL 保存跨重启的数据。
 
 React 运营台是独立的 `admin/` 项目，通过 Go 提供的管理 HTTP API 工作。后端校验每项管理权限，记录操作者、目标、结果和时间。前台接口和运营接口使用各自的授权范围。
 
@@ -9,12 +9,12 @@ React 运营台是独立的 `admin/` 项目，通过 Go 提供的管理 HTTP API
 - `AccountID` 持久标识登录身份。`CharacterID` 持久标识角色实例。`ActorID` 在一个房间 `epoch` 内标识模拟实体。
 - 房间目录记录玩法、可见性、容量、状态和宿主公开地址。每个房间实例只有一个宿主可以写入运行状态。
 - 有效座位数包含连接中、重连保留和进房预留。预留由房间串行处理。整队预留要么全部成功，要么原有状态保持一致。UDP 连接使用一次性入房票据。掉线使用房间内重连令牌。主动离房立即释放席位。
-- 房间在内存里每 tick 运算，普通移动无需访问 MySQL。进房前从 MySQL 读取角色初值，定期在 tick 之外保存角色位置。对外发布胜利前，演练模式等待 MySQL 提交奖励意图，林地探索等待本节点日志持久接收个人掉落意图。角色存档校验版本，重要经济操作按唯一业务 ID 在事务里提交。战斗录制按相同规则验证整局过程，角色存档按业务定义恢复。
+- 房间在内存里每 tick 运算，普通移动无需访问 PostgreSQL。进房前从 PostgreSQL 读取角色初值，定期在 tick 之外保存角色位置。对外发布胜利前，演练模式等待 PostgreSQL 提交奖励意图，林地探索等待本节点日志持久接收个人掉落意图。角色存档校验版本，重要经济操作按唯一业务 ID 在事务里提交。战斗录制按相同规则验证整局过程，角色存档按业务定义恢复。
 - 玩法注册决定规则工厂、角色初值适配和可见性。房间目录提供目标宿主，切换房间走离房与预留入房流程。
 
 ## 验收清单
 
-- [x] MySQL 账号、会话刷新与登出、角色列表和版本化存档的存储层
+- [x] PostgreSQL 账号、会话刷新与登出、角色列表和版本化存档的存储层
 - [x] 账号、会话和角色 HTTP API
 - [x] 房间列表、创建、加入、关闭、整队席位预留、主动离开和断线恢复
 - [x] Godot 账号大厅、登录选角、创建或加入同一 UDP 房间、掉线重连和主动离开
@@ -28,42 +28,47 @@ React 运营台是独立的 `admin/` 项目，通过 Go 提供的管理 HTTP API
 
 ## 对照 Colyseus 与 Nakama 的补齐验收
 
-- [x] MySQL 角色基础属性与地图位置接入 C++，权威位置写回并跨宿主重登恢复
+- [x] PostgreSQL 角色基础属性与地图位置接入 C++，权威位置写回并跨宿主重登恢复
 - [x] 八人实际地图和多 NPC，视野变化、弱网与命中历史验证
 - [x] 空闲房回收、跨节点创建与匹配故障恢复
 - [x] 公网配置下的 GNS 双向认证与部署步骤。本地双节点验证签名入房、续证重连和拒绝错误对端，并通过本地 HTTPS 签发测试。
-- [x] MySQL 备份恢复演练。恢复后的角色存档、余额、流水、奖励收据与迁移记录和源库一致，脚本拒绝损坏文件和已存在的目标库。
+- [x] PostgreSQL 备份恢复演练。恢复后的角色存档、余额、流水、奖励收据与迁移记录和源库一致，脚本拒绝损坏文件和已存在的目标库。
 - [x] Godot 大厅与在线房间提供好友、聊天、未读通知、背包、交易和排行榜。真实账号与 UDP 场景验收通过。
 - [x] 运营角色存档、资产流水、战斗收据及幂等补发。双节点测试检查同一工单只生成一份审计和收据，Chromium 验证丢失响应后可用原工单重试。
 - [x] 账号邮件找回与匹配条件。临时收件器验证重置码过期、跨连接一次性核销和双范围会话撤销。匹配支持区服、开局人数和角色等级差。
 - [x] 林地探索闭环。配置地图阻挡，击倒守卫贡献者各有个人掉落，拾取事务保存物品与经验。传送进石室和返回林地保留角色一席位约束。
 
-## MySQL 测试
+## PostgreSQL 测试
 
-在仓库根目录运行 `python ./server/scripts/test_mysql.py`。脚本使用本机 MySQL 程序，在临时目录和动态回环端口启动独立数据库。构建原生库后，该命令也会覆盖 HTTP 登录、两人真实 UDP 入房、战斗指令、席位重连和主动离开。用 `python ./server/scripts/test_mysql.py --client` 同时验证 Godot 使用的 C# HTTP 和 UDP 客户端库。
+在仓库根目录运行下列命令。脚本通过 Docker 启动独立的 PostgreSQL 17 测试库，使用动态回环端口，结束时清理测试实例。Docker 已直接加入 PATH 时可以省去 `--wsl-distro Ubuntu-24.04`。
 
-`python ./server/scripts/test_mysql.py --cluster` 额外启动两个 Go 进程。C# 客户端跨进程查房、预留、组队匹配和离开，在目标宿主通过同一个 UDP 房间完成重连、战斗和奖励查询。测试还会跨节点读取运营指标、执行排空并检查健康探针。Go 的 MySQL 测试检查宿主租约唯一、过期回收，以及跨宿主同时预留同一个角色时只有一个成功。
+```powershell
+python -u ./server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04
+python -u ./server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04 --cluster
+```
 
-双进程联测还会通过临时回环 TCP 代理断开观察宿主到测试 MySQL 的已建立连接，并阻止其发起新连接。测试确认观察宿主返回 `503`，另一宿主仍能提交房间列表变更、在线状态和取消关注。代理恢复后，原大厅和在线 SSE 连接收到最新投影，新连接建立当前基线。取消的 SSE 释放了连接槽，取消关注的玩家也没有重新出现在在线列表。测试记录实际断连时长和恢复耗时，故障时长低于宿主租约。[断连验收代码](../../server/scripts/mysql_live_recovery.py)
+Go 回归覆盖宿主租约唯一性、过期回收，以及跨宿主竞争同一角色席位。`--cluster` 额外启动两个 Go 进程，使用 C# SDK 验证查房、预留、组队匹配、运营指标、排空和探针，以及同房间 UDP 重连、战斗、离开和奖励查询。`--client` 可单独启用 Go 回归中的 C# SDK 联测。联测从 `server/out/bridge/Release/astra_native.dll` 读取已构建的原生库，也可通过 `--native` 指定它的路径。[Windows 构建](README.md#windows-x64-构建)
 
-把 `--godot` 和本机 Godot .NET 控制台程序的路径传给同一个测试脚本，可同时运行 Godot 大厅验收。它使用临时账号创建角色，验收好友接受、通知已读、交易接受与撤回、排行榜，以及实际 UDP 入场后的视野内守卫和房间聊天。
+双进程联测通过临时回环 TCP 代理断开观察宿主现有的 PostgreSQL 连接，验证观察宿主返回 `503`，另一宿主继续提交房间列表与在线状态变更。恢复后，原大厅和在线 SSE 连接重新获得当前投影，新连接获得当前基线，已取消的订阅释放连接槽，取消关注的账号保持移除。该用例记录断连和追平耗时。[断连验收代码](../../server/scripts/postgres_live_recovery.py)
+
+把 `--godot` 和本机 Godot .NET 控制台程序的路径传给同一个测试脚本，可同时运行 Godot 大厅、好友、通知、交易、排行榜和实际 UDP 入场验收。
 
 ## 备份与恢复
 
-在 MySQL 的迁移任务以外安排备份。脚本使用 `mysqldump` 的 InnoDB 一致性快照导出 Astra 库，生成 SQL 文件与相邻的 SHA-256 校验文件。使用 Python 3.11 或更新版本，将 MySQL 工具加入 PATH，或使用 `--mysql-bin` 指定工具目录。通过 `mysql_config_editor` 配置相应的登录路径，也可使用受当前运维账号保护的 `--defaults-file`。
+避开数据库结构迁移安排备份。脚本使用 PostgreSQL 的 `pg_dump` 导出一致快照，生成 PostgreSQL 自定义格式归档和配套 SHA-256 校验文件。准备 Python 3.11 或以上版本，将 `pg_dump`、`pg_restore` 和 `psql` 加入 PATH，或使用 `--pg-bin` 指定工具目录。示例使用 libpq 服务条目，可用 `--service-file` 指定服务文件。也可提供受当前运维账号保护的 `--passfile`，搭配 `--host` 和 `--user`，需要时指定 `--port`。[备份脚本](../../server/scripts/postgresql_backup.py)
 
 ```powershell
-python ./server/scripts/mysql_backup.py --login-path astra-backup backup astra D:/backups/astra.sql
-python ./server/scripts/mysql_backup.py --login-path astra-restore restore astra_restored D:/backups/astra.sql
+python ./server/scripts/postgresql_backup.py --service astra-backup backup astra D:/backups/astra.dump
+python ./server/scripts/postgresql_backup.py --service astra-restore restore astra_restored D:/backups/astra.dump
 ```
 
-恢复先校验文件，再创建一个新的库名并导入。目标账号需要新库的建表和写入权限。导入中断时，保留临时库供排查，并用另一个新库名重试。确认数据后再更新服务的数据库启动配置，使用 DSN 覆盖的部署同时更新 `ASTRA_MYSQL_DSN`。正式切流前排空宿主、停写原库，并清理恢复点的旧登录会话、重置票据和过期房间目录。SQL 文件包含账号与存档数据，和校验文件一起存入受控的备份目录。[MySQL 一致性导出选项](https://dev.mysql.com/doc/refman/8.0/en/mysqldump.html)
+恢复先校验归档，再创建一个新的 UTF-8 数据库，并在一个事务中导入。恢复账号需要建库及在新库中建表和写入的权限。恢复沿用目标侧的账号，导入后按当前环境设置应用角色的授权。导入失败时可能留下空的目标库，可用另一个新库名重试。归档包含账号与存档数据，和校验文件一起存入受控目录。
 
-`python ./server/scripts/test_mysql.py --cluster --backup` 在临时实例上生成真实角色、交易和战斗奖励，然后还原到新库，比较存档、钱包、背包、流水和收据并验证校验失败路径。
+正式切流前排空宿主、停写原库，检查恢复点的旧会话、重置票据和过期房间目录。确认数据和应用权限后更新数据库启动配置，使用 DSN 覆盖的部署同步更新 `ASTRA_POSTGRES_DSN`。运行 `python -u ./server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04 --backup` 可在临时实例恢复并核对角色存档与经济数据，回归归档损坏和已存在目标库的处理。
 
 ## 运行持久化后端
 
-创建专用 MySQL 8 数据库，在 `server/configs/config.local.json` 的 `database` 中填写连接地址、端口、数据库名、账号和密码来源。也可以用环境变量 `ASTRA_MYSQL_DSN` 覆盖整份连接配置。先用有迁移权限的账号初始化，再用可读写游戏表的账号启动服务。以下命令在 `server` 目录执行。[启动配置与优先级](CONFIGURATION.md)
+创建专用 PostgreSQL 数据库，在 `server/configs/config.local.json` 的 `database` 中填写连接地址、端口、数据库名、账号和密码来源。也可以用环境变量 `ASTRA_POSTGRES_DSN` 覆盖整份连接配置。先用有迁移权限的账号初始化，再用可读写游戏表及所需序列的账号启动服务。以下命令在 `server` 目录执行。[启动配置与优先级](CONFIGURATION.md)
 
 ```powershell
 go run ./cmd/astra migrate
@@ -88,14 +93,14 @@ Copy-Item out/bridge/Release/astra_native.dll out/release/
   -udp-ca C:/astra/secrets/forest-1.pem
 ```
 
-对外提供 HTTPS TCP 端口和游戏 UDP 端口。多节点运行时使用同一个 MySQL 和集群共享密钥，每个节点使用唯一的 `-node`，并可通过公布的 HTTPS 源互相转发请求。单节点可省去 `-cluster`。有 HTTPS 反向代理时，可将 `-http` 绑定到回环地址，由代理提供公布的 HTTPS 源。运营台使用独立的 React 静态部署。停服时先在运营台排空节点，给房间留出写回与结算时间。
+对外提供 HTTPS TCP 端口和游戏 UDP 端口。多节点运行时使用同一个 PostgreSQL 和集群共享密钥，每个节点使用唯一的 `-node`，并可通过公布的 HTTPS 源互相转发请求。单节点可省去 `-cluster`。有 HTTPS 反向代理时，可将 `-http` 绑定到回环地址，由代理提供公布的 HTTPS 源。运营台使用独立的 React 静态部署。停服时先在运营台排空节点，给房间留出写回与结算时间。
 
 使用 `-udp-ca` 启用严格 GNS 模式。房间回传 `node.udp_identity`，客户端向 `POST /v1/network/udp-certificate?node=<id>` 提交原生库生成的公钥请求。目标宿主根据已登录账号签发 15 分钟的证书，并返回本宿主的公开签发证书。客户端验证对端的签名和宿主身份后发送现有 Protobuf v1 入房票据。宿主证书每小时续期，客户端在需要重连且证书即将到期时续期。HTTPS 证书与 GNS 签发密钥分别配置。[GNS 证书接口](https://github.com/ValveSoftware/GameNetworkingSockets/blob/fb56c96a24aaf389cd712fbdcae6a3b7e5279987/include/steam/isteamnetworkingsockets.h)
 
-从仓库根目录运行以下验收，可启动临时 MySQL、双 Go 宿主，并在严格模式下运行 Godot 场景，同时测试备份恢复。提供 `--tls-openssl` 可以额外用临时证书验证 HTTPS 信任、登录签发和原生证书安装。
+从仓库根目录运行以下验收，可启动临时 PostgreSQL、双 Go 宿主，并在严格模式下运行 Godot 场景，同时测试备份恢复。提供 `--tls-openssl` 可以额外用临时证书验证 HTTPS 信任、登录签发和原生证书安装。
 
 ```powershell
-python ./server/scripts/test_mysql.py --certified --backup `
+python -u ./server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04 --cluster --certified --backup `
   --godot C:/path/to/Godot_v4.7.2-stable_mono_win64_console.exe `
   --tls-openssl C:/path/to/openssl.exe
 ```
@@ -122,7 +127,7 @@ HTTP 使用 `/v1`。客户端注册 `POST /v1/accounts`，用 `POST /v1/sessions
 
 ### 匹配、经济与社交
 
-队伍和邀请保存在 MySQL。客户端用 `POST /v1/presence` 续期在线状态，未续期的会话在 45 秒后离线。队长可通过 `POST /v1/matchmaking` 提交已选角色、在线且准备好的整队。给出 `room_id` 时整队预留指定房间，留空时按玩法等候玩家或其他队伍。可选 `region` 将队伍匹配到同地区组，`max_level_gap` 限制组内最高和最低角色存档等级之差。设置 `min_players` 后，在至少等待八秒且已到所选人数时可开局。队员各自通过 `GET /v1/matchmaking/current` 取自己的票据。排队阶段可取消，匹配成功后按普通房间规则离开。
+队伍和邀请保存在 PostgreSQL。客户端用 `POST /v1/presence` 续期在线状态，未续期的会话在 45 秒后离线。队长可通过 `POST /v1/matchmaking` 提交已选角色、在线且准备好的整队。给出 `room_id` 时整队预留指定房间，留空时按玩法等候玩家或其他队伍。可选 `region` 将队伍匹配到同地区组，`max_level_gap` 限制组内最高和最低角色存档等级之差。设置 `min_players` 后，在至少等待八秒且已到所选人数时可开局。队员各自通过 `GET /v1/matchmaking/current` 取自己的票据。排队阶段可取消，匹配成功后按普通房间规则离开。
 
 `DELETE /v1/matchmaking/tickets/{ticket}` 只取消请求账号当前持有的指定排队票，旧请求无法取消后来提交的新票。队长可通过 `PATCH /v1/parties/{party}/leader` 传 `account_id` 移交队长，也可删除 `/v1/parties/{party}/members/{account}` 中的其他成员，或删除队伍本身。队伍变动与撤销其排队票一并提交。正在分配席位的队伍会收到忙碌响应，解散后原邀请失效。
 
@@ -132,17 +137,17 @@ HTTP 使用 `/v1`。客户端注册 `POST /v1/accounts`，用 `POST /v1/sessions
 
 玩法可以注册候选比较和组就绪回调，为自动匹配增加规则并决定房间计划。[Go 匹配扩展](MATCHMAKING.md)
 
-只按人数凑队时，匹配器能查出剩余席位的可行组合。叠加数值、等级等限制后，每轮对每个目标人数限制尝试次数，等待中的票会在之后的扫描中轮换候选顺序。复杂条件可能需要多轮。多宿主目前共用一把 MySQL 匹配锁。[匹配与房间验收](../network/QUALITY.md#八人探索与可见字段容量)
+只按人数凑队时，匹配器能查出剩余席位的可行组合。叠加数值、等级等限制后，每轮对每个目标人数限制尝试次数，等待中的票会在之后的扫描中轮换候选顺序。复杂条件可能需要多轮。多宿主目前共用一把 PostgreSQL 会话级匹配锁。[匹配与房间验收](../network/QUALITY.md#八人探索与可见字段容量)
 
 #### 战斗结算与交易
 
-演武场根据 C++ 的权威击倒事件结算整场胜利。房间 ID、`epoch` 与结算 tick 组成结果 ID。同一 tick 中重复报告同一演练敌人的击倒，所有已入场角色共享一条待发记录。房间在写入录像、推进可查询状态和角色检查点、回应动作或发送胜利事件前，通过 `RoomOptions.CommitEvents` 等待 MySQL 提交奖励意图。
+演武场根据 C++ 的权威击倒事件结算整场胜利。房间 ID、`epoch` 与结算 tick 组成结果 ID。同一 tick 中重复报告同一演练敌人的击倒，所有已入场角色共享一条待发记录。房间在写入录像、推进可查询状态和角色检查点、回应动作或发送胜利事件前，通过 `RoomOptions.CommitEvents` 等待 PostgreSQL 提交奖励意图。
 
 演武场等待数据库往返的期限取自 `host.reward_commit_timeout`。写入失败时房间结束，最后公开的状态停在此前已提交的 tick。若入库后、发送胜利或实际发奖前宿主退出，任何连接同一数据库的宿主都可以继续发放，收据和角色资产在同一个事务提交。相同结果可安全重试，内容冲突会报告错误。客户端通过角色的 `/inventory`、`/rewards` 查看已到账的金币和道具。
 
-林地在同一回调中把该 tick 的个人掉落意图交给本节点日志持久接收，随后即可公开击倒、继续推进模拟。后台合并已就绪的同类意图，MySQL 提交后玩家才查得到个人掉落。恢复未入库的结果需保留原节点标识和日志卷，入库后的掉落由 MySQL 保存。[框架与玩法的责任](SCHEDULING.md) · [写入阻塞与强制重启验收](LOAD_PROFILE.md#个人掉落写入阻塞时的双人联机验收)
+林地在同一回调中把该 tick 的个人掉落意图交给本节点日志持久接收，随后即可公开击倒、继续推进模拟。后台合并已就绪的同类意图，PostgreSQL 提交后玩家才查得到个人掉落。恢复未入库的结果需保留原节点标识和日志卷，入库后的掉落由 PostgreSQL 保存。[框架与玩法的责任](SCHEDULING.md) · [写入阻塞与强制重启验收](LOAD_PROFILE.md#个人掉落写入阻塞时的双人联机验收)
 
-`python server/scripts/test_mysql.py ./game` 覆盖两个角色的胜利发布。测试在房间交付首个胜利数据包时强制结束生产进程，再通过独立的数据库连接恢复，核对待发意图与两名角色各自的最终余额。
+`python -u ./server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04 -- ./game` 覆盖两个角色的胜利发布。测试在房间交付首个胜利数据包时强制结束生产进程，再通过独立的数据库连接恢复，核对待发意图与两名角色各自的最终余额。
 
 交易使用角色的 `/trades` 发起报价，目标角色所属账号可接受，发起者可取消。报价请求需要 `Idempotency-Key`。接受交易在同一事务里转移道具和金币。
 
@@ -162,7 +167,7 @@ HTTP 使用 `/v1`。客户端注册 `POST /v1/accounts`，用 `POST /v1/sessions
 
 受信 Go 代码可在宿主装配时传入 `hostlifecycle.Hooks`，在 `BeforeShutdown` 与 `AfterShutdown` 各登记按顺序执行的 `func(context.Context) error`。标准命令入口默认使用空列表。直接嵌入通用层的宿主可调用 `hooks.Shutdown(ctx, budget, cleanup)`，由 `cleanup` 负责核心资源回收。 [通用关闭协调](../../server/platform/hostlifecycle/shutdown.go) · [Astra 宿主入口](../../server/cmd/astra/main_windows.go)
 
-关闭前钩子可以在宿主服务仍可用时收尾。随后宿主停止新房和席位分配，保留 `host.drain` 配置的房间收尾时间，关闭 HTTP 和 GNS，等待后台任务退出并重试奖励，最终释放租约、持久效果日志和 MySQL 连接。关闭后钩子在这些步骤完成后执行，访问外部服务时应使用自己管理的连接。
+关闭前钩子可以在宿主服务仍可用时收尾。随后宿主停止新房和席位分配，保留 `host.drain` 配置的房间收尾时间，关闭 HTTP 和 GNS，等待后台任务退出并重试奖励，最终释放租约、持久效果日志和 PostgreSQL 连接。关闭后钩子在这些步骤完成后执行，访问外部服务时应使用自己管理的连接。
 
 Astra 为关闭前和关闭后阶段各提供 1 秒。正常出错或 panic 会记录到最终错误，剩余时间内继续执行其他钩子。超时会取消该阶段的 `context`，核心清理照常执行。Go 无法强制停止忽略取消的钩子，因此钩子应响应 `context`，并把可靠的宿主资源清理放在核心关闭流程内。停机结果汇总钩子、排空与资源回收错误。 [独立宿主测试](../../server/cmd/astra/shutdown_windows_test.go)
 
@@ -182,7 +187,7 @@ Astra 为关闭前和关闭后阶段各提供 1 秒。正常出错或 panic 会�
 
 ### 运营密码锁定与重置
 
-运营登录和验证器绑定共用按账号计算的密码失败次数，各宿主通过 MySQL 对齐。同一分钟的密码尝试窗口累计五次错误后，暂停用该账号密码进入运营台一分钟。密码错误统一返回 401。在锁定期提交正确密码时返回 429。正常获取运营会话或开启绑定挑战会清零密码失败次数。二次验证错误仍按自身的次数和窗口计数。既有会话、游戏登录和其他账号可以继续使用。[Nakama 登录限制](https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/login_attempt_cache.go) · [NIST 验证限速参考](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/#rate-limiting-throttling)
+运营登录和验证器绑定共用按账号计算的密码失败次数，各宿主通过 PostgreSQL 对齐。同一分钟的密码尝试窗口累计五次错误后，暂停用该账号密码进入运营台一分钟。密码错误统一返回 401。在锁定期提交正确密码时返回 429。正常获取运营会话或开启绑定挑战会清零密码失败次数。二次验证错误仍按自身的次数和窗口计数。既有会话、游戏登录和其他账号可以继续使用。[Nakama 登录限制](https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/login_attempt_cache.go) · [NIST 验证限速参考](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/#rate-limiting-throttling)
 
 管理员可从账号页签发重置码，或用运营会话调用 `POST /v1/admin/accounts/{account}/password-reset`。目标须是权限低于管理员的运营人员。签发立即撤销目标的运营会话与未完成的验证器绑定，暂时阻止新运营登录。响应一次性显示 `code` 和 `expires_at`。码有效期为 30 分钟，重新签发会替换上一枚。失效后管理员可重签。数据库仅保存码的摘要。
 
@@ -225,17 +230,17 @@ Go 进程启动时注册玩法 `Mode`。`Options.NewWorld` 创建该房间独立
 
 `VisibleActor` 根据接收者和候选实体的权威状态选择可见实体，本人始终可见。演武场按 `space` 判断。初次加入、重连和后续快照均使用同一策略，每份快照包含当时的完整可见集合。实时事件的非零来源和目标都必须可见。服务端的命中回溯、战斗录制和奖励逻辑仍读取完整的权威状态。
 
-账号大厅可以创建「林地探索」房间。它的地图范围为 72 × 44 格，最多八人，共有 12 名守卫。玩家连续移动时，角色、机关和局部事件按同一空间内的平面九宫格同步，每个区块边长 8 个地图格。守卫在 5.2 格内感知玩家。玩家使用菜单或 R 从倒下状态返回营地。环境边界由 C++ 模拟校验，角色基础属性和该地图的位置沿用 MySQL 存档。[开放世界九宫格与热点](../network/OPEN_WORLD_AOI.md)
+账号大厅可以创建「林地探索」房间。它的地图范围为 72 × 44 格，最多八人，共有 12 名守卫。玩家连续移动时，角色、机关和局部事件按同一空间内的平面九宫格同步，每个区块边长 8 个地图格。守卫在 5.2 格内感知玩家。玩家使用菜单或 R 从倒下状态返回营地。环境边界由 C++ 模拟校验，角色基础属性和该地图的位置沿用 PostgreSQL 存档。[开放世界九宫格与热点](../network/OPEN_WORLD_AOI.md)
 
 林地与石室采用地图配置 v1。服务端可用 `-exploration-config` 指向同格式 JSON 文件。入房票据包含边界、障碍和营地，预测和权威移动调用同一套 C++ 碰撞函数。房间按角色所在区域通过 UDP 发布附近传送门的键、名称、位置和交互半径。目的地与落点由服务器保存。Godot 绘制和交互都使用已经完整收到的区域视图。[默认地图](../../server/game/exploration/layouts.json) · [区域订阅](../network/PROTOCOL.md#开放世界的区域订阅)
 
-对同一个守卫造成伤害，并在击倒时仍占用林地席位的玩家，各自获得一件可拾取物。守卫每个房间实例结算一次。掉落进入 MySQL 后才供客户端查看和拾取，从击倒时算起有效 20 分钟。原房间关闭并从目录移除后，可在同一地图新实例的原坐标领取。拾取需要在线且存活，权威距离最多 1.5 格。事务写入物品、经验、角色修订和资产流水。默认林地印记和 100 经验，每累计 100 经验提升一级。
+对同一个守卫造成伤害，并在击倒时仍占用林地席位的玩家，各自获得一件可拾取物。守卫每个房间实例结算一次。掉落进入 PostgreSQL 后才供客户端查看和拾取，从击倒时算起有效 20 分钟。原房间关闭并从目录移除后，可在同一地图新实例的原坐标领取。拾取需要在线且存活，权威距离最多 1.5 格。事务写入物品、经验、角色修订和资产流水。默认林地印记和 100 经验，每累计 100 经验提升一级。
 
 石室由林地宿主按需创建，同一林地的访客进入同一个两人石室。传送检查角色位置、世界归属和目标席位。满员时保留原席位。成功时写回原世界位置、结束旧 UDP 席位，再发新房票据。同一传送请求可用原幂等键重取有效票据。返回门将角色送回原林地实例，只要石室仍有访客，普通空闲回收会保留这间林地。
 
-`GET /v1/rooms/{room}/exploration?character_id=...` 返回经验与视野内的个人掉落。`POST /v1/rooms/{room}/loot/{drop}/pickup` 拾取。`POST /v1/rooms/{room}/portals/{portal}` 使用 `Idempotency-Key` 通过传送门。两个写接口都提交 `character_id`。使用 `python ./server/scripts/test_mysql.py --cluster` 复现双人战斗、拾取去重、石室满员、返回和跨宿主重登。
+`GET /v1/rooms/{room}/exploration?character_id=...` 返回经验与视野内的个人掉落。`POST /v1/rooms/{room}/loot/{drop}/pickup` 拾取。`POST /v1/rooms/{room}/portals/{portal}` 使用 `Idempotency-Key` 通过传送门。两个写接口都提交 `character_id`。使用 `python -u ./server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04 --cluster` 复现双人战斗、拾取去重、石室满员、返回和跨宿主重登。
 
-运行 `test_mysql.py --cluster` 会覆盖八个实际 GNS 客户端在 35 ms 延迟、15 ms 抖动和 5% 丢包下的票据入房和跨视野移动。C++ 回溯回归用例单独验证同一个实时位置在普通距离下无法命中，权威历史中的有效位置能启动攻击并在冲击 tick 造成伤害。
+运行 `python -u ./server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04 --cluster` 会覆盖八个实际 GNS 客户端在 35 ms 延迟、15 ms 抖动和 5% 丢包下的票据入房和跨视野移动。C++ 回溯回归用例单独验证同一个实时位置在普通距离下无法命中，权威历史中的有效位置能启动攻击并在冲击 tick 造成伤害。
 
 在 `server` 目录运行八人容量测试与 Go 房间基准。
 
@@ -247,32 +252,32 @@ go -C platform test ./netcode -run '^TestEightPlayersAndBoundedQueues$' -bench '
 
 ## 多节点房间
 
-各进程使用同一个 MySQL 数据库和 `host.cluster_key`（或 `host.cluster_key_env` 指定的密钥），带上 `-cluster`，并给每个进程唯一的 `-node`。共享密钥至少 32 字节。分别在两个终端执行以下命令即可在本机启动两个节点。
+各进程使用同一个 PostgreSQL 数据库和 `host.cluster_key`（或 `host.cluster_key_env` 指定的密钥），带上 `-cluster`，并给每个进程唯一的 `-node`。共享密钥至少 32 字节。分别在两个终端执行以下命令即可在本机启动两个节点。
 
 ```powershell
 go run ./cmd/astra serve -node lobby -cluster
 go run ./cmd/astra serve -node arena-worker -cluster -http 127.0.0.1:7081 -udp 127.0.0.1:7001
 ```
 
-客户端可以通过任一入口请求房间与大厅操作。创建房间时优先选择房间数较少的可用宿主，房间数相同优先选接收请求的节点。入口遇到节点不可用或已满时会用相同幂等键试下一个宿主。端口和地址使用宿主回传的 `node.udp`，HTTP 保持使用原入口。各节点每两秒更新目录。席位事务确保一个角色在整个集群中最多占用一个席位。匹配票据和已确定的匹配批次保存在 MySQL。各节点通过数据库会话锁协调修改，入口节点退出后其他节点可以继续处理原来的队列。指定房间的整队预留直接送到该房间的宿主。运营台可选择并操作各节点。
+客户端可以通过任一入口请求房间与大厅操作。创建房间时优先选择房间数较少的可用宿主，房间数相同优先选接收请求的节点。入口遇到节点不可用或已满时会用相同幂等键试下一个宿主。端口和地址使用宿主回传的 `node.udp`，HTTP 保持使用原入口。各节点每两秒更新目录。席位事务确保一个角色在整个集群中最多占用一个席位。匹配票据和已确定的匹配批次保存在 PostgreSQL。各节点通过数据库会话锁协调修改，入口节点退出后其他节点可以继续处理原来的队列。指定房间的整队预留直接送到该房间的宿主。运营台可选择并操作各节点。
 
 普通房间空闲五分钟后回收，自动匹配房间的空闲期限为一分钟。活跃连接、重连席位和未过期的占位都算作房间占用。
 
-节点靠 12 秒 MySQL 租约注册。宿主失去租约后停止模拟，目录与角色席位随租约过期回收。断线重连使用原宿主和房间实例的令牌。宿主进程故障会结束该实例，玩家可以使用同一角色加入新房间。跨机器部署时给节点配置互相可访问的 `-public-api` HTTPS 源，再提供客户端可达的 `-public-udp`。
+节点靠 12 秒 PostgreSQL 租约注册。宿主失去租约后停止模拟，目录与角色席位随租约过期回收。断线重连使用原宿主和房间实例的令牌。宿主进程故障会结束该实例，玩家可以使用同一角色加入新房间。跨机器部署时给节点配置互相可访问的 `-public-api` HTTPS 源，再提供客户端可达的 `-public-udp`。
 
 ## 持久玩法与共耕农场
 
-`Mode.Persistent` 使用 `Options.Initial` 定义首次建档的 JSON 数据。同一账号再次创建同一个持久玩法时，会打开同一个世界存档。世界已在线时返回现有房间。宿主丢失后，过期席位按原规则回收，重新打开时从 MySQL 得到最新状态和新的 UDP 票据。房间线程按版本消费已提交数据。
+`Mode.Persistent` 使用 `Options.Initial` 定义首次建档的 JSON 数据。同一账号再次创建同一个持久玩法时，会打开同一个世界存档。世界已在线时返回现有房间。宿主丢失后，过期席位按原规则回收，重新打开时从 PostgreSQL 得到最新状态和新的 UDP 票据。房间线程按版本消费已提交数据。
 
 在账号大厅选择「共耕农场」并创建或加入房间。玩家共享六块地，可点击空地播种。当前作物五秒成熟，只能由播种角色收获。`POST /v1/rooms/{room}/farm/{plot}` 接受 `character_id` 和 `operation`（`plant` 或 `harvest`），写入使用 `Idempotency-Key`。当前地块通过房间的 `farm.plot` 记录持续同步。
 
-`test_mysql.py --cluster` 会停止一个已播种的宿主。存活节点恢复原世界、成熟时间和旧操作收据，并验证两次同时收获只发一份物品。
+`python -u ./server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04 --cluster` 会停止一个已播种的宿主。存活节点恢复原世界、成熟时间和旧操作收据，并验证两次同时收获只发一份物品。
 
 ## 大厅筛选与实时更新
 
 玩法可通过 `Mode.Labels` 注册房间和匹配两个入口共用的标签名。`GET /v1/modes` 返回可用名。建房和匹配请求采用 `labels` 字符串字典。自动匹配在原有区服和等级条件之外要求标签相同，新房继承该标签。针对已有房间排队时，只检查请求指定的标签。
 
-自动匹配还接受票据自己的数值属性和对其他票据的闭区间条件。玩法在 `Mode.NumericProperties` 声明可用名。`POST /v1/matchmaking` 可以携带 `"numeric_properties":{"pace":1.75},"numeric_filters":{"pace":{"min":1.5,"max":2}}`。上下界可单独设置。候选组中任意两张票据必须双向满足全部条件，缺少被要求的属性就不能配对。组队以整张票据为单位，等级仍来自服务端角色数据。数值偏好由申请者填写，适用于选队偏好；排名结算使用玩法的权威数据。指定已有房间的请求使用房间标签，数值匹配参数仅用于自动组队。条件随票据存入 MySQL，重复提交核对同一组值和区间。
+自动匹配还接受票据自己的数值属性和对其他票据的闭区间条件。玩法在 `Mode.NumericProperties` 声明可用名。`POST /v1/matchmaking` 可以携带 `"numeric_properties":{"pace":1.75},"numeric_filters":{"pace":{"min":1.5,"max":2}}`。上下界可单独设置。候选组中任意两张票据必须双向满足全部条件，缺少被要求的属性就不能配对。组队以整张票据为单位，等级仍来自服务端角色数据。数值偏好由申请者填写，适用于选队偏好；排名结算使用玩法的权威数据。指定已有房间的请求使用房间标签，数值匹配参数仅用于自动组队。条件随票据存入 PostgreSQL，重复提交核对同一组值和区间。
 
 玩法也可通过 `Mode.StringProperties` 声明字符串匹配属性。`GET /v1/modes` 的 `string_properties` 提供每个属性可用的枚举值，空数组表示接受任意合法值。`POST /v1/matchmaking` 的 `string_properties` 描述这张票据，`string_filters` 为它声明对其他票据的偏好。下例声明本票是中文治疗角色，希望其他票使用相同语言，角色为战士或斥候。
 
@@ -295,7 +300,7 @@ go run ./cmd/astra serve -node arena-worker -cluster -http 127.0.0.1:7081 -udp 1
 
 客户端调用 `POST /v1/presence` 续期 45 秒。`PUT /v1/presence/status` 接受 `{"text":"探索中"}`，更新状态文字并续期。文字最多 160 个 Unicode 字符，提交空串清空。只要账号还有有效的在线会话就显示在线，状态文字取各在线会话中最近一次发布。`DELETE /v1/presence` 让当前会话立即离线并丢弃它的状态文字。异常断线由心跳超时处理，注销后该会话不再计入在线状态。
 
-`GET /v1/presence/live` 首先返回 `presence_snapshot`（`accounts` 数组），之后发送 `presence_delta`（`upsert` 和 `remove` 数组）。客户端用快照替换本地视图，按账号 ID 写入 `upsert`，再移除 `remove` 中的账号。各宿主从共享 MySQL 检查变化，默认轮询周期为 750 毫秒。推送前会重新验证凭证、好友与屏蔽关系。断线重连使用新快照，短时间内的中间状态可以合并。C# SDK 提供 `FollowedPresenceAsync`、`FollowPresenceAsync`、`UnfollowPresenceAsync`、`SetPresenceStatusAsync`、`LeavePresenceAsync` 和 `PresenceLiveAsync`。
+`GET /v1/presence/live` 首先返回 `presence_snapshot`（`accounts` 数组），之后发送 `presence_delta`（`upsert` 和 `remove` 数组）。客户端用快照替换本地视图，按账号 ID 写入 `upsert`，再移除 `remove` 中的账号。各宿主从共享 PostgreSQL 检查变化，默认轮询周期为 750 毫秒。推送前会重新验证凭证、好友与屏蔽关系。断线重连使用新快照，短时间内的中间状态可以合并。C# SDK 提供 `FollowedPresenceAsync`、`FollowPresenceAsync`、`UnfollowPresenceAsync`、`SetPresenceStatusAsync`、`LeavePresenceAsync` 和 `PresenceLiveAsync`。
 
 ## 通用存档集合
 
@@ -303,9 +308,9 @@ go run ./cmd/astra serve -node arena-worker -cluster -http 127.0.0.1:7081 -udp 1
 
 客户端向 `PUT /v1/storage/{collection}/{key}` 提交 `value` 和 `revision`。首次创建留下空修订，更新或删除需要当前修订。删除时用查询参数 `revision`。服务端通过 `PutStorageObject` 写入受保护的集合。内置 `preferences` 为本人私有读写，`profile` 允许其他已登录账号读取，`progress` 由服务端写入。
 
-对象的正文是 MySQL `storage_objects.value_data` 的 JSON 列。同一行还保存归属账号、集合、对象键和修订。角色快照和持久世界分别进入 `characters` 与 `world_states`，钱包余额、道具和资产流水使用各自的关系表。三类数据都由 MySQL 持久化。
+对象的正文是 PostgreSQL `storage_objects.value_data` 的 JSONB 列。同一行还保存归属账号、集合、对象键和修订。角色快照和持久世界分别进入 `characters` 与 `world_states`，钱包余额、道具和资产流水使用各自的关系表。三类数据都由 PostgreSQL 持久化。
 
-集合可声明 `StorageIndex{Name, Path, Kind}`，以点分路径选取嵌套对象字段，`Kind` 取 `number` 或 `string`。新声明在启动事务中回填原有对象，后续写入和索引更新同事务提交，删除对象通过外键清除索引行。索引按严格 JSON 类型取值，跳过缺失字段、null、类型不符及超过 256 个 UTF-8 字节的字符串。字符串按字节精确比较，数值按双精度浮点数比较。字段意义变更时使用新的索引名。同一集群内注册过的定义保留在 MySQL，写入时维护已注册的索引字段。各节点仅提供其启动配置中开放的索引查询。
+集合可声明 `StorageIndex{Name, Path, Kind}`，以点分路径选取嵌套对象字段，`Kind` 取 `number` 或 `string`。新声明在启动事务中回填原有对象，后续写入和索引更新同事务提交，删除对象通过外键清除索引行。索引按严格 JSON 类型取值，跳过缺失字段、null、类型不符及超过 256 个 UTF-8 字节的字符串。字符串按字节精确比较，数值按双精度浮点数比较。字段意义变更时使用新的索引名。同一集群内注册过的定义保留在 PostgreSQL，写入时维护已注册的索引字段。各节点仅提供其启动配置中开放的索引查询。
 
 `POST /v1/storage/{collection}/query` 接受索引名 `index`、精确值 `value`，或数值端点 `min` 和 `max`。省略条件会列出具备该索引字段的对象。缺省查询本人数据，公开集合可指定 `?owner_id=*` 跨账号查询。按 `owner_id` 和对象键稳定排序，最多返回 64 条。下一页将返回的 `next` 原样传入 `after`。例如查询自己的音量偏好时，向 `/v1/storage/preferences/query` 发送下列内容。
 
@@ -333,4 +338,4 @@ React 运营台的「运营配置」可发布 JSON、指定生效时间和玩家
 
 在仓库根目录设置 `ASTRA_NATIVE_DLL` 为构建好的原生 DLL 路径及 `ASTRA_LOAD_ROOMS` 为房间数，再运行 `go -C server test ./game/native -run '^TestExpeditionManyRooms$' -count=1 -v`。每房使用八个独立的本机 UDP 客户端。持续八秒发送移动并检查快照、确认序号和房间隔离，输出 tick 峰值、慢 tick 和快照数据量。
 
-要同时验证匹配、战斗、掉落、存档和席位重连，运行八人探索验收。它使用临时 MySQL、新建角色和正式林地玩法，运行时长由命令行指定。[验收命令与测量范围](../network/QUALITY.md#八人探索与可见字段容量)
+要同时验证匹配、战斗、掉落、存档和席位重连，运行八人探索验收。它使用临时 PostgreSQL、新建角色和正式林地玩法，运行时长由命令行指定。[验收命令与测量范围](../network/QUALITY.md#八人探索与可见字段容量)

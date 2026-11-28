@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
-	"strings"
 )
 
 const maxStorageBatch = 64
@@ -58,7 +57,7 @@ func (s *Store) readStorageObjects(ctx context.Context, refs []StorageObjectRef,
 	}
 	keys := make([]StorageObjectRef, 0, len(refs))
 	found := make(map[StorageObjectRef]StorageObject, len(refs))
-	args := make([]any, 0, 3*len(refs)+2)
+	collections, owners, objectsKeys := make([]string, 0, len(refs)), make([]string, 0, len(refs)), make([]string, 0, len(refs))
 	for _, ref := range refs {
 		if !ref.valid() {
 			return nil, ErrInvalid
@@ -68,12 +67,13 @@ func (s *Store) readStorageObjects(ctx context.Context, refs []StorageObjectRef,
 		}
 		found[ref] = StorageObject{}
 		keys = append(keys, ref)
-		args = append(args, ref.Collection, ref.Owner, ref.Key)
+		collections = append(collections, ref.Collection)
+		owners = append(owners, ref.Owner)
+		objectsKeys = append(objectsKeys, ref.Key)
 	}
-	tuples := strings.TrimSuffix(strings.Repeat("(?, ?, ?),", len(keys)), ",")
-	args = append(args, viewer, viewer)
 	rows, err := s.db.QueryContext(ctx, `SELECT `+objectColumns+` FROM storage_objects o
-		WHERE (collection_key, owner_id, object_key) IN (`+tuples+") AND "+storageVisible, args...)
+		WHERE (collection_key, owner_id, object_key) IN (SELECT * FROM unnest($2::text[], $3::text[], $4::text[]))
+		AND `+storageVisible, viewer, collections, owners, objectsKeys)
 	if err != nil {
 		return nil, err
 	}
@@ -201,7 +201,7 @@ func (s *Store) deleteStorageObjects(ctx context.Context, inputs []StorageDelete
 
 func deleteStorageObject(ctx context.Context, tx *sql.Tx, input StorageDeleteRequest) error {
 	result, err := tx.ExecContext(ctx, `DELETE FROM storage_objects
-		WHERE collection_key = ? AND owner_id = ? AND object_key = ? AND revision = ?`,
+		WHERE collection_key = $1 AND owner_id = $2 AND object_key = $3 AND revision = $4`,
 		input.Collection, input.Owner, input.Key, input.Revision)
 	return ChangedSave(result, err)
 }

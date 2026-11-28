@@ -1,6 +1,6 @@
 # 持久化数据协议 v1
 
-Go 通过 `database/sql` 访问 MySQL。`astra migrate` 先安装平台表并校验 `goose_db_version`，再安装玩法表并校验 `game_schema_version`。两组迁移分别持有同一数据库的连接级锁。正式宿主启动时只读校验两组结构。开发阶段直接更新 v1 建表 SQL，结构变化时在新开发库执行迁移。[平台建表 SQL](../../server/platform/backend/migrations/) · [玩法建表 SQL](../../server/game/migrations/)
+Go 通过 `database/sql` 和 pgx 驱动访问 PostgreSQL。`astra migrate` 先安装平台表并校验 `goose_db_version`，再安装玩法表并校验 `game_schema_version`。两组迁移分别持有 PostgreSQL 会话级 advisory lock。正式宿主启动时只读校验两组结构。开发阶段直接更新 v1 建表 SQL，结构变化时在新开发库执行迁移。[平台建表 SQL](../../server/platform/backend/migrations/) · [玩法建表 SQL](../../server/game/migrations/)
 
 角色行的 `save_data` 是以下形式的 JSON 对象。
 
@@ -26,7 +26,7 @@ Go 通过 `database/sql` 访问 MySQL。`astra migrate` 先安装平台表并校
 
 运行中的席位保存最后完成的权威 tick 投影。Go 每十秒尝试保存变更，并在主动离房、重连窗口到期、关闭房间和有序停服时保存最终位置。保存成功后释放角色占用。多节点写入同时校验席位、宿主租约和实例标识。玩法只合并自己负责的地图位置，角色属性及其他地图数据保留。宿主突然退出时可以恢复最近一次成功保存的位置。
 
-MySQL 的 `save_version` 和 HTTP 的 `revision` 是同一个并发修订号。匹配现有修订号的写入成功后加一。新增一个存档格式时，先发布能读旧格式的解码器，再按明确的转换规则迁移。存档修订号、SQL 迁移版本和网络协议版本各自演进。
+PostgreSQL 的 `save_version` 和 HTTP 的 `revision` 是同一个并发修订号。匹配现有修订号的写入成功后加一。新增一个存档格式时，先发布能读旧格式的解码器，再按明确的转换规则迁移。存档修订号、SQL 迁移版本和网络协议版本各自演进。
 
 邮箱找回表 `password_resets` 保存账号、重置码的 SHA-256 摘要和有效期。重置成功时，改密、清除该账号所有重置码与撤销旧 HTTP 会话在同一事务中完成。登录发放会话前重新核对当前密码记录，保证改密和登录并发时的顺序。
 
@@ -61,7 +61,7 @@ MySQL 的 `save_version` 和 HTTP 的 `revision` 是同一个并发修订号。�
 
 玩法提交 `RoomReward` 时给出稳定的奖励 ID、房间、epoch、tick、模式、发生时刻和收件角色。玩法选择金币和道具、账本来源、通知类型及是否记胜。通知类型留空可静默发放。演练将同一次击倒归成一笔奖励，使用 `battle` 账本来源、`battle_reward` 通知，并为各获奖者记一次胜场。
 
-`reward_outbox` 持久保存完整 v1 意图。相同 ID 和内容可以重试，同 ID 的资产、收件人或记分策略不一致时返回冲突。结算在一个 MySQL 事务内写入 `room_reward_results`、各人的 `room_reward_receipts`、余额和流水，并按意图写入榜单与收件箱。赛事结束等待相应模式与时段内待记胜的意图，普通资产发放积压期间仍可关账。[奖励结算](../../server/platform/backend/economy.go) · [演练的奖励规则](../../server/game/arena_rewards.go)
+`reward_outbox` 持久保存完整 v1 意图。相同 ID 和内容可以重试，同 ID 的资产、收件人或记分策略不一致时返回冲突。结算在一个 PostgreSQL 事务内写入 `room_reward_results`、各人的 `room_reward_receipts`、余额和流水，并按意图写入榜单与收件箱。赛事结束等待相应模式与时段内待记胜的意图，普通资产发放积压期间仍可关账。[奖励结算](../../server/platform/backend/economy.go) · [演练的奖励规则](../../server/game/arena_rewards.go)
 
 资产流水 `asset_ledger` 和余额变动同事务提交。每条流水包含角色、来源、收据、金币与物品的有符号增量。来源为战斗时关联战斗结果，来源为交易时双方各有一条流水，来源为补发时关联 `operator_grants`。补发以角色和工单为唯一键，同时保存管理员、原因和原始发放内容。运营详情在同一数据库快照中读取存档、资产与收据。分页流水的 ID 在 JSON 中以十进制字符串传递。
 
@@ -69,7 +69,7 @@ MySQL 的 `save_version` 和 HTTP 的 `revision` 是同一个并发修订号。�
 
 每张探索地图可配置 `"record_grid": {"cell_size": 8000, "radius": 1}`。默认每个订阅格边长为 8 个地图格，玩家订阅以自己为中心的 3 × 3 个订阅格。`radius` 按订阅格计，允许 0 到 8。格子向负坐标方向延伸。`Space` 区分独立的网络空间，一个空间内的区块可以包含多个高度。传送交互同时检查门是否在玩家的订阅格内、玩家是否进入门的交互半径。若只订阅本格（`radius: 0`），走过格线才会发现和使用另一格的门。默认配置会提前订阅相邻格。[区块、空间与高度](../network/OPEN_WORLD_AOI.md#区块空间与高度)
 
-地图目录可配置数千个传送门，按门的交互键查找。每房间的序列化地图初值预算为 16 MiB。整张地图的常驻区域记录预算可以在 `record_grid` 中设置 `max_records`（条数）和 `max_bytes`（字节）。省略或设为零时默认 65,536 条和 32 MiB。扩大地图的常驻预算时，每个席位的可见记录与分包预算独立生效。实时订阅和 MySQL 存档各自有独立生命周期。[区域同步协议](../network/PROTOCOL.md#开放世界的区域订阅)
+地图目录可配置数千个传送门，按门的交互键查找。每房间的序列化地图初值预算为 16 MiB。整张地图的常驻区域记录预算可以在 `record_grid` 中设置 `max_records`（条数）和 `max_bytes`（字节）。省略或设为零时默认 65,536 条和 32 MiB。扩大地图的常驻预算时，每个席位的可见记录与分包预算独立生效。实时订阅和 PostgreSQL 存档各自有独立生命周期。[区域同步协议](../network/PROTOCOL.md#开放世界的区域订阅)
 
 角色存档中的 `experience` 是非负整数总经验，省略时为 0。拾取更新 `level` 与 `experience`，保留地图位置和其他玩法字段。每件 `exploration_drops` 以房间、epoch、击倒 tick、目标与角色导出的编号作为收据。领取时物品、经验、角色修订、`loot` 资产流水和 `claimed_at` 同事务提交。重试同一已领取的掉落返回收据与当前角色经验。
 
@@ -81,7 +81,7 @@ MySQL 的 `save_version` 和 HTTP 的 `revision` 是同一个并发修订号。�
 
 `storage_objects` 以集合、账号和键唯一标识一个 JSON 对象，`format_version` 当前为 1。`revision` 是每次写入生成的修订字符串。条件修改与删除按完整主键和旧修订执行。重建同一个键会取得新的修订，之前的写入请求无法覆盖重建数据。分页按区分大小写的对象键向后读取。
 
-`POST /v1/storage/batch/read`、`POST /v1/storage/batch/write` 和 `POST /v1/storage/batch/delete` 接受 `{"objects":[…]}`，每项指定 `collection` 与 `key`。每批最多 64 项，并受 32 KiB 请求体上限约束。读操作可对公开集合提供 `owner_id`，同一对象只返回一次，缺失对象省略。写入包含 `value`，无 `revision` 时仅创建，否则按修订更新。删除要求 `revision`。读写响应使用 `objects`，删除返回 204。写删先校验所有项目的集合权限，随后在同一 MySQL 事务内修改对象及索引。一项修订冲突会回滚全批，客户端需重新读取当前修订。
+`POST /v1/storage/batch/read`、`POST /v1/storage/batch/write` 和 `POST /v1/storage/batch/delete` 接受 `{"objects":[…]}`，每项指定 `collection` 与 `key`。每批最多 64 项，并受 32 KiB 请求体上限约束。读操作可对公开集合提供 `owner_id`，同一对象只返回一次，缺失对象省略。写入包含 `value`，无 `revision` 时仅创建，否则按修订更新。删除要求 `revision`。读写响应使用 `objects`，删除返回 204。写删先校验所有项目的集合权限，随后在同一 PostgreSQL 事务内修改对象及索引。一项修订冲突会回滚全批，客户端需重新读取当前修订。
 
 受信服务端 Go 调用可使用 `Store.PutStorageObjectsWithRetry`。回调读取一次快照，提交前验证声明的全部键，含只读依赖和此前不存在的对象。观察到对象变化才回到回调重算。回调在事务外执行，可以重复调用，需遵守传入的取消上下文并避免外部副作用。最多允许八次重试，以五秒上下文为预算。提交结果不明确时返回数据库错误，由调用方进行核对。
 
@@ -93,13 +93,13 @@ MySQL 的 `save_version` 和 HTTP 的 `revision` 是同一个并发修订号。�
 
 `config_releases` 记录生效时间、稳定分桶比例、格式版本和 JSON 内容。发布由操作者与请求编号去重。`tournament_entries` 保存报名时间与胜场，身份和时序由数据库及权威战斗结果核对。赛事奖品使用 `tournament` 流水来源，关联同一个赛事编号。`platform_identities` 绑定平台身份与账号，`platform_purchases` 以渠道和订单编号记录已交付资产，流水来源为 `purchase`。
 
-农场数据是 `{"plots":{"1":{"planter":"角色ID","ready_at":"UTC时间"}}}`，空地块不占记录。地块号为 `1` 至 `6`。播种时由 MySQL 计算成熟时间，离线期间继续按这个时间判断。`farm_actions` 用世界、角色和请求编号唯一标识每次操作。收获在一次事务写入地块变化、修订、收据、道具和 `farm` 资产流水。重复投递返回已保存的收据及原入账物品。
+农场数据是 `{"plots":{"1":{"planter":"角色ID","ready_at":"UTC时间"}}}`，空地块不占记录。地块号为 `1` 至 `6`。播种时由 PostgreSQL 计算成熟时间，离线期间继续按这个时间判断。`farm_actions` 用世界、角色和请求编号唯一标识每次操作。收获在一次事务写入地块变化、修订、收据、道具和 `farm` 资产流水。重复投递返回已保存的收据及原入账物品。
 
 匹配票据的 `payload.format_version` 也是 1。它记录发起人、请求条件、队员的账号和角色 ID、等级区间及已发放的 UDP 票据。排队记录的有效期为三分钟，已匹配记录随最早到期的入房票据过期。`batch_id` 在申请创建房间和预留席位前提交，其他节点重试时使用同一批次与建房幂等键。
 
 ## 开服后的变更顺序
 
-1. 追加一份编号 SQL 迁移，例如 `00002_add_character_region.sql`，并将目标表结构版本随对应 Go 版本提交。MySQL DDL 逐条提交，迁移应能安全重试。先用同版本 MySQL 验证从备份恢复和迁移。
+1. 追加一份编号 SQL 迁移，例如 `00002_add_character_region.sql`，并将目标表结构版本随对应 Go 版本提交。保持迁移在事务内执行，先用相同 PostgreSQL 版本验证备份恢复与结构升级。
 2. 如需改变存档语义，发布可同时读取旧格式和新格式的解码器，继续使用旧格式写入，直到所有写入进程都已认识新格式。
 3. 开启新格式写入。对历史数据分批转换，按 `format_version` 和读取时的 `save_version` 更新，发生并发冲突时重新读取再转换。保留转换失败的角色标识和失败原因。
 4. 老格式的数据清点完毕后，再移除兼容读写路径或清理旧字段。Protobuf v1 的字段号照常保留。

@@ -15,8 +15,8 @@ import (
 	"time"
 )
 
-func TestMySQLFollowedPresenceAcrossHosts(t *testing.T) {
-	store := testStore(t)
+func TestPostgresFollowedPresenceAcrossHosts(t *testing.T) {
+	store := testPostgresStore(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
 	defer cancel()
 	_, _, entry, worker := roomTestHostsWithWorker(t, ctx, store)
@@ -94,8 +94,8 @@ func TestMySQLFollowedPresenceAcrossHosts(t *testing.T) {
 	roomTestRequest(t, ctx, worker, http.MethodDelete, "/v1/sessions/current", otherPublisher.AccessToken, "", http.StatusNoContent, nil)
 	upsert(first)
 	// Time is maintained by the DB. No request or notification accompanies expiry.
-	if _, err := store.db.ExecContext(ctx, `UPDATE account_presence SET expires_at = UTC_TIMESTAMP(6) - INTERVAL 1 SECOND
-		WHERE session_id = ?`, friend.SessionID); err != nil {
+	if _, err := store.db.ExecContext(ctx, `UPDATE account_presence SET expires_at = statement_timestamp() - INTERVAL '1 second'
+		WHERE session_id = $1`, friend.SessionID); err != nil {
 		t.Fatal(err)
 	}
 	upsert(offline)

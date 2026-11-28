@@ -201,12 +201,12 @@ func (r *Rooms) finishPassage(ctx context.Context, character string, passage *pa
 }
 
 func (d *roomDirectory) moveSeat(ctx context.Context, character, from, to string) error {
-	result, err := d.store.db.ExecContext(ctx, `UPDATE hosted_seats s
-		JOIN hosted_rooms src ON src.id = s.room_id
-		JOIN hosted_rooms dest ON dest.id = ? AND dest.host_id = src.host_id
+	result, err := d.store.db.ExecContext(ctx, `UPDATE hosted_seats s SET room_id = dest.id
+		FROM hosted_rooms src
+		JOIN hosted_rooms dest ON dest.id = $1 AND dest.host_id = src.host_id
 		JOIN room_hosts h ON h.id = src.host_id
-		SET s.room_id = dest.id WHERE s.character_id = ? AND src.id = ? AND h.id = ? AND h.incarnation = ?
-		AND h.lease_until > UTC_TIMESTAMP(6)`, to, character, from, d.node.ID, d.incarnation)
+		WHERE src.id = s.room_id AND s.character_id = $2 AND src.id = $3 AND h.id = $4 AND h.incarnation = $5
+		AND h.lease_until > clock_timestamp()`, to, character, from, d.node.ID, d.incarnation)
 	if err != nil {
 		return err
 	}

@@ -21,12 +21,12 @@ import (
 )
 
 // Set ASTRA_TEST_DROP_BURST_ROUNDS to opt in. From the repository root:
-// python server/scripts/test_mysql.py -- ./game -run=^TestMySQLGuardDropBurst$ -v
+// python server/scripts/test_postgresql.py -- ./game -run=^TestPostgresGuardDropBurst$ -v
 // Append /rooms-8$ to the test name to select just the eight-room case.
-func TestMySQLGuardDropBurst(t *testing.T) {
+func TestPostgresGuardDropBurst(t *testing.T) {
 	raw := os.Getenv("ASTRA_TEST_DROP_BURST_ROUNDS")
 	if raw == "" {
-		t.Skip("set ASTRA_TEST_DROP_BURST_ROUNDS and run with server/scripts/test_mysql.py")
+		t.Skip("set ASTRA_TEST_DROP_BURST_ROUNDS and run with server/scripts/test_postgresql.py")
 	}
 	rounds, err := strconv.Atoi(raw)
 	if err != nil || rounds < 1 || rounds > 1000 {
@@ -113,9 +113,8 @@ func TestMySQLGuardDropBurst(t *testing.T) {
 			}
 			drain()
 			connections := func() uint64 {
-				var name string
 				var count uint64
-				if err := store.DB().QueryRowContext(ctx, "SHOW GLOBAL STATUS LIKE 'Connections'").Scan(&name, &count); err != nil {
+				if err := store.DB().QueryRowContext(ctx, "SELECT sessions FROM pg_stat_database WHERE datname = current_database()").Scan(&count); err != nil {
 					t.Fatal(err)
 				}
 				return count
@@ -144,11 +143,11 @@ func TestMySQLGuardDropBurst(t *testing.T) {
 					overBudget++
 				}
 			}
-			t.Logf("rooms=%d waves=%d transactions=%d p50=%s p95=%s p99=%s max=%s over_60hz_budget=%d pool_wait_count=%d pool_wait_duration=%s mysql_new_connections=%d",
+			t.Logf("rooms=%d waves=%d transactions=%d p50=%s p95=%s p99=%s max=%s over_60hz_budget=%d pool_wait_count=%d pool_wait_duration=%s postgres_new_sessions=%d",
 				rooms, rounds, len(samples), percentile(50), percentile(95), percentile(99), samples[len(samples)-1], overBudget,
 				after.WaitCount-before.WaitCount, after.WaitDuration-before.WaitDuration, newConnections)
 			var count, characters int
-			if err := store.DB().QueryRowContext(ctx, "SELECT COUNT(*), COUNT(DISTINCT character_id) FROM exploration_drops WHERE room_id LIKE ?", prefix+"%").Scan(&count, &characters); err != nil {
+			if err := store.DB().QueryRowContext(ctx, "SELECT COUNT(*), COUNT(DISTINCT character_id) FROM exploration_drops WHERE room_id LIKE $1", prefix+"%").Scan(&count, &characters); err != nil {
 				t.Fatal(err)
 			}
 			if want := (warmups + rounds) * rooms * 8; count != want || characters != rooms*8 {
@@ -171,7 +170,7 @@ func guardBurstFixtures(t *testing.T, store *backend.Store, account, prefix stri
 			var members []netcode.RoomMember
 			for j := range 8 {
 				id := rand.Text()
-				_, err := tx.ExecContext(ctx, "INSERT INTO characters (id, account_id, name, template_key, save_data) VALUES (?, ?, ?, 'vanguard', JSON_OBJECT())", id, account, id)
+				_, err := tx.ExecContext(ctx, "INSERT INTO characters (id, account_id, name, template_key, save_data) VALUES ($1, $2, $3, 'vanguard', '{}'::jsonb)", id, account, id)
 				if err != nil {
 					return struct{}{}, err
 				}

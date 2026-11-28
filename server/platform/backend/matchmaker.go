@@ -268,7 +268,10 @@ func (m *Matchmaker) submit(ctx context.Context, user Identity, request MatchReq
 		if request.MaxLevelGap != 0 && data.HighLevel-data.LowLevel > request.MaxLevelGap {
 			return ErrConflict
 		}
-		now := time.Now().UTC().Truncate(time.Microsecond)
+		var now time.Time
+		if err := m.store.db.QueryRowContext(ctx, `SELECT statement_timestamp()`).Scan(&now); err != nil {
+			return err
+		}
 		lifetime := time.Duration(settings[matchTicketSeconds].Value) * time.Second
 		ticket := &matchTicket{ID: rand.Text(), State: "queued", Created: now, Expires: now.Add(lifetime), Data: data}
 		if request.RoomID != "" {
@@ -341,10 +344,14 @@ func (m *Matchmaker) Tick(ctx context.Context) error {
 		if err := m.prune(ctx); err != nil {
 			return err
 		}
+		var now time.Time
+		if err := m.store.db.QueryRowContext(ctx, `SELECT statement_timestamp()`).Scan(&now); err != nil {
+			return err
+		}
 		var delayed error
 		for _, mode := range m.rooms.Modes() {
 			delayed = errors.Join(delayed, m.resumeBatch(ctx, mode))
-			delayed = errors.Join(delayed, m.fill(ctx, mode.Key, mode.Capacity, time.Now().UTC()))
+			delayed = errors.Join(delayed, m.fill(ctx, mode.Key, mode.Capacity, now))
 		}
 		return delayed
 	})
@@ -353,7 +360,7 @@ func (m *Matchmaker) Tick(ctx context.Context) error {
 func (m *Matchmaker) resumeBatch(ctx context.Context, mode ModeView) error {
 	var batch string
 	err := m.store.db.QueryRowContext(ctx, `SELECT batch_id FROM match_tickets WHERE match_state IN ('preparing', 'allocating')
-		AND mode_key = ? AND retry_at <= UTC_TIMESTAMP(6) ORDER BY retry_at, created_at, id LIMIT 1`, mode.Key).Scan(&batch)
+		AND mode_key = $1 AND retry_at <= statement_timestamp() ORDER BY retry_at, created_at, id LIMIT 1`, mode.Key).Scan(&batch)
 	if IsMissing(err) {
 		return nil
 	}
@@ -605,7 +612,7 @@ func (m *Matchmaker) assign(ctx context.Context, tickets []*matchTicket, capacit
 
 	var expired bool
 	if err := m.store.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM match_tickets
-		WHERE batch_id = ? AND match_state IN ('preparing', 'allocating') AND expires_at <= UTC_TIMESTAMP(6))`, first.Batch).Scan(&expired); err != nil {
+		WHERE batch_id = $1 AND match_state IN ('preparing', 'allocating') AND expires_at <= statement_timestamp())`, first.Batch).Scan(&expired); err != nil {
 		return err
 	}
 	if expired {
@@ -685,7 +692,7 @@ func (m *Matchmaker) activeTicket(ctx context.Context, account string, clearRele
 		return ticket, slot, nil
 	}
 	if clearReleased {
-		_, err = m.store.db.ExecContext(ctx, `DELETE FROM match_ticket_members WHERE account_id = ? AND ticket_id = ?`, account, ticket.ID)
+		_, err = m.store.db.ExecContext(ctx, `DELETE FROM match_ticket_members WHERE account_id = $1 AND ticket_id = $2`, account, ticket.ID)
 	}
 	return nil, 0, err
 }
@@ -747,8 +754,8 @@ func (m *Matchmaker) cancel(ctx context.Context, account, id string) error {
 					return struct{}{}, err
 				}
 			}
-			deleted, err := tx.ExecContext(ctx, `DELETE FROM match_tickets WHERE id = ? AND match_state = ?
-				AND COALESCE(batch_id, '') = ?`, ticket.ID, ticket.State, ticket.Batch)
+			deleted, err := tx.ExecContext(ctx, `DELETE FROM match_tickets WHERE id = $1 AND match_state = $2
+				AND COALESCE(batch_id, '') = $3`, ticket.ID, ticket.State, ticket.Batch)
 			if err := expectMatchChanges(deleted, err, 1); err != nil {
 				return struct{}{}, err
 			}
@@ -764,7 +771,7 @@ func (m *Matchmaker) withEditableParty(ctx context.Context, id string, edit func
 			return err
 		}
 		var allocating int
-		if err := m.store.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM match_tickets WHERE party_id = ?
+		if err := m.store.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM match_tickets WHERE party_id = $1
 			AND match_state IN ('confirming', 'preparing', 'allocating')`, id).
 			Scan(&allocating); err != nil {
 			return err

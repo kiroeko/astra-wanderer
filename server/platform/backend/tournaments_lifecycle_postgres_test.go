@@ -10,11 +10,11 @@ import (
 	"time"
 )
 
-func TestMySQLTournamentLifecycleDeliveryAndSettlement(t *testing.T) {
-	first, second := testStore(t), testStore(t)
+func TestPostgresTournamentLifecycleDeliveryAndSettlement(t *testing.T) {
+	first, second := testPostgresStore(t), testPostgresStore(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
-	at := tournamentSeriesTestClock(t, ctx, first, second)
+	at := testPostgresRankClock(t, ctx, first, second)
 	now := time.Date(2025, time.March, 1, 12, 0, 0, 0, time.UTC)
 	at(now)
 	winner, _, _ := tournamentSeriesTestCharacter(t, ctx, first, "Lifecycle winner")
@@ -35,7 +35,7 @@ func TestMySQLTournamentLifecycleDeliveryAndSettlement(t *testing.T) {
 		clearTournamentSeriesTestData(t, second, series.ID)
 		clean, done := context.WithTimeout(context.Background(), 2*time.Second)
 		defer done()
-		if _, err := second.db.ExecContext(clean, `DELETE FROM tournament_lifecycle_listeners WHERE listener_key IN (?, ?, ?)`, primary, observer, late); err != nil {
+		if _, err := second.db.ExecContext(clean, `DELETE FROM tournament_lifecycle_listeners WHERE listener_key IN ($1, $2, $3)`, primary, observer, late); err != nil {
 			t.Error(err)
 		}
 	})
@@ -69,7 +69,7 @@ func TestMySQLTournamentLifecycleDeliveryAndSettlement(t *testing.T) {
 			}
 		}
 		_, err := tx.ExecContext(ctx, `INSERT INTO audit_log (actor_id, action, target, outcome, details)
-			VALUES (?, ?, ?, 'success', JSON_OBJECT('tournament_id', ?, 'phase', ?))`, winner.AccountID, event.ListenerKey,
+			VALUES ($1, $2, $3, 'success', jsonb_build_object('tournament_id', $4::text, 'phase', $5::text))`, winner.AccountID, event.ListenerKey,
 			event.OperationID, event.TournamentID, event.Phase)
 		return err
 	}
@@ -98,9 +98,7 @@ func TestMySQLTournamentLifecycleDeliveryAndSettlement(t *testing.T) {
 	}
 	reward := RoomReward{ID: rand.Text(), Room: rand.Text(), Mode: definition.Mode, Source: "hook-test", CountWin: true,
 		Epoch: 1, Tick: 1, Characters: []string{winner.ID}, Gold: 2, OccurredAt: now.Add(10 * time.Second)}
-	if err := first.stageRoomReward(ctx, reward); err != nil {
-		t.Fatal(err)
-	}
+	stagePostgresRankTestReward(t, ctx, first, reward)
 	at(one.EndsAt.Add(5 * time.Second))
 	if err := second.settleTournaments(ctx); err != nil {
 		t.Fatal(err)
@@ -164,7 +162,7 @@ func TestMySQLTournamentLifecycleDeliveryAndSettlement(t *testing.T) {
 		t.Fatalf("stopped host did not roll back its effect: %v", err)
 	}
 	var effects int
-	if err := second.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM audit_log WHERE action = ? AND target = ?`,
+	if err := second.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM audit_log WHERE action = $1 AND target = $2`,
 		primary, original.OperationID).Scan(&effects); err != nil || effects != 0 {
 		t.Fatalf("canceled opening committed %d effects: %v", effects, err)
 	}
@@ -174,7 +172,7 @@ func TestMySQLTournamentLifecycleDeliveryAndSettlement(t *testing.T) {
 	if err := second.RegisterTournamentLifecycleListener(ctx, primary); err != nil {
 		t.Fatal(err)
 	}
-	atPeer := tournamentSeriesTestClock(t, ctx, second)
+	atPeer := testPostgresRankClock(t, ctx, second)
 	atPeer(two.EndsAt.Add(5 * time.Second))
 	if err := second.settleTournament(ctx, two.ID); err != nil {
 		t.Fatal(err)
@@ -196,7 +194,7 @@ func TestMySQLTournamentLifecycleDeliveryAndSettlement(t *testing.T) {
 	if len(replayPhase) != 2 || replayPhase[0] != TournamentOpened || replayPhase[1] != TournamentEnded {
 		t.Fatalf("end overtook the previous opening: %+v", replayPhase)
 	}
-	if err := second.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM audit_log WHERE action = ? AND target = ?`,
+	if err := second.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM audit_log WHERE action = $1 AND target = $2`,
 		primary, original.OperationID).Scan(&effects); err != nil || effects != 1 {
 		t.Fatalf("successful callback committed %d effects: %v", effects, err)
 	}
@@ -230,11 +228,11 @@ func TestMySQLTournamentLifecycleDeliveryAndSettlement(t *testing.T) {
 	assertTournamentLifecycleDispatch(t, ctx, peer, 8, 0)
 }
 
-func TestMySQLTournamentLifecycleOneOffCatchup(t *testing.T) {
-	s := testStore(t)
+func TestPostgresTournamentLifecycleOneOffCatchup(t *testing.T) {
+	s := testPostgresStore(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 	defer cancel()
-	at := tournamentSeriesTestClock(t, ctx, s)
+	at := testPostgresRankClock(t, ctx, s)
 	now := time.Now().UTC().Truncate(time.Second)
 	at(now)
 	owner, _, _ := tournamentSeriesTestCharacter(t, ctx, s, "One-off tournament")
@@ -250,10 +248,10 @@ func TestMySQLTournamentLifecycleOneOffCatchup(t *testing.T) {
 	t.Cleanup(func() {
 		clean, done := context.WithTimeout(context.Background(), 2*time.Second)
 		defer done()
-		if _, err := s.db.ExecContext(clean, `DELETE FROM tournaments WHERE id = ?`, instance.ID); err != nil {
+		if _, err := s.db.ExecContext(clean, `DELETE FROM tournaments WHERE id = $1`, instance.ID); err != nil {
 			t.Error(err)
 		}
-		if _, err := s.db.ExecContext(clean, `DELETE FROM tournament_lifecycle_listeners WHERE listener_key = ?`, key); err != nil {
+		if _, err := s.db.ExecContext(clean, `DELETE FROM tournament_lifecycle_listeners WHERE listener_key = $1`, key); err != nil {
 			t.Error(err)
 		}
 	})

@@ -1,6 +1,6 @@
 # 通用分数榜
 
-通用层提供独立的 `Scoreboard`。竞速、积分和小游戏可创建自己的榜，按规则提交主分和次分。模式胜场榜和赛季榜仍可通过原有入口查询。分数榜的定义和成绩由 MySQL 持久化。[通用榜实现](../../server/platform/backend/leaderboards_generic.go) · [胜场榜实现](../../server/platform/backend/leaderboards.go)
+通用层提供独立的 `Scoreboard`。竞速、积分和小游戏可创建自己的榜，按规则提交主分和次分。模式胜场榜和赛季榜仍可通过原有入口查询。分数榜的定义和成绩由 PostgreSQL 持久化。[通用榜实现](../../server/platform/backend/leaderboards_generic.go) · [胜场榜实现](../../server/platform/backend/leaderboards.go)
 
 ## 创建、提交与删除
 
@@ -29,7 +29,7 @@
 
 周期榜第一个窗从建榜时刻开始，窗号为 `1`。固定间隔窗号连续递增，日历窗号根据 UTC 边界生成并保持稳定。调用方直接使用返回的窗号和分页游标。服务端按对应的 UTC 边界计算历史窗，停机期间经过的周期也能作为空窗查询。
 
-玩法通过 `Store.CurrentScoreboardWindow(ctx, boardID)` 取得本次尝试的窗号，提交时用 `Store.SubmitScoreInWindow` 带回该窗号。授权删除用 `Store.DeleteScoreInWindow`。服务器在锁定角色之后按 MySQL UTC 时间确认目标窗仍在开放。已成功的旧请求返回原收据，新请求指向已关闭的窗会返回 `ErrScoreWindowChanged`。成绩、次数和收据按同一事务写入。
+玩法通过 `Store.CurrentScoreboardWindow(ctx, boardID)` 取得本次尝试的窗号，提交时用 `Store.SubmitScoreInWindow` 带回该窗号。授权删除用 `Store.DeleteScoreInWindow`。服务器在锁定角色之后按 PostgreSQL UTC 时间确认目标窗仍在开放。已成功的旧请求返回原收据，新请求指向已关闭的窗会返回 `ErrScoreWindowChanged`。成绩、次数和收据按同一事务写入。
 
 `MaxSubmissions` 为零时不限次数，正数限制角色在每个窗内能提交的次数。所有有效提交均计次，包括未刷新最好成绩的尝试。无效提交和同键重试不计次。删除只隐藏成绩，保留本窗已用次数。达到配额时返回 `ErrScoreQuotaExceeded`。进入新窗后，成绩与次数从零开始统计，关闭窗保留历史成绩。[周期计算](../../server/platform/backend/leaderboards_windows.go) · [Nakama 生命周期参考](https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/leaderboard_scheduler.go#L247)
 
@@ -59,9 +59,9 @@ options.ScoreboardResets = resets
 
 `writeAwards` 由业务层实现。传入 `backend.APIOptions` 后，通用宿主通过独立工作循环执行回调。自建宿主可调用 `resets.Run(ctx, logger)`，也可手动调用 `resets.Dispatch(ctx, limit)`。回调收到榜定义、已关闭的窗及其下一窗。回补时下一窗也可能已经关闭。即使没有玩家上榜，已登记的关闭窗也会触发回调。
 
-回调开始前，MySQL 榜行锁保证截止前获准的写入已经提交或回滚。`TopEntries` 在回调事务中读取最终名次。结算写入和监听器进度在同一事务提交。多个宿主可以同时轮询，每个榜实例、监听器、窗最多产生一次已提交的结算。回调应使用传入的 `ctx` 和 `tx` 完成短事务；在结算期间，对同一个榜的写入需要等待。由分发器负责提交和回滚。发放奖励或写通知使用同一事务中的 SQL 变更。需要邮件或外部推送时，在同一事务写入待发送记录，由独立投递器处理。
+回调开始前，PostgreSQL 榜行锁保证截止前获准的写入已经提交或回滚。`TopEntries` 在回调事务中读取最终名次。结算写入和监听器进度在同一事务提交。多个宿主可以同时轮询，每个榜实例、监听器、窗最多产生一次已提交的结算。回调应使用传入的 `ctx` 和 `tx` 完成短事务；在结算期间，对同一个榜的写入需要等待。由分发器负责提交和回滚。发放奖励或写通知使用同一事务中的 SQL 变更。需要邮件或外部推送时，在同一事务写入待发送记录，由独立投递器处理。
 
-回调失败时本次事务回滚，正常运行的宿主按 5 秒间隔重试。宿主中断时，其他宿主从 MySQL 的待办进度接手，按每个监听器的窗口顺序回补。后台工作循环每批最多尝试 32 个回调，预算 2 秒，每个回调事务最多分配 1 秒。单次 `Dispatch` 可指定最多 100 个尝试。一次调用失败可能导致重跑回调代码，结算和检查点的原子提交保证同一次结算只落库一次。[回调实现](../../server/platform/backend/leaderboards_resets.go) · [Nakama 重置回调](https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/leaderboard_scheduler.go#L321)
+回调失败时本次事务回滚，正常运行的宿主按 5 秒间隔重试。宿主中断时，其他宿主从 PostgreSQL 的待办进度接手，按每个监听器的窗口顺序回补。后台工作循环每批最多尝试 32 个回调，预算 2 秒，每个回调事务最多分配 1 秒。单次 `Dispatch` 可指定最多 100 个尝试。一次调用失败可能导致重跑回调代码，结算和检查点的原子提交保证同一次结算只落库一次。[回调实现](../../server/platform/backend/leaderboards_resets.go) · [Nakama 重置回调](https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/leaderboard_scheduler.go#L321)
 
 ## 玩家查询
 
@@ -76,6 +76,6 @@ options.ScoreboardResets = resets
 | `GET /v1/scoreboards/{key}/around/{character}?window=1&limit=11` | 指定窗中该角色附近的名次。 | `ScoreboardAroundInWindowAsync` |
 | `GET /v1/scoreboards/{key}/windows?before=0&limit=20` | 当前窗与最近关闭窗。续页将 `next_before` 传回。 | `ScoreboardWindowsAsync` |
 
-分数查询使用有序索引取有限条目，需要绝对名次的页面以第一条记录为锚点统计其前方记录数。跨宿主直接读取 MySQL 的同一份成绩。[排序与分页](../../server/platform/backend/leaderboards_scores.go) · [客户端入口](../../client/network/Astra.Network/BackendClient.Scoreboards.cs)
+分数查询使用有序索引取有限条目，需要绝对名次的页面以第一条记录为锚点统计其前方记录数。跨宿主直接读取 PostgreSQL 的同一份成绩。[排序与分页](../../server/platform/backend/leaderboards_scores.go) · [客户端入口](../../client/network/Astra.Network/BackendClient.Scoreboards.cs)
 
 Nakama 的秒、年份表达式扩展及独立于排行榜的赛事参与次数仍需后续覆盖。

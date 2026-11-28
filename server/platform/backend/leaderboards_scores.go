@@ -50,7 +50,7 @@ func (s *Store) ListScoreboards(ctx context.Context, after string, limit int) (S
 		return ScoreboardDirectory{}, ErrInvalid
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT `+scoreboardColumns+` FROM scoreboards
-		WHERE board_key > ? ORDER BY board_key LIMIT ?`, after, limit+1)
+		WHERE board_key > $1 ORDER BY board_key LIMIT $2`, after, limit+1)
 	if err != nil {
 		return ScoreboardDirectory{}, err
 	}
@@ -148,7 +148,7 @@ func (s *Store) scoreboardAround(ctx context.Context, key, character string, win
 			return ScoreboardPage{}, err
 		}
 		at, err := scanScoreboardEntry(tx.QueryRowContext(ctx, scoreboardEntryQuery+
-			` WHERE e.board_id = ? AND e.window_id = ? AND e.character_id = ? AND e.active = TRUE`, board.ID, window.ID, character))
+			` WHERE e.board_id = $1 AND e.window_id = $2 AND e.character_id = $3 AND e.active = TRUE`, board.ID, window.ID, character))
 		if err != nil {
 			return ScoreboardPage{}, err
 		}
@@ -208,13 +208,15 @@ func queryScoreboardEntries(ctx context.Context, tx *sql.Tx, board Scoreboard, w
 	if limit == 0 {
 		return entries, nil
 	}
-	query := scoreboardEntryQuery + " WHERE e.board_id = ? AND e.window_id = ? AND e.active = TRUE"
+	query := scoreboardEntryQuery + " WHERE e.board_id = $1 AND e.window_id = $2 AND e.active = TRUE"
 	args := []any{board.ID, windowID}
+	pageSize := "$3"
 	if position != nil {
 		query += " AND " + scoreBoundary(board.Order, before)
 		args = appendScoreBoundaryArgs(args, *position)
+		pageSize = "$6"
 	}
-	query += " ORDER BY " + scoreOrdering(board.Order, before) + " LIMIT ?"
+	query += " ORDER BY " + scoreOrdering(board.Order, before) + " LIMIT " + pageSize
 	rows, err := tx.QueryContext(ctx, query, append(args, limit)...)
 	if err != nil {
 		return nil, err
@@ -258,12 +260,12 @@ func scoreBoundary(order ScoreboardOrder, before bool) string {
 	if before {
 		id = "<"
 	}
-	return "(e.score " + scores + " ? OR (e.score = ? AND (e.secondary_score " + scores +
-		" ? OR (e.secondary_score = ? AND e.character_id " + id + " ?))))"
+	return "(e.score " + scores + " $3 OR (e.score = $3 AND (e.secondary_score " + scores +
+		" $4 OR (e.secondary_score = $4 AND e.character_id " + id + " $5))))"
 }
 
 func appendScoreBoundaryArgs(args []any, position scorePosition) []any {
-	return append(args, position.Score, position.Score, position.Secondary, position.Secondary, position.Character)
+	return append(args, position.Score, position.Secondary, position.Character)
 }
 
 func setScoreRanks(ctx context.Context, tx *sql.Tx, board Scoreboard, windowID uint64, entries []ScoreboardEntry, startsAtTop bool) error {
@@ -271,7 +273,7 @@ func setScoreRanks(ctx context.Context, tx *sql.Tx, board Scoreboard, windowID u
 	if len(entries) != 0 && !startsAtTop {
 		first := entries[0].position()
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM scoreboard_entries e
-			WHERE e.board_id = ? AND e.window_id = ? AND e.active = TRUE AND `+
+			WHERE e.board_id = $1 AND e.window_id = $2 AND e.active = TRUE AND `+
 			scoreBoundary(board.Order, true), appendScoreBoundaryArgs([]any{board.ID, windowID}, first)...).Scan(&ahead); err != nil {
 			return err
 		}

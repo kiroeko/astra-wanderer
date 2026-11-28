@@ -8,11 +8,11 @@ import (
 	"time"
 )
 
-func TestMySQLTournamentCapacityAndAttemptFencing(t *testing.T) {
-	first, second := testStore(t), testStore(t)
+func TestPostgresTournamentCapacityAndAttemptFencing(t *testing.T) {
+	first, second := testPostgresStore(t), testPostgresStore(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
 	defer cancel()
-	at := tournamentSeriesTestClock(t, ctx, first, second)
+	at := testPostgresRankClock(t, ctx, first, second)
 	base := time.Date(2025, time.March, 1, 0, 0, 0, 0, time.UTC)
 	at(base)
 	owner, _, _ := tournamentSeriesTestCharacter(t, ctx, first, "Entrant owner")
@@ -114,9 +114,7 @@ func TestMySQLTournamentCapacityAndAttemptFencing(t *testing.T) {
 
 	late := win(one.EndsAt.Add(-time.Second))
 	at(late.OccurredAt)
-	if err := first.stageRoomReward(ctx, late); err != nil {
-		t.Fatal(err)
-	}
+	stagePostgresRankTestReward(t, ctx, first, late)
 	at(two.StartsAt)
 	if err := second.enterTournament(ctx, two.ID, b.who.AccountID, b.who.ID); err != nil {
 		t.Fatalf("capacity did not reset on the next instance: %v", err)

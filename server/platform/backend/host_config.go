@@ -83,20 +83,20 @@ type hostFeatureConfig struct {
 }
 
 type hostConfigView struct {
-	Node                  Node                 `json:"node"`
-	Source                HostConfigSource     `json:"source"`
-	FormatVersion         int                  `json:"format_version,omitempty"`
-	HTTP                  hostHTTPConfig       `json:"http"`
-	UDPBind               string               `json:"udp_bind,omitempty"`
-	Network               netcode.ServerLimits `json:"network"`
-	Features              hostFeatureConfig    `json:"features"`
-	Modes                 []hostModeConfig     `json:"modes"`
-	CharacterTemplates    []string             `json:"character_templates"`
-	StorageIndexes        map[string][]string  `json:"storage_indexes"`
-	DrainTimeout          string               `json:"drain_timeout"`
-	RewardCommitTimeout   string               `json:"reward_commit_timeout"`
-	EffectJournalCapacity int                  `json:"effect_journal_capacity"`
-	MySQLMaxConnections   int                  `json:"mysql_max_connections"`
+	Node                   Node                 `json:"node"`
+	Source                 HostConfigSource     `json:"source"`
+	FormatVersion          int                  `json:"format_version,omitempty"`
+	HTTP                   hostHTTPConfig       `json:"http"`
+	UDPBind                string               `json:"udp_bind,omitempty"`
+	Network                netcode.ServerLimits `json:"network"`
+	Features               hostFeatureConfig    `json:"features"`
+	Modes                  []hostModeConfig     `json:"modes"`
+	CharacterTemplates     []string             `json:"character_templates"`
+	StorageIndexes         map[string][]string  `json:"storage_indexes"`
+	DrainTimeout           string               `json:"drain_timeout"`
+	RewardCommitTimeout    string               `json:"reward_commit_timeout"`
+	EffectJournalCapacity  int                  `json:"effect_journal_capacity"`
+	DatabaseMaxConnections int                  `json:"database_max_connections"`
 }
 
 func (a *API) hostConfig() hostConfigView {
@@ -114,7 +114,7 @@ func (a *API) hostConfig() hostConfigView {
 			Providers: slices.Sorted(maps.Keys(a.platforms))},
 		CharacterTemplates: slices.Sorted(maps.Keys(a.templates)), StorageIndexes: make(map[string][]string),
 		DrainTimeout: startup.DrainTimeout.String(), RewardCommitTimeout: startup.RewardCommitTimeout.String(),
-		EffectJournalCapacity: startup.EffectJournalCapacity, MySQLMaxConnections: a.store.db.Stats().MaxOpenConnections,
+		EffectJournalCapacity: startup.EffectJournalCapacity, DatabaseMaxConnections: a.store.db.Stats().MaxOpenConnections,
 	}
 	if startup.HTTPBind.IsValid() {
 		view.HTTP.Address = startup.HTTPBind.String()

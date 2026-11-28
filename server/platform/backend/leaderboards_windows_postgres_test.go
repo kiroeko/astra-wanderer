@@ -13,28 +13,11 @@ import (
 	"time"
 )
 
-func TestMySQLScoreboardWindowResetHistoryAndQuota(t *testing.T) {
-	first, second := testStore(t), testStore(t)
+func TestPostgresScoreboardWindowResetHistoryAndQuota(t *testing.T) {
+	first, second := testPostgresStore(t), testPostgresStore(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
-	for _, host := range []*Store{first, second} {
-		// The independent connections simulate two hosts querying a shared
-		// DB wall clock. Only their test sessions override UTC_TIMESTAMP.
-		host.db.SetMaxOpenConns(1)
-		host.db.SetMaxIdleConns(1)
-	}
-	at := func(now time.Time) {
-		t.Helper()
-		for _, host := range []*Store{first, second} {
-			if _, err := host.db.ExecContext(ctx, "SET timestamp = ?", now.Unix()); err != nil {
-				t.Fatal(err)
-			}
-			var dbNow time.Time
-			if err := host.db.QueryRowContext(ctx, "SELECT UTC_TIMESTAMP(6)").Scan(&dbNow); err != nil || !dbNow.Equal(now) {
-				t.Fatalf("test database did not advance to %s: %s, %v", now, dbNow, err)
-			}
-		}
-	}
+	at := testPostgresRankClock(t, ctx, first, second)
 	boundary := time.Now().UTC().Truncate(10 * time.Second).Add(13 * time.Second)
 	started := boundary.Add(-time.Second)
 	at(started)

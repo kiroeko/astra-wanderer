@@ -1,100 +1,27 @@
-"""Run Go tests against a disposable local MySQL server."""
+"""Full Windows GNS, C# SDK and Godot integration scenarios."""
 
-import argparse
 import base64
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import ctypes
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 import hashlib
 import json
 import os
 from pathlib import Path
 import secrets
-import socket
 import ssl
 import subprocess
 import sys
-import tempfile
 import time
 from urllib.error import HTTPError, URLError
+from urllib.parse import unquote, urlsplit
 from urllib.request import Request, urlopen
 
-from mysql_live_recovery import check_cross_host_live_recovery
+from postgres_live_recovery import check_cross_host_live_recovery
 
 
 SERVER = Path(__file__).resolve().parents[1]
-DEFAULT_BIN = Path("C:/Program Files/MySQL/MySQL Server 8.0/bin")
-
-
-def available_port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
-        probe.bind(("127.0.0.1", 0))
-        return probe.getsockname()[1]
-
-
-@contextmanager
-def temporary_mysql(mysql_bin: Path, directory: Path):
-    extension = ".exe" if os.name == "nt" else ""
-    mysqld = mysql_bin / ("mysqld" + extension)
-    mysql = mysql_bin / ("mysql" + extension)
-    mysqladmin = mysql_bin / ("mysqladmin" + extension)
-    hidden = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
-
-    data = directory / "data"
-    log = directory / "mysql.log"
-    common = [mysqld, "--no-defaults", f"--basedir={mysql_bin.parent}", f"--datadir={data}", f"--log-error={log}"]
-    subprocess.run([*common, "--initialize-insecure"], check=True, timeout=90, creationflags=hidden)
-
-    port = available_port()
-    password = secrets.token_hex(24)
-    init = directory / "initialize.sql"
-    init.write_text(
-        f"ALTER USER 'root'@'localhost' IDENTIFIED BY '{password}';\n"
-        "CREATE DATABASE astra_test CHARACTER SET utf8mb4;\n",
-        encoding="ascii",
-    )
-    defaults = directory / "client.ini"
-    defaults.write_text(
-        f"[client]\nuser=root\npassword={password}\nprotocol=TCP\nhost=127.0.0.1\nport={port}\n",
-        encoding="ascii",
-    )
-    configs = directory / "configs"
-    configs.mkdir()
-    (configs / "config.local.json").write_text(json.dumps({
-        "format_version": 1,
-        "host": {"record_directory": "../journals", "cluster_key_env": "ASTRA_TEST_CLUSTER_KEY"},
-        "smtp": {"enabled": False}, "steam": {"enabled": False},
-        "matchmaking_string_properties": {"arena": {"role": ["healer", "fighter", "scout"], "locale": []}},
-        "modes": {"farm": {"ticks_per_second": 30}},
-        "database": {"host": "127.0.0.1", "port": port, "name": "astra_test", "user": "root", "password": password},
-    }), encoding="ascii")
-    client_options = [f"--defaults-file={defaults}", "--connect-timeout=1"]
-    process = subprocess.Popen([
-        *common, "--bind-address=127.0.0.1", f"--port={port}", "--mysqlx=OFF",
-        "--performance_schema=OFF", "--innodb_buffer_pool_size=64M", f"--init-file={init}",
-    ], creationflags=hidden)
-    try:
-        deadline = time.monotonic() + 45
-        while process.poll() is None and time.monotonic() < deadline:
-            ready = subprocess.run([mysql, *client_options, "astra_test", "-e", "SELECT 1"],
-                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=hidden)
-            if ready.returncode == 0:
-                break
-            time.sleep(0.25)
-        else:
-            raise RuntimeError("the temporary MySQL server did not become ready")
-
-        yield f"root:{password}@tcp(127.0.0.1:{port})/astra_test"
-    finally:
-        if process.poll() is None:
-            try:
-                subprocess.run([mysqladmin, *client_options, "shutdown"], timeout=6, creationflags=hidden,
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                process.wait(timeout=6)
-            except (OSError, subprocess.TimeoutExpired):
-                process.kill()
-                process.wait()
 
 
 @contextmanager
@@ -148,16 +75,27 @@ def game_host(binary: Path, native: Path, directory: Path, env: dict[str, str], 
 
 
 def check_cluster(directory: Path, native: Path, env: dict[str, str], godot: Path | None, certified: bool,
-                  openssl: Path | None) -> None:
+                  openssl: Path | None, database_now) -> None:
     if os.name != "nt":
         raise RuntimeError("the bundled UDP bridge currently targets Windows x64")
     exe = directory / "astra.exe"
     subprocess.run(["go", "build", "-o", exe, "./cmd/astra"], cwd=SERVER, env=env, check=True, timeout=60)
-    env = dict(env, ASTRA_MYSQL_DSN=env["ASTRA_TEST_MYSQL_DSN"], ASTRA_CLUSTER_KEY=secrets.token_hex(32))
+    env = dict(env, ASTRA_POSTGRES_DSN=env["ASTRA_TEST_POSTGRES_DSN"], ASTRA_CLUSTER_KEY=secrets.token_hex(32))
     hidden = subprocess.CREATE_NO_WINDOW
     # Exercise file-only discovery against this fixture; the other node uses the temporary DSN override.
     config = directory / "configs" / "config.local.json"
-    file_env = {k: v for k, v in env.items() if k not in {"ASTRA_MYSQL_DSN", "ASTRA_CONFIG"}}
+    config.parent.mkdir()
+    dsn = urlsplit(env["ASTRA_TEST_POSTGRES_DSN"])
+    config.write_text(json.dumps({
+        "format_version": 1,
+        "database": {"host": dsn.hostname, "port": dsn.port, "user": unquote(dsn.username),
+                     "password": unquote(dsn.password), "name": unquote(dsn.path[1:]), "ssl_mode": "disable"},
+        "host": {"cluster_key_env": "ASTRA_TEST_CLUSTER_KEY", "record_directory": "../journals"},
+        "smtp": {"enabled": False}, "steam": {"enabled": False},
+        "matchmaking_string_properties": {"arena": {"role": ["healer", "fighter", "scout"], "locale": []}},
+        "modes": {"farm": {"ticks_per_second": 30}},
+    }), encoding="ascii")
+    file_env = {k: v for k, v in env.items() if k not in {"ASTRA_POSTGRES_DSN", "ASTRA_CONFIG"}}
     file_env["ASTRA_TEST_CLUSTER_KEY"] = file_env.pop("ASTRA_CLUSTER_KEY")
     subprocess.run([exe, "migrate"], cwd=directory, env=file_env, check=True, timeout=10, creationflags=hidden)
     operator_email = "cluster-check@example.test"
@@ -178,13 +116,13 @@ def check_cluster(directory: Path, native: Path, env: dict[str, str], godot: Pat
             subprocess.run(["dotnet", env["ASTRA_CLIENT_TEST_DLL"], "live", lobby, worker], check=True, timeout=28)
             check_storage(lobby, worker)
             if godot is not None and not certified:
-                check_godot(godot, lobby, native, env, operator_email, operator_password)
+                check_godot(godot, lobby, native, env, operator_email, operator_password, database_now)
             check_host_config(lobby, worker, operator_email, operator_password, (
                 str(config), str(worker_config), str(native), env["ASTRA_CLUSTER_KEY"], worker_settings["database"]["password"],
                 worker_settings["database"]["name"],
             ))
             check_host_resources(lobby, operator_email, operator_password, lobby_process.pid, worker_process.pid)
-            check_operator_routing(lobby, worker, operator_email, operator_password)
+            check_operator_routing(lobby, worker, operator_email, operator_password, database_now)
     check_gameplay_rules(exe, native, directory, env)
     check_queue_recovery(exe, native, directory, env)
     check_match_confirmation(exe, native, directory, env)
@@ -216,7 +154,7 @@ def check_cluster(directory: Path, native: Path, env: dict[str, str], godot: Pat
             with game_host(exe, native, directory, env, "secure-room", authority_b) as worker:
                 subprocess.run(["dotnet", env["ASTRA_CLIENT_TEST_DLL"], "certified", lobby, worker], check=True, timeout=40)
                 if godot is not None:
-                    check_godot(godot, lobby, native, env, operator_email, operator_password)
+                    check_godot(godot, lobby, native, env, operator_email, operator_password, database_now)
         if openssl is not None:
             check_https_credentials(exe, native, directory, env, authority_b, openssl)
 
@@ -446,7 +384,8 @@ def check_world_recovery(exe: Path, native: Path, directory: Path, env: dict[str
         subprocess.run([*client, "farm-restore", survivor, checkpoint, "4"], check=True, timeout=35)
 
 
-def check_godot(executable: Path, origin: str, native: Path, env: dict[str, str], admin_email: str, admin_password: str) -> None:
+def check_godot(executable: Path, origin: str, native: Path, env: dict[str, str], admin_email: str,
+                admin_password: str, database_now) -> None:
     smoke_email, smoke_password = "godot-smoke@example.test", secrets.token_hex(24)
     account = request(origin, "/v1/accounts", {"email": smoke_email, "password": smoke_password, "display_name": "Smoke Player"})
     session = request(origin, "/v1/sessions", {"email": smoke_email, "password": smoke_password})["access_token"]
@@ -454,7 +393,7 @@ def check_godot(executable: Path, origin: str, native: Path, env: dict[str, str]
     peer, other = create_player(origin, "godot-peer")
     request(origin, f"/v1/social/friends/{account['id']}/request", token=peer, method="POST")
     admin = request(origin, "/v1/admin/sessions", {"email": admin_email, "password": admin_password})["access_token"]
-    now = datetime.now(timezone.utc)
+    now = database_now()
     request(origin, "/v1/admin/tournaments", {"mode": "arena", "name": "Smoke Tournament", "reward_gold": 1,
             "starts_at": now.isoformat(), "ends_at": (now + timedelta(minutes=2)).isoformat()}, admin)
     item = {"key": "smoke-pearl", "quantity": 1}
@@ -522,7 +461,7 @@ def check_host_resources(lobby: str, email: str, password: str, lobby_pid: int, 
     print("Resources and metrics reported the actual PID, CPU and resident memory of each host.")
 
 
-def check_operator_routing(lobby: str, worker: str, email: str, password: str) -> None:
+def check_operator_routing(lobby: str, worker: str, email: str, password: str, database_now) -> None:
     login = Request(lobby + "/v1/admin/sessions", data=json.dumps({"email": email, "password": password}).encode(),
                     headers={"Content-Type": "application/json"})
     with urlopen(login, timeout=5) as response:
@@ -541,7 +480,7 @@ def check_operator_routing(lobby: str, worker: str, email: str, password: str) -
         if not samples.startswith(b"astra_accounts ") or b"# TYPE astra_room_tick_duration_seconds histogram\n" not in samples:
             raise RuntimeError("the host did not return Prometheus metrics")
     check_operator_assets(lobby, worker, headers["Authorization"].removeprefix("Bearer "))
-    check_operator_configs(lobby, worker, headers["Authorization"].removeprefix("Bearer "))
+    check_operator_configs(lobby, worker, headers["Authorization"].removeprefix("Bearer "), database_now)
     players = check_guilds(lobby, worker)
     check_operator_notes(lobby, worker, headers["Authorization"].removeprefix("Bearer "), players[0])
     check_party_management(lobby, worker, players)
@@ -589,7 +528,7 @@ def check_operator_assets(lobby: str, worker: str, operator: str) -> None:
     print("Cross-node character, ledger and audited grant receipt verified.")
 
 
-def check_operator_configs(entry, host, operator):
+def check_operator_configs(entry, host, operator, database_now):
     player, character = create_player(entry, "config-recipient")
     path = "/v1/admin/configs"
     base = {"key": "festival", "effective_at": "2020-02-01T00:00:00Z", "rollout_percent": 100, "value": {"theme": "blue"}}
@@ -611,7 +550,7 @@ def check_operator_configs(entry, host, operator):
         raise RuntimeError("version retries should produce only one audit event")
     print("Scheduled configuration, stable rollout and operator audit verified.")
     check_config_contracts(entry, host, operator, player, character["account_id"])
-    check_runtime_settings(entry, host, operator, player, character["id"])
+    check_runtime_settings(entry, host, operator, player, character["id"], database_now)
 
 
 def check_config_contracts(entry, host, operator, player, account):
@@ -671,7 +610,7 @@ def check_config_contracts(entry, host, operator, player, account):
     print("Cross-host gameplay contract, field errors, default and stable scheduled rollout verified.")
 
 
-def check_runtime_settings(entry, host, operator, player, character):
+def check_runtime_settings(entry, host, operator, player, character, database_now):
     path = "/v1/admin/runtime-settings"
     limit, ttl = "matchmaking.queue_limit", "matchmaking.ticket_seconds"
     catalog = request(host, path, token=operator)
@@ -685,10 +624,10 @@ def check_runtime_settings(entry, host, operator, player, character):
     expect_http(400, lambda: update(host, limit, -1, "runtime-invalid"))
     update(entry, ttl, 45, "runtime-short-ttl")
     match = {"mode": "arena", "character_id": character, "region": "runtime-a"}
-    before = datetime.now(timezone.utc)
+    before = database_now()
     ticket = request(host, "/v1/matchmaking", match, player)
     issued = datetime.fromisoformat(ticket["expires_at"].replace("Z", "+00:00")) - timedelta(seconds=45)
-    if ticket["state"] != "queued" or not before-timedelta(seconds=1) <= issued <= datetime.now(timezone.utc)+timedelta(seconds=1):
+    if ticket["state"] != "queued" or not before <= issued <= database_now():
         raise RuntimeError("new ticket did not use the configured TTL")
     receipt = update(entry, limit, 0, "runtime-pause")
     if update(host, limit, 0, "runtime-pause") != receipt or request(host, path, token=operator)[limit] != receipt:
@@ -839,211 +778,3 @@ def check_party_management(entry: str, host: str, players) -> None:
         raise RuntimeError("closed party retained its leader")
     expect_http(404, lambda: request(entry, path + f"/invites/{pending}/accept", token=invitee, method="POST"))
     print("Party leadership, expulsion, closure and atomic matchmaking invalidation verified across nodes.")
-
-
-def check_backup_restore(mysql_bin: Path, directory: Path) -> None:
-    option_file = directory / "client.ini"
-    path = directory / "astra.sql"
-    backup = [sys.executable, SERVER / "scripts/mysql_backup.py", "--mysql-bin", mysql_bin, "--defaults-file", option_file]
-    subprocess.run([*backup, "backup", "astra_test", path], check=True, timeout=30)
-    subprocess.run([*backup, "restore", "astra_restored", path], check=True, timeout=30)
-    mysql = mysql_bin / ("mysql.exe" if os.name == "nt" else "mysql")
-    options = [mysql, f"--defaults-file={option_file}", "--batch", "--skip-column-names", "--default-character-set=utf8mb4"]
-    statements = ("SELECT id, name, save_data, save_version FROM characters ORDER BY id;"
-                  "SELECT * FROM wallets ORDER BY character_id;"
-                  "SELECT * FROM item_stacks ORDER BY character_id, item_key;"
-                  "SELECT * FROM room_reward_results ORDER BY id;"
-                  "SELECT * FROM room_reward_receipts ORDER BY result_id, character_id;"
-                  "SELECT * FROM reward_outbox ORDER BY result_id;"
-                  "SELECT * FROM exploration_drops ORDER BY id;"
-                  "SELECT * FROM world_states ORDER BY id;"
-                  "SELECT * FROM farm_actions ORDER BY id;"
-                  "SELECT * FROM storage_objects ORDER BY collection_key, owner_id, object_key;"
-                  "SELECT * FROM storage_index_scopes ORDER BY collection_key;"
-                  "SELECT * FROM storage_index_definitions ORDER BY collection_key, index_name;"
-                  "SELECT * FROM storage_index_values ORDER BY collection_key, index_name, owner_id, object_key;"
-                  "SELECT * FROM config_releases ORDER BY id;"
-                  "SELECT * FROM tournaments ORDER BY id;"
-                  "SELECT * FROM tournament_entries ORDER BY tournament_id, character_id;"
-                  "SELECT * FROM guilds ORDER BY id;"
-                  "SELECT * FROM guild_members ORDER BY guild_id, account_id;"
-                  "SELECT * FROM platform_purchases ORDER BY provider_key, order_id;"
-                  "SELECT * FROM asset_ledger ORDER BY id;"
-                  "SELECT * FROM account_notes ORDER BY id;"
-                  "SELECT * FROM operator_grants ORDER BY id;"
-                  "SELECT version_id, is_applied FROM goose_db_version ORDER BY id;"
-                  "SELECT version_id, is_applied FROM game_schema_version ORDER BY id;")
-    original = subprocess.check_output([*options, "astra_test", "--execute", statements], timeout=10)
-    restored = subprocess.check_output([*options, "astra_restored", "--execute", statements], timeout=10)
-    if restored != original:
-        raise RuntimeError("restored MySQL data differs from the backup source")
-    repeated = subprocess.run([*backup, "restore", "astra_restored", path], timeout=15, capture_output=True)
-    if repeated.returncode == 0 or b"1007" not in repeated.stderr:
-        raise RuntimeError("restore did not refuse an already existing database")
-    with path.open("ab") as output:
-        output.write(b"-- damaged after backup\n")
-    damaged = subprocess.run([*backup, "restore", "astra_damaged", path], timeout=15, capture_output=True)
-    if damaged.returncode == 0 or b"checksum" not in damaged.stderr:
-        raise RuntimeError("restore accepted a damaged SQL dump")
-    print("MySQL backup restored identical character, economy and schema data into a new database.")
-
-
-def check_drop_journal(mysql_bin: Path, directory: Path, native: Path, env: dict[str, str]) -> None:
-    binary = directory / "drop-host.exe"
-    subprocess.run(["go", "build", "-o", binary, "./cmd/astra"], cwd=SERVER, check=True)
-    subprocess.run([binary, "migrate"], env=env, cwd=directory, check=True, timeout=15)
-    sql_client = [mysql_bin / "mysql.exe", f"--defaults-file={directory / 'client.ini'}",
-                  "--batch", "--skip-column-names", "astra_test", "-e"]
-
-    def sql(query):
-        return subprocess.check_output([*sql_client, query], text=True, timeout=5).strip()
-
-    def await_value(read, seconds, message):
-        deadline = time.monotonic() + seconds
-        while time.monotonic() < deadline:
-            value = read()
-            if value:
-                return value
-            time.sleep(0.05)
-        raise RuntimeError(message)
-
-    @contextmanager
-    def hold_characters(ids):
-        if len(ids) != 2 or not all(value.isascii() and value.isalnum() for value in ids):
-            raise RuntimeError("SDK did not return two character IDs")
-        sleep_query = f"SELECT SLEEP(70) AS drop_lock_{secrets.token_hex(6)}"
-        query = (f"START TRANSACTION; SELECT id FROM characters WHERE id IN ('{ids[0]}','{ids[1]}') "
-                 f"ORDER BY id FOR UPDATE; {sleep_query}")
-        with subprocess.Popen([*sql_client, query], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL):
-            lock_id = await_value(lambda: sql(f"SELECT ID FROM information_schema.PROCESSLIST WHERE INFO='{sleep_query}'"),
-                                  6, "MySQL did not acquire the two character locks")
-            try:
-                yield
-            finally:
-                sql(f"KILL CONNECTION {int(lock_id)}")
-
-    with game_host(binary, native, directory, env, "drop-recovery", cluster=False, expose_process=True) as (origin, host):
-        output_path = directory / "drop-sdk.log"
-        with output_path.open("wb") as output, subprocess.Popen(
-                ["dotnet", env["ASTRA_CLIENT_TEST_DLL"], "drop-journal", origin],
-                stdin=subprocess.PIPE, stdout=output, stderr=subprocess.STDOUT) as sdk:
-            def signal(value):
-                sdk.stdin.write((value + "\n").encode())
-                sdk.stdin.flush()
-
-            def marker(key):
-                log = output_path.read_text(encoding="utf-8", errors="replace")
-                if sdk.poll() is not None:
-                    raise RuntimeError(f"SDK exited before the crash boundary.\n{log}")
-                return next((line.split()[1:] for line in log.splitlines() if line.startswith(key + " ")), None)
-
-            try:
-                ids = await_value(lambda: marker("DROP_JOURNAL_SEATS"), 20, "SDK did not establish two UDP seats")
-                with hold_characters(ids):
-                    signal("fight")
-                    # The INSERT's foreign-key checks must wait on our parent-row locks.
-                    blocked_query = ("SELECT ID FROM information_schema.PROCESSLIST WHERE "
-                                     "INFO LIKE 'INSERT INTO exploration_drops%'")
-                    blocked = await_value(lambda: sql(blocked_query), 15, "No MySQL drop writer reached the locked characters")
-                    started = time.monotonic()
-                    signal("sql-blocked")
-                    room, = await_value(lambda: marker("DROP_JOURNAL_CRASH"), 12,
-                                        "SDK did not observe defeat and subsequent movement during the MySQL delay")
-                    if not room.isascii() or not room.isalnum():
-                        raise RuntimeError(f"Unexpected generated room ID: {room}")
-                    if sql(f"SELECT COUNT(*) FROM exploration_drops WHERE room_id='{room}'") != "0":
-                        raise RuntimeError("Drops were already committed before the host crash")
-                    host.kill()
-                    host.wait(timeout=6)
-                    # Fence any orphaned SQL statement until its session has rolled back.
-                    for ident in sql(blocked_query).splitlines():
-                        sql(f"KILL CONNECTION {int(ident)}")
-                    print(f"Blocked MySQL writer {blocked} for {time.monotonic()-started:.2f}s through host kill; "
-                          f"room {room} had zero committed drops.")
-                if sql(f"SELECT COUNT(*) FROM exploration_drops WHERE room_id='{room}'") != "0":
-                    raise RuntimeError("An orphan SQL session materialized drops before recovery")
-                with game_host(binary, native, directory, env, "drop-recovery", cluster=False) as restarted:
-                    signal(restarted)
-                    if sdk.wait(timeout=30) != 0:
-                        raise RuntimeError("The SDK could not claim both rewards after process loss")
-                    counts = sql(f"SELECT COUNT(*), COUNT(DISTINCT character_id), COUNT(claimed_at) "
-                                 f"FROM exploration_drops WHERE room_id='{room}'")
-                    if counts.split() != ["2", "2", "2"]:
-                        raise RuntimeError(f"Unexpected recovered rows/beneficiaries/claimed counts: {counts}")
-            finally:
-                if sdk.poll() is None:
-                    sdk.kill()
-                print(output_path.read_text(encoding="utf-8", errors="replace"), flush=True)
-
-
-def run_tests(mysql_bin: Path, packages: list[str], directory: Path, test_client: bool, cluster: bool, godot: Path | None,
-              backup: bool, certified: bool, openssl: Path | None, soak: int = 0, drop_journal: bool = False) -> int:
-    with temporary_mysql(mysql_bin, directory) as dsn:
-        config = directory / "isolated.json"
-        config.write_text(json.dumps({"format_version": 1, "host": {"record_directory": "journals"},
-                                      "smtp": {"enabled": False}, "steam": {"enabled": False},
-                                      "modes": {"farm": {"ticks_per_second": 30}}}), encoding="utf-8")
-        env = dict(os.environ, ASTRA_TEST_MYSQL_DSN=dsn, ASTRA_MYSQL_DSN=dsn, ASTRA_CONFIG=str(config))
-        native = SERVER / "out/bridge/Release/astra_native.dll"
-        if native.is_file():
-            env.setdefault("ASTRA_NATIVE_DLL", str(native))
-        if test_client:
-            if not native.is_file():
-                raise RuntimeError("build astra_native.dll with server/scripts/setup.py to test the client")
-            client = SERVER.parent / "client/network/Astra.Network.Tests"
-            client_out = directory / "managed-client"
-            subprocess.run(["dotnet", "build", client, "-c", "Release", "--nologo", "-o", client_out,
-                            f"-p:AstraNativeDll={native}"],
-                           check=True)
-            env["ASTRA_CLIENT_TEST_DLL"] = str(client_out / "Astra.Network.Tests.dll")
-        # Suites share the directory, outbox and test DSN. Do not let another
-        # package's real host change their fixtures while a test is running.
-        result = subprocess.run(["go", "test", "-p=1", "-count=1", *packages], cwd=SERVER, env=env).returncode
-        if result == 0 and cluster:
-            check_cluster(directory, native, env, godot, certified, openssl)
-        if result == 0 and soak:
-            check_expedition_soak(directory, native, env, soak)
-        if result == 0 and drop_journal:
-            check_drop_journal(mysql_bin, directory, native, env)
-        if result == 0 and backup:
-            check_backup_restore(mysql_bin, directory)
-        return result
-
-
-def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--mysql-bin", type=Path, default=DEFAULT_BIN)
-    parser.add_argument("--client", action="store_true", help="also build and test the C# client")
-    parser.add_argument("--cluster", action="store_true", help="also test the C# client across two game processes")
-    parser.add_argument("--godot", type=Path, help="also run the Godot lobby against the two-process test")
-    parser.add_argument("--backup", action="store_true", help="also verify backup and restore into a new test schema")
-    parser.add_argument("--certified", action="store_true", help="also verify the signed GNS handshake across two hosts")
-    parser.add_argument("--tls-openssl", type=Path, help="OpenSSL executable for the optional HTTPS certificate fixture")
-    parser.add_argument("--expedition-soak", type=int, metavar="SECONDS", help="run the eight-player UDP expedition for at least 30 seconds")
-    parser.add_argument("--drop-journal", action="store_true", help="block personal drop writes, kill the game process, and recover through real SDK sessions")
-    parser.add_argument("packages", nargs="*", default=["./...", "github.com/kiroeko/astra-wanderer/server/platform/..."])
-    args = parser.parse_args()
-    if args.expedition_soak is not None and args.expedition_soak < 30:
-        parser.error("--expedition-soak requires at least 30 seconds")
-    try:
-        with tempfile.TemporaryDirectory(prefix="astra-mysql-test-") as temporary:
-            directory = Path(temporary)
-            try:
-                certified = args.certified or args.tls_openssl is not None
-                cluster = args.cluster or args.godot is not None or certified
-                godot = args.godot.resolve(strict=True) if args.godot is not None else None
-                openssl = args.tls_openssl.resolve(strict=True) if args.tls_openssl is not None else None
-                return run_tests(args.mysql_bin.resolve(), args.packages, directory, args.client or cluster or bool(args.expedition_soak) or args.drop_journal,
-                                 cluster, godot, args.backup, certified, openssl, args.expedition_soak or 0, args.drop_journal)
-            except (OSError, RuntimeError, subprocess.SubprocessError):
-                log = directory / "mysql.log"
-                if log.is_file():
-                    print("\n".join(log.read_text(encoding="utf-8", errors="replace").splitlines()[-14:]), file=sys.stderr)
-                raise
-    except (OSError, RuntimeError, subprocess.SubprocessError) as error:
-        print(f"MySQL test setup failed: {error}", file=sys.stderr)
-        return 1
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

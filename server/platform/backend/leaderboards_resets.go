@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
-	"strings"
 	"time"
 )
 
@@ -37,8 +36,7 @@ type ScoreboardResetHandler func(ctx context.Context, tx *sql.Tx, reset Scoreboa
 type ScoreboardResetDispatcher struct {
 	store    *Store
 	handlers map[string]ScoreboardResetHandler
-	args     []any
-	query    string
+	keys     []string
 }
 
 // NewScoreboardResetDispatcher binds stable listener keys to trusted handlers.
@@ -47,16 +45,13 @@ func NewScoreboardResetDispatcher(store *Store, handlers map[string]ScoreboardRe
 	if store == nil || len(handlers) < 1 || len(handlers) > 64 {
 		return nil, ErrInvalid
 	}
-	d := &ScoreboardResetDispatcher{store: store, handlers: maps.Clone(handlers), args: make([]any, 0, len(handlers))}
+	d := &ScoreboardResetDispatcher{store: store, handlers: maps.Clone(handlers), keys: make([]string, 0, len(handlers))}
 	for key, handler := range handlers {
 		if !ValidKey(key, 64) || handler == nil {
 			return nil, ErrInvalid
 		}
-		d.args = append(d.args, key)
+		d.keys = append(d.keys, key)
 	}
-	d.query = `SELECT board_id, listener_key FROM scoreboard_reset_listeners WHERE listener_key IN (` +
-		strings.Repeat("?,", len(d.args)-1) + `?) AND next_at <= UTC_TIMESTAMP(6)
-		ORDER BY next_at, board_id, listener_key LIMIT ?`
 	return d, nil
 }
 
@@ -69,7 +64,7 @@ func (s *Store) RegisterScoreboardResetListener(ctx context.Context, boardID, ke
 	}
 	_, err := InTx(ctx, s, func(tx *sql.Tx) (struct{}, error) {
 		board, err := scanScoreboard(tx.QueryRowContext(ctx, `SELECT `+scoreboardColumns+`
-			FROM scoreboards WHERE id = ? FOR SHARE`, boardID))
+			FROM scoreboards WHERE id = $1 FOR SHARE`, boardID))
 		if err != nil {
 			return struct{}{}, err
 		}
@@ -85,7 +80,7 @@ func (s *Store) RegisterScoreboardResetListener(ctx context.Context, boardID, ke
 			return struct{}{}, err
 		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO scoreboard_reset_listeners (board_id, listener_key, next_window_id, next_at)
-			VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE listener_key = listener_key`, board.ID, key, window.ID, *window.EndsAt)
+			VALUES ($1, $2, $3, $4) ON CONFLICT (board_id, listener_key) DO NOTHING`, board.ID, key, window.ID, *window.EndsAt)
 		return struct{}{}, err
 	})
 	return err
@@ -129,9 +124,9 @@ func (d *ScoreboardResetDispatcher) Dispatch(ctx context.Context, limit int) (in
 }
 
 func (d *ScoreboardResetDispatcher) due(ctx context.Context, limit int) ([]resetListener, error) {
-	args := make([]any, 0, len(d.args)+1)
-	args = append(args, d.args...)
-	rows, err := d.store.db.QueryContext(ctx, d.query, append(args, limit)...)
+	rows, err := d.store.db.QueryContext(ctx, `SELECT board_id, listener_key FROM scoreboard_reset_listeners
+		WHERE listener_key = ANY($1::text[]) AND next_at <= statement_timestamp()
+		ORDER BY next_at, board_id, listener_key LIMIT $2`, d.keys, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -156,7 +151,7 @@ func (d *ScoreboardResetDispatcher) dispatchOne(ctx context.Context, listener re
 		// the clock. Its exclusive lock fences writes accepted just before
 		// the boundary, as well as other dispatchers and board deletion.
 		board, err := scanScoreboard(tx.QueryRowContext(work, `SELECT `+scoreboardColumns+`
-			FROM scoreboards WHERE id = ? FOR UPDATE SKIP LOCKED`, listener.board))
+			FROM scoreboards WHERE id = $1 FOR UPDATE SKIP LOCKED`, listener.board))
 		if errors.Is(err, ErrNotFound) {
 			return false, nil
 		}
@@ -165,7 +160,7 @@ func (d *ScoreboardResetDispatcher) dispatchOne(ctx context.Context, listener re
 		}
 		var windowID uint64
 		err = tx.QueryRowContext(work, `SELECT next_window_id FROM scoreboard_reset_listeners
-			WHERE board_id = ? AND listener_key = ? AND next_at <= UTC_TIMESTAMP(6) FOR UPDATE`,
+			WHERE board_id = $1 AND listener_key = $2 AND next_at <= statement_timestamp() FOR UPDATE`,
 			listener.board, listener.key).Scan(&windowID)
 		if IsMissing(err) {
 			return false, nil
@@ -197,16 +192,16 @@ func (d *ScoreboardResetDispatcher) dispatchOne(ctx context.Context, listener re
 			failedWindow = windowID
 			return false, err
 		}
-		_, err = tx.ExecContext(work, `UPDATE scoreboard_reset_listeners SET next_window_id = ?, next_at = ?
-			WHERE board_id = ? AND listener_key = ?`, nextID, *next.EndsAt, listener.board, listener.key)
+		_, err = tx.ExecContext(work, `UPDATE scoreboard_reset_listeners SET next_window_id = $1, next_at = $2
+			WHERE board_id = $3 AND listener_key = $4`, nextID, *next.EndsAt, listener.board, listener.key)
 		return err == nil, err
 	})
 	if failedWindow != 0 && ctx.Err() == nil {
 		// Pace a failed listener. Condition on its checkpoint so a peer
 		// succeeding after the rollback keeps its newly advanced deadline.
 		_, retryErr := d.store.db.ExecContext(ctx, `UPDATE scoreboard_reset_listeners
-			SET next_at = TIMESTAMPADD(SECOND, 5, UTC_TIMESTAMP(6))
-			WHERE board_id = ? AND listener_key = ? AND next_window_id = ? AND next_at <= UTC_TIMESTAMP(6)`,
+			SET next_at = statement_timestamp() + INTERVAL '5 seconds'
+			WHERE board_id = $1 AND listener_key = $2 AND next_window_id = $3 AND next_at <= statement_timestamp()`,
 			listener.board, listener.key, failedWindow)
 		err = errors.Join(err, retryErr)
 	}

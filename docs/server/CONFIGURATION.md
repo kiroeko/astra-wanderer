@@ -1,6 +1,6 @@
 # 服务端启动配置
 
-在 `server` 目录把示例复制为 `configs/config.local.json`，填入本机 MySQL 数据库名和账号。示例使用环境变量 `ASTRA_MYSQL_PASSWORD` 取密码，也可以将 `password_env` 一行换为 `"password": "你的本机密码"`。Git 忽略 `configs/*.local.json`。首次运行需要预先创建数据库，再执行迁移。[配置示例](../../server/configs/config.example.json) · [数据库和认证部署](BACKEND.md)
+在 `server` 目录把示例复制为 `configs/config.local.json`，填入本机 PostgreSQL 数据库名和账号。示例使用环境变量 `ASTRA_POSTGRES_PASSWORD` 取密码，也可以将 `password_env` 一行换为 `"password": "你的本机密码"`。Git 忽略 `configs/*.local.json`。首次运行需要预先创建数据库，再执行迁移。[配置示例](../../server/configs/config.example.json) · [数据库和认证部署](BACKEND.md)
 
 ```powershell
 if (!(Test-Path ./configs/config.local.json)) {
@@ -12,7 +12,7 @@ go run ./cmd/astra migrate
 go run ./cmd/astra serve
 ```
 
-`check-config` 使用与 `serve` 相同的配置和覆盖顺序。它在本地检查规则与设置，列出命中的配置文件、有效的 MySQL 地址和库名、启用的玩法、频率、模板名及演练奖励。也可以传 `-config ./configs/staging.json` 查看其他部署的设置。连接可用性、监听地址能否绑定以及数据库授权在真正启动时检查。
+`check-config` 使用与 `serve` 相同的配置和覆盖顺序。它在本地检查规则与设置，列出命中的配置文件、有效的 PostgreSQL 地址和库名、启用的玩法、频率、模板名及演练奖励。也可以传 `-config ./configs/staging.json` 查看其他部署的设置。连接可用性、监听地址能否绑定以及数据库授权在真正启动时检查。
 
 宿主启动后，具有 `hosts.config` 权限的运营人员可以在运营台对照节点的实际生效值。[查看宿主生效配置](HOST_CONFIGURATION.md)
 
@@ -22,11 +22,13 @@ go run ./cmd/astra serve
 
 文件必须包含 `"format_version": 1`。其余字段按需填写。解析器校验未知字段、重复键、空值、数据类型、完整 JSON 和房间配置范围。配置文件里的相对路径从配置文件所在目录解析。命令行里的路径从当前工作目录解析。
 
-## MySQL 连接
+## PostgreSQL 连接
 
-`database.host` 接受主机名或 IP，默认 `127.0.0.1`。`database.port` 默认 3306。`database.name` 和 `database.user` 分别指定已有数据库和登录账号。密码使用 `password` 或 `password_env` 二选一。通过 `password_env` 选中的环境变量需要在启动前设置。
+`database.host` 接受主机名或 IP，默认 `127.0.0.1`。`database.port` 默认 5432。`database.name` 和 `database.user` 分别指定已有数据库和登录账号。密码使用 `password` 或 `password_env` 二选一。通过 `password_env` 选中的环境变量需要在启动前设置。
 
-非空的 `ASTRA_MYSQL_DSN` 对上述三个命令优先，可用于分权迁移账号或需要 DSN 参数的连接。此时使用整个 DSN 并跳过配置文件中的密码读取。管理员初始化账号的 `ASTRA_ADMIN_PASSWORD` 和 MySQL 密码分开配置。
+`database.ssl_mode` 可设 `disable`、`require`、`verify-ca` 或 `verify-full`。省略时，`localhost` 与 IP 回环地址使用 `disable`，其他地址使用校验服务端证书和主机名的 `verify-full`。
+
+非空的 `ASTRA_POSTGRES_DSN` 优先覆盖整个数据库连接，包括配置文件中的密码来源。它接受带数据库名的 PostgreSQL URL 或连接参数串，可用于分权迁移账号或为生产连接设置 `sslrootcert` 等参数。管理员初始化账号仍用单独的 `ASTRA_ADMIN_PASSWORD`。
 
 ## 宿主和传输
 
@@ -34,7 +36,7 @@ go run ./cmd/astra serve
 
 启用 `host.cluster` 的各宿主需要同一个 32 至 256 字节共享密钥。可在本机 JSON 填 `host.cluster_key`，或用 `host.cluster_key_env` 指定环境变量名。两项均省略时读取 `ASTRA_CLUSTER_KEY`。单节点关闭集群时跳过密钥读取。
 
-`host.operator_mfa_key_env` 指定运营验证器加密密钥的环境变量名。省略时读取 `ASTRA_OPERATOR_MFA_KEY`，该变量也未设置时不开放绑定。密钥为随机 32 字节的标准 Base64 编码。接收同一套运营账号的节点使用相同密钥，重启与恢复 MySQL 时也需保留该密钥。`check-config` 用 `operator_mfa_configured` 显示密钥是否已正确加载。[绑定与恢复流程](BACKEND.md#运营二次验证)
+`host.operator_mfa_key_env` 指定运营验证器加密密钥的环境变量名。省略时读取 `ASTRA_OPERATOR_MFA_KEY`，该变量也未设置时不开放绑定。密钥为随机 32 字节的标准 Base64 编码。接收同一套运营账号的节点使用相同密钥，重启与恢复 PostgreSQL 时也需保留该密钥。`check-config` 用 `operator_mfa_configured` 显示密钥是否已正确加载。[绑定与恢复流程](BACKEND.md#运营二次验证)
 
 `network` 的 `poll_interval` 决定服务端网络循环的轮询周期，`join_timeout` 是新连接等待入房的期限，两者及 `host.drain` 使用 Go 的时长字符串，例如 `"2ms"` 或 `"5s"`。`max_rooms`、`max_connections`、`max_messages_per_poll` 控制单个宿主的资源上限。
 
@@ -53,14 +55,14 @@ go run ./cmd/astra serve
 
 可选的 `host.record_directory` 指定回放目录，启动后为每个新房间分别录制，每房缓冲 64 个模拟步。默认关闭录制。[回放文件与校验](REPLAY.md)
 
-`host.reward_commit_timeout` 默认 `"2s"`。它限定演练奖励在房间内提交 MySQL 的等待时间，以及林地后台每次尝试写入 MySQL 的期限。林地公开击倒前等待本地日志持久接收，已开始的磁盘提交需要等待其实际结果。普通移动和未产生奖励的攻击沿用内存计算。[奖励发布与恢复](BACKEND.md#战斗结算与交易)
+`host.reward_commit_timeout` 默认 `"2s"`。它限定演练奖励在房间内提交 PostgreSQL 的等待时间，以及林地后台每次尝试写入 PostgreSQL 的期限。林地公开击倒前等待本地日志持久接收，已开始的磁盘提交需要等待其实际结果。普通移动和未产生奖励的攻击沿用内存计算。[奖励发布与恢复](BACKEND.md#战斗结算与交易)
 
 | 启动配置 | 默认值 | 如何使用 |
 | --- | --- | --- |
 | `host.effect_journal_directory` | `"state/effects"` | 每个节点各有一个本地持久日志。相对路径从所加载的 JSON 所在目录计算；未使用配置文件时从工作目录计算。正式部署请指定持久卷目录。 |
 | `host.effect_journal_max_pending` | `8192` | 本节点可同时等待后台处理的意图数，必须为正整数。林地同一房间同一 tick 的一组个人掉落占一项。 |
 
-节点重启时使用原 `host.node`、原卷和对应的 MySQL 业务库，即可重试尚未入库的意图。同一节点文件只允许一个进程使用。不同部署环境请分别设置日志目录，避免切数据库时把旧环境待交付的数据送入新库。迁移宿主时先停用旧进程并移交卷。若日志正在积压，仅备份 MySQL 会漏掉已公开但尚待入库的结果。运营面板 API 提供积压、容量和最近的处理错误，Prometheus 提供 `astra_effect_journal_pending` 和 `astra_effect_journal_capacity`。[持久交付与调度](SCHEDULING.md)
+节点重启时使用原 `host.node`、原卷和对应的 PostgreSQL 业务库，即可重试尚未入库的意图。同一节点文件只允许一个进程使用。不同部署环境请分别设置日志目录，避免切数据库时把旧环境待交付的数据送入新库。迁移宿主时先停用旧进程并移交卷。若日志正在积压，仅备份 PostgreSQL 会漏掉已公开但尚待入库的结果。运营面板 API 提供积压、容量和最近的处理错误，Prometheus 提供 `astra_effect_journal_pending` 和 `astra_effect_journal_capacity`。[持久交付与调度](SCHEDULING.md)
 
 ## 可选邮件与 Steam 服务
 
@@ -83,7 +85,7 @@ Steam 的 `app_id` 填应用编号，`products` 接受以商品编号为键的 J
 | --- | --- |
 | `gameplay.enabled_modes` | 本节点可以承载的玩法键列表。例如 `["arena","farm"]` 仅开放演练和农场。省略列表时启用全部内置玩法及当前地图目录的所有地图。显式列表至少一个键，每个键应存在且唯一。 |
 | `host.exploration_config` | 探索地图目录文件的路径。省略时读取随程序编入的地图。启用的室内地图需要同时启用父地图，启用的传送门需要同时启用目的地。[默认地图目录](../../server/game/exploration/layouts.json) |
-| `gameplay.character_templates` | 创角界面的完整模板列表。每项包含唯一的 `key`、显示名 `name` 和存档对象 `initial`。创建角色时服务把所选模板的完整初始数据写入 MySQL；已有角色再次登录时读取自己的存档。 |
+| `gameplay.character_templates` | 创角界面的完整模板列表。每项包含唯一的 `key`、显示名 `name` 和存档对象 `initial`。创建角色时服务把所选模板的完整初始数据写入 PostgreSQL；已有角色再次登录时读取自己的存档。 |
 | `gameplay.arena_victory` | 演练击败目标 NPC 时，给每名参与角色发放 `gold` 和 `item`。可只写金币或只写物品，例如 `{"gold":40}`。金币和道具数量各不超过 1,000,000，至少一项大于零。 |
 
 模板 `initial.level` 为 1 至 10,000 的整数。当前战斗世界从 `initial.attributes` 读取 `max_health`（1 至 1,000,000）、`move_units_per_tick`（0 至 2,000）、`attack_damage` 和 `attack_range`（均为 0 至 1,000,000）。省略的战斗属性取相应世界的默认值。模板可以添加其他具名属性和玩法存档字段，例如 `attributes.fishing_luck` 或 `quests`。创角时原样保留这些字段，其计算语义由使用它的玩法定义。探索地图的守卫、阻挡和掉落读取所选地图目录。
@@ -123,7 +125,7 @@ Steam 的 `app_id` 填应用编号，`products` 接受以商品编号为键的 J
 
 打开 React 运营台的「运营配置」。其中「服务器运行设置」列出集群当前值、范围、默认值和作用时机，可直接调整匹配队列容量及新票据有效期，并进入当前节点的房间准入管理。节点排空沿用顶栏的节点选择与排空操作。「业务配置版本」提供定时和账号灰度发布。[运营台](../admin/README.md)
 
-服务端从 `GET /v1/admin/runtime-settings` 返回运行设置目录。拥有运营权限的会话用 `PUT /v1/admin/runtime-settings/{key}`、请求体 `{"value": 45}` 和 `Idempotency-Key` 发布。值、修订号及审计在同一 MySQL 事务内提交，其他节点后续提交的新匹配申请直接读取。正在重试的既有票据可按原请求找回。
+服务端从 `GET /v1/admin/runtime-settings` 返回运行设置目录。拥有运营权限的会话用 `PUT /v1/admin/runtime-settings/{key}`、请求体 `{"value": 45}` 和 `Idempotency-Key` 发布。值、修订号及审计在同一 PostgreSQL 事务内提交，其他节点后续提交的新匹配申请直接读取。正在重试的既有票据可按原请求找回。
 
 | 键 | 默认与范围 | 生效时机 |
 | --- | --- | --- |
@@ -132,13 +134,13 @@ Steam 的 `app_id` 填应用编号，`products` 接受以商品编号为键的 J
 
 ## 玩法配置发布
 
-玩法通过 `Store.RegisterConfig(ctx, backend.ConfigDefinition{…})` 登记配置键、JSON Schema 和可选的完整默认值。默认使用 JSON Schema 2020-12，定义可引用自身片段和内置的元 schema。发布值与默认值沿用配置对象的大小限制，并使用 MySQL JSON 支持的数值范围。所有宿主读同一库时使用同一份登记。重复登记相同定义成功，同名不同定义会报冲突。要改变已登记键的结构，请使用新键。
+玩法通过 `Store.RegisterConfig(ctx, backend.ConfigDefinition{…})` 登记配置键、JSON Schema 和可选的完整默认值。默认使用 JSON Schema 2020-12，定义可引用自身片段和内置的元 schema。发布值与默认值沿用配置对象的大小限制，并使用 PostgreSQL JSONB 支持的数值范围。所有宿主读同一库时使用同一份登记。重复登记相同定义成功，同名不同定义会报冲突。要改变已登记键的结构，请使用新键。
 
-运营在「运营配置」选择已注册键即可查看字段要求和默认值。简单对象可逐字段输入，复杂结构可直接编辑 JSON。服务端校验发布内容及 MySQL 存储后的值，错误会指出字段。通过后才写入发布历史和审计。未注册的键继续接受通用 JSON 对象。
+运营在「运营配置」选择已注册键即可查看字段要求和默认值。简单对象可逐字段输入，复杂结构可直接编辑 JSON。服务端校验发布内容及 PostgreSQL 存储后的值，错误会指出字段。通过后才写入发布历史和审计。未注册的键继续接受通用 JSON 对象。
 
 玩家从 `GET /v1/configs/{key}` 读取适用的发布。玩法可调用 `Store.ReadConfig`，或在已有数据库事务内使用 `Store.ReadConfigTx`。发布按账号灰度和生效时间选取。选中的发布缺失或不符合当前契约时返回默认值，响应带 `"default":true` 和空发布 ID。没有默认值时返回 404。运营台的 `GET /v1/admin/config-definitions` 需 `configs.read`，返回登记的规则和默认值。
 
-共耕农场已登记 `farm-harvest`。默认值为 `{"turnip_quantity":1}`，可发布 1 至 20 的整数。服务端在成功采收、写入库存和收据的同一个事务中取该账号的有效值。重复请求返回原收据。模拟频率仍由启动 JSON 决定。[验证用例](../../server/platform/backend/config_contracts_mysql_test.go) · [双宿主与客户端联测](../../server/scripts/test_mysql.py)
+共耕农场已登记 `farm-harvest`。默认值为 `{"turnip_quantity":1}`，可发布 1 至 20 的整数。服务端在成功采收、写入库存和收据的同一个事务中取该账号的有效值。重复请求返回原收据。模拟频率仍由启动 JSON 决定。[验证用例](../../server/platform/backend/config_contracts_postgres_test.go) · [双宿主与客户端联测](../../server/scripts/test_postgresql.py)
 
 ### 批读和订阅
 
@@ -148,4 +150,4 @@ Steam 的 `app_id` 填应用编号，`products` 接受以商品编号为键的 J
 
 ### 恢复默认
 
-运营可在配置编辑器选择键并点击「恢复默认」，或用 `configs.write` 权限调用 `DELETE /v1/admin/configs/{key}`，附 `Idempotency-Key`。重置立即对全部账号生效。此前的发布和排期留在历史中，生效查询只考虑重置后新发布的版本。已有默认值时返回默认值，无默认值时该键读为 404。重复请求返回同一条重置记录，审计仅记一次。[回归测例](../../server/platform/backend/config_lifecycle_mysql_test.go)
+运营可在配置编辑器选择键并点击「恢复默认」，或用 `configs.write` 权限调用 `DELETE /v1/admin/configs/{key}`，附 `Idempotency-Key`。重置立即对全部账号生效。此前的发布和排期留在历史中，生效查询只考虑重置后新发布的版本。已有默认值时返回默认值，无默认值时该键读为 404。重复请求返回同一条重置记录，审计仅记一次。[回归测例](../../server/platform/backend/config_lifecycle_postgres_test.go)

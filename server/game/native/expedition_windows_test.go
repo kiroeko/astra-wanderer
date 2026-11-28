@@ -26,7 +26,7 @@ func expeditionLibrary(t *testing.T) *Library {
 	t.Helper()
 	dll := os.Getenv("ASTRA_NATIVE_DLL")
 	if dll == "" {
-		t.Skip("set ASTRA_NATIVE_DLL or run server/scripts/test_mysql.py")
+		t.Skip("set ASTRA_NATIVE_DLL or run server/scripts/test_postgresql.py")
 	}
 	lib, err := Load(dll)
 	if err != nil {

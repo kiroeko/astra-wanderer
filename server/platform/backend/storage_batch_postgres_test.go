@@ -12,8 +12,8 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/netcode"
 )
 
-func TestMySQLStorageBatchAuthorizationAndRollback(t *testing.T) {
-	store := testStore(t)
+func TestPostgresStorageBatchAuthorizationAndRollback(t *testing.T) {
+	store := testPostgresStore(t)
 	ctx := t.Context()
 	newSession := func() Session {
 		t.Helper()

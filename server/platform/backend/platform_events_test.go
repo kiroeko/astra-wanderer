@@ -143,8 +143,8 @@ func TestPlatformEventLimits(t *testing.T) {
 	}
 }
 
-func TestMySQLPlatformEventsAuthenticatedHooks(t *testing.T) {
-	store := testStore(t)
+func TestPostgresPlatformEventsAuthenticatedHooks(t *testing.T) {
+	store := testPostgresStore(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	received := make(chan PlatformEvent, 3)
 	blocking, release := make(chan struct{}), make(chan struct{})

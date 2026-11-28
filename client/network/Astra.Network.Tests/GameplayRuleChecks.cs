@@ -19,7 +19,7 @@ internal static class GameplayRuleChecks
         if (saved.GetProperty("level").GetInt32() != 3 ||
             saved.GetProperty("attributes").GetProperty("fishing_luck").GetDouble() != 2.5 ||
             saved.GetProperty("quests")[0].GetString() != "dock")
-            throw new InvalidOperationException("MySQL lost authored fields from the configured template.");
+            throw new InvalidOperationException("PostgreSQL lost authored fields from the configured template.");
         var room = await api.CreateRoomAsync("Custom rules", "arena", false, stop);
         var grant = await api.ReserveAsync(room.Id, character.Id, stop);
         GameClient.LoadNativeLibrary(Path.Combine(AppContext.BaseDirectory, "astra_native.dll"));
@@ -46,6 +46,6 @@ internal static class GameplayRuleChecks
             throw new InvalidOperationException("The authoritative victory did not commit the configured payout.");
         await api.LeaveAsync(room.Id, character.Id, stop);
         await api.CloseRoomAsync(room.Id, stop);
-        Console.WriteLine("Startup rules selected arena, preserved designer fields in MySQL, initialized combat and settled the configured payout.");
+        Console.WriteLine("Startup rules selected arena, preserved designer fields in PostgreSQL, initialized combat and settled the configured payout.");
     }
 }

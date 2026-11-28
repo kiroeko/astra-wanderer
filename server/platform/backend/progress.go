@@ -50,13 +50,14 @@ func (d *roomDirectory) saveCharacter(ctx context.Context, room string, characte
 	if err != nil {
 		return err
 	}
-	result, err := d.store.db.ExecContext(ctx, `UPDATE characters c
-		JOIN hosted_seats s ON s.character_id = c.id
-		JOIN hosted_rooms r ON r.id = s.room_id
-		JOIN room_hosts h ON h.id = r.host_id
-		SET c.save_data = ?, c.save_version = c.save_version + 1
-		WHERE c.account_id = ? AND c.id = ? AND c.save_version = ? AND r.id = ?
-		  AND h.id = ? AND h.incarnation = ? AND h.lease_until > UTC_TIMESTAMP(6)`,
+	result, err := d.store.db.ExecContext(ctx, `WITH live_seat AS (
+		SELECT s.character_id FROM hosted_seats s JOIN hosted_rooms r ON r.id = s.room_id
+		JOIN room_hosts h ON h.id = r.host_id WHERE s.character_id = $3 AND r.id = $5
+		  AND h.id = $6 AND h.incarnation = $7 AND h.lease_until > clock_timestamp()
+		FOR SHARE OF s, r, h
+	)
+		UPDATE characters c SET save_data = $1, save_version = c.save_version + 1 FROM live_seat
+		WHERE c.account_id = $2 AND c.id = live_seat.character_id AND c.save_version = $4`,
 		save, character.AccountID, character.ID, character.Revision, room, d.node.ID, d.incarnation)
 	return ChangedSave(result, err)
 }

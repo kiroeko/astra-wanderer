@@ -11,8 +11,8 @@ import (
 	"time"
 )
 
-func TestMySQLTournamentWaitsForDurableResultsAndSettlesOnce(t *testing.T) {
-	store := testStore(t)
+func TestPostgresTournamentWaitsForDurableResultsAndSettlesOnce(t *testing.T) {
+	store, peer := testPostgresStore(t), testPostgresStore(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 22*time.Second)
 	defer cancel()
 	create := func(role Role, name string) Character {
@@ -28,7 +28,9 @@ func TestMySQLTournamentWaitsForDurableResultsAndSettlesOnce(t *testing.T) {
 		return character
 	}
 	winner, late := create(Admin, "赛事甲"), create(Player, "赛事乙")
-	now := time.Now().UTC()
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	at := testPostgresRankClock(t, ctx, store, peer)
+	at(now)
 	event, err := store.createTournament(ctx, winner.AccountID, TournamentSchedule{
 		Mode: "tournament-" + rand.Text(), Name: "锦标赛验收", StartsAt: now.Add(-time.Minute), EndsAt: now.Add(3 * time.Second),
 		RewardGold: 70, RewardItem: ItemStack{Key: "event-medal", Quantity: 2},
@@ -40,7 +42,7 @@ func TestMySQLTournamentWaitsForDurableResultsAndSettlesOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	result := RoomReward{ID: rand.Text(), Source: "contest", CountWin: true, Room: rand.Text(), Epoch: 9, Tick: 100, Mode: event.Mode, Characters: []string{late.ID, winner.ID},
-		Gold: 5, Item: ItemStack{Key: "battle-stamp", Quantity: 1}, OccurredAt: time.Now().UTC()}
+		Gold: 5, Item: ItemStack{Key: "battle-stamp", Quantity: 1}, OccurredAt: now.Add(time.Millisecond)}
 	result, err = result.normalized()
 	if err != nil {
 		t.Fatal(err)
@@ -55,7 +57,7 @@ func TestMySQLTournamentWaitsForDurableResultsAndSettlesOnce(t *testing.T) {
 		digest := sha256.Sum256(data)
 		if _, err := store.db.ExecContext(ctx, `INSERT INTO reward_outbox
 			(result_id, mode_key, count_win, occurred_at, payload, payload_hash, retry_at)
-			VALUES (?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(6) + INTERVAL 1 MINUTE)`,
+			VALUES ($1, $2, $3, $4, $5, $6, statement_timestamp() + INTERVAL '1 minute')`,
 			job.ID, job.Mode, job.CountWin, job.OccurredAt, data, digest[:]); err != nil {
 			t.Fatal(err)
 		}
@@ -65,29 +67,23 @@ func TestMySQLTournamentWaitsForDurableResultsAndSettlesOnce(t *testing.T) {
 	unranked.ID = rand.Text()
 	unranked.CountWin = false
 	delay(unranked)
-	defer store.db.ExecContext(ctx, "DELETE FROM reward_outbox WHERE result_id = ?", unranked.ID)
-	time.Sleep(10 * time.Millisecond)
+	defer store.db.ExecContext(ctx, "DELETE FROM reward_outbox WHERE result_id = $1", unranked.ID)
+	at(now.Add(2 * time.Millisecond))
 	if err := store.enterTournament(ctx, event.ID, late.AccountID, late.ID); err != nil {
 		t.Fatal(err)
 	}
-	timer := time.NewTimer(time.Until(event.EndsAt.Add(5100 * time.Millisecond)))
-	defer timer.Stop()
-	select {
-	case <-timer.C:
-	case <-ctx.Done():
-		t.Fatal(ctx.Err())
-	}
+	at(event.EndsAt.Add(5 * time.Second))
 	if err := store.settleTournament(ctx, event.ID); err != nil {
 		t.Fatal(err)
 	}
-	status, err := scanTournament(store.db.QueryRowContext(ctx, `SELECT `+tournamentColumns+` FROM tournaments WHERE id = ?`, event.ID))
+	status, err := scanTournament(store.db.QueryRowContext(ctx, `SELECT `+tournamentColumns+` FROM tournaments WHERE id = $1`, event.ID))
 	if err != nil || status.SettledAt != nil {
 		t.Fatalf("closed before the committed victory could be delivered: %v %v", status, err)
 	}
 	if err := store.enterTournament(ctx, event.ID, winner.AccountID, winner.ID); !errors.Is(err, ErrConflict) {
 		t.Fatalf("accepted an entry after the finish: %v", err)
 	}
-	if _, err := store.db.ExecContext(ctx, `UPDATE reward_outbox SET retry_at = UTC_TIMESTAMP(6) WHERE result_id = ?`, result.ID); err != nil {
+	if _, err := store.db.ExecContext(ctx, `UPDATE reward_outbox SET retry_at = statement_timestamp() WHERE result_id = $1`, result.ID); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.settlePendingRewards(ctx); err != nil {
@@ -101,8 +97,8 @@ func TestMySQLTournamentWaitsForDurableResultsAndSettlesOnce(t *testing.T) {
 		t.Fatalf("incorrect tournament scores: %v %v", board, err)
 	}
 	results := make(chan error, 2)
-	for range 2 {
-		go func() { results <- store.settleTournaments(ctx) }()
+	for _, host := range []*Store{store, peer} {
+		go func() { results <- host.settleTournaments(ctx) }()
 	}
 	for range 2 {
 		if err := <-results; err != nil {
@@ -114,10 +110,10 @@ func TestMySQLTournamentWaitsForDurableResultsAndSettlesOnce(t *testing.T) {
 		t.Fatalf("wrong championship payout: %v %v", assets, err)
 	}
 	var stillPending int
-	if err := store.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM reward_outbox WHERE result_id = ?", unranked.ID).Scan(&stillPending); err != nil || stillPending != 1 {
+	if err := store.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM reward_outbox WHERE result_id = $1", unranked.ID).Scan(&stillPending); err != nil || stillPending != 1 {
 		t.Fatalf("unranked pending payout disappeared during tournament close: %d (%v)", stillPending, err)
 	}
-	status, err = scanTournament(store.db.QueryRowContext(ctx, `SELECT `+tournamentColumns+` FROM tournaments WHERE id = ?`, event.ID))
+	status, err = scanTournament(store.db.QueryRowContext(ctx, `SELECT `+tournamentColumns+` FROM tournaments WHERE id = $1`, event.ID))
 	if err != nil || status.SettledAt == nil || status.Winner != winner.ID {
 		t.Fatalf("missing final winner: %v %v", status, err)
 	}

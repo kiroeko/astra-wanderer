@@ -24,9 +24,9 @@ func TestPostgresOperatorAccountSearchPermissionsAndAudit(t *testing.T) {
 	}
 	admin := Identity{Account: create("Audit", Admin), Scope: "operator"}
 	key := rand.Text()[:8]
-	player := create("Team%_"+key, Player)
-	create("TeamAb"+key, Player)
-	matches, err := store.adminAccounts(ctx, "%_"+key)
+	player := create("TeamÄö%_"+key, Player)
+	create("TeamÄöAb"+key, Player)
+	matches, err := store.adminAccounts(ctx, "äÖ%_"+key)
 	if err != nil || len(matches) != 1 || matches[0].ID != player.ID {
 		t.Fatalf("literal account substring: %v %v", matches, err)
 	}

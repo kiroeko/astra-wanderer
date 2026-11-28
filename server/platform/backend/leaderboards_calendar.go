@@ -7,8 +7,8 @@ import (
 	"github.com/adhocore/gronx"
 )
 
-// UTC minutes since 0001-01-01 cover MySQL's entire DATETIME range and fit
-// exactly in a JSON number. IDs zero and one keep their existing meanings.
+// UTC minutes since 0001-01-01 fit exactly in a JSON number throughout
+// the supported schedule range. IDs zero and one retain their own meanings.
 const calendarEpoch = -62135596800
 
 func normalizeScoreboardCron(expression string) (string, error) {

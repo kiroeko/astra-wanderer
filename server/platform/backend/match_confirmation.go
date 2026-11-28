@@ -103,10 +103,10 @@ func (m *Matchmaker) rejectExpiredConfirmation(ctx context.Context, batch string
 
 func (m *Matchmaker) agreeConfirmation(ctx context.Context, account string, ticket *matchTicket, next string) (bool, error) {
 	return InTx(ctx, m.store, func(tx *sql.Tx) (bool, error) {
-		updated, err := tx.ExecContext(ctx, `UPDATE match_ticket_members m JOIN match_tickets t ON t.id = m.ticket_id
-			SET m.confirmed_at = UTC_TIMESTAMP(6)
-			WHERE m.account_id = ? AND m.ticket_id = ? AND m.confirmed_at IS NULL AND t.batch_id = ?
-			AND t.match_state = 'confirming' AND t.confirm_until > UTC_TIMESTAMP(6)`, account, ticket.ID, ticket.Batch)
+		updated, err := tx.ExecContext(ctx, `UPDATE match_ticket_members m SET confirmed_at = clock_timestamp()
+			FROM match_tickets t WHERE t.id = m.ticket_id
+			AND m.account_id = $1 AND m.ticket_id = $2 AND m.confirmed_at IS NULL AND t.batch_id = $3
+			AND t.match_state = 'confirming' AND t.confirm_until > clock_timestamp()`, account, ticket.ID, ticket.Batch)
 		if err := expectMatchChanges(updated, err, 1); err != nil {
 			if errors.Is(err, ErrConflict) {
 				return false, errMatchConfirmationExpired
@@ -118,20 +118,20 @@ func (m *Matchmaker) agreeConfirmation(ctx context.Context, account string, tick
 		}
 		var pending bool
 		err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM match_tickets t
-			JOIN match_ticket_members m ON m.ticket_id = t.id WHERE t.batch_id = ?
+			JOIN match_ticket_members m ON m.ticket_id = t.id WHERE t.batch_id = $1
 			AND t.match_state = 'confirming' AND m.confirmed_at IS NULL)`, ticket.Batch).Scan(&pending)
 		if err != nil || pending {
 			return false, err
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE match_tickets SET match_state = ?, retry_at = UTC_TIMESTAMP(6)
-			WHERE batch_id = ? AND match_state = 'confirming'`, next, ticket.Batch)
+		_, err = tx.ExecContext(ctx, `UPDATE match_tickets SET match_state = $1, retry_at = statement_timestamp()
+			WHERE batch_id = $2 AND match_state = 'confirming'`, next, ticket.Batch)
 		return err == nil, err
 	})
 }
 
 func (m *Matchmaker) expireConfirmations(ctx context.Context) error {
 	rows, err := m.store.db.QueryContext(ctx, `SELECT DISTINCT confirm_until, batch_id FROM match_tickets
-		WHERE match_state = 'confirming' AND confirm_until <= UTC_TIMESTAMP(6)
+		WHERE match_state = 'confirming' AND confirm_until <= statement_timestamp()
 		ORDER BY confirm_until, batch_id LIMIT 16`)
 	if err != nil {
 		return err
@@ -166,23 +166,23 @@ func (m *Matchmaker) resolveConfirmation(ctx context.Context, batch, decliningTi
 		case decliningTicket == "":
 			// A party waits or fails as a unit. Only tickets whose every
 			// member accepted the prior proposal are eligible to requeue.
-			if _, err := tx.ExecContext(ctx, `UPDATE match_tickets t SET t.match_state = 'failed',
-				t.payload = JSON_SET(t.payload, '$.confirmation_failure', ?)
-				WHERE t.batch_id = ? AND t.match_state = 'confirming'
+			if _, err := tx.ExecContext(ctx, `UPDATE match_tickets t SET match_state = 'failed',
+				payload = t.payload || jsonb_build_object('confirmation_failure', $1::text)
+				WHERE t.batch_id = $2 AND t.match_state = 'confirming'
 				AND EXISTS (SELECT 1 FROM match_ticket_members m WHERE m.ticket_id = t.id AND m.confirmed_at IS NULL)`,
 				confirmationTimeout, batch); err != nil {
 				return struct{}{}, err
 			}
 		case remove:
 			deleted, err := tx.ExecContext(ctx, `DELETE FROM match_tickets
-				WHERE id = ? AND batch_id = ? AND match_state = 'confirming'`, decliningTicket, batch)
+				WHERE id = $1 AND batch_id = $2 AND match_state = 'confirming'`, decliningTicket, batch)
 			if err := expectMatchChanges(deleted, err, 1); err != nil {
 				return struct{}{}, err
 			}
 		default:
 			updated, err := tx.ExecContext(ctx, `UPDATE match_tickets SET match_state = 'failed',
-				payload = JSON_SET(payload, '$.confirmation_failure', ?, '$.confirmation_declined_by', ?)
-				WHERE id = ? AND batch_id = ? AND match_state = 'confirming'`,
+				payload = payload || jsonb_build_object('confirmation_failure', $1::text, 'confirmation_declined_by', $2::text)
+				WHERE id = $3 AND batch_id = $4 AND match_state = 'confirming'`,
 				confirmationDeclined, account, decliningTicket, batch)
 			if err := expectMatchChanges(updated, err, 1); err != nil {
 				return struct{}{}, err
@@ -192,22 +192,23 @@ func (m *Matchmaker) resolveConfirmation(ctx context.Context, batch, decliningTi
 			return struct{}{}, err
 		}
 		_, err := tx.ExecContext(ctx, `UPDATE match_tickets SET match_state = 'queued', batch_id = NULL,
-			confirm_until = NULL, retry_at = UTC_TIMESTAMP(6) WHERE batch_id = ? AND match_state = 'confirming'`, batch)
+			confirm_until = NULL, retry_at = statement_timestamp() WHERE batch_id = $1 AND match_state = 'confirming'`, batch)
 		return struct{}{}, err
 	})
 	return err
 }
 
 func resetConfirmationVotes(ctx context.Context, tx *sql.Tx, batch, state string) error {
-	_, err := tx.ExecContext(ctx, `UPDATE match_ticket_members m JOIN match_tickets t ON t.id = m.ticket_id
-		SET m.confirmed_at = NULL WHERE t.batch_id = ? AND t.match_state = ? AND m.confirmed_at IS NOT NULL`, batch, state)
+	_, err := tx.ExecContext(ctx, `UPDATE match_ticket_members m SET confirmed_at = NULL
+		FROM match_tickets t WHERE t.id = m.ticket_id AND t.batch_id = $1
+		AND t.match_state = $2 AND m.confirmed_at IS NOT NULL`, batch, state)
 	return err
 }
 
 func publishMatchConfirmation(ctx context.Context, tx *sql.Tx, batch string) error {
 	_, err := tx.ExecContext(ctx, `INSERT INTO live_topics (topic)
 		SELECT CONCAT('match:', m.account_id) FROM match_tickets t JOIN match_ticket_members m ON m.ticket_id = t.id
-		WHERE t.batch_id = ? AND t.match_state = 'confirming' ORDER BY m.account_id
-		ON DUPLICATE KEY UPDATE revision = revision + 1`, batch)
+		WHERE t.batch_id = $1 AND t.match_state = 'confirming' ORDER BY m.account_id
+		ON CONFLICT (topic) DO UPDATE SET revision = live_topics.revision + 1`, batch)
 	return err
 }

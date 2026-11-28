@@ -58,7 +58,8 @@ func (s *Store) adminAccounts(ctx context.Context, search string) ([]ManagedAcco
 		return nil, ErrInvalid
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT id, email, display_name, role, banned_until, COALESCE(operator_acl_key, ''), created_at FROM accounts
-		WHERE $1::text = '' OR id = $1 OR strpos(lower(display_name), lower($1)) > 0 OR strpos(email, $1) > 0 ORDER BY created_at DESC, id LIMIT 100`,
+		WHERE $1::text = '' OR id = $1 OR strpos(lower(display_name COLLATE "und-x-icu"), lower($1 COLLATE "und-x-icu")) > 0
+		OR strpos(email, $1) > 0 ORDER BY created_at DESC, id LIMIT 100`,
 		search)
 	if err != nil {
 		return nil, err
@@ -238,6 +239,9 @@ func (s *Store) adminChat(ctx context.Context) ([]ChatMessage, error) {
 }
 
 func (s *Store) removeChat(ctx context.Context, id uint64) error {
+	if id > math.MaxInt64 {
+		return nil
+	}
 	_, err := InTx(ctx, s, func(tx *sql.Tx) (struct{}, error) {
 		var channel chatChannel
 		err := tx.QueryRowContext(ctx, "SELECT scope, channel_key FROM chat_messages WHERE id = $1", id).Scan(&channel.scope, &channel.key)

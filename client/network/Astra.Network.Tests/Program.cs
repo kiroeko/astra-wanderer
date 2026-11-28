@@ -654,7 +654,7 @@ static async Task CheckBackendAsync(string origin, string? roomHost)
         await login.LeaveAsync(nextRoom.Id, restored.Id, stop);
         await login.CloseRoomAsync(nextRoom.Id, stop);
         await login.LogoutAsync(stop);
-        Console.WriteLine("MySQL character position survived logout and entry on another UDP host.");
+        Console.WriteLine("PostgreSQL character position survived logout and entry on another UDP host.");
     }
 
     static void Fight(GameClient client)

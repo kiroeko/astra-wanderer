@@ -4,13 +4,13 @@
 
 ## 运行
 
-对用于测试的宿主运行以下命令。需要 MySQL、可注册的账号入口、`vanguard` 模板和已启用的 `arena`、`farm` 模式。`astra_native.dll` 需要与编译好的测试 DLL 放在同一目录。
+对用于测试的宿主运行以下命令。需要 PostgreSQL、可注册的账号入口、`vanguard` 模板和已启用的 `arena`、`farm` 模式。`astra_native.dll` 需要与编译好的测试 DLL 放在同一目录。
 
 ```powershell
 dotnet client/network/Astra.Network.Tests/bin/Release/net8.0/Astra.Network.Tests.dll room-fixture http://127.0.0.1:8080
 ```
 
-用例注册独立账号和角色，建两个不在公开目录中列出的房间，最后通过房主 API 关房。农场种植会写 MySQL，适合使用一次性测试数据库。夹具依据准入结果选择直连或凭证模式。测试运行器负责准备原生库、HTTP 宿主和数据库。[SDK 准入与凭证](../../client/network/Astra.Network/BackendClient.Udp.cs)
+用例注册独立账号和角色，建两个不在公开目录中列出的房间，最后通过房主 API 关房。农场种植会写 PostgreSQL，适合使用一次性测试数据库。夹具依据准入结果选择直连或凭证模式。测试运行器负责准备原生库、HTTP 宿主和数据库。[SDK 准入与凭证](../../client/network/Astra.Network/BackendClient.Udp.cs)
 
 ## 等待条件
 

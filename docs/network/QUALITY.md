@@ -23,29 +23,29 @@ Colyseus 的重点对照为客户端 `Reconciler` 和 `SimReconciler`、`RoomClo
 
 | 场景 | 当前边界 | 怎样验证 |
 | --- | --- | --- |
-| 高并发匹配 | 同库宿主通过一个 MySQL 命名锁协调匹配，在一个模式内按先后顺序读取候选。增加房间宿主无法消除这把锁的竞争 | 从多宿主并发排队并取消，记录等待时长的 p95/p99、入队成功率和 MySQL 锁等待。验证拆分前后的公平性及整队原子性 |
-| 大厅实时订阅 | 有订阅者时，宿主每 750 ms 轮询所订阅主题的 MySQL 版本。跨节点通知可见时间包含轮询与数据库排队时间 | 分别增加订阅连接数和不同主题数，记录通知可见延迟及数据库每秒查询量 |
-| 宿主异常退出 | 断线重连可恢复同一存活房间的席位。持久农场支持根据 MySQL 在另一宿主重开。原生战斗房的内部 AI、Buff、出招阶段及席位还没有整房故障接管 | 在战斗前摇中强制结束宿主，检查另一节点能否接回同一 tick、原席位和输入确认 |
+| 高并发匹配 | 同库宿主通过一个 PostgreSQL 会话级 advisory lock协调匹配，在一个模式内按先后顺序读取候选。增加房间宿主无法消除这把锁的竞争 | 从多宿主并发排队并取消，记录等待时长的 p95/p99、入队成功率和 PostgreSQL 锁等待。验证拆分前后的公平性及整队原子性 |
+| 大厅实时订阅 | 有订阅者时，宿主每 750 ms 轮询所订阅主题的 PostgreSQL 版本。跨节点通知可见时间包含轮询与数据库排队时间 | 分别增加订阅连接数和不同主题数，记录通知可见延迟及数据库每秒查询量 |
+| 宿主异常退出 | 断线重连可恢复同一存活房间的席位。持久农场支持根据 PostgreSQL 在另一宿主重开。原生战斗房的内部 AI、Buff、出招阶段及席位还没有整房故障接管 | 在战斗前摇中强制结束宿主，检查另一节点能否接回同一 tick、原席位和输入确认 |
 | 扩展玩法 | 已声明的标量字段按字段传输，集合和嵌套值需由玩法拆分成有稳定 ID 的记录。命中回溯支持位置插值与匀速外推。投射物曲线、加速等模型仍需玩法定义 | 为具体技能准备已知轨迹的输入录制，对照客户端呈现位置、服务端取样位置和命中判定 |
 | 公网与平台 | 现有原生桥、打包与弱网验收面向 Windows x64。多房测试在单机回环运行，模拟丢包、延迟和抖动 | 在目标 OS、不同地域和机器上持续压测，记录端到端延迟、丢包、CPU、内存、带宽及步进超时 |
 
-运行 `./server/scripts/test-network.ps1` 验证弱网、长 RTT、应用层静默和重连，运行 `python ./server/scripts/test_mysql.py --cluster --certified` 验证持久状态和跨节点的签名 UDP 握手。房间时序、数据边界和回溯参数见 [v1 网络协议](PROTOCOL.md)。
+运行 `./server/scripts/test-network.ps1` 验证弱网、长 RTT、应用层静默和重连，运行 `python -u ./server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04 --cluster --certified` 验证持久状态和跨节点的签名 UDP 握手。房间时序、数据边界和回溯参数见 [v1 网络协议](PROTOCOL.md)。
 
 ## 八人探索与可见字段容量
 
-在仓库根目录运行以下命令。第一项使用本机 MySQL 工具启动临时数据库，并运行两个正式服务进程。C# SDK 先经 HTTP 组队匹配，再用八张独立票据通过真实 UDP 进入同一张默认林地地图。首次构建原生 DLL 可运行 `python ./server/scripts/setup.py`。第二项用 Go 房间的收发队列独立测量字段发布成本，第三项测量内存中的匹配耗时。[服务端构建环境](../server/README.md)
+在仓库根目录运行以下命令。第一项通过 Docker 启动临时 PostgreSQL 数据库，并运行两个正式服务进程。C# SDK 先经 HTTP 组队匹配，再用八张独立票据通过真实 UDP 进入同一张默认林地地图。首次构建原生 DLL 可运行 `python ./server/scripts/setup.py`。第二项用 Go 房间的收发队列独立测量字段发布成本，第三项测量内存中的匹配耗时。[服务端构建环境](../server/README.md)
 
 ```powershell
-python ./server/scripts/test_mysql.py --expedition-soak 90 github.com/kiroeko/astra-wanderer/server/platform/backend
+python -u ./server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04 --expedition-soak 90 -- github.com/kiroeko/astra-wanderer/server/platform/backend
 go -C server/platform test ./netcode -run '^TestThirteenthTenFieldDeviceUpdatesVisibleSeat$' -bench '^BenchmarkRoomFieldPublicationEightSeats$' -benchmem -benchtime 2s -count 3
 go -C server/platform test ./backend -run '^$' -bench '^BenchmarkChooseMatch1024$' -benchmem -count 3
 ```
 
 匹配按四人队 A、单人 B、四人队 C 的顺序入队，都要求八人满员。验收要求 A 与 C 进入同一房间，B 仍可查到自己的排队状态并正常取消。旧版 `763bda2` 在真实 HTTP、MySQL 环境下连续排队十秒仍凑不成局，单独撤销 B 就能开局。
 
-探索用例保持默认林地和守卫。为让八个人都能打中第一个守卫，测试角色使用 8,000 生命上限、1 点攻击力、1,000 单位攻击距离和每步 80 单位移速。等八个人各命中一次，客户端才放开连续攻击。击倒后每人领取自己的掉落并重试，最终各持有一个 `forest-mark` 及 100 经验。在线期间检查八份 MySQL 位置存档。一个席位断线 1.3 秒时逐人检查另外七席的移动与确认，随后验证重连者恢复了原角色与房间代次。另一人经传送门进入石室再返回。最后全员退出房间并从另一宿主登录，逐人核对最终位置、物品和经验。验收客户端通过 C# SDK 在本机回环运行。
+探索用例保持默认林地和守卫。为让八个人都能打中第一个守卫，测试角色使用 8,000 生命上限、1 点攻击力、1,000 单位攻击距离和每步 80 单位移速。等八个人各命中一次，客户端才放开连续攻击。击倒后每人领取自己的掉落并重试，最终各持有一个 `forest-mark` 及 100 经验。在线期间检查八份 PostgreSQL 位置存档。一个席位断线 1.3 秒时逐人检查另外七席的移动与确认，随后验证重连者恢复了原角色与房间代次。另一人经传送门进入石室再返回。最后全员退出房间并从另一宿主登录，逐人核对最终位置、物品和经验。验收客户端通过 C# SDK 在本机回环运行。
 
-2026-11-28 的一轮验收持续 90.61 秒。配置为 60 Hz 模拟、30 Hz 移动和 20 Hz 快照。八席共应用 14,466 个快照，每席 1,785–1,812 个，移动确认序号累计推进 21,518，收到本角色造成伤害的命中事件 100 个。SDK 在收到心跳回应时采样平滑 RTT，721 个样本的 p50 为 19.60 ms、p95 为 22.83 ms。林地房间记录 5,462 个模拟步，峰值 9.29 ms，超过单步预算和输入队列丢弃均为零。林地、石室共采集 7,377 个步进耗时样本，p99 所在直方图区间的上界为 0.05 ms。该直方图计量服务端步进耗时，RTT 包含客户端和服务端收发调度。
+2026-11-28 使用 MySQL 的一轮验收持续 90.61 秒。配置为 60 Hz 模拟、30 Hz 移动和 20 Hz 快照。八席共应用 14,466 个快照，每席 1,785–1,812 个，移动确认序号累计推进 21,518，收到本角色造成伤害的命中事件 100 个。SDK 在收到心跳回应时采样平滑 RTT，721 个样本的 p50 为 19.60 ms、p95 为 22.83 ms。林地房间记录 5,462 个模拟步，峰值 9.29 ms，超过单步预算和输入队列丢弃均为零。林地、石室共采集 7,377 个步进耗时样本，p99 所在直方图区间的上界为 0.05 ms。该直方图计量服务端步进耗时，RTT 包含客户端和服务端收发调度。
 
 第三项基准计时从已有的 1,024 张内存票中为八人房选出一组。在 i9-13900K 上，三次测量中，能立即凑满的队列每轮用时 29–33 µs，清一色三人队且要求八人满员的队列用时 36–47 µs。刻意构造两两之间存在大量互斥数值条件的队列用时 43.6–45.3 ms。HTTP、数据库读写和宿主间的锁等待另计。
 
@@ -69,7 +69,7 @@ go -C server/platform test ./netcode -run '^$' -bench '^BenchmarkEightSeats(Cros
 
 地图预算回归 `TestMapResidentBudgetExceedsOneSeatWorkingSet` 创建 700 个区域、70,000 个字段，配置地图常驻预算为 70,000 条、64 MiB。测试直接向 Go 房间入场，新玩家只收到本格的 100 个字段，同一房间的录制也能重演。它验证了地图容量可以独立高于一个客户端的完整视图容量。
 
-在 Windows x64 执行 `./server/scripts/test-network.ps1`。其中 `TestManagedRegionalDoorsUDP` 通过真实 GameNetworkingSockets 和两个 C# SDK 客户端，验证 64 个区域、5,120 扇门、20,480 个字段。在此测试中玩家仅订阅本格，每格 80 扇门、320 个字段。测试将实际发出的记录键与其来源 tick 的权威玩家坐标逐包比对。`TestExpeditionEightPlayersAndVisibilityOverUDP` 把 5,000 扇传送门放进正式 C++ 探索房使用的地图，在两个出生点接入八个客户端。35 ms 模拟延迟、15 ms 抖动和 5% 丢包下，每个席位的入场记录仅包含其附近的一扇门。运行 `python ./server/scripts/test_mysql.py --cluster` 还可验证正式客户端寻门、进入石室和返回。
+在 Windows x64 执行 `./server/scripts/test-network.ps1`。其中 `TestManagedRegionalDoorsUDP` 通过真实 GameNetworkingSockets 和两个 C# SDK 客户端，验证 64 个区域、5,120 扇门、20,480 个字段。在此测试中玩家仅订阅本格，每格 80 扇门、320 个字段。测试将实际发出的记录键与其来源 tick 的权威玩家坐标逐包比对。`TestExpeditionEightPlayersAndVisibilityOverUDP` 把 5,000 扇传送门放进正式 C++ 探索房使用的地图，在两个出生点接入八个客户端。35 ms 模拟延迟、15 ms 抖动和 5% 丢包下，每个席位的入场记录仅包含其附近的一扇门。运行 `python -u ./server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04 --cluster` 还可验证正式客户端寻门、进入石室和返回。
 
 分包验收将可靠发送队列压到六个消息槽。在首次基线中途故意暂停传输，SDK 超时并重连到原席位。随后在一名玩家跨区接收分包期间让另一人打开本地的门。SDK 先保留完整旧视图，切换到完整新视图后继续追上最新门状态。阻塞可靠分包期间，移动快照仍然送达。附近的玩家能收到开门音效，远处的玩家、后来进入者和重连者不会收到过去的音效。区外操作被拒。连续五轮的每轮均包含一次中断和五组完成的多包更新，最多六包，最大实测应用消息为 24,029 字节。
 

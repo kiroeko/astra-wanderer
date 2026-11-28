@@ -13,8 +13,8 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/netcode"
 )
 
-func TestMySQLScoreboardPagingTiesAndAuthorityDeletion(t *testing.T) {
-	store := testStore(t)
+func TestPostgresScoreboardPagingTiesAndAuthorityDeletion(t *testing.T) {
+	store := testPostgresStore(t)
 	ctx := t.Context()
 	email, password := rand.Text()+"@example.test", rand.Text()
 	account, err := store.CreateAccount(ctx, email, "Rank test", password, Player)
@@ -100,7 +100,7 @@ func TestMySQLScoreboardPagingTiesAndAuthorityDeletion(t *testing.T) {
 					}
 				}
 			}
-			checkMySQLScoreboardHTTP(t, store, email, password, board, wanted[0])
+			checkPostgresScoreboardHTTP(t, store, email, password, board, wanted[0])
 			removed, err := store.DeleteScore(ctx, board.ID, wanted[0], "remove.first")
 			if err != nil || !removed {
 				t.Fatalf("remove score: %v, %v", removed, err)
@@ -135,7 +135,7 @@ func TestMySQLScoreboardPagingTiesAndAuthorityDeletion(t *testing.T) {
 	}
 }
 
-func checkMySQLScoreboardHTTP(t *testing.T, store *Store, email, password string, board Scoreboard, first string) {
+func checkPostgresScoreboardHTTP(t *testing.T, store *Store, email, password string, board Scoreboard, first string) {
 	t.Helper()
 	ctx := t.Context()
 	session, err := store.Login(ctx, email, password)
@@ -196,8 +196,8 @@ func newScoreboardHTTPTestAPI(t *testing.T, store *Store, host string, resets *S
 	return api
 }
 
-func TestMySQLScoreboardRulesAndConcurrentRetry(t *testing.T) {
-	store, peer := testStore(t), testStore(t)
+func TestPostgresScoreboardRulesAndConcurrentRetry(t *testing.T) {
+	store, peer := testPostgresStore(t), testPostgresStore(t)
 	ctx := t.Context()
 	account, err := store.CreateAccount(ctx, rand.Text()+"@example.test", "Score test", rand.Text(), Player)
 	if err != nil {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/base64"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -46,7 +47,7 @@ func scanChat(row rowScanner) (ChatMessage, error) {
 
 func readChat(ctx context.Context, db rowQuery, id uint64) (ChatMessage, error) {
 	message, err := scanChat(db.QueryRowContext(ctx, `SELECT `+chatColumns+` FROM chat_messages m
-		JOIN accounts a ON a.id = m.sender_id WHERE m.id = ? AND m.removed_at IS NULL`, id))
+		JOIN accounts a ON a.id = m.sender_id WHERE m.id = $1 AND m.removed_at IS NULL`, id))
 	if IsMissing(err) {
 		return ChatMessage{}, ErrNotFound
 	}
@@ -81,7 +82,7 @@ func (s *Store) sendChat(ctx context.Context, user Identity, channel chatChannel
 		var previousID uint64
 		var originalScope, originalChannel, originalText string
 		err := tx.QueryRowContext(ctx, `SELECT id, scope, channel_key, body FROM chat_messages
-			WHERE sender_id = ? AND client_id = ?`, user.ID, requestID).Scan(&previousID, &originalScope, &originalChannel, &originalText)
+			WHERE sender_id = $1 AND client_id = $2`, user.ID, requestID).Scan(&previousID, &originalScope, &originalChannel, &originalText)
 		if err == nil {
 			if originalScope != channel.scope || originalChannel != channel.key || originalText != text {
 				return ChatMessage{}, ErrConflict
@@ -92,8 +93,8 @@ func (s *Store) sendChat(ctx context.Context, user Identity, channel chatChannel
 			return ChatMessage{}, err
 		}
 		var sent int
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM chat_messages WHERE sender_id = ?
-			AND created_at > UTC_TIMESTAMP(6) - INTERVAL 1 MINUTE`, user.ID).Scan(&sent); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM chat_messages WHERE sender_id = $1
+			AND created_at > statement_timestamp() - INTERVAL '1 minute'`, user.ID).Scan(&sent); err != nil {
 			return ChatMessage{}, err
 		}
 		if sent >= 40 {
@@ -104,12 +105,9 @@ func (s *Store) sendChat(ctx context.Context, user Identity, channel chatChannel
 		if err := markLive(ctx, tx, chatTopic(channel)); err != nil {
 			return ChatMessage{}, err
 		}
-		result, err := tx.ExecContext(ctx, `INSERT INTO chat_messages (sender_id, scope, channel_key, client_id, body) VALUES (?, ?, ?, ?, ?)`,
-			user.ID, channel.scope, channel.key, requestID, text)
-		if err != nil {
-			return ChatMessage{}, err
-		}
-		id, err := result.LastInsertId()
+		var id uint64
+		err = tx.QueryRowContext(ctx, `INSERT INTO chat_messages (sender_id, scope, channel_key, client_id, body)
+			VALUES ($1, $2, $3, $4, $5) RETURNING id`, user.ID, channel.scope, channel.key, requestID, text).Scan(&id)
 		if err != nil {
 			return ChatMessage{}, err
 		}
@@ -120,7 +118,7 @@ func (s *Store) sendChat(ctx context.Context, user Identity, channel chatChannel
 				return ChatMessage{}, err
 			}
 		}
-		return readChat(ctx, tx, uint64(id))
+		return readChat(ctx, tx, id)
 	})
 }
 
@@ -139,9 +137,12 @@ func (s *Store) changeOwnChat(ctx context.Context, account string, channel chatC
 		if err := checkChatAccess(ctx, tx, account, channel); err != nil {
 			return ChatMessage{}, err
 		}
+		if id > math.MaxInt64 {
+			return ChatMessage{}, ErrNotFound
+		}
 		var removed bool
 		err := tx.QueryRowContext(ctx, `SELECT removed_at IS NOT NULL FROM chat_messages
-			WHERE id = ? AND sender_id = ? AND scope = ? AND channel_key = ? FOR UPDATE`,
+			WHERE id = $1 AND sender_id = $2 AND scope = $3 AND channel_key = $4 FOR UPDATE`,
 			id, account, channel.scope, channel.key).Scan(&removed)
 		if IsMissing(err) || err == nil && removed && edit != nil {
 			return ChatMessage{}, ErrNotFound
@@ -152,8 +153,8 @@ func (s *Store) changeOwnChat(ctx context.Context, account string, channel chatC
 		if edit == nil {
 			return ChatMessage{}, removeChatMessage(ctx, tx, channel, id)
 		}
-		result, err := tx.ExecContext(ctx, `UPDATE chat_messages SET edited_body = ?, edited_at = UTC_TIMESTAMP(6)
-			WHERE id = ? AND CAST(COALESCE(edited_body, body) AS BINARY) <> CAST(? AS BINARY)`, text, id, text)
+		result, err := tx.ExecContext(ctx, `UPDATE chat_messages SET edited_body = $1, edited_at = statement_timestamp()
+			WHERE id = $2 AND COALESCE(edited_body, body) COLLATE "C" <> $1`, text, id)
 		if err := markLiveChange(ctx, tx, chatTopic(channel), result, err); err != nil {
 			return ChatMessage{}, err
 		}
@@ -162,7 +163,7 @@ func (s *Store) changeOwnChat(ctx context.Context, account string, channel chatC
 }
 
 func removeChatMessage(ctx context.Context, tx *sql.Tx, channel chatChannel, id uint64) error {
-	result, err := tx.ExecContext(ctx, `UPDATE chat_messages SET removed_at = UTC_TIMESTAMP(6) WHERE id = ? AND removed_at IS NULL`, id)
+	result, err := tx.ExecContext(ctx, `UPDATE chat_messages SET removed_at = statement_timestamp() WHERE id = $1 AND removed_at IS NULL`, id)
 	return markLiveChange(ctx, tx, chatTopic(channel), result, err)
 }
 
@@ -207,9 +208,14 @@ func (s *Store) chatHistory(ctx context.Context, account string, channel chatCha
 	if err != nil {
 		return ChatPage{}, err
 	}
+	// Message IDs are generated BIGINTs; v1 cursors may contain any uint64.
+	sqlAnchor := min(anchor, uint64(math.MaxInt64))
+	if anchor > math.MaxInt64 && before != "" {
+		comparison = "<="
+	}
 	rows, err := s.db.QueryContext(ctx, `SELECT `+chatColumns+` FROM chat_messages m JOIN accounts a ON a.id = m.sender_id
-		WHERE m.scope = ? AND m.channel_key = ? AND m.id `+comparison+` ? AND m.removed_at IS NULL AND `+notBlockedSQL+
-		` ORDER BY m.id `+direction+` LIMIT ?`, channel.scope, channel.key, anchor, account, account, limit+1)
+		WHERE m.scope = $2 AND m.channel_key = $3 AND m.id `+comparison+` $4 AND m.removed_at IS NULL AND `+notBlockedSQL+
+		` ORDER BY m.id `+direction+` LIMIT $5`, account, channel.scope, channel.key, sqlAnchor, limit+1)
 	if err != nil {
 		return ChatPage{}, err
 	}

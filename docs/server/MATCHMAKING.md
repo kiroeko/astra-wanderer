@@ -28,7 +28,7 @@ mode.Matchmaking.Compare = func(ctx context.Context, candidate backend.MatchTick
 | `MatchRoomPlan{RoomName: "训练营"}` | 按给定名称创建同模式的隐藏房间，使用已匹配的房间标签。 |
 | `MatchRoomPlan{RoomID: id}` | 使用同模式、标签符合要求且可预留席位的已有房间。 |
 
-平台先把计划写入 MySQL，再执行建房、预留并签发票据。一个节点中断后，其他节点使用同一计划继续分配。选房和预留沿用房间权限、容量和宿主租约检查。显式提交 `room_id` 的玩家走指定房间流程。没有注册策略的玩法继续使用默认匹配流程。
+平台先把计划写入 PostgreSQL，再执行建房、预留并签发票据。一个节点中断后，其他节点使用同一计划继续分配。选房和预留沿用房间权限、容量和宿主租约检查。显式提交 `room_id` 的玩家走指定房间流程。没有注册策略的玩法继续使用默认匹配流程。
 
 ## 执行和重试约定
 

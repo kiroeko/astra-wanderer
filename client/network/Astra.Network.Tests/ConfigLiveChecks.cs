@@ -1,9 +1,16 @@
+using System.Diagnostics;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Text.Json;
 using Astra.Network;
 
 internal static class ConfigLiveChecks
 {
+    private static readonly JsonSerializerOptions ReceiptJson = new(JsonSerializerDefaults.Web)
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower
+    };
+
     internal static async Task RunAsync(string entry, string worker)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
@@ -24,18 +31,22 @@ internal static class ConfigLiveChecks
             if (!initial.Snapshot || initial.Release is not null)
                 throw new InvalidOperationException("An unpublished config must open with the missing snapshot.");
 
+            var activationClock = Stopwatch.StartNew();
             var first = await PublishAsync(writer, key, 4, null, stop);
             await PublishAsync(writer, $"unwatched-{Guid.NewGuid():N}", 999, null, stop);
             var changed = await ReadAsync(stream, key);
             if (changed.Snapshot || changed.Release?.Id != first.Id || changed.Release.Value.GetProperty("value").GetInt32() != 4)
                 throw new InvalidOperationException("Publication on the other host did not reach this configured key.");
 
-            var effective = DateTimeOffset.UtcNow.AddSeconds(2);
+            // The first receipt's clock is PostgreSQL's. Its container may
+            // have a wall-clock offset from the Windows SDK process.
+            var effective = first.EffectiveAt.AddSeconds(3);
             var delayed = await PublishAsync(writer, key, 9, effective, stop);
             if ((await player.ConfigAsync(key, stop)).Id != first.Id)
                 throw new InvalidOperationException("A scheduled release became readable early.");
             changed = await ReadAsync(stream, key);
-            if (changed.Release?.Id != delayed.Id || DateTimeOffset.UtcNow < effective.AddMilliseconds(-30))
+            if (changed.Release?.Id != delayed.Id || changed.Release.EffectiveAt != effective ||
+                activationClock.Elapsed < TimeSpan.FromSeconds(2.8))
                 throw new InvalidOperationException("The scheduled release did not activate at its configured time.");
 
             var page = await player.ConfigsAsync("sdk-live", 8, stop);
@@ -73,7 +84,7 @@ internal static class ConfigLiveChecks
         request.Content = JsonContent.Create(new { key, effective_at = effectiveAt, rollout_percent = 100, value = new { value } });
         using var response = await client.SendAsync(request, stop);
         response.EnsureSuccessStatusCode();
-        return await response.Content.ReadFromJsonAsync<BackendConfig>(stop)
+        return await response.Content.ReadFromJsonAsync<BackendConfig>(ReceiptJson, stop)
             ?? throw new InvalidOperationException("Missing configuration receipt.");
     }
 }

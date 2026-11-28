@@ -10,8 +10,8 @@ import (
 	"time"
 )
 
-func TestMySQLStorageRetryChecksReadOnlyDependencies(t *testing.T) {
-	store, peer := testStore(t), testStore(t)
+func TestPostgresStorageRetryChecksReadOnlyDependencies(t *testing.T) {
+	store, peer := testPostgresStore(t), testPostgresStore(t)
 	for _, initiallyPresent := range []bool{true, false} {
 		t.Run(fmt.Sprintf("present=%t", initiallyPresent), func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
@@ -94,8 +94,8 @@ func TestMySQLStorageRetryChecksReadOnlyDependencies(t *testing.T) {
 	}
 }
 
-func TestMySQLStorageRetryStopsOnBusinessErrorAndExhaustion(t *testing.T) {
-	store, peer := testStore(t), testStore(t)
+func TestPostgresStorageRetryStopsOnBusinessErrorAndExhaustion(t *testing.T) {
+	store, peer := testPostgresStore(t), testPostgresStore(t)
 	ctx := t.Context()
 	base := StorageCollection{Key: "retry-" + rand.Text()}
 	owner, err := store.CreateAccount(ctx, rand.Text()+"@example.test", "Retry Test", rand.Text(), Player)

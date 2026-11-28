@@ -12,11 +12,11 @@ import (
 	"time"
 )
 
-func TestMySQLTournamentSeriesReopensAndSettlesIsolatedInstances(t *testing.T) {
-	first, second := testStore(t), testStore(t)
+func TestPostgresTournamentSeriesReopensAndSettlesIsolatedInstances(t *testing.T) {
+	first, second := testPostgresStore(t), testPostgresStore(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
-	at := tournamentSeriesTestClock(t, ctx, first, second)
+	at := testPostgresRankClock(t, ctx, first, second)
 	base := time.Date(2025, time.March, 1, 0, 0, 0, 0, time.UTC)
 	at(base)
 	winner, email, password := tournamentSeriesTestCharacter(t, ctx, first, "First winner")
@@ -51,7 +51,7 @@ func TestMySQLTournamentSeriesReopensAndSettlesIsolatedInstances(t *testing.T) {
 		t.Fatalf("schedule retry changed an immutable definition: %v", err)
 	}
 	var audits int
-	if err := second.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM audit_log WHERE action = 'create_tournament_series' AND target = ?`,
+	if err := second.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM audit_log WHERE action = 'create_tournament_series' AND target = $1`,
 		series.ID).Scan(&audits); err != nil || audits != 1 {
 		t.Fatalf("schedule registered %d times: %v", audits, err)
 	}
@@ -79,9 +79,7 @@ func TestMySQLTournamentSeriesReopensAndSettlesIsolatedInstances(t *testing.T) {
 	}
 	delayed := win(base.Add(10*time.Second), winner.ID)
 	at(delayed.OccurredAt)
-	if err := first.stageRoomReward(ctx, delayed); err != nil {
-		t.Fatal(err)
-	}
+	stagePostgresRankTestReward(t, ctx, first, delayed)
 	at(base.Add(25 * time.Second))
 	if err := second.settleTournaments(ctx); err != nil {
 		t.Fatal(err)
@@ -153,17 +151,17 @@ func TestMySQLTournamentSeriesReopensAndSettlesIsolatedInstances(t *testing.T) {
 		t.Fatalf("latest instance waited for the history backlog: %v", err)
 	}
 	var remaining time.Time
-	if err := second.db.QueryRowContext(ctx, `SELECT next_starts_at FROM tournament_series WHERE id = ?`, series.ID).Scan(&remaining); err != nil ||
+	if err := second.db.QueryRowContext(ctx, `SELECT next_starts_at FROM tournament_series WHERE id = $1`, series.ID).Scan(&remaining); err != nil ||
 		!remaining.Before(current.StartsAt) {
 		t.Fatalf("backfill exceeded its per-pass budget: %v %v", remaining, err)
 	}
 }
 
-func TestMySQLTournamentSeriesCalendarCutoffAndHistory(t *testing.T) {
-	first, second := testStore(t), testStore(t)
+func TestPostgresTournamentSeriesCalendarCutoffAndHistory(t *testing.T) {
+	first, second := testPostgresStore(t), testPostgresStore(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 	defer cancel()
-	at := tournamentSeriesTestClock(t, ctx, first, second)
+	at := testPostgresRankClock(t, ctx, first, second)
 	starts := time.Date(2024, time.January, 31, 23, 0, 0, 0, time.UTC)
 	february := time.Date(2024, time.February, 1, 0, 0, 0, 0, time.UTC)
 	april := time.Date(2024, time.April, 1, 0, 0, 0, 0, time.UTC)
@@ -199,24 +197,8 @@ func TestMySQLTournamentSeriesCalendarCutoffAndHistory(t *testing.T) {
 		}
 	}
 	var next *time.Time
-	if err := second.db.QueryRowContext(ctx, `SELECT next_starts_at FROM tournament_series WHERE id = ?`, series.ID).Scan(&next); err != nil || next != nil {
+	if err := second.db.QueryRowContext(ctx, `SELECT next_starts_at FROM tournament_series WHERE id = $1`, series.ID).Scan(&next); err != nil || next != nil {
 		t.Fatalf("expired series still scheduled at %v: %v", next, err)
-	}
-}
-
-func tournamentSeriesTestClock(t *testing.T, ctx context.Context, hosts ...*Store) func(time.Time) {
-	t.Helper()
-	for _, host := range hosts {
-		host.db.SetMaxOpenConns(1)
-		host.db.SetMaxIdleConns(1)
-	}
-	return func(instant time.Time) {
-		t.Helper()
-		for _, host := range hosts {
-			if _, err := host.db.ExecContext(ctx, "SET timestamp = ?", instant.Unix()); err != nil {
-				t.Fatal(err)
-			}
-		}
 	}
 }
 
@@ -237,7 +219,7 @@ func tournamentSeriesTestCharacter(t *testing.T, ctx context.Context, store *Sto
 func tournamentSeriesTestInstance(t *testing.T, ctx context.Context, store *Store, series TournamentSeries, when time.Time) Tournament {
 	t.Helper()
 	instance, err := scanTournament(store.db.QueryRowContext(ctx, `SELECT `+tournamentColumns+`
-		FROM tournaments WHERE series_id = ? AND starts_at = ?`, series.ID, when))
+		FROM tournaments WHERE series_id = $1 AND starts_at = $2`, series.ID, when))
 	if err != nil || instance.SeriesID != series.ID {
 		t.Fatalf("instance %s at %s: %+v, %v", series.Key, when, instance, err)
 	}
@@ -248,10 +230,10 @@ func clearTournamentSeriesTestData(t *testing.T, store *Store, id string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	if _, err := store.db.ExecContext(ctx, `DELETE FROM tournaments WHERE series_id = ?`, id); err != nil {
+	if _, err := store.db.ExecContext(ctx, `DELETE FROM tournaments WHERE series_id = $1`, id); err != nil {
 		t.Error(err)
 	}
-	if _, err := store.db.ExecContext(ctx, `DELETE FROM tournament_series WHERE id = ?`, id); err != nil {
+	if _, err := store.db.ExecContext(ctx, `DELETE FROM tournament_series WHERE id = $1`, id); err != nil {
 		t.Error(err)
 	}
 }

@@ -13,8 +13,8 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/netcode"
 )
 
-func TestMySQLMatchStringFiltersAcrossHosts(t *testing.T) {
-	store := testStore(t)
+func TestPostgresMatchStringFiltersAcrossHosts(t *testing.T) {
+	store := testPostgresStore(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	config := netcode.DefaultRoomConfig()
@@ -80,7 +80,7 @@ func TestMySQLMatchStringFiltersAcrossHosts(t *testing.T) {
 	workerMatcher := &worker.Config.Handler.(*API).matcher
 	if ticket, _, err := workerMatcher.ticketFor(ctx, owner.ID); err != nil || ticket == nil ||
 		!slices.Equal(ticket.Data.Request.StringFilters["role"], []string{"fighter", "scout"}) {
-		t.Fatalf("other host did not read the canonical filters from MySQL: %+v %v", ticket, err)
+		t.Fatalf("other host did not read the canonical filters from PostgreSQL: %+v %v", ticket, err)
 	}
 
 	for _, candidate := range []struct {

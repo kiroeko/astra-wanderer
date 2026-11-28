@@ -24,8 +24,8 @@ func (s *Store) Heartbeat(ctx context.Context, user Identity) error {
 
 func heartbeat(ctx context.Context, db liveWriter, user Identity) error {
 	_, err := db.ExecContext(ctx, `INSERT INTO account_presence (session_id, account_id, expires_at)
-		VALUES (?, ?, UTC_TIMESTAMP(6) + INTERVAL 45 SECOND)
-		ON DUPLICATE KEY UPDATE expires_at = UTC_TIMESTAMP(6) + INTERVAL 45 SECOND`, user.SessionID, user.ID)
+		VALUES ($1, $2, statement_timestamp() + INTERVAL '45 second')
+		ON CONFLICT (session_id) DO UPDATE SET expires_at = EXCLUDED.expires_at`, user.SessionID, user.ID)
 	return err
 }
 
@@ -35,8 +35,8 @@ func checkPresenceSession(ctx context.Context, db rowQuery, user Identity) error
 	}
 	var found string
 	err := db.QueryRowContext(ctx, `SELECT s.id FROM auth_sessions s JOIN accounts a ON a.id = s.account_id
-		WHERE s.id = ? AND s.account_id = ? AND s.scope = 'game' AND s.revoked_at IS NULL
-		AND s.access_expires > UTC_TIMESTAMP(6) AND (a.banned_until IS NULL OR a.banned_until <= UTC_TIMESTAMP(6))`,
+		WHERE s.id = $1 AND s.account_id = $2 AND s.scope = 'game' AND s.revoked_at IS NULL
+		AND s.access_expires > statement_timestamp() AND (a.banned_until IS NULL OR a.banned_until <= statement_timestamp())`,
 		user.SessionID, user.ID).Scan(&found)
 	if IsMissing(err) {
 		return ErrUnauthorized
@@ -63,14 +63,14 @@ func (s *Store) FollowPresence(ctx context.Context, user Identity, target string
 		}
 		var count int
 		var already bool
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(MAX(target_id = ?), 0)
-			FROM presence_follows WHERE session_id = ?`, target, user.SessionID).Scan(&count, &already); err != nil || already {
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(bool_or(target_id = $1), FALSE)
+			FROM presence_follows WHERE session_id = $2`, target, user.SessionID).Scan(&count, &already); err != nil || already {
 			return err
 		}
 		if count >= maxPresenceFollows {
 			return ErrConflict
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO presence_follows (session_id, watcher_id, target_id) VALUES (?, ?, ?)`,
+		_, err = tx.ExecContext(ctx, `INSERT INTO presence_follows (session_id, watcher_id, target_id) VALUES ($1, $2, $3)`,
 			user.SessionID, user.ID, target)
 		return err
 	})
@@ -83,14 +83,14 @@ func (s *Store) UnfollowPresence(ctx context.Context, user Identity, target stri
 	if err := checkPresenceSession(ctx, s.db, user); err != nil {
 		return err
 	}
-	_, err := s.db.ExecContext(ctx, `DELETE FROM presence_follows WHERE session_id = ? AND watcher_id = ? AND target_id = ?`,
+	_, err := s.db.ExecContext(ctx, `DELETE FROM presence_follows WHERE session_id = $1 AND watcher_id = $2 AND target_id = $3`,
 		user.SessionID, user.ID, target)
 	return err
 }
 
 func removePresenceFollows(ctx context.Context, tx *sql.Tx, pair relationship) error {
-	_, err := tx.ExecContext(ctx, `DELETE FROM presence_follows WHERE (watcher_id = ? AND target_id = ?)
-		OR (watcher_id = ? AND target_id = ?)`, pair.first, pair.second, pair.second, pair.first)
+	_, err := tx.ExecContext(ctx, `DELETE FROM presence_follows WHERE (watcher_id = $1 AND target_id = $2)
+		OR (watcher_id = $3 AND target_id = $4)`, pair.first, pair.second, pair.second, pair.first)
 	return err
 }
 
@@ -108,8 +108,8 @@ func (s *Store) SetPresenceStatus(ctx context.Context, user Identity, text strin
 		if err := heartbeat(ctx, tx, user); err != nil {
 			return struct{}{}, err
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO presence_statuses (session_id, status_text) VALUES (?, ?)
-			ON DUPLICATE KEY UPDATE status_text = ?, updated_at = UTC_TIMESTAMP(6)`, user.SessionID, text, text)
+		_, err := tx.ExecContext(ctx, `INSERT INTO presence_statuses (session_id, status_text) VALUES ($1, $2)
+			ON CONFLICT (session_id) DO UPDATE SET status_text = EXCLUDED.status_text, updated_at = statement_timestamp()`, user.SessionID, text)
 		return struct{}{}, err
 	})
 	return err
@@ -119,7 +119,7 @@ func (s *Store) LeavePresence(ctx context.Context, user Identity) error {
 	if err := checkPresenceSession(ctx, s.db, user); err != nil {
 		return err
 	}
-	_, err := s.db.ExecContext(ctx, `DELETE FROM account_presence WHERE session_id = ? AND account_id = ?`, user.SessionID, user.ID)
+	_, err := s.db.ExecContext(ctx, `DELETE FROM account_presence WHERE session_id = $1 AND account_id = $2`, user.SessionID, user.ID)
 	return err
 }
 
@@ -150,26 +150,22 @@ func (s *Store) readPresence(ctx context.Context, sessions []string, snapshots m
 		SELECT st.status_text FROM account_presence p
 		JOIN auth_sessions current_session ON current_session.id = p.session_id
 		JOIN presence_statuses st ON st.session_id = p.session_id
-		WHERE p.account_id = a.id AND p.expires_at > UTC_TIMESTAMP(6)
+		WHERE p.account_id = a.id AND p.expires_at > statement_timestamp()
 		AND current_session.scope = 'game' AND current_session.revoked_at IS NULL
-		AND current_session.access_expires > UTC_TIMESTAMP(6)
+		AND current_session.access_expires > statement_timestamp()
 		ORDER BY st.updated_at DESC, st.session_id LIMIT 1), '')
 		FROM presence_follows f
 		JOIN auth_sessions watcher ON watcher.id = f.session_id AND watcher.account_id = f.watcher_id
 		JOIN accounts a ON a.id = f.target_id
 		JOIN friendships r ON r.first_id = LEAST(f.watcher_id, f.target_id)
 			AND r.second_id = GREATEST(f.watcher_id, f.target_id)
-		WHERE f.session_id IN (` + strings.Repeat("?,", len(sessions)-1) + `?)
-		AND watcher.scope = 'game' AND watcher.revoked_at IS NULL AND watcher.access_expires > UTC_TIMESTAMP(6)
-		AND (a.banned_until IS NULL OR a.banned_until <= UTC_TIMESTAMP(6))
+		WHERE f.session_id = ANY($1::varchar[])
+		AND watcher.scope = 'game' AND watcher.revoked_at IS NULL AND watcher.access_expires > statement_timestamp()
+		AND (a.banned_until IS NULL OR a.banned_until <= statement_timestamp())
 		AND NOT EXISTS (SELECT 1 FROM account_blocks b WHERE (b.blocker_id = f.watcher_id AND b.target_id = f.target_id)
 			OR (b.blocker_id = f.target_id AND b.target_id = f.watcher_id))
 		ORDER BY f.session_id, a.id`
-	args := make([]any, len(sessions))
-	for i, session := range sessions {
-		args[i] = session
-	}
-	rows, err := s.db.QueryContext(ctx, query, args...)
+	rows, err := s.db.QueryContext(ctx, query, sessions)
 	if err != nil {
 		return err
 	}

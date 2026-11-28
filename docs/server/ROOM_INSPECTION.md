@@ -1,6 +1,6 @@
 # 运营房间检查
 
-运营台通过 `GET /v1/admin/rooms/{room}/inspect` 读取指定房间。使用房间 ID，允许多个房间同名。请求在共享 MySQL 的在线目录解析宿主，远程请求携带原运营凭证，目标宿主重新校验权限。`rooms.read` 允许读取概况。
+运营台通过 `GET /v1/admin/rooms/{room}/inspect` 读取指定房间。使用房间 ID，允许多个房间同名。请求在共享 PostgreSQL 的在线目录解析宿主，远程请求携带原运营凭证，目标宿主重新校验权限。`rooms.read` 允许读取概况。
 
 概况包含 `room`（ID、显示名、玩法、宿主与席位计数）、权威帧的 `tick`、`epoch`、实体计数 `actor_count`、常驻记录数 `record_count` 和空间记录数 `regional_record_count`。`epoch` 用十进制字符串保留完整的 64 位精度。席位数为宿主当前的连接、重连保留和预留数。实体、记录和空间记录的计数来自同一个已提交 tick。各客户端的同步数据量取决于视野和权限，概况使用计数衡量房间规模。概况中的 `state_available` 表示该玩法登记了可展开的视图。读取概况不会调用玩法的投影函数。
 
@@ -24,4 +24,4 @@
 
 参考 Colyseus `8ddb8531` 的按需查询和截断路径。Astra 的展开读取玩法选定的视图，使用房间 epoch 防止旧请求读到另一个实例。[上游房间检查](https://github.com/colyseus/colyseus/blob/8ddb8531da217eb100054fd8d869cf109cbc72ce/packages/monitor/src-backend/ext/Room.ts)
 
-运行 `go -C server/platform test ./netcode -run TestRoomInspection` 和 `go -C server test ./game/farm -run TestFarmInspection` 检查投影隔离、预算和农场字段。真实 MySQL 的 `TestMySQLRoomInspectionAcrossHosts` 验证两个宿主上的同名房间、权限变更、转发、错误 epoch、关房和租约过期。[MySQL 验收命令](BACKEND.md#mysql-测试)
+运行 `go -C server/platform test ./netcode -run TestRoomInspection` 和 `go -C server test ./game/farm -run TestFarmInspection` 检查投影隔离、预算和农场字段。真实 PostgreSQL 的 `TestPostgresRoomInspectionAcrossHosts` 验证两个宿主上的同名房间、权限变更、转发、错误 epoch、关房和租约过期。[PostgreSQL 验收命令](BACKEND.md#postgresql-测试)
