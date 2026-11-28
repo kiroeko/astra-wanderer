@@ -97,6 +97,9 @@ type seat struct {
 	records        *recordSelection
 	regionView     regionViewCache
 	recordTransfer *recordTransfer
+	recordRevision Tick // Last record tick enqueued to this connection (including Welcome).
+	recordsThrough Tick // Latest authority tick covered by the enqueued record view.
+	recordEvents   recordEventQueue
 }
 
 type Room struct {
@@ -417,9 +420,7 @@ func (r *Room) disconnectSeat(s *seat, tick Tick, departure RoomPluginDeparture)
 	s.peer = nil
 	r.membersChanged = true
 	s.welcomed = false
-	s.records = nil
-	s.recordTransfer = nil
-	s.regionView = regionViewCache{}
+	s.resetRecords()
 	s.expires = tick + Tick(r.config.ResumeTicks)
 	s.move = Direction{}
 	event.State = MemberReconnecting
@@ -495,9 +496,7 @@ func (r *Room) join(in roomInput, join *wire.Join, input *TickInput) error {
 		input.Seats = append(input.Seats, SeatChange{Actor: s.id, Join: true, Initial: in.admission.ActorData})
 	}
 	s.peer = p
-	s.records = nil
-	s.recordTransfer = nil
-	s.regionView = regionViewCache{}
+	s.resetRecords()
 	s.stepInputs.resume()
 	r.membersChanged = true
 	s.move = Direction{}
@@ -790,11 +789,12 @@ func (r *Room) publish(ids []ActorID, frame Frame) {
 		}
 		sendSnapshot := !s.welcomed || r.tick%Tick(r.config.SnapshotIntervalTicks) == 0
 		sendEvents := s.welcomed && len(frame.Events) != 0
+		pendingEvents := len(s.recordEvents.batches) != 0
 		var actors []*wire.Actor
-		var events []byte
-		if sendSnapshot || sendEvents {
+		var events eventProjection
+		if sendSnapshot || sendEvents || pendingEvents {
 			var receiver ActorState
-			if filterActors || areaEvents {
+			if filterActors || areaEvents || pendingEvents {
 				receiver, _ = findActor(frame.Actors, id)
 			}
 			view := &full
@@ -804,12 +804,18 @@ func (r *Room) publish(ids []ActorID, frame Frame) {
 			if sendSnapshot {
 				actors = view.wireActors()
 			}
-			if sendEvents {
-				if !filterActors && areaEvents {
-					// A record-only grid has global actors and local events.
-					events = r.encodeEvents(frame.Events, nil, receiver, false)
-				} else {
-					events = view.wireEvents(r, frame.Events, receiver, filterActors)
+			if sendEvents || pendingEvents {
+				audience := r.eventAudience(view.states, receiver, filterActors)
+				if pendingEvents {
+					s.recordEvents.retain(audience)
+				}
+				if sendEvents {
+					if !filterActors && areaEvents {
+						// A record-only grid has global actors and local events.
+						events = r.projectEvents(frame.Events, audience)
+					} else {
+						events = view.projectEvents(r, frame.Events, audience)
+					}
 				}
 			}
 		}
@@ -839,6 +845,7 @@ func (r *Room) publish(ids []ActorID, frame Frame) {
 			s.peer.joined.Store(true)
 			if inline {
 				s.records = recordsView
+				s.recordRevision, s.recordsThrough = r.tick, r.tick
 			} else {
 				r.publishRecords(s, recordsView)
 			}
@@ -851,47 +858,18 @@ func (r *Room) publish(ids []ActorID, frame Frame) {
 			}}})
 			s.peer.snapshot.Store(&datagram{data: data})
 		}
-		if events != nil {
-			s.peer.sendReliable(events)
+		if events.immediate != nil {
+			s.peer.sendReliable(events.immediate)
 		}
-		r.publishRecords(s, recordsView)
-	}
-}
-
-func (r *Room) encodeEvents(events []WorldEvent, actors []ActorState, receiver ActorState, filterActors bool) []byte {
-	if len(events) == 0 {
-		return nil
-	}
-	items := make([]*wire.WorldEvent, 0, len(events))
-	var center regionCell
-	if idx := r.latest.regions; idx != nil && receiver.ID != 0 {
-		center = idx.grid.cell(receiver.Space, receiver.X, receiver.Z)
-	}
-	for _, event := range events {
-		if p := event.Area; p != nil {
-			grid := r.latest.regions.grid
-			if receiver.ID == 0 || !grid.contains(center, grid.cell(p.Space, p.X, p.Z)) {
+		budget := r.publishRecords(s, recordsView)
+		if len(events.afterRecords.items) != 0 {
+			if !s.recordEvents.push(events.afterRecords) {
+				s.peer.fail(wire.FailureCode_FAILURE_CODE_OVERLOADED)
 				continue
 			}
+			r.publishRecordEvents(s, budget)
 		}
-		if filterActors {
-			_, sourceVisible := findActor(actors, event.Source)
-			_, targetVisible := findActor(actors, event.Target)
-			if event.Source != 0 && !sourceVisible || event.Target != 0 && !targetVisible {
-				continue
-			}
-		}
-		items = append(items, &wire.WorldEvent{
-			Kind: event.Kind, Source: uint32(event.Source), Target: uint32(event.Target),
-			Value: event.Value, Payload: event.Payload,
-		})
 	}
-	if len(items) == 0 {
-		return nil
-	}
-	return packetBytes(&wire.Packet{Body: &wire.Packet_Events{Events: &wire.Events{
-		Epoch: r.epoch, Tick: uint64(r.tick), Items: items,
-	}}})
 }
 
 func encodeActors(states []ActorState) []*wire.Actor {

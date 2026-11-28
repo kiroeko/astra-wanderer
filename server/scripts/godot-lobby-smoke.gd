@@ -88,12 +88,13 @@ func check_farm(lobby, hud):
         return false
     lobby.get_node("%Join").pressed.emit()
     var plot = hud.get_node("%FarmPlots/Plot1")
+    var status = hud.get_node("%FarmStatus")
     if not await until(func(): return hud.get_node("%FarmHud").visible and "播种" in plot.text):
         fail("Godot did not open the UDP farm scene.")
         return false
     plot.pressed.emit()
-    if not await until(func(): return "生长中" in plot.text):
-        fail("The plot did not receive the planted crop.")
+    if not await until(func(): return "生长中" in plot.text and "地块 1 已播种" in status.text):
+        fail("The planted crop and its committed room effect did not reach the Godot scene.")
         return false
     # The test database can run under WSL and its wall clock may be a few
     # seconds ahead of the Windows client. Allow for that clock difference.
@@ -101,7 +102,7 @@ func check_farm(lobby, hud):
         fail("The farm scene did not display the mature crop: " + plot.text)
         return false
     plot.pressed.emit()
-    if not await until(func(): return "播种" in plot.text and "已收获萝卜" in hud.get_node("%FarmStatus").text):
+    if not await until(func(): return "播种" in plot.text and "已收获萝卜" in status.text and "地块 1 已收获" in status.text):
         fail("Godot did not show the confirmed harvest and empty plot.")
         return false
     return true

@@ -164,10 +164,37 @@ func inlineRecordBaseline(view *recordSelection) (records []*wire.StateRecord, f
 	return records, true
 }
 
-func (r *Room) publishRecords(s *seat, view *recordSelection) {
+func (s *seat) resetRecords() {
+	s.records = nil
+	s.recordTransfer = nil
+	s.regionView = regionViewCache{}
+	s.recordRevision, s.recordsThrough = 0, 0
+	s.recordEvents = recordEventQueue{}
+}
+
+func (r *Room) publishRecords(s *seat, view *recordSelection) int {
+	if len(s.recordEvents.batches) == 0 {
+		return r.publishRecordParts(s, view, recordBurst)
+	}
+	budget := r.publishRecordEvents(s, recordBurst)
+	if s.recordEvents.ready(s.recordsThrough) {
+		return 0 // Ready effects stay ahead of new record revisions.
+	}
+	budget = r.publishRecordParts(s, view, budget)
+	return r.publishRecordEvents(s, budget)
+}
+
+func (r *Room) recordMailboxAvailable(s *seat) bool {
+	// Keep capacity for independent controls, including action receipts.
+	return len(s.peer.pages) < cap(s.peer.pages) &&
+		s.peer.queuedReliable() < cap(s.peer.reliable)-r.config.PeerInboxSize-1
+}
+
+func (r *Room) publishRecordParts(s *seat, view *recordSelection, budget int) int {
 	if s.recordTransfer == nil {
 		if s.records == view {
-			return
+			s.recordsThrough = r.tick
+			return budget
 		}
 		previous := s.records
 		if previous == nil {
@@ -185,17 +212,15 @@ func (r *Room) publishRecords(s *seat, view *recordSelection) {
 		transfer := recordTransfer{previous: old, current: next, view: view, tick: uint64(r.tick), input: s.stepInputs.consumed}
 		if !transfer.advance() {
 			s.records = view
-			return
+			s.recordsThrough = r.tick
+			return budget
 		}
 		s.recordTransfer = &transfer
 	}
-	// The room is the sole gameplay writer for this joined peer. Keep room
-	// for action receipts and events, even when the transport stops draining.
-	limit := cap(s.peer.reliable) - r.config.PeerInboxSize - 1
-	for range recordBurst {
-		if len(s.peer.pages) == cap(s.peer.pages) || s.peer.queuedReliable() >= limit {
+	for budget > 0 {
+		if !r.recordMailboxAvailable(s) {
 			r.regionTelemetry.backpressured++
-			return
+			break
 		}
 		t := s.recordTransfer
 		patch := t.nextPart(r.epoch)
@@ -204,10 +229,13 @@ func (r *Room) publishRecords(s *seat, view *recordSelection) {
 		// consuming the next part, so the send cannot block a simulation step.
 		s.peer.pages <- data
 		r.regionTelemetry.sent(len(data))
+		budget--
 		if !patch.MoreParts {
 			s.records = t.view
+			s.recordRevision, s.recordsThrough = Tick(t.tick), Tick(t.tick)
 			s.recordTransfer = nil
-			return
+			break
 		}
 	}
+	return budget
 }

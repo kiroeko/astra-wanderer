@@ -169,12 +169,17 @@ message WorldEvent {
   uint32 target = 3;
   sint32 value = 4;
   bytes payload = 5;
+  // Zero-based position in the authority frame, before visibility filtering.
+  uint32 index = 6;
 }
 
 message Events {
   uint64 epoch = 1;
   uint64 tick = 2;
   repeated WorldEvent items = 3;
+  // Present for the record-ordered lane. The whole revision must be committed
+  // before the notices are exposed. When no record changed this can precede tick.
+  optional uint64 after_records_tick = 4;
 }
 
 message Ping {

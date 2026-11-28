@@ -300,7 +300,7 @@ go run ./cmd/astra serve -node arena-worker -cluster -http 127.0.0.1:7081 -udp 1
 
 `Mode.Persistent` 使用 `Options.Initial` 定义首次建档的 JSON 数据。同一账号再次创建同一个持久玩法时，会打开同一个世界存档。世界已在线时返回现有房间。宿主丢失后，过期席位按原规则回收，重新打开时从 PostgreSQL 得到最新状态和新的 UDP 票据。房间线程按版本消费已提交数据。
 
-在账号大厅选择「共耕农场」并创建或加入房间。玩家共享六块地，可点击空地播种。当前作物五秒成熟，只能由播种角色收获。`POST /v1/rooms/{room}/farm/{plot}` 接受 `character_id` 和 `operation`（`plant` 或 `harvest`），写入使用 `Idempotency-Key`。当前地块通过房间的 `farm.plot` 记录持续同步。
+在账号大厅选择「共耕农场」并创建或加入房间。玩家共享六块地，可点击空地播种。当前作物五秒成熟，只能由播种角色收获。`POST /v1/rooms/{room}/farm/{plot}` 接受 `character_id` 和 `operation`（`plant` 或 `harvest`），写入使用 `Idempotency-Key`。当前地块通过房间的 `farm.plot` 记录持续同步。地块更新后客户端显示短暂的播种或收获提示，重连直接显示当前地块。[状态和效果顺序](../network/PROTOCOL.md#状态和效果的顺序)
 
 `python -u ./server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04 --cluster` 会停止一个已播种的宿主。存活节点恢复原世界、成熟时间和旧操作收据，并验证两次同时收获只发一份物品。
 

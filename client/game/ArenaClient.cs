@@ -316,6 +316,7 @@ public partial class ArenaClient : Node2D
                 _restartPending = false;
                 if (IsFarm)
                 {
+                    _farmActivity = null;
                     _farmDirty = true;
                     _hud.ShowFarm(_managedGrant!.Room.Name);
                 }

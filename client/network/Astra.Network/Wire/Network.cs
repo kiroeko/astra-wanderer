@@ -85,28 +85,30 @@ namespace Astra.Network.Wire {
             "dHdvcmsudjEuQWN0b3ISGwoTbGFzdF9pbnB1dF9zZXF1ZW5jZRgFIAEoBCJ6",
             "CgxBY3Rpb25SZXN1bHQSDQoFZXBvY2gYASABKAQSEAoIc2VxdWVuY2UYAiAB",
             "KAQSDAoEdGljaxgDIAEoBBIqCgRjb2RlGAQgASgOMhwuYXN0cmEubmV0d29y",
-            "ay52MS5SZXN1bHRDb2RlEg8KB3BheWxvYWQYBSABKAwiWgoKV29ybGRFdmVu",
+            "ay52MS5SZXN1bHRDb2RlEg8KB3BheWxvYWQYBSABKAwiaQoKV29ybGRFdmVu",
             "dBIMCgRraW5kGAEgASgNEg4KBnNvdXJjZRgCIAEoDRIOCgZ0YXJnZXQYAyAB",
-            "KA0SDQoFdmFsdWUYBCABKBESDwoHcGF5bG9hZBgFIAEoDCJSCgZFdmVudHMS",
-            "DQoFZXBvY2gYASABKAQSDAoEdGljaxgCIAEoBBIrCgVpdGVtcxgDIAMoCzIc",
-            "LmFzdHJhLm5ldHdvcmsudjEuV29ybGRFdmVudCIkCgRQaW5nEg0KBWVwb2No",
-            "GAEgASgEEg0KBW5vbmNlGAIgASgEIjkKBFBvbmcSDQoFZXBvY2gYASABKAQS",
-            "DQoFbm9uY2UYAiABKAQSEwoLc2VydmVyX3RpY2sYAyABKAQiNgoHRmFpbHVy",
-            "ZRIrCgRjb2RlGAEgASgOMh0uYXN0cmEubmV0d29yay52MS5GYWlsdXJlQ29k",
-            "ZSq2AQoKUmVzdWx0Q29kZRIbChdSRVNVTFRfQ09ERV9VTlNQRUNJRklFRBAA",
-            "EhcKE1JFU1VMVF9DT0RFX0FQUExJRUQQARIYChRSRVNVTFRfQ09ERV9SRUpF",
-            "Q1RFRBACEhcKE1JFU1VMVF9DT0RFX0VYUElSRUQQAxIhCh1SRVNVTFRfQ09E",
-            "RV9BTFJFQURZX1BST0NFU1NFRBAEEhwKGFJFU1VMVF9DT0RFX09VVF9PRl9P",
-            "UkRFUhAFKsQCCgtGYWlsdXJlQ29kZRIcChhGQUlMVVJFX0NPREVfVU5TUEVD",
-            "SUZJRUQQABIZChVGQUlMVVJFX0NPREVfUFJPVE9DT0wQARIfChtGQUlMVVJF",
-            "X0NPREVfUk9PTV9OT1RfRk9VTkQQAhIdChlGQUlMVVJFX0NPREVfVU5BVVRI",
-            "T1JJWkVEEAMSGgoWRkFJTFVSRV9DT0RFX1JPT01fRlVMTBAEEh8KG0ZBSUxV",
-            "UkVfQ09ERV9SRVNVTUVfRVhQSVJFRBAFEhsKF0ZBSUxVUkVfQ09ERV9PVkVS",
-            "TE9BREVEEAYSHAoYRkFJTFVSRV9DT0RFX1JPT01fQ0xPU0VEEAcSIAocRkFJ",
-            "TFVSRV9DT0RFX0lERU5USVRZX0lOX1VTRRAIEiIKHkZBSUxVUkVfQ09ERV9S",
-            "RUNPUkRfVklFV19MSU1JVBAJQlJaO2dpdGh1Yi5jb20va2lyb2Vrby9hc3Ry",
-            "YS13YW5kZXJlci9zZXJ2ZXIvcGxhdGZvcm0vd2lyZTt3aXJlqgISQXN0cmEu",
-            "TmV0d29yay5XaXJlYgZwcm90bzM="));
+            "KA0SDQoFdmFsdWUYBCABKBESDwoHcGF5bG9hZBgFIAEoDBINCgVpbmRleBgG",
+            "IAEoDSKKAQoGRXZlbnRzEg0KBWVwb2NoGAEgASgEEgwKBHRpY2sYAiABKAQS",
+            "KwoFaXRlbXMYAyADKAsyHC5hc3RyYS5uZXR3b3JrLnYxLldvcmxkRXZlbnQS",
+            "HwoSYWZ0ZXJfcmVjb3Jkc190aWNrGAQgASgESACIAQFCFQoTX2FmdGVyX3Jl",
+            "Y29yZHNfdGljayIkCgRQaW5nEg0KBWVwb2NoGAEgASgEEg0KBW5vbmNlGAIg",
+            "ASgEIjkKBFBvbmcSDQoFZXBvY2gYASABKAQSDQoFbm9uY2UYAiABKAQSEwoL",
+            "c2VydmVyX3RpY2sYAyABKAQiNgoHRmFpbHVyZRIrCgRjb2RlGAEgASgOMh0u",
+            "YXN0cmEubmV0d29yay52MS5GYWlsdXJlQ29kZSq2AQoKUmVzdWx0Q29kZRIb",
+            "ChdSRVNVTFRfQ09ERV9VTlNQRUNJRklFRBAAEhcKE1JFU1VMVF9DT0RFX0FQ",
+            "UExJRUQQARIYChRSRVNVTFRfQ09ERV9SRUpFQ1RFRBACEhcKE1JFU1VMVF9D",
+            "T0RFX0VYUElSRUQQAxIhCh1SRVNVTFRfQ09ERV9BTFJFQURZX1BST0NFU1NF",
+            "RBAEEhwKGFJFU1VMVF9DT0RFX09VVF9PRl9PUkRFUhAFKsQCCgtGYWlsdXJl",
+            "Q29kZRIcChhGQUlMVVJFX0NPREVfVU5TUEVDSUZJRUQQABIZChVGQUlMVVJF",
+            "X0NPREVfUFJPVE9DT0wQARIfChtGQUlMVVJFX0NPREVfUk9PTV9OT1RfRk9V",
+            "TkQQAhIdChlGQUlMVVJFX0NPREVfVU5BVVRIT1JJWkVEEAMSGgoWRkFJTFVS",
+            "RV9DT0RFX1JPT01fRlVMTBAEEh8KG0ZBSUxVUkVfQ09ERV9SRVNVTUVfRVhQ",
+            "SVJFRBAFEhsKF0ZBSUxVUkVfQ09ERV9PVkVSTE9BREVEEAYSHAoYRkFJTFVS",
+            "RV9DT0RFX1JPT01fQ0xPU0VEEAcSIAocRkFJTFVSRV9DT0RFX0lERU5USVRZ",
+            "X0lOX1VTRRAIEiIKHkZBSUxVUkVfQ09ERV9SRUNPUkRfVklFV19MSU1JVBAJ",
+            "QlJaO2dpdGh1Yi5jb20va2lyb2Vrby9hc3RyYS13YW5kZXJlci9zZXJ2ZXIv",
+            "cGxhdGZvcm0vd2lyZTt3aXJlqgISQXN0cmEuTmV0d29yay5XaXJlYgZwcm90",
+            "bzM="));
       descriptor = pbr::FileDescriptor.FromGeneratedCode(descriptorData,
           new pbr::FileDescriptor[] { },
           new pbr::GeneratedClrTypeInfo(new[] {typeof(global::Astra.Network.Wire.ResultCode), typeof(global::Astra.Network.Wire.FailureCode), }, null, new pbr::GeneratedClrTypeInfo[] {
@@ -127,8 +129,8 @@ namespace Astra.Network.Wire {
             new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Wire.Actor), global::Astra.Network.Wire.Actor.Parser, new[]{ "Id", "X", "Z", "Space", "MotionRevision", "MoveUnitsPerTick", "Data", "Statuses" }, null, null, null, null),
             new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Wire.Snapshot), global::Astra.Network.Wire.Snapshot.Parser, new[]{ "Epoch", "Tick", "LastMoveSequence", "Actors", "LastInputSequence" }, null, null, null, null),
             new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Wire.ActionResult), global::Astra.Network.Wire.ActionResult.Parser, new[]{ "Epoch", "Sequence", "Tick", "Code", "Payload" }, null, null, null, null),
-            new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Wire.WorldEvent), global::Astra.Network.Wire.WorldEvent.Parser, new[]{ "Kind", "Source", "Target", "Value", "Payload" }, null, null, null, null),
-            new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Wire.Events), global::Astra.Network.Wire.Events.Parser, new[]{ "Epoch", "Tick", "Items" }, null, null, null, null),
+            new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Wire.WorldEvent), global::Astra.Network.Wire.WorldEvent.Parser, new[]{ "Kind", "Source", "Target", "Value", "Payload", "Index" }, null, null, null, null),
+            new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Wire.Events), global::Astra.Network.Wire.Events.Parser, new[]{ "Epoch", "Tick", "Items", "AfterRecordsTick" }, new[]{ "AfterRecordsTick" }, null, null, null),
             new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Wire.Ping), global::Astra.Network.Wire.Ping.Parser, new[]{ "Epoch", "Nonce" }, null, null, null, null),
             new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Wire.Pong), global::Astra.Network.Wire.Pong.Parser, new[]{ "Epoch", "Nonce", "ServerTick" }, null, null, null, null),
             new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Wire.Failure), global::Astra.Network.Wire.Failure.Parser, new[]{ "Code" }, null, null, null, null)
@@ -6367,6 +6369,7 @@ namespace Astra.Network.Wire {
       target_ = other.target_;
       value_ = other.value_;
       payload_ = other.payload_;
+      index_ = other.index_;
       _unknownFields = pb::UnknownFieldSet.Clone(other._unknownFields);
     }
 
@@ -6436,6 +6439,21 @@ namespace Astra.Network.Wire {
       }
     }
 
+    /// <summary>Field number for the "index" field.</summary>
+    public const int IndexFieldNumber = 6;
+    private uint index_;
+    /// <summary>
+    /// Zero-based position in the authority frame, before visibility filtering.
+    /// </summary>
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public uint Index {
+      get { return index_; }
+      set {
+        index_ = value;
+      }
+    }
+
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public override bool Equals(object other) {
@@ -6456,6 +6474,7 @@ namespace Astra.Network.Wire {
       if (Target != other.Target) return false;
       if (Value != other.Value) return false;
       if (Payload != other.Payload) return false;
+      if (Index != other.Index) return false;
       return Equals(_unknownFields, other._unknownFields);
     }
 
@@ -6468,6 +6487,7 @@ namespace Astra.Network.Wire {
       if (Target != 0) hash ^= Target.GetHashCode();
       if (Value != 0) hash ^= Value.GetHashCode();
       if (Payload.Length != 0) hash ^= Payload.GetHashCode();
+      if (Index != 0) hash ^= Index.GetHashCode();
       if (_unknownFields != null) {
         hash ^= _unknownFields.GetHashCode();
       }
@@ -6506,6 +6526,10 @@ namespace Astra.Network.Wire {
         output.WriteRawTag(42);
         output.WriteBytes(Payload);
       }
+      if (Index != 0) {
+        output.WriteRawTag(48);
+        output.WriteUInt32(Index);
+      }
       if (_unknownFields != null) {
         _unknownFields.WriteTo(output);
       }
@@ -6536,6 +6560,10 @@ namespace Astra.Network.Wire {
         output.WriteRawTag(42);
         output.WriteBytes(Payload);
       }
+      if (Index != 0) {
+        output.WriteRawTag(48);
+        output.WriteUInt32(Index);
+      }
       if (_unknownFields != null) {
         _unknownFields.WriteTo(ref output);
       }
@@ -6560,6 +6588,9 @@ namespace Astra.Network.Wire {
       }
       if (Payload.Length != 0) {
         size += 1 + pb::CodedOutputStream.ComputeBytesSize(Payload);
+      }
+      if (Index != 0) {
+        size += 1 + pb::CodedOutputStream.ComputeUInt32Size(Index);
       }
       if (_unknownFields != null) {
         size += _unknownFields.CalculateSize();
@@ -6587,6 +6618,9 @@ namespace Astra.Network.Wire {
       }
       if (other.Payload.Length != 0) {
         Payload = other.Payload;
+      }
+      if (other.Index != 0) {
+        Index = other.Index;
       }
       _unknownFields = pb::UnknownFieldSet.MergeFrom(_unknownFields, other._unknownFields);
     }
@@ -6625,6 +6659,10 @@ namespace Astra.Network.Wire {
           }
           case 42: {
             Payload = input.ReadBytes();
+            break;
+          }
+          case 48: {
+            Index = input.ReadUInt32();
             break;
           }
         }
@@ -6666,6 +6704,10 @@ namespace Astra.Network.Wire {
             Payload = input.ReadBytes();
             break;
           }
+          case 48: {
+            Index = input.ReadUInt32();
+            break;
+          }
         }
       }
     }
@@ -6681,6 +6723,7 @@ namespace Astra.Network.Wire {
   {
     private static readonly pb::MessageParser<Events> _parser = new pb::MessageParser<Events>(() => new Events());
     private pb::UnknownFieldSet _unknownFields;
+    private int _hasBits0;
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pb::MessageParser<Events> Parser { get { return _parser; } }
@@ -6708,9 +6751,11 @@ namespace Astra.Network.Wire {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public Events(Events other) : this() {
+      _hasBits0 = other._hasBits0;
       epoch_ = other.epoch_;
       tick_ = other.tick_;
       items_ = other.items_.Clone();
+      afterRecordsTick_ = other.afterRecordsTick_;
       _unknownFields = pb::UnknownFieldSet.Clone(other._unknownFields);
     }
 
@@ -6755,6 +6800,37 @@ namespace Astra.Network.Wire {
       get { return items_; }
     }
 
+    /// <summary>Field number for the "after_records_tick" field.</summary>
+    public const int AfterRecordsTickFieldNumber = 4;
+    private readonly static ulong AfterRecordsTickDefaultValue = 0UL;
+
+    private ulong afterRecordsTick_;
+    /// <summary>
+    /// Present for the record-ordered lane. The whole revision must be committed
+    /// before the notices are exposed. When no record changed this can precede tick.
+    /// </summary>
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public ulong AfterRecordsTick {
+      get { if ((_hasBits0 & 1) != 0) { return afterRecordsTick_; } else { return AfterRecordsTickDefaultValue; } }
+      set {
+        _hasBits0 |= 1;
+        afterRecordsTick_ = value;
+      }
+    }
+    /// <summary>Gets whether the "after_records_tick" field is set</summary>
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public bool HasAfterRecordsTick {
+      get { return (_hasBits0 & 1) != 0; }
+    }
+    /// <summary>Clears the value of the "after_records_tick" field</summary>
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public void ClearAfterRecordsTick() {
+      _hasBits0 &= ~1;
+    }
+
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public override bool Equals(object other) {
@@ -6773,6 +6849,7 @@ namespace Astra.Network.Wire {
       if (Epoch != other.Epoch) return false;
       if (Tick != other.Tick) return false;
       if(!items_.Equals(other.items_)) return false;
+      if (AfterRecordsTick != other.AfterRecordsTick) return false;
       return Equals(_unknownFields, other._unknownFields);
     }
 
@@ -6783,6 +6860,7 @@ namespace Astra.Network.Wire {
       if (Epoch != 0UL) hash ^= Epoch.GetHashCode();
       if (Tick != 0UL) hash ^= Tick.GetHashCode();
       hash ^= items_.GetHashCode();
+      if (HasAfterRecordsTick) hash ^= AfterRecordsTick.GetHashCode();
       if (_unknownFields != null) {
         hash ^= _unknownFields.GetHashCode();
       }
@@ -6810,6 +6888,10 @@ namespace Astra.Network.Wire {
         output.WriteUInt64(Tick);
       }
       items_.WriteTo(output, _repeated_items_codec);
+      if (HasAfterRecordsTick) {
+        output.WriteRawTag(32);
+        output.WriteUInt64(AfterRecordsTick);
+      }
       if (_unknownFields != null) {
         _unknownFields.WriteTo(output);
       }
@@ -6829,6 +6911,10 @@ namespace Astra.Network.Wire {
         output.WriteUInt64(Tick);
       }
       items_.WriteTo(ref output, _repeated_items_codec);
+      if (HasAfterRecordsTick) {
+        output.WriteRawTag(32);
+        output.WriteUInt64(AfterRecordsTick);
+      }
       if (_unknownFields != null) {
         _unknownFields.WriteTo(ref output);
       }
@@ -6846,6 +6932,9 @@ namespace Astra.Network.Wire {
         size += 1 + pb::CodedOutputStream.ComputeUInt64Size(Tick);
       }
       size += items_.CalculateSize(_repeated_items_codec);
+      if (HasAfterRecordsTick) {
+        size += 1 + pb::CodedOutputStream.ComputeUInt64Size(AfterRecordsTick);
+      }
       if (_unknownFields != null) {
         size += _unknownFields.CalculateSize();
       }
@@ -6865,6 +6954,9 @@ namespace Astra.Network.Wire {
         Tick = other.Tick;
       }
       items_.Add(other.items_);
+      if (other.HasAfterRecordsTick) {
+        AfterRecordsTick = other.AfterRecordsTick;
+      }
       _unknownFields = pb::UnknownFieldSet.MergeFrom(_unknownFields, other._unknownFields);
     }
 
@@ -6896,6 +6988,10 @@ namespace Astra.Network.Wire {
             items_.AddEntriesFrom(input, _repeated_items_codec);
             break;
           }
+          case 32: {
+            AfterRecordsTick = input.ReadUInt64();
+            break;
+          }
         }
       }
     #endif
@@ -6925,6 +7021,10 @@ namespace Astra.Network.Wire {
           }
           case 26: {
             items_.AddEntriesFrom(ref input, _repeated_items_codec);
+            break;
+          }
+          case 32: {
+            AfterRecordsTick = input.ReadUInt64();
             break;
           }
         }

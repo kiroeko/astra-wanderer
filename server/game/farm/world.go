@@ -1,6 +1,7 @@
 package farm
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"slices"
@@ -11,11 +12,14 @@ import (
 )
 
 const (
-	Mode          = "farm"
-	ReplayRuleset = "farm/v1"
-	Collection    = "farm.plot"
-	PlotCount     = 6
-	GrowTime      = 5 * time.Second
+	Mode             = "farm"
+	ReplayRuleset    = "farm/v1"
+	Collection       = "farm.plot"
+	PlotCount        = 6
+	GrowTime         = 5 * time.Second
+	plotChangesEvent = 1
+	plotPlanted      = 1
+	plotHarvested    = 2
 )
 
 type Crop struct {
@@ -120,9 +124,14 @@ func (w *world) InitialFrame() (netcode.Frame, error) {
 }
 
 func (w *world) Step(input netcode.TickInput, _ netcode.History) (netcode.Frame, error) {
+	var events []netcode.WorldEvent
 	if input.WorldState != nil {
+		previous := w.records
 		if err := w.load(input.WorldState.Data); err != nil {
 			return netcode.Frame{}, err
+		}
+		if changes := plotChanges(previous, w.records); len(changes) != 0 {
+			events = []netcode.WorldEvent{{Kind: plotChangesEvent, Payload: changes, AfterRecords: true}}
 		}
 	}
 	for _, seat := range input.Seats {
@@ -132,10 +141,32 @@ func (w *world) Step(input netcode.TickInput, _ netcode.History) (netcode.Frame,
 			delete(w.players, seat.Actor)
 		}
 	}
-	frame := netcode.Frame{Records: w.records, Actors: make([]netcode.ActorState, 0, len(w.players)),
+	frame := netcode.Frame{Records: w.records, Events: events, Actors: make([]netcode.ActorState, 0, len(w.players)),
 		CommandApplied: make([]bool, len(input.Commands))}
 	for _, actor := range w.players {
 		frame.Actors = append(frame.Actors, actor)
 	}
 	return frame, nil
+}
+
+func plotChanges(previous, current []netcode.RoomRecord) []byte {
+	var before, after [PlotCount][]byte
+	for _, plot := range previous {
+		before[plot.ID[0]-'1'] = plot.Data
+	}
+	for _, plot := range current {
+		after[plot.ID[0]-'1'] = plot.Data
+	}
+	var changes []byte
+	for index, data := range after {
+		if bytes.Equal(before[index], data) {
+			continue
+		}
+		operation := byte(plotPlanted)
+		if data == nil {
+			operation = plotHarvested
+		}
+		changes = append(changes, byte(index+1), operation)
+	}
+	return changes
 }

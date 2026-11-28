@@ -10,7 +10,7 @@ import (
 type actorNeighborhood struct {
 	states      []ActorState
 	encoded     []*wire.Actor
-	events      []byte
+	events      eventProjection
 	eventsReady bool
 }
 
@@ -49,9 +49,9 @@ func (v *actorNeighborhood) wireActors() []*wire.Actor {
 	return v.encoded
 }
 
-func (v *actorNeighborhood) wireEvents(room *Room, events []WorldEvent, observer ActorState, filterActors bool) []byte {
+func (v *actorNeighborhood) projectEvents(room *Room, events []WorldEvent, audience eventAudience) eventProjection {
 	if !v.eventsReady {
-		v.events = room.encodeEvents(events, v.states, observer, filterActors)
+		v.events = room.projectEvents(events, audience)
 		v.eventsReady = true
 	}
 	return v.events

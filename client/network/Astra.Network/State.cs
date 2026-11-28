@@ -53,6 +53,7 @@ public readonly record struct ActionReceipt(ulong Sequence, ulong Tick, ResultCo
     /// <summary>Optional mode-defined data returned to the requesting seat.</summary>
     public ReadOnlyMemory<byte> Payload { get; init; }
 }
+/// <summary>An effect identified by its authoritative source tick and original zero-based frame index.</summary>
 public readonly record struct WorldNotice(
     ulong Tick, int Index, uint Kind, uint Source, uint Target, int Value, ReadOnlyMemory<byte> Payload);
 public readonly record struct RoomRecordKey(string Collection, string Id);

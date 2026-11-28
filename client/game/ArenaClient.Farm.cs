@@ -14,6 +14,8 @@ public partial class ArenaClient
     private bool _farmBusy, _farmDirty;
     private (int Plot, string Operation, string Request)? _farmPending;
     private string _farmMessage = FarmInstructions;
+    private string? _farmActivity;
+    private DateTimeOffset _farmActivityUntil;
 
     private bool IsFarm => _managedGrant?.Room.Mode == "farm";
 
@@ -25,6 +27,7 @@ public partial class ArenaClient
         _farmDirty = true;
         _farmPending = null;
         _farmMessage = FarmInstructions;
+        _farmActivity = null;
     }
 
     private void UpdateFarm()
@@ -32,6 +35,19 @@ public partial class ArenaClient
         var client = _client!;
         var character = _managedGrant!.CharacterId;
         var now = DateTimeOffset.UtcNow;
+        if (_farmActivity != null && now >= _farmActivityUntil)
+        {
+            _farmActivity = null;
+            _farmDirty = true;
+        }
+        foreach (var effect in client.Events)
+        foreach (var change in FarmPlotChange.Read(effect))
+        {
+            _farmActivity = change.Operation == FarmPlotOperation.Planted
+                ? $"地块 {change.Plot} 已播种" : $"地块 {change.Plot} 已收获";
+            _farmActivityUntil = now.AddSeconds(3);
+            _farmDirty = true;
+        }
         if (_farmRecordTick != client.RecordsTick || _farmDirty)
         {
             for (var index = 0; index < _farmCrops.Length; index++)
@@ -46,7 +62,7 @@ public partial class ArenaClient
 
         _farmDirty = false;
         _farmClock = now.ToUnixTimeSeconds();
-        _hud.SetFarmStatus(_farmMessage);
+        _hud.SetFarmStatus(_farmActivity is { } recent ? $"{_farmMessage}　{recent}" : _farmMessage);
         for (var index = 0; index < _farmCrops.Length; index++)
         {
             var crop = _farmCrops[index];

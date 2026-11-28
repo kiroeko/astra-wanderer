@@ -19,7 +19,7 @@ public sealed class GameClient : IDisposable
     private readonly StepInputQueue _stepInputs = new();
     private readonly List<PendingAction> _pending = [];
     private readonly List<ActionReceipt> _results = [];
-    private readonly List<WorldNotice> _events = [];
+    private readonly RoomEventStream _events = new();
     private readonly RoomRecordReplica _records = new();
     private readonly Stopwatch _time = Stopwatch.StartNew();
     private NativeTransport? _transport;
@@ -32,7 +32,6 @@ public sealed class GameClient : IDisposable
     private double _joinDeadline;
     private ulong _epoch;
     private ulong _baselineTick;
-    private ulong _eventTick;
     private uint _rate;
     private uint _moveInterval;
     private uint _predictionLead;
@@ -87,7 +86,8 @@ public sealed class GameClient : IDisposable
     public ReadOnlySpan<ActorState> LatestActors => _latest?.Actors;
     // Results and events belong to the most recent Update.
     public ReadOnlySpan<ActionReceipt> Results => CollectionsMarshal.AsSpan(_results);
-    public ReadOnlySpan<WorldNotice> Events => CollectionsMarshal.AsSpan(_events);
+    /// <summary>Effects released during the latest Update. Record dependencies can delay an earlier effect past a newer one.</summary>
+    public ReadOnlySpan<WorldNotice> Events => _events.Delivered;
     public IReadOnlyDictionary<RoomRecordKey, ReadOnlyMemory<byte>> Records => _records.Records;
     /// <summary>True once this connection has received its full authoritative record baseline.</summary>
     public bool RecordsReady => _records.Ready;
@@ -163,6 +163,7 @@ public sealed class GameClient : IDisposable
         _transport?.Dispose();
         _transport = null;
         _records.Reset();
+        _events.Reset();
         ActiveStateContracts = new();
         State = ClientState.Disconnected;
     }
@@ -241,7 +242,7 @@ public sealed class GameClient : IDisposable
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         _results.Clear();
-        _events.Clear();
+        _events.ClearDelivered();
         var transport = _transport;
         if (transport is null)
             return;
@@ -353,20 +354,14 @@ public sealed class GameClient : IDisposable
         if (packet.Records is { } records && records.Epoch == _epoch)
         {
             if (_records.Apply(records) is { } update)
-                AuthorityUpdated?.Invoke(update);
-            _lastRoomActivity = now;
-        }
-        if (packet.Events is { } events && events.Epoch == _epoch && events.Tick > _eventTick)
-        {
-            _eventTick = events.Tick;
-            _lastRoomActivity = now;
-            for (var i = 0; i < events.Items.Count; i++)
             {
-                var item = events.Items[i];
-                _events.Add(new WorldNotice(events.Tick, i, item.Kind, item.Source, item.Target, item.Value,
-                    item.Payload.Memory));
+                AuthorityUpdated?.Invoke(update);
+                _events.Release(_records);
             }
+            _lastRoomActivity = now;
         }
+        if (packet.Events is { } events && events.Epoch == _epoch && _events.Receive(events, _records))
+            _lastRoomActivity = now;
     }
 
     private void AcceptWelcome(Welcome welcome, double now)
@@ -395,7 +390,8 @@ public sealed class GameClient : IDisposable
         _token = welcome.ResumeToken;
         ActorId = welcome.ActorId;
         _epoch = baseline.Epoch;
-        _baselineTick = _eventTick = frame.Tick;
+        _baselineTick = frame.Tick;
+        _events.Reset(frame.Tick);
         _rate = welcome.TicksPerSecond;
         _moveInterval = welcome.MoveIntervalTicks;
         _predictionLead = Math.Min(_options.PredictionLeadTicks, welcome.MaxActionLeadTicks);

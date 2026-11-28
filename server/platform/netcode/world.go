@@ -82,6 +82,8 @@ type WorldEvent struct {
 	Payload    []byte
 	ServerData []byte         `json:",omitempty"`
 	Area       *EventPosition `json:",omitempty"`
+	// AfterRecords waits for the receiver's complete record view for this tick.
+	AfterRecords bool `json:",omitempty"`
 }
 
 func hasPositionedEvents(events []WorldEvent) bool {

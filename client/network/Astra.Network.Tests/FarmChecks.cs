@@ -38,7 +38,7 @@ internal static class FarmChecks
         Require(planted == retried, "The same plant returned another receipt.");
         await Expect("conflict", () => owner.TendFarmAsync(room.Id, a.Id, "1", "harvest", "too-early", stop));
         await Expect("forbidden", () => visitor.TendFarmAsync(room.Id, a.Id, "1", "harvest", "wrong-character", stop));
-        await Until(() => first.Records.ContainsKey(Plot) && second.Records.ContainsKey(Plot), stop, first, second);
+        await WaitForPlotEventAsync(FarmPlotOperation.Planted, stop, first, second);
         var crop = FarmCrop.FromRecord(first.Records[Plot].Span);
         Require(crop == FarmCrop.FromRecord(second.Records[Plot].Span), "Both farmers should receive the same plot update.");
         second.Reconnect();
@@ -84,10 +84,10 @@ internal static class FarmChecks
         Require(harvests[0] == harvests[1] && harvests[0].Reward is { Key: "farm-turnip" } reward && reward.Quantity == expectedQuantity,
             "Concurrent delivery of the same harvest did not reuse the credited receipt.");
         await Expect("conflict", () => owner.TendFarmAsync(farm.Id, a.Id, "2", "harvest", "harvest-first", stop));
-        await Until(() => !first.Records.ContainsKey(Plot) && !second.Records.ContainsKey(Plot), stop, first, second);
+        await WaitForPlotEventAsync(FarmPlotOperation.Harvested, stop, first, second);
         Require((await owner.InventoryAsync(a.Id, stop)).Items is [{ Key: "farm-turnip" } item] && item.Quantity == expectedQuantity,
             "Harvest awarded a balance different from the configured reward.");
-        Console.WriteLine("Durable farm, UDP patches, host failure, offline growth and idempotent configured harvest verified.");
+        Console.WriteLine("Durable farm, record-ordered effects, host failure, offline growth and idempotent configured harvest verified.");
     }
 
     private static async Task<BackendCharacter> Register(BackendClient backend, string email, string name, CancellationToken stop)
@@ -115,6 +115,25 @@ internal static class FarmChecks
             }
             await Task.Delay(7, stop);
         }
+    }
+
+    private static Task WaitForPlotEventAsync(FarmPlotOperation expected, CancellationToken stop, params GameClient[] players)
+    {
+        var seen = new HashSet<GameClient>();
+        return Until(() =>
+        {
+            foreach (var player in players)
+            foreach (var notice in player.Events)
+            {
+                Require(FarmPlotChange.Read(notice) is [{ Plot: 1 } change] && change.Operation == expected &&
+                    notice.Index == 0 && seen.Add(player),
+                    "A farm client received an unexpected or duplicate plot effect.");
+                Require(player.RecordsReady && player.RecordsTick >= notice.Tick &&
+                    player.Records.ContainsKey(Plot) == (expected == FarmPlotOperation.Planted),
+                    "The farm effect escaped before the plot state was committed.");
+            }
+            return seen.Count == players.Length;
+        }, stop, players);
     }
 
     private static async Task Expect(string code, Func<Task> attempt)

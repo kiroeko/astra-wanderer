@@ -1578,12 +1578,14 @@ func (x *ActionResult) GetPayload() []byte {
 }
 
 type WorldEvent struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Kind          uint32                 `protobuf:"varint,1,opt,name=kind,proto3" json:"kind,omitempty"`
-	Source        uint32                 `protobuf:"varint,2,opt,name=source,proto3" json:"source,omitempty"`
-	Target        uint32                 `protobuf:"varint,3,opt,name=target,proto3" json:"target,omitempty"`
-	Value         int32                  `protobuf:"zigzag32,4,opt,name=value,proto3" json:"value,omitempty"`
-	Payload       []byte                 `protobuf:"bytes,5,opt,name=payload,proto3" json:"payload,omitempty"`
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Kind    uint32                 `protobuf:"varint,1,opt,name=kind,proto3" json:"kind,omitempty"`
+	Source  uint32                 `protobuf:"varint,2,opt,name=source,proto3" json:"source,omitempty"`
+	Target  uint32                 `protobuf:"varint,3,opt,name=target,proto3" json:"target,omitempty"`
+	Value   int32                  `protobuf:"zigzag32,4,opt,name=value,proto3" json:"value,omitempty"`
+	Payload []byte                 `protobuf:"bytes,5,opt,name=payload,proto3" json:"payload,omitempty"`
+	// Zero-based position in the authority frame, before visibility filtering.
+	Index         uint32 `protobuf:"varint,6,opt,name=index,proto3" json:"index,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1653,13 +1655,23 @@ func (x *WorldEvent) GetPayload() []byte {
 	return nil
 }
 
+func (x *WorldEvent) GetIndex() uint32 {
+	if x != nil {
+		return x.Index
+	}
+	return 0
+}
+
 type Events struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Epoch         uint64                 `protobuf:"varint,1,opt,name=epoch,proto3" json:"epoch,omitempty"`
-	Tick          uint64                 `protobuf:"varint,2,opt,name=tick,proto3" json:"tick,omitempty"`
-	Items         []*WorldEvent          `protobuf:"bytes,3,rep,name=items,proto3" json:"items,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Epoch uint64                 `protobuf:"varint,1,opt,name=epoch,proto3" json:"epoch,omitempty"`
+	Tick  uint64                 `protobuf:"varint,2,opt,name=tick,proto3" json:"tick,omitempty"`
+	Items []*WorldEvent          `protobuf:"bytes,3,rep,name=items,proto3" json:"items,omitempty"`
+	// Present for the record-ordered lane. The whole revision must be committed
+	// before the notices are exposed. When no record changed this can precede tick.
+	AfterRecordsTick *uint64 `protobuf:"varint,4,opt,name=after_records_tick,json=afterRecordsTick,proto3,oneof" json:"after_records_tick,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *Events) Reset() {
@@ -1711,6 +1723,13 @@ func (x *Events) GetItems() []*WorldEvent {
 		return x.Items
 	}
 	return nil
+}
+
+func (x *Events) GetAfterRecordsTick() uint64 {
+	if x != nil && x.AfterRecordsTick != nil {
+		return *x.AfterRecordsTick
+	}
+	return 0
 }
 
 type Ping struct {
@@ -1994,18 +2013,21 @@ const file_astra_v1_network_proto_rawDesc = "" +
 	"\bsequence\x18\x02 \x01(\x04R\bsequence\x12\x12\n" +
 	"\x04tick\x18\x03 \x01(\x04R\x04tick\x120\n" +
 	"\x04code\x18\x04 \x01(\x0e2\x1c.astra.network.v1.ResultCodeR\x04code\x12\x18\n" +
-	"\apayload\x18\x05 \x01(\fR\apayload\"\x80\x01\n" +
+	"\apayload\x18\x05 \x01(\fR\apayload\"\x96\x01\n" +
 	"\n" +
 	"WorldEvent\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\rR\x04kind\x12\x16\n" +
 	"\x06source\x18\x02 \x01(\rR\x06source\x12\x16\n" +
 	"\x06target\x18\x03 \x01(\rR\x06target\x12\x14\n" +
 	"\x05value\x18\x04 \x01(\x11R\x05value\x12\x18\n" +
-	"\apayload\x18\x05 \x01(\fR\apayload\"f\n" +
+	"\apayload\x18\x05 \x01(\fR\apayload\x12\x14\n" +
+	"\x05index\x18\x06 \x01(\rR\x05index\"\xb0\x01\n" +
 	"\x06Events\x12\x14\n" +
 	"\x05epoch\x18\x01 \x01(\x04R\x05epoch\x12\x12\n" +
 	"\x04tick\x18\x02 \x01(\x04R\x04tick\x122\n" +
-	"\x05items\x18\x03 \x03(\v2\x1c.astra.network.v1.WorldEventR\x05items\"2\n" +
+	"\x05items\x18\x03 \x03(\v2\x1c.astra.network.v1.WorldEventR\x05items\x121\n" +
+	"\x12after_records_tick\x18\x04 \x01(\x04H\x00R\x10afterRecordsTick\x88\x01\x01B\x15\n" +
+	"\x13_after_records_tick\"2\n" +
 	"\x04Ping\x12\x14\n" +
 	"\x05epoch\x18\x01 \x01(\x04R\x05epoch\x12\x14\n" +
 	"\x05nonce\x18\x02 \x01(\x04R\x05nonce\"S\n" +
@@ -2132,6 +2154,7 @@ func file_astra_v1_network_proto_init() {
 		(*Packet_Inputs)(nil),
 	}
 	file_astra_v1_network_proto_msgTypes[2].OneofWrappers = []any{}
+	file_astra_v1_network_proto_msgTypes[18].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

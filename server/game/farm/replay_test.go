@@ -94,3 +94,32 @@ func TestFarmCheckpointRestoresPlayerMembership(t *testing.T) {
 		t.Fatalf("farm seek lost seated actor: %+v %v", frame, err)
 	}
 }
+
+func TestFarmPlotChangesShareOneRecordedEvent(t *testing.T) {
+	world, err := NewWorld([]byte(`{"plots":{"2":{"planter":"gardener","ready_at":"2026-01-01T00:00:00Z"}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	initial, err := world.InitialFrame()
+	if err != nil || len(initial.Records) != 1 || len(initial.Events) != 0 {
+		t.Fatalf("farm baseline should contain only the map projection: %+v %v", initial, err)
+	}
+	state := &netcode.WorldStateInput{Revision: 1, Data: []byte(`{"plots":{
+		"6":{"planter":"gardener","ready_at":"2026-01-01T00:00:00Z"},
+		"1":{"planter":"gardener","ready_at":"2026-01-01T00:00:00Z"}
+	}}`)}
+	frame, err := world.Step(netcode.TickInput{Tick: 1, WorldState: state}, nil)
+	if err != nil || len(frame.Events) != 1 || len(frame.Records) != 2 {
+		t.Fatalf("farm changes did not produce one event for the new state: %+v %v", frame, err)
+	}
+	event := frame.Events[0]
+	if event.Kind != plotChangesEvent || !event.AfterRecords || !bytes.Equal(event.Payload,
+		[]byte{1, plotPlanted, 2, plotHarvested, 6, plotPlanted}) {
+		t.Fatalf("wrong farm notice order or dependency: %+v", event)
+	}
+	state.Revision++
+	frame, err = world.Step(netcode.TickInput{Tick: 2, WorldState: state}, nil)
+	if err != nil || len(frame.Events) != 0 {
+		t.Fatalf("an unchanged projection repeated a transient event: %+v %v", frame.Events, err)
+	}
+}

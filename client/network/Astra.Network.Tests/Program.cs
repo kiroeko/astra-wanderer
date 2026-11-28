@@ -763,6 +763,7 @@ static async Task CheckCertifiedAsync(string origin, string workerOrigin)
 CheckTimelines();
 CheckAdvancedNetcode();
 RecordAssemblyChecks.Run();
+EventBarrierChecks.Run();
 if (args.Length == 2 && args[0] == "udp")
     CheckUdp(args[1]);
 if (args.Length == 3 && args[0] == "realtime")

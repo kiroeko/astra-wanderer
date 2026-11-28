@@ -46,6 +46,8 @@ if err != nil { return netcode.Frame{}, err }
 
 相同位置及值不会产生变更。对象搬家会重定位各字段，可选字段变回 nil 时自动删除对应键。玩法销毁对象时调用 `frame.RegionChanges = binding.RemoveRegionRecords(frame.RegionChanges)`。一个 tick 内先完成同一对象的全部玩法修改，再发布一次。客户端走远只改变该席位的订阅，服务端继续保留对象。[完整网络协议](PROTOCOL.md#开放世界的区域订阅)
 
+如果声音、动画或其他效果要等同一步的字段更新，在 `Frame.Events` 中添加带 `AfterRecords: true` 的 `WorldEvent`。用 `Area` 指定区域或用来源、目标 Actor 表达该效果的可见范围。C# 的记录绑定先完成更新，随后可从 `GameClient.Events` 读取效果。[状态和效果的顺序](PROTOCOL.md#状态和效果的顺序)
+
 ## C# 消费
 
 ```csharp
