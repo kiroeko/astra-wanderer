@@ -92,6 +92,7 @@ func (a *API) registerAdminRoutes() {
 		data, err := a.dashboard(r)
 		return Respond(w, data, err)
 	})
+	a.operator("GET /v1/admin/dashboard/summary", "rooms.read", a.operatorDashboardSummary)
 	a.operator("GET /v1/admin/nodes", "rooms.read", func(w http.ResponseWriter, r *http.Request, _ Identity) error {
 		hosts, err := a.hostNodes(r.Context())
 		return Respond(w, hosts, err)

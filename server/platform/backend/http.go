@@ -102,6 +102,7 @@ type API struct {
 	metricsKey                metricsScrapeKey
 	httpMetrics               apiHTTPMetrics
 	applicationMetrics        *ApplicationMetrics
+	overviewCounts            dashboardCountCache
 }
 
 type httpEndpoint func(http.ResponseWriter, *http.Request) error

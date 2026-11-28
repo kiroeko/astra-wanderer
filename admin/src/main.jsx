@@ -35,12 +35,12 @@ const nodeOptionLabel = (node) => `${node.id} · ${nodeRoleName[node.role]}`;
 const encoded = encodeURIComponent;
 
 function Overview({ data, openRooms }) {
-  const { t, number } = useLocale();
+  const { t, number, time } = useLocale();
   const rooms = data?.rooms ?? [];
   const hasRooms = data?.node.role !== 'matchmaker';
   const stats = [
     ['overview.online', data?.online, t('overview.accountCount', { count: number(data?.accounts) }), Users, 'blue'],
-    ...(hasRooms ? [['overview.rooms', data ? rooms.filter((room) => !room.failure).length : null, data?.node.id || '—', Server, 'teal']] : []),
+    ...(hasRooms ? [['overview.rooms', data?.active_rooms, data?.node.id || '—', Server, 'teal']] : []),
     ['overview.waiting', data?.queued_groups, t('overview.groups'), Activity, 'violet'],
     ...(hasRooms ? [['overview.pending', data?.pending_rewards, t('overview.rewards'), BellRing, 'amber']] : []),
   ];
@@ -51,12 +51,13 @@ function Overview({ data, openRooms }) {
     {hasRooms && <Card title={t('overview.roomStatus')} action={<button className="secondary" onClick={openRooms}>{t('overview.viewRooms')}</button>}>
       <Table headers={['nav.rooms', 'overview.status', 'overview.seats', 'overview.tickTime', 'overview.droppedInputs'].map((key) => t(key))}
         empty={t('overview.noRooms')}
-        rows={rooms.slice(0, 8).map((room) => <tr key={room.id}><td><b>{room.name}</b><small>{room.mode}</small></td>
+        rows={rooms.map((room) => <tr key={room.id}><td><b>{room.name}</b><small>{room.mode}</small></td>
           <td><RoomStatus room={room} /></td><td><SeatMeter room={room} /></td>
           <td className="mono">{number(Number(room.metrics.mean_step_ms.toFixed(2)))} ms</td><td>{number(room.metrics.dropped_inputs)}</td></tr>)} />
     </Card>}
     {data && <div className="node-line"><Activity size={17} /><b>{data.node.id}</b><Badge>{t('app.node.' + data.node.role)}</Badge>
       {data.node.udp && <span className="mono">{data.node.udp}</span>}<span>{t('overview.goroutines', { count: number(data.goroutines) })}</span>
+      <time dateTime={data.sampled_at}>{t('overview.sampled', { time: time(data.sampled_at) })}</time>
     </div>}
   </>;
 }
@@ -420,7 +421,7 @@ function Console({ session, logout, api }) {
   const level = roleLevel[session.role] ?? 0;
   const can = (key) => permissions.includes(key);
   const tab = allowedTab(selectedTab, permissions);
-  const dashboardPath = node ? `/v1/admin/dashboard?node=${encoded(node)}` : '/v1/admin/dashboard';
+  const dashboardPath = node ? `/v1/admin/dashboard/summary?node=${encoded(node)}` : '/v1/admin/dashboard/summary';
 
   async function refreshRoomNavigation(active, request) {
     const hosts = await api('/v1/admin/nodes');

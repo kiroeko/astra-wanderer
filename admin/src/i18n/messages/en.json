@@ -144,6 +144,7 @@
   "overview.droppedInputs": "Dropped inputs",
   "overview.noRooms": "This host has no active rooms",
   "overview.goroutines": "Goroutines: {count}",
+  "overview.sampled": "Cluster counts sampled {time}",
   "room.draining": "Draining",
   "room.open": "Open",
   "room.locked": "Admission paused",

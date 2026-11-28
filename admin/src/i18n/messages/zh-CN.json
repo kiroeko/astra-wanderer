@@ -144,6 +144,7 @@
   "overview.droppedInputs": "丢弃输入",
   "overview.noRooms": "当前节点没有活跃房间",
   "overview.goroutines": "Goroutine 数量 {count}",
+  "overview.sampled": "集群统计采样于 {time}",
   "room.draining": "排空",
   "room.open": "开放",
   "room.locked": "已锁定",
