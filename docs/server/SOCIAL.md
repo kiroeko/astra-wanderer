@@ -6,6 +6,7 @@
 
 | 请求 | 行为 |
 | --- | --- |
+| `POST /v1/social/accounts/lookup` | 用 `account_ids` 批量读已知玩家的公开资料。 |
 | `GET /v1/social/relations?state=friend` | 查看一种关系。`friend` 是已接受的好友，`incoming` 是收到的待处理申请，`outgoing` 是发出的待处理申请，`blocked` 是本人设置的屏蔽。 |
 | `GET /v1/social/friends/suggestions` | 查看好友的好友。多个共同好友指向同一账号时只返回一条。 |
 | `POST /v1/social/friends/requests` | 批量发送申请。收到对方申请后，用原有的 `POST /v1/social/friends/{account}/accept` 明确接受。 |
@@ -13,7 +14,9 @@
 | `DELETE /v1/social/friends` | 批量解除好友或清理双方之间的待处理申请。解除本人屏蔽继续使用 `DELETE /v1/social/blocks/{account}`。 |
 | `POST /v1/social/blocks` | 批量设置屏蔽，同时清理相关好友关系和待处理申请。 |
 
-两种列表按账号 ID 顺序分页，`limit` 默认 32，可设为 1 至 100。用 `after` 传回 `next_cursor`，并保留原查询的账号和关系类型。每页读取请求时的数据库状态。关系接口返回 `relations`，每项包含 `account`、`state`、`created_at`，待处理申请还带 `request_id`。只有已接受的好友关系返回实际在线状态。推荐接口返回 `suggestions`，只提供账号 ID 和昵称用于发现，`online` 固定为 `false`。推荐排除本人、直接好友、互有申请或屏蔽的账号，以及当前遭全服封禁的账号。[关系查询实现](../../server/platform/backend/social_directory.go)
+批量查询接收 1 至 64 个账号 ID，并按首次出现的顺序返回 `id`、`display_name` 和 `online`。重复 ID 只返回一次。双方任一方向有屏蔽时，该资料与不存在、正在注销、已封禁或运营账号一样会从结果中省略。登录邮箱、登录用户名和第三方标识属于私有身份数据。昵称搜索仍通过 `GET /v1/social/accounts?name=...`。C# 使用 `LookupPublicAccountsAsync`，受信 Go 使用 `Store.LookupPublicAccounts`。[双宿主验收](../../server/platform/backend/social_directory_postgres_test.go)
+
+两种关系列表按账号 ID 顺序分页，`limit` 默认 32，可设为 1 至 100。用 `after` 传回 `next_cursor`，并保留原查询的账号和关系类型。每页读取请求时的数据库状态。关系接口返回 `relations`，每项包含 `account`、`state`、`created_at`，待处理申请还带 `request_id`。只有已接受的好友关系返回实际在线状态。推荐接口返回 `suggestions`，只提供账号 ID 和昵称用于发现，`online` 固定为 `false`。推荐排除本人、直接好友、互有申请或屏蔽的账号，以及当前遭全服封禁的账号。[关系查询实现](../../server/platform/backend/social_directory.go)
 
 三个批量写入接口都接收 `{"account_ids":[…]}`，每批提交 1 至 64 个 ID，重复 ID 合并，成功返回 204。任一目标缺失或触发权限、屏蔽及数量约束时，整个批次撤回。已经存在的同向申请沿用原状态，因此重复请求只生成一条申请通知。解除好友和屏蔽会删除双方间的在线关注并撤销私聊权限。[批量实现](../../server/platform/backend/social_batches.go)
 

@@ -67,6 +67,9 @@ public sealed partial class BackendClient
     public Task<BackendPublicAccount[]> SearchAccountsAsync(string name, CancellationToken stop = default) =>
         AuthorizedAsync<BackendPublicAccount[]>(HttpMethod.Get, $"v1/social/accounts?name={Uri.EscapeDataString(name)}", null, stop);
 
+    public Task<BackendPublicAccount[]> LookupPublicAccountsAsync(IReadOnlyList<string> accounts, CancellationToken stop = default) =>
+        AuthorizedAsync<BackendPublicAccount[]>(HttpMethod.Post, "v1/social/accounts/lookup", new { AccountIds = accounts }, stop);
+
     public Task<BackendPublicAccount[]> FriendsAsync(CancellationToken stop = default) =>
         AuthorizedAsync<BackendPublicAccount[]>(HttpMethod.Get, "v1/social/friends", null, stop);
 

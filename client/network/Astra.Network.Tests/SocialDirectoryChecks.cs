@@ -51,12 +51,18 @@ internal static class SocialDirectoryChecks
             blocked.Length != 2 || blocked.Any(item => item.Metadata is not null))
             throw new InvalidOperationException("A blocked account remained visible as a suggestion.");
 
+        var publicProfiles = await viewer.LookupPublicAccountsAsync([candidateId, mutualId, viewerId, mutualId, otherId], stop);
+        var fromBlocked = await candidate.LookupPublicAccountsAsync([viewerId], stop);
+        if (!publicProfiles.Select(account => account.Id).SequenceEqual([mutualId, viewerId]) ||
+            publicProfiles[0].DisplayName != "Directory mutual" || fromBlocked.Length != 0)
+            throw new InvalidOperationException("Batch profile lookup did not preserve public projections, order and block visibility across hosts.");
+
         await mutual.FollowPresenceAsync(viewerId, stop);
         await viewer.RemoveFriendsAsync([mutualId], stop);
         if ((await mutual.SocialRelationsAsync("friend", stop: stop)).Relations.Any(item => item.Account.Id == viewerId) ||
             (await mutual.FollowedPresenceAsync(stop)).Any(account => account.AccountId == viewerId))
             throw new InvalidOperationException("Batch removal did not clean up the reciprocal relationship and presence follow.");
-        Console.WriteLine("C# SDK social pages, private friend metadata, two-hop discovery and batch operations verified across hosts.");
+        Console.WriteLine("C# SDK social pages, private friend metadata, two-hop discovery and batch profile lookup verified across hosts.");
     }
 
     private static async Task<string> LoginAsync(BackendClient client, string displayName, CancellationToken stop)

@@ -14,9 +14,36 @@ type socialBatchInput struct {
 }
 
 func (a *API) registerSocialBatchRoutes() {
+	a.Protect("POST /v1/social/accounts/lookup", func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		var input socialBatchInput
+		if err := ReadJSON(w, r, &input); err != nil {
+			return err
+		}
+		accounts, err := a.store.LookupPublicAccounts(r.Context(), user.ID, input.AccountIDs)
+		return Respond(w, accounts, err)
+	})
 	a.Protect("POST /v1/social/friends/requests", socialBatchEndpoint(a.store.RequestFriends))
 	a.Protect("DELETE /v1/social/friends", socialBatchEndpoint(a.store.RemoveFriends))
 	a.Protect("POST /v1/social/blocks", socialBatchEndpoint(a.store.BlockAccounts))
+}
+
+// LookupPublicAccounts returns visible player accounts once, in first-requested order.
+func (s *Store) LookupPublicAccounts(ctx context.Context, viewer string, targets []string) ([]PublicAccount, error) {
+	if len(targets) == 0 || len(targets) > maxSocialBatchTargets {
+		return nil, ErrInvalid
+	}
+	for _, id := range targets {
+		if !ValidKey(id, 64) {
+			return nil, ErrInvalid
+		}
+	}
+	return s.listAccounts(ctx, `SELECT a.id, a.display_name, `+onlineSQL+`
+		FROM (SELECT id, min(position) AS position FROM unnest($2::varchar[])
+			WITH ORDINALITY AS requested(id, position) GROUP BY id) wanted
+		JOIN accounts a ON a.id = wanted.id
+		WHERE a.role = 'player' AND a.deletion_requested_at IS NULL
+			AND (a.banned_until IS NULL OR a.banned_until <= statement_timestamp())
+			AND `+notBlockedSQL+` ORDER BY wanted.position`, viewer, targets)
 }
 
 func socialBatchEndpoint(change func(context.Context, string, []string) error) accountEndpoint {

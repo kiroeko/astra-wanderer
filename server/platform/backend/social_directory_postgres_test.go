@@ -7,9 +7,70 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
+
+func TestPostgresPublicAccountLookupAcrossHosts(t *testing.T) {
+	store := testPostgresStore(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
+	defer cancel()
+	_, _, entry, worker := roomTestHostsWithWorker(t, ctx, store)
+	newPlayer := func() Session { return roomTestSession(t, ctx, store, Player, "game") }
+	viewer, online, offline, outward, inward, banned, deleted := newPlayer(), newPlayer(), newPlayer(), newPlayer(), newPlayer(), newPlayer(), newPlayer()
+	staff := roomTestSession(t, ctx, store, Moderator, "operator")
+	for _, pair := range [][2]Session{{viewer, outward}, {inward, viewer}} {
+		if err := store.BlockAccount(ctx, pair[0].ID, pair[1].ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.Heartbeat(ctx, online.Identity); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.ExecContext(ctx, `UPDATE accounts SET banned_until = statement_timestamp() + INTERVAL '1 hour' WHERE id = $1`, banned.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.ExecContext(ctx, `UPDATE accounts SET deletion_requested_at = statement_timestamp() WHERE id = $1`, deleted.ID); err != nil {
+		t.Fatal(err)
+	}
+	body := func(ids ...string) string {
+		data, err := json.Marshal(socialBatchInput{AccountIDs: ids})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	const path = "/v1/social/accounts/lookup"
+	missing := "missing-" + rand.Text()
+	var profiles []map[string]json.RawMessage
+	roomTestRequest(t, ctx, worker, http.MethodPost, path, viewer.AccessToken,
+		body(outward.ID, offline.ID, missing, online.ID, offline.ID, viewer.ID, inward.ID, banned.ID, deleted.ID, staff.ID), http.StatusOK, &profiles)
+	want := []struct{ id, online string }{{offline.ID, "false"}, {online.ID, "true"}, {viewer.ID, "false"}}
+	if len(profiles) != len(want) {
+		t.Fatalf("unexpected visible accounts: %v", profiles)
+	}
+	for index, profile := range profiles {
+		if len(profile) != 3 || string(profile["id"]) != fmt.Sprintf("%q", want[index].id) ||
+			string(profile["online"]) != want[index].online || string(profile["display_name"]) != `"Listing fixture"` {
+			t.Fatalf("unexpected public projection at %d: %v", index, profile)
+		}
+	}
+	roomTestRequest(t, ctx, entry, http.MethodPost, path, outward.AccessToken, body(viewer.ID, missing), http.StatusOK, &profiles)
+	if profiles == nil || len(profiles) != 0 {
+		t.Fatalf("hidden and missing accounts should yield an empty array: %v", profiles)
+	}
+	boundary := strings.Split(strings.Repeat(online.ID+",", maxSocialBatchTargets)+online.ID, ",")
+	roomTestRequest(t, ctx, entry, http.MethodPost, path, viewer.AccessToken, body(boundary[:maxSocialBatchTargets]...), http.StatusOK, &profiles)
+	if len(profiles) != 1 {
+		t.Fatalf("lookup limit failed to coalesce duplicates: %v", profiles)
+	}
+	for _, input := range []string{body(), body(online.ID, "invalid id"), body(boundary...), `{"account_ids":["ok"],"email":"some@example.test"}`} {
+		roomTestRequest(t, ctx, worker, http.MethodPost, path, viewer.AccessToken, input, http.StatusBadRequest, nil)
+	}
+	roomTestRequest(t, ctx, worker, http.MethodPost, path, "", body(viewer.ID), http.StatusUnauthorized, nil)
+	roomTestRequest(t, ctx, worker, http.MethodPost, path, staff.AccessToken, body(viewer.ID), http.StatusForbidden, nil)
+}
 
 func TestPostgresSocialRelationDirectory(t *testing.T) {
 	store := testPostgresStore(t)

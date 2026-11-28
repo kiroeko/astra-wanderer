@@ -13,7 +13,7 @@
 | `GetAccount` | 部分 | [GET /v1/accounts/me][accounts] 返回会话中的账号资料。 | 如需完整玩家视图，分别核对自有设备、绑定身份及资料字段的可见性。 |
 | `UpdateAccount` | 部分 | 玩家可通过 HTTP 和 C# SDK 修改本人公开显示名。 | 双宿主验证长度、同名、旧修订冲突与原会话继续可用。玩法自定义公开资料使用存档集合。[玩家资料](../ACCOUNTS.md#公开资料编辑) |
 | `DeleteAccount` | 等价 | 玩家用当前会话和原凭据提交永久删除，凭私有回执查进度。 | 跨宿主验证旧会话撤销、GNS 房间清理及后台结案。账号自助导出使用同一归属检查。[接口和清理范围](../ACCOUNTS.md#自助导出与删除) |
-| `GetUsers` | 部分 | [账号搜索][social]支持按名称搜索并附基础在线状态。 | 按一组 ID 或用户名批查，验证屏蔽和批量上限。 |
+| `GetUsers` | 已有 | [社交接口](../SOCIAL.md#玩家接口)支持按昵称搜索和按账号 ID 批量查询公开资料。登录用户名和第三方账号按私有身份处理。 | 跨宿主验证双向屏蔽、公开字段、缺失记录、顺序及批量上限。[回归](../../../server/platform/backend/social_directory_postgres_test.go) |
 | `SessionRefresh` | 部分 | [POST /v1/sessions/refresh][accounts] 轮换访问和刷新凭证。 | Nakama 可随刷新保留或换入会话变量。验收变量作用域、旧凭证和并发刷新。[上游刷新][up-session] |
 | `SessionLogout` | 部分 | [DELETE /v1/sessions/current][accounts] 撤销当前会话。 | 核对请求携带指定访问或刷新凭证时的定向撤销、凭证归属和重复登出。[上游登出][up-logout] |
 | `AuthenticateEmail` | 已有 | [POST /v1/accounts 与 POST /v1/sessions][accounts]分开创建、登录，均有并发保护。 | 创建与登录可保持两个 HTTP 入口。 |
