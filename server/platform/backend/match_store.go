@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 )
 
 // The shared gate protects admission, roster changes, and short state transitions.
@@ -254,7 +255,10 @@ func (m *Matchmaker) insert(ctx context.Context, ticket *matchTicket) error {
 				return struct{}{}, DuplicateRecord(err)
 			}
 		}
-		return struct{}{}, notifyMatch(ctx, tx, ticket)
+		if err := notifyMatch(ctx, tx, ticket); err != nil {
+			return struct{}{}, err
+		}
+		return struct{}{}, admission.RequireOpen(ctx, tx, ticket.Data.Request.Mode)
 	})
 	return err
 }
@@ -285,10 +289,13 @@ func (m *Matchmaker) beginMatchGroups(ctx context.Context, groups [][]*matchTick
 				return struct{}{}, err
 			}
 		}
+		mode := groups[0][0].Data.Request.Mode
 		if resume != nil {
-			return struct{}{}, writeMatchQueuePosition(ctx, tx, groups[0][0].Data.Request.Mode, resume)
+			if err := writeMatchQueuePosition(ctx, tx, mode, resume); err != nil {
+				return struct{}{}, err
+			}
 		}
-		return struct{}{}, nil
+		return struct{}{}, admission.RequireOpen(ctx, tx, mode)
 	})
 	if err == nil {
 		for index, group := range groups {

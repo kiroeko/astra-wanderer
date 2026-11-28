@@ -157,6 +157,20 @@ type pendingSeat struct {
 // they were. Repeating a request for a pending identity returns its same grant.
 // A zero TTL uses the room's policy at the time of reservation.
 func (r *Room) ReserveSeats(ctx context.Context, admissions []Admission, ttl time.Duration) ([]SeatReservation, error) {
+	return r.reserveSeats(ctx, admissions, ttl, true)
+}
+
+// ReplayReservations returns the original grant for every requested principal
+// only if all still hold pending, unexpired reservations. It never issues a ticket.
+func (r *Room) ReplayReservations(ctx context.Context, principals []string) ([]SeatReservation, error) {
+	admissions := make([]Admission, len(principals))
+	for i, principal := range principals {
+		admissions[i].Principal = principal
+	}
+	return r.reserveSeats(ctx, admissions, 0, false)
+}
+
+func (r *Room) reserveSeats(ctx context.Context, admissions []Admission, ttl time.Duration, allowNew bool) ([]SeatReservation, error) {
 	if !r.requireReservations {
 		return nil, ErrReservationsOff
 	}
@@ -174,7 +188,7 @@ func (r *Room) ReserveSeats(ctx context.Context, admissions []Admission, ttl tim
 		owned[index].ActorData = slices.Clone(admission.ActorData)
 	}
 	return callRoom(ctx, r, func(_ *TickInput) ([]SeatReservation, error) {
-		return r.reserve(owned, ttl, time.Now())
+		return r.reserve(owned, ttl, time.Now(), allowNew)
 	})
 }
 
@@ -255,14 +269,18 @@ func validAdmission(admission Admission) bool {
 	return len(admission.Principal) > 0 && len(admission.Principal) <= 256 && len(admission.ActorData) <= MaxSeatDataBytes
 }
 
-func (r *Room) reserve(admissions []Admission, ttl time.Duration, now time.Time) ([]SeatReservation, error) {
+func (r *Room) reserve(admissions []Admission, ttl time.Duration, now time.Time, allowNew bool) ([]SeatReservation, error) {
 	if !r.accepting || r.termination.Load() != nil {
 		return nil, ErrRoomLocked
 	}
-	r.expireReservations(now)
+	if allowNew {
+		r.expireReservations(now)
+	}
 	existing := make(map[string]SeatReservation, len(r.reservations))
 	for _, reservation := range r.reservations {
-		existing[reservation.admission.Principal] = reservation.grant
+		if now.Before(reservation.grant.ExpiresAt) {
+			existing[reservation.admission.Principal] = reservation.grant
+		}
 	}
 	needed := 0
 	for _, admission := range admissions {
@@ -272,6 +290,9 @@ func (r *Room) reserve(admissions []Admission, ttl time.Duration, now time.Time)
 		if _, found := existing[admission.Principal]; !found {
 			needed++
 		}
+	}
+	if needed != 0 && !allowNew {
+		return nil, ErrRoomLocked
 	}
 	pending := len(r.reservations) + needed
 	if needed > 0 && (len(r.seats)+pending > r.seatLimit || uint64(r.nextActor)+uint64(pending) > 1<<31) {

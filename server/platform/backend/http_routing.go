@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 )
 
 const clusterHeader = "X-Astra-Host-Key"
@@ -257,6 +258,9 @@ func (r *Rooms) allocateRoom(ctx context.Context, owner string, request CreateRo
 			return prior, err
 		}
 	}
+	if err := r.checkModeAdmission(ctx, request.Mode); err != nil {
+		return RoomView{}, err
+	}
 	hosts, err := d.allocationHosts(ctx, HostPlacementRequest{Mode: request.Mode, PreferredRegion: preferredRegion})
 	if err != nil {
 		return RoomView{}, err
@@ -411,6 +415,8 @@ func roomRoutingError(code string) error {
 		return netcode.ErrRoomFull
 	case "room_closed":
 		return netcode.ErrRoomClosed
+	case "mode_paused":
+		return admission.ErrPaused
 	case "room_locked":
 		return netcode.ErrRoomLocked
 	case "busy":

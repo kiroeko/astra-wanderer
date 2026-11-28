@@ -83,6 +83,7 @@ func (s *Store) setRuntimeSetting(ctx context.Context, user Identity, request, k
 }
 
 func (a *API) registerRuntimeSettings() {
+	a.registerModeAdmission()
 	a.operator("GET /v1/admin/runtime-settings", "runtime.read", func(w http.ResponseWriter, r *http.Request, _ Identity) error {
 		settings, err := a.store.runtimeSettings(r.Context())
 		return Respond(w, settings, err)

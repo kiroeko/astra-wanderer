@@ -62,7 +62,7 @@ func TestManagedJoinConsumesTicketAndLeaveRevokesResume(t *testing.T) {
 	}
 	defer room.finish(nil)
 	room.requireReservations = true
-	grant, err := room.reserve([]Admission{{Principal: "alice", ActorData: []byte{42}}}, time.Minute, time.Now())
+	grant, err := room.reserve([]Admission{{Principal: "alice", ActorData: []byte{42}}}, time.Minute, time.Now(), true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +97,7 @@ func TestManagedJoinConsumesTicketAndLeaveRevokesResume(t *testing.T) {
 	if code := recvTest(t, stale).GetFailure().GetCode(); code != wire.FailureCode_FAILURE_CODE_RESUME_EXPIRED {
 		t.Fatalf("left seat was resumed: %v", code)
 	}
-	expired, err := room.reserve([]Admission{{Principal: "bob"}}, time.Second, time.Now().Add(-time.Minute))
+	expired, err := room.reserve([]Admission{{Principal: "bob"}}, time.Second, time.Now().Add(-time.Minute), true)
 	if err != nil {
 		t.Fatal(err)
 	}

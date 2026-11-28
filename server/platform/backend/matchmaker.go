@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 )
 
 type MatchRequest struct {
@@ -263,6 +264,9 @@ func (m *Matchmaker) submit(ctx context.Context, user Identity, request MatchReq
 		if m.rooms.directory == nil && m.rooms.Draining() {
 			return netcode.ErrRoomLocked
 		}
+		if err := admission.Check(ctx, m.store.db, mode.Key); err != nil {
+			return err
+		}
 		count, err := m.countMode(ctx, request.Mode)
 		if err != nil {
 			return err
@@ -444,8 +448,8 @@ func (m *Matchmaker) claimMatchGroups(ctx context.Context, groups [][]*matchTick
 	err := m.coordinate(claim, 1, func() error {
 		return m.beginMatchGroups(claim, groups, policy, resume)
 	})
-	if errors.Is(err, ErrConflict) || errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
-		return false, nil // A cancellation or another short state change won the turn.
+	if errors.Is(err, admission.ErrPaused) || errors.Is(err, ErrConflict) || errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+		return false, nil // A mode pause or another short state change won the turn.
 	}
 	return err == nil, err
 }
@@ -881,6 +885,9 @@ func (m *Matchmaker) assign(ctx context.Context, tickets []*matchTicket, capacit
 }
 
 func (m *Matchmaker) assignmentFailed(ctx context.Context, tickets []*matchTicket, room RoomView, cause error) error {
+	if errors.Is(cause, admission.ErrPaused) {
+		return nil // The existing batch can continue on resume until its original deadline.
+	}
 	first := tickets[0]
 	roomID := first.destinationRoom()
 	var update error

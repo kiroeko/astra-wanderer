@@ -30,10 +30,10 @@ Astra 保留两个 Go 模块和一套 PostgreSQL。平台模块可独立构建�
 | `hoststats` | 502 | Go 标准库 |
 | `keys` | 13 | Go 标准库 |
 | `livebus` | 126 | `go-redis/v9` |
-| `netcode` | 6,540 | `core/wire`、Protobuf |
+| `netcode` | 6,566 | `core/wire`、Protobuf |
 | `outbox` | 426 | bbolt |
 | `wire` | 0 | Protobuf，Go 代码由 v1 协议生成 |
-| 合计 | 7,886 | |
+| 合计 | 7,912 | |
 
 可用 `go -C server/platform build ./core/... ./services/...` 单独构建核心层与通用服务。依赖检查也会读取当前系统未编译的 Go 文件。核心只能引用核心包。通用服务可以引用核心或其他通用服务。平台 HTTP 和事务装配可以引用这两层。[包依赖检查](../../server/platform/core/architecture_test.go) · [原生装配入口](../../server/bridge/CMakeLists.txt)
 
@@ -85,6 +85,7 @@ Go 依赖由玩法指向平台服务和核心，由平台服务指向核心。�
 | `services/competition/schedule` | 48 行（cloc） | Go 标准库、gronx | 通用分数榜和周期赛事共用 UTC 时间桶、Cron 校验与时间边界计算。 |
 | `services/economy/assets` | 158 行（cloc） | `core/keys` | 钱包读写、变化规则、投影修复与资产流水写入。调用方提供保留的主币种，获得角色锁后传入同一个事务。运营授权、库存写入与跨领域结算由上层协调。 |
 | `services/identity/credentials` | 73 行（cloc） | `x/crypto/argon2` | 密码记录、并发派生预算、访问令牌与一次性口令。账号状态、会话事务和运营权限由上层持有。 |
+| `services/rooms/admission` | 68 行（cloc） | Go 标准库 | 持有单模式急停状态、模式级事务锁和准入校验。房间目录和匹配用同一条准入策略，运营 HTTP 层负责授权、幂等和审计。[单模式准入急停](CONFIGURATION.md#单模式准入急停) |
 
 发布在授权事务中调用公告包，只有第一次写入才同时登记审计。投递在同一事务追加玩家通知、提交实时唤醒修订并保存游标。后台任务在调用方保持自己的超时与轮询节奏。双宿主 PostgreSQL 与 Redis 验证了定向和全服投递、续页、幂等、软删除与实时唤醒。[公告与通知](BACKEND.md#运营公告与玩家通知) · [公告包](../../server/platform/services/liveops/announcements) · [双宿主检查](../../server/scripts/postgres_announcement_checks.py)
 

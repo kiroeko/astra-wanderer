@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 )
 
 const (
@@ -301,6 +302,9 @@ func (r *Rooms) createRoom(ctx context.Context, owner string, request CreateRoom
 			return prior, err
 		}
 	}
+	if err := r.checkModeAdmission(ctx, mode.Key); err != nil {
+		return RoomView{}, err
+	}
 	if parent == "" && count >= maxRoomsPerAccount {
 		return RoomView{}, netcode.ErrRoomBusy
 	}
@@ -533,6 +537,7 @@ func (r *Rooms) reserve(ctx context.Context, roomID string, characters []Charact
 			return nil, err
 		}
 	}
+	allHeld := true
 	distinct := make(map[string]bool, len(characters))
 	for index, character := range characters {
 		if distinct[character.ID] {
@@ -553,6 +558,7 @@ func (r *Rooms) reserve(ctx context.Context, roomID string, characters []Charact
 				if err := r.revokePlacement(ctx, character.ID, placed); err != nil {
 					return nil, err
 				}
+				allHeld = false
 				continue
 			}
 			members := previous.Members()
@@ -571,6 +577,16 @@ func (r *Rooms) reserve(ctx context.Context, roomID string, characters []Charact
 				return nil, err
 			}
 		}
+		allHeld = false
+	}
+	if err := r.checkModeAdmission(ctx, mode.Key); err != nil {
+		if allHeld && errors.Is(err, admission.ErrPaused) {
+			if err := r.store.requireRoomAccount(ctx, item.owner); err != nil {
+				return nil, err
+			}
+			return r.replayModeReservations(ctx, item.room, mode, characters)
+		}
+		return nil, err
 	}
 	for index, character := range characters {
 		if r.placements[character.ID].room == nil {
@@ -580,6 +596,9 @@ func (r *Rooms) reserve(ctx context.Context, roomID string, characters []Charact
 	if r.directory != nil {
 		if err := r.directory.claim(ctx, roomID, characters); err != nil {
 			r.releaseAbsent(ctx, item.room, characters)
+			if allHeld && errors.Is(err, admission.ErrPaused) {
+				return r.replayModeReservations(ctx, item.room, mode, characters)
+			}
 			return nil, err
 		}
 	}
@@ -597,6 +616,25 @@ func (r *Rooms) reserve(ctx context.Context, roomID string, characters []Charact
 		r.releaseAbsent(ctx, item.room, characters)
 		return nil, err
 	}
+	return r.reservationGrants(item.room.Name(), mode, characters, reserved), nil
+}
+
+func (r *Rooms) replayModeReservations(ctx context.Context, room *netcode.Room, mode Mode, characters []Character) ([]JoinGrant, error) {
+	ids := make([]string, len(characters))
+	for i, character := range characters {
+		ids[i] = character.ID
+	}
+	reserved, err := room.ReplayReservations(ctx, ids)
+	if errors.Is(err, netcode.ErrRoomLocked) || errors.Is(err, netcode.ErrIdentityInUse) {
+		return nil, admission.ErrPaused
+	}
+	if err != nil {
+		return nil, err
+	}
+	return r.reservationGrants(room.Name(), mode, characters, reserved), nil
+}
+
+func (r *Rooms) reservationGrants(roomID string, mode Mode, characters []Character, reserved []netcode.SeatReservation) []JoinGrant {
 	r.mu.RLock()
 	view := r.view(r.items[roomID])
 	r.mu.RUnlock()
@@ -608,7 +646,7 @@ func (r *Rooms) reserve(ctx context.Context, roomID string, characters []Charact
 			Map: slices.Clone(mode.PublicMap),
 		}
 	}
-	return grants, nil
+	return grants
 }
 
 func (r *Rooms) admission(ctx context.Context, mode Mode, character Character) (netcode.Admission, error) {

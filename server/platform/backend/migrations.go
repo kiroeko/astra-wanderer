@@ -113,6 +113,7 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 			delivered, created_at, cursor_at, cursor_id, completed_at FROM announcements LIMIT 0`},
 		{"host placement", `SELECT role, placement_paused, region, mode_keys, max_rooms, max_connections,
 			connections, cpu_percent, memory_percent, load_high FROM room_hosts LIMIT 0`},
+		{"mode admission", `SELECT mode_key, paused, changed_at FROM mode_admission LIMIT 0`},
 		{"room directory labels", `SELECT labels FROM hosted_rooms LIMIT 0`},
 		{"analytics", `SELECT e.sequence, e.event_key, e.mode_key, e.room_id, e.account_id, e.properties, e.recorded_at
 			FROM analytics_events e JOIN analytics_event_kinds k ON k.kind = e.kind LIMIT 0`},

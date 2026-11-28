@@ -5,6 +5,8 @@ import (
 	"errors"
 	"sync"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 )
 
 const (
@@ -47,8 +49,19 @@ func (m *Matchmaker) withModeSweep(ctx context.Context, mode string, work func()
 	})
 }
 
+func (m *Matchmaker) admissionOpen(ctx context.Context, mode string) (bool, error) {
+	err := admission.Check(ctx, m.store.db, mode)
+	if errors.Is(err, admission.ErrPaused) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 func (m *Matchmaker) inlineMatch(ctx context.Context, mode Mode, batch string, now time.Time) error {
 	return m.withModeSweep(ctx, mode.Key, func() error {
+		if open, err := m.admissionOpen(ctx, mode.Key); !open {
+			return err
+		}
 		capacity := mode.Options.Config.MaxPlayers
 		if batch != "" {
 			return m.placeMatchBatch(ctx, mode.Key, batch, capacity)
@@ -64,6 +77,9 @@ func (m *Matchmaker) inlineMatch(ctx context.Context, mode Mode, batch string, n
 func (m *Matchmaker) tickMode(ctx context.Context, mode ModeView, burst int) error {
 	return m.withModeSweep(ctx, mode.Key, func() error {
 		if err := m.coordinate(ctx, 0, func() error { return m.pruneMatchPlacements(ctx, mode.Key) }); err != nil {
+			return err
+		}
+		if open, err := m.admissionOpen(ctx, mode.Key); !open {
 			return err
 		}
 		batches, err := m.dueMatchBatches(ctx, mode.Key, burst)

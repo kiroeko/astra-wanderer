@@ -216,6 +216,18 @@ Steam 的 `app_id` 填应用编号，`web_key` 填平台密钥，`products` 接�
 | `matchmaking.queue_limit` | 每种玩法默认 1,024 组，范围 0 至 4,096 | 新申请按本玩法的活跃票据数检查上限，0 表示暂停接单。已入队票据继续推进。 |
 | `matchmaking.ticket_seconds` | 默认 180 秒，范围 10 至 3600 | 计算新票据的过期时间时。 |
 
+### 单模式准入急停
+
+查询 `GET /v1/admin/runtime-settings/modes` 需要 `runtime.read`。返回当前宿主配置的模式及其集群准入状态，按模式键排序。每项含 `mode`、`paused` 和设置过状态时的 UTC `changed_at`，默认开放。
+
+使用 `runtime.write` 权限调用 `PUT /v1/admin/runtime-settings/modes/{mode}`，携带 `Idempotency-Key`，请求体例如 `{"paused":true,"reason":"排查入房故障"}`。恢复使用新的幂等键和 `"paused":false`。暂停、审计和幂等收据在同一个 PostgreSQL 事务提交。任何宿主重试时都会返回原收据，更改同一请求键的参数返回 409。
+
+- 急停提交后，目标模式拒绝新建房间、直接或自动入房的新席位、新的匹配申请和匹配席位。新房间和席位的数据库提交点会复核模式状态。进入目标模式的房内传送也受准入限制。公用入口返回 HTTP 409 `mode_paused`。其他模式继续接受新玩家。
+- 急停前已经提交的分配可能稍后收到响应。现有房间继续推进 tick、战斗和结算。有效房间票据仍能用于连接，同一授权会话可以找回原票据，过期后在急停期间不会续发。已经进房的角色仍用原重连凭据。已开始的房内传送可完成或重试。
+- 已排队、待确认或待分配的匹配票据保留原截止时间。玩家可以查询、确认或取消，宿主继续清理过期票据。恢复后只推进还有效的匹配。已发放的匹配入房凭据按原到期时间使用。
+
+模式急停由 PostgreSQL 跨宿主协调，适用于同库运行的宿主。房间每 tick 的模拟路径保持独立。[准入实现](../../server/platform/services/rooms/admission/admission.go) · [双宿主与并发验收](../../server/platform/backend/mode_admission_postgres_test.go)
+
 ## 玩法配置发布
 
 玩法通过 `Store.RegisterConfig(ctx, backend.ConfigDefinition{…})` 登记配置键、JSON Schema 和可选的完整默认值。默认使用 JSON Schema 2020-12，定义可引用自身片段和内置的元 schema。发布值与默认值沿用配置对象的大小限制，并使用 PostgreSQL JSONB 支持的数值范围。所有宿主读同一库时使用同一份登记。重复登记相同定义成功，同名不同定义会报冲突。要改变已登记键的结构，请使用新键。

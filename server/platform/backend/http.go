@@ -18,6 +18,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/core/hoststats"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/outbox"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 )
 
 type CharacterTemplate struct {
@@ -594,6 +595,8 @@ func (a *API) writeError(w http.ResponseWriter, pattern string, err error) {
 		status, code = http.StatusConflict, "conflict"
 	case errors.As(err, &appError):
 		status, code = appError.Status, appError.Code
+	case errors.Is(err, admission.ErrPaused):
+		status, code = http.StatusConflict, "mode_paused"
 	case errors.Is(err, netcode.ErrRoomLocked):
 		status, code = http.StatusConflict, "room_locked"
 	case errors.Is(err, errRateLimited), errors.Is(err, netcode.ErrRoomBusy):

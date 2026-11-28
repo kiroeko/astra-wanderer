@@ -138,6 +138,9 @@ func (r *Rooms) reserveMatchingRoom(ctx context.Context, character Character, fi
 	if !errors.Is(err, ErrNotFound) {
 		return JoinGrant{}, false, err
 	}
+	if err := r.checkModeAdmission(ctx, filter.Mode); err != nil {
+		return JoinGrant{}, false, err
+	}
 	grant, err = r.reserveJoinCandidate(ctx, character, filter)
 	return grant, errors.Is(err, ErrNotFound), err
 }

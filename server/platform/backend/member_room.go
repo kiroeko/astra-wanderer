@@ -114,6 +114,9 @@ func (r *Rooms) Transfer(ctx context.Context, from string, caller Identity, char
 	if r.Draining() {
 		return JoinGrant{}, netcode.ErrRoomLocked
 	}
+	if err := r.checkModeAdmission(ctx, target.Mode); err != nil {
+		return JoinGrant{}, err
+	}
 	destination, err := r.linkedRoom(ctx, member.Room, target.Mode)
 	if err != nil {
 		return JoinGrant{}, err
@@ -169,6 +172,9 @@ func (r *Rooms) beginPassage(ctx context.Context, source placement, destination 
 		admission.Checkpoint = new(netcode.ActorCheckpoint)
 		progress = &characterProgress{character: profile, actor: admission.Checkpoint, capture: mode.Checkpoint,
 			nextSave: time.Now().Add(checkpointInterval)}
+	}
+	if err := r.checkModeAdmission(ctx, mode.Key); err != nil {
+		return JoinGrant{}, err
 	}
 	reserved, err := target.ReserveSeats(ctx, []netcode.Admission{admission}, 0)
 	if err != nil {

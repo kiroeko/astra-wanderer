@@ -19,6 +19,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/hoststats"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 )
 
 const hostLease = 12 * time.Second
@@ -439,7 +440,10 @@ func (d *roomDirectory) publish(ctx context.Context, view RoomView, requestID, j
 		if changed != 1 {
 			return struct{}{}, errHostUnavailable
 		}
-		return struct{}{}, markLive(ctx, tx, roomTopic)
+		if err := markLive(ctx, tx, roomTopic); err != nil {
+			return struct{}{}, err
+		}
+		return struct{}{}, admission.RequireOpen(ctx, tx, view.Mode)
 	})
 	return err
 }
@@ -531,11 +535,11 @@ func (d *roomDirectory) claim(ctx context.Context, room string, characters []Cha
 		if err != nil {
 			return struct{}{}, err
 		}
-		var owner string
-		if err := tx.QueryRowContext(ctx, `SELECT r.host_id`+liveRoom+
+		var mode string
+		if err := tx.QueryRowContext(ctx, `SELECT r.mode_key`+liveRoom+
 			` AND r.id = $1 AND h.id = $2 AND h.incarnation = $3 AND EXISTS (
 				SELECT 1 FROM accounts a WHERE a.id = r.owner_id AND a.deletion_requested_at IS NULL) FOR SHARE OF r`,
-			room, d.node.ID, d.incarnation).Scan(&owner); err != nil {
+			room, d.node.ID, d.incarnation).Scan(&mode); err != nil {
 			if IsMissing(err) {
 				return struct{}{}, errHostUnavailable
 			}
@@ -583,7 +587,7 @@ func (d *roomDirectory) claim(ctx context.Context, room string, characters []Cha
 				return struct{}{}, DuplicateRecord(err)
 			}
 		}
-		return struct{}{}, nil
+		return struct{}{}, admission.RequireOpen(ctx, tx, mode)
 	})
 	return err
 }
