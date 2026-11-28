@@ -162,7 +162,9 @@ type Room struct {
 	viewSamples      atomic.Uint64
 	viewFallbacks    atomic.Uint64
 
-	seatObserverFailures atomic.Uint64
+	seatObserverFailures   atomic.Uint64
+	actionPolicyBusy       atomic.Bool
+	actionObserverFailures atomic.Uint64
 
 	requireReservations bool // Set before the server starts the room.
 	control             chan func(*TickInput) error
@@ -171,21 +173,23 @@ type Room struct {
 	worldState          atomic.Pointer[WorldStateInput]
 
 	// The room loop owns all fields below.
-	tick           Tick
-	nextActor      ActorID
-	seats          map[ActorID]*seat
-	publicRegions  regionViewCache
-	byPeer         map[*peer]*seat
-	byToken        map[[resumeTokenBytes]byte]*seat
-	identities     map[string]*seat
-	reservations   map[[seatTicketBytes]byte]pendingSeat
-	accepting      bool
-	seatLimit      int
-	reservationTTL time.Duration
-	membersChanged bool
-	stateRevision  uint64
-	chunkActivity  chunkActivity
-	nextChunks     []ChunkChange
+	tick               Tick
+	nextActor          ActorID
+	seats              map[ActorID]*seat
+	publicRegions      regionViewCache
+	byPeer             map[*peer]*seat
+	byToken            map[[resumeTokenBytes]byte]*seat
+	identities         map[string]*seat
+	reservations       map[[seatTicketBytes]byte]pendingSeat
+	accepting          bool
+	seatLimit          int
+	reservationTTL     time.Duration
+	membersChanged     bool
+	stateRevision      uint64
+	chunkActivity      chunkActivity
+	nextChunks         []ChunkChange
+	actionObservations chan ActionHookResult
+	stopActionObserver context.CancelFunc
 
 	recordInterval       Tick
 	nextRecordPublish    Tick
@@ -362,7 +366,8 @@ type RoomMetrics struct {
 	ViewSamples     uint64         `json:"view_samples"`
 	ViewFallbacks   uint64         `json:"view_fallbacks"`
 
-	SeatObserverFailures uint64 `json:"seat_observer_failures,omitempty"`
+	SeatObserverFailures   uint64 `json:"seat_observer_failures,omitempty"`
+	ActionObserverFailures uint64 `json:"action_observer_failures,omitempty"`
 }
 
 func (r *Room) Metrics() RoomMetrics {
@@ -370,7 +375,8 @@ func (r *Room) Metrics() RoomMetrics {
 	return RoomMetrics{Region: r.regionTelemetry.snapshot(), RecordingFailed: r.RecordingError() != nil, Tick: tick, MeanStepMillis: float64(r.stepNS.Load()) / float64(max(tick, 1)) / 1e6,
 		PeakStepMillis: float64(r.maxNS.Load()) / 1e6, SlowSteps: r.late.Load(), DroppedInputs: r.dropped.Load(),
 		InputQueue: len(r.inbox), ControlQueue: len(r.control), PongReplies: r.pongReplies.Load(),
-		ViewSamples: r.viewSamples.Load(), ViewFallbacks: r.viewFallbacks.Load(), SeatObserverFailures: r.seatObserverFailures.Load()}
+		ViewSamples: r.viewSamples.Load(), ViewFallbacks: r.viewFallbacks.Load(), SeatObserverFailures: r.seatObserverFailures.Load(),
+		ActionObserverFailures: r.actionObserverFailures.Load()}
 }
 
 func (r *Room) recordStep(duration, budget time.Duration) {
@@ -403,6 +409,9 @@ func (r *Room) finish(err error) {
 }
 
 func (r *Room) finishSeats(err error, seatReason SeatLeaveReason) {
+	if r.stopActionObserver != nil {
+		r.stopActionObserver()
+	}
 	if r.signals != nil {
 		r.signals.close()
 	}
@@ -569,6 +578,8 @@ func (r *Room) join(in roomInput, join *wire.Join, input *TickInput) error {
 
 func (r *Room) advance(ctx context.Context) (advanceErr error) {
 	input := TickInput{Tick: r.tick + 1, ChunkChanges: r.nextChunks}
+	actions := roomActionTick{parent: ctx}
+	defer actions.stopPolicy()
 	operation := "prepare room tick"
 	defer recoverRoomPanic(&advanceErr, &operation, input.Tick)
 	if state := r.worldState.Load(); state != nil && state.Revision > r.stateRevision {
@@ -597,9 +608,10 @@ func (r *Room) advance(ctx context.Context) (advanceErr error) {
 				return err
 			}
 		} else if s := r.byPeer[in.peer]; s != nil && s.welcomed {
-			r.accept(s, in.packet, &input)
+			r.accept(s, in.packet, &input, &actions)
 		}
 	}
+	actions.stopPolicy()
 	ids := slices.Sorted(maps.Keys(r.seats))
 	for _, id := range ids {
 		s := r.seats[id]
@@ -668,7 +680,7 @@ func (r *Room) advance(ctx context.Context) (advanceErr error) {
 	}
 	if r.journal != nil {
 		operation = "record room tick"
-		if err := r.journal.append(input, frame); err != nil {
+		if err := r.journal.append(input, frame, actions.audit); err != nil {
 			return err
 		}
 	}
@@ -698,6 +710,14 @@ func (r *Room) advance(ctx context.Context) (advanceErr error) {
 			payload = frame.CommandResponses[i]
 		}
 		r.resolve(r.seats[command.Actor], command.Sequence, r.tick, code, payload)
+		if observation, ok := actions.pending[actionKey{command.Actor, command.Sequence}]; ok {
+			observation.Code, observation.Reply = code, payload
+			r.observeAction(ctx, observation)
+		}
+	}
+	for _, rejected := range actions.denied {
+		r.resolve(r.seats[rejected.Caller.Actor], rejected.Sequence, r.tick, rejected.Code, nil)
+		r.observeAction(ctx, rejected)
 	}
 	r.publish(ids, frame)
 	if catalog, ok := r.world.(ChunkWorld); ok {
@@ -712,7 +732,7 @@ func (r *Room) advance(ctx context.Context) (advanceErr error) {
 	return nil
 }
 
-func (r *Room) accept(s *seat, packet *wire.Packet, input *TickInput) {
+func (r *Room) accept(s *seat, packet *wire.Packet, input *TickInput, hooks *roomActionTick) {
 	switch body := packet.Body.(type) {
 	case *wire.Packet_Move:
 		move := body.Move
@@ -721,7 +741,7 @@ func (r *Room) accept(s *seat, packet *wire.Packet, input *TickInput) {
 			s.move, s.moveTick, s.moveSequence = Direction{move.X, move.Z}, input.Tick, move.Sequence
 		}
 	case *wire.Packet_Action:
-		r.acceptAction(s, body.Action, input)
+		r.acceptAction(s, body.Action, input, hooks)
 	case *wire.Packet_Inputs:
 		if body.Inputs.Epoch == r.epoch {
 			if failure := s.stepInputs.enqueue(s.id, body.Inputs, r.config.InputQueueSize); failure != wire.FailureCode_FAILURE_CODE_UNSPECIFIED {
@@ -742,7 +762,7 @@ func (r *Room) accept(s *seat, packet *wire.Packet, input *TickInput) {
 	}
 }
 
-func (r *Room) acceptAction(s *seat, action *wire.Action, input *TickInput) {
+func (r *Room) acceptAction(s *seat, action *wire.Action, input *TickInput, hooks *roomActionTick) {
 	seq := action.Sequence
 	if action.Epoch != r.epoch || seq == 0 {
 		return
@@ -774,12 +794,22 @@ func (r *Room) acceptAction(s *seat, action *wire.Action, input *TickInput) {
 	case issued < input.Tick && input.Tick-issued > Tick(r.config.MaxActionAgeTicks):
 		r.resolve(s, seq, input.Tick, wire.ResultCode_RESULT_CODE_EXPIRED, nil)
 	default:
+		payload := action.Payload
 		if r.actions != nil {
 			registration, registered := r.actions[action.Kind]
-			caller := RoomMember{Principal: s.principal, Actor: s.id, State: MemberConnected}
-			if !registered || !registration.accepts(caller, action.Payload) {
+			caller := RoomMember{Principal: s.principal, Actor: s.id, State: MemberConnected, LinkVersion: s.linkVersion}
+			if !registered || !registration.accepts(caller, payload) {
 				r.resolve(s, seq, input.Tick, wire.ResultCode_RESULT_CODE_REJECTED, nil)
 				return
+			}
+			if registration.before != nil || registration.after != nil {
+				request := ActionHookRequest{Room: r.name, Epoch: r.epoch, Caller: caller, Tick: input.Tick,
+					IssuedTick: issued, Sequence: seq, Kind: action.Kind}
+				var allowed bool
+				payload, allowed = r.filterAction(hooks, request, payload, registration)
+				if !allowed {
+					return
+				}
 			}
 		}
 		viewTick, view := r.resolveActionView(s, action)
@@ -790,7 +820,7 @@ func (r *Room) acceptAction(s *seat, action *wire.Action, input *TickInput) {
 		}
 		input.Commands = append(input.Commands, Command{
 			Actor: s.id, Sequence: seq, Kind: action.Kind,
-			ViewTick: viewTick, View: view, Payload: action.Payload,
+			ViewTick: viewTick, View: view, Payload: payload,
 		})
 	}
 }

@@ -24,9 +24,11 @@ type journalHeader struct {
 }
 
 type journalRecord struct {
-	Input  *TickInput `json:",omitempty"`
-	Digest string     `json:",omitempty"`
-	End    *Tick      `json:",omitempty"`
+	Input              *TickInput             `json:",omitempty"`
+	Digest             string                 `json:",omitempty"`
+	ActionPolicies     []recordedActionPolicy `json:",omitempty"`
+	ActionPolicyDigest string                 `json:",omitempty"`
+	End                *Tick                  `json:",omitempty"`
 }
 
 type journalWriter struct {
@@ -38,8 +40,9 @@ type journalWriter struct {
 }
 
 type recordedStep struct {
-	input TickInput
-	frame Frame
+	input    TickInput
+	frame    Frame
+	policies []recordedActionPolicy
 }
 
 func newJournalWriter(room string, epoch uint64, options RoomOptions, frame Frame) (*journalWriter, error) {
@@ -84,13 +87,14 @@ func newJournalWriter(room string, epoch uint64, options RoomOptions, frame Fram
 	return journal, nil
 }
 
-func (w *journalWriter) append(input TickInput, frame Frame) error {
+func (w *journalWriter) append(input TickInput, frame Frame, policies []recordedActionPolicy) error {
+	step := recordedStep{input, frame, policies}
 	if w.queue == nil {
-		return w.write(input, frame)
+		return w.write(step)
 	}
 	if w.failure.Load() == nil {
 		select {
-		case w.queue <- recordedStep{input, frame}:
+		case w.queue <- step:
 		default:
 			err := fmt.Errorf("replay writer queue full at tick %d", input.Tick)
 			w.failure.CompareAndSwap(nil, &err)
@@ -102,16 +106,20 @@ func (w *journalWriter) append(input TickInput, frame Frame) error {
 func (w *journalWriter) writeQueued() {
 	defer close(w.done)
 	for item := range w.queue {
-		if err := w.write(item.input, item.frame); err != nil {
+		if err := w.write(item); err != nil {
 			w.failure.CompareAndSwap(nil, &err)
 			return
 		}
 	}
 }
 
-func (w *journalWriter) write(input TickInput, frame Frame) error {
-	if err := w.encode("write replay tick", input.Tick, journalRecord{Input: &input, Digest: frameDigest(frame)}); err != nil {
-		return fmt.Errorf("record tick %d: %w", input.Tick, err)
+func (w *journalWriter) write(step recordedStep) error {
+	record := journalRecord{Input: &step.input, Digest: frameDigest(step.frame), ActionPolicies: step.policies}
+	if len(step.policies) != 0 {
+		record.ActionPolicyDigest = actionPolicyDigest(step.input, step.policies)
+	}
+	if err := w.encode("write replay tick", step.input.Tick, record); err != nil {
+		return fmt.Errorf("record tick %d: %w", step.input.Tick, err)
 	}
 	return nil
 }
@@ -283,7 +291,8 @@ func (c *replayCursor) walk(allowPrefix bool, through *Tick, visit func(*replayC
 			return report, fmt.Errorf("read replay tick %d: %w", next, err)
 		}
 		if record.End != nil {
-			if through != nil || *record.End != c.tick || record.Input != nil || record.Digest != "" || c.scanner.Scan() {
+			if through != nil || *record.End != c.tick || record.Input != nil || record.Digest != "" ||
+				len(record.ActionPolicies) != 0 || record.ActionPolicyDigest != "" || c.scanner.Scan() {
 				return report, errors.New("invalid replay footer")
 			}
 			report.Complete = c.scanner.Err() == nil
@@ -294,6 +303,9 @@ func (c *replayCursor) walk(allowPrefix bool, through *Tick, visit func(*replayC
 		}
 		input := *record.Input
 		if err := validateRecordedSignals(input.Signals); err != nil {
+			return report, fmt.Errorf("replay tick %d: %w", next, err)
+		}
+		if err := validateRecordedPolicies(input, record.ActionPolicies, record.ActionPolicyDigest); err != nil {
 			return report, fmt.Errorf("replay tick %d: %w", next, err)
 		}
 		frame, err := c.world.Step(input, c.history)

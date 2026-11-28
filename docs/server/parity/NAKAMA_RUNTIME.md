@@ -10,7 +10,7 @@
 | `RegisterRpc` | 已有 | [具名 HTTP RPC](../OPERATIONS.md)可在 Go 宿主登记类型、输入边界、身份和执行逻辑，双宿主验证重名、两种实际玩法、超时与返回值。 |
 | `RegisterAuthenticateProvider` | 部分 | [PlatformVerifier][platforms] 可装配渠道验证器。验收两种适配器可独立更换，认证和绑定保留相同的重名、冲突、撤回边界。 |
 | `RegisterIAPProvider` | 部分 | 同一平台适配器可验证 Steam 一次性购买。验收身份与商品能力可独立声明，记录来源、重发和发货结果，扩展订阅须另验。 |
-| `RegisterBeforeRt`、`RegisterAfterRt` | 缺失 | 房间已对动作做校验和回执。通用按动作或消息类型的前置拒绝、处理后观察需要独立覆盖调用顺序、超时、取消和拒绝后是否触发后置处理。 |
+| `RegisterBeforeRt`、`RegisterAfterRt` | 已有 | GNS 按已登记动作类型执行限时的前置拒绝和载荷改写，并在权威提交后隔离观察。真实 UDP 验证改写、拒绝、缓存回执和确定性回放。固定步输入、移动及心跳仍属于各自的传输入口。 [上游调用顺序](https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/pipeline.go#L160) · [回归](../../../server/game/native/action_hooks_udp_windows_test.go) |
 | `RegisterMatchmakerMatched` | 部分 | `OnGroupReady` 在持久批次上读取匹配结果，并选择房间计划。双宿主验证超时重试和已提交计划接手。玩法可选目标房间，平台统一校验并分配席位。[房间计划](../MATCHMAKING.md#选好队伍后的房间计划) |
 | `RegisterMatchmakerOverride` | 已有 | 模式用 `Compare` 拒绝候选，也可用 `Group` 提交整轮组合。平台按同一套硬约束核对，并在超时或非法输出后保留原票据。[候选比较](../MATCHMAKING.md#比较候选票据) · [整批选择](../MATCHMAKING.md#一轮选择多组) |
 | `RegisterMatchmakerProcessor` | 已有 | `MatchPolicy.Group` 一轮选择多组互不重复的整队票。验收每种玩法最多 4,096 张候选、50 毫秒预算、跨宿主起点和确认、末组失效时回滚全部认领。[真实 PostgreSQL 回归](../../../server/platform/backend/match_group_postgres_test.go) |

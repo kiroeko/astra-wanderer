@@ -1,6 +1,7 @@
 package netcode
 
 import (
+	"context"
 	"fmt"
 	"maps"
 	"slices"
@@ -17,6 +18,11 @@ type ActionRegistration struct {
 	// A custom validator can impose additional shape or caller constraints.
 	PayloadBytes []int
 	Validate     func(caller RoomMember, payload []byte) bool
+	// Before can reject the request or return a replacement payload. The
+	// platform reruns validation when that payload changes.
+	Before func(context.Context, ActionHookRequest, []byte) ([]byte, bool)
+	// After receives the committed result on a bounded, best-effort worker.
+	After func(context.Context, ActionHookResult)
 }
 
 type RoomActionCatalog struct {
@@ -34,6 +40,8 @@ type RoomActionInfo struct {
 type registeredAction struct {
 	info     RoomActionInfo
 	validate func(RoomMember, []byte) bool
+	before   func(context.Context, ActionHookRequest, []byte) ([]byte, bool)
+	after    func(context.Context, ActionHookResult)
 }
 
 func (a registeredAction) accepts(caller RoomMember, payload []byte) bool {
@@ -72,6 +80,8 @@ func registerAction(registry map[uint32]registeredAction, action ActionRegistrat
 	registry[action.Kind] = registeredAction{
 		info:     RoomActionInfo{Kind: action.Kind, Name: action.Name, Plugin: plugin, PayloadBytes: sizes},
 		validate: action.Validate,
+		before:   action.Before,
+		after:    action.After,
 	}
 	return nil
 }

@@ -51,6 +51,12 @@ GNS 维护连接保活，适配器为已连接会话配置 5 秒超时，实际�
 
 C# SDK 的 `GameClient.RequestAsync` 在现有动作序号上独立等待 `ActionReceipt`。客户端继续调用 `Update`，重连原席位后沿用原序号补发。超时或取消只结束等待，已入队命令仍可能执行。
 
+### 动作钩子
+
+登记动作时可附加 Go `Before` 与 `After`。前置回调在认证、序号和原始载荷校验通过后读取独立载荷副本，可以拒绝或改写载荷。改写后再次核对动作的大小和自定义校验。每房每 tick 的这些回调合计最多使用 2 毫秒、且不超过 tick 间隔的十分之一。超时、运行异常或改写校验失败都返回该序号的 `REJECTED`。仍在运行的超时回调占用该房的一个前置工作槽，其他动作和模拟继续推进。回调应及时响应取消。
+
+`After` 在权威提交后收到原始载荷、进入模拟的载荷、处理结果和私有回执的副本，也可观察前置钩子的拒绝原因。每房异步处理，最多排队 64 条，单条回调获得 50 毫秒的上下文。运营可检查 `action_observer_failures`。需要可靠落库的作用继续使用已有的持久结算入口。重复请求沿用原结果，回调不会重复执行。 [回放记录](../server/REPLAY.md#版本与校验) · [真实 GNS 回归](../../server/game/native/action_hooks_udp_windows_test.go)
+
 ### 大型角色快照
 
 编码后最多 16 KiB 的 `Packet.Snapshot` 直接发送。比这大的快照按整包的编码结果切成 `SnapshotPart`，每片携带相同的 `epoch`、来源 `tick` 和 `total_bytes`。`index` 从 0 开始，非末片携带 16,320 字节，末片携带剩余字节。每片连同外层消息最多 16 KiB，原快照最多 64 KiB，因此最多五片。这也支持单个角色的数据跨片传输。固定版本的 GNS 会把超过 16,500 字节的不可靠消息升为可靠发送，分片低于这一界线。[GNS 发送实现](https://github.com/ValveSoftware/GameNetworkingSockets/blob/fb56c96a24aaf389cd712fbdcae6a3b7e5279987/src/steamnetworkingsockets/clientlib/steamnetworkingsockets_snp.cpp#L327)

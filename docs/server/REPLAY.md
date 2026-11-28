@@ -19,6 +19,8 @@ go -C server run ./cmd/astra replay -file ./out/replays/room.jsonl -ticks 8,0,3
 
 `rules.Verify(reader, observer, false)` 从初始状态模拟每个 tick，检查输出摘要和终止记录。`allowPrefix=true` 可读取异常中断的录制，并报告最后验证的 tick。两种读取方式都会报告完整行中的内容错误。摘要分歧返回 `ReplayDivergence`，包括 tick、预期摘要和实际摘要。
 
+房间启用录制且使用动作前置钩子时，额外记录通过基础校验的原始载荷、拒绝或通过的决策，以及该 tick 的核对摘要。通过钩子的动作以最终载荷进入 `TickInput.Commands`，拒绝的动作不进入模拟。回放校验两者的对应关系，用已记录的最终命令重演权威输出，回调的外部观察不会被再次触发。 [动作钩子](../network/PROTOCOL.md#动作钩子)
+
 ## 定位某一个 tick
 
 框架的回放、前缀校验和随机读取位于 [platform/netcode](../../server/platform/netcode/)。[正式命令](../../server/cmd/astra/replay_windows.go) 注册项目的玩法工厂。查看现成的对局输出时，`BuildReplayViews` 可针对任何已注册的玩法验证整个录制，将逐 tick 的权威投影放入临时文件。随后使用 `FrameAt(tick)` 随机读取。调用方在使用后关闭缓存。
