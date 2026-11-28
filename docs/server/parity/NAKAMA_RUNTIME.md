@@ -133,9 +133,9 @@
 | Match | `MatchLeave` | 已有 | [TickInput.Seats][world] 将离席交给模拟，房间区分断线恢复与席位最终回收。 |
 | Match | `MatchLoop` | 已有 | [World.Step][world] 在权威 tick 消费输入并返回角色、记录和事件。 |
 | Match | `MatchTerminate` | 部分 | [关服排空][host] 结束世界。验收每房提前知道终止期限，并在限时内做有界收尾。 |
-| Match | `MatchSignal` | 缺失 | [OfferWorldState][control] 只接收可合并的状态修订。逐条外部命令需串行、应答、限时和队满反馈，影响权威状态时要留下可重放输入。 |
-| MatchDispatcher | `BroadcastMessage` | 部分 | [Frame.Events][world] 有可靠房间事件和位置过滤。验收玩法显式选择全房、个人或名单，控制每条可靠性，越权名单拒绝。 |
-| MatchDispatcher | `BroadcastMessageDeferred` | 部分 | [CommitEvents][room] 明确持久接收发生在发布之前。延迟发送仍需独立验证同 tick 顺序、容量上限及指定状态修订到达后才执行业务表现。 |
+| Match | `MatchSignal` | 已有 | 名称明确的受信请求进入权威 tick，支持跨宿主路由、应答、期限、有限队列及权威输入重放。[信号验收](../../../server/platform/backend/room_signal_postgres_test.go) |
+| MatchDispatcher | `BroadcastMessage` | 部分 | `Frame.Events` 支持可靠单播、名单和排除广播。只有该房已握手且可见的指定席位收到载荷。独立待验收的是玩法逐事件选择不可靠交付。[收件人协议](../../network/PROTOCOL.md#房间事件收件人) |
+| MatchDispatcher | `BroadcastMessageDeferred` | 部分 | `AfterRecords` 可保持定向事件的发生顺序并等待完整记录，队列有明确预算。逐事件的不可靠交付仍在清单内。[状态和效果顺序](../../network/PROTOCOL.md#状态和效果的顺序) |
 | MatchDispatcher | `MatchKick` | 部分 | 有 [operator 路由][operations] 与 [Room.Leave][control]。验收玩法可踢出指定在场席位、处理并发重连，原恢复凭证正确失效。 |
 | MatchDispatcher | `MatchLabelUpdate` | 缺失 | [Rooms.Create][rooms] 固化初始目录字段。验收运行中改标签后，另一宿主用新标签找到同一个房间，并从旧标签的结果中移除。 |
 

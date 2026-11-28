@@ -52,8 +52,9 @@ type queuedRecordEvent struct {
 	area *EventPosition
 }
 
-// A projected batch may be reused by multiple seats with the same audience.
-// Retaining it keeps only public wire data and a copy of the audience selector.
+// A projected batch may be reused by seats with the same audience. Recipient
+// selection is fixed when a batch is queued. Position and actor visibility
+// are checked again on each tick until delivery.
 type recordEventBatch struct {
 	tick   Tick
 	items  []queuedRecordEvent
@@ -61,13 +62,13 @@ type recordEventBatch struct {
 	scoped bool
 }
 
-func (r *Room) projectEvents(events []WorldEvent, audience eventAudience) eventProjection {
+func (r *Room) projectEvents(events []WorldEvent, audience eventAudience, excluded uint64) eventProjection {
 	var projection eventProjection
 	immediate := make([]*wire.WorldEvent, 0, len(events))
 	deferred := &projection.afterRecords
 	deferred.tick = r.tick
 	for index, event := range events {
-		if !audience.allows(event.Area, event.Source, event.Target) {
+		if excluded&(uint64(1)<<index) != 0 || !audience.allows(event.Area, event.Source, event.Target) {
 			continue
 		}
 		item := &wire.WorldEvent{Kind: event.Kind, Source: uint32(event.Source), Target: uint32(event.Target),

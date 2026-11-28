@@ -84,6 +84,18 @@ type WorldEvent struct {
 	Area       *EventPosition `json:",omitempty"`
 	// AfterRecords waits for the receiver's complete record view for this tick.
 	AfterRecords bool `json:",omitempty"`
+	// Recipients restricts delivery to particular seats within the visible audience.
+	Recipients *EventRecipients `json:",omitempty"`
+}
+
+func (event WorldEvent) cloneData() WorldEvent {
+	event.Payload = slices.Clone(event.Payload)
+	event.ServerData = slices.Clone(event.ServerData)
+	if event.Area != nil {
+		position := *event.Area
+		event.Area = &position
+	}
+	return event
 }
 
 func hasPositionedEvents(events []WorldEvent) bool {
@@ -386,11 +398,11 @@ func normalizeFrame(frame Frame, input TickInput, config RoomConfig) (Frame, err
 		if event.Kind == 0 || len(event.Payload) > MaxActionPayload {
 			return Frame{}, fmt.Errorf("invalid world event at tick %d", input.Tick)
 		}
-		event.Payload = slices.Clone(event.Payload)
-		event.ServerData = slices.Clone(event.ServerData)
-		if event.Area != nil {
-			position := *event.Area
-			event.Area = &position
+		*event = event.cloneData()
+		var valid bool
+		event.Recipients, valid = normalizeEventRecipients(event.Recipients)
+		if !valid {
+			return Frame{}, fmt.Errorf("invalid world event recipients at tick %d", input.Tick)
 		}
 	}
 	frame.CommandApplied = slices.Clone(frame.CommandApplied)

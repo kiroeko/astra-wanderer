@@ -817,6 +817,8 @@ if (args.Length == 2 && args[0] == "reconnect-termination")
     AutoReconnectChecks.Run(args[1]);
 if (args.Length == 2 && args[0] == "regional-doors")
     RegionalDoors.Run(args[1]);
+if (args.Length == 2 && args[0] == "targeted-events")
+    TargetedEvents.Run(args[1]);
 if (args.Length == 2 && args[0] == "nine-cells")
     NineCellNeighborhood.Run(args[1]);
 if (args.Length == 2 && args[0] == "hot-objects")

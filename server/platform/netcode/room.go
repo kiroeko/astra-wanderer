@@ -45,6 +45,7 @@ type RoomOptions struct {
 	// CommitEvents durably records external effects before any snapshot, action
 	// result, checkpoint or replay of this tick becomes visible. An error stops
 	// the room at its last published tick. Only eventful ticks call this hook.
+	// Treat RoomEvents as read-only.
 	CommitEvents func(context.Context, RoomEvents) error
 	// ObserveEvents may enqueue trusted gameplay effects. It runs in the room
 	// loop and must complete without blocking I/O or modifying the frame.
@@ -70,6 +71,23 @@ type RoomEvents struct {
 	OccurredAt time.Time
 	Members    []RoomMember
 	Events     []WorldEvent
+}
+
+func (batch RoomEvents) forHook(targeted bool) RoomEvents {
+	if !targeted {
+		return batch
+	}
+	// Keep hook-owned event data separate from the publication frame.
+	batch.Members = slices.Clone(batch.Members)
+	batch.Events = slices.Clone(batch.Events)
+	for i, event := range batch.Events {
+		event = event.cloneData()
+		if recipients := event.Recipients; recipients != nil {
+			event.Recipients = &EventRecipients{Only: slices.Clone(recipients.Only), Except: slices.Clone(recipients.Except)}
+		}
+		batch.Events[i] = event
+	}
+	return batch
 }
 
 type roomInput struct {
@@ -586,11 +604,13 @@ func (r *Room) advance(ctx context.Context) (advanceErr error) {
 	r.updateOccupancy()
 	var batch RoomEvents
 	hasEvents := len(frame.Events) != 0 && (r.commitEvents != nil || r.observe != nil)
+	var targetedEvents bool
 	if hasEvents {
 		batch = RoomEvents{Room: r.name, Epoch: r.epoch, Tick: input.Tick, OccurredAt: time.Now().UTC(), Members: r.Members(), Events: frame.Events}
+		targetedEvents = targetedEventMask(frame.Events) != 0
 		if r.commitEvents != nil {
 			operation = "commit room events"
-			if err := r.commitEvents(ctx, batch); err != nil {
+			if err := r.commitEvents(ctx, batch.forHook(targetedEvents)); err != nil {
 				return fmt.Errorf("commit events at tick %d: %w", input.Tick, err)
 			}
 		}
@@ -612,7 +632,7 @@ func (r *Room) advance(ctx context.Context) (advanceErr error) {
 	}
 	if hasEvents && r.observe != nil {
 		operation = "observe room events"
-		if err := r.observe(batch); err != nil {
+		if err := r.observe(batch.forHook(targetedEvents)); err != nil {
 			return fmt.Errorf("observe events at tick %d: %w", r.tick, err)
 		}
 	}
@@ -772,6 +792,7 @@ func (r *Room) publish(ids []ActorID, frame Frame) {
 	}
 	filterActors := spatial != nil || r.visible != nil
 	areaEvents := hasPositionedEvents(frame.Events)
+	targeted := targetedEventMask(frame.Events)
 	full := actorNeighborhood{states: frame.Actors}
 	for _, id := range ids {
 		s := r.seats[id]
@@ -810,11 +831,15 @@ func (r *Room) publish(ids []ActorID, frame Frame) {
 					s.recordEvents.retain(audience)
 				}
 				if sendEvents {
+					var excluded uint64
+					if targeted != 0 {
+						excluded = excludedEventMask(frame.Events, targeted, id)
+					}
 					if !filterActors && areaEvents {
 						// A record-only grid has global actors and local events.
-						events = r.projectEvents(frame.Events, audience)
+						events = r.projectEvents(frame.Events, audience, excluded)
 					} else {
-						events = view.projectEvents(r, frame.Events, audience)
+						events = view.projectEvents(r, frame.Events, audience, excluded)
 					}
 				}
 			}

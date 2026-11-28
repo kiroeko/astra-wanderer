@@ -8,10 +8,11 @@ import (
 )
 
 type actorNeighborhood struct {
-	states      []ActorState
-	encoded     []*wire.Actor
-	events      eventProjection
-	eventsReady bool
+	states            []ActorState
+	encoded           []*wire.Actor
+	events            eventProjection
+	eventsReady       bool
+	eventsByExclusion map[uint64]eventProjection
 }
 
 // Built lazily for this publication tick. Every seat in a center cell shares
@@ -49,9 +50,21 @@ func (v *actorNeighborhood) wireActors() []*wire.Actor {
 	return v.encoded
 }
 
-func (v *actorNeighborhood) projectEvents(room *Room, events []WorldEvent, audience eventAudience) eventProjection {
+func (v *actorNeighborhood) projectEvents(room *Room, events []WorldEvent, audience eventAudience, excluded uint64) eventProjection {
+	if excluded != 0 {
+		// Seats in the same view can authorize different events on this tick.
+		if projection, cached := v.eventsByExclusion[excluded]; cached {
+			return projection
+		}
+		projection := room.projectEvents(events, audience, excluded)
+		if v.eventsByExclusion == nil {
+			v.eventsByExclusion = make(map[uint64]eventProjection)
+		}
+		v.eventsByExclusion[excluded] = projection
+		return projection
+	}
 	if !v.eventsReady {
-		v.events = room.projectEvents(events, audience)
+		v.events = room.projectEvents(events, audience, 0)
 		v.eventsReady = true
 	}
 	return v.events

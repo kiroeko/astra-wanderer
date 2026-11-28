@@ -100,6 +100,23 @@ C# SDK 的 `GameClient.RequestAsync` 在现有动作序号上独立等待 `Actio
 
 等待中的事件在玩家离开可见范围时撤销。换连接或重连时从当前权威记录建立基线，清空旧的瞬时效果。玩法结算、权威事件观察和录像仍使用原事件的发生 tick。[Go 发布实现](../../server/platform/netcode/record_events.go) · [C# 接收顺序](../../client/network/Astra.Network/RoomEventStream.cs)
 
+### 房间事件收件人
+
+受信的玩法在 `Frame.Events` 中设置 `WorldEvent.Recipients`。`EventRecipients.Only` 留为 `nil` 时从全房已握手席位开始筛选，显式空列表的收件人为空。填入一个或多个 Actor ID 时只考虑那些席位。`Except` 在上述范围中移除指定席位。名单使用当前房间的 Actor ID，入列的席位还需要满足事件的 `Area`、来源和目标角色可见性。已离席的 ID 不再匹配。
+
+```go
+frame.Events = append(frame.Events, netcode.WorldEvent{
+    Kind:         noticeKind,
+    Payload:      payload,
+    Recipients:   &netcode.EventRecipients{Only: []netcode.ActorID{recipient}},
+    AfterRecords: true,
+})
+```
+
+这个例子将事件排在该席位的完整记录之后。普通定向事件可省略 `AfterRecords`，使用即时可靠队列。玩法负责验证名单来源。例如只把私有反馈发给已验证的命令发起者，直接使用 `Command.Actor`。来自其他宿主的受信房间信号也由 `World.Step` 核对目标并发布。[房间信号](../server/BACKEND.md#玩法与可见性)
+
+两张名单各最多提交 64 个非零 ID，进入权威投影前排序去重。服务端仅向通过筛选的连接编码玩法 payload，名单随权威帧用于录像校验。含定向事件的批次向各宿主回调分别提供独立副本。C# 继续从 `GameClient.Events` 读取，`WorldNotice.Index` 是筛选前的原始帧索引，在不同客户端可能出现间隔。需要重连后仍可读取的奖励和进度使用持久数据或授权记录。[房间录像](../server/REPLAY.md)
+
 持久化应用可以在事务提交后使用 `Room.OfferWorldState` 提交完整状态。房间每 tick 最多消费一个版本，新的完整版本可覆盖来不及消费的旧版本。模式在 `TickInput.WorldState` 读取该数据。录制保存实际消费的版本和数据，重放将它交回同一次模拟。这个入口由服务端调用。
 
 ## 一次权威 tick
