@@ -134,6 +134,54 @@ func TestPostgresFriendChatAndNotificationVisibility(t *testing.T) {
 	}
 }
 
+func TestPostgresFriendRemovalWakesOnlyItsDirectChat(t *testing.T) {
+	store := testPostgresStore(t)
+	ctx := t.Context()
+	first := roomTestSession(t, ctx, store, Player, "game")
+	second := roomTestSession(t, ctx, store, Player, "game")
+	third := roomTestSession(t, ctx, store, Player, "game")
+	if err := store.RequestFriend(ctx, first.ID, second.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.AcceptFriend(ctx, second.ID, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RequestFriend(ctx, first.ID, third.ID); err != nil {
+		t.Fatal(err)
+	}
+	pair, unrelated := orderedPair(first.ID, second.ID), orderedPair(first.ID, third.ID)
+	channel := "chat:direct:" + pair.first + "/" + pair.second
+	other := "chat:direct:" + unrelated.first + "/" + unrelated.second
+	expectRevision := func(want uint64) {
+		t.Helper()
+		versions := make(map[string]uint64)
+		if err := store.readLiveVersions(ctx, []string{channel, other}, versions); err != nil {
+			t.Fatal(err)
+		}
+		if versions[channel] != want || versions[other] != 0 {
+			t.Fatalf("direct chat revisions = %v, want %d for the affected pair and zero for the unrelated pair", versions, want)
+		}
+	}
+	if err := store.RemoveFriend(ctx, first.ID, third.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RemoveFriend(ctx, first.ID, second.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	expectRevision(0)
+	if requests, err := store.FriendRequests(ctx, third.ID); err != nil || len(requests) != 0 {
+		t.Fatalf("pending-only removal left a request: %+v, %v", requests, err)
+	}
+	if err := store.RemoveFriend(ctx, second.ID, first.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	expectRevision(1)
+	if err := store.RemoveFriend(ctx, first.ID, second.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	expectRevision(1)
+}
+
 func TestPostgresGuildInvitesAndChatCursors(t *testing.T) {
 	store := testPostgresStore(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)

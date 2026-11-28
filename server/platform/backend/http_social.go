@@ -158,8 +158,7 @@ func (a *API) resolveChat(r *http.Request, user Identity) (chatChannel, error) {
 			return chatChannel{}, ErrInvalid
 		}
 		channel.peer = channel.key
-		pair := orderedPair(user.ID, channel.peer)
-		channel.key = pair.first + "/" + pair.second
+		channel.key = orderedPair(user.ID, channel.peer).directChatKey()
 	case "party":
 		party, err := a.store.PartyFor(r.Context(), user.ID)
 		if err != nil {

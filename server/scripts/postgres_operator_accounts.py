@@ -69,6 +69,9 @@ def check_operator_accounts(entry, worker, admin, *, request, expect_http, creat
 
     with _LiveStream(entry, f"/v1/live?scope=direct&channel={second}", alice) as stream:
         stream.read("ready")
+        # Consume the earlier acceptance wake before removing the friendship.
+        while stream.read("rooms", "notifications")[0] != "notifications":
+            pass
         request(worker, removal, reason, admin, "DELETE", "account-relation-moderation")
         _wait_for_chat_revocation(stream)
     if request(worker, "/v1/presence/follows", token=bob) or request(entry, "/v1/presence/follows", token=alice):

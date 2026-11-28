@@ -31,4 +31,4 @@ C# SDK 提供 `SocialRelationsAsync`、`FriendSuggestionsAsync`、`RequestFriend
 
 账号列表只返回账号 ID、昵称、角色、创建时间、游戏在线状态及有值时的封禁时间。列表游标和原运营账号、搜索条件、身份搜索权限绑定。角色资产、客服备注和公会使用各自的权限。客服备注的 `id` 使用十进制字符串，便于浏览器无精度损失地续页和删除。
 
-同一运营账号用原请求键和原因跨宿主重试解除操作时，返回原收据。即使两名玩家已经重新建立好友关系，原请求也只执行一次。操作和审计同事务提交。好友专属的在线关注、私聊访问随原好友关系撤销。[运营实现](../../server/platform/backend/operator_accounts.go) · [真实双宿主验收](../../server/scripts/postgres_operator_accounts.py)
+同一运营账号用原请求键和原因跨宿主重试解除操作时，返回原收据。即使两名玩家已经重新建立好友关系，原请求也只执行一次。操作和审计同事务提交。删除好友关系时，同一事务更新这对账号的私聊频道修订，唤醒各宿主对已建立连接的权限校验。好友专属的在线关注和私聊访问随原好友关系撤销。[运营实现](../../server/platform/backend/operator_accounts.go) · [真实双宿主验收](../../server/scripts/postgres_operator_accounts.py)

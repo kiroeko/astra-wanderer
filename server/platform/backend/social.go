@@ -199,7 +199,9 @@ func (s *Store) RemoveFriend(ctx context.Context, account, other string, pending
 
 func removeFriendRelationship(ctx context.Context, tx *sql.Tx, pair relationship, pendingOnly bool) error {
 	if !pendingOnly {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM friendships WHERE first_id = $1 AND second_id = $2`, pair.first, pair.second); err != nil {
+		result, err := tx.ExecContext(ctx, `DELETE FROM friendships WHERE first_id = $1 AND second_id = $2`, pair.first, pair.second)
+		channel := chatChannel{scope: "direct", key: pair.directChatKey()}
+		if err := markLiveChange(ctx, tx, chatTopic(channel), result, err); err != nil {
 			return err
 		}
 		if err := removePresenceFollows(ctx, tx, pair); err != nil {
@@ -241,6 +243,10 @@ type relationship struct{ first, second string }
 
 func orderedPair(left, right string) relationship {
 	return relationship{min(left, right), max(left, right)}
+}
+
+func (pair relationship) directChatKey() string {
+	return pair.first + "/" + pair.second
 }
 
 func (s *Store) changeRelationship(ctx context.Context, account, target string, change func(*sql.Tx, relationship) error) error {
