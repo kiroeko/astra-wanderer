@@ -132,7 +132,7 @@
 | Match | `MatchJoin` | 已有 | [TickInput.Seats][world] 把经过确认的入席和初始载荷交给模拟。 |
 | Match | `MatchLeave` | 已有 | [TickInput.Seats][world] 将离席交给模拟，房间区分断线恢复与席位最终回收。 |
 | Match | `MatchLoop` | 已有 | [World.Step][world] 在权威 tick 消费输入并返回角色、记录和事件。 |
-| Match | `MatchTerminate` | 部分 | 每房插件已有关闭前后回调和失败隔离。待补房间仍能推进权威 tick 时收到计划终止原因及截止时间，并沿用结算与回放。 [关服和房间](../BACKEND.md#宿主关闭钩子) · [上游房间调用](https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/match_handler.go) |
+| Match | `MatchTerminate` | 已有 | 计划关闭时每房用权威 tick 接收原因和截止 tick，仍可沿用正常结算、状态发布和回放。双宿主与生产 Windows 进程验收关闭、失去权威、期限和分配回滚。 [计划关闭房间](../BACKEND.md#计划关闭房间) · [上游房间调用](https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/match_handler.go) |
 | Match | `MatchSignal` | 已有 | 名称明确的受信请求进入权威 tick，支持跨宿主路由、应答、期限、有限队列及权威输入重放。[信号验收](../../../server/platform/backend/room_signal_postgres_test.go) |
 | MatchDispatcher | `BroadcastMessage` | 已有 | `Frame.Events` 支持按名单和可见性发送，可逐条选择可靠或可丢弃交付。真实 GNS 验证同 tick 混合投递、原始索引、指定席位与区域筛选。[事件协议](../../network/PROTOCOL.md#可丢弃的房间事件) |
 | MatchDispatcher | `BroadcastMessageDeferred` | 已有 | `Frame.Events` 在权威帧提交后投递，保留每条事件的交付选择。可靠事件还可用 `AfterRecords` 等待接收端的完整记录。拥塞联测验证可丢弃事件丢失时，可靠记录、回执和快照继续交付。[状态和效果顺序](../../network/PROTOCOL.md#状态和效果的顺序) |
