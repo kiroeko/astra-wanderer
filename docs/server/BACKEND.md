@@ -208,6 +208,8 @@ Astra 为关闭前和关闭后阶段各提供 1 秒。正常出错或 panic 会�
 
 ### 角色资产对账
 
+运营账号页的「账号资产流水」可以按日期查看该账号所有角色的流水。`GET /v1/admin/accounts/{account}/ledger` 使用 `characters.read`，可选 `from`、`until` 和 `limit`，时间采用 RFC 3339，包含起点并排除截止点。结果按记录时间与 ID 倒序，`entries` 包含角色、来源、收据和资产变化。传入 `after` 继续读取 `next` 所指的页，需保留账号和筛选条件。流水 ID 使用十进制字符串。每个角色使用索引读取有限候选，再合并本页。[跨宿主回归](../../server/platform/backend/operator_account_ledger_postgres_test.go)
+
 用 `characters.read` 查询单个角色，或在同一只读快照查看某个账号下各角色的报告。每项差异包含 `kind`（`currency` 或 `item`）、资产键 `asset`、实际余额 `actual` 和流水合计 `expected`。金额以十进制字符串返回。金币是 `{"kind":"currency","asset":"gold"}`。
 
 | HTTP | 用途 |

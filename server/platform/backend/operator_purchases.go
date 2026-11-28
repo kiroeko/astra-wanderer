@@ -84,7 +84,7 @@ func (f purchaseFilter) parseCursor(cursor string) (purchasePosition, error) {
 	return purchasePosition{at: at, provider: parts[1], order: parts[2]}, nil
 }
 
-func parsePurchaseDate(raw string) (*time.Time, error) {
+func parseOperatorDate(raw string) (*time.Time, error) {
 	if raw == "" {
 		return nil, nil
 	}
@@ -98,7 +98,7 @@ func parsePurchaseDate(raw string) (*time.Time, error) {
 
 // PostgreSQL stores receipts on microsecond boundaries. The smallest
 // representable instant at or after the filter preserves both >= and <.
-func purchaseDateBound(at time.Time) time.Time {
+func operatorDateBound(at time.Time) time.Time {
 	floor := at.Truncate(time.Microsecond)
 	if at.Equal(floor) {
 		return floor
@@ -122,10 +122,10 @@ func (a *API) listOperatorPurchases(w http.ResponseWriter, r *http.Request, _ Id
 		filter.account != "" && !ValidKey(filter.account, 64) || filter.order != "" && !ValidKey(filter.order, 64) {
 		return ErrInvalid
 	}
-	if filter.from, err = parsePurchaseDate(query.Get("from")); err != nil {
+	if filter.from, err = parseOperatorDate(query.Get("from")); err != nil {
 		return err
 	}
-	if filter.until, err = parsePurchaseDate(query.Get("until")); err != nil {
+	if filter.until, err = parseOperatorDate(query.Get("until")); err != nil {
 		return err
 	}
 	if filter.from != nil && filter.until != nil && !filter.from.Before(*filter.until) {
@@ -166,10 +166,10 @@ func (s *Store) readOperatorPurchases(ctx context.Context, filter purchaseFilter
 		query += " AND p.order_id = " + bind(filter.order)
 	}
 	if filter.from != nil {
-		query += " AND p.recorded_at >= " + bind(purchaseDateBound(*filter.from))
+		query += " AND p.recorded_at >= " + bind(operatorDateBound(*filter.from))
 	}
 	if filter.until != nil {
-		query += " AND p.recorded_at < " + bind(purchaseDateBound(*filter.until))
+		query += " AND p.recorded_at < " + bind(operatorDateBound(*filter.until))
 	}
 	if after.provider != "" {
 		query += ` AND (p.recorded_at, p.provider_key, p.order_id) < (` +

@@ -581,6 +581,7 @@ CREATE TABLE asset_ledger (
     CHECK (CHAR_LENGTH(source) > 0)
 );
 CREATE INDEX asset_ledger_character ON asset_ledger (character_id, id);
+CREATE INDEX asset_ledger_character_time ON asset_ledger (character_id, created_at DESC, id DESC);
 
 CREATE TABLE asset_ledger_wallet_deltas (
     ledger_id BIGINT NOT NULL REFERENCES asset_ledger(id) ON DELETE CASCADE,

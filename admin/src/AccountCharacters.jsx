@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Badge, formatTime, PageStatus, Table, usePage } from './OperatorUI.jsx';
+import { Badge, formatTime, PageStatus, Pagination, queryPath, Table, usePage, usePager } from './OperatorUI.jsx';
 
 const encoded = encodeURIComponent;
 const assetKey = /^[A-Za-z0-9_.\-]{1,64}$/;
@@ -9,6 +9,8 @@ const maxGrantCurrencies = 64;
 
 const currencyLabel = (key) => key === 'gold' ? '金币（gold）' : key;
 const sortedCurrencies = (data) => Object.keys(data).sort().map((key) => [key, data[key]]);
+const assetSources = { battle: '战斗', trade: '交易', grant: '运营补发', loot: '探索拾取', farm: '农场收获', tournament: '赛事奖励', purchase: '平台购买',
+  'multi-update': '批量更新', 'account-import': '归档导入' };
 
 const reconciliationStatuses = {
   balanced: ['green', '账实一致'], drift: ['amber', '发现差额'], unverified: ['red', '证据不足'],
@@ -36,7 +38,7 @@ function ReconciliationStatus({ status }) {
 export function AccountReconciliation({ account, characters, api, refresh, select }) {
   const [open, setOpen] = useState(false);
   const report = usePage(api, open ? `/v1/admin/accounts/${encoded(account)}/reconciliation` : null, refresh);
-  return <section className="details">
+  return <><section className="details">
     <div className="button-row">
       <button className="secondary" aria-expanded={open} onClick={() => setOpen(!open)}>
         {open ? '收起账号对账' : '核对账号资产'}
@@ -50,7 +52,56 @@ export function AccountReconciliation({ account, characters, api, refresh, selec
         <td>{row.differences.length}</td>
         <td><button className="secondary" onClick={() => select(row.character_id)}>查看角色资产</button></td>
       </tr>)} />}</>}
-  </section>;
+  </section><AccountAssetLedger account={account} api={api} refresh={refresh} /></>;
+}
+
+function AccountAssetLedger({ account, api, refresh }) {
+  const [open, setOpen] = useState(false);
+  const [filters, setFilters] = useState({});
+  const [error, setError] = useState('');
+  const pager = usePager();
+  const path = `/v1/admin/accounts/${encoded(account)}/ledger`;
+  const page = usePage(api, open ? queryPath(path, { ...filters, after: pager.cursor }) : null, refresh);
+
+  function apply(event) {
+    event.preventDefault();
+    const fields = new FormData(event.currentTarget);
+    try {
+      const from = fields.get('from') ? new Date(fields.get('from')).toISOString() : '';
+      const until = fields.get('until') ? new Date(fields.get('until')).toISOString() : '';
+      if (from && until && from >= until) {
+        setError('截止时间须晚于起始时间。');
+        return;
+      }
+      setFilters({ from, until });
+      setError('');
+      pager.reset();
+    } catch {
+      setError('请选择有效的筛选时间。');
+    }
+  }
+
+  function clear() {
+    setFilters({});
+    setError('');
+    pager.reset();
+  }
+
+  return <details className="details" onToggle={(event) => setOpen(event.currentTarget.open)}>
+    <summary>账号资产流水</summary>
+    <form className="inline-form" onSubmit={apply} onReset={clear}>
+      <label>起始时间（本地）<input name="from" type="datetime-local" step="1" /></label>
+      <label>截止时间（本地）<input name="until" type="datetime-local" step="1" /></label>
+      <button className="primary">筛选流水</button><button className="secondary" type="reset">清除筛选</button>
+    </form>
+    {error && <p className="notice error" role="alert">{error}</p>}
+    <PageStatus page={page} />
+    {page.data && <Table headers={['时间', '角色', '来源', '货币变动', '物品变动', '收据与说明']} rows={page.data.entries.map((entry) =>
+      <tr key={entry.id}><td>{formatTime(entry.at)}</td><td>{entry.character_name}<small className="mono identifier">{entry.character_id}</small></td>
+        <td>{assetSources[entry.source] ?? entry.source}</td><td><CurrencyChanges changes={entry.currency_deltas} /></td>
+        <td>{entry.item.key ? `${entry.item.key} × ${entry.item.quantity}` : '—'}</td><td><AssetReceipt entry={entry} /></td></tr>)} />}
+    <Pagination pager={pager} next={page.data?.next} />
+  </details>;
 }
 
 function CharacterReconciliation({ character, path, api, canReconcile, action, refresh }) {
@@ -125,6 +176,11 @@ function CurrencyChanges({ changes }) {
   const deltas = sortedCurrencies(changes);
   if (!deltas.length) return '—';
   return deltas.map(([key, delta]) => <div key={key}>{currencyLabel(key)} · {delta > 0 ? `+${delta}` : delta}</div>);
+}
+
+function AssetReceipt({ entry }) {
+  return <><span className="mono identifier">{entry.receipt_id}</span>
+    {entry.request_key && <small>工单号 {entry.request_key}</small>}{entry.reason && <small>{entry.reason}</small>}</>;
 }
 
 function AssetGrantForm({ character, path, action, setError }) {
@@ -217,8 +273,6 @@ export function CharacterAssets({ id, api, canGrant, canReconcile, action, refre
 
   if (!data) return <p className={error ? 'details notice error' : 'details'} role={error ? 'alert' : 'status'}>{error || '正在读取角色…'}</p>;
   const { character, inventory, rewards, ledger } = data;
-  const sources = { battle: '战斗', trade: '交易', grant: '运营补发', loot: '探索拾取', farm: '农场收获', tournament: '赛事奖励', purchase: '平台购买',
-    'multi-update': '批量更新', 'account-import': '归档导入' };
 
   async function nextPage() {
     setPaging(true);
@@ -244,10 +298,9 @@ export function CharacterAssets({ id, api, canGrant, canReconcile, action, refre
     <section><h3>背包</h3><Table headers={['物品键', '数量']} rows={inventory.items.map((item) =>
       <tr key={item.key}><td>{item.key}</td><td>{item.quantity}</td></tr>)} /></section>
     <section><h3>资产流水</h3><Table headers={['时间', '来源', '货币变动', '物品变动', '收据与说明']}
-      rows={ledger.map((entry) => <tr key={entry.id}><td>{formatTime(entry.at)}</td><td>{sources[entry.source] ?? entry.source}</td>
+      rows={ledger.map((entry) => <tr key={entry.id}><td>{formatTime(entry.at)}</td><td>{assetSources[entry.source] ?? entry.source}</td>
         <td><CurrencyChanges changes={entry.currency_deltas} /></td><td>{entry.item.key ? `${entry.item.key} × ${entry.item.quantity}` : '—'}</td>
-        <td><span className="mono identifier">{entry.receipt_id}</span>
-          {entry.request_key && <small>工单号 {entry.request_key}</small>}{entry.reason && <small>{entry.reason}</small>}</td></tr>)} />
+        <td><AssetReceipt entry={entry} /></td></tr>)} />
       {ledger.length >= 50 && older && <button className="secondary" disabled={paging} onClick={nextPage}>加载更早流水</button>}</section>
     <CharacterReconciliation character={character} path={`${path}/reconciliation`} api={api}
       canReconcile={canReconcile} action={action} refresh={refresh} />

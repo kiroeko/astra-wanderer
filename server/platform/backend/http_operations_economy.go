@@ -16,6 +16,7 @@ type ManagedCharacter struct {
 
 func (a *API) registerOperationsEconomyRoutes() {
 	a.registerAssetReconciliationRoutes()
+	a.operator("GET /v1/admin/accounts/{account}/ledger", "characters.read", a.operatorAccountLedger)
 	a.operator("GET /v1/admin/accounts/{account}/characters", "characters.read", func(w http.ResponseWriter, r *http.Request, _ Identity) error {
 		characters, err := a.store.Characters(r.Context(), r.PathValue("account"))
 		return Respond(w, characters, err)

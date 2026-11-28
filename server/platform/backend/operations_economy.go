@@ -51,14 +51,24 @@ func recordAssetChange(ctx context.Context, tx *sql.Tx, character, source, recei
 	return err
 }
 
+const assetChangeProjection = `l.id, l.source, l.receipt_id,
+	COALESCE((SELECT jsonb_object_agg(d.currency_key, d.delta) FROM asset_ledger_wallet_deltas d WHERE d.ledger_id = l.id), '{}'::jsonb),
+	l.item_key, l.item_delta, COALESCE(g.request_key, ''), COALESCE(g.reason, ''), l.created_at`
+
+func scanAssetChange(row rowScanner, change *AssetChange, prefix ...any) error {
+	var currencies []byte
+	if err := row.Scan(append(prefix, &change.ID, &change.Source, &change.ReceiptID, &currencies, &change.Item.Key,
+		&change.Item.Quantity, &change.RequestKey, &change.Reason, &change.At)...); err != nil {
+		return err
+	}
+	return json.Unmarshal(currencies, &change.CurrencyDeltas)
+}
+
 func assetHistory(ctx context.Context, query economyReader, character string, before uint64) ([]AssetChange, error) {
 	if before > math.MaxInt64 {
 		before = 0
 	}
-	rows, err := query.QueryContext(ctx, `SELECT l.id, l.source, l.receipt_id,
-		COALESCE((SELECT jsonb_object_agg(d.currency_key, d.delta) FROM asset_ledger_wallet_deltas d WHERE d.ledger_id = l.id), '{}'::jsonb),
-		l.item_key, l.item_delta,
-		COALESCE(g.request_key, ''), COALESCE(g.reason, ''), l.created_at
+	rows, err := query.QueryContext(ctx, `SELECT `+assetChangeProjection+`
 		FROM asset_ledger l LEFT JOIN operator_grants g ON l.source = 'grant' AND g.id = l.receipt_id
 		WHERE l.character_id = $1 AND ($2::bigint = 0 OR l.id < $2) ORDER BY l.id DESC LIMIT 50`, character, before)
 	if err != nil {
@@ -68,12 +78,7 @@ func assetHistory(ctx context.Context, query economyReader, character string, be
 	items := make([]AssetChange, 0)
 	for rows.Next() {
 		var change AssetChange
-		var currencies []byte
-		if err := rows.Scan(&change.ID, &change.Source, &change.ReceiptID, &currencies, &change.Item.Key,
-			&change.Item.Quantity, &change.RequestKey, &change.Reason, &change.At); err != nil {
-			return nil, err
-		}
-		if err := json.Unmarshal(currencies, &change.CurrencyDeltas); err != nil {
+		if err := scanAssetChange(rows, &change); err != nil {
 			return nil, err
 		}
 		items = append(items, change)
