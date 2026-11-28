@@ -7,7 +7,7 @@
 | 上游方法 | 状态 | Astra 接入点与独立验收 |
 | --- | --- | --- |
 | `GetConfig` | 部分 | 已从启动配置装配平台参数。一个玩法可读取自己的已验证配置快照即可闭合对应语义。配置更新应校验版本与作用域，读取与日志应限制敏感字段。 |
-| `RegisterRpc` | 缺失 | [API.Protect][http] 可挂 HTTP 路由。命名 RPC 仍需统一授权、上下文、输入上限、调用超时和答复。验收同名拒绝、两模式独立注册、超时取消。 |
+| `RegisterRpc` | 已有 | [具名 HTTP RPC](../OPERATIONS.md)可在 Go 宿主登记类型、输入边界、身份和执行逻辑，双宿主验证重名、两种实际玩法、超时与返回值。 |
 | `RegisterAuthenticateProvider` | 部分 | [PlatformVerifier][platforms] 可装配渠道验证器。验收两种适配器可独立更换，认证和绑定保留相同的重名、冲突、撤回边界。 |
 | `RegisterIAPProvider` | 部分 | 同一平台适配器可验证 Steam 一次性购买。验收身份与商品能力可独立声明，记录来源、重发和发货结果，扩展订阅须另验。 |
 | `RegisterBeforeRt`、`RegisterAfterRt` | 缺失 | 房间已对动作做校验和回执。通用按动作或消息类型的前置拒绝、处理后观察需要独立覆盖调用顺序、超时、取消和拒绝后是否触发后置处理。 |
@@ -156,10 +156,10 @@
 | `LinkApple`、`LinkCustom`、`LinkDevice`、`LinkEmail`、`LinkFacebook`、`LinkFacebookInstantGame`、`LinkGameCenter`、`LinkGoogle`、`UnlinkApple`、`UnlinkCustom`、`UnlinkDevice`、`UnlinkEmail`、`UnlinkFacebook`、`UnlinkFacebookInstantGame`、`UnlinkGameCenter`、`UnlinkGoogle` | 按需 | 与渠道登录共用身份约束，绑定、解绑分别验收。解绑邮件时应先确定账户能否通过其他已验证凭据进入。 |
 | `CronPrev`、`CronNext` | 按需 | 通用计划时间计算可复用 Go 库。验收同一时区下的前后周期边界及跨过夏令时的定义。 |
 | `ReadFile` | 按需 | 目前玩法内容由启动配置、嵌入资源或路径加载。只有独立运行时扩展需要访问限定的模块资源时才增加公共入口。 |
-| `StreamUserList`、`StreamUserGet`、`StreamCount` | 部分 | 有 [Room.Members][control] 与 [SSE 主题][live]。补任意流的成员清单、单成员查找和计数，分别校验私密流权限与断开后的清理。 |
-| `StreamUserJoin`、`StreamUserUpdate`、`StreamUserLeave` | 缺失 | 验收任意流可登记/修改成员属性和离订，重复订阅去重，断开一次清掉所有所属流。 |
-| `StreamUserKick`、`StreamClose` | 缺失 | 先验定向踢出和整个流关闭，检查其余订户是否继续服务及旧订阅能否继续收消息。 |
-| `StreamSend`、`StreamSendRaw` | 缺失 | 按流与指定成员名单发送内容，可靠和可丢两类负载分别验收。原始消息应走既有大小和授权边界。 |
+| `StreamUserList`、`StreamUserGet`、`StreamCount` | 已有 | [通用实时流](../REALTIME_STREAMS.md)可读取已授权流成员、查单席和计数，支持按策略包含隐藏成员。 |
+| `StreamUserJoin`、`StreamUserUpdate`、`StreamUserLeave` | 等价 | 受权游戏会话可通过 HTTP 加入、修改自身状态及离开。双宿主验证去重、同会话接管、过期与旧连接撤销。[实时流](../REALTIME_STREAMS.md) |
+| `StreamUserKick`、`StreamClose` | 已有 | 受信 Go 可以指定当前成员或关闭整条流，其余成员继续收取，重开的流具有新代次。[实时流](../REALTIME_STREAMS.md) |
+| `StreamSend`、`StreamSendRaw` | 等价 | 按收件席位发送文本或二进制，双宿主验证跨宿主投递、可靠补读、最新值、容量及 Redis 回退。[实时流](../REALTIME_STREAMS.md) |
 | `SessionDisconnect`、`SessionLogout` | 部分 | [Logout][auth] 撤销会话，有房间踢人。补按授权会话关闭实时连接并携带原因，明确单会话与账号全部会话的区别。 |
 | `MatchCreate`、`MatchGet`、`MatchList` | 部分 | [Rooms][rooms] 可新建、取房摘要与列房。补运行时调用的名单/可见性语义和匹配标签查询。 |
 | `MatchSignal` | 缺失 | 与上节 `Match.MatchSignal` 共用一个端到端验收。发送方还需确认跨宿主错误和超时。 |

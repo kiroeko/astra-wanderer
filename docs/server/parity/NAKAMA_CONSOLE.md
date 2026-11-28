@@ -34,7 +34,7 @@
 | `DeleteAccountNote` | 已有 | 删除时核对账号和备注归属，保留请求键，审计只记录备注 ID。[客服备注](../BACKEND.md#运营) · [上游账号][accounts] |
 | `BanAccount` | 已有 | `POST /v1/admin/accounts/{account}/ban` 可封禁、移除在线席位并审计。验收跨宿主和旧会话失效。[运营路由][admin] |
 | `UnbanAccount` | 已有 | `DELETE /v1/admin/accounts/{account}/ban` 恢复登录资格并同步执行解除封禁。验收权限与审计。[运营路由][admin] |
-| `GetAccount` | 部分 | 运营可按账号 ID 读取整合详情，按独立权限展示登录邮箱、用户名、角色及模板。第三方身份绑定详情待补。[账号和权限](../SOCIAL.md#运营账号和社交关系) · [运营经济][ops] |
+| `GetAccount` | 已有 | 运营可按账号 ID 读取整合详情，按独立权限查询登录标识和第三方账号绑定。[账号和权限](../SOCIAL.md#运营账号和社交关系) · [运营经济][ops] |
 | `ListAccounts` | 已有 | 运营目录支持无搜索浏览、按条件搜索与稳定游标续页。登录标识搜索由独立权限控制。删除后的记录随账号删除能力验收。[账号和权限](../SOCIAL.md#运营账号和社交关系) · [上游账号][accounts] |
 | `UpdateAccount` | 部分 | 运营台可按独立权限更改正式玩家及游客的公开显示名。双宿主验证与玩家及 `MultiUpdate` 共用修订、冲突提示和幂等审计。渠道身份变更通过各自的绑定流程处理。[资料编辑](../ACCOUNTS.md#公开资料编辑) · [上游账号][accounts] |
 | `DeleteAccount` | 已有 | 管理员确认指定玩家和原因后提交持久注销。即时撤销会话，后台清理可跨宿主完成。按账号 ID 查询及同请求键重试已验收。[运营注销](../ACCOUNTS.md#运营导出与注销) · [上游账号][accounts] |
@@ -43,8 +43,8 @@
 | `ImportAccountFull` | 已有 | 运营台从归档建立玩家及独立登录，重映射角色和农场归属。真实双宿主验收新账号登录、冲突、资产流水和审计。共享与历史数据的范围在预览展示。[归档导入](../ACCOUNTS.md#导入账号归档) · [上游账号][accounts] |
 | `DeleteAccounts` | 按需 | 上游面向大范围非记录账号清除。Astra 需先确定环境、范围和恢复标准，单账号删除有独立验收。[上游账号][accounts] |
 | `DeleteAllData` | 按需 | 上游为全库清除入口。Astra 有独立的开发库初始化和备份还原。生产是否提供此类操作取决于环境隔离与恢复政策。[上游配置][configrpc] · [Astra 备份][backup] |
-| `Unlink` | 部分 | 玩家可解绑已配置渠道。缺运营选择账户与提供方的通用解绑，验收最后登录身份保护、撤销会话政策和审计。[Astra 渠道][platforms] · [上游解绑][unlink] |
-| `UnlinkSteam` | 部分 | 玩家有 Steam 解绑。运营解绑沿用通用账号身份能力，另外验证重新认证和所属账号冲突。[Astra 渠道][platforms] · [上游解绑][unlink] |
+| `Unlink` | 已有 | 运营按账号、渠道和绑定修订解除渠道身份。跨宿主验收幂等、最后登录身份保护、重绑时隔离和审计。[运营渠道解绑](../ACCOUNTS.md#运营撤销会话和解除渠道绑定) · [上游解绑][unlink] |
+| `UnlinkSteam` | 已有 | Steam 使用通用解绑，验证旧的渠道登录和 GNS 席位撤销，其他登录方式和对应席位保留。[运营渠道解绑](../ACCOUNTS.md#运营撤销会话和解除渠道绑定) |
 | `UnlinkCustom` | 按需 | 自定义身份渠道投入使用时，复用通用解绑并保留最后登录身份保护。[上游解绑][unlink] |
 | `UnlinkDevice` | 按需 | 设备登录渠道投入使用时，按目标账号和具体设备解绑，保留该账号的其他设备。[上游解绑][unlink] |
 | `UnlinkEmail` | 按需 | Astra 以邮箱作为现有身份，需明确替代登录因子和恢复路径后才可提供拆除邮箱身份。[Astra 账号路由][http] · [上游解绑][unlink] |
@@ -115,8 +115,8 @@
 | `GetMatchState` | 部分 | 已有成员与指标、离线回放。缺在线读取指定房当前 tick 的诊断状态，由玩法选择可展示字段。验收并发查询有时限且不阻塞模拟。[Astra 运营路由][admin] · [上游匹配][matches] |
 | `ListAuditLogs` | 已有 | React 审计页和 `GET /v1/admin/audit` 支持按操作者、动作、目标和时间组合筛选，以十进制审计 ID 稳定翻页。[Astra 审计](../BACKEND.md#运营审计) · [上游审计][audit] |
 | `ListAuditLogsUsers` | 已有 | `audit.read` 允许按显示名或 ID 查有审计历史的操作者。跨宿主核对更名、撤出运营角色、删除账号及游标绑定。网页可选择操作者后筛选。[Astra 审计](../BACKEND.md#运营审计) · [跨宿主回归](../../../server/platform/backend/operator_audit_postgres_test.go) |
-| `ListApiEndpoints` | 缺失 | 缺运营端获准可查的公开 API 目录和调用输入描述。根据权限决定登记哪些入口。[上游 API 浏览器][explorer] |
-| `CallApiEndpoint` | 缺失 | 缺运营 API 浏览器从登记入口发起受权限约束的调用。验收调用者、玩家上下文、审计及失败信息。[上游 API 浏览器][explorer] |
+| `ListApiEndpoints` | 已有 | 权限过滤的目录和 OpenAPI 来自运行中的操作注册，网页按调用权限展示输入契约。[运营接口操作](../OPERATIONS.md#运营台) · [上游 API 浏览器][explorer] |
+| `CallApiEndpoint` | 等价 | 运营执行明确允许的只读操作，按领域权限和玩家范围重新授权，记录实际调用人、目标和结果审计。[运营接口操作](../OPERATIONS.md#运营台) |
 | `CallRpcEndpoint` | 缺失 | 缺具名扩展 RPC 的交互式调用。应依赖同一套扩展登记和授权机制，覆盖超时和找不到方法。[上游 API 浏览器][explorer] |
 | `GetRuntime` | 部分 | Astra 仪表盘可看已注册玩法，缺按宿主读扩展、RPC 和渠道适配的运行清单。可直接展示在用的 Go 扩展及版本。[Astra 运营路由][admin] · [上游运行时][runtime] |
 | `RegisteredExtensions` | 按需 | 上游通过已注册运营路由识别 Hiro 系统。采用外部系统时再登记具体系统，通用扩展发现与 `GetRuntime` 有共用基础。[上游扩展][extensions] |

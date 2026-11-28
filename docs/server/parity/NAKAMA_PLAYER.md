@@ -88,19 +88,19 @@
 | `WriteStorageObjects` | 部分 | [PUT 单对象][storage]有修订检查，事务同时更新查询索引。 | 批写原子回滚，测试批内重复键、新增与更新混合及一项版本冲突。 |
 | `DeleteStorageObjects` | 部分 | [DELETE 单对象][storage]按所有者及修订号删除。 | 批内最后一项权限或修订失败时，所有已尝试删除的对象与索引都保留。 |
 | `Event` | 基线缺失，已补 | 已认证玩家通过 `POST /v1/events` 上报带属性的通用事件，SDK 提供 `SubmitEventAsync`。 | 两账号分别到达已注册的 Go 消费端，前置拒绝与队列繁忙各有独立的返回值。[自定义平台事件](../PLATFORM_EVENTS.md) |
-| `RpcFunc` | 部分 | [HTTP 扩展][http-ext]可显式登记路径。 | 按名调用业务函数，复用标准身份和输入边界，定义超时与错误。与实时 `rpc` 对照。 |
+| `RpcFunc` | 已有 | [具名 HTTP RPC](../OPERATIONS.md)和 C# SDK 按名调用有权限的业务函数。 | 验证真实两种玩法、输入契约、超时及调用结果。非房间实时 RPC 另见 `rpc`。 |
 
 ### 榜单、赛事、购买和订阅
 
 | Nakama RPC | 状态 | Astra 当前入口 | 补齐或验收 |
 | --- | --- | --- | --- |
-| `ListLeaderboardRecords` | 部分 | [按赛季和模式分页的胜场榜][board]。 | 核对按多位玩家取记录、通用分数/副分和确定的同分排名。 |
-| `ListLeaderboardRecordsAroundOwner` | 缺失 | [榜单][board]只按榜首或上一页游标读取。 | 直接取某人附近名次，核对榜首、榜尾、无记录及同分。 |
+| `ListLeaderboardRecords` | 已有 | 胜场榜和通用分数榜可分页，也可为多个角色同时查公开成绩。[批查](../LEADERBOARDS.md) | 双宿主验证独立榜的分数、副分、升降序、赛季隔离及同分后的绝对名次。 |
+| `ListLeaderboardRecordsAroundOwner` | 已有 | [胜场榜][board]和[通用分数榜](../LEADERBOARDS.md)均能按角色定位附近成绩。 | 已验收榜首、榜尾、无记录及同分排序。 |
 | `WriteLeaderboardRecord` | 部分 | [权威结算][reward]按胜场写榜。 | 支持受权分数提交、最大值/最小值/设置/累加策略及副分。 |
 | `DeleteLeaderboardRecord` | 缺失 | [榜单][board]提供读取及赛季管理。 | 移除授权范围内的单条成绩并重排，测试重复删除和跨赛季隔离。[上游榜单删除][up-board] |
-| `ListTournaments` | 部分 | [GET /v1/tournaments][event] 按开始时间返回设定数量的赛事。 | 分类、时间窗过滤和游标分页。 |
+| `ListTournaments` | 已有 | [赛事目录](../TOURNAMENTS.md#http-和客户端)按玩法和日期过滤，可从另一宿主继续分页。 | 双宿主验证旧赛期续页和查询条件绑定。 |
 | `JoinTournament` | 已有 | [POST /v1/tournaments/{id}/entries][event] 对拥有的角色幂等报名，到期拒绝。 | 容量、周期和可参加资格单独作为赛事规则验收。 |
-| `ListTournamentRecords` | 部分 | [赛事榜单][event]可读指定实例的榜首。角色附近入口支持历史实例、单角色成绩和双向翻页。 | 同次请求按多个指定角色批查公开成绩仍待核对。 |
+| `ListTournamentRecords` | 已有 | [赛事榜单](../TOURNAMENTS.md#http-和客户端)可从榜首分页，也可批量读取指定赛期的角色成绩。 | 双宿主验收绝对名次、大整数、隐藏成绩、历史实例和失效游标。 |
 | `ListTournamentRecordsAroundOwner` | 已有 | HTTP 与 C# 按赛事实例和角色读附近名次，返回两个方向的游标。[赛事协议](../TOURNAMENTS.md#http-和客户端) | 双宿主核对历史实例隔离、同分次序、绝对名次、前后翻页和隐藏成绩。[回归](../../../server/platform/backend/tournaments_around_postgres_test.go) |
 | `WriteTournamentRecord` | 部分 | [权威结算][reward]为符合赛程和报名时间的角色增加胜场。 | 独立受权成绩提交、分数操作、次数上限和指定周期。 |
 | `DeleteTournamentRecord` | 缺失 | [赛事入口][event]能报名和读结果。 | 校验删除权限、周期和排名更新，明确已发奖后的规则。[上游赛事删除][up-event] |
@@ -151,14 +151,14 @@
 | `matchmaker_remove` | 部分 | 请求 | [DELETE /v1/matchmaking/current][parties]取消本人当前票据。上游按票撤销，验收旧取消请求不可取消重排后的新票。 |
 | `matchmaker_ticket` | 从属 | 响应 | [匹配提交响应][parties]返回本人票据状态和到期时间。随 `matchmaker_add` 验收。 |
 | `notifications` | 部分 | 推送 | [持久收件箱][social]配合 [SSE 变更][live]。缺通用在线临时通知、批量发件和整组推送载荷。 |
-| `rpc` | 部分 | 双向 | [HTTP 扩展][http-ext]和 [UDP 动作回执][wire]各覆盖有限语义。与玩家 `RpcFunc` 共享按名调用、授权和载荷；实时侧验并发请求关联及超时。 |
+| `rpc` | 部分 | 双向 | [具名 HTTP RPC](../OPERATIONS.md)可调用服务操作，[UDP 动作回执][wire]覆盖房间权威动作。GNS 通用具名调用的并发关联与超时待单独核对。 |
 | `status` | 从属 | 响应 | 随 `status_follow` 验收首次订阅的人及会话状态快照。[当前好友列表][social-profile]可读取基础在线。 |
 | `status_follow` | 缺失 | 请求 | [好友查询][social-profile]能轮询基础在线。缺随账号/状态集合建立的明确订阅和初始快照。 |
 | `status_presence_event` | 从属 | 推送 | 随 `status_follow` 验收获授权的增量、掉线清理及被屏蔽者即时停止接收。 |
 | `status_unfollow` | 缺失 | 请求 | [SSE][live]按连接撤订固定主题。缺按用户取消状态订阅并停止后续推送。 |
 | `status_update` | 部分 | 请求 | [POST /v1/presence][parties]更新基础在线时间。缺具名可见状态文本及订阅者通知。 |
-| `stream_data` | 缺失 | 推送 | [SSE][live]有固定主题；[权威房][room-step]有可见性广播。缺通用服务端流定向载荷与交付选择。 |
-| `stream_presence_event` | 缺失 | 推送 | [席位、SSE][room-step]各自维护成员/订阅。缺任意流 join/leave 变更和断线批量撤订。 |
+| `stream_data` | 等价 | 推送 | [通用实时流](../REALTIME_STREAMS.md)支持广播或定向发送文本与二进制，分别提供短期可靠补读和最新值合并。 |
+| `stream_presence_event` | 等价 | 推送 | [通用实时流](../REALTIME_STREAMS.md)以游戏会话维护名册快照，支持隐藏订户、明确离开、租约及同会话接管。 |
 | `ping` | 已有 | 请求 | [UDP Ping 与 Pong][wire]由客户端探测并估算时钟。GNS 和 SSE 也保活。 |
 | `pong` | 从属 | 响应或被动接收 | [房间心跳处理][room-step] 回送请求 nonce 与服务端 tick，随 `ping` 验收。Nakama 接收客户端同名消息时无需执行业务。 |
 
