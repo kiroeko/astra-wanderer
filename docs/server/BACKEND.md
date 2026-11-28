@@ -190,6 +190,14 @@ HTTP 使用 `/v1`。客户端注册 `POST /v1/accounts`，用 `POST /v1/sessions
 
 运营角色默认可读，管理员可发布和撤回。运营接口中的公告和通知编号用十进制字符串。撤回保留原事件键，重复请求和源事件重试不会重新显示通知。发布审计记录操作者和受众，撤回审计记录操作者、收件账号和原因，正文留在通知详情。付款、奖励、队伍等原事件继续由各自系统负责。[双宿主验收](../../server/scripts/postgres_announcement_checks.py) · [运营台](../admin/README.md)
 
+### 批量业务通知与在线投递
+
+受信 Go 模块可调用 `Store.SendNotificationBatch`，一次向多个账号写入最多 64 条持久通知。单条 JSON 对象不超过 4 KiB，整批内容和标识合计不超过 64 KiB。来源和请求键标识批次。接收者、项目键及 JSON 内容经规范化后相同的重试返回原条数，内容变化返回冲突。批次回执、收件箱和 SSE 修订同事务提交。玩家可在收件箱按正常规则补读。 [持久批次实现](../../server/platform/backend/notification_batches.go)
+
+`Store.SendOnlineNotifications` 按指定账号即时投递，`Store.BroadcastOnlineNotification` 向调用时捕获的活跃订阅广播一条消息。广播最多覆盖 4,096 个活跃订阅，超过上限时拒绝整个广播。排队前会再次检查当前游戏会话。返回值表示已入队的订阅数。每账号最多三个在线通知订阅，每条订阅最多排八批，超过时移除最早批次，未交付的批次十秒后过期。正常关闭连接会清理队列。宿主意外退出时，未交付的短期队列仍会按时过期，订阅租约最长 30 秒。新连接使用独立订阅标识。临时消息只从活跃订阅读取。 [在线投递实现](../../server/platform/backend/notification_online.go)
+
+客户端用 C# `BackendClient.LiveEventsAsync(onlineNotifications: true)` 订阅同一条 `/v1/live`，同时接收状态变更提示和每批 `online_notifications` 载荷。启用 Redis 时由它唤醒其他宿主，断开时用 PostgreSQL 轮询在保留期内继续取短期队列。 [C# 与数据库回归](../../server/platform/backend/notification_sdk_postgres_test.go) · [Redis 回归](../../server/platform/backend/notification_redis_postgres_test.go)
+
 赛季和总榜使用 `/v1/leaderboards/{mode}`。每个角色的名次按胜场降序和角色 ID 排序，翻页使用 `next_cursor`。`GET /v1/leaderboards/{mode}/around/{character}` 返回该角色的绝对名次与附近成绩。可选 `season` 和 `limit`，默认返回 11 条，最多 100 条。临近榜单边缘时从另一侧补齐，角色无成绩时返回 404。玩法也可以使用独立的积分或竞速榜。[通用分数榜](LEADERBOARDS.md)
 
 ## 运营

@@ -163,7 +163,7 @@
 | `SessionDisconnect`、`SessionLogout` | 部分 | [Logout][auth] 撤销会话，有房间踢人。补按授权会话关闭实时连接并携带原因，明确单会话与账号全部会话的区别。 |
 | `MatchCreate`、`MatchGet`、`MatchList` | 部分 | [Rooms][rooms] 可新建、取房摘要与列房。补运行时调用的名单/可见性语义和匹配标签查询。 |
 | `MatchSignal` | 已有 | 与 `Match.MatchSignal` 共用跨宿主应答及其错误、超时、房间关闭和回放验收。[信号回归](../../../server/platform/backend/room_signal_postgres_test.go) |
-| `NotificationSend`、`NotificationsSend`、`NotificationSendAll` | 部分 | [通知表和订阅][notification] 已覆盖个人持久投递。分别验单发、数组批发、全服分段投递，以及只在在线时显示的临时通知。 |
+| `NotificationSend`、`NotificationsSend`、`NotificationSendAll` | 已有 | 受信 Go 支持单条或整批持久通知、定向在线通知和活跃订阅广播。持续全服公告沿用后台分页。真实 PostgreSQL、Redis 和 C# 验证整批回滚、跨宿主重试、接收者隔离、断开重连以及广播受众的时间边界。[批量协议](../BACKEND.md#批量业务通知与在线投递) · [上游实现](https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/core_notification.go#L58) |
 | `NotificationsList`、`NotificationsGetId` | 部分 | 有本人分页读取和已读状态。补运营或受信代码按明确 ID 批查，验证接收者隔离。 |
 | `NotificationsUpdate`、`NotificationsDelete`、`NotificationsDeleteId` | 部分 | [收件箱][notification] 有已读。补内容变更和删除，区分接收者请求与运营请求，一次传多个 ID 的失败语义单验。 |
 | `WalletUpdate`、`WalletsUpdate` | 已有 | 单个或多个角色的具名币种增量由受信的 `Store.MultiUpdate` 原子提交。真实 PostgreSQL 验证跨币种整批回滚、并发余额争用、幂等回执和强制流水。[钱包协议](../DATA.md#钱包与资产流水) |

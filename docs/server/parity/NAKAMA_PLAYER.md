@@ -150,7 +150,7 @@
 | `matchmaker_matched` | 从属 | 推送 | [SSE 匹配变更][live]后读取本人结果和个人入场票。随提交验收多人全部分配成功才提交，以及授权隔离。 |
 | `matchmaker_remove` | 部分 | 请求 | [DELETE /v1/matchmaking/current][parties]取消本人当前票据。上游按票撤销，验收旧取消请求不可取消重排后的新票。 |
 | `matchmaker_ticket` | 从属 | 响应 | [匹配提交响应][parties]返回本人票据状态和到期时间。随 `matchmaker_add` 验收。 |
-| `notifications` | 部分 | 推送 | [持久收件箱][social]配合 [SSE 变更][live]。缺通用在线临时通知、批量发件和整组推送载荷。 |
+| `notifications` | 已有 | 推送 | 持久消息通过 SSE 提示刷新收件箱。C# 可在同一连接订阅即发即收的整批通知。真实双宿主验证权限、完整载荷、广播范围和断线后收件箱隔离。[批量协议](../BACKEND.md#批量业务通知与在线投递) |
 | `rpc` | 部分 | 双向 | [具名 HTTP RPC](../OPERATIONS.md)可调用服务操作，[UDP 动作回执][wire]覆盖房间权威动作。GNS 通用具名调用的并发关联与超时待单独核对。 |
 | `status` | 从属 | 响应 | 随 `status_follow` 验收首次订阅的人及会话状态快照。[当前好友列表][social-profile]可读取基础在线。 |
 | `status_follow` | 等价 | 请求 | 以游戏会话对当前好友建立订阅并取得初始快照。跨宿主校验屏蔽和会话隔离。[状态订阅](../BACKEND.md#好友在线状态订阅) |

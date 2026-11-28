@@ -1,0 +1,81 @@
+package backend
+
+import (
+	"bufio"
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestPostgresBusinessNotificationsSDK(t *testing.T) {
+	dll := os.Getenv("ASTRA_CLIENT_TEST_DLL")
+	if dll == "" {
+		t.Skip("run the PostgreSQL fixture with --client to exercise notifications via the C# SDK")
+	}
+	entry, worker := testPostgresStore(t), testPostgresStore(t)
+	ctx, stop := context.WithTimeout(t.Context(), 22*time.Second)
+	defer stop()
+	_, host := chatPresenceFixtureHosts(t, ctx, entry, worker)
+	email, password := strings.ToLower(rand.Text())+"@example.test", rand.Text()
+	player, err := entry.CreateAccount(ctx, email, "Notification fixture", password, Player)
+	if err != nil {
+		t.Fatal(err)
+	}
+	process := exec.CommandContext(ctx, "dotnet", dll, "business-notifications")
+	stdout, err := process.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdin, err := process.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	process.Stderr = os.Stderr
+	if err := process.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if process.ProcessState == nil {
+			_ = process.Process.Kill()
+			_ = process.Wait()
+		}
+	})
+	if err := json.NewEncoder(stdin).Encode([]string{host.URL, email, password}); err != nil {
+		t.Fatal(err)
+	}
+	if err := stdin.Close(); err != nil {
+		t.Fatal(err)
+	}
+	lines := bufio.NewScanner(stdout)
+	await := func(marker string) {
+		t.Helper()
+		for lines.Scan() {
+			if lines.Text() == marker {
+				return
+			}
+		}
+		t.Fatalf("notification SDK did not report %s: %v", marker, lines.Err())
+	}
+	await("NOTICES_READY")
+	if count, err := entry.SendNotificationBatch(ctx, rand.Text(), "sdk", []BusinessNotification{
+		{player.ID, "saved", "saved_notice", []byte(`{}`)},
+	}); err != nil || count != 1 {
+		t.Fatalf("durable notification count=%d: %v", count, err)
+	}
+	if count, err := entry.SendOnlineNotifications(ctx, []BusinessNotification{
+		{player.ID, "first", "arrival", []byte(`{"serial":9007199254740993123456789}`)},
+		{player.ID, "second", "short_notice", []byte(`{}`)},
+	}); err != nil || count != 1 {
+		t.Fatalf("online notification subscriptions=%d: %v", count, err)
+	}
+	await("NOTICES_RECEIVED")
+	if err := process.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	awaitNotificationSubscriptions(t, ctx, entry, player.ID, 0)
+}

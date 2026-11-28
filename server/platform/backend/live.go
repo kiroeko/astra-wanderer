@@ -304,29 +304,52 @@ func (a *API) registerLiveRoutes() {
 
 func (a *API) streamLive(w http.ResponseWriter, r *http.Request) error {
 	setup, done := context.WithTimeout(r.Context(), 4*time.Second)
+	defer done()
 	user, err := a.authenticate(r.WithContext(setup), "game")
 	if err != nil {
-		done()
 		return err
 	}
 	watches := []liveWatch{{roomTopic, "rooms"}, {inboxTopic(user.ID), "notifications"}, {matchTopic(user.ID), "matchmaking"}}
-	scope, target := r.URL.Query().Get("scope"), r.URL.Query().Get("channel")
+	query := r.URL.Query()
+	scope, target := query.Get("scope"), query.Get("channel")
 	if scope != "" || target != "" {
 		r.SetPathValue("scope", scope)
 		r.SetPathValue("channel", target)
 		channel, err := a.authorizeLiveChat(r.WithContext(setup), user)
 		if err != nil {
-			done()
 			return err
 		}
 		watches = append(watches, liveWatch{chatTopic(channel), "chat"})
 	}
-	done()
+	online := query.Get("online_notifications")
+	if online != "" && online != "true" && online != "false" {
+		return ErrInvalid
+	}
+	if online == "true" {
+		watches = append(watches, liveWatch{onlineInboxTopic(user.ID), "online_notifications"})
+	}
 	client, err := a.live.subscribe(user.ID, liveSubscription{watches: watches})
 	if err != nil {
 		return err
 	}
 	defer a.live.unsubscribe(client)
+	var onlineID string
+	if online == "true" {
+		access, err := requestBearerHash(r)
+		if err != nil {
+			return err
+		}
+		onlineID, err = a.store.subscribeOnlineNotifications(setup, user, access)
+		if err != nil {
+			return err
+		}
+		defer func() {
+			cleanup, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), time.Second)
+			defer cancel()
+			a.store.closeOnlineNotifications(cleanup, onlineID)
+		}()
+	}
+	done()
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("X-Accel-Buffering", "no")
 	writer := http.NewResponseController(w)
@@ -337,6 +360,7 @@ func (a *API) streamLive(w http.ResponseWriter, r *http.Request) error {
 	defer keepalive.Stop()
 	for {
 		var updates uint32
+		renew := false
 		select {
 		case <-r.Context().Done():
 			return nil
@@ -348,20 +372,51 @@ func (a *API) streamLive(w http.ResponseWriter, r *http.Request) error {
 				continue
 			}
 		case <-keepalive.C:
+			renew = true
 		}
 		if !a.validateLive(r, user, scope != "") {
 			return nil
 		}
+		if renew && onlineID != "" {
+			ctx, cancel := context.WithTimeout(r.Context(), time.Second)
+			err := a.store.renewOnlineNotifications(ctx, onlineID)
+			cancel()
+			if err != nil {
+				return nil
+			}
+		}
 		var events []string
+		onlineChanged := false
 		for index, watch := range client.watches {
-			if updates&(1<<index) != 0 {
+			if updates&(1<<index) == 0 {
+				continue
+			}
+			if watch.event == "online_notifications" {
+				onlineChanged = true
+			} else {
 				events = append(events, watch.event)
 			}
 		}
-		if !writeLive(w, writer, events) {
+		if (len(events) != 0 || !onlineChanged) && !writeLive(w, writer, events) {
+			return nil
+		}
+		if onlineChanged && !a.writeOnlineNotificationEvents(r.Context(), w, writer, onlineID) {
 			return nil
 		}
 	}
+}
+
+func (a *API) writeOnlineNotificationEvents(ctx context.Context, w http.ResponseWriter, writer *http.ResponseController, id string) bool {
+	check, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	notifications, err := a.store.takeOnlineNotifications(check, id)
+	if err != nil || len(notifications) == 0 {
+		return err == nil
+	}
+	payload, err := json.Marshal(struct {
+		Notifications []OnlineNotification `json:"notifications"`
+	}{notifications})
+	return err == nil && writeLiveJSON(w, writer, "online_notifications", payload)
 }
 
 func (a *API) authorizeLiveChat(r *http.Request, user Identity) (chatChannel, error) {

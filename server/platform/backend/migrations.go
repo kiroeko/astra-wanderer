@@ -103,6 +103,10 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 		return err
 	}
 	checks := []struct{ name, query string }{
+		{"business notification receipts", `SELECT source, request_key, payload_hash FROM business_notification_batches LIMIT 0`},
+		{"online notification delivery", `SELECT s.account_id, s.session_id, s.access_hash, s.expires_at,
+			d.messages, d.created_at, d.expires_at FROM online_notification_subscriptions s
+			LEFT JOIN online_notification_deliveries d ON d.subscription_id = s.id LIMIT 0`},
 		{"announcements", `SELECT id, created_by, request_key, audience, account_id, title, body,
 			delivered, created_at, cursor_at, cursor_id, completed_at FROM announcements LIMIT 0`},
 		{"host placement", `SELECT role, placement_paused, region, mode_keys, max_rooms, max_connections,

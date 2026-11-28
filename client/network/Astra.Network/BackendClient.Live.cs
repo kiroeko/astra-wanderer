@@ -1,10 +1,19 @@
 using System.Net.Http.Headers;
 using System.Runtime.CompilerServices;
+using System.Text.Json;
 
 namespace Astra.Network;
 
 public sealed record BackendChatSubscription(string Scope, string Channel, string CharacterId = "");
 public enum BackendChange { Ready, Rooms, Notifications, Matchmaking, Chat }
+public sealed record BackendOnlineNotification(string Kind, JsonElement Data, DateTimeOffset CreatedAt);
+
+public abstract record BackendLiveEvent
+{
+    public sealed record Change(BackendChange Kind) : BackendLiveEvent;
+    public sealed record OnlineNotifications(BackendOnlineNotification[] Notifications) : BackendLiveEvent;
+}
+
 
 public sealed record BackendRoomQuery(string Mode = "", string Sort = "", int Limit = 256, int Offset = 0, int MinSeats = 0,
     IReadOnlyDictionary<string, string>? Labels = null);
@@ -24,20 +33,34 @@ public sealed partial class BackendClient
     public async IAsyncEnumerable<BackendChange> LiveAsync(BackendChatSubscription? chat = null,
         [EnumeratorCancellation] CancellationToken stop = default)
     {
+        await foreach (var update in LiveEventsAsync(chat, stop: stop))
+        {
+            if (update is BackendLiveEvent.Change change)
+                yield return change.Kind;
+        }
+    }
+
+    /// <summary>Observe invalidations and optionally consume notifications sent while this subscription is active.</summary>
+    public async IAsyncEnumerable<BackendLiveEvent> LiveEventsAsync(BackendChatSubscription? chat = null,
+        bool onlineNotifications = false, [EnumeratorCancellation] CancellationToken stop = default)
+    {
         var path = chat is null ? "v1/live" : $"v1/live?scope={Uri.EscapeDataString(chat.Scope)}" +
             $"&channel={Uri.EscapeDataString(chat.Channel)}&character_id={Uri.EscapeDataString(chat.CharacterId)}";
+        if (onlineNotifications)
+            path += chat is null ? "?online_notifications=true" : "&online_notifications=true";
         using var response = await OpenEventStreamAsync(path, stop);
         using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(stop));
-        BackendChange? pending = null;
+        string? kind = null;
+        string? data = null;
         while (await reader.ReadLineAsync(stop) is { } line)
         {
-            if (line.Length == 0 && pending is { } change)
+            if (line.StartsWith("event: ", StringComparison.Ordinal))
+                kind = line[7..];
+            else if (line.StartsWith("data: ", StringComparison.Ordinal))
+                data = line[6..];
+            else if (line.Length == 0)
             {
-                yield return change;
-                pending = null;
-            }
-            else if (line.StartsWith("event: ", StringComparison.Ordinal))
-                pending = line[7..] switch
+                BackendChange? change = kind switch
                 {
                     "ready" => BackendChange.Ready,
                     "rooms" => BackendChange.Rooms,
@@ -46,7 +69,24 @@ public sealed partial class BackendClient
                     "chat" => BackendChange.Chat,
                     _ => null,
                 };
+                if (change is { } value)
+                    yield return new BackendLiveEvent.Change(value);
+                else if (onlineNotifications && kind == "online_notifications")
+                    yield return ReadOnlineNotifications(data);
+                kind = null;
+                data = null;
+            }
         }
+    }
+
+    private static BackendLiveEvent.OnlineNotifications ReadOnlineNotifications(string? data)
+    {
+        var update = data is null ? null : JsonSerializer.Deserialize<BackendLiveEvent.OnlineNotifications>(data, JsonOptions);
+        if (update?.Notifications is not { Length: > 0 } items ||
+            items.Any(item => item is null || string.IsNullOrWhiteSpace(item.Kind) ||
+                item.Data.ValueKind != JsonValueKind.Object || item.CreatedAt == default))
+            throw new InvalidDataException("The online notification event has an invalid payload.");
+        return update;
     }
 
     private async Task<HttpResponseMessage> OpenEventStreamAsync(string path, CancellationToken stop)
