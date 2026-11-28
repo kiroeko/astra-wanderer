@@ -2,6 +2,12 @@
 
 玩家账号、角色、存档及资产都以 PostgreSQL 中的稳定账号 ID 或角色 ID 关联。登录和绑定在通用服务端执行，玩法层使用已经授权的账号及角色。玩家 HTTP 会话仍使用相同的访问令牌、刷新令牌与 `game` 范围。[账号与角色接口](BACKEND.md#账号角色和入房)
 
+## 按 ID 批量读取账号
+
+受信 Go 服务可调用 `Store.LookupAccounts`。运营接口 `POST /v1/admin/accounts/lookup` 要求 `accounts.read`，请求为 `{"account_ids":["id-a","id-b"]}`。每次最多传 64 个 ID，结果 `accounts` 按第一次出现的顺序去重，跳过不存在或进入删除流程的账号。封禁账号仍可查询，空列表返回空数组。
+
+有 `accounts.identity` 的运营账号可以看到邮箱、用户名及适用的邮箱验证状态。有 `acl.manage` 时可以看到账号的运营权限模板。密码、令牌和第三方身份凭据均不返回。[双宿主 PostgreSQL 验证](../../server/platform/backend/account_lookup_postgres_test.go)
+
 ## 公开资料编辑
 
 当前公开资料字段为 `display_name`。显示名会去掉首尾空白，限 1 至 32 个 Unicode 字符，可以同名。登录邮箱、用户名和密码使用各自的身份流程。玩法可继续用公开资料存档集合保存自定义字段。

@@ -11,7 +11,7 @@ import (
 	"unicode/utf8"
 )
 
-type operatorAccountSummary struct {
+type AccountSummary struct {
 	ID          string     `json:"id"`
 	DisplayName string     `json:"display_name"`
 	Role        Role       `json:"role"`
@@ -22,12 +22,12 @@ type operatorAccountSummary struct {
 }
 
 type operatorAccountDirectory struct {
-	Accounts   []operatorAccountSummary `json:"accounts"`
-	NextCursor string                   `json:"next_cursor,omitempty"`
+	Accounts   []AccountSummary `json:"accounts"`
+	NextCursor string           `json:"next_cursor,omitempty"`
 }
 
-type operatorAccountDetails struct {
-	operatorAccountSummary
+type AccountDetails struct {
+	AccountSummary
 	Email           string `json:"email,omitempty"`
 	EmailVerified   *bool  `json:"email_verified,omitempty"`
 	Username        string `json:"username,omitempty"`
@@ -36,8 +36,8 @@ type operatorAccountDetails struct {
 }
 
 type operatorAccountProfile struct {
-	Account    operatorAccountDetails `json:"account"`
-	Characters *[]Character           `json:"characters,omitempty"`
+	Account    AccountDetails `json:"account"`
+	Characters *[]Character   `json:"characters,omitempty"`
 }
 
 const operatorAccountColumns = `a.id, a.display_name, a.role, a.guest, a.banned_until, a.created_at, ` + onlineSQL
@@ -45,6 +45,7 @@ const operatorAccountColumns = `a.id, a.display_name, a.role, a.guest, a.banned_
 func (a *API) registerOperatorAccountRoutes() {
 	const path = "/v1/admin/accounts"
 	a.operator("GET "+path, "accounts.read", a.listOperatorAccounts)
+	a.operator("POST "+path+"/lookup", "accounts.read", a.lookupOperatorAccounts)
 	a.operator("GET "+path+"/{account}", "accounts.read", a.operatorAccountDetail)
 	a.operator("PATCH "+path+"/{account}/profile", accountProfileWritePermission, a.updateOperatorAccountDisplayName)
 	a.operator("POST "+path+"/{account}/export", "accounts.export", a.exportOperatorAccount)
@@ -100,13 +101,13 @@ func readOperatorAccountPage(ctx context.Context, tx *sql.Tx, search, after, sco
 		return operatorAccountDirectory{}, err
 	}
 	defer rows.Close()
-	page := operatorAccountDirectory{Accounts: make([]operatorAccountSummary, 0, limit)}
+	page := operatorAccountDirectory{Accounts: make([]AccountSummary, 0, limit)}
 	for rows.Next() {
 		if len(page.Accounts) == limit {
 			page.NextCursor = keysetCursor(scope, page.Accounts[limit-1].ID)
 			break
 		}
-		var item operatorAccountSummary
+		var item AccountSummary
 		if err := rows.Scan(&item.ID, &item.DisplayName, &item.Role, &item.Guest, &item.BannedUntil, &item.CreatedAt, &item.Online); err != nil {
 			return operatorAccountDirectory{}, err
 		}
@@ -130,23 +131,15 @@ func (a *API) operatorAccountDetail(w http.ResponseWriter, r *http.Request, acto
 	if err != nil {
 		return err
 	}
-	var profile operatorAccountProfile
-	item := &profile.Account
-	err = tx.QueryRowContext(ctx, `SELECT `+operatorAccountColumns+`,
-		CASE WHEN $2 THEN email ELSE '' END, CASE WHEN $2 THEN username ELSE '' END,
-		CASE WHEN $2 AND email <> '' THEN EXISTS (SELECT 1 FROM account_email_verifications v
-			WHERE v.account_id = a.id AND v.email = a.email AND v.verified_at IS NOT NULL) END,
-		CASE WHEN $3 THEN COALESCE(operator_acl_key, '') ELSE '' END, a.profile_revision::text FROM accounts a
-		WHERE a.id = $1 AND a.deletion_requested_at IS NULL`,
-		id, slices.Contains(access.Permissions, "accounts.identity"), slices.Contains(access.Permissions, "acl.manage")).
-		Scan(&item.ID, &item.DisplayName, &item.Role, &item.Guest, &item.BannedUntil, &item.CreatedAt, &item.Online,
-			&item.Email, &item.Username, &item.EmailVerified, &item.ACLTemplate, &item.ProfileRevision)
-	if IsMissing(err) {
-		return ErrNotFound
-	}
+	accounts, err := readAccountDetails(ctx, tx, []string{id}, slices.Contains(access.Permissions, "accounts.identity"),
+		slices.Contains(access.Permissions, "acl.manage"))
 	if err != nil {
 		return err
 	}
+	if len(accounts) == 0 {
+		return ErrNotFound
+	}
+	profile := operatorAccountProfile{Account: accounts[0]}
 	if slices.Contains(access.Permissions, "characters.read") {
 		characters, err := readCharacters(ctx, tx, id)
 		if err != nil {
