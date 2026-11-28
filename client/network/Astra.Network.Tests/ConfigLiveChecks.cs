@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -16,6 +15,7 @@ internal static class ConfigLiveChecks
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         var stop = timeout.Token;
         var key = $"sdk-live-{Guid.NewGuid():N}";
+        var unwatchedKey = $"unwatched-{Guid.NewGuid():N}";
         using var player = new BackendClient(worker);
         var email = $"{key}@example.test";
         var password = Guid.NewGuid().ToString("N");
@@ -31,23 +31,29 @@ internal static class ConfigLiveChecks
             if (!initial.Snapshot || initial.Release is not null)
                 throw new InvalidOperationException("An unpublished config must open with the missing snapshot.");
 
-            var activationClock = Stopwatch.StartNew();
             var first = await PublishAsync(writer, key, 4, null, stop);
-            await PublishAsync(writer, $"unwatched-{Guid.NewGuid():N}", 999, null, stop);
+            await PublishAsync(writer, unwatchedKey, 999, null, stop);
             var changed = await ReadAsync(stream, key);
             if (changed.Snapshot || changed.Release?.Id != first.Id || changed.Release.Value.GetProperty("value").GetInt32() != 4)
                 throw new InvalidOperationException("Publication on the other host did not reach this configured key.");
 
-            // The first receipt's clock is PostgreSQL's. Its container may
-            // have a wall-clock offset from the Windows SDK process.
+            // Use immediate publication receipts to sample the same PostgreSQL
+            // clock that decides when a release is active.
             var effective = first.EffectiveAt.AddSeconds(3);
             var delayed = await PublishAsync(writer, key, 9, effective, stop);
+            var before = await PublishAsync(writer, unwatchedKey, 999, null, stop);
+            if (before.EffectiveAt >= effective)
+                throw new InvalidOperationException("The fixture missed the interval before the scheduled release.");
             if ((await player.ConfigAsync(key, stop)).Id != first.Id)
                 throw new InvalidOperationException("A scheduled release became readable early.");
             changed = await ReadAsync(stream, key);
-            if (changed.Release?.Id != delayed.Id || changed.Release.EffectiveAt != effective ||
-                activationClock.Elapsed < TimeSpan.FromSeconds(2.8))
-                throw new InvalidOperationException("The scheduled release did not activate at its configured time.");
+            var after = await PublishAsync(writer, unwatchedKey, 999, null, stop);
+            if (changed is not { Snapshot: false, Release: { } active } || active.Id != delayed.Id ||
+                active.EffectiveAt != effective || active.Value.GetProperty("value").GetInt32() != 9 ||
+                after.EffectiveAt < effective)
+                throw new InvalidOperationException($"Scheduled release {delayed.Id} at {effective:O} yielded " +
+                    $"{changed.Release?.Id ?? "<none>"} at {changed.Release?.EffectiveAt:O} " +
+                    $"with the database clock at {after.EffectiveAt:O} (snapshot={changed.Snapshot}).");
 
             var page = await player.ConfigsAsync("sdk-live", 8, stop);
             if (!page.Items.Any(release => release.Key == key && release.Id == delayed.Id))
