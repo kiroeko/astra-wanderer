@@ -13,6 +13,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
@@ -36,13 +37,42 @@ func clearPostgreSQLEnvironment() error {
 }
 
 type databaseSettings struct {
-	DSN      *string `json:"dsn"`
-	Host     string  `json:"host"`
-	Port     uint16  `json:"port"`
-	Name     string  `json:"name"`
-	User     string  `json:"user"`
-	Password string  `json:"password"`
-	SSLMode  string  `json:"ssl_mode"`
+	DSN      *string               `json:"dsn"`
+	Host     string                `json:"host"`
+	Port     uint16                `json:"port"`
+	Name     string                `json:"name"`
+	User     string                `json:"user"`
+	Password string                `json:"password"`
+	SSLMode  string                `json:"ssl_mode"`
+	Pool     *databasePoolSettings `json:"pool"`
+}
+
+type databasePoolSettings struct {
+	MaxOpenConnections *int      `json:"max_open_connections"`
+	MaxIdleConnections *int      `json:"max_idle_connections"`
+	MaxIdleTime        *duration `json:"max_idle_time"`
+	MaxLifetime        *duration `json:"max_lifetime"`
+}
+
+func (p *databasePoolSettings) effective() backend.DatabasePoolConfig {
+	pool := backend.DefaultDatabasePoolConfig()
+	if p == nil {
+		return pool
+	}
+	if p.MaxOpenConnections != nil {
+		pool.MaxOpenConnections = *p.MaxOpenConnections
+		pool.MaxIdleConnections = min(pool.MaxIdleConnections, pool.MaxOpenConnections)
+	}
+	if p.MaxIdleConnections != nil {
+		pool.MaxIdleConnections = *p.MaxIdleConnections
+	}
+	if p.MaxIdleTime != nil {
+		pool.MaxIdleTime = time.Duration(*p.MaxIdleTime)
+	}
+	if p.MaxLifetime != nil {
+		pool.MaxLifetime = time.Duration(*p.MaxLifetime)
+	}
+	return pool
 }
 
 func (d *databaseSettings) UnmarshalJSON(data []byte) error {
@@ -56,9 +86,22 @@ func (d *databaseSettings) UnmarshalJSON(data []byte) error {
 		if err := json.Unmarshal(data, &provided); err != nil {
 			return err
 		}
-		if len(provided) != 1 || strings.TrimSpace(*fields.DSN) == "" {
-			return errors.New("database.dsn requires a connection string and its own database object")
+		allowed := 1
+		if fields.Pool != nil {
+			allowed++
 		}
+		if len(provided) != allowed || strings.TrimSpace(*fields.DSN) == "" {
+			return errors.New("database.dsn requires a connection string and cannot be combined with individual connection fields")
+		}
+	}
+	pool := fields.Pool.effective()
+	if err := pool.Validate(); err != nil {
+		return fmt.Errorf("database.pool: %w", err)
+	}
+	// Matchmaking can pin four mode locks and a shared gate while running SQL
+	// on another pooled connection.
+	if pool.MaxOpenConnections < 6 {
+		return errors.New("database.pool.max_open_connections must be at least 6 for the host")
 	}
 	*d = databaseSettings(fields)
 	return nil
@@ -150,5 +193,5 @@ func (d databaseSettings) openStore(ctx context.Context) (*backend.Store, error)
 	if err != nil {
 		return nil, err
 	}
-	return backend.OpenPostgreSQL(ctx, cfg.ConnString())
+	return backend.OpenPostgreSQLWithPool(ctx, cfg.ConnString(), d.Pool.effective())
 }

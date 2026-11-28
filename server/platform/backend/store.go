@@ -25,6 +25,7 @@ var (
 
 type Store struct {
 	db                   *sql.DB
+	pool                 DatabasePoolConfig
 	passwordSlots        chan struct{}
 	configSchemas        sync.Map // string config key -> *configContract
 	segmentMu            sync.RWMutex
@@ -39,9 +40,43 @@ func OpenStore(ctx context.Context, dsn string) (*Store, error) {
 	return OpenPostgreSQL(ctx, dsn)
 }
 
+// DatabasePoolConfig sets the per-process SQL connection budget.
+type DatabasePoolConfig struct {
+	MaxOpenConnections int
+	MaxIdleConnections int
+	MaxIdleTime        time.Duration
+	MaxLifetime        time.Duration
+}
+
+func DefaultDatabasePoolConfig() DatabasePoolConfig {
+	return DatabasePoolConfig{MaxOpenConnections: 24, MaxIdleConnections: 8,
+		MaxIdleTime: 5 * time.Minute, MaxLifetime: 30 * time.Minute}
+}
+
+func (p DatabasePoolConfig) Validate() error {
+	if p.MaxOpenConnections < 1 {
+		return errors.New("max_open_connections must be positive")
+	}
+	if p.MaxIdleConnections < 0 || p.MaxIdleConnections > p.MaxOpenConnections {
+		return errors.New("max_idle_connections must be between 0 and max_open_connections")
+	}
+	if p.MaxIdleTime < 0 || p.MaxLifetime < 0 {
+		return errors.New("max_idle_time and max_lifetime must be non-negative durations")
+	}
+	return nil
+}
+
 // OpenPostgreSQL opens the application's dedicated database. The operator
 // applies the schema separately from starting the game process.
 func OpenPostgreSQL(ctx context.Context, dsn string) (*Store, error) {
+	return OpenPostgreSQLWithPool(ctx, dsn, DefaultDatabasePoolConfig())
+}
+
+// OpenPostgreSQLWithPool opens a store with an explicit connection budget.
+func OpenPostgreSQLWithPool(ctx context.Context, dsn string, pool DatabasePoolConfig) (*Store, error) {
+	if err := pool.Validate(); err != nil {
+		return nil, err
+	}
 	if strings.TrimSpace(dsn) == "" {
 		return nil, errors.New("a PostgreSQL connection string is required")
 	}
@@ -62,16 +97,16 @@ func OpenPostgreSQL(ctx context.Context, dsn string) (*Store, error) {
 			Codec: &pgtype.TimestamptzCodec{ScanLocation: time.UTC}})
 		return nil
 	}))
-	db.SetMaxOpenConns(24)
-	db.SetMaxIdleConns(8)
-	db.SetConnMaxIdleTime(5 * time.Minute)
-	db.SetConnMaxLifetime(30 * time.Minute)
+	db.SetMaxOpenConns(pool.MaxOpenConnections)
+	db.SetMaxIdleConns(pool.MaxIdleConnections)
+	db.SetConnMaxIdleTime(pool.MaxIdleTime)
+	db.SetConnMaxLifetime(pool.MaxLifetime)
 	if err := db.PingContext(probe); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("connect to PostgreSQL: %w", err)
 	}
 	publisherContext, stopPublishers := context.WithCancel(context.Background())
-	return &Store{db: db, passwordSlots: make(chan struct{}, min(4, runtime.GOMAXPROCS(0))),
+	return &Store{db: db, pool: pool, passwordSlots: make(chan struct{}, min(4, runtime.GOMAXPROCS(0))),
 		livePublisherConfig: config.Copy(), livePublisherContext: publisherContext, stopLivePublishers: stopPublishers,
 	}, nil
 }

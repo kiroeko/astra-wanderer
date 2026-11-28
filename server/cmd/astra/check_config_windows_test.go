@@ -11,7 +11,8 @@ import (
 
 func TestCheckConfigReportsEffectiveSettingsWithoutCredentials(t *testing.T) {
 	path := writeServeConfig(t, `{"format_version":1,
-		"database":{"host":"db.example.invalid","name":"preview","user":"game","password":"sensitive-fixture"},
+		"database":{"host":"db.example.invalid","name":"preview","user":"game","password":"sensitive-fixture",
+			"pool":{"max_open_connections":16,"max_idle_connections":0,"max_idle_time":"0s","max_lifetime":"15m"}},
 		"redis":{"url":"rediss://:redis-secret@cache.example.invalid:6380/0"},
 		"administrators":[{"username":"operations-fixture","display_name":"Secret name","password":"admin-fixture-secret"}],
 		"host":{"cpu_profiling":true,"placement":{"region":"cn-east","max_cpu_percent":85.5,"max_memory_percent":90}},
@@ -33,8 +34,16 @@ func TestCheckConfigReportsEffectiveSettingsWithoutCredentials(t *testing.T) {
 		File         string `json:"config_file"`
 		Redis        bool   `json:"redis_configured"`
 		CPUProfiling bool   `json:"cpu_profiling_enabled"`
-		Database     struct{ Address, Name, User string }
-		Modes        map[string]struct {
+		Database     struct {
+			Address, Name, User string
+			Pool                struct {
+				MaxOpenConnections int    `json:"max_open_connections"`
+				MaxIdleConnections *int   `json:"max_idle_connections"`
+				MaxIdleTime        string `json:"max_idle_time"`
+				MaxLifetime        string `json:"max_lifetime"`
+			} `json:"pool"`
+		}
+		Modes map[string]struct {
 			SnapshotHz                    float64  `json:"snapshot_hz"`
 			RecordIntervalTicks           *uint32  `json:"record_interval_ticks"`
 			RecordHz                      *float64 `json:"record_hz"`
@@ -64,6 +73,11 @@ func TestCheckConfigReportsEffectiveSettingsWithoutCredentials(t *testing.T) {
 		view.Quota.BurstMessages != 128 || view.Placement.Region != "cn-east" ||
 		view.Placement.MaxCPUPercent != 85.5 || view.Placement.MaxMemoryPercent != 90 {
 		t.Fatalf("incorrect effective configuration: %+v", view)
+	}
+	pool := view.Database.Pool
+	if pool.MaxOpenConnections != 16 || pool.MaxIdleConnections == nil || *pool.MaxIdleConnections != 0 ||
+		pool.MaxIdleTime != "0s" || pool.MaxLifetime != "15m0s" {
+		t.Fatalf("incorrect effective database pool: %+v", pool)
 	}
 	if arena.RecordIntervalTicks == nil || *arena.RecordIntervalTicks != 75 || arena.RecordHz == nil || *arena.RecordHz != 0.4 ||
 		farm.RecordIntervalTicks == nil || *farm.RecordIntervalTicks != 0 || farm.RecordHz == nil || *farm.RecordHz != 0 ||

@@ -62,10 +62,17 @@ func checkConfig(args []string, output io.Writer) error {
 		}
 		modes[key] = rate
 	}
+	pool := settings.Database.Pool.effective()
 	summary := map[string]any{
 		"config_file": settings.source, "node": settings.Host.Node, "role": settings.Host.Role, "http": settings.Host.HTTP,
-		"database": map[string]string{"address": net.JoinHostPort(db.Host, strconv.Itoa(int(db.Port))), "name": db.Database, "user": db.User},
-		"modes":    modes, "character_templates": settings.catalog.Templates, "cluster_enabled": settings.Host.Cluster,
+		"database": map[string]any{
+			"address": net.JoinHostPort(db.Host, strconv.Itoa(int(db.Port))), "name": db.Database, "user": db.User,
+			"pool": map[string]any{
+				"max_open_connections": pool.MaxOpenConnections, "max_idle_connections": pool.MaxIdleConnections,
+				"max_idle_time": pool.MaxIdleTime.String(), "max_lifetime": pool.MaxLifetime.String(),
+			},
+		},
+		"modes": modes, "character_templates": settings.catalog.Templates, "cluster_enabled": settings.Host.Cluster,
 		"smtp_enabled": services.resetSender != nil, "steam_enabled": len(services.platforms) > 0,
 		"guest_auth_enabled": settings.GuestAuthEnabled, "email_verification_enabled": services.verifyEmailSender != nil,
 		"operator_mfa_configured":         services.operatorMFA != nil,

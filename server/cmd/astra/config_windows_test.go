@@ -98,6 +98,13 @@ func TestServeRejectsInvalidConfigsBeforeOpeningStore(t *testing.T) {
 		{"empty effect capacity", `{"format_version":1,"host":{"effect_journal_max_pending":0}}`},
 		{"duplicate key", `{"format_version":1,"host":{"node":"a","node":"b"}}`},
 		{"null", `{"format_version":1,"network":null}`},
+		{"unknown pool field", `{"format_version":1,"database":{"pool":{"max_connectons":12}}}`},
+		{"too few open connections", `{"format_version":1,"database":{"pool":{"max_open_connections":5}}}`},
+		{"idle exceeds open limit", `{"format_version":1,"database":{"pool":{"max_open_connections":6,"max_idle_connections":8}}}`},
+		{"negative idle limit", `{"format_version":1,"database":{"pool":{"max_idle_connections":-1}}}`},
+		{"negative connection lifetime", `{"format_version":1,"database":{"pool":{"max_lifetime":"-1s"}}}`},
+		{"pool duration without unit", `{"format_version":1,"database":{"pool":{"max_idle_time":5}}}`},
+		{"mixed DSN credentials with pool", `{"format_version":1,"database":{"dsn":"host=127.0.0.1 dbname=fixture","host":"localhost","pool":{}}}`},
 		{"trailing data", `{"format_version":1}{}`},
 		{"invalid network", `{"format_version":1,"network":{"max_connections":0}}`},
 		{"missing quota rate", `{"format_version":1,"network":{"receive_quota":{"messages_per_second":0}}}`},
@@ -290,5 +297,21 @@ func TestServeShippedExampleAndFilelessDefaults(t *testing.T) {
 	def.Host.EffectJournalDirectory = filepath.Join(filepath.Dir(example.source), def.Host.EffectJournalDirectory)
 	if def.Network != example.Network || !reflect.DeepEqual(def.Host, example.Host) {
 		t.Fatal("example network/host differs from defaults")
+	}
+	if def.Database.Pool.effective() != example.Database.Pool.effective() {
+		t.Fatal("example PostgreSQL pool differs from defaults")
+	}
+}
+
+func TestDatabasePoolInheritsIdleBudgetAtSmallerOpenLimit(t *testing.T) {
+	path := writeServeConfig(t, `{"format_version":1,"database":{"dsn":"host=127.0.0.1 dbname=pool-fixture","pool":{"max_open_connections":6}}}`)
+	settings, err := loadServeSettings([]string{"-config", path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool := settings.Database.Pool.effective()
+	if pool.MaxOpenConnections != 6 || pool.MaxIdleConnections != 6 ||
+		pool.MaxIdleTime != 5*time.Minute || pool.MaxLifetime != 30*time.Minute {
+		t.Fatalf("unexpected inherited database pool: %+v", pool)
 	}
 }

@@ -5,7 +5,13 @@
     "port": 5432,
     "name": "astra",
     "user": "astra",
-    "password": ""
+    "password": "",
+    "pool": {
+      "max_open_connections": 24,
+      "max_idle_connections": 8,
+      "max_idle_time": "5m",
+      "max_lifetime": "30m"
+    }
   },
   "administrators": [],
   "guest_auth_enabled": false,

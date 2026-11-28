@@ -29,7 +29,20 @@ go run ./cmd/astra serve
 
 `database.ssl_mode` 可设 `disable`、`require`、`verify-ca` 或 `verify-full`。省略时，`localhost` 与 IP 回环地址使用 `disable`，其他地址使用校验服务端证书和主机名的 `verify-full`。
 
-也可用仅含 `dsn` 的 `database` 对象，填写有明确数据库名的 PostgreSQL URL 或连接参数串。需要 `sslrootcert` 等选项时可用这种形式。初始化和运行使用不同数据库权限时，可分别用 `-config` 选择两份配置。
+也可设置 `database.dsn`，填写有明确数据库名的 PostgreSQL URL 或连接参数串。需要 `sslrootcert` 等选项时可用这种形式。`dsn` 和独立连接字段二选一，两种形式都可配置 `pool`。初始化和运行使用不同数据库权限时，可分别用 `-config` 选择两份配置。
+
+### PostgreSQL 连接池预算
+
+`database.pool` 为单个宿主进程设置 PostgreSQL 应用连接预算。每个字段都可独立省略，修改后重启对应节点。
+
+| 字段 | 默认值 | 含义 |
+| --- | --- | --- |
+| `max_open_connections` | `24` | 同时打开的连接总数，包含在用和空闲连接。宿主最少需要 6 条以容纳并行匹配锁、共享锁和查询。 |
+| `max_idle_connections` | `8` | 保留的空闲连接数，`0` 表示用完即关闭。显式设置时须在 0 和打开连接上限之间。省略时取 8 和打开连接上限的较小值。 |
+| `max_idle_time` | `"5m"` | 空闲连接回收期限。使用 Go 时长字符串，例如 `"45s"`。`"0s"` 取消这个时限。 |
+| `max_lifetime` | `"30m"` | 单条连接的最长复用时限。`"0s"` 取消这个时限。 |
+
+为共用数据库的所有节点合计打开连接上限，并给运维和其他数据库客户端留出余量。启用 Redis 实时通知的节点可能另外各占一条用于 PostgreSQL `LISTEN` 的专用连接。`check-config` 在 `database.pool` 列出启动值，运行中的宿主可查有效上限和 Prometheus 的连接等待计数。[宿主报告](HOST_CONFIGURATION.md) · [运行指标](BACKEND.md#运行指标)
 
 ## 初始管理员
 

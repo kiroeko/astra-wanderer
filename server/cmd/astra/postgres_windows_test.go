@@ -4,14 +4,18 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/game"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
@@ -30,7 +34,9 @@ func TestPostgresCommandProvisioning(t *testing.T) {
 		DisplayName: "Second fixture", Password: rand.Text()}
 	config, err := json.Marshal(map[string]any{
 		"format_version": 1,
-		"database":       map[string]string{"dsn": dsn},
+		"database": map[string]any{"dsn": dsn, "pool": map[string]any{
+			"max_open_connections": 6, "max_idle_connections": 2, "max_idle_time": "45s", "max_lifetime": "10m",
+		}},
 		"administrators": []backend.AdministratorDefinition{primary, secondary},
 	})
 	if err != nil {
@@ -44,11 +50,16 @@ func TestPostgresCommandProvisioning(t *testing.T) {
 			t.Fatalf("migrate command: %v", err)
 		}
 	}
-	store, err := backend.OpenPostgreSQL(t.Context(), dsn)
+	settings, err := loadServeSettings([]string{"-config", path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := settings.Database.openStore(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer store.Close()
+	checkDatabasePoolLimit(t, store.DB())
 	if err := store.CheckSchema(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -98,6 +109,20 @@ func TestPostgresCommandProvisioning(t *testing.T) {
 	if withEmail.Role != backend.Admin || withoutEmail.Role != backend.Admin || withEmail.ID == withoutEmail.ID || withoutEmail.Email != "" {
 		t.Fatal("JSON did not create two separate administrators")
 	}
+	reportRequest := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/admin/host/config", nil)
+	reportRequest.Header.Set("Authorization", "Bearer "+withEmail.AccessToken)
+	report := httptest.NewRecorder()
+	api.ServeHTTP(report, reportRequest)
+	var pool struct {
+		MaxOpenConnections int    `json:"database_max_connections"`
+		MaxIdleConnections int    `json:"database_max_idle_connections"`
+		MaxIdleTime        string `json:"database_max_idle_time"`
+		MaxLifetime        string `json:"database_max_lifetime"`
+	}
+	if err := json.Unmarshal(report.Body.Bytes(), &pool); err != nil || report.Code != http.StatusOK ||
+		pool.MaxOpenConnections != 6 || pool.MaxIdleConnections != 2 || pool.MaxIdleTime != "45s" || pool.MaxLifetime != "10m0s" {
+		t.Fatalf("incorrect effective host pool: HTTP %d, %+v (%v)", report.Code, pool, err)
+	}
 	provision()
 	if again := login(primary.Email, primary.Password, http.StatusCreated); again.ID != withEmail.ID {
 		t.Fatal("provisioning retry changed the account or its configured email login")
@@ -106,5 +131,38 @@ func TestPostgresCommandProvisioning(t *testing.T) {
 		if bytes.Contains(output.Bytes(), []byte(secret)) {
 			t.Fatal("command emitted private administrator settings or database credentials")
 		}
+	}
+}
+
+func checkDatabasePoolLimit(t *testing.T, pool *sql.DB) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	var held []*sql.Conn
+	for range 6 {
+		connection, err := pool.Conn(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer connection.Close()
+		held = append(held, connection)
+	}
+	blocked, finish := context.WithTimeout(ctx, 75*time.Millisecond)
+	err := pool.PingContext(blocked)
+	finish()
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("seventh connection should wait for the pool: %v", err)
+	}
+	stats := pool.Stats()
+	if stats.MaxOpenConnections != 6 || stats.InUse != 6 || stats.WaitCount == 0 {
+		t.Fatalf("incorrect saturated pool: %+v", stats)
+	}
+	for _, connection := range held {
+		if err := connection.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if stats := pool.Stats(); stats.OpenConnections != 2 || stats.Idle != 2 || stats.MaxIdleClosed != 4 {
+		t.Fatalf("incorrect pool after returning all connections: %+v", stats)
 	}
 }

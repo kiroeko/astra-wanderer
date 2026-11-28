@@ -14,7 +14,7 @@
 
 三个入口都要求运营会话和 `hosts.config` 权限。权限可从模板撤销，默认最低角色为运营。其他运营页面的读取权限可以独立配置。远端租约过期或节点不可用时返回 503。
 
-报告包括注册供应器的名称、服务启用状态、角色模板键和存档索引名。PostgreSQL 只报告连接数上限。凭据、连接串、数据库名、本机路径、角色模板数据和业务配置内容都留在各自的受控入口。平台的 `HostStartupConfig` 通过显式字段接收监听信息，嵌入式宿主省略它时仍可查看从平台运行对象取得的限制和模式。
+报告包括注册供应器的名称、服务启用状态、角色模板键和存档索引名。PostgreSQL 连接池报告 `database_max_connections`、`database_max_idle_connections`、`database_max_idle_time` 和 `database_max_lifetime`。凭据、连接串、数据库名、本机路径、角色模板数据和业务配置内容都留在各自的受控入口。平台的 `HostStartupConfig` 通过显式字段接收监听信息，嵌入式宿主省略它时仍可查看从平台运行对象取得的限制和模式。[连接池预算](CONFIGURATION.md#postgresql-连接池预算)
 
 `features.cpu_profiling` 表示该进程启用了 Go CPU 采样。采样和下载使用独立的管理员权限。[CPU 采样](HOST_RESOURCES.md#go-cpu-采样)
 
