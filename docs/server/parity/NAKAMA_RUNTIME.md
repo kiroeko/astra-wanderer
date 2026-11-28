@@ -11,7 +11,7 @@
 | `RegisterAuthenticateProvider` | 部分 | [PlatformVerifier][platforms] 可装配渠道验证器。验收两种适配器可独立更换，认证和绑定保留相同的重名、冲突、撤回边界。 |
 | `RegisterIAPProvider` | 部分 | 同一平台适配器可验证 Steam 一次性购买。验收身份与商品能力可独立声明，记录来源、重发和发货结果，扩展订阅须另验。 |
 | `RegisterBeforeRt`、`RegisterAfterRt` | 已有 | GNS 按已登记动作类型执行限时的前置拒绝和载荷改写，并在权威提交后隔离观察。真实 UDP 验证改写、拒绝、缓存回执和确定性回放。固定步输入、移动及心跳仍属于各自的传输入口。 [上游调用顺序](https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/pipeline.go#L160) · [回归](../../../server/game/native/action_hooks_udp_windows_test.go) |
-| `RegisterMatchmakerMatched` | 部分 | `OnGroupReady` 在持久批次上读取匹配结果，并选择房间计划。双宿主验证超时重试和已提交计划接手。玩法可选目标房间，平台统一校验并分配席位。[房间计划](../MATCHMAKING.md#选好队伍后的房间计划) |
+| `RegisterMatchmakerMatched` | 已有 | `OnGroupReady` 在持久批次上读取匹配结果，并选择房间计划。双宿主验证超时重试和已提交计划接手。玩法可选目标房间，平台统一校验并分配席位。[房间计划](../MATCHMAKING.md#选好队伍后的房间计划) |
 | `RegisterMatchmakerOverride` | 已有 | 模式用 `Compare` 拒绝候选，也可用 `Group` 提交整轮组合。平台按同一套硬约束核对，并在超时或非法输出后保留原票据。[候选比较](../MATCHMAKING.md#比较候选票据) · [整批选择](../MATCHMAKING.md#一轮选择多组) |
 | `RegisterMatchmakerProcessor` | 已有 | `MatchPolicy.Group` 一轮选择多组互不重复的整队票。验收每种玩法最多 4,096 张候选、50 毫秒预算、跨宿主起点和确认、末组失效时回滚全部认领。[真实 PostgreSQL 回归](../../../server/platform/backend/match_group_postgres_test.go) |
 | `RegisterMatch` | 已有 | [backend.Mode][rooms] 和 [netcode.World][world] 用 Go 注册编译期玩法。验收至少两模式在宿主内各自使用所属的世界工厂。 |
@@ -22,9 +22,9 @@
 | `RegisterSubscriptionNotificationApple`、`RegisterIAPSubscriptionNotification`、`RegisterSubscriptionNotificationGoogle` | 按需 | 订阅生命周期独立于一次性购买。验收续期、过期、退款/撤销以及重复回调产生一致的最终权益。 |
 | `RegisterEvent` | 基线部分，已补 | Go 宿主可注册多个进程内消费者。队列、回调预算、繁忙响应与失败计数经慢回调和异常用例验证。[自定义平台事件](../PLATFORM_EVENTS.md) |
 | `RegisterEventSessionStart`、`RegisterEventSessionEnd` | 已有 | 可信 Go 事件处理器观察实际通过认证的 SSE 连接及 GNS 逻辑席位。双宿主验证合并订阅、恢复和撤权，真实 GNS 验证原席接管、主动离开、到期和权威失效。账号登录和刷新另由会话操作钩子观察。 [实时生命周期](../PLATFORM_EVENTS.md#认证实时会话的生命周期) · [上游接入边界](https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/session_ws.go#L188) |
-| `RegisterStorageIndex` | 部分 | [存储索引][index] 可声明单字段索引。验收多索引注册、查询稳定排序、写入与回填一致性。 |
-| `RegisterStorageIndexFilter` | 已有 | Go 或启动 JSON 可注册按对象值判断索引资格的声明式规则。PostgreSQL 跨宿主执行相同规则，并验证回填、进入退出和事务回滚。依赖外部数据或时间的动态回调需要另外定义重投影触发条件。[索引协议](../BACKEND.md#按对象条件进入存档索引) · [回归](../../../server/platform/backend/storage_index_filters_postgres_test.go) |
-| `RegisterFleetManager`、`RegisterFleetManagerByName` | 缺失 | 节点目录选择已有宿主。验收注册两个供应器，按名称选取，创建回调去重，失败能撤销临时预留。 |
+| `RegisterStorageIndex` | 已有 | 同一集合可声明多个标量索引，支持为每个索引回填、组合检索和两级排序。 [组合查询](../../../server/platform/backend/storage_query_postgres_test.go) |
+| `RegisterStorageIndexFilter` | 已有 | Go 或启动 JSON 可注册对象值和受信元数据判定。PostgreSQL 跨宿主执行相同声明，写入和权限变更同事务重建索引。外部数据或时间依赖要结合具体产品定义重投影触发条件。[索引协议](../BACKEND.md#按对象条件进入存档索引) · [回归](../../../server/platform/backend/storage_index_filters_postgres_test.go) |
+| `RegisterFleetManager`、`RegisterFleetManagerByName` | 按需 | 自建部署采用已登记宿主与租约选址。选择外部容量供应器时再验按名称注册、动态建实例、回调去重和回收。 [选址](../MATCHMAKING.md#集群调度) |
 | `RegisterShutdown` | 已有 | 宿主支持受信关闭前后钩子，回归覆盖顺序、超时、异常隔离和清理。[关服钩子](../BACKEND.md#宿主关闭钩子) |
 | `RegisterHttp` | 已有 | [API.Protect][http] 已在正常入口用于挂带账号认证的自定义路由。 |
 | `RegisterConsoleHttp` | 部分 | [运营路由][operations] 已共享身份与角色处理。验收游戏可登记一条扩展运营路由并沿用权限、错误映射与审计。 |
@@ -128,16 +128,16 @@
 | 接口 | 上游方法 | 状态 | Astra 接入点与独立验收 |
 | --- | --- | --- | --- |
 | Match | `MatchInit` | 已有 | [WorldFactory / InitialFrame][world] 接收初始配置，生成首帧并检查 tick 率。 |
-| Match | `MatchJoinAttempt` | 部分 | [房间预留][rooms] 检查容量、身份与房间级开关。验收玩法能按自定义状态单独拒绝一个有效申请，并解释原因。 |
+| Match | `MatchJoinAttempt` | 部分 | 每房插件的 `Authorize` 在认证及容量校验之后、占用席位之前运行。跨房测试验证实例隔离和拒绝接管保留原连接。待补受控权威状态输入和对玩家公开的安全领域原因。 [插件回归](../../../server/platform/netcode/room_plugins_test.go) |
 | Match | `MatchJoin` | 已有 | [TickInput.Seats][world] 把经过确认的入席和初始载荷交给模拟。 |
 | Match | `MatchLeave` | 已有 | [TickInput.Seats][world] 将离席交给模拟，房间区分断线恢复与席位最终回收。 |
 | Match | `MatchLoop` | 已有 | [World.Step][world] 在权威 tick 消费输入并返回角色、记录和事件。 |
-| Match | `MatchTerminate` | 部分 | [关服排空][host] 结束世界。验收每房提前知道终止期限，并在限时内做有界收尾。 |
+| Match | `MatchTerminate` | 部分 | 每房插件已有关闭前后回调和失败隔离。待补房间仍能推进权威 tick 时收到计划终止原因及截止时间，并沿用结算与回放。 [关服和房间](../BACKEND.md#宿主关闭钩子) · [上游房间调用](https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/match_handler.go) |
 | Match | `MatchSignal` | 已有 | 名称明确的受信请求进入权威 tick，支持跨宿主路由、应答、期限、有限队列及权威输入重放。[信号验收](../../../server/platform/backend/room_signal_postgres_test.go) |
 | MatchDispatcher | `BroadcastMessage` | 已有 | `Frame.Events` 支持按名单和可见性发送，可逐条选择可靠或可丢弃交付。真实 GNS 验证同 tick 混合投递、原始索引、指定席位与区域筛选。[事件协议](../../network/PROTOCOL.md#可丢弃的房间事件) |
 | MatchDispatcher | `BroadcastMessageDeferred` | 已有 | `Frame.Events` 在权威帧提交后投递，保留每条事件的交付选择。可靠事件还可用 `AfterRecords` 等待接收端的完整记录。拥塞联测验证可丢弃事件丢失时，可靠记录、回执和快照继续交付。[状态和效果顺序](../../network/PROTOCOL.md#状态和效果的顺序) |
-| MatchDispatcher | `MatchKick` | 部分 | 有 [operator 路由][operations] 与 [Room.Leave][control]。验收玩法可踢出指定在场席位、处理并发重连，原恢复凭证正确失效。 |
-| MatchDispatcher | `MatchLabelUpdate` | 缺失 | [Rooms.Create][rooms] 固化初始目录字段。验收运行中改标签后，另一宿主用新标签找到同一个房间，并从旧标签的结果中移除。 |
+| MatchDispatcher | `MatchKick` | 部分 | 可信服务和运营可用 [Room.Leave][control] 回收席位并撤销旧恢复票据。待补同一权威步提出踢出请求，并由房间在提交后处理。 |
+| MatchDispatcher | `MatchLabelUpdate` | 已有 | 运行中可以更新房间标签。双宿主回归验证新标签找到原房、旧标签移除、出入容量变化期间的显式设置。 [房间目录回归](../../../server/platform/backend/room_listing_postgres_test.go) |
 
 ## NakamaModule 服务调用
 
@@ -148,7 +148,7 @@
 | `AuthenticateTokenGenerate` | 部分 | [登录和刷新][auth] 签发受平台会话表约束的凭据。验收受信游戏代码能选择受限的附加会话变量和过期时间，刷新保留或显式替换这些变量。 |
 | `AccountGetId`、`AccountsGetId` | 部分 | [运营路由][operations] 可查单账号和列表。需要按明确 ID 读取受信的单条或多条资料、限制调用权限，定义输入重复与缺失账号。 |
 | `AccountUpdateId` | 部分 | 注册时可写显示名。[账号入口][http] 需支持经校验的已存在账号资料更新，跨节点即时可读。 |
-| `AccountDeleteId`、`AccountExportId`、`AccountImportId` | 缺失 | 三项独立验收。删除处理关联世界与审计，导出覆盖该用户持久数据并受权限限制，导入能预检冲突和重试。 |
+| `AccountDeleteId`、`AccountExportId`、`AccountImportId` | 已有 | 运营删除、账号数据导出，以及预览后导入各有权限、审计及双宿主回归。 [账号协议](../ACCOUNTS.md) · [导入回归](../../../server/platform/backend/account_import_apply_postgres_test.go) |
 | `UsersGetId`、`UsersGetUsername`、`UsersGetFriendStatus` | 部分 | [社交][social] 支持账号名称搜索及好友在线信息。补按 ID 或名称批量取指定用户、每个关系的屏蔽/在线可见性和空结果处理。 |
 | `UsersGetRandom` | 缺失 | 验收受控随机抽样可限数量和候选范围，不返回禁止公开的资料。 |
 | `UsersBanId`、`UsersUnbanId` | 已有 | [运营路由][operations] 复用平台封禁和解封，覆盖账号新会话与在席连接。 |
@@ -198,13 +198,13 @@
 | `FriendsOfFriendsList` | 已有 | `Store.FriendSuggestions` 支持按游标获取去重的二度推荐，排除好友、待审申请、屏蔽和封禁账号。结果只提供候选人的基本公开资料。[好友 Go 入口](../SOCIAL.md#玩家接口) |
 | `Event` | 基线部分，已补 | `PublishRuntime` 使用与玩家上报相同的异步队列，带可信来源与独立的取消语义。[自定义平台事件](../PLATFORM_EVENTS.md) |
 | `MetricsCounterAdd`、`MetricsGaugeSet`、`MetricsTimerRecord` | 已有 | Go 在启动期注册标签固定的计数器、仪表和耗时直方图。真实农场和探索写入两个独立序列，测试并发抓取及 PostgreSQL 停止时继续导出。[业务指标](../BACKEND.md#业务自定义指标) · [上游实现](https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/runtime_go_nakama.go#L4213) |
-| `ChannelIdBuild`、`ChannelMessageSend` | 已有 | [聊天][chat] 按作用域构建频道并校验成员后持久发送。 |
-| `ChannelMessageUpdate`、`ChannelMessageRemove` | 部分 | 聊天有版主删除。补作者编辑与撤回，向仍有权限的观察者发送变更。 |
-| `ChannelMessagesList` | 部分 | 可读最近记录和 `after` 之后的新消息。补向旧历史翻页、稳定游标、断线后取新消息。游标限定同一频道。 |
-| `PartyList` | 部分 | [队伍][party] 可获取成员所在队伍。补公开/隐藏的目录、分页与搜队权限。 |
-| `StatusFollow`、`StatusUnfollow` | 缺失 | 验收关注基线、订阅更新、解绑与屏蔽时即时终止。 |
+| `ChannelIdBuild`、`ChannelMessageSend` | 已有 | 按作用域构建频道，并按连接选择持久或临时发送。跨宿主验证屏蔽、撤权及有序新消息。 [频道协议](../SOCIAL.md#聊天频道成员流) |
+| `ChannelMessageUpdate`、`ChannelMessageRemove` | 已有 | 持久消息支持作者编辑、撤回及版主删除，仍获授权的观察者收到历史更新提示。 [社交协议](../SOCIAL.md) |
+| `ChannelMessagesList` | 已有 | 持久消息历史使用绑定频道的前后游标，读取旧记录或补读漏掉的持久消息。 [社交协议](../SOCIAL.md) |
+| `PartyList` | 已有 | 授权目录支持公开招募、标签和空位筛选、分页及申请加入。 [队伍目录回归](../../../server/platform/backend/party_directory_postgres_test.go) |
+| `StatusFollow`、`StatusUnfollow` | 已有 | 双宿主验证关注基线、变化推送、取消、屏蔽及同会话授权。 [在线关注回归](../../../server/platform/backend/presence_postgres_test.go) |
 | `GetSatori` | 按需 | Nakama 对接外部 LiveOps。把实际所需的配置、实验、受众与事件能力各自验收。 |
-| `GetFleetManager`、`GetFleetManagerByName` | 缺失 | Astra 可选已有节点。按名称发现供应器及节点创建、连接和回收的行为需另核。 |
+| `GetFleetManager`、`GetFleetManagerByName` | 按需 | 当前节点协调以自建部署和当前租约为准。采用外部容量供应器时独立验证发现、创建、连接和回收。 [部署配置](../CONFIGURATION.md#宿主和传输) |
 
 其他 Go 接口提供日志、成员/消息视图、供应商契约及外部 LiveOps 客户端。Fleet Manager 调用、配置 DTO、JS/Lua 独有绑定和第三方服务内部接口还需要逐个核验。[上游接口定义][runtime]
 

@@ -430,9 +430,11 @@ C# SDK 通过 `BackendClient.RoomMembershipAsync` 接收类型化事件，`Backe
 
 ### 按对象条件进入存档索引
 
-`StorageIndex.Filter` 按对象 JSON 值决定该对象是否进入指定索引。可通过 Go 的 `APIOptions.Collections` 或启动配置的 `storage_indexes` 注册，最多八条条件且全部成立才投影。省略条件时按原字段规则投影。`exists` 接受已经存在的值，包括 JSON `null` 或容器。`eq` 比较字符串、布尔、精确数字或 JSON `null`。`lt`、`lte`、`gt` 和 `gte` 只比较数字。点分路径只访问对象成员，缺席字段或比较的类型不符时不匹配。
+`StorageIndex.Filter` 决定对象是否进入指定索引。可通过 Go 的 `APIOptions.Collections` 或启动配置的 `storage_indexes` 注册，最多八条条件且全部成立才投影。省略条件时按原字段规则投影。每项在 `path` 和 `field` 中填写一个。点分 `path` 读取对象 JSON。`exists` 接受已经存在的值，包括 JSON `null` 或容器。`eq` 比较字符串、布尔、精确数字或 JSON `null`。`lt`、`lte`、`gt` 和 `gte` 比较数字。缺席字段或比较的类型不符时不匹配。
 
-PostgreSQL 保存相同索引名的统一定义，新注册时回填已有对象。值更新后，对象可在同一事务进入或退出索引。批写、账户导入和运营写入使用同一路径，对象读取权限仍按集合和对象生效。索引的进入条件与查询端的数字比较均保留十进制精度。变更已登记规则时使用新索引名。[启动配置示例](CONFIGURATION.md#匹配与存档) · [跨宿主和回滚验收](../../server/platform/backend/storage_index_filters_postgres_test.go)
+`field` 读取服务器维护的对象元数据。可选 `owner_id`、`key`、`revision`、`format_version`、`read_access` 和 `server_write_only`。例如 `{"field":"server_write_only","op":"eq","value":false}` 要求仅服务端写入标记为 false。`read_access` 可用 `collection`、`owner` 或 `server`。读取权限仍由集合与对象政策校验。
+
+PostgreSQL 保存相同索引名的统一定义，新注册时回填已有对象。修改值、权限或修订时，对象可在同一事务进入或退出索引。批写、账户导入和运营写入使用同一路径。索引的进入条件与查询端的数字比较均保留十进制精度。变更已登记规则时使用新索引名。 [启动配置示例](CONFIGURATION.md#匹配与存档) · [跨宿主和回滚验收](../../server/platform/backend/storage_index_filters_postgres_test.go)
 
 ## 公会、赛事和配置发布
 

@@ -63,6 +63,118 @@ func TestStorageIndexFilterValidation(t *testing.T) {
 	}
 }
 
+func TestStorageIndexMetadataFilterValidation(t *testing.T) {
+	for _, fixture := range []struct {
+		path, field, op, value string
+		allowed                bool
+	}{
+		{"", "owner_id", "eq", `"account"`, true},
+		{"", "key", "exists", "", true},
+		{"", "revision", "eq", `"AAAAAAAAAAAAAAAAAAAAAAAAAA"`, true},
+		{"", "format_version", "gte", "1", true},
+		{"", "read_access", "eq", `"owner"`, true},
+		{"", "server_write_only", "eq", "false", true},
+		{"owner_id", "owner_id", "eq", `"account"`, false},
+		{"", "owner_id", "eq", "5", false},
+		{"", "read_access", "eq", "1", false},
+		{"", "read_access", "eq", `"anything"`, false},
+		{"", "server_write_only", "eq", `"false"`, false},
+		{"", "format_version", "eq", `"1"`, false},
+		{"", "account_email", "exists", "", false},
+	} {
+		filter := []StorageIndexFilter{{Path: fixture.path, Field: fixture.field, Op: fixture.op, Value: json.RawMessage(fixture.value)}}
+		err := validateStorageIndexFilters(filter)
+		if fixture.allowed != (err == nil) {
+			t.Fatalf("unexpected metadata filter validation for %+v: %v", fixture, err)
+		}
+	}
+}
+
+func TestPostgresStorageIndexMetadataFiltersAcrossHosts(t *testing.T) {
+	registrar, writer := testPostgresStore(t), testPostgresStore(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	owner := roomTestSession(t, ctx, writer, Player, "game")
+	peer := roomTestSession(t, ctx, registrar, Player, "game")
+	base := StorageCollection{Key: "index-metadata-" + rand.Text(), PublicRead: true, ClientWritable: true}
+	body := json.RawMessage(`{"title":"identical","suggested":true,"owner_id":"pretend","server_write_only":false}`)
+	records, err := writer.PutStorageObjects(ctx, []StorageWriteRequest{
+		{Collection: base, Owner: owner.ID, Key: "featured", Value: body},
+		{Collection: base, Owner: owner.ID, Key: "other", Value: body},
+		{Collection: base, Owner: peer.ID, Key: "featured", Value: body},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	value := func(text string) json.RawMessage {
+		result, err := json.Marshal(text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	collection := base
+	collection.Indexes = []StorageIndex{
+		{Name: "public-spotlight", Path: "title", Kind: "string", Filter: []StorageIndexFilter{
+			{Field: "owner_id", Op: "eq", Value: value(owner.ID)},
+			{Field: "key", Op: "eq", Value: value("featured")},
+			{Field: "read_access", Op: "eq", Value: value("collection")},
+			{Field: "server_write_only", Op: "eq", Value: json.RawMessage("false")},
+			{Field: "format_version", Op: "gte", Value: json.RawMessage("1")},
+			{Path: "suggested", Op: "eq", Value: json.RawMessage("true")},
+		}},
+		{Name: "initial-revision", Path: "title", Kind: "string", Filter: []StorageIndexFilter{
+			{Field: "revision", Op: "eq", Value: value(records[0].Revision)},
+		}},
+		{Name: "server-review", Path: "title", Kind: "string", Filter: []StorageIndexFilter{
+			{Field: "read_access", Op: "eq", Value: value("server")},
+			{Field: "owner_id", Op: "eq", Value: value(owner.ID)},
+		}},
+	}
+	primary := httptest.NewServer(operatorStorageWriteTestHost(t, registrar, collection))
+	defer primary.Close()
+	list := func(index string, caller Session, shouldSee bool) {
+		t.Helper()
+		path := "/v1/storage/" + base.Key + "/query?owner_id=*"
+		var page storageResults
+		roomTestRequest(t, ctx, primary, http.MethodPost, path, caller.AccessToken,
+			fmt.Sprintf(`{"index":%q}`, index), http.StatusOK, &page)
+		if shouldSee {
+			if len(page.Objects) != 1 || page.Objects[0].Owner != owner.ID || page.Objects[0].Key != "featured" {
+				t.Fatalf("unexpected projected metadata index: %s %+v", index, page)
+			}
+		} else if len(page.Objects) != 0 {
+			t.Fatalf("private or excluded records appeared: %s %+v", index, page)
+		}
+	}
+	list("public-spotlight", peer, true)
+	list("initial-revision", peer, true)
+	focus := StorageObjectRef{Collection: collection.Key, Owner: owner.ID, Key: "featured"}
+	locked, err := writer.SetStorageObjectPolicy(ctx, focus, records[0].Revision, StoragePolicy{ServerWriteOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	list("public-spotlight", owner, false) // Still visible via raw reads, but outside this index.
+	list("initial-revision", owner, false)
+	private, err := writer.SetStorageObjectPolicy(ctx, focus, locked.Revision, StoragePolicy{Read: StorageReadServer, ServerWriteOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	list("server-review", owner, false) // Index eligibility does not grant access.
+	var reviewed int
+	if err := registrar.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM storage_index_values
+		WHERE collection_key = $1 AND index_name = 'server-review' AND object_key = 'featured'`, collection.Key).Scan(&reviewed); err != nil || reviewed != 1 {
+		t.Fatalf("policy-only write did not project metadata: %d, %v", reviewed, err)
+	}
+	if _, err := writer.SetStorageObjectPolicy(ctx, focus, records[0].Revision, StoragePolicy{}); !errors.Is(err, ErrConflict) {
+		t.Fatalf("stale revocation allowed metadata to reenter the public index: %v", err)
+	}
+	if _, err := writer.SetStorageObjectPolicy(ctx, focus, private.Revision, StoragePolicy{}); err != nil {
+		t.Fatal(err)
+	}
+	list("public-spotlight", peer, true)
+}
+
 func TestPostgresStorageIndexFiltersAcrossHosts(t *testing.T) {
 	registrar, writer := testPostgresStore(t), testPostgresStore(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)

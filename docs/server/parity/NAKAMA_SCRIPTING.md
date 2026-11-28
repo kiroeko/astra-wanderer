@@ -19,15 +19,15 @@
 | 使用场景 | 上游实际行为 | Astra 的 Go 接入与取舍 |
 | --- | --- | --- |
 | 客户端上报自定义事件 | JS 的 `registerBeforeEvent` 和 `registerAfterEvent` 接入玩家 Event API。前置可改写或拒绝请求，服务端强制标记 `external`，有订阅者时再交给事件处理器，最后调用后置。Go 具体 Initializer 实现了这两个方法，公开的 `runtime.Initializer` 接口没有声明它们。`RegisterEvent` 是事件消费者，调用时机不同。[注册位置][js-event] · [Go 实现][go-event] · [执行顺序][api-event] | 已实现玩家 `POST /v1/events` 与 Go `PublishRuntime`，来源由各自入口赋值。Go 扩展可改写或拒绝玩家请求、观察接收结果并异步消费。真实 PostgreSQL 会话和 HTTP 验证满队列返回 429 及两个用户身份。权威结算使用原有事务路径。[自定义平台事件](../PLATFORM_EVENTS.md) · [验收用例](../../../server/platform/backend/platform_events_test.go) |
-| 注册请求拦截器 | Lua 以 `register_req_before/after(fn, id)` 注册，是否生效取决于宿主分派的 id。该版本 Lua 分派表在两个阶段各有 86 个玩家请求名，覆盖 `sessionlogout`。JS 宿主也能分派此名，但其公开 initializer 只暴露另外 85 对请求钩子。实时消息按标识走另一组注册方法。[Lua 注册][lua-hook] · [Lua 分派][lua-route] · [JS 分派][js-route] · [JS 实际导出][js-init] | 如果提供按操作登记的 Go 钩子，需要约定允许的请求、授权顺序和取消语义。把用户退出会话与实时长连接断开分开登记。通用 RPC、前后钩子与现有端点的重合范围见 [Go 扩展清单](NAKAMA_RUNTIME.md)。 |
+| 注册请求拦截器 | Lua 以 `register_req_before/after(fn, id)` 注册，是否生效取决于宿主分派的 id。该版本 Lua 分派表在两个阶段各有 86 个玩家请求名，覆盖 `sessionlogout`。JS 宿主也能分派此名，但其公开 initializer 只暴露另外 85 对请求钩子。实时消息按标识走另一组注册方法。[Lua 注册][lua-hook] · [Lua 分派][lua-route] · [JS 分派][js-route] · [JS 实际导出][js-init] | 已启用的 REST 操作通过类型化登记器复核输入、权限、超时及已提交结果。GNS 动作和实际实时连接分别有自己的扩展入口。 [REST 覆盖](../OPERATIONS.md#现有-rest-入口) · [动作钩子](../../network/PROTOCOL.md#动作钩子) · [会话观察](../PLATFORM_EVENTS.md#认证实时会话的生命周期) |
 | 初始化、RPC 和房间身份 | 调用上下文可携带执行模式、宿主、用户、会话、请求头、查询参数与追踪 ID，可用字段随调用来源变化。Lua `get_context()` 创建 run-once 模式的基础上下文，并没有当前玩家身份。Lua `run_once(fn)` 使用宿主 Lua 提供器的共享 `sync.Once`，多个 VM 共享这一次执行。JS 初始化函数直接接收初始化上下文。[Lua run_once / get_context][lua-once] · [Lua 提供器][lua-provider] · [JS 上下文][js-ctx] · [Go 上下文][go-ctx] | Go 宿主可在组装模块时直接初始化依赖。涉及跨宿主奖励、定时任务或迁移时，仍需事务、幂等键或租约提供相应保证。已认证玩家请求与宿主内部调用的身份在各自入口确定。 |
 | 模块本地缓存 | 两种脚本各开放 `localcache get/put/delete/clear`。实际属性见导出表。每种语言的提供器构建自己的进程内缓存。读取时检查过期时间，TTL 为零表示无过期时间。重启会失去数据。[JS 缓存][js-cache] · [Lua 缓存][lua-cache] · [JS 提供器][js-provider] | 只有 Go 插件之间需要跨调用共享短期值时，才需要提供公共缓存 API。服务内已经能用显式依赖或局部缓存。权威存档与跨宿主消息继续使用各自的持久化和路由路径。 |
-| SQL、HTTP、时间、编码及日志 | 26 个共享辅助入口由 4 个缓存方法、`sqlExec/sqlQuery/httpRequest` 和 19 个 UUID、编码、签名、散列、加解密及安全随机函数组成。JS 特有的两个 `nk` 方法为 `binaryToString/stringToBinary`。Lua 的 12 个非注册独有名字是 `get_config/get_context/run_once/time`、JSON 编解码、UUID 字节串双向转换、四级日志。JS 则另传 logger，initializer 提供读配置。[JS 辅助函数][js-nk] · [Lua 辅助函数][lua-nk] · [JS logger][js-log] | Go 初始化和 RPC 回调已能接收数据库连接、结构化日志和上下文。可信平台适配层可直接使用 Go 库。Astra 的确定性模拟通过输入取得外部结果，避免在模拟步里读取系统时间、请求网络或直接写库。[Go 回调签名][go-init] · [Astra 调度边界](../SCHEDULING.md) |
+| SQL、HTTP、时间、编码及日志 | 26 个共享辅助入口由 4 个缓存方法、`sqlExec/sqlQuery/httpRequest` 和 19 个 UUID、编码、签名、散列、加解密及安全随机函数组成。JS 特有的两个 `nk` 方法为 `binaryToString/stringToBinary`。Lua 的 12 个非注册独有名字是 `get_config/get_context/run_once/time`、JSON 编解码、UUID 字节串双向转换、四级日志。JS 则另传 logger，initializer 提供读配置。[JS 辅助函数][js-nk] · [Lua 辅助函数][lua-nk] · [JS logger][js-log] | 已注册的 Go 回调接收上下文、已认证调用身份和类型化输入。模块可以在组装时通过闭包取得数据库、结构化日志和其他依赖。可信平台适配层可直接使用 Go 库。Astra 的确定性模拟通过输入取得外部结果，避免在模拟步里读取系统时间、请求网络或直接写库。[Go 回调签名][go-init] · [Astra 调度边界](../SCHEDULING.md) |
 
 ## 待验证的通用行为
 
-1. **扩展入口的上下文。** 对一个已认证玩家 RPC、一次宿主信号、一个初始化处理器分别检查身份、追踪、取消与超时。房间内以串行 tick 接受变更。RPC、请求前后钩子以及会话开始/结束观察的既有任务可合并此组验收。[Go 扩展清单](NAKAMA_RUNTIME.md) · [已实现的房间信号](../../../server/platform/netcode/room_signal.go)
-2. **可信扩展的指标与索引过滤。** 两种脚本都提供自定义计数、gauge、timer，并能登记存储索引过滤器。Astra 已有固定房间耗时分布。扩展测量需限制标签取值。过滤规则需要插入、更新和删除对象后正确反映索引资格。两项均计入现有 Go 扩展登记。[Go 扩展清单](NAKAMA_RUNTIME.md) · [Astra tick 指标](../../../server/platform/netcode/tick_histogram.go)
+1. **扩展入口的上下文。** 已验收玩家 RPC 的身份和授权、跨宿主信号的截止时间及真实实时会话。待验证关联标识从可信 HTTP 调用传播到权威房间宿主。只传播有限的标识与期限，认证和原始请求头留在各自边界。 [Go 扩展清单](NAKAMA_RUNTIME.md) · [房间信号回归](../../../server/platform/backend/room_signal_postgres_test.go)
+2. **指标和索引过滤。** 业务自定义计数器、仪表和直方图已按有界标签验收。存档过滤与排序支持对象值和数据库元数据，并验证回填与事务回滚。依赖外部时间和动态数据的索引需要项目指定失效与重投影规则。 [业务指标](../BACKEND.md#业务自定义指标) · [索引验收](../../../server/platform/backend/storage_index_filters_postgres_test.go)
 
 ## 复核方式
 

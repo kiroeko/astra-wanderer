@@ -21,10 +21,11 @@ type StorageIndex struct {
 	Filter []StorageIndexFilter `json:"filter,omitempty"`
 }
 
-// StorageIndexFilter tests a single object path. The index applies all its
+// StorageIndexFilter tests an object value path or a trusted metadata field. The index applies all its
 // filters before projecting the indexed field.
 type StorageIndexFilter struct {
-	Path  string          `json:"path"`
+	Path  string          `json:"path,omitempty"`
+	Field string          `json:"field,omitempty"`
 	Op    string          `json:"op"`
 	Value json.RawMessage `json:"value,omitempty"`
 }
@@ -73,18 +74,41 @@ func validateStorageIndexFilters(filters []StorageIndexFilter) error {
 	if len(filters) > maxStorageIndexFilters {
 		return fmt.Errorf("%w: a storage index supports up to %d filters", ErrInvalid, maxStorageIndexFilters)
 	}
-	seen := make(map[[2]string]bool, len(filters))
+	seen := make(map[[3]string]bool, len(filters))
 	for _, condition := range filters {
-		key := [2]string{condition.Path, condition.Op}
-		if !validStorageIndexPath(condition.Path) || seen[key] {
-			return fmt.Errorf("%w: invalid path or duplicate storage index filter", ErrInvalid)
+		key := [3]string{condition.Path, condition.Field, condition.Op}
+		if seen[key] || condition.Field == "" && !validStorageIndexPath(condition.Path) ||
+			condition.Field != "" && condition.Path != "" {
+			return fmt.Errorf("%w: specify one value path or metadata field per filter; duplicate rules are invalid", ErrInvalid)
 		}
 		seen[key] = true
-		if !validStorageIndexFilterOperand(condition.Op, condition.Value) {
+		if !validStorageIndexFilterOperand(condition.Op, condition.Value) ||
+			condition.Field != "" && !validStorageMetadataCondition(condition.Field, condition.Op, condition.Value) {
 			return fmt.Errorf("%w: invalid storage index filter operand or operator", ErrInvalid)
 		}
 	}
 	return nil
+}
+
+func validStorageMetadataCondition(field, op string, operand json.RawMessage) bool {
+	value := bytes.TrimSpace(operand)
+	switch field {
+	case "owner_id", "key", "revision":
+		return op == "exists" || op == "eq" && value[0] == '"'
+	case "format_version":
+		return op == "exists" || value[0] == '-' || value[0] >= '0' && value[0] <= '9'
+	case "read_access":
+		if op == "exists" {
+			return true
+		}
+		var access string
+		return op == "eq" && json.Unmarshal(value, &access) == nil &&
+			(access == "collection" || access == "owner" || access == "server")
+	case "server_write_only":
+		return op == "exists" || op == "eq" && (bytes.Equal(value, []byte("true")) || bytes.Equal(value, []byte("false")))
+	default:
+		return false
+	}
 }
 
 func validStorageIndexFilterOperand(op string, operand json.RawMessage) bool {
@@ -134,7 +158,7 @@ func validStorageDecimalWidth(value []byte, digits int) bool {
 func canonicalStorageIndexFilters(filters []StorageIndexFilter) ([]byte, error) {
 	ordered := append(make([]StorageIndexFilter, 0, len(filters)), filters...)
 	slices.SortFunc(ordered, func(a, b StorageIndexFilter) int {
-		return cmp.Or(cmp.Compare(a.Path, b.Path), cmp.Compare(a.Op, b.Op))
+		return cmp.Or(cmp.Compare(a.Path, b.Path), cmp.Compare(a.Field, b.Field), cmp.Compare(a.Op, b.Op))
 	})
 	return json.Marshal(ordered)
 }
@@ -226,8 +250,16 @@ func refreshStorageIndexValues(ctx context.Context, tx *sql.Tx, collection, owne
 const storageIndexFilterMatches = `(d.object_filter = '[]'::jsonb OR NOT EXISTS (
 	SELECT 1 FROM jsonb_array_elements(d.object_filter) AS filters(rule)
 	CROSS JOIN LATERAL (
-		SELECT jsonb_path_query_first(o.value_data,
-			('strict $."' || replace(rule->>'path', '.', '"."') || '"')::jsonpath, '{}'::jsonb, true) AS actual,
+		SELECT CASE rule->>'field'
+			WHEN 'owner_id' THEN to_jsonb(o.owner_id)
+			WHEN 'key' THEN to_jsonb(o.object_key)
+			WHEN 'revision' THEN to_jsonb(o.revision)
+			WHEN 'format_version' THEN to_jsonb(o.format_version)
+			WHEN 'read_access' THEN to_jsonb(CASE o.read_access WHEN 0 THEN 'collection' WHEN 1 THEN 'owner' ELSE 'server' END)
+			WHEN 'server_write_only' THEN to_jsonb(o.server_write_only)
+			ELSE jsonb_path_query_first(o.value_data,
+				('strict $."' || replace(rule->>'path', '.', '"."') || '"')::jsonpath, '{}'::jsonb, true)
+		END AS actual,
 			rule->'value' AS expected
 	) operand
 	WHERE (CASE rule->>'op'

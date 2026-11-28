@@ -51,6 +51,9 @@ func (s *Store) SetStorageObjectPolicy(ctx context.Context, ref StorageObjectRef
 		if err := ChangedSave(result, err); err != nil {
 			return StorageObject{}, err
 		}
+		if err := refreshStorageIndexValues(ctx, tx, ref.Collection, ref.Owner, ref.Key); err != nil {
+			return StorageObject{}, err
+		}
 		return scanObject(tx.QueryRowContext(ctx, `SELECT `+objectColumns+` FROM storage_objects
 			WHERE collection_key = $1 AND owner_id = $2 AND object_key = $3`, ref.Collection, ref.Owner, ref.Key))
 	})
