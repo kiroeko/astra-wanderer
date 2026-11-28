@@ -16,11 +16,15 @@ func keysetCursor(scope, id string) string {
 }
 
 func parseKeysetCursor(scope, cursor string) (string, error) {
+	return parseKeysetCursorWithLimit(scope, cursor, 64)
+}
+
+func parseKeysetCursorWithLimit(scope, cursor string, maximum int) (string, error) {
 	if cursor == "" {
 		return "", nil
 	}
 	codec := base64.RawURLEncoding.Strict()
-	if len(cursor) > codec.EncodedLen(sha256.Size+64) {
+	if len(cursor) > codec.EncodedLen(sha256.Size+maximum) {
 		return "", ErrInvalid
 	}
 	data, err := codec.DecodeString(cursor)
@@ -29,7 +33,7 @@ func parseKeysetCursor(scope, cursor string) (string, error) {
 	}
 	key := sha256.Sum256([]byte(scope))
 	id := string(data[sha256.Size:])
-	if !bytes.Equal(data[:sha256.Size], key[:]) || !ValidKey(id, 64) {
+	if !bytes.Equal(data[:sha256.Size], key[:]) || !ValidKey(id, maximum) {
 		return "", ErrInvalid
 	}
 	return id, nil

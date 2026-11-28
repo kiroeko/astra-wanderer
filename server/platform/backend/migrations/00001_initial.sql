@@ -592,9 +592,13 @@ CREATE TABLE reward_outbox (
     occurred_at TIMESTAMPTZ(6) NOT NULL,
     payload JSONB NOT NULL,
     payload_hash BYTEA NOT NULL CHECK (octet_length(payload_hash) = 32),
-    retry_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp()
+    retry_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
+    attempt_count BIGINT NOT NULL DEFAULT 0 CHECK (attempt_count >= 0),
+    attempted_at TIMESTAMPTZ(6) NULL,
+    failure_code VARCHAR(32) COLLATE "C" NULL,
+    blocked_at TIMESTAMPTZ(6) NULL
 );
-CREATE INDEX reward_outbox_ready ON reward_outbox (retry_at, result_id);
+CREATE INDEX reward_outbox_ready ON reward_outbox (retry_at, result_id) WHERE blocked_at IS NULL;
 CREATE INDEX reward_outbox_mode ON reward_outbox (mode_key, count_win, occurred_at);
 
 CREATE TABLE item_stacks (

@@ -222,8 +222,10 @@ func TestPostgresRewardOutboxRecoversAcrossRestart(t *testing.T) {
 	if err := restarted.stageRoomReward(ctx, conflict); !errors.Is(err, ErrConflict) {
 		t.Fatalf("settled result admitted a conflicting intent: %v", err)
 	}
-	if items, err := restarted.dueRewards(ctx); err != nil || len(items) != 0 {
-		t.Fatalf("committed payout remained queued: %v %v", items, err)
+	var queued bool
+	if err := restarted.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM reward_outbox WHERE result_id = $1)`, result.ID).
+		Scan(&queued); err != nil || queued {
+		t.Fatalf("committed payout remained queued: %t, %v", queued, err)
 	}
 }
 

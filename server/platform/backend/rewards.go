@@ -27,11 +27,15 @@ func (q *RewardQueue) Submit(ctx context.Context, result RoomReward) error {
 	if err := CommitIdempotent(ctx, q.timeout, func(ctx context.Context) error { return q.store.stageRoomReward(ctx, result) }); err != nil {
 		return err
 	}
+	q.signal()
+	return nil
+}
+
+func (q *RewardQueue) signal() {
 	select {
 	case q.wake <- struct{}{}:
 	default:
 	}
-	return nil
 }
 
 // CommitIdempotent retries the same write once after a transient or ambiguous PostgreSQL failure.

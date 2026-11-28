@@ -8,9 +8,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 )
 
 const rewardIntentFormat = 1
+
+var (
+	errRewardIntentUnreadable = errors.New("reward intent could not be verified")
+	errRewardAssetCapacity    = errors.New("reward exceeds asset capacity")
+)
 
 type rewardIntent struct {
 	FormatVersion uint32     `json:"format_version"`
@@ -75,36 +81,35 @@ func (s *Store) stageRoomReward(ctx context.Context, result RoomReward) error {
 }
 
 type pendingReward struct {
-	key  string
-	data []byte
-	hash []byte
+	key          string
+	data         []byte
+	hash         []byte
+	attempts     int64
+	claimedUntil time.Time
 }
 
-func (s *Store) dueRewards(ctx context.Context) ([]pendingReward, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT result_id, payload, payload_hash FROM reward_outbox WHERE retry_at <= statement_timestamp()
-		ORDER BY retry_at, result_id LIMIT 32`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := make([]pendingReward, 0, 32)
-	for rows.Next() {
-		var item pendingReward
-		if err := rows.Scan(&item.key, &item.data, &item.hash); err != nil {
-			return nil, err
-		}
-		items = append(items, item)
-	}
-	return items, rows.Err()
+func (s *Store) claimReward(ctx context.Context) (pendingReward, error) {
+	var item pendingReward
+	// Advance one job at a time so a stalled delivery leaves other jobs due.
+	// A worker that loses its connection releases the claim after the delay.
+	err := s.db.QueryRowContext(ctx, `WITH candidate AS (
+		SELECT result_id FROM reward_outbox WHERE blocked_at IS NULL AND retry_at <= statement_timestamp()
+		ORDER BY retry_at, result_id LIMIT 1 FOR UPDATE SKIP LOCKED
+	) UPDATE reward_outbox o SET retry_at = statement_timestamp() + INTERVAL '15 seconds',
+		attempt_count = o.attempt_count + 1, attempted_at = statement_timestamp()
+		FROM candidate WHERE o.result_id = candidate.result_id
+		RETURNING o.result_id, o.payload, o.payload_hash, o.attempt_count, o.retry_at`).
+		Scan(&item.key, &item.data, &item.hash, &item.attempts, &item.claimedUntil)
+	return item, err
 }
 
 func (s *Store) deliverReward(ctx context.Context, item pendingReward) error {
 	var envelope rewardIntent
 	if err := json.Unmarshal(item.data, &envelope); err != nil {
-		return err
+		return fmt.Errorf("%w: %w", errRewardIntentUnreadable, err)
 	}
 	if envelope.FormatVersion != rewardIntentFormat || envelope.Data.ID != item.key {
-		return ErrInvalid
+		return fmt.Errorf("%w: %w", errRewardIntentUnreadable, ErrInvalid)
 	}
 	// PostgreSQL JSONB can reorder object keys. Hash the original canonical shape.
 	canonical, err := json.Marshal(envelope)
@@ -113,7 +118,7 @@ func (s *Store) deliverReward(ctx context.Context, item pendingReward) error {
 	}
 	digest := sha256.Sum256(canonical)
 	if !bytes.Equal(item.hash, digest[:]) {
-		return ErrConflict
+		return fmt.Errorf("%w: %w", errRewardIntentUnreadable, ErrConflict)
 	}
 	if err := s.ApplyRoomReward(ctx, envelope.Data); err != nil {
 		return err
@@ -122,30 +127,49 @@ func (s *Store) deliverReward(ctx context.Context, item pendingReward) error {
 	return err
 }
 
-// Several hosts may read the same job. The receipt serializes payout and makes
-// a retry safe after either worker commits it or loses its connection.
+func rewardFailure(err error) (code string, blocked bool, delay time.Duration) {
+	switch {
+	case errors.Is(err, errRewardIntentUnreadable), errors.Is(err, ErrInvalid):
+		return "invalid_intent", true, 15 * time.Second
+	case errors.Is(err, errRewardAssetCapacity):
+		return "asset_capacity", false, 30 * time.Second
+	case errors.Is(err, ErrConflict):
+		return "result_conflict", true, 15 * time.Second
+	case errors.Is(err, ErrNotFound):
+		return "recipient_unavailable", false, 15 * time.Second
+	default:
+		return "delivery_failed", false, 15 * time.Second
+	}
+}
+
+func (s *Store) recordRewardFailure(ctx context.Context, item pendingReward, err error) error {
+	code, blocked, delay := rewardFailure(err)
+	_, err = s.db.ExecContext(ctx, `UPDATE reward_outbox SET failure_code = $1,
+		blocked_at = CASE WHEN $2 THEN statement_timestamp() END,
+		retry_at = statement_timestamp() + $3::bigint * INTERVAL '1 second'
+		WHERE result_id = $4 AND payload_hash = $5 AND attempt_count = $6 AND retry_at = $7`,
+		code, blocked, int64(delay/time.Second), item.key, item.hash, item.attempts, item.claimedUntil)
+	return err
+}
+
+// The claim distributes work and the result receipt serializes payout. The
+// receipt keeps a retry safe after commit or a lost response.
 func (s *Store) settlePendingRewards(ctx context.Context) error {
 	var failures []error
 	for ctx.Err() == nil {
-		items, err := s.dueRewards(ctx)
+		item, err := s.claimReward(ctx)
+		if IsMissing(err) {
+			break
+		}
 		if err != nil {
 			return errors.Join(append(failures, err)...)
 		}
-		for _, item := range items {
-			if ctx.Err() != nil {
+		if err := s.deliverReward(ctx, item); err != nil {
+			pauseErr := s.recordRewardFailure(ctx, item, err)
+			failures = append(failures, fmt.Errorf("settle %s: %w", item.key, errors.Join(err, pauseErr)))
+			if pauseErr != nil {
 				break
 			}
-			if err := s.deliverReward(ctx, item); err != nil {
-				_, pauseErr := s.db.ExecContext(ctx, `UPDATE reward_outbox SET retry_at = statement_timestamp() + INTERVAL '15 seconds'
-					WHERE result_id = $1 AND payload_hash = $2`, item.key, item.hash)
-				failures = append(failures, fmt.Errorf("settle %s: %w", item.key, errors.Join(err, pauseErr)))
-				if pauseErr != nil {
-					return errors.Join(failures...)
-				}
-			}
-		}
-		if len(items) < 32 {
-			break
 		}
 	}
 	return errors.Join(append(failures, ctx.Err())...)

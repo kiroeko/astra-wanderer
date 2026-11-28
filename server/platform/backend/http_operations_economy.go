@@ -15,6 +15,7 @@ type ManagedCharacter struct {
 }
 
 func (a *API) registerOperationsEconomyRoutes() {
+	a.registerRewardDeliveryRoutes()
 	a.registerAssetReconciliationRoutes()
 	a.registerLedgerAnnotationRoutes()
 	a.operator("GET /v1/admin/accounts/{account}/ledger", "characters.read", a.operatorAccountLedger)

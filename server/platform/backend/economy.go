@@ -6,6 +6,8 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"time"
@@ -153,6 +155,9 @@ func (s *Store) deliverRoomResultAssets(ctx context.Context, result RoomReward, 
 		for _, id := range recipients {
 			if result.Item.Quantity > 0 {
 				if err := AddItem(ctx, tx, id, result.Item); err != nil {
+					if SQLState(err) == "23514" {
+						err = fmt.Errorf("%w: %w", errRewardAssetCapacity, err)
+					}
 					return struct{}{}, err
 				}
 			}
@@ -161,6 +166,9 @@ func (s *Store) deliverRoomResultAssets(ctx context.Context, result RoomReward, 
 				return struct{}{}, err
 			}
 			if _, err := applyWalletAndRecord(ctx, tx, id, result.Source, key, goldWalletDelta(result.Gold), result.Item); err != nil {
+				if errors.Is(err, ErrConflict) {
+					err = fmt.Errorf("%w: %w", errRewardAssetCapacity, err)
+				}
 				return struct{}{}, err
 			}
 			if result.NotificationKind == "" {
