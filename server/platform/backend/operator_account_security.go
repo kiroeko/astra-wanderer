@@ -25,6 +25,7 @@ func (a *API) registerOperatorAccountSecurityRoutes(path string) {
 	a.operator("GET "+path+"/platform-identities", "accounts.identity", a.operatorPlatformBindings)
 	a.operator("DELETE "+path+"/platform-identities/{provider}", unlinkPlatformPermission, a.operatorUnlinkPlatform)
 	a.operator("POST "+path+"/game-sessions/revoke", revokeGameSessionsPermission, a.operatorRevokeGameSessions)
+	a.registerOperatorGameSessionRoutes(path + "/game-sessions")
 }
 
 func (a *API) operatorPlatformBindings(w http.ResponseWriter, r *http.Request, actor Identity) error {
@@ -125,13 +126,7 @@ func (a *API) changeOperatorGameAccess(r *http.Request, actor Identity, permissi
 	}
 	ctx := r.Context()
 	guard := func(tx *sql.Tx) error {
-		if err := canManageAccount(ctx, tx, actor, account); err != nil {
-			return err
-		}
-		if err := requireOperatorPermissions(ctx, tx, actor, permission); err != nil {
-			return err
-		}
-		return lockAccessSession(ctx, tx, actor, access)
+		return lockOperatorGameAccess(ctx, tx, actor, account, permission, access)
 	}
 	receipt, err := recordOperatorChange(ctx, a.store, actor, permission, r.Header.Get("Idempotency-Key"), action, account,
 		reason, input, func(tx *sql.Tx) (operatorAccessReceipt, error) {
@@ -142,6 +137,16 @@ func (a *API) changeOperatorGameAccess(r *http.Request, actor Identity, permissi
 		a.expediteRoomAccessCleanup(ctx, account)
 	}
 	return receipt, err
+}
+
+func lockOperatorGameAccess(ctx context.Context, tx *sql.Tx, actor Identity, account, permission string, access [32]byte) error {
+	if err := canManageAccount(ctx, tx, actor, account); err != nil {
+		return err
+	}
+	if err := requireOperatorPermissions(ctx, tx, actor, permission); err != nil {
+		return err
+	}
+	return lockAccessSession(ctx, tx, actor, access)
 }
 
 func requestBearerHash(r *http.Request) ([32]byte, error) {

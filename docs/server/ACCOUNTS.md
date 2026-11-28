@@ -67,9 +67,19 @@ SDK 的 `LoginGuestAsync` 可以在另一宿主用原密钥登录。相同密钥
 
 ## 运营撤销会话和解除渠道绑定
 
-运营台的玩家账号页可查询渠道绑定、解除指定绑定和撤销游戏会话。`GET /v1/admin/accounts/{account}/platform-identities` 使用 `accounts.identity`，列出渠道、外部 ID、已启用状态和绑定修订。读取写入运营审计。
+运营人员可以查询、断开或撤销自己有权管理的玩家登录，也可以管理玩家的渠道绑定。`GET /v1/admin/accounts/{account}/platform-identities` 使用 `accounts.identity`，列出渠道、外部 ID、已启用状态和绑定修订。查询渠道绑定时写入运营审计。
 
 `DELETE /v1/admin/accounts/{account}/platform-identities/{provider}` 使用 `accounts.identity.unlink`。提交 `reason`、查询得到的 `revision` 和 `Idempotency-Key`。解绑会撤销该渠道产生的会话与对应房间席位，密码会话以及源自密码会话的席位继续有效。无法解除账号的最后一种登录方式。同一请求键的重试返回原收据。
+
+下面的路径都以 `/v1/admin/accounts/{account}/game-sessions` 开头。写入接口要求在 JSON 中提交 `reason`，并在请求头提交 `Idempotency-Key`。操作和审计随同一个事务提交，相同请求的重试返回原收据。
+
+| 请求 | 权限 | 结果 |
+| --- | --- | --- |
+| `GET`，可带 `limit` 和 `after` | `accounts.sessions.read` | 列出有效游戏登录。每页默认 32 条，最多 100 条。继续读取使用返回的 `next`。短期访问令牌已过期但仍可刷新的登录也会显示。 |
+| `POST /{session}/disconnect` | `accounts.sessions.disconnect` | 结束此次捕获的 SSE 和房间 GNS 连接。`sse`、`gns` 是捕获数量。原登录凭据与房间重连资格仍可用，使用原请求键重试会保留随后建立的连接。某个宿主无法完成捕获时返回 503，可以重试。 |
+| `POST /{session}/revoke` | `accounts.sessions.revoke` | 撤销该次登录的令牌，并回收绑定到它的入场凭据、重连资格和房间席位。`revoked_sessions` 统计这次首次撤销的登录，其它登录以及账号级代领席位继续有效。已退出但仍有关联席位的登录也可以按 ID 撤销。 |
+
+单次登录只暴露 `session_id`、可选的 `platform`、创建时间、访问及刷新凭据的到期时间、`sse_connections` 和 `rooms`。`rooms` 的每项含 `room_id`、`character_id` 和 `node_id`，只显示绑定到该次登录且已完成实时握手的房间连接。最多查看 64 个持有效租约的宿主，超出查询预算或有宿主未响应时，`connections_complete` 为 `false`，`unavailable_nodes` 列出已知无法响应的节点。在游戏中移动、退出或重连时，活跃连接随时可能变化。[双宿主 HTTP/SSE 回归](../../server/platform/backend/operator_game_sessions_postgres_test.go) · [Windows GNS 回归](../../server/platform/backend/realtime_disconnect_gns_windows_test.go)
 
 `POST /v1/admin/accounts/{account}/game-sessions/revoke` 使用 `accounts.sessions.revoke`，提交 `reason` 和 `Idempotency-Key`。所有旧游戏令牌、相关排队资格和房间准入代次失效。玩家可以重新登录与领票。受信队伍代领的其他成员席位属于账号级授权，由该成员的全会话撤销处理。运营登录使用独立作用域。宿主在主动通知失败时按持久修订分批完成清理。[跨宿主回归](../../server/platform/backend/operator_account_security_postgres_test.go)
 

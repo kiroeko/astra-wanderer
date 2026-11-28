@@ -47,59 +47,57 @@ func (s *Store) realtimeDisconnectHosts(ctx context.Context) ([]realtimeDisconne
 	return hosts, rows.Err()
 }
 
-func (s *Store) enqueueRealtimeDisconnect(ctx context.Context, owner realtimeSessionTarget, reason RealtimeDisconnectReason, hosts []realtimeDisconnectHost) (RealtimeDisconnectResult, error) {
+func enqueueRealtimeDisconnect(ctx context.Context, tx *sql.Tx, owner realtimeSessionTarget, reason RealtimeDisconnectReason, hosts []realtimeDisconnectHost) (RealtimeDisconnectResult, error) {
+	if err := checkRealtimeDisconnectSession(ctx, tx, owner); err != nil {
+		return RealtimeDisconnectResult{}, err
+	}
 	if len(hosts) == 0 {
 		return RealtimeDisconnectResult{}, nil
 	}
 	id := rand.Text()
-	return InTx(ctx, s, func(tx *sql.Tx) (RealtimeDisconnectResult, error) {
-		if err := checkRealtimeDisconnectSession(ctx, tx, owner); err != nil {
+	var result RealtimeDisconnectResult
+	for _, host := range hosts {
+		if !host.targets.valid() {
+			return RealtimeDisconnectResult{}, errHostUnavailable
+		}
+		// Serialize bounded control admission and fence recycled host IDs.
+		var active string
+		err := tx.QueryRowContext(ctx, `SELECT incarnation FROM room_hosts
+			WHERE id = $1 AND incarnation = $2 AND lease_until > clock_timestamp()
+			FOR UPDATE`, host.node.ID, host.incarnation).Scan(&active)
+		if IsMissing(err) {
+			return RealtimeDisconnectResult{}, errHostUnavailable
+		}
+		if err != nil {
 			return RealtimeDisconnectResult{}, err
 		}
-		var result RealtimeDisconnectResult
-		for _, host := range hosts {
-			if !host.targets.valid() {
-				return RealtimeDisconnectResult{}, errHostUnavailable
-			}
-			// Serialize bounded control admission and fence recycled host IDs.
-			var active string
-			err := tx.QueryRowContext(ctx, `SELECT incarnation FROM room_hosts
-				WHERE id = $1 AND incarnation = $2 AND lease_until > clock_timestamp()
-				FOR UPDATE`, host.node.ID, host.incarnation).Scan(&active)
-			if IsMissing(err) {
-				return RealtimeDisconnectResult{}, errHostUnavailable
-			}
-			if err != nil {
-				return RealtimeDisconnectResult{}, err
-			}
-			var pending int
-			if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM realtime_disconnect_commands
-				WHERE host_id = $1 AND incarnation = $2 AND expires_at > statement_timestamp()`,
-				host.node.ID, host.incarnation).Scan(&pending); err != nil {
-				return RealtimeDisconnectResult{}, err
-			}
-			if pending >= maxPendingRealtimeDisconnects {
-				return RealtimeDisconnectResult{}, errRateLimited
-			}
-			payload, err := json.Marshal(host.targets)
-			if err != nil {
-				return RealtimeDisconnectResult{}, err
-			}
-			_, err = tx.ExecContext(ctx, `INSERT INTO realtime_disconnect_commands
-				(host_id, incarnation, id, account_id, session_id, reason, targets)
-				VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-				host.node.ID, host.incarnation, id, owner.Account, owner.Session, reason, payload)
-			if err != nil {
-				return RealtimeDisconnectResult{}, err
-			}
-			if err := markLive(ctx, tx, realtimeDisconnectTopic(host.node.ID)); err != nil {
-				return RealtimeDisconnectResult{}, err
-			}
-			result.SSE += len(host.targets.SSE)
-			result.GNS += len(host.targets.GNS)
+		var pending int
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM realtime_disconnect_commands
+			WHERE host_id = $1 AND incarnation = $2 AND expires_at > statement_timestamp()`,
+			host.node.ID, host.incarnation).Scan(&pending); err != nil {
+			return RealtimeDisconnectResult{}, err
 		}
-		return result, nil
-	})
+		if pending >= maxPendingRealtimeDisconnects {
+			return RealtimeDisconnectResult{}, errRateLimited
+		}
+		payload, err := json.Marshal(host.targets)
+		if err != nil {
+			return RealtimeDisconnectResult{}, err
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO realtime_disconnect_commands
+			(host_id, incarnation, id, account_id, session_id, reason, targets)
+			VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+			host.node.ID, host.incarnation, id, owner.Account, owner.Session, reason, payload)
+		if err != nil {
+			return RealtimeDisconnectResult{}, err
+		}
+		if err := markLive(ctx, tx, realtimeDisconnectTopic(host.node.ID)); err != nil {
+			return RealtimeDisconnectResult{}, err
+		}
+		result.SSE += len(host.targets.SSE)
+		result.GNS += len(host.targets.GNS)
+	}
+	return result, nil
 }
 
 func (t realtimeDisconnectTargets) valid() bool {

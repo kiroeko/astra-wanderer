@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -25,7 +26,7 @@ func TestPostgresRealtimeDisconnectNativeGNS(t *testing.T) {
 		t.Skip("set ASTRA_NATIVE_DLL to exercise the actual GNS bridge")
 	}
 	first, second := testPostgresStore(t), testPostgresStore(t)
-	ctx, stop := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, stop := context.WithTimeout(t.Context(), 16*time.Second)
 	defer stop()
 	lib, err := gns.Load(dll)
 	if err != nil {
@@ -46,7 +47,7 @@ func TestPostgresRealtimeDisconnectNativeGNS(t *testing.T) {
 	udp := fmt.Sprintf("127.0.0.1:%d", socket.Port())
 	go func() { _ = network.Run(ctx) }()
 
-	events := make(chan PlatformEvent, 32)
+	events := make(chan PlatformEvent, 64)
 	handler, err := NewPlatformEvents(ctx, PlatformEventOptions{Handlers: []PlatformEventHandler{
 		func(_ context.Context, event PlatformEvent) error { events <- event; return nil },
 	}})
@@ -97,14 +98,18 @@ func TestPostgresRealtimeDisconnectNativeGNS(t *testing.T) {
 		t.Fatal("the bound login could not recover its original pending ticket")
 	}
 	closing := dial(original)
-	replacing := dial(reserve(target, createCharacter("Taking over")))
-	other := dial(reserve(sibling, createCharacter("Same account other login")))
-	brokered, err := worker.rooms.Reserve(ctx, room.ID, []Character{createCharacter("Unbound brokered grant")})
+	replacementCharacter := createCharacter("Taking over")
+	replacing := dial(reserve(target, replacementCharacter))
+	otherCharacter := createCharacter("Same account other login")
+	other := dial(reserve(sibling, otherCharacter))
+	brokeredCharacter := createCharacter("Unbound brokered grant")
+	brokered, err := worker.rooms.Reserve(ctx, room.ID, []Character{brokeredCharacter})
 	if err != nil {
 		t.Fatal(err)
 	}
 	unbound := dial(brokered[0])
-	pending := reserve(target, createCharacter("Unused reservation"))
+	pendingCharacter := createCharacter("Unused reservation")
+	pending := reserve(target, pendingCharacter)
 	got, err := entry.DisconnectRealtimeSession(ctx, target.ID, target.SessionID, DisconnectSessionRequested)
 	if err != nil || got != (RealtimeDisconnectResult{GNS: 2}) {
 		t.Fatalf("captured reservation, other login, or unscoped seat: %+v %v", got, err)
@@ -161,11 +166,104 @@ func TestPostgresRealtimeDisconnectNativeGNS(t *testing.T) {
 		t.Fatalf("targeted disconnect invalidated the login refresh credential: %v", err)
 	}
 	roomTestRequest(t, ctx, entryHTTP, http.MethodGet, "/v1/characters", rotated.AccessToken, "", http.StatusOK, nil)
+
+	staff := roomTestSession(t, ctx, first, Operator, "operator")
+	path := "/v1/admin/accounts/" + target.ID + "/game-sessions"
+	var page operatorGameSessionsPage
+	roomTestRequest(t, ctx, entryHTTP, http.MethodGet, path, staff.AccessToken, "", http.StatusOK, &page)
+	targetRooms := map[string]bool{closingCharacter.ID: true, replacementCharacter.ID: true, pendingCharacter.ID: true}
+	siblingRooms := map[string]bool{otherCharacter.ID: true}
+	if !page.ConnectionsComplete || len(page.Sessions) != 2 {
+		t.Fatalf("remote GNS overview: %+v", page)
+	}
+	for _, login := range page.Sessions {
+		want := targetRooms
+		if login.ID == sibling.SessionID {
+			want = siblingRooms
+		}
+		for _, connected := range login.Rooms {
+			if connected.ID != room.ID || connected.Node != worker.rooms.node.ID || !want[connected.Character] {
+				t.Fatalf("incorrect GNS placement for login %s: %+v", login.ID, connected)
+			}
+			delete(want, connected.Character)
+		}
+	}
+	if len(targetRooms)+len(siblingRooms) != 0 {
+		t.Fatalf("remote active GNS links missing: target %v sibling %v", targetRooms, siblingRooms)
+	}
+
+	listPath := path
+	path += "/" + target.SessionID
+	ejectKey := rand.Text()
+	const operatorReason = `{"reason":"Check one active login"}`
+	var captured RealtimeDisconnectResult
+	accountSecurityRequest(t, ctx, entryHTTP, staff.AccessToken, http.MethodPost, path+"/disconnect", ejectKey, operatorReason, http.StatusOK, &captured)
+	if captured != (RealtimeDisconnectResult{GNS: 3}) {
+		t.Fatalf("operator eject captured %+v", captured)
+	}
+	for _, peer := range []*disconnectGNSClient{resumed, after, redeemed} {
+		peer.awaitDisconnect(t, ctx)
+	}
+	operatorResume := dialDisconnectGNS(t, ctx, lib, udp, room.ID, nil, resumed.welcome.ResumeToken)
+	accountSecurityRequest(t, ctx, entryHTTP, staff.AccessToken, http.MethodPost, path+"/disconnect", ejectKey, operatorReason, http.StatusOK, &captured)
+	if captured.GNS != 3 {
+		t.Fatalf("operator eject receipt changed: %+v", captured)
+	}
+	operatorResume.awaitTick(t, ctx, operatorResume.welcome.Baseline.Tick)
+	roomTestRequest(t, ctx, entryHTTP, http.MethodGet, "/v1/characters", rotated.AccessToken, "", http.StatusOK, nil)
+
+	var revoke operatorAccessReceipt
+	accountSecurityRequest(t, ctx, entryHTTP, staff.AccessToken, http.MethodPost, path+"/revoke", rand.Text(), operatorReason, http.StatusOK, &revoke)
+	if revoke.RevokedSessions != 1 {
+		t.Fatalf("operator revoke affected %d logins", revoke.RevokedSessions)
+	}
+	operatorResume.awaitDisconnect(t, ctx)
+	analyticsEventually(t, ctx, func() bool {
+		worker.rooms.admitMu.Lock()
+		defer worker.rooms.admitMu.Unlock()
+		for _, character := range []Character{closingCharacter, replacementCharacter, pendingCharacter} {
+			if _, exists := worker.rooms.placements[character.ID]; exists {
+				return false
+			}
+		}
+		return true
+	})
+	for _, protected := range []*disconnectGNSClient{other, unbound} {
+		protected.awaitTick(t, ctx, operatorResume.welcome.Baseline.Tick)
+	}
+	roomTestRequest(t, ctx, entryHTTP, http.MethodGet, "/v1/characters", rotated.AccessToken, "", http.StatusUnauthorized, nil)
+	roomTestRequest(t, ctx, entryHTTP, http.MethodGet, "/v1/characters", sibling.AccessToken, "", http.StatusOK, nil)
+	if _, err := second.Refresh(ctx, rotated.RefreshToken); !errors.Is(err, ErrUnauthorized) {
+		t.Fatalf("the revoked login could still refresh: %v", err)
+	}
+	var remaining operatorGameSessionsPage
+	roomTestRequest(t, ctx, entryHTTP, http.MethodGet, listPath, staff.AccessToken, "", http.StatusOK, &remaining)
+	if !remaining.ConnectionsComplete || len(remaining.Sessions) != 1 || remaining.Sessions[0].ID != sibling.SessionID || len(remaining.Sessions[0].Rooms) != 1 {
+		t.Fatalf("revocation changed the scope of the remaining login: %+v", remaining)
+	}
 }
 
 type disconnectGNSClient struct {
 	endpoint *gns.Endpoint
 	welcome  *wire.Welcome
+}
+
+func (c *disconnectGNSClient) awaitDisconnect(t *testing.T, ctx context.Context) {
+	t.Helper()
+	analyticsEventually(t, ctx, func() bool {
+		for {
+			event, ok, err := c.endpoint.Read()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !ok {
+				return false
+			}
+			if event.Kind == netcode.Disconnected {
+				return true
+			}
+		}
+	})
 }
 
 func dialDisconnectGNS(t *testing.T, ctx context.Context, lib *gns.Library, udp, room string, ticket, resume []byte) *disconnectGNSClient {

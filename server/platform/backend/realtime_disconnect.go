@@ -2,6 +2,8 @@ package backend
 
 import (
 	"context"
+	"crypto/rand"
+	"database/sql"
 	"errors"
 	"maps"
 	"net/http"
@@ -24,8 +26,8 @@ func (r RealtimeDisconnectReason) valid() bool {
 }
 
 type RealtimeDisconnectResult struct {
-	SSE int // Captured physical subscriptions, not delivery acknowledgements.
-	GNS int // Captured physical room links, not logical seats.
+	SSE int `json:"sse"` // Captured physical subscriptions, not delivery acknowledgements.
+	GNS int `json:"gns"` // Captured physical room links, not logical seats.
 }
 
 type realtimeDisconnectCause struct{ reason RealtimeDisconnectReason }
@@ -42,8 +44,15 @@ func (t realtimeSessionTarget) valid() bool {
 }
 
 type realtimeHTTPRegistry struct {
-	mu    sync.Mutex
-	links map[string]realtimeHTTPLink
+	mu           sync.Mutex
+	links        map[string]realtimeHTTPLink
+	localID      string
+	initializeID sync.Once
+}
+
+func (r *realtimeHTTPRegistry) incarnation() string {
+	r.initializeID.Do(func() { r.localID = rand.Text() })
+	return r.localID
 }
 
 type realtimeHTTPLink struct {
@@ -103,19 +112,25 @@ type realtimeDisconnectTargets struct {
 func (t realtimeDisconnectTargets) empty() bool { return len(t.SSE)+len(t.GNS) == 0 }
 
 func (r *Rooms) sessionSeatLinks(ctx context.Context, owner realtimeSessionTarget) ([]realtimeGNSLink, error) {
+	links, err := r.accountSessionSeatLinks(ctx, owner.Account, []string{owner.Session})
+	return links[owner.Session], err
+}
+
+func (r *Rooms) accountSessionSeatLinks(ctx context.Context, account string, sessions []string) (map[string][]realtimeGNSLink, error) {
 	if !r.admitMu.TryLock() {
 		return nil, netcode.ErrRoomBusy
 	}
-	placements := make(map[string]*netcode.Room)
+	placements := make(map[string]placement)
 	for id, placed := range r.placements {
-		if placed.account == owner.Account && placed.access.session == owner.Session {
-			placements[id] = placed.room
+		if placed.account == account && slices.Contains(sessions, placed.access.session) {
+			placements[id] = placed
 		}
 	}
 	r.admitMu.Unlock()
-	links := make([]realtimeGNSLink, 0, len(placements))
+	links := make(map[string][]realtimeGNSLink)
 	for _, id := range slices.Sorted(maps.Keys(placements)) {
-		room := placements[id]
+		placed := placements[id]
+		room := placed.room
 		link, err := room.ConnectedLink(ctx, id)
 		if errors.Is(err, netcode.ErrRoomClosed) {
 			continue
@@ -124,7 +139,7 @@ func (r *Rooms) sessionSeatLinks(ctx context.Context, owner realtimeSessionTarge
 			return nil, err
 		}
 		if link.Version != 0 {
-			links = append(links, realtimeGNSLink{room.Name(), room.Epoch(), id, link})
+			links[placed.access.session] = append(links[placed.access.session], realtimeGNSLink{room.Name(), room.Epoch(), id, link})
 		}
 	}
 	return links, nil
@@ -178,6 +193,7 @@ func (a *API) registerRealtimeDisconnectRouting() {
 		targets, err := a.captureRealtimeConnections(r.Context(), input.Owner)
 		return Respond(w, targets, err)
 	})
+	a.registerGameSessionConnectionsRouting(d)
 }
 
 func (a *API) captureRealtimeConnections(ctx context.Context, owner realtimeSessionTarget) (realtimeDisconnectTargets, error) {
@@ -194,6 +210,11 @@ type realtimeDisconnectHost struct {
 	targets     realtimeDisconnectTargets
 }
 
+type realtimeDisconnectPlan struct {
+	local realtimeDisconnectTargets
+	hosts []realtimeDisconnectHost
+}
+
 // DisconnectRealtimeSession asks the authoritative hosts to cut the captured
 // physical connections of one game login. Reconnects after local capture have
 // fresh identities. HTTP credentials, reservations and seat resume stay valid.
@@ -205,31 +226,48 @@ func (a *API) DisconnectRealtimeSession(ctx context.Context, account, session st
 	}
 	work, stop := context.WithTimeout(ctx, 3*time.Second)
 	defer stop()
-	if err := checkRealtimeDisconnectSession(work, a.store.db, owner); err != nil {
-		return RealtimeDisconnectResult{}, err
-	}
-	directory := a.rooms.directory
-	if directory == nil {
-		targets, err := a.captureRealtimeConnections(work, owner)
-		if err != nil {
-			return RealtimeDisconnectResult{}, err
-		}
-		a.realtimeHTTP.disconnect(owner, targets.SSE, reason)
-		err = a.rooms.disconnectSessionLinks(work, owner, targets.GNS, reason)
-		return RealtimeDisconnectResult{len(targets.SSE), len(targets.GNS)}, err
-	}
-	if !directory.active() {
-		return RealtimeDisconnectResult{}, errHostUnavailable
-	}
-	hosts, err := a.store.realtimeDisconnectHosts(work)
+	plan, err := a.planRealtimeDisconnect(work, owner)
 	if err != nil {
 		return RealtimeDisconnectResult{}, err
 	}
-	if err := a.captureRealtimeDisconnectHosts(work, directory, hosts, owner); err != nil {
-		return RealtimeDisconnectResult{}, err
+	if !plan.local.empty() {
+		return a.applyLocalRealtimeDisconnect(work, owner, plan.local, reason)
+	}
+	if len(plan.hosts) == 0 {
+		return RealtimeDisconnectResult{}, nil
+	}
+	return InTx(work, a.store, func(tx *sql.Tx) (RealtimeDisconnectResult, error) {
+		return enqueueRealtimeDisconnect(work, tx, owner, reason, plan.hosts)
+	})
+}
+
+func (a *API) planRealtimeDisconnect(ctx context.Context, owner realtimeSessionTarget) (realtimeDisconnectPlan, error) {
+	if err := checkRealtimeDisconnectSession(ctx, a.store.db, owner); err != nil {
+		return realtimeDisconnectPlan{}, err
+	}
+	directory := a.rooms.directory
+	if directory == nil {
+		targets, err := a.captureRealtimeConnections(ctx, owner)
+		return realtimeDisconnectPlan{local: targets}, err
+	}
+	if !directory.active() {
+		return realtimeDisconnectPlan{}, errHostUnavailable
+	}
+	hosts, err := a.store.realtimeDisconnectHosts(ctx)
+	if err != nil {
+		return realtimeDisconnectPlan{}, err
+	}
+	if err := a.captureRealtimeDisconnectHosts(ctx, directory, hosts, owner); err != nil {
+		return realtimeDisconnectPlan{}, err
 	}
 	hosts = slices.DeleteFunc(hosts, func(host realtimeDisconnectHost) bool { return host.targets.empty() })
-	return a.store.enqueueRealtimeDisconnect(work, owner, reason, hosts)
+	return realtimeDisconnectPlan{hosts: hosts}, nil
+}
+
+func (a *API) applyLocalRealtimeDisconnect(ctx context.Context, owner realtimeSessionTarget, targets realtimeDisconnectTargets, reason RealtimeDisconnectReason) (RealtimeDisconnectResult, error) {
+	a.realtimeHTTP.disconnect(owner, targets.SSE, reason)
+	err := a.rooms.disconnectSessionLinks(ctx, owner, targets.GNS, reason)
+	return RealtimeDisconnectResult{len(targets.SSE), len(targets.GNS)}, err
 }
 
 func (a *API) captureRealtimeDisconnectHosts(ctx context.Context, directory *roomDirectory, hosts []realtimeDisconnectHost, owner realtimeSessionTarget) error {
