@@ -28,7 +28,7 @@
 | 账号与社区 | 8 / 13 | 游客升级、邮箱验证、频道成员流及账号自助数据权利。[Nakama 玩家能力](NAKAMA_PLAYER.md) |
 | 持久化与经济 | 8 / 12 | 应用级文件槽、通用钱包键、多资源范围和资产对账。[Nakama 运行时](NAKAMA_RUNTIME.md) |
 | 排名、赛事与配置 | 9 / 11 | 历史成绩的结算后处理、业务动态分群。[Colyseus 数据服务](COLYSEUS.md#配置状态同步平台服务和客户端配套) |
-| 运营工作流 | 13 / 17 | 账号导入导出、细粒度社区审核、模式胜场榜视图与资产对账。[Nakama 运营能力](NAKAMA_CONSOLE.md) · [运营台](../../admin/README.md) |
+| 运营工作流 | 14 / 17 | 账号导入导出、公会管理剩余操作、模式胜场榜视图与资产对账。[Nakama 运营能力](NAKAMA_CONSOLE.md) · [运营台](../../admin/README.md) |
 | 基础设施与工具 | 4 / 9 | 通用诊断和负载报告、目录规模及网络劣化验收、已采用组件的覆盖核查。[Colyseus 配套工具](COLYSEUS_COMPANIONS.md) |
 
 下面的交付记录是具体通过的验收项，能力分组可以对应多条记录。后续用同一范围更新估计。新增上游或部署目标时在本节标注分母的变化。
@@ -105,6 +105,7 @@
 | 查找和撤回玩家收件箱通知 | 对照 Nakama `GetNotification`、`ListNotifications`、`DeleteNotification`。运营网页按收件账户查看并填写撤回原因。真实 PostgreSQL 验证授权、重复请求、原事件重试和审计失败回滚，双宿主验证已连接玩家收到隐藏更新。[运营接口](../BACKEND.md#运营公告与玩家通知) · [回归](../../../server/platform/backend/operator_notifications_postgres_test.go) |
 | 运营独立榜生命周期与当前成绩管理 | 对照 Nakama `GetLeaderboard`、`ListLeaderboards`、`ListLeaderboardRecords`、`DeleteLeaderboard` 和 `DeleteLeaderboardRecord`。网页可建榜、查周期和角色、修正或移除成绩、下架实例。双宿主验证幂等、修订冲突、保留尝试次数、切窗及同名重新建榜。[运营协议](../LEADERBOARDS.md#运营管理) · [回归](../../../server/platform/backend/operator_scoreboards_postgres_test.go) |
 | 赛事榜运营查阅、修正与取消资格 | 赛事目录与成绩分别分页，可查单次或周期实例。赛事开放期间可修正胜场或取消资格。双宿主验证公开排名、报名名额、尝试收据和冠军结算；其他房间与赛季奖励沿用原结算路径。[运营协议](../TOURNAMENTS.md#运营排行管理) · [回归](../../../server/platform/backend/operator_tournament_rank_postgres_test.go) · [双宿主 HTTP](../../../server/scripts/postgres_operator_rankings.py) |
+| 按频道审核与撤回聊天消息 | 对照 Nakama `ListChannelMessages`、`DeleteChannelMessages`。运营网页可筛选、向前后翻页、按 ID 或 UTC 区间撤回；私聊独立授权。双宿主验证游标绑定、撤回收据及玩家实时更新。[运营协议](../BACKEND.md#运营聊天审核) · [双宿主验收](../../../server/scripts/postgres_operator_chat.py) |
 | 玩家与宿主自定义事件 | 对照 Nakama `Event`、`RegisterEvent` 和玩家事件前后置钩子。真实 PostgreSQL 与 HTTP 验证当前凭证、事件来源、前置拒绝、过载及回调隔离，C# SDK 提供上报入口。交付使用宿主内有界异步队列。[事件协议](../PLATFORM_EVENTS.md) · [回归](../../../server/platform/backend/platform_events_test.go) |
 
 ## 覆盖边界

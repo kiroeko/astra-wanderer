@@ -20,6 +20,7 @@ var operatorRules = map[string]Role{
 	"rooms.read": Moderator, "rooms.kick": Moderator, "rooms.close": Operator,
 	"rooms.listing": Operator, "rooms.admission": Operator, "rooms.inspect": Operator, "nodes.drain": Operator, "nodes.placement": Operator,
 	"metrics.read": Operator, "hosts.config": Operator, "audit.read": Operator, "chat.read": Moderator, "chat.delete": Moderator,
+	"chat.private": Operator, "chat.purge": Operator,
 	"seasons.read": Moderator, "seasons.write": Operator,
 	"tournaments.read": Operator, "tournaments.write": Operator,
 	"rankings.read": Operator, "rankings.write": Admin, "rankings.delete": Admin,
@@ -40,9 +41,13 @@ type operatorAccess struct {
 }
 
 func (s *Store) readOperatorAccess(ctx context.Context, actor Identity) (operatorAccess, error) {
+	return readOperatorAccess(ctx, s.db, actor)
+}
+
+func readOperatorAccess(ctx context.Context, db rowQuery, actor Identity) (operatorAccess, error) {
 	access := operatorAccess{Permissions: make([]string, 0, len(operatorRules))}
 	var grants []byte
-	err := s.db.QueryRowContext(ctx, `SELECT a.role, COALESCE(a.operator_acl_key, ''), p.permissions
+	err := db.QueryRowContext(ctx, `SELECT a.role, COALESCE(a.operator_acl_key, ''), p.permissions
 		FROM accounts a LEFT JOIN operator_acl_templates p ON p.template_key = a.operator_acl_key
 		WHERE a.id = $1 AND (a.banned_until IS NULL OR a.banned_until <= statement_timestamp())`, actor.ID).
 		Scan(&access.Role, &access.Template, &grants)

@@ -4,9 +4,11 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -56,7 +58,29 @@ func TestPostgresOperatorACLAcrossHosts(t *testing.T) {
 	}
 	const templates = "/v1/admin/acl/templates"
 	const chat = "/v1/admin/chat"
-	const remove = chat + "/1125899906842624"
+	message, err := store.sendChat(ctx, adminGame.Identity, chatChannel{scope: "world", key: "global"}, rand.Text(), "ACL fixture message")
+	if err != nil {
+		t.Fatal(err)
+	}
+	removeMessage := func(status int) {
+		t.Helper()
+		data := `{"scope":"world","channel":"global","ids":["` + strconv.FormatUint(message.ID, 10) + `"],"reason":"ACL fixture"}`
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, second.URL+chat+"/removals", strings.NewReader(data))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+staff.AccessToken)
+		req.Header.Set("Idempotency-Key", rand.Text())
+		response, err := second.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		if response.StatusCode != status {
+			t.Fatalf("chat removal returned %d, want %d", response.StatusCode, status)
+		}
+	}
 	const accessPath = "/v1/admin/access"
 	var profile operatorAccess
 	request(first, "GET", accessPath, staff.AccessToken, nil, 200, &profile)
@@ -92,13 +116,13 @@ func TestPostgresOperatorACLAcrossHosts(t *testing.T) {
 	}
 	request(first, "GET", "/v1/admin/accounts", staff.AccessToken, nil, 403, nil)
 	request(second, "GET", chat, staff.AccessToken, nil, 200, nil)
-	request(second, "DELETE", remove, staff.AccessToken, nil, 403, nil)
+	removeMessage(403)
 	request(first, "DELETE", templates+"/"+key+"?revision="+item.Revision, adminSession.AccessToken, nil, 409, nil)
 	input.Revision, input.Permissions = item.Revision, []string{"chat.delete"}
 	request(first, "PUT", templates+"/"+key, adminSession.AccessToken, input, 200, &item)
 	request(second, "PUT", templates+"/"+key, adminSession.AccessToken, input, 409, nil)
 	request(second, "GET", chat, staff.AccessToken, nil, 403, nil)
-	request(second, "DELETE", remove, staff.AccessToken, nil, 204, nil)
+	removeMessage(200)
 	request(second, "PATCH", accountPath, adminSession.AccessToken, map[string]string{"previous": key, "template": ""}, 204, nil)
 	request(first, "GET", chat, staff.AccessToken, nil, 200, nil)
 	request(first, "DELETE", templates+"/"+key+"?revision="+input.Revision, adminSession.AccessToken, nil, 409, nil)

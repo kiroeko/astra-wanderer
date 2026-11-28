@@ -209,9 +209,6 @@ func TestPostgresGuildInvitesAndChatCursors(t *testing.T) {
 	if _, err := store.changeOwnChat(ctx, owner.ID, channel, math.MaxUint64, nil); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("unknown uint64 message: %v", err)
 	}
-	if err := store.removeChat(ctx, math.MaxUint64); err != nil {
-		t.Fatal(err)
-	}
 	if err := store.editGuildMember(ctx, guild.ID, owner.ID, member.ID, ""); err != nil {
 		t.Fatal(err)
 	}

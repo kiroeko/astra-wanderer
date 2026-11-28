@@ -5,6 +5,7 @@ import {
   Megaphone, MessageSquare, RefreshCw, Search, Server, ShieldCheck, SlidersHorizontal, Trophy, Users, X,
 } from 'lucide-react';
 import { useOperatorSession } from './api.js';
+import { ChatReview } from './ChatReview.jsx';
 import { ConfigReleaseEditor } from './ConfigReleaseEditor.jsx';
 import { Badge, Card, Table } from './OperatorUI.jsx';
 import { AnnouncementsPanel, NotificationsPanel } from './OperatorNotices.jsx';
@@ -436,14 +437,6 @@ function CharacterAssets({ id, api, canGrant, action, refresh }) {
   </div>;
 }
 
-function ChatReview({ messages, canDelete, action }) {
-  const scope = { direct: '私聊', party: '队伍', room: '房间', world: '全局', guild: '公会' };
-  return <Card title="近期消息"><Table headers={['时间', '发送者', '频道', '消息', '操作']} rows={messages.map((message) => <tr key={message.id}>
-    <td>{formatTime(message.created_at)}</td><td>{message.sender_name}</td><td><Badge>{scope[message.scope] || message.scope}</Badge></td>
-    <td className="message-body">{message.body}</td><td>{canDelete && <button className="danger" onClick={() => action({ title: '移除聊天消息', target: message.sender_name,
-      path: `/v1/admin/chat/${message.id}`, method: 'DELETE' })}>移除</button>}</td></tr>)} /></Card>;
-}
-
 function Seasons({ seasons, modes, mode, setMode, writable, action }) {
   return <><Card title="赛季列表" action={<select value={mode} onChange={(event) => setMode(event.target.value)} aria-label="玩法">
     {modes.map((item) => <option key={item.key} value={item.key}>{item.key}</option>)}</select>}>
@@ -814,7 +807,8 @@ function Tournaments({ tournaments, series, modes, writable, action, api }) {
 
 function Audit({ events, older, open }) {
   const actions = { ban: '封禁账号', remove_ban: '解除封禁', change_role: '更改权限', kick: '移除席位', close_room: '关闭房间',
-    room_admission: '调整房间准入', drain_node: '排空节点', remove_chat: '移除消息', create_season: '创建赛季', grant_assets: '补发资产',
+    room_admission: '调整房间准入', drain_node: '排空节点', remove_chat_batch: '移除聊天消息', purge_chat_range: '按时间清理聊天消息',
+    create_season: '创建赛季', grant_assets: '补发资产',
     publish_config: '发布业务配置', set_runtime_setting: '更新运行设置', create_tournament: '创建赛事',
     write_storage_object: '写入存档', delete_storage_object: '删除存档',
     publish_announcement: '发布公告', delete_notification: '删除玩家通知',
@@ -867,6 +861,7 @@ function StaffPanel({ members, invites, templates, ownId, action, more }) {
 }
 
 const permissionNames = {
+  'chat.read': '查看聊天历史', 'chat.delete': '移除聊天消息', 'chat.private': '审核指定私聊', 'chat.purge': '按时间清理聊天消息',
   'storage.read': '读取玩家存档', 'storage.write': '写入玩家存档', 'storage.delete': '删除玩家存档',
   'announcements.read': '查看运营公告', 'announcements.send': '发布运营公告',
   'notifications.read': '查看玩家通知', 'notifications.delete': '删除玩家通知',
@@ -921,7 +916,6 @@ function Console({ session, logout, api }) {
   const [nodes, setNodes] = useState([]);
   const [node, setNode] = useState('');
   const [people, setPeople] = useState([]);
-  const [messages, setMessages] = useState([]);
   const [events, setEvents] = useState([]);
   const [seasons, setSeasons] = useState([]);
   const [releases, setReleases] = useState([]);
@@ -979,7 +973,6 @@ function Console({ session, logout, api }) {
       if (overviewOnly) return;
       const active = allowedTab(selectedTab, profile.permissions);
       if (active === 'accounts') setPeople(await api(`/v1/admin/accounts?search=${encoded(query)}`));
-      if (active === 'chat') setMessages(await api('/v1/admin/chat'));
       if (active === 'seasons' || active === 'tournaments') setModes(await api('/v1/admin/modes'));
       if (active === 'seasons') setSeasons(await api(`/v1/admin/seasons/${encoded(mode)}`));
       if (active === 'configs') {
@@ -1087,7 +1080,8 @@ function Console({ session, logout, api }) {
         {tab === 'rooms' && <RoomDirectory data={dashboard} can={can} action={openConfirmation} api={api} />}
         {tab === 'accounts' && <AccountDirectory people={people} setQuery={setQuery} level={level} ownId={session.id} can={can} templates={templatePage.templates}
           action={openConfirmation} api={api} assetRefresh={assetRefresh} />}
-        {tab === 'chat' && <ChatReview messages={messages} canDelete={can('chat.delete')} action={openConfirmation} />}
+        {tab === 'chat' && <ChatReview key={String(can('chat.private'))} api={api} canDelete={can('chat.delete')}
+          canReadPrivate={can('chat.private')} canPurge={can('chat.purge')} action={openConfirmation} refreshKey={assetRefresh} />}
         {tab === 'announcements' && <AnnouncementsPanel api={api} writable={can('announcements.send')}
           action={openConfirmation} refreshKey={assetRefresh} />}
         {tab === 'notifications' && <NotificationsPanel api={api} deletable={can('notifications.delete')}

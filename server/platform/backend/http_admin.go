@@ -52,6 +52,8 @@ func (a *API) registerAdminRoutes() {
 	a.registerAnnouncementRoutes()
 	a.registerOperatorNotificationRoutes()
 	a.registerOperatorRankingRoutes()
+	a.registerOperatorChatRemovalRoutes()
+	a.operator("GET /v1/admin/chat", "chat.read", a.operatorChatHistory)
 	a.handle("POST /v1/admin/sessions", a.rateAuth(func(w http.ResponseWriter, r *http.Request) error {
 		var input struct {
 			Email    string `json:"email"`
@@ -167,20 +169,6 @@ func (a *API) registerAdminRoutes() {
 		}
 		history, err := a.store.auditHistory(r.Context(), filter)
 		return Respond(w, history, err)
-	})
-	a.operator("GET /v1/admin/chat", "chat.read", func(w http.ResponseWriter, r *http.Request, _ Identity) error {
-		messages, err := a.store.adminChat(r.Context())
-		return Respond(w, messages, err)
-	})
-	a.operator("DELETE /v1/admin/chat/{message}", "chat.delete", func(w http.ResponseWriter, r *http.Request, user Identity) error {
-		id := r.PathValue("message")
-		message, err := strconv.ParseUint(id, 10, 64)
-		if err != nil || message == 0 {
-			return ErrInvalid
-		}
-		return emptyResponse(w, a.store.audit(r.Context(), user, "remove_chat", id, nil, func() error {
-			return a.store.removeChat(r.Context(), message)
-		}))
 	})
 	a.operator("POST /v1/admin/seasons", "seasons.write", func(w http.ResponseWriter, r *http.Request, user Identity) error {
 		var input struct {

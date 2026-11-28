@@ -121,6 +121,7 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 			LEFT JOIN scoreboard_requests r ON r.board_id = b.id LIMIT 0`},
 		{"scoreboard reset listeners", `SELECT board_id, listener_key, next_window_id, next_at FROM scoreboard_reset_listeners LIMIT 0`},
 		{"operator rank receipts", `SELECT actor_id, request_key, payload_hash, response_data FROM operator_rank_receipts LIMIT 0`},
+		{"operator chat removal receipts", `SELECT actor_id, request_key, payload_hash, removed, more FROM operator_chat_removal_receipts LIMIT 0`},
 		{"game config contracts", `SELECT config_key, definition_hash, schema_data, default_data FROM config_contracts LIMIT 0`},
 		{"game config releases", `SELECT is_reset, notice_pending FROM config_releases LIMIT 0`},
 		{"match confirmation", `SELECT t.confirm_until, m.confirmed_at FROM match_tickets t

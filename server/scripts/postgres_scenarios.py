@@ -515,6 +515,9 @@ def check_operator_routing(lobby: str, worker: str, email: str, password: str, p
     from postgres_operator_rankings import check_operator_rankings
     check_operator_rankings(lobby, worker, headers["Authorization"].removeprefix("Bearer "), postgres,
                             request=request, expect_http=expect_http, create_player=create_player)
+    from postgres_operator_chat import check_operator_chat
+    check_operator_chat(lobby, worker, headers["Authorization"].removeprefix("Bearer "),
+                        request=request, expect_http=expect_http, create_player=create_player)
     players = check_guilds(lobby, worker)
     check_operator_notes(lobby, worker, headers["Authorization"].removeprefix("Bearer "), players[0])
     check_party_management(lobby, worker, players)

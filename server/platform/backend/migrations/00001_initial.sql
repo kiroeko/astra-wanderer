@@ -648,8 +648,22 @@ CREATE TABLE chat_messages (
     CONSTRAINT chat_client_id UNIQUE (sender_id, client_id),
     FOREIGN KEY (sender_id) REFERENCES accounts(id)
 );
-CREATE INDEX chat_history ON chat_messages (scope, channel_key, id);
+CREATE INDEX chat_history ON chat_messages (scope, channel_key, id) WHERE removed_at IS NULL;
 CREATE INDEX chat_sender_time ON chat_messages (sender_id, created_at);
+CREATE INDEX chat_operator_recent ON chat_messages (id) WHERE removed_at IS NULL AND scope <> 'direct';
+CREATE INDEX chat_operator_scope ON chat_messages (scope, id) WHERE removed_at IS NULL;
+CREATE INDEX chat_operator_sender ON chat_messages (sender_id, id) WHERE removed_at IS NULL;
+CREATE INDEX chat_operator_active_time ON chat_messages (scope, channel_key, created_at, id) WHERE removed_at IS NULL;
+
+CREATE TABLE operator_chat_removal_receipts (
+    actor_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    request_key VARCHAR(96) COLLATE "C" NOT NULL CHECK (octet_length(request_key) = char_length(request_key)),
+    payload_hash BYTEA NOT NULL CHECK (octet_length(payload_hash) = 32),
+    removed INTEGER CHECK (removed BETWEEN 0 AND 100),
+    more BOOLEAN,
+    PRIMARY KEY (actor_id, request_key),
+    CHECK ((removed IS NULL) = (more IS NULL))
+);
 
 CREATE TABLE ranked_modes (
     mode_key VARCHAR(64) COLLATE "C" PRIMARY KEY CHECK (octet_length(mode_key) = char_length(mode_key))

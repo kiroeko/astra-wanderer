@@ -155,6 +155,16 @@ HTTP 使用 `/v1`。客户端注册 `POST /v1/accounts`，用 `POST /v1/sessions
 
 作者用 `PATCH /v1/chat/{scope}/{channel}/{message}` 提交 `body` 编辑仍可访问频道内的消息，或用 `DELETE` 撤回。编辑保留原消息 ID，响应包含 `edited_at`。频道订阅者会收到更新提示并重新读取当前页。旧页也可以重新读取，`after` 游标仍只补读新消息。重试原发送请求时会得到当前内容，已撤回的消息返回 404。
 
+### 运营聊天审核
+
+`GET /v1/admin/chat?scope=&channel=&sender_id=&before=&after=&limit=50` 需要 `chat.read`。消息按 ID 倒序。默认显示全局、房间、队伍及公会消息，可用 `scope`、`channel`、`sender_id` 缩小范围。读取私聊需要 `chat.private`，并指定 `scope=direct` 和按字典序拼接的 `channel=账号A/账号B`。运营接口中的消息 ID 为十进制字符串。
+
+`older` 和 `newer` 分别用于下一次请求的 `before` 和 `after`，两者每次只传一个。游标绑定原频道和发送账号。游标所在消息被撤回后仍可翻页。每页按当时的数据库快照读取，查看刚到的消息时可刷新最新页。
+
+`POST /v1/admin/chat/removals` 需要 `chat.delete`，提交 `scope`、`channel`、`reason` 和 `Idempotency-Key` 请求头。正文可填 1 至 100 个 `ids`，或同时填 RFC 3339 的 `from`、`before`。按时间清理需 `chat.purge`，范围包含起始时刻，截止时刻排除。私聊撤回同时需要 `chat.private`。任一指定 ID 属于其他频道或不存在时，整个请求返回 404。
+
+响应 `removed` 是本次实际撤回数量。按时间清理每次最多撤回 100 条，`more` 为真时可确认后用新请求键执行下一批。同一运营账号用同一个请求键和内容重试时返回原收据，换内容返回 409。消息撤回、收据和审计同事务提交，订阅玩家收到更新提示。具有 `audit.read` 的人员可查看撤回原因、频道标识和操作范围，私聊的审计频道标识含参与账号 ID。消息正文仅在聊天历史中按权限读取。[权限模板](OPERATOR_ACCESS.md) · [运营实现](../../server/platform/backend/operator_chat_removals.go)
+
 通知与触发它的写入共用事务，由收件人读取并确认。`DELETE /v1/social/notifications` 接受 `{"ids":[…]}`，最多 100 项，只隐藏当前收件人的指定通知。重复删除与源事件重试均保持同一结果。
 
 ### 运营公告与玩家通知

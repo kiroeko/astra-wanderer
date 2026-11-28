@@ -8,30 +8,30 @@
 
 | Console RPC | 状态 | Astra 现状及验收 |
 | --- | --- | --- |
-| `Authenticate` | 部分 | `POST /v1/admin/sessions` 用邮箱密码签发独立运营会话，入口按来源地址限流。补账号级登录失败锁定、要求 MFA 的登录及绑定挑战和会话的顺序。[运营路由][admin] · [上游认证][auth] |
+| `Authenticate` | 已有 | 以邮箱、密码和已配置的验证器签发独立运营会话，按地址与账号分别限流。完成强制绑定后才能登录，账号锁定跨宿主生效。[运营认证](../BACKEND.md#运营密码锁定与重置) · [上游认证][auth] |
 | `AuthenticateLogout` | 已有 | `DELETE /v1/admin/sessions/current` 注销当前运营会话。检查注销后凭证失效，其他独立会话保持原权限。[运营路由][admin] |
-| `AuthenticateMFASetup` | 缺失 | 要求 MFA 的运营用户完成初次绑定，验证有效挑战并获得一次性恢复码。重复或过期挑战应拒绝。[上游认证][auth] |
-| `AuthenticatePasswordChange` | 缺失 | 运营用户自行更换密码及处置已有会话。玩家的邮件找回是另一入口。验收旧密码失效和既有运营会话撤销策略。[上游认证][auth] |
-| `AddAclTemplate` | 缺失 | `API.operator` 按最低角色授权。缺能为资源及操作分别定义读、写、删除权限的模板。验收模板创建与生效范围。[Astra 授权][admin] · [上游模板][acl] |
-| `UpdateAclTemplate` | 缺失 | 修改模板后覆盖已引用该模板的运营账号，验收撤权后新请求立即失效和误更新保护。[上游模板][acl] |
-| `ListAclTemplates` | 缺失 | 授权管理员可查看模板和具体资源权限。权限不足者得不到模板内容。[上游模板][acl] |
-| `DeleteAclTemplate` | 缺失 | 删除受引用模板时应有明确回收规则，已有用户和会话不得保留已移除的权限。[上游模板][acl] |
-| `AddUser` | 部分 | `provision-admin` 支持初始化，Astra 可给已有账号授予运营角色。缺通过运营入口创建独立运营账号、分配 ACL 以及首次登录策略。[Astra 宿主][host] · [运营路由][admin] · [上游运营用户][users] |
-| `ResetUserPassword` | 缺失 | 运营用户密码管理需能发起受权限约束的重设，让账号进入必须改密状态，并按明确规则撤销旧会话。[上游运营用户][users] |
-| `DeleteUser` | 部分 | Astra 可改角色撤回运营权限。缺独立运营身份的删除及其会话回收。验收受保护账号和已排队请求的权限边界。[运营路由][admin] · [上游运营用户][users] |
-| `GetUser` | 部分 | Astra 运营人员包含在账号搜索中。缺读取单个运营人员的角色、权限配置和 MFA 状态的专用入口。[运营路由][admin] · [上游运营用户][users] |
-| `ListUsers` | 部分 | Astra 共用账号检索，缺专门的运营人员及其权限和 MFA 状态清单。[运营路由][admin] · [上游运营用户][users] |
-| `UpdateUser` | 部分 | `PATCH /v1/admin/accounts/{account}/role` 可修改角色并审计。缺独立运营账号资料或 ACL 模板分配。验收同级越权及角色变更与会话的关系。[运营路由][admin] · [上游运营用户][users] |
-| `RequireUserMfa` | 缺失 | 可按运营人员设置强制 MFA 并让其下次登录完成验证。取消要求的管理操作单独审计。[上游运营用户][users] |
-| `ResetUserMfa` | 缺失 | 运营账号的 MFA 重置需要权限控制，旧绑定和旧恢复码失效，下次登录重新绑定。[上游运营用户][users] |
+| `AuthenticateMFASetup` | 已有 | 运营人员完成有效挑战后绑定验证器并取得一次性恢复码，替换、过期和重放挑战均已验收。[运营验证器](../BACKEND.md#运营二次验证) · [上游认证][auth] |
+| `AuthenticatePasswordChange` | 已有 | 运营人员用管理员签发的一次性码设置新密码。成功时撤销旧会话，跨宿主并发核销只成功一次。[运营密码](../BACKEND.md#运营密码锁定与重置) · [上游认证][auth] |
+| `AddAclTemplate` | 已有 | 管理员可为资源的读、改、删操作创建模板，角色上限仍生效。[权限模板](../OPERATOR_ACCESS.md) · [上游模板][acl] |
+| `UpdateAclTemplate` | 已有 | 修订匹配才可更新，变更即时作用于已引用模板的运营账号，包括已有凭证发出的新请求。[权限模板](../OPERATOR_ACCESS.md) · [上游模板][acl] |
+| `ListAclTemplates` | 已有 | 管理员按模板键分页查看模板和可授予权限。[权限模板](../OPERATOR_ACCESS.md) · [上游模板][acl] |
+| `DeleteAclTemplate` | 已有 | 指定修订可删除模板，仍有账号引用时返回冲突。[权限模板](../OPERATOR_ACCESS.md) · [上游模板][acl] |
+| `AddUser` | 已有 | 命令行可按邮箱创建管理员。运营台可邀请版主或运营，附带权限模板和验证器要求。[运营人员](../OPERATOR_STAFF.md) · [上游运营用户][users] |
+| `ResetUserPassword` | 已有 | 管理员可给较低权限运营账号签发重置码，新码替换原码，签发与兑换分别撤销运营会话。[运营密码](../BACKEND.md#运营密码锁定与重置) · [上游运营用户][users] |
+| `DeleteUser` | 已有 | 可移除较低权限人员的运营身份、撤销运营会话及安全绑定。共享登录账号保留玩家角色和存档。[运营人员](../OPERATOR_STAFF.md) · [上游运营用户][users] |
+| `GetUser` | 已有 | 按运营账号查角色、模板、验证器及待重置密码状态。[运营人员](../OPERATOR_STAFF.md) · [上游运营用户][users] |
+| `ListUsers` | 已有 | 运营人员目录独立分页，可查看角色、模板和验证器状态。[运营人员](../OPERATOR_STAFF.md) · [上游运营用户][users] |
+| `UpdateUser` | 部分 | 管理员可更改较低权限人员角色及模板并写入审计。运营账号资料编辑待补。[运营人员](../OPERATOR_STAFF.md) · [上游运营用户][users] |
+| `RequireUserMfa` | 已有 | 按运营账号设置或取消强制绑定，撤销原运营会话并记录审计。[运营验证器](../BACKEND.md#运营二次验证) · [上游运营用户][users] |
+| `ResetUserMfa` | 已有 | 管理员可清除较低权限运营账号的旧绑定及恢复码，撤销会话并要求重新绑定。[运营验证器](../BACKEND.md#运营二次验证) · [上游运营用户][users] |
 
 ## 玩家账号、客服和数据移交
 
 | Console RPC | 状态 | Astra 现状及验收 |
 | --- | --- | --- |
-| `AddAccountNote` | 缺失 | 运营可给单个玩家留下内部备注。验收作者、创建时间、访问权限和审计记录。[上游账号][accounts] |
-| `ListAccountNotes` | 缺失 | 按指定账号查询内部备注，客服级别与玩家读取路径分别鉴权。[上游账号][accounts] |
-| `DeleteAccountNote` | 缺失 | 删除单条客服备注时核对账号和备注归属并记录操作者。[上游账号][accounts] |
+| `AddAccountNote` | 已有 | 运营可按账号新建内部备注，保留作者、时间、幂等键及操作审计。[客服备注](../BACKEND.md#运营) · [上游账号][accounts] |
+| `ListAccountNotes` | 已有 | 按账号分页查询内部备注，使用独立读取权限。[客服备注](../BACKEND.md#运营) · [上游账号][accounts] |
+| `DeleteAccountNote` | 已有 | 删除时核对账号和备注归属，保留请求键，审计只记录备注 ID。[客服备注](../BACKEND.md#运营) · [上游账号][accounts] |
 | `BanAccount` | 已有 | `POST /v1/admin/accounts/{account}/ban` 可封禁、移除在线席位并审计。验收跨宿主和旧会话失效。[运营路由][admin] |
 | `UnbanAccount` | 已有 | `DELETE /v1/admin/accounts/{account}/ban` 恢复登录资格并同步执行解除封禁。验收权限与审计。[运营路由][admin] |
 | `GetAccount` | 部分 | 运营可搜索账号，按账户查角色，或读具体角色的资产。缺单个账号的整合详情与独立敏感字段权限。[运营路由][admin] · [运营经济][ops] |
@@ -71,8 +71,8 @@
 | `GetGroups` | 部分 | 玩家可读自己当前公会。缺运营反查目标账号的公会成员关系、角色和状态。[Astra 公会][guild] · [上游账号][accounts] |
 | `ListGroups` | 部分 | 玩家有公开公会目录。缺运营跨公开和非公开公会按名称筛选和分页。[Astra 公会][guild] · [上游群组][groups] |
 | `UpdateGroup` | 缺失 | 缺运营修改名称、描述、开放规则或其他公会属性的接口。验收名字冲突、会长变更与关联合规规则。[上游群组][groups] |
-| `DeleteChannelMessages` | 部分 | `DELETE /v1/admin/chat/{message}` 可删除单条并审计。缺批量 ID 或时间范围清理以及清理结果。验收未授权频道与历史翻页边界。[运营路由][admin] · [上游频道][channels] |
-| `ListChannelMessages` | 部分 | `GET /v1/admin/chat` 读取最近消息。缺选定公共频道、公会或私聊后用双向游标读历史。在多频道与分批写入下验证分页。[运营路由][admin] · [上游频道][channels] |
+| `DeleteChannelMessages` | 已有 | 在指定频道按 ID 批量撤回或按 UTC 区间分批清理，返回实际撤回数和剩余提示。验证频道边界、权限、请求重试、审计和玩家端刷新。[运营聊天审核](../BACKEND.md#运营聊天审核) · [上游频道][channels] |
+| `ListChannelMessages` | 已有 | 可查公共、房间、队伍、公会或指定私聊。按发送者缩小范围，浏览双向历史，清理游标所在记录后仍能翻页。私聊需额外权限。[运营聊天审核](../BACKEND.md#运营聊天审核) · [上游频道][channels] |
 | `GetNotification` | 已有 | 专用读权限按编号查询收件账号、通知正文、已读及撤回时间。运营界面可核对单条记录。[运营通知](../BACKEND.md#运营公告与玩家通知) · [上游通知][notification] |
 | `ListNotifications` | 已有 | 运营可跨账号或者按一个收件人按编号翻页。真实 PostgreSQL 验证跨宿主分页与权限边界。[运营通知](../BACKEND.md#运营公告与玩家通知) · [上游通知][notification] |
 | `DeleteNotification` | 已有 | 管理员按编号撤回单条持久通知。通知状态、SSE 修订和脱敏审计同事务提交，源事件重放继续保留原事件键。[双宿主验收](../../../server/scripts/postgres_announcement_checks.py) · [上游通知][notification] |

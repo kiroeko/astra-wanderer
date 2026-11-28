@@ -219,39 +219,3 @@ func (s *Store) auditHistory(ctx context.Context, filter auditFilter) ([]AuditEv
 	}
 	return list, rows.Err()
 }
-
-func (s *Store) adminChat(ctx context.Context) ([]ChatMessage, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+chatColumns+` FROM chat_messages m JOIN accounts a ON a.id = m.sender_id
-		WHERE m.removed_at IS NULL ORDER BY m.id DESC LIMIT 100`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	list := make([]ChatMessage, 0)
-	for rows.Next() {
-		message, err := scanChat(rows)
-		if err != nil {
-			return nil, err
-		}
-		list = append(list, message)
-	}
-	return list, rows.Err()
-}
-
-func (s *Store) removeChat(ctx context.Context, id uint64) error {
-	if id > math.MaxInt64 {
-		return nil
-	}
-	_, err := InTx(ctx, s, func(tx *sql.Tx) (struct{}, error) {
-		var channel chatChannel
-		err := tx.QueryRowContext(ctx, "SELECT scope, channel_key FROM chat_messages WHERE id = $1", id).Scan(&channel.scope, &channel.key)
-		if IsMissing(err) {
-			return struct{}{}, nil
-		}
-		if err != nil {
-			return struct{}{}, err
-		}
-		return struct{}{}, removeChatMessage(ctx, tx, channel, id)
-	})
-	return err
-}

@@ -229,6 +229,14 @@ tr.selected td { background: #f1f5ff; }
 .ranking-window-picker label, .ranking-window-picker select { min-width: 0; max-width: 100%; }
 .ranking-pagination { padding-top: .8rem; }
 .ranking-identifier { overflow-wrap: anywhere; }
+.chat-filter-fields, .chat-removal { width: 100%; }
+.chat-history h2 { overflow-wrap: anywhere; }
+.chat-history th, .chat-history td { vertical-align: top; }
+.chat-channel-open { margin-top: .45rem; }
+.chat-checkbox { display: flex; align-items: center; gap: .35rem; font-weight: 500; }
+.chat-row-controls { min-width: 10rem; }
+.chat-pages { padding-top: .8rem; }
+.chat-removal > label { width: min(100%, 32rem); }
 .operator-message-form, .operator-message-search { display: grid; gap: .8rem; width: 100%; min-width: 0; }
 .operator-message-form > label, .operator-message-fields { width: min(100%, 42rem); }
 .operator-message-form > button { justify-self: start; }

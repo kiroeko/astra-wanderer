@@ -6,6 +6,8 @@
 
 存档浏览、详情与索引使用 `storage.read`，最低角色为运营。跨账号创建和修改使用 `storage.write`，删除使用 `storage.delete`，最低均为管理员。[运营存档管理](DATA.md#运营存档管理)
 
+聊天查阅用 `chat.read`，按消息 ID 撤回用 `chat.delete`，最低角色均为版主。访问指定私聊时还需 `chat.private`。按时间区间清理还需 `chat.purge`。额外权限的最低角色均为运营。[运营聊天审核](BACKEND.md#运营聊天审核)
+
 公告历史和玩家通知分别用 `announcements.read`、`notifications.read`，最低角色为运营。发布用 `announcements.send`，撤回用 `notifications.delete`，最低角色均为管理员。[公告与玩家通知](BACKEND.md#运营公告与玩家通知)
 
 分数榜和赛事榜使用 `rankings.read`，最低角色为运营。建榜和修正成绩使用 `rankings.write`，删榜、移出成绩或取消参赛资格使用 `rankings.delete`，最低角色均为管理员。[分数榜](LEADERBOARDS.md#运营管理) · [赛事榜](TOURNAMENTS.md#运营排行管理)
