@@ -190,9 +190,10 @@
 | `TournamentRecordWrite`、`TournamentRecordDelete` | 部分 | 权威结果记录胜场和尝试次数，已有按角色隐藏、更正及资格操作。赛事目前使用胜场排序，通用主分、副分及计分策略还需接入赛事生命周期。[赛事](../TOURNAMENTS.md) |
 | `GroupsGetId`、`GroupCreate`、`GroupUpdate`、`GroupDelete` | 已有 | [公会][guilds] 支持创建、资料和容量维护及解散。受信 Go 可按公会实例 ID 批查公开投影。[定义批查回归](../../../server/platform/backend/definition_lookup_postgres_test.go) |
 | `GroupUserJoin`、`GroupUserLeave`、`GroupUsersAdd` | 已有 | [公会][guilds] 支持公开或邀请加入、退出和授权批量接纳。批次校验资格和容量，并原子变更。 |
-| `GroupUsersBan`、`GroupUsersKick` | 部分 | 可移除成员。禁入和踢出各自验收，旧邀请和并发重新加入应遵循当前状态。 |
-| `GroupUsersPromote`、`GroupUsersDemote` | 已有 | [公会角色][guilds] 管理干部升降级。 |
-| `GroupUsersList`、`GroupsList`、`GroupsGetRandom`、`UserGroupsList` | 部分 | 有公会目录及成员列表。补按角色筛名单、按用户跨组检索、受控随机样本，验证分页和可见性。 |
+| `GroupUsersBan`、`GroupUsersKick` | 已有 | 公会有授权批量禁入或踢出。验证旧邀请失效、重新加入、批次原子性和踢出后撤销聊天访问。[批量成员回归](../../../server/platform/backend/guild_members_postgres_test.go) |
+| `GroupUsersPromote`、`GroupUsersDemote` | 已有 | 会长以同一权限规则单次或批量变更角色。真实双宿主验证末项失败回滚和会长移交竞态，C# 提供批量入口。[批量操作](../GUILDS.md#名单分页和成批成员操作) |
+| `GroupUsersList`、`GroupsList` | 已有 | 公会目录和成员名单均分页。成员名单按角色筛选，游标绑定公会和角色，移出后撤销访问。[公会目录][guilds] |
+| `GroupsGetRandom`、`UserGroupsList` | 架构选择 | 玩家按条件发现公会，账号采用单一公会归属，个人公会从对应账号或公会入口读取。[公会规则][guilds] |
 | `FriendMetadataUpdate` | 已有 | 已接受的关系允许各方整份更新自己的 JSON 对象。HTTP 与 C# 验证自己一侧可读、分页顺序、管理员的常规关系目录省略私有值，以及解除和屏蔽后对象清空。[好友协议](../SOCIAL.md#私有好友元数据) · [回归](../../../server/platform/backend/friend_metadata_postgres_test.go) |
 | `FriendsList`、`FriendsAdd`、`FriendsDelete`、`FriendsBlock` | 部分 | 受信 Go 调用支持按关系状态分页，以及对账号 ID 批量申请、解除与屏蔽，整批执行并去重。自定义关系元数据和用户名批量解析还有差距。[好友 Go 入口](../SOCIAL.md#玩家接口) |
 | `FriendsOfFriendsList` | 已有 | `Store.FriendSuggestions` 支持按游标获取去重的二度推荐，排除好友、待审申请、屏蔽和封禁账号。结果只提供候选人的基本公开资料。[好友 Go 入口](../SOCIAL.md#玩家接口) |
