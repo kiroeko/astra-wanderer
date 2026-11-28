@@ -31,6 +31,15 @@ func OpenStore(ctx context.Context, dsn string) (*Store, error) {
 	if err != nil || config.DBName == "" {
 		return nil, errors.New("provide a MySQL DSN with a database name")
 	}
+	return OpenMySQL(ctx, config)
+}
+
+// OpenMySQL configures the game database's connection pool and session options.
+func OpenMySQL(ctx context.Context, source *mysql.Config) (*Store, error) {
+	if source == nil || source.DBName == "" {
+		return nil, errors.New("a MySQL database name is required")
+	}
+	config := source.Clone()
 	config.Loc = time.UTC
 	config.ParseTime = true
 	config.MultiStatements = false

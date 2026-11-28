@@ -1,0 +1,101 @@
+# 服务端启动配置
+
+在 `server` 目录把示例复制为 `configs/config.local.json`，填入本机 MySQL 数据库名和账号。示例使用环境变量 `ASTRA_MYSQL_PASSWORD` 取密码，也可以将 `password_env` 一行换为 `"password": "你的本机密码"`。Git 忽略 `configs/*.local.json`。首次运行需要预先创建数据库，再执行迁移。[配置示例](../../server/configs/config.example.json) · [数据库和认证部署](BACKEND.md)
+
+```powershell
+if (!(Test-Path ./configs/config.local.json)) {
+    Copy-Item ./configs/config.example.json ./configs/config.local.json
+}
+# 填好本机文件后执行
+go run ./cmd/astra check-config
+go run ./cmd/astra migrate
+go run ./cmd/astra serve
+```
+
+`check-config` 使用与 `serve` 相同的配置和覆盖顺序。它在本地检查规则与设置，列出命中的配置文件、有效的 MySQL 地址和库名、启用的玩法、频率、模板名及演练奖励。也可以传 `-config ./configs/staging.json` 查看其他部署的设置。连接可用性、监听地址能否绑定以及数据库授权在真正启动时检查。
+
+`serve`、`migrate`、`provision-admin` 共用同一个启动配置。选文件的顺序是命令行 `-config`、环境变量 `ASTRA_CONFIG`、自动发现的本机文件。自动发现依次检查工作目录的 `configs/config.local.json`、可执行文件旁的同名相对路径，以及工作目录的 `server/configs/config.local.json`。只读取首个命中的文件，显式选中的文件必须存在。没有发现本机文件时使用内置默认值。示例文件供复制，程序不会自动读取。
+
+各字段先取内置默认值，再读取选中的 JSON，最后应用显式命令行参数，包括 `-cluster=false`。例如 `go run ./cmd/astra serve -config ./configs/staging.json -node test-2` 只读取 staging 文件，节点名取命令行的值。配置只在进程启动时读取。修改部署中的文件后排空并重启相应宿主。每个集群节点都读取自己的文件。
+
+文件必须包含 `"format_version": 1`。其余字段按需填写。解析器校验未知字段、重复键、空值、数据类型、完整 JSON 和房间配置范围。配置文件里的相对路径从配置文件所在目录解析。命令行里的路径从当前工作目录解析。
+
+## MySQL 连接
+
+`database.host` 接受主机名或 IP，默认 `127.0.0.1`。`database.port` 默认 3306。`database.name` 和 `database.user` 分别指定已有数据库和登录账号。密码使用 `password` 或 `password_env` 二选一。通过 `password_env` 选中的环境变量需要在启动前设置。
+
+非空的 `ASTRA_MYSQL_DSN` 对上述三个命令优先，可用于旧部署、分权迁移账号或需要 DSN 参数的连接。此时使用整个 DSN 并跳过配置文件中的密码读取。管理员初始化账号的 `ASTRA_ADMIN_PASSWORD` 和 MySQL 密码分开配置。
+
+## 宿主和传输
+
+`host` 接受 `http`、`udp`、`public_api`、`public_udp`、`admin_origin`、`node`、`cluster`、`direct_ip`、`udp_ca`、`exploration_config`、`dll`、`tls_cert`、`tls_key`、`drain`。端口可设为 0 以选择临时端口。证书、私钥、地图目录文件和 DLL 填写路径。公开监听沿用正式服务的 TLS、公告地址和 GNS 身份校验。
+
+启用 `host.cluster` 的各宿主需要同一个 32 至 256 字节共享密钥。可在本机 JSON 填 `host.cluster_key`，或用 `host.cluster_key_env` 指定环境变量名。两项均省略时读取 `ASTRA_CLUSTER_KEY`。单节点关闭集群时跳过密钥读取。
+
+`network` 的 `poll_interval` 决定服务端网络循环的轮询周期，`join_timeout` 是新连接等待入房的期限，两者及 `host.drain` 使用 Go 的时长字符串，例如 `"2ms"` 或 `"5s"`。`max_rooms`、`max_connections`、`max_messages_per_poll` 控制单个宿主的资源上限。
+
+可选的 `host.record_directory` 指定回放目录，启动后为每个新房间分别录制，每房缓冲 64 个模拟步。默认关闭录制。[回放文件与校验](REPLAY.md)
+
+`host.reward_commit_timeout` 控制演练奖励或探索掉落入库的总等待时间，默认 `"2s"`。连接中断或数据库死锁可以在该期限内重试一次。数据库长时间不可用时，影响结算的房间停在上一已发布 tick。普通移动和未产生奖励的攻击沿用内存计算。[奖励发布与恢复](BACKEND.md#战斗结算与交易)
+
+## 可选邮件与 Steam 服务
+
+`smtp.enabled` 和 `steam.enabled` 分别控制密码找回邮件和 Steam 平台服务。示例均为 `false`，单机启动无需外部账号。改为 `true` 时校验该服务的必填参数。配置中省略开关时沿用旧部署的启用规则，有邮件地址时启用 SMTP，有 Steam 应用、密钥或商品配置时启用 Steam。
+
+| 服务 | JSON 字段 | 字段缺省时采用的环境变量 |
+| --- | --- | --- |
+| SMTP | `smtp.address`、`smtp.from`、`smtp.user` | `ASTRA_SMTP_ADDRESS`、`ASTRA_SMTP_FROM`、`ASTRA_SMTP_USER` |
+| SMTP 密码 | `smtp.password` 或 `smtp.password_env` | `ASTRA_SMTP_PASSWORD` |
+| Steam | `steam.app_id`、`steam.products` | `ASTRA_STEAM_APP_ID`、`ASTRA_STEAM_PRODUCTS` |
+| Steam 密钥 | `steam.web_key` 或 `steam.web_key_env` | `ASTRA_STEAM_WEB_KEY` |
+
+表中每个 JSON 字段优先于对应的旧环境变量。密码和密钥允许直接填写本机值，或指定一个环境变量名，二者互斥。显式关闭服务后无需设置这些环境变量。SMTP 的 `address` 填主机和端口，`from` 填发件地址，中继需要支持 STARTTLS。使用认证中继时同时配置账号和密码。
+
+Steam 的 `app_id` 填应用编号，`products` 接受以商品编号为键的 JSON 对象，例如 `{"1001":{"currency":"USD","amount":199,"gold":25}}`。空对象表示仅启用身份验证，清空从旧环境继承的商品目录。[平台身份与订单验单](BACKEND.md#平台身份与订单验单)
+
+## 玩法与角色
+
+| 启动字段 | 运行效果 |
+| --- | --- |
+| `gameplay.enabled_modes` | 本节点可以承载的玩法键列表。例如 `["arena","farm"]` 仅开放演练和农场。省略列表时启用全部内置玩法及当前地图目录的所有地图。显式列表至少一个键，每个键应存在且唯一。 |
+| `host.exploration_config` | 探索地图目录文件的路径。省略时读取随程序编入的地图。启用的室内地图需要同时启用父地图，启用的传送门需要同时启用目的地。[默认地图目录](../../server/gameplay/exploration/layouts.json) |
+| `gameplay.character_templates` | 创角界面的完整模板列表。每项包含唯一的 `key`、显示名 `name` 和存档对象 `initial`。创建角色时服务把所选模板的完整初始数据写入 MySQL；已有角色再次登录时读取自己的存档。 |
+| `gameplay.arena_victory` | 演练击败目标 NPC 时，给每名参与角色发放 `gold` 和 `item`。可只写金币或只写物品，例如 `{"gold":40}`。金币和道具数量各不超过 1,000,000，至少一项大于零。 |
+
+模板 `initial.level` 为 1 至 10,000 的整数。当前战斗世界从 `initial.attributes` 读取 `max_health`（1 至 1,000,000）、`move_units_per_tick`（0 至 2,000）、`attack_damage` 和 `attack_range`（均为 0 至 1,000,000）。省略的战斗属性取相应世界的默认值。模板可以添加其他具名属性和玩法存档字段，例如 `attributes.fishing_luck` 或 `quests`。创角时原样保留这些字段，其计算语义由使用它的玩法定义。探索地图的守卫、阻挡和掉落读取所选地图目录。
+
+省略 `gameplay` 时沿用海军先锋模板，等级 1、生命 200、移速 80、攻击 10、范围 1000，演练胜利发放 25 金币和 1 枚 `arena-medal`。多节点部署时，同一玩法的规则、创角模板和奖励应随同一批配置部署。客户端访问的入口节点决定它可以看到和申请的模式，分配器跳过未启用该模式的候选宿主。
+
+## 房间频率和容量
+
+`room_defaults` 定义所有模式的房间参数。`modes` 按模式键覆盖指定字段。内置模式包括 `arena` 和 `farm`，探索模式使用当前地图目录注册的键。模式名拼错、覆盖后的容量超过玩法上限或实体数无法容纳玩家和地图 NPC，服务会在启动时报告错误。全局默认玩家数先受模式容量限制，再应用显式的模式覆盖。演练最多有 2 个玩家，探索模式的上限来自地图的 `capacity`。
+
+| 字段 | 单位与用途 |
+| --- | --- |
+| `ticks_per_second` | 权威模拟每秒 tick 数。客户端从入房基线取得同一频率。 |
+| `move_interval_ticks`、`snapshot_interval_ticks` | 两次连续发送之间的 tick 数。实际 Hz 等于模拟 Hz 除以间隔。 |
+| `move_timeout_ticks`、`resume_ticks` | 持续输入停止后保持方向的时间，以及断线后的席位保留时间。 |
+| `rewind_ticks`、`max_view_extrapolation_ticks` | 服务端历史窗口和接受的视图外推上限。 |
+| `max_action_age_ticks`、`max_action_lead_ticks` | 玩法动作允许迟到或提前的 tick 数。 |
+| `max_players`、`max_actors`、`max_events_per_tick` | 单房席位、权威实体和单 tick 输出事件上限。 |
+| `inbox_size`、`peer_inbox_size`、`reliable_queue_size`、`result_history_size` | 房间收件容量、单连接积压、可靠发件队列和结果缓存上限。 |
+| `input_queue_size`、`inputs_per_tick` | 每席位逐步输入队列容量和每个权威 tick 消费的最大帧数。容量设为 0 可关闭该通道。 |
+
+默认模拟为 60 Hz，移动间隔 2 tick 即 30 Hz，快照间隔 3 tick 即 20 Hz。要让某个模式使用 30 Hz 模拟、30 Hz 移动发送和 15 Hz 快照，可写 `"modes": {"farm": {"ticks_per_second": 30, "move_interval_ticks": 1, "snapshot_interval_ticks": 2}}`。房间以 tick 为单位的窗口对应秒数随模拟频率变化。例如要在 30 Hz 保持 15 秒重连窗口，还应设置 `resume_ticks` 为 450。客户端主动发送心跳的周期、应用层静默期限和插值缓冲可在 C# SDK 的 `ClientOptions` 中调整。[网络协议](../network/PROTOCOL.md)
+
+演练与探索的原生移动、攻击前摇、冷却和内置攻击 Buff 以 60 Hz 为策划基准，建房时按实际模拟频率换算为整数步数与位移。比如角色基础移速为 80 时，在 30、60、120 Hz 分别每步移动 160、80、40 个单位，一秒直行都为 4800 个单位。其他移速和时长受整数取整影响，客户端从权威状态取得换算后的速度。
+
+## 匹配与存档
+
+`matchmaking_properties` 按模式键声明可用于匹配的数值属性。`storage_indexes` 按现有存档集合声明索引，每项包含 `name`、点分 `path` 和 `kind`（`number` 或 `string`）。对应键的数组整体覆盖默认声明，空数组清除该键的默认项。新启动的宿主使用这份声明，集群中服务同一模式的宿主应使用相同的声明。
+
+## 运行时设置
+
+打开 React 运营台的「运营配置」。其中「服务器运行设置」列出集群当前值、范围、默认值和作用时机，可直接调整匹配队列容量及新票据有效期，并进入当前节点的房间准入管理。节点排空沿用顶栏的节点选择与排空操作。「业务配置版本」提供定时和账号灰度发布。[运营台](../admin/README.md)
+
+服务端从 `GET /v1/admin/runtime-settings` 返回运行设置目录。拥有运营权限的会话用 `PUT /v1/admin/runtime-settings/{key}`、请求体 `{"value": 45}` 和 `Idempotency-Key` 发布。值、修订号及审计在同一 MySQL 事务内提交，其他节点后续提交的新匹配申请直接读取。正在重试的既有票据可按原请求找回。
+
+| 键 | 默认与范围 | 生效时机 |
+| --- | --- | --- |
+| `matchmaking.queue_limit` | 默认 1024 组，范围 0 至 1024 | 新申请进入队列时，0 表示暂停接单。 |
+| `matchmaking.ticket_seconds` | 默认 180 秒，范围 10 至 3600 | 计算新票据的过期时间时。 |

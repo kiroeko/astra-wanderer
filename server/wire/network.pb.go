@@ -82,15 +82,16 @@ func (ResultCode) EnumDescriptor() ([]byte, []int) {
 type FailureCode int32
 
 const (
-	FailureCode_FAILURE_CODE_UNSPECIFIED     FailureCode = 0
-	FailureCode_FAILURE_CODE_PROTOCOL        FailureCode = 1
-	FailureCode_FAILURE_CODE_ROOM_NOT_FOUND  FailureCode = 2
-	FailureCode_FAILURE_CODE_UNAUTHORIZED    FailureCode = 3
-	FailureCode_FAILURE_CODE_ROOM_FULL       FailureCode = 4
-	FailureCode_FAILURE_CODE_RESUME_EXPIRED  FailureCode = 5
-	FailureCode_FAILURE_CODE_OVERLOADED      FailureCode = 6
-	FailureCode_FAILURE_CODE_ROOM_CLOSED     FailureCode = 7
-	FailureCode_FAILURE_CODE_IDENTITY_IN_USE FailureCode = 8
+	FailureCode_FAILURE_CODE_UNSPECIFIED       FailureCode = 0
+	FailureCode_FAILURE_CODE_PROTOCOL          FailureCode = 1
+	FailureCode_FAILURE_CODE_ROOM_NOT_FOUND    FailureCode = 2
+	FailureCode_FAILURE_CODE_UNAUTHORIZED      FailureCode = 3
+	FailureCode_FAILURE_CODE_ROOM_FULL         FailureCode = 4
+	FailureCode_FAILURE_CODE_RESUME_EXPIRED    FailureCode = 5
+	FailureCode_FAILURE_CODE_OVERLOADED        FailureCode = 6
+	FailureCode_FAILURE_CODE_ROOM_CLOSED       FailureCode = 7
+	FailureCode_FAILURE_CODE_IDENTITY_IN_USE   FailureCode = 8
+	FailureCode_FAILURE_CODE_RECORD_VIEW_LIMIT FailureCode = 9
 )
 
 // Enum value maps for FailureCode.
@@ -105,17 +106,19 @@ var (
 		6: "FAILURE_CODE_OVERLOADED",
 		7: "FAILURE_CODE_ROOM_CLOSED",
 		8: "FAILURE_CODE_IDENTITY_IN_USE",
+		9: "FAILURE_CODE_RECORD_VIEW_LIMIT",
 	}
 	FailureCode_value = map[string]int32{
-		"FAILURE_CODE_UNSPECIFIED":     0,
-		"FAILURE_CODE_PROTOCOL":        1,
-		"FAILURE_CODE_ROOM_NOT_FOUND":  2,
-		"FAILURE_CODE_UNAUTHORIZED":    3,
-		"FAILURE_CODE_ROOM_FULL":       4,
-		"FAILURE_CODE_RESUME_EXPIRED":  5,
-		"FAILURE_CODE_OVERLOADED":      6,
-		"FAILURE_CODE_ROOM_CLOSED":     7,
-		"FAILURE_CODE_IDENTITY_IN_USE": 8,
+		"FAILURE_CODE_UNSPECIFIED":       0,
+		"FAILURE_CODE_PROTOCOL":          1,
+		"FAILURE_CODE_ROOM_NOT_FOUND":    2,
+		"FAILURE_CODE_UNAUTHORIZED":      3,
+		"FAILURE_CODE_ROOM_FULL":         4,
+		"FAILURE_CODE_RESUME_EXPIRED":    5,
+		"FAILURE_CODE_OVERLOADED":        6,
+		"FAILURE_CODE_ROOM_CLOSED":       7,
+		"FAILURE_CODE_IDENTITY_IN_USE":   8,
+		"FAILURE_CODE_RECORD_VIEW_LIMIT": 9,
 	}
 )
 
@@ -161,6 +164,7 @@ type Packet struct {
 	//	*Packet_Failure
 	//	*Packet_Events
 	//	*Packet_Records
+	//	*Packet_Inputs
 	Body          isPacket_Body `protobuf_oneof:"body"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -302,6 +306,15 @@ func (x *Packet) GetRecords() *RecordPatch {
 	return nil
 }
 
+func (x *Packet) GetInputs() *InputBatch {
+	if x != nil {
+		if x, ok := x.Body.(*Packet_Inputs); ok {
+			return x.Inputs
+		}
+	}
+	return nil
+}
+
 type isPacket_Body interface {
 	isPacket_Body()
 }
@@ -350,6 +363,10 @@ type Packet_Records struct {
 	Records *RecordPatch `protobuf:"bytes,11,opt,name=records,proto3,oneof"`
 }
 
+type Packet_Inputs struct {
+	Inputs *InputBatch `protobuf:"bytes,12,opt,name=inputs,proto3,oneof"`
+}
+
 func (*Packet_Join) isPacket_Body() {}
 
 func (*Packet_Welcome) isPacket_Body() {}
@@ -371,6 +388,8 @@ func (*Packet_Failure) isPacket_Body() {}
 func (*Packet_Events) isPacket_Body() {}
 
 func (*Packet_Records) isPacket_Body() {}
+
+func (*Packet_Inputs) isPacket_Body() {}
 
 type Join struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -441,23 +460,26 @@ func (x *Join) GetResumeToken() []byte {
 }
 
 type Welcome struct {
-	state                 protoimpl.MessageState `protogen:"open.v1"`
-	Version               uint32                 `protobuf:"varint,1,opt,name=version,proto3" json:"version,omitempty"`
-	Room                  string                 `protobuf:"bytes,2,opt,name=room,proto3" json:"room,omitempty"`
-	ActorId               uint32                 `protobuf:"varint,3,opt,name=actor_id,json=actorId,proto3" json:"actor_id,omitempty"`
-	ResumeToken           []byte                 `protobuf:"bytes,4,opt,name=resume_token,json=resumeToken,proto3" json:"resume_token,omitempty"`
-	TicksPerSecond        uint32                 `protobuf:"varint,5,opt,name=ticks_per_second,json=ticksPerSecond,proto3" json:"ticks_per_second,omitempty"`
-	MoveIntervalTicks     uint32                 `protobuf:"varint,6,opt,name=move_interval_ticks,json=moveIntervalTicks,proto3" json:"move_interval_ticks,omitempty"`
-	SnapshotIntervalTicks uint32                 `protobuf:"varint,7,opt,name=snapshot_interval_ticks,json=snapshotIntervalTicks,proto3" json:"snapshot_interval_ticks,omitempty"`
-	RewindTicks           uint32                 `protobuf:"varint,8,opt,name=rewind_ticks,json=rewindTicks,proto3" json:"rewind_ticks,omitempty"`
-	ActionAgeTicks        uint32                 `protobuf:"varint,9,opt,name=action_age_ticks,json=actionAgeTicks,proto3" json:"action_age_ticks,omitempty"`
-	LastActionSequence    uint64                 `protobuf:"varint,10,opt,name=last_action_sequence,json=lastActionSequence,proto3" json:"last_action_sequence,omitempty"`
-	Baseline              *Snapshot              `protobuf:"bytes,11,opt,name=baseline,proto3" json:"baseline,omitempty"`
-	MaxPendingActions     uint32                 `protobuf:"varint,12,opt,name=max_pending_actions,json=maxPendingActions,proto3" json:"max_pending_actions,omitempty"`
-	MaxActionLeadTicks    uint32                 `protobuf:"varint,13,opt,name=max_action_lead_ticks,json=maxActionLeadTicks,proto3" json:"max_action_lead_ticks,omitempty"`
-	Records               []*StateRecord         `protobuf:"bytes,14,rep,name=records,proto3" json:"records,omitempty"`
-	unknownFields         protoimpl.UnknownFields
-	sizeCache             protoimpl.SizeCache
+	state                     protoimpl.MessageState `protogen:"open.v1"`
+	Version                   uint32                 `protobuf:"varint,1,opt,name=version,proto3" json:"version,omitempty"`
+	Room                      string                 `protobuf:"bytes,2,opt,name=room,proto3" json:"room,omitempty"`
+	ActorId                   uint32                 `protobuf:"varint,3,opt,name=actor_id,json=actorId,proto3" json:"actor_id,omitempty"`
+	ResumeToken               []byte                 `protobuf:"bytes,4,opt,name=resume_token,json=resumeToken,proto3" json:"resume_token,omitempty"`
+	TicksPerSecond            uint32                 `protobuf:"varint,5,opt,name=ticks_per_second,json=ticksPerSecond,proto3" json:"ticks_per_second,omitempty"`
+	MoveIntervalTicks         uint32                 `protobuf:"varint,6,opt,name=move_interval_ticks,json=moveIntervalTicks,proto3" json:"move_interval_ticks,omitempty"`
+	SnapshotIntervalTicks     uint32                 `protobuf:"varint,7,opt,name=snapshot_interval_ticks,json=snapshotIntervalTicks,proto3" json:"snapshot_interval_ticks,omitempty"`
+	RewindTicks               uint32                 `protobuf:"varint,8,opt,name=rewind_ticks,json=rewindTicks,proto3" json:"rewind_ticks,omitempty"`
+	ActionAgeTicks            uint32                 `protobuf:"varint,9,opt,name=action_age_ticks,json=actionAgeTicks,proto3" json:"action_age_ticks,omitempty"`
+	LastActionSequence        uint64                 `protobuf:"varint,10,opt,name=last_action_sequence,json=lastActionSequence,proto3" json:"last_action_sequence,omitempty"`
+	Baseline                  *Snapshot              `protobuf:"bytes,11,opt,name=baseline,proto3" json:"baseline,omitempty"`
+	MaxPendingActions         uint32                 `protobuf:"varint,12,opt,name=max_pending_actions,json=maxPendingActions,proto3" json:"max_pending_actions,omitempty"`
+	MaxActionLeadTicks        uint32                 `protobuf:"varint,13,opt,name=max_action_lead_ticks,json=maxActionLeadTicks,proto3" json:"max_action_lead_ticks,omitempty"`
+	Records                   []*StateRecord         `protobuf:"bytes,14,rep,name=records,proto3" json:"records,omitempty"`
+	InputQueueSize            uint32                 `protobuf:"varint,15,opt,name=input_queue_size,json=inputQueueSize,proto3" json:"input_queue_size,omitempty"`
+	MaxViewExtrapolationTicks *uint32                `protobuf:"varint,16,opt,name=max_view_extrapolation_ticks,json=maxViewExtrapolationTicks,proto3,oneof" json:"max_view_extrapolation_ticks,omitempty"`
+	StateContracts            *StateContracts        `protobuf:"bytes,17,opt,name=state_contracts,json=stateContracts,proto3" json:"state_contracts,omitempty"`
+	unknownFields             protoimpl.UnknownFields
+	sizeCache                 protoimpl.SizeCache
 }
 
 func (x *Welcome) Reset() {
@@ -588,6 +610,236 @@ func (x *Welcome) GetRecords() []*StateRecord {
 	return nil
 }
 
+func (x *Welcome) GetInputQueueSize() uint32 {
+	if x != nil {
+		return x.InputQueueSize
+	}
+	return 0
+}
+
+func (x *Welcome) GetMaxViewExtrapolationTicks() uint32 {
+	if x != nil && x.MaxViewExtrapolationTicks != nil {
+		return *x.MaxViewExtrapolationTicks
+	}
+	return 0
+}
+
+func (x *Welcome) GetStateContracts() *StateContracts {
+	if x != nil {
+		return x.StateContracts
+	}
+	return nil
+}
+
+type StateContracts struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Collections   []*CollectionContract  `protobuf:"bytes,1,rep,name=collections,proto3" json:"collections,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StateContracts) Reset() {
+	*x = StateContracts{}
+	mi := &file_astra_v1_network_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StateContracts) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StateContracts) ProtoMessage() {}
+
+func (x *StateContracts) ProtoReflect() protoreflect.Message {
+	mi := &file_astra_v1_network_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StateContracts.ProtoReflect.Descriptor instead.
+func (*StateContracts) Descriptor() ([]byte, []int) {
+	return file_astra_v1_network_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *StateContracts) GetCollections() []*CollectionContract {
+	if x != nil {
+		return x.Collections
+	}
+	return nil
+}
+
+type CollectionContract struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Collection    string                 `protobuf:"bytes,1,opt,name=collection,proto3" json:"collection,omitempty"`
+	Fields        map[string]string      `protobuf:"bytes,2,rep,name=fields,proto3" json:"fields,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CollectionContract) Reset() {
+	*x = CollectionContract{}
+	mi := &file_astra_v1_network_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CollectionContract) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CollectionContract) ProtoMessage() {}
+
+func (x *CollectionContract) ProtoReflect() protoreflect.Message {
+	mi := &file_astra_v1_network_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CollectionContract.ProtoReflect.Descriptor instead.
+func (*CollectionContract) Descriptor() ([]byte, []int) {
+	return file_astra_v1_network_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *CollectionContract) GetCollection() string {
+	if x != nil {
+		return x.Collection
+	}
+	return ""
+}
+
+func (x *CollectionContract) GetFields() map[string]string {
+	if x != nil {
+		return x.Fields
+	}
+	return nil
+}
+
+// Reliable, consecutive samples from a mode-defined fixed-step input stream.
+type InputBatch struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Epoch         uint64                 `protobuf:"varint,1,opt,name=epoch,proto3" json:"epoch,omitempty"`
+	FirstSequence uint64                 `protobuf:"varint,2,opt,name=first_sequence,json=firstSequence,proto3" json:"first_sequence,omitempty"`
+	Samples       []*InputSample         `protobuf:"bytes,3,rep,name=samples,proto3" json:"samples,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *InputBatch) Reset() {
+	*x = InputBatch{}
+	mi := &file_astra_v1_network_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *InputBatch) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*InputBatch) ProtoMessage() {}
+
+func (x *InputBatch) ProtoReflect() protoreflect.Message {
+	mi := &file_astra_v1_network_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use InputBatch.ProtoReflect.Descriptor instead.
+func (*InputBatch) Descriptor() ([]byte, []int) {
+	return file_astra_v1_network_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *InputBatch) GetEpoch() uint64 {
+	if x != nil {
+		return x.Epoch
+	}
+	return 0
+}
+
+func (x *InputBatch) GetFirstSequence() uint64 {
+	if x != nil {
+		return x.FirstSequence
+	}
+	return 0
+}
+
+func (x *InputBatch) GetSamples() []*InputSample {
+	if x != nil {
+		return x.Samples
+	}
+	return nil
+}
+
+type InputSample struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ClientTick    uint64                 `protobuf:"varint,1,opt,name=client_tick,json=clientTick,proto3" json:"client_tick,omitempty"`
+	Payload       []byte                 `protobuf:"bytes,2,opt,name=payload,proto3" json:"payload,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *InputSample) Reset() {
+	*x = InputSample{}
+	mi := &file_astra_v1_network_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *InputSample) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*InputSample) ProtoMessage() {}
+
+func (x *InputSample) ProtoReflect() protoreflect.Message {
+	mi := &file_astra_v1_network_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use InputSample.ProtoReflect.Descriptor instead.
+func (*InputSample) Descriptor() ([]byte, []int) {
+	return file_astra_v1_network_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *InputSample) GetClientTick() uint64 {
+	if x != nil {
+		return x.ClientTick
+	}
+	return 0
+}
+
+func (x *InputSample) GetPayload() []byte {
+	if x != nil {
+		return x.Payload
+	}
+	return nil
+}
+
 type RecordKey struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Collection    string                 `protobuf:"bytes,1,opt,name=collection,proto3" json:"collection,omitempty"`
@@ -598,7 +850,7 @@ type RecordKey struct {
 
 func (x *RecordKey) Reset() {
 	*x = RecordKey{}
-	mi := &file_astra_v1_network_proto_msgTypes[3]
+	mi := &file_astra_v1_network_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -610,7 +862,7 @@ func (x *RecordKey) String() string {
 func (*RecordKey) ProtoMessage() {}
 
 func (x *RecordKey) ProtoReflect() protoreflect.Message {
-	mi := &file_astra_v1_network_proto_msgTypes[3]
+	mi := &file_astra_v1_network_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -623,7 +875,7 @@ func (x *RecordKey) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RecordKey.ProtoReflect.Descriptor instead.
 func (*RecordKey) Descriptor() ([]byte, []int) {
-	return file_astra_v1_network_proto_rawDescGZIP(), []int{3}
+	return file_astra_v1_network_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *RecordKey) GetCollection() string {
@@ -650,7 +902,7 @@ type StateRecord struct {
 
 func (x *StateRecord) Reset() {
 	*x = StateRecord{}
-	mi := &file_astra_v1_network_proto_msgTypes[4]
+	mi := &file_astra_v1_network_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -662,7 +914,7 @@ func (x *StateRecord) String() string {
 func (*StateRecord) ProtoMessage() {}
 
 func (x *StateRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_astra_v1_network_proto_msgTypes[4]
+	mi := &file_astra_v1_network_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -675,7 +927,7 @@ func (x *StateRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StateRecord.ProtoReflect.Descriptor instead.
 func (*StateRecord) Descriptor() ([]byte, []int) {
-	return file_astra_v1_network_proto_rawDescGZIP(), []int{4}
+	return file_astra_v1_network_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *StateRecord) GetKey() *RecordKey {
@@ -693,18 +945,19 @@ func (x *StateRecord) GetData() []byte {
 }
 
 type RecordPatch struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Epoch         uint64                 `protobuf:"varint,1,opt,name=epoch,proto3" json:"epoch,omitempty"`
-	Tick          uint64                 `protobuf:"varint,2,opt,name=tick,proto3" json:"tick,omitempty"`
-	Upserts       []*StateRecord         `protobuf:"bytes,3,rep,name=upserts,proto3" json:"upserts,omitempty"`
-	Removed       []*RecordKey           `protobuf:"bytes,4,rep,name=removed,proto3" json:"removed,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	Epoch             uint64                 `protobuf:"varint,1,opt,name=epoch,proto3" json:"epoch,omitempty"`
+	Tick              uint64                 `protobuf:"varint,2,opt,name=tick,proto3" json:"tick,omitempty"`
+	Upserts           []*StateRecord         `protobuf:"bytes,3,rep,name=upserts,proto3" json:"upserts,omitempty"`
+	Removed           []*RecordKey           `protobuf:"bytes,4,rep,name=removed,proto3" json:"removed,omitempty"`
+	LastInputSequence uint64                 `protobuf:"varint,5,opt,name=last_input_sequence,json=lastInputSequence,proto3" json:"last_input_sequence,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *RecordPatch) Reset() {
 	*x = RecordPatch{}
-	mi := &file_astra_v1_network_proto_msgTypes[5]
+	mi := &file_astra_v1_network_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -716,7 +969,7 @@ func (x *RecordPatch) String() string {
 func (*RecordPatch) ProtoMessage() {}
 
 func (x *RecordPatch) ProtoReflect() protoreflect.Message {
-	mi := &file_astra_v1_network_proto_msgTypes[5]
+	mi := &file_astra_v1_network_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -729,7 +982,7 @@ func (x *RecordPatch) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RecordPatch.ProtoReflect.Descriptor instead.
 func (*RecordPatch) Descriptor() ([]byte, []int) {
-	return file_astra_v1_network_proto_rawDescGZIP(), []int{5}
+	return file_astra_v1_network_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *RecordPatch) GetEpoch() uint64 {
@@ -760,6 +1013,13 @@ func (x *RecordPatch) GetRemoved() []*RecordKey {
 	return nil
 }
 
+func (x *RecordPatch) GetLastInputSequence() uint64 {
+	if x != nil {
+		return x.LastInputSequence
+	}
+	return 0
+}
+
 type Move struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Epoch         uint64                 `protobuf:"varint,1,opt,name=epoch,proto3" json:"epoch,omitempty"`
@@ -772,7 +1032,7 @@ type Move struct {
 
 func (x *Move) Reset() {
 	*x = Move{}
-	mi := &file_astra_v1_network_proto_msgTypes[6]
+	mi := &file_astra_v1_network_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -784,7 +1044,7 @@ func (x *Move) String() string {
 func (*Move) ProtoMessage() {}
 
 func (x *Move) ProtoReflect() protoreflect.Message {
-	mi := &file_astra_v1_network_proto_msgTypes[6]
+	mi := &file_astra_v1_network_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -797,7 +1057,7 @@ func (x *Move) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Move.ProtoReflect.Descriptor instead.
 func (*Move) Descriptor() ([]byte, []int) {
-	return file_astra_v1_network_proto_rawDescGZIP(), []int{6}
+	return file_astra_v1_network_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *Move) GetEpoch() uint64 {
@@ -843,7 +1103,7 @@ type Action struct {
 
 func (x *Action) Reset() {
 	*x = Action{}
-	mi := &file_astra_v1_network_proto_msgTypes[7]
+	mi := &file_astra_v1_network_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -855,7 +1115,7 @@ func (x *Action) String() string {
 func (*Action) ProtoMessage() {}
 
 func (x *Action) ProtoReflect() protoreflect.Message {
-	mi := &file_astra_v1_network_proto_msgTypes[7]
+	mi := &file_astra_v1_network_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -868,7 +1128,7 @@ func (x *Action) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Action.ProtoReflect.Descriptor instead.
 func (*Action) Descriptor() ([]byte, []int) {
-	return file_astra_v1_network_proto_rawDescGZIP(), []int{7}
+	return file_astra_v1_network_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *Action) GetEpoch() uint64 {
@@ -923,17 +1183,18 @@ func (x *Action) GetView() *RenderView {
 // The authoritative snapshot endpoints of the render sample. A held frame
 // uses equal ticks and a zero fraction. Otherwise fraction is in 1..65535.
 type RenderView struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	FromTick      uint64                 `protobuf:"varint,1,opt,name=from_tick,json=fromTick,proto3" json:"from_tick,omitempty"`
-	ToTick        uint64                 `protobuf:"varint,2,opt,name=to_tick,json=toTick,proto3" json:"to_tick,omitempty"`
-	Fraction      uint32                 `protobuf:"varint,3,opt,name=fraction,proto3" json:"fraction,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state                 protoimpl.MessageState `protogen:"open.v1"`
+	FromTick              uint64                 `protobuf:"varint,1,opt,name=from_tick,json=fromTick,proto3" json:"from_tick,omitempty"`
+	ToTick                uint64                 `protobuf:"varint,2,opt,name=to_tick,json=toTick,proto3" json:"to_tick,omitempty"`
+	Fraction              uint32                 `protobuf:"varint,3,opt,name=fraction,proto3" json:"fraction,omitempty"`
+	ExtrapolationFraction uint32                 `protobuf:"varint,4,opt,name=extrapolation_fraction,json=extrapolationFraction,proto3" json:"extrapolation_fraction,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
 }
 
 func (x *RenderView) Reset() {
 	*x = RenderView{}
-	mi := &file_astra_v1_network_proto_msgTypes[8]
+	mi := &file_astra_v1_network_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -945,7 +1206,7 @@ func (x *RenderView) String() string {
 func (*RenderView) ProtoMessage() {}
 
 func (x *RenderView) ProtoReflect() protoreflect.Message {
-	mi := &file_astra_v1_network_proto_msgTypes[8]
+	mi := &file_astra_v1_network_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -958,7 +1219,7 @@ func (x *RenderView) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RenderView.ProtoReflect.Descriptor instead.
 func (*RenderView) Descriptor() ([]byte, []int) {
-	return file_astra_v1_network_proto_rawDescGZIP(), []int{8}
+	return file_astra_v1_network_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *RenderView) GetFromTick() uint64 {
@@ -982,6 +1243,13 @@ func (x *RenderView) GetFraction() uint32 {
 	return 0
 }
 
+func (x *RenderView) GetExtrapolationFraction() uint32 {
+	if x != nil {
+		return x.ExtrapolationFraction
+	}
+	return 0
+}
+
 type Actor struct {
 	state            protoimpl.MessageState `protogen:"open.v1"`
 	Id               uint32                 `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
@@ -1001,7 +1269,7 @@ type Actor struct {
 
 func (x *Actor) Reset() {
 	*x = Actor{}
-	mi := &file_astra_v1_network_proto_msgTypes[9]
+	mi := &file_astra_v1_network_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1013,7 +1281,7 @@ func (x *Actor) String() string {
 func (*Actor) ProtoMessage() {}
 
 func (x *Actor) ProtoReflect() protoreflect.Message {
-	mi := &file_astra_v1_network_proto_msgTypes[9]
+	mi := &file_astra_v1_network_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1026,7 +1294,7 @@ func (x *Actor) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Actor.ProtoReflect.Descriptor instead.
 func (*Actor) Descriptor() ([]byte, []int) {
-	return file_astra_v1_network_proto_rawDescGZIP(), []int{9}
+	return file_astra_v1_network_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *Actor) GetId() uint32 {
@@ -1107,18 +1375,19 @@ func (x *Actor) GetAttackReadyTick() uint64 {
 }
 
 type Snapshot struct {
-	state            protoimpl.MessageState `protogen:"open.v1"`
-	Epoch            uint64                 `protobuf:"varint,1,opt,name=epoch,proto3" json:"epoch,omitempty"`
-	Tick             uint64                 `protobuf:"varint,2,opt,name=tick,proto3" json:"tick,omitempty"`
-	LastMoveSequence uint64                 `protobuf:"varint,3,opt,name=last_move_sequence,json=lastMoveSequence,proto3" json:"last_move_sequence,omitempty"`
-	Actors           []*Actor               `protobuf:"bytes,4,rep,name=actors,proto3" json:"actors,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	Epoch             uint64                 `protobuf:"varint,1,opt,name=epoch,proto3" json:"epoch,omitempty"`
+	Tick              uint64                 `protobuf:"varint,2,opt,name=tick,proto3" json:"tick,omitempty"`
+	LastMoveSequence  uint64                 `protobuf:"varint,3,opt,name=last_move_sequence,json=lastMoveSequence,proto3" json:"last_move_sequence,omitempty"`
+	Actors            []*Actor               `protobuf:"bytes,4,rep,name=actors,proto3" json:"actors,omitempty"`
+	LastInputSequence uint64                 `protobuf:"varint,5,opt,name=last_input_sequence,json=lastInputSequence,proto3" json:"last_input_sequence,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *Snapshot) Reset() {
 	*x = Snapshot{}
-	mi := &file_astra_v1_network_proto_msgTypes[10]
+	mi := &file_astra_v1_network_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1130,7 +1399,7 @@ func (x *Snapshot) String() string {
 func (*Snapshot) ProtoMessage() {}
 
 func (x *Snapshot) ProtoReflect() protoreflect.Message {
-	mi := &file_astra_v1_network_proto_msgTypes[10]
+	mi := &file_astra_v1_network_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1143,7 +1412,7 @@ func (x *Snapshot) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Snapshot.ProtoReflect.Descriptor instead.
 func (*Snapshot) Descriptor() ([]byte, []int) {
-	return file_astra_v1_network_proto_rawDescGZIP(), []int{10}
+	return file_astra_v1_network_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *Snapshot) GetEpoch() uint64 {
@@ -1174,6 +1443,13 @@ func (x *Snapshot) GetActors() []*Actor {
 	return nil
 }
 
+func (x *Snapshot) GetLastInputSequence() uint64 {
+	if x != nil {
+		return x.LastInputSequence
+	}
+	return 0
+}
+
 type ActionResult struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Epoch         uint64                 `protobuf:"varint,1,opt,name=epoch,proto3" json:"epoch,omitempty"`
@@ -1186,7 +1462,7 @@ type ActionResult struct {
 
 func (x *ActionResult) Reset() {
 	*x = ActionResult{}
-	mi := &file_astra_v1_network_proto_msgTypes[11]
+	mi := &file_astra_v1_network_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1198,7 +1474,7 @@ func (x *ActionResult) String() string {
 func (*ActionResult) ProtoMessage() {}
 
 func (x *ActionResult) ProtoReflect() protoreflect.Message {
-	mi := &file_astra_v1_network_proto_msgTypes[11]
+	mi := &file_astra_v1_network_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1211,7 +1487,7 @@ func (x *ActionResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ActionResult.ProtoReflect.Descriptor instead.
 func (*ActionResult) Descriptor() ([]byte, []int) {
-	return file_astra_v1_network_proto_rawDescGZIP(), []int{11}
+	return file_astra_v1_network_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *ActionResult) GetEpoch() uint64 {
@@ -1255,7 +1531,7 @@ type WorldEvent struct {
 
 func (x *WorldEvent) Reset() {
 	*x = WorldEvent{}
-	mi := &file_astra_v1_network_proto_msgTypes[12]
+	mi := &file_astra_v1_network_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1267,7 +1543,7 @@ func (x *WorldEvent) String() string {
 func (*WorldEvent) ProtoMessage() {}
 
 func (x *WorldEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_astra_v1_network_proto_msgTypes[12]
+	mi := &file_astra_v1_network_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1280,7 +1556,7 @@ func (x *WorldEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WorldEvent.ProtoReflect.Descriptor instead.
 func (*WorldEvent) Descriptor() ([]byte, []int) {
-	return file_astra_v1_network_proto_rawDescGZIP(), []int{12}
+	return file_astra_v1_network_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *WorldEvent) GetKind() uint32 {
@@ -1329,7 +1605,7 @@ type Events struct {
 
 func (x *Events) Reset() {
 	*x = Events{}
-	mi := &file_astra_v1_network_proto_msgTypes[13]
+	mi := &file_astra_v1_network_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1341,7 +1617,7 @@ func (x *Events) String() string {
 func (*Events) ProtoMessage() {}
 
 func (x *Events) ProtoReflect() protoreflect.Message {
-	mi := &file_astra_v1_network_proto_msgTypes[13]
+	mi := &file_astra_v1_network_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1354,7 +1630,7 @@ func (x *Events) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Events.ProtoReflect.Descriptor instead.
 func (*Events) Descriptor() ([]byte, []int) {
-	return file_astra_v1_network_proto_rawDescGZIP(), []int{13}
+	return file_astra_v1_network_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *Events) GetEpoch() uint64 {
@@ -1388,7 +1664,7 @@ type Ping struct {
 
 func (x *Ping) Reset() {
 	*x = Ping{}
-	mi := &file_astra_v1_network_proto_msgTypes[14]
+	mi := &file_astra_v1_network_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1400,7 +1676,7 @@ func (x *Ping) String() string {
 func (*Ping) ProtoMessage() {}
 
 func (x *Ping) ProtoReflect() protoreflect.Message {
-	mi := &file_astra_v1_network_proto_msgTypes[14]
+	mi := &file_astra_v1_network_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1413,7 +1689,7 @@ func (x *Ping) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Ping.ProtoReflect.Descriptor instead.
 func (*Ping) Descriptor() ([]byte, []int) {
-	return file_astra_v1_network_proto_rawDescGZIP(), []int{14}
+	return file_astra_v1_network_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *Ping) GetEpoch() uint64 {
@@ -1441,7 +1717,7 @@ type Pong struct {
 
 func (x *Pong) Reset() {
 	*x = Pong{}
-	mi := &file_astra_v1_network_proto_msgTypes[15]
+	mi := &file_astra_v1_network_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1453,7 +1729,7 @@ func (x *Pong) String() string {
 func (*Pong) ProtoMessage() {}
 
 func (x *Pong) ProtoReflect() protoreflect.Message {
-	mi := &file_astra_v1_network_proto_msgTypes[15]
+	mi := &file_astra_v1_network_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1466,7 +1742,7 @@ func (x *Pong) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Pong.ProtoReflect.Descriptor instead.
 func (*Pong) Descriptor() ([]byte, []int) {
-	return file_astra_v1_network_proto_rawDescGZIP(), []int{15}
+	return file_astra_v1_network_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *Pong) GetEpoch() uint64 {
@@ -1499,7 +1775,7 @@ type Failure struct {
 
 func (x *Failure) Reset() {
 	*x = Failure{}
-	mi := &file_astra_v1_network_proto_msgTypes[16]
+	mi := &file_astra_v1_network_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1511,7 +1787,7 @@ func (x *Failure) String() string {
 func (*Failure) ProtoMessage() {}
 
 func (x *Failure) ProtoReflect() protoreflect.Message {
-	mi := &file_astra_v1_network_proto_msgTypes[16]
+	mi := &file_astra_v1_network_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1524,7 +1800,7 @@ func (x *Failure) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Failure.ProtoReflect.Descriptor instead.
 func (*Failure) Descriptor() ([]byte, []int) {
-	return file_astra_v1_network_proto_rawDescGZIP(), []int{16}
+	return file_astra_v1_network_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *Failure) GetCode() FailureCode {
@@ -1538,7 +1814,7 @@ var File_astra_v1_network_proto protoreflect.FileDescriptor
 
 const file_astra_v1_network_proto_rawDesc = "" +
 	"\n" +
-	"\x16astra/v1/network.proto\x12\x10astra.network.v1\"\xcd\x04\n" +
+	"\x16astra/v1/network.proto\x12\x10astra.network.v1\"\x85\x05\n" +
 	"\x06Packet\x12,\n" +
 	"\x04join\x18\x01 \x01(\v2\x16.astra.network.v1.JoinH\x00R\x04join\x125\n" +
 	"\awelcome\x18\x02 \x01(\v2\x19.astra.network.v1.WelcomeH\x00R\awelcome\x12,\n" +
@@ -1551,13 +1827,14 @@ const file_astra_v1_network_proto_rawDesc = "" +
 	"\afailure\x18\t \x01(\v2\x19.astra.network.v1.FailureH\x00R\afailure\x122\n" +
 	"\x06events\x18\n" +
 	" \x01(\v2\x18.astra.network.v1.EventsH\x00R\x06events\x129\n" +
-	"\arecords\x18\v \x01(\v2\x1d.astra.network.v1.RecordPatchH\x00R\arecordsB\x06\n" +
+	"\arecords\x18\v \x01(\v2\x1d.astra.network.v1.RecordPatchH\x00R\arecords\x126\n" +
+	"\x06inputs\x18\f \x01(\v2\x1c.astra.network.v1.InputBatchH\x00R\x06inputsB\x06\n" +
 	"\x04body\"o\n" +
 	"\x04Join\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\rR\aversion\x12\x12\n" +
 	"\x04room\x18\x02 \x01(\tR\x04room\x12\x16\n" +
 	"\x06ticket\x18\x03 \x01(\fR\x06ticket\x12!\n" +
-	"\fresume_token\x18\x04 \x01(\fR\vresumeToken\"\xda\x04\n" +
+	"\fresume_token\x18\x04 \x01(\fR\vresumeToken\"\xb6\x06\n" +
 	"\aWelcome\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\rR\aversion\x12\x12\n" +
 	"\x04room\x18\x02 \x01(\tR\x04room\x12\x19\n" +
@@ -1573,7 +1850,30 @@ const file_astra_v1_network_proto_rawDesc = "" +
 	"\bbaseline\x18\v \x01(\v2\x1a.astra.network.v1.SnapshotR\bbaseline\x12.\n" +
 	"\x13max_pending_actions\x18\f \x01(\rR\x11maxPendingActions\x121\n" +
 	"\x15max_action_lead_ticks\x18\r \x01(\rR\x12maxActionLeadTicks\x127\n" +
-	"\arecords\x18\x0e \x03(\v2\x1d.astra.network.v1.StateRecordR\arecords\";\n" +
+	"\arecords\x18\x0e \x03(\v2\x1d.astra.network.v1.StateRecordR\arecords\x12(\n" +
+	"\x10input_queue_size\x18\x0f \x01(\rR\x0einputQueueSize\x12D\n" +
+	"\x1cmax_view_extrapolation_ticks\x18\x10 \x01(\rH\x00R\x19maxViewExtrapolationTicks\x88\x01\x01\x12I\n" +
+	"\x0fstate_contracts\x18\x11 \x01(\v2 .astra.network.v1.StateContractsR\x0estateContractsB\x1f\n" +
+	"\x1d_max_view_extrapolation_ticks\"X\n" +
+	"\x0eStateContracts\x12F\n" +
+	"\vcollections\x18\x01 \x03(\v2$.astra.network.v1.CollectionContractR\vcollections\"\xb9\x01\n" +
+	"\x12CollectionContract\x12\x1e\n" +
+	"\n" +
+	"collection\x18\x01 \x01(\tR\n" +
+	"collection\x12H\n" +
+	"\x06fields\x18\x02 \x03(\v20.astra.network.v1.CollectionContract.FieldsEntryR\x06fields\x1a9\n" +
+	"\vFieldsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x82\x01\n" +
+	"\n" +
+	"InputBatch\x12\x14\n" +
+	"\x05epoch\x18\x01 \x01(\x04R\x05epoch\x12%\n" +
+	"\x0efirst_sequence\x18\x02 \x01(\x04R\rfirstSequence\x127\n" +
+	"\asamples\x18\x03 \x03(\v2\x1d.astra.network.v1.InputSampleR\asamples\"H\n" +
+	"\vInputSample\x12\x1f\n" +
+	"\vclient_tick\x18\x01 \x01(\x04R\n" +
+	"clientTick\x12\x18\n" +
+	"\apayload\x18\x02 \x01(\fR\apayload\";\n" +
 	"\tRecordKey\x12\x1e\n" +
 	"\n" +
 	"collection\x18\x01 \x01(\tR\n" +
@@ -1581,12 +1881,13 @@ const file_astra_v1_network_proto_rawDesc = "" +
 	"\x02id\x18\x02 \x01(\tR\x02id\"P\n" +
 	"\vStateRecord\x12-\n" +
 	"\x03key\x18\x01 \x01(\v2\x1b.astra.network.v1.RecordKeyR\x03key\x12\x12\n" +
-	"\x04data\x18\x02 \x01(\fR\x04data\"\xa7\x01\n" +
+	"\x04data\x18\x02 \x01(\fR\x04data\"\xd7\x01\n" +
 	"\vRecordPatch\x12\x14\n" +
 	"\x05epoch\x18\x01 \x01(\x04R\x05epoch\x12\x12\n" +
 	"\x04tick\x18\x02 \x01(\x04R\x04tick\x127\n" +
 	"\aupserts\x18\x03 \x03(\v2\x1d.astra.network.v1.StateRecordR\aupserts\x125\n" +
-	"\aremoved\x18\x04 \x03(\v2\x1b.astra.network.v1.RecordKeyR\aremoved\"T\n" +
+	"\aremoved\x18\x04 \x03(\v2\x1b.astra.network.v1.RecordKeyR\aremoved\x12.\n" +
+	"\x13last_input_sequence\x18\x05 \x01(\x04R\x11lastInputSequence\"T\n" +
 	"\x04Move\x12\x14\n" +
 	"\x05epoch\x18\x01 \x01(\x04R\x05epoch\x12\x1a\n" +
 	"\bsequence\x18\x02 \x01(\x04R\bsequence\x12\f\n" +
@@ -1600,12 +1901,13 @@ const file_astra_v1_network_proto_rawDesc = "" +
 	"issuedTick\x12\x1b\n" +
 	"\tview_tick\x18\x05 \x01(\x04R\bviewTick\x12\x18\n" +
 	"\apayload\x18\x06 \x01(\fR\apayload\x120\n" +
-	"\x04view\x18\a \x01(\v2\x1c.astra.network.v1.RenderViewR\x04view\"^\n" +
+	"\x04view\x18\a \x01(\v2\x1c.astra.network.v1.RenderViewR\x04view\"\x95\x01\n" +
 	"\n" +
 	"RenderView\x12\x1b\n" +
 	"\tfrom_tick\x18\x01 \x01(\x04R\bfromTick\x12\x17\n" +
 	"\ato_tick\x18\x02 \x01(\x04R\x06toTick\x12\x1a\n" +
-	"\bfraction\x18\x03 \x01(\rR\bfraction\"\xd1\x02\n" +
+	"\bfraction\x18\x03 \x01(\rR\bfraction\x125\n" +
+	"\x16extrapolation_fraction\x18\x04 \x01(\rR\x15extrapolationFraction\"\xd1\x02\n" +
 	"\x05Actor\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\rR\x02id\x12\f\n" +
 	"\x01x\x18\x02 \x01(\x11R\x01x\x12\f\n" +
@@ -1620,12 +1922,13 @@ const file_astra_v1_network_proto_rawDesc = "" +
 	"hit_radius\x18\t \x01(\rR\thitRadius\x12,\n" +
 	"\x12attack_impact_tick\x18\n" +
 	" \x01(\x04R\x10attackImpactTick\x12*\n" +
-	"\x11attack_ready_tick\x18\v \x01(\x04R\x0fattackReadyTick\"\x93\x01\n" +
+	"\x11attack_ready_tick\x18\v \x01(\x04R\x0fattackReadyTick\"\xc3\x01\n" +
 	"\bSnapshot\x12\x14\n" +
 	"\x05epoch\x18\x01 \x01(\x04R\x05epoch\x12\x12\n" +
 	"\x04tick\x18\x02 \x01(\x04R\x04tick\x12,\n" +
 	"\x12last_move_sequence\x18\x03 \x01(\x04R\x10lastMoveSequence\x12/\n" +
-	"\x06actors\x18\x04 \x03(\v2\x17.astra.network.v1.ActorR\x06actors\"\x86\x01\n" +
+	"\x06actors\x18\x04 \x03(\v2\x17.astra.network.v1.ActorR\x06actors\x12.\n" +
+	"\x13last_input_sequence\x18\x05 \x01(\x04R\x11lastInputSequence\"\x86\x01\n" +
 	"\fActionResult\x12\x14\n" +
 	"\x05epoch\x18\x01 \x01(\x04R\x05epoch\x12\x1a\n" +
 	"\bsequence\x18\x02 \x01(\x04R\bsequence\x12\x12\n" +
@@ -1659,7 +1962,7 @@ const file_astra_v1_network_proto_rawDesc = "" +
 	"\x14RESULT_CODE_REJECTED\x10\x02\x12\x17\n" +
 	"\x13RESULT_CODE_EXPIRED\x10\x03\x12!\n" +
 	"\x1dRESULT_CODE_ALREADY_PROCESSED\x10\x04\x12\x1c\n" +
-	"\x18RESULT_CODE_OUT_OF_ORDER\x10\x05*\xa0\x02\n" +
+	"\x18RESULT_CODE_OUT_OF_ORDER\x10\x05*\xc4\x02\n" +
 	"\vFailureCode\x12\x1c\n" +
 	"\x18FAILURE_CODE_UNSPECIFIED\x10\x00\x12\x19\n" +
 	"\x15FAILURE_CODE_PROTOCOL\x10\x01\x12\x1f\n" +
@@ -1669,7 +1972,8 @@ const file_astra_v1_network_proto_rawDesc = "" +
 	"\x1bFAILURE_CODE_RESUME_EXPIRED\x10\x05\x12\x1b\n" +
 	"\x17FAILURE_CODE_OVERLOADED\x10\x06\x12\x1c\n" +
 	"\x18FAILURE_CODE_ROOM_CLOSED\x10\a\x12 \n" +
-	"\x1cFAILURE_CODE_IDENTITY_IN_USE\x10\bBIZ2github.com/kiroeko/astra-wanderer/server/wire;wire\xaa\x02\x12Astra.Network.Wireb\x06proto3"
+	"\x1cFAILURE_CODE_IDENTITY_IN_USE\x10\b\x12\"\n" +
+	"\x1eFAILURE_CODE_RECORD_VIEW_LIMIT\x10\tBIZ2github.com/kiroeko/astra-wanderer/server/wire;wire\xaa\x02\x12Astra.Network.Wireb\x06proto3"
 
 var (
 	file_astra_v1_network_proto_rawDescOnce sync.Once
@@ -1684,55 +1988,65 @@ func file_astra_v1_network_proto_rawDescGZIP() []byte {
 }
 
 var file_astra_v1_network_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_astra_v1_network_proto_msgTypes = make([]protoimpl.MessageInfo, 17)
+var file_astra_v1_network_proto_msgTypes = make([]protoimpl.MessageInfo, 22)
 var file_astra_v1_network_proto_goTypes = []any{
-	(ResultCode)(0),      // 0: astra.network.v1.ResultCode
-	(FailureCode)(0),     // 1: astra.network.v1.FailureCode
-	(*Packet)(nil),       // 2: astra.network.v1.Packet
-	(*Join)(nil),         // 3: astra.network.v1.Join
-	(*Welcome)(nil),      // 4: astra.network.v1.Welcome
-	(*RecordKey)(nil),    // 5: astra.network.v1.RecordKey
-	(*StateRecord)(nil),  // 6: astra.network.v1.StateRecord
-	(*RecordPatch)(nil),  // 7: astra.network.v1.RecordPatch
-	(*Move)(nil),         // 8: astra.network.v1.Move
-	(*Action)(nil),       // 9: astra.network.v1.Action
-	(*RenderView)(nil),   // 10: astra.network.v1.RenderView
-	(*Actor)(nil),        // 11: astra.network.v1.Actor
-	(*Snapshot)(nil),     // 12: astra.network.v1.Snapshot
-	(*ActionResult)(nil), // 13: astra.network.v1.ActionResult
-	(*WorldEvent)(nil),   // 14: astra.network.v1.WorldEvent
-	(*Events)(nil),       // 15: astra.network.v1.Events
-	(*Ping)(nil),         // 16: astra.network.v1.Ping
-	(*Pong)(nil),         // 17: astra.network.v1.Pong
-	(*Failure)(nil),      // 18: astra.network.v1.Failure
+	(ResultCode)(0),            // 0: astra.network.v1.ResultCode
+	(FailureCode)(0),           // 1: astra.network.v1.FailureCode
+	(*Packet)(nil),             // 2: astra.network.v1.Packet
+	(*Join)(nil),               // 3: astra.network.v1.Join
+	(*Welcome)(nil),            // 4: astra.network.v1.Welcome
+	(*StateContracts)(nil),     // 5: astra.network.v1.StateContracts
+	(*CollectionContract)(nil), // 6: astra.network.v1.CollectionContract
+	(*InputBatch)(nil),         // 7: astra.network.v1.InputBatch
+	(*InputSample)(nil),        // 8: astra.network.v1.InputSample
+	(*RecordKey)(nil),          // 9: astra.network.v1.RecordKey
+	(*StateRecord)(nil),        // 10: astra.network.v1.StateRecord
+	(*RecordPatch)(nil),        // 11: astra.network.v1.RecordPatch
+	(*Move)(nil),               // 12: astra.network.v1.Move
+	(*Action)(nil),             // 13: astra.network.v1.Action
+	(*RenderView)(nil),         // 14: astra.network.v1.RenderView
+	(*Actor)(nil),              // 15: astra.network.v1.Actor
+	(*Snapshot)(nil),           // 16: astra.network.v1.Snapshot
+	(*ActionResult)(nil),       // 17: astra.network.v1.ActionResult
+	(*WorldEvent)(nil),         // 18: astra.network.v1.WorldEvent
+	(*Events)(nil),             // 19: astra.network.v1.Events
+	(*Ping)(nil),               // 20: astra.network.v1.Ping
+	(*Pong)(nil),               // 21: astra.network.v1.Pong
+	(*Failure)(nil),            // 22: astra.network.v1.Failure
+	nil,                        // 23: astra.network.v1.CollectionContract.FieldsEntry
 }
 var file_astra_v1_network_proto_depIdxs = []int32{
 	3,  // 0: astra.network.v1.Packet.join:type_name -> astra.network.v1.Join
 	4,  // 1: astra.network.v1.Packet.welcome:type_name -> astra.network.v1.Welcome
-	8,  // 2: astra.network.v1.Packet.move:type_name -> astra.network.v1.Move
-	9,  // 3: astra.network.v1.Packet.action:type_name -> astra.network.v1.Action
-	12, // 4: astra.network.v1.Packet.snapshot:type_name -> astra.network.v1.Snapshot
-	13, // 5: astra.network.v1.Packet.result:type_name -> astra.network.v1.ActionResult
-	16, // 6: astra.network.v1.Packet.ping:type_name -> astra.network.v1.Ping
-	17, // 7: astra.network.v1.Packet.pong:type_name -> astra.network.v1.Pong
-	18, // 8: astra.network.v1.Packet.failure:type_name -> astra.network.v1.Failure
-	15, // 9: astra.network.v1.Packet.events:type_name -> astra.network.v1.Events
-	7,  // 10: astra.network.v1.Packet.records:type_name -> astra.network.v1.RecordPatch
-	12, // 11: astra.network.v1.Welcome.baseline:type_name -> astra.network.v1.Snapshot
-	6,  // 12: astra.network.v1.Welcome.records:type_name -> astra.network.v1.StateRecord
-	5,  // 13: astra.network.v1.StateRecord.key:type_name -> astra.network.v1.RecordKey
-	6,  // 14: astra.network.v1.RecordPatch.upserts:type_name -> astra.network.v1.StateRecord
-	5,  // 15: astra.network.v1.RecordPatch.removed:type_name -> astra.network.v1.RecordKey
-	10, // 16: astra.network.v1.Action.view:type_name -> astra.network.v1.RenderView
-	11, // 17: astra.network.v1.Snapshot.actors:type_name -> astra.network.v1.Actor
-	0,  // 18: astra.network.v1.ActionResult.code:type_name -> astra.network.v1.ResultCode
-	14, // 19: astra.network.v1.Events.items:type_name -> astra.network.v1.WorldEvent
-	1,  // 20: astra.network.v1.Failure.code:type_name -> astra.network.v1.FailureCode
-	21, // [21:21] is the sub-list for method output_type
-	21, // [21:21] is the sub-list for method input_type
-	21, // [21:21] is the sub-list for extension type_name
-	21, // [21:21] is the sub-list for extension extendee
-	0,  // [0:21] is the sub-list for field type_name
+	12, // 2: astra.network.v1.Packet.move:type_name -> astra.network.v1.Move
+	13, // 3: astra.network.v1.Packet.action:type_name -> astra.network.v1.Action
+	16, // 4: astra.network.v1.Packet.snapshot:type_name -> astra.network.v1.Snapshot
+	17, // 5: astra.network.v1.Packet.result:type_name -> astra.network.v1.ActionResult
+	20, // 6: astra.network.v1.Packet.ping:type_name -> astra.network.v1.Ping
+	21, // 7: astra.network.v1.Packet.pong:type_name -> astra.network.v1.Pong
+	22, // 8: astra.network.v1.Packet.failure:type_name -> astra.network.v1.Failure
+	19, // 9: astra.network.v1.Packet.events:type_name -> astra.network.v1.Events
+	11, // 10: astra.network.v1.Packet.records:type_name -> astra.network.v1.RecordPatch
+	7,  // 11: astra.network.v1.Packet.inputs:type_name -> astra.network.v1.InputBatch
+	16, // 12: astra.network.v1.Welcome.baseline:type_name -> astra.network.v1.Snapshot
+	10, // 13: astra.network.v1.Welcome.records:type_name -> astra.network.v1.StateRecord
+	5,  // 14: astra.network.v1.Welcome.state_contracts:type_name -> astra.network.v1.StateContracts
+	6,  // 15: astra.network.v1.StateContracts.collections:type_name -> astra.network.v1.CollectionContract
+	23, // 16: astra.network.v1.CollectionContract.fields:type_name -> astra.network.v1.CollectionContract.FieldsEntry
+	8,  // 17: astra.network.v1.InputBatch.samples:type_name -> astra.network.v1.InputSample
+	9,  // 18: astra.network.v1.StateRecord.key:type_name -> astra.network.v1.RecordKey
+	10, // 19: astra.network.v1.RecordPatch.upserts:type_name -> astra.network.v1.StateRecord
+	9,  // 20: astra.network.v1.RecordPatch.removed:type_name -> astra.network.v1.RecordKey
+	14, // 21: astra.network.v1.Action.view:type_name -> astra.network.v1.RenderView
+	15, // 22: astra.network.v1.Snapshot.actors:type_name -> astra.network.v1.Actor
+	0,  // 23: astra.network.v1.ActionResult.code:type_name -> astra.network.v1.ResultCode
+	18, // 24: astra.network.v1.Events.items:type_name -> astra.network.v1.WorldEvent
+	1,  // 25: astra.network.v1.Failure.code:type_name -> astra.network.v1.FailureCode
+	26, // [26:26] is the sub-list for method output_type
+	26, // [26:26] is the sub-list for method input_type
+	26, // [26:26] is the sub-list for extension type_name
+	26, // [26:26] is the sub-list for extension extendee
+	0,  // [0:26] is the sub-list for field type_name
 }
 
 func init() { file_astra_v1_network_proto_init() }
@@ -1752,14 +2066,16 @@ func file_astra_v1_network_proto_init() {
 		(*Packet_Failure)(nil),
 		(*Packet_Events)(nil),
 		(*Packet_Records)(nil),
+		(*Packet_Inputs)(nil),
 	}
+	file_astra_v1_network_proto_msgTypes[2].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_astra_v1_network_proto_rawDesc), len(file_astra_v1_network_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   17,
+			NumMessages:   22,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

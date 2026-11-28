@@ -10,7 +10,7 @@ import (
 	"syscall"
 	"unsafe"
 
-	netcode "github.com/kiroeko/astra-wanderer/server"
+	"github.com/kiroeko/astra-wanderer/server/netcode"
 )
 
 type Endpoint struct {

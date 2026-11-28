@@ -12,8 +12,8 @@ import (
 	"slices"
 	"unsafe"
 
-	netcode "github.com/kiroeko/astra-wanderer/server"
-	"github.com/kiroeko/astra-wanderer/server/exploration"
+	"github.com/kiroeko/astra-wanderer/server/gameplay/exploration"
+	"github.com/kiroeko/astra-wanderer/server/netcode"
 )
 
 const (
@@ -45,6 +45,8 @@ type expeditionFrame struct {
 
 type expedition struct {
 	lib       *Library
+	rate      uint32
+	initial   []byte
 	handle    uintptr
 	players   [ExpeditionPlayerCapacity]netcode.ActorID
 	profiles  [ExpeditionPlayerCapacity]nativePlayerProfile
@@ -55,36 +57,42 @@ type expedition struct {
 }
 
 func (lib *Library) NewExpedition(initial []byte) (netcode.World, error) {
-	var handle uintptr
-	var drops bool
-	if len(initial) == 0 {
-		handle, _, _ = lib.expeditionCreate.Call()
-	} else {
-		var layout exploration.Layout
-		if err := json.Unmarshal(initial, &layout); err != nil {
-			return nil, err
-		}
-		if err := layout.Validate(); err != nil {
-			return nil, err
-		}
-		handle, _, _ = lib.expeditionCreateMap.Call(
-			uintptr(unsafe.Pointer(&layout.Bounds)), uintptr(unsafe.Pointer(&layout.Camp)), uintptr(layout.DetectionRange),
-			uintptr(unsafe.Pointer(unsafe.SliceData(layout.Blockers))), uintptr(len(layout.Blockers)),
-			uintptr(unsafe.Pointer(unsafe.SliceData(layout.Guards))), uintptr(len(layout.Guards)),
-		)
-		runtime.KeepAlive(layout)
-		drops = layout.Drop != nil
+	e := &expedition{lib: lib, initial: slices.Clone(initial)}
+	if err := e.SetTickRate(netcode.DefaultRoomConfig().TicksPerSecond); err != nil {
+		return nil, err
 	}
-	if handle == 0 {
-		return nil, errors.New("cannot load the C++ expedition map")
-	}
-	return &expedition{lib: lib, handle: handle, drops: drops}, nil
+	return e, nil
 }
 
-func (e *expedition) TickRate() uint32 {
-	rate, _, _ := e.lib.tickRate.Call()
-	return uint32(rate)
+func (e *expedition) SetTickRate(rate uint32) error {
+	var handle uintptr
+	if len(e.initial) == 0 {
+		handle, _, _ = e.lib.expeditionCreate.Call(uintptr(rate))
+	} else {
+		var layout exploration.Layout
+		if err := json.Unmarshal(e.initial, &layout); err != nil {
+			return err
+		}
+		if err := layout.Validate(); err != nil {
+			return err
+		}
+		handle, _, _ = e.lib.expeditionCreateMap.Call(
+			uintptr(unsafe.Pointer(&layout.Bounds)), uintptr(unsafe.Pointer(&layout.Camp)), uintptr(layout.DetectionRange),
+			uintptr(unsafe.Pointer(unsafe.SliceData(layout.Blockers))), uintptr(len(layout.Blockers)),
+			uintptr(unsafe.Pointer(unsafe.SliceData(layout.Guards))), uintptr(len(layout.Guards)), uintptr(rate),
+		)
+		runtime.KeepAlive(layout)
+		e.drops = layout.Drop != nil
+	}
+	if handle == 0 {
+		return errors.New("cannot load the C++ expedition map")
+	}
+	e.Close()
+	e.handle, e.rate = handle, rate
+	return nil
 }
+
+func (e *expedition) TickRate() uint32 { return e.rate }
 
 func (e *expedition) Close() error {
 	if e.handle != 0 {

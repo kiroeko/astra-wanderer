@@ -9,13 +9,13 @@ import (
 	"net/http"
 	"time"
 
-	netcode "github.com/kiroeko/astra-wanderer/server"
-	"github.com/kiroeko/astra-wanderer/server/farm"
+	"github.com/kiroeko/astra-wanderer/server/gameplay/farm"
+	"github.com/kiroeko/astra-wanderer/server/netcode"
 )
 
 func FarmMode() Mode {
 	return Mode{Key: farm.Mode, Name: "共耕农场", Labels: []string{"language", "purpose"}, Persistent: true, Options: netcode.RoomOptions{
-		Config: netcode.DefaultRoomConfig(), Initial: []byte(`{"plots":{}}`), NewWorld: farm.NewWorld,
+		Config: netcode.DefaultRoomConfig(), Initial: []byte(`{"plots":{}}`), NewWorld: farm.NewWorld, Ruleset: farm.ReplayRuleset,
 	}}
 }
 

@@ -17,6 +17,19 @@ type ItemStack struct {
 	Quantity int64  `json:"quantity"`
 }
 
+type VictoryPayout struct {
+	Gold int64     `json:"gold"`
+	Item ItemStack `json:"item"`
+}
+
+func (p VictoryPayout) Validate() error {
+	if p.Gold < 0 || p.Gold > 1_000_000 || p.Item.Quantity < 0 || p.Item.Quantity > 1_000_000 ||
+		p.Item.Quantity == 0 && (p.Item.Key != "" || p.Gold == 0) || p.Item.Quantity > 0 && !validKey(p.Item.Key, 64) {
+		return ErrInvalid
+	}
+	return nil
+}
+
 type Inventory struct {
 	Gold  int64       `json:"gold"`
 	Items []ItemStack `json:"items"`
@@ -51,8 +64,7 @@ func (result Victory) normalized() (Victory, error) {
 	result.Characters = slices.Clone(result.Characters)
 	slices.Sort(result.Characters)
 	if !validKey(result.Room, 64) || !validKey(result.Mode, 64) || result.Epoch == 0 || result.Tick == 0 || result.OccurredAt.IsZero() ||
-		len(result.Characters) == 0 || len(result.Characters) > 64 || result.Gold < 0 || result.Gold > 1_000_000 ||
-		!validKey(result.Item.Key, 64) || result.Item.Quantity <= 0 || result.Item.Quantity > 1_000_000 {
+		len(result.Characters) == 0 || len(result.Characters) > 64 || (VictoryPayout{Gold: result.Gold, Item: result.Item}).Validate() != nil {
 		return Victory{}, ErrInvalid
 	}
 	for index, id := range result.Characters {
@@ -111,8 +123,10 @@ func (s *Store) AwardVictory(ctx context.Context, result Victory) error {
 			if err := addGold(ctx, tx, id, result.Gold); err != nil {
 				return struct{}{}, err
 			}
-			if err := addItem(ctx, tx, id, result.Item); err != nil {
-				return struct{}{}, err
+			if result.Item.Quantity > 0 {
+				if err := addItem(ctx, tx, id, result.Item); err != nil {
+					return struct{}{}, err
+				}
 			}
 			if _, err := tx.ExecContext(ctx, `INSERT INTO battle_rewards (result_id, character_id, gold, item_key, quantity)
 				VALUES (?, ?, ?, ?, ?)`, key, id, result.Gold, result.Item.Key, result.Item.Quantity); err != nil {

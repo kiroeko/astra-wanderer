@@ -1,0 +1,51 @@
+using Astra.Network;
+
+internal static class GameplayRuleChecks
+{
+    public static async Task RunAsync(string origin)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+        var stop = timeout.Token;
+        using var api = new BackendClient(origin);
+        var email = $"{Guid.NewGuid():N}@example.test";
+        var password = Guid.NewGuid().ToString("N");
+        await api.RegisterAsync(email, "Pilot", password, stop);
+        await api.LoginAsync(email, password, stop);
+        if (await api.ModesAsync(stop) is not [{ Key: "arena" }] ||
+            await api.TemplatesAsync(stop) is not [{ Key: "pilot", Name: "Pilot" }])
+            throw new InvalidOperationException("The configured mode or template catalogue was not served.");
+        var character = await api.CreateCharacterAsync("Pilot", "pilot", stop);
+        var saved = (await api.CharactersAsync(stop)).Single().Save!.Data;
+        if (saved.GetProperty("level").GetInt32() != 3 ||
+            saved.GetProperty("attributes").GetProperty("fishing_luck").GetDouble() != 2.5 ||
+            saved.GetProperty("quests")[0].GetString() != "dock")
+            throw new InvalidOperationException("MySQL lost authored fields from the configured template.");
+        var room = await api.CreateRoomAsync("Custom rules", "arena", false, stop);
+        var grant = await api.ReserveAsync(room.Id, character.Id, stop);
+        GameClient.LoadNativeLibrary(Path.Combine(AppContext.BaseDirectory, "astra_native.dll"));
+        using var client = new GameClient(new ClientOptions { AllowDirectIp = grant.Room.Node.DirectIp });
+        client.Connect(grant.Room.Node.Udp, room.Id, grant.GetTicketBytes());
+        while (client.State != ClientState.Active)
+        {
+            client.Update();
+            if (client.State == ClientState.Failed)
+                throw new InvalidOperationException(client.Error);
+            await Task.Delay(5, stop);
+        }
+        if (!client.TryRenderLocal(out var fighter) || fighter.State.MaxHealth != 427 ||
+            !client.TryQueueAction(1, [], out _))
+            throw new InvalidOperationException("The configured template did not initialize the live fighter.");
+        BackendInventory inventory;
+        do
+        {
+            client.Update();
+            await Task.Delay(25, stop);
+            inventory = await api.InventoryAsync(character.Id, stop);
+        } while (inventory.Gold == 0);
+        if (inventory.Gold != 41 || inventory.Items is not [{ Key: "pilot-medal", Quantity: 3 }])
+            throw new InvalidOperationException("The authoritative victory did not commit the configured payout.");
+        await api.LeaveAsync(room.Id, character.Id, stop);
+        await api.CloseRoomAsync(room.Id, stop);
+        Console.WriteLine("Startup rules selected arena, preserved designer fields in MySQL, initialized combat and settled the configured payout.");
+    }
+}

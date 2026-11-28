@@ -4,13 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"runtime"
 	"strconv"
 	"strings"
 	"time"
 
-	netcode "github.com/kiroeko/astra-wanderer/server"
+	"github.com/kiroeko/astra-wanderer/server/netcode"
 )
 
 type ManagedRoom struct {
@@ -217,6 +218,7 @@ func (a *API) registerAdminRoutes() {
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 		fmt.Fprintf(w, "astra_accounts %d\nastra_online %d\nastra_rooms %d\nastra_pending_rewards %d\nastra_matchmaking_groups %d\n",
 			data.Accounts, data.Online, len(data.Rooms), data.PendingRewards, data.QueuedGroups)
+		writeTickDurations(w, a.rooms.network.TickDurations())
 		for _, room := range data.Rooms {
 			fmt.Fprintf(w, "astra_room_tick{room=%q} %d\nastra_room_step_milliseconds{room=%q} %f\n"+
 				"astra_room_dropped_inputs_total{room=%q} %d\n", room.ID, room.Metrics.Tick, room.ID,
@@ -227,6 +229,18 @@ func (a *API) registerAdminRoutes() {
 		}
 		return nil
 	})
+}
+
+func writeTickDurations(w io.Writer, histogram netcode.TickDurationHistogram) {
+	const name = "astra_room_tick_duration_seconds"
+	fmt.Fprintln(w, "# HELP "+name+" Wall time spent advancing one successful room simulation tick.")
+	fmt.Fprintln(w, "# TYPE "+name+" histogram")
+	for _, bucket := range histogram.Buckets {
+		limit := strconv.FormatFloat(bucket.UpperBound.Seconds(), 'f', -1, 64)
+		fmt.Fprintf(w, name+"_bucket{le=%q} %d\n", limit, bucket.Count)
+	}
+	fmt.Fprintf(w, name+"_bucket{le=\"+Inf\"} %d\n"+name+"_sum %g\n"+name+"_count %d\n",
+		histogram.Count, histogram.SumSeconds, histogram.Count)
 }
 
 func (a *API) banHandler(w http.ResponseWriter, r *http.Request, user Identity) error {
@@ -280,7 +294,6 @@ func (a *API) dashboard(r *http.Request) (Dashboard, error) {
 		if err := a.store.db.QueryRowContext(r.Context(), `SELECT COUNT(*) FROM reward_outbox`).Scan(&data.PendingRewards); err != nil {
 			return Dashboard{}, err
 		}
-		data.PendingRewards += int(a.rewards.unstaged.Load())
 	}
 	count, err := a.matcher.count(r.Context())
 	data.QueuedGroups = count

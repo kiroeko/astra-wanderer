@@ -7,26 +7,106 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"math"
 	"slices"
 	"time"
 
-	netcode "github.com/kiroeko/astra-wanderer/server"
+	"github.com/kiroeko/astra-wanderer/server/netcode"
 )
 
 type MatchRequest struct {
-	Mode        string            `json:"mode"`
-	PartyID     string            `json:"party_id"`
-	CharacterID string            `json:"character_id"`
-	RoomID      string            `json:"room_id"`
-	Region      string            `json:"region,omitempty"`
-	MinPlayers  int               `json:"min_players,omitempty"`
-	MaxLevelGap int               `json:"max_level_gap,omitempty"`
-	Labels      map[string]string `json:"labels,omitempty"`
+	Mode              string                  `json:"mode"`
+	PartyID           string                  `json:"party_id"`
+	CharacterID       string                  `json:"character_id"`
+	RoomID            string                  `json:"room_id"`
+	Region            string                  `json:"region,omitempty"`
+	MinPlayers        int                     `json:"min_players,omitempty"`
+	MaxLevelGap       int                     `json:"max_level_gap,omitempty"`
+	Labels            map[string]string       `json:"labels,omitempty"`
+	NumericProperties NumericProperties       `json:"numeric_properties,omitempty"`
+	NumericFilters    map[string]NumericRange `json:"numeric_filters,omitempty"`
+}
+
+type NumericRange struct {
+	Min *float64 `json:"min,omitempty"`
+	Max *float64 `json:"max,omitempty"`
+}
+
+// JSON null names a missing measurement and must not become numeric zero.
+type NumericProperties map[string]float64
+
+func (p *NumericProperties) UnmarshalJSON(data []byte) error {
+	var values map[string]*float64
+	if err := json.Unmarshal(data, &values); err != nil {
+		return err
+	}
+	if values == nil {
+		*p = nil
+		return nil
+	}
+	result := make(NumericProperties, len(values))
+	for name, value := range values {
+		if value == nil || !finite(*value) {
+			return ErrInvalid
+		}
+		result[name] = *value
+	}
+	*p = result
+	return nil
+}
+
+func finite(n float64) bool { return !math.IsNaN(n) && !math.IsInf(n, 0) }
+
+func (r NumericRange) valid() bool {
+	return (r.Min != nil || r.Max != nil) && (r.Min == nil || finite(*r.Min)) &&
+		(r.Max == nil || finite(*r.Max)) && (r.Min == nil || r.Max == nil || *r.Min <= *r.Max)
+}
+
+func sameBound(a, b *float64) bool { return a == b || a != nil && b != nil && *a == *b }
+
+func validMatchNumbers(mode Mode, request MatchRequest) bool {
+	if request.RoomID != "" && (len(request.NumericProperties) > 0 || len(request.NumericFilters) > 0) {
+		return false
+	}
+	for key, value := range request.NumericProperties {
+		if !slices.Contains(mode.NumericProperties, key) || !finite(value) {
+			return false
+		}
+	}
+	for key, bounds := range request.NumericFilters {
+		if !slices.Contains(mode.NumericProperties, key) || !bounds.valid() {
+			return false
+		}
+	}
+	return true
+}
+
+func acceptsNumbers(filters map[string]NumericRange, properties map[string]float64) bool {
+	for key, bounds := range filters {
+		value, ok := properties[key]
+		if !ok || bounds.Min != nil && value < *bounds.Min || bounds.Max != nil && value > *bounds.Max {
+			return false
+		}
+	}
+	return true
+}
+
+func compatibleNumbers(group []*matchTicket, other MatchRequest) bool {
+	for _, ticket := range group {
+		member := ticket.Data.Request
+		if !acceptsNumbers(member.NumericFilters, other.NumericProperties) || !acceptsNumbers(other.NumericFilters, member.NumericProperties) {
+			return false
+		}
+	}
+	return true
 }
 
 func sameMatchRequest(a, b MatchRequest) bool {
 	return a.Mode == b.Mode && a.PartyID == b.PartyID && a.CharacterID == b.CharacterID && a.RoomID == b.RoomID &&
-		a.Region == b.Region && a.MinPlayers == b.MinPlayers && a.MaxLevelGap == b.MaxLevelGap && maps.Equal(a.Labels, b.Labels)
+		a.Region == b.Region && a.MinPlayers == b.MinPlayers && a.MaxLevelGap == b.MaxLevelGap && maps.Equal(a.Labels, b.Labels) &&
+		maps.Equal(a.NumericProperties, b.NumericProperties) && maps.EqualFunc(a.NumericFilters, b.NumericFilters, func(left, right NumericRange) bool {
+		return sameBound(left.Min, right.Min) && sameBound(left.Max, right.Max)
+	})
 }
 
 type MatchStatus struct {
@@ -72,7 +152,7 @@ type Matchmaker struct {
 func (m *Matchmaker) submit(ctx context.Context, user Identity, request MatchRequest) (MatchStatus, error) {
 	mode, exists := m.rooms.modes[request.Mode]
 	capacity := mode.Options.Config.MaxPlayers
-	if !exists || !mode.validLabels(request.Labels) || request.PartyID != "" && request.CharacterID != "" ||
+	if !exists || !mode.validLabels(request.Labels) || !validMatchNumbers(mode, request) || request.PartyID != "" && request.CharacterID != "" ||
 		request.MinPlayers < 0 || request.MinPlayers > capacity || request.MaxLevelGap < 0 || request.MaxLevelGap > 10_000 ||
 		request.Region != "" && !validKey(request.Region, 24) {
 		return MatchStatus{}, ErrInvalid
@@ -106,7 +186,11 @@ func (m *Matchmaker) submit(ctx context.Context, user Identity, request MatchReq
 		if err != nil {
 			return err
 		}
-		if count >= 1024 {
+		settings, err := m.store.runtimeSettings(ctx)
+		if err != nil {
+			return err
+		}
+		if count >= settings[matchQueueLimit].Value {
 			return netcode.ErrRoomBusy
 		}
 		characters, err := matchCharacters(ctx, m.store, user.ID, request, capacity)
@@ -128,7 +212,8 @@ func (m *Matchmaker) submit(ctx context.Context, user Identity, request MatchReq
 			return ErrConflict
 		}
 		now := time.Now().UTC().Truncate(time.Microsecond)
-		ticket := &matchTicket{ID: rand.Text(), State: "queued", Created: now, Expires: now.Add(3 * time.Minute), Data: data}
+		lifetime := time.Duration(settings[matchTicketSeconds].Value) * time.Second
+		ticket := &matchTicket{ID: rand.Text(), State: "queued", Created: now, Expires: now.Add(lifetime), Data: data}
 		if request.RoomID != "" {
 			room, err := m.rooms.lookup(ctx, request.RoomID)
 			if err != nil {
@@ -259,7 +344,7 @@ func chooseMatch(tickets []*matchTicket, capacity int, now time.Time) []*matchTi
 			}
 			data := candidate.Data
 			if data.Request.Region != anchor.Data.Request.Region || !maps.Equal(data.Request.Labels, anchor.Data.Request.Labels) ||
-				count+len(data.Members) > capacity {
+				count+len(data.Members) > capacity || !compatibleNumbers(chosen, data.Request) {
 				continue
 			}
 			newLow, newHigh := min(low, data.LowLevel), max(high, data.HighLevel)

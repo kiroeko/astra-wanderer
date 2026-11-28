@@ -58,7 +58,8 @@ func (s *Store) activeConfig(ctx context.Context, account, key string) (ConfigRe
 }
 
 func (s *Store) configHistory(ctx context.Context) ([]ConfigRelease, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+configColumns+` FROM config_releases ORDER BY id DESC LIMIT 100`)
+	rows, err := s.db.QueryContext(ctx, `SELECT `+configColumns+` FROM config_releases
+		WHERE config_key NOT LIKE '/runtime/%' ORDER BY id DESC LIMIT 100`)
 	if err != nil {
 		return nil, err
 	}
@@ -75,7 +76,14 @@ func (s *Store) configHistory(ctx context.Context) ([]ConfigRelease, error) {
 }
 
 func (s *Store) publishConfig(ctx context.Context, operator Identity, request string, input configPublish) (ConfigRelease, error) {
-	if !validKey(request, 96) || !validKey(input.Key, 48) || !validSave(input.Value) || input.RolloutPercent < 1 || input.RolloutPercent > 100 {
+	if !validKey(input.Key, 48) {
+		return ConfigRelease{}, ErrInvalid
+	}
+	return s.writeConfigRelease(ctx, operator, request, input, "publish_config")
+}
+
+func (s *Store) writeConfigRelease(ctx context.Context, operator Identity, request string, input configPublish, auditAction string) (ConfigRelease, error) {
+	if !validKey(request, 96) || !validSave(input.Value) || input.RolloutPercent < 1 || input.RolloutPercent > 100 {
 		return ConfigRelease{}, ErrInvalid
 	}
 	if input.EffectiveAt != nil {
@@ -129,13 +137,14 @@ func (s *Store) publishConfig(ctx context.Context, operator Identity, request st
 			return ConfigRelease{}, err
 		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO audit_log (actor_id, action, target, outcome, details, completed_at)
-			VALUES (?, 'publish_config', ?, 'success', JSON_OBJECT('id', ?, 'rollout_percent', ?), UTC_TIMESTAMP(6))`,
-			operator.ID, release.Key, release.ID, release.RolloutPercent)
+			VALUES (?, ?, ?, 'success', JSON_OBJECT('id', ?, 'rollout_percent', ?), UTC_TIMESTAMP(6))`,
+			operator.ID, auditAction, release.Key, release.ID, release.RolloutPercent)
 		return release, err
 	})
 }
 
 func (a *API) registerConfigRoutes() {
+	a.registerRuntimeSettings()
 	a.protect("GET /v1/configs/{key}", func(w http.ResponseWriter, r *http.Request, user Identity) error {
 		release, err := a.store.activeConfig(r.Context(), user.ID, r.PathValue("key"))
 		return respond(w, release, err)

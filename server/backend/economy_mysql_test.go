@@ -3,6 +3,7 @@ package backend
 import (
 	"context"
 	"crypto/rand"
+	"database/sql/driver"
 	"encoding/json"
 	"errors"
 	"os"
@@ -144,10 +145,20 @@ func TestMySQLRewardOutboxRecoversAcrossRestart(t *testing.T) {
 	}
 	result := Victory{Room: rand.Text(), Mode: "arena", Epoch: 1, Tick: 40, Characters: []string{character.ID},
 		Gold: 25, Item: ItemStack{Key: "arena-medal", Quantity: 1}, OccurredAt: time.Now().UTC()}
-	for range 2 {
+	attempts := 0
+	queue := NewRewardQueue(store, DefaultRewardCommitTimeout)
+	err = queue.commit(ctx, func(ctx context.Context) error {
+		attempts++
 		if err := store.stageVictory(ctx, result); err != nil {
-			t.Fatal(err)
+			return err
 		}
+		if attempts == 1 {
+			return driver.ErrBadConn // The COMMIT succeeded but the acknowledgment was lost.
+		}
+		return nil
+	})
+	if err != nil || attempts != 2 {
+		t.Fatalf("ambiguous commit recovery: attempts=%d, %v", attempts, err)
 	}
 	conflict := result
 	conflict.Gold++
@@ -177,6 +188,12 @@ func TestMySQLRewardOutboxRecoversAcrossRestart(t *testing.T) {
 	if bag, err := restarted.Inventory(ctx, account.ID, character.ID); err != nil || bag.Gold != 25 ||
 		len(bag.Items) != 1 || bag.Items[0] != result.Item {
 		t.Fatalf("outbox recovery changed the payout: %+v %v", bag, err)
+	}
+	if err := restarted.stageVictory(ctx, result); err != nil {
+		t.Fatalf("identical retry after receipt: %v", err)
+	}
+	if err := restarted.stageVictory(ctx, conflict); !errors.Is(err, ErrConflict) {
+		t.Fatalf("settled result admitted a conflicting intent: %v", err)
 	}
 	if items, err := restarted.dueRewards(ctx); err != nil || len(items) != 0 {
 		t.Fatalf("committed payout remained queued: %v %v", items, err)

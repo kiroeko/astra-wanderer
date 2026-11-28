@@ -52,8 +52,9 @@ static void CheckTimelines()
     Check(timeline.RenderTick == 18 && timeline.TrySample(1, out sample) && sample.X == 90,
         "Remote extrapolation or reported view tick exceeded its cap.");
     view = timeline.CaptureView();
-    Check(view.FromTick == 16 && view.ToTick == 16 && view.Fraction == 0,
-        "An extrapolated pose was offered as authoritative history.");
+    Check(view.FromTick == 13 && view.ToTick == 16 && view.ExtrapolationFraction == 2 * 65_536,
+        "An extrapolated pose lost its authoritative samples or bounded lead.");
+    Check(timeline.CaptureView(false).FromTick == 16, "Legacy rewind needs a held authoritative view.");
     timeline.Reset(new SnapshotFrame(10, [Actor(0)]));
     timeline.Insert(new SnapshotFrame(16, [Actor(1_000, 1)]));
     timeline.Advance(15);
@@ -147,8 +148,23 @@ static void CheckAdvancedNetcode()
     Console.WriteLine("Parallel probes, adaptive buffering and custom state rollback tests passed.");
 }
 
-static void CheckRealtimeRoom(string address)
+static void CheckRealtimeRoom(string address, string schemaPath)
 {
+    const string schemaPrefix = """{"version":1,"collection":"switches","fields":[""";
+    using (var incompatible = new GameClient(new ClientOptions { AllowDirectIp = true }))
+    using (StateSchema.Parse(schemaPrefix + """{"name":"angle","type":"string"}]}""").Bind<WrongProjection>(incompatible, "north"))
+    {
+        incompatible.Connect(address, "realtime", "schema-check"u8);
+        var wait = Stopwatch.StartNew();
+        while (incompatible.State != ClientState.Failed && wait.Elapsed < TimeSpan.FromSeconds(5))
+        {
+            incompatible.Update();
+            Check(incompatible.State != ClientState.Active, "An incompatible schema entered active state.");
+            Thread.Sleep(5);
+        }
+        Check(incompatible.Error?.Contains("'switches.angle' is 'float64' on the server and 'string' on the client") == true,
+            $"Schema incompatibility did not identify the field and types: {incompatible.Error}");
+    }
     using var client = new GameClient(new ClientOptions
     {
         AllowDirectIp = true,
@@ -160,6 +176,27 @@ static void CheckRealtimeRoom(string address)
     var snapshots = 0;
     var steps = 0;
     var states = new List<(ulong Tick, bool Baseline, byte Value)>();
+    var inputsKey = new RoomRecordKey("fixture", "inputs");
+    using var gate = StateSchema.Parse(File.ReadAllText(schemaPath)).Bind<SwitchProjection>(client, "north");
+    var angles = new Dictionary<long, ulong>();
+    var predictedGate = new RollbackBuffer<double, byte>(128, (angle, _, _) => angle + 10);
+    gate.Updated += update =>
+    {
+        var state = gate.Latest ?? throw new InvalidOperationException("Missing typed switch projection.");
+        Check(state.Label == "北门" && state.Angle == state.Uses * 10 && (ulong)state.Uses == update.ConsumedInputSequence,
+            "The schema object disagrees with its authoritative input watermark.");
+        Check(state.Hint == (state.Uses == 1 ? "hold" : null), "Optional schema field was not removed.");
+        if (update.Baseline)
+        {
+            predictedGate.Reset(update.ConsumedInputSequence, state.Angle);
+            foreach (var sample in client.PendingStepInputs)
+                predictedGate.Step(sample.Payload.Span[0]);
+        }
+        else
+            predictedGate.Reconcile(update.ConsumedInputSequence, state.Angle);
+        angles.TryAdd(state.Uses, update.Tick);
+    };
+    ulong inputsAtRecord = 0;
     client.PredictionStepped += step =>
     {
         Check(step.Tick == client.PredictedTick, "Prediction hook reported a different timeline.");
@@ -175,14 +212,36 @@ static void CheckRealtimeRoom(string address)
         else
         {
             Check(update.Tick == client.RecordsTick, "Record hook ran before the patch was applied.");
-            states.Add((update.Tick, update.Baseline, client.Records[roomKey].Span[0]));
+            inputsAtRecord = update.ConsumedInputSequence;
+            Check(inputsAtRecord == client.Records[inputsKey].Span[0], "Record patch and its consumption watermark disagree.");
+            var value = client.Records[roomKey].Span[0];
+            if (update.Baseline || states[^1].Value != value)
+                states.Add((update.Tick, update.Baseline, value));
         }
     };
     client.Connect(address, "realtime", "player"u8);
     Until(() => client.State == ClientState.Active, "joining the reusable room");
+    using var subset = StateSchema.Parse(schemaPrefix + """{"name":"uses","type":"int64"}]}""").Bind<SwitchProjection>(client, "north");
+    Check(subset.Latest?.Uses == 0, "An older field subset could not bind after joining.");
+    try
+    {
+        using var missing = StateSchema.Parse(schemaPrefix + """{"name":"missing","type":"string"}]}""").Bind<WrongProjection>(client, "north");
+        throw new InvalidOperationException("Missing schema field was silently accepted.");
+    }
+    catch (InvalidDataException e) when (e.Message.Contains("switches.missing")) { }
     var id = client.ActorId;
     var epoch = client.Epoch;
     var token = client.CopyResumeToken();
+    Queue(1);
+    Queue(2);
+    Queue(3);
+    Check(predictedGate.State == 30 && gate.Latest?.Angle == 0, "Typed state was not predicted before the authoritative reply.");
+    Until(() => client.LastInputAcknowledged == 3 && inputsAtRecord == 3 && client.PendingStepInputs.IsEmpty,
+        "consuming the initial fixed-step input burst");
+    var render = new SwitchProjection();
+    Check(gate.RenderInto((angles[1] + angles[2]) * 0.5, render) && render.Angle == 15 && render.Uses == 1 && !render.Open &&
+        render.Hint == "hold" && gate.RenderInto(angles[2], render) && render.Hint == null,
+        "Schema binding did not interpolate the continuous field and hold the discrete field.");
 
     NativeTransport.SetTestConditions(650, 15, 0);
     var inFlight = 0;
@@ -204,6 +263,8 @@ static void CheckRealtimeRoom(string address)
     });
     Check(states[0].Baseline && states[0].Value == 0 && !states[1].Baseline && states[1].Value == 1 &&
         states[1].Tick > states[0].Tick, "Custom state updates did not carry the authoritative tick.");
+    Queue(4);
+    Queue(5);
 
     Until(() => client.State == ClientState.Disconnected, "detecting silent room traffic over an active UDP transport");
     Check(client.RoomTimedOut && client.TransportReason == 0 && client.Probes.Lost != 0,
@@ -212,7 +273,22 @@ static void CheckRealtimeRoom(string address)
     Until(() => client.State == ClientState.Active, "resuming after application heartbeat timeout");
     Check(!client.RoomTimedOut && client.ActorId == id && client.Epoch == epoch && client.CopyResumeToken().SequenceEqual(token) &&
         states is [_, _, { Baseline: true, Value: 1 }], "Reconnect lost the seat or the custom authoritative state.");
+    Until(() => client.LastInputAcknowledged == 5 && inputsAtRecord == 5, "confirming inputs consumed during room silence");
+    Queue(6);
+    client.Reconnect(); // This sample has not been handed to the transport yet.
+    Until(() => client.State == ClientState.Active && client.LastInputAcknowledged == 6 && inputsAtRecord == 6,
+        "resubmitting a locally queued sample on the same seat");
+    Check(client.PendingStepInputs.IsEmpty, "Acknowledged inputs were retained after reconnect.");
+    Check(predictedGate.State == 60 && gate.Latest is { Uses: 6, Open: true },
+        "Typed prediction and authoritative state did not reconcile across reconnect.");
     Console.WriteLine("Custom room records, view-stamped action, application timeout and seat resume passed.");
+
+    void Queue(byte index)
+    {
+        Check(client.TryQueueStepInput(1000ul + index, [index], out var sequence) && sequence == index,
+            "Unable to queue consecutive fixed-step samples.");
+        predictedGate.Step(index);
+    }
 
     void Until(Func<bool> ready, string operation, Action? observe = null)
     {
@@ -259,13 +335,23 @@ static void CheckUdp(string address)
     b.Connect(address, "arena-b", "player"u8);
     Until(() => a.State == ClientState.Active && b.State == ClientState.Active, "both room baselines", Poll);
     Check(a.ActorId == b.ActorId && a.Epoch != b.Epoch, "Independent rooms had conflicting identities.");
-    Check(a.TryRenderLocal(out var first) && first.State.MoveUnitsPerTick == 80, "Native movement data missing.");
+    Check(a.TryRenderLocal(out var first) && a.TickRate == 30 && b.TickRate == 60 &&
+        first.State.MoveUnitsPerTick == 160, "Room-specific simulation rates or native movement speed were lost.");
     var epoch = a.Epoch;
     var actorId = a.ActorId;
     var token = a.CopyResumeToken();
     Console.WriteLine($"Joined both rooms over UDP at ticks {a.LatestTick} and {b.LatestTick}.");
 
+    // Predict movement the server cannot receive, then reconcile when snapshots resume.
+    NativeTransport.SetTestConditions(0, 0, 10_000);
+    var lostBurst = Stopwatch.StartNew();
+    Until(() => lostBurst.ElapsedMilliseconds >= 300, "predicting through packet loss", () =>
+    {
+        a.Update(new MoveDirection(1, 0));
+        b.Update();
+    });
     NativeTransport.SetTestConditions(40, 25, 1_000);
+    Until(() => a.Corrections > 0 && a.ReplayedTicks > 0, "correcting the lost movement burst", Poll);
     Until(() => Math.Abs(Distance()) <= 650, "movement into melee range", () =>
     {
         a.Update(new MoveDirection(Math.Sign(Distance()), 0));
@@ -292,7 +378,6 @@ static void CheckUdp(string address)
             didHit |= item.Kind == 2 && item.Source == a.ActorId && item.Target == npc && item.Value == 15;
     });
     Check(receipts[buff] == ResultCode.Applied && receipts[attack] == ResultCode.Applied, "Combat did not apply.");
-    Check(a.ReplayedTicks != 0 && a.Corrections != 0, "Weak-network movement did not exercise reconciliation.");
     Check(a.TryRenderRemote(npc, out _), "Remote actor could not be sampled.");
     Check(StateOf(b, b.ActorId).Position.X == 0 && StateOf(b, npc).Health == 50,
         "Combat or movement crossed room boundaries.");
@@ -607,8 +692,8 @@ CheckTimelines();
 CheckAdvancedNetcode();
 if (args.Length == 2 && args[0] == "udp")
     CheckUdp(args[1]);
-if (args.Length == 2 && args[0] == "realtime")
-    CheckRealtimeRoom(args[1]);
+if (args.Length == 3 && args[0] == "realtime")
+    CheckRealtimeRoom(args[1], args[2]);
 if (args.Length is 2 or 3 && args[0] == "backend")
     await CheckBackendAsync(args[1], args.Length == 3 ? args[2] : null);
 if (args.Length == 3 && args[0] == "certified")
@@ -621,3 +706,5 @@ if (args.Length == 3 && args[0] == "farm-restore")
     await FarmChecks.RestoreAsync(args[1], args[2]);
 if (args.Length == 3 && args[0] == "live")
     await LiveChecks.RunAsync(args[1], args[2]);
+if (args.Length == 2 && args[0] == "gameplay-config")
+    await GameplayRuleChecks.RunAsync(args[1]);

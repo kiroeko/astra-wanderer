@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "collection": "switches",
+  "fields": [
+    { "name": "open", "type": "bool" },
+    { "name": "angle", "type": "float64", "interpolate": true },
+    { "name": "uses", "type": "int64" },
+    { "name": "label", "type": "string" },
+    { "name": "hint", "type": "string" }
+  ]
+}

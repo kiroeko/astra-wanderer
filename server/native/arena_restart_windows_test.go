@@ -8,13 +8,13 @@ import (
 	"slices"
 	"testing"
 
-	netcode "github.com/kiroeko/astra-wanderer/server"
+	"github.com/kiroeko/astra-wanderer/server/netcode"
 )
 
 func TestArenaRestartKeepsBothSeatsAfterDefeat(t *testing.T) {
 	dll := os.Getenv("ASTRA_NATIVE_DLL")
 	if dll == "" {
-		t.Skip("set ASTRA_NATIVE_DLL or run server/test-network.ps1")
+		t.Skip("set ASTRA_NATIVE_DLL or run server/scripts/test-network.ps1")
 	}
 	lib, err := Load(dll)
 	if err != nil {
@@ -99,7 +99,7 @@ func TestArenaRestartKeepsBothSeatsAfterDefeat(t *testing.T) {
 func TestArenaSpawnUsesSavedPositionAndAttributes(t *testing.T) {
 	dll := os.Getenv("ASTRA_NATIVE_DLL")
 	if dll == "" {
-		t.Skip("set ASTRA_NATIVE_DLL or run server/test-network.ps1")
+		t.Skip("set ASTRA_NATIVE_DLL or run server/scripts/test-network.ps1")
 	}
 	lib, err := Load(dll)
 	if err != nil {

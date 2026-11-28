@@ -1,0 +1,54 @@
+# 类型化房间状态 v1
+
+同一份 JSON 文件声明一类对象的记录集合和字段。Go 的 `ParseStateSchema` 和 C# 的 `StateSchema.Parse` 在载入时校验版本、字段类型和重名。玩法负责分发该文件，并在两端绑定对象。例如北门可声明开合角度、已使用次数及提示文字。[完整示例](../../network/examples/switch.schema.json)
+
+创建房间时将声明加入 `RoomOptions.StateSchemas`。使用托管玩法时，入口在 `backend.Mode.Options.StateSchemas`。首次加入和重连均通过 `Welcome.state_contracts` 发布集合和字段类型，目录上限 8 KiB。SDK 在激活房间前检查已绑定的声明，运行中新增绑定时也检查当前目录。服务端可以增加字段。客户端要求的集合或字段缺失、同名字段类型改变时，错误包含具体名称，类型不同时还会报告双方类型。单个对象的可选字段仍可在运行中出现和移除。连接早期 v1 宿主时，缺省目录沿用收到字段值时校验的行为。
+
+| Schema 类型 | Go | C# | 渲染 |
+| --- | --- | --- | --- |
+| `bool` | `bool` | `bool` | 保持下界值 |
+| `int64` | `int64` | `long` | 保持下界值 |
+| `float64` | 有限 `float64` | 有限 `double` | `interpolate: true` 开启线性插值 |
+| `string` | UTF-8 `string` | `string` | 保持下界值 |
+
+一个字段占一条 `RoomRecord`。集合名来自 `collection`，记录 ID 为 `对象ID.字段名`，值为 UTF-8 JSON 标量。字段名最多 32 个字符，可用小写 ASCII 字母、数字、下划线和连字符。合成 ID 最多 48 个字符。单字段编码后最多 1024 字节，整房最多 1024 条、256 KiB，每个席位筛选后的记录最多 128 条、24 KiB。[记录容量与超额处理](PROTOCOL.md#自定义玩法记录)
+
+## Go 发布
+
+```go
+type Gate struct {
+    Open  bool
+    Angle float64
+    Uses  int64
+    Label string
+    Hint  *string
+}
+
+schema, err := netcode.ParseStateSchema(definition)
+if err != nil { return err }
+binding, err := schema.Bind("north", 0, &world.gate)
+if err != nil { return err }
+// Keep the binding in the World, then publish the current values in each Frame.
+frame.Records, err = binding.AppendRecords(frame.Records)
+```
+
+默认按导出成员名的小写形式绑定，也可用 Go 的 `json` 标签指定名字。每个字段有独立的值，房间只向接收者发送变化的字段。Go 指针为 nil 时省略字段，接收者会收到移除。整个对象停止发布时，其所有字段退出视野。`Bind` 的第二个参数指定字段所有者，0 表示公开，房间仍可用 `VisibleRecord` 收窄可见范围。
+
+## C# 消费
+
+```csharp
+using var binding = StateSchema.Parse(File.ReadAllText(path)).Bind<Gate>(client, "north");
+var rendered = new Gate();
+binding.Updated += update =>
+{
+    if (binding.Latest is { } state)
+        ApplyAuthoritativeState(state, update.Tick, update.ConsumedInputSequence);
+};
+// After each GameClient.Update, render into the same object.
+if (binding.RenderInto(client.RemoteRenderTick, rendered))
+    Draw(rendered);
+```
+
+`Gate` 是具备无参构造函数的普通类。SDK 按公开可写属性或字段名的小写形式绑定，也可用 `JsonPropertyName` 指定名字。可选标量用 nullable 类型表达。缺失字段恢复为成员类型的默认值。全部字段缺失时，`Latest` 为 null。业务把 `Latest` 作为只读权威值，`RenderInto` 使用调用方提供的展示对象。
+
+`Updated` 携带这次记录状态的权威 tick 与已消费输入序号。按世界 tick 预测的模型把 tick 交给 `RollbackBuffer.Reconcile`。只随输入步进的模型可以用消费序号作为重演索引。加入和重连时用基线重设缓冲，并依次补回待确认的本地样本。门的测试覆盖输入先行预测、权威纠偏、角度插值、可选字段移除和同一席位恢复。

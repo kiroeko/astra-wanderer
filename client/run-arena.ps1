@@ -8,7 +8,7 @@ $gamePath = Join-Path $PSScriptRoot 'game'
 $serverPath = (Resolve-Path (Join-Path $PSScriptRoot '../server')).Path
 $nativePath = Join-Path $serverPath 'out/bridge/Release/astra_native.dll'
 if (!(Test-Path -LiteralPath $nativePath)) {
-    throw 'Build astra_native.dll using the Windows x64 instructions in server/README.md.'
+    throw 'Build astra_native.dll using the Windows x64 instructions in docs/server/README.md.'
 }
 
 dotnet build (Join-Path $gamePath 'Astra.Game.csproj') --nologo

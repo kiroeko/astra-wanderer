@@ -20,10 +20,10 @@ import (
 	"syscall"
 	"time"
 
-	netcode "github.com/kiroeko/astra-wanderer/server"
 	"github.com/kiroeko/astra-wanderer/server/backend"
-	"github.com/kiroeko/astra-wanderer/server/exploration"
+	"github.com/kiroeko/astra-wanderer/server/gameplay/exploration"
 	"github.com/kiroeko/astra-wanderer/server/native"
+	"github.com/kiroeko/astra-wanderer/server/netcode"
 )
 
 func main() {
@@ -40,6 +40,10 @@ func run(args []string, logger *slog.Logger) error {
 		command, args = args[0], args[1:]
 	}
 	switch command {
+	case "check-config":
+		return checkConfig(args, os.Stdout)
+	case "replay":
+		return inspectReplay(args)
 	case "udp-keygen":
 		flags := flag.NewFlagSet(command, flag.ContinueOnError)
 		output := flags.String("out", "", "path for a new GNS authority key")
@@ -51,12 +55,21 @@ func run(args []string, logger *slog.Logger) error {
 		}
 		return backend.GenerateUDPAuthority(*output)
 	case "migrate":
-		if len(args) != 0 {
-			return errors.New("migrate reads ASTRA_MYSQL_DSN from the environment")
+		flags := flag.NewFlagSet(command, flag.ContinueOnError)
+		configPath := configPathFlag(flags)
+		if err := flags.Parse(args); err != nil {
+			return flagResult(err)
+		}
+		if flags.NArg() != 0 {
+			return errors.New("unexpected positional argument for migrate")
+		}
+		settings, err := loadConfigFile(*configPath)
+		if err != nil {
+			return err
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
-		store, err := backend.OpenStore(ctx, os.Getenv("ASTRA_MYSQL_DSN"))
+		store, err := settings.Database.openStore(ctx)
 		if err != nil {
 			return err
 		}
@@ -68,14 +81,22 @@ func run(args []string, logger *slog.Logger) error {
 		return nil
 	case "provision-admin":
 		flags := flag.NewFlagSet(command, flag.ContinueOnError)
+		configPath := configPathFlag(flags)
 		email := flags.String("email", "", "operator email")
 		name := flags.String("name", "管理员", "display name")
 		if err := flags.Parse(args); err != nil {
 			return flagResult(err)
 		}
+		if flags.NArg() != 0 {
+			return errors.New("unexpected positional argument for provision-admin")
+		}
+		settings, err := loadConfigFile(*configPath)
+		if err != nil {
+			return err
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		store, err := backend.OpenStore(ctx, os.Getenv("ASTRA_MYSQL_DSN"))
+		store, err := settings.Database.openStore(ctx)
 		if err != nil {
 			return err
 		}
@@ -92,7 +113,7 @@ func run(args []string, logger *slog.Logger) error {
 	case "serve":
 		return serve(args, logger)
 	default:
-		return fmt.Errorf("unknown command %q, use serve, migrate, provision-admin, or udp-keygen", command)
+		return fmt.Errorf("unknown command %q, use serve, check-config, migrate, provision-admin, udp-keygen or replay", command)
 	}
 }
 
@@ -103,68 +124,70 @@ func flagResult(err error) error {
 	return err
 }
 
-func serve(args []string, logger *slog.Logger) error {
-	flags := flag.NewFlagSet("serve", flag.ContinueOnError)
-	httpBind := flags.String("http", "127.0.0.1:7080", "HTTP bind address")
-	udpBind := flags.String("udp", "127.0.0.1:7000", "UDP bind address")
-	publicAPI := flags.String("public-api", "", "HTTP origin advertised to clients")
-	publicUDP := flags.String("public-udp", "", "UDP endpoint advertised to clients")
-	adminOrigin := flags.String("admin-origin", "", "trusted browser origin for the separate operator app")
-	nodeID := flags.String("node", "local", "room host identifier")
-	cluster := flags.Bool("cluster", false, "enable the shared MySQL room directory")
-	clusterLobby := flags.String("cluster-lobby", "", "legacy flag for enabling the shared MySQL room directory")
-	directIP := flags.Bool("direct-ip", false, "allow encrypted direct-IP UDP on a trusted LAN")
-	udpCA := flags.String("udp-ca", "", "Ed25519 authority key for authenticated UDP")
-	mapCatalog := flags.String("exploration-config", "", "path to a version 1 exploration map catalog")
-	dll := flags.String("dll", "", "path to astra_native.dll")
-	cert := flags.String("tls-cert", "", "HTTP TLS certificate file")
-	key := flags.String("tls-key", "", "HTTP TLS key file")
-	grace := flags.Duration("drain", 3*time.Second, "time for existing rooms to run during shutdown")
-	if err := flags.Parse(args); err != nil {
-		return flagResult(err)
+func (host hostSettings) checkedBindings() (netip.AddrPort, error) {
+	if host.Drain < 0 || time.Duration(host.Drain) > time.Minute || (host.TLSCert == "") != (host.TLSKey == "") || host.DirectIP && host.UDPCA != "" {
+		return netip.AddrPort{}, errors.New("invalid serve configuration: check drain, TLS key pair and UDP mode")
 	}
-	if flags.NArg() != 0 || *grace < 0 || *grace > time.Minute || (*cert == "") != (*key == "") || *directIP && *udpCA != "" {
-		return errors.New("invalid serve flags")
-	}
-	layouts, err := exploration.Load(*mapCatalog)
+	httpAddr, err := netip.ParseAddrPort(host.HTTP)
 	if err != nil {
-		return fmt.Errorf("load exploration maps: %w", err)
+		return netip.AddrPort{}, fmt.Errorf("parse HTTP bind: %w", err)
 	}
-	httpAddr, err := netip.ParseAddrPort(*httpBind)
+	if host.TLSCert == "" && !httpAddr.Addr().IsLoopback() {
+		return netip.AddrPort{}, errors.New("provide HTTP TLS credentials for a non-loopback listener")
+	}
+	udpAddr, err := netip.ParseAddrPort(host.UDP)
 	if err != nil {
-		return fmt.Errorf("parse HTTP bind: %w", err)
-	}
-	if *cert == "" && !httpAddr.Addr().IsLoopback() {
-		return errors.New("provide HTTP TLS credentials for a non-loopback listener")
-	}
-	udpAddr, err := netip.ParseAddrPort(*udpBind)
-	if err != nil {
-		return fmt.Errorf("parse UDP bind: %w", err)
+		return netip.AddrPort{}, fmt.Errorf("parse UDP bind: %w", err)
 	}
 	advertisedUDP := udpAddr.Addr()
-	if *publicUDP != "" {
-		advertised, err := netip.ParseAddrPort(*publicUDP)
+	if host.PublicUDP != "" {
+		advertised, err := netip.ParseAddrPort(host.PublicUDP)
 		if err != nil || advertised.Port() == 0 || advertised.Addr().IsUnspecified() {
-			return errors.New("invalid advertised UDP address")
+			return netip.AddrPort{}, errors.New("invalid advertised UDP address")
 		}
 		advertisedUDP = advertised.Addr()
 	} else if udpAddr.Addr().IsUnspecified() {
-		return errors.New("set -public-udp when binding UDP to a wildcard address")
+		return netip.AddrPort{}, errors.New("set -public-udp when binding UDP to a wildcard address")
 	}
-	if *publicAPI == "" && httpAddr.Addr().IsUnspecified() {
-		return errors.New("set -public-api when binding HTTP to a wildcard address")
+	if host.PublicAPI == "" && httpAddr.Addr().IsUnspecified() {
+		return netip.AddrPort{}, errors.New("set -public-api when binding HTTP to a wildcard address")
 	}
-	if *udpCA == "" && !*directIP && (!udpAddr.Addr().IsLoopback() || !advertisedUDP.IsLoopback()) {
-		return errors.New("provide -udp-ca for public UDP, or explicitly enable -direct-ip on a trusted LAN")
+	if host.UDPCA == "" && !host.DirectIP && (!udpAddr.Addr().IsLoopback() || !advertisedUDP.IsLoopback()) {
+		return netip.AddrPort{}, errors.New("provide -udp-ca for public UDP, or explicitly enable -direct-ip on a trusted LAN")
 	}
-	if *udpCA != "" && !advertisedUDP.IsLoopback() &&
-		!strings.HasPrefix(*publicAPI, "https://") && !(*publicAPI == "" && *cert != "") {
-		return errors.New("authenticated public UDP requires an HTTPS API origin")
+	if host.UDPCA != "" && !advertisedUDP.IsLoopback() &&
+		!strings.HasPrefix(host.PublicAPI, "https://") && !(host.PublicAPI == "" && host.TLSCert != "") {
+		return netip.AddrPort{}, errors.New("authenticated public UDP requires an HTTPS API origin")
+	}
+	return udpAddr, nil
+}
+
+func serve(args []string, logger *slog.Logger) error {
+	settings, err := loadServeSettings(args)
+	if err != nil {
+		return flagResult(err)
+	}
+	host := &settings.Host
+	udpAddr, err := host.checkedBindings()
+	if err != nil {
+		return err
+	}
+	layouts, err := exploration.Load(host.ExplorationConfig)
+	if err != nil {
+		return fmt.Errorf("load exploration maps: %w", err)
+	}
+	roomConfigs, err := settings.modeConfigs(layouts)
+	if err != nil {
+		return err
+	}
+	services, err := settings.externalServices(os.LookupEnv)
+	if err != nil {
+		return err
 	}
 
 	startup, finishStartup := context.WithTimeout(context.Background(), 10*time.Second)
 	defer finishStartup()
-	store, err := backend.OpenStore(startup, os.Getenv("ASTRA_MYSQL_DSN"))
+	store, err := settings.Database.openStore(startup)
 	if err != nil {
 		return err
 	}
@@ -172,32 +195,31 @@ func serve(args []string, logger *slog.Logger) error {
 	if err := store.CheckSchema(startup); err != nil {
 		return err
 	}
-	if *dll == "" {
-		*dll = defaultDLLPath()
+	if host.DLL == "" {
+		host.DLL = defaultDLLPath()
 	}
-	library, err := native.Load(*dll)
+	library, err := native.Load(host.DLL)
 	if err != nil {
 		return err
 	}
-	config := netcode.DefaultServerConfig(nil)
-	config.RequireReservations = true
-	allowDirect := *udpCA == ""
+	config := settings.Network.config()
+	allowDirect := host.UDPCA == ""
 	var authority *backend.UDPAuthority
 	var udpIdentity string
 	var refreshUDP func() error
-	if *udpCA != "" {
-		authority, err = backend.LoadUDPAuthority(*udpCA)
+	if host.UDPCA != "" {
+		authority, err = backend.LoadUDPAuthority(host.UDPCA)
 		if err != nil {
 			return fmt.Errorf("load UDP certificate authority: %w", err)
 		}
-		udpIdentity = backend.UDPHostIdentity(*nodeID)
+		udpIdentity = backend.UDPHostIdentity(host.Node)
 		request, err := library.CertificateRequest()
 		if err != nil {
 			return err
 		}
 		defer library.ClearCredentials()
 		refreshUDP = func() error {
-			credentials, err := authority.HostCredentials(request, *nodeID)
+			credentials, err := authority.HostCredentials(request, host.Node)
 			if err != nil {
 				return err
 			}
@@ -207,7 +229,7 @@ func serve(args []string, logger *slog.Logger) error {
 			return err
 		}
 	}
-	transport, err := library.Listen(*udpBind, config.MaxConnections, allowDirect)
+	transport, err := library.Listen(host.UDP, config.MaxConnections, allowDirect)
 	if err != nil {
 		return err
 	}
@@ -216,54 +238,80 @@ func serve(args []string, logger *slog.Logger) error {
 		return errors.Join(err, transport.Close())
 	}
 	defer network.Close()
-	listener, err := net.Listen("tcp", *httpBind)
+	listener, err := net.Listen("tcp", host.HTTP)
 	if err != nil {
 		return err
 	}
 	defer listener.Close()
-	if *publicUDP == "" {
-		*publicUDP = netip.AddrPortFrom(udpAddr.Addr(), transport.Port()).String()
+	if host.PublicUDP == "" {
+		host.PublicUDP = netip.AddrPortFrom(udpAddr.Addr(), transport.Port()).String()
 	}
-	if *publicAPI == "" {
+	if host.PublicAPI == "" {
 		scheme := "http://"
-		if *cert != "" {
+		if host.TLSCert != "" {
 			scheme = "https://"
 		}
-		*publicAPI = scheme + listener.Addr().String()
+		host.PublicAPI = scheme + listener.Addr().String()
 	}
-	arena := netcode.DefaultRoomConfig()
-	arena.MaxPlayers = native.ArenaPlayerCapacity
-	rewards := backend.NewRewardQueue()
-	admit, checkpoint := backend.PositionProgress("arena")
-	modes := []backend.Mode{{Key: "arena", Ranked: true, Labels: []string{"language", "purpose"}, AdmissionData: admit, Checkpoint: checkpoint, Options: netcode.RoomOptions{
-		Config: arena, NewWorld: library.NewArena,
-		VisibleActor:  func(receiver, other netcode.ActorState) bool { return receiver.Space == other.Space },
-		ObserveEvents: rewards.OnDefeat("arena", native.ArenaDefeatedEvent, native.ArenaNPC, 25, backend.ItemStack{Key: "arena-medal", Quantity: 1}),
-	}}, backend.FarmMode()}
+	rewards := backend.NewRewardQueue(store, time.Duration(host.RewardCommitTimeout))
+	var modes []backend.Mode
+	if _, enabled := roomConfigs["arena"]; enabled {
+		admit, checkpoint := backend.PositionProgress("arena")
+		payout := settings.Gameplay.victory()
+		modes = append(modes, backend.Mode{Key: "arena", Ranked: true, Labels: []string{"language", "purpose"}, AdmissionData: admit, Checkpoint: checkpoint, Options: netcode.RoomOptions{
+			NewWorld: library.NewArena, Ruleset: "arena/v1",
+			VisibleActor: func(receiver, other netcode.ActorState) bool { return receiver.Space == other.Space },
+			CommitEvents: rewards.OnDefeat("arena", native.ArenaDefeatedEvent, native.ArenaNPC, payout.Gold, payout.Item),
+		}})
+	}
+	if _, enabled := roomConfigs["farm"]; enabled {
+		modes = append(modes, backend.FarmMode())
+	}
 	for _, layout := range layouts {
-		roomConfig := netcode.DefaultRoomConfig()
-		roomConfig.MaxPlayers = layout.Capacity
+		roomConfig, enabled := roomConfigs[layout.Key]
+		if !enabled {
+			continue
+		}
+		layout.Capacity = roomConfig.MaxPlayers
 		initial, err := json.Marshal(layout)
 		if err != nil {
 			return err
 		}
 		admit, checkpoint := backend.PositionProgress(layout.Key)
-		options := netcode.RoomOptions{Config: roomConfig, Initial: initial, NewWorld: library.NewExpedition,
+		options := netcode.RoomOptions{Initial: initial, NewWorld: library.NewExpedition, Ruleset: "expedition/v1",
 			VisibleActor: native.ExpeditionVisible}
 		if layout.Drop != nil {
-			options.ObserveEvents = rewards.OnGuardDefeat(native.ArenaDefeatedEvent, *layout.Drop)
+			options.CommitEvents = rewards.OnGuardDefeat(native.ArenaDefeatedEvent, *layout.Drop)
 		}
 		modes = append(modes, backend.Mode{Key: layout.Key, Layout: &layout, AdmissionData: admit, Labels: []string{"language", "purpose"},
 			Checkpoint: checkpoint, Options: options})
 	}
+	if host.RecordDirectory != "" {
+		if err := os.MkdirAll(host.RecordDirectory, 0700); err != nil {
+			return fmt.Errorf("create replay directory: %w", err)
+		}
+	}
+	for i := range modes {
+		mode := &modes[i]
+		mode.Options.Config = roomConfigs[mode.Key]
+		if host.RecordDirectory != "" {
+			mode.Options.RecordDirectory = host.RecordDirectory
+			mode.Options.RecordQueueSize = 64
+		}
+		if props, ok := settings.MatchmakingProperties[mode.Key]; ok {
+			mode.NumericProperties = props
+		} else if mode.Key == "arena" || mode.Layout != nil {
+			mode.NumericProperties = []string{"pace", "rating"}
+		}
+	}
 	rooms, err := backend.NewRooms(network, backend.Node{
-		ID: *nodeID, API: *publicAPI, UDP: *publicUDP, DirectIP: allowDirect, UDPIdentity: udpIdentity,
+		ID: host.Node, API: host.PublicAPI, UDP: host.PublicUDP, DirectIP: allowDirect, UDPIdentity: udpIdentity,
 	}, modes)
 	if err != nil {
 		return err
 	}
-	if *cluster || *clusterLobby != "" {
-		if err := rooms.EnableCluster(startup, store, os.Getenv("ASTRA_CLUSTER_KEY")); err != nil {
+	if host.Cluster {
+		if err := rooms.EnableCluster(startup, store, services.clusterKey); err != nil {
 			return fmt.Errorf("register room host: %w", err)
 		}
 		defer func() {
@@ -275,27 +323,18 @@ func serve(args []string, logger *slog.Logger) error {
 			}
 		}()
 	}
-	var resetSender backend.PasswordResetSender
-	if address := os.Getenv("ASTRA_SMTP_ADDRESS"); address != "" {
-		resetSender, err = backend.NewSMTPResetSender(address, os.Getenv("ASTRA_SMTP_FROM"),
-			os.Getenv("ASTRA_SMTP_USER"), os.Getenv("ASTRA_SMTP_PASSWORD"))
-		if err != nil {
-			return err
-		}
-	}
-	platforms, err := configuredPlatforms()
+	templates, err := settings.Gameplay.templates()
 	if err != nil {
 		return err
 	}
 	api, err := backend.NewAPI(store, rooms, backend.APIOptions{
-		AdminOrigin: *adminOrigin, Logger: logger,
-		Templates: []backend.CharacterTemplate{{Key: "vanguard", Name: "海军先锋",
-			Initial: json.RawMessage(`{"level":1,"attributes":{"max_health":200,"move_units_per_tick":80,"attack_damage":10,"attack_range":1000}}`)}},
-		Rewards: rewards, PasswordReset: resetSender, UDPAuthority: authority, Platforms: platforms,
+		AdminOrigin: host.AdminOrigin, Logger: logger,
+		Templates: templates,
+		Rewards:   rewards, PasswordReset: services.resetSender, UDPAuthority: authority, Platforms: services.platforms,
 		Collections: []backend.StorageCollection{
-			{Key: "preferences", ClientWritable: true},
-			{Key: "profile", PublicRead: true, ClientWritable: true},
-			{Key: "progress"},
+			{Key: "preferences", ClientWritable: true, Indexes: settings.StorageIndexes["preferences"]},
+			{Key: "profile", PublicRead: true, ClientWritable: true, Indexes: settings.StorageIndexes["profile"]},
+			{Key: "progress", Indexes: settings.StorageIndexes["progress"]},
 		},
 	})
 	if err != nil {
@@ -305,26 +344,8 @@ func serve(args []string, logger *slog.Logger) error {
 		Handler: api, ReadHeaderTimeout: 4 * time.Second, ReadTimeout: 8 * time.Second,
 		WriteTimeout: 8 * time.Second, IdleTimeout: time.Minute, MaxHeaderBytes: 16 << 10,
 	}
-	logger.Info("Astra ready", "node", *nodeID, "http", *publicAPI, "udp", *publicUDP)
-	return supervise(logger, server, listener, *cert, *key, network, rooms, api, *grace, refreshUDP)
-}
-
-func configuredPlatforms() ([]backend.PlatformConfig, error) {
-	app, key, catalog := os.Getenv("ASTRA_STEAM_APP_ID"), os.Getenv("ASTRA_STEAM_WEB_KEY"), os.Getenv("ASTRA_STEAM_PRODUCTS")
-	if app == "" && key == "" && catalog == "" {
-		return nil, nil
-	}
-	steam, err := backend.NewSteamVerifier(app, key)
-	if err != nil {
-		return nil, errors.New("invalid Steam application configuration")
-	}
-	config := backend.PlatformConfig{Key: "steam", Verifier: steam}
-	if catalog != "" {
-		if err := json.Unmarshal([]byte(catalog), &config.Products); err != nil || len(config.Products) == 0 {
-			return nil, errors.New("invalid Steam product catalogue")
-		}
-	}
-	return []backend.PlatformConfig{config}, nil
+	logger.Info("Astra ready", "node", host.Node, "http", host.PublicAPI, "udp", host.PublicUDP)
+	return supervise(logger, server, listener, host.TLSCert, host.TLSKey, network, rooms, api, time.Duration(host.Drain), refreshUDP)
 }
 
 func supervise(logger *slog.Logger, server *http.Server, listener net.Listener, cert, key string,

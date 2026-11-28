@@ -14,6 +14,7 @@ type StorageCollection struct {
 	Key            string
 	PublicRead     bool
 	ClientWritable bool
+	Indexes        []StorageIndex
 	Validate       func(json.RawMessage) error
 }
 
@@ -95,6 +96,9 @@ func (s *Store) PutStorageObject(ctx context.Context, collection StorageCollecti
 		}
 	}
 	return withTx(ctx, s, func(tx *sql.Tx) (StorageObject, error) {
+		if err := lockStorageScope(ctx, tx, collection.Key, false); err != nil {
+			return StorageObject{}, err
+		}
 		next := rand.Text()
 		if revision == "" {
 			if err := lockAccounts(ctx, tx, owner); err != nil {
@@ -120,12 +124,16 @@ func (s *Store) PutStorageObject(ctx context.Context, collection StorageCollecti
 				return StorageObject{}, err
 			}
 		}
+		if err := refreshStorageIndexValues(ctx, tx, collection.Key, owner, key); err != nil {
+			return StorageObject{}, err
+		}
 		return scanObject(tx.QueryRowContext(ctx, `SELECT `+objectColumns+` FROM storage_objects
 			WHERE collection_key = ? AND owner_id = ? AND object_key = ?`, collection.Key, owner, key))
 	})
 }
 
 func (a *API) registerStorageRoutes() {
+	a.protect("POST /v1/storage/{collection}/query", a.queryStorage)
 	a.protect("GET /v1/storage/{collection}", func(w http.ResponseWriter, r *http.Request, user Identity) error {
 		collection, owner, err := a.storageScope(r, user)
 		if err != nil {
@@ -175,10 +183,16 @@ func (a *API) registerStorageRoutes() {
 		if !validObjectRevision(revision) {
 			return ErrInvalid
 		}
-		result, err := a.store.db.ExecContext(r.Context(), `DELETE FROM storage_objects
-			WHERE collection_key = ? AND owner_id = ? AND object_key = ? AND revision = ?`, collection.Key, user.ID,
-			r.PathValue("key"), revision)
-		return emptyResponse(w, changedSave(result, err))
+		_, err = withTx(r.Context(), a.store, func(tx *sql.Tx) (struct{}, error) {
+			if err := lockStorageScope(r.Context(), tx, collection.Key, false); err != nil {
+				return struct{}{}, err
+			}
+			result, err := tx.ExecContext(r.Context(), `DELETE FROM storage_objects
+				WHERE collection_key = ? AND owner_id = ? AND object_key = ? AND revision = ?`, collection.Key, user.ID,
+				r.PathValue("key"), revision)
+			return struct{}{}, changedSave(result, err)
+		})
+		return emptyResponse(w, err)
 	})
 }
 
@@ -195,6 +209,12 @@ func (a *API) storageScope(r *http.Request, user Identity) (StorageCollection, s
 	owner := r.URL.Query().Get("owner_id")
 	if owner == "" {
 		owner = user.ID
+	}
+	if owner == "*" && r.Method == http.MethodPost && collection.PublicRead {
+		return collection, owner, nil
+	}
+	if owner == "*" && r.Method == http.MethodPost {
+		return StorageCollection{}, "", ErrForbidden
 	}
 	if !validKey(owner, 64) {
 		return StorageCollection{}, "", ErrInvalid

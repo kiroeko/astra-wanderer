@@ -1,0 +1,38 @@
+//go:build windows && amd64
+
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"testing"
+)
+
+func TestCheckConfigReportsEffectiveSettingsWithoutCredentials(t *testing.T) {
+	t.Setenv("ASTRA_MYSQL_DSN", "")
+	path := writeServeConfig(t, `{"format_version":1,
+		"database":{"host":"db.example.invalid","name":"preview","user":"game","password":"sensitive-fixture"},
+		"smtp":{"enabled":false},"steam":{"enabled":false},
+		"gameplay":{"enabled_modes":["arena"]},"modes":{"arena":{"ticks_per_second":30,"snapshot_interval_ticks":2}}}`)
+	var output bytes.Buffer
+	if err := checkConfig([]string{"-config", path}, &output); err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(output.Bytes(), []byte("sensitive-fixture")) {
+		t.Fatal("check-config disclosed database credentials")
+	}
+	var view struct {
+		File     string `json:"config_file"`
+		Database struct{ Address, Name, User string }
+		Modes    map[string]struct {
+			SnapshotHz float64 `json:"snapshot_hz"`
+		}
+	}
+	if err := json.Unmarshal(output.Bytes(), &view); err != nil {
+		t.Fatal(err)
+	}
+	if view.File != path || view.Database.Address != "db.example.invalid:3306" || view.Database.Name != "preview" ||
+		view.Database.User != "game" || len(view.Modes) != 1 || view.Modes["arena"].SnapshotHz != 15 {
+		t.Fatalf("incorrect effective configuration: %+v", view)
+	}
+}

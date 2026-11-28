@@ -9,10 +9,11 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"testing"
 	"time"
 
-	netcode "github.com/kiroeko/astra-wanderer/server"
+	"github.com/kiroeko/astra-wanderer/server/netcode"
 	"github.com/kiroeko/astra-wanderer/server/wire"
 	"google.golang.org/protobuf/proto"
 )
@@ -20,7 +21,7 @@ import (
 func TestManagedClientUDP(t *testing.T) {
 	dll, client := os.Getenv("ASTRA_NATIVE_DLL"), os.Getenv("ASTRA_CLIENT_TEST_DLL")
 	if dll == "" || client == "" {
-		t.Skip("set ASTRA_NATIVE_DLL and ASTRA_CLIENT_TEST_DLL or run server/test-network.ps1")
+		t.Skip("set ASTRA_NATIVE_DLL and ASTRA_CLIENT_TEST_DLL or run server/scripts/test-network.ps1")
 	}
 	lib, err := Load(dll)
 	if err != nil {
@@ -50,8 +51,10 @@ func TestManagedClientUDP(t *testing.T) {
 	var recordA, recordB bytes.Buffer
 	roomConfig := netcode.DefaultRoomConfig()
 	roomConfig.MaxPlayers = 1
+	roomAConfig := roomConfig
+	roomAConfig.TicksPerSecond = 30
 	roomA, err := server.AddRoom("arena-a", netcode.RoomOptions{
-		Config: roomConfig, NewWorld: lib.NewArena, Record: &recordA,
+		Config: roomAConfig, NewWorld: lib.NewArena, Record: &recordA, RecordQueueSize: 64, Ruleset: "arena/v1",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -137,7 +140,7 @@ func TestManagedClientUDP(t *testing.T) {
 func TestManagedRealtimeRoom(t *testing.T) {
 	dll, client := os.Getenv("ASTRA_NATIVE_DLL"), os.Getenv("ASTRA_CLIENT_TEST_DLL")
 	if dll == "" || client == "" {
-		t.Skip("run server/test-network.ps1 to test the real UDP client")
+		t.Skip("run server/scripts/test-network.ps1 to test the real UDP client")
 	}
 	lib, err := Load(dll)
 	if err != nil {
@@ -157,10 +160,32 @@ func TestManagedRealtimeRoom(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer server.Close()
-	newWorld := func([]byte) (netcode.World, error) { return &switchWorld{}, nil }
+	schemaPath, err := filepath.Abs("../../network/examples/switch.schema.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	definition, err := os.ReadFile(schemaPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	contract, err := netcode.ParseStateSchema(definition)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newWorld := func(initial []byte) (netcode.World, error) {
+		schema, err := netcode.ParseStateSchema(initial)
+		if err != nil {
+			return nil, err
+		}
+		world := &switchWorld{}
+		world.gate.Label = "北门"
+		world.bound, err = schema.Bind("north", 0, &world.gate)
+		return world, err
+	}
 	var journal bytes.Buffer
 	room, err := server.AddRoom("realtime", netcode.RoomOptions{
-		Config: netcode.DefaultRoomConfig(), NewWorld: newWorld, Record: &journal,
+		Config: netcode.DefaultRoomConfig(), NewWorld: newWorld, Record: &journal, Initial: definition,
+		StateSchemas: []*netcode.StateSchema{contract},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -170,7 +195,7 @@ func TestManagedRealtimeRoom(t *testing.T) {
 	run := make(chan error, 1)
 	go func() { run <- server.Run(ctx) }()
 	address := fmt.Sprintf("127.0.0.1:%d", endpoint.Port())
-	cmd := exec.CommandContext(ctx, "dotnet", client, "realtime", address)
+	cmd := exec.CommandContext(ctx, "dotnet", client, "realtime", address, schemaPath)
 	output, clientErr := cmd.CombinedOutput()
 	cancel()
 	runErr := <-run
@@ -183,13 +208,19 @@ func TestManagedRealtimeRoom(t *testing.T) {
 		t.Fatalf("app silence or view sampling was not exercised: suppressed=%d metrics=%+v", transport.suppressed, metrics)
 	}
 	var changes int
+	var consumed byte
 	end, err := netcode.Replay(bytes.NewReader(journal.Bytes()), newWorld, func(_ netcode.Tick, frame netcode.Frame) error {
 		changes += len(frame.Events)
+		for _, record := range frame.Records {
+			if record.ID == "inputs" {
+				consumed = record.Data[0]
+			}
+		}
 		return nil
 	})
 	stop, _ := room.State()
-	if err != nil || end != stop || changes != 1 {
-		t.Fatalf("custom room replay: ticks %d/%d, switch changes %d, err %v", end, stop, changes, err)
+	if err != nil || end != stop || changes != 1 || consumed != 6 {
+		t.Fatalf("custom room replay: ticks %d/%d, switch changes %d, input count %d, err %v", end, stop, changes, consumed, err)
 	}
 }
 
@@ -209,8 +240,12 @@ func (t *silentRoomTransport) Send(id netcode.Connection, data []byte, delivery 
 	ok, err := t.Endpoint.Send(id, data, delivery)
 	if t.muted == 0 && ok && delivery == netcode.Reliable {
 		var packet wire.Packet
-		if proto.Unmarshal(data, &packet) == nil && packet.GetRecords() != nil {
-			t.muted = id
+		if proto.Unmarshal(data, &packet) == nil {
+			for _, record := range packet.GetRecords().GetUpserts() {
+				if record.Key.Id == "switch" && bytes.Equal(record.Data, []byte{1}) {
+					t.muted = id
+				}
+			}
 		}
 	}
 	return ok, err
@@ -218,26 +253,57 @@ func (t *silentRoomTransport) Send(id netcode.Connection, data []byte, delivery 
 
 const switchID netcode.ActorID = 1 << 31
 
-type switchWorld struct{ open bool }
-
-func (*switchWorld) TickRate() uint32 { return 60 }
-func (*switchWorld) Close() error     { return nil }
-func (w *switchWorld) InitialFrame() (netcode.Frame, error) {
-	return w.frame(), nil
+type switchWorld struct {
+	open   bool
+	inputs byte
+	bound  *netcode.BoundState
+	gate   struct {
+		Open  bool
+		Angle float64
+		Uses  int64
+		Label string
+		Hint  *string
+	}
 }
 
-func (w *switchWorld) frame() netcode.Frame {
+func (*switchWorld) TickRate() uint32                       { return 60 }
+func (*switchWorld) Close() error                           { return nil }
+func (w *switchWorld) InitialFrame() (netcode.Frame, error) { return w.frame() }
+
+func (w *switchWorld) frame() (netcode.Frame, error) {
 	var value byte
 	if w.open {
 		value = 1
 	}
-	return netcode.Frame{
-		Actors:  []netcode.ActorState{{ID: switchID, X: 700}},
-		Records: []netcode.RoomRecord{{Collection: "fixture", ID: "switch", Data: []byte{value}}},
+	w.gate.Open, w.gate.Angle, w.gate.Uses = w.open, float64(w.inputs)*10, int64(w.inputs)
+	w.gate.Hint = nil
+	if w.inputs == 1 {
+		hint := "hold"
+		w.gate.Hint = &hint
 	}
+	frame := netcode.Frame{
+		Actors: []netcode.ActorState{{ID: switchID, X: 700}},
+		Records: []netcode.RoomRecord{
+			{Collection: "fixture", ID: "switch", Data: []byte{value}},
+			{Collection: "fixture", ID: "inputs", Data: []byte{w.inputs}},
+		},
+	}
+	var err error
+	frame.Records, err = w.bound.AppendRecords(frame.Records)
+	return frame, err
 }
 
 func (w *switchWorld) Step(input netcode.TickInput, history netcode.History) (netcode.Frame, error) {
+	if len(input.Inputs) > 1 {
+		return netcode.Frame{}, errors.New("exceeded the room's one-input-per-tick budget")
+	}
+	for _, sample := range input.Inputs {
+		w.inputs++
+		if sample.Sequence != uint64(w.inputs) || sample.ClientTick != 1000+netcode.Tick(w.inputs) ||
+			!bytes.Equal(sample.Payload, []byte{w.inputs}) {
+			return netcode.Frame{}, errors.New("fixed-step input order, tick or payload changed")
+		}
+	}
 	applied := make([]bool, len(input.Commands))
 	var events []netcode.WorldEvent
 	for i, cmd := range input.Commands {
@@ -252,7 +318,10 @@ func (w *switchWorld) Step(input netcode.TickInput, history netcode.History) (ne
 			events = append(events, netcode.WorldEvent{Kind: 7, Source: cmd.Actor, Target: switchID})
 		}
 	}
-	frame := w.frame()
+	frame, err := w.frame()
+	if err != nil {
+		return netcode.Frame{}, err
+	}
 	frame.CommandApplied, frame.Events = applied, events
 	for _, player := range input.Players {
 		frame.Actors = append(frame.Actors, netcode.ActorState{ID: player.Actor})

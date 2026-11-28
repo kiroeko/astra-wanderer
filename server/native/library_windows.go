@@ -16,7 +16,6 @@ type Library struct {
 	arenaSpawn                                                             *syscall.LazyProc
 	expeditionCreate, expeditionSetPlayer, expeditionState, expeditionStep *syscall.LazyProc
 	expeditionCreateMap                                                    *syscall.LazyProc
-	tickRate                                                               *syscall.LazyProc
 }
 
 func Load(path string) (*Library, error) {
@@ -36,19 +35,18 @@ func Load(path string) (*Library, error) {
 		certificateRequest: dll.NewProc("astra_net_certificate_request"),
 		setCertificate:     dll.NewProc("astra_net_set_certificate"),
 		clearCredentials:   dll.NewProc("astra_net_clear_credentials"),
-		arenaCreate:        dll.NewProc("astra_arena_create"), arenaDestroy: dll.NewProc("astra_arena_destroy"),
+		arenaCreate:        dll.NewProc("astra_arena_create_at_rate"), arenaDestroy: dll.NewProc("astra_arena_destroy"),
 		arenaSetPlayer: dll.NewProc("astra_arena_set_player"),
 		arenaSpawn:     dll.NewProc("astra_arena_spawn_player"),
 		arenaState:     dll.NewProc("astra_arena_state"), arenaStep: dll.NewProc("astra_arena_step_players"),
-		expeditionCreate: dll.NewProc("astra_expedition_create"), expeditionSetPlayer: dll.NewProc("astra_expedition_set_player"),
-		expeditionCreateMap: dll.NewProc("astra_expedition_create_map"),
+		expeditionCreate: dll.NewProc("astra_expedition_create_at_rate"), expeditionSetPlayer: dll.NewProc("astra_expedition_set_player"),
+		expeditionCreateMap: dll.NewProc("astra_expedition_create_map_at_rate"),
 		expeditionState:     dll.NewProc("astra_expedition_state"), expeditionStep: dll.NewProc("astra_expedition_step"),
-		tickRate: dll.NewProc("astra_sim_tick_rate"),
 	}
 	abi := dll.NewProc("astra_abi_version")
 	for _, proc := range []*syscall.LazyProc{
 		abi, lib.listen, lib.connect, lib.destroy, lib.pump, lib.read, lib.send, lib.closeConn, lib.conditions,
-		lib.arenaCreate, lib.arenaDestroy, lib.arenaSetPlayer, lib.arenaSpawn, lib.arenaState, lib.arenaStep, lib.tickRate,
+		lib.arenaCreate, lib.arenaDestroy, lib.arenaSetPlayer, lib.arenaSpawn, lib.arenaState, lib.arenaStep,
 		lib.expeditionCreate, lib.expeditionCreateMap, lib.expeditionSetPlayer, lib.expeditionState, lib.expeditionStep,
 	} {
 		if err := proc.Find(); err != nil {

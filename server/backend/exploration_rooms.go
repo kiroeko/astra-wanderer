@@ -8,8 +8,8 @@ import (
 	"slices"
 	"time"
 
-	netcode "github.com/kiroeko/astra-wanderer/server"
-	"github.com/kiroeko/astra-wanderer/server/exploration"
+	"github.com/kiroeko/astra-wanderer/server/gameplay/exploration"
+	"github.com/kiroeko/astra-wanderer/server/netcode"
 )
 
 var errInteractionOutOfRange = errors.New("exploration interaction is unavailable at the current position")

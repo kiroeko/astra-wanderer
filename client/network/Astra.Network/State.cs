@@ -34,7 +34,11 @@ public enum PredictionStatus { Pending, Confirmed, Rejected, Uncertain }
 public readonly record struct ActionPrediction(ulong Sequence, uint Kind, PredictionStatus Status);
 public readonly record struct PredictionStep(ulong Tick, MoveDirection Movement);
 public enum AuthorityStream { Snapshot, Records }
-public readonly record struct AuthorityUpdate(ulong Tick, AuthorityStream Stream, bool Baseline);
+public readonly record struct AuthorityUpdate(ulong Tick, AuthorityStream Stream, bool Baseline)
+{
+    /// <summary>Last fixed-step input consumed when this particular state was produced.</summary>
+    public ulong ConsumedInputSequence { get; init; }
+}
 
 public enum ClientState
 {

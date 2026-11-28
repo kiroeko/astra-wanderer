@@ -351,6 +351,7 @@ public partial class ArenaClient : Node2D
         FailureCode.IdentityInUse => "该玩家席位已被占用，可清空票据自动选席。",
         FailureCode.RoomNotFound => "找不到这个房间。",
         FailureCode.RoomFull => "房间已满。",
+        FailureCode.RecordViewLimit => "当前席位可见的数据超过同步上限，请联系房间管理员。",
         FailureCode.RoomClosed => "房间已关闭。",
         FailureCode.ResumeExpired => "原席位已过期，可以重新进入房间。",
         _ => "连接失败。请检查服务端是否已启动。",

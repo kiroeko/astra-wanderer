@@ -4,9 +4,12 @@ public sealed record BackendPartyMember(string AccountId, string DisplayName, st
 public sealed record BackendParty(string Id, string LeaderId, int Capacity, BackendPartyMember[] Members);
 public sealed record BackendPartyInvite(string Id, string PartyId, string FromName, DateTimeOffset ExpiresAt);
 public sealed record BackendMatch(string State, BackendGrant? Grant);
+public sealed record BackendNumericRange(double? Min = null, double? Max = null);
 public sealed record BackendMatchOptions(string Region = "", int MinPlayers = 0, int MaxLevelGap = 0)
 {
     public IReadOnlyDictionary<string, string>? Labels { get; init; }
+    public IReadOnlyDictionary<string, double>? NumericProperties { get; init; }
+    public IReadOnlyDictionary<string, BackendNumericRange>? NumericFilters { get; init; }
 }
 
 public sealed partial class BackendClient
@@ -54,6 +57,8 @@ public sealed partial class BackendClient
                 MinPlayers = options?.MinPlayers ?? 0,
                 MaxLevelGap = options?.MaxLevelGap ?? 0,
                 Labels = options?.Labels,
+                NumericProperties = options?.NumericProperties,
+                NumericFilters = options?.NumericFilters,
             }, stop);
 
     public Task<BackendMatch> CurrentMatchAsync(CancellationToken stop = default) =>

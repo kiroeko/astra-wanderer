@@ -5,7 +5,7 @@ import (
 	"slices"
 	"strconv"
 
-	netcode "github.com/kiroeko/astra-wanderer/server"
+	"github.com/kiroeko/astra-wanderer/server/netcode"
 )
 
 func (a *API) registerSocialRoutes() {

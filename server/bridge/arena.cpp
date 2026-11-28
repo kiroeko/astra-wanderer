@@ -127,8 +127,12 @@ uint32_t astra_abi_version() {
 }
 
 void* astra_arena_create() {
+    return astra_arena_create_at_rate(ticks_per_second);
+}
+
+void* astra_arena_create_at_rate(uint32_t rate) {
     try {
-        auto arena = std::make_unique<Arena>();
+        auto arena = std::make_unique<Arena>(ArenaConfig{}, rate);
         arena->set_player_present(Combatant::player, false);
         return arena.release();
     } catch (...) {
@@ -165,6 +169,10 @@ int32_t astra_arena_spawn_player(void* handle, uint32_t seat, const AstraPlayerP
 }
 
 void* astra_expedition_create() {
+    return astra_expedition_create_at_rate(ticks_per_second);
+}
+
+void* astra_expedition_create_at_rate(uint32_t rate) {
     try {
         ArenaConfig config;
         config.player_capacity = ASTRA_EXPEDITION_PLAYERS;
@@ -181,7 +189,7 @@ void* astra_expedition_create() {
             npc.spawn = position;
             config.additional_npcs.push_back(npc);
         }
-        auto arena = std::make_unique<Arena>(config);
+        auto arena = std::make_unique<Arena>(config, rate);
         arena->set_player_present(Combatant::player, false);
         return arena.release();
     } catch (...) {
@@ -192,6 +200,12 @@ void* astra_expedition_create() {
 void* astra_expedition_create_map(const AstraMapRect* bounds, const AstraMapPoint* camp, int32_t detection_range,
                                  const AstraMapRect* blockers, uint32_t blocker_count,
                                  const AstraMapPoint* guards, uint32_t guard_count) {
+    return astra_expedition_create_map_at_rate(bounds, camp, detection_range, blockers, blocker_count, guards, guard_count, ticks_per_second);
+}
+
+void* astra_expedition_create_map_at_rate(const AstraMapRect* bounds, const AstraMapPoint* camp, int32_t detection_range,
+                                 const AstraMapRect* blockers, uint32_t blocker_count,
+                                 const AstraMapPoint* guards, uint32_t guard_count, uint32_t rate) {
     if (!bounds || !camp || detection_range <= 0 || !guards || guard_count == 0 ||
         guard_count > ASTRA_EXPEDITION_NPCS || blocker_count > max_map_blockers || (blocker_count && !blockers)) {
         return nullptr;
@@ -215,7 +229,7 @@ void* astra_expedition_create_map(const AstraMapRect* bounds, const AstraMapPoin
             }
             config.blockers.push_back(rect);
         }
-        auto arena = std::make_unique<Arena>(config);
+        auto arena = std::make_unique<Arena>(config, rate);
         arena->set_player_present(Combatant::player, false);
         return arena.release();
     } catch (...) {

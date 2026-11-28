@@ -51,16 +51,24 @@ func (a *API) registerPlatforms(configs []PlatformConfig) error {
 		if _, exists := a.platforms[config.Key]; exists || !validKey(config.Key, 24) || config.Verifier == nil {
 			return ErrInvalid
 		}
-		for key, product := range config.Products {
-			if !validKey(key, 64) || !validCurrency(product.Currency) || product.Amount <= 0 ||
-				product.Gold < 0 || product.Gold > 1_000_000 || product.Item.Quantity < 0 || product.Item.Quantity > 1_000_000 ||
-				product.Item.Quantity == 0 && product.Item.Key != "" || product.Item.Quantity > 0 && !validKey(product.Item.Key, 64) ||
-				product.Gold == 0 && product.Item.Quantity == 0 {
-				return ErrInvalid
-			}
+		if err := ValidatePlatformProducts(config.Products); err != nil {
+			return err
 		}
 		config.Products = maps.Clone(config.Products)
 		a.platforms[config.Key] = config
+	}
+	return nil
+}
+
+// ValidatePlatformProducts checks currency, amount and the in-game reward for each purchase.
+func ValidatePlatformProducts(products map[string]PlatformProduct) error {
+	for key, product := range products {
+		if !validKey(key, 64) || !validCurrency(product.Currency) || product.Amount <= 0 ||
+			product.Gold < 0 || product.Gold > 1_000_000 || product.Item.Quantity < 0 || product.Item.Quantity > 1_000_000 ||
+			product.Item.Quantity == 0 && product.Item.Key != "" || product.Item.Quantity > 0 && !validKey(product.Item.Key, 64) ||
+			product.Gold == 0 && product.Item.Quantity == 0 {
+			return ErrInvalid
+		}
 	}
 	return nil
 }

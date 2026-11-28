@@ -167,7 +167,7 @@ struct ArenaSnapshot {
 
 class Arena {
 public:
-    explicit Arena(const ArenaConfig& config = {});
+    explicit Arena(const ArenaConfig& config = {}, std::uint32_t rate = ticks_per_second);
     explicit Arena(ArenaDescription description);
     ~Arena();
 
@@ -196,6 +196,7 @@ public:
 private:
     struct State;
     std::unique_ptr<State> state_;
+    std::uint32_t rate_{ticks_per_second};
 };
 
 } // namespace astra::sim

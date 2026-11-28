@@ -42,8 +42,24 @@ func (s *Store) Migrate(ctx context.Context) (result error) {
 	if _, err := provider.Up(ctx); err != nil {
 		return fmt.Errorf("apply MySQL migrations: %w", err)
 	}
+	err = s.CheckSchema(ctx)
+	if !errors.Is(err, errMissingV1IndexTables) {
+		return err
+	}
+	// During development v1 can acquire tables without changing the version.
+	// Its Up statements are all CREATE TABLE IF NOT EXISTS. Replay only v1,
+	// under the same schema lock, without changing the existing Goose ledger.
+	bootstrap, err := goose.NewProvider(goose.DialectMySQL, s.db, files, goose.WithDisableVersioning(true))
+	if err != nil {
+		return err
+	}
+	if _, err := bootstrap.ApplyVersion(ctx, 1, true); err != nil {
+		return fmt.Errorf("create missing v1 tables: %w", err)
+	}
 	return s.CheckSchema(ctx)
 }
+
+var errMissingV1IndexTables = errors.New("v1 storage index tables are missing, run the migrate command")
 
 // CheckSchema is read-only so the running game can use a MySQL account with no
 // DDL permissions. Run migrations with a separate provisioning credential.
@@ -55,6 +71,14 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 	}
 	if !applied.Valid || applied.Int64 != schemaVersion {
 		return fmt.Errorf("database schema is %d, server requires %d", applied.Int64, schemaVersion)
+	}
+	var count int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE()
+		AND table_name IN ('storage_index_scopes', 'storage_index_definitions', 'storage_index_values')`).Scan(&count); err != nil {
+		return err
+	}
+	if count != 3 {
+		return errMissingV1IndexTables
 	}
 	return nil
 }

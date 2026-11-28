@@ -1,4 +1,5 @@
 using Astra.Network;
+using System.Text.Json;
 
 internal static class LiveChecks
 {
@@ -66,17 +67,39 @@ internal static class LiveChecks
             Require(chat.Current != BackendChange.Chat, "A removed seat kept receiving live chat signals.");
 
         await owner.LeaveAsync(room.Id, a.Id, stop);
-        var labels = new BackendMatchOptions { Labels = practice };
+        var labels = new BackendMatchOptions
+        {
+            Labels = practice,
+            NumericProperties = new Dictionary<string, double> { ["pace"] = 1.75 },
+            NumericFilters = new Dictionary<string, BackendNumericRange> { ["pace"] = new(1.5, 2.0) },
+        };
         Require((await observer.MatchAsync("arena", "", b.Id, stop: stop, options: labels)).State == "queued", "Expected a waiting match.");
         await WaitFor(directory, BackendChange.Matchmaking);
         Require((await outsider.MatchAsync("arena", "", c.Id, stop: stop, options: labels with { Labels = other })).State == "queued",
             "Incompatible labels matched.");
         await outsider.CancelMatchAsync(stop);
-        Require((await outsider.MatchAsync("arena", "", c.Id, stop: stop, options: labels)).Grant?.Room.Labels?["purpose"] == "practice",
+        var incompatible = labels with { NumericProperties = new Dictionary<string, double> { ["pace"] = 2.1 } };
+        Require((await owner.MatchAsync("arena", "", a.Id, stop: stop, options: incompatible)).State == "queued",
+            "A numeric property outside the other ticket's range matched.");
+        await owner.CancelMatchAsync(stop);
+        Require((await owner.MatchAsync("arena", "", a.Id, stop: stop, options: labels)).Grant?.Room.Labels?["purpose"] == "practice",
             "The matched room did not retain its compatible labels.");
         await WaitFor(directory, BackendChange.Matchmaking);
         Require((await observer.CurrentMatchAsync(stop)).State == "matched", "The matched ticket was unavailable after its live signal.");
-        Console.WriteLine("Labelled pagination, cross-host room and chat updates, membership revalidation, and label matching verified.");
+        var title = JsonSerializer.SerializeToElement($"Scout-{Guid.NewGuid():N}");
+        var search = new BackendStorageQuery("title", title, Limit: 1);
+        await owner.WriteStorageAsync("profile", "a", JsonSerializer.SerializeToElement(new { title }), stop: stop);
+        var saved = await observer.WriteStorageAsync("profile", "b", JsonSerializer.SerializeToElement(new { title }), stop: stop);
+        var found = await outsider.SearchStorageAsync("profile", search, "*", stop);
+        Require(found.Objects.Length == 1 && found.Next is not null, "Public index omitted a cross-host match.");
+        var rest = await outsider.SearchStorageAsync("profile", search with { After = found.Next }, "*", stop);
+        Require(rest.Objects.Length == 1 && rest.Next is null && rest.Objects[0].OwnerId != found.Objects[0].OwnerId,
+            "Public index cursor repeated or skipped an owner.");
+        await observer.DeleteStorageAsync("profile", saved.Key, saved.Revision, stop);
+        Require((await owner.SearchStorageAsync("profile", search, "*", stop)).Next is null,
+            "Deleted objects remained in a cross-host index.");
+        await Expect("forbidden", () => outsider.SearchStorageAsync("preferences", new("volume", Min: 0), "*", stop));
+        Console.WriteLine("Label and numeric matchmaking, room and chat updates, storage index visibility and cross-host pagination verified.");
     }
 
     private static async Task<BackendCharacter> Register(BackendClient api, string name, CancellationToken stop,

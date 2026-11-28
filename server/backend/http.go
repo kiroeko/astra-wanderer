@@ -15,13 +15,39 @@ import (
 	"sync"
 	"time"
 
-	netcode "github.com/kiroeko/astra-wanderer/server"
+	"github.com/kiroeko/astra-wanderer/server/netcode"
 )
 
 type CharacterTemplate struct {
 	Key     string          `json:"key"`
 	Name    string          `json:"name"`
 	Initial json.RawMessage `json:"-"`
+}
+
+func (t CharacterTemplate) Validate() error {
+	if !validKey(t.Key, 64) || strings.TrimSpace(t.Name) == "" || !validName(t.Name) || !validSave(t.Initial) {
+		return ErrInvalid
+	}
+	return nil
+}
+
+// ValidateGameplay checks the fields read by the bundled modes. The original
+// document, including mode-specific attributes and custom save data, is used at creation.
+func (t CharacterTemplate) ValidateGameplay() error {
+	if err := t.Validate(); err != nil {
+		return err
+	}
+	var known struct {
+		Level      *int                             `json:"level"`
+		Experience int64                            `json:"experience"`
+		Attributes netcode.FighterAttributes        `json:"attributes"`
+		Positions  map[string]netcode.SpawnPosition `json:"positions"`
+	}
+	if err := json.Unmarshal(t.Initial, &known); err != nil || known.Level != nil && (*known.Level < 1 || *known.Level > 10_000) ||
+		known.Experience < 0 || known.Experience > xpLimit {
+		return errors.New("invalid initial level, experience, positions or combat attributes")
+	}
+	return (netcode.PlayerProfile{Attributes: known.Attributes}).Validate()
 }
 
 type APIOptions struct {
@@ -83,8 +109,7 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 		api.resetRequests = make(chan string, 64)
 	}
 	for _, template := range options.Templates {
-		if _, duplicate := api.templates[template.Key]; duplicate || !validKey(template.Key, 64) ||
-			!validName(template.Name) || !validSave(template.Initial) {
+		if _, duplicate := api.templates[template.Key]; duplicate || template.Validate() != nil {
 			return nil, ErrInvalid
 		}
 		template.Initial = slices.Clone(template.Initial)
@@ -94,7 +119,18 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 		if _, exists := api.collections[collection.Key]; exists || !validKey(collection.Key, 48) {
 			return nil, ErrInvalid
 		}
+		if err := ValidateStorageIndexes(collection.Indexes); err != nil {
+			return nil, err
+		}
+		collection.Indexes = slices.Clone(collection.Indexes)
 		api.collections[collection.Key] = collection
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	for _, collection := range options.Collections {
+		if err := store.registerStorageIndexes(ctx, collection); err != nil {
+			return nil, err
+		}
 	}
 	if err := api.registerPlatforms(options.Platforms); err != nil {
 		return nil, err
@@ -163,7 +199,7 @@ func (a *API) FlushRewards(ctx context.Context) error {
 	if a.rewards == nil {
 		return nil
 	}
-	return a.rewards.Flush(ctx, a.store)
+	return a.rewards.Flush(ctx)
 }
 
 func (a *API) RewardWake() <-chan struct{} {

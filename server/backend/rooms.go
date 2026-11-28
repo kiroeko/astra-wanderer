@@ -13,8 +13,8 @@ import (
 	"sync"
 	"time"
 
-	netcode "github.com/kiroeko/astra-wanderer/server"
-	"github.com/kiroeko/astra-wanderer/server/exploration"
+	"github.com/kiroeko/astra-wanderer/server/gameplay/exploration"
+	"github.com/kiroeko/astra-wanderer/server/netcode"
 )
 
 const (
@@ -33,13 +33,14 @@ type Node struct {
 }
 
 type Mode struct {
-	Key           string
-	Name          string
-	Labels        []string
-	Ranked        bool
-	Options       netcode.RoomOptions
-	Layout        *exploration.Layout
-	AdmissionData func(Character) ([]byte, error)
+	Key               string
+	Name              string
+	Labels            []string
+	NumericProperties []string
+	Ranked            bool
+	Options           netcode.RoomOptions
+	Layout            *exploration.Layout
+	AdmissionData     func(Character) ([]byte, error)
 	// Persistent creates or reopens one saved world per owner and mode.
 	// The world factory receives saved data instead of the configured defaults.
 	Persistent bool
@@ -48,11 +49,12 @@ type Mode struct {
 }
 
 type ModeView struct {
-	Key      string   `json:"key"`
-	Capacity int      `json:"capacity"`
-	Name     string   `json:"name,omitempty"`
-	Labels   []string `json:"labels,omitempty"`
-	Ranked   bool     `json:"ranked,omitempty"`
+	Key               string   `json:"key"`
+	Capacity          int      `json:"capacity"`
+	Name              string   `json:"name,omitempty"`
+	Labels            []string `json:"labels,omitempty"`
+	NumericProperties []string `json:"numeric_properties,omitempty"`
+	Ranked            bool     `json:"ranked,omitempty"`
 }
 
 type CreateRoom struct {
@@ -145,10 +147,11 @@ func NewRooms(network *netcode.Server, node Node, modes []Mode) (*Rooms, error) 
 		if mode.Persistent && (mode.Layout != nil || !validSave(mode.Options.Initial)) {
 			return nil, ErrInvalid
 		}
-		if !validLabelKeys(mode.Labels) {
+		if !validLabelKeys(mode.Labels) || !validLabelKeys(mode.NumericProperties) {
 			return nil, ErrInvalid
 		}
 		mode.Labels = slices.Clone(mode.Labels)
+		mode.NumericProperties = slices.Clone(mode.NumericProperties)
 		rooms.modes[mode.Key] = mode
 	}
 	return rooms, nil
@@ -159,6 +162,7 @@ func (r *Rooms) Modes() []ModeView {
 	for _, key := range slices.Sorted(maps.Keys(r.modes)) {
 		mode := r.modes[key]
 		view := ModeView{Key: key, Capacity: mode.Options.Config.MaxPlayers, Name: mode.Name, Labels: slices.Clone(mode.Labels), Ranked: mode.Ranked}
+		view.NumericProperties = slices.Clone(mode.NumericProperties)
 		if mode.Layout != nil {
 			if mode.Layout.Parent != "" {
 				continue

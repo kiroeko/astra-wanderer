@@ -16,8 +16,8 @@ import (
 	"path/filepath"
 	"strconv"
 
-	netcode "github.com/kiroeko/astra-wanderer/server"
 	"github.com/kiroeko/astra-wanderer/server/native"
+	"github.com/kiroeko/astra-wanderer/server/netcode"
 )
 
 func main() {
@@ -76,6 +76,8 @@ func run(host string, port uint, dll, record string) error {
 		// Run closes the recording before returning. Close also covers setup errors.
 		defer file.Close()
 		options.Record = file
+		options.RecordQueueSize = 64
+		options.Ruleset = "arena/v1"
 	}
 	if _, err := server.AddRoom("arena", options); err != nil {
 		return err

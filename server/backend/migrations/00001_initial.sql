@@ -81,6 +81,33 @@ CREATE TABLE IF NOT EXISTS storage_objects (
     FOREIGN KEY (owner_id) REFERENCES accounts(id) ON DELETE CASCADE
 ) ENGINE=InnoDB;
 
+CREATE TABLE IF NOT EXISTS storage_index_scopes (
+    collection_key VARCHAR(48) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS storage_index_definitions (
+    collection_key VARCHAR(48) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    index_name VARCHAR(48) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    json_path VARCHAR(192) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    value_kind ENUM('string','number') NOT NULL,
+    PRIMARY KEY (collection_key, index_name),
+    FOREIGN KEY (collection_key) REFERENCES storage_index_scopes(collection_key)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS storage_index_values (
+    collection_key VARCHAR(48) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    index_name VARCHAR(48) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    owner_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    object_key VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    text_value VARBINARY(256) NULL,
+    number_value DOUBLE NULL,
+    PRIMARY KEY (collection_key, index_name, owner_id, object_key),
+    INDEX storage_text_search (collection_key, index_name, text_value, owner_id, object_key),
+    INDEX storage_number_search (collection_key, index_name, number_value, owner_id, object_key),
+    FOREIGN KEY (collection_key, index_name) REFERENCES storage_index_definitions(collection_key, index_name) ON DELETE CASCADE,
+    FOREIGN KEY (collection_key, owner_id, object_key) REFERENCES storage_objects(collection_key, owner_id, object_key) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
 CREATE TABLE IF NOT EXISTS world_states (
     id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
     owner_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,

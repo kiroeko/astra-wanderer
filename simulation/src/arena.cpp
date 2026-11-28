@@ -153,11 +153,22 @@ private:
     Intent& intent_;
 };
 
-FighterDescription describe_fighter(const FighterConfig& config) {
+// Authored arena tuning uses 60 Hz units. Convert once when instantiating a
+// fighter so the wire and the prediction step share the actual integer speed.
+std::uint32_t duration_at_rate(std::uint32_t duration, std::uint32_t rate) {
+    if (duration == 0) return 0;
+    const auto ticks = (std::uint64_t{duration} * rate + ticks_per_second / 2) / ticks_per_second;
+    if (ticks > std::numeric_limits<std::uint32_t>::max()) throw std::out_of_range("duration exceeds tick range");
+    return static_cast<std::uint32_t>(std::max<std::uint64_t>(1, ticks));
+}
+
+FighterDescription describe_fighter(const FighterConfig& config, std::uint32_t rate) {
+    if (config.move_units_per_tick < 0) throw std::invalid_argument("movement speed must be nonnegative");
+    const auto speed = clamp_to_int32((std::int64_t{config.move_units_per_tick} * ticks_per_second + rate / 2) / rate);
     return {
         .actor = {{
             {"max_health", config.max_health},
-            {"move_units_per_tick", config.move_units_per_tick},
+            {"move_units_per_tick", speed},
             {"attack_damage", config.melee.damage},
             {"attack_range", config.melee.range},
         }},
@@ -166,12 +177,13 @@ FighterDescription describe_fighter(const FighterConfig& config) {
         .movement_attribute = "move_units_per_tick",
         .damage_attribute = "attack_damage",
         .range_attribute = "attack_range",
-        .windup_ticks = config.melee.windup_ticks,
-        .cooldown_ticks = config.melee.cooldown_ticks,
+        .windup_ticks = duration_at_rate(config.melee.windup_ticks, rate),
+        .cooldown_ticks = duration_at_rate(config.melee.cooldown_ticks, rate),
     };
 }
 
-ArenaDescription describe_arena(const ArenaConfig& config) {
+ArenaDescription describe_arena(const ArenaConfig& config, std::uint32_t rate) {
+    if (rate == 0 || rate > 240) throw std::invalid_argument("room tick rate must be in 1..240");
     if (config.attack_buff_bonus < 0) {
         throw std::invalid_argument("The attack buff bonus must be nonnegative.");
     }
@@ -182,8 +194,8 @@ ArenaDescription describe_arena(const ArenaConfig& config) {
             {.name = "attack_damage", .type = AttributeType::integer, .minimum = 0},
             {.name = "attack_range", .type = AttributeType::integer, .minimum = 0},
         }),
-        .player = describe_fighter(config.player),
-        .npc = describe_fighter(config.npc),
+        .player = describe_fighter(config.player, rate),
+        .npc = describe_fighter(config.npc, rate),
         .player_capacity = config.player_capacity,
         .bounds = config.bounds,
         .blockers = config.blockers,
@@ -193,11 +205,11 @@ ArenaDescription describe_arena(const ArenaConfig& config) {
         description.player_attack_buff = BuffDefinition{
             .type = 1,
             .modifiers = {{description.player.damage_attribute, config.attack_buff_bonus}},
-            .duration_ticks = config.attack_buff_duration_ticks,
+            .duration_ticks = duration_at_rate(config.attack_buff_duration_ticks, rate),
         };
     }
     for (const auto& npc : config.additional_npcs) {
-        description.additional_npcs.push_back(describe_fighter(npc));
+        description.additional_npcs.push_back(describe_fighter(npc, rate));
     }
     return description;
 }
@@ -620,7 +632,9 @@ struct Arena::State {
     std::int32_t npc_detection_range;
 };
 
-Arena::Arena(const ArenaConfig& config) : Arena(describe_arena(config)) {}
+Arena::Arena(const ArenaConfig& config, std::uint32_t rate) : Arena(describe_arena(config, rate)) {
+    rate_ = rate;
+}
 
 Arena::Arena(ArenaDescription description) : state_(std::make_unique<State>(std::move(description))) {}
 
@@ -644,7 +658,7 @@ void Arena::set_player_present(Combatant seat, bool present) {
 }
 
 void Arena::spawn_player(Combatant seat, const FighterConfig& config, std::optional<Position> position) {
-    state_->spawn_player(seat, describe_fighter(config), position);
+    state_->spawn_player(seat, describe_fighter(config, rate_), position);
 }
 
 Position Arena::camp() const noexcept { return state_->player_template.spawn; }

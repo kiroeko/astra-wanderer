@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	netcode "github.com/kiroeko/astra-wanderer/server"
+	"github.com/kiroeko/astra-wanderer/server/netcode"
 	"github.com/kiroeko/astra-wanderer/server/wire"
 	"google.golang.org/protobuf/proto"
 )

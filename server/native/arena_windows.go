@@ -10,7 +10,7 @@ import (
 	"slices"
 	"unsafe"
 
-	netcode "github.com/kiroeko/astra-wanderer/server"
+	"github.com/kiroeko/astra-wanderer/server/netcode"
 )
 
 const (
@@ -85,6 +85,7 @@ func decodePlayerProfile(data []byte) (nativePlayerProfile, error) {
 
 type arena struct {
 	lib      *Library
+	rate     uint32
 	handle   uintptr
 	players  [ArenaPlayerCapacity]netcode.ActorID
 	profiles [ArenaPlayerCapacity]nativePlayerProfile
@@ -97,7 +98,7 @@ func (lib *Library) NewArena(initial []byte) (netcode.World, error) {
 	if len(initial) != 0 {
 		return nil, errors.New("the Arena prototype uses the built-in initial data")
 	}
-	world := &arena{lib: lib}
+	world := &arena{lib: lib, rate: netcode.DefaultRoomConfig().TicksPerSecond}
 	if err := world.reset(); err != nil {
 		return nil, err
 	}
@@ -105,7 +106,7 @@ func (lib *Library) NewArena(initial []byte) (netcode.World, error) {
 }
 
 func (a *arena) reset() error {
-	handle, _, _ := a.lib.arenaCreate.Call()
+	handle, _, _ := a.lib.arenaCreate.Call(uintptr(a.rate))
 	if handle == 0 {
 		return errors.New("cannot create C++ arena")
 	}
@@ -128,9 +129,11 @@ func (a *arena) reset() error {
 	return nil
 }
 
-func (a *arena) TickRate() uint32 {
-	rate, _, _ := a.lib.tickRate.Call()
-	return uint32(rate)
+func (a *arena) TickRate() uint32 { return a.rate }
+
+func (a *arena) SetTickRate(rate uint32) error {
+	a.rate = rate
+	return a.reset()
 }
 
 func (a *arena) Close() error {

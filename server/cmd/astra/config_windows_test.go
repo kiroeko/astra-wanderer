@@ -1,0 +1,193 @@
+//go:build windows && amd64
+
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/gameplay/exploration"
+)
+
+func writeServeConfig(t *testing.T, body string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "server.json")
+	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestServeConfigPrecedenceAndRoomSnapshots(t *testing.T) {
+	path := writeServeConfig(t, `{
+        "format_version":1,
+        "host":{"http":"127.0.0.1:8099","udp":"127.0.0.1:8098","cluster":true,"drain":"4s","dll":"native/from-file.dll","udp_ca":"config/ca.pem"},
+        "network":{"poll_interval":"3ms","max_rooms":7},
+        "room_defaults":{"ticks_per_second":30,"snapshot_interval_ticks":2,"max_players":4,"rewind_ticks":0},
+        "modes":{"farm":{"ticks_per_second":120,"max_players":12}},
+        "matchmaking_properties":{"arena":["rating"]},
+        "storage_indexes":{"profile":[]}
+    }`)
+	t.Setenv("ASTRA_CONFIG", path)
+	c, err := loadServeSettings([]string{"-http", "127.0.0.1:0", "-cluster=false", "-dll", "custom.dll"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Host.HTTP != "127.0.0.1:0" || c.Host.UDP != "127.0.0.1:8098" || c.Host.Cluster || c.Host.DLL != "custom.dll" ||
+		c.Host.UDPCA != filepath.Join(filepath.Dir(path), "config", "ca.pem") || time.Duration(c.Host.Drain) != 4*time.Second {
+		t.Fatalf("host flags or file-relative paths lost: %+v", c.Host)
+	}
+	n := c.Network.config()
+	if n.PollInterval != 3*time.Millisecond || n.MaxRooms != 7 || n.JoinTimeout != 5*time.Second || !n.RequireReservations {
+		t.Fatalf("network configuration %+v", n)
+	}
+	layouts, err := exploration.Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	modes, err := c.modeConfigs(layouts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if modes["expedition"].MaxPlayers != 4 || modes["arena"].MaxPlayers != 2 || modes["farm"].MaxPlayers != 12 ||
+		modes["farm"].TicksPerSecond != 120 || modes["expedition"].TicksPerSecond != 30 || modes["expedition"].SnapshotIntervalTicks != 2 ||
+		modes["expedition"].RewindTicks != 0 || len(c.StorageIndexes["profile"]) != 0 || len(c.StorageIndexes["preferences"]) != 1 {
+		t.Fatalf("room settings or storage overrides lost: %+v", modes)
+	}
+	t.Setenv("ASTRA_CONFIG", filepath.Join(t.TempDir(), "missing.json"))
+	if _, err := loadServeSettings([]string{"-config", path}); err != nil {
+		t.Fatalf("explicit file did not take precedence: %v", err)
+	}
+}
+
+func TestServeRejectsInvalidConfigsBeforeOpeningStore(t *testing.T) {
+	t.Setenv("ASTRA_MYSQL_DSN", "")
+	for _, tc := range []struct{ name, body string }{
+		{"missing version", `{}`}, {"unsupported version", `{"format_version":2}`},
+		{"unknown host setting", `{"format_version":1,"host":{"http_bnd":"127.0.0.1:7080"}}`},
+		{"unexpected secret", `{"format_version":1,"mysql_password":"sample"}`},
+		{"ambiguous password", `{"format_version":1,"database":{"password":"unused","password_env":"A_TEST_SECRET"}}`},
+		{"empty password variable", `{"format_version":1,"database":{"password_env":""}}`},
+		{"duration without unit", `{"format_version":1,"host":{"drain":5}}`},
+		{"invalid reward deadline", `{"format_version":1,"host":{"reward_commit_timeout":"0s"}}`},
+		{"duplicate key", `{"format_version":1,"host":{"node":"a","node":"b"}}`},
+		{"null", `{"format_version":1,"network":null}`},
+		{"trailing data", `{"format_version":1}{}`},
+		{"invalid network", `{"format_version":1,"network":{"max_connections":0}}`},
+		{"invalid defaults", `{"format_version":1,"room_defaults":{"snapshot_interval_ticks":0}}`},
+		{"unknown mode", `{"format_version":1,"modes":{"areen":{}}}`},
+		{"unknown override", `{"format_version":1,"modes":{"farm":{"step_ticks":2}}}`},
+		{"unknown collection", `{"format_version":1,"storage_indexes":{"typo":[]}}`},
+		{"unknown matching mode", `{"format_version":1,"matchmaking_properties":{"typo":["rate"]}}`},
+		{"arena too large", `{"format_version":1,"modes":{"arena":{"max_players":3}}}`},
+		{"actors cannot hold guards", `{"format_version":1,"modes":{"expedition":{"max_actors":8}}}`},
+		{"override too slow", `{"format_version":1,"modes":{"farm":{"ticks_per_second":0}}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := loadServeSettings([]string{"-config", writeServeConfig(t, tc.body)})
+			if err == nil {
+				layouts, loadErr := exploration.Load("")
+				if loadErr != nil {
+					t.Fatal(loadErr)
+				}
+				_, err = cfg.modeConfigs(layouts)
+			}
+			if err == nil {
+				t.Fatal("invalid config accepted")
+			}
+		})
+	}
+}
+
+func TestLocalAndExplicitDatabaseFiles(t *testing.T) {
+	t.Setenv("ASTRA_CONFIG", "")
+	t.Chdir(t.TempDir())
+	if err := os.Mkdir("configs", 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join("configs", "config.local.json"), []byte(
+		`{"format_version":1,"database":{"host":"[::1]","name":"sandbox","user":"dev","password":"fixture@:/?"}}`,
+	), 0600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := loadServeSettings(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	missing := func(string) (string, bool) { return "", false }
+	db, err := c.Database.connection(missing)
+	if err != nil || db.Addr != "[::1]:3306" || db.DBName != "sandbox" || db.User != "dev" || db.Passwd != "fixture@:/?" {
+		t.Fatal("default discovery or structured MySQL credentials failed", err)
+	}
+
+	deployment := writeServeConfig(t, `{"format_version":1,"database":{"port":3307,"name":"deploy","user":"service","password_env":"TEST_ONLY_PASSWORD"}}`)
+	t.Setenv("ASTRA_CONFIG", deployment)
+	c, err = loadServeSettings(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Database.connection(missing); err == nil {
+		t.Fatal("accepted missing password variable")
+	}
+	db, err = c.Database.connection(func(key string) (string, bool) { return "env-value", key == "TEST_ONLY_PASSWORD" })
+	if err != nil || db.Addr != "127.0.0.1:3307" || db.DBName != "deploy" || db.Passwd != "env-value" {
+		t.Fatal("explicit configuration must be isolated from the local file", err)
+	}
+	db, err = c.Database.connection(func(key string) (string, bool) {
+		if key != "ASTRA_MYSQL_DSN" {
+			t.Fatal("DSN override must bypass password lookup")
+		}
+		return "temporary:fixture@tcp(127.0.0.1:3308)/isolated?timeout=2s", true
+	})
+	if err != nil || db.Addr != "127.0.0.1:3308" || db.DBName != "isolated" || db.Timeout != 2*time.Second {
+		t.Fatal("DSN override or its options were lost", err)
+	}
+	_, err = c.Database.connection(func(string) (string, bool) { return "invalid-test-secret", true })
+	if err == nil || strings.Contains(err.Error(), "invalid-test-secret") {
+		t.Fatal("invalid DSN should return a sanitized error")
+	}
+}
+
+func TestServeShippedExampleAndFilelessDefaults(t *testing.T) {
+	t.Setenv("ASTRA_CONFIG", "")
+	template, err := os.ReadFile(filepath.Join("..", "..", "configs", "config.example.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(t.TempDir())
+	def, err := loadServeSettings(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	example, err := loadServeSettings([]string{"-config", writeServeConfig(t, string(template))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	layouts, err := exploration.Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := def.modeConfigs(layouts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := example.modeConfigs(layouts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for key, room := range a {
+		if room != b[key] {
+			t.Fatalf("shipped example changed %s defaults: %+v vs %+v", key, room, b[key])
+		}
+	}
+	if example.Host.ClusterKeyEnv == nil || *example.Host.ClusterKeyEnv != "ASTRA_CLUSTER_KEY" {
+		t.Fatal("example must reference the cluster key by name")
+	}
+	example.Host.ClusterKeyEnv = nil // The sample spells out the builtin fallback variable.
+	if def.Network != example.Network || def.Host != example.Host {
+		t.Fatal("example network/host differs from defaults")
+	}
+}

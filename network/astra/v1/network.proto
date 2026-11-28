@@ -17,6 +17,7 @@ message Packet {
     Failure failure = 9;
     Events events = 10;
     RecordPatch records = 11;
+    InputBatch inputs = 12;
   }
 }
 
@@ -42,6 +43,30 @@ message Welcome {
   uint32 max_pending_actions = 12;
   uint32 max_action_lead_ticks = 13;
   repeated StateRecord records = 14;
+  uint32 input_queue_size = 15;
+  optional uint32 max_view_extrapolation_ticks = 16;
+  StateContracts state_contracts = 17;
+}
+
+message StateContracts {
+  repeated CollectionContract collections = 1;
+}
+
+message CollectionContract {
+  string collection = 1;
+  map<string, string> fields = 2;
+}
+
+// Reliable, consecutive samples from a mode-defined fixed-step input stream.
+message InputBatch {
+  uint64 epoch = 1;
+  uint64 first_sequence = 2;
+  repeated InputSample samples = 3;
+}
+
+message InputSample {
+  uint64 client_tick = 1;
+  bytes payload = 2;
 }
 
 message RecordKey {
@@ -59,6 +84,7 @@ message RecordPatch {
   uint64 tick = 2;
   repeated StateRecord upserts = 3;
   repeated RecordKey removed = 4;
+  uint64 last_input_sequence = 5;
 }
 
 message Move {
@@ -84,6 +110,7 @@ message RenderView {
   uint64 from_tick = 1;
   uint64 to_tick = 2;
   uint32 fraction = 3;
+  uint32 extrapolation_fraction = 4;
 }
 
 message Actor {
@@ -105,6 +132,7 @@ message Snapshot {
   uint64 tick = 2;
   uint64 last_move_sequence = 3;
   repeated Actor actors = 4;
+  uint64 last_input_sequence = 5;
 }
 
 enum ResultCode {
@@ -158,6 +186,7 @@ enum FailureCode {
   FAILURE_CODE_OVERLOADED = 6;
   FAILURE_CODE_ROOM_CLOSED = 7;
   FAILURE_CODE_IDENTITY_IN_USE = 8;
+  FAILURE_CODE_RECORD_VIEW_LIMIT = 9;
 }
 
 message Failure {

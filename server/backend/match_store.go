@@ -8,7 +8,7 @@ import (
 	"errors"
 	"time"
 
-	netcode "github.com/kiroeko/astra-wanderer/server"
+	"github.com/kiroeko/astra-wanderer/server/netcode"
 )
 
 const matchGateName = `CONCAT('astra-match-', LEFT(SHA2(DATABASE(), 256), 40))`

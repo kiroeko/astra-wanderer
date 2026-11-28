@@ -119,7 +119,6 @@ internal sealed class NativeTransport : IDisposable
 
     public void Dispose() => _endpoint.Dispose();
 
-    internal static uint SimulationTickRate => Imports.SimulationTickRate();
 
     internal static Position StepMove(ActorState actor, MoveDirection input)
     {
@@ -184,9 +183,6 @@ internal sealed class NativeTransport : IDisposable
 
         [DllImport(Library, EntryPoint = "astra_abi_version", CallingConvention = Cdecl, ExactSpelling = true)]
         internal static extern uint AbiVersion();
-
-        [DllImport(Library, EntryPoint = "astra_sim_tick_rate", CallingConvention = Cdecl, ExactSpelling = true)]
-        internal static extern uint SimulationTickRate();
 
         [DllImport(Library, EntryPoint = "astra_step_move", CallingConvention = Cdecl, ExactSpelling = true)]
         internal static extern void StepMove(int x, int z, int dx, int dz, int speed, out int nextX, out int nextZ);

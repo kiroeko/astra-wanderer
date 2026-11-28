@@ -6,12 +6,13 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
 
-	netcode "github.com/kiroeko/astra-wanderer/server"
-	"github.com/kiroeko/astra-wanderer/server/exploration"
+	"github.com/kiroeko/astra-wanderer/server/gameplay/exploration"
+	"github.com/kiroeko/astra-wanderer/server/netcode"
 )
 
 const (
@@ -50,8 +51,8 @@ type PickupReceipt struct {
 	Progress ExplorationProgress `json:"progress"`
 }
 
-func (q *RewardQueue) OnGuardDefeat(defeated uint32, drop exploration.Drop) func(netcode.RoomEvents) error {
-	return func(batch netcode.RoomEvents) error {
+func (q *RewardQueue) OnGuardDefeat(defeated uint32, drop exploration.Drop) func(context.Context, netcode.RoomEvents) error {
+	return func(ctx context.Context, batch netcode.RoomEvents) error {
 		var pending []pendingDrop
 		for _, event := range batch.Events {
 			if event.Kind != defeated || len(event.Payload) == 0 {
@@ -70,14 +71,14 @@ func (q *RewardQueue) OnGuardDefeat(defeated uint32, drop exploration.Drop) func
 				pending = append(pending, pendingDrop{
 					Loot: Loot{ID: hex.EncodeToString(digest[:]), Position: position,
 						Item: ItemStack{Key: drop.Item, Quantity: drop.Quantity}, Experience: drop.Experience},
-					room: batch.Room, character: member.Principal, expiresAt: time.Now().UTC().Add(lootLifetime),
+					room: batch.Room, character: member.Principal, expiresAt: batch.OccurredAt.Add(lootLifetime),
 				})
 			}
 		}
 		if len(pending) == 0 {
 			return nil
 		}
-		return q.enqueue(rewardWork{drops: pending})
+		return q.commit(ctx, func(ctx context.Context) error { return q.store.stageDrops(ctx, pending) })
 	}
 }
 
@@ -86,9 +87,19 @@ func (s *Store) stageDrops(ctx context.Context, drops []pendingDrop) error {
 		for _, drop := range drops {
 			_, err := tx.ExecContext(ctx, `INSERT INTO exploration_drops
 				(id, room_id, character_id, position_x, position_z, item_key, quantity, experience, expires_at)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE id = id`,
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 				drop.ID, drop.room, drop.character, drop.Position.X, drop.Position.Z, drop.Item.Key, drop.Item.Quantity,
-				drop.Experience, drop.expiresAt)
+				drop.Experience, drop.expiresAt.Truncate(time.Microsecond))
+			if errors.Is(duplicateRecord(err), ErrConflict) {
+				var same bool
+				err = tx.QueryRowContext(ctx, `SELECT room_id = ? AND character_id = ? AND position_x = ? AND position_z = ?
+					AND item_key = ? AND quantity = ? AND experience = ? AND expires_at = ? FROM exploration_drops WHERE id = ?`,
+					drop.room, drop.character, drop.Position.X, drop.Position.Z, drop.Item.Key, drop.Item.Quantity, drop.Experience,
+					drop.expiresAt.Truncate(time.Microsecond), drop.ID).Scan(&same)
+				if err == nil && !same {
+					return struct{}{}, ErrConflict
+				}
+			}
 			if err != nil {
 				return struct{}{}, err
 			}

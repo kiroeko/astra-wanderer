@@ -336,6 +336,23 @@ function Seasons({ seasons, modes, mode, setMode, level, action }) {
     <label>结束时间<input name="ends" type="datetime-local" required /></label><button className="primary">创建赛季</button></form></Card>}</>;
 }
 
+function RuntimeSettings({ settings, action, openRooms }) {
+  return <Card title="服务器运行设置" action={<button className="secondary" onClick={openRooms}>管理房间准入</button>}>
+    <Table headers={['设置', '作用域', '默认值', '当前值']} rows={Object.values(settings).map((item) =>
+      <tr key={item.key}><td><b>{item.label}</b><small>{item.effect}</small></td><td>{item.scope}</td>
+        <td>{item.default} {item.unit}<small>{item.minimum}–{item.maximum} {item.unit}</small></td>
+        <td><form className="button-row" key={item.revision || 'default'} onSubmit={(event) => {
+          event.preventDefault();
+          const value = Number(new FormData(event.currentTarget).get('value'));
+          action({ title: '更新运行设置', target: `${item.label} · ${value} ${item.unit}`,
+            path: `/v1/admin/runtime-settings/${encoded(item.key)}`, method: 'PUT',
+            requestKey: crypto.randomUUID(), body: { value } });
+        }}><input type="number" aria-label={item.label} name="value" defaultValue={item.value}
+          min={item.minimum} max={item.maximum} step="1" required /><button className="secondary">应用</button></form></td></tr>
+    )} />
+  </Card>;
+}
+
 function ConfigReleases({ releases, action }) {
   const [error, setError] = useState('');
   function publish(event) {
@@ -355,10 +372,10 @@ function ConfigReleases({ releases, action }) {
     action({ title: '发布配置', target: `${key} · ${rollout_percent}%`, path: '/v1/admin/configs', method: 'POST',
       requestKey: crypto.randomUUID(), body: { key, effective_at: time ? new Date(time).toISOString() : null, rollout_percent, value } });
   }
-  return <><Card title="配置版本"><Table headers={['配置键', '版本', '生效时间', '玩家比例', '内容']} rows={releases.map((release) =>
+  return <><Card title="业务配置版本"><Table headers={['配置键', '版本', '生效时间', '玩家比例', '内容']} rows={releases.map((release) =>
     <tr key={release.id}><td>{release.key}</td><td className="mono">{release.id}</td><td>{formatTime(release.effective_at)}</td>
       <td>{release.rollout_percent}%</td><td className="message-body">{JSON.stringify(release.value)}</td></tr>)} /></Card>
-    <Card title="发布新版本"><form className="season-form" onSubmit={publish}>
+    <Card title="发布业务配置"><form className="season-form" onSubmit={publish}>
       <label>配置键<input name="key" maxLength="48" pattern="[A-Za-z0-9_.\u002d]+" required /></label>
       <label>生效时间<input name="effective" type="datetime-local" /></label>
       <label>玩家比例 (%)<input name="rollout" type="number" min="1" max="100" defaultValue="100" required /></label>
@@ -391,7 +408,7 @@ function Tournaments({ tournaments, modes, action }) {
 function Audit({ events, older, open }) {
   const actions = { ban: '封禁账号', remove_ban: '解除封禁', change_role: '更改权限', kick: '移除席位', close_room: '关闭房间',
     room_admission: '调整房间准入', drain_node: '排空节点', remove_chat: '移除消息', create_season: '创建赛季', grant_assets: '补发资产',
-    publish_config: '发布配置', create_tournament: '创建赛事' };
+    publish_config: '发布业务配置', set_runtime_setting: '更新运行设置', create_tournament: '创建赛事' };
   return <Card title="操作记录" action={events.length > 0 && <button className="secondary" onClick={older}>加载更早</button>}>
     <Table headers={['时间', '操作者', '操作', '目标', '结果', '详情']} rows={events.map((event) => <tr key={event.id}>
       <td>{formatTime(event.created_at)}</td><td>{event.actor}</td><td>{actions[event.action] || event.action}</td>
@@ -411,6 +428,7 @@ function Console({ session, logout, api }) {
   const [events, setEvents] = useState([]);
   const [seasons, setSeasons] = useState([]);
   const [releases, setReleases] = useState([]);
+  const [runtimeSettings, setRuntimeSettings] = useState({});
   const [tournaments, setTournaments] = useState([]);
   const [query, setQuery] = useState('');
   const [mode, setMode] = useState('arena');
@@ -449,7 +467,11 @@ function Console({ session, logout, api }) {
       if (active === 'accounts') setPeople(await api(`/v1/admin/accounts?search=${encoded(query)}`));
       if (active === 'chat') setMessages(await api('/v1/admin/chat'));
       if (active === 'seasons') setSeasons(await api(`/v1/admin/seasons/${encoded(mode)}`));
-      if (active === 'configs' && level >= 2) setReleases(await api('/v1/admin/configs'));
+      if (active === 'configs' && level >= 2) {
+        const [releases, settings] = await Promise.all([api('/v1/admin/configs'), api('/v1/admin/runtime-settings')]);
+        setReleases(releases);
+        setRuntimeSettings(settings);
+      }
       if (active === 'tournaments' && level >= 2) setTournaments(await api('/v1/admin/tournaments'));
       if (active === 'audit' && level >= 2) setEvents(await api('/v1/admin/audit'));
     } catch (error) { setNotice({ error: true, text: error.message }); }
@@ -520,7 +542,10 @@ function Console({ session, logout, api }) {
           action={openConfirmation} api={api} assetRefresh={assetRefresh} />}
         {tab === 'chat' && <ChatReview messages={messages} action={openConfirmation} />}
         {tab === 'seasons' && <Seasons seasons={seasons} modes={dashboard?.modes ?? []} mode={mode} setMode={setMode} level={level} action={openConfirmation} />}
-        {tab === 'configs' && level >= 2 && <ConfigReleases releases={releases} action={openConfirmation} />}
+        {tab === 'configs' && level >= 2 && <>
+          <RuntimeSettings settings={runtimeSettings} action={openConfirmation} openRooms={() => setTab('rooms')} />
+          <ConfigReleases releases={releases} action={openConfirmation} />
+        </>}
         {tab === 'tournaments' && level >= 2 && <Tournaments tournaments={tournaments} modes={dashboard?.modes ?? []} action={openConfirmation} />}
         {tab === 'audit' && level >= 2 && <Audit events={events} older={older} open={setDetails} />}
       </div>

@@ -12,11 +12,12 @@ public sealed class GameClient : IDisposable
     private const uint ProtocolVersion = 1;
     private const int MaxPayloadBytes = 512;
     private readonly ClientOptions _options;
-    private readonly bool _nativeMovement;
     private readonly MovementPredictor _movement;
-    private readonly RemoteTimeline _remote;
+    private RemoteTimeline _remote;
+    private bool _stampExtrapolation;
     private readonly HeartbeatProbes _probes;
     private readonly SnapshotTiming _snapshotTiming;
+    private readonly StepInputQueue _stepInputs = new();
     private readonly List<PendingAction> _pending = [];
     private readonly List<ActionReceipt> _results = [];
     private readonly List<WorldNotice> _events = [];
@@ -50,7 +51,6 @@ public sealed class GameClient : IDisposable
     {
         _options = options ?? new ClientOptions();
         _options.Validate();
-        _nativeMovement = movement is null;
         _movement = new MovementPredictor(_options, movement ?? (_options.Map is { } map
             ? NativeTransport.MapMovement(map)
             : NativeTransport.StepMove));
@@ -70,6 +70,10 @@ public sealed class GameClient : IDisposable
     public ulong LatestTick => _latest?.Tick ?? 0;
     public ulong PredictedTick => _movement.Tick;
     public ulong LastMoveAcknowledged { get; private set; }
+    public ulong LastInputAcknowledged => _stepInputs.Acknowledged;
+    public int InputQueueSize => _stepInputs.Capacity;
+    /// <summary>Ordered samples after the last consumed input. Read before the next queue mutation or Update.</summary>
+    public ReadOnlySpan<StepInputSample> PendingStepInputs => _stepInputs.Pending;
     public double RemoteRenderTick => _remote.RenderTick;
     public double RoundTripMilliseconds => 1_000 * (_clock?.RttSeconds ?? 0);
     public double JitterMilliseconds => 1_000 * (_clock?.JitterSeconds ?? 0);
@@ -88,11 +92,14 @@ public sealed class GameClient : IDisposable
     public ReadOnlySpan<WorldNotice> Events => CollectionsMarshal.AsSpan(_events);
     public IReadOnlyDictionary<RoomRecordKey, ReadOnlyMemory<byte>> Records { get; }
     public ulong RecordsTick { get; private set; }
+    public ulong RecordsInputAcknowledged { get; private set; }
     public event System.Action<ActionPrediction>? PredictionChanged;
     /// <summary>Reports each new predicted tick during Update.</summary>
     public event System.Action<PredictionStep>? PredictionStepped;
     /// <summary>Reports an applied baseline, snapshot or record patch during Update.</summary>
     public event System.Action<AuthorityUpdate>? AuthorityUpdated;
+    internal StateContracts? ActiveStateContracts { get; private set; }
+    internal event System.Action<StateContracts?>? CheckingStateContracts;
 
     /// <summary>Bind the Windows DLL by path before the first connection.</summary>
     public static void LoadNativeLibrary(string path) => NativeTransport.LoadLibrary(path);
@@ -157,6 +164,8 @@ public sealed class GameClient : IDisposable
         _transport = null;
         _records.Clear();
         RecordsTick = 0;
+        RecordsInputAcknowledged = 0;
+        ActiveStateContracts = null;
         State = ClientState.Disconnected;
     }
 
@@ -169,6 +178,13 @@ public sealed class GameClient : IDisposable
 
     public bool TryQueueAction(uint kind, ReadOnlySpan<byte> payload, out ulong sequence) =>
         TryQueueAction(kind, payload, predicted: false, out sequence);
+
+    /// <summary>Queue one mode-defined fixed-step sample. A full window returns false without allocating a sequence.</summary>
+    public bool TryQueueStepInput(ulong clientTick, ReadOnlySpan<byte> payload, out ulong sequence)
+    {
+        sequence = 0;
+        return State == ClientState.Active && _stepInputs.TryQueue(clientTick, payload, out sequence);
+    }
 
     /// <summary>Start a local effect and reconcile it with the authoritative action receipt.</summary>
     public bool TryQueuePredictedAction(uint kind, ReadOnlySpan<byte> payload, out ulong sequence) =>
@@ -189,7 +205,7 @@ public sealed class GameClient : IDisposable
             IssuedTick = Math.Max(LatestTick, _movement.Tick) + 1,
             ViewTick = (ulong)_remote.RenderTick,
             Payload = ByteString.CopyFrom(payload),
-            View = _remote.CaptureView(),
+            View = _remote.CaptureView(_stampExtrapolation),
         };
         var pending = new PendingAction(sequence, kind, predicted, new Packet { Action = action }.ToByteArray());
         _pending.Add(pending);
@@ -307,10 +323,11 @@ public sealed class GameClient : IDisposable
                 _latest = frame;
                 _lastRoomActivity = now;
                 LastMoveAcknowledged = snapshot.LastMoveSequence;
+                _stepInputs.Confirm(snapshot.LastInputSequence);
                 _clock!.Observe(frame.Tick, now);
                 _snapshotTiming.Observe(frame.Tick, now);
                 _movement.Reconcile(frame.Tick, local);
-                AuthorityUpdated?.Invoke(new(frame.Tick, AuthorityStream.Snapshot, false));
+                AuthorityUpdated?.Invoke(new(frame.Tick, AuthorityStream.Snapshot, false) { ConsumedInputSequence = snapshot.LastInputSequence });
             }
         }
         if (packet.Pong is { } pong && pong.Epoch == _epoch && pong.ServerTick >= _baselineTick && pong.ServerTick < (1UL << 52) &&
@@ -324,8 +341,9 @@ public sealed class GameClient : IDisposable
         if (packet.Records is { } records && records.Epoch == _epoch && records.Tick > RecordsTick)
         {
             ApplyRecords(records.Tick, records.Upserts, records.Removed);
+            RecordsInputAcknowledged = records.LastInputSequence;
             _lastRoomActivity = now;
-            AuthorityUpdated?.Invoke(new(records.Tick, AuthorityStream.Records, false));
+            AuthorityUpdated?.Invoke(new(records.Tick, AuthorityStream.Records, false) { ConsumedInputSequence = records.LastInputSequence });
         }
         if (packet.Events is { } events && events.Epoch == _epoch && events.Tick > _eventTick)
         {
@@ -348,15 +366,21 @@ public sealed class GameClient : IDisposable
             welcome.TicksPerSecond is 0 or > 240 ||
             welcome.MoveIntervalTicks == 0 || welcome.MoveIntervalTicks > welcome.TicksPerSecond ||
             welcome.SnapshotIntervalTicks == 0 || welcome.SnapshotIntervalTicks > welcome.TicksPerSecond ||
-            welcome.MaxPendingActions is 0 or > 127 || welcome.MaxActionLeadTicks > welcome.TicksPerSecond * 2)
+            welcome.MaxPendingActions is 0 or > 127 || welcome.MaxActionLeadTicks > welcome.TicksPerSecond * 2 ||
+            welcome.InputQueueSize > 128)
             throw new InvalidDataException("Invalid Astra welcome.");
-        if (_nativeMovement && welcome.TicksPerSecond != NativeTransport.SimulationTickRate)
-            throw new InvalidDataException("The native movement rules and room tick rate differ.");
         var frame = SnapshotFrame.FromWire(baseline);
         if (!frame.TryActor(welcome.ActorId, out var local) || ActorId != 0 && ActorId != welcome.ActorId)
             throw new InvalidDataException("Invalid local seat.");
 
+        var contracts = welcome.StateContracts;
+        if (contracts != null && (contracts.CalculateSize() > 8 * 1024 ||
+            contracts.Collections.Select(c => c.Collection).Distinct(StringComparer.Ordinal).Count() != contracts.Collections.Count))
+            throw new InvalidDataException("Invalid room state contracts.");
+        CheckingStateContracts?.Invoke(contracts);
+        ActiveStateContracts = contracts;
         ApplyRecords(frame.Tick, welcome.Records, Array.Empty<Wire.RecordKey>());
+        RecordsInputAcknowledged = baseline.LastInputSequence;
         _latest = frame;
         _token = welcome.ResumeToken;
         ActorId = welcome.ActorId;
@@ -367,6 +391,7 @@ public sealed class GameClient : IDisposable
         _predictionLead = Math.Min(_options.PredictionLeadTicks, welcome.MaxActionLeadTicks);
         _maxPending = welcome.MaxPendingActions;
         _moveSequence = LastMoveAcknowledged = baseline.LastMoveSequence;
+        _stepInputs.Resume((int)welcome.InputQueueSize, baseline.LastInputSequence);
         _actionSequence = Math.Max(_actionSequence, welcome.LastActionSequence);
         _nextMoveTick = frame.Tick;
         _nextPing = now;
@@ -374,12 +399,15 @@ public sealed class GameClient : IDisposable
         _clock = new ServerClock(_rate, welcome.SnapshotIntervalTicks, frame.Tick, now);
         _snapshotTiming.Reset(_rate, frame.Tick, now);
         _movement.Reset(frame.Tick, local);
+        _stampExtrapolation = welcome.HasMaxViewExtrapolationTicks;
+        var maxLead = _stampExtrapolation ? Math.Min(_options.ExtrapolationTicks, welcome.MaxViewExtrapolationTicks) : _options.ExtrapolationTicks;
+        _remote = new RemoteTimeline(_options.SnapshotHistorySize, maxLead);
         _remote.Reset(frame);
         foreach (var pending in _pending)
             pending.Sent = false;
         State = ClientState.Active;
-        AuthorityUpdated?.Invoke(new(frame.Tick, AuthorityStream.Snapshot, true));
-        AuthorityUpdated?.Invoke(new(frame.Tick, AuthorityStream.Records, true));
+        AuthorityUpdated?.Invoke(new(frame.Tick, AuthorityStream.Snapshot, true) { ConsumedInputSequence = baseline.LastInputSequence });
+        AuthorityUpdated?.Invoke(new(frame.Tick, AuthorityStream.Records, true) { ConsumedInputSequence = baseline.LastInputSequence });
     }
 
     private void ApplyRecords(ulong tick, IList<StateRecord> upserts, IList<Wire.RecordKey> removed)
@@ -461,6 +489,7 @@ public sealed class GameClient : IDisposable
         }
         _snapshotTiming.Advance(delta, clock.JitterSeconds);
         _remote.Advance(estimate - _snapshotTiming.DelaySeconds * _rate);
+        _stepInputs.Flush(transport, _epoch);
 
         foreach (var pending in _pending)
         {
@@ -500,6 +529,7 @@ public sealed class GameClient : IDisposable
 
     private void AbandonPredictions()
     {
+        _stepInputs.Reset();
         var abandoned = _pending.FindAll(pending => pending.Predicted);
         _pending.Clear();
         foreach (var pending in abandoned)

@@ -13,3 +13,5 @@
 /admin/dist/
 /admin/.env.local
 /admin/.env.*.local
+/server/configs/*.local.json
+__pycache__/

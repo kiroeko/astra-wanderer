@@ -1,0 +1,86 @@
+{
+  "format_version": 1,
+  "database": {
+    "host": "127.0.0.1",
+    "port": 3306,
+    "name": "astra",
+    "user": "astra",
+    "password_env": "ASTRA_MYSQL_PASSWORD"
+  },
+  "host": {
+    "http": "127.0.0.1:7080",
+    "udp": "127.0.0.1:7000",
+    "node": "local",
+    "cluster": false,
+    "cluster_key_env": "ASTRA_CLUSTER_KEY",
+    "drain": "3s",
+    "reward_commit_timeout": "2s"
+  },
+  "smtp": {
+    "enabled": false,
+    "address": "smtp.example.com:587",
+    "from": "accounts@example.com",
+    "user": "relay-user",
+    "password_env": "ASTRA_SMTP_PASSWORD"
+  },
+  "steam": {
+    "enabled": false,
+    "app_id": 0,
+    "web_key_env": "ASTRA_STEAM_WEB_KEY",
+    "products": {}
+  },
+  "network": {
+    "poll_interval": "2ms",
+    "join_timeout": "5s",
+    "max_rooms": 64,
+    "max_connections": 1024,
+    "max_messages_per_poll": 256
+  },
+  "gameplay": {
+    "enabled_modes": ["arena", "farm", "expedition", "forest-chamber"],
+    "character_templates": [
+      {
+        "key": "vanguard",
+        "name": "海军先锋",
+        "initial": {
+          "level": 1,
+          "attributes": { "max_health": 200, "move_units_per_tick": 80, "attack_damage": 10, "attack_range": 1000 }
+        }
+      }
+    ],
+    "arena_victory": { "gold": 25, "item": { "key": "arena-medal", "quantity": 1 } }
+  },
+  "room_defaults": {
+    "ticks_per_second": 60,
+    "move_interval_ticks": 2,
+    "snapshot_interval_ticks": 3,
+    "move_timeout_ticks": 12,
+    "resume_ticks": 900,
+    "rewind_ticks": 18,
+    "max_view_extrapolation_ticks": 2,
+    "max_action_age_ticks": 60,
+    "max_action_lead_ticks": 12,
+    "max_players": 8,
+    "max_actors": 64,
+    "max_events_per_tick": 64,
+    "inbox_size": 512,
+    "peer_inbox_size": 32,
+    "reliable_queue_size": 128,
+    "result_history_size": 128,
+    "input_queue_size": 32,
+    "inputs_per_tick": 1
+  },
+  "modes": {
+    "arena": { "max_players": 2 },
+    "expedition": { "max_players": 8 },
+    "forest-chamber": { "max_players": 2 }
+  },
+  "matchmaking_properties": {
+    "arena": ["pace", "rating"],
+    "expedition": ["pace", "rating"]
+  },
+  "storage_indexes": {
+    "preferences": [{ "name": "volume", "path": "audio.volume", "kind": "number" }],
+    "profile": [{ "name": "title", "path": "title", "kind": "string" }]
+  }
+}

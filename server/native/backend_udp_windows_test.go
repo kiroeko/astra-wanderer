@@ -18,8 +18,8 @@ import (
 	"testing"
 	"time"
 
-	netcode "github.com/kiroeko/astra-wanderer/server"
 	"github.com/kiroeko/astra-wanderer/server/backend"
+	"github.com/kiroeko/astra-wanderer/server/netcode"
 	"github.com/kiroeko/astra-wanderer/server/wire"
 	"google.golang.org/protobuf/proto"
 )
@@ -59,11 +59,11 @@ func TestBackendHTTPAndManagedUDP(t *testing.T) {
 	address := fmt.Sprintf("127.0.0.1:%d", transport.Port())
 	arena := netcode.DefaultRoomConfig()
 	arena.MaxPlayers = ArenaPlayerCapacity
-	rewards := backend.NewRewardQueue()
+	rewards := backend.NewRewardQueue(store, backend.DefaultRewardCommitTimeout)
 	rooms, err := backend.NewRooms(network, backend.Node{ID: "test", UDP: address, API: "http://127.0.0.1", DirectIP: true},
 		[]backend.Mode{{Key: "arena", Options: netcode.RoomOptions{
 			Config: arena, NewWorld: lib.NewArena,
-			ObserveEvents: rewards.OnDefeat("arena", ArenaDefeatedEvent, ArenaNPC, 25, backend.ItemStack{Key: "arena-medal", Quantity: 1}),
+			CommitEvents: rewards.OnDefeat("arena", ArenaDefeatedEvent, ArenaNPC, 25, backend.ItemStack{Key: "arena-medal", Quantity: 1}),
 		}}})
 	if err != nil {
 		t.Fatal(err)

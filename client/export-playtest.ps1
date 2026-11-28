@@ -74,7 +74,7 @@ try {
     $serverPath = (Resolve-Path (Join-Path $PSScriptRoot '../server')).Path
     $nativePath = Join-Path $serverPath 'out/bridge/Release/astra_native.dll'
     if (!(Test-Path -LiteralPath $nativePath)) {
-        throw 'Build astra_native.dll using the Windows x64 instructions in server/README.md.'
+        throw 'Build astra_native.dll using the Windows x64 instructions in docs/server/README.md.'
     }
 
     if (!$RuntimeDirectory) {

@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 
-	netcode "github.com/kiroeko/astra-wanderer/server"
+	"github.com/kiroeko/astra-wanderer/server/netcode"
 )
 
 const persistedWorldFormat = 1

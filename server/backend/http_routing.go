@@ -12,7 +12,7 @@ import (
 	"net/http"
 	"strings"
 
-	netcode "github.com/kiroeko/astra-wanderer/server"
+	"github.com/kiroeko/astra-wanderer/server/netcode"
 )
 
 const clusterHeader = "X-Astra-Host-Key"
@@ -131,6 +131,10 @@ func (a *API) registerHostRoutes() {
 		}
 		if !validKey(input.Owner, 64) || !validKey(input.RequestID, 96) {
 			return ErrInvalid
+		}
+		if _, enabled := a.rooms.modes[input.Request.Mode]; !enabled {
+			// The entry node offers this mode. Try another host during rolling changes.
+			return netcode.ErrRoomLocked
 		}
 		room, err := a.rooms.create(r.Context(), input.Owner, input.Request, input.RequestID, input.Match)
 		return respond(w, room, err)

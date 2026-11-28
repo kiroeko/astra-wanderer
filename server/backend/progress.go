@@ -6,7 +6,7 @@ import (
 	"errors"
 	"time"
 
-	netcode "github.com/kiroeko/astra-wanderer/server"
+	"github.com/kiroeko/astra-wanderer/server/netcode"
 )
 
 const checkpointInterval = 10 * time.Second

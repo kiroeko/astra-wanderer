@@ -15,7 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	netcode "github.com/kiroeko/astra-wanderer/server"
+	"github.com/kiroeko/astra-wanderer/server/netcode"
 )
 
 const hostLease = 12 * time.Second
@@ -31,10 +31,13 @@ type roomDirectory struct {
 	client      *http.Client
 }
 
+// ValidClusterKey checks whether a shared host credential can be used for routing.
+func ValidClusterKey(key string) bool { return len(key) >= 32 && len(key) <= 256 }
+
 // EnableCluster acquires this process's host lease before starting its HTTP
 // and UDP listeners. All hosts share a database and a host credential.
 func (r *Rooms) EnableCluster(ctx context.Context, store *Store, key string) error {
-	if r.directory != nil || store == nil || len(key) < 32 || len(key) > 256 ||
+	if r.directory != nil || store == nil || !ValidClusterKey(key) ||
 		!validHostOrigin(r.node.API) {
 		return ErrInvalid
 	}

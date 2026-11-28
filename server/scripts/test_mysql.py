@@ -57,6 +57,15 @@ def temporary_mysql(mysql_bin: Path, directory: Path):
         f"[client]\nuser=root\npassword={password}\nprotocol=TCP\nhost=127.0.0.1\nport={port}\n",
         encoding="ascii",
     )
+    configs = directory / "configs"
+    configs.mkdir()
+    (configs / "config.local.json").write_text(json.dumps({
+        "format_version": 1,
+        "host": {"record_directory": "../journals", "cluster_key_env": "ASTRA_TEST_CLUSTER_KEY"},
+        "smtp": {"enabled": False}, "steam": {"enabled": False},
+        "modes": {"farm": {"ticks_per_second": 30}},
+        "database": {"host": "127.0.0.1", "port": port, "name": "astra_test", "user": "root", "password": password},
+    }), encoding="ascii")
     client_options = [f"--defaults-file={defaults}", "--connect-timeout=1"]
     process = subprocess.Popen([
         *common, "--bind-address=127.0.0.1", f"--port={port}", "--mysqlx=OFF",
@@ -87,7 +96,7 @@ def temporary_mysql(mysql_bin: Path, directory: Path):
 
 @contextmanager
 def game_host(binary: Path, native: Path, directory: Path, env: dict[str, str], node: str,
-              authority: Path | None = None, tls_paths: tuple[Path, Path] | None = None):
+              authority: Path | None = None, tls_paths: tuple[Path, Path] | None = None, cluster: bool = True):
     address = f"127.0.0.1:{available_port()}"
     origin = f"{'https' if tls_paths else 'http'}://{address}"
     log = directory / f"{node}.log"
@@ -99,7 +108,7 @@ def game_host(binary: Path, native: Path, directory: Path, env: dict[str, str], 
         trust = ssl.create_default_context(cafile=str(certificate))
     with log.open("wb") as output:
         process = subprocess.Popen([
-            binary, "serve", "-node", node, "-cluster",
+            binary, "serve", "-node", node, f"-cluster={str(cluster).lower()}",
             "-http", address, "-udp", "127.0.0.1:0", "-dll", native, *credentials,
         ], env=env, stdout=output, stderr=output, creationflags=subprocess.CREATE_NO_WINDOW)
         try:
@@ -123,20 +132,56 @@ def game_host(binary: Path, native: Path, directory: Path, env: dict[str, str], 
                 process.wait(timeout=6)
 
 
+def check_existing_v1(exe: Path, mysql_bin: Path, directory: Path, env: dict[str, str], config: Path) -> None:
+    mysql = mysql_bin / "mysql.exe"
+    client = [mysql, f"--defaults-file={directory / 'client.ini'}", "--batch", "--skip-column-names"]
+    # A pre-index development database already has a v1 ledger and character data.
+    subprocess.run([*client, "--execute", """
+        CREATE DATABASE astra_early_v1;
+        USE astra_early_v1;
+        CREATE TABLE goose_db_version LIKE astra_test.goose_db_version;
+        INSERT INTO goose_db_version SELECT * FROM astra_test.goose_db_version;
+        CREATE TABLE characters LIKE astra_test.characters;
+        INSERT INTO characters SELECT * FROM astra_test.characters;
+    """], check=True, timeout=10)
+    query = "SELECT id, save_data, save_version FROM characters ORDER BY id"
+    saved = subprocess.check_output([*client, "astra_early_v1", "--execute", query], timeout=10)
+    if not saved:
+        raise RuntimeError("empty character fixture for legacy v1")
+    settings = json.loads(config.read_text(encoding="utf-8"))
+    settings["database"]["name"] = "astra_early_v1"
+    legacy = directory / "early-v1.json"
+    legacy.write_text(json.dumps(settings), encoding="utf-8")
+    subprocess.run([exe, "migrate", "-config", legacy], env=env, check=True, timeout=20)
+    counts = subprocess.check_output([*client, "astra_early_v1", "--execute", """
+        SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE()
+            AND table_name IN ('storage_index_scopes','storage_index_definitions','storage_index_values');
+        SELECT COUNT(*) FROM goose_db_version WHERE version_id=1 AND is_applied;
+    """], timeout=10)
+    after = subprocess.check_output([*client, "astra_early_v1", "--execute", query], timeout=10)
+    if counts.splitlines() != [b"3", b"1"] or after != saved:
+        raise RuntimeError("v1 bootstrap lost data, index tables or the migration ledger")
+    print("Earlier v1 character saves survived provisioning the new index tables.")
+
+
 def check_cluster(directory: Path, native: Path, env: dict[str, str], godot: Path | None, certified: bool,
-                  openssl: Path | None) -> None:
+                  openssl: Path | None, mysql_bin: Path) -> None:
     if os.name != "nt":
         raise RuntimeError("the bundled UDP bridge currently targets Windows x64")
     exe = directory / "astra.exe"
     subprocess.run(["go", "build", "-o", exe, "./cmd/astra"], cwd=SERVER, env=env, check=True, timeout=60)
     env = dict(env, ASTRA_MYSQL_DSN=env["ASTRA_TEST_MYSQL_DSN"], ASTRA_CLUSTER_KEY=secrets.token_hex(32))
     hidden = subprocess.CREATE_NO_WINDOW
-    subprocess.run([exe, "migrate"], env=env, check=True, timeout=10, creationflags=hidden)
+    # Exercise file-only discovery against this fixture; the other node uses the temporary DSN override.
+    config = directory / "configs" / "config.local.json"
+    file_env = {k: v for k, v in env.items() if k not in {"ASTRA_MYSQL_DSN", "ASTRA_CONFIG"}}
+    file_env["ASTRA_TEST_CLUSTER_KEY"] = file_env.pop("ASTRA_CLUSTER_KEY")
+    subprocess.run([exe, "migrate"], cwd=directory, env=file_env, check=True, timeout=10, creationflags=hidden)
     operator_email = "cluster-check@example.test"
     operator_password = secrets.token_hex(24)
-    subprocess.run([exe, "provision-admin", "-email", operator_email, "-name", "Cluster check"],
-                   env=dict(env, ASTRA_ADMIN_PASSWORD=operator_password), check=True, timeout=10, creationflags=hidden)
-    with game_host(exe, native, directory, env, "check-lobby") as lobby:
+    subprocess.run([exe, "provision-admin", "-config", config, "-email", operator_email, "-name", "Cluster check"],
+                   env=dict(file_env, ASTRA_ADMIN_PASSWORD=operator_password), check=True, timeout=10, creationflags=hidden)
+    with game_host(exe, native, directory, dict(file_env, ASTRA_CONFIG=str(config)), "check-lobby") as lobby:
         with game_host(exe, native, directory, env, "check-arena") as worker:
             subprocess.run(["dotnet", env["ASTRA_CLIENT_TEST_DLL"], "backend", lobby, worker], check=True, timeout=30)
             subprocess.run(["dotnet", env["ASTRA_CLIENT_TEST_DLL"], "exploration", lobby, worker], check=True, timeout=45)
@@ -145,8 +190,25 @@ def check_cluster(directory: Path, native: Path, env: dict[str, str], godot: Pat
             if godot is not None and not certified:
                 check_godot(godot, lobby, native, env, operator_email, operator_password)
             check_operator_routing(lobby, worker, operator_email, operator_password)
+    check_gameplay_rules(exe, native, directory, env)
     check_queue_recovery(exe, native, directory, env)
     check_world_recovery(exe, native, directory, env)
+    check_existing_v1(exe, mysql_bin, directory, file_env, config)
+    recordings = sorted((directory / "journals").glob("*.jsonl"), key=lambda path: path.stat().st_size, reverse=True)
+    for recording in recordings:
+        with recording.open(encoding="utf-8") as source:
+            header = json.loads(source.readline())
+        if header.get("Ruleset") == "farm/v1" and header["Config"]["TicksPerSecond"] == 30:
+            break
+    else:
+        raise RuntimeError("no 30 Hz farm recording generated by the configured room hosts")
+    replay = [exe, "replay", "-file", recording, "-allow-prefix"]
+    report = json.loads(subprocess.check_output(replay, env=env, timeout=20))
+    last = report["LastTick"]
+    frames = subprocess.check_output([*replay, "-ticks", f"{last},0"], env=env, timeout=20)
+    if last == 0 or [json.loads(line)["Tick"] for line in frames.splitlines()] != [last, 0]:
+        raise RuntimeError("unable to seek the configured farm recording")
+    print(f"Replayed a configured 30 Hz farm from its room journal and inspected ticks {last} and 0.")
     print("Dual-process HTTP routing and UDP room verified.")
     if certified:
         authority_a = directory / "authority-a.pem"
@@ -220,6 +282,21 @@ def check_storage(entry, host):
     if page["objects"] != [recreated] or [item["key"] for item in more["objects"]] != ["sound"]:
         raise RuntimeError("storage pagination lost an object")
     print("Storage permissions, cross-host revision conflicts and keyset pagination verified.")
+
+
+def check_gameplay_rules(exe: Path, native: Path, directory: Path, env: dict[str, str]) -> None:
+    config = directory / "gameplay.json"
+    config.write_text(json.dumps({"format_version": 1, "gameplay": {
+        "enabled_modes": ["arena"],
+        "character_templates": [{"key": "pilot", "name": "Pilot", "initial": {
+            "level": 3, "quests": ["dock"], "attributes": {
+                "max_health": 427, "attack_damage": 500, "attack_range": 100000, "fishing_luck": 2.5,
+            },
+        }}],
+        "arena_victory": {"gold": 41, "item": {"key": "pilot-medal", "quantity": 3}},
+    }}), encoding="utf-8")
+    with game_host(exe, native, directory, dict(env, ASTRA_CONFIG=str(config)), "check-rules", cluster=False) as origin:
+        subprocess.run(["dotnet", env["ASTRA_CLIENT_TEST_DLL"], "gameplay-config", origin], check=True, timeout=20)
 
 
 def check_https_credentials(exe: Path, native: Path, directory: Path, env: dict[str, str], authority: Path, openssl: Path) -> None:
@@ -354,7 +431,8 @@ def check_operator_routing(lobby: str, worker: str, email: str, password: str) -
             raise RuntimeError("the operator dashboard did not reach the room host")
     metrics = Request(lobby + "/metrics?node=check-arena", headers=headers)
     with urlopen(metrics, timeout=5) as response:
-        if not response.read().startswith(b"astra_accounts "):
+        samples = response.read()
+        if not samples.startswith(b"astra_accounts ") or b"# TYPE astra_room_tick_duration_seconds histogram\n" not in samples:
             raise RuntimeError("the host did not return Prometheus metrics")
     check_operator_assets(lobby, worker, headers["Authorization"].removeprefix("Bearer "))
     check_operator_configs(lobby, worker, headers["Authorization"].removeprefix("Bearer "))
@@ -423,6 +501,49 @@ def check_operator_configs(entry, host, operator):
     if len([row for row in request(host, "/v1/admin/audit", token=operator) if row["action"] == "publish_config"]) != 3:
         raise RuntimeError("version retries should produce only one audit event")
     print("Scheduled configuration, stable rollout and operator audit verified.")
+    check_runtime_settings(entry, host, operator, player, character["id"])
+
+
+def check_runtime_settings(entry, host, operator, player, character):
+    path = "/v1/admin/runtime-settings"
+    limit, ttl = "matchmaking.queue_limit", "matchmaking.ticket_seconds"
+    catalog = request(host, path, token=operator)
+    if catalog[limit]["value"] != 1024 or catalog[ttl]["default"] != 180:
+        raise RuntimeError("runtime setting defaults are missing")
+
+    def update(origin, key, value, request_key, token=operator):
+        return request(origin, f"{path}/{key}", {"value": value}, token, method="PUT", request_key=request_key)
+
+    expect_http(403, lambda: update(entry, limit, 0, "runtime-denied", player))
+    expect_http(400, lambda: update(host, limit, -1, "runtime-invalid"))
+    update(entry, ttl, 45, "runtime-short-ttl")
+    match = {"mode": "arena", "character_id": character, "region": "runtime-a"}
+    before = datetime.now(timezone.utc)
+    ticket = request(host, "/v1/matchmaking", match, player)
+    issued = datetime.fromisoformat(ticket["expires_at"].replace("Z", "+00:00")) - timedelta(seconds=45)
+    if ticket["state"] != "queued" or not before-timedelta(seconds=1) <= issued <= datetime.now(timezone.utc)+timedelta(seconds=1):
+        raise RuntimeError("new ticket did not use the configured TTL")
+    receipt = update(entry, limit, 0, "runtime-pause")
+    if update(host, limit, 0, "runtime-pause") != receipt or request(host, path, token=operator)[limit] != receipt:
+        raise RuntimeError("runtime-setting retry or cross-host value differed")
+    expect_http(409, lambda: update(entry, limit, 1, "runtime-pause"))
+    second, member = create_player(host, "runtime-second")
+    new_match = {"mode": "arena", "character_id": member["id"], "region": "runtime-b"}
+    expect_http(429, lambda: request(host, "/v1/matchmaking", new_match, second))
+    if request(entry, "/v1/matchmaking", match, player)["id"] != ticket["id"]:
+        raise RuntimeError("pausing intake changed an existing ticket")
+    if any(item["key"].startswith("/runtime/") for item in request(host, "/v1/admin/configs", token=operator)):
+        raise RuntimeError("runtime settings leaked into the gameplay release list")
+    audit = request(host, "/v1/admin/audit", token=operator)
+    if len([item for item in audit if item["action"] == "set_runtime_setting" and item["target"] == "/runtime/"+limit]) != 1:
+        raise RuntimeError("runtime-setting retry wrote duplicate audit events")
+    update(host, limit, 1024, "runtime-resume")
+    update(host, ttl, 180, "runtime-default-ttl")
+    if request(entry, "/v1/matchmaking", new_match, second)["state"] != "queued":
+        raise RuntimeError("the queue did not resume on other hosts")
+    for origin, token in ((entry, player), (host, second)):
+        request(origin, "/v1/matchmaking/current", token=token, method="DELETE")
+    print("Admin runtime settings applied to new match tickets across both hosts; permissions, retries, audit and resume verified.")
 
 
 def check_guilds(entry, host):
@@ -471,6 +592,9 @@ def check_backup_restore(mysql_bin: Path, directory: Path) -> None:
                   "SELECT * FROM world_states ORDER BY id;"
                   "SELECT * FROM farm_actions ORDER BY id;"
                   "SELECT * FROM storage_objects ORDER BY collection_key, owner_id, object_key;"
+                  "SELECT * FROM storage_index_scopes ORDER BY collection_key;"
+                  "SELECT * FROM storage_index_definitions ORDER BY collection_key, index_name;"
+                  "SELECT * FROM storage_index_values ORDER BY collection_key, index_name, owner_id, object_key;"
                   "SELECT * FROM config_releases ORDER BY id;"
                   "SELECT * FROM tournaments ORDER BY id;"
                   "SELECT * FROM tournament_entries ORDER BY tournament_id, character_id;"
@@ -498,7 +622,11 @@ def check_backup_restore(mysql_bin: Path, directory: Path) -> None:
 def run_tests(mysql_bin: Path, packages: list[str], directory: Path, test_client: bool, cluster: bool, godot: Path | None,
               backup: bool, certified: bool, openssl: Path | None) -> int:
     with temporary_mysql(mysql_bin, directory) as dsn:
-        env = dict(os.environ, ASTRA_TEST_MYSQL_DSN=dsn)
+        config = directory / "isolated.json"
+        config.write_text(json.dumps({"format_version": 1, "host": {"record_directory": "journals"},
+                                      "smtp": {"enabled": False}, "steam": {"enabled": False},
+                                      "modes": {"farm": {"ticks_per_second": 30}}}), encoding="utf-8")
+        env = dict(os.environ, ASTRA_TEST_MYSQL_DSN=dsn, ASTRA_MYSQL_DSN=dsn, ASTRA_CONFIG=str(config))
         native = SERVER / "out/bridge/Release/astra_native.dll"
         if native.is_file():
             env.setdefault("ASTRA_NATIVE_DLL", str(native))
@@ -506,12 +634,14 @@ def run_tests(mysql_bin: Path, packages: list[str], directory: Path, test_client
             if not native.is_file():
                 raise RuntimeError("build astra_native.dll with server/scripts/setup.py to test the client")
             client = SERVER.parent / "client/network/Astra.Network.Tests"
-            subprocess.run(["dotnet", "build", client, "-c", "Release", "--nologo", f"-p:AstraNativeDll={native}"],
+            client_out = directory / "managed-client"
+            subprocess.run(["dotnet", "build", client, "-c", "Release", "--nologo", "-o", client_out,
+                            f"-p:AstraNativeDll={native}"],
                            check=True)
-            env["ASTRA_CLIENT_TEST_DLL"] = str(client / "bin/Release/net8.0/Astra.Network.Tests.dll")
+            env["ASTRA_CLIENT_TEST_DLL"] = str(client_out / "Astra.Network.Tests.dll")
         result = subprocess.run(["go", "test", "-count=1", *packages], cwd=SERVER, env=env).returncode
         if result == 0 and cluster:
-            check_cluster(directory, native, env, godot, certified, openssl)
+            check_cluster(directory, native, env, godot, certified, openssl, mysql_bin)
         if result == 0 and backup:
             check_backup_restore(mysql_bin, directory)
         return result
