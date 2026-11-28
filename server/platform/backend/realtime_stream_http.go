@@ -121,7 +121,7 @@ func (a *API) streamRealtime(w http.ResponseWriter, r *http.Request) error {
 	if !streamEvent(w, writer, "snapshot", realtimeStreamSnapshot{view.RealtimeStream, view.self, view.members, session.after, session.resumed}) {
 		return nil
 	}
-	finishRealtime := a.beginRealtimeHTTP(user, RealtimeSessionEvent{ID: session.lease.connection, Transport: RealtimeStreamSSE,
+	r, finishRealtime := a.beginRealtimeHTTP(w, writer, r, user, RealtimeSessionEvent{ID: session.lease.connection, Transport: RealtimeStreamSSE,
 		Stream: stream, PresenceID: session.presence, Resumed: session.resumed})
 	reason := RealtimeTransportError
 	defer func() { finishRealtime(reason) }()

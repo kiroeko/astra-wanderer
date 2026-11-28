@@ -264,7 +264,7 @@ func (a *API) streamChatPresence(w http.ResponseWriter, r *http.Request) error {
 	if !writeLiveJSON(w, writer, "snapshot", initial) {
 		return nil
 	}
-	finishRealtime := a.beginRealtimeHTTP(user, RealtimeSessionEvent{ID: owner, Transport: RealtimeChatSSE,
+	r, finishRealtime := a.beginRealtimeHTTP(w, writer, r, user, RealtimeSessionEvent{ID: owner, Transport: RealtimeChatSSE,
 		ChannelScope: key.scope, Channel: key.channel, PresenceID: self.member.ID})
 	reason := RealtimeTransportError
 	defer func() { finishRealtime(reason) }()

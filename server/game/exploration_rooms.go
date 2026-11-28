@@ -56,8 +56,8 @@ func (s *Service) collect(ctx context.Context, room, account, character, drop st
 	return s.pickUp(ctx, place, account, character, drop, actor, grid)
 }
 
-func (s *Service) traverse(ctx context.Context, from, account, character, key, request string) (backend.JoinGrant, error) {
-	return s.Rooms.Transfer(ctx, from, account, character, key, request, func(member backend.MemberRoom) (backend.LinkedTransfer, error) {
+func (s *Service) traverse(ctx context.Context, from string, caller backend.Identity, character, key, request string) (backend.JoinGrant, error) {
+	return s.Rooms.Transfer(ctx, from, caller, character, key, request, func(member backend.MemberRoom) (backend.LinkedTransfer, error) {
 		if !member.HasActor {
 			return backend.LinkedTransfer{}, backend.ErrForbidden
 		}

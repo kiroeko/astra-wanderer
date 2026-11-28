@@ -92,7 +92,7 @@ func (a *API) streamPresence(w http.ResponseWriter, r *http.Request) error {
 	if !writeLiveJSON(w, writer, "presence_snapshot", payload) {
 		return nil
 	}
-	finishRealtime := a.beginRealtimeHTTP(user, RealtimeSessionEvent{Transport: RealtimePresenceSSE})
+	r, finishRealtime := a.beginRealtimeHTTP(w, writer, r, user, RealtimeSessionEvent{Transport: RealtimePresenceSSE})
 	reason := RealtimeDisconnected
 	defer func() { finishRealtime(reason) }()
 	client.presenceView.Store(&presenceBaseline{Accounts: current})

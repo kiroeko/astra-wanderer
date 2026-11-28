@@ -115,7 +115,7 @@ func (a *API) streamParty(w http.ResponseWriter, r *http.Request) error {
 	if !writePartyState(w, writer, "party_snapshot", current.view.party) {
 		return nil
 	}
-	finishRealtime := a.beginRealtimeHTTP(user, RealtimeSessionEvent{Transport: RealtimePartySSE})
+	r, finishRealtime := a.beginRealtimeHTTP(w, writer, r, user, RealtimeSessionEvent{Transport: RealtimePartySSE})
 	reason := RealtimeDisconnected
 	defer func() { finishRealtime(reason) }()
 	keepalive := time.NewTicker(12 * time.Second)

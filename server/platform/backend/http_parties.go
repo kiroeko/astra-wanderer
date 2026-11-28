@@ -171,6 +171,7 @@ func (a *API) registerPartyRoutes() {
 	})
 	a.Protect("GET /v1/matchmaking/current", func(w http.ResponseWriter, r *http.Request, user Identity) error {
 		status, err := a.matcher.Current(r.Context(), user.ID)
+		status, err = matchGrantForSession(status, err, user.SessionID)
 		return Respond(w, status, err)
 	})
 	a.Protect("POST /v1/matchmaking", func(w http.ResponseWriter, r *http.Request, user Identity) error {
@@ -179,6 +180,7 @@ func (a *API) registerPartyRoutes() {
 			return err
 		}
 		ticket, err := a.matcher.submit(r.Context(), user, request)
+		ticket, err = matchGrantForSession(ticket, err, user.SessionID)
 		if err != nil {
 			return err
 		}
@@ -203,6 +205,14 @@ func (a *API) registerPartyRoutes() {
 			return ErrInvalid
 		}
 		result, err := a.matcher.DecideConfirmation(r.Context(), user.ID, r.PathValue("ticket"), r.PathValue("confirmation"), *body.Accept)
+		result, err = matchGrantForSession(result, err, user.SessionID)
 		return Respond(w, result, err)
 	})
+}
+
+func matchGrantForSession(status MatchStatus, err error, session string) (MatchStatus, error) {
+	if err == nil && status.Grant != nil && !roomGrantAllowsSession(status.grantSession, session) {
+		return MatchStatus{}, ErrForbidden
+	}
+	return status, err
 }

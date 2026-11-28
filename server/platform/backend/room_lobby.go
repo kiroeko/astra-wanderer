@@ -210,7 +210,7 @@ func (a *API) streamRoomLobby(w http.ResponseWriter, r *http.Request) error {
 	if !writeLiveJSON(w, writer, "rooms_snapshot", frame.snapshot) {
 		return nil
 	}
-	finishRealtime := a.beginRealtimeHTTP(user, RealtimeSessionEvent{Transport: RealtimeDirectorySSE})
+	r, finishRealtime := a.beginRealtimeHTTP(w, writer, r, user, RealtimeSessionEvent{Transport: RealtimeDirectorySSE})
 	reason := RealtimeDisconnected
 	defer func() { finishRealtime(reason) }()
 	last := frame.revision

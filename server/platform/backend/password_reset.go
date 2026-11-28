@@ -158,7 +158,7 @@ func (a *API) RunAuthMaintenance(ctx context.Context) {
 				ORDER BY expires_at, token_hash LIMIT 1000 FOR UPDATE SKIP LOCKED)`)
 			err = errors.Join(err, a.store.pruneEmailVerification(work), a.store.pruneOperatorInvitations(work),
 				a.store.pruneChatPresence(work), a.store.pruneAccountDeletionReceipts(work), a.store.pruneRealtimeStreams(work),
-				a.store.pruneOnlineNotifications(work), a.store.pruneChatLive(work))
+				a.store.pruneOnlineNotifications(work), a.store.pruneChatLive(work), a.store.pruneRealtimeDisconnects(work))
 			cancel()
 			if err != nil && ctx.Err() == nil {
 				a.logger.Warn("Expired authentication grants could not be cleaned up", "error", err)

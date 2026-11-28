@@ -166,6 +166,7 @@ type MatchStatus struct {
 	Grant        *JoinGrant         `json:"grant,omitempty"`
 	Confirmation *MatchConfirmation `json:"confirmation,omitempty"`
 	Failure      string             `json:"failure,omitempty"`
+	grantSession string
 }
 
 type matchData struct {
@@ -201,8 +202,11 @@ func (t *matchTicket) status(slot int) MatchStatus {
 	case "preparing", "allocating":
 		status.State = "queued"
 	case "matched":
-		if slot >= 0 && slot < len(t.Data.Grants) {
+		if slot >= 0 && slot < len(t.Data.Grants) && slot < len(t.Data.Members) {
 			status.Grant = &t.Data.Grants[slot]
+			if access := t.Data.Members[slot].RoomAccess; access != nil {
+				status.grantSession = access.Session
+			}
 		}
 	case "failed":
 		status.Failure = t.Data.ConfirmationFailure

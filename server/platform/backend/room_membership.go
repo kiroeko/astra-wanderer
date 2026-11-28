@@ -203,7 +203,7 @@ func (a *API) writeRoomMembership(w http.ResponseWriter, r *http.Request, room *
 	if !snapshot(view, self) {
 		return nil
 	}
-	end := a.beginRealtimeHTTP(user, RealtimeSessionEvent{Transport: RealtimeRoomMembersSSE,
+	r, end := a.beginRealtimeHTTP(w, writer, r, user, RealtimeSessionEvent{Transport: RealtimeRoomMembersSSE,
 		Room: room.Name(), Epoch: room.Epoch(), Actor: self.Actor, Principal: self.Principal})
 	defer func() { end(reason) }()
 	ping := time.NewTicker(roomMembershipHeartbeat)

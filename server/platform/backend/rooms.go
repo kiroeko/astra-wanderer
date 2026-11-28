@@ -555,10 +555,15 @@ func (r *Rooms) reserve(ctx context.Context, roomID string, characters []Charact
 				}
 				continue
 			}
-			index := slices.IndexFunc(previous.Members(), func(m netcode.RoomMember) bool { return m.Principal == character.ID })
-			if index >= 0 {
+			members := previous.Members()
+			held := slices.IndexFunc(members, func(m netcode.RoomMember) bool { return m.Principal == character.ID })
+			if held >= 0 {
 				if previous != item.room {
 					return nil, ErrConflict
+				}
+				if members[held].State == netcode.MemberReserved &&
+					!roomGrantAllowsSession(placed.access.session, access[index].session) {
+					return nil, ErrForbidden
 				}
 				continue
 			}

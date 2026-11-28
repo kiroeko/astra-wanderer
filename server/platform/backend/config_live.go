@@ -126,7 +126,7 @@ func (a *API) streamConfigs(w http.ResponseWriter, r *http.Request) error {
 	if !writeConfigUpdates(w, writer, initial) {
 		return nil
 	}
-	finishRealtime := a.beginRealtimeHTTP(user, RealtimeSessionEvent{Transport: RealtimeConfigSSE})
+	r, finishRealtime := a.beginRealtimeHTTP(w, writer, r, user, RealtimeSessionEvent{Transport: RealtimeConfigSSE})
 	reason := RealtimeDisconnected
 	defer func() { finishRealtime(reason) }()
 	keepalive := time.NewTicker(12 * time.Second)

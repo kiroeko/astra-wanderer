@@ -69,7 +69,11 @@ func OpenSeatAnalytics(store *Store, path, host string, logger *slog.Logger) (*S
 // Observer binds the trusted mode. The returned callback does no I/O and
 // only acquires a queue slot if immediately available.
 func (r *SeatAnalytics) Observer(mode string) func(netcode.SeatLifecycleEvent) {
-	return func(seat netcode.SeatLifecycleEvent) { r.offer(seatObservation{mode: mode, seat: seat}) }
+	return func(seat netcode.SeatLifecycleEvent) {
+		if seat.Kind != netcode.SeatLinkDisconnected {
+			r.offer(seatObservation{mode: mode, seat: seat})
+		}
+	}
 }
 
 func (r *SeatAnalytics) offer(event seatObservation) {

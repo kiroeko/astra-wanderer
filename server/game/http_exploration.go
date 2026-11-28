@@ -40,7 +40,7 @@ func (s *Service) RegisterExplorationRoutes(a *backend.API) {
 		if err := backend.ReadJSON(w, r, &input); err != nil {
 			return err
 		}
-		grant, err := s.traverse(r.Context(), room, user.ID, input.Character, r.PathValue("portal"), r.Header.Get("Idempotency-Key"))
+		grant, err := s.traverse(r.Context(), room, user, input.Character, r.PathValue("portal"), r.Header.Get("Idempotency-Key"))
 		return backend.Respond(w, grant, err)
 	})
 }

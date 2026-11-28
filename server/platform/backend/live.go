@@ -17,6 +17,7 @@ import (
 
 const roomTopic = "rooms"
 const presenceTopic = "presence"
+const maxLiveSubscriptionsPerAccount = 3
 
 // LiveWakeBus carries hints. The empty topic marks an acknowledged subscription.
 // Store revisions and projections determine which updates clients receive.
@@ -102,7 +103,7 @@ func newLiveHub() *liveHub {
 func (h *liveHub) subscribe(account string, options liveSubscription) (*liveClient, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if len(h.clients) >= 1024 || h.perAccount[account] >= 3 {
+	if len(h.clients) >= 1024 || h.perAccount[account] >= maxLiveSubscriptionsPerAccount {
 		return nil, errRateLimited
 	}
 	client := &liveClient{account: account, watches: options.watches, last: make([]uint64, len(options.watches)),
@@ -165,6 +166,7 @@ func (a *API) pollLive(ctx context.Context) error {
 // A nil selection refreshes all watched topics. Scheduled releases and
 // presence expiration also need to run when there are no incoming writes.
 func (a *API) refreshLive(ctx context.Context, selected map[string]struct{}, timers bool) (bool, error) {
+	controlWorked, controlErr := a.pollRealtimeDisconnects(ctx, selected)
 	h := a.live
 	h.mu.Lock()
 	clients := slices.Collect(maps.Keys(h.clients))
@@ -174,7 +176,7 @@ func (a *API) refreshLive(ctx context.Context, selected map[string]struct{}, tim
 	}
 	h.mu.Unlock()
 	if len(clients) == 0 {
-		return false, nil
+		return controlWorked, controlErr
 	}
 	topics := make(map[string]uint64)
 	configsWatched := false
@@ -202,12 +204,12 @@ func (a *API) refreshLive(ctx context.Context, selected map[string]struct{}, tim
 		noticesErr = a.store.activateConfigNotices(ctx)
 	}
 	if err := a.store.liveVersions(ctx, topics); err != nil {
-		return true, errors.Join(noticesErr, err)
+		return true, errors.Join(noticesErr, controlErr, err)
 	}
 	if _, watchesRooms := topics[roomTopic]; watchesRooms && a.rooms.directory == nil {
 		catalog, err := json.Marshal(a.rooms.List("", "", false))
 		if err != nil {
-			return true, errors.Join(noticesErr, err)
+			return true, errors.Join(noticesErr, controlErr, err)
 		}
 		if string(catalog) != h.localCatalog {
 			h.localCatalog = string(catalog)
@@ -238,7 +240,8 @@ func (a *API) refreshLive(ctx context.Context, selected map[string]struct{}, tim
 	}
 	lobbiesErr := a.pollRoomLobbies(ctx, lobbies, topics[roomTopic])
 	chatWatched, chatErr := a.pollChatPresence(ctx, clients, selected, topics, timers)
-	return configsWatched || len(topics) != 0 || presenceWatched || chatWatched, errors.Join(noticesErr, presenceErr, lobbiesErr, chatErr)
+	return controlWorked || configsWatched || len(topics) != 0 || presenceWatched || chatWatched,
+		errors.Join(controlErr, noticesErr, presenceErr, lobbiesErr, chatErr)
 }
 
 func watchesTopic(selected map[string]struct{}, topic string) bool {
@@ -356,7 +359,7 @@ func (a *API) streamLive(w http.ResponseWriter, r *http.Request) error {
 	if !writeLive(w, writer, []string{"ready"}) {
 		return nil
 	}
-	finishRealtime := a.beginRealtimeHTTP(user, RealtimeSessionEvent{Transport: RealtimeLobbySSE, ChannelScope: scope, Channel: target})
+	r, finishRealtime := a.beginRealtimeHTTP(w, writer, r, user, RealtimeSessionEvent{Transport: RealtimeLobbySSE, ChannelScope: scope, Channel: target})
 	reason := RealtimeDisconnected
 	defer func() { finishRealtime(reason) }()
 	keepalive := time.NewTicker(12 * time.Second)

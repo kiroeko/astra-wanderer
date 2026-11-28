@@ -3,8 +3,10 @@ package backend
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/netcode"
@@ -27,9 +29,10 @@ const (
 type RealtimeStage string
 
 const (
-	RealtimeStarted RealtimeStage = "started"
-	RealtimeResumed RealtimeStage = "resumed"
-	RealtimeEnded   RealtimeStage = "ended"
+	RealtimeStarted          RealtimeStage = "started"
+	RealtimeResumed          RealtimeStage = "resumed"
+	RealtimeEnded            RealtimeStage = "ended"
+	RealtimeLinkDisconnected RealtimeStage = "link_disconnected"
 )
 
 type RealtimeEndReason string
@@ -43,7 +46,7 @@ const (
 )
 
 // RealtimeSessionEvent describes physical SSE connections or logical GNS seats.
-// GNS starts, resumes and ends share the same ID and increase Sequence.
+// GNS starts, link disconnections, resumes and ends share an ID and increase Sequence.
 // An SSE resume uses a new connection ID and retains the stream's PresenceID.
 type RealtimeSessionEvent struct {
 	ID           string
@@ -94,6 +97,8 @@ func (e *PlatformEvents) observeRoomSeats(node, mode string, previous func(netco
 			stage = RealtimeResumed
 		case netcode.SeatLeft:
 			stage = RealtimeEnded
+		case netcode.SeatLinkDisconnected:
+			stage = RealtimeLinkDisconnected
 		}
 		e.notifyRealtime(Identity{}, RealtimeSessionEvent{
 			ID: fmt.Sprintf("%s:%x:%d", seat.Room, seat.Epoch, seat.Actor), Node: node,
@@ -107,16 +112,25 @@ func (e *PlatformEvents) observeRoomSeats(node, mode string, previous func(netco
 	}
 }
 
-func (a *API) beginRealtimeHTTP(user Identity, event RealtimeSessionEvent) func(RealtimeEndReason) {
-	if a.events == nil || a.events.queue == nil {
-		return func(RealtimeEndReason) {}
-	}
+func (a *API) beginRealtimeHTTP(w http.ResponseWriter, writer *http.ResponseController, r *http.Request,
+	user Identity, event RealtimeSessionEvent) (*http.Request, func(RealtimeEndReason)) {
 	if event.ID == "" {
 		event.ID = rand.Text()
 	}
+	ctx, cancel := context.WithCancelCause(r.Context())
+	unregister := a.realtimeHTTP.register(event.ID, user, cancel)
 	event.Node, event.Stage, event.Sequence = a.rooms.node.ID, RealtimeStarted, 1
 	a.events.notifyRealtime(user, event, time.Now().UTC())
-	return func(reason RealtimeEndReason) {
+	return r.WithContext(ctx), func(reason RealtimeEndReason) {
+		unregister()
+		if cause, ok := context.Cause(ctx).(realtimeDisconnectCause); ok {
+			reason = RealtimeEndReason(cause.reason)
+			payload, _ := json.Marshal(struct {
+				Reason RealtimeDisconnectReason `json:"reason"`
+			}{cause.reason})
+			writeLiveJSON(w, writer, "disconnected", payload)
+		}
+		cancel(nil)
 		event.Stage, event.Sequence, event.EndReason = RealtimeEnded, 2, reason
 		a.events.notifyRealtime(user, event, time.Now().UTC())
 	}

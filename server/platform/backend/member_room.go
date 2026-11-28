@@ -85,7 +85,7 @@ type LinkedTransfer struct {
 	PrepareAdmission func([]byte) ([]byte, error)
 }
 
-func (r *Rooms) Transfer(ctx context.Context, from, account, character, key, request string,
+func (r *Rooms) Transfer(ctx context.Context, from string, caller Identity, character, key, request string,
 	plan func(MemberRoom) (LinkedTransfer, error)) (JoinGrant, error) {
 	if !ValidKey(character, 64) || !ValidKey(key, 64) || !ValidKey(request, 96) || plan == nil || r.store == nil {
 		return JoinGrant{}, ErrInvalid
@@ -93,14 +93,17 @@ func (r *Rooms) Transfer(ctx context.Context, from, account, character, key, req
 	r.admitMu.Lock()
 	defer r.admitMu.Unlock()
 	placed := r.placements[character]
-	if placed.account == account && placed.passage != nil && placed.passage.request == request {
+	if placed.account == caller.ID && !roomGrantAllowsSession(placed.access.session, caller.SessionID) {
+		return JoinGrant{}, ErrForbidden
+	}
+	if placed.account == caller.ID && placed.passage != nil && placed.passage.request == request {
 		past := placed.passage
 		if past.from != from || past.key != key || time.Now().After(past.grant.ExpiresAt) {
 			return JoinGrant{}, ErrConflict
 		}
 		return past.grant, r.finishPassage(ctx, character, past)
 	}
-	member, err := r.memberRoom(from, account, character)
+	member, err := r.memberRoom(from, caller.ID, character)
 	if err != nil {
 		return JoinGrant{}, err
 	}

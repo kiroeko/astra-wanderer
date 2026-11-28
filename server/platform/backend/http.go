@@ -91,6 +91,7 @@ type API struct {
 	operatorMFA               *OperatorMFA
 	live                      *liveHub
 	liveBus                   LiveWakeBus
+	realtimeHTTP              realtimeHTTPRegistry
 	events                    *PlatformEvents
 	operations                operationRegistry
 	scoreboardResets          *ScoreboardResetDispatcher
@@ -228,6 +229,7 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 	api.registerLeaderboardRoutes()
 	api.registerAdminRoutes()
 	api.registerHostRoutes()
+	api.registerRealtimeDisconnectRouting()
 	api.registerRoomSignalRoute()
 	api.registerLiveRoutes()
 	api.registerStreamRoutes()

@@ -18,6 +18,10 @@ type roomAccessRef struct {
 	Generation *int64 `json:"generation,omitempty"`
 }
 
+func roomGrantAllowsSession(bound, requested string) bool {
+	return bound == "" || bound == requested
+}
+
 func (user Identity) roomAccess() *roomAccessRef {
 	if user.SessionID == "" {
 		return nil

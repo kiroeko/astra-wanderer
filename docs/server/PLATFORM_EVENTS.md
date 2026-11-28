@@ -59,6 +59,16 @@ defer func() {
 
 这是进程内观察接口。队列满和宿主强停可能丢事件，已有席位持久分析仍走自己的日志。正常停机时可以先关闭连接和房间，再取消事件分派器的上下文。 [SSE 双宿主回归](../../server/platform/backend/realtime_lifecycle_postgres_test.go) · [GNS 回归](../../server/platform/backend/analytics_gns_windows_test.go)
 
+### 定向断开一次游戏登录的实时连接
+
+受信 Go 可调用 `API.DisconnectRealtimeSession(ctx, accountID, sessionID, reason)`。该操作在房间 tick 和同步回调之外调用。参数指明原游戏登录所属账号，原因可选 `DisconnectSessionRequested` 或 `DisconnectSessionMaintenance`。宿主校验游戏会话仍有效，HTTP 访问令牌和刷新令牌继续使用。同个账号的其他登录保持连接。
+
+集群向最多 64 个当前租约有效的宿主收集该登录已建立的连接，任一宿主无法确认时停止发出请求。收集完成后，PostgreSQL 同一次提交记录准确的宿主代次、SSE 连接 ID 和 GNS 房间、席位及连接代次。返回的 `SSE` 和 `GNS` 数量表示捕获的连接数。捕获发生在各自宿主，之后建立或恢复的连接以新身份继续运行。每个宿主最多积压 128 条请求。宿主通过 Redis 提示或 PostgreSQL 轮询处理，未领取的请求三十秒过期。单机直接处理本机所捕获的连接。
+
+SSE 先发送 `disconnected`，载荷为 `{"reason":"session_disconnected"}` 或 `{"reason":"session_maintenance"}`，随后结束连接。GNS 使用应用主动断开码 1000，保留原席位的正常恢复期限。对应的 `realtime.session_link_disconnected` 观察事件提供准确原因及原连接代次，席位分析仍按原有加入、恢复和最终离开计数。未用的入场票仍由原游戏登录使用。房间预留、匹配结果和跨房通行票沿用同一会话绑定；未绑定游戏登录的受信团队代发席位使用自己的生命周期。
+
+真实 PostgreSQL 验证跨宿主控制、同账号另一登录、捕获失败以及新连接隔离。真实 Redis 验证断开提示和轮询回退。Windows GNS 验证当前链路断开、旧席位恢复、后继链路、未消费入场票及未绑定的代发席位。[控制实现](../../server/platform/backend/realtime_disconnect.go) · [双宿主和 Redis 验收](../../server/platform/backend/realtime_disconnect_postgres_test.go) · [GNS 验收](../../server/platform/backend/realtime_disconnect_gns_windows_test.go)
+
 ## PostgreSQL 持久分析
 
 可信 Go 代码可以调用 `Store.RegisterAnalyticsKinds` 登记业务名称，再用 `TrackAnalytics` 写入每次发生的事件。`kind` 和 `key` 一起标识某次发生，重试应沿用原键。相同内容返回原序号，修改内容返回冲突。属性为最多 4 KiB、深度不超过 16 的 JSON 对象。`ReadAnalytics` 可按种类、玩法和房间筛选并续页，结果含十进制序号和 PostgreSQL 记录时间。事件保留三十天，由宿主维护任务分批清理。这套接口面向受信服务器代码，玩家 `POST /v1/events` 仍投递到进程内分派器。[持久实现](../../server/platform/backend/analytics.go)

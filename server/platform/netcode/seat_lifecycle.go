@@ -5,9 +5,10 @@ import "time"
 type SeatLifecycleKind string
 
 const (
-	SeatJoined  SeatLifecycleKind = "joined"
-	SeatResumed SeatLifecycleKind = "resumed"
-	SeatLeft    SeatLifecycleKind = "left"
+	SeatJoined           SeatLifecycleKind = "joined"
+	SeatResumed          SeatLifecycleKind = "resumed"
+	SeatLeft             SeatLifecycleKind = "left"
+	SeatLinkDisconnected SeatLifecycleKind = "link_disconnected"
 )
 
 type SeatLeaveReason string
