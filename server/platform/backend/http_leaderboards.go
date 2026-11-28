@@ -3,6 +3,7 @@ package backend
 import (
 	"context"
 	"net/http"
+	"net/url"
 	"strconv"
 )
 
@@ -117,9 +118,25 @@ func (a *API) registerScoreboardRoutes() {
 		if err != nil {
 			return err
 		}
-		scope := RankScopeHookInput{Resource: r.PathValue("board"), Window: rankWindowHook(window)}
-		page, err := runRankPageREST(a, r, user, "scoreboards.list", scope, r.URL.Query().Get("after"), limit,
+		query, err := url.ParseQuery(r.URL.RawQuery)
+		if err != nil || len(query["from_rank"]) > 0 && (len(query["after"]) > 1 ||
+			len(query["window"]) > 1 || len(query["limit"]) > 1) {
+			return ErrInvalid
+		}
+		after := query.Get("after")
+		rank, err := scoreRankQuery(query["from_rank"], after)
+		if err != nil {
+			return err
+		}
+		scope := RankScopeHookInput{Resource: r.PathValue("board"), Window: rankWindowHook(window), FromRank: rank}
+		page, err := runRankPageREST(a, r, user, "scoreboards.list", scope, after, limit,
 			func(ctx context.Context, projected PageHookInput) (ScoreboardPage, error) {
+				if rank != 0 {
+					if projected.Cursor != "" {
+						return ScoreboardPage{}, ErrInvalid
+					}
+					return a.store.scoreboardEntriesFromRank(ctx, scope.Resource, window, rank, projected.Limit)
+				}
 				return a.store.scoreboardEntries(ctx, scope.Resource, window, projected.Cursor, projected.Limit)
 			})
 		return Respond(w, page, err)
@@ -166,6 +183,22 @@ func (a *API) registerScoreboardRoutes() {
 			})
 		return Respond(w, page, err)
 	})
+}
+
+const maxPublicScoreboardStartRank = 10_000
+
+func scoreRankQuery(values []string, after string) (int64, error) {
+	if len(values) == 0 {
+		return 0, nil
+	}
+	if len(values) != 1 || after != "" {
+		return 0, ErrInvalid
+	}
+	rank, err := strconv.ParseInt(values[0], 10, 64)
+	if err != nil || rank < 1 || rank > maxPublicScoreboardStartRank {
+		return 0, ErrInvalid
+	}
+	return rank, nil
 }
 
 func scoreWindowQuery(r *http.Request) (*uint64, error) {

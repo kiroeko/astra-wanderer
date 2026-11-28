@@ -11,6 +11,7 @@ type RankScopeHookInput struct {
 	Season    string `json:"season,omitempty"`
 	Window    string `json:"window,omitempty"`
 	Character string `json:"character_id,omitempty"`
+	FromRank  int64  `json:"from_rank,omitempty"`
 }
 
 type RankPageHookInput struct {

@@ -28,6 +28,14 @@ internal static class ScoreboardWindowChecks
         if (olderScore.Window.Id != 1 || olderScore.Entries is not [{ Rank: 2, Score: 75 }] ||
             olderScore.Entries[0].CharacterId != runnerUp)
             throw new InvalidOperationException("The cursor paged the wrong window on the second host.");
+        var fromRank = await first.ScoreboardFromRankAsync(key, 2, window: 1, limit: 1, stop: stop);
+        var firstByRank = await second.ScoreboardFromRankAsync(key, 1, window: 1, limit: 1, stop: stop);
+        if (fromRank.Window.Id != 1 || !fromRank.Entries.SequenceEqual(olderScore.Entries) ||
+            firstByRank.NextCursor != top.NextCursor || !firstByRank.Entries.SequenceEqual(top.Entries))
+            throw new InvalidOperationException("Absolute-rank seek did not match the historical keyset.");
+        var continued = await first.ScoreboardAsync(key, firstByRank.NextCursor!, limit: 1, stop: stop);
+        if (continued.Window.Id != 1 || !continued.Entries.SequenceEqual(fromRank.Entries))
+            throw new InvalidOperationException("Rank-seek continuation crossed to the current window on another host.");
         var around = await second.ScoreboardAroundInWindowAsync(key, runnerUp, 1, limit: 2, stop: stop);
         if (around.Entries is not [{ Rank: 1 }, { Rank: 2 }] || around.Window.Id != 1)
             throw new InvalidOperationException("The closed-window around query returned current scores.");
@@ -35,7 +43,9 @@ internal static class ScoreboardWindowChecks
         if (!selected.Entries.SequenceEqual(around.Entries) || selected.Window.Id != 1 || selected.NextCursor is not null)
             throw new InvalidOperationException("The generic score lookup changed the ordering or window.");
         var current = await first.ScoreboardAsync(key, stop: stop);
-        if (current.Window.Id != 4 || current.Entries.Length != 0)
+        var currentFromRank = await second.ScoreboardFromRankAsync(key, 1, stop: stop);
+        if (current.Window.Id != 4 || current.Entries.Length != 0 ||
+            currentFromRank.Window.Id != 4 || currentFromRank.Entries.Length != 0)
             throw new InvalidOperationException("Previous-window scores leaked into the current board.");
     }
 

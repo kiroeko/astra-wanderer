@@ -37,9 +37,10 @@ type scorePosition struct {
 }
 
 type scoreCursor struct {
-	BoardID  string
-	WindowID uint64
-	scorePosition
+	BoardID  string          `json:"board"`
+	WindowID uint64          `json:"window"`
+	Order    ScoreboardOrder `json:"order"`
+	Position *scorePosition  `json:"position,omitempty"`
 }
 
 func (entry ScoreboardEntry) position() scorePosition {
@@ -88,44 +89,112 @@ func (s *Store) scoreboardEntries(ctx context.Context, key string, windowID *uin
 	}
 	var cursor scoreCursor
 	if after != "" {
-		data, err := base64.RawURLEncoding.DecodeString(after)
+		data, err := base64.RawURLEncoding.Strict().DecodeString(after)
 		if err != nil || json.Unmarshal(data, &cursor) != nil || !validScoreboardID(cursor.BoardID) ||
-			!ValidKey(cursor.Character, 64) || !validScore(cursor.Score) || !validScore(cursor.Secondary) ||
+			cursor.Order != ScoreAscending && cursor.Order != ScoreDescending ||
 			windowID != nil && *windowID != cursor.WindowID {
+			return ScoreboardPage{}, ErrInvalid
+		}
+		if p := cursor.Position; p != nil && (!ValidKey(p.Character, 64) || !validScore(p.Score) || !validScore(p.Secondary)) {
 			return ScoreboardPage{}, ErrInvalid
 		}
 		windowID = &cursor.WindowID
 	}
 	return readScoreboard(ctx, s, key, func(tx *sql.Tx, board Scoreboard, clock scoreboardClock) (ScoreboardPage, error) {
-		var position *scorePosition
-		if after != "" {
-			if cursor.BoardID != board.ID {
-				return ScoreboardPage{}, ErrInvalid
-			}
-			position = &cursor.scorePosition
+		if after != "" && (cursor.BoardID != board.ID || cursor.Order != board.Order) {
+			return ScoreboardPage{}, ErrInvalid
 		}
 		window, err := clock.selectedWindow(windowID)
 		if err != nil {
 			return ScoreboardPage{}, err
 		}
-		entries, err := queryScoreboardEntries(ctx, tx, board, window.ID, position, false, limit+1)
+		return readScoreboardPage(ctx, tx, board, window, cursor.Position, limit, 0)
+	})
+}
+
+// ScoreboardCursorFromRank creates a keyset cursor starting at the positive
+// absolute rank. A nil window selects the current window. The cursor pins that
+// window even at rank one and remains usable if its predecessor is later removed.
+func (s *Store) ScoreboardCursorFromRank(ctx context.Context, key string, windowID *uint64, rank int64) (string, error) {
+	if rank < 1 {
+		return "", ErrInvalid
+	}
+	return readScoreboard(ctx, s, key, func(tx *sql.Tx, board Scoreboard, clock scoreboardClock) (string, error) {
+		window, err := clock.selectedWindow(windowID)
+		if err != nil {
+			return "", err
+		}
+		position, err := scoreboardRankPredecessor(ctx, tx, board, window.ID, rank)
+		if err != nil {
+			return "", err
+		}
+		return encodeScoreCursor(board, window.ID, position)
+	})
+}
+
+func (s *Store) scoreboardEntriesFromRank(ctx context.Context, key string, windowID *uint64, rank int64, limit int) (ScoreboardPage, error) {
+	if rank < 1 || limit < 1 || limit > 100 {
+		return ScoreboardPage{}, ErrInvalid
+	}
+	return readScoreboard(ctx, s, key, func(tx *sql.Tx, board Scoreboard, clock scoreboardClock) (ScoreboardPage, error) {
+		window, err := clock.selectedWindow(windowID)
 		if err != nil {
 			return ScoreboardPage{}, err
 		}
-		if err := setScoreRanks(ctx, tx, board, window.ID, entries, position == nil); err != nil {
+		position, err := scoreboardRankPredecessor(ctx, tx, board, window.ID, rank)
+		if err != nil {
 			return ScoreboardPage{}, err
 		}
-		page := ScoreboardPage{Board: board, Window: window, Entries: entries}
-		if len(entries) > limit {
-			page.Entries = entries[:limit]
-			data, err := json.Marshal(scoreCursor{BoardID: board.ID, WindowID: window.ID, scorePosition: entries[limit-1].position()})
-			if err != nil {
-				return ScoreboardPage{}, err
-			}
-			page.Next = base64.RawURLEncoding.EncodeToString(data)
-		}
-		return page, nil
+		return readScoreboardPage(ctx, tx, board, window, position, limit, rank)
 	})
+}
+
+func scoreboardRankPredecessor(ctx context.Context, tx *sql.Tx, board Scoreboard, windowID uint64, rank int64) (*scorePosition, error) {
+	if rank == 1 {
+		return nil, nil
+	}
+	// Both score orders have a partial index on visible entries. The rank
+	// seek reads only the ordering tuple. Following pages use strict keysets.
+	query := `SELECT e.character_id, e.published_score, e.published_secondary_score
+		FROM scoreboard_entries e WHERE e.board_id = $1 AND e.window_id = $2 AND e.published_active ORDER BY ` +
+		scoreOrdering(board.Order, false, "e.published_score", "e.published_secondary_score") + ` LIMIT 1 OFFSET $3`
+	var position scorePosition
+	err := tx.QueryRowContext(ctx, query, board.ID, windowID, rank-2).Scan(&position.Character, &position.Score, &position.Secondary)
+	if IsMissing(err) {
+		return nil, ErrNotFound
+	}
+	return &position, err
+}
+
+func encodeScoreCursor(board Scoreboard, windowID uint64, position *scorePosition) (string, error) {
+	data, err := json.Marshal(scoreCursor{BoardID: board.ID, WindowID: windowID, Order: board.Order, Position: position})
+	if err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(data), nil
+}
+
+func readScoreboardPage(ctx context.Context, tx *sql.Tx, board Scoreboard, window ScoreboardWindow,
+	position *scorePosition, limit int, knownRank int64,
+) (ScoreboardPage, error) {
+	entries, err := queryScoreboardEntries(ctx, tx, board, window.ID, position, false, limit+1)
+	if err != nil {
+		return ScoreboardPage{}, err
+	}
+	if knownRank > 0 {
+		// The predecessor and the page were read under the same snapshot.
+		// Ordinary continuation still recomputes ranks after intervening edits.
+		rankScoreboardEntries(entries, uint64(knownRank)-1)
+	} else if err := setScoreRanks(ctx, tx, board, window.ID, entries, position == nil); err != nil {
+		return ScoreboardPage{}, err
+	}
+	page := ScoreboardPage{Board: board, Window: window, Entries: entries}
+	if len(entries) > limit {
+		page.Entries = entries[:limit]
+		last := entries[limit-1].position()
+		page.Next, err = encodeScoreCursor(board, window.ID, &last)
+	}
+	return page, err
 }
 
 // ScoreboardAround returns a bounded window containing the selected character.
@@ -311,8 +380,12 @@ func setScoreRanks(ctx context.Context, tx *sql.Tx, board Scoreboard, windowID u
 			return err
 		}
 	}
+	rankScoreboardEntries(entries, ahead)
+	return nil
+}
+
+func rankScoreboardEntries(entries []ScoreboardEntry, ahead uint64) {
 	for i := range entries {
 		entries[i].Rank = ahead + uint64(i) + 1
 	}
-	return nil
 }

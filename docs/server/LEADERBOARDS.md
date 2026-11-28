@@ -74,11 +74,16 @@ options.ScoreboardResets = resets
 | `GET /v1/scoreboards?after=&limit=32` | 按键分页的榜目录。 | `ScoreboardsAsync` |
 | `GET /v1/scoreboards/{key}?after=&limit=20` | 榜定义、升降序成绩和下一页游标。 | `ScoreboardAsync` |
 | `GET /v1/scoreboards/{key}?window=1&after=&limit=20` | 指定窗的成绩，包括关闭窗。 | `ScoreboardWindowAsync` |
+| `GET /v1/scoreboards/{key}?from_rank=25&limit=20` | 从绝对第 25 名开始取成绩。可用 `window` 指定历史窗。续页沿用 `next_cursor`。 | `ScoreboardFromRankAsync` |
 | `GET /v1/scoreboards/{key}/around/{character}?limit=11` | 当前窗中该角色附近的名次。靠近首尾时从另一侧补齐。 | `ScoreboardAroundAsync` |
 | `GET /v1/scoreboards/{key}/around/{character}?window=1&limit=11` | 指定窗中该角色附近的名次。 | `ScoreboardAroundInWindowAsync` |
 | `GET /v1/scoreboards/{key}/windows?before=0&limit=20` | 当前窗与最近关闭窗。续页将 `next_before` 传回。 | `ScoreboardWindowsAsync` |
 
 分数查询使用有序索引取有限条目，需要绝对名次的页面以第一条记录为锚点统计其前方记录数。跨宿主直接读取 PostgreSQL 的同一份成绩。[排序与分页](../../server/platform/backend/leaderboards_scores.go) · [客户端入口](../../client/network/Astra.Network/BackendClient.Scoreboards.cs)
+
+按名次跳转接受 `from_rank=1..10000`，与非空的 `after` 互斥。首条成绩包含指定名次。查询在同一数据库快照内用榜的排序索引查到前一名，再按主分、次分和角色 ID 续读。隐藏或已删除的记录不计入名次。有成绩时，最后一名之后紧邻的名次返回空页。找不到前一名时返回 404。空榜的第 1 名仍可正常返回空页。
+
+可信 Go 调用方可用 `Store.ScoreboardCursorFromRank(ctx, key, window, rank)` 只取游标，`window=nil` 选择当前窗，指定窗号可读历史。游标固定榜实例、排序方向与窗号，包括第 1 名；到另一宿主或跨窗重置后仍可用。定位按请求时可见的排序键确定，前一条成绩此后被删除时，续页仍按保存的键读取并返回当时的名次。HTTP 限制跳转深度以控制有序索引读取量，可信调用方可按执行预算选择更深的名次。[真实 PostgreSQL 回归](../../server/platform/backend/leaderboards_rank_cursor_postgres_test.go) · [C# 历史窗口验收](../../client/network/Astra.Network.Tests/ScoreboardWindowChecks.cs)
 
 ## 运营管理
 

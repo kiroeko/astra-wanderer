@@ -23,6 +23,13 @@ public sealed partial class BackendClient
         CancellationToken stop = default) =>
         ScoreboardEntriesAsync(key, after, limit, WindowParameter(window), stop);
 
+    /// <summary>Read a page beginning at an absolute rank from 1 through 10,000, inclusive.</summary>
+    /// <remarks>Omit the window for the active board. Use the returned cursor for subsequent pages.</remarks>
+    public Task<BackendScoreboardPage> ScoreboardFromRankAsync(string key, long rank, ulong? window = null, int limit = 20,
+        CancellationToken stop = default) =>
+        ScoreboardEntriesAsync(key, "", limit,
+            FormattableString.Invariant($"&from_rank={rank}") + (window is { } id ? WindowParameter(id) : ""), stop);
+
     public Task<BackendScoreboardPage> LookupScoreboardAsync(string key, IReadOnlyList<string> characters,
         ulong? window = null, CancellationToken stop = default) =>
         AuthorizedAsync<BackendScoreboardPage>(HttpMethod.Post,
