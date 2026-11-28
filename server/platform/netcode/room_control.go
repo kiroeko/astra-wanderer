@@ -169,7 +169,8 @@ func (r *Room) ReserveSeats(ctx context.Context, admissions []Admission, ttl tim
 			return nil, ErrInvalidAdmission
 		}
 		identities[admission.Principal] = true
-		owned[index] = Admission{Principal: admission.Principal, ActorData: slices.Clone(admission.ActorData), Checkpoint: admission.Checkpoint}
+		owned[index] = admission
+		owned[index].ActorData = slices.Clone(admission.ActorData)
 	}
 	return callRoom(ctx, r, func(_ *TickInput) ([]SeatReservation, error) {
 		return r.reserve(owned, ttl, time.Now())
@@ -332,6 +333,7 @@ func (r *Room) removeSeat(s *seat, input *TickInput, departure RoomPluginDepartu
 	delete(r.byToken, s.token)
 	delete(r.identities, s.principal)
 	r.membersChanged = true
+	r.membershipDirty = r.membershipDirty || s.membershipAdmitted
 	input.Seats = append(input.Seats, SeatChange{Actor: s.id})
 	if s.lifecycleSequence != 0 {
 		reason := SeatExplicitLeave

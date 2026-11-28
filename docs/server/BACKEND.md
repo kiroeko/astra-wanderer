@@ -344,6 +344,22 @@ go run ./cmd/astra serve -node arena-worker -cluster -http 127.0.0.1:7081 -udp 1
 
 大厅列表、筛选、批量查房和 SSE 通过 `room_listings` 发现顶层房间。权威房间、原始建房请求和角色席位分别由 `hosted_rooms`、`hosted_seats` 保存。若大厅发布记录丢失，按房间 ID 和按条件发票仍可用，另一宿主仍无法占用原角色。持有租约的原宿主在下一次处理到该房间的目录批次中补回发布记录，并唤醒大厅订阅。发布记录随关房和租约回收清理。[恢复验收](../../server/platform/backend/room_listing_recovery_postgres_test.go)
 
+### 权威房间成员流
+
+用游戏会话访问 `GET /v1/rooms/{room}/members/live?character_id={character}`，可通过任一 HTTP 入口订阅。入口按集群目录将请求送到持有房间的宿主，由房间所在的宿主复核游戏会话、角色归属和实际席位。直接申请的席位还要求使用发票时的游戏会话。公开、未列出及子房间使用同一准入条件。HTTP 预留只有在 GNS 加入完成并由权威 tick 排队发送 Welcome 后才成为名单成员。
+
+| SSE 事件 | 内容 |
+| --- | --- |
+| `snapshot` | `room_id`、十进制字符串 `epoch`、本席 `self` 与其余可见席位 `members`。成员有 `character_id`、`actor_id` 和 `state`。每次新建订阅都从当前快照开始。 |
+| `members` | 按权威变更顺序推送 `joins`、`updates`、`leaves` 数组。本席状态变化另有 `self`，以 `actor_id` 更新。 |
+| `revoked` | 停止订阅并清空名单。原因是 `left`、`room_closed`、`session_revoked` 或 `authority_lost`。 |
+
+GNS 断线保席期间处于 `reconnecting`，恢复原席后变回 `connected`，Actor ID 与房间 epoch 保持一致。主动离开、踢出或保席超时会移出成员。断线不影响其他成员继续收取变化。每房保留最近 64 次名单变更；接收方落后超过范围时，服务端重发当前快照。会话在可见推送前及每八秒保活时复核。HTTP 连接中断后重新订阅即可获取当前名单。
+
+名单以房间的权威席位为准，聊天订阅和 AOI 不改变名单。可信玩法可在 `Mode.HideRoomMember` 中决定新席是否隐藏，隐藏的席位只会作为本人 `self`（`hidden: true`）返回，其他成员收不到其加入、状态变更或离开。隐藏规则在准入时决定，并保留到同一席位的重连结束。玩法可独立设置 Actor 视图。
+
+C# SDK 通过 `BackendClient.RoomMembershipAsync` 接收类型化事件，`BackendRoomMembershipRoster` 可应用快照与变化。订阅结束或失败时用 `Clear()` 清理本地缓存，再按当前权限重新订阅。PostgreSQL 的 `--cluster` 联测会通过两个真实进程运行 SDK 的 `room-membership` 用例。[双宿主验收](../../server/platform/backend/room_membership_postgres_test.go) · [真实 GNS 验收](../../server/platform/backend/room_membership_gns_windows_test.go) · [C# 联测](../../client/network/Astra.Network.Tests/RoomMembershipChecks.cs)
+
 ## 持久玩法与共耕农场
 
 `Mode.Persistent` 使用 `Options.Initial` 定义首次建档的 JSON 数据。同一账号再次创建同一个持久玩法时，会打开同一个世界存档。世界已在线时返回现有房间。宿主丢失后，过期席位按原规则回收，重新打开时从 PostgreSQL 得到最新状态和新的 UDP 票据。房间线程按版本消费已提交数据。

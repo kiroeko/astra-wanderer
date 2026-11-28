@@ -126,6 +126,9 @@ type seat struct {
 	projectionAnchors []recordProjectionAnchor
 	projectionStart   regionRecordKey
 	projectionCursor  regionRecordKey
+
+	membershipAdmitted bool
+	membershipHidden   bool
 }
 
 type Room struct {
@@ -170,6 +173,7 @@ type Room struct {
 	control             chan func(*TickInput) error
 	occupancy           atomic.Pointer[RoomOccupancy]
 	members             atomic.Pointer[[]RoomMember]
+	membership          roomMembership
 	worldState          atomic.Pointer[WorldStateInput]
 
 	// The room loop owns all fields below.
@@ -185,6 +189,7 @@ type Room struct {
 	seatLimit          int
 	reservationTTL     time.Duration
 	membersChanged     bool
+	membershipDirty    bool
 	stateRevision      uint64
 	chunkActivity      chunkActivity
 	nextChunks         []ChunkChange
@@ -252,6 +257,7 @@ func newRoom(name string, options RoomOptions) (*Room, error) {
 		byToken: make(map[[resumeTokenBytes]byte]*seat), identities: make(map[string]*seat),
 		reservations: make(map[[seatTicketBytes]byte]pendingSeat), accepting: true, seatLimit: options.Config.MaxPlayers,
 		reservationTTL: DefaultReservationTTL, membersChanged: true,
+		membership:     roomMembership{changed: make(chan struct{})},
 		recordInterval: Tick(options.Config.RecordIntervalTicks), nextRecordPublish: Tick(options.Config.RecordIntervalTicks),
 	}
 	room.updateOccupancy()
@@ -293,6 +299,9 @@ func (r *Room) Closed() bool {
 		return false
 	}
 }
+
+// Done is closed once the room can no longer publish authoritative state.
+func (r *Room) Done() <-chan struct{} { return r.done }
 
 func (r *Room) submit(input roomInput) bool {
 	p := input.peer
@@ -488,6 +497,7 @@ func (r *Room) disconnectSeat(s *seat, tick Tick, departure RoomPluginDeparture)
 	delete(r.byPeer, s.peer)
 	s.peer = nil
 	r.membersChanged = true
+	r.membershipDirty = r.membershipDirty || s.membershipAdmitted
 	s.welcomed = false
 	s.resetRecords()
 	s.expires = tick + Tick(r.config.ResumeTicks)
@@ -533,7 +543,8 @@ func (r *Room) join(in roomInput, join *wire.Join, input *TickInput) error {
 			p.fail(wire.FailureCode_FAILURE_CODE_ROOM_FULL)
 			return nil
 		}
-		s = &seat{id: r.nextActor, principal: in.admission.Principal, checkpoint: in.admission.Checkpoint}
+		s = &seat{id: r.nextActor, principal: in.admission.Principal, checkpoint: in.admission.Checkpoint,
+			membershipHidden: in.admission.HideMembership}
 	}
 	event := RoomPluginPeer{RoomMember: RoomMember{Principal: s.principal, Actor: s.id, State: MemberConnected}, Tick: input.Tick, Resuming: resuming}
 	if err := runPluginHooks(r.plugins.guards, event, input.Tick); err != nil {
@@ -720,6 +731,7 @@ func (r *Room) advance(ctx context.Context) (advanceErr error) {
 		r.observeAction(ctx, rejected)
 	}
 	r.publish(ids, frame)
+	r.publishMembership()
 	if catalog, ok := r.world.(ChunkWorld); ok {
 		operation = "update room chunk activity"
 		r.nextChunks = r.chunkActivity.update(r, catalog, ids, frame.Actors)
@@ -954,6 +966,10 @@ func (r *Room) publish(ids []ActorID, frame Frame) {
 			s.welcomed = true
 			s.baselineTick = r.tick
 			s.peer.joined.Store(true)
+			if queued {
+				s.membershipAdmitted = true
+				r.membershipDirty = true
+			}
 			if queued && r.observeSeats != nil {
 				kind := SeatJoined
 				if s.lifecycleSequence != 0 {

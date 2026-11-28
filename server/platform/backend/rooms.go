@@ -47,6 +47,9 @@ type Mode struct {
 	MatchLevel    func(Character) int
 	Matchmaking   MatchPolicy
 	AdmissionData func(Character) ([]byte, error)
+	// HideRoomMember is a trusted admission policy. A hidden seat still
+	// participates in gameplay but other players do not see it in the roster.
+	HideRoomMember func(Character) bool
 	// Persistent creates or reopens one saved world per owner and mode.
 	// The world factory receives saved data instead of the configured defaults.
 	Persistent bool
@@ -626,6 +629,7 @@ func (r *Rooms) admission(ctx context.Context, mode Mode, character Character) (
 	}
 	var err error
 	admission.ActorData, err = mode.actorData(character)
+	admission.HideMembership = mode.HideRoomMember != nil && mode.HideRoomMember(character)
 	return admission, err
 }
 

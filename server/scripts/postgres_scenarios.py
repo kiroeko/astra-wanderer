@@ -139,6 +139,7 @@ def check_cluster(directory: Path, native: Path, env: dict[str, str], godot: Pat
                 raise RuntimeError("both hosts must return to an idle placement sample before the expedition")
             subprocess.run(["dotnet", env["ASTRA_CLIENT_TEST_DLL"], "exploration", lobby, worker], check=True, timeout=45)
             subprocess.run(["dotnet", env["ASTRA_CLIENT_TEST_DLL"], "live", lobby, worker], check=True, timeout=28)
+            subprocess.run(["dotnet", env["ASTRA_CLIENT_TEST_DLL"], "room-membership", lobby, worker], check=True, timeout=26)
             check_storage(lobby, worker)
             if godot is not None and not certified:
                 check_godot(godot, lobby, native, env, operator_username, operator_password, database_now)

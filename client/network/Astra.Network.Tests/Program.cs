@@ -892,6 +892,8 @@ if (args.Length == 3 && args[0] == "match-confirmation")
     await MatchConfirmationChecks.RunAsync(args[1], args[2]);
 if (args.Length == 2 && args[0] == "room-fixture")
     await RoomFixtureChecks.RunAsync(args[1]);
+if (args.Length == 3 && args[0] == "room-membership")
+    await RoomMembershipChecks.RunAsync(args[1], args[2]);
 if (args.Length == 3 && args[0] == "config-live")
     await ConfigLiveChecks.RunAsync(args[1], args[2]);
 if (args.Length == 3 && args[0] == "guild-applications")

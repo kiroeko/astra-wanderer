@@ -17,6 +17,8 @@ type Admission struct {
 	Principal  string
 	ActorData  []byte // Trusted, encoded initial actor data for this World.
 	Checkpoint *ActorCheckpoint
+	// HideMembership excludes this seat from the other members' roster.
+	HideMembership bool
 }
 
 // Authorizer verifies a fresh ticket and resolves the seat's identity and
