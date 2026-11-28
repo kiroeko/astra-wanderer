@@ -156,15 +156,21 @@ func readTournamentRanks(ctx context.Context, reader economyReader, tournament s
 	defer rows.Close()
 	entries := make([]TournamentRank, 0)
 	for rows.Next() {
-		entry := TournamentRank{LeaderboardEntry: LeaderboardEntry{Rank: uint64(len(entries) + 1)}}
-		if err := rows.Scan(&entry.Character, &entry.Name, &entry.Wins,
-			&entry.AttemptsUsed, &entry.ExtraAttempts); err != nil {
+		entry, err := scanTournamentRank(rows, maxAttempts)
+		if err != nil {
 			return nil, err
 		}
-		entry.MaxAttempts = attemptLimit(maxAttempts, entry.ExtraAttempts)
+		entry.Rank = uint64(len(entries) + 1)
 		entries = append(entries, entry)
 	}
 	return entries, rows.Err()
+}
+
+func scanTournamentRank(row rowScanner, maxAttempts uint32) (TournamentRank, error) {
+	var entry TournamentRank
+	err := row.Scan(&entry.Character, &entry.Name, &entry.Wins, &entry.AttemptsUsed, &entry.ExtraAttempts)
+	entry.MaxAttempts = attemptLimit(maxAttempts, entry.ExtraAttempts)
+	return entry, err
 }
 
 // Scoring and settlement both lock the tournament before its characters.
@@ -280,6 +286,14 @@ func (a *API) registerTournamentRoutes() {
 	a.Protect("GET /v1/tournaments/{id}/leaderboard", func(w http.ResponseWriter, r *http.Request, _ Identity) error {
 		entries, err := a.store.tournamentBoard(r.Context(), r.PathValue("id"))
 		return Respond(w, entries, err)
+	})
+	a.Protect("GET /v1/tournaments/{id}/leaderboard/around/{character}", func(w http.ResponseWriter, r *http.Request, _ Identity) error {
+		limit, err := leaderboardLimit(r, 11)
+		if err != nil {
+			return err
+		}
+		page, err := a.store.tournamentBoardAround(r.Context(), r.PathValue("id"), r.PathValue("character"), r.URL.Query().Get("cursor"), limit)
+		return Respond(w, page, err)
 	})
 	a.Protect("POST /v1/tournaments/{id}/entries", func(w http.ResponseWriter, r *http.Request, user Identity) error {
 		var input struct {

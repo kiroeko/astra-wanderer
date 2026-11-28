@@ -24,6 +24,11 @@ internal static class TournamentSeriesChecks
         var secondRank = await client.TournamentBoardAsync(second, stop);
         if (firstRank.Length != 1 || secondRank.Length != 1 || firstRank[0].CharacterId == secondRank[0].CharacterId)
             throw new InvalidOperationException("The SDK did not recover separate tournament rankings.");
+        var around = await client.TournamentBoardAroundAsync(first, firstRank[0].CharacterId, limit: 3, stop: stop);
+        var otherInstance = await client.TournamentBoardAroundAsync(second, firstRank[0].CharacterId, stop: stop);
+        if (!around.Ranks.SequenceEqual(firstRank) || around.PrevCursor is not null || around.NextCursor is not null ||
+            otherInstance.Ranks.Length != 0)
+            throw new InvalidOperationException("The SDK's around-character ranking crossed tournament instances or returned an invalid cursor.");
         var allowance = await client.TournamentEntryAsync(first, firstRank[0].CharacterId, stop);
         if (allowance is not { Wins: 1, AttemptsUsed: 1, MaxAttempts: 0, ExtraAttempts: 0, Disqualified: false } || firstRank[0].AttemptsUsed != 1 ||
             history.Instances[1].EntrantCount != 1)

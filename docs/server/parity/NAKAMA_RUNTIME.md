@@ -98,7 +98,7 @@
 | `RegisterBeforeListTournamentRecords`、`RegisterAfterListTournamentRecords` | 缺失 | `ListTournamentRecords` 需要同一操作的前置与后置行为验收。 |
 | `RegisterBeforeListTournaments`、`RegisterAfterListTournaments` | 缺失 | `ListTournaments` 需要同一操作的前置与后置行为验收。 |
 | `RegisterBeforeWriteTournamentRecord`、`RegisterAfterWriteTournamentRecord` | 缺失 | `WriteTournamentRecord` 需要同一操作的前置与后置行为验收。 |
-| `RegisterBeforeListTournamentRecordsAroundOwner`、`RegisterAfterListTournamentRecordsAroundOwner` | 缺失 | `ListTournamentRecordsAroundOwner` 需要同一操作的前置与后置行为验收。 |
+| `RegisterBeforeListTournamentRecordsAroundOwner`、`RegisterAfterListTournamentRecordsAroundOwner` | 缺失 | 角色附近的赛事入口已通过双宿主验收。按操作注册前置与后置钩子仍待实现。[赛事协议](../TOURNAMENTS.md#http-和客户端) |
 | `RegisterBeforeValidatePurchaseApple`、`RegisterAfterValidatePurchaseApple` | 按需 | `ValidatePurchaseApple` 接入对应渠道后，验证该操作的前后置钩子。 |
 | `RegisterBeforeValidateSubscriptionApple`、`RegisterAfterValidateSubscriptionApple` | 按需 | `ValidateSubscriptionApple` 接入对应渠道后，验证该操作的前后置钩子。 |
 | `RegisterBeforeValidatePurchaseGoogle`、`RegisterAfterValidatePurchaseGoogle` | 按需 | `ValidatePurchaseGoogle` 接入对应渠道后，验证该操作的前后置钩子。 |

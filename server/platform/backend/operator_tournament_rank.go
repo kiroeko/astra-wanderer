@@ -98,14 +98,11 @@ func (s *Store) operatorTournamentRanks(ctx context.Context, tournament, charact
 		rank := uint64(1)
 		if cursor != "" || character != "" {
 			first := entries[0]
-			// Use the same score and tie-break order as the player board.
-			err = tx.QueryRowContext(ctx, `SELECT 1 +
-				(SELECT COUNT(*) FROM tournament_entries WHERE tournament_id = $1 AND NOT published_hidden AND published_wins > $2::text::numeric) +
-				(SELECT COUNT(*) FROM tournament_entries WHERE tournament_id = $1 AND NOT published_hidden AND published_wins = $2::text::numeric AND character_id < $3)`,
-				tournament, first.Wins, first.Character).Scan(&rank)
+			ahead, err := countTournamentRanksAhead(ctx, tx, tournament, first.Wins, first.Character)
 			if err != nil {
 				return operatorTournamentRankPage{}, err
 			}
+			rank += ahead
 		}
 		for i := range entries {
 			if entries[i].hidden() {

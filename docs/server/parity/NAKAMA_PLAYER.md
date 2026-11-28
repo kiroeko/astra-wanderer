@@ -100,8 +100,8 @@
 | `DeleteLeaderboardRecord` | 缺失 | [榜单][board]提供读取及赛季管理。 | 移除授权范围内的单条成绩并重排，测试重复删除和跨赛季隔离。[上游榜单删除][up-board] |
 | `ListTournaments` | 部分 | [GET /v1/tournaments][event] 按开始时间返回设定数量的赛事。 | 分类、时间窗过滤和游标分页。 |
 | `JoinTournament` | 已有 | [POST /v1/tournaments/{id}/entries][event] 对拥有的角色幂等报名，到期拒绝。 | 容量、周期和可参加资格单独作为赛事规则验收。 |
-| `ListTournamentRecords` | 部分 | [赛事榜单][event] 返回最多 100 条胜场结果。 | 稳定翻页、按指定玩家 ID 读成绩及历史周期查询。 |
-| `ListTournamentRecordsAroundOwner` | 缺失 | [赛事榜单][event]从榜首读取。 | 同赛事、同周期内的指定玩家附近排名。 |
+| `ListTournamentRecords` | 部分 | [赛事榜单][event]可读指定实例的榜首。角色附近入口支持历史实例、单角色成绩和双向翻页。 | 同次请求按多个指定角色批查公开成绩仍待核对。 |
+| `ListTournamentRecordsAroundOwner` | 已有 | HTTP 与 C# 按赛事实例和角色读附近名次，返回两个方向的游标。[赛事协议](../TOURNAMENTS.md#http-和客户端) | 双宿主核对历史实例隔离、同分次序、绝对名次、前后翻页和隐藏成绩。[回归](../../../server/platform/backend/tournaments_around_postgres_test.go) |
 | `WriteTournamentRecord` | 部分 | [权威结算][reward]为符合赛程和报名时间的角色增加胜场。 | 独立受权成绩提交、分数操作、次数上限和指定周期。 |
 | `DeleteTournamentRecord` | 缺失 | [赛事入口][event]能报名和读结果。 | 校验删除权限、周期和排名更新，明确已发奖后的规则。[上游赛事删除][up-event] |
 | `ValidatePurchase` | 部分 | [渠道购买入口][identity]校验订单并幂等发货，已接 Steam。 | 通用购买验证语义可复用，其他商店凭证适配和退款需各自验收。 |

@@ -16,6 +16,7 @@ public sealed record BackendTournament(string Id, string Mode, string Name, Date
     uint MaxEntrants, uint MaxAttempts, ulong EntrantCount);
 public sealed record BackendTournamentRank(string CharacterId, string Name, ulong Wins, ulong Rank,
     ulong AttemptsUsed, ulong MaxAttempts, uint ExtraAttempts);
+public sealed record BackendTournamentRankPage(BackendTournamentRank[] Ranks, string? PrevCursor, string? NextCursor);
 public sealed record BackendTournamentEntry(string CharacterId, DateTimeOffset JoinedAt, ulong Wins,
     ulong AttemptsUsed, ulong MaxAttempts, uint ExtraAttempts, bool Disqualified);
 public sealed record BackendConfig(string Id, string Key, DateTimeOffset EffectiveAt, int RolloutPercent, uint FormatVersion, JsonElement Value, bool Default = false);
@@ -98,6 +99,12 @@ public sealed partial class BackendClient
 
     public Task<BackendTournamentRank[]> TournamentBoardAsync(string tournament, CancellationToken stop = default) =>
         AuthorizedAsync<BackendTournamentRank[]>(HttpMethod.Get, $"v1/tournaments/{Uri.EscapeDataString(tournament)}/leaderboard", null, stop);
+
+    public Task<BackendTournamentRankPage> TournamentBoardAroundAsync(string tournament, string character,
+        int limit = 11, string cursor = "", CancellationToken stop = default) =>
+        AuthorizedAsync<BackendTournamentRankPage>(HttpMethod.Get,
+            FormattableString.Invariant($"v1/tournaments/{Uri.EscapeDataString(tournament)}/leaderboard/around/{Uri.EscapeDataString(character)}?limit={limit}&cursor={Uri.EscapeDataString(cursor)}"),
+            null, stop);
 
     public Task<BackendTournamentEntry> TournamentEntryAsync(string tournament, string character, CancellationToken stop = default) =>
         AuthorizedAsync<BackendTournamentEntry>(HttpMethod.Get,
