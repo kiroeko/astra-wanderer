@@ -79,22 +79,24 @@ func (a *API) serveMetrics(w http.ResponseWriter, r *http.Request) error {
 	cancel()
 
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
-	a.httpMetrics.write(w)
-	writeDatabasePoolMetrics(w, a.store.db.Stats())
-	fmt.Fprintln(w, "# HELP astra_metrics_database_up Whether database-backed metrics could be collected during this scrape.\n# TYPE astra_metrics_database_up gauge")
+	databaseUp := 0
 	if databaseErr == nil {
-		fmt.Fprintf(w, "astra_metrics_database_up 1\nastra_accounts %d\nastra_online %d\nastra_pending_rewards %d\nastra_matchmaking_groups %d\n",
-			data.Accounts, data.Online, data.PendingRewards, data.QueuedGroups)
+		databaseUp = 1
+		fmt.Fprintf(w, "astra_accounts %d\nastra_online %d\nastra_rooms %d\nastra_pending_rewards %d\nastra_matchmaking_groups %d\n",
+			data.Accounts, data.Online, len(data.Rooms), data.PendingRewards, data.QueuedGroups)
 		writeMatchQueueMetrics(w, queues)
 	} else {
-		fmt.Fprintln(w, "astra_metrics_database_up 0")
+		fmt.Fprintf(w, "astra_rooms %d\n", len(data.Rooms))
 	}
 	a.writeLocalGameMetrics(w, data)
+	fmt.Fprintln(w, "# HELP astra_metrics_database_up Whether database-backed metrics could be collected during this scrape.\n# TYPE astra_metrics_database_up gauge")
+	fmt.Fprintf(w, "astra_metrics_database_up %d\n", databaseUp)
+	a.httpMetrics.write(w)
+	writeDatabasePoolMetrics(w, a.store.db.Stats())
 	return nil
 }
 
 func (a *API) writeLocalGameMetrics(w io.Writer, data Dashboard) {
-	fmt.Fprintf(w, "astra_rooms %d\n", len(data.Rooms))
 	fmt.Fprintf(w, "# TYPE astra_local_room_analytics_failures_total counter\nastra_local_room_analytics_failures_total %d\n",
 		a.rooms.LocalRoomAnalyticsFailures())
 	if a.rooms.network != nil {

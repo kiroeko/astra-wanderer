@@ -103,6 +103,9 @@ func TestPostgresMetricsForwardsOperatorScrapeToSelectedHost(t *testing.T) {
 	const workerOnly = "astra_http_requests_total{method=\"GET\",route=\"/healthz\",status=\"200\"} 1\n"
 	actual := metricsFixtureGet(t, ctx, entry, "/metrics?node="+rooms.node.ID, operator.AccessToken, http.StatusOK)
 	assertMetricText(t, actual, workerOnly, "astra_metrics_database_up 1\n")
+	if !strings.HasPrefix(actual, "astra_accounts ") {
+		t.Fatal("healthy scrape did not preserve the first summary line")
+	}
 	entryOnly := metricsFixtureGet(t, ctx, entry, "/metrics", operator.AccessToken, http.StatusOK)
 	if strings.Contains(entryOnly, workerOnly) {
 		t.Fatal("forwarded scrape reported the wrong HTTP host")
