@@ -17,6 +17,7 @@ internal static class DegradedLinkChecks
     {
         GameClient.LoadNativeLibrary(Path.Combine(AppContext.BaseDirectory, "astra_native.dll"));
         var options = new ClientOptions { AllowDirectIp = true, PingInterval = TimeSpan.FromMilliseconds(250) };
+        var recoveryBudget = TimeSpan.FromSeconds(7);
         using var healthy = new GameClient(options);
         using var weak = new GameClient(options with
         {
@@ -26,7 +27,7 @@ internal static class DegradedLinkChecks
                 InitialDelay = TimeSpan.FromMilliseconds(350),
                 MaxDelay = TimeSpan.FromMilliseconds(700),
                 AttemptTimeout = TimeSpan.FromSeconds(2),
-                MaxDuration = TimeSpan.FromSeconds(7),
+                MaxDuration = recoveryBudget,
                 MaxAttempts = 4,
             },
         });
@@ -81,7 +82,8 @@ internal static class DegradedLinkChecks
             $"The relayed seat advanced its view or received a historical effect during the long blackout. Relayed: {relayed}.");
 
         SendPhase(6);
-        Until(() => relayed.HasBaseline(2) && relayed.HasMarker(4), "automatic same-seat recovery with both complete baselines");
+        Until(() => relayed.HasBaseline(2) && relayed.HasMarker(4), "automatic same-seat recovery with both complete baselines",
+            recoveryBudget);
         Require(weak.ActorId == 2 && weak.Epoch == epoch && healthy.Epoch == epoch && weak.CopyResumeToken().SequenceEqual(originalToken) &&
             weak.ReconnectAttempts > 0 && relayed.LastSnapshotBaseline >= longGap.Tick && relayed.LastRecordBaseline >= longGap.Tick,
             "Automatic recovery lost the room instance, original seat, resume token, or both fresh baselines.");
@@ -109,12 +111,13 @@ internal static class DegradedLinkChecks
             return receipt;
         }
 
-        void Until(Func<bool> condition, string description)
+        void Until(Func<bool> condition, string description, TimeSpan? timeout = null)
         {
             var elapsed = Stopwatch.StartNew();
+            var budget = timeout ?? TimeSpan.FromSeconds(6);
             while (!condition())
             {
-                if (elapsed.Elapsed > TimeSpan.FromSeconds(6))
+                if (elapsed.Elapsed > budget)
                     throw new TimeoutException($"Waiting for {description}. Direct: {direct}; relayed: {relayed}.");
                 direct.Pump();
                 relayed.Pump();
