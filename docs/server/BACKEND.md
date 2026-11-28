@@ -202,6 +202,12 @@ Prometheus 可使用启动配置中的专用令牌抓取本进程，运营会话
 
 数据库不可达时，专用令牌仍可读取 HTTP、UDP、进程和 PostgreSQL 池的本机数据。`astra_metrics_database_up` 变为 `0`，依赖数据库的聚合暂时从响应中省略。数据库恢复后，聚合随下一次抓取恢复。该行为通过真实宿主的 PostgreSQL TCP 断开测试验收。[启动配置](CONFIGURATION.md#prometheus-抓取令牌) · [故障联测](../../server/scripts/postgres_live_recovery.py)
 
+#### 业务自定义指标
+
+可信 Go 模块可在启动期通过 `backend.ApplicationMetrics` 注册计数器、数值仪表和耗时直方图，将同一个登记表传给 `APIOptions.ApplicationMetrics`。`RegisterCounter` 返回可并发 `Add` 的计数器，`RegisterGauge` 返回可 `Set` 有限浮点值的仪表，`RegisterDurationHistogram` 接收递增的耗时分桶并返回可 `Observe` 的直方图。
+
+每个进程最多注册 64 个指标族、128 条时间序列，每条最多四个固定标签，每个直方图最多 16 个有限分桶。标签在注册时确定，记录时只传数值。指标以 `astra_app_` 为前缀，计数器加 `_total`，耗时分布采用秒。实际的农场采收规则和探索地图目录查询分别记录到 `astra_app_operation_reads_total` 的两条序列。指标保存在宿主内存中，PostgreSQL 中断时仍由有权限的 `/metrics` 导出。[登记实现](../../server/platform/backend/application_metrics.go) · [断库回归](../../server/platform/backend/application_metrics_postgres_test.go)
+
 ### 宿主关闭钩子
 
 受信 Go 代码可在宿主装配时传入 `hostlifecycle.Hooks`，在 `BeforeShutdown` 与 `AfterShutdown` 各登记按顺序执行的 `func(context.Context) error`。标准命令入口默认使用空列表。直接嵌入通用层的宿主可调用 `hooks.Shutdown(ctx, budget, cleanup)`，由 `cleanup` 负责核心资源回收。 [通用关闭协调](../../server/platform/hostlifecycle/shutdown.go) · [Astra 宿主入口](../../server/cmd/astra/main_windows.go)

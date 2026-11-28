@@ -197,7 +197,7 @@
 | `FriendsList`、`FriendsAdd`、`FriendsDelete`、`FriendsBlock` | 部分 | 受信 Go 调用支持按关系状态分页，以及对账号 ID 批量申请、解除与屏蔽，整批执行并去重。自定义关系元数据和用户名批量解析还有差距。[好友 Go 入口](../SOCIAL.md#玩家接口) |
 | `FriendsOfFriendsList` | 已有 | `Store.FriendSuggestions` 支持按游标获取去重的二度推荐，排除好友、待审申请、屏蔽和封禁账号。结果只提供候选人的基本公开资料。[好友 Go 入口](../SOCIAL.md#玩家接口) |
 | `Event` | 基线部分，已补 | `PublishRuntime` 使用与玩家上报相同的异步队列，带可信来源与独立的取消语义。[自定义平台事件](../PLATFORM_EVENTS.md) |
-| `MetricsCounterAdd`、`MetricsGaugeSet`、`MetricsTimerRecord` | 部分 | 已有固定的 [房间指标][room] 与 [运营指标][operations]。分别补通用计数、瞬时值、耗时统计，控制标签值规模及跨节点导出。 |
+| `MetricsCounterAdd`、`MetricsGaugeSet`、`MetricsTimerRecord` | 已有 | Go 在启动期注册标签固定的计数器、仪表和耗时直方图。真实农场和探索写入两个独立序列，测试并发抓取及 PostgreSQL 停止时继续导出。[业务指标](../BACKEND.md#业务自定义指标) · [上游实现](https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/runtime_go_nakama.go#L4213) |
 | `ChannelIdBuild`、`ChannelMessageSend` | 已有 | [聊天][chat] 按作用域构建频道并校验成员后持久发送。 |
 | `ChannelMessageUpdate`、`ChannelMessageRemove` | 部分 | 聊天有版主删除。补作者编辑与撤回，向仍有权限的观察者发送变更。 |
 | `ChannelMessagesList` | 部分 | 可读最近记录和 `after` 之后的新消息。补向旧历史翻页、稳定游标、断线后取新消息。游标限定同一频道。 |
