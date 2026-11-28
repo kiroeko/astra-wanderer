@@ -33,7 +33,7 @@ git submodule status
 | CL-I02 | `@colyseus/database` 自带 `DatabaseDriver`，可复用 GameDatabase 或调用方已有的 Drizzle 客户端，支持 pg 或 sqlite 方言。原始客户端模式可配置 shutdown 是否关闭调用者的连接。此处存取房间目录，玩家存档另有独立服务。[目录驱动][database-driver] | **已有 PostgreSQL 替代**。持久世界和席位置于共享库中。真实 PostgreSQL 验证在租约过期后可立即重新占用持久房和旧建房键，回收与续租竞争时保留仍有效的权威。强停宿主后两名玩家在存活宿主获得新席位。[租约事务](../../../server/platform/backend/room_directory_postgres_test.go) · [双宿主回归](../../../server/scripts/postgres_host_failover.py) |
 | CL-I03 | RedisPresence 记录本地仍有监听者的主题，在 Redis 连接 ready 后重订阅。单个回调退出不会移除同主题其他回调。阻塞队列弹出另用连接，结束时释放，避免堵住主连接的操作。[恢复订阅][redis-presence] · [阻塞命令][redis-block] | **实时订阅恢复已验收**。Astra 使用专用 Redis 订阅连接和宿主本地观察列表。双进程先后切断 PostgreSQL、Redis 的应用 TCP 路径，验证现有 SSE 与新基线追平、Redis 自动重订、重复提示未发布额外变化、已取消订阅释放连接槽以及已取消关注保持移除。通用阻塞队列按 CL-P02 登记，宿主租约失效另见 CL-I11。[断库回归](../../../server/scripts/postgres_live_recovery.py) · [Redis 回归](../../../server/scripts/redis_live_recovery.py) |
 | CL-I04 | Node ws 可挂载已有 HTTP server，共用 HTTP/WS 端口，pong 复位失活计数。uWS 在异步升级前安装中止回调。Bun 的 HTTP fetch 处理匹配后升级连接。三者提供同类 WebSocket 能力，具体运行时及断开行为分别实现。[Node ws][ws] · [uWS][uws] · [Bun][bun] | **浏览器发行按需**。Astra 通过 HTTP 请求席位、原生 GNS 建立实时连接，两个生命周期可分开验收。重点是发票后取消、握手超时与重连时的席位回收。若发行浏览器再验证浏览器到房间的同一套准入条件。[UDP 入口](../../../server/platform/gns/udp_windows.go) · [入房联测](../../../server/platform/backend/room_join_postgres_test.go) |
-| CL-I05 | H3Client 将可靠流中的字节重组成带长度前缀的帧。不可靠帧超过运行时报告的 datagram 上限时整帧丢弃。流重组和不可靠帧超限有各自可观察结果。[可靠流重组][h3-frames] · [不可靠发送][h3-data] | **GNS 替代，交付边界待验收**。Astra 已有稠密记录、慢接收者和恢复用例。应在真实 GNS 客户端制造热点房间和下行丢包，同时观察可靠事件、可被取代的快照和另一席的进度。实测载荷、重传与最终基线，依据本项目的线上协议判断。[记录压力回归](../../../server/platform/netcode/record_capacity_test.go) · [网络质量](../../network/QUALITY.md) |
+| CL-I05 | H3Client 将可靠流中的字节重组成带长度前缀的帧。不可靠帧超过运行时报告的 datagram 上限时整帧丢弃。流重组和不可靠帧超限有各自可观察结果。[可靠流重组][h3-frames] · [不可靠发送][h3-data] | **GNS 替代已验收**。同房双席通过真实 GNS，单席下行加入延迟、抖动、丢包和乱序。大快照缺片时保持完整视图，健康席继续移动和确认输入。短断流恢复可靠事件，长断流重连到原席并应用权威基线。记录 UDP 载荷与应用消息入队两层数据。[物理弱网验收](../../network/QUALITY.md#同房双席物理弱网验收) |
 
 ## 配置、账户与运营资源
 
@@ -56,8 +56,7 @@ git submodule status
 ## 建议的验证顺序
 
 1. **扩展 CL-I01 和 CL-I11 的部署验收。** 内置入口的宿主强停已覆盖有效发票、租约过期、旧房从大厅移除及双席换宿主。继续测目录规模与查询计划，并在正式入口代理部署后复用此场景。
-2. **再测 CL-I05 的真实玩家路径。** 两个实际客户端在同一热点房活动，只劣化其中一个的下行。检查另一席的 tick 进度、可靠事件与最新可见快照，以及恢复后客户端和权威状态是否收敛。指标给出载荷层级、网络条件和观察窗口。[现有质量基线](../../network/QUALITY.md)
-3. **分项核对数据服务。** CL-I06 已通过真实采收链路验收，CL-D03 和 CL-D04 已通过双宿主配置订阅与重置验收。CL-I07 至 CL-I10 各自按游玩及运营用例验证。
+2. **分项核对数据服务。** CL-I06 已通过真实采收链路验收，CL-D03 和 CL-D04 已通过双宿主配置订阅与重置验收。CL-I07 至 CL-I10 各自按游玩及运营用例验证。
 
 [workspace]: https://github.com/colyseus/colyseus/blob/8ddb8531da217eb100054fd8d869cf109cbc72ce/pnpm-workspace.yaml
 [gitmodules]: https://github.com/colyseus/colyseus/blob/8ddb8531da217eb100054fd8d869cf109cbc72ce/.gitmodules

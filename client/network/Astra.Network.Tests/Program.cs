@@ -827,6 +827,8 @@ if (args.Length == 2 && args[0] == "record-projection")
     RecordProjectionChecks.Run(args[1]);
 if (args.Length == 2 && args[0] == "large-snapshots")
     LargeSnapshotChecks.Run(args[1]);
+if (args.Length == 3 && args[0] == "degraded-link")
+    DegradedLinkChecks.Run(args[1], args[2]);
 if (args.Length == 2 && args[0] == "room-predictions")
     RoomPredictionChecks.Run(args[1]);
 if (args.Length == 2 && args[0] == "nine-cells")
