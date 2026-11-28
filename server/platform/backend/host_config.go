@@ -73,6 +73,7 @@ type hostModeConfig struct {
 	Recording                     bool                `json:"recording"`
 	NumericProperties             []string            `json:"numeric_properties,omitempty"`
 	StringProperties              map[string][]string `json:"string_properties,omitempty"`
+	MatchmakingWaitStages         []MatchWaitStage    `json:"matchmaking_wait_stages,omitempty"`
 }
 
 type hostFeatureConfig struct {
@@ -145,7 +146,8 @@ func (a *API) hostConfig() hostConfigView {
 			MaxPlayers:                    config.MaxPlayers, MaxActors: config.MaxActors, ResumeTicks: config.ResumeTicks, RewindTicks: config.RewindTicks,
 			MaxActionAgeTicks: config.MaxActionAgeTicks, InputQueueSize: config.InputQueueSize, InputsPerTick: config.InputsPerTick,
 			Persistent: mode.Persistent, Ranked: mode.Ranked, Recording: mode.Options.Record != nil || mode.Options.RecordDirectory != "",
-			NumericProperties: slices.Clone(mode.NumericProperties), StringProperties: cloneMatchStringProperties(mode.StringProperties)})
+			NumericProperties: slices.Clone(mode.NumericProperties), StringProperties: cloneMatchStringProperties(mode.StringProperties),
+			MatchmakingWaitStages: mode.Matchmaking.WaitStages})
 	}
 	for key, collection := range a.collections {
 		for _, index := range collection.Indexes {

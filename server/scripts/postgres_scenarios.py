@@ -108,13 +108,16 @@ def check_cluster(directory: Path, native: Path, env: dict[str, str], godot: Pat
     explicit_database = {"host": dsn.hostname, "port": dsn.port, "user": unquote(dsn.username),
                          "password": unquote(dsn.password), "name": unquote(dsn.path[1:]), "ssl_mode": "disable"}
     properties = {"arena": {"role": ["healer", "fighter", "scout"], "locale": []}}
+    wait_stages = {"arena": [{"after_seconds": 0, "preferred_players": 2},
+                             {"after_seconds": 8, "preferred_players": 0}]}
     config = host_config(directory, "configs/config.local.json", database=explicit_database,
-                         matchmaking_string_properties=properties)
+                         matchmaking_string_properties=properties, matchmaking_wait_stages=wait_stages)
     subprocess.run([exe, "migrate"], cwd=directory, env=env, check=True, timeout=10, creationflags=hidden)
     operator_username = "cluster-check"
     operator_password = secrets.token_hex(24)
     provision_admin(exe, directory, env, operator_username, operator_password, "Cluster check")
     worker_config = host_config(directory, "worker.json", network={"max_rooms": 72}, matchmaking_string_properties=properties,
+                                matchmaking_wait_stages=wait_stages,
                                 modes={"farm": {"ticks_per_second": 30, "record_interval_ticks": 6,
                                                 "record_projection_interval_ticks": 15}})
     cluster_key = json.loads(config.read_text(encoding="utf-8"))["host"]["cluster_key"]
@@ -126,7 +129,7 @@ def check_cluster(directory: Path, native: Path, env: dict[str, str], godot: Pat
             check_storage(lobby, worker)
             if godot is not None and not certified:
                 check_godot(godot, lobby, native, env, operator_username, operator_password, database_now)
-            check_host_config(lobby, worker, operator_username, operator_password, (
+            check_host_config(lobby, worker, operator_username, operator_password, wait_stages["arena"], (
                 str(config), str(worker_config), str(native), cluster_key, explicit_database["password"], explicit_database["name"],
             ))
             check_host_resources(lobby, operator_username, operator_password, lobby_process.pid, worker_process.pid)
@@ -449,16 +452,19 @@ def check_godot(executable: Path, origin: str, native: Path, env: dict[str, str]
     print(summary)
 
 
-def check_host_config(lobby: str, worker: str, username: str, password: str, secrets_to_exclude: tuple[str, ...]) -> None:
+def check_host_config(lobby: str, worker: str, username: str, password: str, wait_stages: list,
+                      secrets_to_exclude: tuple[str, ...]) -> None:
     token = request(lobby, "/v1/admin/sessions", {"identifier": username, "password": password})["access_token"]
     path = "/v1/admin/host/config"
     targets = [("", lobby, "check-lobby", 64, 1, 0), ("?node=check-arena", worker, "check-arena", 72, 6, 15)]
     for suffix, origin, node, max_rooms, record_interval, projection_interval in targets:
         report = request(lobby, path + suffix, token=token)
+        arena = next((mode for mode in report["modes"] if mode["key"] == "arena"), None)
         farm = next((mode for mode in report["modes"] if mode["key"] == "farm"), None)
         if (report["source"] != "file" or report["format_version"] != 1 or report["node"]["id"] != node or report["node"]["api"] != origin or
                 report["http"]["bind"] != origin.split("://", 1)[1] or report["udp_bind"] != report["node"]["udp"] or
                 report["network"]["max_rooms"] != max_rooms or not report["features"]["cluster"] or
+                not arena or arena.get("matchmaking_wait_stages") != wait_stages or
                 not farm or farm["simulation_hz"] != 30 or not farm["recording"] or
                 farm["record_interval_ticks"] != record_interval or farm["record_hz"] != 30 / record_interval or
                 farm["record_projection_interval_ticks"] != projection_interval or

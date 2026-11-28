@@ -32,6 +32,7 @@ func TestServeConfigPrecedenceAndRoomSnapshots(t *testing.T) {
         "matchmaking_properties":{"arena":["rating"]},
         "matchmaking_string_properties":{"arena":{"role":["healer","fighter"],"locale":[]}},
         "matchmaking_confirmation_seconds":{"arena":15},
+        "matchmaking_wait_stages":{"arena":[{"after_seconds":0,"preferred_players":2,"max_level_gap":0},{"after_seconds":12,"preferred_players":0}]},
         "storage_indexes":{"profile":[]}
     }`)
 	c, err := loadServeSettings([]string{"-config", path, "-http", "127.0.0.1:0", "-cluster=false", "-dll", "custom.dll"})
@@ -65,6 +66,14 @@ func TestServeConfigPrecedenceAndRoomSnapshots(t *testing.T) {
 		}
 		if actual := mode.Matchmaking.ConfirmationTimeout; actual != want {
 			t.Fatalf("mode %s confirmation timeout = %s, want %s", mode.Key, actual, want)
+		}
+		if stages := mode.Matchmaking.WaitStages; mode.Key == "arena" {
+			if len(stages) != 2 || stages[0].PreferredPlayers != 2 || stages[0].MaxLevelGap == nil || *stages[0].MaxLevelGap != 0 ||
+				stages[1].AfterSeconds != 12 || stages[1].PreferredPlayers != 0 || stages[1].MaxLevelGap != nil {
+				t.Fatalf("arena lost staged matchmaking policy: %+v", stages)
+			}
+		} else if len(stages) != 0 {
+			t.Fatalf("mode %s inherited arena stages: %+v", mode.Key, stages)
 		}
 	}
 }
@@ -106,6 +115,11 @@ func TestServeRejectsInvalidConfigsBeforeOpeningStore(t *testing.T) {
 		{"unknown match confirmation mode", `{"format_version":1,"matchmaking_confirmation_seconds":{"typo":15}}`},
 		{"negative match confirmation deadline", `{"format_version":1,"matchmaking_confirmation_seconds":{"arena":-1}}`},
 		{"unbounded match confirmation deadline", `{"format_version":1,"matchmaking_confirmation_seconds":{"arena":121}}`},
+		{"unknown match wait mode", `{"format_version":1,"matchmaking_wait_stages":{"typo":[{"after_seconds":0,"preferred_players":2}]}}`},
+		{"match wait begins late", `{"format_version":1,"matchmaking_wait_stages":{"arena":[{"after_seconds":5,"preferred_players":2}]}}`},
+		{"match wait target exceeds mode capacity", `{"format_version":1,"matchmaking_wait_stages":{"arena":[{"after_seconds":0,"preferred_players":3}]}}`},
+		{"match wait becomes stricter", `{"format_version":1,"matchmaking_wait_stages":{"arena":[{"after_seconds":0,"preferred_players":2},{"after_seconds":5,"preferred_players":0,"max_level_gap":1}]}}`},
+		{"unknown match wait field", `{"format_version":1,"matchmaking_wait_stages":{"arena":[{"after_seconds":0,"prefered_players":2}]}}`},
 		{"arena too large", `{"format_version":1,"modes":{"arena":{"max_players":3}}}`},
 		{"actors cannot hold guards", `{"format_version":1,"modes":{"expedition":{"max_actors":8}}}`},
 		{"override too slow", `{"format_version":1,"modes":{"farm":{"ticks_per_second":0}}}`},

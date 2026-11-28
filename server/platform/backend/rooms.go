@@ -171,10 +171,14 @@ func NewRooms(network *netcode.Server, node Node, modes []Mode) (*Rooms, error) 
 		if confirm := mode.Matchmaking.ConfirmationTimeout; confirm != 0 && (confirm < time.Second || confirm > 2*time.Minute) {
 			return nil, ErrInvalid
 		}
+		if err := ValidateMatchWaitStages(mode.Matchmaking.WaitStages, mode.Options.Config.MaxPlayers); err != nil {
+			return nil, err
+		}
 		mode.PublicMap = slices.Clone(mode.PublicMap)
 		mode.Labels = slices.Clone(mode.Labels)
 		mode.NumericProperties = slices.Clone(mode.NumericProperties)
 		mode.StringProperties = cloneMatchStringProperties(mode.StringProperties)
+		mode.Matchmaking.WaitStages = cloneMatchWaitStages(mode.Matchmaking.WaitStages)
 		rooms.modes[mode.Key] = mode
 	}
 	for _, mode := range rooms.modes {

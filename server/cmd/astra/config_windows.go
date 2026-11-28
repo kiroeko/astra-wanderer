@@ -74,21 +74,22 @@ func (h hostSettings) effectJournalPath() string {
 type serveSettings struct {
 	source                         string
 	catalog                        *catalog.Catalog
-	Version                        int                               `json:"format_version"`
-	Administrators                 []backend.AdministratorDefinition `json:"administrators"`
-	Database                       databaseSettings                  `json:"database"`
-	Redis                          redisSettings                     `json:"redis"`
-	Gameplay                       catalog.Settings                  `json:"gameplay"`
-	SMTP                           smtpSettings                      `json:"smtp"`
-	Steam                          steamSettings                     `json:"steam"`
-	Host                           hostSettings                      `json:"host"`
-	Network                        networkSettings                   `json:"network"`
-	RoomDefaults                   catalog.RoomSettings              `json:"room_defaults"`
-	Modes                          map[string]json.RawMessage        `json:"modes"`
-	MatchmakingProperties          map[string][]string               `json:"matchmaking_properties"`
-	MatchmakingStringProperties    map[string]map[string][]string    `json:"matchmaking_string_properties"`
-	MatchmakingConfirmationSeconds map[string]int                    `json:"matchmaking_confirmation_seconds"`
-	StorageIndexes                 map[string][]backend.StorageIndex `json:"storage_indexes"`
+	Version                        int                                 `json:"format_version"`
+	Administrators                 []backend.AdministratorDefinition   `json:"administrators"`
+	Database                       databaseSettings                    `json:"database"`
+	Redis                          redisSettings                       `json:"redis"`
+	Gameplay                       catalog.Settings                    `json:"gameplay"`
+	SMTP                           smtpSettings                        `json:"smtp"`
+	Steam                          steamSettings                       `json:"steam"`
+	Host                           hostSettings                        `json:"host"`
+	Network                        networkSettings                     `json:"network"`
+	RoomDefaults                   catalog.RoomSettings                `json:"room_defaults"`
+	Modes                          map[string]json.RawMessage          `json:"modes"`
+	MatchmakingProperties          map[string][]string                 `json:"matchmaking_properties"`
+	MatchmakingStringProperties    map[string]map[string][]string      `json:"matchmaking_string_properties"`
+	MatchmakingConfirmationSeconds map[string]int                      `json:"matchmaking_confirmation_seconds"`
+	MatchmakingWaitStages          map[string][]backend.MatchWaitStage `json:"matchmaking_wait_stages"`
+	StorageIndexes                 map[string][]backend.StorageIndex   `json:"storage_indexes"`
 }
 
 func defaultServeSettings() serveSettings {
@@ -187,7 +188,7 @@ func loadServeSettings(args []string) (serveSettings, error) {
 		return c, fmt.Errorf("room_defaults: %w", err)
 	}
 	c.catalog, err = catalog.Load(c.Gameplay, c.Host.ExplorationConfig, c.RoomDefaults, c.Modes,
-		c.MatchmakingProperties, c.MatchmakingStringProperties, c.MatchmakingConfirmationSeconds)
+		c.MatchmakingProperties, c.MatchmakingStringProperties, c.MatchmakingConfirmationSeconds, c.MatchmakingWaitStages)
 	if err != nil {
 		return c, err
 	}

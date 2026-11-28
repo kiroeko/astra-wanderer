@@ -107,6 +107,7 @@
     "arena": 0,
     "expedition": 0
   },
+  "matchmaking_wait_stages": {},
   "storage_indexes": {
     "preferences": [{ "name": "volume", "path": "audio.volume", "kind": "number" }],
     "profile": [{ "name": "title", "path": "title", "kind": "string" }]

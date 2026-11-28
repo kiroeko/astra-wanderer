@@ -11,8 +11,8 @@
 | `RegisterAuthenticateProvider` | 部分 | [PlatformVerifier][platforms] 可装配渠道验证器。验收两种适配器可独立更换，认证和绑定保留相同的重名、冲突、撤回边界。 |
 | `RegisterIAPProvider` | 部分 | 同一平台适配器可验证 Steam 一次性购买。验收身份与商品能力可独立声明，记录来源、重发和发货结果，扩展订阅须另验。 |
 | `RegisterBeforeRt`、`RegisterAfterRt` | 缺失 | 房间已对动作做校验和回执。通用按动作或消息类型的前置拒绝、处理后观察需要独立覆盖调用顺序、超时、取消和拒绝后是否触发后置处理。 |
-| `RegisterMatchmakerMatched` | 部分 | [匹配器][matching] 自行落库和分配。验收外部模式能收到一组已匹配票据，仅在同一稳定批次下接管分房一次，并能重试恢复。 |
-| `RegisterMatchmakerOverride` | 缺失 | 模式可声明匹配属性。验收模式能替换候选比较策略，拒绝非法组合，超时后保留有效票据。 |
+| `RegisterMatchmakerMatched` | 部分 | `OnGroupReady` 在持久批次上读取匹配结果，并选择房间计划。双宿主验证超时重试和已提交计划接手。玩法可选目标房间，平台统一校验并分配席位。[房间计划](../MATCHMAKING.md#选好队伍后的房间计划) |
+| `RegisterMatchmakerOverride` | 部分 | 平台按字段索引候选，再调用模式的 `Compare`。验证自定义策略拒绝组合、超时保持排队。直接接管整轮分组算法见下一项。[候选比较](../MATCHMAKING.md#比较候选票据) |
 | `RegisterMatchmakerProcessor` | 缺失 | 验收自定义匹配处理能产生多组不相交的结果，并有模式隔离、限时、候选上限与公平性数据。 |
 | `RegisterMatch` | 已有 | [backend.Mode][rooms] 和 [netcode.World][world] 用 Go 注册编译期玩法。验收至少两模式在宿主内各自使用所属的世界工厂。 |
 | `RegisterTournamentEnd` | 等价 | 赛事结束后，可由受信 Go 回调读取结算结果及最终排名。回调使用稳定操作 ID，处理效果与投递确认可在同一事务提交。双宿主验证失败重试和恢复接手。[赛事结算][tournament] |

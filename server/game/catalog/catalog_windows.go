@@ -28,7 +28,8 @@ type Catalog struct {
 }
 
 func Load(settings Settings, mapPath string, defaults RoomSettings, overrides map[string]json.RawMessage,
-	properties map[string][]string, stringProperties map[string]map[string][]string, confirmationSeconds map[string]int) (*Catalog, error) {
+	properties map[string][]string, stringProperties map[string]map[string][]string, confirmationSeconds map[string]int,
+	waitStages map[string][]backend.MatchWaitStage) (*Catalog, error) {
 	templates, err := settings.templates()
 	if err != nil {
 		return nil, err
@@ -41,7 +42,7 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 	if err != nil {
 		return nil, fmt.Errorf("load exploration maps: %w", err)
 	}
-	configs, err := settings.roomConfigs(layouts, defaults, overrides, properties, stringProperties, confirmationSeconds)
+	configs, err := settings.roomConfigs(layouts, defaults, overrides, properties, stringProperties, confirmationSeconds, waitStages)
 	if err != nil {
 		return nil, err
 	}
@@ -83,6 +84,7 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 		mode.MatchLevel = game.CharacterLevel
 		mode.StringProperties = stringProperties[mode.Key]
 		mode.Matchmaking.ConfirmationTimeout = time.Duration(confirmationSeconds[mode.Key]) * time.Second
+		mode.Matchmaking.WaitStages = waitStages[mode.Key]
 		if props, ok := properties[mode.Key]; ok {
 			mode.NumericProperties = props
 		} else if mode.Key == "arena" || c.Layouts[mode.Key] != nil {

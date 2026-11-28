@@ -18,6 +18,7 @@ func TestCheckConfigReportsEffectiveSettingsWithoutCredentials(t *testing.T) {
 		"smtp":{"enabled":false},"steam":{"enabled":false},
 		"network":{"receive_quota":{"burst_messages":128}},
 		"gameplay":{"enabled_modes":["arena","farm"]},
+		"matchmaking_wait_stages":{"arena":[{"after_seconds":0,"preferred_players":2,"max_level_gap":0},{"after_seconds":9,"preferred_players":0}]},
 		"modes":{"arena":{"ticks_per_second":30,"snapshot_interval_ticks":2,"record_interval_ticks":75},"farm":{"record_interval_ticks":0,"record_projection_interval_ticks":5}}}`)
 	var output bytes.Buffer
 	if err := checkConfig([]string{"-config", path}, &output); err != nil {
@@ -38,6 +39,11 @@ func TestCheckConfigReportsEffectiveSettingsWithoutCredentials(t *testing.T) {
 			RecordHz                      *float64 `json:"record_hz"`
 			RecordProjectionIntervalTicks uint32   `json:"record_projection_interval_ticks"`
 			RecordProjectionHz            float64  `json:"record_projection_hz"`
+			MatchmakingWaitStages         []struct {
+				AfterSeconds     int  `json:"after_seconds"`
+				PreferredPlayers int  `json:"preferred_players"`
+				MaxLevelGap      *int `json:"max_level_gap"`
+			} `json:"matchmaking_wait_stages"`
 		}
 		Quota struct {
 			BurstMessages int `json:"burst_messages"`
@@ -63,6 +69,12 @@ func TestCheckConfigReportsEffectiveSettingsWithoutCredentials(t *testing.T) {
 		arena.RecordProjectionIntervalTicks != 0 || arena.RecordProjectionHz != 0.4 ||
 		farm.RecordProjectionIntervalTicks != 5 || farm.RecordProjectionHz != 12 {
 		t.Fatalf("incorrect effective record publication rates: %s", output.String())
+	}
+	stages := arena.MatchmakingWaitStages
+	if len(stages) != 2 || stages[0].AfterSeconds != 0 || stages[0].PreferredPlayers != 2 ||
+		stages[0].MaxLevelGap == nil || *stages[0].MaxLevelGap != 0 || stages[1].AfterSeconds != 9 ||
+		stages[1].PreferredPlayers != 0 || stages[1].MaxLevelGap != nil || len(farm.MatchmakingWaitStages) != 0 {
+		t.Fatalf("incorrect staged matchmaking settings: %s", output.String())
 	}
 }
 

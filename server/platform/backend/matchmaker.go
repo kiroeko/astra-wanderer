@@ -10,6 +10,7 @@ import (
 	"maps"
 	"math"
 	"slices"
+	"sort"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -102,6 +103,8 @@ type searchParty struct {
 	*matchTicket
 	filters       []matchFilter
 	stringFilters []stringMatchFilter
+	minPlayers    int
+	levelGap      int
 }
 
 func (p *searchParty) accepts(other *searchParty) bool {
@@ -200,6 +203,7 @@ type Matchmaker struct {
 	store         *Store
 	logger        *slog.Logger
 	policyRunning sync.Map
+	searchCursor  sync.Map // mode -> matchQueuePosition for the next bounded pass
 	wake          chan struct{}
 	started       atomic.Bool
 	modeCursor    atomic.Uint64
@@ -404,17 +408,30 @@ func (m *Matchmaker) fill(ctx context.Context, mode string, capacity int, now ti
 		return err
 	}
 	policy := m.rooms.modes[mode].Matchmaking
-	var chosen []*matchTicket
-	if policy.Compare == nil || len(tickets) < 2 {
-		chosen = chooseMatch(tickets, capacity, now)
-	} else {
-		chosen, err = runMatchPolicy(ctx, m, mode, "compare", matchCompareTimeout, func(work context.Context) ([]*matchTicket, error) {
-			return choosePolicyMatch(work, tickets, capacity, now, policy.Compare), nil
-		})
-		if err != nil {
-			return err
-		}
+	start := 0
+	if resume, ok := m.searchCursor.Load(mode); ok {
+		start = resume.(matchQueuePosition).index(tickets)
 	}
+	var result matchSearchResult
+	if policy.Compare == nil || len(tickets) < 2 {
+		result, err = searchMatch(ctx, tickets, capacity, now, policy, start)
+	} else {
+		result, err = runMatchPolicy(ctx, m, mode, "compare", matchCompareTimeout, func(work context.Context) (matchSearchResult, error) {
+			return searchMatch(work, tickets, capacity, now, policy, start)
+		})
+	}
+	if err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if result.resume != nil {
+		m.searchCursor.Store(mode, *result.resume)
+	} else {
+		m.searchCursor.Delete(mode)
+	}
+	chosen := result.group
 	if len(chosen) == 0 {
 		return nil
 	}
@@ -439,32 +456,48 @@ type matchLevels struct {
 	low, high, gap int
 }
 
-func (l matchLevels) add(data *matchData) (matchLevels, bool) {
+func (l matchLevels) add(data *matchData, gap int) (matchLevels, bool) {
 	l.low = min(l.low, data.LowLevel)
 	l.high = max(l.high, data.HighLevel)
-	gap := data.Request.MaxLevelGap
-	if gap > 0 && (l.gap == 0 || gap < l.gap) {
-		l.gap = gap
-	}
-	return l, l.gap == 0 || l.high-l.low <= l.gap
+	l.gap = tightestMatchGap(l.gap, gap)
+	return l, l.fits()
+}
+
+func (l matchLevels) fits() bool {
+	return l.gap == unrestrictedMatchGap || l.high-l.low <= l.gap
 }
 
 type partySearch struct {
-	path      []*searchParty
-	reachable []uint64
-	probes    int
-	ctx       context.Context
-	compare   MatchCompare
+	path          []*searchParty
+	fallback      []*searchParty
+	fallbackSeats int
+	reachable     []uint64
+	probes        int
+	remaining     int
+	ctx           context.Context
+	compare       MatchCompare
+}
+
+func (s *partySearch) spend(work int) bool {
+	if work > s.remaining {
+		s.remaining = 0
+		return false
+	}
+	s.remaining -= work
+	return true
 }
 
 // With an anchor already occupying at least one of at most 64 seats, all
 // remaining seat counts fit in a 64-bit subset-sum mask. Bit k of suffix i
 // says whether the parties from i onward could supply exactly k more seats.
 func (s *partySearch) pack(pool []*searchParty, target int, levels matchLevels) bool {
+	if !s.spend(len(pool)) || s.ctx.Err() != nil {
+		return false
+	}
 	s.reachable[len(pool)] = 1
 	for i := len(pool) - 1; i >= 0; i-- {
 		mask := s.reachable[i+1]
-		if pool[i].Data.Request.MinPlayers <= target {
+		if pool[i].minPlayers <= target {
 			mask |= mask << len(pool[i].Data.Members)
 		}
 		s.reachable[i] = mask
@@ -473,33 +506,46 @@ func (s *partySearch) pack(pool []*searchParty, target int, levels matchLevels) 
 	// Reserve a second linear pass plus a small fixed allowance for mutually
 	// incompatible property or level constraints before yielding the DB lock.
 	s.probes = 2*len(pool) + 64
-	return s.pick(pool, 0, target-len(s.path[0].Data.Members), target, levels)
+	return s.pick(pool, 0, target-len(s.path[0].Data.Members), target, s.path[0].minPlayers, levels)
 }
 
-func (s *partySearch) pick(pool []*searchParty, start, seats, target int, levels matchLevels) bool {
+func (s *partySearch) pick(pool []*searchParty, start, seats, target, minimum int, levels matchLevels) bool {
 	if seats == 0 {
 		return true
 	}
 	for i := start; i < len(pool) && s.probes > 0 && s.reachable[i]&(uint64(1)<<seats) != 0; i++ {
-		if s.ctx != nil && s.ctx.Err() != nil {
+		if !s.spend(1) || s.ctx.Err() != nil {
 			return false
 		}
 		s.probes--
 		t := pool[i]
 		left := seats - len(t.Data.Members)
-		if left < 0 || t.Data.Request.MinPlayers > target || s.reachable[i+1]&(uint64(1)<<left) == 0 {
+		if left < 0 || t.minPlayers > target || s.reachable[i+1]&(uint64(1)<<left) == 0 {
 			continue
 		}
-		next, ok := levels.add(&t.Data)
+		next, ok := levels.add(&t.Data, t.levelGap)
 		// Every party in the pool has already passed the anchor's filters.
-		if !ok || !compatibleGroup(s.path[1:], t) {
+		if !ok {
+			continue
+		}
+		if !s.spend(len(s.path) - 1) {
+			return false
+		}
+		if !compatibleGroup(s.path[1:], t) {
 			continue
 		}
 		if s.compare != nil && !s.compare(s.ctx, matchTicketView(t.matchTicket), MatchGroupView{s.path}) {
 			continue
 		}
 		s.path = append(s.path, t)
-		if s.pick(pool, i+1, left, target, next) {
+		need := max(minimum, t.minPlayers)
+		if left > 0 && target-left >= need && target-left > s.fallbackSeats {
+			// Reuse an already legal partial group if a larger target takes
+			// the rest of this anchor's allowance.
+			s.fallback = append(s.fallback[:0], s.path...)
+			s.fallbackSeats = target - left
+		}
+		if s.pick(pool, i+1, left, target, need, next) {
 			return true
 		}
 		s.path = s.path[:len(s.path)-1]
@@ -507,36 +553,98 @@ func (s *partySearch) pick(pool []*searchParty, start, seats, target int, levels
 	return false
 }
 
-func (s *partySearch) tickets() []*matchTicket {
-	result := make([]*matchTicket, len(s.path))
-	for i, party := range s.path {
+func matchPartyTickets(parties []*searchParty) []*matchTicket {
+	result := make([]*matchTicket, len(parties))
+	for i, party := range parties {
 		result[i] = party.matchTicket
 	}
 	return result
 }
 
 func chooseMatch(tickets []*matchTicket, capacity int, now time.Time) []*matchTicket {
-	return choosePolicyMatch(nil, tickets, capacity, now, nil)
+	return choosePolicyMatch(context.Background(), tickets, capacity, now, nil)
 }
 
 func choosePolicyMatch(ctx context.Context, tickets []*matchTicket, capacity int, now time.Time, compare MatchCompare) []*matchTicket {
-	const fillWait = 8 * time.Second
-	if len(tickets) == 0 {
+	result, err := searchMatch(ctx, tickets, capacity, now, MatchPolicy{Compare: compare}, 0)
+	if err != nil {
 		return nil
+	}
+	return result.group
+}
+
+const (
+	matchSweepWork  = 32 * 1024
+	matchAnchorWork = 4 * 1024
+)
+
+type matchQueuePosition struct {
+	created time.Time
+	id      string
+}
+
+func (position matchQueuePosition) index(tickets []*matchTicket) int {
+	first := sort.Search(len(tickets), func(i int) bool { return !tickets[i].Created.Before(position.created) })
+	if first == len(tickets) {
+		return 0 // The remaining tail was removed since the prior pass.
+	}
+	for i := first; i < len(tickets) && tickets[i].Created.Equal(position.created); i++ {
+		if tickets[i].ID == position.id {
+			return i
+		}
+	}
+	return first
+}
+
+type matchSearchResult struct {
+	group  []*matchTicket
+	resume *matchQueuePosition
+}
+
+func completedMatch(ctx context.Context, group []*matchTicket) (matchSearchResult, error) {
+	if err := ctx.Err(); err != nil {
+		return matchSearchResult{}, err
+	}
+	return matchSearchResult{group: group}, nil
+}
+
+func searchMatch(ctx context.Context, tickets []*matchTicket, capacity int, now time.Time, policy MatchPolicy, start int) (matchSearchResult, error) {
+	if err := ctx.Err(); err != nil {
+		return matchSearchResult{}, err
+	}
+	if len(tickets) == 0 || capacity < 1 || capacity > 64 {
+		return matchSearchResult{}, nil
+	}
+	if start == 0 && policy.Compare == nil {
+		if prefix := fullMatchPrefix(tickets, capacity, now, policy.WaitStages); len(prefix) != 0 {
+			return completedMatch(ctx, prefix)
+		}
 	}
 	// Cheap impossibility check before scanning any anchor's compatibility.
 	// This superset includes the anchor itself, so it can only overestimate.
 	possibleSizes := uint64(1)
+	partial := false
 	filterCount, stringFilterCount := 0, 0
 	for _, ticket := range tickets {
+		if err := ctx.Err(); err != nil {
+			return matchSearchResult{}, err
+		}
 		possibleSizes |= possibleSizes << len(ticket.Data.Members)
+		players, _ := matchWaitRequirements(ticket, capacity, now.Sub(ticket.Created), policy.WaitStages)
+		partial = partial || players < capacity
 		filterCount += len(ticket.Data.Request.NumericFilters)
 		stringFilterCount += len(ticket.Data.Request.StringFilters)
+	}
+	if !partial && capacity < 64 && possibleSizes&(uint64(1)<<capacity) == 0 {
+		return matchSearchResult{}, nil
 	}
 	parties := make([]searchParty, len(tickets))
 	filters := make([]matchFilter, 0, filterCount)
 	stringFilters := make([]stringMatchFilter, 0, stringFilterCount)
 	for i, ticket := range tickets {
+		if err := ctx.Err(); err != nil {
+			return matchSearchResult{}, err
+		}
 		start, stringStart := len(filters), len(stringFilters)
 		for key, bounds := range ticket.Data.Request.NumericFilters {
 			filters = append(filters, matchFilter{key, bounds})
@@ -544,68 +652,139 @@ func choosePolicyMatch(ctx context.Context, tickets []*matchTicket, capacity int
 		for key, values := range ticket.Data.Request.StringFilters {
 			stringFilters = append(stringFilters, stringMatchFilter{key, values})
 		}
-		parties[i] = searchParty{ticket, filters[start:], stringFilters[stringStart:]}
+		players, gap := matchWaitRequirements(ticket, capacity, now.Sub(ticket.Created), policy.WaitStages)
+		parties[i] = searchParty{matchTicket: ticket, filters: filters[start:], stringFilters: stringFilters[stringStart:],
+			minPlayers: players, levelGap: gap}
 	}
-	search := partySearch{path: make([]*searchParty, 1, capacity), reachable: make([]uint64, len(tickets)+1), ctx: ctx, compare: compare}
+	index := newMatchCandidateIndex(ctx, parties)
+	if index == nil {
+		return matchSearchResult{}, ctx.Err()
+	}
+	search := partySearch{path: make([]*searchParty, 1, capacity), fallback: make([]*searchParty, 0, capacity),
+		reachable: make([]uint64, len(tickets)+1), ctx: ctx, compare: policy.Compare}
 	// The second half is scratch for retrying a constrained search in a different order.
 	pool := make([]*searchParty, 0, len(tickets)*2)
-	for first := range parties {
-		if ctx != nil && ctx.Err() != nil {
-			return nil
+	positions := make([]int, 0, len(tickets))
+	remaining := matchSweepWork
+	for visited := range parties {
+		if err := ctx.Err(); err != nil {
+			return matchSearchResult{}, err
 		}
+		first := (start + visited) % len(parties)
 		anchor := &parties[first]
 		data := &anchor.Data
 		count := len(data.Members)
-		if count > capacity || data.Request.MinPlayers > capacity {
+		levels := matchLevels{data.LowLevel, data.HighLevel, anchor.levelGap}
+		if count == 0 || count > capacity || anchor.minPlayers > capacity || !levels.fits() {
 			continue // persisted under an earlier room capacity
 		}
 		if count == capacity {
-			return []*matchTicket{anchor.matchTicket}
+			return completedMatch(ctx, []*matchTicket{anchor.matchTicket})
 		}
-		minimum := capacity
+		minimum := max(count, anchor.minPlayers)
 		age := now.Sub(anchor.Created)
-		if age >= fillWait {
-			minimum = max(count, data.Request.MinPlayers)
-		}
 		if minimum == capacity && possibleSizes&(uint64(1)<<(capacity-count)) == 0 {
 			continue
 		}
+		// Give an anchor its full work allowance, then resume in FIFO order on
+		// the next pass. A consistently difficult head cannot hide the tail.
+		if remaining < matchAnchorWork {
+			return matchSearchResult{resume: &matchQueuePosition{anchor.Created, anchor.ID}}, nil
+		}
+		search.remaining = matchAnchorWork
 		search.path[0] = anchor
-		levels := matchLevels{data.LowLevel, data.HighLevel, data.Request.MaxLevelGap}
+		search.fallback = search.fallback[:0]
+		search.fallbackSeats = 0
+		if minimum == count {
+			search.fallback = append(search.fallback, anchor)
+			search.fallbackSeats = count
+		}
 		pool = pool[:0]
 		total := count
-		for j := first + 1; j < len(parties); j++ {
+		var candidateWork int
+		positions, candidateWork = index.candidates(first, positions[:0])
+		if !search.spend(1 + candidateWork) {
+			remaining -= matchAnchorWork
+			continue
+		}
+		for _, j := range positions {
+			if err := ctx.Err(); err != nil {
+				return matchSearchResult{}, err
+			}
 			candidate := &parties[j]
 			other := &candidate.Data
-			if count+len(other.Members) > capacity || other.Request.MinPlayers > capacity ||
+			if len(other.Members) == 0 || count+len(other.Members) > capacity || candidate.minPlayers > capacity ||
 				other.Request.Region != data.Request.Region {
 				continue
 			}
 			if len(data.Request.Labels) != len(other.Request.Labels) || len(data.Request.Labels) > 0 && !maps.Equal(data.Request.Labels, other.Request.Labels) {
 				continue
 			}
-			if _, ok := levels.add(other); !ok || !anchor.compatible(candidate) {
+			if _, ok := levels.add(other, candidate.levelGap); !ok || !anchor.compatible(candidate) {
 				continue
 			}
 			pool = append(pool, candidate)
 			total += len(other.Members)
 		}
 
-		for target := min(total, capacity); target >= minimum; target-- {
-			if search.pack(pool, target, levels) {
-				return search.tickets()
+		for target := min(total, capacity); target >= minimum && target >= search.fallbackSeats && search.remaining > 0; target-- {
+			if target == count {
+				break
 			}
-			if search.probes == 0 && len(pool) > 1 && age >= time.Second {
+			if search.pack(pool, target, levels) {
+				return completedMatch(ctx, matchPartyTickets(search.path))
+			}
+			if err := ctx.Err(); err != nil {
+				return matchSearchResult{}, err
+			}
+			if search.probes == 0 && search.remaining > 0 && len(pool) > 1 && age >= time.Second {
 				// Keep the oldest anchor. A static queue gets a new secondary
 				// search order on later sweeps rather than repeating a cutoff.
 				offset := int(age/time.Second) % len(pool)
 				if offset > 0 {
 					rotated := append(pool, pool[:offset]...)[offset:]
 					if search.pack(rotated, target, levels) {
-						return search.tickets()
+						return completedMatch(ctx, matchPartyTickets(search.path))
 					}
 				}
 			}
+		}
+		if len(search.fallback) != 0 {
+			return completedMatch(ctx, matchPartyTickets(search.fallback))
+		}
+		remaining -= matchAnchorWork - search.remaining
+	}
+	return matchSearchResult{}, ctx.Err()
+}
+
+// An unconstrained full prefix is already the first possible FIFO result.
+// Let readily fillable rooms skip projecting and indexing the remaining queue.
+func fullMatchPrefix(tickets []*matchTicket, capacity int, now time.Time, stages []MatchWaitStage) []*matchTicket {
+	first := &tickets[0].Data.Request
+	levels := matchLevels{tickets[0].Data.LowLevel, tickets[0].Data.HighLevel, unrestrictedMatchGap}
+	seats := 0
+	for i, ticket := range tickets {
+		data := &ticket.Data
+		request := &data.Request
+		players, gap := matchWaitRequirements(ticket, capacity, now.Sub(ticket.Created), stages)
+		if len(data.Members) == 0 || players > capacity || seats+len(data.Members) > capacity ||
+			request.Region != first.Region || !maps.Equal(request.Labels, first.Labels) {
+			return nil
+		}
+		var fits bool
+		levels, fits = levels.add(data, gap)
+		if !fits {
+			return nil
+		}
+		if i == 0 && len(data.Members) == capacity {
+			return tickets[:1]
+		}
+		if len(request.NumericFilters) != 0 || len(request.StringFilters) != 0 {
+			return nil
+		}
+		seats += len(data.Members)
+		if seats == capacity {
+			return tickets[:i+1]
 		}
 	}
 	return nil

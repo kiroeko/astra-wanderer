@@ -118,7 +118,8 @@ func (g Settings) selectModes(all map[string]netcode.RoomConfig, layouts []explo
 }
 
 func (g Settings) roomConfigs(layouts []exploration.Layout, defaults RoomSettings, overrides map[string]json.RawMessage,
-	properties map[string][]string, stringProperties map[string]map[string][]string, confirmationSeconds map[string]int) (map[string]netcode.RoomConfig, error) {
+	properties map[string][]string, stringProperties map[string]map[string][]string, confirmationSeconds map[string]int,
+	waitStages map[string][]backend.MatchWaitStage) (map[string]netcode.RoomConfig, error) {
 	type bounds struct{ capacity, npcs int }
 	modes := map[string]bounds{"arena": {native.ArenaPlayerCapacity, 1}, farm.Mode: {64, 0}}
 	for _, layout := range layouts {
@@ -153,6 +154,11 @@ func (g Settings) roomConfigs(layouts []exploration.Layout, defaults RoomSetting
 			return nil, fmt.Errorf("matchmaking_confirmation_seconds: mode %q requires 0–120 seconds", key)
 		}
 	}
+	for key := range waitStages {
+		if _, ok := modes[key]; !ok {
+			return nil, fmt.Errorf("matchmaking_wait_stages: unknown mode %q", key)
+		}
+	}
 	result := make(map[string]netcode.RoomConfig, len(modes))
 	for key, limit := range modes {
 		cfg := defaults
@@ -170,6 +176,9 @@ func (g Settings) roomConfigs(layouts []exploration.Layout, defaults RoomSetting
 		room := netcode.RoomConfig(cfg)
 		if err := room.Validate(); err != nil {
 			return nil, fmt.Errorf("mode %s: %w", key, err)
+		}
+		if err := backend.ValidateMatchWaitStages(waitStages[key], room.MaxPlayers); err != nil {
+			return nil, fmt.Errorf("matchmaking_wait_stages.%s: %w", key, err)
 		}
 		result[key] = room
 	}

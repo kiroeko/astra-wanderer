@@ -22,7 +22,29 @@ mode.Matchmaking.Compare = func(ctx context.Context, candidate backend.MatchTick
 }
 ```
 
-比较在逐张扩展候选组时调用。回调应以当前组为输入，能够处理任意可行的前缀。应在回调返回前完成对组视图的读取。平台保持原有的候选窗口、有限回溯和等待后的重试顺序。
+比较在逐张扩展候选组时调用。回调应以当前组为输入，能够处理任意可行的前缀。应在回调返回前完成对组视图的读取。平台按地区和完整标签分桶，对查询涉及的属性建立字符串精确匹配及数值区间索引。候选以入队顺序进入搜索，入组票据两两核对硬约束。索引、候选扫描和整队搜索都接受调度上下文取消。在 PostgreSQL 给出的最多 1,024 张候选票内，每轮按固定工作预算搜索。整体预算耗尽时，同一调度进程下次从尚未尝试的票继续。候选窗口以外的排队机会和跨宿主公平性仍需负载验收。[Nakama 候选匹配源码](https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/matchmaker_process.go#L56)
+
+## 等待阶段
+
+`matchmaking_wait_stages` 是按模式键组织的启动配置，也可在 Go 中设置 `Mode.Matchmaking.WaitStages`。
+
+```json
+{
+  "matchmaking_wait_stages": {
+    "expedition": [
+      {"after_seconds": 0, "preferred_players": 8, "max_level_gap": 2},
+      {"after_seconds": 12, "preferred_players": 6, "max_level_gap": 5},
+      {"after_seconds": 24, "preferred_players": 0}
+    ]
+  }
+}
+```
+
+首阶段从 `after_seconds: 0` 开始。后续阶段的等待秒数递增，目标人数只能降低，允许的等级差只能扩大。应在票据有效期内配置要使用的阶段。目标人数设为 `0` 表示使用申请里的最低人数。省略 `max_level_gap` 表示阶段本身不限等级差，显式设为 `0` 表示同等级。等级差按全组最高和最低角色等级计算，包括同一队伍里的成员。
+
+例如上面的模式可接收 `min_players: 4` 的申请。等待 24 秒后，该申请接受 4 至 8 人的房间。如果另一张票刚入队，仍须满足它当前阶段的目标人数和等级差。`min_players` 省略或为 `0` 时沿用满员申请。申请指定的最低人数、最大等级差、地区、完整标签和双向属性筛选继续生效。
+
+没有自定义阶段时，每张票入队前 8 秒优先等待满员，随后接受申请的最低人数。指定 `room_id` 的请求直接检查目标房间的权限和容量。阶段计算使用 PostgreSQL 保存的入队时间以及本轮的数据库时间，重启或由其他宿主接管时继续以原入队时间计算。[Colyseus 等待队列源码](https://github.com/colyseus/colyseus/blob/8ddb8531da217eb100054fd8d869cf109cbc72ce/packages/core/src/rooms/QueueRoom.ts#L317)
 
 ## 选好队伍后的房间计划
 

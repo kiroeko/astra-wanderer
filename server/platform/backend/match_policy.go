@@ -15,6 +15,8 @@ import (
 type MatchPolicy struct {
 	Compare      MatchCompare
 	OnGroupReady func(context.Context, MatchBatchView) (MatchRoomPlan, error)
+	// WaitStages set mode-wide preferences based on each ticket's own age.
+	WaitStages []MatchWaitStage
 	// ConfirmationTimeout gates automatic placement on a reply from every selected account.
 	// Zero starts placement immediately.
 	ConfirmationTimeout time.Duration

@@ -475,6 +475,8 @@ function HostConfig({ api }) {
   const view = useNodeView(api, '/v1/admin/host/config');
   const { report, error } = view;
   const network = report?.network;
+  const waitStages = (report?.modes ?? []).flatMap((mode) =>
+    (mode.matchmaking_wait_stages ?? []).map((stage) => ({ mode: mode.key, ...stage })));
 
   const basics = report && [
     ['配置来源', { defaults: '内置默认值', file: '启动配置文件', embedded: '嵌入式宿主' }[report.source]],
@@ -512,7 +514,11 @@ function HostConfig({ api }) {
       <td>{mode.record_interval_ticks === 0 ? '手动' : Number(mode.record_hz.toPrecision(4))}</td>
       <td>{mode.record_projection_interval_ticks === 0 ? '随记录' : Number(mode.record_projection_hz.toPrecision(4))}</td>
       <td>{mode.max_players} / {mode.max_actors}</td>
-      <td>{mode.rewind_ticks}</td><td>{mode.recording ? '启用' : '关闭'}</td></tr>)} /></Card>}</>;
+      <td>{mode.rewind_ticks}</td><td>{mode.recording ? '启用' : '关闭'}</td></tr>)} /></Card>}
+    {waitStages.length > 0 && <Card title="匹配等待阶段"><Table headers={['玩法', '已等待（秒）', '目标人数', '等级差']}
+      rows={waitStages.map((stage) => <tr key={`${stage.mode}/${stage.after_seconds}`}><td>{stage.mode}</td>
+        <td>{stage.after_seconds}</td><td>{stage.preferred_players || '申请最低人数'}</td>
+        <td>{stage.max_level_gap ?? '不限'}</td></tr>)} /></Card>}</>;
 }
 
 const tournamentSeriesPath = '/v1/admin/tournaments/series';
