@@ -128,7 +128,7 @@ function AccountProfile({ account, level, ownId, can, templates, action, api, on
   </div>;
 }
 
-function AccountCharacters({ account, characters, api, canGrant, canReconcile, action, refreshKey }) {
+function AccountCharacters({ account, characters, api, canGrant, canReconcile, canAnnotate, action, refreshKey }) {
   const [preferred, setPreferred] = useState('');
   if (!characters) return null;
   const selected = characters.find((character) => character.id === preferred)?.id ?? characters[0]?.id;
@@ -137,8 +137,10 @@ function AccountCharacters({ account, characters, api, canGrant, canReconcile, a
       {characters.map((character) => <option key={character.id} value={character.id}>{character.name}</option>)}
     </select>}>
     {selected ? <>
-      <AccountReconciliation account={account.id} characters={characters} api={api} refresh={refreshKey} select={setPreferred} />
-      <CharacterAssets key={selected} id={selected} api={api} canGrant={canGrant} canReconcile={canReconcile} action={action} refresh={refreshKey} />
+      <AccountReconciliation account={account.id} characters={characters} api={api} refresh={refreshKey} select={setPreferred}
+        canAnnotate={canAnnotate} action={action} />
+      <CharacterAssets key={selected} id={selected} api={api} canGrant={canGrant} canReconcile={canReconcile} canAnnotate={canAnnotate}
+        action={action} refresh={refreshKey} />
     </> :
       <p className="details">暂无角色。</p>}
   </Card>;
@@ -235,6 +237,6 @@ export function AccountDirectory({ level, ownId, can, templates, action, api, re
       canWrite={can('storage.write')} canDelete={can('storage.delete')} action={action} refreshKey={refreshKey} />}
     {selected && showCharacters && <AccountCharacters key={`characters-${selected.id}`} account={account ?? selected}
       characters={detail.data?.characters} api={api} canGrant={can('characters.grant')} canReconcile={can('characters.reconcile')}
-      action={action} refreshKey={refreshKey} />}
+      canAnnotate={can('characters.ledger.annotate')} action={action} refreshKey={refreshKey} />}
   </>;
 }

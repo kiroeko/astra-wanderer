@@ -692,6 +692,7 @@ const permissionNames = {
   'hosts.profile': '采样宿主 CPU 并下载结果',
   'accounts.export': '导出账号归档', 'accounts.import': '导入账号归档', 'accounts.delete': '注销玩家账号',
   'characters.reconcile': '按流水修复资产余额',
+  'characters.ledger.annotate': '添加资产流水备注',
   'notes.read': '查看客服备注', 'notes.write': '添加客服备注', 'notes.delete': '删除客服备注',
   'chat.read': '查看聊天历史', 'chat.delete': '移除聊天消息', 'chat.private': '审核指定私聊', 'chat.purge': '按时间清理聊天消息',
   'storage.read': '读取玩家存档', 'storage.write': '写入玩家存档', 'storage.delete': '删除玩家存档',
@@ -860,9 +861,9 @@ function Console({ session, logout, api }) {
         code: receipt.code, expires_at: receipt.invitation.expires_at, username: receipt.invitation.username, title: '运营邀请码',
       });
       setNotice({ text: confirmation.onSuccess ? confirmation.onSuccess(receipt) : `${confirmation.title}成功。` });
-      if (confirmation.requestKey) setAssetRefresh((value) => value + 1);
+      if (confirmation.refreshGlobal !== false && confirmation.requestKey) setAssetRefresh((value) => value + 1);
       setConfirmation(null);
-      await refresh();
+      if (confirmation.refreshGlobal !== false) await refresh();
     } catch (error) {
       if (confirmation.onError?.(error)) setConfirmation(null);
       else setConfirmationError(error.message);

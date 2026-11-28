@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Badge, formatTime, PageStatus, Pagination, queryPath, Table, usePage, usePager } from './OperatorUI.jsx';
+import { LedgerAnnotations } from './LedgerAnnotations.jsx';
 
 const encoded = encodeURIComponent;
 const assetKey = /^[A-Za-z0-9_.\-]{1,64}$/;
@@ -35,7 +36,7 @@ function ReconciliationStatus({ status }) {
   return <Badge tone={tone}>{label}</Badge>;
 }
 
-export function AccountReconciliation({ account, characters, api, refresh, select }) {
+export function AccountReconciliation({ account, characters, api, refresh, select, canAnnotate, action }) {
   const [open, setOpen] = useState(false);
   const report = usePage(api, open ? `/v1/admin/accounts/${encoded(account)}/reconciliation` : null, refresh);
   return <><section className="details">
@@ -52,13 +53,14 @@ export function AccountReconciliation({ account, characters, api, refresh, selec
         <td>{row.differences.length}</td>
         <td><button className="secondary" onClick={() => select(row.character_id)}>查看角色资产</button></td>
       </tr>)} />}</>}
-  </section><AccountAssetLedger account={account} api={api} refresh={refresh} /></>;
+  </section><AccountAssetLedger account={account} api={api} refresh={refresh} canAnnotate={canAnnotate} action={action} /></>;
 }
 
-function AccountAssetLedger({ account, api, refresh }) {
+function AccountAssetLedger({ account, api, refresh, canAnnotate, action }) {
   const [open, setOpen] = useState(false);
   const [filters, setFilters] = useState({});
   const [error, setError] = useState('');
+  const [annotationLedger, setAnnotationLedger] = useState('');
   const pager = usePager();
   const path = `/v1/admin/accounts/${encoded(account)}/ledger`;
   const page = usePage(api, open ? queryPath(path, { ...filters, after: pager.cursor }) : null, refresh);
@@ -75,6 +77,7 @@ function AccountAssetLedger({ account, api, refresh }) {
       }
       setFilters({ from, until });
       setError('');
+      setAnnotationLedger('');
       pager.reset();
     } catch {
       setError('请选择有效的筛选时间。');
@@ -84,10 +87,14 @@ function AccountAssetLedger({ account, api, refresh }) {
   function clear() {
     setFilters({});
     setError('');
+    setAnnotationLedger('');
     pager.reset();
   }
 
-  return <details className="details" onToggle={(event) => setOpen(event.currentTarget.open)}>
+  return <details className="details" onToggle={(event) => {
+    setOpen(event.currentTarget.open);
+    if (!event.currentTarget.open) setAnnotationLedger('');
+  }}>
     <summary>账号资产流水</summary>
     <form className="inline-form" onSubmit={apply} onReset={clear}>
       <label>起始时间（本地）<input name="from" type="datetime-local" step="1" /></label>
@@ -97,10 +104,16 @@ function AccountAssetLedger({ account, api, refresh }) {
     {error && <p className="notice error" role="alert">{error}</p>}
     <PageStatus page={page} />
     {page.data && <Table headers={['时间', '角色', '来源', '货币变动', '物品变动', '收据与说明']} rows={page.data.entries.map((entry) =>
-      <tr key={entry.id}><td>{formatTime(entry.at)}</td><td>{entry.character_name}<small className="mono identifier">{entry.character_id}</small></td>
-        <td>{assetSources[entry.source] ?? entry.source}</td><td><CurrencyChanges changes={entry.currency_deltas} /></td>
-        <td>{entry.item.key ? `${entry.item.key} × ${entry.item.quantity}` : '—'}</td><td><AssetReceipt entry={entry} /></td></tr>)} />}
-    <Pagination pager={pager} next={page.data?.next} />
+      <React.Fragment key={entry.id}>
+        <tr><td>{formatTime(entry.at)}</td><td>{entry.character_name}<small className="mono identifier">{entry.character_id}</small></td>
+          <td>{assetSources[entry.source] ?? entry.source}</td><td><CurrencyChanges changes={entry.currency_deltas} /></td>
+          <td>{entry.item.key ? `${entry.item.key} × ${entry.item.quantity}` : '—'}</td>
+          <td><AssetReceipt entry={entry} expanded={annotationLedger === entry.id} toggle={setAnnotationLedger} /></td></tr>
+        {annotationLedger === entry.id && <tr className="ledger-annotation-row"><td colSpan={6}>
+          <LedgerAnnotations character={entry.character_id} entry={entry} api={api} canWrite={canAnnotate} action={action} />
+        </td></tr>}
+      </React.Fragment>)} />}
+    <Pagination pager={pager} next={page.data?.next} onMove={() => setAnnotationLedger('')} />
   </details>;
 }
 
@@ -178,9 +191,12 @@ function CurrencyChanges({ changes }) {
   return deltas.map(([key, delta]) => <div key={key}>{currencyLabel(key)} · {delta > 0 ? `+${delta}` : delta}</div>);
 }
 
-function AssetReceipt({ entry }) {
+function AssetReceipt({ entry, expanded, toggle }) {
   return <><span className="mono identifier">{entry.receipt_id}</span>
-    {entry.request_key && <small>工单号 {entry.request_key}</small>}{entry.reason && <small>{entry.reason}</small>}</>;
+    {entry.request_key && <small>工单号 {entry.request_key}</small>}{entry.reason && <small>{entry.reason}</small>}
+    <button type="button" className="secondary ledger-annotation-toggle" aria-expanded={expanded}
+      aria-label={`${expanded ? '收起' : '查看'}流水备注 ${entry.id}`}
+      onClick={() => toggle(expanded ? '' : entry.id)}>{expanded ? '收起备注' : '查看备注'}</button></>;
 }
 
 function AssetGrantForm({ character, path, action, setError }) {
@@ -256,11 +272,12 @@ function AssetGrantForm({ character, path, action, setError }) {
   </form></section>;
 }
 
-export function CharacterAssets({ id, api, canGrant, canReconcile, action, refresh }) {
+export function CharacterAssets({ id, api, canGrant, canReconcile, canAnnotate, action, refresh }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [paging, setPaging] = useState(false);
   const [older, setOlder] = useState(true);
+  const [annotationLedger, setAnnotationLedger] = useState('');
   const path = `/v1/admin/characters/${encoded(id)}`;
   useEffect(() => {
     let active = true;
@@ -298,9 +315,14 @@ export function CharacterAssets({ id, api, canGrant, canReconcile, action, refre
     <section><h3>背包</h3><Table headers={['物品键', '数量']} rows={inventory.items.map((item) =>
       <tr key={item.key}><td>{item.key}</td><td>{item.quantity}</td></tr>)} /></section>
     <section><h3>资产流水</h3><Table headers={['时间', '来源', '货币变动', '物品变动', '收据与说明']}
-      rows={ledger.map((entry) => <tr key={entry.id}><td>{formatTime(entry.at)}</td><td>{assetSources[entry.source] ?? entry.source}</td>
-        <td><CurrencyChanges changes={entry.currency_deltas} /></td><td>{entry.item.key ? `${entry.item.key} × ${entry.item.quantity}` : '—'}</td>
-        <td><AssetReceipt entry={entry} /></td></tr>)} />
+      rows={ledger.map((entry) => <React.Fragment key={entry.id}>
+        <tr><td>{formatTime(entry.at)}</td><td>{assetSources[entry.source] ?? entry.source}</td>
+          <td><CurrencyChanges changes={entry.currency_deltas} /></td><td>{entry.item.key ? `${entry.item.key} × ${entry.item.quantity}` : '—'}</td>
+          <td><AssetReceipt entry={entry} expanded={annotationLedger === entry.id} toggle={setAnnotationLedger} /></td></tr>
+        {annotationLedger === entry.id && <tr className="ledger-annotation-row"><td colSpan={5}>
+          <LedgerAnnotations character={id} entry={entry} api={api} canWrite={canAnnotate} action={action} />
+        </td></tr>}
+      </React.Fragment>)} />
       {ledger.length >= 50 && older && <button className="secondary" disabled={paging} onClick={nextPage}>加载更早流水</button>}</section>
     <CharacterReconciliation character={character} path={`${path}/reconciliation`} api={api}
       canReconcile={canReconcile} action={action} refresh={refresh} />

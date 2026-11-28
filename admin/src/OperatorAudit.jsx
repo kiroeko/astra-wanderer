@@ -13,6 +13,7 @@ const actions = {
   room_admission: '调整房间准入', drain_node: '排空节点', remove_chat_batch: '移除聊天消息', purge_chat_range: '按时间清理聊天消息',
   start_host_cpu_profile: '开始宿主 CPU 采样', stop_host_cpu_profile: '停止宿主 CPU 采样', download_host_cpu_profile: '下载宿主 CPU 采样文件',
   create_season: '创建赛季', grant_assets: '补发资产', publish_config: '发布业务配置', set_runtime_setting: '更新运行设置',
+  append_asset_ledger_annotation: '添加资产流水备注',
   create_tournament: '创建赛事', cancel_tournament: '取消赛事', write_storage_object: '写入存档', delete_storage_object: '删除存档',
   grant_storage_collection: '授予存档集合权限', revoke_storage_collection: '撤销存档集合权限', import_storage_objects: '批量导入存档',
   write_account_save_slot: '写入账号存档槽', delete_account_save_slot: '删除账号存档槽',
