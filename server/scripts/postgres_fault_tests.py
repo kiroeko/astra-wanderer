@@ -31,8 +31,8 @@ def seed_backup_probe(database):
         VALUES ('{probe}', '{probe}', '角色备份', 'vanguard', '{{"score":9007199254740993}}', 9223372036854775825);
         INSERT INTO wallets (character_id, currency_key, balance) VALUES ('{probe}', 'gold', 140), ('{probe}', 'backup-credit', 8);
         INSERT INTO item_stacks (character_id, item_key, quantity) VALUES ('{probe}', 'backup-item', 9);
-        INSERT INTO room_reward_results (id, room_id, room_epoch, tick, mode_key, digest)
-        VALUES ('{probe}', '{probe}', 18446744073709551615, 45, 'arena', decode(repeat('a3', 32), 'hex'));
+        INSERT INTO room_reward_results (id, room_id, room_epoch, tick, mode_key, digest, committed_at)
+        VALUES ('{probe}', '{probe}', 18446744073709551615, 45, 'arena', decode(repeat('a3', 32), 'hex'), statement_timestamp());
         INSERT INTO room_reward_receipts (result_id, character_id, gold, item_key, quantity)
         VALUES ('{probe}', '{probe}', 140, 'backup-item', 9);
         WITH event AS (

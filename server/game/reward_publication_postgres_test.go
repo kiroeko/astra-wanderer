@@ -117,7 +117,7 @@ func TestPostgresPublishedVictorySurvivesProcessLoss(t *testing.T) {
 	if err := store.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM reward_outbox WHERE result_id LIKE ($1 || '.%')`, roomName).Scan(&pending); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM room_reward_results WHERE room_id = $1`, roomName).Scan(&paid); err != nil {
+	if err := store.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM room_reward_results WHERE room_id = $1 AND committed_at IS NOT NULL`, roomName).Scan(&paid); err != nil {
 		t.Fatal(err)
 	}
 	if pending != 1 || paid != 0 {

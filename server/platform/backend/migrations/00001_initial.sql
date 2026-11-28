@@ -613,7 +613,8 @@ CREATE TABLE room_reward_results (
     tick NUMERIC(20, 0) NOT NULL CHECK (tick BETWEEN 0 AND 18446744073709551615),
     mode_key VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(mode_key) = char_length(mode_key)),
     digest BYTEA NOT NULL CHECK (octet_length(digest) = 32),
-    committed_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp()
+    score_committed_at TIMESTAMPTZ(6) NULL,
+    committed_at TIMESTAMPTZ(6) NULL
 );
 
 CREATE TABLE room_reward_receipts (
@@ -1097,6 +1098,7 @@ CREATE TABLE tournaments (
     winner_id VARCHAR(64) COLLATE "C" NULL CHECK (octet_length(winner_id) = char_length(winner_id)),
     settled_at TIMESTAMPTZ(6) NULL,
     canceled_at TIMESTAMPTZ(6) NULL,
+    settlement_retry_at TIMESTAMPTZ(6) NULL,
     series_id VARCHAR(64) COLLATE "C" NULL CHECK (octet_length(series_id) = char_length(series_id)),
     one_off_name VARCHAR(32) COLLATE astra_display_name GENERATED ALWAYS AS (CASE WHEN series_id IS NULL THEN name END) STORED,
     CONSTRAINT tournament_schedule UNIQUE (mode_key, starts_at, one_off_name),
@@ -1111,7 +1113,8 @@ CREATE TABLE tournaments (
 );
 CREATE INDEX tournament_mode ON tournaments (mode_key, starts_at, ends_at);
 CREATE INDEX tournament_operator_directory ON tournaments (starts_at DESC, id DESC);
-CREATE INDEX tournament_settlement ON tournaments (ends_at, id) WHERE settled_at IS NULL AND canceled_at IS NULL;
+CREATE INDEX tournament_settlement ON tournaments ((COALESCE(settlement_retry_at, ends_at)), id)
+    WHERE settled_at IS NULL AND canceled_at IS NULL;
 CREATE INDEX tournament_open_schedule ON tournaments (starts_at, id) WHERE NOT open_event_queued AND canceled_at IS NULL;
 CREATE INDEX tournaments_winner_id_fk_idx ON tournaments (winner_id);
 

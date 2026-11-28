@@ -227,9 +227,15 @@ func readTournamentIDs(rows *sql.Rows) ([]string, error) {
 
 func (s *Store) settleTournaments(ctx context.Context) error {
 	materialization := s.materializeDueTournamentSeries(ctx)
-	rows, err := s.db.QueryContext(ctx, `SELECT id FROM tournaments WHERE settled_at IS NULL AND canceled_at IS NULL
+	// Move due instances behind other eligible work before attempting a close.
+	// A blocked dependency or interrupted worker releases its claim after the delay.
+	rows, err := s.db.QueryContext(ctx, `WITH due AS (
+		SELECT id FROM tournaments WHERE settled_at IS NULL AND canceled_at IS NULL
 		AND ends_at <= statement_timestamp() - INTERVAL '5 seconds'
-		ORDER BY ends_at, id LIMIT 16`)
+		AND COALESCE(settlement_retry_at, ends_at) <= statement_timestamp()
+		ORDER BY COALESCE(settlement_retry_at, ends_at), id LIMIT 16 FOR UPDATE SKIP LOCKED
+	) UPDATE tournaments t SET settlement_retry_at = statement_timestamp() + INTERVAL '5 seconds'
+	FROM due WHERE t.id = due.id RETURNING t.id`)
 	if err != nil {
 		return errors.Join(materialization, err)
 	}
@@ -252,7 +258,9 @@ func (s *Store) settleTournament(ctx context.Context, id string) error {
 		}
 		if t.Scoring == TournamentWins {
 			var pending bool
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM reward_outbox WHERE mode_key = $1 AND count_win = TRUE AND occurred_at >= $2 AND occurred_at < $3)`,
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM reward_outbox o
+				LEFT JOIN room_reward_results r ON r.id = o.result_id WHERE o.mode_key = $1 AND o.count_win = TRUE
+				AND o.occurred_at >= $2 AND o.occurred_at < $3 AND r.score_committed_at IS NULL)`,
 				t.Mode, t.StartsAt, t.EndsAt).Scan(&pending); err != nil || pending {
 				return struct{}{}, err
 			}

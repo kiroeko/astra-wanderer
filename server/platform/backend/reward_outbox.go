@@ -28,36 +28,48 @@ func (s *Store) stageRoomReward(ctx context.Context, result RoomReward) error {
 	}
 	key := result.ID
 	digest := sha256.Sum256(encoded)
+	canonical, err := json.Marshal(result)
+	if err != nil {
+		return err
+	}
+	resultHash := sha256.Sum256(canonical)
 	_, err = InTx(ctx, s, func(tx *sql.Tx) (struct{}, error) {
-		// Lock the outbox key before checking the receipt. A settling worker
-		// can commit a receipt concurrently but cannot delete our locked row.
+		if err := registerRoomRewardResult(ctx, tx, result, resultHash); err != nil {
+			return struct{}{}, err
+		}
+		var receipt []byte
+		var paid bool
+		if err := tx.QueryRowContext(ctx, `SELECT digest, committed_at IS NOT NULL FROM room_reward_results WHERE id = $1`, key).
+			Scan(&receipt, &paid); err != nil {
+			return struct{}{}, err
+		}
+		if !bytes.Equal(receipt, resultHash[:]) {
+			return struct{}{}, ErrConflict
+		}
+		if paid {
+			_, err := tx.ExecContext(ctx, `DELETE FROM reward_outbox WHERE result_id = $1 AND payload_hash = $2`, key, digest[:])
+			return struct{}{}, err
+		}
+		// After locking the outbox key, recheck the payout so a concurrent
+		// delivery does not leave a new copy of an already completed job.
 		_, err := tx.ExecContext(ctx, `INSERT INTO reward_outbox (result_id, mode_key, count_win, occurred_at, payload, payload_hash)
 			VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (result_id) DO UPDATE SET result_id = EXCLUDED.result_id`,
 			key, result.Mode, result.CountWin, result.OccurredAt, string(encoded), digest[:])
 		if err != nil {
 			return struct{}{}, err
 		}
-		var staged, receipt []byte
-		if err := tx.QueryRowContext(ctx, `SELECT o.payload_hash, b.digest FROM reward_outbox o
-			LEFT JOIN room_reward_results b ON b.id = o.result_id WHERE o.result_id = $1`, key).Scan(&staged, &receipt); err != nil {
+		var staged []byte
+		if err := tx.QueryRowContext(ctx, `SELECT o.payload_hash, b.committed_at IS NOT NULL FROM reward_outbox o
+			JOIN room_reward_results b ON b.id = o.result_id WHERE o.result_id = $1`, key).Scan(&staged, &paid); err != nil {
 			return struct{}{}, err
 		}
 		if !bytes.Equal(staged, digest[:]) {
 			return struct{}{}, ErrConflict
 		}
-		if receipt != nil {
-			encodedResult, err := json.Marshal(result)
-			if err != nil {
-				return struct{}{}, err
-			}
-			expected := sha256.Sum256(encodedResult)
-			if !bytes.Equal(receipt, expected[:]) {
-				return struct{}{}, ErrConflict
-			}
+		if paid {
 			_, err = tx.ExecContext(ctx, `DELETE FROM reward_outbox WHERE result_id = $1`, key)
-			return struct{}{}, err
 		}
-		return struct{}{}, nil
+		return struct{}{}, err
 	})
 	return err
 }
