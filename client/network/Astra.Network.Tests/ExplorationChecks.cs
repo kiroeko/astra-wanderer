@@ -69,8 +69,9 @@ internal static partial class ExplorationChecks
         var waitingActor = waiting.ActorId;
         await ExpectCode("room_full", () => visitor.TraverseAsync(forest.Id, c.Id, door.Key, "portal-full", stop));
         Update(insideA, insideB, waiting);
+        // The room directory on the entry node refreshes occupancy asynchronously.
         Require(waiting.ActorId == waitingActor && waiting.State == ClientState.Active &&
-            (await visitor.RoomAsync(forest.Id, stop)).Connected == 1, "A full child room consumed the visitor's source seat.");
+            (await first.RoomAsync(forest.Id, stop)).Connected == 1, "A full child room consumed the visitor's source seat.");
         await visitor.LeaveAsync(forest.Id, c.Id, stop);
         waiting.Disconnect();
 

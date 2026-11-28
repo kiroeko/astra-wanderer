@@ -28,7 +28,7 @@
 | 账号与社区 | 8 / 13 | 游客升级、邮箱验证、频道成员流及账号自助数据权利。[Nakama 玩家能力](NAKAMA_PLAYER.md) |
 | 持久化与经济 | 8 / 12 | 应用级文件槽、通用钱包键、多资源范围和资产对账。[Nakama 运行时](NAKAMA_RUNTIME.md) |
 | 排名、赛事与配置 | 9 / 11 | 通用成绩管理剩余行为、业务动态分群。[Colyseus 数据服务](COLYSEUS.md#配置状态同步平台服务和客户端配套) |
-| 运营工作流 | 10 / 17 | 账号导入导出、跨账号存档管理、细粒度社区审核、运营公告、排名与对账工具。[Nakama 运营能力](NAKAMA_CONSOLE.md) · [运营台](../../admin/README.md) |
+| 运营工作流 | 11 / 17 | 账号导入导出、细粒度社区审核、运营公告、排名与对账工具。[Nakama 运营能力](NAKAMA_CONSOLE.md) · [运营台](../../admin/README.md) |
 | 基础设施与工具 | 4 / 9 | 通用诊断和负载报告、目录规模及网络劣化验收、已采用组件的覆盖核查。[Colyseus 配套工具](COLYSEUS_COMPANIONS.md) |
 
 下面的交付记录是具体通过的验收项，能力分组可以对应多条记录。后续用同一范围更新估计。新增上游或部署目标时在本节标注分母的变化。
@@ -100,6 +100,7 @@
 | 从运营台暂停和恢复新房分配 | Chromium 与两个实际宿主验证地区、资源门限、暂停和恢复，以及现有房间仍由原宿主服务。真实 PostgreSQL 验证只读权限、请求幂等和审计。[运营台](../../admin/README.md) · [权限回归](../../../server/platform/backend/host_placement_postgres_test.go) |
 | 独立匹配进程和房间节点 | 对照 Colyseus CL-M01、CL-C11。以两个房间节点和独立匹配节点验证角色、HTTP 路由和续租。强停第一匹配节点后，在两台房间节点记录全员确认，替代匹配节点继续原批次，真实 GNS 验证两席入房。运营台显示角色及相应的排空操作。[拆分部署](../MATCHMAKING.md#集群调度) · [进程验收](../../../server/scripts/postgres_match_roles.py) |
 | 远端建房迟答时保留原批次和席位 | 对照 Colyseus CL-M09。在真实 HTTP 与 PostgreSQL 上，用一秒父请求预算验证远端提交后迟答、备用宿主提交后原请求才到达。核对最终一个房间和原批次的两张可用票。[迟答回归](../../../server/platform/backend/late_room_rpc_postgres_test.go) |
+| 运营跨账号存档管理 | 对照 Nakama 存档读取、列表、集合与索引、条件写删入口。网页走私有对象权限、原始 JSON、索引查询和版本冲突处理。真实双宿主验证跨节点分页、写删幂等、CAS、索引更新、策略保留和脱敏审计。[协议](../DATA.md#运营存档管理) · [双宿主验收](../../../server/scripts/postgres_operator_storage.py) |
 | 玩家与宿主自定义事件 | 对照 Nakama `Event`、`RegisterEvent` 和玩家事件前后置钩子。真实 PostgreSQL 与 HTTP 验证当前凭证、事件来源、前置拒绝、过载及回调隔离，C# SDK 提供上报入口。交付使用宿主内有界异步队列。[事件协议](../PLATFORM_EVENTS.md) · [回归](../../../server/platform/backend/platform_events_test.go) |
 
 ## 覆盖边界

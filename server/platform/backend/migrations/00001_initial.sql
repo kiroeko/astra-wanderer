@@ -169,7 +169,8 @@ CREATE TABLE storage_objects (
     FOREIGN KEY (owner_id) REFERENCES accounts(id) ON DELETE CASCADE,
     CHECK (read_access <= 2)
 );
-CREATE INDEX storage_objects_owner_id_fk_idx ON storage_objects (owner_id);
+CREATE INDEX storage_objects_owner_id_fk_idx ON storage_objects (owner_id, collection_key, object_key);
+CREATE INDEX storage_objects_key_lookup ON storage_objects (object_key, collection_key, owner_id);
 
 CREATE TABLE storage_index_scopes (
     collection_key VARCHAR(48) COLLATE "C" PRIMARY KEY CHECK (octet_length(collection_key) = char_length(collection_key))
@@ -198,6 +199,15 @@ CREATE TABLE storage_index_values (
 CREATE INDEX storage_text_search ON storage_index_values (collection_key, index_name, text_value, owner_id, object_key);
 CREATE INDEX storage_number_search ON storage_index_values (collection_key, index_name, number_value, owner_id, object_key);
 CREATE INDEX storage_index_values_collection_key_owner_id_object_key_fk_idx ON storage_index_values (collection_key, owner_id, object_key);
+
+CREATE TABLE operator_storage_receipts (
+    actor_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(actor_id) = char_length(actor_id)),
+    request_key VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(request_key) BETWEEN 1 AND 64 AND octet_length(request_key) = char_length(request_key)),
+    payload_hash BYTEA NOT NULL CHECK (octet_length(payload_hash) = 32),
+    result_revision VARCHAR(26) COLLATE "C" NOT NULL CHECK (octet_length(result_revision) IN (0, 26) AND octet_length(result_revision) = char_length(result_revision)),
+    PRIMARY KEY (actor_id, request_key),
+    FOREIGN KEY (actor_id) REFERENCES accounts(id) ON DELETE CASCADE
+);
 
 CREATE TABLE world_states (
     id VARCHAR(64) COLLATE "C" PRIMARY KEY CHECK (octet_length(id) = char_length(id)),

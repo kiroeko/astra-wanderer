@@ -89,6 +89,23 @@ PostgreSQL 的 `save_version` 和 HTTP 的 `revision` 是同一个并发修订�
 
 单个存档对象默认继承集合权限。受信 Go 可以通过 `StorageWriteRequest.Policy` 或条件写 `SetStorageObjectPolicy` 为对象进一步收窄权限。对象可以只对所有者可读、只对服务端可读，或仅允许服务端写。策略变更生成新的修订，单读、批读、列表和索引查询均按对象权限过滤，批写批删在同一事务重新检查权限。
 
+### 运营存档管理
+
+运营台「存档」支持按集合、账号 ID、对象键跨账号查找。列表和索引命中提供对象标识、修订及策略，点进详情可复制数据库中的 JSON 文本。页面用原始文本编辑和提交，保留超出 JavaScript 安全整数范围的数字。索引面板读已提交的集合定义，可执行精确值和数值范围查询。数值索引沿用双精度投影。
+
+| 路径 | 权限与行为 |
+| --- | --- |
+| `GET /v1/admin/storage/collections` | `storage.read`。列出注册集合、玩家权限与已提交的索引定义。 |
+| `GET /v1/admin/storage/objects` | `storage.read`。可组合使用 `collection`、`owner_id`、`key` 三个精确过滤条件，用响应的 `next` 作为下一页的 `after`。每页默认 32，最多 64。游标绑定筛选条件。 |
+| `GET /v1/admin/storage/objects/{collection}/{owner}/{key}` | `storage.read`。精确读取对象、修订、策略和 `value_json`。 |
+| `POST /v1/admin/storage/{collection}/query` | `storage.read`。可用 `owner_id` 约束归属，请求沿用存档索引的 `index`、`value` 或 `min`、`max`，以及 `after`。 |
+| `PUT /v1/admin/storage/objects/{collection}/{owner}/{key}` | `storage.write`。提供 `revision`、JSON 对象 `value`、`reason` 和可选 `policy`。明确传空修订时仅创建。 |
+| `DELETE /v1/admin/storage/objects/{collection}/{owner}/{key}` | `storage.delete`。提交对象当前的 `revision` 和 `reason`，删除成功时返回 204。 |
+
+默认运营角色可读，管理员可写和删。运营账号的模板决定该账号是否具有读取权限。策略 `policy.read_access` 取 0（继承集合）、1（仅玩家所有者可读）或 2（仅服务端可读），`server_write_only` 控制玩家写入。更新时省略 `policy` 会保留原策略。
+
+写删都需要 `Idempotency-Key`。同一操作者复用原请求可查回原结果。原因须有 1 至 160 个字符，成功审计记录对象标识、原因及修订。操作收据记录请求摘要和结果修订。对象、索引、审计和收据一并提交。过期修订返回 409，运营台可重新载入最新对象后再核对及提交。[双宿主验收](../../server/scripts/postgres_operator_storage.py)
+
 `live_topics` 保存大厅、个人通知和匹配及聊天频道的变化修订。通知或聊天写入在同一事务增加相应修订。每个宿主集中读取当前订阅的修订。业务记录和历史从各自查询接口恢复。
 
 `config_releases` 记录生效时间、稳定分桶比例、格式版本和 JSON 内容。发布由操作者与请求编号去重。`tournament_entries` 保存报名时间与胜场，身份和时序由数据库及权威战斗结果核对。赛事奖品使用 `tournament` 流水来源，关联同一个赛事编号。`platform_identities` 绑定平台身份与账号，`platform_purchases` 以渠道和订单编号记录已交付资产，流水来源为 `purchase`。
@@ -104,4 +121,4 @@ PostgreSQL 的 `save_version` 和 HTTP 的 `revision` 是同一个并发修订�
 3. 开启新格式写入。对历史数据分批转换，按 `format_version` 和读取时的 `save_version` 更新，发生并发冲突时重新读取再转换。保留转换失败的角色标识和失败原因。
 4. 老格式的数据清点完毕后，再移除兼容读写路径或清理旧字段。Protobuf v1 的字段号照常保留。
 
-当前处于发布前，开发库以仓库里的完整 v1 SQL 为基准。如果已有开发库使用早期的 v1 文件初始化，可在新建的开发库执行 `migrate`，旧库可用于导出需要保留的测试数据。
+当前处于发布前，开发库从空库执行 `migrate`，直接应用仓库里的当前 v1 SQL。

@@ -1,16 +1,19 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
-  Activity, BellRing, CircleAlert, ClipboardList, Compass, LayoutDashboard, LogOut,
+  Activity, BellRing, CircleAlert, ClipboardList, Compass, Database, LayoutDashboard, LogOut,
   MessageSquare, RefreshCw, Search, Server, ShieldCheck, SlidersHorizontal, Trophy, Users, X,
 } from 'lucide-react';
 import { useOperatorSession } from './api.js';
 import { ConfigReleaseEditor } from './ConfigReleaseEditor.jsx';
+import { Badge, Card, Table } from './OperatorUI.jsx';
+import { StoragePanel } from './StoragePanel.jsx';
 import './style.css';
 
 const navigation = [
   ['overview', '总览', LayoutDashboard, ['rooms.read']], ['rooms', '房间', Server, ['rooms.read']],
   ['accounts', '账号', Users, ['accounts.read']], ['chat', '聊天管理', MessageSquare, ['chat.read']],
+  ['storage', '存档', Database, ['storage.read']],
   ['seasons', '赛季', Trophy, ['seasons.read']], ['tournaments', '赛事', Trophy, ['tournaments.read']],
   ['configs', '运营配置', SlidersHorizontal, ['configs.read', 'runtime.read']],
   ['host-config', '宿主配置', Server, ['hosts.config']],
@@ -146,20 +149,6 @@ function PasswordRecovery({ invitation, request, reset, close, finish, switchToO
     {request && <button type="button" className="secondary" disabled={busy} onClick={switchToOperator}>使用管理员重置码</button>}
     <button type="button" className="secondary" disabled={busy} onClick={close}>返回登录</button>
   </div>;
-}
-
-function Badge({ tone = 'neutral', children }) {
-  return <span className={`badge ${tone}`}>{children}</span>;
-}
-
-function Table({ headers, rows, empty = '暂无记录' }) {
-  return <div className="table-scroll"><table><thead><tr>{headers.map((header) => <th key={header}>{header}</th>)}</tr></thead>
-    <tbody>{rows.length ? rows : <tr><td className="empty" colSpan={headers.length}>{empty}</td></tr>}</tbody>
-  </table></div>;
-}
-
-function Card({ title, action, children, className = '' }) {
-  return <section className={`card ${className}`}><div className="card-heading"><h2>{title}</h2>{action}</div>{children}</section>;
 }
 
 function RoomStatus({ room }) {
@@ -821,7 +810,8 @@ function Tournaments({ tournaments, series, modes, writable, action, api }) {
 function Audit({ events, older, open }) {
   const actions = { ban: '封禁账号', remove_ban: '解除封禁', change_role: '更改权限', kick: '移除席位', close_room: '关闭房间',
     room_admission: '调整房间准入', drain_node: '排空节点', remove_chat: '移除消息', create_season: '创建赛季', grant_assets: '补发资产',
-    publish_config: '发布业务配置', set_runtime_setting: '更新运行设置', create_tournament: '创建赛事' };
+    publish_config: '发布业务配置', set_runtime_setting: '更新运行设置', create_tournament: '创建赛事',
+    write_storage_object: '写入存档', delete_storage_object: '删除存档' };
   return <Card title="操作记录" action={events.length > 0 && <button className="secondary" onClick={older}>加载更早</button>}>
     <Table headers={['时间', '操作者', '操作', '目标', '结果', '详情']} rows={events.map((event) => <tr key={event.id}>
       <td>{formatTime(event.created_at)}</td><td>{event.actor}</td><td>{actions[event.action] || event.action}</td>
@@ -868,6 +858,8 @@ function StaffPanel({ members, invites, templates, ownId, action, more }) {
     </tr>)} />{members.next && <div className="details"><button className="secondary" onClick={() => more('staff')}>加载更多人员</button></div>}</Card></>;
 }
 
+const storagePermissionNames = { 'storage.read': '读取玩家存档', 'storage.write': '写入玩家存档', 'storage.delete': '删除玩家存档' };
+
 function AccessTemplates({ page, action, more }) {
   const [selected, setSelected] = useState('');
   const current = page.templates.find((item) => item.key === selected);
@@ -891,7 +883,7 @@ function AccessTemplates({ page, action, more }) {
         <label>说明<input name="description" maxLength="256" defaultValue={current?.description} /></label></div>
       <fieldset className="permission-list"><legend>可用操作</legend>{page.rules.map((rule) => <label key={rule.key}>
         <input name="permission" type="checkbox" value={rule.key} defaultChecked={current?.permissions.includes(rule.key)} />
-        <span>{rule.key}</span><small>{roleName[rule.minimum]}起</small>
+        <span>{storagePermissionNames[rule.key] || rule.key}</span><small>{roleName[rule.minimum]}起</small>
       </label>)}</fieldset>
       <div className="button-row"><button className="primary">保存模板</button>{current &&
         <button className="danger" type="button" onClick={() => action({ title: '删除权限模板', target: current.name,
@@ -1023,7 +1015,8 @@ function Console({ session, logout, api }) {
       setConfirmation(null);
       await refresh();
     } catch (error) {
-      setConfirmationError(error.message);
+      if (confirmation.onError?.(error)) setConfirmation(null);
+      else setConfirmationError(error.message);
     } finally { setBusy(false); }
   }
 
@@ -1091,6 +1084,8 @@ function Console({ session, logout, api }) {
         {tab === 'tournaments' && <Tournaments tournaments={tournaments} series={tournamentSeries} modes={modes} writable={can('tournaments.write')}
           action={openConfirmation} api={api} />}
         {tab === 'host-config' && <HostConfig api={api} />}
+        {tab === 'storage' && <StoragePanel api={api} writable={can('storage.write')} deletable={can('storage.delete')}
+          action={openConfirmation} refreshKey={assetRefresh} />}
         {tab === 'host-resources' && <HostResources api={api} canPlace={can('nodes.placement')} action={openConfirmation} refreshKey={assetRefresh} />}
         {tab === 'audit' && <Audit events={events} older={older} open={setDetails} />}
         {tab === 'acl' && <AccessTemplates page={templatePage} action={openConfirmation} more={moreTemplates} />}
@@ -1103,7 +1098,8 @@ function Console({ session, logout, api }) {
       {confirmation ? <><p>{confirmation.target}</p>{confirmation.requestKey && <p>工单号 {confirmation.requestKey}</p>}
         {confirmationError && <p className="notice error" role="alert">{confirmationError}</p>}
         <div className="modal-actions"><button className="secondary" disabled={busy} onClick={() => openConfirmation(null)}>取消</button>
-        <button className="primary" disabled={busy} onClick={confirm}>{busy ? '提交中…' : '确认'}</button></div></> : <pre>{JSON.stringify(details?.details ?? {}, null, 2)}</pre>}
+        <button className={confirmation.destructive ? 'danger' : 'primary'} disabled={busy} onClick={confirm}>
+          {busy ? '提交中…' : '确认'}</button></div></> : <pre>{JSON.stringify(details?.details ?? {}, null, 2)}</pre>}
     </Modal>}
     {operatorCode && <Modal title={operatorCode.title} close={() => setOperatorCode(null)}>
       <p>通过私下渠道交给账号持有人。此码将在 {formatTime(operatorCode.expires_at)} 过期。</p>

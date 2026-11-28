@@ -499,6 +499,9 @@ def check_operator_routing(lobby: str, worker: str, email: str, password: str, d
         if not samples.startswith(b"astra_accounts ") or b"# TYPE astra_room_tick_duration_seconds histogram\n" not in samples:
             raise RuntimeError("the host did not return Prometheus metrics")
     check_operator_assets(lobby, worker, headers["Authorization"].removeprefix("Bearer "))
+    from postgres_operator_storage import check_operator_storage
+    check_operator_storage(lobby, worker, headers["Authorization"].removeprefix("Bearer "),
+                           request=request, expect_http=expect_http, create_player=create_player)
     check_operator_configs(lobby, worker, headers["Authorization"].removeprefix("Bearer "), database_now)
     players = check_guilds(lobby, worker)
     check_operator_notes(lobby, worker, headers["Authorization"].removeprefix("Bearer "), players[0])

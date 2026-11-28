@@ -82,13 +82,13 @@
 
 | Console RPC | 状态 | Astra 现状及验收 |
 | --- | --- | --- |
-| `GetStorage` | 部分 | 玩家可在集合权限范围按拥有者和键读单对象。缺运营按集合、拥有者、键精确读取及独立对私有数据授权。[Astra 存储][storage] · [上游存储][console-storage] |
-| `ListStorage` | 部分 | 玩家可在授权集合内分页。缺运营横跨拥有者并按集合、键或账号筛选，验收稳定游标及权限。[Astra 存储][storage] · [上游存储][console-storage] |
-| `ListStorageCollections` | 部分 | 启动时注册集合及索引，缺运营端可查看的集合目录。可核对注册表与跨节点生效集合。[Astra HTTP 装配][http] · [上游存储][console-storage] |
-| `ListStorageIndexes` | 部分 | 已有集合索引定义，缺运营索引枚举与元信息读取。至少能查到索引名、路径和生效状态。[Astra 索引][indexes] · [上游存储][console-storage] |
-| `QueryStorageIndex` | 部分 | 玩家有授权集合下的查询入口。缺运营跨账号按指定索引和查询表达式读取。单字段查询与多条件稳定排序分别验收。[Astra 索引][indexes] · [上游存储][console-storage] |
-| `WriteStorageObject` | 部分 | `Store.PutStorageObject` 有单对象版本校验和索引事务。缺运营代写指定用户的权限及审计，验收陈旧版本完整拒绝。[Astra 存储][storage] · [上游存储][console-storage] |
-| `DeleteStorageObject` | 部分 | 玩家有当前账号按版本删除，支持索引清理。缺运营跨账户删除单对象及审计。[Astra 存储][storage] · [上游存储][console-storage] |
+| `GetStorage` | 已有 | 独立运营读权限按集合、拥有者和键精确读取私有对象和策略。网页以原始文本保留大整数和小数。[运营存档](../DATA.md#运营存档管理) · [上游存储][console-storage] |
+| `ListStorage` | 已有 | 跨拥有者按集合、键或账号筛选，返回元数据和绑定筛选的游标。双宿主以相同筛选续页，并拒绝把游标用在不同筛选上。[运营验收](../../../server/scripts/postgres_operator_storage.py) · [上游存储][console-storage] |
+| `ListStorageCollections` | 已有 | 运营台展示可用集合和玩家权限，读取宿主启用的集合目录。[运营存档](../DATA.md#运营存档管理) · [上游存储][console-storage] |
+| `ListStorageIndexes` | 已有 | 集合目录随附已提交索引的名称、JSON 路径及值类型。回归验证一台宿主注册和回填后，另一台可发现并查询。[Astra 索引][indexes] · [上游存储][console-storage] |
+| `QueryStorageIndex` | 已有 | 使用已登记的类型化投影跨账号查精确值或数值区间。结果按账号和键排序分页，详情按需读取。上游索引查询语法根据实际多字段查询需求另行登记。[运营存档](../DATA.md#运营存档管理) · [上游存储][console-storage] |
+| `WriteStorageObject` | 已有 | 具有写权限的运营账号按修订创建或更新对象和读写策略，变更和索引、审计、收据一起提交。双宿主验证旧修订拒绝和幂等结果。[运营验收](../../../server/scripts/postgres_operator_storage.py) · [上游存储][console-storage] |
+| `DeleteStorageObject` | 已有 | 独立删除权限按当前修订删除跨账号单对象及其索引，保留可重试的收据和脱敏审计。[运营验收](../../../server/scripts/postgres_operator_storage.py) · [上游存储][console-storage] |
 | `DeleteStorage` | 按需 | 先明确是否开放大范围存储清除及目标环境。按集合恢复和清除后索引一致性可在隔离库验收。[上游存储][console-storage] |
 | `GetLeaderboard` | 部分 | 运维可查指定模式赛季，玩家可读取胜场榜。缺按榜单 ID 查类型、分数合并策略、排序和重置方案的管理详情。[运营路由][admin] · [Astra 榜单][leaderboard] · [上游榜单][console-rank] |
 | `ListLeaderboardRecords` | 部分 | 胜场榜有按模式与赛季分页。缺指定任意榜单或赛事实例、属主和周期的运营查阅。验收与玩家所见名次一致。[Astra 榜单][leaderboard] · [上游榜单][console-rank] |

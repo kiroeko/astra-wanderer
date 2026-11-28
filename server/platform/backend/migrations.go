@@ -103,6 +103,7 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 	checks := []struct{ name, query string }{
 		{"host placement", `SELECT role, placement_paused, region, mode_keys, max_rooms, max_connections,
 			connections, cpu_percent, memory_percent, load_high FROM room_hosts LIMIT 0`},
+		{"operator storage receipts", `SELECT actor_id, request_key, payload_hash, result_revision FROM operator_storage_receipts LIMIT 0`},
 		{"operator MFA", `SELECT a.operator_mfa_required, f.seed, f.enabled, f.last_counter, f.failed_attempts, f.attempt_until,
 			f.challenge_hash, f.credential_hash, f.challenge_expires, c.code_hash FROM accounts a
 			LEFT JOIN operator_factors f ON f.account_id = a.id LEFT JOIN operator_recovery_codes c ON c.account_id = f.account_id LIMIT 0`},

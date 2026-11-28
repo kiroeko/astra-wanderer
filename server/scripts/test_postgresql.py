@@ -116,6 +116,23 @@ def temporary_postgresql(docker: list[str], image: str):
             monitor.wait(timeout=10)
 
 
+@contextmanager
+def temporary_workspace():
+    directory = tempfile.TemporaryDirectory(prefix="astra-pg-test-")
+    try:
+        yield Path(directory.name)
+    finally:
+        # Windows can briefly retain a handle to a fixture executable after exit.
+        for attempt in range(6):
+            try:
+                directory.cleanup()
+                break
+            except OSError as error:
+                if getattr(error, "winerror", None) != 32 or attempt == 5:
+                    raise
+                time.sleep(0.25 * (attempt + 1))
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--image", default="postgres:17-bookworm")
@@ -138,14 +155,14 @@ def main() -> int:
         parser.error("--expedition-soak requires at least 30 seconds")
     packages = args.go_args[1:] if args.go_args[:1] == ["--"] else args.go_args
     try:
-        with tempfile.TemporaryDirectory(prefix="astra-pg-test-") as work:
+        with temporary_workspace() as work:
             docker = docker_command(args.wsl_distro)
             redis_context = nullcontext()
             if args.redis:
                 from redis_live_recovery import temporary_redis
                 redis_context = temporary_redis(docker)
             with temporary_postgresql(docker, args.image) as database, redis_context as redis:
-                return run_tests(database, Path(work), args, packages or DEFAULT_PACKAGES, redis=redis)
+                return run_tests(database, work, args, packages or DEFAULT_PACKAGES, redis=redis)
     except subprocess.CalledProcessError as error:
         print(f"PostgreSQL test fixture command exited with status {error.returncode}.", file=sys.stderr)
     except subprocess.TimeoutExpired:
