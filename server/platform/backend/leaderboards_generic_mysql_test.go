@@ -142,23 +142,7 @@ func checkMySQLScoreboardHTTP(t *testing.T, store *Store, email, password string
 	if err != nil {
 		t.Fatal(err)
 	}
-	config := netcode.DefaultServerConfig(nil)
-	config.RequireReservations = true
-	network, err := netcode.NewServer(idleTransport{}, config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer network.Close()
-	rooms, err := NewRooms(network, Node{ID: "board", API: "http://127.0.0.1:7080", UDP: "127.0.0.1:7000"},
-		[]Mode{{Key: "idle", Options: netcode.RoomOptions{Config: netcode.DefaultRoomConfig(),
-			NewWorld: func([]byte) (netcode.World, error) { return idleWorld{}, nil }}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	api, err := NewAPI(store, rooms, APIOptions{Templates: []CharacterTemplate{{Key: "idle", Name: "Idle", Initial: json.RawMessage(`{}`)}}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	api := newScoreboardHTTPTestAPI(t, store, "board")
 	send := func(method, path, token string, status int) []byte {
 		t.Helper()
 		r := httptest.NewRequestWithContext(ctx, method, path, nil)
@@ -185,6 +169,28 @@ func checkMySQLScoreboardHTTP(t *testing.T, store *Store, email, password string
 		!slices.Contains(directory.Boards, board) {
 		t.Fatalf("board missing from public directory: %+v, %v", directory, err)
 	}
+}
+
+func newScoreboardHTTPTestAPI(t *testing.T, store *Store, host string) *API {
+	t.Helper()
+	config := netcode.DefaultServerConfig(nil)
+	config.RequireReservations = true
+	network, err := netcode.NewServer(idleTransport{}, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { network.Close() })
+	rooms, err := NewRooms(network, Node{ID: host, API: "http://127.0.0.1:7080", UDP: "127.0.0.1:7000"},
+		[]Mode{{Key: "idle", Options: netcode.RoomOptions{Config: netcode.DefaultRoomConfig(),
+			NewWorld: func([]byte) (netcode.World, error) { return idleWorld{}, nil }}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	api, err := NewAPI(store, rooms, APIOptions{Templates: []CharacterTemplate{{Key: "idle", Name: "Idle", Initial: json.RawMessage(`{}`)}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return api
 }
 
 func TestMySQLScoreboardRulesAndConcurrentRetry(t *testing.T) {

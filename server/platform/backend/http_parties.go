@@ -5,6 +5,12 @@ import (
 )
 
 func (a *API) registerPartyRoutes() {
+	const live = "GET /v1/parties/live"
+	a.mux.HandleFunc(live, func(w http.ResponseWriter, r *http.Request) {
+		if err := a.streamParty(w, r); err != nil {
+			a.writeError(w, live, err)
+		}
+	})
 	a.Protect("POST /v1/presence", func(w http.ResponseWriter, r *http.Request, user Identity) error {
 		if err := a.store.Heartbeat(r.Context(), user); err != nil {
 			return err
@@ -55,6 +61,13 @@ func (a *API) registerPartyRoutes() {
 	a.Protect("POST /v1/parties/{party}/join", func(w http.ResponseWriter, r *http.Request, user Identity) error {
 		result, err := a.matcher.JoinParty(r.Context(), r.PathValue("party"), user.ID)
 		return Respond(w, result, err)
+	})
+	a.Protect("POST /v1/parties/{party}/data", func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		var data PartyDataSend
+		if err := ReadJSON(w, r, &data); err != nil {
+			return err
+		}
+		return emptyResponse(w, a.store.SendPartyData(r.Context(), user, r.PathValue("party"), data))
 	})
 	a.Protect("GET /v1/parties/{party}/join-requests", func(w http.ResponseWriter, r *http.Request, user Identity) error {
 		requests, err := a.store.PartyJoinRequests(r.Context(), r.PathValue("party"), user.ID)

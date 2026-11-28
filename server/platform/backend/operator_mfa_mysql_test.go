@@ -28,6 +28,32 @@ func TestOperatorFactorReference(t *testing.T) {
 	}
 }
 
+func operatorTestHost(t *testing.T, db *Store, mfa *OperatorMFA) *httptest.Server {
+	t.Helper()
+	config := netcode.DefaultServerConfig(nil)
+	config.RequireReservations = true
+	network, err := netcode.NewServer(idleTransport{}, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { network.Close() })
+	rooms, err := NewRooms(network, Node{ID: rand.Text(), API: "http://127.0.0.1:8081", UDP: "127.0.0.1:7777"}, []Mode{
+		{Key: "test", Options: netcode.RoomOptions{NewWorld: func([]byte) (netcode.World, error) { return idleWorld{}, nil },
+			Config: netcode.DefaultRoomConfig()}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	api, err := NewAPI(db, rooms, APIOptions{OperatorMFA: mfa,
+		Templates: []CharacterTemplate{{Key: "test", Name: "Test", Initial: []byte(`{}`)}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(api)
+	t.Cleanup(server.Close)
+	return server
+}
+
 func TestMySQLOperatorFactorAcrossHosts(t *testing.T) {
 	store := testStore(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
@@ -43,31 +69,7 @@ func TestMySQLOperatorFactorAcrossHosts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	makeHost := func(db *Store, mfa *OperatorMFA) *httptest.Server {
-		config := netcode.DefaultServerConfig(nil)
-		config.RequireReservations = true
-		network, err := netcode.NewServer(idleTransport{}, config)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { network.Close() })
-		rooms, err := NewRooms(network, Node{ID: rand.Text(), API: "http://127.0.0.1:8081", UDP: "127.0.0.1:7777"}, []Mode{
-			{Key: "test", Options: netcode.RoomOptions{NewWorld: func([]byte) (netcode.World, error) { return idleWorld{}, nil },
-				Config: netcode.DefaultRoomConfig()}},
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		api, err := NewAPI(db, rooms, APIOptions{OperatorMFA: mfa,
-			Templates: []CharacterTemplate{{Key: "test", Name: "Test", Initial: []byte(`{}`)}}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		server := httptest.NewServer(api)
-		t.Cleanup(server.Close)
-		return server
-	}
-	first, second, disabled := makeHost(store, configured), makeHost(peer, configured), makeHost(peer, nil)
+	first, second, disabled := operatorTestHost(t, store, configured), operatorTestHost(t, peer, configured), operatorTestHost(t, peer, nil)
 	email, password := strings.ToLower(rand.Text())+"@example.test", rand.Text()
 	account, err := store.CreateAccount(ctx, email, "Operator factor fixture", password, Operator)
 	if err != nil {

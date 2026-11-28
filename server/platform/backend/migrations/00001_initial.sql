@@ -7,6 +7,9 @@ CREATE TABLE IF NOT EXISTS accounts (
     display_name VARCHAR(32) NOT NULL,
     password_hash VARBINARY(128) NOT NULL,
     operator_mfa_required BOOLEAN NOT NULL DEFAULT FALSE,
+    operator_password_failures TINYINT UNSIGNED NOT NULL DEFAULT 0,
+    operator_password_window DATETIME(6) NULL,
+    operator_password_lock DATETIME(6) NULL,
     role VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT 'player',
     banned_until DATETIME(6) NULL,
     created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
@@ -66,6 +69,13 @@ CREATE TABLE IF NOT EXISTS password_resets (
     INDEX password_resets_account (account_id, created_at),
     INDEX password_resets_expiry (expires_at),
     FOREIGN KEY (account_id) REFERENCES accounts(id)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS operator_password_resets (
+    account_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+    token_hash BINARY(32) NOT NULL UNIQUE,
+    expires_at DATETIME(6) NOT NULL,
+    FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS characters (
@@ -197,6 +207,7 @@ CREATE TABLE IF NOT EXISTS parties (
     join_policy VARCHAR(8) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT 'invite',
     listed BOOLEAN NOT NULL DEFAULT FALSE,
     labels JSON NOT NULL DEFAULT (JSON_OBJECT()),
+    relay_sequence BIGINT UNSIGNED NOT NULL DEFAULT 0,
     created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
     INDEX parties_listed (listed, id),
     FOREIGN KEY (leader_id) REFERENCES accounts(id),
@@ -207,6 +218,7 @@ CREATE TABLE IF NOT EXISTS parties (
 CREATE TABLE IF NOT EXISTS party_members (
     party_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     account_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL UNIQUE,
+    member_instance VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     character_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL,
     ready BOOLEAN NOT NULL DEFAULT FALSE,
     joined_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
@@ -214,6 +226,19 @@ CREATE TABLE IF NOT EXISTS party_members (
     FOREIGN KEY (party_id) REFERENCES parties(id) ON DELETE CASCADE,
     FOREIGN KEY (account_id) REFERENCES accounts(id),
     FOREIGN KEY (character_id) REFERENCES characters(id) ON DELETE SET NULL
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS party_data_messages (
+    party_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    sequence BIGINT UNSIGNED NOT NULL,
+    sender_account_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    sender_session_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    op_code BIGINT NOT NULL,
+    payload VARBINARY(4096) NOT NULL,
+    created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    PRIMARY KEY (party_id, sequence),
+    INDEX party_data_expiry (created_at),
+    FOREIGN KEY (party_id) REFERENCES parties(id) ON DELETE CASCADE
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS party_invites (
@@ -592,17 +617,25 @@ CREATE TABLE IF NOT EXISTS scoreboards (
     board_key VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL UNIQUE,
     name VARCHAR(32) NOT NULL,
     sort_order ENUM('ascending', 'descending') NOT NULL,
-    score_rule ENUM('replace', 'best', 'increment', 'decrement') NOT NULL
+    score_rule ENUM('replace', 'best', 'increment', 'decrement') NOT NULL,
+    reset_seconds INT UNSIGNED NOT NULL DEFAULT 0,
+    reset_offset_seconds INT UNSIGNED NOT NULL DEFAULT 0,
+    max_submissions INT UNSIGNED NOT NULL DEFAULT 0,
+    created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    CHECK ((reset_seconds = 0 AND reset_offset_seconds = 0) OR reset_offset_seconds < reset_seconds)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS scoreboard_entries (
     board_id CHAR(26) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    window_id BIGINT UNSIGNED NOT NULL,
     character_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     score BIGINT NOT NULL,
     secondary_score BIGINT NOT NULL,
-    PRIMARY KEY (board_id, character_id),
-    INDEX scoreboards_high (board_id, score DESC, secondary_score DESC, character_id),
-    INDEX scoreboards_low (board_id, score, secondary_score, character_id),
+    submissions INT UNSIGNED NOT NULL,
+    active BOOLEAN NOT NULL DEFAULT TRUE,
+    PRIMARY KEY (board_id, window_id, character_id),
+    INDEX scoreboards_high (board_id, window_id, active, score DESC, secondary_score DESC, character_id),
+    INDEX scoreboards_low (board_id, window_id, active, score, secondary_score, character_id),
     FOREIGN KEY (board_id) REFERENCES scoreboards(id) ON DELETE CASCADE,
     FOREIGN KEY (character_id) REFERENCES characters(id) ON DELETE CASCADE,
     CHECK (score BETWEEN -9007199254740991 AND 9007199254740991),

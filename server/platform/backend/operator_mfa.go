@@ -141,18 +141,7 @@ type operatorLoginResult struct {
 }
 
 func (s *Store) loginOperator(ctx context.Context, mfa *OperatorMFA, email, password, code string) (Session, error) {
-	account, expected, err := s.verifyPassword(ctx, email, password)
-	if err != nil {
-		return Session{}, err
-	}
-	out, err := InTx(ctx, s, func(tx *sql.Tx) (operatorLoginResult, error) {
-		current, record, now, err := lockOperatorAccount(ctx, tx, account.ID)
-		if err != nil {
-			return operatorLoginResult{}, err
-		}
-		if subtle.ConstantTimeCompare(expected, record) != 1 {
-			return operatorLoginResult{}, ErrUnauthorized
-		}
+	out, err := withOperatorPassword(ctx, s, email, password, func(tx *sql.Tx, current Account, _ []byte, now time.Time) (operatorLoginResult, error) {
 		factor, err := readOperatorFactor(ctx, tx, current.ID)
 		if err != nil {
 			return operatorLoginResult{}, err
@@ -234,24 +223,13 @@ func (s *Store) beginOperatorEnrollment(ctx context.Context, mfa *OperatorMFA, e
 	if mfa == nil {
 		return operatorEnrollment{}, errOperatorMFAUnavailable
 	}
-	account, expected, err := s.verifyPassword(ctx, email, password)
-	if err != nil {
-		return operatorEnrollment{}, err
-	}
 	var seed [20]byte
 	var token [32]byte
 	rand.Read(seed[:])
 	rand.Read(token[:])
-	challenge, credential := sha256.Sum256(token[:]), sha256.Sum256(expected)
-	return InTx(ctx, s, func(tx *sql.Tx) (operatorEnrollment, error) {
-		current, record, now, err := lockOperatorAccount(ctx, tx, account.ID)
-		if err != nil {
-			return operatorEnrollment{}, err
-		}
-		if subtle.ConstantTimeCompare(expected, record) != 1 {
-			return operatorEnrollment{}, ErrUnauthorized
-		}
-		factor, err := readOperatorFactor(ctx, tx, account.ID)
+	challenge := sha256.Sum256(token[:])
+	return withOperatorPassword(ctx, s, email, password, func(tx *sql.Tx, current Account, record []byte, now time.Time) (operatorEnrollment, error) {
+		factor, err := readOperatorFactor(ctx, tx, current.ID)
 		if err != nil {
 			return operatorEnrollment{}, err
 		}
@@ -262,6 +240,7 @@ func (s *Store) beginOperatorEnrollment(ctx context.Context, mfa *OperatorMFA, e
 			return operatorEnrollment{}, errRateLimited
 		}
 		sealed := mfa.aead.Seal(nil, nil, seed[:], []byte(current.ID))
+		credential := sha256.Sum256(record)
 		expires := now.Add(5 * time.Minute)
 		_, err = tx.ExecContext(ctx, `INSERT INTO operator_factors (account_id, seed, challenge_hash, credential_hash, challenge_expires)
 			VALUES (?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE seed = ?, challenge_hash = ?, credential_hash = ?, challenge_expires = ?`,

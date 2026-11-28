@@ -65,6 +65,9 @@ func (m *Matchmaker) changePartyAsLeader(ctx context.Context, party, account str
 			if leader != account {
 				return struct{}{}, ErrForbidden
 			}
+			if err := publishPartyChange(ctx, tx, party); err != nil {
+				return struct{}{}, err
+			}
 			if err := change(tx); err != nil {
 				return struct{}{}, err
 			}

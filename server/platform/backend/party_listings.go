@@ -116,10 +116,11 @@ func (s *Store) UpdatePartySettings(ctx context.Context, partyID, actor string, 
 			return struct{}{}, err
 		}
 		if oldPolicy == PartyApproval && settings.JoinPolicy != PartyApproval {
-			_, err := tx.ExecContext(ctx, `DELETE FROM party_join_requests WHERE party_id = ?`, partyID)
-			return struct{}{}, err
+			if _, err := tx.ExecContext(ctx, `DELETE FROM party_join_requests WHERE party_id = ?`, partyID); err != nil {
+				return struct{}{}, err
+			}
 		}
-		return struct{}{}, nil
+		return struct{}{}, publishPartyChange(ctx, tx, partyID)
 	})
 	return err
 }

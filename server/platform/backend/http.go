@@ -184,6 +184,9 @@ func (a *API) Maintain(ctx context.Context) {
 	if err := a.store.prunePartyApplications(ctx); err != nil {
 		a.logger.Warn("Party application cleanup delayed", "error", err)
 	}
+	if err := a.store.prunePartyData(ctx); err != nil {
+		a.logger.Warn("Party data cleanup delayed", "error", err)
+	}
 }
 
 func (a *API) FlushRewards(ctx context.Context) error {

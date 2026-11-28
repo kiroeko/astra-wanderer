@@ -261,6 +261,11 @@ func TestBackendHTTPAndManagedUDP(t *testing.T) {
 	if client := os.Getenv("ASTRA_CLIENT_TEST_DLL"); client != "" {
 		settlement, stop := context.WithCancel(ctx)
 		done := make(chan struct{})
+		liveDone := make(chan struct{})
+		go func() {
+			defer close(liveDone)
+			api.RunLive(settlement)
+		}()
 		go func() {
 			defer close(done)
 			ticker := time.NewTicker(100 * time.Millisecond)
@@ -277,6 +282,7 @@ func TestBackendHTTPAndManagedUDP(t *testing.T) {
 		output, err := exec.CommandContext(ctx, "dotnet", client, "backend", host.URL).CombinedOutput()
 		stop()
 		<-done
+		<-liveDone
 		t.Logf("%s", output)
 		if err != nil {
 			t.Fatal(err)

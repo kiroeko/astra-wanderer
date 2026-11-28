@@ -57,7 +57,11 @@ func (a *API) registerScoreboardRoutes() {
 		if err != nil {
 			return err
 		}
-		page, err := a.store.ScoreboardEntries(r.Context(), r.PathValue("board"), r.URL.Query().Get("after"), limit)
+		window, err := scoreWindowQuery(r)
+		if err != nil {
+			return err
+		}
+		page, err := a.store.scoreboardEntries(r.Context(), r.PathValue("board"), window, r.URL.Query().Get("after"), limit)
 		return Respond(w, page, err)
 	})
 	a.Protect("GET /v1/scoreboards/{board}/around/{character}", func(w http.ResponseWriter, r *http.Request, _ Identity) error {
@@ -65,9 +69,40 @@ func (a *API) registerScoreboardRoutes() {
 		if err != nil {
 			return err
 		}
-		page, err := a.store.ScoreboardAround(r.Context(), r.PathValue("board"), r.PathValue("character"), limit)
+		window, err := scoreWindowQuery(r)
+		if err != nil {
+			return err
+		}
+		page, err := a.store.scoreboardAround(r.Context(), r.PathValue("board"), r.PathValue("character"), window, limit)
 		return Respond(w, page, err)
 	})
+	a.Protect("GET /v1/scoreboards/{board}/windows", func(w http.ResponseWriter, r *http.Request, _ Identity) error {
+		limit, err := leaderboardLimit(r, 20)
+		if err != nil {
+			return err
+		}
+		var before uint64
+		if raw := r.URL.Query().Get("before"); raw != "" {
+			before, err = strconv.ParseUint(raw, 10, 64)
+			if err != nil {
+				return ErrInvalid
+			}
+		}
+		page, err := a.store.ScoreboardWindows(r.Context(), r.PathValue("board"), before, limit)
+		return Respond(w, page, err)
+	})
+}
+
+func scoreWindowQuery(r *http.Request) (*uint64, error) {
+	raw := r.URL.Query().Get("window")
+	if raw == "" {
+		return nil, nil
+	}
+	window, err := strconv.ParseUint(raw, 10, 64)
+	if err != nil {
+		return nil, ErrInvalid
+	}
+	return &window, nil
 }
 
 func leaderboardLimit(r *http.Request, fallback int) (int, error) {

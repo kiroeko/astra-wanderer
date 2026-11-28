@@ -600,8 +600,24 @@ static async Task CheckBackendAsync(string origin, string? roomHost)
     await first.UpdatePartySettingsAsync(advertised.Id, new BackendPartySettings(Listed: false), stop);
     Check((await second.ListPartiesAsync(labels: labels, stop: stop)).Parties.Length == 0,
         "A party hidden by the SDK remained in the directory.");
-    await first.ClosePartyAsync(advertised.Id, stop);
-    Console.WriteLine("C# party discovery, approvals and directory visibility verified.");
+    await using (var events = second.PartyLiveAsync(stop).GetAsyncEnumerator(stop))
+    {
+        Check(await events.MoveNextAsync() && events.Current is { Kind: BackendPartyEventKind.Snapshot, Party.Members.Length: 2 },
+            "The party stream omitted its authorized roster.");
+        byte[] payload = [255, 0, 13, 10];
+        await first.SendPartyDataAsync(advertised.Id, -11, payload, stop);
+        Check(await events.MoveNextAsync() && events.Current is { Kind: BackendPartyEventKind.Data, Data: { OpCode: -11 } message } &&
+            message.SenderAccountId == firstAccount && message.Data.SequenceEqual(payload), "The other node did not relay the exact party data.");
+        await first.TransferPartyLeadershipAsync(advertised.Id, secondAccount, stop);
+        Check(await events.MoveNextAsync() && events.Current is { Kind: BackendPartyEventKind.Roster, Party.LeaderId: var leader } &&
+            leader == secondAccount, "The party roster omitted the leadership change.");
+        Check(await events.MoveNextAsync() && events.Current.Kind == BackendPartyEventKind.Leader && events.Current.LeaderId == secondAccount,
+            "The new leader event did not reach the C# client.");
+        await second.ClosePartyAsync(advertised.Id, stop);
+        Check(await events.MoveNextAsync() && events.Current is { Kind: BackendPartyEventKind.Ended, Reason: "closed" },
+            "Closing the party did not end the client's membership.");
+    }
+    Console.WriteLine("C# party discovery, approvals, visibility, party events and relay verified.");
 
     await first.LogoutAsync(stop);
     await second.LogoutAsync(stop);
@@ -776,3 +792,5 @@ if (args.Length == 3 && args[0] == "live")
     await LiveChecks.RunAsync(args[1], args[2]);
 if (args.Length == 2 && args[0] == "gameplay-config")
     await GameplayRuleChecks.RunAsync(args[1]);
+if (args.Length == 8 && args[0] == "scoreboard-window")
+    await ScoreboardWindowChecks.RunAsync(args[1], args[2], args[3], args[4], args[5], args[6], args[7]);

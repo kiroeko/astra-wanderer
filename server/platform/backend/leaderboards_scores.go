@@ -9,15 +9,17 @@ import (
 )
 
 type ScoreboardEntry struct {
-	Character string `json:"character_id"`
-	Name      string `json:"name"`
-	Score     int64  `json:"score"`
-	Secondary int64  `json:"secondary_score"`
-	Rank      uint64 `json:"rank"`
+	Character   string `json:"character_id"`
+	Name        string `json:"name"`
+	Score       int64  `json:"score"`
+	Secondary   int64  `json:"secondary_score"`
+	Rank        uint64 `json:"rank"`
+	Submissions uint32 `json:"submissions"`
 }
 
 type ScoreboardPage struct {
 	Board   Scoreboard        `json:"board"`
+	Window  ScoreboardWindow  `json:"window"`
 	Entries []ScoreboardEntry `json:"entries"`
 	Next    string            `json:"next_cursor,omitempty"`
 }
@@ -34,7 +36,8 @@ type scorePosition struct {
 }
 
 type scoreCursor struct {
-	BoardID string
+	BoardID  string
+	WindowID uint64
 	scorePosition
 }
 
@@ -70,6 +73,15 @@ func (s *Store) ListScoreboards(ctx context.Context, after string, limit int) (S
 // ScoreboardEntries lists one board by public key. Cursors are bound to its
 // current instance and ordering. Each page reflects one database snapshot.
 func (s *Store) ScoreboardEntries(ctx context.Context, key, after string, limit int) (ScoreboardPage, error) {
+	return s.scoreboardEntries(ctx, key, nil, after, limit)
+}
+
+// ScoreboardEntriesInWindow lists the requested open or closed window.
+func (s *Store) ScoreboardEntriesInWindow(ctx context.Context, key string, window uint64, after string, limit int) (ScoreboardPage, error) {
+	return s.scoreboardEntries(ctx, key, &window, after, limit)
+}
+
+func (s *Store) scoreboardEntries(ctx context.Context, key string, windowID *uint64, after string, limit int) (ScoreboardPage, error) {
 	if len(after) > 512 || limit < 1 || limit > 100 {
 		return ScoreboardPage{}, ErrInvalid
 	}
@@ -77,11 +89,13 @@ func (s *Store) ScoreboardEntries(ctx context.Context, key, after string, limit 
 	if after != "" {
 		data, err := base64.RawURLEncoding.DecodeString(after)
 		if err != nil || json.Unmarshal(data, &cursor) != nil || !validScoreboardID(cursor.BoardID) ||
-			!ValidKey(cursor.Character, 64) || !validScore(cursor.Score) || !validScore(cursor.Secondary) {
+			!ValidKey(cursor.Character, 64) || !validScore(cursor.Score) || !validScore(cursor.Secondary) ||
+			windowID != nil && *windowID != cursor.WindowID {
 			return ScoreboardPage{}, ErrInvalid
 		}
+		windowID = &cursor.WindowID
 	}
-	return s.readScoreboard(ctx, key, func(tx *sql.Tx, board Scoreboard) (ScoreboardPage, error) {
+	return readScoreboard(ctx, s, key, func(tx *sql.Tx, board Scoreboard, clock scoreboardClock) (ScoreboardPage, error) {
 		var position *scorePosition
 		if after != "" {
 			if cursor.BoardID != board.ID {
@@ -89,17 +103,21 @@ func (s *Store) ScoreboardEntries(ctx context.Context, key, after string, limit 
 			}
 			position = &cursor.scorePosition
 		}
-		entries, err := queryScoreboardEntries(ctx, tx, board, position, false, limit+1)
+		window, err := clock.selectedWindow(windowID)
 		if err != nil {
 			return ScoreboardPage{}, err
 		}
-		if err := setScoreRanks(ctx, tx, board, entries, position == nil); err != nil {
+		entries, err := queryScoreboardEntries(ctx, tx, board, window.ID, position, false, limit+1)
+		if err != nil {
 			return ScoreboardPage{}, err
 		}
-		page := ScoreboardPage{Board: board, Entries: entries}
+		if err := setScoreRanks(ctx, tx, board, window.ID, entries, position == nil); err != nil {
+			return ScoreboardPage{}, err
+		}
+		page := ScoreboardPage{Board: board, Window: window, Entries: entries}
 		if len(entries) > limit {
 			page.Entries = entries[:limit]
-			data, err := json.Marshal(scoreCursor{BoardID: board.ID, scorePosition: entries[limit-1].position()})
+			data, err := json.Marshal(scoreCursor{BoardID: board.ID, WindowID: window.ID, scorePosition: entries[limit-1].position()})
 			if err != nil {
 				return ScoreboardPage{}, err
 			}
@@ -112,21 +130,34 @@ func (s *Store) ScoreboardEntries(ctx context.Context, key, after string, limit 
 // ScoreboardAround returns a bounded window containing the selected character.
 // Near the top or bottom the available entries fill the other side.
 func (s *Store) ScoreboardAround(ctx context.Context, key, character string, limit int) (ScoreboardPage, error) {
+	return s.scoreboardAround(ctx, key, character, nil, limit)
+}
+
+// ScoreboardAroundInWindow ranks the character within an open or closed window.
+func (s *Store) ScoreboardAroundInWindow(ctx context.Context, key, character string, window uint64, limit int) (ScoreboardPage, error) {
+	return s.scoreboardAround(ctx, key, character, &window, limit)
+}
+
+func (s *Store) scoreboardAround(ctx context.Context, key, character string, windowID *uint64, limit int) (ScoreboardPage, error) {
 	if !ValidKey(character, 64) || limit < 1 || limit > 100 {
 		return ScoreboardPage{}, ErrInvalid
 	}
-	return s.readScoreboard(ctx, key, func(tx *sql.Tx, board Scoreboard) (ScoreboardPage, error) {
-		at, err := scanScoreboardEntry(tx.QueryRowContext(ctx, scoreboardEntryQuery+` WHERE e.board_id = ? AND e.character_id = ?`,
-			board.ID, character))
+	return readScoreboard(ctx, s, key, func(tx *sql.Tx, board Scoreboard, clock scoreboardClock) (ScoreboardPage, error) {
+		window, err := clock.selectedWindow(windowID)
+		if err != nil {
+			return ScoreboardPage{}, err
+		}
+		at, err := scanScoreboardEntry(tx.QueryRowContext(ctx, scoreboardEntryQuery+
+			` WHERE e.board_id = ? AND e.window_id = ? AND e.character_id = ? AND e.active = TRUE`, board.ID, window.ID, character))
 		if err != nil {
 			return ScoreboardPage{}, err
 		}
 		position := at.position()
-		before, err := queryScoreboardEntries(ctx, tx, board, &position, true, limit-1)
+		before, err := queryScoreboardEntries(ctx, tx, board, window.ID, &position, true, limit-1)
 		if err != nil {
 			return ScoreboardPage{}, err
 		}
-		after, err := queryScoreboardEntries(ctx, tx, board, &position, false, limit-1)
+		after, err := queryScoreboardEntries(ctx, tx, board, window.ID, &position, false, limit-1)
 		if err != nil {
 			return ScoreboardPage{}, err
 		}
@@ -137,43 +168,48 @@ func (s *Store) ScoreboardAround(ctx context.Context, key, character string, lim
 		slices.Reverse(entries)
 		entries = append(entries, at)
 		entries = append(entries, after[:takeAfter]...)
-		if err := setScoreRanks(ctx, tx, board, entries, false); err != nil {
+		if err := setScoreRanks(ctx, tx, board, window.ID, entries, false); err != nil {
 			return ScoreboardPage{}, err
 		}
-		return ScoreboardPage{Board: board, Entries: entries}, nil
+		return ScoreboardPage{Board: board, Window: window, Entries: entries}, nil
 	})
 }
 
-func (s *Store) readScoreboard(ctx context.Context, key string, read func(*sql.Tx, Scoreboard) (ScoreboardPage, error)) (ScoreboardPage, error) {
+func readScoreboard[T any](ctx context.Context, s *Store, key string, read func(*sql.Tx, Scoreboard, scoreboardClock) (T, error)) (T, error) {
+	var zero T
 	if !ValidKey(key, 64) {
-		return ScoreboardPage{}, ErrInvalid
+		return zero, ErrInvalid
 	}
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {
-		return ScoreboardPage{}, err
+		return zero, err
 	}
 	defer tx.Rollback()
 	board, err := scoreboardByKey(ctx, tx, key)
 	if err != nil {
-		return ScoreboardPage{}, err
+		return zero, err
 	}
-	page, err := read(tx, board)
+	clock, err := readScoreboardClock(ctx, tx, board)
 	if err != nil {
-		return ScoreboardPage{}, err
+		return zero, err
+	}
+	page, err := read(tx, board, clock)
+	if err != nil {
+		return zero, err
 	}
 	return page, tx.Commit()
 }
 
-const scoreboardEntryQuery = `SELECT e.character_id, c.name, e.score, e.secondary_score
+const scoreboardEntryQuery = `SELECT e.character_id, c.name, e.score, e.secondary_score, e.submissions
 	FROM scoreboard_entries e JOIN characters c ON c.id = e.character_id`
 
-func queryScoreboardEntries(ctx context.Context, tx *sql.Tx, board Scoreboard, position *scorePosition, before bool, limit int) ([]ScoreboardEntry, error) {
+func queryScoreboardEntries(ctx context.Context, tx *sql.Tx, board Scoreboard, windowID uint64, position *scorePosition, before bool, limit int) ([]ScoreboardEntry, error) {
 	entries := make([]ScoreboardEntry, 0, limit)
 	if limit == 0 {
 		return entries, nil
 	}
-	query := scoreboardEntryQuery + " WHERE e.board_id = ?"
-	args := []any{board.ID}
+	query := scoreboardEntryQuery + " WHERE e.board_id = ? AND e.window_id = ? AND e.active = TRUE"
+	args := []any{board.ID, windowID}
 	if position != nil {
 		query += " AND " + scoreBoundary(board.Order, before)
 		args = appendScoreBoundaryArgs(args, *position)
@@ -196,7 +232,7 @@ func queryScoreboardEntries(ctx context.Context, tx *sql.Tx, board Scoreboard, p
 
 func scanScoreboardEntry(row rowScanner) (ScoreboardEntry, error) {
 	var entry ScoreboardEntry
-	err := row.Scan(&entry.Character, &entry.Name, &entry.Score, &entry.Secondary)
+	err := row.Scan(&entry.Character, &entry.Name, &entry.Score, &entry.Secondary, &entry.Submissions)
 	if IsMissing(err) {
 		return ScoreboardEntry{}, ErrNotFound
 	}
@@ -230,12 +266,13 @@ func appendScoreBoundaryArgs(args []any, position scorePosition) []any {
 	return append(args, position.Score, position.Score, position.Secondary, position.Secondary, position.Character)
 }
 
-func setScoreRanks(ctx context.Context, tx *sql.Tx, board Scoreboard, entries []ScoreboardEntry, startsAtTop bool) error {
+func setScoreRanks(ctx context.Context, tx *sql.Tx, board Scoreboard, windowID uint64, entries []ScoreboardEntry, startsAtTop bool) error {
 	var ahead uint64
 	if len(entries) != 0 && !startsAtTop {
 		first := entries[0].position()
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM scoreboard_entries e WHERE e.board_id = ? AND `+
-			scoreBoundary(board.Order, true), appendScoreBoundaryArgs([]any{board.ID}, first)...).Scan(&ahead); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM scoreboard_entries e
+			WHERE e.board_id = ? AND e.window_id = ? AND e.active = TRUE AND `+
+			scoreBoundary(board.Order, true), appendScoreBoundaryArgs([]any{board.ID, windowID}, first)...).Scan(&ahead); err != nil {
 			return err
 		}
 	}

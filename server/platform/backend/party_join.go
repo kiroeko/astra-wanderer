@@ -196,8 +196,11 @@ func addPartyMember(ctx context.Context, tx *sql.Tx, partyID, account string) er
 			return err
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO party_members (party_id, account_id) VALUES (?, ?)`, partyID, account); err != nil {
-		return DuplicateRecord(err)
+	if err := insertPartyMember(ctx, tx, partyID, account); err != nil {
+		return err
+	}
+	if err := publishPartyChange(ctx, tx, partyID); err != nil {
+		return err
 	}
 	return clearPartyApplications(ctx, tx, account)
 }

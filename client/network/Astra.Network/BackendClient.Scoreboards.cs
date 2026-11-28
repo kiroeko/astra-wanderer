@@ -1,9 +1,14 @@
 namespace Astra.Network;
 
-public sealed record BackendScoreboard(string Id, string Key, string Name, string Order, string Rule);
-public sealed record BackendScoreboardEntry(string CharacterId, string Name, long Score, long SecondaryScore, ulong Rank);
-public sealed record BackendScoreboardPage(BackendScoreboard Board, BackendScoreboardEntry[] Entries, string? NextCursor);
+public sealed record BackendScoreboard(string Id, string Key, string Name, string Order, string Rule,
+    uint ResetSeconds, uint ResetOffsetSeconds, uint MaxSubmissions, DateTimeOffset CreatedAt);
+public sealed record BackendScoreboardWindow(ulong Id, DateTimeOffset StartsAt, DateTimeOffset? EndsAt, bool Closed);
+public sealed record BackendScoreboardEntry(string CharacterId, string Name, long Score, long SecondaryScore, ulong Rank, uint Submissions);
+public sealed record BackendScoreboardPage(BackendScoreboard Board, BackendScoreboardWindow Window,
+    BackendScoreboardEntry[] Entries, string? NextCursor);
 public sealed record BackendScoreboardDirectory(BackendScoreboard[] Boards, string? NextKey);
+public sealed record BackendScoreboardWindowsPage(BackendScoreboard Board, BackendScoreboardWindow Current,
+    BackendScoreboardWindow[] Closed, ulong? NextBefore);
 
 public sealed partial class BackendClient
 {
@@ -12,13 +17,34 @@ public sealed partial class BackendClient
             FormattableString.Invariant($"v1/scoreboards?after={Uri.EscapeDataString(after)}&limit={limit}"), null, stop);
 
     public Task<BackendScoreboardPage> ScoreboardAsync(string key, string after = "", int limit = 20, CancellationToken stop = default) =>
-        AuthorizedAsync<BackendScoreboardPage>(HttpMethod.Get,
-            FormattableString.Invariant($"v1/scoreboards/{Uri.EscapeDataString(key)}?after={Uri.EscapeDataString(after)}&limit={limit}"),
-            null, stop);
+        ScoreboardEntriesAsync(key, after, limit, "", stop);
+
+    public Task<BackendScoreboardPage> ScoreboardWindowAsync(string key, ulong window, string after = "", int limit = 20,
+        CancellationToken stop = default) =>
+        ScoreboardEntriesAsync(key, after, limit, WindowParameter(window), stop);
 
     public Task<BackendScoreboardPage> ScoreboardAroundAsync(string key, string character, int limit = 11,
         CancellationToken stop = default) =>
+        ScoreboardAroundEntriesAsync(key, character, limit, "", stop);
+
+    public Task<BackendScoreboardPage> ScoreboardAroundInWindowAsync(string key, string character, ulong window, int limit = 11,
+        CancellationToken stop = default) =>
+        ScoreboardAroundEntriesAsync(key, character, limit, WindowParameter(window), stop);
+
+    public Task<BackendScoreboardWindowsPage> ScoreboardWindowsAsync(string key, ulong before = 0, int limit = 20,
+        CancellationToken stop = default) =>
+        AuthorizedAsync<BackendScoreboardWindowsPage>(HttpMethod.Get,
+            FormattableString.Invariant($"v1/scoreboards/{Uri.EscapeDataString(key)}/windows?before={before}&limit={limit}"), null, stop);
+
+    private static string WindowParameter(ulong window) => FormattableString.Invariant($"&window={window}");
+
+    private Task<BackendScoreboardPage> ScoreboardEntriesAsync(string key, string after, int limit, string window, CancellationToken stop) =>
         AuthorizedAsync<BackendScoreboardPage>(HttpMethod.Get,
-            FormattableString.Invariant($"v1/scoreboards/{Uri.EscapeDataString(key)}/around/{Uri.EscapeDataString(character)}?limit={limit}"),
+            FormattableString.Invariant($"v1/scoreboards/{Uri.EscapeDataString(key)}?after={Uri.EscapeDataString(after)}&limit={limit}{window}"),
+            null, stop);
+
+    private Task<BackendScoreboardPage> ScoreboardAroundEntriesAsync(string key, string character, int limit, string window, CancellationToken stop) =>
+        AuthorizedAsync<BackendScoreboardPage>(HttpMethod.Get,
+            FormattableString.Invariant($"v1/scoreboards/{Uri.EscapeDataString(key)}/around/{Uri.EscapeDataString(character)}?limit={limit}{window}"),
             null, stop);
 }

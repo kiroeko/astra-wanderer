@@ -16,6 +16,7 @@ const messages = {
   mfa_required: '请输入验证器代码或恢复码。',
   mfa_setup_required: '请绑定验证器后再登录。',
   mfa_unavailable: '当前节点无法提供运营验证器服务。',
+  operator_password_change_required: '管理员已发起密码重置，请输入运营重置码。',
   password_recovery_unavailable: '当前服务器未开启邮件找回。',
 };
 
@@ -111,5 +112,9 @@ export function useOperatorSession() {
     return send('/v1/admin/mfa/enrollment/confirm', { method: 'POST', body: { challenge, code } });
   }
 
-  return { session, login, logout, api, requestPasswordReset, resetPassword, beginEnrollment, confirmEnrollment, finishEnrollment: replace };
+  function resetOperatorPassword(code, password) {
+    return send('/v1/admin/password-reset', { method: 'POST', body: { code, password } });
+  }
+
+  return { session, login, logout, api, requestPasswordReset, resetPassword, resetOperatorPassword, beginEnrollment, confirmEnrollment, finishEnrollment: replace };
 }

@@ -78,16 +78,21 @@ func (s *Store) resetPassword(ctx context.Context, code, password string) error 
 		if err != nil {
 			return struct{}{}, err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE accounts SET password_hash = ? WHERE id = ?`, record, account); err != nil {
-			return struct{}{}, err
-		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM password_resets WHERE account_id = ?`, account); err != nil {
-			return struct{}{}, err
-		}
-		_, err = tx.ExecContext(ctx, `UPDATE auth_sessions SET revoked_at = UTC_TIMESTAMP(6)
-			WHERE account_id = ? AND revoked_at IS NULL`, account)
-		return struct{}{}, err
+		return struct{}{}, replacePassword(ctx, tx, account, record)
 	})
+	return err
+}
+
+func replacePassword(ctx context.Context, tx *sql.Tx, account string, record []byte) error {
+	if _, err := tx.ExecContext(ctx, `UPDATE accounts SET password_hash = ?, operator_password_failures = 0,
+		operator_password_window = NULL, operator_password_lock = NULL WHERE id = ?`, record, account); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM password_resets WHERE account_id = ?`, account); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `UPDATE auth_sessions SET revoked_at = UTC_TIMESTAMP(6)
+		WHERE account_id = ? AND revoked_at IS NULL`, account)
 	return err
 }
 

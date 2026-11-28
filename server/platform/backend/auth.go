@@ -153,6 +153,21 @@ func (s *Store) verifyPassword(ctx context.Context, email, password string) (Acc
 	if !ok || !validPassword(password) {
 		return Account{}, nil, ErrUnauthorized
 	}
+	account, record, allowed, err := s.readPasswordCredential(ctx, email)
+	if err != nil {
+		return Account{}, nil, err
+	}
+	matches, err := s.passwordMatches(ctx, password, record)
+	if err != nil {
+		return Account{}, nil, err
+	}
+	if !matches || !allowed {
+		return Account{}, nil, ErrUnauthorized
+	}
+	return account, record, nil
+}
+
+func (s *Store) readPasswordCredential(ctx context.Context, email string) (Account, []byte, bool, error) {
 	var account Account
 	var record []byte
 	var allowed bool
@@ -162,20 +177,22 @@ func (s *Store) verifyPassword(ctx context.Context, email, password string) (Acc
 	if IsMissing(err) {
 		// An unknown email costs the same password derivation as a valid email.
 		record = make([]byte, 1+passwordSalt+passwordDigest)
+		err = nil
 	} else if err != nil {
-		return Account{}, nil, err
+		return Account{}, nil, false, err
 	}
+	return account, record, allowed, err
+}
+
+func (s *Store) passwordMatches(ctx context.Context, password string, record []byte) (bool, error) {
 	if len(record) != 1+passwordSalt+passwordDigest {
-		return Account{}, nil, ErrUnauthorized
+		return false, nil
 	}
 	digest, err := s.derivePassword(ctx, password, record[1:1+passwordSalt])
 	if err != nil {
-		return Account{}, nil, err
+		return false, err
 	}
-	if subtle.ConstantTimeCompare(digest, record[1+passwordSalt:]) != 1 || record[0] != passwordFormat || !allowed {
-		return Account{}, nil, ErrUnauthorized
-	}
-	return account, record, nil
+	return subtle.ConstantTimeCompare(digest, record[1+passwordSalt:]) == 1 && record[0] == passwordFormat, nil
 }
 
 func (s *Store) Authenticate(ctx context.Context, accessToken string) (Identity, error) {

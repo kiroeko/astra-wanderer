@@ -21,10 +21,10 @@ function Brand() {
   return <div className="brand"><div className="brand-mark"><Compass size={25} /></div><div><b>Astra Wanderer</b><span>运营控制台</span></div></div>;
 }
 
-function Login({ login, requestPasswordReset, resetPassword, beginEnrollment, confirmEnrollment, finishEnrollment }) {
+function Login({ login, requestPasswordReset, resetPassword, resetOperatorPassword, beginEnrollment, confirmEnrollment, finishEnrollment }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [recovering, setRecovering] = useState(false);
+  const [recovery, setRecovery] = useState('');
   const [changed, setChanged] = useState(false);
   const [needsCode, setNeedsCode] = useState(false);
   const [enrollment, setEnrollment] = useState(null);
@@ -42,10 +42,14 @@ function Login({ login, requestPasswordReset, resetPassword, beginEnrollment, co
       else await login(email, password, String(values.get('code') ?? '').trim());
     } catch (failure) {
       if (failure.code === 'mfa_required') setNeedsCode(true);
+      if (failure.code === 'operator_password_change_required') setRecovery('operator');
       setError(failure.message);
     }
     finally { setBusy(false); }
   }
+
+  function closeRecovery() { setRecovery(''); setError(''); setNeedsCode(false); }
+  function finishRecovery() { closeRecovery(); setChanged(true); }
 
   async function confirm(event) {
     event.preventDefault();
@@ -74,9 +78,9 @@ function Login({ login, requestPasswordReset, resetPassword, beginEnrollment, co
       {error && <p className="notice error" role="alert"><CircleAlert size={17} />{error}</p>}
       <button className="primary" disabled={busy}>确认绑定</button>
       <button type="button" className="secondary" disabled={busy} onClick={() => { setEnrollment(null); setError(''); }}>返回登录</button>
-    </form> : recovering ?
-      <PasswordRecovery request={requestPasswordReset} reset={resetPassword} close={() => setRecovering(false)}
-        finish={() => { setRecovering(false); setChanged(true); }} /> : <form className="login-form" onSubmit={submit}>
+    </form> : recovery ? <PasswordRecovery key={recovery} request={recovery === 'email' ? requestPasswordReset : null}
+      reset={recovery === 'email' ? resetPassword : resetOperatorPassword} close={closeRecovery} finish={finishRecovery}
+      switchToOperator={() => setRecovery('operator')} /> : <form className="login-form" onSubmit={submit}>
       <div className="login-icon"><ShieldCheck size={25} /></div><h1>运营账号登录</h1>
       {changed && <p className="notice success" role="status">密码已重置，请重新登录。</p>}
       <label>邮箱<input name="email" type="email" autoComplete="username" required onChange={() => setNeedsCode(false)} /></label>
@@ -86,12 +90,12 @@ function Login({ login, requestPasswordReset, resetPassword, beginEnrollment, co
       <button className="primary" disabled={busy}>{busy ? '正在登录…' : '登录'}</button>
       {!needsCode && <button className="secondary" value="enroll" disabled={busy}>绑定验证器</button>}
       <button type="button" className="secondary" disabled={busy}
-        onClick={() => { setError(''); setChanged(false); setRecovering(true); }}>找回密码</button>
+        onClick={() => { setError(''); setChanged(false); setRecovery('email'); }}>找回密码</button>
     </form>}</section>
   </main>;
 }
 
-function PasswordRecovery({ request, reset, close, finish }) {
+function PasswordRecovery({ request, reset, close, finish, switchToOperator }) {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState(null);
   async function submit(event, action) {
@@ -104,23 +108,24 @@ function PasswordRecovery({ request, reset, close, finish }) {
     finally { setBusy(false); }
   }
   return <div className="login-form">
-    <h1>找回密码</h1>
-    <form className="recovery-fields" onSubmit={(event) => submit(event, async (fields) => {
+    <h1>{request ? '邮箱找回密码' : '使用管理员重置码'}</h1>
+    {request && <form className="recovery-fields" onSubmit={(event) => submit(event, async (fields) => {
       await request(String(fields.get('email')).trim());
       setNotice({ text: '如果该邮箱已关联账号，将收到重置码。' });
     })}>
       <label>账号邮箱<input name="email" type="email" autoComplete="username" required /></label>
       <button className="secondary" disabled={busy}>发送邮件重置码</button>
-    </form>
+    </form>}
     <form className="recovery-fields" onSubmit={(event) => submit(event, async (fields) => {
       await reset(String(fields.get('code')).trim(), String(fields.get('password')));
       finish();
     })}>
-      <label>邮件重置码<input name="code" autoComplete="one-time-code" maxLength="43" required /></label>
+      <label>{request ? '邮件重置码' : '运营重置码'}<input name="code" autoComplete="one-time-code" maxLength="43" required /></label>
       <label>新密码<input name="password" type="password" autoComplete="new-password" minLength="12" maxLength="256" required /></label>
       {notice && <p className={`notice ${notice.error ? 'error' : 'success'}`} role={notice.error ? 'alert' : 'status'}>{notice.text}</p>}
       <button className="primary" disabled={busy}>重置密码</button>
     </form>
+    {request && <button type="button" className="secondary" disabled={busy} onClick={switchToOperator}>使用管理员重置码</button>}
     <button type="button" className="secondary" disabled={busy} onClick={close}>返回登录</button>
   </div>;
 }
@@ -258,6 +263,9 @@ function AccountDirectory({ people, setQuery, level, ownId, action, api, assetRe
         }}><label>账号权限<select name="role" defaultValue={account.role}>
           <option value="player">玩家</option><option value="moderator">版主</option><option value="operator">运营</option>
         </select></label><button className="secondary">保存权限</button></form>}
+        {canManage && level === 3 && roleLevel[account.role] >= 1 && <button className="secondary"
+          onClick={() => action({ title: '签发运营密码重置码', target: `${account.display_name} 的运营会话将立即退出。`,
+            path: `/v1/admin/accounts/${encoded(account.id)}/password-reset`, method: 'POST', showResetCode: true })}>签发运营密码重置码</button>}
       </div>
     </Card>}
   </div>{account && level >= 2 && <AccountCharacters key={account.id} account={account} api={api}
@@ -497,6 +505,7 @@ function Console({ session, logout, api }) {
   const [confirmationError, setConfirmationError] = useState('');
   const [assetRefresh, setAssetRefresh] = useState(0);
   const [details, setDetails] = useState(null);
+  const [resetCode, setResetCode] = useState(null);
   const [busy, setBusy] = useState(false);
   const dashboardRequest = useRef(0);
   const level = roleLevel[session.role] ?? 0;
@@ -554,6 +563,7 @@ function Console({ session, logout, api }) {
       const receipt = await api(confirmation.path, {
         method: confirmation.method, body: confirmation.body, requestKey: confirmation.requestKey,
       });
+      if (confirmation.showResetCode) setResetCode(receipt);
       setNotice({ text: confirmation.onSuccess ? confirmation.onSuccess(receipt) : `${confirmation.title}成功。` });
       if (confirmation.requestKey) setAssetRefresh((value) => value + 1);
       setConfirmation(null);
@@ -615,6 +625,10 @@ function Console({ session, logout, api }) {
         {confirmationError && <p className="notice error" role="alert">{confirmationError}</p>}
         <div className="modal-actions"><button className="secondary" disabled={busy} onClick={() => openConfirmation(null)}>取消</button>
         <button className="primary" disabled={busy} onClick={confirm}>{busy ? '提交中…' : '确认'}</button></div></> : <pre>{JSON.stringify(details?.details ?? {}, null, 2)}</pre>}
+    </Modal>}
+    {resetCode && <Modal title="运营密码重置码" close={() => setResetCode(null)}>
+      <p>通过私下渠道交给账号持有人。此码将在 {formatTime(resetCode.expires_at)} 过期。</p>
+      <label>一次性重置码<input readOnly value={resetCode.code} onFocus={(event) => event.target.select()} /></label>
     </Modal>}
   </div>;
 }
