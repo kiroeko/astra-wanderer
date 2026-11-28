@@ -139,7 +139,6 @@ def check_cluster(directory: Path, native: Path, env: dict[str, str], godot: Pat
                 raise RuntimeError("both hosts must return to an idle placement sample before the expedition")
             subprocess.run(["dotnet", env["ASTRA_CLIENT_TEST_DLL"], "exploration", lobby, worker], check=True, timeout=45)
             subprocess.run(["dotnet", env["ASTRA_CLIENT_TEST_DLL"], "live", lobby, worker], check=True, timeout=28)
-            subprocess.run(["dotnet", env["ASTRA_CLIENT_TEST_DLL"], "room-membership", lobby, worker], check=True, timeout=26)
             check_storage(lobby, worker)
             if godot is not None and not certified:
                 check_godot(godot, lobby, native, env, operator_username, operator_password, database_now)
@@ -148,6 +147,16 @@ def check_cluster(directory: Path, native: Path, env: dict[str, str], godot: Pat
             ))
             check_host_resources(lobby, operator, lobby_process.pid, worker_process.pid)
             check_operator_routing(lobby, worker, operator, postgres)
+    # These independent clients share loopback. Give the account-heavy
+    # scenarios their own host pairs so normal login limits still apply.
+    with game_host(exe, native, directory, env, "operator-entry", config=config) as lobby:
+        with game_host(exe, native, directory, env, "operator-worker", config=worker_config) as worker:
+            operator = request(lobby, "/v1/admin/sessions", {"identifier": operator_username,
+                                                              "password": operator_password})["access_token"]
+            check_operator_social_and_rankings(lobby, worker, operator, postgres)
+    with game_host(exe, native, directory, env, "membership-entry") as lobby:
+        with game_host(exe, native, directory, env, "membership-worker") as worker:
+            subprocess.run(["dotnet", env["ASTRA_CLIENT_TEST_DLL"], "room-membership", lobby, worker], check=True, timeout=26)
     guest_config = host_config(directory, "guest-auth.json", guest_auth_enabled=True)
     with game_host(exe, native, directory, env, "guest-entry", config=guest_config) as lobby:
         with game_host(exe, native, directory, env, "guest-worker", config=guest_config) as worker:
@@ -587,6 +596,22 @@ def check_operator_routing(lobby: str, worker: str, token: str, postgres) -> Non
     check_operator_configs(lobby, worker, token, postgres.now)
     from postgres_segments import check_segments
     check_segments(lobby, worker, token, request=request, expect_http=expect_http)
+    drain = Request(lobby + "/v1/admin/node/drain?node=check-arena", headers=headers, method="POST")
+    with urlopen(drain, timeout=5) as response:
+        if response.status != 204:
+            raise RuntimeError("the remote host did not accept drain")
+    with urlopen(dashboard, timeout=5) as response:
+        if not json.load(response)["draining"]:
+            raise RuntimeError("the other host was not drained")
+    try:
+        with urlopen(worker + "/readyz", timeout=5):
+            raise RuntimeError("a draining host still accepts traffic")
+    except HTTPError as error:
+        if error.code != 503:
+            raise
+
+
+def check_operator_social_and_rankings(lobby: str, worker: str, token: str, postgres) -> None:
     from postgres_operator_rankings import check_operator_rankings
     check_operator_rankings(lobby, worker, token, postgres,
                             request=request, expect_http=expect_http, create_player=create_player)
@@ -605,19 +630,6 @@ def check_operator_routing(lobby: str, worker: str, token: str, postgres) -> Non
                            request=request, expect_http=expect_http)
     check_operator_notes(lobby, worker, token, players[0])
     check_party_management(lobby, worker, players)
-    drain = Request(lobby + "/v1/admin/node/drain?node=check-arena", headers=headers, method="POST")
-    with urlopen(drain, timeout=5) as response:
-        if response.status != 204:
-            raise RuntimeError("the remote host did not accept drain")
-    with urlopen(dashboard, timeout=5) as response:
-        if not json.load(response)["draining"]:
-            raise RuntimeError("the other host was not drained")
-    try:
-        with urlopen(worker + "/readyz", timeout=5):
-            raise RuntimeError("a draining host still accepts traffic")
-    except HTTPError as error:
-        if error.code != 503:
-            raise
 
 
 def check_operator_assets(lobby: str, worker: str, operator: str) -> None:

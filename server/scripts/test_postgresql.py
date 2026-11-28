@@ -14,6 +14,8 @@ import subprocess
 import sys
 import tempfile
 import time
+from urllib.error import HTTPError
+from urllib.parse import urlsplit
 
 
 SERVER = Path(__file__).resolve().parents[1]
@@ -169,6 +171,8 @@ def main() -> int:
         print(f"PostgreSQL test fixture command exited with status {error.returncode}.", file=sys.stderr)
     except subprocess.TimeoutExpired:
         print("Timed out while starting or stopping the PostgreSQL test fixture.", file=sys.stderr)
+    except HTTPError as error:
+        print(f"PostgreSQL test fixture received HTTP {error.code} on {urlsplit(error.url).path}.", file=sys.stderr)
     except (OSError, RuntimeError) as error:
         print(f"Database test setup failed: {error}", file=sys.stderr)
     return 1
