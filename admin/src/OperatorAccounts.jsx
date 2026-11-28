@@ -6,6 +6,7 @@ import { AccountReconciliation, CharacterAssets } from './AccountCharacters.jsx'
 import { AccountDataActions, AccountDeletionTracker } from './AccountDataActions.jsx';
 import { AccountArchiveImport } from './AccountArchiveImport.jsx';
 import { AccountSaveSlots } from './AccountSaveSlots.jsx';
+import { AccountGameLogins } from './AccountGameLogins.jsx';
 import { AccountSecurity } from './AccountSecurity.jsx';
 import { Badge, Card, PageStatus, Pagination, queryPath, roleLevel, Table, usePage, usePager } from './OperatorUI.jsx';
 import { consoleHref, followConsoleLink } from './consoleLocation.js';
@@ -154,7 +155,7 @@ function AccountCharacters({ account, characters, api, canGrant, canReconcile, c
   </Card>;
 }
 
-export function AccountDirectory({ level, ownId, can, templates, action, api, refreshKey, deletionTracking, setDeletionTracking, activeId, open }) {
+export function AccountDirectory({ level, ownId, can, templates, action, api, refreshKey, deletionTracking, setDeletionTracking, activeId, open, navigate }) {
   const { t } = useLocale();
   const [search, setSearch] = useState('');
   const [profileRefresh, setProfileRefresh] = useState(0);
@@ -233,6 +234,8 @@ export function AccountDirectory({ level, ownId, can, templates, action, api, re
         onImport={(target) => setArchiveTarget({ account: target })} reload={detail.refresh} />}
     </Card>}
   </div>
+    {manageSecurity && can('accounts.sessions.read') && <AccountGameLogins key={'game-logins-' + account.id} path={path}
+      api={api} action={action} can={can} navigate={navigate} refreshKey={revision} />}
     {account && (showIdentity || manageSecurity && can('accounts.sessions.revoke')) &&
       <AccountSecurity key={`security-${account.id}`} account={account} path={path} api={api} action={profileAction}
         showBindings={showIdentity} canUnlink={manageSecurity && can('accounts.identity.unlink')}

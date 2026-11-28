@@ -337,7 +337,7 @@ function HostConfig({ api }) {
 const templatesPath = '/v1/admin/acl/templates';
 const permissionNames = {
   'accounts.identity': '查看账号登录身份', 'accounts.social.read': '查看账号社交关系', 'accounts.social.write': '解除好友或撤销申请',
-  'accounts.identity.unlink': '解除渠道身份绑定', 'accounts.sessions.revoke': '撤销玩家游戏会话',
+  'accounts.identity.unlink': '解除渠道身份绑定',
   'accounts.profile.write': '修改玩家昵称',
   'segments.read': '查看玩家分群',
   'hosts.profile': '采样宿主 CPU 并下载结果',
@@ -357,7 +357,10 @@ const permissionNames = {
   'guilds.read': '查看公会及成员', 'guilds.write': '修改公会与成员', 'guilds.delete': '强制解散公会', 'guilds.export': '导出公会及成员',
 };
 
+const gameLoginPermissions = ['accounts.sessions.read', 'accounts.sessions.disconnect', 'accounts.sessions.revoke'];
+
 function AccessTemplates({ page, action, more }) {
+  const { t } = useLocale();
   const [selected, setSelected] = useState('');
   const current = page.templates.find((item) => item.key === selected);
   return <><Card title="权限模板" action={<button className="secondary" onClick={() => setSelected('')}>新建模板</button>}>
@@ -380,7 +383,7 @@ function AccessTemplates({ page, action, more }) {
         <label>说明<input name="description" maxLength="256" defaultValue={current?.description} /></label></div>
       <fieldset className="permission-list"><legend>可用操作</legend>{page.rules.map((rule) => <label key={rule.key}>
         <input name="permission" type="checkbox" value={rule.key} defaultChecked={current?.permissions.includes(rule.key)} />
-        <span>{permissionNames[rule.key] || rule.key}</span><small>{roleName[rule.minimum]}起</small>
+        <span>{gameLoginPermissions.includes(rule.key) ? t('permission.' + rule.key) : permissionNames[rule.key] || rule.key}</span><small>{roleName[rule.minimum]}起</small>
       </label>)}</fieldset>
       <div className="button-row"><button className="primary">保存模板</button>{current &&
         <button className="danger" type="button" onClick={() => action({ title: '删除权限模板', target: current.name,
@@ -582,7 +585,7 @@ function Console({ session, logout, api }) {
         {tab === 'accounts' && <Suspense fallback={<p role="status">{t('common.loading')}</p>}><AccountDirectory key={String(can('accounts.identity'))} level={level} ownId={session.id}
           can={can} templates={templatePage.templates} action={openConfirmation} api={api} refreshKey={assetRefresh}
           deletionTracking={accountDeletionTracking} setDeletionTracking={setAccountDeletionTracking}
-          activeId={activeId('accounts')} open={(id) => setTab('accounts', id)} /></Suspense>}
+          activeId={activeId('accounts')} open={(id) => setTab('accounts', id)} navigate={setTab} /></Suspense>}
         {tab === 'segments' && <OperatorSegments api={api} canReadMembers={can('accounts.read')} refreshKey={assetRefresh} />}
         {tab === 'chat' && <ChatReview key={String(can('chat.private'))} api={api} canDelete={can('chat.delete')}
           canReadPrivate={can('chat.private')} canPurge={can('chat.purge')} action={openConfirmation} refreshKey={assetRefresh} />}

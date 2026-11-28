@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useLocale } from './i18n/LocaleProvider.jsx';
 import { Badge, Card, formatTime, PageStatus, Pagination, queryPath, Table, usePage, usePager } from './OperatorUI.jsx';
 
 const auditPath = '/v1/admin/audit';
@@ -7,7 +8,7 @@ const keyPattern = '[A-Za-z0-9_.\\u002d]+';
 const actions = {
   ban: '封禁账号', remove_ban: '解除封禁', change_role: '更改权限', kick: '移除席位', close_room: '关闭房间',
   inspect_account_relations: '查看账号关系', remove_account_relation: '移除账号关系',
-  inspect_platform_identities: '查询账号渠道身份', unlink_platform_identity: '解除渠道身份绑定', revoke_game_sessions: '撤销玩家游戏会话',
+  inspect_platform_identities: '查询账号渠道身份', unlink_platform_identity: '解除渠道身份绑定',
   add_account_note: '添加客服备注', remove_account_note: '删除客服备注',
   invoke_operation: '调用已登记接口',
   mutate_operation: '执行已登记的运营写入',
@@ -28,6 +29,8 @@ const actions = {
   submit_guild_applications: '批量代为提交入会申请', decide_guild_applications: '批量处理入会申请',
   ban_guild_members: '封禁公会账号', unban_guild_member: '解除公会封禁',
 };
+const gameLoginActions = ['disconnect_game_session', 'revoke_game_session', 'revoke_game_sessions'];
+
 const outcomes = {
   success: { label: '成功', tone: 'green' },
   failed: { label: '失败', tone: 'red' },
@@ -70,6 +73,8 @@ function AuditActors({ api, refreshKey, choose, close }) {
 }
 
 export function OperatorAudit({ api, refreshKey, open }) {
+  const { t } = useLocale();
+  const actionName = (key) => gameLoginActions.includes(key) ? t('audit.' + key) : actions[key] || key;
   const [draft, setDraft] = useState(emptyFilter);
   const [filters, setFilters] = useState(emptyFilter);
   const [error, setError] = useState('');
@@ -110,8 +115,8 @@ export function OperatorAudit({ api, refreshKey, open }) {
         <div className="audit-fields">
           <label>操作者 ID<input name="actor_id" value={draft.actor_id} maxLength={64} pattern={keyPattern} onChange={update} /></label>
           <label>动作<input name="action" value={draft.action} maxLength={64} pattern={keyPattern} list="audit-actions" onChange={update} /></label>
-          <datalist id="audit-actions">{Object.entries(actions).map(([key, name]) =>
-            <option key={key} value={key} label={name} />)}</datalist>
+          <datalist id="audit-actions">{[...Object.keys(actions), ...gameLoginActions].map((key) =>
+            <option key={key} value={key} label={actionName(key)} />)}</datalist>
           <label>目标<input name="target" value={draft.target} maxLength={160} onChange={update} /></label>
           <label>起始时间（本地）<input name="from" type="datetime-local" step="1" value={draft.from} onChange={update} /></label>
           <label>截止时间（本地）<input name="until" type="datetime-local" step="1" value={draft.until} onChange={update} /></label>
@@ -130,7 +135,7 @@ export function OperatorAudit({ api, refreshKey, open }) {
       {page.data && <Table headers={['时间', '操作者', '动作', '目标', '结果', '详情']} empty="没有符合条件的记录"
         rows={entries.map((event) => <tr key={event.id}>
           <td>{formatTime(event.created_at)}</td><td>{event.actor || '账号已移除'}<small className="mono identifier">{event.actor_id}</small></td>
-          <td>{actions[event.action] || event.action}</td><td><span className="mono identifier">{event.target}</span></td>
+          <td>{actionName(event.action)}</td><td><span className="mono identifier">{event.target}</span></td>
           <td><Badge tone={outcomes[event.outcome]?.tone}>{outcomes[event.outcome]?.label || event.outcome}</Badge></td>
           <td><button className="secondary" onClick={() => open(event)}>查看</button></td>
         </tr>)} />}
