@@ -130,7 +130,7 @@ func (r *Rooms) linkedRoom(ctx context.Context, source RoomView, modeKey string)
 	if !found || mode.Parent != source.Mode {
 		return RoomView{}, ErrInvalid
 	}
-	return r.createRoom(ctx, source.Owner, CreateRoom{Name: mode.Name, Mode: mode.Key, Unlisted: true}, "", false, source.ID)
+	return r.createRoom(ctx, source.Owner, CreateRoom{Name: mode.Name, Mode: mode.Key, Unlisted: true}, "", false, source.ID, "")
 }
 
 func (r *Rooms) beginPassage(ctx context.Context, source placement, destination RoomView, character, key, request string,

@@ -100,8 +100,9 @@ func (a *API) routeHost(w http.ResponseWriter, r *http.Request, host string) (bo
 }
 
 type remotePartyAdmission struct {
-	Mode    string         `json:"mode"`
-	Members []admissionRef `json:"members"`
+	Mode    string          `json:"mode"`
+	Members []admissionRef  `json:"members"`
+	Filter  *JoinRoomFilter `json:"filter,omitempty"`
 }
 
 type admissionRef struct {
@@ -110,10 +111,11 @@ type admissionRef struct {
 }
 
 type remoteRoomAllocation struct {
-	Owner     string     `json:"owner"`
-	Request   CreateRoom `json:"request"`
-	RequestID string     `json:"request_id"`
-	Match     bool       `json:"match"`
+	Owner         string     `json:"owner"`
+	Request       CreateRoom `json:"request"`
+	RequestID     string     `json:"request_id"`
+	Match         bool       `json:"match"`
+	JoinFilterKey string     `json:"join_filter_key,omitempty"`
 }
 
 func (a *API) registerHostRoutes() {
@@ -136,7 +138,7 @@ func (a *API) registerHostRoutes() {
 			// The entry node offers this mode. Try another host during rolling changes.
 			return netcode.ErrRoomLocked
 		}
-		room, err := a.rooms.create(r.Context(), input.Owner, input.Request, input.RequestID, input.Match)
+		room, err := a.rooms.createRoom(r.Context(), input.Owner, input.Request, input.RequestID, input.Match, "", input.JoinFilterKey)
 		return Respond(w, room, err)
 	})
 	a.handle("DELETE /internal/v1/rooms/{room}", func(w http.ResponseWriter, r *http.Request) error {
@@ -167,6 +169,15 @@ func (a *API) registerHostRoutes() {
 			len(input.Members) > a.rooms.modes[view.Mode].Options.Config.MaxPlayers {
 			return ErrInvalid
 		}
+		if input.Filter != nil {
+			current, err := a.rooms.lookup(r.Context(), view.ID)
+			if err != nil {
+				return err
+			}
+			if !input.Filter.matches(current) {
+				return ErrNotFound
+			}
+		}
 		members := make([]Character, 0, len(input.Members))
 		for _, ref := range input.Members {
 			member, err := a.store.Character(r.Context(), ref.Account, ref.Character)
@@ -181,6 +192,11 @@ func (a *API) registerHostRoutes() {
 }
 
 func (r *Rooms) allocate(ctx context.Context, owner string, request CreateRoom, requestID string, match bool) (RoomView, error) {
+	return r.allocateRoom(ctx, owner, request, requestID, match, "")
+}
+
+func (r *Rooms) allocateRoom(ctx context.Context, owner string, request CreateRoom, requestID string, match bool,
+	joinFilterKey string) (RoomView, error) {
 	d := r.directory
 	if d == nil {
 		return r.create(ctx, owner, request, requestID, match)
@@ -213,10 +229,10 @@ func (r *Rooms) allocate(ctx context.Context, owner string, request CreateRoom, 
 		var room RoomView
 		var createErr error
 		if host.ID == r.node.ID {
-			room, createErr = r.create(ctx, owner, request, requestID, match)
+			room, createErr = r.createRoom(ctx, owner, request, requestID, match, "", joinFilterKey)
 		} else {
 			room, createErr = hostCall[RoomView](ctx, d, host, http.MethodPost, "/internal/v1/rooms",
-				remoteRoomAllocation{Owner: owner, Request: request, RequestID: requestID, Match: match})
+				remoteRoomAllocation{Owner: owner, Request: request, RequestID: requestID, Match: match, JoinFilterKey: joinFilterKey})
 		}
 		if createErr == nil {
 			return room, nil
@@ -241,7 +257,20 @@ func (r *Rooms) closeAllocated(ctx context.Context, room RoomView) error {
 }
 
 func (r *Rooms) reserveMatch(ctx context.Context, room RoomView, characters []Character) ([]JoinGrant, error) {
+	return r.reserveHosted(ctx, room, characters, nil)
+}
+
+func (r *Rooms) reserveHosted(ctx context.Context, room RoomView, characters []Character, filter *JoinRoomFilter) ([]JoinGrant, error) {
 	if room.Node.ID == r.node.ID {
+		if filter != nil {
+			current, err := r.lookup(ctx, room.ID)
+			if err != nil {
+				return nil, err
+			}
+			if !filter.matches(current) {
+				return nil, ErrNotFound
+			}
+		}
 		return r.Reserve(ctx, room.ID, characters)
 	}
 	d := r.directory
@@ -253,7 +282,7 @@ func (r *Rooms) reserveMatch(ctx context.Context, room RoomView, characters []Ch
 		members = append(members, admissionRef{Account: character.AccountID, Character: character.ID})
 	}
 	grants, err := hostCall[[]JoinGrant](ctx, d, room.Node, http.MethodPost, "/internal/v1/rooms/"+room.ID+"/reservations",
-		remotePartyAdmission{Mode: room.Mode, Members: members})
+		remotePartyAdmission{Mode: room.Mode, Members: members, Filter: filter})
 	if err != nil {
 		return nil, err
 	}

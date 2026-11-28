@@ -46,7 +46,7 @@ func TestMySQLRoomHostLeasesAndAtomicPlacement(t *testing.T) {
 	for _, host := range []*Rooms{first, second} {
 		room := RoomView{ID: rand.Text(), Owner: account.ID, Node: host.node, Capacity: 8, Accepting: true,
 			CreateRoom: CreateRoom{Name: "Cluster fixture", Mode: "arena"}}
-		if err := host.directory.publish(ctx, room, ""); err != nil {
+		if err := host.directory.publish(ctx, room, "", ""); err != nil {
 			t.Fatal(err)
 		}
 		rooms = append(rooms, room)

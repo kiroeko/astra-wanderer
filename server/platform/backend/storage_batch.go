@@ -161,16 +161,20 @@ func (s *Store) DeleteStorageObjects(ctx context.Context, inputs []StorageDelete
 			return struct{}{}, err
 		}
 		for _, target := range targets {
-			result, err := tx.ExecContext(ctx, `DELETE FROM storage_objects
-				WHERE collection_key = ? AND owner_id = ? AND object_key = ? AND revision = ?`,
-				target.ref.Collection, target.ref.Owner, target.ref.Key, inputs[target.inputIndex].Revision)
-			if err := ChangedSave(result, err); err != nil {
+			if err := deleteStorageObject(ctx, tx, inputs[target.inputIndex]); err != nil {
 				return struct{}{}, err
 			}
 		}
 		return struct{}{}, nil
 	})
 	return err
+}
+
+func deleteStorageObject(ctx context.Context, tx *sql.Tx, input StorageDeleteRequest) error {
+	result, err := tx.ExecContext(ctx, `DELETE FROM storage_objects
+		WHERE collection_key = ? AND owner_id = ? AND object_key = ? AND revision = ?`,
+		input.Collection, input.Owner, input.Key, input.Revision)
+	return ChangedSave(result, err)
 }
 
 type storageBatchTarget struct {

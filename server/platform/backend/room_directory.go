@@ -160,6 +160,9 @@ func (r *Rooms) refreshDirectory(ctx context.Context) error {
 	if err := markLiveChange(ctx, d.store.db, roomTopic, removed, err); err != nil {
 		return err
 	}
+	if _, err := d.store.db.ExecContext(ctx, `DELETE FROM room_join_claims WHERE expires_at <= UTC_TIMESTAMP(6) LIMIT 128`); err != nil {
+		return err
+	}
 	bans, err := d.bannedAccounts(ctx)
 	if err != nil {
 		return err
@@ -267,7 +270,7 @@ func scanRoom(row rowScanner) (RoomView, error) {
 	return room, err
 }
 
-func (d *roomDirectory) publish(ctx context.Context, view RoomView, requestID string) error {
+func (d *roomDirectory) publish(ctx context.Context, view RoomView, requestID, joinFilterKey string) error {
 	data, err := json.Marshal(view)
 	if err != nil {
 		return err
@@ -281,6 +284,17 @@ func (d *roomDirectory) publish(ctx context.Context, view RoomView, requestID st
 		original = string(request)
 	}
 	_, err = InTx(ctx, d.store, func(tx *sql.Tx) (struct{}, error) {
+		if joinFilterKey != "" {
+			var token string
+			err := tx.QueryRowContext(ctx, `SELECT token FROM room_join_claims WHERE filter_key = ?
+				AND token = ? AND expires_at > UTC_TIMESTAMP(6) FOR UPDATE`, joinFilterKey, requestID).Scan(&token)
+			if IsMissing(err) {
+				err = errHostUnavailable
+			}
+			if err != nil {
+				return struct{}{}, err
+			}
+		}
 		var count string
 		if err := tx.QueryRowContext(ctx, `SELECT id FROM room_hosts WHERE id = ? AND incarnation = ?
 			AND lease_until > UTC_TIMESTAMP(6) FOR UPDATE`, d.node.ID, d.incarnation).Scan(&count); err != nil {

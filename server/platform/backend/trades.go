@@ -45,13 +45,11 @@ func (s *Store) OfferTrade(ctx context.Context, account, seller, buyer, request 
 	return InTx(ctx, s, func(tx *sql.Tx) (TradeOffer, error) {
 		ids := []string{seller, buyer}
 		slices.Sort(ids)
-		if err := lockCharacters(ctx, tx, ids); err != nil {
+		owners, err := lockEconomyCharacters(ctx, tx, ids)
+		if err != nil {
 			return TradeOffer{}, err
 		}
-		var buyerAccount string
-		if err := tx.QueryRowContext(ctx, `SELECT account_id FROM characters WHERE id = ?`, buyer).Scan(&buyerAccount); err != nil {
-			return TradeOffer{}, err
-		}
+		buyerAccount := owners[buyer]
 		if err := ensureUnblocked(ctx, tx, orderedPair(account, buyerAccount)); err != nil {
 			return TradeOffer{}, err
 		}

@@ -459,7 +459,8 @@ def check_operator_routing(lobby: str, worker: str, email: str, password: str) -
             raise RuntimeError("the host did not return Prometheus metrics")
     check_operator_assets(lobby, worker, headers["Authorization"].removeprefix("Bearer "))
     check_operator_configs(lobby, worker, headers["Authorization"].removeprefix("Bearer "))
-    check_guilds(lobby, worker)
+    players = check_guilds(lobby, worker)
+    check_party_management(lobby, worker, players)
     drain = Request(lobby + "/v1/admin/node/drain?node=check-arena", headers=headers, method="POST")
     with urlopen(drain, timeout=5) as response:
         if response.status != 204:
@@ -623,6 +624,48 @@ def check_guilds(entry, host):
     if request(host, "/v1/guilds/current", token=friend)["guild"] is not None:
         raise RuntimeError("disbanding the guild left memberships behind")
     print("Guild invitations, roles, channel access and disband verified across nodes.")
+    return (owner, a), (friend, b), (guest, c)
+
+
+def check_party_management(entry: str, host: str, players) -> None:
+    (original, a), (successor, b), (invitee, c) = players
+    party = request(entry, "/v1/parties", {"capacity": 3}, original)["id"]
+    path = "/v1/parties/" + party
+    first_invite = request(entry, path + "/invites", {"account_id": b["account_id"]}, original)["id"]
+    request(host, path + f"/invites/{first_invite}/accept", token=successor, method="POST")
+    pending = request(host, path + "/invites", {"account_id": c["account_id"]}, original)["id"]
+    for origin, token, character in [(entry, original, a), (host, successor, b)]:
+        request(origin, "/v1/presence", token=token, method="POST")
+        request(origin, path + "/members/me", {"character_id": character["id"], "ready": True}, token, "PATCH")
+    search = {"mode": "expedition", "party_id": party, "labels": {"language": "party-leadership"}}
+    ticket = request(entry, "/v1/matchmaking", search, original)
+    if ticket["state"] != "queued":
+        raise RuntimeError("party management needs an unallocated ticket")
+    previous = "/v1/matchmaking/tickets/" + ticket["id"]
+    expect_http(404, lambda: request(host, previous, token=invitee, method="DELETE"))
+    request(host, previous, token=original, method="DELETE")
+    current = request(host, "/v1/matchmaking", search, original)
+    expect_http(404, lambda: request(entry, previous, token=original, method="DELETE"))
+    if current["id"] == ticket["id"] or request(entry, "/v1/matchmaking/current", token=successor)["id"] != current["id"]:
+        raise RuntimeError("stale ticket cancellation affected a different queued match")
+    expect_http(403, lambda: request(host, path + "/leader", {"account_id": a["account_id"]}, successor, "PATCH"))
+    expect_http(404, lambda: request(host, path + "/leader", {"account_id": c["account_id"]}, original, "PATCH"))
+    request(host, path + "/leader", {"account_id": b["account_id"]}, original, "PATCH")
+    state = request(entry, "/v1/parties/current", token=original)["party"]
+    if state["leader_id"] != b["account_id"] or len(state["members"]) != 2:
+        raise RuntimeError("new leader did not propagate across hosts")
+    for origin, token in [(host, original), (entry, successor)]:
+        if request(origin, "/v1/matchmaking/current", token=token)["state"] != "idle":
+            raise RuntimeError("party leadership change left a stale matchmaking ticket")
+    expect_http(403, lambda: request(entry, path, token=original, method="DELETE"))
+    request(entry, path + f"/members/{a['account_id']}", token=successor, method="DELETE")
+    if request(host, "/v1/parties/current", token=original)["party"] is not None:
+        raise RuntimeError("removed party member retained membership")
+    request(host, path, token=successor, method="DELETE")
+    if request(entry, "/v1/parties/current", token=successor)["party"] is not None:
+        raise RuntimeError("closed party retained its leader")
+    expect_http(404, lambda: request(entry, path + f"/invites/{pending}/accept", token=invitee, method="POST"))
+    print("Party leadership, expulsion, closure and atomic matchmaking invalidation verified across nodes.")
 
 
 def check_backup_restore(mysql_bin: Path, directory: Path) -> None:

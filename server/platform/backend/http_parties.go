@@ -107,6 +107,21 @@ func (a *API) registerPartyRoutes() {
 		w.WriteHeader(http.StatusNoContent)
 		return nil
 	})
+	a.Protect("PATCH /v1/parties/{party}/leader", func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		var body struct {
+			AccountID string `json:"account_id"`
+		}
+		if err := ReadJSON(w, r, &body); err != nil {
+			return err
+		}
+		return emptyResponse(w, a.matcher.TransferPartyLeadership(r.Context(), r.PathValue("party"), user.ID, body.AccountID))
+	})
+	a.Protect("DELETE /v1/parties/{party}/members/{account}", func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		return emptyResponse(w, a.matcher.RemovePartyMember(r.Context(), r.PathValue("party"), user.ID, r.PathValue("account")))
+	})
+	a.Protect("DELETE /v1/parties/{party}", func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		return emptyResponse(w, a.matcher.CloseParty(r.Context(), r.PathValue("party"), user.ID))
+	})
 	a.Protect("GET /v1/matchmaking/current", func(w http.ResponseWriter, r *http.Request, user Identity) error {
 		status, err := a.matcher.Current(r.Context(), user.ID)
 		return Respond(w, status, err)
@@ -129,5 +144,8 @@ func (a *API) registerPartyRoutes() {
 		}
 		w.WriteHeader(http.StatusNoContent)
 		return nil
+	})
+	a.Protect("DELETE /v1/matchmaking/tickets/{ticket}", func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		return emptyResponse(w, a.matcher.CancelTicket(r.Context(), user.ID, r.PathValue("ticket")))
 	})
 }

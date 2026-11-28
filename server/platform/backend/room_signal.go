@@ -1,0 +1,107 @@
+package backend
+
+import (
+	"context"
+	"errors"
+	"net/http"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/netcode"
+)
+
+type roomSignalRequest struct {
+	Name    string `json:"name"`
+	Payload []byte `json:"payload,omitempty"`
+}
+
+type roomSignalReply struct {
+	Result  string `json:"result"`
+	Payload []byte `json:"payload,omitempty"`
+}
+
+// Signal invokes a registered signal on the room's authoritative host.
+// Only trusted server code should call it. Cancellation can end the wait after
+// the room has already accepted the signal, so a timed-out call is not retried.
+func (r *Rooms) Signal(ctx context.Context, id, name string, payload []byte) ([]byte, error) {
+	if !ValidKey(id, netcode.MaxRoomNameBytes) || len(name) == 0 || len(name) > netcode.MaxRoomNameBytes ||
+		len(payload) > netcode.MaxRoomSignalBytes {
+		return nil, netcode.ErrInvalidSignal
+	}
+	if room, found := r.network.Room(id); found {
+		if !r.LeaseActive() {
+			return nil, errHostUnavailable
+		}
+		return room.Signal(ctx, name, payload)
+	}
+	if r.directory == nil {
+		return nil, ErrNotFound
+	}
+	view, err := r.lookup(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if view.Node.ID == r.node.ID {
+		return nil, netcode.ErrRoomClosed
+	}
+	reply, err := hostCall[roomSignalReply](ctx, r.directory, view.Node, http.MethodPost,
+		"/internal/v1/rooms/"+id+"/signals", roomSignalRequest{Name: name, Payload: payload})
+	if err != nil {
+		return nil, err
+	}
+	if len(reply.Payload) > netcode.MaxRoomSignalBytes {
+		return nil, errHostUnavailable
+	}
+	switch reply.Result {
+	case "applied":
+		return reply.Payload, nil
+	case "rejected":
+		return reply.Payload, netcode.ErrSignalRejected
+	case "unsupported":
+		return nil, netcode.ErrSignalUnsupported
+	case "invalid":
+		return nil, netcode.ErrInvalidSignal
+	case "timeout":
+		return nil, context.DeadlineExceeded
+	default:
+		return nil, errHostUnavailable
+	}
+}
+
+func (a *API) registerRoomSignalRoute() {
+	directory := a.rooms.directory
+	if directory == nil {
+		return
+	}
+	a.handle("POST /internal/v1/rooms/{room}/signals", func(w http.ResponseWriter, r *http.Request) error {
+		if !directory.authenticated(r) {
+			return ErrForbidden
+		}
+		if !a.rooms.LeaseActive() {
+			return errHostUnavailable
+		}
+		room, found := a.rooms.network.Room(r.PathValue("room"))
+		if !found {
+			return netcode.ErrRoomClosed
+		}
+		var body roomSignalRequest
+		if err := ReadJSON(w, r, &body); err != nil {
+			return err
+		}
+		payload, err := room.Signal(r.Context(), body.Name, body.Payload)
+		reply := roomSignalReply{Payload: payload}
+		switch {
+		case err == nil:
+			reply.Result = "applied"
+		case errors.Is(err, netcode.ErrSignalRejected):
+			reply.Result = "rejected"
+		case errors.Is(err, netcode.ErrSignalUnsupported):
+			reply.Result = "unsupported"
+		case errors.Is(err, netcode.ErrInvalidSignal):
+			reply.Result = "invalid"
+		case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
+			reply.Result = "timeout"
+		default:
+			return err
+		}
+		return Respond(w, reply, nil)
+	})
+}

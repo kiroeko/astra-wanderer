@@ -17,6 +17,12 @@ import (
 
 func roomTestHosts(t *testing.T, ctx context.Context, store *Store) (*Rooms, *Rooms, *httptest.Server) {
 	t.Helper()
+	first, second, entry, _ := roomTestHostsWithWorker(t, ctx, store)
+	return first, second, entry
+}
+
+func roomTestHostsWithWorker(t *testing.T, ctx context.Context, store *Store) (*Rooms, *Rooms, *httptest.Server, *httptest.Server) {
+	t.Helper()
 	key := rand.Text() + rand.Text()
 	createHost := func() (*Rooms, *httptest.Server) {
 		t.Helper()
@@ -53,9 +59,9 @@ func roomTestHosts(t *testing.T, ctx context.Context, store *Store) (*Rooms, *Ro
 		return rooms, apiServer
 	}
 	first, entry := createHost()
-	second, _ := createHost()
+	second, worker := createHost()
 	go func() { _ = second.network.Run(ctx) }()
-	return first, second, entry
+	return first, second, entry, worker
 }
 
 func roomTestSession(t *testing.T, ctx context.Context, store *Store, role Role, scope string) Session {

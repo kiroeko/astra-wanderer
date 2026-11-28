@@ -73,11 +73,12 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 	}
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE()
 		AND ((table_name = 'hosted_rooms' AND column_name = 'create_request')
+		OR (table_name = 'room_join_claims' AND column_name IN ('filter_key', 'token', 'expires_at'))
 		OR (table_name = 'notifications' AND column_name = 'deleted_at')
 		OR (table_name = 'chat_messages' AND column_name IN ('edited_body', 'edited_at')))`).Scan(&count); err != nil {
 		return err
 	}
-	if count != 4 {
+	if count != 7 {
 		return errors.New("database is missing current room listing, chat, or notification columns")
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT o.count_win, r.digest, p.character_id
@@ -85,6 +86,13 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 		LEFT JOIN room_reward_receipts p ON p.result_id = r.id LIMIT 0`)
 	if err != nil {
 		return fmt.Errorf("check room reward schema: %w", err)
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	rows, err = s.db.QueryContext(ctx, `SELECT request_key, payload_hash, response_data FROM multi_update_receipts LIMIT 0`)
+	if err != nil {
+		return fmt.Errorf("check multi update receipt schema: %w", err)
 	}
 	return rows.Close()
 }

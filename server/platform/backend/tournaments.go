@@ -200,7 +200,8 @@ func (s *Store) settleTournament(ctx context.Context, id string) error {
 }
 
 func payTournament(ctx context.Context, tx *sql.Tx, t Tournament, winner string) error {
-	if err := lockCharacters(ctx, tx, []string{winner}); err != nil {
+	owners, err := lockEconomyCharacters(ctx, tx, []string{winner})
+	if err != nil {
 		return err
 	}
 	if err := addGold(ctx, tx, winner, t.RewardGold); err != nil {
@@ -214,11 +215,7 @@ func payTournament(ctx context.Context, tx *sql.Tx, t Tournament, winner string)
 	if err := RecordAssets(ctx, tx, winner, "tournament", t.ID, t.RewardGold, t.RewardItem); err != nil {
 		return err
 	}
-	var account string
-	if err := tx.QueryRowContext(ctx, `SELECT account_id FROM characters WHERE id = ?`, winner).Scan(&account); err != nil {
-		return err
-	}
-	return notify(ctx, tx, account, "tournament/"+t.ID, "tournament_reward", map[string]any{
+	return notify(ctx, tx, owners[winner], "tournament/"+t.ID, "tournament_reward", map[string]any{
 		"tournament_id": t.ID, "character_id": winner, "gold": t.RewardGold, "item": t.RewardItem,
 	})
 }

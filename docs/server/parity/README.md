@@ -37,6 +37,11 @@
 | 乐观计算与存档冲突重试 | 对照 Nakama `StorageWriteRetry`。真实 MySQL 用两个连接修改与新增依赖，校验读集变化后重算、取消和预算耗尽。[实现](../../../server/platform/backend/storage_retry.go) · [回归](../../../server/platform/backend/storage_retry_mysql_test.go) |
 | 作者编辑与撤回聊天 | 对照 Nakama `ChannelMessageUpdate` 和 `ChannelMessageRemove` 的作者操作。双节点验证原 ID、内容时间戳、权限和幂等发送。客户端通过现有频道更新提示重新读取当前页。[入口](../../../server/platform/backend/http_social.go) |
 | 角色附近名次 | 对照 Nakama `ListLeaderboardRecordsAroundOwner` 和 Colyseus CL-D07。验证同分稳定排序、榜单边缘、绝对位次和无成绩响应。胜场榜的评分类型仍按现有规则。[入口](../../../server/platform/backend/http_leaderboards.go) |
+| 受信房间请求与回执 | 对照 Nakama `MatchSignal`。受信 Go 调用路由到房间权威宿主，按 tick 串行执行。双节点、超时、排队、持久提交失败及回放均有单独验证。[房间 API](../../../server/platform/backend/room_signal.go) · [核心回归](../../../server/platform/netcode/room_signal_test.go) |
+| 账号、对象、角色金币组合事务 | 对照 Nakama `MultiUpdate`。真实 MySQL 验证最后一项余额不足时整体回滚、并发提交相同请求只入账一次，以及并发奖励交付。当前资产字段是现有金币钱包。[实现](../../../server/platform/backend/multi_update.go) |
+| 运行中移交队长、移除成员、解散队伍 | 对照 Nakama `party_promote`、`party_remove` 和 `party_close` 的成员管理行为。双宿主验证旧队长失权、成员移除、邀请失效与排队票撤销。[实现](../../../server/platform/backend/party_leadership.go) |
+| 按票据 ID 取消排队 | 对照 Nakama `matchmaker_remove`。双宿主验证旧票的延迟取消请求不会撤销随后创建的票。[入口](../../../server/platform/backend/http_parties.go) |
+| 按条件找房或建房 | 对照 Colyseus CL-M02 和 CL-M09。已有可加入房优先，同筛选请求跨宿主协调。迟到的远端创建请求要持有有效的建房权，已有票据可按原席重试。[实现](../../../server/platform/backend/room_join.go) |
 
 ## 覆盖边界
 

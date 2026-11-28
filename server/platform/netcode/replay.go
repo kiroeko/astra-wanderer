@@ -293,6 +293,9 @@ func (c *replayCursor) walk(allowPrefix bool, through *Tick, visit func(*replayC
 			return report, fmt.Errorf("nonconsecutive replay tick: expected %d", next)
 		}
 		input := *record.Input
+		if err := validateRecordedSignals(input.Signals); err != nil {
+			return report, fmt.Errorf("replay tick %d: %w", next, err)
+		}
 		frame, err := c.world.Step(input, c.history)
 		if err == nil {
 			frame, err = normalizeFrame(frame, input, c.header.Config)

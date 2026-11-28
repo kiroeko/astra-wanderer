@@ -591,10 +591,29 @@ func (m *Matchmaker) Current(ctx context.Context, account string) (MatchStatus, 
 }
 
 func (m *Matchmaker) Cancel(ctx context.Context, account string) error {
+	return m.cancel(ctx, account, "")
+}
+
+// CancelTicket cancels only the caller's specified ticket. A stale request
+// cannot cancel a different ticket created by a later matchmaking request.
+func (m *Matchmaker) CancelTicket(ctx context.Context, account, id string) error {
+	if !ValidKey(id, 64) {
+		return ErrInvalid
+	}
+	return m.cancel(ctx, account, id)
+}
+
+func (m *Matchmaker) cancel(ctx context.Context, account, id string) error {
 	return m.coordinate(ctx, 1, func() error {
 		ticket, _, err := m.activeTicket(ctx, account, true)
-		if ticket == nil || err != nil {
+		if err != nil {
 			return err
+		}
+		if id != "" && (ticket == nil || ticket.ID != id) {
+			return ErrNotFound
+		}
+		if ticket == nil {
+			return nil
 		}
 		if ticket.State == "matched" || ticket.State == "allocating" {
 			return ErrConflict
@@ -610,6 +629,16 @@ func (m *Matchmaker) Cancel(ctx context.Context, account string) error {
 }
 
 func (m *Matchmaker) editParty(ctx context.Context, id string, edit func() error) error {
+	return m.withEditableParty(ctx, id, func() error {
+		if err := edit(); err != nil {
+			return err
+		}
+		_, err := m.store.db.ExecContext(ctx, `DELETE FROM match_tickets WHERE party_id = ? AND match_state = 'queued'`, id)
+		return err
+	})
+}
+
+func (m *Matchmaker) withEditableParty(ctx context.Context, id string, edit func() error) error {
 	return m.coordinate(ctx, 1, func() error {
 		if err := m.prune(ctx); err != nil {
 			return err
@@ -622,10 +651,6 @@ func (m *Matchmaker) editParty(ctx context.Context, id string, edit func() error
 		if allocating != 0 {
 			return netcode.ErrRoomBusy
 		}
-		if err := edit(); err != nil {
-			return err
-		}
-		_, err := m.store.db.ExecContext(ctx, `DELETE FROM match_tickets WHERE party_id = ? AND match_state = 'queued'`, id)
-		return err
+		return edit()
 	})
 }

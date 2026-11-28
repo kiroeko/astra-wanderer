@@ -125,6 +125,7 @@ type Rooms struct {
 	mu       sync.RWMutex
 	items    map[string]roomInstance
 	draining bool
+	joinMu   sync.Mutex
 
 	// A character can have one reservation or live seat across local rooms.
 	// Local placement mutations are serialized around tick control and claims.
@@ -190,10 +191,11 @@ func (r *Rooms) Create(ctx context.Context, owner string, request CreateRoom, re
 }
 
 func (r *Rooms) create(ctx context.Context, owner string, request CreateRoom, requestID string, matchRoom bool) (RoomView, error) {
-	return r.createRoom(ctx, owner, request, requestID, matchRoom, "")
+	return r.createRoom(ctx, owner, request, requestID, matchRoom, "", "")
 }
 
-func (r *Rooms) createRoom(ctx context.Context, owner string, request CreateRoom, requestID string, matchRoom bool, parent string) (RoomView, error) {
+func (r *Rooms) createRoom(ctx context.Context, owner string, request CreateRoom, requestID string, matchRoom bool,
+	parent, joinFilterKey string) (RoomView, error) {
 	request.Name = strings.TrimSpace(request.Name)
 	mode, exists := r.modes[request.Mode]
 	if !exists || !validName(request.Name) || !mode.validLabels(request.Labels) || requestID != "" && !ValidKey(requestID, 96) {
@@ -205,6 +207,10 @@ func (r *Rooms) createRoom(ctx context.Context, owner string, request CreateRoom
 	}
 	if mode.Persistent && (matchRoom || parent != "") {
 		return RoomView{}, ErrForbidden
+	}
+	if joinFilterKey != "" && (r.directory == nil || request.Unlisted || parent != "" || matchRoom || mode.Persistent ||
+		joinFilterKey != (JoinRoomFilter{Mode: request.Mode, Labels: request.Labels}).key()) {
+		return RoomView{}, ErrInvalid
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -274,7 +280,7 @@ func (r *Rooms) createRoom(ctx context.Context, owner string, request CreateRoom
 	r.items[room.Name()] = item
 	view := r.view(item)
 	if r.directory != nil {
-		if err := r.directory.publish(ctx, view, requestID); err != nil {
+		if err := r.directory.publish(ctx, view, requestID, joinFilterKey); err != nil {
 			r.network.RemoveRoom(room.Name())
 			delete(r.items, room.Name())
 			if requestID != "" && (errors.Is(err, ErrConflict) || errors.Is(err, netcode.ErrRoomBusy)) {

@@ -83,16 +83,15 @@ func (s *Store) grantAssets(ctx context.Context, actor Identity, character, requ
 		return GrantReceipt{}, ErrInvalid
 	}
 	return InTx(ctx, s, func(tx *sql.Tx) (GrantReceipt, error) {
-		var admin string
-		err := tx.QueryRowContext(ctx, `SELECT id FROM accounts WHERE id = ? AND role = 'admin'
-			AND (banned_until IS NULL OR banned_until <= UTC_TIMESTAMP(6)) FOR SHARE`, actor.ID).Scan(&admin)
-		if IsMissing(err) {
-			return GrantReceipt{}, ErrForbidden
+		if err := requireGrantAdmin(ctx, tx, actor.ID); err != nil {
+			return GrantReceipt{}, err
 		}
+		owners, err := lockEconomyCharacters(ctx, tx, []string{character}, actor.ID)
 		if err != nil {
 			return GrantReceipt{}, err
 		}
-		if err := lockCharacters(ctx, tx, []string{character}); err != nil {
+		// Recheck after locking the actor's account so revocation cannot race the grant.
+		if err := requireGrantAdmin(ctx, tx, actor.ID); err != nil {
 			return GrantReceipt{}, err
 		}
 		previous, err := scanGrant(tx.QueryRowContext(ctx, `SELECT `+grantColumns+` FROM operator_grants
@@ -106,11 +105,21 @@ func (s *Store) grantAssets(ctx context.Context, actor Identity, character, requ
 		if !IsMissing(err) {
 			return GrantReceipt{}, err
 		}
-		return applyGrant(ctx, tx, admin, character, request, input)
+		return applyGrant(ctx, tx, actor.ID, owners[character], character, request, input)
 	})
 }
 
-func applyGrant(ctx context.Context, tx *sql.Tx, admin, character, request string, input AssetGrant) (GrantReceipt, error) {
+func requireGrantAdmin(ctx context.Context, tx *sql.Tx, account string) error {
+	var admin string
+	err := tx.QueryRowContext(ctx, `SELECT id FROM accounts WHERE id = ? AND role = 'admin'
+		AND (banned_until IS NULL OR banned_until <= UTC_TIMESTAMP(6))`, account).Scan(&admin)
+	if IsMissing(err) {
+		return ErrForbidden
+	}
+	return err
+}
+
+func applyGrant(ctx context.Context, tx *sql.Tx, admin, recipient, character, request string, input AssetGrant) (GrantReceipt, error) {
 	id := rand.Text()
 	_, err := tx.ExecContext(ctx, `INSERT INTO operator_grants (id, character_id, operator_id, request_key, gold, item_key, quantity, reason)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, id, character, admin, request, input.Gold, input.Item.Key, input.Item.Quantity, input.Reason)
@@ -139,10 +148,6 @@ func applyGrant(ctx context.Context, tx *sql.Tx, admin, character, request strin
 	_, err = tx.ExecContext(ctx, `INSERT INTO audit_log (actor_id, action, target, outcome, details, completed_at)
 		VALUES (?, 'grant_assets', ?, 'success', ?, UTC_TIMESTAMP(6))`, admin, character, details)
 	if err != nil {
-		return GrantReceipt{}, err
-	}
-	var recipient string
-	if err := tx.QueryRowContext(ctx, `SELECT account_id FROM characters WHERE id = ?`, character).Scan(&recipient); err != nil {
 		return GrantReceipt{}, err
 	}
 	err = notify(ctx, tx, recipient, "grant/"+id, "asset_grant", map[string]any{

@@ -23,6 +23,9 @@ type RoomOptions struct {
 	NewWorld WorldFactory
 	// StateSchemas publishes the field contracts used by typed room records.
 	StateSchemas []*StateSchema
+	// SignalNames are the requests handled through TickInput.Signals.
+	// A room with no registered names accepts no server signals.
+	SignalNames []string
 	// Record receives the replay header, every applied tick and a footer on clean shutdown.
 	// The caller owns the writer and its lifecycle.
 	Record io.Writer
@@ -100,6 +103,7 @@ type Room struct {
 	visible         func(receiver, other ActorState) bool
 	visibleRecord   func(receiver ActorState, record RoomRecord) bool
 	active          func() bool
+	signals         *signalQueue
 	done            chan struct{}
 	err             atomic.Pointer[error]
 	cancel          context.CancelFunc // The server registry owns this field.
@@ -146,6 +150,10 @@ func newRoom(name string, options RoomOptions) (*Room, error) {
 	if err != nil {
 		return nil, err
 	}
+	signals, err := newSignalQueue(options.SignalNames)
+	if err != nil {
+		return nil, err
+	}
 	var epochBytes [8]byte
 	if _, err := rand.Read(epochBytes[:]); err != nil {
 		return nil, err
@@ -164,7 +172,7 @@ func newRoom(name string, options RoomOptions) (*Room, error) {
 		latest: newHistory(options.Config.RewindTicks, initial),
 		world:  world, inbox: make(chan roomInput, options.Config.InboxSize), journal: journal,
 		commitEvents: options.CommitEvents, observe: options.ObserveEvents, visible: options.VisibleActor, visibleRecord: options.VisibleRecord, active: options.Active,
-		done: make(chan struct{}), control: make(chan func(*TickInput), 64),
+		signals: signals, done: make(chan struct{}), control: make(chan func(*TickInput), 64),
 		nextActor: 1, seats: make(map[ActorID]*seat), byPeer: make(map[*peer]*seat),
 		byToken: make(map[[resumeTokenBytes]byte]*seat), identities: make(map[string]*seat),
 		reservations: make(map[[seatTicketBytes]byte]pendingSeat), accepting: true, seatLimit: options.Config.MaxPlayers,
@@ -315,6 +323,9 @@ func (r *Room) RecordingError() error {
 }
 
 func (r *Room) finish(err error) {
+	if r.signals != nil {
+		r.signals.close()
+	}
 	if r.journal != nil {
 		if err == nil {
 			err = r.journal.finish(r.tick)
@@ -478,6 +489,10 @@ func (r *Room) advance(ctx context.Context) (advanceErr error) {
 		}
 		return 0
 	})
+	var signals []signalRequest
+	if r.signals != nil {
+		signals = r.signals.take(&input)
+	}
 	operation = "step world"
 	frame, err := r.world.Step(input, r.latest)
 	if err != nil {
@@ -539,6 +554,9 @@ func (r *Room) advance(ctx context.Context) (advanceErr error) {
 	}
 	operation = "sample room telemetry"
 	r.regionTelemetry.sample(r, frame, ids)
+	for i, request := range signals {
+		request.reply <- frame.SignalResults[i]
+	}
 	return nil
 }
 

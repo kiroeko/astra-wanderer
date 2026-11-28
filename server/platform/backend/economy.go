@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 	"time"
 )
@@ -124,7 +125,8 @@ func (s *Store) ApplyRoomReward(ctx context.Context, result RoomReward) error {
 				return struct{}{}, err
 			}
 		}
-		if err := lockCharacters(ctx, tx, result.Characters); err != nil {
+		owners, err := lockEconomyCharacters(ctx, tx, result.Characters)
+		if err != nil {
 			return struct{}{}, err
 		}
 		for _, id := range result.Characters {
@@ -156,11 +158,7 @@ func (s *Store) ApplyRoomReward(ctx context.Context, result RoomReward) error {
 			if result.NotificationKind == "" {
 				continue
 			}
-			var account string
-			if err := tx.QueryRowContext(ctx, `SELECT account_id FROM characters WHERE id = ?`, id).Scan(&account); err != nil {
-				return struct{}{}, err
-			}
-			if err := notify(ctx, tx, account, "reward/"+key+"/"+id, result.NotificationKind,
+			if err := notify(ctx, tx, owners[id], "reward/"+key+"/"+id, result.NotificationKind,
 				map[string]any{"character_id": id, "result_id": key, "gold": result.Gold, "item": result.Item}); err != nil {
 				return struct{}{}, err
 			}
@@ -244,6 +242,66 @@ func (s *Store) ownsCharacter(ctx context.Context, account, character string) er
 		return ErrNotFound
 	}
 	return err
+}
+
+// Character ownership is fixed at creation. Resolve owners before taking any
+// economy locks so account references are always locked ahead of characters.
+func characterOwners(ctx context.Context, tx *sql.Tx, ids []string) (map[string]string, error) {
+	owners := make(map[string]string, len(ids))
+	for _, id := range ids {
+		var owner string
+		if err := tx.QueryRowContext(ctx, `SELECT account_id FROM characters WHERE id = ?`, id).Scan(&owner); err != nil {
+			if IsMissing(err) {
+				return nil, ErrNotFound
+			}
+			return nil, err
+		}
+		owners[id] = owner
+	}
+	return owners, nil
+}
+
+// Explicitly take the account share locks that notification or purchase foreign
+// keys would otherwise acquire after the character locks. Profile changes and
+// storage creates request exclusive locks in the same account ID order.
+func lockEconomyAccounts(ctx context.Context, tx *sql.Tx, owners map[string]string, shared, exclusive []string) error {
+	writeLock := make(map[string]bool, len(owners)+len(shared)+len(exclusive))
+	for _, account := range owners {
+		writeLock[account] = false
+	}
+	for _, account := range shared {
+		writeLock[account] = false
+	}
+	for _, account := range exclusive {
+		writeLock[account] = true
+	}
+	for _, account := range slices.Sorted(maps.Keys(writeLock)) {
+		if writeLock[account] {
+			if err := lockAccounts(ctx, tx, account); err != nil {
+				return err
+			}
+			continue
+		}
+		var locked string
+		if err := tx.QueryRowContext(ctx, `SELECT id FROM accounts WHERE id = ? FOR SHARE`, account).Scan(&locked); err != nil {
+			if IsMissing(err) {
+				return ErrNotFound
+			}
+			return err
+		}
+	}
+	return nil
+}
+
+func lockEconomyCharacters(ctx context.Context, tx *sql.Tx, ids []string, relatedAccounts ...string) (map[string]string, error) {
+	owners, err := characterOwners(ctx, tx, ids)
+	if err != nil {
+		return nil, err
+	}
+	if err := lockEconomyAccounts(ctx, tx, owners, relatedAccounts, nil); err != nil {
+		return nil, err
+	}
+	return owners, lockCharacters(ctx, tx, ids)
 }
 
 // Every economy transaction locks participating characters in ID order before

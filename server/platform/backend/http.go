@@ -132,6 +132,7 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 	api.registerLeaderboardRoutes()
 	api.registerAdminRoutes()
 	api.registerHostRoutes()
+	api.registerRoomSignalRoute()
 	api.registerLiveRoutes()
 	api.registerStorageRoutes()
 	api.registerConfigRoutes()
@@ -351,6 +352,7 @@ func (a *API) registerAccountRoutes() {
 }
 
 func (a *API) registerRoomRoutes() {
+	a.Protect("POST /v1/rooms/join-or-create", a.joinOrCreateRoom)
 	a.Protect("GET /v1/modes", func(w http.ResponseWriter, _ *http.Request, _ Identity) error {
 		writeJSON(w, http.StatusOK, a.rooms.Modes())
 		return nil

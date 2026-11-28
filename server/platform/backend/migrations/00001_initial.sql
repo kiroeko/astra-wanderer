@@ -159,6 +159,13 @@ CREATE TABLE IF NOT EXISTS hosted_seats (
     FOREIGN KEY (room_id) REFERENCES hosted_rooms(id) ON DELETE CASCADE
 ) ENGINE=InnoDB;
 
+CREATE TABLE IF NOT EXISTS room_join_claims (
+    filter_key CHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+    token VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    expires_at DATETIME(6) NOT NULL,
+    INDEX room_join_claims_expiry (expires_at)
+) ENGINE=InnoDB;
+
 CREATE TABLE IF NOT EXISTS parties (
     id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
     leader_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
@@ -299,6 +306,13 @@ CREATE TABLE IF NOT EXISTS asset_ledger (
     INDEX asset_ledger_character (character_id, id),
     FOREIGN KEY (character_id) REFERENCES characters(id),
     CHECK (CHAR_LENGTH(source) > 0)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS multi_update_receipts (
+    request_key VARCHAR(96) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+    payload_hash BINARY(32) NOT NULL,
+    response_data JSON NULL,
+    created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS platform_purchases (

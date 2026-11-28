@@ -108,6 +108,8 @@ HTTP 使用 `/v1`。客户端注册 `POST /v1/accounts`，用 `POST /v1/sessions
 
 `PATCH /v1/rooms/{room}/admission` 和运营对应入口可分别设置 `accepting`、`capacity` 和 `reservation_seconds`。容量上限取自开房时的模式配置，票据期限默认 20 秒，可设 1 至 120 秒。降容会停止新预留，已占席位和此前签发的未过期票据仍可使用。提高容量后，手动关闭的房间仍须显式开启。新期限用于后续新发的票据。
 
+`POST /v1/rooms/join-or-create` 接受 `character_id`、`mode`、可选 `labels` 和用于新建房间的 `name`，返回普通入房票据。同组筛选请求跨节点协调，优先尝试符合标签的公开房，由房间宿主裁决实际空位和准入状态。找不到可用房时才创建。房内传送和持久世界有各自的进入流程。
+
 ### 邮箱找回
 
 在接收账号请求的节点启动配置中启用 `smtp.enabled`，设置 `smtp.address` 与 `smtp.from`。使用有认证的邮件中继时同时配置 `smtp.user` 和 `smtp.password` 或 `smtp.password_env`。邮件中继需要支持 STARTTLS，证书须受系统信任。两个客户端的登录界面都有「找回密码」。
@@ -117,6 +119,8 @@ HTTP 使用 `/v1`。客户端注册 `POST /v1/accounts`，用 `POST /v1/sessions
 ### 匹配、经济与社交
 
 队伍和邀请保存在 MySQL。客户端用 `POST /v1/presence` 续期在线状态，未续期的会话在 45 秒后离线。队长可通过 `POST /v1/matchmaking` 提交已选角色、在线且准备好的整队。给出 `room_id` 时整队预留指定房间，留空时按玩法等候玩家或其他队伍。可选 `region` 将队伍匹配到同地区组，`max_level_gap` 限制组内最高和最低角色存档等级之差。设置 `min_players` 后，在至少等待八秒且已到所选人数时可开局。队员各自通过 `GET /v1/matchmaking/current` 取自己的票据。排队阶段可取消，匹配成功后按普通房间规则离开。
+
+`DELETE /v1/matchmaking/tickets/{ticket}` 只取消请求账号当前持有的指定排队票，旧请求无法取消后来提交的新票。队长可通过 `PATCH /v1/parties/{party}/leader` 传 `account_id` 移交队长，也可删除 `/v1/parties/{party}/members/{account}` 中的其他成员，或删除队伍本身。队伍变动与撤销其排队票一并提交。正在分配席位的队伍会收到忙碌响应，解散后原邀请失效。
 
 匹配器按入队时间优先为最早能开局的队伍找人。它会跳过人数凑不齐或条件不符的票，队伍始终整队进入。比如八人房按顺序来了四人、一人、四人，两支四人队立即开局，单人的票保留原排队时间。允许提前开局时，以最早入选票的等待时间计算八秒，并检查每张入选票的最低开局人数。整个房间须满足其中最严格的等级差，每两张票都须通过彼此的数值条件。
 
@@ -180,6 +184,8 @@ HTTP 使用 `/v1`。客户端注册 `POST /v1/accounts`，用 `POST /v1/sessions
 ## 玩法与可见性
 
 Go 进程启动时注册玩法 `Mode`。`Options.NewWorld` 创建该房间独立的规则实例。`AdmissionData` 把数据库角色实例编码成该玩法需要的模拟初值。省略适配器时，房间传入紧凑的角色 `data` JSON。玩法配置可设置 tick、容量、录制、可见性和可信战斗事件的处理函数。
+
+玩法可声明 `RoomOptions.SignalNames`，在 tick 的 `TickInput.Signals` 中读取受信服务的请求，按输入顺序返回 `Frame.SignalResults`。可用 `Rooms.Signal` 调用权威宿主。输入和回执各最多 8 KiB，回执在 tick 提交后发布，已采样的输入及结果进入回放。取消时若房间尚未领取请求就跳过执行，若已领取则可能继续提交。跨宿主自带请求超时，调用方在结果不明时应核对原操作。
 
 `VisibleActor` 根据接收者和候选实体的权威状态选择可见实体，本人始终可见。演武场按 `space` 判断。初次加入、重连和后续快照均使用同一策略，每份快照包含当时的完整可见集合。实时事件的非零来源和目标都必须可见。服务端的命中回溯、战斗录制和奖励逻辑仍读取完整的权威状态。
 

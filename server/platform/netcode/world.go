@@ -125,6 +125,8 @@ type TickInput struct {
 	Commands   []Command
 	Inputs     []StepInput      `json:",omitempty"`
 	WorldState *WorldStateInput `json:",omitempty"`
+	// Signals follow server admission order. Replay supplies the same requests.
+	Signals []RoomSignal `json:",omitempty"`
 	// ChunkChanges are the sorted residency transitions from the preceding
 	// authoritative frame. Journal playback supplies these same scheduling inputs.
 	ChunkChanges []ChunkChange `json:",omitempty"`
@@ -142,6 +144,8 @@ type Frame struct {
 	Events []WorldEvent
 	// One decision for each Command, in input order. False reports a rule rejection.
 	CommandApplied []bool
+	// One result for each RoomSignal, in input order. Results are never sent to peers.
+	SignalResults []RoomSignalResult `json:",omitempty"`
 	// Records are the current values of the world's gameplay state.
 	Records []RoomRecord `json:",omitempty"`
 	// A regional world seeds the index in InitialFrame, then emits only changes.
@@ -385,6 +389,17 @@ func normalizeFrame(frame Frame, input TickInput, config RoomConfig) (Frame, err
 		}
 	}
 	frame.CommandApplied = slices.Clone(frame.CommandApplied)
+	if len(frame.SignalResults) != len(input.Signals) {
+		return Frame{}, fmt.Errorf("wrong number of room signal results at tick %d", input.Tick)
+	}
+	frame.SignalResults = slices.Clone(frame.SignalResults)
+	for i := range frame.SignalResults {
+		result := &frame.SignalResults[i]
+		if len(result.Payload) > MaxRoomSignalBytes {
+			return Frame{}, fmt.Errorf("room signal result too large at tick %d", input.Tick)
+		}
+		result.Payload = slices.Clone(result.Payload)
+	}
 	records, err := normalizeRecords(frame.Records)
 	if err != nil {
 		return Frame{}, fmt.Errorf("invalid world records at tick %d: %w", input.Tick, err)

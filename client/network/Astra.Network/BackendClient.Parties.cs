@@ -3,7 +3,10 @@ namespace Astra.Network;
 public sealed record BackendPartyMember(string AccountId, string DisplayName, string CharacterId, bool Ready, bool Online);
 public sealed record BackendParty(string Id, string LeaderId, int Capacity, BackendPartyMember[] Members);
 public sealed record BackendPartyInvite(string Id, string PartyId, string FromName, DateTimeOffset ExpiresAt);
-public sealed record BackendMatch(string State, BackendGrant? Grant);
+public sealed record BackendMatch(string State, BackendGrant? Grant)
+{
+    public string? Id { get; init; }
+}
 public sealed record BackendNumericRange(double? Min = null, double? Max = null);
 public sealed record BackendMatchOptions(string Region = "", int MinPlayers = 0, int MaxLevelGap = 0)
 {
@@ -44,6 +47,15 @@ public sealed partial class BackendClient
     public async Task LeavePartyAsync(string party, CancellationToken stop = default) =>
         await AuthorizedAsync<object>(HttpMethod.Delete, $"v1/parties/{Uri.EscapeDataString(party)}/members/me", null, stop);
 
+    public Task TransferPartyLeadershipAsync(string party, string account, CancellationToken stop = default) =>
+        AuthorizedAsync<object>(HttpMethod.Patch, $"v1/parties/{Uri.EscapeDataString(party)}/leader", new { AccountId = account }, stop);
+
+    public Task RemovePartyMemberAsync(string party, string account, CancellationToken stop = default) =>
+        AuthorizedAsync<object>(HttpMethod.Delete, $"v1/parties/{Uri.EscapeDataString(party)}/members/{Uri.EscapeDataString(account)}", null, stop);
+
+    public Task ClosePartyAsync(string party, CancellationToken stop = default) =>
+        AuthorizedAsync<object>(HttpMethod.Delete, $"v1/parties/{Uri.EscapeDataString(party)}", null, stop);
+
     public Task<BackendMatch> MatchAsync(string mode, string party, string character, string room = "", CancellationToken stop = default,
         BackendMatchOptions? options = null) =>
         AuthorizedAsync<BackendMatch>(HttpMethod.Post, "v1/matchmaking",
@@ -66,6 +78,9 @@ public sealed partial class BackendClient
 
     public async Task CancelMatchAsync(CancellationToken stop = default) =>
         await AuthorizedAsync<object>(HttpMethod.Delete, "v1/matchmaking/current", null, stop);
+
+    public Task CancelMatchTicketAsync(string ticket, CancellationToken stop = default) =>
+        AuthorizedAsync<object>(HttpMethod.Delete, $"v1/matchmaking/tickets/{Uri.EscapeDataString(ticket)}", null, stop);
 
     private sealed record PartyResponse(BackendParty? Party);
 }
