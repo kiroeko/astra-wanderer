@@ -68,7 +68,7 @@ func (r *Rooms) lookupBatch(ctx context.Context, viewer string, ids []string) ([
 }
 
 func (d *roomDirectory) lookupBatch(ctx context.Context, viewer string, ids []string) (map[string]RoomView, error) {
-	const query = `SELECT r.snapshot` + liveRoom + ` AND r.id = ANY($1::varchar[])
+	const query = `SELECT r.snapshot` + discoverableRoom + ` AND r.id = ANY($1::varchar[])
 		AND r.parent_room_id IS NULL AND (NOT r.unlisted OR (r.owner_id = $2 AND $2 <> ''))`
 	rows, err := d.store.db.QueryContext(ctx, query, ids, viewer)
 	if err != nil {

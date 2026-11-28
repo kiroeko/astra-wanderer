@@ -301,6 +301,7 @@ func (r *Rooms) ReleaseHost(ctx context.Context) error {
 }
 
 const liveRoom = ` FROM hosted_rooms r JOIN room_hosts h ON h.id = r.host_id WHERE h.lease_until > statement_timestamp()`
+const discoverableRoom = liveRoom + ` AND EXISTS (SELECT 1 FROM room_listings l WHERE l.room_id = r.id)`
 
 func (d *roomDirectory) list(ctx context.Context, user, mode string) ([]RoomView, error) {
 	return d.search(ctx, user, roomQuery{mode: mode, limit: 256})
@@ -473,15 +474,18 @@ func (d *roomDirectory) patchOccupancies(ctx context.Context, writer liveWriter,
 	if err != nil {
 		return err
 	}
-	// Select and lock only dirty rooms. Maintenance skips rooms being edited
-	// and retries them on the next pass. Admission already holds its row lock.
-	// Publish the wakeup in the same statement so it rolls back with the batch.
+	// Lock dirty or unpublished rooms and skip concurrent edits. Discovery and
+	// occupancy advance together with a single wakeup. The authoritative room
+	// row and its foreign key keep a closed room from being republished.
 	_, err = writer.ExecContext(ctx, `WITH candidates AS MATERIALIZED (
-		SELECT candidate.id, p.value
+		SELECT candidate.id, candidate.unpublished, candidate.dirty, p.value
 		FROM jsonb_each($1::jsonb) p
 		CROSS JOIN LATERAL (
-			SELECT r.id FROM hosted_rooms r
-			WHERE r.id = p.key AND r.host_id = $2 AND NOT r.snapshot @> p.value
+			SELECT r.id, (r.parent_room_id IS NULL AND l.room_id IS NULL) AS unpublished,
+				NOT r.snapshot @> p.value AS dirty
+			FROM hosted_rooms r LEFT JOIN room_listings l ON l.room_id = r.id
+			WHERE r.id = p.key AND r.host_id = $2
+			AND (NOT r.snapshot @> p.value OR (r.parent_room_id IS NULL AND l.room_id IS NULL))
 			FOR NO KEY UPDATE OF r SKIP LOCKED
 		) candidate
 		WHERE EXISTS (
@@ -489,11 +493,16 @@ func (d *roomDirectory) patchOccupancies(ctx context.Context, writer liveWriter,
 		)
 	), changed AS (
 		UPDATE hosted_rooms r SET snapshot = r.snapshot || p.value
-		FROM candidates p WHERE r.id = p.id
+		FROM candidates p WHERE r.id = p.id AND p.dirty
+		RETURNING 1
+	), published AS (
+		INSERT INTO room_listings (room_id)
+		SELECT id FROM candidates WHERE unpublished
+		ON CONFLICT (room_id) DO NOTHING
 		RETURNING 1
 	)
 	INSERT INTO live_topics (topic)
-	SELECT $4 WHERE EXISTS (SELECT 1 FROM changed)
+	SELECT $4 WHERE EXISTS (SELECT 1 FROM changed) OR EXISTS (SELECT 1 FROM published)
 	ON CONFLICT (topic) DO UPDATE SET revision = live_topics.revision + 1`,
 		string(data), d.node.ID, d.incarnation, roomTopic)
 	return err

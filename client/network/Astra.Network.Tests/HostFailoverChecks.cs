@@ -9,9 +9,9 @@ internal static class HostFailoverChecks
         PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
     };
 
-    internal static async Task RunAsync()
+    internal static async Task RunAsync(bool checkListing)
     {
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(35));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(checkListing ? 45 : 35));
         var stop = timeout.Token;
         GameClient.LoadNativeLibrary(Path.Combine(AppContext.BaseDirectory, "astra_native.dll"));
         var original = await ReadGrantsAsync(stop);
@@ -20,6 +20,9 @@ internal static class HostFailoverChecks
         await UntilAsync(() => ShareRoom(oldFirst, oldSecond), stop, oldFirst, oldSecond);
         var epoch = oldFirst.Epoch;
         Console.WriteLine("HOST_FAILOVER_ACTIVE");
+
+        if (checkListing)
+            await ObserveListingRecoveryAsync(oldFirst, oldSecond, stop);
 
         // Keep driving the established sessions while the harness kills the owning host
         // and waits for the database lease to expire.
@@ -42,6 +45,26 @@ internal static class HostFailoverChecks
         await ObserveSharedRoomAsync(first, second, stop);
         Require(first.Epoch != epoch, "Replacement room did not publish a new authority epoch.");
         Console.WriteLine("Both GNS clients resumed play in the replacement room; the old grant was rejected.");
+    }
+
+    private static async Task ObserveListingRecoveryAsync(GameClient first, GameClient second, CancellationToken stop)
+    {
+        var epoch = first.Epoch;
+        var firstActor = first.ActorId;
+        var secondActor = second.ActorId;
+        // The harness removes only the discovery projection. Wait for its
+        // signal without pausing either established GNS connection.
+        var listingProbe = Task.Run(Console.ReadLine, stop);
+        await UntilAsync(() => listingProbe.IsCompleted, stop, first, second);
+        Require(await listingProbe == "listing-check", "Missing fixture listing recovery check.");
+        var firstTick = first.LatestTick;
+        var secondTick = second.LatestTick;
+        await UntilAsync(() => (first.LatestTick > firstTick && second.LatestTick > secondTick) ||
+            IsStopped(first) || IsStopped(second), stop, first, second);
+        Require(ShareRoom(first, second) && first.Epoch == epoch &&
+            first.ActorId == firstActor && second.ActorId == secondActor,
+            "Listing recovery interrupted the original authority seats.");
+        Console.WriteLine("HOST_FAILOVER_LISTING_ACTIVE");
     }
 
     internal static async Task CheckGrantsAsync()

@@ -133,7 +133,7 @@ func (r *Rooms) search(ctx context.Context, viewer string, query roomQuery) ([]R
 func roomSearchStatement(user string, query roomQuery) (string, []any) {
 	const filled = `((r.snapshot->>'connected')::integer + (r.snapshot->>'reserved')::integer
 		+ (r.snapshot->>'reconnecting')::integer)`
-	statement := `SELECT r.snapshot` + liveRoom + ` AND r.parent_room_id IS NULL`
+	statement := `SELECT r.snapshot` + discoverableRoom + ` AND r.parent_room_id IS NULL`
 	var args []any
 	bind := func(value any) string {
 		args = append(args, value)

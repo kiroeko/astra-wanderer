@@ -352,6 +352,23 @@ CREATE INDEX hosted_rooms_host_id_fk_idx ON hosted_rooms (host_id);
 CREATE INDEX hosted_rooms_labels ON hosted_rooms USING GIN (labels jsonb_path_ops) WHERE parent_room_id IS NULL;
 CREATE INDEX hosted_rooms_public_match ON hosted_rooms (mode_key, host_id) WHERE NOT unlisted AND parent_room_id IS NULL;
 
+-- Discoverability has a rebuildable projection. Room and seat authority does not depend on it.
+CREATE TABLE room_listings (
+    room_id VARCHAR(64) COLLATE "C" PRIMARY KEY REFERENCES hosted_rooms(id) ON DELETE CASCADE
+);
+
+-- +goose StatementBegin
+CREATE FUNCTION astra_publish_room_listing() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO room_listings (room_id) VALUES (NEW.id);
+    RETURN NEW;
+END;
+$$;
+-- +goose StatementEnd
+CREATE TRIGGER hosted_rooms_publish_listing AFTER INSERT ON hosted_rooms
+    FOR EACH ROW WHEN (NEW.parent_room_id IS NULL) EXECUTE FUNCTION astra_publish_room_listing();
+
 CREATE TABLE hosted_seats (
     character_id VARCHAR(64) COLLATE "C" PRIMARY KEY CHECK (octet_length(character_id) = char_length(character_id)),
     room_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(room_id) = char_length(room_id)),

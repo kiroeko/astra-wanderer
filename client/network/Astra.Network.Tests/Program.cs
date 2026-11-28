@@ -871,8 +871,8 @@ if (args.Length == 4 && args[0] == "expedition-soak")
     await ExpeditionSoak.RunAsync(args[1], args[2], int.Parse(args[3]));
 if (args.Length == 4 && args[0] == "expedition-profile")
     await ExpeditionSoak.RunAsync(args[1], args[2], int.Parse(args[3]), profile: true);
-if (args.Length == 1 && args[0] == "host-failover")
-    await HostFailoverChecks.RunAsync();
+if (args.Length == 1 && args[0] is ("host-failover" or "host-failover-listing"))
+    await HostFailoverChecks.RunAsync(checkListing: args[0] == "host-failover-listing");
 if (args.Length == 1 && args[0] == "shared-room-grants")
     await HostFailoverChecks.CheckGrantsAsync();
 if (args.Length == 4 && args[0] == "farm-plant")

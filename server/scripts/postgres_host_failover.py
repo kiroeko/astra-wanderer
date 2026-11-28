@@ -1,4 +1,4 @@
-"""Observe lease fencing, lobby removal and replacement play through a surviving entry."""
+"""Observe listing repair, lease fencing and replacement play through a surviving entry."""
 
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
@@ -43,20 +43,25 @@ def check_host_failover(binary, native, directory, env, postgres, *, start_host,
 
             if public_ids() != [original["id"]]:
                 raise RuntimeError("The HTTP directory exposed the private room or omitted the original public room.")
-            with _LiveStream(entry, "/v1/rooms/live" + filter_query, peer, timeout=20) as lobby:
-                if [room["id"] for room in lobby.read("rooms_snapshot")[1]["rooms"]] != [original["id"]]:
-                    raise RuntimeError("The live baseline did not separate public and private listings.")
-                grants = [reserve(original["id"], owner, first), reserve(original["id"], peer, second)]
-                last_issued = time.monotonic()
-                _require_grants(grants, original)
-                _assert_seats(postgres, original["id"], first["id"], second["id"])
+            grants = [reserve(original["id"], owner, first), reserve(original["id"], peer, second)]
+            last_issued = time.monotonic()
+            _require_grants(grants, original)
+            characters = first["id"], second["id"]
+            _assert_seats(postgres, original["id"], *characters)
 
-                with _SDKClients(directory, env, grants) as clients:
-                    await_value(clients.active, 10, "No client observed both active authority actors on the original host.")
-                    _expect(409, "conflict", lambda: reserve(standby["id"], owner, first))
-                    if psql(postgres, f"SELECT lease_until > clock_timestamp() FROM room_hosts WHERE id = '{worker_id}'") != "t":
-                        raise RuntimeError("The process must have a live PostgreSQL lease when killed.")
+            with _SDKClients(directory, env, grants, check_listing=True) as clients:
+                await_value(clients.active, 10,
+                            "No client observed both active authority actors on the original host.")
+                _check_listing_recovery(postgres, clients, original["id"], characters, public_ids,
+                                        lambda: reserve(standby["id"], owner, first))
+                if psql(postgres, f"SELECT lease_until > clock_timestamp() FROM room_hosts WHERE id = '{worker_id}'") != "t":
+                    raise RuntimeError("The process must have a live PostgreSQL lease when killed.")
 
+                # Start the crash watcher from a new baseline after repair. A
+                # temporary earlier removal is not the crash under test.
+                with _LiveStream(entry, "/v1/rooms/live" + filter_query, peer, timeout=20) as lobby:
+                    if [room["id"] for room in lobby.read("rooms_snapshot")[1]["rooms"]] != [original["id"]]:
+                        raise RuntimeError("The live baseline did not separate public and private listings.")
                     with _watch_lobby_removal(lobby, original["id"], private["id"]) as removed:
                         crash = time.monotonic()
                         process.kill()
@@ -85,10 +90,27 @@ def check_host_failover(binary, native, directory, env, postgres, *, start_host,
                         joined = time.monotonic()
                         no_longer_listed = removed.result(timeout=6)
 
-                print(f"Host failover: last grant -> crash {(crash - last_issued) * 1000:.0f} ms; "
-                      f"crash -> lease hidden {(absent - crash) * 1000:.0f} ms, "
-                      f"live lobby removal {(no_longer_listed - crash) * 1000:.0f} ms, "
-                      f"both players in a new UDP room {(joined - crash) * 1000:.0f} ms.")
+            print(f"Host failover: last grant -> crash {(crash - last_issued) * 1000:.0f} ms; "
+                  f"crash -> lease hidden {(absent - crash) * 1000:.0f} ms, "
+                  f"live lobby removal {(no_longer_listed - crash) * 1000:.0f} ms, "
+                  f"both players in a new UDP room {(joined - crash) * 1000:.0f} ms.")
+
+
+def _check_listing_recovery(postgres, clients, room, characters, public_ids, claim_elsewhere):
+    if not room.isascii() or not room.isalnum():
+        raise RuntimeError("Unexpected generated room ID.")
+    if psql(postgres, f"DELETE FROM room_listings WHERE room_id = '{room}' RETURNING room_id") != room:
+        raise RuntimeError("The fixture did not remove the original public listing.")
+    deleted = time.monotonic()
+    clients.probe_listing()
+    _assert_seats(postgres, room, *characters)
+    _expect(409, "conflict", claim_elsewhere)
+    await_value(lambda: clients.saw("HOST_FAILOVER_LISTING_ACTIVE"), 6,
+                "Both original GNS sessions should advance snapshots after removing the listing.")
+    await_value(lambda: public_ids() == [room], 8,
+                "The surviving HTTP entry did not rediscover the original room after maintenance.")
+    _assert_seats(postgres, room, *characters)
+    print(f"Listing repair: same room and both authority seats after {(time.monotonic() - deleted) * 1000:.0f} ms.")
 
 
 def _require_grants(grants, room):
@@ -163,9 +185,10 @@ def _watch_lobby_removal(lobby, room, private):
 
 
 class _SDKClients:
-    def __init__(self, directory, env, initial):
+    def __init__(self, directory, env, initial, *, check_listing=False):
         self.path = directory / "host-failover-sdk.log"
-        self.command = ["dotnet", env["ASTRA_CLIENT_TEST_DLL"], "host-failover"]
+        fixture = "host-failover-listing" if check_listing else "host-failover"
+        self.command = ["dotnet", env["ASTRA_CLIENT_TEST_DLL"], fixture]
         self.initial = initial
 
     def __enter__(self):
@@ -187,10 +210,19 @@ class _SDKClients:
         print(self.path.read_text(encoding="utf-8", errors="replace"), end="", flush=True)
 
     def send(self, grants):
-        self.process.stdin.write((json.dumps(grants) + "\n").encode("ascii"))
+        self._send_line(json.dumps(grants))
+
+    def probe_listing(self):
+        self._send_line("listing-check")
+
+    def _send_line(self, line):
+        self.process.stdin.write((line + "\n").encode("ascii"))
         self.process.stdin.flush()
 
     def active(self):
+        return self.saw("HOST_FAILOVER_ACTIVE")
+
+    def saw(self, marker):
         if self.process.poll() is not None:
             raise RuntimeError("The SDK stopped before the crash boundary.")
-        return "HOST_FAILOVER_ACTIVE\n" in self.path.read_text(encoding="utf-8", errors="replace")
+        return marker + "\n" in self.path.read_text(encoding="utf-8", errors="replace")
