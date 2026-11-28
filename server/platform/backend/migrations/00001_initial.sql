@@ -1,6 +1,15 @@
 -- +goose NO TRANSACTION
 -- +goose Up
 
+CREATE TABLE IF NOT EXISTS operator_acl_templates (
+    template_key VARCHAR(48) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+    name VARCHAR(32) NOT NULL,
+    description VARCHAR(256) NOT NULL,
+    permissions JSON NOT NULL,
+    revision CHAR(26) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    CHECK (JSON_TYPE(permissions) = 'ARRAY')
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE IF NOT EXISTS accounts (
     id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
     email VARCHAR(254) CHARACTER SET ascii COLLATE ascii_bin NOT NULL UNIQUE,
@@ -10,9 +19,11 @@ CREATE TABLE IF NOT EXISTS accounts (
     operator_password_failures TINYINT UNSIGNED NOT NULL DEFAULT 0,
     operator_password_window DATETIME(6) NULL,
     operator_password_lock DATETIME(6) NULL,
+    operator_acl_key VARCHAR(48) CHARACTER SET ascii COLLATE ascii_bin NULL,
     role VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT 'player',
     banned_until DATETIME(6) NULL,
     created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    FOREIGN KEY (operator_acl_key) REFERENCES operator_acl_templates(template_key),
     CHECK (role IN ('player', 'moderator', 'operator', 'admin'))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
@@ -620,9 +631,10 @@ CREATE TABLE IF NOT EXISTS scoreboards (
     score_rule ENUM('replace', 'best', 'increment', 'decrement') NOT NULL,
     reset_seconds INT UNSIGNED NOT NULL DEFAULT 0,
     reset_offset_seconds INT UNSIGNED NOT NULL DEFAULT 0,
+    reset_cron VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT '',
     max_submissions INT UNSIGNED NOT NULL DEFAULT 0,
     created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
-    CHECK ((reset_seconds = 0 AND reset_offset_seconds = 0) OR reset_offset_seconds < reset_seconds)
+    CHECK ((reset_seconds = 0 AND reset_offset_seconds = 0) OR (reset_cron = '' AND reset_offset_seconds < reset_seconds))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS scoreboard_entries (

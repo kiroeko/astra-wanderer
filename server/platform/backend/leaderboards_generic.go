@@ -40,6 +40,7 @@ type ScoreboardDefinition struct {
 	Rule               ScoreboardRule  `json:"rule"`
 	ResetSeconds       uint32          `json:"reset_seconds"`
 	ResetOffsetSeconds uint32          `json:"reset_offset_seconds"`
+	ResetCron          string          `json:"reset_cron"`
 	MaxSubmissions     uint32          `json:"max_submissions"`
 }
 
@@ -65,12 +66,12 @@ var (
 	ErrScoreQuotaExceeded = fmt.Errorf("%w: scoreboard submission quota reached", ErrConflict)
 )
 
-const scoreboardColumns = "id, board_key, name, sort_order, score_rule, reset_seconds, reset_offset_seconds, max_submissions, created_at"
+const scoreboardColumns = "id, board_key, name, sort_order, score_rule, reset_seconds, reset_offset_seconds, reset_cron, max_submissions, created_at"
 
 func scanScoreboard(row rowScanner) (Scoreboard, error) {
 	var board Scoreboard
 	err := row.Scan(&board.ID, &board.Key, &board.Name, &board.Order, &board.Rule,
-		&board.ResetSeconds, &board.ResetOffsetSeconds, &board.MaxSubmissions, &board.CreatedAt)
+		&board.ResetSeconds, &board.ResetOffsetSeconds, &board.ResetCron, &board.MaxSubmissions, &board.CreatedAt)
 	if IsMissing(err) {
 		return Scoreboard{}, ErrNotFound
 	}
@@ -92,6 +93,11 @@ func (s *Store) CreateScoreboard(ctx context.Context, definition ScoreboardDefin
 		definition.ResetOffsetSeconds != 0 && definition.ResetOffsetSeconds >= definition.ResetSeconds {
 		return Scoreboard{}, ErrInvalid
 	}
+	cron, err := normalizeScoreboardCron(definition.ResetCron)
+	if err != nil || cron != "" && definition.ResetSeconds != 0 {
+		return Scoreboard{}, ErrInvalid
+	}
+	definition.ResetCron = cron
 	switch definition.Rule {
 	case ScoreBest, ScoreReplace, ScoreIncrement, ScoreDecrement:
 	default:
@@ -99,15 +105,20 @@ func (s *Store) CreateScoreboard(ctx context.Context, definition ScoreboardDefin
 	}
 	return InTx(ctx, s, func(tx *sql.Tx) (Scoreboard, error) {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO scoreboards
-			(id, board_key, name, sort_order, score_rule, reset_seconds, reset_offset_seconds, max_submissions)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE board_key = board_key`,
+			(id, board_key, name, sort_order, score_rule, reset_seconds, reset_offset_seconds, reset_cron, max_submissions)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE board_key = board_key`,
 			rand.Text(), definition.Key, definition.Name, definition.Order, definition.Rule, definition.ResetSeconds,
-			definition.ResetOffsetSeconds, definition.MaxSubmissions); err != nil {
+			definition.ResetOffsetSeconds, definition.ResetCron, definition.MaxSubmissions); err != nil {
 			return Scoreboard{}, err
 		}
 		board, err := scoreboardByKey(ctx, tx, definition.Key)
 		if err == nil && board.ScoreboardDefinition != definition {
 			return Scoreboard{}, ErrConflict
+		}
+		if err == nil && board.ResetCron != "" {
+			if _, err := nextCalendarBoundary(board.ResetCron, board.CreatedAt); err != nil {
+				return Scoreboard{}, fmt.Errorf("%w: calendar schedule has no next reset: %v", ErrInvalid, err)
+			}
 		}
 		return board, err
 	})

@@ -117,8 +117,10 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 			LEFT JOIN operator_factors f ON f.account_id = a.id LEFT JOIN operator_recovery_codes c ON c.account_id = f.account_id LIMIT 0`},
 		{"operator password policy", `SELECT a.operator_password_failures, a.operator_password_window, a.operator_password_lock,
 			r.token_hash, r.expires_at FROM accounts a LEFT JOIN operator_password_resets r ON r.account_id = a.id LIMIT 0`},
+		{"operator ACL", `SELECT a.operator_acl_key, t.template_key, t.name, t.description, t.permissions, t.revision FROM accounts a
+			LEFT JOIN operator_acl_templates t ON t.template_key = a.operator_acl_key LIMIT 0`},
 		{"scoreboards", `SELECT b.id, b.board_key, b.name, b.sort_order, b.score_rule, b.created_at, b.reset_seconds,
-			b.reset_offset_seconds, b.max_submissions, e.character_id, e.score, e.secondary_score, e.window_id, e.submissions, e.active,
+			b.reset_offset_seconds, b.reset_cron, b.max_submissions, e.character_id, e.score, e.secondary_score, e.window_id, e.submissions, e.active,
 			r.request_key, r.payload_hash, r.response_data FROM scoreboards b LEFT JOIN scoreboard_entries e ON e.board_id = b.id
 			LEFT JOIN scoreboard_requests r ON r.board_id = b.id LIMIT 0`},
 		{"party directory", `SELECT p.join_policy, p.listed, p.labels, r.id, r.account_id, r.created_at, r.expires_at

@@ -38,6 +38,8 @@ flowchart LR
 
 `World.Step` 接收这一 tick 的玩家进出、每个角色的持续移动方向、一次性指令及只读历史接口。房间框架默认支持八个席位。C++ `Arena` 适配器支持两个玩家席位与一个共享 NPC。当所有席位都失效后，下一位玩家加入时从一场新的对打开始。每房间使用独立的世界工厂结果。具体类型、状态和事件见 [网络协议与时序](../network/PROTOCOL.md)。
 
+玩法可用 `RoomOptions.Plugins` 组合房间生命周期钩子与动作校验，每间房取得独立的插件实例。[房间插件约定](ROOM_PLUGINS.md)
+
 ## Windows x64 构建
 
 准备 Python 3.10 及以上、Git、Go、VS 2026 C++ 工具链和支持 `Visual Studio 18 2026` 生成器的 CMake。在仓库根目录运行一次初始化脚本。

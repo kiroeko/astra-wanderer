@@ -84,7 +84,9 @@ func TestManagedJoinConsumesTicketAndLeaveRevokesResume(t *testing.T) {
 	if baseline.GetActorId() != welcome.GetActorId() {
 		t.Fatal("resume changed actor")
 	}
-	room.control <- func(input *TickInput) { room.removeSeat(room.identities["alice"], input) }
+	room.control <- func(input *TickInput) error {
+		return room.removeSeat(room.identities["alice"], input, RoomPluginLeft)
+	}
 	advanceTest(t, room, 1)
 	if !resumed.stop.Load() || room.Occupancy().Connected != 0 {
 		t.Fatal("leave did not release the connected seat")

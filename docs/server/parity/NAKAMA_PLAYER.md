@@ -87,7 +87,7 @@
 | `ReadStorageObjects` | 部分 | [GET /v1/storage/{collection}/{key}][storage]读一个对象。 | 多集合、多所有者的授权批读，明确缺失项和无权项表示。 |
 | `WriteStorageObjects` | 部分 | [PUT 单对象][storage]有修订检查，事务同时更新查询索引。 | 批写原子回滚，测试批内重复键、新增与更新混合及一项版本冲突。 |
 | `DeleteStorageObjects` | 部分 | [DELETE 单对象][storage]按所有者及修订号删除。 | 批内最后一项权限或修订失败时，所有已尝试删除的对象与索引都保留。 |
-| `Event` | 缺失 | [房间事件处理][room-step]由服务器策略触发。 | 提供有界的玩家事件接收，可按名称和属性交给已授权处理器，验证积压与丢弃语义。 |
+| `Event` | 基线缺失，已补 | 已认证玩家通过 `POST /v1/events` 上报带属性的通用事件，SDK 提供 `SubmitEventAsync`。 | 两账号分别到达已注册的 Go 消费端，前置拒绝与队列繁忙各有独立的返回值。[自定义平台事件](../PLATFORM_EVENTS.md) |
 | `RpcFunc` | 部分 | [HTTP 扩展][http-ext]可显式登记路径。 | 按名调用业务函数，复用标准身份和输入边界，定义超时与错误。与实时 `rpc` 对照。 |
 
 ### 榜单、赛事、购买和订阅

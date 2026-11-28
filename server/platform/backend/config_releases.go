@@ -149,11 +149,11 @@ func (a *API) registerConfigRoutes() {
 		release, err := a.store.activeConfig(r.Context(), user.ID, r.PathValue("key"))
 		return Respond(w, release, err)
 	})
-	a.operator("GET /v1/admin/configs", Operator, func(w http.ResponseWriter, r *http.Request, _ Identity) error {
+	a.operator("GET /v1/admin/configs", "configs.read", func(w http.ResponseWriter, r *http.Request, _ Identity) error {
 		releases, err := a.store.configHistory(r.Context())
 		return Respond(w, releases, err)
 	})
-	a.operator("POST /v1/admin/configs", Operator, func(w http.ResponseWriter, r *http.Request, operator Identity) error {
+	a.operator("POST /v1/admin/configs", "configs.write", func(w http.ResponseWriter, r *http.Request, operator Identity) error {
 		var input configPublish
 		if err := ReadJSON(w, r, &input); err != nil {
 			return err

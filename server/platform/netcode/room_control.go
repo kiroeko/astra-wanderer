@@ -191,7 +191,7 @@ func (r *Room) Leave(ctx context.Context, principal string) error {
 			}
 		}
 		if s := r.identities[principal]; s != nil {
-			r.removeSeat(s, input)
+			return struct{}{}, r.removeSeat(s, input, RoomPluginLeft)
 		}
 		return struct{}{}, nil
 	})
@@ -269,7 +269,10 @@ func (r *Room) consumeReservation(ticketBytes []byte, now time.Time) (Admission,
 	return reservation.admission, found && now.Before(reservation.grant.ExpiresAt)
 }
 
-func (r *Room) removeSeat(s *seat, input *TickInput) {
+func (r *Room) removeSeat(s *seat, input *TickInput, departure RoomPluginDeparture) error {
+	event := s.pluginPeer(input.Tick)
+	event.Departure = departure
+	before := closePluginHooks(r.plugins.leave.before, event, input.Tick)
 	if s.peer != nil {
 		s.peer.stop.Store(true)
 		delete(r.byPeer, s.peer)
@@ -279,6 +282,7 @@ func (r *Room) removeSeat(s *seat, input *TickInput) {
 	delete(r.identities, s.principal)
 	r.membersChanged = true
 	input.Seats = append(input.Seats, SeatChange{Actor: s.id})
+	return errors.Join(before, closePluginHooks(r.plugins.leave.after, event, input.Tick))
 }
 
 func (r *Room) updateOccupancy() {
@@ -324,13 +328,20 @@ func callRoom[T any](ctx context.Context, room *Room, call func(*TickInput) (T, 
 		return zero, ErrRoomClosed
 	}
 	select {
-	case room.control <- func(input *TickInput) {
+	case room.control <- func(input *TickInput) error {
 		if !phase.CompareAndSwap(queued, applying) {
-			return
+			return nil
 		}
 		value, err := call(input)
+		if err != nil {
+			var failure *roomPluginError
+			if errors.As(err, &failure) {
+				return err // The caller observes closure and the room retains the cause.
+			}
+		}
 		room.updateOccupancy()
 		reply <- result{value, err}
+		return nil
 	}:
 	case <-ctx.Done():
 		return zero, ctx.Err()

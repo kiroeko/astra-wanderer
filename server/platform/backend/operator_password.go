@@ -204,7 +204,7 @@ func (s *Store) redeemOperatorPasswordReset(ctx context.Context, code, password 
 }
 
 func (a *API) registerOperatorPasswordRoutes() {
-	a.operator("POST /v1/admin/accounts/{account}/password-reset", Admin, func(w http.ResponseWriter, r *http.Request, actor Identity) error {
+	a.operator("POST /v1/admin/accounts/{account}/password-reset", "accounts.password", func(w http.ResponseWriter, r *http.Request, actor Identity) error {
 		result, err := a.store.issueOperatorPasswordReset(r.Context(), actor, r.PathValue("account"))
 		return Respond(w, result, err)
 	})

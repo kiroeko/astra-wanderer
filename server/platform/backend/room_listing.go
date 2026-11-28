@@ -129,7 +129,7 @@ func (a *API) registerRoomListingRoutes() {
 		}
 	}
 	a.Protect("PATCH /v1/rooms/{room}/listing", handler(false))
-	a.operator("PATCH /v1/admin/rooms/{room}/listing", Operator, handler(true))
+	a.operator("PATCH /v1/admin/rooms/{room}/listing", "rooms.listing", handler(true))
 	a.Protect("PATCH /v1/rooms/{room}/admission", a.admissionHandler(false))
-	a.operator("PATCH /v1/admin/rooms/{room}/admission", Operator, a.admissionHandler(true))
+	a.operator("PATCH /v1/admin/rooms/{room}/admission", "rooms.admission", a.admissionHandler(true))
 }

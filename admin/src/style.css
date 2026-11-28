@@ -216,6 +216,10 @@ tr.selected td { background: #f1f5ff; }
 .character-assets pre { max-height: 24rem; overflow: auto; margin-bottom: 0; padding: .75rem; border-radius: 7px; background: #f0f4fa; }
 .character-assets section > button { margin-top: .5rem; }
 .modal-actions { display: flex; justify-content: flex-end; gap: .6rem; }
+.permission-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); gap: .6rem; width: 100%; min-width: 0; border: 1px solid var(--border); border-radius: 8px; }
+.permission-list label { display: flex; align-items: center; gap: .45rem; }
+.permission-list input { width: auto; min-height: auto; }
+.permission-list small { font-weight: 400; }
 
 @media (max-width: 1090px) {
   .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }

@@ -8,9 +8,11 @@ import { useOperatorSession } from './api.js';
 import './style.css';
 
 const navigation = [
-  ['overview', '总览', LayoutDashboard], ['rooms', '房间', Server], ['accounts', '账号', Users],
-  ['chat', '聊天管理', MessageSquare], ['seasons', '赛季', Trophy], ['tournaments', '赛事', Trophy],
-  ['configs', '运营配置', SlidersHorizontal], ['audit', '审计记录', ClipboardList],
+  ['overview', '总览', LayoutDashboard, ['rooms.read']], ['rooms', '房间', Server, ['rooms.read']],
+  ['accounts', '账号', Users, ['accounts.read']], ['chat', '聊天管理', MessageSquare, ['chat.read']],
+  ['seasons', '赛季', Trophy, ['seasons.read']], ['tournaments', '赛事', Trophy, ['tournaments.read']],
+  ['configs', '运营配置', SlidersHorizontal, ['configs.read', 'runtime.read']],
+  ['audit', '审计记录', ClipboardList, ['audit.read']], ['acl', '权限模板', ShieldCheck, ['acl.manage']],
 ];
 const roleName = { player: '玩家', moderator: '版主', operator: '运营', admin: '管理员' };
 const roleLevel = { player: 0, moderator: 1, operator: 2, admin: 3 };
@@ -197,7 +199,7 @@ function Overview({ data, openRooms }) {
   </>;
 }
 
-function RoomDirectory({ data, level, action }) {
+function RoomDirectory({ data, can, action }) {
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState(null);
   const rooms = data?.rooms ?? [];
@@ -213,23 +215,23 @@ function RoomDirectory({ data, level, action }) {
       <div className="details"><span className="mono identifier">{room.id}</span><RoomStatus room={room} />
         <dl className="key-values"><div><dt>权威 tick</dt><dd>{room.metrics.tick}</dd></div><div><dt>峰值耗时</dt><dd>{room.metrics.peak_step_ms.toFixed(2)} ms</dd></div>
           <div><dt>输入队列</dt><dd>{room.metrics.input_queue}</dd></div><div><dt>慢帧</dt><dd>{room.metrics.slow_steps}</dd></div></dl>
-        {level >= 2 && <div className="button-row"><button className="secondary" disabled={data.draining && !room.accepting}
+        {(can('rooms.admission') || can('rooms.close')) && <div className="button-row">{can('rooms.admission') && <button className="secondary" disabled={data.draining && !room.accepting}
           onClick={() => action({ title: room.accepting ? '暂停接收新玩家' : '恢复接收新玩家', target: room.name,
             path: `/v1/admin/rooms/${encoded(room.id)}/admission`, method: 'PATCH', body: { accepting: !room.accepting } })}>
-          {room.accepting ? '暂停接收' : '恢复接收'}</button>
-          <button className="danger" onClick={() => action({ title: '关闭房间', target: room.name, path: `/v1/admin/rooms/${encoded(room.id)}`, method: 'DELETE' })}>关闭房间</button></div>}
+          {room.accepting ? '暂停接收' : '恢复接收'}</button>}
+          {can('rooms.close') && <button className="danger" onClick={() => action({ title: '关闭房间', target: room.name, path: `/v1/admin/rooms/${encoded(room.id)}`, method: 'DELETE' })}>关闭房间</button>}</div>}
       </div>
       <Table headers={['角色', '席位', '操作']} rows={(room.members ?? []).map((member) => <tr key={member.character_id}>
         <td><span className="mono identifier">{member.character_id}</span><small>{member.actor_id ? `Actor ${member.actor_id}` : '尚未入房'}</small></td>
         <td>{({ reserved: '已预留', connected: '已连接', reconnecting: '待重连' })[member.state] || member.state}</td>
-        <td><button className="danger" onClick={() => action({ title: '移除席位', target: member.character_id,
-          path: `/v1/admin/rooms/${encoded(room.id)}/kick`, method: 'POST', body: { character_id: member.character_id } })}>踢出</button></td></tr>)} />
+        <td>{can('rooms.kick') && <button className="danger" onClick={() => action({ title: '移除席位', target: member.character_id,
+          path: `/v1/admin/rooms/${encoded(room.id)}/kick`, method: 'POST', body: { character_id: member.character_id } })}>踢出</button>}</td></tr>)} />
       {room.metrics.region && <RegionHotspots region={room.metrics.region} />}
     </Card>}
   </div>;
 }
 
-function AccountDirectory({ people, setQuery, level, ownId, action, api, assetRefresh }) {
+function AccountDirectory({ people, setQuery, level, ownId, can, templates, action, api, assetRefresh }) {
   const [selected, setSelected] = useState(null);
   const account = people.find((item) => item.id === selected);
   const searchable = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'short' });
@@ -247,7 +249,7 @@ function AccountDirectory({ people, setQuery, level, ownId, action, api, assetRe
       <div className="details"><span className="mono identifier">{account.id}</span><span>{account.email}</span>
         <dl className="key-values"><div><dt>权限</dt><dd>{roleName[account.role] || account.role}</dd></div><div><dt>创建时间</dt><dd>{searchable.format(new Date(account.created_at))}</dd></div></dl>
         {banned && <p className="notice error">封禁至 {formatTime(account.banned_until)}</p>}
-        {canManage && (banned ? <button className="secondary" onClick={() => action({ title: '解除封禁', target: account.display_name,
+        {canManage && can('accounts.ban') && (banned ? <button className="secondary" onClick={() => action({ title: '解除封禁', target: account.display_name,
           path: `/v1/admin/accounts/${encoded(account.id)}/ban`, method: 'DELETE' })}>解除封禁</button> :
           <form className="inline-form" onSubmit={(event) => {
             event.preventDefault();
@@ -256,20 +258,29 @@ function AccountDirectory({ people, setQuery, level, ownId, action, api, assetRe
               method: 'POST', body: { minutes: Number(fields.get('minutes')), reason: String(fields.get('reason')).trim() } });
           }}><label>时长（分钟）<input name="minutes" type="number" min="1" max="525600" defaultValue="60" required /></label>
             <label>原因<input name="reason" maxLength="150" required /></label><button className="danger">封禁账号</button></form>)}
-        {canManage && level === 3 && <form className="inline-form" key={account.id + account.role} onSubmit={(event) => {
+        {canManage && can('accounts.role') && <form className="inline-form" key={account.id + account.role} onSubmit={(event) => {
           event.preventDefault();
           const role = new FormData(event.currentTarget).get('role');
           action({ title: '更新账号权限', target: account.display_name, path: `/v1/admin/accounts/${encoded(account.id)}/role`, method: 'PATCH', body: { role } });
         }}><label>账号权限<select name="role" defaultValue={account.role}>
           <option value="player">玩家</option><option value="moderator">版主</option><option value="operator">运营</option>
         </select></label><button className="secondary">保存权限</button></form>}
-        {canManage && level === 3 && roleLevel[account.role] >= 1 && <button className="secondary"
+        {canManage && can('accounts.password') && roleLevel[account.role] >= 1 && <button className="secondary"
           onClick={() => action({ title: '签发运营密码重置码', target: `${account.display_name} 的运营会话将立即退出。`,
             path: `/v1/admin/accounts/${encoded(account.id)}/password-reset`, method: 'POST', showResetCode: true })}>签发运营密码重置码</button>}
+        {canManage && can('acl.manage') && (roleLevel[account.role] >= 1 || account.acl_template) &&
+          <form className="inline-form" key={`${account.id}/${account.acl_template ?? ''}`} onSubmit={(event) => {
+            event.preventDefault();
+            const template = String(new FormData(event.currentTarget).get('acl')).trim();
+            action({ title: '更新权限模板', target: `${account.display_name} · ${template || '默认角色权限'}`,
+              path: `/v1/admin/accounts/${encoded(account.id)}/access`, method: 'PATCH', body: { previous: account.acl_template ?? '', template } });
+          }}><label>模板键（留空恢复角色默认权限）<input name="acl" defaultValue={account.acl_template ?? ''} list="account-acl-options" maxLength="48" /></label>
+            <datalist id="account-acl-options">{templates.map((item) => <option key={item.key} value={item.key}>{item.name}</option>)}</datalist>
+            <button className="secondary">应用模板</button></form>}
       </div>
     </Card>}
-  </div>{account && level >= 2 && <AccountCharacters key={account.id} account={account} api={api}
-    canGrant={level === 3} action={action} refresh={assetRefresh} />}</>;
+  </div>{account && can('characters.read') && <AccountCharacters key={account.id} account={account} api={api}
+    canGrant={can('characters.grant')} action={action} refresh={assetRefresh} />}</>;
 }
 
 function AccountCharacters({ account, api, canGrant, action, refresh }) {
@@ -376,15 +387,15 @@ function CharacterAssets({ id, api, canGrant, action, refresh }) {
   </div>;
 }
 
-function ChatReview({ messages, action }) {
+function ChatReview({ messages, canDelete, action }) {
   const scope = { direct: '私聊', party: '队伍', room: '房间', world: '全局', guild: '公会' };
   return <Card title="近期消息"><Table headers={['时间', '发送者', '频道', '消息', '操作']} rows={messages.map((message) => <tr key={message.id}>
     <td>{formatTime(message.created_at)}</td><td>{message.sender_name}</td><td><Badge>{scope[message.scope] || message.scope}</Badge></td>
-    <td className="message-body">{message.body}</td><td><button className="danger" onClick={() => action({ title: '移除聊天消息', target: message.sender_name,
-      path: `/v1/admin/chat/${message.id}`, method: 'DELETE' })}>移除</button></td></tr>)} /></Card>;
+    <td className="message-body">{message.body}</td><td>{canDelete && <button className="danger" onClick={() => action({ title: '移除聊天消息', target: message.sender_name,
+      path: `/v1/admin/chat/${message.id}`, method: 'DELETE' })}>移除</button>}</td></tr>)} /></Card>;
 }
 
-function Seasons({ seasons, modes, mode, setMode, level, action }) {
+function Seasons({ seasons, modes, mode, setMode, writable, action }) {
   return <><Card title="赛季列表" action={<select value={mode} onChange={(event) => setMode(event.target.value)} aria-label="玩法">
     {modes.map((item) => <option key={item.key} value={item.key}>{item.key}</option>)}</select>}>
     <Table headers={['名称', '开始时间', '结束时间', '状态']} rows={seasons.map((season) => {
@@ -393,7 +404,7 @@ function Seasons({ seasons, modes, mode, setMode, level, action }) {
       return <tr key={season.id}><td><b>{season.name}</b></td><td>{formatTime(season.starts_at)}</td><td>{formatTime(season.ends_at)}</td>
         <td><Badge tone={previous ? 'neutral' : future ? 'amber' : 'green'}>{previous ? '已结束' : future ? '待开始' : '进行中'}</Badge></td></tr>;
     })} />
-  </Card>{level >= 2 && <Card title="创建赛季"><form className="season-form" onSubmit={(event) => {
+  </Card>{writable && <Card title="创建赛季"><form className="season-form" onSubmit={(event) => {
     event.preventDefault();
     const fields = new FormData(event.currentTarget);
     const name = String(fields.get('name')).trim();
@@ -404,24 +415,24 @@ function Seasons({ seasons, modes, mode, setMode, level, action }) {
     <label>结束时间<input name="ends" type="datetime-local" required /></label><button className="primary">创建赛季</button></form></Card>}</>;
 }
 
-function RuntimeSettings({ settings, action, openRooms }) {
-  return <Card title="服务器运行设置" action={<button className="secondary" onClick={openRooms}>管理房间准入</button>}>
+function RuntimeSettings({ settings, action, writable, openRooms }) {
+  return <Card title="服务器运行设置" action={openRooms && <button className="secondary" onClick={openRooms}>管理房间准入</button>}>
     <Table headers={['设置', '作用域', '默认值', '当前值']} rows={Object.values(settings).map((item) =>
       <tr key={item.key}><td><b>{item.label}</b><small>{item.effect}</small></td><td>{item.scope}</td>
         <td>{item.default} {item.unit}<small>{item.minimum}–{item.maximum} {item.unit}</small></td>
-        <td><form className="button-row" key={item.revision || 'default'} onSubmit={(event) => {
+        <td>{writable ? <form className="button-row" key={item.revision || 'default'} onSubmit={(event) => {
           event.preventDefault();
           const value = Number(new FormData(event.currentTarget).get('value'));
           action({ title: '更新运行设置', target: `${item.label} · ${value} ${item.unit}`,
             path: `/v1/admin/runtime-settings/${encoded(item.key)}`, method: 'PUT',
             requestKey: crypto.randomUUID(), body: { value } });
         }}><input type="number" aria-label={item.label} name="value" defaultValue={item.value}
-          min={item.minimum} max={item.maximum} step="1" required /><button className="secondary">应用</button></form></td></tr>
+          min={item.minimum} max={item.maximum} step="1" required /><button className="secondary">应用</button></form> : `${item.value} ${item.unit}`}</td></tr>
     )} />
   </Card>;
 }
 
-function ConfigReleases({ releases, action }) {
+function ConfigReleases({ releases, writable, action }) {
   const [error, setError] = useState('');
   function publish(event) {
     event.preventDefault();
@@ -443,22 +454,22 @@ function ConfigReleases({ releases, action }) {
   return <><Card title="业务配置版本"><Table headers={['配置键', '版本', '生效时间', '玩家比例', '内容']} rows={releases.map((release) =>
     <tr key={release.id}><td>{release.key}</td><td className="mono">{release.id}</td><td>{formatTime(release.effective_at)}</td>
       <td>{release.rollout_percent}%</td><td className="message-body">{JSON.stringify(release.value)}</td></tr>)} /></Card>
-    <Card title="发布业务配置"><form className="season-form" onSubmit={publish}>
+    {writable && <Card title="发布业务配置"><form className="season-form" onSubmit={publish}>
       <label>配置键<input name="key" maxLength="48" pattern="[A-Za-z0-9_.\u002d]+" required /></label>
       <label>生效时间<input name="effective" type="datetime-local" /></label>
       <label>玩家比例 (%)<input name="rollout" type="number" min="1" max="100" defaultValue="100" required /></label>
       <label>JSON 配置<textarea name="value" rows="3" defaultValue="{}" required /></label>
       <button className="primary">发布配置</button>{error && <span role="alert">{error}</span>}
-    </form></Card></>;
+    </form></Card>}</>;
 }
 
-function Tournaments({ tournaments, modes, action }) {
+function Tournaments({ tournaments, modes, writable, action }) {
   const ranked = modes.filter((mode) => mode.ranked);
   return <><Card title="赛事安排"><Table headers={['赛事', '玩法', '开赛时间', '结束时间', '结算', '优胜角色']} rows={tournaments.map((tournament) =>
     <tr key={tournament.id}><td>{tournament.name}</td><td>{tournament.mode}</td><td>{formatTime(tournament.starts_at)}</td>
       <td>{formatTime(tournament.ends_at)}</td><td>{tournament.settled_at ? formatTime(tournament.settled_at) : '待结算'}</td>
       <td className="mono">{tournament.winner || '—'}</td></tr>)} /></Card>
-    {ranked.length > 0 && <Card title="创建赛事"><form className="season-form" onSubmit={(event) => {
+    {writable && ranked.length > 0 && <Card title="创建赛事"><form className="season-form" onSubmit={(event) => {
       event.preventDefault();
       const fields = new FormData(event.currentTarget);
       const name = String(fields.get('name')).trim();
@@ -486,8 +497,50 @@ function Audit({ events, older, open }) {
   </Card>;
 }
 
+const templatesPath = '/v1/admin/acl/templates';
+
+function AccessTemplates({ page, action, more }) {
+  const [selected, setSelected] = useState('');
+  const current = page.templates.find((item) => item.key === selected);
+  return <><Card title="权限模板" action={<button className="secondary" onClick={() => setSelected('')}>新建模板</button>}>
+    <Table headers={['模板', '说明', '权限数', '操作']} rows={page.templates.map((item) => <tr key={item.key}>
+      <td><b>{item.name}</b><small>{item.key}</small></td><td>{item.description || '—'}</td><td>{item.permissions.length}</td>
+      <td><button className="secondary" onClick={() => setSelected(item.key)}>编辑</button></td></tr>)} />
+    {page.next && <div className="details"><button className="secondary" onClick={more}>加载更多</button></div>}
+  </Card><Card title={current ? `编辑 ${current.name}` : '新建权限模板'}>
+    <form className="details" key={current?.revision ?? 'new'} onSubmit={(event) => {
+      event.preventDefault();
+      const fields = new FormData(event.currentTarget);
+      const key = String(fields.get('key')).trim();
+      action({ title: current ? '更新权限模板' : '创建权限模板', target: key,
+        path: current ? `${templatesPath}/${encoded(key)}` : templatesPath, method: current ? 'PUT' : 'POST',
+        body: { key, name: String(fields.get('name')).trim(), description: String(fields.get('description')).trim(),
+          permissions: fields.getAll('permission'), revision: current?.revision } });
+    }}>
+      <div className="inline-form"><label>模板键<input name="key" maxLength="48" pattern="[A-Za-z0-9_.\u002d]+" readOnly={Boolean(current)} defaultValue={current?.key} required /></label>
+        <label>模板名称<input name="name" maxLength="32" defaultValue={current?.name} required /></label>
+        <label>说明<input name="description" maxLength="256" defaultValue={current?.description} /></label></div>
+      <fieldset className="permission-list"><legend>可用操作</legend>{page.rules.map((rule) => <label key={rule.key}>
+        <input name="permission" type="checkbox" value={rule.key} defaultChecked={current?.permissions.includes(rule.key)} />
+        <span>{rule.key}</span><small>{roleName[rule.minimum]}起</small>
+      </label>)}</fieldset>
+      <div className="button-row"><button className="primary">保存模板</button>{current &&
+        <button className="danger" type="button" onClick={() => action({ title: '删除权限模板', target: current.name,
+          path: `${templatesPath}/${encoded(current.key)}?revision=${encoded(current.revision)}`, method: 'DELETE' })}>删除模板</button>}</div>
+    </form>
+  </Card></>;
+}
+
+function allowedTab(selected, permissions) {
+  const available = navigation.filter(([, , , grants]) => grants.some((grant) => permissions.includes(grant)));
+  return available.find(([key]) => key === selected)?.[0] ?? available[0]?.[0] ?? '';
+}
+
 function Console({ session, logout, api }) {
-  const [tab, setTab] = useState('overview');
+  const [selectedTab, setTab] = useState('overview');
+  const [permissions, setPermissions] = useState([]);
+  const [accessLoaded, setAccessLoaded] = useState(false);
+  const [templatePage, setTemplatePage] = useState({ templates: [], rules: [] });
   const [dashboard, setDashboard] = useState(null);
   const [nodes, setNodes] = useState([]);
   const [node, setNode] = useState('');
@@ -498,6 +551,7 @@ function Console({ session, logout, api }) {
   const [releases, setReleases] = useState([]);
   const [runtimeSettings, setRuntimeSettings] = useState({});
   const [tournaments, setTournaments] = useState([]);
+  const [modes, setModes] = useState([]);
   const [query, setQuery] = useState('');
   const [mode, setMode] = useState('arena');
   const [notice, setNotice] = useState(null);
@@ -509,6 +563,8 @@ function Console({ session, logout, api }) {
   const [busy, setBusy] = useState(false);
   const dashboardRequest = useRef(0);
   const level = roleLevel[session.role] ?? 0;
+  const can = (key) => permissions.includes(key);
+  const tab = allowedTab(selectedTab, permissions);
   const dashboardPath = node ? `/v1/admin/dashboard?node=${encoded(node)}` : '/v1/admin/dashboard';
 
   async function refreshDashboard() {
@@ -530,30 +586,43 @@ function Console({ session, logout, api }) {
     setNode(host);
   }
 
-  async function refresh(active = tab) {
+  async function refresh(overviewOnly = false) {
     try {
-      await refreshDashboard();
+      const profile = await api('/v1/admin/access');
+      setPermissions(profile.permissions);
+      setAccessLoaded(true);
+      const granted = (key) => profile.permissions.includes(key);
+      if (granted('rooms.read')) await refreshDashboard();
+      else {
+        dashboardRequest.current++;
+        setDashboard(null);
+        setNodes([]);
+      }
+      if (overviewOnly) return;
+      const active = allowedTab(selectedTab, profile.permissions);
       if (active === 'accounts') setPeople(await api(`/v1/admin/accounts?search=${encoded(query)}`));
       if (active === 'chat') setMessages(await api('/v1/admin/chat'));
+      if (active === 'seasons' || active === 'tournaments') setModes(await api('/v1/admin/modes'));
       if (active === 'seasons') setSeasons(await api(`/v1/admin/seasons/${encoded(mode)}`));
-      if (active === 'configs' && level >= 2) {
-        const [releases, settings] = await Promise.all([api('/v1/admin/configs'), api('/v1/admin/runtime-settings')]);
+      if (active === 'configs') {
+        const [releases, settings] = await Promise.all([
+          granted('configs.read') ? api('/v1/admin/configs') : [],
+          granted('runtime.read') ? api('/v1/admin/runtime-settings') : {},
+        ]);
         setReleases(releases);
         setRuntimeSettings(settings);
       }
-      if (active === 'tournaments' && level >= 2) setTournaments(await api('/v1/admin/tournaments'));
-      if (active === 'audit' && level >= 2) setEvents(await api('/v1/admin/audit'));
+      if (active === 'tournaments') setTournaments(await api('/v1/admin/tournaments'));
+      if (active === 'audit') setEvents(await api('/v1/admin/audit'));
+      if (active === 'acl' || active === 'accounts' && granted('acl.manage')) setTemplatePage(await api(templatesPath));
     } catch (error) { setNotice({ error: true, text: error.message }); }
   }
 
   useEffect(() => {
     refresh();
-    const interval = setInterval(async () => {
-      try { await refreshDashboard(); }
-      catch (error) { setNotice({ error: true, text: error.message }); }
-    }, 5500);
+    const interval = setInterval(() => refresh(true), 5500);
     return () => clearInterval(interval);
-  }, [tab, query, mode, dashboardPath, api]);
+  }, [selectedTab, tab, query, mode, dashboardPath, api]);
 
   async function confirm() {
     if (!confirmation || busy) return;
@@ -587,19 +656,26 @@ function Console({ session, logout, api }) {
     } catch (error) { setNotice({ error: true, text: error.message }); }
   }
 
+  async function moreTemplates() {
+    try {
+      const extra = await api(`${templatesPath}?after=${encoded(templatePage.next)}`);
+      setTemplatePage(({ templates }) => ({ ...extra, templates: [...templates, ...extra.templates] }));
+    } catch (error) { setNotice({ error: true, text: error.message }); }
+  }
+
   return <div className="console">
-    <aside className="sidebar"><Brand /><nav aria-label="运营台导航">{navigation.filter(([key]) => level >= 2 || !['audit', 'configs', 'tournaments'].includes(key))
+    <aside className="sidebar"><Brand /><nav aria-label="运营台导航">{navigation.filter(([, , , grants]) => grants.some(can))
       .map(([key, title, Icon]) => <button key={key} aria-current={tab === key ? 'page' : undefined} onClick={() => setTab(key)}><Icon size={19} />{title}</button>)}</nav>
       <div className="sidebar-foot"><div className="avatar">{Array.from(session.display_name)[0] || 'A'}</div><div><b>{session.display_name}</b><span>{roleName[session.role]}</span></div>
         <button className="icon-button logout" aria-label="退出运营账号" onClick={() => logout().catch(() => {})}><LogOut size={18} /></button></div>
     </aside>
-    <main className="mainpane"><header className="topbar"><div><h1>{navigation.find(([key]) => key === tab)?.[1]}</h1>
-      <Badge tone={dashboard?.draining ? 'amber' : dashboard ? 'green' : 'neutral'}>{dashboard?.draining ? '节点排空' : dashboard ? '节点运行中' : '连接待确认'}</Badge></div>
+    <main className="mainpane"><header className="topbar"><div><h1>{navigation.find(([key]) => key === tab)?.[1] || '运营台'}</h1>
+      {can('rooms.read') && <Badge tone={dashboard?.draining ? 'amber' : dashboard ? 'green' : 'neutral'}>{dashboard?.draining ? '节点排空' : dashboard ? '节点运行中' : '连接待确认'}</Badge>}</div>
       <div className="button-row">{nodes.length > 1 && <select aria-label="房间宿主" value={node || dashboard?.node.id || ''}
         onChange={(event) => selectNode(event.target.value)}>
         {nodes.map((host) => <option key={host.id} value={host.id}>{host.id}</option>)}
       </select>}<button className="secondary" onClick={() => { refresh(); setAssetRefresh((value) => value + 1); }}><RefreshCw size={16} />刷新</button>
-        {level >= 2 && dashboard && !dashboard.draining && <button className="secondary" onClick={() => openConfirmation({ title: '排空节点',
+        {can('nodes.drain') && dashboard && !dashboard.draining && <button className="secondary" onClick={() => openConfirmation({ title: '排空节点',
           target: `${dashboard.node.id} 停止创建房间和发放新席位`,
           path: `/v1/admin/node/drain?node=${encoded(dashboard.node.id)}`, method: 'POST' })}>排空节点</button>}</div></header>
       <div className="content">
@@ -607,17 +683,20 @@ function Console({ session, logout, api }) {
           {notice.error ? <CircleAlert size={18} /> : <ShieldCheck size={18} />}{notice.text}<button className="icon-button" onClick={() => setNotice(null)} aria-label="关闭提示"><X size={16} /></button>
         </div>}
         {tab === 'overview' && <Overview data={dashboard} openRooms={() => setTab('rooms')} />}
-        {tab === 'rooms' && <RoomDirectory data={dashboard} level={level} action={openConfirmation} />}
-        {tab === 'accounts' && <AccountDirectory people={people} setQuery={setQuery} level={level} ownId={session.id}
+        {tab === 'rooms' && <RoomDirectory data={dashboard} can={can} action={openConfirmation} />}
+        {tab === 'accounts' && <AccountDirectory people={people} setQuery={setQuery} level={level} ownId={session.id} can={can} templates={templatePage.templates}
           action={openConfirmation} api={api} assetRefresh={assetRefresh} />}
-        {tab === 'chat' && <ChatReview messages={messages} action={openConfirmation} />}
-        {tab === 'seasons' && <Seasons seasons={seasons} modes={dashboard?.modes ?? []} mode={mode} setMode={setMode} level={level} action={openConfirmation} />}
-        {tab === 'configs' && level >= 2 && <>
-          <RuntimeSettings settings={runtimeSettings} action={openConfirmation} openRooms={() => setTab('rooms')} />
-          <ConfigReleases releases={releases} action={openConfirmation} />
+        {tab === 'chat' && <ChatReview messages={messages} canDelete={can('chat.delete')} action={openConfirmation} />}
+        {tab === 'seasons' && <Seasons seasons={seasons} modes={modes} mode={mode} setMode={setMode} writable={can('seasons.write')} action={openConfirmation} />}
+        {tab === 'configs' && <>
+          {can('runtime.read') && <RuntimeSettings settings={runtimeSettings} writable={can('runtime.write')} action={openConfirmation}
+            openRooms={can('rooms.read') ? () => setTab('rooms') : null} />}
+          {can('configs.read') && <ConfigReleases releases={releases} writable={can('configs.write')} action={openConfirmation} />}
         </>}
-        {tab === 'tournaments' && level >= 2 && <Tournaments tournaments={tournaments} modes={dashboard?.modes ?? []} action={openConfirmation} />}
-        {tab === 'audit' && level >= 2 && <Audit events={events} older={older} open={setDetails} />}
+        {tab === 'tournaments' && <Tournaments tournaments={tournaments} modes={modes} writable={can('tournaments.write')} action={openConfirmation} />}
+        {tab === 'audit' && <Audit events={events} older={older} open={setDetails} />}
+        {tab === 'acl' && <AccessTemplates page={templatePage} action={openConfirmation} more={moreTemplates} />}
+        {accessLoaded && !tab && <p className="details">此账号暂无运营页面的访问权限。</p>}
       </div>
     </main>
     {(confirmation || details) && <Modal title={confirmation?.title || '操作详情'} close={() => { if (!busy) { setConfirmation(null); setDetails(null); } }}>

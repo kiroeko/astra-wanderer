@@ -36,20 +36,12 @@ type Dashboard struct {
 	Goroutines     int                         `json:"goroutines"`
 }
 
-func (a *API) operator(pattern string, minimum Role, handler accountEndpoint) {
-	a.protectScope(pattern, "operator", func(w http.ResponseWriter, r *http.Request, user Identity) error {
-		if roleLevel(user.Role) < roleLevel(minimum) {
-			return ErrForbidden
-		}
-		return handler(w, r, user)
-	})
-}
-
 func (a *API) registerAdminRoutes() {
 	a.registerAccountNoteRoutes()
 	a.registerOperationsEconomyRoutes()
 	a.registerOperatorMFARoutes()
 	a.registerOperatorPasswordRoutes()
+	a.registerOperatorACL()
 	a.handle("POST /v1/admin/sessions", a.rateAuth(func(w http.ResponseWriter, r *http.Request) error {
 		var input struct {
 			Email    string `json:"email"`
@@ -66,29 +58,29 @@ func (a *API) registerAdminRoutes() {
 		writeJSON(w, http.StatusCreated, session)
 		return nil
 	}))
-	a.operator("DELETE /v1/admin/sessions/current", Moderator, func(w http.ResponseWriter, r *http.Request, user Identity) error {
+	a.operatorSession("DELETE /v1/admin/sessions/current", func(w http.ResponseWriter, r *http.Request, user Identity) error {
 		return emptyResponse(w, a.store.Logout(r.Context(), user))
 	})
-	a.operator("GET /v1/admin/dashboard", Moderator, func(w http.ResponseWriter, r *http.Request, _ Identity) error {
+	a.operator("GET /v1/admin/dashboard", "rooms.read", func(w http.ResponseWriter, r *http.Request, _ Identity) error {
 		if forwarded, err := a.routeHost(w, r, r.URL.Query().Get("node")); forwarded || err != nil {
 			return err
 		}
 		data, err := a.dashboard(r)
 		return Respond(w, data, err)
 	})
-	a.operator("GET /v1/admin/nodes", Moderator, func(w http.ResponseWriter, r *http.Request, _ Identity) error {
+	a.operator("GET /v1/admin/nodes", "rooms.read", func(w http.ResponseWriter, r *http.Request, _ Identity) error {
 		if a.rooms.directory == nil {
 			return Respond(w, []Node{a.rooms.node}, nil)
 		}
 		hosts, err := a.rooms.directory.hosts(r.Context())
 		return Respond(w, hosts, err)
 	})
-	a.operator("GET /v1/admin/accounts", Moderator, func(w http.ResponseWriter, r *http.Request, _ Identity) error {
+	a.operator("GET /v1/admin/accounts", "accounts.read", func(w http.ResponseWriter, r *http.Request, _ Identity) error {
 		people, err := a.store.adminAccounts(r.Context(), r.URL.Query().Get("search"))
 		return Respond(w, people, err)
 	})
-	a.operator("POST /v1/admin/accounts/{account}/ban", Moderator, a.banHandler)
-	a.operator("DELETE /v1/admin/accounts/{account}/ban", Moderator, func(w http.ResponseWriter, r *http.Request, user Identity) error {
+	a.operator("POST /v1/admin/accounts/{account}/ban", "accounts.ban", a.banHandler)
+	a.operator("DELETE /v1/admin/accounts/{account}/ban", "accounts.ban", func(w http.ResponseWriter, r *http.Request, user Identity) error {
 		id := r.PathValue("account")
 		err := a.store.audit(r.Context(), user, "remove_ban", id, nil, func() error {
 			if err := a.store.banAccount(r.Context(), user, id, nil); err != nil {
@@ -98,7 +90,7 @@ func (a *API) registerAdminRoutes() {
 		})
 		return emptyResponse(w, err)
 	})
-	a.operator("PATCH /v1/admin/accounts/{account}/role", Admin, func(w http.ResponseWriter, r *http.Request, user Identity) error {
+	a.operator("PATCH /v1/admin/accounts/{account}/role", "accounts.role", func(w http.ResponseWriter, r *http.Request, user Identity) error {
 		var input struct {
 			Role Role `json:"role"`
 		}
@@ -110,7 +102,7 @@ func (a *API) registerAdminRoutes() {
 			return a.store.changeRole(r.Context(), user, id, input.Role)
 		}))
 	})
-	a.operator("POST /v1/admin/rooms/{room}/kick", Moderator, func(w http.ResponseWriter, r *http.Request, user Identity) error {
+	a.operator("POST /v1/admin/rooms/{room}/kick", "rooms.kick", func(w http.ResponseWriter, r *http.Request, user Identity) error {
 		if forwarded, err := a.RouteRoom(w, r, r.PathValue("room")); forwarded || err != nil {
 			return err
 		}
@@ -125,7 +117,7 @@ func (a *API) registerAdminRoutes() {
 			return a.rooms.Leave(r.Context(), room, input.Character)
 		}))
 	})
-	a.operator("DELETE /v1/admin/rooms/{room}", Operator, func(w http.ResponseWriter, r *http.Request, user Identity) error {
+	a.operator("DELETE /v1/admin/rooms/{room}", "rooms.close", func(w http.ResponseWriter, r *http.Request, user Identity) error {
 		id := r.PathValue("room")
 		if forwarded, err := a.RouteRoom(w, r, id); forwarded || err != nil {
 			return err
@@ -134,7 +126,7 @@ func (a *API) registerAdminRoutes() {
 			return a.rooms.Close(r.Context(), id, user.ID, true)
 		}))
 	})
-	a.operator("POST /v1/admin/node/drain", Operator, func(w http.ResponseWriter, r *http.Request, user Identity) error {
+	a.operator("POST /v1/admin/node/drain", "nodes.drain", func(w http.ResponseWriter, r *http.Request, user Identity) error {
 		if forwarded, err := a.routeHost(w, r, r.URL.Query().Get("node")); forwarded || err != nil {
 			return err
 		}
@@ -142,7 +134,7 @@ func (a *API) registerAdminRoutes() {
 			return a.rooms.Drain(r.Context())
 		}))
 	})
-	a.operator("GET /v1/admin/audit", Operator, func(w http.ResponseWriter, r *http.Request, _ Identity) error {
+	a.operator("GET /v1/admin/audit", "audit.read", func(w http.ResponseWriter, r *http.Request, _ Identity) error {
 		query := r.URL.Query()
 		filter := auditFilter{Actor: query.Get("actor_id"), Action: query.Get("action"), Target: query.Get("target"), Limit: 100}
 		var err error
@@ -169,11 +161,11 @@ func (a *API) registerAdminRoutes() {
 		history, err := a.store.auditHistory(r.Context(), filter)
 		return Respond(w, history, err)
 	})
-	a.operator("GET /v1/admin/chat", Moderator, func(w http.ResponseWriter, r *http.Request, _ Identity) error {
+	a.operator("GET /v1/admin/chat", "chat.read", func(w http.ResponseWriter, r *http.Request, _ Identity) error {
 		messages, err := a.store.adminChat(r.Context())
 		return Respond(w, messages, err)
 	})
-	a.operator("DELETE /v1/admin/chat/{message}", Moderator, func(w http.ResponseWriter, r *http.Request, user Identity) error {
+	a.operator("DELETE /v1/admin/chat/{message}", "chat.delete", func(w http.ResponseWriter, r *http.Request, user Identity) error {
 		id := r.PathValue("message")
 		message, err := strconv.ParseUint(id, 10, 64)
 		if err != nil || message == 0 {
@@ -183,7 +175,7 @@ func (a *API) registerAdminRoutes() {
 			return a.store.removeChat(r.Context(), message)
 		}))
 	})
-	a.operator("POST /v1/admin/seasons", Operator, func(w http.ResponseWriter, r *http.Request, user Identity) error {
+	a.operator("POST /v1/admin/seasons", "seasons.write", func(w http.ResponseWriter, r *http.Request, user Identity) error {
 		var input struct {
 			Mode     string    `json:"mode"`
 			Name     string    `json:"name"`
@@ -204,11 +196,11 @@ func (a *API) registerAdminRoutes() {
 		})
 		return Respond(w, season, err)
 	})
-	a.operator("GET /v1/admin/seasons/{mode}", Moderator, func(w http.ResponseWriter, r *http.Request, _ Identity) error {
+	a.operator("GET /v1/admin/seasons/{mode}", "seasons.read", func(w http.ResponseWriter, r *http.Request, _ Identity) error {
 		seasons, err := a.store.Seasons(r.Context(), r.PathValue("mode"))
 		return Respond(w, seasons, err)
 	})
-	a.operator("GET /metrics", Operator, func(w http.ResponseWriter, r *http.Request, _ Identity) error {
+	a.operator("GET /metrics", "metrics.read", func(w http.ResponseWriter, r *http.Request, _ Identity) error {
 		if forwarded, err := a.routeHost(w, r, r.URL.Query().Get("node")); forwarded || err != nil {
 			return err
 		}

@@ -19,7 +19,15 @@
 
 ## UTC 周期和提交次数
 
-`ResetSeconds` 为零时使用永久窗 `0`。正数指定固定间隔，`ResetOffsetSeconds` 指定相对 Unix 纪元的对齐偏移，必须小于间隔。比如每天 UTC 06:00 重置使用 `86400` 秒间隔与 `21600` 秒偏移，每周一 UTC 零点使用 `604800` 秒间隔与 `345600` 秒偏移。周期榜第一个窗从建榜时刻开始，后续按 UTC 边界切换，窗号由 `1` 连续递增。服务停止期间经过的周期也能作为空窗查询。
+| 重置方式 | 榜定义 |
+| --- | --- |
+| 永久 | `ResetSeconds` 为零且 `ResetCron` 为空，窗号为 `0`。 |
+| 固定间隔 | `ResetSeconds` 为正数。`ResetOffsetSeconds` 指定相对 Unix 纪元的对齐偏移，必须小于间隔。每天 UTC 06:00 重置使用 `86400` 秒间隔与 `21600` 秒偏移。 |
+| 日历周期 | 填写 `ResetCron`。`ResetSeconds` 和 `ResetOffsetSeconds` 保持为零。普通表达式按分钟、小时、月日、月份、星期排列。 |
+
+日历示例包括每月一日 UTC 07:15 的 `15 7 1 * *`，每年元旦 UTC 零点的 `@yearly`，每个工作日 UTC 22:00 的 `0 22 * * MON-FRI`。也可用 `@monthly`、`@weekly`、`@daily` 和 `@hourly`。表达式按分钟精度和 UTC 时区求值，建榜时检验语法及是否可求得下一次重置。返回的 `reset_cron` 展开常用别名、统一字段间空格，将字母大写。语法与求值由固定版本的 `gronx` 提供。[gronx 源码](https://github.com/adhocore/gronx/tree/v1.20.11) · [Nakama 重置表达式规则](https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/internal/cronexpr/README.md)
+
+周期榜第一个窗从建榜时刻开始，窗号为 `1`。固定间隔窗号连续递增，日历窗号根据 UTC 边界生成并保持稳定。调用方直接使用返回的窗号和分页游标。服务端按对应的 UTC 边界计算历史窗，停机期间经过的周期也能作为空窗查询。
 
 玩法通过 `Store.CurrentScoreboardWindow(ctx, boardID)` 取得本次尝试的窗号，提交时用 `Store.SubmitScoreInWindow` 带回该窗号。授权删除用 `Store.DeleteScoreInWindow`。服务器在锁定角色之后按 MySQL UTC 时间确认目标窗仍在开放。已成功的旧请求返回原收据，新请求指向已关闭的窗会返回 `ErrScoreWindowChanged`。成绩、次数和收据按同一事务写入。
 
@@ -40,4 +48,4 @@
 
 分数查询使用有序索引取有限条目，需要绝对名次的页面以第一条记录为锚点统计其前方记录数。跨宿主直接读取 MySQL 的同一份成绩。[排序与分页](../../server/platform/backend/leaderboards_scores.go) · [客户端入口](../../client/network/Astra.Network/BackendClient.Scoreboards.cs)
 
-按月等可变长度的日历周期、通用重置回调和独立于排行榜的赛事参与次数仍需后续覆盖。
+Nakama 的秒、年份表达式扩展、通用重置回调和独立于排行榜的赛事参与次数仍需后续覆盖。

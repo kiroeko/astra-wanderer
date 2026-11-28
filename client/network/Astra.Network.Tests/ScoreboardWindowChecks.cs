@@ -35,4 +35,24 @@ internal static class ScoreboardWindowChecks
         if (current.Window.Id != 4 || current.Entries.Length != 0)
             throw new InvalidOperationException("Previous-window scores leaked into the current board.");
     }
+
+    public static async Task RunCalendarAsync(string host, string email, string password, string key)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var stop = timeout.Token;
+        using var client = new BackendClient(host);
+        await client.LoginAsync(email, password, stop);
+
+        var history = await client.ScoreboardWindowsAsync(key, limit: 1, stop: stop);
+        var january = new DateTimeOffset(2025, 1, 1, 7, 15, 0, TimeSpan.Zero);
+        if (history.Board.ResetCron != "15 7 1 * *" || history.Board.ResetSeconds != 0 || history.Current.StartsAt != january ||
+            history.Closed is not [{ Closed: true }] || history.Closed[0].EndsAt != january || history.NextBefore != history.Closed[0].Id)
+            throw new InvalidOperationException("Calendar schedule or year boundary is incorrect.");
+        var winter = await client.ScoreboardWindowAsync(key, history.Closed[0].Id, stop: stop);
+        if (!winter.Window.Closed || winter.Window.StartsAt != january.AddMonths(-1) || winter.Entries.Length != 0)
+            throw new InvalidOperationException("The SDK could not navigate to the previous calendar window.");
+        var initial = await client.ScoreboardWindowAsync(key, 1, stop: stop);
+        if (!initial.Window.Closed || initial.Entries is not [{ Score: 100, Submissions: 1 }])
+            throw new InvalidOperationException("The SDK did not recover the first calendar window's historic score.");
+    }
 }

@@ -1,7 +1,7 @@
 namespace Astra.Network;
 
 public sealed record BackendScoreboard(string Id, string Key, string Name, string Order, string Rule,
-    uint ResetSeconds, uint ResetOffsetSeconds, uint MaxSubmissions, DateTimeOffset CreatedAt);
+    uint ResetSeconds, uint ResetOffsetSeconds, string ResetCron, uint MaxSubmissions, DateTimeOffset CreatedAt);
 public sealed record BackendScoreboardWindow(ulong Id, DateTimeOffset StartsAt, DateTimeOffset? EndsAt, bool Closed);
 public sealed record BackendScoreboardEntry(string CharacterId, string Name, long Score, long SecondaryScore, ulong Rank, uint Submissions);
 public sealed record BackendScoreboardPage(BackendScoreboard Board, BackendScoreboardWindow Window,

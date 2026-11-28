@@ -43,6 +43,7 @@ type APIOptions struct {
 	OperatorMFA   *OperatorMFA
 	Collections   []StorageCollection
 	Platforms     []PlatformConfig
+	Events        *PlatformEvents
 }
 
 type API struct {
@@ -63,6 +64,7 @@ type API struct {
 	udpAuthority  *UDPAuthority
 	operatorMFA   *OperatorMFA
 	live          *liveHub
+	events        *PlatformEvents
 }
 
 type httpEndpoint func(http.ResponseWriter, *http.Request) error
@@ -92,6 +94,7 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 		udpAuthority: options.UDPAuthority,
 		operatorMFA:  options.OperatorMFA,
 		live:         newLiveHub(),
+		events:       options.Events,
 	}
 	if api.resetSender != nil {
 		api.resetRequests = make(chan string, 64)
@@ -125,6 +128,7 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 	}
 	rooms.store = store
 	api.registerAccountRoutes()
+	api.Protect("POST /v1/events", api.submitPlatformEvent)
 	api.registerPasswordResetRoutes()
 	api.registerUDPCredentialRoutes()
 	api.registerRoomRoutes()

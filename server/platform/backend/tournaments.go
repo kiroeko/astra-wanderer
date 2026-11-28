@@ -226,7 +226,7 @@ func (a *API) registerTournamentRoutes() {
 		return Respond(w, tournaments, err)
 	}
 	a.Protect("GET /v1/tournaments", list)
-	a.operator("GET /v1/admin/tournaments", Operator, list)
+	a.operator("GET /v1/admin/tournaments", "tournaments.read", list)
 	a.Protect("GET /v1/tournaments/{id}/leaderboard", func(w http.ResponseWriter, r *http.Request, _ Identity) error {
 		entries, err := a.store.tournamentBoard(r.Context(), r.PathValue("id"))
 		return Respond(w, entries, err)
@@ -240,7 +240,7 @@ func (a *API) registerTournamentRoutes() {
 		}
 		return emptyResponse(w, a.store.enterTournament(r.Context(), r.PathValue("id"), user.ID, input.Character))
 	})
-	a.operator("POST /v1/admin/tournaments", Operator, func(w http.ResponseWriter, r *http.Request, user Identity) error {
+	a.operator("POST /v1/admin/tournaments", "tournaments.write", func(w http.ResponseWriter, r *http.Request, user Identity) error {
 		var input TournamentSchedule
 		if err := ReadJSON(w, r, &input); err != nil {
 			return err

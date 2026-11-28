@@ -25,6 +25,7 @@ func roleLevel(role Role) int {
 type ManagedAccount struct {
 	Account
 	BannedUntil *time.Time `json:"banned_until"`
+	ACLTemplate string     `json:"acl_template,omitempty"`
 	CreatedAt   time.Time  `json:"created_at"`
 }
 
@@ -54,7 +55,7 @@ func (s *Store) adminAccounts(ctx context.Context, search string) ([]ManagedAcco
 	if len(search) > 254 {
 		return nil, ErrInvalid
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT id, email, display_name, role, banned_until, created_at FROM accounts
+	rows, err := s.db.QueryContext(ctx, `SELECT id, email, display_name, role, banned_until, COALESCE(operator_acl_key, ''), created_at FROM accounts
 		WHERE ? = '' OR id = ? OR LOCATE(?, display_name) > 0 OR LOCATE(?, email) > 0 ORDER BY created_at DESC, id LIMIT 100`,
 		search, search, search, search)
 	if err != nil {
@@ -64,7 +65,7 @@ func (s *Store) adminAccounts(ctx context.Context, search string) ([]ManagedAcco
 	result := make([]ManagedAccount, 0)
 	for rows.Next() {
 		var item ManagedAccount
-		if err := rows.Scan(&item.ID, &item.Email, &item.DisplayName, &item.Role, &item.BannedUntil, &item.CreatedAt); err != nil {
+		if err := rows.Scan(&item.ID, &item.Email, &item.DisplayName, &item.Role, &item.BannedUntil, &item.ACLTemplate, &item.CreatedAt); err != nil {
 			return nil, err
 		}
 		result = append(result, item)

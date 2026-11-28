@@ -18,7 +18,7 @@
 
 | 使用场景 | 上游实际行为 | Astra 的 Go 接入与取舍 |
 | --- | --- | --- |
-| 客户端上报自定义事件 | JS 的 `registerBeforeEvent` 和 `registerAfterEvent` 接入玩家 Event API。前置可改写或拒绝请求，服务端强制标记 `external`，有订阅者时再交给事件处理器，最后调用后置。Go 具体 Initializer 实现了这两个方法，公开的 `runtime.Initializer` 接口没有声明它们。`RegisterEvent` 是事件消费者，调用时机不同。[注册位置][js-event] · [Go 实现][go-event] · [执行顺序][api-event] | 玩家遥测与服务端权威战斗事件需要不同的信任来源。Astra 的 `CommitEvents` 保护需要持久承诺的结果，玩家事件扩展若提供同类钩子，应单独测试拒绝、改写、异步消费和过载。[房间事件](../../../server/platform/netcode/room.go) |
+| 客户端上报自定义事件 | JS 的 `registerBeforeEvent` 和 `registerAfterEvent` 接入玩家 Event API。前置可改写或拒绝请求，服务端强制标记 `external`，有订阅者时再交给事件处理器，最后调用后置。Go 具体 Initializer 实现了这两个方法，公开的 `runtime.Initializer` 接口没有声明它们。`RegisterEvent` 是事件消费者，调用时机不同。[注册位置][js-event] · [Go 实现][go-event] · [执行顺序][api-event] | 已实现玩家 `POST /v1/events` 与 Go `PublishRuntime`，来源由各自入口赋值。Go 扩展可改写或拒绝玩家请求、观察接收结果并异步消费。真实 MySQL 会话和 HTTP 验证满队列返回 429 及两个用户身份。权威结算使用原有事务路径。[自定义平台事件](../PLATFORM_EVENTS.md) · [验收用例](../../../server/platform/backend/platform_events_test.go) |
 | 注册请求拦截器 | Lua 以 `register_req_before/after(fn, id)` 注册，是否生效取决于宿主分派的 id。该版本 Lua 分派表在两个阶段各有 86 个玩家请求名，覆盖 `sessionlogout`。JS 宿主也能分派此名，但其公开 initializer 只暴露另外 85 对请求钩子。实时消息按标识走另一组注册方法。[Lua 注册][lua-hook] · [Lua 分派][lua-route] · [JS 分派][js-route] · [JS 实际导出][js-init] | 如果提供按操作登记的 Go 钩子，需要约定允许的请求、授权顺序和取消语义。把用户退出会话与实时长连接断开分开登记。通用 RPC、前后钩子与现有端点的重合范围见 [Go 扩展清单](NAKAMA_RUNTIME.md)。 |
 | 初始化、RPC 和房间身份 | 调用上下文可携带执行模式、宿主、用户、会话、请求头、查询参数与追踪 ID，可用字段随调用来源变化。Lua `get_context()` 创建 run-once 模式的基础上下文，并没有当前玩家身份。Lua `run_once(fn)` 使用宿主 Lua 提供器的共享 `sync.Once`，多个 VM 共享这一次执行。JS 初始化函数直接接收初始化上下文。[Lua run_once / get_context][lua-once] · [Lua 提供器][lua-provider] · [JS 上下文][js-ctx] · [Go 上下文][go-ctx] | Go 宿主可在组装模块时直接初始化依赖。涉及跨宿主奖励、定时任务或迁移时，仍需事务、幂等键或租约提供相应保证。已认证玩家请求与宿主内部调用的身份在各自入口确定。 |
 | 模块本地缓存 | 两种脚本各开放 `localcache get/put/delete/clear`。实际属性见导出表。每种语言的提供器构建自己的进程内缓存。读取时检查过期时间，TTL 为零表示无过期时间。重启会失去数据。[JS 缓存][js-cache] · [Lua 缓存][lua-cache] · [JS 提供器][js-provider] | 只有 Go 插件之间需要跨调用共享短期值时，才需要提供公共缓存 API。服务内已经能用显式依赖或局部缓存。权威存档与跨宿主消息继续使用各自的持久化和路由路径。 |
@@ -26,9 +26,8 @@
 
 ## 待验证的通用行为
 
-1. **玩家事件钩子和异步消费。** 用两个用户上报事件，验证权限与来源标记，前置拒绝后无后置副作用，前置改写能被消费者看到。慢消费者达到队列上限时可观察丢弃或退避。权威结算独立验证。[参考执行顺序][api-event]
-2. **扩展入口的上下文。** 对一个已认证玩家 RPC、一次宿主信号、一个初始化处理器分别检查身份、追踪、取消与超时。房间内以串行 tick 接受变更。RPC、请求前后钩子以及会话开始/结束观察的既有任务可合并此组验收。[Go 扩展清单](NAKAMA_RUNTIME.md) · [已实现的房间信号](../../../server/platform/netcode/room_signal.go)
-3. **可信扩展的指标与索引过滤。** 两种脚本都提供自定义计数、gauge、timer，并能登记存储索引过滤器。Astra 已有固定房间耗时分布。扩展测量需限制标签取值。过滤规则需要插入、更新和删除对象后正确反映索引资格。两项均计入现有 Go 扩展登记。[Go 扩展清单](NAKAMA_RUNTIME.md) · [Astra tick 指标](../../../server/platform/netcode/tick_histogram.go)
+1. **扩展入口的上下文。** 对一个已认证玩家 RPC、一次宿主信号、一个初始化处理器分别检查身份、追踪、取消与超时。房间内以串行 tick 接受变更。RPC、请求前后钩子以及会话开始/结束观察的既有任务可合并此组验收。[Go 扩展清单](NAKAMA_RUNTIME.md) · [已实现的房间信号](../../../server/platform/netcode/room_signal.go)
+2. **可信扩展的指标与索引过滤。** 两种脚本都提供自定义计数、gauge、timer，并能登记存储索引过滤器。Astra 已有固定房间耗时分布。扩展测量需限制标签取值。过滤规则需要插入、更新和删除对象后正确反映索引资格。两项均计入现有 Go 扩展登记。[Go 扩展清单](NAKAMA_RUNTIME.md) · [Astra tick 指标](../../../server/platform/netcode/tick_histogram.go)
 
 ## 复核方式
 

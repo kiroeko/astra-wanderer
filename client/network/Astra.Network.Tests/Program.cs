@@ -469,6 +469,7 @@ static async Task CheckBackendAsync(string origin, string? roomHost)
     var (secondCharacter, _, _) = await SignIn(second, "领航员");
     var firstAccount = first.Session!.Id;
     var secondAccount = second.Session!.Id;
+    await first.SubmitEventAsync("playtest.open", new Dictionary<string, string> { ["view"] = "lobby" }, stop);
     Check((await first.SearchAccountsAsync("领航员", stop)).Any(account => account.Id == secondAccount) &&
         (await first.FriendCharactersAsync(secondAccount, stop)).Length == 0, "Public search exposed a non-friend's character or missed the player.");
     await first.RequestFriendAsync(secondAccount, stop);
@@ -794,3 +795,5 @@ if (args.Length == 2 && args[0] == "gameplay-config")
     await GameplayRuleChecks.RunAsync(args[1]);
 if (args.Length == 8 && args[0] == "scoreboard-window")
     await ScoreboardWindowChecks.RunAsync(args[1], args[2], args[3], args[4], args[5], args[6], args[7]);
+if (args.Length == 5 && args[0] == "scoreboard-calendar")
+    await ScoreboardWindowChecks.RunCalendarAsync(args[1], args[2], args[3], args[4]);

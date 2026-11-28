@@ -82,11 +82,11 @@ func (s *Store) setRuntimeSetting(ctx context.Context, user Identity, request, k
 }
 
 func (a *API) registerRuntimeSettings() {
-	a.operator("GET /v1/admin/runtime-settings", Operator, func(w http.ResponseWriter, r *http.Request, _ Identity) error {
+	a.operator("GET /v1/admin/runtime-settings", "runtime.read", func(w http.ResponseWriter, r *http.Request, _ Identity) error {
 		settings, err := a.store.runtimeSettings(r.Context())
 		return Respond(w, settings, err)
 	})
-	a.operator("PUT /v1/admin/runtime-settings/{key}", Operator, func(w http.ResponseWriter, r *http.Request, user Identity) error {
+	a.operator("PUT /v1/admin/runtime-settings/{key}", "runtime.write", func(w http.ResponseWriter, r *http.Request, user Identity) error {
 		var input struct {
 			Value *int `json:"value"`
 		}

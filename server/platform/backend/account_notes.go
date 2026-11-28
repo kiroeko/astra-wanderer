@@ -137,7 +137,7 @@ func insertNoteAudit(ctx context.Context, tx *sql.Tx, actor, action, account str
 }
 
 func (a *API) registerAccountNoteRoutes() {
-	a.operator("GET /v1/admin/accounts/{account}/notes", Operator, func(w http.ResponseWriter, r *http.Request, _ Identity) error {
+	a.operator("GET /v1/admin/accounts/{account}/notes", "notes.read", func(w http.ResponseWriter, r *http.Request, _ Identity) error {
 		var before uint64
 		if value := r.URL.Query().Get("before"); value != "" {
 			var err error
@@ -148,7 +148,7 @@ func (a *API) registerAccountNoteRoutes() {
 		notes, err := a.store.accountNotes(r.Context(), r.PathValue("account"), before)
 		return Respond(w, notes, err)
 	})
-	a.operator("POST /v1/admin/accounts/{account}/notes", Operator, func(w http.ResponseWriter, r *http.Request, actor Identity) error {
+	a.operator("POST /v1/admin/accounts/{account}/notes", "notes.write", func(w http.ResponseWriter, r *http.Request, actor Identity) error {
 		var input struct {
 			Body string `json:"body"`
 		}
@@ -162,7 +162,7 @@ func (a *API) registerAccountNoteRoutes() {
 		writeJSON(w, http.StatusCreated, note)
 		return nil
 	})
-	a.operator("DELETE /v1/admin/accounts/{account}/notes/{note}", Operator, func(w http.ResponseWriter, r *http.Request, actor Identity) error {
+	a.operator("DELETE /v1/admin/accounts/{account}/notes/{note}", "notes.delete", func(w http.ResponseWriter, r *http.Request, actor Identity) error {
 		id, err := strconv.ParseUint(r.PathValue("note"), 10, 64)
 		if err != nil {
 			return ErrInvalid

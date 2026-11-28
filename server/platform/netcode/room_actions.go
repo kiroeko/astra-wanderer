@@ -17,13 +17,20 @@ func registeredActions(actions []ActionRegistration) (map[uint32]ActionRegistrat
 	}
 	registry := make(map[uint32]ActionRegistration, len(actions))
 	for _, action := range actions {
-		if action.Kind == 0 || action.Validate == nil {
-			return nil, fmt.Errorf("invalid registration for room action %d", action.Kind)
+		if err := registerAction(registry, action); err != nil {
+			return nil, err
 		}
-		if _, exists := registry[action.Kind]; exists {
-			return nil, fmt.Errorf("duplicate room action registration %d", action.Kind)
-		}
-		registry[action.Kind] = action
 	}
 	return registry, nil
+}
+
+func registerAction(registry map[uint32]ActionRegistration, action ActionRegistration) error {
+	if action.Kind == 0 || action.Validate == nil {
+		return fmt.Errorf("invalid registration for room action %d", action.Kind)
+	}
+	if _, exists := registry[action.Kind]; exists {
+		return fmt.Errorf("duplicate room action registration %d", action.Kind)
+	}
+	registry[action.Kind] = action
+	return nil
 }

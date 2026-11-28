@@ -25,11 +25,12 @@ type scoreboardClock struct {
 	first   int64
 	width   int64
 	current uint64
+	cron    string
 }
 
 func readScoreboardClock(ctx context.Context, query rowQuery, board Scoreboard) (scoreboardClock, error) {
-	clock := scoreboardClock{created: board.CreatedAt, width: int64(board.ResetSeconds)}
-	if clock.width == 0 {
+	clock := scoreboardClock{created: board.CreatedAt, width: int64(board.ResetSeconds), cron: board.ResetCron}
+	if clock.width == 0 && clock.cron == "" {
 		return clock, nil
 	}
 	var now time.Time
@@ -38,6 +39,11 @@ func readScoreboardClock(ctx context.Context, query rowQuery, board Scoreboard) 
 	}
 	if now.Before(board.CreatedAt) {
 		now = board.CreatedAt
+	}
+	if clock.cron != "" {
+		var err error
+		clock.current, err = calendarWindowAt(clock.cron, clock.created, now)
+		return clock, err
 	}
 	offset := int64(board.ResetOffsetSeconds)
 	clock.first = utcBucketStart(board.CreatedAt.Unix(), clock.width, offset)
@@ -55,6 +61,9 @@ func utcBucketStart(seconds, width, offset int64) int64 {
 }
 
 func (clock scoreboardClock) window(id uint64) (ScoreboardWindow, error) {
+	if clock.cron != "" {
+		return clock.calendarWindow(id)
+	}
 	if clock.width == 0 {
 		if id != 0 {
 			return ScoreboardWindow{}, ErrNotFound
@@ -77,6 +86,13 @@ func (clock scoreboardClock) selectedWindow(id *uint64) (ScoreboardWindow, error
 		return clock.window(clock.current)
 	}
 	return clock.window(*id)
+}
+
+func (clock scoreboardClock) previousWindow(id uint64) (uint64, error) {
+	if clock.cron != "" {
+		return clock.previousCalendarWindow(id)
+	}
+	return id - 1, nil
 }
 
 // CurrentScoreboardWindow gives the authority the window it should attach to a
@@ -109,22 +125,27 @@ func (s *Store) ScoreboardWindows(ctx context.Context, key string, before uint64
 			return ScoreboardWindowsPage{}, err
 		}
 		page.Current = current
-		if before > clock.current {
-			return ScoreboardWindowsPage{}, ErrNotFound
-		}
 		if before == 0 {
 			before = clock.current
+		} else if before != clock.current {
+			if _, err := clock.window(before); err != nil {
+				return ScoreboardWindowsPage{}, err
+			}
 		}
-		for next := before; next > 1 && len(page.Closed) < limit; {
-			next--
+		for before > 1 && len(page.Closed) < limit {
+			next, err := clock.previousWindow(before)
+			if err != nil {
+				return ScoreboardWindowsPage{}, err
+			}
 			window, err := clock.window(next)
 			if err != nil {
 				return ScoreboardWindowsPage{}, err
 			}
 			page.Closed = append(page.Closed, window)
-			if len(page.Closed) == limit && next > 1 {
-				page.NextBefore = next
-			}
+			before = next
+		}
+		if len(page.Closed) == limit && before > 1 {
+			page.NextBefore = before
 		}
 		return page, nil
 	})

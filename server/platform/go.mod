@@ -3,6 +3,7 @@ module github.com/kiroeko/astra-wanderer/server/platform
 go 1.24.0
 
 require (
+	github.com/adhocore/gronx v1.20.11
 	github.com/go-sql-driver/mysql v1.10.0
 	github.com/pressly/goose/v3 v3.26.0
 	go.etcd.io/bbolt v1.4.3

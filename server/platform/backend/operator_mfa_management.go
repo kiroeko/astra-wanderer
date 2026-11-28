@@ -71,7 +71,7 @@ func (s *Store) changeFactorPolicy(ctx context.Context, actor Identity, target s
 
 func (a *API) registerOperatorFactorManagement() {
 	const path = "/v1/admin/accounts/{account}/mfa"
-	a.operator("PATCH "+path, Admin, func(w http.ResponseWriter, r *http.Request, actor Identity) error {
+	a.operator("PATCH "+path, "accounts.mfa", func(w http.ResponseWriter, r *http.Request, actor Identity) error {
 		if a.operatorMFA == nil {
 			return errOperatorMFAUnavailable
 		}
@@ -84,7 +84,7 @@ func (a *API) registerOperatorFactorManagement() {
 		policy, err := a.store.changeFactorPolicy(r.Context(), actor, r.PathValue("account"), input.Required)
 		return Respond(w, policy, err)
 	})
-	a.operator("DELETE "+path, Admin, func(w http.ResponseWriter, r *http.Request, actor Identity) error {
+	a.operator("DELETE "+path, "accounts.mfa", func(w http.ResponseWriter, r *http.Request, actor Identity) error {
 		if a.operatorMFA == nil {
 			return errOperatorMFAUnavailable
 		}

@@ -20,7 +20,7 @@
 | `RegisterLeaderboardReset` | 缺失 | [胜场榜][leaderboard] 按指定赛季查询。验收周期边界自动切换、重试不会重复记一次重置。 |
 | `RegisterPurchaseNotificationApple`、`RegisterIAPPurchaseNotification`、`RegisterPurchaseNotificationGoogle` | 按需 | 按商店接入。验收购买事件带原始交易引用，重复通知只交付一次权益，后到的旧状态有明确处理。 |
 | `RegisterSubscriptionNotificationApple`、`RegisterIAPSubscriptionNotification`、`RegisterSubscriptionNotificationGoogle` | 按需 | 订阅生命周期独立于一次性购买。验收续期、过期、退款/撤销以及重复回调产生一致的最终权益。 |
-| `RegisterEvent` | 部分 | 房间有 [CommitEvents、ObserveEvents][room]，持久事件可进入 [outbox][outbox]。验收通用生产者可发送非持久化异步事件，处理器变慢时有队列边界和丢弃计数。 |
+| `RegisterEvent` | 基线部分，已补 | Go 宿主可注册多个进程内消费者。队列、回调预算、繁忙响应与失败计数经慢回调和异常用例验证。[自定义平台事件](../PLATFORM_EVENTS.md) |
 | `RegisterEventSessionStart`、`RegisterEventSessionEnd` | 部分 | [账号会话][auth] 和实时席位各有生命周期。验收能分别观察登录/撤销及实时接入/断线，刷新令牌时事件语义明确。 |
 | `RegisterStorageIndex` | 部分 | [存储索引][index] 可声明单字段索引。验收多索引注册、查询稳定排序、写入与回填一致性。 |
 | `RegisterStorageIndexFilter` | 缺失 | 验收同一集合中，只有符合已登记规则的对象进入索引，更新对象可立即改变索引资格。 |
@@ -196,7 +196,7 @@
 | `FriendMetadataUpdate` | 缺失 | 验收好友关系的元数据可按归属更新，删除关系时清理，屏蔽后不能透过元数据读到对方。 |
 | `FriendsList`、`FriendsAdd`、`FriendsDelete`、`FriendsBlock` | 部分 | [好友][social] 具备列表、请求、接受、删除和屏蔽。补服务端批操作、状态筛选与分页，每个写操作需按授权去重。 |
 | `FriendsOfFriendsList` | 缺失 | 验收二度好友去重并排除已屏蔽、已建立关系或不可见用户。 |
-| `Event` | 部分 | 房间有观察回调、持久队列。与 `RegisterEvent` 共用一套非关键事件接收和背压验收。 |
+| `Event` | 基线部分，已补 | `PublishRuntime` 使用与玩家上报相同的异步队列，带可信来源与独立的取消语义。[自定义平台事件](../PLATFORM_EVENTS.md) |
 | `MetricsCounterAdd`、`MetricsGaugeSet`、`MetricsTimerRecord` | 部分 | 已有固定的 [房间指标][room] 与 [运营指标][operations]。分别补通用计数、瞬时值、耗时统计，控制标签值规模及跨节点导出。 |
 | `ChannelIdBuild`、`ChannelMessageSend` | 已有 | [聊天][chat] 按作用域构建频道并校验成员后持久发送。 |
 | `ChannelMessageUpdate`、`ChannelMessageRemove` | 部分 | 聊天有版主删除。补作者编辑与撤回，向仍有权限的观察者发送变更。 |

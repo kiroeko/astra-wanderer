@@ -14,12 +14,12 @@ type ManagedCharacter struct {
 }
 
 func (a *API) registerOperationsEconomyRoutes() {
-	a.operator("GET /v1/admin/accounts/{account}/characters", Operator, func(w http.ResponseWriter, r *http.Request, _ Identity) error {
+	a.operator("GET /v1/admin/accounts/{account}/characters", "characters.read", func(w http.ResponseWriter, r *http.Request, _ Identity) error {
 		characters, err := a.store.Characters(r.Context(), r.PathValue("account"))
 		return Respond(w, characters, err)
 	})
-	a.operator("GET /v1/admin/characters/{character}", Operator, a.managedCharacter)
-	a.operator("GET /v1/admin/characters/{character}/ledger", Operator, func(w http.ResponseWriter, r *http.Request, _ Identity) error {
+	a.operator("GET /v1/admin/characters/{character}", "characters.read", a.managedCharacter)
+	a.operator("GET /v1/admin/characters/{character}/ledger", "characters.read", func(w http.ResponseWriter, r *http.Request, _ Identity) error {
 		var before uint64
 		if raw := r.URL.Query().Get("before"); raw != "" {
 			var err error
@@ -30,7 +30,7 @@ func (a *API) registerOperationsEconomyRoutes() {
 		items, err := assetHistory(r.Context(), a.store.db, r.PathValue("character"), before)
 		return Respond(w, items, err)
 	})
-	a.operator("POST /v1/admin/characters/{character}/grants", Admin, func(w http.ResponseWriter, r *http.Request, actor Identity) error {
+	a.operator("POST /v1/admin/characters/{character}/grants", "characters.grant", func(w http.ResponseWriter, r *http.Request, actor Identity) error {
 		var input AssetGrant
 		if err := ReadJSON(w, r, &input); err != nil {
 			return err

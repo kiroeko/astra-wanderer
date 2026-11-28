@@ -1,0 +1,19 @@
+# 运营权限模板
+
+权限模板将运营账号限制在指定操作内。管理员可在「权限模板」创建和修改模板，在「账号」详情应用模板。版主和运营的角色决定权限上限，模板只在该范围内授予操作。例如给版主分配一个包含 `chat.read` 和 `audit.read` 的模板，实际只生效 `chat.read`，因为审计最低要求运营角色。账号使用角色默认权限时可执行该角色原有的操作。[操作键和角色上限](../../server/platform/backend/operator_acl.go) · [Nakama 模板参考](https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/console_template.go)
+
+已分配的模板在任何宿主对下一次请求生效，包括使用已经签发的运营凭证。只读权限与修改、删除权限分别授予。管理员保留角色变更、二次验证策略、密码重置、资产补发和模板管理权限。账号降级为玩家后，已有绑定保留，管理员可显式清理。运营权限只接受运营会话，游戏会话使用自己的独立授权。
+
+## HTTP 接口
+
+| 请求 | 用途 |
+| --- | --- |
+| `GET /v1/admin/access` | 当前运营会话的 `role`、可选 `template` 和有效的 `permissions`。 |
+| `GET /v1/admin/modes` | 返回可选玩法的公共描述，便于只管理赛季或赛事的运营账号使用。 |
+| `GET /v1/admin/acl/templates` | 管理员列出模板和可授予操作。可用 `after` 和 `limit` 按模板键分页，下一页使用 `next`。 |
+| `POST /v1/admin/acl/templates` | 管理员提交 `key`、`name`、可选 `description` 和 `permissions` 数组。空数组可以用于暂时撤下该账号的运营权限。 |
+| `PUT /v1/admin/acl/templates/{key}` | 管理员提交完整模板和上一次读取的 `revision`。成功返回新的修订。 |
+| `DELETE /v1/admin/acl/templates/{key}?revision=…` | 管理员删除指定修订的模板。模板仍有账号引用时返回 409。 |
+| `PATCH /v1/admin/accounts/{account}/access` | 管理员为低权限运营账号分配模板。请求传 `previous` 和 `template`。`template` 为空时恢复角色默认权限，`previous` 必须匹配当前绑定。 |
+
+修改和删除用修订防止覆盖已经更新或同名重建的模板。模板操作和账号绑定的成功记录与业务写入同事务提交。客户端应以实际请求结果为准，React 运营台会定期刷新自身权限。[双宿主验收](../../server/platform/backend/operator_acl_mysql_test.go)

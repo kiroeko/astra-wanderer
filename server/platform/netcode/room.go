@@ -27,9 +27,12 @@ type RoomOptions struct {
 	// A room with no registered names accepts no server signals.
 	SignalNames []string
 	// Actions optionally restrict client actions to the registered kinds.
-	// Nil lets World.Step handle any command that passes the standard limits.
-	// An explicit empty list rejects all client actions.
+	// With no action declarations from the mode or its plugins, nil lets
+	// World.Step handle any command that passes the standard limits.
+	// An explicit empty list with no plugin actions rejects all client actions.
 	Actions []ActionRegistration
+	// Plugins contribute instance-local lifecycle hooks and action validation.
+	Plugins []*RoomPlugin
 	// Record receives the replay header, every applied tick and a footer on clean shutdown.
 	// The caller owns the writer and its lifecycle.
 	Record io.Writer
@@ -109,6 +112,7 @@ type Room struct {
 	active          func() bool
 	signals         *signalQueue
 	actions         map[uint32]ActionRegistration
+	plugins         roomPlugins
 	done            chan struct{}
 	err             atomic.Pointer[error]
 	cancel          context.CancelFunc // The server registry owns this field.
@@ -124,7 +128,7 @@ type Room struct {
 	viewFallbacks   atomic.Uint64
 
 	requireReservations bool // Set before the server starts the room.
-	control             chan func(*TickInput)
+	control             chan func(*TickInput) error
 	occupancy           atomic.Pointer[RoomOccupancy]
 	members             atomic.Pointer[[]RoomMember]
 	worldState          atomic.Pointer[WorldStateInput]
@@ -168,20 +172,30 @@ func newRoom(name string, options RoomOptions) (*Room, error) {
 		return nil, err
 	}
 	epoch := max(1, binary.LittleEndian.Uint64(epochBytes[:]))
+	plugins, actions, err := setupRoomPlugins(name, epoch, options.Plugins, actions)
+	if err != nil {
+		return nil, plugins.shutdown(nil, 0, err)
+	}
+	if err := runPluginHooks(plugins.create.before, RoomPluginLifecycle{}, 0); err != nil {
+		return nil, plugins.shutdown(nil, 0, err)
+	}
 	world, initial, err := prepareWorld(options.Config, options.Initial, options.NewWorld)
 	if err != nil {
-		return nil, err
+		return nil, plugins.shutdown(nil, 0, err)
+	}
+	if err := runPluginHooks(plugins.create.after, RoomPluginLifecycle{}, 0); err != nil {
+		return nil, plugins.shutdown(world, 0, err)
 	}
 	journal, err := newJournalWriter(name, epoch, options, initial)
 	if err != nil {
-		return nil, errors.Join(err, closeWorld(world))
+		return nil, plugins.shutdown(world, 0, err)
 	}
 	room := &Room{
 		name: name, epoch: epoch, config: options.Config, stateContracts: contracts,
 		latest: newHistory(options.Config.RewindTicks, initial),
 		world:  world, inbox: make(chan roomInput, options.Config.InboxSize), journal: journal,
 		commitEvents: options.CommitEvents, observe: options.ObserveEvents, visible: options.VisibleActor, visibleRecord: options.VisibleRecord, active: options.Active,
-		signals: signals, actions: actions, done: make(chan struct{}), control: make(chan func(*TickInput), 64),
+		signals: signals, actions: actions, plugins: plugins, done: make(chan struct{}), control: make(chan func(*TickInput) error, 64),
 		nextActor: 1, seats: make(map[ActorID]*seat), byPeer: make(map[*peer]*seat),
 		byToken: make(map[[resumeTokenBytes]byte]*seat), identities: make(map[string]*seat),
 		reservations: make(map[[seatTicketBytes]byte]pendingSeat), accepting: true, seatLimit: options.Config.MaxPlayers,
@@ -346,42 +360,73 @@ func (r *Room) finish(err error) {
 			err = errors.Join(err, r.journal.file.Close())
 		}
 	}
-	err = errors.Join(err, closeWorld(r.world))
+	if len(r.plugins.leave.before) != 0 || len(r.plugins.leave.after) != 0 {
+		for _, id := range slices.Sorted(maps.Keys(r.seats)) {
+			seat := r.seats[id]
+			member := seat.pluginPeer(r.tick)
+			member.Departure = RoomPluginRoomClosed
+			err = errors.Join(err, closePluginHooks(r.plugins.leave.before, member, r.tick), closePluginHooks(r.plugins.leave.after, member, r.tick))
+		}
+	}
+	err = r.plugins.shutdown(r.world, r.tick, err)
 	if err != nil {
 		r.err.Store(&err)
 	}
 	close(r.done)
 }
 
-func (r *Room) detachExpired(tick Tick, input *TickInput) {
+func (r *Room) detachExpired(input *TickInput) error {
 	for _, id := range slices.Sorted(maps.Keys(r.seats)) {
 		s := r.seats[id]
 		if s.peer != nil && (s.peer.gone.Load() || s.peer.stop.Load()) {
 			if s.baselineTick == 0 {
 				// No resume credential was issued to this seat.
-				r.removeSeat(s, input)
+				if err := r.removeSeat(s, input, RoomPluginLinkLost); err != nil {
+					return err
+				}
 				continue
 			}
-			delete(r.byPeer, s.peer)
-			s.peer = nil
-			r.membersChanged = true
-			s.welcomed = false
-			s.records = nil
-			s.recordTransfer = nil
-			s.regionView = regionViewCache{}
-			s.expires = tick + Tick(r.config.ResumeTicks)
-			s.move = Direction{}
+			if err := r.disconnectSeat(s, input.Tick, RoomPluginLinkLost); err != nil {
+				return err
+			}
 		}
-		if s.peer == nil && tick >= s.expires {
-			r.removeSeat(s, input)
+		if s.peer == nil && input.Tick >= s.expires {
+			if err := r.removeSeat(s, input, RoomPluginResumeExpired); err != nil {
+				return err
+			}
 		}
 	}
+	return nil
+}
+
+func (r *Room) disconnectSeat(s *seat, tick Tick, departure RoomPluginDeparture) error {
+	event := s.pluginPeer(tick)
+	event.Departure = departure
+	if err := runPluginHooks(r.plugins.disconnect.before, event, tick); err != nil {
+		return err
+	}
+	if departure == RoomPluginLinkReplaced {
+		s.peer.gone.Store(true)
+	}
+	delete(r.byPeer, s.peer)
+	s.peer = nil
+	r.membersChanged = true
+	s.welcomed = false
+	s.records = nil
+	s.recordTransfer = nil
+	s.regionView = regionViewCache{}
+	s.expires = tick + Tick(r.config.ResumeTicks)
+	s.move = Direction{}
+	event.State = MemberReconnecting
+	return runPluginHooks(r.plugins.disconnect.after, event, tick)
 }
 
 func (r *Room) join(in roomInput, join *wire.Join, input *TickInput) error {
 	p := in.peer
 	var s *seat
-	if len(join.ResumeToken) != 0 {
+	hooks := &r.plugins.join
+	resuming := len(join.ResumeToken) != 0
+	if resuming {
 		var token [resumeTokenBytes]byte
 		copy(token[:], join.ResumeToken)
 		s = r.byToken[token]
@@ -389,12 +434,7 @@ func (r *Room) join(in roomInput, join *wire.Join, input *TickInput) error {
 			p.fail(wire.FailureCode_FAILURE_CODE_RESUME_EXPIRED)
 			return nil
 		}
-		if s.peer != nil {
-			// A valid reconnect credential takes ownership even if the old link
-			// has yet to notice a silent disconnect.
-			s.peer.gone.Store(true)
-			delete(r.byPeer, s.peer)
-		}
+		hooks = &r.plugins.reconnect
 	} else {
 		if r.requireReservations {
 			admission, ok := r.consumeReservation(join.Ticket, time.Now())
@@ -418,8 +458,28 @@ func (r *Room) join(in roomInput, join *wire.Join, input *TickInput) error {
 			p.fail(wire.FailureCode_FAILURE_CODE_ROOM_FULL)
 			return nil
 		}
-		s = &seat{id: r.nextActor, principal: in.admission.Principal, checkpoint: in.admission.Checkpoint,
-			results: make([]wire.ActionResult, r.config.ResultHistorySize)}
+		s = &seat{id: r.nextActor, principal: in.admission.Principal, checkpoint: in.admission.Checkpoint}
+	}
+	event := RoomPluginPeer{RoomMember: RoomMember{Principal: s.principal, Actor: s.id, State: MemberConnected}, Tick: input.Tick, Resuming: resuming}
+	if err := runPluginHooks(r.plugins.guards, event, input.Tick); err != nil {
+		if errors.Is(err, errPluginAdmissionDenied) {
+			p.fail(wire.FailureCode_FAILURE_CODE_UNAUTHORIZED)
+			return nil
+		}
+		return err
+	}
+	if resuming && s.peer != nil {
+		// A valid reconnect credential takes ownership even if the old link
+		// has yet to notice a silent disconnect.
+		if err := r.disconnectSeat(s, input.Tick, RoomPluginLinkReplaced); err != nil {
+			return err
+		}
+	}
+	if err := runPluginHooks(hooks.before, event, input.Tick); err != nil {
+		return err
+	}
+	if !resuming {
+		s.results = make([]wire.ActionResult, r.config.ResultHistorySize)
 		if _, err := rand.Read(s.token[:]); err != nil {
 			return fmt.Errorf("generate session token: %w", err)
 		}
@@ -439,7 +499,7 @@ func (r *Room) join(in roomInput, join *wire.Join, input *TickInput) error {
 	s.lastPing = 0
 	s.welcomed = false
 	r.byPeer[p] = s
-	return nil
+	return runPluginHooks(hooks.after, event, input.Tick)
 }
 
 func (r *Room) advance(ctx context.Context) (advanceErr error) {
@@ -450,12 +510,16 @@ func (r *Room) advance(ctx context.Context) (advanceErr error) {
 		input.WorldState = state
 		r.stateRevision = state.Revision
 	}
-	r.detachExpired(input.Tick, &input)
+	if err := r.detachExpired(&input); err != nil {
+		return err
+	}
 	if len(r.reservations) != 0 {
 		r.expireReservations(time.Now())
 	}
 	for range len(r.control) {
-		(<-r.control)(&input)
+		if err := (<-r.control)(&input); err != nil {
+			return err
+		}
 	}
 	for count := len(r.inbox); count > 0; count-- {
 		in := <-r.inbox
