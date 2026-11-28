@@ -26,7 +26,8 @@ internal static class ExpeditionSoak
             Require(seats.Select(s => s.Client.ActorId).Distinct().Count() == 8 &&
                 seats.All(s => s.Client.Epoch == seats[0].Client.Epoch), "The eight seats did not share one world.");
             watch.Start();
-            var door = grants[0].Map!.Portals!.Single();
+            await Until(() => seats[0].Client.RecordsReady, "initial forest portal records");
+            var door = seats[0].Client.ReadVisiblePortals().Single();
             Console.WriteLine($"Eight explorers active in room {room.Id} on {room.Node.Id}; requested {seconds}s.");
 
             // Keep the first guard alive until everyone has landed a verified hit.
@@ -85,7 +86,7 @@ internal static class ExpeditionSoak
             await Travel(traveller, room.Id, door, "forest-chamber");
             await Until(() => Find(observer.Client, oldActor) is null, "observe the traveller leaving the forest");
             var child = traveller.Grant;
-            await Travel(traveller, child.Room.Id, child.Map!.Portals!.Single(), "expedition");
+            await Travel(traveller, child.Room.Id, traveller.Client.ReadVisiblePortals().Single(), "expedition");
             await Until(() => Find(observer.Client, traveller.Client.ActorId) is not null, "observe the traveller back in the forest");
             observer.Waypoint = null;
             Require(traveller.Grant.Room.Id == room.Id &&
@@ -123,7 +124,7 @@ internal static class ExpeditionSoak
                 s.Connect(grant);
                 s.Waypoint = grant.Map!.Camp;
                 s.Paused = false;
-                await Until(() => s.Client.State == ClientState.Active, "portal UDP baseline");
+                await Until(() => s.Client.State == ClientState.Active && s.Client.RecordsReady, "portal UDP baseline");
                 s.Waypoint = null;
             }
         }

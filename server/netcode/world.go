@@ -15,7 +15,7 @@ const (
 	MaxRoomNameBytes = 64
 	MaxSeatDataBytes = 16 * 1024
 	resumeTokenBytes = 32
-	maxInitialBytes  = 1 << 20
+	MaxInitialBytes  = 16 << 20 // trusted room configuration and authored map data
 )
 
 type Tick uint64
@@ -51,11 +51,23 @@ func (c *ActorCheckpoint) Latest() (ActorState, bool) {
 	return *state, true
 }
 
+// EventPosition scopes delivery to seats in this position's RecordGrid neighborhood.
+// An event uses Area for server-side routing; its gameplay payload is mode-defined.
+type EventPosition struct {
+	Space uint32
+	X, Z  int32
+}
+
 type WorldEvent struct {
 	Kind           uint32
 	Source, Target ActorID
 	Value          int32
 	Payload        []byte
+	Area           *EventPosition `json:",omitempty"`
+}
+
+func hasPositionedEvents(events []WorldEvent) bool {
+	return slices.ContainsFunc(events, func(event WorldEvent) bool { return event.Area != nil })
 }
 
 type SeatChange struct {
@@ -112,6 +124,10 @@ type Frame struct {
 	CommandApplied []bool
 	// Records are the current values of the world's gameplay state.
 	Records []RoomRecord `json:",omitempty"`
+	// A regional world seeds the index in InitialFrame, then emits only changes.
+	RegionChanges []RegionChange `json:",omitempty"`
+	// The room fills this in on tick zero from RegionalWorld.RecordGrid.
+	RegionGrid *RecordGrid `json:",omitempty"`
 }
 
 // History provides immutable actor state from ticks preceding the current Step.
@@ -125,6 +141,13 @@ type History interface {
 type RecordHistory interface {
 	History
 	RecordAt(tick Tick, collection, id string) (record RoomRecord, sampledTick Tick, found bool)
+}
+
+// RegionalHistory also returns the historical placement of a regional value.
+// A sampled global or absent key has no regional placement.
+type RegionalHistory interface {
+	RecordHistory
+	RegionAt(tick Tick, collection, id string) (record RegionChange, sampledTick Tick, found bool)
 }
 
 // World belongs to one room. Step uses only its state, the tick input and the
@@ -204,7 +227,7 @@ func (c RoomConfig) validate() error {
 }
 
 func prepareWorld(config RoomConfig, initial []byte, factory WorldFactory) (World, Frame, error) {
-	if factory == nil || len(initial) > maxInitialBytes {
+	if factory == nil || len(initial) > MaxInitialBytes {
 		return nil, Frame{}, errors.New("world factory and valid initial data are required")
 	}
 	world, err := factory(slices.Clone(initial))
@@ -223,8 +246,22 @@ func prepareWorld(config RoomConfig, initial []byte, factory WorldFactory) (Worl
 		return nil, Frame{}, errors.Join(errors.New("world tick rate differs from room tick rate"), world.Close())
 	}
 	frame, err := world.InitialFrame()
+	if err == nil && frame.RegionGrid != nil {
+		err = errors.New("the room sets RegionGrid from RegionalWorld.RecordGrid")
+	}
+	if err == nil {
+		if regional, ok := world.(RegionalWorld); ok {
+			grid := regional.RecordGrid()
+			if err = grid.Validate(); err == nil {
+				frame.RegionGrid = &grid
+			}
+		}
+	}
 	if err == nil {
 		frame, err = normalizeFrame(frame, TickInput{}, config)
+	}
+	if err == nil {
+		err = newRegionIndex(frame.RegionGrid).validate(frame)
 	}
 	if err != nil {
 		return nil, Frame{}, errors.Join(err, world.Close())
@@ -267,6 +304,10 @@ func normalizeFrame(frame Frame, input TickInput, config RoomConfig) (Frame, err
 			return Frame{}, fmt.Errorf("invalid world event at tick %d", input.Tick)
 		}
 		event.Payload = slices.Clone(event.Payload)
+		if event.Area != nil {
+			position := *event.Area
+			event.Area = &position
+		}
 	}
 	frame.CommandApplied = slices.Clone(frame.CommandApplied)
 	records, err := normalizeRecords(frame.Records)
@@ -274,6 +315,13 @@ func normalizeFrame(frame Frame, input TickInput, config RoomConfig) (Frame, err
 		return Frame{}, fmt.Errorf("invalid world records at tick %d: %w", input.Tick, err)
 	}
 	frame.Records = records
+	if input.Tick != 0 && frame.RegionGrid != nil {
+		return Frame{}, errors.New("the room sets RegionGrid from RegionalWorld.RecordGrid")
+	}
+	frame.RegionChanges, err = normalizeRegionChanges(frame.RegionChanges, input.Tick, frame.RegionGrid)
+	if err != nil {
+		return Frame{}, fmt.Errorf("invalid regional records at tick %d: %w", input.Tick, err)
+	}
 	return frame, nil
 }
 

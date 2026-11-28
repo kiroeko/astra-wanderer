@@ -46,6 +46,9 @@ message Welcome {
   uint32 input_queue_size = 15;
   optional uint32 max_view_extrapolation_ticks = 16;
   StateContracts state_contracts = 17;
+  // This snapshot's record baseline follows in ordered RecordPatch messages.
+  // Until the final part arrives, the seat has no committed record view.
+  bool record_baseline_pending = 18;
 }
 
 message StateContracts {
@@ -85,6 +88,10 @@ message RecordPatch {
   repeated StateRecord upserts = 3;
   repeated RecordKey removed = 4;
   uint64 last_input_sequence = 5;
+  // Parts of one atomic view change have identical epoch, tick and input
+  // watermark. Indices start at zero. Only the final part commits the view.
+  uint32 part_index = 6;
+  bool more_parts = 7;
 }
 
 message Move {

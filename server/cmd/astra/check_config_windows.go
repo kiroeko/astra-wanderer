@@ -28,6 +28,14 @@ func checkConfig(args []string, output io.Writer) error {
 	if err != nil {
 		return err
 	}
+	for _, layout := range layouts {
+		if room, enabled := configs[layout.Key]; enabled {
+			layout.Capacity = room.MaxPlayers
+			if _, err := layout.RoomInitial(); err != nil {
+				return err
+			}
+		}
+	}
 	services, err := settings.externalServices(os.LookupEnv)
 	if err != nil {
 		return err

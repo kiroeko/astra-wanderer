@@ -6,6 +6,8 @@ public partial class ArenaClient
 {
     private const int PickupDistance = 1_500;
     private BackendLoot[] _visibleLoot = [];
+    private BackendPortal[] _visiblePortals = [];
+    private ulong? _portalRecordsTick;
     private double _explorationPollDue;
     private bool _pollingExploration;
     private bool _interacting;
@@ -15,6 +17,8 @@ public partial class ArenaClient
     private void ResetExplorationInteraction()
     {
         _visibleLoot = [];
+        _visiblePortals = [];
+        _portalRecordsTick = null;
         _explorationPollDue = 0;
         _pendingPassage = null;
         _hud.UpdateExplorationProgress(null);
@@ -25,6 +29,21 @@ public partial class ArenaClient
     {
         if (_managedGrant is not { Map: not null } grant)
             return;
+        if (_client is { State: ClientState.Active, RecordsReady: true } client)
+        {
+            if (_portalRecordsTick != client.RecordsTick)
+            {
+                _visiblePortals = client.ReadVisiblePortals();
+                _portalRecordsTick = client.RecordsTick;
+                _ground.SetPortals(_visiblePortals);
+            }
+        }
+        else if (_portalRecordsTick.HasValue)
+        {
+            _portalRecordsTick = null;
+            _visiblePortals = [];
+            _ground.SetPortals(_visiblePortals);
+        }
         _explorationPollDue -= delta;
         if (_explorationPollDue <= 0 && !_pollingExploration && !_interacting)
             PollExploration(grant);
@@ -80,7 +99,7 @@ public partial class ArenaClient
         .Where(loot => DistanceSquared(loot.Position, position) <= PickupDistance * PickupDistance)
         .MinBy(loot => DistanceSquared(loot.Position, position));
 
-    private BackendPortal? NearbyPortal(Position position) => (_managedGrant?.Map?.Portals ?? [])
+    private BackendPortal? NearbyPortal(Position position) => _visiblePortals
         .Where(portal => DistanceSquared(portal.Position, position) <= (long)portal.Radius * portal.Radius)
         .MinBy(portal => DistanceSquared(portal.Position, position));
 

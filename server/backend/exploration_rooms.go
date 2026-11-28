@@ -110,13 +110,9 @@ func (r *Rooms) traverse(ctx context.Context, from, account, character, key, req
 	if layout == nil {
 		return JoinGrant{}, ErrNotFound
 	}
-	index := slices.IndexFunc(layout.Portals, func(portal exploration.Portal) bool { return portal.Key == key })
-	if index < 0 {
-		return JoinGrant{}, ErrNotFound
-	}
-	portal := layout.Portals[index]
-	if actor.Health <= 0 || !within(portal.Position, actor, portal.Radius) {
-		return JoinGrant{}, errInteractionOutOfRange
+	portal, err := reachablePortal(layout, key, actor)
+	if err != nil {
+		return JoinGrant{}, err
 	}
 	if r.Draining() {
 		return JoinGrant{}, netcode.ErrRoomLocked
@@ -126,6 +122,20 @@ func (r *Rooms) traverse(ctx context.Context, from, account, character, key, req
 		return JoinGrant{}, err
 	}
 	return r.beginPassage(ctx, placed, destination, character, key, request, portal.Arrival)
+}
+
+func reachablePortal(layout *exploration.Layout, key string, actor netcode.ActorState) (exploration.Portal, error) {
+	portal, found := layout.Portal(key)
+	if !found {
+		return exploration.Portal{}, ErrNotFound
+	}
+	// Authored expedition portals are published in space zero.
+	grid := layout.RecordGrid
+	if actor.Health <= 0 || grid == nil || !grid.InView(actor, 0, portal.Position.X, portal.Position.Z) ||
+		!within(portal.Position, actor, portal.Radius) {
+		return exploration.Portal{}, errInteractionOutOfRange
+	}
+	return portal, nil
 }
 
 func (r *Rooms) portalRoom(ctx context.Context, source RoomView, portal exploration.Portal) (RoomView, error) {

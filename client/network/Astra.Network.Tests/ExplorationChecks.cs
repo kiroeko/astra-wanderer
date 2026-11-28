@@ -22,11 +22,11 @@ internal static class ExplorationChecks
         var grantA = await first.ReserveAsync(forest.Id, a.Id, stop);
         var grantB = await second.ReserveAsync(forest.Id, b.Id, stop);
         var forestMap = grantA.Map ?? throw new InvalidOperationException("The join omitted the configured map.");
-        var door = forestMap.Portals!.Single();
         Require(forestMap.Blockers is { Length: > 0 }, "The configured obstacles were absent from the wire map.");
         using var playerA = Dial(grantA);
         using var playerB = Dial(grantB);
-        await DriveUntil(() => Active(playerA, playerB), () => Update(playerA, playerB), stop);
+        await DriveUntil(() => Active(playerA, playerB) && playerA.RecordsReady, () => Update(playerA, playerB), stop);
+        var door = playerA.ReadVisiblePortals().Single();
         await ExpectCode("interaction_out_of_range", () =>
             second.TraverseAsync(forest.Id, b.Id, door.Key, "far-portal", stop));
 
@@ -58,7 +58,7 @@ internal static class ExplorationChecks
         playerB.Disconnect();
         using var insideA = Dial(chamberA);
         using var insideB = Dial(chamberB);
-        await DriveUntil(() => Active(insideA, insideB), () => Update(insideA, insideB), stop);
+        await DriveUntil(() => Active(insideA, insideB) && insideA.RecordsReady, () => Update(insideA, insideB), stop);
         Require((await second.RoomsAsync(stop)).All(room => room.Id != chamberA.Room.Id), "The child room was in the lobby list.");
         await ExpectCode("forbidden", () => visitor.ReserveAsync(chamberA.Room.Id, c.Id, stop));
 
@@ -73,7 +73,7 @@ internal static class ExplorationChecks
         await visitor.LeaveAsync(forest.Id, c.Id, stop);
         waiting.Disconnect();
 
-        var exit = chamberA.Map!.Portals!.Single();
+        var exit = insideA.ReadVisiblePortals().Single();
         await DriveUntil(() => At(insideA, exit) && At(insideB, exit),
             () => { MoveTo(insideA, exit); MoveTo(insideB, exit); }, stop);
         var returnA = await first.TraverseAsync(chamberA.Room.Id, a.Id, exit.Key, "return-a", stop);

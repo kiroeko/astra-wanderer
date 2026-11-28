@@ -71,7 +71,7 @@ public sealed class StateBinding<T> : IDisposable where T : class, new()
     private bool _disposed;
 
     /// <summary>The current typed authoritative snapshot. Consumers should treat it as read-only.</summary>
-    public T? Latest => _client.State == ClientState.Active && !_disposed ? _latest : null;
+    public T? Latest => _client.RecordsReady && !_disposed ? _latest : null;
     /// <summary>Fires with the source tick and consumption watermark after reading each record update.</summary>
     public event Action<AuthorityUpdate>? Updated;
 
@@ -86,7 +86,8 @@ public sealed class StateBinding<T> : IDisposable where T : class, new()
         if (client.State == ClientState.Active)
         {
             schema.CheckContract(client.ActiveStateContracts);
-            ReadAuthority(new(client.RecordsTick, AuthorityStream.Records, true) { ConsumedInputSequence = client.RecordsInputAcknowledged });
+            if (client.RecordsReady)
+                ReadAuthority(new(client.RecordsTick, AuthorityStream.Records, true) { ConsumedInputSequence = client.RecordsInputAcknowledged });
         }
         client.CheckingStateContracts += schema.CheckContract;
         client.AuthorityUpdated += ReadAuthority;
@@ -94,7 +95,7 @@ public sealed class StateBinding<T> : IDisposable where T : class, new()
 
     public bool RenderInto(double tick, T target)
     {
-        if (_client.State != ClientState.Active || _disposed)
+        if (!_client.RecordsReady || _disposed)
             return false;
         _timeline.Advance(tick);
         if (!_timeline.TrySample(out var sample))

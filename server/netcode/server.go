@@ -393,7 +393,10 @@ func (s *Server) flush(p *peer) bool {
 			return false
 		}
 		if !ok {
-			return true
+			// Keep this reliable message for the next poll. A congested
+			// region transfer can still leave room for a small movement
+			// snapshot or clock response on the unreliable channel.
+			break
 		}
 		p.staged = nil
 	}
@@ -401,10 +404,7 @@ func (s *Server) flush(p *peer) bool {
 		return false
 	}
 	if p.stop.Load() {
-		return len(p.reliable) != 0
-	}
-	if len(p.reliable) != 0 {
-		return true
+		return p.staged != nil || len(p.reliable) != 0
 	}
 	for _, slot := range []*datagram{p.pong.Swap(nil), p.snapshot.Swap(nil)} {
 		if slot != nil {

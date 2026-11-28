@@ -86,14 +86,18 @@ func ParseStateSchema(data []byte) (*StateSchema, error) {
 // BoundState reads exported fields from a live struct during World.Step.
 // A scalar pointer can be nil to omit a single field from the visible state.
 type BoundState struct {
-	source reflect.Value
-	fields []boundSchemaField
+	source          reflect.Value
+	fields          []boundSchemaField
+	regionalScratch []RoomRecord
+	space           uint32
+	x, z            int32
 }
 
 type boundSchemaField struct {
-	index  int
-	record RoomRecord
-	last   any
+	index     int
+	record    RoomRecord
+	last      any
+	published []byte // last value emitted via AppendRegionChanges, nil when absent
 }
 
 // Bind maps fields by their JSON name or case-insensitive exported field name.
@@ -175,4 +179,50 @@ func (b *BoundState) AppendRecords(dst []RoomRecord) ([]RoomRecord, error) {
 		dst = append(dst, field.record)
 	}
 	return dst, nil
+}
+
+// AppendRegionChanges publishes a placed object's initial fields or edits. Call
+// once for each dirty object in a tick, after all of its gameplay changes.
+func (b *BoundState) AppendRegionChanges(dst []RegionChange, space uint32, x, z int32) ([]RegionChange, error) {
+	current, err := b.AppendRecords(b.regionalScratch[:0])
+	if err != nil {
+		return dst, err
+	}
+	b.regionalScratch = current
+	moved := space != b.space || x != b.x || z != b.z
+	b.space, b.x, b.z = space, x, z
+	// AppendRecords preserves schema order and omits absent optional fields.
+	for i := range b.fields {
+		field := &b.fields[i]
+		if len(current) == 0 || current[0].ID != field.record.ID {
+			if field.published != nil {
+				dst = append(dst, field.removal())
+				field.published = nil
+			}
+			continue
+		}
+		record := current[0]
+		current = current[1:]
+		if moved || !bytes.Equal(record.Data, field.published) {
+			dst = append(dst, RegionChange{Record: record, Space: space, X: x, Z: z})
+			field.published = record.Data
+		}
+	}
+	return dst, nil
+}
+
+// RemoveRegionRecords unpublishes an object when gameplay deletes it.
+func (b *BoundState) RemoveRegionRecords(dst []RegionChange) []RegionChange {
+	for i := range b.fields {
+		field := &b.fields[i]
+		if field.published != nil {
+			dst = append(dst, field.removal())
+			field.published = nil
+		}
+	}
+	return dst
+}
+
+func (f *boundSchemaField) removal() RegionChange {
+	return RegionChange{Record: RoomRecord{Collection: f.record.Collection, ID: f.record.ID}, Remove: true}
 }

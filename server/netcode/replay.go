@@ -15,11 +15,12 @@ import (
 )
 
 type journalHeader struct {
-	Version int
-	Config  RoomConfig
-	Initial []byte
-	Digest  string
-	Ruleset string `json:",omitempty"`
+	Version    int
+	Config     RoomConfig
+	Initial    []byte
+	Digest     string
+	Ruleset    string      `json:",omitempty"`
+	RegionGrid *RecordGrid `json:",omitempty"`
 }
 
 type journalRecord struct {
@@ -65,7 +66,7 @@ func newJournalWriter(room string, epoch uint64, options RoomOptions, frame Fram
 	}
 	journal := &journalWriter{encoder: json.NewEncoder(stream), file: file}
 	if err := journal.encoder.Encode(journalHeader{
-		Version: ProtocolVersion, Config: options.Config, Initial: options.Initial, Digest: frameDigest(frame), Ruleset: options.Ruleset,
+		Version: ProtocolVersion, Config: options.Config, Initial: options.Initial, Digest: frameDigest(frame), Ruleset: options.Ruleset, RegionGrid: frame.RegionGrid,
 	}); err != nil {
 		if file != nil {
 			err = errors.Join(err, file.Close(), os.Remove(file.Name()))
@@ -170,7 +171,8 @@ type replayResolver func(journalHeader) (WorldFactory, error)
 
 func replayScanner(stream io.Reader) *bufio.Scanner {
 	scanner := bufio.NewScanner(stream)
-	scanner.Buffer(make([]byte, 4096), 8<<20)
+	// A header base64-encodes the room's original map plus its config and digest.
+	scanner.Buffer(make([]byte, 4096), (MaxInitialBytes+2)/3*4+(1<<20))
 	scanner.Split(splitJournalLine)
 	return scanner
 }
@@ -200,6 +202,9 @@ func openReplay(stream io.Reader, resolve replayResolver) (*replayCursor, error)
 	}
 	if actual := frameDigest(initial); header.Digest != actual {
 		return nil, errors.Join(&ReplayDivergence{Tick: 0, Expected: header.Digest, Actual: actual}, world.Close())
+	}
+	if header.RegionGrid != nil && (initial.RegionGrid == nil || *header.RegionGrid != *initial.RegionGrid) {
+		return nil, errors.Join(errors.New("replay header regional grid differs from the initial frame"), world.Close())
 	}
 	return &replayCursor{scanner: scanner, header: header, world: world, frame: initial,
 		history: newHistory(header.Config.RewindTicks, initial), offset: int64(len(scanner.Bytes()))}, nil
@@ -280,6 +285,9 @@ func (c *replayCursor) walk(allowPrefix bool, through *Tick, visit func(*replayC
 		frame, err := c.world.Step(input, c.history)
 		if err == nil {
 			frame, err = normalizeFrame(frame, input, c.header.Config)
+		}
+		if err == nil {
+			err = c.history.regions.validate(frame)
 		}
 		if err != nil {
 			return report, fmt.Errorf("replay tick %d: %w", next, err)

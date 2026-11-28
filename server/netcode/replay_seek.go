@@ -95,7 +95,7 @@ func BuildReplayIndex(source io.ReaderAt, size int64, rules ReplayRulesets, inte
 func (h *historyBuffer) fork() *historyBuffer {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
-	return &historyBuffer{latest: h.latest, frames: slices.Clone(h.frames)}
+	return &historyBuffer{latest: h.latest, frames: slices.Clone(h.frames), regions: h.regions.fork()}
 }
 
 // ReadRange restores the closest checkpoint at or before first. It verifies all

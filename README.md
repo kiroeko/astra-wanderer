@@ -13,7 +13,7 @@ Astra Wanderer 是一个开发中的 2D 开放世界多人角色扮演游戏。�
 | 领域 | 源码 | 文档 |
 | --- | --- | --- |
 | 服务端与持久化 | [Go 服务端](server/) | [目录与构建](docs/server/README.md) · [数据所有权与存储](docs/server/DATA.md) · [能力对照与验收](docs/server/CAPABILITIES.md) |
-| 实时联网 | [房间库](server/netcode/) · [Protobuf](network/) · [C# SDK](client/network/) | [协议与时序](docs/network/PROTOCOL.md) · [字段同步](docs/network/STATE_SCHEMA.md) · [预测、回溯与弱网验收](docs/network/QUALITY.md) · [录制与回放](docs/server/REPLAY.md) |
+| 实时联网 | [房间库](server/netcode/) · [Protobuf](network/) · [C# SDK](client/network/) | [协议与时序](docs/network/PROTOCOL.md) · [开放世界区域订阅](docs/network/PROTOCOL.md#开放世界的区域订阅) · [字段同步](docs/network/STATE_SCHEMA.md) · [预测、回溯与弱网验收](docs/network/QUALITY.md) · [录制与回放](docs/server/REPLAY.md) |
 | 游戏模拟 | [C++ 模拟](simulation/) · [Go 玩法](server/gameplay/) | [模拟边界](docs/simulation/README.md) · [角色、属性与 Buff 协议](docs/simulation/PROTOCOL.md) · [NPC 行为树](docs/simulation/BEHAVIOR_TREE.md) |
 | 客户端与美术 | [Godot 工程](client/game/) | [客户端与操作](docs/client/README.md) · [美术资源](docs/client/ART.md) |
 | 运营工具 | [React 前端](admin/) | [运营台的启动与使用](docs/admin/README.md) |

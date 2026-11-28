@@ -478,8 +478,11 @@ type Welcome struct {
 	InputQueueSize            uint32                 `protobuf:"varint,15,opt,name=input_queue_size,json=inputQueueSize,proto3" json:"input_queue_size,omitempty"`
 	MaxViewExtrapolationTicks *uint32                `protobuf:"varint,16,opt,name=max_view_extrapolation_ticks,json=maxViewExtrapolationTicks,proto3,oneof" json:"max_view_extrapolation_ticks,omitempty"`
 	StateContracts            *StateContracts        `protobuf:"bytes,17,opt,name=state_contracts,json=stateContracts,proto3" json:"state_contracts,omitempty"`
-	unknownFields             protoimpl.UnknownFields
-	sizeCache                 protoimpl.SizeCache
+	// This snapshot's record baseline follows in ordered RecordPatch messages.
+	// Until the final part arrives, the seat has no committed record view.
+	RecordBaselinePending bool `protobuf:"varint,18,opt,name=record_baseline_pending,json=recordBaselinePending,proto3" json:"record_baseline_pending,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
 }
 
 func (x *Welcome) Reset() {
@@ -629,6 +632,13 @@ func (x *Welcome) GetStateContracts() *StateContracts {
 		return x.StateContracts
 	}
 	return nil
+}
+
+func (x *Welcome) GetRecordBaselinePending() bool {
+	if x != nil {
+		return x.RecordBaselinePending
+	}
+	return false
 }
 
 type StateContracts struct {
@@ -951,8 +961,12 @@ type RecordPatch struct {
 	Upserts           []*StateRecord         `protobuf:"bytes,3,rep,name=upserts,proto3" json:"upserts,omitempty"`
 	Removed           []*RecordKey           `protobuf:"bytes,4,rep,name=removed,proto3" json:"removed,omitempty"`
 	LastInputSequence uint64                 `protobuf:"varint,5,opt,name=last_input_sequence,json=lastInputSequence,proto3" json:"last_input_sequence,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// Parts of one atomic view change have identical epoch, tick and input
+	// watermark. Indices start at zero. Only the final part commits the view.
+	PartIndex     uint32 `protobuf:"varint,6,opt,name=part_index,json=partIndex,proto3" json:"part_index,omitempty"`
+	MoreParts     bool   `protobuf:"varint,7,opt,name=more_parts,json=moreParts,proto3" json:"more_parts,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *RecordPatch) Reset() {
@@ -1018,6 +1032,20 @@ func (x *RecordPatch) GetLastInputSequence() uint64 {
 		return x.LastInputSequence
 	}
 	return 0
+}
+
+func (x *RecordPatch) GetPartIndex() uint32 {
+	if x != nil {
+		return x.PartIndex
+	}
+	return 0
+}
+
+func (x *RecordPatch) GetMoreParts() bool {
+	if x != nil {
+		return x.MoreParts
+	}
+	return false
 }
 
 type Move struct {
@@ -1834,7 +1862,7 @@ const file_astra_v1_network_proto_rawDesc = "" +
 	"\aversion\x18\x01 \x01(\rR\aversion\x12\x12\n" +
 	"\x04room\x18\x02 \x01(\tR\x04room\x12\x16\n" +
 	"\x06ticket\x18\x03 \x01(\fR\x06ticket\x12!\n" +
-	"\fresume_token\x18\x04 \x01(\fR\vresumeToken\"\xb6\x06\n" +
+	"\fresume_token\x18\x04 \x01(\fR\vresumeToken\"\xee\x06\n" +
 	"\aWelcome\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\rR\aversion\x12\x12\n" +
 	"\x04room\x18\x02 \x01(\tR\x04room\x12\x19\n" +
@@ -1853,7 +1881,8 @@ const file_astra_v1_network_proto_rawDesc = "" +
 	"\arecords\x18\x0e \x03(\v2\x1d.astra.network.v1.StateRecordR\arecords\x12(\n" +
 	"\x10input_queue_size\x18\x0f \x01(\rR\x0einputQueueSize\x12D\n" +
 	"\x1cmax_view_extrapolation_ticks\x18\x10 \x01(\rH\x00R\x19maxViewExtrapolationTicks\x88\x01\x01\x12I\n" +
-	"\x0fstate_contracts\x18\x11 \x01(\v2 .astra.network.v1.StateContractsR\x0estateContractsB\x1f\n" +
+	"\x0fstate_contracts\x18\x11 \x01(\v2 .astra.network.v1.StateContractsR\x0estateContracts\x126\n" +
+	"\x17record_baseline_pending\x18\x12 \x01(\bR\x15recordBaselinePendingB\x1f\n" +
 	"\x1d_max_view_extrapolation_ticks\"X\n" +
 	"\x0eStateContracts\x12F\n" +
 	"\vcollections\x18\x01 \x03(\v2$.astra.network.v1.CollectionContractR\vcollections\"\xb9\x01\n" +
@@ -1881,13 +1910,17 @@ const file_astra_v1_network_proto_rawDesc = "" +
 	"\x02id\x18\x02 \x01(\tR\x02id\"P\n" +
 	"\vStateRecord\x12-\n" +
 	"\x03key\x18\x01 \x01(\v2\x1b.astra.network.v1.RecordKeyR\x03key\x12\x12\n" +
-	"\x04data\x18\x02 \x01(\fR\x04data\"\xd7\x01\n" +
+	"\x04data\x18\x02 \x01(\fR\x04data\"\x95\x02\n" +
 	"\vRecordPatch\x12\x14\n" +
 	"\x05epoch\x18\x01 \x01(\x04R\x05epoch\x12\x12\n" +
 	"\x04tick\x18\x02 \x01(\x04R\x04tick\x127\n" +
 	"\aupserts\x18\x03 \x03(\v2\x1d.astra.network.v1.StateRecordR\aupserts\x125\n" +
 	"\aremoved\x18\x04 \x03(\v2\x1b.astra.network.v1.RecordKeyR\aremoved\x12.\n" +
-	"\x13last_input_sequence\x18\x05 \x01(\x04R\x11lastInputSequence\"T\n" +
+	"\x13last_input_sequence\x18\x05 \x01(\x04R\x11lastInputSequence\x12\x1d\n" +
+	"\n" +
+	"part_index\x18\x06 \x01(\rR\tpartIndex\x12\x1d\n" +
+	"\n" +
+	"more_parts\x18\a \x01(\bR\tmoreParts\"T\n" +
 	"\x04Move\x12\x14\n" +
 	"\x05epoch\x18\x01 \x01(\x04R\x05epoch\x12\x1a\n" +
 	"\bsequence\x18\x02 \x01(\x04R\bsequence\x12\f\n" +

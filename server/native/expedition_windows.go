@@ -46,7 +46,7 @@ type expeditionFrame struct {
 type expedition struct {
 	lib       *Library
 	rate      uint32
-	initial   []byte
+	layout    *exploration.Layout
 	handle    uintptr
 	players   [ExpeditionPlayerCapacity]netcode.ActorID
 	profiles  [ExpeditionPlayerCapacity]nativePlayerProfile
@@ -57,32 +57,52 @@ type expedition struct {
 }
 
 func (lib *Library) NewExpedition(initial []byte) (netcode.World, error) {
-	e := &expedition{lib: lib, initial: slices.Clone(initial)}
+	e := &expedition{lib: lib}
+	if len(initial) > 0 {
+		var layout exploration.Layout
+		if err := json.Unmarshal(initial, &layout); err != nil {
+			return nil, err
+		}
+		if err := layout.Validate(); err != nil {
+			return nil, err
+		}
+		e.layout, e.drops = &layout, layout.Drop != nil
+	}
 	if err := e.SetTickRate(netcode.DefaultRoomConfig().TicksPerSecond); err != nil {
 		return nil, err
+	}
+	// A live map catalog supplies a grid. Older journals reproduce their
+	// original initial frames without regional records.
+	if e.layout != nil && e.layout.RecordGrid != nil {
+		return &regionalExpedition{e}, nil
 	}
 	return e, nil
 }
 
+type regionalExpedition struct{ *expedition }
+
+func (e *regionalExpedition) RecordGrid() netcode.RecordGrid { return *e.layout.RecordGrid }
+
+func (e *regionalExpedition) InitialFrame() (netcode.Frame, error) {
+	frame, err := e.expedition.InitialFrame()
+	if err == nil {
+		frame.RegionChanges, err = e.layout.PortalRecords()
+	}
+	return frame, err
+}
+
 func (e *expedition) SetTickRate(rate uint32) error {
 	var handle uintptr
-	if len(e.initial) == 0 {
+	layout := e.layout
+	if layout == nil {
 		handle, _, _ = e.lib.expeditionCreate.Call(uintptr(rate))
 	} else {
-		var layout exploration.Layout
-		if err := json.Unmarshal(e.initial, &layout); err != nil {
-			return err
-		}
-		if err := layout.Validate(); err != nil {
-			return err
-		}
 		handle, _, _ = e.lib.expeditionCreateMap.Call(
 			uintptr(unsafe.Pointer(&layout.Bounds)), uintptr(unsafe.Pointer(&layout.Camp)), uintptr(layout.DetectionRange),
 			uintptr(unsafe.Pointer(unsafe.SliceData(layout.Blockers))), uintptr(len(layout.Blockers)),
 			uintptr(unsafe.Pointer(unsafe.SliceData(layout.Guards))), uintptr(len(layout.Guards)), uintptr(rate),
 		)
 		runtime.KeepAlive(layout)
-		e.drops = layout.Drop != nil
 	}
 	if handle == 0 {
 		return errors.New("cannot load the C++ expedition map")

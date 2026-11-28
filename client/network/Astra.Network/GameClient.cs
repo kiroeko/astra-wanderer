@@ -1,4 +1,3 @@
-using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Astra.Network.Wire;
@@ -21,7 +20,7 @@ public sealed class GameClient : IDisposable
     private readonly List<PendingAction> _pending = [];
     private readonly List<ActionReceipt> _results = [];
     private readonly List<WorldNotice> _events = [];
-    private readonly Dictionary<RoomRecordKey, ReadOnlyMemory<byte>> _records = [];
+    private readonly RoomRecordReplica _records = new();
     private readonly Stopwatch _time = Stopwatch.StartNew();
     private NativeTransport? _transport;
     private ServerClock? _clock;
@@ -57,7 +56,6 @@ public sealed class GameClient : IDisposable
         _remote = new RemoteTimeline(_options.SnapshotHistorySize, _options.ExtrapolationTicks);
         _probes = new HeartbeatProbes(_options.ProbeTimeout);
         _snapshotTiming = new SnapshotTiming(_options);
-        Records = new ReadOnlyDictionary<RoomRecordKey, ReadOnlyMemory<byte>>(_records);
     }
 
     public ClientState State { get; private set; }
@@ -90,9 +88,11 @@ public sealed class GameClient : IDisposable
     // Results and events belong to the most recent Update.
     public ReadOnlySpan<ActionReceipt> Results => CollectionsMarshal.AsSpan(_results);
     public ReadOnlySpan<WorldNotice> Events => CollectionsMarshal.AsSpan(_events);
-    public IReadOnlyDictionary<RoomRecordKey, ReadOnlyMemory<byte>> Records { get; }
-    public ulong RecordsTick { get; private set; }
-    public ulong RecordsInputAcknowledged { get; private set; }
+    public IReadOnlyDictionary<RoomRecordKey, ReadOnlyMemory<byte>> Records => _records.Records;
+    /// <summary>True once this connection has received its full authoritative record baseline.</summary>
+    public bool RecordsReady => _records.Ready;
+    public ulong RecordsTick => _records.Tick;
+    public ulong RecordsInputAcknowledged => _records.InputAcknowledged;
     public event System.Action<ActionPrediction>? PredictionChanged;
     /// <summary>Reports each new predicted tick during Update.</summary>
     public event System.Action<PredictionStep>? PredictionStepped;
@@ -162,9 +162,7 @@ public sealed class GameClient : IDisposable
     {
         _transport?.Dispose();
         _transport = null;
-        _records.Clear();
-        RecordsTick = 0;
-        RecordsInputAcknowledged = 0;
+        _records.Reset();
         ActiveStateContracts = null;
         State = ClientState.Disconnected;
     }
@@ -338,12 +336,11 @@ public sealed class GameClient : IDisposable
         }
         if (packet.Result is { } result && result.Epoch == _epoch && ReceiveResult(result))
             _lastRoomActivity = now;
-        if (packet.Records is { } records && records.Epoch == _epoch && records.Tick > RecordsTick)
+        if (packet.Records is { } records && records.Epoch == _epoch)
         {
-            ApplyRecords(records.Tick, records.Upserts, records.Removed);
-            RecordsInputAcknowledged = records.LastInputSequence;
+            if (_records.Apply(records) is { } update)
+                AuthorityUpdated?.Invoke(update);
             _lastRoomActivity = now;
-            AuthorityUpdated?.Invoke(new(records.Tick, AuthorityStream.Records, false) { ConsumedInputSequence = records.LastInputSequence });
         }
         if (packet.Events is { } events && events.Epoch == _epoch && events.Tick > _eventTick)
         {
@@ -379,8 +376,7 @@ public sealed class GameClient : IDisposable
             throw new InvalidDataException("Invalid room state contracts.");
         CheckingStateContracts?.Invoke(contracts);
         ActiveStateContracts = contracts;
-        ApplyRecords(frame.Tick, welcome.Records, Array.Empty<Wire.RecordKey>());
-        RecordsInputAcknowledged = baseline.LastInputSequence;
+        _records.BeginBaseline(welcome);
         _latest = frame;
         _token = welcome.ResumeToken;
         ActorId = welcome.ActorId;
@@ -407,55 +403,8 @@ public sealed class GameClient : IDisposable
             pending.Sent = false;
         State = ClientState.Active;
         AuthorityUpdated?.Invoke(new(frame.Tick, AuthorityStream.Snapshot, true) { ConsumedInputSequence = baseline.LastInputSequence });
-        AuthorityUpdated?.Invoke(new(frame.Tick, AuthorityStream.Records, true) { ConsumedInputSequence = baseline.LastInputSequence });
-    }
-
-    private void ApplyRecords(ulong tick, IList<StateRecord> upserts, IList<Wire.RecordKey> removed)
-    {
-        const int maximumRecords = 128;
-        if (tick >= (1UL << 52) || removed.Count > maximumRecords || upserts.Count > maximumRecords)
-            throw new InvalidDataException("Invalid room record patch bounds.");
-        if (upserts.Count == 0 && removed.Count == 0)
-        {
-            RecordsTick = tick;
-            return;
-        }
-        var applied = new HashSet<RoomRecordKey>();
-        foreach (var entry in removed)
-        {
-            var key = ParseRecordKey(entry);
-            if (!applied.Add(key) || !_records.Remove(key))
-                throw new InvalidDataException("Invalid room record removal.");
-        }
-        foreach (var entry in upserts)
-        {
-            var key = ParseRecordKey(entry.Key);
-            if (!applied.Add(key) || entry.Data.Length > 1024)
-                throw new InvalidDataException("Invalid room record value.");
-            _records[key] = entry.Data.Memory;
-        }
-        if (_records.Count > maximumRecords)
-            throw new InvalidDataException("Room record capacity exceeded.");
-        RecordsTick = tick;
-    }
-
-    private static RoomRecordKey ParseRecordKey(Wire.RecordKey? key)
-    {
-        if (key is null || !ValidRecordName(key.Collection, 32) || !ValidRecordName(key.Id, 48))
-            throw new InvalidDataException("Invalid room record key.");
-        return new RoomRecordKey(key.Collection, key.Id);
-    }
-
-    private static bool ValidRecordName(string name, int maximumLength)
-    {
-        if (name.Length == 0 || name.Length > maximumLength)
-            return false;
-        foreach (var character in name)
-        {
-            if (character is not (>= 'a' and <= 'z' or >= '0' and <= '9' or '-' or '_' or '.'))
-                return false;
-        }
-        return true;
+        if (RecordsReady)
+            AuthorityUpdated?.Invoke(new(frame.Tick, AuthorityStream.Records, true) { ConsumedInputSequence = baseline.LastInputSequence });
     }
 
     private bool ReceiveResult(ActionResult result)

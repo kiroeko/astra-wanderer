@@ -30,9 +30,13 @@ func TestSchemaFieldPatchesAndLimits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	changed, removed := recordChanges(first, next)
-	if len(changed) != 0 || len(removed) != 1 || removed[0].Id != "north.optional" {
-		t.Fatalf("incorrect field removal %v %v", changed, removed)
+	transfer := recordTransfer{previous: first, current: next}
+	if !transfer.advance() {
+		t.Fatal("missing field removal")
+	}
+	patch := transfer.nextPart(1)
+	if len(patch.Upserts) != 0 || len(patch.Removed) != 1 || patch.Removed[0].Id != "north.optional" || patch.MoreParts {
+		t.Fatalf("incorrect field removal %v", patch)
 	}
 	if _, err := schema.Bind("north", 0, &struct{ Count float64 }{}); err == nil {
 		t.Fatal("registered a type mismatch")

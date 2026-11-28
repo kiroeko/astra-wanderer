@@ -65,22 +65,24 @@ type roomInput struct {
 }
 
 type seat struct {
-	id           ActorID
-	principal    string
-	checkpoint   *ActorCheckpoint
-	token        [resumeTokenBytes]byte
-	peer         *peer
-	expires      Tick
-	welcomed     bool
-	baselineTick Tick
-	move         Direction
-	moveTick     Tick
-	moveSequence uint64
-	stepInputs   seatInputs
-	actionSeq    uint64
-	results      []wire.ActionResult
-	lastPing     Tick
-	records      []RoomRecord
+	id             ActorID
+	principal      string
+	checkpoint     *ActorCheckpoint
+	token          [resumeTokenBytes]byte
+	peer           *peer
+	expires        Tick
+	welcomed       bool
+	baselineTick   Tick
+	move           Direction
+	moveTick       Tick
+	moveSequence   uint64
+	stepInputs     seatInputs
+	actionSeq      uint64
+	results        []wire.ActionResult
+	lastPing       Tick
+	records        []RoomRecord
+	regionView     regionViewCache
+	recordTransfer *recordTransfer
 }
 
 type Room struct {
@@ -177,6 +179,10 @@ func (r *Room) HistoricalActor(tick Tick, id ActorID) (ActorState, Tick, bool) {
 
 func (r *Room) HistoricalRecord(tick Tick, collection, id string) (RoomRecord, Tick, bool) {
 	return r.latest.RecordAt(tick, collection, id)
+}
+
+func (r *Room) HistoricalRegion(tick Tick, collection, id string) (RegionChange, Tick, bool) {
+	return r.latest.RegionAt(tick, collection, id)
 }
 
 // Err reports a room failure independently of the other rooms.
@@ -328,6 +334,8 @@ func (r *Room) detachExpired(tick Tick, input *TickInput) {
 			r.membersChanged = true
 			s.welcomed = false
 			s.records = nil
+			s.recordTransfer = nil
+			s.regionView = regionViewCache{}
 			s.expires = tick + Tick(r.config.ResumeTicks)
 			s.move = Direction{}
 		}
@@ -383,6 +391,9 @@ func (r *Room) join(in roomInput, join *wire.Join, input *TickInput) error {
 		input.Seats = append(input.Seats, SeatChange{Actor: s.id, Join: true, Initial: in.admission.ActorData})
 	}
 	s.peer = p
+	s.records = nil
+	s.recordTransfer = nil
+	s.regionView = regionViewCache{}
 	s.stepInputs.resume()
 	r.membersChanged = true
 	s.move = Direction{}
@@ -454,6 +465,9 @@ func (r *Room) advance(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if err := r.latest.regions.validate(frame); err != nil {
+		return fmt.Errorf("invalid regional world output at tick %d: %w", input.Tick, err)
+	}
 	r.updateOccupancy()
 	var batch RoomEvents
 	hasEvents := len(frame.Events) != 0 && (r.commitEvents != nil || r.observe != nil)
@@ -471,7 +485,7 @@ func (r *Room) advance(ctx context.Context) error {
 		}
 	}
 	r.tick = input.Tick
-	r.latest.append(r.tick, frame)
+	frame.Records = r.latest.append(r.tick, frame)
 	for index := range frame.Actors {
 		actor := &frame.Actors[index]
 		if seat := r.seats[actor.ID]; seat != nil && seat.checkpoint != nil {
@@ -612,8 +626,9 @@ func (r *Room) sendResult(s *seat, result *wire.ActionResult) {
 
 func (r *Room) publish(ids []ActorID, frame Frame) {
 	var fullEvents []byte
-	if r.visible == nil {
-		fullEvents = r.encodeEvents(frame.Events, nil, false)
+	perSeatEvents := len(frame.Events) != 0 && (r.visible != nil || hasPositionedEvents(frame.Events))
+	if !perSeatEvents {
+		fullEvents = r.encodeEvents(frame.Events, nil, ActorState{})
 	}
 	var fullActors []*wire.Actor
 	for _, id := range ids {
@@ -621,20 +636,23 @@ func (r *Room) publish(ids []ActorID, frame Frame) {
 		if s.peer == nil || s.peer.gone.Load() || s.peer.stop.Load() {
 			continue
 		}
-		recordsView, fits := r.recordView(id, frame)
-		if !fits {
-			s.peer.fail(wire.FailureCode_FAILURE_CODE_RECORD_VIEW_LIMIT)
-			continue
+		var recordsView []RoomRecord
+		if s.recordTransfer == nil {
+			var fits bool
+			recordsView, fits = r.recordView(id, frame)
+			if !fits {
+				s.peer.fail(wire.FailureCode_FAILURE_CODE_RECORD_VIEW_LIMIT)
+				continue
+			}
 		}
 		sendSnapshot := !s.welcomed || r.tick%Tick(r.config.SnapshotIntervalTicks) == 0
 		var actors []*wire.Actor
-		events := fullEvents
+		var visible []ActorState
 		if r.visible != nil && (sendSnapshot || len(frame.Events) != 0) {
-			visible := r.actorView(frame.Actors, id)
+			visible = r.actorView(frame.Actors, id)
 			if sendSnapshot {
 				actors = encodeActors(visible)
 			}
-			events = r.encodeEvents(frame.Events, visible, true)
 		} else if sendSnapshot {
 			if fullActors == nil {
 				fullActors = encodeActors(frame.Actors)
@@ -642,11 +660,7 @@ func (r *Room) publish(ids []ActorID, frame Frame) {
 			actors = fullActors
 		}
 		if !s.welcomed {
-			s.records = recordsView
-			var records []*wire.StateRecord
-			for _, record := range s.records {
-				records = append(records, wireRecord(record))
-			}
+			records, inline := inlineRecordBaseline(recordsView)
 			snapshot := &wire.Snapshot{Epoch: r.epoch, Tick: uint64(r.tick), LastMoveSequence: s.moveSequence,
 				LastInputSequence: s.stepInputs.consumed, Actors: actors}
 			s.peer.sendReliable(packetBytes(&wire.Packet{Body: &wire.Packet_Welcome{Welcome: &wire.Welcome{
@@ -658,10 +672,16 @@ func (r *Room) publish(ids []ActorID, frame Frame) {
 				InputQueueSize:            uint32(r.config.InputQueueSize),
 				MaxViewExtrapolationTicks: &r.config.MaxViewExtrapolationTicks,
 				StateContracts:            r.stateContracts,
+				RecordBaselinePending:     !inline,
 			}}}))
 			s.welcomed = true
 			s.baselineTick = r.tick
 			s.peer.joined.Store(true)
+			if inline {
+				s.records = recordsView
+			} else {
+				r.publishRecords(s, recordsView)
+			}
 			continue
 		}
 		if sendSnapshot {
@@ -670,6 +690,11 @@ func (r *Room) publish(ids []ActorID, frame Frame) {
 				LastInputSequence: s.stepInputs.consumed,
 			}}})
 			s.peer.snapshot.Store(&datagram{data: data})
+		}
+		events := fullEvents
+		if perSeatEvents {
+			receiver, _ := findActor(frame.Actors, id)
+			events = r.encodeEvents(frame.Events, visible, receiver)
 		}
 		if events != nil {
 			s.peer.sendReliable(events)
@@ -692,13 +717,23 @@ func (r *Room) actorView(actors []ActorState, id ActorID) []ActorState {
 	return result
 }
 
-func (r *Room) encodeEvents(events []WorldEvent, actors []ActorState, restricted bool) []byte {
+func (r *Room) encodeEvents(events []WorldEvent, actors []ActorState, receiver ActorState) []byte {
 	if len(events) == 0 {
 		return nil
 	}
 	items := make([]*wire.WorldEvent, 0, len(events))
+	var center regionCell
+	if idx := r.latest.regions; idx != nil && receiver.ID != 0 {
+		center = idx.grid.cell(receiver.Space, receiver.X, receiver.Z)
+	}
 	for _, event := range events {
-		if restricted {
+		if p := event.Area; p != nil {
+			grid := r.latest.regions.grid
+			if receiver.ID == 0 || !grid.contains(center, grid.cell(p.Space, p.X, p.Z)) {
+				continue
+			}
+		}
+		if r.visible != nil {
 			_, sourceVisible := findActor(actors, event.Source)
 			_, targetVisible := findActor(actors, event.Target)
 			if event.Source != 0 && !sourceVisible || event.Target != 0 && !targetVisible {

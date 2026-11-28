@@ -62,3 +62,23 @@ func TestReplayPrefixChecksEveryCompleteLine(t *testing.T) {
 		t.Fatalf("divergence %+v, report %+v: %v", divergence, report, err)
 	}
 }
+
+func TestReplayLoadsLargeAuthoredMapHeader(t *testing.T) {
+	initial := bytes.Repeat([]byte("map "), (7<<20)/4)
+	factory := func(data []byte) (World, error) {
+		if !bytes.Equal(initial, data) {
+			return nil, errors.New("lost authored map data")
+		}
+		return makeTestWorld(data)
+	}
+	var journal bytes.Buffer
+	room, err := newRoom("large-map", RoomOptions{Config: DefaultRoomConfig(), Initial: initial, NewWorld: factory, Record: &journal})
+	if err != nil {
+		t.Fatal(err)
+	}
+	advanceTest(t, room, 1)
+	room.finish(nil)
+	if report, err := ReplayPrefix(&journal, factory, nil); err != nil || !report.Complete || report.LastTick != 1 {
+		t.Fatalf("large map replay: %+v, %v", report, err)
+	}
+}

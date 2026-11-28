@@ -1,13 +1,33 @@
+using System.Text.Json;
+
 namespace Astra.Network;
 
 public sealed record BackendMapRect(Position Min, Position Max);
 public sealed record BackendPortal(string Key, string Name, Position Position, int Radius);
 public sealed record BackendMap(string Key, string Name, BackendMapRect Bounds, Position Camp, bool Indoor,
-    BackendMapRect[]? Blockers, BackendPortal[]? Portals);
+    BackendMapRect[]? Blockers);
 public sealed record BackendLoot(string Id, Position Position, BackendItem Item, long Experience);
 public sealed record BackendProgress(int Level, long Experience);
 public sealed record BackendExploration(BackendProgress Progress, BackendLoot[] Drops);
 public sealed record BackendPickup(string Id, BackendItem Item, long Experience, BackendProgress Progress);
+
+public static class ExplorationPortalView
+{
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+
+    /// <summary>Read the portals in the client's last committed area of interest.</summary>
+    public static BackendPortal[] ReadVisiblePortals(this GameClient client)
+    {
+        var portals = new List<BackendPortal>();
+        foreach (var (key, data) in client.Records)
+        {
+            if (key.Collection == "portals")
+                portals.Add(JsonSerializer.Deserialize<BackendPortal>(data.Span, Json)
+                    ?? throw new InvalidDataException("Missing exploration portal data."));
+        }
+        return portals.ToArray();
+    }
+}
 
 public sealed partial class BackendClient
 {

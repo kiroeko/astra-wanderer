@@ -11,7 +11,7 @@
 | `float64` | 有限 `float64` | 有限 `double` | `interpolate: true` 开启线性插值 |
 | `string` | UTF-8 `string` | `string` | 保持下界值 |
 
-一个字段占一条 `RoomRecord`。集合名来自 `collection`，记录 ID 为 `对象ID.字段名`，值为 UTF-8 JSON 标量。字段名最多 32 个字符，可用小写 ASCII 字母、数字、下划线和连字符。合成 ID 最多 48 个字符。单字段编码后最多 1024 字节，整房最多 1024 条、256 KiB，每个席位筛选后的记录最多 128 条、24 KiB。[记录容量与超额处理](PROTOCOL.md#自定义玩法记录)
+一个字段占一条 `RoomRecord`。集合名来自 `collection`，记录 ID 为 `对象ID.字段名`，值为 UTF-8 JSON 标量。字段名最多 32 个字符，可用小写 ASCII 字母、数字、下划线和连字符。合成 ID 最多 48 个字符。单字段编码后最多 1,024 字节。超过单包预算的视图分批发送。[区域筛选与发送预算](PROTOCOL.md#开放世界的区域订阅)
 
 ## Go 发布
 
@@ -33,6 +33,18 @@ frame.Records, err = binding.AppendRecords(frame.Records)
 ```
 
 默认按导出成员名的小写形式绑定，也可用 Go 的 `json` 标签指定名字。每个字段有独立的值，房间只向接收者发送变化的字段。Go 指针为 nil 时省略字段，接收者会收到移除。整个对象停止发布时，其所有字段退出视野。`Bind` 的第二个参数指定字段所有者，0 表示公开，房间仍可用 `VisibleRecord` 收窄可见范围。
+
+### 发布区域机关
+
+放在地图上的对象可以复用同一个字段声明和绑定。世界通过 `RecordGrid()` 返回格子边长及订阅半径，房间根据玩家权威坐标维护订阅。初始化时发布每个对象一次。后续每个 tick 只访问玩法本次改动或移动过的绑定。
+
+```go
+// InitialFrame publishes every gate. In Step, visit only dirty gates.
+frame.RegionChanges, err = binding.AppendRegionChanges(frame.RegionChanges, space, x, z)
+if err != nil { return netcode.Frame{}, err }
+```
+
+相同位置及值不会产生变更。对象搬家会重定位各字段，可选字段变回 nil 时自动删除对应键。玩法销毁对象时调用 `frame.RegionChanges = binding.RemoveRegionRecords(frame.RegionChanges)`。一个 tick 内先完成同一对象的全部玩法修改，再发布一次。客户端走远只改变该席位的订阅，服务端继续保留对象。[完整网络协议](PROTOCOL.md#开放世界的区域订阅)
 
 ## C# 消费
 

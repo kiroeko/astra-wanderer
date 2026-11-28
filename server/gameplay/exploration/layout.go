@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/kiroeko/astra-wanderer/server/netcode"
@@ -50,27 +51,28 @@ type Drop struct {
 }
 
 type Layout struct {
-	Key            string   `json:"key"`
-	Name           string   `json:"name"`
-	Parent         string   `json:"parent,omitempty"`
-	Capacity       int      `json:"capacity"`
-	Bounds         Rect     `json:"bounds"`
-	Camp           Point    `json:"camp"`
-	Blockers       []Rect   `json:"blockers"`
-	Guards         []Point  `json:"guards"`
-	DetectionRange int32    `json:"detection_range"`
-	Portals        []Portal `json:"portals"`
-	Drop           *Drop    `json:"drop,omitempty"`
+	Key            string              `json:"key"`
+	Name           string              `json:"name"`
+	Parent         string              `json:"parent,omitempty"`
+	Capacity       int                 `json:"capacity"`
+	Bounds         Rect                `json:"bounds"`
+	Camp           Point               `json:"camp"`
+	Blockers       []Rect              `json:"blockers"`
+	Guards         []Point             `json:"guards"`
+	DetectionRange int32               `json:"detection_range"`
+	Portals        []Portal            `json:"portals"`
+	RecordGrid     *netcode.RecordGrid `json:"record_grid,omitempty"`
+	Drop           *Drop               `json:"drop,omitempty"`
+	portalIndex    map[string]int
 }
 
 type MapView struct {
-	Key      string   `json:"key"`
-	Name     string   `json:"name"`
-	Bounds   Rect     `json:"bounds"`
-	Camp     Point    `json:"camp"`
-	Indoor   bool     `json:"indoor"`
-	Blockers []Rect   `json:"blockers"`
-	Portals  []Portal `json:"portals"`
+	Key      string `json:"key"`
+	Name     string `json:"name"`
+	Bounds   Rect   `json:"bounds"`
+	Camp     Point  `json:"camp"`
+	Indoor   bool   `json:"indoor"`
+	Blockers []Rect `json:"blockers"`
 }
 
 func (m *Layout) View() *MapView {
@@ -78,7 +80,52 @@ func (m *Layout) View() *MapView {
 		return nil
 	}
 	return &MapView{Key: m.Key, Name: m.Name, Bounds: m.Bounds, Camp: m.Camp, Indoor: m.Parent != "",
-		Blockers: m.Blockers, Portals: m.Portals}
+		Blockers: m.Blockers}
+}
+
+func (m Layout) Portal(key string) (Portal, bool) {
+	if m.portalIndex != nil {
+		i, found := m.portalIndex[key]
+		if found {
+			return m.Portals[i], true
+		}
+		return Portal{}, false
+	}
+	for _, portal := range m.Portals {
+		if portal.Key == key {
+			return portal, true
+		}
+	}
+	return Portal{}, false
+}
+
+// PortalRecords seeds regional replication once per room. The layout is immutable
+// during the room's lifetime, so its ordinals also identify records during replay.
+func (m Layout) PortalRecords() ([]netcode.RegionChange, error) {
+	changes := make([]netcode.RegionChange, 0, len(m.Portals))
+	for i, p := range m.Portals {
+		public := struct {
+			Key      string `json:"key"`
+			Name     string `json:"name"`
+			Position Point  `json:"position"`
+			Radius   int32  `json:"radius"`
+		}{p.Key, p.Name, p.Position, p.Radius}
+		data, err := json.Marshal(public)
+		if err != nil {
+			return nil, err
+		}
+		record := netcode.RoomRecord{Collection: "portals", ID: strconv.Itoa(i), Data: data}
+		changes = append(changes, netcode.RegionChange{Record: record, X: p.Position.X, Z: p.Position.Z})
+	}
+	return changes, nil
+}
+
+func (m Layout) RoomInitial() ([]byte, error) {
+	data, err := json.Marshal(m)
+	if err == nil && len(data) > netcode.MaxInitialBytes {
+		return nil, fmt.Errorf("exploration map %q exceeds the %d-byte initial data budget", m.Key, netcode.MaxInitialBytes)
+	}
+	return data, err
 }
 
 func (m Layout) Walkable(point Point) bool {
@@ -96,8 +143,16 @@ func (m Layout) Walkable(point Point) bool {
 func (m Layout) Validate() error {
 	if !validKey(m.Key) || !validLabel(m.Name) || m.Capacity < 1 || m.Capacity > 8 ||
 		!m.Bounds.valid() || len(m.Blockers) > 32 || len(m.Guards) < 1 || len(m.Guards) > 12 ||
-		m.DetectionRange < 1 || m.DetectionRange > 32_000 || len(m.Portals) > 8 {
+		m.DetectionRange < 1 || m.DetectionRange > 32_000 {
 		return fmt.Errorf("invalid exploration layout %q", m.Key)
+	}
+	if m.RecordGrid != nil {
+		if err := m.RecordGrid.Validate(); err != nil {
+			return fmt.Errorf("exploration layout %q: %w", m.Key, err)
+		}
+	}
+	if len(m.Portals) > m.RecordGrid.RecordLimit() {
+		return fmt.Errorf("exploration map %q exceeds the regional record budget", m.Key)
 	}
 	for _, rect := range m.Blockers {
 		if !rect.valid() || !m.Bounds.Contains(rect.Min) || !m.Bounds.Contains(rect.Max) {
@@ -149,14 +204,22 @@ func Load(path string) ([]Layout, error) {
 		return nil, fmt.Errorf("invalid exploration catalog version or contents")
 	}
 	byKey := make(map[string]Layout, len(catalog.Maps))
-	for _, m := range catalog.Maps {
+	for i := range catalog.Maps {
+		m := &catalog.Maps[i]
+		if m.RecordGrid == nil {
+			m.RecordGrid = &netcode.RecordGrid{CellSize: 8000, Radius: 1}
+		}
 		if err := m.Validate(); err != nil {
 			return nil, err
 		}
 		if _, found := byKey[m.Key]; found || m.Key == "arena" {
 			return nil, fmt.Errorf("duplicate or reserved map key %q", m.Key)
 		}
-		byKey[m.Key] = m
+		m.portalIndex = make(map[string]int, len(m.Portals))
+		for j, p := range m.Portals {
+			m.portalIndex[p.Key] = j
+		}
+		byKey[m.Key] = *m
 	}
 	for _, m := range catalog.Maps {
 		for _, p := range m.Portals {

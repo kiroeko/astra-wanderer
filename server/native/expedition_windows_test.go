@@ -5,13 +5,16 @@ package native
 import (
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/gameplay/exploration"
 	"github.com/kiroeko/astra-wanderer/server/netcode"
 	"github.com/kiroeko/astra-wanderer/server/wire"
 	"google.golang.org/protobuf/proto"
@@ -48,8 +51,30 @@ func TestExpeditionEightPlayersAndVisibilityOverUDP(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer lib.SetTestConditions(0, 0, 0)
+	// Supply the real expedition factory with a large authored layout. Only
+	// one portal is near either spawn. The rest must never enter either baseline.
+	layouts, err := exploration.Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	layout := layouts[0]
+	prototype := layout.Portals[0]
+	for i := 1; i < 5000; i++ {
+		door := prototype
+		door.Key = fmt.Sprintf("arch-%04d", i)
+		door.Name = strings.Repeat("门", 30)
+		door.Position = exploration.Point{X: -32_000 + int32(i%150)*45, Z: 17_000 + int32(i/150)*75}
+		if i == 1 {
+			door.Position = exploration.Point{X: 20_000, Z: 0}
+		}
+		layout.Portals = append(layout.Portals, door)
+	}
+	initial, err := layout.RoomInitial()
+	if err != nil || len(initial) <= 1<<20 {
+		t.Fatalf("expected a map larger than 1 MiB, got %d bytes: %v", len(initial), err)
+	}
 	room, err := server.AddRoom("expedition", netcode.RoomOptions{
-		Config: netcode.DefaultRoomConfig(), NewWorld: lib.NewExpedition, VisibleActor: ExpeditionVisible,
+		Config: netcode.DefaultRoomConfig(), Initial: initial, NewWorld: lib.NewExpedition, VisibleActor: ExpeditionVisible,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -141,6 +166,20 @@ func TestExpeditionEightPlayersAndVisibilityOverUDP(t *testing.T) {
 		return !slices.ContainsFunc(clients, func(client visitor) bool { return client.welcome == nil })
 	})
 	near, far := &clients[0], &clients[len(clients)-1]
+	for _, client := range clients {
+		wantKey := prototype.Key
+		if client.welcome.ActorId == far.welcome.ActorId {
+			wantKey = "arch-0001"
+		}
+		values := client.welcome.Records
+		if len(values) != 1 || values[0].GetKey().GetCollection() != "portals" {
+			t.Fatalf("expected one nearby portal for actor %d, got %d records", client.welcome.ActorId, len(values))
+		}
+		var portal struct{ Key string }
+		if err := json.Unmarshal(values[0].Data, &portal); err != nil || portal.Key != wantKey {
+			t.Fatalf("expected %s at this spawn, got %q: %v", wantKey, portal.Key, err)
+		}
+	}
 	visible := func(s *wire.Snapshot, id uint32) bool {
 		return slices.ContainsFunc(s.GetActors(), func(actor *wire.Actor) bool { return actor.Id == id })
 	}

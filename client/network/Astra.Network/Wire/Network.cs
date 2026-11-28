@@ -39,7 +39,7 @@ namespace Astra.Network.Wire {
             "ABIuCgZpbnB1dHMYDCABKAsyHC5hc3RyYS5uZXR3b3JrLnYxLklucHV0QmF0",
             "Y2hIAEIGCgRib2R5IksKBEpvaW4SDwoHdmVyc2lvbhgBIAEoDRIMCgRyb29t",
             "GAIgASgJEg4KBnRpY2tldBgDIAEoDBIUCgxyZXN1bWVfdG9rZW4YBCABKAwi",
-            "sQQKB1dlbGNvbWUSDwoHdmVyc2lvbhgBIAEoDRIMCgRyb29tGAIgASgJEhAK",
+            "0gQKB1dlbGNvbWUSDwoHdmVyc2lvbhgBIAEoDRIMCgRyb29tGAIgASgJEhAK",
             "CGFjdG9yX2lkGAMgASgNEhQKDHJlc3VtZV90b2tlbhgEIAEoDBIYChB0aWNr",
             "c19wZXJfc2Vjb25kGAUgASgNEhsKE21vdmVfaW50ZXJ2YWxfdGlja3MYBiAB",
             "KA0SHwoXc25hcHNob3RfaW50ZXJ2YWxfdGlja3MYByABKA0SFAoMcmV3aW5k",
@@ -50,74 +50,76 @@ namespace Astra.Network.Wire {
             "Y29yZHMYDiADKAsyHS5hc3RyYS5uZXR3b3JrLnYxLlN0YXRlUmVjb3JkEhgK",
             "EGlucHV0X3F1ZXVlX3NpemUYDyABKA0SKQocbWF4X3ZpZXdfZXh0cmFwb2xh",
             "dGlvbl90aWNrcxgQIAEoDUgAiAEBEjkKD3N0YXRlX2NvbnRyYWN0cxgRIAEo",
-            "CzIgLmFzdHJhLm5ldHdvcmsudjEuU3RhdGVDb250cmFjdHNCHwodX21heF92",
-            "aWV3X2V4dHJhcG9sYXRpb25fdGlja3MiSwoOU3RhdGVDb250cmFjdHMSOQoL",
-            "Y29sbGVjdGlvbnMYASADKAsyJC5hc3RyYS5uZXR3b3JrLnYxLkNvbGxlY3Rp",
-            "b25Db250cmFjdCKZAQoSQ29sbGVjdGlvbkNvbnRyYWN0EhIKCmNvbGxlY3Rp",
-            "b24YASABKAkSQAoGZmllbGRzGAIgAygLMjAuYXN0cmEubmV0d29yay52MS5D",
-            "b2xsZWN0aW9uQ29udHJhY3QuRmllbGRzRW50cnkaLQoLRmllbGRzRW50cnkS",
-            "CwoDa2V5GAEgASgJEg0KBXZhbHVlGAIgASgJOgI4ASJjCgpJbnB1dEJhdGNo",
-            "Eg0KBWVwb2NoGAEgASgEEhYKDmZpcnN0X3NlcXVlbmNlGAIgASgEEi4KB3Nh",
-            "bXBsZXMYAyADKAsyHS5hc3RyYS5uZXR3b3JrLnYxLklucHV0U2FtcGxlIjMK",
-            "C0lucHV0U2FtcGxlEhMKC2NsaWVudF90aWNrGAEgASgEEg8KB3BheWxvYWQY",
-            "AiABKAwiKwoJUmVjb3JkS2V5EhIKCmNvbGxlY3Rpb24YASABKAkSCgoCaWQY",
-            "AiABKAkiRQoLU3RhdGVSZWNvcmQSKAoDa2V5GAEgASgLMhsuYXN0cmEubmV0",
-            "d29yay52MS5SZWNvcmRLZXkSDAoEZGF0YRgCIAEoDCKlAQoLUmVjb3JkUGF0",
-            "Y2gSDQoFZXBvY2gYASABKAQSDAoEdGljaxgCIAEoBBIuCgd1cHNlcnRzGAMg",
-            "AygLMh0uYXN0cmEubmV0d29yay52MS5TdGF0ZVJlY29yZBIsCgdyZW1vdmVk",
-            "GAQgAygLMhsuYXN0cmEubmV0d29yay52MS5SZWNvcmRLZXkSGwoTbGFzdF9p",
-            "bnB1dF9zZXF1ZW5jZRgFIAEoBCI9CgRNb3ZlEg0KBWVwb2NoGAEgASgEEhAK",
-            "CHNlcXVlbmNlGAIgASgEEgkKAXgYAyABKBESCQoBehgEIAEoESKcAQoGQWN0",
-            "aW9uEg0KBWVwb2NoGAEgASgEEhAKCHNlcXVlbmNlGAIgASgEEgwKBGtpbmQY",
-            "AyABKA0SEwoLaXNzdWVkX3RpY2sYBCABKAQSEQoJdmlld190aWNrGAUgASgE",
-            "Eg8KB3BheWxvYWQYBiABKAwSKgoEdmlldxgHIAEoCzIcLmFzdHJhLm5ldHdv",
-            "cmsudjEuUmVuZGVyVmlldyJiCgpSZW5kZXJWaWV3EhEKCWZyb21fdGljaxgB",
-            "IAEoBBIPCgd0b190aWNrGAIgASgEEhAKCGZyYWN0aW9uGAMgASgNEh4KFmV4",
-            "dHJhcG9sYXRpb25fZnJhY3Rpb24YBCABKA0i3QEKBUFjdG9yEgoKAmlkGAEg",
-            "ASgNEgkKAXgYAiABKBESCQoBehgDIAEoERINCgVzcGFjZRgEIAEoDRIXCg9t",
-            "b3Rpb25fcmV2aXNpb24YBSABKA0SGwoTbW92ZV91bml0c19wZXJfdGljaxgG",
-            "IAEoERIOCgZoZWFsdGgYByABKBESEgoKbWF4X2hlYWx0aBgIIAEoERISCgpo",
-            "aXRfcmFkaXVzGAkgASgNEhoKEmF0dGFja19pbXBhY3RfdGljaxgKIAEoBBIZ",
-            "ChFhdHRhY2tfcmVhZHlfdGljaxgLIAEoBCKJAQoIU25hcHNob3QSDQoFZXBv",
-            "Y2gYASABKAQSDAoEdGljaxgCIAEoBBIaChJsYXN0X21vdmVfc2VxdWVuY2UY",
-            "AyABKAQSJwoGYWN0b3JzGAQgAygLMhcuYXN0cmEubmV0d29yay52MS5BY3Rv",
-            "chIbChNsYXN0X2lucHV0X3NlcXVlbmNlGAUgASgEImkKDEFjdGlvblJlc3Vs",
-            "dBINCgVlcG9jaBgBIAEoBBIQCghzZXF1ZW5jZRgCIAEoBBIMCgR0aWNrGAMg",
-            "ASgEEioKBGNvZGUYBCABKA4yHC5hc3RyYS5uZXR3b3JrLnYxLlJlc3VsdENv",
-            "ZGUiWgoKV29ybGRFdmVudBIMCgRraW5kGAEgASgNEg4KBnNvdXJjZRgCIAEo",
-            "DRIOCgZ0YXJnZXQYAyABKA0SDQoFdmFsdWUYBCABKBESDwoHcGF5bG9hZBgF",
-            "IAEoDCJSCgZFdmVudHMSDQoFZXBvY2gYASABKAQSDAoEdGljaxgCIAEoBBIr",
-            "CgVpdGVtcxgDIAMoCzIcLmFzdHJhLm5ldHdvcmsudjEuV29ybGRFdmVudCIk",
-            "CgRQaW5nEg0KBWVwb2NoGAEgASgEEg0KBW5vbmNlGAIgASgEIjkKBFBvbmcS",
-            "DQoFZXBvY2gYASABKAQSDQoFbm9uY2UYAiABKAQSEwoLc2VydmVyX3RpY2sY",
-            "AyABKAQiNgoHRmFpbHVyZRIrCgRjb2RlGAEgASgOMh0uYXN0cmEubmV0d29y",
-            "ay52MS5GYWlsdXJlQ29kZSq2AQoKUmVzdWx0Q29kZRIbChdSRVNVTFRfQ09E",
-            "RV9VTlNQRUNJRklFRBAAEhcKE1JFU1VMVF9DT0RFX0FQUExJRUQQARIYChRS",
-            "RVNVTFRfQ09ERV9SRUpFQ1RFRBACEhcKE1JFU1VMVF9DT0RFX0VYUElSRUQQ",
-            "AxIhCh1SRVNVTFRfQ09ERV9BTFJFQURZX1BST0NFU1NFRBAEEhwKGFJFU1VM",
-            "VF9DT0RFX09VVF9PRl9PUkRFUhAFKsQCCgtGYWlsdXJlQ29kZRIcChhGQUlM",
-            "VVJFX0NPREVfVU5TUEVDSUZJRUQQABIZChVGQUlMVVJFX0NPREVfUFJPVE9D",
-            "T0wQARIfChtGQUlMVVJFX0NPREVfUk9PTV9OT1RfRk9VTkQQAhIdChlGQUlM",
-            "VVJFX0NPREVfVU5BVVRIT1JJWkVEEAMSGgoWRkFJTFVSRV9DT0RFX1JPT01f",
-            "RlVMTBAEEh8KG0ZBSUxVUkVfQ09ERV9SRVNVTUVfRVhQSVJFRBAFEhsKF0ZB",
-            "SUxVUkVfQ09ERV9PVkVSTE9BREVEEAYSHAoYRkFJTFVSRV9DT0RFX1JPT01f",
-            "Q0xPU0VEEAcSIAocRkFJTFVSRV9DT0RFX0lERU5USVRZX0lOX1VTRRAIEiIK",
-            "HkZBSUxVUkVfQ09ERV9SRUNPUkRfVklFV19MSU1JVBAJQklaMmdpdGh1Yi5j",
-            "b20va2lyb2Vrby9hc3RyYS13YW5kZXJlci9zZXJ2ZXIvd2lyZTt3aXJlqgIS",
-            "QXN0cmEuTmV0d29yay5XaXJlYgZwcm90bzM="));
+            "CzIgLmFzdHJhLm5ldHdvcmsudjEuU3RhdGVDb250cmFjdHMSHwoXcmVjb3Jk",
+            "X2Jhc2VsaW5lX3BlbmRpbmcYEiABKAhCHwodX21heF92aWV3X2V4dHJhcG9s",
+            "YXRpb25fdGlja3MiSwoOU3RhdGVDb250cmFjdHMSOQoLY29sbGVjdGlvbnMY",
+            "ASADKAsyJC5hc3RyYS5uZXR3b3JrLnYxLkNvbGxlY3Rpb25Db250cmFjdCKZ",
+            "AQoSQ29sbGVjdGlvbkNvbnRyYWN0EhIKCmNvbGxlY3Rpb24YASABKAkSQAoG",
+            "ZmllbGRzGAIgAygLMjAuYXN0cmEubmV0d29yay52MS5Db2xsZWN0aW9uQ29u",
+            "dHJhY3QuRmllbGRzRW50cnkaLQoLRmllbGRzRW50cnkSCwoDa2V5GAEgASgJ",
+            "Eg0KBXZhbHVlGAIgASgJOgI4ASJjCgpJbnB1dEJhdGNoEg0KBWVwb2NoGAEg",
+            "ASgEEhYKDmZpcnN0X3NlcXVlbmNlGAIgASgEEi4KB3NhbXBsZXMYAyADKAsy",
+            "HS5hc3RyYS5uZXR3b3JrLnYxLklucHV0U2FtcGxlIjMKC0lucHV0U2FtcGxl",
+            "EhMKC2NsaWVudF90aWNrGAEgASgEEg8KB3BheWxvYWQYAiABKAwiKwoJUmVj",
+            "b3JkS2V5EhIKCmNvbGxlY3Rpb24YASABKAkSCgoCaWQYAiABKAkiRQoLU3Rh",
+            "dGVSZWNvcmQSKAoDa2V5GAEgASgLMhsuYXN0cmEubmV0d29yay52MS5SZWNv",
+            "cmRLZXkSDAoEZGF0YRgCIAEoDCLNAQoLUmVjb3JkUGF0Y2gSDQoFZXBvY2gY",
+            "ASABKAQSDAoEdGljaxgCIAEoBBIuCgd1cHNlcnRzGAMgAygLMh0uYXN0cmEu",
+            "bmV0d29yay52MS5TdGF0ZVJlY29yZBIsCgdyZW1vdmVkGAQgAygLMhsuYXN0",
+            "cmEubmV0d29yay52MS5SZWNvcmRLZXkSGwoTbGFzdF9pbnB1dF9zZXF1ZW5j",
+            "ZRgFIAEoBBISCgpwYXJ0X2luZGV4GAYgASgNEhIKCm1vcmVfcGFydHMYByAB",
+            "KAgiPQoETW92ZRINCgVlcG9jaBgBIAEoBBIQCghzZXF1ZW5jZRgCIAEoBBIJ",
+            "CgF4GAMgASgREgkKAXoYBCABKBEinAEKBkFjdGlvbhINCgVlcG9jaBgBIAEo",
+            "BBIQCghzZXF1ZW5jZRgCIAEoBBIMCgRraW5kGAMgASgNEhMKC2lzc3VlZF90",
+            "aWNrGAQgASgEEhEKCXZpZXdfdGljaxgFIAEoBBIPCgdwYXlsb2FkGAYgASgM",
+            "EioKBHZpZXcYByABKAsyHC5hc3RyYS5uZXR3b3JrLnYxLlJlbmRlclZpZXci",
+            "YgoKUmVuZGVyVmlldxIRCglmcm9tX3RpY2sYASABKAQSDwoHdG9fdGljaxgC",
+            "IAEoBBIQCghmcmFjdGlvbhgDIAEoDRIeChZleHRyYXBvbGF0aW9uX2ZyYWN0",
+            "aW9uGAQgASgNIt0BCgVBY3RvchIKCgJpZBgBIAEoDRIJCgF4GAIgASgREgkK",
+            "AXoYAyABKBESDQoFc3BhY2UYBCABKA0SFwoPbW90aW9uX3JldmlzaW9uGAUg",
+            "ASgNEhsKE21vdmVfdW5pdHNfcGVyX3RpY2sYBiABKBESDgoGaGVhbHRoGAcg",
+            "ASgREhIKCm1heF9oZWFsdGgYCCABKBESEgoKaGl0X3JhZGl1cxgJIAEoDRIa",
+            "ChJhdHRhY2tfaW1wYWN0X3RpY2sYCiABKAQSGQoRYXR0YWNrX3JlYWR5X3Rp",
+            "Y2sYCyABKAQiiQEKCFNuYXBzaG90Eg0KBWVwb2NoGAEgASgEEgwKBHRpY2sY",
+            "AiABKAQSGgoSbGFzdF9tb3ZlX3NlcXVlbmNlGAMgASgEEicKBmFjdG9ycxgE",
+            "IAMoCzIXLmFzdHJhLm5ldHdvcmsudjEuQWN0b3ISGwoTbGFzdF9pbnB1dF9z",
+            "ZXF1ZW5jZRgFIAEoBCJpCgxBY3Rpb25SZXN1bHQSDQoFZXBvY2gYASABKAQS",
+            "EAoIc2VxdWVuY2UYAiABKAQSDAoEdGljaxgDIAEoBBIqCgRjb2RlGAQgASgO",
+            "MhwuYXN0cmEubmV0d29yay52MS5SZXN1bHRDb2RlIloKCldvcmxkRXZlbnQS",
+            "DAoEa2luZBgBIAEoDRIOCgZzb3VyY2UYAiABKA0SDgoGdGFyZ2V0GAMgASgN",
+            "Eg0KBXZhbHVlGAQgASgREg8KB3BheWxvYWQYBSABKAwiUgoGRXZlbnRzEg0K",
+            "BWVwb2NoGAEgASgEEgwKBHRpY2sYAiABKAQSKwoFaXRlbXMYAyADKAsyHC5h",
+            "c3RyYS5uZXR3b3JrLnYxLldvcmxkRXZlbnQiJAoEUGluZxINCgVlcG9jaBgB",
+            "IAEoBBINCgVub25jZRgCIAEoBCI5CgRQb25nEg0KBWVwb2NoGAEgASgEEg0K",
+            "BW5vbmNlGAIgASgEEhMKC3NlcnZlcl90aWNrGAMgASgEIjYKB0ZhaWx1cmUS",
+            "KwoEY29kZRgBIAEoDjIdLmFzdHJhLm5ldHdvcmsudjEuRmFpbHVyZUNvZGUq",
+            "tgEKClJlc3VsdENvZGUSGwoXUkVTVUxUX0NPREVfVU5TUEVDSUZJRUQQABIX",
+            "ChNSRVNVTFRfQ09ERV9BUFBMSUVEEAESGAoUUkVTVUxUX0NPREVfUkVKRUNU",
+            "RUQQAhIXChNSRVNVTFRfQ09ERV9FWFBJUkVEEAMSIQodUkVTVUxUX0NPREVf",
+            "QUxSRUFEWV9QUk9DRVNTRUQQBBIcChhSRVNVTFRfQ09ERV9PVVRfT0ZfT1JE",
+            "RVIQBSrEAgoLRmFpbHVyZUNvZGUSHAoYRkFJTFVSRV9DT0RFX1VOU1BFQ0lG",
+            "SUVEEAASGQoVRkFJTFVSRV9DT0RFX1BST1RPQ09MEAESHwobRkFJTFVSRV9D",
+            "T0RFX1JPT01fTk9UX0ZPVU5EEAISHQoZRkFJTFVSRV9DT0RFX1VOQVVUSE9S",
+            "SVpFRBADEhoKFkZBSUxVUkVfQ09ERV9ST09NX0ZVTEwQBBIfChtGQUlMVVJF",
+            "X0NPREVfUkVTVU1FX0VYUElSRUQQBRIbChdGQUlMVVJFX0NPREVfT1ZFUkxP",
+            "QURFRBAGEhwKGEZBSUxVUkVfQ09ERV9ST09NX0NMT1NFRBAHEiAKHEZBSUxV",
+            "UkVfQ09ERV9JREVOVElUWV9JTl9VU0UQCBIiCh5GQUlMVVJFX0NPREVfUkVD",
+            "T1JEX1ZJRVdfTElNSVQQCUJJWjJnaXRodWIuY29tL2tpcm9la28vYXN0cmEt",
+            "d2FuZGVyZXIvc2VydmVyL3dpcmU7d2lyZaoCEkFzdHJhLk5ldHdvcmsuV2ly",
+            "ZWIGcHJvdG8z"));
       descriptor = pbr::FileDescriptor.FromGeneratedCode(descriptorData,
           new pbr::FileDescriptor[] { },
           new pbr::GeneratedClrTypeInfo(new[] {typeof(global::Astra.Network.Wire.ResultCode), typeof(global::Astra.Network.Wire.FailureCode), }, null, new pbr::GeneratedClrTypeInfo[] {
             new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Wire.Packet), global::Astra.Network.Wire.Packet.Parser, new[]{ "Join", "Welcome", "Move", "Action", "Snapshot", "Result", "Ping", "Pong", "Failure", "Events", "Records", "Inputs" }, new[]{ "Body" }, null, null, null),
             new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Wire.Join), global::Astra.Network.Wire.Join.Parser, new[]{ "Version", "Room", "Ticket", "ResumeToken" }, null, null, null, null),
-            new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Wire.Welcome), global::Astra.Network.Wire.Welcome.Parser, new[]{ "Version", "Room", "ActorId", "ResumeToken", "TicksPerSecond", "MoveIntervalTicks", "SnapshotIntervalTicks", "RewindTicks", "ActionAgeTicks", "LastActionSequence", "Baseline", "MaxPendingActions", "MaxActionLeadTicks", "Records", "InputQueueSize", "MaxViewExtrapolationTicks", "StateContracts" }, new[]{ "MaxViewExtrapolationTicks" }, null, null, null),
+            new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Wire.Welcome), global::Astra.Network.Wire.Welcome.Parser, new[]{ "Version", "Room", "ActorId", "ResumeToken", "TicksPerSecond", "MoveIntervalTicks", "SnapshotIntervalTicks", "RewindTicks", "ActionAgeTicks", "LastActionSequence", "Baseline", "MaxPendingActions", "MaxActionLeadTicks", "Records", "InputQueueSize", "MaxViewExtrapolationTicks", "StateContracts", "RecordBaselinePending" }, new[]{ "MaxViewExtrapolationTicks" }, null, null, null),
             new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Wire.StateContracts), global::Astra.Network.Wire.StateContracts.Parser, new[]{ "Collections" }, null, null, null, null),
             new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Wire.CollectionContract), global::Astra.Network.Wire.CollectionContract.Parser, new[]{ "Collection", "Fields" }, null, null, null, new pbr::GeneratedClrTypeInfo[] { null, }),
             new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Wire.InputBatch), global::Astra.Network.Wire.InputBatch.Parser, new[]{ "Epoch", "FirstSequence", "Samples" }, null, null, null, null),
             new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Wire.InputSample), global::Astra.Network.Wire.InputSample.Parser, new[]{ "ClientTick", "Payload" }, null, null, null, null),
             new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Wire.RecordKey), global::Astra.Network.Wire.RecordKey.Parser, new[]{ "Collection", "Id" }, null, null, null, null),
             new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Wire.StateRecord), global::Astra.Network.Wire.StateRecord.Parser, new[]{ "Key", "Data" }, null, null, null, null),
-            new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Wire.RecordPatch), global::Astra.Network.Wire.RecordPatch.Parser, new[]{ "Epoch", "Tick", "Upserts", "Removed", "LastInputSequence" }, null, null, null, null),
+            new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Wire.RecordPatch), global::Astra.Network.Wire.RecordPatch.Parser, new[]{ "Epoch", "Tick", "Upserts", "Removed", "LastInputSequence", "PartIndex", "MoreParts" }, null, null, null, null),
             new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Wire.Move), global::Astra.Network.Wire.Move.Parser, new[]{ "Epoch", "Sequence", "X", "Z" }, null, null, null, null),
             new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Wire.Action), global::Astra.Network.Wire.Action.Parser, new[]{ "Epoch", "Sequence", "Kind", "IssuedTick", "ViewTick", "Payload", "View" }, null, null, null, null),
             new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Wire.RenderView), global::Astra.Network.Wire.RenderView.Parser, new[]{ "FromTick", "ToTick", "Fraction", "ExtrapolationFraction" }, null, null, null, null),
@@ -1347,6 +1349,7 @@ namespace Astra.Network.Wire {
       inputQueueSize_ = other.inputQueueSize_;
       maxViewExtrapolationTicks_ = other.maxViewExtrapolationTicks_;
       stateContracts_ = other.stateContracts_ != null ? other.stateContracts_.Clone() : null;
+      recordBaselinePending_ = other.recordBaselinePending_;
       _unknownFields = pb::UnknownFieldSet.Clone(other._unknownFields);
     }
 
@@ -1574,6 +1577,22 @@ namespace Astra.Network.Wire {
       }
     }
 
+    /// <summary>Field number for the "record_baseline_pending" field.</summary>
+    public const int RecordBaselinePendingFieldNumber = 18;
+    private bool recordBaselinePending_;
+    /// <summary>
+    /// This snapshot's record baseline follows in ordered RecordPatch messages.
+    /// Until the final part arrives, the seat has no committed record view.
+    /// </summary>
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public bool RecordBaselinePending {
+      get { return recordBaselinePending_; }
+      set {
+        recordBaselinePending_ = value;
+      }
+    }
+
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public override bool Equals(object other) {
@@ -1606,6 +1625,7 @@ namespace Astra.Network.Wire {
       if (InputQueueSize != other.InputQueueSize) return false;
       if (MaxViewExtrapolationTicks != other.MaxViewExtrapolationTicks) return false;
       if (!object.Equals(StateContracts, other.StateContracts)) return false;
+      if (RecordBaselinePending != other.RecordBaselinePending) return false;
       return Equals(_unknownFields, other._unknownFields);
     }
 
@@ -1630,6 +1650,7 @@ namespace Astra.Network.Wire {
       if (InputQueueSize != 0) hash ^= InputQueueSize.GetHashCode();
       if (HasMaxViewExtrapolationTicks) hash ^= MaxViewExtrapolationTicks.GetHashCode();
       if (stateContracts_ != null) hash ^= StateContracts.GetHashCode();
+      if (RecordBaselinePending != false) hash ^= RecordBaselinePending.GetHashCode();
       if (_unknownFields != null) {
         hash ^= _unknownFields.GetHashCode();
       }
@@ -1713,6 +1734,10 @@ namespace Astra.Network.Wire {
         output.WriteRawTag(138, 1);
         output.WriteMessage(StateContracts);
       }
+      if (RecordBaselinePending != false) {
+        output.WriteRawTag(144, 1);
+        output.WriteBool(RecordBaselinePending);
+      }
       if (_unknownFields != null) {
         _unknownFields.WriteTo(output);
       }
@@ -1788,6 +1813,10 @@ namespace Astra.Network.Wire {
         output.WriteRawTag(138, 1);
         output.WriteMessage(StateContracts);
       }
+      if (RecordBaselinePending != false) {
+        output.WriteRawTag(144, 1);
+        output.WriteBool(RecordBaselinePending);
+      }
       if (_unknownFields != null) {
         _unknownFields.WriteTo(ref output);
       }
@@ -1846,6 +1875,9 @@ namespace Astra.Network.Wire {
       }
       if (stateContracts_ != null) {
         size += 2 + pb::CodedOutputStream.ComputeMessageSize(StateContracts);
+      }
+      if (RecordBaselinePending != false) {
+        size += 2 + 1;
       }
       if (_unknownFields != null) {
         size += _unknownFields.CalculateSize();
@@ -1913,6 +1945,9 @@ namespace Astra.Network.Wire {
           StateContracts = new global::Astra.Network.Wire.StateContracts();
         }
         StateContracts.MergeFrom(other.StateContracts);
+      }
+      if (other.RecordBaselinePending != false) {
+        RecordBaselinePending = other.RecordBaselinePending;
       }
       _unknownFields = pb::UnknownFieldSet.MergeFrom(_unknownFields, other._unknownFields);
     }
@@ -2007,6 +2042,10 @@ namespace Astra.Network.Wire {
             input.ReadMessage(StateContracts);
             break;
           }
+          case 144: {
+            RecordBaselinePending = input.ReadBool();
+            break;
+          }
         }
       }
     #endif
@@ -2098,6 +2137,10 @@ namespace Astra.Network.Wire {
               StateContracts = new global::Astra.Network.Wire.StateContracts();
             }
             input.ReadMessage(StateContracts);
+            break;
+          }
+          case 144: {
+            RecordBaselinePending = input.ReadBool();
             break;
           }
         }
@@ -3536,6 +3579,8 @@ namespace Astra.Network.Wire {
       upserts_ = other.upserts_.Clone();
       removed_ = other.removed_.Clone();
       lastInputSequence_ = other.lastInputSequence_;
+      partIndex_ = other.partIndex_;
+      moreParts_ = other.moreParts_;
       _unknownFields = pb::UnknownFieldSet.Clone(other._unknownFields);
     }
 
@@ -3603,6 +3648,34 @@ namespace Astra.Network.Wire {
       }
     }
 
+    /// <summary>Field number for the "part_index" field.</summary>
+    public const int PartIndexFieldNumber = 6;
+    private uint partIndex_;
+    /// <summary>
+    /// Parts of one atomic view change have identical epoch, tick and input
+    /// watermark. Indices start at zero. Only the final part commits the view.
+    /// </summary>
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public uint PartIndex {
+      get { return partIndex_; }
+      set {
+        partIndex_ = value;
+      }
+    }
+
+    /// <summary>Field number for the "more_parts" field.</summary>
+    public const int MorePartsFieldNumber = 7;
+    private bool moreParts_;
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public bool MoreParts {
+      get { return moreParts_; }
+      set {
+        moreParts_ = value;
+      }
+    }
+
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public override bool Equals(object other) {
@@ -3623,6 +3696,8 @@ namespace Astra.Network.Wire {
       if(!upserts_.Equals(other.upserts_)) return false;
       if(!removed_.Equals(other.removed_)) return false;
       if (LastInputSequence != other.LastInputSequence) return false;
+      if (PartIndex != other.PartIndex) return false;
+      if (MoreParts != other.MoreParts) return false;
       return Equals(_unknownFields, other._unknownFields);
     }
 
@@ -3635,6 +3710,8 @@ namespace Astra.Network.Wire {
       hash ^= upserts_.GetHashCode();
       hash ^= removed_.GetHashCode();
       if (LastInputSequence != 0UL) hash ^= LastInputSequence.GetHashCode();
+      if (PartIndex != 0) hash ^= PartIndex.GetHashCode();
+      if (MoreParts != false) hash ^= MoreParts.GetHashCode();
       if (_unknownFields != null) {
         hash ^= _unknownFields.GetHashCode();
       }
@@ -3667,6 +3744,14 @@ namespace Astra.Network.Wire {
         output.WriteRawTag(40);
         output.WriteUInt64(LastInputSequence);
       }
+      if (PartIndex != 0) {
+        output.WriteRawTag(48);
+        output.WriteUInt32(PartIndex);
+      }
+      if (MoreParts != false) {
+        output.WriteRawTag(56);
+        output.WriteBool(MoreParts);
+      }
       if (_unknownFields != null) {
         _unknownFields.WriteTo(output);
       }
@@ -3691,6 +3776,14 @@ namespace Astra.Network.Wire {
         output.WriteRawTag(40);
         output.WriteUInt64(LastInputSequence);
       }
+      if (PartIndex != 0) {
+        output.WriteRawTag(48);
+        output.WriteUInt32(PartIndex);
+      }
+      if (MoreParts != false) {
+        output.WriteRawTag(56);
+        output.WriteBool(MoreParts);
+      }
       if (_unknownFields != null) {
         _unknownFields.WriteTo(ref output);
       }
@@ -3711,6 +3804,12 @@ namespace Astra.Network.Wire {
       size += removed_.CalculateSize(_repeated_removed_codec);
       if (LastInputSequence != 0UL) {
         size += 1 + pb::CodedOutputStream.ComputeUInt64Size(LastInputSequence);
+      }
+      if (PartIndex != 0) {
+        size += 1 + pb::CodedOutputStream.ComputeUInt32Size(PartIndex);
+      }
+      if (MoreParts != false) {
+        size += 1 + 1;
       }
       if (_unknownFields != null) {
         size += _unknownFields.CalculateSize();
@@ -3734,6 +3833,12 @@ namespace Astra.Network.Wire {
       removed_.Add(other.removed_);
       if (other.LastInputSequence != 0UL) {
         LastInputSequence = other.LastInputSequence;
+      }
+      if (other.PartIndex != 0) {
+        PartIndex = other.PartIndex;
+      }
+      if (other.MoreParts != false) {
+        MoreParts = other.MoreParts;
       }
       _unknownFields = pb::UnknownFieldSet.MergeFrom(_unknownFields, other._unknownFields);
     }
@@ -3774,6 +3879,14 @@ namespace Astra.Network.Wire {
             LastInputSequence = input.ReadUInt64();
             break;
           }
+          case 48: {
+            PartIndex = input.ReadUInt32();
+            break;
+          }
+          case 56: {
+            MoreParts = input.ReadBool();
+            break;
+          }
         }
       }
     #endif
@@ -3811,6 +3924,14 @@ namespace Astra.Network.Wire {
           }
           case 40: {
             LastInputSequence = input.ReadUInt64();
+            break;
+          }
+          case 48: {
+            PartIndex = input.ReadUInt32();
+            break;
+          }
+          case 56: {
+            MoreParts = input.ReadBool();
             break;
           }
         }

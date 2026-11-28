@@ -8,13 +8,21 @@ public partial class ArenaGround : Node2D
     [Export] public Texture2D Courtyard { get; set; } = null!;
     private bool _expedition;
     private BackendMap? _map;
+    private BackendPortal[] _portals = [];
     private BackendLoot[] _loot = [];
 
     internal void SetExpedition(bool active, BackendMap? map)
     {
         _expedition = active;
         _map = map;
+        _portals = [];
         _loot = [];
+        QueueRedraw();
+    }
+
+    internal void SetPortals(BackendPortal[] portals)
+    {
+        _portals = portals;
         QueueRedraw();
     }
 
@@ -73,7 +81,7 @@ public partial class ArenaGround : Node2D
         }
 
         var portalColor = new Color("#9de2d9");
-        foreach (var portal in map.Portals ?? [])
+        foreach (var portal in _portals)
         {
             var position = Project(portal.Position);
             DrawCircle(position, 31, edge);

@@ -5,7 +5,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -273,7 +272,7 @@ func serve(args []string, logger *slog.Logger) error {
 			continue
 		}
 		layout.Capacity = roomConfig.MaxPlayers
-		initial, err := json.Marshal(layout)
+		initial, err := layout.RoomInitial()
 		if err != nil {
 			return err
 		}
