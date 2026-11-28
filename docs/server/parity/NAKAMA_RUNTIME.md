@@ -27,7 +27,7 @@
 | `RegisterFleetManager`、`RegisterFleetManagerByName` | 按需 | 自建部署采用已登记宿主与租约选址。选择外部容量供应器时再验按名称注册、动态建实例、回调去重和回收。 [选址](../MATCHMAKING.md#集群调度) |
 | `RegisterShutdown` | 已有 | 宿主支持受信关闭前后钩子，回归覆盖顺序、超时、异常隔离和清理。[关服钩子](../BACKEND.md#宿主关闭钩子) |
 | `RegisterHttp` | 已有 | [API.Protect][http] 已在正常入口用于挂带账号认证的自定义路由。 |
-| `RegisterConsoleHttp` | 部分 | [运营路由][operations] 已共享身份与角色处理。验收游戏可登记一条扩展运营路由并沿用权限、错误映射与审计。 |
+| `RegisterConsoleHttp` | 等价 | 受信 Go 在现有运营目录注册类型化读写操作。写入绑定目标账号、领域权限和幂等键，业务变更与审计共用平台持有的事务。真实双宿主和 Chrome 验证授权、确认、回滚与重试。[具名运营操作](../OPERATIONS.md#运营台) · [固定版本的注册入口](https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/runtime_go.go#L3773) |
 
 ### 玩家 API 前置与后置钩子
 
