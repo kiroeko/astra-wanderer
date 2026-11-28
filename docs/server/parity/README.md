@@ -23,7 +23,7 @@
 | 能力分组 | 通过 / 适用估计 | 尚待验收的主要范围 |
 | --- | ---: | --- |
 | 宿主、部署与租约 | 10 / 12 | 实际入口代理故障、正式环境目录规模与宿主供应联动。[Colyseus 基础设施](COLYSEUS_INFRASTRUCTURE.md) |
-| 实时网络与房间扩展 | 14 / 15 | 预测实体配对。记录发布、逐事件投递与字段投影已验收，另有大型角色快照的投递语义需处理。[Colyseus 核心](COLYSEUS.md) |
+| 实时网络与房间扩展 | 14 / 15 | 预测实体配对。记录发布、逐事件投递、字段投影及大型角色快照均已验收。[Colyseus 核心](COLYSEUS.md) |
 | 大厅、匹配和队伍 | 9 / 11 | 候选索引和可终止的逐级放宽搜索、热点排队公平性。[匹配差距](../CAPABILITIES.md#已核实的功能差距) |
 | 账号与社区 | 9 / 13 | 游客升级、邮箱验证、频道成员流及账号自助数据权利。[Nakama 玩家能力](NAKAMA_PLAYER.md) |
 | 持久化与经济 | 8 / 12 | 应用级文件槽、通用钱包键、多资源范围和资产对账。[Nakama 运行时](NAKAMA_RUNTIME.md) |
@@ -39,7 +39,6 @@
 | --- | --- | --- |
 | 更新运行中房间的发现条件 | Nakama 的 `MatchLabelUpdate`，Colyseus 的 `setMetadata` 和 `setMatchmaking`。Astra 已有创建时标签和过滤。 | 第二宿主用新标签搜到原房间，旧标签移除。关闭房间的显式设置在容量变化后仍生效。 |
 | 受信服务向房间发命令并等答复 | Nakama 的 `MatchSignal` 和 Colyseus 的跨进程房间调用。玩家消息的授权和回执另验。 | 能路由到正确宿主，进入房间串行处理，给出应答、超时或关房结果。改变权威状态的输入可回放。 |
-| 大型角色快照的不可靠投递 | 当前角色投影可超过 16,500 字节，固定版本的 GNS 会把超限的不可靠消息升为可靠消息。现有大视图回归覆盖入房基线。[快照生成](../../../server/platform/netcode/room.go) · [大视图用例](../../../server/platform/netcode/actor_status_test.go) | 在真实 UDP 上校验大型快照的投递类型、丢包后采用更新的完整可见视图、跨区移除，以及可靠动作回执持续推进。 |
 | 多对象读写与跨资源组合提交 | Nakama 的 `StorageRead`、`StorageWrite`、`StorageDelete` 和 `MultiUpdate`。 | 批读按对象授权。原子写或删的末项冲突会撤回整个批次与索引变化。组合事务失败时，账号、对象、余额和流水一起回滚。 |
 | 聊天历史翻页和断线后补读 | Nakama 的 `ListChannelMessages` 和模块调用 `ChannelMessagesList`。 | 可以向旧历史翻页，并从保存的进度取新消息。两个频道的游标不能混用，重连后查询仍要授权。 |
 | 榜单和赛事单条成绩管理 | 玩家请求、运营操作与 Go 模块调用涉及不同权限，底层删除可复用。 | 删除只影响指定玩家及榜单周期，重试保持同一结果，其他人的可见名次立即反映变化。 |
@@ -120,6 +119,7 @@
 | 可靠玩法记录的发布节奏 | 对照 Colyseus CL-R19。启动 JSON 可按模式设定周期或手动发布。两个真实宿主分别报告实际启动频率。真实 GNS 和 C# SDK 验证手动发布、恢复自动发布、暂停期间的基线和持续快照，以及回执、即时事件和记录依赖事件的交付顺序。[发布协议](../../network/PROTOCOL.md#记录发布节奏) · [双端验收](../../../server/game/native/record_cadence_udp_windows_test.go) |
 | 可丢弃的瞬时房间事件 | 对照 Nakama `BroadcastMessage` 与 `BroadcastMessageDeferred` 的可靠参数。真实 GNS 双席验证同 tick 三类事件、接收者与区域筛选、故意丢失一批、重复及旧包，以及原席重连。测试核对事件保留原始帧索引，快照、动作回执和可靠记录继续推进。平台回归验证最新批次覆盖、编码上限和录像校验。[事件协议](../../network/PROTOCOL.md#可丢弃的房间事件) · [双端验收](../../../server/game/native/event_delivery_udp_windows_test.go) |
 | 可丢弃字段的声明与周期投影 | 对照 Colyseus CL-R23。真实 GNS 双席验证丢弃最后一次变化后由后续绝对值补齐、跨区移除和重入、同值重建、较新 tick 的旧版本过滤、按实际采样 tick 插值及原席重连。双宿主验证继承与独立周期。平台回归覆盖分片和有界轮转。[Schema](../../network/STATE_SCHEMA.md#可丢弃字段) · [双端验收](../../../server/game/native/record_projection_udp_windows_test.go) |
+| 大型角色快照的不可靠投递 | 平台以完整快照为单位替换待发队列，编码后超过 16 KiB 的快照分片发送。真实 GNS 双席验证超限角色、丢片期间保持完整旧视图和可靠回执、乱序及重复分片、AOI 移除、回到小快照与原席重连。Go 测试校验编码上限、整组覆盖和遇到拥塞后放弃余片。[协议](../../network/PROTOCOL.md#大型角色快照) · [双端验收](../../../server/game/native/large_snapshot_udp_windows_test.go) |
 | 玩家与宿主自定义事件 | 对照 Nakama `Event`、`RegisterEvent` 和玩家事件前后置钩子。真实 PostgreSQL 与 HTTP 验证当前凭证、事件来源、前置拒绝、过载及回调隔离，C# SDK 提供上报入口。交付使用宿主内有界异步队列。[事件协议](../PLATFORM_EVENTS.md) · [回归](../../../server/platform/backend/platform_events_test.go) |
 
 ## 覆盖边界

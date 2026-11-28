@@ -19,6 +19,7 @@ message Packet {
     RecordPatch records = 11;
     InputBatch inputs = 12;
     RecordProjection record_projection = 13;
+    SnapshotPart snapshot_part = 14;
   }
 }
 
@@ -159,6 +160,16 @@ message Snapshot {
   uint64 last_move_sequence = 3;
   repeated Actor actors = 4;
   uint64 last_input_sequence = 5;
+}
+
+// Slice of an encoded Packet.Snapshot. All parts have the same room epoch,
+// source tick and total size. Indices start at zero.
+message SnapshotPart {
+  uint64 epoch = 1;
+  uint64 tick = 2;
+  uint32 total_bytes = 3;
+  uint32 index = 4;
+  bytes data = 5;
 }
 
 enum ResultCode {

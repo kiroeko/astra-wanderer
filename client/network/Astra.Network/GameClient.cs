@@ -16,6 +16,7 @@ public sealed partial class GameClient : IDisposable
     private RemoteTimeline _remote;
     private readonly HeartbeatProbes _probes;
     private readonly SnapshotTiming _snapshotTiming;
+    private readonly SnapshotAssembler _snapshots = new();
     private readonly StepInputQueue _stepInputs = new();
     private readonly List<PendingAction> _pending = [];
     private readonly List<ActionReceipt> _results = [];
@@ -186,6 +187,7 @@ public sealed partial class GameClient : IDisposable
         _transport?.Dispose();
         _transport = null;
         _joinPacket = null;
+        _snapshots.Reset();
         _records.Reset();
         _events.Reset();
         ActiveStateContracts = new();
@@ -327,7 +329,7 @@ public sealed partial class GameClient : IDisposable
                     ConnectionLost($"UDP connection closed ({TransportReason}).", now, ReconnectSchedule.IsTransportTimeout(item.Reason));
                     return;
                 case 3:
-                    Receive(Packet.Parser.ParseFrom(payload), now, item.MessageIsUnreliable);
+                    Receive(Packet.Parser.ParseFrom(payload), now, item.MessageIsUnreliable, payload.Length);
                     if (!ReferenceEquals(_transport, transport))
                         return;
                     break;
@@ -335,7 +337,7 @@ public sealed partial class GameClient : IDisposable
         }
     }
 
-    private void Receive(Packet packet, double now, bool unreliable)
+    private void Receive(Packet packet, double now, bool unreliable, int packetBytes)
     {
         if (packet.Failure is { } failure)
         {
@@ -357,22 +359,12 @@ public sealed partial class GameClient : IDisposable
 
         if (packet.Snapshot is { } snapshot && snapshot.Epoch == _epoch && snapshot.Tick > _baselineTick)
         {
-            var frame = SnapshotFrame.FromWire(snapshot);
-            _remote.Insert(frame);
-            if (frame.Tick > LatestTick)
-            {
-                if (!frame.TryActor(ActorId, out var local))
-                    throw new InvalidDataException("Local actor missing from snapshot.");
-                _latest = frame;
-                _lastRoomActivity = now;
-                LastMoveAcknowledged = snapshot.LastMoveSequence;
-                _stepInputs.Confirm(snapshot.LastInputSequence);
-                _clock!.Observe(frame.Tick, now);
-                _snapshotTiming.Observe(frame.Tick, now);
-                _movement.Reconcile(frame.Tick, local);
-                AuthorityUpdated?.Invoke(new(frame.Tick, AuthorityStream.Snapshot, false) { ConsumedInputSequence = snapshot.LastInputSequence });
-            }
+            if (!unreliable || packetBytes > SnapshotAssembler.MaxDatagramBytes)
+                throw new InvalidDataException("Invalid unfragmented snapshot envelope.");
+            ApplySnapshot(snapshot, now);
         }
+        if (packet.SnapshotPart is { } part && _snapshots.Apply(part, unreliable, packetBytes) is { } complete)
+            ApplySnapshot(complete, now);
         if (packet.Pong is { } pong && pong.Epoch == _epoch && pong.ServerTick >= _baselineTick && pong.ServerTick < (1UL << 52) &&
             _probes.Acknowledge(pong.Nonce, now, out var sent))
         {
@@ -404,6 +396,25 @@ public sealed partial class GameClient : IDisposable
             _lastRoomActivity = now;
     }
 
+    private void ApplySnapshot(Snapshot snapshot, double now)
+    {
+        var frame = SnapshotFrame.FromWire(snapshot);
+        _snapshots.ObserveComplete(frame.Tick);
+        _remote.Insert(frame);
+        if (frame.Tick <= LatestTick)
+            return;
+        if (!frame.TryActor(ActorId, out var local))
+            throw new InvalidDataException("Local actor missing from snapshot.");
+        _latest = frame;
+        _lastRoomActivity = now;
+        LastMoveAcknowledged = snapshot.LastMoveSequence;
+        _stepInputs.Confirm(snapshot.LastInputSequence);
+        _clock!.Observe(frame.Tick, now);
+        _snapshotTiming.Observe(frame.Tick, now);
+        _movement.Reconcile(frame.Tick, local);
+        AuthorityUpdated?.Invoke(new(frame.Tick, AuthorityStream.Snapshot, false) { ConsumedInputSequence = snapshot.LastInputSequence });
+    }
+
     private void AcceptWelcome(Welcome welcome, double now)
     {
         var baseline = welcome.Baseline;
@@ -431,6 +442,7 @@ public sealed partial class GameClient : IDisposable
         ActorId = welcome.ActorId;
         _epoch = baseline.Epoch;
         _baselineTick = frame.Tick;
+        _snapshots.Reset(_epoch, frame.Tick);
         _events.Reset(frame.Tick);
         _rate = welcome.TicksPerSecond;
         _moveInterval = welcome.MoveIntervalTicks;

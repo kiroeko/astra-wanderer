@@ -905,11 +905,10 @@ func (r *Room) publish(ids []ActorID, frame Frame) {
 			continue
 		}
 		if sendSnapshot {
-			data := packetBytes(&wire.Packet{Body: &wire.Packet_Snapshot{Snapshot: &wire.Snapshot{
+			s.peer.snapshot.Store(encodeSnapshotBatch(&wire.Snapshot{
 				Epoch: r.epoch, Tick: uint64(r.tick), LastMoveSequence: s.moveSequence, Actors: actors,
 				LastInputSequence: s.stepInputs.consumed,
-			}}})
-			s.peer.snapshot.Store(&datagram{data: data})
+			}))
 		}
 		if events.immediate != nil {
 			s.peer.sendReliable(events.immediate)

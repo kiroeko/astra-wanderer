@@ -81,6 +81,138 @@ internal static class RecordAssemblyChecks
         });
         CheckProjection();
         Console.WriteLine("Atomic record baselines, area transitions, reconnect, field projection and malformed parts passed.");
+        CheckSnapshotParts();
+    }
+
+    private static void CheckSnapshotParts()
+    {
+        const ulong epoch = 6;
+        const int partDataBytes = 16 * 1024 - 64;
+        var assembler = new SnapshotAssembler();
+        assembler.Reset(epoch, 10);
+
+        var snapshot = SnapshotAt(12);
+        var parts = Split(new Packet { Snapshot = snapshot }.ToByteArray(), snapshot.Tick);
+        Check(parts.Length >= 3 && parts.All(part => DatagramSize(part) <= 16 * 1024), "Unexpected test snapshot size.");
+        Check(Apply(parts[^1]) == null && Apply(parts[^1]) == null, "A replayed final fragment completed an incomplete snapshot.");
+        foreach (var part in parts.Skip(1).SkipLast(1).Reverse())
+            Check(Apply(part) == null, "A partial actor view became visible.");
+        var complete = Apply(parts[0]);
+        var frame = SnapshotFrame.FromWire(complete ?? throw new InvalidOperationException("Out-of-order snapshot did not complete."));
+        Check(complete.Equals(snapshot) && frame.Actors.Length == 2 && frame.Actors[1].Statuses.Length == 3400 &&
+            complete.LastMoveSequence == 7 && complete.LastInputSequence == 5 && Apply(parts[0]) == null,
+            "Assembly lost actors, acknowledgement watermarks, or once-only completion.");
+
+        var lost = Split(new Packet { Snapshot = SnapshotAt(15) }.ToByteArray(), 15);
+        Check(Apply(lost[0]) == null, "A snapshot without its remaining fragments completed.");
+        var newer = Split(new Packet { Snapshot = SnapshotAt(18) }.ToByteArray(), 18);
+        Check(Apply(newer[^1]) == null && lost.Skip(1).All(part => Apply(part) == null), "A superseded snapshot completed late.");
+        assembler.ObserveComplete(17); // A complete small snapshot can still enter the interpolation timeline.
+        foreach (var part in newer.SkipLast(2).Reverse())
+            Check(Apply(part) == null, "A partially received snapshot completed alongside a late small snapshot.");
+        Check(Apply(newer[^2]) is { Tick: 18 }, "A late complete small snapshot cleared the newest assembly.");
+
+        var interrupted = Split(new Packet { Snapshot = SnapshotAt(21) }.ToByteArray(), 21);
+        Check(Apply(interrupted[0]) == null, "Unexpected completed assembly.");
+        assembler.ObserveComplete(22);
+        Check(interrupted.Skip(1).All(part => Apply(part) == null), "A complete small snapshot did not evict an older assembly.");
+
+        var reconnect = Split(new Packet { Snapshot = SnapshotAt(27) }.ToByteArray(), 27);
+        Check(Apply(reconnect[0]) == null, "Unexpected completed assembly before reconnect.");
+        assembler.Reset(epoch, 26);
+        Check(parts.All(part => Apply(part) == null), "A previous connection's snapshot crossed its new baseline.");
+        foreach (var part in reconnect.Skip(1))
+            Check(Apply(part) == null, "A partial pre-reconnect snapshot leaked into the new connection.");
+        Check(Apply(reconnect[0]) is { Tick: 27 }, "Assembly did not restart from the new baseline.");
+
+        var maxSnapshot = new Snapshot { Epoch = epoch, Tick = 30 };
+        maxSnapshot.Actors.Add(new Actor { Id = 1, Data = ByteString.CopyFrom(new byte[65_400]) });
+        var maxPacket = new Packet { Snapshot = maxSnapshot };
+        maxSnapshot.Actors[0].Data = ByteString.CopyFrom(new byte[65_400 + 65_536 - maxPacket.CalculateSize()]);
+        var maxParts = Split(maxPacket.ToByteArray(), 30);
+        Check(maxPacket.CalculateSize() == 65_536 && maxParts.Length == 5 && maxParts[^1].Data.Length == 256,
+            "The test did not exercise the five-part boundary.");
+        foreach (var part in maxParts.Reverse().SkipLast(1))
+            Check(Apply(part) == null, "The maximum snapshot completed without all five parts.");
+        Check(Apply(maxParts[0])?.Equals(maxSnapshot) == true, "A maximum-sized snapshot was not reassembled.");
+
+        var valid = Split(new Packet { Snapshot = SnapshotAt(33) }.ToByteArray(), 33);
+        foreach (var mutate in new System.Action<SnapshotPart>[]
+        {
+            part => part.TotalBytes = 16 * 1024,
+            part => part.TotalBytes = 64 * 1024 + 1,
+            part => part.Index = uint.MaxValue,
+            part => part.Tick = 1UL << 52,
+            part => part.Data = ByteString.CopyFrom(part.Data.Span[1..]),
+        })
+        {
+            var bad = valid[0].Clone();
+            mutate(bad);
+            Reject(() => Apply(bad));
+        }
+        var oldEpoch = valid[0].Clone();
+        oldEpoch.Epoch--;
+        Check(Apply(oldEpoch) == null, "A fragment for another epoch entered the assembly.");
+        Reject(() => assembler.Apply(valid[0], unreliable: false, DatagramSize(valid[0])));
+        Reject(() => assembler.Apply(valid[0], unreliable: true, 16 * 1024 + 1));
+        Check(Apply(valid[0]) == null, "Unexpected completion while checking duplicate integrity.");
+        var duplicate = valid[0].Clone();
+        duplicate.Data = ByteString.CopyFrom(new byte[partDataBytes]);
+        Reject(() => Apply(duplicate));
+        var changed = valid[1].Clone();
+        changed.TotalBytes++;
+        Reject(() => Apply(changed));
+
+        var wrongTick = Split(new Packet { Snapshot = SnapshotAt(36) }.ToByteArray(), 39);
+        RejectEnvelope(wrongTick);
+        var wrongEpoch = SnapshotAt(42);
+        wrongEpoch.Epoch--;
+        RejectEnvelope(Split(new Packet { Snapshot = wrongEpoch }.ToByteArray(), 42));
+        var mixed = new Packet { Ping = new Ping { Epoch = epoch, Nonce = 1 } }.ToByteArray()
+            .Concat(new Packet { Snapshot = SnapshotAt(45) }.ToByteArray()).ToArray();
+        RejectEnvelope(Split(mixed, 45));
+        var trailing = new Packet { Snapshot = SnapshotAt(48) }.ToByteArray()
+            .Concat(new Packet { Pong = new Pong { Epoch = epoch, Nonce = 1 } }.ToByteArray()).ToArray();
+        RejectEnvelope(Split(trailing, 48));
+        Console.WriteLine("Snapshot fragments preserve atomic views across loss, reordering, duplicates, and reconnect.");
+
+        Snapshot? Apply(SnapshotPart part) => assembler.Apply(part, unreliable: true, DatagramSize(part));
+
+        void RejectEnvelope(SnapshotPart[] packetParts)
+        {
+            foreach (var part in packetParts.SkipLast(1))
+                Check(Apply(part) == null, "Malformed snapshot escaped partial assembly.");
+            Reject(() => Apply(packetParts[^1]));
+        }
+
+        static int DatagramSize(SnapshotPart part) => new Packet { SnapshotPart = part }.CalculateSize();
+
+        static Snapshot SnapshotAt(ulong tick)
+        {
+            var large = new Actor { Id = 2 };
+            for (uint id = 1; id <= 3400; id++)
+                large.Statuses.Add(new Astra.Network.Wire.ActorStatus { Id = id, ExpiresAtTick = (1UL << 48) + id });
+            return new Snapshot { Epoch = epoch, Tick = tick, LastMoveSequence = 7, LastInputSequence = 5,
+                Actors = { new Actor { Id = 1 }, large } };
+        }
+
+        static SnapshotPart[] Split(byte[] payload, ulong tick) => Enumerable.Range(0, (payload.Length + partDataBytes - 1) / partDataBytes)
+            .Select(index => new SnapshotPart { Epoch = epoch, Tick = tick, TotalBytes = (uint)payload.Length, Index = (uint)index,
+                Data = ByteString.CopyFrom(payload.AsSpan(index * partDataBytes, Math.Min(partDataBytes, payload.Length - index * partDataBytes))) })
+            .ToArray();
+
+        static void Check(bool condition, string message)
+        {
+            if (!condition)
+                throw new InvalidOperationException(message);
+        }
+
+        static void Reject(System.Action apply)
+        {
+            try { apply(); }
+            catch (InvalidDataException) { return; }
+            throw new InvalidOperationException("Accepted a malformed snapshot fragment or envelope.");
+        }
     }
 
     private static void CheckProjection()

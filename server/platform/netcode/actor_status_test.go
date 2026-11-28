@@ -75,6 +75,23 @@ func TestLargeActorStatusBaselineDefersRecordsAndRejectsOversize(t *testing.T) {
 	if patch := recvTest(t, p).GetRecords(); len(patch.GetUpserts()) != len(w.records) {
 		t.Fatalf("deferred record baseline lost: %v", patch)
 	}
+	if p.snapshot.Load() != nil {
+		t.Fatal("the join tick should publish only a reliable actor baseline")
+	}
+	advanceTest(t, room, int(room.config.SnapshotIntervalTicks)-1)
+	batch := p.snapshot.Load()
+	if batch == nil || len(batch.parts) < 2 {
+		t.Fatal("the same large actor view should fragment after joining")
+	}
+	var snapshot wire.Packet
+	if err := proto.Unmarshal(joinSnapshotParts(t, batch.parts), &snapshot); err != nil {
+		t.Fatal(err)
+	}
+	actors := snapshot.GetSnapshot().GetActors()
+	if len(actors) != len(welcome.Baseline.Actors) || actors[len(actors)-1].Id != baseline.Id ||
+		len(actors[len(actors)-1].Statuses) != len(baseline.Statuses) || snapshot.GetSnapshot().Tick != uint64(room.tick) {
+		t.Fatal("fragmented actor view lost actors, statuses or the source tick")
+	}
 	for _, invalid := range [][]ActorStatus{
 		{{ID: 0}}, {{ID: 3}, {ID: 3}}, {{ID: 3, ExpiresAtTick: 1}}, make([]ActorStatus, MaxPacketBytes),
 	} {

@@ -430,6 +430,15 @@ func (s *Server) flushReliable(p *peer, queue <-chan []byte, staged *[]byte, lim
 	return limit
 }
 
+func (s *Server) sendUnreliable(p *peer, data []byte) bool {
+	accepted, err := s.transport.Send(p.id, data, Unreliable)
+	if err != nil {
+		p.gone.Store(true)
+		return false
+	}
+	return accepted
+}
+
 func (s *Server) flush(p *peer) bool {
 	const budget = 8
 	controlLimit := budget
@@ -444,26 +453,38 @@ func (s *Server) flush(p *peer) bool {
 	if p.stop.Load() {
 		return p.staged != nil || len(p.reliable) != 0
 	}
-	for _, slot := range []*datagram{p.pong.Swap(nil), p.snapshot.Swap(nil)} {
-		if slot != nil {
-			if _, err := s.transport.Send(p.id, slot.data, Unreliable); err != nil {
-				p.gone.Store(true)
-				return false
-			}
-		}
+	if pong := p.pong.Swap(nil); pong != nil {
+		s.sendUnreliable(p, pong.data)
+	}
+	if p.gone.Load() {
+		return false
+	}
+	snapshot := p.snapshot.Swap(nil)
+	if snapshot != nil && snapshot.data != nil {
+		s.sendUnreliable(p, snapshot.data)
+	}
+	if p.gone.Load() {
+		return false
 	}
 	// Receive-side record assembly starts with Welcome. The room can enqueue
 	// Welcome and a deferred baseline between two polls of these queues.
 	if p.sentControl {
 		s.flushReliable(p, p.pages, &p.stagedPage, min(recordBurst, budget-controls))
 	}
+	// A fragmented snapshot uses the latest slot as one unit. Once a part is
+	// refused, no later part of that snapshot can complete the client's view.
+	if snapshot != nil && p.sentControl && p.staged == nil && !p.gone.Load() {
+		for _, part := range snapshot.parts {
+			if !s.sendUnreliable(p, part) {
+				break
+			}
+		}
+	}
 	// Disposable effects never wait behind a refused send or consume reliable
 	// queue capacity. A congested transport can drop this attempt as well.
 	for _, disposable := range []*datagram{p.unreliableEvents.Swap(nil), p.recordProjection.Swap(nil)} {
 		if disposable != nil && p.sentControl && p.staged == nil && p.stagedPage == nil && !p.gone.Load() {
-			if _, err := s.transport.Send(p.id, disposable.data, Unreliable); err != nil {
-				p.gone.Store(true)
-			}
+			s.sendUnreliable(p, disposable.data)
 		}
 	}
 	return !p.gone.Load()

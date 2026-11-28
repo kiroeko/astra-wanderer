@@ -55,7 +55,7 @@ type peer struct {
 	waiting          atomic.Int32
 	reliable         chan []byte
 	pages            chan []byte
-	snapshot         atomic.Pointer[datagram]
+	snapshot         atomic.Pointer[snapshotBatch]
 	pong             atomic.Pointer[datagram]
 	unreliableEvents atomic.Pointer[datagram]
 	recordProjection atomic.Pointer[datagram]

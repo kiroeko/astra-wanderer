@@ -122,7 +122,7 @@ func TestUnreliableEventFlushDropsWithoutDisplacingOtherTraffic(t *testing.T) {
 	p := newPeer(1, 32)
 	p.reliable <- []byte("control")
 	p.pong.Store(&datagram{data: []byte("pong")})
-	p.snapshot.Store(&datagram{data: []byte("snapshot")})
+	p.snapshot.Store(&snapshotBatch{data: []byte("snapshot")})
 	p.pages <- []byte("records")
 	p.unreliableEvents.Store(&datagram{data: []byte("effects")})
 	if !server.flush(p) {
