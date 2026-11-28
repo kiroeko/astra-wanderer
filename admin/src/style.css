@@ -181,6 +181,10 @@ tr.selected td { background: #f1f5ff; }
 .seat-meter progress::-webkit-progress-value { border-radius: 99px; background: var(--accent); }
 .seat-meter progress::-moz-progress-bar { border-radius: 99px; background: var(--accent); }
 .split { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 1rem; align-items: start; }
+.text-button { text-align: left; color: var(--accent); border: 0; background: none; padding: 0; font: inherit; font-weight: 650; }
+.text-button:hover, .text-button:focus-visible { text-decoration: underline; }
+.tournament-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(9.5rem, 100%), 1fr)); width: 100%; gap: .75rem; }
+.tournament-detail p { margin: 0; }
 .details { display: grid; justify-items: start; gap: .75rem; padding: 0 1.1rem 1.1rem; }
 .key-values { display: flex; flex-wrap: wrap; gap: .75rem 1.2rem; margin: .12rem 0; font-size: .875rem; }
 .key-values dt { color: var(--muted); }

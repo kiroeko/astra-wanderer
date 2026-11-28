@@ -49,3 +49,9 @@ export function formatMessage(t, message) {
     name, value && typeof value === 'object' ? formatMessage(t, value) : value,
   ])));
 }
+
+export const operatorTimeInput = { type: 'datetime-local', min: '1000-01-01T00:00', max: '9999-12-31T23:59' };
+
+export function utcInstant(value) {
+  return value ? new Date(value + 'Z').toISOString() : '';
+}

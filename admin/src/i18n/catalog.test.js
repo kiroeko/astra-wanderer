@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import chinese from './messages/zh-CN.json' with { type: 'json' };
 import english from './messages/en.json' with { type: 'json' };
-import { describeError, formatMessage, preferredLocale, translate } from './catalog.js';
+import { describeError, formatMessage, preferredLocale, translate, utcInstant } from './catalog.js';
 
 test('operator locales share every message key and interpolation parameter', () => {
   const keys = Object.keys(chinese).sort();
@@ -30,4 +30,10 @@ test('confirmation text and API failures can be relocalized after they are store
     assert.equal(describeError(locale, { code: 'forbidden' }), t('error.forbidden'));
     assert.equal(describeError(locale, { status: 500, code: 'unexpected', message: 'legacy copy' }), t('error.unknown'));
   }
+});
+
+
+test('an operator schedule input always denotes the labeled UTC time', () => {
+  assert.equal(utcInstant('2026-01-03T05:30'), '2026-01-03T05:30:00.000Z');
+  assert.equal(utcInstant(''), '');
 });

@@ -6,8 +6,9 @@ import {
 } from 'lucide-react';
 import { useOperatorSession } from './api.js';
 import { LanguageSelect, LocaleProvider, useLocale } from './i18n/LocaleProvider.jsx';
-import { formatMessage } from './i18n/catalog.js';
+import { formatMessage, operatorTimeInput, utcInstant } from './i18n/catalog.js';
 import { Brand, Login } from './OperatorLogin.jsx';
+import { Tournaments } from './OperatorTournaments.jsx';
 import { ChatReview } from './ChatReview.jsx';
 import { ConfigReleaseEditor } from './ConfigReleaseEditor.jsx';
 import { HostCPUProfile } from './HostCPUProfile.jsx';
@@ -77,23 +78,28 @@ function Overview({ data, openRooms }) {
 }
 
 function Seasons({ seasons, modes, mode, setMode, writable, action }) {
-  return <><Card title="赛季列表" action={<select value={mode} onChange={(event) => setMode(event.target.value)} aria-label="玩法">
-    {modes.map((item) => <option key={item.key} value={item.key}>{item.key}</option>)}</select>}>
-    <Table headers={['名称', '开始时间', '结束时间', '状态']} rows={seasons.map((season) => {
+  const { t, time } = useLocale();
+  return <><Card title={t('season.directory')} action={<select value={mode} onChange={(event) => setMode(event.target.value)}
+    aria-label={t('tournament.mode')}>
+    {modes.map((item) => <option key={item.key} value={item.key}>{item.name || item.key}</option>)}</select>}>
+    <Table headers={['name', 'starts', 'ends', 'status'].map((key) => t('tournament.' + key))} rows={seasons.map((season) => {
       const previous = Date.parse(season.ends_at) <= Date.now();
       const future = Date.parse(season.starts_at) > Date.now();
-      return <tr key={season.id}><td><b>{season.name}</b></td><td>{formatTime(season.starts_at)}</td><td>{formatTime(season.ends_at)}</td>
-        <td><Badge tone={previous ? 'neutral' : future ? 'amber' : 'green'}>{previous ? '已结束' : future ? '待开始' : '进行中'}</Badge></td></tr>;
+      return <tr key={season.id}><td><b>{season.name}</b></td><td>{time(season.starts_at)}</td><td>{time(season.ends_at)}</td>
+        <td><Badge tone={previous ? 'neutral' : future ? 'amber' : 'green'}>
+          {t(previous ? 'season.ended' : future ? 'tournament.phase.scheduled' : 'tournament.phase.running')}</Badge></td></tr>;
     })} />
-  </Card>{writable && <Card title="创建赛季"><form className="season-form" onSubmit={(event) => {
+  </Card>{writable && <Card title={t('season.create')}><form className="season-form" onSubmit={(event) => {
     event.preventDefault();
     const fields = new FormData(event.currentTarget);
     const name = String(fields.get('name')).trim();
-    action({ title: '创建赛季', target: name, path: '/v1/admin/seasons', method: 'POST', body: {
-      mode, name, starts_at: new Date(String(fields.get('starts'))).toISOString(), ends_at: new Date(String(fields.get('ends'))).toISOString(),
+    action({ title: { key: 'season.create' }, target: name, path: '/v1/admin/seasons', method: 'POST', body: {
+      mode, name, starts_at: utcInstant(fields.get('starts')), ends_at: utcInstant(fields.get('ends')),
     } });
-  }}><label>赛季名称<input name="name" maxLength="32" required /></label><label>开始时间<input name="starts" type="datetime-local" required /></label>
-    <label>结束时间<input name="ends" type="datetime-local" required /></label><button className="primary">创建赛季</button></form></Card>}</>;
+  }}><label>{t('season.name')}<input name="name" maxLength="32" required /></label>
+    <label>{t('tournament.startsUTC')}<input name="starts" {...operatorTimeInput} required /></label>
+    <label>{t('tournament.endsUTC')}<input name="ends" {...operatorTimeInput} required /></label>
+    <button className="primary">{t('season.create')}</button></form></Card>}</>;
 }
 
 function RuntimeSettings({ settings, action, writable, openRooms }) {
@@ -343,203 +349,6 @@ function HostConfig({ api }) {
         <td>{stage.max_level_gap ?? '不限'}</td></tr>)} /></Card>}</>;
 }
 
-const tournamentSeriesPath = '/v1/admin/tournaments/series';
-
-function TournamentLimitFields() {
-  return <><label>报名人数上限<input name="max_entrants" type="number" min="0" max="4294967295" defaultValue="0" /></label>
-    <label>每角色计分次数<input name="max_attempts" type="number" min="0" max="4294967295" defaultValue="0" /></label>
-    <small>填 0 表示不限</small></>;
-}
-
-function tournamentLimits(fields) {
-  return { max_entrants: Number(fields.get('max_entrants')), max_attempts: Number(fields.get('max_attempts')) };
-}
-
-function TournamentAttemptGrant({ tournaments, action }) {
-  const now = Date.now();
-  const eligible = tournaments.filter((item) => item.max_attempts > 0 && !item.settled_at && !item.canceled_at &&
-    Date.parse(item.starts_at) <= now && Date.parse(item.ends_at) > now);
-  if (eligible.length === 0) return null;
-  return <Card title="补充赛事计分次数"><form className="season-form" onSubmit={(event) => {
-    event.preventDefault();
-    const fields = new FormData(event.currentTarget);
-    const character_id = String(fields.get('character_id')).trim();
-    action({ title: '补充赛事计分次数', target: character_id,
-      path: `/v1/admin/tournaments/${encoded(fields.get('instance'))}/attempts`, method: 'POST',
-      body: { character_id, request_id: crypto.randomUUID(), amount: Number(fields.get('amount')) },
-      onSuccess: (receipt) => `已使用 ${receipt.attempts_used} 次，有效上限 ${receipt.max_attempts} 次。` });
-  }}><label>赛事实例<select name="instance">{eligible.map((item) =>
-    <option key={item.id} value={item.id}>{item.name} · {formatTime(item.starts_at)}</option>)}</select></label>
-    <label>角色 ID<input name="character_id" maxLength="64" required /></label>
-    <label>补充次数<input name="amount" type="number" min="1" max="4294967295" required /></label>
-    <button className="secondary">补充次数</button>
-  </form></Card>;
-}
-
-function tournamentStatus(tournament) {
-  return tournament.canceled_at ? <><Badge>已取消</Badge><small>{formatTime(tournament.canceled_at)}</small></> :
-    tournament.settled_at ? formatTime(tournament.settled_at) : '待结算';
-}
-
-function TournamentCancelButton({ tournament, writable, select }) {
-  return writable && !tournament.settled_at && !tournament.canceled_at ?
-    <button type="button" className="secondary" onClick={() => select(tournament)}
-      aria-label={`取消赛事 ${tournament.name}`}>取消赛事</button> : null;
-}
-
-function TournamentScoringFields({ modes }) {
-  const [scoring, setScoring] = useState(modes.some((mode) => mode.ranked) ? 'wins' : 'score');
-  const candidates = scoring === 'wins' ? modes.filter((mode) => mode.ranked) : modes;
-  return <><label>计分<select name="scoring" value={scoring} onChange={(event) => setScoring(event.target.value)}>
-    <option value="wins" disabled={!modes.some((mode) => mode.ranked)}>胜场</option><option value="score">主分和次分</option>
-  </select></label>
-  <label>玩法<select name="mode" required>{candidates.map((mode) => <option key={mode.key} value={mode.key}>{mode.name || mode.key}</option>)}</select></label>
-  {scoring === 'score' && <><label>排名顺序<select name="sort_order"><option value="descending">高分优先</option>
-    <option value="ascending">低分优先</option></select></label>
-    <label>计分规则<select name="score_rule"><option value="best">保留最佳</option><option value="replace">替换</option>
-      <option value="increment">累加</option><option value="decrement">递减</option></select></label></>}
-  </>;
-}
-
-function tournamentScoring(fields) {
-  return { scoring: fields.get('scoring'), sort_order: fields.get('sort_order') ?? undefined, score_rule: fields.get('score_rule') ?? undefined };
-}
-
-function TournamentSeries({ series, modes, writable, action, api, selectCancellation, canceled }) {
-  const [schedule, setSchedule] = useState('fixed');
-  const [selected, setSelected] = useState('');
-  const [history, setHistory] = useState(null);
-  const [historyError, setHistoryError] = useState('');
-  const [loadingOlder, setLoadingOlder] = useState(false);
-  const instancesPath = `${tournamentSeriesPath}/${encoded(selected)}/instances`;
-
-  useEffect(() => {
-    if (!selected) return;
-    let active = true;
-    setHistory(null);
-    setHistoryError('');
-    api(instancesPath).then((page) => { if (active) setHistory(page); })
-      .catch((failure) => { if (active) setHistoryError(failure.message); });
-    return () => { active = false; };
-  }, [api, selected, instancesPath]);
-
-  useEffect(() => {
-    if (canceled) setHistory((current) => current && { ...current, instances: current.instances.map((instance) =>
-      instance.id === canceled.id ? { ...instance, canceled_at: canceled.canceled_at } : instance) });
-  }, [canceled]);
-
-  async function older() {
-    if (loadingOlder || !history?.next_before) return;
-    setLoadingOlder(true);
-    setHistoryError('');
-    try {
-      const page = await api(`${instancesPath}?before=${encoded(history.next_before)}`);
-      setHistory((previous) => previous?.series.key === page.series.key ?
-        { ...page, instances: [...previous.instances, ...page.instances] } : previous);
-    } catch (failure) { setHistoryError(failure.message); }
-    finally { setLoadingOlder(false); }
-  }
-  function create(event) {
-    event.preventDefault();
-    const fields = new FormData(event.currentTarget);
-    const key = String(fields.get('key')).trim();
-    const end = String(fields.get('ends_at'));
-    const item = String(fields.get('item')).trim();
-    action({ title: '创建周期赛事', target: key, path: tournamentSeriesPath, method: 'POST', body: {
-      key, name: String(fields.get('name')).trim(), mode: fields.get('mode'), starts_at: new Date(String(fields.get('starts_at'))).toISOString(),
-      ends_at: end ? new Date(end).toISOString() : undefined, duration_seconds: Number(fields.get('duration_seconds')),
-      reset_seconds: schedule === 'fixed' ? Number(fields.get('reset_seconds')) : undefined,
-      reset_offset_seconds: schedule === 'fixed' ? Number(fields.get('offset')) : undefined,
-      reset_cron: schedule === 'calendar' ? String(fields.get('reset_cron')).trim() : undefined,
-      reward_gold: Number(fields.get('gold')), reward_item: item ? { key: item, quantity: Number(fields.get('quantity')) } : undefined,
-      ...tournamentLimits(fields), ...tournamentScoring(fields),
-    } });
-  }
-
-  return <><Card title="周期赛事"><Table headers={['系列', '玩法', '首期开始', '周期', '每期时长', '每期报名上限', '每角色次数', '计划结束', '各期']} rows={series.map((item) =>
-    <tr key={item.id}><td><b>{item.name}</b><small>{item.key}</small></td><td>{item.mode}</td><td>{formatTime(item.starts_at)}</td>
-      <td>{item.reset_cron || `${item.reset_seconds} 秒`}{item.reset_offset_seconds > 0 && <small>UTC 偏移 {item.reset_offset_seconds} 秒</small>}</td>
-      <td>{item.duration_seconds} 秒</td><td>{item.max_entrants || '不限'}</td><td>{item.max_attempts || '不限'}</td><td>{formatTime(item.ends_at)}</td>
-      <td><button className="secondary" onClick={() => setSelected(item.key)}>查看赛事</button></td></tr>)} /></Card>
-    {selected && <Card title={`${history?.series.name || selected}的各期赛事`} action={<button className="secondary" onClick={() => setSelected('')}>关闭</button>}>
-      {historyError && <p className="details notice error" role="alert">{historyError}</p>}
-      {history ? <Table headers={['开始', '结束', '状态', '优胜角色', ...(writable ? ['操作'] : [])]} rows={history.instances.map((item) =>
-        <tr key={item.id}><td>{formatTime(item.starts_at)}</td><td>{formatTime(item.ends_at)}</td>
-          <td>{tournamentStatus(item)}</td><td className="mono">{item.winner || '—'}</td>
-          {writable && <td><TournamentCancelButton tournament={item} writable={writable} select={selectCancellation} /></td>}</tr>)} /> :
-        !historyError && <p className="details" role="status">正在读取各期赛事…</p>}
-      {history?.next_before && <div className="details"><button className="secondary" disabled={loadingOlder} onClick={older}>加载更早的赛事</button></div>}
-    </Card>}
-    {writable && modes.length > 0 && <Card title="创建周期赛事"><form className="season-form" onSubmit={create}>
-      <label>系列键<input name="key" maxLength="48" pattern="[A-Za-z0-9_.\u002d]+" required /></label>
-      <label>名称<input name="name" maxLength="32" required /></label>
-      <TournamentScoringFields modes={modes} />
-      <label>首期开始<input name="starts_at" type="datetime-local" required /></label>
-      <label>计划结束<input name="ends_at" type="datetime-local" /></label>
-      <label>每期秒数<input name="duration_seconds" type="number" min="1" required /></label>
-      <label>周期规则<select value={schedule} onChange={(event) => setSchedule(event.target.value)}><option value="fixed">固定间隔</option>
-        <option value="calendar">UTC 日历</option></select></label>
-      {schedule === 'fixed' ? <><label>周期秒数<input name="reset_seconds" type="number" min="1" required /></label>
-        <label>UTC 对齐偏移（秒）<input name="offset" type="number" min="0" defaultValue="0" required /></label></> :
-        <label>UTC cron<input name="reset_cron" maxLength="128" placeholder="0 0 1 * *" required /></label>}
-      <label>冠军金币<input name="gold" type="number" min="0" max="1000000" defaultValue="100" required /></label>
-      <label>冠军物品键<input name="item" maxLength="64" /></label>
-      <label>物品数量<input name="quantity" type="number" min="1" max="1000000" defaultValue="1" /></label>
-      <TournamentLimitFields />
-      <button className="primary">创建周期赛事</button>
-    </form></Card>}</>;
-}
-
-function Tournaments({ tournaments, series, modes, writable, action, api }) {
-  const [cancellation, setCancellation] = useState(null);
-  const [canceled, setCanceled] = useState(null);
-  const cancellationReason = useRef(null);
-  useEffect(() => {
-    if (cancellation) cancellationReason.current?.focus();
-  }, [cancellation]);
-  const current = tournaments.map((tournament) => tournament.id === canceled?.id ?
-    { ...tournament, canceled_at: canceled.canceled_at } : tournament);
-  return <>{cancellation && writable && <Card title="取消赛事确认" action={<button className="secondary"
-    onClick={() => setCancellation(null)}>返回</button>}><form className="season-form" key={cancellation.id} onSubmit={(event) => {
-    event.preventDefault();
-    const reason = String(new FormData(event.currentTarget).get('reason')).trim();
-    if (!reason) return;
-    action({ title: '取消赛事', target: `${cancellation.name} · ${formatTime(cancellation.starts_at)}`,
-      path: `/v1/admin/tournaments/${encoded(cancellation.id)}/cancel`, method: 'POST',
-      body: { reason }, requestKey: crypto.randomUUID(), destructive: true,
-      onSuccess: (receipt) => { setCanceled(receipt); setCancellation(null); return '赛事已取消。'; } });
-  }}><p>{cancellation.name} · {formatTime(cancellation.starts_at)}</p>
-    <p>取消会停止报名、计分和未完成的结算。历史成绩保留。</p>
-    <label>取消原因<input ref={cancellationReason} name="reason" maxLength="160" required /></label>
-    <button className="danger">核对取消</button>
-  </form></Card>}
-  <Card title="赛事安排"><Table headers={['赛事', '玩法', '开赛时间', '结束时间', '报名', '每角色次数', '状态', '优胜角色',
-    ...(writable ? ['操作'] : [])]} rows={current.map((tournament) =>
-    <tr key={tournament.id}><td>{tournament.name}{tournament.series_id && <small>{series.find((item) => item.id === tournament.series_id)?.key || '周期赛事'}</small>}</td><td>{tournament.mode}</td><td>{formatTime(tournament.starts_at)}</td>
-      <td>{formatTime(tournament.ends_at)}</td><td>{tournament.entrant_count} / {tournament.max_entrants || '不限'}</td>
-      <td>{tournament.max_attempts || '不限'}</td><td>{tournamentStatus(tournament)}</td>
-      <td className="mono">{tournament.winner || '—'}</td>
-      {writable && <td><TournamentCancelButton tournament={tournament} writable={writable} select={setCancellation} /></td>}</tr>)} /></Card>
-    {writable && modes.length > 0 && <Card title="创建赛事"><form className="season-form" onSubmit={(event) => {
-      event.preventDefault();
-      const fields = new FormData(event.currentTarget);
-      const name = String(fields.get('name')).trim();
-      action({ title: '创建赛事', target: name, path: '/v1/admin/tournaments', method: 'POST', body: {
-        mode: String(fields.get('mode')), name, reward_gold: Number(fields.get('gold')),
-        starts_at: new Date(String(fields.get('start'))).toISOString(), ends_at: new Date(String(fields.get('end'))).toISOString(),
-        ...tournamentLimits(fields), ...tournamentScoring(fields),
-      } });
-    }}><TournamentScoringFields modes={modes} />
-      <label>名称<input name="name" maxLength="32" required /></label><label>开始<input name="start" type="datetime-local" required /></label>
-      <label>结束<input name="end" type="datetime-local" required /></label>
-      <label>冠军金币<input name="gold" type="number" min="1" max="1000000" defaultValue="100" required /></label>
-      <TournamentLimitFields />
-      <button className="primary">创建赛事</button></form></Card>}
-    <TournamentSeries series={series} modes={modes} writable={writable} action={action} api={api}
-      selectCancellation={setCancellation} canceled={canceled} />
-    {writable && <TournamentAttemptGrant tournaments={current} action={action} />}</>;
-}
-
 const templatesPath = '/v1/admin/acl/templates';
 const staffPath = '/v1/admin/staff';
 const invitationPath = `${staffPath}/invitations`;
@@ -641,9 +450,35 @@ function allowedTab(selected, permissions) {
   return available.find(([key]) => key === selected)?.[0] ?? available[0]?.[0] ?? '';
 }
 
+function consoleLocation() {
+  const query = new URLSearchParams(window.location.search);
+  return { view: query.get('view') || 'overview', tournament: query.get('tournament') || '' };
+}
+
+function useConsoleLocation() {
+  const [location, setLocation] = useState(consoleLocation);
+  useEffect(() => {
+    const restore = () => setLocation(consoleLocation());
+    window.addEventListener('popstate', restore);
+    return () => window.removeEventListener('popstate', restore);
+  }, []);
+  function open(view, tournament = '') {
+    const current = new URL(window.location.href);
+    current.searchParams.set('view', view);
+    if (tournament) current.searchParams.set('tournament', tournament);
+    else current.searchParams.delete('tournament');
+    if (current.href !== window.location.href) {
+      window.history.pushState(window.history.state, '', current);
+      setLocation({ view, tournament });
+    }
+  }
+  return [location, open];
+}
+
 function Console({ session, logout, api }) {
   const { t, errorText, time } = useLocale();
-  const [selectedTab, setTab] = useState('overview');
+  const [location, setTab] = useConsoleLocation();
+  const selectedTab = location.view;
   const [permissions, setPermissions] = useState([]);
   const [accessLoaded, setAccessLoaded] = useState(false);
   const [templatePage, setTemplatePage] = useState({ templates: [], rules: [] });
@@ -652,12 +487,10 @@ function Console({ session, logout, api }) {
   const [dashboard, setDashboard] = useState(null);
   const [nodes, setNodes] = useState([]);
   const [node, setNode] = useState('');
-  const [seasons, setSeasons] = useState([]);
+  const [seasons, setSeasons] = useState(null);
   const [releases, setReleases] = useState([]);
   const [configDefinitions, setConfigDefinitions] = useState([]);
   const [runtimeSettings, setRuntimeSettings] = useState({});
-  const [tournaments, setTournaments] = useState([]);
-  const [tournamentSeries, setTournamentSeries] = useState([]);
   const [modes, setModes] = useState(null);
   const [mode, setMode] = useState('arena');
   const [notice, setNotice] = useState(null);
@@ -669,6 +502,7 @@ function Console({ session, logout, api }) {
   const [operatorCode, setOperatorCode] = useState(null);
   const [busy, setBusy] = useState(false);
   const dashboardRequest = useRef(0);
+  const pageRequest = useRef(0);
   const level = roleLevel[session.role] ?? 0;
   const can = (key) => permissions.includes(key);
   const tab = allowedTab(selectedTab, permissions);
@@ -698,52 +532,64 @@ function Console({ session, logout, api }) {
 
   async function refresh(overviewOnly = false) {
     const request = ++dashboardRequest.current;
+    const view = overviewOnly ? null : ++pageRequest.current;
+    const current = () => overviewOnly ? request === dashboardRequest.current : view === pageRequest.current;
     try {
       const profile = await api('/v1/admin/access');
-      if (request !== dashboardRequest.current) return;
-      setPermissions(profile.permissions);
-      setAccessLoaded(true);
+      if (!current()) return;
       const granted = (key) => profile.permissions.includes(key);
       const active = allowedTab(selectedTab, profile.permissions);
-      if (granted('rooms.read') && (active === 'overview' || active === 'rooms')) {
-        await refreshRoomNavigation(active, request);
-      } else {
-        setDashboard(null);
-        setNodes([]);
+      if (request === dashboardRequest.current) {
+        setPermissions(profile.permissions);
+        setAccessLoaded(true);
+        if (granted('rooms.read') && (active === 'overview' || active === 'rooms')) {
+          await refreshRoomNavigation(active, request);
+        } else {
+          setDashboard(null);
+          setNodes([]);
+        }
       }
-      if (overviewOnly || request !== dashboardRequest.current) return;
-      if (active === 'seasons' || active === 'tournaments' || active === 'rankings') setModes(await api('/v1/admin/modes'));
-      if (active === 'seasons') setSeasons(await api(`/v1/admin/seasons/${encoded(mode)}`));
+      if (overviewOnly || !current()) return;
+      if (active === 'seasons' || active === 'tournaments' || active === 'rankings') {
+        const data = await api('/v1/admin/modes');
+        if (!current()) return;
+        setModes(data);
+      }
+      if (active === 'seasons') {
+        const data = await api('/v1/admin/seasons/' + encoded(mode));
+        if (current()) setSeasons({ mode, data });
+      }
       if (active === 'configs') {
         const [releases, definitions, settings] = await Promise.all([
           granted('configs.read') ? api('/v1/admin/configs') : [],
           granted('configs.read') ? api('/v1/admin/config-definitions') : [],
           granted('runtime.read') ? api('/v1/admin/runtime-settings') : {},
         ]);
+        if (!current()) return;
         setReleases(releases);
         setConfigDefinitions(definitions);
         setRuntimeSettings(settings);
       }
-      if (active === 'tournaments') {
-        const [instances, series] = await Promise.all([api('/v1/admin/tournaments'), api(tournamentSeriesPath)]);
-        setTournaments(instances);
-        setTournamentSeries(series);
+      if (active === 'acl' || active === 'staff' || active === 'accounts' && granted('acl.manage')) {
+        const data = await api(templatesPath);
+        if (!current()) return;
+        setTemplatePage(data);
       }
-      if (active === 'acl' || active === 'staff' || active === 'accounts' && granted('acl.manage')) setTemplatePage(await api(templatesPath));
       if (active === 'staff') {
         const [members, pending] = await Promise.all([api(staffPath), api(invitationPath)]);
+        if (!current()) return;
         setStaff(members);
         setInvitations(pending);
       }
     } catch (error) {
-      if (request === dashboardRequest.current) setNotice({ error });
+      if (current()) setNotice({ error });
     }
   }
 
   useEffect(() => {
     refresh();
     const interval = setInterval(() => refresh(true), 5500);
-    return () => { clearInterval(interval); dashboardRequest.current++; };
+    return () => { clearInterval(interval); dashboardRequest.current++; pageRequest.current++; };
   }, [selectedTab, tab, mode, dashboardPath, api]);
 
   async function confirm() {
@@ -775,17 +621,21 @@ function Console({ session, logout, api }) {
   }
 
   async function moreTemplates() {
+    const view = pageRequest.current;
     try {
       const extra = await api(`${templatesPath}?after=${encoded(templatePage.next)}`);
+      if (view !== pageRequest.current) return;
       setTemplatePage(({ templates }) => ({ ...extra, templates: [...templates, ...extra.templates] }));
     } catch (error) { setNotice({ error }); }
   }
 
   async function moreStaff(kind) {
+    const view = pageRequest.current;
     try {
       const pending = kind === 'invitations';
       const page = pending ? invitations : staff;
       const extra = await api(`${pending ? invitationPath : staffPath}?after=${encoded(page.next)}`);
+      if (view !== pageRequest.current) return;
       const update = pending ? setInvitations : setStaff;
       update((current) => ({ ...extra, [kind]: [...current[kind], ...extra[kind]] }));
     } catch (error) { setNotice({ error }); }
@@ -825,15 +675,16 @@ function Console({ session, logout, api }) {
         {tab === 'notifications' && <NotificationsPanel api={api} deletable={can('notifications.delete')}
           action={openConfirmation} refreshKey={assetRefresh} />}
         {tab === 'purchases' && <OperatorPurchases api={api} refreshKey={assetRefresh} />}
-        {tab === 'seasons' && <Seasons seasons={seasons} modes={modes ?? []} mode={mode} setMode={setMode} writable={can('seasons.write')} action={openConfirmation} />}
+        {tab === 'seasons' && <Seasons seasons={seasons?.mode === mode ? seasons.data : []} modes={modes ?? []} mode={mode} setMode={setMode} writable={can('seasons.write')} action={openConfirmation} />}
         {tab === 'configs' && <>
           {can('runtime.read') && <RuntimeSettings settings={runtimeSettings} writable={can('runtime.write')} action={openConfirmation}
             openRooms={can('rooms.read') ? () => setTab('rooms') : null} />}
           {can('configs.read') && <ConfigReleases releases={releases} definitions={configDefinitions} writable={can('configs.write')}
             action={openConfirmation} api={api} refreshKey={assetRefresh} />}
         </>}
-        {tab === 'tournaments' && <Tournaments tournaments={tournaments} series={tournamentSeries} modes={modes ?? []} writable={can('tournaments.write')}
-          action={openConfirmation} api={api} />}
+        {tab === 'tournaments' && <Tournaments modes={modes ?? []} writable={can('tournaments.write')} action={openConfirmation} api={api}
+          refreshKey={assetRefresh} activeId={location.view === 'tournaments' ? location.tournament : ''}
+          open={(id) => setTab('tournaments', id)} />}
         {tab === 'rankings' && <OperatorRankings api={api} modes={modes} writable={can('rankings.write')} deletable={can('rankings.delete')}
           action={openConfirmation} refreshKey={assetRefresh} />}
         {tab === 'host-config' && <HostConfig api={api} />}
