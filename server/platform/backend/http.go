@@ -482,8 +482,10 @@ func (a *API) registerRoomRoutes() {
 	})
 }
 
+const maxJSONBodyBytes = 32 << 10
+
 func ReadJSON(w http.ResponseWriter, r *http.Request, output any) error {
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10))
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBodyBytes))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(output); err != nil {
 		return ErrInvalid

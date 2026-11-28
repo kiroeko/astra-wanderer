@@ -97,6 +97,7 @@
 | 查看进程与宿主资源 | 对照 Colyseus CL-X06 的 CPU、进程 RSS、物理内存和连接数。两个真实 Windows 进程核验 PID、远端指标和原生计数，UDP 测试核验活跃连接数。[资源接口](../HOST_RESOURCES.md) · [双进程回归](../../../server/scripts/test_postgresql.py) |
 | 按玩法、地区和负载选择宿主 | 对照 Colyseus CL-C11 的选址扩展。真实 PostgreSQL 验证玩法注册、租约、房间和连接用量、CPU 与内存门限、地区偏好及回退。HTTP 匹配测试核对最终票据节点。自定义 Go 策略只能在合格节点中选择。[启动规则](../CONFIGURATION.md#宿主和传输) · [回归](../../../server/platform/backend/host_placement_postgres_test.go) |
 | 宿主异常退出后的目录和席位恢复 | 对照 Colyseus CL-I01、CL-I02、CL-I11 的目录清理与转发。两台真实宿主加 GNS 客户端验证生效租约阻止抢占，过期后旧房从订阅移除，两名原玩家使用新票在另一宿主重入。持久房及同创建键在过期后可重新使用。[Windows 双进程回归](../../../server/scripts/postgres_host_failover.py) · [租约事务](../../../server/platform/backend/room_directory_postgres_test.go) |
+| 不可达宿主的 HTTP 响应 | 转发入口在拨号前完整读取有限大小的 JSON 请求体。Windows 回归以分段提交触发目标不可达，核对完整的 `503 host_unavailable`、正常转发的请求内容和超限拒绝。[HTTP 回归](../../../server/platform/backend/http_routing_test.go) · [强停宿主验收](../../../server/scripts/postgres_host_failover.py) |
 | 从运营台暂停和恢复新房分配 | Chromium 与两个实际宿主验证地区、资源门限、暂停和恢复，以及现有房间仍由原宿主服务。真实 PostgreSQL 验证只读权限、请求幂等和审计。[运营台](../../admin/README.md) · [权限回归](../../../server/platform/backend/host_placement_postgres_test.go) |
 | 独立匹配进程和房间节点 | 对照 Colyseus CL-M01、CL-C11。以两个房间节点和独立匹配节点验证角色、HTTP 路由和续租。强停第一匹配节点后，在两台房间节点记录全员确认，替代匹配节点继续原批次，真实 GNS 验证两席入房。运营台显示角色及相应的排空操作。[拆分部署](../MATCHMAKING.md#集群调度) · [进程验收](../../../server/scripts/postgres_match_roles.py) |
 | 远端建房迟答时保留原批次和席位 | 对照 Colyseus CL-M09。在真实 HTTP 与 PostgreSQL 上，用一秒父请求预算验证远端提交后迟答、备用宿主提交后原请求才到达。核对最终一个房间和原批次的两张可用票。[迟答回归](../../../server/platform/backend/late_room_rpc_postgres_test.go) |

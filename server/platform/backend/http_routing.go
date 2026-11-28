@@ -41,11 +41,22 @@ func (a *API) forward(w http.ResponseWriter, r *http.Request, node Node) error {
 	if d.authenticated(r) {
 		return errHostUnavailable
 	}
-	req, err := d.request(r.Context(), node, r.Method, r.URL.RequestURI(), r.Body)
+	var body io.Reader
+	if r.Body != nil && r.Body != http.NoBody {
+		// Finish reading the bounded request before dialing. The transport can
+		// close its body immediately on failure, leaving an unread client POST.
+		encoded, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxJSONBodyBytes))
+		if err != nil {
+			return ErrInvalid
+		}
+		body = bytes.NewReader(encoded)
+	}
+	req, err := d.request(r.Context(), node, r.Method, r.URL.RequestURI(), body)
 	if err != nil {
 		return err
 	}
-	req.ContentLength = r.ContentLength
+	// Preserve the existing transport replay policy for forwarded mutations.
+	req.GetBody = nil
 	for _, header := range []string{"Authorization", "Content-Type", "Idempotency-Key"} {
 		if value := r.Header.Get(header); value != "" {
 			req.Header.Set(header, value)
