@@ -57,11 +57,31 @@ internal static class LiveChecks
             await using var forbidden = outsider.LiveAsync(new("room", room.Id, c.Id), stop).GetAsyncEnumerator(stop);
             await forbidden.MoveNextAsync();
         });
+        await using var roomPresence = chatOrigin.ChatPresenceLiveAsync("room", room.Id, b.Id, hidden: true, stop: stop).GetAsyncEnumerator(stop);
+        var roomRoster = new BackendChatPresenceRoster();
+        roomRoster.Apply(await ReadChatPresence<BackendChatPresenceUpdate.Snapshot>(roomPresence));
+        Require(roomRoster.Self?.AccountId == observer.Session!.Id, "The room presence snapshot lost its local member.");
+        await using (var roomPeer = owner.ChatPresenceLiveAsync("room", room.Id, a.Id, stop: stop).GetAsyncEnumerator(stop))
+        {
+            var peer = await ReadChatPresence<BackendChatPresenceUpdate.Snapshot>(roomPeer);
+            Require(peer.Self.AccountId == owner.Session!.Id && peer.Members.All(member => member.AccountId != roomRoster.Self!.AccountId),
+                "The room roster exposed a hidden subscriber.");
+            roomRoster.Apply(await ReadChatPresence<BackendChatPresenceUpdate.Changes>(roomPresence));
+            Require(roomRoster.Members.Contains(peer.Self), "A remote room observer did not see the visible member join.");
+        }
+        await Expect("forbidden", async () =>
+        {
+            await using var forbidden = outsider.ChatPresenceLiveAsync("room", room.Id, c.Id, stop: stop).GetAsyncEnumerator(stop);
+            await forbidden.MoveNextAsync();
+        });
         await owner.SendChatAsync("room", room.Id, "live message", "live-room-chat", a.Id, stop);
         await WaitFor(chat, BackendChange.Chat);
         Require((await observer.ChatHistoryAsync("room", room.Id, b.Id, stop: stop)).Any(message => message.Body == "live message"),
             "The authorized live chat subscriber did not see the durable message.");
         await observer.LeaveAsync(room.Id, b.Id, stop);
+        while (await roomPresence.MoveNextAsync())
+            roomRoster.Apply(roomPresence.Current);
+        Require(roomRoster.Self is null && roomRoster.Members.Count == 0, "Losing the room seat did not revoke its presence roster.");
         await owner.SendChatAsync("room", room.Id, "after seat is removed", "live-after-leave", a.Id, stop);
         while (await chat.MoveNextAsync())
             Require(chat.Current != BackendChange.Chat, "A removed seat kept receiving live chat signals.");
@@ -120,7 +140,8 @@ internal static class LiveChecks
             "Deleted objects remained in a cross-host index.");
         await Expect("forbidden", () => outsider.SearchStorageAsync("preferences", new("volume", Min: 0), "*", stop));
         await CheckPresence(owner, observer, stop);
-        Console.WriteLine("Label, numeric and string matchmaking, room and chat updates, storage visibility, presence and cross-host pagination verified.");
+        await CheckDirectChatPresence(owner, observer, stop);
+        Console.WriteLine("Matchmaking, room and chat updates, storage visibility, presence and channel rosters verified across hosts.");
     }
 
     private static async Task CheckPresence(BackendClient publisher, BackendClient subscriber, CancellationToken stop)
@@ -142,6 +163,47 @@ internal static class LiveChecks
         await subscriber.UnfollowPresenceAsync(publisherId, stop);
         Require(await stream.MoveNextAsync() && stream.Current is { IsSnapshot: false, Upsert: [], Remove: [var removed] } && removed == publisherId,
             "Unfollow did not revoke the streamed status.");
+    }
+
+    private static async Task CheckDirectChatPresence(BackendClient publisher, BackendClient subscriber, CancellationToken stop)
+    {
+        var publisherId = publisher.Session!.Id;
+        var subscriberId = subscriber.Session!.Id;
+        await using var original = publisher.ChatPresenceLiveAsync("direct", subscriberId, stop: stop).GetAsyncEnumerator(stop);
+        var initial = await ReadChatPresence<BackendChatPresenceUpdate.Snapshot>(original);
+        await using var viewer = subscriber.ChatPresenceLiveAsync("direct", publisherId, stop: stop).GetAsyncEnumerator(stop);
+        var roster = new BackendChatPresenceRoster();
+        roster.Apply(await ReadChatPresence<BackendChatPresenceUpdate.Snapshot>(viewer));
+        Require(roster.Self?.AccountId == subscriberId && roster.Members.Contains(initial.Self),
+            "The opposite direct-chat address did not resolve to the same roster.");
+
+        var originalRoster = new BackendChatPresenceRoster();
+        originalRoster.Apply(initial);
+        await using (var replacement = publisher.ChatPresenceLiveAsync("direct", subscriberId, stop: stop).GetAsyncEnumerator(stop))
+        {
+            Require((await ReadChatPresence<BackendChatPresenceUpdate.Snapshot>(replacement)).Self == initial.Self,
+                "The replacement stream changed the existing presence ID.");
+            while (await original.MoveNextAsync())
+                originalRoster.Apply(original.Current);
+            Require(originalRoster.Self is null, "The replaced subscription did not receive a terminal event.");
+        }
+
+        var departure = await ReadChatPresence<BackendChatPresenceUpdate.Changes>(viewer);
+        Require(departure.Leaves.Contains(initial.Self), "The peer departure did not retain the same presence ID.");
+        roster.Apply(departure);
+        Require(roster.Members.All(member => member.Id != initial.Self.Id), "The roster kept a departed peer.");
+
+        await subscriber.RemoveFriendAsync(publisherId, stop);
+        roster.Apply(await ReadChatPresence<BackendChatPresenceUpdate.Revoked>(viewer));
+        Require(roster.Self is null && roster.Members.Count == 0 && !await viewer.MoveNextAsync(),
+            "Ending the friendship did not clear and close the direct-chat roster.");
+    }
+
+    private static async Task<T> ReadChatPresence<T>(IAsyncEnumerator<BackendChatPresenceUpdate> stream) where T : BackendChatPresenceUpdate
+    {
+        if (await stream.MoveNextAsync() && stream.Current is T update)
+            return update;
+        throw new InvalidOperationException($"The chat presence stream did not return {typeof(T).Name}.");
     }
 
     private static async Task<BackendCharacter> Register(BackendClient api, string name, CancellationToken stop,

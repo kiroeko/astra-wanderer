@@ -135,6 +135,7 @@ func (a *API) registerHostRoutes() {
 	if d == nil || !a.rooms.node.Role.AllowsRooms() {
 		return
 	}
+	a.registerRoomChatPresenceRoute(d)
 	a.handle("POST /internal/v1/rooms", func(w http.ResponseWriter, r *http.Request) error {
 		if !d.authenticated(r) {
 			return ErrForbidden

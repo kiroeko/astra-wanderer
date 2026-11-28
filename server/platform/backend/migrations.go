@@ -116,6 +116,8 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 		{"account login identities", `SELECT email, username, guest, guest_key_hash FROM accounts LIMIT 0`},
 		{"account email verification", `SELECT account_id, email, token_hash, created_at, expires_at, verified_at
 			FROM account_email_verifications LIMIT 0`},
+		{"chat channel presence", `SELECT channel_scope, channel_key, session_id, presence_id, owner_id, access_hash,
+			binding, character_id, hidden, expires_at FROM chat_channel_presence LIMIT 0`},
 		{"operator invitations", `SELECT username, email, id, inviter_id, display_name, role, template_key, template_revision, mfa_required,
 			token_hash, expires_at FROM operator_invitations LIMIT 0`},
 		{"scoreboards", `SELECT b.id, b.board_key, b.name, b.sort_order, b.score_rule, b.created_at, b.reset_seconds,

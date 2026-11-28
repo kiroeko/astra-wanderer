@@ -96,6 +96,22 @@ CREATE TABLE auth_sessions (
 CREATE INDEX auth_sessions_expiry ON auth_sessions (refresh_expires);
 CREATE INDEX auth_sessions_account_id_fk_idx ON auth_sessions (account_id);
 
+CREATE TABLE chat_channel_presence (
+    channel_scope VARCHAR(12) COLLATE "C" NOT NULL CHECK (channel_scope IN ('world', 'direct', 'guild', 'party', 'room')),
+    channel_key VARCHAR(129) COLLATE "C" NOT NULL CHECK (octet_length(channel_key) = char_length(channel_key)),
+    session_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES auth_sessions(id) ON DELETE CASCADE,
+    presence_id VARCHAR(26) COLLATE "C" NOT NULL UNIQUE,
+    owner_id VARCHAR(26) COLLATE "C" NOT NULL,
+    access_hash BYTEA NOT NULL CHECK (octet_length(access_hash) = 32),
+    binding TEXT NOT NULL,
+    character_id VARCHAR(64) COLLATE "C" NOT NULL,
+    hidden BOOLEAN NOT NULL,
+    expires_at TIMESTAMPTZ(6) NOT NULL,
+    PRIMARY KEY (channel_scope, channel_key, session_id)
+);
+CREATE INDEX chat_channel_presence_session ON chat_channel_presence (session_id);
+CREATE INDEX chat_channel_presence_expiry ON chat_channel_presence (expires_at);
+
 CREATE TABLE platform_identities (
     provider_key VARCHAR(24) COLLATE "C" NOT NULL CHECK (octet_length(provider_key) = char_length(provider_key)),
     external_id VARCHAR(96) COLLATE "C" NOT NULL CHECK (octet_length(external_id) = char_length(external_id)),

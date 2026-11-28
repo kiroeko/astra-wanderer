@@ -58,6 +58,7 @@ type liveSubscription struct {
 	watches         []liveWatch
 	lobby           *roomQuery
 	presenceSession string
+	chatPresence    *chatPresenceKey
 }
 
 type liveClient struct {
@@ -68,6 +69,9 @@ type liveClient struct {
 	lobby           *roomLobby
 	presenceSession string
 	presenceView    atomic.Pointer[presenceBaseline]
+	chatKey         chatPresenceKey
+	chatGroup       *chatPresenceGroup
+	chatActive      atomic.Bool
 	// Only the polling goroutine accesses the last topic revisions.
 	last []uint64
 }
@@ -77,6 +81,7 @@ type liveHub struct {
 	clients      map[*liveClient]struct{}
 	perAccount   map[string]int
 	lobbies      map[string]*roomLobby
+	chatGroups   map[chatPresenceKey]*chatPresenceGroup
 	done         chan struct{}
 	localCatalog string
 	localVersion uint64
@@ -90,6 +95,7 @@ func newLiveHub() *liveHub {
 	return &liveHub{
 		clients: make(map[*liveClient]struct{}), perAccount: make(map[string]int),
 		lobbies: make(map[string]*roomLobby), done: make(chan struct{}),
+		chatGroups: make(map[chatPresenceKey]*chatPresenceGroup),
 	}
 }
 
@@ -114,6 +120,16 @@ func (h *liveHub) subscribe(account string, options liveSubscription) (*liveClie
 		client.lobby = group
 		group.clients[client] = struct{}{}
 	}
+	if options.chatPresence != nil {
+		key := *options.chatPresence
+		group := h.chatGroups[key]
+		if group == nil {
+			group = &chatPresenceGroup{}
+			h.chatGroups[key] = group
+		}
+		group.refs++
+		client.chatKey, client.chatGroup = key, group
+	}
 	h.clients[client] = struct{}{}
 	h.perAccount[account]++
 	return client, nil
@@ -127,6 +143,12 @@ func (h *liveHub) unsubscribe(client *liveClient) {
 		delete(group.clients, client)
 		if len(group.clients) == 0 {
 			delete(h.lobbies, group.key)
+		}
+	}
+	if group := client.chatGroup; group != nil {
+		group.refs--
+		if group.refs == 0 {
+			delete(h.chatGroups, client.chatKey)
 		}
 	}
 	h.perAccount[client.account]--
@@ -163,6 +185,11 @@ func (a *API) refreshLive(ctx context.Context, selected map[string]struct{}, tim
 	}
 	for _, client := range clients {
 		presenceWatched = presenceWatched || (checkPresence && client.presenceSession != "")
+		if client.chatGroup != nil && client.chatActive.Load() && client.chatKey.scope == "room" {
+			if topic := client.chatKey.topic(); watchesTopic(selected, topic) {
+				topics[topic] = 0
+			}
+		}
 		for _, watch := range client.watches {
 			if watchesTopic(selected, watch.topic) {
 				topics[watch.topic] = 0
@@ -210,7 +237,8 @@ func (a *API) refreshLive(ctx context.Context, selected map[string]struct{}, tim
 		presenceErr = a.pollPresence(ctx, clients)
 	}
 	lobbiesErr := a.pollRoomLobbies(ctx, lobbies, topics[roomTopic])
-	return configsWatched || len(topics) != 0 || presenceWatched, errors.Join(noticesErr, presenceErr, lobbiesErr)
+	chatWatched, chatErr := a.pollChatPresence(ctx, clients, selected, topics, timers)
+	return configsWatched || len(topics) != 0 || presenceWatched || chatWatched, errors.Join(noticesErr, presenceErr, lobbiesErr, chatErr)
 }
 
 func watchesTopic(selected map[string]struct{}, topic string) bool {
@@ -259,6 +287,7 @@ func (a *API) registerLiveRoutes() {
 		}
 	})
 	a.registerPresenceRoutes()
+	a.registerChatPresenceRoute()
 	const configs = "GET /v1/live/configs"
 	a.mux.HandleFunc(configs, func(w http.ResponseWriter, r *http.Request) {
 		if err := a.streamConfigs(w, r); err != nil {

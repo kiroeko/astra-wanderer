@@ -111,6 +111,8 @@ type RoomMember struct {
 	Principal string      `json:"character_id"`
 	Actor     ActorID     `json:"actor_id"`
 	State     MemberState `json:"state"`
+	// LinkVersion is local to an actor and changes each time a transport takes its seat.
+	LinkVersion uint64 `json:"-"`
 }
 
 func (r *Room) Members() []RoomMember {
@@ -340,7 +342,7 @@ func (r *Room) updateOccupancy() {
 			if s.peer == nil {
 				state = MemberReconnecting
 			}
-			members = append(members, RoomMember{Principal: s.principal, Actor: s.id, State: state})
+			members = append(members, RoomMember{Principal: s.principal, Actor: s.id, State: state, LinkVersion: s.linkVersion})
 		}
 		slices.SortFunc(members, func(a, b RoomMember) int { return strings.Compare(a.Principal, b.Principal) })
 		r.members.Store(&members)

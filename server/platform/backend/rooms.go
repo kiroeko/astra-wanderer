@@ -120,11 +120,12 @@ type characterProgress struct {
 }
 
 type Rooms struct {
-	network   *netcode.Server
-	node      Node
-	modes     map[string]Mode
-	store     *Store
-	directory *roomDirectory
+	network     *netcode.Server
+	node        Node
+	modes       map[string]Mode
+	store       *Store
+	directory   *roomDirectory
+	chatWatches roomChatWatches
 
 	mu       sync.RWMutex
 	items    map[string]roomInstance

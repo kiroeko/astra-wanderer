@@ -20,6 +20,30 @@ C# SDK 提供 `SocialRelationsAsync`、`FriendSuggestionsAsync`、`RequestFriend
 
 受信 Go 扩展可调用 `Store.SocialRelations`、`Store.FriendSuggestions`、`Store.RequestFriends`、`Store.RemoveFriends` 和 `Store.BlockAccounts`。HTTP 层负责根据当前会话确定账号，直接调用 Store 的宿主代码负责确认操作者身份。[查询实现](../../server/platform/backend/social_directory.go) · [写入实现](../../server/platform/backend/social_batches.go)
 
+## 聊天频道成员流
+
+通过 `GET /v1/chat/{scope}/{channel}/presence/live` 持当前玩家访问令牌打开一条 SSE，即加入该频道的成员名单。已有的聊天历史、发送和消息订阅分别使用原入口。关闭成员流时离开该频道。
+
+| 频道 | `channel` | 加入条件 |
+| --- | --- | --- |
+| `world` | `global` | 当前玩家主动订阅。 |
+| `direct` | 对方账号 ID | 双方仍为好友且关系未被屏蔽。 |
+| `party` | 队伍 ID | 当前玩家是该队伍成员。 |
+| `guild` | 公会 ID | 当前玩家是该公会成员。 |
+| `room` | 房间 ID | 同时传 `character_id`，该角色属于当前账号且有实际连接的 UDP 席位。 |
+
+`hidden=true` 可接收名单但不出现在其他订阅者的列表中。每个槽记录一个游戏会话。同一账号的两个登录会话可以分别出现。成员只公开频道内的临时 `id`、`account_id` 和 `display_name`。
+
+| SSE 事件 | 数据 |
+| --- | --- |
+| `snapshot` | `{self,members}`。`self` 表示当前参与会话，`members` 是当前可见的完整名单。 |
+| `members` | `{joins,leaves}`。两项都是带成员 ID、账号 ID 和昵称的对象数组。加入项也可更新同 ID 的昵称。 |
+| `revoked` | `{}`，随后关闭连接。会话失效、失去频道权限或旧连接被接管时触发。 |
+
+客户端收到 `snapshot` 后替换名单，随后按成员 ID 应用增量。重新连接仍使用有效的原游戏会话及原频道归属时，可接管未到期的旧成员租约并保留成员 ID。原流的关闭和续租都经过所有者校验。退队、退公会后重新加入使用新的归属，旧流无法恢复。房间实例或实际 UDP 连接变更后也需重新订阅。SSE 断开时可清空本地名单并重新建立流。[C# SDK](../../client/network/Astra.Network/BackendClient.ChatPresence.cs)
+
+租约每八秒续期、二十四秒到期。宿主通过同一频道共享名单查询，复用 PostgreSQL 实时主题和可选 Redis 提示。房间宿主按实际连接变化发提示，周期校验补足遗漏。暂时无法查询房间时等待下一次成功校验。相关测试覆盖隐藏观看、离开、重连、会员资格失效、租约到期及远端短故障恢复。[双宿主频道回归](../../server/platform/backend/chat_presence_postgres_test.go) · [房间连接回归](../../server/platform/backend/chat_presence_room_postgres_test.go)
+
 ## 运营账号和社交关系
 
 | 请求 | 权限与行为 |

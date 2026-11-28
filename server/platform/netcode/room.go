@@ -99,6 +99,7 @@ type roomInput struct {
 type seat struct {
 	id                ActorID
 	principal         string
+	linkVersion       uint64
 	checkpoint        *ActorCheckpoint
 	token             [resumeTokenBytes]byte
 	peer              *peer
@@ -528,6 +529,7 @@ func (r *Room) join(in roomInput, join *wire.Join, input *TickInput) error {
 		input.Seats = append(input.Seats, SeatChange{Actor: s.id, Join: true, Initial: in.admission.ActorData})
 	}
 	s.peer = p
+	s.linkVersion++
 	s.resetRecords()
 	s.stepInputs.resume()
 	r.membersChanged = true

@@ -147,18 +147,35 @@ func (a *API) changeChat(edit bool) accountEndpoint {
 	}
 }
 
-func (a *API) resolveChat(r *http.Request, user Identity) (chatChannel, error) {
-	channel := chatChannel{scope: r.PathValue("scope"), key: r.PathValue("channel")}
+func parseChatChannel(scope, key, account string) (chatChannel, error) {
+	channel := chatChannel{scope: scope, key: key}
 	if !ValidKey(channel.key, 64) {
 		return chatChannel{}, ErrInvalid
 	}
 	switch channel.scope {
 	case "direct":
-		if channel.key == user.ID {
+		if channel.key == account {
 			return chatChannel{}, ErrInvalid
 		}
 		channel.peer = channel.key
-		channel.key = orderedPair(user.ID, channel.peer).directChatKey()
+		channel.key = orderedPair(account, channel.peer).directChatKey()
+	case "world":
+		if channel.key != "global" {
+			return chatChannel{}, ErrInvalid
+		}
+	case "party", "room", "guild":
+	default:
+		return chatChannel{}, ErrInvalid
+	}
+	return channel, nil
+}
+
+func (a *API) resolveChat(r *http.Request, user Identity) (chatChannel, error) {
+	channel, err := parseChatChannel(r.PathValue("scope"), r.PathValue("channel"), user.ID)
+	if err != nil {
+		return chatChannel{}, err
+	}
+	switch channel.scope {
 	case "party":
 		party, err := a.store.PartyFor(r.Context(), user.ID)
 		if err != nil {
@@ -186,16 +203,10 @@ func (a *API) resolveChat(r *http.Request, user Identity) (chatChannel, error) {
 		if !a.rooms.connectedTo(channel.key, character) {
 			return chatChannel{}, ErrForbidden
 		}
-	case "world":
-		if channel.key != "global" {
-			return chatChannel{}, ErrInvalid
-		}
 	case "guild":
 		if _, err := guildRole(r.Context(), a.store.db, channel.key, user.ID); err != nil {
 			return chatChannel{}, err
 		}
-	default:
-		return chatChannel{}, ErrInvalid
 	}
 	return channel, nil
 }

@@ -125,14 +125,14 @@
 | Nakama 字段 | 状态 | 方向 | Astra 当前入口与验收 |
 | --- | --- | --- | --- |
 | `channel` | 从属 | 响应 | 随 `channel_join` 验收频道标识、本人及可见成员的初始快照。 |
-| `channel_join` | 部分 | 请求 | [GET /v1/live][live]可订阅一个已授权的频道变更，发消息由 HTTP 校验。缺显式频道成员会话、成员列表及可配置的临时/隐藏参与。 |
-| `channel_leave` | 部分 | 请求 | [SSE 关闭][live]撤订整条连接。验收退出指定频道后仍可保留其余订阅，并向授权成员分发离开。 |
+| `channel_join` | 等价 | 请求 | 可向指定已授权频道打开独立 SSE，得到本人信息和当前可见成员，并支持隐藏观看。同一会话可以跨宿主接管。[频道成员流](../SOCIAL.md#聊天频道成员流) |
+| `channel_leave` | 等价 | 请求 | 关闭该频道的独立流，其他订阅继续运行。已验证离开、租约到期和权限撤销。[频道成员流](../SOCIAL.md#聊天频道成员流) |
 | `channel_message` | 部分 | 推送 | [SSE][live]提示聊天变更，客户端通过[消息历史][chat]取数据。缺完整内容推送、临时消息以及事件顺序约定。 |
 | `channel_message_ack` | 从属 | 响应 | [HTTP 发送响应][social]返回已保存消息。随发送、编辑、撤回验收稳定消息 ID 和重试去重。 |
 | `channel_message_send` | 部分 | 请求 | [POST /v1/chat/{scope}/{channel}][social]发送持久消息并去重。缺临时消息的保留政策。 |
 | `channel_message_update` | 缺失 | 请求 | [聊天][social]有发送和历史。作者编辑同一消息时需验证归属、更新时间及对原授权观察者的通知。 |
 | `channel_message_remove` | 部分 | 请求 | [运营路由][operators]可删消息。缺作者撤回及对原授权观察者的删除信号。 |
-| `channel_presence_event` | 缺失 | 推送 | [SSE 聊天订阅][live]只发送变更提示。建立显式频道成员关系后验收加入、离开和掉线清理。 |
+| `channel_presence_event` | 等价 | 推送 | 向有资格的参与者发送可见成员的加入和离开。真实 PostgreSQL 验证五类频道的授权边界，房间通过 GNS 连接验收。[名单事件](../SOCIAL.md#聊天频道成员流) |
 | `error` | 从属 | 响应或推送 | [UDP Failure、ActionResult][wire]及 [HTTP 错误映射][http-ext]表达固定协议失败。通用业务调用错误随 `rpc` 对照。 |
 | `match` | 从属 | 响应 | [HTTP RoomView 和 UDP Welcome][rooms]分别提供目录信息及权威基线。随 `match_create` 和 `match_join` 验收初始可见状态。 |
 | `match_create` | 按需 | 请求 | [POST /v1/rooms][rooms]可按注册模式创建权威房。上游该消息可由客户端创建转发房，这一模式依产品目标选择。 |

@@ -153,7 +153,7 @@ func (a *API) RunAuthMaintenance(ctx context.Context) {
 			_, err := a.store.db.ExecContext(work, `DELETE FROM password_resets WHERE token_hash IN (
 				SELECT token_hash FROM password_resets WHERE expires_at <= statement_timestamp()
 				ORDER BY expires_at, token_hash LIMIT 1000 FOR UPDATE SKIP LOCKED)`)
-			err = errors.Join(err, a.store.pruneEmailVerification(work), a.store.pruneOperatorInvitations(work))
+			err = errors.Join(err, a.store.pruneEmailVerification(work), a.store.pruneOperatorInvitations(work), a.store.pruneChatPresence(work))
 			cancel()
 			if err != nil && ctx.Err() == nil {
 				a.logger.Warn("Expired authentication grants could not be cleaned up", "error", err)

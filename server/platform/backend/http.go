@@ -211,6 +211,9 @@ func (a *API) Maintain(ctx context.Context) {
 	if err := a.rooms.refreshDirectory(ctx); err != nil {
 		a.logger.Error("Room directory update delayed", "error", err)
 	}
+	if err := a.rooms.refreshRoomChatPresence(ctx); err != nil {
+		a.logger.Error("Room chat member update delayed", "error", err)
+	}
 	if err := a.rooms.refreshWorlds(ctx); err != nil {
 		a.logger.Error("Saved world update delayed", "error", err)
 	}

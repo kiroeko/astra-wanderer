@@ -144,11 +144,14 @@ public sealed partial class BackendClient
 
     private static string ChatPath(string scope, string channel, string character, ulong? message = null)
     {
-        var path = $"v1/chat/{Uri.EscapeDataString(scope)}/{Uri.EscapeDataString(channel)}";
+        var path = ChatChannelPath(scope, channel);
         if (message is { } id)
             path += FormattableString.Invariant($"/{id}");
         return $"{path}?character_id={Uri.EscapeDataString(character)}";
     }
+
+    private static string ChatChannelPath(string scope, string channel) =>
+        $"v1/chat/{Uri.EscapeDataString(scope)}/{Uri.EscapeDataString(channel)}";
 
     public Task<BackendSeason[]> SeasonsAsync(string mode, CancellationToken stop = default) =>
         AuthorizedAsync<BackendSeason[]>(HttpMethod.Get, $"v1/leaderboards/{Uri.EscapeDataString(mode)}/seasons", null, stop);
