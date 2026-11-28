@@ -40,7 +40,11 @@ func (a *API) listSocialRelations(w http.ResponseWriter, r *http.Request, viewer
 	if err != nil {
 		return err
 	}
-	page, err := a.store.SocialRelations(r.Context(), viewer.ID, query.Get("state"), query.Get("after"), limit)
+	input := SocialRelationHookInput{PageHookInput: PageHookInput{Cursor: query.Get("after"), Limit: limit}, State: query.Get("state")}
+	page, err := runGameREST(a, r, viewer, "social.relations.list", input,
+		func(ctx context.Context, projected SocialRelationHookInput) (SocialRelationPage, error) {
+			return a.store.SocialRelations(ctx, viewer.ID, projected.State, projected.Cursor, projected.Limit)
+		})
 	return Respond(w, page, err)
 }
 
@@ -49,7 +53,11 @@ func (a *API) listFriendSuggestions(w http.ResponseWriter, r *http.Request, view
 	if err != nil {
 		return err
 	}
-	page, err := a.store.FriendSuggestions(r.Context(), viewer.ID, query.Get("after"), limit)
+	input := PageHookInput{Cursor: query.Get("after"), Limit: limit}
+	page, err := runGameREST(a, r, viewer, "social.friends.suggestions", input,
+		func(ctx context.Context, projected PageHookInput) (FriendSuggestionPage, error) {
+			return a.store.FriendSuggestions(ctx, viewer.ID, projected.Cursor, projected.Limit)
+		})
 	return Respond(w, page, err)
 }
 

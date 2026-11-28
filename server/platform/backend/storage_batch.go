@@ -246,60 +246,72 @@ func lockStorageBatch(ctx context.Context, tx *sql.Tx, targets []storageBatchTar
 	return nil
 }
 
-type storageBatch[T any] struct {
+type StorageBatch[T any] struct {
 	Objects []T `json:"objects"`
 }
 
 func (a *API) readStorageBatch(w http.ResponseWriter, r *http.Request, user Identity) error {
-	var input storageBatch[StorageObjectRef]
+	var input StorageBatch[StorageObjectRef]
 	if err := ReadJSON(w, r, &input); err != nil {
 		return err
 	}
-	for i, ref := range input.Objects {
-		_, owner, err := a.storageAccess(user, ref, false)
-		if err != nil {
-			return err
-		}
-		input.Objects[i].Owner = owner
-	}
-	objects, err := a.store.readStorageObjects(r.Context(), input.Objects, user.ID)
-	return Respond(w, storageBatch[StorageObject]{Objects: objects}, err)
-}
-
-type storageBatchWrite struct {
-	StorageObjectRef
-	Revision string          `json:"revision"`
-	Value    json.RawMessage `json:"value"`
+	page, err := runGameREST(a, r, user, "storage.batch_read", input,
+		func(ctx context.Context, projected StorageBatch[StorageObjectRef]) (StorageBatch[StorageObject], error) {
+			for i, ref := range projected.Objects {
+				_, owner, err := a.storageAccess(user, ref, false)
+				if err != nil {
+					return StorageBatch[StorageObject]{}, err
+				}
+				projected.Objects[i].Owner = owner
+			}
+			objects, err := a.store.readStorageObjects(ctx, projected.Objects, user.ID)
+			return StorageBatch[StorageObject]{Objects: objects}, err
+		})
+	return Respond(w, page, err)
 }
 
 func (a *API) writeStorageBatch(w http.ResponseWriter, r *http.Request, user Identity) error {
-	var input storageBatch[storageBatchWrite]
+	var input StorageBatch[StorageWriteHookInput]
 	if err := ReadJSON(w, r, &input); err != nil {
 		return err
 	}
-	writes := make([]StorageWriteRequest, 0, len(input.Objects))
-	for _, item := range input.Objects {
-		collection, err := a.writableStorageRef(user, item.StorageObjectRef)
-		if err != nil {
-			return err
-		}
-		writes = append(writes, StorageWriteRequest{Collection: collection, Owner: user.ID, Key: item.Key,
-			Revision: item.Revision, Value: item.Value})
-	}
-	objects, err := a.store.putStorageObjects(r.Context(), writes, true)
-	return Respond(w, storageBatch[StorageObject]{Objects: objects}, err)
+	page, err := runGameREST(a, r, user, "storage.batch_write", input,
+		func(ctx context.Context, projected StorageBatch[StorageWriteHookInput]) (StorageBatch[StorageObject], error) {
+			if !validStorageHookWrites(input.Objects, projected.Objects) {
+				return StorageBatch[StorageObject]{}, ErrInvalid
+			}
+			writes := make([]StorageWriteRequest, 0, len(projected.Objects))
+			for _, item := range projected.Objects {
+				collection, err := a.writableStorageRef(user, item.StorageObjectRef)
+				if err != nil {
+					return StorageBatch[StorageObject]{}, err
+				}
+				writes = append(writes, StorageWriteRequest{Collection: collection, Owner: user.ID, Key: item.Key,
+					Revision: item.Revision, Value: item.Value})
+			}
+			objects, err := a.store.putStorageObjects(ctx, writes, true)
+			return StorageBatch[StorageObject]{Objects: objects}, err
+		})
+	return Respond(w, page, err)
 }
 
 func (a *API) deleteStorageBatch(w http.ResponseWriter, r *http.Request, user Identity) error {
-	var input storageBatch[StorageDeleteRequest]
+	var input StorageBatch[StorageDeleteRequest]
 	if err := ReadJSON(w, r, &input); err != nil {
 		return err
 	}
-	for i, item := range input.Objects {
-		if _, err := a.writableStorageRef(user, item.StorageObjectRef); err != nil {
-			return err
-		}
-		input.Objects[i].Owner = user.ID
-	}
-	return emptyResponse(w, a.store.deleteStorageObjects(r.Context(), input.Objects, true))
+	err := runGameRESTEmpty(a, r, user, "storage.batch_delete", input,
+		func(ctx context.Context, projected StorageBatch[StorageDeleteRequest]) error {
+			if !slices.Equal(input.Objects, projected.Objects) {
+				return ErrInvalid
+			}
+			for i, item := range projected.Objects {
+				if _, err := a.writableStorageRef(user, item.StorageObjectRef); err != nil {
+					return err
+				}
+				projected.Objects[i].Owner = user.ID
+			}
+			return a.store.deleteStorageObjects(ctx, projected.Objects, true)
+		})
+	return emptyResponse(w, err)
 }

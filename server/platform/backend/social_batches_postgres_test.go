@@ -25,7 +25,7 @@ func TestPostgresSocialBatchRoutes(t *testing.T) {
 	const blocks = "/v1/social/blocks"
 	batch := func(host *API, user Session, method, path string, status int, targets ...string) {
 		t.Helper()
-		body, err := json.Marshal(socialBatchInput{AccountIDs: targets})
+		body, err := json.Marshal(SocialBatchInput{AccountIDs: targets})
 		if err != nil {
 			t.Fatal(err)
 		}

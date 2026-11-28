@@ -1,13 +1,14 @@
 package backend
 
 import (
+	"context"
 	"net/http"
 	"strconv"
 )
 
 func (a *API) registerLeaderboardRoutes() {
 	a.registerScoreboardRoutes()
-	a.Protect("POST /v1/leaderboards/{mode}/lookup", func(w http.ResponseWriter, r *http.Request, _ Identity) error {
+	a.Protect("POST /v1/leaderboards/{mode}/lookup", func(w http.ResponseWriter, r *http.Request, user Identity) error {
 		mode := r.PathValue("mode")
 		if _, ok := a.rooms.modes[mode]; !ok {
 			return ErrNotFound
@@ -16,18 +17,30 @@ func (a *API) registerLeaderboardRoutes() {
 		if err != nil {
 			return err
 		}
-		entries, err := a.store.LookupLeaderboard(r.Context(), mode, r.URL.Query().Get("season"), characters)
-		return Respond(w, LeaderboardPage{Entries: entries}, err)
+		scope := RankScopeHookInput{Resource: mode, Season: r.URL.Query().Get("season")}
+		page, err := runRankLookupREST(a, r, user, "leaderboards.lookup", scope, characters,
+			func(ctx context.Context, projected []string) (LeaderboardPage, error) {
+				entries, err := a.store.LookupLeaderboard(ctx, mode, scope.Season, projected)
+				return LeaderboardPage{Entries: entries}, err
+			})
+		return Respond(w, page, err)
 	})
-	a.Protect("GET /v1/leaderboards/{mode}/seasons", func(w http.ResponseWriter, r *http.Request, _ Identity) error {
+	a.Protect("GET /v1/leaderboards/{mode}/seasons", func(w http.ResponseWriter, r *http.Request, user Identity) error {
 		mode := r.PathValue("mode")
 		if _, ok := a.rooms.modes[mode]; !ok {
 			return ErrNotFound
 		}
-		seasons, err := a.store.Seasons(r.Context(), mode)
+		scope := RankScopeHookInput{Resource: mode}
+		seasons, err := runGameREST(a, r, user, "leaderboards.seasons", scope,
+			func(ctx context.Context, projected RankScopeHookInput) ([]Season, error) {
+				if projected != scope {
+					return nil, ErrInvalid
+				}
+				return a.store.Seasons(ctx, mode)
+			})
 		return Respond(w, seasons, err)
 	})
-	a.Protect("GET /v1/leaderboards/{mode}", func(w http.ResponseWriter, r *http.Request, _ Identity) error {
+	a.Protect("GET /v1/leaderboards/{mode}", func(w http.ResponseWriter, r *http.Request, user Identity) error {
 		mode := r.PathValue("mode")
 		if _, ok := a.rooms.modes[mode]; !ok {
 			return ErrNotFound
@@ -37,10 +50,14 @@ func (a *API) registerLeaderboardRoutes() {
 		if err != nil {
 			return err
 		}
-		page, err := a.store.Leaderboard(r.Context(), mode, query.Get("season"), query.Get("after"), limit)
+		scope := RankScopeHookInput{Resource: mode, Season: query.Get("season")}
+		page, err := runRankPageREST(a, r, user, "leaderboards.list", scope, query.Get("after"), limit,
+			func(ctx context.Context, projected PageHookInput) (LeaderboardPage, error) {
+				return a.store.Leaderboard(ctx, mode, scope.Season, projected.Cursor, projected.Limit)
+			})
 		return Respond(w, page, err)
 	})
-	a.Protect("GET /v1/leaderboards/{mode}/around/{character}", func(w http.ResponseWriter, r *http.Request, _ Identity) error {
+	a.Protect("GET /v1/leaderboards/{mode}/around/{character}", func(w http.ResponseWriter, r *http.Request, user Identity) error {
 		mode := r.PathValue("mode")
 		if _, ok := a.rooms.modes[mode]; !ok {
 			return ErrNotFound
@@ -50,13 +67,20 @@ func (a *API) registerLeaderboardRoutes() {
 		if err != nil {
 			return err
 		}
-		page, err := a.store.LeaderboardAround(r.Context(), mode, query.Get("season"), r.PathValue("character"), limit)
+		scope := RankScopeHookInput{Resource: mode, Season: query.Get("season"), Character: r.PathValue("character")}
+		page, err := runRankPageREST(a, r, user, "leaderboards.around", scope, "", limit,
+			func(ctx context.Context, projected PageHookInput) (LeaderboardPage, error) {
+				if projected.Cursor != "" {
+					return LeaderboardPage{}, ErrInvalid
+				}
+				return a.store.LeaderboardAround(ctx, mode, scope.Season, scope.Character, projected.Limit)
+			})
 		return Respond(w, page, err)
 	})
 }
 
 func (a *API) registerScoreboardRoutes() {
-	a.Protect("POST /v1/scoreboards/{board}/lookup", func(w http.ResponseWriter, r *http.Request, _ Identity) error {
+	a.Protect("POST /v1/scoreboards/{board}/lookup", func(w http.ResponseWriter, r *http.Request, user Identity) error {
 		window, err := scoreWindowQuery(r)
 		if err != nil {
 			return err
@@ -65,18 +89,26 @@ func (a *API) registerScoreboardRoutes() {
 		if err != nil {
 			return err
 		}
-		page, err := a.store.LookupScoreboard(r.Context(), r.PathValue("board"), window, characters)
+		scope := RankScopeHookInput{Resource: r.PathValue("board"), Window: rankWindowHook(window)}
+		page, err := runRankLookupREST(a, r, user, "scoreboards.lookup", scope, characters,
+			func(ctx context.Context, projected []string) (ScoreboardPage, error) {
+				return a.store.LookupScoreboard(ctx, scope.Resource, window, projected)
+			})
 		return Respond(w, page, err)
 	})
-	a.Protect("GET /v1/scoreboards", func(w http.ResponseWriter, r *http.Request, _ Identity) error {
+	a.Protect("GET /v1/scoreboards", func(w http.ResponseWriter, r *http.Request, user Identity) error {
 		limit, err := leaderboardLimit(r, 32)
 		if err != nil {
 			return err
 		}
-		page, err := a.store.ListScoreboards(r.Context(), r.URL.Query().Get("after"), limit)
+		input := PageHookInput{Cursor: r.URL.Query().Get("after"), Limit: limit}
+		page, err := runGameREST(a, r, user, "scoreboards.directory", input,
+			func(ctx context.Context, projected PageHookInput) (ScoreboardDirectory, error) {
+				return a.store.ListScoreboards(ctx, projected.Cursor, projected.Limit)
+			})
 		return Respond(w, page, err)
 	})
-	a.Protect("GET /v1/scoreboards/{board}", func(w http.ResponseWriter, r *http.Request, _ Identity) error {
+	a.Protect("GET /v1/scoreboards/{board}", func(w http.ResponseWriter, r *http.Request, user Identity) error {
 		limit, err := leaderboardLimit(r, 20)
 		if err != nil {
 			return err
@@ -85,10 +117,14 @@ func (a *API) registerScoreboardRoutes() {
 		if err != nil {
 			return err
 		}
-		page, err := a.store.scoreboardEntries(r.Context(), r.PathValue("board"), window, r.URL.Query().Get("after"), limit)
+		scope := RankScopeHookInput{Resource: r.PathValue("board"), Window: rankWindowHook(window)}
+		page, err := runRankPageREST(a, r, user, "scoreboards.list", scope, r.URL.Query().Get("after"), limit,
+			func(ctx context.Context, projected PageHookInput) (ScoreboardPage, error) {
+				return a.store.scoreboardEntries(ctx, scope.Resource, window, projected.Cursor, projected.Limit)
+			})
 		return Respond(w, page, err)
 	})
-	a.Protect("GET /v1/scoreboards/{board}/around/{character}", func(w http.ResponseWriter, r *http.Request, _ Identity) error {
+	a.Protect("GET /v1/scoreboards/{board}/around/{character}", func(w http.ResponseWriter, r *http.Request, user Identity) error {
 		limit, err := leaderboardLimit(r, 11)
 		if err != nil {
 			return err
@@ -97,10 +133,17 @@ func (a *API) registerScoreboardRoutes() {
 		if err != nil {
 			return err
 		}
-		page, err := a.store.scoreboardAround(r.Context(), r.PathValue("board"), r.PathValue("character"), window, limit)
+		scope := RankScopeHookInput{Resource: r.PathValue("board"), Character: r.PathValue("character"), Window: rankWindowHook(window)}
+		page, err := runRankPageREST(a, r, user, "scoreboards.around", scope, "", limit,
+			func(ctx context.Context, projected PageHookInput) (ScoreboardPage, error) {
+				if projected.Cursor != "" {
+					return ScoreboardPage{}, ErrInvalid
+				}
+				return a.store.scoreboardAround(ctx, scope.Resource, scope.Character, window, projected.Limit)
+			})
 		return Respond(w, page, err)
 	})
-	a.Protect("GET /v1/scoreboards/{board}/windows", func(w http.ResponseWriter, r *http.Request, _ Identity) error {
+	a.Protect("GET /v1/scoreboards/{board}/windows", func(w http.ResponseWriter, r *http.Request, user Identity) error {
 		limit, err := leaderboardLimit(r, 20)
 		if err != nil {
 			return err
@@ -112,7 +155,15 @@ func (a *API) registerScoreboardRoutes() {
 				return ErrInvalid
 			}
 		}
-		page, err := a.store.ScoreboardWindows(r.Context(), r.PathValue("board"), before, limit)
+		scope := RankScopeHookInput{Resource: r.PathValue("board")}
+		page, err := runRankPageREST(a, r, user, "scoreboards.windows", scope, strconv.FormatUint(before, 10), limit,
+			func(ctx context.Context, projected PageHookInput) (ScoreboardWindowsPage, error) {
+				boundary, err := strconv.ParseUint(projected.Cursor, 10, 64)
+				if err != nil {
+					return ScoreboardWindowsPage{}, ErrInvalid
+				}
+				return a.store.ScoreboardWindows(ctx, scope.Resource, boundary, projected.Limit)
+			})
 		return Respond(w, page, err)
 	})
 }

@@ -31,7 +31,8 @@ type operationDescription struct {
 }
 
 func (a *API) registerOperations(custom []Operation, hooks []OperationHook) error {
-	registry, err := makeOperationRegistry(append(a.builtinOperations(), custom...), hooks)
+	builtin := append(a.builtinOperations(), restOperations()...)
+	registry, err := makeOperationRegistry(append(builtin, custom...), hooks)
 	if err != nil {
 		return err
 	}
@@ -45,7 +46,7 @@ func (a *API) registerOperations(custom []Operation, hooks []OperationHook) erro
 	}
 	a.Protect("POST /v1/rpc/{id}", func(w http.ResponseWriter, r *http.Request, user Identity) error {
 		operation := registry[r.PathValue("id")]
-		if operation == nil || operation.method != "" {
+		if operation == nil || operation.method != "" || operation.rest {
 			return ErrNotFound
 		}
 		return a.serveOperation(w, r, user, operation)
@@ -92,7 +93,7 @@ func (operation *registeredOperation) responseStatus() int {
 }
 
 func (operation *registeredOperation) mayDiscover(access operatorAccess) bool {
-	return access.allows(operationsReadPermission) && (operation.definition.OperatorPermission == "" ||
+	return !operation.rest && access.allows(operationsReadPermission) && (operation.definition.OperatorPermission == "" ||
 		access.allows(operation.definition.OperatorPermission))
 }
 

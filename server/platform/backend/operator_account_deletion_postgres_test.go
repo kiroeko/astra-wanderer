@@ -40,12 +40,12 @@ func TestPostgresOperatorAccountDeletionAcrossHosts(t *testing.T) {
 		host.Config.Handler.ServeHTTP(response, r)
 		return response
 	}
-	expect := func(response *httptest.ResponseRecorder, want int) accountDeletionStatus {
+	expect := func(response *httptest.ResponseRecorder, want int) AccountDeletionStatus {
 		t.Helper()
 		if response.Code != want {
 			t.Fatalf("account deletion returned HTTP %d, want %d: %s", response.Code, want, response.Body)
 		}
-		var status accountDeletionStatus
+		var status AccountDeletionStatus
 		if want == http.StatusAccepted {
 			raw := response.Body.Bytes()
 			if err := json.Unmarshal(raw, &status); err != nil {
@@ -93,7 +93,7 @@ func TestPostgresOperatorAccountDeletionAcrossHosts(t *testing.T) {
 		"guest_key": key,
 	}, http.StatusUnauthorized, nil)
 
-	var pending accountDeletionStatus
+	var pending AccountDeletionStatus
 	guestTestRequest(t, ctx, worker, http.MethodGet, receiptPath, admin.AccessToken, nil, http.StatusOK, &pending)
 	if pending.State != "pending" || !pending.RequestedAt.Equal(first.RequestedAt) {
 		t.Fatalf("pending receipt on second host: %+v", pending)
@@ -101,7 +101,7 @@ func TestPostgresOperatorAccountDeletionAcrossHosts(t *testing.T) {
 	if err := worker.Config.Handler.(*API).processAccountDeletion(ctx); err != nil {
 		t.Fatal(err)
 	}
-	var complete accountDeletionStatus
+	var complete AccountDeletionStatus
 	guestTestRequest(t, ctx, entrance, http.MethodGet, receiptPath, admin.AccessToken, nil, http.StatusOK, &complete)
 	if complete.State != "complete" || complete.CompletedAt == nil || complete.CompletedAt.Before(first.RequestedAt) {
 		t.Fatalf("completed receipt: %+v", complete)

@@ -241,6 +241,10 @@ func (s *Store) Authenticate(ctx context.Context, accessToken string) (Identity,
 	return user, err
 }
 
+const validRefreshSession = ` FROM auth_sessions s JOIN accounts a ON a.id = s.account_id
+	WHERE s.refresh_hash = $1 AND s.revoked_at IS NULL AND s.refresh_expires > statement_timestamp()
+	AND a.deletion_requested_at IS NULL AND (a.banned_until IS NULL OR a.banned_until <= statement_timestamp())`
+
 func (s *Store) Refresh(ctx context.Context, refreshToken string) (Session, error) {
 	hash, ok := tokenHash(refreshToken)
 	if !ok {
@@ -252,10 +256,8 @@ func (s *Store) Refresh(ctx context.Context, refreshToken string) (Session, erro
 	}
 	defer tx.Rollback()
 	var user Identity
-	err = tx.QueryRowContext(ctx, `SELECT a.id, a.email, a.username, a.display_name, a.role, a.guest, s.id, s.scope
-		FROM auth_sessions s JOIN accounts a ON a.id = s.account_id
-		WHERE s.refresh_hash = $1 AND s.revoked_at IS NULL AND s.refresh_expires > statement_timestamp()
-		AND a.deletion_requested_at IS NULL AND (a.banned_until IS NULL OR a.banned_until <= statement_timestamp()) FOR UPDATE OF a`, hash[:]).Scan(
+	err = tx.QueryRowContext(ctx, `SELECT a.id, a.email, a.username, a.display_name, a.role, a.guest, s.id, s.scope`+
+		validRefreshSession+` FOR UPDATE OF a`, hash[:]).Scan(
 		&user.ID, &user.Email, &user.Username, &user.DisplayName, &user.Role, &user.Guest, &user.SessionID, &user.Scope)
 	if IsMissing(err) {
 		return Session{}, ErrUnauthorized

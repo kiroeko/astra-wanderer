@@ -70,7 +70,7 @@ func TestPostgresStorageBatchAuthorizationAndRollback(t *testing.T) {
 	objects := func(response *httptest.ResponseRecorder) []StorageObject {
 		t.Helper()
 		check(response, http.StatusOK)
-		var body storageBatch[StorageObject]
+		var body StorageBatch[StorageObject]
 		if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
 			t.Fatal(err)
 		}

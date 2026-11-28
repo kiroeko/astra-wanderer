@@ -58,6 +58,7 @@ type Operation struct {
 	method     string
 	path       string
 	status     int
+	rest       bool // Input is decoded by an existing REST handler.
 }
 
 // NewOperation creates a typed player RPC. Register it in APIOptions. Input
@@ -125,13 +126,14 @@ type operationRegistry map[string]*registeredOperation
 func validOperationID(id string) bool { return len(id) <= 64 && operationID.MatchString(id) }
 
 func makeOperationRegistry(operations []Operation, hooks []OperationHook) (operationRegistry, error) {
-	if len(operations) > operationMaxCount || len(hooks) > operationMaxCount*operationMaxHooks {
+	if len(hooks) > len(operations)*operationMaxHooks {
 		return nil, ErrInvalid
 	}
 	registry := make(operationRegistry, len(operations))
+	var catalogCount int
 	for _, operation := range operations {
 		definition := &operation.definition
-		if !validOperationID(definition.ID) || registry[definition.ID] != nil || operation.execute == nil ||
+		if !validOperationID(definition.ID) || registry[definition.ID] != nil || operation.execute == nil && !operation.rest ||
 			operation.input.Kind() != reflect.Struct || !validOperationSummary(definition.Summary) ||
 			definition.Timeout < 0 || definition.Timeout > 4*time.Second {
 			return nil, fmt.Errorf("operation %q: %w", definition.ID, ErrInvalid)
@@ -146,6 +148,14 @@ func makeOperationRegistry(operations []Operation, hooks []OperationHook) (opera
 		}
 		if definition.Timeout == 0 {
 			definition.Timeout = 3 * time.Second
+		}
+		if operation.rest {
+			registry[definition.ID] = &registeredOperation{Operation: operation, slots: make(chan struct{}, 32)}
+			continue
+		}
+		catalogCount++
+		if catalogCount > operationMaxCount {
+			return nil, ErrInvalid
 		}
 		schema, err := compileOperationSchema(definition.ID, definition.InputSchema)
 		if err != nil {
@@ -272,35 +282,18 @@ func encodeOperationJSON(value any) ([]byte, error) {
 }
 
 func (a *API) runOperation(ctx context.Context, operation *registeredOperation, caller OperationCaller, raw []byte) ([]byte, error) {
-	select {
-	case operation.slots <- struct{}{}:
-		defer func() { <-operation.slots }()
-	default:
-		return nil, errRateLimited
+	ctx, cancel, err := operation.start(ctx)
+	if err != nil {
+		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, operation.definition.Timeout)
 	defer cancel()
 	input, err := operation.decodeInput(raw)
 	if err != nil {
 		return nil, err
 	}
-	for _, hook := range operation.hooks {
-		if hook.before == nil {
-			continue
-		}
-		if err := a.operationCallback(ctx, operation.definition.ID, "before", func() error {
-			return hook.before(ctx, caller, input)
-		}); err != nil {
-			return nil, err
-		}
-		raw, err = encodeOperationJSON(input)
-		if err != nil {
-			return nil, ErrInvalid
-		}
-		input, err = operation.decodeInput(raw)
-		if err != nil {
-			return nil, err
-		}
+	input, raw, err = a.applyOperationBefore(ctx, operation, caller, input, raw, operation.decodeInput)
+	if err != nil {
+		return nil, err
 	}
 	var output []byte
 	err = a.operationCallback(ctx, operation.definition.ID, "handler", func() error {
@@ -319,12 +312,50 @@ func (a *API) runOperation(ctx context.Context, operation *registeredOperation, 
 		return nil, err
 	}
 	if len(operation.hooks) != 0 {
-		a.observeOperation(ctx, operation, caller, raw, output)
+		a.observeOperation(ctx, operation, caller, raw, output, operation.decodeInput)
 	}
 	return output, nil
 }
 
-func (a *API) observeOperation(ctx context.Context, operation *registeredOperation, caller OperationCaller, raw, output []byte) {
+func (operation *registeredOperation) start(ctx context.Context) (context.Context, context.CancelFunc, error) {
+	select {
+	case operation.slots <- struct{}{}:
+		work, cancel := context.WithTimeout(ctx, operation.definition.Timeout)
+		return work, func() {
+			cancel()
+			<-operation.slots
+		}, nil
+	default:
+		return nil, nil, errRateLimited
+	}
+}
+
+func (a *API) applyOperationBefore(ctx context.Context, operation *registeredOperation, caller OperationCaller, input any,
+	raw []byte, decode func([]byte) (any, error)) (any, []byte, error) {
+	for _, hook := range operation.hooks {
+		if hook.before == nil {
+			continue
+		}
+		if err := a.operationCallback(ctx, operation.definition.ID, "before", func() error {
+			return hook.before(ctx, caller, input)
+		}); err != nil {
+			return nil, nil, err
+		}
+		encoded, err := encodeOperationJSON(input)
+		if err != nil {
+			return nil, nil, ErrInvalid
+		}
+		input, err = decode(encoded)
+		if err != nil {
+			return nil, nil, err
+		}
+		raw = encoded
+	}
+	return input, raw, nil
+}
+
+func (a *API) observeOperation(ctx context.Context, operation *registeredOperation, caller OperationCaller, raw, output []byte,
+	decode func([]byte) (any, error)) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), operationAfterBudget)
 	defer cancel()
 	for _, hook := range operation.hooks {
@@ -332,7 +363,7 @@ func (a *API) observeOperation(ctx context.Context, operation *registeredOperati
 			continue
 		}
 		err := a.operationCallback(ctx, operation.definition.ID, "after", func() error {
-			input, err := operation.decodeInput(raw)
+			input, err := decode(raw)
 			if err != nil {
 				return err
 			}

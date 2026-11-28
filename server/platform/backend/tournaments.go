@@ -252,28 +252,41 @@ func (a *API) registerTournamentRoutes() {
 		page, err := a.store.ListTournaments(r.Context(), TournamentFilter{}, "", 50)
 		return Respond(w, page.Tournaments, err)
 	})
-	a.Protect("GET /v1/tournaments/{id}/leaderboard", func(w http.ResponseWriter, r *http.Request, _ Identity) error {
+	a.Protect("GET /v1/tournaments/{id}/leaderboard", func(w http.ResponseWriter, r *http.Request, user Identity) error {
 		limit, err := leaderboardLimit(r, 100)
 		if err != nil {
 			return err
 		}
-		page, err := a.store.TournamentBoard(r.Context(), r.PathValue("id"), r.URL.Query().Get("cursor"), limit)
+		scope := RankScopeHookInput{Resource: r.PathValue("id")}
+		page, err := runRankPageREST(a, r, user, "tournaments.ranks", scope, r.URL.Query().Get("cursor"), limit,
+			func(ctx context.Context, projected PageHookInput) (TournamentRankPage, error) {
+				return a.store.TournamentBoard(ctx, scope.Resource, projected.Cursor, projected.Limit)
+			})
 		return Respond(w, page, err)
 	})
-	a.Protect("POST /v1/tournaments/{id}/leaderboard/lookup", func(w http.ResponseWriter, r *http.Request, _ Identity) error {
+	a.Protect("POST /v1/tournaments/{id}/leaderboard/lookup", func(w http.ResponseWriter, r *http.Request, user Identity) error {
 		characters, err := readRankLookup(w, r)
 		if err != nil {
 			return err
 		}
-		entries, err := a.store.LookupTournamentRanks(r.Context(), r.PathValue("id"), characters)
-		return Respond(w, tournamentRankWindow{Ranks: entries}, err)
+		scope := RankScopeHookInput{Resource: r.PathValue("id")}
+		page, err := runRankLookupREST(a, r, user, "tournaments.lookup", scope, characters,
+			func(ctx context.Context, projected []string) (TournamentRankPage, error) {
+				entries, err := a.store.LookupTournamentRanks(ctx, scope.Resource, projected)
+				return TournamentRankPage{Ranks: entries}, err
+			})
+		return Respond(w, page, err)
 	})
-	a.Protect("GET /v1/tournaments/{id}/leaderboard/around/{character}", func(w http.ResponseWriter, r *http.Request, _ Identity) error {
+	a.Protect("GET /v1/tournaments/{id}/leaderboard/around/{character}", func(w http.ResponseWriter, r *http.Request, user Identity) error {
 		limit, err := leaderboardLimit(r, 11)
 		if err != nil {
 			return err
 		}
-		page, err := a.store.tournamentBoardAround(r.Context(), r.PathValue("id"), r.PathValue("character"), r.URL.Query().Get("cursor"), limit)
+		scope := RankScopeHookInput{Resource: r.PathValue("id"), Character: r.PathValue("character")}
+		page, err := runRankPageREST(a, r, user, "tournaments.around", scope, r.URL.Query().Get("cursor"), limit,
+			func(ctx context.Context, projected PageHookInput) (TournamentRankPage, error) {
+				return a.store.tournamentBoardAround(ctx, scope.Resource, scope.Character, projected.Cursor, projected.Limit)
+			})
 		return Respond(w, page, err)
 	})
 	a.Protect("POST /v1/tournaments/{id}/entries", func(w http.ResponseWriter, r *http.Request, user Identity) error {
@@ -283,7 +296,14 @@ func (a *API) registerTournamentRoutes() {
 		if err := ReadJSON(w, r, &input); err != nil {
 			return err
 		}
-		return emptyResponse(w, a.store.enterTournament(r.Context(), r.PathValue("id"), user.ID, input.Character))
+		scope := RankScopeHookInput{Resource: r.PathValue("id"), Character: input.Character}
+		return emptyResponse(w, runGameRESTEmpty(a, r, user, "tournaments.join", scope,
+			func(ctx context.Context, projected RankScopeHookInput) error {
+				if projected != scope {
+					return ErrInvalid
+				}
+				return a.store.enterTournament(ctx, scope.Resource, user.ID, scope.Character)
+			}))
 	})
 	a.operator("POST /v1/admin/tournaments", "tournaments.write", func(w http.ResponseWriter, r *http.Request, user Identity) error {
 		var input TournamentSchedule

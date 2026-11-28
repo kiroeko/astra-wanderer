@@ -90,33 +90,33 @@ func (p accountDataAuthorization) check(ctx context.Context, tx *sql.Tx, lock bo
 	return err
 }
 
-type accountDeletionStatus struct {
+type AccountDeletionStatus struct {
 	State       string     `json:"state"`
 	RequestedAt time.Time  `json:"requested_at"`
 	CompletedAt *time.Time `json:"completed_at,omitempty"`
 }
 
-func (s *Store) requestAccountDeletion(ctx context.Context, proof accountDataAuthorization, receipt [32]byte) (accountDeletionStatus, error) {
-	return InTx(ctx, s, func(tx *sql.Tx) (accountDeletionStatus, error) {
+func (s *Store) requestAccountDeletion(ctx context.Context, proof accountDataAuthorization, receipt [32]byte) (AccountDeletionStatus, error) {
+	return InTx(ctx, s, func(tx *sql.Tx) (AccountDeletionStatus, error) {
 		if err := proof.check(ctx, tx, true); err != nil {
-			return accountDeletionStatus{}, err
+			return AccountDeletionStatus{}, err
 		}
 		return enqueueAccountDeletion(ctx, tx, proof.identity.ID, receipt)
 	})
 }
 
 // The caller verifies authorization and locks the account before enqueueing.
-func enqueueAccountDeletion(ctx context.Context, tx *sql.Tx, account string, receipt [32]byte) (accountDeletionStatus, error) {
-	status := accountDeletionStatus{State: "pending"}
+func enqueueAccountDeletion(ctx context.Context, tx *sql.Tx, account string, receipt [32]byte) (AccountDeletionStatus, error) {
+	status := AccountDeletionStatus{State: "pending"}
 	if err := tx.QueryRowContext(ctx, `INSERT INTO account_deletions (account_id, request_hash) VALUES ($1, $2)
 		RETURNING requested_at`, account, receipt[:]).Scan(&status.RequestedAt); err != nil {
-		return accountDeletionStatus{}, DuplicateRecord(err)
+		return AccountDeletionStatus{}, DuplicateRecord(err)
 	}
 	// Remove login identities in the same commit as the deletion request.
 	// Clearing the hash also fences a password login already in progress.
 	if _, err := tx.ExecContext(ctx, `UPDATE accounts SET deletion_requested_at = $2, email = '', username = '',
 		password_hash = ''::bytea, guest_key_hash = NULL, display_name = '已注销玩家' WHERE id = $1`, account, status.RequestedAt); err != nil {
-		return accountDeletionStatus{}, err
+		return AccountDeletionStatus{}, err
 	}
 	if err := execDeletionQueries(ctx, tx, []string{
 		`DELETE FROM platform_identities WHERE account_id = $1`,
@@ -124,7 +124,7 @@ func enqueueAccountDeletion(ctx context.Context, tx *sql.Tx, account string, rec
 		`UPDATE auth_sessions SET revoked_at = statement_timestamp() WHERE account_id = $1 AND revoked_at IS NULL`,
 		`DELETE FROM account_presence WHERE account_id = $1`,
 	}, account); err != nil {
-		return accountDeletionStatus{}, err
+		return AccountDeletionStatus{}, err
 	}
 	return status, markLive(ctx, tx, inboxTopic(account))
 }
@@ -132,15 +132,15 @@ func enqueueAccountDeletion(ctx context.Context, tx *sql.Tx, account string, rec
 const visibleAccountDeletion = `SELECT requested_at, completed_at FROM account_deletions
 	WHERE (completed_at IS NULL OR completed_at > statement_timestamp() - INTERVAL '30 days')`
 
-func (s *Store) accountDeletion(ctx context.Context, receipt [32]byte) (accountDeletionStatus, error) {
+func (s *Store) accountDeletion(ctx context.Context, receipt [32]byte) (AccountDeletionStatus, error) {
 	return scanAccountDeletion(s.db.QueryRowContext(ctx, visibleAccountDeletion+` AND request_hash = $1`, receipt[:]))
 }
 
-func scanAccountDeletion(row rowScanner) (accountDeletionStatus, error) {
-	status := accountDeletionStatus{State: "pending"}
+func scanAccountDeletion(row rowScanner) (AccountDeletionStatus, error) {
+	status := AccountDeletionStatus{State: "pending"}
 	err := row.Scan(&status.RequestedAt, &status.CompletedAt)
 	if IsMissing(err) {
-		return accountDeletionStatus{}, ErrNotFound
+		return AccountDeletionStatus{}, ErrNotFound
 	}
 	if status.CompletedAt != nil {
 		status.State = "complete"
@@ -201,7 +201,10 @@ func (a *API) registerAccountDataRoutes() {
 		if err != nil {
 			return err
 		}
-		status, err := a.store.requestAccountDeletion(r.Context(), proof, receipt)
+		status, err := runGameREST(a, r, user, "accounts.delete", EmptyOperationInput{},
+			func(ctx context.Context, _ EmptyOperationInput) (AccountDeletionStatus, error) {
+				return a.store.requestAccountDeletion(ctx, proof, receipt)
+			})
 		if err != nil {
 			return err
 		}

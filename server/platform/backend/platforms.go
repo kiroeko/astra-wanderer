@@ -259,7 +259,13 @@ func (a *API) registerPlatformRoutes() {
 		if err != nil {
 			return err
 		}
-		session, err := a.store.platformLogin(r.Context(), config.Key, external)
+		session, err := runSessionREST(a, r, "sessions.platform_login", OperationCaller{}, PlatformHookInput{config.Key},
+			func(ctx context.Context, projected PlatformHookInput) (Session, error) {
+				if projected.Provider != config.Key {
+					return Session{}, ErrInvalid
+				}
+				return a.store.platformLogin(ctx, config.Key, external)
+			})
 		return Respond(w, session, err)
 	}))
 	a.Protect("PUT /v1/platforms/{provider}/identity", func(w http.ResponseWriter, r *http.Request, user Identity) error {
@@ -267,19 +273,31 @@ func (a *API) registerPlatformRoutes() {
 		if err != nil {
 			return err
 		}
-		return emptyResponse(w, a.changeOwnPlatform(r, user, func(tx *sql.Tx) error {
-			return linkPlatformInTx(r.Context(), tx, user.ID, config.Key, external)
-		}))
+		return emptyResponse(w, runGameRESTEmpty(a, r, user, "accounts.platform_link", PlatformHookInput{config.Key},
+			func(ctx context.Context, projected PlatformHookInput) error {
+				if projected.Provider != config.Key {
+					return ErrInvalid
+				}
+				return a.changeOwnPlatform(r.WithContext(ctx), user, func(tx *sql.Tx) error {
+					return linkPlatformInTx(ctx, tx, user.ID, config.Key, external)
+				})
+			}))
 	})
 	a.Protect("DELETE /v1/platforms/{provider}/identity", func(w http.ResponseWriter, r *http.Request, user Identity) error {
 		config, exists := a.platforms[r.PathValue("provider")]
 		if !exists {
 			return errPlatformUnavailable
 		}
-		err := a.changeOwnPlatform(r, user, func(tx *sql.Tx) error {
-			_, err := unlinkPlatformInTx(r.Context(), tx, user.ID, config.Key, "")
-			return err
-		})
+		err := runGameRESTEmpty(a, r, user, "accounts.platform_unlink", PlatformHookInput{config.Key},
+			func(ctx context.Context, projected PlatformHookInput) error {
+				if projected.Provider != config.Key {
+					return ErrInvalid
+				}
+				return a.changeOwnPlatform(r.WithContext(ctx), user, func(tx *sql.Tx) error {
+					_, err := unlinkPlatformInTx(ctx, tx, user.ID, config.Key, "")
+					return err
+				})
+			})
 		if err == nil {
 			a.expediteRoomAccessCleanup(r.Context(), user.ID)
 		}

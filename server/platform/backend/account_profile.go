@@ -72,8 +72,23 @@ func (a *API) updateOwnAccountDisplayName(w http.ResponseWriter, r *http.Request
 	if !valid {
 		return ErrUnauthorized
 	}
-	ctx := r.Context()
-	updated, err := InTx(ctx, a.store, func(tx *sql.Tx) (Identity, error) {
+	var updated Identity
+	_, err := runGameREST(a, r, actor, "accounts.update", DisplayNameHookInput{input.DisplayName},
+		func(ctx context.Context, projected DisplayNameHookInput) (AccountHookView, error) {
+			input.DisplayName = projected.DisplayName
+			if err := input.normalize(); err != nil {
+				return AccountHookView{}, err
+			}
+			var err error
+			updated, err = a.applyOwnAccountDisplayName(ctx, actor, digest, input)
+			return accountHookView(updated.Account), err
+		})
+	return Respond(w, updated, err)
+}
+
+func (a *API) applyOwnAccountDisplayName(ctx context.Context, actor Identity, digest [32]byte,
+	input accountDisplayNameInput) (Identity, error) {
+	return InTx(ctx, a.store, func(tx *sql.Tx) (Identity, error) {
 		user := Identity{SessionID: actor.SessionID, Scope: actor.Scope}
 		err := tx.QueryRowContext(ctx, `SELECT id, email, username, display_name, role, guest, profile_revision::text
 			FROM accounts WHERE id = $1 AND deletion_requested_at IS NULL
@@ -94,7 +109,6 @@ func (a *API) updateOwnAccountDisplayName(w http.ResponseWriter, r *http.Request
 		user.DisplayName, user.ProfileRevision = result.DisplayName, result.ProfileRevision
 		return user, err
 	})
-	return Respond(w, updated, err)
 }
 
 func (a *API) updateOperatorAccountDisplayName(w http.ResponseWriter, r *http.Request, actor Identity) error {

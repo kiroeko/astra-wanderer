@@ -420,7 +420,10 @@ func (a *API) registerAccountRoutes() {
 		if err := ReadJSON(w, r, &input); err != nil {
 			return err
 		}
-		account, err := a.store.CreateAccount(r.Context(), input.Email, input.DisplayName, input.Password, Player)
+		account, err := runAccountREST(a, r, "accounts.create", OperationCaller{}, DisplayNameHookInput{input.DisplayName},
+			func(ctx context.Context, projected DisplayNameHookInput) (Account, error) {
+				return a.store.CreateAccount(ctx, input.Email, projected.DisplayName, input.Password, Player)
+			})
 		if err != nil {
 			return err
 		}
@@ -435,7 +438,10 @@ func (a *API) registerAccountRoutes() {
 		if err := ReadJSON(w, r, &input); err != nil {
 			return err
 		}
-		session, err := a.store.Login(r.Context(), input.Email, input.Password)
+		session, err := runSessionREST(a, r, "sessions.login", OperationCaller{}, EmptyOperationInput{},
+			func(ctx context.Context, _ EmptyOperationInput) (Session, error) {
+				return a.store.Login(ctx, input.Email, input.Password)
+			})
 		if err != nil {
 			return err
 		}
@@ -449,7 +455,7 @@ func (a *API) registerAccountRoutes() {
 		if err := ReadJSON(w, r, &input); err != nil {
 			return err
 		}
-		session, err := a.store.Refresh(r.Context(), input.Token)
+		session, err := a.refreshSessionREST(r, input.Token)
 		if err != nil {
 			return err
 		}
@@ -457,15 +463,15 @@ func (a *API) registerAccountRoutes() {
 		return nil
 	}))
 	a.Protect("DELETE /v1/sessions/current", func(w http.ResponseWriter, r *http.Request, user Identity) error {
-		if err := a.store.Logout(r.Context(), user); err != nil {
-			return err
-		}
-		w.WriteHeader(http.StatusNoContent)
-		return nil
+		return emptyResponse(w, runGameRESTEmpty(a, r, user, "sessions.logout", EmptyOperationInput{},
+			func(ctx context.Context, _ EmptyOperationInput) error { return a.store.Logout(ctx, user) }))
 	})
-	a.Protect("GET /v1/accounts/me", func(w http.ResponseWriter, _ *http.Request, user Identity) error {
-		writeJSON(w, http.StatusOK, user)
-		return nil
+	a.Protect("GET /v1/accounts/me", func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		_, err := runGameREST(a, r, user, "accounts.get", EmptyOperationInput{},
+			func(context.Context, EmptyOperationInput) (AccountHookView, error) {
+				return accountHookView(user.Account), nil
+			})
+		return Respond(w, user, err)
 	})
 	a.Protect("PATCH /v1/accounts/me", a.updateOwnAccountDisplayName)
 	a.Protect("GET /v1/templates", func(w http.ResponseWriter, _ *http.Request, _ Identity) error {

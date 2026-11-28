@@ -76,15 +76,15 @@ func (a *API) operatorAccountDeletion(w http.ResponseWriter, r *http.Request, ac
 		return ErrInvalid
 	}
 	ctx := r.Context()
-	status, err := InTx(ctx, a.store, func(tx *sql.Tx) (accountDeletionStatus, error) {
+	status, err := InTx(ctx, a.store, func(tx *sql.Tx) (AccountDeletionStatus, error) {
 		if err := requireOperatorPermissions(ctx, tx, actor, "accounts.delete"); err != nil {
-			return accountDeletionStatus{}, err
+			return AccountDeletionStatus{}, err
 		}
 		return accountDeletionForAccount(ctx, tx, account)
 	})
 	return Respond(w, status, err)
 }
 
-func accountDeletionForAccount(ctx context.Context, db rowQuery, account string) (accountDeletionStatus, error) {
+func accountDeletionForAccount(ctx context.Context, db rowQuery, account string) (AccountDeletionStatus, error) {
 	return scanAccountDeletion(db.QueryRowContext(ctx, visibleAccountDeletion+` AND account_id = $1`, account))
 }

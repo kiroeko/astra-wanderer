@@ -33,7 +33,7 @@ type storageWrite struct {
 	Value    json.RawMessage `json:"value"`
 }
 
-type storagePage struct {
+type StoragePage struct {
 	Objects []StorageObject `json:"objects"`
 	NextKey string          `json:"next_key,omitempty"`
 }
@@ -72,19 +72,19 @@ func (s *Store) storageObject(ctx context.Context, collection, owner, key, viewe
 		WHERE collection_key = $2 AND owner_id = $3 AND object_key = $4 AND `+storageVisible, viewer, collection, owner, key))
 }
 
-func (s *Store) storageList(ctx context.Context, collection, owner, after, viewer string, limit int) (storagePage, error) {
+func (s *Store) storageList(ctx context.Context, collection, owner, after, viewer string, limit int) (StoragePage, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT `+objectColumns+` FROM storage_objects o
 		WHERE collection_key = $2 AND owner_id = $3 AND object_key > $4 AND `+storageVisible+` ORDER BY object_key LIMIT $5`,
 		viewer, collection, owner, after, limit+1)
 	if err != nil {
-		return storagePage{}, err
+		return StoragePage{}, err
 	}
 	defer rows.Close()
-	page := storagePage{Objects: make([]StorageObject, 0, limit)}
+	page := StoragePage{Objects: make([]StorageObject, 0, limit)}
 	for rows.Next() {
 		object, err := scanObject(rows)
 		if err != nil {
-			return storagePage{}, err
+			return StoragePage{}, err
 		}
 		if len(page.Objects) == limit {
 			page.NextKey = page.Objects[limit-1].Key
@@ -195,7 +195,16 @@ func (a *API) registerStorageRoutes() {
 				return ErrInvalid
 			}
 		}
-		page, err := a.store.storageList(r.Context(), collection.Key, owner, after, user.ID, limit)
+		scope := StorageScopeHookInput{Collection: collection.Key, Owner: owner}
+		input := StorageListHookInput{StorageScopeHookInput: scope, PageHookInput: PageHookInput{Cursor: after, Limit: limit}}
+		page, err := runGameREST(a, r, user, "storage.list", input,
+			func(ctx context.Context, projected StorageListHookInput) (StoragePage, error) {
+				if projected.StorageScopeHookInput != scope || projected.Limit < 1 || projected.Limit > 64 ||
+					projected.Cursor != "" && !ValidKey(projected.Cursor, 64) {
+					return StoragePage{}, ErrInvalid
+				}
+				return a.store.storageList(ctx, scope.Collection, scope.Owner, projected.Cursor, user.ID, projected.Limit)
+			})
 		return Respond(w, page, err)
 	})
 	a.Protect("GET /v1/storage/{collection}/{key}", func(w http.ResponseWriter, r *http.Request, user Identity) error {
@@ -203,7 +212,14 @@ func (a *API) registerStorageRoutes() {
 		if err != nil {
 			return err
 		}
-		object, err := a.store.storageObject(r.Context(), collection.Key, owner, r.PathValue("key"), user.ID)
+		target := StorageObjectRef{Collection: collection.Key, Owner: owner, Key: r.PathValue("key")}
+		object, err := runGameREST(a, r, user, "storage.read", target,
+			func(ctx context.Context, projected StorageObjectRef) (StorageObject, error) {
+				if projected != target {
+					return StorageObject{}, ErrInvalid
+				}
+				return a.store.storageObject(ctx, target.Collection, target.Owner, target.Key, user.ID)
+			})
 		return Respond(w, object, err)
 	})
 	a.Protect("PUT /v1/storage/{collection}/{key}", func(w http.ResponseWriter, r *http.Request, user Identity) error {
@@ -215,23 +231,38 @@ func (a *API) registerStorageRoutes() {
 		if err := ReadJSON(w, r, &input); err != nil {
 			return err
 		}
-		objects, err := a.store.putStorageObjects(r.Context(), []StorageWriteRequest{{
-			Collection: collection, Owner: user.ID, Key: r.PathValue("key"), Revision: input.Revision, Value: input.Value,
-		}}, true)
-		if err != nil {
-			return err
-		}
-		return Respond(w, objects[0], nil)
+		target := StorageObjectRef{Collection: collection.Key, Owner: user.ID, Key: r.PathValue("key")}
+		operation := StorageWriteHookInput{StorageObjectRef: target, Revision: input.Revision, Value: input.Value}
+		object, err := runGameREST(a, r, user, "storage.write", operation,
+			func(ctx context.Context, projected StorageWriteHookInput) (StorageObject, error) {
+				if projected.StorageObjectRef != target || projected.Revision != input.Revision {
+					return StorageObject{}, ErrInvalid
+				}
+				objects, err := a.store.putStorageObjects(ctx, []StorageWriteRequest{{
+					Collection: collection, Owner: user.ID, Key: target.Key, Revision: input.Revision, Value: projected.Value,
+				}}, true)
+				if err != nil {
+					return StorageObject{}, err
+				}
+				return objects[0], nil
+			})
+		return Respond(w, object, err)
 	})
 	a.Protect("DELETE /v1/storage/{collection}/{key}", func(w http.ResponseWriter, r *http.Request, user Identity) error {
 		collection, err := a.writableStorage(r, user)
 		if err != nil {
 			return err
 		}
-		err = a.store.deleteStorageObjects(r.Context(), []StorageDeleteRequest{{
+		input := StorageDeleteRequest{
 			StorageObjectRef: StorageObjectRef{Collection: collection.Key, Owner: user.ID, Key: r.PathValue("key")},
 			Revision:         r.URL.Query().Get("revision"),
-		}}, true)
+		}
+		err = runGameRESTEmpty(a, r, user, "storage.delete", input, func(ctx context.Context, projected StorageDeleteRequest) error {
+			if projected != input {
+				return ErrInvalid
+			}
+			return a.store.deleteStorageObjects(ctx, []StorageDeleteRequest{input}, true)
+		})
 		return emptyResponse(w, err)
 	})
 }

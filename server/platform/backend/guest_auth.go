@@ -109,7 +109,10 @@ func (a *API) registerGuestRoutes() {
 		if err := ReadJSON(w, r, &input); err != nil {
 			return err
 		}
-		session, err := a.store.guestSession(r.Context(), input.GuestKey, input.DisplayName)
+		session, err := runSessionREST(a, r, "sessions.guest", OperationCaller{}, DisplayNameHookInput{input.DisplayName},
+			func(ctx context.Context, projected DisplayNameHookInput) (Session, error) {
+				return a.store.guestSession(ctx, input.GuestKey, projected.DisplayName)
+			})
 		if err != nil {
 			return err
 		}
@@ -129,7 +132,10 @@ func (a *API) registerGuestRoutes() {
 		if err := ReadJSON(w, r, &input); err != nil {
 			return err
 		}
-		account, err := a.store.upgradeGuest(r.Context(), user, input.GuestKey, input.Email, input.Password)
+		account, err := runAccountREST(a, r, "accounts.guest_upgrade", gameOperationCaller(user), EmptyOperationInput{},
+			func(ctx context.Context, _ EmptyOperationInput) (Account, error) {
+				return a.store.upgradeGuest(ctx, user, input.GuestKey, input.Email, input.Password)
+			})
 		return Respond(w, account, err)
 	}))
 }

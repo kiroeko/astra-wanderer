@@ -35,7 +35,7 @@ func TestPostgresPublicAccountLookupAcrossHosts(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := func(ids ...string) string {
-		data, err := json.Marshal(socialBatchInput{AccountIDs: ids})
+		data, err := json.Marshal(SocialBatchInput{AccountIDs: ids})
 		if err != nil {
 			t.Fatal(err)
 		}

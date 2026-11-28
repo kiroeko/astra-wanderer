@@ -20,7 +20,7 @@ type TournamentFilter struct {
 	EndsAfter    time.Time
 }
 
-func (a *API) listPlayerTournaments(w http.ResponseWriter, r *http.Request, _ Identity) error {
+func (a *API) listPlayerTournaments(w http.ResponseWriter, r *http.Request, user Identity) error {
 	query, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {
 		return ErrInvalid
@@ -44,7 +44,11 @@ func (a *API) listPlayerTournaments(w http.ResponseWriter, r *http.Request, _ Id
 	if err != nil {
 		return err
 	}
-	page, err := a.store.ListTournaments(r.Context(), filter, query.Get("after"), limit)
+	input := TournamentDirectoryHookInput{Filter: filter, PageHookInput: PageHookInput{Cursor: query.Get("after"), Limit: limit}}
+	page, err := runGameREST(a, r, user, "tournaments.directory", input,
+		func(ctx context.Context, projected TournamentDirectoryHookInput) (TournamentDirectory, error) {
+			return a.store.ListTournaments(ctx, projected.Filter, projected.Cursor, projected.Limit)
+		})
 	return Respond(w, page, err)
 }
 

@@ -9,22 +9,25 @@ import (
 
 const maxSocialBatchTargets = 64
 
-type socialBatchInput struct {
+type SocialBatchInput struct {
 	AccountIDs []string `json:"account_ids"`
 }
 
 func (a *API) registerSocialBatchRoutes() {
 	a.Protect("POST /v1/social/accounts/lookup", func(w http.ResponseWriter, r *http.Request, user Identity) error {
-		var input socialBatchInput
+		var input SocialBatchInput
 		if err := ReadJSON(w, r, &input); err != nil {
 			return err
 		}
-		accounts, err := a.store.LookupPublicAccounts(r.Context(), user.ID, input.AccountIDs)
+		accounts, err := runGameREST(a, r, user, "social.accounts.lookup", input,
+			func(ctx context.Context, projected SocialBatchInput) ([]PublicAccount, error) {
+				return a.store.LookupPublicAccounts(ctx, user.ID, projected.AccountIDs)
+			})
 		return Respond(w, accounts, err)
 	})
-	a.Protect("POST /v1/social/friends/requests", socialBatchEndpoint(a.store.RequestFriends))
-	a.Protect("DELETE /v1/social/friends", socialBatchEndpoint(a.store.RemoveFriends))
-	a.Protect("POST /v1/social/blocks", socialBatchEndpoint(a.store.BlockAccounts))
+	a.Protect("POST /v1/social/friends/requests", a.socialBatchEndpoint("social.friends.request_batch", a.store.RequestFriends))
+	a.Protect("DELETE /v1/social/friends", a.socialBatchEndpoint("social.friends.remove_batch", a.store.RemoveFriends))
+	a.Protect("POST /v1/social/blocks", a.socialBatchEndpoint("social.blocks.add_batch", a.store.BlockAccounts))
 }
 
 // LookupPublicAccounts returns visible player accounts once, in first-requested order.
@@ -46,13 +49,16 @@ func (s *Store) LookupPublicAccounts(ctx context.Context, viewer string, targets
 			AND `+notBlockedSQL+` ORDER BY wanted.position`, viewer, targets)
 }
 
-func socialBatchEndpoint(change func(context.Context, string, []string) error) accountEndpoint {
+func (a *API) socialBatchEndpoint(id string, change func(context.Context, string, []string) error) accountEndpoint {
 	return func(w http.ResponseWriter, r *http.Request, user Identity) error {
-		var input socialBatchInput
+		var input SocialBatchInput
 		if err := ReadJSON(w, r, &input); err != nil {
 			return err
 		}
-		return emptyResponse(w, change(r.Context(), user.ID, input.AccountIDs))
+		return emptyResponse(w, runGameRESTEmpty(a, r, user, id, input,
+			func(ctx context.Context, projected SocialBatchInput) error {
+				return change(ctx, user.ID, projected.AccountIDs)
+			}))
 	}
 }
 

@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/url"
@@ -20,7 +21,13 @@ func (a *API) readAccountSaveSlot(w http.ResponseWriter, r *http.Request, user I
 	if err != nil {
 		return err
 	}
-	save, err := a.store.ReadSaveSlot(r.Context(), user.ID, slot)
+	save, err := runGameREST(a, r, user, "save_slots.read", SaveSlotHookInput{slot},
+		func(ctx context.Context, projected SaveSlotHookInput) (SaveSlot, error) {
+			if projected.Slot != slot {
+				return SaveSlot{}, ErrInvalid
+			}
+			return a.store.ReadSaveSlot(ctx, user.ID, slot)
+		})
 	return respondSaveSlot(w, save, err)
 }
 
@@ -42,7 +49,14 @@ func (a *API) putAccountSaveSlot(w http.ResponseWriter, r *http.Request, user Id
 	if len(input.Value) == 0 {
 		return ErrInvalid
 	}
-	save, err := a.store.PutSaveSlot(r.Context(), user.ID, slot, input.Revision, input.Value)
+	operation := SaveSlotWriteHookInput{SaveSlotHookInput{slot}, input.Revision, input.Value}
+	save, err := runGameREST(a, r, user, "save_slots.write", operation,
+		func(ctx context.Context, projected SaveSlotWriteHookInput) (SaveSlot, error) {
+			if projected.Slot != slot || projected.Revision != input.Revision {
+				return SaveSlot{}, ErrInvalid
+			}
+			return a.store.PutSaveSlot(ctx, user.ID, slot, input.Revision, projected.Value)
+		})
 	return respondSaveSlot(w, save, err)
 }
 
@@ -68,5 +82,12 @@ func (a *API) deleteAccountSaveSlot(w http.ResponseWriter, r *http.Request, user
 	if err != nil || len(query) != 1 || len(revisions) != 1 || revisions[0] == "" {
 		return ErrInvalid
 	}
-	return emptyResponse(w, a.store.DeleteSaveSlot(r.Context(), user.ID, slot, revisions[0]))
+	input := SaveSlotDeleteHookInput{SaveSlotHookInput{slot}, revisions[0]}
+	err = runGameRESTEmpty(a, r, user, "save_slots.delete", input, func(ctx context.Context, projected SaveSlotDeleteHookInput) error {
+		if projected != input {
+			return ErrInvalid
+		}
+		return a.store.DeleteSaveSlot(ctx, user.ID, slot, revisions[0])
+	})
+	return emptyResponse(w, err)
 }

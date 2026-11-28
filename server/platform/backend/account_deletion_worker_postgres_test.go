@@ -33,7 +33,7 @@ func TestPostgresAccountDeletionRecoversOnAnotherHost(t *testing.T) {
 		t.Fatal(err)
 	}
 	const receipt = "/v1/account-deletions/current"
-	var status accountDeletionStatus
+	var status AccountDeletionStatus
 	guestTestRequest(t, ctx, right, http.MethodGet, receipt, deletionKey, nil, http.StatusOK, &status)
 	if status.State != "pending" || status.CompletedAt != nil {
 		t.Fatalf("receipt before retry: %+v", status)

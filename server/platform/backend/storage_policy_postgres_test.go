@@ -112,7 +112,7 @@ func TestPostgresStorageObjectPolicy(t *testing.T) {
 	for _, object := range created[:4] {
 		refs = append(refs, StorageObjectRef{Collection: object.Collection, Owner: object.Owner, Key: object.Key})
 	}
-	payload, _ := json.Marshal(storageBatch[StorageObjectRef]{Objects: refs})
+	payload, _ := json.Marshal(StorageBatch[StorageObjectRef]{Objects: refs})
 	page(request(visitor, http.MethodPost, "/v1/storage/batch/read", string(payload)), "a", "b")
 	page(request(owner, http.MethodPost, "/v1/storage/batch/read", string(payload)), "a", "b", "c")
 	page(request(visitor, http.MethodPost, path+"/query"+byOwner, `{"index":"tag","value":"one"}`), "a", "b")

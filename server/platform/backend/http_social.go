@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"slices"
@@ -28,12 +29,8 @@ func (a *API) registerSocialRoutes() {
 		requests, err := a.store.FriendRequests(r.Context(), user.ID)
 		return Respond(w, requests, err)
 	})
-	a.Protect("POST /v1/social/friends/{account}/request", func(w http.ResponseWriter, r *http.Request, user Identity) error {
-		return emptyResponse(w, a.store.RequestFriend(r.Context(), user.ID, r.PathValue("account")))
-	})
-	a.Protect("POST /v1/social/friends/{account}/accept", func(w http.ResponseWriter, r *http.Request, user Identity) error {
-		return emptyResponse(w, a.store.AcceptFriend(r.Context(), user.ID, r.PathValue("account")))
-	})
+	a.Protect("POST /v1/social/friends/{account}/request", a.socialTargetREST("social.friends.request", a.store.RequestFriend))
+	a.Protect("POST /v1/social/friends/{account}/accept", a.socialTargetREST("social.friends.accept", a.store.AcceptFriend))
 	a.Protect("PUT /v1/social/friends/{account}/metadata", func(w http.ResponseWriter, r *http.Request, user Identity) error {
 		var input struct {
 			Metadata json.RawMessage `json:"metadata"`
@@ -41,30 +38,39 @@ func (a *API) registerSocialRoutes() {
 		if err := ReadJSON(w, r, &input); err != nil {
 			return err
 		}
-		return emptyResponse(w, a.store.SetFriendMetadata(r.Context(), user.ID, r.PathValue("account"), input.Metadata))
+		original := FriendMetadataHookInput{SocialTargetHookInput: SocialTargetHookInput{r.PathValue("account")}, Metadata: input.Metadata}
+		return emptyResponse(w, runGameRESTEmpty(a, r, user, "social.friends.metadata", original,
+			func(ctx context.Context, projected FriendMetadataHookInput) error {
+				if projected.AccountID != original.AccountID {
+					return ErrInvalid
+				}
+				return a.store.SetFriendMetadata(ctx, user.ID, original.AccountID, projected.Metadata)
+			}))
 	})
-	a.Protect("DELETE /v1/social/friends/{account}/request", func(w http.ResponseWriter, r *http.Request, user Identity) error {
-		return emptyResponse(w, a.store.RemoveFriend(r.Context(), user.ID, r.PathValue("account"), true))
-	})
-	a.Protect("DELETE /v1/social/friends/{account}", func(w http.ResponseWriter, r *http.Request, user Identity) error {
-		return emptyResponse(w, a.store.RemoveFriend(r.Context(), user.ID, r.PathValue("account"), false))
-	})
+	a.Protect("DELETE /v1/social/friends/{account}/request", a.socialTargetREST("social.friends.cancel_request",
+		func(ctx context.Context, actor, target string) error {
+			return a.store.RemoveFriend(ctx, actor, target, true)
+		}))
+	a.Protect("DELETE /v1/social/friends/{account}", a.socialTargetREST("social.friends.remove",
+		func(ctx context.Context, actor, target string) error {
+			return a.store.RemoveFriend(ctx, actor, target, false)
+		}))
 	a.Protect("GET /v1/social/blocks", func(w http.ResponseWriter, r *http.Request, user Identity) error {
 		blocks, err := a.store.Blocks(r.Context(), user.ID)
 		return Respond(w, blocks, err)
 	})
-	a.Protect("POST /v1/social/blocks/{account}", func(w http.ResponseWriter, r *http.Request, user Identity) error {
-		return emptyResponse(w, a.store.BlockAccount(r.Context(), user.ID, r.PathValue("account")))
-	})
-	a.Protect("DELETE /v1/social/blocks/{account}", func(w http.ResponseWriter, r *http.Request, user Identity) error {
-		return emptyResponse(w, a.store.UnblockAccount(r.Context(), user.ID, r.PathValue("account")))
-	})
+	a.Protect("POST /v1/social/blocks/{account}", a.socialTargetREST("social.blocks.add", a.store.BlockAccount))
+	a.Protect("DELETE /v1/social/blocks/{account}", a.socialTargetREST("social.blocks.remove", a.store.UnblockAccount))
 	a.Protect("GET /v1/social/notifications", func(w http.ResponseWriter, r *http.Request, user Identity) error {
 		after, err := cursor(r)
 		if err != nil {
 			return err
 		}
-		list, err := a.store.Notifications(r.Context(), user.ID, after, r.URL.Query().Get("unread") == "true")
+		input := NotificationPageHookInput{After: after, Unread: r.URL.Query().Get("unread") == "true"}
+		list, err := runGameREST(a, r, user, "notifications.list", input,
+			func(ctx context.Context, projected NotificationPageHookInput) ([]Notification, error) {
+				return a.store.Notifications(ctx, user.ID, projected.After, projected.Unread)
+			})
 		return Respond(w, list, err)
 	})
 	a.Protect("POST /v1/social/notifications/{id}/read", func(w http.ResponseWriter, r *http.Request, user Identity) error {
@@ -75,13 +81,14 @@ func (a *API) registerSocialRoutes() {
 		return emptyResponse(w, a.store.ReadNotification(r.Context(), user.ID, id))
 	})
 	a.Protect("DELETE /v1/social/notifications", func(w http.ResponseWriter, r *http.Request, user Identity) error {
-		var body struct {
-			IDs []uint64 `json:"ids"`
-		}
+		var body NotificationIDsHookInput
 		if err := ReadJSON(w, r, &body); err != nil {
 			return err
 		}
-		return emptyResponse(w, a.store.DeleteNotifications(r.Context(), user.ID, body.IDs))
+		return emptyResponse(w, runGameRESTEmpty(a, r, user, "notifications.delete", body,
+			func(ctx context.Context, projected NotificationIDsHookInput) error {
+				return a.store.DeleteNotifications(ctx, user.ID, projected.IDs)
+			}))
 	})
 	a.Protect("GET /v1/chat/{scope}/{channel}", func(w http.ResponseWriter, r *http.Request, user Identity) error {
 		if r.PathValue("scope") == "room" {
@@ -101,7 +108,14 @@ func (a *API) registerSocialRoutes() {
 				return ErrInvalid
 			}
 		}
-		page, err := a.store.chatHistory(r.Context(), user.ID, channel, query.Get("before"), query.Get("after"), limit)
+		target := ChatTargetHookInput{Scope: channel.scope, Channel: r.PathValue("channel")}
+		input := ChatHistoryHookInput{ChatTargetHookInput: target, Before: query.Get("before"), After: query.Get("after"), Limit: limit}
+		page, err := runGameREST(a, r, user, "chat.history", input, func(ctx context.Context, projected ChatHistoryHookInput) (ChatPage, error) {
+			if projected.ChatTargetHookInput != target {
+				return ChatPage{}, ErrInvalid
+			}
+			return a.store.chatHistory(ctx, user.ID, channel, projected.Before, projected.After, projected.Limit)
+		})
 		return Respond(w, page, err)
 	})
 	a.Protect("POST /v1/chat/{scope}/{channel}", func(w http.ResponseWriter, r *http.Request, user Identity) error {
@@ -120,7 +134,14 @@ func (a *API) registerSocialRoutes() {
 		if err := ReadJSON(w, r, &message); err != nil {
 			return err
 		}
-		posted, err := a.store.sendChat(r.Context(), user, channel, r.Header.Get("Idempotency-Key"), message.Body)
+		target := ChatTargetHookInput{Scope: channel.scope, Channel: r.PathValue("channel")}
+		posted, err := runGameREST(a, r, user, "chat.send", ChatMessageHookInput{target, message.Body},
+			func(ctx context.Context, projected ChatMessageHookInput) (ChatMessage, error) {
+				if projected.ChatTargetHookInput != target {
+					return ChatMessage{}, ErrInvalid
+				}
+				return a.store.sendChat(ctx, user, channel, r.Header.Get("Idempotency-Key"), projected.Body)
+			})
 		return Respond(w, posted, err)
 	})
 	a.Protect("PATCH /v1/chat/{scope}/{channel}/{message}", a.changeChat(true))
@@ -142,9 +163,16 @@ func (a *API) changeChat(edit bool) accountEndpoint {
 		if err != nil || id == 0 {
 			return ErrInvalid
 		}
+		target := ChatTargetHookInput{Scope: channel.scope, Channel: r.PathValue("channel"), MessageID: id}
 		if !edit {
-			_, err := a.store.changeOwnChat(r.Context(), user.ID, channel, id, nil)
-			return emptyResponse(w, err)
+			return emptyResponse(w, runGameRESTEmpty(a, r, user, "chat.remove", target,
+				func(ctx context.Context, projected ChatTargetHookInput) error {
+					if projected != target {
+						return ErrInvalid
+					}
+					_, err := a.store.changeOwnChat(ctx, user.ID, channel, id, nil)
+					return err
+				}))
 		}
 		var body struct {
 			Body string `json:"body"`
@@ -152,7 +180,13 @@ func (a *API) changeChat(edit bool) accountEndpoint {
 		if err := ReadJSON(w, r, &body); err != nil {
 			return err
 		}
-		message, err := a.store.changeOwnChat(r.Context(), user.ID, channel, id, &body.Body)
+		message, err := runGameREST(a, r, user, "chat.edit", ChatMessageHookInput{target, body.Body},
+			func(ctx context.Context, projected ChatMessageHookInput) (ChatMessage, error) {
+				if projected.ChatTargetHookInput != target {
+					return ChatMessage{}, ErrInvalid
+				}
+				return a.store.changeOwnChat(ctx, user.ID, channel, id, &projected.Body)
+			})
 		return Respond(w, message, err)
 	}
 }
