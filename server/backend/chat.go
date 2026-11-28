@@ -47,7 +47,7 @@ func (s *Store) sendChat(ctx context.Context, user Identity, channel chatChannel
 		if err := lockAccounts(ctx, tx, ids...); err != nil {
 			return ChatMessage{}, err
 		}
-		if err := checkChatPeer(ctx, tx, user.ID, channel); err != nil {
+		if err := checkChatAccess(ctx, tx, user.ID, channel); err != nil {
 			return ChatMessage{}, err
 		}
 		previous, err := scanChat(tx.QueryRowContext(ctx, `SELECT `+chatColumns+` FROM chat_messages m
@@ -93,7 +93,7 @@ func (s *Store) sendChat(ctx context.Context, user Identity, channel chatChannel
 }
 
 func (s *Store) chatHistory(ctx context.Context, account string, channel chatChannel, after uint64) ([]ChatMessage, error) {
-	if err := checkChatPeer(ctx, s.db, account, channel); err != nil {
+	if err := checkChatAccess(ctx, s.db, account, channel); err != nil {
 		return nil, err
 	}
 	direction := "ASC"
@@ -121,7 +121,11 @@ func (s *Store) chatHistory(ctx context.Context, account string, channel chatCha
 	return result, rows.Err()
 }
 
-func checkChatPeer(ctx context.Context, db rowQuery, account string, channel chatChannel) error {
+func checkChatAccess(ctx context.Context, db rowQuery, account string, channel chatChannel) error {
+	if channel.scope == "guild" {
+		_, err := guildRole(ctx, db, channel.key, account)
+		return err
+	}
 	if channel.peer == "" {
 		return nil
 	}

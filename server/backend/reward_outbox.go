@@ -27,7 +27,8 @@ func (s *Store) stageVictory(ctx context.Context, result Victory) error {
 	}
 	key := result.key()
 	digest := sha256.Sum256(encoded)
-	_, err = s.db.ExecContext(ctx, `INSERT INTO reward_outbox (result_id, payload, payload_hash) VALUES (?, ?, ?)`, key, string(encoded), digest[:])
+	_, err = s.db.ExecContext(ctx, `INSERT INTO reward_outbox (result_id, mode_key, occurred_at, payload, payload_hash)
+		VALUES (?, ?, ?, ?, ?)`, key, result.Mode, result.OccurredAt, string(encoded), digest[:])
 	if !errors.Is(duplicateRecord(err), ErrConflict) {
 		return err
 	}

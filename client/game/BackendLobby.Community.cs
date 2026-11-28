@@ -50,6 +50,8 @@ public partial class BackendLobby
         BuildNotices();
         BuildItems();
         BuildRankings();
+        BuildGuilds();
+        BuildTournaments();
         _communityBack = AddControlButton((Container)_back.GetParent(), "返回房间列表",
             () => { _showCommunity = false; UpdatePanels(); }, "CommunityBack");
         _communityBack.Hide();
@@ -100,6 +102,9 @@ public partial class BackendLobby
         _friendRequests = [];
         _chatFriends = [];
         _chatPartyId = null;
+        _guild = null;
+        _guilds = [];
+        _tournaments = [];
         _tradeFriends = [];
         _tradeBuyers = [];
         _items = [];
@@ -123,6 +128,8 @@ public partial class BackendLobby
         ChatTab => OpenChatAsync(stop),
         NoticesTab => RefreshNoticesAsync(stop),
         ItemsTab => OpenItemsAsync(stop),
+        GuildTab => RefreshGuildsAsync(stop),
+        TournamentTab => RefreshTournamentsAsync(stop),
         _ => OpenRankingsAsync(stop),
     };
 
@@ -310,8 +317,9 @@ public partial class BackendLobby
         _chatHistory.Clear();
         _chatFriends = await _backend!.FriendsAsync(stop);
         _chatPartyId = (await _backend.PartyAsync(stop))?.Id;
+        _guild = await _backend.CurrentGuildAsync(stop);
         stop.ThrowIfCancellationRequested();
-        SetOptions(_chatScope, _roomCommunity is null ? ["全局", "私聊", "队伍"] : ["全局", "私聊", "队伍", "房间"],
+        SetOptions(_chatScope, _roomCommunity is null ? ["全局", "私聊", "队伍", "公会"] : ["全局", "私聊", "队伍", "房间", "公会"],
             privatePeer is not null ? 1 : _roomCommunity is not null ? 3 : 0, "");
         SetAccounts(_chatPeer, _chatFriends, privatePeer, "暂无好友");
         await ChangeChatAsync(stop);
@@ -326,6 +334,7 @@ public partial class BackendLobby
         1 when Picked(_chatPeer, _chatFriends) is { } peer => new("direct", peer.Id),
         2 when _chatPartyId is { } party => new("party", party),
         3 when _roomCommunity is { } room => new("room", room.Room.Id, room.CharacterId),
+        3 or 4 when _guild is { } guild => new("guild", guild.Id),
         _ => null,
     };
 
@@ -342,7 +351,8 @@ public partial class BackendLobby
         var channel = SelectedChat();
         if (channel is null)
         {
-            _chatHistory.Text = _chatScope.Selected == 1 ? "添加好友后可私聊。" : "先加入队伍。";
+            _chatHistory.Text = _chatScope.Selected == 1 ? "添加好友后可私聊。" :
+                _chatScope.Selected == 2 ? "先加入队伍。" : "先加入公会。";
             return;
         }
         var backend = _backend!;
@@ -417,6 +427,8 @@ public partial class BackendLobby
         "direct_message" => "收到私聊消息",
         "battle_reward" => "战斗奖励已到账",
         "asset_grant" => "补发资产已到账",
+        "guild_invite" => "收到公会邀请",
+        "tournament_reward" => "赛事奖励已到账",
         "trade_offer" => "收到交易报价",
         _ => "收到通知",
     };

@@ -32,6 +32,7 @@ type APIOptions struct {
 	PasswordReset PasswordResetSender
 	UDPAuthority  *UDPAuthority
 	Collections   []StorageCollection
+	Platforms     []PlatformConfig
 }
 
 type API struct {
@@ -42,6 +43,7 @@ type API struct {
 	logger        *slog.Logger
 	templates     map[string]CharacterTemplate
 	collections   map[string]StorageCollection
+	platforms     map[string]PlatformConfig
 	login         authLimiter
 	matcher       Matchmaker
 	rewards       *RewardQueue
@@ -94,6 +96,9 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 		}
 		api.collections[collection.Key] = collection
 	}
+	if err := api.registerPlatforms(options.Platforms); err != nil {
+		return nil, err
+	}
 	rooms.store = store
 	api.registerAccountRoutes()
 	api.registerPasswordResetRoutes()
@@ -109,6 +114,10 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 	api.registerHostRoutes()
 	api.registerLiveRoutes()
 	api.registerStorageRoutes()
+	api.registerConfigRoutes()
+	api.registerGuildRoutes()
+	api.registerTournamentRoutes()
+	api.registerPlatformRoutes()
 	api.handle("GET /healthz", func(w http.ResponseWriter, _ *http.Request) error {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 		return nil
@@ -141,6 +150,9 @@ func (a *API) Maintain(ctx context.Context) {
 	}
 	if err := a.FlushRewards(ctx); err != nil {
 		a.logger.Error("Reward settlement delayed", "error", err)
+	}
+	if err := a.store.settleTournaments(ctx); err != nil {
+		a.logger.Error("Tournament settlement delayed", "error", err)
 	}
 	if err := a.matcher.Tick(ctx); err != nil {
 		a.logger.Warn("Matchmaking delayed", "error", err)
@@ -445,6 +457,8 @@ func (a *API) writeError(w http.ResponseWriter, pattern string, err error) {
 		status, code = http.StatusConflict, "room_locked"
 	case errors.Is(err, errRateLimited), errors.Is(err, netcode.ErrRoomBusy):
 		status, code = http.StatusTooManyRequests, "busy"
+	case errors.Is(err, errPlatformUnavailable):
+		status, code = http.StatusServiceUnavailable, "platform_unavailable"
 	case errors.Is(err, errHostUnavailable):
 		status, code = http.StatusServiceUnavailable, "host_unavailable"
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):

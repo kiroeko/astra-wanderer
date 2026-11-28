@@ -186,3 +186,21 @@ go run ./cmd/astra serve -node arena-worker -cluster -http 127.0.0.1:7081 -udp 1
 `APIOptions.Collections` 注册集合及读写范围，可以提供校验函数。`GET /v1/storage/{collection}/{key}` 读取单个对象，集合入口按 `after` 和 `limit` 分页。`owner_id` 缺省为当前账号。开放读取由集合声明。
 
 客户端向 `PUT /v1/storage/{collection}/{key}` 提交 `value` 和 `revision`。首次创建留下空修订，更新或删除需要当前修订。删除时用查询参数 `revision`。服务端通过 `PutStorageObject` 写入受保护的集合。内置 `preferences` 为本人私有读写，`profile` 允许其他已登录账号读取，`progress` 由服务端写入。
+
+## 公会、赛事和配置发布
+
+`GET /v1/guilds` 返回公会目录，`GET /v1/guilds/current` 返回当前公会和成员。用 `POST /v1/guilds` 创建。会长或干部可通过 `POST /v1/guilds/{id}/invites` 邀请。开放公会和受邀账号通过 `POST /v1/guilds/{id}/join` 加入。会长可调整干部、移除成员或解散公会。成员可自行退出。`guild` 聊天范围及对应 SSE 订阅会验证当前成员身份。
+
+赛事由运营台为 `Mode.Ranked` 玩法创建，包含开始、结束和冠军奖品。`GET /v1/tournaments` 返回赛程，`POST /v1/tournaments/{id}/entries` 按角色报名，`GET /v1/tournaments/{id}/leaderboard` 查询胜场。已报名角色在赛期内的权威战斗结果自动计分。赛程结束五秒后开始尝试结算，相关战斗奖励仍在队列时继续等待。排序为胜场降序、角色 ID 升序，至少一胜的第一名获得奖励。
+
+React 运营台的「运营配置」可发布 JSON、指定生效时间和玩家比例。发布请求需要 `Idempotency-Key`，同一次发布与审计记录一同入库。客户端从 `GET /v1/configs/{key}` 读取当前版本，由该键和账号稳定分桶。未进入新版本的账号可以取其符合条件的较早版本。
+
+## 平台身份与订单验单
+
+设置 `ASTRA_STEAM_APP_ID` 和 `ASTRA_STEAM_WEB_KEY` 启用 Steam。客户端通过 Steamworks `GetAuthTicketForWebApi` 以 `astra-wanderer` 作为 identity 取得票据，向 `PUT /v1/platforms/steam/identity` 绑定已登录的 Astra 账号。绑定后可通过 `POST /v1/platforms/steam/sessions` 用票据登录。解绑会撤销该渠道签发的游戏会话。[Steam 票据 Web API](https://partner.steamgames.com/doc/webapi/ISteamUserAuth)
+
+`ASTRA_STEAM_PRODUCTS` 是以 Steam 商品编号为键的 JSON 字典，每项包含 `currency`、含税 `amount` 和游戏奖励 `gold` 或 `item`。`POST /v1/platforms/steam/purchases` 接受 `order_id` 和 `character_id`。服务端读取 `QueryTxn` 的已成功单商品订单，核对绑定账号、价格和货币，再把收据、道具或金币一同入库。订单编号全渠道内去重。自动化测试使用模拟响应，发行前用 Steam 测试应用和测试订单联验。[Steam 订单 Web API](https://partner.steamgames.com/doc/webapi/ISteamMicroTxn#QueryTxn)
+
+## 多房间负载检查
+
+在仓库根目录设置 `ASTRA_NATIVE_DLL` 为构建好的原生 DLL 路径及 `ASTRA_LOAD_ROOMS` 为房间数，再运行 `go -C server test ./native -run '^TestExpeditionManyRooms$' -count=1 -v`。每房使用八个独立的本机 UDP 客户端。持续八秒发送移动并检查快照、确认序号和房间隔离，输出 tick 峰值、慢 tick 和快照数据量。

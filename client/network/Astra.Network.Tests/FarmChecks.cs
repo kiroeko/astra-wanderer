@@ -27,6 +27,12 @@ internal static class FarmChecks
         using var first = Dial(await owner.ReserveAsync(room.Id, a.Id, stop));
         using var second = Dial(await visitor.ReserveAsync(room.Id, b.Id, stop));
         await Until(() => first.State == ClientState.Active && second.State == ClientState.Active, stop, first, second);
+        var notices = new List<ActionPrediction>();
+        first.PredictionChanged += notices.Add;
+        Require(first.TryQueuePredictedAction(77, [], out var prediction), "The client could not start a predicted effect.");
+        await Until(() => notices.Count == 2, stop, first, second);
+        Require(notices.SequenceEqual(new[] { new ActionPrediction(prediction, 77, PredictionStatus.Pending),
+            new ActionPrediction(prediction, 77, PredictionStatus.Rejected) }), "A rejected action did not undo its provisional effect.");
         var planted = await otherEntry.TendFarmAsync(room.Id, a.Id, "1", "plant", "plant-first", stop);
         var retried = await owner.TendFarmAsync(room.Id, a.Id, "1", "plant", "plant-first", stop);
         Require(planted == retried, "The same plant returned another receipt.");

@@ -5,6 +5,8 @@ import base64
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import ctypes
+from datetime import datetime, timedelta, timezone
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -313,6 +315,9 @@ def check_godot(executable: Path, origin: str, native: Path, env: dict[str, str]
     peer, other = create_player(origin, "godot-peer")
     request(origin, f"/v1/social/friends/{account['id']}/request", token=peer, method="POST")
     admin = request(origin, "/v1/admin/sessions", {"email": admin_email, "password": admin_password})["access_token"]
+    now = datetime.now(timezone.utc)
+    request(origin, "/v1/admin/tournaments", {"mode": "arena", "name": "Smoke Tournament", "reward_gold": 1,
+            "starts_at": now.isoformat(), "ends_at": (now + timedelta(minutes=2)).isoformat()}, admin)
     item = {"key": "smoke-pearl", "quantity": 1}
     for ident, gold, stack in [(character["id"], 12, {"key": "smoke-kit", "quantity": 3}), (other["id"], 0, item)]:
         request(origin, f"/v1/admin/characters/{ident}/grants",
@@ -352,6 +357,8 @@ def check_operator_routing(lobby: str, worker: str, email: str, password: str) -
         if not response.read().startswith(b"astra_accounts "):
             raise RuntimeError("the host did not return Prometheus metrics")
     check_operator_assets(lobby, worker, headers["Authorization"].removeprefix("Bearer "))
+    check_operator_configs(lobby, worker, headers["Authorization"].removeprefix("Bearer "))
+    check_guilds(lobby, worker)
     drain = Request(lobby + "/v1/admin/node/drain?node=check-arena", headers=headers, method="POST")
     with urlopen(drain, timeout=5) as response:
         if response.status != 204:
@@ -396,6 +403,58 @@ def check_operator_assets(lobby: str, worker: str, operator: str) -> None:
     print("Cross-node character, ledger and audited grant receipt verified.")
 
 
+def check_operator_configs(entry, host, operator):
+    player, character = create_player(entry, "config-recipient")
+    path = "/v1/admin/configs"
+    base = {"key": "festival", "effective_at": "2020-02-01T00:00:00Z", "rollout_percent": 100, "value": {"theme": "blue"}}
+    expect_http(403, lambda: request(entry, path, base, player, request_key="config-base"))
+    published = request(entry, path, base, operator, request_key="config-base")
+    if request(host, path, base, operator, request_key="config-base") != published:
+        raise RuntimeError("publishing the same config on another node created another version")
+    expect_http(409, lambda: request(host, path, dict(base, value={"theme": "yellow"}), operator, request_key="config-base"))
+    request(host, path, dict(base, effective_at="2099-12-31T00:00:00Z", value={"theme": "future"}), operator, request_key="config-future")
+    bucket = int.from_bytes(hashlib.sha256(f"festival:{character['account_id']}".encode()).digest()[:8], "big") % 100
+    rollout = request(host, path, dict(base, effective_at="2021-02-01T00:00:00Z", rollout_percent=50, value={"theme": "gold"}),
+                      operator, request_key="config-rollout")
+    expected = rollout if bucket < 50 else published
+    for origin in (entry, host):
+        if request(origin, "/v1/configs/festival", token=player) != expected:
+            raise RuntimeError("the effective or audience-specific version changed between nodes")
+    if len([row for row in request(host, "/v1/admin/audit", token=operator) if row["action"] == "publish_config"]) != 3:
+        raise RuntimeError("version retries should produce only one audit event")
+    print("Scheduled configuration, stable rollout and operator audit verified.")
+
+
+def check_guilds(entry, host):
+    owner, a = create_player(entry, "guild-owner")
+    friend, b = create_player(host, "guild-invitee")
+    guest, c = create_player(host, "guild-guest")
+    guild = request(entry, "/v1/guilds", {"name": "Co-op Guild", "open": False}, owner)["id"]
+    path = f"/v1/guilds/{guild}"
+    chat = f"/v1/chat/guild/{guild}"
+    expect_http(403, lambda: request(host, path + "/join", token=friend, method="POST"))
+    expect_http(403, lambda: request(host, chat, token=friend))
+    request(entry, path + "/invites", {"account_id": b["account_id"]}, owner)
+    request(host, path + "/join", token=friend, method="POST")
+    expect_http(403, lambda: request(host, path + "/invites", {"account_id": c["account_id"]}, friend))
+    request(entry, path + f"/members/{b['account_id']}", {"role": "officer"}, owner, "PATCH")
+    request(host, path + "/invites", {"account_id": c["account_id"]}, friend)
+    request(entry, path + "/join", token=guest, method="POST")
+    active = request(host, "/v1/guilds/current", token=friend)["guild"]
+    if active["size"] != 3 or {member["role"] for member in active["members"]} != {"owner", "officer", "member"}:
+        raise RuntimeError("guild membership or roles were not shared across hosts")
+    message = request(entry, chat, {"body": "Private guild chat"}, guest, request_key="guild-invitee-chat")
+    if request(host, chat, token=friend) != [message]:
+        raise RuntimeError("members did not receive the durable guild channel history")
+    request(host, path + f"/members/{c['account_id']}", token=guest, method="DELETE")
+    expect_http(403, lambda: request(host, chat, token=guest))
+    expect_http(403, lambda: request(host, path, token=friend, method="DELETE"))
+    request(entry, path, token=owner, method="DELETE")
+    if request(host, "/v1/guilds/current", token=friend)["guild"] is not None:
+        raise RuntimeError("disbanding the guild left memberships behind")
+    print("Guild invitations, roles, channel access and disband verified across nodes.")
+
+
 def check_backup_restore(mysql_bin: Path, directory: Path) -> None:
     option_file = directory / "client.ini"
     path = directory / "astra.sql"
@@ -412,6 +471,12 @@ def check_backup_restore(mysql_bin: Path, directory: Path) -> None:
                   "SELECT * FROM world_states ORDER BY id;"
                   "SELECT * FROM farm_actions ORDER BY id;"
                   "SELECT * FROM storage_objects ORDER BY collection_key, owner_id, object_key;"
+                  "SELECT * FROM config_releases ORDER BY id;"
+                  "SELECT * FROM tournaments ORDER BY id;"
+                  "SELECT * FROM tournament_entries ORDER BY tournament_id, character_id;"
+                  "SELECT * FROM guilds ORDER BY id;"
+                  "SELECT * FROM guild_members ORDER BY guild_id, account_id;"
+                  "SELECT * FROM platform_purchases ORDER BY provider_key, order_id;"
                   "SELECT * FROM asset_ledger ORDER BY id;"
                   "SELECT * FROM operator_grants ORDER BY id;"
                   "SELECT version_id, is_applied FROM goose_db_version ORDER BY id;")

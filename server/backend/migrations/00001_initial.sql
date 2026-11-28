@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS auth_sessions (
     id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
     account_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     scope VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT 'game',
+    platform_key VARCHAR(24) CHARACTER SET ascii COLLATE ascii_bin NULL,
     access_hash BINARY(32) NOT NULL UNIQUE,
     refresh_hash BINARY(32) NOT NULL UNIQUE,
     access_expires DATETIME(6) NOT NULL,
@@ -25,6 +26,15 @@ CREATE TABLE IF NOT EXISTS auth_sessions (
     INDEX auth_sessions_expiry (refresh_expires),
     FOREIGN KEY (account_id) REFERENCES accounts(id),
     CHECK (scope IN ('game', 'operator'))
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS platform_identities (
+    provider_key VARCHAR(24) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    external_id VARCHAR(96) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    account_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    PRIMARY KEY (provider_key, external_id),
+    UNIQUE KEY platform_account (provider_key, account_id),
+    FOREIGN KEY (account_id) REFERENCES accounts(id)
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS password_resets (
@@ -192,10 +202,13 @@ CREATE TABLE IF NOT EXISTS wallets (
 
 CREATE TABLE IF NOT EXISTS reward_outbox (
     result_id VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+    mode_key VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    occurred_at DATETIME(6) NOT NULL,
     payload JSON NOT NULL,
     payload_hash BINARY(32) NOT NULL,
     retry_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
-    INDEX reward_outbox_ready (retry_at, result_id)
+    INDEX reward_outbox_ready (retry_at, result_id),
+    INDEX reward_outbox_mode (mode_key, occurred_at)
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS item_stacks (
@@ -271,7 +284,23 @@ CREATE TABLE IF NOT EXISTS asset_ledger (
     UNIQUE KEY asset_ledger_receipt (character_id, source, receipt_id),
     INDEX asset_ledger_character (character_id, id),
     FOREIGN KEY (character_id) REFERENCES characters(id),
-    CHECK (source IN ('battle', 'trade', 'grant', 'loot', 'farm'))
+    CHECK (source IN ('battle', 'trade', 'grant', 'loot', 'farm', 'tournament', 'purchase'))
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS platform_purchases (
+    provider_key VARCHAR(24) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    order_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    account_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    character_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    product_key VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    gold BIGINT NOT NULL,
+    item_key VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    quantity BIGINT NOT NULL,
+    amount BIGINT NOT NULL,
+    currency CHAR(3) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    PRIMARY KEY (provider_key, order_id),
+    FOREIGN KEY (account_id) REFERENCES accounts(id),
+    FOREIGN KEY (character_id) REFERENCES characters(id)
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS farm_actions (
@@ -338,6 +367,34 @@ CREATE TABLE IF NOT EXISTS account_blocks (
     FOREIGN KEY (target_id) REFERENCES accounts(id)
 ) ENGINE=InnoDB;
 
+CREATE TABLE IF NOT EXISTS guilds (
+    id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+    name VARCHAR(32) NOT NULL UNIQUE,
+    owner_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    open_join BOOLEAN NOT NULL,
+    FOREIGN KEY (owner_id) REFERENCES accounts(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS guild_members (
+    guild_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    account_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL UNIQUE,
+    member_role VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    joined_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    PRIMARY KEY (guild_id, account_id),
+    FOREIGN KEY (guild_id) REFERENCES guilds(id) ON DELETE CASCADE,
+    FOREIGN KEY (account_id) REFERENCES accounts(id),
+    CHECK (member_role IN ('owner', 'officer', 'member'))
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS guild_invites (
+    guild_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    account_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    expires_at DATETIME(6) NOT NULL,
+    PRIMARY KEY (guild_id, account_id),
+    FOREIGN KEY (guild_id) REFERENCES guilds(id) ON DELETE CASCADE,
+    FOREIGN KEY (account_id) REFERENCES accounts(id)
+) ENGINE=InnoDB;
+
 CREATE TABLE IF NOT EXISTS live_topics (
     topic VARCHAR(200) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
     revision BIGINT UNSIGNED NOT NULL DEFAULT 1
@@ -394,6 +451,51 @@ CREATE TABLE IF NOT EXISTS leaderboard_scores (
     PRIMARY KEY (mode_key, season_id, character_id),
     INDEX leaderboard_order (mode_key, season_id, wins DESC, character_id),
     FOREIGN KEY (character_id) REFERENCES characters(id)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS tournaments (
+    id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+    mode_key VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    name VARCHAR(32) NOT NULL,
+    starts_at DATETIME(6) NOT NULL,
+    ends_at DATETIME(6) NOT NULL,
+    reward_gold BIGINT NOT NULL,
+    reward_item VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    reward_qty BIGINT NOT NULL,
+    winner_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL,
+    settled_at DATETIME(6) NULL,
+    UNIQUE KEY tournament_schedule (mode_key, starts_at, name),
+    INDEX tournament_mode (mode_key, starts_at, ends_at),
+    INDEX tournament_settlement (settled_at, ends_at),
+    FOREIGN KEY (winner_id) REFERENCES characters(id),
+    CHECK (starts_at < ends_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS tournament_entries (
+    tournament_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    character_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    joined_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    wins BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    PRIMARY KEY (tournament_id, character_id),
+    INDEX tournament_rank (tournament_id, wins DESC, character_id),
+    FOREIGN KEY (tournament_id) REFERENCES tournaments(id) ON DELETE CASCADE,
+    FOREIGN KEY (character_id) REFERENCES characters(id)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS config_releases (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    config_key VARCHAR(48) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    operator_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    request_id VARCHAR(96) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    request_hash BINARY(32) NOT NULL,
+    effective_at DATETIME(6) NOT NULL,
+    rollout_percent TINYINT UNSIGNED NOT NULL,
+    format_version INT UNSIGNED NOT NULL,
+    value_data JSON NOT NULL,
+    UNIQUE KEY config_request (operator_id, request_id),
+    INDEX config_timeline (config_key, effective_at DESC, id DESC),
+    FOREIGN KEY (operator_id) REFERENCES accounts(id),
+    CHECK (rollout_percent BETWEEN 1 AND 100)
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS audit_log (

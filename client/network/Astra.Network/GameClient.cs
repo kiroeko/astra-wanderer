@@ -79,6 +79,7 @@ public sealed class GameClient : IDisposable
     public ReadOnlySpan<WorldNotice> Events => CollectionsMarshal.AsSpan(_events);
     public IReadOnlyDictionary<RoomRecordKey, ReadOnlyMemory<byte>> Records { get; }
     public ulong RecordsTick { get; private set; }
+    public event System.Action<ActionPrediction>? PredictionChanged;
 
     /// <summary>Bind the Windows DLL by path before the first connection.</summary>
     public static void LoadNativeLibrary(string path) => NativeTransport.LoadLibrary(path);
@@ -103,7 +104,8 @@ public sealed class GameClient : IDisposable
         _epoch = _actionSequence = 0;
         ActorId = 0;
         _latest = null;
-        _pending.Clear();
+        Disconnect();
+        AbandonPredictions();
         StartConnection(ByteString.CopyFrom(ticket));
     }
 
@@ -147,9 +149,17 @@ public sealed class GameClient : IDisposable
     {
         Disconnect();
         _disposed = true;
+        AbandonPredictions();
     }
 
-    public bool TryQueueAction(uint kind, ReadOnlySpan<byte> payload, out ulong sequence)
+    public bool TryQueueAction(uint kind, ReadOnlySpan<byte> payload, out ulong sequence) =>
+        TryQueueAction(kind, payload, predicted: false, out sequence);
+
+    /// <summary>Start a local effect and reconcile it with the authoritative action receipt.</summary>
+    public bool TryQueuePredictedAction(uint kind, ReadOnlySpan<byte> payload, out ulong sequence) =>
+        TryQueueAction(kind, payload, predicted: true, out sequence);
+
+    private bool TryQueueAction(uint kind, ReadOnlySpan<byte> payload, bool predicted, out ulong sequence)
     {
         sequence = 0;
         if (State != ClientState.Active || kind == 0 || payload.Length > MaxPayloadBytes ||
@@ -165,7 +175,9 @@ public sealed class GameClient : IDisposable
             ViewTick = (ulong)_remote.RenderTick,
             Payload = ByteString.CopyFrom(payload),
         };
-        _pending.Add(new PendingAction(sequence, new Packet { Action = action }.ToByteArray()));
+        var pending = new PendingAction(sequence, kind, predicted, new Packet { Action = action }.ToByteArray());
+        _pending.Add(pending);
+        ReportPrediction(pending, PredictionStatus.Pending);
         return true;
     }
 
@@ -388,7 +400,14 @@ public sealed class GameClient : IDisposable
         if (result.Code is ResultCode.Unspecified or ResultCode.OutOfOrder)
             throw new InvalidDataException($"Server rejected action sequence {result.Sequence}.");
         _results.Add(new ActionReceipt(result.Sequence, result.Tick, result.Code));
+        var pending = _pending[index];
         _pending.RemoveAt(index);
+        ReportPrediction(pending, result.Code switch
+        {
+            ResultCode.Applied => PredictionStatus.Confirmed,
+            ResultCode.AlreadyProcessed => PredictionStatus.Uncertain,
+            _ => PredictionStatus.Rejected,
+        });
     }
 
     private void UpdateActive(NativeTransport transport, MoveDirection direction, double now)
@@ -436,11 +455,29 @@ public sealed class GameClient : IDisposable
         Error = error;
         Disconnect();
         State = ClientState.Failed;
+        if (_token.IsEmpty || ServerFailure is FailureCode.ResumeExpired or FailureCode.RoomClosed or FailureCode.RoomNotFound)
+            AbandonPredictions();
     }
 
-    private sealed class PendingAction(ulong sequence, byte[] packet)
+    private void AbandonPredictions()
+    {
+        var abandoned = _pending.FindAll(pending => pending.Predicted);
+        _pending.Clear();
+        foreach (var pending in abandoned)
+            ReportPrediction(pending, PredictionStatus.Uncertain);
+    }
+
+    private void ReportPrediction(PendingAction pending, PredictionStatus status)
+    {
+        if (pending.Predicted)
+            PredictionChanged?.Invoke(new ActionPrediction(pending.Sequence, pending.Kind, status));
+    }
+
+    private sealed class PendingAction(ulong sequence, uint kind, bool predicted, byte[] packet)
     {
         internal ulong Sequence { get; } = sequence;
+        internal uint Kind { get; } = kind;
+        internal bool Predicted { get; } = predicted;
         internal byte[] Packet { get; } = packet;
         internal bool Sent { get; set; }
     }

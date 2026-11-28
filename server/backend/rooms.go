@@ -36,6 +36,7 @@ type Mode struct {
 	Key           string
 	Name          string
 	Labels        []string
+	Ranked        bool
 	Options       netcode.RoomOptions
 	Layout        *exploration.Layout
 	AdmissionData func(Character) ([]byte, error)
@@ -51,6 +52,7 @@ type ModeView struct {
 	Capacity int      `json:"capacity"`
 	Name     string   `json:"name,omitempty"`
 	Labels   []string `json:"labels,omitempty"`
+	Ranked   bool     `json:"ranked,omitempty"`
 }
 
 type CreateRoom struct {
@@ -156,7 +158,7 @@ func (r *Rooms) Modes() []ModeView {
 	result := make([]ModeView, 0, len(r.modes))
 	for _, key := range slices.Sorted(maps.Keys(r.modes)) {
 		mode := r.modes[key]
-		view := ModeView{Key: key, Capacity: mode.Options.Config.MaxPlayers, Name: mode.Name, Labels: slices.Clone(mode.Labels)}
+		view := ModeView{Key: key, Capacity: mode.Options.Config.MaxPlayers, Name: mode.Name, Labels: slices.Clone(mode.Labels), Ranked: mode.Ranked}
 		if mode.Layout != nil {
 			if mode.Layout.Parent != "" {
 				continue

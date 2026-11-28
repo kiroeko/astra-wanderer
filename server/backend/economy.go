@@ -94,6 +94,10 @@ func (s *Store) AwardVictory(ctx context.Context, result Victory) error {
 		if err != nil {
 			return struct{}{}, err
 		}
+		tournaments, err := eligibleTournaments(ctx, tx, result)
+		if err != nil {
+			return struct{}{}, err
+		}
 		if err := lockCharacters(ctx, tx, result.Characters); err != nil {
 			return struct{}{}, err
 		}
@@ -119,6 +123,11 @@ func (s *Store) AwardVictory(ctx context.Context, result Victory) error {
 			}
 			if err := addRankedWin(ctx, tx, result.Mode, season, id); err != nil {
 				return struct{}{}, err
+			}
+			for _, tournament := range tournaments {
+				if err := tournamentWin(ctx, tx, tournament, id, result.OccurredAt); err != nil {
+					return struct{}{}, err
+				}
 			}
 			var account string
 			if err := tx.QueryRowContext(ctx, `SELECT account_id FROM characters WHERE id = ?`, id).Scan(&account); err != nil {

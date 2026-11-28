@@ -18,6 +18,8 @@ func run():
 
     if not await check_community(lobby):
         return
+    if not await check_live_ops(lobby):
+        return
     var modes = lobby.get_node("%Modes")
     for i in range(modes.item_count):
         if modes.get_item_text(i).begins_with("林地探索"):
@@ -202,6 +204,37 @@ func check_community(lobby):
     var ranks = tabs.find_child("Leaderboard", true, false)
     if not await until(func(): return ranks.item_count > 0 and "胜" in ranks.get_item_text(0)):
         fail("The battle result did not appear on the leaderboard.")
+        return false
+    lobby.find_child("CommunityBack", true, false).pressed.emit()
+    return true
+
+func check_live_ops(lobby):
+    lobby.get_node("%CommunityMenu").pressed.emit()
+    var tabs = lobby.find_child("CommunityTabs", true, false)
+    if not await until(func(): return tabs.visible and not lobby.get_node("%CommunityMenu").disabled):
+        fail("The player panel was unavailable for the guild and tournament check.")
+        return false
+    tabs.current_tab = 5
+    var create = tabs.find_child("CreateGuild", true, false)
+    if not await until(func(): return create.visible and not create.disabled):
+        fail("The guild panel was unavailable.")
+        return false
+    tabs.find_child("GuildName", true, false).text = "Smoke Guild"
+    create.pressed.emit()
+    var roster = tabs.find_child("GuildRoster", true, false)
+    if not await until(func(): return "Smoke Guild" in roster.text and "会长" in roster.text):
+        fail("The guild roster did not show its founding member.")
+        return false
+    tabs.current_tab = 6
+    var enter = tabs.find_child("EnterTournament", true, false)
+    var choices = tabs.find_child("TournamentChoices", true, false)
+    if not await until(func(): return enter.visible and not enter.disabled and choices.item_count > 0 and "Smoke Tournament" in choices.get_item_text(0)):
+        fail("The tournament panel did not show the operator's event.")
+        return false
+    enter.pressed.emit()
+    var board = tabs.find_child("TournamentLeaderboard", true, false)
+    if not await until(func(): return board.item_count > 0 and "Smoke Character" in board.get_item_text(0)):
+        fail("Registering a character did not populate the tournament board.")
         return false
     lobby.find_child("CommunityBack", true, false).pressed.emit()
     return true

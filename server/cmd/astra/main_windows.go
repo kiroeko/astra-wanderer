@@ -235,7 +235,7 @@ func serve(args []string, logger *slog.Logger) error {
 	arena.MaxPlayers = native.ArenaPlayerCapacity
 	rewards := backend.NewRewardQueue()
 	admit, checkpoint := backend.PositionProgress("arena")
-	modes := []backend.Mode{{Key: "arena", Labels: []string{"language", "purpose"}, AdmissionData: admit, Checkpoint: checkpoint, Options: netcode.RoomOptions{
+	modes := []backend.Mode{{Key: "arena", Ranked: true, Labels: []string{"language", "purpose"}, AdmissionData: admit, Checkpoint: checkpoint, Options: netcode.RoomOptions{
 		Config: arena, NewWorld: library.NewArena,
 		VisibleActor:  func(receiver, other netcode.ActorState) bool { return receiver.Space == other.Space },
 		ObserveEvents: rewards.OnDefeat("arena", native.ArenaDefeatedEvent, native.ArenaNPC, 25, backend.ItemStack{Key: "arena-medal", Quantity: 1}),
@@ -283,11 +283,15 @@ func serve(args []string, logger *slog.Logger) error {
 			return err
 		}
 	}
+	platforms, err := configuredPlatforms()
+	if err != nil {
+		return err
+	}
 	api, err := backend.NewAPI(store, rooms, backend.APIOptions{
 		AdminOrigin: *adminOrigin, Logger: logger,
 		Templates: []backend.CharacterTemplate{{Key: "vanguard", Name: "海军先锋",
 			Initial: json.RawMessage(`{"level":1,"attributes":{"max_health":200,"move_units_per_tick":80,"attack_damage":10,"attack_range":1000}}`)}},
-		Rewards: rewards, PasswordReset: resetSender, UDPAuthority: authority,
+		Rewards: rewards, PasswordReset: resetSender, UDPAuthority: authority, Platforms: platforms,
 		Collections: []backend.StorageCollection{
 			{Key: "preferences", ClientWritable: true},
 			{Key: "profile", PublicRead: true, ClientWritable: true},
@@ -303,6 +307,24 @@ func serve(args []string, logger *slog.Logger) error {
 	}
 	logger.Info("Astra ready", "node", *nodeID, "http", *publicAPI, "udp", *publicUDP)
 	return supervise(logger, server, listener, *cert, *key, network, rooms, api, *grace, refreshUDP)
+}
+
+func configuredPlatforms() ([]backend.PlatformConfig, error) {
+	app, key, catalog := os.Getenv("ASTRA_STEAM_APP_ID"), os.Getenv("ASTRA_STEAM_WEB_KEY"), os.Getenv("ASTRA_STEAM_PRODUCTS")
+	if app == "" && key == "" && catalog == "" {
+		return nil, nil
+	}
+	steam, err := backend.NewSteamVerifier(app, key)
+	if err != nil {
+		return nil, errors.New("invalid Steam application configuration")
+	}
+	config := backend.PlatformConfig{Key: "steam", Verifier: steam}
+	if catalog != "" {
+		if err := json.Unmarshal([]byte(catalog), &config.Products); err != nil || len(config.Products) == 0 {
+			return nil, errors.New("invalid Steam product catalogue")
+		}
+	}
+	return []backend.PlatformConfig{config}, nil
 }
 
 func supervise(logger *slog.Logger, server *http.Server, listener net.Listener, cert, key string,

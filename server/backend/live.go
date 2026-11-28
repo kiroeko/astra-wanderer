@@ -264,7 +264,7 @@ func (a *API) authorizeLiveChat(r *http.Request, user Identity) (chatChannel, er
 	if err != nil {
 		return chatChannel{}, err
 	}
-	return channel, checkChatPeer(r.Context(), a.store.db, user.ID, channel)
+	return channel, checkChatAccess(r.Context(), a.store.db, user.ID, channel)
 }
 
 func (a *API) validateLive(r *http.Request, previous Identity, hasChat bool) bool {

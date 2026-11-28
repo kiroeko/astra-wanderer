@@ -2,14 +2,15 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
   Activity, BellRing, CircleAlert, ClipboardList, Compass, LayoutDashboard, LogOut,
-  MessageSquare, RefreshCw, Search, Server, ShieldCheck, Trophy, Users, X,
+  MessageSquare, RefreshCw, Search, Server, ShieldCheck, SlidersHorizontal, Trophy, Users, X,
 } from 'lucide-react';
 import { useOperatorSession } from './api.js';
 import './style.css';
 
 const navigation = [
   ['overview', '总览', LayoutDashboard], ['rooms', '房间', Server], ['accounts', '账号', Users],
-  ['chat', '聊天管理', MessageSquare], ['seasons', '赛季', Trophy], ['audit', '审计记录', ClipboardList],
+  ['chat', '聊天管理', MessageSquare], ['seasons', '赛季', Trophy], ['tournaments', '赛事', Trophy],
+  ['configs', '运营配置', SlidersHorizontal], ['audit', '审计记录', ClipboardList],
 ];
 const roleName = { player: '玩家', moderator: '版主', operator: '运营', admin: '管理员' };
 const roleLevel = { player: 0, moderator: 1, operator: 2, admin: 3 };
@@ -245,7 +246,7 @@ function CharacterAssets({ id, api, canGrant, action, refresh }) {
 
   if (!data) return <p className={error ? 'details notice error' : 'details'} role={error ? 'alert' : 'status'}>{error || '正在读取角色…'}</p>;
   const { character, inventory, rewards, ledger } = data;
-  const sources = { battle: '战斗', trade: '交易', grant: '运营补发', loot: '探索拾取', farm: '农场收获' };
+  const sources = { battle: '战斗', trade: '交易', grant: '运营补发', loot: '探索拾取', farm: '农场收获', tournament: '赛事奖励', purchase: '平台购买' };
 
   async function nextPage() {
     setPaging(true);
@@ -308,7 +309,7 @@ function CharacterAssets({ id, api, canGrant, action, refresh }) {
 }
 
 function ChatReview({ messages, action }) {
-  const scope = { direct: '私聊', party: '队伍', room: '房间', world: '全局' };
+  const scope = { direct: '私聊', party: '队伍', room: '房间', world: '全局', guild: '公会' };
   return <Card title="近期消息"><Table headers={['时间', '发送者', '频道', '消息', '操作']} rows={messages.map((message) => <tr key={message.id}>
     <td>{formatTime(message.created_at)}</td><td>{message.sender_name}</td><td><Badge>{scope[message.scope] || message.scope}</Badge></td>
     <td className="message-body">{message.body}</td><td><button className="danger" onClick={() => action({ title: '移除聊天消息', target: message.sender_name,
@@ -335,9 +336,62 @@ function Seasons({ seasons, modes, mode, setMode, level, action }) {
     <label>结束时间<input name="ends" type="datetime-local" required /></label><button className="primary">创建赛季</button></form></Card>}</>;
 }
 
+function ConfigReleases({ releases, action }) {
+  const [error, setError] = useState('');
+  function publish(event) {
+    event.preventDefault();
+    const fields = new FormData(event.currentTarget);
+    let value;
+    try { value = JSON.parse(String(fields.get('value'))); }
+    catch { setError('配置需要有效的 JSON 对象。'); return; }
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+      setError('配置需要有效的 JSON 对象。');
+      return;
+    }
+    setError('');
+    const key = String(fields.get('key')).trim();
+    const time = String(fields.get('effective'));
+    const rollout_percent = Number(fields.get('rollout'));
+    action({ title: '发布配置', target: `${key} · ${rollout_percent}%`, path: '/v1/admin/configs', method: 'POST',
+      requestKey: crypto.randomUUID(), body: { key, effective_at: time ? new Date(time).toISOString() : null, rollout_percent, value } });
+  }
+  return <><Card title="配置版本"><Table headers={['配置键', '版本', '生效时间', '玩家比例', '内容']} rows={releases.map((release) =>
+    <tr key={release.id}><td>{release.key}</td><td className="mono">{release.id}</td><td>{formatTime(release.effective_at)}</td>
+      <td>{release.rollout_percent}%</td><td className="message-body">{JSON.stringify(release.value)}</td></tr>)} /></Card>
+    <Card title="发布新版本"><form className="season-form" onSubmit={publish}>
+      <label>配置键<input name="key" maxLength="48" pattern="[A-Za-z0-9_.\u002d]+" required /></label>
+      <label>生效时间<input name="effective" type="datetime-local" /></label>
+      <label>玩家比例 (%)<input name="rollout" type="number" min="1" max="100" defaultValue="100" required /></label>
+      <label>JSON 配置<textarea name="value" rows="3" defaultValue="{}" required /></label>
+      <button className="primary">发布配置</button>{error && <span role="alert">{error}</span>}
+    </form></Card></>;
+}
+
+function Tournaments({ tournaments, modes, action }) {
+  const ranked = modes.filter((mode) => mode.ranked);
+  return <><Card title="赛事安排"><Table headers={['赛事', '玩法', '开赛时间', '结束时间', '结算', '优胜角色']} rows={tournaments.map((tournament) =>
+    <tr key={tournament.id}><td>{tournament.name}</td><td>{tournament.mode}</td><td>{formatTime(tournament.starts_at)}</td>
+      <td>{formatTime(tournament.ends_at)}</td><td>{tournament.settled_at ? formatTime(tournament.settled_at) : '待结算'}</td>
+      <td className="mono">{tournament.winner || '—'}</td></tr>)} /></Card>
+    {ranked.length > 0 && <Card title="创建赛事"><form className="season-form" onSubmit={(event) => {
+      event.preventDefault();
+      const fields = new FormData(event.currentTarget);
+      const name = String(fields.get('name')).trim();
+      action({ title: '创建赛事', target: name, path: '/v1/admin/tournaments', method: 'POST', body: {
+        mode: String(fields.get('mode')), name, reward_gold: Number(fields.get('gold')),
+        starts_at: new Date(String(fields.get('start'))).toISOString(), ends_at: new Date(String(fields.get('end'))).toISOString(),
+      } });
+    }}><label>玩法<select name="mode">{ranked.map((mode) => <option key={mode.key} value={mode.key}>{mode.name || mode.key}</option>)}</select></label>
+      <label>名称<input name="name" maxLength="32" required /></label><label>开始<input name="start" type="datetime-local" required /></label>
+      <label>结束<input name="end" type="datetime-local" required /></label>
+      <label>冠军金币<input name="gold" type="number" min="1" max="1000000" defaultValue="100" required /></label>
+      <button className="primary">创建赛事</button></form></Card>}</>;
+}
+
 function Audit({ events, older, open }) {
   const actions = { ban: '封禁账号', remove_ban: '解除封禁', change_role: '更改权限', kick: '移除席位', close_room: '关闭房间',
-    room_admission: '调整房间准入', drain_node: '排空节点', remove_chat: '移除消息', create_season: '创建赛季', grant_assets: '补发资产' };
+    room_admission: '调整房间准入', drain_node: '排空节点', remove_chat: '移除消息', create_season: '创建赛季', grant_assets: '补发资产',
+    publish_config: '发布配置', create_tournament: '创建赛事' };
   return <Card title="操作记录" action={events.length > 0 && <button className="secondary" onClick={older}>加载更早</button>}>
     <Table headers={['时间', '操作者', '操作', '目标', '结果', '详情']} rows={events.map((event) => <tr key={event.id}>
       <td>{formatTime(event.created_at)}</td><td>{event.actor}</td><td>{actions[event.action] || event.action}</td>
@@ -356,6 +410,8 @@ function Console({ session, logout, api }) {
   const [messages, setMessages] = useState([]);
   const [events, setEvents] = useState([]);
   const [seasons, setSeasons] = useState([]);
+  const [releases, setReleases] = useState([]);
+  const [tournaments, setTournaments] = useState([]);
   const [query, setQuery] = useState('');
   const [mode, setMode] = useState('arena');
   const [notice, setNotice] = useState(null);
@@ -393,6 +449,8 @@ function Console({ session, logout, api }) {
       if (active === 'accounts') setPeople(await api(`/v1/admin/accounts?search=${encoded(query)}`));
       if (active === 'chat') setMessages(await api('/v1/admin/chat'));
       if (active === 'seasons') setSeasons(await api(`/v1/admin/seasons/${encoded(mode)}`));
+      if (active === 'configs' && level >= 2) setReleases(await api('/v1/admin/configs'));
+      if (active === 'tournaments' && level >= 2) setTournaments(await api('/v1/admin/tournaments'));
       if (active === 'audit' && level >= 2) setEvents(await api('/v1/admin/audit'));
     } catch (error) { setNotice({ error: true, text: error.message }); }
   }
@@ -438,7 +496,7 @@ function Console({ session, logout, api }) {
   }
 
   return <div className="console">
-    <aside className="sidebar"><Brand /><nav aria-label="运营台导航">{navigation.filter(([key]) => key !== 'audit' || level >= 2)
+    <aside className="sidebar"><Brand /><nav aria-label="运营台导航">{navigation.filter(([key]) => level >= 2 || !['audit', 'configs', 'tournaments'].includes(key))
       .map(([key, title, Icon]) => <button key={key} aria-current={tab === key ? 'page' : undefined} onClick={() => setTab(key)}><Icon size={19} />{title}</button>)}</nav>
       <div className="sidebar-foot"><div className="avatar">{Array.from(session.display_name)[0] || 'A'}</div><div><b>{session.display_name}</b><span>{roleName[session.role]}</span></div>
         <button className="icon-button logout" aria-label="退出运营账号" onClick={() => logout().catch(() => {})}><LogOut size={18} /></button></div>
@@ -462,6 +520,8 @@ function Console({ session, logout, api }) {
           action={openConfirmation} api={api} assetRefresh={assetRefresh} />}
         {tab === 'chat' && <ChatReview messages={messages} action={openConfirmation} />}
         {tab === 'seasons' && <Seasons seasons={seasons} modes={dashboard?.modes ?? []} mode={mode} setMode={setMode} level={level} action={openConfirmation} />}
+        {tab === 'configs' && level >= 2 && <ConfigReleases releases={releases} action={openConfirmation} />}
+        {tab === 'tournaments' && level >= 2 && <Tournaments tournaments={tournaments} modes={dashboard?.modes ?? []} action={openConfirmation} />}
         {tab === 'audit' && level >= 2 && <Audit events={events} older={older} open={setDetails} />}
       </div>
     </main>

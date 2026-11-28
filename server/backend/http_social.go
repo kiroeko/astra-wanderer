@@ -144,6 +144,10 @@ func (a *API) resolveChat(r *http.Request, user Identity) (chatChannel, error) {
 		if channel.key != "global" {
 			return chatChannel{}, ErrInvalid
 		}
+	case "guild":
+		if _, err := guildRole(r.Context(), a.store.db, channel.key, user.ID); err != nil {
+			return chatChannel{}, err
+		}
 	default:
 		return chatChannel{}, ErrInvalid
 	}

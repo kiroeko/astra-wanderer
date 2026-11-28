@@ -30,6 +30,8 @@ public readonly record struct ActionReceipt(ulong Sequence, ulong Tick, ResultCo
 public readonly record struct WorldNotice(
     ulong Tick, int Index, uint Kind, uint Source, uint Target, int Value, ReadOnlyMemory<byte> Payload);
 public readonly record struct RoomRecordKey(string Collection, string Id);
+public enum PredictionStatus { Pending, Confirmed, Rejected, Uncertain }
+public readonly record struct ActionPrediction(ulong Sequence, uint Kind, PredictionStatus Status);
 
 public enum ClientState
 {
