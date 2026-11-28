@@ -888,13 +888,20 @@ CREATE TABLE tournament_entries (
     extra_attempts BIGINT NOT NULL DEFAULT 0 CHECK (extra_attempts BETWEEN 0 AND 4294967295),
     revision BIGINT NOT NULL DEFAULT 1 CHECK (revision > 0),
     disqualified BOOLEAN NOT NULL DEFAULT FALSE,
+    historical_wins NUMERIC(20, 0) CHECK (historical_wins BETWEEN 0 AND attempts_used),
+    historical_hidden BOOLEAN NOT NULL DEFAULT FALSE,
+    historical_revision BIGINT CHECK (historical_revision > revision),
+    published_wins NUMERIC(20, 0) GENERATED ALWAYS AS (COALESCE(historical_wins, wins)) STORED,
+    published_hidden BOOLEAN GENERATED ALWAYS AS (disqualified OR historical_hidden) STORED,
     PRIMARY KEY (tournament_id, character_id),
     FOREIGN KEY (tournament_id) REFERENCES tournaments(id) ON DELETE CASCADE,
     FOREIGN KEY (character_id) REFERENCES characters(id),
+    CHECK ((historical_revision IS NOT NULL) = (historical_wins IS NOT NULL OR historical_hidden)),
     CHECK (wins <= attempts_used)
 );
 CREATE INDEX tournament_rank ON tournament_entries (tournament_id, wins DESC, character_id) WHERE NOT disqualified;
-CREATE INDEX tournament_operator_rank ON tournament_entries (tournament_id, disqualified, (-wins), character_id);
+CREATE INDEX tournament_public_rank ON tournament_entries (tournament_id, published_wins DESC, character_id) WHERE NOT published_hidden;
+CREATE INDEX tournament_operator_rank ON tournament_entries (tournament_id, published_hidden, (-published_wins), character_id);
 CREATE INDEX tournament_entries_character_id_fk_idx ON tournament_entries (character_id);
 
 CREATE TABLE tournament_entry_operations (
@@ -1023,14 +1030,25 @@ CREATE TABLE scoreboard_entries (
     submissions BIGINT NOT NULL CHECK (submissions BETWEEN 0 AND 4294967295),
     active BOOLEAN NOT NULL DEFAULT TRUE,
     revision BIGINT NOT NULL DEFAULT 1 CHECK (revision > 0),
+    historical_score BIGINT CHECK (historical_score BETWEEN -9007199254740991 AND 9007199254740991),
+    historical_secondary_score BIGINT CHECK (historical_secondary_score BETWEEN -9007199254740991 AND 9007199254740991),
+    historical_hidden BOOLEAN NOT NULL DEFAULT FALSE,
+    historical_revision BIGINT CHECK (historical_revision > revision),
+    published_score BIGINT GENERATED ALWAYS AS (COALESCE(historical_score, score)) STORED,
+    published_secondary_score BIGINT GENERATED ALWAYS AS (COALESCE(historical_secondary_score, secondary_score)) STORED,
+    published_active BOOLEAN GENERATED ALWAYS AS (active AND NOT historical_hidden) STORED,
     PRIMARY KEY (board_id, window_id, character_id),
     FOREIGN KEY (board_id) REFERENCES scoreboards(id) ON DELETE CASCADE,
     FOREIGN KEY (character_id) REFERENCES characters(id) ON DELETE CASCADE,
     CHECK (score BETWEEN -9007199254740991 AND 9007199254740991),
-    CHECK (secondary_score BETWEEN -9007199254740991 AND 9007199254740991)
+    CHECK (secondary_score BETWEEN -9007199254740991 AND 9007199254740991),
+    CHECK ((historical_score IS NULL) = (historical_secondary_score IS NULL)),
+    CHECK ((historical_revision IS NOT NULL) = (historical_score IS NOT NULL OR historical_hidden))
 );
-CREATE INDEX scoreboards_high ON scoreboard_entries (board_id, window_id, active, score DESC, secondary_score DESC, character_id);
-CREATE INDEX scoreboards_low ON scoreboard_entries (board_id, window_id, active, score, secondary_score, character_id);
+CREATE INDEX scoreboards_high ON scoreboard_entries (board_id, window_id, published_score DESC, published_secondary_score DESC, character_id) WHERE published_active;
+CREATE INDEX scoreboards_low ON scoreboard_entries (board_id, window_id, published_score, published_secondary_score, character_id) WHERE published_active;
+CREATE INDEX scoreboard_settlement_high ON scoreboard_entries (board_id, window_id, score DESC, secondary_score DESC, character_id) WHERE active;
+CREATE INDEX scoreboard_settlement_low ON scoreboard_entries (board_id, window_id, score, secondary_score, character_id) WHERE active;
 CREATE INDEX scoreboard_entries_character_id_fk_idx ON scoreboard_entries (character_id);
 
 CREATE TABLE scoreboard_requests (

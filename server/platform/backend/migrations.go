@@ -130,6 +130,8 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 			token_hash, expires_at FROM operator_invitations LIMIT 0`},
 		{"scoreboards", `SELECT b.id, b.board_key, b.name, b.sort_order, b.score_rule, b.created_at, b.reset_seconds,
 			b.reset_offset_seconds, b.reset_cron, b.max_submissions, e.character_id, e.score, e.secondary_score, e.window_id, e.submissions, e.active, e.revision,
+			e.historical_score, e.historical_secondary_score, e.historical_hidden, e.historical_revision,
+			e.published_score, e.published_secondary_score, e.published_active,
 			r.request_key, r.payload_hash, r.response_data FROM scoreboards b LEFT JOIN scoreboard_entries e ON e.board_id = b.id
 			LEFT JOIN scoreboard_requests r ON r.board_id = b.id LIMIT 0`},
 		{"scoreboard reset listeners", `SELECT board_id, listener_key, next_window_id, next_at FROM scoreboard_reset_listeners LIMIT 0`},
@@ -153,7 +155,8 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 			s.reset_seconds, s.reset_offset_seconds, s.reset_cron, s.reward_gold, s.reward_item, s.reward_qty, s.next_starts_at, s.last_scan_at,
 			s.max_entrants, s.max_attempts, t.series_id, t.one_off_name, t.max_entrants, t.max_attempts, t.entrant_count
 			FROM tournament_series s LEFT JOIN tournaments t ON t.series_id = s.id LIMIT 0`},
-		{"tournament entries", `SELECT e.attempts_used, e.extra_attempts, e.revision, e.disqualified, o.tournament_id, o.character_id,
+		{"tournament entries", `SELECT e.attempts_used, e.extra_attempts, e.revision, e.disqualified, e.historical_wins, e.historical_hidden,
+			e.historical_revision, e.published_wins, e.published_hidden, o.tournament_id, o.character_id,
 			o.request_key, o.action, o.amount, o.attempts_used, o.max_attempts, o.extra_attempts FROM tournament_entries e
 			LEFT JOIN tournament_entry_operations o ON o.tournament_id = e.tournament_id AND o.character_id = e.character_id LIMIT 0`},
 		{"party directory", `SELECT p.join_policy, p.listed, p.labels, r.id, r.account_id, r.created_at, r.expires_at

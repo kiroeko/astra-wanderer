@@ -222,20 +222,21 @@ func readScoreboard[T any](ctx context.Context, s *Store, key string, read func(
 	return page, tx.Commit()
 }
 
-const scoreboardEntryQuery = `SELECT e.character_id, c.name, e.score, e.secondary_score, e.submissions, e.revision
-	FROM scoreboard_entries e JOIN characters c ON c.id = e.character_id`
+const scoreboardEntrySource = ` FROM scoreboard_entries e JOIN characters c ON c.id = e.character_id`
+
+const scoreboardEntryQuery = `SELECT e.character_id, c.name, e.published_score, e.published_secondary_score,
+	e.submissions, COALESCE(e.historical_revision, e.revision)` + scoreboardEntrySource
 
 func scoreboardEntryAt(ctx context.Context, tx *sql.Tx, boardID string, windowID uint64, character string) (ScoreboardEntry, error) {
 	return scanScoreboardEntry(tx.QueryRowContext(ctx, scoreboardEntryQuery+
-		` WHERE e.board_id = $1 AND e.window_id = $2 AND e.character_id = $3 AND e.active = TRUE`, boardID, windowID, character))
+		` WHERE e.board_id = $1 AND e.window_id = $2 AND e.character_id = $3 AND e.published_active`, boardID, windowID, character))
 }
 
 func queryScoreboardEntries(ctx context.Context, tx *sql.Tx, board Scoreboard, windowID uint64, position *scorePosition, before bool, limit int) ([]ScoreboardEntry, error) {
-	entries := make([]ScoreboardEntry, 0, limit)
 	if limit == 0 {
-		return entries, nil
+		return []ScoreboardEntry{}, nil
 	}
-	query := scoreboardEntryQuery + " WHERE e.board_id = $1 AND e.window_id = $2 AND e.active = TRUE"
+	query := scoreboardEntryQuery + " WHERE e.board_id = $1 AND e.window_id = $2 AND e.published_active"
 	args := []any{board.ID, windowID}
 	pageSize := "$3"
 	if position != nil {
@@ -243,12 +244,17 @@ func queryScoreboardEntries(ctx context.Context, tx *sql.Tx, board Scoreboard, w
 		args = appendScoreBoundaryArgs(args, *position)
 		pageSize = "$6"
 	}
-	query += " ORDER BY " + scoreOrdering(board.Order, before) + " LIMIT " + pageSize
-	rows, err := tx.QueryContext(ctx, query, append(args, limit)...)
+	query += " ORDER BY " + scoreOrdering(board.Order, before, "e.published_score", "e.published_secondary_score") + " LIMIT " + pageSize
+	return readScoreboardEntries(ctx, tx, limit, query, append(args, limit)...)
+}
+
+func readScoreboardEntries(ctx context.Context, tx *sql.Tx, limit int, query string, args ...any) ([]ScoreboardEntry, error) {
+	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
+	entries := make([]ScoreboardEntry, 0, limit)
 	for rows.Next() {
 		entry, err := scanScoreboardEntry(rows)
 		if err != nil {
@@ -268,7 +274,7 @@ func scanScoreboardEntry(row rowScanner) (ScoreboardEntry, error) {
 	return entry, err
 }
 
-func scoreOrdering(order ScoreboardOrder, reversed bool) string {
+func scoreOrdering(order ScoreboardOrder, reversed bool, score, secondary string) string {
 	scores, id := "DESC", "ASC"
 	if (order == ScoreAscending) != reversed {
 		scores = "ASC"
@@ -276,7 +282,7 @@ func scoreOrdering(order ScoreboardOrder, reversed bool) string {
 	if reversed {
 		id = "DESC"
 	}
-	return "e.score " + scores + ", e.secondary_score " + scores + ", e.character_id " + id
+	return score + " " + scores + ", " + secondary + " " + scores + ", e.character_id " + id
 }
 
 func scoreBoundary(order ScoreboardOrder, before bool) string {
@@ -287,8 +293,8 @@ func scoreBoundary(order ScoreboardOrder, before bool) string {
 	if before {
 		id = "<"
 	}
-	return "(e.score " + scores + " $3 OR (e.score = $3 AND (e.secondary_score " + scores +
-		" $4 OR (e.secondary_score = $4 AND e.character_id " + id + " $5))))"
+	return "(e.published_score " + scores + " $3 OR (e.published_score = $3 AND (e.published_secondary_score " + scores +
+		" $4 OR (e.published_secondary_score = $4 AND e.character_id " + id + " $5))))"
 }
 
 func appendScoreBoundaryArgs(args []any, position scorePosition) []any {
@@ -300,7 +306,7 @@ func setScoreRanks(ctx context.Context, tx *sql.Tx, board Scoreboard, windowID u
 	if len(entries) != 0 && !startsAtTop {
 		first := entries[0].position()
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM scoreboard_entries e
-			WHERE e.board_id = $1 AND e.window_id = $2 AND e.active = TRUE AND `+
+			WHERE e.board_id = $1 AND e.window_id = $2 AND e.published_active AND `+
 			scoreBoundary(board.Order, true), appendScoreBoundaryArgs([]any{board.ID, windowID}, first)...).Scan(&ahead); err != nil {
 			return err
 		}

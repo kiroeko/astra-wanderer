@@ -7,10 +7,12 @@ import (
 )
 
 const (
-	operatorScoreboardCreate      = "create_scoreboard"
-	operatorScoreboardDelete      = "delete_scoreboard"
-	operatorScoreboardCorrect     = "correct_scoreboard_entry"
-	operatorScoreboardDeleteEntry = "delete_scoreboard_entry"
+	operatorScoreboardCreate            = "create_scoreboard"
+	operatorScoreboardDelete            = "delete_scoreboard"
+	operatorScoreboardCorrect           = "correct_scoreboard_entry"
+	operatorScoreboardDeleteEntry       = "delete_scoreboard_entry"
+	operatorScoreboardHistoricalCorrect = "correct_historical_scoreboard_entry"
+	operatorScoreboardHistoricalHide    = "hide_historical_scoreboard_entry"
 )
 
 type operatorScoreboardEntry struct {
@@ -26,9 +28,10 @@ type operatorScoreboardPage struct {
 }
 
 type operatorScoreboardEntryVersion struct {
-	WindowID *uint64 `json:"window_id"`
-	Revision string  `json:"revision"`
-	Reason   string  `json:"reason"`
+	WindowID   *uint64 `json:"window_id"`
+	Revision   string  `json:"revision"`
+	Reason     string  `json:"reason"`
+	Historical bool    `json:"historical,omitempty"`
 }
 
 type operatorScoreboardEntryScore struct {
@@ -37,9 +40,10 @@ type operatorScoreboardEntryScore struct {
 }
 
 type operatorScoreboardEntryChange struct {
-	Character string `json:"character_id"`
-	WindowID  uint64 `json:"window_id"`
-	Revision  string `json:"revision"`
+	Character  string `json:"character_id"`
+	WindowID   uint64 `json:"window_id"`
+	Revision   string `json:"revision"`
+	Historical bool   `json:"historical,omitempty"`
 	operatorScoreboardEntryScore
 }
 
@@ -187,11 +191,19 @@ func (a *API) changeOperatorScoreboardEntry(r *http.Request, actor Identity, act
 	}
 	ctx := r.Context()
 	change := operatorScoreboardEntryChange{
-		Character: character, WindowID: *version.WindowID, Revision: version.Revision, operatorScoreboardEntryScore: score,
+		Character: character, WindowID: *version.WindowID, Revision: version.Revision, Historical: version.Historical,
+		operatorScoreboardEntryScore: score,
 	}
 	permission := "rankings.write"
-	if action == operatorScoreboardDeleteEntry {
+	hide := action == operatorScoreboardDeleteEntry
+	if hide {
 		permission = "rankings.delete"
+	}
+	if change.Historical {
+		action = operatorScoreboardHistoricalCorrect
+		if hide {
+			action = operatorScoreboardHistoricalHide
+		}
 	}
 	_, err = recordOperatorChange(ctx, a.store, actor, permission, r.Header.Get("Idempotency-Key"),
 		action, id, version.Reason, change, func(tx *sql.Tx) (struct{}, error) {
@@ -199,13 +211,41 @@ func (a *API) changeOperatorScoreboardEntry(r *http.Request, actor Identity, act
 			if err != nil {
 				return struct{}{}, err
 			}
+			if change.Historical {
+				// Take the same locks as current score writers. The reset dispatcher
+				// uses the exclusive board lock and always sees original scores.
+				if err := lockCharacters(ctx, tx, []string{character}); err != nil {
+					return struct{}{}, err
+				}
+				clock, err := readScoreboardClock(ctx, tx, board)
+				if err != nil {
+					return struct{}{}, err
+				}
+				window, err := clock.window(change.WindowID)
+				if err != nil {
+					return struct{}{}, err
+				}
+				if !window.Closed {
+					return struct{}{}, ErrScoreWindowChanged
+				}
+				const matches = ` WHERE board_id = $1 AND window_id = $2 AND character_id = $3
+					AND COALESCE(historical_revision, revision) = $4 AND published_active`
+				if hide {
+					return struct{}{}, ChangedSave(tx.ExecContext(ctx, `UPDATE scoreboard_entries
+						SET historical_hidden = TRUE, historical_revision = $4::bigint + 1`+
+						matches, id, change.WindowID, character, revision))
+				}
+				return struct{}{}, ChangedSave(tx.ExecContext(ctx, `UPDATE scoreboard_entries
+					SET historical_score = $5, historical_secondary_score = $6, historical_revision = $4::bigint + 1`+
+					matches, id, change.WindowID, character, revision, *score.Score, *score.Secondary))
+			}
 			if err := lockScoreboardCharacter(ctx, tx, board, character, change.WindowID); err != nil {
 				return struct{}{}, err
 			}
 			// Hiding keeps the submission count. Correcting replaces the score
 			// directly and leaves the configured rule for gameplay submissions.
 			const matches = ` WHERE board_id = $1 AND window_id = $2 AND character_id = $3 AND revision = $4 AND active = TRUE`
-			if action == operatorScoreboardDeleteEntry {
+			if hide {
 				return struct{}{}, ChangedSave(tx.ExecContext(ctx, `UPDATE scoreboard_entries SET active = FALSE, revision = revision + 1`+
 					matches, id, change.WindowID, character, revision))
 			}

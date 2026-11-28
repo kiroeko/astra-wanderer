@@ -18,7 +18,7 @@
 
 ## 当前进度估计
 
-按目前 100 个适用能力组估算，已有 94 组通过验收。Go、HTTP 和 C# 提供的同一行为只计一组。运营流程在需要独立权限、审计及网页操作时单独计入。部分实现、尚缺联测或缺少相应运营操作的流程计入待完成。发行平台专属适配、浏览器和引擎专属工具、商业服务及与本项目已有方案等价的重复实现不计。分组粒度会影响比例。
+按目前 100 个适用能力组估算，已有 95 组通过验收。Go、HTTP 和 C# 提供的同一行为只计一组。运营流程在需要独立权限、审计及网页操作时单独计入。部分实现、尚缺联测或缺少相应运营操作的流程计入待完成。发行平台专属适配、浏览器和引擎专属工具、商业服务及与本项目已有方案等价的重复实现不计。分组粒度会影响比例。
 
 | 能力分组 | 通过 / 适用估计 | 尚待验收的主要范围 |
 | --- | ---: | --- |
@@ -27,7 +27,7 @@
 | 大厅、匹配和队伍 | 11 / 11 | 当前估算的能力组均已验收。特定匹配扩展及行为差异见上游细项。[匹配验收](../MATCHMAKING.md#队列监控) |
 | 账号与社区 | 13 / 13 | 目前纳入估算的能力组已通过验收。细项状态见上游 RPC 对照。[Nakama 玩家能力](NAKAMA_PLAYER.md) |
 | 持久化与经济 | 12 / 12 | 当前估算的能力组均已验收。账本附注及上游扩展接口逐条状态另见明细。[Nakama 运行时](NAKAMA_RUNTIME.md) |
-| 排名、赛事与配置 | 10 / 11 | 历史成绩的结算后处理。[Colyseus 数据服务](COLYSEUS.md#配置状态同步平台服务和客户端配套) |
+| 排名、赛事与配置 | 11 / 11 | 当前估算的能力组均通过验收。上游计划表达式等细项见明细。[Colyseus 数据服务](COLYSEUS.md#配置状态同步平台服务和客户端配套) |
 | 运营工作流 | 17 / 17 | 目前纳入估算的能力组已通过验收。细项状态见上游接口对照。[Nakama 运营能力](NAKAMA_CONSOLE.md) · [运营台](../../admin/README.md) |
 | 基础设施与工具 | 6 / 9 | 通用负载报告、目录规模验收、已采用组件的覆盖核查。[Colyseus 配套工具](COLYSEUS_COMPANIONS.md) |
 
@@ -122,6 +122,7 @@
 | 运营模式胜场与历史赛季 | 对照 Nakama `ListLeaderboardRecords`。运营页面可查累计、历史赛季和指定角色。真实双宿主验证大整数、同分、超过 50 个赛季、游标绑定及运营权限。[接口](../LEADERBOARDS.md#模式胜场) · [回归](../../../server/platform/backend/operator_mode_wins_postgres_test.go) |
 | 角色资产对账和运营修复 | 对照 Nakama 钱包流水和运营核对流程。按角色聚合实际余额和流水，对仍可查收据交叉检查。运营台可查角色和账号，管理员按当前修订修复。真实双宿主验证修订过期、证据不足、原流水保留和单次审计。[操作与证据](../BACKEND.md#角色资产对账) · [联测](../../../server/scripts/postgres_operator_audits.py) |
 | 赛事榜运营查阅、修正与取消资格 | 赛事目录与成绩分别分页，可查单次或周期实例。赛事开放期间可修正胜场或取消资格。双宿主验证公开排名、报名名额、尝试收据和冠军结算；其他房间与赛季奖励沿用原结算路径。[运营协议](../TOURNAMENTS.md#运营排行管理) · [回归](../../../server/platform/backend/operator_tournament_rank_postgres_test.go) · [双宿主 HTTP](../../../server/scripts/postgres_operator_rankings.py) |
+| 更正及隐藏指定历史期的公示成绩 | 独立榜关闭窗和已结算赛事使用相同的权限、修订和审计规则。真实 PostgreSQL 双宿主验证请求重放、邻近周期隔离、分页与玩家榜重新排名，延迟结算回调、原胜场、冠军及奖励均保留。[双宿主验收](../../../server/scripts/postgres_operator_rankings.py) · [延迟结算回调](../../../server/platform/backend/leaderboards_resets_postgres_test.go) |
 | 按频道审核与撤回聊天消息 | 对照 Nakama `ListChannelMessages`、`DeleteChannelMessages`。运营网页可筛选、向前后翻页、按 ID 或 UTC 区间撤回；私聊独立授权。双宿主验证游标绑定、撤回收据及玩家实时更新。[运营协议](../BACKEND.md#运营聊天审核) · [双宿主验收](../../../server/scripts/postgres_operator_chat.py) |
 | 公会目录、成员治理及解散 | 对照 Nakama 运营公会与成员接口。React 运营台支持查找、反查、编辑、调配成员、转让、导出和解散。双宿主验证容量、通知、幂等、成员角色和原频道连接关闭。[公会协议](../GUILDS.md) · [双宿主验收](../../../server/scripts/postgres_operator_guilds.py) |
 | 公会加入申请和审批 | 对照 Nakama `JoinGroup` 的待审批成员及 `AddGroupUsers` 的运营入口。Godot 与 C# SDK 支持申请、撤回、审阅和审批，运营网页可代提交并审批。双宿主验证分页、并发末席、通知、聊天室权限和幂等审计。[申请协议](../GUILDS.md#申请和审批) · [真机验收](../../../server/scripts/postgres_guild_applications.py) |

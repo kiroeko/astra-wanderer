@@ -52,7 +52,7 @@ func TestPostgresOperatorTournamentRankModeration(t *testing.T) {
 		t.Helper()
 		var page operatorTournamentRankPage
 		roomTestRequest(t, ctx, host, "GET", path+"?character_id="+character, operator.AccessToken, "", 200, &page)
-		if page.Tournament.EntrantCount != 2 || !page.Editable || len(page.Entries) != 1 || page.Entries[0].Character != character {
+		if page.Tournament.EntrantCount != 2 || !page.Editable || page.HistoricalEditable || len(page.Entries) != 1 || page.Entries[0].Character != character {
 			t.Fatalf("incorrect tournament rank lookup: %+v", page)
 		}
 		return page.Entries[0]
@@ -92,6 +92,7 @@ func TestPostgresOperatorTournamentRankModeration(t *testing.T) {
 		}
 	}
 	before := readEntry(first.ID)
+	change(admin, "PUT", first.ID, "early-historical", fmt.Sprintf(`{"revision":%q,"wins":"0","reason":"Historical only","historical":true}`, before.Revision), 409)
 	if _, err := store.RecordTournamentAttempt(ctx, instance.ID, first.ID, "a-loss", false); err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +162,7 @@ func TestPostgresOperatorTournamentRankModeration(t *testing.T) {
 	active := readEntry(second.ID)
 	at(instance.EndsAt)
 	closed, err := peer.operatorTournamentRanks(ctx, instance.ID, "", "", 50)
-	if err != nil || closed.Editable || closed.Tournament.SettledAt != nil {
+	if err != nil || closed.Editable || closed.HistoricalEditable || closed.Tournament.SettledAt != nil {
 		t.Fatalf("moderation did not close at the finish: %+v %v", closed, err)
 	}
 	change(admin, "DELETE", second.ID, "closed-attempt", fmt.Sprintf(`{"revision":%q,"reason":"Expired round"}`, active.Revision), 409)
@@ -173,8 +174,51 @@ func TestPostgresOperatorTournamentRankModeration(t *testing.T) {
 	}
 	change(admin, "DELETE", first.ID, "disqualification", disqualifyBody, 204)
 	settled, err := peer.operatorTournamentRanks(ctx, instance.ID, "", "", 50)
-	if err != nil || settled.Editable || settled.Tournament.Winner != second.ID || settled.Tournament.SettledAt == nil {
+	if err != nil || settled.Editable || !settled.HistoricalEditable || settled.Tournament.Winner != second.ID || settled.Tournament.SettledAt == nil {
 		t.Fatalf("settled tournament chose wrong winner: %+v %v", settled, err)
+	}
+	change(admin, "PUT", second.ID, "late-active", correction(active.Revision, "0", "Active only"), 409)
+	historicalCorrection := fmt.Sprintf(`{"revision":%q,"wins":"0","reason":"Correct public history","historical":true}`, active.Revision)
+	change(operator, "PUT", second.ID, "historical-denied", historicalCorrection, 403)
+	change(admin, "PUT", second.ID, "historical-over-limit", strings.Replace(historicalCorrection, `"wins":"0"`, `"wins":"2"`, 1), 400)
+	change(admin, "PUT", second.ID, "historical-correction", historicalCorrection, 204)
+	change(admin, "PUT", second.ID, "historical-correction", historicalCorrection, 204)
+	board, err = store.tournamentBoard(ctx, instance.ID)
+	if err != nil || len(board) != 1 || board[0].Wins != 0 || board[0].Character != second.ID {
+		t.Fatalf("published board did not use the historical correction: %+v %v", board, err)
+	}
+	publication, err := store.operatorTournamentRanks(ctx, instance.ID, second.ID, "", 50)
+	if err != nil || len(publication.Entries) != 1 || publication.Entries[0].Wins != "0" || publication.Entries[0].Revision == active.Revision ||
+		publication.Entries[0].HistoricalHidden || publication.Entries[0].Rank != 1 || publication.Tournament.Winner != second.ID {
+		t.Fatalf("incorrect historical correction: %+v %v", publication, err)
+	}
+	hide := func(revision string) string {
+		return fmt.Sprintf(`{"revision":%q,"reason":"Remove from public history","historical":true}`, revision)
+	}
+	change(admin, "DELETE", second.ID, "historical-stale", hide(active.Revision), 409)
+	change(admin, "DELETE", second.ID, "historical-hide", hide(publication.Entries[0].Revision), 204)
+	change(admin, "DELETE", second.ID, "historical-hide", hide(publication.Entries[0].Revision), 204)
+	board, err = peer.tournamentBoard(ctx, instance.ID)
+	if err != nil || len(board) != 0 {
+		t.Fatalf("historically hidden entry remained on public board: %+v %v", board, err)
+	}
+	publication, err = peer.operatorTournamentRanks(ctx, instance.ID, second.ID, "", 50)
+	if err != nil || len(publication.Entries) != 1 || !publication.Entries[0].HistoricalHidden || publication.Entries[0].Disqualified ||
+		publication.Entries[0].Rank != 0 || publication.Entries[0].Wins != "0" || publication.Tournament.Winner != second.ID {
+		t.Fatalf("historical hiding changed original tournament facts: %+v %v", publication, err)
+	}
+	tx, err := store.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	final := TournamentLifecycleEvent{TournamentID: instance.ID, Phase: TournamentEnded, Schedule: instance.TournamentSchedule}
+	finalRanks, err := final.TopEntries(ctx, tx, 10)
+	if err != nil || len(finalRanks) != 1 || finalRanks[0].Character != second.ID || finalRanks[0].Wins != 1 || finalRanks[0].AttemptsUsed != 1 {
+		t.Fatalf("late lifecycle callback lost original standings: %+v %v", finalRanks, err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
 	}
 	firstBag, err := store.Inventory(ctx, first.AccountID, first.ID)
 	if err != nil || firstBag.Currencies[GoldCurrency] != 5 {
@@ -190,6 +234,12 @@ func TestPostgresOperatorTournamentRankModeration(t *testing.T) {
 		AND action IN ('correct_tournament_rank', 'disqualify_tournament_entry')`, admin.ID, instance.ID, first.ID).Scan(&audited)
 	if err != nil || audited != 2 {
 		t.Fatalf("expected two audited rank changes, got %d: %v", audited, err)
+	}
+	err = peer.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM audit_log WHERE actor_id = $1 AND target = $2
+		AND outcome = 'success' AND details->'change'->>'character_id' = $3
+		AND action IN ('correct_historical_tournament_rank', 'hide_historical_tournament_entry')`, admin.ID, instance.ID, second.ID).Scan(&audited)
+	if err != nil || audited != 2 {
+		t.Fatalf("expected two audited historical changes, got %d: %v", audited, err)
 	}
 }
 

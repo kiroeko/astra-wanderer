@@ -46,7 +46,8 @@ func TestPostgresScoreboardResetDispatchIsFencedAndAtomic(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			if len(entries) != 1 || entries[0].Character != character.ID || entries[0].Score != 900 || entries[0].Rank != 1 {
+			if len(entries) != 1 || entries[0].Character != character.ID || entries[0].Score != 900 ||
+				entries[0].Secondary != 0 || entries[0].revision != 1 || entries[0].Rank != 1 || entries[0].Submissions != 1 {
 				return fmt.Errorf("settlement missed a final score: %+v", entries)
 			}
 		}
@@ -108,6 +109,27 @@ func TestPostgresScoreboardResetDispatchIsFencedAndAtomic(t *testing.T) {
 		t.Fatal(err)
 	}
 	advance(boundary)
+	// Amend the published result while both listeners are pending. Their
+	// retries and first deliveries must keep using the original settlement.
+	if _, err := writer.db.ExecContext(ctx, `UPDATE scoreboard_entries
+		SET historical_score = 10, historical_secondary_score = 5, historical_revision = 2
+		WHERE board_id = $1 AND window_id = 1 AND character_id = $2`, board.ID, character.ID); err != nil {
+		t.Fatal(err)
+	}
+	corrected, err := peer.ScoreboardEntriesInWindow(ctx, board.Key, 1, "", 2)
+	if err != nil || len(corrected.Entries) != 1 || corrected.Entries[0].Score != 10 ||
+		corrected.Entries[0].Secondary != 5 || corrected.Entries[0].revision != 2 {
+		t.Fatalf("historical correction missing from published view: %+v (%v)", corrected, err)
+	}
+	if _, err := writer.db.ExecContext(ctx, `UPDATE scoreboard_entries
+		SET historical_hidden = TRUE, historical_revision = 3
+		WHERE board_id = $1 AND window_id = 1 AND character_id = $2`, board.ID, character.ID); err != nil {
+		t.Fatal(err)
+	}
+	hidden, err := peer.ScoreboardEntriesInWindow(ctx, board.Key, 1, "", 2)
+	if err != nil || len(hidden.Entries) != 0 {
+		t.Fatalf("historical hide left a published entry: %+v (%v)", hidden, err)
+	}
 	result := make(chan error, 1)
 	go func() {
 		n, err := first.Dispatch(ctx, 1)

@@ -88,11 +88,13 @@ options.ScoreboardResets = resets
 | `POST /v1/admin/scoreboards` | 提交榜定义和 `reason`，成功返回独立榜实例。 |
 | `GET /v1/admin/scoreboards/{key}?window=&character_id=&after=&limit=20` | 默认读当前窗。可指定周期，或用 `character_id` 精确查一名角色。指定角色时省略 `after`。运营成绩额外返回字符串 `revision`。 |
 | `GET /v1/admin/scoreboards/{key}/windows?before=&limit=20` | 当前窗与历史窗。续页使用 `next_before`。 |
-| `PUT /v1/admin/scoreboards/{id}/entries/{character}` | 提交 `window_id`、`revision`、`score`、`secondary_score`、`reason`，直接更正当前成绩。 |
-| `DELETE /v1/admin/scoreboards/{id}/entries/{character}` | 提交 `window_id`、`revision`、`reason`，将当前成绩移出排行。 |
+| `PUT /v1/admin/scoreboards/{id}/entries/{character}` | 提交 `window_id`、`revision`、`score`、`secondary_score`、`reason`。更正关闭窗的公开成绩时同时提交 `historical: true`。 |
+| `DELETE /v1/admin/scoreboards/{id}/entries/{character}` | 提交 `window_id`、`revision`、`reason`。隐藏关闭窗的公开成绩时同时提交 `historical: true`。 |
 | `DELETE /v1/admin/scoreboards/{id}` | 提交 `reason`，按实例删除整个榜，级联清除成绩、玩法提交收据和该实例待处理的周期回调。运营审计和删除收据保留。 |
 
-修正和单条删除保留已用提交次数。玩法提交和运营修改都会更新记录修订。修订冲突或窗口已经关闭时，重新读取榜或当前成绩后再提交。单条删除后，角色在还有提交机会时可以用合法的新成绩重新上榜。关闭窗可继续查询，用于核对当期结果。重新创建同名榜会产生新实例 ID，重试原实例的删除只返回原收据。[运营实现](../../server/platform/backend/operator_scoreboards.go) · [赛事榜维护](TOURNAMENTS.md#运营排行管理)
+当前窗的修正和单条删除保留已用提交次数。玩法提交和运营修改都会更新记录修订。遇到修订或窗口冲突时，重新读取选定的窗口再提交。当前窗的单条删除后，角色在还有提交机会时可以用合法的新成绩重新上榜。重新创建同名榜会产生新实例 ID，重试原实例的删除只返回原收据。[运营实现](../../server/platform/backend/operator_scoreboards.go)
+
+关闭窗的查询、分页和附近名次按更正后的公开成绩排序。隐藏的成绩从这些查询移除。历史写入留有独立审计，修订取自该窗口最新的运营响应。原成绩和提交次数保留，延迟重跑的 `ScoreboardReset.TopEntries` 仍按结算时的原始排名读取。[重置回归](../../server/platform/backend/leaderboards_resets_postgres_test.go) · [双宿主运营验收](../../server/scripts/postgres_operator_rankings.py)
 
 ### 模式胜场
 

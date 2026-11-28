@@ -16,16 +16,23 @@ type ScoreboardReset struct {
 	NextWindow   ScoreboardWindow
 }
 
-// TopEntries reads the final ranked entries in this callback's transaction.
+// TopEntries reads the original ranked entries for settlement in the callback
+// transaction. Historical moderation changes the published view separately.
 func (r ScoreboardReset) TopEntries(ctx context.Context, tx *sql.Tx, limit int) ([]ScoreboardEntry, error) {
 	if limit < 1 || limit > 100 {
 		return nil, ErrInvalid
 	}
-	entries, err := queryScoreboardEntries(ctx, tx, r.Board, r.ClosedWindow.ID, nil, false, limit)
+	entries, err := readScoreboardEntries(ctx, tx, limit, `SELECT e.character_id, c.name, e.score, e.secondary_score,
+		e.submissions, e.revision`+scoreboardEntrySource+`
+		WHERE e.board_id = $1 AND e.window_id = $2 AND e.active ORDER BY `+
+		scoreOrdering(r.Board.Order, false, "e.score", "e.secondary_score")+` LIMIT $3`, r.Board.ID, r.ClosedWindow.ID, limit)
 	if err != nil {
 		return nil, err
 	}
-	return entries, setScoreRanks(ctx, tx, r.Board, r.ClosedWindow.ID, entries, true)
+	for i := range entries {
+		entries[i].Rank = uint64(i) + 1
+	}
+	return entries, nil
 }
 
 // ScoreboardResetHandler writes its effects through tx. The dispatcher commits

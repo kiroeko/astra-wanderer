@@ -10,31 +10,35 @@ import (
 )
 
 type operatorTournamentRank struct {
-	Character     string `json:"character_id"`
-	Name          string `json:"name"`
-	Wins          string `json:"wins"`
-	Rank          uint64 `json:"rank,omitempty"`
-	AttemptsUsed  string `json:"attempts_used"`
-	ExtraAttempts uint32 `json:"extra_attempts"`
-	Revision      string `json:"revision"`
-	Disqualified  bool   `json:"disqualified"`
+	Character        string `json:"character_id"`
+	Name             string `json:"name"`
+	Wins             string `json:"wins"`
+	Rank             uint64 `json:"rank,omitempty"`
+	AttemptsUsed     string `json:"attempts_used"`
+	ExtraAttempts    uint32 `json:"extra_attempts"`
+	Revision         string `json:"revision"`
+	Disqualified     bool   `json:"disqualified"`
+	HistoricalHidden bool   `json:"historical_hidden"`
 }
 
+func (e operatorTournamentRank) hidden() bool { return e.Disqualified || e.HistoricalHidden }
+
 type operatorTournamentRankPage struct {
-	Tournament Tournament               `json:"tournament"`
-	Entries    []operatorTournamentRank `json:"entries"`
-	Editable   bool                     `json:"editable"`
-	NextCursor string                   `json:"next_cursor,omitempty"`
+	Tournament         Tournament               `json:"tournament"`
+	Entries            []operatorTournamentRank `json:"entries"`
+	Editable           bool                     `json:"editable"`
+	HistoricalEditable bool                     `json:"historical_editable"`
+	NextCursor         string                   `json:"next_cursor,omitempty"`
 }
 
 type tournamentRankPosition struct {
-	disqualified bool
-	wins         string
-	character    string
+	hidden    bool
+	wins      string
+	character string
 }
 
 func (p tournamentRankPosition) cursor(tournament string) string {
-	value := strings.Join([]string{tournament, strconv.FormatBool(p.disqualified), p.wins, p.character}, ":")
+	value := strings.Join([]string{tournament, strconv.FormatBool(p.hidden), p.wins, p.character}, ":")
 	return base64.RawURLEncoding.EncodeToString([]byte(value))
 }
 
@@ -54,7 +58,7 @@ func parseTournamentRankCursor(tournament, cursor string) (tournamentRankPositio
 	if _, err := parseTournamentWinCount(parts[2]); err != nil {
 		return tournamentRankPosition{}, err
 	}
-	return tournamentRankPosition{disqualified: parts[1] == "true", wins: parts[2], character: parts[3]}, nil
+	return tournamentRankPosition{hidden: parts[1] == "true", wins: parts[2], character: parts[3]}, nil
 }
 
 func parseTournamentWinCount(value string) (uint64, error) {
@@ -90,21 +94,21 @@ func (s *Store) operatorTournamentRanks(ctx context.Context, tournament, charact
 	if err != nil {
 		return operatorTournamentRankPage{}, err
 	}
-	if len(entries) > 0 && !entries[0].Disqualified {
+	if len(entries) > 0 && !entries[0].hidden() {
 		rank := uint64(1)
 		if cursor != "" || character != "" {
 			first := entries[0]
 			// Use the same score and tie-break order as the player board.
 			err = tx.QueryRowContext(ctx, `SELECT 1 +
-				(SELECT COUNT(*) FROM tournament_entries WHERE tournament_id = $1 AND NOT disqualified AND wins > $2::text::numeric) +
-				(SELECT COUNT(*) FROM tournament_entries WHERE tournament_id = $1 AND NOT disqualified AND wins = $2::text::numeric AND character_id < $3)`,
+				(SELECT COUNT(*) FROM tournament_entries WHERE tournament_id = $1 AND NOT published_hidden AND published_wins > $2::text::numeric) +
+				(SELECT COUNT(*) FROM tournament_entries WHERE tournament_id = $1 AND NOT published_hidden AND published_wins = $2::text::numeric AND character_id < $3)`,
 				tournament, first.Wins, first.Character).Scan(&rank)
 			if err != nil {
 				return operatorTournamentRankPage{}, err
 			}
 		}
 		for i := range entries {
-			if entries[i].Disqualified {
+			if entries[i].hidden() {
 				break
 			}
 			entries[i].Rank = rank + uint64(i)
@@ -114,11 +118,12 @@ func (s *Store) operatorTournamentRanks(ctx context.Context, tournament, charact
 	if err != nil {
 		return operatorTournamentRankPage{}, err
 	}
-	page := operatorTournamentRankPage{Tournament: instance, Entries: entries, Editable: editable}
+	page := operatorTournamentRankPage{Tournament: instance, Entries: entries, Editable: editable,
+		HistoricalEditable: instance.SettledAt != nil}
 	if len(entries) > limit {
 		page.Entries = entries[:limit]
 		last := entries[limit-1]
-		page.NextCursor = (tournamentRankPosition{disqualified: last.Disqualified, wins: last.Wins, character: last.Character}).cursor(tournament)
+		page.NextCursor = (tournamentRankPosition{hidden: last.hidden(), wins: last.Wins, character: last.Character}).cursor(tournament)
 	}
 	return page, tx.Commit()
 }
@@ -135,8 +140,9 @@ func tournamentRankEditable(ctx context.Context, tx *sql.Tx, instance Tournament
 
 func readOperatorTournamentRanks(ctx context.Context, tx *sql.Tx, tournament, character string, after tournamentRankPosition,
 	limit int) ([]operatorTournamentRank, error) {
-	query := `SELECT e.character_id, c.name, e.wins::text, e.attempts_used::text, e.extra_attempts,
-		e.revision::text, e.disqualified FROM tournament_entries e JOIN characters c ON c.id = e.character_id
+	query := `SELECT e.character_id, c.name, e.published_wins::text, e.attempts_used::text, e.extra_attempts,
+		COALESCE(e.historical_revision, e.revision)::text, e.disqualified, e.historical_hidden
+		FROM tournament_entries e JOIN characters c ON c.id = e.character_id
 		WHERE e.tournament_id = $1`
 	args := []any{tournament, limit}
 	switch {
@@ -144,10 +150,10 @@ func readOperatorTournamentRanks(ctx context.Context, tx *sql.Tx, tournament, ch
 		query += ` AND e.character_id = $3`
 		args = append(args, character)
 	case after.character != "":
-		query += ` AND (e.disqualified, -e.wins, e.character_id) > ($3::boolean, -($4::text::numeric), $5)`
-		args = append(args, after.disqualified, after.wins, after.character)
+		query += ` AND (e.published_hidden, -e.published_wins, e.character_id) > ($3::boolean, -($4::text::numeric), $5)`
+		args = append(args, after.hidden, after.wins, after.character)
 	}
-	rows, err := tx.QueryContext(ctx, query+` ORDER BY e.disqualified, -e.wins, e.character_id LIMIT $2`, args...)
+	rows, err := tx.QueryContext(ctx, query+` ORDER BY e.published_hidden, -e.published_wins, e.character_id LIMIT $2`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -156,7 +162,7 @@ func readOperatorTournamentRanks(ctx context.Context, tx *sql.Tx, tournament, ch
 	for rows.Next() {
 		var entry operatorTournamentRank
 		if err := rows.Scan(&entry.Character, &entry.Name, &entry.Wins, &entry.AttemptsUsed, &entry.ExtraAttempts,
-			&entry.Revision, &entry.Disqualified); err != nil {
+			&entry.Revision, &entry.Disqualified, &entry.HistoricalHidden); err != nil {
 			return nil, err
 		}
 		entries = append(entries, entry)
@@ -165,8 +171,9 @@ func readOperatorTournamentRanks(ctx context.Context, tx *sql.Tx, tournament, ch
 }
 
 type operatorTournamentRankChange struct {
-	Revision string `json:"revision"`
-	Reason   string `json:"reason"`
+	Revision   string `json:"revision"`
+	Reason     string `json:"reason"`
+	Historical bool   `json:"historical,omitempty"`
 }
 
 func (s *Store) changeOperatorTournamentRank(ctx context.Context, actor Identity, requestKey, tournament, character string,
@@ -186,18 +193,24 @@ func (s *Store) changeOperatorTournamentRank(ctx context.Context, actor Identity
 		action = "correct_tournament_rank"
 		permission = "rankings.write"
 	}
+	if input.Historical {
+		action = "hide_historical_tournament_entry"
+		if wins != nil {
+			action = "correct_historical_tournament_rank"
+		}
+	}
 	auditInput := struct {
 		Character string  `json:"character_id"`
 		Revision  string  `json:"revision"`
 		Wins      *string `json:"wins,omitempty"`
 	}{Character: character, Revision: input.Revision, Wins: wins}
 	_, err = recordOperatorChange(ctx, s, actor, permission, requestKey, action, tournament, input.Reason, auditInput, func(tx *sql.Tx) (struct{}, error) {
-		return struct{}{}, updateTournamentRank(ctx, tx, tournament, character, revision, newWins, wins == nil)
+		return struct{}{}, updateTournamentRank(ctx, tx, tournament, character, revision, newWins, wins == nil, input.Historical)
 	})
 	return err
 }
 
-func updateTournamentRank(ctx context.Context, tx *sql.Tx, tournament, character string, revision int64, wins uint64, disqualify bool) error {
+func updateTournamentRank(ctx context.Context, tx *sql.Tx, tournament, character string, revision int64, wins uint64, hide, historical bool) error {
 	// Keep the tournament lock before the entry lock, as on the scoring path.
 	instance, err := scanTournament(tx.QueryRowContext(ctx, `SELECT `+tournamentColumns+` FROM tournaments WHERE id = $1 FOR SHARE`, tournament))
 	if err != nil {
@@ -205,35 +218,47 @@ func updateTournamentRank(ctx context.Context, tx *sql.Tx, tournament, character
 	}
 	var attempts uint64
 	var currentRevision int64
-	var disqualified bool
-	err = tx.QueryRowContext(ctx, `SELECT attempts_used, revision, disqualified FROM tournament_entries
-		WHERE tournament_id = $1 AND character_id = $2 FOR UPDATE`, tournament, character).Scan(&attempts, &currentRevision, &disqualified)
+	var hidden bool
+	err = tx.QueryRowContext(ctx, `SELECT attempts_used, COALESCE(historical_revision, revision), published_hidden FROM tournament_entries
+		WHERE tournament_id = $1 AND character_id = $2 FOR UPDATE`, tournament, character).Scan(&attempts, &currentRevision, &hidden)
 	if IsMissing(err) {
 		return ErrNotFound
 	}
 	if err != nil {
 		return err
 	}
-	editable, err := tournamentRankEditable(ctx, tx, instance)
-	if err != nil {
-		return err
-	}
-	if !editable || revision != currentRevision {
+	if historical != (instance.SettledAt != nil) || revision != currentRevision {
 		return ErrConflict
 	}
-	if disqualified {
+	if !historical {
+		editable, err := tournamentRankEditable(ctx, tx, instance)
+		if err != nil {
+			return err
+		}
+		if !editable {
+			return ErrConflict
+		}
+	}
+	if hidden {
 		return ErrTournamentEntryDisqualified
 	}
 	if wins > attempts {
 		return ErrInvalid
 	}
 	var newWins any
-	if !disqualify {
+	if !hide {
 		newWins = strconv.FormatUint(wins, 10)
+	}
+	if historical {
+		// A publication correction must leave scoring, settlement, and late lifecycle callbacks intact.
+		_, err = tx.ExecContext(ctx, `UPDATE tournament_entries SET historical_wins = COALESCE($1::text::numeric, historical_wins),
+			historical_hidden = $2, historical_revision = COALESCE(historical_revision, revision) + 1
+			WHERE tournament_id = $3 AND character_id = $4`, newWins, hide, tournament, character)
+		return err
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE tournament_entries SET wins = COALESCE($1::text::numeric, wins),
 		disqualified = $2, revision = revision + 1 WHERE tournament_id = $3 AND character_id = $4`,
-		newWins, disqualify, tournament, character)
+		newWins, hide, tournament, character)
 	return err
 }
 

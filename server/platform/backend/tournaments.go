@@ -137,13 +137,19 @@ func (s *Store) tournamentBoard(ctx context.Context, tournament string) ([]Tourn
 	if err != nil {
 		return nil, err
 	}
-	return tournamentRanks(ctx, s.db, instance.ID, instance.MaxAttempts, 100)
+	return readTournamentRanks(ctx, s.db, instance.ID, instance.MaxAttempts, 100, `e.published_wins`, `e.published_hidden`)
 }
 
 func tournamentRanks(ctx context.Context, reader economyReader, tournament string, maxAttempts uint32, limit int) ([]TournamentRank, error) {
-	rows, err := reader.QueryContext(ctx, `SELECT e.character_id, c.name, e.wins, e.attempts_used, e.extra_attempts FROM tournament_entries e
-		JOIN characters c ON c.id = e.character_id WHERE e.tournament_id = $1 AND NOT e.disqualified
-		ORDER BY e.wins DESC, e.character_id LIMIT $2`, tournament, limit)
+	// Lifecycle deliveries may run after the operator edits the public board.
+	return readTournamentRanks(ctx, reader, tournament, maxAttempts, limit, `e.wins`, `e.disqualified`)
+}
+
+func readTournamentRanks(ctx context.Context, reader economyReader, tournament string, maxAttempts uint32, limit int,
+	winsColumn, hiddenColumn string) ([]TournamentRank, error) {
+	rows, err := reader.QueryContext(ctx, `SELECT e.character_id, c.name, `+winsColumn+`, e.attempts_used, e.extra_attempts
+		FROM tournament_entries e JOIN characters c ON c.id = e.character_id WHERE e.tournament_id = $1 AND NOT `+hiddenColumn+`
+		ORDER BY `+winsColumn+` DESC, e.character_id LIMIT $2`, tournament, limit)
 	if err != nil {
 		return nil, err
 	}

@@ -134,12 +134,23 @@ const destructiveEffects = {
   disqualify: '该角色将退出赛事排名，且无法重新报名本场赛事。',
   retire: '该榜单与所有窗口的成绩将永久删除。',
 };
+const historicalTitles = {
+  score: '修正历史展示分数', wins: '修正已结算赛事展示胜场',
+  remove: '隐藏历史榜单成绩', disqualify: '隐藏已结算赛事成绩',
+};
+const historicalRetention = '系统保留原始成绩和已结算的奖励记录。';
+
+function editableEntry(row) {
+  return row?.revision && !row.disqualified && !row.historical_hidden;
+}
 
 function RankingEditor({ draft, action, close, changed, conflict }) {
   const [error, setError] = useState('');
-  const { kind, target, path, revision, windowID, row } = draft;
-  const effect = destructiveEffects[kind];
-  const destructive = Boolean(effect);
+  const { kind, target, path, revision, windowID, row, historical } = draft;
+  const destructive = Boolean(destructiveEffects[kind]);
+  const title = historical ? historicalTitles[kind] : editorTitles[kind];
+  const effect = historical ? (destructive ? '该角色的成绩将从公开榜单隐藏。' : '将更新公开榜单显示的成绩和名次。') + historicalRetention :
+    destructiveEffects[kind];
   function submit(event) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
@@ -147,6 +158,7 @@ function RankingEditor({ draft, action, close, changed, conflict }) {
       const body = { reason: writeReason(form.get('reason')) };
       if (revision !== undefined) body.revision = revision;
       if (windowID !== undefined) body.window_id = windowID;
+      if (historical) body.historical = true;
       if (kind === 'score') {
         body.score = exactScore(form.get('score'));
         body.secondary_score = exactScore(form.get('secondary_score'));
@@ -157,10 +169,10 @@ function RankingEditor({ draft, action, close, changed, conflict }) {
       }
       setError('');
       action({
-        title: editorTitles[kind], target: effect ? `${target}。${effect}` : target,
+        title, target: effect ? `${target}。${effect}` : target,
         path, body, method: destructive ? 'DELETE' : 'PUT', destructive,
         requestKey: crypto.randomUUID(),
-        onSuccess: () => { changed(kind); return `${editorTitles[kind]}成功。`; },
+        onSuccess: () => { changed(kind); return `${title}成功。`; },
         onError: (failure) => {
           if (failure.status !== 404 && failure.status !== 409) return false;
           conflict('榜单状态已经变化。已重新加载，请重新选择操作对象。');
@@ -169,7 +181,7 @@ function RankingEditor({ draft, action, close, changed, conflict }) {
       });
     } catch (failure) { setError(failure.message); }
   }
-  return <Card title={editorTitles[kind]}><form className="ranking-form details" onSubmit={submit}>
+  return <Card title={title}><form className="ranking-form details" onSubmit={submit}>
     <p className="ranking-identifier">{target}</p>
     {kind === 'score' && <div className="ranking-fields"><label>分数<input name="score" defaultValue={row.score} required autoFocus /></label>
       <label>次分<input name="secondary_score" defaultValue={row.secondary_score} required /></label></div>}
@@ -192,10 +204,14 @@ function Results({ api, action, writable, deletable, refreshKey, selection, tour
   const page = usePage(api, queryPath(readPath, { character_id: character, after: pager.cursor, window: window?.id }), refreshKey);
   const windowsPath = tournament ? null : queryPath(`${readPath}/windows`, { before: windowsPager.cursor });
   const windowsPage = usePage(api, windowsPath, refreshKey);
-  const editable = tournament ? page.data?.editable :
-    page.data && !page.data.window.closed && page.data.board.id === selection.id;
-  const showActions = Boolean(editable && (writable || deletable));
-  const showEditor = editable && draft && (destructiveEffects[draft.kind] ? deletable : writable);
+  const sameBoard = !tournament && page.data?.board?.id === selection.id;
+  const activeEditable = tournament ? page.data?.editable : sameBoard && !page.data.window.closed;
+  const historical = !activeEditable && (tournament ? page.data?.historical_editable : sameBoard && page.data.window.closed);
+  const showActions = (activeEditable || historical) && (writable || deletable);
+  const historicalEntry = draft?.historical && page.data?.entries?.find((row) => row.character_id === draft.row.character_id);
+  const showEditor = draft && (draft.historical ? historical && editableEntry(historicalEntry) : activeEditable) &&
+    (tournament || !draft.row || page.data?.window.id === draft.windowID) &&
+    (destructiveEffects[draft.kind] ? deletable : writable);
   const writePath = tournament ? readPath : `${boardsPath}/${encodeURIComponent(selection.id)}`;
   const context = tournament ? selection.name : `${selection.name}（${selection.key}）`;
   function clear() { setDraft(null); setMessage(''); }
@@ -203,8 +219,10 @@ function Results({ api, action, writable, deletable, refreshKey, selection, tour
   function start(kind, row) {
     clear();
     const path = row ? `${writePath}${tournament ? '' : '/entries'}/${encodeURIComponent(row.character_id)}` : writePath;
-    setDraft({ kind, row, target: row ? `${context} · ${row.name || row.character_id}（${row.character_id}）` : context,
-      path, revision: row?.revision, windowID: row && !tournament ? page.data.window.id : undefined });
+    const windowID = row && !tournament ? page.data.window.id : undefined;
+    const scope = historical && windowID !== undefined ? `${context} · 历史窗口 ${windowID}` : context;
+    setDraft({ kind, row, target: row ? `${scope} · ${row.name || row.character_id}（${row.character_id}）` : scope,
+      path, revision: row?.revision, windowID, historical: Boolean(row && historical) });
   }
   function updated(kind) {
     clear();
@@ -212,17 +230,19 @@ function Results({ api, action, writable, deletable, refreshKey, selection, tour
     if (kind === 'retire') retired();
   }
   const headers = tournament ? ['名次', '角色', '胜场', '已用次数', '额外次数', '参赛状态'] : ['名次', '角色', '分数', '次分', '提交次数'];
-  const editLabel = tournament ? '修正胜场' : '修正分数';
-  const deleteLabel = tournament ? '取消参赛资格' : '移除记录';
+  const editLabel = historical ? (tournament ? '修正展示胜场' : '修正展示分数') : (tournament ? '修正胜场' : '修正分数');
+  const deleteLabel = historical ? '隐藏公开成绩' : (tournament ? '取消参赛资格' : '移除记录');
   return <>
-    <Card title={context} action={page.data && <Badge tone={editable ? 'green' : 'neutral'}>{editable ? '当前榜单' : '只读'}</Badge>}>
+    <Card title={context} action={page.data && <Badge tone={activeEditable ? 'green' : 'neutral'}>
+      {activeEditable ? '当前榜单' : historical ? '历史展示' : '只读'}
+    </Badge>}>
       <div className="details ranking-controls">
         {!tournament && <ScoreWindows page={windowsPage} pager={windowsPager} selected={window}
           choose={(selected) => selectContext(() => setWindow(selected))} />}
         <CharacterFilter selected={character} filter={(value) => selectContext(() => setCharacter(value))} />
         <div className="button-row">
           <button className="secondary" onClick={() => { pager.reset(); windowsPager.reset(); page.refresh(); if (!tournament) windowsPage.refresh(); clear(); }}>刷新成绩</button>
-          {!tournament && editable && deletable && <button className="danger" onClick={() => start('retire')}>下架普通榜</button>}
+          {!tournament && activeEditable && deletable && <button className="danger" onClick={() => start('retire')}>下架普通榜</button>}
         </div>
         {message && <p className="notice error" role="alert">{message}</p>}
       </div>
@@ -230,9 +250,10 @@ function Results({ api, action, writable, deletable, refreshKey, selection, tour
         <Table headers={showActions ? [...headers, '操作'] : headers} rows={(page.data.entries ?? []).map((row) => <tr key={row.character_id}>
           <td>{row.rank || '—'}</td><td><b>{row.name}</b><small className="mono">{row.character_id}</small></td>
           {tournament ? <><td>{row.wins}</td><td>{row.attempts_used}</td><td>{row.extra_attempts}</td>
-            <td>{row.disqualified ? <Badge tone="red">资格已取消</Badge> : '有效'}</td></> :
+            <td>{row.disqualified ? <Badge tone="red">资格已取消</Badge> :
+              row.historical_hidden ? <Badge>历史成绩已隐藏</Badge> : '有效'}</td></> :
             <><td>{row.score}</td><td>{row.secondary_score}</td><td>{row.submissions}</td></>}
-          {showActions && <td>{row.revision && !row.disqualified && <div className="button-row">
+          {showActions && <td>{editableEntry(row) && <div className="button-row">
             {writable && <button className="secondary" onClick={() => start(tournament ? 'wins' : 'score', row)}>{editLabel}</button>}
             {deletable && <button className="danger" onClick={() => start(tournament ? 'disqualify' : 'remove', row)}>{deleteLabel}</button>}
           </div>}</td>}
