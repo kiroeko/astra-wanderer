@@ -10,6 +10,7 @@ const actions = {
   inspect_platform_identities: '查询账号渠道身份', unlink_platform_identity: '解除渠道身份绑定', revoke_game_sessions: '撤销玩家游戏会话',
   add_account_note: '添加客服备注', remove_account_note: '删除客服备注',
   invoke_operation: '调用已登记接口',
+  mutate_operation: '执行已登记的运营写入',
   room_admission: '调整房间准入', drain_node: '排空节点', remove_chat_batch: '移除聊天消息', purge_chat_range: '按时间清理聊天消息',
   start_host_cpu_profile: '开始宿主 CPU 采样', stop_host_cpu_profile: '停止宿主 CPU 采样', download_host_cpu_profile: '下载宿主 CPU 采样文件',
   create_season: '创建赛季', grant_assets: '补发资产', publish_config: '发布业务配置', set_runtime_setting: '更新运行设置',

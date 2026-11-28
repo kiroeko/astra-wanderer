@@ -692,7 +692,7 @@ const permissionNames = {
   'hosts.profile': '采样宿主 CPU 并下载结果',
   'accounts.export': '导出账号归档', 'accounts.import': '导入账号归档', 'accounts.delete': '注销玩家账号',
   'characters.reconcile': '按流水修复资产余额',
-  'characters.ledger.annotate': '添加资产流水备注',
+  'characters.ledger.annotate': '添加资产流水备注', 'operations.mutate': '执行已登记的运营写入',
   'notes.read': '查看客服备注', 'notes.write': '添加客服备注', 'notes.delete': '删除客服备注',
   'chat.read': '查看聊天历史', 'chat.delete': '移除聊天消息', 'chat.private': '审核指定私聊', 'chat.purge': '按时间清理聊天消息',
   'storage.read': '读取玩家存档', 'storage.write': '写入玩家存档', 'storage.delete': '删除玩家存档',
@@ -854,7 +854,7 @@ function Console({ session, logout, api }) {
     try {
       const receipt = await api(confirmation.path, {
         method: confirmation.method, body: confirmation.body, rawBody: confirmation.rawBody, requestKey: confirmation.requestKey,
-        timeoutMs: confirmation.timeoutMs,
+        timeoutMs: confirmation.timeoutMs, responseType: confirmation.responseType,
       });
       if (confirmation.showResetCode) setOperatorCode({ ...receipt, title: '运营密码重置码' });
       if (confirmation.showInvitationCode) setOperatorCode({
@@ -944,7 +944,7 @@ function Console({ session, logout, api }) {
         {tab === 'host-resources' && <HostResources api={api} canPlace={can('nodes.placement')} canProfile={can('hosts.profile')}
           action={openConfirmation} refreshKey={assetRefresh} />}
         {tab === 'match-queues' && <MatchQueues api={api} />}
-        {tab === 'operations' && <OperatorOperations api={api} refreshKey={assetRefresh} />}
+        {tab === 'operations' && <OperatorOperations api={api} action={openConfirmation} refreshKey={assetRefresh} />}
         {tab === 'analytics' && <OperatorAnalytics api={api} refreshKey={assetRefresh} showAccounts={can('accounts.read')} />}
         {tab === 'audit' && <OperatorAudit api={api} refreshKey={assetRefresh} open={setDetails} />}
         {tab === 'acl' && <AccessTemplates page={templatePage} action={openConfirmation} more={moreTemplates} />}

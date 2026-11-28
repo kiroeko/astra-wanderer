@@ -39,7 +39,7 @@ var operatorRules = map[string]Role{
 	"announcements.read": Operator, "announcements.send": Admin,
 	"notifications.read": Operator, "notifications.delete": Admin,
 	"acl.manage":             Admin,
-	operationsReadPermission: Operator, operationsInvokePermission: Operator,
+	operationsReadPermission: Operator, operationsInvokePermission: Operator, operationsMutatePermission: Operator,
 	operatorAnalyticsPermission: Operator,
 }
 

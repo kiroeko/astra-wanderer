@@ -12,6 +12,7 @@ import (
 const (
 	operationsReadPermission   = "operations.read"
 	operationsInvokePermission = "operations.invoke"
+	operationsMutatePermission = "operations.mutate"
 	operatorOperationAction    = "invoke_operation"
 	operatorOperationsPath     = "/v1/admin/operations"
 )
@@ -25,6 +26,7 @@ type operationDescription struct {
 	OperatorPermission string          `json:"operator_permission,omitempty"`
 	TargetAccount      bool            `json:"target_account"`
 	Callable           bool            `json:"callable"`
+	Mutating           bool            `json:"mutating"`
 	InputSchema        json.RawMessage `json:"input_schema"`
 	InputExample       json.RawMessage `json:"input_example"`
 	status             int
@@ -46,7 +48,7 @@ func (a *API) registerOperations(custom []Operation, hooks []OperationHook) erro
 	}
 	a.Protect("POST /v1/rpc/{id}", func(w http.ResponseWriter, r *http.Request, user Identity) error {
 		operation := registry[r.PathValue("id")]
-		if operation == nil || operation.method != "" || operation.rest {
+		if operation == nil || operation.method != "" || operation.rest || operation.mutate != nil {
 			return ErrNotFound
 		}
 		return a.serveOperation(w, r, user, operation)
@@ -99,7 +101,8 @@ func (operation *registeredOperation) mayDiscover(access operatorAccess) bool {
 
 func (operation *registeredOperation) mayInvoke(access operatorAccess) bool {
 	return operation.mayDiscover(access) && access.allows(operationsInvokePermission) && operation.definition.OperatorPermission != "" &&
-		(!operation.definition.TargetAccount || access.allows("accounts.read"))
+		(!operation.definition.TargetAccount || access.allows("accounts.read")) &&
+		(operation.mutate == nil || access.allows(operationsMutatePermission))
 }
 
 func (access operatorAccess) allows(permission string) bool {
@@ -126,9 +129,11 @@ func (a *API) operationDescriptions(r *http.Request, actor Identity) ([]operatio
 		definition := operation.definition
 		description := operationDescription{ID: id, Summary: definition.Summary, Method: operation.method,
 			Path: operation.path, Scope: "game", OperatorPermission: definition.OperatorPermission, TargetAccount: definition.TargetAccount,
-			Callable: operation.mayInvoke(access), InputSchema: definition.InputSchema, InputExample: definition.InputExample,
+			Callable: operation.mayInvoke(access), Mutating: operation.mutate != nil, InputSchema: definition.InputSchema, InputExample: definition.InputExample,
 			status: operation.responseStatus()}
-		if description.Method == "" {
+		if description.Mutating {
+			description.Scope, description.Method, description.Path = "operator", http.MethodPost, operatorOperationsPath+"/"+id+"/invoke"
+		} else if description.Method == "" {
 			description.Method, description.Path = http.MethodPost, "/v1/rpc/"+id
 		}
 		result = append(result, description)
@@ -174,6 +179,9 @@ func (a *API) invokeOperation(w http.ResponseWriter, r *http.Request, actor Iden
 		operation.definition.TargetAccount && !validOperatorID(body.TargetAccount) ||
 		!operation.definition.TargetAccount && body.TargetAccount != "" {
 		return ErrInvalid
+	}
+	if operation.mutate != nil {
+		return a.invokeOperatorMutation(w, r, actor, operation, body.TargetAccount, body.Reason, body.Input)
 	}
 	var output []byte
 	err = a.store.audit(r.Context(), actor, operatorOperationAction, operation.definition.ID, struct {

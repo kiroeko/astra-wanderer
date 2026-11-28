@@ -37,6 +37,10 @@ HTTP 入口沿用原路径、状态码和响应结构。运行时登记的 REST 
 
 ## 运营台
 
-「接口操作」从 `/v1/admin/operations` 获取可见目录，同一注册表在 `/v1/admin/operations/openapi.json` 生成 OpenAPI。目录要求 `operations.read`。允许调用的操作需要同时具备 `operations.invoke` 及操作自己的领域读取权限。涉及玩家账号还需要 `accounts.read`。
+「接口操作」从 `/v1/admin/operations` 获取可见目录，同一注册表在 `/v1/admin/operations/openapi.json` 生成 OpenAPI。目录要求 `operations.read`。执行需要同时具备 `operations.invoke` 及操作声明的领域权限。涉及玩家账号还需要 `accounts.read`。
 
-`POST /v1/admin/operations/{id}/invoke` 提交 `reason`、`input`，以及操作要求时的 `target_account_id`。它调用明确登记为可运营执行的只读操作，并区分登录的运营账号和被查询的玩家。审计保存操作、目标、原因和结果状态。角色创建当前只显示契约。存档槽目录查询返回槽位和版本等元数据。[双宿主回归](../../server/platform/backend/operations_postgres_test.go)
+`POST /v1/admin/operations/{id}/invoke` 提交 `reason`、`input`，以及操作要求时的 `target_account_id`。只读调用区分登录的运营账号和被查询的玩家。审计保存操作、目标、原因和结果状态。角色创建当前只显示契约。存档槽目录查询返回槽位和版本等元数据。[双宿主回归](../../server/platform/backend/operations_postgres_test.go)
+
+受信任的 Go 模块可用 `backend.NewOperatorMutation[输入, 输出]` 登记针对一个指定账号的写操作。将定义加入同一个 `APIOptions.Operations`，在 `OperatorPermission` 指定已有的领域 `.write` 权限，例如 `notes.write`。运营专用目录的 `scope` 为 `operator`，`mutating` 为 `true`，调用入口需要运营令牌和额外的 `operations.mutate`。目标账号须存在且未申请注销。提交时固定携带 `target_account_id`、`reason`、`input` 及 `Idempotency-Key`。后台在执行前显示目标账号与操作，提交失败后可用同一键重试。
+
+写回调通过平台持有的 `*sql.Tx` 更新业务数据，并返回类型化回执。业务写入、审计和重试回执在同一事务提交。校验失败或回调返回错误时回滚。重试复核会话、领域授权和目标状态，同键同输入返回原回执，同键不同操作、目标、原因或输入返回 `409`。审计记录操作、账号、原因和请求键，原始输入留在请求内。回执应只含该账号范围内可向运营人员返回的信息。业务扩展应使用传入的事务和上下文，适合本地数据库写入，外部调用和长任务须走各自的业务流程。 [注册与事务](../../server/platform/backend/operations_mutation.go) · [双宿主回归](../../server/platform/backend/operations_mutation_postgres_test.go)

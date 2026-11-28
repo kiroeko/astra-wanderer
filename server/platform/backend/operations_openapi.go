@@ -30,9 +30,27 @@ func (a *API) operationsOpenAPI(w http.ResponseWriter, r *http.Request, actor Id
 			description["x-astra-operator-target-account"] = item.TargetAccount
 		}
 		if item.Method != http.MethodGet {
+			var schema, example any = item.InputSchema, item.InputExample
+			if item.Mutating {
+				description["security"] = []map[string][]string{{"operatorBearer": {}}}
+				description["x-astra-operator-mutation"] = true
+				description["parameters"] = []map[string]any{{
+					"name": "Idempotency-Key", "in": "header", "required": true,
+					"schema": map[string]any{"type": "string", "pattern": "^[A-Za-z0-9_.-]{1,96}$"},
+				}}
+				schema = map[string]any{
+					"type": "object", "additionalProperties": false, "required": []string{"target_account_id", "reason", "input"},
+					"properties": map[string]any{
+						"target_account_id": map[string]any{"type": "string", "pattern": "^[A-Za-z0-9_.-]{26}$"},
+						"reason":            map[string]any{"type": "string", "minLength": 1, "maxLength": 160},
+						"input":             item.InputSchema,
+					},
+				}
+				example = map[string]any{"target_account_id": "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "reason": "Operator change reason", "input": item.InputExample}
+			}
 			description["requestBody"] = map[string]any{
 				"required": true, "content": map[string]any{"application/json": map[string]any{
-					"schema": item.InputSchema, "example": item.InputExample,
+					"schema": schema, "example": example,
 				}},
 			}
 		}
@@ -44,7 +62,8 @@ func (a *API) operationsOpenAPI(w http.ResponseWriter, r *http.Request, actor Id
 	return Respond(w, map[string]any{
 		"openapi": "3.1.0", "info": map[string]string{"title": "Astra registered operations", "version": "1"}, "paths": paths,
 		"components": map[string]any{"securitySchemes": map[string]any{
-			"gameBearer": map[string]string{"type": "http", "scheme": "bearer"},
+			"gameBearer":     map[string]string{"type": "http", "scheme": "bearer"},
+			"operatorBearer": map[string]string{"type": "http", "scheme": "bearer"},
 		}},
 	}, nil)
 }

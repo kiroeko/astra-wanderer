@@ -3,6 +3,7 @@ package backend
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,7 +29,7 @@ const (
 var operationID = regexp.MustCompile(`^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$`)
 
 // OperationDefinition describes a trusted Go-registered JSON operation.
-// OperatorPermission opts a read-only operation into the operator explorer.
+// OperatorPermission is the domain read or write grant for explorer calls.
 type OperationDefinition struct {
 	ID                 string
 	Summary            string
@@ -39,7 +40,7 @@ type OperationDefinition struct {
 	TargetAccount      bool
 }
 
-// OperationCaller contains verified caller information. On an operator read,
+// OperationCaller contains verified caller information. On an operator call,
 // SubjectAccountID is a separately authorized target and has no game session.
 type OperationCaller struct {
 	ActorAccountID   string
@@ -55,6 +56,7 @@ type Operation struct {
 	decode     func([]byte) (any, error)
 	readResult func([]byte) (any, error)
 	execute    func(context.Context, OperationCaller, any) (any, error)
+	mutate     func(context.Context, *sql.Tx, OperationCaller, any) (any, error)
 	method     string
 	path       string
 	status     int
@@ -83,6 +85,23 @@ func NewOperation[I, O any](definition OperationDefinition, handler func(context
 	if handler != nil {
 		operation.execute = func(ctx context.Context, caller OperationCaller, input any) (any, error) {
 			return handler(ctx, caller, *input.(*I))
+		}
+	}
+	return operation
+}
+
+// NewOperatorMutation registers a typed, operator-only write for one account.
+// OperatorPermission must be a registered domain .write permission. The
+// framework owns tx, which also commits the audit and retry receipt. Use tx for
+// all effects and return only data safe for the targeted operator receipt.
+func NewOperatorMutation[I, O any](definition OperationDefinition,
+	handler func(context.Context, *sql.Tx, OperationCaller, I) (O, error),
+) Operation {
+	definition.TargetAccount = true
+	operation := NewOperation[I, O](definition, nil)
+	if handler != nil {
+		operation.mutate = func(ctx context.Context, tx *sql.Tx, caller OperationCaller, input any) (any, error) {
+			return handler(ctx, tx, caller, *input.(*I))
 		}
 	}
 	return operation
@@ -133,12 +152,17 @@ func makeOperationRegistry(operations []Operation, hooks []OperationHook) (opera
 	var catalogCount int
 	for _, operation := range operations {
 		definition := &operation.definition
-		if !validOperationID(definition.ID) || registry[definition.ID] != nil || operation.execute == nil && !operation.rest ||
+		if !validOperationID(definition.ID) || registry[definition.ID] != nil ||
+			operation.execute == nil && operation.mutate == nil && !operation.rest ||
 			operation.input.Kind() != reflect.Struct || !validOperationSummary(definition.Summary) ||
 			definition.Timeout < 0 || definition.Timeout > 4*time.Second {
 			return nil, fmt.Errorf("operation %q: %w", definition.ID, ErrInvalid)
 		}
-		if definition.OperatorPermission != "" {
+		if operation.mutate != nil {
+			if _, found := operatorRules[definition.OperatorPermission]; !found || !strings.HasSuffix(definition.OperatorPermission, ".write") {
+				return nil, fmt.Errorf("operation %q has an invalid operator write permission: %w", definition.ID, ErrInvalid)
+			}
+		} else if definition.OperatorPermission != "" {
 			if _, found := operatorRules[definition.OperatorPermission]; !found || !strings.HasSuffix(definition.OperatorPermission, ".read") ||
 				operation.method != "" && operation.method != "GET" {
 				return nil, fmt.Errorf("operation %q has an invalid operator read permission: %w", definition.ID, ErrInvalid)
@@ -174,7 +198,7 @@ func makeOperationRegistry(operations []Operation, hooks []OperationHook) (opera
 	}
 	for _, hook := range hooks {
 		operation := registry[hook.id]
-		if operation == nil || operation.input != hook.input || operation.output != hook.output ||
+		if operation == nil || operation.mutate != nil || operation.input != hook.input || operation.output != hook.output ||
 			hook.before == nil && hook.after == nil || len(operation.hooks) == operationMaxHooks {
 			return nil, fmt.Errorf("operation hook %q: %w", hook.id, ErrInvalid)
 		}
