@@ -707,6 +707,8 @@ if (args.Length == 3 && args[0] == "exploration")
     await ExplorationChecks.RunAsync(args[1], args[2]);
 if (args.Length == 4 && args[0] == "expedition-soak")
     await ExpeditionSoak.RunAsync(args[1], args[2], int.Parse(args[3]));
+if (args.Length == 4 && args[0] == "expedition-profile")
+    await ExpeditionSoak.RunAsync(args[1], args[2], int.Parse(args[3]), profile: true);
 if (args.Length == 4 && args[0] == "farm-plant")
     await FarmChecks.PlantAsync(args[1], args[2], args[3]);
 if (args.Length == 3 && args[0] == "farm-restore")

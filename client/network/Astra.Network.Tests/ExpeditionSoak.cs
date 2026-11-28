@@ -6,17 +6,36 @@ internal static class ExpeditionSoak
 {
     private const uint FirstGuard = 1U << 31;
 
-    internal static async Task RunAsync(string entry, string peer, int seconds)
+    internal static async Task RunAsync(string entry, string peer, int seconds, bool profile = false)
     {
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(seconds + 95));
+        using var deadline = new CancellationTokenSource(profile ? TimeSpan.FromMinutes(60) : TimeSpan.FromSeconds(seconds + 95));
         var stop = deadline.Token;
         var seats = Enumerable.Range(0, 8).Select(i => new Seat(entry, i)).ToArray();
         var watch = new Stopwatch();
         try
         {
-            await Task.WhenAll(seats.Select(s => s.Register(stop)));
-            var grants = await MatchmakingAcceptance.MatchEightAsync(entry, "expedition",
-                seats.Select(s => s.Api).ToArray(), seats.Select(s => s.Character).ToArray(), stop);
+            BackendGrant[] grants;
+            if (profile)
+            {
+                // The driver paces real HTTP registration across all its SDK processes,
+                // then releases already authenticated groups into distinct rooms together.
+                for (var i = 0; i < seats.Length; i++)
+                {
+                    Require(await Console.In.ReadLineAsync(stop) == "register", "Expected registration signal.");
+                    await seats[i].Register(stop);
+                    Console.WriteLine($"Profile registered {i + 1}.");
+                }
+                Require(await Console.In.ReadLineAsync(stop) == "join", "Expected measurement start signal.");
+                deadline.CancelAfter(TimeSpan.FromSeconds(seconds + 95));
+                var forest = await seats[0].Api.CreateRoomAsync("Profile forest", "expedition", false, stop);
+                grants = await Task.WhenAll(seats.Select(s => s.Api.ReserveAsync(forest.Id, s.Character, stop)));
+            }
+            else
+            {
+                await Task.WhenAll(seats.Select(s => s.Register(stop)));
+                grants = await MatchmakingAcceptance.MatchEightAsync(entry, "expedition",
+                    seats.Select(s => s.Api).ToArray(), seats.Select(s => s.Character).ToArray(), stop);
+            }
             var room = grants[0].Room;
             Require(room.Capacity == 8 && grants.All(g => g.Room.Id == room.Id), "Expected eight seats in one expedition.");
             GameClient.LoadNativeLibrary(Path.Combine(AppContext.BaseDirectory, "astra_native.dll"));
@@ -100,7 +119,7 @@ internal static class ExpeditionSoak
             var elapsed = watch.Elapsed.TotalSeconds;
             await Task.WhenAll(seats.Select(s => s.Api.LeaveAsync(room.Id, s.Character, stop)));
             var readHost = room.Node.Api == entry ? peer : entry;
-            await Task.WhenAll(seats.Select((s, i) => s.VerifySave(readHost, finalPositions[i], stop)));
+            await Task.WhenAll(seats.Select((s, i) => s.VerifySave(profile ? null : readHost, finalPositions[i], stop)));
             var rtt = seats.SelectMany(s => s.RttSamples).Order().ToArray();
             // The fixture uses 20 Hz snapshots and 30 Hz movement. Leave room for the deliberate reconnect/portals.
             Require(seats.All(s => s.Snapshots >= seconds * 15 && s.Acknowledgements >= (ulong)seconds * 20 &&
@@ -111,7 +130,8 @@ internal static class ExpeditionSoak
                 $"observed position changes {seats.Sum(s => s.MovementChanges)}, hit events {seats.Sum(s => s.Hits)}.");
             Console.WriteLine($"SDK smoothed RTT sampled at pong, n={rtt.Length}, p50={Percentile(rtt, 0.50):F2} ms, " +
                 $"p95={Percentile(rtt, 0.95):F2} ms, max={rtt[^1]:F2} ms. First kill, 8 personal pickups + retries, " +
-                "same-seat resume with seven active peers, portal round trip, 8 online checkpoints and 8 final cross-host saves verified.");
+                $"same-seat resume with seven active peers, portal round trip, 8 online checkpoints and 8 final " +
+                $"{(profile ? "single-host" : "cross-host")} saves verified.");
 
             async Task Travel(Seat s, string from, BackendPortal portal, string destination)
             {
@@ -262,12 +282,13 @@ internal static class ExpeditionSoak
                 }
         }
 
-        internal async Task VerifySave(string origin, Position expected, CancellationToken stop)
+        internal async Task VerifySave(string? loginOrigin, Position expected, CancellationToken stop)
         {
-            using var restored = new BackendClient(origin);
-            await restored.LoginAsync(_email, _password, stop);
-            var character = (await restored.CharactersAsync(stop)).Single();
-            var inventory = await restored.InventoryAsync(Character, stop);
+            using var restored = loginOrigin == null ? null : new BackendClient(loginOrigin);
+            if (restored != null) await restored.LoginAsync(_email, _password, stop);
+            var reader = restored ?? Api;
+            var character = (await reader.CharactersAsync(stop)).Single();
+            var inventory = await reader.InventoryAsync(Character, stop);
             Require(character.Id == Character && PositionFrom(character) == expected &&
                 character.Save!.Data.GetProperty("experience").GetInt64() == 100 &&
                 inventory.Items is [{ Key: "forest-mark", Quantity: 1 }], $"Character {index} lost the final position, XP or reward.");

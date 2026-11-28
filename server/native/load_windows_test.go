@@ -6,10 +6,12 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/gameplay/exploration"
 	"github.com/kiroeko/astra-wanderer/server/netcode"
 	"github.com/kiroeko/astra-wanderer/server/wire"
 	"google.golang.org/protobuf/proto"
@@ -35,6 +37,18 @@ func TestExpeditionManyRooms(t *testing.T) {
 		t.Fatal("ASTRA_LOAD_ROOMS must be between 2 and 32")
 	}
 	lib := expeditionLibrary(t)
+	layouts, err := exploration.Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	index := slices.IndexFunc(layouts, func(layout exploration.Layout) bool { return layout.Key == "expedition" })
+	if index < 0 {
+		t.Fatal("the default exploration catalog has no expedition map")
+	}
+	initial, err := layouts[index].RoomInitial()
+	if err != nil {
+		t.Fatal(err)
+	}
 	config := netcode.DefaultServerConfig(nil)
 	config.RequireReservations = true
 	config.MaxConnections = number * ExpeditionPlayerCapacity
@@ -57,7 +71,7 @@ func TestExpeditionManyRooms(t *testing.T) {
 	peers := make([]loadPeer, 0, config.MaxConnections)
 	for n := range number {
 		room, err := server.AddRoom(fmt.Sprintf("load-%d", n), netcode.RoomOptions{
-			Config: netcode.DefaultRoomConfig(), NewWorld: lib.NewExpedition, VisibleActor: legacyExpeditionVisible,
+			Config: netcode.DefaultRoomConfig(), NewWorld: lib.NewExpedition, Initial: initial, Ruleset: "expedition/v1",
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -89,10 +103,11 @@ func TestExpeditionManyRooms(t *testing.T) {
 	}
 	for i := range peers {
 		peers[i].initial = peers[i].last
+		peers[i].snapshots, peers[i].bytes = 0, 0
 	}
 	started := time.Now()
 	nextMove := started
-	var sequence uint64
+	var sequence, acceptedMoves uint64
 	for time.Since(started) < 8*time.Second && ctx.Err() == nil {
 		pumpLoadPeers(t, peers)
 		if now := time.Now(); !now.Before(nextMove) {
@@ -105,13 +120,19 @@ func TestExpeditionManyRooms(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if _, err := peer.Send(peer.connection, data, netcode.Unreliable); err != nil {
+				accepted, err := peer.Send(peer.connection, data, netcode.Unreliable)
+				if err != nil {
 					t.Fatal(err)
+				}
+				if accepted {
+					acceptedMoves++
 				}
 			}
 		}
 		time.Sleep(4 * time.Millisecond)
 	}
+	seconds := time.Since(started).Seconds()
+	minSnapshots, maxSnapshots := peers[0].snapshots, peers[0].snapshots
 	var payload, snapshots uint64
 	for _, peer := range peers {
 		if peer.last-peer.initial < 300 || peer.acknowledged+24 < sequence {
@@ -120,6 +141,8 @@ func TestExpeditionManyRooms(t *testing.T) {
 		}
 		payload += peer.bytes
 		snapshots += peer.snapshots
+		minSnapshots = min(minSnapshots, peer.snapshots)
+		maxSnapshots = max(maxSnapshots, peer.snapshots)
 	}
 	var slow uint64
 	var peak float64
@@ -128,8 +151,11 @@ func TestExpeditionManyRooms(t *testing.T) {
 		slow += metrics.SlowSteps
 		peak = max(peak, metrics.PeakStepMillis)
 	}
-	t.Logf("%d rooms, %d UDP clients, %.2fs, %d snapshots, %d snapshot payload bytes, slow ticks %d, peak tick %.2f ms",
-		number, len(peers), time.Since(started).Seconds(), snapshots, payload, slow, peak)
+	seatSeconds := float64(len(peers)) * seconds
+	t.Logf("%d expedition rooms and %d UDP clients in one process, %.2fs, %.2f movement batches/s, %.2f transport-accepted moves/s per seat",
+		number, len(peers), seconds, float64(sequence)/seconds, float64(acceptedMoves)/seatSeconds)
+	t.Logf("%d received snapshots, %.2f/s per seat (min %.2f, max %.2f), %d snapshot payload bytes; room lifetime: %d slow ticks, peak tick %.2f ms",
+		snapshots, float64(snapshots)/seatSeconds, float64(minSnapshots)/seconds, float64(maxSnapshots)/seconds, payload, slow, peak)
 	cancel()
 	if err := <-done; err != nil {
 		t.Fatal(err)
