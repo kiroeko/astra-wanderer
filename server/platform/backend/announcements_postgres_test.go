@@ -232,6 +232,41 @@ func TestPostgresAnnouncementRollbackLeavesBatchQueued(t *testing.T) {
 	}
 }
 
+func TestPostgresAnnouncementHistoryUsesNumericCursorOrder(t *testing.T) {
+	store, peer := testPostgresStore(t), testPostgresStore(t)
+	ctx := t.Context()
+	admin := roomTestSession(t, ctx, store, Admin, "operator")
+	recipient := roomTestSession(t, ctx, store, Player, "game")
+	t.Cleanup(func() {
+		if _, err := store.db.ExecContext(context.Background(), `DELETE FROM announcements WHERE created_by = $1`, admin.ID); err != nil {
+			t.Error(err)
+		}
+	})
+
+	// Explicit IDs make the decimal boundary independent of the shared test database's sequence.
+	for _, id := range []int64{9007199254740999, 90071992547410000} {
+		if _, err := store.db.ExecContext(ctx, `INSERT INTO announcements
+			(id, created_by, request_key, audience, account_id, title, body) OVERRIDING SYSTEM VALUE
+			VALUES ($1, $2, $1::text, 'account', $3, 'Test title', 'Test message')`, id, admin.ID, recipient.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const path = "/v1/admin/announcements?limit=1"
+	var page announcements.Page
+	first := announcementTestRequest(ctx, announcementTestAPI(t, store), admin.AccessToken, "GET", path, "", nil)
+	requireAnnouncementStatus(t, first, http.StatusOK)
+	if err := json.Unmarshal(first.Body.Bytes(), &page); err != nil || len(page.Announcements) != 1 ||
+		page.Announcements[0].ID != "90071992547410000" || page.Next != "90071992547410000" {
+		t.Fatalf("wrong newest announcement: %s (%v)", first.Body, err)
+	}
+	second := announcementTestRequest(ctx, announcementTestAPI(t, peer), admin.AccessToken, "GET", path+"&before="+page.Next, "", nil)
+	requireAnnouncementStatus(t, second, http.StatusOK)
+	if err := json.Unmarshal(second.Body.Bytes(), &page); err != nil || len(page.Announcements) != 1 ||
+		page.Announcements[0].ID != "9007199254740999" {
+		t.Fatalf("wrong next announcement: %s (%v)", second.Body, err)
+	}
+}
+
 func announcementTestAPI(t *testing.T, store *Store) *API {
 	t.Helper()
 	host, err := NewAPI(store, &Rooms{}, APIOptions{

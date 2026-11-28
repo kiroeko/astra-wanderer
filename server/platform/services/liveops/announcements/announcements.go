@@ -111,7 +111,7 @@ func List(ctx context.Context, db *sql.DB, before int64, limit int) (Page, error
 		query += ` WHERE id < $2`
 		args = append(args, before)
 	}
-	rows, err := db.QueryContext(ctx, query+` ORDER BY id DESC LIMIT $1`, args...)
+	rows, err := db.QueryContext(ctx, query+` ORDER BY announcements.id DESC LIMIT $1`, args...)
 	if err != nil {
 		return page, err
 	}
