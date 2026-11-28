@@ -182,15 +182,17 @@ func (m *Matchmaker) readyBatch(ctx context.Context, tickets []*matchTicket) err
 		return m.failPreparation(ctx, tickets, &matchPolicyError{mode, "group-ready", ErrMatchGroupRejected})
 	}
 	plan.RoomName = name
-	return m.commitMatchPlan(ctx, tickets, plan)
+	return m.coordinate(ctx, 1, func() error { return m.commitMatchPlan(ctx, tickets, plan) })
 }
 
 func (m *Matchmaker) failPreparation(ctx context.Context, tickets []*matchTicket, cause error) error {
-	if errors.Is(cause, ErrMatchGroupRejected) || errors.Is(cause, errMatchPolicyPanic) {
-		if err := m.failMatchBatch(ctx, tickets); err != nil {
-			return err
+	err := m.coordinate(ctx, 1, func() error {
+		if errors.Is(cause, ErrMatchGroupRejected) || errors.Is(cause, errMatchPolicyPanic) {
+			return m.failMatchBatch(ctx, tickets)
 		}
-	} else if err := m.delayMatchBatch(ctx, tickets[0].Batch); err != nil {
+		return m.delayMatchBatch(ctx, tickets[0].Batch)
+	})
+	if err != nil {
 		return err
 	}
 	return cause

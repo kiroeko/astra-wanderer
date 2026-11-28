@@ -2,12 +2,16 @@ package backend
 
 import (
 	"context"
+	"errors"
+	"sync"
 	"time"
 )
 
 const (
 	matchSweepInterval = time.Second
 	matchSweepBudget   = 5 * time.Second
+	matchModeWorkers   = 4
+	matchModeBurst     = 4
 )
 
 func (m *Matchmaker) canSchedule() bool {
@@ -29,8 +33,116 @@ func (m *Matchmaker) requestSweep() {
 	}
 }
 
-// RunMatchmaking follows the shared queue independently of room maintenance.
-// The PostgreSQL gate makes each sweep exclusive across all scheduling nodes.
+func (m *Matchmaker) withModeSweep(ctx context.Context, mode string, work func() error) error {
+	active := m.modeWorkers.Add(1)
+	defer m.modeWorkers.Add(-1)
+	if active > matchModeWorkers || !m.canSchedule() {
+		return nil
+	}
+	return m.withMatchGate(ctx, matchModeGate(mode), 0, func() error {
+		if !m.canSchedule() {
+			return nil
+		}
+		return work()
+	})
+}
+
+func (m *Matchmaker) inlineMatch(ctx context.Context, mode Mode, batch string, now time.Time) error {
+	return m.withModeSweep(ctx, mode.Key, func() error {
+		capacity := mode.Options.Config.MaxPlayers
+		if batch != "" {
+			return m.placeMatchBatch(ctx, mode.Key, batch, capacity)
+		}
+		_, err := m.fill(ctx, mode.Key, capacity, now)
+		return err
+	})
+}
+
+func (m *Matchmaker) tickMode(ctx context.Context, mode ModeView, burst int) error {
+	return m.withModeSweep(ctx, mode.Key, func() error {
+		if err := m.coordinate(ctx, 0, func() error { return m.pruneMatchPlacements(ctx, mode.Key) }); err != nil {
+			return err
+		}
+		resumed := m.resumeBatch(ctx, mode)
+		var now time.Time
+		if err := m.store.db.QueryRowContext(ctx, `SELECT statement_timestamp()`).Scan(&now); err != nil {
+			return errors.Join(resumed, err)
+		}
+		for range burst {
+			if !m.canSchedule() || ctx.Err() != nil {
+				break
+			}
+			formed, err := m.fill(ctx, mode.Key, mode.Capacity, now)
+			if err != nil || !formed {
+				return errors.Join(resumed, err)
+			}
+		}
+		return errors.Join(resumed, ctx.Err())
+	})
+}
+
+func (m *Matchmaker) maintainQueue(ctx context.Context) error {
+	if err := m.coordinate(ctx, 0, func() error { return m.prune(ctx) }); err != nil {
+		return err
+	}
+	modes, err := m.expiredPlacementModes(ctx)
+	if err != nil {
+		return err
+	}
+	var delayed error
+	for _, mode := range modes {
+		if _, configured := m.rooms.modes[mode]; configured {
+			continue // The active mode loop already owns its placement cleanup.
+		}
+		delayed = errors.Join(delayed, m.withModeSweep(ctx, mode, func() error {
+			return m.coordinate(ctx, 0, func() error { return m.pruneMatchPlacements(ctx, mode) })
+		}))
+	}
+	return delayed
+}
+
+func (m *Matchmaker) orderedSweepModes() []ModeView {
+	modes := m.rooms.Modes()
+	if len(modes) > 1 {
+		first := int((m.modeCursor.Add(1) - 1) % uint64(len(modes)))
+		modes = append(modes[first:len(modes):len(modes)], modes[:first]...)
+	}
+	return modes
+}
+
+func (m *Matchmaker) Tick(ctx context.Context) error {
+	if !m.canSchedule() {
+		return nil
+	}
+	result := m.maintainQueue(ctx)
+	modes := m.orderedSweepModes()
+	lanes := make(chan ModeView, len(modes))
+	for _, mode := range modes {
+		lanes <- mode
+	}
+	close(lanes)
+	outcomes := make(chan error, len(modes))
+	var workers sync.WaitGroup
+	for range min(matchModeWorkers, len(modes)) {
+		workers.Go(func() {
+			for mode := range lanes {
+				if ctx.Err() != nil {
+					break
+				}
+				outcomes <- m.tickMode(ctx, mode, 1)
+			}
+		})
+	}
+	workers.Wait()
+	close(outcomes)
+	for outcome := range outcomes {
+		result = errors.Join(result, outcome)
+	}
+	return errors.Join(result, ctx.Err())
+}
+
+// RunMatchmaking schedules modes independently of room maintenance and one
+// another. A pending placement only occupies its own mode and one work slot.
 func (a *API) RunMatchmaking(ctx context.Context) {
 	m := &a.matcher
 	if !m.rooms.node.Role.AllowsMatching() || !m.started.CompareAndSwap(false, true) {
@@ -40,18 +152,49 @@ func (a *API) RunMatchmaking(ctx context.Context) {
 
 	ticker := time.NewTicker(matchSweepInterval)
 	defer ticker.Stop()
+	var workers sync.WaitGroup
+	defer workers.Wait()
+	running := make(map[string]struct{})
+	completed := make(chan string, matchModeWorkers+1)
+	const maintenance = "" // Registered mode keys are nonempty.
+	start := func(key string, work func(context.Context) error) {
+		running[key] = struct{}{}
+		workers.Go(func() {
+			sweep, cancel := context.WithTimeout(ctx, matchSweepBudget)
+			defer cancel()
+			if err := work(sweep); err != nil && ctx.Err() == nil {
+				a.logger.Warn("Matchmaking delayed", "mode", key, "error", err)
+			}
+			completed <- key
+		})
+	}
 	for ctx.Err() == nil {
-		sweep, cancel := context.WithTimeout(ctx, matchSweepBudget)
-		err := m.Tick(sweep)
-		cancel()
-		if err != nil && ctx.Err() == nil {
-			a.logger.Warn("Matchmaking delayed", "error", err)
+		if m.canSchedule() {
+			if _, exists := running[maintenance]; !exists {
+				start(maintenance, m.maintainQueue)
+			}
+			for _, mode := range m.orderedSweepModes() {
+				if len(running) >= matchModeWorkers+1 {
+					break
+				}
+				if _, exists := running[mode.Key]; !exists {
+					start(mode.Key, func(sweep context.Context) error { return m.tickMode(sweep, mode, matchModeBurst) })
+				}
+			}
 		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-		case <-m.wake:
+		// A completion frees a slot without spinning through an empty queue.
+	wait:
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				break wait
+			case <-m.wake:
+				break wait
+			case key := <-completed:
+				delete(running, key)
+			}
 		}
 	}
 }

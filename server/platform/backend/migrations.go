@@ -131,6 +131,7 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 		{"game config releases", `SELECT is_reset, notice_pending FROM config_releases LIMIT 0`},
 		{"match confirmation", `SELECT t.confirm_until, m.confirmed_at FROM match_tickets t
 			LEFT JOIN match_ticket_members m ON m.ticket_id = t.id LIMIT 0`},
+		{"match queue positions", `SELECT mode_key, next_created_at, next_ticket_id FROM match_queue_positions LIMIT 0`},
 		{"tournament lifecycle", `SELECT t.open_event_queued, l.listener_key, l.registered_at,
 			d.tournament_id, d.listener_key, d.phase, d.next_at, d.completed_at FROM tournaments t
 			LEFT JOIN tournament_lifecycle_deliveries d ON d.tournament_id = t.id

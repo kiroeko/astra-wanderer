@@ -37,6 +37,7 @@ type Dashboard struct {
 }
 
 func (a *API) registerAdminRoutes() {
+	a.registerMatchQueueRoutes()
 	a.registerAccountNoteRoutes()
 	a.registerOperatorAccountRoutes()
 	a.registerOperationsEconomyRoutes()
@@ -204,9 +205,14 @@ func (a *API) registerAdminRoutes() {
 		if err != nil {
 			return err
 		}
+		queues, err := a.matcher.queueReport(r.Context())
+		if err != nil {
+			return err
+		}
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 		fmt.Fprintf(w, "astra_accounts %d\nastra_online %d\nastra_rooms %d\nastra_pending_rewards %d\nastra_matchmaking_groups %d\n",
 			data.Accounts, data.Online, len(data.Rooms), data.PendingRewards, data.QueuedGroups)
+		writeMatchQueueMetrics(w, queues)
 		if a.rooms.network != nil {
 			writeTickDurations(w, a.rooms.network.TickDurations())
 			writeReceiveQuotaMetrics(w, data.ReceiveQuota)

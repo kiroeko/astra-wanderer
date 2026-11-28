@@ -18,13 +18,13 @@
 
 ## 当前进度估计
 
-按目前 100 个适用能力组估算，已有 80 组通过验收。Go、HTTP 和 C# 提供的同一行为只计一组。运营流程在需要独立权限、审计及网页操作时单独计入。部分实现、尚缺联测或缺少相应运营操作的流程计入待完成。发行平台专属适配、浏览器和引擎专属工具、商业服务及与本项目已有方案等价的重复实现不计。分组粒度会影响比例。
+按目前 100 个适用能力组估算，已有 81 组通过验收。Go、HTTP 和 C# 提供的同一行为只计一组。运营流程在需要独立权限、审计及网页操作时单独计入。部分实现、尚缺联测或缺少相应运营操作的流程计入待完成。发行平台专属适配、浏览器和引擎专属工具、商业服务及与本项目已有方案等价的重复实现不计。分组粒度会影响比例。
 
 | 能力分组 | 通过 / 适用估计 | 尚待验收的主要范围 |
 | --- | ---: | --- |
 | 宿主、部署与租约 | 10 / 12 | 实际入口代理故障、正式环境目录规模与宿主供应联动。[Colyseus 基础设施](COLYSEUS_INFRASTRUCTURE.md) |
 | 实时网络与房间扩展 | 15 / 15 | 当前估算的能力组均已验收。细项状态及部署差异见核心对照。[Colyseus 核心](COLYSEUS.md) |
-| 大厅、匹配和队伍 | 10 / 11 | 高峰期跨队列公平性、等待时长分布与取消延迟。[匹配差距](../CAPABILITIES.md#已核实的功能差距) |
+| 大厅、匹配和队伍 | 11 / 11 | 当前估算的能力组均已验收。特定匹配扩展及行为差异见上游细项。[匹配验收](../MATCHMAKING.md#队列监控) |
 | 账号与社区 | 9 / 13 | 游客升级、邮箱验证、频道成员流及账号自助数据权利。[Nakama 玩家能力](NAKAMA_PLAYER.md) |
 | 持久化与经济 | 8 / 12 | 应用级文件槽、通用钱包键、多资源范围和资产对账。[Nakama 运行时](NAKAMA_RUNTIME.md) |
 | 排名、赛事与配置 | 9 / 11 | 历史成绩的结算后处理、业务动态分群。[Colyseus 数据服务](COLYSEUS.md#配置状态同步平台服务和客户端配套) |
@@ -78,6 +78,7 @@
 | 字符串和枚举匹配条件 | 对照 Nakama `StringProperties` 和 Colyseus CL-M18 的候选组比较。各属性条件须同时满足，每个属性命中任一候选值即可。组内任意两张票都须双向通过。真实双宿主验证约束和幂等，并通过 C# SDK 联测。[匹配协议](../BACKEND.md#大厅筛选与实时更新) · [PostgreSQL 回归](../../../server/platform/backend/match_strings_postgres_test.go) |
 | 可插拔匹配比较与房间计划 | 对照 Colyseus CL-M18 的 `compare` 和 `onGroupReady`。真实双宿主验证候选限制、持久化房间计划接手、计划前取消及回调异常时其他玩法继续运行。[玩法扩展](../MATCHMAKING.md) · [PostgreSQL 回归](../../../server/platform/backend/match_policy_postgres_test.go) |
 | 候选索引与逐票放宽 | 对照 Nakama 的候选索引和 Colyseus CL-M20 的等待规则。按地区、标签和字段缩小候选，再双向核验约束。每轮有工作上限，搜索可取消并从后续票据继续。真实双宿主验证独立等待阶段、硬约束、跨宿主确认和席位分配。启动校验和运营台可查自定义阶段。[等待阶段](../MATCHMAKING.md#等待阶段) · [PostgreSQL 回归](../../../server/platform/backend/match_wait_postgres_test.go) |
+| 大队列公平性与排队监控 | 对照 Nakama 候选检索、`GetMatchmakerStats` 和 Colyseus CL-M19/20 队列推进。双调度宿主验证超过旧窗口的同模式配对、进程接手续跑，以及实际分房阻塞期间另一模式入队、成组和取消。玩家可读匿名摘要，运营台有各节点延迟分位数。[负载回归](../../../server/platform/backend/match_load_postgres_test.go) · [权限和指标回归](../../../server/platform/backend/match_queue_stats_postgres_test.go) |
 | 自动匹配的分组确认 | 对照 Colyseus CL-M21 与 CL-C16。可按模式要求全员同意后才分配席位。双宿主验证整队、拒绝、超时、旧批次、SSE 进度及并发最后一票。[匹配确认](../MATCHMAKING.md#匹配确认) · [PostgreSQL 回归](../../../server/platform/backend/match_confirmation_postgres_test.go) |
 | 按键注册与校验玩法配置 | 对照 Colyseus CL-I06、CL-D01 和 CL-D02。React 运营端展示规则及默认值，服务端拒绝错误字段。真 PostgreSQL 和双宿主验证默认、无效旧值及定时灰度，Godot 使用的 C# SDK 连进恢复农场并实际采收获奖。[玩法配置](../CONFIGURATION.md#玩法配置发布) · [联测](../../../server/scripts/test_postgresql.py) |
 | 玩法配置批读、订阅与恢复默认 | 对照 Colyseus CL-D01、CL-D03 和 CL-D04。双宿主 SDK 验证逐键订阅、按时激活、分页、重置和重连。PostgreSQL 验证取消的旧排期不会重新生效，跨宿主重试只记一条审计。[配置订阅](../CONFIGURATION.md#批读和订阅) · [联测](../../../client/network/Astra.Network.Tests/ConfigLiveChecks.cs) |

@@ -32,6 +32,9 @@ public sealed record BackendMatchOptions(string Region = "", int MinPlayers = 0,
     public IReadOnlyDictionary<string, string[]>? StringFilters { get; init; }
 }
 
+public sealed record BackendMatchQueue(string Mode, int QueuedGroups, int InFlightGroups, double? OldestQueueSeconds);
+public sealed record BackendMatchQueueReport(DateTimeOffset SampledAt, BackendMatchQueue[] Queues);
+
 public sealed partial class BackendClient
 {
     public async Task HeartbeatAsync(CancellationToken stop = default) =>
@@ -130,6 +133,9 @@ public sealed partial class BackendClient
 
     public Task<BackendMatch> CurrentMatchAsync(CancellationToken stop = default) =>
         AuthorizedAsync<BackendMatch>(HttpMethod.Get, "v1/matchmaking/current", null, stop);
+
+    public Task<BackendMatchQueueReport> MatchQueuesAsync(CancellationToken stop = default) =>
+        AuthorizedAsync<BackendMatchQueueReport>(HttpMethod.Get, "v1/matchmaking/queues", null, stop);
 
     public Task<BackendMatch> DecideMatchConfirmationAsync(string ticket, string confirmation, bool accept, CancellationToken stop = default) =>
         AuthorizedAsync<BackendMatch>(HttpMethod.Post,

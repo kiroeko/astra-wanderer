@@ -7,23 +7,34 @@ import (
 	"database/sql/driver"
 	"encoding/json"
 	"errors"
+	"hash/fnv"
+	"strconv"
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/netcode"
 )
 
-// PostgreSQL scopes advisory locks to the database. This key is separate
-// from the schema lock and shared by every matchmaking process.
+// The shared gate protects admission, roster changes, and short state transitions.
 const matchGateKey int64 = 0x41737472614d6174
 
-func (m *Matchmaker) coordinate(ctx context.Context, waitSeconds int, work func() error) (outcome error) {
+func (m *Matchmaker) coordinate(ctx context.Context, waitSeconds int, work func() error) error {
+	return m.withMatchGate(ctx, matchGateKey, waitSeconds, work)
+}
+
+func matchModeGate(mode string) int64 {
+	hash := fnv.New64a()
+	_, _ = hash.Write([]byte(mode))
+	return int64(0x4d00000000000000 | hash.Sum64()&0x00ffffffffffffff)
+}
+
+func (m *Matchmaker) withMatchGate(ctx context.Context, key int64, waitSeconds int, work func() error) (outcome error) {
 	acquire := ctx
 	if waitSeconds > 0 {
 		var cancel context.CancelFunc
 		acquire, cancel = context.WithTimeout(ctx, time.Duration(waitSeconds)*time.Second)
 		defer cancel()
 	}
-	conn, err := m.acquireGate(acquire, waitSeconds > 0)
+	conn, err := m.acquireGate(acquire, key, waitSeconds > 0)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
 			return netcode.ErrRoomBusy
@@ -38,7 +49,7 @@ func (m *Matchmaker) coordinate(ctx context.Context, waitSeconds int, work func(
 		release, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
 		defer cancel()
 		var freed bool
-		if err := conn.QueryRowContext(release, `SELECT pg_advisory_unlock($1)`, matchGateKey).Scan(&freed); err != nil || !freed {
+		if err := conn.QueryRowContext(release, `SELECT pg_advisory_unlock($1)`, key).Scan(&freed); err != nil || !freed {
 			_ = conn.Raw(func(any) error { return driver.ErrBadConn })
 			outcome = errors.Join(outcome, err, errors.New("release matchmaking lock"))
 		}
@@ -46,14 +57,14 @@ func (m *Matchmaker) coordinate(ctx context.Context, waitSeconds int, work func(
 	return work()
 }
 
-func (m *Matchmaker) acquireGate(ctx context.Context, wait bool) (*sql.Conn, error) {
+func (m *Matchmaker) acquireGate(ctx context.Context, key int64, wait bool) (*sql.Conn, error) {
 	for {
 		conn, err := m.store.db.Conn(ctx)
 		if err != nil {
 			return nil, err
 		}
 		var locked bool
-		if err := conn.QueryRowContext(ctx, `SELECT pg_try_advisory_lock($1)`, matchGateKey).Scan(&locked); err != nil {
+		if err := conn.QueryRowContext(ctx, `SELECT pg_try_advisory_lock($1)`, key).Scan(&locked); err != nil {
 			// A lost reply can hide a successful acquisition.
 			_ = conn.Raw(func(any) error { return driver.ErrBadConn })
 			_ = conn.Close()
@@ -133,7 +144,12 @@ func (m *Matchmaker) candidates(ctx context.Context, mode, batch string) ([]*mat
 		query += `t.match_state IN ('preparing', 'allocating') AND t.batch_id = $2`
 		args = append(args, batch)
 	}
-	rows, err := m.store.db.QueryContext(ctx, query+` ORDER BY t.created_at, t.id LIMIT 1024`, args...)
+	limit := maxMatchQueueLimit
+	if batch != "" {
+		limit = 64
+	}
+	args = append(args, limit)
+	rows, err := m.store.db.QueryContext(ctx, query+` ORDER BY t.created_at, t.id LIMIT $`+strconv.Itoa(len(args)), args...)
 	if err != nil {
 		return nil, err
 	}
@@ -153,19 +169,47 @@ func (m *Matchmaker) prune(ctx context.Context) error {
 	if err := m.expireConfirmations(ctx); err != nil {
 		return err
 	}
-	// Retire an in-flight batch as a unit if one of its tickets expires.
-	_, err := m.store.db.ExecContext(ctx, `UPDATE match_tickets t SET match_state = 'failed'
+	_, err := m.store.db.ExecContext(ctx, `DELETE FROM match_tickets WHERE expires_at <= statement_timestamp()
+		AND match_state IN ('queued', 'matched', 'failed')`)
+	return err
+}
+
+// Placement and retirement of incomplete batches use the same mode gate.
+func (m *Matchmaker) pruneMatchPlacements(ctx context.Context, mode string) error {
+	updated, err := m.store.db.ExecContext(ctx, `UPDATE match_tickets t SET match_state = 'failed'
 		FROM (
 			SELECT DISTINCT batch_id FROM match_tickets
-			WHERE match_state IN ('preparing', 'allocating') AND expires_at <= statement_timestamp()
-		) expired WHERE expired.batch_id = t.batch_id AND t.match_state IN ('preparing', 'allocating')`)
+			WHERE mode_key = $1 AND match_state IN ('preparing', 'allocating') AND expires_at <= statement_timestamp()
+		) expired WHERE expired.batch_id = t.batch_id AND t.mode_key = $1 AND t.match_state IN ('preparing', 'allocating')`, mode)
 	if err != nil {
 		return err
 	}
-	// Confirming tickets remain present until their deadline settlement can
-	// keep a complete view of each party's votes.
-	_, err = m.store.db.ExecContext(ctx, `DELETE FROM match_tickets WHERE expires_at <= statement_timestamp() AND match_state <> 'confirming'`)
+	changed, err := updated.RowsAffected()
+	if err != nil || changed == 0 {
+		return err
+	}
+	_, err = m.store.db.ExecContext(ctx, `DELETE FROM match_tickets WHERE mode_key = $1
+		AND match_state = 'failed' AND expires_at <= statement_timestamp()`, mode)
 	return err
+}
+
+func (m *Matchmaker) expiredPlacementModes(ctx context.Context) ([]string, error) {
+	rows, err := m.store.db.QueryContext(ctx, `SELECT DISTINCT mode_key FROM match_tickets
+		WHERE match_state IN ('preparing', 'allocating') AND expires_at <= statement_timestamp()
+		ORDER BY mode_key`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var modes []string
+	for rows.Next() {
+		var mode string
+		if err := rows.Scan(&mode); err != nil {
+			return nil, err
+		}
+		modes = append(modes, mode)
+	}
+	return modes, rows.Err()
 }
 
 func (m *Matchmaker) insert(ctx context.Context, ticket *matchTicket) error {
@@ -319,6 +363,7 @@ func expectMatchChanges(result sql.Result, err error, want int) error {
 }
 
 func (m *Matchmaker) complete(ctx context.Context, tickets []*matchTicket, grants []JoinGrant) error {
+	waits := make([]float64, 0, len(tickets))
 	_, err := InTx(ctx, m.store, func(tx *sql.Tx) (struct{}, error) {
 		for _, ticket := range tickets {
 			count := len(ticket.Data.Members)
@@ -333,10 +378,18 @@ func (m *Matchmaker) complete(ctx context.Context, tickets []*matchTicket, grant
 			if err != nil {
 				return struct{}{}, err
 			}
-			updated, err := tx.ExecContext(ctx, `UPDATE match_tickets SET match_state = 'matched', payload = $1::jsonb, expires_at = $2
-				WHERE id = $3 AND batch_id = $4 AND match_state = 'allocating'`, string(body), ticket.Expires, ticket.ID, ticket.Batch)
-			if err := expectMatchChanges(updated, err, 1); err != nil {
+			var wait float64
+			err = tx.QueryRowContext(ctx, `UPDATE match_tickets SET match_state = 'matched', payload = $1::jsonb, expires_at = $2
+				WHERE id = $3 AND batch_id = $4 AND match_state = 'allocating'
+				RETURNING EXTRACT(EPOCH FROM clock_timestamp() - created_at)::double precision`, string(body), ticket.Expires, ticket.ID, ticket.Batch).Scan(&wait)
+			if IsMissing(err) {
+				return struct{}{}, ErrConflict
+			}
+			if err != nil {
 				return struct{}{}, err
+			}
+			if ticket.Data.Request.RoomID == "" {
+				waits = append(waits, wait)
 			}
 			if err := notifyMatch(ctx, tx, ticket); err != nil {
 				return struct{}{}, err
@@ -344,6 +397,9 @@ func (m *Matchmaker) complete(ctx context.Context, tickets []*matchTicket, grant
 		}
 		return struct{}{}, nil
 	})
+	if err == nil && len(waits) != 0 {
+		m.queueStats.observeWait(tickets[0].Data.Request.Mode, waits)
+	}
 	return err
 }
 
@@ -352,6 +408,34 @@ func (m *Matchmaker) count(ctx context.Context) (int, error) {
 	err := m.store.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM match_tickets
 		WHERE expires_at > statement_timestamp() AND match_state IN ('queued', 'confirming', 'preparing', 'allocating')`).Scan(&count)
 	return count, err
+}
+
+func (m *Matchmaker) countMode(ctx context.Context, mode string) (int, error) {
+	var count int
+	err := m.store.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM match_tickets WHERE mode_key = $1
+		AND expires_at > statement_timestamp() AND match_state IN ('queued', 'confirming', 'preparing', 'allocating')`, mode).Scan(&count)
+	return count, err
+}
+
+func (m *Matchmaker) queuePosition(ctx context.Context, mode string) (*matchQueuePosition, error) {
+	var position matchQueuePosition
+	err := m.store.db.QueryRowContext(ctx, `SELECT next_created_at, next_ticket_id FROM match_queue_positions WHERE mode_key = $1`, mode).
+		Scan(&position.created, &position.id)
+	if IsMissing(err) {
+		return nil, nil
+	}
+	return &position, err
+}
+
+func (m *Matchmaker) saveQueuePosition(ctx context.Context, mode string, position *matchQueuePosition) error {
+	if position == nil {
+		_, err := m.store.db.ExecContext(ctx, `DELETE FROM match_queue_positions WHERE mode_key = $1`, mode)
+		return err
+	}
+	_, err := m.store.db.ExecContext(ctx, `INSERT INTO match_queue_positions(mode_key, next_created_at, next_ticket_id)
+		VALUES ($1, $2, $3) ON CONFLICT (mode_key) DO UPDATE
+		SET next_created_at = EXCLUDED.next_created_at, next_ticket_id = EXCLUDED.next_ticket_id`, mode, position.created, position.id)
+	return err
 }
 
 func notifyMatch(ctx context.Context, tx *sql.Tx, ticket *matchTicket) error {

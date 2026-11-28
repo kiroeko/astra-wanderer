@@ -27,6 +27,7 @@ const navigation = [
   ['configs', '运营配置', SlidersHorizontal, ['configs.read', 'runtime.read']],
   ['host-config', '宿主配置', Server, ['hosts.config']],
   ['host-resources', '宿主资源', Activity, ['metrics.read']],
+  ['match-queues', '匹配队列', Activity, ['metrics.read']],
   ['audit', '审计记录', ClipboardList, ['audit.read']], ['acl', '权限模板', ShieldCheck, ['acl.manage']],
   ['staff', '运营人员', Users, ['staff.manage']],
 ];
@@ -392,6 +393,30 @@ function HostResources({ api, canPlace, action, refreshKey }) {
     </div> : <p className="details" role="status">正在采样宿主资源…</p>}
   </Card>
   <HostPlacement api={api} writable={canPlace} action={action} refreshKey={refreshKey} /></>;
+}
+
+const queueDuration = (seconds) => seconds == null ? '—' : seconds < 1 ? `${Math.round(seconds * 1000)} ms` : `${seconds.toFixed(1)} 秒`;
+
+function QueueLatency({ latency }) {
+  return <><span className="mono">{[latency.p50_seconds, latency.p95_seconds, latency.p99_seconds].map(queueDuration).join(' / ')}</span>
+    <small>{latency.samples} 个样本</small></>;
+}
+
+function MatchQueues({ api }) {
+  const view = useNodeView(api, '/v1/admin/matchmaking/queues', 5000);
+  const { report, error } = view;
+  return <Card title="匹配队列" action={<NodeViewControls view={view} refreshLabel="刷新队列" />}>
+    {error ? <p className="details notice error" role="alert">{error}</p> : report ? <>
+      <div className="details"><NodeIdentity node={report.node} />
+        <p>队列组数覆盖集群。等待与取消耗时取当前节点近 {report.window_seconds / 60} 分钟的统计区间上界。</p></div>
+      <Table headers={['玩法', '正在排队', '确认或分配中', '最早票据已等待', '匹配等待 P50 / P95 / P99', '取消 P50 / P95 / P99']}
+        empty="当前节点没有注册匹配玩法" rows={report.queues.map((queue) => <tr key={queue.mode}>
+          <td>{queue.mode}</td><td>{queue.queued_groups}</td><td>{queue.in_flight_groups}</td>
+          <td>{queueDuration(queue.oldest_queue_seconds)}</td>
+          <td><QueueLatency latency={queue.match_wait} /></td><td><QueueLatency latency={queue.cancel_latency} /></td>
+        </tr>)} />
+    </> : <p className="details" role="status">正在读取匹配队列…</p>}
+  </Card>;
 }
 
 const placementPath = '/v1/admin/host/placement';
@@ -970,6 +995,7 @@ function Console({ session, logout, api }) {
         {tab === 'storage' && <StoragePanel api={api} writable={can('storage.write')} deletable={can('storage.delete')}
           action={openConfirmation} refreshKey={assetRefresh} />}
         {tab === 'host-resources' && <HostResources api={api} canPlace={can('nodes.placement')} action={openConfirmation} refreshKey={assetRefresh} />}
+        {tab === 'match-queues' && <MatchQueues api={api} />}
         {tab === 'audit' && <Audit events={events} older={older} open={setDetails} />}
         {tab === 'acl' && <AccessTemplates page={templatePage} action={openConfirmation} more={moreTemplates} />}
         {tab === 'staff' && <StaffPanel members={staff} invites={invitations} templates={templatePage.templates}

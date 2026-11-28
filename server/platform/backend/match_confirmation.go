@@ -30,6 +30,7 @@ func (m *Matchmaker) DecideConfirmation(ctx context.Context, account, id, batch 
 		return MatchStatus{}, ErrInvalid
 	}
 	var status MatchStatus
+	var readyMode string
 	err := m.coordinate(ctx, 1, func() error {
 		ticket, slot, err := m.ticketFor(ctx, account)
 		if err != nil {
@@ -72,23 +73,23 @@ func (m *Matchmaker) DecideConfirmation(ctx context.Context, account, id, batch 
 			if err != nil {
 				return err
 			}
-			mode, found := m.rooms.modes[ticket.Data.Request.Mode]
-			if ready && found && m.matchesInline() {
-				tickets, err := m.candidates(ctx, mode.Key, batch)
-				if err != nil {
-					return err
-				}
-				if len(tickets) != 0 {
-					if err := m.assign(ctx, tickets, mode.Options.Config.MaxPlayers); err != nil {
-						m.logger.Warn("Confirmed match placement delayed", "error", err)
-					}
-				}
+			if ready {
+				readyMode = ticket.Data.Request.Mode
 			}
 		}
 		status, err = m.Current(ctx, account)
 		return err
 	})
-	if err == nil && status.State == "queued" {
+	if err != nil {
+		return status, err
+	}
+	if mode, found := m.rooms.modes[readyMode]; found && m.matchesInline() {
+		if err := m.inlineMatch(ctx, mode, batch, time.Time{}); err != nil {
+			m.logger.Warn("Confirmed match placement delayed", "error", err)
+		}
+		status, err = m.Current(ctx, account)
+	}
+	if readyMode != "" || status.State == "queued" {
 		m.requestSweep()
 	}
 	return status, err

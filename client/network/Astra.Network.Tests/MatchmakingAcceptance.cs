@@ -42,6 +42,10 @@ internal static class MatchmakingAcceptance
         var middle = await solo.MatchAsync(mode, "", spare.Id, stop: stop, options: options);
         if (first.State != "queued" || middle.State != "queued")
             throw new InvalidOperationException("A partial party entered a full eight-seat match.");
+        var queues = await solo.MatchQueuesAsync(stop);
+        if (queues.SampledAt == default || !queues.Queues.Any(queue => queue.Mode == mode &&
+                queue.QueuedGroups >= 2 && queue.OldestQueueSeconds is >= 0))
+            throw new InvalidOperationException("The queue summary did not report the waiting groups.");
         await clients[partySize].MatchAsync(mode, parties[1].Id, "", stop: stop, options: options);
 
         var wait = Stopwatch.StartNew();

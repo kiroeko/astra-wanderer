@@ -80,7 +80,7 @@
 | Nakama RPC | 状态 | Astra 当前入口 | 补齐或验收 |
 | --- | --- | --- | --- |
 | `ListMatches` | 部分 | [GET /v1/rooms][rooms]采用[房间目录筛选][room-search]按模式、空位、标签等值和排序查询。 | 复杂标签表达式及运行中更新标签需各自验收。跨宿主旧标签消失，新标签可查。[上游标签更新][up-label] |
-| `GetMatchmakerStats` | 部分 | [运营指标][operators]有全局排队组数，[匹配查询][parties]有本人票据状态。 | 提供队列级等待分布及近期完成统计，明确访问权限、采样窗口和边界。 |
+| `GetMatchmakerStats` | 部分 | 玩家可查各模式的匿名队列规模和最久等待，运营可查按处理节点的近期匹配等待与取消分布。双宿主验证可见范围。 | 上游玩家接口还会给出最近完成时间样本。Astra 将完成统计用于运营队列诊断。[队列报告](../MATCHMAKING.md#队列监控) |
 | `ListParties` | 部分 | [GET /v1/parties/current][parties]返回本人队伍。 | 可发现队伍的标签、人数过滤及分页，邀请制队伍仍由策略控制可见性。 |
 | `Healthcheck` | 已有 | [GET /healthz 与 GET /readyz][health] 分别表示进程可响应与可接纳业务。 | 排空或数据库不通时 readiness 降级。 |
 | `ListStorageObjects` | 部分 | [GET /v1/storage/{collection}][storage]按已注册集合、授权所有者和键游标分页。 | 按对象访问权限过滤，并覆盖服务端全局对象列表。 |

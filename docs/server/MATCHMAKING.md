@@ -4,7 +4,9 @@
 
 ## 集群调度
 
-组合节点和匹配节点在独立于租约、房间和奖励的循环中推进持久队列。匹配节点对本进程的申请会立即唤醒，其他节点写入的申请由每秒检查拾取。同一个 PostgreSQL 库内用会话级锁协调多个调度节点。房间节点可记录申请和玩家确认。确认批次保存提议时确定的下一阶段，最终确认可以从任一节点提交。匹配节点退出后，其他调度节点按同一批次、已保存计划和建房键继续。运营台可以核对节点角色，排空匹配节点会停止该节点领取匹配任务。[角色配置](CONFIGURATION.md#宿主和传输) · [重启验收](../../server/scripts/postgres_match_roles.py)
+组合节点和匹配节点在独立于租约、房间和奖励的循环中推进持久队列。本进程有新申请时可唤醒调度，其他节点写入的申请由每秒检查拾取。每个调度宿主可同时处理最多四种玩法，每种玩法单轮最多提出四个新分组。同库节点以玩法为单位协调搜索和分房。处理票据入队、取消、队伍变化和批次状态时仍使用共同的短操作锁。等待远端分房只占用该玩法及一个调度工作槽。[角色配置](CONFIGURATION.md#宿主和传输) · [争用回归](../../server/platform/backend/match_load_postgres_test.go)
+
+房间节点可记录申请和玩家确认。确认批次保存提议时确定的下一阶段，最终确认可以从任一节点提交。匹配节点退出后，其他调度节点按同一批次、已保存计划和建房键继续。运营台可以核对节点角色，排空匹配节点会停止该节点领取匹配任务。[重启验收](../../server/scripts/postgres_match_roles.py)
 
 远端建房单次调用最多使用当前请求剩余时间的一半。超时后，匹配仍可在原请求预算内从 PostgreSQL 查询已公布的房间，或转向下一台合格宿主。发票继续使用同一个匹配批次，同一建房请求键只公布一间房。验收覆盖远端已提交却迟答，以及替代节点先提交后原请求才到达。[真实 HTTP 与 PostgreSQL 回归](../../server/platform/backend/late_room_rpc_postgres_test.go)
 
@@ -22,7 +24,9 @@ mode.Matchmaking.Compare = func(ctx context.Context, candidate backend.MatchTick
 }
 ```
 
-比较在逐张扩展候选组时调用。回调应以当前组为输入，能够处理任意可行的前缀。应在回调返回前完成对组视图的读取。平台按地区和完整标签分桶，对查询涉及的属性建立字符串精确匹配及数值区间索引。候选以入队顺序进入搜索，入组票据两两核对硬约束。索引、候选扫描和整队搜索都接受调度上下文取消。在 PostgreSQL 给出的最多 1,024 张候选票内，每轮按固定工作预算搜索。整体预算耗尽时，同一调度进程下次从尚未尝试的票继续。候选窗口以外的排队机会和跨宿主公平性仍需负载验收。[Nakama 候选匹配源码](https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/matchmaker_process.go#L56)
+比较在逐张扩展候选组时调用。回调应以当前组为输入，能够处理任意可行的前缀。应在回调返回前完成对组视图的读取。平台按地区和完整标签分桶，对查询涉及的属性建立字符串精确匹配及数值区间索引。候选以入队顺序进入搜索，入组票据两两核对硬约束。索引、候选扫描和整队搜索都接受调度上下文取消。[Nakama 候选匹配源码](https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/matchmaker_process.go#L56)
+
+同一玩法的完整排队快照最多包含 4,096 张票，队列两端可互作候选。每种玩法另有候选扫描和组合搜索预算。预算用完时将下一个待选位置写回 PostgreSQL，另一宿主能从该位置接手。规模较大的队列成功找到分组后也推进位置。单轮搜索只探索预算内的组合，复杂条件的票据可能要等几轮。运营配置的 `matchmaking.queue_limit` 按玩法计算活跃票，含排队、待确认和正在分房的票据。[队列设置](CONFIGURATION.md#运行时设置)
 
 ## 等待阶段
 
@@ -84,3 +88,17 @@ mode.Matchmaking.Compare = func(ctx context.Context, candidate backend.MatchTick
 | 截止前删除本人票据 | 移除整张票据，批次中的其他票据回到等待队列。 |
 
 再次排队前可删除失败票据。回到队列的票据会重新确认下一批次。房间计划、建房和预留均在全员确认后开始。确认可能收到 `410 confirmation_expired`；对已被移除或已进入另一批次的旧提议请求会返回 `404`。
+
+## 队列监控
+
+玩家通过 `GET /v1/matchmaking/queues` 或 C# SDK 的 `MatchQueuesAsync` 读取匿名队列摘要。每种玩法给出 `queued_groups`、正在确认或分房的 `in_flight_groups`，以及 `oldest_queue_seconds`。最后一项在队列为空时为 `null`。节点最多缓存一秒，并返回 `sampled_at`。
+
+运营台「匹配队列」通过 `GET /v1/admin/matchmaking/queues?node={id}` 读取指定节点，要求 `metrics.read`。队列规模来自共享 PostgreSQL。延迟按处理节点统计，窗口约五分钟，展示样本数和 P50、P95、P99 桶上界。匹配等待从入队计到成功发票，直接加入指定房间的请求不计；取消延迟只统计真正删除票据的操作。[指标实现](../../server/platform/backend/match_queue_stats.go)
+
+Prometheus 可按 `mode` 和 `le` 汇总各节点的 `astra_matchmaking_wait_seconds` 和 `astra_matchmaking_cancel_latency_seconds` 直方图。`astra_matchmaking_queued_groups`、`astra_matchmaking_in_flight_groups` 和 `astra_matchmaking_oldest_queued_seconds` 是每个节点对同一共享队列的观测，按单节点查询即可。
+
+用真实 PostgreSQL、独立连接池、房间宿主和 SSE 复核超出旧窗口的配对、跨宿主接手、入队与取消的延迟。队列达到 4,096 张票时，额外入队被拒绝，排在末尾的两张相容票仍可成组。阻塞一个玩法的实际分房请求时，另一玩法仍可入队、成组、取消。带 1,100 张互不匹配旧票的本机用例连续三轮测得入队 p95 为 7–8 毫秒、取消 p95 为 29–30 毫秒。从启动调度到经 SSE 观察到八组配对结果的 p95 为 1.46–1.50 秒。每轮包含 40 次入队、24 次取消和 16 个匹配结果。用例可通过以下命令重跑。
+
+```powershell
+python -B server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04 -- github.com/kiroeko/astra-wanderer/server/platform/backend -run '^TestPostgresMatchHotQueue' -v
+```

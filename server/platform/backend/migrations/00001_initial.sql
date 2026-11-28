@@ -384,6 +384,12 @@ CREATE INDEX match_expiry ON match_tickets (expires_at);
 CREATE INDEX match_retry ON match_tickets (match_state, retry_at);
 CREATE INDEX match_confirm_deadline ON match_tickets (match_state, confirm_until, batch_id);
 
+CREATE TABLE match_queue_positions (
+    mode_key VARCHAR(64) COLLATE "C" PRIMARY KEY,
+    next_created_at TIMESTAMPTZ(6) NOT NULL,
+    next_ticket_id VARCHAR(64) COLLATE "C" NOT NULL
+);
+
 CREATE TABLE match_ticket_members (
     account_id VARCHAR(64) COLLATE "C" PRIMARY KEY CHECK (octet_length(account_id) = char_length(account_id)),
     ticket_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(ticket_id) = char_length(ticket_id)),

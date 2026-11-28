@@ -113,6 +113,21 @@ func TestMatchSearchCancellationDiscardsCompatibleGroup(t *testing.T) {
 	}
 }
 
+func TestMatchSearchContinuesAfterResponsiveCompareUsesItsBudget(t *testing.T) {
+	now := time.Unix(100, 0)
+	queue := make([]*matchTicket, 24)
+	for i := range queue {
+		queue[i] = queuedParty(fmt.Sprintf("ticket-%02d", i), 1, 2, now)
+	}
+	result, err := searchMatch(t.Context(), queue, 2, now, MatchPolicy{Compare: func(context.Context, MatchTicketView, MatchGroupView) bool {
+		time.Sleep(10 * time.Millisecond)
+		return false
+	}}, 0)
+	if err != nil || len(result.group) != 0 || result.resume == nil || result.resume.index(queue) == 0 {
+		t.Fatalf("slow cooperative comparison lost its resume position: %+v / %v", result, err)
+	}
+}
+
 func TestMatchSearchSweepContinuesPastIncompatibleHead(t *testing.T) {
 	now := time.Unix(100, 0)
 	queue := incompatibleMatchPairs(now, 8, 1016)

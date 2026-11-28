@@ -10,6 +10,7 @@ const (
 	runtimePrefix      = "/runtime/"
 	matchQueueLimit    = "matchmaking.queue_limit"
 	matchTicketSeconds = "matchmaking.ticket_seconds"
+	maxMatchQueueLimit = 4096
 )
 
 // The resource describes exactly where and when a saved value takes effect.
@@ -27,7 +28,7 @@ type runtimeSetting struct {
 }
 
 var runtimeCatalog = map[string]runtimeSetting{
-	matchQueueLimit:    {Key: matchQueueLimit, Label: "匹配排队组数上限", Scope: "集群", Effect: "新匹配申请入队时生效，设为 0 暂停新申请。", Unit: "组", Default: 1024, Minimum: 0, Maximum: 1024},
+	matchQueueLimit:    {Key: matchQueueLimit, Label: "每种玩法的匹配排队组数上限", Scope: "集群内每种玩法", Effect: "新匹配申请入队时生效，设为 0 暂停新申请。", Unit: "组", Default: 1024, Minimum: 0, Maximum: maxMatchQueueLimit},
 	matchTicketSeconds: {Key: matchTicketSeconds, Label: "新匹配票据有效期", Scope: "集群", Effect: "新建匹配票据时生效，已入队票据使用签发时的到期时间。", Unit: "秒", Default: 180, Minimum: 10, Maximum: 3600},
 }
 
