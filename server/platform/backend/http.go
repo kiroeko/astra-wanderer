@@ -258,45 +258,6 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 	return api, nil
 }
 
-func (a *API) Maintain(ctx context.Context) {
-	if d := a.rooms.directory; d != nil {
-		if err := d.renew(ctx); err != nil {
-			a.logger.Error("Room host lease renewal failed", "error", err)
-		}
-	}
-	if err := a.rooms.Reap(ctx); err != nil {
-		a.logger.Error("Room cleanup delayed", "error", err)
-	}
-	if err := a.rooms.refreshDirectory(ctx); err != nil {
-		a.logger.Error("Room directory update delayed", "error", err)
-	}
-	if err := a.rooms.refreshRoomChatPresence(ctx); err != nil {
-		a.logger.Error("Room chat member update delayed", "error", err)
-	}
-	if err := a.rooms.refreshWorlds(ctx); err != nil {
-		a.logger.Error("Saved world update delayed", "error", err)
-	}
-	if err := a.FlushRewards(ctx); err != nil {
-		a.logger.Error("Reward settlement delayed", "error", err)
-	}
-	if err := a.store.settleTournaments(ctx); err != nil {
-		a.logger.Error("Tournament settlement delayed", "error", err)
-	}
-	if err := a.store.prunePartyApplications(ctx); err != nil {
-		a.logger.Warn("Party application cleanup delayed", "error", err)
-	}
-	if err := a.store.prunePartyData(ctx); err != nil {
-		a.logger.Warn("Party data cleanup delayed", "error", err)
-	}
-}
-
-func (a *API) FlushRewards(ctx context.Context) error {
-	if a.rewards == nil {
-		return nil
-	}
-	return a.rewards.Flush(ctx)
-}
-
 // RunScoreboardResets runs registered settlements outside the host lease loop.
 func (a *API) RunScoreboardResets(ctx context.Context) {
 	if a.scoreboardResets != nil {
@@ -309,13 +270,6 @@ func (a *API) RunTournamentLifecycle(ctx context.Context) {
 	if a.tournamentLifecycle != nil {
 		a.tournamentLifecycle.Run(ctx, a.logger)
 	}
-}
-
-func (a *API) RewardWake() <-chan struct{} {
-	if a.rewards == nil {
-		return nil
-	}
-	return a.rewards.wake
 }
 
 func validOrigin(origin string) bool {

@@ -34,18 +34,10 @@ func TestPostgresMatchHotQueueAcrossWindows(t *testing.T) {
 		maintenance.Wait()
 	}()
 	for _, host := range []*API{roomAPI, first, second} {
+		maintenance.Go(func() { host.RunMaintenance(ctx) })
 		maintenance.Go(func() {
-			ticker := time.NewTicker(2 * time.Second)
-			defer ticker.Stop()
-			for {
-				select {
-				case <-ticker.C:
-					work, stop := context.WithTimeout(ctx, time.Second)
-					host.Maintain(work)
-					stop()
-				case <-ctx.Done():
-					return
-				}
+			if err := host.RunHostLease(ctx); err != nil {
+				t.Error(err)
 			}
 		})
 	}

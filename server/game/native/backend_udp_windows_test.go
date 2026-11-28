@@ -279,16 +279,7 @@ func TestBackendHTTPAndManagedUDP(t *testing.T) {
 		}()
 		go func() {
 			defer close(done)
-			ticker := time.NewTicker(100 * time.Millisecond)
-			defer ticker.Stop()
-			for {
-				select {
-				case <-settlement.Done():
-					return
-				case <-ticker.C:
-					api.Maintain(settlement)
-				}
-			}
+			api.RunMaintenance(settlement)
 		}()
 		output, err := exec.CommandContext(ctx, "dotnet", client, "backend", host.URL).CombinedOutput()
 		stop()

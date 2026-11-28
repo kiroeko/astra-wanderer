@@ -399,6 +399,10 @@ func supervise(stop context.Context, logger *slog.Logger, server *http.Server, l
 		defer workers.Done()
 		api.RunAnalyticsMaintenance(runCtx)
 	}()
+	workers.Go(func() { api.RunMaintenance(runCtx) })
+	leaseExited := make(chan error, 1)
+	var leaseDone <-chan error = leaseExited
+	workers.Go(func() { leaseExited <- api.RunHostLease(runCtx) })
 	defer func() {
 		cancel()
 		workers.Wait()
@@ -417,20 +421,11 @@ func supervise(stop context.Context, logger *slog.Logger, server *http.Server, l
 		}
 		httpDone <- server.Serve(listener)
 	}()
-	reap := time.NewTicker(2 * time.Second)
-	defer reap.Stop()
 	var renew <-chan time.Time
 	if refreshUDP != nil {
 		ticker := time.NewTicker(time.Hour)
 		defer ticker.Stop()
 		renew = ticker.C
-	}
-	flushRewards := func() {
-		work, done := context.WithTimeout(runCtx, time.Second)
-		defer done()
-		if err := api.FlushRewards(work); err != nil {
-			logger.Error("Reward settlement delayed", "error", err)
-		}
 	}
 	var result error
 	for running := true; running; {
@@ -445,19 +440,13 @@ func supervise(stop context.Context, logger *slog.Logger, server *http.Server, l
 			result = err
 			networkDone = nil
 			running = false
-		case <-api.RewardWake():
-			flushRewards()
+		case err := <-leaseDone:
+			result = err
+			leaseDone = nil
+			running = false
 		case <-renew:
 			if err := refreshUDP(); err != nil {
 				logger.Error("GNS host certificate renewal failed", "error", err)
-			}
-		case <-reap.C:
-			work, done := context.WithTimeout(runCtx, time.Second)
-			api.Maintain(work)
-			done()
-			if !rooms.LeaseActive() {
-				result = errors.New("cluster node lease expired")
-				running = false
 			}
 		}
 	}
@@ -484,13 +473,10 @@ func supervise(stop context.Context, logger *slog.Logger, server *http.Server, l
 					result = errors.Join(result, err)
 					networkDone = nil
 					draining = false
-				case <-api.RewardWake():
-					flushRewards()
-				case <-reap.C:
-					work, done := context.WithTimeout(ctx, time.Second)
-					api.Maintain(work)
-					done()
-					draining = rooms.LeaseActive() && ctx.Err() == nil
+				case err := <-leaseDone:
+					result = errors.Join(result, err)
+					leaseDone = nil
+					draining = false
 				}
 			}
 			timer.Stop()
@@ -508,7 +494,11 @@ func supervise(stop context.Context, logger *slog.Logger, server *http.Server, l
 		workers.Wait()
 		settle, finishSettlement := context.WithTimeout(context.Background(), 5*time.Second)
 		defer finishSettlement()
-		result = errors.Join(result, rooms.Reap(settle), api.FlushRewards(settle))
+		var reaped, flushed error
+		workers.Go(func() { reaped = rooms.Reap(settle) })
+		workers.Go(func() { flushed = api.FlushRewards(settle) })
+		workers.Wait()
+		result = errors.Join(result, reaped, flushed)
 		if httpDone != nil {
 			if err := <-httpDone; !errors.Is(err, http.ErrServerClosed) {
 				result = errors.Join(result, err)
