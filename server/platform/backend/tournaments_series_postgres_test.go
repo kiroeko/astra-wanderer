@@ -123,6 +123,9 @@ func TestPostgresTournamentSeriesReopensAndSettlesIsolatedInstances(t *testing.T
 			t.Fatal(err)
 		}
 	}
+	if err := second.settlePendingRewards(ctx); err != nil {
+		t.Fatal(err)
+	}
 	for _, expected := range []struct {
 		instance  Tournament
 		character Character

@@ -107,10 +107,14 @@ func TestPostgresTournamentLifecycleDeliveryAndSettlement(t *testing.T) {
 	if err := first.settlePendingRewards(ctx); err != nil {
 		t.Fatal(err)
 	}
+	at(one.EndsAt.Add(10 * time.Second))
 	if err := second.settleTournaments(ctx); err != nil {
 		t.Fatal(err)
 	}
 	assertTournamentLifecycleDispatch(t, ctx, peer, 8, 3)
+	if err := first.settlePendingRewards(ctx); err != nil {
+		t.Fatal(err)
+	}
 	if assets, err := second.Inventory(ctx, winner.AccountID, winner.ID); err != nil || assets.Currencies[GoldCurrency] != 52 ||
 		len(assets.Items) != 1 || assets.Items[0] != definition.RewardItem {
 		t.Fatalf("lifecycle modified the normal championship payout: %+v, %v", assets, err)

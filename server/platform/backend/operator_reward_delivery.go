@@ -18,6 +18,7 @@ type rewardDelivery struct {
 	ID             string     `json:"id"`
 	Mode           string     `json:"mode"`
 	Room           string     `json:"room_id,omitempty"`
+	Tournament     string     `json:"tournament_id,omitempty"`
 	State          string     `json:"state"`
 	Failure        string     `json:"failure_code,omitempty"`
 	Attempts       int64      `json:"attempts"`
@@ -31,13 +32,13 @@ type rewardDelivery struct {
 const rewardDeliveryState = `CASE WHEN o.blocked_at IS NOT NULL THEN 'blocked'
 	WHEN o.attempt_count > 0 THEN 'retrying' ELSE 'pending' END`
 
-const rewardDeliveryProjection = `o.result_id, o.mode_key, COALESCE(r.room_id, ''), ` + rewardDeliveryState + `,
+const rewardDeliveryProjection = `o.result_id, o.mode_key, COALESCE(r.room_id, ''), COALESCE(o.tournament_id, ''), ` + rewardDeliveryState + `,
 	COALESCE(o.failure_code, ''), o.attempt_count, o.count_win, r.score_committed_at IS NOT NULL, o.occurred_at,
 	o.attempted_at, CASE WHEN o.blocked_at IS NULL THEN o.retry_at END`
 
 func scanRewardDelivery(row rowScanner) (rewardDelivery, error) {
 	var delivery rewardDelivery
-	err := row.Scan(&delivery.ID, &delivery.Mode, &delivery.Room, &delivery.State, &delivery.Failure,
+	err := row.Scan(&delivery.ID, &delivery.Mode, &delivery.Room, &delivery.Tournament, &delivery.State, &delivery.Failure,
 		&delivery.Attempts, &delivery.CountWin, &delivery.ScoreCommitted, &delivery.OccurredAt, &delivery.AttemptedAt, &delivery.RetryAt)
 	if IsMissing(err) {
 		return rewardDelivery{}, ErrNotFound
@@ -47,7 +48,8 @@ func scanRewardDelivery(row rowScanner) (rewardDelivery, error) {
 
 func readRewardDelivery(ctx context.Context, db rowQuery, id string) (rewardDelivery, error) {
 	return scanRewardDelivery(db.QueryRowContext(ctx, `SELECT `+rewardDeliveryProjection+` FROM reward_outbox o
-		LEFT JOIN room_reward_results r ON r.id = o.result_id WHERE o.result_id = $1 AND r.committed_at IS NULL`, id))
+		LEFT JOIN room_reward_results r ON r.id = o.result_id LEFT JOIN tournaments t ON t.id = o.tournament_id
+		WHERE o.result_id = $1 AND r.committed_at IS NULL AND t.payout_completed_at IS NULL`, id))
 }
 
 func (a *API) registerRewardDeliveryRoutes() {
@@ -80,8 +82,8 @@ func (a *API) listOperatorRewardDeliveries(w http.ResponseWriter, r *http.Reques
 		return err
 	}
 	rows, err := a.store.db.QueryContext(r.Context(), `SELECT `+rewardDeliveryProjection+` FROM reward_outbox o
-		LEFT JOIN room_reward_results r ON r.id = o.result_id WHERE o.result_id > $1
-		AND r.committed_at IS NULL
+		LEFT JOIN room_reward_results r ON r.id = o.result_id LEFT JOIN tournaments t ON t.id = o.tournament_id
+		WHERE o.result_id > $1 AND r.committed_at IS NULL AND t.payout_completed_at IS NULL
 		AND ($2 = '' OR o.mode_key = $2) AND ($3 = '' OR (`+rewardDeliveryState+`) = $3)
 		ORDER BY o.result_id LIMIT $4`, after, mode, state, limit+1)
 	if err != nil {
@@ -135,9 +137,11 @@ func (a *API) retryOperatorRewardDelivery(w http.ResponseWriter, r *http.Request
 	retry, err := recordOperatorChange(ctx, a.store, actor, rewardDeliveryRetryPermission, r.Header.Get("Idempotency-Key"),
 		rewardDeliveryRetryAction, id, input.Reason, nil, func(tx *sql.Tx) (rewardDelivery, error) {
 			var target string
-			err := tx.QueryRowContext(ctx, `UPDATE reward_outbox SET retry_at = statement_timestamp(), blocked_at = NULL
+			err := tx.QueryRowContext(ctx, `UPDATE reward_outbox o SET retry_at = statement_timestamp(), blocked_at = NULL
 				WHERE result_id = $1 AND attempt_count > 0 AND NOT EXISTS (
 					SELECT 1 FROM room_reward_results WHERE id = $1 AND committed_at IS NOT NULL
+				) AND NOT EXISTS (
+					SELECT 1 FROM tournaments WHERE id = o.tournament_id AND payout_completed_at IS NOT NULL
 				) RETURNING result_id`, id).Scan(&target)
 			if IsMissing(err) {
 				if _, readErr := readRewardDelivery(ctx, tx, id); readErr != nil {

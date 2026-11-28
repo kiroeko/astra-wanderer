@@ -1,6 +1,6 @@
 # 单次赛事与周期赛事
 
-赛事按角色报名。默认 `scoring: "wins"` 在排位模式中按权威房间结果记胜场，胜场降序排列，同分按角色 ID 升序。至少一胜的第一名获得冠军奖励。显式计分赛事使用玩法提交的主分和次分。赛程结束五秒后尝试结算。默认胜场赛事等待当期已登记房间结果完成记分，房间奖励可独立发放。待结算实例每批有上限，领取后推迟该实例下次尝试，让其他已结束赛事继续结算。冠军奖与冠军结果使用同一事务，跨宿主重试时只发放一次。 [赛事实现](../../server/platform/backend/tournaments.go) · [结算故障回归](../../server/platform/backend/reward_settlement_postgres_test.go)
+赛事按角色报名。默认 `scoring: "wins"` 在排位模式中按权威房间结果记胜场，胜场降序排列，同分按角色 ID 升序。至少一胜的第一名获得冠军奖励。显式计分赛事使用玩法提交的主分和次分。赛程结束五秒后尝试结算。默认胜场赛事等待当期已登记房间结果完成记分，房间奖励可独立发放。待结算实例每批有上限，领取后推迟该实例下次尝试，让其他已结束赛事继续结算。最终冠军和冠军奖待发任务在同一事务登记，资产、流水和通知由奖励后台在独立事务发放。跨宿主重试只发放一次。 [赛事实现](../../server/platform/backend/tournaments.go) · [结算故障回归](../../server/platform/backend/reward_settlement_postgres_test.go)
 
 受信 Go 可用 `Store.LookupTournaments(ctx, ids)` 一次按实例 ID 读取最多 64 个赛事定义。结果按首次请求顺序去重，省略缺失记录，保留已经结束或取消的实例。[双宿主回归](../../server/platform/backend/definition_lookup_postgres_test.go)
 
@@ -85,6 +85,8 @@
 结算完成后，运营查询返回 `historical_editable: true`。在同一条 `PUT` 或 `DELETE` 请求中加 `historical: true`，可更正或隐藏该实例的公开成绩。历史隐藏通过 `historical_hidden` 标识，原有的参赛资格通过 `disqualified` 显示。结算冠军、奖励流水、原成绩、尝试次数和延迟回调读取的最终排名均保留。历史操作分别记录审计，修改需使用最新修订和原实例 ID。[赛后回归](../../server/platform/backend/operator_tournament_rank_postgres_test.go)
 
 ## 开放和结束回调
+
+结束回调观察已提交的最终名次与冠军。冠军奖发放由奖励队列独立执行，可按赛事 ID 在运营投递列表查看。 [奖励投递诊断](BACKEND.md#奖励投递诊断)
 
 业务层可通过 `Store.RegisterTournamentLifecycleListener(ctx, listenerKey)` 登记受信 Go 回调。监听器覆盖单次和周期赛事，从首次登记时刻开始接收边界。多个用途可以使用不同的监听键。同一监听键在所有参与宿主上应对应相同的处理逻辑。重复登记保留初次生效时间和已完成的投递。
 

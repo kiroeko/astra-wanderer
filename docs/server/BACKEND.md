@@ -155,7 +155,7 @@ HTTP 使用 `/v1`。客户端注册 `POST /v1/accounts`，用 `POST /v1/sessions
 
 ##### 奖励投递诊断
 
-运营凭 `rewards.read` 调用 `GET /v1/admin/reward-deliveries` 或 `GET /v1/admin/reward-deliveries/{id}` 查未交付任务。列表可按玩法 `mode` 和状态 `state` 筛选，以 `next` 续页。单笔显示结果 ID、来源房间、计分是否已提交、尝试次数、最近尝试时间及下次时间。故障代码区分资产容量、无法验证的原始意图、结果冲突、找不到收件角色和交付失败。任务详情使用摘要字段，故障原文保留在服务端日志。
+运营凭 `rewards.read` 调用 `GET /v1/admin/reward-deliveries` 或 `GET /v1/admin/reward-deliveries/{id}` 查未交付任务。列表可按玩法 `mode` 和状态 `state` 筛选，以 `next` 续页。单笔显示结果 ID、来源房间或赛事、计分是否已提交、尝试次数、最近尝试时间及下次时间。冠军奖的投递键为 `championship.<赛事ID>`。故障代码区分资产容量、无法验证的原始意图、结果冲突、找不到收件角色和交付失败。任务详情使用摘要字段，故障原文保留在服务端日志。
 
 宿主领取任务后立即推迟再次领取时间，处理较慢时其他宿主可继续领取其他任务。资产容量会自动重试，内容校验失败的任务暂停领取。管理员可用 `rewards.retry` 向 `POST /v1/admin/reward-deliveries/{id}/retry` 传入 `{"reason":"已核对容量"}` 和 `Idempotency-Key`，令后台尽快重试原意图。动作与审计同事务提交。使用原请求键重试返回同一处置回执，即使该笔奖励已经送达。重试仍执行原内容校验。 [双宿主运营回归](../../server/platform/backend/operator_reward_delivery_postgres_test.go)
 

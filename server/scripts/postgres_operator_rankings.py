@@ -203,7 +203,11 @@ def check_historical_tournament(entry, host, admin, postgres, instance, players,
     settlement = page["tournament"]
     if settlement["winner"] != players[0] or not page["historical_editable"] or page["editable"]:
         raise RuntimeError("settled tournament exposed the wrong winner or moderation mode")
+    deadline = time.monotonic() + 10
     before = tournament_reward_rows(postgres, instance)
+    while not before and time.monotonic() < deadline:
+        time.sleep(0.2)
+        before = tournament_reward_rows(postgres, instance)
     if before != [f"{players[0]}|1"]:
         raise RuntimeError("original tournament winner did not receive the real reward")
     expect_http(409, lambda: request(entry, path, {k: v for k, v in repair.items() if k != "historical"},

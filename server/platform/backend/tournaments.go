@@ -272,7 +272,7 @@ func (s *Store) settleTournament(ctx context.Context, id string) error {
 			return struct{}{}, err
 		}
 		if winner != "" {
-			if err := payTournament(ctx, tx, t, winner); err != nil {
+			if err := stageTournamentPayout(ctx, tx, t, winner); err != nil {
 				return struct{}{}, err
 			}
 		}
@@ -285,24 +285,6 @@ func (s *Store) settleTournament(ctx context.Context, id string) error {
 		return struct{}{}, enqueueTournamentPhase(ctx, tx, t.ID, TournamentEnded, t.EndsAt)
 	})
 	return err
-}
-
-func payTournament(ctx context.Context, tx *sql.Tx, t Tournament, winner string) error {
-	owners, err := lockEconomyCharacters(ctx, tx, []string{winner})
-	if err != nil {
-		return err
-	}
-	if t.RewardItem.Quantity > 0 {
-		if err := AddItem(ctx, tx, winner, t.RewardItem); err != nil {
-			return err
-		}
-	}
-	if _, err := applyWalletAndRecord(ctx, tx, winner, "tournament", t.ID, goldWalletDelta(t.RewardGold), t.RewardItem); err != nil {
-		return err
-	}
-	return notify(ctx, tx, owners[winner], "tournament/"+t.ID, "tournament_reward", map[string]any{
-		"tournament_id": t.ID, "character_id": winner, "gold": t.RewardGold, "item": t.RewardItem,
-	})
 }
 
 func (a *API) registerTournamentRoutes() {

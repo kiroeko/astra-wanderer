@@ -19,8 +19,9 @@ var (
 )
 
 type rewardIntent struct {
-	FormatVersion uint32     `json:"format_version"`
-	Data          RoomReward `json:"data"`
+	FormatVersion uint32                  `json:"format_version"`
+	Data          *RoomReward             `json:"data,omitempty"`
+	Championship  *tournamentPayoutIntent `json:"championship,omitempty"`
 }
 
 func (s *Store) stageRoomReward(ctx context.Context, result RoomReward) error {
@@ -28,7 +29,7 @@ func (s *Store) stageRoomReward(ctx context.Context, result RoomReward) error {
 	if err != nil {
 		return err
 	}
-	encoded, err := json.Marshal(rewardIntent{FormatVersion: rewardIntentFormat, Data: result})
+	encoded, err := json.Marshal(rewardIntent{FormatVersion: rewardIntentFormat, Data: &result})
 	if err != nil {
 		return err
 	}
@@ -108,7 +109,7 @@ func (s *Store) deliverReward(ctx context.Context, item pendingReward) error {
 	if err := json.Unmarshal(item.data, &envelope); err != nil {
 		return fmt.Errorf("%w: %w", errRewardIntentUnreadable, err)
 	}
-	if envelope.FormatVersion != rewardIntentFormat || envelope.Data.ID != item.key {
+	if envelope.FormatVersion != rewardIntentFormat || (envelope.Data == nil) == (envelope.Championship == nil) {
 		return fmt.Errorf("%w: %w", errRewardIntentUnreadable, ErrInvalid)
 	}
 	// PostgreSQL JSONB can reorder object keys. Hash the original canonical shape.
@@ -120,7 +121,18 @@ func (s *Store) deliverReward(ctx context.Context, item pendingReward) error {
 	if !bytes.Equal(item.hash, digest[:]) {
 		return fmt.Errorf("%w: %w", errRewardIntentUnreadable, ErrConflict)
 	}
-	if err := s.ApplyRoomReward(ctx, envelope.Data); err != nil {
+	if envelope.Data != nil {
+		if envelope.Data.ID != item.key {
+			return fmt.Errorf("%w: %w", errRewardIntentUnreadable, ErrInvalid)
+		}
+		err = s.ApplyRoomReward(ctx, *envelope.Data)
+	} else {
+		if tournamentRewardKey(envelope.Championship.Tournament) != item.key {
+			return fmt.Errorf("%w: %w", errRewardIntentUnreadable, ErrInvalid)
+		}
+		err = s.deliverTournamentPayout(ctx, *envelope.Championship)
+	}
+	if err != nil {
 		return err
 	}
 	_, err = s.db.ExecContext(ctx, `DELETE FROM reward_outbox WHERE result_id = $1 AND payload_hash = $2`, item.key, item.hash)

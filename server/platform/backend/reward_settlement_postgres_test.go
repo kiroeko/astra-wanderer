@@ -127,3 +127,78 @@ func TestPostgresBlockedTournamentsYieldToIndependentSettlement(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestPostgresChampionshipPayoutCanRecoverAfterStandingCloses(t *testing.T) {
+	store, peer := testPostgresStore(t), testPostgresStore(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	at := testPostgresRankClock(t, ctx, store, peer)
+	at(now)
+	player, character := roomTestPlayer(t, ctx, store)
+	event, err := store.createTournament(ctx, player.ID, TournamentSchedule{
+		Mode: "champion-" + rand.Text(), Name: "Champion payout", StartsAt: now.Add(-time.Minute),
+		EndsAt: now.Add(20 * time.Second), RewardGold: 2, RewardItem: ItemStack{Key: "champion-ribbon", Quantity: 1},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.enterTournament(ctx, event.ID, player.ID, character.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := peer.RecordTournamentAttempt(ctx, event.ID, character.ID, rand.Text(), true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.ExecContext(ctx, `INSERT INTO wallets (character_id, currency_key, balance) VALUES ($1,'gold',$2)`,
+		character.ID, maxWalletBalance); err != nil {
+		t.Fatal(err)
+	}
+	at(event.EndsAt.Add(5 * time.Second))
+	if err := peer.settleTournament(ctx, event.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.settlePendingRewards(ctx); !errors.Is(err, errRewardAssetCapacity) {
+		t.Fatalf("championship payout should wait for wallet capacity: %v", err)
+	}
+	deliveryKey := tournamentRewardKey(event.ID)
+	delivery, err := readRewardDelivery(ctx, peer.db, deliveryKey)
+	if err != nil || delivery.Tournament != event.ID || delivery.Room != "" || delivery.Failure != "asset_capacity" {
+		t.Fatalf("championship diagnostic: %+v, %v", delivery, err)
+	}
+	closed, err := scanTournament(store.db.QueryRowContext(ctx, `SELECT `+tournamentColumns+` FROM tournaments WHERE id = $1`, event.ID))
+	if err != nil || closed.SettledAt == nil || closed.Winner != character.ID {
+		t.Fatalf("winner depends on available wallet space: %+v, %v", closed, err)
+	}
+	bag, err := store.Inventory(ctx, player.ID, character.ID)
+	if err != nil || len(bag.Items) != 0 {
+		t.Fatalf("failed asset transaction granted the item: %+v, %v", bag, err)
+	}
+	if _, err := store.db.ExecContext(ctx, `UPDATE wallets SET balance = balance - 2 WHERE character_id = $1 AND currency_key = 'gold'`,
+		character.ID); err != nil {
+		t.Fatal(err)
+	}
+	at(event.EndsAt.Add(time.Minute))
+	done := make(chan error, 2)
+	for _, host := range []*Store{store, peer} {
+		go func() { done <- host.settlePendingRewards(ctx) }()
+	}
+	for range 2 {
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := peer.settleTournament(ctx, event.ID); err != nil {
+		t.Fatal(err)
+	}
+	bag, err = peer.Inventory(ctx, player.ID, character.ID)
+	if err != nil || bag.Currencies[GoldCurrency] != maxWalletBalance || len(bag.Items) != 1 || bag.Items[0] != event.RewardItem {
+		t.Fatalf("recovered championship prize should be issued once: %+v, %v", bag, err)
+	}
+	var ledger, notices int
+	err = peer.db.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM asset_ledger WHERE source = 'tournament' AND receipt_id = $1),
+		(SELECT COUNT(*) FROM notifications WHERE account_id = $2 AND event_key = 'tournament/' || $1)`, event.ID, player.ID).
+		Scan(&ledger, &notices)
+	if err != nil || ledger != 1 || notices != 1 {
+		t.Fatalf("recovered prize ledger=%d notifications=%d: %v", ledger, notices, err)
+	}
+}

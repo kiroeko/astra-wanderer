@@ -589,6 +589,7 @@ CREATE TABLE reward_outbox (
     result_id VARCHAR(128) COLLATE "C" PRIMARY KEY CHECK (octet_length(result_id) = char_length(result_id)),
     mode_key VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(mode_key) = char_length(mode_key)),
     count_win BOOLEAN NOT NULL,
+    tournament_id VARCHAR(64) COLLATE "C" NULL CHECK (tournament_id IS NULL OR NOT count_win),
     occurred_at TIMESTAMPTZ(6) NOT NULL,
     payload JSONB NOT NULL,
     payload_hash BYTEA NOT NULL CHECK (octet_length(payload_hash) = 32),
@@ -1103,6 +1104,7 @@ CREATE TABLE tournaments (
     settled_at TIMESTAMPTZ(6) NULL,
     canceled_at TIMESTAMPTZ(6) NULL,
     settlement_retry_at TIMESTAMPTZ(6) NULL,
+    payout_completed_at TIMESTAMPTZ(6) NULL CHECK (payout_completed_at IS NULL OR settled_at IS NOT NULL),
     series_id VARCHAR(64) COLLATE "C" NULL CHECK (octet_length(series_id) = char_length(series_id)),
     one_off_name VARCHAR(32) COLLATE astra_display_name GENERATED ALWAYS AS (CASE WHEN series_id IS NULL THEN name END) STORED,
     CONSTRAINT tournament_schedule UNIQUE (mode_key, starts_at, one_off_name),
@@ -1121,6 +1123,9 @@ CREATE INDEX tournament_settlement ON tournaments ((COALESCE(settlement_retry_at
     WHERE settled_at IS NULL AND canceled_at IS NULL;
 CREATE INDEX tournament_open_schedule ON tournaments (starts_at, id) WHERE NOT open_event_queued AND canceled_at IS NULL;
 CREATE INDEX tournaments_winner_id_fk_idx ON tournaments (winner_id);
+ALTER TABLE reward_outbox ADD CONSTRAINT reward_outbox_tournament
+    FOREIGN KEY (tournament_id) REFERENCES tournaments(id) ON DELETE CASCADE;
+CREATE INDEX reward_outbox_tournament_idx ON reward_outbox (tournament_id) WHERE tournament_id IS NOT NULL;
 
 CREATE TABLE tournament_entries (
     tournament_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(tournament_id) = char_length(tournament_id)),

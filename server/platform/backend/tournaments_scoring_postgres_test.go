@@ -185,6 +185,9 @@ func TestPostgresTournamentScoringAcrossHosts(t *testing.T) {
 	if err != nil || len(original) != 3 || original[0].Character != c1.ID || original[2].Character != c2.ID || original[2].Score != 0 {
 		t.Fatalf("publication mutated the final source: %+v %v", original, err)
 	}
+	if err := peer.settlePendingRewards(ctx); err != nil {
+		t.Fatal(err)
+	}
 	winner, err := peer.Inventory(ctx, p1.ID, c1.ID)
 	if err != nil || winner.Currencies[GoldCurrency] != 70 {
 		t.Fatalf("winner reward changed or duplicated: %+v %v", winner, err)

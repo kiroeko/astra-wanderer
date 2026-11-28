@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -73,7 +74,7 @@ func (result RoomReward) normalized() (RoomReward, error) {
 	result.Characters = slices.Clone(result.Characters)
 	slices.Sort(result.Characters)
 	// The longest notification key is "reward/" + ID + "/" + a 64-byte character key.
-	if !ValidKey(result.ID, 118) || !ValidKey(result.Source, 16) ||
+	if !ValidKey(result.ID, 118) || strings.HasPrefix(result.ID, tournamentRewardPrefix) || !ValidKey(result.Source, 16) ||
 		result.NotificationKind != "" && !ValidKey(result.NotificationKind, 32) ||
 		!ValidKey(result.Room, 64) || !ValidKey(result.Mode, 64) || result.Epoch == 0 || result.Tick == 0 || result.OccurredAt.IsZero() ||
 		len(result.Characters) == 0 || len(result.Characters) > 64 || (Payout{Gold: result.Gold, Item: result.Item}).Validate() != nil {
@@ -155,10 +156,7 @@ func (s *Store) deliverRoomResultAssets(ctx context.Context, result RoomReward, 
 		for _, id := range recipients {
 			if result.Item.Quantity > 0 {
 				if err := AddItem(ctx, tx, id, result.Item); err != nil {
-					if SQLState(err) == "23514" {
-						err = fmt.Errorf("%w: %w", errRewardAssetCapacity, err)
-					}
-					return struct{}{}, err
+					return struct{}{}, rewardItemError(err)
 				}
 			}
 			if _, err := tx.ExecContext(ctx, `INSERT INTO room_reward_receipts (result_id, character_id, gold, item_key, quantity)
@@ -166,10 +164,7 @@ func (s *Store) deliverRoomResultAssets(ctx context.Context, result RoomReward, 
 				return struct{}{}, err
 			}
 			if _, err := applyWalletAndRecord(ctx, tx, id, result.Source, key, goldWalletDelta(result.Gold), result.Item); err != nil {
-				if errors.Is(err, ErrConflict) {
-					err = fmt.Errorf("%w: %w", errRewardAssetCapacity, err)
-				}
-				return struct{}{}, err
+				return struct{}{}, rewardWalletError(err)
 			}
 			if result.NotificationKind == "" {
 				continue
@@ -182,6 +177,20 @@ func (s *Store) deliverRoomResultAssets(ctx context.Context, result RoomReward, 
 		_, err = tx.ExecContext(ctx, `UPDATE room_reward_results SET committed_at = statement_timestamp() WHERE id = $1`, key)
 		return struct{}{}, err
 	})
+	return err
+}
+
+func rewardWalletError(err error) error {
+	if errors.Is(err, ErrConflict) {
+		return fmt.Errorf("%w: %w", errRewardAssetCapacity, err)
+	}
+	return err
+}
+
+func rewardItemError(err error) error {
+	if SQLState(err) == "23514" {
+		return fmt.Errorf("%w: %w", errRewardAssetCapacity, err)
+	}
 	return err
 }
 

@@ -223,6 +223,9 @@ func TestPostgresOperatorTournamentRankModeration(t *testing.T) {
 	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
+	if err := peer.settlePendingRewards(ctx); err != nil {
+		t.Fatal(err)
+	}
 	firstBag, err := store.Inventory(ctx, first.AccountID, first.ID)
 	if err != nil || firstBag.Currencies[GoldCurrency] != 5 {
 		t.Fatalf("incorrect match-only payout for disqualified entrant: %+v %v", firstBag, err)

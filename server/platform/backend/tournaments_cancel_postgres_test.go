@@ -311,6 +311,9 @@ func TestPostgresTournamentCancellationFencesLifecycleAndSettlement(t *testing.T
 	if err := <-settled; err != nil {
 		t.Fatal(err)
 	}
+	if err := f.reader.settlePendingRewards(ctx); err != nil {
+		t.Fatal(err)
+	}
 	instance, err := scanTournament(f.reader.db.QueryRowContext(ctx, `SELECT `+tournamentColumns+` FROM tournaments WHERE id = $1`, cancelRacer.ID))
 	if err != nil {
 		t.Fatal(err)
@@ -355,7 +358,10 @@ func TestPostgresTournamentCancellationFencesLifecycleAndSettlement(t *testing.T
 	}
 	requestTournamentCancellation(t, f.second, f.admin, finished.ID, "cannot-cancel", "Already settled", 409)
 	if _, err := f.reader.CancelTournament(ctx, finished.ID, "Retry irrelevant"); !errors.Is(err, ErrTournamentSettled) {
-		t.Fatalf("trusted cancellation accepted an already-paid tournament: %v", err)
+		t.Fatalf("trusted cancellation accepted a settled tournament: %v", err)
+	}
+	if err := f.reader.settlePendingRewards(ctx); err != nil {
+		t.Fatal(err)
 	}
 	prize, err := f.reader.Inventory(ctx, f.viewer.ID, f.entrant.ID)
 	if err != nil || prize.Currencies[GoldCurrency] != inventory.Currencies[GoldCurrency]+70 ||

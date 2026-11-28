@@ -50,7 +50,7 @@ func TestPostgresTournamentWaitsForDurableResultsAndSettlesOnce(t *testing.T) {
 	// Keep both jobs out of background workers while checking the close barrier.
 	delay := func(job RoomReward) {
 		t.Helper()
-		data, err := json.Marshal(rewardIntent{FormatVersion: rewardIntentFormat, Data: job})
+		data, err := json.Marshal(rewardIntent{FormatVersion: rewardIntentFormat, Data: &job})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -105,6 +105,9 @@ func TestPostgresTournamentWaitsForDurableResultsAndSettlesOnce(t *testing.T) {
 		if err := <-results; err != nil {
 			t.Fatal(err)
 		}
+	}
+	if err := peer.settlePendingRewards(ctx); err != nil {
+		t.Fatal(err)
 	}
 	assets, err := store.Inventory(ctx, winner.AccountID, winner.ID)
 	if err != nil || assets.Currencies[GoldCurrency] != 75 || len(assets.Items) != 2 || assets.Items[1] != event.RewardItem {
