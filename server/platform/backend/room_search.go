@@ -3,6 +3,7 @@ package backend
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"maps"
 	"net/url"
 	"slices"
@@ -129,7 +130,7 @@ func (r *Rooms) search(ctx context.Context, viewer string, query roomQuery) ([]R
 	return rooms[start:min(start+query.limit, len(rooms))], nil
 }
 
-func (d *roomDirectory) search(ctx context.Context, user string, query roomQuery) ([]RoomView, error) {
+func roomSearchStatement(user string, query roomQuery) (string, []any) {
 	const filled = `((r.snapshot->>'connected')::integer + (r.snapshot->>'reserved')::integer
 		+ (r.snapshot->>'reconnecting')::integer)`
 	statement := `SELECT r.snapshot` + liveRoom + ` AND r.parent_room_id IS NULL`
@@ -146,9 +147,7 @@ func (d *roomDirectory) search(ctx context.Context, user string, query roomQuery
 	if query.mode != "" {
 		statement += ` AND r.mode_key = ` + bind(query.mode)
 	}
-	for _, key := range slices.Sorted(maps.Keys(query.labels)) {
-		statement += ` AND (r.snapshot->'labels'->>` + bind(key) + `::text) COLLATE "C" = ` + bind(query.labels[key])
-	}
+	statement += roomLabelConditions(query.labels, bind)
 	if query.minSeats > 0 {
 		statement += ` AND (r.snapshot->>'accepting')::boolean AND (r.snapshot->>'capacity')::integer - ` + filled + ` >= ` + bind(query.minSeats)
 	}
@@ -162,6 +161,48 @@ func (d *roomDirectory) search(ctx context.Context, user string, query roomQuery
 		statement += filled + ` ASC, `
 	}
 	statement += `r.id LIMIT ` + bind(query.limit) + ` OFFSET ` + bind(query.offset)
+	return statement, args
+}
+
+func roomLabelConditions(labels map[string]string, bind func(any) string) string {
+	if len(labels) == 0 {
+		return ""
+	}
+	encoded, _ := json.Marshal(labels)
+	return ` AND r.labels @> ` + bind(string(encoded)) + `::jsonb`
+}
+
+func (d *roomDirectory) joinCandidateHosts(ctx context.Context, filter JoinRoomFilter) ([]Node, error) {
+	args := []any{filter.Mode, d.node.ID}
+	bind := func(value any) string {
+		args = append(args, value)
+		return "$" + strconv.Itoa(len(args))
+	}
+	// Restrict the owner set with committed listing data. Only the owner
+	// checks capacity, since directory occupancy can lag an expired ticket.
+	statement := `SELECT h.id, h.role, h.api_origin, h.udp_endpoint, h.direct_ip, h.udp_identity FROM room_hosts h
+		WHERE h.lease_until > statement_timestamp() AND h.accepts_rooms AND EXISTS (
+			SELECT 1 FROM hosted_rooms r WHERE r.host_id = h.id AND r.mode_key = $1
+				AND NOT r.unlisted AND r.parent_room_id IS NULL` + roomLabelConditions(filter.Labels, bind) +
+		`) ORDER BY (h.id = $2) DESC, h.id`
+	rows, err := d.store.db.QueryContext(ctx, statement, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var hosts []Node
+	for rows.Next() {
+		var node Node
+		if err := rows.Scan(&node.ID, &node.Role, &node.API, &node.UDP, &node.DirectIP, &node.UDPIdentity); err != nil {
+			return nil, err
+		}
+		hosts = append(hosts, node)
+	}
+	return hosts, rows.Err()
+}
+
+func (d *roomDirectory) search(ctx context.Context, user string, query roomQuery) ([]RoomView, error) {
+	statement, args := roomSearchStatement(user, query)
 	rows, err := d.store.db.QueryContext(ctx, statement, args...)
 	if err != nil {
 		return nil, err

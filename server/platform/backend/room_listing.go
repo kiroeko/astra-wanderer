@@ -31,6 +31,9 @@ func (r *Rooms) UpdateListing(ctx context.Context, roomID, requester string, man
 	if update.Labels == nil && update.Unlisted == nil {
 		return RoomView{}, ErrInvalid
 	}
+	// Filtered admission reads the listing under the same guard as seat changes.
+	r.admitMu.Lock()
+	defer r.admitMu.Unlock()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	item, err := r.editableRoomLocked(roomID, requester, manage)

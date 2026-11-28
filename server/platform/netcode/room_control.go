@@ -91,12 +91,13 @@ func (r *Room) OfferWorldState(revision uint64, data []byte) error {
 }
 
 type RoomOccupancy struct {
-	Capacity       int
-	Connected      int
-	Reconnecting   int
-	Reserved       int
-	Accepting      bool
-	ReservationTTL time.Duration
+	Capacity              int
+	Connected             int
+	Reconnecting          int
+	Reserved              int
+	Accepting             bool
+	ReservationTTL        time.Duration
+	nextReservationExpiry time.Time
 }
 
 type MemberState string
@@ -128,6 +129,17 @@ func (r *Room) Occupancy() RoomOccupancy {
 		return RoomOccupancy{Capacity: view.Capacity, ReservationTTL: view.ReservationTTL}
 	}
 	return view
+}
+
+// MayReserveNewSeat checks a published occupancy snapshot without taking
+// the room loop. ReserveSeats is still the authority. A full snapshot with
+// an elapsed reservation must reach that authority before being skipped.
+func (r *Room) MayReserveNewSeat(now time.Time) bool {
+	view := r.Occupancy()
+	players := view.Connected + view.Reconnecting
+	return view.Accepting && players < view.Capacity &&
+		(players+view.Reserved < view.Capacity ||
+			(!view.nextReservationExpiry.IsZero() && !now.Before(view.nextReservationExpiry)))
 }
 
 type SeatReservation struct {
@@ -329,13 +341,15 @@ func (r *Room) updateOccupancy() {
 		Capacity: r.seatLimit, Accepting: r.accepting, Reserved: len(r.reservations), ReservationTTL: r.reservationTTL,
 		Connected: len(r.byPeer), Reconnecting: len(r.seats) - len(r.byPeer),
 	}
-	if previous := r.occupancy.Load(); previous == nil || *previous != view {
-		r.occupancy.Store(&view)
-	}
+	previous := r.occupancy.Load()
 	if r.membersChanged {
 		members := make([]RoomMember, 0, len(r.reservations)+len(r.seats))
 		for _, reservation := range r.reservations {
 			members = append(members, RoomMember{Principal: reservation.admission.Principal, State: MemberReserved})
+			expiry := reservation.grant.ExpiresAt
+			if view.nextReservationExpiry.IsZero() || expiry.Before(view.nextReservationExpiry) {
+				view.nextReservationExpiry = expiry
+			}
 		}
 		for _, s := range r.seats {
 			state := MemberConnected
@@ -347,6 +361,11 @@ func (r *Room) updateOccupancy() {
 		slices.SortFunc(members, func(a, b RoomMember) int { return strings.Compare(a.Principal, b.Principal) })
 		r.members.Store(&members)
 		r.membersChanged = false
+	} else if previous != nil {
+		view.nextReservationExpiry = previous.nextReservationExpiry
+	}
+	if previous == nil || *previous != view {
+		r.occupancy.Store(&view)
 	}
 }
 

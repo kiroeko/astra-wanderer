@@ -117,7 +117,7 @@ HTTP 使用 `/v1`。客户端注册 `POST /v1/accounts`，用 `POST /v1/sessions
 
 `PATCH /v1/rooms/{room}/admission` 和运营对应入口可分别设置 `accepting`、`capacity` 和 `reservation_seconds`。容量上限取自开房时的模式配置，票据期限默认 20 秒，可设 1 至 120 秒。降容会停止新预留，已占席位和此前签发的未过期票据仍可使用。提高容量后，手动关闭的房间仍须显式开启。新期限用于后续新发的票据。
 
-`POST /v1/rooms/join-or-create` 接受 `character_id`、`mode`、可选 `labels` 和用于新建房间的 `name`，返回普通入房票据。同组筛选请求跨节点协调，优先尝试符合标签的公开房，由房间宿主裁决实际空位和准入状态。找不到可用房时才创建。房内传送和持久世界有各自的进入流程。
+`POST /v1/rooms/join-or-create` 接受 `character_id`、`mode`、可选 `labels` 和用于新建房间的 `name`，返回普通入房票据。C# SDK 提供 `JoinOrCreateAsync`。同组筛选请求跨节点协调，先检查角色已有的预留，再按目录找含匹配公开房的存活宿主。先查本宿主，随后按宿主 ID 查询，其内部按房间 ID 检查实时空位、标签和准入状态。确实找不到可用房时才创建。如果发票响应超时，下次请求先检查已提交的席位。房内传送和持久世界有各自的进入流程。[目录规模验收](LOAD_PROFILE.md#房间目录规模验收)
 
 `GET /v1/rooms/live` 可用房间列表的筛选和分页参数订阅公开房。新连接先收 `rooms_snapshot`，再按顺序收含新增或变更房间、移除 ID 的 `rooms_patch`。排序变化时补发 `order`。服务端可用新的快照替换落后订阅的视图，改筛选或重连也会收到新快照。
 

@@ -512,7 +512,9 @@ static async Task CheckBackendAsync(string origin, string? roomHost)
     Check((await second.NotificationsAsync(false, stop: stop)).All(item => item.Id != alert.Id),
         "The recipient's deleted notification is still visible.");
 
-    var room = await first.CreateRoomAsync("Godot 客户端联机测试", "arena", false, stop);
+    GameClient.LoadNativeLibrary(Path.Combine(AppContext.BaseDirectory, "astra_native.dll"));
+    var discoveryLabels = roomHost is null ? null : new Dictionary<string, string> { ["purpose"] = $"backend-{Guid.NewGuid():N}" };
+    var room = await first.CreateRoomWithLabelsAsync("Godot 客户端联机测试", "arena", false, discoveryLabels, stop);
     if (roomHost is not null)
     {
         Check(room.Node.Api == roomHost && (await second.RoomsAsync(stop)).Any(item => item.Id == room.Id),
@@ -523,6 +525,14 @@ static async Task CheckBackendAsync(string origin, string? roomHost)
         var grant = await second.ReserveAsync(room.Id, secondCharacter.Id, stop);
         Check(grant.Room.Node.Udp == room.Node.Udp, "A proxied reservation returned the wrong UDP listener.");
         await second.LeaveAsync(room.Id, secondCharacter.Id, stop);
+
+        var discovered = await second.JoinOrCreateAsync("arena", secondCharacter.Id, discoveryLabels, stop: stop);
+        Check(discovered.Room.Id == room.Id && discovered.Room.Node.Udp == room.Node.Udp,
+            "A filtered admission did not reuse the remote room and its UDP endpoint.");
+        using (var joined = await RoomTestClient.ConnectAsync(second, discovered, TimeSpan.FromSeconds(6), stop))
+            await joined.NextSnapshotAsync(stop);
+        await second.LeaveAsync(room.Id, secondCharacter.Id, stop);
+        Console.WriteLine("Filtered room discovery reused the remote authority and issued a working GNS grant.");
     }
     var party = await first.CreatePartyAsync(2, stop);
     await first.InviteAsync(party.Id, second.Session!.Id, stop);
@@ -537,7 +547,6 @@ static async Task CheckBackendAsync(string origin, string? roomHost)
     var grantB = (await second.CurrentMatchAsync(stop)).Grant
         ?? throw new InvalidOperationException("The teammate did not get a matched seat.");
 
-    GameClient.LoadNativeLibrary(Path.Combine(AppContext.BaseDirectory, "astra_native.dll"));
     using var a = new GameClient(new ClientOptions { AllowDirectIp = grantA.Room.Node.DirectIp });
     using var b = new GameClient(new ClientOptions { AllowDirectIp = grantB.Room.Node.DirectIp });
     a.Connect(grantA.Room.Node.Udp, grantA.Room.Id, grantA.GetTicketBytes());

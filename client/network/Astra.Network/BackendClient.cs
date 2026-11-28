@@ -118,6 +118,11 @@ public sealed partial class BackendClient : IDisposable
         AuthorizedAsync<BackendRoom>(HttpMethod.Post, "v1/rooms", new { Name = name, Mode = mode, Unlisted = unlisted, Labels = labels }, stop,
             idempotencyKey: Guid.NewGuid().ToString("N"));
 
+    public Task<BackendGrant> JoinOrCreateAsync(string mode, string character, IReadOnlyDictionary<string, string>? labels = null,
+        string? name = null, CancellationToken stop = default) =>
+        AuthorizedAsync<BackendGrant>(HttpMethod.Post, "v1/rooms/join-or-create",
+            new { Mode = mode, CharacterId = character, Labels = labels, Name = name }, stop);
+
     public Task<BackendGrant> ReserveAsync(string room, string character, CancellationToken stop = default) =>
         AuthorizedAsync<BackendGrant>(HttpMethod.Post, $"v1/rooms/{Uri.EscapeDataString(room)}/reservations",
             new { CharacterId = character }, stop);

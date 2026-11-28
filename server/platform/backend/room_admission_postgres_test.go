@@ -92,20 +92,38 @@ func TestPostgresRoomAdmissionUpdateAcrossHosts(t *testing.T) {
 	if ttl := newGrant.ExpiresAt.Sub(start); ttl < 73*time.Second || ttl > 74*time.Second {
 		t.Fatalf("new cross-host reservation used the wrong TTL: %v", ttl)
 	}
-	// Let maintenance and a policy edit reach the same directory writer.
-	// Maintenance must sample the room after acquiring the publication lock.
-	host.directory.occupancyMu.Lock()
-	locked := true
-	defer func() {
-		if locked {
-			host.directory.occupancyMu.Unlock()
-		}
-	}()
+	// Hold the live topic so maintenance has sampled the old occupancy and
+	// holds the changed row when the new policy reaches the runtime.
+	if _, err := store.db.ExecContext(ctx, `UPDATE hosted_rooms SET snapshot = snapshot || '{"capacity":0}'::jsonb WHERE id = $1`, room.ID); err != nil {
+		t.Fatal(err)
+	}
+	blocker, err := store.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer blocker.Rollback()
+	var blockerPID int
+	if err := blocker.QueryRowContext(ctx, `SELECT pg_backend_pid() FROM live_topics WHERE topic = $1 FOR UPDATE`, roomTopic).Scan(&blockerPID); err != nil {
+		t.Fatal(err)
+	}
 	refreshDone, updateDone := make(chan error, 1), make(chan error, 1)
-	go func() {
-		_, err := host.publishOccupancy(ctx, room.ID, false)
-		refreshDone <- err
-	}()
+	go func() { refreshDone <- host.refreshOccupancy(ctx) }()
+	for {
+		select {
+		case err := <-refreshDone:
+			t.Fatalf("maintenance completed before reaching the topic lock: %v", err)
+		default:
+		}
+		var pending bool
+		if err := store.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+			WHERE $1 = ANY(pg_blocking_pids(pid)))`, blockerPID).Scan(&pending); err != nil {
+			t.Fatal(err)
+		}
+		if pending {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
 	newCapacity := 4
 	go func() {
 		_, err := host.UpdateAdmission(ctx, room.ID, owner.ID, false, RoomAdmissionUpdate{Capacity: &newCapacity})
@@ -125,8 +143,9 @@ func TestPostgresRoomAdmissionUpdateAcrossHosts(t *testing.T) {
 		case <-time.After(time.Millisecond):
 		}
 	}
-	host.directory.occupancyMu.Unlock()
-	locked = false
+	if err := blocker.Rollback(); err != nil {
+		t.Fatal(err)
+	}
 	for _, done := range []chan error{refreshDone, updateDone} {
 		if err := <-done; err != nil {
 			t.Fatal(err)

@@ -22,6 +22,7 @@ import (
 )
 
 const hostLease = 12 * time.Second
+const roomOccupancyBatchSize = 256
 
 var errHostUnavailable = errors.New("room host is unavailable")
 
@@ -32,11 +33,14 @@ type roomDirectory struct {
 	key         [32]byte
 	deadline    atomic.Pointer[time.Time]
 	client      *http.Client
-	occupancyMu sync.Mutex
 	placement   HostClusterOptions
 	sampler     *hoststats.Sampler
 	snapshot    func() hoststats.Snapshot
 	network     *netcode.Server
+
+	occupancyMu      sync.Mutex
+	occupancySweepMu sync.Mutex
+	occupancyAfter   string // Last room in the attempted batch, protected by occupancySweepMu.
 }
 
 type HostClusterOptions struct {
@@ -195,18 +199,69 @@ func (r *Rooms) refreshDirectory(ctx context.Context) error {
 			return err
 		}
 	}
-	r.mu.RLock()
+	return r.refreshOccupancy(ctx)
+}
+
+func (r *Rooms) refreshOccupancy(ctx context.Context) error {
+	d := r.directory
+	if !d.occupancySweepMu.TryLock() {
+		return nil
+	}
+	defer d.occupancySweepMu.Unlock()
+	if !r.mu.TryRLock() {
+		return nil
+	}
 	roomIDs := slices.Sorted(maps.Keys(r.items))
 	r.mu.RUnlock()
-	for _, id := range roomIDs {
-		if _, err := r.publishOccupancy(ctx, id, false); err != nil && !errors.Is(err, ErrNotFound) {
+	start, found := slices.BinarySearch(roomIDs, d.occupancyAfter)
+	if found {
+		start++
+	}
+	if start > 0 && start < len(roomIDs) {
+		roomIDs = slices.Concat(roomIDs[start:], roomIDs[:start])
+	}
+	for ids := range slices.Chunk(roomIDs, roomOccupancyBatchSize) {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		// Yield to an immediate publication rather than waiting under the
+		// maintenance deadline. Both paths hold this lock from sampling to commit.
+		if !d.occupancyMu.TryLock() {
+			return nil
+		}
+		if !r.mu.TryRLock() {
+			d.occupancyMu.Unlock()
+			return nil
+		}
+		patches := make(map[string]roomOccupancyPatch, len(ids))
+		for _, id := range ids {
+			item, found := r.items[id]
+			if found && !item.room.Closed() {
+				patches[id] = occupancyPatch(r.withOccupancy(RoomView{}, item.room))
+			}
+		}
+		r.mu.RUnlock()
+		// Resume beyond this attempt even if it consumes the deadline. The tail
+		// of a large directory should still refresh when an earlier batch is slow.
+		d.occupancyAfter = ids[len(ids)-1]
+		if len(patches) == 0 {
+			d.occupancyMu.Unlock()
+			continue
+		}
+		_, err := InTx(ctx, d.store, func(tx *sql.Tx) (struct{}, error) {
+			// The database may still execute a cancelled statement. It can only
+			// publish this batch after a successful patch and explicit commit.
+			return struct{}{}, d.patchOccupancies(ctx, tx, patches)
+		})
+		d.occupancyMu.Unlock()
+		if err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (r *Rooms) publishOccupancy(ctx context.Context, id string, confirm bool) (RoomView, error) {
+func (r *Rooms) publishOccupancy(ctx context.Context, id string) (RoomView, error) {
 	d := r.directory
 	if d == nil {
 		return r.Get(id)
@@ -219,22 +274,19 @@ func (r *Rooms) publishOccupancy(ctx context.Context, id string, confirm bool) (
 	if err != nil {
 		return RoomView{}, err
 	}
-	if confirm {
-		_, err = InTx(ctx, d.store, func(tx *sql.Tx) (struct{}, error) {
-			var current string
-			err := tx.QueryRowContext(ctx, `SELECT r.id`+liveRoom+
-				` AND r.id = $1 AND h.id = $2 AND h.incarnation = $3 FOR UPDATE`, id, d.node.ID, d.incarnation).Scan(&current)
-			if IsMissing(err) {
-				err = errHostUnavailable
-			}
-			if err != nil {
-				return struct{}{}, err
-			}
-			return struct{}{}, d.patchOccupancy(ctx, tx, view)
-		})
-		return view, err
-	}
-	return view, d.update(ctx, view)
+	_, err = InTx(ctx, d.store, func(tx *sql.Tx) (struct{}, error) {
+		var current string
+		err := tx.QueryRowContext(ctx, `SELECT r.id`+liveRoom+
+			` AND r.id = $1 AND h.id = $2 AND h.incarnation = $3 FOR UPDATE`, id, d.node.ID, d.incarnation).Scan(&current)
+		if IsMissing(err) {
+			err = errHostUnavailable
+		}
+		if err != nil {
+			return struct{}{}, err
+		}
+		return struct{}{}, d.patchOccupancy(ctx, tx, view)
+	})
+	return view, err
 }
 
 // ReleaseHost is called after the transport and its rooms have stopped.
@@ -391,25 +443,60 @@ func (d *roomDirectory) publish(ctx context.Context, view RoomView, requestID, j
 	return err
 }
 
-func (d *roomDirectory) update(ctx context.Context, view RoomView) error {
-	return d.patchOccupancy(ctx, d.store.db, view)
+type roomOccupancyPatch struct {
+	Accepting          bool `json:"accepting"`
+	Capacity           int  `json:"capacity"`
+	Connected          int  `json:"connected"`
+	Reconnecting       int  `json:"reconnecting"`
+	Reserved           int  `json:"reserved"`
+	ReservationSeconds int  `json:"reservation_seconds"`
+}
+
+func occupancyPatch(view RoomView) roomOccupancyPatch {
+	return roomOccupancyPatch{
+		Accepting: view.Accepting, Capacity: view.Capacity, Connected: view.Connected,
+		Reconnecting: view.Reconnecting, Reserved: view.Reserved, ReservationSeconds: view.ReservationSeconds,
+	}
 }
 
 func (d *roomDirectory) patchOccupancy(ctx context.Context, writer liveWriter, view RoomView) error {
+	return d.patchOccupancies(ctx, writer, map[string]roomOccupancyPatch{view.ID: occupancyPatch(view)})
+}
+
+func (d *roomDirectory) patchOccupancies(ctx context.Context, writer liveWriter, patches map[string]roomOccupancyPatch) error {
+	if len(patches) == 0 {
+		return nil
+	}
 	// Refresh views may predate a listing update. Only write fields that the
 	// simulation produces so a stale view cannot restore old discovery data.
-	data, err := json.Marshal(map[string]any{
-		"accepting": view.Accepting, "capacity": view.Capacity, "connected": view.Connected,
-		"reconnecting": view.Reconnecting, "reserved": view.Reserved, "reservation_seconds": view.ReservationSeconds,
-	})
+	data, err := json.Marshal(patches)
 	if err != nil {
 		return err
 	}
-	result, err := writer.ExecContext(ctx, `UPDATE hosted_rooms r SET snapshot = r.snapshot || $1::jsonb
-		FROM room_hosts h WHERE h.id = r.host_id AND r.id = $2 AND h.id = $3 AND h.incarnation = $4
-		AND h.lease_until > clock_timestamp() AND NOT r.snapshot @> $1::jsonb`,
-		string(data), view.ID, d.node.ID, d.incarnation)
-	return markLiveChange(ctx, writer, roomTopic, result, err)
+	// Select and lock only dirty rooms. Maintenance skips rooms being edited
+	// and retries them on the next pass. Admission already holds its row lock.
+	// Publish the wakeup in the same statement so it rolls back with the batch.
+	_, err = writer.ExecContext(ctx, `WITH candidates AS MATERIALIZED (
+		SELECT candidate.id, p.value
+		FROM jsonb_each($1::jsonb) p
+		CROSS JOIN LATERAL (
+			SELECT r.id FROM hosted_rooms r
+			WHERE r.id = p.key AND r.host_id = $2 AND NOT r.snapshot @> p.value
+			FOR NO KEY UPDATE OF r SKIP LOCKED
+		) candidate
+		WHERE EXISTS (
+			SELECT 1 FROM room_hosts h WHERE h.id = $2 AND h.incarnation = $3 AND h.lease_until > clock_timestamp()
+		)
+	), changed AS (
+		UPDATE hosted_rooms r SET snapshot = r.snapshot || p.value
+		FROM candidates p WHERE r.id = p.id
+		RETURNING 1
+	)
+	INSERT INTO live_topics (topic)
+	SELECT $4 WHERE EXISTS (SELECT 1 FROM changed)
+	ON CONFLICT (topic) DO UPDATE SET revision = live_topics.revision + 1`,
+		string(data), d.node.ID, d.incarnation, roomTopic)
+	return err
 }
 
 func (d *roomDirectory) remove(ctx context.Context, id string) error {

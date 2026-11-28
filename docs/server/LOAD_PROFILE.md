@@ -31,6 +31,26 @@ python -B -u server/scripts/profile_rooms.py --scenario farm --rooms 1 --seats 3
 
 完整的八人战斗、掉落、传送与存档流程可继续用 `profile_expedition.py` 单独验收。[通用压测入口](../../server/scripts/profile_rooms.py) · [八人探索验收](../network/QUALITY.md#八人探索与可见字段容量)
 
+## 房间目录规模验收
+
+在真实 PostgreSQL 17 中分别写入 1,000 和 10,000 条目录记录，混合公开房、各玩家私密房、子房间、过期宿主、满房和锁房。用独立的内存结果逐页核对身份、筛选、排序与同名同人数时的房间 ID 顺序。每种查询串行测量 100 次，另取 PostgreSQL 的 `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)`。下表是万条目录的本机结果，单位为毫秒。[查询及可见性回归](../../server/platform/backend/room_directory_scale_postgres_test.go)
+
+| 查询 | PostgreSQL 执行，改动前 → 后 | 经 HTTP 的 p95，改动前 → 后 |
+| --- | ---: | ---: |
+| 稀有双标签、至少两座空席 | 2.426 → 0.519 | 4.654 → 2.087 |
+| 常见标签、按名称排序 | 2.160 → 2.687 | 4.300 → 5.129 |
+| 按名称翻过约三分之一目录 | 4.347 → 4.245 | 6.350 → 6.703 |
+
+稀有标签改用 GIN 后，索引候选从 7,771 条降至 98 条，共享缓冲区命中从 1,075 降至 160。高命中率过滤和深偏移仍扫描或排序较多的数据。六个并发读者在两宿主共完成 120 次 HTTP 查询，同时远端房间的实际 HTTP 发票请求用时 34.3 ms，确认了数据库席位和返回地址。该组是短时 Windows 回环与 WSL PostgreSQL 验收，生产机器和网络的延迟单独测量。
+
+找房另测同一存活宿主上的 1,024 条无对应运行房间的目录记录。一间实际可加入的房间排在这些记录之后。改动前发票需要 1,025 次跨宿主请求，耗时 122.0 ms。改动后由权威宿主检查本地房间，同一操作一次请求完成，耗时 23.9 ms。独立用例核对目录仍显示满员时复用已过期预留、私密切换、丢失发票应答后的原票重试。C# 跨宿主联测还从筛选入口拿到实际 GNS 票并收到完整权威状态。[入房回归](../../server/platform/backend/room_join_postgres_test.go) · [C# 联测](../../client/network/Astra.Network.Tests/Program.cs)
+
+占用刷新以 770 房对照以前的逐房 SQL。全量稳定时从 770 次调用降至 12 次，耗时约 183 → 152 ms。全量变化时从 1,540 次降至 12 次，约 440 → 160 ms。12 次含四批的更新、BEGIN 和 COMMIT。每批最多 256 房，只写占用相关字段，实际有变化才推进目录通知。回归核对锁冲突后的补刷、达到时限后从后续批次继续、宿主租约及代次，以及与立即调整入场策略并发的结果。[占用刷新回归](../../server/platform/backend/room_occupancy_scale_postgres_test.go)
+
+```powershell
+python -B -u server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04 -- github.com/kiroeko/astra-wanderer/server/platform/backend '-run=^TestPostgres(RoomDirectoryScale|RoomOccupancyBatches|JoinOrCreateWithDenseDirectory)$' -v
+```
+
 ## 测试环境
 
 Windows 11 工作站版 26300，Go 1.27.4，基础提交 `4073491`。i9-13900K 有 8 个 P 核、16 个 E 核和 32 个逻辑处理器，安装 64 GiB RAM。项目及临时 MySQL 数据都在 Samsung 990 PRO 2 TB NVMe 上。全机档允许使用全部 32 个逻辑处理器，双 P 核档使用两个不同物理核各一个硬件线程（逻辑 CPU 4、6，掩码 `0x50`）。移动另测两个 E 核（16、20，掩码 `0x110000`）。Go 的 `GOMAXPROCS` 全机为 32，双核为 2，各档均可用本机内存。表中的等效核数是进程 CPU 秒除以采样墙钟秒。

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -28,7 +29,11 @@ type JoinRoomFilter struct {
 }
 
 func (filter JoinRoomFilter) matches(room RoomView) bool {
-	return room.Mode == filter.Mode && room.ParentRoom == "" && !room.Unlisted && matchesLabels(room.Labels, filter.Labels)
+	return filter.matchesListing(room.CreateRoom, room.ParentRoom)
+}
+
+func (filter JoinRoomFilter) matchesListing(room CreateRoom, parent string) bool {
+	return room.Mode == filter.Mode && parent == "" && !room.Unlisted && matchesLabels(room.Labels, filter.Labels)
 }
 
 func (filter JoinRoomFilter) key() string {
@@ -95,33 +100,72 @@ func (r *Rooms) joinOrCreate(ctx context.Context, character Character, filter Jo
 		return JoinGrant{}, err
 	}
 
-	const pageSize = 64
-	for offset := 0; ; offset += pageSize {
-		// Directory occupancy can lag one update. Ask the owning room
-		// about capacity so an expired ticket does not trigger a new room.
-		candidates, err := r.search(ctx, "", roomQuery{mode: filter.Mode, labels: filter.Labels, limit: pageSize, offset: offset})
-		if err != nil {
-			return JoinGrant{}, err
-		}
-		for _, candidate := range candidates {
-			grant, err := reserve(candidate)
-			if errors.Is(err, netcode.ErrRoomFull) || errors.Is(err, netcode.ErrRoomLocked) ||
-				errors.Is(err, netcode.ErrRoomClosed) || errors.Is(err, ErrNotFound) {
-				continue
-			}
-			// A remote call may have issued a ticket before timing out.
-			// Let the next attempt recover the existing seat.
-			return grant, err
-		}
-		if len(candidates) < pageSize {
-			break
-		}
+	if grant, err := r.reserveJoinCandidate(ctx, character, filter); !errors.Is(err, ErrNotFound) {
+		return grant, err
 	}
 	room, err := r.allocateRoom(ctx, character.AccountID, CreateRoom{Name: name, Mode: filter.Mode, Labels: filter.Labels}, token, false, key, "")
 	if err != nil {
 		return JoinGrant{}, err
 	}
 	return reserve(room)
+}
+
+func (r *Rooms) reserveJoinCandidate(ctx context.Context, character Character, filter JoinRoomFilter) (JoinGrant, error) {
+	if r.directory == nil {
+		return r.reserveLocalJoinCandidate(ctx, character, filter)
+	}
+	hosts, err := r.directory.joinCandidateHosts(ctx, filter)
+	if err != nil {
+		return JoinGrant{}, err
+	}
+	for _, host := range hosts {
+		if err := ctx.Err(); err != nil {
+			return JoinGrant{}, err
+		}
+		var grant JoinGrant
+		if host.ID == r.node.ID {
+			grant, err = r.reserveLocalJoinCandidate(ctx, character, filter)
+		} else {
+			grant, err = r.directory.reserveJoinOnHost(ctx, host, character, filter)
+		}
+		if !errors.Is(err, ErrNotFound) {
+			// A remote call may have issued a ticket before its response
+			// was lost. Only a definitive empty result advances the search.
+			return grant, err
+		}
+	}
+	return JoinGrant{}, ErrNotFound
+}
+
+func (r *Rooms) reserveLocalJoinCandidate(ctx context.Context, character Character, filter JoinRoomFilter) (JoinGrant, error) {
+	r.mu.RLock()
+	now := time.Now()
+	candidates := make([]string, 0)
+	if !r.draining && r.LeaseActive() {
+		for id, item := range r.items {
+			if filter.matchesListing(item.definition, item.parentRoom) && item.room.MayReserveNewSeat(now) {
+				candidates = append(candidates, id)
+			}
+		}
+	}
+	r.mu.RUnlock()
+	slices.Sort(candidates)
+	for _, id := range candidates {
+		if err := ctx.Err(); err != nil {
+			return JoinGrant{}, err
+		}
+		grants, err := r.reserve(ctx, id, []Character{character}, &filter)
+		switch {
+		case err == nil:
+			return grants[0], nil
+		case errors.Is(err, netcode.ErrRoomFull), errors.Is(err, netcode.ErrRoomLocked),
+			errors.Is(err, netcode.ErrRoomClosed), errors.Is(err, ErrNotFound):
+			continue
+		default:
+			return JoinGrant{}, err
+		}
+	}
+	return JoinGrant{}, ErrNotFound
 }
 
 func (r *Rooms) joinHeldRoom(ctx context.Context, character string) (RoomView, error) {

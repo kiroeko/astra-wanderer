@@ -43,7 +43,7 @@ func (r *Rooms) UpdateAdmission(ctx context.Context, roomID, requester string, m
 	// request ended after the operation entered the room loop.
 	work, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	defer cancel()
-	return r.publishOccupancy(work, roomID, true)
+	return r.publishOccupancy(work, roomID)
 }
 
 // The caller holds r.mu while reading and checking the room.

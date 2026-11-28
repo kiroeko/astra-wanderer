@@ -467,11 +467,20 @@ func (r *Rooms) withOccupancy(view RoomView, room *netcode.Room) RoomView {
 }
 
 func (r *Rooms) Reserve(ctx context.Context, roomID string, characters []Character) ([]JoinGrant, error) {
+	return r.reserve(ctx, roomID, characters, nil)
+}
+
+func (r *Rooms) reserve(ctx context.Context, roomID string, characters []Character, filter *JoinRoomFilter) ([]JoinGrant, error) {
+	r.admitMu.Lock()
+	defer r.admitMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	r.mu.RLock()
 	item, found := r.items[roomID]
 	draining := r.draining || !r.LeaseActive()
 	r.mu.RUnlock()
-	if !found {
+	if !found || filter != nil && !filter.matchesListing(item.definition, item.parentRoom) {
 		return nil, ErrNotFound
 	}
 	if item.parentRoom != "" {
@@ -484,8 +493,6 @@ func (r *Rooms) Reserve(ctx context.Context, roomID string, characters []Charact
 	if len(characters) == 0 || len(characters) > mode.Options.Config.MaxPlayers {
 		return nil, netcode.ErrInvalidAdmission
 	}
-	r.admitMu.Lock()
-	defer r.admitMu.Unlock()
 	if r.store != nil && r.directory == nil {
 		if err := r.store.requireRoomAccount(ctx, item.owner); err != nil {
 			return nil, err

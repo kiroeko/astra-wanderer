@@ -17,6 +17,7 @@ import (
 )
 
 const clusterHeader = "X-Astra-Host-Key"
+const roomJoinCandidatePath = "/internal/v1/rooms/join-candidate"
 
 func (d *roomDirectory) authenticated(r *http.Request) bool {
 	signed, err := hex.DecodeString(r.Header.Get(clusterHeader))
@@ -122,6 +123,11 @@ type admissionRef struct {
 	Character string `json:"character_id"`
 }
 
+type remoteJoinCandidate struct {
+	Member admissionRef   `json:"member"`
+	Filter JoinRoomFilter `json:"filter"`
+}
+
 type remoteRoomAllocation struct {
 	Owner         string     `json:"owner"`
 	Request       CreateRoom `json:"request"`
@@ -167,6 +173,28 @@ func (a *API) registerHostRoutes() {
 		}
 		return Respond(w, struct{}{}, nil)
 	})
+	a.handle("POST "+roomJoinCandidatePath, func(w http.ResponseWriter, r *http.Request) error {
+		if !d.authenticated(r) {
+			return ErrForbidden
+		}
+		var input remoteJoinCandidate
+		if err := ReadJSON(w, r, &input); err != nil {
+			return err
+		}
+		mode, enabled := a.rooms.modes[input.Filter.Mode]
+		if !enabled || mode.Persistent || mode.Parent != "" || !mode.validLabels(input.Filter.Labels) {
+			return ErrNotFound // The entry may use a different mode catalog.
+		}
+		if !ValidKey(input.Member.Account, 64) || !ValidKey(input.Member.Character, 64) {
+			return ErrInvalid
+		}
+		member, err := a.store.Character(r.Context(), input.Member.Account, input.Member.Character)
+		if err != nil {
+			return err
+		}
+		grant, err := a.rooms.reserveLocalJoinCandidate(r.Context(), member, input.Filter)
+		return Respond(w, grant, err)
+	})
 	a.handle("POST /internal/v1/rooms/{room}/reservations", func(w http.ResponseWriter, r *http.Request) error {
 		if !d.authenticated(r) {
 			return ErrForbidden
@@ -183,15 +211,6 @@ func (a *API) registerHostRoutes() {
 			len(input.Members) > a.rooms.modes[view.Mode].Options.Config.MaxPlayers {
 			return ErrInvalid
 		}
-		if input.Filter != nil {
-			current, err := a.rooms.lookup(r.Context(), view.ID)
-			if err != nil {
-				return err
-			}
-			if !input.Filter.matches(current) {
-				return ErrNotFound
-			}
-		}
 		members := make([]Character, 0, len(input.Members))
 		for _, ref := range input.Members {
 			member, err := a.store.Character(r.Context(), ref.Account, ref.Character)
@@ -200,7 +219,7 @@ func (a *API) registerHostRoutes() {
 			}
 			members = append(members, member)
 		}
-		grants, err := a.rooms.Reserve(r.Context(), view.ID, members)
+		grants, err := a.rooms.reserve(r.Context(), view.ID, members, input.Filter)
 		return Respond(w, grants, err)
 	})
 }
@@ -292,18 +311,21 @@ func (r *Rooms) reserveMatch(ctx context.Context, room RoomView, characters []Ch
 	return r.reserveHosted(ctx, room, characters, nil)
 }
 
+func (d *roomDirectory) reserveJoinOnHost(ctx context.Context, host Node, character Character, filter JoinRoomFilter) (JoinGrant, error) {
+	grant, err := hostCall[JoinGrant](ctx, d, host, http.MethodPost, roomJoinCandidatePath, remoteJoinCandidate{
+		Member: admissionRef{Account: character.AccountID, Character: character.ID},
+		Filter: filter,
+	})
+	if err == nil && (grant.Character != character.ID || grant.Room.Node.ID != host.ID ||
+		!ValidKey(grant.Room.ID, 64) || !filter.matches(grant.Room) || grant.Ticket == "") {
+		return JoinGrant{}, errHostUnavailable
+	}
+	return grant, err
+}
+
 func (r *Rooms) reserveHosted(ctx context.Context, room RoomView, characters []Character, filter *JoinRoomFilter) ([]JoinGrant, error) {
 	if room.Node.ID == r.node.ID {
-		if filter != nil {
-			current, err := r.lookup(ctx, room.ID)
-			if err != nil {
-				return nil, err
-			}
-			if !filter.matches(current) {
-				return nil, ErrNotFound
-			}
-		}
-		return r.Reserve(ctx, room.ID, characters)
+		return r.reserve(ctx, room.ID, characters, filter)
 	}
 	d := r.directory
 	if d == nil {

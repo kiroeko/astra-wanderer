@@ -339,6 +339,7 @@ CREATE TABLE hosted_rooms (
     create_request JSONB NULL,
     unlisted BOOLEAN NOT NULL,
     snapshot JSONB NOT NULL,
+    labels JSONB GENERATED ALWAYS AS (COALESCE(snapshot->'labels', '{}'::jsonb)) STORED,
     CONSTRAINT hosted_room_request UNIQUE (owner_id, request_id),
     CONSTRAINT hosted_rooms_passage UNIQUE (parent_room_id, mode_key),
     CONSTRAINT hosted_rooms_world UNIQUE (world_id),
@@ -348,6 +349,8 @@ CREATE TABLE hosted_rooms (
 );
 CREATE INDEX hosted_rooms_mode ON hosted_rooms (unlisted, mode_key, id);
 CREATE INDEX hosted_rooms_host_id_fk_idx ON hosted_rooms (host_id);
+CREATE INDEX hosted_rooms_labels ON hosted_rooms USING GIN (labels jsonb_path_ops) WHERE parent_room_id IS NULL;
+CREATE INDEX hosted_rooms_public_match ON hosted_rooms (mode_key, host_id) WHERE NOT unlisted AND parent_room_id IS NULL;
 
 CREATE TABLE hosted_seats (
     character_id VARCHAR(64) COLLATE "C" PRIMARY KEY CHECK (octet_length(character_id) = char_length(character_id)),

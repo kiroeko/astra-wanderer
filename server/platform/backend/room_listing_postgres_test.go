@@ -172,7 +172,7 @@ func TestPostgresRoomListingUpdateAcrossHosts(t *testing.T) {
 		t.Fatal("same update caused a second directory notification")
 	}
 	// A maintenance tick can hold a view sampled before the listing edit.
-	if err := second.directory.update(ctx, stale); err != nil {
+	if err := second.directory.patchOccupancy(ctx, store.db, stale); err != nil {
 		t.Fatal(err)
 	}
 	listed(other, "&label.phase=waiting", false)

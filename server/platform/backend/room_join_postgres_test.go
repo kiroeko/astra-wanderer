@@ -8,10 +8,14 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/netcode"
 )
 
 func TestPostgresJoinOrCreateConvergesAcrossHosts(t *testing.T) {
@@ -178,6 +182,150 @@ func TestPostgresJoinOrCreateFencesLateRemoteCreate(t *testing.T) {
 	rooms, err = first.directory.search(ctx, "", roomQuery{mode: filter.Mode, labels: filter.Labels, limit: 32})
 	if err != nil || len(rooms) != 1 {
 		t.Fatalf("late remote creation changed the durable room directory: %v %v", rooms, err)
+	}
+}
+
+func TestPostgresJoinOrCreateBatchesFullRoomsAndReusesExpiredSeat(t *testing.T) {
+	store := testPostgresStore(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	var admissions atomic.Int64
+	config := netcode.DefaultRoomConfig()
+	config.MaxPlayers = 1
+	mode := Mode{Key: "join-scale", Labels: []string{"phase", "zone"}, Options: netcode.RoomOptions{
+		Config: config, NewWorld: func([]byte) (netcode.World, error) { return idleWorld{}, nil },
+	}, AdmissionData: func(Character) ([]byte, error) {
+		admissions.Add(1)
+		return []byte(`{}`), nil
+	}}
+	first, second, _, worker := roomTestHostsWithWorker(t, ctx, store, mode)
+	go func() { _ = first.network.Run(ctx) }()
+	owner, _ := roomTestPlayer(t, ctx, store)
+	_, member := roomTestPlayer(t, ctx, store)
+	filter := JoinRoomFilter{Mode: mode.Key, Labels: map[string]string{"phase": rand.Text(), "zone": "west"}}
+
+	rooms := make([]string, 0, 3)
+	for range 3 {
+		room, err := second.create(ctx, owner.ID, CreateRoom{Name: "Full room", Mode: mode.Key, Labels: filter.Labels}, "", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rooms = append(rooms, room.ID)
+	}
+	slices.Sort(rooms)
+	expiring := rooms[len(rooms)-1]
+	seconds := 1
+	if _, err := second.UpdateAdmission(ctx, expiring, owner.ID, false, RoomAdmissionUpdate{ReservationSeconds: &seconds}); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range rooms {
+		_, filler := roomTestPlayer(t, ctx, store)
+		if _, err := second.Reserve(ctx, id, []Character{filler}); err != nil {
+			t.Fatal(err)
+		}
+		view, err := second.publishOccupancy(ctx, id)
+		if err != nil || view.Reserved != 1 || view.Capacity != 1 {
+			t.Fatalf("publish full directory view: %+v, %v", view, err)
+		}
+	}
+	for {
+		view, err := second.Get(expiring)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if view.Reserved == 0 {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("the authoritative reservation did not expire")
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+	published, err := first.directory.room(ctx, expiring)
+	if err != nil || published.Reserved != published.Capacity {
+		t.Fatalf("fixture did not retain a stale full directory view: %+v, %v", published, err)
+	}
+	roomTestRequest(t, ctx, worker, http.MethodPost, roomJoinCandidatePath, owner.AccessToken, `{}`, http.StatusForbidden, nil)
+
+	transport := first.directory.client.Transport
+	calls, targetedCalls := 0, 0
+	first.directory.client.Transport = roomJoinRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+		switch {
+		case request.URL.Path == roomJoinCandidatePath:
+			calls++
+		case strings.HasSuffix(request.URL.Path, "/reservations"):
+			targetedCalls++
+		}
+		return transport.RoundTrip(request)
+	})
+	admissions.Store(0)
+	grant, err := first.JoinOrCreate(ctx, member, filter, "Should reuse")
+	if err != nil || grant.Room.ID != expiring || grant.Room.Node.ID != second.node.ID {
+		t.Fatalf("join failed to reuse the expired seat: %+v, %v", grant, err)
+	}
+	if calls != 1 || targetedCalls != 0 || admissions.Load() != 1 {
+		t.Fatalf("join probed full rooms individually: candidate calls=%d, targeted calls=%d, admissions=%d",
+			calls, targetedCalls, admissions.Load())
+	}
+	publishedRooms, err := first.directory.search(ctx, "", roomQuery{mode: mode.Key, labels: filter.Labels, limit: 32})
+	if err != nil || len(publishedRooms) != len(rooms) {
+		t.Fatalf("stale occupancy led to a new room: %+v, %v", publishedRooms, err)
+	}
+}
+
+func TestPostgresJoinOrCreateRecoversLostCandidateReply(t *testing.T) {
+	store := testPostgresStore(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+	defer cancel()
+	first, second, _ := roomTestHosts(t, ctx, store)
+	go func() { _ = first.network.Run(ctx) }()
+	owner, _ := roomTestPlayer(t, ctx, store)
+	_, member := roomTestPlayer(t, ctx, store)
+	filter := JoinRoomFilter{Mode: "listing", Labels: map[string]string{"phase": rand.Text()}}
+	room, err := second.create(ctx, owner.ID, CreateRoom{Name: "Remote", Mode: filter.Mode, Labels: filter.Labels}, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The selected host still owns another eligible room after this listing becomes private.
+	changes, err := second.create(ctx, owner.ID, CreateRoom{Name: "Listing edit", Mode: filter.Mode, Labels: filter.Labels}, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changes.ID > room.ID {
+		room, changes = changes, room // Edit the locally preferred room before it is admitted.
+	}
+	transport := first.directory.client.Transport
+	var lost JoinGrant
+	first.directory.client.Transport = roomJoinRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+		if request.URL.Path != roomJoinCandidatePath {
+			return transport.RoundTrip(request)
+		}
+		private := true
+		if _, err := second.UpdateListing(ctx, changes.ID, owner.ID, false, RoomListingUpdate{Unlisted: &private}); err != nil {
+			return nil, err
+		}
+		response, err := transport.RoundTrip(request)
+		if err != nil || response.StatusCode != http.StatusOK {
+			return response, err
+		}
+		defer response.Body.Close()
+		if err := json.NewDecoder(response.Body).Decode(&lost); err != nil {
+			return nil, err
+		}
+		return nil, io.ErrUnexpectedEOF // The authoritative grant already exists.
+	})
+	if _, err := first.JoinOrCreate(ctx, member, filter, "Lost candidate response"); !errors.Is(err, errHostUnavailable) ||
+		lost.Room.ID != room.ID || lost.Ticket == "" {
+		t.Fatalf("ambiguous candidate reply did not stop join after the eligible room reserved: %+v, %v", lost, err)
+	}
+	views, err := first.directory.search(ctx, "", roomQuery{mode: filter.Mode, labels: filter.Labels, limit: 32})
+	if err != nil || len(views) != 1 || views[0].ID != room.ID {
+		t.Fatalf("lost candidate response created a duplicate public room: %+v, %v", views, err)
+	}
+	retry, err := first.JoinOrCreate(ctx, member, filter, "Retry reserved seat")
+	if err != nil || retry.Ticket != lost.Ticket || !retry.ExpiresAt.Equal(lost.ExpiresAt) {
+		t.Fatalf("retry did not recover the same committed ticket: %+v, %v", retry, err)
 	}
 }
 

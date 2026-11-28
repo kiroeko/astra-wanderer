@@ -29,7 +29,7 @@ git submodule status
 
 | 编号 | 上游可观察行为 | Astra 的实现与验收 |
 | --- | --- | --- |
-| CL-I01 | RedisDriver 按 ID 批读时使用分批 HMGET 并略过不存在的 ID。按通用条件查询时以 HGETALL 读取目录后筛选，同时到达的查询可共享读取。Mongoose 用数据库查询、排序和按进程清理。Drizzle 独立包导出 `PostgresDriver`，按 ID 批读和条件查询在 PostgreSQL 执行。[Redis][redis-driver] · [Mongo][mongo] · [Postgres][pg] | **已有 PostgreSQL 替代**。Astra 按标签和空位在 SQL 筛选，排序再以房间 ID 打破平局。以活动租约排除失效宿主。应按实际房量测过滤查询的执行计划、扫描行数、结果耗时及对发票延迟的影响。验收混合公开、私密和过期房间时结果与权限正确，而非要求采用某个目录数据库。[目录查询](../../../server/platform/backend/room_search.go) · [租约回归](../../../server/platform/backend/room_directory_postgres_test.go) |
+| CL-I01 | RedisDriver 按 ID 批读时使用分批 HMGET 并略过不存在的 ID。按通用条件查询时以 HGETALL 读取目录后筛选，同时到达的查询可共享读取。Mongoose 用数据库查询、排序和按进程清理。Drizzle 独立包导出 `PostgresDriver`，按 ID 批读和条件查询在 PostgreSQL 执行。[Redis][redis-driver] · [Mongo][mongo] · [Postgres][pg] | **PostgreSQL 目录规模已验收**。1,000 和 10,000 条目录覆盖私密房、子房间、过期租约、容量筛选与分页。标签使用 GIN，找房按存活宿主查询其实际可用房，批量更新占用只在有变化时发通知。报告记录 SQL 执行计划、实际扫描及发票时延。[目录性能与复现](../LOAD_PROFILE.md#房间目录规模验收) · [排位目录参考][nakama-matches] |
 | CL-I02 | `@colyseus/database` 自带 `DatabaseDriver`，可复用 GameDatabase 或调用方已有的 Drizzle 客户端，支持 pg 或 sqlite 方言。原始客户端模式可配置 shutdown 是否关闭调用者的连接。此处存取房间目录，玩家存档另有独立服务。[目录驱动][database-driver] | **已有 PostgreSQL 替代**。持久世界和席位置于共享库中。真实 PostgreSQL 验证在租约过期后可立即重新占用持久房和旧建房键，回收与续租竞争时保留仍有效的权威。强停宿主后两名玩家在存活宿主获得新席位。[租约事务](../../../server/platform/backend/room_directory_postgres_test.go) · [双宿主回归](../../../server/scripts/postgres_host_failover.py) |
 | CL-I03 | RedisPresence 记录本地仍有监听者的主题，在 Redis 连接 ready 后重订阅。单个回调退出不会移除同主题其他回调。阻塞队列弹出另用连接，结束时释放，避免堵住主连接的操作。[恢复订阅][redis-presence] · [阻塞命令][redis-block] | **实时订阅恢复已验收**。Astra 使用专用 Redis 订阅连接和宿主本地观察列表。双进程先后切断 PostgreSQL、Redis 的应用 TCP 路径，验证现有 SSE 与新基线追平、Redis 自动重订、重复提示未发布额外变化、已取消订阅释放连接槽以及已取消关注保持移除。通用阻塞队列按 CL-P02 登记，宿主租约失效另见 CL-I11。[断库回归](../../../server/scripts/postgres_live_recovery.py) · [Redis 回归](../../../server/scripts/redis_live_recovery.py) |
 | CL-I04 | Node ws 可挂载已有 HTTP server，共用 HTTP/WS 端口，pong 复位失活计数。uWS 在异步升级前安装中止回调。Bun 的 HTTP fetch 处理匹配后升级连接。三者提供同类 WebSocket 能力，具体运行时及断开行为分别实现。[Node ws][ws] · [uWS][uws] · [Bun][bun] | **浏览器发行按需**。Astra 通过 HTTP 请求席位、原生 GNS 建立实时连接，两个生命周期可分开验收。重点是发票后取消、握手超时与重连时的席位回收。若发行浏览器再验证浏览器到房间的同一套准入条件。[UDP 入口](../../../server/platform/gns/udp_windows.go) · [入房联测](../../../server/platform/backend/room_join_postgres_test.go) |
@@ -55,10 +55,11 @@ git submodule status
 
 ## 建议的验证顺序
 
-1. **扩展 CL-I01 和 CL-I11 的部署验收。** 内置入口的宿主强停已覆盖有效发票、租约过期、旧房从大厅移除及双席换宿主。继续测目录规模与查询计划，并在正式入口代理部署后复用此场景。
+1. **扩展 CL-I11 的部署验收。** 内置入口的宿主强停已覆盖有效发票、租约过期、旧房从大厅移除及双席换宿主。通过实际入口代理再核对 HTTP、实时订阅与各宿主的 UDP 公告地址。
 2. **分项核对数据服务。** CL-I06 已通过真实采收链路验收，CL-D03 和 CL-D04 已通过双宿主配置订阅与重置验收。CL-I07 至 CL-I10 各自按游玩及运营用例验证。
 
 [workspace]: https://github.com/colyseus/colyseus/blob/8ddb8531da217eb100054fd8d869cf109cbc72ce/pnpm-workspace.yaml
+[nakama-matches]: https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/match_registry.go#L380
 [gitmodules]: https://github.com/colyseus/colyseus/blob/8ddb8531da217eb100054fd8d869cf109cbc72ce/.gitmodules
 [core]: https://github.com/colyseus/colyseus/blob/8ddb8531da217eb100054fd8d869cf109cbc72ce/packages/core/src/index.ts
 [bundle]: https://github.com/colyseus/colyseus/blob/8ddb8531da217eb100054fd8d869cf109cbc72ce/bundles/colyseus/src/index.ts
