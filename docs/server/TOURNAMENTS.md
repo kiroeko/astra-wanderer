@@ -14,12 +14,23 @@
 | `reset_seconds`、`reset_offset_seconds` | 固定周期及以 Unix 纪元为基准的秒偏移，偏移必须小于周期。 |
 | `reset_cron` | 五字段 UTC 日历计划或 `@monthly` 等别名。填写后固定周期字段保持为零。 |
 | `reward_gold`、`reward_item` | 每期冠军奖励。`reward_item` 由 `key` 和 `quantity` 组成。 |
+| `max_entrants`、`max_attempts` | 每期最多报名角色数和每个角色可用的计分尝试次数。两者分别用 `0` 表示不限，单次赛事也支持这两个字段。 |
 
 比如每个月第一天 UTC 12:00 开一场持续两小时的比赛，可以把首场设为 `2026-12-01T12:00:00Z`，使用 `reset_cron` 为 `0 12 1 * *`、`duration_seconds` 为 `7200`。两次开放之间允许有休赛间隔。玩家只在实例的 `[starts_at, ends_at)` 内报名。单次赛事保留原有报名和结算入口。
 
 ## 宿主恢复
 
 赛事定义、实例与补跑进度保存在 MySQL，维护循环按数据库 UTC 时间运行。同一期开始时间在该周期中唯一。多个宿主可同时执行维护，数据库确保只发布一份同期实例。宿主恢复时优先发布当前与下一期，再按时间顺序补齐遗漏的历史。每轮最多处理十六项周期，每项最多推进八个历史起点。停机期间无人报名的实例仍会在历史中可查，并按空榜正常关闭。 [周期实现](../../server/platform/backend/tournaments_series.go) · [Nakama 周期和开放时长参考](https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/core_tournament.go#L714)
+
+## 报名容量与计分次数
+
+报名按角色计算。实例带有当前的 `entrant_count`，达到容量时新的报名返回 `409 tournament_full`。已报名角色在开放期间可以重复提交原报名。周期切换后的新实例从空榜和初始限额开始。
+
+每条独立的权威计分结果使用一次尝试。房间发奖携带 `CountWin` 时，已报名角色的赛事胜场和尝试次数同时增加，重复投递由房间结果回执去重。赛事限额耗尽时仍发放该房间的常规奖励，并保留模式和赛季计分。延迟投递按结果发生时间查找原赛事实例、检查当时的报名资格，并在持久发奖事务中扣除原期名额。不同结果按落库顺序使用剩余名额。
+
+玩法可通过受信 Go 入口 `Store.RecordTournamentAttempt(ctx, instanceID, characterID, requestID, won)` 提交包含失败在内的权威尝试。`won=false` 使用一次机会但胜场保持原值。由房间发奖上报的胜场已消耗对应机会，同一个结果请选择一次上报。玩家接口只负责报名和读取。计分次数用完时，Go 会返回 `ErrTournamentAttemptsExhausted`。
+
+运营者可以在开放期给已报名且有次数上限的角色增加机会。请求填写 `character_id`、`request_id` 和正整数 `amount`。Go 玩法可用 `Store.GrantTournamentAttempts`。已成功的记录和补发会保留原收据，同一实例、角色和请求 ID 的重试返回原结果，改变请求内容返回冲突。收据可以跨结束时间重试，新增操作需要处于实例开放期内。已结算的房间结果按原收据处理，补发后由新结果使用新增名额。 [次数接口](../../server/platform/backend/tournaments_attempts.go) · [Nakama 报名和次数参考](https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/core_tournament.go#L76)
 
 ## HTTP 和客户端
 
@@ -29,9 +40,11 @@
 | `GET /v1/tournaments/series?after=&limit=50` | 周期定义按键升序。下一页可以用本页末尾的 `key`。 | `TournamentSeriesAsync` |
 | `GET /v1/tournaments/series/{key}/instances?before=&limit=50` | 按开始时间倒序查询实例。续页使用返回的 RFC 3339 `next_before`。 | `TournamentInstancesAsync` |
 | `POST /v1/tournaments/{id}/entries` | 对具体实例报名，输入 `character_id`。 | `EnterTournamentAsync` |
-| `GET /v1/tournaments/{id}/leaderboard` | 查看具体实例的排行。 | `TournamentBoardAsync` |
+| `GET /v1/tournaments/{id}/entries?character_id=...` | 查询本人角色的报名时间、胜场、已用次数 `attempts_used`、计入补发的上限 `max_attempts` 和补发次数 `extra_attempts`。 | `TournamentEntryAsync` |
+| `GET /v1/tournaments/{id}/leaderboard` | 查看具体实例的排行、胜场与次数。 | `TournamentBoardAsync` |
+| `POST /v1/admin/tournaments/{id}/attempts` | 增加一个参赛角色的尝试次数，需 `tournaments.write`。 | |
 | `GET /v1/admin/tournaments/series` | 运营周期目录，需 `tournaments.read`。 | |
 | `POST /v1/admin/tournaments/series` | 运营创建周期，需 `tournaments.write`。 | |
 | `GET /v1/admin/tournaments/series/{key}/instances` | 运营查周期历史，需 `tournaments.read`。 | |
 
-赛事专用的开放或结束回调、参与容量和每人尝试次数仍待实现。通用分数榜的重置回调在 [排行榜文档](LEADERBOARDS.md) 说明。
+赛事专用的开放与结束回调仍待实现。通用分数榜的重置回调在 [排行榜文档](LEADERBOARDS.md) 说明。

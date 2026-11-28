@@ -128,7 +128,11 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 		{"scoreboard reset listeners", `SELECT board_id, listener_key, next_window_id, next_at FROM scoreboard_reset_listeners LIMIT 0`},
 		{"tournament series", `SELECT s.id, s.series_key, s.mode_key, s.name, s.starts_at, s.ends_at, s.duration_seconds,
 			s.reset_seconds, s.reset_offset_seconds, s.reset_cron, s.reward_gold, s.reward_item, s.reward_qty, s.next_starts_at, s.last_scan_at,
-			t.series_id, t.one_off_name FROM tournament_series s LEFT JOIN tournaments t ON t.series_id = s.id LIMIT 0`},
+			s.max_entrants, s.max_attempts, t.series_id, t.one_off_name, t.max_entrants, t.max_attempts, t.entrant_count
+			FROM tournament_series s LEFT JOIN tournaments t ON t.series_id = s.id LIMIT 0`},
+		{"tournament attempts", `SELECT e.attempts_used, e.extra_attempts, o.tournament_id, o.character_id,
+			o.request_key, o.action, o.amount, o.attempts_used, o.max_attempts, o.extra_attempts FROM tournament_entries e
+			LEFT JOIN tournament_entry_operations o ON o.tournament_id = e.tournament_id AND o.character_id = e.character_id LIMIT 0`},
 		{"party directory", `SELECT p.join_policy, p.listed, p.labels, r.id, r.account_id, r.created_at, r.expires_at
 			FROM parties p LEFT JOIN party_join_requests r ON r.party_id = p.id LIMIT 0`},
 		{"party live data", `SELECT p.relay_sequence, m.member_instance, d.sequence, d.sender_account_id, d.sender_session_id,

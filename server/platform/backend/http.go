@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/platform/hoststats"
 	"github.com/kiroeko/astra-wanderer/server/platform/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/outbox"
 )
@@ -69,6 +70,7 @@ type API struct {
 	events           *PlatformEvents
 	scoreboardResets *ScoreboardResetDispatcher
 	hostStartup      HostStartupConfig
+	hostResources    *hoststats.Sampler
 }
 
 type httpEndpoint func(http.ResponseWriter, *http.Request) error
@@ -94,7 +96,7 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 		store: store, rooms: rooms, mux: http.NewServeMux(), logger: options.Logger,
 		origin: options.AdminOrigin, templates: make(map[string]CharacterTemplate, len(options.Templates)),
 		collections:  make(map[string]StorageCollection, len(options.Collections)),
-		matcher:      Matchmaker{rooms: rooms, store: store},
+		matcher:      Matchmaker{rooms: rooms, store: store, logger: options.Logger},
 		rewards:      options.Rewards,
 		effectStats:  options.EffectStats,
 		resetSender:  options.PasswordReset,
@@ -102,7 +104,8 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 		operatorMFA:  options.OperatorMFA,
 		live:         newLiveHub(),
 		events:       options.Events, scoreboardResets: options.ScoreboardResets,
-		hostStartup: options.HostStartup,
+		hostStartup:   options.HostStartup,
+		hostResources: hoststats.NewSampler(),
 	}
 	if api.resetSender != nil {
 		api.resetRequests = make(chan string, 64)

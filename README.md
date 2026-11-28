@@ -13,10 +13,10 @@ Astra Wanderer 是一个开发中的 2D 开放世界多人角色扮演游戏。�
 
 | 领域 | 源码 | 文档 |
 | --- | --- | --- |
-| 服务端与持久化 | [Go 服务端](server/) | [目录与构建](docs/server/README.md) · [框架与玩法分层、同步调度](docs/server/SCHEDULING.md) · [数据所有权与存储](docs/server/DATA.md) · [队伍](docs/server/PARTIES.md) · [通用分数榜](docs/server/LEADERBOARDS.md) · [周期赛事](docs/server/TOURNAMENTS.md) · [平台事件](docs/server/PLATFORM_EVENTS.md) · [能力对照与验收](docs/server/CAPABILITIES.md) · [多房间硬件与延迟实测](docs/server/LOAD_PROFILE.md) |
+| 服务端与持久化 | [Go 服务端](server/) | [目录与构建](docs/server/README.md) · [框架与玩法分层、同步调度](docs/server/SCHEDULING.md) · [数据所有权与存储](docs/server/DATA.md) · [队伍](docs/server/PARTIES.md) · [匹配玩法扩展](docs/server/MATCHMAKING.md) · [通用分数榜](docs/server/LEADERBOARDS.md) · [周期赛事](docs/server/TOURNAMENTS.md) · [平台事件](docs/server/PLATFORM_EVENTS.md) · [能力对照与验收](docs/server/CAPABILITIES.md) · [多房间硬件与延迟实测](docs/server/LOAD_PROFILE.md) |
 | 实时联网 | [房间库](server/platform/netcode/) · [Protobuf](network/) · [C# SDK](client/network/) | [协议与时序](docs/network/PROTOCOL.md) · [房间插件](docs/server/ROOM_PLUGINS.md) · [房间检查](docs/server/ROOM_INSPECTION.md) · [开放世界九宫格与热点](docs/network/OPEN_WORLD_AOI.md) · [字段同步](docs/network/STATE_SCHEMA.md) · [预测、回溯与弱网验收](docs/network/QUALITY.md) · [录制与回放](docs/server/REPLAY.md) |
 | 游戏模拟 | [C++ 模拟](simulation/) · [Go 玩法](server/game/) | [模拟边界](docs/simulation/README.md) · [角色、属性与 Buff 协议](docs/simulation/PROTOCOL.md) · [NPC 行为树](docs/simulation/BEHAVIOR_TREE.md) |
 | 客户端与美术 | [Godot 工程](client/game/) | [客户端与操作](docs/client/README.md) · [美术资源](docs/client/ART.md) |
-| 运营工具 | [React 前端](admin/) | [运营台的启动与使用](docs/admin/README.md) · [权限模板](docs/server/OPERATOR_ACCESS.md) · [运营人员与邀请](docs/server/OPERATOR_STAFF.md) · [宿主生效配置](docs/server/HOST_CONFIGURATION.md) |
+| 运营工具 | [React 前端](admin/) | [运营台的启动与使用](docs/admin/README.md) · [权限模板](docs/server/OPERATOR_ACCESS.md) · [运营人员与邀请](docs/server/OPERATOR_STAFF.md) · [宿主生效配置](docs/server/HOST_CONFIGURATION.md) · [宿主资源](docs/server/HOST_RESOURCES.md) |
 
 项目的详细说明统一维护在 [docs/](docs/)。

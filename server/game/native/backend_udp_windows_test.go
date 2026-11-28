@@ -207,6 +207,17 @@ func TestBackendHTTPAndManagedUDP(t *testing.T) {
 		firstWelcome.GetBaseline().GetEpoch() != secondWelcome.GetBaseline().GetEpoch() {
 		t.Fatalf("both accounts must join the same UDP room: %v / %v", packetA, packetB)
 	}
+	var resources struct {
+		TransportConnections int `json:"transport_connections"`
+		Process              struct {
+			PID int `json:"pid"`
+		} `json:"process"`
+	}
+	call("GET", "/v1/admin/host/resources", a.AccessToken, nil, nil, 403)
+	call("GET", "/v1/admin/host/resources", operator.AccessToken, nil, &resources, 200)
+	if resources.TransportConnections != 2 || resources.Process.PID != os.Getpid() {
+		t.Fatalf("resource report did not reflect two real UDP connections: %+v", resources)
+	}
 	_, _, replayed := connect(grantB, nil)
 	if replayed.GetFailure().GetCode() != wire.FailureCode_FAILURE_CODE_UNAUTHORIZED {
 		t.Fatalf("join ticket was reusable: %v", replayed)

@@ -186,7 +186,7 @@ func addPartyMember(ctx context.Context, tx *sql.Tx, partyID, account string) er
 		return err
 	}
 	switch state {
-	case "allocating":
+	case "preparing", "allocating":
 		return netcode.ErrRoomBusy
 	case "queued":
 		if _, err := tx.ExecContext(ctx, `DELETE FROM match_tickets WHERE id = ? AND match_state = 'queued'`, id); err != nil {

@@ -112,7 +112,7 @@ func (s *Store) ApplyRoomReward(ctx context.Context, result RoomReward) error {
 		if err != nil {
 			return struct{}{}, err
 		}
-		var tournaments []string
+		var tournaments []tournamentAttemptTarget
 		var season string
 		if result.CountWin {
 			tournaments, err = eligibleTournaments(ctx, tx, result.Mode, result.OccurredAt)
@@ -150,7 +150,7 @@ func (s *Store) ApplyRoomReward(ctx context.Context, result RoomReward) error {
 					return struct{}{}, err
 				}
 				for _, tournament := range tournaments {
-					if err := tournamentWin(ctx, tx, tournament, id, result.OccurredAt); err != nil {
+					if _, err := consumeTournamentAttempt(ctx, tx, tournament, id, result.OccurredAt, true); err != nil {
 						return struct{}{}, err
 					}
 				}

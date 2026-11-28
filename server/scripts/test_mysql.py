@@ -167,8 +167,10 @@ def check_cluster(directory: Path, native: Path, env: dict[str, str], godot: Pat
     worker_settings["host"].pop("cluster_key_env")
     worker_settings.setdefault("network", {}).update(max_rooms=72)
     worker_config.write_text(json.dumps(worker_settings), encoding="ascii")
-    with game_host(exe, native, directory, dict(file_env, ASTRA_CONFIG=str(config)), "check-lobby") as lobby:
-        with game_host(exe, native, directory, dict(env, ASTRA_CONFIG=str(worker_config)), "check-arena") as worker:
+    with game_host(exe, native, directory, dict(file_env, ASTRA_CONFIG=str(config)), "check-lobby",
+                   expose_process=True) as (lobby, lobby_process):
+        with game_host(exe, native, directory, dict(env, ASTRA_CONFIG=str(worker_config)), "check-arena",
+                       expose_process=True) as (worker, worker_process):
             subprocess.run(["dotnet", env["ASTRA_CLIENT_TEST_DLL"], "backend", lobby, worker], check=True, timeout=30)
             subprocess.run(["dotnet", env["ASTRA_CLIENT_TEST_DLL"], "exploration", lobby, worker], check=True, timeout=45)
             subprocess.run(["dotnet", env["ASTRA_CLIENT_TEST_DLL"], "live", lobby, worker], check=True, timeout=28)
@@ -179,6 +181,7 @@ def check_cluster(directory: Path, native: Path, env: dict[str, str], godot: Pat
                 str(config), str(worker_config), str(native), env["ASTRA_CLUSTER_KEY"], worker_settings["database"]["password"],
                 worker_settings["database"]["name"],
             ))
+            check_host_resources(lobby, operator_email, operator_password, lobby_process.pid, worker_process.pid)
             check_operator_routing(lobby, worker, operator_email, operator_password)
     check_gameplay_rules(exe, native, directory, env)
     check_queue_recovery(exe, native, directory, env)
@@ -464,6 +467,33 @@ def check_host_config(lobby: str, worker: str, email: str, password: str, secret
         if any(secret in encoded_report or json.dumps(secret)[1:-1] in encoded_report for secret in secrets_to_exclude):
             raise RuntimeError("the host report disclosed private startup configuration")
     print("Effective startup configuration, remote host overrides and secret exclusion verified.")
+
+
+def check_host_resources(lobby: str, email: str, password: str, lobby_pid: int, worker_pid: int) -> None:
+    token = request(lobby, "/v1/admin/sessions", {"email": email, "password": password})["access_token"]
+    path = "/v1/admin/host/resources"
+    nodes = request(lobby, path + "/nodes", token=token)
+    if {node["id"] for node in nodes} != {"check-lobby", "check-arena"}:
+        raise RuntimeError("resource selector is missing a serving host")
+    targets = [("", "check-lobby", lobby_pid), ("?node=check-arena", "check-arena", worker_pid)]
+    for suffix, _, _ in targets:
+        request(lobby, path + suffix, token=token)
+    time.sleep(0.6)
+    for suffix, node_id, pid in targets:
+        report = request(lobby, path + suffix, token=token)
+        if report["node"]["id"] != node_id or report["process"]["pid"] != pid or not report["sampled_at"]:
+            raise RuntimeError("resource report came from the wrong process")
+        process, system = report["process"], report["system"]
+        if (process["working_set_bytes"] <= 0 or process["cpu_seconds"] < 0 or report["logical_cpus"] < 1 or
+                not (0 <= process["cpu_percent"] <= 100) or not (0 <= system["cpu_percent"] <= 100) or
+                not (0 < system["memory"]["available_bytes"] <= system["memory"]["total_bytes"])):
+            raise RuntimeError("Windows returned invalid process or system resource samples")
+        metrics = Request(lobby + "/metrics" + suffix, headers={"Authorization": "Bearer " + token})
+        with urlopen(metrics, timeout=5) as response:
+            data = response.read()
+            if f"astra_process_id {pid}\n".encode() not in data or b"astra_process_working_set_bytes " not in data:
+                raise RuntimeError("Prometheus did not report the selected host's process")
+    print("Resources and metrics reported the actual PID, CPU and resident memory of each host.")
 
 
 def check_operator_routing(lobby: str, worker: str, email: str, password: str) -> None:

@@ -45,6 +45,7 @@ func (a *API) registerAdminRoutes() {
 	a.registerOperatorStaff()
 	a.registerRoomInspection()
 	a.registerHostConfig()
+	a.registerHostResources()
 	a.handle("POST /v1/admin/sessions", a.rateAuth(func(w http.ResponseWriter, r *http.Request) error {
 		var input struct {
 			Email    string `json:"email"`
@@ -214,6 +215,7 @@ func (a *API) registerAdminRoutes() {
 		writeTickDurations(w, a.rooms.network.TickDurations())
 		writeRegionMetrics(w, data.Rooms)
 		writeReceiveQuotaMetrics(w, data.ReceiveQuota)
+		writeHostResourcesMetrics(w, a.hostResources.Snapshot(), a.rooms.network.PeerCount())
 		if journal := data.EffectJournal; journal != nil {
 			fmt.Fprintf(w, "astra_effect_journal_pending %d\nastra_effect_journal_capacity %d\n", journal.Pending, journal.MaxPending)
 		}

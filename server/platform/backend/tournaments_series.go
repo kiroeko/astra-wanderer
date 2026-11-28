@@ -20,6 +20,8 @@ type TournamentSeriesDefinition struct {
 	ResetSeconds       uint32     `json:"reset_seconds"`
 	ResetOffsetSeconds uint32     `json:"reset_offset_seconds"`
 	ResetCron          string     `json:"reset_cron"`
+	MaxEntrants        uint32     `json:"max_entrants"`
+	MaxAttempts        uint32     `json:"max_attempts"`
 	RewardGold         int64      `json:"reward_gold"`
 	RewardItem         ItemStack  `json:"reward_item"`
 }
@@ -36,7 +38,7 @@ type TournamentInstancesPage struct {
 }
 
 const tournamentSeriesColumns = `id, series_key, mode_key, name, starts_at, ends_at, duration_seconds,
-	reset_seconds, reset_offset_seconds, reset_cron, reward_gold, reward_item, reward_qty, next_starts_at`
+	reset_seconds, reset_offset_seconds, reset_cron, max_entrants, max_attempts, reward_gold, reward_item, reward_qty, next_starts_at`
 
 type tournamentSeriesProgress struct {
 	TournamentSeries
@@ -46,7 +48,8 @@ type tournamentSeriesProgress struct {
 func scanTournamentSeries(row rowScanner) (tournamentSeriesProgress, error) {
 	var t tournamentSeriesProgress
 	err := row.Scan(&t.ID, &t.Key, &t.Mode, &t.Name, &t.StartsAt, &t.EndsAt, &t.DurationSeconds,
-		&t.ResetSeconds, &t.ResetOffsetSeconds, &t.ResetCron, &t.RewardGold, &t.RewardItem.Key, &t.RewardItem.Quantity, &t.next)
+		&t.ResetSeconds, &t.ResetOffsetSeconds, &t.ResetCron, &t.MaxEntrants, &t.MaxAttempts,
+		&t.RewardGold, &t.RewardItem.Key, &t.RewardItem.Quantity, &t.next)
 	if IsMissing(err) {
 		return tournamentSeriesProgress{}, ErrNotFound
 	}
@@ -101,10 +104,11 @@ func (s *Store) CreateTournamentSeries(ctx context.Context, operator string, inp
 		id := rand.Text()
 		if _, err := tx.ExecContext(ctx, `INSERT INTO tournament_series
 			(id, series_key, mode_key, name, starts_at, ends_at, duration_seconds, reset_seconds, reset_offset_seconds,
-			 reset_cron, reward_gold, reward_item, reward_qty, next_starts_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE series_key = series_key`,
+			 reset_cron, max_entrants, max_attempts, reward_gold, reward_item, reward_qty, next_starts_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE series_key = series_key`,
 			id, input.Key, input.Mode, input.Name, input.StartsAt, input.EndsAt, input.DurationSeconds, input.ResetSeconds,
-			input.ResetOffsetSeconds, input.ResetCron, input.RewardGold, input.RewardItem.Key, input.RewardItem.Quantity,
+			input.ResetOffsetSeconds, input.ResetCron, input.MaxEntrants, input.MaxAttempts,
+			input.RewardGold, input.RewardItem.Key, input.RewardItem.Quantity,
 			input.StartsAt); err != nil {
 			return TournamentSeries{}, err
 		}
@@ -182,8 +186,9 @@ func materializeTournament(ctx context.Context, tx *sql.Tx, s TournamentSeries, 
 	}
 	end := s.occurrenceEnd(start, next)
 	_, err := tx.ExecContext(ctx, `INSERT INTO tournaments (id, series_id, mode_key, name, starts_at, ends_at,
-		reward_gold, reward_item, reward_qty) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE id = id`,
-		rand.Text(), s.ID, s.Mode, s.Name, start, end, s.RewardGold, s.RewardItem.Key, s.RewardItem.Quantity)
+		reward_gold, reward_item, reward_qty, max_entrants, max_attempts)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE id = id`,
+		rand.Text(), s.ID, s.Mode, s.Name, start, end, s.RewardGold, s.RewardItem.Key, s.RewardItem.Quantity, s.MaxEntrants, s.MaxAttempts)
 	return err
 }
 

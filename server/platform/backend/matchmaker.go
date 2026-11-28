@@ -6,9 +6,11 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"maps"
 	"math"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/netcode"
@@ -156,6 +158,7 @@ type matchData struct {
 	Grants        []JoinGrant    `json:"grants,omitempty"`
 	LowLevel      int            `json:"low_level"`
 	HighLevel     int            `json:"high_level"`
+	RoomPlan      *MatchRoomPlan `json:"room_plan,omitempty"`
 }
 
 type matchTicket struct {
@@ -166,7 +169,7 @@ type matchTicket struct {
 
 func (t *matchTicket) status(slot int) MatchStatus {
 	status := MatchStatus{ID: t.ID, Mode: t.Data.Request.Mode, State: t.State, Players: len(t.Data.Members), ExpiresAt: t.Expires}
-	if t.State == "allocating" {
+	if t.State == "preparing" || t.State == "allocating" {
 		status.State = "queued"
 	} else if t.State == "matched" && slot >= 0 && slot < len(t.Data.Grants) {
 		status.Grant = &t.Data.Grants[slot]
@@ -175,8 +178,10 @@ func (t *matchTicket) status(slot int) MatchStatus {
 }
 
 type Matchmaker struct {
-	rooms *Rooms
-	store *Store
+	rooms         *Rooms
+	store         *Store
+	logger        *slog.Logger
+	policyRunning sync.Map
 }
 
 func (m *Matchmaker) submit(ctx context.Context, user Identity, request MatchRequest) (MatchStatus, error) {
@@ -268,7 +273,11 @@ func (m *Matchmaker) submit(ctx context.Context, user Identity, request MatchReq
 				return err
 			}
 		} else if err := m.fill(ctx, request.Mode, capacity, now); err != nil {
-			return err
+			var policyErr *matchPolicyError
+			if !errors.As(err, &policyErr) {
+				return err
+			}
+			m.logger.Warn("Match policy did not complete", "error", err)
 		}
 		result, err = m.Current(ctx, user.ID)
 		return err
@@ -327,7 +336,7 @@ func (m *Matchmaker) Tick(ctx context.Context) error {
 
 func (m *Matchmaker) resumeBatch(ctx context.Context, mode ModeView) error {
 	var batch string
-	err := m.store.db.QueryRowContext(ctx, `SELECT batch_id FROM match_tickets WHERE match_state = 'allocating'
+	err := m.store.db.QueryRowContext(ctx, `SELECT batch_id FROM match_tickets WHERE match_state IN ('preparing', 'allocating')
 		AND mode_key = ? AND retry_at <= UTC_TIMESTAMP(6) ORDER BY retry_at, created_at, id LIMIT 1`, mode.Key).Scan(&batch)
 	if IsMissing(err) {
 		return nil
@@ -347,11 +356,26 @@ func (m *Matchmaker) fill(ctx context.Context, mode string, capacity int, now ti
 	if err != nil {
 		return err
 	}
-	chosen := chooseMatch(tickets, capacity, now)
+	policy := m.rooms.modes[mode].Matchmaking
+	var chosen []*matchTicket
+	if policy.Compare == nil || len(tickets) < 2 {
+		chosen = chooseMatch(tickets, capacity, now)
+	} else {
+		chosen, err = runMatchPolicy(ctx, m, mode, "compare", matchCompareTimeout, func(work context.Context) ([]*matchTicket, error) {
+			return choosePolicyMatch(work, tickets, capacity, now, policy.Compare), nil
+		})
+		if err != nil {
+			return err
+		}
+	}
 	if len(chosen) == 0 {
 		return nil
 	}
-	if err := m.beginBatch(ctx, chosen); err != nil {
+	state := "allocating"
+	if policy.OnGroupReady != nil {
+		state = "preparing"
+	}
+	if err := m.beginBatch(ctx, chosen, state); err != nil {
 		return err
 	}
 	return m.assign(ctx, chosen, capacity)
@@ -375,6 +399,8 @@ type partySearch struct {
 	path      []*searchParty
 	reachable []uint64
 	probes    int
+	ctx       context.Context
+	compare   MatchCompare
 }
 
 // With an anchor already occupying at least one of at most 64 seats, all
@@ -401,6 +427,9 @@ func (s *partySearch) pick(pool []*searchParty, start, seats, target int, levels
 		return true
 	}
 	for i := start; i < len(pool) && s.probes > 0 && s.reachable[i]&(uint64(1)<<seats) != 0; i++ {
+		if s.ctx != nil && s.ctx.Err() != nil {
+			return false
+		}
 		s.probes--
 		t := pool[i]
 		left := seats - len(t.Data.Members)
@@ -410,6 +439,9 @@ func (s *partySearch) pick(pool []*searchParty, start, seats, target int, levels
 		next, ok := levels.add(&t.Data)
 		// Every party in the pool has already passed the anchor's filters.
 		if !ok || !compatibleGroup(s.path[1:], t) {
+			continue
+		}
+		if s.compare != nil && !s.compare(s.ctx, matchTicketView(t.matchTicket), MatchGroupView{s.path}) {
 			continue
 		}
 		s.path = append(s.path, t)
@@ -430,6 +462,10 @@ func (s *partySearch) tickets() []*matchTicket {
 }
 
 func chooseMatch(tickets []*matchTicket, capacity int, now time.Time) []*matchTicket {
+	return choosePolicyMatch(nil, tickets, capacity, now, nil)
+}
+
+func choosePolicyMatch(ctx context.Context, tickets []*matchTicket, capacity int, now time.Time, compare MatchCompare) []*matchTicket {
 	const fillWait = 8 * time.Second
 	if len(tickets) == 0 {
 		return nil
@@ -456,10 +492,13 @@ func chooseMatch(tickets []*matchTicket, capacity int, now time.Time) []*matchTi
 		}
 		parties[i] = searchParty{ticket, filters[start:], stringFilters[stringStart:]}
 	}
-	search := partySearch{path: make([]*searchParty, 1, capacity), reachable: make([]uint64, len(tickets)+1)}
+	search := partySearch{path: make([]*searchParty, 1, capacity), reachable: make([]uint64, len(tickets)+1), ctx: ctx, compare: compare}
 	// The second half is scratch for retrying a constrained search in a different order.
 	pool := make([]*searchParty, 0, len(tickets)*2)
 	for first := range parties {
+		if ctx != nil && ctx.Err() != nil {
+			return nil
+		}
 		anchor := &parties[first]
 		data := &anchor.Data
 		count := len(data.Members)
@@ -525,54 +564,69 @@ func (m *Matchmaker) assign(ctx context.Context, tickets []*matchTicket, capacit
 	for _, ticket := range tickets {
 		fresh, err := matchCharacters(ctx, m.store, ticket.Data.Leader, ticket.Data.Request, capacity)
 		if err != nil {
-			return m.assignmentFailed(ctx, first, RoomView{}, err)
+			return m.assignmentFailed(ctx, tickets, RoomView{}, err)
 		}
 		if len(fresh) != len(ticket.Data.Members) {
-			return m.assignmentFailed(ctx, first, RoomView{}, ErrConflict)
+			return m.assignmentFailed(ctx, tickets, RoomView{}, ErrConflict)
 		}
 		for slot, character := range fresh {
 			if ticket.Data.Members[slot] != (admissionRef{Account: character.AccountID, Character: character.ID}) {
-				return m.assignmentFailed(ctx, first, RoomView{}, ErrConflict)
+				return m.assignmentFailed(ctx, tickets, RoomView{}, ErrConflict)
 			}
 		}
 		characters = append(characters, fresh...)
 	}
 
+	if first.State == "preparing" {
+		if err := m.readyBatch(ctx, tickets); err != nil {
+			return err
+		}
+	}
+	roomID := first.destinationRoom()
 	var room RoomView
 	var err error
-	if request.RoomID == "" {
+	if roomID == "" {
+		name := "匹配房间"
+		if first.Data.RoomPlan != nil && first.Data.RoomPlan.RoomName != "" {
+			name = first.Data.RoomPlan.RoomName
+		}
 		room, err = m.rooms.allocate(ctx, first.Data.Leader,
-			CreateRoom{Name: "匹配房间", Mode: request.Mode, Unlisted: true, Labels: request.Labels}, "match-"+first.Batch, true)
+			CreateRoom{Name: name, Mode: request.Mode, Unlisted: true, Labels: request.Labels}, "match-"+first.Batch, true)
 	} else {
-		room, err = m.rooms.lookup(ctx, request.RoomID)
+		room, err = m.rooms.lookup(ctx, roomID)
 	}
 	if err != nil {
-		return m.assignmentFailed(ctx, first, room, err)
+		return m.assignmentFailed(ctx, tickets, room, err)
 	}
 	if room.Mode != request.Mode || !matchesLabels(room.Labels, request.Labels) {
-		return m.assignmentFailed(ctx, first, room, ErrInvalid)
+		return m.assignmentFailed(ctx, tickets, room, ErrInvalid)
 	}
 	grants, err := m.rooms.reserveMatch(ctx, room, characters)
 	if err != nil {
-		return m.assignmentFailed(ctx, first, room, err)
+		return m.assignmentFailed(ctx, tickets, room, err)
 	}
 	return m.complete(ctx, tickets, grants)
 }
 
-func (m *Matchmaker) assignmentFailed(ctx context.Context, first *matchTicket, room RoomView, cause error) error {
+func (m *Matchmaker) assignmentFailed(ctx context.Context, tickets []*matchTicket, room RoomView, cause error) error {
+	first := tickets[0]
+	roomID := first.destinationRoom()
+	var update error
 	if errors.Is(cause, ErrNotFound) || errors.Is(cause, ErrConflict) || errors.Is(cause, ErrInvalid) ||
 		errors.Is(cause, ErrForbidden) || errors.Is(cause, netcode.ErrRoomFull) ||
 		errors.Is(cause, netcode.ErrIdentityInUse) || errors.Is(cause, netcode.ErrRoomClosed) ||
-		first.Data.Request.RoomID != "" && errors.Is(cause, netcode.ErrRoomLocked) {
-		if first.Data.Request.RoomID == "" && room.ID != "" {
-			m.rooms.closeAllocated(ctx, room)
+		roomID != "" && errors.Is(cause, netcode.ErrRoomLocked) {
+		if roomID == "" && room.ID != "" {
+			update = m.rooms.closeAllocated(ctx, room)
 		}
-		_, err := m.store.db.ExecContext(ctx, `UPDATE match_tickets SET match_state = 'failed' WHERE batch_id = ? AND match_state = 'allocating'`, first.Batch)
-		return errors.Join(cause, err)
+		update = errors.Join(update, m.failMatchBatch(ctx, tickets))
+	} else {
+		update = m.delayMatchBatch(ctx, first.Batch)
 	}
-	_, err := m.store.db.ExecContext(ctx, `UPDATE match_tickets SET retry_at = UTC_TIMESTAMP(6) + INTERVAL 2 SECOND
-		WHERE batch_id = ? AND match_state = 'allocating'`, first.Batch)
-	return errors.Join(cause, err)
+	if update != nil || first.Data.RoomPlan == nil {
+		return errors.Join(cause, update)
+	}
+	return &matchPolicyError{first.Data.Request.Mode, "room-plan", cause}
 }
 
 func (m *Matchmaker) activeTicket(ctx context.Context, account string, clearReleased bool) (*matchTicket, int, error) {
@@ -642,7 +696,14 @@ func (m *Matchmaker) cancel(ctx context.Context, account, id string) error {
 			return ErrConflict
 		}
 		_, err = InTx(ctx, m.store, func(tx *sql.Tx) (struct{}, error) {
-			if _, err := tx.ExecContext(ctx, `DELETE FROM match_tickets WHERE id = ?`, ticket.ID); err != nil {
+			if ticket.State == "preparing" {
+				if err := requeueUnallocatedPeers(ctx, tx, ticket); err != nil {
+					return struct{}{}, err
+				}
+			}
+			deleted, err := tx.ExecContext(ctx, `DELETE FROM match_tickets WHERE id = ? AND match_state = ?
+				AND COALESCE(batch_id, '') = ?`, ticket.ID, ticket.State, ticket.Batch)
+			if err := expectMatchChanges(deleted, err, 1); err != nil {
 				return struct{}{}, err
 			}
 			return struct{}{}, notifyMatch(ctx, tx, ticket)
@@ -657,7 +718,8 @@ func (m *Matchmaker) withEditableParty(ctx context.Context, id string, edit func
 			return err
 		}
 		var allocating int
-		if err := m.store.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM match_tickets WHERE party_id = ? AND match_state = 'allocating'`, id).
+		if err := m.store.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM match_tickets WHERE party_id = ?
+			AND match_state IN ('preparing', 'allocating')`, id).
 			Scan(&allocating); err != nil {
 			return err
 		}

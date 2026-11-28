@@ -310,7 +310,7 @@ CREATE TABLE IF NOT EXISTS match_tickets (
     INDEX match_party (party_id, match_state),
     INDEX match_expiry (expires_at),
     INDEX match_retry (match_state, retry_at),
-    CHECK (match_state IN ('queued', 'allocating', 'matched', 'failed'))
+    CHECK (match_state IN ('queued', 'preparing', 'allocating', 'matched', 'failed'))
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS match_ticket_members (
@@ -575,6 +575,8 @@ CREATE TABLE IF NOT EXISTS tournament_series (
     reset_seconds INT UNSIGNED NOT NULL DEFAULT 0,
     reset_offset_seconds INT UNSIGNED NOT NULL DEFAULT 0,
     reset_cron VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT '',
+    max_entrants INT UNSIGNED NOT NULL DEFAULT 0,
+    max_attempts INT UNSIGNED NOT NULL DEFAULT 0,
     reward_gold BIGINT NOT NULL,
     reward_item VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     reward_qty BIGINT NOT NULL,
@@ -593,6 +595,9 @@ CREATE TABLE IF NOT EXISTS tournaments (
     name VARCHAR(32) NOT NULL,
     starts_at DATETIME(6) NOT NULL,
     ends_at DATETIME(6) NOT NULL,
+    max_entrants INT UNSIGNED NOT NULL DEFAULT 0,
+    max_attempts INT UNSIGNED NOT NULL DEFAULT 0,
+    entrant_count BIGINT UNSIGNED NOT NULL DEFAULT 0,
     reward_gold BIGINT NOT NULL,
     reward_item VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     reward_qty BIGINT NOT NULL,
@@ -606,7 +611,8 @@ CREATE TABLE IF NOT EXISTS tournaments (
     INDEX tournament_settlement (settled_at, ends_at),
     FOREIGN KEY (winner_id) REFERENCES characters(id),
     FOREIGN KEY (series_id) REFERENCES tournament_series(id),
-    CHECK (starts_at < ends_at)
+    CHECK (starts_at < ends_at),
+    CHECK (max_entrants = 0 OR entrant_count <= max_entrants)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS tournament_entries (
@@ -614,10 +620,26 @@ CREATE TABLE IF NOT EXISTS tournament_entries (
     character_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     joined_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
     wins BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    attempts_used BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    extra_attempts INT UNSIGNED NOT NULL DEFAULT 0,
     PRIMARY KEY (tournament_id, character_id),
     INDEX tournament_rank (tournament_id, wins DESC, character_id),
     FOREIGN KEY (tournament_id) REFERENCES tournaments(id) ON DELETE CASCADE,
-    FOREIGN KEY (character_id) REFERENCES characters(id)
+    FOREIGN KEY (character_id) REFERENCES characters(id),
+    CHECK (wins <= attempts_used)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS tournament_entry_operations (
+    tournament_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    character_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    request_key VARCHAR(96) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    action ENUM('attempt', 'win', 'grant') NOT NULL,
+    amount INT UNSIGNED NOT NULL,
+    attempts_used BIGINT UNSIGNED NOT NULL,
+    max_attempts BIGINT UNSIGNED NOT NULL,
+    extra_attempts INT UNSIGNED NOT NULL,
+    PRIMARY KEY (tournament_id, character_id, request_key),
+    FOREIGN KEY (tournament_id, character_id) REFERENCES tournament_entries(tournament_id, character_id) ON DELETE CASCADE
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS config_releases (

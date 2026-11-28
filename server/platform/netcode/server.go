@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/wire"
@@ -50,6 +51,7 @@ type Server struct {
 	config    ServerConfig
 	rooms     map[string]*Room
 	peers     map[Connection]*peer
+	peerCount atomic.Int32
 	// The random room epoch spreads tick writers across fixed, host-lifetime counters.
 	tickDurations [16]tickDurationShard
 	receiveQuota  receiveQuotaCounters
@@ -65,6 +67,10 @@ type Server struct {
 }
 
 func (s *Server) MaxRooms() int { return s.config.MaxRooms }
+
+// PeerCount is the last completed transport poll's number of accepted peers,
+// including peers that have not yet joined a room.
+func (s *Server) PeerCount() int { return int(s.peerCount.Load()) }
 
 // ServerLimits describes the effective admission and polling limits without
 // exposing the transport, the authorization callback, or live connection state.
@@ -275,6 +281,7 @@ func (s *Server) Close() error {
 }
 
 func (s *Server) shutdown() {
+	s.peerCount.Store(0)
 	s.closeErr = s.transport.Close()
 	for name, room := range s.rooms {
 		if err := room.Err(); err != nil {
@@ -332,6 +339,7 @@ func (s *Server) poll(now time.Time) error {
 			delete(s.peers, id)
 		}
 	}
+	s.peerCount.Store(int32(len(s.peers)))
 	return nil
 }
 

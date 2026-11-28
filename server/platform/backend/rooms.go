@@ -43,6 +43,7 @@ type Mode struct {
 	// PublicMap is optional client-facing metadata included verbatim in admission grants.
 	PublicMap     json.RawMessage
 	MatchLevel    func(Character) int
+	Matchmaking   MatchPolicy
 	AdmissionData func(Character) ([]byte, error)
 	// Persistent creates or reopens one saved world per owner and mode.
 	// The world factory receives saved data instead of the configured defaults.

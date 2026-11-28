@@ -1,11 +1,46 @@
 package backend
 
 import (
+	"context"
 	"encoding/json"
 	"slices"
 	"testing"
 	"time"
 )
+
+func TestMatchCompareAddsConstraintsToTheStockSearch(t *testing.T) {
+	now := time.Unix(100, 0)
+	a := queuedParty("first", 1, 3, now)
+	b := queuedParty("second", 1, 3, now)
+	c := queuedParty("third", 1, 3, now)
+	b.Data.Request.Labels = map[string]string{"phase": "different"}
+	tickets := []*matchTicket{a, b, c}
+	var pairs int
+	var grouped []string
+	compare := func(_ context.Context, candidate MatchTicketView, group MatchGroupView) bool {
+		if candidate.ID == b.ID || group.Ticket(0).ID == b.ID {
+			t.Fatal("a stock-incompatible ticket reached the custom comparison")
+		}
+		pairs++
+		return true
+	}
+	if got := choosePolicyMatch(t.Context(), tickets, 3, now, compare); len(got) != 0 || pairs != 0 {
+		t.Fatal("an impossible stock-compatible group reached custom comparison")
+	}
+	b.Data.Request.Labels = nil
+	compare = func(_ context.Context, candidate MatchTicketView, group MatchGroupView) bool {
+		if candidate.ID == c.ID {
+			for i := range group.Len() {
+				grouped = append(grouped, group.Ticket(i).ID)
+			}
+		}
+		return true
+	}
+	if got := choosePolicyMatch(t.Context(), tickets, 3, now, compare); !slices.Equal(got, tickets) ||
+		!slices.Equal(grouped, []string{"first", "second"}) {
+		t.Fatalf("custom comparison did not receive the whole partial group: %v %v", got, grouped)
+	}
+}
 
 func queuedParty(id string, players, minimum int, created time.Time) *matchTicket {
 	return &matchTicket{ID: id, Created: created, Data: matchData{

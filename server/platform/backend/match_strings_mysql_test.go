@@ -77,7 +77,7 @@ func TestMySQLMatchStringFiltersAcrossHosts(t *testing.T) {
 	}
 	retry.StringFilters["role"] = []string{"scout"}
 	submit(worker, owner, retry, http.StatusConflict)
-	workerMatcher := worker.Config.Handler.(*API).matcher
+	workerMatcher := &worker.Config.Handler.(*API).matcher
 	if ticket, _, err := workerMatcher.ticketFor(ctx, owner.ID); err != nil || ticket == nil ||
 		!slices.Equal(ticket.Data.Request.StringFilters["role"], []string{"fighter", "scout"}) {
 		t.Fatalf("other host did not read the canonical filters from MySQL: %+v %v", ticket, err)

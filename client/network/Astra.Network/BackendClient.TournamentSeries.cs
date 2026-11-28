@@ -2,7 +2,7 @@ namespace Astra.Network;
 
 public sealed record BackendTournamentSeries(string Id, string Key, string Mode, string Name, DateTimeOffset StartsAt,
     DateTimeOffset? EndsAt, uint DurationSeconds, uint ResetSeconds, uint ResetOffsetSeconds, string ResetCron,
-    long RewardGold, BackendItem RewardItem);
+    long RewardGold, BackendItem RewardItem, uint MaxEntrants, uint MaxAttempts);
 public sealed record BackendTournamentInstances(BackendTournamentSeries Series, BackendTournament[] Instances, DateTimeOffset? NextBefore);
 
 public sealed partial class BackendClient
