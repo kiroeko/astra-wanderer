@@ -302,10 +302,8 @@ func (a *API) registerTournamentRoutes() {
 	a.registerTournamentSeriesRoutes()
 	a.registerTournamentAttemptRoutes()
 	a.Protect("GET /v1/tournaments", a.listPlayerTournaments)
-	a.operator("GET /v1/admin/tournaments", "tournaments.read", func(w http.ResponseWriter, r *http.Request, _ Identity) error {
-		page, err := a.store.ListTournaments(r.Context(), TournamentFilter{}, "", 50)
-		return Respond(w, page.Tournaments, err)
-	})
+	a.operator("GET /v1/admin/tournaments", "tournaments.read", a.listOperatorTournaments)
+	a.operator("GET /v1/admin/tournaments/{id}", "tournaments.read", a.getOperatorTournament)
 	a.Protect("GET /v1/tournaments/{id}/leaderboard", func(w http.ResponseWriter, r *http.Request, user Identity) error {
 		limit, err := leaderboardLimit(r, 100)
 		if err != nil {

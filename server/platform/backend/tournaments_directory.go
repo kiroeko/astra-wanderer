@@ -15,36 +15,18 @@ type TournamentDirectory struct {
 }
 
 type TournamentFilter struct {
+	ID           string
+	Name         string
 	Mode         string
 	StartsBefore time.Time
 	EndsAfter    time.Time
 }
 
 func (a *API) listPlayerTournaments(w http.ResponseWriter, r *http.Request, user Identity) error {
-	query, err := url.ParseQuery(r.URL.RawQuery)
-	if err != nil {
-		return ErrInvalid
-	}
-	for key, values := range query {
-		if len(values) != 1 || key != "mode" && key != "starts_before" && key != "ends_after" && key != "after" && key != "limit" {
-			return ErrInvalid
-		}
-	}
-	filter := TournamentFilter{Mode: query.Get("mode")}
-	for key, value := range map[string]*time.Time{"starts_before": &filter.StartsBefore, "ends_after": &filter.EndsAfter} {
-		if raw := query.Get(key); raw != "" {
-			parsed, err := time.Parse(time.RFC3339Nano, raw)
-			if err != nil || parsed.IsZero() {
-				return ErrInvalid
-			}
-			*value = parsed
-		}
-	}
-	limit, err := leaderboardLimit(r, 32)
+	input, err := readTournamentDirectory(r, false)
 	if err != nil {
 		return err
 	}
-	input := TournamentDirectoryHookInput{Filter: filter, PageHookInput: PageHookInput{Cursor: query.Get("after"), Limit: limit}}
 	page, err := runGameREST(a, r, user, "tournaments.directory", input,
 		func(ctx context.Context, projected TournamentDirectoryHookInput) (TournamentDirectory, error) {
 			return a.store.ListTournaments(ctx, projected.Filter, projected.Cursor, projected.Limit)
@@ -52,14 +34,58 @@ func (a *API) listPlayerTournaments(w http.ResponseWriter, r *http.Request, user
 	return Respond(w, page, err)
 }
 
-// ListTournaments lists schedules newest first, optionally by mode and time-window overlap.
+func (a *API) listOperatorTournaments(w http.ResponseWriter, r *http.Request, _ Identity) error {
+	input, err := readTournamentDirectory(r, true)
+	if err != nil {
+		return err
+	}
+	page, err := a.store.ListTournaments(r.Context(), input.Filter, input.Cursor, input.Limit)
+	return Respond(w, page, err)
+}
+
+func (a *API) getOperatorTournament(w http.ResponseWriter, r *http.Request, _ Identity) error {
+	id := r.PathValue("id")
+	if !ValidKey(id, 64) || r.URL.RawQuery != "" {
+		return ErrInvalid
+	}
+	instance, err := scanTournament(a.store.db.QueryRowContext(r.Context(), `SELECT `+tournamentColumns+` FROM tournaments WHERE id = $1`, id))
+	return Respond(w, instance, err)
+}
+
+func readTournamentDirectory(r *http.Request, operator bool) (TournamentDirectoryHookInput, error) {
+	filters := []string{"mode", "starts_before", "ends_after"}
+	if operator {
+		filters = append(filters, "id", "name")
+	}
+	query, limit, err := keysetPageQuery(r, filters...)
+	if err != nil {
+		return TournamentDirectoryHookInput{}, err
+	}
+	filter := TournamentFilter{ID: query.Get("id"), Name: strings.TrimSpace(query.Get("name")), Mode: query.Get("mode")}
+	for key, destination := range map[string]*time.Time{"starts_before": &filter.StartsBefore, "ends_after": &filter.EndsAfter} {
+		if raw := query.Get(key); raw != "" {
+			parsed, err := time.Parse(time.RFC3339Nano, raw)
+			if err != nil || parsed.IsZero() {
+				return TournamentDirectoryHookInput{}, ErrInvalid
+			}
+			*destination = parsed
+		}
+	}
+	return TournamentDirectoryHookInput{Filter: filter, PageHookInput: PageHookInput{Cursor: query.Get("after"), Limit: limit}}, nil
+}
+
+// ListTournaments lists schedules newest first with optional identity, name, mode and time filters.
 func (s *Store) ListTournaments(ctx context.Context, filter TournamentFilter, after string, limit int) (TournamentDirectory, error) {
-	if filter.Mode != "" && !ValidKey(filter.Mode, 64) || limit < 1 || limit > 100 ||
+	if filter.Mode != "" && !ValidKey(filter.Mode, 64) || filter.ID != "" && !ValidKey(filter.ID, 64) ||
+		filter.Name != "" && !validName(filter.Name) || limit < 1 || limit > 100 ||
 		!validTournamentFilterTime(filter.StartsBefore) || !validTournamentFilterTime(filter.EndsAfter) ||
 		!filter.StartsBefore.IsZero() && !filter.EndsAfter.IsZero() && !filter.EndsAfter.Before(filter.StartsBefore) {
 		return TournamentDirectory{}, ErrInvalid
 	}
 	filterKey := filter.Mode + "/" + filter.StartsBefore.UTC().Format(time.RFC3339Nano) + "/" + filter.EndsAfter.UTC().Format(time.RFC3339Nano) + "/"
+	if filter.ID != "" || filter.Name != "" {
+		filterKey += filter.ID + "/" + url.QueryEscape(filter.Name) + "/"
+	}
 	var boundary *time.Time
 	var id string
 	if after != "" {
@@ -78,8 +104,10 @@ func (s *Store) ListTournaments(ctx context.Context, filter TournamentFilter, af
 	rows, err := s.db.QueryContext(ctx, `SELECT `+tournamentColumns+` FROM tournaments
 		WHERE ($1::varchar = '' OR mode_key = $1) AND ($2::timestamptz IS NULL OR starts_at < $2)
 		AND ($3::timestamptz IS NULL OR ends_at > $3) AND ($4::timestamptz IS NULL OR (starts_at, id) < ($4, $5))
+		AND ($7::varchar = '' OR id = $7)
+		AND ($8::text = '' OR strpos(lower(name COLLATE "und-x-icu"), lower($8 COLLATE "und-x-icu")) > 0)
 		ORDER BY starts_at DESC, id DESC LIMIT $6`, filter.Mode, tournamentFilterTime(filter.StartsBefore),
-		tournamentFilterTime(filter.EndsAfter), boundary, id, limit+1)
+		tournamentFilterTime(filter.EndsAfter), boundary, id, limit+1, filter.ID, filter.Name)
 	if err != nil {
 		return TournamentDirectory{}, err
 	}

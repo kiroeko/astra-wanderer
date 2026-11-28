@@ -58,6 +58,8 @@
 | `POST /v1/tournaments/{id}/leaderboard/lookup` | 用 `character_ids` 批量查询 1 至 64 个角色的公开成绩。 | `LookupTournamentRanksAsync` |
 | `GET /v1/tournaments/{id}/leaderboard/around/{character}?limit=11&cursor=` | 以角色为锚点读取指定赛期的公开名次，可前后翻页。 | `TournamentBoardAroundAsync` |
 | `POST /v1/admin/tournaments/{id}/attempts` | 增加一个参赛角色的尝试次数，需 `tournaments.write`。 | |
+| `GET /v1/admin/tournaments` | 运营赛季实例目录，需 `tournaments.read`。返回 `tournaments` 和 `next_cursor`，可选模式、时间范围、精确 `id` 和名称片段 `name`。 | |
+| `GET /v1/admin/tournaments/{id}` | 按实例 ID 读单场赛事的日程、规则和当前状态，需 `tournaments.read`。 | |
 | `GET /v1/admin/tournaments/series` | 运营周期目录，需 `tournaments.read`。 | |
 | `POST /v1/admin/tournaments/series` | 运营创建周期，需 `tournaments.write`。 | |
 | `GET /v1/admin/tournaments/series/{key}/instances` | 运营查周期历史，需 `tournaments.read`。 | |
