@@ -38,6 +38,7 @@ type Dashboard struct {
 
 func (a *API) registerAdminRoutes() {
 	a.registerAccountNoteRoutes()
+	a.registerOperatorAccountRoutes()
 	a.registerOperationsEconomyRoutes()
 	a.registerOperatorMFARoutes()
 	a.registerOperatorPasswordRoutes()
@@ -87,10 +88,6 @@ func (a *API) registerAdminRoutes() {
 	a.operator("GET /v1/admin/nodes", "rooms.read", func(w http.ResponseWriter, r *http.Request, _ Identity) error {
 		hosts, err := a.hostNodes(r.Context())
 		return Respond(w, hosts, err)
-	})
-	a.operator("GET /v1/admin/accounts", "accounts.read", func(w http.ResponseWriter, r *http.Request, _ Identity) error {
-		people, err := a.store.adminAccounts(r.Context(), r.URL.Query().Get("search"))
-		return Respond(w, people, err)
 	})
 	a.operator("POST /v1/admin/accounts/{account}/ban", "accounts.ban", a.banHandler)
 	a.operator("DELETE /v1/admin/accounts/{account}/ban", "accounts.ban", func(w http.ResponseWriter, r *http.Request, user Identity) error {

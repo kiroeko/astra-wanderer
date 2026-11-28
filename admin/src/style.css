@@ -191,6 +191,17 @@ tr.selected td { background: #f1f5ff; }
 .search input { width: min(100%, 13rem); font-size: .875rem; }
 .inline-form, .season-form { align-items: end; }
 .inline-form input[type="number"] { width: 7.5rem; }
+.account-search { display: flex; flex-wrap: wrap; align-items: end; }
+.account-search label { flex: 0 1 24rem; }
+.account-details, .account-editor { grid-template-columns: minmax(0, 1fr); }
+.account-details > *, .account-editor > * { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.account-editor > label { width: min(100%, 42rem); }
+.account-editor textarea {
+  width: 100%; min-width: 0; padding: .67rem .75rem; border: 1px solid #cbd5e4; border-radius: 7px;
+  color: inherit; background: white; font: inherit; resize: vertical;
+}
+.account-editor textarea:focus-visible { outline: 2px solid #5b83f5; outline-offset: 3px; }
+.account-pages { padding-top: .8rem; }
 .season-form { padding: .15rem 1.1rem 1.15rem; gap: .85rem; }
 .config-editor .config-schema, .config-editor .config-value { flex-basis: 100%; min-width: 0; }
 .config-schema summary { cursor: pointer; color: var(--accent); margin: .4rem 0; }

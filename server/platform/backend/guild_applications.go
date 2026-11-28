@@ -42,7 +42,7 @@ func scanGuildApplication(row rowScanner) (GuildApplication, error) {
 }
 
 func guildApplicationPageQuery(r *http.Request) (after string, limit int, err error) {
-	query, limit, err := operatorGuildPageQuery(r, false)
+	query, limit, err := keysetPageQuery(r)
 	return query.Get("after"), limit, err
 }
 
@@ -57,7 +57,7 @@ func readGuildApplicationPage(ctx context.Context, db guildApplicationReader, gu
 	if !ValidKey(id, 64) {
 		return GuildApplicationPage{}, ErrInvalid
 	}
-	anchor, err := parseOperatorGuildCursor(scope, after)
+	anchor, err := parseKeysetCursor(scope, after)
 	if err != nil {
 		return GuildApplicationPage{}, err
 	}
@@ -70,7 +70,7 @@ func readGuildApplicationPage(ctx context.Context, db guildApplicationReader, gu
 	page := GuildApplicationPage{Applications: make([]GuildApplication, 0, limit)}
 	for rows.Next() {
 		if len(page.Applications) == limit {
-			page.NextCursor = operatorGuildCursor(scope, page.Applications[limit-1].ID)
+			page.NextCursor = keysetCursor(scope, page.Applications[limit-1].ID)
 			break
 		}
 		item, err := scanGuildApplication(rows)

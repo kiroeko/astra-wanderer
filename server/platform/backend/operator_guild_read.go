@@ -1,15 +1,10 @@
 package backend
 
 import (
-	"bytes"
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/base64"
 	"encoding/json"
 	"net/http"
-	"net/url"
-	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -73,52 +68,6 @@ func scanOperatorGuild(row rowScanner) (operatorGuild, error) {
 	return guild, err
 }
 
-func operatorGuildCursor(scope, id string) string {
-	key := sha256.Sum256([]byte(scope))
-	return base64.RawURLEncoding.EncodeToString(append(key[:], id...))
-}
-
-func parseOperatorGuildCursor(scope, cursor string) (string, error) {
-	if cursor == "" {
-		return "", nil
-	}
-	codec := base64.RawURLEncoding.Strict()
-	if len(cursor) > codec.EncodedLen(sha256.Size+64) {
-		return "", ErrInvalid
-	}
-	data, err := codec.DecodeString(cursor)
-	if err != nil || len(data) <= sha256.Size || codec.EncodeToString(data) != cursor {
-		return "", ErrInvalid
-	}
-	key := sha256.Sum256([]byte(scope))
-	id := string(data[sha256.Size:])
-	if !bytes.Equal(data[:sha256.Size], key[:]) || !ValidKey(id, 64) {
-		return "", ErrInvalid
-	}
-	return id, nil
-}
-
-func operatorGuildPageQuery(r *http.Request, allowSearch bool) (url.Values, int, error) {
-	query, err := url.ParseQuery(r.URL.RawQuery)
-	if err != nil {
-		return nil, 0, ErrInvalid
-	}
-	for key, values := range query {
-		if len(values) != 1 || key != "after" && key != "limit" && !(allowSearch && key == "search") {
-			return nil, 0, ErrInvalid
-		}
-	}
-	limit := 32
-	if query.Has("limit") {
-		raw := query.Get("limit")
-		limit, err = strconv.Atoi(raw)
-		if err != nil || limit < 1 || limit > 100 || strconv.Itoa(limit) != raw {
-			return nil, 0, ErrInvalid
-		}
-	}
-	return query, limit, nil
-}
-
 func (s *Store) listOperatorGuilds(ctx context.Context, search, after string, limit int) (operatorGuildDirectory, error) {
 	rows, err := s.db.QueryContext(ctx, operatorGuildView+` WHERE g.id > $1 AND ($2::text = '' OR g.id = $2
 		OR strpos(lower(g.name COLLATE "und-x-icu"), lower($2 COLLATE "und-x-icu")) > 0)
@@ -130,7 +79,7 @@ func (s *Store) listOperatorGuilds(ctx context.Context, search, after string, li
 	page := operatorGuildDirectory{Guilds: make([]operatorGuild, 0, limit)}
 	for rows.Next() {
 		if len(page.Guilds) == limit {
-			page.NextCursor = operatorGuildCursor("guilds:"+search, page.Guilds[limit-1].ID)
+			page.NextCursor = keysetCursor("guilds:"+search, page.Guilds[limit-1].ID)
 			break
 		}
 		guild, err := scanOperatorGuild(rows)
@@ -186,7 +135,7 @@ func (s *Store) operatorGuildRoster(ctx context.Context, id, after string, limit
 	}
 	page := operatorGuildMembers{Guild: guild, Members: members}
 	if limit > 0 && len(members) > limit {
-		page.NextCursor = operatorGuildCursor("guild-members:"+id, members[limit-1].Account)
+		page.NextCursor = keysetCursor("guild-members:"+id, members[limit-1].Account)
 		page.Members = members[:limit]
 	}
 	return page, tx.Commit()
@@ -253,7 +202,7 @@ func (a *API) registerOperatorGuildReadRoutes() {
 }
 
 func (a *API) operatorGuildDirectoryHandler(w http.ResponseWriter, r *http.Request, _ Identity) error {
-	query, limit, err := operatorGuildPageQuery(r, true)
+	query, limit, err := keysetPageQuery(r, "search")
 	if err != nil {
 		return err
 	}
@@ -261,7 +210,7 @@ func (a *API) operatorGuildDirectoryHandler(w http.ResponseWriter, r *http.Reque
 	if len(search) > 256 || !utf8.ValidString(search) || strings.ContainsRune(search, '\x00') {
 		return ErrInvalid
 	}
-	after, err := parseOperatorGuildCursor("guilds:"+search, query.Get("after"))
+	after, err := parseKeysetCursor("guilds:"+search, query.Get("after"))
 	if err != nil {
 		return err
 	}
@@ -274,11 +223,11 @@ func (a *API) operatorGuildRosterHandler(w http.ResponseWriter, r *http.Request,
 	if !ValidKey(id, 64) {
 		return ErrInvalid
 	}
-	query, limit, err := operatorGuildPageQuery(r, false)
+	query, limit, err := keysetPageQuery(r)
 	if err != nil {
 		return err
 	}
-	after, err := parseOperatorGuildCursor("guild-members:"+id, query.Get("after"))
+	after, err := parseKeysetCursor("guild-members:"+id, query.Get("after"))
 	if err != nil {
 		return err
 	}

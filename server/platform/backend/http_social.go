@@ -9,6 +9,8 @@ import (
 )
 
 func (a *API) registerSocialRoutes() {
+	a.registerSocialDirectoryRoutes()
+	a.registerSocialBatchRoutes()
 	a.Protect("GET /v1/social/accounts", func(w http.ResponseWriter, r *http.Request, user Identity) error {
 		accounts, err := a.store.SearchAccounts(r.Context(), user.ID, r.URL.Query().Get("name"))
 		return Respond(w, accounts, err)

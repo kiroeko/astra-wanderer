@@ -12,7 +12,7 @@ import (
 )
 
 type AccountNote struct {
-	ID        uint64    `json:"id"`
+	ID        uint64    `json:"id,string"`
 	Account   string    `json:"account_id"`
 	Author    string    `json:"author_id"`
 	Body      string    `json:"body"`

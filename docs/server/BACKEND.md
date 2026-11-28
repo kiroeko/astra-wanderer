@@ -151,7 +151,9 @@ HTTP 使用 `/v1`。客户端注册 `POST /v1/accounts`，用 `POST /v1/sessions
 
 交易使用角色的 `/trades` 发起报价，目标角色所属账号可接受，发起者可取消。报价请求需要 `Idempotency-Key`。接受交易在同一事务里转移道具和金币。
 
-好友、申请和屏蔽使用 `/v1/social`。聊天按私聊、队伍、房间、公会和全局频道授权。消息通过 `Idempotency-Key` 去重。`GET /v1/chat/{scope}/{channel}` 返回按消息 ID 升序排列的 `messages`、可向旧历史翻页的 `older` 和可保存做续读的 `newer` 游标。默认取最新 50 条，`limit` 可设为 1 至 100。传 `before=<older>` 向旧消息翻页，传 `after=<newer>` 依次补读新消息。游标限定同一频道，空页也会给出可继续轮询的 `newer`。
+好友、申请、推荐和屏蔽使用 `/v1/social`。[社交查询与批量操作](SOCIAL.md)
+
+聊天按私聊、队伍、房间、公会和全局频道授权。消息通过 `Idempotency-Key` 去重。`GET /v1/chat/{scope}/{channel}` 返回按消息 ID 升序排列的 `messages`、可向旧历史翻页的 `older` 和可保存做续读的 `newer` 游标。默认取最新 50 条，`limit` 可设为 1 至 100。传 `before=<older>` 向旧消息翻页，传 `after=<newer>` 依次补读新消息。游标限定同一频道，空页也会给出可继续轮询的 `newer`。
 
 作者用 `PATCH /v1/chat/{scope}/{channel}/{message}` 提交 `body` 编辑仍可访问频道内的消息，或用 `DELETE` 撤回。编辑保留原消息 ID，响应包含 `edited_at`。频道订阅者会收到更新提示并重新读取当前页。旧页也可以重新读取，`after` 游标仍只补读新消息。重试原发送请求时会得到当前内容，已撤回的消息返回 404。
 
@@ -200,7 +202,9 @@ Astra 为关闭前和关闭后阶段各提供 1 秒。正常出错或 panic 会�
 
 `GET /v1/admin/audit` 支持按 `actor_id`、`action`、`target` 及 RFC 3339 时间区间 `from`、`until` 筛选。结果按审计 ID 降序排列，下一页用末条 ID 作为 `before`，`limit` 最多 100。
 
-运营可读写 `/v1/admin/accounts/{account}/notes`。新备注用 POST 提交 `body` 与 `Idempotency-Key`。备注仍存在时，同一请求重发返回原备注。GET 按新到旧分页，DELETE `/v1/admin/accounts/{account}/notes/{note}` 删除备注内容并保留请求键，旧重试会收到冲突。写入和删除与审计同事务提交，审计只保存备注 ID。
+运营可分页查找账号，并按权限查看登录标识、角色和好友关系。[账号和社交权限](SOCIAL.md#运营账号和社交关系)
+
+运营可读写 `/v1/admin/accounts/{account}/notes`。新备注用 POST 提交 `body` 与 `Idempotency-Key`。备注仍存在时，同一请求重发返回原备注。GET 按新到旧分页，DELETE `/v1/admin/accounts/{account}/notes/{note}` 删除备注内容并保留请求键，旧重试会收到冲突。返回的备注 ID 是十进制字符串。写入和删除与审计同事务提交，审计只保存备注 ID。
 
 ### 运营二次验证
 

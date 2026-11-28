@@ -34,8 +34,8 @@
 | `DeleteAccountNote` | 已有 | 删除时核对账号和备注归属，保留请求键，审计只记录备注 ID。[客服备注](../BACKEND.md#运营) · [上游账号][accounts] |
 | `BanAccount` | 已有 | `POST /v1/admin/accounts/{account}/ban` 可封禁、移除在线席位并审计。验收跨宿主和旧会话失效。[运营路由][admin] |
 | `UnbanAccount` | 已有 | `DELETE /v1/admin/accounts/{account}/ban` 恢复登录资格并同步执行解除封禁。验收权限与审计。[运营路由][admin] |
-| `GetAccount` | 部分 | 运营可搜索账号，按账户查角色，或读具体角色的资产。缺单个账号的整合详情与独立敏感字段权限。[运营路由][admin] · [运营经济][ops] |
-| `ListAccounts` | 部分 | `GET /v1/admin/accounts?search=` 查询账号 ID、显示名或邮箱，至多 100 条。缺稳定游标和连续浏览。[账号搜索][adminstore] · [上游账号][accounts] |
+| `GetAccount` | 部分 | 运营可按账号 ID 读取整合详情，按独立权限展示登录邮箱、用户名、角色及模板。第三方身份绑定详情待补。[账号和权限](../SOCIAL.md#运营账号和社交关系) · [运营经济][ops] |
+| `ListAccounts` | 已有 | 运营目录支持无搜索浏览、按条件搜索与稳定游标续页。登录标识搜索由独立权限控制。删除后的记录随账号删除能力验收。[账号和权限](../SOCIAL.md#运营账号和社交关系) · [上游账号][accounts] |
 | `UpdateAccount` | 缺失 | Astra 的角色授权、封禁和发放资产分别操作。缺客服修改账号普通资料和指定可改字段。验收字段权限、版本冲突与审计。[运营路由][admin] · [上游账号][accounts] |
 | `DeleteAccount` | 缺失 | Astra 支持封禁。删除单账号涉及会话、角色、资产、社交和审计，逐类定义删除、留存和引用处理后验收。[上游账号][accounts] |
 | `ExportAccount` | 缺失 | 全库备份和查角色资产已存在。缺单账号可授权导出及字段脱敏。验收导出范围、账号隔离和审计。[Astra 备份][backup] · [上游账号][accounts] |
@@ -58,8 +58,8 @@
 
 | Console RPC | 状态 | Astra 现状及验收 |
 | --- | --- | --- |
-| `GetFriends` | 部分 | 玩家能读本人好友关系。缺按指定玩家查询好友状态的客服操作及审计。[Astra 社交][social] · [上游账号][accounts] |
-| `DeleteFriend` | 部分 | 玩家能解除自身关系。缺运营代为解除两账号关系，且按双方关系同步更新和审计。[Astra 社交][social] · [上游账号][accounts] |
+| `GetFriends` | 已有 | 运营可按指定账号和关系状态分页查询。使用独立读权限，成功查询记录账号 ID 与关系状态。[运营社交](../SOCIAL.md#运营账号和社交关系) · [上游账号][accounts] |
+| `DeleteFriend` | 已有 | 运营可解除两个账号之间的好友和申请，保留玩家设置的屏蔽。双宿主验收私聊与关注撤销、审计和跨宿主重试。[运营社交](../SOCIAL.md#运营账号和社交关系) · [上游账号][accounts] |
 | `AddGroupUsers` | 已有 | 运营可批量直接加入，也可批量代提交与审批。整批校验成员关系、容量、禁入和封禁，支持跨宿主幂等和审计。[公会运营](../GUILDS.md#运营写入) · [上游群组][groups] |
 | `DeleteGroup` | 已有 | 管理员可解散公会，移除成员和待接受邀请。跨宿主验证原连接关闭、旧邀请失效、原频道仍可运营审核。[公会运营](../GUILDS.md#运营写入) · [上游群组][groups] |
 | `DeleteGroupUser` | 已有 | 可按公会和账号移除非会长，包括已封禁的成员。撤权、幂等收据及操作审计均已验收。[公会运营](../GUILDS.md#运营写入) · [上游账号][accounts] |
@@ -113,7 +113,7 @@
 | `GetStatus` | 部分 | 运营可列节点并分别查房间、在线人数和局内指标。上游开源宿主返回当前节点的请求率、流量、连接、Presence 和队伍等状态，Astra 仪表盘缺这些维度。分别验收宿主不可达、未就绪和指标无样本。[Astra 运营路由][admin] · [上游状态][status] · [上游本地状态][local-status] |
 | `ListMatches` | 部分 | 运营仪表盘按宿主列房间、成员与指标。缺运营按匹配 ID 精确查看、按人数或标签表达式筛选，并按权限展示未公开房间。[Astra 运营路由][admin] · [上游匹配][matches] |
 | `GetMatchState` | 部分 | 已有成员与指标、离线回放。缺在线读取指定房当前 tick 的诊断状态，由玩法选择可展示字段。验收并发查询有时限且不阻塞模拟。[Astra 运营路由][admin] · [上游匹配][matches] |
-| `ListAuditLogs` | 部分 | `GET /v1/admin/audit?before=` 支持按 ID 翻历史。缺按操作者、动作、资源与时间范围组合筛选及稳定游标。[Astra 审计][adminstore] · [上游审计][audit] |
+| `ListAuditLogs` | 已有 | `GET /v1/admin/audit` 支持按操作者、动作、目标和时间组合筛选，以审计 ID 为续页边界。[Astra 审计][adminstore] · [上游审计][audit] |
 | `ListAuditLogsUsers` | 缺失 | 缺审计筛选器读取有权限可见的操作者列表。验收授权和离职账号的历史事件可查性。[上游审计][audit] |
 | `ListApiEndpoints` | 缺失 | 缺运营端获准可查的公开 API 目录和调用输入描述。根据权限决定登记哪些入口。[上游 API 浏览器][explorer] |
 | `CallApiEndpoint` | 缺失 | 缺运营 API 浏览器从登记入口发起受权限约束的调用。验收调用者、玩家上下文、审计及失败信息。[上游 API 浏览器][explorer] |

@@ -5,6 +5,9 @@ namespace Astra.Network;
 public sealed record BackendPublicAccount(string Id, string DisplayName, bool Online);
 public sealed record BackendPublicCharacter(string Id, string Name);
 public sealed record BackendFriendRequest(string Id, string From, string To, string Name, DateTimeOffset CreatedAt);
+public sealed record BackendSocialRelation(BackendPublicAccount Account, string State, DateTimeOffset CreatedAt, string? RequestId);
+public sealed record BackendSocialRelationPage(BackendSocialRelation[] Relations, string? NextCursor);
+public sealed record BackendFriendSuggestionsPage(BackendPublicAccount[] Suggestions, string? NextCursor);
 public sealed record BackendMessage(ulong Id, string SenderId, string SenderName, string Scope, string Channel,
     string Body, DateTimeOffset CreatedAt, DateTimeOffset? EditedAt);
 public sealed record BackendChatPage(BackendMessage[] Messages, string? Older, string Newer);
@@ -70,8 +73,21 @@ public sealed partial class BackendClient
     public Task<BackendFriendRequest[]> FriendRequestsAsync(CancellationToken stop = default) =>
         AuthorizedAsync<BackendFriendRequest[]>(HttpMethod.Get, "v1/social/friend-requests", null, stop);
 
+    public Task<BackendSocialRelationPage> SocialRelationsAsync(string state, string after = "", int limit = 32,
+        CancellationToken stop = default) =>
+        AuthorizedAsync<BackendSocialRelationPage>(HttpMethod.Get, FormattableString.Invariant(
+            $"v1/social/relations?state={Uri.EscapeDataString(state)}&after={Uri.EscapeDataString(after)}&limit={limit}"), null, stop);
+
+    public Task<BackendFriendSuggestionsPage> FriendSuggestionsAsync(string after = "", int limit = 32,
+        CancellationToken stop = default) =>
+        AuthorizedAsync<BackendFriendSuggestionsPage>(HttpMethod.Get, FormattableString.Invariant(
+            $"v1/social/friends/suggestions?after={Uri.EscapeDataString(after)}&limit={limit}"), null, stop);
+
     public Task RequestFriendAsync(string account, CancellationToken stop = default) =>
         AuthorizedAsync<object>(HttpMethod.Post, $"v1/social/friends/{Uri.EscapeDataString(account)}/request", null, stop);
+
+    public Task RequestFriendsAsync(IReadOnlyList<string> accounts, CancellationToken stop = default) =>
+        AuthorizedAsync<object>(HttpMethod.Post, "v1/social/friends/requests", new { AccountIds = accounts }, stop);
 
     public Task AcceptFriendAsync(string account, CancellationToken stop = default) =>
         AuthorizedAsync<object>(HttpMethod.Post, $"v1/social/friends/{Uri.EscapeDataString(account)}/accept", null, stop);
@@ -82,11 +98,17 @@ public sealed partial class BackendClient
     public Task RemoveFriendAsync(string account, CancellationToken stop = default) =>
         AuthorizedAsync<object>(HttpMethod.Delete, $"v1/social/friends/{Uri.EscapeDataString(account)}", null, stop);
 
+    public Task RemoveFriendsAsync(IReadOnlyList<string> accounts, CancellationToken stop = default) =>
+        AuthorizedAsync<object>(HttpMethod.Delete, "v1/social/friends", new { AccountIds = accounts }, stop);
+
     public Task<BackendPublicAccount[]> BlocksAsync(CancellationToken stop = default) =>
         AuthorizedAsync<BackendPublicAccount[]>(HttpMethod.Get, "v1/social/blocks", null, stop);
 
     public Task BlockAsync(string account, CancellationToken stop = default) =>
         AuthorizedAsync<object>(HttpMethod.Post, $"v1/social/blocks/{Uri.EscapeDataString(account)}", null, stop);
+
+    public Task BlockAccountsAsync(IReadOnlyList<string> accounts, CancellationToken stop = default) =>
+        AuthorizedAsync<object>(HttpMethod.Post, "v1/social/blocks", new { AccountIds = accounts }, stop);
 
     public Task UnblockAsync(string account, CancellationToken stop = default) =>
         AuthorizedAsync<object>(HttpMethod.Delete, $"v1/social/blocks/{Uri.EscapeDataString(account)}", null, stop);

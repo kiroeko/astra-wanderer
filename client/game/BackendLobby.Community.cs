@@ -17,14 +17,6 @@ public partial class BackendLobby
     private bool _communityNeedsRefresh;
     private double _communityPollDue;
 
-    private OptionButton _foundPicker = null!;
-    private OptionButton _friendPicker = null!;
-    private OptionButton _requestPicker = null!;
-    private OptionButton _blockPicker = null!;
-    private BackendPublicAccount[] _found = [];
-    private BackendPublicAccount[] _friends = [];
-    private BackendFriendRequest[] _friendRequests = [];
-    private BackendPublicAccount[] _blocks = [];
     private OptionButton _chatScope = null!;
     private OptionButton _chatPeer = null!;
     private RichTextLabel _chatHistory = null!;
@@ -99,8 +91,7 @@ public partial class BackendLobby
     {
         _showCommunity = false;
         _roomCommunity = null;
-        _found = _friends = _blocks = [];
-        _friendRequests = [];
+        ResetFriendDirectory();
         _chatFriends = [];
         _chatPartyId = null;
         _guild = null;
@@ -125,9 +116,8 @@ public partial class BackendLobby
         ShowNotice(-1);
         _wallet.Text = "";
         _ranks.Clear();
-        foreach (var picker in new[] { _friendPicker, _chatPeer, _requestPicker, _blockPicker, _tradeFriend, _tradeBuyer, _itemPicker, _tradePicker })
+        foreach (var picker in new[] { _chatPeer, _tradeFriend, _tradeBuyer, _itemPicker, _tradePicker })
             picker.Clear();
-        SetOptions(_foundPicker, [], -1, "搜索结果");
     }
 
     private Task RefreshCommunityAsync(CancellationToken stop) => _community.CurrentTab switch
@@ -209,97 +199,6 @@ public partial class BackendLobby
     private static void SetAccounts(OptionButton picker, BackendPublicAccount[] accounts, string? current, string empty) =>
         SetOptions(picker, accounts.Select(account => $"{account.DisplayName} · {(account.Online ? "在线" : "离线")}"),
             Array.FindIndex(accounts, account => account.Id == current), empty);
-
-    private void BuildFriends()
-    {
-        var tab = AddCommunityTab("好友");
-        var search = AddRow(tab);
-        var query = AddField(search, "FriendSearch", "搜索玩家昵称", 32);
-        AddControlButton(search, "搜索", () => Run(async stop =>
-        {
-            var result = await _backend!.SearchAccountsAsync(query.Text.Trim(), stop);
-            stop.ThrowIfCancellationRequested();
-            _found = result;
-            SetAccounts(_foundPicker, result, null, "没有匹配的玩家");
-        }), "FindFriends");
-        var matches = AddRow(tab);
-        _foundPicker = AddPicker(matches, "FoundAccounts");
-        SetOptions(_foundPicker, [], -1, "搜索结果");
-        AddControlButton(matches, "申请好友", () => Run(stop => ManageFriendAsync(Picked(_foundPicker, _found)?.Id,
-            _backend!.RequestFriendAsync, stop)), "RequestFriend");
-        AddControlButton(matches, "屏蔽搜索结果", () => Run(stop => ManageFriendAsync(Picked(_foundPicker, _found)?.Id,
-            _backend!.BlockAsync, stop)));
-
-        var friends = AddRow(tab);
-        _friendPicker = AddPicker(friends, "Friends");
-        AddControlButton(friends, "私聊", () => Run(async stop =>
-        {
-            if (Picked(_friendPicker, _friends) is not { } friend)
-                return;
-            SetCommunityTab(ChatTab);
-            await OpenChatAsync(stop, friend.Id);
-        }));
-        AddControlButton(friends, "移除好友", () => Run(stop => ManageFriendAsync(Picked(_friendPicker, _friends)?.Id,
-            _backend!.RemoveFriendAsync, stop)));
-        AddControlButton(friends, "屏蔽好友", () => Run(stop => ManageFriendAsync(Picked(_friendPicker, _friends)?.Id,
-            _backend!.BlockAsync, stop)));
-
-        var requests = AddRow(tab);
-        _requestPicker = AddPicker(requests, "FriendRequests");
-        AddControlButton(requests, "同意", () => Run(stop => ReplyFriendAsync(true, stop)), "AcceptFriend");
-        AddControlButton(requests, "撤销或拒绝", () => Run(stop => ReplyFriendAsync(false, stop)));
-        var blocks = AddRow(tab);
-        _blockPicker = AddPicker(blocks, "BlockedAccounts");
-        AddControlButton(blocks, "解除屏蔽", () => Run(stop => ManageFriendAsync(Picked(_blockPicker, _blocks)?.Id,
-            _backend!.UnblockAsync, stop)));
-        AddControlButton(tab, "刷新好友", () => Run(RefreshFriendsAsync), "RefreshFriends");
-    }
-
-    private async Task RefreshFriendsAsync(CancellationToken stop)
-    {
-        var friends = await _backend!.FriendsAsync(stop);
-        var requests = await _backend.FriendRequestsAsync(stop);
-        var blocks = await _backend.BlocksAsync(stop);
-        stop.ThrowIfCancellationRequested();
-        var friend = Picked(_friendPicker, _friends)?.Id;
-        var request = Picked(_requestPicker, _friendRequests)?.Id;
-        var block = Picked(_blockPicker, _blocks)?.Id;
-        _friends = friends;
-        _friendRequests = requests;
-        _blocks = blocks;
-        var found = Picked(_foundPicker, _found)?.Id;
-        _found = _found.Where(account => !blocks.Any(blocked => blocked.Id == account.Id)).ToArray();
-        SetAccounts(_foundPicker, _found, found, "搜索结果");
-        var me = _backend.Session!.Id;
-        SetAccounts(_friendPicker, friends, friend, "暂无好友");
-        SetOptions(_requestPicker, requests.Select(item => item.To == me ? $"{item.Name} 请求添加你" : $"等待 {item.Name} 同意"),
-            Array.FindIndex(requests, item => item.Id == request), "暂无好友申请");
-        SetOptions(_blockPicker, blocks.Select(account => account.DisplayName),
-            Array.FindIndex(blocks, account => account.Id == block), "暂无屏蔽账号");
-    }
-
-    private Task ReplyFriendAsync(bool accept, CancellationToken stop)
-    {
-        var request = Picked(_requestPicker, _friendRequests);
-        if (request is null || accept && request.To != _backend!.Session!.Id)
-        {
-            _message.Text = "请选择收到的好友申请。";
-            return Task.CompletedTask;
-        }
-        var peer = request.To == _backend!.Session!.Id ? request.From : request.To;
-        return ManageFriendAsync(peer, accept ? _backend.AcceptFriendAsync : _backend.RemoveFriendRequestAsync, stop);
-    }
-
-    private async Task ManageFriendAsync(string? account, Func<string, CancellationToken, Task> operation, CancellationToken stop)
-    {
-        if (account is null)
-        {
-            _message.Text = "先选择一个玩家。";
-            return;
-        }
-        await operation(account, stop);
-        await RefreshFriendsAsync(stop);
-    }
 
     private void BuildChat()
     {

@@ -377,7 +377,11 @@ def check_sdk_fixtures(exe: Path, native: Path, directory: Path, env: dict[str, 
             client = ["dotnet", env["ASTRA_CLIENT_TEST_DLL"]]
             subprocess.run([*client, "room-fixture", entry], check=True, timeout=45)
             subprocess.run([*client, "guild-applications", entry, worker], check=True, timeout=20)
+            subprocess.run([*client, "social-directory", entry, worker], check=True, timeout=20)
             access = request(entry, "/v1/admin/sessions", {"identifier": username, "password": password})["access_token"]
+            from postgres_operator_accounts import check_operator_accounts
+            check_operator_accounts(entry, worker, access, request=request, expect_http=expect_http,
+                                    create_player=create_player)
             subprocess.run([*client, "config-live", entry, worker], check=True, timeout=18,
                            env=dict(env, ASTRA_TEST_OPERATOR_ACCESS=access))
 
@@ -774,8 +778,10 @@ def check_operator_notes(entry: str, host: str, operator: str, player) -> None:
     earlier = request(entry, audit + f"&before={latest[0]['id']}", token=operator)
     removed = request(host, "/v1/admin/audit?target=" + account + "&action=remove_account_note", token=operator)
     outside_dates = request(host, audit + "&from=2099-01-01T00:00:00Z", token=operator)
-    if ([row["details"] for row in latest + earlier] != [{"note_id": second["id"]}, {"note_id": first["id"]}]
-            or [row["details"] for row in removed] != [{"note_id": first["id"]}] or outside_dates):
+    if not isinstance(first["id"], str) or not isinstance(second["id"], str):
+        raise RuntimeError("operator note IDs must be lossless strings for browser paging and deletion")
+    if ([row["details"] for row in latest + earlier] != [{"note_id": int(second["id"])}, {"note_id": int(first["id"])}]
+            or [row["details"] for row in removed] != [{"note_id": int(first["id"])}] or outside_dates):
         raise RuntimeError("filtered audit lost an operator note event or exposed its text")
     print("Private operator notes, durable deduplication and filtered audit verified across nodes.")
 

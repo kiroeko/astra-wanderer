@@ -26,9 +26,17 @@ func TestPostgresOperatorAccountSearchPermissionsAndAudit(t *testing.T) {
 	key := rand.Text()[:8]
 	player := create("TeamÄö%_"+key, Player)
 	create("TeamÄöAb"+key, Player)
-	matches, err := store.adminAccounts(ctx, "äÖ%_"+key)
-	if err != nil || len(matches) != 1 || matches[0].ID != player.ID {
+	tx, err := store.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	matches, err := readOperatorAccountPage(ctx, tx, "äÖ%_"+key, "", "test", false, 32)
+	if err != nil || len(matches.Accounts) != 1 || matches.Accounts[0].ID != player.ID {
 		t.Fatalf("literal account substring: %v %v", matches, err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
 	}
 	const action = "test_account_role"
 	for _, role := range []Role{Operator, Admin} {

@@ -7,7 +7,6 @@ import (
 	"errors"
 	"math"
 	"strconv"
-	"strings"
 	"time"
 )
 
@@ -50,30 +49,6 @@ type auditFilter struct {
 	From   time.Time
 	Until  time.Time
 	Limit  int
-}
-
-func (s *Store) adminAccounts(ctx context.Context, search string) ([]ManagedAccount, error) {
-	search = strings.TrimSpace(search)
-	if len(search) > 254 {
-		return nil, ErrInvalid
-	}
-	rows, err := s.db.QueryContext(ctx, `SELECT id, email, username, display_name, role, banned_until, COALESCE(operator_acl_key, ''), created_at FROM accounts
-		WHERE $1::text = '' OR id = $1 OR strpos(lower(display_name COLLATE "und-x-icu"), lower($1 COLLATE "und-x-icu")) > 0
-		OR strpos(email, lower($1 COLLATE "C")) > 0 OR strpos(username, lower($1 COLLATE "C")) > 0 ORDER BY created_at DESC, id LIMIT 100`,
-		search)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	result := make([]ManagedAccount, 0)
-	for rows.Next() {
-		var item ManagedAccount
-		if err := rows.Scan(&item.ID, &item.Email, &item.Username, &item.DisplayName, &item.Role, &item.BannedUntil, &item.ACLTemplate, &item.CreatedAt); err != nil {
-			return nil, err
-		}
-		result = append(result, item)
-	}
-	return result, rows.Err()
 }
 
 func (s *Store) banAccount(ctx context.Context, actor Identity, target string, until *time.Time) error {

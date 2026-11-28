@@ -128,9 +128,9 @@ func TestPostgresOperatorStaffWithoutEmail(t *testing.T) {
 	if staff.Username != grant.Invitation.Username || staff.Email != "" || staff.Role != Operator {
 		t.Fatalf("email-free staff session misidentified: %+v", staff.Account)
 	}
-	var people []ManagedAccount
+	var people operatorAccountDirectory
 	request(first, "GET", "/v1/admin/accounts?search="+url.QueryEscape(invite.Username), admin.AccessToken, nil, 200, &people)
-	if len(people) != 1 || people[0].Account != staff.Account {
+	if len(people.Accounts) != 1 || people.Accounts[0].ID != staff.ID {
 		t.Fatalf("admin directory did not find the username: %+v", people)
 	}
 	var reset operatorPasswordReset

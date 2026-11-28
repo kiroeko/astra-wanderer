@@ -95,7 +95,13 @@ func (s *Store) CreateCharacter(ctx context.Context, accountID, name, template s
 }
 
 func (s *Store) Characters(ctx context.Context, accountID string) ([]Character, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+CharacterColumns+` FROM characters WHERE account_id = $1 ORDER BY created_at, id`, accountID)
+	return readCharacters(ctx, s.db, accountID)
+}
+
+func readCharacters(ctx context.Context, db interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}, accountID string) ([]Character, error) {
+	rows, err := db.QueryContext(ctx, `SELECT `+CharacterColumns+` FROM characters WHERE account_id = $1 ORDER BY created_at, id`, accountID)
 	if err != nil {
 		return nil, err
 	}

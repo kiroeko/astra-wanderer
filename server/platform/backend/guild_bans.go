@@ -78,12 +78,12 @@ func (a *API) listGuildBans(w http.ResponseWriter, r *http.Request, actor Identi
 	if !ValidKey(guild, 64) {
 		return ErrInvalid
 	}
-	query, limit, err := operatorGuildPageQuery(r, false)
+	query, limit, err := keysetPageQuery(r)
 	if err != nil {
 		return err
 	}
 	cursorScope := "guild-bans:" + guild
-	after, err := parseOperatorGuildCursor(cursorScope, query.Get("after"))
+	after, err := parseKeysetCursor(cursorScope, query.Get("after"))
 	if err != nil {
 		return err
 	}
@@ -107,7 +107,7 @@ func (a *API) listGuildBans(w http.ResponseWriter, r *http.Request, actor Identi
 	page := GuildBanPage{Bans: make([]GuildBan, 0, limit)}
 	for rows.Next() {
 		if len(page.Bans) == limit {
-			page.NextCursor = operatorGuildCursor(cursorScope, page.Bans[limit-1].AccountID)
+			page.NextCursor = keysetCursor(cursorScope, page.Bans[limit-1].AccountID)
 			break
 		}
 		var ban GuildBan

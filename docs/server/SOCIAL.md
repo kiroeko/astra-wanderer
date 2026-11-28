@@ -1,0 +1,34 @@
+# 好友关系与账号查询
+
+好友关系、申请和屏蔽按账号保存到 PostgreSQL，跨房间和宿主共享。Godot 的「好友」页可以连续翻页、查找二度推荐及多选操作。[社交实现](../../server/platform/backend/social.go)
+
+## 玩家接口
+
+| 请求 | 行为 |
+| --- | --- |
+| `GET /v1/social/relations?state=friend` | 查看一种关系。`friend` 是已接受的好友，`incoming` 是收到的待处理申请，`outgoing` 是发出的待处理申请，`blocked` 是本人设置的屏蔽。 |
+| `GET /v1/social/friends/suggestions` | 查看好友的好友。多个共同好友指向同一账号时只返回一条。 |
+| `POST /v1/social/friends/requests` | 批量发送申请。收到对方申请后，用原有的 `POST /v1/social/friends/{account}/accept` 明确接受。 |
+| `DELETE /v1/social/friends` | 批量解除好友或清理双方之间的待处理申请。解除本人屏蔽继续使用 `DELETE /v1/social/blocks/{account}`。 |
+| `POST /v1/social/blocks` | 批量设置屏蔽，同时清理相关好友关系和待处理申请。 |
+
+两种列表按账号 ID 顺序分页，`limit` 默认 32，可设为 1 至 100。用 `after` 传回 `next_cursor`，并保留原查询的账号和关系类型。每页读取请求时的数据库状态。关系接口返回 `relations`，每项包含 `account`、`state`、`created_at`，待处理申请还带 `request_id`。只有已接受的好友关系返回实际在线状态。推荐接口返回 `suggestions`，只提供账号 ID 和昵称用于发现，`online` 固定为 `false`。推荐排除本人、直接好友、互有申请或屏蔽的账号，以及当前遭全服封禁的账号。[关系查询实现](../../server/platform/backend/social_directory.go)
+
+三个批量写入接口都接收 `{"account_ids":[…]}`，每批提交 1 至 64 个 ID，重复 ID 合并，成功返回 204。任一目标缺失或触发权限、屏蔽及数量约束时，整个批次撤回。已经存在的同向申请沿用原状态，因此重复请求只生成一条申请通知。解除好友和屏蔽会删除双方间的在线关注并撤销私聊权限。[批量实现](../../server/platform/backend/social_batches.go)
+
+C# SDK 提供 `SocialRelationsAsync`、`FriendSuggestionsAsync`、`RequestFriendsAsync`、`RemoveFriendsAsync` 和 `BlockAccountsAsync`。[SDK 双宿主验收](../../client/network/Astra.Network.Tests/SocialDirectoryChecks.cs)
+
+受信 Go 扩展可调用 `Store.SocialRelations`、`Store.FriendSuggestions`、`Store.RequestFriends`、`Store.RemoveFriends` 和 `Store.BlockAccounts`。HTTP 层负责根据当前会话确定账号，直接调用 Store 的宿主代码负责确认操作者身份。[查询实现](../../server/platform/backend/social_directory.go) · [写入实现](../../server/platform/backend/social_batches.go)
+
+## 运营账号和社交关系
+
+| 请求 | 权限与行为 |
+| --- | --- |
+| `GET /v1/admin/accounts?search=&after=&limit=` | `accounts.read`。按账号 ID 顺序浏览，返回 `accounts` 和可选的 `next_cursor`。可用昵称片段或完整 ID 搜索。`accounts.identity` 允许按完整登录邮箱或用户名搜索。 |
+| `GET /v1/admin/accounts/{account}` | `accounts.read`。返回 `account`，持有 `accounts.identity` 时包含已设置的登录邮箱和用户名。`characters.read` 控制 `characters` 角色列表，`acl.manage` 控制权限模板字段。 |
+| `GET /v1/admin/accounts/{account}/relations?state=friend&after=&limit=` | `accounts.social.read`。按选中账号和关系类型分页。查询审计记录账号 ID 和关系类型。 |
+| `DELETE /v1/admin/accounts/{account}/relations/{other}` | `accounts.social.write`。请求正文提交 `reason`，请求头带 `Idempotency-Key`。移除双方好友关系和待处理申请，保留玩家自己设置的屏蔽。 |
+
+账号列表只返回账号 ID、昵称、角色、创建时间、游戏在线状态及有值时的封禁时间。列表游标和原运营账号、搜索条件、身份搜索权限绑定。角色资产、客服备注和公会使用各自的权限。客服备注的 `id` 使用十进制字符串，便于浏览器无精度损失地续页和删除。
+
+同一运营账号用原请求键和原因跨宿主重试解除操作时，返回原收据。即使两名玩家已经重新建立好友关系，原请求也只执行一次。操作和审计同事务提交。好友专属的在线关注、私聊访问随原好友关系撤销。[运营实现](../../server/platform/backend/operator_accounts.go) · [真实双宿主验收](../../server/scripts/postgres_operator_accounts.py)

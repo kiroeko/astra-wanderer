@@ -18,17 +18,17 @@
 
 ## 当前进度估计
 
-目前适用通用能力与运营网页及后台工作流均约完成七成。按下表把两套参考库中可验收的行为合并成约 100 组，同一行为的 Go、HTTP 和 C# 入口只计一组。运营流程只有在需要独立权限、审计及网页操作时才单独计入。部分实现、尚缺联测或缺少相应运营操作的流程计入待完成。发行平台专属适配、浏览器和引擎专属工具、商业服务及与本项目已有方案等价的重复实现不计。这里估算功能覆盖，分组粒度会影响比例。
+按目前 100 个适用能力组估算，已有 74 组通过验收。Go、HTTP 和 C# 提供的同一行为只计一组。运营流程在需要独立权限、审计及网页操作时单独计入。部分实现、尚缺联测或缺少相应运营操作的流程计入待完成。发行平台专属适配、浏览器和引擎专属工具、商业服务及与本项目已有方案等价的重复实现不计。分组粒度会影响比例。
 
 | 能力分组 | 通过 / 适用估计 | 尚待验收的主要范围 |
 | --- | ---: | --- |
 | 宿主、部署与租约 | 10 / 12 | 实际入口代理故障、正式环境目录规模与宿主供应联动。[Colyseus 基础设施](COLYSEUS_INFRASTRUCTURE.md) |
 | 实时网络与房间扩展 | 10 / 15 | 预测实体配对、可靠事件与状态修订屏障、可复用自动重连。[Colyseus 核心](COLYSEUS.md) |
 | 大厅、匹配和队伍 | 9 / 11 | 候选索引和可终止的逐级放宽搜索、热点排队公平性。[匹配差距](../CAPABILITIES.md#已核实的功能差距) |
-| 账号与社区 | 8 / 13 | 游客升级、邮箱验证、频道成员流及账号自助数据权利。[Nakama 玩家能力](NAKAMA_PLAYER.md) |
+| 账号与社区 | 9 / 13 | 游客升级、邮箱验证、频道成员流及账号自助数据权利。[Nakama 玩家能力](NAKAMA_PLAYER.md) |
 | 持久化与经济 | 8 / 12 | 应用级文件槽、通用钱包键、多资源范围和资产对账。[Nakama 运行时](NAKAMA_RUNTIME.md) |
 | 排名、赛事与配置 | 9 / 11 | 历史成绩的结算后处理、业务动态分群。[Colyseus 数据服务](COLYSEUS.md#配置状态同步平台服务和客户端配套) |
-| 运营工作流 | 15 / 17 | 账号和社交关系管理、资料导入导出、模式胜场榜视图与资产对账。[Nakama 运营能力](NAKAMA_CONSOLE.md) · [运营台](../../admin/README.md) |
+| 运营工作流 | 15 / 17 | 账号资料编辑和导入导出、模式胜场榜视图与资产对账。[Nakama 运营能力](NAKAMA_CONSOLE.md) · [运营台](../../admin/README.md) |
 | 基础设施与工具 | 4 / 9 | 通用诊断和负载报告、目录规模及网络劣化验收、已采用组件的覆盖核查。[Colyseus 配套工具](COLYSEUS_COMPANIONS.md) |
 
 下面的交付记录是具体通过的验收项，能力分组可以对应多条记录。后续用同一范围更新估计。新增上游或部署目标时在本节标注分母的变化。
@@ -39,6 +39,7 @@
 | --- | --- | --- |
 | 更新运行中房间的发现条件 | Nakama 的 `MatchLabelUpdate`，Colyseus 的 `setMetadata` 和 `setMatchmaking`。Astra 已有创建时标签和过滤。 | 第二宿主用新标签搜到原房间，旧标签移除。关闭房间的显式设置在容量变化后仍生效。 |
 | 受信服务向房间发命令并等答复 | Nakama 的 `MatchSignal` 和 Colyseus 的跨进程房间调用。玩家消息的授权和回执另验。 | 能路由到正确宿主，进入房间串行处理，给出应答、超时或关房结果。改变权威状态的输入可回放。 |
+| 状态依赖的可靠事件 | Colyseus CL-R22 的 `afterNextPatch`。Astra 事件和可靠记录当前走独立队列，分片记录完成前，客户端可能先呈现机关效果。 | 延迟跨区分片时，门状态完整提交后才呈现一次效果。验证无状态差异、状态合批、离区、重连及无关快照和回执持续推进。[现有区域门联测](../../../server/game/native/regional_udp_windows_test.go) |
 | 多对象读写与跨资源组合提交 | Nakama 的 `StorageRead`、`StorageWrite`、`StorageDelete` 和 `MultiUpdate`。 | 批读按对象授权。原子写或删的末项冲突会撤回整个批次与索引变化。组合事务失败时，账号、对象、余额和流水一起回滚。 |
 | 聊天历史翻页和断线后补读 | Nakama 的 `ListChannelMessages` 和模块调用 `ChannelMessagesList`。 | 可以向旧历史翻页，并从保存的进度取新消息。两个频道的游标不能混用，重连后查询仍要授权。 |
 | 榜单和赛事单条成绩管理 | 玩家请求、运营操作与 Go 模块调用涉及不同权限，底层删除可复用。 | 删除只影响指定玩家及榜单周期，重试保持同一结果，其他人的可见名次立即反映变化。 |
@@ -111,6 +112,8 @@
 | 公会加入申请和审批 | 对照 Nakama `JoinGroup` 的待审批成员及 `AddGroupUsers` 的运营入口。Godot 与 C# SDK 支持申请、撤回、审阅和审批，运营网页可代提交并审批。双宿主验证分页、并发末席、通知、聊天室权限和幂等审计。[申请协议](../GUILDS.md#申请和审批) · [真机验收](../../../server/scripts/postgres_guild_applications.py) |
 | 公会批量代提交和审批 | 对照 Nakama `AddGroupUsers`，公会管理者可批量审批，运营台可批量代提交或审批。验证整个批次在容量不足或状态冲突时回滚，跨宿主重试保留原收据。[申请协议](../GUILDS.md#申请和审批) · [双宿主验收](../../../server/scripts/postgres_guild_moderation.py) |
 | 公会级限时和永久禁入 | 对照 Nakama `BanGroupUsers`。公会和运营管理者可按权限设置和解除。双宿主验证原席位及频道连接撤销、邀请和申请失效、各入会入口被阻止，以及到期后恢复正常加入。[禁入协议](../GUILDS.md#公会禁入) · [双宿主验收](../../../server/scripts/postgres_guild_moderation.py) |
+| 好友关系分页、二度推荐与批量操作 | 对照 Nakama `ListFriends`、`ListFriendsOfFriends`、`AddFriends`、`DeleteFriends`、`BlockFriends`。PostgreSQL 验证 146 条申请、关系隐私、重复候选与整批回滚。Godot 和 C# SDK 支持分页和批量操作。[协议](../SOCIAL.md#玩家接口) · [关系回归](../../../server/platform/backend/social_directory_postgres_test.go) · [写入回归](../../../server/platform/backend/social_batches_postgres_test.go) |
+| 运营账号目录、社交关系与客服备注 | 对照 Nakama `ListAccounts`、`GetFriends`、`DeleteFriend` 和账号备注。React 运营台支持账号续页、按权限查登录标识、解除好友和处理备注。双宿主验证字段隔离、幂等审计和原私聊连接关闭。[运营协议](../SOCIAL.md#运营账号和社交关系) · [双宿主验收](../../../server/scripts/postgres_operator_accounts.py) |
 | 玩家与宿主自定义事件 | 对照 Nakama `Event`、`RegisterEvent` 和玩家事件前后置钩子。真实 PostgreSQL 与 HTTP 验证当前凭证、事件来源、前置拒绝、过载及回调隔离，C# SDK 提供上报入口。交付使用宿主内有界异步队列。[事件协议](../PLATFORM_EVENTS.md) · [回归](../../../server/platform/backend/platform_events_test.go) |
 
 ## 覆盖边界

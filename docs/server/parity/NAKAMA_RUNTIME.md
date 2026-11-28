@@ -194,8 +194,8 @@
 | `GroupUsersPromote`、`GroupUsersDemote` | 已有 | [公会角色][guilds] 管理干部升降级。 |
 | `GroupUsersList`、`GroupsList`、`GroupsGetRandom`、`UserGroupsList` | 部分 | 有公会目录及成员列表。补按角色筛名单、按用户跨组检索、受控随机样本，验证分页和可见性。 |
 | `FriendMetadataUpdate` | 缺失 | 验收好友关系的元数据可按归属更新，删除关系时清理，屏蔽后不能透过元数据读到对方。 |
-| `FriendsList`、`FriendsAdd`、`FriendsDelete`、`FriendsBlock` | 部分 | [好友][social] 具备列表、请求、接受、删除和屏蔽。补服务端批操作、状态筛选与分页，每个写操作需按授权去重。 |
-| `FriendsOfFriendsList` | 缺失 | 验收二度好友去重并排除已屏蔽、已建立关系或不可见用户。 |
+| `FriendsList`、`FriendsAdd`、`FriendsDelete`、`FriendsBlock` | 部分 | 受信 Go 调用支持按关系状态分页，以及对账号 ID 批量申请、解除与屏蔽，整批执行并去重。自定义关系元数据和用户名批量解析还有差距。[好友 Go 入口](../SOCIAL.md#玩家接口) |
+| `FriendsOfFriendsList` | 已有 | `Store.FriendSuggestions` 支持按游标获取去重的二度推荐，排除好友、待审申请、屏蔽和封禁账号。结果只提供候选人的基本公开资料。[好友 Go 入口](../SOCIAL.md#玩家接口) |
 | `Event` | 基线部分，已补 | `PublishRuntime` 使用与玩家上报相同的异步队列，带可信来源与独立的取消语义。[自定义平台事件](../PLATFORM_EVENTS.md) |
 | `MetricsCounterAdd`、`MetricsGaugeSet`、`MetricsTimerRecord` | 部分 | 已有固定的 [房间指标][room] 与 [运营指标][operations]。分别补通用计数、瞬时值、耗时统计，控制标签值规模及跨节点导出。 |
 | `ChannelIdBuild`、`ChannelMessageSend` | 已有 | [聊天][chat] 按作用域构建频道并校验成员后持久发送。 |

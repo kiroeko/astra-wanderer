@@ -117,38 +117,42 @@ func (s *Store) FriendRequests(ctx context.Context, account string) ([]FriendReq
 
 func (s *Store) RequestFriend(ctx context.Context, sender, target string) error {
 	return s.changeRelationship(ctx, sender, target, func(tx *sql.Tx, pair relationship) error {
-		if err := ensureUnblocked(ctx, tx, pair); err != nil {
-			return err
-		}
-		friend, err := isFriend(ctx, tx, pair)
-		if err != nil || friend {
-			return err
-		}
-		var id, from string
-		err = tx.QueryRowContext(ctx, `SELECT id, sender_id FROM friend_requests WHERE (sender_id = $1 AND target_id = $2)
-			OR (sender_id = $3 AND target_id = $4) LIMIT 1`, sender, target, target, sender).Scan(&id, &from)
-		if err == nil {
-			if from != sender {
-				return ErrConflict
-			}
-			return nil
-		}
-		if !IsMissing(err) {
-			return err
-		}
-		var pending int
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM friend_requests WHERE sender_id = $1`, sender).Scan(&pending); err != nil {
-			return err
-		}
-		if pending >= 50 {
+		return requestFriend(ctx, tx, pair, sender, target)
+	})
+}
+
+func requestFriend(ctx context.Context, tx *sql.Tx, pair relationship, sender, target string) error {
+	if err := ensureUnblocked(ctx, tx, pair); err != nil {
+		return err
+	}
+	friend, err := isFriend(ctx, tx, pair)
+	if err != nil || friend {
+		return err
+	}
+	var id, from string
+	err = tx.QueryRowContext(ctx, `SELECT id, sender_id FROM friend_requests WHERE (sender_id = $1 AND target_id = $2)
+		OR (sender_id = $3 AND target_id = $4) LIMIT 1`, sender, target, target, sender).Scan(&id, &from)
+	if err == nil {
+		if from != sender {
 			return ErrConflict
 		}
-		id = rand.Text()
-		if _, err := tx.ExecContext(ctx, `INSERT INTO friend_requests (id, sender_id, target_id) VALUES ($1, $2, $3)`, id, sender, target); err != nil {
-			return err
-		}
-		return notify(ctx, tx, target, "friend-request/"+id, "friend_request", map[string]string{"account_id": sender, "request_id": id})
-	})
+		return nil
+	}
+	if !IsMissing(err) {
+		return err
+	}
+	var pending int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM friend_requests WHERE sender_id = $1`, sender).Scan(&pending); err != nil {
+		return err
+	}
+	if pending >= 50 {
+		return ErrConflict
+	}
+	id = rand.Text()
+	if _, err := tx.ExecContext(ctx, `INSERT INTO friend_requests (id, sender_id, target_id) VALUES ($1, $2, $3)`, id, sender, target); err != nil {
+		return err
+	}
+	return notify(ctx, tx, target, "friend-request/"+id, "friend_request", map[string]string{"account_id": sender, "request_id": id})
 }
 
 func (s *Store) AcceptFriend(ctx context.Context, recipient, sender string) error {
@@ -189,46 +193,43 @@ func (s *Store) AcceptFriend(ctx context.Context, recipient, sender string) erro
 
 func (s *Store) RemoveFriend(ctx context.Context, account, other string, pendingOnly bool) error {
 	return s.changeRelationship(ctx, account, other, func(tx *sql.Tx, pair relationship) error {
-		if !pendingOnly {
-			if _, err := tx.ExecContext(ctx, `DELETE FROM friendships WHERE first_id = $1 AND second_id = $2`, pair.first, pair.second); err != nil {
-				return err
-			}
-			if err := removePresenceFollows(ctx, tx, pair); err != nil {
-				return err
-			}
-		}
-		return removeFriendRequests(ctx, tx, pair)
+		return removeFriendRelationship(ctx, tx, pair, pendingOnly)
 	})
 }
 
-func (s *Store) BlockAccount(ctx context.Context, account, target string) error {
-	return s.changeRelationship(ctx, account, target, func(tx *sql.Tx, pair relationship) error {
-		var blocks int
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM account_blocks WHERE blocker_id = $1`, account).Scan(&blocks); err != nil {
-			return err
-		}
-		if blocks >= 250 {
-			var exists bool
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM account_blocks WHERE blocker_id = $1 AND target_id = $2)`,
-				account, target).Scan(&exists); err != nil {
-				return err
-			}
-			if !exists {
-				return ErrConflict
-			}
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO account_blocks (blocker_id, target_id) VALUES ($1, $2)
-			ON CONFLICT (blocker_id, target_id) DO NOTHING`, account, target); err != nil {
-			return err
-		}
+func removeFriendRelationship(ctx context.Context, tx *sql.Tx, pair relationship, pendingOnly bool) error {
+	if !pendingOnly {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM friendships WHERE first_id = $1 AND second_id = $2`, pair.first, pair.second); err != nil {
 			return err
 		}
 		if err := removePresenceFollows(ctx, tx, pair); err != nil {
 			return err
 		}
-		return removeFriendRequests(ctx, tx, pair)
+	}
+	return removeFriendRequests(ctx, tx, pair)
+}
+
+func (s *Store) BlockAccount(ctx context.Context, account, target string) error {
+	return s.changeRelationship(ctx, account, target, func(tx *sql.Tx, pair relationship) error {
+		return blockAccount(ctx, tx, pair, account, target)
 	})
+}
+
+func blockAccount(ctx context.Context, tx *sql.Tx, pair relationship, account, target string) error {
+	var blocks int
+	var exists bool
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(bool_or(target_id = $2), FALSE)
+		FROM account_blocks WHERE blocker_id = $1`, account, target).Scan(&blocks, &exists); err != nil {
+		return err
+	}
+	if blocks >= 250 && !exists {
+		return ErrConflict
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO account_blocks (blocker_id, target_id) VALUES ($1, $2)
+		ON CONFLICT (blocker_id, target_id) DO NOTHING`, account, target); err != nil {
+		return err
+	}
+	return removeFriendRelationship(ctx, tx, pair, false)
 }
 
 func (s *Store) UnblockAccount(ctx context.Context, account, target string) error {

@@ -1,5 +1,10 @@
 import React, { useEffect, useState } from 'react';
 
+export const roleName = { player: '玩家', moderator: '版主', operator: '运营', admin: '管理员' };
+export const roleLevel = { player: 0, moderator: 1, operator: 2, admin: 3 };
+const timeFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'short' });
+export const formatTime = (value) => value ? timeFormat.format(new Date(value)) : '—';
+
 export function Badge({ tone = 'neutral', children }) {
   return <span className={`badge ${tone}`}>{children}</span>;
 }
