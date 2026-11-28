@@ -164,8 +164,8 @@
 | `MatchCreate`、`MatchGet`、`MatchList` | 部分 | [Rooms][rooms] 可新建、取房摘要与列房。补运行时调用的名单/可见性语义和匹配标签查询。 |
 | `MatchSignal` | 已有 | 与 `Match.MatchSignal` 共用跨宿主应答及其错误、超时、房间关闭和回放验收。[信号回归](../../../server/platform/backend/room_signal_postgres_test.go) |
 | `NotificationSend`、`NotificationsSend`、`NotificationSendAll` | 已有 | 受信 Go 支持单条或整批持久通知、定向在线通知和活跃订阅广播。持续全服公告沿用后台分页。真实 PostgreSQL、Redis 和 C# 验证整批回滚、跨宿主重试、接收者隔离、断开重连以及广播受众的时间边界。[批量协议](../BACKEND.md#批量业务通知与在线投递) · [上游实现](https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/core_notification.go#L58) |
-| `NotificationsList`、`NotificationsGetId` | 部分 | 有本人分页读取和已读状态。补运营或受信代码按明确 ID 批查，验证接收者隔离。 |
-| `NotificationsUpdate`、`NotificationsDelete`、`NotificationsDeleteId` | 部分 | [收件箱][notification] 有已读。补内容变更和删除，区分接收者请求与运营请求，一次传多个 ID 的失败语义单验。 |
+| `NotificationsList`、`NotificationsGetId` | 已有 | 玩家按权限分页。受信模块按明确的接收账号与通知 ID 批读，结果限定活跃通知。 [通知维护](../BACKEND.md#受信通知维护) |
+| `NotificationsUpdate`、`NotificationsDelete`、`NotificationsDeleteId` | 已有 | 受信模块可原子更正业务通知内容并批量删除通知。原生类型的关联数据继续由其业务路径产生。真实 PostgreSQL 验证跨宿主、失败回滚、接收者隔离与原投递重试。 [通知回归](../../../server/platform/backend/notification_maintenance_postgres_test.go) |
 | `WalletUpdate`、`WalletsUpdate` | 已有 | 单个或多个角色的具名币种增量由受信的 `Store.MultiUpdate` 原子提交。真实 PostgreSQL 验证跨币种整批回滚、并发余额争用、幂等回执和强制流水。[钱包协议](../DATA.md#钱包与资产流水) |
 | `WalletLedgerUpdate`、`WalletLedgerList` | 部分 | 有可追溯资产流水及运营分页。验收原交易金额保持稳定、可受控补充说明、多游标页稳定。 |
 | `StorageList`、`StorageRead` | 已有 | 支持集合分页、按对象权限读取、批量及服务端系统所有者访问。[存档协议](../DATA.md) |
@@ -176,7 +176,7 @@
 | `LeaderboardCreate`、`LeaderboardDelete` | 部分 | [胜场榜][leaderboard] 有赛季配置。补独立建榜与删榜、周期和评分方向声明，历史留存与删除权限各自验收。 |
 | `LeaderboardList`、`LeaderboardsGetId` | 部分 | 有当前项目的模式/赛季入口。补目录分页与按指定榜单 ID 批查。 |
 | `LeaderboardRanksDisable` | 架构选择 | Astra 在 PostgreSQL 读取权威成绩的绝对名次，没有须按榜停用的独立排名缓存。 |
-| `LeaderboardRecordsList`、`LeaderboardRecordsListCursorFromRank`、`LeaderboardRecordsHaystack` | 部分 | 有胜场排序分页。分别补指定名次起点的游标、本人附近排名、同分稳定排序。 |
+| `LeaderboardRecordsList`、`LeaderboardRecordsListCursorFromRank`、`LeaderboardRecordsHaystack` | 已有 | 分数榜支持键集页、按绝对名次取页或生成游标、指定角色附近排名，并列按角色 ID 稳定排序。验证历史窗、删除上个锚点和跨宿主继续。 [榜单协议](../LEADERBOARDS.md#玩家查询) · [专项回归](../../../server/platform/backend/leaderboards_rank_cursor_postgres_test.go) |
 | `LeaderboardRecordWrite` | 部分 | [平台结算][economy] 按玩法选择记录胜场。补独立评分入口、同分附加分数、每榜指定覆盖/最大/最小/累加。 |
 | `LeaderboardRecordDelete` | 已有 | 受信 Go 和运营可移除指定榜单窗口的成绩，剩余成绩重新排名。[分数榜](../LEADERBOARDS.md) |
 | `PurchaseValidate`、`PurchaseValidateApple`、`PurchaseValidateGoogle`、`PurchaseValidateHuawei`、`PurchaseValidateFacebookInstant`、`PurchaseValidateSamsung` | 部分 | [Steam 渠道][platforms] 可验证和幂等交付一次性订单。其他提供方根据发行选择逐个验同一订单重发与异常状态。 |

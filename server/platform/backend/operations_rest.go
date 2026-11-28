@@ -67,11 +67,13 @@ func runRESTOperation[I, O any](a *API, ctx context.Context, id string, caller *
 		return execute(ctx, input)
 	}
 	var result O
+	ctx = withOperationTrace(ctx)
 	ctx, cancel, err := operation.start(ctx)
 	if err != nil {
 		return result, err
 	}
 	defer cancel()
+	a.logger.DebugContext(ctx, "Run server operation", "operation", id, "trace_id", OperationTraceID(ctx))
 	decode := func(raw []byte) (any, error) { return restHookInput(operation, raw) }
 	raw, err := encodeOperationJSON(input)
 	if err != nil {

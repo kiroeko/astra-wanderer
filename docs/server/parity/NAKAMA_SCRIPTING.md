@@ -26,7 +26,7 @@
 
 ## 待验证的通用行为
 
-1. **扩展入口的上下文。** 已验收玩家 RPC 的身份和授权、跨宿主信号的截止时间及真实实时会话。待验证关联标识从可信 HTTP 调用传播到权威房间宿主。只传播有限的标识与期限，认证和原始请求头留在各自边界。 [Go 扩展清单](NAKAMA_RUNTIME.md) · [房间信号回归](../../../server/platform/backend/room_signal_postgres_test.go)
+1. **扩展入口的上下文。** 已验收玩家 RPC 的身份和授权、跨宿主信号的截止时间及真实实时会话。宿主生成的关联 ID 从已登记的 Go 操作及前后置钩子传到权威房间宿主。记录只携带有限的标识，验证原始请求头无法选择关联 ID。 [操作协议](../OPERATIONS.md) · [房间信号回归](../../../server/platform/backend/room_signal_postgres_test.go)
 2. **指标和索引过滤。** 业务自定义计数器、仪表和直方图已按有界标签验收。存档过滤与排序支持对象值和数据库元数据，并验证回填与事务回滚。依赖外部时间和动态数据的索引需要项目指定失效与重投影规则。 [业务指标](../BACKEND.md#业务自定义指标) · [索引验收](../../../server/platform/backend/storage_index_filters_postgres_test.go)
 
 ## 复核方式

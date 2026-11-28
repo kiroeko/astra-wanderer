@@ -3,6 +3,7 @@ package backend
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/netcode"
@@ -11,6 +12,7 @@ import (
 type roomSignalRequest struct {
 	Name    string `json:"name"`
 	Payload []byte `json:"payload,omitempty"`
+	TraceID string `json:"trace_id"`
 }
 
 type roomSignalReply struct {
@@ -26,10 +28,12 @@ func (r *Rooms) Signal(ctx context.Context, id, name string, payload []byte) ([]
 		len(payload) > netcode.MaxRoomSignalBytes {
 		return nil, netcode.ErrInvalidSignal
 	}
+	ctx = withOperationTrace(ctx)
 	if room, found := r.localRoom(id); found {
 		if !r.LeaseActive() {
 			return nil, errHostUnavailable
 		}
+		slog.DebugContext(ctx, "Dispatch room signal", "room", id, "node", r.node.ID, "trace_id", OperationTraceID(ctx))
 		return room.Signal(ctx, name, payload)
 	}
 	if r.directory == nil {
@@ -43,7 +47,7 @@ func (r *Rooms) Signal(ctx context.Context, id, name string, payload []byte) ([]
 		return nil, netcode.ErrRoomClosed
 	}
 	reply, err := hostCall[roomSignalReply](ctx, r.directory, view.Node, http.MethodPost,
-		"/internal/v1/rooms/"+id+"/signals", roomSignalRequest{Name: name, Payload: payload})
+		"/internal/v1/rooms/"+id+"/signals", roomSignalRequest{Name: name, Payload: payload, TraceID: OperationTraceID(ctx)})
 	if err != nil {
 		return nil, err
 	}
@@ -86,7 +90,12 @@ func (a *API) registerRoomSignalRoute() {
 		if err := ReadJSON(w, r, &body); err != nil {
 			return err
 		}
-		payload, err := room.Signal(r.Context(), body.Name, body.Payload)
+		if !validOperationTrace(body.TraceID) {
+			return ErrInvalid
+		}
+		ctx := context.WithValue(r.Context(), operationTraceKey{}, body.TraceID)
+		a.logger.DebugContext(ctx, "Dispatch room signal", "room", room.Name(), "node", a.rooms.node.ID, "trace_id", OperationTraceID(ctx))
+		payload, err := room.Signal(ctx, body.Name, body.Payload)
 		reply := roomSignalReply{Payload: payload}
 		switch {
 		case err == nil:

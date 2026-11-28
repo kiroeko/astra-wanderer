@@ -282,11 +282,13 @@ func encodeOperationJSON(value any) ([]byte, error) {
 }
 
 func (a *API) runOperation(ctx context.Context, operation *registeredOperation, caller OperationCaller, raw []byte) ([]byte, error) {
+	ctx = withOperationTrace(ctx)
 	ctx, cancel, err := operation.start(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer cancel()
+	a.logger.DebugContext(ctx, "Run server operation", "operation", operation.definition.ID, "trace_id", OperationTraceID(ctx))
 	input, err := operation.decodeInput(raw)
 	if err != nil {
 		return nil, err
@@ -374,7 +376,7 @@ func (a *API) observeOperation(ctx context.Context, operation *registeredOperati
 			return hook.after(ctx, caller, input, result)
 		})
 		if err != nil {
-			a.logger.Warn("Operation after hook failed", "operation", operation.definition.ID)
+			a.logger.WarnContext(ctx, "Operation after hook failed", "operation", operation.definition.ID, "trace_id", OperationTraceID(ctx))
 		}
 	}
 }
@@ -385,7 +387,7 @@ func (a *API) operationCallback(ctx context.Context, id, phase string, action fu
 	}
 	defer func() {
 		if recover() != nil {
-			a.logger.Error("Operation callback panicked", "operation", id, "phase", phase)
+			a.logger.ErrorContext(ctx, "Operation callback panicked", "operation", id, "phase", phase, "trace_id", OperationTraceID(ctx))
 			err = errors.New("operation callback failed")
 		}
 	}()

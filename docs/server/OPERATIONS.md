@@ -4,6 +4,8 @@
 
 `APIOptions.OperationHooks` 接收 `NewOperationHook[输入, 输出]` 生成的钩子。前置钩子可拒绝请求或调整玩法允许的输入，调整后仍经过端点校验。后置只观察成功结果的副本。处理失败时不调用后置，后置报错、超时或 panic 保留原响应和已提交数据。需要持久效果的代码使用原事务和 outbox。一次幂等重试如果返回成功，可以再次触发观察。
 
+Go 操作及前后置钩子可通过 `backend.OperationTraceID(ctx)` 读取宿主生成的关联 ID。用同一上下文调用 `Rooms.Signal` 时，权威宿主在通过集群认证后沿用该 ID。开启调试日志可用 `trace_id` 对照操作与房间信号。前后置钩子、房间信号期限和回放分别沿用各自的执行规则，模拟只读取信号名与确定性载荷。 [双宿主回归](../../server/platform/backend/room_signal_postgres_test.go)
+
 ## 现有 REST 入口
 
 HTTP 入口沿用原路径、状态码和响应结构。运行时登记的 REST 操作复用原有钩子并发上限、超时和错误隔离。没有登记钩子的调用直接走原处理链。REST 操作的类型描述如下，具名 RPC 和运营目录使用各自已登记的 JSON Schema。
