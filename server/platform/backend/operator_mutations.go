@@ -12,6 +12,12 @@ import (
 
 func recordOperatorChange[T any](ctx context.Context, s *Store, actor Identity, permission, requestKey, action, target, reason string,
 	input any, change func(*sql.Tx) (T, error), guards ...func(*sql.Tx) error) (T, error) {
+	return recordOperatorChangeWithFingerprint(ctx, s, actor, permission, requestKey, action, target, reason, input,
+		nil, nil, change, guards...)
+}
+
+func recordOperatorChangeWithFingerprint[T any](ctx context.Context, s *Store, actor Identity, permission, requestKey, action, target, reason string,
+	input any, fingerprint []byte, auditTarget func(T) string, change func(*sql.Tx) (T, error), guards ...func(*sql.Tx) error) (T, error) {
 	var empty T
 	reason = strings.TrimSpace(reason)
 	if !ValidKey(requestKey, 96) || !validOperatorReason(reason) {
@@ -26,7 +32,8 @@ func recordOperatorChange[T any](ctx context.Context, s *Store, actor Identity, 
 	if err != nil {
 		return empty, err
 	}
-	hash := sha256.Sum256(payload)
+	// Bind private request fields without writing them to the audit.
+	hash := sha256.Sum256(append(payload, fingerprint...))
 	return InTx(ctx, s, func(tx *sql.Tx) (T, error) {
 		if err := requireOperatorPermissions(ctx, tx, actor, permission); err != nil {
 			return empty, err
@@ -64,7 +71,11 @@ func recordOperatorChange[T any](ctx context.Context, s *Store, actor Identity, 
 		if err != nil {
 			return empty, err
 		}
-		if err := writeCompletedAudit(ctx, tx, actor.ID, action, target, struct {
+		auditedTarget := target
+		if auditTarget != nil {
+			auditedTarget = auditTarget(updated)
+		}
+		if err := writeCompletedAudit(ctx, tx, actor.ID, action, auditedTarget, struct {
 			Reason     string `json:"reason"`
 			RequestKey string `json:"request_key"`
 			Change     any    `json:"change"`

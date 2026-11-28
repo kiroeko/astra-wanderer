@@ -18,7 +18,7 @@
 
 ## 当前进度估计
 
-按目前 100 个适用能力组估算，已有 85 组通过验收。Go、HTTP 和 C# 提供的同一行为只计一组。运营流程在需要独立权限、审计及网页操作时单独计入。部分实现、尚缺联测或缺少相应运营操作的流程计入待完成。发行平台专属适配、浏览器和引擎专属工具、商业服务及与本项目已有方案等价的重复实现不计。分组粒度会影响比例。
+按目前 100 个适用能力组估算，已有 86 组通过验收。Go、HTTP 和 C# 提供的同一行为只计一组。运营流程在需要独立权限、审计及网页操作时单独计入。部分实现、尚缺联测或缺少相应运营操作的流程计入待完成。发行平台专属适配、浏览器和引擎专属工具、商业服务及与本项目已有方案等价的重复实现不计。分组粒度会影响比例。
 
 | 能力分组 | 通过 / 适用估计 | 尚待验收的主要范围 |
 | --- | ---: | --- |
@@ -28,7 +28,7 @@
 | 账号与社区 | 13 / 13 | 目前纳入估算的能力组已通过验收。细项状态见上游 RPC 对照。[Nakama 玩家能力](NAKAMA_PLAYER.md) |
 | 持久化与经济 | 8 / 12 | 应用级文件槽、通用钱包键、多资源范围和资产对账。[Nakama 运行时](NAKAMA_RUNTIME.md) |
 | 排名、赛事与配置 | 9 / 11 | 历史成绩的结算后处理、业务动态分群。[Colyseus 数据服务](COLYSEUS.md#配置状态同步平台服务和客户端配套) |
-| 运营工作流 | 15 / 17 | 现有账号覆盖导入和新账号恢复、模式胜场榜视图与资产对账。[Nakama 运营能力](NAKAMA_CONSOLE.md) · [运营台](../../admin/README.md) |
+| 运营工作流 | 16 / 17 | 模式胜场榜视图与资产对账。[Nakama 运营能力](NAKAMA_CONSOLE.md) · [运营台](../../admin/README.md) |
 | 基础设施与工具 | 4 / 9 | 通用诊断和负载报告、目录规模及网络劣化验收、已采用组件的覆盖核查。[Colyseus 配套工具](COLYSEUS_COMPANIONS.md) |
 
 下面的交付记录是具体通过的验收项，能力分组可以对应多条记录。后续用同一范围更新估计。新增上游或部署目标时在本节标注分母的变化。
@@ -82,8 +82,9 @@
 | 游客登录与原账号转正 | 对照 Nakama `AuthenticateDevice`、`LinkEmail` 和 Colyseus CL-I07 的匿名转正。真实 PostgreSQL 验证跨宿主并发创号、已占用邮箱、重试、原会话与房间预留，以及角色、存档和资产归属。C# SDK 在两个 Windows 宿主上验证关闭 SMTP 时照常转正。[玩家接口](../ACCOUNTS.md#游客登录和转正) · [PostgreSQL 回归](../../../server/platform/backend/guest_auth_postgres_test.go) |
 | 可选邮箱所有权验证 | 对照 Colyseus CL-I07 的确认邮件。真实 PostgreSQL 和测试发送器验证跨宿主确认、限流、过期、重复确认、邮箱变更与恢复旧地址后的旧码失效。运营账号详情按身份资料权限展示状态。[玩家接口](../ACCOUNTS.md#邮箱所有权验证) · [PostgreSQL 回归](../../../server/platform/backend/email_verification_postgres_test.go) |
 | 玩家自助导出与删除 | 对照 Nakama 玩家 `DeleteAccount` 和单账号导出语义。真实 PostgreSQL 验证快照归属、事务失败回滚、延迟奖励及保留历史。两个 Windows 宿主与 C# SDK 验证再次认证、回执、跨宿主会话撤销、GNS 驱逐与共享房间中的队友继续游玩。[接口与保留范围](../ACCOUNTS.md#自助导出与删除) · [联测](../../../client/network/Astra.Network.Tests/AccountDataChecks.cs) |
-| 运营导出与注销单个玩家 | 对照 Nakama Console `ExportAccount`、`DeleteAccount`。运营台可下载私有归档、确认提交以及按账号 ID 查询。真实 PostgreSQL 与双宿主验证权限、目标隔离、下载前撤销会话、持久注销、跨宿主重试与审计保留。覆盖和新建导入继续单列。[运营协议](../ACCOUNTS.md#运营导出与注销) · [联测](../../../server/scripts/postgres_operator_accounts.py) |
+| 运营导出与注销单个玩家 | 对照 Nakama Console `ExportAccount`、`DeleteAccount`。运营台可下载私有归档、确认提交以及按账号 ID 查询。真实 PostgreSQL 与双宿主验证权限、目标隔离、下载前撤销会话、持久注销、跨宿主重试与审计保留。[运营协议](../ACCOUNTS.md#运营导出与注销) · [联测](../../../server/scripts/postgres_operator_accounts.py) |
 | 编辑账号公开显示名 | 对照 Nakama 玩家和 Console 的 `UpdateAccount` 资料更新。玩家 C# SDK、运营台和可信 `MultiUpdate` 使用同一修订。真实 PostgreSQL 验证并发只提交一笔、旧表单冲突、权限与审计、幂等重试及会话继续可用。[接口与修订](../ACCOUNTS.md#公开资料编辑) · [并发回归](../../../server/platform/backend/account_profile_postgres_test.go) |
+| 运营恢复现有账号与从归档创建玩家 | 对照 Nakama Console `ImportAccount`、`ImportAccountFull`。运营台先显示可恢复的数据。真实双宿主验证目标账号继续登录、新账号独立登录、角色映射、存档替换、资产净变动、农场、房间冲突和跨宿主幂等。PostgreSQL 验证晚期写入冲突整笔回滚，另一玩家可写相同存档集合。[导入协议](../ACCOUNTS.md#导入账号归档) · [双宿主联测](../../../server/scripts/postgres_operator_accounts.py) |
 | 聊天频道成员流 | 对照 Nakama `channel_join`、`channel_leave` 和 `channel_presence_event`。真实 PostgreSQL 双宿主验证隐身、独立会话、跨宿主接管、退出与归属撤销、过期清理。C# 双宿主验收实际 GNS 房间和私聊。远端房间短暂不可达时保留原名单，恢复后可继续收增量。[接口与事件](../SOCIAL.md#聊天频道成员流) · [频道回归](../../../server/platform/backend/chat_presence_postgres_test.go) · [房间回归](../../../server/platform/backend/chat_presence_room_postgres_test.go) |
 | 自动匹配的分组确认 | 对照 Colyseus CL-M21 与 CL-C16。可按模式要求全员同意后才分配席位。双宿主验证整队、拒绝、超时、旧批次、SSE 进度及并发最后一票。[匹配确认](../MATCHMAKING.md#匹配确认) · [PostgreSQL 回归](../../../server/platform/backend/match_confirmation_postgres_test.go) |
 | 按键注册与校验玩法配置 | 对照 Colyseus CL-I06、CL-D01 和 CL-D02。React 运营端展示规则及默认值，服务端拒绝错误字段。真 PostgreSQL 和双宿主验证默认、无效旧值及定时灰度，Godot 使用的 C# SDK 连进恢复农场并实际采收获奖。[玩法配置](../CONFIGURATION.md#玩法配置发布) · [联测](../../../server/scripts/test_postgresql.py) |

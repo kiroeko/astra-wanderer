@@ -4,6 +4,7 @@ import { AccountNotes } from './AccountNotes.jsx';
 import { AccountRelations } from './AccountRelations.jsx';
 import { CharacterAssets } from './AccountCharacters.jsx';
 import { AccountDataActions, AccountDeletionTracker } from './AccountDataActions.jsx';
+import { AccountArchiveImport } from './AccountArchiveImport.jsx';
 import { Badge, Card, formatTime, PageStatus, Pagination, queryPath, roleLevel, roleName, Table, usePage, usePager } from './OperatorUI.jsx';
 
 const accountsPath = '/v1/admin/accounts';
@@ -67,7 +68,7 @@ function AccountNameEditor({ account, path, action, reload }) {
   </>;
 }
 
-function AccountProfile({ account, level, ownId, can, templates, action, api, onDeletion, reload }) {
+function AccountProfile({ account, level, ownId, can, templates, action, api, onDeletion, onImport, reload }) {
   const path = `${accountsPath}/${encoded(account.id)}`;
   const banned = isBanned(account);
   const canManage = account.id !== ownId && level > (roleLevel[account.role] ?? 0);
@@ -120,6 +121,8 @@ function AccountProfile({ account, level, ownId, can, templates, action, api, on
       </form>}
     {account.role === 'player' && account.id !== ownId && <AccountDataActions account={account} path={path} api={api}
       action={action} canExport={can('accounts.export')} canDelete={can('accounts.delete')} onDeletion={onDeletion} />}
+    {canManage && account.role === 'player' && can('accounts.import') &&
+      <button className="secondary" onClick={() => onImport(account)}>从归档恢复</button>}
   </div>;
 }
 
@@ -140,11 +143,13 @@ export function AccountDirectory({ level, ownId, can, templates, action, api, re
   const [selected, setSelected] = useState(null);
   const [search, setSearch] = useState('');
   const [profileRefresh, setProfileRefresh] = useState(0);
+  const [archiveTarget, setArchiveTarget] = useState(null);
   const pager = usePager();
   const showIdentity = can('accounts.identity');
   const showCharacters = can('characters.read');
   const showACL = can('acl.manage');
   const canDelete = can('accounts.delete');
+  const canImport = can('accounts.import');
   const revision = `${refreshKey}/${profileRefresh}`;
   const directory = usePage(api, queryPath(accountsPath, { search, after: pager.cursor }), revision);
   const path = selected ? `${accountsPath}/${encoded(selected.id)}` : null;
@@ -156,15 +161,29 @@ export function AccountDirectory({ level, ownId, can, templates, action, api, re
   } });
   function trackDeletion(id, receipt) {
     setSelected((current) => current?.id === id ? null : current);
+    setArchiveTarget((current) => current?.account?.id === id ? null : current);
     setDeletionTracking({ id, receipt });
+  }
+
+  function viewAccount(item) {
+    setSelected(item);
+    setArchiveTarget((current) => current?.account && current.account.id !== item?.id ? null : current);
   }
 
   return <>
     {canDelete && deletionTracking && <AccountDeletionTracker api={api} accountsPath={accountsPath} tracking={deletionTracking}
       onTrack={setDeletionTracking} onClose={() => setDeletionTracking(null)} />}
+    {canImport && archiveTarget && <AccountArchiveImport key={archiveTarget.account?.id ?? 'new-account'}
+      accountsPath={accountsPath} account={archiveTarget.account} api={api} action={profileAction}
+      onClose={() => setArchiveTarget(null)} onImported={(id, displayName) => {
+        if (!archiveTarget.account) setSelected({ id, display_name: displayName });
+        setArchiveTarget(null);
+      }} />}
     <div className={selected ? 'split' : undefined}>
-    <Card title="账号列表" action={canDelete && !deletionTracking && <button className="secondary"
-      onClick={() => setDeletionTracking({})}>注销进度</button>}>
+    <Card title="账号列表" action={(canImport || canDelete && !deletionTracking) && <div className="button-row">
+      {canImport && <button className="secondary" onClick={() => setArchiveTarget({})}>从归档建立新账号</button>}
+      {canDelete && !deletionTracking && <button className="secondary" onClick={() => setDeletionTracking({})}>注销进度</button>}
+    </div>}>
       <form className="details account-search" onSubmit={(event) => {
         event.preventDefault();
         setSearch(String(new FormData(event.currentTarget).get('search')).trim());
@@ -182,7 +201,7 @@ export function AccountDirectory({ level, ownId, can, templates, action, api, re
           <tr key={item.id} className={item.id === selected?.id ? 'selected' : undefined}>
             <td><b>{item.display_name}</b>{item.guest && <small>游客</small>}<small className="mono identifier">{item.id}</small></td>
             <td>{roleName[item.role] || item.role}</td><td><AccountStatus account={item} /></td>
-            <td><button className="secondary" onClick={() => setSelected(item)}>查看账号</button></td>
+            <td><button className="secondary" onClick={() => viewAccount(item)}>查看账号</button></td>
           </tr>)} />
         {(pager.previous || directory.data.next_cursor) && <div className="details account-pages">
           <Pagination pager={pager} next={directory.data.next_cursor} label="下一页账号" previousLabel="上一页账号" />
@@ -190,10 +209,11 @@ export function AccountDirectory({ level, ownId, can, templates, action, api, re
       </>}
     </Card>
     {selected && <Card title={account?.display_name ?? selected.display_name} action={<button className="icon-button"
-      aria-label="关闭账号详情" onClick={() => setSelected(null)}><X size={18} /></button>}>
+      aria-label="关闭账号详情" onClick={() => viewAccount(null)}><X size={18} /></button>}>
       <PageStatus page={detail} />
       {account && <AccountProfile key={account.id} account={account} level={level} ownId={ownId} can={can}
-        templates={templates} action={profileAction} api={api} onDeletion={trackDeletion} reload={detail.refresh} />}
+        templates={templates} action={profileAction} api={api} onDeletion={trackDeletion}
+        onImport={(target) => setArchiveTarget({ account: target })} reload={detail.refresh} />}
     </Card>}
   </div>
     {selected && can('accounts.social.read') && <AccountRelations key={selected.id} account={account ?? selected}

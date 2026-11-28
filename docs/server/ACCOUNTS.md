@@ -70,3 +70,19 @@ SDK 的 `LoginGuestAsync` 可以在另一宿主用原密钥登录。相同密钥
 | `GET /v1/admin/accounts/{account}/deletion` | 目标账号 ID | 返回 `pending` 或 `complete`、请求时间和完成时间。结案后可查 30 天。 |
 
 注销提交时撤销玩家会话并从运营账号目录移除该账号。后台使用玩家自助注销的同一清理流程。管理页面可通过「注销进度」按账号 ID 查询，结案后仍可按动作 `delete_player_account` 查看原因和请求键。运营导出在读取快照时和写审计前分别校验原会话与目标，导出内容由同一字段白名单控制。[运营台操作](../admin/README.md) · [真实双宿主验收](../../server/scripts/postgres_operator_accounts.py)
+
+## 导入账号归档
+
+管理员持运营会话和 `accounts.import` 权限可导入当前 v1 JSON 归档，单份文件上限为 40 MiB。在运营台先预览归档，再填写原因和目标资料。预览列出可恢复的角色、存档对象、钱包、物品、玩法数据，以及归档中仅供查阅的章节。
+
+| 请求 | 附加字段 | 结果 |
+| --- | --- | --- |
+| `POST /v1/admin/accounts/import/preview` | `archive` | 校验格式、注册的角色模板、存档规则、权限和资产数量，返回各章节数量。 |
+| `POST /v1/admin/accounts/{account}/import` | `archive`、`reason`、与路径一致的 `confirm_account_id` | 覆盖指定玩家的自有存档集合及匹配角色的可恢复数据。目标仍有房间、席位或进行中的匹配时返回 `409 account_import_active`。 |
+| `POST /v1/admin/accounts/import` | `archive`、`reason`、新的 `email` 与 `password` | 创建可直接用该邮箱和密码登录的新玩家。账号、角色和农场使用新的 ID。 |
+
+两个写入接口均使用 `Idempotency-Key`，返回目标账号 ID、归档角色到目标角色的 ID 映射以及已恢复的存档对象数量。原请求可跨宿主重试。更换归档、原因或新账号凭据后复用原键会返回 409。审计保留操作者、目标、原因、归档摘要和数量。
+
+覆盖时用目标名下的原角色 ID 优先匹配，再按名称和模板匹配。未匹配的归档角色生成新 ID，目标账号仍用原凭据登录。自有存档按归档完整替换，空集合会清空目标的自有存档对象。保存和索引修订使用目标端的新值。金币和道具恢复归档余额，资产流水记录对应的净增减。
+
+当前玩法恢复可重映射自有农场作物。目标农场现有访客作物保留，重叠地块触发整笔回滚。历史支付、奖励、交易、榜单、社交、聊天和通知随归档可查阅，归档中的身份与历史记录不参与登录、结算或权益发放。角色、资产、存档、玩法恢复和审计在同一个 PostgreSQL 事务提交。[双宿主验收](../../server/scripts/postgres_operator_accounts.py) · [事务回滚](../../server/platform/backend/operator_account_import_postgres_test.go) · [农场恢复](../../server/game/account_import_postgres_test.go)

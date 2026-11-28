@@ -43,6 +43,7 @@ type APIOptions struct {
 	GuestAuthEnabled    bool
 	VerifyEmail         EmailVerificationSender
 	ExportGameData      AccountExportGameData
+	ImportGameData      AccountImportGameData
 	PurgeGameData       AccountPurgeGameData
 	UDPAuthority        *UDPAuthority
 	OperatorMFA         *OperatorMFA
@@ -74,8 +75,10 @@ type API struct {
 	emailVerificationSender   EmailVerificationSender
 	emailVerificationRequests chan emailVerificationRequest
 	exportGameData            AccountExportGameData
+	importGameData            AccountImportGameData
 	purgeGameData             AccountPurgeGameData
 	accountExports            chan struct{}
+	accountImports            chan struct{}
 	udpAuthority              *UDPAuthority
 	operatorMFA               *OperatorMFA
 	live                      *liveHub
@@ -123,8 +126,10 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 		guestAuthEnabled:        options.GuestAuthEnabled,
 		emailVerificationSender: options.VerifyEmail,
 		exportGameData:          options.ExportGameData,
+		importGameData:          options.ImportGameData,
 		purgeGameData:           options.PurgeGameData,
 		accountExports:          make(chan struct{}, 2),
+		accountImports:          make(chan struct{}, 2),
 		udpAuthority:            options.UDPAuthority,
 		operatorMFA:             options.OperatorMFA,
 		live:                    newLiveHub(),
@@ -293,8 +298,12 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) handle(pattern string, handler httpEndpoint) {
+	a.handleWithin(pattern, 5*time.Second, handler)
+}
+
+func (a *API) handleWithin(pattern string, timeout time.Duration, handler httpEndpoint) {
 	a.mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
-		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		ctx, cancel := context.WithTimeout(r.Context(), timeout)
 		defer cancel()
 		if err := handler(w, r.WithContext(ctx)); err != nil {
 			a.writeError(w, pattern, err)

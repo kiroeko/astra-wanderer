@@ -755,7 +755,7 @@ function StaffPanel({ members, invites, templates, ownId, action, more }) {
 const permissionNames = {
   'accounts.identity': '查看账号登录身份', 'accounts.social.read': '查看账号社交关系', 'accounts.social.write': '解除好友或撤销申请',
   'accounts.profile.write': '修改玩家昵称',
-  'accounts.export': '导出账号归档', 'accounts.delete': '注销玩家账号',
+  'accounts.export': '导出账号归档', 'accounts.import': '导入账号归档', 'accounts.delete': '注销玩家账号',
   'notes.read': '查看客服备注', 'notes.write': '添加客服备注', 'notes.delete': '删除客服备注',
   'chat.read': '查看聊天历史', 'chat.delete': '移除聊天消息', 'chat.private': '审核指定私聊', 'chat.purge': '按时间清理聊天消息',
   'storage.read': '读取玩家存档', 'storage.write': '写入玩家存档', 'storage.delete': '删除玩家存档',
@@ -908,6 +908,7 @@ function Console({ session, logout, api }) {
     try {
       const receipt = await api(confirmation.path, {
         method: confirmation.method, body: confirmation.body, rawBody: confirmation.rawBody, requestKey: confirmation.requestKey,
+        timeoutMs: confirmation.timeoutMs,
       });
       if (confirmation.showResetCode) setOperatorCode({ ...receipt, title: '运营密码重置码' });
       if (confirmation.showInvitationCode) setOperatorCode({

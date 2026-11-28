@@ -44,7 +44,8 @@ function configDefinitions(text) {
   }));
 }
 
-async function send(path, { token, method = 'GET', body, rawBody, requestKey, responseType } = {}) {
+async function send(path, { token, method = 'GET', body, rawBody, requestKey, responseType,
+  timeoutMs = responseType === 'blob' ? 35000 : 9000 } = {}) {
   const headers = { Accept: 'application/json' };
   if (token) headers.Authorization = `Bearer ${token}`;
   if (body !== undefined || rawBody !== undefined) headers['Content-Type'] = 'application/json';
@@ -53,7 +54,7 @@ async function send(path, { token, method = 'GET', body, rawBody, requestKey, re
   try {
     result = await fetch(endpoint + path, {
       method, headers, body: rawBody ?? JSON.stringify(body),
-      cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(responseType === 'blob' ? 35000 : 9000),
+      cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(timeoutMs),
     });
   } catch {
     throw new Error('无法连接运营服务，请检查 Go 服务和 API 地址。');

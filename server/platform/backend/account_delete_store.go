@@ -17,7 +17,7 @@ var ErrAccountDeletionPending = errors.New("account deletion is waiting for acti
 // Authentication and room eviction have already run. Locks below keep writes
 // that raced with revocation from recreating data after the purge.
 func purgeAccountData(ctx context.Context, tx *sql.Tx, account string, game AccountPurgeGameData) error {
-	if err := waitForDeletionMatchGate(ctx, tx); err != nil {
+	if err := waitForAccountMatchGate(ctx, tx); err != nil {
 		return err
 	}
 	// Tournament settlement and reward application lock tournaments before
@@ -97,7 +97,7 @@ func execDeletionQueries(ctx context.Context, tx *sql.Tx, queries []string, args
 	return nil
 }
 
-func waitForDeletionMatchGate(ctx context.Context, tx *sql.Tx) error {
+func waitForAccountMatchGate(ctx context.Context, tx *sql.Tx) error {
 	// Queue briefly before taking any account locks. Repeated try-locks can
 	// otherwise collide with the scheduler's periodic maintenance indefinitely.
 	wait, cancel := context.WithTimeout(ctx, 500*time.Millisecond)

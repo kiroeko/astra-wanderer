@@ -161,6 +161,13 @@ def check_cluster(directory: Path, native: Path, env: dict[str, str], godot: Pat
                                                            "password": operator_password})["access_token"]
             check_operator_account_data(lobby, worker, token, request=request, expect_http=expect_http,
                                         create_player=create_player)
+    with game_host(exe, native, directory, env, "import-entry", config=guest_config) as lobby:
+        with game_host(exe, native, directory, env, "import-worker", config=guest_config) as worker:
+            from postgres_operator_accounts import check_operator_account_import
+            token = request(lobby, "/v1/admin/sessions", {"identifier": operator_username,
+                                                           "password": operator_password})["access_token"]
+            check_operator_account_import(lobby, worker, token, request=request, expect_http=expect_http,
+                                          create_player=create_player)
     check_gameplay_rules(exe, native, directory, env)
     check_queue_recovery(exe, native, directory, env)
     check_match_confirmation(exe, native, directory, env)

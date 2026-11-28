@@ -1,8 +1,10 @@
 """Verify the operator account workflows against two live hosts."""
 
+import hashlib
 import json
 import secrets
 import time
+from urllib.error import HTTPError
 from urllib.parse import urlencode
 
 from postgres_live_recovery import _LiveStream
@@ -144,3 +146,131 @@ def check_operator_account_data(entry, worker, admin, *, request, expect_http, c
     if request(worker, "/v1/accounts/me", token=peer)["id"] != peer_character["account_id"]:
         raise RuntimeError("operator deletion affected another player's login")
     print("Operator player archive, live account revocation, durable deletion and audited cross-host retry verified.")
+
+
+def check_operator_account_import(entry, worker, admin, *, request, expect_http, create_player):
+    accounts = "/v1/admin/accounts"
+    source, character = create_player(entry, "operator-import-source")
+    source_id, character_id = character["account_id"], character["id"]
+    preferences = "/v1/storage/preferences/"
+    portable = {"marker": "archive-only-private-payload"}
+    request(entry, preferences + "portable", {"value": portable}, source, "PUT")
+    farm = request(entry, "/v1/rooms", {"name": "Archive source farm", "mode": "farm", "unlisted": True}, source)
+    request(worker, f"/v1/rooms/{farm['id']}", token=source, method="DELETE")
+
+    def grant(origin, ident, gold, item, quantity):
+        request(origin, f"/v1/admin/characters/{ident}/grants",
+                {"gold": gold, "item": {"key": item, "quantity": quantity}, "reason": "Archive fixture balance"},
+                admin, request_key=secrets.token_hex(16))
+
+    grant(worker, character_id, 13, "portable-mint", 2)
+
+    def export(origin, ident):
+        return request(origin, f"{accounts}/{ident}/export", {"reason": "Verify archive import"}, admin)
+
+    archive = export(worker, source_id)
+    original_farm = archive["game_data"]["farm_world"]
+    if farm["world_id"] != original_farm["id"] or original_farm["plots"]:
+        raise RuntimeError("the source archive did not include its persisted empty farm")
+    preview_path = accounts + "/import/preview"
+    expect_http(403, lambda: request(entry, preview_path, {"archive": archive}, source))
+    preview = request(entry, preview_path, {"archive": archive}, admin)
+    if (preview["source_account_id"] != source_id or
+            [preview[field] for field in ("characters", "storage_objects", "wallets", "items")] != [1, 1, 1, 1] or
+            preview["game_sections"] != ["game_data.farm_world"] or
+            not {"worlds", "asset_ledger", "notifications"}.issubset(preview["skipped"])):
+        raise RuntimeError("archive preview lost restorable data or did not identify historical sections")
+
+    email, password = "operator-import-target@example.test", secrets.token_hex(24)
+    request(worker, "/v1/accounts", {"email": email, "password": password, "display_name": "Existing import target"})
+
+    def login(origin, identity, phrase):
+        return request(origin, "/v1/sessions", {"email": identity, "password": phrase})["access_token"]
+
+    target = login(worker, email, password)
+    original_account = request(entry, "/v1/accounts/me", token=target)
+    target_id = original_account["id"]
+    include = request(worker, "/v1/characters",
+                      {"name": character["name"], "template": character["template"]}, target)
+    keep = request(worker, "/v1/characters", {"name": "Unlisted character", "template": character["template"]}, target)
+    grant(entry, include["id"], 40, "removed-stock", 6)
+    old = request(worker, preferences + "portable", {"value": {"marker": "before"}}, target, "PUT")
+    request(worker, preferences + "obsolete", {"value": {"marker": "old key"}}, target, "PUT")
+
+    active = request(worker, "/v1/rooms", {"name": "Archive target room", "mode": "arena", "unlisted": True}, target)
+    restore_path = f"{accounts}/{target_id}/import"
+    restore_key = secrets.token_hex(16)
+    restore = {"archive": archive, "confirm_account_id": target_id, "reason": "Restore an existing player"}
+    expect_http(403, lambda: request(entry, restore_path, restore, target, request_key=restore_key))
+    try:
+        request(entry, restore_path, restore, admin, request_key=restore_key)
+    except HTTPError as error:
+        if error.code != 409 or json.load(error)["code"] != "account_import_active":
+            raise
+    else:
+        raise RuntimeError("an account owning an active room was overwritten")
+    if request(entry, preferences + "portable", token=target) != old:
+        raise RuntimeError("a rejected import changed the target's storage")
+    request(entry, f"/v1/rooms/{active['id']}", token=target, method="DELETE")
+
+    restored = request(entry, restore_path, restore, admin, request_key=restore_key)
+    if restored != {"account_id": target_id, "characters": {character_id: include["id"]}, "storage_objects": 1}:
+        raise RuntimeError("an existing import did not map its character to the target owner")
+    if request(worker, restore_path, restore, admin, request_key=restore_key) != restored:
+        raise RuntimeError("an existing import returned a different receipt on another host")
+    renewed = login(entry, email, password)
+    profile = request(worker, "/v1/accounts/me", token=renewed)
+    if any(profile[field] != original_account[field] for field in ("id", "email", "display_name", "profile_revision")):
+        raise RuntimeError("overwriting the archive changed the existing account login or profile")
+    characters = {row["id"]: row for row in request(worker, "/v1/characters", token=target)}
+    saved = characters[include["id"]]
+    if (characters[keep["id"]] != keep or int(saved["revision"]) != int(include["revision"]) + 1 or
+            saved["save"] != character["save"]):
+        raise RuntimeError("overwrite changed the unlisted character or incorrectly advanced the restored save")
+    current = request(entry, preferences + "portable", token=target)
+    if current["value"] != portable or current["revision"] == old["revision"]:
+        raise RuntimeError("overwrite failed to replace the target's storage with a fresh revision")
+    expect_http(404, lambda: request(entry, preferences + "obsolete", token=target))
+    assets = request(worker, f"/v1/admin/characters/{include['id']}", token=admin)
+    imported_deltas = {row["item"]["key"]: row["gold_delta"] + row["item"]["quantity"] for row in assets["ledger"]
+                       if row["source"] == "account-import"}
+    if (assets["inventory"] != {"gold": 13, "items": [{"key": "portable-mint", "quantity": 2}]} or
+            imported_deltas != {"": -27, "portable-mint": 2, "removed-stock": -6}):
+        raise RuntimeError("overwrite did not restore absolute balances and account for net deltas")
+
+    fresh_email, fresh_password = "operator-new-from-archive@example.test", secrets.token_hex(24)
+    create = {"archive": archive, "email": fresh_email.upper(), "password": fresh_password,
+              "reason": "Create a player from an archive"}
+    create_key = secrets.token_hex(16)
+    created = request(worker, accounts + "/import", create, admin, request_key=create_key)
+    if request(entry, accounts + "/import", create, admin, request_key=create_key) != created:
+        raise RuntimeError("creating from an archive returned a different receipt on another host")
+    expect_http(409, lambda: request(entry, accounts + "/import", {**create, "password": secrets.token_hex(24)},
+                                     admin, request_key=create_key))
+    expect_http(409, lambda: request(entry, accounts + "/import", create, admin, request_key=secrets.token_hex(16)))
+    new_id, new_character = created["account_id"], created["characters"][character_id]
+    if new_id in (source_id, target_id) or new_character in (character_id, include["id"]):
+        raise RuntimeError("creating from an archive reused a source or destination identity")
+    new_player = login(entry, fresh_email, fresh_password)
+    new_profile = request(worker, "/v1/accounts/me", token=new_player)
+    if (new_profile["id"] != new_id or new_profile["display_name"] != archive["account"]["display_name"] or
+            request(worker, preferences + "portable", token=new_player)["value"] != portable):
+        raise RuntimeError("the new account could not use the restored archive")
+    for ident in (target_id, new_id):
+        restored_farm = export(entry, ident)["game_data"]["farm_world"]
+        if restored_farm["id"] == original_farm["id"] or restored_farm["plots"]:
+            raise RuntimeError("farm state was missing, aliased to the archive owner or incorrectly populated")
+    if export(worker, source_id)["wallets"] != archive["wallets"]:
+        raise RuntimeError("import changed the source owner's balances")
+
+    digest = hashlib.sha256(json.dumps(archive).encode()).hexdigest()
+    for ident, action, key in [(target_id, "restore_player_account", restore_key),
+                               (new_id, "create_player_from_archive", create_key)]:
+        query = urlencode({"target": ident, "action": action})
+        audit = request(worker, "/v1/admin/audit?" + query, token=admin)
+        change = {"archive_sha256": digest, "characters": 1, "storage_objects": 1}
+        if (len(audit) != 1 or audit[0]["details"].get("change") != change or
+                audit[0]["details"].get("request_key") != key or
+                any(value in json.dumps(audit) for value in (fresh_password, fresh_email, portable["marker"]))):
+            raise RuntimeError("archive import audit duplicated an action, lost its digest or exposed private data")
+    print("Operator archive preview, account overwrite, fresh login, owned farm, asset deltas and cross-host audit verified.")
