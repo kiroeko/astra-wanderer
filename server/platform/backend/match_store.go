@@ -165,6 +165,30 @@ func (m *Matchmaker) candidates(ctx context.Context, mode, batch string) ([]*mat
 	return tickets, rows.Err()
 }
 
+// Take one eligibility snapshot for the mode sweep. A batch that fails or
+// becomes due while the sweep runs is eligible again on the next sweep.
+func (m *Matchmaker) dueMatchBatches(ctx context.Context, mode string, limit int) ([]string, error) {
+	rows, err := m.store.db.QueryContext(ctx, `SELECT batch_id FROM (
+		SELECT DISTINCT ON (batch_id) batch_id, retry_at, created_at, id
+		FROM match_tickets
+		WHERE mode_key = $1 AND match_state IN ('preparing', 'allocating') AND retry_at <= statement_timestamp()
+		ORDER BY batch_id, retry_at, created_at, id
+	) due ORDER BY retry_at, created_at, id LIMIT $2`, mode, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var batches []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		batches = append(batches, id)
+	}
+	return batches, rows.Err()
+}
+
 func (m *Matchmaker) prune(ctx context.Context) error {
 	if err := m.expireConfirmations(ctx); err != nil {
 		return err

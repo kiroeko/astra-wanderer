@@ -149,7 +149,7 @@ def main() -> int:
     parser.add_argument("--expedition-soak", type=int, metavar="SECONDS", help="verify the eight-player expedition under sustained play")
     parser.add_argument("--drop-journal", action="store_true", help="force a database wait, kill the host and recover personal drops")
     parser.add_argument("--host-failover", action="store_true", help="kill a clustered host and confirm its players rejoin on a survivor")
-    parser.add_argument("--match-roles", action="store_true", help="exercise two room workers and replacement HTTP-only matchmakers")
+    parser.add_argument("--match-roles", action="store_true", help="exercise room-worker capacity recovery and replacement HTTP-only matchmakers")
     parser.add_argument("go_args", nargs=argparse.REMAINDER, help="Go packages and flags after --")
     args = parser.parse_args()
     if args.expedition_soak is not None and args.expedition_soak < 30:

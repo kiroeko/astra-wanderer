@@ -63,21 +63,45 @@ func (m *Matchmaker) tickMode(ctx context.Context, mode ModeView, burst int) err
 		if err := m.coordinate(ctx, 0, func() error { return m.pruneMatchPlacements(ctx, mode.Key) }); err != nil {
 			return err
 		}
-		resumed := m.resumeBatch(ctx, mode)
+		batches, err := m.dueMatchBatches(ctx, mode.Key, burst)
+		if err != nil {
+			return err
+		}
+		var outcome error
+		remaining := burst
+		active := func() bool { return ctx.Err() == nil && m.canSchedule() }
+		resume := func(limit int) {
+			for range min(limit, len(batches)) {
+				if !active() {
+					return
+				}
+				outcome = errors.Join(outcome, m.placeMatchBatch(ctx, mode.Key, batches[0], mode.Capacity))
+				batches = batches[1:]
+				remaining--
+			}
+		}
+		// Give confirmed groups and fresh searches each a share of the
+		// burst. Unused fresh slots go back to the original due batch list.
+		resume((burst + 1) / 2)
+		if remaining == 0 || !active() {
+			return errors.Join(outcome, ctx.Err())
+		}
 		var now time.Time
 		if err := m.store.db.QueryRowContext(ctx, `SELECT statement_timestamp()`).Scan(&now); err != nil {
-			return errors.Join(resumed, err)
+			return errors.Join(outcome, err)
 		}
-		for range burst {
-			if !m.canSchedule() || ctx.Err() != nil {
+		for remaining > 0 && active() {
+			formed, err := m.fill(ctx, mode.Key, mode.Capacity, now)
+			if formed {
+				remaining--
+			}
+			outcome = errors.Join(outcome, err)
+			if err != nil || !formed {
 				break
 			}
-			formed, err := m.fill(ctx, mode.Key, mode.Capacity, now)
-			if err != nil || !formed {
-				return errors.Join(resumed, err)
-			}
 		}
-		return errors.Join(resumed, ctx.Err())
+		resume(remaining)
+		return errors.Join(outcome, ctx.Err())
 	})
 }
 
@@ -129,7 +153,7 @@ func (m *Matchmaker) Tick(ctx context.Context) error {
 				if ctx.Err() != nil {
 					break
 				}
-				outcomes <- m.tickMode(ctx, mode, 1)
+				outcomes <- m.tickMode(ctx, mode, 2)
 			}
 		})
 	}

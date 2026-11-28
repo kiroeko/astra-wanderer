@@ -354,19 +354,6 @@ func matchCharacters(ctx context.Context, store *Store, leader string, request M
 	return characters, nil
 }
 
-func (m *Matchmaker) resumeBatch(ctx context.Context, mode ModeView) error {
-	var batch string
-	err := m.store.db.QueryRowContext(ctx, `SELECT batch_id FROM match_tickets WHERE match_state IN ('preparing', 'allocating')
-		AND mode_key = $1 AND retry_at <= statement_timestamp() ORDER BY retry_at, created_at, id LIMIT 1`, mode.Key).Scan(&batch)
-	if IsMissing(err) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	return m.placeMatchBatch(ctx, mode.Key, batch, mode.Capacity)
-}
-
 func (m *Matchmaker) placeMatchBatch(ctx context.Context, mode, batch string, capacity int) error {
 	tickets, err := m.candidates(ctx, mode, batch)
 	if err != nil || len(tickets) == 0 {

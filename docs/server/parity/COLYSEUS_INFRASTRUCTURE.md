@@ -50,7 +50,7 @@ git submodule status
 | 编号 | 上游可观察行为 | 对本项目的意义 |
 | --- | --- | --- |
 | CL-I11 | Traefik 插件同时登记单宿主路由和全部宿主 HTTP 服务，向 Redis 写路由键并在正常关闭时撤销。HTTP provider 模式从 Redis 生成配置，Redis provider 模式还检查 keyspace 通知。[发布与关闭][traefik] | **内置入口已验收，外部代理随部署选型**。测试从存活 HTTP 入口强停远端宿主，核对过期公告、现有大厅移除、旧票拒绝、新票指向存活宿主，以及两席通过 GNS 重入。正式环境还需从真实外网代理验证公共 API、UDP 公告地址和排空。[宿主路由](../../../server/platform/backend/http_routing.go) · [强停回归](../../../server/scripts/postgres_host_failover.py) |
-| CL-I12 | tools 的 listen、传输初始化和 cloud 分支能选 Bun/ws 或 Redis 适配器。包还声明 system-boot、post-deploy、report-stats 三个部署命令。聚合包的 Vite 插件支持共享开发 HTTP 服务器、重新载入房间和生成生产入口。[tools][tools] · [CLI 声明][tools-cli] · [Vite][vite] | **工具链替代**。Astra 的 Windows 构建与依赖脚手架、统一宿主启动 JSON、Godot 客户端和独立 React 运营前端处理同项目的开发与发布。Go 热替换房间逻辑、PM2 和游戏 Web 开发集成只在采用相应工作流时另立任务。[环境脚手架](../../../server/scripts/setup.py) · [启动配置](../CONFIGURATION.md) |
+| CL-I12 | tools 的 listen、传输初始化和 cloud 分支能选 Bun/ws 或 Redis 适配器。包还声明 system-boot、post-deploy、report-stats 三个部署命令。PM2 部署代理在排空旧进程前检查补充进程是否开始接受连接。聚合包的 Vite 插件支持共享开发 HTTP 服务器、重新载入房间和生成生产入口。[tools][tools] · [CLI 声明][tools-cli] · [PM2 就绪检查][pm2-ready] · [Vite][vite] | **工具链替代**。Astra 的 Windows 构建与依赖脚手架、统一宿主启动 JSON、Godot 客户端和独立 React 运营前端覆盖日常开发与发布。匹配从共享目录发现补充的合格宿主并继续原批次，已通过真实进程验收。补充宿主的启动由部署方负责。PM2 和游戏 Web 开发集成随部署工作流选用。[宿主回补](../MATCHMAKING.md#集群调度) · [环境脚手架](../../../server/scripts/setup.py) · [启动配置](../CONFIGURATION.md) |
 | CL-I13 | tunnel 提供登录、打开/关闭隧道和 QR 码。可从参数、环境或已有登录取凭据，启动与平台匹配的代理。五个 npm 包仅列平台发行信息，构建脚本要求另一个 routez 源码检出。[隧道 API][tunnel] · [代理构建来源][tunnel-build] | **外部开发分享服务按需**。Astra 的自托管 UDP 宿主若要供外网试玩，需要测从不同网络经真实公共地址入房。一个能打开网页的开发隧道，不足以证明原生 GNS 数据路径可达。[原生传输](../../../server/platform/gns/udp_windows.go) |
 
 ## 建议的验证顺序
@@ -59,6 +59,7 @@ git submodule status
 2. **分项核对数据服务。** CL-I06 已通过真实采收链路验收，CL-D03 和 CL-D04 已通过双宿主配置订阅与重置验收。CL-I07 至 CL-I10 各自按游玩及运营用例验证。
 
 [workspace]: https://github.com/colyseus/colyseus/blob/8ddb8531da217eb100054fd8d869cf109cbc72ce/pnpm-workspace.yaml
+[pm2-ready]: https://github.com/colyseus/colyseus/blob/8ddb8531da217eb100054fd8d869cf109cbc72ce/packages/tools/pm2/post-deploy-agent.cjs#L259
 [nakama-matches]: https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/match_registry.go#L380
 [gitmodules]: https://github.com/colyseus/colyseus/blob/8ddb8531da217eb100054fd8d869cf109cbc72ce/.gitmodules
 [core]: https://github.com/colyseus/colyseus/blob/8ddb8531da217eb100054fd8d869cf109cbc72ce/packages/core/src/index.ts

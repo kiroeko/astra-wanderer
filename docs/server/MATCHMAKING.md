@@ -4,11 +4,21 @@
 
 ## 集群调度
 
-组合节点和匹配节点在独立于租约、房间和奖励的循环中推进持久队列。本进程有新申请时可唤醒调度，其他节点写入的申请由每秒检查拾取。每个调度宿主可同时处理最多四种玩法，每种玩法单轮最多提出四个新分组。同库节点以玩法为单位协调搜索和分房。处理票据入队、取消、队伍变化和批次状态时仍使用共同的短操作锁。等待远端分房只占用该玩法及一个调度工作槽。[角色配置](CONFIGURATION.md#宿主和传输) · [争用回归](../../server/platform/backend/match_load_postgres_test.go)
+组合节点和匹配节点在独立于租约、房间和奖励的循环中推进持久队列。本进程有新申请时可唤醒调度，其他节点写入的申请由每秒检查拾取。每个调度宿主可同时处理最多四种玩法，每种玩法单轮由到期续配和新分组共同使用最多四次处理机会。调度先按到期顺序处理最多两个已有批次，再搜索新分组，新分组未用完的配额继续用于续配。同库节点以玩法为单位协调搜索和分房。处理票据入队、取消、队伍变化和批次状态时仍使用共同的短操作锁。等待远端分房只占用该玩法及一个调度工作槽。[角色配置](CONFIGURATION.md#宿主和传输) · [争用回归](../../server/platform/backend/match_load_postgres_test.go)
 
 房间节点可记录申请和玩家确认。确认批次保存提议时确定的下一阶段，最终确认可以从任一节点提交。匹配节点退出后，其他调度节点按同一批次、已保存计划和建房键继续。运营台可以核对节点角色，排空匹配节点会停止该节点领取匹配任务。[重启验收](../../server/scripts/postgres_match_roles.py)
 
-远端建房单次调用最多使用当前请求剩余时间的一半。超时后，匹配仍可在原请求预算内从 PostgreSQL 查询已公布的房间，或转向下一台合格宿主。发票继续使用同一个匹配批次，同一建房请求键只公布一间房。验收覆盖远端已提交却迟答，以及替代节点先提交后原请求才到达。[真实 HTTP 与 PostgreSQL 回归](../../server/platform/backend/late_room_rpc_postgres_test.go)
+自动建房需要可接收该玩法且通过选址限制的宿主。如果暂时没有合格宿主，已确认的批次继续等待，每次分配失败后延迟两秒再试。新宿主可以服务该玩法后，调度继续原批次，玩家可以用 `GET /v1/matchmaking/current` 读取进展。分配前沿用申请的到期时间，长时间断供仍可能使票据到期。[队列设置](CONFIGURATION.md#运行时设置) · [宿主回补验收](../../server/scripts/postgres_match_roles.py)
+
+远端建房单次调用最多使用当前请求剩余时间的一半。超时后，匹配仍可在原请求预算内从 PostgreSQL 查询已公布的房间，或转向下一台合格宿主。发票继续使用同一个匹配批次，同一建房请求键只公布一间房。若席位已预留且仍有效，预留回应丢失后的续配取回原票和原到期时间，完成状态和玩家通知只写入一次。[真实 HTTP 与 PostgreSQL 回归](../../server/platform/backend/late_room_rpc_postgres_test.go)
+
+回补验收让独立匹配节点、仅支持农场的房间宿主和已排空的演武场宿主保持在线，核对三个已确认批次在断供期间继续重试。新增演武场宿主就绪后，本机两轮分别在 3.25 秒和 3.50 秒取得全部票据。六名 C# 客户端通过 GNS 进入三个原批次对应的房间，并收到持续推进的权威快照。另用 PostgreSQL 固定单轮边界，核对四个已确认批次可在一轮续配，以及新申请与积压同时存在时两类都会推进。[独立进程验收](../../server/scripts/postgres_match_roles.py) · [单轮调度回归](../../server/platform/backend/match_scheduler_postgres_test.go)
+
+Windows 本机可用以下命令复验，原生桥使用 `server/out/bridge/Release/astra_native.dll`，也可用 `--native` 指定。
+
+```powershell
+python -B -u server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04 --match-roles -- github.com/kiroeko/astra-wanderer/server/platform/backend '-run=^TestPostgres(MatchSchedulerBalancesConfirmedBacklogAndFreshGroups|ConfirmedAutoRoomLostReservationResponse)$'
+```
 
 ## 比较候选票据
 

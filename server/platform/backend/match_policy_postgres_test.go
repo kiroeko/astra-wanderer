@@ -160,9 +160,7 @@ func TestPostgresMatchPolicyAcrossHosts(t *testing.T) {
 		}
 	}
 	workerMatcher := &worker.Config.Handler.(*API).matcher
-	if err := workerMatcher.withModeSweep(ctx, mode, func() error {
-		return workerMatcher.resumeBatch(ctx, ModeView{Key: mode, Capacity: 2})
-	}); err != nil {
+	if err := workerMatcher.tickMode(ctx, ModeView{Key: mode, Capacity: 2}, 2); err != nil {
 		t.Fatal(err)
 	}
 	left := submitMatchPolicy(t, ctx, entry, anchor, request(anchorCharacter, "new"))

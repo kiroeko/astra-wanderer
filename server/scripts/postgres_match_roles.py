@@ -1,5 +1,6 @@
 """Verify matchmaking-only and room-only process roles with live PostgreSQL and GNS."""
 
+from dataclasses import dataclass
 import json
 from pathlib import Path
 import secrets
@@ -9,7 +10,7 @@ import time
 from urllib.parse import urlencode
 
 from postgres_fault_tests import await_value, psql
-from postgres_scenarios import SERVER, create_player, game_host, host_config, provision_admin, request
+from postgres_scenarios import SERVER, create_player, expect_http, game_host, host_config, provision_admin, request
 
 
 def check_match_roles(directory: Path, native: Path, env: dict[str, str], postgres) -> None:
@@ -25,6 +26,7 @@ def check_match_roles(directory: Path, native: Path, env: dict[str, str], postgr
         occupied_udp.bind(("127.0.0.1", 0))
         ignored_udp = f"127.0.0.1:{occupied_udp.getsockname()[1]}"
         matcher_config = _role_config(directory, "matchmaker", udp=ignored_udp, dll="missing-astra-native.dll")
+        _check_room_worker_supply(binary, native, directory, env, matcher_config, postgres, username, password)
         east_config = _role_config(directory, "room", region="roles-east")
         west_config = _role_config(directory, "room", region="roles-west")
         with game_host(binary, native, directory, env, "roles-east", config=east_config) as east:
@@ -39,6 +41,166 @@ def _role_config(directory, role, *, region=None, **host_settings):
         host["placement"] = {"region": region}
     return host_config(directory, f"match-role-{region or role}.json", host=host,
                        matchmaking_confirmation_seconds={"arena": 30})
+
+
+@dataclass(frozen=True)
+class _ConfirmedPair:
+    players: tuple
+    tickets: list
+    proposals: list
+
+    @property
+    def batch(self):
+        return self.proposals[0]["confirmation"]["id"]
+
+
+def _check_room_worker_supply(binary, native, directory, env, matcher_config, postgres, username, password):
+    matcher_node, farm_node, drained_node, fresh_node = (
+        "roles-supply-matcher", "roles-supply-farm", "roles-supply-drained", "roles-supply-arena",
+    )
+    region = "roles-supply"
+    drained_config = _role_config(directory, "room", region=drained_node)
+    fresh_config = host_config(directory, "match-role-arena-only.json",
+                               host={"role": "room", "cluster": True, "placement": {"region": region}},
+                               gameplay={"enabled_modes": ["arena"]}, modes={},
+                               matchmaking_confirmation_seconds={"arena": 30})
+    farm_config = host_config(directory, "match-role-farm-only.json", host={"role": "room", "cluster": True},
+                              gameplay={"enabled_modes": ["farm"]}, matchmaking_confirmation_seconds={})
+
+    with (
+        game_host(binary, None, directory, env, matcher_node, config=matcher_config) as matcher,
+        game_host(binary, native, directory, env, farm_node, config=farm_config) as farm,
+        game_host(binary, native, directory, env, drained_node, config=drained_config) as drained,
+    ):
+        operator = request(matcher, "/v1/admin/sessions", {"identifier": username, "password": password})["access_token"]
+        request(matcher, "/v1/admin/node/drain?" + urlencode({"node": drained_node}), token=operator, method="POST")
+        _require_matcher(matcher, matcher, matcher_node, operator, workers=(farm_node, drained_node))
+        placement = request(matcher, "/v1/admin/host/placement", token=operator)
+        hosts = {host["node"]["id"]: host for host in placement["hosts"]}
+        if hosts[farm_node]["modes"] != ["farm"] or hosts[farm_node]["draining"] or (
+            "arena" not in hosts[drained_node]["modes"] or not hosts[drained_node]["draining"]
+        ):
+            raise RuntimeError("Expected a live farm-only worker and a draining arena worker.")
+        request(matcher, "/readyz")
+        request(farm, "/readyz")
+        request(drained, "/healthz")
+        expect_http(503, lambda: request(drained, "/readyz"))
+        # Other scenarios can run first and leave live leases behind when their
+        # Windows processes are terminated. Wait for the actual placement gate.
+        await_value(lambda: psql(postgres, """SELECT NOT EXISTS (
+            SELECT 1 FROM room_hosts h
+            WHERE h.role <> 'matchmaker' AND h.lease_until > statement_timestamp()
+              AND 'arena' = ANY(h.mode_keys) AND h.accepts_rooms AND NOT h.placement_paused AND NOT h.load_high
+              AND h.connections < h.max_connections
+              AND (SELECT COUNT(*) FROM hosted_rooms r WHERE r.host_id = h.id) < h.max_rooms
+            )""") == "t", 17, "An eligible arena lease remained before the room supply outage.")
+
+        origins = (matcher, farm)
+        pairs = []
+        for _ in range(3):
+            players = tuple(create_player(matcher, "Supply-" + secrets.token_hex(6)) for _ in origins)
+            tickets = [_enqueue(matcher, player, region) for player in players]
+            proposals = _wait_for_proposals(origins, players, tickets)
+            for origin, player, proposal in zip(origins, players, proposals):
+                _accept(origin, player, proposal)
+            pairs.append(_ConfirmedPair(players, tickets, proposals))
+        if len({pair.batch for pair in pairs}) != len(pairs):
+            raise RuntimeError("The outage must exercise distinct confirmed batches in the same mode.")
+
+        waiting_since = time.monotonic()
+        pending = _read_worker_supply(postgres, pairs)
+        _require_supply_pending(pairs, pending)
+        baseline = {ticket["id"]: ticket for ticket in pending["tickets"]}
+
+        def observed_retry():
+            snapshot = _read_worker_supply(postgres, pairs)
+            _require_supply_pending(pairs, snapshot)
+            return all(current["retry_at"] > baseline[current["id"]]["retry_at"] for current in snapshot["tickets"])
+
+        await_value(observed_retry, 12, "The matchmaker did not durably retry every batch without a room worker.")
+        for pair in pairs:
+            for current, player, ticket, proposal in zip(origins, pair.players, pair.tickets, pair.proposals):
+                for status in (_match_status(current, player), _enqueue(matcher, player, region),
+                               _accept(current, player, proposal)):
+                    if (status["id"], status["state"], status["expires_at"], status.get("grant")) != (
+                        ticket["id"], "queued", ticket["expires_at"], None
+                    ):
+                        raise RuntimeError("An in-flight replay changed a pending ticket or returned a grant.")
+        durable = _read_worker_supply(postgres, pairs)
+        _require_supply_pending(pairs, durable)
+        if any((ticket["created_at"], ticket["expires_at"]) !=
+               (baseline[ticket["id"]]["created_at"], baseline[ticket["id"]]["expires_at"])
+               for ticket in durable["tickets"]):
+            raise RuntimeError("Retries changed a pending ticket's creation time or expiration.")
+        missing_seconds = time.monotonic() - waiting_since
+
+        started = time.monotonic()
+        with game_host(binary, native, directory, env, fresh_node, config=fresh_config) as fresh:
+            ready = time.monotonic()
+            grants_by_batch = {}
+            observed = []
+            for pair in pairs:
+                grants = _wait_for_grants(origins, pair.players, pair.tickets, fresh, fresh_node, postgres)
+                grants_by_batch[pair.batch] = grants
+                observed.append(time.monotonic() - ready)
+            _require_supply_recovered(postgres, pairs, baseline, grants_by_batch, fresh_node)
+            for pair in pairs:
+                grants = grants_by_batch[pair.batch]
+                for current, player, ticket, proposal, grant in zip(
+                    origins, pair.players, pair.tickets, pair.proposals, grants
+                ):
+                    for replay in (_enqueue(matcher, player, region), _accept(current, player, proposal)):
+                        if (replay["id"], replay["state"], replay.get("grant")) != (ticket["id"], "matched", grant):
+                            raise RuntimeError("Replaying a recovered match changed its original grant.")
+                _play_grants(env, grants)
+            # The existing role scenario starts next. Fence this fixture's
+            # worker immediately even if process teardown leaves a live lease.
+            request(matcher, "/v1/admin/node/drain?" + urlencode({"node": fresh_node}), token=operator, method="POST")
+        print(f"Room worker supply: {len(pairs)} confirmed arena batches waited {missing_seconds:.3f}s without a "
+              f"destination. The new worker became ready in {ready-started:.3f}s. All grants were visible by "
+              f"{max(observed):.3f}s after readiness, and both GNS players entered each original batch's room.")
+
+
+def _read_worker_supply(postgres, pairs):
+    tickets = [ticket["id"] for pair in pairs for ticket in pair.tickets]
+    characters = [player[1]["id"] for pair in pairs for player in pair.players]
+    if not all(value.isascii() and value.isalnum() for value in (*tickets, *characters)):
+        raise RuntimeError("Expected generated ticket and character IDs from the test cluster.")
+    ticket_ids = ", ".join(f"'{value}'" for value in tickets)
+    character_ids = ", ".join(f"'{value}'" for value in characters)
+    return json.loads(psql(postgres, f"""WITH members AS (
+        SELECT account_id, ticket_id, confirmed_at FROM match_ticket_members WHERE ticket_id IN ({ticket_ids})
+    )
+    SELECT json_build_object(
+        'tickets', COALESCE((SELECT json_agg(json_build_object(
+            'id', t.id, 'batch', t.batch_id, 'state', t.match_state, 'created_at', t.created_at, 'expires_at', t.expires_at,
+            'retry_at', EXTRACT(EPOCH FROM t.retry_at), 'grants', COALESCE(jsonb_array_length(t.payload->'grants'), 0),
+            'votes', (SELECT COUNT(*) FROM members m WHERE m.ticket_id = t.id AND m.confirmed_at IS NOT NULL)
+        )) FROM match_tickets t WHERE t.id IN ({ticket_ids})), '[]'::json),
+        'rooms', COALESCE((SELECT json_agg(json_build_object(
+            'id', r.id, 'host', r.host_id, 'mode', r.mode_key, 'request_id', r.request_id, 'unlisted', r.unlisted
+        )) FROM hosted_rooms r WHERE r.owner_id IN (SELECT account_id FROM members)), '[]'::json),
+        'seats', (SELECT COUNT(*) FROM hosted_seats WHERE character_id IN ({character_ids}))
+    )"""))
+
+
+def _require_supply_pending(pairs, snapshot):
+    expected = {ticket["id"]: (pair.batch, "allocating", 1, 0) for pair in pairs for ticket in pair.tickets}
+    actual = {t["id"]: (t["batch"], t["state"], t["votes"], t["grants"]) for t in snapshot["tickets"]}
+    if actual != expected or snapshot["rooms"] or snapshot["seats"]:
+        raise RuntimeError("Without an eligible worker, all original batches should retain their votes and have no room or seat.")
+
+
+def _require_supply_recovered(postgres, pairs, baseline, grants_by_batch, node):
+    snapshot = _read_worker_supply(postgres, pairs)
+    tickets = {t["id"]: (t["batch"], t["state"], t["votes"], t["grants"], t["created_at"]) for t in snapshot["tickets"]}
+    expected = {ticket["id"]: (pair.batch, "matched", 1, 1, baseline[ticket["id"]]["created_at"])
+                for pair in pairs for ticket in pair.tickets}
+    rooms = {(r["id"], r["host"], r["mode"], r["request_id"], r["unlisted"]) for r in snapshot["rooms"]}
+    expected_rooms = {(grants[0]["room"]["id"], node, "arena", f"match-{batch}", True)
+                      for batch, grants in grants_by_batch.items()}
+    if tickets != expected or rooms != expected_rooms or snapshot["seats"] != len(expected):
+        raise RuntimeError("Restored supply did not produce one private room and two seats for each original batch.")
 
 
 def _exercise_roles(binary, directory, env, matcher_config, postgres, east, west, operator):
@@ -113,7 +275,7 @@ def _require_worker(entry, worker, node, operator):
         raise RuntimeError("The room worker did not report active transport configuration.")
 
 
-def _require_matcher(entry, address, node, operator):
+def _require_matcher(entry, address, node, operator, workers=("roles-east", "roles-west")):
     config = _host_config(entry, node, operator)
     report = config["node"]
     if (report["id"], report["api"], report["role"]) != (node, address, "matchmaker"):
@@ -125,7 +287,7 @@ def _require_matcher(entry, address, node, operator):
         raise RuntimeError("The matchmaker's operator resource report claimed active UDP connections.")
     placement = request(entry, "/v1/admin/host/placement", token=operator)
     advertised = {host["node"]["id"] for host in placement["hosts"]}
-    if not {"roles-east", "roles-west"} <= advertised or node in advertised:
+    if not set(workers) <= advertised or node in advertised:
         raise RuntimeError("The matchmaker was offered room placement or a live room host was hidden.")
 
 

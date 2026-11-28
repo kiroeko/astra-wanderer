@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -170,6 +171,161 @@ func TestPostgresLateMatchRoomAllocation(t *testing.T) {
 				wantWire.join(t, ctx, netcode.Connection(i+1), *retry.Grant)
 			}
 		})
+	}
+}
+
+func TestPostgresConfirmedAutoRoomLostReservationResponse(t *testing.T) {
+	store := testPostgresStore(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+	defer cancel()
+	key := rand.Text() + rand.Text()
+	mode := useMatchPolicy(rand.Text(), MatchPolicy{ConfirmationTimeout: 30 * time.Second})
+	mode.Options.NewWorld = func([]byte) (netcode.World, error) { return lateRoomWorld{}, nil }
+	entryRooms, entry, _ := lateRoomTestHost(t, ctx, store, key, mode, "east", nil)
+	workerRooms, worker, workerWire := lateRoomTestHost(t, ctx, store, key, mode, "west", nil)
+
+	type droppedReservation struct {
+		path   string
+		grants []JoinGrant
+		err    error
+	}
+	dropped := make(chan droppedReservation, 1)
+	var reservations atomic.Int32
+	transport := entryRooms.directory.client.Transport
+	entryRooms.directory.client.Transport = roomJoinRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+		response, err := transport.RoundTrip(request)
+		if request.Method != http.MethodPost || !strings.HasPrefix(request.URL.Path, "/internal/v1/rooms/") ||
+			!strings.HasSuffix(request.URL.Path, "/reservations") || reservations.Add(1) != 1 {
+			return response, err
+		}
+		result := droppedReservation{path: request.URL.Path, err: err}
+		if err == nil {
+			defer response.Body.Close()
+			if response.StatusCode != http.StatusOK {
+				result.err = fmt.Errorf("worker reservation returned %s", response.Status)
+			} else {
+				result.err = json.NewDecoder(response.Body).Decode(&result.grants)
+			}
+		}
+		dropped <- result
+		if result.err != nil {
+			return nil, result.err
+		}
+		// The real worker already committed both seats and returned their grants.
+		return nil, io.ErrUnexpectedEOF
+	})
+
+	first, firstCharacter := roomTestPlayer(t, ctx, store)
+	second, secondCharacter := roomTestPlayer(t, ctx, store)
+	players := [2]Session{first, second}
+	characters := [2]string{firstCharacter.ID, secondCharacter.ID}
+	left := submitMatchPolicy(t, ctx, entry, first, MatchRequest{Mode: mode.Key, Region: "west", CharacterID: characters[0]})
+	right := submitMatchPolicy(t, ctx, entry, second, MatchRequest{Mode: mode.Key, Region: "west", CharacterID: characters[1]})
+	if left.State != "queued" || right.State != "confirming" || right.Confirmation == nil ||
+		right.Confirmation.ID == "" || right.Confirmation.Players != len(players) {
+		t.Fatalf("players did not form a confirmation batch: %+v %+v", left, right)
+	}
+	ticketIDs := [2]string{left.ID, right.ID}
+	batch := right.Confirmation.ID
+	vote := confirmMatch(t, ctx, entry, first, left.ID, batch, true, http.StatusOK)
+	if vote.Confirmation == nil || !vote.Confirmation.Confirmed || vote.Grant != nil || reservations.Load() != 0 {
+		t.Fatalf("first vote unexpectedly started placement: %+v", vote)
+	}
+
+	// The durable live revision is matchmaking's transaction-bound notification.
+	revisions := func() [2]uint64 {
+		t.Helper()
+		var values [2]uint64
+		for index, player := range players {
+			if err := store.db.QueryRowContext(ctx, "SELECT revision FROM live_topics WHERE topic = $1",
+				matchTopic(player.ID)).Scan(&values[index]); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return values
+	}
+	before := revisions()
+	pending := confirmMatch(t, ctx, entry, second, right.ID, batch, true, http.StatusOK)
+	if pending.State != "queued" || pending.ID != right.ID || pending.Confirmation != nil || pending.Grant != nil {
+		t.Fatalf("the coordinator published a placement without its reply: %+v", pending)
+	}
+	var lost droppedReservation
+	select {
+	case lost = <-dropped:
+	default:
+		t.Fatal("the coordinator did not attempt a remote reservation after the final vote")
+	}
+	if lost.err != nil || len(lost.grants) != len(players) {
+		t.Fatalf("the remote commit was not observed before dropping its response: %+v", lost)
+	}
+	room := lost.grants[0].Room
+	if room.ID == "" || room.Node.ID != workerRooms.node.ID || lost.path != "/internal/v1/rooms/"+room.ID+"/reservations" ||
+		lost.grants[0].Ticket == lost.grants[1].Ticket {
+		t.Fatalf("the remote request did not reserve distinct grants on its original room: %+v", lost.grants)
+	}
+	for index, player := range players {
+		ticket := loadMatchPolicyTicket(t, ctx, entry, player)
+		if ticket.ID != ticketIDs[index] || ticket.Batch != batch || ticket.State != "allocating" ||
+			!ticket.Confirmation.Confirmed || len(ticket.Data.Grants) != 0 {
+			t.Fatalf("original confirmed batch did not remain eligible for recovery: %+v", ticket)
+		}
+	}
+	checkPlacement := func() {
+		t.Helper()
+		var rooms, original, seats, members int
+		if err := store.db.QueryRowContext(ctx, `SELECT count(*), count(*) FILTER
+			(WHERE id = $2 AND request_id = $3 AND host_id = $4)
+			FROM hosted_rooms WHERE mode_key = $1`, mode.Key, room.ID, "match-"+batch, workerRooms.node.ID).
+			Scan(&rooms, &original); err != nil || rooms != 1 || original != 1 {
+			t.Fatalf("confirmed batch owns %d rooms, %d with the original identity: %v", rooms, original, err)
+		}
+		if err := store.db.QueryRowContext(ctx, `SELECT count(*), count(*) FILTER (WHERE character_id IN ($2, $3))
+			FROM hosted_seats WHERE room_id = $1`, room.ID, characters[0], characters[1]).
+			Scan(&seats, &members); err != nil || seats != len(players) || members != len(players) {
+			t.Fatalf("authoritative room has %d durable seats, %d for original characters: %v", seats, members, err)
+		}
+	}
+	checkPlacement()
+	afterVote := revisions()
+	if afterVote != [2]uint64{before[0] + 1, before[1] + 1} {
+		t.Fatalf("lost reply published more than the final confirmation vote: %v -> %v", before, afterVote)
+	}
+
+	flushMatchRetry(t, ctx, store, batch)
+	matcher := &entry.Config.Handler.(*API).matcher
+	expectMatchTick(t, ctx, matcher, nil)
+	if attempts := reservations.Load(); attempts != 2 {
+		t.Fatalf("expected one renewed request to the original room owner, got %d reservation requests", attempts)
+	}
+	checkPlacement()
+	assertGrant := func(index int, status MatchStatus) {
+		t.Helper()
+		want := lost.grants[index]
+		got := status.Grant
+		if status.ID != ticketIDs[index] || status.State != "matched" || got == nil ||
+			got.Room.ID != room.ID || got.Room.Node.ID != workerRooms.node.ID || got.Character != characters[index] ||
+			want.Character != characters[index] || want.Ticket == "" || got.Ticket != want.Ticket || !got.ExpiresAt.Equal(want.ExpiresAt) {
+			t.Fatalf("recovery replaced player %d's grant: got %+v, want %+v", index, status, want)
+		}
+	}
+	afterMatch := revisions()
+	if afterMatch != [2]uint64{afterVote[0] + 1, afterVote[1] + 1} {
+		t.Fatalf("recovery did not publish exactly one match notification per player: %v -> %v", afterVote, afterMatch)
+	}
+	for index, player := range players {
+		assertGrant(index, matchConfirmationStatus(t, ctx, worker, player))
+		ticket := loadMatchPolicyTicket(t, ctx, entry, player)
+		if ticket.Batch != batch || !ticket.Confirmation.Confirmed {
+			t.Fatalf("placement no longer belongs to the original confirmed batch: %+v", ticket)
+		}
+		assertGrant(index, confirmMatch(t, ctx, worker, player, ticketIDs[index], batch, true, http.StatusOK))
+	}
+	expectMatchTick(t, ctx, matcher, nil)
+	if afterReplay := revisions(); afterReplay != afterMatch || reservations.Load() != 2 {
+		t.Fatalf("replayed confirmation or scheduler tick wrote another placement or notification: %v -> %v", afterMatch, afterReplay)
+	}
+	for index, grant := range lost.grants {
+		workerWire.join(t, ctx, netcode.Connection(index+1), grant)
 	}
 }
 
