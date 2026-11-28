@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"net/http"
 	"strconv"
+	"strings"
 )
 
 type ManagedCharacter struct {
@@ -36,7 +37,12 @@ func (a *API) registerOperationsEconomyRoutes() {
 		if err := ReadJSON(w, r, &input); err != nil {
 			return err
 		}
-		receipt, err := a.store.grantAssets(r.Context(), actor, r.PathValue("character"), r.Header.Get("Idempotency-Key"), input)
+		_, token, _ := strings.Cut(r.Header.Get("Authorization"), " ")
+		access, valid := tokenHash(token)
+		if !valid {
+			return ErrUnauthorized
+		}
+		receipt, err := a.store.grantAssets(r.Context(), actor, access, r.PathValue("character"), r.Header.Get("Idempotency-Key"), input)
 		return Respond(w, receipt, err)
 	})
 }

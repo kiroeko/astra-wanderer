@@ -64,42 +64,43 @@ def check_asset_reconciliation(entry, worker, admin, player, character, postgres
     assets = f"/v1/admin/characters/{character_id}"
     path = assets + "/reconciliation"
 
-    def grant(origin, count, item):
-        request(origin, assets + "/grants", {"gold": count, "item": item, "reason": "Audit asset fixture"},
+    def grant(origin, currencies, item):
+        request(origin, assets + "/grants", {"currencies": currencies, "item": item, "reason": "Audit asset fixture"},
                 admin, request_key=secrets.token_hex(16))
 
-    grant(entry, 23, {"key": "audit-ore", "quantity": 7})
+    grant(entry, {"gold": 23, "audit-ore": 8}, {"key": "audit-ore", "quantity": 7})
     normal = request(worker, path, token=admin)
     if normal["status"] != "balanced" or normal["repairable"] or normal["differences"]:
         raise RuntimeError("a legitimate grant appears out of balance")
     postgres.exec("--quiet", "--set", f"id={character_id}", text=True, input="""
-        UPDATE wallets SET gold = 33 WHERE character_id = :'id';
+        UPDATE wallets SET balance = 33 WHERE character_id = :'id' AND currency_key = 'gold';
+        DELETE FROM wallets WHERE character_id = :'id' AND currency_key = 'audit-ore';
         DELETE FROM item_stacks WHERE character_id = :'id' AND item_key = 'audit-ore';
         """)
     report = request(entry, path, token=admin)
     if (report["status"] != "drift" or not report["repairable"] or
-            {row["asset"]: (row["actual"], row["expected"]) for row in report["differences"]} !=
-            {"": ("33", "23"), "audit-ore": ("0", "7")}):
+            {(row["kind"], row["asset"]): (row["actual"], row["expected"]) for row in report["differences"]} !=
+            {("currency", "gold"): ("33", "23"), ("currency", "audit-ore"): ("0", "8"), ("item", "audit-ore"): ("0", "7")}):
         raise RuntimeError("reconciliation did not detect both wallet-only and ledger-only differences")
     expect_http(403, lambda: request(entry, path, token=player))
     reason, key = "Rebuild known balances from intact grants", secrets.token_hex(16)
     stale = {"revision": report["revision"], "reason": reason}
     expect_http(403, lambda: request(worker, path, stale, player, request_key=key))
 
-    grant(worker, 5, {"key": "", "quantity": 0})
+    grant(worker, {"gold": 5}, {"key": "", "quantity": 0})
     expect_http(409, lambda: request(worker, path, stale, admin, request_key=key))
     current = request(worker, path, token=admin)
     ledger = request(entry, assets + "/ledger", token=admin)
     command = {"revision": current["revision"], "reason": reason}
     receipt = request(worker, path, command, admin, request_key=key)
-    if (receipt != {"account_id": account_id, "character_id": character_id, "adjusted": 2} or
+    if (receipt != {"account_id": account_id, "character_id": character_id, "adjusted": 3} or
             request(entry, path, command, admin, request_key=key) != receipt or
             request(worker, assets + "/ledger", token=admin) != ledger):
         raise RuntimeError("repair was not idempotent or changed the source ledger")
     summary = request(entry, f"/v1/admin/accounts/{account_id}/reconciliation", token=admin)["characters"]
     inventory = request(worker, f"/v1/characters/{character_id}/inventory", token=player)
     if ([row["status"] for row in summary] != ["balanced"] or
-            inventory != {"gold": 28, "items": [{"key": "audit-ore", "quantity": 7}]}):
+            inventory != {"currencies": {"gold": 28, "audit-ore": 8}, "items": [{"key": "audit-ore", "quantity": 7}]}):
         raise RuntimeError("repaired inventory did not match the reconciled account report")
     audits = request(entry, f"/v1/admin/audit?target={character_id}&action=reconcile_character_assets", token=admin)
     if len(audits) != 1 or audits[0]["details"]["reason"] != reason:

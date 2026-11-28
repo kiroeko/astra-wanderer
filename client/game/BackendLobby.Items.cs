@@ -6,6 +6,7 @@ namespace Astra.Game;
 public partial class BackendLobby
 {
     private Label _wallet = null!;
+    private ItemList _walletBalances = null!;
     private OptionButton _itemPicker = null!;
     private OptionButton _tradeFriend = null!;
     private OptionButton _tradeBuyer = null!;
@@ -35,6 +36,9 @@ public partial class BackendLobby
         var tab = AddCommunityTab("背包与交易");
         _wallet = new Label { Name = "Wallet" };
         tab.AddChild(_wallet);
+        _walletBalances = new ItemList { Name = "WalletBalances", CustomMinimumSize = new Vector2(0, 76) };
+        _walletBalances.Hide();
+        tab.AddChild(_walletBalances);
         var recipient = AddRow(tab);
         _tradeFriend = AddPicker(recipient, "TradeFriend");
         _tradeBuyer = AddPicker(recipient, "TradeBuyer");
@@ -95,6 +99,8 @@ public partial class BackendLobby
         if (character is null)
         {
             _wallet.Text = "先创建并选择一个角色。";
+            _walletBalances.Hide();
+            _walletBalances.Clear();
             _items = [];
             _tradeOffers = [];
         }
@@ -103,7 +109,15 @@ public partial class BackendLobby
             var bag = await _backend!.InventoryAsync(character.Id, stop);
             var offers = await _backend.TradesAsync(character.Id, stop);
             stop.ThrowIfCancellationRequested();
-            _wallet.Text = $"{character.Name} · {bag.Gold} 金币";
+            _wallet.Text = $"{character.Name} 的钱包";
+            _walletBalances.Clear();
+            _walletBalances.AddItem($"{bag.CurrencyBalance("gold")} 金币", selectable: false);
+            foreach (var (key, balance) in bag.Currencies.OrderBy(currency => currency.Key, StringComparer.Ordinal))
+            {
+                if (key != "gold")
+                    _walletBalances.AddItem($"{key} · {balance}", selectable: false);
+            }
+            _walletBalances.Show();
             _items = bag.Items;
             _tradeOffers = offers;
         }

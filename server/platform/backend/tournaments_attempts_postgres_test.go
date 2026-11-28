@@ -160,7 +160,7 @@ func TestPostgresTournamentCapacityAndAttemptFencing(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertTournamentAllowance(t, ctx, second, two.ID, owner, TournamentAllowance{AttemptsUsed: 1, MaxAttempts: 1}, 1)
-	if assets, err := first.Inventory(ctx, owner.AccountID, owner.ID); err != nil || assets.Gold != 15 {
+	if assets, err := first.Inventory(ctx, owner.AccountID, owner.ID); err != nil || assets.Currencies[GoldCurrency] != 15 {
 		t.Fatalf("room reward receipts affected the wrong economy: %+v, %v", assets, err)
 	}
 	if ranks, err := second.Leaderboard(ctx, def.Mode, "", "", 1); err != nil || len(ranks.Entries) != 1 || ranks.Entries[0].Wins != 3 {

@@ -2,6 +2,13 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Badge, formatTime, PageStatus, Table, usePage } from './OperatorUI.jsx';
 
 const encoded = encodeURIComponent;
+const assetKey = /^[A-Za-z0-9_.\-]{1,64}$/;
+const assetKeyPattern = assetKey.source.slice(1, -1);
+const maxGrantAmount = 1_000_000;
+const maxGrantCurrencies = 64;
+
+const currencyLabel = (key) => key === 'gold' ? '金币（gold）' : key;
+const sortedCurrencies = (data) => Object.keys(data).sort().map((key) => [key, data[key]]);
 
 const reconciliationStatuses = {
   balanced: ['green', '账实一致'], drift: ['amber', '发现差额'], unverified: ['red', '证据不足'],
@@ -18,6 +25,7 @@ const reconciliationIssues = {
   tournament_evidence: '赛事奖励记录与流水不符。',
   farm_evidence: '农场收获记录与流水不符。',
   loot_evidence: '探索拾取记录与流水不符。',
+  multi_update_evidence: '批量更新收据与流水不符。',
 };
 
 function ReconciliationStatus({ status }) {
@@ -100,8 +108,9 @@ function CharacterReconciliation({ character, path, api, canReconcile, action, r
       {error && <p className="notice error" role="alert">{error}</p>}
       {result && <>
         {result.issues.length > 0 && <ul>{result.issues.map((issue) => <li key={issue}>{reconciliationIssues[issue] ?? issue}</li>)}</ul>}
-        <Table headers={['资产', '实际余额', '流水合计']} empty="暂无余额差额。" rows={result.differences.map((row) => <tr key={row.asset}>
-          <td>{row.asset || '金币'}</td><td>{row.actual}</td><td>{row.expected}</td>
+        <Table headers={['类型', '资产键', '实际余额', '流水合计']} empty="暂无余额差额。" rows={result.differences.map((row) =>
+          <tr key={`${row.kind}/${row.asset}`}><td>{row.kind === 'currency' ? '货币' : '物品'}</td>
+            <td>{row.kind === 'currency' ? currencyLabel(row.asset) : row.asset}</td><td>{row.actual}</td><td>{row.expected}</td>
         </tr>)} />
         {canReconcile && repairable && !stale && <form className="inline-form" key={result.revision} onSubmit={requestRepair}>
           <label>修复原因<input name="reason" maxLength={320} required /></label>
@@ -110,6 +119,85 @@ function CharacterReconciliation({ character, path, api, canReconcile, action, r
       </>}
     </>}
   </section>;
+}
+
+function CurrencyChanges({ changes }) {
+  const deltas = sortedCurrencies(changes);
+  if (!deltas.length) return '—';
+  return deltas.map(([key, delta]) => <div key={key}>{currencyLabel(key)} · {delta > 0 ? `+${delta}` : delta}</div>);
+}
+
+function AssetGrantForm({ character, path, action, setError }) {
+  const [rows, setRows] = useState([0]);
+  const nextRow = useRef(1);
+
+  function requestGrant(event) {
+    event.preventDefault();
+    const fields = new FormData(event.currentTarget);
+    const currencyKeys = fields.getAll('currency');
+    const currencyAmounts = fields.getAll('amount');
+    const currencies = new Map();
+    for (let i = 0; i < currencyKeys.length; i++) {
+      const key = currencyKeys[i].trim();
+      const rawAmount = currencyAmounts[i];
+      if (!key && !rawAmount) continue;
+      const amount = Number(rawAmount);
+      if (!assetKey.test(key) || !Number.isInteger(amount) || amount < 1 || amount > maxGrantAmount) {
+        setError('每种货币都需要有效的币种键和 1 至 1,000,000 的整数数量。');
+        return;
+      }
+      if (currencies.has(key)) {
+        setError(`币种「${key}」重复。每次补发只能填写一次同一个币种。`);
+        return;
+      }
+      currencies.set(key, amount);
+    }
+
+    const key = String(fields.get('item')).trim();
+    const quantity = Number(fields.get('quantity'));
+    const reason = String(fields.get('reason')).trim();
+    const requestKey = String(fields.get('request')).trim();
+    if (!Number.isInteger(quantity) || quantity < 0 || quantity > maxGrantAmount ||
+        (key ? !assetKey.test(key) || quantity === 0 : quantity > 0)) {
+      setError('补发物品时，请填写有效的物品键，以及 1 至 1,000,000 的整数数量。');
+      return;
+    }
+    if (!currencies.size && !quantity) {
+      setError('请至少填写一种需要补发的货币或物品。');
+      return;
+    }
+    if (!assetKey.test(requestKey) || !reason || new TextEncoder().encode(reason).length > 512) {
+      setError('请填写有效的工单号及操作原因，原因最多 512 个 UTF-8 字节。');
+      return;
+    }
+
+    setError('');
+    const assets = [...currencies].map(([currency, amount]) => `${currencyLabel(currency)} × ${amount}`);
+    if (quantity) assets.push(`${key} × ${quantity}`);
+    action({ title: '补发资产', target: `${character.name} · ${assets.join('、')} · ${reason}`,
+      path: `${path}/grants`, method: 'POST', body: { currencies: Object.fromEntries(currencies), item: { key, quantity }, reason }, requestKey,
+      onSuccess: (receipt) => `补发已入账。收据 ${receipt.id}` });
+  }
+
+  return <section><h3>补发资产</h3><form className="asset-grant-form" onSubmit={requestGrant}>
+    <div className="inline-form"><label>工单号<input name="request" pattern={assetKeyPattern} maxLength={64} required /></label></div>
+    {rows.map((row) => <div className="inline-form" key={row}>
+      <label>币种键<input name="currency" pattern={assetKeyPattern} maxLength={64} placeholder="如 gold" /></label>
+      <label>货币数量<input name="amount" type="number" min="1" max={maxGrantAmount} step="1" /></label>
+      <button type="button" className="secondary" onClick={() => setRows((current) => current.filter((key) => key !== row))}>移除币种</button>
+    </div>)}
+    <div className="button-row"><button type="button" className="secondary" disabled={rows.length >= maxGrantCurrencies}
+      onClick={() => {
+        const row = nextRow.current++;
+        setRows((current) => [...current, row]);
+      }}>添加币种</button></div>
+    <div className="inline-form">
+      <label>物品键<input name="item" pattern={assetKeyPattern} maxLength={64} /></label>
+      <label>物品数量<input name="quantity" type="number" min="0" max={maxGrantAmount} step="1" defaultValue="0" required /></label>
+      <label>原因<input name="reason" maxLength={512} required /></label>
+      <button className="primary">核对补发</button>
+    </div>
+  </form></section>;
 }
 
 export function CharacterAssets({ id, api, canGrant, canReconcile, action, refresh }) {
@@ -145,36 +233,19 @@ export function CharacterAssets({ id, api, canGrant, canReconcile, action, refre
     finally { setPaging(false); }
   }
 
-  function requestGrant(event) {
-    event.preventDefault();
-    const fields = new FormData(event.currentTarget);
-    const gold = Number(fields.get('gold'));
-    const quantity = Number(fields.get('quantity'));
-    const key = String(fields.get('item')).trim();
-    const reason = String(fields.get('reason')).trim();
-    const requestKey = String(fields.get('request')).trim();
-    if ((!gold && !quantity) || Boolean(key) !== Boolean(quantity) || !reason) {
-      setError('请输入补发数量和原因。填写物品时，请同时指定物品键和数量。');
-      return;
-    }
-    setError('');
-    const items = quantity ? `，${key} × ${quantity}` : '';
-    action({ title: '补发资产', target: `${character.name} · ${gold} 金币${items} · ${reason}`,
-      path: `${path}/grants`, method: 'POST', body: { gold, item: { key, quantity }, reason }, requestKey,
-      onSuccess: (receipt) => `补发已入账。收据 ${receipt.id}` });
-  }
-
   return <div className="details character-assets">
     {error && <p className="notice error" role="alert">{error}</p>}
     <dl className="key-values"><div><dt>角色 ID</dt><dd className="mono identifier">{id}</dd></div>
       <div><dt>模板</dt><dd>{character.template}</dd></div><div><dt>存档修订</dt><dd>{character.revision}</dd></div>
-      <div><dt>保存时间</dt><dd>{formatTime(character.updated_at)}</dd></div><div><dt>金币</dt><dd>{inventory.gold}</dd></div></dl>
+      <div><dt>保存时间</dt><dd>{formatTime(character.updated_at)}</dd></div></dl>
     <details><summary>存档内容</summary><pre>{JSON.stringify(character.save, null, 2)}</pre></details>
+    <section><h3>钱包</h3><Table headers={['币种键', '余额']} empty="暂无货币余额" rows={sortedCurrencies(inventory.currencies).map(([key, balance]) =>
+      <tr key={key}><td>{currencyLabel(key)}</td><td>{balance}</td></tr>)} /></section>
     <section><h3>背包</h3><Table headers={['物品键', '数量']} rows={inventory.items.map((item) =>
       <tr key={item.key}><td>{item.key}</td><td>{item.quantity}</td></tr>)} /></section>
-    <section><h3>资产流水</h3><Table headers={['时间', '来源', '金币变动', '物品变动', '收据与说明']}
+    <section><h3>资产流水</h3><Table headers={['时间', '来源', '货币变动', '物品变动', '收据与说明']}
       rows={ledger.map((entry) => <tr key={entry.id}><td>{formatTime(entry.at)}</td><td>{sources[entry.source] ?? entry.source}</td>
-        <td>{entry.gold_delta}</td><td>{entry.item.key ? `${entry.item.key} × ${entry.item.quantity}` : '—'}</td>
+        <td><CurrencyChanges changes={entry.currency_deltas} /></td><td>{entry.item.key ? `${entry.item.key} × ${entry.item.quantity}` : '—'}</td>
         <td><span className="mono identifier">{entry.receipt_id}</span>
           {entry.request_key && <small>工单号 {entry.request_key}</small>}{entry.reason && <small>{entry.reason}</small>}</td></tr>)} />
       {ledger.length >= 50 && older && <button className="secondary" disabled={paging} onClick={nextPage}>加载更早流水</button>}</section>
@@ -184,12 +255,6 @@ export function CharacterAssets({ id, api, canGrant, canReconcile, action, refre
       <Table headers={['时间', '玩法', '收据', '金币', '物品']} rows={rewards.map((reward) =>
         <tr key={reward.result_id}><td>{formatTime(reward.at)}</td><td>{reward.mode}</td>
           <td className="mono identifier">{reward.result_id}</td><td>{reward.gold}</td><td>{reward.item.key} × {reward.item.quantity}</td></tr>)} /></details>
-    {canGrant && <section><h3>补发资产</h3><form className="inline-form" onSubmit={requestGrant}>
-      <label>工单号<input name="request" pattern="[A-Za-z0-9_.\-]+" maxLength="64" required /></label>
-      <label>金币<input name="gold" type="number" min="0" max="1000000" defaultValue="0" required /></label>
-      <label>物品键<input name="item" pattern="[A-Za-z0-9_.\-]+" maxLength="64" /></label>
-      <label>物品数量<input name="quantity" type="number" min="0" max="1000000" defaultValue="0" required /></label>
-      <label>原因<input name="reason" maxLength="128" required /></label><button className="primary">核对补发</button>
-    </form></section>}
+    {canGrant && <AssetGrantForm character={character} path={path} action={action} setError={setError} />}
   </div>;
 }

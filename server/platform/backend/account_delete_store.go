@@ -415,16 +415,22 @@ func scrubAccountReceipts(ctx context.Context, tx *sql.Tx, account string, chara
 	// A batch can include other players, so keep its digest and filter only
 	// the removed player's rows. Preserve request keys to prevent reapplication.
 	return execDeletionQueries(ctx, tx, []string{
-		`UPDATE multi_update_receipts r SET response_data = jsonb_set(jsonb_set(r.response_data, '{result,writes}', (
+		`WITH targets AS (
+			SELECT request_key FROM multi_update_receipts
+			WHERE (response_data#>'{result,writes}') @> jsonb_build_array(jsonb_build_object('owner_id', $1::text))
+			UNION
+			SELECT r.request_key FROM unnest($2::varchar[]) AS character(id) JOIN multi_update_receipts r
+			ON (r.response_data#>'{result,wallets}') @> jsonb_build_array(jsonb_build_object('character_id', character.id))
+		) UPDATE multi_update_receipts r SET response_data = jsonb_set(jsonb_set(r.response_data, '{result,writes}', (
 			SELECT COALESCE(jsonb_agg(item ORDER BY ord), '[]'::jsonb)
-			FROM jsonb_array_elements(NULLIF(r.response_data#>'{result,writes}', 'null'::jsonb)) WITH ORDINALITY AS writes(item, ord)
-			WHERE item->>'owner_id' IS DISTINCT FROM $1)), '{result,gold}', (
+			FROM jsonb_array_elements(CASE WHEN jsonb_typeof(r.response_data#>'{result,writes}') = 'array'
+			THEN r.response_data#>'{result,writes}' ELSE '[]'::jsonb END) WITH ORDINALITY AS writes(item, ord)
+			WHERE item->>'owner_id' IS DISTINCT FROM $1)), '{result,wallets}', (
 			SELECT COALESCE(jsonb_agg(item ORDER BY ord), '[]'::jsonb)
-			FROM jsonb_array_elements(NULLIF(r.response_data#>'{result,gold}', 'null'::jsonb)) WITH ORDINALITY AS gold(item, ord)
+			FROM jsonb_array_elements(CASE WHEN jsonb_typeof(r.response_data#>'{result,wallets}') = 'array'
+			THEN r.response_data#>'{result,wallets}' ELSE '[]'::jsonb END) WITH ORDINALITY AS wallets(item, ord)
 			WHERE NOT COALESCE(item->>'character_id' = ANY($2::varchar[]), FALSE)))
-			WHERE EXISTS (SELECT 1 FROM jsonb_array_elements(NULLIF(r.response_data#>'{result,writes}', 'null'::jsonb)) item WHERE item->>'owner_id' = $1)
-			OR EXISTS (SELECT 1 FROM jsonb_array_elements(NULLIF(r.response_data#>'{result,gold}', 'null'::jsonb)) item
-				WHERE item->>'character_id' = ANY($2::varchar[]))`,
+			FROM targets WHERE targets.request_key = r.request_key`,
 		`UPDATE operator_mutation_receipts r SET response_data = CASE
 			WHEN r.response_data->>'account_id' = $1 OR r.response_data->>'character_id' = ANY($2::varchar[]) THEN '{}'::jsonb
 			ELSE jsonb_set(r.response_data, '{applications}', (

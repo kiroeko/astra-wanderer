@@ -2,11 +2,13 @@ package backend
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -14,7 +16,6 @@ import (
 
 const (
 	maxMultiUpdateOperations = 64
-	maxWalletGold            = 1_000_000_000_000
 	multiUpdateSource        = "multi-update"
 )
 
@@ -23,9 +24,10 @@ type AccountDisplayNameUpdate struct {
 	DisplayName string
 }
 
-type GoldWalletUpdate struct {
-	CharacterID string
-	Delta       int64
+type WalletUpdate struct {
+	CharacterID string `json:"character_id"`
+	Currency    string `json:"currency"`
+	Delta       int64  `json:"delta"`
 }
 
 type MultiUpdateRequest struct {
@@ -33,7 +35,7 @@ type MultiUpdateRequest struct {
 	Profiles   []AccountDisplayNameUpdate
 	Writes     []StorageWriteRequest
 	Deletes    []StorageDeleteRequest
-	Gold       []GoldWalletUpdate
+	Wallets    []WalletUpdate
 }
 
 type StorageWriteReceipt struct {
@@ -41,15 +43,9 @@ type StorageWriteReceipt struct {
 	Revision string `json:"revision"`
 }
 
-type GoldWalletChange struct {
-	CharacterID string `json:"character_id"`
-	Previous    int64  `json:"previous"`
-	Current     int64  `json:"current"`
-}
-
 type MultiUpdateResult struct {
-	Writes []StorageWriteReceipt `json:"writes"`
-	Gold   []GoldWalletChange    `json:"gold"`
+	Writes  []StorageWriteReceipt `json:"writes"`
+	Wallets []WalletChange        `json:"wallets"`
 }
 
 type multiUpdateReceipt struct {
@@ -58,18 +54,20 @@ type multiUpdateReceipt struct {
 }
 
 type multiUpdatePlan struct {
-	request       MultiUpdateRequest
-	targets       []storageBatchTarget
-	accountWrites []string
-	characters    []string
-	digest        [sha256.Size]byte
+	request           MultiUpdateRequest
+	targets           []storageBatchTarget
+	sharedAccounts    []string
+	exclusiveAccounts []string
+	characters        []string
+	wallets           map[string]WalletAmounts
+	digest            [sha256.Size]byte
 }
 
-// MultiUpdate applies authorized profile, versioned storage, and gold changes
+// MultiUpdate applies authorized profile, versioned storage, and wallet changes
 // together with their indices, ledger entries and idempotency receipt. It is
 // intended for trusted platform callers that already authorized every target.
 // RequestKey is stable across attempts and unique to this operation. Reusing
-// it with the same ordered changes returns the original committed receipts.
+// it with the same changes returns the original committed receipts.
 func (s *Store) MultiUpdate(ctx context.Context, request MultiUpdateRequest) (MultiUpdateResult, error) {
 	plan, err := planMultiUpdate(request)
 	if err != nil {
@@ -109,13 +107,14 @@ func (s *Store) MultiUpdate(ctx context.Context, request MultiUpdateRequest) (Mu
 }
 
 func planMultiUpdate(request MultiUpdateRequest) (multiUpdatePlan, error) {
-	size := len(request.Profiles) + len(request.Writes) + len(request.Deletes) + len(request.Gold)
+	size := len(request.Profiles) + len(request.Writes) + len(request.Deletes) + len(request.Wallets)
 	if !ValidKey(request.RequestKey, 96) || size == 0 || size > maxMultiUpdateOperations {
 		return multiUpdatePlan{}, ErrInvalid
 	}
 	plan := multiUpdatePlan{
 		request: request,
 		targets: make([]storageBatchTarget, 0, len(request.Writes)+len(request.Deletes)),
+		wallets: make(map[string]WalletAmounts),
 	}
 	accounts := make(map[string]bool, len(request.Profiles))
 	plan.request.Profiles = slices.Clone(request.Profiles)
@@ -126,18 +125,32 @@ func planMultiUpdate(request MultiUpdateRequest) (multiUpdatePlan, error) {
 		}
 		accounts[profile.AccountID] = true
 		plan.request.Profiles[i] = profile
-		plan.accountWrites = append(plan.accountWrites, profile.AccountID)
+		plan.exclusiveAccounts = append(plan.exclusiveAccounts, profile.AccountID)
 	}
-	wallets := make(map[string]bool, len(request.Gold))
-	for _, change := range request.Gold {
-		if !ValidKey(change.CharacterID, 64) || change.Delta == 0 || change.Delta < -maxWalletGold ||
-			change.Delta > maxWalletGold || wallets[change.CharacterID] {
+	slices.SortFunc(plan.request.Profiles, func(a, b AccountDisplayNameUpdate) int {
+		return cmp.Compare(a.AccountID, b.AccountID)
+	})
+	plan.request.Wallets = slices.Clone(request.Wallets)
+	for _, change := range plan.request.Wallets {
+		if !ValidKey(change.CharacterID, 64) || !validCurrencyKey(change.Currency) ||
+			change.Delta == 0 || change.Delta < -maxWalletBalance || change.Delta > maxWalletBalance {
 			return multiUpdatePlan{}, ErrInvalid
 		}
-		wallets[change.CharacterID] = true
-		plan.characters = append(plan.characters, change.CharacterID)
+		wallet := plan.wallets[change.CharacterID]
+		if wallet == nil {
+			wallet = make(WalletAmounts)
+			plan.wallets[change.CharacterID] = wallet
+			plan.characters = append(plan.characters, change.CharacterID)
+		}
+		if _, duplicate := wallet[change.Currency]; duplicate {
+			return multiUpdatePlan{}, ErrInvalid
+		}
+		wallet[change.Currency] = change.Delta
 	}
 	slices.Sort(plan.characters)
+	slices.SortFunc(plan.request.Wallets, func(a, b WalletUpdate) int {
+		return cmp.Or(cmp.Compare(a.CharacterID, b.CharacterID), cmp.Compare(a.Currency, b.Currency))
+	})
 	if err := plan.prepareStorage(); err != nil {
 		return multiUpdatePlan{}, err
 	}
@@ -152,35 +165,46 @@ func (plan *multiUpdatePlan) prepareStorage() error {
 		Value    json.RawMessage
 		Policy   *StoragePolicy `json:"policy,omitempty"`
 	}
-	writes := make([]writePayload, len(request.Writes))
 	for i, write := range request.Writes {
 		if !validStorageWrite(write) {
 			return ErrInvalid
 		}
 		ref := write.objectRef()
 		plan.targets = append(plan.targets, storageBatchTarget{ref: ref, inputIndex: i})
-		writes[i] = writePayload{StorageObjectRef: ref, Revision: write.Revision, Value: write.Value, Policy: write.Policy}
 		if write.Revision == "" {
-			plan.accountWrites = append(plan.accountWrites, write.Owner)
+			plan.exclusiveAccounts = append(plan.exclusiveAccounts, write.Owner)
+		} else {
+			plan.sharedAccounts = append(plan.sharedAccounts, write.Owner)
 		}
 	}
 	for i, deletion := range request.Deletes {
 		if !validObjectRevision(deletion.Revision) {
 			return ErrInvalid
 		}
-		plan.targets = append(plan.targets, storageBatchTarget{ref: deletion.StorageObjectRef, inputIndex: len(writes) + i})
+		plan.targets = append(plan.targets, storageBatchTarget{ref: deletion.StorageObjectRef, inputIndex: len(request.Writes) + i})
+		plan.sharedAccounts = append(plan.sharedAccounts, deletion.Owner)
 	}
 	if err := sortStorageTargets(plan.targets); err != nil {
 		return err
+	}
+	writes := make([]writePayload, 0, len(request.Writes))
+	deletes := make([]StorageDeleteRequest, 0, len(request.Deletes))
+	for _, target := range plan.targets {
+		if i := target.inputIndex; i < len(request.Writes) {
+			write := request.Writes[i]
+			writes = append(writes, writePayload{StorageObjectRef: target.ref, Revision: write.Revision, Value: write.Value, Policy: write.Policy})
+		} else {
+			deletes = append(deletes, request.Deletes[i-len(request.Writes)])
+		}
 	}
 	payload, err := json.Marshal(struct {
 		Profiles []AccountDisplayNameUpdate `json:"profiles,omitempty"`
 		Writes   []writePayload             `json:"writes,omitempty"`
 		Deletes  []StorageDeleteRequest     `json:"deletes,omitempty"`
-		Gold     []GoldWalletUpdate         `json:"gold,omitempty"`
+		Wallets  []WalletUpdate             `json:"wallets,omitempty"`
 	}{
 		Profiles: request.Profiles, Writes: writes,
-		Deletes: request.Deletes, Gold: request.Gold,
+		Deletes: deletes, Wallets: request.Wallets,
 	})
 	if err != nil {
 		return err
@@ -217,8 +241,20 @@ func (plan multiUpdatePlan) readReceipt(ctx context.Context, query rowQuery) (Mu
 
 func (plan multiUpdatePlan) apply(ctx context.Context, tx *sql.Tx) (MultiUpdateResult, error) {
 	request := plan.request
+	if err := plan.lockTargets(ctx, tx); err != nil {
+		// The completed batch may have committed just before its target was
+		// purged. Return the scrubbed receipt even if the account is gone.
+		if errors.Is(err, ErrNotFound) {
+			result, complete, receiptErr := plan.readReceipt(ctx, tx)
+			if receiptErr != nil || complete {
+				return result, receiptErr
+			}
+		}
+		return MultiUpdateResult{}, err
+	}
 	// The claim and response commit together. Concurrent calls for this key
-	// wait behind the same row and then read the completed response.
+	// wait behind the same row and then read the completed response. Account
+	// deletion uses the same account-before-receipt order when scrubbing.
 	_, err := tx.ExecContext(ctx, `INSERT INTO multi_update_receipts (request_key, payload_hash) VALUES ($1, $2)
 		ON CONFLICT (request_key) DO UPDATE SET request_key = EXCLUDED.request_key`, request.RequestKey, plan.digest[:])
 	if err != nil {
@@ -228,25 +264,12 @@ func (plan multiUpdatePlan) apply(ctx context.Context, tx *sql.Tx) (MultiUpdateR
 	if err != nil || complete {
 		return result, err
 	}
-	if err := lockStorageBatch(ctx, tx, plan.targets); err != nil {
-		return MultiUpdateResult{}, err
-	}
-	owners, err := characterOwners(ctx, tx, plan.characters)
-	if err != nil {
-		return MultiUpdateResult{}, err
-	}
-	if err := lockEconomyAccounts(ctx, tx, owners, nil, plan.accountWrites); err != nil {
-		return MultiUpdateResult{}, err
-	}
-	if err := lockCharacters(ctx, tx, plan.characters); err != nil {
-		return MultiUpdateResult{}, err
-	}
 	for _, profile := range request.Profiles {
 		if _, err := writeAccountDisplayName(ctx, tx, profile.AccountID, profile.DisplayName); err != nil {
 			return MultiUpdateResult{}, err
 		}
 	}
-	result.Writes = make([]StorageWriteReceipt, len(request.Writes))
+	result.Writes = make([]StorageWriteReceipt, 0, len(request.Writes))
 	for _, target := range plan.targets {
 		i := target.inputIndex
 		if i >= len(request.Writes) {
@@ -259,15 +282,15 @@ func (plan multiUpdatePlan) apply(ctx context.Context, tx *sql.Tx) (MultiUpdateR
 		if err != nil {
 			return MultiUpdateResult{}, err
 		}
-		result.Writes[i] = StorageWriteReceipt{StorageObjectRef: target.ref, Revision: object.Revision}
+		result.Writes = append(result.Writes, StorageWriteReceipt{StorageObjectRef: target.ref, Revision: object.Revision})
 	}
-	result.Gold = make([]GoldWalletChange, 0, len(request.Gold))
-	for _, change := range request.Gold {
-		gold, err := applyMultiUpdateGold(ctx, tx, request.RequestKey, change)
+	result.Wallets = make([]WalletChange, 0, len(request.Wallets))
+	for _, character := range plan.characters {
+		changes, err := applyWalletAndRecord(ctx, tx, character, multiUpdateSource, request.RequestKey, plan.wallets[character], ItemStack{})
 		if err != nil {
 			return MultiUpdateResult{}, err
 		}
-		result.Gold = append(result.Gold, gold)
+		result.Wallets = append(result.Wallets, changes...)
 	}
 	payload, err := json.Marshal(multiUpdateReceipt{FormatVersion: 1, Result: result})
 	if err != nil {
@@ -277,19 +300,28 @@ func (plan multiUpdatePlan) apply(ctx context.Context, tx *sql.Tx) (MultiUpdateR
 	return result, err
 }
 
-func applyMultiUpdateGold(ctx context.Context, tx *sql.Tx, request string, change GoldWalletUpdate) (GoldWalletChange, error) {
-	result := GoldWalletChange{CharacterID: change.CharacterID}
-	err := tx.QueryRowContext(ctx, `SELECT gold FROM wallets WHERE character_id = $1 FOR UPDATE`, change.CharacterID).Scan(&result.Previous)
-	if err != nil && !IsMissing(err) {
-		return GoldWalletChange{}, err
+func (plan multiUpdatePlan) lockTargets(ctx context.Context, tx *sql.Tx) error {
+	if err := lockStorageBatch(ctx, tx, plan.targets); err != nil {
+		return err
 	}
-	result.Current = result.Previous + change.Delta
-	if result.Current < 0 || result.Current > maxWalletGold {
-		return GoldWalletChange{}, ErrConflict
+	owners, err := characterOwners(ctx, tx, plan.characters)
+	if err != nil {
+		return err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO wallets (character_id, gold) VALUES ($1, $2)
-		ON CONFLICT (character_id) DO UPDATE SET gold = EXCLUDED.gold`, change.CharacterID, result.Current); err != nil {
-		return GoldWalletChange{}, err
+	if err := lockEconomyAccounts(ctx, tx, owners, plan.sharedAccounts, plan.exclusiveAccounts); err != nil {
+		return err
 	}
-	return result, RecordAssets(ctx, tx, change.CharacterID, multiUpdateSource, request, change.Delta, ItemStack{})
+	// Shared economy locks also serve durable gameplay delivery during account
+	// deletion. A new explicit batch must target accounts that are still live.
+	if accounts := slices.Concat(plan.sharedAccounts, slices.Collect(maps.Values(owners))); len(accounts) > 0 {
+		var pending bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM accounts
+			WHERE id = ANY($1::varchar[]) AND deletion_requested_at IS NOT NULL)`, accounts).Scan(&pending); err != nil {
+			return err
+		}
+		if pending {
+			return ErrNotFound
+		}
+	}
+	return lockCharacters(ctx, tx, plan.characters)
 }

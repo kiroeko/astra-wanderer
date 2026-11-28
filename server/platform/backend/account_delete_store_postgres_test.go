@@ -41,7 +41,20 @@ func TestPostgresAccountPurgePreservesSharedState(t *testing.T) {
 	execAccountPurgeFixture(t, store, `INSERT INTO platform_purchases (provider_key, order_id, account_id, character_id,
 		product_key, gold, item_key, quantity, amount, currency) VALUES ('fixture', $1, $2, $3, 'token', 10, '', 0, 50, 'USD')`,
 		order, target.AccountID, target.ID)
-	operation := MultiUpdateRequest{RequestKey: rand.Text(), Gold: []GoldWalletUpdate{{CharacterID: target.ID, Delta: 1}, {CharacterID: peer.ID, Delta: 2}}}
+	collection := StorageCollection{Key: "purge-" + rand.Text()}
+	operation := MultiUpdateRequest{
+		RequestKey: rand.Text(),
+		Wallets: []WalletUpdate{
+			{CharacterID: target.ID, Currency: GoldCurrency, Delta: 1},
+			{CharacterID: target.ID, Currency: "former-gem", Delta: 5},
+			{CharacterID: peer.ID, Currency: GoldCurrency, Delta: 2},
+			{CharacterID: peer.ID, Currency: "staying-gem", Delta: 3},
+		},
+		Writes: []StorageWriteRequest{
+			{Collection: collection, Owner: target.AccountID, Key: "write", Value: json.RawMessage(`{}`)},
+			{Collection: collection, Owner: peer.AccountID, Key: "write", Value: json.RawMessage(`{}`)},
+		},
+	}
 	if _, err := store.MultiUpdate(ctx, operation); err != nil {
 		t.Fatal(err)
 	}
@@ -103,8 +116,15 @@ func TestPostgresAccountPurgePreservesSharedState(t *testing.T) {
 		t.Fatalf("bad purge state party %q, guild %q, chat %q, removed %v, order reserved %v: %v",
 			ownedParty, ownedGuild, remainingMessage, removed, dedup, err)
 	}
-	if got, err := store.MultiUpdate(ctx, operation); err != nil || len(got.Gold) != 1 || got.Gold[0].CharacterID != peer.ID {
+	got, err := store.MultiUpdate(ctx, operation)
+	if err != nil || len(got.Wallets) != 2 || got.Wallets[0].CharacterID != peer.ID || got.Wallets[0].Current != 2 ||
+		got.Wallets[1].CharacterID != peer.ID || got.Wallets[1].Current != 3 || len(got.Writes) != 1 || got.Writes[0].Owner != peer.AccountID {
 		t.Fatalf("shared receipt did not preserve surviving payout: %+v, %v", got, err)
+	}
+	var departedBalances int
+	if err := store.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM wallets WHERE character_id = $1`, target.ID).
+		Scan(&departedBalances); err != nil || departedBalances != 0 {
+		t.Fatalf("purge kept %d departed currency balances: %v", departedBalances, err)
 	}
 	if _, err := store.SubmitScore(ctx, board.ID, target.ID, "score", 5, 0); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("deleted score was kept in the retry receipt: %v", err)
@@ -130,7 +150,7 @@ func TestPostgresAccountPurgePreservesSharedState(t *testing.T) {
 	if err := store.ApplyRoomReward(ctx, altered); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("unrecognized character was treated as deleted: %v", err)
 	}
-	if bag, err := store.Inventory(ctx, peer.AccountID, peer.ID); err != nil || bag.Gold != 9 {
+	if bag, err := store.Inventory(ctx, peer.AccountID, peer.ID); err != nil || bag.Currencies[GoldCurrency] != 9 || bag.Currencies["staying-gem"] != 3 {
 		t.Fatalf("survivor did not receive reward exactly once: %+v, %v", bag, err)
 	}
 }

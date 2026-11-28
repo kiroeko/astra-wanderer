@@ -162,12 +162,13 @@ def check_operator_account_import(entry, worker, admin, *, request, expect_http,
     farm = request(entry, "/v1/rooms", {"name": "Archive source farm", "mode": "farm", "unlisted": True}, source)
     request(worker, f"/v1/rooms/{farm['id']}", token=source, method="DELETE")
 
-    def grant(origin, ident, gold, item, quantity):
+    def grant(origin, ident, currencies, item, quantity):
         request(origin, f"/v1/admin/characters/{ident}/grants",
-                {"gold": gold, "item": {"key": item, "quantity": quantity}, "reason": "Archive fixture balance"},
+                {"currencies": currencies, "item": {"key": item, "quantity": quantity}, "reason": "Archive fixture balance"},
                 admin, request_key=secrets.token_hex(16))
 
-    grant(worker, character_id, 13, "portable-mint", 2)
+    currencies = {"gold": 13, "portable-mint": 11}
+    grant(worker, character_id, currencies, "portable-mint", 2)
 
     def export(origin, ident):
         return request(origin, f"{accounts}/{ident}/export", {"reason": "Verify archive import"}, admin)
@@ -175,6 +176,8 @@ def check_operator_account_import(entry, worker, admin, *, request, expect_http,
     archive = export(worker, source_id)
     if archive["save_slots"] != [{"slot": 12, "value": slot_value}]:
         raise RuntimeError("archive did not preserve exact slot content or included its revision")
+    if archive["wallets"] != [{"character_id": character_id, "currency": key, "balance": value} for key, value in currencies.items()]:
+        raise RuntimeError("archive did not preserve named balances")
     original_farm = archive["game_data"]["farm_world"]
     if farm["world_id"] != original_farm["id"] or original_farm["plots"]:
         raise RuntimeError("the source archive did not include its persisted empty farm")
@@ -182,7 +185,7 @@ def check_operator_account_import(entry, worker, admin, *, request, expect_http,
     expect_http(403, lambda: request(entry, preview_path, {"archive": archive}, source))
     preview = request(entry, preview_path, {"archive": archive}, admin)
     if (preview["source_account_id"] != source_id or
-            [preview[field] for field in ("characters", "storage_objects", "save_slots", "wallets", "items")] != [1, 1, 1, 1, 1] or
+            [preview[field] for field in ("characters", "storage_objects", "save_slots", "wallets", "items")] != [1, 1, 1, 2, 1] or
             preview["game_sections"] != ["game_data.farm_world"] or
             not {"worlds", "asset_ledger", "notifications"}.issubset(preview["skipped"])):
         raise RuntimeError("archive preview lost restorable data or did not identify historical sections")
@@ -199,7 +202,7 @@ def check_operator_account_import(entry, worker, admin, *, request, expect_http,
     include = request(worker, "/v1/characters",
                       {"name": character["name"], "template": character["template"]}, target)
     keep = request(worker, "/v1/characters", {"name": "Unlisted character", "template": character["template"]}, target)
-    grant(entry, include["id"], 40, "removed-stock", 6)
+    grant(entry, include["id"], {"gold": 40, "retired-credit": 6}, "removed-stock", 6)
     old = request(worker, preferences + "portable", {"value": {"marker": "before"}}, target, "PUT")
     request(worker, preferences + "obsolete", {"value": {"marker": "old key"}}, target, "PUT")
     old_slot = request(worker, portable_slot, {"value": False}, target, "PUT")
@@ -245,10 +248,12 @@ def check_operator_account_import(entry, worker, admin, *, request, expect_http,
     expect_http(404, lambda: request(entry, extra_slot, token=target))
     expect_http(409, lambda: request(worker, portable_slot, {"value": False, "revision": old_slot["revision"]}, target, "PUT"))
     assets = request(worker, f"/v1/admin/characters/{include['id']}", token=admin)
-    imported_deltas = {row["item"]["key"]: row["gold_delta"] + row["item"]["quantity"] for row in assets["ledger"]
-                       if row["source"] == "account-import"}
-    if (assets["inventory"] != {"gold": 13, "items": [{"key": "portable-mint", "quantity": 2}]} or
-            imported_deltas != {"": -27, "portable-mint": 2, "removed-stock": -6}):
+    imported = [row for row in assets["ledger"] if row["source"] == "account-import"]
+    wallet_deltas = [row["currency_deltas"] for row in imported if row["currency_deltas"]]
+    item_deltas = {row["item"]["key"]: row["item"]["quantity"] for row in imported if row["item"]["key"]}
+    if (assets["inventory"] != {"currencies": currencies, "items": [{"key": "portable-mint", "quantity": 2}]} or
+            wallet_deltas != [{"gold": -27, "portable-mint": 11, "retired-credit": -6}] or
+            item_deltas != {"portable-mint": 2, "removed-stock": -6}):
         raise RuntimeError("overwrite did not restore absolute balances and account for net deltas")
 
     fresh_email, fresh_password = "operator-new-from-archive@example.test", secrets.token_hex(24)
@@ -268,7 +273,8 @@ def check_operator_account_import(entry, worker, admin, *, request, expect_http,
     new_profile = request(worker, "/v1/accounts/me", token=new_player)
     if (new_profile["id"] != new_id or new_profile["display_name"] != archive["account"]["display_name"] or
             request(worker, preferences + "portable", token=new_player)["value"] != portable or
-            request(worker, portable_slot, token=new_player)["value"] != slot_value):
+            request(worker, portable_slot, token=new_player)["value"] != slot_value or
+            request(worker, f"/v1/characters/{new_character}/inventory", token=new_player)["currencies"] != currencies):
         raise RuntimeError("the new account could not use the restored archive")
     for ident in (target_id, new_id):
         restored_farm = export(entry, ident)["game_data"]["farm_world"]

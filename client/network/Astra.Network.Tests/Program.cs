@@ -567,13 +567,13 @@ static async Task CheckBackendAsync(string origin, string? roomHost)
         a.Update();
         b.Update();
         bag = await first.InventoryAsync(firstCharacter.Id, stop);
-        if (bag.Gold == 0)
+        if (bag.CurrencyBalance("gold") == 0)
             await Task.Delay(80, stop);
-    } while (bag.Gold == 0);
-    Check(bag.Gold == 25 && bag.Items is [{ Key: "arena-medal", Quantity: 1 }],
+    } while (bag.CurrencyBalance("gold") == 0);
+    Check(bag.CurrencyBalance("gold") == 25 && bag.Items is [{ Key: "arena-medal", Quantity: 1 }],
         "The arena payout was absent or duplicated.");
     var teammateBag = await second.InventoryAsync(secondCharacter.Id, stop);
-    Check(teammateBag.Gold == 25 && teammateBag.Items is [{ Key: "arena-medal", Quantity: 1 }],
+    Check(teammateBag.CurrencyBalance("gold") == 25 && teammateBag.Items is [{ Key: "arena-medal", Quantity: 1 }],
         "The co-op payout did not include both players.");
     var trade = await first.OfferTradeAsync(firstCharacter.Id, secondCharacter.Id, bag.Items.Single(), 7,
         Guid.NewGuid().ToString("N"), stop);
@@ -581,7 +581,7 @@ static async Task CheckBackendAsync(string origin, string? roomHost)
     await second.AcceptTradeAsync(trade.Id, stop);
     var sold = await first.InventoryAsync(firstCharacter.Id, stop);
     var bought = await second.InventoryAsync(secondCharacter.Id, stop);
-    Check(sold.Gold == 32 && sold.Items.Length == 0 && bought.Gold == 18 &&
+    Check(sold.CurrencyBalance("gold") == 32 && sold.Items.Length == 0 && bought.CurrencyBalance("gold") == 18 &&
         bought.Items is [{ Key: "arena-medal", Quantity: 2 }], "The trade did not exchange assets.");
     var ranks = await second.LeaderboardAsync("arena", stop: stop);
     Check(ranks.Entries.Any(entry => entry.CharacterId == firstCharacter.Id && entry.Wins == 1) &&

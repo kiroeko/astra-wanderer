@@ -13,13 +13,15 @@ func CheckAssetReconciliation(ctx context.Context, tx *sql.Tx, character string)
 		SELECT 1 FROM farm_actions f
 		WHERE f.character_id = $1 AND f.operation = 'harvest' AND NOT EXISTS (
 			SELECT 1 FROM asset_ledger l WHERE l.character_id = $1 AND l.source = 'farm' AND l.receipt_id = f.id
-				AND l.gold_delta = 0 AND l.item_key = 'farm-turnip' AND l.item_delta > 0
+				AND l.wallet_delta_count = 0 AND l.item_key = 'farm-turnip' AND l.item_delta > 0
+				AND NOT EXISTS (SELECT 1 FROM asset_ledger_wallet_deltas d WHERE d.ledger_id = l.id)
 		)
 	), EXISTS (
 		SELECT 1 FROM exploration_drops d
 		WHERE d.character_id = $1 AND d.claimed_at IS NOT NULL AND NOT EXISTS (
 			SELECT 1 FROM asset_ledger l WHERE l.character_id = $1 AND l.source = 'loot' AND l.receipt_id = d.id
-				AND l.gold_delta = 0 AND l.item_key = d.item_key AND l.item_delta = d.quantity
+				AND l.wallet_delta_count = 0 AND l.item_key = d.item_key AND l.item_delta = d.quantity
+				AND NOT EXISTS (SELECT 1 FROM asset_ledger_wallet_deltas w WHERE w.ledger_id = l.id)
 		)
 	)`, character).Scan(&missingFarm, &missingLoot)
 	if err != nil {

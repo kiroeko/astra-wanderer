@@ -172,24 +172,15 @@ func exchange(ctx context.Context, tx *sql.Tx, offer TradeOffer) error {
 	if err := mustChange(result, err); err != nil {
 		return err
 	}
-	if offer.Price > 0 {
-		result, err := tx.ExecContext(ctx, `UPDATE wallets SET gold = gold - $1 WHERE character_id = $2 AND gold >= $3`,
-			offer.Price, offer.Buyer, offer.Price)
-		if err := mustChange(result, err); err != nil {
-			return err
-		}
-		if err := addGold(ctx, tx, offer.Seller, offer.Price); err != nil {
-			return err
-		}
-	}
 	if err := AddItem(ctx, tx, offer.Buyer, offer.Item); err != nil {
 		return err
 	}
 	sold := ItemStack{Key: offer.Item.Key, Quantity: -offer.Item.Quantity}
-	if err := RecordAssets(ctx, tx, offer.Seller, "trade", offer.ID, offer.Price, sold); err != nil {
+	if _, err := applyWalletAndRecord(ctx, tx, offer.Seller, "trade", offer.ID, goldWalletDelta(offer.Price), sold); err != nil {
 		return err
 	}
-	return RecordAssets(ctx, tx, offer.Buyer, "trade", offer.ID, -offer.Price, offer.Item)
+	_, err = applyWalletAndRecord(ctx, tx, offer.Buyer, "trade", offer.ID, goldWalletDelta(-offer.Price), offer.Item)
+	return err
 }
 
 func mustChange(result sql.Result, err error) error {

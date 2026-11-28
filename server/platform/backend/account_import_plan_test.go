@@ -34,7 +34,8 @@ func TestPrepareAccountImportArchive(t *testing.T) {
 		plan.SaveSlots[1].Slot != 63 || string(plan.SaveSlots[1].Value) != `[17,"旅人"]` {
 		t.Fatalf("unexpected save-slot restore: %+v", plan.SaveSlots)
 	}
-	if plan.Wallets["hero-one"] != maxWalletGold || plan.Items["hero-one"]["ore"] != maxImportedItemQuantity ||
+	if plan.Wallets["hero-one"][GoldCurrency] != maxWalletBalance || plan.Wallets["hero-one"]["shard"] != 17 ||
+		plan.Items["hero-one"]["ore"] != maxImportedItemQuantity ||
 		plan.Items["hero-one"]["used"] != 0 || len(plan.Items["hero-one"]) != 2 ||
 		!bytes.Equal(plan.GameData, []byte(`{"farm_world":{"plots":{}}}`)) {
 		t.Fatalf("unexpected asset balance or game-specific data: %+v", plan)
@@ -104,13 +105,26 @@ func TestPrepareAccountImportRejectsInvalidRestoreData(t *testing.T) {
 			}
 		},
 		"foreign wallet": func(a *AccountExport) {
-			a.Wallets[0] = json.RawMessage(`{"character_id":"other-player","gold":0}`)
+			a.Wallets[0] = json.RawMessage(`{"character_id":"other-player","currency":"gold","balance":1}`)
 		},
 		"overflowing wallet": func(a *AccountExport) {
-			a.Wallets[0] = json.RawMessage(`{"character_id":"hero-one","gold":1000000000001}`)
+			a.Wallets[0] = json.RawMessage(`{"character_id":"hero-one","currency":"shard","balance":1000000000001}`)
+		},
+		"zero balance row": func(a *AccountExport) {
+			a.Wallets[0] = json.RawMessage(`{"character_id":"hero-one","currency":"shard","balance":0}`)
 		},
 		"missing wallet value": func(a *AccountExport) {
-			a.Wallets[0] = json.RawMessage(`{"character_id":"hero-one"}`)
+			a.Wallets[0] = json.RawMessage(`{"character_id":"hero-one","currency":"gold"}`)
+		},
+		"invalid currency": func(a *AccountExport) {
+			a.Wallets[0] = json.RawMessage(`{"character_id":"hero-one","currency":"a b","balance":1}`)
+		},
+		"reserved gold slot counts even if empty": func(a *AccountExport) {
+			a.Wallets = nil
+			for i := range maxWalletCurrencies {
+				a.Wallets = append(a.Wallets, json.RawMessage(fmt.Sprintf(
+					`{"character_id":"hero-one","currency":"token-%d","balance":1}`, i)))
+			}
 		},
 		"duplicate wallet": func(a *AccountExport) { a.Wallets = append(a.Wallets, a.Wallets[0]) },
 		"foreign item": func(a *AccountExport) {
@@ -162,7 +176,10 @@ func accountImportArchiveFixture() AccountExport {
 		StorageObjects: []json.RawMessage{json.RawMessage(
 			`{"collection":"profiles","key":"config","format_version":1,"value":{"level":1},"read_access":1,"server_write_only":true}`)},
 		SaveSlots: []json.RawMessage{json.RawMessage(`{"slot":0,"value":null}`), json.RawMessage(`{"slot":63,"value":[17,"旅人"]}`)},
-		Wallets:   []json.RawMessage{json.RawMessage(`{"character_id":"hero-one","gold":1000000000000}`)},
+		Wallets: []json.RawMessage{
+			json.RawMessage(`{"character_id":"hero-one","currency":"gold","balance":1000000000000}`),
+			json.RawMessage(`{"character_id":"hero-one","currency":"shard","balance":17}`),
+		},
 		Items: []json.RawMessage{
 			json.RawMessage(`{"character_id":"hero-one","item_key":"ore","quantity":1000000000000}`),
 			json.RawMessage(`{"character_id":"hero-one","item_key":"used","quantity":0}`),

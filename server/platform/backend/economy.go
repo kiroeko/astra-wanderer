@@ -30,8 +30,8 @@ func (p Payout) Validate() error {
 }
 
 type Inventory struct {
-	Gold  int64       `json:"gold"`
-	Items []ItemStack `json:"items"`
+	Currencies WalletAmounts `json:"currencies"`
+	Items      []ItemStack   `json:"items"`
 }
 
 type economyReader interface {
@@ -140,9 +140,6 @@ func (s *Store) ApplyRoomReward(ctx context.Context, result RoomReward) error {
 			return struct{}{}, err
 		}
 		for _, id := range recipients {
-			if err := addGold(ctx, tx, id, result.Gold); err != nil {
-				return struct{}{}, err
-			}
 			if result.Item.Quantity > 0 {
 				if err := AddItem(ctx, tx, id, result.Item); err != nil {
 					return struct{}{}, err
@@ -152,7 +149,7 @@ func (s *Store) ApplyRoomReward(ctx context.Context, result RoomReward) error {
 				VALUES ($1, $2, $3, $4, $5)`, key, id, result.Gold, result.Item.Key, result.Item.Quantity); err != nil {
 				return struct{}{}, err
 			}
-			if err := RecordAssets(ctx, tx, id, result.Source, key, result.Gold, result.Item); err != nil {
+			if _, err := applyWalletAndRecord(ctx, tx, id, result.Source, key, goldWalletDelta(result.Gold), result.Item); err != nil {
 				return struct{}{}, err
 			}
 			if result.CountWin {
@@ -211,15 +208,21 @@ func roomRewardRecipients(ctx context.Context, tx *sql.Tx, ids []string) ([]stri
 }
 
 func (s *Store) Inventory(ctx context.Context, account, character string) (Inventory, error) {
-	if err := s.ownsCharacter(ctx, account, character); err != nil {
-		return Inventory{}, err
-	}
 	// A consistent snapshot keeps wallet and item balances in the same trade revision.
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {
 		return Inventory{}, err
 	}
 	defer tx.Rollback()
+	var owner string
+	err = tx.QueryRowContext(ctx, `SELECT a.id FROM accounts a JOIN characters c ON c.account_id = a.id
+		WHERE a.id = $1 AND c.id = $2 AND a.deletion_requested_at IS NULL`, account, character).Scan(&owner)
+	if IsMissing(err) {
+		return Inventory{}, ErrNotFound
+	}
+	if err != nil {
+		return Inventory{}, err
+	}
 	bag, err := readInventory(ctx, tx, character)
 	if err != nil {
 		return Inventory{}, err
@@ -228,11 +231,11 @@ func (s *Store) Inventory(ctx context.Context, account, character string) (Inven
 }
 
 func readInventory(ctx context.Context, query economyReader, character string) (Inventory, error) {
-	bag := Inventory{Items: make([]ItemStack, 0)}
-	err := query.QueryRowContext(ctx, `SELECT gold FROM wallets WHERE character_id = $1`, character).Scan(&bag.Gold)
-	if err != nil && !IsMissing(err) {
+	currencies, err := readWallet(ctx, query, character)
+	if err != nil {
 		return Inventory{}, err
 	}
+	bag := Inventory{Currencies: currencies, Items: make([]ItemStack, 0)}
 	rows, err := query.QueryContext(ctx, `SELECT item_key, quantity FROM item_stacks WHERE character_id = $1 AND quantity > 0 ORDER BY item_key`, character)
 	if err != nil {
 		return Inventory{}, err
@@ -365,15 +368,6 @@ func lockCharacters(ctx context.Context, tx *sql.Tx, ids []string) error {
 // Call it before writing a balance or its ledger in the same transaction.
 func LockCharacterAssets(ctx context.Context, tx *sql.Tx, character string) error {
 	return lockCharacters(ctx, tx, []string{character})
-}
-
-func addGold(ctx context.Context, tx *sql.Tx, id string, amount int64) error {
-	if amount == 0 {
-		return nil
-	}
-	_, err := tx.ExecContext(ctx, `INSERT INTO wallets (character_id, gold) VALUES ($1, $2)
-		ON CONFLICT (character_id) DO UPDATE SET gold = wallets.gold + EXCLUDED.gold`, id, amount)
-	return err
 }
 
 func AddItem(ctx context.Context, tx *sql.Tx, id string, item ItemStack) error {

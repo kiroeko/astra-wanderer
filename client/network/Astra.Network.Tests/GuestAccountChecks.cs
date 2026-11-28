@@ -57,7 +57,9 @@ internal static class GuestAccountChecks
         if (loaded.Id != character.Id || loaded.Revision != character.Revision ||
             loaded.Save?.Data.GetRawText() != character.Save?.Data.GetRawText() || storage.OwnerId != original.Id ||
             storage.Revision != saved.Revision || storage.Value.GetProperty("checkpoint").GetInt32() != 7 ||
-            assets.Gold != inventory.Gold || !assets.Items.SequenceEqual(inventory.Items))
+            assets.Currencies.Count != inventory.Currencies.Count ||
+            inventory.Currencies.Any(balance => !assets.Currencies.TryGetValue(balance.Key, out var actual) || actual != balance.Value) ||
+            !assets.Items.SequenceEqual(inventory.Items))
             throw new InvalidOperationException("The upgraded account lost character, storage or inventory data.");
 
         var proof = await emailClient.EmailVerificationAsync(stop);

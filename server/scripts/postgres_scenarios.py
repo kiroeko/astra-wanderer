@@ -473,9 +473,12 @@ def check_godot(executable: Path, origin: str, native: Path, env: dict[str, str]
     request(origin, "/v1/admin/tournaments", {"mode": "arena", "name": "Smoke Tournament", "reward_gold": 1,
             "starts_at": now.isoformat(), "ends_at": (now + timedelta(minutes=2)).isoformat()}, admin)
     item = {"key": "smoke-pearl", "quantity": 1}
-    for ident, gold, stack in [(character["id"], 12, {"key": "smoke-kit", "quantity": 3}), (other["id"], 0, item)]:
+    for ident, currencies, stack in [
+        (character["id"], {"gold": 12, "smoke-token": 4}, {"key": "smoke-kit", "quantity": 3}),
+        (other["id"], {}, item),
+    ]:
         request(origin, f"/v1/admin/characters/{ident}/grants",
-                {"gold": gold, "item": stack, "reason": "Godot smoke setup"}, admin, request_key="godot-smoke")
+                {"currencies": currencies, "item": stack, "reason": "Godot smoke setup"}, admin, request_key="godot-smoke")
     request(origin, f"/v1/characters/{other['id']}/trades",
             {"buyer_id": character["id"], "item": item, "price": 7}, peer, request_key="godot-incoming")
 
@@ -602,8 +605,10 @@ def check_operator_assets(lobby: str, worker: str, operator: str) -> None:
     if roster != [character]:
         raise RuntimeError("the operator character listing changed the stored save")
     path = f"/v1/admin/characters/{ident}"
-    grant = {"gold": 17, "item": {"key": "test-compensation", "quantity": 3}, "reason": "fixture"}
-    for token, data, status in [(player, grant, 403), (operator, grant, 200), (operator, dict(grant, gold=18), 409)]:
+    balances = {"gold": 17, "compensation-credit": 9}
+    grant = {"currencies": balances, "item": {"key": "test-compensation", "quantity": 3}, "reason": "fixture"}
+    altered = dict(grant, currencies={**balances, "compensation-credit": 10})
+    for token, data, status in [(player, grant, 403), (operator, grant, 200), (operator, altered, 409)]:
         try:
             receipt = request(lobby, path + "/grants", data, token, request_key="compensation-fixture")
             if status != 200:
@@ -614,10 +619,13 @@ def check_operator_assets(lobby: str, worker: str, operator: str) -> None:
     retry = request(worker, path + "/grants", grant, operator, request_key="compensation-fixture")
     assets = request(worker, path, token=operator)
     ledger = assets["ledger"]
-    if retry != receipt or len(ledger) != 1 or ledger[0]["receipt_id"] != receipt["id"] or ledger[0]["gold_delta"] != 17:
+    if (retry != receipt or receipt["currencies"] != balances or len(ledger) != 1 or
+            ledger[0]["receipt_id"] != receipt["id"] or ledger[0]["currency_deltas"] != balances):
         raise RuntimeError("grant retries across nodes did not return the same receipt")
-    if assets["inventory"] != {"gold": 17, "items": [grant["item"]]} or assets["character"]["save"] != character["save"]:
+    if (assets["inventory"] != {"currencies": balances, "items": [grant["item"]]} or
+            assets["character"]["save"] != character["save"]):
         raise RuntimeError("compensation did not preserve the stored character and exact granted balances")
+    expect_http(404, lambda: request(lobby, f"/v1/characters/{ident}/inventory", token=create_player(worker, "wallet-other")[0]))
     audit = request(worker, "/v1/admin/audit", token=operator)
     if len([event for event in audit if event["action"] == "grant_assets" and event["target"] == ident]) != 1:
         raise RuntimeError("a compensation must produce exactly one successful audit record")

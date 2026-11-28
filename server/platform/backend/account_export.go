@@ -201,12 +201,14 @@ func (export *AccountExport) sections() []accountExportSection {
 		// A shared world's internal snapshot may contain data about visitors.
 		{"worlds", &export.Worlds, `SELECT id, mode_key AS mode, format_version, revision::text AS revision, updated_at
 			FROM world_states WHERE owner_id = $1 ORDER BY mode_key, id`},
-		{"wallets", &export.Wallets, `SELECT w.character_id, w.gold FROM wallets w
-			JOIN characters c ON c.id = w.character_id WHERE c.account_id = $1 ORDER BY w.character_id`},
+		{"wallets", &export.Wallets, `SELECT w.character_id, w.currency_key AS currency, w.balance FROM wallets w
+			JOIN characters c ON c.id = w.character_id WHERE c.account_id = $1 ORDER BY w.character_id, w.currency_key`},
 		{"items", &export.Items, `SELECT i.character_id, i.item_key, i.quantity FROM item_stacks i
 			JOIN characters c ON c.id = i.character_id WHERE c.account_id = $1 ORDER BY i.character_id, i.item_key`},
 		{"asset_ledger", &export.AssetLedger, `SELECT l.id::text AS id, l.character_id, l.source, l.receipt_id,
-			l.gold_delta, l.item_key, l.item_delta, l.created_at FROM asset_ledger l
+			COALESCE((SELECT jsonb_object_agg(d.currency_key, d.delta) FROM asset_ledger_wallet_deltas d
+				WHERE d.ledger_id = l.id), '{}'::jsonb) AS currency_deltas,
+			l.item_key, l.item_delta, l.created_at FROM asset_ledger l
 			JOIN characters c ON c.id = l.character_id WHERE c.account_id = $1 ORDER BY l.id`},
 		{"room_rewards", &export.RoomRewards, `SELECT r.result_id, r.character_id, r.gold, r.item_key, r.quantity,
 			s.mode_key AS mode, s.committed_at FROM room_reward_receipts r

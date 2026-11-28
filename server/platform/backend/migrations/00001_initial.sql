@@ -468,10 +468,10 @@ CREATE TABLE match_ticket_members (
 );
 
 CREATE TABLE wallets (
-    character_id VARCHAR(64) COLLATE "C" PRIMARY KEY CHECK (octet_length(character_id) = char_length(character_id)),
-    gold BIGINT NOT NULL DEFAULT 0,
-    FOREIGN KEY (character_id) REFERENCES characters(id),
-    CHECK (gold BETWEEN 0 AND 1000000000000)
+    character_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES characters(id),
+    currency_key VARCHAR(64) COLLATE "C" NOT NULL CHECK (currency_key ~ '^[A-Za-z0-9_.-]{1,64}$'),
+    balance BIGINT NOT NULL CHECK (balance BETWEEN 1 AND 1000000000000),
+    PRIMARY KEY (character_id, currency_key)
 );
 
 CREATE TABLE reward_outbox (
@@ -522,7 +522,7 @@ CREATE TABLE operator_grants (
     character_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(character_id) = char_length(character_id)),
     operator_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(operator_id) = char_length(operator_id)),
     request_key VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(request_key) = char_length(request_key)),
-    gold BIGINT NOT NULL,
+    currency_deltas JSONB NOT NULL CHECK (jsonb_typeof(currency_deltas) = 'object'),
     item_key VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(item_key) = char_length(item_key)),
     quantity BIGINT NOT NULL,
     reason VARCHAR(512) NOT NULL,
@@ -537,7 +537,7 @@ CREATE TABLE asset_ledger (
     character_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(character_id) = char_length(character_id)),
     source VARCHAR(16) COLLATE "C" NOT NULL CHECK (octet_length(source) = char_length(source)),
     receipt_id VARCHAR(160) COLLATE "C" NOT NULL CHECK (octet_length(receipt_id) = char_length(receipt_id)),
-    gold_delta BIGINT NOT NULL,
+    wallet_delta_count SMALLINT NOT NULL CHECK (wallet_delta_count BETWEEN 0 AND 128),
     item_key VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(item_key) = char_length(item_key)),
     item_delta BIGINT NOT NULL,
     created_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
@@ -547,12 +547,23 @@ CREATE TABLE asset_ledger (
 );
 CREATE INDEX asset_ledger_character ON asset_ledger (character_id, id);
 
+CREATE TABLE asset_ledger_wallet_deltas (
+    ledger_id BIGINT NOT NULL REFERENCES asset_ledger(id) ON DELETE CASCADE,
+    currency_key VARCHAR(64) COLLATE "C" NOT NULL CHECK (currency_key ~ '^[A-Za-z0-9_.-]{1,64}$'),
+    delta BIGINT NOT NULL CHECK (delta <> 0 AND delta BETWEEN -1000000000000 AND 1000000000000),
+    PRIMARY KEY (ledger_id, currency_key)
+);
+
 CREATE TABLE multi_update_receipts (
     request_key VARCHAR(96) COLLATE "C" PRIMARY KEY CHECK (octet_length(request_key) = char_length(request_key)),
     payload_hash BYTEA NOT NULL CHECK (octet_length(payload_hash) = 32),
     response_data JSONB NULL,
     created_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp()
 );
+CREATE INDEX multi_update_receipts_wallet_targets ON multi_update_receipts
+    USING gin ((response_data #> '{result,wallets}') jsonb_path_ops);
+CREATE INDEX multi_update_receipts_storage_targets ON multi_update_receipts
+    USING gin ((response_data #> '{result,writes}') jsonb_path_ops);
 
 CREATE TABLE platform_purchases (
     provider_key VARCHAR(24) COLLATE "C" NOT NULL CHECK (octet_length(provider_key) = char_length(provider_key)),

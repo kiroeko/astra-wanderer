@@ -5,25 +5,49 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/json"
+	"maps"
 	"math"
+	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 type AssetChange struct {
-	ID         uint64    `json:"id,string"`
-	Source     string    `json:"source"`
-	ReceiptID  string    `json:"receipt_id"`
-	GoldDelta  int64     `json:"gold_delta"`
-	Item       ItemStack `json:"item"`
-	RequestKey string    `json:"request_key,omitempty"`
-	Reason     string    `json:"reason,omitempty"`
-	At         time.Time `json:"at"`
+	ID             uint64        `json:"id,string"`
+	Source         string        `json:"source"`
+	ReceiptID      string        `json:"receipt_id"`
+	CurrencyDeltas WalletAmounts `json:"currency_deltas"`
+	Item           ItemStack     `json:"item"`
+	RequestKey     string        `json:"request_key,omitempty"`
+	Reason         string        `json:"reason,omitempty"`
+	At             time.Time     `json:"at"`
 }
 
-func RecordAssets(ctx context.Context, tx *sql.Tx, character, source, receipt string, gold int64, item ItemStack) error {
-	_, err := tx.ExecContext(ctx, `INSERT INTO asset_ledger (character_id, source, receipt_id, gold_delta, item_key, item_delta)
-		VALUES ($1, $2, $3, $4, $5, $6)`, character, source, receipt, gold, item.Key, item.Quantity)
+// RecordItemChange writes the ledger for an item-only change. The game owns
+// the item mutation and calls this inside that same transaction.
+func RecordItemChange(ctx context.Context, tx *sql.Tx, character, source, receipt string, item ItemStack) error {
+	return recordAssetChange(ctx, tx, character, source, receipt, nil, item)
+}
+
+func recordAssetChange(ctx context.Context, tx *sql.Tx, character, source, receipt string, currencies WalletAmounts, item ItemStack) error {
+	keys := slices.Sorted(maps.Keys(currencies))
+	if len(keys) == 0 {
+		_, err := tx.ExecContext(ctx, `INSERT INTO asset_ledger (character_id, source, receipt_id, wallet_delta_count, item_key, item_delta)
+			VALUES ($1, $2, $3, 0, $4, $5)`, character, source, receipt, item.Key, item.Quantity)
+		return err
+	}
+	deltas := make([]int64, 0, len(keys))
+	for _, key := range keys {
+		deltas = append(deltas, currencies[key])
+	}
+	_, err := tx.ExecContext(ctx, `WITH event AS (
+		INSERT INTO asset_ledger (character_id, source, receipt_id, wallet_delta_count, item_key, item_delta)
+		VALUES ($1, $2, $3, $4, $5, $6) RETURNING id
+	) INSERT INTO asset_ledger_wallet_deltas (ledger_id, currency_key, delta)
+	SELECT event.id, line.currency_key, line.delta FROM event
+	CROSS JOIN unnest($7::varchar[], $8::bigint[]) AS line(currency_key, delta)`,
+		character, source, receipt, len(keys), item.Key, item.Quantity, keys, deltas)
 	return err
 }
 
@@ -31,7 +55,9 @@ func assetHistory(ctx context.Context, query economyReader, character string, be
 	if before > math.MaxInt64 {
 		before = 0
 	}
-	rows, err := query.QueryContext(ctx, `SELECT l.id, l.source, l.receipt_id, l.gold_delta, l.item_key, l.item_delta,
+	rows, err := query.QueryContext(ctx, `SELECT l.id, l.source, l.receipt_id,
+		COALESCE((SELECT jsonb_object_agg(d.currency_key, d.delta) FROM asset_ledger_wallet_deltas d WHERE d.ledger_id = l.id), '{}'::jsonb),
+		l.item_key, l.item_delta,
 		COALESCE(g.request_key, ''), COALESCE(g.reason, ''), l.created_at
 		FROM asset_ledger l LEFT JOIN operator_grants g ON l.source = 'grant' AND g.id = l.receipt_id
 		WHERE l.character_id = $1 AND ($2::bigint = 0 OR l.id < $2) ORDER BY l.id DESC LIMIT 50`, character, before)
@@ -42,8 +68,12 @@ func assetHistory(ctx context.Context, query economyReader, character string, be
 	items := make([]AssetChange, 0)
 	for rows.Next() {
 		var change AssetChange
-		if err := rows.Scan(&change.ID, &change.Source, &change.ReceiptID, &change.GoldDelta, &change.Item.Key,
+		var currencies []byte
+		if err := rows.Scan(&change.ID, &change.Source, &change.ReceiptID, &currencies, &change.Item.Key,
 			&change.Item.Quantity, &change.RequestKey, &change.Reason, &change.At); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal(currencies, &change.CurrencyDeltas); err != nil {
 			return nil, err
 		}
 		items = append(items, change)
@@ -52,9 +82,9 @@ func assetHistory(ctx context.Context, query economyReader, character string, be
 }
 
 type AssetGrant struct {
-	Gold   int64     `json:"gold"`
-	Item   ItemStack `json:"item"`
-	Reason string    `json:"reason"`
+	Currencies WalletAmounts `json:"currencies"`
+	Item       ItemStack     `json:"item"`
+	Reason     string        `json:"reason"`
 }
 
 type GrantReceipt struct {
@@ -67,41 +97,66 @@ type GrantReceipt struct {
 }
 
 func (grant AssetGrant) valid() bool {
-	return grant.Gold >= 0 && grant.Gold <= 1_000_000 && grant.Item.Quantity >= 0 && grant.Item.Quantity <= 1_000_000 &&
-		(grant.Gold > 0 || grant.Item.Quantity > 0) && len(grant.Reason) > 0 && len(grant.Reason) <= 512 &&
-		(grant.Item.Quantity == 0 && grant.Item.Key == "" || grant.Item.Quantity > 0 && ValidKey(grant.Item.Key, 64))
+	if len(grant.Currencies) > maxWalletCurrencies || grant.Item.Quantity < 0 || grant.Item.Quantity > 1_000_000 ||
+		len(grant.Currencies) == 0 && grant.Item.Quantity == 0 || len(grant.Reason) == 0 || len(grant.Reason) > 512 ||
+		!utf8.ValidString(grant.Reason) || strings.ContainsRune(grant.Reason, '\x00') ||
+		grant.Item.Quantity == 0 && grant.Item.Key != "" || grant.Item.Quantity > 0 && !ValidKey(grant.Item.Key, 64) {
+		return false
+	}
+	for key, amount := range grant.Currencies {
+		if !validCurrencyKey(key) || amount <= 0 || amount > 1_000_000 {
+			return false
+		}
+	}
+	return true
 }
 
-const grantColumns = "id, character_id, operator_id, request_key, gold, item_key, quantity, reason, created_at"
+const grantColumns = "id, character_id, operator_id, request_key, currency_deltas, item_key, quantity, reason, created_at"
 
 func scanGrant(row rowScanner) (GrantReceipt, error) {
 	var result GrantReceipt
+	var currencies []byte
 	err := row.Scan(&result.ID, &result.CharacterID, &result.OperatorID, &result.RequestKey,
-		&result.Gold, &result.Item.Key, &result.Item.Quantity, &result.Reason, &result.At)
+		&currencies, &result.Item.Key, &result.Item.Quantity, &result.Reason, &result.At)
+	if err == nil {
+		err = json.Unmarshal(currencies, &result.Currencies)
+	}
 	return result, err
 }
 
-func (s *Store) grantAssets(ctx context.Context, actor Identity, character, request string, input AssetGrant) (GrantReceipt, error) {
+func (s *Store) grantAssets(ctx context.Context, actor Identity, access [32]byte, character, request string, input AssetGrant) (GrantReceipt, error) {
 	input.Reason = strings.TrimSpace(input.Reason)
 	if !ValidKey(character, 64) || !ValidKey(request, 64) || !input.valid() {
 		return GrantReceipt{}, ErrInvalid
 	}
+	if input.Currencies == nil {
+		input.Currencies = WalletAmounts{}
+	}
 	return InTx(ctx, s, func(tx *sql.Tx) (GrantReceipt, error) {
-		if err := requireGrantAdmin(ctx, tx, actor.ID); err != nil {
+		if err := requireOperatorPermissions(ctx, tx, actor, "characters.grant"); err != nil {
 			return GrantReceipt{}, err
 		}
-		owners, err := lockEconomyCharacters(ctx, tx, []string{character}, actor.ID)
+		characters := []string{character}
+		owners, err := characterOwners(ctx, tx, characters)
 		if err != nil {
 			return GrantReceipt{}, err
 		}
-		// Recheck after locking the actor's account so revocation cannot race the grant.
-		if err := requireGrantAdmin(ctx, tx, actor.ID); err != nil {
+		if err := lockEconomyAccounts(ctx, tx, nil, nil, []string{actor.ID, owners[character]}); err != nil {
+			return GrantReceipt{}, err
+		}
+		if err := requireOperatorPermissions(ctx, tx, actor, "characters.grant"); err != nil {
+			return GrantReceipt{}, err
+		}
+		if err := lockAccessSession(ctx, tx, actor, access); err != nil {
+			return GrantReceipt{}, err
+		}
+		if err := lockCharacters(ctx, tx, characters); err != nil {
 			return GrantReceipt{}, err
 		}
 		previous, err := scanGrant(tx.QueryRowContext(ctx, `SELECT `+grantColumns+` FROM operator_grants
 			WHERE character_id = $1 AND request_key = $2`, character, request))
 		if err == nil {
-			if previous.AssetGrant != input {
+			if previous.Item != input.Item || previous.Reason != input.Reason || !maps.Equal(previous.Currencies, input.Currencies) {
 				return GrantReceipt{}, ErrConflict
 			}
 			return previous, nil
@@ -125,14 +180,15 @@ func requireGrantAdmin(ctx context.Context, tx *sql.Tx, account string) error {
 
 func applyGrant(ctx context.Context, tx *sql.Tx, admin, recipient, character, request string, input AssetGrant) (GrantReceipt, error) {
 	id := rand.Text()
-	receipt, err := scanGrant(tx.QueryRowContext(ctx, `INSERT INTO operator_grants
-		(id, character_id, operator_id, request_key, gold, item_key, quantity, reason)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING `+grantColumns,
-		id, character, admin, request, input.Gold, input.Item.Key, input.Item.Quantity, input.Reason))
+	currencies, err := json.Marshal(input.Currencies)
 	if err != nil {
 		return GrantReceipt{}, err
 	}
-	if err := addGold(ctx, tx, character, input.Gold); err != nil {
+	receipt, err := scanGrant(tx.QueryRowContext(ctx, `INSERT INTO operator_grants
+		(id, character_id, operator_id, request_key, currency_deltas, item_key, quantity, reason)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING `+grantColumns,
+		id, character, admin, request, currencies, input.Item.Key, input.Item.Quantity, input.Reason))
+	if err != nil {
 		return GrantReceipt{}, err
 	}
 	if input.Item.Quantity > 0 {
@@ -140,7 +196,7 @@ func applyGrant(ctx context.Context, tx *sql.Tx, admin, recipient, character, re
 			return GrantReceipt{}, err
 		}
 	}
-	if err := RecordAssets(ctx, tx, character, "grant", id, input.Gold, input.Item); err != nil {
+	if _, err := applyWalletAndRecord(ctx, tx, character, "grant", id, input.Currencies, input.Item); err != nil {
 		return GrantReceipt{}, err
 	}
 	details, err := json.Marshal(receipt)
@@ -153,7 +209,7 @@ func applyGrant(ctx context.Context, tx *sql.Tx, admin, recipient, character, re
 		return GrantReceipt{}, err
 	}
 	err = notify(ctx, tx, recipient, "grant/"+id, "asset_grant", map[string]any{
-		"character_id": character, "receipt_id": id, "gold": input.Gold, "item": input.Item, "reason": input.Reason,
+		"character_id": character, "receipt_id": id, "currencies": input.Currencies, "item": input.Item, "reason": input.Reason,
 	})
 	return receipt, err
 }

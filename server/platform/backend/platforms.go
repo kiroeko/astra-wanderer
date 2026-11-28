@@ -196,15 +196,13 @@ func (s *Store) redeemPlatformPurchase(ctx context.Context, config PlatformConfi
 			out.Gold, out.Item.Key, out.Item.Quantity, purchase.Amount, purchase.Currency); err != nil {
 			return PlatformReceipt{}, DuplicateRecord(err)
 		}
-		if err := addGold(ctx, tx, character, out.Gold); err != nil {
-			return PlatformReceipt{}, err
-		}
 		if out.Item.Quantity > 0 {
 			if err := AddItem(ctx, tx, character, out.Item); err != nil {
 				return PlatformReceipt{}, err
 			}
 		}
-		return out, RecordAssets(ctx, tx, character, "purchase", out.Provider+"/"+out.Order, out.Gold, out.Item)
+		_, err = applyWalletAndRecord(ctx, tx, character, "purchase", out.Provider+"/"+out.Order, goldWalletDelta(out.Gold), out.Item)
+		return out, err
 	})
 }
 

@@ -6,6 +6,7 @@ import (
 	"database/sql/driver"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"strings"
 	"testing"
@@ -94,11 +95,11 @@ func TestPostgresSettlementAndTradeAreAtomic(t *testing.T) {
 		t.Fatal(err)
 	}
 	aBag, err := restarted.Inventory(ctx, a.AccountID, a.ID)
-	if err != nil || aBag.Gold != 32 || len(aBag.Items) != 0 {
+	if err != nil || aBag.Currencies[GoldCurrency] != 32 || len(aBag.Items) != 0 {
 		t.Fatalf("seller balance after restart: %+v (%v)", aBag, err)
 	}
 	bBag, err := restarted.Inventory(ctx, b.AccountID, b.ID)
-	if err != nil || bBag.Gold != 18 || len(bBag.Items) != 1 || bBag.Items[0].Quantity != 2 {
+	if err != nil || bBag.Currencies[GoldCurrency] != 18 || len(bBag.Items) != 1 || bBag.Items[0].Quantity != 2 {
 		t.Fatalf("buyer balance after restart: %+v (%v)", bBag, err)
 	}
 	items, err := restarted.RewardReceipts(ctx, a.AccountID, a.ID)
@@ -107,11 +108,11 @@ func TestPostgresSettlementAndTradeAreAtomic(t *testing.T) {
 	}
 	aLedger, err := assetHistory(ctx, restarted.db, a.ID, 0)
 	if err != nil || len(aLedger) != 2 || aLedger[0].Source != "trade" || aLedger[0].ReceiptID != offer.ID ||
-		aLedger[0].GoldDelta != 7 || aLedger[0].Item.Quantity != -1 || aLedger[1].ReceiptID != items[0].ResultID {
+		!maps.Equal(aLedger[0].CurrencyDeltas, goldWalletDelta(7)) || aLedger[0].Item.Quantity != -1 || aLedger[1].ReceiptID != items[0].ResultID {
 		t.Fatalf("seller ledger differs from settlements: %+v (%v)", aLedger, err)
 	}
 	bLedger, err := assetHistory(ctx, restarted.db, b.ID, 0)
-	if err != nil || len(bLedger) != 2 || bLedger[0].GoldDelta != -7 || bLedger[0].Item.Quantity != 1 {
+	if err != nil || len(bLedger) != 2 || !maps.Equal(bLedger[0].CurrencyDeltas, goldWalletDelta(-7)) || bLedger[0].Item.Quantity != 1 {
 		t.Fatalf("buyer ledger differs from settlements: %+v (%v)", bLedger, err)
 	}
 	earlier, err := assetHistory(ctx, restarted.db, a.ID, aLedger[0].ID)
@@ -175,7 +176,7 @@ func TestPostgresRewardOutboxRecoversAcrossRestart(t *testing.T) {
 	if err := store.stageRoomReward(ctx, conflict); !errors.Is(err, ErrConflict) {
 		t.Fatalf("pending reward accepted a conflicting payload: %v", err)
 	}
-	if bag, err := store.Inventory(ctx, account.ID, character.ID); err != nil || bag.Gold != 0 {
+	if bag, err := store.Inventory(ctx, account.ID, character.ID); err != nil || len(bag.Currencies) != 0 {
 		t.Fatalf("staging already changed assets: %+v %v", bag, err)
 	}
 	if err := store.Close(); err != nil {
@@ -195,7 +196,7 @@ func TestPostgresRewardOutboxRecoversAcrossRestart(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if bag, err := restarted.Inventory(ctx, account.ID, character.ID); err != nil || bag.Gold != 25 ||
+	if bag, err := restarted.Inventory(ctx, account.ID, character.ID); err != nil || bag.Currencies[GoldCurrency] != 25 ||
 		len(bag.Items) != 1 || bag.Items[0] != result.Item {
 		t.Fatalf("outbox recovery changed the payout: %+v %v", bag, err)
 	}
@@ -230,10 +231,8 @@ func TestPostgresAssetGrantAndNotificationRollback(t *testing.T) {
 	first, peer := testPostgresStore(t), testPostgresStore(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
 	defer cancel()
-	operator, err := first.CreateAccount(ctx, rand.Text()+"@example.test", "Reward operator", rand.Text(), Admin)
-	if err != nil {
-		t.Fatal(err)
-	}
+	operator := roomTestSession(t, ctx, first, Admin, "operator")
+	access, _ := tokenHash(operator.AccessToken)
 	account, err := peer.CreateAccount(ctx, rand.Text()+"@example.test", "Reward recipient", rand.Text(), Player)
 	if err != nil {
 		t.Fatal(err)
@@ -242,8 +241,9 @@ func TestPostgresAssetGrantAndNotificationRollback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	input := AssetGrant{Gold: 7, Item: ItemStack{Key: "grant-token", Quantity: 2}, Reason: "Authorized fixture"}
-	if _, err := first.grantAssets(ctx, Identity{Account: account}, character.ID, "unauthorized", input); !errors.Is(err, ErrForbidden) {
+	input := AssetGrant{Currencies: WalletAmounts{GoldCurrency: 7, "grant-token": 19},
+		Item: ItemStack{Key: "grant-token", Quantity: 2}, Reason: "Authorized fixture"}
+	if _, err := first.grantAssets(ctx, Identity{Account: account}, access, character.ID, "unauthorized", input); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("player granted their own assets: %v", err)
 	}
 	type outcome struct {
@@ -254,7 +254,7 @@ func TestPostgresAssetGrantAndNotificationRollback(t *testing.T) {
 	results := make(chan outcome, 2)
 	for _, host := range []*Store{first, peer} {
 		go func() {
-			receipt, err := host.grantAssets(ctx, Identity{Account: operator}, character.ID, request, input)
+			receipt, err := host.grantAssets(ctx, operator.Identity, access, character.ID, request, input)
 			results <- outcome{receipt, err}
 		}()
 	}
@@ -263,16 +263,18 @@ func TestPostgresAssetGrantAndNotificationRollback(t *testing.T) {
 		t.Fatalf("retry did not return its committed grant: %+v %+v", a, b)
 	}
 	altered := input
-	altered.Gold++
-	if _, err := peer.grantAssets(ctx, Identity{Account: operator}, character.ID, request, altered); !errors.Is(err, ErrConflict) {
+	altered.Currencies = maps.Clone(input.Currencies)
+	altered.Currencies["grant-token"]++
+	if _, err := peer.grantAssets(ctx, operator.Identity, access, character.ID, request, altered); !errors.Is(err, ErrConflict) {
 		t.Fatalf("grant key admitted a different payout: %v", err)
 	}
-	if got, err := first.Inventory(ctx, account.ID, character.ID); err != nil || got.Gold != input.Gold ||
+	if got, err := first.Inventory(ctx, account.ID, character.ID); err != nil || !maps.Equal(got.Currencies, input.Currencies) ||
 		len(got.Items) != 1 || got.Items[0] != input.Item {
 		t.Fatalf("grant inventory: %+v, %v", got, err)
 	}
 	if ledger, err := assetHistory(ctx, peer.db, character.ID, ^uint64(0)); err != nil || len(ledger) != 1 ||
-		ledger[0].ReceiptID != a.receipt.ID || ledger[0].RequestKey != request || ledger[0].Reason != input.Reason {
+		ledger[0].ReceiptID != a.receipt.ID || ledger[0].RequestKey != request || ledger[0].Reason != input.Reason ||
+		!maps.Equal(ledger[0].CurrencyDeltas, input.Currencies) || !maps.Equal(a.receipt.Currencies, b.receipt.Currencies) {
 		t.Fatalf("grant ledger: %+v, %v", ledger, err)
 	}
 	inbox, err := peer.Notifications(ctx, account.ID, 0, true)
@@ -298,10 +300,11 @@ func TestPostgresAssetGrantAndNotificationRollback(t *testing.T) {
 	if err := peer.db.QueryRowContext(ctx, `SELECT revision FROM live_topics WHERE topic = $1`, inboxTopic(account.ID)).Scan(&feedRevision); err != nil || feedRevision != 3 {
 		t.Fatalf("idempotent mutations advanced inbox revision %d: %v", feedRevision, err)
 	}
-	if _, err := first.db.ExecContext(ctx, `UPDATE wallets SET gold = 1000000000000 WHERE character_id = $1`, character.ID); err != nil {
+	if _, err := first.db.ExecContext(ctx, `UPDATE wallets SET balance = $2 WHERE character_id = $1 AND currency_key = 'gold'`,
+		character.ID, maxWalletBalance); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := peer.grantAssets(ctx, Identity{Account: operator}, character.ID, "exceeds-wallet", input); SQLState(err) != "23514" {
+	if _, err := peer.grantAssets(ctx, operator.Identity, access, character.ID, "exceeds-wallet", input); !errors.Is(err, ErrConflict) {
 		t.Fatalf("database accepted an over-limit grant: %v", err)
 	}
 	var grants, audits, notices int
@@ -311,5 +314,11 @@ func TestPostgresAssetGrantAndNotificationRollback(t *testing.T) {
 		(SELECT COUNT(*) FROM notifications WHERE account_id = $2)`, character.ID, account.ID).Scan(&grants, &audits, &notices); err != nil ||
 		grants != 1 || audits != 1 || notices != 1 {
 		t.Fatalf("rollback leaked %d grants, %d audits, %d notifications: %v", grants, audits, notices, err)
+	}
+	if err := first.Logout(ctx, operator.Identity); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := peer.grantAssets(ctx, operator.Identity, access, character.ID, request, input); !errors.Is(err, ErrUnauthorized) {
+		t.Fatalf("revoked bearer could read a grant receipt: %v", err)
 	}
 }

@@ -264,7 +264,7 @@ func settlePickup(ctx context.Context, tx *sql.Tx, character backend.Character, 
 	if err := backend.AddItem(ctx, tx, character.ID, receipt.Item); err != nil {
 		return PickupReceipt{}, err
 	}
-	if err := backend.RecordAssets(ctx, tx, character.ID, "loot", receipt.ID, 0, receipt.Item); err != nil {
+	if err := backend.RecordItemChange(ctx, tx, character.ID, "loot", receipt.ID, receipt.Item); err != nil {
 		return PickupReceipt{}, err
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE exploration_drops SET claimed_at = statement_timestamp() WHERE id = $1`, receipt.ID)

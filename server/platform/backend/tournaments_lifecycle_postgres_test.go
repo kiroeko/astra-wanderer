@@ -111,7 +111,7 @@ func TestPostgresTournamentLifecycleDeliveryAndSettlement(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertTournamentLifecycleDispatch(t, ctx, peer, 8, 3)
-	if assets, err := second.Inventory(ctx, winner.AccountID, winner.ID); err != nil || assets.Gold != 52 ||
+	if assets, err := second.Inventory(ctx, winner.AccountID, winner.ID); err != nil || assets.Currencies[GoldCurrency] != 52 ||
 		len(assets.Items) != 1 || assets.Items[0] != definition.RewardItem {
 		t.Fatalf("lifecycle modified the normal championship payout: %+v, %v", assets, err)
 	}

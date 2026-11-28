@@ -31,8 +31,10 @@ func TestPostgresOperatorAssetReconciliation(t *testing.T) {
 		return character.ID
 	}
 	character, clean := create("Reconciliation target"), create("Untouched character")
-	grant, err := left.grantAssets(ctx, admin.Identity, character, rand.Text(), AssetGrant{
-		Gold: 15, Item: ItemStack{Key: "ore", Quantity: 4}, Reason: "Seed original assets",
+	access, _ := tokenHash(admin.AccessToken)
+	grant, err := left.grantAssets(ctx, admin.Identity, access, character, rand.Text(), AssetGrant{
+		Currencies: WalletAmounts{GoldCurrency: 15, "ore": 6}, Item: ItemStack{Key: "ore", Quantity: 4},
+		Reason: "Seed original assets",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -65,11 +67,17 @@ func TestPostgresOperatorAssetReconciliation(t *testing.T) {
 	if before.Status != "balanced" || before.Repairable || len(before.Issues) != 0 || len(before.Differences) != 0 {
 		t.Fatalf("valid grant and room reward did not balance: %+v", before)
 	}
-	exec(`UPDATE wallets SET gold = 41 WHERE character_id = $1`, character)
+	exec(`UPDATE wallets SET balance = 41 WHERE character_id = $1 AND currency_key = 'gold'`, character)
+	exec(`DELETE FROM wallets WHERE character_id = $1 AND currency_key = 'ore'`, character)
 	exec(`UPDATE item_stacks SET quantity = 2 WHERE character_id = $1 AND item_key = 'ore'`, character)
 	exec(`DELETE FROM item_stacks WHERE character_id = $1 AND item_key = 'crystal'`, character)
 	report := read(second, character)
-	want := []assetReconciliationDifference{{"", "41", "22"}, {"crystal", "0", "3"}, {"ore", "2", "4"}}
+	want := []assetReconciliationDifference{
+		{currencyAssetKind, GoldCurrency, "41", "22"},
+		{currencyAssetKind, "ore", "0", "6"},
+		{itemAssetKind, "crystal", "0", "3"},
+		{itemAssetKind, "ore", "2", "4"},
+	}
 	if report.Status != "drift" || !report.Repairable || report.Revision == before.Revision ||
 		!slices.Equal(report.Differences, want) || len(report.Issues) != 0 {
 		t.Fatalf("unexpected drift report: %+v", report)
@@ -91,17 +99,69 @@ func TestPostgresOperatorAssetReconciliation(t *testing.T) {
 		sendAssetReconciliation(t, ctx, server, bearer, path, revision, why, requestKey, status, out)
 	}
 	post(second, reader.AccessToken, report.Revision, reason, key, http.StatusForbidden, nil)
-	if _, err := right.grantAssets(ctx, admin.Identity, character, rand.Text(), AssetGrant{
-		Gold: 5, Reason: "Change ledger after preview",
-	}); err != nil {
+	writer, err := right.db.BeginTx(ctx, nil)
+	if err != nil {
 		t.Fatal(err)
 	}
-	post(first, admin.AccessToken, report.Revision, reason, key, http.StatusConflict, nil)
+	defer writer.Rollback()
+	if _, err := lockEconomyCharacters(ctx, writer, []string{character}); err != nil {
+		t.Fatal(err)
+	}
+	var writerPID int
+	if err := writer.QueryRowContext(ctx, "SELECT pg_backend_pid()").Scan(&writerPID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := applyWalletAndRecord(ctx, writer, character, "fixture", rand.Text(), WalletAmounts{GoldCurrency: 5}, ItemStack{}); err != nil {
+		t.Fatal(err)
+	}
+	staleRequest := newAssetReconciliationRequest(t, ctx, first, admin.AccessToken, path, report.Revision, reason, key)
+	type staleResult struct {
+		status int
+		err    error
+	}
+	staleDone := make(chan staleResult, 1)
+	go func() {
+		response, err := first.Client().Do(staleRequest)
+		if err != nil {
+			staleDone <- staleResult{err: err}
+			return
+		}
+		response.Body.Close()
+		staleDone <- staleResult{status: response.StatusCode}
+	}()
+	for {
+		var waiting bool
+		if err := left.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+			WHERE $1 = ANY(pg_blocking_pids(pid)))`, writerPID).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			break
+		}
+		select {
+		case result := <-staleDone:
+			t.Fatalf("reconciliation did not wait on the wallet writer: %+v", result)
+		case <-ctx.Done():
+			t.Fatal("reconciliation never reached the writer lock")
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	if err := writer.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case result := <-staleDone:
+		if result.err != nil || result.status != http.StatusConflict {
+			t.Fatalf("stale reconciliation returned %+v", result)
+		}
+	case <-ctx.Done():
+		t.Fatal("reconciliation did not recheck its revision after the writer committed")
+	}
 	report = read(first, character)
 	var applied, replay assetReconciliationReceipt
 	post(second, admin.AccessToken, report.Revision, reason, key, http.StatusOK, &applied)
 	post(first, admin.AccessToken, report.Revision, reason, key, http.StatusOK, &replay)
-	if applied != replay || applied != (assetReconciliationReceipt{player.ID, character, 3}) {
+	if applied != replay || applied != (assetReconciliationReceipt{player.ID, character, 4}) {
 		t.Fatalf("invalid reconciliation receipt: %+v, replay %+v", applied, replay)
 	}
 	post(first, admin.AccessToken, report.Revision, "Changed reason", key, http.StatusConflict, nil)
@@ -120,8 +180,16 @@ func TestPostgresOperatorAssetReconciliation(t *testing.T) {
 		t.Fatalf("reconciliation did not write a single before/after audit: %d %s, %v", audits, auditDetails, err)
 	}
 
+	exec(`UPDATE operator_grants SET currency_deltas = currency_deltas || '{"ore": 7}' WHERE id = $1`, grant.ID)
+	damagedGrant := read(first, character)
+	if damagedGrant.Status != "unverified" || damagedGrant.Repairable || len(damagedGrant.Differences) != 0 ||
+		!slices.Contains(damagedGrant.Issues, "grant_evidence") {
+		t.Fatalf("a matching projection hid a changed independent currency receipt: %+v", damagedGrant)
+	}
+	exec(`UPDATE operator_grants SET currency_deltas = currency_deltas || '{"ore": 6}' WHERE id = $1`, grant.ID)
+
 	// Keep the grant receipt but remove its ledger row to model a damaged
-	// backup. The later grant still supplies gold evidence for this character.
+	// backup. The later events still supply gold evidence for this character.
 	exec(`DELETE FROM asset_ledger WHERE character_id = $1 AND source = 'grant' AND receipt_id = $2`, character, grant.ID)
 	unverified := read(second, character)
 	if unverified.Status != "unverified" || unverified.Repairable ||
@@ -135,27 +203,126 @@ func TestPostgresOperatorAssetReconciliation(t *testing.T) {
 	if denied.Code != "asset_reconciliation_unavailable" {
 		t.Fatalf("wrong refusal for damaged ledger: %s", denied.Code)
 	}
-	exec(`INSERT INTO asset_ledger(character_id, source, receipt_id, gold_delta, item_key, item_delta)
-		VALUES ($1, 'fixture', 'out-of-range', 1000000000000, '', 0)`, character)
+	exec(`WITH event AS (
+		INSERT INTO asset_ledger (character_id, source, receipt_id, wallet_delta_count, item_key, item_delta)
+		VALUES ($1, 'fixture', 'out-of-range', 1, '', 0) RETURNING id
+	) INSERT INTO asset_ledger_wallet_deltas (ledger_id, currency_key, delta)
+	SELECT id, 'gold', $2 FROM event`, character, maxWalletBalance)
 	if oversized := read(first, character); oversized.Repairable ||
 		!slices.Contains(oversized.Issues, "ledger_value_out_of_bounds") {
 		t.Fatalf("rebuild accepted an unrepresentable projection: %+v", oversized)
+	}
+	exec(`INSERT INTO asset_ledger (character_id, source, receipt_id, wallet_delta_count, item_key, item_delta)
+		VALUES ($1, 'fixture', 'malformed', 1, '', 0)`, clean)
+	if malformed := read(second, clean); malformed.Status != "unverified" ||
+		!slices.Equal(malformed.Issues, []string{"malformed_ledger"}) || len(malformed.Differences) != 0 {
+		t.Fatalf("an empty projection hid a ledger event with missing lines: %+v", malformed)
+	}
+	exec(`DELETE FROM asset_ledger WHERE character_id = $1 AND receipt_id = 'malformed'`, clean)
+	exec(`WITH event AS (
+		INSERT INTO asset_ledger (character_id, source, receipt_id, wallet_delta_count, item_key, item_delta)
+		VALUES ($1, 'fixture', 'over-quota', $2::int, '', 0) RETURNING id
+	) INSERT INTO asset_ledger_wallet_deltas (ledger_id, currency_key, delta)
+	SELECT id, 'coin-' || number, 1 FROM event CROSS JOIN generate_series(1, $2::int) number`, clean, maxWalletCurrencies)
+	if overQuota := read(second, clean); overQuota.Repairable || len(overQuota.Differences) != maxWalletCurrencies ||
+		!slices.Equal(overQuota.Issues, []string{"ledger_value_out_of_bounds"}) {
+		t.Fatalf("repair would leave no reserved wallet slot for gold: %+v", overQuota)
+	}
+}
+
+func TestPostgresReconciliationChecksMultiUpdateEvidence(t *testing.T) {
+	store := testPostgresStore(t)
+	ctx, stop := context.WithTimeout(t.Context(), 15*time.Second)
+	defer stop()
+	host := guestTestHost(t, store, nil)
+	admin := roomTestSession(t, ctx, store, Admin, "operator")
+	player := roomTestSession(t, ctx, store, Player, "game")
+	character, err := store.CreateCharacter(ctx, player.ID, "Mixed currency receipts", "guest-fixture", json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	seed, spent := rand.Text(), rand.Text()
+	for _, command := range []MultiUpdateRequest{
+		{RequestKey: seed, Wallets: []WalletUpdate{
+			{CharacterID: character.ID, Currency: GoldCurrency, Delta: 2},
+			{CharacterID: character.ID, Currency: "shard", Delta: 5},
+		}},
+		{RequestKey: spent, Wallets: []WalletUpdate{{CharacterID: character.ID, Currency: "shard", Delta: -5}}},
+	} {
+		if _, err := store.MultiUpdate(ctx, command); err != nil {
+			t.Fatal(err)
+		}
+	}
+	path := "/v1/admin/characters/" + character.ID + "/reconciliation"
+	read := func() assetReconciliationReport {
+		t.Helper()
+		var report assetReconciliationReport
+		guestTestRequest(t, ctx, host, "GET", path, admin.AccessToken, nil, http.StatusOK, &report)
+		return report
+	}
+	if balanced := read(); balanced.Status != "balanced" || len(balanced.Issues) != 0 {
+		t.Fatalf("valid mixed wallet changes did not balance: %+v", balanced)
+	}
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := store.db.ExecContext(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO wallets (character_id, currency_key, balance) VALUES ($1, 'shard', 1)`, character.ID)
+	drift := read()
+	if !drift.Repairable ||
+		!slices.Equal(drift.Differences, []assetReconciliationDifference{{currencyAssetKind, "shard", "1", "0"}}) {
+		t.Fatalf("unexpected projection for a fully spent currency: %+v", drift)
+	}
+	sendAssetReconciliation(t, ctx, host, admin.AccessToken, path, drift.Revision, "Remove the incorrect balance",
+		rand.Text(), http.StatusOK, nil)
+	held, err := readWallet(ctx, store.db, character.ID)
+	if err != nil || len(held) != 1 || held[GoldCurrency] != 2 {
+		t.Fatalf("a zero-balance repair left a currency row: %+v (%v)", held, err)
+	}
+
+	exec(`UPDATE multi_update_receipts
+		SET response_data = jsonb_set(response_data, '{result,wallets,0,current}', '"invalid"'::jsonb)
+		WHERE request_key = $1`, seed)
+	badReceipt := read()
+	if badReceipt.Status != "unverified" || len(badReceipt.Differences) != 0 ||
+		!slices.Equal(badReceipt.Issues, []string{"multi_update_evidence"}) {
+		t.Fatalf("bad MultiUpdate evidence should be reported without changing correct balances: %+v", badReceipt)
+	}
+	exec(`UPDATE multi_update_receipts
+		SET response_data = jsonb_set(response_data, '{result,wallets,0,current}', '2'::jsonb)
+		WHERE request_key = $1`, seed)
+	exec(`DELETE FROM asset_ledger_wallet_deltas d USING asset_ledger l
+		WHERE d.ledger_id = l.id AND d.currency_key = 'shard' AND l.character_id = $1 AND l.receipt_id = $2`, character.ID, seed)
+	partial := read()
+	if partial.Repairable || !slices.Contains(partial.Issues, "malformed_ledger") ||
+		!slices.Contains(partial.Issues, "multi_update_evidence") {
+		t.Fatalf("partial wallet event escaped reconciliation: %+v", partial)
+	}
+	exec(`INSERT INTO asset_ledger_wallet_deltas (ledger_id, currency_key, delta)
+		SELECT id, 'shard', 5 FROM asset_ledger WHERE character_id = $1 AND receipt_id = $2`, character.ID, seed)
+	exec(`DELETE FROM asset_ledger WHERE character_id = $1 AND receipt_id = $2`, character.ID, spent)
+	missing := read()
+	if missing.Repairable || !slices.Equal(missing.Issues, []string{"multi_update_evidence"}) {
+		t.Fatalf("retained receipt for a missing wallet event did not block repair: %+v", missing)
+	}
+	exec(`WITH event AS (
+		INSERT INTO asset_ledger (character_id, source, receipt_id, wallet_delta_count, item_key, item_delta)
+		VALUES ($1, 'multi-update', $2, 1, '', 0) RETURNING id
+	) INSERT INTO asset_ledger_wallet_deltas (ledger_id, currency_key, delta)
+	SELECT id, 'shard', -5 FROM event`, character.ID, spent)
+	exec(`DELETE FROM multi_update_receipts WHERE request_key = $1`, seed)
+	unproven := read()
+	if unproven.Repairable || len(unproven.Differences) != 0 ||
+		!slices.Equal(unproven.Issues, []string{"multi_update_evidence"}) {
+		t.Fatalf("wallet event missing its retained receipt did not block repair: %+v", unproven)
 	}
 }
 
 func sendAssetReconciliation(t *testing.T, ctx context.Context, server *httptest.Server, bearer, path, revision, reason, key string, want int, output any) {
 	t.Helper()
-	body, err := json.Marshal(map[string]string{"revision": revision, "reason": reason})
-	if err != nil {
-		t.Fatal(err)
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, server.URL+path, bytes.NewReader(body))
-	if err != nil {
-		t.Fatal(err)
-	}
-	req.Header.Set("Authorization", "Bearer "+bearer)
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Idempotency-Key", key)
+	req := newAssetReconciliationRequest(t, ctx, server, bearer, path, revision, reason, key)
 	response, err := server.Client().Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -170,4 +337,20 @@ func sendAssetReconciliation(t *testing.T, ctx context.Context, server *httptest
 			t.Fatal(err)
 		}
 	}
+}
+
+func newAssetReconciliationRequest(t *testing.T, ctx context.Context, server *httptest.Server, bearer, path, revision, reason, key string) *http.Request {
+	t.Helper()
+	body, err := json.Marshal(map[string]string{"revision": revision, "reason": reason})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, server.URL+path, bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+bearer)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Idempotency-Key", key)
+	return req
 }

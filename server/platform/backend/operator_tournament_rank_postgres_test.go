@@ -177,11 +177,11 @@ func TestPostgresOperatorTournamentRankModeration(t *testing.T) {
 		t.Fatalf("settled tournament chose wrong winner: %+v %v", settled, err)
 	}
 	firstBag, err := store.Inventory(ctx, first.AccountID, first.ID)
-	if err != nil || firstBag.Gold != 5 {
+	if err != nil || firstBag.Currencies[GoldCurrency] != 5 {
 		t.Fatalf("incorrect match-only payout for disqualified entrant: %+v %v", firstBag, err)
 	}
 	secondBag, err := peer.Inventory(ctx, second.AccountID, second.ID)
-	if err != nil || secondBag.Gold != 50 {
+	if err != nil || secondBag.Currencies[GoldCurrency] != 50 {
 		t.Fatalf("incorrect winner payout: %+v %v", secondBag, err)
 	}
 	var audited int

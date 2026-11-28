@@ -249,15 +249,12 @@ func payTournament(ctx context.Context, tx *sql.Tx, t Tournament, winner string)
 	if err != nil {
 		return err
 	}
-	if err := addGold(ctx, tx, winner, t.RewardGold); err != nil {
-		return err
-	}
 	if t.RewardItem.Quantity > 0 {
 		if err := AddItem(ctx, tx, winner, t.RewardItem); err != nil {
 			return err
 		}
 	}
-	if err := RecordAssets(ctx, tx, winner, "tournament", t.ID, t.RewardGold, t.RewardItem); err != nil {
+	if _, err := applyWalletAndRecord(ctx, tx, winner, "tournament", t.ID, goldWalletDelta(t.RewardGold), t.RewardItem); err != nil {
 		return err
 	}
 	return notify(ctx, tx, owners[winner], "tournament/"+t.ID, "tournament_reward", map[string]any{

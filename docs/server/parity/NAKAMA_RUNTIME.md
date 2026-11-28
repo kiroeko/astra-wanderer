@@ -166,13 +166,13 @@
 | `NotificationSend`、`NotificationsSend`、`NotificationSendAll` | 部分 | [通知表和订阅][notification] 已覆盖个人持久投递。分别验单发、数组批发、全服分段投递，以及只在在线时显示的临时通知。 |
 | `NotificationsList`、`NotificationsGetId` | 部分 | 有本人分页读取和已读状态。补运营或受信代码按明确 ID 批查，验证接收者隔离。 |
 | `NotificationsUpdate`、`NotificationsDelete`、`NotificationsDeleteId` | 部分 | [收件箱][notification] 有已读。补内容变更和删除，区分接收者请求与运营请求，一次传多个 ID 的失败语义单验。 |
-| `WalletUpdate`、`WalletsUpdate` | 部分 | [经济事务][economy] 写固定金币和物品。补动态币种、单钱包与批钱包原子操作，余额不足时整体回滚。 |
+| `WalletUpdate`、`WalletsUpdate` | 已有 | 单个或多个角色的具名币种增量由受信的 `Store.MultiUpdate` 原子提交。真实 PostgreSQL 验证跨币种整批回滚、并发余额争用、幂等回执和强制流水。[钱包协议](../DATA.md#钱包与资产流水) |
 | `WalletLedgerUpdate`、`WalletLedgerList` | 部分 | 有可追溯资产流水及运营分页。验收原交易金额保持稳定、可受控补充说明、多游标页稳定。 |
 | `StorageList`、`StorageRead` | 部分 | [存储服务][storage] 单对象按键读取、按集合分页。补批读、逐对象授权及系统对象独立可见性。 |
 | `StorageWrite`、`StorageDelete` | 部分 | 有单对象 CAS 写和删。两个动作各自验原子批处理、重复键与最后一项冲突时是否整批回滚。 |
 | `StorageWriteRetry` | 缺失 | 验收 CAS 失败后重新读取最新值、重新执行更新函数并受限重试，业务错误直接返回。 |
 | `StorageIndexList` | 部分 | [索引][index] 支持单字段等值或范围。补多条件表达式、结果排序、稳定分页和 ACL。 |
-| `MultiUpdate` | 缺失 | 账户、对象与钱包可在同一事务组合，最后一步失败时前几步和资产流水全部回滚。 |
+| `MultiUpdate` | 已有 | 账号显示名、存档对象写删与索引、具名钱包及流水可一起提交。真实 PostgreSQL 验证最后一项失败回滚及并发重试。受信 Go 调用方负责目标授权。[行为回归](../../../server/platform/backend/multi_update_postgres_test.go) |
 | `LeaderboardCreate`、`LeaderboardDelete` | 部分 | [胜场榜][leaderboard] 有赛季配置。补独立建榜与删榜、周期和评分方向声明，历史留存与删除权限各自验收。 |
 | `LeaderboardList`、`LeaderboardsGetId` | 部分 | 有当前项目的模式/赛季入口。补目录分页与按指定榜单 ID 批查。 |
 | `LeaderboardRanksDisable` | 缺失 | 按榜关闭名次缓存并释放资源，重复关闭无副作用，关闭后分数仍正常保存。 |

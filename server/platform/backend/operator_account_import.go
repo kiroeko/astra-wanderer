@@ -138,9 +138,12 @@ func (a *API) describeAccountImport(archive json.RawMessage) (accountImportPlan,
 	}
 	preview := accountImportPreview{
 		SourceAccount: plan.SourceAccount, DisplayName: plan.DisplayName, Characters: len(plan.Characters),
-		StorageObjects: len(plan.Storage), SaveSlots: len(plan.SaveSlots), Wallets: len(plan.Wallets),
+		StorageObjects: len(plan.Storage), SaveSlots: len(plan.SaveSlots),
 		GameSections: game.Sections,
 		Skipped:      append(append([]string{}, plan.Skipped...), game.Skipped...),
+	}
+	for _, wallet := range plan.Wallets {
+		preview.Wallets += len(wallet)
 	}
 	for _, items := range plan.Items {
 		preview.Items += len(items)

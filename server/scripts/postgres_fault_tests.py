@@ -29,14 +29,17 @@ def seed_backup_probe(database):
         VALUES ('{probe}', '{probe}@example.test', '备份探针', decode('0001ff', 'hex'));
         INSERT INTO characters (id, account_id, name, template_key, save_data, save_version)
         VALUES ('{probe}', '{probe}', '角色备份', 'vanguard', '{{"score":9007199254740993}}', 9223372036854775825);
-        INSERT INTO wallets (character_id, gold) VALUES ('{probe}', 140);
+        INSERT INTO wallets (character_id, currency_key, balance) VALUES ('{probe}', 'gold', 140), ('{probe}', 'backup-credit', 8);
         INSERT INTO item_stacks (character_id, item_key, quantity) VALUES ('{probe}', 'backup-item', 9);
         INSERT INTO room_reward_results (id, room_id, room_epoch, tick, mode_key, digest)
         VALUES ('{probe}', '{probe}', 18446744073709551615, 45, 'arena', decode(repeat('a3', 32), 'hex'));
         INSERT INTO room_reward_receipts (result_id, character_id, gold, item_key, quantity)
         VALUES ('{probe}', '{probe}', 140, 'backup-item', 9);
-        INSERT INTO asset_ledger (character_id, source, receipt_id, gold_delta, item_key, item_delta)
-        VALUES ('{probe}', 'backup-probe', '{probe}', 140, 'backup-item', 9);
+        WITH event AS (
+            INSERT INTO asset_ledger (character_id, source, receipt_id, wallet_delta_count, item_key, item_delta)
+            VALUES ('{probe}', 'backup-probe', '{probe}', 2, 'backup-item', 9) RETURNING id
+        ) INSERT INTO asset_ledger_wallet_deltas (ledger_id, currency_key, delta)
+        SELECT id, key, amount FROM event CROSS JOIN (VALUES ('gold', 140), ('backup-credit', 8)) AS entry(key, amount);
         COMMIT;
     """)
 
@@ -51,7 +54,7 @@ def check_backup_restore(database, directory):
     restore(database.command, restored_database, path)
     statements = """
         SELECT id, name, save_data, save_version FROM characters ORDER BY id;
-        SELECT * FROM wallets ORDER BY character_id;
+        SELECT * FROM wallets ORDER BY character_id, currency_key;
         SELECT * FROM item_stacks ORDER BY character_id, item_key;
         SELECT * FROM room_reward_results ORDER BY id;
         SELECT * FROM room_reward_receipts ORDER BY result_id, character_id;
@@ -70,6 +73,7 @@ def check_backup_restore(database, directory):
         SELECT * FROM guild_members ORDER BY guild_id, account_id;
         SELECT * FROM platform_purchases ORDER BY provider_key, order_id;
         SELECT * FROM asset_ledger ORDER BY id;
+        SELECT * FROM asset_ledger_wallet_deltas ORDER BY ledger_id, currency_key;
         SELECT * FROM account_notes ORDER BY id;
         SELECT * FROM operator_grants ORDER BY id;
         SELECT last_value, is_called FROM asset_ledger_id_seq;

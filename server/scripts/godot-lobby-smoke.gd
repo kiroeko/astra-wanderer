@@ -197,13 +197,15 @@ func check_community(lobby):
         return false
 
     tabs.current_tab = 3
-    var wallet = tabs.find_child("Wallet", true, false)
+    var wallet = tabs.find_child("WalletBalances", true, false)
     var offers = tabs.find_child("TradeOffers", true, false)
-    if not await until(func(): return "12 金币" in wallet.text and offers.item_count > 0 and "smoke-pearl" in offers.get_item_text(0)):
+    if not await until(func():
+        return has_smoke_wallet(wallet, "12 金币") and offers.item_count > 0 and "smoke-pearl" in offers.get_item_text(0)
+    ):
         fail("The backpack or incoming trade offer was missing.")
         return false
     tabs.find_child("AcceptTrade", true, false).pressed.emit()
-    if not await until(func(): return "5 金币" in wallet.text and "已成交" in offers.get_item_text(0)):
+    if not await until(func(): return has_smoke_wallet(wallet, "5 金币") and "已成交" in offers.get_item_text(0)):
         fail("The player's trade did not settle in the Godot UI.")
         return false
     tabs.find_child("OfferTrade", true, false).pressed.emit()
@@ -223,6 +225,9 @@ func check_community(lobby):
         return false
     lobby.find_child("CommunityBack", true, false).pressed.emit()
     return true
+
+func has_smoke_wallet(wallet, gold_label):
+    return wallet.item_count == 2 and wallet.get_item_text(0) == gold_label and wallet.get_item_text(1) == "smoke-token · 4"
 
 func check_live_ops(lobby):
     lobby.get_node("%CommunityMenu").pressed.emit()

@@ -18,7 +18,7 @@
 
 ## 当前进度估计
 
-按目前 100 个适用能力组估算，已有 89 组通过验收。Go、HTTP 和 C# 提供的同一行为只计一组。运营流程在需要独立权限、审计及网页操作时单独计入。部分实现、尚缺联测或缺少相应运营操作的流程计入待完成。发行平台专属适配、浏览器和引擎专属工具、商业服务及与本项目已有方案等价的重复实现不计。分组粒度会影响比例。
+按目前 100 个适用能力组估算，已有 91 组通过验收。Go、HTTP 和 C# 提供的同一行为只计一组。运营流程在需要独立权限、审计及网页操作时单独计入。部分实现、尚缺联测或缺少相应运营操作的流程计入待完成。发行平台专属适配、浏览器和引擎专属工具、商业服务及与本项目已有方案等价的重复实现不计。分组粒度会影响比例。
 
 | 能力分组 | 通过 / 适用估计 | 尚待验收的主要范围 |
 | --- | ---: | --- |
@@ -26,7 +26,7 @@
 | 实时网络与房间扩展 | 15 / 15 | 当前估算的能力组均已验收。细项状态及部署差异见核心对照。[Colyseus 核心](COLYSEUS.md) |
 | 大厅、匹配和队伍 | 11 / 11 | 当前估算的能力组均已验收。特定匹配扩展及行为差异见上游细项。[匹配验收](../MATCHMAKING.md#队列监控) |
 | 账号与社区 | 13 / 13 | 目前纳入估算的能力组已通过验收。细项状态见上游 RPC 对照。[Nakama 玩家能力](NAKAMA_PLAYER.md) |
-| 持久化与经济 | 10 / 12 | 通用钱包键和具名钱包参与的多资源提交。[Nakama 运行时](NAKAMA_RUNTIME.md) |
+| 持久化与经济 | 12 / 12 | 当前估算的能力组均已验收。账本附注及上游扩展接口逐条状态另见明细。[Nakama 运行时](NAKAMA_RUNTIME.md) |
 | 排名、赛事与配置 | 9 / 11 | 历史成绩的结算后处理、业务动态分群。[Colyseus 数据服务](COLYSEUS.md#配置状态同步平台服务和客户端配套) |
 | 运营工作流 | 17 / 17 | 目前纳入估算的能力组已通过验收。细项状态见上游接口对照。[Nakama 运营能力](NAKAMA_CONSOLE.md) · [运营台](../../admin/README.md) |
 | 基础设施与工具 | 4 / 9 | 通用诊断和负载报告、目录规模及网络劣化验收、已采用组件的覆盖核查。[Colyseus 配套工具](COLYSEUS_COMPANIONS.md) |
@@ -61,7 +61,8 @@
 | 作者编辑与撤回聊天 | 对照 Nakama `ChannelMessageUpdate` 和 `ChannelMessageRemove` 的作者操作。双节点验证原 ID、内容时间戳、权限和幂等发送。客户端通过现有频道更新提示重新读取当前页。[入口](../../../server/platform/backend/http_social.go) |
 | 角色附近名次 | 对照 Nakama `ListLeaderboardRecordsAroundOwner` 和 Colyseus CL-D07。验证同分稳定排序、榜单边缘、绝对位次和无成绩响应。胜场榜的评分类型仍按现有规则。[入口](../../../server/platform/backend/http_leaderboards.go) |
 | 受信房间请求与回执 | 对照 Nakama `MatchSignal`。受信 Go 调用路由到房间权威宿主，按 tick 串行执行。双节点、超时、排队、持久提交失败及回放均有单独验证。[房间 API](../../../server/platform/backend/room_signal.go) · [核心回归](../../../server/platform/netcode/room_signal_test.go) |
-| 账号、对象、角色金币组合事务 | 对照 Nakama `MultiUpdate`。真实 PostgreSQL 验证最后一项余额不足时整体回滚、并发提交相同请求只入账一次，以及并发奖励交付。当前资产字段是现有金币钱包。[实现](../../../server/platform/backend/multi_update.go) |
+| 具名角色钱包、流水和运营查询 | 对照 Nakama `WalletUpdate` 和 `WalletsUpdate`。有符号余额变更、流水、补发、归档和对账使用相同的币种键。PG 验证扣款竞争、零余额移除和账本失败回滚，真实双宿主与 Godot 验证金币交易保留其他币种余额和运营回执。[钱包协议](../DATA.md#钱包与资产流水) · [并发回归](../../../server/platform/backend/wallet_postgres_test.go) |
+| 账号、对象、具名钱包组合事务 | 对照 Nakama `MultiUpdate`。真实 PostgreSQL 验证两个角色跨币种修改与资料、对象、索引一起提交，余额不足时整批回滚，重排请求跨宿主复用原收据。并发奖励交付沿用同一锁序，账号删除后共享收据只保留其他参与者的明细。[实现](../../../server/platform/backend/multi_update.go) · [回归](../../../server/platform/backend/multi_update_postgres_test.go) |
 | 运行中移交队长、移除成员、解散队伍 | 对照 Nakama `party_promote`、`party_remove` 和 `party_close` 的成员管理行为。双宿主验证旧队长失权、成员移除、邀请失效与排队票撤销。[实现](../../../server/platform/backend/party_leadership.go) |
 | 按票据 ID 取消排队 | 对照 Nakama `matchmaker_remove`。双宿主验证旧票的延迟取消请求不会撤销随后创建的票。[入口](../../../server/platform/backend/http_parties.go) |
 | 按条件找房或建房 | 对照 Colyseus CL-M02 和 CL-M09。已有可加入房优先，同筛选请求跨宿主协调。迟到的远端创建请求要持有有效的建房权，已有票据可按原席重试。[实现](../../../server/platform/backend/room_join.go) |

@@ -3,9 +3,11 @@ package backend
 import (
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"testing"
 	"time"
@@ -27,6 +29,9 @@ func TestPostgresMultiUpdateRollsBackAndReplays(t *testing.T) {
 		return character
 	}
 	first, second := newCharacter("First"), newCharacter("Second")
+	if first.ID > second.ID {
+		first, second = second, first
+	}
 	marker := StorageIndex{Name: "marker", Path: "marker", Kind: "string"}
 	collection := StorageCollection{Key: "multi-" + rand.Text(), Indexes: []StorageIndex{marker}}
 	if err := store.registerStorageIndexes(ctx, collection); err != nil {
@@ -50,7 +55,11 @@ func TestPostgresMultiUpdateRollsBackAndReplays(t *testing.T) {
 			{Collection: collection, Owner: account.ID, Key: newObject.Key, Value: json.RawMessage(`{"marker":"after"}`)},
 		},
 		Deletes: []StorageDeleteRequest{{StorageObjectRef: StorageObjectRef{Collection: collection.Key, Owner: account.ID, Key: removed.Key}, Revision: removed.Revision}},
-		Gold:    []GoldWalletUpdate{{CharacterID: first.ID, Delta: 10}, {CharacterID: second.ID, Delta: -1}},
+		Wallets: []WalletUpdate{
+			{CharacterID: first.ID, Currency: GoldCurrency, Delta: 10},
+			{CharacterID: first.ID, Currency: "gem", Delta: 7},
+			{CharacterID: second.ID, Currency: "gem", Delta: -1},
+		},
 	}
 	if _, err := store.MultiUpdate(ctx, request); !errors.Is(err, ErrConflict) {
 		t.Fatalf("expected insufficient balance, got %v", err)
@@ -72,17 +81,18 @@ func TestPostgresMultiUpdateRollsBackAndReplays(t *testing.T) {
 		}
 		return objects.Objects
 	}
-	checkWallet := func(character Character, gold int64, entries int) {
+	checkWallet := func(character Character, wallet WalletAmounts, entries int) {
 		t.Helper()
 		bag, err := store.Inventory(ctx, account.ID, character.ID)
-		if err != nil || bag.Gold != gold {
+		if err != nil || !maps.Equal(bag.Currencies, wallet) {
 			t.Fatalf("wallet %s: %+v, %v", character.ID, bag, err)
 		}
 		ledger, err := assetHistory(ctx, store.db, character.ID, 0)
 		if err != nil || len(ledger) != entries {
 			t.Fatalf("ledger %s: %+v, %v", character.ID, ledger, err)
 		}
-		if entries == 1 && (ledger[0].Source != multiUpdateSource || ledger[0].ReceiptID != request.RequestKey || ledger[0].GoldDelta != gold) {
+		if entries == 1 && (ledger[0].Source != multiUpdateSource || ledger[0].ReceiptID != request.RequestKey ||
+			!maps.Equal(ledger[0].CurrencyDeltas, wallet)) {
 			t.Fatalf("ledger does not identify the balance change: %+v", ledger)
 		}
 	}
@@ -91,8 +101,8 @@ func TestPostgresMultiUpdateRollsBackAndReplays(t *testing.T) {
 		len(indexed("after")) != 0 {
 		t.Fatalf("profile, storage, or indices were partially changed: %+v", before)
 	}
-	checkWallet(first, 0, 0)
-	checkWallet(second, 0, 0)
+	checkWallet(first, nil, 0)
+	checkWallet(second, nil, 0)
 	var receipts int
 	if err := store.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM multi_update_receipts WHERE request_key = $1", request.RequestKey).
 		Scan(&receipts); err != nil || receipts != 0 {
@@ -101,7 +111,7 @@ func TestPostgresMultiUpdateRollsBackAndReplays(t *testing.T) {
 
 	// The failed transaction released the key. Concurrent attempts of the
 	// corrected request must observe exactly the same committed response.
-	request.Gold[1].Delta = 3
+	request.Wallets[2].Delta = 3
 	type outcome struct {
 		result MultiUpdateResult
 		err    error
@@ -117,25 +127,32 @@ func TestPostgresMultiUpdateRollsBackAndReplays(t *testing.T) {
 	}
 	close(start)
 	left, right := <-replies, <-replies
+	wantWallets := []WalletChange{
+		{CharacterID: first.ID, Currency: "gem", Current: 7},
+		{CharacterID: first.ID, Currency: GoldCurrency, Current: 10},
+		{CharacterID: second.ID, Currency: "gem", Current: 3},
+	}
 	if left.err != nil || right.err != nil || !slices.Equal(left.result.Writes, right.result.Writes) ||
-		!slices.Equal(left.result.Gold, right.result.Gold) || len(left.result.Writes) != 2 || len(left.result.Gold) != 2 {
+		!slices.Equal(left.result.Wallets, right.result.Wallets) || len(left.result.Writes) != 2 || !slices.Equal(left.result.Wallets, wantWallets) {
 		t.Fatalf("concurrent retries returned different results: %+v, %+v", left, right)
 	}
-	checkWallet(first, 10, 1)
-	checkWallet(second, 3, 1)
+	checkWallet(first, WalletAmounts{GoldCurrency: 10, "gem": 7}, 1)
+	checkWallet(second, WalletAmounts{"gem": 3}, 1)
 	if displayName() != "After" || len(indexed("before")) != 0 || len(indexed("after")) != 2 {
 		t.Fatal("successful combination failed to update records and indices together")
 	}
 	request.Writes[0].Collection.Validate = func(json.RawMessage) error { return ErrInvalid }
+	slices.Reverse(request.Wallets)
+	slices.Reverse(request.Writes)
 	replayed, err := peer.MultiUpdate(ctx, request)
-	if err != nil || !slices.Equal(left.result.Writes, replayed.Writes) || !slices.Equal(left.result.Gold, replayed.Gold) {
-		t.Fatalf("completed retry was evaluated under a new policy: %+v, %v", replayed, err)
+	if err != nil || !slices.Equal(left.result.Writes, replayed.Writes) || !slices.Equal(left.result.Wallets, replayed.Wallets) {
+		t.Fatalf("reordered retry did not replay under a new validation policy: %+v, %v", replayed, err)
 	}
-	request.Gold[1].Delta = 4
+	request.Wallets[0].Delta = 4
 	if _, err := peer.MultiUpdate(ctx, request); !errors.Is(err, ErrConflict) {
 		t.Fatalf("altered combination reused a successful request key: %v", err)
 	}
-	checkWallet(second, 3, 1)
+	checkWallet(second, WalletAmounts{"gem": 3}, 1)
 }
 
 func TestPostgresMultiUpdateAndNotifyingRoomRewardsShareLockOrder(t *testing.T) {
@@ -158,7 +175,7 @@ func TestPostgresMultiUpdateAndNotifyingRoomRewardsShareLockOrder(t *testing.T) 
 			_, err := store.MultiUpdate(ctx, MultiUpdateRequest{
 				RequestKey: fmt.Sprintf("%s.%d", account.ID, i),
 				Profiles:   []AccountDisplayNameUpdate{{AccountID: account.ID, DisplayName: "After"}},
-				Gold:       []GoldWalletUpdate{{CharacterID: character.ID, Delta: 1}},
+				Wallets:    []WalletUpdate{{CharacterID: character.ID, Currency: GoldCurrency, Delta: 1}},
 			})
 			if err != nil {
 				finished <- err
@@ -189,11 +206,73 @@ func TestPostgresMultiUpdateAndNotifyingRoomRewardsShareLockOrder(t *testing.T) 
 		}
 	}
 	wallet, err := store.Inventory(ctx, account.ID, character.ID)
-	if err != nil || wallet.Gold != count*3 {
+	if err != nil || wallet.Currencies[GoldCurrency] != count*3 {
 		t.Fatalf("combined wallet returned %+v, %v", wallet, err)
 	}
 	notes, err := store.Notifications(ctx, account.ID, 0, false)
 	if err != nil || len(notes) != count {
 		t.Fatalf("reward notifications returned %d records, %v", len(notes), err)
+	}
+}
+
+func TestPostgresMultiUpdateReplaysReceiptWhenTargetPurgesAfterPreflight(t *testing.T) {
+	store, peer := testPostgresStore(t), testPostgresStore(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	target := accountPurgeTestCharacter(t, store, "Departing")
+	survivor := accountPurgeTestCharacter(t, store, "Remaining")
+	collection := StorageCollection{Key: "multi-purge-" + rand.Text()}
+	operation := MultiUpdateRequest{
+		RequestKey: rand.Text(),
+		Writes:     []StorageWriteRequest{{Collection: collection, Owner: target.AccountID, Key: "save", Value: json.RawMessage(`{}`)}},
+		Wallets: []WalletUpdate{
+			{CharacterID: target.ID, Currency: "gem", Delta: 3},
+			{CharacterID: survivor.ID, Currency: "gem", Delta: 5},
+		},
+	}
+	preflight, resume := make(chan struct{}), make(chan struct{})
+	retry := operation
+	retry.Writes = slices.Clone(operation.Writes)
+	retry.Writes[0].Collection.Validate = func(json.RawMessage) error {
+		close(preflight)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-resume:
+			return nil
+		}
+	}
+	result := make(chan error, 1)
+	go func() {
+		got, err := peer.MultiUpdate(ctx, retry)
+		want := []WalletChange{{CharacterID: survivor.ID, Currency: "gem", Current: 5}}
+		if err == nil && (!slices.Equal(got.Wallets, want) || len(got.Writes) != 0) {
+			err = fmt.Errorf("replay did not return the scrubbed receipt: %+v", got)
+		}
+		result <- err
+	}()
+	select {
+	case <-preflight:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if _, err := store.MultiUpdate(ctx, operation); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.ExecContext(ctx, `UPDATE accounts SET deletion_requested_at = statement_timestamp() WHERE id = $1`, target.AccountID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := peer.MultiUpdate(ctx, MultiUpdateRequest{RequestKey: rand.Text(), Wallets: operation.Wallets}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("a new batch modified an account pending deletion: %v", err)
+	}
+	_, err := InTx(ctx, store, func(tx *sql.Tx) (struct{}, error) {
+		return struct{}{}, purgeAccountData(ctx, tx, target.AccountID, nil)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	close(resume)
+	if err := <-result; err != nil {
+		t.Fatal(err)
 	}
 }

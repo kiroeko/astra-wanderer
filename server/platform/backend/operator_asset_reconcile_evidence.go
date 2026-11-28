@@ -5,13 +5,11 @@ import (
 	"database/sql"
 )
 
-// Check receipts that retain independent amounts. Check from receipts to the
-// ledger because a counterparty's removal can leave valid historical entries.
+// Some domain receipts can disappear when a counterparty is erased. Check
+// surviving receipts against the ledger. MultiUpdate also retains proof for
+// every surviving character, so check those events in both directions.
 func readAssetReceiptIssues(ctx context.Context, tx *sql.Tx, character string) ([]string, error) {
-	rows, err := tx.QueryContext(ctx, `WITH evidence(issue, source, receipt, gold, item, quantity) AS (
-		SELECT 'grant_evidence', 'grant', id, gold, item_key, quantity
-			FROM operator_grants WHERE character_id = $1
-		UNION ALL
+	rows, err := tx.QueryContext(ctx, `WITH gold_receipts(issue, source, receipt, gold, item, quantity) AS (
 		SELECT 'room_reward_evidence', '', result_id, gold, item_key, quantity
 			FROM room_reward_receipts WHERE character_id = $1
 		UNION ALL
@@ -26,12 +24,49 @@ func readAssetReceiptIssues(ctx context.Context, tx *sql.Tx, character string) (
 		UNION ALL
 		SELECT 'tournament_evidence', 'tournament', id, reward_gold, reward_item, reward_qty
 			FROM tournaments WHERE winner_id = $1 AND settled_at IS NOT NULL
+	), wallet_receipt_rows AS (
+		SELECT r.request_key,
+			CASE WHEN jsonb_typeof(w.value->'currency') = 'string' THEN w.value->>'currency' END AS currency,
+			CASE WHEN jsonb_typeof(w.value->'previous') = 'number' THEN (w.value->>'previous')::numeric END AS previous_balance,
+			CASE WHEN jsonb_typeof(w.value->'current') = 'number' THEN (w.value->>'current')::numeric END AS current_balance
+		FROM multi_update_receipts r
+		CROSS JOIN LATERAL jsonb_array_elements(CASE
+			WHEN jsonb_typeof(r.response_data #> '{result,wallets}') = 'array'
+			THEN r.response_data #> '{result,wallets}' ELSE '[]'::jsonb END) w(value)
+		WHERE (r.response_data #> '{result,wallets}') @> jsonb_build_array(jsonb_build_object('character_id', $1::text))
+			AND w.value->>'character_id' = $1
+	), wallet_receipt_deltas AS (
+		SELECT request_key, currency, CASE WHEN previous_balance BETWEEN 0 AND $3::numeric
+			AND current_balance BETWEEN 0 AND $3::numeric
+			AND previous_balance = trunc(previous_balance) AND current_balance = trunc(current_balance)
+			AND previous_balance <> current_balance THEN current_balance - previous_balance END AS delta
+		FROM wallet_receipt_rows
+	), evidence(issue, source, receipt, deltas, item, quantity) AS (
+		SELECT issue, source, receipt, CASE WHEN gold = 0 THEN '{}'::jsonb ELSE jsonb_build_object($2::text, gold) END,
+			item, quantity FROM gold_receipts
+		UNION ALL
+		SELECT 'grant_evidence', 'grant', id, currency_deltas, item_key, quantity
+			FROM operator_grants WHERE character_id = $1
+		UNION ALL
+		SELECT 'multi_update_evidence', $4::text, request_key,
+			CASE WHEN COUNT(*) = COUNT(DISTINCT currency) AND COUNT(*) = COUNT(delta)
+				THEN jsonb_object_agg(currency, delta) FILTER (WHERE currency IS NOT NULL) END,
+			'', 0 FROM wallet_receipt_deltas GROUP BY request_key
+	), matched AS MATERIALIZED (
+		SELECT e.issue, l.id AS ledger_id FROM evidence e
+		LEFT JOIN asset_ledger l ON l.character_id = $1 AND l.receipt_id = e.receipt
+			AND (e.source = '' OR l.source = e.source)
+			AND l.item_key = e.item AND l.item_delta = e.quantity
+			AND e.deltas = COALESCE((SELECT jsonb_object_agg(d.currency_key, d.delta)
+				FROM asset_ledger_wallet_deltas d WHERE d.ledger_id = l.id), '{}'::jsonb)
 	)
-	SELECT DISTINCT e.issue FROM evidence e
-	LEFT JOIN asset_ledger l ON l.character_id = $1 AND l.receipt_id = e.receipt
-		AND (e.source = '' OR l.source = e.source)
-		AND l.gold_delta = e.gold AND l.item_key = e.item AND l.item_delta = e.quantity
-	WHERE l.id IS NULL ORDER BY e.issue`, character)
+	SELECT issue FROM matched WHERE ledger_id IS NULL
+	UNION
+	SELECT 'multi_update_evidence' FROM asset_ledger l
+	WHERE l.character_id = $1 AND l.source = $4 AND NOT EXISTS (
+		SELECT 1 FROM matched m WHERE m.ledger_id = l.id AND m.issue IN ('multi_update_evidence', 'room_reward_evidence')
+	)
+	ORDER BY issue`, character, GoldCurrency, maxWalletBalance, multiUpdateSource)
 	if err != nil {
 		return nil, err
 	}

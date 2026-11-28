@@ -41,8 +41,8 @@ internal static class GameplayRuleChecks
             client.Update();
             await Task.Delay(25, stop);
             inventory = await api.InventoryAsync(character.Id, stop);
-        } while (inventory.Gold == 0);
-        if (inventory.Gold != 41 || inventory.Items is not [{ Key: "pilot-medal", Quantity: 3 }])
+        } while (inventory.CurrencyBalance("gold") == 0);
+        if (inventory.CurrencyBalance("gold") != 41 || inventory.Items is not [{ Key: "pilot-medal", Quantity: 3 }])
             throw new InvalidOperationException("The authoritative victory did not commit the configured payout.");
         await api.LeaveAsync(room.Id, character.Id, stop);
         await api.CloseRoomAsync(room.Id, stop);

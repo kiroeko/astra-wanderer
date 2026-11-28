@@ -109,7 +109,7 @@ func TestPostgresFarmSerializesAssetsWithReconciliation(t *testing.T) {
 	drop := rand.Text()
 	exec(`INSERT INTO exploration_drops (id, room_id, map_key, character_id, position_x, position_z, item_key, quantity,
 		experience, expires_at, claimed_at) VALUES ($1, 'room', 'map', $2, 0, 0, 'ore', 2, 0, now(), now())`, drop, character.ID)
-	exec(`INSERT INTO asset_ledger (character_id, source, receipt_id, gold_delta, item_key, item_delta)
+	exec(`INSERT INTO asset_ledger (character_id, source, receipt_id, wallet_delta_count, item_key, item_delta)
 		VALUES ($1, 'loot', $2, 0, 'ore', 2)`, character.ID, drop)
 	read := func() []string {
 		t.Helper()
@@ -124,6 +124,15 @@ func TestPostgresFarmSerializesAssetsWithReconciliation(t *testing.T) {
 	if issues := read(); len(issues) != 0 {
 		t.Fatalf("valid farm and loot receipts would block reconciliation: %v", issues)
 	}
+	exec(`INSERT INTO asset_ledger_wallet_deltas (ledger_id, currency_key, delta)
+		SELECT id, 'shard', 1 FROM asset_ledger WHERE source = 'loot' AND character_id = $1 AND receipt_id = $2`,
+		character.ID, drop)
+	if issues := read(); !slices.Equal(issues, []string{"loot_evidence"}) {
+		t.Fatalf("an item-only receipt authorized an unexpected currency line: %v", issues)
+	}
+	exec(`DELETE FROM asset_ledger_wallet_deltas d USING asset_ledger l
+		WHERE d.ledger_id = l.id AND l.source = 'loot' AND l.character_id = $1 AND l.receipt_id = $2`,
+		character.ID, drop)
 	exec(`DELETE FROM asset_ledger WHERE source = 'farm' AND character_id = $1`, character.ID)
 	exec(`UPDATE asset_ledger SET item_delta = 1 WHERE source = 'loot' AND character_id = $1 AND receipt_id = $2`, character.ID, drop)
 	if issues := read(); !slices.Equal(issues, []string{"farm_evidence", "loot_evidence"}) {

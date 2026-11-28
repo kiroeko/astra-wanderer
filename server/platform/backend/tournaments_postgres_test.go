@@ -106,7 +106,7 @@ func TestPostgresTournamentWaitsForDurableResultsAndSettlesOnce(t *testing.T) {
 		}
 	}
 	assets, err := store.Inventory(ctx, winner.AccountID, winner.ID)
-	if err != nil || assets.Gold != 75 || len(assets.Items) != 2 || assets.Items[1] != event.RewardItem {
+	if err != nil || assets.Currencies[GoldCurrency] != 75 || len(assets.Items) != 2 || assets.Items[1] != event.RewardItem {
 		t.Fatalf("wrong championship payout: %v %v", assets, err)
 	}
 	var stillPending int

@@ -14,6 +14,11 @@ import (
 
 const assetReconcilePermission = "characters.reconcile"
 
+const (
+	currencyAssetKind = "currency"
+	itemAssetKind     = "item"
+)
+
 var errAssetReconciliationUnavailable = &HTTPError{
 	Status: http.StatusConflict, Code: "asset_reconciliation_unavailable",
 	Message: "the report has no repairable differences",
@@ -24,6 +29,7 @@ var errAssetReconciliationUnavailable = &HTTPError{
 type AssetReconciliationEvidence func(context.Context, *sql.Tx, string) ([]string, error)
 
 type assetReconciliationDifference struct {
+	Kind     string `json:"kind"`
 	Asset    string `json:"asset"`
 	Actual   string `json:"actual"`
 	Expected string `json:"expected"`
@@ -216,7 +222,7 @@ func (a *API) readAssetReconciliation(ctx context.Context, tx *sql.Tx, owner, ch
 		AccountID: owner, CharacterID: character, Status: "balanced",
 		Differences: make([]assetReconciliationDifference, 0), Issues: make([]string, 0),
 	}
-	rows, err := tx.QueryContext(ctx, assetProjectionStatement, character)
+	rows, err := tx.QueryContext(ctx, assetProjectionStatement, character, maxWalletBalance, maxWalletCurrencies-1, GoldCurrency)
 	if err != nil {
 		return report, err
 	}
@@ -226,13 +232,24 @@ func (a *API) readAssetReconciliation(ctx context.Context, tx *sql.Tx, owner, ch
 	for rows.Next() {
 		var entry assetProjectionEntry
 		var validBounds bool
-		if err := rows.Scan(&entry.Asset, &entry.Actual, &entry.Expected, &entry.LedgerEntries,
-			&count, &latest, &malformed, &validBounds); err != nil {
+		var malformedLedger bool
+		if err := rows.Scan(&entry.Kind, &entry.Asset, &entry.Actual, &entry.Expected, &entry.LedgerEntries,
+			&count, &latest, &malformedLedger, &validBounds); err != nil {
 			rows.Close()
 			return report, err
 		}
-		missing = missing || (entry.LedgerEntries == 0 && entry.Actual != "0")
+		malformed = malformed || malformedLedger
 		outOfBounds = outOfBounds || !validBounds
+		if entry.Kind == "" {
+			continue
+		}
+		switch entry.Kind {
+		case currencyAssetKind:
+			malformed = malformed || !validCurrencyKey(entry.Asset)
+		case itemAssetKind:
+			malformed = malformed || !ValidKey(entry.Asset, 64)
+		}
+		missing = missing || (entry.LedgerEntries == 0 && entry.Actual != "0")
 		entries = append(entries, entry)
 		if entry.Actual != entry.Expected {
 			report.Differences = append(report.Differences, entry.assetReconciliationDifference)
@@ -288,44 +305,49 @@ func (a *API) readAssetReconciliation(ctx context.Context, tx *sql.Tx, owner, ch
 }
 
 const assetProjectionStatement = `WITH ledger AS MATERIALIZED (
-	SELECT id, gold_delta, item_key, item_delta FROM asset_ledger WHERE character_id = $1
+	SELECT id, wallet_delta_count, item_key, item_delta FROM asset_ledger WHERE character_id = $1
+), currency_lines AS MATERIALIZED (
+	SELECT d.ledger_id, d.currency_key, d.delta FROM ledger l
+	JOIN asset_ledger_wallet_deltas d ON d.ledger_id = l.id
+), counts AS (
+	SELECT ledger_id, COUNT(*) AS entries,
+		BOOL_OR(delta = 0 OR delta NOT BETWEEN -($2::bigint) AND $2::bigint) AS malformed
+	FROM currency_lines GROUP BY ledger_id
 ), totals AS (
-	SELECT '' AS asset, COALESCE(SUM(gold_delta), 0) AS balance,
-		COUNT(*) FILTER (WHERE gold_delta <> 0) AS entries FROM ledger
+	SELECT 'currency' AS kind, currency_key AS asset, SUM(delta) AS balance, COUNT(*) AS entries
+	FROM currency_lines GROUP BY currency_key
 	UNION ALL
-	SELECT item_key, SUM(item_delta), COUNT(*) FILTER (WHERE item_delta <> 0)
+	SELECT 'item', item_key, SUM(item_delta), COUNT(*) FILTER (WHERE item_delta <> 0)
 	FROM ledger WHERE item_key <> '' GROUP BY item_key
 ), held AS (
-	SELECT '' AS asset, gold AS balance FROM wallets WHERE character_id = $1
+	SELECT 'currency' AS kind, currency_key AS asset, balance FROM wallets WHERE character_id = $1
 	UNION ALL
-	SELECT item_key, quantity FROM item_stacks WHERE character_id = $1 AND item_key <> ''
+	SELECT 'item', item_key, quantity FROM item_stacks WHERE character_id = $1
 ), metadata AS (
-	SELECT COUNT(*) AS count, COALESCE(MAX(id), 0) AS latest,
-		COALESCE(BOOL_OR((item_key = '') <> (item_delta = 0)
-			OR (item_key <> '' AND item_key !~ '^[A-Za-z0-9_.-]{1,64}$')
-			OR (gold_delta = 0 AND item_delta = 0)
-			OR gold_delta NOT BETWEEN -1000000000000 AND 1000000000000
-			OR item_delta NOT BETWEEN -1000000000000 AND 1000000000000), FALSE)
-		OR EXISTS (
-			SELECT 1 FROM item_stacks WHERE character_id = $1 AND item_key !~ '^[A-Za-z0-9_.-]{1,64}$'
-		) AS malformed
-	FROM ledger
+	SELECT COUNT(*) AS count, COALESCE(MAX(l.id), 0) AS latest,
+		COALESCE(BOOL_OR((l.item_key = '') <> (l.item_delta = 0)
+			OR (l.wallet_delta_count = 0 AND l.item_delta = 0)
+			OR l.item_delta NOT BETWEEN -($2::bigint) AND $2::bigint
+			OR l.wallet_delta_count <> COALESCE(c.entries, 0)
+			OR COALESCE(c.malformed, FALSE)), FALSE) AS malformed,
+		(SELECT COUNT(*) FROM totals t WHERE t.kind = 'currency' AND t.asset <> $4 AND t.balance > 0)
+			<= $3::bigint AS allowed_currency_count
+	FROM ledger l LEFT JOIN counts c ON c.ledger_id = l.id
 )
-SELECT COALESCE(t.asset, h.asset), COALESCE(h.balance, 0)::text, COALESCE(t.balance, 0)::text,
+SELECT COALESCE(t.kind, h.kind, ''), COALESCE(t.asset, h.asset, ''),
+	COALESCE(h.balance, 0)::text, COALESCE(t.balance, 0)::text,
 	COALESCE(t.entries, 0), m.count, m.latest, m.malformed,
-	COALESCE(t.balance, 0) BETWEEN 0 AND 1000000000000
-FROM totals t FULL JOIN held h ON h.asset = t.asset CROSS JOIN metadata m
-ORDER BY COALESCE(t.asset, h.asset) COLLATE "C"`
+	m.allowed_currency_count AND COALESCE(t.balance, 0) BETWEEN 0 AND $2::bigint
+FROM metadata m LEFT JOIN (totals t FULL JOIN held h ON h.kind = t.kind AND h.asset = t.asset) ON TRUE
+ORDER BY COALESCE(t.kind, h.kind) COLLATE "C", COALESCE(t.asset, h.asset) COLLATE "C"`
 
 func rebuildAssetBalance(ctx context.Context, tx *sql.Tx, character string, difference assetReconciliationDifference) error {
 	expected, err := strconv.ParseInt(difference.Expected, 10, 64)
 	if err != nil {
 		return err
 	}
-	if difference.Asset == "" {
-		_, err := tx.ExecContext(ctx, `INSERT INTO wallets (character_id, gold) VALUES ($1, $2)
-			ON CONFLICT (character_id) DO UPDATE SET gold = EXCLUDED.gold`, character, expected)
-		return err
+	if difference.Kind == currencyAssetKind {
+		return setWalletBalance(ctx, tx, character, difference.Asset, expected)
 	}
 	if expected == 0 {
 		_, err := tx.ExecContext(ctx, `DELETE FROM item_stacks WHERE character_id = $1 AND item_key = $2`, character, difference.Asset)

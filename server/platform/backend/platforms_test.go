@@ -121,7 +121,7 @@ func TestPostgresPlatformIdentityAndExactlyOnceRedemption(t *testing.T) {
 		t.Fatalf("share of purchase receipts was inconsistent: %v %v", first, second)
 	}
 	inventory, err := store.Inventory(ctx, a.AccountID, a.ID)
-	if err != nil || inventory.Gold != 10 || len(inventory.Items) != 1 || inventory.Items[0] != config.Products["17"].Item {
+	if err != nil || inventory.Currencies[GoldCurrency] != 10 || len(inventory.Items) != 1 || inventory.Items[0] != config.Products["17"].Item {
 		t.Fatalf("purchase delivered an unexpected balance: %v %v", inventory, err)
 	}
 	if err := store.unlinkPlatform(ctx, a.AccountID, platform); err != nil {

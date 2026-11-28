@@ -139,7 +139,7 @@ func TestPostgresPublishedVictorySurvivesProcessLoss(t *testing.T) {
 	}
 	for _, character := range characters {
 		bag, err := recovery.Inventory(ctx, character.AccountID, character.ID)
-		if err != nil || bag.Gold != 25 || len(bag.Items) != 1 || bag.Items[0] != (backend.ItemStack{Key: "arena-medal", Quantity: 1}) {
+		if err != nil || bag.Currencies[backend.GoldCurrency] != 25 || len(bag.Items) != 1 || bag.Items[0] != (backend.ItemStack{Key: "arena-medal", Quantity: 1}) {
 			t.Fatalf("post-crash assets for %s: %+v, %v", character.ID, bag, err)
 		}
 		receipts, err := recovery.RewardReceipts(ctx, character.AccountID, character.ID)

@@ -17,7 +17,7 @@ type accountImportPlan struct {
 	Characters    []accountImportCharacter
 	Storage       []StorageWriteRequest
 	SaveSlots     []accountImportSaveSlot
-	Wallets       map[string]int64
+	Wallets       map[string]WalletAmounts
 	Items         map[string]map[string]int64
 	GameData      json.RawMessage
 	Skipped       []string
@@ -180,20 +180,31 @@ func (a *API) planImportedStorage(plan *accountImportPlan, rows []json.RawMessag
 }
 
 func planImportedBalances(plan *accountImportPlan, characters map[string]bool, wallets, items []json.RawMessage) error {
-	plan.Wallets = make(map[string]int64, len(wallets))
+	plan.Wallets = make(map[string]WalletAmounts, len(characters))
 	for index, row := range wallets {
 		var entry struct {
 			CharacterID string `json:"character_id"`
-			Gold        *int64 `json:"gold"`
+			Currency    string `json:"currency"`
+			Balance     int64  `json:"balance"`
 		}
 		if !decodeAccountArchive(row, &entry) || !characters[entry.CharacterID] ||
-			entry.Gold == nil || *entry.Gold < 0 || *entry.Gold > maxWalletGold {
+			!validCurrencyKey(entry.Currency) || entry.Balance <= 0 || entry.Balance > maxWalletBalance {
 			return invalidAccountImportRow("wallets", index)
 		}
-		if _, duplicate := plan.Wallets[entry.CharacterID]; duplicate {
+		balances := plan.Wallets[entry.CharacterID]
+		if balances == nil {
+			balances = make(WalletAmounts)
+			plan.Wallets[entry.CharacterID] = balances
+		}
+		// The current wallet always reserves one of its keys for gold.
+		activeKeys := len(balances)
+		if balances[GoldCurrency] == 0 {
+			activeKeys++
+		}
+		if balances[entry.Currency] != 0 || (entry.Currency != GoldCurrency && activeKeys >= maxWalletCurrencies) {
 			return invalidAccountImportRow("wallets", index)
 		}
-		plan.Wallets[entry.CharacterID] = *entry.Gold
+		balances[entry.Currency] = entry.Balance
 	}
 	plan.Items = make(map[string]map[string]int64, len(characters))
 	for index, row := range items {

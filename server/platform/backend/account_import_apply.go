@@ -52,7 +52,7 @@ func applyAccountImport(ctx context.Context, tx *sql.Tx, target, restoreID strin
 	}
 	for _, character := range plan.Characters {
 		id := mapping[character.ID]
-		if err := restoreAccountImportGold(ctx, tx, id, restoreID, plan.Wallets[character.ID]); err != nil {
+		if err := restoreAccountImportWallet(ctx, tx, id, restoreID, plan.Wallets[character.ID]); err != nil {
 			return nil, err
 		}
 		if err := restoreAccountImportItems(ctx, tx, id, restoreID, plan.Items[character.ID]); err != nil {
@@ -170,22 +170,27 @@ func restoreAccountImportSaveSlots(ctx context.Context, tx *sql.Tx, target strin
 	return nil
 }
 
-func restoreAccountImportGold(ctx context.Context, tx *sql.Tx, character, restoreID string, gold int64) error {
-	var previous int64
-	if err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT gold FROM wallets WHERE character_id = $1), 0)`,
-		character).Scan(&previous); err != nil {
-		return err
-	}
-	delta := gold - previous
-	if delta == 0 {
-		return nil
-	}
-	_, err := tx.ExecContext(ctx, `INSERT INTO wallets (character_id, gold) VALUES ($1, $2)
-		ON CONFLICT (character_id) DO UPDATE SET gold = EXCLUDED.gold`, character, gold)
+func restoreAccountImportWallet(ctx context.Context, tx *sql.Tx, character, restoreID string, wanted WalletAmounts) error {
+	previous, err := readWallet(ctx, tx, character)
 	if err != nil {
 		return err
 	}
-	return RecordAssets(ctx, tx, character, accountImportAssetSource, restoreID+"/gold", delta, ItemStack{})
+	changes := make(WalletAmounts, len(previous)+len(wanted))
+	for currency, balance := range previous {
+		if delta := wanted[currency] - balance; delta != 0 {
+			changes[currency] = delta
+		}
+	}
+	for currency, balance := range wanted {
+		if previous[currency] == 0 {
+			changes[currency] = balance
+		}
+	}
+	if len(changes) == 0 {
+		return nil
+	}
+	_, err = applyWalletAndRecord(ctx, tx, character, accountImportAssetSource, restoreID+"/wallet", changes, ItemStack{})
+	return err
 }
 
 func restoreAccountImportItems(ctx context.Context, tx *sql.Tx, character, restoreID string, items map[string]int64) error {
@@ -210,7 +215,7 @@ func restoreAccountImportItems(ctx context.Context, tx *sql.Tx, character, resto
 		WHERE before.quantity IS DISTINCT FROM wanted.quantity
 		ON CONFLICT (character_id, item_key) DO UPDATE SET quantity = EXCLUDED.quantity
 	)
-	INSERT INTO asset_ledger (character_id, source, receipt_id, gold_delta, item_key, item_delta)
+	INSERT INTO asset_ledger (character_id, source, receipt_id, wallet_delta_count, item_key, item_delta)
 	SELECT $1, $2, $3 || '/item/' || item_key, 0, item_key,
 		COALESCE(wanted.quantity, 0) - COALESCE(before.quantity, 0)
 	FROM before FULL JOIN wanted USING (item_key)

@@ -163,7 +163,7 @@ func (s *Service) applyFarmAction(ctx context.Context, tx *sql.Tx, world backend
 		if err := backend.AddItem(ctx, tx, input.Character, reward); err != nil {
 			return FarmReceipt{}, nil, err
 		}
-		if err := backend.RecordAssets(ctx, tx, input.Character, "farm", receipt.ID, 0, reward); err != nil {
+		if err := backend.RecordItemChange(ctx, tx, input.Character, "farm", receipt.ID, reward); err != nil {
 			return FarmReceipt{}, nil, err
 		}
 	}

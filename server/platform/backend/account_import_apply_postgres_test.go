@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"strings"
 	"testing"
@@ -71,15 +72,17 @@ func TestPostgresAccountImportRestoresOwnedStateAndLedger(t *testing.T) {
 	sourceSlot := putSlot(source, 0, `null`)
 	_, err := InTx(ctx, store, func(tx *sql.Tx) (struct{}, error) {
 		for _, character := range []string{match.ID, sourceMatch.ID} {
-			if err := addGold(ctx, tx, character, 70); err != nil {
-				return struct{}{}, err
-			}
 			for _, stack := range []ItemStack{{Key: "increase", Quantity: 7}, {Key: "remove", Quantity: 4}} {
 				if err := AddItem(ctx, tx, character, stack); err != nil {
 					return struct{}{}, err
 				}
 			}
-			if err := RecordAssets(ctx, tx, character, "fixture", "starting-balances", 70, ItemStack{Key: "increase", Quantity: 7}); err != nil {
+			balances := WalletAmounts{GoldCurrency: 70, "shard": 4}
+			if character == match.ID {
+				balances["expired"] = 11
+			}
+			if _, err := applyWalletAndRecord(ctx, tx, character, "fixture", "starting-balances",
+				balances, ItemStack{Key: "increase", Quantity: 7}); err != nil {
 				return struct{}{}, err
 			}
 		}
@@ -94,9 +97,20 @@ func TestPostgresAccountImportRestoresOwnedStateAndLedger(t *testing.T) {
 		t.Fatal(err)
 	}
 	api := &API{collections: collections, templates: map[string]CharacterTemplate{"fixture": {Key: "fixture"}}}
-	exported, err := api.prepareAccountImport(marshalAccountImportFixture(t, archive))
+	exported, _, preview, err := api.describeAccountImport(marshalAccountImportFixture(t, archive))
 	if err != nil || len(exported.SaveSlots) != 2 || exported.SaveSlots[0].Slot != 0 || exported.SaveSlots[1].Slot != 63 {
 		t.Fatalf("portable slots missing or out of order: %+v (%v)", exported.SaveSlots, err)
+	}
+	if len(archive.Wallets) != 2 || preview.Wallets != 2 ||
+		!maps.Equal(exported.Wallets[sourceMatch.ID], WalletAmounts{GoldCurrency: 70, "shard": 4}) {
+		t.Fatalf("named balances were not portable: %s", archive.Wallets)
+	}
+	var history struct {
+		CurrencyDeltas WalletAmounts `json:"currency_deltas"`
+	}
+	if len(archive.AssetLedger) != 1 || json.Unmarshal(archive.AssetLedger[0], &history) != nil ||
+		!maps.Equal(history.CurrencyDeltas, exported.Wallets[sourceMatch.ID]) {
+		t.Fatalf("export omitted historical currency amounts: %s", archive.AssetLedger)
 	}
 
 	restoreID := rand.Text()
@@ -109,7 +123,7 @@ func TestPostgresAccountImportRestoresOwnedStateAndLedger(t *testing.T) {
 		Storage: []StorageWriteRequest{{Collection: collection, Owner: source, Key: "replace", Revision: old.Revision,
 			Value: json.RawMessage(`{"tag":"portable"}`), Policy: &StoragePolicy{Read: StorageReadOwner, ServerWriteOnly: true}}},
 		SaveSlots: exported.SaveSlots,
-		Wallets:   map[string]int64{sourceMatch.ID: 20},
+		Wallets:   map[string]WalletAmounts{sourceMatch.ID: {GoldCurrency: 20, "shard": 9, "new-token": 5}},
 		Items:     map[string]map[string]int64{sourceMatch.ID: {"increase": 9, "new": 3, "remove": 0}},
 	}
 	apply := func(plan accountImportPlan, id string) (map[string]string, error) {
@@ -178,26 +192,32 @@ func TestPostgresAccountImportRestoresOwnedStateAndLedger(t *testing.T) {
 		t.Fatalf("new save slot did not carry the exported array: %+v (%v)", addedSlot, err)
 	}
 	inventory, err := store.Inventory(ctx, target, match.ID)
-	if err != nil || inventory.Gold != 20 || len(inventory.Items) != 2 {
+	if err != nil || !maps.Equal(inventory.Currencies, plan.Wallets[sourceMatch.ID]) || len(inventory.Items) != 2 {
 		t.Fatalf("incorrect absolute asset balances: %+v, %v", inventory, err)
 	}
 	ledger, err := assetHistory(ctx, store.db, match.ID, 0)
 	if err != nil || len(ledger) != 5 {
 		t.Fatalf("target ledger lost prior entries or omitted import deltas: %+v, %v", ledger, err)
 	}
-	deltas := make(map[string]int64)
+	itemDeltas := make(map[string]int64)
+	var walletDeltas WalletAmounts
 	for _, change := range ledger {
 		if change.Source == accountImportAssetSource {
-			deltas[change.Item.Key] = change.GoldDelta + change.Item.Quantity
+			if len(change.CurrencyDeltas) != 0 {
+				walletDeltas = change.CurrencyDeltas
+			} else {
+				itemDeltas[change.Item.Key] = change.Item.Quantity
+			}
 		}
 	}
-	if !maps.Equal(deltas, map[string]int64{"": -50, "increase": 2, "remove": -4, "new": 3}) {
-		t.Fatalf("unexpected asset import deltas: %v", deltas)
+	if !maps.Equal(walletDeltas, WalletAmounts{GoldCurrency: -50, "shard": 5, "expired": -11, "new-token": 5}) ||
+		!maps.Equal(itemDeltas, map[string]int64{"increase": 2, "remove": -4, "new": 3}) {
+		t.Fatalf("unexpected asset import deltas: wallet=%v, items=%v", walletDeltas, itemDeltas)
 	}
 
 	// The ledger collision comes after the character, storage, slots and wallet
 	// writes. The parent transaction must roll all of them back.
-	plan.Wallets[sourceMatch.ID] = 90
+	plan.Wallets[sourceMatch.ID] = WalletAmounts{GoldCurrency: 90, "shard": 6}
 	plan.Storage = nil
 	plan.SaveSlots = nil
 	if _, err := apply(plan, restoreID); SQLState(err) != "23505" {
@@ -216,7 +236,7 @@ func TestPostgresAccountImportRestoresOwnedStateAndLedger(t *testing.T) {
 		t.Fatalf("failed import changed owned save slot: %+v (%v)", stillSaved, err)
 	}
 	inventory, err = store.Inventory(ctx, target, match.ID)
-	if err != nil || inventory.Gold != 20 {
+	if err != nil || !maps.Equal(inventory.Currencies, WalletAmounts{GoldCurrency: 20, "shard": 9, "new-token": 5}) {
 		t.Fatalf("failed import changed wallet: %+v, %v", inventory, err)
 	}
 	if _, err := apply(accountImportPlan{}, rand.Text()); err != nil {
@@ -231,5 +251,29 @@ func TestPostgresAccountImportRestoresOwnedStateAndLedger(t *testing.T) {
 	stillSource, err := store.ReadSaveSlot(ctx, source, 0)
 	if err != nil || stillSource.Revision != sourceSlot.Revision {
 		t.Fatalf("restore changed the source save slot: %+v (%v)", stillSource, err)
+	}
+
+	// A complete wallet replacement may contain far more delta lines than
+	// either wallet has funded keys, when every non-gold currency changes.
+	oldWallet, newWallet := WalletAmounts{GoldCurrency: 20}, WalletAmounts{GoldCurrency: 21}
+	for i := 1; i < maxWalletCurrencies; i++ {
+		oldWallet[fmt.Sprintf("old-%d", i)] = 1
+		newWallet[fmt.Sprintf("new-%d", i)] = 2
+	}
+	plan = accountImportPlan{Characters: plan.Characters[:1], Wallets: map[string]WalletAmounts{sourceMatch.ID: oldWallet}}
+	if _, err := apply(plan, rand.Text()); err != nil {
+		t.Fatal(err)
+	}
+	plan.Wallets[sourceMatch.ID] = newWallet
+	if _, err := apply(plan, rand.Text()); err != nil {
+		t.Fatal(err)
+	}
+	balances, err := readWallet(ctx, store.db, match.ID)
+	if err != nil || !maps.Equal(balances, newWallet) {
+		t.Fatalf("complete wallet replacement lost new balances or retained old balances: %v (%v)", balances, err)
+	}
+	ledger, err = assetHistory(ctx, store.db, match.ID, 0)
+	if err != nil || len(ledger) == 0 || len(ledger[0].CurrencyDeltas) != 2*maxWalletCurrencies-1 {
+		t.Fatalf("complete wallet replacement did not record one event containing all currency differences: %v (%v)", ledger, err)
 	}
 }

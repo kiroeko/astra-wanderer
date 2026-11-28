@@ -130,7 +130,7 @@ func TestPostgresTournamentSeriesReopensAndSettlesIsolatedInstances(t *testing.T
 		instance := tournamentSeriesTestInstance(t, ctx, first, series, expected.instance.StartsAt)
 		assets, err := second.Inventory(ctx, expected.character.AccountID, expected.character.ID)
 		if err != nil || instance.Winner != expected.character.ID || instance.SettledAt == nil ||
-			assets.Gold != expected.gold || len(assets.Items) != 1 || assets.Items[0] != series.RewardItem {
+			assets.Currencies[GoldCurrency] != expected.gold || len(assets.Items) != 1 || assets.Items[0] != series.RewardItem {
 			t.Fatalf("instance or assets were settled incorrectly: %+v, %+v, %v", instance, assets, err)
 		}
 	}

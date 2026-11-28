@@ -269,7 +269,7 @@ func assertGuestFixture(t *testing.T, ctx context.Context, host *httptest.Server
 	}
 	var inventory Inventory
 	guestTestRequest(t, ctx, host, http.MethodGet, "/v1/characters/"+character.ID+"/inventory", session.AccessToken, nil, http.StatusOK, &inventory)
-	if inventory.Gold != 17 || len(inventory.Items) != 1 || inventory.Items[0] != (ItemStack{Key: "guest-seed", Quantity: 3}) {
+	if inventory.Currencies[GoldCurrency] != 17 || len(inventory.Items) != 1 || inventory.Items[0] != (ItemStack{Key: "guest-seed", Quantity: 3}) {
 		t.Fatalf("upgraded character lost the original reward: %+v", inventory)
 	}
 	var stored StorageObject
