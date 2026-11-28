@@ -1,0 +1,146 @@
+package netcode
+
+import (
+	"cmp"
+	"math"
+	"slices"
+)
+
+// ChunkID is a floor/map and a pair of signed cell coordinates.
+type ChunkID struct {
+	Space uint32
+	X, Z  int64
+}
+
+func (g RecordGrid) ChunkAt(space uint32, x, z int32) ChunkID {
+	c := g.cell(space, x, z)
+	return ChunkID{c.space, c.x, c.z}
+}
+
+// ViewBounds returns the inclusive world-coordinate rectangle for an AOI.
+// It is useful for indexed storage queries on the observer's own space.
+func (g RecordGrid) ViewBounds(observer ActorState) (minX, minZ, maxX, maxZ int32) {
+	center := g.cell(observer.Space, observer.X, observer.Z)
+	radius, size := int64(g.Radius), int64(g.CellSize)
+	bounds := func(cell int64) (int32, int32) {
+		return int32(max(int64(math.MinInt32), (cell-radius)*size)),
+			int32(min(int64(math.MaxInt32), (cell+radius+1)*size-1))
+	}
+	minX, maxX = bounds(center.x)
+	minZ, maxZ = bounds(center.z)
+	return
+}
+
+// ChunkWorld opts into deterministic wake/sleep inputs. ChunkExists must be a
+// cheap, immutable catalog lookup. The room only probes changed neighborhoods.
+type ChunkWorld interface {
+	RegionalWorld
+	ChunkExists(ChunkID) bool
+}
+
+type ChunkChange struct {
+	Cell  ChunkID
+	Awake bool
+}
+
+type chunkActivity struct {
+	centers  map[ActorID]regionCell
+	resident map[regionCell]int // positive watcher count, or zero during grace
+	deadline map[regionCell]Tick
+	expiring map[Tick]map[regionCell]struct{}
+}
+
+func (a *chunkActivity) update(r *Room, catalog ChunkWorld, ids []ActorID, actors []ActorState) []ChunkChange {
+	grid := r.latest.regions.grid
+	if a.centers == nil {
+		a.centers = make(map[ActorID]regionCell)
+		a.resident = make(map[regionCell]int)
+		a.deadline = make(map[regionCell]Tick)
+		a.expiring = make(map[Tick]map[regionCell]struct{})
+	}
+	// Aggregate all moves before changing residency. If watchers exchange
+	// places in the same tick, their common chunks stay continuously awake.
+	delta := make(map[regionCell]int)
+	adjust := func(center regionCell, count int) {
+		grid.visitCells(center, func(c regionCell) {
+			if catalog.ChunkExists(ChunkID{c.space, c.x, c.z}) {
+				delta[c] += count
+			}
+		})
+	}
+	for _, id := range ids {
+		s := r.seats[id]
+		actor, found := findActor(actors, id)
+		old, tracked := a.centers[id]
+		if !found || s.peer == nil || !s.welcomed || s.peer.gone.Load() || s.peer.stop.Load() {
+			if tracked {
+				adjust(old, -1)
+				delete(a.centers, id)
+			}
+			continue
+		}
+		next := grid.cell(actor.Space, actor.X, actor.Z)
+		if tracked && old == next {
+			continue
+		}
+		if tracked {
+			adjust(old, -1)
+		}
+		adjust(next, 1)
+		a.centers[id] = next
+	}
+	for id, old := range a.centers {
+		if r.seats[id] == nil {
+			adjust(old, -1)
+			delete(a.centers, id)
+		}
+	}
+	var changes []ChunkChange
+	emit := func(c regionCell, awake bool) {
+		changes = append(changes, ChunkChange{ChunkID{c.space, c.x, c.z}, awake})
+	}
+	for c, d := range delta {
+		if d == 0 {
+			continue
+		}
+		count, awake := a.resident[c]
+		a.resident[c] = count + d
+		if !awake {
+			emit(c, true)
+		}
+		if until, waiting := a.deadline[c]; waiting {
+			delete(a.expiring[until], c)
+			if len(a.expiring[until]) == 0 {
+				delete(a.expiring, until)
+			}
+			delete(a.deadline, c)
+		}
+		if a.resident[c] == 0 {
+			until := r.tick + Tick(grid.IdleGraceTicks)
+			if a.expiring[until] == nil {
+				a.expiring[until] = make(map[regionCell]struct{})
+			}
+			a.expiring[until][c] = struct{}{}
+			a.deadline[c] = until
+		}
+	}
+	for c := range a.expiring[r.tick] {
+		delete(a.resident, c)
+		delete(a.deadline, c)
+		emit(c, false)
+	}
+	delete(a.expiring, r.tick)
+	slices.SortFunc(changes, func(a, b ChunkChange) int {
+		return cmp.Or(cmp.Compare(a.Cell.Space, b.Cell.Space), cmp.Compare(a.Cell.X, b.Cell.X), cmp.Compare(a.Cell.Z, b.Cell.Z))
+	})
+	return changes
+}
+
+func (g RecordGrid) visitCells(center regionCell, visit func(regionCell)) {
+	r := int64(g.Radius)
+	for x := center.x - r; x <= center.x+r; x++ {
+		for z := center.z - r; z <= center.z+r; z++ {
+			visit(regionCell{center.space, x, z})
+		}
+	}
+}

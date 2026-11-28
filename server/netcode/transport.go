@@ -73,14 +73,16 @@ func packetBytes(packet *wire.Packet) []byte {
 	return data
 }
 
-func (p *peer) sendReliable(data []byte) {
+func (p *peer) sendReliable(data []byte) bool {
 	if p.stop.Load() || p.gone.Load() {
-		return
+		return false
 	}
 	select {
 	case p.reliable <- data:
+		return true
 	default:
 		p.gone.Store(true)
+		return false
 	}
 }
 

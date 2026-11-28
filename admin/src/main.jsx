@@ -111,6 +111,28 @@ function SeatMeter({ room }) {
   return <div className="seat-meter"><progress max={room.capacity} value={used} aria-label="席位使用量" /><span>{used} / {room.capacity}</span></div>;
 }
 
+function RegionHotspots({ region }) {
+  const [ranking, setRanking] = useState('subscribed_hot_cells');
+  return <section aria-label="空间热点">
+    <div className="card-heading"><h2>空间热点</h2>
+      <select aria-label="热点排序" value={ranking} onChange={(event) => setRanking(event.target.value)}>
+        <option value="subscribed_hot_cells">按订阅人数</option><option value="hot_cells">按所在格人数</option>
+      </select>
+    </div>
+    <div className="details">
+      <dl className="key-values"><div><dt>采样 tick</dt><dd>{region.tick}</dd></div>
+        <div><dt>活跃区块</dt><dd>{region.active_chunks}</dd></div>
+        <div><dt>待发分片席位</dt><dd>{region.transferring_seats} / {region.connected_seats}</dd></div>
+        <div><dt>近 {region.window_ticks} tick 入队</dt><dd>{(region.patch_bytes / 1024).toFixed(1)} KiB</dd></div>
+        <div><dt>背压席位 tick</dt><dd>{region.backpressured_seat_ticks}</dd></div></dl>
+    </div>
+    <Table headers={['楼层 / 格坐标', '玩家', '订阅', '记录', '事件']} empty="当前没有热点格子"
+      rows={(region[ranking] ?? []).map((cell) => <tr key={`${cell.space}/${cell.x}/${cell.z}`}>
+        <td className="mono">{cell.space} / ({cell.x}, {cell.z})</td><td>{cell.players}</td>
+        <td>{cell.subscribers}</td><td>{cell.records}</td><td>{cell.events}</td></tr>)} />
+  </section>;
+}
+
 function Overview({ data, openRooms }) {
   const rooms = data?.rooms ?? [];
   const stats = [
@@ -160,6 +182,7 @@ function RoomDirectory({ data, level, action }) {
         <td>{({ reserved: '已预留', connected: '已连接', reconnecting: '待重连' })[member.state] || member.state}</td>
         <td><button className="danger" onClick={() => action({ title: '移除席位', target: member.character_id,
           path: `/v1/admin/rooms/${encoded(room.id)}/kick`, method: 'POST', body: { character_id: member.character_id } })}>踢出</button></td></tr>)} />
+      {room.metrics.region && <RegionHotspots region={room.metrics.region} />}
     </Card>}
   </div>;
 }

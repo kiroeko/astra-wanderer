@@ -5,7 +5,7 @@
       "key": "expedition",
       "name": "林地探索",
       "capacity": 8,
-      "record_grid": { "cell_size": 8000, "radius": 1 },
+      "record_grid": { "cell_size": 8000, "radius": 1, "idle_grace_ticks": 60 },
       "bounds": { "min": { "x": -36000, "z": -22000 }, "max": { "x": 36000, "z": 22000 } },
       "camp": { "x": 0, "z": 0 },
       "blockers": [

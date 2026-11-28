@@ -18,7 +18,6 @@ import (
 const (
 	lootLifetime = 20 * time.Minute
 	pickupRange  = 1_500
-	lootView     = 8_000
 	xpPerLevel   = 100
 	xpLimit      = 1_000_000_000_000
 )
@@ -125,32 +124,37 @@ func within(point exploration.Point, actor netcode.ActorState, radius int32) boo
 	return x >= -limit && x <= limit && z >= -limit && z <= limit && x*x+z*z <= limit*limit
 }
 
-func (s *Store) nearbyLoot(ctx context.Context, room string, character Character, actor netcode.ActorState) (ExplorationStatus, error) {
+func (s *Store) nearbyLoot(ctx context.Context, room string, character Character, actor netcode.ActorState, grid netcode.RecordGrid) (ExplorationStatus, error) {
 	progress, err := readProgress(character)
 	if err != nil {
 		return ExplorationStatus{}, err
 	}
 	const columns = "id, position_x, position_z, item_key, quantity, experience"
+	result := ExplorationStatus{Progress: progress, Drops: make([]Loot, 0)}
+	// Each expedition map is a separate room; its authored loot is in space 0.
+	if actor.Space != 0 {
+		return result, nil
+	}
+	minX, minZ, maxX, maxZ := grid.ViewBounds(actor)
 	rows, err := s.db.QueryContext(ctx, `SELECT `+columns+` FROM exploration_drops WHERE room_id = ? AND character_id = ?
-		AND claimed_at IS NULL AND expires_at > UTC_TIMESTAMP(6) ORDER BY id`, room, character.ID)
+		AND claimed_at IS NULL AND expires_at > UTC_TIMESTAMP(6)
+		AND position_x BETWEEN ? AND ? AND position_z BETWEEN ? AND ? ORDER BY id`,
+		room, character.ID, minX, maxX, minZ, maxZ)
 	if err != nil {
 		return ExplorationStatus{}, err
 	}
 	defer rows.Close()
-	result := ExplorationStatus{Progress: progress, Drops: make([]Loot, 0)}
 	for rows.Next() {
 		var drop Loot
 		if err := rows.Scan(&drop.ID, &drop.Position.X, &drop.Position.Z, &drop.Item.Key, &drop.Item.Quantity, &drop.Experience); err != nil {
 			return ExplorationStatus{}, err
 		}
-		if within(drop.Position, actor, lootView) {
-			result.Drops = append(result.Drops, drop)
-		}
+		result.Drops = append(result.Drops, drop)
 	}
 	return result, rows.Err()
 }
 
-func (s *Store) pickUp(ctx context.Context, room, account, character, dropID string, actor netcode.ActorState) (PickupReceipt, error) {
+func (s *Store) pickUp(ctx context.Context, room, account, character, dropID string, actor netcode.ActorState, grid netcode.RecordGrid) (PickupReceipt, error) {
 	return withTx(ctx, s, func(tx *sql.Tx) (PickupReceipt, error) {
 		profile, err := scanCharacter(tx.QueryRowContext(ctx, `SELECT `+characterColumns+` FROM characters
 			WHERE id = ? AND account_id = ? FOR UPDATE`, character, account))
@@ -173,7 +177,7 @@ func (s *Store) pickUp(ctx context.Context, room, account, character, dropID str
 		if err != nil || claimed {
 			return receipt, err
 		}
-		if expired || actor.Health <= 0 || !within(receipt.Position, actor, pickupRange) {
+		if expired || actor.Health <= 0 || !grid.InView(actor, 0, receipt.Position.X, receipt.Position.Z) || !within(receipt.Position, actor, pickupRange) {
 			return PickupReceipt{}, errInteractionOutOfRange
 		}
 		return settlePickup(ctx, tx, profile, receipt)

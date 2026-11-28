@@ -64,14 +64,15 @@ func (r *Rooms) explorationStatus(ctx context.Context, room, account, character 
 	if err != nil {
 		return ExplorationStatus{}, err
 	}
-	if r.modes[view.Mode].Layout == nil {
+	layout := r.modes[view.Mode].Layout
+	if layout == nil {
 		return ExplorationStatus{}, ErrNotFound
 	}
 	profile, err := r.store.Character(ctx, account, character)
 	if err != nil {
 		return ExplorationStatus{}, err
 	}
-	return r.store.nearbyLoot(ctx, room, profile, actor)
+	return r.store.nearbyLoot(ctx, room, profile, actor, layout.InterestGrid())
 }
 
 func (r *Rooms) collect(ctx context.Context, room, account, character, drop string) (PickupReceipt, error) {
@@ -81,7 +82,15 @@ func (r *Rooms) collect(ctx context.Context, room, account, character, drop stri
 	if err != nil {
 		return PickupReceipt{}, err
 	}
-	return r.store.pickUp(ctx, room, account, character, drop, actor)
+	view, err := r.Get(room)
+	if err != nil {
+		return PickupReceipt{}, err
+	}
+	layout := r.modes[view.Mode].Layout
+	if layout == nil {
+		return PickupReceipt{}, ErrNotFound
+	}
+	return r.store.pickUp(ctx, room, account, character, drop, actor, layout.InterestGrid())
 }
 
 func (r *Rooms) traverse(ctx context.Context, from, account, character, key, request string) (JoinGrant, error) {

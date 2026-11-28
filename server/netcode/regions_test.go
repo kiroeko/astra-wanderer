@@ -92,7 +92,11 @@ func TestRegionalViewsUseFloorGridOwnerAndGlobalPolicy(t *testing.T) {
 		return record.ID != "edge"
 	}
 	view, ok := room.recordView(7, frame)
-	if !ok || len(view) != 3 || view[0].ID != "clock" || view[1].ID != "mine" || view[2].ID != "near" || string(view[2].Data) != "open" {
+	if !ok {
+		t.Fatal("view exceeds budget")
+	}
+	records := view.ordered()
+	if len(records) != 3 || records[0].ID != "clock" || records[1].ID != "mine" || records[2].ID != "near" || string(records[2].Data) != "open" {
 		t.Fatalf("wrong view: %+v", view)
 	}
 	slices.Sort(visited)
@@ -119,7 +123,7 @@ func TestRegionalHistoryMutationsAndIndexedReplay(t *testing.T) {
 		space := []uint32{1, 2, 0, 3, 3, 3}[tick]
 		for _, probe := range []ActorState{{ID: 1, Space: 1, X: -2}, {ID: 1, Space: 2, X: 1}, {ID: 1, Space: 3, X: -1}} {
 			view, fits := room.recordView(1, Frame{Actors: []ActorState{probe}})
-			if !fits || (len(view) == 1) != (probe.Space == space) {
+			if !fits || (view.count == 1) != (probe.Space == space) {
 				t.Fatalf("tick %d, space %d: %+v", tick, probe.Space, view)
 			}
 		}
@@ -221,8 +225,8 @@ func regionalLoadRoom(t testing.TB, cells int) (*Room, Frame, RegionChange) {
 	}
 	for _, actor := range frame.Actors {
 		view, fits := room.recordView(actor.ID, frame)
-		if !fits || len(view) != fields {
-			t.Fatalf("unexpected local field count %d", len(view))
+		if !fits || view.count != fields {
+			t.Fatalf("unexpected local field count %d", view.count)
 		}
 		room.seats[actor.ID].records = view
 	}
@@ -236,7 +240,7 @@ func TestRegionalViewCacheStaysLocalWithEightSeats(t *testing.T) {
 	for _, actor := range frame.Actors {
 		view, fits := room.recordView(actor.ID, frame)
 		s := room.seats[actor.ID]
-		if !fits || len(view) != 256 || &s.records[0] != &view[0] {
+		if !fits || view.count != 256 || s.records != view {
 			t.Fatal("distant write rebuilt seat", actor.ID)
 		}
 		room.publishRecords(s, view)
@@ -254,12 +258,12 @@ func TestRegionalViewCacheStaysLocalWithEightSeats(t *testing.T) {
 		if change.Remove {
 			count = 256
 		}
-		if len(view) != count {
-			t.Fatalf("tick %d, %d fields", i+2, len(view))
+		if view.count != count {
+			t.Fatalf("tick %d, %d fields", i+2, view.count)
 		}
 		for id := ActorID(2); id <= 8; id++ {
 			other, _ := room.recordView(id, frame)
-			if &other[0] != &room.seats[id].records[0] {
+			if other != room.seats[id].records {
 				t.Fatal("nearby update invalidated a distant seat", id)
 			}
 		}
@@ -267,17 +271,17 @@ func TestRegionalViewCacheStaysLocalWithEightSeats(t *testing.T) {
 	view, _ := room.recordView(1, frame)
 	frame.Actors[0].X = 9
 	same, _ := room.recordView(1, frame)
-	if &same[0] != &view[0] {
+	if same != view {
 		t.Fatal("motion within a cell invalidated visibility")
 	}
 	frame.Actors[0].X = 40
 	moved, _ := room.recordView(1, frame)
-	if len(moved) != 256 || moved[0].ID != "gate-0001.000" {
+	if moved.count != 256 || moved.ordered()[0].ID != "gate-0001.000" {
 		t.Fatal("cell crossing retained stale fields")
 	}
 	frame.Actors[0].Space = 2
 	moved, _ = room.recordView(1, frame)
-	if len(moved) != 0 {
+	if moved.count != 0 {
 		t.Fatal("floor crossing retained stale fields")
 	}
 }
@@ -319,23 +323,23 @@ func TestRegionalViewCacheWithGlobalWeather(t *testing.T) {
 	}
 	frame.Records = room.latest.append(1, Frame{Records: weather("clear")})
 	old, fits := room.recordView(1, frame)
-	if !fits || len(old) != 257 {
+	if !fits || old.count != 257 {
 		t.Fatal("global weather missing")
 	}
 	remote.Record.Data = []byte("1")
 	frame.Records = room.latest.append(2, Frame{Records: weather("clear"), RegionChanges: []RegionChange{remote}})
 	next, _ := room.recordView(1, frame)
-	if !sameRecordSlice(old, next) {
+	if old != next {
 		t.Fatal("equal global output and a remote edit rebuilt the near view")
 	}
 	frame.Records = room.latest.append(3, Frame{Records: weather("rain")})
 	next, _ = room.recordView(1, frame)
-	if len(next) != 257 || sameRecordSlice(old, next) || string(next[256].Data) != "rain" {
+	if next.count != 257 || old == next || string(next.ordered()[256].Data) != "rain" {
 		t.Fatal("changed global output not delivered")
 	}
 	frame.Records = room.latest.append(4, Frame{})
 	next, _ = room.recordView(1, frame)
-	if len(next) != 256 {
+	if next.count != 256 {
 		t.Fatal("removed weather still visible")
 	}
 }

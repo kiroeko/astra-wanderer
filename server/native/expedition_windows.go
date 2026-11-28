@@ -22,7 +22,8 @@ const (
 	expeditionViewRadius     = 8_000
 )
 
-func ExpeditionVisible(receiver, other netcode.ActorState) bool {
+// Used only by expeditions recorded with the original circular visibility rule.
+func legacyExpeditionVisible(receiver, other netcode.ActorState) bool {
 	dx, dz := int64(receiver.X)-int64(other.X), int64(receiver.Z)-int64(other.Z)
 	const radius = expeditionViewRadius
 	return receiver.Space == other.Space && dx >= -radius && dx <= radius &&
@@ -82,6 +83,23 @@ func (lib *Library) NewExpedition(initial []byte) (netcode.World, error) {
 type regionalExpedition struct{ *expedition }
 
 func (e *regionalExpedition) RecordGrid() netcode.RecordGrid { return *e.layout.RecordGrid }
+
+func (e *regionalExpedition) ChunkExists(cell netcode.ChunkID) bool {
+	if cell.Space != 0 {
+		return false
+	}
+	grid, bounds := e.RecordGrid(), e.layout.Bounds
+	first := grid.ChunkAt(0, bounds.Min.X, bounds.Min.Z)
+	last := grid.ChunkAt(0, bounds.Max.X, bounds.Max.Z)
+	return cell.X >= first.X && cell.X <= last.X && cell.Z >= first.Z && cell.Z <= last.Z
+}
+
+func (e *expedition) visibleAt(viewer, other netcode.ActorState) bool {
+	if e.layout != nil && e.layout.RecordGrid != nil && e.layout.RecordGrid.SpatialActors {
+		return e.layout.RecordGrid.InView(viewer, other.Space, other.X, other.Z)
+	}
+	return legacyExpeditionVisible(viewer, other)
+}
 
 func (e *regionalExpedition) InitialFrame() (netcode.Frame, error) {
 	frame, err := e.expedition.InitialFrame()
@@ -251,7 +269,7 @@ func (e *expedition) aim(history netcode.History, command netcode.Command, seat 
 		return false
 	}
 	player, playerFound := command.ViewedActor(history, command.Actor, nil)
-	npc, npcFound := command.ViewedActor(history, target, ExpeditionVisible)
+	npc, npcFound := command.ViewedActor(history, target, e.visibleAt)
 	if !playerFound || !npcFound || player.MotionRevision != e.revisions[seat] ||
 		player.Health <= 0 || npc.Health <= 0 {
 		return false

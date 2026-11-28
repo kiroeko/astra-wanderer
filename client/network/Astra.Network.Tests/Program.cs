@@ -697,6 +697,8 @@ if (args.Length == 3 && args[0] == "realtime")
     CheckRealtimeRoom(args[1], args[2]);
 if (args.Length == 2 && args[0] == "regional-doors")
     RegionalDoors.Run(args[1]);
+if (args.Length == 2 && args[0] == "nine-cells")
+    NineCellNeighborhood.Run(args[1]);
 if (args.Length is 2 or 3 && args[0] == "backend")
     await CheckBackendAsync(args[1], args.Length == 3 ? args[2] : null);
 if (args.Length == 3 && args[0] == "certified")

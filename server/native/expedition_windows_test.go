@@ -74,7 +74,7 @@ func TestExpeditionEightPlayersAndVisibilityOverUDP(t *testing.T) {
 		t.Fatalf("expected a map larger than 1 MiB, got %d bytes: %v", len(initial), err)
 	}
 	room, err := server.AddRoom("expedition", netcode.RoomOptions{
-		Config: netcode.DefaultRoomConfig(), Initial: initial, NewWorld: lib.NewExpedition, VisibleActor: ExpeditionVisible,
+		Config: netcode.DefaultRoomConfig(), Initial: initial, NewWorld: lib.NewExpedition,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -225,6 +225,30 @@ type expeditionHistory map[netcode.ActorID]netcode.ActorState
 func (h expeditionHistory) ActorAt(tick netcode.Tick, id netcode.ActorID) (netcode.ActorState, netcode.Tick, bool) {
 	actor, found := h[id]
 	return actor, tick, found
+}
+
+func TestExpeditionRewindUsesAuthoredNeighborhood(t *testing.T) {
+	layouts, err := exploration.Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := &expedition{layout: &layouts[0]}
+	command := netcode.Command{Actor: 1, ViewTick: 7, Payload: make([]byte, 8)}
+	binary.LittleEndian.PutUint32(command.Payload[4:], uint32(ArenaNPC))
+	history := expeditionHistory{1: {ID: 1, Health: 10}}
+	for _, tc := range []struct {
+		x, z  int32
+		space uint32
+		want  bool
+	}{
+		{15_999, 15_999, 0, true}, {-8_000, -8_000, 0, true},
+		{16_000, 0, 0, false}, {0, -8_001, 0, false}, {0, 0, 1, false},
+	} {
+		history[ArenaNPC] = netcode.ActorState{ID: ArenaNPC, Health: 10, X: tc.x, Z: tc.z, Space: tc.space}
+		if got := e.aim(history, command, 0, &expeditionCommand{}); got != tc.want {
+			t.Fatalf("historical target (%d,%d) space %d: visible %t, want %t", tc.x, tc.z, tc.space, got, tc.want)
+		}
+	}
 }
 
 func TestExpeditionMeleeUsesAuthoritativeHistoricalPosition(t *testing.T) {

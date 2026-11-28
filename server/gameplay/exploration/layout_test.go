@@ -43,7 +43,7 @@ func TestLargePortalCatalogStaysOutOfAdmission(t *testing.T) {
 		t.Fatalf("public admission unexpectedly contains a portal catalog (%d bytes): %v", len(public), err)
 	}
 	records, err := m.PortalRecords()
-	if err != nil || len(records) != 5001 || *m.RecordGrid != *forest.RecordGrid {
+	if err != nil || len(records) != 5001 || *m.RecordGrid != forest.InterestGrid() {
 		t.Fatalf("lost regional catalog or grid: %d portals, %v", len(records), err)
 	}
 	last := records[len(records)-1]

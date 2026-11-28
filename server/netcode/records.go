@@ -98,11 +98,12 @@ func sameRecordSlice(a, b []RoomRecord) bool {
 // The two slices belong to immutable published views. Walk them once and
 // materialize wire objects only for the part currently entering the mailbox.
 type recordTransfer struct {
-	view, previous, current []RoomRecord
-	next                    RoomRecord
-	remove, hasNext         bool
-	tick, input             uint64
-	part                    uint32
+	view              *recordSelection
+	previous, current []RoomRecord
+	next              RoomRecord
+	remove, hasNext   bool
+	tick, input       uint64
+	part              uint32
 }
 
 func (t *recordTransfer) advance() bool {
@@ -153,91 +154,35 @@ func (t *recordTransfer) nextPart(epoch uint64) *wire.RecordPatch {
 	return patch
 }
 
-func inlineRecordBaseline(view []RoomRecord) (records []*wire.StateRecord, fits bool) {
-	if len(view) > recordPacketEntries {
+func inlineRecordBaseline(view *recordSelection) (records []*wire.StateRecord, fits bool) {
+	if view.count > recordPacketEntries || view.bytes+recordEnvelopeBytes > recordPacketBytes {
 		return nil, false
 	}
-	size := recordEnvelopeBytes
-	for _, record := range view {
-		size += record.budgetSize()
-		if size > recordPacketBytes {
-			return nil, false
-		}
-	}
-	for _, record := range view {
+	for _, record := range view.ordered() {
 		records = append(records, wireRecord(record))
 	}
 	return records, true
 }
 
-func (r *Room) recordView(receiver ActorID, frame Frame) (view []RoomRecord, fits bool) {
-	var index *regionIndex
-	if r.latest != nil {
-		index = r.latest.regions
-	}
-	if len(frame.Records) == 0 && index == nil {
-		return nil, true
-	}
-	actor, found := findActor(frame.Actors, receiver)
-	if !found {
-		return nil, true
-	}
-	var center regionCell
-	var cache *regionViewCache
-	if index != nil {
-		center = index.grid.cell(actor.Space, actor.X, actor.Z)
-		// An arbitrary visibility callback can depend on any authority input.
-		// Cache only the built-in spatial and owner policy.
-		if s := r.seats[receiver]; s != nil && r.visibleRecord == nil {
-			cache = &s.regionView
-			if cache.matches(index, center, frame.Records) {
-				return cache.view, true
-			}
-			clear(cache.buckets)
-			cache.buckets, cache.globals, cache.view, cache.valid = cache.buckets[:0], nil, nil, false
-		}
-	}
-	var size, runs int
-	collect := func(records []RoomRecord) bool {
-		start := len(view)
-		for _, record := range records {
-			if record.Owner != 0 && record.Owner != receiver || r.visibleRecord != nil && !r.visibleRecord(actor, record) {
-				continue
-			}
-			size += record.budgetSize()
-			if len(view) == MaxVisibleRecords || size > MaxVisibleRecordBytes {
-				return false
-			}
-			view = append(view, record)
-		}
-		if len(view) != start {
-			runs++
-		}
-		return true
-	}
-	if !collect(frame.Records) || !index.visit(center, func(bucket *regionBucket) bool {
-		if cache != nil {
-			cache.buckets = append(cache.buckets, bucket)
-		}
-		return collect(bucket.records)
-	}) {
-		return nil, false
-	}
-	if runs > 1 {
-		slices.SortFunc(view, compareRecordKey)
-	}
-	if cache != nil {
-		cache.center, cache.globals, cache.view, cache.valid = center, frame.Records, view, true
-	}
-	return view, true
-}
-
-func (r *Room) publishRecords(s *seat, view []RoomRecord) {
+func (r *Room) publishRecords(s *seat, view *recordSelection) {
 	if s.recordTransfer == nil {
-		if sameRecordSlice(s.records, view) {
+		if s.records == view {
 			return
 		}
-		transfer := recordTransfer{previous: s.records, current: view, view: view, tick: uint64(r.tick), input: s.stepInputs.consumed}
+		previous := s.records
+		if previous == nil {
+			previous = emptySelection
+		}
+		var temporary selectionDelta
+		cache := &temporary
+		if r.visibleRecord == nil && r.latest != nil && r.latest.regions != nil {
+			cache = &s.regionView.delta
+			if !previous.private && !view.private {
+				cache = &r.publicRegions.delta
+			}
+		}
+		old, next := cache.candidates(previous, view)
+		transfer := recordTransfer{previous: old, current: next, view: view, tick: uint64(r.tick), input: s.stepInputs.consumed}
 		if !transfer.advance() {
 			s.records = view
 			return
@@ -249,11 +194,15 @@ func (r *Room) publishRecords(s *seat, view []RoomRecord) {
 	limit := min(recordBurst, cap(s.peer.reliable)-r.config.PeerInboxSize-1)
 	for range recordBurst {
 		if len(s.peer.reliable) >= limit {
+			r.regionTelemetry.backpressured++
 			return
 		}
 		t := s.recordTransfer
 		patch := t.nextPart(r.epoch)
-		s.peer.sendReliable(packetBytes(&wire.Packet{Body: &wire.Packet_Records{Records: patch}}))
+		data := packetBytes(&wire.Packet{Body: &wire.Packet_Records{Records: patch}})
+		if s.peer.sendReliable(data) {
+			r.regionTelemetry.sent(len(data))
+		}
 		if !patch.MoreParts {
 			s.records = t.view
 			s.recordTransfer = nil

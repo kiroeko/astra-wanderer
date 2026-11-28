@@ -40,7 +40,7 @@ type RoomOptions struct {
 	ObserveEvents func(RoomEvents) error
 	// VisibleActor decides which other actors a receiver sees. The room invokes
 	// it on the tick goroutine with authoritative states. The receiver always
-	// sees itself. A nil policy publishes the full frame to every receiver.
+	// sees itself. A spatial actor grid selects local candidates first.
 	VisibleActor func(receiver, other ActorState) bool
 	// VisibleRecord further restricts the read-only record view for a receiver.
 	VisibleRecord func(receiver ActorState, record RoomRecord) bool
@@ -80,37 +80,38 @@ type seat struct {
 	actionSeq      uint64
 	results        []wire.ActionResult
 	lastPing       Tick
-	records        []RoomRecord
+	records        *recordSelection
 	regionView     regionViewCache
 	recordTransfer *recordTransfer
 }
 
 type Room struct {
-	name           string
-	epoch          uint64
-	config         RoomConfig
-	stateContracts *wire.StateContracts
-	latest         *historyBuffer
-	world          World
-	inbox          chan roomInput
-	journal        *journalWriter
-	commitEvents   func(context.Context, RoomEvents) error
-	observe        func(RoomEvents) error
-	visible        func(receiver, other ActorState) bool
-	visibleRecord  func(receiver ActorState, record RoomRecord) bool
-	active         func() bool
-	done           chan struct{}
-	err            atomic.Pointer[error]
-	cancel         context.CancelFunc // The server registry owns this field.
-	steps          atomic.Uint64
-	tickDurations  *tickDurationShard
-	stepNS         atomic.Uint64
-	maxNS          atomic.Uint64
-	late           atomic.Uint64
-	dropped        atomic.Uint64
-	pongReplies    atomic.Uint64
-	viewSamples    atomic.Uint64
-	viewFallbacks  atomic.Uint64
+	name            string
+	epoch           uint64
+	config          RoomConfig
+	stateContracts  *wire.StateContracts
+	latest          *historyBuffer
+	world           World
+	inbox           chan roomInput
+	journal         *journalWriter
+	commitEvents    func(context.Context, RoomEvents) error
+	observe         func(RoomEvents) error
+	visible         func(receiver, other ActorState) bool
+	visibleRecord   func(receiver ActorState, record RoomRecord) bool
+	active          func() bool
+	done            chan struct{}
+	err             atomic.Pointer[error]
+	cancel          context.CancelFunc // The server registry owns this field.
+	steps           atomic.Uint64
+	tickDurations   *tickDurationShard
+	regionTelemetry regionTelemetry
+	stepNS          atomic.Uint64
+	maxNS           atomic.Uint64
+	late            atomic.Uint64
+	dropped         atomic.Uint64
+	pongReplies     atomic.Uint64
+	viewSamples     atomic.Uint64
+	viewFallbacks   atomic.Uint64
 
 	requireReservations bool // Set before the server starts the room.
 	control             chan func(*TickInput)
@@ -122,6 +123,7 @@ type Room struct {
 	tick           Tick
 	nextActor      ActorID
 	seats          map[ActorID]*seat
+	publicRegions  regionViewCache
 	byPeer         map[*peer]*seat
 	byToken        map[[resumeTokenBytes]byte]*seat
 	identities     map[string]*seat
@@ -129,6 +131,8 @@ type Room struct {
 	accepting      bool
 	membersChanged bool
 	stateRevision  uint64
+	chunkActivity  chunkActivity
+	nextChunks     []ChunkChange
 }
 
 func newRoom(name string, options RoomOptions) (*Room, error) {
@@ -255,22 +259,23 @@ func (r *Room) run(ctx context.Context) {
 }
 
 type RoomMetrics struct {
-	RecordingFailed bool    `json:"recording_failed"`
-	Tick            uint64  `json:"tick"`
-	MeanStepMillis  float64 `json:"mean_step_ms"`
-	PeakStepMillis  float64 `json:"peak_step_ms"`
-	SlowSteps       uint64  `json:"slow_steps"`
-	DroppedInputs   uint64  `json:"dropped_inputs"`
-	InputQueue      int     `json:"input_queue"`
-	ControlQueue    int     `json:"control_queue"`
-	PongReplies     uint64  `json:"pong_replies"`
-	ViewSamples     uint64  `json:"view_samples"`
-	ViewFallbacks   uint64  `json:"view_fallbacks"`
+	Region          *RegionMetrics `json:"region,omitempty"`
+	RecordingFailed bool           `json:"recording_failed"`
+	Tick            uint64         `json:"tick"`
+	MeanStepMillis  float64        `json:"mean_step_ms"`
+	PeakStepMillis  float64        `json:"peak_step_ms"`
+	SlowSteps       uint64         `json:"slow_steps"`
+	DroppedInputs   uint64         `json:"dropped_inputs"`
+	InputQueue      int            `json:"input_queue"`
+	ControlQueue    int            `json:"control_queue"`
+	PongReplies     uint64         `json:"pong_replies"`
+	ViewSamples     uint64         `json:"view_samples"`
+	ViewFallbacks   uint64         `json:"view_fallbacks"`
 }
 
 func (r *Room) Metrics() RoomMetrics {
 	tick := r.steps.Load()
-	return RoomMetrics{RecordingFailed: r.RecordingError() != nil, Tick: tick, MeanStepMillis: float64(r.stepNS.Load()) / float64(max(tick, 1)) / 1e6,
+	return RoomMetrics{Region: r.regionTelemetry.snapshot(), RecordingFailed: r.RecordingError() != nil, Tick: tick, MeanStepMillis: float64(r.stepNS.Load()) / float64(max(tick, 1)) / 1e6,
 		PeakStepMillis: float64(r.maxNS.Load()) / 1e6, SlowSteps: r.late.Load(), DroppedInputs: r.dropped.Load(),
 		InputQueue: len(r.inbox), ControlQueue: len(r.control), PongReplies: r.pongReplies.Load(),
 		ViewSamples: r.viewSamples.Load(), ViewFallbacks: r.viewFallbacks.Load()}
@@ -404,7 +409,7 @@ func (r *Room) join(in roomInput, join *wire.Join, input *TickInput) error {
 }
 
 func (r *Room) advance(ctx context.Context) error {
-	input := TickInput{Tick: r.tick + 1}
+	input := TickInput{Tick: r.tick + 1, ChunkChanges: r.nextChunks}
 	if state := r.worldState.Load(); state != nil && state.Revision > r.stateRevision {
 		input.WorldState = state
 		r.stateRevision = state.Revision
@@ -505,6 +510,10 @@ func (r *Room) advance(ctx context.Context) error {
 		r.resolve(r.seats[command.Actor], command.Sequence, r.tick, code)
 	}
 	r.publish(ids, frame)
+	if catalog, ok := r.world.(ChunkWorld); ok {
+		r.nextChunks = r.chunkActivity.update(r, catalog, ids, frame.Actors)
+	}
+	r.regionTelemetry.sample(r, frame, ids)
 	return nil
 }
 
@@ -625,18 +634,19 @@ func (r *Room) sendResult(s *seat, result *wire.ActionResult) {
 }
 
 func (r *Room) publish(ids []ActorID, frame Frame) {
-	var fullEvents []byte
-	perSeatEvents := len(frame.Events) != 0 && (r.visible != nil || hasPositionedEvents(frame.Events))
-	if !perSeatEvents {
-		fullEvents = r.encodeEvents(frame.Events, nil, ActorState{})
+	var spatial *actorInterest
+	if idx := r.latest.regions; idx != nil && idx.grid.SpatialActors {
+		spatial = &actorInterest{grid: idx.grid}
 	}
-	var fullActors []*wire.Actor
+	filterActors := spatial != nil || r.visible != nil
+	areaEvents := hasPositionedEvents(frame.Events)
+	full := actorNeighborhood{states: frame.Actors}
 	for _, id := range ids {
 		s := r.seats[id]
 		if s.peer == nil || s.peer.gone.Load() || s.peer.stop.Load() {
 			continue
 		}
-		var recordsView []RoomRecord
+		var recordsView *recordSelection
 		if s.recordTransfer == nil {
 			var fits bool
 			recordsView, fits = r.recordView(id, frame)
@@ -646,18 +656,29 @@ func (r *Room) publish(ids []ActorID, frame Frame) {
 			}
 		}
 		sendSnapshot := !s.welcomed || r.tick%Tick(r.config.SnapshotIntervalTicks) == 0
+		sendEvents := s.welcomed && len(frame.Events) != 0
 		var actors []*wire.Actor
-		var visible []ActorState
-		if r.visible != nil && (sendSnapshot || len(frame.Events) != 0) {
-			visible = r.actorView(frame.Actors, id)
+		var events []byte
+		if sendSnapshot || sendEvents {
+			var receiver ActorState
+			if filterActors || areaEvents {
+				receiver, _ = findActor(frame.Actors, id)
+			}
+			view := &full
+			if filterActors {
+				view = r.neighborhoodFor(&full, spatial, receiver)
+			}
 			if sendSnapshot {
-				actors = encodeActors(visible)
+				actors = view.wireActors()
 			}
-		} else if sendSnapshot {
-			if fullActors == nil {
-				fullActors = encodeActors(frame.Actors)
+			if sendEvents {
+				if !filterActors && areaEvents {
+					// A record-only grid has global actors and local events.
+					events = r.encodeEvents(frame.Events, nil, receiver, false)
+				} else {
+					events = view.wireEvents(r, frame.Events, receiver, filterActors)
+				}
 			}
-			actors = fullActors
 		}
 		if !s.welcomed {
 			records, inline := inlineRecordBaseline(recordsView)
@@ -691,11 +712,6 @@ func (r *Room) publish(ids []ActorID, frame Frame) {
 			}}})
 			s.peer.snapshot.Store(&datagram{data: data})
 		}
-		events := fullEvents
-		if perSeatEvents {
-			receiver, _ := findActor(frame.Actors, id)
-			events = r.encodeEvents(frame.Events, visible, receiver)
-		}
 		if events != nil {
 			s.peer.sendReliable(events)
 		}
@@ -703,21 +719,7 @@ func (r *Room) publish(ids []ActorID, frame Frame) {
 	}
 }
 
-func (r *Room) actorView(actors []ActorState, id ActorID) []ActorState {
-	receiver, found := findActor(actors, id)
-	if !found {
-		return nil
-	}
-	result := make([]ActorState, 0, len(actors))
-	for _, actor := range actors {
-		if actor.ID == id || r.visible(receiver, actor) {
-			result = append(result, actor)
-		}
-	}
-	return result
-}
-
-func (r *Room) encodeEvents(events []WorldEvent, actors []ActorState, receiver ActorState) []byte {
+func (r *Room) encodeEvents(events []WorldEvent, actors []ActorState, receiver ActorState, filterActors bool) []byte {
 	if len(events) == 0 {
 		return nil
 	}
@@ -733,7 +735,7 @@ func (r *Room) encodeEvents(events []WorldEvent, actors []ActorState, receiver A
 				continue
 			}
 		}
-		if r.visible != nil {
+		if filterActors {
 			_, sourceVisible := findActor(actors, event.Source)
 			_, targetVisible := findActor(actors, event.Target)
 			if event.Source != 0 && !sourceVisible || event.Target != 0 && !targetVisible {

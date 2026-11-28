@@ -150,13 +150,28 @@ HTTP 使用 `/v1`。客户端注册 `POST /v1/accounts`，用 `POST /v1/sessions
 1000 * histogram_quantile(0.99, sum by (le) (rate(astra_room_tick_duration_seconds_bucket[5m])))
 ```
 
+### 空间热点与区域发送压力
+
+运营台的「房间列表 → 查看 → 空间热点」可以切换按订阅人数或实际站位排序。运营仪表盘接口 `GET /v1/admin/dashboard?node=节点ID` 在区域房间的 `rooms[].metrics.region` 提供最近一个样本。省略 `node` 查询当前宿主。首个成功 tick 产生第一份样本，此后每经过一个模拟秒更新一次。响应中的 `tick`、`window_ticks` 和 `tick_rate` 给出采样时刻和统计区间。
+
+| 字段 | 含义 |
+| --- | --- |
+| `hot_cells` | 最多八个有玩家的格子，按实际人数、订阅人数降序，同分按楼层、X、Z 升序。X、Z 是格号。每格给出玩家数、订阅人数、常驻记录数和窗口内发生的区域事件数。订阅人数按楼层和格子范围计算，具体记录还要经过所有者和玩法过滤。 |
+| `subscribed_hot_cells` | 最多八个有订阅者的格子。即使无人站立，只要格内有记录，或采样窗口内发生过区域事件，也参与排名。按当前订阅人数、窗口事件数、记录数、站位人数依次降序。可用于定位两队人同时订阅的一片机关。 |
+| `occupied_cells`、`connected_seats` | 采样时有人占用的格数和已连接玩家数。重连保留席位从在线人数中扣除。 |
+| `active_chunks`、`resident_cells`、`resident_records` | 模拟中活跃及处于宽限期的格数、索引中存有记录的格数、区域记录总数。 |
+| `transferring_seats`、`backpressured_seat_ticks` | 采样时尚有分片待排队的席位数，以及窗口内因可靠队列已达到预留阈值而暂停分片发送的席位 tick 数。一个玩家连续等待三个 tick 计三次。 |
+| `changes`、`events`、`patch_packets`、`patch_bytes` | 窗口内玩法提交的区域键变更条数、带空间位置的事件数、实际进入可靠队列的记录分包数及编码字节数。同一个事件发给多人仍只计一次。字节按完整 protobuf 分包计算。握手包、快照、GNS 和 UDP 传输头及重传流量另计。 |
+
+`GET /metrics` 按宿主汇总同批房间样本。`astra_region_hottest_cell_players`、`astra_region_hottest_cell_subscribers` 给出最多人站立、最多人订阅的格子各自的人数。`astra_region_transferring_seats` 反映待发规模。`astra_region_changes_per_simulated_second` 与 `astra_region_patch_bytes_per_simulated_second` 可用于对照玩法写入和发送压力。`astra_region_backpressured_seat_ticks_per_simulated_second` 持续升高时，可按宿主查询仪表盘样本定位具体格子。以上序列为 gauge，直接读取数值。空间热点的房间 ID 和格坐标只出现在仪表盘明细中。
+
 ## 玩法与可见性
 
 Go 进程启动时注册玩法 `Mode`。`Options.NewWorld` 创建该房间独立的规则实例。`AdmissionData` 把数据库角色实例编码成该玩法需要的模拟初值。省略适配器时，房间传入紧凑的角色 `data` JSON。玩法配置可设置 tick、容量、录制、可见性和可信战斗事件的处理函数。
 
 `VisibleActor` 根据接收者和候选实体的权威状态选择可见实体，本人始终可见。演武场按 `space` 判断。初次加入、重连和后续快照均使用同一策略，每份快照包含当时的完整可见集合。实时事件的非零来源和目标都必须可见。服务端的命中回溯、战斗录制和奖励逻辑仍读取完整的权威状态。
 
-账号大厅可以创建「林地探索」房间。它的地图范围为 72 × 44 格，最多八人，共有 12 名守卫。同一张地图按 8 格半径投影可见实体，移动没有切图。守卫在 5.2 格内感知玩家。玩家使用菜单或 R 从倒下状态返回营地。环境边界由 C++ 模拟校验，角色基础属性和该地图的位置沿用 MySQL 存档。
+账号大厅可以创建「林地探索」房间。它的地图范围为 72 × 44 格，最多八人，共有 12 名守卫。玩家连续移动时，角色、机关和局部事件按同层九宫格同步，每个区块边长 8 个地图格。守卫在 5.2 格内感知玩家。玩家使用菜单或 R 从倒下状态返回营地。环境边界由 C++ 模拟校验，角色基础属性和该地图的位置沿用 MySQL 存档。[开放世界九宫格与热点](../network/OPEN_WORLD_AOI.md)
 
 林地与石室采用地图配置 v1。服务端可用 `-exploration-config` 指向同格式 JSON 文件。入房票据包含边界、障碍和营地，预测和权威移动调用同一套 C++ 碰撞函数。房间按角色所在区域通过 UDP 发布附近传送门的键、名称、位置和交互半径。目的地与落点由服务器保存。Godot 绘制和交互都使用已经完整收到的区域视图。[默认地图](../../server/gameplay/exploration/layouts.json) · [区域订阅](../network/PROTOCOL.md#开放世界的区域订阅)
 

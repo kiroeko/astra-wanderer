@@ -18,6 +18,10 @@ const (
 type RecordGrid struct {
 	CellSize int32  `json:"cell_size"`
 	Radius   uint32 `json:"radius"`
+	// SpatialActors projects actor snapshots and actor-addressed events through this grid.
+	SpatialActors bool `json:"spatial_actors,omitempty"`
+	// IdleGraceTicks keeps a previously demanded chunk awake after its last observer leaves.
+	IdleGraceTicks uint32 `json:"idle_grace_ticks,omitempty"`
 	// Zero selects the default resident budget. These limits are independent
 	// of the number of visible records or bytes allowed on a single client.
 	MaxRecords int32 `json:"max_records,omitempty"`
@@ -108,23 +112,24 @@ type regionEntry struct {
 	x, z   int32
 }
 
-type regionBucket struct{ records []RoomRecord }
-
-type regionViewCache struct {
-	valid   bool
-	center  regionCell
-	buckets []*regionBucket
-	globals []RoomRecord
-	view    []RoomRecord
+type regionBucket struct {
+	records            []RoomRecord
+	bytes              int64
+	owners             int
+	revision, previous uint64
+	// Only the fields affected by the latest edit. Older snapshots still
+	// work via normal key diff when a seat misses more than one cell edit.
+	before, after []RoomRecord
 }
 
 // Bucket slices and normalized payloads are immutable. Only a changed bucket
 // gets a replacement slice, so checkpoints and seat baselines may share them.
 type regionIndex struct {
-	grid    RecordGrid
-	entries map[regionRecordKey]regionEntry
-	cells   map[regionCell]*regionBucket
-	bytes   int64
+	grid     RecordGrid
+	entries  map[regionRecordKey]regionEntry
+	cells    map[regionCell]*regionBucket
+	bytes    int64
+	revision uint64
 }
 
 func newRegionIndex(grid *RecordGrid) *regionIndex {
@@ -138,7 +143,7 @@ func (idx *regionIndex) fork() *regionIndex {
 	if idx == nil {
 		return nil
 	}
-	return &regionIndex{grid: idx.grid, entries: maps.Clone(idx.entries), cells: maps.Clone(idx.cells), bytes: idx.bytes}
+	return &regionIndex{grid: idx.grid, entries: maps.Clone(idx.entries), cells: maps.Clone(idx.cells), bytes: idx.bytes, revision: idx.revision}
 }
 
 func normalizeRegionChanges(input []RegionChange, tick Tick, grid *RecordGrid) ([]RegionChange, error) {
@@ -227,12 +232,14 @@ func (idx *regionIndex) validate(frame Frame) error {
 type regionEdit struct {
 	record RoomRecord
 	remove bool
+	old    RoomRecord
 }
 
 func (idx *regionIndex) apply(changes []RegionChange, retainBefore bool) map[regionRecordKey]regionEntry {
 	if len(changes) == 0 {
 		return nil
 	}
+	idx.revision++
 	var before map[regionRecordKey]regionEntry
 	if retainBefore {
 		before = make(map[regionRecordKey]regionEntry, len(changes))
@@ -261,7 +268,7 @@ func (idx *regionIndex) apply(changes []RegionChange, retainBefore bool) map[reg
 		if exists {
 			idx.bytes -= int64(old.record.budgetSize())
 			if change.Remove || old.cell != cell {
-				edits[old.cell] = append(edits[old.cell], regionEdit{old.record, true})
+				edits[old.cell] = append(edits[old.cell], regionEdit{record: old.record, remove: true, old: old.record})
 			}
 		}
 		if change.Remove {
@@ -269,19 +276,19 @@ func (idx *regionIndex) apply(changes []RegionChange, retainBefore bool) map[reg
 		} else {
 			idx.bytes += int64(record.budgetSize())
 			idx.entries[key] = regionEntry{cell: cell, record: record, x: change.X, z: change.Z}
-			edits[cell] = append(edits[cell], regionEdit{record, false})
+			edit := regionEdit{record: record}
+			if exists && old.cell == cell {
+				edit.old = old.record
+			}
+			edits[cell] = append(edits[cell], edit)
 		}
 	}
 	for cell, changes := range edits {
-		var old []RoomRecord
-		if bucket := idx.cells[cell]; bucket != nil {
-			old = bucket.records
-		}
-		bucket := patchRegionBucket(old, changes)
-		if len(bucket) == 0 {
+		bucket := patchRegionBucket(idx.cells[cell], changes, idx.revision)
+		if len(bucket.records) == 0 {
 			delete(idx.cells, cell)
 		} else {
-			idx.cells[cell] = &regionBucket{records: bucket}
+			idx.cells[cell] = bucket
 		}
 	}
 	return before
@@ -289,9 +296,22 @@ func (idx *regionIndex) apply(changes []RegionChange, retainBefore bool) map[reg
 
 // Both inputs are ordered by key. Replace only this cell, without iterating
 // any other cells or sorting all the records in the world.
-func patchRegionBucket(old []RoomRecord, changes []regionEdit) []RoomRecord {
+func patchRegionBucket(previous *regionBucket, changes []regionEdit, revision uint64) *regionBucket {
+	bucket := &regionBucket{revision: revision}
+	var old []RoomRecord
+	if previous != nil {
+		old = previous.records
+		bucket.bytes, bucket.owners, bucket.previous = previous.bytes, previous.owners, previous.revision
+	}
 	next := make([]RoomRecord, 0, len(old)+len(changes))
 	for _, change := range changes {
+		if change.old.ID != "" {
+			bucket.bytes -= int64(change.old.budgetSize())
+			if change.old.Owner != 0 {
+				bucket.owners--
+			}
+			bucket.before = append(bucket.before, change.old)
+		}
 		for len(old) > 0 && compareRecordKey(old[0], change.record) < 0 {
 			next = append(next, old[0])
 			old = old[1:]
@@ -301,37 +321,31 @@ func patchRegionBucket(old []RoomRecord, changes []regionEdit) []RoomRecord {
 		}
 		if !change.remove {
 			next = append(next, change.record)
+			bucket.bytes += int64(change.record.budgetSize())
+			if change.record.Owner != 0 {
+				bucket.owners++
+			}
+			if previous != nil {
+				bucket.after = append(bucket.after, change.record)
+			}
 		}
 	}
-	return append(next, old...)
+	bucket.records = append(next, old...)
+	return bucket
 }
 
-func (idx *regionIndex) visit(center regionCell, visit func(*regionBucket) bool) bool {
+func (idx *regionIndex) visit(center regionCell, visit func(regionCell, *regionBucket) bool) bool {
 	if idx == nil {
 		return true
 	}
 	radius := int64(idx.grid.Radius)
 	for x := center.x - radius; x <= center.x+radius; x++ {
 		for z := center.z - radius; z <= center.z+radius; z++ {
-			if bucket := idx.cells[regionCell{center.space, x, z}]; bucket != nil && !visit(bucket) {
+			cell := regionCell{center.space, x, z}
+			if bucket := idx.cells[cell]; bucket != nil && !visit(cell, bucket) {
 				return false
 			}
 		}
 	}
 	return true
-}
-
-func (cache *regionViewCache) matches(idx *regionIndex, center regionCell, globals []RoomRecord) bool {
-	if !cache.valid || center != cache.center || !sameRecordSlice(cache.globals, globals) {
-		return false
-	}
-	n := 0
-	unchanged := idx.visit(center, func(bucket *regionBucket) bool {
-		if n == len(cache.buckets) || cache.buckets[n] != bucket {
-			return false
-		}
-		n++
-		return true
-	})
-	return unchanged && n == len(cache.buckets)
 }

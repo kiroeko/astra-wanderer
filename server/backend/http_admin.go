@@ -219,6 +219,7 @@ func (a *API) registerAdminRoutes() {
 		fmt.Fprintf(w, "astra_accounts %d\nastra_online %d\nastra_rooms %d\nastra_pending_rewards %d\nastra_matchmaking_groups %d\n",
 			data.Accounts, data.Online, len(data.Rooms), data.PendingRewards, data.QueuedGroups)
 		writeTickDurations(w, a.rooms.network.TickDurations())
+		writeRegionMetrics(w, data.Rooms)
 		for _, room := range data.Rooms {
 			fmt.Fprintf(w, "astra_room_tick{room=%q} %d\nastra_room_step_milliseconds{room=%q} %f\n"+
 				"astra_room_dropped_inputs_total{room=%q} %d\n", room.ID, room.Metrics.Tick, room.ID,

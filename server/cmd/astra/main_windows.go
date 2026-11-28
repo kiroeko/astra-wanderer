@@ -277,8 +277,7 @@ func serve(args []string, logger *slog.Logger) error {
 			return err
 		}
 		admit, checkpoint := backend.PositionProgress(layout.Key)
-		options := netcode.RoomOptions{Initial: initial, NewWorld: library.NewExpedition, Ruleset: "expedition/v1",
-			VisibleActor: native.ExpeditionVisible}
+		options := netcode.RoomOptions{Initial: initial, NewWorld: library.NewExpedition, Ruleset: "expedition/v1"}
 		if layout.Drop != nil {
 			options.CommitEvents = rewards.OnGuardDefeat(native.ArenaDefeatedEvent, *layout.Drop)
 		}

@@ -53,6 +53,20 @@ go -C server test ./backend -run '^$' -bench '^BenchmarkChooseMatch1024$' -bench
 
 ### 大地图区域同步验收
 
+真实 UDP 用例 `TestManagedNineCellNeighborhoodUDP` 用 Go 房间和 64 个 C# SDK 客户端验证默认探索九宫格。56 席位于同一热点，另外有两席观测格边、两席在远区、四席在同坐标的另一层。每个区块含 32 个状态键。一次验收覆盖以下行为。
+
+| 场景 | 实际检查 |
+| --- | --- |
+| 热点同时更新 | 每个席位订阅 288 个键。10 次更新共核对 5,760 条事件，事件键和状态键均对应同一来源 tick 的九格范围。快照逐项核对可见角色 ID。 |
+| 反复越线 | 横纵方向合计 8 次。每次只增加 96 个键并移除 96 个键，重叠六格的 192 个键未重发，SDK 也保留原数据引用。边线两侧玩家的角色可见集合同步变化。 |
+| 远距传送及换层 | 三次无交集切换覆盖远区、同坐标异层和返程，当前状态完整到达，过去的区域事件没有补播。 |
+
+使用 `./server/scripts/test-network.ps1` 复现。以下基准另测服务器生成补丁的 CPU 和分配成本。八席反复横跨同一格线，每席每 tick 实际编码三增三删。在本机 i9-13900K，公共交集含 6,144 个静态字段时，优化前每 tick 为 4.90–5.97 ms、约 12.78 MB，优化后为 15.1–17.7 µs、约 10.7 KB。如果九个格子每 tick 各改一个字段，八席均收到这些变化，同一密集数据规模的校验、写入、历史和编码为 179–214 µs/tick。上述数值不含原生玩法模拟、网络传输和公网抖动。
+
+```powershell
+go -C server test ./netcode -run '^$' -bench '^BenchmarkEightSeats(CrossNineCellBoundary|NineActiveCells)$' -benchmem -benchtime=300ms -count=3
+```
+
 地图预算回归 `TestMapResidentBudgetExceedsOneSeatWorkingSet` 创建 700 个区域、70,000 个字段，配置地图常驻预算为 70,000 条、64 MiB。测试直接向 Go 房间入场，新玩家只收到本格的 100 个字段，同一房间的录制也能重演。它验证了地图容量可以独立高于一个客户端的完整视图容量。
 
 在 Windows x64 执行 `./server/scripts/test-network.ps1`。其中 `TestManagedRegionalDoorsUDP` 通过真实 GameNetworkingSockets 和两个 C# SDK 客户端，验证 64 个区域、5,120 扇门、20,480 个字段。在此测试中玩家仅订阅本格，每格 80 扇门、320 个字段。测试将实际发出的记录键与其来源 tick 的权威玩家坐标逐包比对。`TestExpeditionEightPlayersAndVisibilityOverUDP` 把 5,000 扇传送门放进正式 C++ 探索房使用的地图，在两个出生点接入八个客户端。35 ms 模拟延迟、15 ms 抖动和 5% 丢包下，每个席位的入场记录仅包含其附近的一扇门。运行 `python ./server/scripts/test_mysql.py --cluster` 还可验证正式客户端寻门、进入石室和返回。

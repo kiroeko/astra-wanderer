@@ -75,6 +75,18 @@ type MapView struct {
 	Blockers []Rect `json:"blockers"`
 }
 
+// InterestGrid is the live exploration catalog's shared policy for network
+// actors, regional state and personal loot. Archived initial layouts retain
+// their original serialized settings during replay.
+func (m Layout) InterestGrid() netcode.RecordGrid {
+	if m.RecordGrid == nil {
+		return netcode.RecordGrid{CellSize: 8000, Radius: 1, SpatialActors: true, IdleGraceTicks: 60}
+	}
+	grid := *m.RecordGrid
+	grid.SpatialActors = true
+	return grid
+}
+
 func (m *Layout) View() *MapView {
 	if m == nil {
 		return nil
@@ -121,6 +133,8 @@ func (m Layout) PortalRecords() ([]netcode.RegionChange, error) {
 }
 
 func (m Layout) RoomInitial() ([]byte, error) {
+	grid := m.InterestGrid()
+	m.RecordGrid = &grid
 	data, err := json.Marshal(m)
 	if err == nil && len(data) > netcode.MaxInitialBytes {
 		return nil, fmt.Errorf("exploration map %q exceeds the %d-byte initial data budget", m.Key, netcode.MaxInitialBytes)
@@ -206,9 +220,8 @@ func Load(path string) ([]Layout, error) {
 	byKey := make(map[string]Layout, len(catalog.Maps))
 	for i := range catalog.Maps {
 		m := &catalog.Maps[i]
-		if m.RecordGrid == nil {
-			m.RecordGrid = &netcode.RecordGrid{CellSize: 8000, Radius: 1}
-		}
+		grid := m.InterestGrid()
+		m.RecordGrid = &grid
 		if err := m.Validate(); err != nil {
 			return nil, err
 		}

@@ -108,6 +108,9 @@ type TickInput struct {
 	Commands   []Command
 	Inputs     []StepInput      `json:",omitempty"`
 	WorldState *WorldStateInput `json:",omitempty"`
+	// ChunkChanges are the sorted residency transitions from the preceding
+	// authoritative frame. Journal playback supplies these same scheduling inputs.
+	ChunkChanges []ChunkChange `json:",omitempty"`
 }
 
 // WorldStateInput is a complete revision of trusted data from outside the
