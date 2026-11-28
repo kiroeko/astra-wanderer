@@ -16,6 +16,14 @@ import (
 )
 
 const roomTopic = "rooms"
+const presenceTopic = "presence"
+
+// LiveWakeBus carries hints. The empty topic marks an acknowledged subscription.
+// Store revisions and projections determine which updates clients receive.
+type LiveWakeBus interface {
+	Publish(context.Context, string) error
+	Subscribe(context.Context, func(string)) error
+}
 
 func inboxTopic(account string) string { return "inbox:" + account }
 func matchTopic(account string) string { return "match:" + account }
@@ -73,6 +81,9 @@ type liveHub struct {
 	localCatalog string
 	localVersion uint64
 	lobbyCursor  int
+	busConnected atomic.Bool
+	busPolls     atomic.Uint64
+	reconciles   atomic.Uint64
 }
 
 func newLiveHub() *liveHub {
@@ -124,43 +135,39 @@ func (h *liveHub) unsubscribe(client *liveClient) {
 	}
 }
 
-func (a *API) RunLive(ctx context.Context) {
-	defer close(a.live.done)
-	ticker := time.NewTicker(750 * time.Millisecond)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			poll, cancel := context.WithTimeout(ctx, time.Second)
-			err := a.pollLive(poll)
-			cancel()
-			if err != nil && ctx.Err() == nil {
-				a.logger.Warn("Live updates delayed", "error", err)
-			}
-		}
-	}
+func (a *API) pollLive(ctx context.Context) error {
+	_, err := a.refreshLive(ctx, nil, true)
+	return err
 }
 
-func (a *API) pollLive(ctx context.Context) error {
+// A nil selection refreshes all watched topics. Scheduled releases and
+// presence expiration also need to run when there are no incoming writes.
+func (a *API) refreshLive(ctx context.Context, selected map[string]struct{}, timers bool) (bool, error) {
 	h := a.live
 	h.mu.Lock()
 	clients := slices.Collect(maps.Keys(h.clients))
-	lobbies := slices.Collect(maps.Values(h.lobbies))
+	var lobbies []*roomLobby
+	if watchesTopic(selected, roomTopic) {
+		lobbies = slices.Collect(maps.Values(h.lobbies))
+	}
 	h.mu.Unlock()
 	if len(clients) == 0 {
-		return nil
+		return false, nil
 	}
 	topics := make(map[string]uint64)
 	configsWatched := false
+	presenceWatched := false
+	checkPresence := watchesTopic(selected, presenceTopic)
 	if len(lobbies) != 0 {
 		topics[roomTopic] = 0
 	}
 	for _, client := range clients {
+		presenceWatched = presenceWatched || (checkPresence && client.presenceSession != "")
 		for _, watch := range client.watches {
-			topics[watch.topic] = 0
-			configsWatched = configsWatched || strings.HasPrefix(watch.topic, configTopicPrefix)
+			if watchesTopic(selected, watch.topic) {
+				topics[watch.topic] = 0
+			}
+			configsWatched = configsWatched || (timers && strings.HasPrefix(watch.topic, configTopicPrefix))
 		}
 	}
 	var noticesErr error
@@ -168,12 +175,12 @@ func (a *API) pollLive(ctx context.Context) error {
 		noticesErr = a.store.activateConfigNotices(ctx)
 	}
 	if err := a.store.liveVersions(ctx, topics); err != nil {
-		return err
+		return true, errors.Join(noticesErr, err)
 	}
-	if a.rooms.directory == nil {
+	if _, watchesRooms := topics[roomTopic]; watchesRooms && a.rooms.directory == nil {
 		catalog, err := json.Marshal(a.rooms.List("", "", false))
 		if err != nil {
-			return err
+			return true, errors.Join(noticesErr, err)
 		}
 		if string(catalog) != h.localCatalog {
 			h.localCatalog = string(catalog)
@@ -184,8 +191,8 @@ func (a *API) pollLive(ctx context.Context) error {
 	for _, client := range clients {
 		var changed uint32
 		for index, watch := range client.watches {
-			version := topics[watch.topic]
-			if version != client.last[index] {
+			version, refreshed := topics[watch.topic]
+			if refreshed && version != client.last[index] {
 				client.last[index] = version
 				changed |= 1 << index
 			}
@@ -198,7 +205,17 @@ func (a *API) pollLive(ctx context.Context) error {
 			}
 		}
 	}
-	return errors.Join(noticesErr, a.pollPresence(ctx, clients), a.pollRoomLobbies(ctx, lobbies, topics[roomTopic]))
+	var presenceErr error
+	if presenceWatched {
+		presenceErr = a.pollPresence(ctx, clients)
+	}
+	lobbiesErr := a.pollRoomLobbies(ctx, lobbies, topics[roomTopic])
+	return configsWatched || len(topics) != 0 || presenceWatched, errors.Join(noticesErr, presenceErr, lobbiesErr)
+}
+
+func watchesTopic(selected map[string]struct{}, topic string) bool {
+	_, watch := selected[topic]
+	return selected == nil || watch
 }
 
 func (s *Store) liveVersions(ctx context.Context, topics map[string]uint64) error {
@@ -242,7 +259,12 @@ func (a *API) registerLiveRoutes() {
 		}
 	})
 	a.registerPresenceRoutes()
-	a.handle("GET /v1/live/configs", a.streamConfigs)
+	const configs = "GET /v1/live/configs"
+	a.mux.HandleFunc(configs, func(w http.ResponseWriter, r *http.Request) {
+		if err := a.streamConfigs(w, r); err != nil {
+			a.writeError(w, configs, err)
+		}
+	})
 	const presence = "GET /v1/presence/live"
 	a.mux.HandleFunc(presence, func(w http.ResponseWriter, r *http.Request) {
 		if err := a.streamPresence(w, r); err != nil {

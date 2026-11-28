@@ -214,6 +214,7 @@ func (a *API) registerAdminRoutes() {
 			data.Accounts, data.Online, len(data.Rooms), data.PendingRewards, data.QueuedGroups)
 		writeTickDurations(w, a.rooms.network.TickDurations())
 		writeRegionMetrics(w, data.Rooms)
+		a.live.writeMetrics(w)
 		writeReceiveQuotaMetrics(w, data.ReceiveQuota)
 		writeHostResourcesMetrics(w, a.hostResources.Snapshot(), a.rooms.network.PeerCount())
 		if journal := data.EffectJournal; journal != nil {

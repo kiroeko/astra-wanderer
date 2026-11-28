@@ -64,6 +64,7 @@
 | 按键注册与校验玩法配置 | 对照 Colyseus CL-I06、CL-D01 和 CL-D02。React 运营端展示规则及默认值，服务端拒绝错误字段。真 PostgreSQL 和双宿主验证默认、无效旧值及定时灰度，Godot 使用的 C# SDK 连进恢复农场并实际采收获奖。[玩法配置](../CONFIGURATION.md#玩法配置发布) · [联测](../../../server/scripts/test_postgresql.py) |
 | 玩法配置批读、订阅与恢复默认 | 对照 Colyseus CL-D01、CL-D03 和 CL-D04。双宿主 SDK 验证逐键订阅、按时激活、分页、重置和重连。PostgreSQL 验证取消的旧排期不会重新生效，跨宿主重试只记一条审计。[配置订阅](../CONFIGURATION.md#批读和订阅) · [联测](../../../client/network/Astra.Network.Tests/ConfigLiveChecks.cs) |
 | 数据库短断连后的实时投影 | 对照 Colyseus CL-I03。真实断开一台宿主到 PostgreSQL 的 TCP 路径，同时在另一宿主写入变更。连接恢复后验证现有大厅和在线订阅追平，新连接重建当前投影，取消的关注与订阅保持移除。[故障验收](../../../server/scripts/postgres_live_recovery.py) |
+| Redis 跨宿主唤醒与断线重订 | 对照 Colyseus CL-P01、CL-I03 的跨宿主通知。数据库提交后才发布提示。双宿主通过真实 Redis 验证配置、大厅、匹配、在线状态的定向刷新，首次启动不可达和活动连接中断时都能走 PostgreSQL 补读。重新订阅后原 SSE 继续，重复提示只读取同一个持久修订。[Redis 回归](../../../server/scripts/redis_live_recovery.py) · [启动配置](../CONFIGURATION.md#redis-跨宿主通知) |
 | 可复用房间 SDK 测试夹具 | 对照 Colyseus CL-X13。演练与农场使用同一个夹具。验收覆盖同步基线、下一权威快照、指定动作回执、记录变更和超时诊断。[房间测试](../ROOM_TESTING.md) |
 | 宿主关闭前后钩子 | 对照 Colyseus CL-H04。正式 Windows 宿主验证关闭前钩子、排空期间拒绝新房，以及释放 HTTP、GNS、PostgreSQL 租约和效果日志后运行关闭后钩子。错误仍会进入停机结果。[关闭流程](../BACKEND.md#宿主关闭钩子) |
 | 可搜索队伍与入队审批 | 对照 Nakama `ListParties`、`party_create`、`party_join`、`party_accept` 和 `party_join_request_list`。双宿主验证目录过滤、申请与审批、末席并发、到期及成员变动原子撤票。[队伍协议](../PARTIES.md) · [PostgreSQL 回归](../../../server/platform/backend/party_directory_postgres_test.go) |

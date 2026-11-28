@@ -75,6 +75,7 @@ type serveSettings struct {
 	catalog                        *catalog.Catalog
 	Version                        int                               `json:"format_version"`
 	Database                       databaseSettings                  `json:"database"`
+	Redis                          redisSettings                     `json:"redis"`
 	Gameplay                       catalog.Settings                  `json:"gameplay"`
 	SMTP                           smtpSettings                      `json:"smtp"`
 	Steam                          steamSettings                     `json:"steam"`
@@ -93,6 +94,7 @@ func defaultServeSettings() serveSettings {
 	return serveSettings{
 		Version:  1,
 		Database: databaseSettings{Host: "127.0.0.1", Port: 5432},
+		Redis:    redisSettings{Channel: "astra:live:v1"},
 		Host: hostSettings{HTTP: "127.0.0.1:7080", UDP: "127.0.0.1:7000", Node: "local", Drain: duration(3 * time.Second), RewardCommitTimeout: duration(backend.DefaultRewardCommitTimeout),
 			EffectJournalDirectory: "state/effects", EffectJournalMaxPending: 8192},
 		Network: networkSettings{

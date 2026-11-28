@@ -7,6 +7,9 @@
     "user": "astra",
     "password_env": "ASTRA_POSTGRES_PASSWORD"
   },
+  "redis": {
+    "channel": "astra:live:v1"
+  },
   "host": {
     "http": "127.0.0.1:7080",
     "udp": "127.0.0.1:7000",

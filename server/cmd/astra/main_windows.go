@@ -184,14 +184,27 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 	if err != nil {
 		return err
 	}
-
-	startup, finishStartup := context.WithTimeout(stop, 10*time.Second)
-	defer finishStartup()
-	store, err := settings.Database.openStore(startup)
+	redis, err := settings.Redis.client(os.LookupEnv)
 	if err != nil {
 		return err
 	}
-	resources := []func() error{store.Close}
+
+	startup, finishStartup := context.WithTimeout(stop, 10*time.Second)
+	defer finishStartup()
+	var liveBus backend.LiveWakeBus
+	var resources []func() error
+	if redis != nil {
+		liveBus = redis
+		resources = append(resources, redis.Close)
+	}
+	store, err := settings.Database.openStore(startup)
+	if err != nil {
+		if redis != nil {
+			return errors.Join(err, redis.Close())
+		}
+		return err
+	}
+	resources = append(resources, store.Close)
 	var closeNetwork, releaseLease func() error
 	closeResources := func() error {
 		var result error
@@ -337,6 +350,7 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 		Templates: settings.catalog.Templates,
 		Rewards:   rewards, EffectStats: effects.Stats, PasswordReset: services.resetSender, UDPAuthority: authority, Platforms: services.platforms,
 		OperatorMFA: services.operatorMFA,
+		LiveBus:     liveBus,
 		HostStartup: backend.HostStartupConfig{Source: configSource, FormatVersion: settings.Version,
 			HTTPBind: listener.Addr().(*net.TCPAddr).AddrPort(), UDPBind: netip.AddrPortFrom(udpAddr.Addr(), transport.Port()),
 			TLSEnabled: host.TLSCert != "", ReadHeaderTimeout: server.ReadHeaderTimeout, ReadTimeout: server.ReadTimeout,
@@ -357,7 +371,7 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 	gameService.RegisterExplorationRoutes(api)
 	server.Handler = api
 	finishStartup()
-	logger.Info("Astra ready", "node", host.Node, "http", host.PublicAPI, "udp", host.PublicUDP)
+	logger.Info("Astra ready", "node", host.Node, "http", host.PublicAPI, "udp", host.PublicUDP, "redis_configured", liveBus != nil)
 	return supervise(stop, logger, server, listener, host.TLSCert, host.TLSKey, network, rooms, api, time.Duration(host.Drain), refreshUDP, hooks, func() error {
 		// Run has already stopped the transport and returned its close result.
 		closeNetwork = nil

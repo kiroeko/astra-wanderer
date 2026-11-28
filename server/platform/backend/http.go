@@ -48,6 +48,7 @@ type APIOptions struct {
 	ScoreboardResets    *ScoreboardResetDispatcher
 	TournamentLifecycle *TournamentLifecycleDispatcher
 	HostStartup         HostStartupConfig
+	LiveBus             LiveWakeBus
 }
 
 type API struct {
@@ -68,6 +69,7 @@ type API struct {
 	udpAuthority        *UDPAuthority
 	operatorMFA         *OperatorMFA
 	live                *liveHub
+	liveBus             LiveWakeBus
 	events              *PlatformEvents
 	scoreboardResets    *ScoreboardResetDispatcher
 	tournamentLifecycle *TournamentLifecycleDispatcher
@@ -108,6 +110,7 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 		udpAuthority: options.UDPAuthority,
 		operatorMFA:  options.OperatorMFA,
 		live:         newLiveHub(),
+		liveBus:      options.LiveBus,
 		events:       options.Events, scoreboardResets: options.ScoreboardResets,
 		tournamentLifecycle: options.TournamentLifecycle,
 		hostStartup:         options.HostStartup,

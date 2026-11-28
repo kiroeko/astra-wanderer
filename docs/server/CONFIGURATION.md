@@ -30,6 +30,14 @@ go run ./cmd/astra serve
 
 非空的 `ASTRA_POSTGRES_DSN` 优先覆盖整个数据库连接，包括配置文件中的密码来源。它接受带数据库名的 PostgreSQL URL 或连接参数串，可用于分权迁移账号或为生产连接设置 `sslrootcert` 等参数。管理员初始化账号仍用单独的 `ASTRA_ADMIN_PASSWORD`。
 
+## Redis 跨宿主通知
+
+在启动 JSON 的 `redis` 对象里填 `url`，或用 `url_env` 指定环境变量名，两项互斥。两项都省略时读取 `ASTRA_REDIS_URL`。本地实例可以填 `redis://127.0.0.1:6379/0`，远程 TLS 实例使用 `rediss://`。URL 支持账号、密码和结尾的库编号，凭据中的保留字符需百分号编码。请把带密钥的 URL 写在被 Git 忽略的本机 JSON 或部署密钥中。`check-config` 只显示 `redis_configured`，校验格式时无需连接。
+
+`redis.channel` 默认 `astra:live:v1`。共用同一个 PostgreSQL 业务库的宿主使用同一 Redis 服务和频道。共用 Redis 的不同部署应指定各自的频道，Redis 的库编号不隔离 Pub/Sub。若使用 Redis ACL，运行账号需要在指定频道上发布和订阅，以及执行订阅健康检查。生产部署的 PostgreSQL 地址需要支持会话级的 `LISTEN` 与 advisory lock。经连接池代理访问时选择直连或会话池。
+
+URL 未配置或 Redis 不可用时，宿主每 750 毫秒按需从 PostgreSQL 检查实时投影。Redis 正常时，已提交的主题变化会唤醒关注该主题的宿主，仍每 3 秒核对全部在用的实时投影，补读可能错过的通知。定时发布和在线过期每 750 毫秒独立检查。指标 `astra_live_redis_connected`、`astra_live_polls_total{source="redis"}` 和 `astra_live_polls_total{source="reconcile"}` 分别显示订阅状态、定向刷新和全量核对次数。[迁移验收](POSTGRESQL_MIGRATION.md)
+
 ## 宿主和传输
 
 `host` 接受 `http`、`udp`、`public_api`、`public_udp`、`admin_origin`、`node`、`cluster`、`direct_ip`、`udp_ca`、`exploration_config`、`dll`、`tls_cert`、`tls_key`、`drain`。端口可设为 0 以选择临时端口。证书、私钥、地图目录文件和 DLL 填写路径。公开监听沿用正式服务的 TLS、公告地址和 GNS 身份校验。

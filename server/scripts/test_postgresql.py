@@ -1,7 +1,7 @@
 """Run Go integration tests against an isolated PostgreSQL container."""
 
 import argparse
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import datetime
 import json
@@ -120,6 +120,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--image", default="postgres:17-bookworm")
     parser.add_argument("--wsl-distro", help="run Docker from this WSL distribution")
+    parser.add_argument("--redis", action="store_true", help="start a disposable Redis 8 and enable Redis integration tests")
     parser.add_argument("--native", type=Path, help="use an existing Windows astra_native.dll")
     parser.add_argument("--client", action="store_true", help="build and run native C# client fixtures")
     parser.add_argument("--cluster", action="store_true", help="test the actual Windows host and C# SDK across processes")
@@ -136,23 +137,34 @@ def main() -> int:
     packages = args.go_args[1:] if args.go_args[:1] == ["--"] else args.go_args
     try:
         with tempfile.TemporaryDirectory(prefix="astra-pg-test-") as work:
-            with temporary_postgresql(docker_command(args.wsl_distro), args.image) as database:
-                return run_tests(database, Path(work), args, packages or DEFAULT_PACKAGES)
+            docker = docker_command(args.wsl_distro)
+            redis_context = nullcontext()
+            if args.redis:
+                from redis_live_recovery import temporary_redis
+                redis_context = temporary_redis(docker)
+            with temporary_postgresql(docker, args.image) as database, redis_context as redis:
+                return run_tests(database, Path(work), args, packages or DEFAULT_PACKAGES, redis=redis)
     except subprocess.CalledProcessError as error:
         print(f"PostgreSQL test fixture command exited with status {error.returncode}.", file=sys.stderr)
     except subprocess.TimeoutExpired:
         print("Timed out while starting or stopping the PostgreSQL test fixture.", file=sys.stderr)
     except (OSError, RuntimeError) as error:
-        print(f"PostgreSQL test setup failed: {error}", file=sys.stderr)
+        print(f"Database test setup failed: {error}", file=sys.stderr)
     return 1
 
 
-def run_tests(database: PostgreSQLFixture, directory: Path, args, packages: list[str]) -> int:
+def run_tests(database: PostgreSQLFixture, directory: Path, args, packages: list[str], *, redis=None) -> int:
     config = directory / "isolated.json"
     config.write_text(json.dumps({"format_version": 1, "host": {"record_directory": "journals"},
                                   "smtp": {"enabled": False}, "steam": {"enabled": False},
                                   "modes": {"farm": {"ticks_per_second": 30}}}), encoding="utf-8")
     env = dict(os.environ, ASTRA_POSTGRES_DSN=database.dsn, ASTRA_TEST_POSTGRES_DSN=database.dsn, ASTRA_CONFIG=str(config))
+    # The disposable tests should never connect to an inherited deployment.
+    for key in ("ASTRA_REDIS_URL", "ASTRA_TEST_REDIS_URL"):
+        env.pop(key, None)
+    if redis is not None:
+        env["ASTRA_REDIS_URL"] = redis.url
+        env["ASTRA_TEST_REDIS_URL"] = redis.url
     native = args.native.resolve(strict=True) if args.native else SERVER / "out/bridge/Release/astra_native.dll"
     if native.is_file():
         env["ASTRA_NATIVE_DLL"] = str(native)
@@ -177,7 +189,7 @@ def run_tests(database: PostgreSQLFixture, directory: Path, args, packages: list
     if cluster or args.expedition_soak or args.drop_journal:
         import postgres_scenarios as scenarios
         if cluster:
-            scenarios.check_cluster(directory, native, env, godot, certified, openssl, database.now)
+            scenarios.check_cluster(directory, native, env, godot, certified, openssl, database, redis=redis)
         if args.expedition_soak:
             scenarios.check_expedition_soak(directory, native, env, args.expedition_soak)
     if args.drop_journal:

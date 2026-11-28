@@ -75,12 +75,13 @@ def game_host(binary: Path, native: Path, directory: Path, env: dict[str, str], 
 
 
 def check_cluster(directory: Path, native: Path, env: dict[str, str], godot: Path | None, certified: bool,
-                  openssl: Path | None, database_now) -> None:
+                  openssl: Path | None, postgres, *, redis=None) -> None:
     if os.name != "nt":
         raise RuntimeError("the bundled UDP bridge currently targets Windows x64")
     exe = directory / "astra.exe"
     subprocess.run(["go", "build", "-o", exe, "./cmd/astra"], cwd=SERVER, env=env, check=True, timeout=60)
     env = dict(env, ASTRA_POSTGRES_DSN=env["ASTRA_TEST_POSTGRES_DSN"], ASTRA_CLUSTER_KEY=secrets.token_hex(32))
+    database_now = postgres.now
     hidden = subprocess.CREATE_NO_WINDOW
     # Exercise file-only discovery against this fixture; the other node uses the temporary DSN override.
     config = directory / "configs" / "config.local.json"
@@ -128,6 +129,10 @@ def check_cluster(directory: Path, native: Path, env: dict[str, str], godot: Pat
     check_match_confirmation(exe, native, directory, env)
     check_sdk_fixtures(exe, native, directory, env, operator_email, operator_password)
     check_cross_host_live_recovery(exe, native, directory, env, start_host=game_host, request=request, create_player=create_player)
+    if redis is not None:
+        from redis_live_recovery import check_redis_live_recovery
+        check_redis_live_recovery(redis, postgres, exe, native, directory, env, operator_email, operator_password,
+                                  start_host=game_host, request=request, create_player=create_player)
     check_world_recovery(exe, native, directory, env)
     recordings = sorted((directory / "journals").glob("*.jsonl"), key=lambda path: path.stat().st_size, reverse=True)
     for recording in recordings:

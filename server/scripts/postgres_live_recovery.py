@@ -13,7 +13,7 @@ from urllib.error import HTTPError
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
 
-class _PostgresConnection(socketserver.BaseRequestHandler):
+class _ForwardedConnection(socketserver.BaseRequestHandler):
     def handle(self):
         proxy = self.server
         with proxy.lock:
@@ -45,11 +45,11 @@ class _PostgresConnection(socketserver.BaseRequestHandler):
             return
 
 
-class _PostgresGate(socketserver.ThreadingTCPServer):
+class _TCPGate(socketserver.ThreadingTCPServer):
     daemon_threads = True
 
     def __init__(self, upstream_port):
-        super().__init__(("127.0.0.1", 0), _PostgresConnection)
+        super().__init__(("127.0.0.1", 0), _ForwardedConnection)
         self.upstream = ("127.0.0.1", upstream_port)
         self.lock = threading.Lock()
         self.connections = set()
@@ -75,6 +75,19 @@ class _PostgresGate(socketserver.ThreadingTCPServer):
 
 
 @contextmanager
+def tcp_gate(upstream_port):
+    with _TCPGate(upstream_port) as gate:
+        runner = threading.Thread(target=gate.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+        runner.start()
+        try:
+            yield gate
+        finally:
+            gate.disconnect()
+            gate.shutdown()
+            runner.join(timeout=1)
+
+
+@contextmanager
 def _database_gate(dsn):
     target = urlsplit(dsn)
     if (target.scheme not in {"postgres", "postgresql"} or target.hostname != "127.0.0.1"
@@ -85,16 +98,9 @@ def _database_gate(dsn):
     # Keep the original encoded credentials and connection options. Only the
     # host socket changes; both nodes must still use the same disposable database.
     userinfo, separator, _ = target.netloc.rpartition("@")
-    with _PostgresGate(target.port) as gate:
+    with tcp_gate(target.port) as gate:
         authority = f"{userinfo}{separator}127.0.0.1:{gate.server_address[1]}"
-        runner = threading.Thread(target=gate.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
-        runner.start()
-        try:
-            yield gate, target._replace(netloc=authority).geturl()
-        finally:
-            gate.disconnect()
-            gate.shutdown()
-            runner.join(timeout=1)
+        yield gate, target._replace(netloc=authority).geturl()
 
 
 class _LiveStream:

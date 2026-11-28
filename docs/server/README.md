@@ -42,7 +42,7 @@ flowchart LR
 
 ## Windows x64 构建
 
-准备 Python 3.10 及以上、Git、Go 1.25 及以上、VS 2026 C++ 工具链和支持 `Visual Studio 18 2026` 生成器的 CMake。在仓库根目录运行一次初始化脚本。
+准备 Python 3.10 及以上、Git、Go 1.26 及以上、VS 2026 C++ 工具链和支持 `Visual Studio 18 2026` 生成器的 CMake。在仓库根目录运行一次初始化脚本。
 
 ```powershell
 python ./server/scripts/setup.py

@@ -24,9 +24,12 @@ var (
 )
 
 type Store struct {
-	db            *sql.DB
-	passwordSlots chan struct{}
-	configSchemas sync.Map // string config key -> *configContract
+	db                   *sql.DB
+	passwordSlots        chan struct{}
+	configSchemas        sync.Map // string config key -> *configContract
+	livePublisherConfig  *pgx.ConnConfig
+	livePublisherContext context.Context
+	stopLivePublishers   context.CancelFunc
 }
 
 func OpenStore(ctx context.Context, dsn string) (*Store, error) {
@@ -64,10 +67,16 @@ func OpenPostgreSQL(ctx context.Context, dsn string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("connect to PostgreSQL: %w", err)
 	}
-	return &Store{db: db, passwordSlots: make(chan struct{}, min(4, runtime.GOMAXPROCS(0)))}, nil
+	publisherContext, stopPublishers := context.WithCancel(context.Background())
+	return &Store{db: db, passwordSlots: make(chan struct{}, min(4, runtime.GOMAXPROCS(0))),
+		livePublisherConfig: config.Copy(), livePublisherContext: publisherContext, stopLivePublishers: stopPublishers,
+	}, nil
 }
 
-func (s *Store) Close() error { return s.db.Close() }
+func (s *Store) Close() error {
+	s.stopLivePublishers()
+	return s.db.Close()
+}
 
 func (s *Store) Ping(ctx context.Context) error { return s.db.PingContext(ctx) }
 

@@ -95,8 +95,10 @@ func check_farm(lobby, hud):
     if not await until(func(): return "生长中" in plot.text):
         fail("The plot did not receive the planted crop.")
         return false
-    if not await until(func(): return "收获" in plot.text):
-        fail("The farm scene did not display the mature crop.")
+    # The test database can run under WSL and its wall clock may be a few
+    # seconds ahead of the Windows client. Allow for that clock difference.
+    if not await until(func(): return "收获" in plot.text, 480):
+        fail("The farm scene did not display the mature crop: " + plot.text)
         return false
     plot.pressed.emit()
     if not await until(func(): return "播种" in plot.text and "已收获萝卜" in hud.get_node("%FarmStatus").text):
@@ -239,8 +241,8 @@ func check_live_ops(lobby):
     lobby.find_child("CommunityBack", true, false).pressed.emit()
     return true
 
-func until(check):
-    for i in range(240):
+func until(check, attempts := 240):
+    for i in range(attempts):
         if check.call():
             return true
         await create_timer(0.025).timeout

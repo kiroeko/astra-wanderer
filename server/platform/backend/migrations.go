@@ -138,6 +138,17 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 		{"presence subscriptions", `SELECT f.session_id, f.watcher_id, f.target_id, t.status_text, t.updated_at
 			FROM presence_follows f LEFT JOIN presence_statuses t ON t.session_id = f.session_id LIMIT 0`},
 	}
+	var liveWakeTriggers int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM pg_catalog.pg_trigger
+		WHERE NOT tgisinternal AND tgenabled IN ('O', 'A')
+		AND ((tgrelid = 'public.live_topics'::regclass AND tgname = 'astra_live_topic_wake')
+		OR (tgname = 'astra_presence_wake' AND tgrelid IN ('public.account_presence'::regclass,
+			'public.presence_statuses'::regclass, 'public.presence_follows'::regclass)))`).Scan(&liveWakeTriggers); err != nil {
+		return fmt.Errorf("check live wakeup schema: %w", err)
+	}
+	if liveWakeTriggers != 4 {
+		return errors.New("database is missing enabled live topic or presence wakeup triggers")
+	}
 	for _, check := range checks {
 		rows, err := s.db.QueryContext(ctx, check.query)
 		if err != nil {

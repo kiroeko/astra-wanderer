@@ -28,6 +28,13 @@ func checkConfig(args []string, output io.Writer) error {
 	if err != nil {
 		return err
 	}
+	redis, err := settings.Redis.client(os.LookupEnv)
+	if err != nil {
+		return err
+	}
+	if redis != nil {
+		defer redis.Close()
+	}
 	type roomRates struct {
 		SimulationHz uint32  `json:"simulation_hz"`
 		MoveHz       float64 `json:"move_hz"`
@@ -47,6 +54,7 @@ func checkConfig(args []string, output io.Writer) error {
 		"receive_quota": settings.Network.ReceiveQuota,
 		"smtp_enabled":  services.resetSender != nil, "steam_enabled": len(services.platforms) > 0,
 		"operator_mfa_configured": services.operatorMFA != nil,
+		"redis_configured":        redis != nil,
 	}
 	if payout := settings.catalog.ArenaVictory; payout != nil {
 		summary["arena_victory"] = payout
