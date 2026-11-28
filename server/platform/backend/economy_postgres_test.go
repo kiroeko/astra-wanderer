@@ -12,8 +12,8 @@ import (
 	"time"
 )
 
-func TestMySQLSettlementAndTradeAreAtomic(t *testing.T) {
-	store := testStore(t)
+func TestPostgresSettlementAndTradeAreAtomic(t *testing.T) {
+	store, peer := testPostgresStore(t), testPostgresStore(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	create := func(name string) Character {
@@ -38,11 +38,11 @@ func TestMySQLSettlementAndTradeAreAtomic(t *testing.T) {
 	if _, err := store.CreateSeason(ctx, mode, "重叠赛季", now, now.Add(2*time.Hour)); !errors.Is(err, ErrConflict) {
 		t.Fatalf("overlapping season was created: %v", err)
 	}
-	result := RoomReward{ID: rand.Text(), Source: "contest", NotificationKind: "contest_award", CountWin: true, Room: rand.Text(), Mode: mode, Epoch: 1, Tick: 80, Characters: []string{b.ID, a.ID},
+	result := RoomReward{ID: rand.Text(), Source: "contest", NotificationKind: "contest_award", CountWin: true, Room: rand.Text(), Mode: mode, Epoch: uint64(1)<<63 + 31, Tick: 80, Characters: []string{b.ID, a.ID},
 		Gold: 25, Item: ItemStack{Key: "arena-medal", Quantity: 1}, OccurredAt: time.Now().UTC()}
 	awards := make(chan error, 2)
-	for range 2 {
-		go func() { awards <- store.ApplyRoomReward(ctx, result) }()
+	for _, host := range []*Store{store, peer} {
+		go func() { awards <- host.ApplyRoomReward(ctx, result) }()
 	}
 	for range 2 {
 		if err := <-awards; err != nil {
@@ -71,9 +71,9 @@ func TestMySQLSettlementAndTradeAreAtomic(t *testing.T) {
 		t.Fatalf("seller could complete the buyer's side: %v", err)
 	}
 	accepted := make(chan error, 2)
-	for range 2 {
+	for _, host := range []*Store{store, peer} {
 		go func() {
-			_, err := store.AcceptTrade(ctx, b.AccountID, offer.ID)
+			_, err := host.AcceptTrade(ctx, b.AccountID, offer.ID)
 			accepted <- err
 		}()
 	}
@@ -85,7 +85,7 @@ func TestMySQLSettlementAndTradeAreAtomic(t *testing.T) {
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
-	restarted, err := OpenStore(ctx, os.Getenv("ASTRA_TEST_MYSQL_DSN"))
+	restarted, err := OpenStore(ctx, os.Getenv("ASTRA_TEST_POSTGRES_DSN"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,8 +142,8 @@ func TestMySQLSettlementAndTradeAreAtomic(t *testing.T) {
 	}
 }
 
-func TestMySQLRewardOutboxRecoversAcrossRestart(t *testing.T) {
-	store := testStore(t)
+func TestPostgresRewardOutboxRecoversAcrossRestart(t *testing.T) {
+	store := testPostgresStore(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	account, err := store.CreateAccount(ctx, strings.ToLower(rand.Text())+"@example.test", "结算测试", rand.Text(), Player)
@@ -181,7 +181,7 @@ func TestMySQLRewardOutboxRecoversAcrossRestart(t *testing.T) {
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
-	restarted, err := OpenStore(ctx, os.Getenv("ASTRA_TEST_MYSQL_DSN"))
+	restarted, err := OpenStore(ctx, os.Getenv("ASTRA_TEST_POSTGRES_DSN"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -205,8 +205,8 @@ func TestMySQLRewardOutboxRecoversAcrossRestart(t *testing.T) {
 	}
 	var scores, notices int
 	if err := restarted.db.QueryRowContext(ctx, `SELECT
-		(SELECT COUNT(*) FROM leaderboard_scores WHERE character_id = ?),
-		(SELECT COUNT(*) FROM notifications WHERE account_id = ? AND event_key = ?)`,
+		(SELECT COUNT(*) FROM leaderboard_scores WHERE character_id = $1),
+		(SELECT COUNT(*) FROM notifications WHERE account_id = $2 AND event_key = $3)`,
 		character.ID, account.ID, "reward/"+result.ID+"/"+character.ID).Scan(&scores, &notices); err != nil || scores != 0 || notices != 0 {
 		t.Fatalf("unranked, silent payout produced %d scores and %d notifications: %v", scores, notices, err)
 	}
@@ -223,5 +223,93 @@ func TestMySQLRewardOutboxRecoversAcrossRestart(t *testing.T) {
 	}
 	if items, err := restarted.dueRewards(ctx); err != nil || len(items) != 0 {
 		t.Fatalf("committed payout remained queued: %v %v", items, err)
+	}
+}
+
+func TestPostgresAssetGrantAndNotificationRollback(t *testing.T) {
+	first, peer := testPostgresStore(t), testPostgresStore(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+	defer cancel()
+	operator, err := first.CreateAccount(ctx, rand.Text()+"@example.test", "Reward operator", rand.Text(), Admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	account, err := peer.CreateAccount(ctx, rand.Text()+"@example.test", "Reward recipient", rand.Text(), Player)
+	if err != nil {
+		t.Fatal(err)
+	}
+	character, err := peer.CreateCharacter(ctx, account.ID, "Recipient", "vanguard", json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := AssetGrant{Gold: 7, Item: ItemStack{Key: "grant-token", Quantity: 2}, Reason: "Authorized fixture"}
+	if _, err := first.grantAssets(ctx, Identity{Account: account}, character.ID, "unauthorized", input); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("player granted their own assets: %v", err)
+	}
+	type outcome struct {
+		receipt GrantReceipt
+		err     error
+	}
+	request := rand.Text()
+	results := make(chan outcome, 2)
+	for _, host := range []*Store{first, peer} {
+		go func() {
+			receipt, err := host.grantAssets(ctx, Identity{Account: operator}, character.ID, request, input)
+			results <- outcome{receipt, err}
+		}()
+	}
+	a, b := <-results, <-results
+	if a.err != nil || b.err != nil || a.receipt.ID == "" || a.receipt.ID != b.receipt.ID || !a.receipt.At.Equal(b.receipt.At) {
+		t.Fatalf("retry did not return its committed grant: %+v %+v", a, b)
+	}
+	altered := input
+	altered.Gold++
+	if _, err := peer.grantAssets(ctx, Identity{Account: operator}, character.ID, request, altered); !errors.Is(err, ErrConflict) {
+		t.Fatalf("grant key admitted a different payout: %v", err)
+	}
+	if got, err := first.Inventory(ctx, account.ID, character.ID); err != nil || got.Gold != input.Gold ||
+		len(got.Items) != 1 || got.Items[0] != input.Item {
+		t.Fatalf("grant inventory: %+v, %v", got, err)
+	}
+	if ledger, err := assetHistory(ctx, peer.db, character.ID, ^uint64(0)); err != nil || len(ledger) != 1 ||
+		ledger[0].ReceiptID != a.receipt.ID || ledger[0].RequestKey != request || ledger[0].Reason != input.Reason {
+		t.Fatalf("grant ledger: %+v, %v", ledger, err)
+	}
+	inbox, err := peer.Notifications(ctx, account.ID, 0, true)
+	if err != nil || len(inbox) != 1 || inbox[0].Kind != "asset_grant" || inbox[0].ID == 0 {
+		t.Fatalf("grant notification: %+v, %v", inbox, err)
+	}
+	notif := inbox[0].ID
+	for _, host := range []*Store{first, peer} {
+		if err := host.ReadNotification(ctx, account.ID, notif); err != nil {
+			t.Fatal(err)
+		}
+	}
+	inbox, err = peer.Notifications(ctx, account.ID, 0, false)
+	if err != nil || len(inbox) != 1 || inbox[0].ReadAt == nil {
+		t.Fatalf("notification read did not persist: %+v, %v", inbox, err)
+	}
+	for _, host := range []*Store{first, peer} {
+		if err := host.DeleteNotifications(ctx, account.ID, []uint64{notif, ^uint64(0)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var feedRevision uint64
+	if err := peer.db.QueryRowContext(ctx, `SELECT revision FROM live_topics WHERE topic = $1`, inboxTopic(account.ID)).Scan(&feedRevision); err != nil || feedRevision != 3 {
+		t.Fatalf("idempotent mutations advanced inbox revision %d: %v", feedRevision, err)
+	}
+	if _, err := first.db.ExecContext(ctx, `UPDATE wallets SET gold = 1000000000000 WHERE character_id = $1`, character.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := peer.grantAssets(ctx, Identity{Account: operator}, character.ID, "exceeds-wallet", input); SQLState(err) != "23514" {
+		t.Fatalf("database accepted an over-limit grant: %v", err)
+	}
+	var grants, audits, notices int
+	if err := first.db.QueryRowContext(ctx, `SELECT
+		(SELECT COUNT(*) FROM operator_grants WHERE character_id = $1),
+		(SELECT COUNT(*) FROM audit_log WHERE target = $1 AND action = 'grant_assets'),
+		(SELECT COUNT(*) FROM notifications WHERE account_id = $2)`, character.ID, account.ID).Scan(&grants, &audits, &notices); err != nil ||
+		grants != 1 || audits != 1 || notices != 1 {
+		t.Fatalf("rollback leaked %d grants, %d audits, %d notifications: %v", grants, audits, notices, err)
 	}
 }

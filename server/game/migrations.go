@@ -8,7 +8,6 @@ import (
 	"io/fs"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
-	"github.com/pressly/goose/v3"
 )
 
 //go:embed migrations/*.sql
@@ -16,20 +15,14 @@ var migrations embed.FS
 
 // Migrate installs the game-owned tables after the platform schema.
 func Migrate(ctx context.Context, store *backend.Store) error {
-	return store.WithSchemaLock(ctx, func() error {
-		files, err := fs.Sub(migrations, "migrations")
-		if err != nil {
-			return err
-		}
-		provider, err := goose.NewProvider(goose.DialectMySQL, store.DB(), files, goose.WithTableName("game_schema_version"))
-		if err != nil {
-			return err
-		}
-		if _, err := provider.Up(ctx); err != nil {
-			return fmt.Errorf("apply game schema: %w", err)
-		}
-		return CheckSchema(ctx, store)
-	})
+	files, err := fs.Sub(migrations, "migrations")
+	if err != nil {
+		return err
+	}
+	if err := store.ApplyMigrations(ctx, files, "game_schema_version"); err != nil {
+		return fmt.Errorf("apply game schema: %w", err)
+	}
+	return CheckSchema(ctx, store)
 }
 
 // CheckSchema can run under a read-only provisioning policy at startup.

@@ -18,41 +18,30 @@ const schemaVersion int64 = 1
 //go:embed migrations/*.sql
 var migrations embed.FS
 
-// WithSchemaLock serializes schema installation for this database.
-func (s *Store) WithSchemaLock(ctx context.Context, run func() error) (result error) {
-	// Goose checks pending versions before taking its provider lock. MySQL DDL
-	// commits immediately, so guard both that check and the migration itself.
-	lock, err := s.db.Conn(ctx)
+func (s *Store) Migrate(ctx context.Context) error {
+	files, err := fs.Sub(migrations, "migrations")
 	if err != nil {
 		return err
 	}
-	defer lock.Close()
-	if err := lockSchema(ctx, lock); err != nil {
+	if err := s.ApplyMigrations(ctx, files, "goose_db_version"); err != nil {
+		return fmt.Errorf("apply platform schema: %w", err)
+	}
+	return s.CheckSchema(ctx)
+}
+
+// ApplyMigrations installs one component's PostgreSQL migrations. Both
+// components use one advisory lock on the session that executes their DDL.
+func (s *Store) ApplyMigrations(ctx context.Context, files fs.FS, versionTable string) error {
+	provider, err := goose.NewProvider(goose.DialectPostgres, s.db, files,
+		goose.WithTableName(versionTable), goose.WithSessionLocker(schemaLocker{}))
+	if err != nil {
 		return err
 	}
-	defer func() { result = errors.Join(result, unlockSchema(ctx, lock)) }()
-
-	return run()
+	_, err = provider.Up(ctx)
+	return err
 }
 
-func (s *Store) Migrate(ctx context.Context) error {
-	return s.WithSchemaLock(ctx, func() error {
-		files, err := fs.Sub(migrations, "migrations")
-		if err != nil {
-			return err
-		}
-		provider, err := goose.NewProvider(goose.DialectMySQL, s.db, files)
-		if err != nil {
-			return err
-		}
-		if _, err := provider.Up(ctx); err != nil {
-			return fmt.Errorf("apply MySQL migrations: %w", err)
-		}
-		return s.CheckSchema(ctx)
-	})
-}
-
-// CheckSchema is read-only so the running game can use a MySQL account with no
+// CheckSchema is read-only so the running game can use a PostgreSQL role with no
 // DDL permissions. Run migrations with a separate provisioning credential.
 func (s *Store) CheckSchema(ctx context.Context) error {
 	var applied sql.NullInt64
@@ -64,21 +53,21 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 		return fmt.Errorf("database schema is %d, server requires %d", applied.Int64, schemaVersion)
 	}
 	var count int
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE()
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = current_schema()
 		AND table_name IN ('storage_index_scopes', 'storage_index_definitions', 'storage_index_values')`).Scan(&count); err != nil {
 		return err
 	}
 	if count != 3 {
 		return errors.New("database is missing required storage index tables")
 	}
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE()
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = current_schema()
 		AND table_name = 'storage_objects' AND column_name IN ('read_access', 'server_write_only')`).Scan(&count); err != nil {
 		return err
 	}
 	if count != 2 {
 		return errors.New("database is missing current storage object policy columns")
 	}
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE()
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = current_schema()
 		AND ((table_name = 'hosted_rooms' AND column_name = 'create_request')
 		OR (table_name = 'room_join_claims' AND column_name IN ('filter_key', 'token', 'expires_at'))
 		OR (table_name = 'notifications' AND column_name = 'deleted_at')
@@ -161,28 +150,48 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 	return nil
 }
 
-const schemaLockName = `CONCAT('astra-schema-', LEFT(SHA2(DATABASE(), 256), 40))`
+// PostgreSQL advisory locks are scoped to the database. The namespace is
+// reserved for platform and game schema installation on this database.
+const schemaLockKey int64 = 0x4173747261536368
 
-func lockSchema(ctx context.Context, conn *sql.Conn) error {
-	var locked sql.NullInt64
-	if err := conn.QueryRowContext(ctx, `SELECT GET_LOCK(`+schemaLockName+`, 3)`).Scan(&locked); err != nil {
-		return err
+type schemaLocker struct{}
+
+func (schemaLocker) SessionLock(ctx context.Context, conn *sql.Conn) error {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	probe := time.NewTicker(25 * time.Millisecond)
+	defer probe.Stop()
+	for {
+		var locked bool
+		if err := conn.QueryRowContext(ctx, `SELECT pg_try_advisory_lock($1)`, schemaLockKey).Scan(&locked); err != nil {
+			// A reply may have been lost after PostgreSQL acquired the lock.
+			discardSchemaSession(conn)
+			return fmt.Errorf("acquire PostgreSQL schema lock: %w", err)
+		}
+		if locked {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("another process owns the PostgreSQL schema lock: %w", ctx.Err())
+		case <-probe.C:
+		}
 	}
-	if !locked.Valid || locked.Int64 != 1 {
-		return errors.New("another process owns the MySQL migration lock")
-	}
-	return nil
 }
 
-func unlockSchema(ctx context.Context, conn *sql.Conn) error {
+func (schemaLocker) SessionUnlock(ctx context.Context, conn *sql.Conn) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	defer cancel()
-	var released sql.NullInt64
-	err := conn.QueryRowContext(ctx, `SELECT RELEASE_LOCK(`+schemaLockName+`)`).Scan(&released)
-	if err == nil && released.Valid && released.Int64 == 1 {
+	var released bool
+	err := conn.QueryRowContext(ctx, `SELECT pg_advisory_unlock($1)`, schemaLockKey).Scan(&released)
+	if err == nil && released {
 		return nil
 	}
 	// Discard the connection so an uncertain lock cannot return to the pool.
-	conn.Raw(func(any) error { return driver.ErrBadConn })
-	return errors.Join(err, errors.New("release MySQL migration lock"))
+	discardSchemaSession(conn)
+	return errors.Join(err, errors.New("release PostgreSQL schema lock"))
+}
+
+func discardSchemaSession(conn *sql.Conn) {
+	_ = conn.Raw(func(any) error { return driver.ErrBadConn })
 }

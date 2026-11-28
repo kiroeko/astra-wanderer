@@ -26,7 +26,7 @@ func (s *Store) changeFactorPolicy(ctx context.Context, actor Identity, target s
 			return operatorFactorPolicy{}, err
 		}
 		var targetRole Role
-		if err := tx.QueryRowContext(ctx, "SELECT role FROM accounts WHERE id = ?", target).Scan(&targetRole); err != nil {
+		if err := tx.QueryRowContext(ctx, "SELECT role FROM accounts WHERE id = $1", target).Scan(&targetRole); err != nil {
 			return operatorFactorPolicy{}, err
 		}
 		if roleLevel(targetRole) < roleLevel(Moderator) {
@@ -45,18 +45,18 @@ func (s *Store) changeFactorPolicy(ctx context.Context, actor Identity, target s
 			}
 			action = "require_operator_mfa"
 		} else {
-			if _, err := tx.ExecContext(ctx, "DELETE FROM operator_factors WHERE account_id = ?", target); err != nil {
+			if _, err := tx.ExecContext(ctx, "DELETE FROM operator_factors WHERE account_id = $1", target); err != nil {
 				return operatorFactorPolicy{}, err
 			}
 			if factor.required && len(factor.seed) == 0 {
 				return policy, nil
 			}
 		}
-		if _, err := tx.ExecContext(ctx, "UPDATE accounts SET operator_mfa_required = ? WHERE id = ?", policy.Required, target); err != nil {
+		if _, err := tx.ExecContext(ctx, "UPDATE accounts SET operator_mfa_required = $1 WHERE id = $2", policy.Required, target); err != nil {
 			return operatorFactorPolicy{}, err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE auth_sessions SET revoked_at = UTC_TIMESTAMP(6)
-			WHERE account_id = ? AND scope = 'operator' AND revoked_at IS NULL`, target); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE auth_sessions SET revoked_at = statement_timestamp()
+			WHERE account_id = $1 AND scope = 'operator' AND revoked_at IS NULL`, target); err != nil {
 			return operatorFactorPolicy{}, err
 		}
 		data, err := json.Marshal(policy)
@@ -64,7 +64,7 @@ func (s *Store) changeFactorPolicy(ctx context.Context, actor Identity, target s
 			return operatorFactorPolicy{}, err
 		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO audit_log (actor_id, action, target, outcome, details, completed_at)
-			VALUES (?, ?, ?, 'success', ?, UTC_TIMESTAMP(6))`, actor.ID, action, target, data)
+			VALUES ($1, $2, $3, 'success', $4, statement_timestamp())`, actor.ID, action, target, data)
 		return policy, err
 	})
 }

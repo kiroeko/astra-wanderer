@@ -11,7 +11,7 @@ import (
 )
 
 // UpdateMemberWorld serializes the member's operation with seat changes and
-// host reassignment. Domain receipts share the revision's MySQL transaction.
+// host reassignment. Domain receipts share the revision's transaction.
 // A nil replacement republishes the current revision after commit.
 func (r *Rooms) UpdateMemberWorld(ctx context.Context, room, account, character, mode string, mutate func(*sql.Tx, WorldSnapshot) (json.RawMessage, error)) error {
 	if mutate == nil {
@@ -30,8 +30,8 @@ func (r *Rooms) updateWorld(ctx context.Context, member MemberRoom, mutate func(
 		if host := r.directory; host != nil {
 			var id string
 			err := tx.QueryRowContext(ctx, `SELECT h.id FROM hosted_rooms r
-				JOIN room_hosts h ON r.host_id = h.id WHERE r.id = ? AND r.world_id = ?
-				AND h.id = ? AND h.incarnation = ? AND h.lease_until > UTC_TIMESTAMP(6) FOR UPDATE`,
+				JOIN room_hosts h ON r.host_id = h.id WHERE r.id = $1 AND r.world_id = $2
+				AND h.id = $3 AND h.incarnation = $4 AND h.lease_until > clock_timestamp() FOR UPDATE OF h, r`,
 				member.Room.ID, member.Room.WorldID, host.node.ID, host.incarnation).Scan(&id)
 			if IsMissing(err) {
 				return WorldSnapshot{}, errHostUnavailable
@@ -40,7 +40,7 @@ func (r *Rooms) updateWorld(ctx context.Context, member MemberRoom, mutate func(
 				return WorldSnapshot{}, err
 			}
 		}
-		world, err := scanWorld(tx.QueryRowContext(ctx, `SELECT `+worldColumns+` FROM world_states WHERE id = ? FOR UPDATE`, member.Room.WorldID))
+		world, err := scanWorld(tx.QueryRowContext(ctx, `SELECT `+worldColumns+` FROM world_states WHERE id = $1 FOR UPDATE`, member.Room.WorldID))
 		if err != nil {
 			return WorldSnapshot{}, err
 		}
@@ -54,7 +54,7 @@ func (r *Rooms) updateWorld(ctx context.Context, member MemberRoom, mutate func(
 			return WorldSnapshot{}, ErrInvalid
 		}
 		world.Data, world.Revision = data, world.Revision+1
-		_, err = tx.ExecContext(ctx, `UPDATE world_states SET state_data = ?, revision = ? WHERE id = ?`, world.Data, world.Revision, world.ID)
+		_, err = tx.ExecContext(ctx, `UPDATE world_states SET state_data = $1, revision = $2 WHERE id = $3`, world.Data, world.Revision, world.ID)
 		return world, err
 	})
 	if err != nil {

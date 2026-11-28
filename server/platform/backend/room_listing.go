@@ -61,7 +61,7 @@ func (d *roomDirectory) updateListing(ctx context.Context, id string, update Roo
 		// Use the committed listing as the base for a partial update. This
 		// also makes a retry safe when a previous commit lost its response.
 		current, err := scanRoom(tx.QueryRowContext(ctx, `SELECT r.snapshot`+liveRoom+
-			` AND r.id = ? AND h.id = ? AND h.incarnation = ? FOR UPDATE`, id, d.node.ID, d.incarnation))
+			` AND r.id = $1 AND h.id = $2 AND h.incarnation = $3 FOR UPDATE`, id, d.node.ID, d.incarnation))
 		if err == ErrNotFound {
 			return CreateRoom{}, errHostUnavailable
 		}
@@ -72,8 +72,8 @@ func (d *roomDirectory) updateListing(ctx context.Context, id string, update Roo
 		if sameRoomRequest(next, current.CreateRoom) {
 			return next, nil
 		}
-		// JSON_MERGE_PATCH merges maps, so assign labels as a single JSON
-		// value. An empty object clears all labels and search matches.
+		// Replacing the top-level labels object also clears keys omitted
+		// by the new declaration.
 		labels := next.Labels
 		if labels == nil {
 			labels = map[string]string{}
@@ -82,14 +82,10 @@ func (d *roomDirectory) updateListing(ctx context.Context, id string, update Roo
 		if err != nil {
 			return CreateRoom{}, err
 		}
-		unlisted := "false"
-		if next.Unlisted {
-			unlisted = "true"
-		}
-		result, err := tx.ExecContext(ctx, `UPDATE hosted_rooms r JOIN room_hosts h ON h.id = r.host_id
-			SET r.unlisted = ?, r.snapshot = JSON_SET(r.snapshot, '$.unlisted', CAST(? AS JSON), '$.labels', CAST(? AS JSON))
-			WHERE r.id = ? AND h.id = ? AND h.incarnation = ? AND h.lease_until > UTC_TIMESTAMP(6)`,
-			next.Unlisted, unlisted, string(encoded), id, d.node.ID, d.incarnation)
+		result, err := tx.ExecContext(ctx, `UPDATE hosted_rooms r
+			SET unlisted = $1, snapshot = r.snapshot || jsonb_build_object('unlisted', $1::boolean, 'labels', $2::jsonb)
+			FROM room_hosts h WHERE h.id = r.host_id AND r.id = $3 AND h.id = $4 AND h.incarnation = $5
+			AND h.lease_until > clock_timestamp()`, next.Unlisted, string(encoded), id, d.node.ID, d.incarnation)
 		if err != nil {
 			return CreateRoom{}, err
 		}

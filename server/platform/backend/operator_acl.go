@@ -5,13 +5,10 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"maps"
 	"slices"
 	"strings"
 	"unicode/utf8"
-
-	"github.com/go-sql-driver/mysql"
 )
 
 var operatorRules = map[string]Role{
@@ -43,7 +40,7 @@ func (s *Store) readOperatorAccess(ctx context.Context, actor Identity) (operato
 	var grants []byte
 	err := s.db.QueryRowContext(ctx, `SELECT a.role, COALESCE(a.operator_acl_key, ''), p.permissions
 		FROM accounts a LEFT JOIN operator_acl_templates p ON p.template_key = a.operator_acl_key
-		WHERE a.id = ? AND (a.banned_until IS NULL OR a.banned_until <= UTC_TIMESTAMP(6))`, actor.ID).
+		WHERE a.id = $1 AND (a.banned_until IS NULL OR a.banned_until <= statement_timestamp())`, actor.ID).
 		Scan(&access.Role, &access.Template, &grants)
 	if IsMissing(err) || err == nil && (access.Role != actor.Role || roleLevel(access.Role) < roleLevel(Moderator)) {
 		return operatorAccess{}, ErrForbidden
@@ -104,7 +101,7 @@ func (s *Store) listOperatorTemplates(ctx context.Context, after string, limit i
 		return operatorTemplatePage{}, ErrInvalid
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT `+operatorTemplateColumns+` FROM operator_acl_templates
-		WHERE template_key > ? ORDER BY template_key LIMIT ?`, after, limit+1)
+		WHERE template_key > $1 ORDER BY template_key LIMIT $2`, after, limit+1)
 	if err != nil {
 		return operatorTemplatePage{}, err
 	}
@@ -156,15 +153,15 @@ func (s *Store) saveOperatorTemplate(ctx context.Context, actor Identity, input 
 		var err error
 		action := "create_operator_acl"
 		if create {
-			_, err = tx.ExecContext(ctx, `INSERT INTO operator_acl_templates (`+operatorTemplateColumns+`) VALUES (?, ?, ?, ?, ?)`,
+			_, err = tx.ExecContext(ctx, `INSERT INTO operator_acl_templates (`+operatorTemplateColumns+`) VALUES ($1, $2, $3, $4, $5)`,
 				input.Key, input.Name, input.Description, raw, input.Revision)
 			err = DuplicateRecord(err)
 		} else {
 			action = "update_operator_acl"
 			err = lockOperatorTemplate(ctx, tx, input.Key, previous)
 			if err == nil {
-				_, err = tx.ExecContext(ctx, `UPDATE operator_acl_templates SET name = ?, description = ?, permissions = ?, revision = ?
-					WHERE template_key = ?`, input.Name, input.Description, raw, input.Revision, input.Key)
+				_, err = tx.ExecContext(ctx, `UPDATE operator_acl_templates SET name = $1, description = $2, permissions = $3, revision = $4
+					WHERE template_key = $5`, input.Name, input.Description, raw, input.Revision, input.Key)
 			}
 		}
 		if err != nil {
@@ -176,7 +173,7 @@ func (s *Store) saveOperatorTemplate(ctx context.Context, actor Identity, input 
 
 func lockOperatorTemplate(ctx context.Context, tx *sql.Tx, key, expected string) error {
 	var revision string
-	err := tx.QueryRowContext(ctx, "SELECT revision FROM operator_acl_templates WHERE template_key = ? FOR UPDATE", key).Scan(&revision)
+	err := tx.QueryRowContext(ctx, "SELECT revision FROM operator_acl_templates WHERE template_key = $1 FOR UPDATE", key).Scan(&revision)
 	if IsMissing(err) {
 		return ErrNotFound
 	}
@@ -194,9 +191,8 @@ func (s *Store) deleteOperatorTemplate(ctx context.Context, actor Identity, key,
 		if err := lockOperatorTemplate(ctx, tx, key, revision); err != nil {
 			return struct{}{}, err
 		}
-		if _, err := tx.ExecContext(ctx, "DELETE FROM operator_acl_templates WHERE template_key = ?", key); err != nil {
-			var foreign *mysql.MySQLError
-			if errors.As(err, &foreign) && foreign.Number == 1451 {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM operator_acl_templates WHERE template_key = $1", key); err != nil {
+			if SQLState(err) == "23503" {
 				return struct{}{}, ErrConflict
 			}
 			return struct{}{}, err
@@ -216,7 +212,7 @@ func (s *Store) assignOperatorTemplate(ctx context.Context, actor Identity, targ
 		}
 		var role Role
 		var current string
-		if err := tx.QueryRowContext(ctx, `SELECT role, COALESCE(operator_acl_key, '') FROM accounts WHERE id = ?`, target).
+		if err := tx.QueryRowContext(ctx, `SELECT role, COALESCE(operator_acl_key, '') FROM accounts WHERE id = $1`, target).
 			Scan(&role, &current); err != nil {
 			return struct{}{}, err
 		}
@@ -229,9 +225,8 @@ func (s *Store) assignOperatorTemplate(ctx context.Context, actor Identity, targ
 		if current == next {
 			return struct{}{}, nil
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE accounts SET operator_acl_key = NULLIF(?, '') WHERE id = ?`, next, target); err != nil {
-			var foreign *mysql.MySQLError
-			if errors.As(err, &foreign) && foreign.Number == 1452 {
+		if _, err := tx.ExecContext(ctx, `UPDATE accounts SET operator_acl_key = NULLIF($1, '') WHERE id = $2`, next, target); err != nil {
+			if SQLState(err) == "23503" {
 				return struct{}{}, ErrNotFound
 			}
 			return struct{}{}, err

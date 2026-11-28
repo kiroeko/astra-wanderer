@@ -9,8 +9,8 @@ import (
 	"time"
 )
 
-func TestMySQLRoomAdmissionUpdateAcrossHosts(t *testing.T) {
-	store := testStore(t)
+func TestPostgresRoomAdmissionUpdateAcrossHosts(t *testing.T) {
+	store := testPostgresStore(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	_, host, entry := roomTestHosts(t, ctx, store)

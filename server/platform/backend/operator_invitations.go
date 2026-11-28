@@ -46,30 +46,28 @@ func (s *Store) inviteOperator(ctx context.Context, actor Identity, input operat
 	rand.Read(token[:])
 	hash := sha256.Sum256(token[:])
 	return InTx(ctx, s, func(tx *sql.Tx) (operatorInvitationGrant, error) {
-		var exists bool
-		var now time.Time
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM accounts WHERE email = ?), UTC_TIMESTAMP(6)`,
-			mail).Scan(&exists, &now); err != nil {
+		if err := ensureInvitationRecipientAvailable(ctx, tx, mail); err != nil {
 			return operatorInvitationGrant{}, err
-		}
-		if exists {
-			return operatorInvitationGrant{}, ErrConflict
 		}
 		revision, err := invitationTemplateRevision(ctx, tx, input.Template)
 		if err != nil {
 			return operatorInvitationGrant{}, err
 		}
-		invite.Expires = now.Add(operatorInvitationLifetime)
 		// Reissue retires both the old code and its cancellation handle.
-		_, err = tx.ExecContext(ctx, `INSERT INTO operator_invitations
+		err = tx.QueryRowContext(ctx, `INSERT INTO operator_invitations
 			(email, id, inviter_id, display_name, role, template_key, template_revision, mfa_required, token_hash, expires_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) AS replacement
-			ON DUPLICATE KEY UPDATE id = replacement.id, inviter_id = replacement.inviter_id,
-				display_name = replacement.display_name, role = replacement.role, template_key = replacement.template_key,
-				template_revision = replacement.template_revision, mfa_required = replacement.mfa_required,
-				token_hash = replacement.token_hash, expires_at = replacement.expires_at`,
-			mail, invite.ID, actor.ID, input.DisplayName, input.Role, input.Template, revision, input.MFARequired, hash[:], invite.Expires)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, statement_timestamp() + $10 * INTERVAL '1 second')
+			ON CONFLICT (email) DO UPDATE SET id = EXCLUDED.id, inviter_id = EXCLUDED.inviter_id,
+				display_name = EXCLUDED.display_name, role = EXCLUDED.role, template_key = EXCLUDED.template_key,
+				template_revision = EXCLUDED.template_revision, mfa_required = EXCLUDED.mfa_required,
+				token_hash = EXCLUDED.token_hash, expires_at = EXCLUDED.expires_at RETURNING expires_at`,
+			mail, invite.ID, actor.ID, input.DisplayName, input.Role, input.Template, revision, input.MFARequired, hash[:], int64(operatorInvitationLifetime/time.Second)).Scan(&invite.Expires)
 		if err != nil {
+			return operatorInvitationGrant{}, err
+		}
+		// A concurrent redemption may have created the account while our upsert waited
+		// for its invitation row. This statement reads the committed result under READ COMMITTED.
+		if err := ensureInvitationRecipientAvailable(ctx, tx, mail); err != nil {
 			return operatorInvitationGrant{}, err
 		}
 		grant := operatorInvitationGrant{Invitation: invite, Code: base64.RawURLEncoding.EncodeToString(token[:])}
@@ -77,12 +75,23 @@ func (s *Store) inviteOperator(ctx context.Context, actor Identity, input operat
 	})
 }
 
+func ensureInvitationRecipientAvailable(ctx context.Context, tx *sql.Tx, email string) error {
+	var exists bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM accounts WHERE email = $1)`, email).Scan(&exists); err != nil {
+		return err
+	}
+	if exists {
+		return ErrConflict
+	}
+	return nil
+}
+
 func invitationTemplateRevision(ctx context.Context, tx *sql.Tx, key string) (string, error) {
 	if key == "" {
 		return "", nil
 	}
 	var revision string
-	err := tx.QueryRowContext(ctx, "SELECT revision FROM operator_acl_templates WHERE template_key = ? FOR SHARE", key).Scan(&revision)
+	err := tx.QueryRowContext(ctx, "SELECT revision FROM operator_acl_templates WHERE template_key = $1 FOR SHARE", key).Scan(&revision)
 	if IsMissing(err) {
 		err = ErrNotFound
 	}
@@ -98,7 +107,7 @@ func (s *Store) redeemOperatorInvitation(ctx context.Context, code, password str
 		return ErrInvalid
 	}
 	var email string
-	err := s.db.QueryRowContext(ctx, `SELECT email FROM operator_invitations WHERE token_hash = ? AND expires_at > UTC_TIMESTAMP(6)`, hash[:]).Scan(&email)
+	err := s.db.QueryRowContext(ctx, `SELECT email FROM operator_invitations WHERE token_hash = $1 AND expires_at > statement_timestamp()`, hash[:]).Scan(&email)
 	if IsMissing(err) {
 		return errOperatorInvitation
 	}
@@ -114,7 +123,7 @@ func (s *Store) redeemOperatorInvitation(ctx context.Context, code, password str
 		var id, template, revision string
 		var mfaRequired bool
 		err := tx.QueryRowContext(ctx, `SELECT id, display_name, role, template_key, template_revision, mfa_required
-			FROM operator_invitations WHERE email = ? AND token_hash = ? AND expires_at > UTC_TIMESTAMP(6) FOR UPDATE`, email, hash[:]).
+			FROM operator_invitations WHERE email = $1 AND token_hash = $2 AND expires_at > statement_timestamp() FOR UPDATE`, email, hash[:]).
 			Scan(&id, &account.DisplayName, &account.Role, &template, &revision, &mfaRequired)
 		if IsMissing(err) {
 			return struct{}{}, errOperatorInvitation
@@ -135,7 +144,7 @@ func (s *Store) redeemOperatorInvitation(ctx context.Context, code, password str
 		if err := insertAccount(ctx, tx, account, passwordRecord, template, mfaRequired); err != nil {
 			return struct{}{}, err
 		}
-		if _, err := tx.ExecContext(ctx, "DELETE FROM operator_invitations WHERE email = ?", email); err != nil {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM operator_invitations WHERE email = $1", email); err != nil {
 			return struct{}{}, err
 		}
 		return struct{}{}, writeCompletedAudit(ctx, tx, account.ID, "redeem_operator_invitation", id, map[string]string{"account_id": account.ID})
@@ -148,7 +157,7 @@ func (s *Store) revokeOperatorInvitation(ctx context.Context, actor Identity, id
 		return ErrInvalid
 	}
 	_, err := InTx(ctx, s, func(tx *sql.Tx) (struct{}, error) {
-		result, err := tx.ExecContext(ctx, "DELETE FROM operator_invitations WHERE id = ?", id)
+		result, err := tx.ExecContext(ctx, "DELETE FROM operator_invitations WHERE id = $1", id)
 		if err != nil {
 			return struct{}{}, err
 		}
@@ -171,7 +180,7 @@ type operatorInvitationPage struct {
 
 func (s *Store) listOperatorInvitations(ctx context.Context, after string, limit int) (operatorInvitationPage, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT id, email, display_name, role, template_key, mfa_required, expires_at
-		FROM operator_invitations WHERE id > ? AND expires_at > UTC_TIMESTAMP(6) ORDER BY id LIMIT ?`, after, limit+1)
+		FROM operator_invitations WHERE id > $1 AND expires_at > statement_timestamp() ORDER BY id LIMIT $2`, after, limit+1)
 	if err != nil {
 		return operatorInvitationPage{}, err
 	}
@@ -192,6 +201,8 @@ func (s *Store) listOperatorInvitations(ctx context.Context, after string, limit
 }
 
 func (s *Store) pruneOperatorInvitations(ctx context.Context) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM operator_invitations WHERE expires_at <= UTC_TIMESTAMP(6) ORDER BY expires_at LIMIT 128`)
+	_, err := s.db.ExecContext(ctx, `DELETE FROM operator_invitations WHERE email IN (
+		SELECT email FROM operator_invitations WHERE expires_at <= statement_timestamp()
+		ORDER BY expires_at, email LIMIT 128 FOR UPDATE SKIP LOCKED)`)
 	return err
 }

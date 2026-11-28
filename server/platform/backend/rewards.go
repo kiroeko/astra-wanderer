@@ -7,14 +7,12 @@ import (
 	"io"
 	"net"
 	"time"
-
-	"github.com/go-sql-driver/mysql"
 )
 
 const DefaultRewardCommitTimeout = 2 * time.Second
 
 // RewardQueue commits room effects before publication and wakes a worker to
-// settle durable room rewards. All nodes can settle the same MySQL outbox.
+// settle durable room rewards. All nodes can settle the same PostgreSQL outbox.
 type RewardQueue struct {
 	store   *Store
 	timeout time.Duration
@@ -36,7 +34,7 @@ func (q *RewardQueue) Submit(ctx context.Context, result RoomReward) error {
 	return nil
 }
 
-// CommitIdempotent retries the same write once after a transient or ambiguous MySQL failure.
+// CommitIdempotent retries the same write once after a transient or ambiguous PostgreSQL failure.
 func CommitIdempotent(ctx context.Context, timeout time.Duration, write func(context.Context) error) error {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -50,11 +48,13 @@ func CommitIdempotent(ctx context.Context, timeout time.Duration, write func(con
 }
 
 func retryableRewardWrite(err error) bool {
-	var serverError *mysql.MySQLError
+	switch SQLState(err) {
+	case "40001", "40P01", "55P03": // Serialization failure, deadlock, or lock timeout.
+		return true
+	}
 	var networkError net.Error
-	return errors.Is(err, driver.ErrBadConn) || errors.Is(err, mysql.ErrInvalidConn) || errors.Is(err, io.EOF) ||
-		errors.Is(err, io.ErrUnexpectedEOF) || errors.As(err, &networkError) ||
-		(errors.As(err, &serverError) && (serverError.Number == 1205 || serverError.Number == 1213))
+	return errors.Is(err, driver.ErrBadConn) || errors.Is(err, io.EOF) ||
+		errors.Is(err, io.ErrUnexpectedEOF) || errors.As(err, &networkError)
 }
 
 func (q *RewardQueue) Flush(ctx context.Context) error {

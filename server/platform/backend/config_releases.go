@@ -33,7 +33,7 @@ type configPublish struct {
 	Reset          bool            `json:"reset,omitempty"`
 }
 
-const configColumns = `CAST(id AS CHAR), config_key, effective_at, rollout_percent, format_version, value_data, is_reset`
+const configColumns = `id::text, config_key, effective_at, rollout_percent, format_version, value_data, is_reset`
 
 func scanConfig(row rowScanner, extra ...any) (ConfigRelease, error) {
 	var config ConfigRelease
@@ -77,9 +77,10 @@ func (s *Store) resolveConfig(ctx context.Context, query configQueryer, account,
 	sum := sha256.Sum256([]byte(key + ":" + account))
 	bucket := binary.BigEndian.Uint64(sum[:8]) % 100
 	release, err := scanConfig(query.QueryRowContext(ctx, `SELECT `+configColumns+` FROM config_releases
-		WHERE config_key = ? AND effective_at <= COALESCE(?, UTC_TIMESTAMP(6)) AND rollout_percent > ? AND is_reset = FALSE
-		AND id > COALESCE((SELECT MAX(id) FROM config_releases WHERE config_key = ? AND is_reset = TRUE), 0)
-		ORDER BY effective_at DESC, id DESC LIMIT 1`, key, at, bucket, key))
+		WHERE config_key = $1 AND effective_at <= COALESCE($2::timestamptz, statement_timestamp())
+		AND rollout_percent > $3 AND is_reset = FALSE
+		AND id > COALESCE((SELECT MAX(id) FROM config_releases WHERE config_key = $1 AND is_reset = TRUE), 0)
+		ORDER BY effective_at DESC, id DESC LIMIT 1`, key, at, int(bucket)))
 	if contract == nil || (err != nil && !errors.Is(err, ErrNotFound)) {
 		return release, err
 	}
@@ -108,11 +109,11 @@ func (s *Store) ReadConfigPage(ctx context.Context, account, after string, limit
 	}
 	defer tx.Rollback()
 	var at time.Time
-	if err := tx.QueryRowContext(ctx, `SELECT UTC_TIMESTAMP(6)`).Scan(&at); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT statement_timestamp()`).Scan(&at); err != nil {
 		return ConfigPage{}, err
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT config_key FROM config_contracts
-		WHERE config_key > ? ORDER BY config_key LIMIT ?`, after, limit+1)
+		WHERE config_key > $1 ORDER BY config_key LIMIT $2`, after, limit+1)
 	if err != nil {
 		return ConfigPage{}, err
 	}
@@ -199,7 +200,7 @@ func (s *Store) writeConfigRelease(ctx context.Context, operator Identity, reque
 			return ConfigRelease{}, err
 		}
 		var role Role
-		if err := tx.QueryRowContext(ctx, `SELECT role FROM accounts WHERE id = ?`, operator.ID).Scan(&role); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT role FROM accounts WHERE id = $1`, operator.ID).Scan(&role); err != nil {
 			return ConfigRelease{}, err
 		}
 		if roleLevel(role) < roleLevel(Operator) {
@@ -207,7 +208,7 @@ func (s *Store) writeConfigRelease(ctx context.Context, operator Identity, reque
 		}
 		var previousDigest []byte
 		previous, err := scanConfig(tx.QueryRowContext(ctx, `SELECT `+configColumns+`, request_hash FROM config_releases
-			WHERE operator_id = ? AND request_id = ?`, operator.ID, request), &previousDigest)
+			WHERE operator_id = $1 AND request_id = $2`, operator.ID, request), &previousDigest)
 		if err == nil {
 			if !bytes.Equal(digest[:], previousDigest) {
 				return ConfigRelease{}, ErrConflict
@@ -231,10 +232,12 @@ func (s *Store) writeConfigRelease(ctx context.Context, operator Identity, reque
 				if err := contract.validate(input.Value); err != nil {
 					return ConfigRelease{}, fmt.Errorf("%w: config %q: %v", ErrInvalid, input.Key, err)
 				}
-				// MySQL may normalize the numeric representation when it
-				// stores JSON. Check the value a reader will actually get.
+				// Validate the representation the database will store.
 				var stored []byte
-				if err := tx.QueryRowContext(ctx, `SELECT CAST(? AS JSON)`, string(input.Value)).Scan(&stored); err != nil {
+				if err := tx.QueryRowContext(ctx, `SELECT $1::jsonb`, string(input.Value)).Scan(&stored); err != nil {
+					if state := SQLState(err); state == "22P02" || state == "22P05" || state == "22003" {
+						return ConfigRelease{}, fmt.Errorf("%w: config %q cannot be stored as JSON", ErrInvalid, input.Key)
+					}
 					return ConfigRelease{}, err
 				}
 				if err := contract.validate(stored); err != nil {
@@ -245,7 +248,7 @@ func (s *Store) writeConfigRelease(ctx context.Context, operator Identity, reque
 		var value any = []byte(input.Value)
 		if input.Reset {
 			var key string
-			err := tx.QueryRowContext(ctx, `SELECT config_key FROM config_contracts WHERE config_key = ? FOR UPDATE`, input.Key).Scan(&key)
+			err := tx.QueryRowContext(ctx, `SELECT config_key FROM config_contracts WHERE config_key = $1 FOR UPDATE`, input.Key).Scan(&key)
 			if IsMissing(err) {
 				return ConfigRelease{}, ErrNotFound
 			}
@@ -253,25 +256,22 @@ func (s *Store) writeConfigRelease(ctx context.Context, operator Identity, reque
 				return ConfigRelease{}, err
 			}
 			if _, err := tx.ExecContext(ctx, `UPDATE config_releases SET notice_pending = FALSE
-				WHERE config_key = ? AND notice_pending = TRUE`, key); err != nil {
+				WHERE config_key = $1 AND notice_pending = TRUE`, key); err != nil {
 				return ConfigRelease{}, err
 			}
 			value = nil
 		}
-		result, err := tx.ExecContext(ctx, `INSERT INTO config_releases
+		release, err := scanConfig(tx.QueryRowContext(ctx, `INSERT INTO config_releases
 			(config_key, operator_id, request_id, request_hash, effective_at, rollout_percent, format_version, value_data,
 			 is_reset, notice_pending)
-			VALUES (?, ?, ?, ?, COALESCE(?, UTC_TIMESTAMP(6)), ?, 1, ?, ?, COALESCE(? > UTC_TIMESTAMP(6), FALSE))`,
-			input.Key, operator.ID, request, digest[:], input.EffectiveAt, input.RolloutPercent, value, input.Reset, input.EffectiveAt)
+			VALUES ($1, $2, $3, $4, COALESCE($5::timestamptz, statement_timestamp()), $6, 1, $7::jsonb, $8,
+			 COALESCE($5 > statement_timestamp(), FALSE))
+			RETURNING `+configColumns,
+			input.Key, operator.ID, request, digest[:], input.EffectiveAt, input.RolloutPercent, value, input.Reset))
 		if err != nil {
-			return ConfigRelease{}, err
-		}
-		id, err := result.LastInsertId()
-		if err != nil {
-			return ConfigRelease{}, err
-		}
-		release, err := scanConfig(tx.QueryRowContext(ctx, `SELECT `+configColumns+` FROM config_releases WHERE id = ?`, id))
-		if err != nil {
+			if state := SQLState(err); state == "22P02" || state == "22P05" || state == "22003" {
+				return ConfigRelease{}, fmt.Errorf("%w: config %q cannot be stored as JSON", ErrInvalid, input.Key)
+			}
 			return ConfigRelease{}, err
 		}
 		if ValidKey(input.Key, 48) {
@@ -280,7 +280,7 @@ func (s *Store) writeConfigRelease(ctx context.Context, operator Identity, reque
 			}
 		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO audit_log (actor_id, action, target, outcome, details, completed_at)
-			VALUES (?, ?, ?, 'success', JSON_OBJECT('id', ?, 'rollout_percent', ?), UTC_TIMESTAMP(6))`,
+			VALUES ($1, $2, $3, 'success', jsonb_build_object('id', $4::text, 'rollout_percent', $5::integer), statement_timestamp())`,
 			operator.ID, auditAction, release.Key, release.ID, release.RolloutPercent)
 		return release, err
 	})

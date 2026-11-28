@@ -32,14 +32,14 @@ func (s *Store) stageRoomReward(ctx context.Context, result RoomReward) error {
 		// Lock the outbox key before checking the receipt. A settling worker
 		// can commit a receipt concurrently but cannot delete our locked row.
 		_, err := tx.ExecContext(ctx, `INSERT INTO reward_outbox (result_id, mode_key, count_win, occurred_at, payload, payload_hash)
-			VALUES (?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE result_id = result_id`,
+			VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (result_id) DO UPDATE SET result_id = EXCLUDED.result_id`,
 			key, result.Mode, result.CountWin, result.OccurredAt, string(encoded), digest[:])
 		if err != nil {
 			return struct{}{}, err
 		}
 		var staged, receipt []byte
 		if err := tx.QueryRowContext(ctx, `SELECT o.payload_hash, b.digest FROM reward_outbox o
-			LEFT JOIN room_reward_results b ON b.id = o.result_id WHERE o.result_id = ?`, key).Scan(&staged, &receipt); err != nil {
+			LEFT JOIN room_reward_results b ON b.id = o.result_id WHERE o.result_id = $1`, key).Scan(&staged, &receipt); err != nil {
 			return struct{}{}, err
 		}
 		if !bytes.Equal(staged, digest[:]) {
@@ -54,7 +54,7 @@ func (s *Store) stageRoomReward(ctx context.Context, result RoomReward) error {
 			if !bytes.Equal(receipt, expected[:]) {
 				return struct{}{}, ErrConflict
 			}
-			_, err = tx.ExecContext(ctx, `DELETE FROM reward_outbox WHERE result_id = ?`, key)
+			_, err = tx.ExecContext(ctx, `DELETE FROM reward_outbox WHERE result_id = $1`, key)
 			return struct{}{}, err
 		}
 		return struct{}{}, nil
@@ -69,7 +69,7 @@ type pendingReward struct {
 }
 
 func (s *Store) dueRewards(ctx context.Context) ([]pendingReward, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT result_id, payload, payload_hash FROM reward_outbox WHERE retry_at <= UTC_TIMESTAMP(6)
+	rows, err := s.db.QueryContext(ctx, `SELECT result_id, payload, payload_hash FROM reward_outbox WHERE retry_at <= statement_timestamp()
 		ORDER BY retry_at, result_id LIMIT 32`)
 	if err != nil {
 		return nil, err
@@ -94,7 +94,7 @@ func (s *Store) deliverReward(ctx context.Context, item pendingReward) error {
 	if envelope.FormatVersion != rewardIntentFormat || envelope.Data.ID != item.key {
 		return ErrInvalid
 	}
-	// MySQL JSON can reorder object keys. Hash the original canonical shape.
+	// PostgreSQL JSONB can reorder object keys. Hash the original canonical shape.
 	canonical, err := json.Marshal(envelope)
 	if err != nil {
 		return err
@@ -106,7 +106,7 @@ func (s *Store) deliverReward(ctx context.Context, item pendingReward) error {
 	if err := s.ApplyRoomReward(ctx, envelope.Data); err != nil {
 		return err
 	}
-	_, err = s.db.ExecContext(ctx, `DELETE FROM reward_outbox WHERE result_id = ? AND payload_hash = ?`, item.key, item.hash)
+	_, err = s.db.ExecContext(ctx, `DELETE FROM reward_outbox WHERE result_id = $1 AND payload_hash = $2`, item.key, item.hash)
 	return err
 }
 
@@ -124,8 +124,8 @@ func (s *Store) settlePendingRewards(ctx context.Context) error {
 				break
 			}
 			if err := s.deliverReward(ctx, item); err != nil {
-				_, pauseErr := s.db.ExecContext(ctx, `UPDATE reward_outbox SET retry_at = UTC_TIMESTAMP(6) + INTERVAL 15 SECOND
-					WHERE result_id = ? AND payload_hash = ?`, item.key, item.hash)
+				_, pauseErr := s.db.ExecContext(ctx, `UPDATE reward_outbox SET retry_at = statement_timestamp() + INTERVAL '15 seconds'
+					WHERE result_id = $1 AND payload_hash = $2`, item.key, item.hash)
 				failures = append(failures, fmt.Errorf("settle %s: %w", item.key, errors.Join(err, pauseErr)))
 				if pauseErr != nil {
 					return errors.Join(failures...)

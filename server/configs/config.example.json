@@ -2,10 +2,10 @@
   "format_version": 1,
   "database": {
     "host": "127.0.0.1",
-    "port": 3306,
+    "port": 5432,
     "name": "astra",
     "user": "astra",
-    "password_env": "ASTRA_MYSQL_PASSWORD"
+    "password_env": "ASTRA_POSTGRES_PASSWORD"
   },
   "host": {
     "http": "127.0.0.1:7080",

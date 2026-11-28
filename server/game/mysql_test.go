@@ -3,7 +3,6 @@ package game
 import (
 	"context"
 	"os"
-	"strings"
 	"testing"
 	"time"
 
@@ -30,18 +29,4 @@ func testStore(t *testing.T) *backend.Store {
 		t.Fatal(err)
 	}
 	return store
-}
-
-func TestMySQLCheckGameSchemaChecksDropColumns(t *testing.T) {
-	store := testStore(t)
-	store.DB().SetMaxOpenConns(1)
-	if _, err := store.DB().ExecContext(t.Context(), "CREATE TEMPORARY TABLE exploration_drops (id INT, room_id INT)"); err != nil {
-		t.Fatal(err)
-	}
-	if err := CheckSchema(t.Context(), store); err == nil || !strings.Contains(err.Error(), "map_key") {
-		t.Fatalf("expected a schema error identifying the missing column, got %v", err)
-	}
-	if err := store.CheckSchema(t.Context()); err != nil {
-		t.Fatalf("platform schema checks depend on the game's drops: %v", err)
-	}
 }

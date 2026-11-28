@@ -28,7 +28,7 @@ type operatorPasswordState struct {
 func readOperatorPasswordState(ctx context.Context, tx *sql.Tx, account string) (operatorPasswordState, error) {
 	var state operatorPasswordState
 	err := tx.QueryRowContext(ctx, `SELECT a.operator_password_failures, a.operator_password_window, a.operator_password_lock,
-		EXISTS (SELECT 1 FROM operator_password_resets r WHERE r.account_id = a.id) FROM accounts a WHERE a.id = ?`, account).Scan(
+		EXISTS (SELECT 1 FROM operator_password_resets r WHERE r.account_id = a.id) FROM accounts a WHERE a.id = $1`, account).Scan(
 		&state.failures, &state.window, &state.locked, &state.changeRequired)
 	return state, err
 }
@@ -82,7 +82,7 @@ func withOperatorPassword[T any](ctx context.Context, s *Store, email, password 
 		}
 		if state.failures != 0 {
 			if _, err := tx.ExecContext(ctx, `UPDATE accounts SET operator_password_failures = 0,
-				operator_password_window = NULL, operator_password_lock = NULL WHERE id = ?`, account.ID); err != nil {
+				operator_password_window = NULL, operator_password_lock = NULL WHERE id = $1`, account.ID); err != nil {
 				return zero, err
 			}
 		}
@@ -105,8 +105,8 @@ func (p operatorPasswordState) recordFailure(ctx context.Context, tx *sql.Tx, ac
 		until := now.Add(operatorPasswordWindow)
 		locked = &until
 	}
-	_, err := tx.ExecContext(ctx, `UPDATE accounts SET operator_password_failures = ?, operator_password_window = ?,
-		operator_password_lock = ? WHERE id = ?`, failures, window, locked, account)
+	_, err := tx.ExecContext(ctx, `UPDATE accounts SET operator_password_failures = $1, operator_password_window = $2,
+		operator_password_lock = $3 WHERE id = $4`, failures, window, locked, account)
 	return err
 }
 
@@ -131,7 +131,7 @@ func (s *Store) issueOperatorPasswordReset(ctx context.Context, actor Identity, 
 		}
 		var role Role
 		var now time.Time
-		if err := tx.QueryRowContext(ctx, `SELECT role, UTC_TIMESTAMP(6) FROM accounts WHERE id = ?`, target).Scan(&role, &now); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT role, statement_timestamp() FROM accounts WHERE id = $1`, target).Scan(&role, &now); err != nil {
 			return operatorPasswordReset{}, err
 		}
 		if roleLevel(role) < roleLevel(Moderator) {
@@ -139,19 +139,19 @@ func (s *Store) issueOperatorPasswordReset(ctx context.Context, actor Identity, 
 		}
 		expires := now.Add(operatorResetLifetime)
 		if _, err := tx.ExecContext(ctx, `INSERT INTO operator_password_resets (account_id, token_hash, expires_at)
-			VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE token_hash = ?, expires_at = ?`, target, hash[:], expires, hash[:], expires); err != nil {
+			VALUES ($1, $2, $3) ON CONFLICT (account_id) DO UPDATE SET token_hash = EXCLUDED.token_hash, expires_at = EXCLUDED.expires_at`, target, hash[:], expires); err != nil {
 			return operatorPasswordReset{}, err
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE operator_factors SET challenge_hash = NULL, credential_hash = NULL, challenge_expires = NULL
-			WHERE account_id = ? AND enabled = FALSE`, target); err != nil {
+			WHERE account_id = $1 AND enabled = FALSE`, target); err != nil {
 			return operatorPasswordReset{}, err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE auth_sessions SET revoked_at = UTC_TIMESTAMP(6)
-			WHERE account_id = ? AND scope = 'operator' AND revoked_at IS NULL`, target); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE auth_sessions SET revoked_at = statement_timestamp()
+			WHERE account_id = $1 AND scope = 'operator' AND revoked_at IS NULL`, target); err != nil {
 			return operatorPasswordReset{}, err
 		}
 		_, err := tx.ExecContext(ctx, `INSERT INTO audit_log (actor_id, action, target, outcome, details, completed_at)
-			VALUES (?, 'issue_operator_password_reset', ?, 'success', JSON_OBJECT(), UTC_TIMESTAMP(6))`, actor.ID, target)
+			VALUES ($1, 'issue_operator_password_reset', $2, 'success', '{}'::jsonb, statement_timestamp())`, actor.ID, target)
 		return operatorPasswordReset{Code: base64.RawURLEncoding.EncodeToString(raw[:]), Expires: expires}, err
 	})
 }
@@ -165,7 +165,7 @@ func (s *Store) redeemOperatorPasswordReset(ctx context.Context, code, password 
 		return ErrInvalid
 	}
 	var account string
-	err := s.db.QueryRowContext(ctx, `SELECT account_id FROM operator_password_resets WHERE token_hash = ? AND expires_at > UTC_TIMESTAMP(6)`,
+	err := s.db.QueryRowContext(ctx, `SELECT account_id FROM operator_password_resets WHERE token_hash = $1 AND expires_at > statement_timestamp()`,
 		hash[:]).Scan(&account)
 	if IsMissing(err) {
 		return errInvalidResetCode
@@ -182,7 +182,7 @@ func (s *Store) redeemOperatorPasswordReset(ctx context.Context, code, password 
 			return struct{}{}, err
 		}
 		result, err := tx.ExecContext(ctx, `DELETE FROM operator_password_resets
-			WHERE account_id = ? AND token_hash = ? AND expires_at > UTC_TIMESTAMP(6)`, account, hash[:])
+			WHERE account_id = $1 AND token_hash = $2 AND expires_at > statement_timestamp()`, account, hash[:])
 		if err != nil {
 			return struct{}{}, err
 		}
@@ -197,7 +197,7 @@ func (s *Store) redeemOperatorPasswordReset(ctx context.Context, code, password 
 			return struct{}{}, err
 		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO audit_log (actor_id, action, target, outcome, details, completed_at)
-			VALUES (?, 'redeem_operator_password_reset', ?, 'success', JSON_OBJECT(), UTC_TIMESTAMP(6))`, account, account)
+			VALUES ($1, 'redeem_operator_password_reset', $2, 'success', '{}'::jsonb, statement_timestamp())`, account, account)
 		return struct{}{}, err
 	})
 	return err

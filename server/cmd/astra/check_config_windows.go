@@ -5,7 +5,9 @@ package main
 import (
 	"encoding/json"
 	"io"
+	"net"
 	"os"
+	"strconv"
 )
 
 // Use the same resolution rules as serve. Only operator-visible fields are
@@ -40,7 +42,7 @@ func checkConfig(args []string, output io.Writer) error {
 	summary := map[string]any{
 		"config_file": settings.source, "node": settings.Host.Node, "http": settings.Host.HTTP, "udp": settings.Host.UDP,
 		"effect_journal": settings.Host.effectJournalPath(), "effect_journal_max_pending": settings.Host.EffectJournalMaxPending,
-		"database": map[string]string{"address": db.Addr, "name": db.DBName, "user": db.User},
+		"database": map[string]string{"address": net.JoinHostPort(db.Host, strconv.Itoa(int(db.Port))), "name": db.Database, "user": db.User},
 		"modes":    modes, "character_templates": settings.catalog.Templates, "cluster_enabled": settings.Host.Cluster,
 		"receive_quota": settings.Network.ReceiveQuota,
 		"smtp_enabled":  services.resetSender != nil, "steam_enabled": len(services.platforms) > 0,

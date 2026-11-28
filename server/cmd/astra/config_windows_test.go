@@ -70,7 +70,7 @@ func TestServeConfigPrecedenceAndRoomSnapshots(t *testing.T) {
 }
 
 func TestServeRejectsInvalidConfigsBeforeOpeningStore(t *testing.T) {
-	t.Setenv("ASTRA_MYSQL_DSN", "")
+	t.Setenv("ASTRA_POSTGRES_DSN", "")
 	for _, tc := range []struct{ name, body string }{
 		{"missing version", `{}`}, {"unsupported version", `{"format_version":2}`},
 		{"unknown host setting", `{"format_version":1,"host":{"http_bnd":"127.0.0.1:7080"}}`},
@@ -128,11 +128,11 @@ func TestLocalAndExplicitDatabaseFiles(t *testing.T) {
 	}
 	missing := func(string) (string, bool) { return "", false }
 	db, err := c.Database.connection(missing)
-	if err != nil || db.Addr != "[::1]:3306" || db.DBName != "sandbox" || db.User != "dev" || db.Passwd != "fixture@:/?" {
-		t.Fatal("default discovery or structured MySQL credentials failed", err)
+	if err != nil || db.Host != "::1" || db.Port != 5432 || db.Database != "sandbox" || db.User != "dev" || db.Password != "fixture@:/?" || db.TLSConfig != nil {
+		t.Fatal("default discovery or structured PostgreSQL credentials failed", err)
 	}
 
-	deployment := writeServeConfig(t, `{"format_version":1,"database":{"port":3307,"name":"deploy","user":"service","password_env":"TEST_ONLY_PASSWORD"}}`)
+	deployment := writeServeConfig(t, `{"format_version":1,"database":{"host":"db.example.invalid","port":5433,"name":"deploy","user":"service","password_env":"TEST_ONLY_PASSWORD"}}`)
 	t.Setenv("ASTRA_CONFIG", deployment)
 	c, err = loadServeSettings(nil)
 	if err != nil {
@@ -142,16 +142,17 @@ func TestLocalAndExplicitDatabaseFiles(t *testing.T) {
 		t.Fatal("accepted missing password variable")
 	}
 	db, err = c.Database.connection(func(key string) (string, bool) { return "env-value", key == "TEST_ONLY_PASSWORD" })
-	if err != nil || db.Addr != "127.0.0.1:3307" || db.DBName != "deploy" || db.Passwd != "env-value" {
+	if err != nil || db.Host != "db.example.invalid" || db.Port != 5433 || db.Database != "deploy" || db.Password != "env-value" ||
+		db.TLSConfig == nil || db.TLSConfig.ServerName != db.Host || db.TLSConfig.InsecureSkipVerify {
 		t.Fatal("explicit configuration must be isolated from the local file", err)
 	}
 	db, err = c.Database.connection(func(key string) (string, bool) {
-		if key != "ASTRA_MYSQL_DSN" {
+		if key != "ASTRA_POSTGRES_DSN" {
 			t.Fatal("DSN override must bypass password lookup")
 		}
-		return "temporary:fixture@tcp(127.0.0.1:3308)/isolated?timeout=2s", true
+		return "postgres://temporary:fixture@127.0.0.1:5434/isolated?sslmode=disable&connect_timeout=2", true
 	})
-	if err != nil || db.Addr != "127.0.0.1:3308" || db.DBName != "isolated" || db.Timeout != 2*time.Second {
+	if err != nil || db.Host != "127.0.0.1" || db.Port != 5434 || db.Database != "isolated" || db.ConnectTimeout != 2*time.Second {
 		t.Fatal("DSN override or its options were lost", err)
 	}
 	_, err = c.Database.connection(func(string) (string, bool) { return "invalid-test-secret", true })

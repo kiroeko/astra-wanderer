@@ -13,8 +13,8 @@ import (
 	"time"
 )
 
-func TestMySQLFilteredRoomLobbyAcrossHosts(t *testing.T) {
-	store := testStore(t)
+func TestPostgresFilteredRoomLobbyAcrossHosts(t *testing.T) {
+	store := testPostgresStore(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	_, second, entry, worker := roomTestHostsWithWorker(t, ctx, store)
@@ -107,7 +107,7 @@ func TestMySQLFilteredRoomLobbyAcrossHosts(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := versions[roomTopic]
-	if _, err := store.db.ExecContext(ctx, `UPDATE room_hosts SET lease_until = UTC_TIMESTAMP(6) - INTERVAL 1 SECOND WHERE id = ?`,
+	if _, err := store.db.ExecContext(ctx, `UPDATE room_hosts SET lease_until = clock_timestamp() - INTERVAL '1 second' WHERE id = $1`,
 		second.node.ID); err != nil {
 		t.Fatal(err)
 	}

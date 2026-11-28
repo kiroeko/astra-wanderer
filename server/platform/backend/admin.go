@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"math"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -56,8 +58,8 @@ func (s *Store) adminAccounts(ctx context.Context, search string) ([]ManagedAcco
 		return nil, ErrInvalid
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT id, email, display_name, role, banned_until, COALESCE(operator_acl_key, ''), created_at FROM accounts
-		WHERE ? = '' OR id = ? OR LOCATE(?, display_name) > 0 OR LOCATE(?, email) > 0 ORDER BY created_at DESC, id LIMIT 100`,
-		search, search, search, search)
+		WHERE $1::text = '' OR id = $1 OR strpos(lower(display_name), lower($1)) > 0 OR strpos(email, $1) > 0 ORDER BY created_at DESC, id LIMIT 100`,
+		search)
 	if err != nil {
 		return nil, err
 	}
@@ -78,11 +80,11 @@ func (s *Store) banAccount(ctx context.Context, actor Identity, target string, u
 		if err := canManageAccount(ctx, tx, actor, target); err != nil {
 			return struct{}{}, err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE accounts SET banned_until = ? WHERE id = ?`, until, target); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE accounts SET banned_until = $1 WHERE id = $2`, until, target); err != nil {
 			return struct{}{}, err
 		}
 		if until != nil {
-			_, err := tx.ExecContext(ctx, `UPDATE auth_sessions SET revoked_at = UTC_TIMESTAMP(6) WHERE account_id = ?
+			_, err := tx.ExecContext(ctx, `UPDATE auth_sessions SET revoked_at = statement_timestamp() WHERE account_id = $1
 				AND revoked_at IS NULL`, target)
 			return struct{}{}, err
 		}
@@ -99,10 +101,10 @@ func (s *Store) changeRole(ctx context.Context, actor Identity, target string, r
 		if err := canManageAccount(ctx, tx, actor, target); err != nil {
 			return struct{}{}, err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE accounts SET role = ? WHERE id = ?`, role, target); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE accounts SET role = $1 WHERE id = $2`, role, target); err != nil {
 			return struct{}{}, err
 		}
-		_, err := tx.ExecContext(ctx, `UPDATE auth_sessions SET revoked_at = UTC_TIMESTAMP(6) WHERE account_id = ?
+		_, err := tx.ExecContext(ctx, `UPDATE auth_sessions SET revoked_at = statement_timestamp() WHERE account_id = $1
 			AND scope = 'operator' AND revoked_at IS NULL`, target)
 		return struct{}{}, err
 	})
@@ -118,10 +120,10 @@ func canManageAccount(ctx context.Context, tx *sql.Tx, actor Identity, target st
 		return err
 	}
 	var role, current Role
-	if err := tx.QueryRowContext(ctx, `SELECT role FROM accounts WHERE id = ?`, target).Scan(&role); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT role FROM accounts WHERE id = $1`, target).Scan(&role); err != nil {
 		return err
 	}
-	if err := tx.QueryRowContext(ctx, `SELECT role FROM accounts WHERE id = ?`, actor.ID).Scan(&current); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT role FROM accounts WHERE id = $1`, actor.ID).Scan(&current); err != nil {
 		return err
 	}
 	if current != actor.Role || roleLevel(current) <= roleLevel(role) {
@@ -138,12 +140,9 @@ func (s *Store) audit(ctx context.Context, user Identity, action, target string,
 	if err != nil {
 		return err
 	}
-	result, err := s.db.ExecContext(ctx, `INSERT INTO audit_log (actor_id, action, target, details) VALUES (?, ?, ?, ?)`,
-		user.ID, action, target, data)
-	if err != nil {
-		return err
-	}
-	id, err := result.LastInsertId()
+	var id uint64
+	err = s.db.QueryRowContext(ctx, `INSERT INTO audit_log (actor_id, action, target, details) VALUES ($1, $2, $3, $4) RETURNING id`,
+		user.ID, action, target, data).Scan(&id)
 	if err != nil {
 		return err
 	}
@@ -154,7 +153,7 @@ func (s *Store) audit(ctx context.Context, user Identity, action, target string,
 	}
 	settle, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	defer cancel()
-	_, auditErr := s.db.ExecContext(settle, `UPDATE audit_log SET outcome = ?, completed_at = UTC_TIMESTAMP(6) WHERE id = ?`, outcome, id)
+	_, auditErr := s.db.ExecContext(settle, `UPDATE audit_log SET outcome = $1, completed_at = statement_timestamp() WHERE id = $2`, outcome, id)
 	return errors.Join(operationErr, auditErr)
 }
 
@@ -164,7 +163,7 @@ func writeCompletedAudit(ctx context.Context, tx *sql.Tx, actor, action, target 
 		return err
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO audit_log (actor_id, action, target, details, outcome, completed_at)
-		VALUES (?, ?, ?, ?, 'success', UTC_TIMESTAMP(6))`, actor, action, target, data)
+		VALUES ($1, $2, $3, $4, 'success', statement_timestamp())`, actor, action, target, data)
 	return err
 }
 
@@ -179,31 +178,30 @@ func (s *Store) auditHistory(ctx context.Context, filter auditFilter) ([]AuditEv
 	query := `SELECT l.id, l.actor_id, a.display_name, l.action, l.target, l.outcome, l.details, l.created_at
 		FROM audit_log l JOIN accounts a ON a.id = l.actor_id WHERE TRUE`
 	args := make([]any, 0, 7)
-	if filter.Before != 0 {
-		query += " AND l.id < ?"
-		args = append(args, filter.Before)
+	bind := func(value any) string {
+		args = append(args, value)
+		return "$" + strconv.Itoa(len(args))
+	}
+	if filter.Before != 0 && filter.Before <= math.MaxInt64 {
+		query += " AND l.id < " + bind(filter.Before)
 	}
 	if filter.Actor != "" {
-		query += " AND l.actor_id = ?"
-		args = append(args, filter.Actor)
+		query += " AND l.actor_id = " + bind(filter.Actor)
 	}
 	if filter.Action != "" {
-		query += " AND l.action = ?"
-		args = append(args, filter.Action)
+		query += " AND l.action = " + bind(filter.Action)
 	}
 	if filter.Target != "" {
-		query += " AND l.target = ?"
-		args = append(args, filter.Target)
+		query += " AND l.target = " + bind(filter.Target)
 	}
 	if !filter.From.IsZero() {
-		query += " AND l.created_at >= ?"
-		args = append(args, filter.From.UTC())
+		query += " AND l.created_at >= " + bind(filter.From.UTC())
 	}
 	if !filter.Until.IsZero() {
-		query += " AND l.created_at < ?"
-		args = append(args, filter.Until.UTC())
+		query += " AND l.created_at < " + bind(filter.Until.UTC())
 	}
-	rows, err := s.db.QueryContext(ctx, query+" ORDER BY l.id DESC LIMIT ?", append(args, filter.Limit)...)
+	query += " ORDER BY l.id DESC LIMIT " + bind(filter.Limit)
+	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -242,7 +240,7 @@ func (s *Store) adminChat(ctx context.Context) ([]ChatMessage, error) {
 func (s *Store) removeChat(ctx context.Context, id uint64) error {
 	_, err := InTx(ctx, s, func(tx *sql.Tx) (struct{}, error) {
 		var channel chatChannel
-		err := tx.QueryRowContext(ctx, "SELECT scope, channel_key FROM chat_messages WHERE id = ?", id).Scan(&channel.scope, &channel.key)
+		err := tx.QueryRowContext(ctx, "SELECT scope, channel_key FROM chat_messages WHERE id = $1", id).Scan(&channel.scope, &channel.key)
 		if IsMissing(err) {
 			return struct{}{}, nil
 		}

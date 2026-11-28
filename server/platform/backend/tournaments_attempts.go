@@ -45,9 +45,9 @@ type tournamentAttemptTarget struct {
 
 func consumeTournamentAttempt(ctx context.Context, tx *sql.Tx, target tournamentAttemptTarget,
 	character string, occurred time.Time, won bool) (bool, error) {
-	result, err := tx.ExecContext(ctx, `UPDATE tournament_entries SET attempts_used = attempts_used + 1, wins = wins + ?
-		WHERE tournament_id = ? AND character_id = ? AND joined_at <= ?
-		AND (? = 0 OR attempts_used < ? + extra_attempts)`, won, target.id, character, occurred, target.maxAttempts, target.maxAttempts)
+	result, err := tx.ExecContext(ctx, `UPDATE tournament_entries SET attempts_used = attempts_used + 1, wins = wins + CASE WHEN $1 THEN 1 ELSE 0 END
+		WHERE tournament_id = $2 AND character_id = $3 AND joined_at <= $4
+		AND ($5::bigint = 0 OR attempts_used < $5 + extra_attempts)`, won, target.id, character, occurred, target.maxAttempts)
 	if err != nil {
 		return false, err
 	}

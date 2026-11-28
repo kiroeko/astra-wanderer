@@ -54,11 +54,11 @@ func operatorTestHost(t *testing.T, db *Store, mfa *OperatorMFA) *httptest.Serve
 	return server
 }
 
-func TestMySQLOperatorFactorAcrossHosts(t *testing.T) {
-	store := testStore(t)
+func TestPostgresOperatorFactorAcrossHosts(t *testing.T) {
+	store := testPostgresStore(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	peer, err := OpenStore(ctx, os.Getenv("ASTRA_TEST_MYSQL_DSN"))
+	peer, err := OpenStore(ctx, os.Getenv("ASTRA_TEST_POSTGRES_DSN"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +97,7 @@ func TestMySQLOperatorFactorAcrossHosts(t *testing.T) {
 		t.Fatal(err)
 	}
 	var now time.Time
-	if err := store.DB().QueryRowContext(ctx, "SELECT UTC_TIMESTAMP(6)").Scan(&now); err != nil {
+	if err := store.DB().QueryRowContext(ctx, "SELECT statement_timestamp()").Scan(&now); err != nil {
 		t.Fatal(err)
 	}
 	counter := now.Unix() / 30
@@ -115,7 +115,7 @@ func TestMySQLOperatorFactorAcrossHosts(t *testing.T) {
 		t.Fatal("password-only operator session survived enrollment")
 	}
 	var storedSeed []byte
-	if err := store.DB().QueryRowContext(ctx, "SELECT seed FROM operator_factors WHERE account_id = ?", account.ID).Scan(&storedSeed); err != nil {
+	if err := store.DB().QueryRowContext(ctx, "SELECT seed FROM operator_factors WHERE account_id = $1", account.ID).Scan(&storedSeed); err != nil {
 		t.Fatal(err)
 	}
 	if bytes.Equal(seed, storedSeed) || bytes.Contains(storedSeed, seed) {

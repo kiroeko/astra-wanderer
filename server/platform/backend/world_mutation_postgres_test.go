@@ -12,8 +12,8 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/netcode"
 )
 
-func TestMySQLWorldMutationFencesHostAndRollsBackEffects(t *testing.T) {
-	store := testStore(t)
+func TestPostgresWorldMutationFencesHostAndRollsBackEffects(t *testing.T) {
+	store := testPostgresStore(t)
 	ctx := t.Context()
 	owner, err := store.CreateAccount(ctx, strings.ToLower(rand.Text())+"@example.test", "World owner", rand.Text(), Player)
 	if err != nil {
@@ -62,7 +62,7 @@ func TestMySQLWorldMutationFencesHostAndRollsBackEffects(t *testing.T) {
 	if err := rooms.updateWorld(ctx, member, change); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.DB().ExecContext(ctx, "UPDATE room_hosts SET lease_until = UTC_TIMESTAMP(6) WHERE id = ?", rooms.node.ID); err != nil {
+	if _, err := store.DB().ExecContext(ctx, "UPDATE room_hosts SET lease_until = statement_timestamp() WHERE id = $1", rooms.node.ID); err != nil {
 		t.Fatal(err)
 	}
 	if err := rooms.updateWorld(ctx, member, change); !errors.Is(err, errHostUnavailable) {

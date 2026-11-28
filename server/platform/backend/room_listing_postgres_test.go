@@ -102,8 +102,8 @@ func roomTestRequest(t *testing.T, ctx context.Context, entry *httptest.Server, 
 	}
 }
 
-func TestMySQLRoomListingUpdateAcrossHosts(t *testing.T) {
-	store := testStore(t)
+func TestPostgresRoomListingUpdateAcrossHosts(t *testing.T) {
+	store := testPostgresStore(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	first, second, entry := roomTestHosts(t, ctx, store)
@@ -146,7 +146,7 @@ func TestMySQLRoomListingUpdateAcrossHosts(t *testing.T) {
 	revision := func() uint64 {
 		t.Helper()
 		var value uint64
-		if err := store.db.QueryRowContext(ctx, `SELECT revision FROM live_topics WHERE topic = ?`, roomTopic).Scan(&value); err != nil {
+		if err := store.db.QueryRowContext(ctx, `SELECT revision FROM live_topics WHERE topic = $1`, roomTopic).Scan(&value); err != nil {
 			t.Fatal(err)
 		}
 		return value
@@ -204,7 +204,7 @@ func TestMySQLRoomListingUpdateAcrossHosts(t *testing.T) {
 	listed(other, "", true)
 	listed(other, "&label.phase=playing", false)
 
-	if _, err := store.db.ExecContext(ctx, `UPDATE room_hosts SET lease_until = UTC_TIMESTAMP(6) - INTERVAL 1 SECOND WHERE id = ?`, second.node.ID); err != nil {
+	if _, err := store.db.ExecContext(ctx, `UPDATE room_hosts SET lease_until = clock_timestamp() - INTERVAL '1 second' WHERE id = $1`, second.node.ID); err != nil {
 		t.Fatal(err)
 	}
 	_, err = second.UpdateListing(ctx, room.ID, owner.ID, false, RoomListingUpdate{Labels: map[string]string{"phase": "expired"}})

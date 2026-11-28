@@ -14,11 +14,11 @@ import (
 	"time"
 )
 
-func TestMySQLOperatorInvitationsAndRevocationAcrossHosts(t *testing.T) {
-	store := testStore(t)
+func TestPostgresOperatorInvitationsAndRevocationAcrossHosts(t *testing.T) {
+	store := testPostgresStore(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
-	peer, err := OpenStore(ctx, os.Getenv("ASTRA_TEST_MYSQL_DSN"))
+	peer, err := OpenStore(ctx, os.Getenv("ASTRA_TEST_POSTGRES_DSN"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +92,7 @@ func TestMySQLOperatorInvitationsAndRevocationAcrossHosts(t *testing.T) {
 	request(second, "POST", redeem, "", accept(pending.Code), 400, nil)
 	request(second, "POST", invites, adminSession.AccessToken, input, 201, &pending)
 	var stored []byte
-	if err := store.db.QueryRowContext(ctx, "SELECT token_hash FROM operator_invitations WHERE id = ?", pending.Invitation.ID).Scan(&stored); err != nil {
+	if err := store.db.QueryRowContext(ctx, "SELECT token_hash FROM operator_invitations WHERE id = $1", pending.Invitation.ID).Scan(&stored); err != nil {
 		t.Fatal(err)
 	}
 	if digest, ok := tokenHash(pending.Code); !ok || !bytes.Equal(stored, digest[:]) {
@@ -136,7 +136,7 @@ func TestMySQLOperatorInvitationsAndRevocationAcrossHosts(t *testing.T) {
 		t.Fatal(err)
 	}
 	var now time.Time
-	if err := store.db.QueryRowContext(ctx, "SELECT UTC_TIMESTAMP(6)").Scan(&now); err != nil {
+	if err := store.db.QueryRowContext(ctx, "SELECT statement_timestamp()").Scan(&now); err != nil {
 		t.Fatal(err)
 	}
 	var ready operatorEnrollmentResult
@@ -156,7 +156,7 @@ func TestMySQLOperatorInvitationsAndRevocationAcrossHosts(t *testing.T) {
 
 	input.Email, input.Template, input.MFARequired = address(), "", false
 	request(first, "POST", invites, adminSession.AccessToken, input, 201, &pending)
-	if _, err := store.db.ExecContext(ctx, "UPDATE operator_invitations SET expires_at = UTC_TIMESTAMP(6) WHERE id = ?", pending.Invitation.ID); err != nil {
+	if _, err := store.db.ExecContext(ctx, "UPDATE operator_invitations SET expires_at = statement_timestamp() WHERE id = $1", pending.Invitation.ID); err != nil {
 		t.Fatal(err)
 	}
 	request(second, "POST", redeem, "", accept(pending.Code), 400, nil)

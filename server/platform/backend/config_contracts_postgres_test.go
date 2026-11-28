@@ -32,16 +32,15 @@ func TestConfigContractSchemaValidation(t *testing.T) {
 	}
 }
 
-func TestMySQLGameConfigContractIsSharedAndImmutable(t *testing.T) {
-	entry := testStore(t)
+func TestPostgresGameConfigContractIsSharedAndImmutable(t *testing.T) {
+	entry := testPostgresStore(t)
 	ctx := t.Context()
-	worker, err := OpenStore(ctx, os.Getenv("ASTRA_TEST_MYSQL_DSN"))
+	worker, err := OpenStore(ctx, os.Getenv("ASTRA_TEST_POSTGRES_DSN"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { worker.Close() })
-	actor := roomTestSession(t, ctx, entry, Operator, "operator")
-	operator := Identity{Account: Account{ID: actor.ID}}
+	operator := postgresConfigOperator(t, entry)
 	spec := ConfigDefinition{Key: rand.Text(), Schema: json.RawMessage(`{
 		"type":"object","properties":{"coins":{"type":"integer","minimum":1}},"required":["coins"]
 	}`), DefaultValue: json.RawMessage(`{"coins":1}`)}
@@ -67,7 +66,7 @@ func TestMySQLGameConfigContractIsSharedAndImmutable(t *testing.T) {
 		t.Fatalf("host must not substitute a different default: %v", err)
 	}
 	for _, host := range []*Store{entry, worker} {
-		read, err := host.ReadConfig(ctx, actor.ID, spec.Key)
+		read, err := host.ReadConfig(ctx, operator.ID, spec.Key)
 		if err != nil || !read.Default || string(read.Value) != `{"coins":1}` {
 			t.Fatalf("invalid stored value must fall back to the same declared default: %+v %v", read, err)
 		}
@@ -79,7 +78,7 @@ func TestMySQLGameConfigContractIsSharedAndImmutable(t *testing.T) {
 	if err := entry.RegisterConfig(ctx, spec); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := worker.ReadConfig(ctx, actor.ID, spec.Key); !errors.Is(err, ErrNotFound) {
+	if _, err := worker.ReadConfig(ctx, operator.ID, spec.Key); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("missing release with no default: %v", err)
 	}
 	spec.Key = rand.Text()
@@ -88,12 +87,26 @@ func TestMySQLGameConfigContractIsSharedAndImmutable(t *testing.T) {
 	if err := entry.RegisterConfig(ctx, spec); err != nil {
 		t.Fatal(err)
 	}
-	defaulted, err := worker.ReadConfig(ctx, actor.ID, spec.Key)
+	defaulted, err := worker.ReadConfig(ctx, operator.ID, spec.Key)
 	if err != nil || !defaulted.Default || string(defaulted.Value) != string(spec.DefaultValue) {
 		t.Fatalf("another host lost the exact default: %+v %v", defaulted, err)
 	}
-	rounded := configPublish{Key: spec.Key, RolloutPercent: 100, Value: spec.DefaultValue}
-	if _, err := worker.publishConfig(ctx, operator, "rounded", rounded); !errors.Is(err, ErrInvalid) {
-		t.Fatalf("published a value rounded below the schema minimum: %v", err)
+	precise := configPublish{Key: spec.Key, RolloutPercent: 100, Value: spec.DefaultValue}
+	published, err := worker.publishConfig(ctx, operator, "precise", precise)
+	if err != nil {
+		t.Fatal(err)
 	}
+	read, err := entry.ReadConfig(ctx, operator.ID, spec.Key)
+	if err != nil || read.ID != published.ID || !strings.Contains(string(read.Value), "1.0000000000000000001") {
+		t.Fatalf("JSONB lost decimal precision between hosts: %+v %v", read, err)
+	}
+}
+
+func postgresConfigOperator(t *testing.T, store *Store) Identity {
+	t.Helper()
+	actor, err := store.CreateAccount(t.Context(), strings.ToLower(rand.Text())+"@example.test", "Config operator", rand.Text(), Operator)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return Identity{Account: actor}
 }

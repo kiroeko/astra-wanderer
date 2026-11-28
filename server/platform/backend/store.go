@@ -6,10 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 
-	"github.com/go-sql-driver/mysql"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
 )
 
 var (
@@ -26,53 +28,36 @@ type Store struct {
 	configSchemas sync.Map // string config key -> *configContract
 }
 
-// OpenStore connects to an existing, dedicated MySQL database. The operator
-// applies the schema separately from starting the game process.
 func OpenStore(ctx context.Context, dsn string) (*Store, error) {
-	config, err := mysql.ParseDSN(dsn)
-	if err != nil || config.DBName == "" {
-		return nil, errors.New("provide a MySQL DSN with a database name")
-	}
-	return OpenMySQL(ctx, config)
+	return OpenPostgreSQL(ctx, dsn)
 }
 
-// OpenMySQL configures the game database's connection pool and session options.
-func OpenMySQL(ctx context.Context, source *mysql.Config) (*Store, error) {
-	if source == nil || source.DBName == "" {
-		return nil, errors.New("a MySQL database name is required")
+// OpenPostgreSQL opens the application's dedicated database. The operator
+// applies the schema separately from starting the game process.
+func OpenPostgreSQL(ctx context.Context, dsn string) (*Store, error) {
+	if strings.TrimSpace(dsn) == "" {
+		return nil, errors.New("a PostgreSQL connection string is required")
 	}
-	config := source.Clone()
-	config.Loc = time.UTC
-	config.ParseTime = true
-	config.MultiStatements = false
-	if config.Params == nil {
-		config.Params = make(map[string]string)
+	config, err := pgx.ParseConfig(dsn)
+	if err != nil || config.Database == "" {
+		// The driver's parse error may contain the raw connection string.
+		return nil, errors.New("provide a valid PostgreSQL connection string with a database name")
 	}
-	// Single-statement writes must be durable when ExecContext returns, even
-	// if the MySQL server's global autocommit default was changed.
-	config.Params["autocommit"] = "1"
-	config.Params["time_zone"] = "'+00:00'"
-	if config.Timeout <= 0 {
-		config.Timeout = 3 * time.Second
+	config.RuntimeParams["timezone"] = "UTC"
+	config.RuntimeParams["search_path"] = "public"
+	if config.ConnectTimeout <= 0 {
+		config.ConnectTimeout = 3 * time.Second
 	}
-	if config.ReadTimeout <= 0 {
-		config.ReadTimeout = 5 * time.Second
-	}
-	if config.WriteTimeout <= 0 {
-		config.WriteTimeout = 5 * time.Second
-	}
-	connector, err := mysql.NewConnector(config)
-	if err != nil {
-		return nil, errors.New("invalid MySQL connection parameters")
-	}
-	db := sql.OpenDB(connector)
+	probe, cancel := context.WithTimeout(ctx, config.ConnectTimeout)
+	defer cancel()
+	db := stdlib.OpenDB(*config)
 	db.SetMaxOpenConns(24)
 	db.SetMaxIdleConns(8)
 	db.SetConnMaxIdleTime(5 * time.Minute)
 	db.SetConnMaxLifetime(30 * time.Minute)
-	if err := db.PingContext(ctx); err != nil {
+	if err := db.PingContext(probe); err != nil {
 		db.Close()
-		return nil, fmt.Errorf("connect to MySQL: %w", err)
+		return nil, fmt.Errorf("connect to PostgreSQL: %w", err)
 	}
 	return &Store{db: db, passwordSlots: make(chan struct{}, min(4, runtime.GOMAXPROCS(0)))}, nil
 }
@@ -82,15 +67,25 @@ func (s *Store) Close() error { return s.db.Close() }
 func (s *Store) Ping(ctx context.Context) error { return s.db.PingContext(ctx) }
 
 func DuplicateRecord(err error) error {
-	var mysqlError *mysql.MySQLError
-	if errors.As(err, &mysqlError) && mysqlError.Number == 1062 {
+	if SQLState(err) == "23505" {
 		return ErrConflict
 	}
 	return err
 }
 
+// SQLState retrieves a PostgreSQL SQLSTATE through wrapped database errors.
+func SQLState(err error) string {
+	var state interface{ SQLState() string }
+	if errors.As(err, &state) {
+		return state.SQLState()
+	}
+	return ""
+}
+
 func IsMissing(err error) bool { return errors.Is(err, sql.ErrNoRows) }
 
+// InTx invokes the operation once. Callers can retry their own idempotent
+// operations using the returned SQLSTATE or ambiguous connection error.
 func InTx[T any](ctx context.Context, store *Store, operation func(*sql.Tx) (T, error)) (T, error) {
 	var zero T
 	tx, err := store.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})

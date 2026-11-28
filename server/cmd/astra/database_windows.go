@@ -7,11 +7,12 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
 
-	"github.com/go-sql-driver/mysql"
+	"github.com/jackc/pgx/v5"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 )
 
@@ -22,18 +23,19 @@ type databaseSettings struct {
 	User        string  `json:"user"`
 	Password    *string `json:"password"`
 	PasswordEnv *string `json:"password_env"`
+	SSLMode     string  `json:"ssl_mode"`
 }
 
-func (d databaseSettings) connection(lookup func(string) (string, bool)) (*mysql.Config, error) {
-	if dsn, ok := lookup("ASTRA_MYSQL_DSN"); ok && dsn != "" {
-		config, err := mysql.ParseDSN(dsn)
-		if err != nil || config.DBName == "" {
-			return nil, errors.New("ASTRA_MYSQL_DSN requires a valid MySQL DSN and database name")
+func (d databaseSettings) connection(lookup func(string) (string, bool)) (*pgx.ConnConfig, error) {
+	if dsn, ok := lookup("ASTRA_POSTGRES_DSN"); ok && dsn != "" {
+		config, err := pgx.ParseConfig(dsn)
+		if err != nil || config.Database == "" {
+			return nil, errors.New("ASTRA_POSTGRES_DSN requires a valid PostgreSQL connection string and database name")
 		}
 		return config, nil
 	}
 	if d.User == "" || d.Name == "" || d.Port == 0 || d.Host == "" || strings.TrimSpace(d.Host) != d.Host {
-		return nil, errors.New("configure database.host, port, name and user or provide ASTRA_MYSQL_DSN")
+		return nil, errors.New("configure database.host, port, name and user or provide ASTRA_POSTGRES_DSN")
 	}
 	host := d.Host
 	if strings.HasPrefix(host, "[") || strings.HasSuffix(host, "]") {
@@ -52,14 +54,33 @@ func (d databaseSettings) connection(lookup func(string) (string, bool)) (*mysql
 			return nil, errors.New("database.host must be a hostname or IP without a port")
 		}
 	}
-	c := mysql.NewConfig()
-	c.Net, c.Addr, c.DBName, c.User = "tcp", net.JoinHostPort(host, strconv.Itoa(int(d.Port))), d.Name, d.User
+	mode := d.SSLMode
+	if mode == "" {
+		mode = "verify-full"
+		ip, err := netip.ParseAddr(host)
+		if strings.EqualFold(host, "localhost") || (err == nil && ip.IsLoopback()) {
+			mode = "disable"
+		}
+	}
+	switch mode {
+	case "disable", "require", "verify-ca", "verify-full":
+	default:
+		return nil, errors.New("database.ssl_mode must be disable, require, verify-ca, or verify-full")
+	}
 	password, err := secretValue("database.password", d.Password, d.PasswordEnv, "", lookup)
 	if err != nil {
 		return nil, err
 	}
-	c.Passwd = password
-	return c, nil
+	dsn := url.URL{
+		Scheme: "postgres", User: url.UserPassword(d.User, password), Host: net.JoinHostPort(host, strconv.Itoa(int(d.Port))),
+		Path: "/" + d.Name, RawPath: "/" + url.PathEscape(d.Name),
+		RawQuery: url.Values{"sslmode": {mode}}.Encode(),
+	}
+	config, err := pgx.ParseConfig(dsn.String())
+	if err != nil {
+		return nil, errors.New("database configuration does not form a valid PostgreSQL connection")
+	}
+	return config, nil
 }
 
 func (d databaseSettings) openStore(ctx context.Context) (*backend.Store, error) {
@@ -67,5 +88,5 @@ func (d databaseSettings) openStore(ctx context.Context) (*backend.Store, error)
 	if err != nil {
 		return nil, err
 	}
-	return backend.OpenMySQL(ctx, cfg)
+	return backend.OpenPostgreSQL(ctx, cfg.ConnString())
 }

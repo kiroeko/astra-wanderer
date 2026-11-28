@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"maps"
 	"slices"
 	"time"
@@ -97,20 +96,25 @@ func (s *Store) ApplyRoomReward(ctx context.Context, result RoomReward) error {
 	digest := sha256.Sum256(encoded)
 	key := result.ID
 	_, err = InTx(ctx, s, func(tx *sql.Tx) (struct{}, error) {
-		_, err := tx.ExecContext(ctx, `INSERT INTO room_reward_results (id, room_id, room_epoch, tick, mode_key, digest)
-			VALUES (?, ?, ?, ?, ?, ?)`, key, result.Room, result.Epoch, result.Tick, result.Mode, digest[:])
-		if errors.Is(DuplicateRecord(err), ErrConflict) {
+		inserted, err := tx.ExecContext(ctx, `INSERT INTO room_reward_results (id, room_id, room_epoch, tick, mode_key, digest)
+			VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (id) DO NOTHING`,
+			key, result.Room, result.Epoch, result.Tick, result.Mode, digest[:])
+		if err != nil {
+			return struct{}{}, err
+		}
+		count, err := inserted.RowsAffected()
+		if err != nil {
+			return struct{}{}, err
+		}
+		if count == 0 {
 			var previous []byte
-			if err := tx.QueryRowContext(ctx, `SELECT digest FROM room_reward_results WHERE id = ?`, key).Scan(&previous); err != nil {
+			if err := tx.QueryRowContext(ctx, `SELECT digest FROM room_reward_results WHERE id = $1`, key).Scan(&previous); err != nil {
 				return struct{}{}, err
 			}
 			if !bytes.Equal(previous, digest[:]) {
 				return struct{}{}, ErrConflict
 			}
 			return struct{}{}, nil
-		}
-		if err != nil {
-			return struct{}{}, err
 		}
 		var tournaments []tournamentAttemptTarget
 		var season string
@@ -119,7 +123,7 @@ func (s *Store) ApplyRoomReward(ctx context.Context, result RoomReward) error {
 			if err != nil {
 				return struct{}{}, err
 			}
-			err = tx.QueryRowContext(ctx, `SELECT id FROM seasons WHERE mode_key = ? AND starts_at <= ? AND ends_at > ?`,
+			err = tx.QueryRowContext(ctx, `SELECT id FROM seasons WHERE mode_key = $1 AND starts_at <= $2 AND ends_at > $3`,
 				result.Mode, result.OccurredAt, result.OccurredAt).Scan(&season)
 			if err != nil && !IsMissing(err) {
 				return struct{}{}, err
@@ -139,7 +143,7 @@ func (s *Store) ApplyRoomReward(ctx context.Context, result RoomReward) error {
 				}
 			}
 			if _, err := tx.ExecContext(ctx, `INSERT INTO room_reward_receipts (result_id, character_id, gold, item_key, quantity)
-				VALUES (?, ?, ?, ?, ?)`, key, id, result.Gold, result.Item.Key, result.Item.Quantity); err != nil {
+				VALUES ($1, $2, $3, $4, $5)`, key, id, result.Gold, result.Item.Key, result.Item.Quantity); err != nil {
 				return struct{}{}, err
 			}
 			if err := RecordAssets(ctx, tx, id, result.Source, key, result.Gold, result.Item); err != nil {
@@ -187,11 +191,11 @@ func (s *Store) Inventory(ctx context.Context, account, character string) (Inven
 
 func readInventory(ctx context.Context, query economyReader, character string) (Inventory, error) {
 	bag := Inventory{Items: make([]ItemStack, 0)}
-	err := query.QueryRowContext(ctx, `SELECT gold FROM wallets WHERE character_id = ?`, character).Scan(&bag.Gold)
+	err := query.QueryRowContext(ctx, `SELECT gold FROM wallets WHERE character_id = $1`, character).Scan(&bag.Gold)
 	if err != nil && !IsMissing(err) {
 		return Inventory{}, err
 	}
-	rows, err := query.QueryContext(ctx, `SELECT item_key, quantity FROM item_stacks WHERE character_id = ? AND quantity > 0 ORDER BY item_key`, character)
+	rows, err := query.QueryContext(ctx, `SELECT item_key, quantity FROM item_stacks WHERE character_id = $1 AND quantity > 0 ORDER BY item_key`, character)
 	if err != nil {
 		return Inventory{}, err
 	}
@@ -218,7 +222,7 @@ func (s *Store) RewardReceipts(ctx context.Context, account, character string) (
 
 func readRewardReceipts(ctx context.Context, query economyReader, character string) ([]RewardReceipt, error) {
 	rows, err := query.QueryContext(ctx, `SELECT b.id, b.mode_key, r.gold, r.item_key, r.quantity, b.committed_at
-		FROM room_reward_receipts r JOIN room_reward_results b ON r.result_id = b.id WHERE character_id = ?
+		FROM room_reward_receipts r JOIN room_reward_results b ON r.result_id = b.id WHERE character_id = $1
 		ORDER BY b.committed_at DESC, b.id DESC LIMIT 50`, character)
 	if err != nil {
 		return nil, err
@@ -237,7 +241,7 @@ func readRewardReceipts(ctx context.Context, query economyReader, character stri
 
 func (s *Store) ownsCharacter(ctx context.Context, account, character string) error {
 	var id string
-	err := s.db.QueryRowContext(ctx, `SELECT id FROM characters WHERE account_id = ? AND id = ?`, account, character).Scan(&id)
+	err := s.db.QueryRowContext(ctx, `SELECT id FROM characters WHERE account_id = $1 AND id = $2`, account, character).Scan(&id)
 	if IsMissing(err) {
 		return ErrNotFound
 	}
@@ -250,7 +254,7 @@ func characterOwners(ctx context.Context, tx *sql.Tx, ids []string) (map[string]
 	owners := make(map[string]string, len(ids))
 	for _, id := range ids {
 		var owner string
-		if err := tx.QueryRowContext(ctx, `SELECT account_id FROM characters WHERE id = ?`, id).Scan(&owner); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT account_id FROM characters WHERE id = $1`, id).Scan(&owner); err != nil {
 			if IsMissing(err) {
 				return nil, ErrNotFound
 			}
@@ -283,7 +287,7 @@ func lockEconomyAccounts(ctx context.Context, tx *sql.Tx, owners map[string]stri
 			continue
 		}
 		var locked string
-		if err := tx.QueryRowContext(ctx, `SELECT id FROM accounts WHERE id = ? FOR SHARE`, account).Scan(&locked); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT id FROM accounts WHERE id = $1 FOR SHARE`, account).Scan(&locked); err != nil {
 			if IsMissing(err) {
 				return ErrNotFound
 			}
@@ -309,7 +313,7 @@ func lockEconomyCharacters(ctx context.Context, tx *sql.Tx, ids []string, relate
 func lockCharacters(ctx context.Context, tx *sql.Tx, ids []string) error {
 	for _, id := range ids {
 		var locked string
-		if err := tx.QueryRowContext(ctx, `SELECT id FROM characters WHERE id = ? FOR UPDATE`, id).Scan(&locked); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT id FROM characters WHERE id = $1 FOR UPDATE`, id).Scan(&locked); err != nil {
 			if IsMissing(err) {
 				return ErrNotFound
 			}
@@ -323,13 +327,13 @@ func addGold(ctx context.Context, tx *sql.Tx, id string, amount int64) error {
 	if amount == 0 {
 		return nil
 	}
-	_, err := tx.ExecContext(ctx, `INSERT INTO wallets (character_id, gold) VALUES (?, ?) ON DUPLICATE KEY UPDATE gold = gold + ?`,
-		id, amount, amount)
+	_, err := tx.ExecContext(ctx, `INSERT INTO wallets (character_id, gold) VALUES ($1, $2)
+		ON CONFLICT (character_id) DO UPDATE SET gold = wallets.gold + EXCLUDED.gold`, id, amount)
 	return err
 }
 
 func AddItem(ctx context.Context, tx *sql.Tx, id string, item ItemStack) error {
-	_, err := tx.ExecContext(ctx, `INSERT INTO item_stacks (character_id, item_key, quantity) VALUES (?, ?, ?)
-		ON DUPLICATE KEY UPDATE quantity = quantity + ?`, id, item.Key, item.Quantity, item.Quantity)
+	_, err := tx.ExecContext(ctx, `INSERT INTO item_stacks (character_id, item_key, quantity) VALUES ($1, $2, $3)
+		ON CONFLICT (character_id, item_key) DO UPDATE SET quantity = item_stacks.quantity + EXCLUDED.quantity`, id, item.Key, item.Quantity)
 	return err
 }

@@ -35,7 +35,7 @@ type operatorStaffPage struct {
 }
 
 func (s *Store) listOperatorStaff(ctx context.Context, after string, limit int) (operatorStaffPage, error) {
-	rows, err := s.db.QueryContext(ctx, operatorStaffQuery+` AND a.id > ? ORDER BY a.id LIMIT ?`, after, limit+1)
+	rows, err := s.db.QueryContext(ctx, operatorStaffQuery+` AND a.id > $1 ORDER BY a.id LIMIT $2`, after, limit+1)
 	if err != nil {
 		return operatorStaffPage{}, err
 	}
@@ -70,7 +70,7 @@ func (s *Store) revokeOperatorStaff(ctx context.Context, actor Identity, target 
 		if err := tx.QueryRowContext(ctx, `SELECT a.role, a.operator_acl_key IS NOT NULL OR a.operator_mfa_required
 			OR a.operator_password_failures > 0 OR EXISTS (SELECT 1 FROM operator_factors f WHERE f.account_id = a.id)
 			OR EXISTS (SELECT 1 FROM operator_password_resets p WHERE p.account_id = a.id)
-			FROM accounts a WHERE a.id = ?`, target).Scan(&role, &hasConsoleState); err != nil {
+			FROM accounts a WHERE a.id = $1`, target).Scan(&role, &hasConsoleState); err != nil {
 			return struct{}{}, err
 		}
 		if role == Player && !hasConsoleState {
@@ -78,10 +78,10 @@ func (s *Store) revokeOperatorStaff(ctx context.Context, actor Identity, target 
 		}
 		queries := []string{
 			`UPDATE accounts SET role = 'player', operator_acl_key = NULL, operator_mfa_required = FALSE,
-				operator_password_failures = 0, operator_password_window = NULL, operator_password_lock = NULL WHERE id = ?`,
-			`DELETE FROM operator_factors WHERE account_id = ?`,
-			`DELETE FROM operator_password_resets WHERE account_id = ?`,
-			`UPDATE auth_sessions SET revoked_at = UTC_TIMESTAMP(6) WHERE account_id = ? AND scope = 'operator' AND revoked_at IS NULL`,
+				operator_password_failures = 0, operator_password_window = NULL, operator_password_lock = NULL WHERE id = $1`,
+			`DELETE FROM operator_factors WHERE account_id = $1`,
+			`DELETE FROM operator_password_resets WHERE account_id = $1`,
+			`UPDATE auth_sessions SET revoked_at = statement_timestamp() WHERE account_id = $1 AND scope = 'operator' AND revoked_at IS NULL`,
 		}
 		for _, query := range queries {
 			if _, err := tx.ExecContext(ctx, query, target); err != nil {
@@ -126,7 +126,7 @@ func (a *API) registerOperatorStaff() {
 		if !ValidKey(id, 64) {
 			return ErrInvalid
 		}
-		member, err := scanOperatorStaff(a.store.db.QueryRowContext(r.Context(), operatorStaffQuery+` AND a.id = ?`, id))
+		member, err := scanOperatorStaff(a.store.db.QueryRowContext(r.Context(), operatorStaffQuery+` AND a.id = $1`, id))
 		return Respond(w, member, err)
 	})
 	a.operator("DELETE "+staff+"/{account}", "staff.manage", func(w http.ResponseWriter, r *http.Request, actor Identity) error {

@@ -1,6 +1,6 @@
 //go:build windows && amd64
 
-// Command astra runs the MySQL-backed service and its UDP room host.
+// Command astra runs the PostgreSQL-backed service and its UDP room host.
 package main
 
 import (
@@ -83,7 +83,7 @@ func run(args []string, logger *slog.Logger) error {
 		if err := game.Migrate(ctx, store); err != nil {
 			return err
 		}
-		logger.Info("MySQL migrations applied")
+		logger.Info("PostgreSQL migrations applied")
 		return nil
 	case "provision-admin":
 		flags := flag.NewFlagSet(command, flag.ContinueOnError)

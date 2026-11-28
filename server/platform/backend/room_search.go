@@ -130,38 +130,39 @@ func (r *Rooms) search(ctx context.Context, viewer string, query roomQuery) ([]R
 }
 
 func (d *roomDirectory) search(ctx context.Context, user string, query roomQuery) ([]RoomView, error) {
-	const filled = `(CAST(r.snapshot->>'$.connected' AS SIGNED) + CAST(r.snapshot->>'$.reserved' AS SIGNED)
-		+ CAST(r.snapshot->>'$.reconnecting' AS SIGNED))`
+	const filled = `((r.snapshot->>'connected')::integer + (r.snapshot->>'reserved')::integer
+		+ (r.snapshot->>'reconnecting')::integer)`
 	statement := `SELECT r.snapshot` + liveRoom + ` AND r.parent_room_id IS NULL`
 	var args []any
+	bind := func(value any) string {
+		args = append(args, value)
+		return "$" + strconv.Itoa(len(args))
+	}
 	if user == "" {
 		statement += ` AND r.unlisted = FALSE`
 	} else {
-		statement += ` AND (r.unlisted = FALSE OR r.owner_id = ?)`
-		args = append(args, user)
+		statement += ` AND (r.unlisted = FALSE OR r.owner_id = ` + bind(user) + `)`
 	}
 	if query.mode != "" {
-		statement += ` AND r.mode_key = ?`
-		args = append(args, query.mode)
+		statement += ` AND r.mode_key = ` + bind(query.mode)
 	}
 	for _, key := range slices.Sorted(maps.Keys(query.labels)) {
-		statement += ` AND CAST(JSON_UNQUOTE(JSON_EXTRACT(r.snapshot, ?)) AS BINARY) = CAST(? AS BINARY)`
-		args = append(args, `$.labels."`+key+`"`, query.labels[key])
+		statement += ` AND (r.snapshot->'labels'->>` + bind(key) + `::text) COLLATE "C" = ` + bind(query.labels[key])
 	}
 	if query.minSeats > 0 {
-		statement += ` AND r.snapshot->>'$.accepting' = 'true' AND CAST(r.snapshot->>'$.capacity' AS SIGNED) - ` + filled + ` >= ?`
-		args = append(args, query.minSeats)
+		statement += ` AND (r.snapshot->>'accepting')::boolean AND (r.snapshot->>'capacity')::integer - ` + filled + ` >= ` + bind(query.minSeats)
 	}
 	statement += ` ORDER BY `
 	switch query.sort {
 	case "name":
-		statement += `CAST(r.snapshot->>'$.name' AS BINARY), `
+		statement += `(r.snapshot->>'name') COLLATE "C", `
 	case "fullest":
 		statement += filled + ` DESC, `
 	case "emptiest":
 		statement += filled + ` ASC, `
 	}
-	rows, err := d.store.db.QueryContext(ctx, statement+`r.id LIMIT ? OFFSET ?`, append(args, query.limit, query.offset)...)
+	statement += `r.id LIMIT ` + bind(query.limit) + ` OFFSET ` + bind(query.offset)
+	rows, err := d.store.db.QueryContext(ctx, statement, args...)
 	if err != nil {
 		return nil, err
 	}

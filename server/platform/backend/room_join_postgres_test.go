@@ -14,8 +14,8 @@ import (
 	"time"
 )
 
-func TestMySQLJoinOrCreateConvergesAcrossHosts(t *testing.T) {
-	store := testStore(t)
+func TestPostgresJoinOrCreateConvergesAcrossHosts(t *testing.T) {
+	store := testPostgresStore(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	first, second, entry, worker := roomTestHostsWithWorker(t, ctx, store)
@@ -122,8 +122,8 @@ func TestMySQLJoinOrCreateConvergesAcrossHosts(t *testing.T) {
 	}
 }
 
-func TestMySQLJoinOrCreateFencesLateRemoteCreate(t *testing.T) {
-	store := testStore(t)
+func TestPostgresJoinOrCreateFencesLateRemoteCreate(t *testing.T) {
+	store := testPostgresStore(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
 	defer cancel()
 	first, second, _ := roomTestHosts(t, ctx, store)
@@ -136,7 +136,7 @@ func TestMySQLJoinOrCreateFencesLateRemoteCreate(t *testing.T) {
 	filter := JoinRoomFilter{Mode: "listing", Labels: map[string]string{"phase": rand.Text()}}
 	// A coordinator that crashed no longer controls an expired claim.
 	if _, err := store.db.ExecContext(ctx, `INSERT INTO room_join_claims (filter_key, token, expires_at)
-		VALUES (?, ?, UTC_TIMESTAMP(6) - INTERVAL 1 SECOND)`, filter.key(), rand.Text()); err != nil {
+		VALUES ($1, $2, clock_timestamp() - INTERVAL '1 second')`, filter.key(), rand.Text()); err != nil {
 		t.Fatal(err)
 	}
 	transport := first.directory.client.Transport

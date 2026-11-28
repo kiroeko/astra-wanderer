@@ -35,8 +35,8 @@ func (s *Store) runtimeSettings(ctx context.Context) (map[string]runtimeSetting,
 	result := make(map[string]runtimeSetting, len(runtimeCatalog))
 	for key, setting := range runtimeCatalog {
 		var payload []byte
-		err := s.db.QueryRowContext(ctx, `SELECT CAST(id AS CHAR), value_data FROM config_releases
-            WHERE config_key = ? ORDER BY effective_at DESC, id DESC LIMIT 1`, runtimePrefix+key).Scan(&setting.Revision, &payload)
+		err := s.db.QueryRowContext(ctx, `SELECT id::text, value_data FROM config_releases
+            WHERE config_key = $1 ORDER BY effective_at DESC, id DESC LIMIT 1`, runtimePrefix+key).Scan(&setting.Revision, &payload)
 		switch {
 		case IsMissing(err):
 			setting.Value = setting.Default

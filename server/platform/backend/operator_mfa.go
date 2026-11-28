@@ -68,7 +68,7 @@ func readOperatorFactor(ctx context.Context, tx *sql.Tx, account string) (operat
 	err := tx.QueryRowContext(ctx, `SELECT a.operator_mfa_required, f.seed, COALESCE(f.enabled, FALSE),
 		COALESCE(f.last_counter, -1), COALESCE(f.failed_attempts, 0), f.attempt_until,
 		f.challenge_hash, f.credential_hash, f.challenge_expires FROM accounts a
-		LEFT JOIN operator_factors f ON f.account_id = a.id WHERE a.id = ? FOR UPDATE`,
+		LEFT JOIN operator_factors f ON f.account_id = a.id WHERE a.id = $1 FOR UPDATE OF a`,
 		account).Scan(&factor.required, &factor.seed, &factor.enabled, &factor.counter, &factor.failures, &factor.window,
 		&factor.challenge, &factor.credential, &factor.expires)
 	return factor, err
@@ -78,8 +78,8 @@ func lockOperatorAccount(ctx context.Context, tx *sql.Tx, id string) (Account, [
 	var account Account
 	var record []byte
 	var now time.Time
-	err := tx.QueryRowContext(ctx, `SELECT id, email, display_name, role, password_hash, UTC_TIMESTAMP(6)
-		FROM accounts WHERE id = ? AND (banned_until IS NULL OR banned_until <= UTC_TIMESTAMP(6)) FOR UPDATE`,
+	err := tx.QueryRowContext(ctx, `SELECT id, email, display_name, role, password_hash, statement_timestamp()
+		FROM accounts WHERE id = $1 AND (banned_until IS NULL OR banned_until <= statement_timestamp()) FOR UPDATE`,
 		id).Scan(&account.ID, &account.Email, &account.DisplayName, &account.Role, &record, &now)
 	if IsMissing(err) || err == nil && roleLevel(account.Role) < roleLevel(Moderator) {
 		return Account{}, nil, time.Time{}, ErrUnauthorized
@@ -88,12 +88,7 @@ func lockOperatorAccount(ctx context.Context, tx *sql.Tx, id string) (Account, [
 }
 
 func issueOperatorSession(ctx context.Context, tx *sql.Tx, account Account) (Session, error) {
-	session, access, refresh := newSession(Identity{Account: account, SessionID: rand.Text(), Scope: "operator"})
-	_, err := tx.ExecContext(ctx, `INSERT INTO auth_sessions
-		(id, account_id, scope, access_hash, refresh_hash, access_expires, refresh_expires)
-		VALUES (?, ?, 'operator', ?, ?, ?, ?)`, session.SessionID, account.ID, access[:], refresh[:],
-		session.AccessExpires, session.RefreshExpires)
-	return session, err
+	return issueSession(ctx, tx, Identity{Account: account, SessionID: rand.Text(), Scope: "operator"}, "")
 }
 
 func operatorCode(seed []byte, counter int64) string {
@@ -130,7 +125,7 @@ func (f operatorFactor) failure(ctx context.Context, tx *sql.Tx, account string,
 	if !now.Before(until) {
 		failures, until = 0, now.Add(5*time.Minute)
 	}
-	_, err := tx.ExecContext(ctx, "UPDATE operator_factors SET failed_attempts = ?, attempt_until = ? WHERE account_id = ?",
+	_, err := tx.ExecContext(ctx, "UPDATE operator_factors SET failed_attempts = $1, attempt_until = $2 WHERE account_id = $3",
 		failures+1, until, account)
 	return err
 }
@@ -182,7 +177,7 @@ func (mfa *OperatorMFA) useCode(ctx context.Context, tx *sql.Tx, account string,
 	code = strings.TrimSpace(code)
 	if len(code) == 26 {
 		digest := sha256.Sum256([]byte(strings.ToUpper(code)))
-		res, err := tx.ExecContext(ctx, `DELETE FROM operator_recovery_codes WHERE account_id = ? AND code_hash = ?`, account, digest[:])
+		res, err := tx.ExecContext(ctx, `DELETE FROM operator_recovery_codes WHERE account_id = $1 AND code_hash = $2`, account, digest[:])
 		if err != nil {
 			return false, err
 		}
@@ -199,11 +194,11 @@ func (mfa *OperatorMFA) useCode(ctx context.Context, tx *sql.Tx, account string,
 		if !ok {
 			return false, nil
 		}
-		if _, err := tx.ExecContext(ctx, "UPDATE operator_factors SET last_counter = ? WHERE account_id = ?", counter, account); err != nil {
+		if _, err := tx.ExecContext(ctx, "UPDATE operator_factors SET last_counter = $1 WHERE account_id = $2", counter, account); err != nil {
 			return false, err
 		}
 	}
-	_, err := tx.ExecContext(ctx, `UPDATE operator_factors SET failed_attempts = 0, attempt_until = NULL WHERE account_id = ?`, account)
+	_, err := tx.ExecContext(ctx, `UPDATE operator_factors SET failed_attempts = 0, attempt_until = NULL WHERE account_id = $1`, account)
 	return err == nil, err
 }
 
@@ -243,8 +238,9 @@ func (s *Store) beginOperatorEnrollment(ctx context.Context, mfa *OperatorMFA, e
 		credential := sha256.Sum256(record)
 		expires := now.Add(5 * time.Minute)
 		_, err = tx.ExecContext(ctx, `INSERT INTO operator_factors (account_id, seed, challenge_hash, credential_hash, challenge_expires)
-			VALUES (?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE seed = ?, challenge_hash = ?, credential_hash = ?, challenge_expires = ?`,
-			current.ID, sealed, challenge[:], credential[:], expires, sealed, challenge[:], credential[:], expires)
+			VALUES ($1, $2, $3, $4, $5) ON CONFLICT (account_id) DO UPDATE SET
+			seed = EXCLUDED.seed, challenge_hash = EXCLUDED.challenge_hash, credential_hash = EXCLUDED.credential_hash, challenge_expires = EXCLUDED.challenge_expires`,
+			current.ID, sealed, challenge[:], credential[:], expires)
 		return operatorEnrollment{
 			Secret:    base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(seed[:]),
 			Challenge: base64.RawURLEncoding.EncodeToString(token[:]), Expires: expires,
@@ -261,7 +257,7 @@ func (s *Store) confirmOperatorEnrollment(ctx context.Context, mfa *OperatorMFA,
 		return operatorEnrollmentResult{}, ErrUnauthorized
 	}
 	var id string
-	if err := s.db.QueryRowContext(ctx, `SELECT account_id FROM operator_factors WHERE challenge_hash = ?`, digest[:]).Scan(&id); err != nil {
+	if err := s.db.QueryRowContext(ctx, `SELECT account_id FROM operator_factors WHERE challenge_hash = $1`, digest[:]).Scan(&id); err != nil {
 		if IsMissing(err) {
 			err = ErrUnauthorized
 		}
@@ -293,9 +289,9 @@ func (s *Store) confirmOperatorEnrollment(ctx context.Context, mfa *OperatorMFA,
 		if !ok {
 			return operatorEnrollmentResult{denied: true}, factor.failure(ctx, tx, id, now)
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE operator_factors SET enabled = TRUE, last_counter = ?,
+		if _, err := tx.ExecContext(ctx, `UPDATE operator_factors SET enabled = TRUE, last_counter = $1,
 			challenge_hash = NULL, credential_hash = NULL, challenge_expires = NULL, failed_attempts = 0, attempt_until = NULL
-			WHERE account_id = ?`, counter, id); err != nil {
+			WHERE account_id = $2`, counter, id); err != nil {
 			return operatorEnrollmentResult{}, err
 		}
 		var codes []string
@@ -304,14 +300,14 @@ func (s *Store) confirmOperatorEnrollment(ctx context.Context, mfa *OperatorMFA,
 			rand.Read(random[:])
 			code := base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(random[:])
 			hash := sha256.Sum256([]byte(code))
-			if _, err := tx.ExecContext(ctx, `INSERT INTO operator_recovery_codes (account_id, code_hash) VALUES (?, ?)`,
+			if _, err := tx.ExecContext(ctx, `INSERT INTO operator_recovery_codes (account_id, code_hash) VALUES ($1, $2)`,
 				id, hash[:]); err != nil {
 				return operatorEnrollmentResult{}, err
 			}
 			codes = append(codes, code)
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE auth_sessions SET revoked_at = UTC_TIMESTAMP(6)
-			WHERE account_id = ? AND scope = 'operator' AND revoked_at IS NULL`, id); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE auth_sessions SET revoked_at = statement_timestamp()
+			WHERE account_id = $1 AND scope = 'operator' AND revoked_at IS NULL`, id); err != nil {
 			return operatorEnrollmentResult{}, err
 		}
 		session, err := issueOperatorSession(ctx, tx, account)

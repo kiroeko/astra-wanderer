@@ -92,7 +92,7 @@ func defaultServeSettings() serveSettings {
 	n := netcode.DefaultServerConfig(nil)
 	return serveSettings{
 		Version:  1,
-		Database: databaseSettings{Host: "127.0.0.1", Port: 3306},
+		Database: databaseSettings{Host: "127.0.0.1", Port: 5432},
 		Host: hostSettings{HTTP: "127.0.0.1:7080", UDP: "127.0.0.1:7000", Node: "local", Drain: duration(3 * time.Second), RewardCommitTimeout: duration(backend.DefaultRewardCommitTimeout),
 			EffectJournalDirectory: "state/effects", EffectJournalMaxPending: 8192},
 		Network: networkSettings{
@@ -123,7 +123,7 @@ func bindServeFlags(h *hostSettings) (*flag.FlagSet, *string) {
 	f.StringVar(&h.PublicUDP, "public-udp", h.PublicUDP, "UDP endpoint advertised to clients")
 	f.StringVar(&h.AdminOrigin, "admin-origin", h.AdminOrigin, "trusted browser origin for the separate operator app")
 	f.StringVar(&h.Node, "node", h.Node, "room host identifier")
-	f.BoolVar(&h.Cluster, "cluster", h.Cluster, "enable the shared MySQL room directory")
+	f.BoolVar(&h.Cluster, "cluster", h.Cluster, "enable the shared PostgreSQL room directory")
 	f.BoolVar(&h.DirectIP, "direct-ip", h.DirectIP, "allow encrypted direct-IP UDP on a trusted LAN")
 	f.StringVar(&h.UDPCA, "udp-ca", h.UDPCA, "Ed25519 authority key for authenticated UDP")
 	f.StringVar(&h.ExplorationConfig, "exploration-config", h.ExplorationConfig, "path to a version 1 exploration map catalog")

@@ -72,34 +72,30 @@ func (s *Store) CreateCharacter(ctx context.Context, accountID, name, template s
 	}
 	defer tx.Rollback()
 	var lockedAccount string
-	if err := tx.QueryRowContext(ctx, `SELECT id FROM accounts WHERE id = ? FOR UPDATE`, accountID).Scan(&lockedAccount); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT id FROM accounts WHERE id = $1 FOR UPDATE`, accountID).Scan(&lockedAccount); err != nil {
 		if IsMissing(err) {
 			return Character{}, ErrNotFound
 		}
 		return Character{}, err
 	}
 	var count int
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM characters WHERE account_id = ?`, accountID).Scan(&count); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM characters WHERE account_id = $1`, accountID).Scan(&count); err != nil {
 		return Character{}, err
 	}
 	if count >= maxCharactersPerAccount {
 		return Character{}, ErrConflict
 	}
 	id := rand.Text()
-	_, err = tx.ExecContext(ctx, `INSERT INTO characters (id, account_id, name, template_key, save_data) VALUES (?, ?, ?, ?, ?)`,
-		id, accountID, name, template, encoded)
+	character, err := ScanCharacter(tx.QueryRowContext(ctx, `INSERT INTO characters (id, account_id, name, template_key, save_data)
+		VALUES ($1, $2, $3, $4, $5::jsonb) RETURNING `+CharacterColumns, id, accountID, name, template, string(encoded)))
 	if err != nil {
 		return Character{}, DuplicateRecord(err)
-	}
-	character, err := ScanCharacter(tx.QueryRowContext(ctx, `SELECT `+CharacterColumns+` FROM characters WHERE id = ?`, id))
-	if err != nil {
-		return Character{}, err
 	}
 	return character, tx.Commit()
 }
 
 func (s *Store) Characters(ctx context.Context, accountID string) ([]Character, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+CharacterColumns+` FROM characters WHERE account_id = ? ORDER BY created_at, id`, accountID)
+	rows, err := s.db.QueryContext(ctx, `SELECT `+CharacterColumns+` FROM characters WHERE account_id = $1 ORDER BY created_at, id`, accountID)
 	if err != nil {
 		return nil, err
 	}
@@ -116,7 +112,7 @@ func (s *Store) Characters(ctx context.Context, accountID string) ([]Character, 
 }
 
 func (s *Store) Character(ctx context.Context, accountID, id string) (Character, error) {
-	return ScanCharacter(s.db.QueryRowContext(ctx, `SELECT `+CharacterColumns+` FROM characters WHERE account_id = ? AND id = ?`, accountID, id))
+	return ScanCharacter(s.db.QueryRowContext(ctx, `SELECT `+CharacterColumns+` FROM characters WHERE account_id = $1 AND id = $2`, accountID, id))
 }
 
 // SaveCharacter is a trusted world operation. A stale writer loses the version
@@ -129,8 +125,8 @@ func (s *Store) SaveCharacter(ctx context.Context, accountID, id string, revisio
 	if err != nil {
 		return err
 	}
-	result, err := s.db.ExecContext(ctx, `UPDATE characters SET save_data = ?, save_version = save_version + 1
-		WHERE account_id = ? AND id = ? AND save_version = ?`, encoded, accountID, id, revision)
+	result, err := s.db.ExecContext(ctx, `UPDATE characters SET save_data = $1::jsonb, save_version = save_version + 1
+		WHERE account_id = $2 AND id = $3 AND save_version = $4`, string(encoded), accountID, id, revision)
 	return ChangedSave(result, err)
 }
 

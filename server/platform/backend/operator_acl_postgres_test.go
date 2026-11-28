@@ -12,11 +12,11 @@ import (
 	"time"
 )
 
-func TestMySQLOperatorACLAcrossHosts(t *testing.T) {
-	store := testStore(t)
+func TestPostgresOperatorACLAcrossHosts(t *testing.T) {
+	store := testPostgresStore(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
-	peer, err := OpenStore(ctx, os.Getenv("ASTRA_TEST_MYSQL_DSN"))
+	peer, err := OpenStore(ctx, os.Getenv("ASTRA_TEST_POSTGRES_DSN"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +107,7 @@ func TestMySQLOperatorACLAcrossHosts(t *testing.T) {
 	request(first, "DELETE", "/v1/admin/sessions/current", staff.AccessToken, nil, 204, nil)
 	request(second, "GET", accessPath, staff.AccessToken, nil, 401, nil)
 	var audited int
-	err = peer.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM audit_log WHERE actor_id = ? AND outcome = 'success'
+	err = peer.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM audit_log WHERE actor_id = $1 AND outcome = 'success'
 		AND action IN ('create_operator_acl', 'update_operator_acl', 'delete_operator_acl', 'assign_operator_acl')`, admin.ID).Scan(&audited)
 	if err != nil || audited != 5 {
 		t.Fatalf("unexpected committed ACL audit records: %d (%v)", audited, err)

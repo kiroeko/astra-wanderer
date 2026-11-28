@@ -28,8 +28,8 @@ type liveWriter interface {
 }
 
 func markLive(ctx context.Context, db liveWriter, topic string) error {
-	_, err := db.ExecContext(ctx, `INSERT INTO live_topics (topic) VALUES (?)
-		ON DUPLICATE KEY UPDATE revision = revision + 1`, topic)
+	_, err := db.ExecContext(ctx, `INSERT INTO live_topics (topic) VALUES ($1)
+		ON CONFLICT (topic) DO UPDATE SET revision = live_topics.revision + 1`, topic)
 	return err
 }
 
@@ -204,20 +204,15 @@ func (a *API) pollLive(ctx context.Context) error {
 func (s *Store) liveVersions(ctx context.Context, topics map[string]uint64) error {
 	keys := slices.Sorted(maps.Keys(topics))
 	for batch := range slices.Chunk(keys, 256) {
-		query := `SELECT topic, revision FROM live_topics WHERE topic IN (` + strings.Repeat("?,", len(batch)-1) + `?)`
-		args := make([]any, len(batch))
-		for i, topic := range batch {
-			args[i] = topic
-		}
-		if err := s.readLiveVersions(ctx, query, args, topics); err != nil {
+		if err := s.readLiveVersions(ctx, batch, topics); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (s *Store) readLiveVersions(ctx context.Context, query string, args []any, topics map[string]uint64) error {
-	rows, err := s.db.QueryContext(ctx, query, args...)
+func (s *Store) readLiveVersions(ctx context.Context, keys []string, topics map[string]uint64) error {
+	rows, err := s.db.QueryContext(ctx, `SELECT topic, revision FROM live_topics WHERE topic = ANY($1)`, keys)
 	if err != nil {
 		return err
 	}

@@ -37,25 +37,25 @@ func scanWorld(row rowScanner) (WorldSnapshot, error) {
 }
 
 func (s *Store) openWorld(ctx context.Context, owner, mode string, initial []byte) (WorldSnapshot, error) {
-	const query = `SELECT ` + worldColumns + ` FROM world_states WHERE owner_id = ? AND mode_key = ?`
+	const query = `SELECT ` + worldColumns + ` FROM world_states WHERE owner_id = $1 AND mode_key = $2`
 	world, err := scanWorld(s.db.QueryRowContext(ctx, query, owner, mode))
 	if !errors.Is(err, ErrNotFound) {
 		return world, err
 	}
 	_, err = s.db.ExecContext(ctx, `INSERT INTO world_states (id, owner_id, mode_key, format_version, state_data)
-		VALUES (?, ?, ?, ?, ?)`, rand.Text(), owner, mode, persistedWorldFormat, initial)
-	if err != nil && !errors.Is(DuplicateRecord(err), ErrConflict) {
+		VALUES ($1, $2, $3, $4, $5) ON CONFLICT (owner_id, mode_key) DO NOTHING`, rand.Text(), owner, mode, persistedWorldFormat, initial)
+	if err != nil {
 		return WorldSnapshot{}, err
 	}
 	return scanWorld(s.db.QueryRowContext(ctx, query, owner, mode))
 }
 
 func (s *Store) world(ctx context.Context, id string) (WorldSnapshot, error) {
-	return scanWorld(s.db.QueryRowContext(ctx, `SELECT `+worldColumns+` FROM world_states WHERE id = ?`, id))
+	return scanWorld(s.db.QueryRowContext(ctx, `SELECT `+worldColumns+` FROM world_states WHERE id = $1`, id))
 }
 
 // Reconcile a committed revision after an interrupted request or failed reply.
-// MySQL access stays on the maintenance loop, outside the simulation tick.
+// Database access stays on the maintenance loop, outside the simulation tick.
 func (r *Rooms) refreshWorlds(ctx context.Context) error {
 	r.mu.RLock()
 	var active []roomInstance

@@ -13,11 +13,11 @@ import (
 	"time"
 )
 
-func TestMySQLOperatorPasswordPolicyAcrossHosts(t *testing.T) {
-	store := testStore(t)
+func TestPostgresOperatorPasswordPolicyAcrossHosts(t *testing.T) {
+	store := testPostgresStore(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
-	peer, err := OpenStore(ctx, os.Getenv("ASTRA_TEST_MYSQL_DSN"))
+	peer, err := OpenStore(ctx, os.Getenv("ASTRA_TEST_POSTGRES_DSN"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,13 +75,13 @@ func TestMySQLOperatorPasswordPolicyAcrossHosts(t *testing.T) {
 	if _, err := peer.Authenticate(ctx, oldOperator.AccessToken); err != nil {
 		t.Fatal("failed sign-in revoked an existing operator session", err)
 	}
-	if _, err := store.DB().ExecContext(ctx, `UPDATE accounts SET operator_password_lock = UTC_TIMESTAMP(6),
-		operator_password_window = UTC_TIMESTAMP(6) WHERE id = ?`, target.ID); err != nil {
+	if _, err := store.DB().ExecContext(ctx, `UPDATE accounts SET operator_password_lock = statement_timestamp(),
+		operator_password_window = statement_timestamp() WHERE id = $1`, target.ID); err != nil {
 		t.Fatal(err)
 	}
 	request(first, login, "", oldCredentials, 201, &oldOperator)
 	var failures int
-	if err := peer.DB().QueryRowContext(ctx, "SELECT operator_password_failures FROM accounts WHERE id = ?", target.ID).Scan(&failures); err != nil || failures != 0 {
+	if err := peer.DB().QueryRowContext(ctx, "SELECT operator_password_failures FROM accounts WHERE id = $1", target.ID).Scan(&failures); err != nil || failures != 0 {
 		t.Fatalf("successful login did not clear failures: %d, %v", failures, err)
 	}
 	var enrollment operatorEnrollment
@@ -103,7 +103,7 @@ func TestMySQLOperatorPasswordPolicyAcrossHosts(t *testing.T) {
 	request(second, login, "", oldCredentials, 403, nil)
 	request(second, enroll, "", oldCredentials, 403, nil)
 	request(second, enroll+"/confirm", "", map[string]string{"challenge": enrollment.Challenge, "code": "000000"}, 401, nil)
-	if _, err := store.DB().ExecContext(ctx, "UPDATE operator_password_resets SET expires_at = UTC_TIMESTAMP(6) WHERE account_id = ?", target.ID); err != nil {
+	if _, err := store.DB().ExecContext(ctx, "UPDATE operator_password_resets SET expires_at = statement_timestamp() WHERE account_id = $1", target.ID); err != nil {
 		t.Fatal(err)
 	}
 	const redeem = "/v1/admin/password-reset"
@@ -113,7 +113,7 @@ func TestMySQLOperatorPasswordPolicyAcrossHosts(t *testing.T) {
 	request(first, redeem, "", redemption(expired.Code), 400, nil)
 	request(first, issue, adminSession.AccessToken, nil, 200, &grant)
 	var stored []byte
-	if err := peer.DB().QueryRowContext(ctx, "SELECT token_hash FROM operator_password_resets WHERE account_id = ?", target.ID).Scan(&stored); err != nil {
+	if err := peer.DB().QueryRowContext(ctx, "SELECT token_hash FROM operator_password_resets WHERE account_id = $1", target.ID).Scan(&stored); err != nil {
 		t.Fatal(err)
 	}
 	hash, _ := tokenHash(grant.Code)
@@ -143,7 +143,7 @@ func TestMySQLOperatorPasswordPolicyAcrossHosts(t *testing.T) {
 	request(second, login, "", oldCredentials, 401, nil)
 	request(first, login, "", credentials(target.Email, newPassword), 201, nil)
 	var audited int
-	err = peer.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM audit_log WHERE target = ? AND outcome = 'success'
+	err = peer.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM audit_log WHERE target = $1 AND outcome = 'success'
 		AND action IN ('issue_operator_password_reset', 'redeem_operator_password_reset')`, target.ID).Scan(&audited)
 	if err != nil || audited != 4 {
 		t.Fatalf("expected three issues and one redemption in audit, got %d, %v", audited, err)

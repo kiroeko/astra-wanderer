@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/json"
+	"math"
 	"strings"
 	"time"
 )
@@ -22,15 +23,18 @@ type AssetChange struct {
 
 func RecordAssets(ctx context.Context, tx *sql.Tx, character, source, receipt string, gold int64, item ItemStack) error {
 	_, err := tx.ExecContext(ctx, `INSERT INTO asset_ledger (character_id, source, receipt_id, gold_delta, item_key, item_delta)
-		VALUES (?, ?, ?, ?, ?, ?)`, character, source, receipt, gold, item.Key, item.Quantity)
+		VALUES ($1, $2, $3, $4, $5, $6)`, character, source, receipt, gold, item.Key, item.Quantity)
 	return err
 }
 
 func assetHistory(ctx context.Context, query economyReader, character string, before uint64) ([]AssetChange, error) {
+	if before > math.MaxInt64 {
+		before = 0
+	}
 	rows, err := query.QueryContext(ctx, `SELECT l.id, l.source, l.receipt_id, l.gold_delta, l.item_key, l.item_delta,
 		COALESCE(g.request_key, ''), COALESCE(g.reason, ''), l.created_at
 		FROM asset_ledger l LEFT JOIN operator_grants g ON l.source = 'grant' AND g.id = l.receipt_id
-		WHERE l.character_id = ? AND (? = 0 OR l.id < ?) ORDER BY l.id DESC LIMIT 50`, character, before, before)
+		WHERE l.character_id = $1 AND ($2::bigint = 0 OR l.id < $2) ORDER BY l.id DESC LIMIT 50`, character, before)
 	if err != nil {
 		return nil, err
 	}
@@ -95,7 +99,7 @@ func (s *Store) grantAssets(ctx context.Context, actor Identity, character, requ
 			return GrantReceipt{}, err
 		}
 		previous, err := scanGrant(tx.QueryRowContext(ctx, `SELECT `+grantColumns+` FROM operator_grants
-			WHERE character_id = ? AND request_key = ?`, character, request))
+			WHERE character_id = $1 AND request_key = $2`, character, request))
 		if err == nil {
 			if previous.AssetGrant != input {
 				return GrantReceipt{}, ErrConflict
@@ -111,8 +115,8 @@ func (s *Store) grantAssets(ctx context.Context, actor Identity, character, requ
 
 func requireGrantAdmin(ctx context.Context, tx *sql.Tx, account string) error {
 	var admin string
-	err := tx.QueryRowContext(ctx, `SELECT id FROM accounts WHERE id = ? AND role = 'admin'
-		AND (banned_until IS NULL OR banned_until <= UTC_TIMESTAMP(6))`, account).Scan(&admin)
+	err := tx.QueryRowContext(ctx, `SELECT id FROM accounts WHERE id = $1 AND role = 'admin'
+		AND (banned_until IS NULL OR banned_until <= statement_timestamp())`, account).Scan(&admin)
 	if IsMissing(err) {
 		return ErrForbidden
 	}
@@ -121,8 +125,10 @@ func requireGrantAdmin(ctx context.Context, tx *sql.Tx, account string) error {
 
 func applyGrant(ctx context.Context, tx *sql.Tx, admin, recipient, character, request string, input AssetGrant) (GrantReceipt, error) {
 	id := rand.Text()
-	_, err := tx.ExecContext(ctx, `INSERT INTO operator_grants (id, character_id, operator_id, request_key, gold, item_key, quantity, reason)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, id, character, admin, request, input.Gold, input.Item.Key, input.Item.Quantity, input.Reason)
+	receipt, err := scanGrant(tx.QueryRowContext(ctx, `INSERT INTO operator_grants
+		(id, character_id, operator_id, request_key, gold, item_key, quantity, reason)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING `+grantColumns,
+		id, character, admin, request, input.Gold, input.Item.Key, input.Item.Quantity, input.Reason))
 	if err != nil {
 		return GrantReceipt{}, err
 	}
@@ -137,16 +143,12 @@ func applyGrant(ctx context.Context, tx *sql.Tx, admin, recipient, character, re
 	if err := RecordAssets(ctx, tx, character, "grant", id, input.Gold, input.Item); err != nil {
 		return GrantReceipt{}, err
 	}
-	receipt, err := scanGrant(tx.QueryRowContext(ctx, `SELECT `+grantColumns+` FROM operator_grants WHERE id = ?`, id))
-	if err != nil {
-		return GrantReceipt{}, err
-	}
 	details, err := json.Marshal(receipt)
 	if err != nil {
 		return GrantReceipt{}, err
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO audit_log (actor_id, action, target, outcome, details, completed_at)
-		VALUES (?, 'grant_assets', ?, 'success', ?, UTC_TIMESTAMP(6))`, admin, character, details)
+		VALUES ($1, 'grant_assets', $2, 'success', $3, statement_timestamp())`, admin, character, details)
 	if err != nil {
 		return GrantReceipt{}, err
 	}

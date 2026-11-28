@@ -54,11 +54,11 @@ func (r *Rooms) EnableCluster(ctx context.Context, store *Store, key string) err
 	}
 	started := time.Now()
 	_, err := InTx(ctx, store, func(tx *sql.Tx) (struct{}, error) {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM room_hosts WHERE id = ? AND lease_until <= UTC_TIMESTAMP(6)`, r.node.ID); err != nil {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM room_hosts WHERE id = $1 AND lease_until <= clock_timestamp()`, r.node.ID); err != nil {
 			return struct{}{}, err
 		}
 		_, err := tx.ExecContext(ctx, `INSERT INTO room_hosts (id, incarnation, api_origin, udp_endpoint, direct_ip, udp_identity, lease_until)
-			VALUES (?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(6) + INTERVAL ? SECOND)`, r.node.ID, d.incarnation,
+			VALUES ($1, $2, $3, $4, $5, $6, clock_timestamp() + $7::integer * INTERVAL '1 second')`, r.node.ID, d.incarnation,
 			r.node.API, r.node.UDP, r.node.DirectIP, r.node.UDPIdentity, int(hostLease/time.Second))
 		return struct{}{}, DuplicateRecord(err)
 	})
@@ -83,7 +83,7 @@ func validHostOrigin(origin string) bool {
 }
 
 func (d *roomDirectory) setDeadline(started time.Time) {
-	// The renewal started at or before MySQL extended the lease. Retire this
+	// The renewal started at or before PostgreSQL extended the lease. Retire this
 	// host earlier to leave time for a tick and transport shutdown.
 	deadline := started.Add(hostLease - time.Second)
 	d.deadline.Store(&deadline)
@@ -98,8 +98,8 @@ func (d *roomDirectory) renew(ctx context.Context) error {
 	if !d.active() {
 		return errHostUnavailable
 	}
-	result, err := d.store.db.ExecContext(ctx, `UPDATE room_hosts SET lease_until = UTC_TIMESTAMP(6) + INTERVAL ? SECOND
-		WHERE id = ? AND incarnation = ? AND lease_until > UTC_TIMESTAMP(6)`,
+	result, err := d.store.db.ExecContext(ctx, `UPDATE room_hosts SET lease_until = clock_timestamp() + $1::integer * INTERVAL '1 second'
+		WHERE id = $2 AND incarnation = $3 AND lease_until > clock_timestamp()`,
 		int(hostLease/time.Second), d.node.ID, d.incarnation)
 	if err != nil {
 		return err
@@ -122,15 +122,15 @@ func (d *roomDirectory) renew(ctx context.Context) error {
 func (r *Rooms) LeaseActive() bool { return r.directory == nil || r.directory.active() }
 
 func (d *roomDirectory) stopAllocation(ctx context.Context) error {
-	_, err := d.store.db.ExecContext(ctx, `UPDATE room_hosts SET accepts_rooms = FALSE WHERE id = ? AND incarnation = ?`,
+	_, err := d.store.db.ExecContext(ctx, `UPDATE room_hosts SET accepts_rooms = FALSE WHERE id = $1 AND incarnation = $2`,
 		d.node.ID, d.incarnation)
 	return err
 }
 
 func (d *roomDirectory) allocationHosts(ctx context.Context) ([]Node, error) {
 	rows, err := d.store.db.QueryContext(ctx, `SELECT h.id, h.api_origin, h.udp_endpoint, h.direct_ip, h.udp_identity FROM room_hosts h
-		WHERE h.accepts_rooms AND h.lease_until > UTC_TIMESTAMP(6)
-		ORDER BY (SELECT COUNT(*) FROM hosted_rooms r WHERE r.host_id = h.id), h.id <> ?, h.id`, d.node.ID)
+		WHERE h.accepts_rooms AND h.lease_until > statement_timestamp()
+		ORDER BY (SELECT COUNT(*) FROM hosted_rooms r WHERE r.host_id = h.id), h.id <> $1, h.id`, d.node.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -156,11 +156,14 @@ func (r *Rooms) refreshDirectory(ctx context.Context) error {
 			return err
 		}
 	}
-	removed, err := d.store.db.ExecContext(ctx, `DELETE FROM room_hosts WHERE lease_until <= UTC_TIMESTAMP(6)`)
+	removed, err := d.store.db.ExecContext(ctx, `DELETE FROM room_hosts WHERE lease_until <= statement_timestamp()`)
 	if err := markLiveChange(ctx, d.store.db, roomTopic, removed, err); err != nil {
 		return err
 	}
-	if _, err := d.store.db.ExecContext(ctx, `DELETE FROM room_join_claims WHERE expires_at <= UTC_TIMESTAMP(6) LIMIT 128`); err != nil {
+	if _, err := d.store.db.ExecContext(ctx, `DELETE FROM room_join_claims WHERE filter_key IN (
+		SELECT filter_key FROM room_join_claims WHERE expires_at <= statement_timestamp()
+		ORDER BY expires_at, filter_key LIMIT 128 FOR UPDATE SKIP LOCKED
+	)`); err != nil {
 		return err
 	}
 	bans, err := d.bannedAccounts(ctx)
@@ -200,7 +203,7 @@ func (r *Rooms) publishOccupancy(ctx context.Context, id string, confirm bool) (
 		_, err = InTx(ctx, d.store, func(tx *sql.Tx) (struct{}, error) {
 			var current string
 			err := tx.QueryRowContext(ctx, `SELECT r.id`+liveRoom+
-				` AND r.id = ? AND h.id = ? AND h.incarnation = ? FOR UPDATE`, id, d.node.ID, d.incarnation).Scan(&current)
+				` AND r.id = $1 AND h.id = $2 AND h.incarnation = $3 FOR UPDATE`, id, d.node.ID, d.incarnation).Scan(&current)
 			if IsMissing(err) {
 				err = errHostUnavailable
 			}
@@ -221,24 +224,24 @@ func (r *Rooms) ReleaseHost(ctx context.Context) error {
 	}
 	d := r.directory
 	d.client.CloseIdleConnections()
-	removed, err := d.store.db.ExecContext(ctx, `DELETE FROM room_hosts WHERE id = ? AND incarnation = ?`, d.node.ID, d.incarnation)
+	removed, err := d.store.db.ExecContext(ctx, `DELETE FROM room_hosts WHERE id = $1 AND incarnation = $2`, d.node.ID, d.incarnation)
 	return markLiveChange(ctx, d.store.db, roomTopic, removed, err)
 }
 
-const liveRoom = ` FROM hosted_rooms r JOIN room_hosts h ON h.id = r.host_id WHERE h.lease_until > UTC_TIMESTAMP(6)`
+const liveRoom = ` FROM hosted_rooms r JOIN room_hosts h ON h.id = r.host_id WHERE h.lease_until > statement_timestamp()`
 
 func (d *roomDirectory) list(ctx context.Context, user, mode string) ([]RoomView, error) {
 	return d.search(ctx, user, roomQuery{mode: mode, limit: 256})
 }
 
 func (d *roomDirectory) room(ctx context.Context, id string) (RoomView, error) {
-	return scanRoom(d.store.db.QueryRowContext(ctx, `SELECT r.snapshot`+liveRoom+` AND r.id = ?`, id))
+	return scanRoom(d.store.db.QueryRowContext(ctx, `SELECT r.snapshot`+liveRoom+` AND r.id = $1`, id))
 }
 
 func (d *roomDirectory) byRequest(ctx context.Context, owner, requestID string, request CreateRoom) (RoomView, error) {
 	var snapshot, original []byte
 	err := d.store.db.QueryRowContext(ctx, `SELECT r.snapshot, r.create_request`+liveRoom+
-		` AND r.owner_id = ? AND r.request_id = ?`, owner, requestID).Scan(&snapshot, &original)
+		` AND r.owner_id = $1 AND r.request_id = $2`, owner, requestID).Scan(&snapshot, &original)
 	if IsMissing(err) {
 		return RoomView{}, ErrNotFound
 	}
@@ -286,8 +289,8 @@ func (d *roomDirectory) publish(ctx context.Context, view RoomView, requestID, j
 	_, err = InTx(ctx, d.store, func(tx *sql.Tx) (struct{}, error) {
 		if joinFilterKey != "" {
 			var token string
-			err := tx.QueryRowContext(ctx, `SELECT token FROM room_join_claims WHERE filter_key = ?
-				AND token = ? AND expires_at > UTC_TIMESTAMP(6) FOR UPDATE`, joinFilterKey, requestID).Scan(&token)
+			err := tx.QueryRowContext(ctx, `SELECT token FROM room_join_claims WHERE filter_key = $1
+				AND token = $2 AND expires_at > clock_timestamp() FOR UPDATE`, joinFilterKey, requestID).Scan(&token)
 			if IsMissing(err) {
 				err = errHostUnavailable
 			}
@@ -296,32 +299,43 @@ func (d *roomDirectory) publish(ctx context.Context, view RoomView, requestID, j
 			}
 		}
 		var count string
-		if err := tx.QueryRowContext(ctx, `SELECT id FROM room_hosts WHERE id = ? AND incarnation = ?
-			AND lease_until > UTC_TIMESTAMP(6) FOR UPDATE`, d.node.ID, d.incarnation).Scan(&count); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT id FROM room_hosts WHERE id = $1 AND incarnation = $2
+			AND lease_until > clock_timestamp() FOR UPDATE`, d.node.ID, d.incarnation).Scan(&count); err != nil {
 			if IsMissing(err) {
 				return struct{}{}, errHostUnavailable
 			}
 			return struct{}{}, err
 		}
 		var owner string
-		if err := tx.QueryRowContext(ctx, `SELECT id FROM accounts WHERE id = ? FOR UPDATE`, view.Owner).Scan(&owner); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT id FROM accounts WHERE id = $1 FOR UPDATE`, view.Owner).Scan(&owner); err != nil {
 			return struct{}{}, err
 		}
 		if view.ParentRoom == "" {
 			var rooms int
-			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*)`+liveRoom+` AND r.owner_id = ? AND r.parent_room_id IS NULL`, view.Owner).Scan(&rooms); err != nil {
+			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*)`+liveRoom+` AND r.owner_id = $1 AND r.parent_room_id IS NULL`, view.Owner).Scan(&rooms); err != nil {
 				return struct{}{}, err
 			}
 			if rooms >= maxRoomsPerAccount {
 				return struct{}{}, netcode.ErrRoomBusy
 			}
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO hosted_rooms (id, host_id, owner_id, mode_key, parent_room_id, world_id,
+		result, err := tx.ExecContext(ctx, `INSERT INTO hosted_rooms (id, host_id, owner_id, mode_key, parent_room_id, world_id,
 			request_id, create_request, unlisted, snapshot)
-			VALUES (?, ?, ?, ?, NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), ?, ?, ?)`, view.ID, d.node.ID, view.Owner, view.Mode,
-			view.ParentRoom, view.WorldID, requestID, original, view.Unlisted, string(data))
+			SELECT $1, h.id, $3, $4, NULLIF($5, ''), NULLIF($6, ''), NULLIF($7, ''), $8::jsonb, $9, $10::jsonb
+			FROM room_hosts h WHERE h.id = $2 AND h.incarnation = $11 AND h.lease_until > clock_timestamp()
+			AND ($12 = '' OR EXISTS (
+				SELECT 1 FROM room_join_claims WHERE filter_key = $12 AND token = $7 AND expires_at > clock_timestamp()
+			))`, view.ID, d.node.ID, view.Owner, view.Mode,
+			view.ParentRoom, view.WorldID, requestID, original, view.Unlisted, string(data), d.incarnation, joinFilterKey)
 		if err != nil {
 			return struct{}{}, DuplicateRecord(err)
+		}
+		changed, err := result.RowsAffected()
+		if err != nil {
+			return struct{}{}, err
+		}
+		if changed != 1 {
+			return struct{}{}, errHostUnavailable
 		}
 		return struct{}{}, markLive(ctx, tx, roomTopic)
 	})
@@ -342,17 +356,16 @@ func (d *roomDirectory) patchOccupancy(ctx context.Context, writer liveWriter, v
 	if err != nil {
 		return err
 	}
-	result, err := writer.ExecContext(ctx, `UPDATE hosted_rooms r JOIN room_hosts h ON h.id = r.host_id
-		SET r.snapshot = JSON_MERGE_PATCH(r.snapshot, CAST(? AS JSON))
-		WHERE r.id = ? AND h.id = ? AND h.incarnation = ? AND h.lease_until > UTC_TIMESTAMP(6)
-		AND NOT JSON_CONTAINS(r.snapshot, CAST(? AS JSON))`,
-		string(data), view.ID, d.node.ID, d.incarnation, string(data))
+	result, err := writer.ExecContext(ctx, `UPDATE hosted_rooms r SET snapshot = r.snapshot || $1::jsonb
+		FROM room_hosts h WHERE h.id = r.host_id AND r.id = $2 AND h.id = $3 AND h.incarnation = $4
+		AND h.lease_until > clock_timestamp() AND NOT r.snapshot @> $1::jsonb`,
+		string(data), view.ID, d.node.ID, d.incarnation)
 	return markLiveChange(ctx, writer, roomTopic, result, err)
 }
 
 func (d *roomDirectory) remove(ctx context.Context, id string) error {
-	result, err := d.store.db.ExecContext(ctx, `DELETE r FROM hosted_rooms r JOIN room_hosts h ON h.id = r.host_id
-		WHERE r.id = ? AND h.id = ? AND h.incarnation = ?`, id, d.node.ID, d.incarnation)
+	result, err := d.store.db.ExecContext(ctx, `DELETE FROM hosted_rooms r USING room_hosts h
+		WHERE h.id = r.host_id AND r.id = $1 AND h.id = $2 AND h.incarnation = $3`, id, d.node.ID, d.incarnation)
 	return markLiveChange(ctx, d.store.db, roomTopic, result, err)
 }
 
@@ -365,7 +378,7 @@ func (d *roomDirectory) claim(ctx context.Context, room string, characters []Cha
 	_, err := InTx(ctx, d.store, func(tx *sql.Tx) (struct{}, error) {
 		var owner string
 		if err := tx.QueryRowContext(ctx, `SELECT r.host_id`+liveRoom+
-			` AND r.id = ? AND h.incarnation = ? FOR SHARE`, room, d.incarnation).Scan(&owner); err != nil {
+			` AND r.id = $1 AND h.incarnation = $2 FOR SHARE`, room, d.incarnation).Scan(&owner); err != nil {
 			if IsMissing(err) {
 				return struct{}{}, errHostUnavailable
 			}
@@ -373,15 +386,15 @@ func (d *roomDirectory) claim(ctx context.Context, room string, characters []Cha
 		}
 		for _, character := range ordered {
 			var banned bool
-			if err := tx.QueryRowContext(ctx, `SELECT COALESCE(banned_until > UTC_TIMESTAMP(6), FALSE) FROM accounts
-				WHERE id = ? FOR SHARE`, character.AccountID).Scan(&banned); err != nil {
+			if err := tx.QueryRowContext(ctx, `SELECT COALESCE(banned_until > clock_timestamp(), FALSE) FROM accounts
+				WHERE id = $1 FOR SHARE`, character.AccountID).Scan(&banned); err != nil {
 				return struct{}{}, err
 			}
 			if banned {
 				return struct{}{}, ErrForbidden
 			}
 			var placed string
-			err := tx.QueryRowContext(ctx, `SELECT room_id FROM hosted_seats WHERE character_id = ? FOR UPDATE`, character.ID).Scan(&placed)
+			err := tx.QueryRowContext(ctx, `SELECT room_id FROM hosted_seats WHERE character_id = $1 FOR UPDATE`, character.ID).Scan(&placed)
 			if err == nil {
 				if placed != room {
 					return struct{}{}, ErrConflict
@@ -391,7 +404,7 @@ func (d *roomDirectory) claim(ctx context.Context, room string, characters []Cha
 			if !IsMissing(err) {
 				return struct{}{}, err
 			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO hosted_seats (character_id, room_id) VALUES (?, ?)`, character.ID, room); err != nil {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO hosted_seats (character_id, room_id) VALUES ($1, $2)`, character.ID, room); err != nil {
 				return struct{}{}, DuplicateRecord(err)
 			}
 		}
@@ -403,7 +416,7 @@ func (d *roomDirectory) claim(ctx context.Context, room string, characters []Cha
 func (d *roomDirectory) bannedAccounts(ctx context.Context) (map[string]time.Time, error) {
 	rows, err := d.store.db.QueryContext(ctx, `SELECT DISTINCT a.id, a.banned_until FROM hosted_seats s
 		JOIN hosted_rooms r ON r.id = s.room_id JOIN characters c ON c.id = s.character_id
-		JOIN accounts a ON a.id = c.account_id WHERE r.host_id = ? AND a.banned_until > UTC_TIMESTAMP(6)`, d.node.ID)
+		JOIN accounts a ON a.id = c.account_id WHERE r.host_id = $1 AND a.banned_until > statement_timestamp()`, d.node.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -421,15 +434,16 @@ func (d *roomDirectory) bannedAccounts(ctx context.Context) (map[string]time.Tim
 }
 
 func (d *roomDirectory) releaseSeat(ctx context.Context, room, character string) error {
-	_, err := d.store.db.ExecContext(ctx, `DELETE s FROM hosted_seats s JOIN hosted_rooms r ON r.id = s.room_id
-		JOIN room_hosts h ON h.id = r.host_id WHERE s.character_id = ? AND r.id = ? AND h.incarnation = ?`, character, room, d.incarnation)
+	_, err := d.store.db.ExecContext(ctx, `DELETE FROM hosted_seats s
+		USING hosted_rooms r JOIN room_hosts h ON h.id = r.host_id
+		WHERE r.id = s.room_id AND s.character_id = $1 AND r.id = $2 AND h.incarnation = $3`, character, room, d.incarnation)
 	return err
 }
 
 func (d *roomDirectory) hasSeat(ctx context.Context, room, character string) (bool, error) {
 	var id string
 	err := d.store.db.QueryRowContext(ctx, `SELECT s.character_id FROM hosted_seats s JOIN hosted_rooms r ON r.id = s.room_id
-		JOIN room_hosts h ON h.id = r.host_id WHERE s.character_id = ? AND r.id = ? AND h.lease_until > UTC_TIMESTAMP(6)`,
+		JOIN room_hosts h ON h.id = r.host_id WHERE s.character_id = $1 AND r.id = $2 AND h.lease_until > statement_timestamp()`,
 		character, room).Scan(&id)
 	if IsMissing(err) {
 		return false, nil
@@ -440,7 +454,7 @@ func (d *roomDirectory) hasSeat(ctx context.Context, room, character string) (bo
 func (d *roomDirectory) host(ctx context.Context, id string) (Node, error) {
 	var result Node
 	err := d.store.db.QueryRowContext(ctx, `SELECT id, api_origin, udp_endpoint, direct_ip, udp_identity FROM room_hosts
-		WHERE id = ? AND lease_until > UTC_TIMESTAMP(6)`, id).Scan(&result.ID, &result.API, &result.UDP, &result.DirectIP, &result.UDPIdentity)
+		WHERE id = $1 AND lease_until > statement_timestamp()`, id).Scan(&result.ID, &result.API, &result.UDP, &result.DirectIP, &result.UDPIdentity)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Node{}, errHostUnavailable
 	}
@@ -449,7 +463,7 @@ func (d *roomDirectory) host(ctx context.Context, id string) (Node, error) {
 
 func (d *roomDirectory) hosts(ctx context.Context) ([]Node, error) {
 	rows, err := d.store.db.QueryContext(ctx, `SELECT id, api_origin, udp_endpoint, direct_ip, udp_identity FROM room_hosts
-		WHERE lease_until > UTC_TIMESTAMP(6) ORDER BY id`)
+		WHERE lease_until > statement_timestamp() ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}

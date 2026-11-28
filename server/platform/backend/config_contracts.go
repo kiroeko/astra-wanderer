@@ -149,7 +149,7 @@ func (s *Store) RegisterConfig(ctx context.Context, definition ConfigDefinition)
 		}
 		var previous []byte
 		err := tx.QueryRowContext(ctx, `SELECT definition_hash FROM config_contracts
-			WHERE config_key = ? FOR UPDATE`, definition.Key).Scan(&previous)
+			WHERE config_key = $1 FOR UPDATE`, definition.Key).Scan(&previous)
 		if err != nil {
 			return struct{}{}, err
 		}
@@ -165,8 +165,8 @@ func (s *Store) RegisterConfig(ctx context.Context, definition ConfigDefinition)
 		}
 		// The contracts themselves keep exact numeric literals so a host
 		// loading a definition applies the same limits as its registrar.
-		_, err = tx.ExecContext(ctx, `UPDATE config_contracts SET definition_hash = ?, schema_data = ?, default_data = ?
-			WHERE config_key = ?`, digest[:], string(contract.definition.Schema), defaultValue, definition.Key)
+		_, err = tx.ExecContext(ctx, `UPDATE config_contracts SET definition_hash = $1, schema_data = $2, default_data = $3
+			WHERE config_key = $4`, digest[:], string(contract.definition.Schema), defaultValue, definition.Key)
 		if err == nil {
 			err = markLive(ctx, tx, configTopic(definition.Key))
 		}
@@ -179,8 +179,10 @@ func (s *Store) RegisterConfig(ctx context.Context, definition ConfigDefinition)
 }
 
 func ensureConfigContract(ctx context.Context, tx *sql.Tx, key string) error {
-	_, err := tx.ExecContext(ctx, `INSERT INTO config_contracts (config_key) VALUES (?)
-		ON DUPLICATE KEY UPDATE config_key = config_key`, key)
+	// The conflict update acquires the same row lock used by reset. This
+	// serializes new releases, contract registration and resets for one key.
+	_, err := tx.ExecContext(ctx, `INSERT INTO config_contracts (config_key) VALUES ($1)
+		ON CONFLICT (config_key) DO UPDATE SET config_key = EXCLUDED.config_key`, key)
 	return err
 }
 
@@ -191,7 +193,7 @@ func (s *Store) configContract(ctx context.Context, query configQueryer, key str
 	definition := ConfigDefinition{Key: key}
 	var schemaData, defaultData []byte
 	err := query.QueryRowContext(ctx, `SELECT schema_data, default_data FROM config_contracts
-		WHERE config_key = ? AND schema_data IS NOT NULL`, key).Scan(&schemaData, &defaultData)
+		WHERE config_key = $1 AND schema_data IS NOT NULL`, key).Scan(&schemaData, &defaultData)
 	if IsMissing(err) {
 		// A consumer can register a definition after a free-form key was used.
 		return nil, nil

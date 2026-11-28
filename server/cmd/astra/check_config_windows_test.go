@@ -9,7 +9,7 @@ import (
 )
 
 func TestCheckConfigReportsEffectiveSettingsWithoutCredentials(t *testing.T) {
-	t.Setenv("ASTRA_MYSQL_DSN", "")
+	t.Setenv("ASTRA_POSTGRES_DSN", "")
 	path := writeServeConfig(t, `{"format_version":1,
 		"database":{"host":"db.example.invalid","name":"preview","user":"game","password":"sensitive-fixture"},
 		"smtp":{"enabled":false},"steam":{"enabled":false},
@@ -35,7 +35,7 @@ func TestCheckConfigReportsEffectiveSettingsWithoutCredentials(t *testing.T) {
 	if err := json.Unmarshal(output.Bytes(), &view); err != nil {
 		t.Fatal(err)
 	}
-	if view.File != path || view.Database.Address != "db.example.invalid:3306" || view.Database.Name != "preview" ||
+	if view.File != path || view.Database.Address != "db.example.invalid:5432" || view.Database.Name != "preview" ||
 		view.Database.User != "game" || len(view.Modes) != 1 || view.Modes["arena"].SnapshotHz != 15 ||
 		view.Quota.BurstMessages != 128 {
 		t.Fatalf("incorrect effective configuration: %+v", view)

@@ -22,7 +22,7 @@ type PasswordResetSender func(ctx context.Context, recipient, code string) error
 func (s *Store) startPasswordReset(ctx context.Context, email string) (string, error) {
 	return InTx(ctx, s, func(tx *sql.Tx) (string, error) {
 		var account string
-		err := tx.QueryRowContext(ctx, `SELECT id FROM accounts WHERE email = ? FOR UPDATE`, email).Scan(&account)
+		err := tx.QueryRowContext(ctx, `SELECT id FROM accounts WHERE email = $1 FOR UPDATE`, email).Scan(&account)
 		if IsMissing(err) {
 			return "", nil
 		}
@@ -30,8 +30,8 @@ func (s *Store) startPasswordReset(ctx context.Context, email string) (string, e
 			return "", err
 		}
 		var recent bool
-		err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM password_resets WHERE account_id = ?
-			AND created_at > UTC_TIMESTAMP(6) - INTERVAL 1 MINUTE)`, account).Scan(&recent)
+		err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM password_resets WHERE account_id = $1
+			AND created_at > statement_timestamp() - INTERVAL '1 minute')`, account).Scan(&recent)
 		if err != nil || recent {
 			return "", err
 		}
@@ -39,7 +39,7 @@ func (s *Store) startPasswordReset(ctx context.Context, email string) (string, e
 		rand.Read(random[:])
 		hash := sha256.Sum256(random[:])
 		_, err = tx.ExecContext(ctx, `INSERT INTO password_resets (token_hash, account_id, expires_at)
-			VALUES (?, ?, UTC_TIMESTAMP(6) + INTERVAL 20 MINUTE)`, hash[:], account)
+			VALUES ($1, $2, statement_timestamp() + INTERVAL '20 minutes')`, hash[:], account)
 		return base64.RawURLEncoding.EncodeToString(random[:]), err
 	})
 }
@@ -54,7 +54,7 @@ func (s *Store) resetPassword(ctx context.Context, code, password string) error 
 	}
 	var account string
 	err := s.db.QueryRowContext(ctx, `SELECT account_id FROM password_resets
-		WHERE token_hash = ? AND expires_at > UTC_TIMESTAMP(6)`, hash[:]).Scan(&account)
+		WHERE token_hash = $1 AND expires_at > statement_timestamp()`, hash[:]).Scan(&account)
 	if IsMissing(err) {
 		return errInvalidResetCode
 	}
@@ -71,7 +71,7 @@ func (s *Store) resetPassword(ctx context.Context, code, password string) error 
 		}
 		var owner string
 		err := tx.QueryRowContext(ctx, `SELECT account_id FROM password_resets
-			WHERE token_hash = ? AND account_id = ? AND expires_at > UTC_TIMESTAMP(6) FOR UPDATE`, hash[:], account).Scan(&owner)
+			WHERE token_hash = $1 AND account_id = $2 AND expires_at > statement_timestamp() FOR UPDATE`, hash[:], account).Scan(&owner)
 		if IsMissing(err) {
 			return struct{}{}, errInvalidResetCode
 		}
@@ -84,15 +84,15 @@ func (s *Store) resetPassword(ctx context.Context, code, password string) error 
 }
 
 func replacePassword(ctx context.Context, tx *sql.Tx, account string, record []byte) error {
-	if _, err := tx.ExecContext(ctx, `UPDATE accounts SET password_hash = ?, operator_password_failures = 0,
-		operator_password_window = NULL, operator_password_lock = NULL WHERE id = ?`, record, account); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE accounts SET password_hash = $1, operator_password_failures = 0,
+		operator_password_window = NULL, operator_password_lock = NULL WHERE id = $2`, record, account); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM password_resets WHERE account_id = ?`, account); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM password_resets WHERE account_id = $1`, account); err != nil {
 		return err
 	}
-	_, err := tx.ExecContext(ctx, `UPDATE auth_sessions SET revoked_at = UTC_TIMESTAMP(6)
-		WHERE account_id = ? AND revoked_at IS NULL`, account)
+	_, err := tx.ExecContext(ctx, `UPDATE auth_sessions SET revoked_at = statement_timestamp()
+		WHERE account_id = $1 AND revoked_at IS NULL`, account)
 	return err
 }
 
@@ -141,7 +141,9 @@ func (a *API) RunAuthMaintenance(ctx context.Context) {
 			a.deliverPasswordReset(ctx, address)
 		case <-cleanup.C:
 			work, cancel := context.WithTimeout(ctx, time.Second)
-			_, err := a.store.db.ExecContext(work, `DELETE FROM password_resets WHERE expires_at <= UTC_TIMESTAMP(6) LIMIT 1000`)
+			_, err := a.store.db.ExecContext(work, `DELETE FROM password_resets WHERE token_hash IN (
+				SELECT token_hash FROM password_resets WHERE expires_at <= statement_timestamp()
+				ORDER BY expires_at, token_hash LIMIT 1000 FOR UPDATE SKIP LOCKED)`)
 			err = errors.Join(err, a.store.pruneOperatorInvitations(work))
 			cancel()
 			if err != nil && ctx.Err() == nil {

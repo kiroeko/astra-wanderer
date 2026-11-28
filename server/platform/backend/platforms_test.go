@@ -61,8 +61,8 @@ func TestSteamVerifierRejectsIncompleteOrRefundedOrders(t *testing.T) {
 	}
 }
 
-func TestMySQLPlatformIdentityAndExactlyOnceRedemption(t *testing.T) {
-	store := testStore(t)
+func TestPostgresPlatformIdentityAndExactlyOnceRedemption(t *testing.T) {
+	store, peer := testPostgresStore(t), testPostgresStore(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
 	defer cancel()
 	makeCharacter := func(name string) Character {
@@ -110,9 +110,9 @@ func TestMySQLPlatformIdentityAndExactlyOnceRedemption(t *testing.T) {
 		err     error
 	}
 	runs := make(chan outcome, 2)
-	for range 2 {
+	for _, host := range []*Store{store, peer} {
 		go func() {
-			award, err := store.redeemPlatformPurchase(ctx, config, receipt, a.AccountID, a.ID)
+			award, err := host.redeemPlatformPurchase(ctx, config, receipt, a.AccountID, a.ID)
 			runs <- outcome{award, err}
 		}()
 	}

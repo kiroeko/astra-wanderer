@@ -4,7 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"strings"
+	"math"
 	"time"
 )
 
@@ -24,14 +24,17 @@ func notify(ctx context.Context, tx *sql.Tx, account, key, kind string, data any
 	if err != nil {
 		return err
 	}
-	result, err := tx.ExecContext(ctx, `INSERT INTO notifications (account_id, event_key, kind, body) VALUES (?, ?, ?, ?)
-		ON DUPLICATE KEY UPDATE event_key = event_key`, account, key, kind, payload)
+	result, err := tx.ExecContext(ctx, `INSERT INTO notifications (account_id, event_key, kind, body) VALUES ($1, $2, $3, $4)
+		ON CONFLICT (account_id, event_key) DO NOTHING`, account, key, kind, payload)
 	return markLiveChange(ctx, tx, inboxTopic(account), result, err)
 }
 
 func (s *Store) Notifications(ctx context.Context, account string, after uint64, unread bool) ([]Notification, error) {
+	if after > math.MaxInt64 {
+		return []Notification{}, nil
+	}
 	rows, err := s.db.QueryContext(ctx, `SELECT id, kind, body, read_at, created_at FROM notifications
-		WHERE account_id = ? AND id > ? AND deleted_at IS NULL AND (? = FALSE OR read_at IS NULL) ORDER BY id LIMIT 100`, account, after, unread)
+		WHERE account_id = $1 AND id > $2 AND deleted_at IS NULL AND (NOT $3::boolean OR read_at IS NULL) ORDER BY id LIMIT 100`, account, after, unread)
 	if err != nil {
 		return nil, err
 	}
@@ -50,9 +53,12 @@ func (s *Store) Notifications(ctx context.Context, account string, after uint64,
 }
 
 func (s *Store) ReadNotification(ctx context.Context, account string, id uint64) error {
+	if id > math.MaxInt64 {
+		return nil
+	}
 	_, err := InTx(ctx, s, func(tx *sql.Tx) (struct{}, error) {
-		result, err := tx.ExecContext(ctx, `UPDATE notifications SET read_at = COALESCE(read_at, UTC_TIMESTAMP(6))
-			WHERE account_id = ? AND id = ? AND deleted_at IS NULL`, account, id)
+		result, err := tx.ExecContext(ctx, `UPDATE notifications SET read_at = statement_timestamp()
+			WHERE account_id = $1 AND id = $2 AND deleted_at IS NULL AND read_at IS NULL`, account, id)
 		return struct{}{}, markLiveChange(ctx, tx, inboxTopic(account), result, err)
 	})
 	return err
@@ -64,18 +70,21 @@ func (s *Store) DeleteNotifications(ctx context.Context, account string, ids []u
 	if len(ids) < 1 || len(ids) > 100 {
 		return ErrInvalid
 	}
-	args := make([]any, 1, len(ids)+1)
-	args[0] = account
+	selected := make([]int64, 0, len(ids))
 	for _, id := range ids {
 		if id == 0 {
 			return ErrInvalid
 		}
-		args = append(args, id)
+		if id <= math.MaxInt64 {
+			selected = append(selected, int64(id))
+		}
+	}
+	if len(selected) == 0 {
+		return nil
 	}
 	_, err := InTx(ctx, s, func(tx *sql.Tx) (struct{}, error) {
-		query := `UPDATE notifications SET deleted_at = UTC_TIMESTAMP(6)
-			WHERE account_id = ? AND deleted_at IS NULL AND id IN (` + strings.Repeat("?,", len(ids)-1) + `?)`
-		result, err := tx.ExecContext(ctx, query, args...)
+		result, err := tx.ExecContext(ctx, `UPDATE notifications SET deleted_at = statement_timestamp()
+			WHERE account_id = $1 AND deleted_at IS NULL AND id = ANY($2::bigint[])`, account, selected)
 		return struct{}{}, markLiveChange(ctx, tx, inboxTopic(account), result, err)
 	})
 	return err

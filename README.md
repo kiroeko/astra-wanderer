@@ -20,3 +20,5 @@ Astra Wanderer 是一个开发中的 2D 开放世界多人角色扮演游戏。�
 | 运营工具 | [React 前端](admin/) | [运营台的启动与使用](docs/admin/README.md) · [权限模板](docs/server/OPERATOR_ACCESS.md) · [运营人员与邀请](docs/server/OPERATOR_STAFF.md) · [宿主生效配置](docs/server/HOST_CONFIGURATION.md) · [宿主资源](docs/server/HOST_RESOURCES.md) |
 
 项目的详细说明统一维护在 [docs/](docs/)。
+
+PostgreSQL 与 Redis 的切换进度、测试方式及合入条件集中记录在 [数据库切换](docs/server/POSTGRESQL_MIGRATION.md)。

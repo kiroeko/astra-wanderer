@@ -31,8 +31,8 @@ func (w *signalFixture) Step(input netcode.TickInput, _ netcode.History) (netcod
 	return frame, nil
 }
 
-func TestMySQLTrustedRoomSignalAcrossHosts(t *testing.T) {
-	store := testStore(t)
+func TestPostgresTrustedRoomSignalAcrossHosts(t *testing.T) {
+	store := testPostgresStore(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	entry, host, httpServer := roomTestHosts(t, ctx, store)

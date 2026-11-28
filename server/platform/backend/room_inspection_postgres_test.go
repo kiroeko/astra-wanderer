@@ -36,8 +36,8 @@ func inspectionTestFrame(tick netcode.Tick) netcode.Frame {
 	}
 }
 
-func TestMySQLRoomInspectionAcrossHosts(t *testing.T) {
-	store := testStore(t)
+func TestPostgresRoomInspectionAcrossHosts(t *testing.T) {
+	store := testPostgresStore(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	var projections atomic.Int32
@@ -122,7 +122,7 @@ func TestMySQLRoomInspectionAcrossHosts(t *testing.T) {
 		t.Fatal(err)
 	}
 	roomTestRequest(t, ctx, entry, http.MethodGet, expand, admin.AccessToken, "", http.StatusNotFound, nil)
-	if _, err := store.db.ExecContext(ctx, `UPDATE room_hosts SET lease_until = UTC_TIMESTAMP(6) - INTERVAL 1 SECOND WHERE id = ?`, second.node.ID); err != nil {
+	if _, err := store.db.ExecContext(ctx, `UPDATE room_hosts SET lease_until = clock_timestamp() - INTERVAL '1 second' WHERE id = $1`, second.node.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := second.Get(plain.Room.ID); err != nil {

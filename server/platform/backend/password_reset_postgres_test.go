@@ -14,11 +14,11 @@ import (
 	"time"
 )
 
-func TestMySQLPasswordRecoveryConsumesCodeAndRevokesSessions(t *testing.T) {
-	store := testStore(t)
+func TestPostgresPasswordRecoveryConsumesCodeAndRevokesSessions(t *testing.T) {
+	store := testPostgresStore(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
 	defer cancel()
-	peer := testStore(t)
+	peer := testPostgresStore(t)
 	const original = "test-account-password"
 	const replacement = "replacement-account-password"
 	account, err := store.CreateAccount(ctx, strings.ToLower(rand.Text())+"@example.test", "Recoverable", original, Admin)
@@ -85,8 +85,8 @@ func TestMySQLPasswordRecoveryConsumesCodeAndRevokesSessions(t *testing.T) {
 	if code, err := peer.startPasswordReset(ctx, account.Email); err != nil || code != "" {
 		t.Fatalf("a second node bypassed the cooldown: %v", err)
 	}
-	if _, err := store.db.ExecContext(ctx, `UPDATE password_resets SET expires_at = UTC_TIMESTAMP(6) - INTERVAL 1 SECOND,
-		created_at = UTC_TIMESTAMP(6) - INTERVAL 2 MINUTE WHERE account_id = ?`, account.ID); err != nil {
+	if _, err := store.db.ExecContext(ctx, `UPDATE password_resets SET expires_at = statement_timestamp() - INTERVAL '1 second',
+		created_at = statement_timestamp() - INTERVAL '2 minute' WHERE account_id = $1`, account.ID); err != nil {
 		t.Fatal(err)
 	}
 	if code := post(exit, "", map[string]string{"code": expired, "password": replacement}).Code; code != http.StatusBadRequest {

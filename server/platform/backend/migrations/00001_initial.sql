@@ -1,799 +1,846 @@
--- +goose NO TRANSACTION
 -- +goose Up
 
-CREATE TABLE IF NOT EXISTS operator_acl_templates (
-    template_key VARCHAR(48) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+-- PostgreSQL stores timestamps as UTC instants. Statement time supplies
+-- defaults so changes made later within one transaction still get their own time.
+-- The database must use UTF8. Protocol identifiers retain bytewise C ordering
+-- and accept only ASCII. Generated sequence IDs use native bigint identities.
+CREATE COLLATION astra_display_name (
+    provider = icu,
+    locale = 'und-u-ks-level1',
+    deterministic = false
+);
+
+-- +goose StatementBegin
+CREATE FUNCTION astra_touch_updated_at() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF NEW.updated_at IS NOT DISTINCT FROM OLD.updated_at AND NEW IS DISTINCT FROM OLD THEN
+        NEW.updated_at := statement_timestamp();
+    END IF;
+    RETURN NEW;
+END;
+$$;
+-- +goose StatementEnd
+
+CREATE TABLE operator_acl_templates (
+    template_key VARCHAR(48) COLLATE "C" PRIMARY KEY CHECK (octet_length(template_key) = char_length(template_key)),
     name VARCHAR(32) NOT NULL,
     description VARCHAR(256) NOT NULL,
-    permissions JSON NOT NULL,
-    revision CHAR(26) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    CHECK (JSON_TYPE(permissions) = 'ARRAY')
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+    permissions JSONB NOT NULL,
+    revision VARCHAR(26) COLLATE "C" NOT NULL CHECK (octet_length(revision) = char_length(revision)),
+    CHECK (jsonb_typeof(permissions) = 'array')
+);
 
-CREATE TABLE IF NOT EXISTS accounts (
-    id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
-    email VARCHAR(254) CHARACTER SET ascii COLLATE ascii_bin NOT NULL UNIQUE,
+CREATE TABLE accounts (
+    id VARCHAR(64) COLLATE "C" PRIMARY KEY CHECK (octet_length(id) = char_length(id)),
+    email VARCHAR(254) COLLATE "C" NOT NULL UNIQUE CHECK (octet_length(email) = char_length(email)),
     display_name VARCHAR(32) NOT NULL,
-    password_hash VARBINARY(128) NOT NULL,
+    password_hash BYTEA NOT NULL CHECK (octet_length(password_hash) <= 128),
     operator_mfa_required BOOLEAN NOT NULL DEFAULT FALSE,
-    operator_password_failures TINYINT UNSIGNED NOT NULL DEFAULT 0,
-    operator_password_window DATETIME(6) NULL,
-    operator_password_lock DATETIME(6) NULL,
-    operator_acl_key VARCHAR(48) CHARACTER SET ascii COLLATE ascii_bin NULL,
-    role VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT 'player',
-    banned_until DATETIME(6) NULL,
-    created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
-    INDEX accounts_staff (role, id),
+    operator_password_failures SMALLINT NOT NULL DEFAULT 0 CHECK (operator_password_failures BETWEEN 0 AND 255),
+    operator_password_window TIMESTAMPTZ(6) NULL,
+    operator_password_lock TIMESTAMPTZ(6) NULL,
+    operator_acl_key VARCHAR(48) COLLATE "C" NULL CHECK (octet_length(operator_acl_key) = char_length(operator_acl_key)),
+    role VARCHAR(16) COLLATE "C" NOT NULL DEFAULT 'player' CHECK (octet_length(role) = char_length(role)),
+    banned_until TIMESTAMPTZ(6) NULL,
+    created_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
     FOREIGN KEY (operator_acl_key) REFERENCES operator_acl_templates(template_key),
     CHECK (role IN ('player', 'moderator', 'operator', 'admin'))
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+);
+CREATE INDEX accounts_staff ON accounts (role, id);
+CREATE INDEX accounts_operator_acl_key_fk_idx ON accounts (operator_acl_key);
 
-CREATE TABLE IF NOT EXISTS auth_sessions (
-    id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
-    account_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    scope VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT 'game',
-    platform_key VARCHAR(24) CHARACTER SET ascii COLLATE ascii_bin NULL,
-    access_hash BINARY(32) NOT NULL UNIQUE,
-    refresh_hash BINARY(32) NOT NULL UNIQUE,
-    access_expires DATETIME(6) NOT NULL,
-    refresh_expires DATETIME(6) NOT NULL,
-    revoked_at DATETIME(6) NULL,
-    created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
-    INDEX auth_sessions_expiry (refresh_expires),
+CREATE TABLE auth_sessions (
+    id VARCHAR(64) COLLATE "C" PRIMARY KEY CHECK (octet_length(id) = char_length(id)),
+    account_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(account_id) = char_length(account_id)),
+    scope VARCHAR(16) COLLATE "C" NOT NULL DEFAULT 'game' CHECK (octet_length(scope) = char_length(scope)),
+    platform_key VARCHAR(24) COLLATE "C" NULL CHECK (octet_length(platform_key) = char_length(platform_key)),
+    access_hash BYTEA NOT NULL UNIQUE CHECK (octet_length(access_hash) = 32),
+    refresh_hash BYTEA NOT NULL UNIQUE CHECK (octet_length(refresh_hash) = 32),
+    access_expires TIMESTAMPTZ(6) NOT NULL,
+    refresh_expires TIMESTAMPTZ(6) NOT NULL,
+    revoked_at TIMESTAMPTZ(6) NULL,
+    created_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
     FOREIGN KEY (account_id) REFERENCES accounts(id),
     CHECK (scope IN ('game', 'operator'))
-) ENGINE=InnoDB;
+);
+CREATE INDEX auth_sessions_expiry ON auth_sessions (refresh_expires);
+CREATE INDEX auth_sessions_account_id_fk_idx ON auth_sessions (account_id);
 
-CREATE TABLE IF NOT EXISTS platform_identities (
-    provider_key VARCHAR(24) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    external_id VARCHAR(96) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    account_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+CREATE TABLE platform_identities (
+    provider_key VARCHAR(24) COLLATE "C" NOT NULL CHECK (octet_length(provider_key) = char_length(provider_key)),
+    external_id VARCHAR(96) COLLATE "C" NOT NULL CHECK (octet_length(external_id) = char_length(external_id)),
+    account_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(account_id) = char_length(account_id)),
     PRIMARY KEY (provider_key, external_id),
-    UNIQUE KEY platform_account (provider_key, account_id),
+    CONSTRAINT platform_account UNIQUE (provider_key, account_id),
     FOREIGN KEY (account_id) REFERENCES accounts(id)
-) ENGINE=InnoDB;
+);
+CREATE INDEX platform_identities_account_id_fk_idx ON platform_identities (account_id);
 
-CREATE TABLE IF NOT EXISTS operator_factors (
-    account_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
-    seed VARBINARY(64) NOT NULL,
+CREATE TABLE operator_factors (
+    account_id VARCHAR(64) COLLATE "C" PRIMARY KEY CHECK (octet_length(account_id) = char_length(account_id)),
+    seed BYTEA NOT NULL CHECK (octet_length(seed) <= 64),
     enabled BOOLEAN NOT NULL DEFAULT FALSE,
     last_counter BIGINT NOT NULL DEFAULT -1,
-    failed_attempts TINYINT UNSIGNED NOT NULL DEFAULT 0,
-    attempt_until DATETIME(6) NULL,
-    challenge_hash BINARY(32) NULL UNIQUE,
-    credential_hash BINARY(32) NULL,
-    challenge_expires DATETIME(6) NULL,
+    failed_attempts SMALLINT NOT NULL DEFAULT 0 CHECK (failed_attempts BETWEEN 0 AND 255),
+    attempt_until TIMESTAMPTZ(6) NULL,
+    challenge_hash BYTEA NULL UNIQUE CHECK (octet_length(challenge_hash) = 32),
+    credential_hash BYTEA NULL CHECK (octet_length(credential_hash) = 32),
+    challenge_expires TIMESTAMPTZ(6) NULL,
     FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE
-) ENGINE=InnoDB;
+);
 
-CREATE TABLE IF NOT EXISTS operator_recovery_codes (
-    account_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    code_hash BINARY(32) NOT NULL,
+CREATE TABLE operator_recovery_codes (
+    account_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(account_id) = char_length(account_id)),
+    code_hash BYTEA NOT NULL CHECK (octet_length(code_hash) = 32),
     PRIMARY KEY (account_id, code_hash),
     FOREIGN KEY (account_id) REFERENCES operator_factors(account_id) ON DELETE CASCADE
-) ENGINE=InnoDB;
+);
 
-CREATE TABLE IF NOT EXISTS password_resets (
-    token_hash BINARY(32) PRIMARY KEY,
-    account_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    expires_at DATETIME(6) NOT NULL,
-    created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
-    INDEX password_resets_account (account_id, created_at),
-    INDEX password_resets_expiry (expires_at),
+CREATE TABLE password_resets (
+    token_hash BYTEA PRIMARY KEY CHECK (octet_length(token_hash) = 32),
+    account_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(account_id) = char_length(account_id)),
+    expires_at TIMESTAMPTZ(6) NOT NULL,
+    created_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
     FOREIGN KEY (account_id) REFERENCES accounts(id)
-) ENGINE=InnoDB;
+);
+CREATE INDEX password_resets_account ON password_resets (account_id, created_at);
+CREATE INDEX password_resets_expiry ON password_resets (expires_at);
 
-CREATE TABLE IF NOT EXISTS operator_password_resets (
-    account_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
-    token_hash BINARY(32) NOT NULL UNIQUE,
-    expires_at DATETIME(6) NOT NULL,
+CREATE TABLE operator_password_resets (
+    account_id VARCHAR(64) COLLATE "C" PRIMARY KEY CHECK (octet_length(account_id) = char_length(account_id)),
+    token_hash BYTEA NOT NULL UNIQUE CHECK (octet_length(token_hash) = 32),
+    expires_at TIMESTAMPTZ(6) NOT NULL,
     FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE
-) ENGINE=InnoDB;
+);
 
-CREATE TABLE IF NOT EXISTS operator_invitations (
-    email VARCHAR(254) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
-    id CHAR(26) CHARACTER SET ascii COLLATE ascii_bin NOT NULL UNIQUE,
-    inviter_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+CREATE TABLE operator_invitations (
+    email VARCHAR(254) COLLATE "C" PRIMARY KEY CHECK (octet_length(email) = char_length(email)),
+    id VARCHAR(26) COLLATE "C" NOT NULL UNIQUE CHECK (octet_length(id) = char_length(id)),
+    inviter_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(inviter_id) = char_length(inviter_id)),
     display_name VARCHAR(32) NOT NULL,
-    role VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    template_key VARCHAR(48) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    template_revision CHAR(26) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    role VARCHAR(16) COLLATE "C" NOT NULL CHECK (octet_length(role) = char_length(role)),
+    template_key VARCHAR(48) COLLATE "C" NOT NULL CHECK (octet_length(template_key) = char_length(template_key)),
+    template_revision VARCHAR(26) COLLATE "C" NOT NULL CHECK (octet_length(template_revision) = char_length(template_revision)),
     mfa_required BOOLEAN NOT NULL,
-    token_hash BINARY(32) NOT NULL UNIQUE,
-    expires_at DATETIME(6) NOT NULL,
-    INDEX operator_invitations_expiry (expires_at),
+    token_hash BYTEA NOT NULL UNIQUE CHECK (octet_length(token_hash) = 32),
+    expires_at TIMESTAMPTZ(6) NOT NULL,
     FOREIGN KEY (inviter_id) REFERENCES accounts(id),
     CHECK (role IN ('moderator', 'operator'))
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+);
+CREATE INDEX operator_invitations_expiry ON operator_invitations (expires_at);
+CREATE INDEX operator_invitations_inviter_id_fk_idx ON operator_invitations (inviter_id);
 
-CREATE TABLE IF NOT EXISTS characters (
-    id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
-    account_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    name VARCHAR(32) NOT NULL,
-    template_key VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    save_data JSON NOT NULL,
-    save_version BIGINT UNSIGNED NOT NULL DEFAULT 1,
-    created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
-    updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
-    UNIQUE KEY characters_account_name (account_id, name),
+CREATE TABLE characters (
+    id VARCHAR(64) COLLATE "C" PRIMARY KEY CHECK (octet_length(id) = char_length(id)),
+    account_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(account_id) = char_length(account_id)),
+    name VARCHAR(32) COLLATE astra_display_name NOT NULL,
+    template_key VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(template_key) = char_length(template_key)),
+    save_data JSONB NOT NULL,
+    save_version NUMERIC(20, 0) NOT NULL DEFAULT 1 CHECK (save_version BETWEEN 0 AND 18446744073709551615),
+    created_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
+    updated_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
+    CONSTRAINT characters_account_name UNIQUE (account_id, name),
     FOREIGN KEY (account_id) REFERENCES accounts(id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+);
+CREATE TRIGGER characters_updated_at BEFORE UPDATE ON characters
+    FOR EACH ROW EXECUTE FUNCTION astra_touch_updated_at();
 
-CREATE TABLE IF NOT EXISTS account_presence (
-    session_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
-    account_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    expires_at DATETIME(6) NOT NULL,
-    INDEX presence_account_expiry (account_id, expires_at),
-    INDEX presence_expiry (expires_at),
+CREATE TABLE account_presence (
+    session_id VARCHAR(64) COLLATE "C" PRIMARY KEY CHECK (octet_length(session_id) = char_length(session_id)),
+    account_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(account_id) = char_length(account_id)),
+    expires_at TIMESTAMPTZ(6) NOT NULL,
     FOREIGN KEY (session_id) REFERENCES auth_sessions(id) ON DELETE CASCADE,
     FOREIGN KEY (account_id) REFERENCES accounts(id)
-) ENGINE=InnoDB;
+);
+CREATE INDEX presence_account_expiry ON account_presence (account_id, expires_at);
+CREATE INDEX presence_expiry ON account_presence (expires_at);
 
-CREATE TABLE IF NOT EXISTS storage_objects (
-    collection_key VARCHAR(48) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    owner_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    object_key VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    format_version INT UNSIGNED NOT NULL,
-    revision CHAR(26) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    value_data JSON NOT NULL,
-    read_access TINYINT UNSIGNED NOT NULL DEFAULT 0,
+CREATE TABLE storage_objects (
+    collection_key VARCHAR(48) COLLATE "C" NOT NULL CHECK (octet_length(collection_key) = char_length(collection_key)),
+    owner_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(owner_id) = char_length(owner_id)),
+    object_key VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(object_key) = char_length(object_key)),
+    format_version BIGINT NOT NULL CHECK (format_version BETWEEN 0 AND 4294967295),
+    revision VARCHAR(26) COLLATE "C" NOT NULL CHECK (octet_length(revision) = char_length(revision)),
+    value_data JSONB NOT NULL,
+    read_access SMALLINT NOT NULL DEFAULT 0 CHECK (read_access BETWEEN 0 AND 255),
     server_write_only BOOLEAN NOT NULL DEFAULT FALSE,
     PRIMARY KEY (collection_key, owner_id, object_key),
     FOREIGN KEY (owner_id) REFERENCES accounts(id) ON DELETE CASCADE,
     CHECK (read_access <= 2)
-) ENGINE=InnoDB;
+);
+CREATE INDEX storage_objects_owner_id_fk_idx ON storage_objects (owner_id);
 
-CREATE TABLE IF NOT EXISTS storage_index_scopes (
-    collection_key VARCHAR(48) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY
-) ENGINE=InnoDB;
+CREATE TABLE storage_index_scopes (
+    collection_key VARCHAR(48) COLLATE "C" PRIMARY KEY CHECK (octet_length(collection_key) = char_length(collection_key))
+);
 
-CREATE TABLE IF NOT EXISTS storage_index_definitions (
-    collection_key VARCHAR(48) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    index_name VARCHAR(48) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    json_path VARCHAR(192) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    value_kind ENUM('string','number') NOT NULL,
+CREATE TABLE storage_index_definitions (
+    collection_key VARCHAR(48) COLLATE "C" NOT NULL CHECK (octet_length(collection_key) = char_length(collection_key)),
+    index_name VARCHAR(48) COLLATE "C" NOT NULL CHECK (octet_length(index_name) = char_length(index_name)),
+    json_path VARCHAR(192) COLLATE "C" NOT NULL CHECK (octet_length(json_path) = char_length(json_path)),
+    value_kind VARCHAR(16) COLLATE "C" NOT NULL CHECK (value_kind IN ('string', 'number')),
     PRIMARY KEY (collection_key, index_name),
     FOREIGN KEY (collection_key) REFERENCES storage_index_scopes(collection_key)
-) ENGINE=InnoDB;
+);
 
-CREATE TABLE IF NOT EXISTS storage_index_values (
-    collection_key VARCHAR(48) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    index_name VARCHAR(48) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    owner_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    object_key VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    text_value VARBINARY(256) NULL,
-    number_value DOUBLE NULL,
+CREATE TABLE storage_index_values (
+    collection_key VARCHAR(48) COLLATE "C" NOT NULL CHECK (octet_length(collection_key) = char_length(collection_key)),
+    index_name VARCHAR(48) COLLATE "C" NOT NULL CHECK (octet_length(index_name) = char_length(index_name)),
+    owner_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(owner_id) = char_length(owner_id)),
+    object_key VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(object_key) = char_length(object_key)),
+    text_value BYTEA NULL CHECK (octet_length(text_value) <= 256),
+    number_value DOUBLE PRECISION NULL,
     PRIMARY KEY (collection_key, index_name, owner_id, object_key),
-    INDEX storage_text_search (collection_key, index_name, text_value, owner_id, object_key),
-    INDEX storage_number_search (collection_key, index_name, number_value, owner_id, object_key),
     FOREIGN KEY (collection_key, index_name) REFERENCES storage_index_definitions(collection_key, index_name) ON DELETE CASCADE,
     FOREIGN KEY (collection_key, owner_id, object_key) REFERENCES storage_objects(collection_key, owner_id, object_key) ON DELETE CASCADE
-) ENGINE=InnoDB;
+);
+CREATE INDEX storage_text_search ON storage_index_values (collection_key, index_name, text_value, owner_id, object_key);
+CREATE INDEX storage_number_search ON storage_index_values (collection_key, index_name, number_value, owner_id, object_key);
+CREATE INDEX storage_index_values_collection_key_owner_id_object_key_fk_idx ON storage_index_values (collection_key, owner_id, object_key);
 
-CREATE TABLE IF NOT EXISTS world_states (
-    id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
-    owner_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    mode_key VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    format_version INT UNSIGNED NOT NULL,
-    revision BIGINT UNSIGNED NOT NULL DEFAULT 1,
-    state_data JSON NOT NULL,
-    updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
-    UNIQUE KEY world_owner_mode (owner_id, mode_key),
+CREATE TABLE world_states (
+    id VARCHAR(64) COLLATE "C" PRIMARY KEY CHECK (octet_length(id) = char_length(id)),
+    owner_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(owner_id) = char_length(owner_id)),
+    mode_key VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(mode_key) = char_length(mode_key)),
+    format_version BIGINT NOT NULL CHECK (format_version BETWEEN 0 AND 4294967295),
+    revision NUMERIC(20, 0) NOT NULL DEFAULT 1 CHECK (revision BETWEEN 0 AND 18446744073709551615),
+    state_data JSONB NOT NULL,
+    updated_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
+    CONSTRAINT world_owner_mode UNIQUE (owner_id, mode_key),
     FOREIGN KEY (owner_id) REFERENCES accounts(id)
-) ENGINE=InnoDB;
+);
+CREATE TRIGGER world_states_updated_at BEFORE UPDATE ON world_states
+    FOR EACH ROW EXECUTE FUNCTION astra_touch_updated_at();
 
-CREATE TABLE IF NOT EXISTS room_hosts (
-    id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
-    incarnation CHAR(26) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    api_origin VARCHAR(512) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    udp_endpoint VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+CREATE TABLE room_hosts (
+    id VARCHAR(64) COLLATE "C" PRIMARY KEY CHECK (octet_length(id) = char_length(id)),
+    incarnation VARCHAR(26) COLLATE "C" NOT NULL CHECK (octet_length(incarnation) = char_length(incarnation)),
+    api_origin VARCHAR(512) COLLATE "C" NOT NULL CHECK (octet_length(api_origin) = char_length(api_origin)),
+    udp_endpoint VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(udp_endpoint) = char_length(udp_endpoint)),
     direct_ip BOOLEAN NOT NULL,
-    udp_identity VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT '',
+    udp_identity VARCHAR(32) COLLATE "C" NOT NULL DEFAULT '' CHECK (octet_length(udp_identity) = char_length(udp_identity)),
     accepts_rooms BOOLEAN NOT NULL DEFAULT TRUE,
-    lease_until DATETIME(6) NOT NULL,
-    INDEX room_hosts_expiry (lease_until)
-) ENGINE=InnoDB;
+    lease_until TIMESTAMPTZ(6) NOT NULL
+);
+CREATE INDEX room_hosts_expiry ON room_hosts (lease_until);
 
-CREATE TABLE IF NOT EXISTS hosted_rooms (
-    id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
-    host_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    owner_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    mode_key VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    parent_room_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL,
-    world_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL,
-    request_id VARCHAR(96) CHARACTER SET ascii COLLATE ascii_bin NULL,
-    create_request JSON NULL,
+CREATE TABLE hosted_rooms (
+    id VARCHAR(64) COLLATE "C" PRIMARY KEY CHECK (octet_length(id) = char_length(id)),
+    host_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(host_id) = char_length(host_id)),
+    owner_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(owner_id) = char_length(owner_id)),
+    mode_key VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(mode_key) = char_length(mode_key)),
+    parent_room_id VARCHAR(64) COLLATE "C" NULL CHECK (octet_length(parent_room_id) = char_length(parent_room_id)),
+    world_id VARCHAR(64) COLLATE "C" NULL CHECK (octet_length(world_id) = char_length(world_id)),
+    request_id VARCHAR(96) COLLATE "C" NULL CHECK (octet_length(request_id) = char_length(request_id)),
+    create_request JSONB NULL,
     unlisted BOOLEAN NOT NULL,
-    snapshot JSON NOT NULL,
-    UNIQUE KEY hosted_room_request (owner_id, request_id),
-    INDEX hosted_rooms_mode (unlisted, mode_key, id),
-    UNIQUE KEY hosted_rooms_passage (parent_room_id, mode_key),
-    UNIQUE KEY hosted_rooms_world (world_id),
+    snapshot JSONB NOT NULL,
+    CONSTRAINT hosted_room_request UNIQUE (owner_id, request_id),
+    CONSTRAINT hosted_rooms_passage UNIQUE (parent_room_id, mode_key),
+    CONSTRAINT hosted_rooms_world UNIQUE (world_id),
     FOREIGN KEY (host_id) REFERENCES room_hosts(id) ON DELETE CASCADE,
     FOREIGN KEY (owner_id) REFERENCES accounts(id),
     FOREIGN KEY (world_id) REFERENCES world_states(id)
-) ENGINE=InnoDB;
+);
+CREATE INDEX hosted_rooms_mode ON hosted_rooms (unlisted, mode_key, id);
+CREATE INDEX hosted_rooms_host_id_fk_idx ON hosted_rooms (host_id);
 
-CREATE TABLE IF NOT EXISTS hosted_seats (
-    character_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
-    room_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+CREATE TABLE hosted_seats (
+    character_id VARCHAR(64) COLLATE "C" PRIMARY KEY CHECK (octet_length(character_id) = char_length(character_id)),
+    room_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(room_id) = char_length(room_id)),
     FOREIGN KEY (character_id) REFERENCES characters(id),
     FOREIGN KEY (room_id) REFERENCES hosted_rooms(id) ON DELETE CASCADE
-) ENGINE=InnoDB;
+);
+CREATE INDEX hosted_seats_room_id_fk_idx ON hosted_seats (room_id);
 
-CREATE TABLE IF NOT EXISTS room_join_claims (
-    filter_key CHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
-    token VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    expires_at DATETIME(6) NOT NULL,
-    INDEX room_join_claims_expiry (expires_at)
-) ENGINE=InnoDB;
+CREATE TABLE room_join_claims (
+    filter_key VARCHAR(64) COLLATE "C" PRIMARY KEY CHECK (octet_length(filter_key) = char_length(filter_key)),
+    token VARCHAR(32) COLLATE "C" NOT NULL CHECK (octet_length(token) = char_length(token)),
+    expires_at TIMESTAMPTZ(6) NOT NULL
+);
+CREATE INDEX room_join_claims_expiry ON room_join_claims (expires_at);
 
-CREATE TABLE IF NOT EXISTS parties (
-    id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
-    leader_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    capacity TINYINT UNSIGNED NOT NULL,
-    join_policy VARCHAR(8) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT 'invite',
+CREATE TABLE parties (
+    id VARCHAR(64) COLLATE "C" PRIMARY KEY CHECK (octet_length(id) = char_length(id)),
+    leader_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(leader_id) = char_length(leader_id)),
+    capacity SMALLINT NOT NULL CHECK (capacity BETWEEN 0 AND 255),
+    join_policy VARCHAR(8) COLLATE "C" NOT NULL DEFAULT 'invite' CHECK (octet_length(join_policy) = char_length(join_policy)),
     listed BOOLEAN NOT NULL DEFAULT FALSE,
-    labels JSON NOT NULL DEFAULT (JSON_OBJECT()),
-    relay_sequence BIGINT UNSIGNED NOT NULL DEFAULT 0,
-    created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
-    INDEX parties_listed (listed, id),
+    labels JSONB NOT NULL DEFAULT '{}'::jsonb,
+    relay_sequence NUMERIC(20, 0) NOT NULL DEFAULT 0 CHECK (relay_sequence BETWEEN 0 AND 18446744073709551615),
+    created_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
     FOREIGN KEY (leader_id) REFERENCES accounts(id),
     CHECK (capacity BETWEEN 2 AND 8),
     CHECK (join_policy IN ('invite', 'approval', 'open'))
-) ENGINE=InnoDB;
+);
+CREATE INDEX parties_listed ON parties (listed, id);
+CREATE INDEX parties_leader_id_fk_idx ON parties (leader_id);
 
-CREATE TABLE IF NOT EXISTS party_members (
-    party_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    account_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL UNIQUE,
-    member_instance VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    character_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL,
+CREATE TABLE party_members (
+    party_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(party_id) = char_length(party_id)),
+    account_id VARCHAR(64) COLLATE "C" NOT NULL UNIQUE CHECK (octet_length(account_id) = char_length(account_id)),
+    member_instance VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(member_instance) = char_length(member_instance)),
+    character_id VARCHAR(64) COLLATE "C" NULL CHECK (octet_length(character_id) = char_length(character_id)),
     ready BOOLEAN NOT NULL DEFAULT FALSE,
-    joined_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    joined_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
     PRIMARY KEY (party_id, account_id),
     FOREIGN KEY (party_id) REFERENCES parties(id) ON DELETE CASCADE,
     FOREIGN KEY (account_id) REFERENCES accounts(id),
     FOREIGN KEY (character_id) REFERENCES characters(id) ON DELETE SET NULL
-) ENGINE=InnoDB;
+);
+CREATE INDEX party_members_character_id_fk_idx ON party_members (character_id);
 
-CREATE TABLE IF NOT EXISTS party_data_messages (
-    party_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    sequence BIGINT UNSIGNED NOT NULL,
-    sender_account_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    sender_session_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+CREATE TABLE party_data_messages (
+    party_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(party_id) = char_length(party_id)),
+    sequence NUMERIC(20, 0) NOT NULL CHECK (sequence BETWEEN 0 AND 18446744073709551615),
+    sender_account_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(sender_account_id) = char_length(sender_account_id)),
+    sender_session_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(sender_session_id) = char_length(sender_session_id)),
     op_code BIGINT NOT NULL,
-    payload VARBINARY(4096) NOT NULL,
-    created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    payload BYTEA NOT NULL CHECK (octet_length(payload) <= 4096),
+    created_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
     PRIMARY KEY (party_id, sequence),
-    INDEX party_data_expiry (created_at),
     FOREIGN KEY (party_id) REFERENCES parties(id) ON DELETE CASCADE
-) ENGINE=InnoDB;
+);
+CREATE INDEX party_data_expiry ON party_data_messages (created_at);
 
-CREATE TABLE IF NOT EXISTS party_invites (
-    id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
-    party_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    inviter_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    target_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    expires_at DATETIME(6) NOT NULL,
-    UNIQUE KEY party_invite_target (party_id, target_id),
-    INDEX party_invites_inbox (target_id, expires_at),
+CREATE TABLE party_invites (
+    id VARCHAR(64) COLLATE "C" PRIMARY KEY CHECK (octet_length(id) = char_length(id)),
+    party_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(party_id) = char_length(party_id)),
+    inviter_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(inviter_id) = char_length(inviter_id)),
+    target_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(target_id) = char_length(target_id)),
+    expires_at TIMESTAMPTZ(6) NOT NULL,
+    CONSTRAINT party_invite_target UNIQUE (party_id, target_id),
     FOREIGN KEY (party_id) REFERENCES parties(id) ON DELETE CASCADE,
     FOREIGN KEY (inviter_id) REFERENCES accounts(id),
     FOREIGN KEY (target_id) REFERENCES accounts(id)
-) ENGINE=InnoDB;
+);
+CREATE INDEX party_invites_inbox ON party_invites (target_id, expires_at);
+CREATE INDEX party_invites_inviter_id_fk_idx ON party_invites (inviter_id);
 
-CREATE TABLE IF NOT EXISTS party_join_requests (
-    id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
-    party_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    account_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    created_at DATETIME(6) NOT NULL,
-    expires_at DATETIME(6) NOT NULL,
-    UNIQUE KEY party_join_request_member (party_id, account_id),
-    INDEX party_join_request_account (account_id, expires_at),
-    INDEX party_join_request_expiry (expires_at),
+CREATE TABLE party_join_requests (
+    id VARCHAR(64) COLLATE "C" PRIMARY KEY CHECK (octet_length(id) = char_length(id)),
+    party_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(party_id) = char_length(party_id)),
+    account_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(account_id) = char_length(account_id)),
+    created_at TIMESTAMPTZ(6) NOT NULL,
+    expires_at TIMESTAMPTZ(6) NOT NULL,
+    CONSTRAINT party_join_request_member UNIQUE (party_id, account_id),
     FOREIGN KEY (party_id) REFERENCES parties(id) ON DELETE CASCADE,
     FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE
-) ENGINE=InnoDB;
+);
+CREATE INDEX party_join_request_account ON party_join_requests (account_id, expires_at);
+CREATE INDEX party_join_request_expiry ON party_join_requests (expires_at);
 
-CREATE TABLE IF NOT EXISTS match_tickets (
-    id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
-    mode_key VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    party_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL,
-    batch_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL,
-    match_state VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    payload JSON NOT NULL,
-    created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
-    expires_at DATETIME(6) NOT NULL,
-    retry_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
-    confirm_until DATETIME(6) NULL,
-    INDEX match_queue (match_state, mode_key, created_at, id),
-    INDEX match_batch (batch_id, match_state),
-    INDEX match_party (party_id, match_state),
-    INDEX match_expiry (expires_at),
-    INDEX match_retry (match_state, retry_at),
-    INDEX match_confirm_deadline (match_state, confirm_until, batch_id),
+CREATE TABLE match_tickets (
+    id VARCHAR(64) COLLATE "C" PRIMARY KEY CHECK (octet_length(id) = char_length(id)),
+    mode_key VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(mode_key) = char_length(mode_key)),
+    party_id VARCHAR(64) COLLATE "C" NULL CHECK (octet_length(party_id) = char_length(party_id)),
+    batch_id VARCHAR(64) COLLATE "C" NULL CHECK (octet_length(batch_id) = char_length(batch_id)),
+    match_state VARCHAR(16) COLLATE "C" NOT NULL CHECK (octet_length(match_state) = char_length(match_state)),
+    payload JSONB NOT NULL,
+    created_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
+    expires_at TIMESTAMPTZ(6) NOT NULL,
+    retry_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
+    confirm_until TIMESTAMPTZ(6) NULL,
     CHECK (match_state IN ('queued', 'confirming', 'preparing', 'allocating', 'matched', 'failed'))
-) ENGINE=InnoDB;
+);
+CREATE INDEX match_queue ON match_tickets (match_state, mode_key, created_at, id);
+CREATE INDEX match_batch ON match_tickets (batch_id, match_state);
+CREATE INDEX match_party ON match_tickets (party_id, match_state);
+CREATE INDEX match_expiry ON match_tickets (expires_at);
+CREATE INDEX match_retry ON match_tickets (match_state, retry_at);
+CREATE INDEX match_confirm_deadline ON match_tickets (match_state, confirm_until, batch_id);
 
-CREATE TABLE IF NOT EXISTS match_ticket_members (
-    account_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
-    ticket_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    slot TINYINT UNSIGNED NOT NULL,
-    confirmed_at DATETIME(6) NULL,
-    UNIQUE KEY match_ticket_slot (ticket_id, slot),
+CREATE TABLE match_ticket_members (
+    account_id VARCHAR(64) COLLATE "C" PRIMARY KEY CHECK (octet_length(account_id) = char_length(account_id)),
+    ticket_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(ticket_id) = char_length(ticket_id)),
+    slot SMALLINT NOT NULL CHECK (slot BETWEEN 0 AND 255),
+    confirmed_at TIMESTAMPTZ(6) NULL,
+    CONSTRAINT match_ticket_slot UNIQUE (ticket_id, slot),
     FOREIGN KEY (ticket_id) REFERENCES match_tickets(id) ON DELETE CASCADE,
     FOREIGN KEY (account_id) REFERENCES accounts(id),
     CHECK (slot < 64)
-) ENGINE=InnoDB;
+);
 
-CREATE TABLE IF NOT EXISTS wallets (
-    character_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+CREATE TABLE wallets (
+    character_id VARCHAR(64) COLLATE "C" PRIMARY KEY CHECK (octet_length(character_id) = char_length(character_id)),
     gold BIGINT NOT NULL DEFAULT 0,
     FOREIGN KEY (character_id) REFERENCES characters(id),
     CHECK (gold BETWEEN 0 AND 1000000000000)
-) ENGINE=InnoDB;
+);
 
-CREATE TABLE IF NOT EXISTS reward_outbox (
-    result_id VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
-    mode_key VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+CREATE TABLE reward_outbox (
+    result_id VARCHAR(128) COLLATE "C" PRIMARY KEY CHECK (octet_length(result_id) = char_length(result_id)),
+    mode_key VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(mode_key) = char_length(mode_key)),
     count_win BOOLEAN NOT NULL,
-    occurred_at DATETIME(6) NOT NULL,
-    payload JSON NOT NULL,
-    payload_hash BINARY(32) NOT NULL,
-    retry_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
-    INDEX reward_outbox_ready (retry_at, result_id),
-    INDEX reward_outbox_mode (mode_key, count_win, occurred_at)
-) ENGINE=InnoDB;
+    occurred_at TIMESTAMPTZ(6) NOT NULL,
+    payload JSONB NOT NULL,
+    payload_hash BYTEA NOT NULL CHECK (octet_length(payload_hash) = 32),
+    retry_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp()
+);
+CREATE INDEX reward_outbox_ready ON reward_outbox (retry_at, result_id);
+CREATE INDEX reward_outbox_mode ON reward_outbox (mode_key, count_win, occurred_at);
 
-CREATE TABLE IF NOT EXISTS item_stacks (
-    character_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    item_key VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+CREATE TABLE item_stacks (
+    character_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(character_id) = char_length(character_id)),
+    item_key VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(item_key) = char_length(item_key)),
     quantity BIGINT NOT NULL,
     PRIMARY KEY (character_id, item_key),
     FOREIGN KEY (character_id) REFERENCES characters(id),
     CHECK (quantity BETWEEN 0 AND 1000000000000)
-) ENGINE=InnoDB;
+);
 
-CREATE TABLE IF NOT EXISTS room_reward_results (
-    id VARCHAR(160) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
-    room_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    room_epoch BIGINT UNSIGNED NOT NULL,
-    tick BIGINT UNSIGNED NOT NULL,
-    mode_key VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    digest BINARY(32) NOT NULL,
-    committed_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)
-) ENGINE=InnoDB;
+CREATE TABLE room_reward_results (
+    id VARCHAR(160) COLLATE "C" PRIMARY KEY CHECK (octet_length(id) = char_length(id)),
+    room_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(room_id) = char_length(room_id)),
+    room_epoch NUMERIC(20, 0) NOT NULL CHECK (room_epoch BETWEEN 0 AND 18446744073709551615),
+    tick NUMERIC(20, 0) NOT NULL CHECK (tick BETWEEN 0 AND 18446744073709551615),
+    mode_key VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(mode_key) = char_length(mode_key)),
+    digest BYTEA NOT NULL CHECK (octet_length(digest) = 32),
+    committed_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp()
+);
 
-CREATE TABLE IF NOT EXISTS room_reward_receipts (
-    result_id VARCHAR(160) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    character_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+CREATE TABLE room_reward_receipts (
+    result_id VARCHAR(160) COLLATE "C" NOT NULL CHECK (octet_length(result_id) = char_length(result_id)),
+    character_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(character_id) = char_length(character_id)),
     gold BIGINT NOT NULL,
-    item_key VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    item_key VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(item_key) = char_length(item_key)),
     quantity BIGINT NOT NULL,
     PRIMARY KEY (result_id, character_id),
-    INDEX room_reward_receipts_character (character_id, result_id),
     FOREIGN KEY (result_id) REFERENCES room_reward_results(id),
     FOREIGN KEY (character_id) REFERENCES characters(id)
-) ENGINE=InnoDB;
+);
+CREATE INDEX room_reward_receipts_character ON room_reward_receipts (character_id, result_id);
 
-CREATE TABLE IF NOT EXISTS operator_grants (
-    id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
-    character_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    operator_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    request_key VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+CREATE TABLE operator_grants (
+    id VARCHAR(64) COLLATE "C" PRIMARY KEY CHECK (octet_length(id) = char_length(id)),
+    character_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(character_id) = char_length(character_id)),
+    operator_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(operator_id) = char_length(operator_id)),
+    request_key VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(request_key) = char_length(request_key)),
     gold BIGINT NOT NULL,
-    item_key VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    item_key VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(item_key) = char_length(item_key)),
     quantity BIGINT NOT NULL,
     reason VARCHAR(512) NOT NULL,
-    created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
-    UNIQUE KEY operator_grants_request (character_id, request_key),
+    created_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
+    CONSTRAINT operator_grants_request UNIQUE (character_id, request_key),
     FOREIGN KEY (character_id) REFERENCES characters(id),
     FOREIGN KEY (operator_id) REFERENCES accounts(id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+);
+CREATE INDEX operator_grants_operator_id_fk_idx ON operator_grants (operator_id);
 
-CREATE TABLE IF NOT EXISTS asset_ledger (
-    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
-    character_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    source VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    receipt_id VARCHAR(160) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+CREATE TABLE asset_ledger (
+    id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY CHECK (id >= 0),
+    character_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(character_id) = char_length(character_id)),
+    source VARCHAR(16) COLLATE "C" NOT NULL CHECK (octet_length(source) = char_length(source)),
+    receipt_id VARCHAR(160) COLLATE "C" NOT NULL CHECK (octet_length(receipt_id) = char_length(receipt_id)),
     gold_delta BIGINT NOT NULL,
-    item_key VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    item_key VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(item_key) = char_length(item_key)),
     item_delta BIGINT NOT NULL,
-    created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
-    UNIQUE KEY asset_ledger_receipt (character_id, source, receipt_id),
-    INDEX asset_ledger_character (character_id, id),
+    created_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
+    CONSTRAINT asset_ledger_receipt UNIQUE (character_id, source, receipt_id),
     FOREIGN KEY (character_id) REFERENCES characters(id),
     CHECK (CHAR_LENGTH(source) > 0)
-) ENGINE=InnoDB;
+);
+CREATE INDEX asset_ledger_character ON asset_ledger (character_id, id);
 
-CREATE TABLE IF NOT EXISTS multi_update_receipts (
-    request_key VARCHAR(96) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
-    payload_hash BINARY(32) NOT NULL,
-    response_data JSON NULL,
-    created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)
-) ENGINE=InnoDB;
+CREATE TABLE multi_update_receipts (
+    request_key VARCHAR(96) COLLATE "C" PRIMARY KEY CHECK (octet_length(request_key) = char_length(request_key)),
+    payload_hash BYTEA NOT NULL CHECK (octet_length(payload_hash) = 32),
+    response_data JSONB NULL,
+    created_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp()
+);
 
-CREATE TABLE IF NOT EXISTS platform_purchases (
-    provider_key VARCHAR(24) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    order_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    account_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    character_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    product_key VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+CREATE TABLE platform_purchases (
+    provider_key VARCHAR(24) COLLATE "C" NOT NULL CHECK (octet_length(provider_key) = char_length(provider_key)),
+    order_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(order_id) = char_length(order_id)),
+    account_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(account_id) = char_length(account_id)),
+    character_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(character_id) = char_length(character_id)),
+    product_key VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(product_key) = char_length(product_key)),
     gold BIGINT NOT NULL,
-    item_key VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    item_key VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(item_key) = char_length(item_key)),
     quantity BIGINT NOT NULL,
     amount BIGINT NOT NULL,
-    currency CHAR(3) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    currency VARCHAR(3) COLLATE "C" NOT NULL CHECK (octet_length(currency) = char_length(currency)),
     PRIMARY KEY (provider_key, order_id),
     FOREIGN KEY (account_id) REFERENCES accounts(id),
     FOREIGN KEY (character_id) REFERENCES characters(id)
-) ENGINE=InnoDB;
+);
+CREATE INDEX platform_purchases_account_id_fk_idx ON platform_purchases (account_id);
+CREATE INDEX platform_purchases_character_id_fk_idx ON platform_purchases (character_id);
 
-CREATE TABLE IF NOT EXISTS trade_offers (
-    id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
-    seller_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    buyer_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    item_key VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+CREATE TABLE trade_offers (
+    id VARCHAR(64) COLLATE "C" PRIMARY KEY CHECK (octet_length(id) = char_length(id)),
+    seller_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(seller_id) = char_length(seller_id)),
+    buyer_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(buyer_id) = char_length(buyer_id)),
+    item_key VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(item_key) = char_length(item_key)),
     quantity BIGINT NOT NULL,
     price BIGINT NOT NULL,
-    status VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT 'open',
-    request_id VARCHAR(96) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    expires_at DATETIME(6) NOT NULL,
-    created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
-    UNIQUE KEY trade_seller_request (seller_id, request_id),
-    INDEX trades_for_buyer (buyer_id, created_at),
-    INDEX trades_for_seller (seller_id, created_at),
+    status VARCHAR(16) COLLATE "C" NOT NULL DEFAULT 'open' CHECK (octet_length(status) = char_length(status)),
+    request_id VARCHAR(96) COLLATE "C" NOT NULL CHECK (octet_length(request_id) = char_length(request_id)),
+    expires_at TIMESTAMPTZ(6) NOT NULL,
+    created_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
+    CONSTRAINT trade_seller_request UNIQUE (seller_id, request_id),
     FOREIGN KEY (seller_id) REFERENCES characters(id),
     FOREIGN KEY (buyer_id) REFERENCES characters(id),
     CHECK (status IN ('open', 'accepted', 'cancelled')),
     CHECK (quantity > 0 AND price >= 0 AND seller_id <> buyer_id)
-) ENGINE=InnoDB;
+);
+CREATE INDEX trades_for_buyer ON trade_offers (buyer_id, created_at);
+CREATE INDEX trades_for_seller ON trade_offers (seller_id, created_at);
 
-CREATE TABLE IF NOT EXISTS friend_requests (
-    id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
-    sender_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    target_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
-    UNIQUE KEY friend_request_pair (sender_id, target_id),
-    INDEX friend_requests_incoming (target_id, created_at),
+CREATE TABLE friend_requests (
+    id VARCHAR(64) COLLATE "C" PRIMARY KEY CHECK (octet_length(id) = char_length(id)),
+    sender_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(sender_id) = char_length(sender_id)),
+    target_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(target_id) = char_length(target_id)),
+    created_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
+    CONSTRAINT friend_request_pair UNIQUE (sender_id, target_id),
     FOREIGN KEY (sender_id) REFERENCES accounts(id),
     FOREIGN KEY (target_id) REFERENCES accounts(id)
-) ENGINE=InnoDB;
+);
+CREATE INDEX friend_requests_incoming ON friend_requests (target_id, created_at);
 
-CREATE TABLE IF NOT EXISTS friendships (
-    first_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    second_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+CREATE TABLE friendships (
+    first_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(first_id) = char_length(first_id)),
+    second_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(second_id) = char_length(second_id)),
     PRIMARY KEY (first_id, second_id),
-    INDEX friendships_second (second_id, first_id),
     FOREIGN KEY (first_id) REFERENCES accounts(id),
     FOREIGN KEY (second_id) REFERENCES accounts(id),
     CHECK (first_id < second_id)
-) ENGINE=InnoDB;
+);
+CREATE INDEX friendships_second ON friendships (second_id, first_id);
 
-CREATE TABLE IF NOT EXISTS account_blocks (
-    blocker_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    target_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+CREATE TABLE account_blocks (
+    blocker_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(blocker_id) = char_length(blocker_id)),
+    target_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(target_id) = char_length(target_id)),
     PRIMARY KEY (blocker_id, target_id),
     FOREIGN KEY (blocker_id) REFERENCES accounts(id),
     FOREIGN KEY (target_id) REFERENCES accounts(id)
-) ENGINE=InnoDB;
+);
+CREATE INDEX account_blocks_target_id_fk_idx ON account_blocks (target_id);
 
-CREATE TABLE IF NOT EXISTS guilds (
-    id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
-    name VARCHAR(32) NOT NULL UNIQUE,
-    owner_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+CREATE TABLE guilds (
+    id VARCHAR(64) COLLATE "C" PRIMARY KEY CHECK (octet_length(id) = char_length(id)),
+    name VARCHAR(32) COLLATE astra_display_name NOT NULL UNIQUE,
+    owner_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(owner_id) = char_length(owner_id)),
     open_join BOOLEAN NOT NULL,
     FOREIGN KEY (owner_id) REFERENCES accounts(id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+);
+CREATE INDEX guilds_owner_id_fk_idx ON guilds (owner_id);
 
-CREATE TABLE IF NOT EXISTS guild_members (
-    guild_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    account_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL UNIQUE,
-    member_role VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    joined_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+CREATE TABLE guild_members (
+    guild_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(guild_id) = char_length(guild_id)),
+    account_id VARCHAR(64) COLLATE "C" NOT NULL UNIQUE CHECK (octet_length(account_id) = char_length(account_id)),
+    member_role VARCHAR(16) COLLATE "C" NOT NULL CHECK (octet_length(member_role) = char_length(member_role)),
+    joined_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
     PRIMARY KEY (guild_id, account_id),
     FOREIGN KEY (guild_id) REFERENCES guilds(id) ON DELETE CASCADE,
     FOREIGN KEY (account_id) REFERENCES accounts(id),
     CHECK (member_role IN ('owner', 'officer', 'member'))
-) ENGINE=InnoDB;
+);
 
-CREATE TABLE IF NOT EXISTS guild_invites (
-    guild_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    account_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    expires_at DATETIME(6) NOT NULL,
+CREATE TABLE guild_invites (
+    guild_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(guild_id) = char_length(guild_id)),
+    account_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(account_id) = char_length(account_id)),
+    expires_at TIMESTAMPTZ(6) NOT NULL,
     PRIMARY KEY (guild_id, account_id),
     FOREIGN KEY (guild_id) REFERENCES guilds(id) ON DELETE CASCADE,
     FOREIGN KEY (account_id) REFERENCES accounts(id)
-) ENGINE=InnoDB;
+);
+CREATE INDEX guild_invites_account_id_fk_idx ON guild_invites (account_id);
 
-CREATE TABLE IF NOT EXISTS live_topics (
-    topic VARCHAR(200) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
-    revision BIGINT UNSIGNED NOT NULL DEFAULT 1
-) ENGINE=InnoDB;
+CREATE TABLE live_topics (
+    topic VARCHAR(200) COLLATE "C" PRIMARY KEY CHECK (octet_length(topic) = char_length(topic)),
+    revision NUMERIC(20, 0) NOT NULL DEFAULT 1 CHECK (revision BETWEEN 0 AND 18446744073709551615)
+);
 
-CREATE TABLE IF NOT EXISTS notifications (
-    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
-    account_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    event_key VARCHAR(190) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    kind VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    body JSON NOT NULL,
-    read_at DATETIME(6) NULL,
-    deleted_at DATETIME(6) NULL,
-    created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
-    UNIQUE KEY notifications_event (account_id, event_key),
-    INDEX notifications_inbox (account_id, id),
+CREATE TABLE notifications (
+    id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY CHECK (id >= 0),
+    account_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(account_id) = char_length(account_id)),
+    event_key VARCHAR(190) COLLATE "C" NOT NULL CHECK (octet_length(event_key) = char_length(event_key)),
+    kind VARCHAR(32) COLLATE "C" NOT NULL CHECK (octet_length(kind) = char_length(kind)),
+    body JSONB NOT NULL,
+    read_at TIMESTAMPTZ(6) NULL,
+    deleted_at TIMESTAMPTZ(6) NULL,
+    created_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
+    CONSTRAINT notifications_event UNIQUE (account_id, event_key),
     FOREIGN KEY (account_id) REFERENCES accounts(id)
-) ENGINE=InnoDB;
+);
+CREATE INDEX notifications_inbox ON notifications (account_id, id);
 
-CREATE TABLE IF NOT EXISTS chat_messages (
-    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
-    sender_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    scope VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    channel_key VARCHAR(160) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    client_id VARCHAR(96) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+CREATE TABLE chat_messages (
+    id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY CHECK (id >= 0),
+    sender_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(sender_id) = char_length(sender_id)),
+    scope VARCHAR(16) COLLATE "C" NOT NULL CHECK (octet_length(scope) = char_length(scope)),
+    channel_key VARCHAR(160) COLLATE "C" NOT NULL CHECK (octet_length(channel_key) = char_length(channel_key)),
+    client_id VARCHAR(96) COLLATE "C" NOT NULL CHECK (octet_length(client_id) = char_length(client_id)),
     body VARCHAR(512) NOT NULL,
     edited_body VARCHAR(512) NULL,
-    edited_at DATETIME(6) NULL,
-    created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
-    removed_at DATETIME(6) NULL,
-    UNIQUE KEY chat_client_id (sender_id, client_id),
-    INDEX chat_history (scope, channel_key, id),
-    INDEX chat_sender_time (sender_id, created_at),
+    edited_at TIMESTAMPTZ(6) NULL,
+    created_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
+    removed_at TIMESTAMPTZ(6) NULL,
+    CONSTRAINT chat_client_id UNIQUE (sender_id, client_id),
     FOREIGN KEY (sender_id) REFERENCES accounts(id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+);
+CREATE INDEX chat_history ON chat_messages (scope, channel_key, id);
+CREATE INDEX chat_sender_time ON chat_messages (sender_id, created_at);
 
-CREATE TABLE IF NOT EXISTS ranked_modes (
-    mode_key VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY
-) ENGINE=InnoDB;
+CREATE TABLE ranked_modes (
+    mode_key VARCHAR(64) COLLATE "C" PRIMARY KEY CHECK (octet_length(mode_key) = char_length(mode_key))
+);
 
-CREATE TABLE IF NOT EXISTS seasons (
-    id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
-    mode_key VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+CREATE TABLE seasons (
+    id VARCHAR(64) COLLATE "C" PRIMARY KEY CHECK (octet_length(id) = char_length(id)),
+    mode_key VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(mode_key) = char_length(mode_key)),
     name VARCHAR(32) NOT NULL,
-    starts_at DATETIME(6) NOT NULL,
-    ends_at DATETIME(6) NOT NULL,
-    INDEX seasons_schedule (mode_key, starts_at, ends_at),
+    starts_at TIMESTAMPTZ(6) NOT NULL,
+    ends_at TIMESTAMPTZ(6) NOT NULL,
     FOREIGN KEY (mode_key) REFERENCES ranked_modes(mode_key),
     CHECK (starts_at < ends_at)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+);
+CREATE INDEX seasons_schedule ON seasons (mode_key, starts_at, ends_at);
 
-CREATE TABLE IF NOT EXISTS leaderboard_scores (
-    mode_key VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    season_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    character_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    wins BIGINT UNSIGNED NOT NULL DEFAULT 0,
+CREATE TABLE leaderboard_scores (
+    mode_key VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(mode_key) = char_length(mode_key)),
+    season_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(season_id) = char_length(season_id)),
+    character_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(character_id) = char_length(character_id)),
+    wins NUMERIC(20, 0) NOT NULL DEFAULT 0 CHECK (wins BETWEEN 0 AND 18446744073709551615),
     PRIMARY KEY (mode_key, season_id, character_id),
-    INDEX leaderboard_order (mode_key, season_id, wins DESC, character_id),
     FOREIGN KEY (character_id) REFERENCES characters(id)
-) ENGINE=InnoDB;
+);
+CREATE INDEX leaderboard_order ON leaderboard_scores (mode_key, season_id, wins DESC, character_id);
+CREATE INDEX leaderboard_scores_character_id_fk_idx ON leaderboard_scores (character_id);
 
-CREATE TABLE IF NOT EXISTS tournament_series (
-    id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
-    series_key VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL UNIQUE,
-    mode_key VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+CREATE TABLE tournament_series (
+    id VARCHAR(64) COLLATE "C" PRIMARY KEY CHECK (octet_length(id) = char_length(id)),
+    series_key VARCHAR(64) COLLATE "C" NOT NULL UNIQUE CHECK (octet_length(series_key) = char_length(series_key)),
+    mode_key VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(mode_key) = char_length(mode_key)),
     name VARCHAR(32) NOT NULL,
-    starts_at DATETIME(6) NOT NULL,
-    ends_at DATETIME(6) NULL,
-    duration_seconds INT UNSIGNED NOT NULL,
-    reset_seconds INT UNSIGNED NOT NULL DEFAULT 0,
-    reset_offset_seconds INT UNSIGNED NOT NULL DEFAULT 0,
-    reset_cron VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT '',
-    max_entrants INT UNSIGNED NOT NULL DEFAULT 0,
-    max_attempts INT UNSIGNED NOT NULL DEFAULT 0,
+    starts_at TIMESTAMPTZ(6) NOT NULL,
+    ends_at TIMESTAMPTZ(6) NULL,
+    duration_seconds BIGINT NOT NULL CHECK (duration_seconds BETWEEN 0 AND 4294967295),
+    reset_seconds BIGINT NOT NULL DEFAULT 0 CHECK (reset_seconds BETWEEN 0 AND 4294967295),
+    reset_offset_seconds BIGINT NOT NULL DEFAULT 0 CHECK (reset_offset_seconds BETWEEN 0 AND 4294967295),
+    reset_cron VARCHAR(128) COLLATE "C" NOT NULL DEFAULT '' CHECK (octet_length(reset_cron) = char_length(reset_cron)),
+    max_entrants BIGINT NOT NULL DEFAULT 0 CHECK (max_entrants BETWEEN 0 AND 4294967295),
+    max_attempts BIGINT NOT NULL DEFAULT 0 CHECK (max_attempts BETWEEN 0 AND 4294967295),
     reward_gold BIGINT NOT NULL,
-    reward_item VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    reward_item VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(reward_item) = char_length(reward_item)),
     reward_qty BIGINT NOT NULL,
-    next_starts_at DATETIME(6) NULL,
-    last_scan_at DATETIME(6) NULL,
-    INDEX tournament_series_due (next_starts_at, id),
+    next_starts_at TIMESTAMPTZ(6) NULL,
+    last_scan_at TIMESTAMPTZ(6) NULL,
     CHECK (ends_at IS NULL OR starts_at < ends_at),
     CHECK (duration_seconds > 0),
     CHECK ((reset_cron <> '' AND reset_seconds = 0 AND reset_offset_seconds = 0) OR
         (reset_cron = '' AND reset_offset_seconds < reset_seconds))
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+);
+CREATE INDEX tournament_series_due ON tournament_series (next_starts_at, id);
 
-CREATE TABLE IF NOT EXISTS tournaments (
-    id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
-    mode_key VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+CREATE TABLE tournaments (
+    id VARCHAR(64) COLLATE "C" PRIMARY KEY CHECK (octet_length(id) = char_length(id)),
+    mode_key VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(mode_key) = char_length(mode_key)),
     name VARCHAR(32) NOT NULL,
-    starts_at DATETIME(6) NOT NULL,
-    ends_at DATETIME(6) NOT NULL,
-    max_entrants INT UNSIGNED NOT NULL DEFAULT 0,
-    max_attempts INT UNSIGNED NOT NULL DEFAULT 0,
-    entrant_count BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    starts_at TIMESTAMPTZ(6) NOT NULL,
+    ends_at TIMESTAMPTZ(6) NOT NULL,
+    max_entrants BIGINT NOT NULL DEFAULT 0 CHECK (max_entrants BETWEEN 0 AND 4294967295),
+    max_attempts BIGINT NOT NULL DEFAULT 0 CHECK (max_attempts BETWEEN 0 AND 4294967295),
+    entrant_count NUMERIC(20, 0) NOT NULL DEFAULT 0 CHECK (entrant_count BETWEEN 0 AND 18446744073709551615),
     open_event_queued BOOLEAN NOT NULL DEFAULT FALSE,
     reward_gold BIGINT NOT NULL,
-    reward_item VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    reward_item VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(reward_item) = char_length(reward_item)),
     reward_qty BIGINT NOT NULL,
-    winner_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL,
-    settled_at DATETIME(6) NULL,
-    series_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL,
-    one_off_name VARCHAR(32) GENERATED ALWAYS AS (CASE WHEN series_id IS NULL THEN name END) STORED,
-    UNIQUE KEY tournament_schedule (mode_key, starts_at, one_off_name),
-    UNIQUE KEY tournament_series_start (series_id, starts_at),
-    INDEX tournament_mode (mode_key, starts_at, ends_at),
-    INDEX tournament_settlement (settled_at, ends_at),
-    INDEX tournament_open_schedule (open_event_queued, starts_at, id),
+    winner_id VARCHAR(64) COLLATE "C" NULL CHECK (octet_length(winner_id) = char_length(winner_id)),
+    settled_at TIMESTAMPTZ(6) NULL,
+    series_id VARCHAR(64) COLLATE "C" NULL CHECK (octet_length(series_id) = char_length(series_id)),
+    one_off_name VARCHAR(32) COLLATE astra_display_name GENERATED ALWAYS AS (CASE WHEN series_id IS NULL THEN name END) STORED,
+    CONSTRAINT tournament_schedule UNIQUE (mode_key, starts_at, one_off_name),
+    CONSTRAINT tournament_series_start UNIQUE (series_id, starts_at),
     FOREIGN KEY (winner_id) REFERENCES characters(id),
     FOREIGN KEY (series_id) REFERENCES tournament_series(id),
     CHECK (starts_at < ends_at),
     CHECK (max_entrants = 0 OR entrant_count <= max_entrants)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+);
+CREATE INDEX tournament_mode ON tournaments (mode_key, starts_at, ends_at);
+CREATE INDEX tournament_settlement ON tournaments (settled_at, ends_at);
+CREATE INDEX tournament_open_schedule ON tournaments (open_event_queued, starts_at, id);
+CREATE INDEX tournaments_winner_id_fk_idx ON tournaments (winner_id);
 
-CREATE TABLE IF NOT EXISTS tournament_entries (
-    tournament_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    character_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    joined_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
-    wins BIGINT UNSIGNED NOT NULL DEFAULT 0,
-    attempts_used BIGINT UNSIGNED NOT NULL DEFAULT 0,
-    extra_attempts INT UNSIGNED NOT NULL DEFAULT 0,
+CREATE TABLE tournament_entries (
+    tournament_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(tournament_id) = char_length(tournament_id)),
+    character_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(character_id) = char_length(character_id)),
+    joined_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
+    wins NUMERIC(20, 0) NOT NULL DEFAULT 0 CHECK (wins BETWEEN 0 AND 18446744073709551615),
+    attempts_used NUMERIC(20, 0) NOT NULL DEFAULT 0 CHECK (attempts_used BETWEEN 0 AND 18446744073709551615),
+    extra_attempts BIGINT NOT NULL DEFAULT 0 CHECK (extra_attempts BETWEEN 0 AND 4294967295),
     PRIMARY KEY (tournament_id, character_id),
-    INDEX tournament_rank (tournament_id, wins DESC, character_id),
     FOREIGN KEY (tournament_id) REFERENCES tournaments(id) ON DELETE CASCADE,
     FOREIGN KEY (character_id) REFERENCES characters(id),
     CHECK (wins <= attempts_used)
-) ENGINE=InnoDB;
+);
+CREATE INDEX tournament_rank ON tournament_entries (tournament_id, wins DESC, character_id);
+CREATE INDEX tournament_entries_character_id_fk_idx ON tournament_entries (character_id);
 
-CREATE TABLE IF NOT EXISTS tournament_entry_operations (
-    tournament_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    character_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    request_key VARCHAR(96) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    action ENUM('attempt', 'win', 'grant') NOT NULL,
-    amount INT UNSIGNED NOT NULL,
-    attempts_used BIGINT UNSIGNED NOT NULL,
-    max_attempts BIGINT UNSIGNED NOT NULL,
-    extra_attempts INT UNSIGNED NOT NULL,
+CREATE TABLE tournament_entry_operations (
+    tournament_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(tournament_id) = char_length(tournament_id)),
+    character_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(character_id) = char_length(character_id)),
+    request_key VARCHAR(96) COLLATE "C" NOT NULL CHECK (octet_length(request_key) = char_length(request_key)),
+    action VARCHAR(16) COLLATE "C" NOT NULL CHECK (action IN ('attempt', 'win', 'grant')),
+    amount BIGINT NOT NULL CHECK (amount BETWEEN 0 AND 4294967295),
+    attempts_used NUMERIC(20, 0) NOT NULL CHECK (attempts_used BETWEEN 0 AND 18446744073709551615),
+    max_attempts NUMERIC(20, 0) NOT NULL CHECK (max_attempts BETWEEN 0 AND 18446744073709551615),
+    extra_attempts BIGINT NOT NULL CHECK (extra_attempts BETWEEN 0 AND 4294967295),
     PRIMARY KEY (tournament_id, character_id, request_key),
     FOREIGN KEY (tournament_id, character_id) REFERENCES tournament_entries(tournament_id, character_id) ON DELETE CASCADE
-) ENGINE=InnoDB;
+);
 
-CREATE TABLE IF NOT EXISTS tournament_lifecycle_listeners (
-    listener_key VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
-    registered_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
-    INDEX tournament_listener_boundary (registered_at, listener_key)
-) ENGINE=InnoDB;
+CREATE TABLE tournament_lifecycle_listeners (
+    listener_key VARCHAR(64) COLLATE "C" PRIMARY KEY CHECK (octet_length(listener_key) = char_length(listener_key)),
+    registered_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp()
+);
+CREATE INDEX tournament_listener_boundary ON tournament_lifecycle_listeners (registered_at, listener_key);
 
-CREATE TABLE IF NOT EXISTS tournament_lifecycle_deliveries (
-    tournament_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    listener_key VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    phase ENUM('open', 'end') NOT NULL,
-    next_at DATETIME(6) NOT NULL,
-    completed_at DATETIME(6) NULL,
+CREATE TABLE tournament_lifecycle_deliveries (
+    tournament_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(tournament_id) = char_length(tournament_id)),
+    listener_key VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(listener_key) = char_length(listener_key)),
+    phase VARCHAR(16) COLLATE "C" NOT NULL CHECK (phase IN ('open', 'end')),
+    next_at TIMESTAMPTZ(6) NOT NULL,
+    completed_at TIMESTAMPTZ(6) NULL,
     PRIMARY KEY (tournament_id, listener_key, phase),
-    INDEX tournament_lifecycle_due (listener_key, completed_at, next_at, tournament_id),
     FOREIGN KEY (tournament_id) REFERENCES tournaments(id) ON DELETE CASCADE,
     FOREIGN KEY (listener_key) REFERENCES tournament_lifecycle_listeners(listener_key)
-) ENGINE=InnoDB;
+);
+CREATE INDEX tournament_lifecycle_due ON tournament_lifecycle_deliveries (listener_key, completed_at, next_at, tournament_id);
 
-CREATE TABLE IF NOT EXISTS config_contracts (
-    config_key VARCHAR(48) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
-    definition_hash BINARY(32) NULL,
-    schema_data MEDIUMTEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NULL,
-    default_data TEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NULL,
+CREATE TABLE config_contracts (
+    config_key VARCHAR(48) COLLATE "C" PRIMARY KEY CHECK (octet_length(config_key) = char_length(config_key)),
+    definition_hash BYTEA NULL CHECK (octet_length(definition_hash) = 32),
+    schema_data TEXT COLLATE "C" NULL CHECK (octet_length(schema_data) <= 16777215),
+    default_data TEXT COLLATE "C" NULL CHECK (octet_length(default_data) <= 65535),
     CHECK ((definition_hash IS NULL AND schema_data IS NULL AND default_data IS NULL)
-        OR (definition_hash IS NOT NULL AND schema_data IS NOT NULL AND JSON_TYPE(schema_data) = 'OBJECT'
-            AND (default_data IS NULL OR JSON_TYPE(default_data) = 'OBJECT')))
-) ENGINE=InnoDB;
+        OR (definition_hash IS NOT NULL AND schema_data IS NOT NULL AND jsonb_typeof(schema_data::jsonb) = 'object'
+            AND (default_data IS NULL OR jsonb_typeof(default_data::jsonb) = 'object')))
+);
 
-CREATE TABLE IF NOT EXISTS config_releases (
-    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
-    config_key VARCHAR(48) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    operator_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    request_id VARCHAR(96) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    request_hash BINARY(32) NOT NULL,
-    effective_at DATETIME(6) NOT NULL,
-    rollout_percent TINYINT UNSIGNED NOT NULL,
-    format_version INT UNSIGNED NOT NULL,
-    value_data JSON NULL,
+CREATE TABLE config_releases (
+    id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY CHECK (id >= 0),
+    config_key VARCHAR(48) COLLATE "C" NOT NULL CHECK (octet_length(config_key) = char_length(config_key)),
+    operator_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(operator_id) = char_length(operator_id)),
+    request_id VARCHAR(96) COLLATE "C" NOT NULL CHECK (octet_length(request_id) = char_length(request_id)),
+    request_hash BYTEA NOT NULL CHECK (octet_length(request_hash) = 32),
+    effective_at TIMESTAMPTZ(6) NOT NULL,
+    rollout_percent SMALLINT NOT NULL CHECK (rollout_percent BETWEEN 0 AND 255),
+    format_version BIGINT NOT NULL CHECK (format_version BETWEEN 0 AND 4294967295),
+    value_data JSONB NULL,
     is_reset BOOLEAN NOT NULL DEFAULT FALSE,
     notice_pending BOOLEAN NOT NULL DEFAULT FALSE,
-    UNIQUE KEY config_request (operator_id, request_id),
-    INDEX config_timeline (config_key, effective_at DESC, id DESC),
-    INDEX config_reset (config_key, is_reset, id),
-    INDEX config_notice_due (notice_pending, effective_at, id),
+    CONSTRAINT config_request UNIQUE (operator_id, request_id),
     FOREIGN KEY (operator_id) REFERENCES accounts(id),
     CHECK (rollout_percent BETWEEN 1 AND 100),
     CHECK ((is_reset = FALSE AND value_data IS NOT NULL) OR
            (is_reset = TRUE AND value_data IS NULL AND rollout_percent = 100 AND notice_pending = FALSE))
-) ENGINE=InnoDB;
+);
+CREATE INDEX config_timeline ON config_releases (config_key, effective_at DESC, id DESC);
+CREATE INDEX config_reset ON config_releases (config_key, is_reset, id);
+CREATE INDEX config_notice_due ON config_releases (notice_pending, effective_at, id);
 
-CREATE TABLE IF NOT EXISTS audit_log (
-    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
-    actor_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    action VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    target VARCHAR(160) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    outcome VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT 'pending',
-    details JSON NOT NULL,
-    created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
-    completed_at DATETIME(6) NULL,
-    INDEX audit_actor (actor_id, id),
-    INDEX audit_action (action, id),
-    INDEX audit_target (target, id),
-    INDEX audit_time (created_at, id),
+CREATE TABLE audit_log (
+    id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY CHECK (id >= 0),
+    actor_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(actor_id) = char_length(actor_id)),
+    action VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(action) = char_length(action)),
+    target VARCHAR(160) COLLATE "C" NOT NULL CHECK (octet_length(target) = char_length(target)),
+    outcome VARCHAR(16) COLLATE "C" NOT NULL DEFAULT 'pending' CHECK (octet_length(outcome) = char_length(outcome)),
+    details JSONB NOT NULL,
+    created_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
+    completed_at TIMESTAMPTZ(6) NULL,
     FOREIGN KEY (actor_id) REFERENCES accounts(id),
     CHECK (outcome IN ('pending', 'success', 'failed'))
-) ENGINE=InnoDB;
+);
+CREATE INDEX audit_actor ON audit_log (actor_id, id);
+CREATE INDEX audit_action ON audit_log (action, id);
+CREATE INDEX audit_target ON audit_log (target, id);
+CREATE INDEX audit_time ON audit_log (created_at, id);
 
-CREATE TABLE IF NOT EXISTS account_notes (
-    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
-    account_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    author_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    request_id VARCHAR(96) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+CREATE TABLE account_notes (
+    id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY CHECK (id >= 0),
+    account_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(account_id) = char_length(account_id)),
+    author_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(author_id) = char_length(author_id)),
+    request_id VARCHAR(96) COLLATE "C" NOT NULL CHECK (octet_length(request_id) = char_length(request_id)),
     body VARCHAR(2048) NOT NULL,
-    created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
-    deleted_at DATETIME(6) NULL,
-    UNIQUE KEY account_notes_request (author_id, request_id),
-    INDEX account_notes_timeline (account_id, id),
+    created_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
+    deleted_at TIMESTAMPTZ(6) NULL,
+    CONSTRAINT account_notes_request UNIQUE (author_id, request_id),
     FOREIGN KEY (account_id) REFERENCES accounts(id),
     FOREIGN KEY (author_id) REFERENCES accounts(id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+);
+CREATE INDEX account_notes_timeline ON account_notes (account_id, id);
 
-CREATE TABLE IF NOT EXISTS scoreboards (
-    id CHAR(26) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
-    board_key VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL UNIQUE,
+CREATE TABLE scoreboards (
+    id VARCHAR(26) COLLATE "C" PRIMARY KEY CHECK (octet_length(id) = char_length(id)),
+    board_key VARCHAR(64) COLLATE "C" NOT NULL UNIQUE CHECK (octet_length(board_key) = char_length(board_key)),
     name VARCHAR(32) NOT NULL,
-    sort_order ENUM('ascending', 'descending') NOT NULL,
-    score_rule ENUM('replace', 'best', 'increment', 'decrement') NOT NULL,
-    reset_seconds INT UNSIGNED NOT NULL DEFAULT 0,
-    reset_offset_seconds INT UNSIGNED NOT NULL DEFAULT 0,
-    reset_cron VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT '',
-    max_submissions INT UNSIGNED NOT NULL DEFAULT 0,
-    created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    sort_order VARCHAR(16) COLLATE "C" NOT NULL CHECK (sort_order IN ('ascending', 'descending')),
+    score_rule VARCHAR(16) COLLATE "C" NOT NULL CHECK (score_rule IN ('replace', 'best', 'increment', 'decrement')),
+    reset_seconds BIGINT NOT NULL DEFAULT 0 CHECK (reset_seconds BETWEEN 0 AND 4294967295),
+    reset_offset_seconds BIGINT NOT NULL DEFAULT 0 CHECK (reset_offset_seconds BETWEEN 0 AND 4294967295),
+    reset_cron VARCHAR(128) COLLATE "C" NOT NULL DEFAULT '' CHECK (octet_length(reset_cron) = char_length(reset_cron)),
+    max_submissions BIGINT NOT NULL DEFAULT 0 CHECK (max_submissions BETWEEN 0 AND 4294967295),
+    created_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
     CHECK ((reset_seconds = 0 AND reset_offset_seconds = 0) OR (reset_cron = '' AND reset_offset_seconds < reset_seconds))
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+);
 
-CREATE TABLE IF NOT EXISTS scoreboard_entries (
-    board_id CHAR(26) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    window_id BIGINT UNSIGNED NOT NULL,
-    character_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+CREATE TABLE scoreboard_entries (
+    board_id VARCHAR(26) COLLATE "C" NOT NULL CHECK (octet_length(board_id) = char_length(board_id)),
+    window_id NUMERIC(20, 0) NOT NULL CHECK (window_id BETWEEN 0 AND 18446744073709551615),
+    character_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(character_id) = char_length(character_id)),
     score BIGINT NOT NULL,
     secondary_score BIGINT NOT NULL,
-    submissions INT UNSIGNED NOT NULL,
+    submissions BIGINT NOT NULL CHECK (submissions BETWEEN 0 AND 4294967295),
     active BOOLEAN NOT NULL DEFAULT TRUE,
     PRIMARY KEY (board_id, window_id, character_id),
-    INDEX scoreboards_high (board_id, window_id, active, score DESC, secondary_score DESC, character_id),
-    INDEX scoreboards_low (board_id, window_id, active, score, secondary_score, character_id),
     FOREIGN KEY (board_id) REFERENCES scoreboards(id) ON DELETE CASCADE,
     FOREIGN KEY (character_id) REFERENCES characters(id) ON DELETE CASCADE,
     CHECK (score BETWEEN -9007199254740991 AND 9007199254740991),
     CHECK (secondary_score BETWEEN -9007199254740991 AND 9007199254740991)
-) ENGINE=InnoDB;
+);
+CREATE INDEX scoreboards_high ON scoreboard_entries (board_id, window_id, active, score DESC, secondary_score DESC, character_id);
+CREATE INDEX scoreboards_low ON scoreboard_entries (board_id, window_id, active, score, secondary_score, character_id);
+CREATE INDEX scoreboard_entries_character_id_fk_idx ON scoreboard_entries (character_id);
 
-CREATE TABLE IF NOT EXISTS scoreboard_requests (
-    board_id CHAR(26) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    request_key VARCHAR(96) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    payload_hash BINARY(32) NOT NULL,
-    response_data JSON NULL,
+CREATE TABLE scoreboard_requests (
+    board_id VARCHAR(26) COLLATE "C" NOT NULL CHECK (octet_length(board_id) = char_length(board_id)),
+    request_key VARCHAR(96) COLLATE "C" NOT NULL CHECK (octet_length(request_key) = char_length(request_key)),
+    payload_hash BYTEA NOT NULL CHECK (octet_length(payload_hash) = 32),
+    response_data JSONB NULL,
     PRIMARY KEY (board_id, request_key),
     FOREIGN KEY (board_id) REFERENCES scoreboards(id) ON DELETE CASCADE
-) ENGINE=InnoDB;
+);
 
-CREATE TABLE IF NOT EXISTS scoreboard_reset_listeners (
-    board_id CHAR(26) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    listener_key VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    next_window_id BIGINT UNSIGNED NOT NULL,
-    next_at DATETIME(6) NOT NULL,
+CREATE TABLE scoreboard_reset_listeners (
+    board_id VARCHAR(26) COLLATE "C" NOT NULL CHECK (octet_length(board_id) = char_length(board_id)),
+    listener_key VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(listener_key) = char_length(listener_key)),
+    next_window_id NUMERIC(20, 0) NOT NULL CHECK (next_window_id BETWEEN 0 AND 18446744073709551615),
+    next_at TIMESTAMPTZ(6) NOT NULL,
     PRIMARY KEY (board_id, listener_key),
-    INDEX scoreboard_resets_due (listener_key, next_at, board_id),
     FOREIGN KEY (board_id) REFERENCES scoreboards(id) ON DELETE CASCADE,
     CHECK (next_window_id > 0)
-) ENGINE=InnoDB;
+);
+CREATE INDEX scoreboard_resets_due ON scoreboard_reset_listeners (listener_key, next_at, board_id);
 
-CREATE TABLE IF NOT EXISTS presence_follows (
-    session_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    watcher_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    target_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+CREATE TABLE presence_follows (
+    session_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(session_id) = char_length(session_id)),
+    watcher_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(watcher_id) = char_length(watcher_id)),
+    target_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(target_id) = char_length(target_id)),
     PRIMARY KEY (session_id, target_id),
-    INDEX presence_follow_pair (watcher_id, target_id),
     FOREIGN KEY (session_id) REFERENCES auth_sessions(id) ON DELETE CASCADE,
     FOREIGN KEY (watcher_id) REFERENCES accounts(id) ON DELETE CASCADE,
     FOREIGN KEY (target_id) REFERENCES accounts(id) ON DELETE CASCADE,
     CHECK (watcher_id <> target_id)
-) ENGINE=InnoDB;
+);
+CREATE INDEX presence_follow_pair ON presence_follows (watcher_id, target_id);
+CREATE INDEX presence_follows_target_id_fk_idx ON presence_follows (target_id);
 
-CREATE TABLE IF NOT EXISTS presence_statuses (
-    session_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+CREATE TABLE presence_statuses (
+    session_id VARCHAR(64) COLLATE "C" PRIMARY KEY CHECK (octet_length(session_id) = char_length(session_id)),
     status_text VARCHAR(160) NOT NULL,
-    updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    updated_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
     FOREIGN KEY (session_id) REFERENCES account_presence(session_id) ON DELETE CASCADE
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+);

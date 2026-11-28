@@ -121,7 +121,7 @@ func insertAccount(ctx context.Context, writer interface {
 }, account Account, password []byte, template string, mfaRequired bool) error {
 	_, err := writer.ExecContext(ctx, `INSERT INTO accounts
 		(id, email, display_name, password_hash, role, operator_acl_key, operator_mfa_required)
-		VALUES (?, ?, ?, ?, ?, NULLIF(?, ''), ?)`, account.ID, account.Email, account.DisplayName, password, account.Role, template, mfaRequired)
+		VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), $7)`, account.ID, account.Email, account.DisplayName, password, account.Role, template, mfaRequired)
 	return DuplicateRecord(err)
 }
 
@@ -137,23 +137,21 @@ func (s *Store) login(ctx context.Context, email, password, scope string) (Sessi
 	if err != nil {
 		return Session{}, err
 	}
-	session, access, refresh := newSession(Identity{Account: account, SessionID: rand.Text(), Scope: scope})
-	// Recheck the credential and role at insertion, so a concurrent reset or
-	// role change cannot leave a new session authenticated by the old record.
-	result, err := s.db.ExecContext(ctx, `INSERT INTO auth_sessions
-		(id, account_id, scope, access_hash, refresh_hash, access_expires, refresh_expires)
-		SELECT ?, id, ?, ?, ?, ?, ? FROM accounts WHERE id = ? AND password_hash = ? AND role = ?
-		AND (banned_until IS NULL OR banned_until <= UTC_TIMESTAMP(6))`,
-		session.SessionID, scope, access[:], refresh[:], session.AccessExpires, session.RefreshExpires,
-		account.ID, record, account.Role)
-	if err != nil {
-		return Session{}, err
-	}
-	written, err := result.RowsAffected()
-	if err == nil && written != 1 {
-		return Session{}, ErrUnauthorized
-	}
-	return session, err
+	// Lock the account before inserting a session. A reset or role change
+	// that won the lock invalidates the credential checked before this transaction.
+	return InTx(ctx, s, func(tx *sql.Tx) (Session, error) {
+		var current string
+		err := tx.QueryRowContext(ctx, `SELECT id FROM accounts WHERE id = $1
+			AND password_hash = $2 AND role = $3 AND (banned_until IS NULL OR banned_until <= statement_timestamp())
+			FOR UPDATE`, account.ID, record, account.Role).Scan(&current)
+		if IsMissing(err) {
+			return Session{}, ErrUnauthorized
+		}
+		if err != nil {
+			return Session{}, err
+		}
+		return issueSession(ctx, tx, Identity{Account: account, SessionID: rand.Text(), Scope: scope}, "")
+	})
 }
 
 func (s *Store) verifyPassword(ctx context.Context, email, password string) (Account, []byte, error) {
@@ -180,7 +178,7 @@ func (s *Store) readPasswordCredential(ctx context.Context, email string) (Accou
 	var record []byte
 	var allowed bool
 	err := s.db.QueryRowContext(ctx, `SELECT id, email, display_name, role, password_hash,
-		(banned_until IS NULL OR banned_until <= UTC_TIMESTAMP(6)) FROM accounts WHERE email = ?`, email).Scan(
+		(banned_until IS NULL OR banned_until <= statement_timestamp()) FROM accounts WHERE email = $1`, email).Scan(
 		&account.ID, &account.Email, &account.DisplayName, &account.Role, &record, &allowed)
 	if IsMissing(err) {
 		// An unknown email costs the same password derivation as a valid email.
@@ -211,8 +209,8 @@ func (s *Store) Authenticate(ctx context.Context, accessToken string) (Identity,
 	var user Identity
 	err := s.db.QueryRowContext(ctx, `SELECT a.id, a.email, a.display_name, a.role, s.id, s.scope
 		FROM auth_sessions s JOIN accounts a ON a.id = s.account_id
-		WHERE s.access_hash = ? AND s.revoked_at IS NULL AND s.access_expires > UTC_TIMESTAMP(6)
-		AND (a.banned_until IS NULL OR a.banned_until <= UTC_TIMESTAMP(6))`, hash[:]).Scan(
+		WHERE s.access_hash = $1 AND s.revoked_at IS NULL AND s.access_expires > statement_timestamp()
+		AND (a.banned_until IS NULL OR a.banned_until <= statement_timestamp())`, hash[:]).Scan(
 		&user.ID, &user.Email, &user.DisplayName, &user.Role, &user.SessionID, &user.Scope)
 	if IsMissing(err) {
 		return Identity{}, ErrUnauthorized
@@ -233,8 +231,8 @@ func (s *Store) Refresh(ctx context.Context, refreshToken string) (Session, erro
 	var user Identity
 	err = tx.QueryRowContext(ctx, `SELECT a.id, a.email, a.display_name, a.role, s.id, s.scope
 		FROM auth_sessions s JOIN accounts a ON a.id = s.account_id
-		WHERE s.refresh_hash = ? AND s.revoked_at IS NULL AND s.refresh_expires > UTC_TIMESTAMP(6)
-		AND (a.banned_until IS NULL OR a.banned_until <= UTC_TIMESTAMP(6)) FOR UPDATE`, hash[:]).Scan(
+		WHERE s.refresh_hash = $1 AND s.revoked_at IS NULL AND s.refresh_expires > statement_timestamp()
+		AND (a.banned_until IS NULL OR a.banned_until <= statement_timestamp()) FOR UPDATE OF a`, hash[:]).Scan(
 		&user.ID, &user.Email, &user.DisplayName, &user.Role, &user.SessionID, &user.Scope)
 	if IsMissing(err) {
 		return Session{}, ErrUnauthorized
@@ -246,8 +244,18 @@ func (s *Store) Refresh(ctx context.Context, refreshToken string) (Session, erro
 		return Session{}, ErrUnauthorized
 	}
 	session, access, refresh := newSession(user)
-	if _, err := tx.ExecContext(ctx, `UPDATE auth_sessions SET access_hash = ?, refresh_hash = ?, access_expires = ?, refresh_expires = ? WHERE id = ?`,
-		access[:], refresh[:], session.AccessExpires, session.RefreshExpires, user.SessionID); err != nil {
+	// The account lock serializes this update with password resets and platform
+	// unlink. Recheck the token because the original SELECT can predate a competing refresh.
+	err = tx.QueryRowContext(ctx, `UPDATE auth_sessions SET access_hash = $1, refresh_hash = $2,
+		access_expires = statement_timestamp() + $3 * INTERVAL '1 second',
+		refresh_expires = statement_timestamp() + $4 * INTERVAL '1 second'
+		WHERE id = $5 AND refresh_hash = $6 AND revoked_at IS NULL AND refresh_expires > statement_timestamp()
+		RETURNING access_expires, refresh_expires`, access[:], refresh[:], int64(accessLifetime/time.Second),
+		int64(refreshLifetime/time.Second), user.SessionID, hash[:]).Scan(&session.AccessExpires, &session.RefreshExpires)
+	if IsMissing(err) {
+		return Session{}, ErrUnauthorized
+	}
+	if err != nil {
 		return Session{}, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -257,20 +265,29 @@ func (s *Store) Refresh(ctx context.Context, refreshToken string) (Session, erro
 }
 
 func (s *Store) Logout(ctx context.Context, user Identity) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE auth_sessions SET revoked_at = UTC_TIMESTAMP(6)
-		WHERE account_id = ? AND id = ? AND revoked_at IS NULL`, user.ID, user.SessionID)
+	_, err := s.db.ExecContext(ctx, `UPDATE auth_sessions SET revoked_at = statement_timestamp()
+		WHERE account_id = $1 AND id = $2 AND revoked_at IS NULL`, user.ID, user.SessionID)
 	return err
 }
 
+func issueSession(ctx context.Context, tx *sql.Tx, identity Identity, platform string) (Session, error) {
+	session, access, refresh := newSession(identity)
+	err := tx.QueryRowContext(ctx, `INSERT INTO auth_sessions
+		(id, account_id, scope, platform_key, access_hash, refresh_hash, access_expires, refresh_expires)
+		VALUES ($1, $2, $3, NULLIF($4, ''), $5, $6, statement_timestamp() + $7 * INTERVAL '1 second',
+			statement_timestamp() + $8 * INTERVAL '1 second') RETURNING access_expires, refresh_expires`,
+		session.SessionID, identity.ID, identity.Scope, platform, access[:], refresh[:],
+		int64(accessLifetime/time.Second), int64(refreshLifetime/time.Second)).Scan(&session.AccessExpires, &session.RefreshExpires)
+	return session, err
+}
+
 func newSession(identity Identity) (Session, [32]byte, [32]byte) {
-	now := time.Now().UTC().Truncate(time.Microsecond)
 	var access, refresh [32]byte
 	rand.Read(access[:])
 	rand.Read(refresh[:])
 	return Session{
 		Identity: identity, AccessToken: base64.RawURLEncoding.EncodeToString(access[:]),
-		RefreshToken:  base64.RawURLEncoding.EncodeToString(refresh[:]),
-		AccessExpires: now.Add(accessLifetime), RefreshExpires: now.Add(refreshLifetime),
+		RefreshToken: base64.RawURLEncoding.EncodeToString(refresh[:]),
 	}, sha256.Sum256(access[:]), sha256.Sum256(refresh[:])
 }
 

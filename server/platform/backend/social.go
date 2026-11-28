@@ -258,7 +258,7 @@ func (s *Store) changeRelationship(ctx context.Context, account, target string, 
 func lockAccounts(ctx context.Context, tx *sql.Tx, orderedIDs ...string) error {
 	for _, id := range orderedIDs {
 		var found string
-		if err := tx.QueryRowContext(ctx, `SELECT id FROM accounts WHERE id = ? FOR UPDATE`, id).Scan(&found); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT id FROM accounts WHERE id = $1 FOR UPDATE`, id).Scan(&found); err != nil {
 			if IsMissing(err) {
 				return ErrNotFound
 			}
@@ -274,8 +274,8 @@ type rowQuery interface {
 
 func ensureUnblocked(ctx context.Context, db rowQuery, pair relationship) error {
 	var blocked bool
-	if err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM account_blocks WHERE (blocker_id = ? AND target_id = ?)
-		OR (blocker_id = ? AND target_id = ?))`, pair.first, pair.second, pair.second, pair.first).Scan(&blocked); err != nil {
+	if err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM account_blocks WHERE (blocker_id = $1 AND target_id = $2)
+		OR (blocker_id = $3 AND target_id = $4))`, pair.first, pair.second, pair.second, pair.first).Scan(&blocked); err != nil {
 		return err
 	}
 	if blocked {

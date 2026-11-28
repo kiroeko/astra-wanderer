@@ -10,8 +10,8 @@ import (
 	"time"
 )
 
-func TestMySQLRoomHostLeasesAndAtomicPlacement(t *testing.T) {
-	store := testStore(t)
+func TestPostgresRoomHostLeasesAndAtomicPlacement(t *testing.T) {
+	store := testPostgresStore(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	lobby := rand.Text()
@@ -89,7 +89,7 @@ func TestMySQLRoomHostLeasesAndAtomicPlacement(t *testing.T) {
 	if held, err := loser.directory.hasSeat(ctx, other.ID, right.ID); held || err != nil {
 		t.Fatalf("failed party claim kept a partial seat: %v %v", held, err)
 	}
-	if _, err := store.db.ExecContext(ctx, `UPDATE room_hosts SET lease_until = UTC_TIMESTAMP(6) - INTERVAL 1 SECOND WHERE id = ?`, winner.node.ID); err != nil {
+	if _, err := store.db.ExecContext(ctx, `UPDATE room_hosts SET lease_until = clock_timestamp() - INTERVAL '1 second' WHERE id = $1`, winner.node.ID); err != nil {
 		t.Fatal(err)
 	}
 	if err := winner.directory.renew(ctx); !errors.Is(err, errHostUnavailable) || winner.LeaseActive() {

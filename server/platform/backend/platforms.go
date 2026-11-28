@@ -83,7 +83,7 @@ func (s *Store) linkPlatform(ctx context.Context, account, provider, external st
 			return struct{}{}, err
 		}
 		var previous string
-		err := tx.QueryRowContext(ctx, `SELECT external_id FROM platform_identities WHERE provider_key = ? AND account_id = ?`,
+		err := tx.QueryRowContext(ctx, `SELECT external_id FROM platform_identities WHERE provider_key = $1 AND account_id = $2`,
 			provider, account).Scan(&previous)
 		if err == nil {
 			if previous != external {
@@ -94,7 +94,7 @@ func (s *Store) linkPlatform(ctx context.Context, account, provider, external st
 		if !IsMissing(err) {
 			return struct{}{}, err
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO platform_identities (provider_key, external_id, account_id) VALUES (?, ?, ?)`,
+		_, err = tx.ExecContext(ctx, `INSERT INTO platform_identities (provider_key, external_id, account_id) VALUES ($1, $2, $3)`,
 			provider, external, account)
 		return struct{}{}, DuplicateRecord(err)
 	})
@@ -106,11 +106,11 @@ func (s *Store) unlinkPlatform(ctx context.Context, account, provider string) er
 		if err := lockAccounts(ctx, tx, account); err != nil {
 			return struct{}{}, err
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM platform_identities WHERE provider_key = ? AND account_id = ?`, provider, account); err != nil {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM platform_identities WHERE provider_key = $1 AND account_id = $2`, provider, account); err != nil {
 			return struct{}{}, err
 		}
-		_, err := tx.ExecContext(ctx, `UPDATE auth_sessions SET revoked_at = UTC_TIMESTAMP(6)
-			WHERE account_id = ? AND platform_key = ? AND revoked_at IS NULL`, account, provider)
+		_, err := tx.ExecContext(ctx, `UPDATE auth_sessions SET revoked_at = statement_timestamp()
+			WHERE account_id = $1 AND platform_key = $2 AND revoked_at IS NULL`, account, provider)
 		return struct{}{}, err
 	})
 	return err
@@ -118,7 +118,7 @@ func (s *Store) unlinkPlatform(ctx context.Context, account, provider string) er
 
 func (s *Store) platformLogin(ctx context.Context, provider, external string) (Session, error) {
 	var accountID string
-	err := s.db.QueryRowContext(ctx, `SELECT account_id FROM platform_identities WHERE provider_key = ? AND external_id = ?`,
+	err := s.db.QueryRowContext(ctx, `SELECT account_id FROM platform_identities WHERE provider_key = $1 AND external_id = $2`,
 		provider, external).Scan(&accountID)
 	if IsMissing(err) {
 		return Session{}, ErrUnauthorized
@@ -129,7 +129,7 @@ func (s *Store) platformLogin(ctx context.Context, provider, external string) (S
 	return InTx(ctx, s, func(tx *sql.Tx) (Session, error) {
 		var account Account
 		err := tx.QueryRowContext(ctx, `SELECT id, email, display_name, role FROM accounts
-			WHERE id = ? AND (banned_until IS NULL OR banned_until <= UTC_TIMESTAMP(6)) FOR UPDATE`,
+			WHERE id = $1 AND (banned_until IS NULL OR banned_until <= statement_timestamp()) FOR UPDATE`,
 			accountID).Scan(&account.ID, &account.Email, &account.DisplayName, &account.Role)
 		if IsMissing(err) {
 			return Session{}, ErrUnauthorized
@@ -139,17 +139,13 @@ func (s *Store) platformLogin(ctx context.Context, provider, external string) (S
 		}
 		var bound bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM platform_identities
-			WHERE provider_key = ? AND external_id = ? AND account_id = ?)`, provider, external, accountID).Scan(&bound); err != nil {
+			WHERE provider_key = $1 AND external_id = $2 AND account_id = $3)`, provider, external, accountID).Scan(&bound); err != nil {
 			return Session{}, err
 		}
 		if !bound {
 			return Session{}, ErrUnauthorized
 		}
-		session, access, refresh := newSession(Identity{Account: account, SessionID: rand.Text(), Scope: "game"})
-		_, err = tx.ExecContext(ctx, `INSERT INTO auth_sessions
-			(id, account_id, scope, platform_key, access_hash, refresh_hash, access_expires, refresh_expires)
-			VALUES (?, ?, 'game', ?, ?, ?, ?, ?)`, session.SessionID, account.ID, provider, access[:], refresh[:], session.AccessExpires, session.RefreshExpires)
-		return session, err
+		return issueSession(ctx, tx, Identity{Account: account, SessionID: rand.Text(), Scope: "game"}, provider)
 	})
 }
 
@@ -162,7 +158,7 @@ func (s *Store) redeemPlatformPurchase(ctx context.Context, config PlatformConfi
 			return PlatformReceipt{}, err
 		}
 		var external string
-		err := tx.QueryRowContext(ctx, `SELECT external_id FROM platform_identities WHERE provider_key = ? AND account_id = ?`,
+		err := tx.QueryRowContext(ctx, `SELECT external_id FROM platform_identities WHERE provider_key = $1 AND account_id = $2`,
 			config.Key, account).Scan(&external)
 		if IsMissing(err) || err == nil && external != purchase.Account {
 			return PlatformReceipt{}, ErrForbidden
@@ -174,7 +170,7 @@ func (s *Store) redeemPlatformPurchase(ctx context.Context, config PlatformConfi
 		var previous, currency string
 		var amount int64
 		err = tx.QueryRowContext(ctx, `SELECT account_id, character_id, product_key, gold, item_key, quantity, amount, currency FROM platform_purchases
-			WHERE provider_key = ? AND order_id = ? FOR UPDATE`, config.Key, purchase.Order).
+			WHERE provider_key = $1 AND order_id = $2 FOR UPDATE`, config.Key, purchase.Order).
 			Scan(&previous, &out.Character, &out.Product, &out.Gold, &out.Item.Key, &out.Item.Quantity, &amount, &currency)
 		if err == nil {
 			if previous != account || out.Character != character || out.Product != purchase.Product ||
@@ -196,7 +192,7 @@ func (s *Store) redeemPlatformPurchase(ctx context.Context, config PlatformConfi
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO platform_purchases
 			(provider_key, order_id, account_id, character_id, product_key, gold, item_key, quantity, amount, currency)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, out.Provider, out.Order, account, character, out.Product,
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`, out.Provider, out.Order, account, character, out.Product,
 			out.Gold, out.Item.Key, out.Item.Quantity, purchase.Amount, purchase.Currency); err != nil {
 			return PlatformReceipt{}, DuplicateRecord(err)
 		}

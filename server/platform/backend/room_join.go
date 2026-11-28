@@ -127,7 +127,7 @@ func (r *Rooms) joinOrCreate(ctx context.Context, character Character, filter Jo
 func (r *Rooms) joinHeldRoom(ctx context.Context, character string) (RoomView, error) {
 	if d := r.directory; d != nil {
 		return scanRoom(d.store.db.QueryRowContext(ctx, `SELECT r.snapshot`+liveRoom+
-			` AND r.id = (SELECT room_id FROM hosted_seats WHERE character_id = ?)`, character))
+			` AND r.id = (SELECT room_id FROM hosted_seats WHERE character_id = $1)`, character))
 	}
 	r.admitMu.Lock()
 	defer r.admitMu.Unlock()
@@ -146,34 +146,23 @@ func (d *roomDirectory) withJoinClaim(ctx context.Context, key, token string, wo
 	defer func() {
 		release, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
 		defer cancel()
-		_, releaseErr := d.store.db.ExecContext(release, `DELETE FROM room_join_claims WHERE filter_key = ? AND token = ?`, key, token)
+		_, releaseErr := d.store.db.ExecContext(release, `DELETE FROM room_join_claims WHERE filter_key = $1 AND token = $2`, key, token)
 		err = errors.Join(err, releaseErr)
 	}()
 	for {
 		seconds := int(roomJoinClaimTTL / time.Second)
-		result, err := d.store.db.ExecContext(ctx, `INSERT INTO room_join_claims (filter_key, token, expires_at)
-			VALUES (?, ?, UTC_TIMESTAMP(6) + INTERVAL ? SECOND)
-			ON DUPLICATE KEY UPDATE
-				token = IF(expires_at <= UTC_TIMESTAMP(6), ?, token),
-				expires_at = IF(expires_at <= UTC_TIMESTAMP(6), UTC_TIMESTAMP(6) + INTERVAL ? SECOND, expires_at)`,
-			key, token, seconds, token, seconds)
-		if err != nil {
+		var holder string
+		err := d.store.db.QueryRowContext(ctx, `INSERT INTO room_join_claims (filter_key, token, expires_at)
+			VALUES ($1, $2, clock_timestamp() + $3::integer * INTERVAL '1 second')
+			ON CONFLICT (filter_key) DO UPDATE SET token = EXCLUDED.token,
+				expires_at = clock_timestamp() + $3::integer * INTERVAL '1 second'
+			WHERE room_join_claims.expires_at <= clock_timestamp()
+			RETURNING token`, key, token, seconds).Scan(&holder)
+		if err != nil && !IsMissing(err) {
 			return JoinGrant{}, err
 		}
-		changed, err := result.RowsAffected()
-		if err != nil {
-			return JoinGrant{}, err
-		}
-		if changed != 0 {
-			var holder string
-			err := d.store.db.QueryRowContext(ctx, `SELECT token FROM room_join_claims
-				WHERE filter_key = ? AND expires_at > UTC_TIMESTAMP(6)`, key).Scan(&holder)
-			if err != nil && !IsMissing(err) {
-				return JoinGrant{}, err
-			}
-			if holder == token {
-				return work()
-			}
+		if holder == token {
+			return work()
 		}
 		select {
 		case <-ctx.Done():

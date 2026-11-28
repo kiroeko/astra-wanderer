@@ -106,7 +106,7 @@ func previousFarmAction(ctx context.Context, tx *sql.Tx, world, character, reque
 	var reward backend.ItemStack
 	err := tx.QueryRowContext(ctx, `SELECT f.id, f.operation, f.plot, f.revision, COALESCE(l.item_key, ''), COALESCE(l.item_delta, 0)
 		FROM farm_actions f LEFT JOIN asset_ledger l ON l.character_id = f.character_id AND l.source = 'farm' AND l.receipt_id = f.id
-		WHERE f.world_id = ? AND f.character_id = ? AND f.request_id = ?`, world, character, request).
+		WHERE f.world_id = $1 AND f.character_id = $2 AND f.request_id = $3`, world, character, request).
 		Scan(&receipt.ID, &receipt.Operation, &receipt.Plot, &receipt.Revision, &reward.Key, &reward.Quantity)
 	if backend.IsMissing(err) {
 		return FarmReceipt{}, nil
@@ -123,7 +123,7 @@ func (s *Service) applyFarmAction(ctx context.Context, tx *sql.Tx, world backend
 		return FarmReceipt{}, nil, err
 	}
 	var now time.Time
-	if err := tx.QueryRowContext(ctx, `SELECT UTC_TIMESTAMP(6)`).Scan(&now); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT statement_timestamp()`).Scan(&now); err != nil {
 		return FarmReceipt{}, nil, err
 	}
 	crop, occupied := state.Plots[plot]
@@ -169,7 +169,7 @@ func (s *Service) applyFarmAction(ctx context.Context, tx *sql.Tx, world backend
 		return FarmReceipt{}, nil, err
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO farm_actions (id, world_id, character_id, request_id, operation, plot, revision)
-		VALUES (?, ?, ?, ?, ?, ?, ?)`, receipt.ID, world.ID, input.Character, request, input.Operation, plot, receipt.Revision); err != nil {
+		VALUES ($1, $2, $3, $4, $5, $6, $7)`, receipt.ID, world.ID, input.Character, request, input.Operation, plot, receipt.Revision); err != nil {
 		return FarmReceipt{}, nil, err
 	}
 	return receipt, data, nil

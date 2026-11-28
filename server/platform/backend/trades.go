@@ -53,7 +53,7 @@ func (s *Store) OfferTrade(ctx context.Context, account, seller, buyer, request 
 		if err := ensureUnblocked(ctx, tx, orderedPair(account, buyerAccount)); err != nil {
 			return TradeOffer{}, err
 		}
-		prior, err := scanTrade(tx.QueryRowContext(ctx, `SELECT `+tradeColumns+` FROM trade_offers WHERE seller_id = ? AND request_id = ?`, seller, request))
+		prior, err := scanTrade(tx.QueryRowContext(ctx, `SELECT `+tradeColumns+` FROM trade_offers WHERE seller_id = $1 AND request_id = $2`, seller, request))
 		if err == nil {
 			if prior.Buyer != buyer || prior.Price != price || prior.Item != item {
 				return TradeOffer{}, ErrConflict
@@ -64,7 +64,7 @@ func (s *Store) OfferTrade(ctx context.Context, account, seller, buyer, request 
 			return TradeOffer{}, err
 		}
 		var quantity int64
-		err = tx.QueryRowContext(ctx, `SELECT quantity FROM item_stacks WHERE character_id = ? AND item_key = ?`, seller, item.Key).Scan(&quantity)
+		err = tx.QueryRowContext(ctx, `SELECT quantity FROM item_stacks WHERE character_id = $1 AND item_key = $2`, seller, item.Key).Scan(&quantity)
 		if err != nil && !IsMissing(err) {
 			return TradeOffer{}, err
 		}
@@ -72,8 +72,8 @@ func (s *Store) OfferTrade(ctx context.Context, account, seller, buyer, request 
 			return TradeOffer{}, ErrConflict
 		}
 		var active int
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM trade_offers WHERE seller_id = ? AND status = 'open'
-			AND expires_at > UTC_TIMESTAMP(6)`, seller).Scan(&active); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM trade_offers WHERE seller_id = $1 AND status = 'open'
+			AND expires_at > statement_timestamp()`, seller).Scan(&active); err != nil {
 			return TradeOffer{}, err
 		}
 		if active >= 20 {
@@ -82,7 +82,7 @@ func (s *Store) OfferTrade(ctx context.Context, account, seller, buyer, request 
 		offer := TradeOffer{ID: rand.Text(), Seller: seller, Buyer: buyer, Item: item, Price: price, Status: "open",
 			ExpiresAt: time.Now().UTC().Add(15 * time.Minute).Truncate(time.Microsecond)}
 		_, err = tx.ExecContext(ctx, `INSERT INTO trade_offers
-			(id, seller_id, buyer_id, item_key, quantity, price, request_id, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			(id, seller_id, buyer_id, item_key, quantity, price, request_id, expires_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
 			offer.ID, seller, buyer, item.Key, item.Quantity, price, request, offer.ExpiresAt)
 		if err != nil {
 			return TradeOffer{}, DuplicateRecord(err)
@@ -96,7 +96,7 @@ func (s *Store) Trades(ctx context.Context, account, character string) ([]TradeO
 	if err := s.ownsCharacter(ctx, account, character); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT `+tradeColumns+` FROM trade_offers WHERE seller_id = ? OR buyer_id = ?
+	rows, err := s.db.QueryContext(ctx, `SELECT `+tradeColumns+` FROM trade_offers WHERE seller_id = $1 OR buyer_id = $2
 		ORDER BY created_at DESC, id DESC LIMIT 100`, character, character)
 	if err != nil {
 		return nil, err
@@ -124,7 +124,7 @@ func (s *Store) CancelTrade(ctx context.Context, account, offerID string) (Trade
 func (s *Store) finishTrade(ctx context.Context, account, offerID string, accept bool) (TradeOffer, error) {
 	return InTx(ctx, s, func(tx *sql.Tx) (TradeOffer, error) {
 		// Use the immutable participants to acquire character locks before the offer row.
-		offer, err := scanTrade(tx.QueryRowContext(ctx, `SELECT `+tradeColumns+` FROM trade_offers WHERE id = ?`, offerID))
+		offer, err := scanTrade(tx.QueryRowContext(ctx, `SELECT `+tradeColumns+` FROM trade_offers WHERE id = $1`, offerID))
 		if err != nil {
 			return TradeOffer{}, err
 		}
@@ -133,7 +133,7 @@ func (s *Store) finishTrade(ctx context.Context, account, offerID string, accept
 			actor, next = offer.Buyer, "accepted"
 		}
 		var owner string
-		if err := tx.QueryRowContext(ctx, `SELECT account_id FROM characters WHERE id = ?`, actor).Scan(&owner); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT account_id FROM characters WHERE id = $1`, actor).Scan(&owner); err != nil {
 			return TradeOffer{}, err
 		}
 		if owner != account {
@@ -144,7 +144,7 @@ func (s *Store) finishTrade(ctx context.Context, account, offerID string, accept
 		if err := lockCharacters(ctx, tx, ids); err != nil {
 			return TradeOffer{}, err
 		}
-		offer, err = scanTrade(tx.QueryRowContext(ctx, `SELECT `+tradeColumns+` FROM trade_offers WHERE id = ? FOR UPDATE`, offerID))
+		offer, err = scanTrade(tx.QueryRowContext(ctx, `SELECT `+tradeColumns+` FROM trade_offers WHERE id = $1 FOR UPDATE`, offerID))
 		if err != nil {
 			return TradeOffer{}, err
 		}
@@ -159,21 +159,21 @@ func (s *Store) finishTrade(ctx context.Context, account, offerID string, accept
 				return TradeOffer{}, err
 			}
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE trade_offers SET status = ? WHERE id = ?`, next, offerID)
+		_, err = tx.ExecContext(ctx, `UPDATE trade_offers SET status = $1 WHERE id = $2`, next, offerID)
 		offer.Status = next
 		return offer, err
 	})
 }
 
 func exchange(ctx context.Context, tx *sql.Tx, offer TradeOffer) error {
-	result, err := tx.ExecContext(ctx, `UPDATE item_stacks SET quantity = quantity - ?
-		WHERE character_id = ? AND item_key = ? AND quantity >= ?`,
+	result, err := tx.ExecContext(ctx, `UPDATE item_stacks SET quantity = quantity - $1
+		WHERE character_id = $2 AND item_key = $3 AND quantity >= $4`,
 		offer.Item.Quantity, offer.Seller, offer.Item.Key, offer.Item.Quantity)
 	if err := mustChange(result, err); err != nil {
 		return err
 	}
 	if offer.Price > 0 {
-		result, err := tx.ExecContext(ctx, `UPDATE wallets SET gold = gold - ? WHERE character_id = ? AND gold >= ?`,
+		result, err := tx.ExecContext(ctx, `UPDATE wallets SET gold = gold - $1 WHERE character_id = $2 AND gold >= $3`,
 			offer.Price, offer.Buyer, offer.Price)
 		if err := mustChange(result, err); err != nil {
 			return err

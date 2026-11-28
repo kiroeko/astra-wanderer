@@ -320,7 +320,7 @@ func (r *Rooms) createRoom(ctx context.Context, owner string, request CreateRoom
 }
 
 func (r *Rooms) activeWorld(ctx context.Context, owner string, request CreateRoom) (RoomView, error) {
-	const query = `SELECT r.snapshot` + liveRoom + ` AND r.owner_id = ? AND r.mode_key = ? AND r.world_id IS NOT NULL`
+	const query = `SELECT r.snapshot` + liveRoom + ` AND r.owner_id = $1 AND r.mode_key = $2 AND r.world_id IS NOT NULL`
 	prior, err := scanRoom(r.store.db.QueryRowContext(ctx, query, owner, request.Mode))
 	if err != nil {
 		return RoomView{}, err

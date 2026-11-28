@@ -158,7 +158,7 @@ func tournamentRanks(ctx context.Context, reader economyReader, tournament strin
 
 // Scoring and settlement both lock the tournament before its characters.
 func eligibleTournaments(ctx context.Context, tx *sql.Tx, mode string, occurredAt time.Time) ([]tournamentAttemptTarget, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT id, max_attempts FROM tournaments WHERE mode_key = ? AND starts_at <= ? AND ends_at > ?
+	rows, err := tx.QueryContext(ctx, `SELECT id, max_attempts FROM tournaments WHERE mode_key = $1 AND starts_at <= $2 AND ends_at > $3
 		AND settled_at IS NULL ORDER BY id FOR SHARE`, mode, occurredAt, occurredAt)
 	if err != nil {
 		return nil, err
