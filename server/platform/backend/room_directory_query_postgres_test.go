@@ -125,3 +125,42 @@ func TestPostgresTrustedRoomDirectoryAcrossHosts(t *testing.T) {
 	}
 	search(a, RoomDirectoryQuery{Node: b.node.ID})
 }
+
+func TestPostgresRoomDirectoryContextualNameCase(t *testing.T) {
+	store := testPostgresStore(t)
+	ctx, stop := context.WithTimeout(t.Context(), 8*time.Second)
+	defer stop()
+	standalone := newDirectoryTestHost(t, rand.Text())
+	cluster := newDirectoryTestHost(t, rand.Text())
+	if err := cluster.EnableCluster(ctx, store, rand.Text()+rand.Text(), HostClusterOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cluster.ReleaseHost(context.Background()) })
+	owner := roomTestSession(t, ctx, store, Player, "game")
+	for _, fixture := range []struct {
+		name string
+		host *Rooms
+	}{{"PostgreSQL", cluster}, {"standalone", standalone}} {
+		t.Run(fixture.name, func(t *testing.T) {
+			var ids []string
+			for _, name := range []string{"ΟΣ", "ΟΣ arch"} {
+				room, err := fixture.host.Create(ctx, owner.ID, CreateRoom{Name: name, Mode: "arena"}, "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				ids = append(ids, room.ID)
+			}
+			slices.Sort(ids)
+			query := RoomDirectoryQuery{Name: "ος", Node: fixture.host.node.ID, Limit: 1}
+			first, err := fixture.host.SearchClusterRooms(ctx, query)
+			if err != nil || len(first.Rooms) != 1 || first.Rooms[0].ID != ids[0] || first.Next == "" {
+				t.Fatalf("contextual name filter returned %+v: %v", first, err)
+			}
+			query.After = first.Next
+			second, err := fixture.host.SearchClusterRooms(ctx, query)
+			if err != nil || len(second.Rooms) != 1 || second.Rooms[0].ID != ids[1] || second.Next != "" {
+				t.Fatalf("contextual name filter could not continue: %+v %v", second, err)
+			}
+		})
+	}
+}

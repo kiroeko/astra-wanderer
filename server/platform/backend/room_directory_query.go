@@ -7,6 +7,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"golang.org/x/text/cases"
+	"golang.org/x/text/language"
 )
 
 const maxDirectoryConnectedSeats = 64
@@ -159,9 +162,21 @@ func (filter roomDirectoryFilter) cursorScope() string {
 	return "operator-rooms:" + string(key)
 }
 
-func (filter roomDirectoryFilter) matches(view RoomView) bool {
+func (filter roomDirectoryFilter) nameMatcher() func(string) bool {
+	if filter.Name == "" {
+		return nil
+	}
+	// Match PostgreSQL's contextual root-locale lowercasing.
+	lowercase := cases.Lower(language.Und)
+	name := lowercase.String(filter.Name)
+	return func(candidate string) bool {
+		return strings.Contains(lowercase.String(candidate), name)
+	}
+}
+
+func (filter roomDirectoryFilter) matches(view RoomView, matchesName func(string) bool) bool {
 	if filter.ID != "" && view.ID != filter.ID || filter.Node != "" && view.Node.ID != filter.Node ||
-		filter.Mode != "" && view.Mode != filter.Mode || filter.Name != "" && !strings.Contains(strings.ToLower(view.Name), strings.ToLower(filter.Name)) ||
+		filter.Mode != "" && view.Mode != filter.Mode || matchesName != nil && !matchesName(view.Name) ||
 		view.Connected < filter.MinConnected || view.Connected > filter.MaxConnected || !matchesLabels(view.Labels, filter.Labels) {
 		return false
 	}
@@ -186,12 +201,13 @@ func summarizeDirectoryRoom(view RoomView, projected, draining bool) RoomDirecto
 func (r *Rooms) roomDirectoryPage(ctx context.Context, filter roomDirectoryFilter, after string, limit int) (RoomDirectoryPage, error) {
 	page := RoomDirectoryPage{Rooms: make([]RoomDirectoryEntry, 0, limit)}
 	if r.directory == nil {
+		matchesName := filter.nameMatcher()
 		r.mu.RLock()
 		defer r.mu.RUnlock()
 		if filter.ID != "" {
 			item, found := r.items[filter.ID]
 			if found && filter.ID > after && !item.room.Closed() {
-				if view := r.view(item); filter.matches(view) {
+				if view := r.view(item); filter.matches(view, matchesName) {
 					page.append(filter, limit, view, true, r.draining)
 				}
 			}
@@ -203,7 +219,7 @@ func (r *Rooms) roomDirectoryPage(ctx context.Context, filter roomDirectoryFilte
 				continue
 			}
 			view := r.view(item)
-			if filter.matches(view) && !page.append(filter, limit, view, true, r.draining) {
+			if filter.matches(view, matchesName) && !page.append(filter, limit, view, true, r.draining) {
 				break
 			}
 		}

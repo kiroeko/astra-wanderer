@@ -200,8 +200,9 @@ func TestPostgresOperatorRoomDirectoryScale(t *testing.T) {
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			var expected []string
+			matchesName := scenario.filter.nameMatcher()
 			for _, room := range fixture.rooms {
-				if !fixture.expired[room.Node.ID] && scenario.filter.matches(room) {
+				if !fixture.expired[room.Node.ID] && scenario.filter.matches(room, matchesName) {
 					expected = append(expected, room.ID)
 				}
 			}
