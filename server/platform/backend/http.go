@@ -125,6 +125,7 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 	api.registerPasswordResetRoutes()
 	api.registerUDPCredentialRoutes()
 	api.registerRoomRoutes()
+	api.registerRoomListingRoutes()
 	api.registerPartyRoutes()
 	api.registerEconomyRoutes()
 	api.registerSocialRoutes()

@@ -3,7 +3,9 @@ package backend
 import (
 	"context"
 	"database/sql"
+	"encoding/base64"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -24,6 +26,14 @@ type ChatMessage struct {
 	Body       string    `json:"body"`
 	CreatedAt  time.Time `json:"created_at"`
 }
+
+type ChatPage struct {
+	Messages []ChatMessage `json:"messages"`
+	Older    string        `json:"older,omitempty"`
+	Newer    string        `json:"newer"`
+}
+
+const defaultChatPageSize = 50
 
 const chatColumns = `m.id, m.sender_id, a.display_name, m.scope, m.channel_key, m.body, m.created_at`
 
@@ -69,6 +79,11 @@ func (s *Store) sendChat(ctx context.Context, user Identity, channel chatChannel
 		if sent >= 40 {
 			return ChatMessage{}, errRateLimited
 		}
+		// Take the channel's transaction lock before allocating a message ID.
+		// This keeps higher IDs from being visible before a lower ID commits.
+		if err := markLive(ctx, tx, chatTopic(channel)); err != nil {
+			return ChatMessage{}, err
+		}
 		result, err := tx.ExecContext(ctx, `INSERT INTO chat_messages (sender_id, scope, channel_key, client_id, body) VALUES (?, ?, ?, ?, ?)`,
 			user.ID, channel.scope, channel.key, requestID, text)
 		if err != nil {
@@ -85,40 +100,84 @@ func (s *Store) sendChat(ctx context.Context, user Identity, channel chatChannel
 				return ChatMessage{}, err
 			}
 		}
-		if err := markLive(ctx, tx, chatTopic(channel)); err != nil {
-			return ChatMessage{}, err
-		}
 		return scanChat(tx.QueryRowContext(ctx, `SELECT `+chatColumns+` FROM chat_messages m JOIN accounts a ON a.id = m.sender_id WHERE m.id = ?`, id))
 	})
 }
 
-func (s *Store) chatHistory(ctx context.Context, account string, channel chatChannel, after uint64) ([]ChatMessage, error) {
-	if err := checkChatAccess(ctx, s.db, account, channel); err != nil {
-		return nil, err
+func chatCursor(channel chatChannel, id uint64) string {
+	return base64.RawURLEncoding.EncodeToString([]byte(chatTopic(channel) + ":" + strconv.FormatUint(id, 10)))
+}
+
+func chatCursorID(channel chatChannel, value string) (uint64, error) {
+	if value == "" {
+		return 0, nil
 	}
-	direction := "ASC"
-	if after == 0 {
-		direction = "DESC"
+	if len(value) > 256 {
+		return 0, ErrInvalid
+	}
+	data, err := base64.RawURLEncoding.DecodeString(value)
+	rest, ok := strings.CutPrefix(string(data), chatTopic(channel)+":")
+	if err != nil || !ok {
+		return 0, ErrInvalid
+	}
+	id, err := strconv.ParseUint(rest, 10, 64)
+	if err != nil {
+		return 0, ErrInvalid
+	}
+	return id, nil
+}
+
+func (s *Store) chatHistory(ctx context.Context, account string, channel chatChannel, before, after string, limit int) (ChatPage, error) {
+	if err := checkChatAccess(ctx, s.db, account, channel); err != nil {
+		return ChatPage{}, err
+	}
+	if before != "" && after != "" || limit < 1 || limit > 100 {
+		return ChatPage{}, ErrInvalid
+	}
+	value, comparison, direction := before, "<", "DESC"
+	if before == "" {
+		value, comparison = after, ">"
+		if after != "" {
+			direction = "ASC"
+		}
+	}
+	anchor, err := chatCursorID(channel, value)
+	if err != nil {
+		return ChatPage{}, err
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT `+chatColumns+` FROM chat_messages m JOIN accounts a ON a.id = m.sender_id
-		WHERE m.scope = ? AND m.channel_key = ? AND m.id > ? AND m.removed_at IS NULL AND `+notBlockedSQL+
-		` ORDER BY m.id `+direction+` LIMIT 50`, channel.scope, channel.key, after, account, account)
+		WHERE m.scope = ? AND m.channel_key = ? AND m.id `+comparison+` ? AND m.removed_at IS NULL AND `+notBlockedSQL+
+		` ORDER BY m.id `+direction+` LIMIT ?`, channel.scope, channel.key, anchor, account, account, limit+1)
 	if err != nil {
-		return nil, err
+		return ChatPage{}, err
 	}
 	defer rows.Close()
-	result := make([]ChatMessage, 0, 50)
+	page := ChatPage{Messages: make([]ChatMessage, 0, limit)}
 	for rows.Next() {
 		message, err := scanChat(rows)
 		if err != nil {
-			return nil, err
+			return ChatPage{}, err
 		}
-		result = append(result, message)
+		page.Messages = append(page.Messages, message)
 	}
-	if after == 0 {
-		slices.Reverse(result)
+	if err := rows.Err(); err != nil {
+		return ChatPage{}, err
 	}
-	return result, rows.Err()
+	more := len(page.Messages) > limit
+	if more {
+		page.Messages = page.Messages[:limit]
+	}
+	if after == "" {
+		slices.Reverse(page.Messages)
+	}
+	page.Newer = chatCursor(channel, anchor)
+	if len(page.Messages) != 0 {
+		page.Newer = chatCursor(channel, page.Messages[len(page.Messages)-1].ID)
+		if after == "" && more || after != "" && anchor != 0 {
+			page.Older = chatCursor(channel, page.Messages[0].ID)
+		}
+	}
+	return page, nil
 }
 
 func checkChatAccess(ctx context.Context, db rowQuery, account string, channel chatChannel) error {

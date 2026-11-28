@@ -73,14 +73,14 @@ func TestMySQLFriendChatAndNotificationVisibility(t *testing.T) {
 		t.Fatalf("duplicate message changed id: %v", err)
 	}
 	chat.peer = a.ID
-	messages, err := store.chatHistory(ctx, b.ID, chat, 0)
-	if err != nil || len(messages) != 1 || messages[0].Body != "晚上好" {
-		t.Fatalf("missing received chat: %+v (%v)", messages, err)
+	page, err := store.chatHistory(ctx, b.ID, chat, "", "", defaultChatPageSize)
+	if err != nil || len(page.Messages) != 1 || page.Messages[0].Body != "晚上好" {
+		t.Fatalf("missing received chat: %+v (%v)", page, err)
 	}
 	if err := store.BlockAccount(ctx, b.ID, a.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.chatHistory(ctx, b.ID, chat, 0); !errors.Is(err, ErrForbidden) {
+	if _, err := store.chatHistory(ctx, b.ID, chat, "", page.Newer, defaultChatPageSize); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("block did not stop chat: %v", err)
 	}
 	search, err := store.SearchAccounts(ctx, a.ID, b.DisplayName)

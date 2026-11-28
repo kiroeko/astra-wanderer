@@ -471,6 +471,13 @@ static async Task CheckBackendAsync(string origin, string? roomHost)
     var alert = (await second.NotificationsAsync(true, stop: stop)).Single(item => item.Kind == "direct_message");
     await second.ReadNotificationAsync(alert.Id, stop);
     Check((await second.NotificationsAsync(true, stop: stop)).All(item => item.Id != alert.Id), "The read notification still appeared as unread.");
+    await first.DeleteNotificationsAsync([alert.Id], stop);
+    Check((await second.NotificationsAsync(false, stop: stop)).Any(item => item.Id == alert.Id),
+        "Another account deleted the notification.");
+    await second.DeleteNotificationsAsync([alert.Id, alert.Id], stop);
+    await second.DeleteNotificationsAsync([alert.Id], stop);
+    Check((await second.NotificationsAsync(false, stop: stop)).All(item => item.Id != alert.Id),
+        "The recipient's deleted notification is still visible.");
 
     var room = await first.CreateRoomAsync("Godot 客户端联机测试", "arena", false, stop);
     if (roomHost is not null)

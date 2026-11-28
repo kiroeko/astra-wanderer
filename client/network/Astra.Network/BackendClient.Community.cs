@@ -7,6 +7,7 @@ public sealed record BackendPublicCharacter(string Id, string Name);
 public sealed record BackendFriendRequest(string Id, string From, string To, string Name, DateTimeOffset CreatedAt);
 public sealed record BackendMessage(ulong Id, string SenderId, string SenderName, string Scope, string Channel,
     string Body, DateTimeOffset CreatedAt);
+public sealed record BackendChatPage(BackendMessage[] Messages, string? Older, string Newer);
 public sealed record BackendNotification(ulong Id, string Kind, JsonElement Data, DateTimeOffset? ReadAt, DateTimeOffset CreatedAt);
 public sealed record BackendSeason(string Id, string Mode, string Name, DateTimeOffset StartsAt, DateTimeOffset EndsAt);
 public sealed record BackendRank(string CharacterId, string Name, ulong Wins, ulong Rank);
@@ -54,10 +55,16 @@ public sealed partial class BackendClient
     public Task ReadNotificationAsync(ulong id, CancellationToken stop = default) =>
         AuthorizedAsync<object>(HttpMethod.Post, FormattableString.Invariant($"v1/social/notifications/{id}/read"), null, stop);
 
-    public Task<BackendMessage[]> ChatHistoryAsync(string scope, string channel, string character = "", ulong after = 0,
-        CancellationToken stop = default) =>
-        AuthorizedAsync<BackendMessage[]>(HttpMethod.Get, ChatPath(scope, channel, character) +
-            FormattableString.Invariant($"&after={after}"), null, stop);
+    public Task DeleteNotificationsAsync(IReadOnlyList<ulong> ids, CancellationToken stop = default) =>
+        AuthorizedAsync<object>(HttpMethod.Delete, "v1/social/notifications", new { Ids = ids }, stop);
+
+    public async Task<BackendMessage[]> ChatHistoryAsync(string scope, string channel, string character = "",
+        CancellationToken stop = default) => (await ChatPageAsync(scope, channel, character, stop: stop)).Messages;
+
+    public Task<BackendChatPage> ChatPageAsync(string scope, string channel, string character = "", string before = "",
+        string after = "", int limit = 50, CancellationToken stop = default) =>
+        AuthorizedAsync<BackendChatPage>(HttpMethod.Get, ChatPath(scope, channel, character) +
+            FormattableString.Invariant($"&before={Uri.EscapeDataString(before)}&after={Uri.EscapeDataString(after)}&limit={limit}"), null, stop);
 
     public Task<BackendMessage> SendChatAsync(string scope, string channel, string body, string requestId,
         string character = "", CancellationToken stop = default) =>

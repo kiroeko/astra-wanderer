@@ -62,6 +62,15 @@ func (a *API) registerSocialRoutes() {
 		}
 		return emptyResponse(w, a.store.ReadNotification(r.Context(), user.ID, id))
 	})
+	a.Protect("DELETE /v1/social/notifications", func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		var body struct {
+			IDs []uint64 `json:"ids"`
+		}
+		if err := ReadJSON(w, r, &body); err != nil {
+			return err
+		}
+		return emptyResponse(w, a.store.DeleteNotifications(r.Context(), user.ID, body.IDs))
+	})
 	a.Protect("GET /v1/chat/{scope}/{channel}", func(w http.ResponseWriter, r *http.Request, user Identity) error {
 		if r.PathValue("scope") == "room" {
 			if forwarded, err := a.RouteRoom(w, r, r.PathValue("channel")); forwarded || err != nil {
@@ -72,12 +81,16 @@ func (a *API) registerSocialRoutes() {
 		if err != nil {
 			return err
 		}
-		after, err := cursor(r)
-		if err != nil {
-			return err
+		query := r.URL.Query()
+		limit := defaultChatPageSize
+		if text := query.Get("limit"); text != "" {
+			limit, err = strconv.Atoi(text)
+			if err != nil {
+				return ErrInvalid
+			}
 		}
-		list, err := a.store.chatHistory(r.Context(), user.ID, channel, after)
-		return Respond(w, list, err)
+		page, err := a.store.chatHistory(r.Context(), user.ID, channel, query.Get("before"), query.Get("after"), limit)
+		return Respond(w, page, err)
 	})
 	a.Protect("POST /v1/chat/{scope}/{channel}", func(w http.ResponseWriter, r *http.Request, user Identity) error {
 		if r.PathValue("scope") == "room" {

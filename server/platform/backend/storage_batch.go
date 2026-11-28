@@ -1,0 +1,262 @@
+package backend
+
+import (
+	"cmp"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"net/http"
+	"slices"
+	"strings"
+)
+
+const maxStorageBatch = 64
+
+type StorageObjectRef struct {
+	Collection string `json:"collection"`
+	Owner      string `json:"owner_id,omitempty"`
+	Key        string `json:"key"`
+}
+
+func (ref StorageObjectRef) valid() bool {
+	return ValidKey(ref.Collection, 48) && ValidKey(ref.Owner, 64) && ValidKey(ref.Key, 64)
+}
+
+type StorageWriteRequest struct {
+	Collection StorageCollection
+	Owner      string
+	Key        string
+	Revision   string
+	Value      json.RawMessage
+}
+
+type StorageDeleteRequest struct {
+	StorageObjectRef
+	Revision string `json:"revision"`
+}
+
+// ReadStorageObjects fetches a trusted list of references from one database
+// snapshot. Each found object occurs once in the order first requested.
+// Callers must authorize the references.
+func (s *Store) ReadStorageObjects(ctx context.Context, refs []StorageObjectRef) ([]StorageObject, error) {
+	if len(refs) > maxStorageBatch {
+		return nil, ErrInvalid
+	}
+	objects := make([]StorageObject, 0, len(refs))
+	if len(refs) == 0 {
+		return objects, nil
+	}
+	keys := make([]StorageObjectRef, 0, len(refs))
+	found := make(map[StorageObjectRef]StorageObject, len(refs))
+	args := make([]any, 0, 3*len(refs))
+	for _, ref := range refs {
+		if !ref.valid() {
+			return nil, ErrInvalid
+		}
+		if _, seen := found[ref]; seen {
+			continue
+		}
+		found[ref] = StorageObject{}
+		keys = append(keys, ref)
+		args = append(args, ref.Collection, ref.Owner, ref.Key)
+	}
+	tuples := strings.TrimSuffix(strings.Repeat("(?, ?, ?),", len(keys)), ",")
+	rows, err := s.db.QueryContext(ctx, `SELECT `+objectColumns+` FROM storage_objects
+		WHERE (collection_key, owner_id, object_key) IN (`+tuples+")", args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		object, err := scanObject(rows)
+		if err != nil {
+			return nil, err
+		}
+		found[StorageObjectRef{Collection: object.Collection, Owner: object.Owner, Key: object.Key}] = object
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for _, ref := range keys {
+		if object := found[ref]; object.Revision != "" {
+			objects = append(objects, object)
+		}
+	}
+	return objects, nil
+}
+
+// PutStorageObjects creates or conditionally updates a batch in one transaction.
+// Results follow input order. Every successful write receives a new revision.
+// This method uses trusted collections and owners supplied by the caller.
+func (s *Store) PutStorageObjects(ctx context.Context, inputs []StorageWriteRequest) ([]StorageObject, error) {
+	if len(inputs) > maxStorageBatch {
+		return nil, ErrInvalid
+	}
+	objects := make([]StorageObject, len(inputs))
+	if len(inputs) == 0 {
+		return objects, nil
+	}
+	targets := make([]storageBatchTarget, len(inputs))
+	var createOwners []string
+	for i, input := range inputs {
+		targets[i] = storageBatchTarget{StorageObjectRef{Collection: input.Collection.Key, Owner: input.Owner, Key: input.Key}, i}
+		if input.Revision == "" {
+			createOwners = append(createOwners, input.Owner)
+		}
+	}
+	if err := sortStorageTargets(targets); err != nil {
+		return nil, err
+	}
+	for _, input := range inputs {
+		if err := validateStorageWrite(input); err != nil {
+			return nil, err
+		}
+	}
+	slices.Sort(createOwners)
+	createOwners = slices.Compact(createOwners)
+	return InTx(ctx, s, func(tx *sql.Tx) ([]StorageObject, error) {
+		if err := lockStorageBatch(ctx, tx, targets); err != nil {
+			return nil, err
+		}
+		// Serialize creates with other writers enforcing the per-owner quota.
+		if err := lockAccounts(ctx, tx, createOwners...); err != nil {
+			return nil, err
+		}
+		for _, target := range targets {
+			object, err := putStorageObject(ctx, tx, inputs[target.inputIndex])
+			if err != nil {
+				return nil, err
+			}
+			objects[target.inputIndex] = object
+		}
+		return objects, nil
+	})
+}
+
+// DeleteStorageObjects conditionally deletes every object or leaves them all
+// unchanged. As with writes, callers must authorize collection and ownership.
+func (s *Store) DeleteStorageObjects(ctx context.Context, inputs []StorageDeleteRequest) error {
+	if len(inputs) > maxStorageBatch {
+		return ErrInvalid
+	}
+	if len(inputs) == 0 {
+		return nil
+	}
+	targets := make([]storageBatchTarget, len(inputs))
+	for i, input := range inputs {
+		if !validObjectRevision(input.Revision) {
+			return ErrInvalid
+		}
+		targets[i] = storageBatchTarget{input.StorageObjectRef, i}
+	}
+	if err := sortStorageTargets(targets); err != nil {
+		return err
+	}
+	_, err := InTx(ctx, s, func(tx *sql.Tx) (struct{}, error) {
+		if err := lockStorageBatch(ctx, tx, targets); err != nil {
+			return struct{}{}, err
+		}
+		for _, target := range targets {
+			result, err := tx.ExecContext(ctx, `DELETE FROM storage_objects
+				WHERE collection_key = ? AND owner_id = ? AND object_key = ? AND revision = ?`,
+				target.ref.Collection, target.ref.Owner, target.ref.Key, inputs[target.inputIndex].Revision)
+			if err := ChangedSave(result, err); err != nil {
+				return struct{}{}, err
+			}
+		}
+		return struct{}{}, nil
+	})
+	return err
+}
+
+type storageBatchTarget struct {
+	ref        StorageObjectRef
+	inputIndex int
+}
+
+func sortStorageTargets(targets []storageBatchTarget) error {
+	// Use primary-key order for both writes and deletes, regardless of request order.
+	slices.SortFunc(targets, func(a, b storageBatchTarget) int {
+		return cmp.Or(cmp.Compare(a.ref.Collection, b.ref.Collection), cmp.Compare(a.ref.Owner, b.ref.Owner),
+			cmp.Compare(a.ref.Key, b.ref.Key))
+	})
+	for i, target := range targets {
+		if !target.ref.valid() || i > 0 && targets[i-1].ref == target.ref {
+			return ErrInvalid
+		}
+	}
+	return nil
+}
+
+func lockStorageBatch(ctx context.Context, tx *sql.Tx, targets []storageBatchTarget) error {
+	previous := ""
+	for _, target := range targets {
+		collection := target.ref.Collection
+		if collection == previous {
+			continue
+		}
+		if err := lockStorageScope(ctx, tx, collection, false); err != nil {
+			return err
+		}
+		previous = collection
+	}
+	return nil
+}
+
+type storageBatch[T any] struct {
+	Objects []T `json:"objects"`
+}
+
+func (a *API) readStorageBatch(w http.ResponseWriter, r *http.Request, user Identity) error {
+	var input storageBatch[StorageObjectRef]
+	if err := ReadJSON(w, r, &input); err != nil {
+		return err
+	}
+	for i, ref := range input.Objects {
+		_, owner, err := a.storageAccess(user, ref, false)
+		if err != nil {
+			return err
+		}
+		input.Objects[i].Owner = owner
+	}
+	objects, err := a.store.ReadStorageObjects(r.Context(), input.Objects)
+	return Respond(w, storageBatch[StorageObject]{Objects: objects}, err)
+}
+
+type storageBatchWrite struct {
+	StorageObjectRef
+	Revision string          `json:"revision"`
+	Value    json.RawMessage `json:"value"`
+}
+
+func (a *API) writeStorageBatch(w http.ResponseWriter, r *http.Request, user Identity) error {
+	var input storageBatch[storageBatchWrite]
+	if err := ReadJSON(w, r, &input); err != nil {
+		return err
+	}
+	writes := make([]StorageWriteRequest, 0, len(input.Objects))
+	for _, item := range input.Objects {
+		collection, err := a.writableStorageRef(user, item.StorageObjectRef)
+		if err != nil {
+			return err
+		}
+		writes = append(writes, StorageWriteRequest{Collection: collection, Owner: user.ID, Key: item.Key,
+			Revision: item.Revision, Value: item.Value})
+	}
+	objects, err := a.store.PutStorageObjects(r.Context(), writes)
+	return Respond(w, storageBatch[StorageObject]{Objects: objects}, err)
+}
+
+func (a *API) deleteStorageBatch(w http.ResponseWriter, r *http.Request, user Identity) error {
+	var input storageBatch[StorageDeleteRequest]
+	if err := ReadJSON(w, r, &input); err != nil {
+		return err
+	}
+	for i, item := range input.Objects {
+		if _, err := a.writableStorageRef(user, item.StorageObjectRef); err != nil {
+			return err
+		}
+		input.Objects[i].Owner = user.ID
+	}
+	return emptyResponse(w, a.store.DeleteStorageObjects(r.Context(), input.Objects))
+}

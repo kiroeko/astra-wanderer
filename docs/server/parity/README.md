@@ -23,6 +23,16 @@
 
 实现时优先使用已有 Go 接口、MySQL 事务和消息入口。房间目录、分页、会话或资产能力由平台提供，具体玩法决定调用时机、数据和规则。验收覆盖实际调用入口和失败路径，进度以联测结果为准。
 
+## 已交付的能力
+
+| 行为 | 当前边界与验收 |
+| --- | --- |
+| 运行中修改房间标签与列表可见性 | 对照 Nakama `MatchLabelUpdate` 和 Colyseus CL-R13/CL-R14 的目录行为。双节点验证房主和运营权限、旧标签移除、新标签发现、创建重试与宿主租约。运行中调容另行跟踪。[目录入口](../../../server/platform/backend/room_listing.go) · [双节点回归](../../../server/platform/backend/room_listing_mysql_test.go) |
+| 存档批读、条件批写和批删 | 对照 `ReadStorageObjects`、`WriteStorageObjects`、`DeleteStorageObjects`。真实 MySQL 验证跨集合、权限、并发冲突及对象与索引整批回滚。当前使用集合权限。逐对象 ACL 和跨资源 `MultiUpdate` 仍待交付。[批量接口](../../../server/platform/backend/storage_batch.go) · [持久数据](../DATA.md) |
+| 单房间 Go 回调故障隔离 | 对照 Colyseus CL-R08 的异常隔离。房间报告故障原因并清理，另一房间继续工作。录制写入异常单独停止录制。回放可验证错误前已经写入的前缀。[故障回归](../../../server/platform/netcode/room_fault_test.go) |
+| 聊天历史双向分页与续读 | 对照 `ListChannelMessages`、`ChannelMessagesList`。双节点分别验证旧历史和新消息、跨频道游标无效、失去成员资格后不能继续读。[实现](../../../server/platform/backend/chat.go) · [联测](../../../server/scripts/test_mysql.py) |
+| 收件人批量删除通知 | 对照 `DeleteNotifications`。C# 验证另一玩家不能删除、收件人可批量删除且可重试。保留事件键以防重复交付恢复已删除消息。运营通知管理单独跟踪。[收件箱](../../../server/platform/backend/notifications.go) |
+
 ## 覆盖边界
 
 用两个仓库的固定 Git 对象反查了上述 RPC、实时字段和核心方法。每个入口都对应到明细，登记集合没有漏项或重名。后续更新上游版本时，应重新比较源码和明细中的入口名称，再核对新增行为、调用权限和失败语义。

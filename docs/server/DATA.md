@@ -81,6 +81,8 @@ MySQL 的 `save_version` 和 HTTP 的 `revision` 是同一个并发修订号。�
 
 `storage_objects` 以集合、账号和键唯一标识一个 JSON 对象，`format_version` 当前为 1。`revision` 是每次写入生成的修订字符串。条件修改与删除按完整主键和旧修订执行。重建同一个键会取得新的修订，之前的写入请求无法覆盖重建数据。分页按区分大小写的对象键向后读取。
 
+`POST /v1/storage/batch/read`、`/write` 和 `/delete` 接受 `{"objects":[…]}`，每项指定 `collection` 与 `key`。每批最多 64 项，并受 32 KiB 请求体上限约束。读操作可对公开集合提供 `owner_id`，同一对象只返回一次，缺失对象省略。写入包含 `value`，无 `revision` 时仅创建，否则按修订更新。删除要求 `revision`。读写响应使用 `objects`，删除返回 204。写删先校验所有项目的集合权限，随后在同一 MySQL 事务内修改对象及索引。一项修订冲突会回滚全批，客户端需重新读取当前修订。
+
 `live_topics` 保存大厅、个人通知和匹配及聊天频道的变化修订。通知或聊天写入在同一事务增加相应修订。每个宿主集中读取当前订阅的修订。业务记录和历史从各自查询接口恢复。
 
 `config_releases` 记录生效时间、稳定分桶比例、格式版本和 JSON 内容。发布由操作者与请求编号去重。`tournament_entries` 保存报名时间与胜场，身份和时序由数据库及权威战斗结果核对。赛事奖品使用 `tournament` 流水来源，关联同一个赛事编号。`platform_identities` 绑定平台身份与账号，`platform_purchases` 以渠道和订单编号记录已交付资产，流水来源为 `purchase`。

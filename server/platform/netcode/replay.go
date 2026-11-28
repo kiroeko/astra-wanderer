@@ -68,7 +68,7 @@ func newJournalWriter(room string, epoch uint64, options RoomOptions, frame Fram
 		return nil, nil
 	}
 	journal := &journalWriter{encoder: json.NewEncoder(stream), file: file}
-	if err := journal.encoder.Encode(journalHeader{
+	if err := journal.encode("write replay header", 0, journalHeader{
 		Version: ProtocolVersion, Config: options.Config, Initial: options.Initial, Digest: frameDigest(frame), Ruleset: options.Ruleset, RegionGrid: frame.RegionGrid,
 	}); err != nil {
 		if file != nil {
@@ -110,10 +110,15 @@ func (w *journalWriter) writeQueued() {
 }
 
 func (w *journalWriter) write(input TickInput, frame Frame) error {
-	if err := w.encoder.Encode(journalRecord{Input: &input, Digest: frameDigest(frame)}); err != nil {
+	if err := w.encode("write replay tick", input.Tick, journalRecord{Input: &input, Digest: frameDigest(frame)}); err != nil {
 		return fmt.Errorf("record tick %d: %w", input.Tick, err)
 	}
 	return nil
+}
+
+func (w *journalWriter) encode(operation string, tick Tick, value any) (err error) {
+	defer recoverRoomPanic(&err, &operation, tick)
+	return w.encoder.Encode(value)
 }
 
 func (w *journalWriter) finish(tick Tick) error {
@@ -121,7 +126,7 @@ func (w *journalWriter) finish(tick Tick) error {
 	if failure := w.failure.Load(); failure != nil {
 		return *failure
 	}
-	if err := w.encoder.Encode(journalRecord{End: &tick}); err != nil {
+	if err := w.encode("write replay footer", tick, journalRecord{End: &tick}); err != nil {
 		return fmt.Errorf("finish replay: %w", err)
 	}
 	return nil

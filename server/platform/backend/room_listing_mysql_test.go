@@ -1,0 +1,199 @@
+package backend
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/netcode"
+)
+
+func TestMySQLRoomListingUpdateAcrossHosts(t *testing.T) {
+	store := testStore(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	key := rand.Text() + rand.Text()
+	createHost := func() (*Rooms, *httptest.Server) {
+		t.Helper()
+		apiServer := httptest.NewUnstartedServer(nil)
+		t.Cleanup(apiServer.Close)
+		config := netcode.DefaultServerConfig(nil)
+		config.RequireReservations = true
+		network, err := netcode.NewServer(idleTransport{}, config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = network.Close() })
+		rooms, err := NewRooms(network, Node{
+			ID: rand.Text(), API: "http://" + apiServer.Listener.Addr().String(), UDP: "127.0.0.1:7000",
+		}, []Mode{{Key: "listing", Labels: []string{"phase", "zone"}, Options: netcode.RoomOptions{
+			Config:   netcode.DefaultRoomConfig(),
+			NewWorld: func([]byte) (netcode.World, error) { return idleWorld{}, nil },
+		}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := rooms.EnableCluster(ctx, store, key); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = rooms.ReleaseHost(context.Background()) })
+		api, err := NewAPI(store, rooms, APIOptions{Templates: []CharacterTemplate{
+			{Key: "fixture", Name: "Fixture", Initial: json.RawMessage(`{}`)},
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		apiServer.Config.Handler = api
+		apiServer.Start()
+		return rooms, apiServer
+	}
+	first, entry := createHost()
+	second, _ := createHost()
+	go func() { _ = second.network.Run(ctx) }()
+
+	login := func(role Role, scope string) Session {
+		t.Helper()
+		email, password := strings.ToLower(rand.Text())+"@example.test", rand.Text()
+		if _, err := store.CreateAccount(ctx, email, "Listing fixture", password, role); err != nil {
+			t.Fatal(err)
+		}
+		session, err := store.login(ctx, email, password, scope)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return session
+	}
+	owner, other, operator := login(Player, "game"), login(Player, "game"), login(Operator, "operator")
+	created := CreateRoom{Name: "Fixture room", Mode: "listing", Labels: map[string]string{"phase": "waiting", "zone": "east"}}
+	requestID := rand.Text()
+	room, err := second.create(ctx, owner.ID, created, requestID, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtimeRoom, ok := second.network.Room(room.ID)
+	if !ok {
+		t.Fatal("missing runtime room")
+	}
+	if err := runtimeRoom.SetAccepting(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	stale, err := second.Get(room.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	request := func(method, path, token, body string, want int, output any) {
+		t.Helper()
+		req, err := http.NewRequestWithContext(ctx, method, entry.URL+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := entry.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != want {
+			data, _ := io.ReadAll(resp.Body)
+			t.Fatalf("%s %s returned %d (want %d): %s", method, path, resp.StatusCode, want, data)
+		}
+		if output != nil {
+			if err := json.NewDecoder(resp.Body).Decode(output); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	listed := func(viewer Session, filter string, want bool) {
+		t.Helper()
+		var results []RoomView
+		request(http.MethodGet, "/v1/rooms?mode=listing"+filter, viewer.AccessToken, "", http.StatusOK, &results)
+		for _, item := range results {
+			if item.ID == room.ID {
+				if !want {
+					t.Fatalf("room %s should be excluded for %s", room.ID, filter)
+				}
+				return
+			}
+		}
+		if want {
+			t.Fatalf("room %s should be listed for %s", room.ID, filter)
+		}
+	}
+	revision := func() uint64 {
+		t.Helper()
+		var value uint64
+		if err := store.db.QueryRowContext(ctx, `SELECT revision FROM live_topics WHERE topic = ?`, roomTopic).Scan(&value); err != nil {
+			t.Fatal(err)
+		}
+		return value
+	}
+
+	route := "/v1/rooms/" + room.ID + "/listing"
+	adminRoute := "/v1/admin/rooms/" + room.ID + "/listing"
+	listed(other, "&label.phase=waiting", true)
+	request(http.MethodPatch, route, other.AccessToken, `{"labels":{"phase":"playing"}}`, http.StatusForbidden, nil)
+	request(http.MethodPatch, route, owner.AccessToken, `{"labels":{"undeclared":"value"}}`, http.StatusBadRequest, nil)
+	request(http.MethodPatch, route, owner.AccessToken, `{}`, http.StatusBadRequest, nil)
+	before := revision()
+	var updated RoomView
+	request(http.MethodPatch, route, owner.AccessToken, `{"labels":{"phase":"playing"}}`, http.StatusOK, &updated)
+	if updated.ID != room.ID || updated.Accepting || updated.Labels["phase"] != "playing" || len(updated.Labels) != 1 {
+		t.Fatalf("listing update changed room identity, admission, or failed to replace labels: %+v", updated)
+	}
+	if revision() != before+1 {
+		t.Fatal("room topic was not advanced with the listing")
+	}
+	request(http.MethodPatch, route, owner.AccessToken, `{"labels":{"phase":"playing"}}`, http.StatusOK, nil)
+	if revision() != before+1 {
+		t.Fatal("same update caused a second directory notification")
+	}
+	// A maintenance tick can hold a view sampled before the listing edit.
+	if err := second.directory.update(ctx, stale); err != nil {
+		t.Fatal(err)
+	}
+	listed(other, "&label.phase=waiting", false)
+	listed(other, "&label.zone=east", false)
+	listed(other, "&label.phase=playing", true)
+	listed(other, "&label.phase=playing&min_seats=1", false)
+	replayed, err := first.Create(ctx, owner.ID, created, requestID)
+	if err != nil || replayed.ID != room.ID || replayed.Labels["phase"] != "playing" {
+		t.Fatalf("original create key did not return the current listing of the same room: %+v, %v", replayed, err)
+	}
+	changedRequest := created
+	changedRequest.Labels = updated.Labels
+	if _, err := first.Create(ctx, owner.ID, changedRequest, requestID); !errors.Is(err, ErrConflict) {
+		t.Fatalf("create key was accepted with different creation fields: %v", err)
+	}
+	if _, err := second.create(ctx, owner.ID, created, requestID, false); err != nil {
+		t.Fatalf("original create key failed on the owner node: %v", err)
+	}
+
+	request(http.MethodPatch, adminRoute, operator.AccessToken, `{"unlisted":true}`, http.StatusOK, nil)
+	listed(other, "", false)
+	listed(other, "&label.phase=playing", false)
+	listed(owner, "&label.phase=playing", true)
+	request(http.MethodGet, "/v1/rooms/"+room.ID, other.AccessToken, "", http.StatusOK, &updated)
+	if !updated.Unlisted || updated.Labels["phase"] != "playing" {
+		t.Fatalf("direct lookup lost listing state: %+v", updated)
+	}
+	request(http.MethodPatch, route, owner.AccessToken, `{"labels":{},"unlisted":false}`, http.StatusOK, nil)
+	listed(other, "", true)
+	listed(other, "&label.phase=playing", false)
+
+	if _, err := store.db.ExecContext(ctx, `UPDATE room_hosts SET lease_until = UTC_TIMESTAMP(6) - INTERVAL 1 SECOND WHERE id = ?`, second.node.ID); err != nil {
+		t.Fatal(err)
+	}
+	_, err = second.UpdateListing(ctx, room.ID, owner.ID, false, RoomListingUpdate{Labels: map[string]string{"phase": "expired"}})
+	if !errors.Is(err, errHostUnavailable) {
+		t.Fatalf("expired host was able to update the listing: %v", err)
+	}
+}

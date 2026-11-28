@@ -155,7 +155,7 @@ func newRoom(name string, options RoomOptions) (*Room, error) {
 	}
 	journal, err := newJournalWriter(name, epoch, options, initial)
 	if err != nil {
-		return nil, errors.Join(err, world.Close())
+		return nil, errors.Join(err, closeWorld(world))
 	}
 	room := &Room{
 		name: name, epoch: epoch, config: options.Config, stateContracts: contracts,
@@ -230,6 +230,8 @@ func (r *Room) submit(input roomInput) bool {
 func (r *Room) run(ctx context.Context) {
 	var err error
 	defer func() { r.finish(err) }()
+	operation := "run room"
+	defer recoverRoomPanic(&err, &operation, 0)
 	interval := time.Second / time.Duration(r.config.TicksPerSecond)
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
@@ -242,9 +244,11 @@ func (r *Room) run(ctx context.Context) {
 			// Catch up a short scheduling delay while keeping the simulated delta fixed.
 			now := time.Now()
 			for steps := 0; steps < 4 && !now.Before(deadline); steps++ {
+				operation = "check room activity"
 				if r.active != nil && !r.active() {
 					return
 				}
+				operation = "run room"
 				started := time.Now()
 				if err = r.advance(ctx); err != nil {
 					return
@@ -319,7 +323,7 @@ func (r *Room) finish(err error) {
 			err = errors.Join(err, r.journal.file.Close())
 		}
 	}
-	err = errors.Join(err, r.world.Close())
+	err = errors.Join(err, closeWorld(r.world))
 	if err != nil {
 		r.err.Store(&err)
 	}
@@ -409,8 +413,10 @@ func (r *Room) join(in roomInput, join *wire.Join, input *TickInput) error {
 	return nil
 }
 
-func (r *Room) advance(ctx context.Context) error {
+func (r *Room) advance(ctx context.Context) (advanceErr error) {
 	input := TickInput{Tick: r.tick + 1, ChunkChanges: r.nextChunks}
+	operation := "prepare room tick"
+	defer recoverRoomPanic(&advanceErr, &operation, input.Tick)
 	if state := r.worldState.Load(); state != nil && state.Revision > r.stateRevision {
 		input.WorldState = state
 		r.stateRevision = state.Revision
@@ -463,10 +469,12 @@ func (r *Room) advance(ctx context.Context) error {
 		}
 		return 0
 	})
+	operation = "step world"
 	frame, err := r.world.Step(input, r.latest)
 	if err != nil {
 		return fmt.Errorf("step world at tick %d: %w", input.Tick, err)
 	}
+	operation = "validate world output"
 	frame, err = normalizeFrame(frame, input, r.config)
 	if err != nil {
 		return err
@@ -480,16 +488,19 @@ func (r *Room) advance(ctx context.Context) error {
 	if hasEvents {
 		batch = RoomEvents{Room: r.name, Epoch: r.epoch, Tick: input.Tick, OccurredAt: time.Now().UTC(), Members: r.Members(), Events: frame.Events}
 		if r.commitEvents != nil {
+			operation = "commit room events"
 			if err := r.commitEvents(ctx, batch); err != nil {
 				return fmt.Errorf("commit events at tick %d: %w", input.Tick, err)
 			}
 		}
 	}
 	if r.journal != nil {
+		operation = "record room tick"
 		if err := r.journal.append(input, frame); err != nil {
 			return err
 		}
 	}
+	operation = "apply world frame"
 	r.tick = input.Tick
 	frame.Records = r.latest.append(r.tick, frame)
 	for index := range frame.Actors {
@@ -499,10 +510,12 @@ func (r *Room) advance(ctx context.Context) error {
 		}
 	}
 	if hasEvents && r.observe != nil {
+		operation = "observe room events"
 		if err := r.observe(batch); err != nil {
 			return fmt.Errorf("observe events at tick %d: %w", r.tick, err)
 		}
 	}
+	operation = "publish room frame"
 	for i, command := range input.Commands {
 		code := wire.ResultCode_RESULT_CODE_REJECTED
 		if frame.CommandApplied[i] {
@@ -512,8 +525,10 @@ func (r *Room) advance(ctx context.Context) error {
 	}
 	r.publish(ids, frame)
 	if catalog, ok := r.world.(ChunkWorld); ok {
+		operation = "update room chunk activity"
 		r.nextChunks = r.chunkActivity.update(r, catalog, ids, frame.Actors)
 	}
+	operation = "sample room telemetry"
 	r.regionTelemetry.sample(r, frame, ids)
 	return nil
 }

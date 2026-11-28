@@ -195,8 +195,26 @@ func (d *roomDirectory) room(ctx context.Context, id string) (RoomView, error) {
 	return scanRoom(d.store.db.QueryRowContext(ctx, `SELECT r.snapshot`+liveRoom+` AND r.id = ?`, id))
 }
 
-func (d *roomDirectory) byRequest(ctx context.Context, owner, request string) (RoomView, error) {
-	return scanRoom(d.store.db.QueryRowContext(ctx, `SELECT r.snapshot`+liveRoom+` AND r.owner_id = ? AND r.request_id = ?`, owner, request))
+func (d *roomDirectory) byRequest(ctx context.Context, owner, requestID string, request CreateRoom) (RoomView, error) {
+	var snapshot, original []byte
+	err := d.store.db.QueryRowContext(ctx, `SELECT r.snapshot, r.create_request`+liveRoom+
+		` AND r.owner_id = ? AND r.request_id = ?`, owner, requestID).Scan(&snapshot, &original)
+	if IsMissing(err) {
+		return RoomView{}, ErrNotFound
+	}
+	if err != nil {
+		return RoomView{}, err
+	}
+	var created CreateRoom
+	if err := json.Unmarshal(original, &created); err != nil {
+		return RoomView{}, err
+	}
+	if !sameRoomRequest(request, created) {
+		return RoomView{}, ErrConflict
+	}
+	var room RoomView
+	err = json.Unmarshal(snapshot, &room)
+	return room, err
 }
 
 func scanRoom(row rowScanner) (RoomView, error) {
@@ -216,6 +234,14 @@ func (d *roomDirectory) publish(ctx context.Context, view RoomView, requestID st
 	data, err := json.Marshal(view)
 	if err != nil {
 		return err
+	}
+	var original any
+	if requestID != "" {
+		request, err := json.Marshal(view.CreateRoom)
+		if err != nil {
+			return err
+		}
+		original = string(request)
 	}
 	_, err = InTx(ctx, d.store, func(tx *sql.Tx) (struct{}, error) {
 		var count string
@@ -239,9 +265,10 @@ func (d *roomDirectory) publish(ctx context.Context, view RoomView, requestID st
 				return struct{}{}, netcode.ErrRoomBusy
 			}
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO hosted_rooms (id, host_id, owner_id, mode_key, parent_room_id, world_id, request_id, unlisted, snapshot)
-			VALUES (?, ?, ?, ?, NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), ?, ?)`, view.ID, d.node.ID, view.Owner, view.Mode,
-			view.ParentRoom, view.WorldID, requestID, view.Unlisted, string(data))
+		_, err := tx.ExecContext(ctx, `INSERT INTO hosted_rooms (id, host_id, owner_id, mode_key, parent_room_id, world_id,
+			request_id, create_request, unlisted, snapshot)
+			VALUES (?, ?, ?, ?, NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), ?, ?, ?)`, view.ID, d.node.ID, view.Owner, view.Mode,
+			view.ParentRoom, view.WorldID, requestID, original, view.Unlisted, string(data))
 		if err != nil {
 			return struct{}{}, DuplicateRecord(err)
 		}
@@ -251,12 +278,19 @@ func (d *roomDirectory) publish(ctx context.Context, view RoomView, requestID st
 }
 
 func (d *roomDirectory) update(ctx context.Context, view RoomView) error {
-	data, err := json.Marshal(view)
+	// Refresh views may predate a listing update. Only write fields that the
+	// simulation produces so a stale view cannot restore old discovery data.
+	data, err := json.Marshal(map[string]any{
+		"accepting": view.Accepting, "capacity": view.Capacity, "connected": view.Connected,
+		"reconnecting": view.Reconnecting, "reserved": view.Reserved,
+	})
 	if err != nil {
 		return err
 	}
-	result, err := d.store.db.ExecContext(ctx, `UPDATE hosted_rooms r JOIN room_hosts h ON h.id = r.host_id SET r.snapshot = ?
-		WHERE r.id = ? AND h.id = ? AND h.incarnation = ? AND r.snapshot <> CAST(? AS JSON)`,
+	result, err := d.store.db.ExecContext(ctx, `UPDATE hosted_rooms r JOIN room_hosts h ON h.id = r.host_id
+		SET r.snapshot = JSON_MERGE_PATCH(r.snapshot, CAST(? AS JSON))
+		WHERE r.id = ? AND h.id = ? AND h.incarnation = ? AND h.lease_until > UTC_TIMESTAMP(6)
+		AND NOT JSON_CONTAINS(r.snapshot, CAST(? AS JSON))`,
 		string(data), view.ID, d.node.ID, d.incarnation, string(data))
 	return markLiveChange(ctx, d.store.db, roomTopic, result, err)
 }

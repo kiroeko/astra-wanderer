@@ -246,31 +246,47 @@ func (c RoomConfig) validate() error {
 	return nil
 }
 
-func prepareWorld(config RoomConfig, initial []byte, factory WorldFactory) (World, Frame, error) {
+func prepareWorld(config RoomConfig, initial []byte, factory WorldFactory) (_ World, frame Frame, err error) {
 	if factory == nil || len(initial) > MaxInitialBytes {
 		return nil, Frame{}, errors.New("world factory and valid initial data are required")
 	}
-	world, err := factory(slices.Clone(initial))
+	var world World
+	defer func() {
+		if err != nil && world != nil {
+			err = errors.Join(err, closeWorld(world))
+		}
+	}()
+	operation := "create world"
+	defer recoverRoomPanic(&err, &operation, 0)
+	created, err := factory(slices.Clone(initial))
 	if err != nil {
 		return nil, Frame{}, err
 	}
+	world = created
 	if world == nil {
 		return nil, Frame{}, errors.New("world factory returned nil")
 	}
-	if adjustable, ok := world.(interface{ SetTickRate(uint32) error }); ok && world.TickRate() != config.TicksPerSecond {
+	operation = "check world tick rate"
+	rate := world.TickRate()
+	if adjustable, ok := world.(interface{ SetTickRate(uint32) error }); ok && rate != config.TicksPerSecond {
+		operation = "set world tick rate"
 		if err := adjustable.SetTickRate(config.TicksPerSecond); err != nil {
-			return nil, Frame{}, errors.Join(err, world.Close())
+			return nil, Frame{}, err
 		}
+		operation = "check world tick rate"
+		rate = world.TickRate()
 	}
-	if world.TickRate() != config.TicksPerSecond {
-		return nil, Frame{}, errors.Join(errors.New("world tick rate differs from room tick rate"), world.Close())
+	if rate != config.TicksPerSecond {
+		return nil, Frame{}, errors.New("world tick rate differs from room tick rate")
 	}
-	frame, err := world.InitialFrame()
+	operation = "initialize world frame"
+	frame, err = world.InitialFrame()
 	if err == nil && frame.RegionGrid != nil {
 		err = errors.New("the room sets RegionGrid from RegionalWorld.RecordGrid")
 	}
 	if err == nil {
 		if regional, ok := world.(RegionalWorld); ok {
+			operation = "initialize regional grid"
 			grid := regional.RecordGrid()
 			if err = grid.Validate(); err == nil {
 				frame.RegionGrid = &grid
@@ -278,13 +294,14 @@ func prepareWorld(config RoomConfig, initial []byte, factory WorldFactory) (Worl
 		}
 	}
 	if err == nil {
+		operation = "validate initial frame"
 		frame, err = normalizeFrame(frame, TickInput{}, config)
 	}
 	if err == nil {
 		err = newRegionIndex(frame.RegionGrid).validate(frame)
 	}
 	if err != nil {
-		return nil, Frame{}, errors.Join(err, world.Close())
+		return nil, Frame{}, err
 	}
 	return world, frame, nil
 }

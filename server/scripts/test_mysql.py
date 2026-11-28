@@ -587,11 +587,23 @@ def check_guilds(entry, host):
     active = request(host, "/v1/guilds/current", token=friend)["guild"]
     if active["size"] != 3 or {member["role"] for member in active["members"]} != {"owner", "officer", "member"}:
         raise RuntimeError("guild membership or roles were not shared across hosts")
-    message = request(entry, chat, {"body": "Private guild chat"}, guest, request_key="guild-invitee-chat")
-    if request(host, chat, token=friend) != [message]:
-        raise RuntimeError("members did not receive the durable guild channel history")
+    empty = request(host, chat, token=friend)
+    if empty["messages"] or not empty["newer"]:
+        raise RuntimeError("empty guild history did not supply a resume cursor")
+    messages = [request(entry, chat, {"body": f"Private guild chat {i}"}, guest, request_key=f"guild-invitee-chat-{i}")
+                for i in range(3)]
+    tail = request(host, chat + "?limit=1", token=friend)
+    previous = request(entry, chat + "?limit=2&before=" + tail["older"], token=friend)
+    resumed = request(host, chat + "?limit=2&after=" + previous["newer"], token=friend)
+    first = request(host, chat + "?limit=1&after=" + empty["newer"], token=friend)
+    idle = request(host, chat + "?after=" + tail["newer"], token=friend)
+    if (tail["messages"] != messages[2:] or previous["messages"] != messages[:2] or resumed["messages"] != messages[2:]
+            or first["messages"] != messages[:1] or idle != {"messages": [], "newer": tail["newer"]}):
+        raise RuntimeError("cross-node guild history cursor drift, duplication or ordering mismatch")
+    expect_http(400, lambda: request(host, "/v1/chat/world/global?after=" + tail["newer"], token=friend))
+    expect_http(400, lambda: request(host, chat + "?before=" + tail["older"] + "&after=" + tail["newer"], token=friend))
     request(host, path + f"/members/{c['account_id']}", token=guest, method="DELETE")
-    expect_http(403, lambda: request(host, chat, token=guest))
+    expect_http(403, lambda: request(host, chat + "?after=" + tail["newer"], token=guest))
     expect_http(403, lambda: request(host, path, token=friend, method="DELETE"))
     request(entry, path, token=owner, method="DELETE")
     if request(host, "/v1/guilds/current", token=friend)["guild"] is not None:

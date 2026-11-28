@@ -90,14 +90,15 @@ type JoinGrant struct {
 }
 
 type roomInstance struct {
-	room       *netcode.Room
-	definition CreateRoom
-	owner      string
-	requestID  string
-	matchRoom  bool
-	parentRoom string
-	worldID    string
-	idleSince  time.Time
+	room          *netcode.Room
+	definition    CreateRoom
+	createRequest CreateRoom
+	owner         string
+	requestID     string
+	matchRoom     bool
+	parentRoom    string
+	worldID       string
+	idleSince     time.Time
 }
 
 type placement struct {
@@ -221,7 +222,7 @@ func (r *Rooms) createRoom(ctx context.Context, owner string, request CreateRoom
 		if item.owner == owner && item.parentRoom == "" {
 			count++
 			if requestID != "" && requestID == item.requestID {
-				if !sameRoomRequest(request, item.definition) {
+				if !sameRoomRequest(request, item.createRequest) {
 					return RoomView{}, ErrConflict
 				}
 				return r.view(item), nil
@@ -268,7 +269,7 @@ func (r *Rooms) createRoom(ctx context.Context, owner string, request CreateRoom
 	if err != nil {
 		return RoomView{}, err
 	}
-	item := roomInstance{room: room, definition: request, owner: owner, requestID: requestID,
+	item := roomInstance{room: room, definition: request, createRequest: request, owner: owner, requestID: requestID,
 		matchRoom: matchRoom, parentRoom: parent, worldID: saved.ID, idleSince: time.Now()}
 	r.items[room.Name()] = item
 	view := r.view(item)
@@ -318,11 +319,7 @@ func reopenWorld(prior RoomView, request CreateRoom) (RoomView, error) {
 }
 
 func (r *Rooms) previousRoom(ctx context.Context, owner, requestID string, request CreateRoom) (RoomView, error) {
-	prior, err := r.directory.byRequest(ctx, owner, requestID)
-	if err == nil && !sameRoomRequest(prior.CreateRoom, request) {
-		return RoomView{}, ErrConflict
-	}
-	return prior, err
+	return r.directory.byRequest(ctx, owner, requestID, request)
 }
 
 func (r *Rooms) List(viewer, mode string, all bool) []RoomView {
@@ -356,7 +353,7 @@ func (r *Rooms) lookup(ctx context.Context, id string) (RoomView, error) {
 	}
 	view, err := r.directory.room(ctx, id)
 	if err == nil && view.Node.ID == r.node.ID {
-		return r.Get(id)
+		return r.withLocalOccupancy(view)
 	}
 	return view, err
 }
@@ -372,7 +369,7 @@ func (r *Rooms) browse(ctx context.Context, viewer, mode string) ([]RoomView, er
 	rooms := views[:0]
 	for _, view := range views {
 		if view.Node.ID == r.node.ID {
-			view, err = r.Get(view.ID)
+			view, err = r.withLocalOccupancy(view)
 			if err != nil {
 				continue
 			}
@@ -382,6 +379,17 @@ func (r *Rooms) browse(ctx context.Context, viewer, mode string) ([]RoomView, er
 	return rooms, nil
 }
 
+func (r *Rooms) withLocalOccupancy(view RoomView) (RoomView, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	item, found := r.items[view.ID]
+	if !found || item.room.Closed() {
+		return RoomView{}, ErrNotFound
+	}
+	// Keep the discovery data from the same SQL snapshot as the filter.
+	return r.withOccupancy(view, item.room), nil
+}
+
 func (r *Rooms) Draining() bool {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -389,14 +397,19 @@ func (r *Rooms) Draining() bool {
 }
 
 func (r *Rooms) view(item roomInstance) RoomView {
-	occupancy := item.room.Occupancy()
 	definition := item.definition
 	definition.Labels = maps.Clone(definition.Labels)
-	return RoomView{
+	return r.withOccupancy(RoomView{
 		ID: item.room.Name(), CreateRoom: definition, Owner: item.owner, ParentRoom: item.parentRoom, WorldID: item.worldID, Node: r.node,
-		Capacity: occupancy.Capacity, Connected: occupancy.Connected, Reserved: occupancy.Reserved,
-		Reconnecting: occupancy.Reconnecting, Accepting: occupancy.Accepting && !r.draining && r.LeaseActive(),
-	}
+	}, item.room)
+}
+
+func (r *Rooms) withOccupancy(view RoomView, room *netcode.Room) RoomView {
+	occupancy := room.Occupancy()
+	view.Capacity, view.Connected, view.Reserved = occupancy.Capacity, occupancy.Connected, occupancy.Reserved
+	view.Reconnecting = occupancy.Reconnecting
+	view.Accepting = occupancy.Accepting && !r.draining && r.LeaseActive()
+	return view
 }
 
 func (r *Rooms) Reserve(ctx context.Context, roomID string, characters []Character) ([]JoinGrant, error) {
@@ -467,7 +480,7 @@ func (r *Rooms) Reserve(ctx context.Context, roomID string, characters []Charact
 		return nil, err
 	}
 	r.mu.RLock()
-	view := r.view(item)
+	view := r.view(r.items[roomID])
 	r.mu.RUnlock()
 	grants := make([]JoinGrant, len(reserved))
 	for index, seat := range reserved {
