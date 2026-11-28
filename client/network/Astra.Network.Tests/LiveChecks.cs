@@ -122,10 +122,22 @@ internal static class LiveChecks
         Require((await owner.MatchAsync("arena", "", a.Id, stop: stop, options: oneWay)).State == "queued",
             "An incoming ticket accepted only in one direction matched.");
         await owner.CancelMatchAsync(stop);
-        Require((await owner.MatchAsync("arena", "", a.Id, stop: stop, options: teammate)).Grant?.Room.Labels?["purpose"] == "practice",
-            "The matched room did not retain its compatible labels.");
-        await WaitFor(directory, BackendChange.Matchmaking);
-        Require((await observer.CurrentMatchAsync(stop)).State == "matched", "The matched ticket was unavailable after its live signal.");
+        var submitted = await owner.MatchAsync("arena", "", a.Id, stop: stop, options: teammate);
+        Require(submitted.State is "queued" or "matched", $"Compatible ticket entered state {submitted.State}.");
+        BackendMatch completed;
+        do
+        {
+            await WaitFor(directory, BackendChange.Matchmaking);
+            completed = await observer.CurrentMatchAsync(stop);
+            Require(completed.Id == waiting.Id && (completed.State is "queued" or "matched"),
+                $"The match signal led to another ticket or unexpected state {completed.State}.");
+        }
+        while (completed.State == "queued");
+        var ownerMatch = await owner.CurrentMatchAsync(stop);
+        Require(ownerMatch.Id == submitted.Id && ownerMatch.Grant is { } firstGrant &&
+            completed.Grant is { } secondGrant && firstGrant.Room.Id == secondGrant.Room.Id &&
+            firstGrant.Room.Labels?.GetValueOrDefault("purpose") == "practice",
+            "The confirmed tickets did not share the room with their compatible labels.");
         var title = JsonSerializer.SerializeToElement($"Scout-{Guid.NewGuid():N}");
         var search = new BackendStorageQuery("title", title, Limit: 1);
         await owner.WriteStorageAsync("profile", "a", JsonSerializer.SerializeToElement(new { title }), stop: stop);
