@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/liveops/announcements"
 )
 
 // ErrAccountDeletionPending tells the durable worker to retry after room and
@@ -368,8 +370,10 @@ func purgeAccountCommunication(ctx context.Context, tx *sql.Tx, account string, 
 		`DELETE FROM friend_requests WHERE sender_id = $1 OR target_id = $1`,
 		`DELETE FROM friendships WHERE first_id = $1 OR second_id = $1`,
 		`DELETE FROM account_blocks WHERE blocker_id = $1 OR target_id = $1`,
-		`DELETE FROM announcements WHERE account_id = $1`,
 	}, account); err != nil {
+		return err
+	}
+	if err := announcements.DeleteRecipient(ctx, tx, account); err != nil {
 		return err
 	}
 	// Social notices can copy the sender's name into another inbox. Trade

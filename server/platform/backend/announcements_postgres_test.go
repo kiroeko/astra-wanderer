@@ -3,12 +3,18 @@ package backend
 import (
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/liveops/announcements"
 )
+
+const expectedAnnouncementBatch = 128
 
 func TestPostgresAnnouncementPublishAcrossHosts(t *testing.T) {
 	store, peer := testPostgresStore(t), testPostgresStore(t)
@@ -19,7 +25,7 @@ func TestPostgresAnnouncementPublishAcrossHosts(t *testing.T) {
 	first := announcementTestAPI(t, store)
 	second := announcementTestAPI(t, peer)
 	path := "/v1/admin/announcements"
-	body, err := json.Marshal(announcementRequest{Audience: "account", AccountID: recipient.ID, Title: "维护通知", Body: "玩家可见内容"})
+	body, err := json.Marshal(announcements.Request{Audience: "account", AccountID: recipient.ID, Title: "维护通知", Body: "玩家可见内容"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -27,6 +33,7 @@ func TestPostgresAnnouncementPublishAcrossHosts(t *testing.T) {
 	requireAnnouncementStatus(t, announcementTestRequest(ctx, first, operator.AccessToken, "POST", path, "one", body), http.StatusForbidden)
 	requireAnnouncementStatus(t, announcementTestRequest(ctx, first, admin.AccessToken, "POST", path, "", body), http.StatusBadRequest)
 	requireAnnouncementStatus(t, announcementTestRequest(ctx, first, admin.AccessToken, "POST", path, "wrong", []byte(`{"audience":"all","account_id":"extra","title":"test","body":"test"}`)), http.StatusBadRequest)
+	requireAnnouncementStatus(t, announcementTestRequest(ctx, first, admin.AccessToken, "POST", path, "wrong", []byte(`{"audience":"account","account_id":"bad account","title":"test","body":"test"}`)), http.StatusBadRequest)
 
 	results := make(chan *httptest.ResponseRecorder, 2)
 	for _, host := range []*API{first, second} {
@@ -52,7 +59,7 @@ func TestPostgresAnnouncementPublishAcrossHosts(t *testing.T) {
 		announcementTestRequest(ctx, second, admin.AccessToken, "POST", path, "two", body), http.StatusCreated)
 	page := announcementTestRequest(ctx, second, operator.AccessToken, "GET", path+"?limit=1", "", nil)
 	requireAnnouncementStatus(t, page, http.StatusOK)
-	var list announcementPage
+	var list announcements.Page
 	if err := json.Unmarshal(page.Body.Bytes(), &list); err != nil || len(list.Announcements) != 1 ||
 		list.Announcements[0].ID != next.ID || list.Next != next.ID {
 		t.Fatalf("incorrect first page: %s (%v)", page.Body, err)
@@ -63,18 +70,27 @@ func TestPostgresAnnouncementPublishAcrossHosts(t *testing.T) {
 		t.Fatalf("incorrect second page: %s (%v)", page.Body, err)
 	}
 	requireAnnouncementStatus(t, announcementTestRequest(ctx, second, operator.AccessToken, "GET", path+"/0", "", nil), http.StatusBadRequest)
+	requireAnnouncementStatus(t, announcementTestRequest(ctx, second, operator.AccessToken, "GET", path+"/9223372036854775807", "", nil), http.StatusNotFound)
+	requireAnnouncementStatus(t, announcementTestRequest(ctx, second, operator.AccessToken, "GET", path+"?limit=101", "", nil), http.StatusBadRequest)
 
 	deliverTestAnnouncements(t, peer)
 	id, _ := parseOperatorInboxID(created.ID)
-	complete, err := store.announcement(ctx, id)
+	complete, err := announcements.Get(ctx, store.db, id)
 	if err != nil || complete.Status != "complete" || complete.Delivered != 1 || complete.CompletedAt == nil {
 		t.Fatalf("incorrect completed state: %+v (%v)", complete, err)
 	}
 	notices, err := store.Notifications(ctx, recipient.ID, 0, true)
-	if err != nil || len(notices) != 2 || notices[0].Kind != announcementKind {
+	if err != nil || len(notices) != 2 || notices[0].Kind != "announcement" {
 		t.Fatalf("unexpected recipient notices: %+v (%v)", notices, err)
 	}
-	var notice announcementNotice
+	var notice struct {
+		FormatVersion uint32 `json:"format_version"`
+		Data          struct {
+			ID    string `json:"announcement_id"`
+			Title string `json:"title"`
+			Body  string `json:"body"`
+		} `json:"data"`
+	}
 	if err := json.Unmarshal(notices[0].Data, &notice); err != nil || notice.FormatVersion != 1 ||
 		notice.Data.ID != created.ID || notice.Data.Title != created.Title || notice.Data.Body != published.Body {
 		t.Fatalf("unexpected announcement envelope: %+v (%v)", notice, err)
@@ -88,6 +104,16 @@ func TestPostgresAnnouncementPublishAcrossHosts(t *testing.T) {
 	if err != nil || auditCount != 1 || privateContentCount != 0 {
 		t.Fatalf("incorrect publish audit: count=%d private=%d (%v)", auditCount, privateContentCount, err)
 	}
+
+	execAccountPurgeFixture(t, store, `UPDATE accounts SET deletion_requested_at = statement_timestamp() WHERE id = $1`, recipient.ID)
+	if _, err := InTx(ctx, store, func(tx *sql.Tx) (struct{}, error) {
+		return struct{}{}, purgeAccountData(ctx, tx, recipient.ID, nil)
+	}); err != nil {
+		t.Fatalf("purge announcement recipient: %v", err)
+	}
+	if _, err := announcements.Get(ctx, peer.db, id); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("purge should remove direct announcement history: %v", err)
+	}
 }
 
 func TestPostgresAnnouncementBroadcastResumesFromBoundedBatch(t *testing.T) {
@@ -97,11 +123,11 @@ func TestPostgresAnnouncementBroadcastResumesFromBoundedBatch(t *testing.T) {
 	prefix := strings.ToLower(rand.Text()) + "-"
 	if _, err := store.db.ExecContext(ctx, `INSERT INTO accounts (id, email, display_name, password_hash)
 		SELECT $1 || n::text, $1 || n::text || '@example.test', '测试账号', '\x00'::bytea
-		FROM generate_series(1, $2) n`, prefix, 2*announcementBatchSize); err != nil {
+		FROM generate_series(1, $2) n`, prefix, 2*expectedAnnouncementBatch); err != nil {
 		t.Fatal(err)
 	}
 	created, err := store.publishAnnouncement(ctx, admin.ID, "broadcast",
-		announcementRequest{Audience: "all", Title: "更新公告", Body: "测试批次和恢复"})
+		announcements.Request{Audience: "all", Title: "更新公告", Body: "测试批次和恢复"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,8 +137,8 @@ func TestPostgresAnnouncementBroadcastResumesFromBoundedBatch(t *testing.T) {
 	if err != nil || !work {
 		t.Fatalf("first batch did not complete: worked=%v (%v)", work, err)
 	}
-	progress, err := peer.announcement(ctx, id)
-	if err != nil || progress.Status != "sending" || progress.Delivered != announcementBatchSize {
+	progress, err := announcements.Get(ctx, peer.db, id)
+	if err != nil || progress.Status != "sending" || progress.Delivered != expectedAnnouncementBatch {
 		t.Fatalf("first batch was not bounded or durable: %+v (%v)", progress, err)
 	}
 
@@ -144,8 +170,8 @@ func TestPostgresAnnouncementBroadcastResumesFromBoundedBatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	deliverTestAnnouncements(t, peer)
-	complete, err := store.announcement(ctx, id)
-	if err != nil || complete.Status != "complete" || complete.Delivered <= 2*announcementBatchSize || complete.CompletedAt == nil {
+	complete, err := announcements.Get(ctx, store.db, id)
+	if err != nil || complete.Status != "complete" || complete.Delivered <= 2*expectedAnnouncementBatch || complete.CompletedAt == nil {
 		t.Fatalf("replacement did not finish broadcast: %+v (%v)", complete, err)
 	}
 
@@ -170,7 +196,7 @@ func TestPostgresAnnouncementRollbackLeavesBatchQueued(t *testing.T) {
 	admin := roomTestSession(t, ctx, store, Admin, "operator")
 	recipient := roomTestSession(t, ctx, store, Player, "game")
 	created, err := store.publishAnnouncement(ctx, admin.ID, "rollback",
-		announcementRequest{Audience: "account", AccountID: recipient.ID, Title: "批次失败测试", Body: "从持久进度恢复"})
+		announcements.Request{Audience: "account", AccountID: recipient.ID, Title: "批次失败测试", Body: "从持久进度恢复"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,7 +214,7 @@ func TestPostgresAnnouncementRollbackLeavesBatchQueued(t *testing.T) {
 		t.Fatalf("expected deliberate inbox update failure, got %v", err)
 	}
 	id, _ := parseOperatorInboxID(created.ID)
-	item, err := replacement.announcement(ctx, id)
+	item, err := announcements.Get(ctx, replacement.db, id)
 	if err != nil || item.Status != "queued" || item.Delivered != 0 {
 		t.Fatalf("failed inbox batch advanced job state: %+v (%v)", item, err)
 	}
@@ -200,7 +226,7 @@ func TestPostgresAnnouncementRollbackLeavesBatchQueued(t *testing.T) {
 		t.Fatal(err)
 	}
 	deliverTestAnnouncements(t, replacement)
-	item, err = store.announcement(ctx, id)
+	item, err = announcements.Get(ctx, store.db, id)
 	if err != nil || item.Status != "complete" || item.Delivered != 1 {
 		t.Fatalf("replacement failed to deliver original job: %+v (%v)", item, err)
 	}
@@ -235,10 +261,10 @@ func requireAnnouncementStatus(t *testing.T, recorder *httptest.ResponseRecorder
 	}
 }
 
-func decodeAnnouncementResponse(t *testing.T, recorder *httptest.ResponseRecorder, status int) Announcement {
+func decodeAnnouncementResponse(t *testing.T, recorder *httptest.ResponseRecorder, status int) announcements.Announcement {
 	t.Helper()
 	requireAnnouncementStatus(t, recorder, status)
-	var item Announcement
+	var item announcements.Announcement
 	if err := json.Unmarshal(recorder.Body.Bytes(), &item); err != nil {
 		t.Fatal(err)
 	}
