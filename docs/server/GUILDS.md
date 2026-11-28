@@ -24,6 +24,19 @@
 
 受信 Go 可用 `Store.LookupGuilds(ctx, ids)` 一次按 ID 读取最多 64 个公会。结果按首次请求顺序去重，省略缺失记录，并返回和玩家目录相同的公开资料及成员总数。成员名单和运营元数据沿用各自的权限入口。[双宿主回归](../../server/platform/backend/definition_lookup_postgres_test.go)
 
+### 名单分页和成批成员操作
+
+| 请求 | 行为 |
+| --- | --- |
+| `GET /v1/guilds/{id}/members?role=officer&after=&limit=32` | 当前公会成员读取名单。可按 `owner`、`officer`、`member` 筛选，省略角色读取全部。 |
+| `POST /v1/guilds/{id}/members/batch` | 会长提交 `account_ids` 与 `action`，成功返回 204。支持 `kick`、`promote`、`demote`。 |
+
+名单返回 `members` 和可选的 `next_cursor`，按账号 ID 排序。续页沿用相同公会和角色筛选。踢出后原成员失去名单和公会聊天权限。运营名单也可指定 `role`，仍使用原有的 `guilds.read` 权限。
+
+每批提交 1 至 64 个账号 ID，重复 ID 合并。升职设置为干部，降职设置为普通成员。批次只作用于当前公会的非会长成员，任一目标不符合条件时整批撤回。成功批次在一个事务中修改所有成员，并更新一次公会修订和频道提示。踢出后玩家仍按公会原有的加入规则办理。普通成员可用原单人入口自行退出。
+
+C# 使用 `GuildMembersAsync` 和 `ChangeGuildMembersAsync`。受信 Go 调用方使用 `Store.GuildMembers` 和 `Store.ChangeGuildMembers`。 [双宿主、所有权变更和 SDK 回归](../../server/platform/backend/guild_members_postgres_test.go)
+
 ## 申请和审批
 
 玩家可以主动申请加入邀请制公会。开放公会直接加入，已有邀请时走接受邀请。Godot 的「公会」页可查看并撤回自己的待处理申请。会长和干部可分页查看本公会的申请，并批准或拒绝。
@@ -67,7 +80,7 @@ Godot 的「公会」页提供禁入名单与操作。SDK 入口为 `GuildBansAs
 | --- | --- |
 | `GET /v1/admin/guilds?search=&after=&limit=32` | `guilds.read`，返回 `guilds` 和可选 `next_cursor`。 |
 | `GET /v1/admin/guilds/{id}` | `guilds.read`，返回资料、`revision`、创建时间与运营用 `metadata`。 |
-| `GET /v1/admin/guilds/{id}/members?after=&limit=32` | `guilds.read`，返回同一快照中的 `guild`、`members` 和可选 `next_cursor`。 |
+| `GET /v1/admin/guilds/{id}/members?role=&after=&limit=32` | `guilds.read`，返回同一快照中的 `guild`、`members` 和可选 `next_cursor`。 |
 | `GET /v1/admin/accounts/{account}/guild` | `guilds.read`，返回该账号的 `guild` 和 `member`。未加入公会时两值均为 `null`。 |
 | `GET /v1/admin/guilds/{id}/export` | `guilds.export`，下载 `format_version: 1` 的公会资料及成员名单。 |
 | `GET /v1/admin/guilds/{id}/applications?after=&limit=32` | `guilds.read`，分页查看本公会的待处理申请。 |

@@ -238,35 +238,7 @@ func (s *Store) editGuildMember(ctx context.Context, guild, actor, member, role 
 	if !ValidKey(member, 64) || role != "" && role != "member" && role != "officer" {
 		return ErrInvalid
 	}
-	_, err := InTx(ctx, s, func(tx *sql.Tx) (struct{}, error) {
-		if _, err := lockGuild(ctx, tx, guild); err != nil {
-			return struct{}{}, err
-		}
-		actorRole, err := guildRole(ctx, tx, guild, actor)
-		if err != nil {
-			return struct{}{}, err
-		}
-		if actorRole != "owner" && (role != "" || actor != member) {
-			return struct{}{}, ErrForbidden
-		}
-		memberRole, err := guildRole(ctx, tx, guild, member)
-		if err != nil || memberRole == "owner" {
-			if err == nil {
-				err = ErrForbidden
-			}
-			return struct{}{}, err
-		}
-		if role == "" {
-			_, err = tx.ExecContext(ctx, `DELETE FROM guild_members WHERE guild_id = $1 AND account_id = $2`, guild, member)
-		} else {
-			_, err = tx.ExecContext(ctx, `UPDATE guild_members SET member_role = $1 WHERE guild_id = $2 AND account_id = $3`, role, guild, member)
-		}
-		if err != nil {
-			return struct{}{}, err
-		}
-		return struct{}{}, markGuildMembershipChanged(ctx, tx, guild)
-	})
-	return err
+	return s.changeGuildMembership(ctx, guild, actor, []string{member}, role, role == "" && actor == member)
 }
 
 func markGuildMembershipChanged(ctx context.Context, tx *sql.Tx, guild string) error {
@@ -338,6 +310,8 @@ func (a *API) registerGuildRoutes() {
 				return a.store.inviteGuild(ctx, target.GuildID, user.ID, target.AccountID)
 			}))
 	})
+	a.Protect("GET /v1/guilds/{guild}/members", a.readPlayerGuildMembers)
+	a.Protect("POST /v1/guilds/{guild}/members/batch", a.changePlayerGuildMembers)
 	a.Protect("PATCH /v1/guilds/{guild}/members/{account}", func(w http.ResponseWriter, r *http.Request, user Identity) error {
 		var input struct {
 			Role string `json:"role"`

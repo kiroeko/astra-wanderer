@@ -14,6 +14,18 @@ type GuildRoleHookInput struct {
 	Role string `json:"role"`
 }
 
+type GuildRosterHookInput struct {
+	GuildTargetHookInput
+	PageHookInput
+	Role string `json:"role"`
+}
+
+type GuildMemberBatchHookInput struct {
+	GuildTargetHookInput
+	AccountIDs []string          `json:"account_ids"`
+	Action     GuildMemberAction `json:"action"`
+}
+
 type GuildCreateHookInput struct {
 	Name string `json:"name"`
 	Open bool   `json:"open"`
@@ -74,6 +86,8 @@ func guildRESTOperations() []Operation {
 		restOperation[GuildTargetHookInput, Guild]("guilds.join"),
 		restOperation[GuildMemberHookInput, EmptyOperationInput]("guilds.invite"),
 		restOperation[GuildRoleHookInput, EmptyOperationInput]("guilds.change_member_role"),
+		restOperation[GuildRosterHookInput, GuildMemberPage]("guilds.members"),
+		restOperation[GuildMemberBatchHookInput, EmptyOperationInput]("guilds.change_members"),
 		restOperation[GuildMemberHookInput, EmptyOperationInput]("guilds.remove_member"),
 		restOperation[GuildTargetHookInput, EmptyOperationInput]("guilds.delete"),
 		restOperation[GuildBanHookInput, EmptyOperationInput]("guilds.ban"),

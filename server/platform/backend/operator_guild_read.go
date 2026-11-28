@@ -25,33 +25,26 @@ type operatorGuild struct {
 	CreatedAt   time.Time       `json:"created_at"`
 }
 
-type operatorGuildMember struct {
-	Account  string    `json:"account_id"`
-	Name     string    `json:"display_name"`
-	Role     string    `json:"role"`
-	JoinedAt time.Time `json:"joined_at"`
-}
-
 type operatorGuildDirectory struct {
 	Guilds     []operatorGuild `json:"guilds"`
 	NextCursor string          `json:"next_cursor,omitempty"`
 }
 
 type operatorGuildMembers struct {
-	Guild      operatorGuild         `json:"guild"`
-	Members    []operatorGuildMember `json:"members"`
-	NextCursor string                `json:"next_cursor,omitempty"`
+	Guild      operatorGuild       `json:"guild"`
+	Members    []guildRosterMember `json:"members"`
+	NextCursor string              `json:"next_cursor,omitempty"`
 }
 
 type operatorGuildExport struct {
-	FormatVersion int                   `json:"format_version"`
-	Guild         operatorGuild         `json:"guild"`
-	Members       []operatorGuildMember `json:"members"`
+	FormatVersion int                 `json:"format_version"`
+	Guild         operatorGuild       `json:"guild"`
+	Members       []guildRosterMember `json:"members"`
 }
 
 type operatorAccountGuild struct {
-	Guild  *operatorGuild       `json:"guild"`
-	Member *operatorGuildMember `json:"member"`
+	Guild  *operatorGuild     `json:"guild"`
+	Member *guildRosterMember `json:"member"`
 }
 
 const operatorGuildView = `SELECT g.id, g.name, g.owner_id, g.open_join,
@@ -95,26 +88,7 @@ func readOperatorGuild(ctx context.Context, db rowQuery, id string) (operatorGui
 	return scanOperatorGuild(db.QueryRowContext(ctx, operatorGuildView+` WHERE g.id = $1`, id))
 }
 
-func readOperatorGuildMembers(ctx context.Context, tx *sql.Tx, guild, after string, limit int) ([]operatorGuildMember, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT m.account_id, a.display_name, m.member_role, m.joined_at
-		FROM guild_members m JOIN accounts a ON a.id = m.account_id
-		WHERE m.guild_id = $1 AND m.account_id > $2 ORDER BY m.account_id LIMIT $3`, guild, after, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	members := make([]operatorGuildMember, 0, limit)
-	for rows.Next() {
-		var member operatorGuildMember
-		if err := rows.Scan(&member.Account, &member.Name, &member.Role, &member.JoinedAt); err != nil {
-			return nil, err
-		}
-		members = append(members, member)
-	}
-	return members, rows.Err()
-}
-
-func (s *Store) operatorGuildRoster(ctx context.Context, id, after string, limit int) (operatorGuildMembers, error) {
+func (s *Store) operatorGuildRoster(ctx context.Context, id, role, after string, limit int) (operatorGuildMembers, error) {
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {
 		return operatorGuildMembers{}, err
@@ -129,13 +103,13 @@ func (s *Store) operatorGuildRoster(ctx context.Context, id, after string, limit
 		// Export uses the complete roster from the same snapshot as the summary.
 		fetch = guild.Size
 	}
-	members, err := readOperatorGuildMembers(ctx, tx, id, after, fetch)
+	members, err := readGuildRoster(ctx, tx, id, role, after, fetch)
 	if err != nil {
 		return operatorGuildMembers{}, err
 	}
 	page := operatorGuildMembers{Guild: guild, Members: members}
 	if limit > 0 && len(members) > limit {
-		page.NextCursor = keysetCursor("guild-members:"+id, members[limit-1].Account)
+		page.NextCursor = keysetCursor(guildRosterScope("guild-members:", id, role), members[limit-1].Account)
 		page.Members = members[:limit]
 	}
 	return page, tx.Commit()
@@ -147,7 +121,7 @@ func (s *Store) findOperatorAccountGuild(ctx context.Context, account string) (o
 		return operatorAccountGuild{}, err
 	}
 	defer tx.Rollback()
-	var member operatorGuildMember
+	var member guildRosterMember
 	var guildID, role sql.NullString
 	var joinedAt sql.NullTime
 	err = tx.QueryRowContext(ctx, `SELECT a.id, a.display_name, m.guild_id, m.member_role, m.joined_at
@@ -188,7 +162,7 @@ func (a *API) registerOperatorGuildReadRoutes() {
 		if !ValidKey(id, 64) {
 			return ErrInvalid
 		}
-		roster, err := a.store.operatorGuildRoster(r.Context(), id, "", 0)
+		roster, err := a.store.operatorGuildRoster(r.Context(), id, "", "", 0)
 		return Respond(w, operatorGuildExport{FormatVersion: 1, Guild: roster.Guild, Members: roster.Members}, err)
 	})
 	a.operator("GET /v1/admin/accounts/{account}/guild", "guilds.read", func(w http.ResponseWriter, r *http.Request, _ Identity) error {
@@ -223,14 +197,18 @@ func (a *API) operatorGuildRosterHandler(w http.ResponseWriter, r *http.Request,
 	if !ValidKey(id, 64) {
 		return ErrInvalid
 	}
-	query, limit, err := keysetPageQuery(r)
+	query, limit, err := keysetPageQuery(r, "role")
 	if err != nil {
 		return err
 	}
-	after, err := parseKeysetCursor("guild-members:"+id, query.Get("after"))
+	role := query.Get("role")
+	if !validGuildRosterRole(role) {
+		return ErrInvalid
+	}
+	after, err := parseKeysetCursor(guildRosterScope("guild-members:", id, role), query.Get("after"))
 	if err != nil {
 		return err
 	}
-	page, err := a.store.operatorGuildRoster(r.Context(), id, after, limit)
+	page, err := a.store.operatorGuildRoster(r.Context(), id, role, after, limit)
 	return Respond(w, page, err)
 }
