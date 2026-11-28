@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Search, X } from 'lucide-react';
 import { AccountNotes } from './AccountNotes.jsx';
 import { AccountRelations } from './AccountRelations.jsx';
-import { CharacterAssets } from './AccountCharacters.jsx';
+import { AccountReconciliation, CharacterAssets } from './AccountCharacters.jsx';
 import { AccountDataActions, AccountDeletionTracker } from './AccountDataActions.jsx';
 import { AccountArchiveImport } from './AccountArchiveImport.jsx';
 import { Badge, Card, formatTime, PageStatus, Pagination, queryPath, roleLevel, roleName, Table, usePage, usePager } from './OperatorUI.jsx';
@@ -126,7 +126,7 @@ function AccountProfile({ account, level, ownId, can, templates, action, api, on
   </div>;
 }
 
-function AccountCharacters({ account, characters, api, canGrant, action, refreshKey }) {
+function AccountCharacters({ account, characters, api, canGrant, canReconcile, action, refreshKey }) {
   const [preferred, setPreferred] = useState('');
   if (!characters) return null;
   const selected = characters.find((character) => character.id === preferred)?.id ?? characters[0]?.id;
@@ -134,7 +134,10 @@ function AccountCharacters({ account, characters, api, canGrant, action, refresh
     <select value={selected} onChange={(event) => setPreferred(event.target.value)} aria-label="选择角色">
       {characters.map((character) => <option key={character.id} value={character.id}>{character.name}</option>)}
     </select>}>
-    {selected ? <CharacterAssets key={selected} id={selected} api={api} canGrant={canGrant} action={action} refresh={refreshKey} /> :
+    {selected ? <>
+      <AccountReconciliation account={account.id} characters={characters} api={api} refresh={refreshKey} select={setPreferred} />
+      <CharacterAssets key={selected} id={selected} api={api} canGrant={canGrant} canReconcile={canReconcile} action={action} refresh={refreshKey} />
+    </> :
       <p className="details">暂无角色。</p>}
   </Card>;
 }
@@ -221,6 +224,7 @@ export function AccountDirectory({ level, ownId, can, templates, action, api, re
     {selected && can('notes.read') && <AccountNotes key={selected.id} account={account ?? selected} api={api}
       canWrite={can('notes.write')} canDelete={can('notes.delete')} action={action} refreshKey={refreshKey} />}
     {selected && showCharacters && <AccountCharacters key={selected.id} account={account ?? selected}
-      characters={detail.data?.characters} api={api} canGrant={can('characters.grant')} action={action} refreshKey={refreshKey} />}
+      characters={detail.data?.characters} api={api} canGrant={can('characters.grant')} canReconcile={can('characters.reconcile')}
+      action={action} refreshKey={refreshKey} />}
   </>;
 }

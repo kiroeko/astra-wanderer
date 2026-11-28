@@ -87,14 +87,8 @@ func (s *Store) Leaderboard(ctx context.Context, mode, season, after string, lim
 	if !ValidKey(mode, 64) || season != "" && !ValidKey(season, 64) || len(after) > 512 || limit < 1 || limit > 100 {
 		return LeaderboardPage{}, ErrInvalid
 	}
-	if season != "" {
-		var exists bool
-		if err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM seasons WHERE id = $1 AND mode_key = $2)`, season, mode).Scan(&exists); err != nil {
-			return LeaderboardPage{}, err
-		}
-		if !exists {
-			return LeaderboardPage{}, ErrNotFound
-		}
+	if err := s.requireLeaderboardSeason(ctx, mode, season); err != nil {
+		return LeaderboardPage{}, err
 	}
 	var position boardPosition
 	if after != "" {
@@ -127,6 +121,20 @@ func (s *Store) Leaderboard(ctx context.Context, mode, season, after string, lim
 		page.Next = base64.RawURLEncoding.EncodeToString(data)
 	}
 	return page, nil
+}
+
+func (s *Store) requireLeaderboardSeason(ctx context.Context, mode, season string) error {
+	if season == "" {
+		return nil
+	}
+	var exists bool
+	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM seasons WHERE id = $1 AND mode_key = $2)`, season, mode).Scan(&exists); err != nil {
+		return err
+	}
+	if !exists {
+		return ErrNotFound
+	}
+	return nil
 }
 
 // LeaderboardAround returns a bounded window containing the named character's

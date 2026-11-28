@@ -15,6 +15,7 @@ type operatorTournamentDirectory struct {
 
 func (a *API) registerOperatorRankingRoutes() {
 	a.registerOperatorScoreboardRoutes()
+	a.registerOperatorModeWinsRoutes()
 	a.registerOperatorTournamentRankRoutes()
 	a.operator("GET /v1/admin/rankings/tournaments", "rankings.read", a.operatorTournamentDirectory)
 }

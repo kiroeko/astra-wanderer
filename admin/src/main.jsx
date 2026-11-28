@@ -756,6 +756,7 @@ const permissionNames = {
   'accounts.identity': '查看账号登录身份', 'accounts.social.read': '查看账号社交关系', 'accounts.social.write': '解除好友或撤销申请',
   'accounts.profile.write': '修改玩家昵称',
   'accounts.export': '导出账号归档', 'accounts.import': '导入账号归档', 'accounts.delete': '注销玩家账号',
+  'characters.reconcile': '按流水修复资产余额',
   'notes.read': '查看客服备注', 'notes.write': '添加客服备注', 'notes.delete': '删除客服备注',
   'chat.read': '查看聊天历史', 'chat.delete': '移除聊天消息', 'chat.private': '审核指定私聊', 'chat.purge': '按时间清理聊天消息',
   'storage.read': '读取玩家存档', 'storage.write': '写入玩家存档', 'storage.delete': '删除玩家存档',
@@ -819,7 +820,7 @@ function Console({ session, logout, api }) {
   const [runtimeSettings, setRuntimeSettings] = useState({});
   const [tournaments, setTournaments] = useState([]);
   const [tournamentSeries, setTournamentSeries] = useState([]);
-  const [modes, setModes] = useState([]);
+  const [modes, setModes] = useState(null);
   const [mode, setMode] = useState('arena');
   const [notice, setNotice] = useState(null);
   const [confirmation, setConfirmation] = useState(null);
@@ -868,7 +869,7 @@ function Console({ session, logout, api }) {
       }
       if (overviewOnly) return;
       const active = allowedTab(selectedTab, profile.permissions);
-      if (active === 'seasons' || active === 'tournaments') setModes(await api('/v1/admin/modes'));
+      if (active === 'seasons' || active === 'tournaments' || active === 'rankings') setModes(await api('/v1/admin/modes'));
       if (active === 'seasons') setSeasons(await api(`/v1/admin/seasons/${encoded(mode)}`));
       if (active === 'configs') {
         const [releases, definitions, settings] = await Promise.all([
@@ -987,15 +988,15 @@ function Console({ session, logout, api }) {
           action={openConfirmation} refreshKey={assetRefresh} />}
         {tab === 'notifications' && <NotificationsPanel api={api} deletable={can('notifications.delete')}
           action={openConfirmation} refreshKey={assetRefresh} />}
-        {tab === 'seasons' && <Seasons seasons={seasons} modes={modes} mode={mode} setMode={setMode} writable={can('seasons.write')} action={openConfirmation} />}
+        {tab === 'seasons' && <Seasons seasons={seasons} modes={modes ?? []} mode={mode} setMode={setMode} writable={can('seasons.write')} action={openConfirmation} />}
         {tab === 'configs' && <>
           {can('runtime.read') && <RuntimeSettings settings={runtimeSettings} writable={can('runtime.write')} action={openConfirmation}
             openRooms={can('rooms.read') ? () => setTab('rooms') : null} />}
           {can('configs.read') && <ConfigReleases releases={releases} definitions={configDefinitions} writable={can('configs.write')} action={openConfirmation} />}
         </>}
-        {tab === 'tournaments' && <Tournaments tournaments={tournaments} series={tournamentSeries} modes={modes} writable={can('tournaments.write')}
+        {tab === 'tournaments' && <Tournaments tournaments={tournaments} series={tournamentSeries} modes={modes ?? []} writable={can('tournaments.write')}
           action={openConfirmation} api={api} />}
-        {tab === 'rankings' && <OperatorRankings api={api} writable={can('rankings.write')} deletable={can('rankings.delete')}
+        {tab === 'rankings' && <OperatorRankings api={api} modes={modes} writable={can('rankings.write')} deletable={can('rankings.delete')}
           action={openConfirmation} refreshKey={assetRefresh} />}
         {tab === 'host-config' && <HostConfig api={api} />}
         {tab === 'storage' && <StoragePanel api={api} writable={can('storage.write')} deletable={can('storage.delete')}

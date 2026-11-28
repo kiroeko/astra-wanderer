@@ -202,6 +202,20 @@ Astra 为关闭前和关闭后阶段各提供 1 秒。正常出错或 panic 会�
 
 运营权限可以从账号详情查看角色存档、余额、背包、最近的战斗奖励收据和分页资产流水。管理员可按工单号向角色补发金币或物品。请求携带 `Idempotency-Key`，同一角色的同一工单和内容返回原收据，修改内容会产生冲突。补发和成功审计在同一事务提交。补发收据可以在角色流水和审计中查询。
 
+### 角色资产对账
+
+用 `characters.read` 查询单个角色，或在同一只读快照查看某个账号下各角色的报告。报告列出实际余额、流水合计和差额。空资产键表示金币，两侧金额均以十进制字符串返回。
+
+| HTTP | 用途 |
+| --- | --- |
+| `GET /v1/admin/accounts/{account}/reconciliation` | 返回该账号下角色的对账报告。 |
+| `GET /v1/admin/characters/{character}/reconciliation` | 返回角色报告、`revision`、状态和证据异常。 |
+| `POST /v1/admin/characters/{character}/reconciliation` | 以 `characters.reconcile` 提交报告的 `revision`、`reason` 及 `Idempotency-Key` 请求头，成功返回修复的余额项数。 |
+
+报告有账实一致、存在差额和证据不足三种状态。服务端会核对仍可查的补发、奖励、购买、交易、赛事及玩法收据。农场收据支持核对流水归属、物品和增量方向，数量取自原流水。流水缺失、无效或合计越界时，保留报告供人工检查。管理员可以依据已核验的流水重建存在差额的余额，流水本身作为原始凭据保留。
+
+修复在角色资产锁内重算报告，角色收到新奖励后，旧报告会返回 409。修改和审计在同一 PostgreSQL 事务提交。同一个请求键可跨宿主重试，审计记录原因以及修改前后的金额。[双宿主联测](../../server/scripts/postgres_operator_audits.py)
+
 `GET /v1/admin/audit` 支持按 `actor_id`、`action`、`target` 及 RFC 3339 时间区间 `from`、`until` 筛选。结果按审计 ID 降序排列，下一页用末条 ID 作为 `before`，`limit` 最多 100。
 
 运营可分页查找账号，并按权限查看登录标识、角色和好友关系。[账号和社交权限](SOCIAL.md#运营账号和社交关系)

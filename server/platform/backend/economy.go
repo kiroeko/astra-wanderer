@@ -361,6 +361,12 @@ func lockCharacters(ctx context.Context, tx *sql.Tx, ids []string) error {
 	return nil
 }
 
+// LockCharacterAssets serializes a game payout with other asset changes.
+// Call it before writing a balance or its ledger in the same transaction.
+func LockCharacterAssets(ctx context.Context, tx *sql.Tx, character string) error {
+	return lockCharacters(ctx, tx, []string{character})
+}
+
 func addGold(ctx context.Context, tx *sql.Tx, id string, amount int64) error {
 	if amount == 0 {
 		return nil

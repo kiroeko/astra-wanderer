@@ -45,6 +45,7 @@ type APIOptions struct {
 	ExportGameData      AccountExportGameData
 	ImportGameData      AccountImportGameData
 	PurgeGameData       AccountPurgeGameData
+	AssetEvidence       AssetReconciliationEvidence
 	UDPAuthority        *UDPAuthority
 	OperatorMFA         *OperatorMFA
 	Collections         []StorageCollection
@@ -77,6 +78,7 @@ type API struct {
 	exportGameData            AccountExportGameData
 	importGameData            AccountImportGameData
 	purgeGameData             AccountPurgeGameData
+	assetEvidence             AssetReconciliationEvidence
 	accountExports            chan struct{}
 	accountImports            chan struct{}
 	udpAuthority              *UDPAuthority
@@ -128,6 +130,7 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 		exportGameData:          options.ExportGameData,
 		importGameData:          options.ImportGameData,
 		purgeGameData:           options.PurgeGameData,
+		assetEvidence:           options.AssetEvidence,
 		accountExports:          make(chan struct{}, 2),
 		accountImports:          make(chan struct{}, 2),
 		udpAuthority:            options.UDPAuthority,

@@ -1,0 +1,36 @@
+package game
+
+import (
+	"context"
+	"database/sql"
+)
+
+// CheckAssetReconciliation checks settled game receipts which still exist. A
+// player's ledger can validly outlive a visitor action in a removed farm.
+func CheckAssetReconciliation(ctx context.Context, tx *sql.Tx, character string) ([]string, error) {
+	var missingFarm, missingLoot bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM farm_actions f
+		WHERE f.character_id = $1 AND f.operation = 'harvest' AND NOT EXISTS (
+			SELECT 1 FROM asset_ledger l WHERE l.character_id = $1 AND l.source = 'farm' AND l.receipt_id = f.id
+				AND l.gold_delta = 0 AND l.item_key = 'farm-turnip' AND l.item_delta > 0
+		)
+	), EXISTS (
+		SELECT 1 FROM exploration_drops d
+		WHERE d.character_id = $1 AND d.claimed_at IS NOT NULL AND NOT EXISTS (
+			SELECT 1 FROM asset_ledger l WHERE l.character_id = $1 AND l.source = 'loot' AND l.receipt_id = d.id
+				AND l.gold_delta = 0 AND l.item_key = d.item_key AND l.item_delta = d.quantity
+		)
+	)`, character).Scan(&missingFarm, &missingLoot)
+	if err != nil {
+		return nil, err
+	}
+	var issues []string
+	if missingFarm {
+		issues = append(issues, "farm_evidence")
+	}
+	if missingLoot {
+		issues = append(issues, "loot_evidence")
+	}
+	return issues, nil
+}

@@ -265,10 +265,73 @@ function RankingCatalog({ tournament, api, action, writable, deletable, refreshK
   </>;
 }
 
+function ModeWinResults({ mode, api, refreshKey }) {
+  const [season, setSeason] = useState(null);
+  const [character, setCharacter] = useState('');
+  const pager = usePager();
+  const seasonsPager = usePager();
+  const path = `/v1/admin/rankings/modes/${encodeURIComponent(mode.key)}`;
+  const seasons = usePage(api, queryPath(`${path}/seasons`, { after: seasonsPager.cursor }), refreshKey);
+  const wins = usePage(api, queryPath(`${path}/wins`, {
+    season: season?.id, character_id: character, after: pager.cursor,
+  }), refreshKey);
+  const listed = seasons.data?.seasons ?? [];
+  const options = season && !listed.some((item) => item.id === season.id) ? [season, ...listed] : listed;
+
+  return <>
+    <div className="details ranking-controls">
+      <div className="ranking-window-picker">
+        <label>统计范围<select value={season?.id ?? ''} onChange={(event) => {
+          setSeason(options.find((item) => item.id === event.target.value) ?? null);
+          pager.reset();
+        }}>
+          <option value="">累计胜场</option>
+          {options.map((item) => <option key={item.id} value={item.id}>
+            {item.name}（{formatTime(item.starts_at)} 至 {formatTime(item.ends_at)}）
+          </option>)}
+        </select></label>
+        <Pagination pager={seasonsPager} next={seasons.data?.next_cursor} label="较早赛季" previousLabel="较新赛季" />
+      </div>
+      <PageStatus page={seasons} />
+      <CharacterFilter selected={character} filter={(value) => { setCharacter(value); pager.reset(); wins.refresh(); }} />
+      <div className="button-row">
+        <button className="secondary" onClick={() => { pager.reset(); wins.refresh(); }}>刷新胜场</button>
+      </div>
+    </div>
+    <PageStatus page={wins} />
+    {wins.data && <>
+      <Table headers={['名次', '角色', '胜场']} empty={character ? '该角色在此榜单暂无成绩。' : '暂无胜场记录。'}
+        rows={wins.data.entries.map((row) => <tr key={row.character_id}>
+          <td>{row.rank ?? '—'}</td>
+          <td><b>{row.name}</b><small className="mono identifier">{row.character_id}</small></td>
+          <td>{row.wins}</td>
+        </tr>)} />
+      {!character && (pager.previous || wins.data.next_cursor) &&
+        <div className="ranking-pagination details"><Pagination pager={pager} next={wins.data.next_cursor} /></div>}
+    </>}
+  </>;
+}
+
+function ModeWins({ modes, api, refreshKey }) {
+  const [modeKey, setModeKey] = useState('');
+  const ranked = modes?.filter((mode) => mode.ranked);
+  const selected = ranked?.find((mode) => mode.key === modeKey) ?? ranked?.[0];
+
+  return <Card title="模式胜场" action={selected && <label>排位模式<select value={selected.key}
+    onChange={(event) => setModeKey(event.target.value)}>
+    {ranked.map((mode) => <option key={mode.key} value={mode.key}>{mode.name || mode.key}</option>)}
+  </select></label>}>
+    {selected ? <ModeWinResults key={selected.key} mode={selected} api={api} refreshKey={refreshKey} /> :
+      <p className="details" role="status">{ranked ? '暂无排位模式。' : '正在加载排位模式…'}</p>}
+  </Card>;
+}
+
 export function OperatorRankings(props) {
   const [tab, setTab] = useState('boards');
   return <><div className="button-row" role="group" aria-label="榜单类型">
     <button className={tab === 'boards' ? 'primary' : 'secondary'} aria-pressed={tab === 'boards'} onClick={() => setTab('boards')}>普通榜</button>
     <button className={tab === 'tournaments' ? 'primary' : 'secondary'} aria-pressed={tab === 'tournaments'} onClick={() => setTab('tournaments')}>赛事榜</button>
-  </div><RankingCatalog key={tab} tournament={tab === 'tournaments'} {...props} /></>;
+    <button className={tab === 'wins' ? 'primary' : 'secondary'} aria-pressed={tab === 'wins'} onClick={() => setTab('wins')}>模式胜场</button>
+  </div>{tab === 'wins' ? <ModeWins modes={props.modes} api={props.api} refreshKey={props.refreshKey} /> :
+    <RankingCatalog key={tab} tournament={tab === 'tournaments'} {...props} />}</>;
 }

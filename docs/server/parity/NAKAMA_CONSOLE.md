@@ -91,12 +91,12 @@
 | `DeleteStorageObject` | 已有 | 独立删除权限按当前修订删除跨账号单对象及其索引，保留可重试的收据和脱敏审计。[运营验收](../../../server/scripts/postgres_operator_storage.py) · [上游存储][console-storage] |
 | `DeleteStorage` | 按需 | 先明确是否开放大范围存储清除及目标环境。按集合恢复和清除后索引一致性可在隔离库验收。[上游存储][console-storage] |
 | `GetLeaderboard` | 已有 | 运营详情按榜键查独立榜的实例 ID、计分规则、排序、重置计划和限额，赛事详情按实例 ID 查。[独立榜运营](../LEADERBOARDS.md#运营管理) · [赛事榜运营](../TOURNAMENTS.md#运营排行管理) · [上游榜单][console-rank] |
-| `ListLeaderboardRecords` | 部分 | 独立榜可按周期及角色精确查，赛事榜可按实例及角色查，名次与玩家口径一致。模式胜场榜的网页查阅待补。[独立榜运营](../LEADERBOARDS.md#运营管理) · [赛事榜运营](../TOURNAMENTS.md#运营排行管理) · [上游榜单][console-rank] |
+| `ListLeaderboardRecords` | 已有 | 运营台可查独立榜、赛事榜及模式累计与赛季胜场。支持精确查找角色和历史分页，名次与玩家口径一致。[模式胜场](../LEADERBOARDS.md#模式胜场) · [赛事榜运营](../TOURNAMENTS.md#运营排行管理) · [上游榜单][console-rank] |
 | `ListLeaderboards` | 部分 | 独立榜和赛事实例各自有运营分页目录。模式赛季有独立入口，跨三类的一体筛选待核。[独立榜运营](../LEADERBOARDS.md#运营管理) · [赛事榜运营](../TOURNAMENTS.md#运营排行管理) · [上游榜单][console-rank] |
 | `DeleteLeaderboard` | 已有 | 管理员可按独立榜的实例 ID 下架，关联成绩、玩法收据和未来回调随实例删除。跨宿主重试不会删除同名新榜。[独立榜运营](../LEADERBOARDS.md#运营管理) · [上游榜单][console-rank] |
 | `DeleteLeaderboardRecord` | 部分 | 当前成绩可移出独立榜或按赛事资格处理，操作保留计分限额并即时重新排名。已关闭窗和已结束赛事保留用于核对，结算后数据处理待核。[独立榜运营](../LEADERBOARDS.md#运营管理) · [赛事榜运营](../TOURNAMENTS.md#运营排行管理) · [上游榜单][console-rank] |
-| `GetWalletLedger` | 部分 | `GET /v1/admin/characters/{character}/ledger` 分页读某角色资产流水。缺按玩家账号跨角色汇总和通用钱包币种元数据。[Astra 运营经济][ops] · [上游账号][accounts] |
-| `DeleteWalletLedger` | 按需 | Astra 的基线用带审计补发处理资产。若提供单条流水删除，须另行定义财务保留、余额对账和审计策略。[Astra 运营经济][ops] · [上游账号][accounts] |
+| `GetWalletLedger` | 部分 | 运营可分页读角色资产流水，或在同一快照核对账号下全部角色余额。跨角色的流水分页与通用钱包币种仍单列。[角色资产对账](../BACKEND.md#角色资产对账) · [上游账号][accounts] |
+| `DeleteWalletLedger` | 按需 | Astra 用原始流水作为对账凭据。修正余额由管理员核对后执行，并审计实际改动。流水删除取决于部署的留存策略。[角色资产对账](../BACKEND.md#角色资产对账) · [上游账号][accounts] |
 | `GetPurchase` | 部分 | 有 Steam 验单和按角色受保护的资产入账。缺运营按渠道和交易号读一笔购买的状态与发货记录。[Astra 渠道][platforms] · [上游购买][purchase] |
 | `ListPurchases` | 部分 | 有交易记录和资产流水。缺运营查全部已验证购买，按渠道、账户等筛选并稳定分页。[Astra 渠道][platforms] · [上游购买][purchase] |
 | `GetSubscription` | 按需 | 打通订阅状态后按渠道与原始交易号读取详情，验收续费、取消、退款的现状一致。[上游订阅][subscription] |

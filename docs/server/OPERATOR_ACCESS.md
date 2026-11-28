@@ -22,6 +22,8 @@
 
 分数榜和赛事榜使用 `rankings.read`，最低角色为运营。建榜和修正成绩使用 `rankings.write`，删榜、移出成绩或取消参赛资格使用 `rankings.delete`，最低角色均为管理员。[分数榜](LEADERBOARDS.md#运营管理) · [赛事榜](TOURNAMENTS.md#运营排行管理)
 
+模式胜场榜与历史赛季也使用 `rankings.read`。角色和账号的资产对账报告使用 `characters.read`，最低角色为运营。确认修复余额使用 `characters.reconcile`，最低角色为管理员。[角色资产对账](BACKEND.md#角色资产对账)
+
 ## HTTP 接口
 
 | 请求 | 用途 |

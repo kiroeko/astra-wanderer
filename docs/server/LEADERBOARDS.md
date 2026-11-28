@@ -94,4 +94,15 @@ options.ScoreboardResets = resets
 
 修正和单条删除保留已用提交次数。玩法提交和运营修改都会更新记录修订。修订冲突或窗口已经关闭时，重新读取榜或当前成绩后再提交。单条删除后，角色在还有提交机会时可以用合法的新成绩重新上榜。关闭窗可继续查询，用于核对当期结果。重新创建同名榜会产生新实例 ID，重试原实例的删除只返回原收据。[运营实现](../../server/platform/backend/operator_scoreboards.go) · [赛事榜维护](TOURNAMENTS.md#运营排行管理)
 
+### 模式胜场
+
+运营台「榜单」的「模式胜场」可查看已配置排位模式的累计与赛季结果，可翻查历史赛季或精确查找角色。两个接口都使用 `rankings.read`。成绩来自玩家胜场榜的同一份数据，同分按角色 ID 排序。
+
+| HTTP | 用途 |
+| --- | --- |
+| `GET /v1/admin/rankings/modes/{mode}/seasons?after=&limit=20` | 赛季从新到旧分页，使用 `next_cursor` 续页。 |
+| `GET /v1/admin/rankings/modes/{mode}/wins?season=&character_id=&after=&limit=20` | 省略 `season` 查累计。指定角色时省略 `after`。角色在该范围没有成绩时返回空列表。 |
+
+胜场 `wins` 为十进制字符串，保留完整整数精度。胜场游标绑定模式及赛季，同一筛选可切换宿主继续查询。[双宿主回归](../../server/platform/backend/operator_mode_wins_postgres_test.go)
+
 Nakama 的秒、年份表达式扩展及独立于排行榜的赛事参与次数仍需后续覆盖。
