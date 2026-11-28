@@ -1,8 +1,7 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
-  Activity, BellRing, CalendarDays, CircleAlert, ClipboardList, Database, Inbox, LayoutDashboard, LogOut,
-  Flag, ListFilter, Megaphone, MessageSquare, ReceiptText, RefreshCw, Server, ShieldCheck, SlidersHorizontal, Swords, Trophy, Users, X,
+  Activity, BellRing, CircleAlert, LogOut, RefreshCw, Server, ShieldCheck, Users, X,
 } from 'lucide-react';
 import { useOperatorSession } from './api.js';
 import { LanguageSelect, LocaleProvider, useLocale } from './i18n/LocaleProvider.jsx';
@@ -10,10 +9,11 @@ import { formatMessage, operatorTimeInput, utcInstant } from './i18n/catalog.js'
 import { Brand, Login } from './OperatorLogin.jsx';
 import { Tournaments } from './OperatorTournaments.jsx';
 import { invitationPath, staffPath, StaffPanel } from './OperatorStaff.jsx';
+import { allowedTab, OperatorNavigation } from './OperatorNavigation.jsx';
+import { useConsoleLocation } from './consoleLocation.js';
 import { ChatReview } from './ChatReview.jsx';
 import { ConfigReleaseEditor } from './ConfigReleaseEditor.jsx';
 import { HostCPUProfile } from './HostCPUProfile.jsx';
-import { AccountDirectory } from './OperatorAccounts.jsx';
 import { OperatorAnalytics } from './OperatorAnalytics.jsx';
 import { OperatorAudit } from './OperatorAudit.jsx';
 import { Badge, Card, formatTime, roleLevel, roleName, Table } from './OperatorUI.jsx';
@@ -27,26 +27,8 @@ import { OperatorRoomDirectory, RoomStatus, SeatMeter } from './OperatorRoomDire
 import { StoragePanel } from './StoragePanel.jsx';
 import './style.css';
 
-const navigation = [
-  ['overview', 'nav.overview', LayoutDashboard, ['rooms.read']], ['rooms', 'nav.rooms', Server, ['rooms.read']],
-  ['accounts', 'nav.accounts', Users, ['accounts.read']], ['segments', 'nav.segments', ListFilter, ['segments.read']],
-  ['chat', 'nav.chat', MessageSquare, ['chat.read']],
-  ['guilds', 'nav.guilds', Flag, ['guilds.read']],
-  ['announcements', 'nav.announcements', Megaphone, ['announcements.read']],
-  ['notifications', 'nav.notifications', Inbox, ['notifications.read']],
-  ['purchases', 'nav.purchases', ReceiptText, ['purchases.read']],
-  ['storage', 'nav.storage', Database, ['storage.read', 'storage.moderate']],
-  ['seasons', 'nav.seasons', CalendarDays, ['seasons.read']], ['tournaments', 'nav.tournaments', Swords, ['tournaments.read']],
-  ['rankings', 'nav.rankings', Trophy, ['rankings.read']],
-  ['configs', 'nav.configs', SlidersHorizontal, ['configs.read', 'runtime.read']],
-  ['host-config', 'nav.host-config', Server, ['hosts.config']],
-  ['host-resources', 'nav.host-resources', Activity, ['metrics.read']],
-  ['match-queues', 'nav.match-queues', Activity, ['metrics.read']],
-  ['operations', 'nav.operations', ClipboardList, ['operations.read']],
-  ['analytics', 'nav.analytics', Activity, ['analytics.read']],
-  ['audit', 'nav.audit', ClipboardList, ['audit.read']], ['acl', 'nav.acl', ShieldCheck, ['acl.manage']],
-  ['staff', 'nav.staff', Users, ['staff.manage']],
-];
+const AccountDirectory = lazy(() => import('./OperatorAccounts.jsx').then((module) => ({ default: module.AccountDirectory })));
+
 const nodeRoleName = { combined: '综合节点', matchmaker: '匹配节点', room: '房间节点' };
 const nodeOptionLabel = (node) => `${node.id} · ${nodeRoleName[node.role]}`;
 const encoded = encodeURIComponent;
@@ -405,40 +387,11 @@ function AccessTemplates({ page, action, more }) {
   </Card></>;
 }
 
-function allowedTab(selected, permissions) {
-  const available = navigation.filter(([, , , grants]) => grants.some((grant) => permissions.includes(grant)));
-  return available.find(([key]) => key === selected)?.[0] ?? available[0]?.[0] ?? '';
-}
-
-function consoleLocation() {
-  const query = new URLSearchParams(window.location.search);
-  return { view: query.get('view') || 'overview', tournament: query.get('tournament') || '' };
-}
-
-function useConsoleLocation() {
-  const [location, setLocation] = useState(consoleLocation);
-  useEffect(() => {
-    const restore = () => setLocation(consoleLocation());
-    window.addEventListener('popstate', restore);
-    return () => window.removeEventListener('popstate', restore);
-  }, []);
-  function open(view, tournament = '') {
-    const current = new URL(window.location.href);
-    current.searchParams.set('view', view);
-    if (tournament) current.searchParams.set('tournament', tournament);
-    else current.searchParams.delete('tournament');
-    if (current.href !== window.location.href) {
-      window.history.pushState(window.history.state, '', current);
-      setLocation({ view, tournament });
-    }
-  }
-  return [location, open];
-}
-
 function Console({ session, logout, api }) {
   const { t, errorText, time } = useLocale();
   const [location, setTab] = useConsoleLocation();
   const selectedTab = location.view;
+  const activeId = (view) => view === location.view ? location.id : '';
   const [permissions, setPermissions] = useState([]);
   const [accessLoaded, setAccessLoaded] = useState(false);
   const [templatePage, setTemplatePage] = useState({ templates: [], rules: [] });
@@ -602,12 +555,11 @@ function Console({ session, logout, api }) {
   }
 
   return <div className="console">
-    <aside className="sidebar"><Brand /><nav aria-label={t('app.navigation')}>{navigation.filter(([, , , grants]) => grants.some(can))
-      .map(([key, title, Icon]) => <button key={key} aria-current={tab === key ? 'page' : undefined} onClick={() => setTab(key)}><Icon size={19} />{t(title)}</button>)}</nav>
+    <aside className="sidebar"><Brand /><OperatorNavigation tab={tab} can={can} open={setTab} />
       <div className="sidebar-foot"><div className="avatar">{Array.from(session.display_name)[0] || 'A'}</div><div><b>{session.display_name}</b><span>{roleLevel[session.role] === undefined ? session.role : t('role.' + session.role)}</span></div>
         <button className="icon-button logout" aria-label={t('app.logout')} onClick={() => logout().catch(() => {})}><LogOut size={18} /></button></div>
     </aside>
-    <main className="mainpane"><header className="topbar"><div><h1>{t(navigation.find(([key]) => key === tab)?.[1] ?? 'app.console')}</h1>
+    <main className="mainpane"><header className="topbar"><div><h1>{t(tab ? 'nav.' + tab : 'app.console')}</h1>
       {tab === 'overview' && <Badge tone={dashboard?.draining ? 'amber' : dashboard ? 'green' : 'neutral'}>{t(dashboard?.draining ? 'app.nodeDraining' : dashboard ? 'app.nodeReady' : 'app.nodePending')}</Badge>}</div>
       <div className="button-row"><LanguageSelect />{tab === 'overview' && nodes.length > 1 && <select aria-label={t('app.nodeSelect')} value={node || dashboard?.node.id || ''}
         onChange={(event) => selectNode(event.target.value)}>
@@ -621,10 +573,12 @@ function Console({ session, logout, api }) {
           {notice.error ? <CircleAlert size={18} /> : <ShieldCheck size={18} />}{notice.error ? errorText(notice.error) : formatMessage(t, notice.text)}<button className="icon-button" onClick={() => setNotice(null)} aria-label={t('app.dismiss')}><X size={16} /></button>
         </div>}
         {tab === 'overview' && <Overview data={dashboard} openRooms={() => setTab('rooms')} />}
-        {tab === 'rooms' && <OperatorRoomDirectory nodes={nodes} can={can} action={openConfirmation} api={api} refreshKey={assetRefresh} />}
-        {tab === 'accounts' && <AccountDirectory key={String(can('accounts.identity'))} level={level} ownId={session.id}
+        {tab === 'rooms' && <OperatorRoomDirectory nodes={nodes} can={can} action={openConfirmation} api={api} refreshKey={assetRefresh}
+          activeId={activeId('rooms')} open={(id) => setTab('rooms', id)} />}
+        {tab === 'accounts' && <Suspense fallback={<p role="status">{t('common.loading')}</p>}><AccountDirectory key={String(can('accounts.identity'))} level={level} ownId={session.id}
           can={can} templates={templatePage.templates} action={openConfirmation} api={api} refreshKey={assetRefresh}
-          deletionTracking={accountDeletionTracking} setDeletionTracking={setAccountDeletionTracking} />}
+          deletionTracking={accountDeletionTracking} setDeletionTracking={setAccountDeletionTracking}
+          activeId={activeId('accounts')} open={(id) => setTab('accounts', id)} /></Suspense>}
         {tab === 'segments' && <OperatorSegments api={api} canReadMembers={can('accounts.read')} refreshKey={assetRefresh} />}
         {tab === 'chat' && <ChatReview key={String(can('chat.private'))} api={api} canDelete={can('chat.delete')}
           canReadPrivate={can('chat.private')} canPurge={can('chat.purge')} action={openConfirmation} refreshKey={assetRefresh} />}
@@ -643,7 +597,7 @@ function Console({ session, logout, api }) {
             action={openConfirmation} api={api} refreshKey={assetRefresh} />}
         </>}
         {tab === 'tournaments' && <Tournaments modes={modes ?? []} writable={can('tournaments.write')} action={openConfirmation} api={api}
-          refreshKey={assetRefresh} activeId={location.view === 'tournaments' ? location.tournament : ''}
+          refreshKey={assetRefresh} activeId={activeId('tournaments')}
           open={(id) => setTab('tournaments', id)} />}
         {tab === 'rankings' && <OperatorRankings api={api} modes={modes} writable={can('rankings.write')} deletable={can('rankings.delete')}
           action={openConfirmation} refreshKey={assetRefresh} />}

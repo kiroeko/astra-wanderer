@@ -1,7 +1,9 @@
 import React, { useState } from 'react';
 import { Table } from './OperatorUI.jsx';
+import { useLocale } from './i18n/LocaleProvider.jsx';
 
 export function RoomInspection({ roomId, canReadState, api }) {
+  const { t, errorText, number } = useLocale();
   const [snapshot, setSnapshot] = useState(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -19,7 +21,7 @@ export function RoomInspection({ roomId, canReadState, api }) {
       const search = query.size ? `?${query}` : '';
       setSnapshot(await api(`/v1/admin/rooms/${encodeURIComponent(roomId)}/inspect${search}`));
     } catch (failure) {
-      setError(failure.message);
+      setError(failure);
       setSnapshot(null);
     } finally {
       setBusy(false);
@@ -28,23 +30,23 @@ export function RoomInspection({ roomId, canReadState, api }) {
 
   const catalog = canReadState ? snapshot?.action_catalog : undefined;
   return <section className="details"><div className="button-row">
-    <button className="secondary" disabled={busy} onClick={() => inspect('summary')}>{snapshot ? '刷新房间检查' : '检查房间'}</button>
-    {snapshot?.state_available && canReadState && <button className="secondary" disabled={busy} onClick={() => inspect('state')}>读取公开状态</button>}
-    {snapshot && canReadState && <button className="secondary" disabled={busy} onClick={() => inspect('actions')}>查看网络动作</button>}
+    <button className="secondary" disabled={busy} onClick={() => inspect('summary')}>{t(snapshot ? 'room.inspectRefresh' : 'room.inspect')}</button>
+    {snapshot?.state_available && canReadState && <button className="secondary" disabled={busy} onClick={() => inspect('state')}>{t('room.readState')}</button>}
+    {snapshot && canReadState && <button className="secondary" disabled={busy} onClick={() => inspect('actions')}>{t('room.readActions')}</button>}
   </div>
-    {error && <p className="notice error" role="alert">{error}</p>}
+    {error && <p className="notice error" role="alert">{errorText(error)}</p>}
     {snapshot && <><dl className="key-values">
-      <div><dt>房间实例</dt><dd className="mono">{snapshot.epoch}</dd></div><div><dt>采样 tick</dt><dd>{snapshot.tick}</dd></div>
-      <div><dt>实体</dt><dd>{snapshot.actor_count}</dd></div><div><dt>状态记录</dt><dd>{snapshot.record_count}</dd></div>
-      <div><dt>区域记录</dt><dd>{snapshot.regional_record_count}</dd></div>
+      <div><dt>{t('room.epoch')}</dt><dd className="mono">{snapshot.epoch}</dd></div><div><dt>{t('room.sampleTick')}</dt><dd>{number(snapshot.tick)}</dd></div>
+      <div><dt>{t('room.entities')}</dt><dd>{number(snapshot.actor_count)}</dd></div><div><dt>{t('room.stateRecords')}</dt><dd>{number(snapshot.record_count)}</dd></div>
+      <div><dt>{t('room.regionRecords')}</dt><dd>{number(snapshot.regional_record_count)}</dd></div>
     </dl>{canReadState && snapshot.state && <pre className="room-inspection-state">{JSON.stringify(snapshot.state, null, 2)}</pre>}
-      {canReadState && snapshot.truncated?.length > 0 && <p>已截断字段 {snapshot.truncated.join('、')}</p>}
+      {canReadState && snapshot.truncated?.length > 0 && <p>{t('room.truncated', { fields: snapshot.truncated.join(', ') })}</p>}
     </>}
-    {catalog && (catalog.restricted ? <Table headers={['动作编号', '名称', '插件', '登记载荷大小（字节）']}
-      empty="此房间没有登记网络动作"
+    {catalog && (catalog.restricted ? <Table headers={['actionId', 'actionName', 'plugin', 'payloadBytes'].map((key) => t('room.' + key))}
+      empty={t('room.noActions')}
       rows={catalog.actions.map((action) => <tr key={action.kind}>
         <td className="mono">{action.kind}</td><td>{action.name || '—'}</td><td>{action.plugin || '—'}</td>
-        <td>{action.payload_bytes?.join('、') ?? '由玩法验证'}</td>
-      </tr>)} /> : <p>此房间的网络动作由玩法直接处理。</p>)}
+        <td>{action.payload_bytes?.join(', ') ?? t('room.validateByMode')}</td>
+      </tr>)} /> : <p>{t('room.actionsByMode')}</p>)}
   </section>;
 }
