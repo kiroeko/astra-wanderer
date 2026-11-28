@@ -141,7 +141,7 @@ def main() -> int:
     parser.add_argument("--image", default="postgres:17-bookworm")
     parser.add_argument("--wsl-distro", help="run Docker from this WSL distribution")
     parser.add_argument("--redis", action="store_true", help="start a disposable Redis 8 and enable Redis integration tests")
-    parser.add_argument("--native", type=Path, help="use an existing Windows astra_native.dll")
+    parser.add_argument("--native", type=Path, help="use an existing Astra native library")
     parser.add_argument("--client", action="store_true", help="build and run native C# client fixtures")
     parser.add_argument("--cluster", action="store_true", help="test the actual Windows host and C# SDK across processes")
     parser.add_argument("--godot", type=Path, help="run Godot scenes against the two-host fixture")
@@ -190,7 +190,8 @@ def run_tests(database: PostgreSQLFixture, directory: Path, args, packages: list
         settings["redis"] = {"url": redis.url}
         env["ASTRA_TEST_REDIS_URL"] = redis.url
     config.write_text(json.dumps(settings), encoding="utf-8")
-    native = args.native.resolve(strict=True) if args.native else SERVER / "out/bridge/Release/astra_native.dll"
+    platform_library = "Release/astra_native.dll" if os.name == "nt" else "linux-amd64/libastra_native.so"
+    native = args.native.resolve(strict=True) if args.native else SERVER / "out/bridge" / platform_library
     if native.is_file():
         env["ASTRA_NATIVE_DLL"] = str(native)
     godot = args.godot.resolve(strict=True) if args.godot else None
@@ -202,7 +203,7 @@ def run_tests(database: PostgreSQLFixture, directory: Path, args, packages: list
     cluster = args.cluster or godot is not None or certified
     if args.client or cluster or args.expedition_soak or args.drop_journal or args.host_failover or args.match_roles or traefik:
         if not native.is_file():
-            raise RuntimeError("Build astra_native.dll with server/scripts/setup.py, or specify it with --native.")
+            raise RuntimeError("Build the native library with server/scripts/setup.py, or specify it with --native.")
         client = SERVER.parent / "client/network/Astra.Network.Tests"
         output = directory / "managed-client"
         subprocess.run(["dotnet", "build", client, "-c", "Release", "--nologo", "-o", output,

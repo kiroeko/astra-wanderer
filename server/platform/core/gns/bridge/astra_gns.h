@@ -2,7 +2,9 @@
 
 #include <stdint.h>
 
-#ifdef ASTRA_GNS_EXPORTS
+#if !defined(_WIN32)
+#define ASTRA_GNS_API __attribute__((visibility("default")))
+#elif defined(ASTRA_GNS_EXPORTS)
 #define ASTRA_GNS_API __declspec(dllexport)
 #else
 #define ASTRA_GNS_API __declspec(dllimport)

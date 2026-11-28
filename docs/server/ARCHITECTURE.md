@@ -25,19 +25,20 @@ Astra 保留两个 Go 模块和一套 PostgreSQL。平台模块可独立构建�
 
 | 包 | 手写 Go 代码行 | 直接依赖 |
 | --- | ---: | --- |
-| `gns` | 223 | `core/netcode`。原生桥依赖 GameNetworkingSockets |
+| `gns` | 242 | `core/nativeabi`、`core/netcode`。原生桥依赖 GameNetworkingSockets |
 | `hostlifecycle` | 56 | Go 标准库 |
 | `hoststats` | 502 | Go 标准库 |
 | `keys` | 13 | Go 标准库 |
 | `livebus` | 126 | `go-redis/v9` |
+| `nativeabi` | 39 | Go 标准库。Linux 通过 cgo 调用动态加载器 |
 | `netcode` | 6,557 | `core/wire`、Protobuf |
 | `outbox` | 426 | bbolt |
 | `wire` | 0 | Protobuf，Go 代码由 v1 协议生成 |
-| 合计 | 7,903 | |
+| 合计 | 7,961 | |
 
 可用 `go -C server/platform build ./core/... ./services/...` 单独构建核心层与通用服务。依赖检查也会读取当前系统未编译的 Go 文件。核心只能引用核心包。通用服务可以引用核心或其他通用服务。平台 HTTP 和事务装配可以引用这两层。[包依赖检查](../../server/platform/core/architecture_test.go) · [原生装配入口](../../server/bridge/CMakeLists.txt)
 
-从 `server/platform/core/gns/bridge` 可构建独立传输库，从 `server/bridge` 可构建产品用的 GNS 与模拟组合桥。独立库用可靠与不可靠消息验证传输，组合桥用真实 PostgreSQL、Redis 和 C# 客户端验证房间准入、断开与宿主关闭。[独立传输测试](../../server/platform/core/gns/standalone_windows_test.go) · [C# 联机回归](../../server/game/native/backend_udp_windows_test.go)
+从 `server/platform/core/gns/bridge` 可构建独立传输库，从 `server/bridge` 可构建 Windows 与 Linux 的 GNS 和模拟组合桥。两个平台共享 Go 房间逻辑、C++ 规则和 v1 ABI，各自使用系统的动态库调用。Linux 的正式房间与匹配进程已用真实 PostgreSQL、Redis 和证书认证的 UDP 客户端验证入房、双人快照与停机。[原生联机测试](../../server/game/native/backend_udp_test.go) · [构建](README.md#linux-x64-构建)
 
 ## 目标代码目录
 

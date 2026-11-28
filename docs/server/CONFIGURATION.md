@@ -74,7 +74,7 @@ URL 未配置或 Redis 不可用时，宿主每 750 毫秒按需从 PostgreSQL �
 
 ## 宿主和传输
 
-`host` 接受 `http`、`udp`、`public_api`、`public_udp`、`trusted_proxy_cidrs`、`admin_origin`、`node`、`role`、`cluster`、`direct_ip`、`udp_ca`、`exploration_config`、`dll`、`tls_cert`、`tls_key`、`drain`。端口可设为 0 以选择临时端口。证书、私钥、地图目录文件和 DLL 填写路径。公开监听沿用正式服务的 TLS、公告地址和 GNS 身份校验。
+`host` 接受 `http`、`udp`、`public_api`、`public_udp`、`trusted_proxy_cidrs`、`admin_origin`、`node`、`role`、`cluster`、`direct_ip`、`udp_ca`、`exploration_config`、`dll`、`tls_cert`、`tls_key`、`drain`。端口可设为 0 以选择临时端口。`dll` 可指定 Windows 的 `astra_native.dll` 或 Linux 的 `libastra_native.so`，省略时优先读取程序同目录的库。公开监听沿用正式服务的 TLS、公告地址和 GNS 身份校验。
 
 启用 `host.cluster` 的各宿主在 JSON 中设置同一个 32 至 256 字节的 `host.cluster_key`。单节点关闭集群时可以省略该项。
 

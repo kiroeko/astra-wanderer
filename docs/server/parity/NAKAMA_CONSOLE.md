@@ -190,7 +190,7 @@
 [config]: https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/config.go#L475
 [admin]: ../../../server/platform/backend/http_admin.go
 [adminstore]: ../../../server/platform/backend/admin.go
-[host]: ../../../server/cmd/astra/main_windows.go
+[host]: ../../../server/cmd/astra/main.go
 [ops]: ../../../server/platform/backend/http_operations_economy.go
 [backup]: ../../../server/scripts/postgresql_backup.py
 [platforms]: ../../../server/platform/backend/platforms.go
@@ -202,9 +202,9 @@
 [indexes]: ../../../server/platform/backend/storage_index.go
 [leaderboard]: ../../../server/platform/backend/http_leaderboards.go
 [tournament]: ../../../server/platform/backend/tournaments.go
-[check-config]: ../../../server/cmd/astra/check_config_windows.go
+[check-config]: ../../../server/cmd/astra/check_config.go
 [settings]: ../../../server/platform/backend/runtime_settings.go
-[astra-config]: ../../../server/cmd/astra/config_windows.go
+[astra-config]: ../../../server/cmd/astra/config.go
 [session]: ../../../server/platform/backend/auth.go
 [netcode]: ../../../server/platform/core/netcode/server.go
 [store]: ../../../server/platform/backend/store.go

@@ -1,0 +1,133 @@
+//go:build amd64 && (windows || (linux && cgo))
+
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/netip"
+	"os"
+	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/game"
+	"github.com/kiroeko/astra-wanderer/server/game/native"
+	"github.com/kiroeko/astra-wanderer/server/platform/backend"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/gns"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/outbox"
+)
+
+type roomRuntime struct {
+	network    *netcode.Server
+	rewards    *backend.RewardQueue
+	effects    *outbox.Journal
+	analytics  *backend.SeatAnalytics
+	authority  *backend.UDPAuthority
+	udpBind    netip.AddrPort
+	identity   string
+	directIP   bool
+	refreshUDP func() error
+	clearUDP   func() error
+}
+
+func (r *roomRuntime) open(settings *serveSettings, address netip.AddrPort, service *game.Service) ([]backend.Mode, error) {
+	host := &settings.Host
+	if host.DLL == "" {
+		host.DLL = defaultNativeLibraryPath()
+	}
+	library, err := native.Load(host.DLL)
+	if err != nil {
+		return nil, err
+	}
+	sockets, err := gns.Load(host.DLL)
+	if err != nil {
+		return nil, err
+	}
+	r.directIP = host.UDPCA == ""
+	if host.UDPCA != "" {
+		r.authority, err = backend.LoadUDPAuthority(host.UDPCA)
+		if err != nil {
+			return nil, fmt.Errorf("load UDP certificate authority: %w", err)
+		}
+		r.identity = backend.UDPHostIdentity(host.Node)
+		request, err := sockets.CertificateRequest()
+		if err != nil {
+			return nil, err
+		}
+		r.clearUDP = sockets.ClearCredentials
+		r.refreshUDP = func() error {
+			credentials, err := r.authority.HostCredentials(request, host.Node)
+			if err != nil {
+				return err
+			}
+			return sockets.SetCertificate(credentials.Authority, credentials.Certificate)
+		}
+		if err := r.refreshUDP(); err != nil {
+			return nil, err
+		}
+	}
+	config := settings.Network.config()
+	transport, err := sockets.Listen(host.UDP, config.MaxConnections, r.directIP)
+	if err != nil {
+		return nil, err
+	}
+	r.network, err = netcode.NewServer(transport, config)
+	if err != nil {
+		return nil, errors.Join(err, transport.Close())
+	}
+	r.udpBind = netip.AddrPortFrom(address.Addr(), transport.Port())
+	if host.PublicUDP == "" {
+		host.PublicUDP = r.udpBind.String()
+	}
+
+	r.rewards = backend.NewRewardQueue(service.Store, time.Duration(host.RewardCommitTimeout))
+	r.effects, err = outbox.Open(host.effectJournalPath(), map[string]outbox.Handler{
+		game.GuardDropKind: service.PersistGuardDrops,
+	}, time.Duration(host.RewardCommitTimeout), host.EffectJournalMaxPending,
+		outbox.BatchDelivery{Kind: game.GuardDropKind, Handle: service.PersistGuardDropBatch})
+	if err != nil {
+		return nil, fmt.Errorf("open durable effect journal: %w", err)
+	}
+	modes := settings.catalog.Modes(library, r.rewards, r.effects)
+	r.analytics, err = backend.OpenSeatAnalytics(service.Store, host.effectJournalPath()+".analytics", host.Node, nil)
+	if err != nil {
+		slog.Warn("Seat analytics journal unavailable", "error", err)
+	} else {
+		for i := range modes {
+			modes[i].Options.ObserveSeats = r.analytics.Observer(modes[i].Key)
+		}
+	}
+	if host.RecordDirectory != "" {
+		if err := os.MkdirAll(host.RecordDirectory, 0700); err != nil {
+			return nil, fmt.Errorf("create replay directory: %w", err)
+		}
+		for i := range modes {
+			modes[i].Options.RecordDirectory = host.RecordDirectory
+			modes[i].Options.RecordQueueSize = 64
+		}
+	}
+	return modes, nil
+}
+
+func (r *roomRuntime) closeServices() error {
+	var err error
+	if r.analytics != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		if err := r.analytics.Close(ctx); err != nil {
+			slog.Warn("Seat analytics close incomplete", "error", err)
+		}
+		cancel()
+		r.analytics = nil
+	}
+	if r.effects != nil {
+		err = r.effects.Close()
+		r.effects = nil
+	}
+	if r.clearUDP != nil {
+		err = errors.Join(err, r.clearUDP())
+		r.clearUDP = nil
+	}
+	return err
+}

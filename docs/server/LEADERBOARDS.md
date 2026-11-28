@@ -35,7 +35,7 @@
 
 玩法通过 `Store.CurrentScoreboardWindow(ctx, boardID)` 取得本次尝试的窗号，提交时用 `Store.SubmitScoreInWindow` 带回该窗号。授权删除用 `Store.DeleteScoreInWindow`。服务器在锁定角色之后按 PostgreSQL UTC 时间确认目标窗仍在开放。已成功的旧请求返回原收据，新请求指向已关闭的窗会返回 `ErrScoreWindowChanged`。成绩、次数和收据按同一事务写入。
 
-`MaxSubmissions` 为零时不限次数，正数限制角色在每个窗内能提交的次数。所有有效提交均计次，包括未刷新最好成绩的尝试。无效提交和同键重试不计次。删除只隐藏成绩，保留本窗已用次数。达到配额时返回 `ErrScoreQuotaExceeded`。进入新窗后，成绩与次数从零开始统计，关闭窗保留历史成绩。[周期计算](../../server/platform/backend/leaderboards_windows.go) · [Nakama 生命周期参考](https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/leaderboard_scheduler.go#L247)
+`MaxSubmissions` 为零时不限次数，正数限制角色在每个窗内能提交的次数。所有有效提交均计次，包括未刷新最好成绩的尝试。无效提交和同键重试不计次。删除只隐藏成绩，保留本窗已用次数。达到配额时返回 `ErrScoreQuotaExceeded`。进入新窗后，成绩与次数从零开始统计，关闭窗保留历史成绩。[周期计算](../../server/platform/backend/leaderboard_windows_store.go) · [Nakama 生命周期参考](https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/leaderboard_scheduler.go#L247)
 
 ## 周期结算回调
 

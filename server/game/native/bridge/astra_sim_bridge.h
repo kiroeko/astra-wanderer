@@ -2,7 +2,9 @@
 
 #include <stdint.h>
 
-#ifdef ASTRA_SIM_BRIDGE_EXPORTS
+#if !defined(_WIN32)
+#define ASTRA_SIM_API __attribute__((visibility("default")))
+#elif defined(ASTRA_SIM_BRIDGE_EXPORTS)
 #define ASTRA_SIM_API __declspec(dllexport)
 #else
 #define ASTRA_SIM_API __declspec(dllimport)

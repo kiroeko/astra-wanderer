@@ -220,7 +220,7 @@
 [room]: ../../../server/platform/core/netcode/room.go
 [outbox]: ../../../server/platform/core/outbox/journal.go
 [index]: ../../../server/platform/backend/storage_index.go
-[host]: ../../../server/cmd/astra/main_windows.go
+[host]: ../../../server/cmd/astra/main.go
 [operations]: ../../../server/platform/backend/http_admin.go
 [control]: ../../../server/platform/core/netcode/room_control.go
 [auth]: ../../../server/platform/backend/auth.go

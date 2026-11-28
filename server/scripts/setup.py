@@ -1,10 +1,11 @@
-"""Prepare and build the Windows x64 server dependencies."""
+"""Prepare the native Astra server build on Windows or Linux x64."""
 
 import argparse
 import hashlib
 import json
 import os
 from pathlib import Path
+import platform
 import shutil
 import subprocess
 import sys
@@ -14,6 +15,7 @@ import tempfile
 SERVER = Path(__file__).resolve().parents[1]
 DEPENDENCIES = SERVER / "deps"
 BRIDGE_BUILD = SERVER / "out" / "bridge"
+LINUX_BUNDLE = SERVER / "out" / "linux-amd64"
 GENERATOR = "Visual Studio 18 2026"
 TRIPLET = "x64-windows-static-md"
 GNS_REVISION = "fb56c96a24aaf389cd712fbdcae6a3b7e5279987"
@@ -48,13 +50,16 @@ def prepare_checkout(directory: Path, repository: str, revision: str) -> bool:
     return True
 
 
-def setup(gns_source: Path | None, vcpkg_root: Path | None) -> None:
+def prepare_gns(gns_source: Path | None) -> Path:
     if gns_source is None:
         gns_source = DEPENDENCIES / "GameNetworkingSockets"
         prepare_checkout(gns_source, "https://github.com/ValveSoftware/GameNetworkingSockets.git", GNS_REVISION)
     if not (gns_source / "src" / "CMakeLists.txt").is_file():
         raise RuntimeError(f"Expected GameNetworkingSockets source at {gns_source}.")
+    return gns_source
 
+
+def setup_windows(gns_source: Path, vcpkg_root: Path | None) -> None:
     vcpkg_changed = False
     if vcpkg_root is None:
         vcpkg_root = DEPENDENCIES / "vcpkg"
@@ -105,6 +110,32 @@ def setup(gns_source: Path | None, vcpkg_root: Path | None) -> None:
     print(f"\nServer ready. Native library: {dll}", flush=True)
 
 
+def setup_linux(gns_source: Path) -> None:
+    build = BRIDGE_BUILD / "linux-amd64"
+    run(
+        "cmake", "-S", SERVER / "bridge", "-B", build, "-G", "Ninja",
+        "-DCMAKE_BUILD_TYPE=Release", f"-DASTRA_GNS_SOURCE={gns_source}",
+        f"-DASTRA_DEP_SOURCE_CACHE={DEPENDENCIES / 'sources'}",
+    )
+    run("cmake", "--build", build, "--target", "astra_native", "--parallel", str(min(4, os.cpu_count() or 1)))
+    LINUX_BUNDLE.mkdir(parents=True, exist_ok=True)
+    run("go", "build", "-o", LINUX_BUNDLE / "astra", "./cmd/astra", env=dict(os.environ, GOOS="linux", GOARCH="amd64", CGO_ENABLED="1"))
+    shutil.copyfile(build / "libastra_native.so", LINUX_BUNDLE / "libastra_native.so")
+    print(f"\nServer ready. Linux server bundle: {LINUX_BUNDLE}", flush=True)
+
+
+def lock_setup(lock) -> None:
+    if sys.platform == "win32":
+        import msvcrt
+
+        lock.seek(0)
+        msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+    else:
+        import fcntl
+
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--gns-source", type=Path, help="Reuse an existing GameNetworkingSockets source directory")
@@ -112,32 +143,35 @@ def main() -> int:
     args = parser.parse_args()
 
     try:
-        if sys.platform != "win32":
-            raise RuntimeError("The server's native bridge currently requires Windows x64.")
-        import msvcrt
-
-        missing = [tool for tool in ("git", "go", "cmake") if not shutil.which(tool)]
+        windows = sys.platform == "win32"
+        if sys.platform not in ("win32", "linux") or platform.machine().lower() not in ("amd64", "x86_64"):
+            raise RuntimeError("The Astra server build requires Windows or Linux x64.")
+        if not windows and args.vcpkg_root:
+            raise RuntimeError("--vcpkg-root is only used by the Windows build.")
+        tools = ("git", "go", "cmake") if windows else ("git", "go", "cmake", "ninja", "cc", "c++", "protoc")
+        missing = [tool for tool in tools if not shutil.which(tool)]
         if missing:
             raise RuntimeError(f"Install and add to PATH: {', '.join(missing)}.")
-        capabilities = json.loads(subprocess.check_output(["cmake", "-E", "capabilities"]))
-        if not any(generator["name"] == GENERATOR for generator in capabilities["generators"]):
-            raise RuntimeError(f"Install a CMake version that supports the {GENERATOR} generator.")
+        if windows:
+            capabilities = json.loads(subprocess.check_output(["cmake", "-E", "capabilities"]))
+            if not any(generator["name"] == GENERATOR for generator in capabilities["generators"]):
+                raise RuntimeError(f"Install a CMake version that supports the {GENERATOR} generator.")
 
         DEPENDENCIES.mkdir(exist_ok=True)
         with (DEPENDENCIES / ".setup.lock").open("a+b") as lock:
-            lock.seek(0)
             try:
-                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+                lock_setup(lock)
             except OSError as error:
                 raise RuntimeError(f"Could not lock {DEPENDENCIES}. Check for another running setup.") from error
             # Keep package patterns such as go test ./... out of third-party source trees.
             dependency_module = DEPENDENCIES / "go.mod"
             if not dependency_module.exists():
                 dependency_module.write_text("module github.com/kiroeko/astra-wanderer/server/deps\n", encoding="utf-8")
-            setup(
-                args.gns_source.resolve() if args.gns_source else None,
-                args.vcpkg_root.resolve() if args.vcpkg_root else None,
-            )
+            gns_source = prepare_gns(args.gns_source.resolve() if args.gns_source else None)
+            if windows:
+                setup_windows(gns_source, args.vcpkg_root.resolve() if args.vcpkg_root else None)
+            else:
+                setup_linux(gns_source)
     except (OSError, RuntimeError, subprocess.CalledProcessError) as error:
         print(f"\nSetup failed: {error}", file=sys.stderr)
         return 1

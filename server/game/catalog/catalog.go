@@ -1,0 +1,117 @@
+//go:build amd64 && (windows || (linux && cgo))
+
+package catalog
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/game"
+	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/game/farm"
+	"github.com/kiroeko/astra-wanderer/server/game/native"
+	"github.com/kiroeko/astra-wanderer/server/platform/backend"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/outbox"
+)
+
+// Catalog is the validated content shared by check-config and the live host.
+type Catalog struct {
+	Configs      map[string]netcode.RoomConfig
+	Templates    []backend.CharacterTemplate
+	ArenaVictory *backend.Payout
+	Layouts      map[string]*exploration.Layout
+	modes        []backend.Mode
+}
+
+func Load(settings Settings, mapPath string, defaults RoomSettings, overrides map[string]json.RawMessage,
+	properties map[string][]string, stringProperties map[string]map[string][]string, confirmationSeconds map[string]int,
+	waitStages map[string][]backend.MatchWaitStage) (*Catalog, error) {
+	templates, err := settings.templates()
+	if err != nil {
+		return nil, err
+	}
+	payout := settings.victory()
+	if err := payout.Validate(); err != nil {
+		return nil, errors.New("gameplay.arena_victory requires a valid gold or item award")
+	}
+	layouts, err := exploration.Load(mapPath)
+	if err != nil {
+		return nil, fmt.Errorf("load exploration maps: %w", err)
+	}
+	configs, err := settings.roomConfigs(layouts, defaults, overrides, properties, stringProperties, confirmationSeconds, waitStages)
+	if err != nil {
+		return nil, err
+	}
+	c := &Catalog{Configs: configs, Templates: templates, Layouts: make(map[string]*exploration.Layout)}
+	if _, enabled := configs["arena"]; enabled {
+		c.ArenaVictory = &payout
+		admit, checkpoint := game.PositionProgress("arena")
+		c.modes = append(c.modes, backend.Mode{Key: "arena", Ranked: true, Labels: []string{"language", "purpose"},
+			AdmissionData: admit, Checkpoint: checkpoint, Options: netcode.RoomOptions{Ruleset: native.ArenaRuleset, Actions: native.ArenaActions(),
+				VisibleActor: func(receiver, other netcode.ActorState) bool { return receiver.Space == other.Space }}})
+	}
+	if _, enabled := configs[farm.Mode]; enabled {
+		c.modes = append(c.modes, game.FarmMode())
+	}
+	for i := range layouts {
+		layout := &layouts[i]
+		cfg, enabled := configs[layout.Key]
+		if !enabled {
+			continue
+		}
+		layout.Capacity = cfg.MaxPlayers
+		initial, err := layout.RoomInitial()
+		if err != nil {
+			return nil, err
+		}
+		public, err := json.Marshal(layout.View())
+		if err != nil {
+			return nil, err
+		}
+		c.Layouts[layout.Key] = layout
+		admit, checkpoint := game.PositionProgress(layout.Key)
+		c.modes = append(c.modes, backend.Mode{Key: layout.Key, Name: layout.Name, Parent: layout.Parent,
+			PublicMap: public, Labels: []string{"language", "purpose"}, AdmissionData: admit, Checkpoint: checkpoint,
+			Options: netcode.RoomOptions{Initial: initial, Ruleset: native.ExpeditionRuleset, Actions: native.ExpeditionActions()}})
+	}
+	for i := range c.modes {
+		mode := &c.modes[i]
+		mode.Options.Config = configs[mode.Key]
+		mode.MatchLevel = game.CharacterLevel
+		mode.StringProperties = stringProperties[mode.Key]
+		mode.Matchmaking.ConfirmationTimeout = time.Duration(confirmationSeconds[mode.Key]) * time.Second
+		mode.Matchmaking.WaitStages = waitStages[mode.Key]
+		if props, ok := properties[mode.Key]; ok {
+			mode.NumericProperties = props
+		} else if mode.Key == "arena" || c.Layouts[mode.Key] != nil {
+			mode.NumericProperties = []string{"pace", "rating"}
+		}
+	}
+	return c, nil
+}
+
+// Definitions adapts the same mode catalog for a matcher with no local simulation.
+func (c *Catalog) Definitions() []backend.Mode { return slices.Clone(c.modes) }
+
+// Modes binds the validated definitions to the simulation and durable effects.
+func (c *Catalog) Modes(lib *native.Library, rewards *backend.RewardQueue, effects *outbox.Journal) []backend.Mode {
+	modes := c.Definitions()
+	for i := range modes {
+		mode := &modes[i]
+		if mode.Key == "arena" {
+			mode.Options.NewWorld = lib.NewArena
+			payout := c.ArenaVictory
+			mode.Options.CommitEvents = game.OnDefeat(rewards, mode.Key, native.ArenaDefeatedEvent, native.ArenaNPC, payout.Gold, payout.Item)
+		} else if layout := c.Layouts[mode.Key]; layout != nil {
+			mode.Options.NewWorld = lib.NewExpedition
+			if layout.Drop != nil {
+				mode.Options.CommitEvents = game.GuardDropCommitter(effects.Submit, native.ArenaDefeatedEvent, *layout.Drop, layout.Key)
+			}
+		}
+	}
+	return modes
+}

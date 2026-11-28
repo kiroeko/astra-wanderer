@@ -1,0 +1,48 @@
+//go:build amd64 && (windows || (linux && cgo))
+
+// Package native binds the game's C++ simulation ABI.
+package native
+
+import (
+	"fmt"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/core/nativeabi"
+)
+
+type Library struct {
+	arenaCreate, arenaDestroy, arenaSetPlayer, arenaState, arenaStep nativeabi.Procedure
+	arenaSpawn                                                       nativeabi.Procedure
+	expeditionSetPlayer, expeditionState, expeditionStep             nativeabi.Procedure
+	expeditionCreateMap                                              nativeabi.Procedure
+}
+
+func Load(path string) (*Library, error) {
+	lib := &Library{}
+	var abi, attackBuffType nativeabi.Procedure
+	release, err := nativeabi.Load(path, []nativeabi.Binding{
+		{Name: "astra_sim_abi_version", Destination: &abi},
+		{Name: "astra_arena_attack_buff_type", Destination: &attackBuffType},
+		{Name: "astra_arena_create_at_rate", Destination: &lib.arenaCreate},
+		{Name: "astra_arena_destroy", Destination: &lib.arenaDestroy},
+		{Name: "astra_arena_set_player", Destination: &lib.arenaSetPlayer},
+		{Name: "astra_arena_spawn_player", Destination: &lib.arenaSpawn},
+		{Name: "astra_arena_state", Destination: &lib.arenaState},
+		{Name: "astra_arena_step_players", Destination: &lib.arenaStep},
+		{Name: "astra_expedition_create_map_at_rate", Destination: &lib.expeditionCreateMap},
+		{Name: "astra_expedition_set_player", Destination: &lib.expeditionSetPlayer},
+		{Name: "astra_expedition_state", Destination: &lib.expeditionState},
+		{Name: "astra_expedition_step", Destination: &lib.expeditionStep},
+	})
+	if err != nil {
+		return nil, err
+	}
+	if version := nativeabi.ReadUint32(abi); version != 1 {
+		release()
+		return nil, fmt.Errorf("Astra simulation ABI %d, expected 1", version)
+	}
+	if statusID := nativeabi.ReadUint32(attackBuffType); statusID != ArenaAttackBuffStatus {
+		release()
+		return nil, fmt.Errorf("native attack buff status %d, expected %d", statusID, ArenaAttackBuffStatus)
+	}
+	return lib, nil
+}

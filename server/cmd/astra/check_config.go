@@ -1,0 +1,96 @@
+//go:build amd64 && (windows || (linux && cgo))
+
+package main
+
+import (
+	"encoding/json"
+	"io"
+	"net"
+	"strconv"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/backend"
+)
+
+// Use the same resolution rules as serve. Only operator-visible fields are
+// written: a full DSN or the settings struct can contain credentials.
+func checkConfig(args []string, output io.Writer) error {
+	settings, err := loadServeSettings(args)
+	if err != nil {
+		return flagResult(err)
+	}
+	if _, err := settings.Host.checkedBindings(); err != nil {
+		return err
+	}
+	services, err := settings.externalServices()
+	if err != nil {
+		return err
+	}
+	db, err := settings.Database.connection()
+	if err != nil {
+		return err
+	}
+	redis, err := settings.Redis.client()
+	if err != nil {
+		return err
+	}
+	if redis != nil {
+		defer redis.Close()
+	}
+	type roomRates struct {
+		SimulationHz                  uint32                   `json:"simulation_hz"`
+		MoveHz                        float64                  `json:"move_hz"`
+		SnapshotHz                    float64                  `json:"snapshot_hz"`
+		RecordIntervalTicks           uint32                   `json:"record_interval_ticks"`
+		RecordHz                      float64                  `json:"record_hz"`
+		RecordProjectionIntervalTicks uint32                   `json:"record_projection_interval_ticks"`
+		RecordProjectionHz            float64                  `json:"record_projection_hz"`
+		MaxPlayers                    int                      `json:"max_players"`
+		MatchmakingWaitStages         []backend.MatchWaitStage `json:"matchmaking_wait_stages,omitempty"`
+	}
+	modes := make(map[string]roomRates, len(settings.catalog.Configs))
+	for key, room := range settings.catalog.Configs {
+		rate := roomRates{SimulationHz: room.TicksPerSecond,
+			MoveHz:              float64(room.TicksPerSecond) / float64(room.MoveIntervalTicks),
+			SnapshotHz:          float64(room.TicksPerSecond) / float64(room.SnapshotIntervalTicks),
+			RecordIntervalTicks: room.RecordIntervalTicks, RecordProjectionIntervalTicks: room.RecordProjectionIntervalTicks,
+			MaxPlayers: room.MaxPlayers, MatchmakingWaitStages: settings.MatchmakingWaitStages[key]}
+		if room.RecordIntervalTicks != 0 {
+			rate.RecordHz = float64(room.TicksPerSecond) / float64(room.RecordIntervalTicks)
+		}
+		if interval := room.EffectiveRecordProjectionIntervalTicks(); interval != 0 {
+			rate.RecordProjectionHz = float64(room.TicksPerSecond) / float64(interval)
+		}
+		modes[key] = rate
+	}
+	pool := settings.Database.Pool.effective()
+	summary := map[string]any{
+		"config_file": settings.source, "node": settings.Host.Node, "role": settings.Host.Role, "http": settings.Host.HTTP,
+		"database": map[string]any{
+			"address": net.JoinHostPort(db.Host, strconv.Itoa(int(db.Port))), "name": db.Database, "user": db.User,
+			"pool": map[string]any{
+				"max_open_connections": pool.MaxOpenConnections, "max_idle_connections": pool.MaxIdleConnections,
+				"max_idle_time": pool.MaxIdleTime.String(), "max_lifetime": pool.MaxLifetime.String(),
+			},
+		},
+		"modes": modes, "character_templates": settings.catalog.Templates, "cluster_enabled": settings.Host.Cluster,
+		"smtp_enabled": services.resetSender != nil, "steam_enabled": len(services.platforms) > 0,
+		"guest_auth_enabled": settings.GuestAuthEnabled, "email_verification_enabled": services.verifyEmailSender != nil,
+		"operator_mfa_configured":         services.operatorMFA != nil,
+		"cpu_profiling_enabled":           settings.Host.CPUProfiling,
+		"metrics_scrape_token_configured": settings.Metrics.ScrapeToken != "",
+		"redis_configured":                redis != nil,
+	}
+	if settings.Host.Role.AllowsRooms() {
+		summary["udp"] = settings.Host.UDP
+		summary["effect_journal"] = settings.Host.effectJournalPath()
+		summary["effect_journal_max_pending"] = settings.Host.EffectJournalMaxPending
+		summary["host_placement"] = settings.Host.Placement
+		summary["receive_quota"] = settings.Network.ReceiveQuota
+	}
+	if payout := settings.catalog.ArenaVictory; payout != nil {
+		summary["arena_victory"] = payout
+	}
+	encoder := json.NewEncoder(output)
+	encoder.SetIndent("", "  ")
+	return encoder.Encode(summary)
+}

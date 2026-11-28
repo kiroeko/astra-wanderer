@@ -75,11 +75,18 @@ go run ./cmd/astra migrate
 go run ./cmd/astra serve
 ```
 
+Linux x64 在[构建](README.md#linux-x64-构建)后，从 `server` 目录执行以下命令。宿主自动加载同目录的原生库。显式指定私有配置文件可用于从其他目录启动。
+
+```sh
+./out/linux-amd64/astra migrate -config configs/config.local.json
+./out/linux-amd64/astra serve -config configs/config.local.json
+```
+
 默认 HTTP 为 `127.0.0.1:7080`，UDP 为 `127.0.0.1:7000`。公网 HTTP 由受信任的反向代理或 `-tls-cert` 与 `-tls-key` 提供 HTTPS。`-public-api` 和 `-public-udp` 用于声明客户端实际访问的地址。`-direct-ip` 用于受信任的局域网。正式 UDP 部署需要与客户端采用同一对端认证配置。
 
 ### 公网部署
 
-运行 [依赖与原生库构建](README.md#windows-x64-构建)，在 `server` 目录生成 Go 程序，并把原生 DLL 与它放在一起。先在私有目录为各宿主生成 Ed25519 签发密钥。命令使用示例地址和证书路径，请替换为宿主可达的域名、IP 和本机实际路径。
+先在私有目录为各宿主生成 Ed25519 签发密钥。以下 Windows 示例在 [构建依赖与原生库](README.md#windows-x64-构建) 后，生成 Go 程序并把原生 DLL 放在它旁边。Linux 使用 `out/linux-amd64/astra` 和 Linux 的绝对路径，宿主参数与 Windows 相同。命令中的地址和证书路径需替换为实际值。
 
 ```powershell
 go build -o out/release/astra.exe ./cmd/astra
@@ -232,11 +239,11 @@ Prometheus 可使用启动配置中的专用令牌抓取本进程，运营会话
 
 ### 宿主关闭钩子
 
-受信 Go 代码可在宿主装配时传入 `hostlifecycle.Hooks`，在 `BeforeShutdown` 与 `AfterShutdown` 各登记按顺序执行的 `func(context.Context) error`。标准命令入口默认使用空列表。直接嵌入通用层的宿主可调用 `hooks.Shutdown(ctx, budget, cleanup)`，由 `cleanup` 负责核心资源回收。 [通用关闭协调](../../server/platform/core/hostlifecycle/shutdown.go) · [Astra 宿主入口](../../server/cmd/astra/main_windows.go)
+受信 Go 代码可在宿主装配时传入 `hostlifecycle.Hooks`，在 `BeforeShutdown` 与 `AfterShutdown` 各登记按顺序执行的 `func(context.Context) error`。标准命令入口默认使用空列表。直接嵌入通用层的宿主可调用 `hooks.Shutdown(ctx, budget, cleanup)`，由 `cleanup` 负责核心资源回收。 [通用关闭协调](../../server/platform/core/hostlifecycle/shutdown.go) · [Astra 宿主入口](../../server/cmd/astra/main.go)
 
 关闭前钩子可以在宿主服务仍可用时收尾。随后宿主停止新房和席位分配，保留 `host.drain` 配置的房间收尾时间，关闭 HTTP 和 GNS，等待后台任务退出并重试奖励，最终释放租约、持久效果日志和 PostgreSQL 连接。关闭后钩子在这些步骤完成后执行，访问外部服务时应使用自己管理的连接。
 
-Astra 为关闭前和关闭后阶段各提供 1 秒。正常出错或 panic 会记录到最终错误，剩余时间内继续执行其他钩子。超时会取消该阶段的 `context`，核心清理照常执行。Go 无法强制停止忽略取消的钩子，因此钩子应响应 `context`，并把可靠的宿主资源清理放在核心关闭流程内。停机结果汇总钩子、排空与资源回收错误。 [独立宿主测试](../../server/cmd/astra/shutdown_windows_test.go)
+Astra 为关闭前和关闭后阶段各提供 1 秒。正常出错或 panic 会记录到最终错误，剩余时间内继续执行其他钩子。超时会取消该阶段的 `context`，核心清理照常执行。Go 无法强制停止忽略取消的钩子，因此钩子应响应 `context`，并把可靠的宿主资源清理放在核心关闭流程内。停机结果汇总钩子、排空与资源回收错误。 [独立宿主测试](../../server/cmd/astra/shutdown_test.go)
 
 ### 计划关闭房间
 
