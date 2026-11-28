@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -64,8 +65,8 @@ func TestPostgresOperatorRoomDirectoryAcrossHosts(t *testing.T) {
 	roomTestRequest(t, ctx, entry, http.MethodGet, detailPath+"/inspect?state=1&epoch=1", reader.AccessToken, "", http.StatusForbidden, nil)
 	roomTestRequest(t, ctx, entry, http.MethodGet, detailPath+"/inspect", reader.AccessToken, "", http.StatusOK, nil)
 
-	var page operatorRoomPage
-	list := func(query string, expected ...string) []operatorRoomSummary {
+	var page RoomDirectoryPage
+	list := func(query string, expected ...string) []RoomDirectoryEntry {
 		t.Helper()
 		roomTestRequest(t, ctx, entry, http.MethodGet, operatorRoomsPath+"?"+query, reader.AccessToken, "", http.StatusOK, &page)
 		actual := make([]string, 0, len(page.Rooms))
@@ -80,7 +81,7 @@ func TestPostgresOperatorRoomDirectoryAcrossHosts(t *testing.T) {
 	}
 	common := "label.zone=" + zone
 	full := list(common, public.ID, hidden.ID)
-	if slices.ContainsFunc(full, func(view operatorRoomSummary) bool { return view.Listed == view.Unlisted }) {
+	if slices.ContainsFunc(full, func(view RoomDirectoryEntry) bool { return view.Listed == view.Unlisted }) {
 		t.Fatalf("listing status wrong: %+v", full)
 	}
 	list(common+"&visibility=unlisted", hidden.ID)
@@ -190,12 +191,12 @@ func TestPostgresOperatorRoomDirectoryScale(t *testing.T) {
 	rooms := &Rooms{directory: &roomDirectory{store: &Store{db: db}}}
 	for _, scenario := range []struct {
 		name   string
-		filter operatorRoomFilter
+		filter roomDirectoryFilter
 	}{
-		{"deep-all", operatorRoomFilter{Mode: fixture.mode, MaxConnected: 64}},
-		{"deep-labels", operatorRoomFilter{Visibility: "public", Labels: map[string]string{"phase": "rare", "zone": "east"},
+		{"deep-all", roomDirectoryFilter{Mode: fixture.mode, MaxConnected: 64}},
+		{"deep-labels", roomDirectoryFilter{Visibility: RoomDirectoryPublic, Labels: map[string]string{"phase": "rare", "zone": "east"},
 			MinConnected: 2, MaxConnected: 4}},
-		{"deep-node", operatorRoomFilter{Node: fixture.rooms[0].Node.ID, MaxConnected: 64}},
+		{"deep-node", roomDirectoryFilter{Node: fixture.rooms[0].Node.ID, MaxConnected: 64}},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			var expected []string
@@ -211,7 +212,7 @@ func TestPostgresOperatorRoomDirectoryScale(t *testing.T) {
 			}
 			after := expected[start-1]
 			counter.reset()
-			page, err := rooms.operatorRoomPage(ctx, scenario.filter, after, limit)
+			page, err := rooms.roomDirectoryPage(ctx, scenario.filter, after, limit)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -226,7 +227,7 @@ func TestPostgresOperatorRoomDirectoryScale(t *testing.T) {
 			if !slices.Equal(actual, expected[start:end]) || (page.Next != "") != (end < len(expected)) {
 				t.Fatalf("deep page got %v, want %v", actual, expected[start:end])
 			}
-			statement, args := operatorRoomListStatement(scenario.filter, after, limit)
+			statement, args := roomDirectoryStatement(scenario.filter, after, limit)
 			var raw []byte
 			if err := store.db.QueryRowContext(ctx, `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) `+statement, args...).Scan(&raw); err != nil {
 				t.Fatal(err)
@@ -290,8 +291,8 @@ func TestOperatorRoomDirectoryStandalone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	filter := operatorRoomFilter{Node: "standalone", Visibility: "child", Labels: map[string]string{"phase": "waiting"}, MaxConnected: 64}
-	page, err := rooms.operatorRoomPage(ctx, filter, "", 1)
+	filter := RoomDirectoryQuery{Node: "standalone", Visibility: RoomDirectoryChild, Labels: map[string]string{"phase": "waiting"}, Limit: 1}
+	page, err := rooms.SearchClusterRooms(ctx, filter)
 	if err != nil || len(page.Rooms) != 1 || page.Rooms[0].ID != child.ID || page.Rooms[0].Parent != parent.ID || page.Rooms[0].Listed {
 		t.Fatalf("unexpected standalone child page: %+v %v", page, err)
 	}
@@ -302,7 +303,13 @@ func TestOperatorRoomDirectoryStandalone(t *testing.T) {
 	if err := rooms.Close(ctx, child.ID, "owner", false); err != nil {
 		t.Fatal(err)
 	}
-	page, err = rooms.operatorRoomPage(ctx, filter, "", 1)
+	if room, err := rooms.GetClusterRoom(ctx, parent.ID); err != nil || room.ID != parent.ID || room.Node.ID != "standalone" {
+		t.Fatalf("unexpected standalone exact lookup: %+v %v", room, err)
+	}
+	if _, err := rooms.GetClusterRoom(ctx, child.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("closed child remained in standalone lookup: %v", err)
+	}
+	page, err = rooms.SearchClusterRooms(ctx, filter)
 	if err != nil || len(page.Rooms) != 0 || page.Rooms == nil {
 		t.Fatalf("closed child remained in standalone directory: %+v %v", page, err)
 	}

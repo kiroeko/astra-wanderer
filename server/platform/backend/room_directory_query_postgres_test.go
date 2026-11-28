@@ -1,0 +1,127 @@
+package backend
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestPostgresTrustedRoomDirectoryAcrossHosts(t *testing.T) {
+	store := testPostgresStore(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+	defer cancel()
+	a, b, entry, remote := roomTestHostsWithWorker(t, ctx, store, operatorTestChildMode())
+	owner, character := roomTestPlayer(t, ctx, store)
+	zone := strings.ToLower(rand.Text())
+	create := func(host *Rooms, hidden bool) RoomView {
+		t.Helper()
+		room, err := host.Create(ctx, owner.ID, CreateRoom{Name: "Shared Directory", Mode: "listing", Unlisted: hidden,
+			Labels: map[string]string{"phase": "waiting", "zone": zone}}, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return room
+	}
+	local, authority, hidden := create(a, false), create(b, false), create(b, true)
+	child, err := b.createRoom(ctx, owner.ID, CreateRoom{Name: "Linked Directory", Mode: "inner-listing", Unlisted: true}, "", false, authority.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Get(authority.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("local Get returned a remote room: %v", err)
+	}
+	if list := a.List(owner.ID, "listing", true); len(list) != 1 || list[0].ID != local.ID {
+		t.Fatalf("local List changed: %+v", list)
+	}
+	if view, err := a.GetClusterRoom(ctx, child.ID); err != nil || view.ID != child.ID || view.Parent != authority.ID ||
+		view.Node.ID != b.node.ID || view.Listed {
+		t.Fatalf("remote child summary: %+v, %v", view, err)
+	}
+	if view, err := a.GetClusterRoom(ctx, hidden.ID); err != nil || view.ID != hidden.ID || !view.Unlisted || view.Listed {
+		t.Fatalf("remote unlisted summary: %+v, %v", view, err)
+	}
+
+	search := func(host *Rooms, query RoomDirectoryQuery, want ...string) RoomDirectoryPage {
+		t.Helper()
+		page, err := host.SearchClusterRooms(ctx, query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids := make([]string, 0, len(page.Rooms))
+		for _, room := range page.Rooms {
+			ids = append(ids, room.ID)
+		}
+		if page.Rooms == nil || !slices.Equal(ids, want) {
+			t.Fatalf("wanted %v, got %+v", want, page)
+		}
+		return page
+	}
+	expected := []string{local.ID, authority.ID}
+	slices.Sort(expected)
+	zero := 0
+	query := RoomDirectoryQuery{
+		Mode: "listing", Name: " sHARED ", Visibility: RoomDirectoryPublic, Labels: map[string]string{"zone": zone, "phase": "waiting"},
+		MaxConnected: &zero, Limit: 1,
+	}
+	first := search(a, query, expected[0])
+	if first.Next == "" {
+		t.Fatal("first page has no cursor")
+	}
+	query.After = first.Next
+	if second := search(b, query, expected[1]); second.Next != "" {
+		t.Fatalf("last page issued cursor: %+v", second)
+	}
+	query.Visibility = RoomDirectoryUnlisted
+	if _, err := a.SearchClusterRooms(ctx, query); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("cursor accepted new visibility: %v", err)
+	}
+	query.After, query.Node = "", b.node.ID
+	search(a, query, hidden.ID)
+	search(a, RoomDirectoryQuery{Visibility: RoomDirectoryChild, Node: b.node.ID}, child.ID)
+
+	roomTestRequest(t, ctx, entry, http.MethodPost, "/v1/rooms/"+authority.ID+"/reservations", owner.AccessToken,
+		fmt.Sprintf("{%q:%q}", "character_id", character.ID), http.StatusCreated, nil)
+	if err := b.refreshOccupancy(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if page := search(a, RoomDirectoryQuery{ID: authority.ID, MaxConnected: &zero}, authority.ID); page.Rooms[0].Reserved != 1 {
+		t.Fatalf("remote reservation not published or counted as connected: %+v", page)
+	}
+	one := 1
+	search(a, RoomDirectoryQuery{ID: authority.ID, MinConnected: &one, MaxConnected: &one})
+	for _, invalid := range []RoomDirectoryQuery{
+		{ID: "contains spaces"}, {Limit: 101}, {After: "tampered"}, {Visibility: "unsupported"},
+		{MinConnected: &one, MaxConnected: &zero}, {Labels: map[string]string{"Uppercase": "waiting"}},
+	} {
+		if _, err := a.SearchClusterRooms(ctx, invalid); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("invalid trusted query %+v: %v", invalid, err)
+		}
+	}
+	if _, err := a.GetClusterRoom(ctx, ""); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("empty exact lookup: %v", err)
+	}
+	execAccountPurgeFixture(t, store, "DELETE FROM room_listings WHERE room_id=$1", authority.ID)
+	if view, err := a.GetClusterRoom(ctx, authority.ID); err != nil || view.Listed || view.Unlisted {
+		t.Fatalf("authority with absent discovery projection: %+v, %v", view, err)
+	}
+	if err := b.Close(ctx, child.ID, owner.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.GetClusterRoom(ctx, child.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("closed child remains in cluster: %v", err)
+	}
+
+	remote.Close()
+	search(a, RoomDirectoryQuery{Node: b.node.ID, Visibility: RoomDirectoryPublic}, authority.ID)
+	execAccountPurgeFixture(t, store, "UPDATE room_hosts SET lease_until=statement_timestamp() WHERE id=$1", b.node.ID)
+	if _, err := a.GetClusterRoom(ctx, authority.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("expired authority remains in cluster: %v", err)
+	}
+	search(a, RoomDirectoryQuery{Node: b.node.ID})
+}
