@@ -58,6 +58,7 @@ type APIOptions struct {
 	TournamentLifecycle *TournamentLifecycleDispatcher
 	HostStartup         HostStartupConfig
 	MetricsScrapeToken  string
+	ApplicationMetrics  *ApplicationMetrics
 	LiveBus             LiveWakeBus
 }
 
@@ -99,6 +100,7 @@ type API struct {
 	cpuProfiler               *hoststats.CPUProfiler
 	metricsKey                metricsScrapeKey
 	httpMetrics               apiHTTPMetrics
+	applicationMetrics        *ApplicationMetrics
 }
 
 type httpEndpoint func(http.ResponseWriter, *http.Request) error
@@ -133,8 +135,9 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 	}
 	api := &API{
 		store: store, rooms: rooms, mux: http.NewServeMux(), logger: options.Logger,
-		metricsKey: newMetricsScrapeKey(options.MetricsScrapeToken),
-		origin:     options.AdminOrigin, templates: make(map[string]CharacterTemplate, len(options.Templates)),
+		metricsKey:         newMetricsScrapeKey(options.MetricsScrapeToken),
+		applicationMetrics: options.ApplicationMetrics,
+		origin:             options.AdminOrigin, templates: make(map[string]CharacterTemplate, len(options.Templates)),
 		trustedProxyCIDRs:       slices.Clone(options.TrustedProxyCIDRs),
 		collections:             make(map[string]StorageCollection, len(options.Collections)),
 		matcher:                 Matchmaker{rooms: rooms, store: store, logger: options.Logger, wake: make(chan struct{}, 1)},
@@ -245,6 +248,9 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
 		return nil
 	})
+	if api.applicationMetrics != nil {
+		api.applicationMetrics.seal()
+	}
 	return api, nil
 }
 

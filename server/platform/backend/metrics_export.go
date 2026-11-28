@@ -93,6 +93,9 @@ func (a *API) serveMetrics(w http.ResponseWriter, r *http.Request) error {
 	fmt.Fprintf(w, "astra_metrics_database_up %d\n", databaseUp)
 	a.httpMetrics.write(w)
 	writeDatabasePoolMetrics(w, a.store.db.Stats())
+	if a.applicationMetrics != nil {
+		a.applicationMetrics.writePrometheus(w)
+	}
 	return nil
 }
 

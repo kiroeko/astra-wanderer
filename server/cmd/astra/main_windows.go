@@ -272,6 +272,10 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 		}
 	}
 	gameService := &game.Service{Store: store, Layouts: settings.catalog.Layouts}
+	var applicationMetrics backend.ApplicationMetrics
+	if err := gameService.RegisterMetrics(&applicationMetrics); err != nil {
+		return err
+	}
 	var modes []backend.Mode
 	if host.Role.AllowsRooms() {
 		modes, err = room.open(&settings, udpAddr, gameService)
@@ -323,6 +327,7 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 		Operations:         gameService.Operations(farmEnabled),
 		LiveBus:            liveBus,
 		MetricsScrapeToken: settings.Metrics.ScrapeToken,
+		ApplicationMetrics: &applicationMetrics,
 		HostStartup: backend.HostStartupConfig{Source: configSource, FormatVersion: settings.Version,
 			HTTPBind: listener.Addr().(*net.TCPAddr).AddrPort(), UDPBind: room.udpBind,
 			TLSEnabled: host.TLSCert != "", ReadHeaderTimeout: server.ReadHeaderTimeout, ReadTimeout: server.ReadTimeout,

@@ -32,6 +32,9 @@ func (s *Service) Operations(farmEnabled bool) []backend.Operation {
 			}
 			var rules farmHarvestRules
 			err = json.Unmarshal(release.Value, &rules)
+			if err == nil && s.metrics.harvestRules != nil {
+				s.metrics.harvestRules.Add(1)
+			}
 			return rules, err
 		}))
 	}
@@ -46,6 +49,9 @@ func (s *Service) Operations(farmEnabled bool) []backend.Operation {
 				if layout.Parent == "" {
 					mapsAvailable = append(mapsAvailable, expeditionMapSummary{Key: key, Name: layout.Name})
 				}
+			}
+			if s.metrics.expeditionMaps != nil {
+				s.metrics.expeditionMaps.Add(1)
 			}
 			return mapsAvailable, nil
 		}))

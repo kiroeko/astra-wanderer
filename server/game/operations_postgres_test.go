@@ -34,10 +34,15 @@ func TestPostgresGameOperationsReadEffectiveRules(t *testing.T) {
 		"overland": {Key: "overland", Name: "Overland"},
 		"vault":    {Key: "vault", Name: "Vault", Parent: "overland"},
 	}}
+	var metrics backend.ApplicationMetrics
+	if err := service.RegisterMetrics(&metrics); err != nil {
+		t.Fatal(err)
+	}
+	scrapeToken := rand.Text() + rand.Text()
 	newHost := func(farmEnabled bool) *httptest.Server {
 		api, err := backend.NewAPI(store, &backend.Rooms{}, backend.APIOptions{
 			Templates:  []backend.CharacterTemplate{{Key: "fixture", Name: "Fixture", Initial: []byte(`{}`)}},
-			Operations: service.Operations(farmEnabled),
+			Operations: service.Operations(farmEnabled), MetricsScrapeToken: scrapeToken, ApplicationMetrics: &metrics,
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -81,4 +86,20 @@ func TestPostgresGameOperationsReadEffectiveRules(t *testing.T) {
 		t.Fatalf("open map list: %+v", maps)
 	}
 	request(newHost(false), "farm.harvest-reward", 404, nil)
+	metricsRequest, err := http.NewRequestWithContext(ctx, http.MethodGet, host.URL+"/metrics", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	metricsRequest.Header.Set("Authorization", "Bearer "+scrapeToken)
+	response, err := host.Client().Do(metricsRequest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	body, err := io.ReadAll(response.Body)
+	if err != nil || response.StatusCode != http.StatusOK ||
+		!strings.Contains(string(body), "astra_app_operation_reads_total{mode=\"farm\",operation=\"harvest_rules\"} 1\n") ||
+		!strings.Contains(string(body), "astra_app_operation_reads_total{mode=\"expedition\",operation=\"map_list\"} 1\n") {
+		t.Fatalf("the successful game operations were not counted independently: %v, status %d\n%s", err, response.StatusCode, body)
+	}
 }

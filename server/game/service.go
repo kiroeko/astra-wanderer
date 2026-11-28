@@ -10,4 +10,5 @@ type Service struct {
 	Store   *backend.Store
 	Rooms   *backend.Rooms
 	Layouts map[string]*exploration.Layout
+	metrics operationMetrics
 }
