@@ -220,6 +220,24 @@ def check_cluster(directory: Path, native: Path, env: dict[str, str], godot: Pat
     if godot is not None:
         from godot_reconnect import check_godot_reconnect
         check_godot_reconnect(godot, native, directory, env, SERVER)
+    check_host_diagnostics(exe, native, directory, env, postgres, operator_username, operator_password)
+
+
+def check_host_diagnostics(binary, native, directory, env, postgres, username, password):
+    from postgres_action_catalog import check_action_catalog
+    from postgres_cpu_profiles import check_host_cpu_profiles
+    # Use fresh processes so this fixture's extra account sessions do not
+    # change the earlier operator scenarios' per-process authentication limit.
+    entry_node, worker_node = "diagnostics-entry", "diagnostics-worker"
+    enabled = host_config(directory, "diagnostics-worker.json", host={"cpu_profiling": True})
+    with game_host(binary, native, directory, env, entry_node, expose_process=True) as (entry, entry_process):
+        with game_host(binary, native, directory, env, worker_node, config=enabled, expose_process=True) as (worker, worker_process):
+            token = request(entry, "/v1/admin/sessions", {"identifier": username, "password": password})["access_token"]
+            check_host_cpu_profiles(entry, worker, token, entry_process.pid, worker_process.pid, directory, postgres,
+                                    request=request, expect_http=expect_http, entry_node=entry_node, worker_node=worker_node)
+            check_action_catalog(entry, worker, token, request=request, expect_http=expect_http, create_player=create_player)
+            for node in (entry_node, worker_node):
+                request(entry, f"/v1/admin/host/placement/{node}", {"paused": True}, token, "PUT")
 
 
 def request(origin, path, data=None, token=None, method=None, request_key=None, tls=None):

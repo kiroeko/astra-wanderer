@@ -23,6 +23,7 @@ type roomInspectionDetails struct {
 type roomInspection struct {
 	Room roomInspectionDetails `json:"room"`
 	netcode.RoomInspection
+	ActionCatalog *netcode.RoomActionCatalog `json:"action_catalog,omitempty"`
 }
 
 var errStaleRoomEpoch = &HTTPError{Status: http.StatusConflict, Code: "stale_room_epoch", Message: "room epoch has changed"}
@@ -31,11 +32,12 @@ func (a *API) registerRoomInspection() {
 	a.operator("GET /v1/admin/rooms/{room}/inspect", "rooms.read", func(w http.ResponseWriter, request *http.Request, user Identity) error {
 		id := request.PathValue("room")
 		query, err := url.ParseQuery(request.URL.RawQuery)
-		state := query.Get("state")
-		if err != nil || !ValidKey(id, 64) || len(query["epoch"]) > 1 || len(query["state"]) > 1 || query.Has("state") && state != "0" && state != "1" {
+		state, actions := query.Get("state"), query.Get("actions")
+		if err != nil || !ValidKey(id, 64) || len(query["epoch"]) > 1 || len(query["state"]) > 1 || len(query["actions"]) > 1 ||
+			query.Has("state") && state != "0" && state != "1" || query.Has("actions") && actions != "0" && actions != "1" {
 			return ErrInvalid
 		}
-		include := state == "1"
+		includeState, includeActions := state == "1", actions == "1"
 		var expected uint64
 		if query.Has("epoch") {
 			expected, err = strconv.ParseUint(query.Get("epoch"), 10, 64)
@@ -43,7 +45,7 @@ func (a *API) registerRoomInspection() {
 				return ErrInvalid
 			}
 		}
-		if include {
+		if includeState || includeActions {
 			if expected == 0 {
 				return ErrInvalid
 			}
@@ -62,12 +64,12 @@ func (a *API) registerRoomInspection() {
 				return a.forward(w, request, view.Node)
 			}
 		}
-		view, err := a.rooms.inspect(id, expected, include)
+		view, err := a.rooms.inspect(id, expected, includeState, includeActions)
 		return Respond(w, view, err)
 	})
 }
 
-func (r *Rooms) inspect(id string, expected uint64, includeState bool) (roomInspection, error) {
+func (r *Rooms) inspect(id string, expected uint64, includeState, includeActions bool) (roomInspection, error) {
 	r.mu.RLock()
 	item, exists := r.items[id]
 	if !exists || item.room.Closed() {
@@ -88,6 +90,11 @@ func (r *Rooms) inspect(id string, expected uint64, includeState bool) (roomInsp
 	if err != nil {
 		return roomInspection{}, err
 	}
+	var catalog *netcode.RoomActionCatalog
+	if includeActions {
+		actions := item.room.ActionCatalog()
+		catalog = &actions
+	}
 	r.mu.RLock()
 	current := r.items[id]
 	r.mu.RUnlock()
@@ -99,5 +106,5 @@ func (r *Rooms) inspect(id string, expected uint64, includeState bool) (roomInsp
 	}
 	return roomInspection{Room: roomInspectionDetails{ID: id, Name: item.definition.Name, Mode: item.definition.Mode, Node: r.node,
 		Capacity: occupancy.Capacity, Connected: occupancy.Connected, Reconnecting: occupancy.Reconnecting,
-		Reserved: occupancy.Reserved, Accepting: occupancy.Accepting && !draining}, RoomInspection: snapshot}, nil
+		Reserved: occupancy.Reserved, Accepting: occupancy.Accepting && !draining}, RoomInspection: snapshot, ActionCatalog: catalog}, nil
 }

@@ -43,13 +43,16 @@ internal static class RoomFixtureChecks
         const uint attackBuff = 2, attackBuffStatus = 1;
         var buff = client.QueueAction(attackBuff, []);
         var unknown = client.QueueAction(77, []);
-        // Wait in the opposite order, including an unrelated snapshot between the two reads.
+        var malformed = client.QueueAction(attackBuff, [0]);
+        // Wait out of order, including an unrelated snapshot between replies.
         var rejected = await client.WaitForReceiptAsync(unknown, stop);
+        var invalidSize = await client.WaitForReceiptAsync(malformed, stop);
         await client.NextSnapshotAsync(stop);
         var applied = await client.WaitForReceiptAsync(buff, stop);
         if (applied.Sequence != buff || applied.Code != ResultCode.Applied ||
-            rejected.Sequence != unknown || rejected.Code != ResultCode.Rejected)
-            throw new InvalidDataException($"Wrong arena receipts for {buff} and {unknown}: {applied}, {rejected}.");
+            rejected.Sequence != unknown || rejected.Code != ResultCode.Rejected ||
+            invalidSize.Sequence != malformed || invalidSize.Code != ResultCode.Rejected)
+            throw new InvalidDataException($"Wrong arena receipts: {applied}, {rejected}, {invalidSize}.");
         await client.WaitForLocalActorAsync("arena attack buff",
             actor => actor.TryGetStatus(attackBuffStatus, out var status) && status.ExpiresAtTick > applied.Tick,
             applied.Tick, stop);

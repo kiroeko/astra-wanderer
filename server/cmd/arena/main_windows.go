@@ -72,7 +72,7 @@ func run(host string, port uint, dll, record string) error {
 
 	room := netcode.DefaultRoomConfig()
 	room.MaxPlayers = native.ArenaPlayerCapacity
-	options := netcode.RoomOptions{Config: room, NewWorld: lib.NewArena}
+	options := netcode.RoomOptions{Config: room, NewWorld: lib.NewArena, Actions: native.ArenaActions()}
 	if record != "" {
 		file, err := os.OpenFile(record, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 		if err != nil {

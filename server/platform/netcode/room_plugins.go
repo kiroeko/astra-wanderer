@@ -204,7 +204,7 @@ func orderRoomPlugins(definitions []*RoomPlugin) ([]*RoomPlugin, error) {
 	return ordered, nil
 }
 
-func setupRoomPlugins(room string, epoch uint64, definitions []*RoomPlugin, actions map[uint32]ActionRegistration) (roomPlugins, map[uint32]ActionRegistration, error) {
+func setupRoomPlugins(room string, epoch uint64, definitions []*RoomPlugin, actions map[uint32]registeredAction) (roomPlugins, map[uint32]registeredAction, error) {
 	var plugins roomPlugins
 	if len(definitions) == 0 {
 		return plugins, actions, nil
@@ -226,10 +226,10 @@ func setupRoomPlugins(room string, epoch uint64, definitions []*RoomPlugin, acti
 		}
 		values[definition.Name] = hooks.Value
 		if hooks.Actions != nil && actions == nil {
-			actions = make(map[uint32]ActionRegistration, len(hooks.Actions))
+			actions = make(map[uint32]registeredAction, len(hooks.Actions))
 		}
 		for _, action := range hooks.Actions {
-			if err := registerAction(actions, action); err != nil {
+			if err := registerAction(actions, action, definition.Name); err != nil {
 				return plugins, nil, fmt.Errorf("%s: %w", operation, err)
 			}
 		}

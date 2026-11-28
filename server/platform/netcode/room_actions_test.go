@@ -35,8 +35,10 @@ func (w *actionResponseWorld) Step(input TickInput, history History) (Frame, err
 
 func TestRegisteredRoomActionRepliesArePrivateReplayableAndDeduplicated(t *testing.T) {
 	var journal bytes.Buffer
-	actions := []ActionRegistration{{Kind: 7, Validate: func(caller RoomMember, payload []byte) bool {
-		return caller.Principal == "allowed" && len(payload) == 1 && payload[0] < 10
+	validationCalls := 0
+	actions := []ActionRegistration{{Kind: 7, Name: "fixture", PayloadBytes: []int{1}, Validate: func(caller RoomMember, payload []byte) bool {
+		validationCalls++
+		return caller.Principal == "allowed" && payload[0] < 10
 	}}}
 	room, err := newRoom("responses", RoomOptions{Config: DefaultRoomConfig(), NewWorld: makeActionResponseWorld,
 		Actions: actions, Record: &journal, Ruleset: "actions/v1"})
@@ -48,7 +50,15 @@ func TestRegisteredRoomActionRepliesArePrivateReplayableAndDeduplicated(t *testi
 			room.finish(nil)
 		}
 	})
-	actions[0].Kind = 1 // The room owns its registry.
+	actions[0].Kind = 1
+	actions[0].PayloadBytes[0] = 3
+	catalog := room.ActionCatalog()
+	if !catalog.Restricted || len(catalog.Actions) != 1 || catalog.Actions[0].Kind != 7 ||
+		catalog.Actions[0].Name != "fixture" || len(catalog.Actions[0].PayloadBytes) != 1 ||
+		catalog.Actions[0].PayloadBytes[0] != 1 || validationCalls != 0 {
+		t.Fatalf("catalog diverged from the admitted registration or evaluated its validator: %+v", catalog)
+	}
+	catalog.Actions[0].PayloadBytes[0] = 2
 	caller, welcome := joinTest(t, room, 1, "allowed", nil)
 	other, _ := joinTest(t, room, 2, "unauthorized", nil)
 
@@ -66,15 +76,15 @@ func TestRegisteredRoomActionRepliesArePrivateReplayableAndDeduplicated(t *testi
 		return result.GetTick()
 	}
 
-	send(caller, 1, 99, []byte{3})
+	send(caller, 1, 7, []byte{3, 3})
 	send(caller, 2, 7, []byte{99})
 	send(other, 1, 7, []byte{3})
 	advanceTest(t, room, 1)
 	expect(caller, 1, wire.ResultCode_RESULT_CODE_REJECTED, nil)
 	expect(caller, 2, wire.ResultCode_RESULT_CODE_REJECTED, nil)
 	expect(other, 1, wire.ResultCode_RESULT_CODE_REJECTED, nil)
-	if got := room.world.(*actionResponseWorld).calls; got != 0 {
-		t.Fatalf("rejected actions reached gameplay %d times", got)
+	if got := room.world.(*actionResponseWorld).calls; got != 0 || validationCalls != 2 {
+		t.Fatalf("rejected actions reached gameplay %d times or ran custom validation %d times", got, validationCalls)
 	}
 
 	send(caller, 3, 7, []byte{4})
@@ -86,6 +96,9 @@ func TestRegisteredRoomActionRepliesArePrivateReplayableAndDeduplicated(t *testi
 		t.Fatal("private action replies reached the other seat")
 	}
 
+	send(caller, 5, 99, []byte{3})
+	advanceTest(t, room, 1)
+	expect(caller, 5, wire.ResultCode_RESULT_CODE_REJECTED, nil)
 	caller.gone.Store(true)
 	resumed, secondWelcome := joinTest(t, room, 3, "", welcome.ResumeToken)
 	if secondWelcome.ActorId != welcome.ActorId {
@@ -114,6 +127,10 @@ func TestRegisteredRoomActionsRejectBadDefinitionsAndReplies(t *testing.T) {
 	for _, actions := range [][]ActionRegistration{
 		{{Validate: validator}},
 		{{Kind: 1}},
+		{{Kind: 1, Name: "invalid name", Validate: validator}},
+		{{Kind: 1, PayloadBytes: []int{-1}}},
+		{{Kind: 1, PayloadBytes: []int{MaxActionPayload + 1}}},
+		{{Kind: 1, PayloadBytes: []int{0, 0}}},
 		{{Kind: 1, Validate: validator}, {Kind: 1, Validate: validator}},
 	} {
 		if _, err := newRoom("responses", RoomOptions{Config: DefaultRoomConfig(), NewWorld: makeTestWorld, Actions: actions}); err == nil {

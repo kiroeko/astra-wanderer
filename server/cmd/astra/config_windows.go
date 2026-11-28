@@ -44,6 +44,7 @@ type hostSettings struct {
 	Placement               backend.HostPlacementConfig `json:"placement"`
 	ClusterKey              string                      `json:"cluster_key"`
 	OperatorMFAKey          string                      `json:"operator_mfa_key"`
+	CPUProfiling            bool                        `json:"cpu_profiling"`
 	DirectIP                bool                        `json:"direct_ip"`
 	UDPCA                   string                      `json:"udp_ca"`
 	ExplorationConfig       string                      `json:"exploration_config"`

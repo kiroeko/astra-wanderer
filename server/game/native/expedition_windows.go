@@ -182,25 +182,25 @@ func (e *expedition) Step(input netcode.TickInput, history netcode.History) (net
 	var first [ExpeditionPlayerCapacity][2]int
 	for index, command := range input.Commands {
 		seat := slices.Index(e.players[:], command.Actor)
-		if command.Actor == 0 || seat < 0 || len(command.Payload) < 4 ||
+		if command.Actor == 0 || seat < 0 || len(command.Payload) < roundRevisionBytes ||
 			binary.LittleEndian.Uint32(command.Payload) != e.revisions[seat] {
 			continue
 		}
 		switch command.Kind {
 		case ArenaMelee:
 			attack := &commands[seat]
-			if attack.actions&ArenaMelee == 0 && len(command.Payload) == 8 && e.aim(history, command, seat, attack) {
+			if attack.actions&ArenaMelee == 0 && len(command.Payload) == expeditionMeleeBytes && e.aim(history, command, seat, attack) {
 				attack.actions |= ArenaMelee
 				first[seat][0] = index + 1
 			}
 		case ArenaAttackBuff:
-			if len(command.Payload) == 4 && commands[seat].actions&ArenaAttackBuff == 0 {
+			if len(command.Payload) == roundRevisionBytes && commands[seat].actions&ArenaAttackBuff == 0 {
 				commands[seat].actions |= ArenaAttackBuff
 				first[seat][1] = index + 1
 			}
 		case ArenaRestart:
 			previous := e.last.players[seat]
-			if len(command.Payload) != 4 || previous.maxHealth == 0 || previous.health > 0 {
+			if len(command.Payload) != roundRevisionBytes || previous.maxHealth == 0 || previous.health > 0 {
 				continue
 			}
 			if err := e.respawn(seat); err != nil {
@@ -237,7 +237,7 @@ func (e *expedition) respawn(seat int) error {
 }
 
 func (e *expedition) aim(history netcode.History, command netcode.Command, seat int, aim *expeditionCommand) bool {
-	target := netcode.ActorID(binary.LittleEndian.Uint32(command.Payload[4:]))
+	target := netcode.ActorID(binary.LittleEndian.Uint32(command.Payload[roundRevisionBytes:]))
 	if history == nil || target < ArenaNPC || target >= ArenaNPC+expeditionNPCs {
 		return false
 	}

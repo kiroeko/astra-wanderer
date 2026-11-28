@@ -320,7 +320,7 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 			TLSEnabled: host.TLSCert != "", ReadHeaderTimeout: server.ReadHeaderTimeout, ReadTimeout: server.ReadTimeout,
 			WriteTimeout: server.WriteTimeout, IdleTimeout: server.IdleTimeout, MaxHeaderBytes: server.MaxHeaderBytes,
 			DrainTimeout: time.Duration(host.Drain), RewardCommitTimeout: time.Duration(host.RewardCommitTimeout),
-			EffectJournalCapacity: journalCapacity},
+			EffectJournalCapacity: journalCapacity, CPUProfiling: host.CPUProfiling},
 		Collections: []backend.StorageCollection{
 			{Key: "preferences", ClientWritable: true, Indexes: settings.StorageIndexes["preferences"]},
 			{Key: "profile", PublicRead: true, ClientWritable: true, Indexes: settings.StorageIndexes["profile"]},
@@ -447,6 +447,7 @@ func supervise(stop context.Context, logger *slog.Logger, server *http.Server, l
 	return hooks.Shutdown(context.WithoutCancel(stop), time.Second, func() error {
 		ctx, finish := context.WithTimeout(context.Background(), grace+5*time.Second)
 		defer finish()
+		result = errors.Join(result, api.CloseCPUProfiler(ctx))
 		if networkDone != nil {
 			logger.Info("Draining game rooms", "grace", grace)
 			result = errors.Join(result, rooms.Drain(ctx))

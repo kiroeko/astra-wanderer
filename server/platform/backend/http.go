@@ -90,6 +90,7 @@ type API struct {
 	tournamentLifecycle       *TournamentLifecycleDispatcher
 	hostStartup               HostStartupConfig
 	hostResources             *hoststats.Sampler
+	cpuProfiler               *hoststats.CPUProfiler
 }
 
 type httpEndpoint func(http.ResponseWriter, *http.Request) error
@@ -144,6 +145,9 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 	}
 	if rooms.directory != nil {
 		api.hostResources = rooms.directory.sampler
+	}
+	if options.HostStartup.CPUProfiling {
+		api.cpuProfiler = hoststats.NewCPUProfiler()
 	}
 	if api.resetSender != nil {
 		api.resetRequests = make(chan string, 64)

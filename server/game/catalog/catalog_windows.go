@@ -51,7 +51,7 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 		c.ArenaVictory = &payout
 		admit, checkpoint := game.PositionProgress("arena")
 		c.modes = append(c.modes, backend.Mode{Key: "arena", Ranked: true, Labels: []string{"language", "purpose"},
-			AdmissionData: admit, Checkpoint: checkpoint, Options: netcode.RoomOptions{Ruleset: native.ArenaRuleset,
+			AdmissionData: admit, Checkpoint: checkpoint, Options: netcode.RoomOptions{Ruleset: native.ArenaRuleset, Actions: native.ArenaActions(),
 				VisibleActor: func(receiver, other netcode.ActorState) bool { return receiver.Space == other.Space }}})
 	}
 	if _, enabled := configs[farm.Mode]; enabled {
@@ -76,7 +76,7 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 		admit, checkpoint := game.PositionProgress(layout.Key)
 		c.modes = append(c.modes, backend.Mode{Key: layout.Key, Name: layout.Name, Parent: layout.Parent,
 			PublicMap: public, Labels: []string{"language", "purpose"}, AdmissionData: admit, Checkpoint: checkpoint,
-			Options: netcode.RoomOptions{Initial: initial, Ruleset: native.ExpeditionRuleset}})
+			Options: netcode.RoomOptions{Initial: initial, Ruleset: native.ExpeditionRuleset, Actions: native.ExpeditionActions()}})
 	}
 	for i := range c.modes {
 		mode := &c.modes[i]

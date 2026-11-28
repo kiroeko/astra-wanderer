@@ -69,6 +69,7 @@ func checkConfig(args []string, output io.Writer) error {
 		"smtp_enabled": services.resetSender != nil, "steam_enabled": len(services.platforms) > 0,
 		"guest_auth_enabled": settings.GuestAuthEnabled, "email_verification_enabled": services.verifyEmailSender != nil,
 		"operator_mfa_configured": services.operatorMFA != nil,
+		"cpu_profiling_enabled":   settings.Host.CPUProfiling,
 		"redis_configured":        redis != nil,
 	}
 	if settings.Host.Role.AllowsRooms() {

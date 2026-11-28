@@ -128,7 +128,7 @@
 | 上游入口 | 状态 | 能力与验收 |
 | --- | --- | --- |
 | `console.go` 直接挂载的存储上传 | 缺失 | `console_storage_import.go` 提供 CSV 与 JSON 导入。Astra 有数据库备份恢复及单对象写入。补文件导入时逐条校验归属和格式，明确批次失败语义及索引一致性。[上游上传][upload] · [Astra 备份][backup] |
-| `console.go` 诊断和 pprof | 部分 | Astra 有运营指标和离线压测。缺按部署环境控制的在线性能剖析。启用时验收采样时限、并行调用以及权限。[上游 Console 挂载][console-go] · [Astra 运营路由][admin] |
+| `console.go` 诊断和 pprof | 部分 | 已交付按节点启用的 Go CPU 采样和 pprof 下载。双进程验证时限、权限、并发排斥、审计和报告归属。其他 Go 运行时 profile 与脚本分析仍按需。[上游 Console 挂载][console-go] · [宿主 CPU 采样](../HOST_RESOURCES.md#go-cpu-采样) |
 | `StartConsoleServer` 管理地址和控制面 | 部分 | Astra 在 HTTP 服务保护运营路由，并用 `admin_origin` 设置浏览器的 CORS 许可。若与玩家端拆监听，验收只暴露选定地址、认证、配置和探活路径。[上游 Console 挂载][console-go] · [Astra 配置说明](../CONFIGURATION.md#宿主和传输) |
 | `metrics.go`、`metrics_grpc_handler.go` 指标 | 部分 | Astra 出口有房间、tick、AOI、排队和奖励积压指标。补稳定路由的请求次数、耗时、字节和连接池，并验收数据库不可用时本地指标仍可读。[上游指标][metrics] · [Astra 运营路由][admin] |
 | `shutdown.go` 关服 | 部分 | Astra 收到信号排空节点并关闭 HTTP，排空期间拒绝新入房。补玩法可登记且有时限的收尾。验收阻塞收尾与强制退出期间的持久回执和租约释放。[上游关服][shutdown] · [Astra 宿主][host] |

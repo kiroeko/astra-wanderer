@@ -7,12 +7,14 @@ import {
 import { useOperatorSession } from './api.js';
 import { ChatReview } from './ChatReview.jsx';
 import { ConfigReleaseEditor } from './ConfigReleaseEditor.jsx';
+import { HostCPUProfile } from './HostCPUProfile.jsx';
 import { AccountDirectory } from './OperatorAccounts.jsx';
 import { Badge, Card, formatTime, roleLevel, roleName, Table } from './OperatorUI.jsx';
 import { AnnouncementsPanel, NotificationsPanel } from './OperatorNotices.jsx';
 import { OperatorGuilds } from './OperatorGuilds.jsx';
 import { OperatorRankings } from './OperatorRankings.jsx';
 import { OperatorSegments } from './OperatorSegments.jsx';
+import { RoomInspection } from './RoomInspection.jsx';
 import { StoragePanel } from './StoragePanel.jsx';
 import './style.css';
 
@@ -217,38 +219,6 @@ function Overview({ data, openRooms }) {
   </>;
 }
 
-function RoomInspection({ roomId, canReadState, api }) {
-  const [snapshot, setSnapshot] = useState(null);
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
-
-  async function inspect(expanded) {
-    setBusy(true);
-    setError('');
-    try {
-      const query = expanded ? `?state=1&epoch=${encoded(snapshot.epoch)}` : '';
-      setSnapshot(await api(`/v1/admin/rooms/${encoded(roomId)}/inspect${query}`));
-    } catch (failure) {
-      setError(failure.message);
-      setSnapshot(null);
-    } finally { setBusy(false); }
-  }
-
-  return <section className="details"><div className="button-row">
-    <button className="secondary" disabled={busy} onClick={() => inspect(false)}>{snapshot ? '刷新房间检查' : '检查房间'}</button>
-    {snapshot?.state_available && canReadState && <button className="secondary" disabled={busy} onClick={() => inspect(true)}>读取公开状态</button>}
-  </div>
-    {error && <p className="notice error" role="alert">{error}</p>}
-    {snapshot && <><dl className="key-values">
-      <div><dt>房间实例</dt><dd className="mono">{snapshot.epoch}</dd></div><div><dt>采样 tick</dt><dd>{snapshot.tick}</dd></div>
-      <div><dt>实体</dt><dd>{snapshot.actor_count}</dd></div><div><dt>状态记录</dt><dd>{snapshot.record_count}</dd></div>
-      <div><dt>区域记录</dt><dd>{snapshot.regional_record_count}</dd></div>
-    </dl>{canReadState && snapshot.state && <pre className="room-inspection-state">{JSON.stringify(snapshot.state, null, 2)}</pre>}
-      {canReadState && snapshot.truncated?.length > 0 && <p>已截断字段 {snapshot.truncated.join('、')}</p>}
-    </>}
-  </section>;
-}
-
 function RoomDirectory({ data, can, action, api }) {
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState(null);
@@ -335,14 +305,13 @@ function ConfigReleases({ releases, definitions, writable, action, api, refreshK
 function useNodeView(api, path, interval = 0) {
   const [nodes, setNodes] = useState([]);
   const [selected, setSelected] = useState('');
-  const [report, setReport] = useState(null);
+  const [result, setResult] = useState(null);
   const [error, setError] = useState('');
   const [refresh, setRefresh] = useState(0);
 
   useEffect(() => {
     let active = true;
     let timer;
-    setReport(null);
     setError('');
     const query = selected ? `?node=${encoded(selected)}` : '';
     async function load() {
@@ -350,7 +319,7 @@ function useNodeView(api, path, interval = 0) {
         const [hosts, snapshot] = await Promise.all([api(`${path}/nodes`), api(`${path}${query}`)]);
         if (!active) return;
         setNodes(hosts);
-        setReport(snapshot);
+        setResult({ selected, snapshot });
         setError('');
       } catch (failure) { if (active) setError(failure.message); }
       finally { if (active && interval) timer = setTimeout(load, interval); }
@@ -359,6 +328,7 @@ function useNodeView(api, path, interval = 0) {
     return () => { active = false; clearTimeout(timer); };
   }, [api, path, interval, selected, refresh]);
 
+  const report = result?.selected === selected ? result.snapshot : null;
   return { nodes, report, error, selected, setSelected, reload: () => setRefresh((value) => value + 1) };
 }
 
@@ -374,9 +344,10 @@ function NodeIdentity({ node }) {
   return <div className="button-row"><strong>{node.id}</strong><Badge>{nodeRoleName[node.role]}</Badge></div>;
 }
 
-function HostResources({ api, canPlace, action, refreshKey }) {
+function HostResources({ api, canPlace, canProfile, action, refreshKey }) {
   const view = useNodeView(api, '/v1/admin/host/resources', 2500);
   const { report, error } = view;
+  const profileNode = view.selected || report?.node.id;
   const mib = (bytes) => bytes == null ? '—' : `${(bytes / 1048576).toFixed(1)} MiB`;
   return <><Card title="宿主资源" action={<NodeViewControls view={view} refreshLabel="刷新采样" />}>
     {error ? <p className="details notice error" role="alert">{error}</p> : report ? <div className="details">
@@ -395,6 +366,7 @@ function HostResources({ api, canPlace, action, refreshKey }) {
       </dl>
     </div> : <p className="details" role="status">正在采样宿主资源…</p>}
   </Card>
+  {canProfile && profileNode && <HostCPUProfile key={`${view.selected}/${profileNode}`} node={profileNode} api={api} action={action} />}
   <HostPlacement api={api} writable={canPlace} action={action} refreshKey={refreshKey} /></>;
 }
 
@@ -693,6 +665,8 @@ function Audit({ events, older, open }) {
     inspect_account_relations: '查看账号关系', remove_account_relation: '移除账号关系',
     add_account_note: '添加客服备注', remove_account_note: '删除客服备注',
     room_admission: '调整房间准入', drain_node: '排空节点', remove_chat_batch: '移除聊天消息', purge_chat_range: '按时间清理聊天消息',
+    start_host_cpu_profile: '开始宿主 CPU 采样', stop_host_cpu_profile: '停止宿主 CPU 采样',
+    download_host_cpu_profile: '下载宿主 CPU 采样文件',
     create_season: '创建赛季', grant_assets: '补发资产',
     publish_config: '发布业务配置', set_runtime_setting: '更新运行设置', create_tournament: '创建赛事',
     write_storage_object: '写入存档', delete_storage_object: '删除存档',
@@ -760,6 +734,7 @@ const permissionNames = {
   'accounts.identity': '查看账号登录身份', 'accounts.social.read': '查看账号社交关系', 'accounts.social.write': '解除好友或撤销申请',
   'accounts.profile.write': '修改玩家昵称',
   'segments.read': '查看玩家分群',
+  'hosts.profile': '采样宿主 CPU 并下载结果',
   'accounts.export': '导出账号归档', 'accounts.import': '导入账号归档', 'accounts.delete': '注销玩家账号',
   'characters.reconcile': '按流水修复资产余额',
   'notes.read': '查看客服备注', 'notes.write': '添加客服备注', 'notes.delete': '删除客服备注',
@@ -1008,7 +983,8 @@ function Console({ session, logout, api }) {
         {tab === 'host-config' && <HostConfig api={api} />}
         {tab === 'storage' && <StoragePanel api={api} writable={can('storage.write')} deletable={can('storage.delete')}
           action={openConfirmation} refreshKey={assetRefresh} />}
-        {tab === 'host-resources' && <HostResources api={api} canPlace={can('nodes.placement')} action={openConfirmation} refreshKey={assetRefresh} />}
+        {tab === 'host-resources' && <HostResources api={api} canPlace={can('nodes.placement')} canProfile={can('hosts.profile')}
+          action={openConfirmation} refreshKey={assetRefresh} />}
         {tab === 'match-queues' && <MatchQueues api={api} />}
         {tab === 'audit' && <Audit events={events} older={older} open={setDetails} />}
         {tab === 'acl' && <AccessTemplates page={templatePage} action={openConfirmation} more={moreTemplates} />}

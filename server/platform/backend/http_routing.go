@@ -71,7 +71,7 @@ func (a *API) forward(w http.ResponseWriter, r *http.Request, node Node) error {
 	if response.StatusCode >= 300 && response.StatusCode < 400 {
 		return errHostUnavailable
 	}
-	for _, header := range []string{"Content-Type", "Retry-After"} {
+	for _, header := range []string{"Content-Type", "Content-Disposition", "Retry-After"} {
 		if value := response.Header.Get(header); value != "" {
 			w.Header().Set(header, value)
 		}

@@ -270,7 +270,7 @@ func (a *arena) finished(frame arenaFrame) bool {
 }
 
 func (a *arena) roundMatches(payload []byte) bool {
-	return len(payload) == 4 && binary.LittleEndian.Uint32(payload) == a.revision
+	return len(payload) == roundRevisionBytes && binary.LittleEndian.Uint32(payload) == a.revision
 }
 
 func (a *arena) updateSeat(change netcode.SeatChange, tick netcode.Tick) error {

@@ -26,6 +26,8 @@
 
 模式胜场榜与历史赛季也使用 `rankings.read`。角色和账号的资产对账报告使用 `characters.read`，最低角色为运营。确认修复余额使用 `characters.reconcile`，最低角色为管理员。[角色资产对账](BACKEND.md#角色资产对账)
 
+宿主资源读数使用 `metrics.read`，最低角色为运营。开始、读取、停止和下载 CPU 采样使用 `hosts.profile`，最低角色为管理员。[宿主 CPU 采样](HOST_RESOURCES.md#go-cpu-采样)
+
 ## HTTP 接口
 
 | 请求 | 用途 |

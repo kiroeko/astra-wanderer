@@ -14,7 +14,7 @@ func TestCheckConfigReportsEffectiveSettingsWithoutCredentials(t *testing.T) {
 		"database":{"host":"db.example.invalid","name":"preview","user":"game","password":"sensitive-fixture"},
 		"redis":{"url":"rediss://:redis-secret@cache.example.invalid:6380/0"},
 		"administrators":[{"username":"operations-fixture","display_name":"Secret name","password":"admin-fixture-secret"}],
-		"host":{"placement":{"region":"cn-east","max_cpu_percent":85.5,"max_memory_percent":90}},
+		"host":{"cpu_profiling":true,"placement":{"region":"cn-east","max_cpu_percent":85.5,"max_memory_percent":90}},
 		"smtp":{"enabled":false},"steam":{"enabled":false},
 		"network":{"receive_quota":{"burst_messages":128}},
 		"gameplay":{"enabled_modes":["arena","farm"]},
@@ -30,10 +30,11 @@ func TestCheckConfigReportsEffectiveSettingsWithoutCredentials(t *testing.T) {
 		}
 	}
 	var view struct {
-		File     string `json:"config_file"`
-		Redis    bool   `json:"redis_configured"`
-		Database struct{ Address, Name, User string }
-		Modes    map[string]struct {
+		File         string `json:"config_file"`
+		Redis        bool   `json:"redis_configured"`
+		CPUProfiling bool   `json:"cpu_profiling_enabled"`
+		Database     struct{ Address, Name, User string }
+		Modes        map[string]struct {
 			SnapshotHz                    float64  `json:"snapshot_hz"`
 			RecordIntervalTicks           *uint32  `json:"record_interval_ticks"`
 			RecordHz                      *float64 `json:"record_hz"`
@@ -58,7 +59,7 @@ func TestCheckConfigReportsEffectiveSettingsWithoutCredentials(t *testing.T) {
 		t.Fatal(err)
 	}
 	arena, farm := view.Modes["arena"], view.Modes["farm"]
-	if view.File != path || !view.Redis || view.Database.Address != "db.example.invalid:5432" || view.Database.Name != "preview" ||
+	if view.File != path || !view.Redis || !view.CPUProfiling || view.Database.Address != "db.example.invalid:5432" || view.Database.Name != "preview" ||
 		view.Database.User != "game" || len(view.Modes) != 2 || arena.SnapshotHz != 15 ||
 		view.Quota.BurstMessages != 128 || view.Placement.Region != "cn-east" ||
 		view.Placement.MaxCPUPercent != 85.5 || view.Placement.MaxMemoryPercent != 90 {

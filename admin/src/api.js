@@ -16,6 +16,11 @@ const messages = {
   invalid_reset_code: '重置码无效或已过期。',
   invalid_operator_invitation: '邀请无效或已过期，请联系管理员重新签发。',
   stale_room_epoch: '房间实例已变化，请重新获取摘要。',
+  cpu_profile_disabled: '此节点未启用 CPU 采样。',
+  cpu_profile_busy: '已有 CPU 采样正在进行。',
+  cpu_profile_cooldown: 'CPU 采样尚在冷却，请稍后重试。',
+  cpu_profile_not_ready: '采样文件尚未生成。',
+  cpu_profile_unavailable: '此节点暂时无法进行 CPU 采样。',
   mfa_required: '请输入验证器代码或恢复码。',
   mfa_setup_required: '请绑定验证器后再登录。',
   mfa_unavailable: '当前节点无法提供运营验证器服务。',
@@ -44,7 +49,7 @@ function configDefinitions(text) {
   }));
 }
 
-async function send(path, { token, method = 'GET', body, rawBody, requestKey, responseType,
+async function send(path, { token, method = 'GET', body, rawBody, requestKey, responseType, signal,
   timeoutMs = responseType === 'blob' ? 35000 : 9000 } = {}) {
   const headers = { Accept: 'application/json' };
   if (token) headers.Authorization = `Bearer ${token}`;
@@ -52,9 +57,10 @@ async function send(path, { token, method = 'GET', body, rawBody, requestKey, re
   if (requestKey) headers['Idempotency-Key'] = requestKey;
   let result;
   try {
+    const deadline = AbortSignal.timeout(timeoutMs);
     result = await fetch(endpoint + path, {
       method, headers, body: rawBody ?? JSON.stringify(body),
-      cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(timeoutMs),
+      cache: 'no-store', redirect: 'error', signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
     });
   } catch {
     throw new Error('无法连接运营服务，请检查 Go 服务和 API 地址。');

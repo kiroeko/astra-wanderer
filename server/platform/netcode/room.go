@@ -141,7 +141,7 @@ type Room struct {
 	inspectState     func(RoomInspectionSource) (map[string]any, error)
 	active           func() bool
 	signals          *signalQueue
-	actions          map[uint32]ActionRegistration
+	actions          map[uint32]registeredAction
 	plugins          roomPlugins
 	done             chan struct{}
 	err              atomic.Pointer[error]
@@ -750,7 +750,7 @@ func (r *Room) acceptAction(s *seat, action *wire.Action, input *TickInput) {
 		if r.actions != nil {
 			registration, registered := r.actions[action.Kind]
 			caller := RoomMember{Principal: s.principal, Actor: s.id, State: MemberConnected}
-			if !registered || !registration.Validate(caller, action.Payload) {
+			if !registered || !registration.accepts(caller, action.Payload) {
 				r.resolve(s, seq, input.Tick, wire.ResultCode_RESULT_CODE_REJECTED, nil)
 				return
 			}

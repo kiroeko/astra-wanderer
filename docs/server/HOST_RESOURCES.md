@@ -2,6 +2,21 @@
 
 运营台「宿主资源」按节点读真实进程 PID、CPU、驻留内存、UDP 连接数，以及操作系统的 CPU 与可用物理内存。`GET /v1/admin/host/resources` 默认读取当前入口进程。传 `?node={id}` 可查询同集群的在线宿主，转发后原运营凭证仍会被校验。节点目录使用 `GET /v1/admin/host/resources/nodes`。两个接口和 `GET /metrics` 都要求运营会话及 `metrics.read` 权限。[运营权限](OPERATOR_ACCESS.md) · [Colyseus Monitor 参考](https://github.com/colyseus/colyseus/blob/8ddb8531da217eb100054fd8d869cf109cbc72ce/packages/monitor/src-backend/index.ts)
 
+## Go CPU 采样
+
+在需要采样的节点启动 JSON 中设置 `host.cpu_profiling` 为 `true` 并重启该节点。默认关闭。`check-config` 显示 `cpu_profiling_enabled`，在线宿主配置显示 `features.cpu_profiling`。管理员在「宿主资源」选中节点后可以开始、提前停止和下载当前进程的 Go CPU 样本。入口节点按在线租约转发，目标节点以原运营会话重新授权。权限模板使用独立的 `hosts.profile`。
+
+| HTTP | 行为 |
+| --- | --- |
+| `GET /v1/admin/nodes/{node}/cpu-profile` | 返回启用状态、目标节点 ID 和 PID，以及当前采样状态和冷却结束时间。 |
+| `POST /v1/admin/nodes/{node}/cpu-profile` | 提供可选 `duration_seconds` 和 `reason`，请求接受后返回 202 和采样 ID。 |
+| `POST /v1/admin/nodes/{node}/cpu-profile/{capture}/stop` | 提供 `reason`，请求接受后返回 202，节点在后台完成当次采样。 |
+| `GET /v1/admin/nodes/{node}/cpu-profile/{capture}/download` | 下载该节点当前采样 ID 对应的 `.pprof` 文件，文件名包含节点、进程和采样 ID。 |
+
+采样时长为 1 至 15 秒，默认 5 秒。每进程同时运行一轮采样，接受启动后冷却 30 秒。最新产物最多 4 MiB，在宿主内存中保留到完成后 5 分钟或下一轮采样开始。下载需要当前采样 ID。停机时宿主结束采样并回收内存。可用 `go tool pprof -top <下载的文件>` 查看热点。
+
+开始和停止操作携带 `Idempotency-Key`，原因长度为 1 至 160 字符。审计提交后才启动或停止采样。下载授权和审计通过后才发送文件。审计记录操作者、节点、PID 和采样 ID，报告保留在采样进程内。重复提交原开始请求返回同一接受回执，实际进度以目标节点的状态为准。冷却中返回 429 和 `Retry-After`，忙碌或尚未生成可下载产物时返回 409。[双进程采样与下载](../../server/scripts/postgres_cpu_profiles.py) · [采样生命周期测试](../../server/platform/hoststats/cpu_profile_test.go)
+
 ## 新建房间选址
 
 「宿主资源」下方显示每个持有租约的宿主的地区、可承载玩法、房间与连接用量、CPU、内存和租约截止时间。面板列出当前跳过该节点的原因。已有房间和保留席位沿用原宿主。集群入口可以继续服务账号并把新房转发给其他节点。

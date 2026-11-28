@@ -18,7 +18,7 @@
 
 ## 当前进度估计
 
-按目前 100 个适用能力组估算，已有 92 组通过验收。Go、HTTP 和 C# 提供的同一行为只计一组。运营流程在需要独立权限、审计及网页操作时单独计入。部分实现、尚缺联测或缺少相应运营操作的流程计入待完成。发行平台专属适配、浏览器和引擎专属工具、商业服务及与本项目已有方案等价的重复实现不计。分组粒度会影响比例。
+按目前 100 个适用能力组估算，已有 93 组通过验收。Go、HTTP 和 C# 提供的同一行为只计一组。运营流程在需要独立权限、审计及网页操作时单独计入。部分实现、尚缺联测或缺少相应运营操作的流程计入待完成。发行平台专属适配、浏览器和引擎专属工具、商业服务及与本项目已有方案等价的重复实现不计。分组粒度会影响比例。
 
 | 能力分组 | 通过 / 适用估计 | 尚待验收的主要范围 |
 | --- | ---: | --- |
@@ -29,7 +29,7 @@
 | 持久化与经济 | 12 / 12 | 当前估算的能力组均已验收。账本附注及上游扩展接口逐条状态另见明细。[Nakama 运行时](NAKAMA_RUNTIME.md) |
 | 排名、赛事与配置 | 10 / 11 | 历史成绩的结算后处理。[Colyseus 数据服务](COLYSEUS.md#配置状态同步平台服务和客户端配套) |
 | 运营工作流 | 17 / 17 | 目前纳入估算的能力组已通过验收。细项状态见上游接口对照。[Nakama 运营能力](NAKAMA_CONSOLE.md) · [运营台](../../admin/README.md) |
-| 基础设施与工具 | 4 / 9 | 通用诊断和负载报告、目录规模及网络劣化验收、已采用组件的覆盖核查。[Colyseus 配套工具](COLYSEUS_COMPANIONS.md) |
+| 基础设施与工具 | 5 / 9 | 通用负载报告、目录规模及网络劣化验收、已采用组件的覆盖核查。[Colyseus 配套工具](COLYSEUS_COMPANIONS.md) |
 
 下面的交付记录是具体通过的验收项，能力分组可以对应多条记录。后续用同一范围更新估计。新增上游或部署目标时在本节标注分母的变化。
 
@@ -107,6 +107,7 @@
 | 运营房间检查与只读投影 | 对照 Colyseus CL-X07。双宿主验证同名房间定位、epoch、关房、独立展开权限和宿主失效。展开受截断预算限制，玩法选取字段。农场投影只展示公开地块状态和成熟时间。[检查接口](../ROOM_INSPECTION.md) · [PostgreSQL 回归](../../../server/platform/backend/room_inspection_postgres_test.go) |
 | 查看宿主生效配置 | 对照 Nakama `GetConfig`。以明确的字段报告宿主实际监听、配置来源、网络限制、玩法频率及服务启用。双进程验证节点各自生效值和私有参数排除，真实 PostgreSQL 验证读权限与撤权。[宿主配置](../HOST_CONFIGURATION.md) · [权限回归](../../../server/platform/backend/host_config_postgres_test.go) |
 | 查看进程与宿主资源 | 对照 Colyseus CL-X06 的 CPU、进程 RSS、物理内存和连接数。两个真实 Windows 进程核验 PID、远端指标和原生计数，UDP 测试核验活跃连接数。[资源接口](../HOST_RESOURCES.md) · [双进程回归](../../../server/scripts/test_postgresql.py) |
+| 节点 CPU 采样和房间动作诊断 | 对照 Colyseus CL-X09 和 Nakama CPU pprof。真实双宿主验证从关闭采样的入口定向开启、并发排斥、提前停止、审计失败、权限和 pprof 解析。运营房间检查展示实际登记动作及其载荷长度，C# GNS 验证合法动作和无效载荷回执。[CPU 采样](../HOST_RESOURCES.md#go-cpu-采样) · [动作目录](../ROOM_INSPECTION.md#查看动作目录) |
 | 按玩法、地区和负载选择宿主 | 对照 Colyseus CL-C11 的选址扩展。真实 PostgreSQL 验证玩法注册、租约、房间和连接用量、CPU 与内存门限、地区偏好及回退。HTTP 匹配测试核对最终票据节点。自定义 Go 策略只能在合格节点中选择。[启动规则](../CONFIGURATION.md#宿主和传输) · [回归](../../../server/platform/backend/host_placement_postgres_test.go) |
 | 宿主异常退出后的目录和席位恢复 | 对照 Colyseus CL-I01、CL-I02、CL-I11 的目录清理与转发。两台真实宿主加 GNS 客户端验证生效租约阻止抢占，过期后旧房从订阅移除，两名原玩家使用新票在另一宿主重入。持久房及同创建键在过期后可重新使用。[Windows 双进程回归](../../../server/scripts/postgres_host_failover.py) · [租约事务](../../../server/platform/backend/room_directory_postgres_test.go) |
 | 不可达宿主的 HTTP 响应 | 转发入口在拨号前完整读取有限大小的 JSON 请求体。Windows 回归以分段提交触发目标不可达，核对完整的 `503 host_unavailable`、正常转发的请求内容和超限拒绝。[HTTP 回归](../../../server/platform/backend/http_routing_test.go) · [强停宿主验收](../../../server/scripts/postgres_host_failover.py) |

@@ -48,6 +48,7 @@ func (a *API) registerAdminRoutes() {
 	a.registerRoomInspection()
 	a.registerHostConfig()
 	a.registerHostResources()
+	a.registerHostCPUProfiles()
 	a.registerHostPlacement()
 	a.registerOperatorStorageReads()
 	a.registerOperatorStorageWrites()

@@ -73,6 +73,8 @@ URL 未配置或 Redis 不可用时，宿主每 750 毫秒按需从 PostgreSQL �
 
 `host.operator_mfa_key` 填运营验证器加密密钥，使用随机 32 字节的标准 Base64 编码。接收同一套运营账号的节点使用相同密钥，重启或恢复 PostgreSQL 时也需保留。配置密钥后开放绑定，`check-config` 用 `operator_mfa_configured` 报告状态。[绑定与恢复流程](BACKEND.md#运营二次验证)
 
+`host.cpu_profiling` 默认关闭。设为 `true` 后，具有 `hosts.profile` 权限的管理员可在该节点采集短时 Go CPU profile。可在 `check-config` 查看实际开关。[采样与下载接口](HOST_RESOURCES.md#go-cpu-采样)
+
 `network` 的 `poll_interval` 决定服务端网络循环的轮询周期，`join_timeout` 是新连接等待入房的期限，两者及 `host.drain` 使用 Go 的时长字符串，例如 `"2ms"` 或 `"5s"`。`max_rooms`、`max_connections`、`max_messages_per_poll` 控制单个宿主的资源上限。
 
 ### 每连接入站限额

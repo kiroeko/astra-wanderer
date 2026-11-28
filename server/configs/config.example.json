@@ -21,6 +21,7 @@
     "cluster": false,
     "cluster_key": "",
     "operator_mfa_key": "",
+    "cpu_profiling": false,
     "placement": {},
     "drain": "3s",
     "effect_journal_directory": "state/effects",

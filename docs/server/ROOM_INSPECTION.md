@@ -14,6 +14,12 @@
 
 展开的 JSON 状态最多 32 KiB，截断路径最多 8 KiB。单个值最多 1,024 字节的字符串、64 个容器元素、6 层嵌套，整棵树最多处理 128 个值。无效路径键、控制字符、非有限数字和二进制值会被省略或代换。若清理后仍超过编码预算，服务端用空对象和根路径标记此次展开。
 
+## 查看动作目录
+
+使用 `?actions=1&epoch=<概况返回的 epoch>` 请求该房间实例的 `action_catalog`，也可同时加上 `state=1`。这两种展开都需要 `rooms.read` 和 `rooms.inspect`。目录来自房间模式与插件实际安装的动作表，按动作编号排序。
+
+`restricted: true` 表示房间按注册表接收二进制动作，空表表示本房没有这类动作。`restricted: false` 表示该房由世界处理未登记的动作。每个条目提供 `kind`，并按登记情况显示 `name`、插件 `plugin` 和 `payload_bytes`。载荷长度列表由服务端动作准入直接执行。玩法仍可进一步验证调用者、轮次、目标或载荷内容。竞技场和探索有各自的注册表，共耕农场使用 HTTP 玩法入口。[动作注册实现](../../server/platform/netcode/room_actions.go) · [真实双宿主检查](../../server/scripts/postgres_action_catalog.py)
+
 ## 玩法登记
 
 `netcode.RoomOptions.InspectState` 接收 `RoomInspectionSource`，返回一个由显式字段组成的 JSON 对象。函数在 HTTP 请求的 goroutine 执行，可能并发读取。房间只在读取当前帧时短暂持锁，编码不占用模拟循环。投影出错时当前请求失败，房间可继续运行。[投影入口](../../server/platform/netcode/room_inspection.go)

@@ -39,6 +39,7 @@ type HostStartupConfig struct {
 	DrainTimeout          time.Duration
 	RewardCommitTimeout   time.Duration
 	EffectJournalCapacity int
+	CPUProfiling          bool
 }
 
 type hostHTTPConfig struct {
@@ -86,6 +87,7 @@ type hostFeatureConfig struct {
 	PlatformEvents    bool     `json:"platform_events"`
 	ScoreboardResets  bool     `json:"scoreboard_resets"`
 	EffectJournal     bool     `json:"effect_journal"`
+	CPUProfiling      bool     `json:"cpu_profiling"`
 	Providers         []string `json:"providers"`
 }
 
@@ -119,7 +121,7 @@ func (a *API) hostConfig() hostConfigView {
 		Features: hostFeatureConfig{Cluster: a.rooms.directory != nil, CertifiedUDP: a.udpAuthority != nil,
 			PasswordRecovery: a.resetSender != nil, GuestAuth: a.guestAuthEnabled, EmailVerification: a.emailVerificationSender != nil,
 			OperatorMFA: a.operatorMFA != nil, PlatformEvents: a.events != nil,
-			ScoreboardResets: a.scoreboardResets != nil, EffectJournal: a.effectStats != nil,
+			ScoreboardResets: a.scoreboardResets != nil, EffectJournal: a.effectStats != nil, CPUProfiling: a.cpuProfiler != nil,
 			Providers: slices.Sorted(maps.Keys(a.platforms))},
 		CharacterTemplates: slices.Sorted(maps.Keys(a.templates)), StorageIndexes: make(map[string][]string),
 		DrainTimeout: startup.DrainTimeout.String(), RewardCommitTimeout: startup.RewardCommitTimeout.String(),
