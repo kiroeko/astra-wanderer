@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kiroeko/astra-wanderer/server/platform/hoststats"
-	"github.com/kiroeko/astra-wanderer/server/platform/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/hoststats"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 )
 
 func placementTestHost(t *testing.T, ctx context.Context, store *Store, key string,

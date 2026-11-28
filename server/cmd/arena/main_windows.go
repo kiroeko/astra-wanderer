@@ -8,7 +8,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"github.com/kiroeko/astra-wanderer/server/platform/gns"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/gns"
 	"log"
 	"net"
 	"net/netip"
@@ -18,7 +18,7 @@ import (
 	"strconv"
 
 	"github.com/kiroeko/astra-wanderer/server/game/native"
-	"github.com/kiroeko/astra-wanderer/server/platform/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 )
 
 func main() {

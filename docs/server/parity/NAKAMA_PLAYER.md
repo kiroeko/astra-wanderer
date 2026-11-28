@@ -215,6 +215,6 @@
 [parties]: ../../../server/platform/backend/http_parties.go#L7
 [party-store]: ../../../server/platform/backend/parties.go#L208
 [matchmaker]: ../../../server/platform/backend/matchmaker.go#L17
-[room-step]: ../../../server/platform/netcode/room.go#L354
+[room-step]: ../../../server/platform/core/netcode/room.go#L354
 [live]: ../../../server/platform/backend/live.go#L191
 [wire]: ../../../network/astra/v1/network.proto#L7

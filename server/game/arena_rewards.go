@@ -5,7 +5,7 @@ import (
 	"fmt"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
-	"github.com/kiroeko/astra-wanderer/server/platform/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 )
 
 func OnDefeat(q *backend.RewardQueue, mode string, eventKind uint32, target netcode.ActorID, gold int64, item backend.ItemStack) func(context.Context, netcode.RoomEvents) error {

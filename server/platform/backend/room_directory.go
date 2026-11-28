@@ -17,8 +17,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/kiroeko/astra-wanderer/server/platform/hoststats"
-	"github.com/kiroeko/astra-wanderer/server/platform/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/hoststats"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 )
 
 const hostLease = 12 * time.Second

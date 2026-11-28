@@ -4,6 +4,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $compiler = (Resolve-Path -LiteralPath $Protoc).Path
+# go_package selects the Go destination relative to this module prefix.
 $module = 'github.com/kiroeko/astra-wanderer/server'
 $schema = Join-Path $PSScriptRoot 'astra/v1/network.proto'
 $managedOutput = Join-Path $PSScriptRoot '../client/network/Astra.Network/Wire'

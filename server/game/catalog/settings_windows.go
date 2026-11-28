@@ -14,7 +14,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game/farm"
 	"github.com/kiroeko/astra-wanderer/server/game/native"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
-	"github.com/kiroeko/astra-wanderer/server/platform/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 )
 
 // Keep the public configuration names independent of the replay's Go field names.

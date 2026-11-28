@@ -10,6 +10,25 @@ Astra 保留两个 Go 模块和一套 PostgreSQL。平台模块可独立构建�
 
 据此，Astra 的一间实时房在任一时刻只有一个权威。输入、C++ 模拟、AOI 和快照发送都留在该宿主。匹配、发席位、跨房交接和运营控制可以使用现有跨宿主调用。普通 tick 使用房内已取得的数据。必须早于公开结果提交的持久意图使用有期限的提交路径，后续奖励交付由后台独立处理。[当前房间和同步边界](SCHEDULING.md) · [房间准入](ROOM_PLUGINS.md)
 
+## 核心层已落地
+
+`server/platform/core` 包含七个生产 Go 包。下表以 Windows 生产构建列出标准库以外的直接依赖。手写 Go 代码行用 cloc 2.08 统计，省略测试、生成代码与 C++ 原生桥。
+
+| 包 | 手写 Go 代码行 | 直接依赖 |
+| --- | ---: | --- |
+| `gns` | 223 | `core/netcode`。原生桥依赖 GameNetworkingSockets |
+| `hostlifecycle` | 56 | Go 标准库 |
+| `hoststats` | 502 | Go 标准库 |
+| `livebus` | 126 | `go-redis/v9` |
+| `netcode` | 6,540 | `core/wire`、Protobuf |
+| `outbox` | 426 | bbolt |
+| `wire` | 0 | Protobuf，Go 代码由 v1 协议生成 |
+| 合计 | 7,873 | |
+
+可用 `go -C server/platform build ./core/...` 单独构建核心层，用 `go -C server/platform test ./core/...` 检查核心实现和包依赖。依赖测试也会读取当前系统未编译的 Go 文件，核心层的仓库内引用必须指向 `core` 下的包。[包依赖测试](../../server/platform/core/architecture_test.go) · [原生装配入口](../../server/bridge/CMakeLists.txt)
+
+从 `server/platform/core/gns/bridge` 可构建独立传输库，从 `server/bridge` 可构建产品用的 GNS 与模拟组合桥。独立库用可靠与不可靠消息验证传输，组合桥用真实 PostgreSQL、Redis 和 C# 客户端验证房间准入、断开与宿主关闭。[独立传输测试](../../server/platform/core/gns/standalone_windows_test.go) · [C# 联机回归](../../server/game/native/backend_udp_windows_test.go)
+
 ## 目标代码目录
 
 ```text
@@ -35,7 +54,7 @@ server/
 | `server/game` | Astra 的创角模板、状态格式、技能与掉落规则、房间内容和游戏表。自行选择使用哪些平台能力。 |
 | `cmd/astra` | 从启动 JSON 装配共享依赖、平台服务与游戏目录，选择节点角色，管理运行与关闭。 |
 
-Go 依赖由玩法指向平台服务和核心，由平台服务指向核心。引擎调用游戏逻辑时使用核心定义的世界契约。领域间共享事务时由协调者显式调用各自的窄入口。例子是提交比赛结果后通过竞赛入口记分，通过经济入口持久化发奖义务。账号归档和删除由身份层协调，各数据拥有方在同一快照或事务内处理自己的数据。[现有世界契约](../../server/platform/netcode/world.go) · [现有跨域奖励事务](../../server/platform/backend/economy.go) · [归档扩展](../../server/platform/backend/account_export.go)
+Go 依赖由玩法指向平台服务和核心，由平台服务指向核心。引擎调用游戏逻辑时使用核心定义的世界契约。领域间共享事务时由协调者显式调用各自的窄入口。例子是提交比赛结果后通过竞赛入口记分，通过经济入口持久化发奖义务。账号归档和删除由身份层协调，各数据拥有方在同一快照或事务内处理自己的数据。[现有世界契约](../../server/platform/core/netcode/world.go) · [现有跨域奖励事务](../../server/platform/backend/economy.go) · [归档扩展](../../server/platform/backend/account_export.go)
 
 拆包时记录每个包的手写生产代码量、直接依赖、路由与数据所有者、后台任务和应用层协作入口。包的规模与需要一起变更的职责对应。可以一起验收的路由、规则、存取和任务随同一领域移动。使用 Go 的导出边界和依赖图验证核心可独立构建，以及平台源码独立于 Astra。项目维持当前唯一的 v1 协议和初始数据库结构。
 

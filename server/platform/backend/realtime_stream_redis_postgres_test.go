@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kiroeko/astra-wanderer/server/platform/livebus"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/livebus"
 )
 
 type streamRedisProbe struct {

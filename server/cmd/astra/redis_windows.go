@@ -5,7 +5,7 @@ package main
 import (
 	"fmt"
 
-	"github.com/kiroeko/astra-wanderer/server/platform/livebus"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/livebus"
 )
 
 type redisSettings struct {

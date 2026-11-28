@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"slices"
 
-	"github.com/kiroeko/astra-wanderer/server/platform/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 )
 
 func (s *Store) requireRoomAccount(ctx context.Context, account string) error {

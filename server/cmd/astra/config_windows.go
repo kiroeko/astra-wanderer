@@ -16,7 +16,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/game/catalog"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
-	"github.com/kiroeko/astra-wanderer/server/platform/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 )
 
 type duration time.Duration

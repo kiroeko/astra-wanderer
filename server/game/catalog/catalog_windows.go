@@ -14,8 +14,8 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game/farm"
 	"github.com/kiroeko/astra-wanderer/server/game/native"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
-	"github.com/kiroeko/astra-wanderer/server/platform/netcode"
-	"github.com/kiroeko/astra-wanderer/server/platform/outbox"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/outbox"
 )
 
 // Catalog is the validated content shared by check-config and the live host.

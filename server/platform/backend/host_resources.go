@@ -5,7 +5,7 @@ import (
 	"io"
 	"net/http"
 
-	"github.com/kiroeko/astra-wanderer/server/platform/hoststats"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/hoststats"
 )
 
 type hostResourcesView struct {

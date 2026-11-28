@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/kiroeko/astra-wanderer/server/platform/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 )
 
 // Player-initiated grants are bound to the requesting game session. A match

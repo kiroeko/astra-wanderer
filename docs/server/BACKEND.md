@@ -232,7 +232,7 @@ Prometheus 可使用启动配置中的专用令牌抓取本进程，运营会话
 
 ### 宿主关闭钩子
 
-受信 Go 代码可在宿主装配时传入 `hostlifecycle.Hooks`，在 `BeforeShutdown` 与 `AfterShutdown` 各登记按顺序执行的 `func(context.Context) error`。标准命令入口默认使用空列表。直接嵌入通用层的宿主可调用 `hooks.Shutdown(ctx, budget, cleanup)`，由 `cleanup` 负责核心资源回收。 [通用关闭协调](../../server/platform/hostlifecycle/shutdown.go) · [Astra 宿主入口](../../server/cmd/astra/main_windows.go)
+受信 Go 代码可在宿主装配时传入 `hostlifecycle.Hooks`，在 `BeforeShutdown` 与 `AfterShutdown` 各登记按顺序执行的 `func(context.Context) error`。标准命令入口默认使用空列表。直接嵌入通用层的宿主可调用 `hooks.Shutdown(ctx, budget, cleanup)`，由 `cleanup` 负责核心资源回收。 [通用关闭协调](../../server/platform/core/hostlifecycle/shutdown.go) · [Astra 宿主入口](../../server/cmd/astra/main_windows.go)
 
 关闭前钩子可以在宿主服务仍可用时收尾。随后宿主停止新房和席位分配，保留 `host.drain` 配置的房间收尾时间，关闭 HTTP 和 GNS，等待后台任务退出并重试奖励，最终释放租约、持久效果日志和 PostgreSQL 连接。关闭后钩子在这些步骤完成后执行，访问外部服务时应使用自己管理的连接。
 
@@ -244,7 +244,7 @@ Astra 为关闭前和关闭后阶段各提供 1 秒。正常出错或 panic 会�
 
 Go 世界在首次可处理的权威 tick 从 `TickInput.Termination` 读取 `room_closed` 或 `host_shutdown`，以及按剩余时间换算的 `DeadlineTick`。世界可以继续处理常规输入并提交 `Frame.Events`，仍经已有的事件提交、状态发布和 v1 回放流程。第一次计划保留原因和期限。请求在计划受理后断开时，房间仍按原期限关闭，维护任务随后清理目录。已受理的关闭计划对其他房间不持锁等待。
 
-截止时间之外不会开始计划中的新 tick。已进入事件提交的工作共享同一截止时间，提交结果按原事务规则处理。传输已停、权威租约失效或宽限为零时可立即结束。世界步和资源清理仍须遵守原调用契约。计划通知在仿真关闭前发生，房间插件原有的关闭前后回调用于最终资源回收。 [双宿主回归](../../server/platform/backend/room_termination_postgres_test.go) · [回放和故障回归](../../server/platform/netcode/room_termination_test.go)
+截止时间之外不会开始计划中的新 tick。已进入事件提交的工作共享同一截止时间，提交结果按原事务规则处理。传输已停、权威租约失效或宽限为零时可立即结束。世界步和资源清理仍须遵守原调用契约。计划通知在仿真关闭前发生，房间插件原有的关闭前后回调用于最终资源回收。 [双宿主回归](../../server/platform/backend/room_termination_postgres_test.go) · [回放和故障回归](../../server/platform/core/netcode/room_termination_test.go)
 
 运营权限可以从账号详情查看角色存档、各币种余额、背包、最近的战斗奖励收据和分页资产流水。管理员可通过 `POST /v1/admin/characters/{character}/grants` 补发，提交 `currencies`、可选道具和原因。每个币种或道具的发放上限为 1,000,000。请求携带 `Idempotency-Key`，同一角色的同一工单和内容返回原收据，修改内容会产生冲突。补发、按币种记录的流水和成功审计在同一事务提交。[钱包数据规则](DATA.md#钱包与资产流水)
 
@@ -352,7 +352,7 @@ Go 进程启动时注册玩法 `Mode`。`Options.NewWorld` 创建该房间独立
 在 `server` 目录运行八人容量测试与 Go 房间基准。
 
 ```powershell
-go -C platform test ./netcode -run '^TestEightPlayersAndBoundedQueues$' -bench '^BenchmarkRoomTickEightPlayers$' -benchmem
+go -C platform test ./core/netcode -run '^TestEightPlayersAndBoundedQueues$' -bench '^BenchmarkRoomTickEightPlayers$' -benchmem
 ```
 
 容量测试覆盖第九人拒绝、输入队列上限和慢连接隔离。基准测量使用测试规则的单房间 tick 与 Protobuf 快照编码。部署容量还取决于实际 C++ 玩法、GNS 流量和连接规模。

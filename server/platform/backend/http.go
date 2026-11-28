@@ -15,9 +15,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/kiroeko/astra-wanderer/server/platform/hoststats"
-	"github.com/kiroeko/astra-wanderer/server/platform/netcode"
-	"github.com/kiroeko/astra-wanderer/server/platform/outbox"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/hoststats"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/outbox"
 )
 
 type CharacterTemplate struct {

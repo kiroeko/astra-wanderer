@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kiroeko/astra-wanderer/server/platform/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 )
 
 func TestPostgresMatchGateAcrossConnectionPools(t *testing.T) {

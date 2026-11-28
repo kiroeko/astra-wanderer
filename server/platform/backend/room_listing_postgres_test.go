@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kiroeko/astra-wanderer/server/platform/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 )
 
 func roomTestHosts(t *testing.T, ctx context.Context, store *Store) (*Rooms, *Rooms, *httptest.Server) {

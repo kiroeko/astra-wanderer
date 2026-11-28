@@ -36,11 +36,11 @@
 
 使用 `?actions=1&epoch=<概况返回的 epoch>` 请求该房间实例的 `action_catalog`，也可同时加上 `state=1`。这两种展开都需要 `rooms.read` 和 `rooms.inspect`。目录来自房间模式与插件实际安装的动作表，按动作编号排序。
 
-`restricted: true` 表示房间按注册表接收二进制动作，空表表示本房没有这类动作。`restricted: false` 表示该房由世界处理未登记的动作。每个条目提供 `kind`，并按登记情况显示 `name`、插件 `plugin` 和 `payload_bytes`。载荷长度列表由服务端动作准入直接执行。玩法仍可进一步验证调用者、轮次、目标或载荷内容。竞技场和探索有各自的注册表，共耕农场使用 HTTP 玩法入口。[动作注册实现](../../server/platform/netcode/room_actions.go) · [真实双宿主检查](../../server/scripts/postgres_action_catalog.py)
+`restricted: true` 表示房间按注册表接收二进制动作，空表表示本房没有这类动作。`restricted: false` 表示该房由世界处理未登记的动作。每个条目提供 `kind`，并按登记情况显示 `name`、插件 `plugin` 和 `payload_bytes`。载荷长度列表由服务端动作准入直接执行。玩法仍可进一步验证调用者、轮次、目标或载荷内容。竞技场和探索有各自的注册表，共耕农场使用 HTTP 玩法入口。[动作注册实现](../../server/platform/core/netcode/room_actions.go) · [真实双宿主检查](../../server/scripts/postgres_action_catalog.py)
 
 ## 玩法登记
 
-`netcode.RoomOptions.InspectState` 接收 `RoomInspectionSource`，返回一个由显式字段组成的 JSON 对象。函数在 HTTP 请求的 goroutine 执行，可能并发读取。房间只在读取当前帧时短暂持锁，编码不占用模拟循环。投影出错时当前请求失败，房间可继续运行。[投影入口](../../server/platform/netcode/room_inspection.go)
+`netcode.RoomOptions.InspectState` 接收 `RoomInspectionSource`，返回一个由显式字段组成的 JSON 对象。函数在 HTTP 请求的 goroutine 执行，可能并发读取。房间只在读取当前帧时短暂持锁，编码不占用模拟循环。投影出错时当前请求失败，房间可继续运行。[投影入口](../../server/platform/core/netcode/room_inspection.go)
 
 `PublicRecord(collection, id)` 可按键读取当前帧的公共常驻记录，返回复制的字节。带归属者的记录、空间记录以及通过 `VisibleRecord` 为不同接收者过滤的记录均不进入读取口。投影没有原始实体、玩家会话、角色存档、事件、传输数据和世界对象。玩法负责选择记录内可以公开的字段。对象使用 `map[string]any`，数组使用 `[]any`，叶值可使用 JSON 基本类型，字段名最多 64 个字节，允许英文字母、数字及 `-_.~/`。投影只读，使用现有的房间和受信动作接口实施有权限的运维操作。
 
@@ -48,4 +48,4 @@
 
 参考 Colyseus `8ddb8531` 的按需查询和截断路径。Astra 的展开读取玩法选定的视图，使用房间 epoch 防止旧请求读到另一个实例。[上游房间检查](https://github.com/colyseus/colyseus/blob/8ddb8531da217eb100054fd8d869cf109cbc72ce/packages/monitor/src-backend/ext/Room.ts)
 
-运行 `go -C server/platform test ./netcode -run TestRoomInspection` 和 `go -C server test ./game/farm -run TestFarmInspection` 检查投影隔离、预算和农场字段。真实 PostgreSQL 的 `TestPostgresRoomInspectionAcrossHosts` 验证两个宿主上的同名房间、权限变更、转发、错误 epoch、关房和租约过期。[PostgreSQL 验收命令](BACKEND.md#postgresql-测试)
+运行 `go -C server/platform test ./core/netcode -run TestRoomInspection` 和 `go -C server test ./game/farm -run TestFarmInspection` 检查投影隔离、预算和农场字段。真实 PostgreSQL 的 `TestPostgresRoomInspectionAcrossHosts` 验证两个宿主上的同名房间、权限变更、转发、错误 epoch、关房和租约过期。[PostgreSQL 验收命令](BACKEND.md#postgresql-测试)

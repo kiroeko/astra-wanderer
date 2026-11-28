@@ -85,7 +85,7 @@ Windows x64 本机回环验收使用真实 GNS 和三个 C# SDK 客户端。两�
 
 ### 同区定向事件的打包开销
 
-本机 Windows x64、i9-13900K，单 CPU 测试。八席在同一格，每 tick 产生八个各含 128 字节玩法载荷的事件。取三轮中位数。耗时包含 Go 发布循环的可见性筛选、编码和入队，各组使用相同快照频率。流量只计八席合计的 Protobuf 事件包。[基准代码](../../server/platform/netcode/event_recipients_test.go)
+本机 Windows x64、i9-13900K，单 CPU 测试。八席在同一格，每 tick 产生八个各含 128 字节玩法载荷的事件。取三轮中位数。耗时包含 Go 发布循环的可见性筛选、编码和入队，各组使用相同快照频率。流量只计八席合计的 Protobuf 事件包。[基准代码](../../server/platform/core/netcode/event_recipients_test.go)
 
 | 发送范围 | 房间发布耗时每 tick | Protobuf 事件字节每 tick |
 | --- | ---: | ---: |
@@ -93,7 +93,7 @@ Windows x64 本机回环验收使用真实 GNS 和三个 C# SDK 客户端。两�
 | 两组各四席，各收四个事件 | 9.4 µs | 4,548 |
 | 八席各收一个个人事件 | 11.9 µs | 1,233 |
 
-同视野且允许接收同一组事件的席位共享编码。逐席定向比全广播少排约 86% 的事件字节，Go 发布耗时在该样例中约多 4 µs。复现命令为 `go -C server/platform test ./netcode -run '^$' -bench '^BenchmarkTargetedEventPublication$' -benchmem -benchtime 250ms -cpu 1 -count 3`。
+同视野且允许接收同一组事件的席位共享编码。逐席定向比全广播少排约 86% 的事件字节，Go 发布耗时在该样例中约多 4 µs。复现命令为 `go -C server/platform test ./core/netcode -run '^$' -bench '^BenchmarkTargetedEventPublication$' -benchmem -benchtime 250ms -cpu 1 -count 3`。
 
 ## 设计参考
 

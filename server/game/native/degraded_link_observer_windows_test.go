@@ -7,9 +7,9 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/kiroeko/astra-wanderer/server/platform/gns"
-	"github.com/kiroeko/astra-wanderer/server/platform/netcode"
-	"github.com/kiroeko/astra-wanderer/server/platform/wire"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/gns"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/wire"
 	"google.golang.org/protobuf/proto"
 )
 

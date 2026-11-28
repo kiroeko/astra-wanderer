@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/kiroeko/astra-wanderer/server/platform/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 )
 
 // ProjectInspection intentionally excludes every player's identity and inventory.

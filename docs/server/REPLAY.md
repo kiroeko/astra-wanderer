@@ -23,7 +23,7 @@ go -C server run ./cmd/astra replay -file ./out/replays/room.jsonl -ticks 8,0,3
 
 ## 定位某一个 tick
 
-框架的回放、前缀校验和随机读取位于 [platform/netcode](../../server/platform/netcode/)。[正式命令](../../server/cmd/astra/replay_windows.go) 注册项目的玩法工厂。查看现成的对局输出时，`BuildReplayViews` 可针对任何已注册的玩法验证整个录制，将逐 tick 的权威投影放入临时文件。随后使用 `FrameAt(tick)` 随机读取。调用方在使用后关闭缓存。
+框架的回放、前缀校验和随机读取位于 [platform/core/netcode](../../server/platform/core/netcode/)。[正式命令](../../server/cmd/astra/replay_windows.go) 注册项目的玩法工厂。查看现成的对局输出时，`BuildReplayViews` 可针对任何已注册的玩法验证整个录制，将逐 tick 的权威投影放入临时文件。随后使用 `FrameAt(tick)` 随机读取。调用方在使用后关闭缓存。
 
 带区域索引的世界在 tick 0 记录完整区域种子及网格参数，后续 `Frame.RegionChanges` 保留当步的增量。要重建某时刻的整张对象表，需从种子依次应用变更，或从带索引的玩法检查点恢复。房间运行时，`Room.HistoricalRegion` 可以在回溯窗口内直接查询单条记录当时的值、所属空间和坐标。
 

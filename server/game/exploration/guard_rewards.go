@@ -8,7 +8,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/kiroeko/astra-wanderer/server/platform/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 )
 
 const LootLifetime = 20 * time.Minute

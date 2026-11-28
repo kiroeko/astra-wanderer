@@ -7,8 +7,8 @@
 | 责任 | 位置 | 以林地击倒为例 |
 | --- | --- | --- |
 | 确定性模拟 | [simulation](../../simulation/) | 根据输入、属性、Buff 与碰撞计算生命和击倒时刻。 |
-| 通用房间、传输与消息 | [netcode](../../server/platform/netcode/) · [GNS 适配](../../server/platform/gns/) · [网络协议](../../server/platform/wire/) | 维护 tick 和回溯历史，按区域、观察者和所有者传输状态。房间接受通用 Actor 数据、具名状态及不透明玩法载荷。 |
-| 平台服务与持久交付 | [backend](../../server/platform/backend/) · [outbox](../../server/platform/outbox/) | 提供账号、房间目录、匹配、存储以及按消息类型登记的可靠投递。平台负责重试、限量与调度，处理器解释消息内容。 |
+| 通用房间、传输与消息 | [netcode](../../server/platform/core/netcode/) · [GNS 适配](../../server/platform/core/gns/) · [网络协议](../../server/platform/core/wire/) | 维护 tick 和回溯历史，按区域、观察者和所有者传输状态。房间接受通用 Actor 数据、具名状态及不透明玩法载荷。 |
+| 平台服务与持久交付 | [backend](../../server/platform/backend/) · [outbox](../../server/platform/core/outbox/) | 提供账号、房间目录、匹配、存储以及按消息类型登记的可靠投递。平台负责重试、限量与调度，处理器解释消息内容。 |
 | 项目规则与持久适配 | [game](../../server/game/) · [探索](../../server/game/exploration/) · [农场](../../server/game/farm/) | 游戏定义贡献者资格、掉落、有效期及拾取事务，注册游戏 HTTP 路由与持久化处理器。游戏表的 v1 建表 SQL 随该层维护。 |
 | 战斗表现数据与原生桥 | [战斗协议](../../network/astra/game/v1/combat.proto) · [Go 玩法适配](../../server/game/native/) | 玩法把生命、攻击和命中体积编码到 Actor 的 `data`，将模拟击倒转换成供平台调度的事件。 |
 | 启动装配 | [cmd](../../server/cmd/) · [DLL 装配](../../server/bridge/) | 根据 JSON 初始化平台和游戏服务，绑定模拟、认证和存储。产品 DLL 将 GNS 与游戏 C 接口一起交付。 |
@@ -45,6 +45,6 @@ Go 包的依赖方向与运行时的数据流可以相反。林地房间先调�
 
 ### 两种积压的边界
 
-每个连接分别暂存可靠控制消息、区域状态分包、最新快照和可丢弃事件。每次网络轮询先给小型可靠消息机会，也为待传分包留出机会。可丢弃事件排在上述流量之后。接收范围在入队前判定。可靠队列有上限，持续跟不上可能断线并需要重连。进入 GameNetworkingSockets 后，这些消息仍共享同一连接，已经进入底层可靠流的大包以及公网带宽都会影响尾延迟。[发送循环](../../server/platform/netcode/server.go) · [热点对照实验](../network/OPEN_WORLD_AOI.md#公共状态频繁变化时动作何时能发出)
+每个连接分别暂存可靠控制消息、区域状态分包、最新快照和可丢弃事件。每次网络轮询先给小型可靠消息机会，也为待传分包留出机会。可丢弃事件排在上述流量之后。接收范围在入队前判定。可靠队列有上限，持续跟不上可能断线并需要重连。进入 GameNetworkingSockets 后，这些消息仍共享同一连接，已经进入底层可靠流的大包以及公网带宽都会影响尾延迟。[发送循环](../../server/platform/core/netcode/server.go) · [热点对照实验](../network/OPEN_WORLD_AOI.md#公共状态频繁变化时动作何时能发出)
 
 林地在当前 tick 发布击倒前等待本节点日志落盘。后台把已经就绪的同类消息交给 PostgreSQL，无需让模拟等待凑批或远端事务。房间发布后即可继续战斗，个人掉落要等入库后才能查看。若本地盘缓慢，击倒 tick 仍可能超时。若日志已满或写盘失败，受影响的房间不会发布未经持久接收的结果。数据库故障还可能影响登录、租约和其他依赖数据库的操作。生产部署要为日志提供持久卷，保留节点标识，并监控积压。尚未入库的部分只能从该卷恢复。[配置与恢复条件](CONFIGURATION.md#宿主和传输) · [真实慢库与强杀验收](LOAD_PROFILE.md#个人掉落写入阻塞时的双人联机验收)

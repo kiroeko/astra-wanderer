@@ -7,7 +7,7 @@ import (
 	"errors"
 	"slices"
 
-	"github.com/kiroeko/astra-wanderer/server/platform/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 )
 
 // UpdateMemberWorld serializes the member's operation with seat changes and

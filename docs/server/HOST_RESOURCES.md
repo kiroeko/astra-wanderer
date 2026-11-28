@@ -15,7 +15,7 @@
 
 采样时长为 1 至 15 秒，默认 5 秒。每进程同时运行一轮采样，接受启动后冷却 30 秒。最新产物最多 4 MiB，在宿主内存中保留到完成后 5 分钟或下一轮采样开始。下载需要当前采样 ID。停机时宿主结束采样并回收内存。可用 `go tool pprof -top <下载的文件>` 查看热点。
 
-开始和停止操作携带 `Idempotency-Key`，原因长度为 1 至 160 字符。审计提交后才启动或停止采样。下载授权和审计通过后才发送文件。审计记录操作者、节点、PID 和采样 ID，报告保留在采样进程内。重复提交原开始请求返回同一接受回执，实际进度以目标节点的状态为准。冷却中返回 429 和 `Retry-After`，忙碌或尚未生成可下载产物时返回 409。[双进程采样与下载](../../server/scripts/postgres_cpu_profiles.py) · [采样生命周期测试](../../server/platform/hoststats/cpu_profile_test.go)
+开始和停止操作携带 `Idempotency-Key`，原因长度为 1 至 160 字符。审计提交后才启动或停止采样。下载授权和审计通过后才发送文件。审计记录操作者、节点、PID 和采样 ID，报告保留在采样进程内。重复提交原开始请求返回同一接受回执，实际进度以目标节点的状态为准。冷却中返回 429 和 `Retry-After`，忙碌或尚未生成可下载产物时返回 409。[双进程采样与下载](../../server/scripts/postgres_cpu_profiles.py) · [采样生命周期测试](../../server/platform/core/hoststats/cpu_profile_test.go)
 
 ## 新建房间选址
 

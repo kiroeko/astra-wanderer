@@ -21,10 +21,10 @@ flowchart LR
 
 | 目录 | 内容 |
 | --- | --- |
-| [platform/](../../server/platform/) | 独立 Go 模块。包含 [房间、同步和回放](../../server/platform/netcode/)、[账号、房间服务和平台 PostgreSQL](../../server/platform/backend/)、[持久交付队列](../../server/platform/outbox/)、[GNS 原生传输](../../server/platform/gns/) 与 [Go 网络消息](../../server/platform/wire/)。 |
+| [platform/](../../server/platform/) | 独立 Go 模块。[核心层](ARCHITECTURE.md#核心层已落地)包含 [房间、同步和回放](../../server/platform/core/netcode/)、[账号、房间服务和平台 PostgreSQL](../../server/platform/backend/)、[持久交付队列](../../server/platform/core/outbox/)、[GNS 原生传输](../../server/platform/core/gns/) 与 [Go 网络消息](../../server/platform/core/wire/)。 |
 | [game/](../../server/game/) | [玩法目录](../../server/game/catalog/) 注册模式、角色模板和默认规则。游戏侧维护存档映射、结算、领取、传送和游戏表。子目录维护 [战斗数据](../../server/game/combat/)、[探索规则](../../server/game/exploration/)、[农场](../../server/game/farm/) 及 [C++ 模拟适配](../../server/game/native/)。 |
 | [cmd/](../../server/cmd/) | `astra` 组合平台和游戏，执行配置检查、迁移、开服和回放。`arena`、`playtest` 提供本地演练入口。 |
-| [bridge/](../../server/bridge/) | 产品 CMake 入口将平台的 [GNS C 接口](../../server/platform/gns/bridge/) 与项目的 [模拟 C 接口](../../server/game/native/bridge/) 装配成 `astra_native.dll`。 |
+| [bridge/](../../server/bridge/) | 产品 CMake 入口将平台的 [GNS C 接口](../../server/platform/core/gns/bridge/) 与项目的 [模拟 C 接口](../../server/game/native/bridge/) 装配成 `astra_native.dll`。 |
 | [configs/](../../server/configs/) | 正式宿主的启动配置示例与本机私有文件。 |
 | [scripts/](../../server/scripts/) | 依赖安装、原生构建、联网测试、临时 PostgreSQL 验收与备份脚本。 |
 | [docs/server/](./) | [启动和运行配置](CONFIGURATION.md)、[后端部署与运营](BACKEND.md)、[持久数据格式](DATA.md)、[回放工具](REPLAY.md)、[能力对照与验收](CAPABILITIES.md)。 |
@@ -76,4 +76,4 @@ Arena 的动作 `1` 为近战，`2` 为增伤 Buff，`3` 为重开。客户端�
 
 ## 验证
 
-在仓库根目录执行 `go -C server/platform test ./...` 验证平台模块，执行 `go -C server test ./...` 验证项目游戏与宿主。只验证房间、队列、历史和重放时使用 `go -C server/platform test ./netcode`。安装 .NET SDK 后，在仓库根目录运行 `./server/scripts/test-network.ps1`。它会构建 C# 测试程序，使用独立的真实 UDP 端口，注入延迟、抖动和丢包，覆盖移动预测、长 RTT、房间流量静默、重连和房间隔离，并逐 tick 核对 C++ 战斗和自定义状态的录制结果。
+在仓库根目录执行 `go -C server/platform test ./...` 验证平台模块，执行 `go -C server test ./...` 验证项目游戏与宿主。只验证房间、队列、历史和重放时使用 `go -C server/platform test ./core/netcode`。安装 .NET SDK 后，在仓库根目录运行 `./server/scripts/test-network.ps1`。它会构建 C# 测试程序，使用独立的真实 UDP 端口，注入延迟、抖动和丢包，覆盖移动预测、长 RTT、房间流量静默、重连和房间隔离，并逐 tick 核对 C++ 战斗和自定义状态的录制结果。

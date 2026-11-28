@@ -125,9 +125,9 @@ namespace Astra.Network.Wire {
             "TE9BREVEEAYSHAoYRkFJTFVSRV9DT0RFX1JPT01fQ0xPU0VEEAcSIAocRkFJ",
             "TFVSRV9DT0RFX0lERU5USVRZX0lOX1VTRRAIEiIKHkZBSUxVUkVfQ09ERV9S",
             "RUNPUkRfVklFV19MSU1JVBAJEh4KGkZBSUxVUkVfQ09ERV9KT0lOX1JFSkVD",
-            "VEVEEAoSFwoTRkFJTFVSRV9DT0RFX0tJQ0tFRBALQlJaO2dpdGh1Yi5jb20v",
-            "a2lyb2Vrby9hc3RyYS13YW5kZXJlci9zZXJ2ZXIvcGxhdGZvcm0vd2lyZTt3",
-            "aXJlqgISQXN0cmEuTmV0d29yay5XaXJlYgZwcm90bzM="));
+            "VEVEEAoSFwoTRkFJTFVSRV9DT0RFX0tJQ0tFRBALQldaQGdpdGh1Yi5jb20v",
+            "a2lyb2Vrby9hc3RyYS13YW5kZXJlci9zZXJ2ZXIvcGxhdGZvcm0vY29yZS93",
+            "aXJlO3dpcmWqAhJBc3RyYS5OZXR3b3JrLldpcmViBnByb3RvMw=="));
       descriptor = pbr::FileDescriptor.FromGeneratedCode(descriptorData,
           new pbr::FileDescriptor[] { },
           new pbr::GeneratedClrTypeInfo(new[] {typeof(global::Astra.Network.Wire.InputOriginStream), typeof(global::Astra.Network.Wire.ResultCode), typeof(global::Astra.Network.Wire.FailureCode), }, null, new pbr::GeneratedClrTypeInfo[] {

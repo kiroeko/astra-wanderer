@@ -206,7 +206,7 @@
 [settings]: ../../../server/platform/backend/runtime_settings.go
 [astra-config]: ../../../server/cmd/astra/config_windows.go
 [session]: ../../../server/platform/backend/auth.go
-[netcode]: ../../../server/platform/netcode/server.go
+[netcode]: ../../../server/platform/core/netcode/server.go
 [store]: ../../../server/platform/backend/store.go
 [live]: ../../../server/platform/backend/live.go
 [parties]: ../../../server/platform/backend/http_parties.go

@@ -74,15 +74,15 @@
 | 运行中修改房间标签与列表可见性 | 对照 Nakama `MatchLabelUpdate` 和 Colyseus CL-R13/CL-R14 的目录行为。双节点验证房主和运营权限、旧标签移除、新标签发现、创建重试与宿主租约。运行中调容另行跟踪。[目录入口](../../../server/platform/backend/room_listing.go) · [双节点回归](../../../server/platform/backend/room_listing_postgres_test.go) |
 | 存档批读、条件批写和批删 | 对照 `ReadStorageObjects`、`WriteStorageObjects`、`DeleteStorageObjects`。真实 PostgreSQL 验证跨集合、权限、并发冲突及对象与索引整批回滚。对象权限与跨资源 `MultiUpdate` 的增补验收见下表。[批量接口](../../../server/platform/backend/storage_batch.go) · [持久数据](../DATA.md) |
 | 账号云存档槽 | 对照 Colyseus CL-D06。玩家与运营能按账号和槽号使用条件读写、删除及只含元数据的目录。两个宿主验证同槽争用、重建后旧修订失效、JSON 大整数精度和大小限制。运营写删保留审计和原回执，账号注销清除槽位，归档恢复生成新修订。[协议](../DATA.md#账号云存档槽) · [玩家回归](../../../server/platform/backend/save_slots_postgres_test.go) · [运营回归](../../../server/platform/backend/operator_save_slots_postgres_test.go) |
-| 单房间 Go 回调故障隔离 | 对照 Colyseus CL-R08 的异常隔离。房间报告故障原因并清理，另一房间继续工作。录制写入异常单独停止录制。回放可验证错误前已经写入的前缀。[故障回归](../../../server/platform/netcode/room_fault_test.go) |
+| 单房间 Go 回调故障隔离 | 对照 Colyseus CL-R08 的异常隔离。房间报告故障原因并清理，另一房间继续工作。录制写入异常单独停止录制。回放可验证错误前已经写入的前缀。[故障回归](../../../server/platform/core/netcode/room_fault_test.go) |
 | 聊天历史双向分页与续读 | 对照 `ListChannelMessages`、`ChannelMessagesList`。双节点分别验证旧历史和新消息、跨频道游标无效、失去成员资格后不能继续读。[实现](../../../server/platform/backend/chat.go) · [联测](../../../server/scripts/test_postgresql.py) |
 | 收件人批量删除通知 | 对照 `DeleteNotifications`。C# 验证另一玩家不能删除、收件人可批量删除且可重试。保留事件键以防重复交付恢复已删除消息。运营通知管理单独跟踪。[收件箱](../../../server/platform/backend/notifications.go) |
-| 每连接入站限额 | 对照 Colyseus CL-C04。解码前按消息数与载荷字节扣减额度，可靠消息超限时通知客户端并关闭连接。正常房间和重连路径通过真实 UDP 验收，Prometheus 可查触发原因。[配置](../CONFIGURATION.md) · [回归](../../../server/platform/netcode/receive_quota_test.go) |
+| 每连接入站限额 | 对照 Colyseus CL-C04。解码前按消息数与载荷字节扣减额度，可靠消息超限时通知客户端并关闭连接。正常房间和重连路径通过真实 UDP 验收，Prometheus 可查触发原因。[配置](../CONFIGURATION.md) · [回归](../../../server/platform/core/netcode/receive_quota_test.go) |
 | 运行中调整新席位容量与发票期限 | 对照 Colyseus CL-R15/CL-R16。降低容量不回收原席或原票，人工锁在扩容后仍须显式取消。双节点验证目录、座位校验与原票重试。[入口](../../../server/platform/backend/room_admission.go) |
 | 乐观计算与存档冲突重试 | 对照 Nakama `StorageWriteRetry`。真实 PostgreSQL 用两个连接修改与新增依赖，校验读集变化后重算、取消和预算耗尽。[实现](../../../server/platform/backend/storage_retry.go) · [回归](../../../server/platform/backend/storage_retry_postgres_test.go) |
 | 作者编辑与撤回聊天 | 对照 Nakama `ChannelMessageUpdate` 和 `ChannelMessageRemove` 的作者操作。双节点验证原 ID、内容时间戳、权限和幂等发送。客户端通过现有频道更新提示重新读取当前页。[入口](../../../server/platform/backend/http_social.go) |
 | 角色附近名次 | 对照 Nakama `ListLeaderboardRecordsAroundOwner` 和 Colyseus CL-D07。验证同分稳定排序、榜单边缘、绝对位次和无成绩响应。胜场榜的评分类型仍按现有规则。[入口](../../../server/platform/backend/http_leaderboards.go) |
-| 受信房间请求与回执 | 对照 Nakama `MatchSignal`。受信 Go 调用路由到房间权威宿主，按 tick 串行执行。双节点、超时、排队、持久提交失败及回放均有单独验证。[房间 API](../../../server/platform/backend/room_signal.go) · [核心回归](../../../server/platform/netcode/room_signal_test.go) |
+| 受信房间请求与回执 | 对照 Nakama `MatchSignal`。受信 Go 调用路由到房间权威宿主，按 tick 串行执行。双节点、超时、排队、持久提交失败及回放均有单独验证。[房间 API](../../../server/platform/backend/room_signal.go) · [核心回归](../../../server/platform/core/netcode/room_signal_test.go) |
 | 具名角色钱包、流水和运营查询 | 对照 Nakama `WalletUpdate` 和 `WalletsUpdate`。有符号余额变更、流水、补发、归档和对账使用相同的币种键。PG 验证扣款竞争、零余额移除和账本失败回滚，真实双宿主与 Godot 验证金币交易保留其他币种余额和运营回执。[钱包协议](../DATA.md#钱包与资产流水) · [并发回归](../../../server/platform/backend/wallet_postgres_test.go) |
 | 账号、对象、具名钱包组合事务 | 对照 Nakama `MultiUpdate`。真实 PostgreSQL 验证两个角色跨币种修改与资料、对象、索引一起提交，余额不足时整批回滚，重排请求跨宿主复用原收据。并发奖励交付沿用同一锁序，账号删除后共享收据只保留其他参与者的明细。[实现](../../../server/platform/backend/multi_update.go) · [回归](../../../server/platform/backend/multi_update_postgres_test.go) |
 | 运行中移交队长、移除成员、解散队伍 | 对照 Nakama `party_promote`、`party_remove` 和 `party_close` 的成员管理行为。双宿主验证旧队长失权、成员移除、邀请失效与排队票撤销。[实现](../../../server/platform/backend/party_leadership.go) |
@@ -103,7 +103,7 @@
 | 可插拔匹配比较与房间计划 | 对照 Colyseus CL-M18 的 `compare` 和 `onGroupReady`。真实双宿主验证候选限制、持久化房间计划接手、计划前取消及回调异常时其他玩法继续运行。[玩法扩展](../MATCHMAKING.md) · [PostgreSQL 回归](../../../server/platform/backend/match_policy_postgres_test.go) |
 | 有界批次匹配策略 | 对照 Nakama `RegisterMatchmakerProcessor`。同一玩法一次选择多组，以真实 PostgreSQL 验证候选上限、整队约束、超时、跨宿主游标和确认，以及最后一张票到期时回滚全部认领。[整批选择](../MATCHMAKING.md#一轮选择多组) · [回归](../../../server/platform/backend/match_group_postgres_test.go) |
 | 可登记的玩家 REST 前置与后置钩子 | 账号、会话、关系、存档、排名、公会、购买和目录入口复用 Go 的类型化登记器。真实 PostgreSQL 双宿主验证凭据隔离、授权和修订、组合查询固定范围，以及后置失败时保留已提交结果。 [范围和回归](../OPERATIONS.md#现有-rest-入口) · [上游逐项](NAKAMA_RUNTIME.md#玩家-api-前置与后置钩子) |
-| GNS 动作钩子 | 按已登记的动作种类校验或改写输入，提交后观察权威回执。测试覆盖超时、原席重连、原始载荷和最终命令的回放校验，并通过真实 UDP 交付验证。 [测试](../../../server/platform/netcode/room_action_hooks_test.go) · [真实 GNS](../../../server/game/native/action_hooks_udp_windows_test.go) |
+| GNS 动作钩子 | 按已登记的动作种类校验或改写输入，提交后观察权威回执。测试覆盖超时、原席重连、原始载荷和最终命令的回放校验，并通过真实 UDP 交付验证。 [测试](../../../server/platform/core/netcode/room_action_hooks_test.go) · [真实 GNS](../../../server/game/native/action_hooks_udp_windows_test.go) |
 | 认证实时会话生命周期 | 对照 Nakama 的实时会话开始和结束回调。真实双宿主 SSE 验证多个订阅共用一条连接事件、原 presence 恢复、撤权和宿主关闭。真实 GNS 验证首次、原席恢复、主动离开、到期和失去权威。 [Go 接口及验收](../PLATFORM_EVENTS.md#认证实时会话的生命周期) |
 | 权威房间名单推送 | 由承载房间的宿主从实际席位发布名单，与聊天和 AOI 分离。双宿主与真实 GNS 验证原席恢复、关房、租约回收、会话撤销、隐藏成员及入口转发不会重复观察。 [协议和验收](../BACKEND.md#权威房间成员流) |
 | 批量业务通知和在线投递 | 可信 Go 可原子写入多账号持久通知、定向在线通知和显式广播。真实 PostgreSQL、Redis 与 C# 验证回滚、跨宿主幂等、活跃连接隔离及断线不补发。 [调用规则](../BACKEND.md#批量业务通知与在线投递) |
@@ -138,7 +138,7 @@
 | 运营密码失败限制和一次性重置 | 对照 Nakama `Authenticate`、`ResetUserPassword` 和 `AuthenticatePasswordChange`。双宿主验证密码与验证器入口共享账号级限制、锁定到期、签发权限、旧码替换与过期、并发核销与会话撤销。React 运营台可签发和兑换。[密码保护](../BACKEND.md#运营密码锁定与重置) · [PostgreSQL 回归](../../../server/platform/backend/operator_password_postgres_test.go) |
 | 运营人员邀请、状态与撤权 | 对照 Nakama `AddUser`、`GetUser`、`ListUsers` 和 `DeleteUser`。双宿主验证邀请码替换、过期、单次兑换、模板修订、强制验证器及撤权。共享账号退回玩家角色时，玩家存档和会话继续有效。[运营人员](../OPERATOR_STAFF.md) · [PostgreSQL 回归](../../../server/platform/backend/operator_staff_postgres_test.go) |
 | 运营资源权限及模板 | 对照 Nakama `AddAclTemplate`、`UpdateAclTemplate`、`ListAclTemplates`、`DeleteAclTemplate` 和运营人员权限分配。真实双宿主验证角色上限、读与删分离、同一凭证即时撤权、引用约束和过期修订。React 运营台可配置模板及账号绑定。[权限说明](../OPERATOR_ACCESS.md) · [PostgreSQL 回归](../../../server/platform/backend/operator_acl_postgres_test.go) |
-| 房间生命周期插件 | 对照 Colyseus CL-X01/CL-X02。按房间构造和清理实例，支持依赖顺序、准入、重连及动作登记。测试覆盖多房间隔离、循环或动作冲突、异常清理和原席保留。动作状态仍由玩法模拟计算。[Go 接入](../ROOM_PLUGINS.md) · [房间回归](../../../server/platform/netcode/room_plugins_test.go) |
+| 房间生命周期插件 | 对照 Colyseus CL-X01/CL-X02。按房间构造和清理实例，支持依赖顺序、准入、重连及动作登记。测试覆盖多房间隔离、循环或动作冲突、异常清理和原席保留。动作状态仍由玩法模拟计算。[Go 接入](../ROOM_PLUGINS.md) · [房间回归](../../../server/platform/core/netcode/room_plugins_test.go) |
 | 运营房间检查与只读投影 | 对照 Colyseus CL-X07。双宿主验证同名房间定位、epoch、关房、独立展开权限和宿主失效。展开受截断预算限制，玩法选取字段。农场投影只展示公开地块状态和成熟时间。[检查接口](../ROOM_INSPECTION.md) · [PostgreSQL 回归](../../../server/platform/backend/room_inspection_postgres_test.go) |
 | 查看宿主生效配置 | 对照 Nakama `GetConfig`。以明确的字段报告宿主实际监听、配置来源、网络限制、玩法频率及服务启用。双进程验证节点各自生效值和私有参数排除，真实 PostgreSQL 验证读权限与撤权。[宿主配置](../HOST_CONFIGURATION.md) · [权限回归](../../../server/platform/backend/host_config_postgres_test.go) |
 | 查看进程与宿主资源 | 对照 Colyseus CL-X06 的 CPU、进程 RSS、物理内存和连接数。两个真实 Windows 进程核验 PID、远端指标和原生计数，UDP 测试核验活跃连接数。[资源接口](../HOST_RESOURCES.md) · [双进程回归](../../../server/scripts/test_postgresql.py) |

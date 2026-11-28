@@ -2,7 +2,7 @@
 
 package native
 
-import "github.com/kiroeko/astra-wanderer/server/platform/netcode"
+import "github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 
 const (
 	roundRevisionBytes   = 4                      // One little-endian uint32.

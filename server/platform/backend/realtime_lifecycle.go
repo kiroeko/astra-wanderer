@@ -9,7 +9,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/kiroeko/astra-wanderer/server/platform/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 )
 
 type RealtimeTransport string

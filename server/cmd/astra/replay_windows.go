@@ -12,7 +12,7 @@ import (
 	"strings"
 
 	"github.com/kiroeko/astra-wanderer/server/game/catalog"
-	"github.com/kiroeko/astra-wanderer/server/platform/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 )
 
 func inspectReplay(args []string) error {

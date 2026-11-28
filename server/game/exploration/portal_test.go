@@ -4,7 +4,7 @@ import (
 	"testing"
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
-	"github.com/kiroeko/astra-wanderer/server/platform/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 )
 
 func TestPortalTraversalRequiresSubscriptionAndInteractionRadius(t *testing.T) {

@@ -3,14 +3,14 @@
 package main
 
 import (
-	"github.com/kiroeko/astra-wanderer/server/platform/gns"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/gns"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/game/native"
-	"github.com/kiroeko/astra-wanderer/server/platform/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 )
 
 func TestCLIReplaysCurrentCombatRooms(t *testing.T) {

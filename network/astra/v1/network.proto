@@ -1,7 +1,7 @@
 syntax = "proto3";
 
 package astra.network.v1;
-option go_package = "github.com/kiroeko/astra-wanderer/server/platform/wire;wire";
+option go_package = "github.com/kiroeko/astra-wanderer/server/platform/core/wire;wire";
 option csharp_namespace = "Astra.Network.Wire";
 
 message Packet {

@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kiroeko/astra-wanderer/server/platform/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 )
 
 func analyticsEventually(t *testing.T, ctx context.Context, ready func() bool) {

@@ -16,8 +16,8 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
-	"github.com/kiroeko/astra-wanderer/server/platform/netcode"
-	"github.com/kiroeko/astra-wanderer/server/platform/outbox"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/outbox"
 )
 
 // Set ASTRA_TEST_DROP_BURST_ROUNDS to opt in. From the repository root:

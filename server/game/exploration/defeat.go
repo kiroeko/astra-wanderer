@@ -3,7 +3,7 @@ package exploration
 import (
 	"encoding/binary"
 
-	"github.com/kiroeko/astra-wanderer/server/platform/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 )
 
 // GuardDefeatEvent exposes the impact position to observers. Only the host

@@ -18,7 +18,7 @@
 
 拒绝时，申请连接收到 `JOIN_REJECTED`，C# SDK 可通过 `ServerFailureReason` 读取已登记的原因。对提供了有效一次性票据的新入房，拒绝后旧票仍已消费。被拒绝的接管只结束这次申请，已连接的原席继续使用原 Actor 和令牌。
 
-权威世界可在 `Frame.KickActors` 指定当前已模拟的不同席位。平台在验证后按 Actor ID 处理，事件和回放经同一 tick 提交流程。已提交的离席会撤销原重连令牌，移出房间名单，向原连接返回 `KICKED`。下一 tick 将离席作为正常模拟输入，回放校验离席与已记录的决定一致。C# SDK 将 `KICKED` 视为终止当前席位，持原令牌再次入房得到 `RESUME_EXPIRED`。 [真实 GNS 和 C# 回归](../../server/game/native/room_authority_udp_windows_test.go) · [提交和回放回归](../../server/platform/netcode/room_world_kick_test.go)
+权威世界可在 `Frame.KickActors` 指定当前已模拟的不同席位。平台在验证后按 Actor ID 处理，事件和回放经同一 tick 提交流程。已提交的离席会撤销原重连令牌，移出房间名单，向原连接返回 `KICKED`。下一 tick 将离席作为正常模拟输入，回放校验离席与已记录的决定一致。C# SDK 将 `KICKED` 视为终止当前席位，持原令牌再次入房得到 `RESUME_EXPIRED`。 [真实 GNS 和 C# 回归](../../server/game/native/room_authority_udp_windows_test.go) · [提交和回放回归](../../server/platform/core/netcode/room_world_kick_test.go)
 
 ### 自动重连原席位
 
@@ -140,7 +140,7 @@ SDK 在当前连接最多组装一张未完成的快照，按索引接收乱序�
 
 即时可靠事件和依赖记录的可靠事件分别按来源 tick 保序，可以在同一来源 tick 各有一批。后续即时事件可先于正在等待记录的较早事件抵达。记录队列每席每 tick 最多排四个补丁分片或事件消息，和快照、心跳及动作回执的调度预算独立。待交付依赖每席最多 256 批和 1 MiB。越过上限时服务端结束该连接，玩家可按原席位重连。长期积压的同一连接仍受 GNS 的可靠流带宽约束。
 
-等待中的事件在玩家离开可见范围时撤销。换连接或重连时从当前权威记录建立基线，清空旧的瞬时效果。玩法结算、权威事件观察和录像仍使用原事件的发生 tick。[Go 发布实现](../../server/platform/netcode/record_events.go) · [C# 接收顺序](../../client/network/Astra.Network/RoomEventStream.cs)
+等待中的事件在玩家离开可见范围时撤销。换连接或重连时从当前权威记录建立基线，清空旧的瞬时效果。玩法结算、权威事件观察和录像仍使用原事件的发生 tick。[Go 发布实现](../../server/platform/core/netcode/record_events.go) · [C# 接收顺序](../../client/network/Astra.Network/RoomEventStream.cs)
 
 ### 房间事件收件人
 
@@ -161,7 +161,7 @@ frame.Events = append(frame.Events, netcode.WorldEvent{
 
 ### 可丢弃的房间事件
 
-玩法可以为短时粒子、足音等表现设置 `WorldEvent.Unreliable: true`。房间在提交权威帧后，按事件发生时的 `Recipients`、`Area` 及来源和目标角色的可见性选取收件人。即时可靠、依赖记录的可靠事件和可丢弃事件同一 tick 可各有一批，均保留原始帧索引。`AfterRecords` 专用于可靠事件，同时设置两个标记会产生无效帧错误。事件的交付选择也参与录制校验。[Go 事件实现](../../server/platform/netcode/record_events.go)
+玩法可以为短时粒子、足音等表现设置 `WorldEvent.Unreliable: true`。房间在提交权威帧后，按事件发生时的 `Recipients`、`Area` 及来源和目标角色的可见性选取收件人。即时可靠、依赖记录的可靠事件和可丢弃事件同一 tick 可各有一批，均保留原始帧索引。`AfterRecords` 专用于可靠事件，同时设置两个标记会产生无效帧错误。事件的交付选择也参与录制校验。[Go 事件实现](../../server/platform/core/netcode/record_events.go)
 
 每个席位最多保留一批待发的可丢弃事件，由更新的可见批次替换。可丢弃事件包的编码上限为 16 KiB，保留预算内按帧索引排列的前段。网络循环先处理可靠回执、快照、心跳与可靠记录，再尝试投递可丢弃事件。可靠消息因拥塞暂未送出时，跳过该轮的可丢弃事件。服务端只尝试一次，遇到拥塞直接丢弃。
 

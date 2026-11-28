@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/kiroeko/astra-wanderer/server/platform/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 )
 
 // The shared gate protects admission, roster changes, and short state transitions.

@@ -62,7 +62,7 @@ C# 的 `GameClient.ApplicationTraffic` 分别返回收发方向、可靠和不�
 
 ```powershell
 python -u ./server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04 --expedition-soak 90 -- github.com/kiroeko/astra-wanderer/server/platform/backend
-go -C server/platform test ./netcode -run '^TestThirteenthTenFieldDeviceUpdatesVisibleSeat$' -bench '^BenchmarkRoomFieldPublicationEightSeats$' -benchmem -benchtime 2s -count 3
+go -C server/platform test ./core/netcode -run '^TestThirteenthTenFieldDeviceUpdatesVisibleSeat$' -bench '^BenchmarkRoomFieldPublicationEightSeats$' -benchmem -benchtime 2s -count 3
 go -C server/platform test ./backend -run '^$' -bench '^BenchmarkChooseMatch1024$' -benchmem -count 3
 ```
 
@@ -89,7 +89,7 @@ go -C server/platform test ./backend -run '^$' -bench '^BenchmarkChooseMatch1024
 使用 `./server/scripts/test-network.ps1` 复现。以下基准另测服务器生成补丁的 CPU 和分配成本。八席反复横跨同一格线，每席每 tick 实际编码三增三删。在本机 i9-13900K，公共交集含 6,144 个静态字段时，优化前每 tick 为 4.90–5.97 ms、约 12.78 MB，优化后为 15.1–17.7 µs、约 10.7 KB。如果九个格子每 tick 各改一个字段，八席均收到这些变化，同一密集数据规模的校验、写入、历史和编码为 179–214 µs/tick。上述数值不含原生玩法模拟、网络传输和公网抖动。
 
 ```powershell
-go -C server/platform test ./netcode -run '^$' -bench '^BenchmarkEightSeats(CrossNineCellBoundary|NineActiveCells)$' -benchmem -benchtime=300ms -count=3
+go -C server/platform test ./core/netcode -run '^$' -bench '^BenchmarkEightSeats(CrossNineCellBoundary|NineActiveCells)$' -benchmem -benchtime=300ms -count=3
 ```
 
 地图预算回归 `TestMapResidentBudgetExceedsOneSeatWorkingSet` 创建 700 个区域、70,000 个字段，配置地图常驻预算为 70,000 条、64 MiB。测试直接向 Go 房间入场，新玩家只收到本格的 100 个字段，同一房间的录制也能重演。它验证了地图容量可以独立高于一个客户端的完整视图容量。
@@ -98,4 +98,4 @@ go -C server/platform test ./netcode -run '^$' -bench '^BenchmarkEightSeats(Cros
 
 分包验收将可靠发送队列压到六个消息槽。在首次基线中途故意暂停传输，SDK 超时并重连到原席位。随后在一名玩家跨区接收分包期间让另一人打开本地的门。SDK 先保留完整旧视图，切换到完整新视图后继续追上最新门状态。阻塞可靠分包期间，移动快照仍然送达。附近的玩家能收到开门音效，远处的玩家、后来进入者和重连者不会收到过去的音效。区外操作被拒。连续五轮的每轮均包含一次中断和五组完成的多包更新，最多六包，最大实测应用消息为 24,029 字节。
 
-运行 `go -C server/platform test ./netcode -run '^$' -bench '^BenchmarkRegionalPublicationEightDistantSeats$' -benchmem -benchtime=500ms -count=3` 可单独测区域索引和八席发布的 CPU 成本。每席看到 256 个区域字段，另一个区域每 tick 修改一个字段。没有自定义可见性回调时，房间复用静止玩家的附近字段列表，远区更新不会给这些席位发补丁。在 i9-13900K 上全图 2,304 个字段与 32,768 个字段分别测得每 tick 约 9–11 µs、9–12 µs（三次测量）。基准使用内存队列，实际网络传输由上面的 UDP 验收覆盖。
+运行 `go -C server/platform test ./core/netcode -run '^$' -bench '^BenchmarkRegionalPublicationEightDistantSeats$' -benchmem -benchtime=500ms -count=3` 可单独测区域索引和八席发布的 CPU 成本。每席看到 256 个区域字段，另一个区域每 tick 修改一个字段。没有自定义可见性回调时，房间复用静止玩家的附近字段列表，远区更新不会给这些席位发补丁。在 i9-13900K 上全图 2,304 个字段与 32,768 个字段分别测得每 tick 约 9–11 µs、9–12 µs（三次测量）。基准使用内存队列，实际网络传输由上面的 UDP 验收覆盖。

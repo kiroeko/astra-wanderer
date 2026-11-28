@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kiroeko/astra-wanderer/server/platform/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 )
 
 const maxCharactersPerAccount = 8

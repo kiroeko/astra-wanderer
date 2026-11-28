@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kiroeko/astra-wanderer/server/platform/livebus"
-	"github.com/kiroeko/astra-wanderer/server/platform/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/livebus"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 )
 
 func TestPostgresRealtimeDisconnectAcrossHosts(t *testing.T) {

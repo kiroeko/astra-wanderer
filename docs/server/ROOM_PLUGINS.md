@@ -1,6 +1,6 @@
 # 房间生命周期插件
 
-在 Go 的 `RoomOptions.Plugins` 注册插件。同一份定义可供多个玩法使用，平台为每个房间和 epoch 调用一次 `New`。构造函数取得房间名、epoch 及直接依赖在当前房间发布的 `Value`。房间里的可变数据应在 `New` 内创建。插件定义、默认参数和依赖列表在注册后保持只读。[Go API](../../server/platform/netcode/room_plugins.go)
+在 Go 的 `RoomOptions.Plugins` 注册插件。同一份定义可供多个玩法使用，平台为每个房间和 epoch 调用一次 `New`。构造函数取得房间名、epoch 及直接依赖在当前房间发布的 `Value`。房间里的可变数据应在 `New` 内创建。插件定义、默认参数和依赖列表在注册后保持只读。[Go API](../../server/platform/core/netcode/room_plugins.go)
 
 ```go
 memberCount := &netcode.RoomPlugin{
@@ -51,4 +51,4 @@ options.Plugins = []*netcode.RoomPlugin{memberCount}
 
 参考实现为 Colyseus `8ddb8531` 的生命周期组合与依赖装载。Astra 使用 Go 工厂和有界的回调输入，动作编号只允许一个所有者，认证与清理遵循上面的席位规则。[上游插件实现](https://github.com/colyseus/colyseus/blob/8ddb8531da217eb100054fd8d869cf109cbc72ce/packages/core/src/RoomPlugin.ts)
 
-从仓库根目录运行 `go -C server/platform test ./netcode -run TestRoomPlugin -count=1`。验收通过真实房间与服务器循环发送 v1 入房、重连和动作消息，覆盖跨房间状态隔离、共享依赖、重复登记、失效票据、拒绝重连、到期清理、故障隔离和动作重放。
+从仓库根目录运行 `go -C server/platform test ./core/netcode -run TestRoomPlugin -count=1`。验收通过真实房间与服务器循环发送 v1 入房、重连和动作消息，覆盖跨房间状态隔离、共享依赖、重复登记、失效票据、拒绝重连、到期清理、故障隔离和动作重放。

@@ -7,7 +7,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/kiroeko/astra-wanderer/server/platform/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 )
 
 func TestCombatPublicBuffUsesAuthoritativeExpiry(t *testing.T) {
