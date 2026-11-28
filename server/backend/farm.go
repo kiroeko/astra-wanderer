@@ -14,7 +14,7 @@ import (
 )
 
 func FarmMode() Mode {
-	return Mode{Key: farm.Mode, Name: "共耕农场", Persistent: true, Options: netcode.RoomOptions{
+	return Mode{Key: farm.Mode, Name: "共耕农场", Labels: []string{"language", "purpose"}, Persistent: true, Options: netcode.RoomOptions{
 		Config: netcode.DefaultRoomConfig(), Initial: []byte(`{"plots":{}}`), NewWorld: farm.NewWorld,
 	}}
 }

@@ -126,10 +126,18 @@ func (a *API) resolveChat(r *http.Request, user Identity) (chatChannel, error) {
 		if err := a.store.ownsCharacter(r.Context(), user.ID, character); err != nil {
 			return chatChannel{}, err
 		}
-		room, found := a.rooms.network.Room(channel.key)
-		if !found || !slices.ContainsFunc(room.Members(), func(member netcode.RoomMember) bool {
-			return member.Principal == character && member.State == netcode.MemberConnected
-		}) {
+		if a.rooms.directory != nil {
+			view, err := a.rooms.lookup(r.Context(), channel.key)
+			if err != nil {
+				return chatChannel{}, err
+			}
+			if view.Node.ID != a.rooms.node.ID {
+				_, err := hostCall[struct{}](r.Context(), a.rooms.directory, view.Node, http.MethodGet,
+					"/internal/v1/rooms/"+channel.key+"/connected/"+character, nil)
+				return channel, err
+			}
+		}
+		if !a.rooms.connectedTo(channel.key, character) {
 			return chatChannel{}, ErrForbidden
 		}
 	case "world":
@@ -140,6 +148,13 @@ func (a *API) resolveChat(r *http.Request, user Identity) (chatChannel, error) {
 		return chatChannel{}, ErrInvalid
 	}
 	return channel, nil
+}
+
+func (r *Rooms) connectedTo(roomID, character string) bool {
+	room, found := r.network.Room(roomID)
+	return found && slices.ContainsFunc(room.Members(), func(member netcode.RoomMember) bool {
+		return member.Principal == character && member.State == netcode.MemberConnected
+	})
 }
 
 func cursor(r *http.Request) (uint64, error) {

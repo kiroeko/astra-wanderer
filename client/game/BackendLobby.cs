@@ -78,6 +78,7 @@ public partial class BackendLobby : Control
     public override void _ExitTree()
     {
         _lifetime.Cancel();
+        StopLiveSubscription();
         _backend?.Dispose();
     }
 
@@ -200,14 +201,19 @@ public partial class BackendLobby : Control
         stop.ThrowIfCancellationRequested();
         _templateList = templates;
         _characterList = characters;
-        _roomList = rooms;
         _modeList = modes;
         SetOptions(_templates, templates.Select(item => item.Name), templates.Length > 0 ? 0 : -1, "暂无模板");
         SetOptions(_characters, characters.Select(item => item.Name), Array.FindIndex(characters, item => item.Id == selectedCharacter), "先创建一个角色");
-        SetOptions(_rooms, rooms.Select(item => $"{item.Name} · {ModeName(item.Mode)} · {item.Connected + item.Reserved + item.Reconnecting}/{item.Capacity}"),
-            Array.FindIndex(rooms, item => item.Id == selectedRoom), "暂无房间");
+        SetRooms(rooms, selectedRoom);
         SetOptions(_modes, modes.Select(item => $"{item.Name ?? ModeName(item.Key)} · {item.Capacity} 人"),
             Array.FindIndex(modes, item => item.Key == mode), "暂无玩法");
+    }
+
+    private void SetRooms(BackendRoom[] rooms, string? selectedRoom)
+    {
+        _roomList = rooms;
+        SetOptions(_rooms, rooms.Select(item => $"{item.Name} · {ModeName(item.Mode)} · {item.Connected + item.Reserved + item.Reconnecting}/{item.Capacity}"),
+            Array.FindIndex(rooms, item => item.Id == selectedRoom), "暂无房间");
     }
 
     private static void SetOptions(OptionButton picker, IEnumerable<string> items, int index, string empty)

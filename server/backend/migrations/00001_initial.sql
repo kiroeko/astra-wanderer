@@ -60,6 +60,17 @@ CREATE TABLE IF NOT EXISTS account_presence (
     FOREIGN KEY (account_id) REFERENCES accounts(id)
 ) ENGINE=InnoDB;
 
+CREATE TABLE IF NOT EXISTS storage_objects (
+    collection_key VARCHAR(48) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    owner_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    object_key VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    format_version INT UNSIGNED NOT NULL,
+    revision CHAR(26) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    value_data JSON NOT NULL,
+    PRIMARY KEY (collection_key, owner_id, object_key),
+    FOREIGN KEY (owner_id) REFERENCES accounts(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
 CREATE TABLE IF NOT EXISTS world_states (
     id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
     owner_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
@@ -325,6 +336,11 @@ CREATE TABLE IF NOT EXISTS account_blocks (
     PRIMARY KEY (blocker_id, target_id),
     FOREIGN KEY (blocker_id) REFERENCES accounts(id),
     FOREIGN KEY (target_id) REFERENCES accounts(id)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS live_topics (
+    topic VARCHAR(200) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+    revision BIGINT UNSIGNED NOT NULL DEFAULT 1
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS notifications (

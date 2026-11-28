@@ -23,9 +23,9 @@ func notify(ctx context.Context, tx *sql.Tx, account, key, kind string, data any
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO notifications (account_id, event_key, kind, body) VALUES (?, ?, ?, ?)
+	result, err := tx.ExecContext(ctx, `INSERT INTO notifications (account_id, event_key, kind, body) VALUES (?, ?, ?, ?)
 		ON DUPLICATE KEY UPDATE event_key = event_key`, account, key, kind, payload)
-	return err
+	return markLiveChange(ctx, tx, inboxTopic(account), result, err)
 }
 
 func (s *Store) Notifications(ctx context.Context, account string, after uint64, unread bool) ([]Notification, error) {
@@ -49,7 +49,10 @@ func (s *Store) Notifications(ctx context.Context, account string, after uint64,
 }
 
 func (s *Store) ReadNotification(ctx context.Context, account string, id uint64) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE notifications SET read_at = COALESCE(read_at, UTC_TIMESTAMP(6))
-		WHERE account_id = ? AND id = ?`, account, id)
+	_, err := withTx(ctx, s, func(tx *sql.Tx) (struct{}, error) {
+		result, err := tx.ExecContext(ctx, `UPDATE notifications SET read_at = COALESCE(read_at, UTC_TIMESTAMP(6))
+			WHERE account_id = ? AND id = ?`, account, id)
+		return struct{}{}, markLiveChange(ctx, tx, inboxTopic(account), result, err)
+	})
 	return err
 }

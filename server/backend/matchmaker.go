@@ -3,8 +3,10 @@ package backend
 import (
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 	"time"
 
@@ -12,13 +14,19 @@ import (
 )
 
 type MatchRequest struct {
-	Mode        string `json:"mode"`
-	PartyID     string `json:"party_id"`
-	CharacterID string `json:"character_id"`
-	RoomID      string `json:"room_id"`
-	Region      string `json:"region,omitempty"`
-	MinPlayers  int    `json:"min_players,omitempty"`
-	MaxLevelGap int    `json:"max_level_gap,omitempty"`
+	Mode        string            `json:"mode"`
+	PartyID     string            `json:"party_id"`
+	CharacterID string            `json:"character_id"`
+	RoomID      string            `json:"room_id"`
+	Region      string            `json:"region,omitempty"`
+	MinPlayers  int               `json:"min_players,omitempty"`
+	MaxLevelGap int               `json:"max_level_gap,omitempty"`
+	Labels      map[string]string `json:"labels,omitempty"`
+}
+
+func sameMatchRequest(a, b MatchRequest) bool {
+	return a.Mode == b.Mode && a.PartyID == b.PartyID && a.CharacterID == b.CharacterID && a.RoomID == b.RoomID &&
+		a.Region == b.Region && a.MinPlayers == b.MinPlayers && a.MaxLevelGap == b.MaxLevelGap && maps.Equal(a.Labels, b.Labels)
 }
 
 type MatchStatus struct {
@@ -64,7 +72,7 @@ type Matchmaker struct {
 func (m *Matchmaker) submit(ctx context.Context, user Identity, request MatchRequest) (MatchStatus, error) {
 	mode, exists := m.rooms.modes[request.Mode]
 	capacity := mode.Options.Config.MaxPlayers
-	if !exists || request.PartyID != "" && request.CharacterID != "" ||
+	if !exists || !mode.validLabels(request.Labels) || request.PartyID != "" && request.CharacterID != "" ||
 		request.MinPlayers < 0 || request.MinPlayers > capacity || request.MaxLevelGap < 0 || request.MaxLevelGap > 10_000 ||
 		request.Region != "" && !validKey(request.Region, 24) {
 		return MatchStatus{}, ErrInvalid
@@ -85,7 +93,7 @@ func (m *Matchmaker) submit(ctx context.Context, user Identity, request MatchReq
 			return err
 		}
 		if existing != nil {
-			if existing.Data.Leader != user.ID || existing.Data.Request != request {
+			if existing.Data.Leader != user.ID || !sameMatchRequest(existing.Data.Request, request) {
 				return ErrConflict
 			}
 			result = existing.status(slot)
@@ -126,7 +134,7 @@ func (m *Matchmaker) submit(ctx context.Context, user Identity, request MatchReq
 			if err != nil {
 				return err
 			}
-			if room.Mode != request.Mode {
+			if room.Mode != request.Mode || !matchesLabels(room.Labels, request.Labels) {
 				return ErrInvalid
 			}
 			ticket.State, ticket.Batch = "allocating", ticket.ID
@@ -250,7 +258,8 @@ func chooseMatch(tickets []*matchTicket, capacity int, now time.Time) []*matchTi
 				break
 			}
 			data := candidate.Data
-			if data.Request.Region != anchor.Data.Request.Region || count+len(data.Members) > capacity {
+			if data.Request.Region != anchor.Data.Request.Region || !maps.Equal(data.Request.Labels, anchor.Data.Request.Labels) ||
+				count+len(data.Members) > capacity {
 				continue
 			}
 			newLow, newHigh := min(low, data.LowLevel), max(high, data.HighLevel)
@@ -297,14 +306,14 @@ func (m *Matchmaker) assign(ctx context.Context, tickets []*matchTicket, capacit
 	var err error
 	if request.RoomID == "" {
 		room, err = m.rooms.allocate(ctx, first.Data.Leader,
-			CreateRoom{Name: "匹配房间", Mode: request.Mode, Unlisted: true}, "match-"+first.Batch, true)
+			CreateRoom{Name: "匹配房间", Mode: request.Mode, Unlisted: true, Labels: request.Labels}, "match-"+first.Batch, true)
 	} else {
 		room, err = m.rooms.lookup(ctx, request.RoomID)
 	}
 	if err != nil {
 		return m.assignmentFailed(ctx, first, room, err)
 	}
-	if room.Mode != request.Mode {
+	if room.Mode != request.Mode || !matchesLabels(room.Labels, request.Labels) {
 		return m.assignmentFailed(ctx, first, room, ErrInvalid)
 	}
 	grants, err := m.rooms.reserveMatch(ctx, room, characters)
@@ -377,7 +386,12 @@ func (m *Matchmaker) Cancel(ctx context.Context, account string) error {
 		if ticket.State == "matched" || ticket.State == "allocating" {
 			return ErrConflict
 		}
-		_, err = m.store.db.ExecContext(ctx, `DELETE FROM match_tickets WHERE id = ?`, ticket.ID)
+		_, err = withTx(ctx, m.store, func(tx *sql.Tx) (struct{}, error) {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM match_tickets WHERE id = ?`, ticket.ID); err != nil {
+				return struct{}{}, err
+			}
+			return struct{}{}, notifyMatch(ctx, tx, ticket)
+		})
 		return err
 	})
 }

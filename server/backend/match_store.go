@@ -130,7 +130,7 @@ func (m *Matchmaker) insert(ctx context.Context, ticket *matchTicket) error {
 				return struct{}{}, duplicateRecord(err)
 			}
 		}
-		return struct{}{}, nil
+		return struct{}{}, notifyMatch(ctx, tx, ticket)
 	})
 	return err
 }
@@ -173,6 +173,9 @@ func (m *Matchmaker) complete(ctx context.Context, tickets []*matchTicket, grant
 				WHERE id = ?`, string(body), ticket.Expires, ticket.ID); err != nil {
 				return struct{}{}, err
 			}
+			if err := notifyMatch(ctx, tx, ticket); err != nil {
+				return struct{}{}, err
+			}
 		}
 		return struct{}{}, nil
 	})
@@ -184,4 +187,13 @@ func (m *Matchmaker) count(ctx context.Context) (int, error) {
 	err := m.store.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM match_tickets
 		WHERE expires_at > UTC_TIMESTAMP(6) AND match_state IN ('queued', 'allocating')`).Scan(&count)
 	return count, err
+}
+
+func notifyMatch(ctx context.Context, tx *sql.Tx, ticket *matchTicket) error {
+	for _, member := range ticket.Data.Members {
+		if err := markLive(ctx, tx, matchTopic(member.Account)); err != nil {
+			return err
+		}
+	}
+	return nil
 }

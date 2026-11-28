@@ -97,16 +97,19 @@ public partial class BackendLobby
         _heartbeatDue -= delta;
         _partyPollDue -= delta;
         _communityPollDue -= delta;
+        _roomsPollDue -= delta;
+        EnsureLiveSubscription();
         if (_backend?.Session is null || _polling || _busy)
             return;
         var heartbeat = _heartbeatDue <= 0;
         var pollParty = Visible && _showParty && _partyPollDue <= 0;
         var pollCommunity = PollingCommunity && _communityPollDue <= 0;
-        if (heartbeat || pollParty || pollCommunity)
-            PollAsync(heartbeat, pollParty, pollCommunity);
+        var pollRooms = _roomsDirty && _roomsPollDue <= 0 && Visible && _worlds.Visible;
+        if (heartbeat || pollParty || pollCommunity || pollRooms)
+            PollAsync(heartbeat, pollParty, pollCommunity, pollRooms);
     }
 
-    private async void PollAsync(bool heartbeat, bool pollParty, bool pollCommunity)
+    private async void PollAsync(bool heartbeat, bool pollParty, bool pollCommunity, bool pollRooms)
     {
         _polling = true;
         try
@@ -118,14 +121,16 @@ public partial class BackendLobby
             }
             if (pollParty && !_busy && Visible && _showParty)
             {
-                _partyPollDue = 1.5;
+                _partyPollDue = _liveReady ? 6 : 1.5;
                 await RefreshPartyAsync(_lifetime.Token);
             }
             if (pollCommunity && !_busy && PollingCommunity)
             {
-                _communityPollDue = _community.CurrentTab == ChatTab ? 2 : 4;
+                _communityPollDue = _liveReady ? 8 : _community.CurrentTab == ChatTab ? 2 : 4;
                 await PollCommunityAsync(_lifetime.Token);
             }
+            if (pollRooms && !_busy && Visible && _worlds.Visible)
+                await RefreshLiveRoomsAsync(_lifetime.Token);
         }
         catch (Exception error) when (IsBackendError(error))
         {

@@ -12,12 +12,19 @@ public sealed record BackendSession(string Id, string DisplayName, string Access
 }
 
 public sealed record BackendTemplate(string Key, string Name);
-public sealed record BackendMode(string Key, int Capacity, string? Name = null);
+public sealed record BackendMode(string Key, int Capacity, string? Name = null)
+{
+    public string[]? Labels { get; init; }
+}
 public sealed record BackendCharacter(string Id, string Name, string Template, ulong Revision, BackendCharacterSave? Save = null);
 public sealed record BackendCharacterSave(uint FormatVersion, JsonElement Data);
 public sealed record BackendNode(string Id, string Api, string Udp, bool DirectIp, string? UdpIdentity = null);
 public sealed record BackendRoom(string Id, string Name, string Mode, BackendNode Node, int Capacity,
-    int Connected, int Reconnecting, int Reserved, bool Accepting, string? WorldId = null);
+    int Connected, int Reconnecting, int Reserved, bool Accepting)
+{
+    public string? WorldId { get; init; }
+    public Dictionary<string, string>? Labels { get; init; }
+}
 
 public sealed record BackendGrant(BackendRoom Room, string CharacterId, string Ticket, DateTimeOffset ExpiresAt, BackendMap? Map = null)
 {
@@ -101,7 +108,11 @@ public sealed partial class BackendClient : IDisposable
         AuthorizedAsync<BackendRoom>(HttpMethod.Get, $"v1/rooms/{Uri.EscapeDataString(room)}", null, stop);
 
     public Task<BackendRoom> CreateRoomAsync(string name, string mode, bool unlisted, CancellationToken stop = default) =>
-        AuthorizedAsync<BackendRoom>(HttpMethod.Post, "v1/rooms", new { Name = name, Mode = mode, Unlisted = unlisted }, stop,
+        CreateRoomWithLabelsAsync(name, mode, unlisted, null, stop);
+
+    public Task<BackendRoom> CreateRoomWithLabelsAsync(string name, string mode, bool unlisted,
+        IReadOnlyDictionary<string, string>? labels, CancellationToken stop = default) =>
+        AuthorizedAsync<BackendRoom>(HttpMethod.Post, "v1/rooms", new { Name = name, Mode = mode, Unlisted = unlisted, Labels = labels }, stop,
             idempotencyKey: Guid.NewGuid().ToString("N"));
 
     public Task<BackendGrant> ReserveAsync(string room, string character, CancellationToken stop = default) =>
@@ -123,10 +134,7 @@ public sealed partial class BackendClient : IDisposable
         await _sessionLock.WaitAsync(stop);
         try
         {
-            var session = Session ?? throw new BackendException(HttpStatusCode.Unauthorized, "unauthorized");
-            if (session.AccessExpires <= DateTimeOffset.UtcNow.AddSeconds(15))
-                Session = session = await SendAsync<BackendSession>(HttpMethod.Post, "v1/sessions/refresh",
-                    new { session.RefreshToken }, null, stop);
+            var session = await ActiveSessionAsync(stop);
             var result = await SendAsync<T>(method, path, body, session.AccessToken, stop, idempotencyKey);
             if (endSession)
                 Session = null;
@@ -138,6 +146,15 @@ public sealed partial class BackendClient : IDisposable
             throw;
         }
         finally { _sessionLock.Release(); }
+    }
+
+    private async Task<BackendSession> ActiveSessionAsync(CancellationToken stop)
+    {
+        var session = Session ?? throw new BackendException(HttpStatusCode.Unauthorized, "unauthorized");
+        if (session.AccessExpires <= DateTimeOffset.UtcNow.AddSeconds(15))
+            Session = session = await SendAsync<BackendSession>(HttpMethod.Post, "v1/sessions/refresh",
+                new { session.RefreshToken }, null, stop);
+        return session;
     }
 
     private async Task<T> SendAsync<T>(HttpMethod method, string path, object? body, string? token, CancellationToken stop,
@@ -153,6 +170,13 @@ public sealed partial class BackendClient : IDisposable
         using var response = await _http.SendAsync(request, stop);
         if (response.StatusCode == HttpStatusCode.NoContent)
             return default!;
+        await EnsureSuccessAsync(response, stop);
+        return await response.Content.ReadFromJsonAsync<T>(JsonOptions, stop)
+            ?? throw new JsonException("The backend returned an empty response.");
+    }
+
+    private static async Task EnsureSuccessAsync(HttpResponseMessage response, CancellationToken stop)
+    {
         if (!response.IsSuccessStatusCode)
         {
             var code = response.StatusCode.ToString();
@@ -166,7 +190,5 @@ public sealed partial class BackendClient : IDisposable
             catch (JsonException) { }
             throw new BackendException(response.StatusCode, code);
         }
-        return await response.Content.ReadFromJsonAsync<T>(JsonOptions, stop)
-            ?? throw new JsonException("The backend returned an empty response.");
     }
 }

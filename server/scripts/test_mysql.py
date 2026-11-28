@@ -2,6 +2,7 @@
 
 import argparse
 import base64
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import ctypes
 import json
@@ -137,6 +138,8 @@ def check_cluster(directory: Path, native: Path, env: dict[str, str], godot: Pat
         with game_host(exe, native, directory, env, "check-arena") as worker:
             subprocess.run(["dotnet", env["ASTRA_CLIENT_TEST_DLL"], "backend", lobby, worker], check=True, timeout=30)
             subprocess.run(["dotnet", env["ASTRA_CLIENT_TEST_DLL"], "exploration", lobby, worker], check=True, timeout=45)
+            subprocess.run(["dotnet", env["ASTRA_CLIENT_TEST_DLL"], "live", lobby, worker], check=True, timeout=28)
+            check_storage(lobby, worker)
             if godot is not None and not certified:
                 check_godot(godot, lobby, native, env, operator_email, operator_password)
             check_operator_routing(lobby, worker, operator_email, operator_password)
@@ -166,6 +169,55 @@ def request(origin, path, data=None, token=None, method=None, request_key=None, 
     encoded = json.dumps(data).encode() if data is not None else None
     with urlopen(Request(origin + path, data=encoded, headers=headers, method=method), timeout=6, context=tls) as response:
         return json.load(response) if response.status != 204 else None
+
+
+def expect_http(code, call):
+    try:
+        call()
+    except HTTPError as error:
+        if error.code == code:
+            return
+        raise
+    raise RuntimeError(f"Expected HTTP {code}")
+
+
+def check_storage(entry, host):
+    owner, character = create_player(entry, "storage-owner")
+    other, _ = create_player(host, "storage-reader")
+    target = "/v1/storage/preferences/controls"
+    created = request(entry, target, {"value": {"direction": "wasd"}}, owner, "PUT")
+    expect_http(403, lambda: request(host, f"{target}?owner_id={character['account_id']}", token=other))
+    attempt = {"revision": created["revision"], "value": {"direction": "arrows"}}
+
+    def update(origin):
+        try:
+            return request(origin, target, attempt, owner, "PUT")
+        except HTTPError as error:
+            if error.code != 409:
+                raise
+            return None
+
+    with ThreadPoolExecutor(max_workers=2) as writes:
+        winners = [item for item in writes.map(update, (entry, host)) if item is not None]
+    if len(winners) != 1 or winners[0]["revision"] == created["revision"]:
+        raise RuntimeError("both hosts updated the same storage revision")
+    request(host, f"{target}?revision={winners[0]['revision']}", token=owner, method="DELETE")
+    recreated = request(entry, target, {"value": {"direction": "vim"}}, owner, "PUT")
+    expect_http(409, lambda: request(host, target, attempt, owner, "PUT"))
+    if request(host, target, token=owner) != recreated:
+        raise RuntimeError("a stale revision changed a recreated object")
+    profile = "/v1/storage/profile/about"
+    saved = request(entry, profile, {"value": {"title": "Pathfinder"}}, owner, "PUT")
+    if request(host, f"{profile}?owner_id={character['account_id']}", token=other) != saved:
+        raise RuntimeError("registered public collection was not readable")
+    expect_http(403, lambda: request(host, f"{profile}?owner_id={character['account_id']}", attempt, other, "PUT"))
+    expect_http(403, lambda: request(host, "/v1/storage/progress/arena", {"value": {}}, owner, "PUT"))
+    request(entry, "/v1/storage/preferences/sound", {"value": {"volume": 50}}, owner, "PUT")
+    page = request(host, "/v1/storage/preferences?limit=1", token=owner)
+    more = request(host, f"/v1/storage/preferences?limit=1&after={page['next_key']}", token=owner)
+    if page["objects"] != [recreated] or [item["key"] for item in more["objects"]] != ["sound"]:
+        raise RuntimeError("storage pagination lost an object")
+    print("Storage permissions, cross-host revision conflicts and keyset pagination verified.")
 
 
 def check_https_credentials(exe: Path, native: Path, directory: Path, env: dict[str, str], authority: Path, openssl: Path) -> None:
@@ -359,6 +411,7 @@ def check_backup_restore(mysql_bin: Path, directory: Path) -> None:
                   "SELECT * FROM exploration_drops ORDER BY id;"
                   "SELECT * FROM world_states ORDER BY id;"
                   "SELECT * FROM farm_actions ORDER BY id;"
+                  "SELECT * FROM storage_objects ORDER BY collection_key, owner_id, object_key;"
                   "SELECT * FROM asset_ledger ORDER BY id;"
                   "SELECT * FROM operator_grants ORDER BY id;"
                   "SELECT version_id, is_applied FROM goose_db_version ORDER BY id;")

@@ -47,8 +47,10 @@ internal static class FarmChecks
         var stop = timeout.Token;
         var saved = JsonSerializer.Deserialize<SavedFarm>(await File.ReadAllTextAsync(checkpoint, stop))!;
         using var owner = new BackendClient(survivor);
+        using var ownerAgain = new BackendClient(survivor);
         using var visitor = new BackendClient(survivor);
         await owner.LoginAsync(FirstEmail, TestPassword, stop);
+        await ownerAgain.LoginAsync(FirstEmail, TestPassword, stop);
         await visitor.LoginAsync(SecondEmail, TestPassword, stop);
         var a = (await owner.CharactersAsync(stop)).Single();
         var b = (await visitor.CharactersAsync(stop)).Single();
@@ -68,8 +70,8 @@ internal static class FarmChecks
         var retriedPlant = await owner.TendFarmAsync(farm.Id, a.Id, "1", "plant", "plant-first", stop);
         Require(retriedPlant == saved.Plant, "Reopening the farm discarded the plant receipt.");
         await Expect("forbidden", () => visitor.TendFarmAsync(farm.Id, b.Id, "1", "harvest", "visitor-harvest", stop));
-        var harvests = await Task.WhenAll(Enumerable.Range(0, 2)
-            .Select(_ => owner.TendFarmAsync(farm.Id, a.Id, "1", "harvest", "harvest-first", stop)));
+        var harvests = await Task.WhenAll(new[] { owner, ownerAgain }
+            .Select(api => api.TendFarmAsync(farm.Id, a.Id, "1", "harvest", "harvest-first", stop)));
         Require(harvests[0] == harvests[1] && harvests[0].Reward is { Key: "farm-turnip", Quantity: 1 },
             "Concurrent delivery of the same harvest did not reuse the credited receipt.");
         await Expect("conflict", () => owner.TendFarmAsync(farm.Id, a.Id, "2", "harvest", "harvest-first", stop));

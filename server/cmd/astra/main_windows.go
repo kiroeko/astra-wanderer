@@ -235,7 +235,7 @@ func serve(args []string, logger *slog.Logger) error {
 	arena.MaxPlayers = native.ArenaPlayerCapacity
 	rewards := backend.NewRewardQueue()
 	admit, checkpoint := backend.PositionProgress("arena")
-	modes := []backend.Mode{{Key: "arena", AdmissionData: admit, Checkpoint: checkpoint, Options: netcode.RoomOptions{
+	modes := []backend.Mode{{Key: "arena", Labels: []string{"language", "purpose"}, AdmissionData: admit, Checkpoint: checkpoint, Options: netcode.RoomOptions{
 		Config: arena, NewWorld: library.NewArena,
 		VisibleActor:  func(receiver, other netcode.ActorState) bool { return receiver.Space == other.Space },
 		ObserveEvents: rewards.OnDefeat("arena", native.ArenaDefeatedEvent, native.ArenaNPC, 25, backend.ItemStack{Key: "arena-medal", Quantity: 1}),
@@ -253,7 +253,7 @@ func serve(args []string, logger *slog.Logger) error {
 		if layout.Drop != nil {
 			options.ObserveEvents = rewards.OnGuardDefeat(native.ArenaDefeatedEvent, *layout.Drop)
 		}
-		modes = append(modes, backend.Mode{Key: layout.Key, Layout: &layout, AdmissionData: admit,
+		modes = append(modes, backend.Mode{Key: layout.Key, Layout: &layout, AdmissionData: admit, Labels: []string{"language", "purpose"},
 			Checkpoint: checkpoint, Options: options})
 	}
 	rooms, err := backend.NewRooms(network, backend.Node{
@@ -288,6 +288,11 @@ func serve(args []string, logger *slog.Logger) error {
 		Templates: []backend.CharacterTemplate{{Key: "vanguard", Name: "海军先锋",
 			Initial: json.RawMessage(`{"level":1,"attributes":{"max_health":200,"move_units_per_tick":80,"attack_damage":10,"attack_range":1000}}`)}},
 		Rewards: rewards, PasswordReset: resetSender, UDPAuthority: authority,
+		Collections: []backend.StorageCollection{
+			{Key: "preferences", ClientWritable: true},
+			{Key: "profile", PublicRead: true, ClientWritable: true},
+			{Key: "progress"},
+		},
 	})
 	if err != nil {
 		return err
@@ -305,6 +310,9 @@ func supervise(logger *slog.Logger, server *http.Server, listener net.Listener, 
 	signals, cancelSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancelSignals()
 	runCtx, cancel := context.WithCancel(context.Background())
+	liveCtx, stopLive := context.WithCancel(runCtx)
+	defer stopLive()
+	go api.RunLive(liveCtx)
 	mailDone := make(chan struct{})
 	go func() {
 		defer close(mailDone)
@@ -392,6 +400,7 @@ func supervise(logger *slog.Logger, server *http.Server, listener net.Listener, 
 		}
 		timer.Stop()
 	}
+	stopLive()
 	result = errors.Join(result, server.Shutdown(ctx))
 	cancel()
 	if networkDone != nil {

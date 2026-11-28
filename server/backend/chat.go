@@ -85,6 +85,9 @@ func (s *Store) sendChat(ctx context.Context, user Identity, channel chatChannel
 				return ChatMessage{}, err
 			}
 		}
+		if err := markLive(ctx, tx, chatTopic(channel)); err != nil {
+			return ChatMessage{}, err
+		}
 		return scanChat(tx.QueryRowContext(ctx, `SELECT `+chatColumns+` FROM chat_messages m JOIN accounts a ON a.id = m.sender_id WHERE m.id = ?`, id))
 	})
 }

@@ -172,3 +172,17 @@ go run ./cmd/astra serve -node arena-worker -cluster -http 127.0.0.1:7081 -udp 1
 在账号大厅选择「共耕农场」并创建或加入房间。玩家共享六块地，可点击空地播种。当前作物五秒成熟，只能由播种角色收获。`POST /v1/rooms/{room}/farm/{plot}` 接受 `character_id` 和 `operation`（`plant` 或 `harvest`），写入使用 `Idempotency-Key`。当前地块通过房间的 `farm.plot` 记录持续同步。
 
 `test_mysql.py --cluster` 会停止一个已播种的宿主。存活节点恢复原世界、成熟时间和旧操作收据，并验证两次同时收获只发一份物品。
+
+## 大厅筛选与实时更新
+
+玩法可通过 `Mode.Labels` 注册房间和匹配两个入口共用的标签名。`GET /v1/modes` 返回可用名。建房和匹配请求采用 `labels` 字符串字典。自动匹配在原有区服和等级条件之外要求标签相同，新房继承该标签。针对已有房间排队时，只检查请求指定的标签。
+
+`GET /v1/rooms` 保持返回房间数组。查询参数 `mode`、`label.<名>` 和 `min_seats` 限制候选范围。`sort` 可以是 `name`、`fullest` 或 `emptiest`。`limit` 和 `offset` 翻页。集群通过近两秒内的宿主目录快照完成筛选。
+
+经过游戏账号验证的 `GET /v1/live` 用 SSE 推送 `ready`、`rooms`、`notifications` 和 `matchmaking`。加 `scope`、`channel` 可以监听 `chat`，房间频道还要提供 `character_id`。变化只携带事件名，客户端按原有权限接口重新读取数据。服务端在发送前复核会话与聊天权限。Godot 在重连收到 `ready` 时重新读取相关状态，并保留查询作为断网时的补充。代理需允许流式返回，每十二秒有一次保活。每账号可同时打开三个订阅。
+
+## 通用存档集合
+
+`APIOptions.Collections` 注册集合及读写范围，可以提供校验函数。`GET /v1/storage/{collection}/{key}` 读取单个对象，集合入口按 `after` 和 `limit` 分页。`owner_id` 缺省为当前账号。开放读取由集合声明。
+
+客户端向 `PUT /v1/storage/{collection}/{key}` 提交 `value` 和 `revision`。首次创建留下空修订，更新或删除需要当前修订。删除时用查询参数 `revision`。服务端通过 `PutStorageObject` 写入受保护的集合。内置 `preferences` 为本人私有读写，`profile` 允许其他已登录账号读取，`progress` 由服务端写入。

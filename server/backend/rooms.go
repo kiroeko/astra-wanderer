@@ -35,6 +35,7 @@ type Node struct {
 type Mode struct {
 	Key           string
 	Name          string
+	Labels        []string
 	Options       netcode.RoomOptions
 	Layout        *exploration.Layout
 	AdmissionData func(Character) ([]byte, error)
@@ -46,15 +47,17 @@ type Mode struct {
 }
 
 type ModeView struct {
-	Key      string `json:"key"`
-	Capacity int    `json:"capacity"`
-	Name     string `json:"name,omitempty"`
+	Key      string   `json:"key"`
+	Capacity int      `json:"capacity"`
+	Name     string   `json:"name,omitempty"`
+	Labels   []string `json:"labels,omitempty"`
 }
 
 type CreateRoom struct {
-	Name     string `json:"name"`
-	Mode     string `json:"mode"`
-	Unlisted bool   `json:"unlisted"`
+	Name     string            `json:"name"`
+	Mode     string            `json:"mode"`
+	Unlisted bool              `json:"unlisted"`
+	Labels   map[string]string `json:"labels,omitempty"`
 }
 
 type RoomView struct {
@@ -140,6 +143,10 @@ func NewRooms(network *netcode.Server, node Node, modes []Mode) (*Rooms, error) 
 		if mode.Persistent && (mode.Layout != nil || !validSave(mode.Options.Initial)) {
 			return nil, ErrInvalid
 		}
+		if !validLabelKeys(mode.Labels) {
+			return nil, ErrInvalid
+		}
+		mode.Labels = slices.Clone(mode.Labels)
 		rooms.modes[mode.Key] = mode
 	}
 	return rooms, nil
@@ -149,7 +156,7 @@ func (r *Rooms) Modes() []ModeView {
 	result := make([]ModeView, 0, len(r.modes))
 	for _, key := range slices.Sorted(maps.Keys(r.modes)) {
 		mode := r.modes[key]
-		view := ModeView{Key: key, Capacity: mode.Options.Config.MaxPlayers, Name: mode.Name}
+		view := ModeView{Key: key, Capacity: mode.Options.Config.MaxPlayers, Name: mode.Name, Labels: slices.Clone(mode.Labels)}
 		if mode.Layout != nil {
 			if mode.Layout.Parent != "" {
 				continue
@@ -172,9 +179,10 @@ func (r *Rooms) create(ctx context.Context, owner string, request CreateRoom, re
 func (r *Rooms) createRoom(ctx context.Context, owner string, request CreateRoom, requestID string, matchRoom bool, parent string) (RoomView, error) {
 	request.Name = strings.TrimSpace(request.Name)
 	mode, exists := r.modes[request.Mode]
-	if !exists || !validName(request.Name) || requestID != "" && !validKey(requestID, 96) {
+	if !exists || !validName(request.Name) || !mode.validLabels(request.Labels) || requestID != "" && !validKey(requestID, 96) {
 		return RoomView{}, ErrInvalid
 	}
+	request.Labels = maps.Clone(request.Labels)
 	if parent == "" && mode.Layout != nil && mode.Layout.Parent != "" {
 		return RoomView{}, ErrForbidden
 	}
@@ -197,7 +205,7 @@ func (r *Rooms) createRoom(ctx context.Context, owner string, request CreateRoom
 		if item.owner == owner && item.parentRoom == "" {
 			count++
 			if requestID != "" && requestID == item.requestID {
-				if request != item.definition {
+				if !sameRoomRequest(request, item.definition) {
 					return RoomView{}, ErrConflict
 				}
 				return r.view(item), nil
@@ -295,7 +303,7 @@ func reopenWorld(prior RoomView, request CreateRoom) (RoomView, error) {
 
 func (r *Rooms) previousRoom(ctx context.Context, owner, requestID string, request CreateRoom) (RoomView, error) {
 	prior, err := r.directory.byRequest(ctx, owner, requestID)
-	if err == nil && prior.CreateRoom != request {
+	if err == nil && !sameRoomRequest(prior.CreateRoom, request) {
 		return RoomView{}, ErrConflict
 	}
 	return prior, err
@@ -366,8 +374,10 @@ func (r *Rooms) Draining() bool {
 
 func (r *Rooms) view(item roomInstance) RoomView {
 	occupancy := item.room.Occupancy()
+	definition := item.definition
+	definition.Labels = maps.Clone(definition.Labels)
 	return RoomView{
-		ID: item.room.Name(), CreateRoom: item.definition, Owner: item.owner, ParentRoom: item.parentRoom, WorldID: item.worldID, Node: r.node,
+		ID: item.room.Name(), CreateRoom: definition, Owner: item.owner, ParentRoom: item.parentRoom, WorldID: item.worldID, Node: r.node,
 		Capacity: occupancy.Capacity, Connected: occupancy.Connected, Reserved: occupancy.Reserved,
 		Reconnecting: occupancy.Reconnecting, Accepting: occupancy.Accepting && !r.draining && r.LeaseActive(),
 	}

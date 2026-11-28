@@ -1,0 +1,299 @@
+package backend
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+const roomTopic = "rooms"
+
+func inboxTopic(account string) string { return "inbox:" + account }
+func matchTopic(account string) string { return "match:" + account }
+func chatTopic(channel chatChannel) string {
+	return "chat:" + channel.scope + ":" + channel.key
+}
+
+type liveWriter interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}
+
+func markLive(ctx context.Context, db liveWriter, topic string) error {
+	_, err := db.ExecContext(ctx, `INSERT INTO live_topics (topic) VALUES (?)
+		ON DUPLICATE KEY UPDATE revision = revision + 1`, topic)
+	return err
+}
+
+func markLiveChange(ctx context.Context, db liveWriter, topic string, result sql.Result, err error) error {
+	if err != nil {
+		return err
+	}
+	changed, err := result.RowsAffected()
+	if err != nil || changed == 0 {
+		return err
+	}
+	return markLive(ctx, db, topic)
+}
+
+type liveWatch struct{ topic, event string }
+
+type liveClient struct {
+	account string
+	watches []liveWatch
+	updates atomic.Uint32
+	wake    chan struct{}
+	// Only the polling goroutine accesses last.
+	last []uint64
+}
+
+type liveHub struct {
+	mu           sync.Mutex
+	clients      map[*liveClient]struct{}
+	perAccount   map[string]int
+	done         chan struct{}
+	localCatalog string
+	localVersion uint64
+}
+
+func newLiveHub() *liveHub {
+	return &liveHub{clients: make(map[*liveClient]struct{}), perAccount: make(map[string]int), done: make(chan struct{})}
+}
+
+func (h *liveHub) subscribe(account string, watches []liveWatch) (*liveClient, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(h.clients) >= 1024 || h.perAccount[account] >= 3 {
+		return nil, errRateLimited
+	}
+	client := &liveClient{account: account, watches: watches, last: make([]uint64, len(watches)), wake: make(chan struct{}, 1)}
+	h.clients[client] = struct{}{}
+	h.perAccount[account]++
+	return client, nil
+}
+
+func (h *liveHub) unsubscribe(client *liveClient) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	delete(h.clients, client)
+	h.perAccount[client.account]--
+	if h.perAccount[client.account] == 0 {
+		delete(h.perAccount, client.account)
+	}
+}
+
+func (a *API) RunLive(ctx context.Context) {
+	defer close(a.live.done)
+	ticker := time.NewTicker(750 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			poll, cancel := context.WithTimeout(ctx, time.Second)
+			err := a.pollLive(poll)
+			cancel()
+			if err != nil && ctx.Err() == nil {
+				a.logger.Warn("Live updates delayed", "error", err)
+			}
+		}
+	}
+}
+
+func (a *API) pollLive(ctx context.Context) error {
+	h := a.live
+	h.mu.Lock()
+	clients := slices.Collect(maps.Keys(h.clients))
+	h.mu.Unlock()
+	if len(clients) == 0 {
+		return nil
+	}
+	topics := make(map[string]uint64)
+	for _, client := range clients {
+		for _, watch := range client.watches {
+			topics[watch.topic] = 0
+		}
+	}
+	if err := a.store.liveVersions(ctx, topics); err != nil {
+		return err
+	}
+	if a.rooms.directory == nil {
+		catalog, err := json.Marshal(a.rooms.List("", "", false))
+		if err != nil {
+			return err
+		}
+		if string(catalog) != h.localCatalog {
+			h.localCatalog = string(catalog)
+			h.localVersion++
+		}
+		topics[roomTopic] = h.localVersion
+	}
+	for _, client := range clients {
+		var changed uint32
+		for index, watch := range client.watches {
+			version := topics[watch.topic]
+			if version != client.last[index] {
+				client.last[index] = version
+				changed |= 1 << index
+			}
+		}
+		if changed != 0 {
+			client.updates.Or(changed)
+			select {
+			case client.wake <- struct{}{}:
+			default:
+			}
+		}
+	}
+	return nil
+}
+
+func (s *Store) liveVersions(ctx context.Context, topics map[string]uint64) error {
+	keys := slices.Sorted(maps.Keys(topics))
+	for batch := range slices.Chunk(keys, 256) {
+		query := `SELECT topic, revision FROM live_topics WHERE topic IN (` + strings.Repeat("?,", len(batch)-1) + `?)`
+		args := make([]any, len(batch))
+		for i, topic := range batch {
+			args[i] = topic
+		}
+		if err := s.readLiveVersions(ctx, query, args, topics); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Store) readLiveVersions(ctx context.Context, query string, args []any, topics map[string]uint64) error {
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var topic string
+		var revision uint64
+		if err := rows.Scan(&topic, &revision); err != nil {
+			return err
+		}
+		topics[topic] = revision
+	}
+	return rows.Err()
+}
+
+func (a *API) registerLiveRoutes() {
+	const pattern = "GET /v1/live"
+	a.mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+		if err := a.streamLive(w, r); err != nil {
+			a.writeError(w, pattern, err)
+		}
+	})
+}
+
+func (a *API) streamLive(w http.ResponseWriter, r *http.Request) error {
+	setup, done := context.WithTimeout(r.Context(), 4*time.Second)
+	user, err := a.authenticate(r.WithContext(setup), "game")
+	if err != nil {
+		done()
+		return err
+	}
+	watches := []liveWatch{{roomTopic, "rooms"}, {inboxTopic(user.ID), "notifications"}, {matchTopic(user.ID), "matchmaking"}}
+	scope, target := r.URL.Query().Get("scope"), r.URL.Query().Get("channel")
+	if scope != "" || target != "" {
+		r.SetPathValue("scope", scope)
+		r.SetPathValue("channel", target)
+		channel, err := a.authorizeLiveChat(r.WithContext(setup), user)
+		if err != nil {
+			done()
+			return err
+		}
+		watches = append(watches, liveWatch{chatTopic(channel), "chat"})
+	}
+	done()
+	client, err := a.live.subscribe(user.ID, watches)
+	if err != nil {
+		return err
+	}
+	defer a.live.unsubscribe(client)
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("X-Accel-Buffering", "no")
+	writer := http.NewResponseController(w)
+	if !writeLive(w, writer, []string{"ready"}) {
+		return nil
+	}
+	keepalive := time.NewTicker(12 * time.Second)
+	defer keepalive.Stop()
+	for {
+		var updates uint32
+		select {
+		case <-r.Context().Done():
+			return nil
+		case <-a.live.done:
+			return nil
+		case <-client.wake:
+			updates = client.updates.Swap(0)
+			if updates == 0 {
+				continue
+			}
+		case <-keepalive.C:
+		}
+		if !a.validateLive(r, user, scope != "") {
+			return nil
+		}
+		var events []string
+		for index, watch := range client.watches {
+			if updates&(1<<index) != 0 {
+				events = append(events, watch.event)
+			}
+		}
+		if !writeLive(w, writer, events) {
+			return nil
+		}
+	}
+}
+
+func (a *API) authorizeLiveChat(r *http.Request, user Identity) (chatChannel, error) {
+	channel, err := a.resolveChat(r, user)
+	if err != nil {
+		return chatChannel{}, err
+	}
+	return channel, checkChatPeer(r.Context(), a.store.db, user.ID, channel)
+}
+
+func (a *API) validateLive(r *http.Request, previous Identity, hasChat bool) bool {
+	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+	defer cancel()
+	check := r.WithContext(ctx)
+	user, err := a.authenticate(check, "game")
+	if err != nil || user.ID != previous.ID || user.SessionID != previous.SessionID {
+		return false
+	}
+	if hasChat {
+		_, err = a.authorizeLiveChat(check, user)
+	}
+	return err == nil
+}
+
+func writeLive(w http.ResponseWriter, writer *http.ResponseController, events []string) bool {
+	if err := writer.SetWriteDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		return false
+	}
+	if len(events) == 0 {
+		if _, err := fmt.Fprint(w, ": keepalive\n\n"); err != nil {
+			return false
+		}
+	}
+	for _, event := range events {
+		if _, err := fmt.Fprintf(w, "event: %s\ndata: {}\n\n", event); err != nil {
+			return false
+		}
+	}
+	return writer.Flush() == nil && writer.SetWriteDeadline(time.Time{}) == nil
+}

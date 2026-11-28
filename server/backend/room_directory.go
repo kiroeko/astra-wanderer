@@ -150,7 +150,8 @@ func (r *Rooms) refreshDirectory(ctx context.Context) error {
 			return err
 		}
 	}
-	if _, err := d.store.db.ExecContext(ctx, `DELETE FROM room_hosts WHERE lease_until <= UTC_TIMESTAMP(6)`); err != nil {
+	removed, err := d.store.db.ExecContext(ctx, `DELETE FROM room_hosts WHERE lease_until <= UTC_TIMESTAMP(6)`)
+	if err := markLiveChange(ctx, d.store.db, roomTopic, removed, err); err != nil {
 		return err
 	}
 	bans, err := d.bannedAccounts(ctx)
@@ -177,29 +178,14 @@ func (r *Rooms) ReleaseHost(ctx context.Context) error {
 	}
 	d := r.directory
 	d.client.CloseIdleConnections()
-	_, err := d.store.db.ExecContext(ctx, `DELETE FROM room_hosts WHERE id = ? AND incarnation = ?`, d.node.ID, d.incarnation)
-	return err
+	removed, err := d.store.db.ExecContext(ctx, `DELETE FROM room_hosts WHERE id = ? AND incarnation = ?`, d.node.ID, d.incarnation)
+	return markLiveChange(ctx, d.store.db, roomTopic, removed, err)
 }
 
 const liveRoom = ` FROM hosted_rooms r JOIN room_hosts h ON h.id = r.host_id WHERE h.lease_until > UTC_TIMESTAMP(6)`
 
 func (d *roomDirectory) list(ctx context.Context, user, mode string) ([]RoomView, error) {
-	rows, err := d.store.db.QueryContext(ctx, `SELECT r.snapshot`+liveRoom+
-		` AND r.parent_room_id IS NULL AND (r.unlisted = FALSE OR r.owner_id = ?)
-		AND (? = '' OR r.mode_key = ?) ORDER BY r.id LIMIT 256`, user, mode, mode)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	rooms := make([]RoomView, 0)
-	for rows.Next() {
-		room, err := scanRoom(rows)
-		if err != nil {
-			return nil, err
-		}
-		rooms = append(rooms, room)
-	}
-	return rooms, rows.Err()
+	return d.search(ctx, user, roomQuery{mode: mode, limit: 256})
 }
 
 func (d *roomDirectory) room(ctx context.Context, id string) (RoomView, error) {
@@ -253,7 +239,10 @@ func (d *roomDirectory) publish(ctx context.Context, view RoomView, requestID st
 		_, err := tx.ExecContext(ctx, `INSERT INTO hosted_rooms (id, host_id, owner_id, mode_key, parent_room_id, world_id, request_id, unlisted, snapshot)
 			VALUES (?, ?, ?, ?, NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), ?, ?)`, view.ID, d.node.ID, view.Owner, view.Mode,
 			view.ParentRoom, view.WorldID, requestID, view.Unlisted, string(data))
-		return struct{}{}, duplicateRecord(err)
+		if err != nil {
+			return struct{}{}, duplicateRecord(err)
+		}
+		return struct{}{}, markLive(ctx, tx, roomTopic)
 	})
 	return err
 }
@@ -263,16 +252,16 @@ func (d *roomDirectory) update(ctx context.Context, view RoomView) error {
 	if err != nil {
 		return err
 	}
-	_, err = d.store.db.ExecContext(ctx, `UPDATE hosted_rooms r JOIN room_hosts h ON h.id = r.host_id SET r.snapshot = ?
+	result, err := d.store.db.ExecContext(ctx, `UPDATE hosted_rooms r JOIN room_hosts h ON h.id = r.host_id SET r.snapshot = ?
 		WHERE r.id = ? AND h.id = ? AND h.incarnation = ? AND r.snapshot <> CAST(? AS JSON)`,
 		string(data), view.ID, d.node.ID, d.incarnation, string(data))
-	return err
+	return markLiveChange(ctx, d.store.db, roomTopic, result, err)
 }
 
 func (d *roomDirectory) remove(ctx context.Context, id string) error {
-	_, err := d.store.db.ExecContext(ctx, `DELETE r FROM hosted_rooms r JOIN room_hosts h ON h.id = r.host_id
+	result, err := d.store.db.ExecContext(ctx, `DELETE r FROM hosted_rooms r JOIN room_hosts h ON h.id = r.host_id
 		WHERE r.id = ? AND h.id = ? AND h.incarnation = ?`, id, d.node.ID, d.incarnation)
-	return err
+	return markLiveChange(ctx, d.store.db, roomTopic, result, err)
 }
 
 // claim commits an all-or-nothing placement for this group before the runtime

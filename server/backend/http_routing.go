@@ -141,6 +141,12 @@ func (a *API) registerHostRoutes() {
 		}
 		return emptyResponse(w, a.rooms.Close(r.Context(), r.PathValue("room"), "", true))
 	})
+	a.handle("GET /internal/v1/rooms/{room}/connected/{character}", func(w http.ResponseWriter, r *http.Request) error {
+		if !d.authenticated(r) || !a.rooms.connectedTo(r.PathValue("room"), r.PathValue("character")) {
+			return ErrForbidden
+		}
+		return respond(w, struct{}{}, nil)
+	})
 	a.handle("POST /internal/v1/rooms/{room}/reservations", func(w http.ResponseWriter, r *http.Request) error {
 		if !d.authenticated(r) {
 			return ErrForbidden
@@ -179,7 +185,7 @@ func (r *Rooms) allocate(ctx context.Context, owner string, request CreateRoom, 
 	}
 	request.Name = strings.TrimSpace(request.Name)
 	mode, found := r.modes[request.Mode]
-	if !found || !validName(request.Name) || !validKey(requestID, 96) {
+	if !found || !validName(request.Name) || !mode.validLabels(request.Labels) || !validKey(requestID, 96) {
 		return RoomView{}, ErrInvalid
 	}
 	if prior, err := r.previousRoom(ctx, owner, requestID, request); !errors.Is(err, ErrNotFound) {

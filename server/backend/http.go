@@ -31,6 +31,7 @@ type APIOptions struct {
 	Rewards       *RewardQueue
 	PasswordReset PasswordResetSender
 	UDPAuthority  *UDPAuthority
+	Collections   []StorageCollection
 }
 
 type API struct {
@@ -40,12 +41,14 @@ type API struct {
 	origin        string
 	logger        *slog.Logger
 	templates     map[string]CharacterTemplate
+	collections   map[string]StorageCollection
 	login         authLimiter
 	matcher       Matchmaker
 	rewards       *RewardQueue
 	resetSender   PasswordResetSender
 	resetRequests chan string
 	udpAuthority  *UDPAuthority
+	live          *liveHub
 }
 
 type httpEndpoint func(http.ResponseWriter, *http.Request) error
@@ -67,10 +70,12 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 	api := &API{
 		store: store, rooms: rooms, mux: http.NewServeMux(), logger: options.Logger,
 		origin: options.AdminOrigin, templates: make(map[string]CharacterTemplate, len(options.Templates)),
+		collections:  make(map[string]StorageCollection, len(options.Collections)),
 		matcher:      Matchmaker{rooms: rooms, store: store},
 		rewards:      options.Rewards,
 		resetSender:  options.PasswordReset,
 		udpAuthority: options.UDPAuthority,
+		live:         newLiveHub(),
 	}
 	if api.resetSender != nil {
 		api.resetRequests = make(chan string, 64)
@@ -82,6 +87,12 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 		}
 		template.Initial = slices.Clone(template.Initial)
 		api.templates[template.Key] = template
+	}
+	for _, collection := range options.Collections {
+		if _, exists := api.collections[collection.Key]; exists || !validKey(collection.Key, 48) {
+			return nil, ErrInvalid
+		}
+		api.collections[collection.Key] = collection
 	}
 	rooms.store = store
 	api.registerAccountRoutes()
@@ -96,6 +107,8 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 	api.registerLeaderboardRoutes()
 	api.registerAdminRoutes()
 	api.registerHostRoutes()
+	api.registerLiveRoutes()
+	api.registerStorageRoutes()
 	api.handle("GET /healthz", func(w http.ResponseWriter, _ *http.Request) error {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 		return nil
@@ -162,7 +175,7 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if origin == a.origin {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			if r.Method == http.MethodOptions {
-				w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS")
+				w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 				w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Idempotency-Key")
 				w.WriteHeader(http.StatusNoContent)
 				return
@@ -188,19 +201,27 @@ func (a *API) protect(pattern string, handler accountEndpoint) {
 
 func (a *API) protectScope(pattern, scope string, handler accountEndpoint) {
 	a.handle(pattern, func(w http.ResponseWriter, r *http.Request) error {
-		kind, token, found := strings.Cut(r.Header.Get("Authorization"), " ")
-		if !found || !strings.EqualFold(kind, "Bearer") {
-			return ErrUnauthorized
-		}
-		user, err := a.store.Authenticate(r.Context(), token)
+		user, err := a.authenticate(r, scope)
 		if err != nil {
 			return err
 		}
-		if user.Scope != scope {
-			return ErrForbidden
-		}
 		return handler(w, r, user)
 	})
+}
+
+func (a *API) authenticate(r *http.Request, scope string) (Identity, error) {
+	kind, token, found := strings.Cut(r.Header.Get("Authorization"), " ")
+	if !found || !strings.EqualFold(kind, "Bearer") {
+		return Identity{}, ErrUnauthorized
+	}
+	user, err := a.store.Authenticate(r.Context(), token)
+	if err != nil {
+		return Identity{}, err
+	}
+	if user.Scope != scope {
+		return Identity{}, ErrForbidden
+	}
+	return user, nil
 }
 
 func (a *API) registerAccountRoutes() {
@@ -303,7 +324,11 @@ func (a *API) registerRoomRoutes() {
 		return nil
 	})
 	a.protect("GET /v1/rooms", func(w http.ResponseWriter, r *http.Request, user Identity) error {
-		rooms, err := a.rooms.browse(r.Context(), user.ID, r.URL.Query().Get("mode"))
+		query, err := readRoomQuery(r.URL.Query())
+		if err != nil {
+			return err
+		}
+		rooms, err := a.rooms.search(r.Context(), user.ID, query)
 		return respond(w, rooms, err)
 	})
 	a.protect("GET /v1/rooms/{room}", func(w http.ResponseWriter, r *http.Request, _ Identity) error {
