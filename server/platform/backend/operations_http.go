@@ -62,7 +62,7 @@ func (a *API) serveOperation(w http.ResponseWriter, r *http.Request, user Identi
 	}
 	input := []byte(`{}`)
 	if operation.method != http.MethodGet {
-		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxJSONBodyBytes))
+		raw, err := io.ReadAll(limitHTTPRequestBody(w, r, maxJSONBodyBytes))
 		if err != nil {
 			return ErrInvalid
 		}

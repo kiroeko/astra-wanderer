@@ -46,7 +46,7 @@ func (a *API) forward(w http.ResponseWriter, r *http.Request, node Node) error {
 	if r.Body != nil && r.Body != http.NoBody {
 		// Finish reading the bounded request before dialing. The transport can
 		// close its body immediately on failure, leaving an unread client POST.
-		encoded, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxJSONBodyBytes))
+		encoded, err := io.ReadAll(limitHTTPRequestBody(w, r, maxJSONBodyBytes))
 		if err != nil {
 			return ErrInvalid
 		}

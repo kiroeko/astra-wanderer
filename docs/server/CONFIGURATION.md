@@ -55,6 +55,10 @@ go run ./cmd/astra serve
 
 URL 未配置或 Redis 不可用时，宿主每 750 毫秒按需从 PostgreSQL 检查实时投影。Redis 正常时，已提交的主题变化会唤醒关注该主题的宿主，仍每 3 秒核对全部在用的实时投影，补读可能错过的通知。定时发布和在线过期每 750 毫秒独立检查。指标 `astra_live_redis_connected`、`astra_live_polls_total{source="redis"}` 和 `astra_live_polls_total{source="reconcile"}` 分别显示订阅状态、定向刷新和全量核对次数。[迁移验收](POSTGRESQL_MIGRATION.md)
 
+## Prometheus 抓取令牌
+
+可在本机生效的启动 JSON 中设置 `metrics.scrape_token`，由 Prometheus 作为 `Authorization: Bearer …` 访问该进程的 `GET /metrics`。留空时继续使用具有 `metrics.read` 的运营会话。令牌长度为 32 至 256 个无空格的可打印 ASCII 字符。账号密码所在的本机配置同样可保存此令牌。`check-config` 和运营配置检查只显示是否已设置。[指标语义](BACKEND.md#运行指标)
+
 ## 宿主和传输
 
 `host` 接受 `http`、`udp`、`public_api`、`public_udp`、`trusted_proxy_cidrs`、`admin_origin`、`node`、`role`、`cluster`、`direct_ip`、`udp_ca`、`exploration_config`、`dll`、`tls_cert`、`tls_key`、`drain`。端口可设为 0 以选择临时端口。证书、私钥、地图目录文件和 DLL 填写路径。公开监听沿用正式服务的 TLS、公告地址和 GNS 身份校验。

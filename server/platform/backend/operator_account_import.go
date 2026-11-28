@@ -97,7 +97,7 @@ func readAccountImport(w http.ResponseWriter, r *http.Request, output any) error
 	if r.ContentLength > maxAccountImportRequest {
 		return errAccountImportTooLarge
 	}
-	reader := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxAccountImportRequest))
+	reader := json.NewDecoder(limitHTTPRequestBody(w, r, maxAccountImportRequest))
 	reader.DisallowUnknownFields()
 	err := reader.Decode(output)
 	if err == nil {

@@ -88,6 +88,7 @@ type hostFeatureConfig struct {
 	ScoreboardResets  bool     `json:"scoreboard_resets"`
 	EffectJournal     bool     `json:"effect_journal"`
 	CPUProfiling      bool     `json:"cpu_profiling"`
+	MetricsScrape     bool     `json:"metrics_scrape_token_configured"`
 	Providers         []string `json:"providers"`
 }
 
@@ -122,7 +123,8 @@ func (a *API) hostConfig() hostConfigView {
 			PasswordRecovery: a.resetSender != nil, GuestAuth: a.guestAuthEnabled, EmailVerification: a.emailVerificationSender != nil,
 			OperatorMFA: a.operatorMFA != nil, PlatformEvents: a.events != nil,
 			ScoreboardResets: a.scoreboardResets != nil, EffectJournal: a.effectStats != nil, CPUProfiling: a.cpuProfiler != nil,
-			Providers: slices.Sorted(maps.Keys(a.platforms))},
+			MetricsScrape: a.metricsKey.enabled,
+			Providers:     slices.Sorted(maps.Keys(a.platforms))},
 		CharacterTemplates: slices.Sorted(maps.Keys(a.templates)), StorageIndexes: make(map[string][]string),
 		DrainTimeout: startup.DrainTimeout.String(), RewardCommitTimeout: startup.RewardCommitTimeout.String(),
 		EffectJournalCapacity: startup.EffectJournalCapacity, DatabaseMaxConnections: a.store.db.Stats().MaxOpenConnections,

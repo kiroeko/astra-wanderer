@@ -11,6 +11,7 @@ import threading
 import time
 from urllib.error import HTTPError
 from urllib.parse import parse_qsl, urlencode, urlsplit
+from urllib.request import Request, urlopen
 
 
 class _ForwardedConnection(socketserver.BaseRequestHandler):
@@ -161,12 +162,30 @@ def check_cross_host_live_recovery(binary, native, directory, env, *, start_host
     from postgres_scenarios import host_config
     with _database_gate(env["ASTRA_TEST_POSTGRES_DSN"]) as (gate, proxy_dsn):
         with start_host(binary, native, directory, env, "live-db-writer") as writer:
-            config = host_config(directory, "live-db-observer.json", database={"dsn": proxy_dsn})
+            scrape_token = secrets.token_hex(32)
+            config = host_config(directory, "live-db-observer.json", database={"dsn": proxy_dsn},
+                                 metrics={"scrape_token": scrape_token})
             with start_host(binary, native, directory, env, "live-db-observer", config=config, expose_process=True) as (observer, process):
-                _check_projections(gate, writer, observer, process, request, create_player)
+                _check_projections(gate, writer, observer, process, request, create_player, scrape_token)
 
 
-def _check_projections(gate, writer, observer, process, request, create_player):
+def _check_local_metrics(origin, token, pid, database_up):
+    scrape = Request(origin + "/metrics", headers={"Authorization": f"Bearer {token}"})
+    with urlopen(scrape, timeout=4) as response:
+        if response.status != 200 or response.headers.get_content_type() != "text/plain":
+            raise RuntimeError("local metrics returned the wrong status or media type")
+        lines = response.read().decode("utf-8").splitlines()
+    required = {f"astra_process_id {pid}", f"astra_metrics_database_up {int(database_up)}"}
+    if not required.issubset(lines) or not any(line.startswith('astra_postgres_pool_connections{state="open"} ') for line in lines):
+        raise RuntimeError("local host and PostgreSQL pool metrics were not available through the expected database state")
+    if any(line.startswith("astra_accounts ") for line in lines) != database_up:
+        raise RuntimeError("the database account gauge was not gated on database availability")
+    failed_ready = 'astra_http_requests_total{method="GET",route="/readyz",status="503"} '
+    if not database_up and not any(line.startswith(failed_ready) and int(line[len(failed_ready):]) > 0 for line in lines):
+        raise RuntimeError("the local HTTP route metrics did not include the failed readiness probe")
+
+
+def _check_projections(gate, writer, observer, process, request, create_player, scrape_token):
     watcher, spectator = create_player(writer, "recovery-watcher")
     publisher, publisher_actor = create_player(writer, "recovery-publisher")
     unfollowed, unfollowed_actor = create_player(writer, "recovery-unfollowed")
@@ -209,6 +228,7 @@ def _check_projections(gate, writer, observer, process, request, create_player):
         if initial != {visible_id: "initial visible", removed_id: "initial followed"}:
             raise RuntimeError(f"wrong presence baseline: {initial}")
         _expect_status(request, observer, lobby_path, 429, watcher)
+        _check_local_metrics(observer, scrape_token, process.pid, True)
 
         disconnected = time.monotonic()
         closed = gate.disconnect()
@@ -216,6 +236,7 @@ def _check_projections(gate, writer, observer, process, request, create_player):
             raise RuntimeError("the SQL fault did not sever any established connections")
         try:
             _expect_status(request, observer, "/readyz", 503)
+            _check_local_metrics(observer, scrape_token, process.pid, False)
             request(writer, "/readyz")
             cancelled.close()
             request(writer, listing, {"labels": {"purpose": "changed-during-fault"}}, publisher, "PATCH")
@@ -265,6 +286,7 @@ def _check_projections(gate, writer, observer, process, request, create_player):
                 if roster(change.get("upsert", [])) != {visible_id: "committed after recovery"} or change.get("remove"):
                     raise RuntimeError(f"live presence restored an unsubscribed target: {change}")
         request(observer, "/readyz")
+        _check_local_metrics(observer, scrape_token, process.pid, True)
         print(f"Live PostgreSQL recovery: cut {closed} pooled TCP connections for {restored-disconnected:.3f}s; "
               f"open streams reconciled in {(reconciled-restored)*1000:.0f}ms, fresh baselines in {(projected-restored)*1000:.0f}ms. "
-              "Cancelled stream slot freed and unfollow remained in effect.")
+              "Cancelled stream slot freed, unfollow remained in effect and local metrics stayed available.")

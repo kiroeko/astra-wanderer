@@ -200,42 +200,7 @@ func (a *API) registerAdminRoutes() {
 		seasons, err := a.store.Seasons(r.Context(), r.PathValue("mode"))
 		return Respond(w, seasons, err)
 	})
-	a.operator("GET /metrics", "metrics.read", func(w http.ResponseWriter, r *http.Request, _ Identity) error {
-		if forwarded, err := a.routeHost(w, r, r.URL.Query().Get("node")); forwarded || err != nil {
-			return err
-		}
-		data, err := a.dashboard(r)
-		if err != nil {
-			return err
-		}
-		queues, err := a.matcher.queueReport(r.Context())
-		if err != nil {
-			return err
-		}
-		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
-		fmt.Fprintf(w, "astra_accounts %d\nastra_online %d\nastra_rooms %d\nastra_pending_rewards %d\nastra_matchmaking_groups %d\n",
-			data.Accounts, data.Online, len(data.Rooms), data.PendingRewards, data.QueuedGroups)
-		writeMatchQueueMetrics(w, queues)
-		if a.rooms.network != nil {
-			writeTickDurations(w, a.rooms.network.TickDurations())
-			writeReceiveQuotaMetrics(w, data.ReceiveQuota)
-		}
-		writeRegionMetrics(w, data.Rooms)
-		a.live.writeMetrics(w)
-		writeHostResourcesMetrics(w, a.hostResources.Snapshot(), a.rooms.peerCount())
-		if journal := data.EffectJournal; journal != nil {
-			fmt.Fprintf(w, "astra_effect_journal_pending %d\nastra_effect_journal_capacity %d\n", journal.Pending, journal.MaxPending)
-		}
-		for _, room := range data.Rooms {
-			fmt.Fprintf(w, "astra_room_tick{room=%q} %d\nastra_room_step_milliseconds{room=%q} %f\n"+
-				"astra_room_dropped_inputs_total{room=%q} %d\n", room.ID, room.Metrics.Tick, room.ID,
-				room.Metrics.MeanStepMillis, room.ID, room.Metrics.DroppedInputs)
-			fmt.Fprintf(w, "astra_room_pong_replies_total{room=%q} %d\n"+
-				"astra_room_rewind_views_total{room=%q} %d\nastra_room_rewind_fallbacks_total{room=%q} %d\n",
-				room.ID, room.Metrics.PongReplies, room.ID, room.Metrics.ViewSamples, room.ID, room.Metrics.ViewFallbacks)
-		}
-		return nil
-	})
+	a.handle("GET /metrics", a.serveMetrics)
 }
 
 func writeTickDurations(w io.Writer, histogram netcode.TickDurationHistogram) {
@@ -291,6 +256,14 @@ func (a *API) banHandler(w http.ResponseWriter, r *http.Request, user Identity) 
 }
 
 func (a *API) dashboard(r *http.Request) (Dashboard, error) {
+	data := a.localDashboard()
+	if err := a.readDashboardDatabase(r.Context(), &data); err != nil {
+		return Dashboard{}, err
+	}
+	return data, nil
+}
+
+func (a *API) localDashboard() Dashboard {
 	data := Dashboard{Node: a.rooms.node, Draining: a.rooms.Draining(), Rooms: make([]ManagedRoom, 0),
 		Modes: a.rooms.Modes(), Goroutines: runtime.NumGoroutine()}
 	if a.rooms.network != nil {
@@ -299,14 +272,6 @@ func (a *API) dashboard(r *http.Request) (Dashboard, error) {
 	if a.effectStats != nil {
 		stats := a.effectStats()
 		data.EffectJournal = &stats
-	}
-	if err := a.store.db.QueryRowContext(r.Context(), `SELECT COUNT(*) FROM accounts`).Scan(&data.Accounts); err != nil {
-		return Dashboard{}, err
-	}
-	if err := a.store.db.QueryRowContext(r.Context(), `SELECT COUNT(DISTINCT p.account_id) FROM account_presence p
-		JOIN auth_sessions s ON s.id = p.session_id WHERE p.expires_at > statement_timestamp() AND s.revoked_at IS NULL
-		AND s.scope = 'game' AND s.access_expires > statement_timestamp()`).Scan(&data.Online); err != nil {
-		return Dashboard{}, err
 	}
 	for _, view := range a.rooms.List("", "", true) {
 		if room, found := a.rooms.localRoom(view.ID); found {
@@ -317,12 +282,24 @@ func (a *API) dashboard(r *http.Request) (Dashboard, error) {
 			data.Rooms = append(data.Rooms, entry)
 		}
 	}
+	return data
+}
+
+func (a *API) readDashboardDatabase(ctx context.Context, data *Dashboard) error {
+	if err := a.store.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM accounts`).Scan(&data.Accounts); err != nil {
+		return err
+	}
+	if err := a.store.db.QueryRowContext(ctx, `SELECT COUNT(DISTINCT p.account_id) FROM account_presence p
+		JOIN auth_sessions s ON s.id = p.session_id WHERE p.expires_at > statement_timestamp() AND s.revoked_at IS NULL
+		AND s.scope = 'game' AND s.access_expires > statement_timestamp()`).Scan(&data.Online); err != nil {
+		return err
+	}
 	if a.rewards != nil {
-		if err := a.store.db.QueryRowContext(r.Context(), `SELECT COUNT(*) FROM reward_outbox`).Scan(&data.PendingRewards); err != nil {
-			return Dashboard{}, err
+		if err := a.store.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM reward_outbox`).Scan(&data.PendingRewards); err != nil {
+			return err
 		}
 	}
-	count, err := a.matcher.count(r.Context())
-	data.QueuedGroups = count
-	return data, err
+	var err error
+	data.QueuedGroups, err = a.matcher.count(ctx)
+	return err
 }

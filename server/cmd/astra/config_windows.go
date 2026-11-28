@@ -69,6 +69,10 @@ type networkSettings struct {
 	ReceiveQuota       netcode.ReceiveQuotaConfig `json:"receive_quota"`
 }
 
+type metricsSettings struct {
+	ScrapeToken string `json:"scrape_token"`
+}
+
 func (h hostSettings) effectJournalPath() string {
 	// Hex preserves case-sensitive node identities on Windows filesystems.
 	return filepath.Join(h.EffectJournalDirectory, fmt.Sprintf("node-%x.db", h.Node))
@@ -87,6 +91,7 @@ type serveSettings struct {
 	Steam                          steamSettings                       `json:"steam"`
 	Host                           hostSettings                        `json:"host"`
 	Network                        networkSettings                     `json:"network"`
+	Metrics                        metricsSettings                     `json:"metrics"`
 	RoomDefaults                   catalog.RoomSettings                `json:"room_defaults"`
 	Modes                          map[string]json.RawMessage          `json:"modes"`
 	MatchmakingProperties          map[string][]string                 `json:"matchmaking_properties"`
@@ -184,6 +189,9 @@ func loadServeSettings(args []string) (serveSettings, error) {
 	}
 	if err := c.Network.config().Validate(); err != nil {
 		return c, fmt.Errorf("network: %w", err)
+	}
+	if !backend.ValidMetricsScrapeToken(c.Metrics.ScrapeToken) {
+		return c, errors.New("metrics.scrape_token must be empty or contain 32 to 256 visible ASCII characters without spaces")
 	}
 	if err := c.Host.Placement.Validate(); err != nil {
 		return c, fmt.Errorf("host.placement: %w", err)

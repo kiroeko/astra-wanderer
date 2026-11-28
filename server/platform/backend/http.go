@@ -57,6 +57,7 @@ type APIOptions struct {
 	ScoreboardResets    *ScoreboardResetDispatcher
 	TournamentLifecycle *TournamentLifecycleDispatcher
 	HostStartup         HostStartupConfig
+	MetricsScrapeToken  string
 	LiveBus             LiveWakeBus
 }
 
@@ -96,13 +97,15 @@ type API struct {
 	hostStartup               HostStartupConfig
 	hostResources             *hoststats.Sampler
 	cpuProfiler               *hoststats.CPUProfiler
+	metricsKey                metricsScrapeKey
+	httpMetrics               apiHTTPMetrics
 }
 
 type httpEndpoint func(http.ResponseWriter, *http.Request) error
 type accountEndpoint func(http.ResponseWriter, *http.Request, Identity) error
 
 func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
-	if store == nil || rooms == nil || len(options.Templates) == 0 || !options.HostStartup.Source.valid() {
+	if store == nil || rooms == nil || len(options.Templates) == 0 || !options.HostStartup.Source.valid() || !ValidMetricsScrapeToken(options.MetricsScrapeToken) {
 		return nil, ErrInvalid
 	}
 	if rooms.node.Role != "" && rooms.node.Role != NodeCombined && rooms.directory == nil {
@@ -130,7 +133,8 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 	}
 	api := &API{
 		store: store, rooms: rooms, mux: http.NewServeMux(), logger: options.Logger,
-		origin: options.AdminOrigin, templates: make(map[string]CharacterTemplate, len(options.Templates)),
+		metricsKey: newMetricsScrapeKey(options.MetricsScrapeToken),
+		origin:     options.AdminOrigin, templates: make(map[string]CharacterTemplate, len(options.Templates)),
 		trustedProxyCIDRs:       slices.Clone(options.TrustedProxyCIDRs),
 		collections:             make(map[string]StorageCollection, len(options.Collections)),
 		matcher:                 Matchmaker{rooms: rooms, store: store, logger: options.Logger, wake: make(chan struct{}, 1)},
@@ -311,6 +315,32 @@ func validOrigin(origin string) bool {
 }
 
 func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	started := time.Now()
+	measured := &meteredHTTPResponse{ResponseWriter: w}
+	var body *meteredRequestBody
+	if r.Body != nil && r.Body != http.NoBody {
+		body = &meteredRequestBody{ReadCloser: r.Body}
+		r.Body = body
+	}
+	a.httpMetrics.inFlight.Add(1)
+	preflight, complete := false, false
+	defer func() {
+		a.httpMetrics.inFlight.Add(-1)
+		var incoming uint64
+		if body != nil {
+			incoming = body.bytes
+		}
+		status := measured.status
+		if status == 0 && complete {
+			status = http.StatusOK
+		}
+		outgoing := measured.bytes
+		if r.Method == http.MethodHead {
+			outgoing = 0
+		}
+		a.httpMetrics.record(requestRoute(r, preflight), status, time.Since(started), incoming, outgoing)
+	}()
+	w = measured
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "no-store")
 	if origin := r.Header.Get("Origin"); origin != "" {
@@ -318,14 +348,17 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if origin == a.origin {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			if r.Method == http.MethodOptions {
+				preflight = true
 				w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 				w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Idempotency-Key")
 				w.WriteHeader(http.StatusNoContent)
+				complete = true
 				return
 			}
 		}
 	}
 	a.mux.ServeHTTP(w, r)
+	complete = true
 }
 
 func (a *API) handle(pattern string, handler httpEndpoint) {
@@ -534,7 +567,7 @@ func (a *API) registerRoomRoutes() {
 const maxJSONBodyBytes = 32 << 10
 
 func ReadJSON(w http.ResponseWriter, r *http.Request, output any) error {
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBodyBytes))
+	decoder := json.NewDecoder(limitHTTPRequestBody(w, r, maxJSONBodyBytes))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(output); err != nil {
 		return ErrInvalid

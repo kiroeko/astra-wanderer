@@ -318,10 +318,11 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 		Rewards:   room.rewards, EffectStats: effectStats, PasswordReset: services.resetSender, UDPAuthority: room.authority, Platforms: services.platforms,
 		GuestAuthEnabled: settings.GuestAuthEnabled, VerifyEmail: services.verifyEmailSender,
 		ExportGameData: game.ExportAccountData, ImportGameData: game.PrepareAccountImportData, PurgeGameData: game.PurgeAccountData,
-		AssetEvidence: game.CheckAssetReconciliation,
-		OperatorMFA:   services.operatorMFA,
-		Operations:    gameService.Operations(farmEnabled),
-		LiveBus:       liveBus,
+		AssetEvidence:      game.CheckAssetReconciliation,
+		OperatorMFA:        services.operatorMFA,
+		Operations:         gameService.Operations(farmEnabled),
+		LiveBus:            liveBus,
+		MetricsScrapeToken: settings.Metrics.ScrapeToken,
 		HostStartup: backend.HostStartupConfig{Source: configSource, FormatVersion: settings.Version,
 			HTTPBind: listener.Addr().(*net.TCPAddr).AddrPort(), UDPBind: room.udpBind,
 			TLSEnabled: host.TLSCert != "", ReadHeaderTimeout: server.ReadHeaderTimeout, ReadTimeout: server.ReadTimeout,
@@ -341,6 +342,7 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 	gameService.RegisterFarmRoutes(api)
 	gameService.RegisterExplorationRoutes(api)
 	server.Handler = api
+	server.ConnState = api.ObserveHTTPConnection
 	finishStartup()
 	logger.Info("Astra ready", "node", host.Node, "role", host.Role, "http", host.PublicAPI, "udp", host.PublicUDP, "redis_configured", liveBus != nil)
 	return supervise(stop, logger, server, listener, host.TLSCert, host.TLSKey, room.network, rooms, api, time.Duration(host.Drain), room.refreshUDP, hooks, func() error {

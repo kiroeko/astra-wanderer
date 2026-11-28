@@ -68,9 +68,10 @@ func checkConfig(args []string, output io.Writer) error {
 		"modes":    modes, "character_templates": settings.catalog.Templates, "cluster_enabled": settings.Host.Cluster,
 		"smtp_enabled": services.resetSender != nil, "steam_enabled": len(services.platforms) > 0,
 		"guest_auth_enabled": settings.GuestAuthEnabled, "email_verification_enabled": services.verifyEmailSender != nil,
-		"operator_mfa_configured": services.operatorMFA != nil,
-		"cpu_profiling_enabled":   settings.Host.CPUProfiling,
-		"redis_configured":        redis != nil,
+		"operator_mfa_configured":         services.operatorMFA != nil,
+		"cpu_profiling_enabled":           settings.Host.CPUProfiling,
+		"metrics_scrape_token_configured": settings.Metrics.ScrapeToken != "",
+		"redis_configured":                redis != nil,
 	}
 	if settings.Host.Role.AllowsRooms() {
 		summary["udp"] = settings.Host.UDP

@@ -196,6 +196,12 @@ HTTP 使用 `/v1`。客户端注册 `POST /v1/accounts`，用 `POST /v1/sessions
 
 从独立的 React 运营台登录，查看房间席位、tick 耗时和输入丢弃情况。版主可以管理账号封禁、踢出席位和移除聊天消息。运营可以管理房间准入、创建赛季、查看审计和排空节点。管理员还可以修改权限。使用管理员或运营账号的有效运营访问令牌可以访问 Prometheus 文本指标 `GET /metrics`。使用 `POST /v1/admin/node/drain` 停止该节点创建房间和接受新席位。停止进程时，`-drain` 给现有房间留出收尾时间，退出前重试已排队的奖励。部署说明见 [运营台 README](../admin/README.md)。
 
+### 运行指标
+
+Prometheus 可使用启动配置中的专用令牌抓取本进程，运营会话可以按权限查询指定宿主。HTTP 按请求方法、注册路由模板和状态记录请求数，以固定分桶统计时延。另有请求与响应正文的字节数、正在处理的请求、HTTP 连接状态及 PostgreSQL 池占用、等待和关闭计数。正文统计按处理器读写计数，长连接在结束时写入时延。
+
+数据库不可达时，专用令牌仍可读取 HTTP、UDP、进程和 PostgreSQL 池的本机数据。`astra_metrics_database_up` 变为 `0`，依赖数据库的聚合暂时从响应中省略。数据库恢复后，聚合随下一次抓取恢复。该行为通过真实宿主的 PostgreSQL TCP 断开测试验收。[启动配置](CONFIGURATION.md#prometheus-抓取令牌) · [故障联测](../../server/scripts/postgres_live_recovery.py)
+
 ### 宿主关闭钩子
 
 受信 Go 代码可在宿主装配时传入 `hostlifecycle.Hooks`，在 `BeforeShutdown` 与 `AfterShutdown` 各登记按顺序执行的 `func(context.Context) error`。标准命令入口默认使用空列表。直接嵌入通用层的宿主可调用 `hooks.Shutdown(ctx, budget, cleanup)`，由 `cleanup` 负责核心资源回收。 [通用关闭协调](../../server/platform/hostlifecycle/shutdown.go) · [Astra 宿主入口](../../server/cmd/astra/main_windows.go)

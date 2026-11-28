@@ -9,6 +9,9 @@
   },
   "administrators": [],
   "guest_auth_enabled": false,
+  "metrics": {
+    "scrape_token": ""
+  },
   "redis": {
     "url": "",
     "channel": "astra:live:v1"
