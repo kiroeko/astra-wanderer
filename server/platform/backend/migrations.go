@@ -134,6 +134,8 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 		{"wallet balances", `SELECT character_id, currency_key, balance FROM wallets LIMIT 0`},
 		{"wallet ledger", `SELECT l.wallet_delta_count, d.currency_key, d.delta FROM asset_ledger l
 			LEFT JOIN asset_ledger_wallet_deltas d ON d.ledger_id = l.id LIMIT 0`},
+		{"asset ledger annotations", `SELECT ledger_id, author_kind, author_key, request_key, metadata, reason, created_at
+			FROM asset_ledger_annotations LIMIT 0`},
 		{"wallet grants", `SELECT currency_deltas FROM operator_grants LIMIT 0`},
 		{"platform purchase receipts", `SELECT provider_key, order_id, account_id, character_id, product_key,
 			gold, item_key, quantity, amount, currency, recorded_at FROM platform_purchases LIMIT 0`},

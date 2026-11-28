@@ -666,6 +666,20 @@ CREATE TABLE asset_ledger_wallet_deltas (
     PRIMARY KEY (ledger_id, currency_key)
 );
 
+CREATE TABLE asset_ledger_annotations (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY CHECK (id > 0),
+    ledger_id BIGINT NOT NULL REFERENCES asset_ledger(id) ON DELETE CASCADE,
+    author_kind VARCHAR(8) COLLATE "C" NOT NULL CHECK (author_kind IN ('runtime', 'operator')),
+    author_key VARCHAR(64) COLLATE "C" NOT NULL CHECK (author_key ~ '^[A-Za-z0-9_.-]{1,64}$'),
+    request_key VARCHAR(96) COLLATE "C" NOT NULL CHECK (request_key ~ '^[A-Za-z0-9_.-]{1,96}$'),
+    metadata JSONB NOT NULL,
+    reason VARCHAR(160) NOT NULL,
+    created_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
+    UNIQUE (ledger_id, author_kind, author_key, request_key),
+    CONSTRAINT asset_ledger_annotation_metadata CHECK (jsonb_typeof(metadata) = 'object' AND octet_length(metadata::text) <= 8192)
+);
+CREATE INDEX asset_ledger_annotations_page ON asset_ledger_annotations (ledger_id, id DESC);
+
 CREATE TABLE multi_update_receipts (
     request_key VARCHAR(96) COLLATE "C" PRIMARY KEY CHECK (octet_length(request_key) = char_length(request_key)),
     payload_hash BYTEA NOT NULL CHECK (octet_length(payload_hash) = 32),

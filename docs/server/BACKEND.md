@@ -244,6 +244,16 @@ Go 世界在首次可处理的权威 tick 从 `TickInput.Termination` 读取 `ro
 
 运营账号页的「账号资产流水」可以按日期查看该账号所有角色的流水。`GET /v1/admin/accounts/{account}/ledger` 使用 `characters.read`，可选 `from`、`until` 和 `limit`，时间采用 RFC 3339，包含起点并排除截止点。结果按记录时间与 ID 倒序，`entries` 包含角色、来源、收据和资产变化。传入 `after` 继续读取 `next` 所指的页，需保留账号和筛选条件。流水 ID 使用十进制字符串。每个角色使用索引读取有限候选，再合并本页。[跨宿主回归](../../server/platform/backend/operator_account_ledger_postgres_test.go)
 
+### 资产流水附注
+
+运营可在账号级或角色级资产流水展开一条记录的附注。读取使用 `GET /v1/admin/characters/{character}/ledger/{ledger}/annotations` 和 `characters.read`。结果包含 `annotations` 和可选 `next`，默认 32 条，每页 1–100 条。以 `after=next` 继续同一条流水，新增附注不会挤动已取得的续页边界。
+
+写入使用同一路径的 `POST`，同时需要 `characters.read` 和 `characters.ledger.annotate`。提交 `Idempotency-Key` 及 `{"metadata":{"note":"已核对发货工单"},"reason":"处理客服反馈"}`。理由去除首尾空白后为 1–160 字符，元数据必须是有效 JSON 对象，最多 4,096 字节和 16 层容器。PostgreSQL 规范化后的文本另限 8,192 字节。响应 201 返回附注 ID、流水 ID、来源、作者、元数据和时间，两个 ID 都是十进制字符串。
+
+受信 Go 用 `Store.AppendAssetLedgerAnnotation` 和 `Store.AssetLedgerAnnotations` 写入及查询。请求键按流水、作者类型和作者隔离，等价元数据及理由重试返回原附注，内容冲突返回 409。运营写入和成功审计原子提交，审计包含理由和 ID，备注正文保存在附注表。原流水、资产和发放收据保持不变。进入删除流程的账号停止对该接口开放，清除流水时级联清除附注。[双宿主回归](../../server/platform/backend/asset_ledger_annotations_postgres_test.go)
+
+### 资产对账报告
+
 用 `characters.read` 查询单个角色，或在同一只读快照查看某个账号下各角色的报告。每项差异包含 `kind`（`currency` 或 `item`）、资产键 `asset`、实际余额 `actual` 和流水合计 `expected`。金额以十进制字符串返回。金币是 `{"kind":"currency","asset":"gold"}`。
 
 | HTTP | 用途 |

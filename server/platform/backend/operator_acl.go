@@ -20,7 +20,7 @@ var operatorRules = map[string]Role{
 	"accounts.export": Admin, "accounts.delete": Admin, accountImportPermission: Admin,
 	"staff.manage": Admin,
 	"notes.read":   Operator, "notes.write": Operator, "notes.delete": Operator,
-	"characters.read": Operator, "characters.grant": Admin, assetReconcilePermission: Admin,
+	"characters.read": Operator, "characters.grant": Admin, assetReconcilePermission: Admin, assetLedgerAnnotatePermission: Operator,
 	"purchases.read": Operator,
 	"rooms.read":     Moderator, "rooms.kick": Moderator, "rooms.close": Operator,
 	"rooms.listing": Operator, "rooms.admission": Operator, "rooms.inspect": Operator, "nodes.drain": Operator, "nodes.placement": Operator,
