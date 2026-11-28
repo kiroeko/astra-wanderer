@@ -19,7 +19,7 @@ func TestExternalServicesUseExplicitSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	services, err := cfg.externalServices()
-	if err != nil || services.clusterKey != "abcdefghijklmnopqrstuvwxyzABCDEF" || services.resetSender == nil ||
+	if err != nil || services.clusterKey != "abcdefghijklmnopqrstuvwxyzABCDEF" || services.resetSender == nil || services.verifyEmailSender == nil ||
 		len(services.platforms) != 1 || services.platforms[0].Products["11"].Gold != 17 {
 		t.Fatal("configured services did not resolve", err)
 	}
@@ -32,7 +32,7 @@ func TestExternalServicesUseExplicitSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	services, err = cfg.externalServices()
-	if err != nil || services.clusterKey != "" || services.resetSender != nil || len(services.platforms) != 0 {
+	if err != nil || services.clusterKey != "" || services.resetSender != nil || services.verifyEmailSender != nil || len(services.platforms) != 0 {
 		t.Fatal("disabled services were initialized", err)
 	}
 }
@@ -68,7 +68,7 @@ func TestExternalServicesIgnoreOldEnvironmentAndRejectOldFields(t *testing.T) {
 	}
 	cfg := defaultServeSettings()
 	services, err := cfg.externalServices()
-	if err != nil || services.resetSender != nil || len(services.platforms) != 0 || services.operatorMFA != nil {
+	if err != nil || services.resetSender != nil || services.verifyEmailSender != nil || len(services.platforms) != 0 || services.operatorMFA != nil {
 		t.Fatal("JSON defaults unexpectedly enabled services", err)
 	}
 	for _, body := range []string{

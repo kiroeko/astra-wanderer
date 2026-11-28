@@ -15,6 +15,7 @@ type operatorAccountSummary struct {
 	ID          string     `json:"id"`
 	DisplayName string     `json:"display_name"`
 	Role        Role       `json:"role"`
+	Guest       bool       `json:"guest,omitempty"`
 	BannedUntil *time.Time `json:"banned_until,omitempty"`
 	CreatedAt   time.Time  `json:"created_at"`
 	Online      bool       `json:"online"`
@@ -27,9 +28,10 @@ type operatorAccountDirectory struct {
 
 type operatorAccountDetails struct {
 	operatorAccountSummary
-	Email       string `json:"email,omitempty"`
-	Username    string `json:"username,omitempty"`
-	ACLTemplate string `json:"acl_template,omitempty"`
+	Email         string `json:"email,omitempty"`
+	EmailVerified *bool  `json:"email_verified,omitempty"`
+	Username      string `json:"username,omitempty"`
+	ACLTemplate   string `json:"acl_template,omitempty"`
 }
 
 type operatorAccountProfile struct {
@@ -37,7 +39,7 @@ type operatorAccountProfile struct {
 	Characters *[]Character           `json:"characters,omitempty"`
 }
 
-const operatorAccountColumns = `a.id, a.display_name, a.role, a.banned_until, a.created_at, ` + onlineSQL
+const operatorAccountColumns = `a.id, a.display_name, a.role, a.guest, a.banned_until, a.created_at, ` + onlineSQL
 
 func (a *API) registerOperatorAccountRoutes() {
 	const path = "/v1/admin/accounts"
@@ -97,7 +99,7 @@ func readOperatorAccountPage(ctx context.Context, tx *sql.Tx, search, after, sco
 			break
 		}
 		var item operatorAccountSummary
-		if err := rows.Scan(&item.ID, &item.DisplayName, &item.Role, &item.BannedUntil, &item.CreatedAt, &item.Online); err != nil {
+		if err := rows.Scan(&item.ID, &item.DisplayName, &item.Role, &item.Guest, &item.BannedUntil, &item.CreatedAt, &item.Online); err != nil {
 			return operatorAccountDirectory{}, err
 		}
 		page.Accounts = append(page.Accounts, item)
@@ -124,10 +126,12 @@ func (a *API) operatorAccountDetail(w http.ResponseWriter, r *http.Request, acto
 	item := &profile.Account
 	err = tx.QueryRowContext(ctx, `SELECT `+operatorAccountColumns+`,
 		CASE WHEN $2 THEN email ELSE '' END, CASE WHEN $2 THEN username ELSE '' END,
+		CASE WHEN $2 AND email <> '' THEN EXISTS (SELECT 1 FROM account_email_verifications v
+			WHERE v.account_id = a.id AND v.email = a.email AND v.verified_at IS NOT NULL) END,
 		CASE WHEN $3 THEN COALESCE(operator_acl_key, '') ELSE '' END FROM accounts a WHERE a.id = $1`,
 		id, slices.Contains(access.Permissions, "accounts.identity"), slices.Contains(access.Permissions, "acl.manage")).
-		Scan(&item.ID, &item.DisplayName, &item.Role, &item.BannedUntil, &item.CreatedAt, &item.Online,
-			&item.Email, &item.Username, &item.ACLTemplate)
+		Scan(&item.ID, &item.DisplayName, &item.Role, &item.Guest, &item.BannedUntil, &item.CreatedAt, &item.Online,
+			&item.Email, &item.Username, &item.EmailVerified, &item.ACLTemplate)
 	if IsMissing(err) {
 		return ErrNotFound
 	}

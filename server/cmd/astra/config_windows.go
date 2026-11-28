@@ -79,6 +79,7 @@ type serveSettings struct {
 	Database                       databaseSettings                    `json:"database"`
 	Redis                          redisSettings                       `json:"redis"`
 	Gameplay                       catalog.Settings                    `json:"gameplay"`
+	GuestAuthEnabled               bool                                `json:"guest_auth_enabled"`
 	SMTP                           smtpSettings                        `json:"smtp"`
 	Steam                          steamSettings                       `json:"steam"`
 	Host                           hostSettings                        `json:"host"`

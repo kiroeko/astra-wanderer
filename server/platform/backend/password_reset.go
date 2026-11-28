@@ -128,9 +128,18 @@ func (a *API) registerPasswordResetRoutes() {
 	}))
 }
 
-// RunAuthMaintenance delivers recovery mail off the request path and reaps
-// expired grants in bounded batches.
+// RunAuthMaintenance delivers email off the request path and reaps expired
+// grants in bounded batches. Verification has its own delivery worker.
 func (a *API) RunAuthMaintenance(ctx context.Context) {
+	if a.emailVerificationSender != nil {
+		stopped := make(chan struct{})
+		go func() {
+			defer close(stopped)
+			a.runEmailVerificationDelivery(ctx)
+		}()
+		defer func() { <-stopped }()
+	}
+
 	cleanup := time.NewTicker(time.Minute)
 	defer cleanup.Stop()
 	for {
@@ -144,7 +153,7 @@ func (a *API) RunAuthMaintenance(ctx context.Context) {
 			_, err := a.store.db.ExecContext(work, `DELETE FROM password_resets WHERE token_hash IN (
 				SELECT token_hash FROM password_resets WHERE expires_at <= statement_timestamp()
 				ORDER BY expires_at, token_hash LIMIT 1000 FOR UPDATE SKIP LOCKED)`)
-			err = errors.Join(err, a.store.pruneOperatorInvitations(work))
+			err = errors.Join(err, a.store.pruneEmailVerification(work), a.store.pruneOperatorInvitations(work))
 			cancel()
 			if err != nil && ctx.Err() == nil {
 				a.logger.Warn("Expired authentication grants could not be cleaned up", "error", err)

@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | Email | 邮箱和密码可查找或创建账号。同一 RPC 还支持用户名加密码登录已有账号。 | 邮箱注册、登录、找回和游戏会话已有实现。是否支持用户名登录属于账号产品策略。[上游登录分支][auth-api] · [Astra 账号](../../../server/platform/backend/auth.go) |
 | Custom | 用应用给出的自定义标识查找/创建账号。 | 自定义标识如何证明归属应由调用方约定。面向公众的登录适合使用受信提供器验证凭据。[上游自定义与设备身份][local-auth] |
-| Device | 使用设备标识查找或创号，在身份表中管理多设备关联。 | 游客起步、设备丢失和绑定升级属于独立需求。当前 Astra 流程先建立本地账号。[上游设备身份][local-auth] |
+| Device | 使用设备标识查找或创号，在身份表中管理多设备关联。 | Astra 游客登录凭随机密钥创建或恢复，邮箱转正保留原账号。多设备身份关联取决于客户端入口。[上游设备身份][local-auth] · [游客验证](../ACCOUNTS.md#游客登录和转正) |
 | Apple | 校验 Apple 身份 token 与配置的 bundle ID，可选择导入邮箱。 | 按渠道。账户身份与 App Store 支付身份各有验证入口。[Apple 身份核验][apple-auth] |
 | Game Center | 验证由玩家标识、bundle ID、时间和 salt 组成的信息及其 Apple 签名。 | 按渠道。Game Center 与 Sign in with Apple 的凭据类型及账号合并规则分别验证。[Game Center 校验][game-center] |
 | Google | 支持验证 Google ID token，以及用授权码换取 Play Games 身份的路径。允许的客户端 ID 由配置提供。 | 按渠道。应分别验证 Web/移动客户端的受众及身份映射。[Google 核验与授权码处理][social] |

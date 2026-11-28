@@ -67,6 +67,7 @@ func checkConfig(args []string, output io.Writer) error {
 		"database": map[string]string{"address": net.JoinHostPort(db.Host, strconv.Itoa(int(db.Port))), "name": db.Database, "user": db.User},
 		"modes":    modes, "character_templates": settings.catalog.Templates, "cluster_enabled": settings.Host.Cluster,
 		"smtp_enabled": services.resetSender != nil, "steam_enabled": len(services.platforms) > 0,
+		"guest_auth_enabled": settings.GuestAuthEnabled, "email_verification_enabled": services.verifyEmailSender != nil,
 		"operator_mfa_configured": services.operatorMFA != nil,
 		"redis_configured":        redis != nil,
 	}

@@ -8,6 +8,7 @@ namespace Astra.Network;
 public sealed record BackendSession(string Id, string DisplayName, string AccessToken, string RefreshToken,
     DateTimeOffset AccessExpires)
 {
+    public bool Guest { get; init; }
     public override string ToString() => $"Backend account {Id}";
 }
 

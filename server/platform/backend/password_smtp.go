@@ -5,14 +5,41 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/smtp"
 	"time"
 )
 
+type authCodeEmail struct {
+	subject     string
+	instruction string
+	ignored     string
+}
+
+var passwordResetEmail = authCodeEmail{
+	subject:     "Astra Wanderer password reset",
+	instruction: "Enter this code in the Astra Wanderer password recovery form within 20 minutes:",
+	ignored:     "If you did not request a password reset, you may ignore this email.",
+}
+
+var verificationEmail = authCodeEmail{
+	subject:     "Astra Wanderer email verification",
+	instruction: "Enter this code in the Astra Wanderer email confirmation form within 20 minutes:",
+	ignored:     "If you did not request email verification, you may ignore this email.",
+}
+
 // NewSMTPResetSender creates a STARTTLS mail relay with standard CA and
 // hostname verification. Cleartext relays are refused before authentication.
 func NewSMTPResetSender(address, from, username, password string) (PasswordResetSender, error) {
+	return newSMTPCodeSender(address, from, username, password, passwordResetEmail)
+}
+
+func NewSMTPEmailVerificationSender(address, from, username, password string) (EmailVerificationSender, error) {
+	return newSMTPCodeSender(address, from, username, password, verificationEmail)
+}
+
+func newSMTPCodeSender(address, from, username, password string, message authCodeEmail) (func(context.Context, string, string) error, error) {
 	host, port, err := net.SplitHostPort(address)
 	sender, valid := normalizeEmail(from)
 	if err != nil || host == "" || port == "" || !valid || (username == "") != (password == "") {
@@ -45,11 +72,11 @@ func NewSMTPResetSender(address, from, username, password string) (PasswordReset
 				return err
 			}
 		}
-		return sendPasswordResetEmail(client, sender, recipient, code)
+		return sendAuthCodeEmail(client, sender, recipient, code, message)
 	}, nil
 }
 
-func sendPasswordResetEmail(client *smtp.Client, sender, recipient, code string) error {
+func sendAuthCodeEmail(client *smtp.Client, sender, recipient, code string, message authCodeEmail) error {
 	if err := client.Mail(sender); err != nil {
 		return err
 	}
@@ -60,10 +87,7 @@ func sendPasswordResetEmail(client *smtp.Client, sender, recipient, code string)
 	if err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(body, "From: %s\r\nTo: %s\r\nSubject: Astra Wanderer password reset\r\n"+
-		"MIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n"+
-		"Enter this code in the Astra Wanderer password recovery form within 20 minutes:\r\n\r\n%s\r\n\r\n"+
-		"If you did not request a password reset, you may ignore this email.\r\n", sender, recipient, code)
+	err = writeAuthCodeEmail(body, sender, recipient, code, message)
 	if err != nil {
 		return err
 	}
@@ -72,4 +96,11 @@ func sendPasswordResetEmail(client *smtp.Client, sender, recipient, code string)
 	}
 	_ = client.Quit()
 	return nil
+}
+
+func writeAuthCodeEmail(w io.Writer, sender, recipient, code string, message authCodeEmail) error {
+	_, err := fmt.Fprintf(w, "From: %s\r\nTo: %s\r\nSubject: %s\r\n"+
+		"MIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n%s\r\n\r\n%s\r\n\r\n%s\r\n",
+		sender, recipient, message.subject, message.instruction, code, message.ignored)
+	return err
 }

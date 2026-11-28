@@ -307,6 +307,7 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 		AdminOrigin: host.AdminOrigin, Logger: logger,
 		Templates: settings.catalog.Templates,
 		Rewards:   room.rewards, EffectStats: effectStats, PasswordReset: services.resetSender, UDPAuthority: room.authority, Platforms: services.platforms,
+		GuestAuthEnabled: settings.GuestAuthEnabled, VerifyEmail: services.verifyEmailSender,
 		OperatorMFA: services.operatorMFA,
 		LiveBus:     liveBus,
 		HostStartup: backend.HostStartupConfig{Source: configSource, FormatVersion: settings.Version,

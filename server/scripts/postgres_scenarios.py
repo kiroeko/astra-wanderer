@@ -134,6 +134,10 @@ def check_cluster(directory: Path, native: Path, env: dict[str, str], godot: Pat
             ))
             check_host_resources(lobby, operator_username, operator_password, lobby_process.pid, worker_process.pid)
             check_operator_routing(lobby, worker, operator_username, operator_password, postgres)
+    guest_config = host_config(directory, "guest-auth.json", guest_auth_enabled=True)
+    with game_host(exe, native, directory, env, "guest-entry", config=guest_config) as lobby:
+        with game_host(exe, native, directory, env, "guest-worker", config=guest_config) as worker:
+            subprocess.run(["dotnet", env["ASTRA_CLIENT_TEST_DLL"], "guest-account", lobby, worker], check=True, timeout=30)
     check_gameplay_rules(exe, native, directory, env)
     check_queue_recovery(exe, native, directory, env)
     check_match_confirmation(exe, native, directory, env)

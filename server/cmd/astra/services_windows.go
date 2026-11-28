@@ -25,6 +25,13 @@ func (s smtpSettings) sender() (backend.PasswordResetSender, error) {
 	return backend.NewSMTPResetSender(s.Address, s.From, s.User, s.Password)
 }
 
+func (s smtpSettings) verificationSender() (backend.EmailVerificationSender, error) {
+	if !s.Enabled {
+		return nil, nil
+	}
+	return backend.NewSMTPEmailVerificationSender(s.Address, s.From, s.User, s.Password)
+}
+
 type steamSettings struct {
 	Enabled  bool                               `json:"enabled"`
 	AppID    uint32                             `json:"app_id"`
@@ -47,10 +54,11 @@ func (s steamSettings) platforms() ([]backend.PlatformConfig, error) {
 }
 
 type externalServices struct {
-	clusterKey  string
-	operatorMFA *backend.OperatorMFA
-	resetSender backend.PasswordResetSender
-	platforms   []backend.PlatformConfig
+	clusterKey        string
+	operatorMFA       *backend.OperatorMFA
+	resetSender       backend.PasswordResetSender
+	verifyEmailSender backend.EmailVerificationSender
+	platforms         []backend.PlatformConfig
 }
 
 func (c serveSettings) externalServices() (externalServices, error) {
@@ -74,6 +82,10 @@ func (c serveSettings) externalServices() (externalServices, error) {
 		services.clusterKey = c.Host.ClusterKey
 	}
 	services.resetSender, err = c.SMTP.sender()
+	if err != nil {
+		return services, err
+	}
+	services.verifyEmailSender, err = c.SMTP.verificationSender()
 	if err != nil {
 		return services, err
 	}

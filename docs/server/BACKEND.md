@@ -109,6 +109,8 @@ python -u ./server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04 --cluste
 
 ### 账号、角色和入房
 
+游客登录、原账号升级与可选邮箱所有权验证见[玩家账号与邮箱](ACCOUNTS.md)。
+
 HTTP 使用 `/v1`。客户端注册 `POST /v1/accounts`，用 `POST /v1/sessions` 登录，再以 `Authorization: Bearer <access_token>` 调用角色和房间接口。用 `GET /v1/templates` 查询可用角色模板，用 `POST /v1/characters` 创建并用 `GET /v1/characters` 选角色。`GET /v1/rooms` 列出房间，`POST /v1/rooms` 新建房间。`POST /v1/rooms/{room}/reservations` 接受 `character_id`，返回 UDP 地址、房间 ID 和 Base64URL 票据。UDP `Join.ticket` 使用解码后的原始字节。主动离房通过 `DELETE /v1/rooms/{room}/members/{character}`，断线则沿用 UDP 重连凭证。HTTP 可用性检查使用 `/healthz` 和 `/readyz`。持久化格式见 [数据协议](DATA.md)。
 
 房主可通过 `PATCH /v1/rooms/{room}/listing` 修改大厅目录，也可由运营调用 `PATCH /v1/admin/rooms/{room}/listing`。提交 `labels` 会替换标签，空对象会清空标签。可单独提交 `unlisted` 来改变发现范围。只接受模式声明的标签。更新由当前权威宿主处理，提交后其他节点的筛选使用新目录。重新提交原建房请求仍返回原房间的当前视图。

@@ -1,0 +1,31 @@
+# 玩家账号与邮箱
+
+玩家账号、角色、存档及资产都以 PostgreSQL 中的稳定账号 ID 或角色 ID 关联。登录和绑定在通用服务端执行，玩法层使用已经授权的账号及角色。玩家 HTTP 会话仍使用相同的访问令牌、刷新令牌与 `game` 范围。[账号与角色接口](BACKEND.md#账号角色和入房)
+
+## 游客登录和转正
+
+在接收玩家登录的宿主启动 JSON 中设置 `"guest_auth_enabled": true`，默认关闭。`check-config` 和运营台「宿主配置」可查看生效状态。C# SDK 用 `CreateGuestKey()` 生成 32 字节随机凭据，以 43 个字符的不带填充 Base64URL 编码存入客户端凭据存储。服务端保存摘要。客户端以 HTTPS 发送密钥。[启动设置](CONFIGURATION.md#可选游客邮件与-steam-服务)
+
+| 请求 | 输入 | 结果 |
+| --- | --- | --- |
+| `POST /v1/sessions/guest` | `guest_key`，可选 `display_name` | HTTP 201，返回玩家会话及 `guest: true`。填写昵称时允许首次创号，省略或留空时只尝试恢复。关闭游客入口的宿主返回 `503 guest_auth_unavailable`。 |
+| `GET /v1/accounts/me` | 当前玩家访问令牌 | 游客账号带 `guest: true`。 |
+| `POST /v1/accounts/guest/upgrade` | 当前玩家访问令牌和 `guest_key`、`email`、`password` | HTTP 200，返回原账号的正式资料。已有游客会话可在游客登录入口关闭期间转正。 |
+
+SDK 的 `LoginGuestAsync` 可以在另一宿主用原密钥登录。相同密钥并发首次登录时，数据库只会创建一个账号，也不会覆盖首次保存的昵称。有效但未知的密钥在只尝试恢复时返回 401。
+
+`UpgradeGuestAsync` 在一个事务中绑定规范化邮箱、保存密码并撤销同账号其他 HTTP 游戏会话。账号 ID、当前访问及刷新令牌和原房间预留仍可使用，角色、存档及资产沿用原归属。已经签发的 UDP 凭据按房间准入和到期规则处理。旧游客凭据退出登录用途后也无法用来创建新账号。当前会话用同一密钥、邮箱和密码重试时获得同一账号。地址被占用或提交了不同的转正资料时返回 409。只持有当前访问令牌并缺少正确游客密钥的请求不能绑定。转正后通过现有邮箱和密码登录可跨设备访问原账号。
+
+## 邮箱所有权验证
+
+邮箱验证与注册、游客转正和密码登录分别调用。启用同一份 JSON 的 `smtp.enabled` 后，接收玩家请求的宿主可通过 STARTTLS 发验证邮件。普通注册和转正可以在未配置邮件服务的环境使用。验证状态只适用于当前绑定地址。
+
+| 请求 | SDK | 结果 |
+| --- | --- | --- |
+| `GET /v1/accounts/email-verification` | `EmailVerificationAsync` | `available` 表示本宿主可以发信且账号已绑定邮箱。`verified` 和可选的 `verified_at` 表示当前地址的验证状态。 |
+| `POST /v1/accounts/email-verification/requests` | `RequestEmailVerificationAsync` | 接收发送请求后返回 204。邮件由后台发送。宿主未配置邮件服务时返回 `503 email_verification_unavailable`。 |
+| `POST /v1/accounts/email-verification` | `ConfirmEmailAsync` | 提交 `{ "code": "邮件中的验证码" }`。成功为 204，无效、过期或账号不匹配时返回 `400 invalid_email_verification_code`。 |
+
+三个接口都要求当前玩家会话。每个地址的发送间隔为一分钟，验证码有效期为 20 分钟，同一账号只接受最新的一条。发件节点和确认节点可以不同。确认成功后，在验证码有效期内可以安全重试并保留首次确认时间。邮箱地址改变时旧验证码和旧确认状态立即失效。验证码和游客凭据都以摘要存储。
+
+运营账号详情对具有 `accounts.identity` 的人员展示邮箱及验证状态。游客状态可在运营账号列表查看。邮箱投递使用测试发送器验证收件人和验证码，真实 SMTP 中继由部署配置提供。[双宿主游客验收](../../server/platform/backend/guest_auth_postgres_test.go) · [跨宿主验证邮件](../../server/platform/backend/email_verification_postgres_test.go) · [Windows C# 联测](../../server/scripts/postgres_scenarios.py)

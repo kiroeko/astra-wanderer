@@ -77,10 +77,18 @@ func (s *Store) changeRole(ctx context.Context, actor Identity, target string, r
 		if err := canManageAccount(ctx, tx, actor, target); err != nil {
 			return struct{}{}, err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE accounts SET role = $1 WHERE id = $2`, role, target); err != nil {
+		result, err := tx.ExecContext(ctx, `UPDATE accounts SET role = $1 WHERE id = $2 AND (NOT guest OR $1 = 'player')`, role, target)
+		if err != nil {
 			return struct{}{}, err
 		}
-		_, err := tx.ExecContext(ctx, `UPDATE auth_sessions SET revoked_at = statement_timestamp() WHERE account_id = $1
+		changed, err := result.RowsAffected()
+		if err != nil {
+			return struct{}{}, err
+		}
+		if changed == 0 {
+			return struct{}{}, ErrConflict
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE auth_sessions SET revoked_at = statement_timestamp() WHERE account_id = $1
 			AND scope = 'operator' AND revoked_at IS NULL`, target)
 		return struct{}{}, err
 	})

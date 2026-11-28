@@ -77,14 +77,16 @@ type hostModeConfig struct {
 }
 
 type hostFeatureConfig struct {
-	Cluster          bool     `json:"cluster"`
-	CertifiedUDP     bool     `json:"certified_udp"`
-	PasswordRecovery bool     `json:"password_recovery"`
-	OperatorMFA      bool     `json:"operator_mfa"`
-	PlatformEvents   bool     `json:"platform_events"`
-	ScoreboardResets bool     `json:"scoreboard_resets"`
-	EffectJournal    bool     `json:"effect_journal"`
-	Providers        []string `json:"providers"`
+	Cluster           bool     `json:"cluster"`
+	CertifiedUDP      bool     `json:"certified_udp"`
+	PasswordRecovery  bool     `json:"password_recovery"`
+	GuestAuth         bool     `json:"guest_auth"`
+	EmailVerification bool     `json:"email_verification"`
+	OperatorMFA       bool     `json:"operator_mfa"`
+	PlatformEvents    bool     `json:"platform_events"`
+	ScoreboardResets  bool     `json:"scoreboard_resets"`
+	EffectJournal     bool     `json:"effect_journal"`
+	Providers         []string `json:"providers"`
 }
 
 type hostConfigView struct {
@@ -115,7 +117,8 @@ func (a *API) hostConfig() hostConfigView {
 			ReadTimeout: startup.ReadTimeout.String(), WriteTimeout: startup.WriteTimeout.String(),
 			IdleTimeout: startup.IdleTimeout.String(), MaxHeaderBytes: startup.MaxHeaderBytes},
 		Features: hostFeatureConfig{Cluster: a.rooms.directory != nil, CertifiedUDP: a.udpAuthority != nil,
-			PasswordRecovery: a.resetSender != nil, OperatorMFA: a.operatorMFA != nil, PlatformEvents: a.events != nil,
+			PasswordRecovery: a.resetSender != nil, GuestAuth: a.guestAuthEnabled, EmailVerification: a.emailVerificationSender != nil,
+			OperatorMFA: a.operatorMFA != nil, PlatformEvents: a.events != nil,
 			ScoreboardResets: a.scoreboardResets != nil, EffectJournal: a.effectStats != nil,
 			Providers: slices.Sorted(maps.Keys(a.platforms))},
 		CharacterTemplates: slices.Sorted(maps.Keys(a.templates)), StorageIndexes: make(map[string][]string),

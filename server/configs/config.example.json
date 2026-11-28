@@ -8,6 +8,7 @@
     "password": ""
   },
   "administrators": [],
+  "guest_auth_enabled": false,
   "redis": {
     "url": "",
     "channel": "astra:live:v1"

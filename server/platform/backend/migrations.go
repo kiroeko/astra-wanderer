@@ -113,7 +113,9 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 			r.token_hash, r.expires_at FROM accounts a LEFT JOIN operator_password_resets r ON r.account_id = a.id LIMIT 0`},
 		{"operator ACL", `SELECT a.operator_acl_key, t.template_key, t.name, t.description, t.permissions, t.revision FROM accounts a
 			LEFT JOIN operator_acl_templates t ON t.template_key = a.operator_acl_key LIMIT 0`},
-		{"account login identities", `SELECT email, username FROM accounts LIMIT 0`},
+		{"account login identities", `SELECT email, username, guest, guest_key_hash FROM accounts LIMIT 0`},
+		{"account email verification", `SELECT account_id, email, token_hash, created_at, expires_at, verified_at
+			FROM account_email_verifications LIMIT 0`},
 		{"operator invitations", `SELECT username, email, id, inviter_id, display_name, role, template_key, template_revision, mfa_required,
 			token_hash, expires_at FROM operator_invitations LIMIT 0`},
 		{"scoreboards", `SELECT b.id, b.board_key, b.name, b.sort_order, b.score_rule, b.created_at, b.reset_seconds,
@@ -151,16 +153,17 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 		{"presence subscriptions", `SELECT f.session_id, f.watcher_id, f.target_id, t.status_text, t.updated_at
 			FROM presence_follows f LEFT JOIN presence_statuses t ON t.session_id = f.session_id LIMIT 0`},
 	}
-	var liveWakeTriggers int
+	var platformTriggers int
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM pg_catalog.pg_trigger
 		WHERE NOT tgisinternal AND tgenabled IN ('O', 'A')
 		AND ((tgrelid = 'public.live_topics'::regclass AND tgname = 'astra_live_topic_wake')
 		OR (tgname = 'astra_presence_wake' AND tgrelid IN ('public.account_presence'::regclass,
-			'public.presence_statuses'::regclass, 'public.presence_follows'::regclass)))`).Scan(&liveWakeTriggers); err != nil {
-		return fmt.Errorf("check live wakeup schema: %w", err)
+			'public.presence_statuses'::regclass, 'public.presence_follows'::regclass))
+		OR (tgrelid = 'public.accounts'::regclass AND tgname = 'astra_account_email_changed'))`).Scan(&platformTriggers); err != nil {
+		return fmt.Errorf("check platform schema triggers: %w", err)
 	}
-	if liveWakeTriggers != 4 {
-		return errors.New("database is missing enabled live topic or presence wakeup triggers")
+	if platformTriggers != 5 {
+		return errors.New("database is missing enabled live wakeup or account email triggers")
 	}
 	for _, check := range checks {
 		rows, err := s.db.QueryContext(ctx, check.query)

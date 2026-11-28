@@ -23,7 +23,8 @@ function AccountProfile({ account, level, ownId, can, templates, action }) {
     <AccountStatus account={account} />
     <dl className="key-values">
       {can('accounts.identity') && account.username && <div><dt>用户名</dt><dd>{account.username}</dd></div>}
-      {can('accounts.identity') && account.email && <div><dt>邮箱</dt><dd>{account.email}</dd></div>}
+      {account.guest && <div><dt>账号类型</dt><dd>游客</dd></div>}
+      {can('accounts.identity') && account.email && <div><dt>邮箱</dt><dd>{account.email} · {account.email_verified ? '已验证' : '未验证'}</dd></div>}
       <div><dt>权限</dt><dd>{roleName[account.role] || account.role}</dd></div>
       <div><dt>创建时间</dt><dd>{formatTime(account.created_at)}</dd></div>
     </dl>
@@ -39,7 +40,7 @@ function AccountProfile({ account, level, ownId, can, templates, action }) {
       <label>时长（分钟）<input name="minutes" type="number" min="1" max="525600" defaultValue="60" required /></label>
       <label>原因<input name="reason" maxLength="150" required /></label><button className="danger">封禁账号</button>
     </form>)}
-    {canManage && can('accounts.role') && <form className="inline-form" key={account.role} onSubmit={(event) => {
+    {canManage && !account.guest && can('accounts.role') && <form className="inline-form" key={account.role} onSubmit={(event) => {
       event.preventDefault();
       const role = new FormData(event.currentTarget).get('role');
       action({ title: '更新账号权限', target: account.display_name, path: `${path}/role`, method: 'PATCH', body: { role } });
@@ -113,7 +114,7 @@ export function AccountDirectory({ level, ownId, can, templates, action, api, re
       {directory.data && <>
         <Table headers={['账号', '权限', '状态', '详情']} empty="未找到账号" rows={directory.data.accounts.map((item) =>
           <tr key={item.id} className={item.id === selected?.id ? 'selected' : undefined}>
-            <td><b>{item.display_name}</b><small className="mono identifier">{item.id}</small></td>
+            <td><b>{item.display_name}</b>{item.guest && <small>游客</small>}<small className="mono identifier">{item.id}</small></td>
             <td>{roleName[item.role] || item.role}</td><td><AccountStatus account={item} /></td>
             <td><button className="secondary" onClick={() => setSelected(item)}>查看账号</button></td>
           </tr>)} />

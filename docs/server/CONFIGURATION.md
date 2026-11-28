@@ -99,9 +99,9 @@ URL 未配置或 Redis 不可用时，宿主每 750 毫秒按需从 PostgreSQL �
 
 节点重启时使用原 `host.node`、原卷和对应的 PostgreSQL 业务库，即可重试尚未入库的意图。同一节点文件只允许一个进程使用。不同部署环境请分别设置日志目录，避免切数据库时把旧环境待交付的数据送入新库。迁移宿主时先停用旧进程并移交卷。若日志正在积压，仅备份 PostgreSQL 会漏掉已公开但尚待入库的结果。运营面板 API 提供积压、容量和最近的处理错误，Prometheus 提供 `astra_effect_journal_pending` 和 `astra_effect_journal_capacity`。[持久交付与调度](SCHEDULING.md)
 
-## 可选邮件与 Steam 服务
+## 可选游客、邮件与 Steam 服务
 
-`smtp.enabled` 和 `steam.enabled` 分别控制密码找回邮件和 Steam 平台服务。示例均为 `false`，单机启动无需外部账号。改为 `true` 时校验该服务的必填参数。省略开关时服务保持关闭。
+`guest_auth_enabled` 开启游客创建和恢复登录。`smtp.enabled` 开启玩家密码找回和邮箱验证邮件。`steam.enabled` 开启 Steam 平台服务。三个开关默认关闭。启用邮件或 Steam 时会校验对应服务参数。游客转正使用已有玩家会话和游客密钥，可以在无 SMTP 的宿主上完成。[玩家账号与邮箱](ACCOUNTS.md)
 
 SMTP 的 `address` 填主机和端口，`from` 填发件地址，中继需要支持 STARTTLS。使用认证中继时填写 `smtp.user` 和 `smtp.password`。运营账号用用户名登录和使用管理员发放的重置码都可以在没有 SMTP 时使用。
 

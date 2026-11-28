@@ -40,6 +40,8 @@ type APIOptions struct {
 	Rewards             *RewardQueue
 	EffectStats         func() outbox.Stats
 	PasswordReset       PasswordResetSender
+	GuestAuthEnabled    bool
+	VerifyEmail         EmailVerificationSender
 	UDPAuthority        *UDPAuthority
 	OperatorMFA         *OperatorMFA
 	Collections         []StorageCollection
@@ -52,29 +54,32 @@ type APIOptions struct {
 }
 
 type API struct {
-	store               *Store
-	rooms               *Rooms
-	mux                 *http.ServeMux
-	origin              string
-	logger              *slog.Logger
-	templates           map[string]CharacterTemplate
-	collections         map[string]StorageCollection
-	platforms           map[string]PlatformConfig
-	login               authLimiter
-	matcher             Matchmaker
-	rewards             *RewardQueue
-	effectStats         func() outbox.Stats
-	resetSender         PasswordResetSender
-	resetRequests       chan string
-	udpAuthority        *UDPAuthority
-	operatorMFA         *OperatorMFA
-	live                *liveHub
-	liveBus             LiveWakeBus
-	events              *PlatformEvents
-	scoreboardResets    *ScoreboardResetDispatcher
-	tournamentLifecycle *TournamentLifecycleDispatcher
-	hostStartup         HostStartupConfig
-	hostResources       *hoststats.Sampler
+	store                     *Store
+	rooms                     *Rooms
+	mux                       *http.ServeMux
+	origin                    string
+	logger                    *slog.Logger
+	templates                 map[string]CharacterTemplate
+	collections               map[string]StorageCollection
+	platforms                 map[string]PlatformConfig
+	login                     authLimiter
+	matcher                   Matchmaker
+	rewards                   *RewardQueue
+	effectStats               func() outbox.Stats
+	resetSender               PasswordResetSender
+	resetRequests             chan string
+	guestAuthEnabled          bool
+	emailVerificationSender   EmailVerificationSender
+	emailVerificationRequests chan emailVerificationRequest
+	udpAuthority              *UDPAuthority
+	operatorMFA               *OperatorMFA
+	live                      *liveHub
+	liveBus                   LiveWakeBus
+	events                    *PlatformEvents
+	scoreboardResets          *ScoreboardResetDispatcher
+	tournamentLifecycle       *TournamentLifecycleDispatcher
+	hostStartup               HostStartupConfig
+	hostResources             *hoststats.Sampler
 }
 
 type httpEndpoint func(http.ResponseWriter, *http.Request) error
@@ -105,16 +110,18 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 	api := &API{
 		store: store, rooms: rooms, mux: http.NewServeMux(), logger: options.Logger,
 		origin: options.AdminOrigin, templates: make(map[string]CharacterTemplate, len(options.Templates)),
-		collections:  make(map[string]StorageCollection, len(options.Collections)),
-		matcher:      Matchmaker{rooms: rooms, store: store, logger: options.Logger, wake: make(chan struct{}, 1)},
-		rewards:      options.Rewards,
-		effectStats:  options.EffectStats,
-		resetSender:  options.PasswordReset,
-		udpAuthority: options.UDPAuthority,
-		operatorMFA:  options.OperatorMFA,
-		live:         newLiveHub(),
-		liveBus:      options.LiveBus,
-		events:       options.Events, scoreboardResets: options.ScoreboardResets,
+		collections:             make(map[string]StorageCollection, len(options.Collections)),
+		matcher:                 Matchmaker{rooms: rooms, store: store, logger: options.Logger, wake: make(chan struct{}, 1)},
+		rewards:                 options.Rewards,
+		effectStats:             options.EffectStats,
+		resetSender:             options.PasswordReset,
+		guestAuthEnabled:        options.GuestAuthEnabled,
+		emailVerificationSender: options.VerifyEmail,
+		udpAuthority:            options.UDPAuthority,
+		operatorMFA:             options.OperatorMFA,
+		live:                    newLiveHub(),
+		liveBus:                 options.LiveBus,
+		events:                  options.Events, scoreboardResets: options.ScoreboardResets,
 		tournamentLifecycle: options.TournamentLifecycle,
 		hostStartup:         options.HostStartup,
 		hostResources:       hoststats.NewSampler(),
@@ -124,6 +131,9 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 	}
 	if api.resetSender != nil {
 		api.resetRequests = make(chan string, 64)
+	}
+	if api.emailVerificationSender != nil {
+		api.emailVerificationRequests = make(chan emailVerificationRequest, 64)
 	}
 	for _, template := range options.Templates {
 		if _, duplicate := api.templates[template.Key]; duplicate || template.Validate() != nil {
@@ -154,6 +164,8 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 	}
 	rooms.store = store
 	api.registerAccountRoutes()
+	api.registerGuestRoutes()
+	api.registerEmailVerificationRoutes()
 	api.Protect("POST /v1/events", api.submitPlatformEvent)
 	api.registerPasswordResetRoutes()
 	api.registerUDPCredentialRoutes()

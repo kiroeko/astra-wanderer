@@ -38,6 +38,7 @@ type Account struct {
 	Username    string `json:"username,omitempty"`
 	DisplayName string `json:"display_name"`
 	Role        Role   `json:"role"`
+	Guest       bool   `json:"guest,omitempty"`
 }
 
 type Identity struct {
@@ -228,11 +229,11 @@ func (s *Store) Authenticate(ctx context.Context, accessToken string) (Identity,
 		return Identity{}, ErrUnauthorized
 	}
 	var user Identity
-	err := s.db.QueryRowContext(ctx, `SELECT a.id, a.email, a.username, a.display_name, a.role, s.id, s.scope
+	err := s.db.QueryRowContext(ctx, `SELECT a.id, a.email, a.username, a.display_name, a.role, a.guest, s.id, s.scope
 		FROM auth_sessions s JOIN accounts a ON a.id = s.account_id
 		WHERE s.access_hash = $1 AND s.revoked_at IS NULL AND s.access_expires > statement_timestamp()
 		AND (a.banned_until IS NULL OR a.banned_until <= statement_timestamp())`, hash[:]).Scan(
-		&user.ID, &user.Email, &user.Username, &user.DisplayName, &user.Role, &user.SessionID, &user.Scope)
+		&user.ID, &user.Email, &user.Username, &user.DisplayName, &user.Role, &user.Guest, &user.SessionID, &user.Scope)
 	if IsMissing(err) {
 		return Identity{}, ErrUnauthorized
 	}
@@ -250,11 +251,11 @@ func (s *Store) Refresh(ctx context.Context, refreshToken string) (Session, erro
 	}
 	defer tx.Rollback()
 	var user Identity
-	err = tx.QueryRowContext(ctx, `SELECT a.id, a.email, a.username, a.display_name, a.role, s.id, s.scope
+	err = tx.QueryRowContext(ctx, `SELECT a.id, a.email, a.username, a.display_name, a.role, a.guest, s.id, s.scope
 		FROM auth_sessions s JOIN accounts a ON a.id = s.account_id
 		WHERE s.refresh_hash = $1 AND s.revoked_at IS NULL AND s.refresh_expires > statement_timestamp()
 		AND (a.banned_until IS NULL OR a.banned_until <= statement_timestamp()) FOR UPDATE OF a`, hash[:]).Scan(
-		&user.ID, &user.Email, &user.Username, &user.DisplayName, &user.Role, &user.SessionID, &user.Scope)
+		&user.ID, &user.Email, &user.Username, &user.DisplayName, &user.Role, &user.Guest, &user.SessionID, &user.Scope)
 	if IsMissing(err) {
 		return Session{}, ErrUnauthorized
 	}
@@ -288,6 +289,18 @@ func (s *Store) Refresh(ctx context.Context, refreshToken string) (Session, erro
 func (s *Store) Logout(ctx context.Context, user Identity) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE auth_sessions SET revoked_at = statement_timestamp()
 		WHERE account_id = $1 AND id = $2 AND revoked_at IS NULL`, user.ID, user.SessionID)
+	return err
+}
+
+// Lock the session after the account so sensitive changes serialize with
+// refresh and do not accept a session that has already logged out.
+func lockGameSession(ctx context.Context, tx *sql.Tx, user Identity) error {
+	var id string
+	err := tx.QueryRowContext(ctx, `SELECT id FROM auth_sessions WHERE id = $1 AND account_id = $2 AND scope = 'game'
+		AND revoked_at IS NULL AND access_expires > statement_timestamp() FOR UPDATE`, user.SessionID, user.ID).Scan(&id)
+	if IsMissing(err) {
+		return ErrUnauthorized
+	}
 	return err
 }
 

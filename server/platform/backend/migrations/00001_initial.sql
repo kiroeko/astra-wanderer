@@ -37,6 +37,8 @@ CREATE TABLE accounts (
     username VARCHAR(32) COLLATE "C" NOT NULL DEFAULT '' CHECK (username = '' OR username ~ '^[a-z0-9_.-]{3,32}$'),
     display_name VARCHAR(32) NOT NULL,
     password_hash BYTEA NOT NULL CHECK (octet_length(password_hash) <= 128),
+    guest_key_hash BYTEA UNIQUE CHECK (octet_length(guest_key_hash) = 32),
+    guest BOOLEAN GENERATED ALWAYS AS (guest_key_hash IS NOT NULL AND email = '') STORED,
     operator_mfa_required BOOLEAN NOT NULL DEFAULT FALSE,
     operator_password_failures SMALLINT NOT NULL DEFAULT 0 CHECK (operator_password_failures BETWEEN 0 AND 255),
     operator_password_window TIMESTAMPTZ(6) NULL,
@@ -47,13 +49,35 @@ CREATE TABLE accounts (
     created_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
     FOREIGN KEY (operator_acl_key) REFERENCES operator_acl_templates(template_key),
     CHECK (role IN ('player', 'moderator', 'operator', 'admin')),
-    CHECK (email <> '' OR username <> '')
+    CHECK (email <> '' OR username <> '' OR guest),
+    CHECK (NOT guest OR (role = 'player' AND username = '' AND octet_length(password_hash) = 0))
 );
 CREATE UNIQUE INDEX accounts_login_email ON accounts (email) WHERE email <> '';
 CREATE UNIQUE INDEX accounts_login_username ON accounts (username) WHERE username <> '';
 CREATE INDEX accounts_staff ON accounts (role, id);
 CREATE INDEX accounts_creation_order ON accounts (created_at, id);
 CREATE INDEX accounts_operator_acl_key_fk_idx ON accounts (operator_acl_key);
+
+CREATE TABLE account_email_verifications (
+    account_id VARCHAR(64) COLLATE "C" PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+    email VARCHAR(254) COLLATE "C" NOT NULL CHECK (email <> '' AND octet_length(email) = char_length(email)),
+    token_hash BYTEA NOT NULL UNIQUE CHECK (octet_length(token_hash) = 32),
+    created_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
+    expires_at TIMESTAMPTZ(6) NOT NULL,
+    verified_at TIMESTAMPTZ(6) NULL
+);
+CREATE INDEX account_email_verifications_expiry ON account_email_verifications (expires_at, account_id) WHERE verified_at IS NULL;
+
+-- +goose StatementBegin
+CREATE FUNCTION astra_clear_email_verification() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    DELETE FROM account_email_verifications WHERE account_id = NEW.id;
+    RETURN NEW;
+END;
+$$;
+-- +goose StatementEnd
+CREATE TRIGGER astra_account_email_changed AFTER UPDATE OF email ON accounts
+    FOR EACH ROW WHEN (OLD.email IS DISTINCT FROM NEW.email) EXECUTE FUNCTION astra_clear_email_verification();
 
 CREATE TABLE auth_sessions (
     id VARCHAR(64) COLLATE "C" PRIMARY KEY CHECK (octet_length(id) = char_length(id)),

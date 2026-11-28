@@ -520,6 +520,7 @@ function HostConfig({ api }) {
     ] : []),
     ['数据库连接池上限', report.database_max_connections],
     ['集群', report.features.cluster], ['运营验证器', report.features.operator_mfa], ['邮件找回', report.features.password_recovery],
+    ['游客登录', report.features.guest_auth], ['邮箱验证', report.features.email_verification],
     ['平台供应器', report.features.providers?.join('、') || '—'],
     ...(network && report.features.cluster ? [
       ['选址地区', report.placement.region || '未设置'],
