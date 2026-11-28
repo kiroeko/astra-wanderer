@@ -1,10 +1,13 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Badge, Card, Table } from './OperatorUI.jsx';
+import { StorageCollectionGrants } from './StorageCollectionGrants.jsx';
+import { OperatorStorageImport } from './OperatorStorageImport.jsx';
 
 const base = '/v1/admin/storage';
 const emptyFilters = { collection: '', owner_id: '', key: '', index: '', comparison: '', value: '', min: '', max: '' };
 const readLabels = ['继承集合', '仅账号本人', '仅服务端'];
 const keyPattern = '[A-Za-z0-9_.\\u002d]+';
+const systemOwner = '@system';
 const objectID = ({ collection, owner_id, key }) => `${collection}/${owner_id}/${key}`;
 const objectPath = ({ collection, owner_id, key }) =>
   `${base}/objects/${[collection, owner_id, key].map(encodeURIComponent).join('/')}`;
@@ -45,7 +48,7 @@ function CollectionSelect({ value, onChange, collections, required = false }) {
   </select></label>;
 }
 
-function StorageFilters({ filters, change, collections, onSearch, busy }) {
+function StorageFilters({ filters, change, collections, onSearch, busy, systemAccess }) {
   const definition = collections.find(({ key }) => key === filters.collection);
   const indexes = definition?.indexes ?? [];
   const index = indexes.find(({ name }) => name === filters.index);
@@ -56,7 +59,7 @@ function StorageFilters({ filters, change, collections, onSearch, busy }) {
     <div className="storage-fields">
       <CollectionSelect value={filters.collection} collections={collections}
         onChange={(collection) => change({ collection, index: '', comparison: '', value: '', min: '', max: '' })} />
-      <label>账号 ID<input value={filters.owner_id} pattern={keyPattern} maxLength={64}
+      <label>拥有者<input value={filters.owner_id} pattern={systemAccess ? `${keyPattern}|@system` : keyPattern} maxLength={64}
         onChange={(event) => change({ owner_id: event.target.value })} /></label>
       {indexes.length > 0 && <label>查询方式<select aria-label="查询方式" value={filters.index}
         onChange={(event) => change({ index: event.target.value, comparison: '', value: '', min: '', max: '' })}>
@@ -87,28 +90,31 @@ function StorageFilters({ filters, change, collections, onSearch, busy }) {
   </form>;
 }
 
-function StorageEditor({ editor, collections, update, onSubmit, cancel, conflicted }) {
+function StorageEditor({ editor, collections, update, onSubmit, cancel, conflicted, policyAccess }) {
   const creating = editor.mode === 'create';
   const deleting = editor.mode === 'delete';
+  const system = editor.owner_id === systemOwner;
   return <form className="storage-editor" onSubmit={onSubmit}>
     {creating && <div className="storage-fields">
       <CollectionSelect value={editor.collection} collections={collections} required onChange={(collection) => update({ collection })} />
-      <label>拥有者账号 ID<input value={editor.owner_id} required pattern={keyPattern} maxLength={64}
-        onChange={(event) => update({ owner_id: event.target.value })} /></label>
+      {!system && <label>拥有者账号 ID<input value={editor.owner_id} required pattern={keyPattern} maxLength={64}
+        onChange={(event) => update({ owner_id: event.target.value })} /></label>}
+      <label className="storage-checkbox"><input type="checkbox" checked={system}
+        onChange={(event) => update({ owner_id: event.target.checked ? systemOwner : '' })} />系统对象</label>
       <label>新对象键<input value={editor.key} required pattern={keyPattern} maxLength={64}
         onChange={(event) => update({ key: event.target.value })} /></label>
     </div>}
     {!deleting && <>
       <label>存档 JSON<textarea aria-label="存档 JSON" className="mono" value={editor.raw} required rows={12}
         spellCheck={false} onChange={(event) => update({ raw: event.target.value })} /></label>
-      <div className="storage-fields">
+      {policyAccess && !system && <div className="storage-fields">
         <label>玩家读取权限<select aria-label="玩家读取权限" value={editor.read_access}
           onChange={(event) => update({ read_access: Number(event.target.value) })}>
           {readLabels.map((label, value) => <option key={label} value={value}>{label}</option>)}
         </select></label>
         <label className="storage-checkbox"><input type="checkbox" checked={editor.server_write_only}
           onChange={(event) => update({ server_write_only: event.target.checked })} />限制为服务端写入</label>
-      </div>
+      </div>}
     </>}
     <label>操作原因<input value={editor.reason} onChange={(event) => update({ reason: event.target.value })} required maxLength={320} /></label>
     <div className="button-row"><button className={deleting ? 'danger' : 'primary'} disabled={conflicted}>
@@ -118,7 +124,7 @@ function StorageEditor({ editor, collections, update, onSubmit, cancel, conflict
   </form>;
 }
 
-export function StoragePanel({ api, writable, deletable, action, refreshKey }) {
+export function StoragePanel({ api, manageGrants, importEnabled, action, refreshKey }) {
   const [collections, setCollections] = useState([]);
   const [collectionError, setCollectionError] = useState('');
   const [filters, setFilters] = useState(emptyFilters);
@@ -133,7 +139,10 @@ export function StoragePanel({ api, writable, deletable, action, refreshKey }) {
   const detailVersion = useRef(0);
   const detailPanel = useRef(null);
   const creating = editor?.mode === 'create';
-  const selectedID = detail ? objectID(detail.ref) : creating ? 'create' : '';
+  const detailAccess = collections.find(({ key }) => key === detail?.ref.collection);
+  const creatable = collections.filter(({ can_create }) => can_create);
+  const writeCollections = collections.filter(({ can_update }) => can_update);
+  const selectedID = detail && detailAccess ? objectID(detail.ref) : creating ? 'create' : '';
 
   useEffect(() => {
     let active = true;
@@ -210,7 +219,8 @@ export function StoragePanel({ api, writable, deletable, action, refreshKey }) {
 
   function startCreate() {
     closeDetail();
-    setEditor({ mode: 'create', collection: search.collection || '', owner_id: search.owner_id || '', key: '',
+    setEditor({ mode: 'create', collection: creatable.some(({ key }) => key === search.collection) ? search.collection : '',
+      owner_id: search.owner_id || '', key: '',
       raw: '{}', reason: '', read_access: 0, server_write_only: false });
   }
 
@@ -249,7 +259,9 @@ export function StoragePanel({ api, writable, deletable, action, refreshKey }) {
       } catch { setEditError('存档内容必须是有效的 JSON 对象。'); return; }
       const metadata = { revision, reason };
       const previous = detail?.object?.policy || { read_access: 0, server_write_only: false };
-      if (editor.read_access !== previous.read_access || editor.server_write_only !== previous.server_write_only) {
+      if (creating && owner_id === systemOwner) {
+        metadata.policy = { read_access: 2, server_write_only: true };
+      } else if ((creating || detailAccess?.can_create) && (editor.read_access !== previous.read_access || editor.server_write_only !== previous.server_write_only)) {
         metadata.policy = { read_access: editor.read_access, server_write_only: editor.server_write_only };
       }
       // Embed the original input so large integers and decimals retain their exact text.
@@ -273,23 +285,28 @@ export function StoragePanel({ api, writable, deletable, action, refreshKey }) {
     });
   }
 
-  const activeEditor = editor && (editor.mode === 'delete' ? deletable : writable);
+  const activeEditor = editor && (editor.mode === 'delete' ? detailAccess?.can_delete : creating ? creatable.length > 0 : detailAccess?.can_update);
   return <div className={selectedID ? 'split' : ''}>
-    <Card title="玩家存档" action={writable && <button className="secondary" disabled={!collections.length} onClick={startCreate}>新建存档</button>}>
+    <div>
+    <Card title="存档对象" action={creatable.length > 0 && <button className="secondary" onClick={startCreate}>新建存档</button>}>
       <StorageFilters filters={filters} change={(change) => setFilters((current) => ({ ...current, ...change }))}
-        collections={collections} onSearch={runSearch} busy={page.busy} />
+        collections={collections} onSearch={runSearch} busy={page.busy} systemAccess={creatable.length > 0} />
+      {importEnabled && writeCollections.length > 0 && <OperatorStorageImport api={api} collections={writeCollections}
+        onImported={() => { loadPage(search); if (detail) inspect(detail.ref); }} />}
       {(collectionError || searchError || page.error) && <div className="details">
         <p className="notice error" role="alert">{collectionError || searchError || page.error}</p></div>}
-      <Table headers={['存档', '账号 ID', '操作']} empty={page.busy ? '正在读取存档…' : '暂无匹配存档'} rows={page.objects.map((object) =>
+      <Table headers={['存档', '拥有者', '操作']} empty={page.busy ? '正在读取存档…' : '暂无匹配存档'} rows={page.objects.map((object) =>
         <tr key={objectID(object)} className={selectedID === objectID(object) ? 'selected' : ''}>
           <td className="storage-row-key"><strong>{object.key}</strong><small>{object.collection}</small></td>
-          <td><span className="mono identifier">{object.owner_id}</span></td>
+          <td><span className="mono identifier">{object.owner_id === systemOwner ? '系统' : object.owner_id}</span></td>
           <td><button className="secondary" onClick={() => inspect(object)} aria-label={`查看 ${objectID(object)}`}>查看</button></td>
         </tr>)} />
       {page.next && <div className="details storage-pagination">
         <button className="secondary" disabled={page.busy} onClick={() => loadPage(search, page.next)}>加载下一页</button>
       </div>}
     </Card>
+    {manageGrants && <StorageCollectionGrants api={api} collections={collections} action={action} refreshKey={refreshKey} />}
+    </div>
     {selectedID && <div ref={detailPanel} tabIndex={-1}>
       <Card title={creating ? '新建存档' : '存档详情'} action={<button className="secondary" onClick={closeDetail}>关闭</button>}>
         <div className="details storage-detail">
@@ -309,13 +326,14 @@ export function StoragePanel({ api, writable, deletable, action, refreshKey }) {
           {detail?.error && <><p className="notice error" role="alert">{detail.error}</p>
             <button className="secondary" onClick={() => inspect(detail.ref)}>重新读取</button></>}
           {detail && !detail.object && !detail.error && <p role="status">正在读取存档…</p>}
-          {activeEditor ? <StorageEditor editor={editor} collections={collections} update={updateEditor}
+          {activeEditor ? <StorageEditor editor={editor} collections={creatable} update={updateEditor}
+            policyAccess={creating || detailAccess?.can_create}
             onSubmit={mutate} cancel={creating ? closeDetail : cancelEdit} conflicted={Boolean(conflict)} />
             : detail?.object && <>
               <pre className="storage-json" aria-label="存档 JSON">{detail.raw}</pre>
               <div className="button-row">
-                {writable && <button className="primary" onClick={() => startEdit('edit')}>编辑存档</button>}
-                {deletable && <button className="danger" onClick={() => startEdit('delete')}>删除存档</button>}
+                {detailAccess?.can_update && <button className="primary" onClick={() => startEdit('edit')}>编辑存档</button>}
+                {detailAccess?.can_delete && <button className="danger" onClick={() => startEdit('delete')}>删除存档</button>}
               </div>
             </>}
         </div>

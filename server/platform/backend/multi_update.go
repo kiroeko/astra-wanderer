@@ -171,6 +171,9 @@ func (plan *multiUpdatePlan) prepareStorage() error {
 		}
 		ref := write.objectRef()
 		plan.targets = append(plan.targets, storageBatchTarget{ref: ref, inputIndex: i})
+		if write.Owner == SystemStorageOwner {
+			continue
+		}
 		if write.Revision == "" {
 			plan.exclusiveAccounts = append(plan.exclusiveAccounts, write.Owner)
 		} else {
@@ -182,7 +185,9 @@ func (plan *multiUpdatePlan) prepareStorage() error {
 			return ErrInvalid
 		}
 		plan.targets = append(plan.targets, storageBatchTarget{ref: deletion.StorageObjectRef, inputIndex: len(request.Writes) + i})
-		plan.sharedAccounts = append(plan.sharedAccounts, deletion.Owner)
+		if deletion.Owner != SystemStorageOwner {
+			plan.sharedAccounts = append(plan.sharedAccounts, deletion.Owner)
+		}
 	}
 	if err := sortStorageTargets(plan.targets); err != nil {
 		return err

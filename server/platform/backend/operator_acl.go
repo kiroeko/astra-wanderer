@@ -34,6 +34,8 @@ var operatorRules = map[string]Role{
 	"segments.read": Operator,
 	"runtime.read":  Operator, "runtime.write": Operator,
 	"storage.read": Operator, "storage.write": Admin, "storage.delete": Admin,
+	storageImportPermission: Admin,
+	scopedStoragePermission: Moderator, storageGrantsPermission: Admin,
 	"announcements.read": Operator, "announcements.send": Admin,
 	"notifications.read": Operator, "notifications.delete": Admin,
 	"acl.manage":             Admin,

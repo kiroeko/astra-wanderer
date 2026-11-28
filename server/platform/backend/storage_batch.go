@@ -18,7 +18,11 @@ type StorageObjectRef struct {
 }
 
 func (ref StorageObjectRef) valid() bool {
-	return ValidKey(ref.Collection, 48) && ValidKey(ref.Owner, 64) && ValidKey(ref.Key, 64)
+	return ValidKey(ref.Collection, 48) && validStorageOwner(ref.Owner) && ValidKey(ref.Key, 64)
+}
+
+func validStorageOwner(owner string) bool {
+	return owner == SystemStorageOwner || ValidKey(owner, 64)
 }
 
 type StorageWriteRequest struct {
@@ -115,7 +119,7 @@ func (s *Store) putStorageObjects(ctx context.Context, inputs []StorageWriteRequ
 	var createOwners []string
 	for i, input := range inputs {
 		targets[i] = storageBatchTarget{input.objectRef(), i}
-		if input.Revision == "" {
+		if input.Revision == "" && input.Owner != SystemStorageOwner {
 			createOwners = append(createOwners, input.Owner)
 		}
 	}
@@ -226,16 +230,18 @@ func sortStorageTargets(targets []storageBatchTarget) error {
 }
 
 func lockStorageBatch(ctx context.Context, tx *sql.Tx, targets []storageBatchTarget) error {
-	previous := ""
-	for _, target := range targets {
-		collection := target.ref.Collection
-		if collection == previous {
-			continue
+	for first := 0; first < len(targets); {
+		collection := targets[first].ref.Collection
+		system := targets[first].ref.Owner == SystemStorageOwner
+		next := first + 1
+		for ; next < len(targets) && targets[next].ref.Collection == collection; next++ {
+			system = system || targets[next].ref.Owner == SystemStorageOwner
 		}
-		if err := lockStorageScope(ctx, tx, collection, false); err != nil {
+		// System objects have no account row to serialize quota checks.
+		if err := lockStorageScope(ctx, tx, collection, system); err != nil {
 			return err
 		}
-		previous = collection
+		first = next
 	}
 	return nil
 }

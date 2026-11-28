@@ -29,7 +29,7 @@ const navigation = [
   ['announcements', '公告', Megaphone, ['announcements.read']],
   ['notifications', '玩家通知', Inbox, ['notifications.read']],
   ['purchases', '渠道订单', ReceiptText, ['purchases.read']],
-  ['storage', '存档', Database, ['storage.read']],
+  ['storage', '存档', Database, ['storage.read', 'storage.moderate']],
   ['seasons', '排位赛季', CalendarDays, ['seasons.read']], ['tournaments', '活动赛事', Swords, ['tournaments.read']],
   ['rankings', '榜单', Trophy, ['rankings.read']],
   ['configs', '运营配置', SlidersHorizontal, ['configs.read', 'runtime.read']],
@@ -651,6 +651,7 @@ const permissionNames = {
   'notes.read': '查看客服备注', 'notes.write': '添加客服备注', 'notes.delete': '删除客服备注',
   'chat.read': '查看聊天历史', 'chat.delete': '移除聊天消息', 'chat.private': '审核指定私聊', 'chat.purge': '按时间清理聊天消息',
   'storage.read': '读取玩家存档', 'storage.write': '写入玩家存档', 'storage.delete': '删除玩家存档',
+  'storage.moderate': '管理获授权的存档集合', 'storage.grants': '授予或撤销存档集合权限', 'storage.import': '批量导入存档',
   'announcements.read': '查看运营公告', 'announcements.send': '发布运营公告',
   'notifications.read': '查看玩家通知', 'notifications.delete': '删除玩家通知',
   'purchases.read': '查询渠道订单',
@@ -891,7 +892,8 @@ function Console({ session, logout, api }) {
         {tab === 'rankings' && <OperatorRankings api={api} modes={modes} writable={can('rankings.write')} deletable={can('rankings.delete')}
           action={openConfirmation} refreshKey={assetRefresh} />}
         {tab === 'host-config' && <HostConfig api={api} />}
-        {tab === 'storage' && <StoragePanel api={api} writable={can('storage.write')} deletable={can('storage.delete')}
+        {tab === 'storage' && <StoragePanel api={api} manageGrants={can('storage.grants')}
+          importEnabled={(can('storage.import') && can('storage.write')) || can('storage.moderate')}
           action={openConfirmation} refreshKey={assetRefresh} />}
         {tab === 'host-resources' && <HostResources api={api} canPlace={can('nodes.placement')} canProfile={can('hosts.profile')}
           action={openConfirmation} refreshKey={assetRefresh} />}

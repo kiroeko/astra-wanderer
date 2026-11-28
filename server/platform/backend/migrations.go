@@ -110,7 +110,9 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 		{"analytics", `SELECT e.sequence, e.event_key, e.mode_key, e.room_id, e.account_id, e.properties, e.recorded_at
 			FROM analytics_events e JOIN analytics_event_kinds k ON k.kind = e.kind LIMIT 0`},
 		{"room directory publication", `SELECT room_id FROM room_listings LIMIT 0`},
+		{"system storage ownership", `SELECT account_owner_id, read_access, server_write_only FROM storage_objects LIMIT 0`},
 		{"operator storage receipts", `SELECT actor_id, request_key, payload_hash, result_revision FROM operator_storage_receipts LIMIT 0`},
+		{"operator collection grants", `SELECT actor_id, collection_key FROM operator_storage_collection_grants LIMIT 0`},
 		{"operator MFA", `SELECT a.operator_mfa_required, f.seed, f.enabled, f.last_counter, f.failed_attempts, f.attempt_until,
 			f.challenge_hash, f.credential_hash, f.challenge_expires, c.code_hash FROM accounts a
 			LEFT JOIN operator_factors f ON f.account_id = a.id LEFT JOIN operator_recovery_codes c ON c.account_id = f.account_id LIMIT 0`},

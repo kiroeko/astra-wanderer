@@ -48,7 +48,11 @@ func (a *API) authorizeOperator(ctx context.Context, user Identity, permission s
 
 func (a *API) registerOperatorACL() {
 	a.operatorSession("GET /v1/admin/access", func(w http.ResponseWriter, r *http.Request, user Identity) error {
-		access, err := a.store.readOperatorAccess(r.Context(), user)
+		rights, err := operatorStorageAccess(r.Context(), a.store.db, user)
+		access := rights.access
+		if err == nil && len(rights.scopes) == 0 {
+			access.Permissions = slices.DeleteFunc(access.Permissions, func(key string) bool { return key == scopedStoragePermission })
+		}
 		return Respond(w, access, err)
 	})
 	a.operatorSession("GET /v1/admin/modes", func(w http.ResponseWriter, _ *http.Request, _ Identity) error {

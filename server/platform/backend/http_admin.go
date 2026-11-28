@@ -54,6 +54,7 @@ func (a *API) registerAdminRoutes() {
 	a.registerHostPlacement()
 	a.registerOperatorStorageReads()
 	a.registerOperatorStorageWrites()
+	a.registerOperatorStorageImport()
 	a.registerAnnouncementRoutes()
 	a.registerOperatorNotificationRoutes()
 	a.registerOperatorRankingRoutes()

@@ -12,6 +12,8 @@ const messages = {
   conflict: '请求与现有记录冲突，请核对当前状态。',
   busy: '请求较多，请稍后再试。',
   account_export_too_large: '账号数据超出单次导出的大小上限。',
+  storage_import_too_large: '存档文件超出单次导入的大小或行数上限。',
+  storage_import_invalid: '请检查存档文件格式。',
   timeout: '服务未在规定时间内响应。',
   invalid_reset_code: '重置码无效或已过期。',
   last_login_identity: '此账号需要保留至少一种登录方式。',
@@ -74,8 +76,9 @@ async function send(path, { token, method = 'GET', body, rawBody, requestKey, re
   if (result.ok && path === '/v1/admin/config-definitions') return configDefinitions(await result.text());
   const data = await result.json().catch(() => null);
   if (!result.ok || data === null) {
-    const detail = path === '/v1/admin/configs' && method === 'POST' && data?.code === 'invalid' &&
-      typeof data.message === 'string' ? data.message : undefined;
+    const safeDetail = path === '/v1/admin/configs' && method === 'POST' && data?.code === 'invalid' ||
+      ['/v1/admin/storage/import/preview', '/v1/admin/storage/import'].includes(path) && data?.code === 'storage_import_invalid';
+    const detail = safeDetail && typeof data.message === 'string' ? data.message : undefined;
     throw new ApiError(result.status, data?.code, detail);
   }
   return data;

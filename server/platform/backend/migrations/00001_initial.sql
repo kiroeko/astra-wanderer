@@ -236,6 +236,7 @@ CREATE INDEX presence_expiry ON account_presence (expires_at);
 CREATE TABLE storage_objects (
     collection_key VARCHAR(48) COLLATE "C" NOT NULL CHECK (octet_length(collection_key) = char_length(collection_key)),
     owner_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(owner_id) = char_length(owner_id)),
+    account_owner_id VARCHAR(64) COLLATE "C" GENERATED ALWAYS AS (NULLIF(owner_id, '@system')) STORED,
     object_key VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(object_key) = char_length(object_key)),
     format_version BIGINT NOT NULL CHECK (format_version BETWEEN 0 AND 4294967295),
     revision VARCHAR(26) COLLATE "C" NOT NULL CHECK (octet_length(revision) = char_length(revision)),
@@ -243,10 +244,12 @@ CREATE TABLE storage_objects (
     read_access SMALLINT NOT NULL DEFAULT 0 CHECK (read_access BETWEEN 0 AND 255),
     server_write_only BOOLEAN NOT NULL DEFAULT FALSE,
     PRIMARY KEY (collection_key, owner_id, object_key),
-    FOREIGN KEY (owner_id) REFERENCES accounts(id) ON DELETE CASCADE,
-    CHECK (read_access <= 2)
+    FOREIGN KEY (account_owner_id) REFERENCES accounts(id) ON DELETE CASCADE,
+    CHECK (read_access <= 2),
+    CHECK (owner_id <> '@system' OR (read_access = 2 AND server_write_only))
 );
-CREATE INDEX storage_objects_owner_id_fk_idx ON storage_objects (owner_id, collection_key, object_key);
+CREATE INDEX storage_objects_account_owner_fk_idx ON storage_objects (account_owner_id) WHERE account_owner_id IS NOT NULL;
+CREATE INDEX storage_objects_owner_lookup ON storage_objects (owner_id, collection_key, object_key);
 CREATE INDEX storage_objects_key_lookup ON storage_objects (object_key, collection_key, owner_id);
 
 CREATE TABLE account_save_slots (
@@ -295,6 +298,13 @@ CREATE TABLE operator_storage_receipts (
     PRIMARY KEY (actor_id, request_key),
     FOREIGN KEY (actor_id) REFERENCES accounts(id) ON DELETE CASCADE
 );
+
+CREATE TABLE operator_storage_collection_grants (
+    actor_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    collection_key VARCHAR(48) COLLATE "C" NOT NULL REFERENCES storage_index_scopes(collection_key),
+    PRIMARY KEY (actor_id, collection_key)
+);
+CREATE INDEX operator_storage_collection_grants_collection ON operator_storage_collection_grants (collection_key);
 
 CREATE TABLE world_states (
     id VARCHAR(64) COLLATE "C" PRIMARY KEY CHECK (octet_length(id) = char_length(id)),

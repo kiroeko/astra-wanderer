@@ -35,11 +35,18 @@ type operatorStorageCollection struct {
 	Key            string         `json:"key"`
 	PublicRead     bool           `json:"public_read"`
 	ClientWritable bool           `json:"client_writable"`
+	CanCreate      bool           `json:"can_create"`
+	CanUpdate      bool           `json:"can_update"`
+	CanDelete      bool           `json:"can_delete"`
 	Indexes        []StorageIndex `json:"indexes"`
 }
 
-func (a *API) operatorStorageCollections(ctx context.Context) ([]operatorStorageCollection, error) {
-	keys := slices.Sorted(maps.Keys(a.collections))
+func (a *API) readableStorageCollections(rights operatorStorageRights) []string {
+	return slices.DeleteFunc(slices.Sorted(maps.Keys(a.collections)), func(key string) bool { return !rights.canRead(key) })
+}
+
+func (a *API) operatorStorageCollections(ctx context.Context, rights operatorStorageRights) ([]operatorStorageCollection, error) {
+	keys := a.readableStorageCollections(rights)
 	rows, err := a.store.db.QueryContext(ctx, `SELECT collection_key, index_name, json_path, value_kind, object_filter
 		FROM storage_index_definitions WHERE collection_key = ANY($1) ORDER BY collection_key, index_name`, keys)
 	if err != nil {
@@ -72,7 +79,8 @@ func (a *API) operatorStorageCollections(ctx context.Context) ([]operatorStorage
 			registered = []StorageIndex{}
 		}
 		result = append(result, operatorStorageCollection{
-			Key: key, PublicRead: collection.PublicRead, ClientWritable: collection.ClientWritable, Indexes: registered,
+			Key: key, PublicRead: collection.PublicRead, ClientWritable: collection.ClientWritable,
+			CanCreate: rights.canCreate(), CanUpdate: rights.canUpdate(key), CanDelete: rights.canDelete(), Indexes: registered,
 		})
 	}
 	return result, nil
@@ -111,9 +119,9 @@ func parseOperatorStorageCursor(filter StorageObjectRef, cursor string) (Storage
 	return last, nil
 }
 
-func (a *API) listOperatorStorage(ctx context.Context, filter, last StorageObjectRef, limit int) (operatorStoragePage, error) {
+func (a *API) listOperatorStorage(ctx context.Context, rights operatorStorageRights, filter, last StorageObjectRef, limit int) (operatorStoragePage, error) {
 	where := "collection_key = ANY($1)"
-	args := []any{slices.Sorted(maps.Keys(a.collections))}
+	args := []any{a.readableStorageCollections(rights)}
 	bind := func(value any) string {
 		args = append(args, value)
 		return fmt.Sprintf("$%d", len(args))
@@ -123,6 +131,9 @@ func (a *API) listOperatorStorage(ctx context.Context, filter, last StorageObjec
 	}
 	if filter.Owner != "" {
 		where += " AND owner_id = " + bind(filter.Owner)
+	}
+	if !rights.canReadSystem() {
+		where += " AND owner_id <> " + bind(SystemStorageOwner)
 	}
 	if filter.Key != "" {
 		where += " AND object_key = " + bind(filter.Key)
@@ -168,27 +179,43 @@ func operatorStorageParameters(r *http.Request, keys ...string) (url.Values, err
 }
 
 func (a *API) registerOperatorStorageReads() {
-	a.operator("GET /v1/admin/storage/collections", "storage.read", func(w http.ResponseWriter, r *http.Request, _ Identity) error {
-		collections, err := a.operatorStorageCollections(r.Context())
+	read := func(pattern string, handle func(http.ResponseWriter, *http.Request, operatorStorageRights) error) {
+		a.operatorSession(pattern, func(w http.ResponseWriter, r *http.Request, actor Identity) error {
+			rights, err := operatorStorageAccess(r.Context(), a.store.db, actor)
+			if err != nil {
+				return err
+			}
+			if !rights.canOpen() {
+				return ErrForbidden
+			}
+			return handle(w, r, rights)
+		})
+	}
+	read("GET /v1/admin/storage/collections", func(w http.ResponseWriter, r *http.Request, rights operatorStorageRights) error {
+		collections, err := a.operatorStorageCollections(r.Context(), rights)
 		return Respond(w, struct {
 			Collections []operatorStorageCollection `json:"collections"`
 		}{collections}, err)
 	})
-	a.operator("GET /v1/admin/storage/objects", "storage.read", a.operatorStorageList)
-	a.operator("GET /v1/admin/storage/objects/{collection}/{owner}/{key}", "storage.read", a.operatorStorageDetail)
-	a.operator("POST /v1/admin/storage/{collection}/query", "storage.read", a.operatorStorageQuery)
+	read("GET /v1/admin/storage/objects", a.operatorStorageList)
+	read("GET /v1/admin/storage/objects/{collection}/{owner}/{key}", a.operatorStorageDetail)
+	read("POST /v1/admin/storage/{collection}/query", a.operatorStorageQuery)
+	a.registerOperatorStorageGrants()
 }
 
-func (a *API) operatorStorageList(w http.ResponseWriter, r *http.Request, _ Identity) error {
+func (a *API) operatorStorageList(w http.ResponseWriter, r *http.Request, rights operatorStorageRights) error {
 	values, err := operatorStorageParameters(r, "collection", "owner_id", "key", "after", "limit")
 	if err != nil {
 		return err
 	}
 	filter := StorageObjectRef{Collection: values.Get("collection"), Owner: values.Get("owner_id"), Key: values.Get("key")}
 	if filter.Collection != "" && !ValidKey(filter.Collection, 48) ||
-		filter.Owner != "" && !ValidKey(filter.Owner, 64) ||
+		filter.Owner != "" && filter.Owner != SystemStorageOwner && !ValidKey(filter.Owner, 64) ||
 		filter.Key != "" && !ValidKey(filter.Key, 64) {
 		return ErrInvalid
+	}
+	if filter.Collection != "" && !rights.canRead(filter.Collection) || filter.Owner == SystemStorageOwner && !rights.canReadSystem() {
+		return ErrForbidden
 	}
 	if _, found := a.collections[filter.Collection]; filter.Collection != "" && !found {
 		return ErrNotFound
@@ -209,12 +236,18 @@ func (a *API) operatorStorageList(w http.ResponseWriter, r *http.Request, _ Iden
 		if _, found := a.collections[last.Collection]; !found {
 			return ErrInvalid
 		}
+		if !rights.canReadOwner(last.Collection, last.Owner) {
+			return ErrForbidden
+		}
 	}
-	page, err := a.listOperatorStorage(r.Context(), filter, last, limit)
+	page, err := a.listOperatorStorage(r.Context(), rights, filter, last, limit)
 	return Respond(w, page, err)
 }
 
-func (a *API) operatorStorageDetail(w http.ResponseWriter, r *http.Request, _ Identity) error {
+func (a *API) operatorStorageDetail(w http.ResponseWriter, r *http.Request, rights operatorStorageRights) error {
+	if !rights.canReadOwner(r.PathValue("collection"), r.PathValue("owner")) {
+		return ErrForbidden
+	}
 	ref, _, err := a.operatorStorageTarget(r)
 	if err != nil {
 		return err
@@ -226,10 +259,13 @@ func (a *API) operatorStorageDetail(w http.ResponseWriter, r *http.Request, _ Id
 	}{storageRecord(object), string(object.Value)}, err)
 }
 
-func (a *API) operatorStorageQuery(w http.ResponseWriter, r *http.Request, _ Identity) error {
+func (a *API) operatorStorageQuery(w http.ResponseWriter, r *http.Request, rights operatorStorageRights) error {
 	collection := r.PathValue("collection")
 	if !ValidKey(collection, 48) {
 		return ErrInvalid
+	}
+	if !rights.canRead(collection) {
+		return ErrForbidden
 	}
 	if _, found := a.collections[collection]; !found {
 		return ErrNotFound
@@ -241,8 +277,11 @@ func (a *API) operatorStorageQuery(w http.ResponseWriter, r *http.Request, _ Ide
 	owner := params.Get("owner_id")
 	if owner == "" {
 		owner = "*"
-	} else if !ValidKey(owner, 64) {
+	} else if owner != SystemStorageOwner && !ValidKey(owner, 64) {
 		return ErrInvalid
+	}
+	if !rights.canReadOwner(collection, owner) {
+		return ErrForbidden
 	}
 	var query storageQuery
 	if err := ReadJSON(w, r, &query); err != nil {
@@ -250,6 +289,9 @@ func (a *API) operatorStorageQuery(w http.ResponseWriter, r *http.Request, _ Ide
 	}
 	if !ValidKey(query.Index, 48) {
 		return ErrInvalid
+	}
+	if query.After != nil && !rights.canReadOwner(collection, query.After.Owner) {
+		return ErrForbidden
 	}
 	index := StorageIndex{Name: query.Index}
 	err = a.store.db.QueryRowContext(r.Context(), `SELECT value_kind FROM storage_index_definitions
@@ -260,7 +302,7 @@ func (a *API) operatorStorageQuery(w http.ResponseWriter, r *http.Request, _ Ide
 	if err != nil {
 		return err
 	}
-	page, err := a.store.searchStoragePage(r.Context(), collection, owner, "", index, query, false)
+	page, err := a.store.searchStorageOperatorPage(r.Context(), collection, owner, index, query, rights.canReadSystem())
 	if err != nil {
 		return err
 	}

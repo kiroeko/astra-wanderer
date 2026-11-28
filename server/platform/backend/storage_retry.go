@@ -140,7 +140,7 @@ func verifyStorageReadSet(ctx context.Context, tx *sql.Tx, targets []storageBatc
 	}
 	var absentOwners []string
 	for _, target := range targets {
-		if revisions[target.ref] == "" {
+		if revisions[target.ref] == "" && target.ref.Owner != SystemStorageOwner {
 			absentOwners = append(absentOwners, target.ref.Owner)
 		}
 	}

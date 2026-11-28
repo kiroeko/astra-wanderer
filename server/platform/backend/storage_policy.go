@@ -26,15 +26,19 @@ func (policy StoragePolicy) valid() bool {
 	return policy.Read <= StorageReadServer
 }
 
+func validStoragePolicy(owner string, policy *StoragePolicy) bool {
+	return policy == nil || policy.valid() && (owner != SystemStorageOwner || policy.Read == StorageReadServer && policy.ServerWriteOnly)
+}
+
 // All player reads apply the object policy after authorizing collection access.
 // An empty viewer is used only by trusted server code. Keep the SQL values
 // aligned with StorageReadCollection and StorageReadOwner.
-const storageVisible = "($1::text = '' OR o.read_access = 0 OR (o.read_access = 1 AND o.owner_id = $1))"
+const storageVisible = "($1::text = '' OR (o.owner_id <> '@system' AND (o.read_access = 0 OR (o.read_access = 1 AND o.owner_id = $1))))"
 
 // SetStorageObjectPolicy changes an object's policy and advances its revision
 // without changing its value. Only trusted callers can invoke this API.
 func (s *Store) SetStorageObjectPolicy(ctx context.Context, ref StorageObjectRef, revision string, policy StoragePolicy) (StorageObject, error) {
-	if !ref.valid() || !validObjectRevision(revision) || !policy.valid() {
+	if !ref.valid() || !validObjectRevision(revision) || !validStoragePolicy(ref.Owner, &policy) {
 		return StorageObject{}, ErrInvalid
 	}
 	return InTx(ctx, s, func(tx *sql.Tx) (StorageObject, error) {

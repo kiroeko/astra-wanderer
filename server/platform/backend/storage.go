@@ -40,6 +40,11 @@ type storagePage struct {
 
 const storageFormat = 1
 const maxObjectsPerOwner = 64
+
+// SystemStorageOwner is the reserved owner for server-owned collection objects.
+// Player HTTP routes accept account IDs only.
+const SystemStorageOwner = "@system"
+
 const objectColumns = `collection_key, owner_id, object_key, format_version, revision, value_data, read_access, server_write_only`
 
 func scanObject(row rowScanner) (StorageObject, error) {
@@ -111,7 +116,9 @@ func putStorageObject(ctx context.Context, tx *sql.Tx, input StorageWriteRequest
 			return StorageObject{}, errRateLimited
 		}
 		var policy StoragePolicy
-		if input.Policy != nil {
+		if owner == SystemStorageOwner {
+			policy = StoragePolicy{Read: StorageReadServer, ServerWriteOnly: true}
+		} else if input.Policy != nil {
 			policy = *input.Policy
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO storage_objects
@@ -158,7 +165,7 @@ func validateStorageWrite(input StorageWriteRequest) error {
 
 func validStorageWrite(input StorageWriteRequest) bool {
 	return validSave(input.Value) && (input.Revision == "" || validObjectRevision(input.Revision)) &&
-		(input.Policy == nil || input.Policy.valid())
+		validStoragePolicy(input.Owner, input.Policy)
 }
 
 func (a *API) registerStorageRoutes() {

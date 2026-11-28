@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"slices"
 	"strings"
-	"unicode/utf8"
 )
 
 const (
@@ -62,7 +61,7 @@ type operatorStorageAudit struct {
 
 func (a *API) registerOperatorStorageWrites() {
 	const object = "/v1/admin/storage/objects/{collection}/{owner}/{key}"
-	a.operator("PUT "+object, "storage.write", a.writeOperatorStorageObject)
+	a.operatorSession("PUT "+object, a.writeOperatorStorageObject)
 	a.operator("DELETE "+object, "storage.delete", a.deleteOperatorStorageObject)
 }
 
@@ -79,6 +78,13 @@ func (a *API) operatorStorageTarget(r *http.Request) (StorageObjectRef, StorageC
 }
 
 func (a *API) writeOperatorStorageObject(w http.ResponseWriter, r *http.Request, actor Identity) error {
+	rights, err := operatorStorageAccess(r.Context(), a.store.db, actor)
+	if err != nil {
+		return err
+	}
+	if !rights.canUpdate(r.PathValue("collection")) || r.PathValue("owner") == SystemStorageOwner && !rights.canCreate() {
+		return ErrForbidden
+	}
 	ref, collection, err := a.operatorStorageTarget(r)
 	if err != nil {
 		return err
@@ -98,7 +104,14 @@ func (a *API) writeOperatorStorageObject(w http.ResponseWriter, r *http.Request,
 		}
 		change.Policy = &operatorStoragePolicy{Read: *policy.Read, ServerWriteOnly: *policy.ServerWriteOnly}
 	}
-	receipt, err := a.store.changeOperatorStorageObject(r.Context(), actor.ID, r.Header.Get("Idempotency-Key"), collection, change)
+	if !rights.has("storage.write") && (change.Revision == "" || change.Policy != nil) {
+		return ErrForbidden
+	}
+	access, err := requestBearerHash(r)
+	if err != nil {
+		return err
+	}
+	receipt, err := a.store.changeOperatorStorageObject(r.Context(), actor, access, r.Header.Get("Idempotency-Key"), collection, change)
 	return Respond(w, receipt, err)
 }
 
@@ -113,15 +126,18 @@ func (a *API) deleteOperatorStorageObject(w http.ResponseWriter, r *http.Request
 	}
 	change := operatorStorageChange{StorageObjectRef: ref, Action: operatorStorageDelete,
 		Revision: input.Revision, Reason: input.Reason}
-	_, err = a.store.changeOperatorStorageObject(r.Context(), actor.ID, r.Header.Get("Idempotency-Key"), collection, change)
+	access, err := requestBearerHash(r)
+	if err != nil {
+		return err
+	}
+	_, err = a.store.changeOperatorStorageObject(r.Context(), actor, access, r.Header.Get("Idempotency-Key"), collection, change)
 	return emptyResponse(w, err)
 }
 
-func (s *Store) changeOperatorStorageObject(ctx context.Context, actor, requestKey string,
+func (s *Store) changeOperatorStorageObject(ctx context.Context, actor Identity, access [32]byte, requestKey string,
 	collection StorageCollection, change operatorStorageChange) (operatorStorageReceipt, error) {
 	change.Reason = strings.TrimSpace(change.Reason)
-	if !ValidKey(requestKey, 64) || change.Reason == "" || !utf8.ValidString(change.Reason) ||
-		utf8.RuneCountInString(change.Reason) > 160 || strings.ContainsRune(change.Reason, '\x00') {
+	if !ValidKey(requestKey, 64) || !validOperatorReason(change.Reason) {
 		return operatorStorageReceipt{}, ErrInvalid
 	}
 	deleting := change.Action == operatorStorageDelete
@@ -143,23 +159,30 @@ func (s *Store) changeOperatorStorageObject(ctx context.Context, actor, requestK
 	}
 	digest := sha256.Sum256(encoded)
 	return InTx(ctx, s, func(tx *sql.Tx) (operatorStorageReceipt, error) {
-		if err := lockStorageScope(ctx, tx, collection.Key, false); err != nil {
+		if err := lockStorageBatch(ctx, tx, []storageBatchTarget{{ref: change.StorageObjectRef}}); err != nil {
 			return operatorStorageReceipt{}, err
 		}
 		// Taking the actor and owner locks in account order coordinates the
 		// receipt, per-owner create quotas and transactions with crossed owners.
-		accounts := []string{actor, change.Owner}
+		accounts := []string{actor.ID}
+		if change.Owner != SystemStorageOwner {
+			accounts = append(accounts, change.Owner)
+		}
 		slices.Sort(accounts)
 		if err := lockAccounts(ctx, tx, slices.Compact(accounts)...); err != nil {
 			return operatorStorageReceipt{}, err
 		}
-		if err := requireGrantAdmin(ctx, tx, actor); err != nil {
+		rights, err := s.lockOperatorStorageAccess(ctx, tx, actor, access)
+		if err != nil {
 			return operatorStorageReceipt{}, err
+		}
+		if deleting && !rights.canDelete() || !deleting && !rights.canWrite(write) {
+			return operatorStorageReceipt{}, ErrForbidden
 		}
 		receipt := operatorStorageReceipt{StorageObjectRef: change.StorageObjectRef}
 		var previous []byte
-		err := tx.QueryRowContext(ctx, `SELECT payload_hash, result_revision FROM operator_storage_receipts
-			WHERE actor_id = $1 AND request_key = $2`, actor, requestKey).Scan(&previous, &receipt.Revision)
+		err = tx.QueryRowContext(ctx, `SELECT payload_hash, result_revision FROM operator_storage_receipts
+			WHERE actor_id = $1 AND request_key = $2`, actor.ID, requestKey).Scan(&previous, &receipt.Revision)
 		if err == nil {
 			if !bytes.Equal(previous, digest[:]) {
 				return operatorStorageReceipt{}, ErrConflict
@@ -181,10 +204,10 @@ func (s *Store) changeOperatorStorageObject(ctx context.Context, actor, requestK
 			receipt.Revision = object.Revision
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO operator_storage_receipts (actor_id, request_key, payload_hash, result_revision)
-			VALUES ($1, $2, $3, $4)`, actor, requestKey, digest[:], receipt.Revision); err != nil {
+			VALUES ($1, $2, $3, $4)`, actor.ID, requestKey, digest[:], receipt.Revision); err != nil {
 			return operatorStorageReceipt{}, err
 		}
-		return receipt, writeCompletedAudit(ctx, tx, actor, change.Action, change.Owner, operatorStorageAudit{
+		return receipt, writeCompletedAudit(ctx, tx, actor.ID, change.Action, change.Owner, operatorStorageAudit{
 			StorageObjectRef: change.StorageObjectRef, Reason: change.Reason, RequestKey: requestKey,
 			PreviousRevision: change.Revision, Revision: receipt.Revision, Policy: change.Policy,
 		})

@@ -93,22 +93,34 @@ PostgreSQL 的 `save_version` 和 HTTP 的 `revision` 是同一个并发修订�
 
 单个存档对象默认继承集合权限。受信 Go 可以通过 `StorageWriteRequest.Policy` 或条件写 `SetStorageObjectPolicy` 为对象进一步收窄权限。对象可以只对所有者可读、只对服务端可读，或仅允许服务端写。策略变更生成新的修订，单读、批读、列表和索引查询均按对象权限过滤，批写批删在同一事务重新检查权限。
 
+可信 Go 可以在读写引用中用 `backend.SystemStorageOwner`（`@system`）保存系统拥有的对象。系统对象固定为服务端读写，玩家的精确查询、批量读取、列表和通配索引都无法取到它。每个集合的系统对象使用独立的 64 项配额。系统对象与玩家对象共享索引，账号归档只采集该账号拥有的对象。
+
 ### 运营存档管理
 
 运营台「存档」支持按集合、账号 ID、对象键跨账号查找。列表和索引命中提供对象标识、修订及策略，点进详情可复制数据库中的 JSON 文本。页面用原始文本编辑和提交，保留超出 JavaScript 安全整数范围的数字。索引面板读已提交的集合定义，可执行精确值和数值范围查询。数值索引沿用双精度投影。
 
 | 路径 | 权限与行为 |
 | --- | --- |
-| `GET /v1/admin/storage/collections` | `storage.read`。列出注册集合、玩家权限与已提交的索引定义。 |
-| `GET /v1/admin/storage/objects` | `storage.read`。可组合使用 `collection`、`owner_id`、`key` 三个精确过滤条件，用响应的 `next` 作为下一页的 `after`。每页默认 32，最多 64。游标绑定筛选条件。 |
-| `GET /v1/admin/storage/objects/{collection}/{owner}/{key}` | `storage.read`。精确读取对象、修订、策略和 `value_json`。 |
-| `POST /v1/admin/storage/{collection}/query` | `storage.read`。可用 `owner_id` 约束归属，请求沿用存档索引的 `index`、`value` 或 `min`、`max`，以及 `after`。 |
-| `PUT /v1/admin/storage/objects/{collection}/{owner}/{key}` | `storage.write`。提供 `revision`、JSON 对象 `value`、`reason` 和可选 `policy`。明确传空修订时仅创建。 |
+| `GET /v1/admin/storage/collections` | 列出获准查看的注册集合、操作能力、玩家权限与已提交索引。 |
+| `GET /v1/admin/storage/objects` | 可组合使用 `collection`、`owner_id`、`key` 三个精确过滤条件，用响应的 `next` 作为下一页的 `after`。每页默认 32，最多 64。游标绑定筛选条件。 |
+| `GET /v1/admin/storage/objects/{collection}/{owner}/{key}` | 精确读取有权访问的对象、修订、策略和 `value_json`。 |
+| `POST /v1/admin/storage/{collection}/query` | 可用 `owner_id` 约束归属，请求沿用存档索引的 `index`、`value` 或 `min`、`max`，以及 `after`。 |
+| `PUT /v1/admin/storage/objects/{collection}/{owner}/{key}` | 提供 `revision`、JSON 对象 `value` 与 `reason`。持有 `storage.write` 时可选 `policy`，明确传空修订时仅创建。 |
 | `DELETE /v1/admin/storage/objects/{collection}/{owner}/{key}` | `storage.delete`。提交对象当前的 `revision` 和 `reason`，删除成功时返回 204。 |
 
-默认运营角色可读，管理员可写和删。运营账号的模板决定该账号是否具有读取权限。策略 `policy.read_access` 取 0（继承集合）、1（仅玩家所有者可读）或 2（仅服务端可读），`server_write_only` 控制玩家写入。更新时省略 `policy` 会保留原策略。
+全局权限使用 `storage.read`、`storage.write` 和 `storage.delete`。带 `storage.moderate` 且获得集合授权的运营人员可查找该集合内的玩家对象，并按当前修订更新现有对象的值。创建、删除和修改策略使用全局写删权限。系统对象由具备全局存档权限的管理员处理。策略 `policy.read_access` 取 0（继承集合）、1（仅玩家所有者可读）或 2（仅服务端可读），`server_write_only` 控制玩家写入。更新时省略 `policy` 会保留原策略。
+
+具备 `storage.grants` 的管理员，可在存档页管理较低权限运营账号的集合授权，也可调用 `GET /v1/admin/storage/grants/{account}` 或对 `/{collection}` 执行 `PUT` 和 `DELETE`。写入需要原因和 `Idempotency-Key`。授权覆盖目录、详情、索引、单项更新和批量导入。撤权跨宿主生效，原成功请求的重试也重新校验当前权限。[权限回归](../../server/platform/backend/operator_storage_scope_postgres_test.go)
 
 写删都需要 `Idempotency-Key`。同一操作者复用原请求可查回原结果。原因须有 1 至 160 个字符，成功审计记录对象标识、原因及修订。操作收据记录请求摘要和结果修订。对象、索引、审计和收据一并提交。过期修订返回 409，运营台可重新载入最新对象后再核对及提交。[双宿主验收](../../server/scripts/postgres_operator_storage.py)
+
+#### 批量导入
+
+存档页可上传 JSON 对象数组或 CSV。每批 1 至 64 项，请求最多 2 MiB。JSON 每项提供 `collection`、`owner_id`、`key`、对象 `value` 和可选的 `policy`。CSV 首行为 `collection,owner_id,key,read,write,value`，其中 `value` 是标准 CSV 引用的 JSON 对象。两种格式都使用具名策略。`read` 可为 `collection`、`owner` 或 `server`，`write` 可为 `collection` 或 `server`。省略策略或在 CSV 同时留空两个策略列时，更新保留原策略，创建采用集合默认。`@system` 创建固定采用 `server` 读写。
+
+`POST /v1/admin/storage/import/preview` 接收 `format_version: 1` 及 `objects` 数组或 `csv` 文本，返回各项目当前修订和 `preview_digest`。空修订表示创建，非空修订表示条件更新。`POST /v1/admin/storage/import` 再提交同一文档和顺序、对应的 `revisions` 数组、`preview_digest`、`reason` 和 `Idempotency-Key`，返回按输入顺序的结果修订。全局导入要求同时持有 `storage.import` 和 `storage.write`。集合授权只准更新获授集合内现有的玩家对象。
+
+一个对象失去授权、修订不符或达到配额，整批数据和索引都回滚。成功时同事务保存结果和脱敏审计。跨宿主重试通过原请求键取回结果，对象值不会写入预览或审计。上传 JSON 在浏览器中使用原始文本，保留大整数。[双宿主导入回归](../../server/platform/backend/operator_storage_import_postgres_test.go)
 
 ### 账号云存档槽
 

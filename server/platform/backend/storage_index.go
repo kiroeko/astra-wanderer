@@ -303,10 +303,18 @@ func (a *API) queryStorage(w http.ResponseWriter, r *http.Request, user Identity
 }
 
 func (s *Store) searchStorage(ctx context.Context, collection, owner, viewer string, index StorageIndex, query storageQuery) (storageResults, error) {
-	return s.searchStoragePage(ctx, collection, owner, viewer, index, query, true)
+	return s.searchStoragePage(ctx, collection, owner, viewer, index, query, true, viewer == "")
 }
 
-func (s *Store) searchStoragePage(ctx context.Context, collection, owner, viewer string, index StorageIndex, query storageQuery, includeValues bool) (storageResults, error) {
+func (s *Store) searchStorageOperatorPage(ctx context.Context, collection, owner string, index StorageIndex, query storageQuery,
+	includeSystem bool,
+) (storageResults, error) {
+	return s.searchStoragePage(ctx, collection, owner, "", index, query, false, includeSystem)
+}
+
+func (s *Store) searchStoragePage(ctx context.Context, collection, owner, viewer string, index StorageIndex, query storageQuery,
+	includeValues, includeSystem bool,
+) (storageResults, error) {
 	var result storageResults
 	if query.Limit == 0 {
 		query.Limit = 32
@@ -322,6 +330,9 @@ func (s *Store) searchStoragePage(ctx context.Context, collection, owner, viewer
 	}
 	if owner != "*" {
 		filter += " AND i.owner_id = " + bind(owner)
+	}
+	if !includeSystem && viewer == "" {
+		filter += " AND i.owner_id <> " + bind(SystemStorageOwner)
 	}
 	exact := len(query.Value) != 0 && !bytes.Equal(bytes.TrimSpace(query.Value), []byte("null"))
 	if exact {
@@ -353,7 +364,8 @@ func (s *Store) searchStoragePage(ctx context.Context, collection, owner, viewer
 		}
 	}
 	if after := query.After; after != nil {
-		if !ValidKey(after.Owner, 64) || !ValidKey(after.Key, 64) || owner != "*" && owner != after.Owner {
+		if !validStorageOwner(after.Owner) || after.Owner == SystemStorageOwner && !includeSystem ||
+			!ValidKey(after.Key, 64) || owner != "*" && owner != after.Owner {
 			return result, ErrInvalid
 		}
 		filter += " AND (i.owner_id, i.object_key) > (" + bind(after.Owner) + ", " + bind(after.Key) + ")"
