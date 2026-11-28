@@ -36,19 +36,20 @@
 
 | 入口 | 用途 | C# SDK |
 | --- | --- | --- |
-| `GET /v1/tournaments` | 最近的单次与周期赛事实例。 | `TournamentsAsync` |
+| `GET /v1/tournaments?mode=&starts_before=&ends_after=&after=&limit=32` | 单次与周期赛事实例按开始时间和 ID 倒序。支持按玩法和时间范围交集筛选。 | `TournamentsAsync` |
 | `GET /v1/tournaments/series?after=&limit=50` | 周期定义按键升序。下一页可以用本页末尾的 `key`。 | `TournamentSeriesAsync` |
 | `GET /v1/tournaments/series/{key}/instances?before=&limit=50` | 按开始时间倒序查询实例。续页使用返回的 RFC 3339 `next_before`。 | `TournamentInstancesAsync` |
 | `POST /v1/tournaments/{id}/entries` | 对具体实例报名，输入 `character_id`。 | `EnterTournamentAsync` |
 | `GET /v1/tournaments/{id}/entries?character_id=...` | 查询本人角色的报名时间、胜场、已用次数 `attempts_used`、计入补发的上限 `max_attempts`、补发次数 `extra_attempts` 及资格状态 `disqualified`。 | `TournamentEntryAsync` |
-| `GET /v1/tournaments/{id}/leaderboard` | 查看具体实例公开展示的排行、胜场与次数。 | `TournamentBoardAsync` |
+| `GET /v1/tournaments/{id}/leaderboard?limit=100&cursor=` | 从榜首分页查看指定实例公开展示的排行、胜场与次数。 | `TournamentBoardAsync` |
+| `POST /v1/tournaments/{id}/leaderboard/lookup` | 用 `character_ids` 批量查询 1 至 64 个角色的公开成绩。 | `LookupTournamentRanksAsync` |
 | `GET /v1/tournaments/{id}/leaderboard/around/{character}?limit=11&cursor=` | 以角色为锚点读取指定赛期的公开名次，可前后翻页。 | `TournamentBoardAroundAsync` |
 | `POST /v1/admin/tournaments/{id}/attempts` | 增加一个参赛角色的尝试次数，需 `tournaments.write`。 | |
 | `GET /v1/admin/tournaments/series` | 运营周期目录，需 `tournaments.read`。 | |
 | `POST /v1/admin/tournaments/series` | 运营创建周期，需 `tournaments.write`。 | |
 | `GET /v1/admin/tournaments/series/{key}/instances` | 运营查周期历史，需 `tournaments.read`。 | |
 
-角色附近的榜单返回 `ranks` 及可用的 `prev_cursor`、`next_cursor`。每页 1 至 100 名，首读以指定角色为中心，靠近榜首或榜尾时尽量填满本页。每一页都按名次升序返回，胜场相同时按角色 ID 排序。游标绑定赛期和锚点角色。如果边界成绩被修改或隐藏，从该角色附近重新读取。没有公开成绩的锚点返回空 `ranks`。[跨宿主回归](../../server/platform/backend/tournaments_around_postgres_test.go)
+目录返回 `tournaments` 和 `next_cursor`。续页传入 `after`，保留玩法和日期条件。日期采用 RFC 3339，开始时间必须早于 `starts_before`，结束时间必须晚于 `ends_after`。两类榜单返回 `ranks`，每页可设 1 至 100 名。榜首页通过 `next_cursor` 续读。角色附近的页可以向两个方向阅读，首读以指定角色为中心，靠近榜首或榜尾时尽量填满。成绩同分时按角色 ID 排序。所有榜单游标绑定赛期与入口，附近游标还绑定锚点。边界成绩被更正或隐藏时需重新读取。批查保留绝对名次，省略未公开成绩，重复 ID 合并。[跨宿主回归](../../server/platform/backend/tournaments_around_postgres_test.go)
 
 ## 运营排行管理
 

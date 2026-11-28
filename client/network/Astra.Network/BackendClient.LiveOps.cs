@@ -20,6 +20,7 @@ public sealed record BackendTournament(string Id, string Mode, string Name, Date
 public sealed record BackendTournamentRank(string CharacterId, string Name, ulong Wins, ulong Rank,
     ulong AttemptsUsed, ulong MaxAttempts, uint ExtraAttempts);
 public sealed record BackendTournamentRankPage(BackendTournamentRank[] Ranks, string? PrevCursor, string? NextCursor);
+public sealed record BackendTournamentDirectory(BackendTournament[] Tournaments, string? NextCursor);
 public sealed record BackendTournamentEntry(string CharacterId, DateTimeOffset JoinedAt, ulong Wins,
     ulong AttemptsUsed, ulong MaxAttempts, uint ExtraAttempts, bool Disqualified);
 public sealed record BackendConfig(string Id, string Key, DateTimeOffset EffectiveAt, int RolloutPercent, uint FormatVersion, JsonElement Value, bool Default = false);
@@ -107,15 +108,27 @@ public sealed partial class BackendClient
         await AuthorizedAsync<object>(HttpMethod.Delete, $"v1/guilds/{Uri.EscapeDataString(guild)}/members/{Uri.EscapeDataString(account)}", null, stop);
     }
 
-    public Task<BackendTournament[]> TournamentsAsync(CancellationToken stop = default) =>
-        AuthorizedAsync<BackendTournament[]>(HttpMethod.Get, "v1/tournaments", null, stop);
+    public Task<BackendTournamentDirectory> TournamentsAsync(string after = "", int limit = 32, string mode = "",
+        DateTimeOffset? startsBefore = null, DateTimeOffset? endsAfter = null, CancellationToken stop = default) =>
+        AuthorizedAsync<BackendTournamentDirectory>(HttpMethod.Get, FormattableString.Invariant(
+            $"v1/tournaments?after={Uri.EscapeDataString(after)}&limit={limit}&mode={Uri.EscapeDataString(mode)}&starts_before={TournamentDateParameter(startsBefore)}&ends_after={TournamentDateParameter(endsAfter)}"), null, stop);
+
+    private static string TournamentDateParameter(DateTimeOffset? value) => value is null ? "" :
+        Uri.EscapeDataString(FormattableString.Invariant($"{value.Value.UtcDateTime:yyyy-MM-ddTHH:mm:ss.ffffffZ}"));
 
     public async Task EnterTournamentAsync(string tournament, string character, CancellationToken stop = default) =>
         await AuthorizedAsync<object>(HttpMethod.Post, $"v1/tournaments/{Uri.EscapeDataString(tournament)}/entries",
             new { CharacterId = character }, stop);
 
-    public Task<BackendTournamentRank[]> TournamentBoardAsync(string tournament, CancellationToken stop = default) =>
-        AuthorizedAsync<BackendTournamentRank[]>(HttpMethod.Get, $"v1/tournaments/{Uri.EscapeDataString(tournament)}/leaderboard", null, stop);
+    public Task<BackendTournamentRankPage> TournamentBoardAsync(string tournament, string cursor = "", int limit = 100,
+        CancellationToken stop = default) =>
+        AuthorizedAsync<BackendTournamentRankPage>(HttpMethod.Get, FormattableString.Invariant(
+            $"v1/tournaments/{Uri.EscapeDataString(tournament)}/leaderboard?limit={limit}&cursor={Uri.EscapeDataString(cursor)}"), null, stop);
+
+    public Task<BackendTournamentRankPage> LookupTournamentRanksAsync(string tournament, IReadOnlyList<string> characters,
+        CancellationToken stop = default) =>
+        AuthorizedAsync<BackendTournamentRankPage>(HttpMethod.Post,
+            $"v1/tournaments/{Uri.EscapeDataString(tournament)}/leaderboard/lookup", new { CharacterIds = characters }, stop);
 
     public Task<BackendTournamentRankPage> TournamentBoardAroundAsync(string tournament, string character,
         int limit = 11, string cursor = "", CancellationToken stop = default) =>

@@ -155,7 +155,8 @@ func TestPostgresOperatorTournamentRankModeration(t *testing.T) {
 	if err != nil || len(modeRanks.Entries) != 1 || modeRanks.Entries[0].Character != first.ID || modeRanks.Entries[0].Wins != 1 {
 		t.Fatalf("disqualification affected competition outside this round: %+v %v", modeRanks, err)
 	}
-	board, err := store.tournamentBoard(ctx, instance.ID)
+	publicPage, err := store.TournamentBoard(ctx, instance.ID, "", 100)
+	board := publicPage.Ranks
 	if err != nil || len(board) != 1 || board[0].Character != second.ID || board[0].Rank != 1 {
 		t.Fatalf("incorrect public tournament board: %+v %v", board, err)
 	}
@@ -183,7 +184,8 @@ func TestPostgresOperatorTournamentRankModeration(t *testing.T) {
 	change(admin, "PUT", second.ID, "historical-over-limit", strings.Replace(historicalCorrection, `"wins":"0"`, `"wins":"2"`, 1), 400)
 	change(admin, "PUT", second.ID, "historical-correction", historicalCorrection, 204)
 	change(admin, "PUT", second.ID, "historical-correction", historicalCorrection, 204)
-	board, err = store.tournamentBoard(ctx, instance.ID)
+	publicPage, err = store.TournamentBoard(ctx, instance.ID, "", 100)
+	board = publicPage.Ranks
 	if err != nil || len(board) != 1 || board[0].Wins != 0 || board[0].Character != second.ID {
 		t.Fatalf("published board did not use the historical correction: %+v %v", board, err)
 	}
@@ -198,7 +200,8 @@ func TestPostgresOperatorTournamentRankModeration(t *testing.T) {
 	change(admin, "DELETE", second.ID, "historical-stale", hide(active.Revision), 409)
 	change(admin, "DELETE", second.ID, "historical-hide", hide(publication.Entries[0].Revision), 204)
 	change(admin, "DELETE", second.ID, "historical-hide", hide(publication.Entries[0].Revision), 204)
-	board, err = peer.tournamentBoard(ctx, instance.ID)
+	publicPage, err = peer.TournamentBoard(ctx, instance.ID, "", 100)
+	board = publicPage.Ranks
 	if err != nil || len(board) != 0 {
 		t.Fatalf("historically hidden entry remained on public board: %+v %v", board, err)
 	}

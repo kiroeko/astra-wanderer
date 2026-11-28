@@ -9,9 +9,91 @@ import (
 	"net/http/httptest"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/netcode"
 )
+
+func TestPostgresPublicRankLookupAcrossHosts(t *testing.T) {
+	first, second := testPostgresStore(t), testPostgresStore(t)
+	ctx := t.Context()
+	viewer := roomTestSession(t, ctx, first, Player, "game")
+	mode := "rank-lookup-" + rand.Text()
+	hosts := make([]*httptest.Server, 0, 2)
+	for index, store := range []*Store{first, second} {
+		api := newScoreboardHTTPTestAPI(t, store, fmt.Sprintf("lookup-%d", index), nil)
+		api.rooms.modes[mode] = api.rooms.modes["idle"]
+		host := httptest.NewServer(api)
+		t.Cleanup(host.Close)
+		hosts = append(hosts, host)
+	}
+	players := make([]string, 4)
+	for i := range players {
+		player, _, _ := tournamentSeriesTestCharacter(t, ctx, first, fmt.Sprintf("Lookup %d", i))
+		players[i] = player.ID
+	}
+	slices.Sort(players)
+	start := time.Now().Add(time.Minute)
+	season, err := first.CreateSeason(ctx, mode, "Rank lookup season", start, start.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, wins := range []int64{20, 12, 12, 7} {
+		if _, err := first.db.ExecContext(ctx, `INSERT INTO leaderboard_scores (mode_key, season_id, character_id, wins)
+			VALUES ($1, '', $3, $4), ($1, $2, $3, $5)`, mode, season.ID, players[i], wins, 100-wins); err != nil {
+			t.Fatal(err)
+		}
+	}
+	input := fmt.Sprintf(`{"character_ids":[%q,%q,%q,%q]}`, players[3], players[2], players[2], rand.Text())
+	path := "/v1/leaderboards/" + mode + "/lookup"
+	var lifetime, period LeaderboardPage
+	roomTestRequest(t, ctx, hosts[0], http.MethodPost, path, viewer.AccessToken, input, http.StatusOK, &lifetime)
+	roomTestRequest(t, ctx, hosts[1], http.MethodPost, path+"?season="+season.ID, viewer.AccessToken, input, http.StatusOK, &period)
+	if len(lifetime.Entries) != 2 || lifetime.Entries[0].Character != players[2] || lifetime.Entries[0].Rank != 3 ||
+		lifetime.Entries[1].Character != players[3] || lifetime.Entries[1].Rank != 4 || lifetime.Next != "" ||
+		len(period.Entries) != 2 || period.Entries[0].Character != players[3] || period.Entries[0].Rank != 1 ||
+		period.Entries[1].Character != players[2] || period.Entries[1].Rank != 3 {
+		t.Fatalf("sparse results changed absolute positions or board scope: lifetime=%+v season=%+v", lifetime, period)
+	}
+	roomTestRequest(t, ctx, hosts[1], http.MethodPost, path+"?season=missing", viewer.AccessToken, input, http.StatusNotFound, nil)
+	roomTestRequest(t, ctx, hosts[1], http.MethodPost, path, "", input, http.StatusUnauthorized, nil)
+	for _, invalid := range []string{`{"character_ids":[]}`, `{"character_ids":["invalid id"]}`} {
+		roomTestRequest(t, ctx, hosts[1], http.MethodPost, path, viewer.AccessToken, invalid, http.StatusBadRequest, nil)
+	}
+	oversize, err := json.Marshal(rankLookupInput{Characters: make([]string, maxRankLookupCharacters+1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	roomTestRequest(t, ctx, hosts[1], http.MethodPost, path, viewer.AccessToken, string(oversize), http.StatusBadRequest, nil)
+	for _, order := range []ScoreboardOrder{ScoreAscending, ScoreDescending} {
+		board, err := first.CreateScoreboard(ctx, ScoreboardDefinition{Key: "lookup-" + rand.Text(), Name: "Lookup ranks", Order: order, Rule: ScoreReplace})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for index, score := range []int64{maxScore, 20, 20, -1} {
+			if _, err := first.SubmitScore(ctx, board.ID, players[index], "lookup-"+players[index], score, int64(index%2)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		full, err := first.ScoreboardEntries(ctx, board.Key, "", 50)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := make([]ScoreboardEntry, 0, 2)
+		for _, row := range full.Entries {
+			if row.Character == players[3] || row.Character == players[2] {
+				row.revision = 0
+				want = append(want, row)
+			}
+		}
+		var found ScoreboardPage
+		path := "/v1/scoreboards/" + board.Key + "/lookup?window=0"
+		roomTestRequest(t, ctx, hosts[1], http.MethodPost, path, viewer.AccessToken, input, http.StatusOK, &found)
+		if found.Board.ID != board.ID || found.Window.ID != full.Window.ID || !slices.Equal(found.Entries, want) || found.Next != "" {
+			t.Fatalf("unexpected batch score lookup: %+v, wanted %+v", found, want)
+		}
+	}
+}
 
 func TestPostgresScoreboardPagingTiesAndAuthorityDeletion(t *testing.T) {
 	store := testPostgresStore(t)

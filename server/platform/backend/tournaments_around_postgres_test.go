@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
+	"encoding/json"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -115,10 +116,10 @@ func TestPostgresTournamentNearbyRanksAcrossHosts(t *testing.T) {
 	}
 	board := func(host *httptest.Server, instance string) []TournamentRank {
 		t.Helper()
-		var entries []TournamentRank
+		var page tournamentRankWindow
 		roomTestRequest(t, ctx, host, http.MethodGet, "/v1/tournaments/"+instance+"/leaderboard",
-			viewer.AccessToken, "", http.StatusOK, &entries)
-		return entries
+			viewer.AccessToken, "", http.StatusOK, &page)
+		return page.Ranks
 	}
 	active := board(hosts[0], previous.ID)
 	if len(active) != 7 {
@@ -131,6 +132,44 @@ func TestPostgresTournamentNearbyRanksAcrossHosts(t *testing.T) {
 			t.Fatalf("loss of exact rank, score, or attempt fields: %+v", entry)
 		}
 	}
+	topPath := "/v1/tournaments/" + previous.ID + "/leaderboard?limit=2"
+	var top, secondPage tournamentRankWindow
+	roomTestRequest(t, ctx, hosts[0], http.MethodGet, topPath, viewer.AccessToken, "", http.StatusOK, &top)
+	assertWindow(top.Ranks, active[:2])
+	if top.NextCursor == "" || top.PrevCursor != "" {
+		t.Fatalf("unexpected top cursor: %+v", top)
+	}
+	roomTestRequest(t, ctx, hosts[1], http.MethodGet, withCursor(topPath, top.NextCursor), viewer.AccessToken, "", http.StatusOK, &secondPage)
+	assertWindow(secondPage.Ranks, active[2:4])
+	roomTestRequest(t, ctx, hosts[1], http.MethodGet, withCursor("/v1/tournaments/"+next.ID+"/leaderboard", top.NextCursor),
+		viewer.AccessToken, "", http.StatusBadRequest, nil)
+	lookup, err := json.Marshal(rankLookupInput{Characters: []string{ids[6], ids[2], ids[2], ids[7], rand.Text()}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	roomTestRequest(t, ctx, hosts[1], http.MethodPost, "/v1/tournaments/"+previous.ID+"/leaderboard/lookup",
+		viewer.AccessToken, string(lookup), http.StatusOK, &secondPage)
+	assertWindow(secondPage.Ranks, []TournamentRank{active[2], active[6]})
+	roomTestRequest(t, ctx, hosts[0], http.MethodPost, "/v1/tournaments/"+next.ID+"/leaderboard/lookup",
+		viewer.AccessToken, string(lookup), http.StatusOK, &secondPage)
+	assertWindow(secondPage.Ranks, nil)
+
+	filter := url.Values{"mode": {definition.Mode}, "limit": {"1"},
+		"starts_before": {next.EndsAt.Format(time.RFC3339Nano)}, "ends_after": {previous.StartsAt.Format(time.RFC3339Nano)}}
+	var directory TournamentDirectory
+	roomTestRequest(t, ctx, hosts[0], http.MethodGet, "/v1/tournaments?"+filter.Encode(), viewer.AccessToken, "", http.StatusOK, &directory)
+	if len(directory.Tournaments) != 1 || directory.Tournaments[0].ID != next.ID || directory.NextCursor == "" {
+		t.Fatalf("unexpected filtered directory: %+v", directory)
+	}
+	filter.Set("after", directory.NextCursor)
+	directory = TournamentDirectory{}
+	roomTestRequest(t, ctx, hosts[1], http.MethodGet, "/v1/tournaments?"+filter.Encode(), viewer.AccessToken, "", http.StatusOK, &directory)
+	if len(directory.Tournaments) != 1 || directory.Tournaments[0].ID != previous.ID || directory.NextCursor != "" {
+		t.Fatalf("directory continuation did not return older schedule: %+v", directory)
+	}
+	filter.Set("mode", "other")
+	roomTestRequest(t, ctx, hosts[0], http.MethodGet, "/v1/tournaments?"+filter.Encode(), viewer.AccessToken, "", http.StatusBadRequest, nil)
+	roomTestRequest(t, ctx, hosts[1], http.MethodGet, "/v1/tournaments?mode=x&mode=y", viewer.AccessToken, "", http.StatusBadRequest, nil)
 	for _, host := range hosts {
 		assertWindow(read(host, previous.ID, ids[2], "1"), active[2:3])
 		assertWindow(read(host, previous.ID, ids[2], "4"), active[1:5])
@@ -211,6 +250,7 @@ func TestPostgresTournamentNearbyRanksAcrossHosts(t *testing.T) {
 	if history[4].Wins != 0 || history[4].AttemptsUsed != scores[0] {
 		t.Fatalf("historical publication did not retain the actual attempts: %+v", history[4])
 	}
+	roomTestRequest(t, ctx, hosts[1], http.MethodGet, withCursor(topPath, top.NextCursor), viewer.AccessToken, "", http.StatusBadRequest, nil)
 	assertWindow(read(hosts[0], previous.ID, ids[3], "4"), history[:4])
 	assertWindow(read(hosts[1], previous.ID, ids[0], "1"), history[4:5])
 	assertWindow(read(hosts[0], previous.ID, ids[1], "4"), nil)

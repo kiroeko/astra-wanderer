@@ -19,6 +19,7 @@ public partial class BackendLobby
         _approveApplication = null!, _rejectApplication = null!, _moreMyApplications = null!, _moreReviewApplications = null!,
         _toggleGuildApproval = null!, _clearGuildApprovals = null!;
     private ItemList _eventRanks = null!;
+    private Button _moreEvents = null!, _moreEventRanks = null!;
     private BackendGuild? _guild;
     private BackendGuild[] _guilds = [];
     private (string Search, string Language, bool? Open) _guildFilter = ("", "", null);
@@ -26,6 +27,7 @@ public partial class BackendLobby
     private BackendGuildApplicationPage _myGuildApplications = new([], null), _reviewGuildApplications = new([], null);
     private readonly HashSet<string> _guildApprovalSelection = new(StringComparer.Ordinal);
     private BackendTournament[] _tournaments = [];
+    private string? _tournamentNext, _tournamentRankNext;
 
     private void BuildGuilds()
     {
@@ -324,6 +326,8 @@ public partial class BackendLobby
         var row = AddRow(tab);
         _eventChoices = AddPicker(row, "TournamentChoices");
         _eventChoices.ItemSelected += _ => Run(RefreshTournamentBoardAsync);
+        _moreEvents = AddControlButton(row, "更早赛程", () => Run(LoadMoreTournamentsAsync), "MoreTournaments");
+        _moreEvents.Disabled = true;
         AddControlButton(row, "报名所选角色", () => Run(async stop =>
         {
             var character = _roomCommunity?.CharacterId ?? SelectedCharacter()?.Id;
@@ -335,23 +339,49 @@ public partial class BackendLobby
         }), "EnterTournament");
         _eventRanks = new ItemList { Name = "TournamentLeaderboard", SizeFlagsVertical = SizeFlags.ExpandFill };
         tab.AddChild(_eventRanks);
+        _moreEventRanks = AddControlButton(AddRow(tab), "更多名次", () => Run(LoadMoreTournamentRanksAsync), "MoreTournamentRanks");
+        _moreEventRanks.Disabled = true;
     }
 
     private async Task RefreshTournamentsAsync(CancellationToken stop)
     {
+        await LoadTournamentsAsync(false, stop);
+        await RefreshTournamentBoardAsync(stop);
+    }
+
+    private Task LoadMoreTournamentsAsync(CancellationToken stop) =>
+        _tournamentNext is null ? Task.CompletedTask : LoadTournamentsAsync(true, stop);
+
+    private async Task LoadTournamentsAsync(bool append, CancellationToken stop)
+    {
         var selected = Picked(_eventChoices, _tournaments)?.Id;
-        _tournaments = await _backend!.TournamentsAsync(stop);
+        var page = await _backend!.TournamentsAsync(after: append ? _tournamentNext! : "", stop: stop);
+        _tournamentNext = page.NextCursor;
+        _tournaments = append ? [.. _tournaments, .. page.Tournaments] : page.Tournaments;
+        _moreEvents.Disabled = _tournamentNext is null;
         SetOptions(_eventChoices, _tournaments.Select(t => $"{t.Name} · {t.EndsAt.LocalDateTime:g} 截止"),
             Array.FindIndex(_tournaments, t => t.Id == selected), "暂无赛事");
-        await RefreshTournamentBoardAsync(stop);
     }
 
     private async Task RefreshTournamentBoardAsync(CancellationToken stop)
     {
         _eventRanks.Clear();
+        _tournamentRankNext = null;
+        _moreEventRanks.Disabled = true;
+        await LoadTournamentRanksAsync("", stop);
+    }
+
+    private Task LoadMoreTournamentRanksAsync(CancellationToken stop) =>
+        _tournamentRankNext is { } cursor ? LoadTournamentRanksAsync(cursor, stop) : Task.CompletedTask;
+
+    private async Task LoadTournamentRanksAsync(string cursor, CancellationToken stop)
+    {
         if (Picked(_eventChoices, _tournaments) is not { } tournament)
             return;
-        foreach (var entry in await _backend!.TournamentBoardAsync(tournament.Id, stop))
+        var page = await _backend!.TournamentBoardAsync(tournament.Id, cursor, limit: 30, stop: stop);
+        _tournamentRankNext = page.NextCursor;
+        _moreEventRanks.Disabled = _tournamentRankNext is null;
+        foreach (var entry in page.Ranks)
             _eventRanks.AddItem($"{entry.Rank}. {entry.Name} · {entry.Wins} 胜");
     }
 }

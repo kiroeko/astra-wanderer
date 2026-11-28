@@ -31,6 +31,9 @@ internal static class ScoreboardWindowChecks
         var around = await second.ScoreboardAroundInWindowAsync(key, runnerUp, 1, limit: 2, stop: stop);
         if (around.Entries is not [{ Rank: 1 }, { Rank: 2 }] || around.Window.Id != 1)
             throw new InvalidOperationException("The closed-window around query returned current scores.");
+        var selected = await second.LookupScoreboardAsync(key, [runnerUp, leader, runnerUp], 1, stop);
+        if (!selected.Entries.SequenceEqual(around.Entries) || selected.Window.Id != 1 || selected.NextCursor is not null)
+            throw new InvalidOperationException("The generic score lookup changed the ordering or window.");
         var current = await first.ScoreboardAsync(key, stop: stop);
         if (current.Window.Id != 4 || current.Entries.Length != 0)
             throw new InvalidOperationException("Previous-window scores leaked into the current board.");

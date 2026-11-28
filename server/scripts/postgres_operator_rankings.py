@@ -102,7 +102,7 @@ def check_operator_rankings(entry, host, admin, postgres, *, request, expect_htt
     disqualify = {"revision": repaired["revision"], "reason": "exclude invalid entry"}
     request(entry, registered, disqualify, admin, "DELETE", "rankings-smoke-disqualify")
     request(host, registered, disqualify, admin, "DELETE", "rankings-smoke-disqualify")
-    visible = request(host, f"{public}/leaderboard", token=peer)
+    visible = request(host, f"{public}/leaderboard", token=peer)["ranks"]
     rejected = request(host, f"{ranks}?character_id={players[0]}", token=admin)["entries"][0]
     own_entry = request(host, f"{public}/entries?character_id={players[0]}", token=player)
     if ([row["character_id"] for row in visible] != players[1:] or not rejected["disqualified"] or rejected.get("rank")
@@ -213,7 +213,7 @@ def check_historical_tournament(entry, host, admin, postgres, instance, players,
     request(host, path, repair, admin, "PUT", "history-tournament-correct")
     expect_http(409, lambda: request(host, path, repair, admin, "PUT", "history-tournament-stale"))
     revised = request(host, filter_entry, token=admin)["entries"][0]
-    board = request(entry, f"{public}/leaderboard", token=tokens[0])
+    board = request(entry, f"{public}/leaderboard", token=tokens[0])["ranks"]
     if ([row["character_id"] for row in board] != players[::-1] or board[0]["wins"] != 3
             or revised["rank"] != 1 or revised["attempts_used"] != "4"):
         raise RuntimeError("historical tournament correction did not change the published placement")
@@ -223,7 +223,7 @@ def check_historical_tournament(entry, host, admin, postgres, instance, players,
     hide = {"historical": True, "revision": winner["revision"], "reason": "hide publication of past placement"}
     request(host, first_path, hide, admin, "DELETE", "history-tournament-hide")
     request(entry, first_path, hide, admin, "DELETE", "history-tournament-hide")
-    public_board = request(host, f"{public}/leaderboard", token=tokens[1])
+    public_board = request(host, f"{public}/leaderboard", token=tokens[1])["ranks"]
     operator_first = request(entry, f"{ranks}?limit=1", token=admin)
     operator_second = request(host, f"{ranks}?{urlencode({'after': operator_first['next_cursor'], 'limit': 1})}", token=admin)
     hidden = operator_second["entries"][0]

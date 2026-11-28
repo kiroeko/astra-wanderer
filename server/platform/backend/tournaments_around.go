@@ -67,21 +67,38 @@ func (s *Store) tournamentBoardAround(ctx context.Context, tournament, character
 	if err != nil {
 		return tournamentRankWindow{}, err
 	}
+	return readTournamentBoard(ctx, s, tournament, func(tx *sql.Tx, maxAttempts uint32) (tournamentRankWindow, error) {
+		return tournamentRanksAround(ctx, tx, tournament, character, maxAttempts, position, limit)
+	})
+}
+
+func readTournamentBoard[T any](ctx context.Context, s *Store, tournament string, read func(*sql.Tx, uint32) (T, error)) (T, error) {
+	var zero T
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {
-		return tournamentRankWindow{}, err
+		return zero, err
 	}
 	defer tx.Rollback()
 	var maxAttempts uint32
 	if err := tx.QueryRowContext(ctx, `SELECT max_attempts FROM tournaments WHERE id = $1`, tournament).Scan(&maxAttempts); err != nil {
 		if IsMissing(err) {
-			return tournamentRankWindow{}, ErrNotFound
+			return zero, ErrNotFound
 		}
-		return tournamentRankWindow{}, err
+		return zero, err
 	}
+	result, err := read(tx, maxAttempts)
+	if err != nil {
+		return zero, err
+	}
+	return result, tx.Commit()
+}
+
+func tournamentRanksAround(ctx context.Context, tx *sql.Tx, tournament, character string, maxAttempts uint32,
+	position tournamentAroundCursor, limit int,
+) (tournamentRankWindow, error) {
 	anchor, err := tournamentRankAt(ctx, tx, tournament, character, maxAttempts)
 	if IsMissing(err) {
-		return tournamentRankWindow{Ranks: []TournamentRank{}}, tx.Commit()
+		return tournamentRankWindow{Ranks: []TournamentRank{}}, nil
 	}
 	if err != nil {
 		return tournamentRankWindow{}, err
@@ -114,7 +131,7 @@ func (s *Store) tournamentBoardAround(ctx context.Context, tournament, character
 	}
 	page := tournamentRankWindow{Ranks: ranks}
 	if len(ranks) == 0 {
-		return page, tx.Commit()
+		return page, nil
 	}
 	first := ranks[0]
 	ahead, err := countTournamentRanksAhead(ctx, tx, tournament, strconv.FormatUint(first.Wins, 10), first.Character)
@@ -131,7 +148,53 @@ func (s *Store) tournamentBoardAround(ctx context.Context, tournament, character
 		last := ranks[len(ranks)-1]
 		page.NextCursor = (tournamentAroundCursor{"next", last.Character, last.Wins}).encode(tournament, character)
 	}
-	return page, tx.Commit()
+	return page, nil
+}
+
+// TournamentBoard pages the publicly visible standings beginning at rank one.
+func (s *Store) TournamentBoard(ctx context.Context, tournament, cursor string, limit int) (tournamentRankWindow, error) {
+	if !ValidKey(tournament, 64) || limit < 1 || limit > 100 {
+		return tournamentRankWindow{}, ErrInvalid
+	}
+	position, err := parseTournamentAroundCursor(tournament, "", cursor)
+	if err != nil || position.direction == "prev" {
+		return tournamentRankWindow{}, ErrInvalid
+	}
+	return readTournamentBoard(ctx, s, tournament, func(tx *sql.Tx, maxAttempts uint32) (tournamentRankWindow, error) {
+		var boundary *TournamentRank
+		if position.direction != "" {
+			entry, err := tournamentRankAt(ctx, tx, tournament, position.character, maxAttempts)
+			if IsMissing(err) || err == nil && entry.Wins != position.wins {
+				return tournamentRankWindow{}, ErrInvalid
+			}
+			if err != nil {
+				return tournamentRankWindow{}, err
+			}
+			boundary = &entry
+		}
+		ranks, err := queryTournamentPublicRanks(ctx, tx, tournament, boundary, maxAttempts, limit+1, false)
+		if err != nil {
+			return tournamentRankWindow{}, err
+		}
+		page := tournamentRankWindow{Ranks: ranks}
+		if len(ranks) > limit {
+			last := ranks[limit-1]
+			page.Ranks = ranks[:limit]
+			page.NextCursor = (tournamentAroundCursor{"next", last.Character, last.Wins}).encode(tournament, "")
+		}
+		var ahead uint64
+		if boundary != nil && len(page.Ranks) != 0 {
+			first := page.Ranks[0]
+			ahead, err = countTournamentRanksAhead(ctx, tx, tournament, strconv.FormatUint(first.Wins, 10), first.Character)
+			if err != nil {
+				return tournamentRankWindow{}, err
+			}
+		}
+		for index := range page.Ranks {
+			page.Ranks[index].Rank = ahead + uint64(index) + 1
+		}
+		return page, nil
+	})
 }
 
 func countTournamentRanksAhead(ctx context.Context, tx *sql.Tx, tournament, wins, character string) (uint64, error) {
@@ -178,18 +241,29 @@ func tournamentRankNeighbors(ctx context.Context, tx *sql.Tx, tournament string,
 	if limit == 0 {
 		return nil, nil
 	}
+	return queryTournamentPublicRanks(ctx, tx, tournament, &anchor, maxAttempts, limit, before)
+}
+
+func queryTournamentPublicRanks(ctx context.Context, tx *sql.Tx, tournament string, boundary *TournamentRank,
+	maxAttempts uint32, limit int, before bool,
+) ([]TournamentRank, error) {
 	operator, direction := " > ", " ASC"
 	if before {
 		operator, direction = " < ", " DESC"
 	}
+	condition, pageSize := "", "$2"
+	args := []any{tournament}
+	if boundary != nil {
+		condition, pageSize = ` AND `+tournamentRankKey+operator+tournamentRankPivot, "$4"
+		args = append(args, strconv.FormatUint(boundary.Wins, 10), boundary.Character)
+	}
 	rows, err := tx.QueryContext(ctx, `SELECT n.character_id, (SELECT name FROM characters WHERE id = n.character_id),
 		n.published_wins, n.attempts_used, n.extra_attempts
-		FROM (SELECT e.character_id, e.published_wins, e.attempts_used, e.extra_attempts`+publicTournamentRanks+
-		` AND `+tournamentRankKey+operator+tournamentRankPivot+
+		FROM (SELECT e.character_id, e.published_wins, e.attempts_used, e.extra_attempts`+publicTournamentRanks+condition+
 		` ORDER BY (-e.published_wins)`+direction+", e.character_id"+direction+
-		` LIMIT $4) n
+		` LIMIT `+pageSize+`) n
 		ORDER BY (-n.published_wins)`+direction+", n.character_id"+direction,
-		tournament, strconv.FormatUint(anchor.Wins, 10), anchor.Character, limit)
+		append(args, limit)...)
 	if err != nil {
 		return nil, err
 	}

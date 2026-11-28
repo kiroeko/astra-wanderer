@@ -7,6 +7,18 @@ import (
 
 func (a *API) registerLeaderboardRoutes() {
 	a.registerScoreboardRoutes()
+	a.Protect("POST /v1/leaderboards/{mode}/lookup", func(w http.ResponseWriter, r *http.Request, _ Identity) error {
+		mode := r.PathValue("mode")
+		if _, ok := a.rooms.modes[mode]; !ok {
+			return ErrNotFound
+		}
+		characters, err := readRankLookup(w, r)
+		if err != nil {
+			return err
+		}
+		entries, err := a.store.LookupLeaderboard(r.Context(), mode, r.URL.Query().Get("season"), characters)
+		return Respond(w, LeaderboardPage{Entries: entries}, err)
+	})
 	a.Protect("GET /v1/leaderboards/{mode}/seasons", func(w http.ResponseWriter, r *http.Request, _ Identity) error {
 		mode := r.PathValue("mode")
 		if _, ok := a.rooms.modes[mode]; !ok {
@@ -44,6 +56,18 @@ func (a *API) registerLeaderboardRoutes() {
 }
 
 func (a *API) registerScoreboardRoutes() {
+	a.Protect("POST /v1/scoreboards/{board}/lookup", func(w http.ResponseWriter, r *http.Request, _ Identity) error {
+		window, err := scoreWindowQuery(r)
+		if err != nil {
+			return err
+		}
+		characters, err := readRankLookup(w, r)
+		if err != nil {
+			return err
+		}
+		page, err := a.store.LookupScoreboard(r.Context(), r.PathValue("board"), window, characters)
+		return Respond(w, page, err)
+	})
 	a.Protect("GET /v1/scoreboards", func(w http.ResponseWriter, r *http.Request, _ Identity) error {
 		limit, err := leaderboardLimit(r, 32)
 		if err != nil {

@@ -169,6 +169,11 @@ public sealed partial class BackendClient
         AuthorizedAsync<BackendLeaderboard>(HttpMethod.Get,
             $"v1/leaderboards/{Uri.EscapeDataString(mode)}?season={Uri.EscapeDataString(season)}&after={Uri.EscapeDataString(after)}", null, stop);
 
+    public Task<BackendLeaderboard> LookupLeaderboardAsync(string mode, IReadOnlyList<string> characters, string season = "",
+        CancellationToken stop = default) =>
+        AuthorizedAsync<BackendLeaderboard>(HttpMethod.Post,
+            $"v1/leaderboards/{Uri.EscapeDataString(mode)}/lookup?season={Uri.EscapeDataString(season)}", new { CharacterIds = characters }, stop);
+
     public Task<BackendLeaderboard> LeaderboardAroundAsync(string mode, string character, string season = "", int limit = 11,
         CancellationToken stop = default) =>
         AuthorizedAsync<BackendLeaderboard>(HttpMethod.Get,

@@ -1,5 +1,7 @@
 # 通用分数榜
 
+玩家可通过 `POST /v1/scoreboards/{board}/lookup` 批量查询独立榜，默认读取当前窗口，指定 `window` 可查历史窗口。`POST /v1/leaderboards/{mode}/lookup` 批量查模式胜场，`season` 选择赛季，省略时查累计。两者都接收 `{"character_ids":[…]}`，每批 1 至 64 个 ID，`entries` 按榜单顺序返回各角色的绝对名次。重复 ID 合并，缺失或未公开的记录省略。C# 提供 `LookupScoreboardAsync` 和 `LookupLeaderboardAsync`。[双宿主回归](../../server/platform/backend/leaderboards_generic_postgres_test.go)
+
 通用层提供独立的 `Scoreboard`。竞速、积分和小游戏可创建自己的榜，按规则提交主分和次分。模式胜场榜和赛季榜仍可通过原有入口查询。分数榜的定义和成绩由 PostgreSQL 持久化。[通用榜实现](../../server/platform/backend/leaderboards_generic.go) · [胜场榜实现](../../server/platform/backend/leaderboards.go)
 
 ## 创建、提交与删除

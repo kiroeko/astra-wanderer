@@ -73,23 +73,6 @@ func validTournamentReward(gold int64, item ItemStack) bool {
 		(gold > 0 || item.Quantity > 0)
 }
 
-func (s *Store) tournaments(ctx context.Context) ([]Tournament, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+tournamentColumns+` FROM tournaments ORDER BY starts_at DESC, id LIMIT 50`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	list := make([]Tournament, 0)
-	for rows.Next() {
-		t, err := scanTournament(rows)
-		if err != nil {
-			return nil, err
-		}
-		list = append(list, t)
-	}
-	return list, rows.Err()
-}
-
 func (s *Store) enterTournament(ctx context.Context, tournament, account, character string) error {
 	if !ValidKey(tournament, 64) || !ValidKey(character, 64) {
 		return ErrInvalid
@@ -132,24 +115,11 @@ func (s *Store) enterTournament(ctx context.Context, tournament, account, charac
 	return err
 }
 
-func (s *Store) tournamentBoard(ctx context.Context, tournament string) ([]TournamentRank, error) {
-	instance, err := scanTournament(s.db.QueryRowContext(ctx, `SELECT `+tournamentColumns+` FROM tournaments WHERE id = $1`, tournament))
-	if err != nil {
-		return nil, err
-	}
-	return readTournamentRanks(ctx, s.db, instance.ID, instance.MaxAttempts, 100, `e.published_wins`, `e.published_hidden`)
-}
-
 func tournamentRanks(ctx context.Context, reader economyReader, tournament string, maxAttempts uint32, limit int) ([]TournamentRank, error) {
 	// Lifecycle deliveries may run after the operator edits the public board.
-	return readTournamentRanks(ctx, reader, tournament, maxAttempts, limit, `e.wins`, `e.disqualified`)
-}
-
-func readTournamentRanks(ctx context.Context, reader economyReader, tournament string, maxAttempts uint32, limit int,
-	winsColumn, hiddenColumn string) ([]TournamentRank, error) {
-	rows, err := reader.QueryContext(ctx, `SELECT e.character_id, c.name, `+winsColumn+`, e.attempts_used, e.extra_attempts
-		FROM tournament_entries e JOIN characters c ON c.id = e.character_id WHERE e.tournament_id = $1 AND NOT `+hiddenColumn+`
-		ORDER BY `+winsColumn+` DESC, e.character_id LIMIT $2`, tournament, limit)
+	rows, err := reader.QueryContext(ctx, `SELECT e.character_id, c.name, e.wins, e.attempts_used, e.extra_attempts
+		FROM tournament_entries e JOIN characters c ON c.id = e.character_id WHERE e.tournament_id = $1 AND NOT e.disqualified
+		ORDER BY e.wins DESC, e.character_id LIMIT $2`, tournament, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -277,15 +247,26 @@ func payTournament(ctx context.Context, tx *sql.Tx, t Tournament, winner string)
 func (a *API) registerTournamentRoutes() {
 	a.registerTournamentSeriesRoutes()
 	a.registerTournamentAttemptRoutes()
-	list := func(w http.ResponseWriter, r *http.Request, _ Identity) error {
-		tournaments, err := a.store.tournaments(r.Context())
-		return Respond(w, tournaments, err)
-	}
-	a.Protect("GET /v1/tournaments", list)
-	a.operator("GET /v1/admin/tournaments", "tournaments.read", list)
+	a.Protect("GET /v1/tournaments", a.listPlayerTournaments)
+	a.operator("GET /v1/admin/tournaments", "tournaments.read", func(w http.ResponseWriter, r *http.Request, _ Identity) error {
+		page, err := a.store.ListTournaments(r.Context(), TournamentFilter{}, "", 50)
+		return Respond(w, page.Tournaments, err)
+	})
 	a.Protect("GET /v1/tournaments/{id}/leaderboard", func(w http.ResponseWriter, r *http.Request, _ Identity) error {
-		entries, err := a.store.tournamentBoard(r.Context(), r.PathValue("id"))
-		return Respond(w, entries, err)
+		limit, err := leaderboardLimit(r, 100)
+		if err != nil {
+			return err
+		}
+		page, err := a.store.TournamentBoard(r.Context(), r.PathValue("id"), r.URL.Query().Get("cursor"), limit)
+		return Respond(w, page, err)
+	})
+	a.Protect("POST /v1/tournaments/{id}/leaderboard/lookup", func(w http.ResponseWriter, r *http.Request, _ Identity) error {
+		characters, err := readRankLookup(w, r)
+		if err != nil {
+			return err
+		}
+		entries, err := a.store.LookupTournamentRanks(r.Context(), r.PathValue("id"), characters)
+		return Respond(w, tournamentRankWindow{Ranks: entries}, err)
 	})
 	a.Protect("GET /v1/tournaments/{id}/leaderboard/around/{character}", func(w http.ResponseWriter, r *http.Request, _ Identity) error {
 		limit, err := leaderboardLimit(r, 11)

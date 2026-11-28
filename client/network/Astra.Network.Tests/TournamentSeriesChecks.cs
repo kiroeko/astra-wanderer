@@ -20,10 +20,21 @@ internal static class TournamentSeriesChecks
         if (history.Instances is not [{ SettledAt: not null }, { SettledAt: not null }] ||
             history.Instances[0].Id != second || history.Instances[1].Id != first || history.NextBefore is not null)
             throw new InvalidOperationException("Tournament history did not follow the instance cursor.");
-        var firstRank = await client.TournamentBoardAsync(first, stop);
-        var secondRank = await client.TournamentBoardAsync(second, stop);
+        var firstRank = (await client.TournamentBoardAsync(first, stop: stop)).Ranks;
+        var secondRank = (await client.TournamentBoardAsync(second, stop: stop)).Ranks;
         if (firstRank.Length != 1 || secondRank.Length != 1 || firstRank[0].CharacterId == secondRank[0].CharacterId)
             throw new InvalidOperationException("The SDK did not recover separate tournament rankings.");
+        var selected = await client.LookupTournamentRanksAsync(first, [secondRank[0].CharacterId, firstRank[0].CharacterId], stop);
+        if (!selected.Ranks.SequenceEqual(firstRank))
+            throw new InvalidOperationException("The SDK's batch results included another tournament's rank.");
+        var directory = await client.TournamentsAsync(limit: 1, mode: series.Mode, startsBefore: history.Instances[0].EndsAt,
+            endsAfter: history.Instances[1].StartsAt, stop: stop);
+        if (directory.Tournaments is not [{ }] || directory.Tournaments[0].Id != second || directory.NextCursor is not { } cursor)
+            throw new InvalidOperationException("The filtered tournament directory lost its first page or continuation.");
+        var prior = await client.TournamentsAsync(cursor, limit: 1, mode: series.Mode, startsBefore: history.Instances[0].EndsAt,
+            endsAfter: history.Instances[1].StartsAt, stop: stop);
+        if (prior.Tournaments is not [{ }] || prior.Tournaments[0].Id != first || prior.NextCursor is not null)
+            throw new InvalidOperationException("The SDK could not continue to the older tournament instance.");
         var around = await client.TournamentBoardAroundAsync(first, firstRank[0].CharacterId, limit: 3, stop: stop);
         var otherInstance = await client.TournamentBoardAroundAsync(second, firstRank[0].CharacterId, stop: stop);
         if (!around.Ranks.SequenceEqual(firstRank) || around.PrevCursor is not null || around.NextCursor is not null ||

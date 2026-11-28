@@ -23,6 +23,12 @@ public sealed partial class BackendClient
         CancellationToken stop = default) =>
         ScoreboardEntriesAsync(key, after, limit, WindowParameter(window), stop);
 
+    public Task<BackendScoreboardPage> LookupScoreboardAsync(string key, IReadOnlyList<string> characters,
+        ulong? window = null, CancellationToken stop = default) =>
+        AuthorizedAsync<BackendScoreboardPage>(HttpMethod.Post,
+            $"v1/scoreboards/{Uri.EscapeDataString(key)}/lookup{(window is { } id ? FormattableString.Invariant($"?window={id}") : "")}",
+            new { CharacterIds = characters }, stop);
+
     public Task<BackendScoreboardPage> ScoreboardAroundAsync(string key, string character, int limit = 11,
         CancellationToken stop = default) =>
         ScoreboardAroundEntriesAsync(key, character, limit, "", stop);
