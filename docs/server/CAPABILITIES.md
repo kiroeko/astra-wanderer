@@ -2,6 +2,8 @@
 
 实现对照本地 Colyseus `8ddb8531` 和 Nakama `e33f5e72`。Astra 复用 GameNetworkingSockets `fb56c96` 的 UDP 加密、可靠消息、拥塞控制和连接保活。表中的验收以 Astra 的 Go、MySQL、C++ 模拟和 Godot 客户端为准。
 
+本页汇总能力差距。逐项开发和验收可查[服务端能力明细](parity/README.md)，其中登记了上游入口、拆层后 Astra 的对应实现及尚待核验的范围。
+
 ## 按子能力查差距
 
 对照固定在 Astra `8f53e30`、Colyseus `8ddb8531` 和 Nakama `e33f5e72`。Nakama 矩阵有 42 行，核对服务端 132 个生产 Go 文件、90 个玩家 RPC、94 个控制台 RPC 和 50 个实时消息变体。Colyseus 矩阵有 28 行，审查其 21 个顶级包目录与整合包。两表有交集，一行也可能包含多个独立行为。这些数字说明审查范围，无法换算成缺失功能总数或开发完成率。[Colyseus 逐项矩阵](COLYSEUS_PARITY.md) · [Nakama 逐项矩阵](NAKAMA_PARITY.md)

@@ -1,0 +1,233 @@
+# Nakama 服务端扩展点与模块服务
+
+对照本地 Nakama `e33f5e72` 和 Astra `7b8f1ea`。本页登记 Nakama 的 `Initializer`（203 个方法）、`NakamaModule`（151 个方法）、`Match`（7 个方法）和 `MatchDispatcher`（4 个方法）。玩家和运营入口另见对应明细。多语言对同一能力的包装共用条目。状态反映源码现状，验收列用于判断该行为何时真正交付。[上游接口定义][runtime] · [玩家与实时协议](NAKAMA_PLAYER.md) · [运营接口](NAKAMA_CONSOLE.md)
+
+## Initializer 扩展点
+
+| 上游方法 | 状态 | Astra 接入点与独立验收 |
+| --- | --- | --- |
+| `GetConfig` | 部分 | 已从启动配置装配平台参数。一个玩法可读取自己的已验证配置快照即可闭合对应语义。配置更新应校验版本与作用域，读取与日志应限制敏感字段。 |
+| `RegisterRpc` | 缺失 | [API.Protect][http] 可挂 HTTP 路由。命名 RPC 仍需统一授权、上下文、输入上限、调用超时和答复。验收同名拒绝、两模式独立注册、超时取消。 |
+| `RegisterAuthenticateProvider` | 部分 | [PlatformVerifier][platforms] 可装配渠道验证器。验收两种适配器可独立更换，认证和绑定保留相同的重名、冲突、撤回边界。 |
+| `RegisterIAPProvider` | 部分 | 同一平台适配器可验证 Steam 一次性购买。验收身份与商品能力可独立声明，记录来源、重发和发货结果，扩展订阅须另验。 |
+| `RegisterBeforeRt`、`RegisterAfterRt` | 缺失 | 房间已对动作做校验和回执。通用按动作或消息类型的前置拒绝、处理后观察需要独立覆盖调用顺序、超时、取消和拒绝后是否触发后置处理。 |
+| `RegisterMatchmakerMatched` | 部分 | [匹配器][matching] 自行落库和分配。验收外部模式能收到一组已匹配票据，仅在同一稳定批次下接管分房一次，并能重试恢复。 |
+| `RegisterMatchmakerOverride` | 缺失 | 模式可声明匹配属性。验收模式能替换候选比较策略，拒绝非法组合，超时后保留有效票据。 |
+| `RegisterMatchmakerProcessor` | 缺失 | 验收自定义匹配处理能产生多组不相交的结果，并有模式隔离、限时、候选上限与公平性数据。 |
+| `RegisterMatch` | 已有 | [backend.Mode][rooms] 和 [netcode.World][world] 用 Go 注册编译期玩法。验收至少两模式在宿主内各自使用所属的世界工厂。 |
+| `RegisterTournamentEnd` | 部分 | [赛事结算][tournament] 内建冠军奖励。需为玩法提供截止后可重试的回调，明确回调会看到的快照及同一结果的幂等身份。 |
+| `RegisterTournamentReset` | 缺失 | 赛事目前为固定的单次窗口。需验过渡到新窗口、错过排程时补跑、切换时旧窗口结算顺序。 |
+| `RegisterLeaderboardReset` | 缺失 | [胜场榜][leaderboard] 按指定赛季查询。验收周期边界自动切换、重试不会重复记一次重置。 |
+| `RegisterPurchaseNotificationApple`、`RegisterIAPPurchaseNotification`、`RegisterPurchaseNotificationGoogle` | 按需 | 按商店接入。验收购买事件带原始交易引用，重复通知只交付一次权益，后到的旧状态有明确处理。 |
+| `RegisterSubscriptionNotificationApple`、`RegisterIAPSubscriptionNotification`、`RegisterSubscriptionNotificationGoogle` | 按需 | 订阅生命周期独立于一次性购买。验收续期、过期、退款/撤销以及重复回调产生一致的最终权益。 |
+| `RegisterEvent` | 部分 | 房间有 [CommitEvents、ObserveEvents][room]，持久事件可进入 [outbox][outbox]。验收通用生产者可发送非持久化异步事件，处理器变慢时有队列边界和丢弃计数。 |
+| `RegisterEventSessionStart`、`RegisterEventSessionEnd` | 部分 | [账号会话][auth] 和实时席位各有生命周期。验收能分别观察登录/撤销及实时接入/断线，刷新令牌时事件语义明确。 |
+| `RegisterStorageIndex` | 部分 | [存储索引][index] 可声明单字段索引。验收多索引注册、查询稳定排序、写入与回填一致性。 |
+| `RegisterStorageIndexFilter` | 缺失 | 验收同一集合中，只有符合已登记规则的对象进入索引，更新对象可立即改变索引资格。 |
+| `RegisterFleetManager`、`RegisterFleetManagerByName` | 缺失 | 节点目录选择已有宿主。验收注册两个供应器，按名称选取，创建回调去重，失败能撤销临时预留。 |
+| `RegisterShutdown` | 部分 | [宿主关服][host] 排空房间并清理服务。验收注册的游戏收尾回调可在明确顺序和限定时长内运行，截止后资源照常关闭。 |
+| `RegisterHttp` | 已有 | [API.Protect][http] 已在正常入口用于挂带账号认证的自定义路由。 |
+| `RegisterConsoleHttp` | 部分 | [运营路由][operations] 已共享身份与角色处理。验收游戏可登记一条扩展运营路由并沿用权限、错误映射与审计。 |
+
+### 玩家 API 前置与后置钩子
+
+以下入口共同需要可登记的钩子。对每个操作分别验证前置钩子是否可以拒绝或校验修改后的参数，后置钩子获得何种结果，失败和超时是否隔离。以实际启用的功能验收，身份和商店渠道的范围以[玩家入口明细](NAKAMA_PLAYER.md)为准。Astra 的 [Protect 与平台端点][http] 已有认证和错误映射，缺按操作注册通用前后钩子的入口。
+
+| 上游方法 | 状态 | 验收面 |
+| --- | --- | --- |
+| `RegisterBeforeGetAccount`、`RegisterAfterGetAccount` | 缺失 | `GetAccount` 需要同一操作的前置与后置行为验收。 |
+| `RegisterBeforeUpdateAccount`、`RegisterAfterUpdateAccount` | 缺失 | `UpdateAccount` 需要同一操作的前置与后置行为验收。 |
+| `RegisterBeforeDeleteAccount`、`RegisterAfterDeleteAccount` | 缺失 | `DeleteAccount` 需要同一操作的前置与后置行为验收。 |
+| `RegisterBeforeSessionRefresh`、`RegisterAfterSessionRefresh` | 缺失 | `SessionRefresh` 需要同一操作的前置与后置行为验收。 |
+| `RegisterBeforeSessionLogout`、`RegisterAfterSessionLogout` | 缺失 | `SessionLogout` 需要同一操作的前置与后置行为验收。 |
+| `RegisterBeforeAuthenticateApple`、`RegisterAfterAuthenticateApple` | 按需 | `AuthenticateApple` 接入对应渠道后，验证该操作的前后置钩子。 |
+| `RegisterBeforeAuthenticateCustom`、`RegisterAfterAuthenticateCustom` | 按需 | `AuthenticateCustom` 接入对应渠道后，验证该操作的前后置钩子。 |
+| `RegisterBeforeAuthenticateDevice`、`RegisterAfterAuthenticateDevice` | 按需 | `AuthenticateDevice` 接入对应渠道后，验证该操作的前后置钩子。 |
+| `RegisterBeforeAuthenticateEmail`、`RegisterAfterAuthenticateEmail` | 缺失 | `AuthenticateEmail` 需要同一操作的前置与后置行为验收。 |
+| `RegisterBeforeAuthenticateFacebook`、`RegisterAfterAuthenticateFacebook` | 按需 | `AuthenticateFacebook` 接入对应渠道后，验证该操作的前后置钩子。 |
+| `RegisterBeforeAuthenticateFacebookInstantGame`、`RegisterAfterAuthenticateFacebookInstantGame` | 按需 | `AuthenticateFacebookInstantGame` 接入对应渠道后，验证该操作的前后置钩子。 |
+| `RegisterBeforeAuthenticateGameCenter`、`RegisterAfterAuthenticateGameCenter` | 按需 | `AuthenticateGameCenter` 接入对应渠道后，验证该操作的前后置钩子。 |
+| `RegisterBeforeAuthenticateGoogle`、`RegisterAfterAuthenticateGoogle` | 按需 | `AuthenticateGoogle` 接入对应渠道后，验证该操作的前后置钩子。 |
+| `RegisterBeforeAuthenticate`、`RegisterAfterAuthenticate` | 缺失 | `Authenticate` 需要同一操作的前置与后置行为验收。 |
+| `RegisterBeforeAuthenticateSteam`、`RegisterAfterAuthenticateSteam` | 缺失 | `AuthenticateSteam` 需要同一操作的前置与后置行为验收。 |
+| `RegisterBeforeListChannelMessages`、`RegisterAfterListChannelMessages` | 缺失 | `ListChannelMessages` 需要同一操作的前置与后置行为验收。 |
+| `RegisterBeforeListFriends`、`RegisterAfterListFriends` | 缺失 | `ListFriends` 需要同一操作的前置与后置行为验收。 |
+| `RegisterBeforeListFriendsOfFriends`、`RegisterAfterListFriendsOfFriends` | 缺失 | `ListFriendsOfFriends` 需要同一操作的前置与后置行为验收。 |
+| `RegisterBeforeAddFriends`、`RegisterAfterAddFriends` | 缺失 | `AddFriends` 需要同一操作的前置与后置行为验收。 |
+| `RegisterBeforeDeleteFriends`、`RegisterAfterDeleteFriends` | 缺失 | `DeleteFriends` 需要同一操作的前置与后置行为验收。 |
+| `RegisterBeforeBlockFriends`、`RegisterAfterBlockFriends` | 缺失 | `BlockFriends` 需要同一操作的前置与后置行为验收。 |
+| `RegisterBeforeImportFacebookFriends`、`RegisterAfterImportFacebookFriends` | 按需 | `ImportFacebookFriends` 接入对应渠道后，验证该操作的前后置钩子。 |
+| `RegisterBeforeImportSteamFriends`、`RegisterAfterImportSteamFriends` | 按需 | `ImportSteamFriends` 接入对应渠道后，验证该操作的前后置钩子。 |
+| `RegisterBeforeCreateGroup`、`RegisterAfterCreateGroup` | 缺失 | `CreateGroup` 需要同一操作的前置与后置行为验收。 |
+| `RegisterBeforeUpdateGroup`、`RegisterAfterUpdateGroup` | 缺失 | `UpdateGroup` 需要同一操作的前置与后置行为验收。 |
+| `RegisterBeforeDeleteGroup`、`RegisterAfterDeleteGroup` | 缺失 | `DeleteGroup` 需要同一操作的前置与后置行为验收。 |
+| `RegisterBeforeJoinGroup`、`RegisterAfterJoinGroup` | 缺失 | `JoinGroup` 需要同一操作的前置与后置行为验收。 |
+| `RegisterBeforeLeaveGroup`、`RegisterAfterLeaveGroup` | 缺失 | `LeaveGroup` 需要同一操作的前置与后置行为验收。 |
+| `RegisterBeforeAddGroupUsers`、`RegisterAfterAddGroupUsers` | 缺失 | `AddGroupUsers` 需要同一操作的前置与后置行为验收。 |
+| `RegisterBeforeBanGroupUsers`、`RegisterAfterBanGroupUsers` | 缺失 | `BanGroupUsers` 需要同一操作的前置与后置行为验收。 |
+| `RegisterBeforeKickGroupUsers`、`RegisterAfterKickGroupUsers` | 缺失 | `KickGroupUsers` 需要同一操作的前置与后置行为验收。 |
+| `RegisterBeforePromoteGroupUsers`、`RegisterAfterPromoteGroupUsers` | 缺失 | `PromoteGroupUsers` 需要同一操作的前置与后置行为验收。 |
+| `RegisterBeforeDemoteGroupUsers`、`RegisterAfterDemoteGroupUsers` | 缺失 | `DemoteGroupUsers` 需要同一操作的前置与后置行为验收。 |
+| `RegisterBeforeListGroupUsers`、`RegisterAfterListGroupUsers` | 缺失 | `ListGroupUsers` 需要同一操作的前置与后置行为验收。 |
+| `RegisterBeforeListUserGroups`、`RegisterAfterListUserGroups` | 缺失 | `ListUserGroups` 需要同一操作的前置与后置行为验收。 |
+| `RegisterBeforeListGroups`、`RegisterAfterListGroups` | 缺失 | `ListGroups` 需要同一操作的前置与后置行为验收。 |
+| `RegisterBeforeDeleteLeaderboardRecord`、`RegisterAfterDeleteLeaderboardRecord` | 缺失 | `DeleteLeaderboardRecord` 需要同一操作的前置与后置行为验收。 |
+| `RegisterBeforeDeleteTournamentRecord`、`RegisterAfterDeleteTournamentRecord` | 缺失 | `DeleteTournamentRecord` 需要同一操作的前置与后置行为验收。 |
+| `RegisterBeforeListLeaderboardRecords`、`RegisterAfterListLeaderboardRecords` | 缺失 | `ListLeaderboardRecords` 需要同一操作的前置与后置行为验收。 |
+| `RegisterBeforeWriteLeaderboardRecord`、`RegisterAfterWriteLeaderboardRecord` | 缺失 | `WriteLeaderboardRecord` 需要同一操作的前置与后置行为验收。 |
+| `RegisterBeforeListLeaderboardRecordsAroundOwner`、`RegisterAfterListLeaderboardRecordsAroundOwner` | 缺失 | `ListLeaderboardRecordsAroundOwner` 需要同一操作的前置与后置行为验收。 |
+| `RegisterBeforeLinkApple`、`RegisterAfterLinkApple` | 按需 | `LinkApple` 接入对应渠道后，验证该操作的前后置钩子。 |
+| `RegisterBeforeLinkCustom`、`RegisterAfterLinkCustom` | 按需 | `LinkCustom` 接入对应渠道后，验证该操作的前后置钩子。 |
+| `RegisterBeforeLink`、`RegisterAfterLink` | 缺失 | `Link` 需要同一操作的前置与后置行为验收。 |
+| `RegisterBeforeLinkDevice`、`RegisterAfterLinkDevice` | 按需 | `LinkDevice` 接入对应渠道后，验证该操作的前后置钩子。 |
+| `RegisterBeforeLinkEmail`、`RegisterAfterLinkEmail` | 缺失 | `LinkEmail` 需要同一操作的前置与后置行为验收。 |
+| `RegisterBeforeLinkFacebook`、`RegisterAfterLinkFacebook` | 按需 | `LinkFacebook` 接入对应渠道后，验证该操作的前后置钩子。 |
+| `RegisterBeforeLinkFacebookInstantGame`、`RegisterAfterLinkFacebookInstantGame` | 按需 | `LinkFacebookInstantGame` 接入对应渠道后，验证该操作的前后置钩子。 |
+| `RegisterBeforeLinkGameCenter`、`RegisterAfterLinkGameCenter` | 按需 | `LinkGameCenter` 接入对应渠道后，验证该操作的前后置钩子。 |
+| `RegisterBeforeLinkGoogle`、`RegisterAfterLinkGoogle` | 按需 | `LinkGoogle` 接入对应渠道后，验证该操作的前后置钩子。 |
+| `RegisterBeforeLinkSteam`、`RegisterAfterLinkSteam` | 缺失 | `LinkSteam` 需要同一操作的前置与后置行为验收。 |
+| `RegisterBeforeListMatches`、`RegisterAfterListMatches` | 缺失 | `ListMatches` 需要同一操作的前置与后置行为验收。 |
+| `RegisterBeforeGetMatchmakerStats`、`RegisterAfterGetMatchmakerStats` | 缺失 | `GetMatchmakerStats` 需要同一操作的前置与后置行为验收。 |
+| `RegisterBeforeListNotifications`、`RegisterAfterListNotifications` | 缺失 | `ListNotifications` 需要同一操作的前置与后置行为验收。 |
+| `RegisterBeforeDeleteNotifications`、`RegisterAfterDeleteNotifications` | 缺失 | `DeleteNotifications` 需要同一操作的前置与后置行为验收。 |
+| `RegisterBeforeListStorageObjects`、`RegisterAfterListStorageObjects` | 缺失 | `ListStorageObjects` 需要同一操作的前置与后置行为验收。 |
+| `RegisterBeforeReadStorageObjects`、`RegisterAfterReadStorageObjects` | 缺失 | `ReadStorageObjects` 需要同一操作的前置与后置行为验收。 |
+| `RegisterBeforeWriteStorageObjects`、`RegisterAfterWriteStorageObjects` | 缺失 | `WriteStorageObjects` 需要同一操作的前置与后置行为验收。 |
+| `RegisterBeforeDeleteStorageObjects`、`RegisterAfterDeleteStorageObjects` | 缺失 | `DeleteStorageObjects` 需要同一操作的前置与后置行为验收。 |
+| `RegisterBeforeJoinTournament`、`RegisterAfterJoinTournament` | 缺失 | `JoinTournament` 需要同一操作的前置与后置行为验收。 |
+| `RegisterBeforeListTournamentRecords`、`RegisterAfterListTournamentRecords` | 缺失 | `ListTournamentRecords` 需要同一操作的前置与后置行为验收。 |
+| `RegisterBeforeListTournaments`、`RegisterAfterListTournaments` | 缺失 | `ListTournaments` 需要同一操作的前置与后置行为验收。 |
+| `RegisterBeforeWriteTournamentRecord`、`RegisterAfterWriteTournamentRecord` | 缺失 | `WriteTournamentRecord` 需要同一操作的前置与后置行为验收。 |
+| `RegisterBeforeListTournamentRecordsAroundOwner`、`RegisterAfterListTournamentRecordsAroundOwner` | 缺失 | `ListTournamentRecordsAroundOwner` 需要同一操作的前置与后置行为验收。 |
+| `RegisterBeforeValidatePurchaseApple`、`RegisterAfterValidatePurchaseApple` | 按需 | `ValidatePurchaseApple` 接入对应渠道后，验证该操作的前后置钩子。 |
+| `RegisterBeforeValidateSubscriptionApple`、`RegisterAfterValidateSubscriptionApple` | 按需 | `ValidateSubscriptionApple` 接入对应渠道后，验证该操作的前后置钩子。 |
+| `RegisterBeforeValidatePurchaseGoogle`、`RegisterAfterValidatePurchaseGoogle` | 按需 | `ValidatePurchaseGoogle` 接入对应渠道后，验证该操作的前后置钩子。 |
+| `RegisterBeforeValidateSubscriptionGoogle`、`RegisterAfterValidateSubscriptionGoogle` | 按需 | `ValidateSubscriptionGoogle` 接入对应渠道后，验证该操作的前后置钩子。 |
+| `RegisterBeforeValidatePurchaseHuawei`、`RegisterAfterValidatePurchaseHuawei` | 按需 | `ValidatePurchaseHuawei` 接入对应渠道后，验证该操作的前后置钩子。 |
+| `RegisterBeforeValidatePurchaseFacebookInstant`、`RegisterAfterValidatePurchaseFacebookInstant` | 按需 | `ValidatePurchaseFacebookInstant` 接入对应渠道后，验证该操作的前后置钩子。 |
+| `RegisterBeforeValidatePurchaseSamsung`、`RegisterAfterValidatePurchaseSamsung` | 按需 | `ValidatePurchaseSamsung` 接入对应渠道后，验证该操作的前后置钩子。 |
+| `RegisterBeforeValidatePurchase`、`RegisterAfterValidatePurchase` | 缺失 | `ValidatePurchase` 需要同一操作的前置与后置行为验收。 |
+| `RegisterBeforeValidateSubscription`、`RegisterAfterValidateSubscription` | 缺失 | `ValidateSubscription` 需要同一操作的前置与后置行为验收。 |
+| `RegisterBeforeListSubscriptions`、`RegisterAfterListSubscriptions` | 缺失 | `ListSubscriptions` 需要同一操作的前置与后置行为验收。 |
+| `RegisterBeforeGetSubscription`、`RegisterAfterGetSubscription` | 缺失 | `GetSubscription` 需要同一操作的前置与后置行为验收。 |
+| `RegisterBeforeUnlinkApple`、`RegisterAfterUnlinkApple` | 按需 | `UnlinkApple` 接入对应渠道后，验证该操作的前后置钩子。 |
+| `RegisterBeforeUnlinkCustom`、`RegisterAfterUnlinkCustom` | 按需 | `UnlinkCustom` 接入对应渠道后，验证该操作的前后置钩子。 |
+| `RegisterBeforeUnlink`、`RegisterAfterUnlink` | 缺失 | `Unlink` 需要同一操作的前置与后置行为验收。 |
+| `RegisterBeforeUnlinkDevice`、`RegisterAfterUnlinkDevice` | 按需 | `UnlinkDevice` 接入对应渠道后，验证该操作的前后置钩子。 |
+| `RegisterBeforeUnlinkEmail`、`RegisterAfterUnlinkEmail` | 缺失 | `UnlinkEmail` 需要同一操作的前置与后置行为验收。 |
+| `RegisterBeforeUnlinkFacebook`、`RegisterAfterUnlinkFacebook` | 按需 | `UnlinkFacebook` 接入对应渠道后，验证该操作的前后置钩子。 |
+| `RegisterBeforeUnlinkFacebookInstantGame`、`RegisterAfterUnlinkFacebookInstantGame` | 按需 | `UnlinkFacebookInstantGame` 接入对应渠道后，验证该操作的前后置钩子。 |
+| `RegisterBeforeUnlinkGameCenter`、`RegisterAfterUnlinkGameCenter` | 按需 | `UnlinkGameCenter` 接入对应渠道后，验证该操作的前后置钩子。 |
+| `RegisterBeforeUnlinkGoogle`、`RegisterAfterUnlinkGoogle` | 按需 | `UnlinkGoogle` 接入对应渠道后，验证该操作的前后置钩子。 |
+| `RegisterBeforeUnlinkSteam`、`RegisterAfterUnlinkSteam` | 缺失 | `UnlinkSteam` 需要同一操作的前置与后置行为验收。 |
+| `RegisterBeforeGetUsers`、`RegisterAfterGetUsers` | 缺失 | `GetUsers` 需要同一操作的前置与后置行为验收。 |
+| `RegisterBeforeListParties`、`RegisterAfterListParties` | 缺失 | `ListParties` 需要同一操作的前置与后置行为验收。 |
+
+## Match 与 MatchDispatcher
+
+| 接口 | 上游方法 | 状态 | Astra 接入点与独立验收 |
+| --- | --- | --- | --- |
+| Match | `MatchInit` | 已有 | [WorldFactory / InitialFrame][world] 接收初始配置，生成首帧并检查 tick 率。 |
+| Match | `MatchJoinAttempt` | 部分 | [房间预留][rooms] 检查容量、身份与房间级开关。验收玩法能按自定义状态单独拒绝一个有效申请，并解释原因。 |
+| Match | `MatchJoin` | 已有 | [TickInput.Seats][world] 把经过确认的入席和初始载荷交给模拟。 |
+| Match | `MatchLeave` | 已有 | [TickInput.Seats][world] 将离席交给模拟，房间区分断线恢复与席位最终回收。 |
+| Match | `MatchLoop` | 已有 | [World.Step][world] 在权威 tick 消费输入并返回角色、记录和事件。 |
+| Match | `MatchTerminate` | 部分 | [关服排空][host] 结束世界。验收每房提前知道终止期限，并在限时内做有界收尾。 |
+| Match | `MatchSignal` | 缺失 | [OfferWorldState][control] 只接收可合并的状态修订。逐条外部命令需串行、应答、限时和队满反馈，影响权威状态时要留下可重放输入。 |
+| MatchDispatcher | `BroadcastMessage` | 部分 | [Frame.Events][world] 有可靠房间事件和位置过滤。验收玩法显式选择全房、个人或名单，控制每条可靠性，越权名单拒绝。 |
+| MatchDispatcher | `BroadcastMessageDeferred` | 部分 | [CommitEvents][room] 明确持久接收发生在发布之前。延迟发送仍需独立验证同 tick 顺序、容量上限及指定状态修订到达后才执行业务表现。 |
+| MatchDispatcher | `MatchKick` | 部分 | 有 [operator 路由][operations] 与 [Room.Leave][control]。验收玩法可踢出指定在场席位、处理并发重连，原恢复凭证正确失效。 |
+| MatchDispatcher | `MatchLabelUpdate` | 缺失 | [Rooms.Create][rooms] 固化初始目录字段。验收运行中改标签后，另一宿主用新标签找到同一个房间，并从旧标签的结果中移除。 |
+
+## NakamaModule 服务调用
+
+| 上游方法 | 状态 | Astra 接入点与独立验收 |
+| --- | --- | --- |
+| `Authenticate`、`AuthenticateEmail`、`AuthenticateSteam` | 部分 | [账号][auth] 有邮箱注册、登录和渠道登录。验收统一提供方调用能拿到账号 ID 与是否新建，同一提供方标识并发首登只建一次。 |
+| `AuthenticateApple`、`AuthenticateCustom`、`AuthenticateDevice`、`AuthenticateFacebook`、`AuthenticateFacebookInstantGame`、`AuthenticateGameCenter`、`AuthenticateGoogle` | 按需 | 根据终端和发行渠道决定。已接入的各个渠道分别验初登、账号绑定、撤销和重放。 |
+| `AuthenticateTokenGenerate` | 部分 | [登录和刷新][auth] 签发受平台会话表约束的凭据。验收受信游戏代码能选择受限的附加会话变量和过期时间，刷新保留或显式替换这些变量。 |
+| `AccountGetId`、`AccountsGetId` | 部分 | [运营路由][operations] 可查单账号和列表。需要按明确 ID 读取受信的单条或多条资料、限制调用权限，定义输入重复与缺失账号。 |
+| `AccountUpdateId` | 部分 | 注册时可写显示名。[账号入口][http] 需支持经校验的已存在账号资料更新，跨节点即时可读。 |
+| `AccountDeleteId`、`AccountExportId`、`AccountImportId` | 缺失 | 三项独立验收。删除处理关联世界与审计，导出覆盖该用户持久数据并受权限限制，导入能预检冲突和重试。 |
+| `UsersGetId`、`UsersGetUsername`、`UsersGetFriendStatus` | 部分 | [社交][social] 支持账号名称搜索及好友在线信息。补按 ID 或名称批量取指定用户、每个关系的屏蔽/在线可见性和空结果处理。 |
+| `UsersGetRandom` | 缺失 | 验收受控随机抽样可限数量和候选范围，不返回禁止公开的资料。 |
+| `UsersBanId`、`UsersUnbanId` | 已有 | [运营路由][operations] 复用平台封禁和解封，覆盖账号新会话与在席连接。 |
+| `Link`、`LinkSteam`、`Unlink`、`UnlinkSteam` | 部分 | [渠道身份][platforms] 有关联与解绑。验收通用、受限身份调用保留唯一绑定、最后登录凭据和同时解绑的约束。 |
+| `LinkApple`、`LinkCustom`、`LinkDevice`、`LinkEmail`、`LinkFacebook`、`LinkFacebookInstantGame`、`LinkGameCenter`、`LinkGoogle`、`UnlinkApple`、`UnlinkCustom`、`UnlinkDevice`、`UnlinkEmail`、`UnlinkFacebook`、`UnlinkFacebookInstantGame`、`UnlinkGameCenter`、`UnlinkGoogle` | 按需 | 与渠道登录共用身份约束，绑定、解绑分别验收。解绑邮件时应先确定账户能否通过其他已验证凭据进入。 |
+| `CronPrev`、`CronNext` | 按需 | 通用计划时间计算可复用 Go 库。验收同一时区下的前后周期边界及跨过夏令时的定义。 |
+| `ReadFile` | 按需 | 目前玩法内容由启动配置、嵌入资源或路径加载。只有独立运行时扩展需要访问限定的模块资源时才增加公共入口。 |
+| `StreamUserList`、`StreamUserGet`、`StreamCount` | 部分 | 有 [Room.Members][control] 与 [SSE 主题][live]。补任意流的成员清单、单成员查找和计数，分别校验私密流权限与断开后的清理。 |
+| `StreamUserJoin`、`StreamUserUpdate`、`StreamUserLeave` | 缺失 | 验收任意流可登记/修改成员属性和离订，重复订阅去重，断开一次清掉所有所属流。 |
+| `StreamUserKick`、`StreamClose` | 缺失 | 先验定向踢出和整个流关闭，检查其余订户是否继续服务及旧订阅能否继续收消息。 |
+| `StreamSend`、`StreamSendRaw` | 缺失 | 按流与指定成员名单发送内容，可靠和可丢两类负载分别验收。原始消息应走既有大小和授权边界。 |
+| `SessionDisconnect`、`SessionLogout` | 部分 | [Logout][auth] 撤销会话，有房间踢人。补按授权会话关闭实时连接并携带原因，明确单会话与账号全部会话的区别。 |
+| `MatchCreate`、`MatchGet`、`MatchList` | 部分 | [Rooms][rooms] 可新建、取房摘要与列房。补运行时调用的名单/可见性语义和匹配标签查询。 |
+| `MatchSignal` | 缺失 | 与上节 `Match.MatchSignal` 共用一个端到端验收。发送方还需确认跨宿主错误和超时。 |
+| `NotificationSend`、`NotificationsSend`、`NotificationSendAll` | 部分 | [通知表和订阅][notification] 已覆盖个人持久投递。分别验单发、数组批发、全服分段投递，以及只在在线时显示的临时通知。 |
+| `NotificationsList`、`NotificationsGetId` | 部分 | 有本人分页读取和已读状态。补运营或受信代码按明确 ID 批查，验证接收者隔离。 |
+| `NotificationsUpdate`、`NotificationsDelete`、`NotificationsDeleteId` | 部分 | [收件箱][notification] 有已读。补内容变更和删除，区分接收者请求与运营请求，一次传多个 ID 的失败语义单验。 |
+| `WalletUpdate`、`WalletsUpdate` | 部分 | [经济事务][economy] 写固定金币和物品。补动态币种、单钱包与批钱包原子操作，余额不足时整体回滚。 |
+| `WalletLedgerUpdate`、`WalletLedgerList` | 部分 | 有可追溯资产流水及运营分页。验收原交易金额保持稳定、可受控补充说明、多游标页稳定。 |
+| `StorageList`、`StorageRead` | 部分 | [存储服务][storage] 单对象按键读取、按集合分页。补批读、逐对象授权及系统对象独立可见性。 |
+| `StorageWrite`、`StorageDelete` | 部分 | 有单对象 CAS 写和删。两个动作各自验原子批处理、重复键与最后一项冲突时是否整批回滚。 |
+| `StorageWriteRetry` | 缺失 | 验收 CAS 失败后重新读取最新值、重新执行更新函数并受限重试，业务错误直接返回。 |
+| `StorageIndexList` | 部分 | [索引][index] 支持单字段等值或范围。补多条件表达式、结果排序、稳定分页和 ACL。 |
+| `MultiUpdate` | 缺失 | 账户、对象与钱包可在同一事务组合，最后一步失败时前几步和资产流水全部回滚。 |
+| `LeaderboardCreate`、`LeaderboardDelete` | 部分 | [胜场榜][leaderboard] 有赛季配置。补独立建榜与删榜、周期和评分方向声明，历史留存与删除权限各自验收。 |
+| `LeaderboardList`、`LeaderboardsGetId` | 部分 | 有当前项目的模式/赛季入口。补目录分页与按指定榜单 ID 批查。 |
+| `LeaderboardRanksDisable` | 缺失 | 按榜关闭名次缓存并释放资源，重复关闭无副作用，关闭后分数仍正常保存。 |
+| `LeaderboardRecordsList`、`LeaderboardRecordsListCursorFromRank`、`LeaderboardRecordsHaystack` | 部分 | 有胜场排序分页。分别补指定名次起点的游标、本人附近排名、同分稳定排序。 |
+| `LeaderboardRecordWrite` | 部分 | [平台结算][economy] 按玩法选择记录胜场。补独立评分入口、同分附加分数、每榜指定覆盖/最大/最小/累加。 |
+| `LeaderboardRecordDelete` | 缺失 | 验收权限和所属赛季，删除一条结果后其他玩家看到正确的名次。 |
+| `PurchaseValidate`、`PurchaseValidateApple`、`PurchaseValidateGoogle`、`PurchaseValidateHuawei`、`PurchaseValidateFacebookInstant`、`PurchaseValidateSamsung` | 部分 | [Steam 渠道][platforms] 可验证和幂等交付一次性订单。其他提供方根据发行选择逐个验同一订单重发与异常状态。 |
+| `PurchasesList`、`PurchaseGetByTransactionId` | 部分 | 有商店订单唯一键与流水。补业务侧交易查单、运营分页对账、渠道和用户边界。 |
+| `SubscriptionValidate`、`SubscriptionValidateApple`、`SubscriptionValidateGoogle`、`SubscriptionsList`、`SubscriptionGetByProductId` | 按需 | 订阅验证、续期/退款、按商品读取权益与历史分页独立验收。 |
+| `TournamentCreate`、`TournamentDelete`、`TournamentJoin` | 部分 | [赛事][tournament] 有固定时间窗口创建与报名。补取消/删除及报名上限，取消时验证已发奖励与保留记录。 |
+| `TournamentAddAttempt` | 缺失 | 验收按玩家、赛事周期管理参与/提交配额，重复请求与边界并发只扣一次。 |
+| `TournamentsGetId`、`TournamentList` | 部分 | 可读当前赛程列表。补按明确 ID 查多个事件并定义已结束和不可见事件的边界。 |
+| `TournamentRanksDisable` | 缺失 | 按赛事关闭名次缓存，验收对应资源释放、重复关闭无副作用。 |
+| `TournamentRecordsList`、`TournamentRecordsHaystack` | 部分 | 有胜场计分和冠军结算。验收完整成绩分页与指定玩家附近位次。 |
+| `TournamentRecordWrite`、`TournamentRecordDelete` | 部分 | 权威奖励可计胜场。补通用成绩录入及按权限单条删除，检查截止/关账与积分修订的顺序。 |
+| `GroupsGetId`、`GroupCreate`、`GroupUpdate`、`GroupDelete` | 部分 | [公会][guilds] 有创建、查询与解散。补资料/容量维护及批量按 ID 查询，权限和审计分开验收。 |
+| `GroupUserJoin`、`GroupUserLeave`、`GroupUsersAdd` | 部分 | 公会具备公开/邀请加入、退出。补批量添加持有不同资格的成员时的原子性与授权。 |
+| `GroupUsersBan`、`GroupUsersKick` | 部分 | 可移除成员。禁入和踢出各自验收，旧邀请和并发重新加入应遵循当前状态。 |
+| `GroupUsersPromote`、`GroupUsersDemote` | 已有 | [公会角色][guilds] 管理干部升降级。 |
+| `GroupUsersList`、`GroupsList`、`GroupsGetRandom`、`UserGroupsList` | 部分 | 有公会目录及成员列表。补按角色筛名单、按用户跨组检索、受控随机样本，验证分页和可见性。 |
+| `FriendMetadataUpdate` | 缺失 | 验收好友关系的元数据可按归属更新，删除关系时清理，屏蔽后不能透过元数据读到对方。 |
+| `FriendsList`、`FriendsAdd`、`FriendsDelete`、`FriendsBlock` | 部分 | [好友][social] 具备列表、请求、接受、删除和屏蔽。补服务端批操作、状态筛选与分页，每个写操作需按授权去重。 |
+| `FriendsOfFriendsList` | 缺失 | 验收二度好友去重并排除已屏蔽、已建立关系或不可见用户。 |
+| `Event` | 部分 | 房间有观察回调、持久队列。与 `RegisterEvent` 共用一套非关键事件接收和背压验收。 |
+| `MetricsCounterAdd`、`MetricsGaugeSet`、`MetricsTimerRecord` | 部分 | 已有固定的 [房间指标][room] 与 [运营指标][operations]。分别补通用计数、瞬时值、耗时统计，控制标签值规模及跨节点导出。 |
+| `ChannelIdBuild`、`ChannelMessageSend` | 已有 | [聊天][chat] 按作用域构建频道并校验成员后持久发送。 |
+| `ChannelMessageUpdate`、`ChannelMessageRemove` | 部分 | 聊天有版主删除。补作者编辑与撤回，向仍有权限的观察者发送变更。 |
+| `ChannelMessagesList` | 部分 | 可读最近记录和 `after` 之后的新消息。补向旧历史翻页、稳定游标、断线后取新消息。游标限定同一频道。 |
+| `PartyList` | 部分 | [队伍][party] 可获取成员所在队伍。补公开/隐藏的目录、分页与搜队权限。 |
+| `StatusFollow`、`StatusUnfollow` | 缺失 | 验收关注基线、订阅更新、解绑与屏蔽时即时终止。 |
+| `GetSatori` | 按需 | Nakama 对接外部 LiveOps。把实际所需的配置、实验、受众与事件能力各自验收。 |
+| `GetFleetManager`、`GetFleetManagerByName` | 缺失 | Astra 可选已有节点。按名称发现供应器及节点创建、连接和回收的行为需另核。 |
+
+其他 Go 接口提供日志、成员/消息视图、供应商契约及外部 LiveOps 客户端。Fleet Manager 调用、配置 DTO、JS/Lua 独有绑定和第三方服务内部接口还需要逐个核验。[上游接口定义][runtime]
+
+[runtime]: https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/vendor/github.com/heroiclabs/nakama-common/runtime/runtime.go
+[http]: ../../../server/platform/backend/http.go
+[platforms]: ../../../server/platform/backend/platforms.go
+[matching]: ../../../server/platform/backend/match_store.go
+[rooms]: ../../../server/platform/backend/rooms.go
+[world]: ../../../server/platform/netcode/world.go
+[tournament]: ../../../server/platform/backend/tournaments.go
+[leaderboard]: ../../../server/platform/backend/leaderboards.go
+[room]: ../../../server/platform/netcode/room.go
+[outbox]: ../../../server/platform/outbox/journal.go
+[index]: ../../../server/platform/backend/storage_index.go
+[host]: ../../../server/cmd/astra/main_windows.go
+[operations]: ../../../server/platform/backend/http_admin.go
+[control]: ../../../server/platform/netcode/room_control.go
+[auth]: ../../../server/platform/backend/auth.go
+[social]: ../../../server/platform/backend/social.go
+[live]: ../../../server/platform/backend/live.go
+[notification]: ../../../server/platform/backend/notifications.go
+[economy]: ../../../server/platform/backend/economy.go
+[storage]: ../../../server/platform/backend/storage.go
+[guilds]: ../../../server/platform/backend/guilds.go
+[chat]: ../../../server/platform/backend/chat.go
+[party]: ../../../server/platform/backend/parties.go

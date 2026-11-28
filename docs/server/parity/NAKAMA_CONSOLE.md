@@ -1,0 +1,212 @@
+# Nakama 运营接口明细
+
+上游固定为 Nakama `e33f5e72`，Astra 核对基线为 `7b8f1ea`。下表逐个登记 protobuf 的 `service Console` 中 94 个 RPC。按业务编排，方法名保留以便反查源码。运营权限是验收的一部分，玩家接口只能作为已有底层能力的证据。[上游 Console 协议][console] · [Astra 运营路由][admin] · [盘点总表](../CAPABILITIES.md)
+
+**已有**表示在 Astra 的运营入口能完成这一行为，**部分**表示已找到可复用底层或较窄的运营行为，**缺失**表示没有对应操作，**按需**表示依赖特定渠道、外部产品或部署政策，**从属**表示同一操作的包装。条目状态据源码判断，验收列描述可验证的行为。
+
+## 运营身份、会话和权限
+
+| Console RPC | 状态 | Astra 现状及验收 |
+| --- | --- | --- |
+| `Authenticate` | 部分 | `POST /v1/admin/sessions` 用邮箱密码签发独立运营会话，入口按来源地址限流。补账号级登录失败锁定、要求 MFA 的登录及绑定挑战和会话的顺序。[运营路由][admin] · [上游认证][auth] |
+| `AuthenticateLogout` | 已有 | `DELETE /v1/admin/sessions/current` 注销当前运营会话。检查注销后凭证失效，其他独立会话保持原权限。[运营路由][admin] |
+| `AuthenticateMFASetup` | 缺失 | 要求 MFA 的运营用户完成初次绑定，验证有效挑战并获得一次性恢复码。重复或过期挑战应拒绝。[上游认证][auth] |
+| `AuthenticatePasswordChange` | 缺失 | 运营用户自行更换密码及处置已有会话。玩家的邮件找回是另一入口。验收旧密码失效和既有运营会话撤销策略。[上游认证][auth] |
+| `AddAclTemplate` | 缺失 | `API.operator` 按最低角色授权。缺能为资源及操作分别定义读、写、删除权限的模板。验收模板创建与生效范围。[Astra 授权][admin] · [上游模板][acl] |
+| `UpdateAclTemplate` | 缺失 | 修改模板后覆盖已引用该模板的运营账号，验收撤权后新请求立即失效和误更新保护。[上游模板][acl] |
+| `ListAclTemplates` | 缺失 | 授权管理员可查看模板和具体资源权限。权限不足者得不到模板内容。[上游模板][acl] |
+| `DeleteAclTemplate` | 缺失 | 删除受引用模板时应有明确回收规则，已有用户和会话不得保留已移除的权限。[上游模板][acl] |
+| `AddUser` | 部分 | `provision-admin` 支持初始化，Astra 可给已有账号授予运营角色。缺通过运营入口创建独立运营账号、分配 ACL 以及首次登录策略。[Astra 宿主][host] · [运营路由][admin] · [上游运营用户][users] |
+| `ResetUserPassword` | 缺失 | 运营用户密码管理需能发起受权限约束的重设，让账号进入必须改密状态，并按明确规则撤销旧会话。[上游运营用户][users] |
+| `DeleteUser` | 部分 | Astra 可改角色撤回运营权限。缺独立运营身份的删除及其会话回收。验收受保护账号和已排队请求的权限边界。[运营路由][admin] · [上游运营用户][users] |
+| `GetUser` | 部分 | Astra 运营人员包含在账号搜索中。缺读取单个运营人员的角色、权限配置和 MFA 状态的专用入口。[运营路由][admin] · [上游运营用户][users] |
+| `ListUsers` | 部分 | Astra 共用账号检索，缺专门的运营人员及其权限和 MFA 状态清单。[运营路由][admin] · [上游运营用户][users] |
+| `UpdateUser` | 部分 | `PATCH /v1/admin/accounts/{account}/role` 可修改角色并审计。缺独立运营账号资料或 ACL 模板分配。验收同级越权及角色变更与会话的关系。[运营路由][admin] · [上游运营用户][users] |
+| `RequireUserMfa` | 缺失 | 可按运营人员设置强制 MFA 并让其下次登录完成验证。取消要求的管理操作单独审计。[上游运营用户][users] |
+| `ResetUserMfa` | 缺失 | 运营账号的 MFA 重置需要权限控制，旧绑定和旧恢复码失效，下次登录重新绑定。[上游运营用户][users] |
+
+## 玩家账号、客服和数据移交
+
+| Console RPC | 状态 | Astra 现状及验收 |
+| --- | --- | --- |
+| `AddAccountNote` | 缺失 | 运营可给单个玩家留下内部备注。验收作者、创建时间、访问权限和审计记录。[上游账号][accounts] |
+| `ListAccountNotes` | 缺失 | 按指定账号查询内部备注，客服级别与玩家读取路径分别鉴权。[上游账号][accounts] |
+| `DeleteAccountNote` | 缺失 | 删除单条客服备注时核对账号和备注归属并记录操作者。[上游账号][accounts] |
+| `BanAccount` | 已有 | `POST /v1/admin/accounts/{account}/ban` 可封禁、移除在线席位并审计。验收跨宿主和旧会话失效。[运营路由][admin] |
+| `UnbanAccount` | 已有 | `DELETE /v1/admin/accounts/{account}/ban` 恢复登录资格并同步执行解除封禁。验收权限与审计。[运营路由][admin] |
+| `GetAccount` | 部分 | 运营可搜索账号，按账户查角色，或读具体角色的资产。缺单个账号的整合详情与独立敏感字段权限。[运营路由][admin] · [运营经济][ops] |
+| `ListAccounts` | 部分 | `GET /v1/admin/accounts?search=` 查询账号 ID、显示名或邮箱，至多 100 条。缺稳定游标和连续浏览。[账号搜索][adminstore] · [上游账号][accounts] |
+| `UpdateAccount` | 缺失 | Astra 的角色授权、封禁和发放资产分别操作。缺客服修改账号普通资料和指定可改字段。验收字段权限、版本冲突与审计。[运营路由][admin] · [上游账号][accounts] |
+| `DeleteAccount` | 缺失 | Astra 支持封禁。删除单账号涉及会话、角色、资产、社交和审计，逐类定义删除、留存和引用处理后验收。[上游账号][accounts] |
+| `ExportAccount` | 缺失 | 全库备份和查角色资产已存在。缺单账号可授权导出及字段脱敏。验收导出范围、账号隔离和审计。[Astra 备份][backup] · [上游账号][accounts] |
+| `ImportAccount` | 缺失 | 缺将兼容导出资料覆盖到指定现有账号的运营能力。身份冲突或一项资产无效时整批回滚。[上游账号][accounts] |
+| `ImportAccountFull` | 缺失 | 缺从导出资料建立新账号及一并恢复关联记录。验收新账号冲突、关联引用、回滚和审计，与覆盖导入分别测试。[上游账号][accounts] |
+| `DeleteAccounts` | 按需 | 上游面向大范围非记录账号清除。Astra 需先确定环境、范围和恢复标准，单账号删除有独立验收。[上游账号][accounts] |
+| `DeleteAllData` | 按需 | 上游为全库清除入口。Astra 有独立的开发库初始化和备份还原。生产是否提供此类操作取决于环境隔离与恢复政策。[上游配置][configrpc] · [Astra 备份][backup] |
+| `Unlink` | 部分 | 玩家可解绑已配置渠道。缺运营选择账户与提供方的通用解绑，验收最后登录身份保护、撤销会话政策和审计。[Astra 渠道][platforms] · [上游解绑][unlink] |
+| `UnlinkSteam` | 部分 | 玩家有 Steam 解绑。运营解绑沿用通用账号身份能力，另外验证重新认证和所属账号冲突。[Astra 渠道][platforms] · [上游解绑][unlink] |
+| `UnlinkCustom` | 按需 | 自定义身份渠道投入使用时，复用通用解绑并保留最后登录身份保护。[上游解绑][unlink] |
+| `UnlinkDevice` | 按需 | 设备登录渠道投入使用时，按目标账号和具体设备解绑，保留该账号的其他设备。[上游解绑][unlink] |
+| `UnlinkEmail` | 按需 | Astra 以邮箱作为现有身份，需明确替代登录因子和恢复路径后才可提供拆除邮箱身份。[Astra 账号路由][http] · [上游解绑][unlink] |
+| `UnlinkApple` | 按需 | 随 Apple 登录启用，复用通用运营解绑。[上游解绑][unlink] |
+| `UnlinkFacebook` | 按需 | 随 Facebook 登录启用，复用通用运营解绑。[上游解绑][unlink] |
+| `UnlinkFacebookInstantGame` | 按需 | 随 Facebook Instant Games 登录启用，它有独立的身份类型。[上游解绑][unlink] |
+| `UnlinkGameCenter` | 按需 | 随 Game Center 登录启用，复用通用运营解绑。[上游解绑][unlink] |
+| `UnlinkGoogle` | 按需 | 随 Google 登录启用，复用通用运营解绑。[上游解绑][unlink] |
+
+## 社交、频道和通知
+
+| Console RPC | 状态 | Astra 现状及验收 |
+| --- | --- | --- |
+| `GetFriends` | 部分 | 玩家能读本人好友关系。缺按指定玩家查询好友状态的客服操作及审计。[Astra 社交][social] · [上游账号][accounts] |
+| `DeleteFriend` | 部分 | 玩家能解除自身关系。缺运营代为解除两账号关系，且按双方关系同步更新和审计。[Astra 社交][social] · [上游账号][accounts] |
+| `AddGroupUsers` | 部分 | 公会成员可邀请或按规则加入。缺运营批量处理目标公会和指定账号。验收重复请求、成员上限及被封禁账号。[Astra 公会][guild] · [上游群组][groups] |
+| `DeleteGroup` | 部分 | 会长可解散。缺运营强制关闭及公会加入、聊天、邀请同步失效的验收。[Astra 公会][guild] · [上游群组][groups] |
+| `DeleteGroupUser` | 部分 | 有公会权限的玩家可移除成员。缺运营跨公会依据账号与群 ID 操作，验收会长约束和审计。[Astra 公会][guild] · [上游账号][accounts] |
+| `DemoteGroupMember` | 部分 | 有公会身份的玩家可改成员角色。缺运营降级操作及各等级的权能变化验收。[Astra 公会][guild] · [上游群组][groups] |
+| `PromoteGroupMember` | 部分 | 玩家有公会内升职能力。缺运营升职与批量移交会长的明确权限处理。[Astra 公会][guild] · [上游群组][groups] |
+| `ExportGroup` | 缺失 | 单独导出公会资料及成员名单。验收指定群的成员角色、导出过程中一致性和权限。[上游群组][groups] |
+| `GetGroup` | 部分 | 玩家有公会目录和本人当前公会。缺运营按任意公会 ID 获取详细资料。[Astra 公会][guild] · [上游群组][groups] |
+| `GetMembers` | 部分 | 公会成员数据已有。缺运营按任意公会查询成员及角色，验收稳定分页和授权。[Astra 公会][guild] · [上游群组][groups] |
+| `GetGroups` | 部分 | 玩家可读自己当前公会。缺运营反查目标账号的公会成员关系、角色和状态。[Astra 公会][guild] · [上游账号][accounts] |
+| `ListGroups` | 部分 | 玩家有公开公会目录。缺运营跨公开和非公开公会按名称筛选和分页。[Astra 公会][guild] · [上游群组][groups] |
+| `UpdateGroup` | 缺失 | 缺运营修改名称、描述、开放规则或其他公会属性的接口。验收名字冲突、会长变更与关联合规规则。[上游群组][groups] |
+| `DeleteChannelMessages` | 部分 | `DELETE /v1/admin/chat/{message}` 可删除单条并审计。缺批量 ID 或时间范围清理以及清理结果。验收未授权频道与历史翻页边界。[运营路由][admin] · [上游频道][channels] |
+| `ListChannelMessages` | 部分 | `GET /v1/admin/chat` 读取最近消息。缺选定公共频道、公会或私聊后用双向游标读历史。在多频道与分批写入下验证分页。[运营路由][admin] · [上游频道][channels] |
+| `GetNotification` | 缺失 | 玩家可查本人收件箱和标记已读。缺客服用 ID 查询通知及收件人、来源和内容的权限分级。[Astra 社交][social] · [上游通知][notification] |
+| `ListNotifications` | 部分 | 玩家可按当前账号读收件箱并增量追读。缺运营全局或按指定收件人翻页，验收分页和查询授权。[Astra 社交][social] · [上游通知][notification] |
+| `DeleteNotification` | 缺失 | 已读状态与删除为独立行为。缺运营删除指定持久通知的入口，验收删除后收件箱和重连呈现。[Astra 社交][social] · [上游通知][notification] |
+| `SendNotification` | 部分 | 平台内部投递持久通知，覆盖邀请、结算等。缺运营按指定收件人或全服发送，及持久与仅在线的交付选项。[Astra 通知][notices] · [上游通知][notification] |
+
+## 对象存储、排行榜及账务
+
+| Console RPC | 状态 | Astra 现状及验收 |
+| --- | --- | --- |
+| `GetStorage` | 部分 | 玩家可在集合权限范围按拥有者和键读单对象。缺运营按集合、拥有者、键精确读取及独立对私有数据授权。[Astra 存储][storage] · [上游存储][console-storage] |
+| `ListStorage` | 部分 | 玩家可在授权集合内分页。缺运营横跨拥有者并按集合、键或账号筛选，验收稳定游标及权限。[Astra 存储][storage] · [上游存储][console-storage] |
+| `ListStorageCollections` | 部分 | 启动时注册集合及索引，缺运营端可查看的集合目录。可核对注册表与跨节点生效集合。[Astra HTTP 装配][http] · [上游存储][console-storage] |
+| `ListStorageIndexes` | 部分 | 已有集合索引定义，缺运营索引枚举与元信息读取。至少能查到索引名、路径和生效状态。[Astra 索引][indexes] · [上游存储][console-storage] |
+| `QueryStorageIndex` | 部分 | 玩家有授权集合下的查询入口。缺运营跨账号按指定索引和查询表达式读取。单字段查询与多条件稳定排序分别验收。[Astra 索引][indexes] · [上游存储][console-storage] |
+| `WriteStorageObject` | 部分 | `Store.PutStorageObject` 有单对象版本校验和索引事务。缺运营代写指定用户的权限及审计，验收陈旧版本完整拒绝。[Astra 存储][storage] · [上游存储][console-storage] |
+| `DeleteStorageObject` | 部分 | 玩家有当前账号按版本删除，支持索引清理。缺运营跨账户删除单对象及审计。[Astra 存储][storage] · [上游存储][console-storage] |
+| `DeleteStorage` | 按需 | 先明确是否开放大范围存储清除及目标环境。按集合恢复和清除后索引一致性可在隔离库验收。[上游存储][console-storage] |
+| `GetLeaderboard` | 部分 | 运维可查指定模式赛季，玩家可读取胜场榜。缺按榜单 ID 查类型、分数合并策略、排序和重置方案的管理详情。[运营路由][admin] · [Astra 榜单][leaderboard] · [上游榜单][console-rank] |
+| `ListLeaderboardRecords` | 部分 | 胜场榜有按模式与赛季分页。缺指定任意榜单或赛事实例、属主和周期的运营查阅。验收与玩家所见名次一致。[Astra 榜单][leaderboard] · [上游榜单][console-rank] |
+| `ListLeaderboards` | 部分 | 可列指定模式赛季和全部赛事。缺跨赛季和赛事的通用榜单目录与筛选。[运营路由][admin] · [Astra 赛事][tournament] · [上游榜单][console-rank] |
+| `DeleteLeaderboard` | 缺失 | 缺运营删除自定义榜单，需明确定义关联成绩和计划任务的处理，并验收取消未来结算。[上游榜单][console-rank] |
+| `DeleteLeaderboardRecord` | 缺失 | 缺精确移除某周期下某个属主的成绩。验收删除后其他人的排名同步正确，历史周期分隔且有审计。[上游榜单][console-rank] |
+| `GetWalletLedger` | 部分 | `GET /v1/admin/characters/{character}/ledger` 分页读某角色资产流水。缺按玩家账号跨角色汇总和通用钱包币种元数据。[Astra 运营经济][ops] · [上游账号][accounts] |
+| `DeleteWalletLedger` | 按需 | Astra 的基线用带审计补发处理资产。若提供单条流水删除，须另行定义财务保留、余额对账和审计策略。[Astra 运营经济][ops] · [上游账号][accounts] |
+| `GetPurchase` | 部分 | 有 Steam 验单和按角色受保护的资产入账。缺运营按渠道和交易号读一笔购买的状态与发货记录。[Astra 渠道][platforms] · [上游购买][purchase] |
+| `ListPurchases` | 部分 | 有交易记录和资产流水。缺运营查全部已验证购买，按渠道、账户等筛选并稳定分页。[Astra 渠道][platforms] · [上游购买][purchase] |
+| `GetSubscription` | 按需 | 打通订阅状态后按渠道与原始交易号读取详情，验收续费、取消、退款的现状一致。[上游订阅][subscription] |
+| `ListSubscriptions` | 按需 | 打通订阅状态后列出订阅并以玩家或状态过滤。验收到期、取消及续订分开查阅。[上游订阅][subscription] |
+
+## 运行诊断、审计和扩展
+
+| Console RPC | 状态 | Astra 现状及验收 |
+| --- | --- | --- |
+| `GetConfig` | 部分 | `check-config` 可查看已校验的配置摘要，运营另可读运行时设置。缺按运行实例查脱敏启动配置、生效选项与警告。[Astra 配置校验][check-config] · [上游配置][configrpc] |
+| `GetSetting` | 部分 | 运营从运行时设置目录可读当前注册项的值。缺按名字独立获取与明确返回不存在语义。上游此处是运营设置能力，与启动配置分别维护。[Astra 运行时设置][settings] · [上游设置][console-settings] |
+| `ListSettings` | 部分 | `GET /v1/admin/runtime-settings` 返回注册项、范围、生效条件、默认值和修订。上游允许按名字筛选，按所需键批读可独立验收。[Astra 运行时设置][settings] · [上游设置][console-settings] |
+| `UpdateSetting` | 已有 | `PUT /v1/admin/runtime-settings/{key}` 校验注册键及边界，写入审计和修订。当前开放两个匹配设置，按各设置生效条件验收。[Astra 运行时设置][settings] |
+| `GetStatus` | 部分 | 运营可列节点并分别查房间、在线人数和局内指标。上游开源宿主返回当前节点的请求率、流量、连接、Presence 和队伍等状态，Astra 仪表盘缺这些维度。分别验收宿主不可达、未就绪和指标无样本。[Astra 运营路由][admin] · [上游状态][status] · [上游本地状态][local-status] |
+| `ListMatches` | 部分 | 运营仪表盘按宿主列房间、成员与指标。缺运营按匹配 ID 精确查看、按人数或标签表达式筛选，并按权限展示未公开房间。[Astra 运营路由][admin] · [上游匹配][matches] |
+| `GetMatchState` | 部分 | 已有成员与指标、离线回放。缺在线读取指定房当前 tick 的诊断状态，由玩法选择可展示字段。验收并发查询有时限且不阻塞模拟。[Astra 运营路由][admin] · [上游匹配][matches] |
+| `ListAuditLogs` | 部分 | `GET /v1/admin/audit?before=` 支持按 ID 翻历史。缺按操作者、动作、资源与时间范围组合筛选及稳定游标。[Astra 审计][adminstore] · [上游审计][audit] |
+| `ListAuditLogsUsers` | 缺失 | 缺审计筛选器读取有权限可见的操作者列表。验收授权和离职账号的历史事件可查性。[上游审计][audit] |
+| `ListApiEndpoints` | 缺失 | 缺运营端获准可查的公开 API 目录和调用输入描述。根据权限决定登记哪些入口。[上游 API 浏览器][explorer] |
+| `CallApiEndpoint` | 缺失 | 缺运营 API 浏览器从登记入口发起受权限约束的调用。验收调用者、玩家上下文、审计及失败信息。[上游 API 浏览器][explorer] |
+| `CallRpcEndpoint` | 缺失 | 缺具名扩展 RPC 的交互式调用。应依赖同一套扩展登记和授权机制，覆盖超时和找不到方法。[上游 API 浏览器][explorer] |
+| `GetRuntime` | 部分 | Astra 仪表盘可看已注册玩法，缺按宿主读扩展、RPC 和渠道适配的运行清单。可直接展示在用的 Go 扩展及版本。[Astra 运营路由][admin] · [上游运行时][runtime] |
+| `RegisteredExtensions` | 按需 | 上游通过已注册运营路由识别 Hiro 系统。采用外部系统时再登记具体系统，通用扩展发现与 `GetRuntime` 有共用基础。[上游扩展][extensions] |
+| `SatoriListTemplates` | 按需 | 外部 Satori 消息模板目录。Astra 的内部通知与运营配置已有，启用该产品或有独立模板管理需求后验收。[上游 Satori][satori] |
+| `SatoriSendDirectMessage` | 按需 | 外部 Satori 用模板向指定用户投递。对照内部 `SendNotification`，单独登记模板替换、投递渠道和批量调用需要。[上游 Satori][satori] |
+
+## Console 服务定义之外的操作入口
+
+| 上游入口 | 状态 | 能力与验收 |
+| --- | --- | --- |
+| `console.go` 直接挂载的存储上传 | 缺失 | `console_storage_import.go` 提供 CSV 与 JSON 导入。Astra 有数据库备份恢复及单对象写入。补文件导入时逐条校验归属和格式，明确批次失败语义及索引一致性。[上游上传][upload] · [Astra 备份][backup] |
+| `console.go` 诊断和 pprof | 部分 | Astra 有运营指标和离线压测。缺按部署环境控制的在线性能剖析。启用时验收采样时限、并行调用以及权限。[上游 Console 挂载][console-go] · [Astra 运营路由][admin] |
+| `StartConsoleServer` 管理地址和控制面 | 部分 | Astra 在 HTTP 服务保护运营路由，并用 `admin_origin` 设置浏览器的 CORS 许可。若与玩家端拆监听，验收只暴露选定地址、认证、配置和探活路径。[上游 Console 挂载][console-go] · [Astra 配置说明](../CONFIGURATION.md#宿主和传输) |
+| `metrics.go`、`metrics_grpc_handler.go` 指标 | 部分 | Astra 出口有房间、tick、AOI、排队和奖励积压指标。补稳定路由的请求次数、耗时、字节和连接池，并验收数据库不可用时本地指标仍可读。[上游指标][metrics] · [Astra 运营路由][admin] |
+| `shutdown.go` 关服 | 部分 | Astra 收到信号排空节点并关闭 HTTP，排空期间拒绝新入房。补玩法可登记且有时限的收尾。验收阻塞收尾与强制退出期间的持久回执和租约释放。[上游关服][shutdown] · [Astra 宿主][host] |
+| 容器构建和数据库运维 | 部分 | Astra 有 Windows x64 构建、MySQL 初始化、备份和恢复。待验收生产 Linux 或容器的构建产物、配置、网络与停止信号。不同数据库产品作为部署选择登记。[Nakama 构建][builddir] · [Astra 部署](../README.md) · [Astra 备份][backup] |
+
+## 启动和运维配置族
+
+此节列出 Nakama 根 `config` 结构中所有命名配置族及 Astra 对应入口。单个字段的默认值、热更新和边界还需按计划逐项核对。现有设置的语义以本仓库配置说明为准。[上游配置结构][config] · [Astra 配置说明](../CONFIGURATION.md)
+
+| 上游配置族 | 状态 | Astra 对应与独立验收 |
+| --- | --- | --- |
+| `name`、`config`、`data_dir`、`shutdown_grace_sec` | 已有 | 有节点名、统一 JSON、分离的回放与效果日志路径及关服排空时间。以正确的配置文件和状态目录启动，检查路径、版本和跨节点身份。[Astra 配置][astra-config] |
+| `logger` | 部分 | Go JSON 日志输出 stderr。可配置级别、输出、轮转和请求相关 ID 各自验收，并确保日志无密钥。[Astra 宿主][host] |
+| `metrics` | 部分 | 运营权限下可拉取 Prometheus 文本。待明确指标监听、导出间隔、稳定标签及数据库故障时采集行为。[Astra 运营路由][admin] |
+| `session` | 部分 | 玩家和运营令牌、刷新与过期已有。会话时长、按用户的实时连接策略和运营 MFA 配置未形成统一入口。[Astra 会话][session] |
+| `socket` | 部分 | HTTP 和 GNS 有地址、TLS、证书、连接数和每次轮询的取包上限。每条连接的流量限制、HTTP 时限与背压策略需按各传输的语义验收。[Astra 配置][astra-config] · [Astra 网络][netcode] |
+| `database` | 部分 | MySQL 支持地址、账号和加密连接。连接池限额与寿命目前在代码设置，可按部署预算独立配置并以压力验收。[Astra 配置说明](../CONFIGURATION.md#mysql-连接) · [Astra 连接池][store] |
+| `social`、`google_auth` | 按需 | Steam 可配置。其余登录或社交提供方随发行渠道接入，检查密钥加载、绑定规则与撤销。[Astra 渠道][platforms] |
+| `runtime` | 按需 | Astra 在启动时组装 Go 和 C++ 玩法。若引入额外运行时，登记模块搜索路径、资源额度、事件队列和隔离策略各项。[Astra 宿主][host] · [上游配置结构][config] |
+| `match` | 部分 | 可配固定 tick、频率、容量和入站队列。待细分玩法钩子执行预算、限时关房及跨宿主的调度公平。[Astra 房间配置](../CONFIGURATION.md#房间频率和容量) |
+| `tracker` | 部分 | Astra 有按账号心跳、房间席位和 SSE 主题。待盘点 Presence 队列额度、任意流注册与过载时的行为。[Astra SSE][live] |
+| `console` | 部分 | 有运营分级权限和按来源登录限流。待核运营监听、授权模板、会话时长及账号失败锁定策略。[Astra 运营路由][admin] |
+| `leaderboard` | 部分 | 每个模式可配赛季并记录胜场。上游的排名缓存开关与待处理任务额度按通用榜单扩展逐项验收。[Astra 榜单][leaderboard] |
+| `matchmaker` | 部分 | 有匹配条件与候选上限，两个排队设置可在运行时修改。待验按队列独立预算、工作间隔和等待放宽策略。[Astra 运行时设置][settings] |
+| `iap`、`satori` | 按需 | Steam 可核验一次购买，其他渠道和 Satori 外部产品分别登记。验收密钥、交易幂等和异步通知生命周期。[Astra 渠道][platforms] |
+| `storage` | 部分 | 有集合及字段索引配置、数据容量限制。开放通用多条件检索时应验证索引选择与重建开关。[Astra 索引][indexes] |
+| `mfa` | 缺失 | 缺运营 MFA 注册和恢复的配置。验收各环境密钥分离、恢复码生命周期和强制启用范围。[上游认证][auth] |
+| `party` | 部分 | 有队伍和组队匹配。可配置跨队政策、开放队发现和队级权限扩充随队伍功能独立验收。[Astra 队伍][parties] |
+| `limit` | 按需 | 上游迁移命令的批次限制。Astra 发布前以单一 v1 完整结构初始化，按 MySQL 建库与恢复交付验收。[Astra 数据文档](../DATA.md#开服后的变更顺序) |
+
+[console]: https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/console/console.proto#L79
+[auth]: https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/console_authenticate.go
+[acl]: https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/console_template.go
+[users]: https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/console_user.go
+[accounts]: https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/console_account.go
+[unlink]: https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/console_unlink.go
+[groups]: https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/console_group.go
+[channels]: https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/console_channel.go
+[notification]: https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/console_notification.go
+[console-storage]: https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/console_storage.go
+[console-rank]: https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/console_leaderboard.go
+[purchase]: https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/console_purchase.go
+[subscription]: https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/console_subscription.go
+[configrpc]: https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/console_config.go
+[console-settings]: https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/console_setting.go
+[status]: https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/console_status.go
+[local-status]: https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/status_handler.go
+[matches]: https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/console_match.go
+[audit]: https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/console_audit.go
+[explorer]: https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/console_api_explorer.go
+[runtime]: https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/console_runtime.go
+[extensions]: https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/console_extensions.go
+[satori]: https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/console_satori.go
+[console-go]: https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/console.go#L215
+[upload]: https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/console_storage_import.go
+[metrics]: https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/metrics.go
+[shutdown]: https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/shutdown.go
+[builddir]: https://github.com/heroiclabs/nakama/tree/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/build
+[config]: https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/config.go#L475
+[admin]: ../../../server/platform/backend/http_admin.go
+[adminstore]: ../../../server/platform/backend/admin.go
+[host]: ../../../server/cmd/astra/main_windows.go
+[ops]: ../../../server/platform/backend/http_operations_economy.go
+[backup]: ../../../server/scripts/mysql_backup.py
+[platforms]: ../../../server/platform/backend/platforms.go
+[http]: ../../../server/platform/backend/http.go
+[social]: ../../../server/platform/backend/http_social.go
+[guild]: ../../../server/platform/backend/guilds.go
+[notices]: ../../../server/platform/backend/notifications.go
+[storage]: ../../../server/platform/backend/storage.go
+[indexes]: ../../../server/platform/backend/storage_index.go
+[leaderboard]: ../../../server/platform/backend/http_leaderboards.go
+[tournament]: ../../../server/platform/backend/tournaments.go
+[check-config]: ../../../server/cmd/astra/check_config_windows.go
+[settings]: ../../../server/platform/backend/runtime_settings.go
+[astra-config]: ../../../server/cmd/astra/config_windows.go
+[session]: ../../../server/platform/backend/auth.go
+[netcode]: ../../../server/platform/netcode/server.go
+[store]: ../../../server/platform/backend/store.go
+[live]: ../../../server/platform/backend/live.go
+[parties]: ../../../server/platform/backend/http_parties.go
