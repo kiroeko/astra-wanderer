@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"context"
 	"net/http"
 	"slices"
 	"strconv"
@@ -16,25 +17,33 @@ func (a *API) operatorSession(pattern string, handler accountEndpoint) {
 }
 
 func (a *API) operator(pattern, permission string, handler accountEndpoint) {
-	minimum, valid := operatorRules[permission]
-	if !valid {
+	if _, valid := operatorRules[permission]; !valid {
 		panic("unknown operator permission: " + permission)
 	}
 	a.operatorSession(pattern, func(w http.ResponseWriter, r *http.Request, user Identity) error {
-		if roleLevel(user.Role) < roleLevel(minimum) {
-			return ErrForbidden
-		}
-		if user.Role != Admin {
-			access, err := a.store.readOperatorAccess(r.Context(), user)
-			if err != nil {
-				return err
-			}
-			if !slices.Contains(access.Permissions, permission) {
-				return ErrForbidden
-			}
+		if err := a.authorizeOperator(r.Context(), user, permission); err != nil {
+			return err
 		}
 		return handler(w, r, user)
 	})
+}
+
+func (a *API) authorizeOperator(ctx context.Context, user Identity, permission string) error {
+	minimum, valid := operatorRules[permission]
+	if !valid || user.Scope != "operator" || roleLevel(user.Role) < roleLevel(minimum) {
+		return ErrForbidden
+	}
+	if user.Role == Admin {
+		return nil
+	}
+	access, err := a.store.readOperatorAccess(ctx, user)
+	if err != nil {
+		return err
+	}
+	if !slices.Contains(access.Permissions, permission) {
+		return ErrForbidden
+	}
+	return nil
 }
 
 func (a *API) registerOperatorACL() {

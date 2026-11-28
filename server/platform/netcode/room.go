@@ -55,6 +55,9 @@ type RoomOptions struct {
 	VisibleActor func(receiver, other ActorState) bool
 	// VisibleRecord further restricts the read-only record view for a receiver.
 	VisibleRecord func(receiver ActorState, record RoomRecord) bool
+	// InspectState projects explicitly exposed operational data. It runs only
+	// on expanded inspection requests and must be safe for concurrent readers.
+	InspectState func(RoomInspectionSource) (map[string]any, error)
 	// Active is checked before each tick. Returning false retires this room.
 	// A host can use it to fence a lost lease without putting I/O in the tick.
 	Active func() bool
@@ -109,6 +112,7 @@ type Room struct {
 	observe         func(RoomEvents) error
 	visible         func(receiver, other ActorState) bool
 	visibleRecord   func(receiver ActorState, record RoomRecord) bool
+	inspectState    func(RoomInspectionSource) (map[string]any, error)
 	active          func() bool
 	signals         *signalQueue
 	actions         map[uint32]ActionRegistration
@@ -195,7 +199,8 @@ func newRoom(name string, options RoomOptions) (*Room, error) {
 		latest: newHistory(options.Config.RewindTicks, initial),
 		world:  world, inbox: make(chan roomInput, options.Config.InboxSize), journal: journal,
 		commitEvents: options.CommitEvents, observe: options.ObserveEvents, visible: options.VisibleActor, visibleRecord: options.VisibleRecord, active: options.Active,
-		signals: signals, actions: actions, plugins: plugins, done: make(chan struct{}), control: make(chan func(*TickInput) error, 64),
+		inspectState: options.InspectState,
+		signals:      signals, actions: actions, plugins: plugins, done: make(chan struct{}), control: make(chan func(*TickInput) error, 64),
 		nextActor: 1, seats: make(map[ActorID]*seat), byPeer: make(map[*peer]*seat),
 		byToken: make(map[[resumeTokenBytes]byte]*seat), identities: make(map[string]*seat),
 		reservations: make(map[[seatTicketBytes]byte]pendingSeat), accepting: true, seatLimit: options.Config.MaxPlayers,

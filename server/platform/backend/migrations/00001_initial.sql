@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS accounts (
     role VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT 'player',
     banned_until DATETIME(6) NULL,
     created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    INDEX accounts_staff (role, id),
     FOREIGN KEY (operator_acl_key) REFERENCES operator_acl_templates(template_key),
     CHECK (role IN ('player', 'moderator', 'operator', 'admin'))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
@@ -88,6 +89,22 @@ CREATE TABLE IF NOT EXISTS operator_password_resets (
     expires_at DATETIME(6) NOT NULL,
     FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE
 ) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS operator_invitations (
+    email VARCHAR(254) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+    id CHAR(26) CHARACTER SET ascii COLLATE ascii_bin NOT NULL UNIQUE,
+    inviter_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    display_name VARCHAR(32) NOT NULL,
+    role VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    template_key VARCHAR(48) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    template_revision CHAR(26) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    mfa_required BOOLEAN NOT NULL,
+    token_hash BINARY(32) NOT NULL UNIQUE,
+    expires_at DATETIME(6) NOT NULL,
+    INDEX operator_invitations_expiry (expires_at),
+    FOREIGN KEY (inviter_id) REFERENCES accounts(id),
+    CHECK (role IN ('moderator', 'operator'))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS characters (
     id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
@@ -661,6 +678,17 @@ CREATE TABLE IF NOT EXISTS scoreboard_requests (
     response_data JSON NULL,
     PRIMARY KEY (board_id, request_key),
     FOREIGN KEY (board_id) REFERENCES scoreboards(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS scoreboard_reset_listeners (
+    board_id CHAR(26) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    listener_key VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    next_window_id BIGINT UNSIGNED NOT NULL,
+    next_at DATETIME(6) NOT NULL,
+    PRIMARY KEY (board_id, listener_key),
+    INDEX scoreboard_resets_due (listener_key, next_at, board_id),
+    FOREIGN KEY (board_id) REFERENCES scoreboards(id) ON DELETE CASCADE,
+    CHECK (next_window_id > 0)
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS presence_follows (

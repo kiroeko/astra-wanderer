@@ -33,38 +33,40 @@ func (t CharacterTemplate) Validate() error {
 }
 
 type APIOptions struct {
-	AdminOrigin   string
-	Logger        *slog.Logger
-	Templates     []CharacterTemplate
-	Rewards       *RewardQueue
-	EffectStats   func() outbox.Stats
-	PasswordReset PasswordResetSender
-	UDPAuthority  *UDPAuthority
-	OperatorMFA   *OperatorMFA
-	Collections   []StorageCollection
-	Platforms     []PlatformConfig
-	Events        *PlatformEvents
+	AdminOrigin      string
+	Logger           *slog.Logger
+	Templates        []CharacterTemplate
+	Rewards          *RewardQueue
+	EffectStats      func() outbox.Stats
+	PasswordReset    PasswordResetSender
+	UDPAuthority     *UDPAuthority
+	OperatorMFA      *OperatorMFA
+	Collections      []StorageCollection
+	Platforms        []PlatformConfig
+	Events           *PlatformEvents
+	ScoreboardResets *ScoreboardResetDispatcher
 }
 
 type API struct {
-	store         *Store
-	rooms         *Rooms
-	mux           *http.ServeMux
-	origin        string
-	logger        *slog.Logger
-	templates     map[string]CharacterTemplate
-	collections   map[string]StorageCollection
-	platforms     map[string]PlatformConfig
-	login         authLimiter
-	matcher       Matchmaker
-	rewards       *RewardQueue
-	effectStats   func() outbox.Stats
-	resetSender   PasswordResetSender
-	resetRequests chan string
-	udpAuthority  *UDPAuthority
-	operatorMFA   *OperatorMFA
-	live          *liveHub
-	events        *PlatformEvents
+	store            *Store
+	rooms            *Rooms
+	mux              *http.ServeMux
+	origin           string
+	logger           *slog.Logger
+	templates        map[string]CharacterTemplate
+	collections      map[string]StorageCollection
+	platforms        map[string]PlatformConfig
+	login            authLimiter
+	matcher          Matchmaker
+	rewards          *RewardQueue
+	effectStats      func() outbox.Stats
+	resetSender      PasswordResetSender
+	resetRequests    chan string
+	udpAuthority     *UDPAuthority
+	operatorMFA      *OperatorMFA
+	live             *liveHub
+	events           *PlatformEvents
+	scoreboardResets *ScoreboardResetDispatcher
 }
 
 type httpEndpoint func(http.ResponseWriter, *http.Request) error
@@ -72,6 +74,9 @@ type accountEndpoint func(http.ResponseWriter, *http.Request, Identity) error
 
 func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 	if store == nil || rooms == nil || len(options.Templates) == 0 {
+		return nil, ErrInvalid
+	}
+	if options.ScoreboardResets != nil && options.ScoreboardResets.store != store {
 		return nil, ErrInvalid
 	}
 	if (rooms.node.UDPIdentity != "") != (options.UDPAuthority != nil) {
@@ -94,7 +99,7 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 		udpAuthority: options.UDPAuthority,
 		operatorMFA:  options.OperatorMFA,
 		live:         newLiveHub(),
-		events:       options.Events,
+		events:       options.Events, scoreboardResets: options.ScoreboardResets,
 	}
 	if api.resetSender != nil {
 		api.resetRequests = make(chan string, 64)
@@ -198,6 +203,13 @@ func (a *API) FlushRewards(ctx context.Context) error {
 		return nil
 	}
 	return a.rewards.Flush(ctx)
+}
+
+// RunScoreboardResets runs registered settlements outside the host lease loop.
+func (a *API) RunScoreboardResets(ctx context.Context) {
+	if a.scoreboardResets != nil {
+		a.scoreboardResets.Run(ctx, a.logger)
+	}
 }
 
 func (a *API) RewardWake() <-chan struct{} {

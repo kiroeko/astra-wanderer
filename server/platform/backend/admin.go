@@ -158,6 +158,18 @@ func (s *Store) audit(ctx context.Context, user Identity, action, target string,
 	return errors.Join(operationErr, auditErr)
 }
 
+func writeCompletedAudit(ctx context.Context, tx *sql.Tx, actor, action, target string, details any) error {
+	data, err := json.Marshal(details)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO audit_log (actor_id, action, target, details, outcome, completed_at)
+		VALUES (?, ?, ?, ?, 'success', UTC_TIMESTAMP(6))`, actor, action, target, data)
+	return err
+}
+
+func validOperatorID(value string) bool { return len(value) == 26 && ValidKey(value, 26) }
+
 func (s *Store) auditHistory(ctx context.Context, filter auditFilter) ([]AuditEvent, error) {
 	if filter.Limit < 1 || filter.Limit > 100 || filter.Actor != "" && !ValidKey(filter.Actor, 64) ||
 		filter.Action != "" && !ValidKey(filter.Action, 64) || len(filter.Target) > 160 ||

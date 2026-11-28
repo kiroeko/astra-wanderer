@@ -147,7 +147,7 @@ func TestMySQLScoreboardCalendarBoundariesAndReceipts(t *testing.T) {
 		t.Fatalf("closed scores leaked into the next year's current month: %+v, %v", scores, err)
 	}
 	if sdk := os.Getenv("ASTRA_CLIENT_TEST_DLL"); sdk != "" {
-		host := httptest.NewServer(newScoreboardHTTPTestAPI(t, reader, "calendar-sdk"))
+		host := httptest.NewServer(newScoreboardHTTPTestAPI(t, reader, "calendar-sdk", nil))
 		defer host.Close()
 		command := exec.CommandContext(ctx, "dotnet", sdk, "scoreboard-calendar", host.URL, email, password, monthly.Key)
 		if output, err := command.CombinedOutput(); err != nil {

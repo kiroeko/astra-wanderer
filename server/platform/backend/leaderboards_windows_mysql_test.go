@@ -149,9 +149,9 @@ func TestMySQLScoreboardWindowResetHistoryAndQuota(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	entrance := httptest.NewServer(newScoreboardHTTPTestAPI(t, first, "window-entrance"))
+	entrance := httptest.NewServer(newScoreboardHTTPTestAPI(t, first, "window-entrance", nil))
 	defer entrance.Close()
-	worker := httptest.NewServer(newScoreboardHTTPTestAPI(t, second, "window-worker"))
+	worker := httptest.NewServer(newScoreboardHTTPTestAPI(t, second, "window-worker", nil))
 	defer worker.Close()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, worker.URL+"/v1/scoreboards/"+board.Key+"/windows?limit=1", nil)
 	if err != nil {

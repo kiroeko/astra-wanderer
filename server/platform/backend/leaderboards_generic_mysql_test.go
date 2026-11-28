@@ -142,7 +142,7 @@ func checkMySQLScoreboardHTTP(t *testing.T, store *Store, email, password string
 	if err != nil {
 		t.Fatal(err)
 	}
-	api := newScoreboardHTTPTestAPI(t, store, "board")
+	api := newScoreboardHTTPTestAPI(t, store, "board", nil)
 	send := func(method, path, token string, status int) []byte {
 		t.Helper()
 		r := httptest.NewRequestWithContext(ctx, method, path, nil)
@@ -171,7 +171,7 @@ func checkMySQLScoreboardHTTP(t *testing.T, store *Store, email, password string
 	}
 }
 
-func newScoreboardHTTPTestAPI(t *testing.T, store *Store, host string) *API {
+func newScoreboardHTTPTestAPI(t *testing.T, store *Store, host string, resets *ScoreboardResetDispatcher) *API {
 	t.Helper()
 	config := netcode.DefaultServerConfig(nil)
 	config.RequireReservations = true
@@ -186,7 +186,10 @@ func newScoreboardHTTPTestAPI(t *testing.T, store *Store, host string) *API {
 	if err != nil {
 		t.Fatal(err)
 	}
-	api, err := NewAPI(store, rooms, APIOptions{Templates: []CharacterTemplate{{Key: "idle", Name: "Idle", Initial: json.RawMessage(`{}`)}}})
+	api, err := NewAPI(store, rooms, APIOptions{
+		Templates:        []CharacterTemplate{{Key: "idle", Name: "Idle", Initial: json.RawMessage(`{}`)}},
+		ScoreboardResets: resets,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

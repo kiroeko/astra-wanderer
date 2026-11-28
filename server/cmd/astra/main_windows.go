@@ -16,6 +16,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -332,14 +333,19 @@ func supervise(logger *slog.Logger, server *http.Server, listener net.Listener, 
 	liveCtx, stopLive := context.WithCancel(runCtx)
 	defer stopLive()
 	go api.RunLive(liveCtx)
-	mailDone := make(chan struct{})
+	var workers sync.WaitGroup
+	workers.Add(2)
 	go func() {
-		defer close(mailDone)
-		api.RunPasswordRecovery(runCtx)
+		defer workers.Done()
+		api.RunAuthMaintenance(runCtx)
+	}()
+	go func() {
+		defer workers.Done()
+		api.RunScoreboardResets(runCtx)
 	}()
 	defer func() {
 		cancel()
-		<-mailDone
+		workers.Wait()
 	}()
 	httpDone, networkDone := make(chan error, 1), make(chan error, 1)
 	go func() { networkDone <- network.Run(runCtx) }()

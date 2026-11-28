@@ -13,6 +13,8 @@ const messages = {
   busy: '请求较多，请稍后再试。',
   timeout: '服务未在规定时间内响应。',
   invalid_reset_code: '重置码无效或已过期。',
+  invalid_operator_invitation: '邀请无效或已过期，请联系管理员重新签发。',
+  stale_room_epoch: '房间实例已变化，请重新获取摘要。',
   mfa_required: '请输入验证器代码或恢复码。',
   mfa_setup_required: '请绑定验证器后再登录。',
   mfa_unavailable: '当前节点无法提供运营验证器服务。',
@@ -116,5 +118,10 @@ export function useOperatorSession() {
     return send('/v1/admin/password-reset', { method: 'POST', body: { code, password } });
   }
 
-  return { session, login, logout, api, requestPasswordReset, resetPassword, resetOperatorPassword, beginEnrollment, confirmEnrollment, finishEnrollment: replace };
+  function redeemOperatorInvitation(code, password) {
+    return send('/v1/admin/staff/invitations/redeem', { method: 'POST', body: { code, password } });
+  }
+
+  return { session, login, logout, api, requestPasswordReset, resetPassword, resetOperatorPassword, redeemOperatorInvitation,
+    beginEnrollment, confirmEnrollment, finishEnrollment: replace };
 }

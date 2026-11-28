@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
+	"database/sql"
 	"encoding/base64"
 	"net/mail"
 	"strings"
@@ -112,9 +113,16 @@ func (s *Store) CreateAccount(ctx context.Context, email, displayName, password 
 		return Account{}, err
 	}
 	account := Account{ID: rand.Text(), Email: email, DisplayName: displayName, Role: role}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO accounts (id, email, display_name, password_hash, role) VALUES (?, ?, ?, ?, ?)`,
-		account.ID, account.Email, account.DisplayName, record, account.Role)
-	return account, DuplicateRecord(err)
+	return account, insertAccount(ctx, s.db, account, record, "", false)
+}
+
+func insertAccount(ctx context.Context, writer interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}, account Account, password []byte, template string, mfaRequired bool) error {
+	_, err := writer.ExecContext(ctx, `INSERT INTO accounts
+		(id, email, display_name, password_hash, role, operator_acl_key, operator_mfa_required)
+		VALUES (?, ?, ?, ?, ?, NULLIF(?, ''), ?)`, account.ID, account.Email, account.DisplayName, password, account.Role, template, mfaRequired)
+	return DuplicateRecord(err)
 }
 
 func (s *Store) Login(ctx context.Context, email, password string) (Session, error) {

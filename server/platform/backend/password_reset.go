@@ -128,12 +128,9 @@ func (a *API) registerPasswordResetRoutes() {
 	}))
 }
 
-// RunPasswordRecovery decouples mail delivery from the public request so
-// account lookup and SMTP do not affect its response.
-func (a *API) RunPasswordRecovery(ctx context.Context) {
-	if a.resetSender == nil {
-		return
-	}
+// RunAuthMaintenance delivers recovery mail off the request path and reaps
+// expired grants in bounded batches.
+func (a *API) RunAuthMaintenance(ctx context.Context) {
 	cleanup := time.NewTicker(time.Minute)
 	defer cleanup.Stop()
 	for {
@@ -145,9 +142,10 @@ func (a *API) RunPasswordRecovery(ctx context.Context) {
 		case <-cleanup.C:
 			work, cancel := context.WithTimeout(ctx, time.Second)
 			_, err := a.store.db.ExecContext(work, `DELETE FROM password_resets WHERE expires_at <= UTC_TIMESTAMP(6) LIMIT 1000`)
+			err = errors.Join(err, a.store.pruneOperatorInvitations(work))
 			cancel()
 			if err != nil && ctx.Err() == nil {
-				a.logger.Warn("Expired password resets could not be cleaned up")
+				a.logger.Warn("Expired authentication grants could not be cleaned up", "error", err)
 			}
 		}
 	}

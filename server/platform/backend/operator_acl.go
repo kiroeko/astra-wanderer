@@ -17,10 +17,11 @@ import (
 var operatorRules = map[string]Role{
 	"accounts.read": Moderator, "accounts.ban": Moderator,
 	"accounts.role": Admin, "accounts.mfa": Admin, "accounts.password": Admin,
-	"notes.read": Operator, "notes.write": Operator, "notes.delete": Operator,
+	"staff.manage": Admin,
+	"notes.read":   Operator, "notes.write": Operator, "notes.delete": Operator,
 	"characters.read": Operator, "characters.grant": Admin,
 	"rooms.read": Moderator, "rooms.kick": Moderator, "rooms.close": Operator,
-	"rooms.listing": Operator, "rooms.admission": Operator, "nodes.drain": Operator,
+	"rooms.listing": Operator, "rooms.admission": Operator, "rooms.inspect": Operator, "nodes.drain": Operator,
 	"metrics.read": Operator, "audit.read": Operator, "chat.read": Moderator, "chat.delete": Moderator,
 	"seasons.read": Moderator, "seasons.write": Operator,
 	"tournaments.read": Operator, "tournaments.write": Operator,
@@ -133,7 +134,7 @@ func (s *Store) saveOperatorTemplate(ctx context.Context, actor Identity, input 
 	input.Description = strings.TrimSpace(input.Description)
 	if !ValidKey(input.Key, 48) || !validName(input.Name) || utf8.RuneCountInString(input.Description) > 256 ||
 		input.Permissions == nil || len(input.Permissions) > len(operatorRules) ||
-		create && input.Revision != "" || !create && !validOperatorACLRevision(input.Revision) {
+		create && input.Revision != "" || !create && !validOperatorID(input.Revision) {
 		return operatorTemplate{}, ErrInvalid
 	}
 	seen := make(map[string]bool, len(input.Permissions))
@@ -169,7 +170,7 @@ func (s *Store) saveOperatorTemplate(ctx context.Context, actor Identity, input 
 		if err != nil {
 			return operatorTemplate{}, err
 		}
-		return input, auditOperatorACL(ctx, tx, actor.ID, action, input.Key, input)
+		return input, writeCompletedAudit(ctx, tx, actor.ID, action, input.Key, input)
 	})
 }
 
@@ -186,7 +187,7 @@ func lockOperatorTemplate(ctx context.Context, tx *sql.Tx, key, expected string)
 }
 
 func (s *Store) deleteOperatorTemplate(ctx context.Context, actor Identity, key, revision string) error {
-	if !ValidKey(key, 48) || !validOperatorACLRevision(revision) {
+	if !ValidKey(key, 48) || !validOperatorID(revision) {
 		return ErrInvalid
 	}
 	_, err := InTx(ctx, s, func(tx *sql.Tx) (struct{}, error) {
@@ -200,13 +201,9 @@ func (s *Store) deleteOperatorTemplate(ctx context.Context, actor Identity, key,
 			}
 			return struct{}{}, err
 		}
-		return struct{}{}, auditOperatorACL(ctx, tx, actor.ID, "delete_operator_acl", key, map[string]string{"revision": revision})
+		return struct{}{}, writeCompletedAudit(ctx, tx, actor.ID, "delete_operator_acl", key, map[string]string{"revision": revision})
 	})
 	return err
-}
-
-func validOperatorACLRevision(revision string) bool {
-	return len(revision) == 26 && ValidKey(revision, 26)
 }
 
 func (s *Store) assignOperatorTemplate(ctx context.Context, actor Identity, target, previous, next string) error {
@@ -239,18 +236,8 @@ func (s *Store) assignOperatorTemplate(ctx context.Context, actor Identity, targ
 			}
 			return struct{}{}, err
 		}
-		return struct{}{}, auditOperatorACL(ctx, tx, actor.ID, "assign_operator_acl", target,
+		return struct{}{}, writeCompletedAudit(ctx, tx, actor.ID, "assign_operator_acl", target,
 			map[string]string{"previous": previous, "template": next})
 	})
-	return err
-}
-
-func auditOperatorACL(ctx context.Context, tx *sql.Tx, actor, action, target string, details any) error {
-	data, err := json.Marshal(details)
-	if err != nil {
-		return err
-	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO audit_log (actor_id, action, target, details, outcome, completed_at)
-		VALUES (?, ?, ?, ?, 'success', UTC_TIMESTAMP(6))`, actor, action, target, data)
 	return err
 }

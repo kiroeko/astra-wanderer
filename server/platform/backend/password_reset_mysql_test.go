@@ -46,7 +46,7 @@ func TestMySQLPasswordRecoveryConsumesCodeAndRevokesSessions(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		entry.RunPasswordRecovery(ctx)
+		entry.RunAuthMaintenance(ctx)
 	}()
 	defer func() {
 		cancel()

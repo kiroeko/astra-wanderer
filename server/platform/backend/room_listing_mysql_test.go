@@ -21,9 +21,13 @@ func roomTestHosts(t *testing.T, ctx context.Context, store *Store) (*Rooms, *Ro
 	return first, second, entry
 }
 
-func roomTestHostsWithWorker(t *testing.T, ctx context.Context, store *Store) (*Rooms, *Rooms, *httptest.Server, *httptest.Server) {
+func roomTestHostsWithWorker(t *testing.T, ctx context.Context, store *Store, extraModes ...Mode) (*Rooms, *Rooms, *httptest.Server, *httptest.Server) {
 	t.Helper()
 	key := rand.Text() + rand.Text()
+	modes := append([]Mode{{Key: "listing", Labels: []string{"phase", "zone"}, Options: netcode.RoomOptions{
+		Config:   netcode.DefaultRoomConfig(),
+		NewWorld: func([]byte) (netcode.World, error) { return idleWorld{}, nil },
+	}}}, extraModes...)
 	createHost := func() (*Rooms, *httptest.Server) {
 		t.Helper()
 		apiServer := httptest.NewUnstartedServer(nil)
@@ -37,10 +41,7 @@ func roomTestHostsWithWorker(t *testing.T, ctx context.Context, store *Store) (*
 		t.Cleanup(func() { _ = network.Close() })
 		rooms, err := NewRooms(network, Node{
 			ID: rand.Text(), API: "http://" + apiServer.Listener.Addr().String(), UDP: "127.0.0.1:7000",
-		}, []Mode{{Key: "listing", Labels: []string{"phase", "zone"}, Options: netcode.RoomOptions{
-			Config:   netcode.DefaultRoomConfig(),
-			NewWorld: func([]byte) (netcode.World, error) { return idleWorld{}, nil },
-		}}})
+		}, modes)
 		if err != nil {
 			t.Fatal(err)
 		}

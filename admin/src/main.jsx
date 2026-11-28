@@ -13,6 +13,7 @@ const navigation = [
   ['seasons', '赛季', Trophy, ['seasons.read']], ['tournaments', '赛事', Trophy, ['tournaments.read']],
   ['configs', '运营配置', SlidersHorizontal, ['configs.read', 'runtime.read']],
   ['audit', '审计记录', ClipboardList, ['audit.read']], ['acl', '权限模板', ShieldCheck, ['acl.manage']],
+  ['staff', '运营人员', Users, ['staff.manage']],
 ];
 const roleName = { player: '玩家', moderator: '版主', operator: '运营', admin: '管理员' };
 const roleLevel = { player: 0, moderator: 1, operator: 2, admin: 3 };
@@ -23,11 +24,11 @@ function Brand() {
   return <div className="brand"><div className="brand-mark"><Compass size={25} /></div><div><b>Astra Wanderer</b><span>运营控制台</span></div></div>;
 }
 
-function Login({ login, requestPasswordReset, resetPassword, resetOperatorPassword, beginEnrollment, confirmEnrollment, finishEnrollment }) {
+function Login({ login, requestPasswordReset, resetPassword, resetOperatorPassword, redeemOperatorInvitation, beginEnrollment, confirmEnrollment, finishEnrollment }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [recovery, setRecovery] = useState('');
-  const [changed, setChanged] = useState(false);
+  const [changed, setChanged] = useState('');
   const [needsCode, setNeedsCode] = useState(false);
   const [enrollment, setEnrollment] = useState(null);
   const [confirmed, setConfirmed] = useState(null);
@@ -51,7 +52,10 @@ function Login({ login, requestPasswordReset, resetPassword, resetOperatorPasswo
   }
 
   function closeRecovery() { setRecovery(''); setError(''); setNeedsCode(false); }
-  function finishRecovery() { closeRecovery(); setChanged(true); }
+  function finishRecovery() {
+    closeRecovery();
+    setChanged(recovery === 'invite' ? '邀请已接受，请使用新密码登录。' : '密码已重置，请重新登录。');
+  }
 
   async function confirm(event) {
     event.preventDefault();
@@ -80,11 +84,11 @@ function Login({ login, requestPasswordReset, resetPassword, resetOperatorPasswo
       {error && <p className="notice error" role="alert"><CircleAlert size={17} />{error}</p>}
       <button className="primary" disabled={busy}>确认绑定</button>
       <button type="button" className="secondary" disabled={busy} onClick={() => { setEnrollment(null); setError(''); }}>返回登录</button>
-    </form> : recovery ? <PasswordRecovery key={recovery} request={recovery === 'email' ? requestPasswordReset : null}
-      reset={recovery === 'email' ? resetPassword : resetOperatorPassword} close={closeRecovery} finish={finishRecovery}
+    </form> : recovery ? <PasswordRecovery key={recovery} invitation={recovery === 'invite'} request={recovery === 'email' ? requestPasswordReset : null}
+      reset={recovery === 'invite' ? redeemOperatorInvitation : recovery === 'email' ? resetPassword : resetOperatorPassword} close={closeRecovery} finish={finishRecovery}
       switchToOperator={() => setRecovery('operator')} /> : <form className="login-form" onSubmit={submit}>
       <div className="login-icon"><ShieldCheck size={25} /></div><h1>运营账号登录</h1>
-      {changed && <p className="notice success" role="status">密码已重置，请重新登录。</p>}
+      {changed && <p className="notice success" role="status">{changed}</p>}
       <label>邮箱<input name="email" type="email" autoComplete="username" required onChange={() => setNeedsCode(false)} /></label>
       <label>密码<input name="password" type="password" autoComplete="current-password" required /></label>
       {needsCode && <label>验证器代码或恢复码<input name="code" autoComplete="one-time-code" required /></label>}
@@ -92,12 +96,14 @@ function Login({ login, requestPasswordReset, resetPassword, resetOperatorPasswo
       <button className="primary" disabled={busy}>{busy ? '正在登录…' : '登录'}</button>
       {!needsCode && <button className="secondary" value="enroll" disabled={busy}>绑定验证器</button>}
       <button type="button" className="secondary" disabled={busy}
-        onClick={() => { setError(''); setChanged(false); setRecovery('email'); }}>找回密码</button>
+        onClick={() => { setError(''); setChanged(''); setRecovery('email'); }}>找回密码</button>
+      <button type="button" className="secondary" disabled={busy}
+        onClick={() => { setError(''); setChanged(''); setRecovery('invite'); }}>接受运营邀请</button>
     </form>}</section>
   </main>;
 }
 
-function PasswordRecovery({ request, reset, close, finish, switchToOperator }) {
+function PasswordRecovery({ invitation, request, reset, close, finish, switchToOperator }) {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState(null);
   async function submit(event, action) {
@@ -110,7 +116,7 @@ function PasswordRecovery({ request, reset, close, finish, switchToOperator }) {
     finally { setBusy(false); }
   }
   return <div className="login-form">
-    <h1>{request ? '邮箱找回密码' : '使用管理员重置码'}</h1>
+    <h1>{invitation ? '接受运营邀请' : request ? '邮箱找回密码' : '使用管理员重置码'}</h1>
     {request && <form className="recovery-fields" onSubmit={(event) => submit(event, async (fields) => {
       await request(String(fields.get('email')).trim());
       setNotice({ text: '如果该邮箱已关联账号，将收到重置码。' });
@@ -122,10 +128,10 @@ function PasswordRecovery({ request, reset, close, finish, switchToOperator }) {
       await reset(String(fields.get('code')).trim(), String(fields.get('password')));
       finish();
     })}>
-      <label>{request ? '邮件重置码' : '运营重置码'}<input name="code" autoComplete="one-time-code" maxLength="43" required /></label>
+      <label>{invitation ? '邀请码' : request ? '邮件重置码' : '运营重置码'}<input name="code" autoComplete="one-time-code" maxLength="43" required /></label>
       <label>新密码<input name="password" type="password" autoComplete="new-password" minLength="12" maxLength="256" required /></label>
       {notice && <p className={`notice ${notice.error ? 'error' : 'success'}`} role={notice.error ? 'alert' : 'status'}>{notice.text}</p>}
-      <button className="primary" disabled={busy}>重置密码</button>
+      <button className="primary" disabled={busy}>{invitation ? '创建运营账号' : '重置密码'}</button>
     </form>
     {request && <button type="button" className="secondary" disabled={busy} onClick={switchToOperator}>使用管理员重置码</button>}
     <button type="button" className="secondary" disabled={busy} onClick={close}>返回登录</button>
@@ -199,7 +205,39 @@ function Overview({ data, openRooms }) {
   </>;
 }
 
-function RoomDirectory({ data, can, action }) {
+function RoomInspection({ roomId, canReadState, api }) {
+  const [snapshot, setSnapshot] = useState(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  async function inspect(expanded) {
+    setBusy(true);
+    setError('');
+    try {
+      const query = expanded ? `?state=1&epoch=${encoded(snapshot.epoch)}` : '';
+      setSnapshot(await api(`/v1/admin/rooms/${encoded(roomId)}/inspect${query}`));
+    } catch (failure) {
+      setError(failure.message);
+      setSnapshot(null);
+    } finally { setBusy(false); }
+  }
+
+  return <section className="details"><div className="button-row">
+    <button className="secondary" disabled={busy} onClick={() => inspect(false)}>{snapshot ? '刷新房间检查' : '检查房间'}</button>
+    {snapshot?.state_available && canReadState && <button className="secondary" disabled={busy} onClick={() => inspect(true)}>读取公开状态</button>}
+  </div>
+    {error && <p className="notice error" role="alert">{error}</p>}
+    {snapshot && <><dl className="key-values">
+      <div><dt>房间实例</dt><dd className="mono">{snapshot.epoch}</dd></div><div><dt>采样 tick</dt><dd>{snapshot.tick}</dd></div>
+      <div><dt>实体</dt><dd>{snapshot.actor_count}</dd></div><div><dt>状态记录</dt><dd>{snapshot.record_count}</dd></div>
+      <div><dt>区域记录</dt><dd>{snapshot.regional_record_count}</dd></div>
+    </dl>{canReadState && snapshot.state && <pre className="room-inspection-state">{JSON.stringify(snapshot.state, null, 2)}</pre>}
+      {canReadState && snapshot.truncated?.length > 0 && <p>已截断字段 {snapshot.truncated.join('、')}</p>}
+    </>}
+  </section>;
+}
+
+function RoomDirectory({ data, can, action, api }) {
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState(null);
   const rooms = data?.rooms ?? [];
@@ -227,6 +265,7 @@ function RoomDirectory({ data, can, action }) {
         <td>{can('rooms.kick') && <button className="danger" onClick={() => action({ title: '移除席位', target: member.character_id,
           path: `/v1/admin/rooms/${encoded(room.id)}/kick`, method: 'POST', body: { character_id: member.character_id } })}>踢出</button>}</td></tr>)} />
       {room.metrics.region && <RegionHotspots region={room.metrics.region} />}
+      <RoomInspection key={room.id} roomId={room.id} canReadState={can('rooms.inspect')} api={api} />
     </Card>}
   </div>;
 }
@@ -498,6 +537,41 @@ function Audit({ events, older, open }) {
 }
 
 const templatesPath = '/v1/admin/acl/templates';
+const staffPath = '/v1/admin/staff';
+const invitationPath = `${staffPath}/invitations`;
+
+function StaffPanel({ members, invites, templates, ownId, action, more }) {
+  function issue(event) {
+    event.preventDefault();
+    const fields = new FormData(event.currentTarget);
+    const email = String(fields.get('email')).trim();
+    action({ title: '签发运营邀请', target: email, path: invitationPath, method: 'POST', showInvitationCode: true,
+      body: { email, display_name: String(fields.get('display_name')).trim(), role: fields.get('role'),
+        template: String(fields.get('template')).trim(), mfa_required: fields.has('mfa') } });
+  }
+
+  return <><Card title="签发邀请"><form className="season-form" onSubmit={issue}>
+    <label>邮箱<input name="email" type="email" maxLength="254" required /></label>
+    <label>显示名称<input name="display_name" maxLength="32" required /></label>
+    <label>运营角色<select name="role"><option value="moderator">版主</option><option value="operator">运营</option></select></label>
+    <label>权限模板键<input name="template" list="staff-acl-keys" maxLength="48" /></label>
+    <datalist id="staff-acl-keys">{templates.map((template) => <option key={template.key} value={template.key}>{template.name}</option>)}</datalist>
+    <label>要求绑定验证器<input name="mfa" type="checkbox" /></label>
+    <button className="primary">签发邀请</button>
+  </form></Card>
+    <Card title="待接受的邀请"><Table headers={['邮箱', '角色', '到期时间', '操作']} rows={invites.invitations.map((invite) => <tr key={invite.id}>
+      <td>{invite.email}</td><td>{roleName[invite.role]}</td><td>{formatTime(invite.expires_at)}</td>
+      <td><button className="danger" onClick={() => action({ title: '撤销邀请', target: invite.email,
+        path: `${invitationPath}/${encoded(invite.id)}`, method: 'DELETE' })}>撤销</button></td></tr>)} />
+      {invites.next && <div className="details"><button className="secondary" onClick={() => more('invitations')}>加载更多邀请</button></div>}
+    </Card>
+    <Card title="运营人员"><Table headers={['账号', '角色', '模板', '验证器', '操作']} rows={members.staff.map((member) => <tr key={member.id}>
+      <td><b>{member.display_name}</b><small>{member.email}</small></td><td>{roleName[member.role]}</td><td>{member.acl_template || '角色默认权限'}</td>
+      <td>{member.mfa_enabled ? '已绑定' : member.mfa_required ? '待绑定' : '未启用'}{member.password_reset_pending && <small>待重置密码</small>}</td>
+      <td>{member.id !== ownId && member.role !== 'admin' && <button className="danger" onClick={() => action({ title: '移除运营权限',
+        target: `${member.display_name} 将退出运营台。`, path: `${staffPath}/${encoded(member.id)}`, method: 'DELETE' })}>移除运营权限</button>}</td>
+    </tr>)} />{members.next && <div className="details"><button className="secondary" onClick={() => more('staff')}>加载更多人员</button></div>}</Card></>;
+}
 
 function AccessTemplates({ page, action, more }) {
   const [selected, setSelected] = useState('');
@@ -541,6 +615,8 @@ function Console({ session, logout, api }) {
   const [permissions, setPermissions] = useState([]);
   const [accessLoaded, setAccessLoaded] = useState(false);
   const [templatePage, setTemplatePage] = useState({ templates: [], rules: [] });
+  const [staff, setStaff] = useState({ staff: [] });
+  const [invitations, setInvitations] = useState({ invitations: [] });
   const [dashboard, setDashboard] = useState(null);
   const [nodes, setNodes] = useState([]);
   const [node, setNode] = useState('');
@@ -559,7 +635,7 @@ function Console({ session, logout, api }) {
   const [confirmationError, setConfirmationError] = useState('');
   const [assetRefresh, setAssetRefresh] = useState(0);
   const [details, setDetails] = useState(null);
-  const [resetCode, setResetCode] = useState(null);
+  const [operatorCode, setOperatorCode] = useState(null);
   const [busy, setBusy] = useState(false);
   const dashboardRequest = useRef(0);
   const level = roleLevel[session.role] ?? 0;
@@ -614,7 +690,12 @@ function Console({ session, logout, api }) {
       }
       if (active === 'tournaments') setTournaments(await api('/v1/admin/tournaments'));
       if (active === 'audit') setEvents(await api('/v1/admin/audit'));
-      if (active === 'acl' || active === 'accounts' && granted('acl.manage')) setTemplatePage(await api(templatesPath));
+      if (active === 'acl' || active === 'staff' || active === 'accounts' && granted('acl.manage')) setTemplatePage(await api(templatesPath));
+      if (active === 'staff') {
+        const [members, pending] = await Promise.all([api(staffPath), api(invitationPath)]);
+        setStaff(members);
+        setInvitations(pending);
+      }
     } catch (error) { setNotice({ error: true, text: error.message }); }
   }
 
@@ -632,7 +713,8 @@ function Console({ session, logout, api }) {
       const receipt = await api(confirmation.path, {
         method: confirmation.method, body: confirmation.body, requestKey: confirmation.requestKey,
       });
-      if (confirmation.showResetCode) setResetCode(receipt);
+      if (confirmation.showResetCode) setOperatorCode({ ...receipt, title: '运营密码重置码' });
+      if (confirmation.showInvitationCode) setOperatorCode({ code: receipt.code, expires_at: receipt.invitation.expires_at, title: '运营邀请码' });
       setNotice({ text: confirmation.onSuccess ? confirmation.onSuccess(receipt) : `${confirmation.title}成功。` });
       if (confirmation.requestKey) setAssetRefresh((value) => value + 1);
       setConfirmation(null);
@@ -663,6 +745,16 @@ function Console({ session, logout, api }) {
     } catch (error) { setNotice({ error: true, text: error.message }); }
   }
 
+  async function moreStaff(kind) {
+    try {
+      const pending = kind === 'invitations';
+      const page = pending ? invitations : staff;
+      const extra = await api(`${pending ? invitationPath : staffPath}?after=${encoded(page.next)}`);
+      const update = pending ? setInvitations : setStaff;
+      update((current) => ({ ...extra, [kind]: [...current[kind], ...extra[kind]] }));
+    } catch (error) { setNotice({ error: true, text: error.message }); }
+  }
+
   return <div className="console">
     <aside className="sidebar"><Brand /><nav aria-label="运营台导航">{navigation.filter(([, , , grants]) => grants.some(can))
       .map(([key, title, Icon]) => <button key={key} aria-current={tab === key ? 'page' : undefined} onClick={() => setTab(key)}><Icon size={19} />{title}</button>)}</nav>
@@ -683,7 +775,7 @@ function Console({ session, logout, api }) {
           {notice.error ? <CircleAlert size={18} /> : <ShieldCheck size={18} />}{notice.text}<button className="icon-button" onClick={() => setNotice(null)} aria-label="关闭提示"><X size={16} /></button>
         </div>}
         {tab === 'overview' && <Overview data={dashboard} openRooms={() => setTab('rooms')} />}
-        {tab === 'rooms' && <RoomDirectory data={dashboard} can={can} action={openConfirmation} />}
+        {tab === 'rooms' && <RoomDirectory data={dashboard} can={can} action={openConfirmation} api={api} />}
         {tab === 'accounts' && <AccountDirectory people={people} setQuery={setQuery} level={level} ownId={session.id} can={can} templates={templatePage.templates}
           action={openConfirmation} api={api} assetRefresh={assetRefresh} />}
         {tab === 'chat' && <ChatReview messages={messages} canDelete={can('chat.delete')} action={openConfirmation} />}
@@ -696,6 +788,8 @@ function Console({ session, logout, api }) {
         {tab === 'tournaments' && <Tournaments tournaments={tournaments} modes={modes} writable={can('tournaments.write')} action={openConfirmation} />}
         {tab === 'audit' && <Audit events={events} older={older} open={setDetails} />}
         {tab === 'acl' && <AccessTemplates page={templatePage} action={openConfirmation} more={moreTemplates} />}
+        {tab === 'staff' && <StaffPanel members={staff} invites={invitations} templates={templatePage.templates}
+          action={openConfirmation} ownId={session.id} more={moreStaff} />}
         {accessLoaded && !tab && <p className="details">此账号暂无运营页面的访问权限。</p>}
       </div>
     </main>
@@ -705,9 +799,9 @@ function Console({ session, logout, api }) {
         <div className="modal-actions"><button className="secondary" disabled={busy} onClick={() => openConfirmation(null)}>取消</button>
         <button className="primary" disabled={busy} onClick={confirm}>{busy ? '提交中…' : '确认'}</button></div></> : <pre>{JSON.stringify(details?.details ?? {}, null, 2)}</pre>}
     </Modal>}
-    {resetCode && <Modal title="运营密码重置码" close={() => setResetCode(null)}>
-      <p>通过私下渠道交给账号持有人。此码将在 {formatTime(resetCode.expires_at)} 过期。</p>
-      <label>一次性重置码<input readOnly value={resetCode.code} onFocus={(event) => event.target.select()} /></label>
+    {operatorCode && <Modal title={operatorCode.title} close={() => setOperatorCode(null)}>
+      <p>通过私下渠道交给账号持有人。此码将在 {formatTime(operatorCode.expires_at)} 过期。</p>
+      <label>一次性代码<input readOnly value={operatorCode.code} onFocus={(event) => event.target.select()} /></label>
     </Modal>}
   </div>;
 }

@@ -1,0 +1,282 @@
+package backend
+
+import (
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"testing"
+	"time"
+)
+
+func TestMySQLScoreboardResetDispatchIsFencedAndAtomic(t *testing.T) {
+	writer, peer := testStore(t), testStore(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	for _, host := range []*Store{writer, peer} {
+		host.db.SetMaxOpenConns(1)
+		host.db.SetMaxIdleConns(1)
+	}
+	boundary := time.Date(2025, time.February, 1, 0, 0, 0, 0, time.UTC)
+	advance := func(now time.Time) {
+		t.Helper()
+		setScoreboardResetTestTime(t, ctx, writer, now)
+		setScoreboardResetTestTime(t, ctx, peer, now)
+	}
+	advance(boundary.Add(-time.Second))
+	account, err := writer.CreateAccount(ctx, rand.Text()+"@example.test", "Settlement actor", rand.Text(), Player)
+	if err != nil {
+		t.Fatal(err)
+	}
+	character, err := writer.CreateCharacter(ctx, account.ID, "Settlement winner", "test", json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	board, err := writer.CreateScoreboard(ctx, ScoreboardDefinition{Key: "reset-" + rand.Text(), Name: "Settlement", ResetSeconds: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	awardKey, reportKey := "award-"+rand.Text(), "report-"+rand.Text()
+	for _, key := range []string{awardKey, reportKey} {
+		if err := writer.RegisterScoreboardResetListener(ctx, board.ID, key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	record := func(ctx context.Context, tx *sql.Tx, reset ScoreboardReset, key string) error {
+		if reset.Board.ID != board.ID || !reset.ClosedWindow.Closed || reset.ClosedWindow.EndsAt == nil ||
+			!reset.ClosedWindow.EndsAt.Equal(reset.NextWindow.StartsAt) || reset.NextWindow.ID != reset.ClosedWindow.ID+1 {
+			return fmt.Errorf("inconsistent reset event %+v", reset)
+		}
+		if reset.ClosedWindow.ID == 1 {
+			entries, err := reset.TopEntries(ctx, tx, 2)
+			if err != nil {
+				return err
+			}
+			if len(entries) != 1 || entries[0].Character != character.ID || entries[0].Score != 900 || entries[0].Rank != 1 {
+				return fmt.Errorf("settlement missed a final score: %+v", entries)
+			}
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO audit_log (actor_id, action, target, outcome, details)
+			VALUES (?, ?, ?, 'success', '{}')`, account.ID, key, fmt.Sprintf("%s/%d", board.ID, reset.ClosedWindow.ID))
+		return err
+	}
+	count := func(key string, window uint64, want int) {
+		t.Helper()
+		var total int
+		err := peer.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM audit_log WHERE action = ? AND target = ?`, key,
+			fmt.Sprintf("%s/%d", board.ID, window)).Scan(&total)
+		if err != nil || total != want {
+			t.Fatalf("committed effects for %s/%d: %d, %v, want %d", key, window, total, err, want)
+		}
+	}
+	writeAward := func(ctx context.Context, tx *sql.Tx, reset ScoreboardReset) error {
+		return record(ctx, tx, reset, awardKey)
+	}
+	writeReport := func(ctx context.Context, tx *sql.Tx, reset ScoreboardReset) error {
+		return record(ctx, tx, reset, reportKey)
+	}
+	started, release := make(chan struct{}), make(chan struct{})
+	simulatedFailure := errors.New("settlement interrupted before commit")
+	first := newScoreboardResetTestDispatcher(t, writer, map[string]ScoreboardResetHandler{
+		awardKey: func(ctx context.Context, tx *sql.Tx, reset ScoreboardReset) error {
+			if err := writeAward(ctx, tx, reset); err != nil {
+				return err
+			}
+			close(started)
+			select {
+			case <-release:
+				return simulatedFailure
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		},
+	})
+	second := newScoreboardResetTestDispatcher(t, peer, map[string]ScoreboardResetHandler{awardKey: writeAward, reportKey: writeReport})
+	assertScoreboardResetDispatch(t, ctx, second, 4, 0)
+
+	// Hold the same shared board lock used by score writers. This score was
+	// accepted before reset but has not committed when the peer sees it due.
+	scoreTx, err := writer.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer scoreTx.Rollback()
+	if err := scoreTx.QueryRowContext(ctx, `SELECT id FROM scoreboards WHERE id = ? FOR SHARE`, board.ID).Scan(&board.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := scoreTx.ExecContext(ctx, `INSERT INTO scoreboard_entries (board_id, window_id, character_id, score, secondary_score, submissions)
+		VALUES (?, 1, ?, 900, 0, 1)`, board.ID, character.ID); err != nil {
+		t.Fatal(err)
+	}
+	setScoreboardResetTestTime(t, ctx, peer, boundary)
+	assertScoreboardResetDispatch(t, ctx, second, 4, 0)
+	if err := scoreTx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	advance(boundary)
+	result := make(chan error, 1)
+	go func() {
+		n, err := first.Dispatch(ctx, 1)
+		if n != 0 || !errors.Is(err, simulatedFailure) {
+			result <- fmt.Errorf("failing dispatch completed %d: %v", n, err)
+			return
+		}
+		result <- nil
+	}()
+	select {
+	case <-started:
+	case err := <-result:
+		t.Fatalf("callback never acquired its transaction: %v", err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	assertScoreboardResetDispatch(t, ctx, second, 4, 0)
+	count(awardKey, 1, 0)
+	close(release)
+	if err := <-result; err != nil {
+		t.Fatal(err)
+	}
+	count(awardKey, 1, 0)
+	if err := peer.RegisterScoreboardResetListener(ctx, board.ID, awardKey); err != nil {
+		t.Fatal(err)
+	}
+	advance(boundary.Add(time.Second))
+	assertScoreboardResetDispatch(t, ctx, second, 3, 1)
+	count(reportKey, 1, 1)
+	count(awardKey, 1, 0)
+	advance(boundary.Add(5 * time.Second))
+	assertScoreboardResetDispatch(t, ctx, second, 4, 1)
+	count(awardKey, 1, 1)
+	assertScoreboardResetDispatch(t, ctx, second, 4, 0)
+
+	advance(boundary.Add(31 * time.Second))
+	assertScoreboardResetDispatch(t, ctx, second, 3, 3)
+	assertScoreboardResetDispatch(t, ctx, second, 4, 3)
+	assertScoreboardResetDispatch(t, ctx, second, 4, 0)
+	for id := uint64(1); id <= 4; id++ {
+		count(awardKey, id, 1)
+		count(reportKey, id, 1)
+	}
+	if err := writer.DeleteScoreboard(ctx, board.ID); err != nil {
+		t.Fatal(err)
+	}
+	var listeners int
+	if err := peer.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM scoreboard_reset_listeners WHERE board_id = ?`, board.ID).Scan(&listeners); err != nil || listeners != 0 {
+		t.Fatalf("retired board kept %d reset listeners: %v", listeners, err)
+	}
+}
+
+func TestMySQLScoreboardResetCalendarRecoversAfterHostCancellation(t *testing.T) {
+	first, second := testStore(t), testStore(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	for _, host := range []*Store{first, second} {
+		host.db.SetMaxOpenConns(1)
+		host.db.SetMaxIdleConns(1)
+		setScoreboardResetTestTime(t, ctx, host, time.Date(2024, time.January, 30, 1, 0, 0, 0, time.UTC))
+	}
+	definition := ScoreboardDefinition{Key: "calendar-reset-" + rand.Text(), Name: "Calendar reset", ResetCron: "@monthly"}
+	board, err := first.CreateScoreboard(ctx, definition)
+	if err != nil {
+		t.Fatal(err)
+	}
+	listenerKey := "calendar-" + rand.Text()
+	if err := first.RegisterScoreboardResetListener(ctx, board.ID, listenerKey); err != nil {
+		t.Fatal(err)
+	}
+	operator, err := first.CreateAccount(ctx, rand.Text()+"@example.test", "Reset actor", rand.Text(), Player)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, host := range []*Store{first, second} {
+		setScoreboardResetTestTime(t, ctx, host, time.Date(2024, time.April, 1, 0, 0, 0, 0, time.UTC))
+	}
+	apply := func(ctx context.Context, tx *sql.Tx, reset ScoreboardReset) error {
+		if reset.Board.ID != board.ID || !reset.ClosedWindow.Closed || reset.ClosedWindow.EndsAt == nil ||
+			!reset.ClosedWindow.EndsAt.Equal(reset.NextWindow.StartsAt) {
+			return fmt.Errorf("incorrect calendar reset %+v", reset)
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO audit_log (actor_id, action, target, outcome, details)
+			VALUES (?, ?, ?, 'success', '{}')`, operator.ID, listenerKey, reset.ClosedWindow.EndsAt.Format(time.DateOnly))
+		return err
+	}
+	hostContext, stopHost := context.WithCancel(ctx)
+	defer stopHost()
+	interrupted := newScoreboardResetTestDispatcher(t, first, map[string]ScoreboardResetHandler{
+		listenerKey: func(ctx context.Context, tx *sql.Tx, reset ScoreboardReset) error {
+			if err := apply(ctx, tx, reset); err != nil {
+				return err
+			}
+			stopHost()
+			return ctx.Err()
+		},
+	})
+	if n, err := interrupted.Dispatch(hostContext, 1); n != 0 || !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled host completed %d: %v", n, err)
+	}
+	var effects int
+	if err := second.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM audit_log WHERE action = ?`, listenerKey).Scan(&effects); err != nil || effects != 0 {
+		t.Fatalf("canceled host committed %d effects: %v", effects, err)
+	}
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	restarted := newScoreboardResetTestDispatcher(t, second, map[string]ScoreboardResetHandler{listenerKey: apply})
+	api := newScoreboardHTTPTestAPI(t, second, "settlement-replacement", restarted)
+	loopCtx, stopLoop := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		api.RunScoreboardResets(loopCtx)
+	}()
+	defer func() {
+		stopLoop()
+		<-done
+	}()
+	check := time.NewTicker(20 * time.Millisecond)
+	defer check.Stop()
+	for effects < 3 {
+		select {
+		case <-ctx.Done():
+			t.Fatalf("replacement host only committed %d calendar windows: %v", effects, ctx.Err())
+		case <-check.C:
+			if err := second.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM audit_log WHERE action = ?`, listenerKey).Scan(&effects); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	stopLoop()
+	<-done
+	assertScoreboardResetDispatch(t, ctx, restarted, 2, 0)
+	for _, day := range []string{"2024-02-01", "2024-03-01", "2024-04-01"} {
+		if err := second.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM audit_log WHERE action = ? AND target = ?`, listenerKey,
+			day).Scan(&effects); err != nil || effects != 1 {
+			t.Fatalf("calendar boundary %s settled %d times: %v", day, effects, err)
+		}
+	}
+}
+
+func setScoreboardResetTestTime(t *testing.T, ctx context.Context, host *Store, now time.Time) {
+	t.Helper()
+	if _, err := host.db.ExecContext(ctx, `SET timestamp = ?`, now.Unix()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func newScoreboardResetTestDispatcher(t *testing.T, host *Store, handlers map[string]ScoreboardResetHandler) *ScoreboardResetDispatcher {
+	t.Helper()
+	dispatcher, err := NewScoreboardResetDispatcher(host, handlers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dispatcher
+}
+
+func assertScoreboardResetDispatch(t *testing.T, ctx context.Context, dispatcher *ScoreboardResetDispatcher, limit, want int) {
+	t.Helper()
+	if done, err := dispatcher.Dispatch(ctx, limit); err != nil || done != want {
+		t.Fatalf("dispatch with limit %d completed %d, %v, want %d", limit, done, err, want)
+	}
+}
