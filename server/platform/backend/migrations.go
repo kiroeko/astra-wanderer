@@ -180,11 +180,14 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 			LEFT JOIN tournament_lifecycle_listeners l ON l.listener_key = d.listener_key LIMIT 0`},
 		{"tournament series", `SELECT s.id, s.series_key, s.mode_key, s.name, s.starts_at, s.ends_at, s.duration_seconds,
 			s.reset_seconds, s.reset_offset_seconds, s.reset_cron, s.reward_gold, s.reward_item, s.reward_qty, s.next_starts_at, s.last_scan_at,
-			s.max_entrants, s.max_attempts, t.series_id, t.one_off_name, t.max_entrants, t.max_attempts, t.entrant_count
+			s.max_entrants, s.max_attempts, s.scoring, s.sort_order, s.score_rule,
+			t.series_id, t.one_off_name, t.max_entrants, t.max_attempts, t.entrant_count, t.scoring, t.sort_order, t.score_rule
 			FROM tournament_series s LEFT JOIN tournaments t ON t.series_id = s.id LIMIT 0`},
 		{"tournament entries", `SELECT e.attempts_used, e.extra_attempts, e.revision, e.disqualified, e.historical_wins, e.historical_hidden,
-			e.historical_revision, e.published_wins, e.published_hidden, o.tournament_id, o.character_id,
-			o.request_key, o.action, o.amount, o.attempts_used, o.max_attempts, o.extra_attempts FROM tournament_entries e
+			e.historical_revision, e.published_wins, e.published_hidden, e.scoring, e.sort_order,
+			e.score, e.secondary_score, e.historical_score, e.historical_secondary_score, e.ranked, e.published_ranked,
+			e.rank_primary, e.rank_secondary, e.published_primary, e.published_secondary,
+			o.tournament_id, o.character_id, o.request_key, o.payload_hash, o.response_data FROM tournament_entries e
 			LEFT JOIN tournament_entry_operations o ON o.tournament_id = e.tournament_id AND o.character_id = e.character_id LIMIT 0`},
 		{"party directory", `SELECT p.join_policy, p.listed, p.labels, r.id, r.account_id, r.created_at, r.expires_at
 			FROM parties p LEFT JOIN party_join_requests r ON r.party_id = p.id LIMIT 0`},

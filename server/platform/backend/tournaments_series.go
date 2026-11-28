@@ -11,6 +11,7 @@ import (
 )
 
 type TournamentSeriesDefinition struct {
+	TournamentScoring
 	Key                string     `json:"key"`
 	Mode               string     `json:"mode"`
 	Name               string     `json:"name"`
@@ -38,7 +39,7 @@ type TournamentInstancesPage struct {
 }
 
 const tournamentSeriesColumns = `id, series_key, mode_key, name, starts_at, ends_at, duration_seconds,
-	reset_seconds, reset_offset_seconds, reset_cron, max_entrants, max_attempts, reward_gold, reward_item, reward_qty, next_starts_at`
+	reset_seconds, reset_offset_seconds, reset_cron, max_entrants, max_attempts, reward_gold, reward_item, reward_qty, next_starts_at, scoring, sort_order, score_rule`
 
 type tournamentSeriesProgress struct {
 	TournamentSeries
@@ -49,7 +50,7 @@ func scanTournamentSeries(row rowScanner) (tournamentSeriesProgress, error) {
 	var t tournamentSeriesProgress
 	err := row.Scan(&t.ID, &t.Key, &t.Mode, &t.Name, &t.StartsAt, &t.EndsAt, &t.DurationSeconds,
 		&t.ResetSeconds, &t.ResetOffsetSeconds, &t.ResetCron, &t.MaxEntrants, &t.MaxAttempts,
-		&t.RewardGold, &t.RewardItem.Key, &t.RewardItem.Quantity, &t.next)
+		&t.RewardGold, &t.RewardItem.Key, &t.RewardItem.Quantity, &t.next, &t.Scoring, &t.Order, &t.Rule)
 	if IsMissing(err) {
 		return tournamentSeriesProgress{}, ErrNotFound
 	}
@@ -59,6 +60,11 @@ func scanTournamentSeries(row rowScanner) (tournamentSeriesProgress, error) {
 var lastTournamentTime = time.Date(9999, time.December, 31, 23, 59, 59, 999999000, time.UTC)
 
 func normalizeTournamentSeries(input TournamentSeriesDefinition) (TournamentSeriesDefinition, error) {
+	var err error
+	input.TournamentScoring, err = input.TournamentScoring.normalize()
+	if err != nil {
+		return TournamentSeriesDefinition{}, err
+	}
 	input.Name = strings.TrimSpace(input.Name)
 	input.StartsAt = input.StartsAt.UTC().Truncate(time.Microsecond)
 	if input.EndsAt != nil {
@@ -106,12 +112,12 @@ func (s *Store) CreateTournamentSeries(ctx context.Context, operator string, inp
 		id := rand.Text()
 		if _, err := tx.ExecContext(ctx, `INSERT INTO tournament_series
 			(id, series_key, mode_key, name, starts_at, ends_at, duration_seconds, reset_seconds, reset_offset_seconds,
-			 reset_cron, max_entrants, max_attempts, reward_gold, reward_item, reward_qty, next_starts_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) ON CONFLICT (series_key) DO UPDATE SET series_key = EXCLUDED.series_key`,
+			 reset_cron, max_entrants, max_attempts, reward_gold, reward_item, reward_qty, next_starts_at, scoring, sort_order, score_rule)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19) ON CONFLICT (series_key) DO UPDATE SET series_key = EXCLUDED.series_key`,
 			id, input.Key, input.Mode, input.Name, input.StartsAt, input.EndsAt, input.DurationSeconds, input.ResetSeconds,
 			input.ResetOffsetSeconds, input.ResetCron, input.MaxEntrants, input.MaxAttempts,
 			input.RewardGold, input.RewardItem.Key, input.RewardItem.Quantity,
-			input.StartsAt); err != nil {
+			input.StartsAt, input.Scoring, input.Order, input.Rule); err != nil {
 			return TournamentSeries{}, err
 		}
 		series, err := scanTournamentSeries(tx.QueryRowContext(ctx, `SELECT `+tournamentSeriesColumns+`
@@ -188,9 +194,9 @@ func materializeTournament(ctx context.Context, tx *sql.Tx, s TournamentSeries, 
 	}
 	end := s.occurrenceEnd(start, next)
 	_, err := tx.ExecContext(ctx, `INSERT INTO tournaments (id, series_id, mode_key, name, starts_at, ends_at,
-		reward_gold, reward_item, reward_qty, max_entrants, max_attempts)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) ON CONFLICT (series_id, starts_at) DO NOTHING`,
-		rand.Text(), s.ID, s.Mode, s.Name, start, end, s.RewardGold, s.RewardItem.Key, s.RewardItem.Quantity, s.MaxEntrants, s.MaxAttempts)
+		reward_gold, reward_item, reward_qty, max_entrants, max_attempts, scoring, sort_order, score_rule)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) ON CONFLICT (series_id, starts_at) DO NOTHING`,
+		rand.Text(), s.ID, s.Mode, s.Name, start, end, s.RewardGold, s.RewardItem.Key, s.RewardItem.Quantity, s.MaxEntrants, s.MaxAttempts, s.Scoring, s.Order, s.Rule)
 	return err
 }
 

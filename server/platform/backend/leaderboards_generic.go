@@ -92,14 +92,12 @@ func (s *Store) CreateScoreboard(ctx context.Context, definition ScoreboardDefin
 
 func normalizeScoreboardDefinition(definition ScoreboardDefinition) (ScoreboardDefinition, error) {
 	definition.Name = strings.TrimSpace(definition.Name)
-	if definition.Order == "" {
-		definition.Order = ScoreDescending
-	}
-	if definition.Rule == "" {
-		definition.Rule = ScoreBest
+	var err error
+	definition.Order, definition.Rule, err = normalizeScorePolicy(definition.Order, definition.Rule)
+	if err != nil {
+		return ScoreboardDefinition{}, err
 	}
 	if !ValidKey(definition.Key, 64) || !validName(definition.Name) ||
-		definition.Order != ScoreAscending && definition.Order != ScoreDescending ||
 		definition.ResetOffsetSeconds != 0 && definition.ResetOffsetSeconds >= definition.ResetSeconds {
 		return ScoreboardDefinition{}, ErrInvalid
 	}
@@ -108,11 +106,7 @@ func normalizeScoreboardDefinition(definition ScoreboardDefinition) (ScoreboardD
 		return ScoreboardDefinition{}, ErrInvalid
 	}
 	definition.ResetCron = cron
-	switch definition.Rule {
-	case ScoreBest, ScoreReplace, ScoreIncrement, ScoreDecrement:
-	default:
-		return ScoreboardDefinition{}, ErrInvalid
-	}
+
 	return definition, nil
 }
 
@@ -305,14 +299,17 @@ func changeScore(ctx context.Context, tx *sql.Tx, board Scoreboard, mutation sco
 	if !active {
 		previous.Score, previous.Secondary = 0, 0
 	}
-	current, err := nextScore(board, previous, mutation, active)
+	value, applied, err := nextScore(board.Order, board.Rule,
+		ScoreValue{Score: previous.Score, Secondary: previous.Secondary},
+		ScoreValue{Score: mutation.Score, Secondary: mutation.Secondary}, active)
 	if err != nil {
 		return scoreMutationReceipt{}, err
 	}
 	if previous.Submissions == ^uint32(0) || board.MaxSubmissions != 0 && previous.Submissions >= board.MaxSubmissions {
 		return scoreMutationReceipt{}, ErrScoreQuotaExceeded
 	}
-	current.WindowID, current.Submissions = mutation.WindowID, previous.Submissions+1
+	current := ScoreSubmission{Character: mutation.Character, Score: value.Score, Secondary: value.Secondary, Applied: applied,
+		WindowID: mutation.WindowID, Submissions: previous.Submissions + 1}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO scoreboard_entries
 		(board_id, window_id, character_id, score, secondary_score, submissions) VALUES ($1, $2, $3, $4, $5, $6)
 		ON CONFLICT (board_id, window_id, character_id) DO UPDATE
@@ -323,35 +320,4 @@ func changeScore(ctx context.Context, tx *sql.Tx, board Scoreboard, mutation sco
 	}
 	receipt.Submission = &current
 	return receipt, nil
-}
-
-func validScore(score int64) bool { return score >= -maxScore && score <= maxScore }
-
-func nextScore(board Scoreboard, previous ScoreSubmission, mutation scoreMutation, exists bool) (ScoreSubmission, error) {
-	score, secondary := mutation.Score, mutation.Secondary
-	switch board.Rule {
-	case ScoreBest:
-		if exists {
-			better := score > previous.Score || score == previous.Score && secondary > previous.Secondary
-			if board.Order == ScoreAscending {
-				better = score < previous.Score || score == previous.Score && secondary < previous.Secondary
-			}
-			if !better {
-				return previous, nil
-			}
-		}
-	case ScoreIncrement, ScoreDecrement:
-		if score < 0 || secondary < 0 {
-			return ScoreSubmission{}, ErrInvalid
-		}
-		if board.Rule == ScoreDecrement {
-			score, secondary = -score, -secondary
-		}
-		score, secondary = previous.Score+score, previous.Secondary+secondary
-		if !validScore(score) || !validScore(secondary) {
-			return ScoreSubmission{}, ErrConflict
-		}
-	}
-	return ScoreSubmission{Character: mutation.Character, Score: score, Secondary: secondary,
-		Applied: !exists || score != previous.Score || secondary != previous.Secondary}, nil
 }

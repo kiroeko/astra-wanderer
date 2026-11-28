@@ -16,13 +16,14 @@ public sealed record BackendGuildBan(string AccountId, string? DisplayName, Date
 public sealed record BackendGuildBanPage(BackendGuildBan[] Bans, string? NextCursor);
 public sealed record BackendTournament(string Id, string Mode, string Name, DateTimeOffset StartsAt, DateTimeOffset EndsAt,
     long RewardGold, BackendItem RewardItem, string? Winner, DateTimeOffset? SettledAt, string? SeriesId,
-    uint MaxEntrants, uint MaxAttempts, ulong EntrantCount, DateTimeOffset? CanceledAt = null);
+    uint MaxEntrants, uint MaxAttempts, ulong EntrantCount, string Scoring, string SortOrder, string ScoreRule,
+    DateTimeOffset? CanceledAt = null);
 public sealed record BackendTournamentRank(string CharacterId, string Name, ulong Wins, ulong Rank,
-    ulong AttemptsUsed, ulong MaxAttempts, uint ExtraAttempts);
+    ulong AttemptsUsed, ulong MaxAttempts, uint ExtraAttempts, long? Score, long? SecondaryScore);
 public sealed record BackendTournamentRankPage(BackendTournamentRank[] Ranks, string? PrevCursor, string? NextCursor);
 public sealed record BackendTournamentDirectory(BackendTournament[] Tournaments, string? NextCursor);
 public sealed record BackendTournamentEntry(string CharacterId, DateTimeOffset JoinedAt, ulong Wins,
-    ulong AttemptsUsed, ulong MaxAttempts, uint ExtraAttempts, bool Disqualified);
+    ulong AttemptsUsed, ulong MaxAttempts, uint ExtraAttempts, bool Disqualified, long? Score, long? SecondaryScore);
 public sealed record BackendConfig(string Id, string Key, DateTimeOffset EffectiveAt, int RolloutPercent, uint FormatVersion, JsonElement Value, bool Default = false);
 public sealed record BackendConfigPage(BackendConfig[] Items, string? Next);
 public sealed record BackendConfigUpdate(string Key, BackendConfig? Release, bool Snapshot);

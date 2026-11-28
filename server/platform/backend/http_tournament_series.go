@@ -39,7 +39,8 @@ func (a *API) registerTournamentSeriesRoutes() {
 		if err := ReadJSON(w, r, &definition); err != nil {
 			return err
 		}
-		if !a.rooms.modes[definition.Mode].Ranked {
+		mode, exists := a.rooms.modes[definition.Mode]
+		if !exists || definition.Scoring != TournamentScores && !mode.Ranked {
 			return ErrInvalid
 		}
 		created, err := a.store.CreateTournamentSeries(r.Context(), user.ID, definition)

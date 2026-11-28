@@ -236,7 +236,8 @@ func (export *AccountExport) sections() []accountExportSection {
 		{"tournament_entries", &export.TournamentEntries, `SELECT e.tournament_id, e.character_id, e.joined_at,
 			e.wins::text AS wins, e.attempts_used::text AS attempts_used, e.extra_attempts,
 			e.revision::text AS revision, e.disqualified, e.historical_wins::text AS historical_wins,
-			e.historical_hidden, e.historical_revision::text AS historical_revision
+			e.historical_hidden, e.historical_revision::text AS historical_revision,
+			e.score, e.secondary_score, e.historical_score, e.historical_secondary_score
 			FROM tournament_entries e JOIN characters c ON c.id = e.character_id
 			WHERE c.account_id = $1 ORDER BY e.tournament_id, e.character_id`},
 		{"friends", &export.Friends, `SELECT CASE WHEN first_id = $1 THEN second_id ELSE first_id END AS account_id,

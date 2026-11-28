@@ -9,13 +9,34 @@ import (
 	"strings"
 )
 
-const publicTournamentRanks = ` FROM tournament_entries e WHERE e.tournament_id = $1 AND NOT e.published_hidden`
+const publicTournamentRanks = ` FROM tournament_entries e WHERE e.tournament_id = $1 AND e.published_ranked`
+const publicTournamentRankKeys = `e.published_primary, e.published_secondary, e.character_id`
+const tournamentRankKey = `(` + publicTournamentRankKeys + `)`
+const tournamentRankPivot = `($2::text::numeric, $3::bigint, $4)`
 
-// The negated score lets a row comparison and an ordered range scan share the
-// mixed-direction ranking index. Keep the rank order semantically identical
-// to the public board: descending wins, then ascending character ID.
-const tournamentRankKey = `((-e.published_wins), e.character_id)`
-const tournamentRankPivot = `(-($2::text::numeric), $3)`
+// The primary rank key carries unsigned wins with a negative sign, or the
+// normalized signed score. Text preserves exact values outside int64.
+type tournamentScorePosition struct {
+	primary   string
+	secondary int64
+}
+
+func (p tournamentScorePosition) appendArgs(args []any, character string) []any {
+	return append(args, p.primary, p.secondary, character)
+}
+
+func parseTournamentScorePosition(primary, secondary string) (tournamentScorePosition, error) {
+	absolute := strings.TrimPrefix(primary, "-")
+	score, err := strconv.ParseUint(absolute, 10, 64)
+	if err != nil || strconv.FormatUint(score, 10) != absolute || primary == "-0" {
+		return tournamentScorePosition{}, ErrInvalid
+	}
+	sub, err := strconv.ParseInt(secondary, 10, 64)
+	if err != nil || !validScore(sub) || strconv.FormatInt(sub, 10) != secondary {
+		return tournamentScorePosition{}, ErrInvalid
+	}
+	return tournamentScorePosition{primary: primary, secondary: sub}, nil
+}
 
 type tournamentRankWindow struct {
 	Ranks      []TournamentRank `json:"ranks"`
@@ -26,11 +47,11 @@ type tournamentRankWindow struct {
 type tournamentAroundCursor struct {
 	direction string
 	character string
-	wins      uint64
+	position  tournamentScorePosition
 }
 
 func (c tournamentAroundCursor) encode(tournament, anchor string) string {
-	value := strings.Join([]string{tournament, anchor, c.direction, c.character, strconv.FormatUint(c.wins, 10)}, ":")
+	value := strings.Join([]string{tournament, anchor, c.direction, c.character, c.position.primary, strconv.FormatInt(c.position.secondary, 10)}, ":")
 	return base64.RawURLEncoding.EncodeToString([]byte(value))
 }
 
@@ -38,7 +59,7 @@ func parseTournamentAroundCursor(tournament, anchor, raw string) (tournamentArou
 	if raw == "" {
 		return tournamentAroundCursor{}, nil
 	}
-	const maxBytes = 3*64 + 20 + len("prev") + 4
+	const maxBytes = 3*64 + 21 + 17 + len("prev") + 5
 	encoding := base64.RawURLEncoding.Strict()
 	if len(raw) > encoding.EncodedLen(maxBytes) {
 		return tournamentAroundCursor{}, ErrInvalid
@@ -48,15 +69,15 @@ func parseTournamentAroundCursor(tournament, anchor, raw string) (tournamentArou
 		return tournamentAroundCursor{}, ErrInvalid
 	}
 	parts := strings.Split(string(value), ":")
-	if len(parts) != 5 || parts[0] != tournament || parts[1] != anchor ||
+	if len(parts) != 6 || parts[0] != tournament || parts[1] != anchor ||
 		(parts[2] != "prev" && parts[2] != "next") || !ValidKey(parts[3], 64) {
 		return tournamentAroundCursor{}, ErrInvalid
 	}
-	wins, err := parseTournamentWinCount(parts[4])
+	position, err := parseTournamentScorePosition(parts[4], parts[5])
 	if err != nil {
 		return tournamentAroundCursor{}, err
 	}
-	return tournamentAroundCursor{direction: parts[2], character: parts[3], wins: wins}, nil
+	return tournamentAroundCursor{direction: parts[2], character: parts[3], position: position}, nil
 }
 
 func (s *Store) tournamentBoardAround(ctx context.Context, tournament, character, cursor string, limit int) (tournamentRankWindow, error) {
@@ -107,7 +128,7 @@ func tournamentRanksAround(ctx context.Context, tx *sql.Tx, tournament, characte
 	var moreAfter bool
 	if position.direction != "" {
 		boundary, err := tournamentRankAt(ctx, tx, tournament, position.character, maxAttempts)
-		if IsMissing(err) || err == nil && boundary.Wins != position.wins {
+		if IsMissing(err) || err == nil && boundary.position != position.position {
 			return tournamentRankWindow{}, ErrInvalid
 		}
 		if err != nil {
@@ -134,7 +155,7 @@ func tournamentRanksAround(ctx context.Context, tx *sql.Tx, tournament, characte
 		return page, nil
 	}
 	first := ranks[0]
-	ahead, err := countTournamentRanksAhead(ctx, tx, tournament, strconv.FormatUint(first.Wins, 10), first.Character)
+	ahead, err := countTournamentRanksAhead(ctx, tx, tournament, first.position, first.Character)
 	if err != nil {
 		return tournamentRankWindow{}, err
 	}
@@ -142,11 +163,11 @@ func tournamentRanksAround(ctx context.Context, tx *sql.Tx, tournament, characte
 		ranks[index].Rank = ahead + uint64(index) + 1
 	}
 	if ahead > 0 {
-		page.PrevCursor = (tournamentAroundCursor{"prev", first.Character, first.Wins}).encode(tournament, character)
+		page.PrevCursor = (tournamentAroundCursor{"prev", first.Character, first.position}).encode(tournament, character)
 	}
 	if moreAfter {
 		last := ranks[len(ranks)-1]
-		page.NextCursor = (tournamentAroundCursor{"next", last.Character, last.Wins}).encode(tournament, character)
+		page.NextCursor = (tournamentAroundCursor{"next", last.Character, last.position}).encode(tournament, character)
 	}
 	return page, nil
 }
@@ -164,7 +185,7 @@ func (s *Store) TournamentBoard(ctx context.Context, tournament, cursor string, 
 		var boundary *TournamentRank
 		if position.direction != "" {
 			entry, err := tournamentRankAt(ctx, tx, tournament, position.character, maxAttempts)
-			if IsMissing(err) || err == nil && entry.Wins != position.wins {
+			if IsMissing(err) || err == nil && entry.position != position.position {
 				return tournamentRankWindow{}, ErrInvalid
 			}
 			if err != nil {
@@ -180,12 +201,12 @@ func (s *Store) TournamentBoard(ctx context.Context, tournament, cursor string, 
 		if len(ranks) > limit {
 			last := ranks[limit-1]
 			page.Ranks = ranks[:limit]
-			page.NextCursor = (tournamentAroundCursor{"next", last.Character, last.Wins}).encode(tournament, "")
+			page.NextCursor = (tournamentAroundCursor{"next", last.Character, last.position}).encode(tournament, "")
 		}
 		var ahead uint64
 		if boundary != nil && len(page.Ranks) != 0 {
 			first := page.Ranks[0]
-			ahead, err = countTournamentRanksAhead(ctx, tx, tournament, strconv.FormatUint(first.Wins, 10), first.Character)
+			ahead, err = countTournamentRanksAhead(ctx, tx, tournament, first.position, first.Character)
 			if err != nil {
 				return tournamentRankWindow{}, err
 			}
@@ -197,20 +218,19 @@ func (s *Store) TournamentBoard(ctx context.Context, tournament, cursor string, 
 	})
 }
 
-func countTournamentRanksAhead(ctx context.Context, tx *sql.Tx, tournament, wins, character string) (uint64, error) {
-	// Each count is a contiguous range on tournament_public_rank. Splitting
-	// scores from ties lets PostgreSQL count preceding rows from that index.
+func countTournamentRanksAhead(ctx context.Context, tx *sql.Tx, tournament string, position tournamentScorePosition, character string) (uint64, error) {
 	var ahead uint64
-	err := tx.QueryRowContext(ctx, `SELECT (SELECT COUNT(*)`+publicTournamentRanks+` AND e.published_wins > $2::text::numeric) +
-		(SELECT COUNT(*)`+publicTournamentRanks+` AND e.published_wins = $2::text::numeric AND e.character_id < $3)`,
-		tournament, wins, character).Scan(&ahead)
+	err := tx.QueryRowContext(ctx, `SELECT COUNT(*)`+publicTournamentRanks+` AND `+tournamentRankKey+` < `+tournamentRankPivot,
+		position.appendArgs([]any{tournament}, character)...).Scan(&ahead)
 	return ahead, err
 }
 
 func tournamentRankAt(ctx context.Context, tx *sql.Tx, tournament, character string, maxAttempts uint32) (TournamentRank, error) {
-	return scanTournamentRank(tx.QueryRowContext(ctx, `SELECT e.character_id, c.name, e.published_wins, e.attempts_used, e.extra_attempts
+	return scanTournamentRank(tx.QueryRowContext(ctx, `SELECT e.character_id, c.name, e.published_wins, e.attempts_used, e.extra_attempts,
+		COALESCE(e.historical_score, e.score), COALESCE(e.historical_secondary_score, e.secondary_score),
+		e.published_primary::text, e.published_secondary
 		FROM tournament_entries e JOIN characters c ON c.id = e.character_id
-		WHERE e.tournament_id = $1 AND e.character_id = $2 AND NOT e.published_hidden`, tournament, character), maxAttempts)
+		WHERE e.tournament_id = $1 AND e.character_id = $2 AND e.published_ranked`, tournament, character), maxAttempts, false)
 }
 
 func centeredTournamentRanks(ctx context.Context, tx *sql.Tx, tournament string, anchor TournamentRank,
@@ -254,15 +274,16 @@ func queryTournamentPublicRanks(ctx context.Context, tx *sql.Tx, tournament stri
 	condition, pageSize := "", "$2"
 	args := []any{tournament}
 	if boundary != nil {
-		condition, pageSize = ` AND `+tournamentRankKey+operator+tournamentRankPivot, "$4"
-		args = append(args, strconv.FormatUint(boundary.Wins, 10), boundary.Character)
+		condition, pageSize = ` AND `+tournamentRankKey+operator+tournamentRankPivot, "$5"
+		args = boundary.position.appendArgs(args, boundary.Character)
 	}
+	order := ` ORDER BY e.published_primary` + direction + ", e.published_secondary" + direction + ", e.character_id" + direction
 	rows, err := tx.QueryContext(ctx, `SELECT n.character_id, (SELECT name FROM characters WHERE id = n.character_id),
-		n.published_wins, n.attempts_used, n.extra_attempts
-		FROM (SELECT e.character_id, e.published_wins, e.attempts_used, e.extra_attempts`+publicTournamentRanks+condition+
-		` ORDER BY (-e.published_wins)`+direction+", e.character_id"+direction+
-		` LIMIT `+pageSize+`) n
-		ORDER BY (-n.published_wins)`+direction+", n.character_id"+direction,
+		n.published_wins, n.attempts_used, n.extra_attempts, n.score, n.secondary_score, n.published_primary::text, n.published_secondary
+		FROM (SELECT e.character_id, e.published_wins, e.attempts_used, e.extra_attempts,
+			COALESCE(e.historical_score, e.score) AS score, COALESCE(e.historical_secondary_score, e.secondary_score) AS secondary_score,
+			e.published_primary, e.published_secondary`+publicTournamentRanks+condition+order+` LIMIT `+pageSize+`) n
+		ORDER BY n.published_primary`+direction+", n.published_secondary"+direction+", n.character_id"+direction,
 		append(args, limit)...)
 	if err != nil {
 		return nil, err
@@ -270,7 +291,7 @@ func queryTournamentPublicRanks(ctx context.Context, tx *sql.Tx, tournament stri
 	defer rows.Close()
 	entries := make([]TournamentRank, 0, limit)
 	for rows.Next() {
-		entry, err := scanTournamentRank(rows, maxAttempts)
+		entry, err := scanTournamentRank(rows, maxAttempts, false)
 		if err != nil {
 			return nil, err
 		}

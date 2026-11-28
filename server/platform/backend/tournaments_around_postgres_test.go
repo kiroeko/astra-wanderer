@@ -226,7 +226,12 @@ func TestPostgresTournamentNearbyRanksAcrossHosts(t *testing.T) {
 		hide      bool
 	}{{ids[0], false}, {ids[1], true}} {
 		if _, err := InTx(ctx, store, func(tx *sql.Tx) (struct{}, error) {
-			return struct{}{}, updateTournamentRank(ctx, tx, previous.ID, correction.character, 1, 0, correction.hide, true)
+			var edit *tournamentRankCorrection
+			if !correction.hide {
+				wins := "0"
+				edit = &tournamentRankCorrection{Wins: &wins}
+			}
+			return struct{}{}, updateTournamentRank(ctx, tx, previous.ID, correction.character, 1, edit, true)
 		}); err != nil {
 			t.Fatal(err)
 		}

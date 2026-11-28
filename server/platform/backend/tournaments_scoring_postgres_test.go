@@ -1,0 +1,285 @@
+package backend
+
+import (
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestPostgresTournamentScoringAcrossHosts(t *testing.T) {
+	entry, peer := testPostgresStore(t), testPostgresStore(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	clock := testPostgresRankClock(t, ctx, entry, peer)
+	clock(now)
+	_, _, left, right := roomTestHostsWithWorker(t, ctx, entry)
+	admin := roomTestSession(t, ctx, entry, Admin, "operator")
+	p1, c1 := roomTestPlayer(t, ctx, entry)
+	p2, c2 := roomTestPlayer(t, ctx, entry)
+	p3, c3 := roomTestPlayer(t, ctx, entry)
+	p4, c4 := roomTestPlayer(t, ctx, entry)
+
+	create := func(name string) Tournament {
+		t.Helper()
+		var instance Tournament
+		data, err := json.Marshal(TournamentSchedule{Mode: "listing", Name: name, StartsAt: now.Add(-time.Minute), EndsAt: now.Add(2 * time.Minute),
+			RewardGold: 70, MaxAttempts: 3, TournamentScoring: TournamentScoring{Scoring: TournamentScores, Order: ScoreAscending, Rule: ScoreBest}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		roomTestRequest(t, ctx, left, http.MethodPost, "/v1/admin/tournaments", admin.AccessToken, string(data), http.StatusOK, &instance)
+		if instance.Scoring != TournamentScores || instance.Order != ScoreAscending || instance.Rule != ScoreBest {
+			t.Fatalf("wrong score policy: %+v", instance)
+		}
+		return instance
+	}
+	instance := create("Scored race")
+	route := "/v1/tournaments/" + instance.ID
+	adminRanks := "/v1/admin/tournaments/" + instance.ID + "/rankings"
+	for _, actor := range []struct {
+		player    Session
+		character Character
+	}{{p1, c1}, {p2, c2}, {p3, c3}, {p4, c4}} {
+		roomTestRequest(t, ctx, right, http.MethodPost, route+"/entries", actor.player.AccessToken,
+			fmt.Sprintf("{%q:%q}", "character_id", actor.character.ID), http.StatusNoContent, nil)
+	}
+	if _, err := entry.SubmitTournamentScore(ctx, instance.ID, "unregistered", "key", ScoreValue{}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unregistered character submitted a score: %v", err)
+	}
+	if _, err := entry.RecordTournamentAttempt(ctx, instance.ID, c1.ID, "win", true); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("win input reached an explicit score instance: %v", err)
+	}
+	submit := func(store *Store, character, key string, value ScoreValue) TournamentScoreSubmission {
+		t.Helper()
+		result, err := store.SubmitTournamentScore(ctx, instance.ID, character, key, value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	best := ScoreValue{Score: -3, Secondary: 9}
+	first := submit(entry, c1.ID, "first", best)
+	if !first.Applied || first.ScoreValue != best || first.AttemptsUsed != 1 {
+		t.Fatalf("first score: %+v", first)
+	}
+	if result := submit(peer, c1.ID, "worse", ScoreValue{Score: 50}); result.Applied || result.ScoreValue != best || result.AttemptsUsed != 2 {
+		t.Fatalf("worse result did not preserve the pair while spending an attempt: %+v", result)
+	}
+	if result := submit(peer, c1.ID, "first", best); result != first {
+		t.Fatalf("duplicate score changed its receipt: %+v", result)
+	}
+	if _, err := entry.RecordTournamentAttempt(ctx, instance.ID, c1.ID, "first", false); !errors.Is(err, ErrConflict) {
+		t.Fatalf("request key crossed operations: %v", err)
+	}
+	if _, err := peer.SubmitTournamentScore(ctx, instance.ID, c1.ID, "first", ScoreValue{}); !errors.Is(err, ErrConflict) {
+		t.Fatalf("request key accepted different input: %v", err)
+	}
+
+	type attempt struct {
+		receipt TournamentScoreSubmission
+		err     error
+	}
+	results := make(chan attempt, 2)
+	for _, store := range []*Store{entry, peer} {
+		go func() {
+			value, err := store.SubmitTournamentScore(ctx, instance.ID, c2.ID, "same", ScoreValue{})
+			results <- attempt{value, err}
+		}()
+	}
+	for range 2 {
+		result := <-results
+		if result.err != nil || !result.receipt.Applied || result.receipt.Score != 0 || result.receipt.AttemptsUsed != 1 {
+			t.Fatalf("concurrent exact-zero receipt: %+v", result)
+		}
+	}
+	submit(entry, c3.ID, "first", ScoreValue{Score: 0, Secondary: -1})
+	if removed, err := peer.DeleteTournamentScore(ctx, instance.ID, c3.ID, "remove"); !removed || err != nil {
+		t.Fatalf("delete did not remove an active score: %v %v", removed, err)
+	}
+	if result := submit(entry, c3.ID, "new", ScoreValue{Score: 0, Secondary: -1}); result.AttemptsUsed != 2 {
+		t.Fatalf("delete refunded attempts: %+v", result)
+	}
+	if removed, err := peer.DeleteTournamentScore(ctx, instance.ID, c3.ID, "remove"); !removed || err != nil {
+		t.Fatalf("delete replay lost its receipt: %v %v", removed, err)
+	}
+	if err := entry.ApplyRoomReward(ctx, RoomReward{ID: rand.Text(), Source: "contest", CountWin: true, Room: rand.Text(), Epoch: 1, Tick: 1,
+		Mode: instance.Mode, OccurredAt: now, Gold: 5, Characters: []string{c4.ID}}); err != nil {
+		t.Fatal(err)
+	}
+	var noScore TournamentEntry
+	roomTestRequest(t, ctx, left, http.MethodGet, route+"/entries?character_id="+c4.ID, p4.AccessToken, "", http.StatusOK, &noScore)
+	if noScore.ScoreValue != nil || noScore.AttemptsUsed != 0 || noScore.Wins != 0 {
+		t.Fatalf("room victory leaked into explicit score standings: %+v", noScore)
+	}
+	var page tournamentRankWindow
+	roomTestRequest(t, ctx, left, http.MethodGet, route+"/leaderboard?limit=2", p1.AccessToken, "", http.StatusOK, &page)
+	if len(page.Ranks) != 2 || page.Ranks[0].Character != c1.ID || page.Ranks[1].Character != c3.ID || page.NextCursor == "" {
+		t.Fatalf("signed rankings or secondary tie order: %+v", page)
+	}
+	cursor := page.NextCursor
+	page = tournamentRankWindow{}
+	roomTestRequest(t, ctx, right, http.MethodGet, route+"/leaderboard?cursor="+cursor, p1.AccessToken, "", http.StatusOK, &page)
+	if len(page.Ranks) != 1 || page.Ranks[0].Character != c2.ID || page.Ranks[0].Rank != 3 || page.Ranks[0].ScoreValue == nil || page.Ranks[0].Score != 0 {
+		t.Fatalf("wrong cross-host continuation: %+v", page)
+	}
+	page = tournamentRankWindow{}
+	roomTestRequest(t, ctx, right, http.MethodGet, route+"/leaderboard/around/"+c3.ID+"?limit=1", p1.AccessToken, "", http.StatusOK, &page)
+	if len(page.Ranks) != 1 || page.Ranks[0].Character != c3.ID || page.Ranks[0].Rank != 2 || page.PrevCursor == "" || page.NextCursor == "" {
+		t.Fatalf("wrong pair-aware nearby standings: %+v", page)
+	}
+	entries, err := peer.LookupTournamentRanks(ctx, instance.ID, []string{c4.ID, c2.ID, c1.ID})
+	if err != nil || len(entries) != 2 || entries[0].Character != c1.ID || entries[1].Character != c2.ID || entries[1].Rank != 3 {
+		t.Fatalf("wrong generic rank lookup: %+v %v", entries, err)
+	}
+
+	clock(instance.EndsAt.Add(5 * time.Second))
+	for _, store := range []*Store{entry, peer} {
+		if err := store.settleTournament(ctx, instance.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var operator operatorTournamentRankPage
+	roomTestRequest(t, ctx, right, http.MethodGet, adminRanks+"?character_id="+c2.ID, admin.AccessToken, "", http.StatusOK, &operator)
+	if !operator.HistoricalEditable || operator.Tournament.Winner != c1.ID || len(operator.Entries) != 1 {
+		t.Fatalf("negative score was not the settled winner: %+v", operator)
+	}
+	status, err := peer.operatorTournamentRanks(ctx, instance.ID, c2.ID, "", 1)
+	if err != nil || len(status.Entries) != 1 {
+		t.Fatalf("could not read score revision: %+v %v", status, err)
+	}
+	revision := status.Entries[0].Revision
+	body := fmt.Sprintf("{%q:%q,%q:%q,%q:true,%q:-70,%q:0}", "revision", revision, "reason", "Verified timing", "historical", "score", "secondary_score")
+	request, err := http.NewRequestWithContext(ctx, http.MethodPut, left.URL+adminRanks+"/"+c2.ID, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("Authorization", "Bearer "+admin.AccessToken)
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Idempotency-Key", rand.Text())
+	response, err := left.Client().Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusNoContent {
+		var problem map[string]any
+		_ = json.NewDecoder(response.Body).Decode(&problem)
+		t.Fatalf("generic rank correction returned %d: %+v", response.StatusCode, problem)
+	}
+	page, err = peer.TournamentBoard(ctx, instance.ID, "", 1)
+	if err != nil || len(page.Ranks) != 1 || page.Ranks[0].Character != c2.ID || page.Ranks[0].Score != -70 {
+		t.Fatalf("historical correction not published: %+v %v", page, err)
+	}
+	original, err := InTx(ctx, entry, func(tx *sql.Tx) ([]TournamentRank, error) {
+		event := TournamentLifecycleEvent{TournamentID: instance.ID, Schedule: instance.TournamentSchedule, Phase: TournamentEnded}
+		return event.TopEntries(ctx, tx, 3)
+	})
+	if err != nil || len(original) != 3 || original[0].Character != c1.ID || original[2].Character != c2.ID || original[2].Score != 0 {
+		t.Fatalf("publication mutated the final source: %+v %v", original, err)
+	}
+	winner, err := peer.Inventory(ctx, p1.ID, c1.ID)
+	if err != nil || winner.Currencies[GoldCurrency] != 70 {
+		t.Fatalf("winner reward changed or duplicated: %+v %v", winner, err)
+	}
+	export, err := peer.ExportAccount(ctx, p2.ID, nil)
+	if err != nil || len(export.TournamentEntries) != 1 {
+		t.Fatalf("generic outcome missing from the private archive: %+v %v", export.TournamentEntries, err)
+	}
+	var exported struct {
+		Score      *int64 `json:"score"`
+		Historical *int64 `json:"historical_score"`
+	}
+	if err := json.Unmarshal(export.TournamentEntries[0], &exported); err != nil || exported.Score == nil || exported.Historical == nil ||
+		*exported.Score != 0 || *exported.Historical != -70 {
+		t.Fatalf("archive lost original or public correction: %+v %v", exported, err)
+	}
+
+	clock(now)
+	canceled := create("Canceled race")
+	if err := peer.enterTournament(ctx, canceled.ID, p1.ID, c1.ID); err != nil {
+		t.Fatal(err)
+	}
+	before, err := entry.SubmitTournamentScore(ctx, canceled.ID, c1.ID, "first", best)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := peer.CancelTournament(ctx, canceled.ID, "Race was called off"); err != nil {
+		t.Fatal(err)
+	}
+	after, err := peer.SubmitTournamentScore(ctx, canceled.ID, c1.ID, "first", best)
+	if err != nil || after != before {
+		t.Fatalf("cancel blocked a successful score replay: %+v %v", after, err)
+	}
+	if _, err := peer.SubmitTournamentScore(ctx, canceled.ID, c1.ID, "new", best); !errors.Is(err, ErrTournamentCanceled) {
+		t.Fatalf("canceled instance accepted new score: %v", err)
+	}
+	if _, err := peer.DeleteTournamentScore(ctx, canceled.ID, c1.ID, "delete"); !errors.Is(err, ErrTournamentCanceled) {
+		t.Fatalf("canceled instance accepted score removal: %v", err)
+	}
+}
+func TestPostgresTournamentScoringSeriesAndOverflow(t *testing.T) {
+	a, b := testPostgresStore(t), testPostgresStore(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+	defer cancel()
+	now := time.Now().UTC().Truncate(time.Minute).Add(4 * time.Second)
+	clock := testPostgresRankClock(t, ctx, a, b)
+	clock(now)
+	operator := roomTestSession(t, ctx, a, Admin, "operator")
+	player, character := roomTestPlayer(t, ctx, a)
+	input := TournamentSeriesDefinition{Key: rand.Text(), Name: "Points series", Mode: rand.Text(), StartsAt: now.Add(-time.Second),
+		DurationSeconds: 35, ResetSeconds: 60, RewardGold: 1, MaxAttempts: 2,
+		TournamentScoring: TournamentScoring{Scoring: TournamentScores, Order: ScoreDescending, Rule: ScoreIncrement}}
+	series, err := a.CreateTournamentSeries(ctx, operator.ID, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if repeat, err := b.CreateTournamentSeries(ctx, operator.ID, input); err != nil || repeat.ID != series.ID {
+		t.Fatalf("same series definition did not replay: %+v %v", repeat, err)
+	}
+	changed := input
+	changed.Rule = ScoreDecrement
+	if _, err := b.CreateTournamentSeries(ctx, operator.ID, changed); !errors.Is(err, ErrConflict) {
+		t.Fatalf("series was redefined with another score rule: %v", err)
+	}
+	page, err := b.TournamentSeriesInstances(ctx, series.Key, nil, 10)
+	if err != nil || len(page.Instances) != 2 {
+		t.Fatalf("series instances: %+v %v", page, err)
+	}
+	first, second := page.Instances[1], page.Instances[0]
+	if first.TournamentScoring != input.TournamentScoring || second.TournamentScoring != input.TournamentScoring {
+		t.Fatalf("instances did not inherit score policy: %+v %+v", first, second)
+	}
+	if err := b.enterTournament(ctx, first.ID, player.ID, character.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.SubmitTournamentScore(ctx, first.ID, character.ID, "boundary", ScoreValue{Score: maxScore}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.SubmitTournamentScore(ctx, first.ID, character.ID, "overflow", ScoreValue{Score: 1}); !errors.Is(err, ErrConflict) {
+		t.Fatalf("out-of-range final score was accepted: %v", err)
+	}
+	withinBounds, err := a.SubmitTournamentScore(ctx, first.ID, character.ID, "overflow", ScoreValue{Secondary: 1})
+	if err != nil || withinBounds.AttemptsUsed != 2 || withinBounds.Score != maxScore || withinBounds.Secondary != 1 {
+		t.Fatalf("failed overflow spent an attempt or claimed its key: %+v %v", withinBounds, err)
+	}
+	if _, err := b.SubmitTournamentScore(ctx, first.ID, character.ID, "over-quota", ScoreValue{}); !errors.Is(err, ErrTournamentAttemptsExhausted) {
+		t.Fatalf("over-quota score accepted: %v", err)
+	}
+	clock(second.StartsAt)
+	if err := b.enterTournament(ctx, second.ID, player.ID, character.ID); err != nil {
+		t.Fatal(err)
+	}
+	var result TournamentScoreSubmission
+	result, err = b.SubmitTournamentScore(ctx, second.ID, character.ID, "boundary", ScoreValue{})
+	if err != nil || result.Score != 0 || result.AttemptsUsed != 1 {
+		t.Fatalf("next instance reused prior scoring state: %+v %v", result, err)
+	}
+}

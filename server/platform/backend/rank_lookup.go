@@ -91,10 +91,17 @@ func (s *Store) LookupTournamentRanks(ctx context.Context, tournament string, ch
 		return nil, ErrInvalid
 	}
 	return readTournamentBoard(ctx, s, tournament, func(tx *sql.Tx, maxAttempts uint32) ([]TournamentRank, error) {
-		rows, err := tx.QueryContext(ctx, `WITH ranked AS (
+		rows, err := tx.QueryContext(ctx, `WITH boundary AS (
+			SELECT `+publicTournamentRankKeys+publicTournamentRanks+` AND e.character_id = ANY($2::varchar[])
+			ORDER BY e.published_primary DESC, e.published_secondary DESC, e.character_id DESC LIMIT 1
+		), ranked AS (
 			SELECT e.character_id, e.published_wins, e.attempts_used, e.extra_attempts,
-			row_number() OVER (ORDER BY e.published_wins DESC, e.character_id) AS place`+publicTournamentRanks+`
-		) SELECT ranked.character_id, c.name, ranked.published_wins, ranked.attempts_used, ranked.extra_attempts, ranked.place
+			COALESCE(e.historical_score, e.score) AS score, COALESCE(e.historical_secondary_score, e.secondary_score) AS secondary_score,
+			e.published_primary, e.published_secondary,
+			row_number() OVER (ORDER BY `+publicTournamentRankKeys+`) AS place`+publicTournamentRanks+`
+			AND `+tournamentRankKey+` <= (SELECT published_primary, published_secondary, character_id FROM boundary)
+		) SELECT ranked.character_id, c.name, ranked.published_wins, ranked.attempts_used, ranked.extra_attempts,
+			ranked.score, ranked.secondary_score, ranked.published_primary::text, ranked.published_secondary, ranked.place
 		FROM ranked JOIN characters c ON c.id = ranked.character_id
 		WHERE ranked.character_id = ANY($2::varchar[]) ORDER BY ranked.place`, tournament, characters)
 		if err != nil {
@@ -103,11 +110,10 @@ func (s *Store) LookupTournamentRanks(ctx context.Context, tournament string, ch
 		defer rows.Close()
 		entries := make([]TournamentRank, 0, len(characters))
 		for rows.Next() {
-			var entry TournamentRank
-			if err := rows.Scan(&entry.Character, &entry.Name, &entry.Wins, &entry.AttemptsUsed, &entry.ExtraAttempts, &entry.Rank); err != nil {
+			entry, err := scanTournamentRank(rows, maxAttempts, true)
+			if err != nil {
 				return nil, err
 			}
-			entry.MaxAttempts = attemptLimit(maxAttempts, entry.ExtraAttempts)
 			entries = append(entries, entry)
 		}
 		return entries, rows.Err()

@@ -506,6 +506,24 @@ function TournamentCancelButton({ tournament, writable, select }) {
       aria-label={`取消赛事 ${tournament.name}`}>取消赛事</button> : null;
 }
 
+function TournamentScoringFields({ modes }) {
+  const [scoring, setScoring] = useState(modes.some((mode) => mode.ranked) ? 'wins' : 'score');
+  const candidates = scoring === 'wins' ? modes.filter((mode) => mode.ranked) : modes;
+  return <><label>计分<select name="scoring" value={scoring} onChange={(event) => setScoring(event.target.value)}>
+    <option value="wins" disabled={!modes.some((mode) => mode.ranked)}>胜场</option><option value="score">主分和次分</option>
+  </select></label>
+  <label>玩法<select name="mode" required>{candidates.map((mode) => <option key={mode.key} value={mode.key}>{mode.name || mode.key}</option>)}</select></label>
+  {scoring === 'score' && <><label>排名顺序<select name="sort_order"><option value="descending">高分优先</option>
+    <option value="ascending">低分优先</option></select></label>
+    <label>计分规则<select name="score_rule"><option value="best">保留最佳</option><option value="replace">替换</option>
+      <option value="increment">累加</option><option value="decrement">递减</option></select></label></>}
+  </>;
+}
+
+function tournamentScoring(fields) {
+  return { scoring: fields.get('scoring'), sort_order: fields.get('sort_order') ?? undefined, score_rule: fields.get('score_rule') ?? undefined };
+}
+
 function TournamentSeries({ series, modes, writable, action, api, selectCancellation, canceled }) {
   const [schedule, setSchedule] = useState('fixed');
   const [selected, setSelected] = useState('');
@@ -553,7 +571,7 @@ function TournamentSeries({ series, modes, writable, action, api, selectCancella
       reset_offset_seconds: schedule === 'fixed' ? Number(fields.get('offset')) : undefined,
       reset_cron: schedule === 'calendar' ? String(fields.get('reset_cron')).trim() : undefined,
       reward_gold: Number(fields.get('gold')), reward_item: item ? { key: item, quantity: Number(fields.get('quantity')) } : undefined,
-      ...tournamentLimits(fields),
+      ...tournamentLimits(fields), ...tournamentScoring(fields),
     } });
   }
 
@@ -574,7 +592,7 @@ function TournamentSeries({ series, modes, writable, action, api, selectCancella
     {writable && modes.length > 0 && <Card title="创建周期赛事"><form className="season-form" onSubmit={create}>
       <label>系列键<input name="key" maxLength="48" pattern="[A-Za-z0-9_.\u002d]+" required /></label>
       <label>名称<input name="name" maxLength="32" required /></label>
-      <label>玩法<select name="mode">{modes.map((mode) => <option key={mode.key} value={mode.key}>{mode.name || mode.key}</option>)}</select></label>
+      <TournamentScoringFields modes={modes} />
       <label>首期开始<input name="starts_at" type="datetime-local" required /></label>
       <label>计划结束<input name="ends_at" type="datetime-local" /></label>
       <label>每期秒数<input name="duration_seconds" type="number" min="1" required /></label>
@@ -598,7 +616,6 @@ function Tournaments({ tournaments, series, modes, writable, action, api }) {
   useEffect(() => {
     if (cancellation) cancellationReason.current?.focus();
   }, [cancellation]);
-  const ranked = modes.filter((mode) => mode.ranked);
   const current = tournaments.map((tournament) => tournament.id === canceled?.id ?
     { ...tournament, canceled_at: canceled.canceled_at } : tournament);
   return <>{cancellation && writable && <Card title="取消赛事确认" action={<button className="secondary"
@@ -622,22 +639,22 @@ function Tournaments({ tournaments, series, modes, writable, action, api }) {
       <td>{tournament.max_attempts || '不限'}</td><td>{tournamentStatus(tournament)}</td>
       <td className="mono">{tournament.winner || '—'}</td>
       {writable && <td><TournamentCancelButton tournament={tournament} writable={writable} select={setCancellation} /></td>}</tr>)} /></Card>
-    {writable && ranked.length > 0 && <Card title="创建赛事"><form className="season-form" onSubmit={(event) => {
+    {writable && modes.length > 0 && <Card title="创建赛事"><form className="season-form" onSubmit={(event) => {
       event.preventDefault();
       const fields = new FormData(event.currentTarget);
       const name = String(fields.get('name')).trim();
       action({ title: '创建赛事', target: name, path: '/v1/admin/tournaments', method: 'POST', body: {
         mode: String(fields.get('mode')), name, reward_gold: Number(fields.get('gold')),
         starts_at: new Date(String(fields.get('start'))).toISOString(), ends_at: new Date(String(fields.get('end'))).toISOString(),
-        ...tournamentLimits(fields),
+        ...tournamentLimits(fields), ...tournamentScoring(fields),
       } });
-    }}><label>玩法<select name="mode">{ranked.map((mode) => <option key={mode.key} value={mode.key}>{mode.name || mode.key}</option>)}</select></label>
+    }}><TournamentScoringFields modes={modes} />
       <label>名称<input name="name" maxLength="32" required /></label><label>开始<input name="start" type="datetime-local" required /></label>
       <label>结束<input name="end" type="datetime-local" required /></label>
       <label>冠军金币<input name="gold" type="number" min="1" max="1000000" defaultValue="100" required /></label>
       <TournamentLimitFields />
       <button className="primary">创建赛事</button></form></Card>}
-    <TournamentSeries series={series} modes={ranked} writable={writable} action={action} api={api}
+    <TournamentSeries series={series} modes={modes} writable={writable} action={action} api={api}
       selectCancellation={setCancellation} canceled={canceled} />
     {writable && <TournamentAttemptGrant tournaments={current} action={action} />}</>;
 }

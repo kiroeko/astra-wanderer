@@ -10,7 +10,39 @@ import (
 	"time"
 )
 
+type TournamentScoringKind string
+
+const (
+	TournamentWins   TournamentScoringKind = "wins"
+	TournamentScores TournamentScoringKind = "score"
+)
+
+// TournamentScoring fixes the scoring policy for one scheduled instance or series.
+type TournamentScoring struct {
+	Scoring TournamentScoringKind `json:"scoring"`
+	Order   ScoreboardOrder       `json:"sort_order"`
+	Rule    ScoreboardRule        `json:"score_rule"`
+}
+
+func (scoring TournamentScoring) normalize() (TournamentScoring, error) {
+	switch scoring.Scoring {
+	case "", TournamentWins:
+		if scoring.Order != "" && scoring.Order != ScoreDescending ||
+			scoring.Rule != "" && scoring.Rule != ScoreIncrement {
+			return TournamentScoring{}, ErrInvalid
+		}
+		return TournamentScoring{Scoring: TournamentWins, Order: ScoreDescending, Rule: ScoreIncrement}, nil
+	case TournamentScores:
+		var err error
+		scoring.Order, scoring.Rule, err = normalizeScorePolicy(scoring.Order, scoring.Rule)
+		return scoring, err
+	default:
+		return TournamentScoring{}, ErrInvalid
+	}
+}
+
 type TournamentSchedule struct {
+	TournamentScoring
 	Mode        string    `json:"mode"`
 	Name        string    `json:"name"`
 	StartsAt    time.Time `json:"starts_at"`
@@ -32,13 +64,14 @@ type Tournament struct {
 }
 
 const tournamentColumns = `id, mode_key, name, starts_at, ends_at, reward_gold, reward_item, reward_qty,
-	COALESCE(series_id, ''), COALESCE(winner_id, ''), settled_at, canceled_at, max_entrants, max_attempts, entrant_count`
+	COALESCE(series_id, ''), COALESCE(winner_id, ''), settled_at, canceled_at, max_entrants, max_attempts, entrant_count, scoring, sort_order, score_rule`
 
 func scanTournament(row rowScanner) (Tournament, error) {
 	var t Tournament
 	err := row.Scan(&t.ID, &t.Mode, &t.Name, &t.StartsAt, &t.EndsAt,
 		&t.RewardGold, &t.RewardItem.Key, &t.RewardItem.Quantity, &t.SeriesID, &t.Winner, &t.SettledAt, &t.CanceledAt,
-		&t.MaxEntrants, &t.MaxAttempts, &t.EntrantCount)
+		&t.MaxEntrants, &t.MaxAttempts, &t.EntrantCount,
+		&t.Scoring, &t.Order, &t.Rule)
 	if IsMissing(err) {
 		return Tournament{}, ErrNotFound
 	}
@@ -46,6 +79,11 @@ func scanTournament(row rowScanner) (Tournament, error) {
 }
 
 func (s *Store) createTournament(ctx context.Context, operator string, input TournamentSchedule) (Tournament, error) {
+	var err error
+	input.TournamentScoring, err = input.TournamentScoring.normalize()
+	if err != nil {
+		return Tournament{}, err
+	}
 	input.Name = strings.TrimSpace(input.Name)
 	input.StartsAt = input.StartsAt.UTC().Truncate(time.Microsecond)
 	input.EndsAt = input.EndsAt.UTC().Truncate(time.Microsecond)
@@ -57,9 +95,9 @@ func (s *Store) createTournament(ctx context.Context, operator string, input Tou
 	return InTx(ctx, s, func(tx *sql.Tx) (Tournament, error) {
 		t := Tournament{ID: rand.Text(), TournamentSchedule: input}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO tournaments
-			(id, mode_key, name, starts_at, ends_at, reward_gold, reward_item, reward_qty, max_entrants, max_attempts)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`, t.ID, t.Mode, t.Name, t.StartsAt, t.EndsAt,
-			t.RewardGold, t.RewardItem.Key, t.RewardItem.Quantity, t.MaxEntrants, t.MaxAttempts); err != nil {
+			(id, mode_key, name, starts_at, ends_at, reward_gold, reward_item, reward_qty, max_entrants, max_attempts, scoring, sort_order, score_rule)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`, t.ID, t.Mode, t.Name, t.StartsAt, t.EndsAt,
+			t.RewardGold, t.RewardItem.Key, t.RewardItem.Quantity, t.MaxEntrants, t.MaxAttempts, t.Scoring, t.Order, t.Rule); err != nil {
 			return Tournament{}, DuplicateRecord(err)
 		}
 		_, err := tx.ExecContext(ctx, `INSERT INTO audit_log (actor_id, action, target, outcome, details, completed_at)
@@ -109,8 +147,8 @@ func (s *Store) enterTournament(ctx context.Context, tournament, account, charac
 		if instance.MaxEntrants != 0 && instance.EntrantCount >= uint64(instance.MaxEntrants) {
 			return struct{}{}, ErrTournamentFull
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO tournament_entries (tournament_id, character_id, joined_at) VALUES ($1, $2, $3)`,
-			tournament, character, now); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO tournament_entries (tournament_id, character_id, joined_at, scoring, sort_order)
+			VALUES ($1, $2, $3, $4, $5)`, tournament, character, now, instance.Scoring, instance.Order); err != nil {
 			return struct{}{}, err
 		}
 		_, err = tx.ExecContext(ctx, `UPDATE tournaments SET entrant_count = entrant_count + 1 WHERE id = $1`, tournament)
@@ -121,16 +159,17 @@ func (s *Store) enterTournament(ctx context.Context, tournament, account, charac
 
 func tournamentRanks(ctx context.Context, reader economyReader, tournament string, maxAttempts uint32, limit int) ([]TournamentRank, error) {
 	// Lifecycle deliveries may run after the operator edits the public board.
-	rows, err := reader.QueryContext(ctx, `SELECT e.character_id, c.name, e.wins, e.attempts_used, e.extra_attempts
-		FROM tournament_entries e JOIN characters c ON c.id = e.character_id WHERE e.tournament_id = $1 AND NOT e.disqualified
-		ORDER BY e.wins DESC, e.character_id LIMIT $2`, tournament, limit)
+	rows, err := reader.QueryContext(ctx, `SELECT e.character_id, c.name, e.wins, e.attempts_used, e.extra_attempts,
+		e.score, e.secondary_score, e.rank_primary::text, e.rank_secondary
+		FROM tournament_entries e JOIN characters c ON c.id = e.character_id WHERE e.tournament_id = $1 AND e.ranked
+		ORDER BY e.rank_primary, e.rank_secondary, e.character_id LIMIT $2`, tournament, limit)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	entries := make([]TournamentRank, 0)
 	for rows.Next() {
-		entry, err := scanTournamentRank(rows, maxAttempts)
+		entry, err := scanTournamentRank(rows, maxAttempts, false)
 		if err != nil {
 			return nil, err
 		}
@@ -140,9 +179,16 @@ func tournamentRanks(ctx context.Context, reader economyReader, tournament strin
 	return entries, rows.Err()
 }
 
-func scanTournamentRank(row rowScanner, maxAttempts uint32) (TournamentRank, error) {
+func scanTournamentRank(row rowScanner, maxAttempts uint32, withRank bool) (TournamentRank, error) {
 	var entry TournamentRank
-	err := row.Scan(&entry.Character, &entry.Name, &entry.Wins, &entry.AttemptsUsed, &entry.ExtraAttempts)
+	var score, secondary *int64
+	fields := []any{&entry.Character, &entry.Name, &entry.Wins, &entry.AttemptsUsed, &entry.ExtraAttempts,
+		&score, &secondary, &entry.position.primary, &entry.position.secondary}
+	if withRank {
+		fields = append(fields, &entry.Rank)
+	}
+	err := row.Scan(fields...)
+	entry.ScoreValue = scorePair(score, secondary)
 	entry.MaxAttempts = attemptLimit(maxAttempts, entry.ExtraAttempts)
 	return entry, err
 }
@@ -150,7 +196,7 @@ func scanTournamentRank(row rowScanner, maxAttempts uint32) (TournamentRank, err
 // Scoring and settlement both lock the tournament before its characters.
 func eligibleTournaments(ctx context.Context, tx *sql.Tx, mode string, occurredAt time.Time) ([]tournamentAttemptTarget, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT id, max_attempts FROM tournaments WHERE mode_key = $1 AND starts_at <= $2 AND ends_at > $3
-		AND settled_at IS NULL AND canceled_at IS NULL ORDER BY id FOR SHARE`, mode, occurredAt, occurredAt)
+		AND scoring = 'wins' AND settled_at IS NULL AND canceled_at IS NULL ORDER BY id FOR SHARE`, mode, occurredAt, occurredAt)
 	if err != nil {
 		return nil, err
 	}
@@ -204,14 +250,16 @@ func (s *Store) settleTournament(ctx context.Context, id string) error {
 		if err != nil || t.SettledAt != nil || t.CanceledAt != nil {
 			return struct{}{}, err
 		}
-		var pending bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM reward_outbox WHERE mode_key = $1 AND count_win = TRUE AND occurred_at >= $2 AND occurred_at < $3)`,
-			t.Mode, t.StartsAt, t.EndsAt).Scan(&pending); err != nil || pending {
-			return struct{}{}, err
+		if t.Scoring == TournamentWins {
+			var pending bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM reward_outbox WHERE mode_key = $1 AND count_win = TRUE AND occurred_at >= $2 AND occurred_at < $3)`,
+				t.Mode, t.StartsAt, t.EndsAt).Scan(&pending); err != nil || pending {
+				return struct{}{}, err
+			}
 		}
 		var winner string
-		err = tx.QueryRowContext(ctx, `SELECT character_id FROM tournament_entries WHERE tournament_id = $1 AND NOT disqualified AND wins > 0
-			ORDER BY wins DESC, character_id LIMIT 1`, id).Scan(&winner)
+		err = tx.QueryRowContext(ctx, `SELECT character_id FROM tournament_entries WHERE tournament_id = $1 AND ranked
+			AND (scoring = 'score' OR wins > 0) ORDER BY rank_primary, rank_secondary, character_id LIMIT 1`, id).Scan(&winner)
 		if err != nil && !IsMissing(err) {
 			return struct{}{}, err
 		}
@@ -316,7 +364,8 @@ func (a *API) registerTournamentRoutes() {
 		if err := ReadJSON(w, r, &input); err != nil {
 			return err
 		}
-		if !a.rooms.modes[input.Mode].Ranked {
+		mode, exists := a.rooms.modes[input.Mode]
+		if !exists || input.Scoring != TournamentScores && !mode.Ranked {
 			return ErrInvalid
 		}
 		created, err := a.store.createTournament(r.Context(), user.ID, input)

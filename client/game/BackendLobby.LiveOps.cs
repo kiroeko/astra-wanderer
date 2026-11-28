@@ -385,6 +385,9 @@ public partial class BackendLobby
         _tournamentRankNext = page.NextCursor;
         _moreEventRanks.Disabled = _tournamentRankNext is null;
         foreach (var entry in page.Ranks)
-            _eventRanks.AddItem($"{entry.Rank}. {entry.Name} · {entry.Wins} 胜");
+        {
+            var result = entry.Score is { } score ? $"{score} 分 · 次分 {entry.SecondaryScore}" : $"{entry.Wins} 胜";
+            _eventRanks.AddItem($"{entry.Rank}. {entry.Name} · {result}");
+        }
     }
 }
