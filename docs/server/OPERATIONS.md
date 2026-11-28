@@ -13,15 +13,21 @@ HTTP 入口沿用原路径、状态码和响应结构。运行时登记的 REST 
 | 账号资料 | `accounts.create` · `accounts.get` · `accounts.update` · `accounts.delete` | 创建和编辑的显示名。账号归属、旧修订和删除凭据保持原请求值。 |
 | 游戏会话 | `sessions.login` · `sessions.refresh` · `sessions.logout` · `sessions.guest` · `accounts.guest_upgrade` | 游客显示名。其余操作可按策略允许或拒绝。 |
 | 渠道登录和绑定 | `sessions.platform_login` · `accounts.platform_link` · `accounts.platform_unlink` | 可拒绝操作，使用原提供方和验证结果。 |
-| 账号和好友 | `social.accounts.lookup` · `social.relations.list` · `social.friends.suggestions` · `social.friends.request_batch` · `social.friends.remove_batch` · `social.blocks.add_batch` · `social.friends.request` · `social.friends.accept` · `social.friends.cancel_request` · `social.friends.remove` · `social.friends.metadata` · `social.blocks.add` · `social.blocks.remove` | 批次和查询条件经过原来的身份、可见性与规模限制。单项操作保留路径目标，私有好友属性可以改写。 |
-| 聊天和收件箱 | `chat.history` · `chat.send` · `chat.edit` · `chat.remove` · `notifications.list` · `notifications.delete` | 历史与收件箱查询、收件人自己的删除批次、聊天正文。频道、消息和聊天发送的幂等键保持原请求值。 |
-| 对象与存档槽 | `storage.list` · `storage.read` · `storage.write` · `storage.delete` · `storage.batch_read` · `storage.batch_write` · `storage.batch_delete` · `save_slots.list` · `save_slots.read` · `save_slots.write` · `save_slots.delete` | 目录游标和条数、批读条件、单项或批写的值。修改或删除的对象及其修订保持原请求值。 |
+| 账号和好友 | `social.accounts.lookup` · `social.accounts.search` · `social.relations.list` · `social.friends.list` · `social.friends.characters` · `social.friends.requests` · `social.friends.suggestions` · `social.friends.request_batch` · `social.friends.remove_batch` · `social.blocks.list` · `social.blocks.add_batch` · `social.friends.request` · `social.friends.accept` · `social.friends.cancel_request` · `social.friends.remove` · `social.friends.metadata` · `social.blocks.add` · `social.blocks.remove` | 批次和查询条件经过原来的身份、可见性与规模限制。单项操作保留路径目标，私有好友属性可以改写。 |
+| 聊天和收件箱 | `chat.history` · `chat.send` · `chat.edit` · `chat.remove` · `notifications.list` · `notifications.read` · `notifications.delete` | 历史与收件箱查询、收件人自己的删除批次、聊天正文。频道、消息和聊天发送的幂等键保持原请求值。 |
+| 对象与存档槽 | `storage.list` · `storage.read` · `storage.write` · `storage.delete` · `storage.batch_read` · `storage.batch_write` · `storage.batch_delete` · `storage.query` · `save_slots.list` · `save_slots.read` · `save_slots.write` · `save_slots.delete` | 目录分页和索引筛选值、批读条件、单项或批写的值。索引、集合和归属范围固定，修改或删除的对象及其修订保持原请求值。 |
 | 榜单与赛期 | `leaderboards.lookup` · `leaderboards.seasons` · `leaderboards.list` · `leaderboards.around` · `scoreboards.lookup` · `scoreboards.directory` · `scoreboards.list` · `scoreboards.around` · `scoreboards.windows` · `tournaments.directory` · `tournaments.ranks` · `tournaments.lookup` · `tournaments.around` · `tournaments.join` | 排名分页、批查角色列表和赛程筛选。任何榜单、赛期窗口或角色锚点都沿用该请求原先的范围。 |
+| 公会和成员 | `guilds.directory` · `guilds.current` · `guilds.create` · `guilds.update` · `guilds.delete` · `guilds.join` · `guilds.invite` · `guilds.change_member_role` · `guilds.remove_member` · `guilds.ban` · `guilds.unban` · `guilds.bans` | 分页、创建字段、公开资料、分配角色以及封禁时长。公会、成员、目标批次和资料修订保持原请求值。 |
+| 公会申请 | `guilds.applications.mine` · `guilds.applications.list` · `guilds.applications.submit` · `guilds.applications.withdraw` · `guilds.applications.review` · `guilds.applications.review_batch` | 分页与审批决定。公会、申请和审核人的范围按原请求校验。 |
+| 房间与大厅目录 | `rooms.list` · `rooms.lookup` · `rooms.get` · `parties.directory` · `matchmaking.queues` | 可见目录的筛选条件与批查 ID。读取单房间时沿用路径目标。 |
+| 渠道购买 | `purchases.redeem` | 可允许或拒绝操作。原购买凭据和角色仍在验证及入账流程中处理，后置仅获商品及奖励。 |
 | 角色创建 | `characters.create` | 名称及已登记的角色模板。 |
 
 登录和注册的前置观察在账号身份尚未建立时运行，调用者为空。刷新只对已通过数据库检查的游戏凭据运行前置，原刷新令牌在签发事务内再次校验。运营会话从共用路径刷新时仍走运营规则。登录和刷新后置收到账号 ID、会话 ID 和有效期。密码、游客密钥、渠道票据和访问及刷新令牌都不传入钩子。账号资料后置只读取公开显示名、账号标识和资料修订等字段。
 
-公会目录和成员管理、房间与队伍操作、存档索引查询、渠道购买、赛事系列和参赛次数需要逐条接入或单独验收。邮件确认、密码找回、导出和运营认证各自有专门的凭据及权限流程。GNS 动作沿用实时通道，没有经过这些 REST 钩子。[双宿主回归](../../server/platform/backend/operations_rest_postgres_test.go)
+对照 Nakama `e33f5e72` 的 `apigrpc/apigrpc.proto` 及 `server/runtime.go`，已接入账号与启用渠道会话、好友与消息历史、通知、对象存档、公会和成员、公开榜单与赛事名次、匹配统计、房间与队伍目录、购买验证所对应的 Astra 路径。Astra 以一个当前公会及其成员读取承载公会成员数据，封闭公会的入会审核走申请流程。Astra 的存档索引查询、固定存档槽和按赛期分页的接口沿本项目的协议。Nakama 的 `StorageIndexList` 是受信运行时调用。
+
+榜单和赛事写分仍由权威玩法和内部服务承担。Nakama 的玩家计分写删、订阅验证和查询、外部好友导入及公用事件接收，在 Astra 当前 REST 操作目录里没有对应的玩家入口。认证渠道以实际注册提供方为准。邮件确认、密码找回、导出、角色其他操作、赛事系列和参赛次数、队伍维护、座位及票据变更、运行时流和运营流程暂未接入本表。GNS 动作沿用实时通道。 [账号、社交、存档和排名回归](../../server/platform/backend/operations_rest_postgres_test.go) · [公会和索引回归](../../server/platform/backend/operations_rest_domains_postgres_test.go)
 
 ## 运营台
 

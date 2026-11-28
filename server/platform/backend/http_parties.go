@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"context"
 	"net/http"
 )
 
@@ -33,7 +34,10 @@ func (a *API) registerPartyRoutes() {
 		if err != nil {
 			return err
 		}
-		parties, err := a.store.ListParties(r.Context(), user.ID, query)
+		parties, err := runGameREST(a, r, user, "parties.directory", query,
+			func(ctx context.Context, projected PartyDirectoryQuery) (PartyDirectoryPage, error) {
+				return a.store.ListParties(ctx, user.ID, projected)
+			})
 		return Respond(w, parties, err)
 	})
 	a.Protect("POST /v1/parties", func(w http.ResponseWriter, r *http.Request, user Identity) error {

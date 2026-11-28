@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"math/big"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 )
@@ -69,10 +70,23 @@ func (a *API) queryStorage(w http.ResponseWriter, r *http.Request, user Identity
 		return err
 	}
 	scope := storageIndexScope{Collection: collection.Key, Owner: owner, Actor: user.ID, Viewer: user.ID}
-	ctx, cancel := context.WithTimeout(r.Context(), storageIndexQueryTimeout)
-	defer cancel()
-	page, err := queryStorageIndexPage(ctx, a.store.db, scope, collection.Indexes, query, ErrInvalid)
+	hookScope := StorageScopeHookInput{Collection: collection.Key, Owner: owner}
+	page, err := runGameREST(a, r, user, "storage.query", StorageIndexHookInput{hookScope, query},
+		func(ctx context.Context, input StorageIndexHookInput) (StorageIndexHookResults, error) {
+			if input.StorageScopeHookInput != hookScope || !sameStorageQueryFields(query, input.Query) {
+				return storageResults{}, ErrInvalid
+			}
+			read, cancel := context.WithTimeout(ctx, storageIndexQueryTimeout)
+			defer cancel()
+			return queryStorageIndexPage(read, a.store.db, scope, collection.Indexes, input.Query, ErrInvalid)
+		})
 	return Respond(w, page, err)
+}
+
+func sameStorageQueryFields(first, next storageQuery) bool {
+	sameIndex := func(a, b storageCondition) bool { return a.Index == b.Index }
+	return first.Index == next.Index && first.After == next.After && slices.Equal(first.Order, next.Order) &&
+		slices.EqualFunc(first.All, next.All, sameIndex) && slices.EqualFunc(first.Any, next.Any, sameIndex)
 }
 
 func storageOperand(raw json.RawMessage) json.RawMessage {

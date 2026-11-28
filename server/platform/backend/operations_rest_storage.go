@@ -14,6 +14,14 @@ type StorageListHookInput struct {
 	PageHookInput
 }
 
+type StorageIndexHookQuery = storageQuery
+type StorageIndexHookResults = storageResults
+
+type StorageIndexHookInput struct {
+	StorageScopeHookInput
+	Query StorageIndexHookQuery `json:"query"`
+}
+
 type StorageWriteHookInput struct {
 	StorageObjectRef
 	Revision string          `json:"revision"`
@@ -38,6 +46,7 @@ type SaveSlotDeleteHookInput struct {
 func storageRESTOperations() []Operation {
 	return []Operation{
 		restOperation[StorageListHookInput, StoragePage]("storage.list"),
+		restOperation[StorageIndexHookInput, StorageIndexHookResults]("storage.query"),
 		restOperation[StorageObjectRef, StorageObject]("storage.read"),
 		restOperation[StorageWriteHookInput, StorageObject]("storage.write"),
 		restOperation[StorageDeleteRequest, EmptyOperationInput]("storage.delete"),

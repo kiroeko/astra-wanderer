@@ -31,9 +31,17 @@ func restOperations() []Operation {
 		restOperation[PlatformHookInput, SessionHookView]("sessions.platform_login"),
 		restOperation[PlatformHookInput, EmptyOperationInput]("accounts.platform_link"),
 		restOperation[PlatformHookInput, EmptyOperationInput]("accounts.platform_unlink"),
+		restOperation[PlatformPurchaseHookInput, PlatformPurchaseHookView]("purchases.redeem"),
 	}
 	operations = append(operations, socialRESTOperations()...)
+	operations = append(operations, guildRESTOperations()...)
 	operations = append(operations, storageRESTOperations()...)
+	operations = append(operations,
+		restOperation[PartyDirectoryQuery, PartyDirectoryPage]("parties.directory"),
+		restOperation[RoomListHookInput, []RoomView]("rooms.list"),
+		restOperation[RoomLookupHookInput, []RoomView]("rooms.lookup"),
+		restOperation[RoomTargetHookInput, RoomView]("rooms.get"),
+		restOperation[EmptyOperationInput, MatchQueueOccupancyView]("matchmaking.queues"))
 	return append(operations, rankingRESTOperations()...)
 }
 
@@ -136,6 +144,17 @@ type SessionHookView struct {
 // subject or credential. The original provider remains authoritative.
 type PlatformHookInput struct {
 	Provider string `json:"provider"`
+}
+
+type PlatformPurchaseHookInput struct {
+	PlatformHookInput
+	CharacterID string `json:"character_id"`
+}
+
+type PlatformPurchaseHookView struct {
+	Product string    `json:"product"`
+	Gold    int64     `json:"gold"`
+	Item    ItemStack `json:"item"`
 }
 
 func runAccountREST[I any](a *API, r *http.Request, id string, caller OperationCaller, input I,

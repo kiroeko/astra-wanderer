@@ -269,7 +269,10 @@ func (a *API) registerGuildApplicationRoutes() {
 		if err != nil {
 			return err
 		}
-		page, err := readGuildApplicationPage(r.Context(), a.store.db, "", user.ID, after, limit)
+		page, err := runGameREST(a, r, user, "guilds.applications.mine", PageHookInput{after, limit},
+			func(ctx context.Context, projected PageHookInput) (GuildApplicationPage, error) {
+				return readGuildApplicationPage(ctx, a.store.db, "", user.ID, projected.Cursor, projected.Limit)
+			})
 		return Respond(w, page, err)
 	})
 	a.Protect("POST "+collection, func(w http.ResponseWriter, r *http.Request, user Identity) error {
@@ -277,16 +280,14 @@ func (a *API) registerGuildApplicationRoutes() {
 		if !ValidKey(id, 64) {
 			return ErrInvalid
 		}
-		ctx := r.Context()
-		application, err := InTx(ctx, a.store, func(tx *sql.Tx) (GuildApplication, error) {
-			if err := lockAccounts(ctx, tx, user.ID); err != nil {
-				return GuildApplication{}, err
-			}
-			if _, err := lockGuild(ctx, tx, id); err != nil {
-				return GuildApplication{}, err
-			}
-			return submitGuildApplication(ctx, tx, id, user.ID)
-		})
+		target := GuildTargetHookInput{id}
+		application, err := runGameREST(a, r, user, "guilds.applications.submit", target,
+			func(ctx context.Context, projected GuildTargetHookInput) (GuildApplication, error) {
+				if projected != target {
+					return GuildApplication{}, ErrInvalid
+				}
+				return a.store.submitOwnGuildApplication(ctx, id, user.ID)
+			})
 		return Respond(w, application, err)
 	})
 	a.Protect("GET "+collection, func(w http.ResponseWriter, r *http.Request, user Identity) error {
@@ -298,7 +299,14 @@ func (a *API) registerGuildApplicationRoutes() {
 		if err != nil {
 			return err
 		}
-		page, err := a.store.reviewableGuildApplications(r.Context(), id, user.ID, after, limit)
+		target := GuildTargetHookInput{id}
+		page, err := runGameREST(a, r, user, "guilds.applications.list", GuildPageHookInput{target, PageHookInput{after, limit}},
+			func(ctx context.Context, projected GuildPageHookInput) (GuildApplicationPage, error) {
+				if projected.GuildTargetHookInput != target {
+					return GuildApplicationPage{}, ErrInvalid
+				}
+				return a.store.reviewableGuildApplications(ctx, id, user.ID, projected.Cursor, projected.Limit)
+			})
 		return Respond(w, page, err)
 	})
 	a.Protect("PATCH "+collection, a.reviewGuildApplicationBatch)
@@ -307,7 +315,14 @@ func (a *API) registerGuildApplicationRoutes() {
 		if !ValidKey(guild, 64) || !ValidKey(id, 64) {
 			return ErrInvalid
 		}
-		return emptyResponse(w, a.store.withdrawGuildApplication(r.Context(), guild, id, user.ID))
+		target := GuildApplicationHookInput{GuildTargetHookInput{guild}, id}
+		return emptyResponse(w, runGameRESTEmpty(a, r, user, "guilds.applications.withdraw", target,
+			func(ctx context.Context, projected GuildApplicationHookInput) error {
+				if projected != target {
+					return ErrInvalid
+				}
+				return a.store.withdrawGuildApplication(ctx, guild, id, user.ID)
+			}))
 	})
 	a.Protect("PATCH "+item, func(w http.ResponseWriter, r *http.Request, user Identity) error {
 		guild, id := r.PathValue("guild"), r.PathValue("application")
@@ -320,6 +335,25 @@ func (a *API) registerGuildApplicationRoutes() {
 		if err := ReadJSON(w, r, &input); err != nil {
 			return err
 		}
-		return emptyResponse(w, a.store.reviewGuildApplication(r.Context(), user.ID, guild, id, input.Decision))
+		target := GuildApplicationHookInput{GuildTargetHookInput{guild}, id}
+		return emptyResponse(w, runGameRESTEmpty(a, r, user, "guilds.applications.review", GuildApplicationReviewHookInput{target, input.Decision},
+			func(ctx context.Context, projected GuildApplicationReviewHookInput) error {
+				if projected.GuildApplicationHookInput != target {
+					return ErrInvalid
+				}
+				return a.store.reviewGuildApplication(ctx, user.ID, guild, id, projected.Decision)
+			}))
+	})
+}
+
+func (s *Store) submitOwnGuildApplication(ctx context.Context, guild, account string) (GuildApplication, error) {
+	return InTx(ctx, s, func(tx *sql.Tx) (GuildApplication, error) {
+		if err := lockAccounts(ctx, tx, account); err != nil {
+			return GuildApplication{}, err
+		}
+		if _, err := lockGuild(ctx, tx, guild); err != nil {
+			return GuildApplication{}, err
+		}
+		return submitGuildApplication(ctx, tx, guild, account)
 	})
 }

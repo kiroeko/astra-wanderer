@@ -20,6 +20,10 @@ type SocialTargetHookInput struct {
 	AccountID string `json:"account_id"`
 }
 
+type SocialSearchHookInput struct {
+	Name string `json:"name"`
+}
+
 type FriendMetadataHookInput struct {
 	SocialTargetHookInput
 	Metadata json.RawMessage `json:"metadata"`
@@ -32,6 +36,10 @@ type NotificationPageHookInput struct {
 
 type NotificationIDsHookInput struct {
 	IDs []uint64 `json:"ids"`
+}
+
+type NotificationHookInput struct {
+	ID uint64 `json:"id"`
 }
 
 type ChatTargetHookInput struct {
@@ -54,6 +62,11 @@ type ChatHistoryHookInput struct {
 func socialRESTOperations() []Operation {
 	return []Operation{
 		restOperation[SocialBatchInput, []PublicAccount]("social.accounts.lookup"),
+		restOperation[SocialSearchHookInput, []PublicAccount]("social.accounts.search"),
+		restOperation[EmptyOperationInput, []PublicAccount]("social.friends.list"),
+		restOperation[SocialTargetHookInput, []PublicCharacter]("social.friends.characters"),
+		restOperation[EmptyOperationInput, []FriendRequest]("social.friends.requests"),
+		restOperation[EmptyOperationInput, []PublicAccount]("social.blocks.list"),
 		restOperation[SocialBatchInput, EmptyOperationInput]("social.friends.request_batch"),
 		restOperation[SocialBatchInput, EmptyOperationInput]("social.friends.remove_batch"),
 		restOperation[SocialBatchInput, EmptyOperationInput]("social.blocks.add_batch"),
@@ -67,6 +80,7 @@ func socialRESTOperations() []Operation {
 		restOperation[SocialTargetHookInput, EmptyOperationInput]("social.blocks.remove"),
 		restOperation[FriendMetadataHookInput, EmptyOperationInput]("social.friends.metadata"),
 		restOperation[NotificationPageHookInput, []Notification]("notifications.list"),
+		restOperation[NotificationHookInput, EmptyOperationInput]("notifications.read"),
 		restOperation[NotificationIDsHookInput, EmptyOperationInput]("notifications.delete"),
 		restOperation[ChatHistoryHookInput, ChatPage]("chat.history"),
 		restOperation[ChatMessageHookInput, ChatMessage]("chat.send"),

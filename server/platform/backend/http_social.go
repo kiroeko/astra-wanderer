@@ -14,19 +14,36 @@ func (a *API) registerSocialRoutes() {
 	a.registerSocialDirectoryRoutes()
 	a.registerSocialBatchRoutes()
 	a.Protect("GET /v1/social/accounts", func(w http.ResponseWriter, r *http.Request, user Identity) error {
-		accounts, err := a.store.SearchAccounts(r.Context(), user.ID, r.URL.Query().Get("name"))
+		input := SocialSearchHookInput{r.URL.Query().Get("name")}
+		accounts, err := runGameREST(a, r, user, "social.accounts.search", input,
+			func(ctx context.Context, projected SocialSearchHookInput) ([]PublicAccount, error) {
+				return a.store.SearchAccounts(ctx, user.ID, projected.Name)
+			})
 		return Respond(w, accounts, err)
 	})
 	a.Protect("GET /v1/social/friends", func(w http.ResponseWriter, r *http.Request, user Identity) error {
-		friends, err := a.store.Friends(r.Context(), user.ID)
+		friends, err := runGameREST(a, r, user, "social.friends.list", EmptyOperationInput{},
+			func(ctx context.Context, _ EmptyOperationInput) ([]PublicAccount, error) {
+				return a.store.Friends(ctx, user.ID)
+			})
 		return Respond(w, friends, err)
 	})
 	a.Protect("GET /v1/social/friends/{account}/characters", func(w http.ResponseWriter, r *http.Request, user Identity) error {
-		list, err := a.store.FriendCharacters(r.Context(), user.ID, r.PathValue("account"))
+		target := SocialTargetHookInput{r.PathValue("account")}
+		list, err := runGameREST(a, r, user, "social.friends.characters", target,
+			func(ctx context.Context, projected SocialTargetHookInput) ([]PublicCharacter, error) {
+				if projected != target {
+					return nil, ErrInvalid
+				}
+				return a.store.FriendCharacters(ctx, user.ID, target.AccountID)
+			})
 		return Respond(w, list, err)
 	})
 	a.Protect("GET /v1/social/friend-requests", func(w http.ResponseWriter, r *http.Request, user Identity) error {
-		requests, err := a.store.FriendRequests(r.Context(), user.ID)
+		requests, err := runGameREST(a, r, user, "social.friends.requests", EmptyOperationInput{},
+			func(ctx context.Context, _ EmptyOperationInput) ([]FriendRequest, error) {
+				return a.store.FriendRequests(ctx, user.ID)
+			})
 		return Respond(w, requests, err)
 	})
 	a.Protect("POST /v1/social/friends/{account}/request", a.socialTargetREST("social.friends.request", a.store.RequestFriend))
@@ -56,7 +73,10 @@ func (a *API) registerSocialRoutes() {
 			return a.store.RemoveFriend(ctx, actor, target, false)
 		}))
 	a.Protect("GET /v1/social/blocks", func(w http.ResponseWriter, r *http.Request, user Identity) error {
-		blocks, err := a.store.Blocks(r.Context(), user.ID)
+		blocks, err := runGameREST(a, r, user, "social.blocks.list", EmptyOperationInput{},
+			func(ctx context.Context, _ EmptyOperationInput) ([]PublicAccount, error) {
+				return a.store.Blocks(ctx, user.ID)
+			})
 		return Respond(w, blocks, err)
 	})
 	a.Protect("POST /v1/social/blocks/{account}", a.socialTargetREST("social.blocks.add", a.store.BlockAccount))
@@ -78,7 +98,14 @@ func (a *API) registerSocialRoutes() {
 		if err != nil || id == 0 {
 			return ErrInvalid
 		}
-		return emptyResponse(w, a.store.ReadNotification(r.Context(), user.ID, id))
+		target := NotificationHookInput{id}
+		return emptyResponse(w, runGameRESTEmpty(a, r, user, "notifications.read", target,
+			func(ctx context.Context, projected NotificationHookInput) error {
+				if projected != target {
+					return ErrInvalid
+				}
+				return a.store.ReadNotification(ctx, user.ID, id)
+			}))
 	})
 	a.Protect("DELETE /v1/social/notifications", func(w http.ResponseWriter, r *http.Request, user Identity) error {
 		var body NotificationIDsHookInput

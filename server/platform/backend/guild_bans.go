@@ -82,26 +82,44 @@ func (a *API) listGuildBans(w http.ResponseWriter, r *http.Request, actor Identi
 	if err != nil {
 		return err
 	}
-	cursorScope := "guild-bans:" + guild
-	after, err := parseKeysetCursor(cursorScope, query.Get("after"))
-	if err != nil {
-		return err
+	if actor.Scope == "operator" {
+		page, err := a.store.readGuildBans(r.Context(), actor, guild, query.Get("after"), limit)
+		return Respond(w, page, err)
 	}
-	ctx := r.Context()
-	tx, err := a.store.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	target := GuildTargetHookInput{guild}
+	page, err := runGameREST(a, r, actor, "guilds.bans", GuildPageHookInput{target, PageHookInput{query.Get("after"), limit}},
+		func(ctx context.Context, projected GuildPageHookInput) (GuildBanPage, error) {
+			if projected.GuildTargetHookInput != target {
+				return GuildBanPage{}, ErrInvalid
+			}
+			return a.store.readGuildBans(ctx, actor, guild, projected.Cursor, projected.Limit)
+		})
+	return Respond(w, page, err)
+}
+
+func (s *Store) readGuildBans(ctx context.Context, actor Identity, guild, cursor string, limit int) (GuildBanPage, error) {
+	if limit < 1 || limit > 100 {
+		return GuildBanPage{}, ErrInvalid
+	}
+	cursorScope := "guild-bans:" + guild
+	after, err := parseKeysetCursor(cursorScope, cursor)
 	if err != nil {
-		return err
+		return GuildBanPage{}, err
+	}
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	if err != nil {
+		return GuildBanPage{}, err
 	}
 	defer tx.Rollback()
 	if _, err := readGuildBanIssuer(ctx, tx, guild, actor); err != nil {
-		return err
+		return GuildBanPage{}, err
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT b.account_id, a.display_name, b.banned_at, b.expires_at
 		FROM guild_bans b JOIN accounts a ON a.id = b.account_id
 		WHERE b.guild_id = $1 AND b.account_id > $2 AND (b.expires_at IS NULL OR b.expires_at > statement_timestamp())
 		ORDER BY b.account_id LIMIT $3`, guild, after, limit+1)
 	if err != nil {
-		return err
+		return GuildBanPage{}, err
 	}
 	defer rows.Close()
 	page := GuildBanPage{Bans: make([]GuildBan, 0, limit)}
@@ -112,17 +130,17 @@ func (a *API) listGuildBans(w http.ResponseWriter, r *http.Request, actor Identi
 		}
 		var ban GuildBan
 		if err := rows.Scan(&ban.AccountID, &ban.DisplayName, &ban.BannedAt, &ban.ExpiresAt); err != nil {
-			return err
+			return GuildBanPage{}, err
 		}
 		page.Bans = append(page.Bans, ban)
 	}
 	if err := rows.Err(); err != nil {
-		return err
+		return GuildBanPage{}, err
 	}
 	if err := rows.Close(); err != nil {
-		return err
+		return GuildBanPage{}, err
 	}
-	return Respond(w, page, tx.Commit())
+	return page, tx.Commit()
 }
 
 func (a *API) banGuildMembers(w http.ResponseWriter, r *http.Request, actor Identity) error {
@@ -146,11 +164,24 @@ func (a *API) banGuildMembers(w http.ResponseWriter, r *http.Request, actor Iden
 	}
 	slices.Sort(input.AccountIDs)
 	input.AccountIDs = slices.Compact(input.AccountIDs)
-	ctx := r.Context()
-	err := a.changeGuildBan(r, actor, guild, "ban_guild_members", input.Reason, input.AccountIDs, input.guildBanInput,
-		func(tx *sql.Tx, issuer string) error {
-			return applyGuildBans(ctx, tx, guild, actor.ID, issuer, input.guildBanInput)
-		})
+	apply := func(ctx context.Context, duration int) error {
+		ban := guildBanInput{AccountIDs: input.AccountIDs, DurationSeconds: duration}
+		return a.changeGuildBan(r.WithContext(ctx), actor, guild, "ban_guild_members", input.Reason, ban.AccountIDs, ban,
+			func(tx *sql.Tx, issuer string) error {
+				return applyGuildBans(ctx, tx, guild, actor.ID, issuer, ban)
+			})
+	}
+	if actor.Scope == "operator" {
+		return emptyResponse(w, apply(r.Context(), input.DurationSeconds))
+	}
+	operation := GuildBanHookInput{GuildTargetHookInput{guild}, input.AccountIDs, input.DurationSeconds}
+	err := runGameRESTEmpty(a, r, actor, "guilds.ban", operation, func(ctx context.Context, projected GuildBanHookInput) error {
+		if projected.GuildID != guild || !slices.Equal(projected.AccountIDs, input.AccountIDs) ||
+			projected.DurationSeconds < 0 || projected.DurationSeconds > maxGuildBanDurationSeconds {
+			return ErrInvalid
+		}
+		return apply(ctx, projected.DurationSeconds)
+	})
 	return emptyResponse(w, err)
 }
 
@@ -170,17 +201,29 @@ func (a *API) unbanGuildMember(w http.ResponseWriter, r *http.Request, actor Ide
 	audit := struct {
 		Account string `json:"account_id"`
 	}{account}
-	ctx := r.Context()
-	err := a.changeGuildBan(r, actor, guild, "unban_guild_member", input.Reason, nil, audit, func(tx *sql.Tx, issuer string) error {
-		latest, err := readActiveGuildBanIssuer(ctx, tx, guild, account)
-		if err != nil {
-			return err
+	remove := func(ctx context.Context) error {
+		return a.changeGuildBan(r.WithContext(ctx), actor, guild, "unban_guild_member", input.Reason, nil, audit,
+			func(tx *sql.Tx, issuer string) error {
+				latest, err := readActiveGuildBanIssuer(ctx, tx, guild, account)
+				if err != nil {
+					return err
+				}
+				if guildBanIssuerPriority(latest) > guildBanIssuerPriority(issuer) {
+					return ErrForbidden
+				}
+				_, err = tx.ExecContext(ctx, `DELETE FROM guild_bans WHERE guild_id = $1 AND account_id = $2`, guild, account)
+				return err
+			})
+	}
+	if actor.Scope == "operator" {
+		return emptyResponse(w, remove(r.Context()))
+	}
+	target := GuildMemberHookInput{GuildTargetHookInput{guild}, account}
+	err := runGameRESTEmpty(a, r, actor, "guilds.unban", target, func(ctx context.Context, projected GuildMemberHookInput) error {
+		if projected != target {
+			return ErrInvalid
 		}
-		if guildBanIssuerPriority(latest) > guildBanIssuerPriority(issuer) {
-			return ErrForbidden
-		}
-		_, err = tx.ExecContext(ctx, `DELETE FROM guild_bans WHERE guild_id = $1 AND account_id = $2`, guild, account)
-		return err
+		return remove(ctx)
 	})
 	return emptyResponse(w, err)
 }

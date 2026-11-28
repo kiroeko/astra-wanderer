@@ -315,14 +315,23 @@ func (a *API) registerPlatformRoutes() {
 		if err := ReadJSON(w, r, &input); err != nil || !ValidKey(input.Order, 64) || !ValidKey(input.Character, 64) {
 			return ErrInvalid
 		}
-		order, err := config.Verifier.VerifyPurchase(r.Context(), input.Order)
-		if err != nil {
-			return err
-		}
-		if order.Order != input.Order || !ValidKey(order.Account, 96) {
-			return ErrForbidden
-		}
-		receipt, err := a.store.redeemPlatformPurchase(r.Context(), config, order, user.ID, input.Character)
+		target := PlatformPurchaseHookInput{PlatformHookInput{config.Key}, input.Character}
+		var receipt PlatformReceipt
+		_, err := runGameREST(a, r, user, "purchases.redeem", target,
+			func(ctx context.Context, projected PlatformPurchaseHookInput) (PlatformPurchaseHookView, error) {
+				if projected != target {
+					return PlatformPurchaseHookView{}, ErrInvalid
+				}
+				order, err := config.Verifier.VerifyPurchase(ctx, input.Order)
+				if err != nil {
+					return PlatformPurchaseHookView{}, err
+				}
+				if order.Order != input.Order || !ValidKey(order.Account, 96) {
+					return PlatformPurchaseHookView{}, ErrForbidden
+				}
+				receipt, err = a.store.redeemPlatformPurchase(ctx, config, order, user.ID, input.Character)
+				return PlatformPurchaseHookView{receipt.Product, receipt.Gold, receipt.Item}, err
+			})
 		return Respond(w, receipt, err)
 	})
 }

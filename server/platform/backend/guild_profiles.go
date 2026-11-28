@@ -70,7 +70,14 @@ func (a *API) patchGuildProfile(w http.ResponseWriter, r *http.Request, user Ide
 	if err := input.validate(); err != nil {
 		return err
 	}
-	result, err := a.store.updateGuildProfile(r.Context(), guild, user.ID, input.Revision, input.guildProfileFields)
+	operation := GuildProfileHookInput{GuildTargetHookInput{guild}, input.guildProfileFields}
+	result, err := runGameREST(a, r, user, "guilds.update", operation,
+		func(ctx context.Context, projected GuildProfileHookInput) (Guild, error) {
+			if projected.GuildID != guild || projected.empty() || projected.validate() != nil {
+				return Guild{}, ErrInvalid
+			}
+			return a.store.updateGuildProfile(ctx, guild, user.ID, input.Revision, projected.GuildProfileFields)
+		})
 	return Respond(w, result, err)
 }
 

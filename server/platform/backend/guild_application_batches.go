@@ -129,7 +129,16 @@ func (a *API) reviewGuildApplicationBatch(w http.ResponseWriter, r *http.Request
 	if err := ReadJSON(w, r, &command); err != nil {
 		return err
 	}
-	return emptyResponse(w, a.store.reviewGuildApplications(r.Context(), actor.ID, guild, command))
+	target := GuildTargetHookInput{guild}
+	input := GuildApplicationBatchReviewHookInput{target, command.IDs, command.Decision}
+	err := runGameRESTEmpty(a, r, actor, "guilds.applications.review_batch", input,
+		func(ctx context.Context, projected GuildApplicationBatchReviewHookInput) error {
+			if projected.GuildTargetHookInput != target || !slices.Equal(projected.IDs, command.IDs) {
+				return ErrInvalid
+			}
+			return a.store.reviewGuildApplications(ctx, actor.ID, guild, guildApplicationDecisionBatch{IDs: command.IDs, Decision: projected.Decision})
+		})
+	return emptyResponse(w, err)
 }
 
 func (a *API) decideOperatorGuildApplicationBatch(w http.ResponseWriter, r *http.Request, actor Identity) error {

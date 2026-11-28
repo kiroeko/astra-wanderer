@@ -8,27 +8,28 @@ import (
 const maxRoomLookupIDs = 256
 
 func (a *API) lookupRooms(w http.ResponseWriter, r *http.Request, user Identity) error {
-	var input struct {
-		IDs []string `json:"ids"`
-	}
+	var input RoomLookupHookInput
 	if err := ReadJSON(w, r, &input); err != nil {
 		return err
 	}
-	if len(input.IDs) < 1 || len(input.IDs) > maxRoomLookupIDs {
-		return ErrInvalid
-	}
-	seen := make(map[string]struct{}, len(input.IDs))
-	ids := input.IDs[:0]
-	for _, id := range input.IDs {
-		if !ValidKey(id, 64) {
-			return ErrInvalid
-		}
-		if _, exists := seen[id]; !exists {
-			seen[id] = struct{}{}
-			ids = append(ids, id)
-		}
-	}
-	rooms, err := a.rooms.lookupBatch(r.Context(), user.ID, ids)
+	rooms, err := runGameREST(a, r, user, "rooms.lookup", input,
+		func(ctx context.Context, projected RoomLookupHookInput) ([]RoomView, error) {
+			if len(projected.IDs) < 1 || len(projected.IDs) > maxRoomLookupIDs {
+				return nil, ErrInvalid
+			}
+			seen := make(map[string]struct{}, len(projected.IDs))
+			ids := projected.IDs[:0]
+			for _, id := range projected.IDs {
+				if !ValidKey(id, 64) {
+					return nil, ErrInvalid
+				}
+				if _, exists := seen[id]; !exists {
+					seen[id] = struct{}{}
+					ids = append(ids, id)
+				}
+			}
+			return a.rooms.lookupBatch(ctx, user.ID, ids)
+		})
 	return Respond(w, rooms, err)
 }
 

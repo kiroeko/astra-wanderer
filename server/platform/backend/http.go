@@ -506,11 +506,24 @@ func (a *API) registerRoomRoutes() {
 		if err != nil {
 			return err
 		}
-		rooms, err := a.rooms.search(r.Context(), user.ID, query)
+		input := RoomListHookInput{query.mode, query.sort, query.labels, query.limit, query.offset, query.minSeats}
+		rooms, err := runGameREST(a, r, user, "rooms.list", input, func(ctx context.Context, projected RoomListHookInput) ([]RoomView, error) {
+			query, err := projected.query()
+			if err != nil {
+				return nil, err
+			}
+			return a.rooms.search(ctx, user.ID, query)
+		})
 		return Respond(w, rooms, err)
 	})
-	a.Protect("GET /v1/rooms/{room}", func(w http.ResponseWriter, r *http.Request, _ Identity) error {
-		room, err := a.rooms.lookup(r.Context(), r.PathValue("room"))
+	a.Protect("GET /v1/rooms/{room}", func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		target := RoomTargetHookInput{r.PathValue("room")}
+		room, err := runGameREST(a, r, user, "rooms.get", target, func(ctx context.Context, projected RoomTargetHookInput) (RoomView, error) {
+			if projected != target {
+				return RoomView{}, ErrInvalid
+			}
+			return a.rooms.lookup(ctx, target.RoomID)
+		})
 		if err != nil {
 			return err
 		}

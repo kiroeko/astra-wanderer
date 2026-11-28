@@ -294,24 +294,32 @@ func (a *API) registerGuildRoutes() {
 	a.Protect("GET /v1/guilds", a.readGuildDirectory)
 	a.Protect("PATCH /v1/guilds/{guild}", a.patchGuildProfile)
 	a.Protect("GET /v1/guilds/current", func(w http.ResponseWriter, r *http.Request, user Identity) error {
-		guild, err := a.store.currentGuild(r.Context(), user.ID)
+		guild, err := runGameREST(a, r, user, "guilds.current", EmptyOperationInput{},
+			func(ctx context.Context, _ EmptyOperationInput) (*Guild, error) {
+				return a.store.currentGuild(ctx, user.ID)
+			})
 		return Respond(w, struct {
 			Guild *Guild `json:"guild"`
 		}{guild}, err)
 	})
 	a.Protect("POST /v1/guilds", func(w http.ResponseWriter, r *http.Request, user Identity) error {
-		var input struct {
-			Name string `json:"name"`
-			Open bool   `json:"open"`
-		}
+		var input GuildCreateHookInput
 		if err := ReadJSON(w, r, &input); err != nil {
 			return err
 		}
-		guild, err := a.store.createGuild(r.Context(), user.ID, input.Name, input.Open)
+		guild, err := runGameREST(a, r, user, "guilds.create", input, func(ctx context.Context, projected GuildCreateHookInput) (Guild, error) {
+			return a.store.createGuild(ctx, user.ID, projected.Name, projected.Open)
+		})
 		return Respond(w, guild, err)
 	})
 	a.Protect("POST /v1/guilds/{guild}/join", func(w http.ResponseWriter, r *http.Request, user Identity) error {
-		guild, err := a.store.joinGuild(r.Context(), r.PathValue("guild"), user.ID)
+		target := GuildTargetHookInput{r.PathValue("guild")}
+		guild, err := runGameREST(a, r, user, "guilds.join", target, func(ctx context.Context, projected GuildTargetHookInput) (Guild, error) {
+			if projected != target {
+				return Guild{}, ErrInvalid
+			}
+			return a.store.joinGuild(ctx, target.GuildID, user.ID)
+		})
 		return Respond(w, guild, err)
 	})
 	a.Protect("POST /v1/guilds/{guild}/invites", func(w http.ResponseWriter, r *http.Request, user Identity) error {
@@ -321,7 +329,14 @@ func (a *API) registerGuildRoutes() {
 		if err := ReadJSON(w, r, &input); err != nil {
 			return err
 		}
-		return emptyResponse(w, a.store.inviteGuild(r.Context(), r.PathValue("guild"), user.ID, input.Account))
+		target := GuildMemberHookInput{GuildTargetHookInput{r.PathValue("guild")}, input.Account}
+		return emptyResponse(w, runGameRESTEmpty(a, r, user, "guilds.invite", target,
+			func(ctx context.Context, projected GuildMemberHookInput) error {
+				if projected != target {
+					return ErrInvalid
+				}
+				return a.store.inviteGuild(ctx, target.GuildID, user.ID, target.AccountID)
+			}))
 	})
 	a.Protect("PATCH /v1/guilds/{guild}/members/{account}", func(w http.ResponseWriter, r *http.Request, user Identity) error {
 		var input struct {
@@ -333,25 +348,48 @@ func (a *API) registerGuildRoutes() {
 		if input.Role == "" {
 			return ErrInvalid
 		}
-		return emptyResponse(w, a.store.editGuildMember(r.Context(), r.PathValue("guild"), user.ID, r.PathValue("account"), input.Role))
+		target := GuildMemberHookInput{GuildTargetHookInput{r.PathValue("guild")}, r.PathValue("account")}
+		return emptyResponse(w, runGameRESTEmpty(a, r, user, "guilds.change_member_role", GuildRoleHookInput{target, input.Role},
+			func(ctx context.Context, projected GuildRoleHookInput) error {
+				if projected.GuildMemberHookInput != target || projected.Role == "" {
+					return ErrInvalid
+				}
+				return a.store.editGuildMember(ctx, target.GuildID, user.ID, target.AccountID, projected.Role)
+			}))
 	})
 	a.Protect("DELETE /v1/guilds/{guild}/members/{account}", func(w http.ResponseWriter, r *http.Request, user Identity) error {
-		return emptyResponse(w, a.store.editGuildMember(r.Context(), r.PathValue("guild"), user.ID, r.PathValue("account"), ""))
+		target := GuildMemberHookInput{GuildTargetHookInput{r.PathValue("guild")}, r.PathValue("account")}
+		return emptyResponse(w, runGameRESTEmpty(a, r, user, "guilds.remove_member", target,
+			func(ctx context.Context, projected GuildMemberHookInput) error {
+				if projected != target {
+					return ErrInvalid
+				}
+				return a.store.editGuildMember(ctx, target.GuildID, user.ID, target.AccountID, "")
+			}))
 	})
 	a.Protect("DELETE /v1/guilds/{guild}", func(w http.ResponseWriter, r *http.Request, user Identity) error {
-		ctx := r.Context()
-		guild := r.PathValue("guild")
-		_, err := InTx(ctx, a.store, func(tx *sql.Tx) (struct{}, error) {
-			var owner string
-			err := tx.QueryRowContext(ctx, `SELECT owner_id FROM guilds WHERE id = $1 FOR UPDATE`, guild).Scan(&owner)
-			if IsMissing(err) || err == nil && owner != user.ID {
-				return struct{}{}, ErrForbidden
-			}
-			if err != nil {
-				return struct{}{}, err
-			}
-			return struct{}{}, deleteGuild(ctx, tx, guild)
-		})
-		return emptyResponse(w, err)
+		target := GuildTargetHookInput{r.PathValue("guild")}
+		return emptyResponse(w, runGameRESTEmpty(a, r, user, "guilds.delete", target,
+			func(ctx context.Context, projected GuildTargetHookInput) error {
+				if projected != target {
+					return ErrInvalid
+				}
+				return a.store.deleteOwnGuild(ctx, target.GuildID, user.ID)
+			}))
 	})
+}
+
+func (s *Store) deleteOwnGuild(ctx context.Context, guild, actor string) error {
+	_, err := InTx(ctx, s, func(tx *sql.Tx) (struct{}, error) {
+		var owner string
+		err := tx.QueryRowContext(ctx, `SELECT owner_id FROM guilds WHERE id = $1 FOR UPDATE`, guild).Scan(&owner)
+		if IsMissing(err) || err == nil && owner != actor {
+			return struct{}{}, ErrForbidden
+		}
+		if err != nil {
+			return struct{}{}, err
+		}
+		return struct{}{}, deleteGuild(ctx, tx, guild)
+	})
+	return err
 }

@@ -50,7 +50,7 @@ func (f guildDirectoryFilter) scope() string {
 	return "player-guilds:" + values.Encode()
 }
 
-func (a *API) readGuildDirectory(w http.ResponseWriter, r *http.Request, _ Identity) error {
+func (a *API) readGuildDirectory(w http.ResponseWriter, r *http.Request, user Identity) error {
 	query, limit, err := keysetPageQuery(r, "search", "language", "open", "min_size", "max_size")
 	if err != nil {
 		return err
@@ -78,7 +78,24 @@ func (a *API) readGuildDirectory(w http.ResponseWriter, r *http.Request, _ Ident
 	if err != nil {
 		return err
 	}
-	page, err := a.store.guildDirectory(r.Context(), filter, after, limit)
+	input := GuildDirectoryHookInput{PageHookInput{query.Get("after"), limit},
+		filter.search, filter.language, query.Get("open"), filter.minSize, filter.maxSize}
+	page, err := runGameREST(a, r, user, "guilds.directory", input,
+		func(ctx context.Context, projected GuildDirectoryHookInput) (GuildDirectoryPage, error) {
+			page := projected.PageHookInput
+			projected.PageHookInput = input.PageHookInput
+			if projected != input || page.Limit < 1 || page.Limit > 100 {
+				return GuildDirectoryPage{}, ErrInvalid
+			}
+			if page.Cursor != input.Cursor {
+				var err error
+				after, err = parseKeysetCursor(filter.scope(), page.Cursor)
+				if err != nil {
+					return GuildDirectoryPage{}, err
+				}
+			}
+			return a.store.guildDirectory(ctx, filter, after, page.Limit)
+		})
 	return Respond(w, page, err)
 }
 

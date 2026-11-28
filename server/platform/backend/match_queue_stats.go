@@ -255,8 +255,11 @@ func (s *matchQueueStats) snapshot(queues []matchQueueView, interval int64) {
 
 func (a *API) registerMatchQueueRoutes() {
 	const path = "/v1/admin/matchmaking/queues"
-	a.Protect("GET /v1/matchmaking/queues", func(w http.ResponseWriter, r *http.Request, _ Identity) error {
-		report, err := a.matcher.playerQueueReport(r.Context())
+	a.Protect("GET /v1/matchmaking/queues", func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		report, err := runGameREST(a, r, user, "matchmaking.queues", EmptyOperationInput{},
+			func(ctx context.Context, _ EmptyOperationInput) (MatchQueueOccupancyView, error) {
+				return a.matcher.playerQueueReport(ctx)
+			})
 		return Respond(w, report, err)
 	})
 	a.operator("GET "+path, "metrics.read", func(w http.ResponseWriter, r *http.Request, _ Identity) error {
