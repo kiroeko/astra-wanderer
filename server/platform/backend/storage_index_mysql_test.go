@@ -34,7 +34,7 @@ func TestMySQLStorageIndexBackfillAndUpdates(t *testing.T) {
 	}
 	search := func(index StorageIndex, query storageQuery) []StorageObject {
 		t.Helper()
-		result, err := store.searchStorage(ctx, collection.Key, account.ID, index, query)
+		result, err := store.searchStorage(ctx, collection.Key, account.ID, "", index, query)
 		if err != nil {
 			t.Fatal(err)
 		}

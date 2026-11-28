@@ -39,6 +39,16 @@ type AuditEvent struct {
 	CreatedAt time.Time       `json:"created_at"`
 }
 
+type auditFilter struct {
+	Before uint64
+	Actor  string
+	Action string
+	Target string
+	From   time.Time
+	Until  time.Time
+	Limit  int
+}
+
 func (s *Store) adminAccounts(ctx context.Context, search string) ([]ManagedAccount, error) {
 	search = strings.TrimSpace(search)
 	if len(search) > 254 {
@@ -147,9 +157,40 @@ func (s *Store) audit(ctx context.Context, user Identity, action, target string,
 	return errors.Join(operationErr, auditErr)
 }
 
-func (s *Store) auditHistory(ctx context.Context, before uint64) ([]AuditEvent, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT l.id, l.actor_id, a.display_name, l.action, l.target, l.outcome, l.details, l.created_at
-		FROM audit_log l JOIN accounts a ON a.id = l.actor_id WHERE (? = 0 OR l.id < ?) ORDER BY l.id DESC LIMIT 100`, before, before)
+func (s *Store) auditHistory(ctx context.Context, filter auditFilter) ([]AuditEvent, error) {
+	if filter.Limit < 1 || filter.Limit > 100 || filter.Actor != "" && !ValidKey(filter.Actor, 64) ||
+		filter.Action != "" && !ValidKey(filter.Action, 64) || len(filter.Target) > 160 ||
+		!filter.From.IsZero() && !filter.Until.IsZero() && !filter.From.Before(filter.Until) {
+		return nil, ErrInvalid
+	}
+	query := `SELECT l.id, l.actor_id, a.display_name, l.action, l.target, l.outcome, l.details, l.created_at
+		FROM audit_log l JOIN accounts a ON a.id = l.actor_id WHERE TRUE`
+	args := make([]any, 0, 7)
+	if filter.Before != 0 {
+		query += " AND l.id < ?"
+		args = append(args, filter.Before)
+	}
+	if filter.Actor != "" {
+		query += " AND l.actor_id = ?"
+		args = append(args, filter.Actor)
+	}
+	if filter.Action != "" {
+		query += " AND l.action = ?"
+		args = append(args, filter.Action)
+	}
+	if filter.Target != "" {
+		query += " AND l.target = ?"
+		args = append(args, filter.Target)
+	}
+	if !filter.From.IsZero() {
+		query += " AND l.created_at >= ?"
+		args = append(args, filter.From.UTC())
+	}
+	if !filter.Until.IsZero() {
+		query += " AND l.created_at < ?"
+		args = append(args, filter.Until.UTC())
+	}
+	rows, err := s.db.QueryContext(ctx, query+" ORDER BY l.id DESC LIMIT ?", append(args, filter.Limit)...)
 	if err != nil {
 		return nil, err
 	}

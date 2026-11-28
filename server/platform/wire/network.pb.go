@@ -1501,11 +1501,13 @@ func (x *Snapshot) GetLastInputSequence() uint64 {
 }
 
 type ActionResult struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Epoch         uint64                 `protobuf:"varint,1,opt,name=epoch,proto3" json:"epoch,omitempty"`
-	Sequence      uint64                 `protobuf:"varint,2,opt,name=sequence,proto3" json:"sequence,omitempty"`
-	Tick          uint64                 `protobuf:"varint,3,opt,name=tick,proto3" json:"tick,omitempty"`
-	Code          ResultCode             `protobuf:"varint,4,opt,name=code,proto3,enum=astra.network.v1.ResultCode" json:"code,omitempty"`
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Epoch    uint64                 `protobuf:"varint,1,opt,name=epoch,proto3" json:"epoch,omitempty"`
+	Sequence uint64                 `protobuf:"varint,2,opt,name=sequence,proto3" json:"sequence,omitempty"`
+	Tick     uint64                 `protobuf:"varint,3,opt,name=tick,proto3" json:"tick,omitempty"`
+	Code     ResultCode             `protobuf:"varint,4,opt,name=code,proto3,enum=astra.network.v1.ResultCode" json:"code,omitempty"`
+	// Optional mode-defined reply, sent only to the requesting seat.
+	Payload       []byte `protobuf:"bytes,5,opt,name=payload,proto3" json:"payload,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1566,6 +1568,13 @@ func (x *ActionResult) GetCode() ResultCode {
 		return x.Code
 	}
 	return ResultCode_RESULT_CODE_UNSPECIFIED
+}
+
+func (x *ActionResult) GetPayload() []byte {
+	if x != nil {
+		return x.Payload
+	}
+	return nil
 }
 
 type WorldEvent struct {
@@ -1979,12 +1988,13 @@ const file_astra_v1_network_proto_rawDesc = "" +
 	"\x04tick\x18\x02 \x01(\x04R\x04tick\x12,\n" +
 	"\x12last_move_sequence\x18\x03 \x01(\x04R\x10lastMoveSequence\x12/\n" +
 	"\x06actors\x18\x04 \x03(\v2\x17.astra.network.v1.ActorR\x06actors\x12.\n" +
-	"\x13last_input_sequence\x18\x05 \x01(\x04R\x11lastInputSequence\"\x86\x01\n" +
+	"\x13last_input_sequence\x18\x05 \x01(\x04R\x11lastInputSequence\"\xa0\x01\n" +
 	"\fActionResult\x12\x14\n" +
 	"\x05epoch\x18\x01 \x01(\x04R\x05epoch\x12\x1a\n" +
 	"\bsequence\x18\x02 \x01(\x04R\bsequence\x12\x12\n" +
 	"\x04tick\x18\x03 \x01(\x04R\x04tick\x120\n" +
-	"\x04code\x18\x04 \x01(\x0e2\x1c.astra.network.v1.ResultCodeR\x04code\"\x80\x01\n" +
+	"\x04code\x18\x04 \x01(\x0e2\x1c.astra.network.v1.ResultCodeR\x04code\x12\x18\n" +
+	"\apayload\x18\x05 \x01(\fR\apayload\"\x80\x01\n" +
 	"\n" +
 	"WorldEvent\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\rR\x04kind\x12\x16\n" +

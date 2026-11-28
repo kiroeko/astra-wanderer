@@ -66,7 +66,7 @@ func TestMySQLMultiUpdateRollsBackAndReplays(t *testing.T) {
 	indexed := func(value string) []StorageObject {
 		t.Helper()
 		payload, _ := json.Marshal(value)
-		objects, err := store.searchStorage(ctx, collection.Key, account.ID, marker, storageQuery{Value: payload})
+		objects, err := store.searchStorage(ctx, collection.Key, account.ID, "", marker, storageQuery{Value: payload})
 		if err != nil {
 			t.Fatal(err)
 		}

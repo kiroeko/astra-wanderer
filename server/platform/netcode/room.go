@@ -26,6 +26,10 @@ type RoomOptions struct {
 	// SignalNames are the requests handled through TickInput.Signals.
 	// A room with no registered names accepts no server signals.
 	SignalNames []string
+	// Actions optionally restrict client actions to the registered kinds.
+	// Nil lets World.Step handle any command that passes the standard limits.
+	// An explicit empty list rejects all client actions.
+	Actions []ActionRegistration
 	// Record receives the replay header, every applied tick and a footer on clean shutdown.
 	// The caller owns the writer and its lifecycle.
 	Record io.Writer
@@ -104,6 +108,7 @@ type Room struct {
 	visibleRecord   func(receiver ActorState, record RoomRecord) bool
 	active          func() bool
 	signals         *signalQueue
+	actions         map[uint32]ActionRegistration
 	done            chan struct{}
 	err             atomic.Pointer[error]
 	cancel          context.CancelFunc // The server registry owns this field.
@@ -154,6 +159,10 @@ func newRoom(name string, options RoomOptions) (*Room, error) {
 	if err != nil {
 		return nil, err
 	}
+	actions, err := registeredActions(options.Actions)
+	if err != nil {
+		return nil, err
+	}
 	var epochBytes [8]byte
 	if _, err := rand.Read(epochBytes[:]); err != nil {
 		return nil, err
@@ -172,7 +181,7 @@ func newRoom(name string, options RoomOptions) (*Room, error) {
 		latest: newHistory(options.Config.RewindTicks, initial),
 		world:  world, inbox: make(chan roomInput, options.Config.InboxSize), journal: journal,
 		commitEvents: options.CommitEvents, observe: options.ObserveEvents, visible: options.VisibleActor, visibleRecord: options.VisibleRecord, active: options.Active,
-		signals: signals, done: make(chan struct{}), control: make(chan func(*TickInput), 64),
+		signals: signals, actions: actions, done: make(chan struct{}), control: make(chan func(*TickInput), 64),
 		nextActor: 1, seats: make(map[ActorID]*seat), byPeer: make(map[*peer]*seat),
 		byToken: make(map[[resumeTokenBytes]byte]*seat), identities: make(map[string]*seat),
 		reservations: make(map[[seatTicketBytes]byte]pendingSeat), accepting: true, seatLimit: options.Config.MaxPlayers,
@@ -545,7 +554,11 @@ func (r *Room) advance(ctx context.Context) (advanceErr error) {
 		if frame.CommandApplied[i] {
 			code = wire.ResultCode_RESULT_CODE_APPLIED
 		}
-		r.resolve(r.seats[command.Actor], command.Sequence, r.tick, code)
+		var payload []byte
+		if len(frame.CommandResponses) != 0 {
+			payload = frame.CommandResponses[i]
+		}
+		r.resolve(r.seats[command.Actor], command.Sequence, r.tick, code, payload)
 	}
 	r.publish(ids, frame)
 	if catalog, ok := r.world.(ChunkWorld); ok {
@@ -618,10 +631,18 @@ func (r *Room) acceptAction(s *seat, action *wire.Action, input *TickInput) {
 	switch {
 	case action.Kind == 0 || len(action.Payload) > MaxActionPayload ||
 		issued > input.Tick && issued-input.Tick > Tick(r.config.MaxActionLeadTicks):
-		r.resolve(s, seq, input.Tick, wire.ResultCode_RESULT_CODE_REJECTED)
+		r.resolve(s, seq, input.Tick, wire.ResultCode_RESULT_CODE_REJECTED, nil)
 	case issued < input.Tick && input.Tick-issued > Tick(r.config.MaxActionAgeTicks):
-		r.resolve(s, seq, input.Tick, wire.ResultCode_RESULT_CODE_EXPIRED)
+		r.resolve(s, seq, input.Tick, wire.ResultCode_RESULT_CODE_EXPIRED, nil)
 	default:
+		if r.actions != nil {
+			registration, registered := r.actions[action.Kind]
+			caller := RoomMember{Principal: s.principal, Actor: s.id, State: MemberConnected}
+			if !registered || !registration.Validate(caller, action.Payload) {
+				r.resolve(s, seq, input.Tick, wire.ResultCode_RESULT_CODE_REJECTED, nil)
+				return
+			}
+		}
 		viewTick, view := r.resolveActionView(s, action)
 		if view != nil {
 			r.viewSamples.Add(1)
@@ -664,9 +685,9 @@ func (r *Room) resolveActionView(s *seat, action *wire.Action) (Tick, *RenderVie
 	return view.FromTick, view
 }
 
-func (r *Room) resolve(s *seat, seq uint64, tick Tick, code wire.ResultCode) {
+func (r *Room) resolve(s *seat, seq uint64, tick Tick, code wire.ResultCode, payload []byte) {
 	result := &s.results[seq%uint64(len(s.results))]
-	*result = wire.ActionResult{Epoch: r.epoch, Sequence: seq, Tick: uint64(tick), Code: code}
+	*result = wire.ActionResult{Epoch: r.epoch, Sequence: seq, Tick: uint64(tick), Code: code, Payload: payload}
 	r.sendResult(s, result)
 }
 

@@ -72,6 +72,13 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 		return errors.New("database is missing required storage index tables")
 	}
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE()
+		AND table_name = 'storage_objects' AND column_name IN ('read_access', 'server_write_only')`).Scan(&count); err != nil {
+		return err
+	}
+	if count != 2 {
+		return errors.New("database is missing current storage object policy columns")
+	}
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE()
 		AND ((table_name = 'hosted_rooms' AND column_name = 'create_request')
 		OR (table_name = 'room_join_claims' AND column_name IN ('filter_key', 'token', 'expires_at'))
 		OR (table_name = 'notifications' AND column_name = 'deleted_at')
@@ -93,6 +100,13 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 	rows, err = s.db.QueryContext(ctx, `SELECT request_key, payload_hash, response_data FROM multi_update_receipts LIMIT 0`)
 	if err != nil {
 		return fmt.Errorf("check multi update receipt schema: %w", err)
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	rows, err = s.db.QueryContext(ctx, `SELECT account_id, author_id, request_id, body, deleted_at FROM account_notes LIMIT 0`)
+	if err != nil {
+		return fmt.Errorf("check account note schema: %w", err)
 	}
 	return rows.Close()
 }

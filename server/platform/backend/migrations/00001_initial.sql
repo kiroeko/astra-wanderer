@@ -77,8 +77,11 @@ CREATE TABLE IF NOT EXISTS storage_objects (
     format_version INT UNSIGNED NOT NULL,
     revision CHAR(26) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     value_data JSON NOT NULL,
+    read_access TINYINT UNSIGNED NOT NULL DEFAULT 0,
+    server_write_only BOOLEAN NOT NULL DEFAULT FALSE,
     PRIMARY KEY (collection_key, owner_id, object_key),
-    FOREIGN KEY (owner_id) REFERENCES accounts(id) ON DELETE CASCADE
+    FOREIGN KEY (owner_id) REFERENCES accounts(id) ON DELETE CASCADE,
+    CHECK (read_access <= 2)
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS storage_index_scopes (
@@ -524,6 +527,23 @@ CREATE TABLE IF NOT EXISTS audit_log (
     created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
     completed_at DATETIME(6) NULL,
     INDEX audit_actor (actor_id, id),
+    INDEX audit_action (action, id),
+    INDEX audit_target (target, id),
+    INDEX audit_time (created_at, id),
     FOREIGN KEY (actor_id) REFERENCES accounts(id),
     CHECK (outcome IN ('pending', 'success', 'failed'))
 ) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS account_notes (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    account_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    author_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    request_id VARCHAR(96) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    body VARCHAR(2048) NOT NULL,
+    created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    deleted_at DATETIME(6) NULL,
+    UNIQUE KEY account_notes_request (author_id, request_id),
+    INDEX account_notes_timeline (account_id, id),
+    FOREIGN KEY (account_id) REFERENCES accounts(id),
+    FOREIGN KEY (author_id) REFERENCES accounts(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

@@ -141,14 +141,14 @@ func (a *API) queryStorage(w http.ResponseWriter, r *http.Request, user Identity
 	}
 	for _, index := range collection.Indexes {
 		if query.Index == index.Name {
-			page, err := a.store.searchStorage(r.Context(), collection.Key, owner, index, query)
+			page, err := a.store.searchStorage(r.Context(), collection.Key, owner, user.ID, index, query)
 			return Respond(w, page, err)
 		}
 	}
 	return ErrInvalid
 }
 
-func (s *Store) searchStorage(ctx context.Context, collection, owner string, index StorageIndex, query storageQuery) (storageResults, error) {
+func (s *Store) searchStorage(ctx context.Context, collection, owner, viewer string, index StorageIndex, query storageQuery) (storageResults, error) {
 	var result storageResults
 	if query.Limit == 0 {
 		query.Limit = 32
@@ -156,8 +156,8 @@ func (s *Store) searchStorage(ctx context.Context, collection, owner string, ind
 	if query.Limit < 1 || query.Limit > 64 {
 		return result, ErrInvalid
 	}
-	filter := "i.collection_key = ? AND i.index_name = ?"
-	args := []any{collection, index.Name}
+	filter := "i.collection_key = ? AND i.index_name = ? AND " + storageVisible
+	args := []any{collection, index.Name, viewer, viewer}
 	if owner != "*" {
 		filter += " AND i.owner_id = ?"
 		args = append(args, owner)
@@ -203,7 +203,8 @@ func (s *Store) searchStorage(ctx context.Context, collection, owner string, ind
 		args = append(args, after.Owner, after.Key)
 	}
 	args = append(args, query.Limit+1)
-	rows, err := s.db.QueryContext(ctx, `SELECT o.collection_key, o.owner_id, o.object_key, o.format_version, o.revision, o.value_data
+	rows, err := s.db.QueryContext(ctx, `SELECT o.collection_key, o.owner_id, o.object_key, o.format_version, o.revision, o.value_data,
+		o.read_access, o.server_write_only
 		FROM storage_index_values i JOIN storage_objects o USING (collection_key, owner_id, object_key)
 		WHERE `+filter+" ORDER BY i.owner_id, i.object_key LIMIT ?", args...)
 	if err != nil {

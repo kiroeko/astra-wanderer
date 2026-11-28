@@ -35,6 +35,10 @@ GNS 维护连接保活，当前适配器的已连接超时为 5 秒。应用层 
 
 `Action`、`ActionResult`、`Events`、`Join/Welcome` 和 `Failure` 通过有序可靠传输。一次性指令从 1 开始连续编号。受理时按序号去重并校验年龄、种类和 payload 长度。结果会在有限窗口内缓存，已经结算但缓存淘汰的序号返回 `ALREADY_PROCESSED`。遇到空缺序号返回 `OUT_OF_ORDER`。应用层重复发送不会再次产生战斗效果。战斗事件按 tick 和列表下标标识，重连基线代表重连以前的结果状态。
 
+启用 `RoomOptions.Actions` 后，玩法按动作种类登记调用方和载荷校验。未知种类、授权失败、载荷不合规均返回空载荷的 `REJECTED`。已受理的命令可以在 `Frame.CommandResponses` 中按命令顺序附加最长 512 字节的应答。应答随 `ActionResult.payload` 只发给请求席位，与结果一起缓存，并参与回放校验。
+
+C# SDK 的 `GameClient.RequestAsync` 在现有动作序号上独立等待 `ActionReceipt`。客户端继续调用 `Update`，重连原席位后沿用原序号补发。超时或取消只结束等待，已入队命令仍可能执行。
+
 ### 角色公开状态
 
 `Actor.data` 是玩法定义的公开载荷。演练和林地编码生命、最大生命、命中半径、出招时刻与下次攻击时刻。网络层负责按视野传递载荷，客户端按玩法解码。[战斗投影协议](../../network/astra/game/v1/combat.proto)

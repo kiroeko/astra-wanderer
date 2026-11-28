@@ -25,6 +25,7 @@ type StorageObject struct {
 	FormatVersion uint32          `json:"format_version"`
 	Revision      string          `json:"revision"`
 	Value         json.RawMessage `json:"value"`
+	Policy        StoragePolicy   `json:"-"`
 }
 
 type storageWrite struct {
@@ -39,12 +40,13 @@ type storagePage struct {
 
 const storageFormat = 1
 const maxObjectsPerOwner = 64
-const objectColumns = `collection_key, owner_id, object_key, format_version, revision, value_data`
+const objectColumns = `collection_key, owner_id, object_key, format_version, revision, value_data, read_access, server_write_only`
 
 func scanObject(row rowScanner) (StorageObject, error) {
 	var object StorageObject
 	var value []byte
-	err := row.Scan(&object.Collection, &object.Owner, &object.Key, &object.FormatVersion, &object.Revision, &value)
+	err := row.Scan(&object.Collection, &object.Owner, &object.Key, &object.FormatVersion, &object.Revision, &value,
+		&object.Policy.Read, &object.Policy.ServerWriteOnly)
 	if IsMissing(err) {
 		return StorageObject{}, ErrNotFound
 	}
@@ -55,14 +57,15 @@ func scanObject(row rowScanner) (StorageObject, error) {
 	return object, err
 }
 
-func (s *Store) storageObject(ctx context.Context, collection, owner, key string) (StorageObject, error) {
-	return scanObject(s.db.QueryRowContext(ctx, `SELECT `+objectColumns+` FROM storage_objects
-		WHERE collection_key = ? AND owner_id = ? AND object_key = ?`, collection, owner, key))
+func (s *Store) storageObject(ctx context.Context, collection, owner, key, viewer string) (StorageObject, error) {
+	return scanObject(s.db.QueryRowContext(ctx, `SELECT `+objectColumns+` FROM storage_objects o
+		WHERE collection_key = ? AND owner_id = ? AND object_key = ? AND `+storageVisible, collection, owner, key, viewer, viewer))
 }
 
-func (s *Store) storageList(ctx context.Context, collection, owner, after string, limit int) (storagePage, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+objectColumns+` FROM storage_objects
-		WHERE collection_key = ? AND owner_id = ? AND object_key > ? ORDER BY object_key LIMIT ?`, collection, owner, after, limit+1)
+func (s *Store) storageList(ctx context.Context, collection, owner, after, viewer string, limit int) (storagePage, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+objectColumns+` FROM storage_objects o
+		WHERE collection_key = ? AND owner_id = ? AND object_key > ? AND `+storageVisible+` ORDER BY object_key LIMIT ?`,
+		collection, owner, after, viewer, viewer, limit+1)
 	if err != nil {
 		return storagePage{}, err
 	}
@@ -107,14 +110,25 @@ func putStorageObject(ctx context.Context, tx *sql.Tx, input StorageWriteRequest
 		if objects >= maxObjectsPerOwner {
 			return StorageObject{}, errRateLimited
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO storage_objects (collection_key, owner_id, object_key, format_version, revision, value_data)
-			VALUES (?, ?, ?, ?, ?, ?)`, collection, owner, key, storageFormat, next, []byte(input.Value)); err != nil {
+		var policy StoragePolicy
+		if input.Policy != nil {
+			policy = *input.Policy
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO storage_objects
+			(collection_key, owner_id, object_key, format_version, revision, value_data, read_access, server_write_only)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, collection, owner, key, storageFormat, next, []byte(input.Value),
+			policy.Read, policy.ServerWriteOnly); err != nil {
 			return StorageObject{}, DuplicateRecord(err)
 		}
 	} else {
-		changed, err := tx.ExecContext(ctx, `UPDATE storage_objects SET value_data = ?, revision = ?
+		var readAccess, serverWriteOnly any
+		if input.Policy != nil {
+			readAccess, serverWriteOnly = input.Policy.Read, input.Policy.ServerWriteOnly
+		}
+		changed, err := tx.ExecContext(ctx, `UPDATE storage_objects SET value_data = ?, revision = ?,
+			read_access = COALESCE(?, read_access), server_write_only = COALESCE(?, server_write_only)
 			WHERE collection_key = ? AND owner_id = ? AND object_key = ? AND revision = ? AND format_version = ?`,
-			[]byte(input.Value), next, collection, owner, key, input.Revision, storageFormat)
+			[]byte(input.Value), next, readAccess, serverWriteOnly, collection, owner, key, input.Revision, storageFormat)
 		if err := ChangedSave(changed, err); err != nil {
 			return StorageObject{}, err
 		}
@@ -127,13 +141,18 @@ func putStorageObject(ctx context.Context, tx *sql.Tx, input StorageWriteRequest
 }
 
 func validateStorageWrite(input StorageWriteRequest) error {
-	if !validSave(input.Value) || input.Revision != "" && !validObjectRevision(input.Revision) {
+	if !validStorageWrite(input) {
 		return ErrInvalid
 	}
 	if input.Collection.Validate != nil {
 		return input.Collection.Validate(input.Value)
 	}
 	return nil
+}
+
+func validStorageWrite(input StorageWriteRequest) bool {
+	return validSave(input.Value) && (input.Revision == "" || validObjectRevision(input.Revision)) &&
+		(input.Policy == nil || input.Policy.valid())
 }
 
 func (a *API) registerStorageRoutes() {
@@ -158,7 +177,7 @@ func (a *API) registerStorageRoutes() {
 				return ErrInvalid
 			}
 		}
-		page, err := a.store.storageList(r.Context(), collection.Key, owner, after, limit)
+		page, err := a.store.storageList(r.Context(), collection.Key, owner, after, user.ID, limit)
 		return Respond(w, page, err)
 	})
 	a.Protect("GET /v1/storage/{collection}/{key}", func(w http.ResponseWriter, r *http.Request, user Identity) error {
@@ -166,7 +185,7 @@ func (a *API) registerStorageRoutes() {
 		if err != nil {
 			return err
 		}
-		object, err := a.store.storageObject(r.Context(), collection.Key, owner, r.PathValue("key"))
+		object, err := a.store.storageObject(r.Context(), collection.Key, owner, r.PathValue("key"), user.ID)
 		return Respond(w, object, err)
 	})
 	a.Protect("PUT /v1/storage/{collection}/{key}", func(w http.ResponseWriter, r *http.Request, user Identity) error {
@@ -178,18 +197,23 @@ func (a *API) registerStorageRoutes() {
 		if err := ReadJSON(w, r, &input); err != nil {
 			return err
 		}
-		object, err := a.store.PutStorageObject(r.Context(), collection, user.ID, r.PathValue("key"), input.Revision, input.Value)
-		return Respond(w, object, err)
+		objects, err := a.store.putStorageObjects(r.Context(), []StorageWriteRequest{{
+			Collection: collection, Owner: user.ID, Key: r.PathValue("key"), Revision: input.Revision, Value: input.Value,
+		}}, true)
+		if err != nil {
+			return err
+		}
+		return Respond(w, objects[0], nil)
 	})
 	a.Protect("DELETE /v1/storage/{collection}/{key}", func(w http.ResponseWriter, r *http.Request, user Identity) error {
 		collection, err := a.writableStorage(r, user)
 		if err != nil {
 			return err
 		}
-		err = a.store.DeleteStorageObjects(r.Context(), []StorageDeleteRequest{{
+		err = a.store.deleteStorageObjects(r.Context(), []StorageDeleteRequest{{
 			StorageObjectRef: StorageObjectRef{Collection: collection.Key, Owner: user.ID, Key: r.PathValue("key")},
 			Revision:         r.URL.Query().Get("revision"),
-		}})
+		}}, true)
 		return emptyResponse(w, err)
 	})
 }

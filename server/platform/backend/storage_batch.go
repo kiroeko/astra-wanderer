@@ -28,6 +28,8 @@ type StorageWriteRequest struct {
 	Key        string
 	Revision   string
 	Value      json.RawMessage
+	// A nil Policy preserves an existing policy or inherits the collection on create.
+	Policy *StoragePolicy
 }
 
 func (write StorageWriteRequest) objectRef() StorageObjectRef {
@@ -43,6 +45,10 @@ type StorageDeleteRequest struct {
 // snapshot. Each found object occurs once in the order first requested.
 // Callers must authorize the references.
 func (s *Store) ReadStorageObjects(ctx context.Context, refs []StorageObjectRef) ([]StorageObject, error) {
+	return s.readStorageObjects(ctx, refs, "")
+}
+
+func (s *Store) readStorageObjects(ctx context.Context, refs []StorageObjectRef, viewer string) ([]StorageObject, error) {
 	if len(refs) > maxStorageBatch {
 		return nil, ErrInvalid
 	}
@@ -52,7 +58,7 @@ func (s *Store) ReadStorageObjects(ctx context.Context, refs []StorageObjectRef)
 	}
 	keys := make([]StorageObjectRef, 0, len(refs))
 	found := make(map[StorageObjectRef]StorageObject, len(refs))
-	args := make([]any, 0, 3*len(refs))
+	args := make([]any, 0, 3*len(refs)+2)
 	for _, ref := range refs {
 		if !ref.valid() {
 			return nil, ErrInvalid
@@ -65,8 +71,9 @@ func (s *Store) ReadStorageObjects(ctx context.Context, refs []StorageObjectRef)
 		args = append(args, ref.Collection, ref.Owner, ref.Key)
 	}
 	tuples := strings.TrimSuffix(strings.Repeat("(?, ?, ?),", len(keys)), ",")
-	rows, err := s.db.QueryContext(ctx, `SELECT `+objectColumns+` FROM storage_objects
-		WHERE (collection_key, owner_id, object_key) IN (`+tuples+")", args...)
+	args = append(args, viewer, viewer)
+	rows, err := s.db.QueryContext(ctx, `SELECT `+objectColumns+` FROM storage_objects o
+		WHERE (collection_key, owner_id, object_key) IN (`+tuples+") AND "+storageVisible, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -93,6 +100,10 @@ func (s *Store) ReadStorageObjects(ctx context.Context, refs []StorageObjectRef)
 // Results follow input order. Every successful write receives a new revision.
 // This method uses trusted collections and owners supplied by the caller.
 func (s *Store) PutStorageObjects(ctx context.Context, inputs []StorageWriteRequest) ([]StorageObject, error) {
+	return s.putStorageObjects(ctx, inputs, false)
+}
+
+func (s *Store) putStorageObjects(ctx context.Context, inputs []StorageWriteRequest, playerWrite bool) ([]StorageObject, error) {
 	if len(inputs) > maxStorageBatch {
 		return nil, ErrInvalid
 	}
@@ -112,6 +123,9 @@ func (s *Store) PutStorageObjects(ctx context.Context, inputs []StorageWriteRequ
 		return nil, err
 	}
 	for _, input := range inputs {
+		if playerWrite && input.Policy != nil {
+			return nil, ErrForbidden
+		}
 		if err := validateStorageWrite(input); err != nil {
 			return nil, err
 		}
@@ -127,7 +141,13 @@ func (s *Store) PutStorageObjects(ctx context.Context, inputs []StorageWriteRequ
 			return nil, err
 		}
 		for _, target := range targets {
-			object, err := putStorageObject(ctx, tx, inputs[target.inputIndex])
+			input := inputs[target.inputIndex]
+			if playerWrite && input.Revision != "" {
+				if err := requireStorageOwnerWrite(ctx, tx, target.ref); err != nil {
+					return nil, err
+				}
+			}
+			object, err := putStorageObject(ctx, tx, input)
 			if err != nil {
 				return nil, err
 			}
@@ -140,6 +160,10 @@ func (s *Store) PutStorageObjects(ctx context.Context, inputs []StorageWriteRequ
 // DeleteStorageObjects conditionally deletes every object or leaves them all
 // unchanged. As with writes, callers must authorize collection and ownership.
 func (s *Store) DeleteStorageObjects(ctx context.Context, inputs []StorageDeleteRequest) error {
+	return s.deleteStorageObjects(ctx, inputs, false)
+}
+
+func (s *Store) deleteStorageObjects(ctx context.Context, inputs []StorageDeleteRequest, playerWrite bool) error {
 	if len(inputs) > maxStorageBatch {
 		return ErrInvalid
 	}
@@ -161,6 +185,11 @@ func (s *Store) DeleteStorageObjects(ctx context.Context, inputs []StorageDelete
 			return struct{}{}, err
 		}
 		for _, target := range targets {
+			if playerWrite {
+				if err := requireStorageOwnerWrite(ctx, tx, target.ref); err != nil {
+					return struct{}{}, err
+				}
+			}
 			if err := deleteStorageObject(ctx, tx, inputs[target.inputIndex]); err != nil {
 				return struct{}{}, err
 			}
@@ -227,7 +256,7 @@ func (a *API) readStorageBatch(w http.ResponseWriter, r *http.Request, user Iden
 		}
 		input.Objects[i].Owner = owner
 	}
-	objects, err := a.store.ReadStorageObjects(r.Context(), input.Objects)
+	objects, err := a.store.readStorageObjects(r.Context(), input.Objects, user.ID)
 	return Respond(w, storageBatch[StorageObject]{Objects: objects}, err)
 }
 
@@ -251,7 +280,7 @@ func (a *API) writeStorageBatch(w http.ResponseWriter, r *http.Request, user Ide
 		writes = append(writes, StorageWriteRequest{Collection: collection, Owner: user.ID, Key: item.Key,
 			Revision: item.Revision, Value: item.Value})
 	}
-	objects, err := a.store.PutStorageObjects(r.Context(), writes)
+	objects, err := a.store.putStorageObjects(r.Context(), writes, true)
 	return Respond(w, storageBatch[StorageObject]{Objects: objects}, err)
 }
 
@@ -266,5 +295,5 @@ func (a *API) deleteStorageBatch(w http.ResponseWriter, r *http.Request, user Id
 		}
 		input.Objects[i].Owner = user.ID
 	}
-	return emptyResponse(w, a.store.DeleteStorageObjects(r.Context(), input.Objects))
+	return emptyResponse(w, a.store.deleteStorageObjects(r.Context(), input.Objects, true))
 }

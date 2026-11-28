@@ -186,6 +186,14 @@ func TestManagedRealtimeRoom(t *testing.T) {
 	room, err := server.AddRoom("realtime", netcode.RoomOptions{
 		Config: netcode.DefaultRoomConfig(), NewWorld: newWorld, Record: &journal, Ruleset: "switch/v1", Initial: definition,
 		StateSchemas: []*netcode.StateSchema{contract},
+		Actions: []netcode.ActionRegistration{
+			{Kind: 7, Validate: func(caller netcode.RoomMember, payload []byte) bool {
+				return caller.Principal == "player" && len(payload) == 0
+			}},
+			{Kind: 8, Validate: func(caller netcode.RoomMember, payload []byte) bool {
+				return caller.Principal == "player" && len(payload) == 1
+			}},
+		},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -204,13 +212,18 @@ func TestManagedRealtimeRoom(t *testing.T) {
 		t.Fatalf("custom room UDP: client=%v server=%v", clientErr, runErr)
 	}
 	metrics := room.Metrics()
-	if transport.suppressed == 0 || metrics.PongReplies < 5 || metrics.ViewSamples != 1 || metrics.ViewFallbacks != 0 {
+	if transport.suppressed == 0 || !transport.withheldReply || metrics.PongReplies < 5 || metrics.ViewSamples < 1 {
 		t.Fatalf("app silence or view sampling was not exercised: suppressed=%d metrics=%+v", transport.suppressed, metrics)
 	}
-	var changes int
+	var changes, replies int
 	var consumed byte
 	end, err := netcode.Replay(bytes.NewReader(journal.Bytes()), newWorld, func(_ netcode.Tick, frame netcode.Frame) error {
 		changes += len(frame.Events)
+		for _, response := range frame.CommandResponses {
+			if len(response) != 0 {
+				replies++
+			}
+		}
 		for _, record := range frame.Records {
 			if record.ID == "inputs" {
 				consumed = record.Data[0]
@@ -219,8 +232,9 @@ func TestManagedRealtimeRoom(t *testing.T) {
 		return nil
 	})
 	stop, _ := room.State()
-	if err != nil || end != stop || changes != 1 || consumed != 6 {
-		t.Fatalf("custom room replay: ticks %d/%d, switch changes %d, input count %d, err %v", end, stop, changes, consumed, err)
+	if err != nil || end != stop || changes != 1 || replies < 3 || consumed != 6 {
+		t.Fatalf("custom room replay: ticks %d/%d, switch changes %d, replies %d, input count %d, err %v",
+			end, stop, changes, replies, consumed, err)
 	}
 }
 
@@ -228,8 +242,9 @@ func TestManagedRealtimeRoom(t *testing.T) {
 // The embedded endpoint continues sending and receiving transport traffic.
 type silentRoomTransport struct {
 	*gns.Endpoint
-	muted      netcode.Connection
-	suppressed int
+	muted         netcode.Connection
+	suppressed    int
+	withheldReply bool
 }
 
 func (t *silentRoomTransport) Send(id netcode.Connection, data []byte, delivery netcode.Delivery) (bool, error) {
@@ -237,14 +252,19 @@ func (t *silentRoomTransport) Send(id netcode.Connection, data []byte, delivery 
 		t.suppressed++
 		return true, nil
 	}
+	var packet wire.Packet
+	if t.muted != 0 || delivery != netcode.Reliable || proto.Unmarshal(data, &packet) != nil {
+		return t.Endpoint.Send(id, data, delivery)
+	}
+	if !t.withheldReply && bytes.Equal(packet.GetResult().GetPayload(), []byte("opened")) {
+		t.withheldReply = true
+		return true, nil
+	}
 	ok, err := t.Endpoint.Send(id, data, delivery)
-	if t.muted == 0 && ok && delivery == netcode.Reliable {
-		var packet wire.Packet
-		if proto.Unmarshal(data, &packet) == nil {
-			for _, record := range packet.GetRecords().GetUpserts() {
-				if record.Key.Id == "switch" && bytes.Equal(record.Data, []byte{1}) {
-					t.muted = id
-				}
+	if ok {
+		for _, record := range packet.GetRecords().GetUpserts() {
+			if record.Key.Id == "switch" && bytes.Equal(record.Data, []byte{1}) {
+				t.muted = id
 			}
 		}
 	}
@@ -305,8 +325,16 @@ func (w *switchWorld) Step(input netcode.TickInput, history netcode.History) (ne
 		}
 	}
 	applied := make([]bool, len(input.Commands))
+	var replies [][]byte
+	if len(input.Commands) != 0 {
+		replies = make([][]byte, len(input.Commands))
+	}
 	var events []netcode.WorldEvent
 	for i, cmd := range input.Commands {
+		if cmd.Kind == 8 && len(cmd.Payload) == 1 {
+			applied[i], replies[i] = true, []byte{0x5a, cmd.Payload[0]}
+			continue
+		}
 		if cmd.Kind != 7 || w.open || cmd.View == nil {
 			continue
 		}
@@ -315,6 +343,7 @@ func (w *switchWorld) Step(input netcode.TickInput, history netcode.History) (ne
 		if seen && actor.X == 700 && found && tick == cmd.ViewTick && bytes.Equal(record.Data, []byte{0}) {
 			w.open = true
 			applied[i] = true
+			replies[i] = []byte("opened")
 			events = append(events, netcode.WorldEvent{Kind: 7, Source: cmd.Actor, Target: switchID})
 		}
 	}
@@ -322,7 +351,7 @@ func (w *switchWorld) Step(input netcode.TickInput, history netcode.History) (ne
 	if err != nil {
 		return netcode.Frame{}, err
 	}
-	frame.CommandApplied, frame.Events = applied, events
+	frame.CommandApplied, frame.CommandResponses, frame.Events = applied, replies, events
 	for _, player := range input.Players {
 		frame.Actors = append(frame.Actors, netcode.ActorState{ID: player.Actor})
 	}

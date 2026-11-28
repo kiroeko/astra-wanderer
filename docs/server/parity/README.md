@@ -42,6 +42,10 @@
 | 运行中移交队长、移除成员、解散队伍 | 对照 Nakama `party_promote`、`party_remove` 和 `party_close` 的成员管理行为。双宿主验证旧队长失权、成员移除、邀请失效与排队票撤销。[实现](../../../server/platform/backend/party_leadership.go) |
 | 按票据 ID 取消排队 | 对照 Nakama `matchmaker_remove`。双宿主验证旧票的延迟取消请求不会撤销随后创建的票。[入口](../../../server/platform/backend/http_parties.go) |
 | 按条件找房或建房 | 对照 Colyseus CL-M02 和 CL-M09。已有可加入房优先，同筛选请求跨宿主协调。迟到的远端创建请求要持有有效的建房权，已有票据可按原席重试。[实现](../../../server/platform/backend/room_join.go) |
+| 单个对象读取和写入权限 | 对照 Nakama 对象权限检查。真实 MySQL 验证隐藏对象从查询和索引分页剔除、权限变更和玩家写争用同一修订、批量禁写整批回滚。系统所有的对象另行登记。[实现](../../../server/platform/backend/storage_policy.go) |
+| 按筛选订阅大厅快照与增量 | 对照 Colyseus CL-M16/CL-M17。验证双节点标签变化、可见性、离开结果集及重新订阅。慢客户端可收替换快照。[实现](../../../server/platform/backend/room_lobby.go) |
+| 玩法注册玩家请求与应答 | 对照 Colyseus 的消息登记和请求应答。玩法可验证身份和载荷，回复只发原请求方，复用动作序号、缓存和可重放输入。弱网验证并发请求、错误载荷、超时及重连补发原结果。[时序和协议](../../network/PROTOCOL.md) |
+| 客服备注与审计筛选 | 对照 Colyseus `NotesService` 和 Nakama `ListAuditLogs` 的筛选行为。真实双节点验证运营权限、新增重试、删除、分页和按操作者、动作、目标及时间检索。备注审计只记 ID。[备注入口](../../../server/platform/backend/account_notes.go) · [审计入口](../../../server/platform/backend/http_admin.go) |
 
 ## 覆盖边界
 

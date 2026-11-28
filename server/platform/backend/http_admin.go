@@ -46,6 +46,7 @@ func (a *API) operator(pattern string, minimum Role, handler accountEndpoint) {
 }
 
 func (a *API) registerAdminRoutes() {
+	a.registerAccountNoteRoutes()
 	a.registerOperationsEconomyRoutes()
 	a.handle("POST /v1/admin/sessions", a.rateAuth(func(w http.ResponseWriter, r *http.Request) error {
 		var input struct {
@@ -139,14 +140,30 @@ func (a *API) registerAdminRoutes() {
 		}))
 	})
 	a.operator("GET /v1/admin/audit", Operator, func(w http.ResponseWriter, r *http.Request, _ Identity) error {
-		before := uint64(0)
-		if raw := r.URL.Query().Get("before"); raw != "" {
-			var err error
-			if before, err = strconv.ParseUint(raw, 10, 64); err != nil {
+		query := r.URL.Query()
+		filter := auditFilter{Actor: query.Get("actor_id"), Action: query.Get("action"), Target: query.Get("target"), Limit: 100}
+		var err error
+		if raw := query.Get("before"); raw != "" {
+			if filter.Before, err = strconv.ParseUint(raw, 10, 64); err != nil {
 				return ErrInvalid
 			}
 		}
-		history, err := a.store.auditHistory(r.Context(), before)
+		if raw := query.Get("limit"); raw != "" {
+			if filter.Limit, err = strconv.Atoi(raw); err != nil {
+				return ErrInvalid
+			}
+		}
+		if raw := query.Get("from"); raw != "" {
+			if filter.From, err = time.Parse(time.RFC3339Nano, raw); err != nil {
+				return ErrInvalid
+			}
+		}
+		if raw := query.Get("until"); raw != "" {
+			if filter.Until, err = time.Parse(time.RFC3339Nano, raw); err != nil {
+				return ErrInvalid
+			}
+		}
+		history, err := a.store.auditHistory(r.Context(), filter)
 		return Respond(w, history, err)
 	})
 	a.operator("GET /v1/admin/chat", Moderator, func(w http.ResponseWriter, r *http.Request, _ Identity) error {

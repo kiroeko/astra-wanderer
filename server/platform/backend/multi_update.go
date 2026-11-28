@@ -152,15 +152,16 @@ func (plan *multiUpdatePlan) prepareStorage() error {
 		StorageObjectRef
 		Revision string
 		Value    json.RawMessage
+		Policy   *StoragePolicy `json:"policy,omitempty"`
 	}
 	writes := make([]writePayload, len(request.Writes))
 	for i, write := range request.Writes {
-		if !validSave(write.Value) || write.Revision != "" && !validObjectRevision(write.Revision) {
+		if !validStorageWrite(write) {
 			return ErrInvalid
 		}
 		ref := write.objectRef()
 		plan.targets = append(plan.targets, storageBatchTarget{ref: ref, inputIndex: i})
-		writes[i] = writePayload{StorageObjectRef: ref, Revision: write.Revision, Value: write.Value}
+		writes[i] = writePayload{StorageObjectRef: ref, Revision: write.Revision, Value: write.Value, Policy: write.Policy}
 		if write.Revision == "" {
 			plan.accountWrites = append(plan.accountWrites, write.Owner)
 		}

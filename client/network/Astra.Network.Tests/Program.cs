@@ -268,13 +268,22 @@ static void CheckRealtimeRoom(string address, string schemaPath)
     var drain = Stopwatch.StartNew();
     Until(() => drain.ElapsedMilliseconds >= 900, "letting delayed outbound packets drain");
 
-    Check(client.TryQueueAction(7, [], out var sequence), "Unable to enqueue a custom room action.");
-    var receiptApplied = false;
-    Until(() => receiptApplied && states.Count >= 2, "authoritative switch change", () =>
-    {
-        foreach (var receipt in client.Results)
-            receiptApplied |= receipt.Sequence == sequence && receipt.Code == ResultCode.Applied;
-    });
+    NativeTransport.SetTestConditions(35, 15, 500);
+    var firstReply = client.RequestAsync(8, new byte[] { 4 }, TimeSpan.FromSeconds(5));
+    var secondReply = client.RequestAsync(8, new byte[] { 9 }, TimeSpan.FromSeconds(5));
+    var refused = client.RequestAsync(8, ReadOnlyMemory<byte>.Empty, TimeSpan.FromSeconds(5));
+    var expired = client.RequestAsync(8, new byte[] { 6 }, TimeSpan.FromMilliseconds(1));
+    Until(() => firstReply.IsCompleted && secondReply.IsCompleted && refused.IsCompleted && expired.IsCompleted &&
+        client.PendingActions == 0, "independent registered requests under weak UDP");
+    Check(firstReply.Result is { Code: ResultCode.Applied } first && first.Payload.Span.SequenceEqual(new byte[] { 0x5a, 4 }) &&
+        secondReply.Result is { Code: ResultCode.Applied } second && second.Payload.Span.SequenceEqual(new byte[] { 0x5a, 9 }) &&
+        first.Sequence != second.Sequence, "Registered replies were mixed or lost under weak UDP.");
+    Check(refused.Result is { Code: ResultCode.Rejected, Payload.IsEmpty: true }, "Typed validation did not reject malformed payload.");
+    Check(expired.Exception?.InnerException is TimeoutException, "SDK request did not time out independently of the room.");
+    NativeTransport.SetTestConditions(0, 0, 0);
+    var switchReply = client.RequestAsync(7, ReadOnlyMemory<byte>.Empty, TimeSpan.FromSeconds(8));
+    Until(() => states.Count >= 2, "authoritative switch change");
+    Check(!switchReply.IsCompleted, "The transport fixture did not withhold the first switch reply.");
     Check(states[0].Baseline && states[0].Value == 0 && !states[1].Baseline && states[1].Value == 1 &&
         states[1].Tick > states[0].Tick, "Custom state updates did not carry the authoritative tick.");
     Queue(4);
@@ -285,6 +294,9 @@ static void CheckRealtimeRoom(string address, string schemaPath)
         $"Room silence was not identified at the application level ({client.State}, transport {client.TransportReason}).");
     client.Reconnect();
     Until(() => client.State == ClientState.Active, "resuming after application heartbeat timeout");
+    Until(() => switchReply.IsCompleted, "resolving the original request from the room's receipt cache");
+    Check(switchReply.Result is { Code: ResultCode.Applied } opened && opened.Payload.Span.SequenceEqual("opened"u8),
+        "The cached switch reply did not survive the reconnect.");
     Check(!client.RoomTimedOut && client.ActorId == id && client.Epoch == epoch && client.CopyResumeToken().SequenceEqual(token) &&
         states is [_, _, { Baseline: true, Value: 1 }], "Reconnect lost the seat or the custom authoritative state.");
     Until(() => client.LastInputAcknowledged == 5 && inputsAtRecord == 5, "confirming inputs consumed during room silence");
@@ -295,7 +307,7 @@ static void CheckRealtimeRoom(string address, string schemaPath)
     Check(client.PendingStepInputs.IsEmpty, "Acknowledged inputs were retained after reconnect.");
     Check(predictedGate.State == 60 && gate.Latest is { Uses: 6, Open: true },
         "Typed prediction and authoritative state did not reconcile across reconnect.");
-    Console.WriteLine("Custom room records, view-stamped action, application timeout and seat resume passed.");
+    Console.WriteLine("Registered weak-UDP requests, independent timeout, cached reply after seat resume and room records passed.");
 
     void Queue(byte index)
     {

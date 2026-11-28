@@ -50,6 +50,7 @@ type liveClient struct {
 	watches []liveWatch
 	updates atomic.Uint32
 	wake    chan struct{}
+	lobby   *roomLobby
 	// Only the polling goroutine accesses last.
 	last []uint64
 }
@@ -58,22 +59,40 @@ type liveHub struct {
 	mu           sync.Mutex
 	clients      map[*liveClient]struct{}
 	perAccount   map[string]int
+	lobbies      map[string]*roomLobby
 	done         chan struct{}
 	localCatalog string
 	localVersion uint64
+	lobbyCursor  int
 }
 
 func newLiveHub() *liveHub {
-	return &liveHub{clients: make(map[*liveClient]struct{}), perAccount: make(map[string]int), done: make(chan struct{})}
+	return &liveHub{
+		clients: make(map[*liveClient]struct{}), perAccount: make(map[string]int),
+		lobbies: make(map[string]*roomLobby), done: make(chan struct{}),
+	}
 }
 
-func (h *liveHub) subscribe(account string, watches []liveWatch) (*liveClient, error) {
+func (h *liveHub) subscribe(account string, watches []liveWatch, query *roomQuery) (*liveClient, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if len(h.clients) >= 1024 || h.perAccount[account] >= 3 {
 		return nil, errRateLimited
 	}
 	client := &liveClient{account: account, watches: watches, last: make([]uint64, len(watches)), wake: make(chan struct{}, 1)}
+	if query != nil {
+		key := lobbyQueryKey(*query)
+		group := h.lobbies[key]
+		if group == nil {
+			if len(h.lobbies) >= maxRoomLobbyFilters {
+				return nil, errRateLimited
+			}
+			group = &roomLobby{key: key, query: *query, clients: make(map[*liveClient]struct{})}
+			h.lobbies[key] = group
+		}
+		client.lobby = group
+		group.clients[client] = struct{}{}
+	}
 	h.clients[client] = struct{}{}
 	h.perAccount[account]++
 	return client, nil
@@ -83,6 +102,12 @@ func (h *liveHub) unsubscribe(client *liveClient) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	delete(h.clients, client)
+	if group := client.lobby; group != nil {
+		delete(group.clients, client)
+		if len(group.clients) == 0 {
+			delete(h.lobbies, group.key)
+		}
+	}
 	h.perAccount[client.account]--
 	if h.perAccount[client.account] == 0 {
 		delete(h.perAccount, client.account)
@@ -112,11 +137,15 @@ func (a *API) pollLive(ctx context.Context) error {
 	h := a.live
 	h.mu.Lock()
 	clients := slices.Collect(maps.Keys(h.clients))
+	lobbies := slices.Collect(maps.Values(h.lobbies))
 	h.mu.Unlock()
 	if len(clients) == 0 {
 		return nil
 	}
 	topics := make(map[string]uint64)
+	if len(lobbies) != 0 {
+		topics[roomTopic] = 0
+	}
 	for _, client := range clients {
 		for _, watch := range client.watches {
 			topics[watch.topic] = 0
@@ -153,7 +182,7 @@ func (a *API) pollLive(ctx context.Context) error {
 			}
 		}
 	}
-	return nil
+	return a.pollRoomLobbies(ctx, lobbies, topics[roomTopic])
 }
 
 func (s *Store) liveVersions(ctx context.Context, topics map[string]uint64) error {
@@ -195,6 +224,12 @@ func (a *API) registerLiveRoutes() {
 			a.writeError(w, pattern, err)
 		}
 	})
+	const lobby = "GET /v1/rooms/live"
+	a.mux.HandleFunc(lobby, func(w http.ResponseWriter, r *http.Request) {
+		if err := a.streamRoomLobby(w, r); err != nil {
+			a.writeError(w, lobby, err)
+		}
+	})
 }
 
 func (a *API) streamLive(w http.ResponseWriter, r *http.Request) error {
@@ -217,7 +252,7 @@ func (a *API) streamLive(w http.ResponseWriter, r *http.Request) error {
 		watches = append(watches, liveWatch{chatTopic(channel), "chat"})
 	}
 	done()
-	client, err := a.live.subscribe(user.ID, watches)
+	client, err := a.live.subscribe(user.ID, watches, nil)
 	if err != nil {
 		return err
 	}

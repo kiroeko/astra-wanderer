@@ -334,7 +334,7 @@ func (r *Rooms) List(viewer, mode string, all bool) []RoomView {
 	result := make([]RoomView, 0, len(r.items))
 	for _, key := range slices.Sorted(maps.Keys(r.items)) {
 		item := r.items[key]
-		if !all && (item.room.Closed() || item.parentRoom != "" || item.definition.Unlisted && item.owner != viewer) ||
+		if !all && (item.room.Closed() || item.parentRoom != "" || item.definition.Unlisted && (viewer == "" || item.owner != viewer)) ||
 			mode != "" && item.definition.Mode != mode {
 			continue
 		}

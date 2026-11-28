@@ -159,6 +159,8 @@ message ActionResult {
   uint64 sequence = 2;
   uint64 tick = 3;
   ResultCode code = 4;
+  // Optional mode-defined reply, sent only to the requesting seat.
+  bytes payload = 5;
 }
 
 message WorldEvent {

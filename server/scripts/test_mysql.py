@@ -460,6 +460,7 @@ def check_operator_routing(lobby: str, worker: str, email: str, password: str) -
     check_operator_assets(lobby, worker, headers["Authorization"].removeprefix("Bearer "))
     check_operator_configs(lobby, worker, headers["Authorization"].removeprefix("Bearer "))
     players = check_guilds(lobby, worker)
+    check_operator_notes(lobby, worker, headers["Authorization"].removeprefix("Bearer "), players[0])
     check_party_management(lobby, worker, players)
     drain = Request(lobby + "/v1/admin/node/drain?node=check-arena", headers=headers, method="POST")
     with urlopen(drain, timeout=5) as response:
@@ -627,6 +628,36 @@ def check_guilds(entry, host):
     return (owner, a), (friend, b), (guest, c)
 
 
+def check_operator_notes(entry: str, host: str, operator: str, player) -> None:
+    token, character = player
+    account = character["account_id"]
+    notes = f"/v1/admin/accounts/{account}/notes"
+    expect_http(403, lambda: request(host, notes, token=token))
+    first = request(entry, notes, {"body": "Follow-up scheduled"}, operator, request_key="case-follow-up")
+    again = request(host, notes, {"body": "Follow-up scheduled"}, operator, request_key="case-follow-up")
+    expect_http(409, lambda: request(host, notes, {"body": "Different content"}, operator, request_key="case-follow-up"))
+    second = request(host, notes, {"body": "Closed the case"}, operator, request_key="case-closed")
+    if again != first or request(entry, notes, token=operator) != [second, first]:
+        raise RuntimeError("operator notes lost a duplicate receipt or cross-node order")
+    if request(entry, notes + f"?before={second['id']}", token=operator) != [first]:
+        raise RuntimeError("operator note cursor did not fetch the earlier note")
+    item = f"{notes}/{first['id']}"
+    request(entry, item, token=operator, method="DELETE")
+    request(host, item, token=operator, method="DELETE")
+    expect_http(409, lambda: request(host, notes, {"body": "Follow-up scheduled"}, operator, request_key="case-follow-up"))
+    if request(host, notes, token=operator) != [second]:
+        raise RuntimeError("deleting a note removed other notes or exposed the deleted one")
+    audit = "/v1/admin/audit?actor_id=" + first["author_id"] + "&target=" + account + "&action=add_account_note"
+    latest = request(host, audit + "&limit=1", token=operator)
+    earlier = request(entry, audit + f"&before={latest[0]['id']}", token=operator)
+    removed = request(host, "/v1/admin/audit?target=" + account + "&action=remove_account_note", token=operator)
+    outside_dates = request(host, audit + "&from=2099-01-01T00:00:00Z", token=operator)
+    if ([row["details"] for row in latest + earlier] != [{"note_id": second["id"]}, {"note_id": first["id"]}]
+            or [row["details"] for row in removed] != [{"note_id": first["id"]}] or outside_dates):
+        raise RuntimeError("filtered audit lost an operator note event or exposed its text")
+    print("Private operator notes, durable deduplication and filtered audit verified across nodes.")
+
+
 def check_party_management(entry: str, host: str, players) -> None:
     (original, a), (successor, b), (invitee, c) = players
     party = request(entry, "/v1/parties", {"capacity": 3}, original)["id"]
@@ -696,6 +727,7 @@ def check_backup_restore(mysql_bin: Path, directory: Path) -> None:
                   "SELECT * FROM guild_members ORDER BY guild_id, account_id;"
                   "SELECT * FROM platform_purchases ORDER BY provider_key, order_id;"
                   "SELECT * FROM asset_ledger ORDER BY id;"
+                  "SELECT * FROM account_notes ORDER BY id;"
                   "SELECT * FROM operator_grants ORDER BY id;"
                   "SELECT version_id, is_applied FROM goose_db_version ORDER BY id;"
                   "SELECT version_id, is_applied FROM game_schema_version ORDER BY id;")

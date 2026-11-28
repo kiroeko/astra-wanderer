@@ -121,7 +121,7 @@ func TestMySQLStorageBatchAuthorizationAndRollback(t *testing.T) {
 	search := func(marker string) []StorageObject {
 		t.Helper()
 		input, _ := json.Marshal(marker)
-		result, err := store.searchStorage(ctx, private.Key, owner.ID, index, storageQuery{Value: input})
+		result, err := store.searchStorage(ctx, private.Key, owner.ID, "", index, storageQuery{Value: input})
 		if err != nil {
 			t.Fatal(err)
 		}

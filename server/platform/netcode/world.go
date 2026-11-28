@@ -11,14 +11,15 @@ import (
 )
 
 const (
-	ProtocolVersion  = 1
-	MaxPacketBytes   = 64 * 1024
-	MaxActionPayload = 512
-	MaxTicketBytes   = 2048
-	MaxRoomNameBytes = 64
-	MaxSeatDataBytes = 16 * 1024
-	resumeTokenBytes = 32
-	MaxInitialBytes  = 16 << 20 // trusted room configuration and authored map data
+	ProtocolVersion        = 1
+	MaxPacketBytes         = 64 * 1024
+	MaxActionPayload       = 512
+	MaxActionResponseBytes = 512
+	MaxTicketBytes         = 2048
+	MaxRoomNameBytes       = 64
+	MaxSeatDataBytes       = 16 * 1024
+	resumeTokenBytes       = 32
+	MaxInitialBytes        = 16 << 20 // trusted room configuration and authored map data
 )
 
 type Tick uint64
@@ -144,6 +145,8 @@ type Frame struct {
 	Events []WorldEvent
 	// One decision for each Command, in input order. False reports a rule rejection.
 	CommandApplied []bool
+	// Optional replies in command order. An empty slice sends status-only receipts.
+	CommandResponses [][]byte `json:",omitempty"`
 	// One result for each RoomSignal, in input order. Results are never sent to peers.
 	SignalResults []RoomSignalResult `json:",omitempty"`
 	// Records are the current values of the world's gameplay state.
@@ -389,6 +392,16 @@ func normalizeFrame(frame Frame, input TickInput, config RoomConfig) (Frame, err
 		}
 	}
 	frame.CommandApplied = slices.Clone(frame.CommandApplied)
+	if len(frame.CommandResponses) != 0 && len(frame.CommandResponses) != len(input.Commands) {
+		return Frame{}, fmt.Errorf("wrong number of room action responses at tick %d", input.Tick)
+	}
+	frame.CommandResponses = slices.Clone(frame.CommandResponses)
+	for i, payload := range frame.CommandResponses {
+		if len(payload) > MaxActionResponseBytes {
+			return Frame{}, fmt.Errorf("room action response too large at tick %d", input.Tick)
+		}
+		frame.CommandResponses[i] = slices.Clone(payload)
+	}
 	if len(frame.SignalResults) != len(input.Signals) {
 		return Frame{}, fmt.Errorf("wrong number of room signal results at tick %d", input.Tick)
 	}

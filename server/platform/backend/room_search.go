@@ -132,8 +132,14 @@ func (r *Rooms) search(ctx context.Context, viewer string, query roomQuery) ([]R
 func (d *roomDirectory) search(ctx context.Context, user string, query roomQuery) ([]RoomView, error) {
 	const filled = `(CAST(r.snapshot->>'$.connected' AS SIGNED) + CAST(r.snapshot->>'$.reserved' AS SIGNED)
 		+ CAST(r.snapshot->>'$.reconnecting' AS SIGNED))`
-	statement := `SELECT r.snapshot` + liveRoom + ` AND r.parent_room_id IS NULL AND (r.unlisted = FALSE OR r.owner_id = ?)`
-	args := []any{user}
+	statement := `SELECT r.snapshot` + liveRoom + ` AND r.parent_room_id IS NULL`
+	var args []any
+	if user == "" {
+		statement += ` AND r.unlisted = FALSE`
+	} else {
+		statement += ` AND (r.unlisted = FALSE OR r.owner_id = ?)`
+		args = append(args, user)
+	}
 	if query.mode != "" {
 		statement += ` AND r.mode_key = ?`
 		args = append(args, query.mode)

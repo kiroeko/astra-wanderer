@@ -10,6 +10,7 @@ public sealed class GameClient : IDisposable
 {
     private const uint ProtocolVersion = 1;
     private const int MaxPayloadBytes = 512;
+    private const int MaxResponseBytes = 512;
     private readonly ClientOptions _options;
     private readonly MovementPredictor _movement;
     private RemoteTimeline _remote;
@@ -174,7 +175,21 @@ public sealed class GameClient : IDisposable
     }
 
     public bool TryQueueAction(uint kind, ReadOnlySpan<byte> payload, out ulong sequence) =>
-        TryQueueAction(kind, payload, predicted: false, out sequence);
+        TryQueueAction(kind, payload, predicted: false, reply: null, out sequence);
+
+    /// <summary>Queue a room action and wait independently for its authoritative receipt.</summary>
+    /// <remarks>Keep driving Update. Timeout or cancellation ends the wait; the queued action can still execute.</remarks>
+    public Task<ActionReceipt> RequestAsync(uint kind, ReadOnlyMemory<byte> payload, TimeSpan timeout,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (timeout <= TimeSpan.Zero || timeout.TotalMilliseconds > uint.MaxValue - 1)
+            throw new ArgumentOutOfRangeException(nameof(timeout));
+        var reply = new TaskCompletionSource<ActionReceipt>(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (!TryQueueAction(kind, payload.Span, predicted: false, reply, out _))
+            throw new InvalidOperationException("Unable to queue the room request.");
+        return reply.Task.WaitAsync(timeout, cancellationToken);
+    }
 
     /// <summary>Queue one mode-defined fixed-step sample. A full window returns false without allocating a sequence.</summary>
     public bool TryQueueStepInput(ulong clientTick, ReadOnlySpan<byte> payload, out ulong sequence)
@@ -185,9 +200,10 @@ public sealed class GameClient : IDisposable
 
     /// <summary>Start a local effect and reconcile it with the authoritative action receipt.</summary>
     public bool TryQueuePredictedAction(uint kind, ReadOnlySpan<byte> payload, out ulong sequence) =>
-        TryQueueAction(kind, payload, predicted: true, out sequence);
+        TryQueueAction(kind, payload, predicted: true, reply: null, out sequence);
 
-    private bool TryQueueAction(uint kind, ReadOnlySpan<byte> payload, bool predicted, out ulong sequence)
+    private bool TryQueueAction(uint kind, ReadOnlySpan<byte> payload, bool predicted, TaskCompletionSource<ActionReceipt>? reply,
+        out ulong sequence)
     {
         sequence = 0;
         if (State != ClientState.Active || kind == 0 || payload.Length > MaxPayloadBytes ||
@@ -203,7 +219,7 @@ public sealed class GameClient : IDisposable
             Payload = ByteString.CopyFrom(payload),
             View = _remote.CaptureView(),
         };
-        var pending = new PendingAction(sequence, kind, predicted, new Packet { Action = action }.ToByteArray());
+        var pending = new PendingAction(sequence, kind, predicted, new Packet { Action = action }.ToByteArray(), reply);
         _pending.Add(pending);
         ReportPrediction(pending, PredictionStatus.Pending);
         return true;
@@ -409,11 +425,16 @@ public sealed class GameClient : IDisposable
         var index = _pending.FindIndex(p => p.Sequence == result.Sequence);
         if (index < 0)
             return false;
-        if (result.Code is ResultCode.Unspecified or ResultCode.OutOfOrder)
+        if (result.Code is not (ResultCode.Applied or ResultCode.Rejected or ResultCode.Expired or ResultCode.AlreadyProcessed))
             throw new InvalidDataException($"Server rejected action sequence {result.Sequence}.");
-        _results.Add(new ActionReceipt(result.Sequence, result.Tick, result.Code));
+        if (result.Payload.Length > MaxResponseBytes ||
+            !result.Payload.IsEmpty && result.Code is not (ResultCode.Applied or ResultCode.Rejected))
+            throw new InvalidDataException("Invalid room action response payload.");
+        var receipt = new ActionReceipt(result.Sequence, result.Tick, result.Code) { Payload = result.Payload.Memory };
+        _results.Add(receipt);
         var pending = _pending[index];
         _pending.RemoveAt(index);
+        pending.Reply?.TrySetResult(receipt);
         ReportPrediction(pending, result.Code switch
         {
             ResultCode.Applied => PredictionStatus.Confirmed,
@@ -477,6 +498,8 @@ public sealed class GameClient : IDisposable
     {
         _stepInputs.Reset();
         var abandoned = _pending.FindAll(pending => pending.Predicted);
+        foreach (var pending in _pending)
+            pending.Reply?.TrySetCanceled();
         _pending.Clear();
         foreach (var pending in abandoned)
             ReportPrediction(pending, PredictionStatus.Uncertain);
@@ -488,12 +511,13 @@ public sealed class GameClient : IDisposable
             PredictionChanged?.Invoke(new ActionPrediction(pending.Sequence, pending.Kind, status));
     }
 
-    private sealed class PendingAction(ulong sequence, uint kind, bool predicted, byte[] packet)
+    private sealed class PendingAction(ulong sequence, uint kind, bool predicted, byte[] packet, TaskCompletionSource<ActionReceipt>? reply)
     {
         internal ulong Sequence { get; } = sequence;
         internal uint Kind { get; } = kind;
         internal bool Predicted { get; } = predicted;
         internal byte[] Packet { get; } = packet;
+        internal TaskCompletionSource<ActionReceipt>? Reply { get; } = reply;
         internal bool Sent { get; set; }
     }
 }

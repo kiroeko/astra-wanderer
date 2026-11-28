@@ -110,6 +110,8 @@ HTTP 使用 `/v1`。客户端注册 `POST /v1/accounts`，用 `POST /v1/sessions
 
 `POST /v1/rooms/join-or-create` 接受 `character_id`、`mode`、可选 `labels` 和用于新建房间的 `name`，返回普通入房票据。同组筛选请求跨节点协调，优先尝试符合标签的公开房，由房间宿主裁决实际空位和准入状态。找不到可用房时才创建。房内传送和持久世界有各自的进入流程。
 
+`GET /v1/rooms/live` 可用房间列表的筛选和分页参数订阅公开房。新连接先收 `rooms_snapshot`，再按顺序收含新增或变更房间、移除 ID 的 `rooms_patch`。排序变化时补发 `order`。服务端可用新的快照替换落后订阅的视图，改筛选或重连也会收到新快照。
+
 ### 邮箱找回
 
 在接收账号请求的节点启动配置中启用 `smtp.enabled`，设置 `smtp.address` 与 `smtp.from`。使用有认证的邮件中继时同时配置 `smtp.user` 和 `smtp.password` 或 `smtp.password_env`。邮件中继需要支持 STARTTLS，证书须受系统信任。两个客户端的登录界面都有「找回密码」。
@@ -151,6 +153,10 @@ HTTP 使用 `/v1`。客户端注册 `POST /v1/accounts`，用 `POST /v1/sessions
 从独立的 React 运营台登录，查看房间席位、tick 耗时和输入丢弃情况。版主可以管理账号封禁、踢出席位和移除聊天消息。运营可以管理房间准入、创建赛季、查看审计和排空节点。管理员还可以修改权限。使用管理员或运营账号的有效运营访问令牌可以访问 Prometheus 文本指标 `GET /metrics`。使用 `POST /v1/admin/node/drain` 停止该节点创建房间和接受新席位。停止进程时，`-drain` 给现有房间留出收尾时间，退出前重试已排队的奖励。部署说明见 [运营台 README](../admin/README.md)。
 
 运营权限可以从账号详情查看角色存档、余额、背包、最近的战斗奖励收据和分页资产流水。管理员可按工单号向角色补发金币或物品。请求携带 `Idempotency-Key`，同一角色的同一工单和内容返回原收据，修改内容会产生冲突。补发和成功审计在同一事务提交。补发收据可以在角色流水和审计中查询。
+
+`GET /v1/admin/audit` 支持按 `actor_id`、`action`、`target` 及 RFC 3339 时间区间 `from`、`until` 筛选。结果按审计 ID 降序排列，下一页用末条 ID 作为 `before`，`limit` 最多 100。
+
+运营可读写 `/v1/admin/accounts/{account}/notes`。新备注用 POST 提交 `body` 与 `Idempotency-Key`。备注仍存在时，同一请求重发返回原备注。GET 按新到旧分页，DELETE `/v1/admin/accounts/{account}/notes/{note}` 删除备注内容并保留请求键，旧重试会收到冲突。写入和删除与审计同事务提交，审计只保存备注 ID。
 
 ### 房间 tick 耗时分位数
 
