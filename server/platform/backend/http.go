@@ -215,6 +215,7 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 	api.registerHostRoutes()
 	api.registerRoomSignalRoute()
 	api.registerLiveRoutes()
+	api.registerStreamRoutes()
 	api.registerStorageRoutes()
 	api.registerSaveSlotRoutes()
 	api.registerConfigRoutes()

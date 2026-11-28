@@ -131,6 +131,11 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 			FROM account_email_verifications LIMIT 0`},
 		{"chat channel presence", `SELECT channel_scope, channel_key, session_id, presence_id, owner_id, access_hash,
 			binding, character_id, hidden, expires_at FROM chat_channel_presence LIMIT 0`},
+		{"realtime streams", `SELECT s.kind, s.stream_key, s.expires_at, s.reliable_sequence, s.latest_sequence,
+			s.publish_second, s.published_in_second, a.account_id, p.session_id, p.presence_id, p.connection_id, p.status,
+			p.hidden, p.access_hash, p.joined_sequence, p.expires_at, m.reliable, m.sequence, m.kind, m.is_binary,
+			m.recipients, m.payload, m.expires_at FROM realtime_streams s LEFT JOIN realtime_stream_accounts a ON a.stream_id = s.id
+			LEFT JOIN realtime_stream_members p ON p.stream_id = s.id LEFT JOIN realtime_stream_messages m ON m.stream_id = s.id LIMIT 0`},
 		{"operator invitations", `SELECT username, email, id, inviter_id, display_name, role, template_key, template_revision, mfa_required,
 			token_hash, expires_at FROM operator_invitations LIMIT 0`},
 		{"scoreboards", `SELECT b.id, b.board_key, b.name, b.sort_order, b.score_rule, b.created_at, b.reset_seconds,
