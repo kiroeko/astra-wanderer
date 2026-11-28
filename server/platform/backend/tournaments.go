@@ -27,16 +27,17 @@ type Tournament struct {
 	SeriesID     string     `json:"series_id,omitempty"`
 	Winner       string     `json:"winner,omitempty"`
 	SettledAt    *time.Time `json:"settled_at,omitempty"`
+	CanceledAt   *time.Time `json:"canceled_at,omitempty"`
 	EntrantCount uint64     `json:"entrant_count"`
 }
 
 const tournamentColumns = `id, mode_key, name, starts_at, ends_at, reward_gold, reward_item, reward_qty,
-	COALESCE(series_id, ''), COALESCE(winner_id, ''), settled_at, max_entrants, max_attempts, entrant_count`
+	COALESCE(series_id, ''), COALESCE(winner_id, ''), settled_at, canceled_at, max_entrants, max_attempts, entrant_count`
 
 func scanTournament(row rowScanner) (Tournament, error) {
 	var t Tournament
 	err := row.Scan(&t.ID, &t.Mode, &t.Name, &t.StartsAt, &t.EndsAt,
-		&t.RewardGold, &t.RewardItem.Key, &t.RewardItem.Quantity, &t.SeriesID, &t.Winner, &t.SettledAt,
+		&t.RewardGold, &t.RewardItem.Key, &t.RewardItem.Quantity, &t.SeriesID, &t.Winner, &t.SettledAt, &t.CanceledAt,
 		&t.MaxEntrants, &t.MaxAttempts, &t.EntrantCount)
 	if IsMissing(err) {
 		return Tournament{}, ErrNotFound
@@ -85,6 +86,9 @@ func (s *Store) enterTournament(ctx context.Context, tournament, account, charac
 			FROM tournaments WHERE id = $1 FOR UPDATE`, tournament))
 		if err != nil {
 			return struct{}{}, err
+		}
+		if instance.CanceledAt != nil {
+			return struct{}{}, ErrTournamentCanceled
 		}
 		var now time.Time
 		if err := tx.QueryRowContext(ctx, `SELECT statement_timestamp()`).Scan(&now); err != nil {
@@ -146,7 +150,7 @@ func scanTournamentRank(row rowScanner, maxAttempts uint32) (TournamentRank, err
 // Scoring and settlement both lock the tournament before its characters.
 func eligibleTournaments(ctx context.Context, tx *sql.Tx, mode string, occurredAt time.Time) ([]tournamentAttemptTarget, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT id, max_attempts FROM tournaments WHERE mode_key = $1 AND starts_at <= $2 AND ends_at > $3
-		AND settled_at IS NULL ORDER BY id FOR SHARE`, mode, occurredAt, occurredAt)
+		AND settled_at IS NULL AND canceled_at IS NULL ORDER BY id FOR SHARE`, mode, occurredAt, occurredAt)
 	if err != nil {
 		return nil, err
 	}
@@ -177,7 +181,8 @@ func readTournamentIDs(rows *sql.Rows) ([]string, error) {
 
 func (s *Store) settleTournaments(ctx context.Context) error {
 	materialization := s.materializeDueTournamentSeries(ctx)
-	rows, err := s.db.QueryContext(ctx, `SELECT id FROM tournaments WHERE settled_at IS NULL AND ends_at <= statement_timestamp() - INTERVAL '5 seconds'
+	rows, err := s.db.QueryContext(ctx, `SELECT id FROM tournaments WHERE settled_at IS NULL AND canceled_at IS NULL
+		AND ends_at <= statement_timestamp() - INTERVAL '5 seconds'
 		ORDER BY ends_at, id LIMIT 16`)
 	if err != nil {
 		return errors.Join(materialization, err)
@@ -196,7 +201,7 @@ func (s *Store) settleTournament(ctx context.Context, id string) error {
 	_, err := InTx(ctx, s, func(tx *sql.Tx) (struct{}, error) {
 		t, err := scanTournament(tx.QueryRowContext(ctx, `SELECT `+tournamentColumns+` FROM tournaments WHERE id = $1
 			AND ends_at <= statement_timestamp() - INTERVAL '5 seconds' FOR UPDATE`, id))
-		if err != nil || t.SettledAt != nil {
+		if err != nil || t.SettledAt != nil || t.CanceledAt != nil {
 			return struct{}{}, err
 		}
 		var pending bool
@@ -245,6 +250,7 @@ func payTournament(ctx context.Context, tx *sql.Tx, t Tournament, winner string)
 }
 
 func (a *API) registerTournamentRoutes() {
+	a.registerTournamentCancellationRoute()
 	a.registerTournamentSeriesRoutes()
 	a.registerTournamentAttemptRoutes()
 	a.Protect("GET /v1/tournaments", a.listPlayerTournaments)

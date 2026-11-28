@@ -94,7 +94,7 @@ function TournamentDirectory({ page, pager, selected, choose }) {
   return <><PageStatus page={page} />{page.data && <>
     <Table headers={['赛事', '开赛时间', '结束时间', '报名', '操作']} rows={(page.data.tournaments ?? []).map((tournament) => <tr
       key={tournament.id} className={tournament.id === selected?.id ? 'selected' : undefined}>
-      <td><b>{tournament.name}</b><small className="mono">{tournament.mode}</small></td><td>{formatTime(tournament.starts_at)}</td>
+      <td><b>{tournament.name}</b><small className="mono">{tournament.mode}{tournament.canceled_at ? ' · 已取消' : ''}</small></td><td>{formatTime(tournament.starts_at)}</td>
       <td>{formatTime(tournament.ends_at)}</td><td>{tournament.entrant_count}</td>
       <td><button className="secondary" onClick={() => choose(tournament)} aria-label={`查看赛事榜 ${tournament.name}`}>查看榜单</button></td>
     </tr>)} />

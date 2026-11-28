@@ -51,6 +51,14 @@
 
 目录返回 `tournaments` 和 `next_cursor`。续页传入 `after`，保留玩法和日期条件。日期采用 RFC 3339，开始时间必须早于 `starts_before`，结束时间必须晚于 `ends_after`。两类榜单返回 `ranks`，每页可设 1 至 100 名。榜首页通过 `next_cursor` 续读。角色附近的页可以向两个方向阅读，首读以指定角色为中心，靠近榜首或榜尾时尽量填满。成绩同分时按角色 ID 排序。所有榜单游标绑定赛期与入口，附近游标还绑定锚点。边界成绩被更正或隐藏时需重新读取。批查保留绝对名次，省略未公开成绩，重复 ID 合并。[跨宿主回归](../../server/platform/backend/tournaments_around_postgres_test.go)
 
+## 提前取消
+
+从运营台「活动赛事」选择一场未结算的赛事，可在开赛前、比赛期间或到期等待结算时取消。HTTP 使用 `POST /v1/admin/tournaments/{id}/cancel`，要求 `tournaments.write`、`Idempotency-Key` 及 `{"reason":"取消原因"}`。成功返回 `id` 和 PostgreSQL 记录的 `canceled_at`，操作与审计和回执同事务提交。同一操作者以相同请求键及内容重试会取回原回执。新请求取消已取消实例返回 `409 tournament_canceled`，已结算实例返回 `409 tournament_settled`。可信调用方可用 `Store.CancelTournament(ctx, id, reason)`，重复调用取回原取消记录。
+
+取消按赛事实例生效。原计划时间、报名、分数、已用次数和审计保留，目录和 SDK 的 `canceled_at` 表示该实例已取消。历史榜继续可查。周期赛事从下一个计划实例继续举办，补跑时仍使用原取消实例。取消的实例停止新报名、当期计分、尝试次数补发和运营名次修改。已成功的收据仍可重试。尚未入库的房间结果可继续发放常规对局奖励和记入模式或赛季胜场。
+
+取消与冠军结算由同一实例行锁裁决。先提交取消时，之后不发冠军奖励。先完成结算时，冠军、资产与通知由已提交的结算保留。未完成的开放或结束回调不再调度。正在运行的回调在提交前检查实例状态，若取消先提交，回调事务整体回滚。已提交的回调和其效果保留。回调中需要发送外部消息时，应沿用事务内写入待发送记录的规则。[跨宿主回归](../../server/platform/backend/tournaments_cancel_postgres_test.go)
+
 ## 运营排行管理
 
 从运营台「榜单 → 赛事榜」选择单次或周期实例。`GET /v1/admin/rankings/tournaments?after=&limit=32` 按开始时间和实例 ID 倒序，续页用 `next_cursor`。`GET /v1/admin/tournaments/{id}/rankings?character_id=&after=&limit=50` 查看公开成绩、已用次数、补发次数和资格状态。公开成绩排在前面，取消资格和历史隐藏的记录保留且没有名次。指定角色时省略 `after`。两个入口都使用 `rankings.read`。

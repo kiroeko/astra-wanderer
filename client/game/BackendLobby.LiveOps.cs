@@ -19,7 +19,7 @@ public partial class BackendLobby
         _approveApplication = null!, _rejectApplication = null!, _moreMyApplications = null!, _moreReviewApplications = null!,
         _toggleGuildApproval = null!, _clearGuildApprovals = null!;
     private ItemList _eventRanks = null!;
-    private Button _moreEvents = null!, _moreEventRanks = null!;
+    private Button _moreEvents = null!, _moreEventRanks = null!, _enterTournament = null!;
     private BackendGuild? _guild;
     private BackendGuild[] _guilds = [];
     private (string Search, string Language, bool? Open) _guildFilter = ("", "", null);
@@ -328,15 +328,16 @@ public partial class BackendLobby
         _eventChoices.ItemSelected += _ => Run(RefreshTournamentBoardAsync);
         _moreEvents = AddControlButton(row, "更早赛程", () => Run(LoadMoreTournamentsAsync), "MoreTournaments");
         _moreEvents.Disabled = true;
-        AddControlButton(row, "报名所选角色", () => Run(async stop =>
+        _enterTournament = AddControlButton(row, "报名所选角色", () => Run(async stop =>
         {
             var character = _roomCommunity?.CharacterId ?? SelectedCharacter()?.Id;
-            if (character is null || Picked(_eventChoices, _tournaments) is not { } campaign)
+            if (character is null || Picked(_eventChoices, _tournaments) is not { CanceledAt: null } campaign)
                 return;
             await _backend!.EnterTournamentAsync(campaign.Id, character, stop);
             _message.Text = "已报名赛事。";
             await RefreshTournamentBoardAsync(stop);
         }), "EnterTournament");
+        _enterTournament.Disabled = true;
         _eventRanks = new ItemList { Name = "TournamentLeaderboard", SizeFlagsVertical = SizeFlags.ExpandFill };
         tab.AddChild(_eventRanks);
         _moreEventRanks = AddControlButton(AddRow(tab), "更多名次", () => Run(LoadMoreTournamentRanksAsync), "MoreTournamentRanks");
@@ -359,12 +360,14 @@ public partial class BackendLobby
         _tournamentNext = page.NextCursor;
         _tournaments = append ? [.. _tournaments, .. page.Tournaments] : page.Tournaments;
         _moreEvents.Disabled = _tournamentNext is null;
-        SetOptions(_eventChoices, _tournaments.Select(t => $"{t.Name} · {t.EndsAt.LocalDateTime:g} 截止"),
+        SetOptions(_eventChoices, _tournaments.Select(t => t.CanceledAt is not null ? $"{t.Name} · 已取消" :
+                $"{t.Name} · {t.EndsAt.LocalDateTime:g} 截止"),
             Array.FindIndex(_tournaments, t => t.Id == selected), "暂无赛事");
     }
 
     private async Task RefreshTournamentBoardAsync(CancellationToken stop)
     {
+        _enterTournament.Disabled = Picked(_eventChoices, _tournaments) is not { CanceledAt: null };
         _eventRanks.Clear();
         _tournamentRankNext = null;
         _moreEventRanks.Disabled = true;

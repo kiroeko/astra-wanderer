@@ -10,6 +10,8 @@ const messages = {
   room_locked: '节点正在排空，房间暂停接收新玩家。',
   host_unavailable: '房间宿主暂时不可用。',
   conflict: '请求与现有记录冲突，请核对当前状态。',
+  tournament_canceled: '赛事已取消。',
+  tournament_settled: '赛事已结算。',
   busy: '请求较多，请稍后再试。',
   account_export_too_large: '账号数据超出单次导出的大小上限。',
   storage_import_too_large: '存档文件超出单次导入的大小或行数上限。',

@@ -16,7 +16,7 @@ public sealed record BackendGuildBan(string AccountId, string? DisplayName, Date
 public sealed record BackendGuildBanPage(BackendGuildBan[] Bans, string? NextCursor);
 public sealed record BackendTournament(string Id, string Mode, string Name, DateTimeOffset StartsAt, DateTimeOffset EndsAt,
     long RewardGold, BackendItem RewardItem, string? Winner, DateTimeOffset? SettledAt, string? SeriesId,
-    uint MaxEntrants, uint MaxAttempts, ulong EntrantCount);
+    uint MaxEntrants, uint MaxAttempts, ulong EntrantCount, DateTimeOffset? CanceledAt = null);
 public sealed record BackendTournamentRank(string CharacterId, string Name, ulong Wins, ulong Rank,
     ulong AttemptsUsed, ulong MaxAttempts, uint ExtraAttempts);
 public sealed record BackendTournamentRankPage(BackendTournamentRank[] Ranks, string? PrevCursor, string? NextCursor);

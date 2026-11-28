@@ -126,7 +126,7 @@ func (s *Store) operatorTournamentRanks(ctx context.Context, tournament, charact
 }
 
 func tournamentRankEditable(ctx context.Context, tx *sql.Tx, instance Tournament) (bool, error) {
-	if instance.SettledAt != nil {
+	if instance.SettledAt != nil || instance.CanceledAt != nil {
 		return false, nil
 	}
 	var editable bool
@@ -212,6 +212,9 @@ func updateTournamentRank(ctx context.Context, tx *sql.Tx, tournament, character
 	instance, err := scanTournament(tx.QueryRowContext(ctx, `SELECT `+tournamentColumns+` FROM tournaments WHERE id = $1 FOR SHARE`, tournament))
 	if err != nil {
 		return err
+	}
+	if instance.CanceledAt != nil {
+		return ErrTournamentCanceled
 	}
 	var attempts uint64
 	var currentRevision int64

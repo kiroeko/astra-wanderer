@@ -132,6 +132,9 @@ func (s *Store) changeTournamentAllowance(ctx context.Context, tournament, chara
 		if !IsMissing(err) {
 			return TournamentAllowance{}, err
 		}
+		if instance.CanceledAt != nil {
+			return TournamentAllowance{}, ErrTournamentCanceled
+		}
 		var now time.Time
 		if err := tx.QueryRowContext(ctx, `SELECT statement_timestamp()`).Scan(&now); err != nil {
 			return TournamentAllowance{}, err

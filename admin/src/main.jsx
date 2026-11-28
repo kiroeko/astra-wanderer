@@ -476,7 +476,7 @@ function tournamentLimits(fields) {
 
 function TournamentAttemptGrant({ tournaments, action }) {
   const now = Date.now();
-  const eligible = tournaments.filter((item) => item.max_attempts > 0 && !item.settled_at &&
+  const eligible = tournaments.filter((item) => item.max_attempts > 0 && !item.settled_at && !item.canceled_at &&
     Date.parse(item.starts_at) <= now && Date.parse(item.ends_at) > now);
   if (eligible.length === 0) return null;
   return <Card title="补充赛事计分次数"><form className="season-form" onSubmit={(event) => {
@@ -495,7 +495,18 @@ function TournamentAttemptGrant({ tournaments, action }) {
   </form></Card>;
 }
 
-function TournamentSeries({ series, modes, writable, action, api }) {
+function tournamentStatus(tournament) {
+  return tournament.canceled_at ? <><Badge>已取消</Badge><small>{formatTime(tournament.canceled_at)}</small></> :
+    tournament.settled_at ? formatTime(tournament.settled_at) : '待结算';
+}
+
+function TournamentCancelButton({ tournament, writable, select }) {
+  return writable && !tournament.settled_at && !tournament.canceled_at ?
+    <button type="button" className="secondary" onClick={() => select(tournament)}
+      aria-label={`取消赛事 ${tournament.name}`}>取消赛事</button> : null;
+}
+
+function TournamentSeries({ series, modes, writable, action, api, selectCancellation, canceled }) {
   const [schedule, setSchedule] = useState('fixed');
   const [selected, setSelected] = useState('');
   const [history, setHistory] = useState(null);
@@ -512,6 +523,11 @@ function TournamentSeries({ series, modes, writable, action, api }) {
       .catch((failure) => { if (active) setHistoryError(failure.message); });
     return () => { active = false; };
   }, [api, selected, instancesPath]);
+
+  useEffect(() => {
+    if (canceled) setHistory((current) => current && { ...current, instances: current.instances.map((instance) =>
+      instance.id === canceled.id ? { ...instance, canceled_at: canceled.canceled_at } : instance) });
+  }, [canceled]);
 
   async function older() {
     if (loadingOlder || !history?.next_before) return;
@@ -548,9 +564,10 @@ function TournamentSeries({ series, modes, writable, action, api }) {
       <td><button className="secondary" onClick={() => setSelected(item.key)}>查看赛事</button></td></tr>)} /></Card>
     {selected && <Card title={`${history?.series.name || selected}的各期赛事`} action={<button className="secondary" onClick={() => setSelected('')}>关闭</button>}>
       {historyError && <p className="details notice error" role="alert">{historyError}</p>}
-      {history ? <Table headers={['开始', '结束', '结算', '优胜角色']} rows={history.instances.map((item) =>
+      {history ? <Table headers={['开始', '结束', '状态', '优胜角色', ...(writable ? ['操作'] : [])]} rows={history.instances.map((item) =>
         <tr key={item.id}><td>{formatTime(item.starts_at)}</td><td>{formatTime(item.ends_at)}</td>
-          <td>{item.settled_at ? formatTime(item.settled_at) : '待结算'}</td><td className="mono">{item.winner || '—'}</td></tr>)} /> :
+          <td>{tournamentStatus(item)}</td><td className="mono">{item.winner || '—'}</td>
+          {writable && <td><TournamentCancelButton tournament={item} writable={writable} select={selectCancellation} /></td>}</tr>)} /> :
         !historyError && <p className="details" role="status">正在读取各期赛事…</p>}
       {history?.next_before && <div className="details"><button className="secondary" disabled={loadingOlder} onClick={older}>加载更早的赛事</button></div>}
     </Card>}
@@ -575,12 +592,36 @@ function TournamentSeries({ series, modes, writable, action, api }) {
 }
 
 function Tournaments({ tournaments, series, modes, writable, action, api }) {
+  const [cancellation, setCancellation] = useState(null);
+  const [canceled, setCanceled] = useState(null);
+  const cancellationReason = useRef(null);
+  useEffect(() => {
+    if (cancellation) cancellationReason.current?.focus();
+  }, [cancellation]);
   const ranked = modes.filter((mode) => mode.ranked);
-  return <><Card title="赛事安排"><Table headers={['赛事', '玩法', '开赛时间', '结束时间', '报名', '每角色次数', '结算', '优胜角色']} rows={tournaments.map((tournament) =>
+  const current = tournaments.map((tournament) => tournament.id === canceled?.id ?
+    { ...tournament, canceled_at: canceled.canceled_at } : tournament);
+  return <>{cancellation && writable && <Card title="取消赛事确认" action={<button className="secondary"
+    onClick={() => setCancellation(null)}>返回</button>}><form className="season-form" key={cancellation.id} onSubmit={(event) => {
+    event.preventDefault();
+    const reason = String(new FormData(event.currentTarget).get('reason')).trim();
+    if (!reason) return;
+    action({ title: '取消赛事', target: `${cancellation.name} · ${formatTime(cancellation.starts_at)}`,
+      path: `/v1/admin/tournaments/${encoded(cancellation.id)}/cancel`, method: 'POST',
+      body: { reason }, requestKey: crypto.randomUUID(), destructive: true,
+      onSuccess: (receipt) => { setCanceled(receipt); setCancellation(null); return '赛事已取消。'; } });
+  }}><p>{cancellation.name} · {formatTime(cancellation.starts_at)}</p>
+    <p>取消会停止报名、计分和未完成的结算。历史成绩保留。</p>
+    <label>取消原因<input ref={cancellationReason} name="reason" maxLength="160" required /></label>
+    <button className="danger">核对取消</button>
+  </form></Card>}
+  <Card title="赛事安排"><Table headers={['赛事', '玩法', '开赛时间', '结束时间', '报名', '每角色次数', '状态', '优胜角色',
+    ...(writable ? ['操作'] : [])]} rows={current.map((tournament) =>
     <tr key={tournament.id}><td>{tournament.name}{tournament.series_id && <small>{series.find((item) => item.id === tournament.series_id)?.key || '周期赛事'}</small>}</td><td>{tournament.mode}</td><td>{formatTime(tournament.starts_at)}</td>
       <td>{formatTime(tournament.ends_at)}</td><td>{tournament.entrant_count} / {tournament.max_entrants || '不限'}</td>
-      <td>{tournament.max_attempts || '不限'}</td><td>{tournament.settled_at ? formatTime(tournament.settled_at) : '待结算'}</td>
-      <td className="mono">{tournament.winner || '—'}</td></tr>)} /></Card>
+      <td>{tournament.max_attempts || '不限'}</td><td>{tournamentStatus(tournament)}</td>
+      <td className="mono">{tournament.winner || '—'}</td>
+      {writable && <td><TournamentCancelButton tournament={tournament} writable={writable} select={setCancellation} /></td>}</tr>)} /></Card>
     {writable && ranked.length > 0 && <Card title="创建赛事"><form className="season-form" onSubmit={(event) => {
       event.preventDefault();
       const fields = new FormData(event.currentTarget);
@@ -596,8 +637,9 @@ function Tournaments({ tournaments, series, modes, writable, action, api }) {
       <label>冠军金币<input name="gold" type="number" min="1" max="1000000" defaultValue="100" required /></label>
       <TournamentLimitFields />
       <button className="primary">创建赛事</button></form></Card>}
-    <TournamentSeries series={series} modes={ranked} writable={writable} action={action} api={api} />
-    {writable && <TournamentAttemptGrant tournaments={tournaments} action={action} />}</>;
+    <TournamentSeries series={series} modes={ranked} writable={writable} action={action} api={api}
+      selectCancellation={setCancellation} canceled={canceled} />
+    {writable && <TournamentAttemptGrant tournaments={current} action={action} />}</>;
 }
 
 const templatesPath = '/v1/admin/acl/templates';
