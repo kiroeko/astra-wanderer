@@ -8,6 +8,7 @@ const actions = {
   ban: '封禁账号', remove_ban: '解除封禁', change_role: '更改权限', kick: '移除席位', close_room: '关闭房间',
   inspect_account_relations: '查看账号关系', remove_account_relation: '移除账号关系',
   add_account_note: '添加客服备注', remove_account_note: '删除客服备注',
+  invoke_operation: '调用已登记接口',
   room_admission: '调整房间准入', drain_node: '排空节点', remove_chat_batch: '移除聊天消息', purge_chat_range: '按时间清理聊天消息',
   start_host_cpu_profile: '开始宿主 CPU 采样', stop_host_cpu_profile: '停止宿主 CPU 采样', download_host_cpu_profile: '下载宿主 CPU 采样文件',
   create_season: '创建赛季', grant_assets: '补发资产', publish_config: '发布业务配置', set_runtime_setting: '更新运行设置',

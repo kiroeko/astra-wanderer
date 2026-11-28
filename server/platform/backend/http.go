@@ -52,6 +52,8 @@ type APIOptions struct {
 	Collections         []StorageCollection
 	Platforms           []PlatformConfig
 	Events              *PlatformEvents
+	Operations          []Operation
+	OperationHooks      []OperationHook
 	ScoreboardResets    *ScoreboardResetDispatcher
 	TournamentLifecycle *TournamentLifecycleDispatcher
 	HostStartup         HostStartupConfig
@@ -88,6 +90,7 @@ type API struct {
 	live                      *liveHub
 	liveBus                   LiveWakeBus
 	events                    *PlatformEvents
+	operations                operationRegistry
 	scoreboardResets          *ScoreboardResetDispatcher
 	tournamentLifecycle       *TournamentLifecycleDispatcher
 	hostStartup               HostStartupConfig
@@ -169,6 +172,9 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 		}
 		template.Initial = slices.Clone(template.Initial)
 		api.templates[template.Key] = template
+	}
+	if err := api.registerOperations(options.Operations, options.OperationHooks); err != nil {
+		return nil, err
 	}
 	for _, collection := range options.Collections {
 		if _, exists := api.collections[collection.Key]; exists || !ValidKey(collection.Key, 48) {
@@ -437,25 +443,6 @@ func (a *API) registerAccountRoutes() {
 			return err
 		}
 		writeJSON(w, http.StatusOK, characters)
-		return nil
-	})
-	a.Protect("POST /v1/characters", func(w http.ResponseWriter, r *http.Request, user Identity) error {
-		var input struct {
-			Name     string `json:"name"`
-			Template string `json:"template"`
-		}
-		if err := ReadJSON(w, r, &input); err != nil {
-			return err
-		}
-		template, found := a.templates[input.Template]
-		if !found {
-			return ErrInvalid
-		}
-		character, err := a.store.CreateCharacter(r.Context(), user.ID, input.Name, template.Key, template.Initial)
-		if err != nil {
-			return err
-		}
-		writeJSON(w, http.StatusCreated, character)
 		return nil
 	})
 }

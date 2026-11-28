@@ -265,7 +265,8 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 		}
 		host.PublicAPI = scheme + listener.Addr().String()
 	}
-	if _, enabled := settings.catalog.Configs["farm"]; enabled {
+	_, farmEnabled := settings.catalog.Configs["farm"]
+	if farmEnabled {
 		if err := game.RegisterFarmConfig(startup, store); err != nil {
 			return err
 		}
@@ -319,6 +320,7 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 		ExportGameData: game.ExportAccountData, ImportGameData: game.PrepareAccountImportData, PurgeGameData: game.PurgeAccountData,
 		AssetEvidence: game.CheckAssetReconciliation,
 		OperatorMFA:   services.operatorMFA,
+		Operations:    gameService.Operations(farmEnabled),
 		LiveBus:       liveBus,
 		HostStartup: backend.HostStartupConfig{Source: configSource, FormatVersion: settings.Version,
 			HTTPBind: listener.Addr().(*net.TCPAddr).AddrPort(), UDPBind: room.udpBind,

@@ -35,7 +35,8 @@ var operatorRules = map[string]Role{
 	"storage.read": Operator, "storage.write": Admin, "storage.delete": Admin,
 	"announcements.read": Operator, "announcements.send": Admin,
 	"notifications.read": Operator, "notifications.delete": Admin,
-	"acl.manage": Admin,
+	"acl.manage":             Admin,
+	operationsReadPermission: Operator, operationsInvokePermission: Operator,
 }
 
 var operatorRuleKeys = slices.Sorted(maps.Keys(operatorRules))

@@ -7,20 +7,9 @@ import (
 )
 
 func (a *API) registerSaveSlotRoutes() {
-	a.Protect("GET /v1/save-slots", a.listAccountSaveSlots)
 	a.Protect("GET /v1/save-slots/{slot}", a.readAccountSaveSlot)
 	a.Protect("PUT /v1/save-slots/{slot}", a.putAccountSaveSlot)
 	a.Protect("DELETE /v1/save-slots/{slot}", a.deleteAccountSaveSlot)
-}
-
-func (a *API) listAccountSaveSlots(w http.ResponseWriter, r *http.Request, user Identity) error {
-	if r.URL.RawQuery != "" {
-		return ErrInvalid
-	}
-	slots, err := a.store.ListSaveSlots(r.Context(), user.ID)
-	return Respond(w, struct {
-		Slots []SaveSlotMetadata `json:"slots"`
-	}{Slots: slots}, err)
 }
 
 func (a *API) readAccountSaveSlot(w http.ResponseWriter, r *http.Request, user Identity) error {

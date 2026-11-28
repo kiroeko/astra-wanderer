@@ -13,6 +13,7 @@ import { OperatorAudit } from './OperatorAudit.jsx';
 import { Badge, Card, formatTime, roleLevel, roleName, Table } from './OperatorUI.jsx';
 import { AnnouncementsPanel, NotificationsPanel } from './OperatorNotices.jsx';
 import { OperatorGuilds } from './OperatorGuilds.jsx';
+import { OperatorOperations } from './OperatorOperations.jsx';
 import { OperatorPurchases } from './OperatorPurchases.jsx';
 import { OperatorRankings } from './OperatorRankings.jsx';
 import { OperatorSegments } from './OperatorSegments.jsx';
@@ -35,6 +36,7 @@ const navigation = [
   ['host-config', '宿主配置', Server, ['hosts.config']],
   ['host-resources', '宿主资源', Activity, ['metrics.read']],
   ['match-queues', '匹配队列', Activity, ['metrics.read']],
+  ['operations', '接口操作', ClipboardList, ['operations.read']],
   ['audit', '审计记录', ClipboardList, ['audit.read']], ['acl', '权限模板', ShieldCheck, ['acl.manage']],
   ['staff', '运营人员', Users, ['staff.manage']],
 ];
@@ -718,6 +720,7 @@ const permissionNames = {
   'announcements.read': '查看运营公告', 'announcements.send': '发布运营公告',
   'notifications.read': '查看玩家通知', 'notifications.delete': '删除玩家通知',
   'purchases.read': '查询渠道订单',
+  'operations.read': '查看接口目录', 'operations.invoke': '调用已授权的只读接口',
   'rankings.read': '查看榜单', 'rankings.write': '创建榜单和修正成绩', 'rankings.delete': '移除榜单和取消参赛资格',
   'guilds.read': '查看公会及成员', 'guilds.write': '修改公会与成员', 'guilds.delete': '强制解散公会', 'guilds.export': '导出公会及成员',
 };
@@ -952,6 +955,7 @@ function Console({ session, logout, api }) {
         {tab === 'host-resources' && <HostResources api={api} canPlace={can('nodes.placement')} canProfile={can('hosts.profile')}
           action={openConfirmation} refreshKey={assetRefresh} />}
         {tab === 'match-queues' && <MatchQueues api={api} />}
+        {tab === 'operations' && <OperatorOperations api={api} refreshKey={assetRefresh} />}
         {tab === 'audit' && <OperatorAudit api={api} refreshKey={assetRefresh} open={setDetails} />}
         {tab === 'acl' && <AccessTemplates page={templatePage} action={openConfirmation} more={moreTemplates} />}
         {tab === 'staff' && <StaffPanel members={staff} invites={invitations} templates={templatePage.templates}

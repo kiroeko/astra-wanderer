@@ -148,10 +148,7 @@ func (s *Service) applyFarmAction(ctx context.Context, tx *sql.Tx, world backend
 		if err != nil {
 			return FarmReceipt{}, nil, err
 		}
-		var rules struct {
-			// JSON Schema permits exactly integral JSON numbers such as 2.0.
-			TurnipQuantity float64 `json:"turnip_quantity"`
-		}
+		var rules farmHarvestRules
 		if err := json.Unmarshal(release.Value, &rules); err != nil {
 			return FarmReceipt{}, nil, err
 		}
