@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
   Activity, BellRing, CalendarDays, CircleAlert, ClipboardList, Compass, Database, Inbox, LayoutDashboard, LogOut,
-  Flag, ListFilter, Megaphone, MessageSquare, ReceiptText, RefreshCw, Search, Server, ShieldCheck, SlidersHorizontal, Swords, Trophy, Users, X,
+  Flag, ListFilter, Megaphone, MessageSquare, ReceiptText, RefreshCw, Server, ShieldCheck, SlidersHorizontal, Swords, Trophy, Users, X,
 } from 'lucide-react';
 import { useOperatorSession } from './api.js';
 import { ChatReview } from './ChatReview.jsx';
@@ -17,7 +17,7 @@ import { OperatorOperations } from './OperatorOperations.jsx';
 import { OperatorPurchases } from './OperatorPurchases.jsx';
 import { OperatorRankings } from './OperatorRankings.jsx';
 import { OperatorSegments } from './OperatorSegments.jsx';
-import { RoomInspection } from './RoomInspection.jsx';
+import { OperatorRoomDirectory, RoomStatus, SeatMeter } from './OperatorRoomDirectory.jsx';
 import { StoragePanel } from './StoragePanel.jsx';
 import './style.css';
 
@@ -168,37 +168,6 @@ function PasswordRecovery({ invitation, request, reset, close, finish, switchToO
   </div>;
 }
 
-function RoomStatus({ room }) {
-  return room.failure ? <Badge tone="red">失败</Badge> : room.accepting ? <Badge tone="green">开放</Badge> : <Badge tone="amber">已锁定</Badge>;
-}
-
-function SeatMeter({ room }) {
-  const used = room.connected + room.reserved + room.reconnecting;
-  return <div className="seat-meter"><progress max={room.capacity} value={used} aria-label="席位使用量" /><span>{used} / {room.capacity}</span></div>;
-}
-
-function RegionHotspots({ region }) {
-  const [ranking, setRanking] = useState('subscribed_hot_cells');
-  return <section aria-label="空间热点">
-    <div className="card-heading"><h2>空间热点</h2>
-      <select aria-label="热点排序" value={ranking} onChange={(event) => setRanking(event.target.value)}>
-        <option value="subscribed_hot_cells">按订阅人数</option><option value="hot_cells">按所在格人数</option>
-      </select>
-    </div>
-    <div className="details">
-      <dl className="key-values"><div><dt>采样 tick</dt><dd>{region.tick}</dd></div>
-        <div><dt>活跃区块</dt><dd>{region.active_chunks}</dd></div>
-        <div><dt>待发分片席位</dt><dd>{region.transferring_seats} / {region.connected_seats}</dd></div>
-        <div><dt>近 {region.window_ticks} tick 入队</dt><dd>{(region.patch_bytes / 1024).toFixed(1)} KiB</dd></div>
-        <div><dt>背压席位 tick</dt><dd>{region.backpressured_seat_ticks}</dd></div></dl>
-    </div>
-    <Table headers={['空间 / 格坐标', '玩家', '订阅', '记录', '事件']} empty="当前没有热点格子"
-      rows={(region[ranking] ?? []).map((cell) => <tr key={`${cell.space}/${cell.x}/${cell.z}`}>
-        <td className="mono">{cell.space} / ({cell.x}, {cell.z})</td><td>{cell.players}</td>
-        <td>{cell.subscribers}</td><td>{cell.records}</td><td>{cell.events}</td></tr>)} />
-  </section>;
-}
-
 function Overview({ data, openRooms }) {
   const rooms = data?.rooms ?? [];
   const hasRooms = data?.node.role !== 'matchmaker';
@@ -222,42 +191,6 @@ function Overview({ data, openRooms }) {
       {data.node.udp && <span className="mono">{data.node.udp}</span>}<span>{data.goroutines} 个 goroutine</span>
     </div>}
   </>;
-}
-
-function RoomDirectory({ data, can, action, api }) {
-  const [query, setQuery] = useState('');
-  const [selected, setSelected] = useState(null);
-  const rooms = data?.rooms ?? [];
-  const room = rooms.find((item) => item.id === selected);
-  const filter = query.trim().toLowerCase();
-  if (data?.node.role === 'matchmaker') {
-    return <Card title="房间列表"><p className="details">从顶部切换到承载房间的节点即可查看房间。</p></Card>;
-  }
-  return <div className={room ? 'split' : ''}>
-    <Card title="房间列表" action={<label className="search"><Search size={17} /><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="房间名或 ID" aria-label="搜索房间" /></label>}>
-      <Table headers={['房间', '状态', '席位', '详情']} rows={rooms.filter((item) => `${item.name} ${item.id}`.toLowerCase().includes(filter))
-        .map((item) => <tr key={item.id} className={item.id === selected ? 'selected' : ''}><td><b>{item.name}</b><small>{item.mode}</small></td><td><RoomStatus room={item} /></td><td><SeatMeter room={item} /></td>
-          <td><button className="secondary" onClick={() => setSelected(item.id)}>查看</button></td></tr>)} />
-    </Card>
-    {room && <Card title={room.name} action={<button className="icon-button" onClick={() => setSelected(null)} aria-label="关闭房间详情"><X size={18} /></button>}>
-      <div className="details"><span className="mono identifier">{room.id}</span><RoomStatus room={room} />
-        <dl className="key-values"><div><dt>权威 tick</dt><dd>{room.metrics.tick}</dd></div><div><dt>峰值耗时</dt><dd>{room.metrics.peak_step_ms.toFixed(2)} ms</dd></div>
-          <div><dt>输入队列</dt><dd>{room.metrics.input_queue}</dd></div><div><dt>慢帧</dt><dd>{room.metrics.slow_steps}</dd></div></dl>
-        {(can('rooms.admission') || can('rooms.close')) && <div className="button-row">{can('rooms.admission') && <button className="secondary" disabled={data.draining && !room.accepting}
-          onClick={() => action({ title: room.accepting ? '暂停接收新玩家' : '恢复接收新玩家', target: room.name,
-            path: `/v1/admin/rooms/${encoded(room.id)}/admission`, method: 'PATCH', body: { accepting: !room.accepting } })}>
-          {room.accepting ? '暂停接收' : '恢复接收'}</button>}
-          {can('rooms.close') && <button className="danger" onClick={() => action({ title: '关闭房间', target: room.name, path: `/v1/admin/rooms/${encoded(room.id)}`, method: 'DELETE' })}>关闭房间</button>}</div>}
-      </div>
-      <Table headers={['角色', '席位', '操作']} rows={(room.members ?? []).map((member) => <tr key={member.character_id}>
-        <td><span className="mono identifier">{member.character_id}</span><small>{member.actor_id ? `Actor ${member.actor_id}` : '尚未入房'}</small></td>
-        <td>{({ reserved: '已预留', connected: '已连接', reconnecting: '待重连' })[member.state] || member.state}</td>
-        <td>{can('rooms.kick') && <button className="danger" onClick={() => action({ title: '移除席位', target: member.character_id,
-          path: `/v1/admin/rooms/${encoded(room.id)}/kick`, method: 'POST', body: { character_id: member.character_id } })}>踢出</button>}</td></tr>)} />
-      {room.metrics.region && <RegionHotspots region={room.metrics.region} />}
-      <RoomInspection key={room.id} roomId={room.id} canReadState={can('rooms.inspect')} api={api} />
-    </Card>}
-  </div>;
 }
 
 function Seasons({ seasons, modes, mode, setMode, writable, action }) {
@@ -795,11 +728,14 @@ function Console({ session, logout, api }) {
   const tab = allowedTab(selectedTab, permissions);
   const dashboardPath = node ? `/v1/admin/dashboard?node=${encoded(node)}` : '/v1/admin/dashboard';
 
-  async function refreshDashboard() {
-    const request = ++dashboardRequest.current;
+  async function refreshRoomNavigation(active, request) {
     const hosts = await api('/v1/admin/nodes');
     if (request !== dashboardRequest.current) return;
     setNodes(hosts);
+    if (active !== 'overview') {
+      setDashboard(null);
+      return;
+    }
     if (node && !hosts.some((host) => host.id === node)) {
       selectNode('');
       return;
@@ -815,19 +751,21 @@ function Console({ session, logout, api }) {
   }
 
   async function refresh(overviewOnly = false) {
+    const request = ++dashboardRequest.current;
     try {
       const profile = await api('/v1/admin/access');
+      if (request !== dashboardRequest.current) return;
       setPermissions(profile.permissions);
       setAccessLoaded(true);
       const granted = (key) => profile.permissions.includes(key);
-      if (granted('rooms.read')) await refreshDashboard();
-      else {
-        dashboardRequest.current++;
+      const active = allowedTab(selectedTab, profile.permissions);
+      if (granted('rooms.read') && (active === 'overview' || active === 'rooms')) {
+        await refreshRoomNavigation(active, request);
+      } else {
         setDashboard(null);
         setNodes([]);
       }
-      if (overviewOnly) return;
-      const active = allowedTab(selectedTab, profile.permissions);
+      if (overviewOnly || request !== dashboardRequest.current) return;
       if (active === 'seasons' || active === 'tournaments' || active === 'rankings') setModes(await api('/v1/admin/modes'));
       if (active === 'seasons') setSeasons(await api(`/v1/admin/seasons/${encoded(mode)}`));
       if (active === 'configs') {
@@ -851,13 +789,15 @@ function Console({ session, logout, api }) {
         setStaff(members);
         setInvitations(pending);
       }
-    } catch (error) { setNotice({ error: true, text: error.message }); }
+    } catch (error) {
+      if (request === dashboardRequest.current) setNotice({ error: true, text: error.message });
+    }
   }
 
   useEffect(() => {
     refresh();
     const interval = setInterval(() => refresh(true), 5500);
-    return () => clearInterval(interval);
+    return () => { clearInterval(interval); dashboardRequest.current++; };
   }, [selectedTab, tab, mode, dashboardPath, api]);
 
   async function confirm() {
@@ -912,12 +852,12 @@ function Console({ session, logout, api }) {
         <button className="icon-button logout" aria-label="退出运营账号" onClick={() => logout().catch(() => {})}><LogOut size={18} /></button></div>
     </aside>
     <main className="mainpane"><header className="topbar"><div><h1>{navigation.find(([key]) => key === tab)?.[1] || '运营台'}</h1>
-      {can('rooms.read') && <Badge tone={dashboard?.draining ? 'amber' : dashboard ? 'green' : 'neutral'}>{dashboard?.draining ? '节点排空' : dashboard ? '节点运行中' : '连接待确认'}</Badge>}</div>
-      <div className="button-row">{nodes.length > 1 && <select aria-label="切换节点" value={node || dashboard?.node.id || ''}
+      {tab === 'overview' && <Badge tone={dashboard?.draining ? 'amber' : dashboard ? 'green' : 'neutral'}>{dashboard?.draining ? '节点排空' : dashboard ? '节点运行中' : '连接待确认'}</Badge>}</div>
+      <div className="button-row">{tab === 'overview' && nodes.length > 1 && <select aria-label="切换节点" value={node || dashboard?.node.id || ''}
         onChange={(event) => selectNode(event.target.value)}>
         {nodes.map((host) => <option key={host.id} value={host.id}>{nodeOptionLabel(host)}</option>)}
       </select>}<button className="secondary" onClick={() => { refresh(); setAssetRefresh((value) => value + 1); }}><RefreshCw size={16} />刷新</button>
-        {can('nodes.drain') && dashboard && !dashboard.draining && <button className="secondary" onClick={() => openConfirmation({ title: '排空节点',
+        {tab === 'overview' && can('nodes.drain') && dashboard && !dashboard.draining && <button className="secondary" onClick={() => openConfirmation({ title: '排空节点',
           target: `${nodeOptionLabel(dashboard.node)}。${nodeDrainEffect[dashboard.node.role]}`,
           path: `/v1/admin/node/drain?node=${encoded(dashboard.node.id)}`, method: 'POST' })}>排空节点</button>}</div></header>
       <div className="content">
@@ -925,7 +865,7 @@ function Console({ session, logout, api }) {
           {notice.error ? <CircleAlert size={18} /> : <ShieldCheck size={18} />}{notice.text}<button className="icon-button" onClick={() => setNotice(null)} aria-label="关闭提示"><X size={16} /></button>
         </div>}
         {tab === 'overview' && <Overview data={dashboard} openRooms={() => setTab('rooms')} />}
-        {tab === 'rooms' && <RoomDirectory data={dashboard} can={can} action={openConfirmation} api={api} />}
+        {tab === 'rooms' && <OperatorRoomDirectory nodes={nodes} can={can} action={openConfirmation} api={api} refreshKey={assetRefresh} />}
         {tab === 'accounts' && <AccountDirectory key={String(can('accounts.identity'))} level={level} ownId={session.id}
           can={can} templates={templatePage.templates} action={openConfirmation} api={api} refreshKey={assetRefresh}
           deletionTracking={accountDeletionTracking} setDeletionTracking={setAccountDeletionTracking} />}

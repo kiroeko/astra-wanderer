@@ -46,6 +46,7 @@ func (a *API) registerAdminRoutes() {
 	a.registerOperatorPasswordRoutes()
 	a.registerOperatorACL()
 	a.registerOperatorStaff()
+	a.registerOperatorRoomDirectory()
 	a.registerRoomInspection()
 	a.registerHostConfig()
 	a.registerHostResources()

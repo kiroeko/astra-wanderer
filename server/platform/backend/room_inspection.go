@@ -53,16 +53,8 @@ func (a *API) registerRoomInspection() {
 				return err
 			}
 		}
-		if directory := a.rooms.directory; directory != nil {
-			// Use the current directory on both hops so a local entry left by a
-			// lost host lease cannot serve the old room's projection.
-			view, err := directory.room(request.Context(), id)
-			if err != nil {
-				return err
-			}
-			if view.Node.ID != a.rooms.node.ID {
-				return a.forward(w, request, view.Node)
-			}
+		if forwarded, err := a.routeOperatorRoom(w, request, id); forwarded || err != nil {
+			return err
 		}
 		view, err := a.rooms.inspect(id, expected, includeState, includeActions)
 		return Respond(w, view, err)

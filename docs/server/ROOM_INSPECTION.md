@@ -1,5 +1,13 @@
 # 运营房间检查
 
+## 跨宿主房间目录
+
+运营台房间页通过 `GET /v1/admin/rooms` 从共享权威目录分页查询，需要 `rooms.read`。可按 `id`、`node`、`mode`、名称片段 `name`、`visibility`、`min_connected`、`max_connected` 和最多八个 `label.<名称>` 等值条件筛选。`visibility` 可取 `all`、`public`、`unlisted` 或 `child`。返回按房间 ID 排序的 `rooms` 和续页 `next`，使用相同筛选及 `after` 续页。每页默认 32，最多 100。
+
+目录覆盖活跃宿主的公开房、隐藏房和子房。玩家发现投影缺失时，房间仍可在运营目录诊断。租约到期后该房退出目录。列表包含席位计数、可见性和运行摘要。选中房间后，`GET /v1/admin/rooms/{room}` 才访问承载该房间的宿主以读取成员、计时和热点；展开状态仍使用下面的检查入口。运营房间页按需刷新列表和选中详情。[跨宿主及万房回归](../../server/platform/backend/operator_room_directory_postgres_test.go)
+
+## 读取房间概况
+
 运营台通过 `GET /v1/admin/rooms/{room}/inspect` 读取指定房间。使用房间 ID，允许多个房间同名。请求在共享 PostgreSQL 的在线目录解析宿主，远程请求携带原运营凭证，目标宿主重新校验权限。`rooms.read` 允许读取概况。
 
 概况包含 `room`（ID、显示名、玩法、宿主与席位计数）、权威帧的 `tick`、`epoch`、实体计数 `actor_count`、常驻记录数 `record_count` 和空间记录数 `regional_record_count`。`epoch` 用十进制字符串保留完整的 64 位精度。席位数为宿主当前的连接、重连保留和预留数。实体、记录和空间记录的计数来自同一个已提交 tick。各客户端的同步数据量取决于视野和权限，概况使用计数衡量房间规模。概况中的 `state_available` 表示该玩法登记了可展开的视图。读取概况不会调用玩法的投影函数。
