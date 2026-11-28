@@ -107,6 +107,18 @@ type searchParty struct {
 	levelGap      int
 }
 
+func (p *searchParty) indexFilters(numeric []matchFilter, strings []stringMatchFilter) ([]matchFilter, []stringMatchFilter) {
+	start, stringStart := len(numeric), len(strings)
+	for key, bounds := range p.Data.Request.NumericFilters {
+		numeric = append(numeric, matchFilter{key, bounds})
+	}
+	for key, values := range p.Data.Request.StringFilters {
+		strings = append(strings, stringMatchFilter{key, values})
+	}
+	p.filters, p.stringFilters = numeric[start:], strings[stringStart:]
+	return numeric, strings
+}
+
 func (p *searchParty) accepts(other *searchParty) bool {
 	for _, filter := range p.filters {
 		value, ok := other.Data.Request.NumericProperties[filter.key]
@@ -407,7 +419,7 @@ func (m *Matchmaker) fill(ctx context.Context, mode string, capacity int, now ti
 		}
 		return false, nil
 	}
-	claimed, err := m.claimMatch(ctx, chosen, policy)
+	claimed, err := m.claimMatchGroups(ctx, [][]*matchTicket{chosen}, policy, nil)
 	if err != nil || !claimed {
 		return false, err
 	}
@@ -422,11 +434,11 @@ func (m *Matchmaker) fill(ctx context.Context, mode string, capacity int, now ti
 	return true, m.assign(ctx, chosen, capacity)
 }
 
-func (m *Matchmaker) claimMatch(ctx context.Context, tickets []*matchTicket, policy MatchPolicy) (bool, error) {
+func (m *Matchmaker) claimMatchGroups(ctx context.Context, groups [][]*matchTicket, policy MatchPolicy, resume *matchQueuePosition) (bool, error) {
 	claim, cancel := context.WithTimeout(ctx, 150*time.Millisecond)
 	defer cancel()
 	err := m.coordinate(claim, 1, func() error {
-		return m.beginBatch(claim, tickets, matchAssignmentState(policy), policy.ConfirmationTimeout)
+		return m.beginMatchGroups(claim, groups, policy, resume)
 	})
 	if errors.Is(err, ErrConflict) || errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
 		return false, nil // A cancellation or another short state change won the turn.
@@ -646,16 +658,9 @@ func searchMatch(ctx context.Context, tickets []*matchTicket, capacity int, now 
 		if err := ctx.Err(); err != nil {
 			return matchSearchResult{}, err
 		}
-		start, stringStart := len(filters), len(stringFilters)
-		for key, bounds := range ticket.Data.Request.NumericFilters {
-			filters = append(filters, matchFilter{key, bounds})
-		}
-		for key, values := range ticket.Data.Request.StringFilters {
-			stringFilters = append(stringFilters, stringMatchFilter{key, values})
-		}
 		players, gap := matchWaitRequirements(ticket, capacity, now.Sub(ticket.Created), policy.WaitStages)
-		parties[i] = searchParty{matchTicket: ticket, filters: filters[start:], stringFilters: stringFilters[stringStart:],
-			minPlayers: players, levelGap: gap}
+		parties[i] = searchParty{matchTicket: ticket, minPlayers: players, levelGap: gap}
+		filters, stringFilters = parties[i].indexFilters(filters, stringFilters)
 	}
 	index := newMatchCandidateIndex(ctx, parties)
 	if index == nil {

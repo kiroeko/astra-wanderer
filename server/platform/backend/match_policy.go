@@ -15,6 +15,9 @@ import (
 type MatchPolicy struct {
 	Compare      MatchCompare
 	OnGroupReady func(context.Context, MatchBatchView) (MatchRoomPlan, error)
+	// Group selects disjoint groups of whole tickets from one mode's queue.
+	// A nil selector uses the built-in search.
+	Group MatchGroupSelector
 	// WaitStages set mode-wide preferences based on each ticket's own age.
 	WaitStages []MatchWaitStage
 	// ConfirmationTimeout gates automatic placement on a reply from every selected account.
@@ -25,6 +28,25 @@ type MatchPolicy struct {
 // MatchCompare may add restrictions after the built-in conditions pass. The
 // group is valid for the duration of this call.
 type MatchCompare func(context.Context, MatchTicketView, MatchGroupView) bool
+
+// MatchGroupSelector returns one slice of ticket IDs per proposed room. The
+// platform checks the entire selection before claiming any ticket.
+type MatchGroupSelector func(context.Context, MatchCandidateBatch) ([][]string, error)
+
+type MatchCandidateBatch struct {
+	Mode      string
+	Now       time.Time
+	Capacity  int
+	MaxGroups int
+	Tickets   []MatchCandidate
+}
+
+type MatchCandidate struct {
+	MatchTicketView
+	ExpiresAt   time.Time
+	MinPlayers  int
+	MaxLevelGap *int // Nil indicates an unrestricted spread.
+}
 
 type MatchTicketView struct {
 	ID        string
@@ -93,10 +115,12 @@ var ErrMatchGroupRejected = errors.New("matchmaking batch rejected by mode")
 var (
 	errMatchPolicyBusy  = errors.New("previous match policy call is still running")
 	errMatchPolicyPanic = errors.New("match policy panicked")
+	errMatchSelection   = errors.New("invalid match group selection")
 )
 
 const (
 	matchCompareTimeout = 50 * time.Millisecond
+	matchGroupTimeout   = 50 * time.Millisecond
 	matchReadyTimeout   = 100 * time.Millisecond
 )
 

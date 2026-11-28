@@ -12,8 +12,8 @@
 | `RegisterIAPProvider` | 部分 | 同一平台适配器可验证 Steam 一次性购买。验收身份与商品能力可独立声明，记录来源、重发和发货结果，扩展订阅须另验。 |
 | `RegisterBeforeRt`、`RegisterAfterRt` | 缺失 | 房间已对动作做校验和回执。通用按动作或消息类型的前置拒绝、处理后观察需要独立覆盖调用顺序、超时、取消和拒绝后是否触发后置处理。 |
 | `RegisterMatchmakerMatched` | 部分 | `OnGroupReady` 在持久批次上读取匹配结果，并选择房间计划。双宿主验证超时重试和已提交计划接手。玩法可选目标房间，平台统一校验并分配席位。[房间计划](../MATCHMAKING.md#选好队伍后的房间计划) |
-| `RegisterMatchmakerOverride` | 部分 | 平台按字段索引候选，再调用模式的 `Compare`。验证自定义策略拒绝组合、超时保持排队。直接接管整轮分组算法见下一项。[候选比较](../MATCHMAKING.md#比较候选票据) |
-| `RegisterMatchmakerProcessor` | 缺失 | 验收自定义匹配处理能产生多组不相交的结果，并有模式隔离、限时、候选上限与公平性数据。 |
+| `RegisterMatchmakerOverride` | 已有 | 模式用 `Compare` 拒绝候选，也可用 `Group` 提交整轮组合。平台按同一套硬约束核对，并在超时或非法输出后保留原票据。[候选比较](../MATCHMAKING.md#比较候选票据) · [整批选择](../MATCHMAKING.md#一轮选择多组) |
+| `RegisterMatchmakerProcessor` | 已有 | `MatchPolicy.Group` 一轮选择多组互不重复的整队票。验收每种玩法最多 4,096 张候选、50 毫秒预算、跨宿主起点和确认、末组失效时回滚全部认领。[真实 PostgreSQL 回归](../../../server/platform/backend/match_group_postgres_test.go) |
 | `RegisterMatch` | 已有 | [backend.Mode][rooms] 和 [netcode.World][world] 用 Go 注册编译期玩法。验收至少两模式在宿主内各自使用所属的世界工厂。 |
 | `RegisterTournamentEnd` | 等价 | 赛事结束后，可由受信 Go 回调读取结算结果及最终排名。回调使用稳定操作 ID，处理效果与投递确认可在同一事务提交。双宿主验证失败重试和恢复接手。[赛事结算][tournament] |
 | `RegisterTournamentReset` | 等价 | Astra 为周期赛事创建各自独立的实例。监听新一期开放边界可初始化该场状态，旧实例继续按各自的赛程结算。停机跨过多次边界后，可补发开放和结束回调。[赛事结算][tournament] |

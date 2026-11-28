@@ -259,54 +259,75 @@ func (m *Matchmaker) insert(ctx context.Context, ticket *matchTicket) error {
 	return err
 }
 
-func (m *Matchmaker) beginBatch(ctx context.Context, tickets []*matchTicket, state string, timeout time.Duration) error {
-	batch := tickets[0].ID
+func (m *Matchmaker) beginMatchGroups(ctx context.Context, groups [][]*matchTicket, policy MatchPolicy, resume *matchQueuePosition) error {
+	state := matchAssignmentState(policy)
+	timeout := policy.ConfirmationTimeout
 	var confirmationNext string
 	if timeout != 0 {
 		confirmationNext, state = state, "confirming"
 	}
-	if state != "allocating" {
-		// A cancellation can requeue the oldest ticket into a different batch.
-		batch = rand.Text()
-	}
+	batches := make([]string, len(groups))
 	_, err := InTx(ctx, m.store, func(tx *sql.Tx) (struct{}, error) {
-		var deadline *time.Time
+		var now time.Time
 		if timeout != 0 {
-			var now time.Time
 			if err := tx.QueryRowContext(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {
 				return struct{}{}, err
 			}
-			until := now.Add(timeout)
-			for _, ticket := range tickets {
-				if ticket.Expires.Before(until) {
-					until = ticket.Expires
-				}
-			}
-			deadline = &until
 		}
-		for _, ticket := range tickets {
-			updated, err := tx.ExecContext(ctx, `UPDATE match_tickets SET batch_id = $1, match_state = $2, confirm_until = $3,
-				retry_at = clock_timestamp(),
-				payload = CASE WHEN $5::text = '' THEN payload
-					ELSE payload || jsonb_build_object('confirmation_next_state', $5::text) END
-				WHERE id = $4 AND match_state = 'queued' AND expires_at > clock_timestamp()`,
-				batch, state, deadline, ticket.ID, confirmationNext)
-			if err := expectMatchChanges(updated, err, 1); err != nil {
+		for index, group := range groups {
+			batch := group[0].ID
+			if state != "allocating" {
+				// A cancellation can requeue the oldest ticket into a different batch.
+				batch = rand.Text()
+			}
+			batches[index] = batch
+			if err := beginMatchGroup(ctx, tx, group, batch, state, confirmationNext, now, timeout); err != nil {
 				return struct{}{}, err
 			}
 		}
-		if state == "confirming" {
-			return struct{}{}, publishMatchConfirmation(ctx, tx, batch)
+		if resume != nil {
+			return struct{}{}, writeMatchQueuePosition(ctx, tx, groups[0][0].Data.Request.Mode, resume)
 		}
 		return struct{}{}, nil
 	})
 	if err == nil {
-		for _, ticket := range tickets {
-			ticket.Batch, ticket.State = batch, state
-			ticket.Data.ConfirmationNext = confirmationNext
+		for index, group := range groups {
+			for _, ticket := range group {
+				ticket.Batch, ticket.State = batches[index], state
+				ticket.Data.ConfirmationNext = confirmationNext
+			}
 		}
 	}
 	return err
+}
+
+func beginMatchGroup(ctx context.Context, tx *sql.Tx, group []*matchTicket, batch, state, confirmationNext string,
+	now time.Time, timeout time.Duration) error {
+	ids := make([]string, len(group))
+	until := now.Add(timeout)
+	for i, ticket := range group {
+		ids[i] = ticket.ID
+		if ticket.Expires.Before(until) {
+			until = ticket.Expires
+		}
+	}
+	var deadline *time.Time
+	if timeout != 0 {
+		deadline = &until
+	}
+	updated, err := tx.ExecContext(ctx, `UPDATE match_tickets SET batch_id = $1, match_state = $2, confirm_until = $3,
+		retry_at = clock_timestamp(),
+		payload = CASE WHEN $5::text = '' THEN payload
+			ELSE payload || jsonb_build_object('confirmation_next_state', $5::text) END
+		WHERE id = ANY($4::text[]) AND match_state = 'queued' AND expires_at > clock_timestamp()`,
+		batch, state, deadline, ids, confirmationNext)
+	if err := expectMatchChanges(updated, err, len(group)); err != nil {
+		return err
+	}
+	if state == "confirming" {
+		return publishMatchConfirmation(ctx, tx, batch)
+	}
+	return nil
 }
 
 func (m *Matchmaker) commitMatchPlan(ctx context.Context, tickets []*matchTicket, plan MatchRoomPlan) error {
@@ -452,11 +473,15 @@ func (m *Matchmaker) queuePosition(ctx context.Context, mode string) (*matchQueu
 }
 
 func (m *Matchmaker) saveQueuePosition(ctx context.Context, mode string, position *matchQueuePosition) error {
+	return writeMatchQueuePosition(ctx, m.store.db, mode, position)
+}
+
+func writeMatchQueuePosition(ctx context.Context, db liveWriter, mode string, position *matchQueuePosition) error {
 	if position == nil {
-		_, err := m.store.db.ExecContext(ctx, `DELETE FROM match_queue_positions WHERE mode_key = $1`, mode)
+		_, err := db.ExecContext(ctx, `DELETE FROM match_queue_positions WHERE mode_key = $1`, mode)
 		return err
 	}
-	_, err := m.store.db.ExecContext(ctx, `INSERT INTO match_queue_positions(mode_key, next_created_at, next_ticket_id)
+	_, err := db.ExecContext(ctx, `INSERT INTO match_queue_positions(mode_key, next_created_at, next_ticket_id)
 		VALUES ($1, $2, $3) ON CONFLICT (mode_key) DO UPDATE
 		SET next_created_at = EXCLUDED.next_created_at, next_ticket_id = EXCLUDED.next_ticket_id`, mode, position.created, position.id)
 	return err

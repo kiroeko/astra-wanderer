@@ -53,6 +53,9 @@ func (m *Matchmaker) inlineMatch(ctx context.Context, mode Mode, batch string, n
 		if batch != "" {
 			return m.placeMatchBatch(ctx, mode.Key, batch, capacity)
 		}
+		if mode.Matchmaking.Group != nil {
+			return nil // Whole-queue selection runs on the scheduler's group budget.
+		}
 		_, err := m.fill(ctx, mode.Key, capacity, now)
 		return err
 	})
@@ -90,14 +93,20 @@ func (m *Matchmaker) tickMode(ctx context.Context, mode ModeView, burst int) err
 		if err := m.store.db.QueryRowContext(ctx, `SELECT statement_timestamp()`).Scan(&now); err != nil {
 			return errors.Join(outcome, err)
 		}
-		for remaining > 0 && active() {
-			formed, err := m.fill(ctx, mode.Key, mode.Capacity, now)
-			if formed {
-				remaining--
-			}
+		if policy := m.rooms.modes[mode.Key].Matchmaking; policy.Group != nil {
+			formed, err := m.selectMatchBatch(ctx, mode, now, remaining, policy)
+			remaining -= formed
 			outcome = errors.Join(outcome, err)
-			if err != nil || !formed {
-				break
+		} else {
+			for remaining > 0 && active() {
+				formed, err := m.fill(ctx, mode.Key, mode.Capacity, now)
+				if formed {
+					remaining--
+				}
+				outcome = errors.Join(outcome, err)
+				if err != nil || !formed {
+					break
+				}
 			}
 		}
 		resume(remaining)

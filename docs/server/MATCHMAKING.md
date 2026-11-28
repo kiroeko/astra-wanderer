@@ -38,6 +38,14 @@ mode.Matchmaking.Compare = func(ctx context.Context, candidate backend.MatchTick
 
 同一玩法的完整排队快照最多包含 4,096 张票，队列两端可互作候选。每种玩法另有候选扫描和组合搜索预算。预算用完时将下一个待选位置写回 PostgreSQL，另一宿主能从该位置接手。规模较大的队列成功找到分组后也推进位置。单轮搜索只探索预算内的组合，复杂条件的票据可能要等几轮。运营配置的 `matchmaking.queue_limit` 按玩法计算活跃票，含排队、待确认和正在分房的票据。[队列设置](CONFIGURATION.md#运行时设置)
 
+## 一轮选择多组
+
+`MatchPolicy.Group(ctx, batch)` 可以接管同一玩法的自动分组。调度器提供最多 4,096 张仍在排队的票、数据库时间、房间容量以及本轮剩余的组数配额。每张票包含原入队时间、到期时间、属性、成员及等待阶段生效后的最低人数和等级差。回调返回一组或多组票据 ID，每组对应一个房间。返回空结果可以继续等待。指定 `room_id` 的申请继续走目标房间流程。
+
+平台验证所有组后统一认领。组之间和组内均不得重复使用票据。各组仍须满足整队、容量、地区、标签、等待阶段、等级差和双向属性筛选。如果还登记了 `Compare`，按原入队顺序验证逐张加入的限制。无效输出、超时或认领时出现最后一张票过期、被取消的竞态，均不会消耗该轮的其他票据。合法批次提交后沿用原来的确认、房间计划和分配流程，可由另一宿主接手。
+
+整个回调和结果校验共用 50 毫秒预算。每次成功处理均把候选列表的起点向前推进一张，另一宿主从 PostgreSQL 保存的起点继续。候选依然包含整条队列，自定义策略可用 `CreatedAt` 等字段保留先到优先或评估等待时长。队列原有的匿名等待指标可用于核对不同玩法的排队体验。 [Nakama 批次处理接口](https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/runtime_go.go#L3551) · [跨宿主与事务回归](../../server/platform/backend/match_group_postgres_test.go)
+
 ## 等待阶段
 
 `matchmaking_wait_stages` 是按模式键组织的启动配置，也可在 Go 中设置 `Mode.Matchmaking.WaitStages`。
