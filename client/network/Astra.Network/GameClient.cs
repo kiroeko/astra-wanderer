@@ -69,6 +69,8 @@ public sealed partial class GameClient : IDisposable
 
     public ClientState State { get; private set; }
     public FailureCode? ServerFailure { get; private set; }
+    /// <summary>The registered gameplay reason for a denied join, when supplied.</summary>
+    public string? ServerFailureReason { get; private set; }
     public int TransportReason { get; private set; }
     public string? Error { get; private set; }
     public uint ActorId { get; private set; }
@@ -175,6 +177,7 @@ public sealed partial class GameClient : IDisposable
             Join = new Join { Version = ProtocolVersion, Room = _room, Ticket = ticket, ResumeToken = _token },
         }.ToByteArray();
         ServerFailure = null;
+        ServerFailureReason = null;
         Error = null;
         TransportReason = 0;
         _transport = NativeTransport.Connect(_address, _options.AllowDirectIp, _options.ExpectedUdpHost);
@@ -355,7 +358,8 @@ public sealed partial class GameClient : IDisposable
         if (packet.Failure is { } failure)
         {
             ServerFailure = failure.Code;
-            var message = $"Server refused the connection ({failure.Code}).";
+            ServerFailureReason = failure.Code == FailureCode.JoinRejected && ValidFailureReason(failure.Reason) ? failure.Reason : null;
+            var message = failure.Code == FailureCode.Kicked ? "The room ended this seat." : $"Server refused the connection ({failure.Code}).";
             if (IsReconnecting && failure.Code == FailureCode.Overloaded)
                 ConnectionLost(message, now, retryable: true);
             else
@@ -416,6 +420,16 @@ public sealed partial class GameClient : IDisposable
                 PresentEffectsAfter(delivered);
             }
         }
+    }
+
+    private static bool ValidFailureReason(string reason)
+    {
+        if (reason.Length is < 1 or > 48 || reason[0] is < 'a' or > 'z')
+            return false;
+        foreach (var character in reason)
+            if (character is not (>= 'a' and <= 'z' or >= '0' and <= '9' or '_'))
+                return false;
+        return true;
     }
 
     private void ApplySnapshot(Snapshot snapshot, double now)

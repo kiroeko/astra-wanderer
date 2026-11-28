@@ -18,6 +18,7 @@ const (
 	SeatRoomClosed    SeatLeaveReason = "room_closed"
 	SeatRoomFailed    SeatLeaveReason = "room_failed"
 	SeatAuthorityLost SeatLeaveReason = "authority_lost"
+	SeatWorldKick     SeatLeaveReason = "kicked"
 )
 
 // SeatLifecycleEvent identifies an observation made by the authority. Epoch,

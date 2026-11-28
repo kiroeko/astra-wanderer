@@ -102,6 +102,10 @@ func (p *peer) sendReliable(data []byte) bool {
 }
 
 func (p *peer) fail(code wire.FailureCode) {
-	p.sendReliable(packetBytes(&wire.Packet{Body: &wire.Packet_Failure{Failure: &wire.Failure{Code: code}}}))
+	p.failWithReason(code, "")
+}
+
+func (p *peer) failWithReason(code wire.FailureCode, reason string) {
+	p.sendReliable(packetBytes(&wire.Packet{Body: &wire.Packet_Failure{Failure: &wire.Failure{Code: code, Reason: reason}}}))
 	p.stop.Store(true)
 }

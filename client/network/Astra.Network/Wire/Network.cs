@@ -108,25 +108,26 @@ namespace Astra.Network.Wire {
             "cmsudjEuV29ybGRFdmVudBIfChJhZnRlcl9yZWNvcmRzX3RpY2sYBCABKARI",
             "AIgBAUIVChNfYWZ0ZXJfcmVjb3Jkc190aWNrIiQKBFBpbmcSDQoFZXBvY2gY",
             "ASABKAQSDQoFbm9uY2UYAiABKAQiOQoEUG9uZxINCgVlcG9jaBgBIAEoBBIN",
-            "CgVub25jZRgCIAEoBBITCgtzZXJ2ZXJfdGljaxgDIAEoBCI2CgdGYWlsdXJl",
+            "CgVub25jZRgCIAEoBBITCgtzZXJ2ZXJfdGljaxgDIAEoBCJGCgdGYWlsdXJl",
             "EisKBGNvZGUYASABKA4yHS5hc3RyYS5uZXR3b3JrLnYxLkZhaWx1cmVDb2Rl",
-            "KnYKEUlucHV0T3JpZ2luU3RyZWFtEiMKH0lOUFVUX09SSUdJTl9TVFJFQU1f",
-            "VU5TUEVDSUZJRUQQABIeChpJTlBVVF9PUklHSU5fU1RSRUFNX0FDVElPThAB",
-            "EhwKGElOUFVUX09SSUdJTl9TVFJFQU1fU1RFUBACKrYBCgpSZXN1bHRDb2Rl",
-            "EhsKF1JFU1VMVF9DT0RFX1VOU1BFQ0lGSUVEEAASFwoTUkVTVUxUX0NPREVf",
-            "QVBQTElFRBABEhgKFFJFU1VMVF9DT0RFX1JFSkVDVEVEEAISFwoTUkVTVUxU",
-            "X0NPREVfRVhQSVJFRBADEiEKHVJFU1VMVF9DT0RFX0FMUkVBRFlfUFJPQ0VT",
-            "U0VEEAQSHAoYUkVTVUxUX0NPREVfT1VUX09GX09SREVSEAUqxAIKC0ZhaWx1",
-            "cmVDb2RlEhwKGEZBSUxVUkVfQ09ERV9VTlNQRUNJRklFRBAAEhkKFUZBSUxV",
-            "UkVfQ09ERV9QUk9UT0NPTBABEh8KG0ZBSUxVUkVfQ09ERV9ST09NX05PVF9G",
-            "T1VORBACEh0KGUZBSUxVUkVfQ09ERV9VTkFVVEhPUklaRUQQAxIaChZGQUlM",
-            "VVJFX0NPREVfUk9PTV9GVUxMEAQSHwobRkFJTFVSRV9DT0RFX1JFU1VNRV9F",
-            "WFBJUkVEEAUSGwoXRkFJTFVSRV9DT0RFX09WRVJMT0FERUQQBhIcChhGQUlM",
-            "VVJFX0NPREVfUk9PTV9DTE9TRUQQBxIgChxGQUlMVVJFX0NPREVfSURFTlRJ",
-            "VFlfSU5fVVNFEAgSIgoeRkFJTFVSRV9DT0RFX1JFQ09SRF9WSUVXX0xJTUlU",
-            "EAlCUlo7Z2l0aHViLmNvbS9raXJvZWtvL2FzdHJhLXdhbmRlcmVyL3NlcnZl",
-            "ci9wbGF0Zm9ybS93aXJlO3dpcmWqAhJBc3RyYS5OZXR3b3JrLldpcmViBnBy",
-            "b3RvMw=="));
+            "Eg4KBnJlYXNvbhgCIAEoCSp2ChFJbnB1dE9yaWdpblN0cmVhbRIjCh9JTlBV",
+            "VF9PUklHSU5fU1RSRUFNX1VOU1BFQ0lGSUVEEAASHgoaSU5QVVRfT1JJR0lO",
+            "X1NUUkVBTV9BQ1RJT04QARIcChhJTlBVVF9PUklHSU5fU1RSRUFNX1NURVAQ",
+            "Aiq2AQoKUmVzdWx0Q29kZRIbChdSRVNVTFRfQ09ERV9VTlNQRUNJRklFRBAA",
+            "EhcKE1JFU1VMVF9DT0RFX0FQUExJRUQQARIYChRSRVNVTFRfQ09ERV9SRUpF",
+            "Q1RFRBACEhcKE1JFU1VMVF9DT0RFX0VYUElSRUQQAxIhCh1SRVNVTFRfQ09E",
+            "RV9BTFJFQURZX1BST0NFU1NFRBAEEhwKGFJFU1VMVF9DT0RFX09VVF9PRl9P",
+            "UkRFUhAFKv0CCgtGYWlsdXJlQ29kZRIcChhGQUlMVVJFX0NPREVfVU5TUEVD",
+            "SUZJRUQQABIZChVGQUlMVVJFX0NPREVfUFJPVE9DT0wQARIfChtGQUlMVVJF",
+            "X0NPREVfUk9PTV9OT1RfRk9VTkQQAhIdChlGQUlMVVJFX0NPREVfVU5BVVRI",
+            "T1JJWkVEEAMSGgoWRkFJTFVSRV9DT0RFX1JPT01fRlVMTBAEEh8KG0ZBSUxV",
+            "UkVfQ09ERV9SRVNVTUVfRVhQSVJFRBAFEhsKF0ZBSUxVUkVfQ09ERV9PVkVS",
+            "TE9BREVEEAYSHAoYRkFJTFVSRV9DT0RFX1JPT01fQ0xPU0VEEAcSIAocRkFJ",
+            "TFVSRV9DT0RFX0lERU5USVRZX0lOX1VTRRAIEiIKHkZBSUxVUkVfQ09ERV9S",
+            "RUNPUkRfVklFV19MSU1JVBAJEh4KGkZBSUxVUkVfQ09ERV9KT0lOX1JFSkVD",
+            "VEVEEAoSFwoTRkFJTFVSRV9DT0RFX0tJQ0tFRBALQlJaO2dpdGh1Yi5jb20v",
+            "a2lyb2Vrby9hc3RyYS13YW5kZXJlci9zZXJ2ZXIvcGxhdGZvcm0vd2lyZTt3",
+            "aXJlqgISQXN0cmEuTmV0d29yay5XaXJlYgZwcm90bzM="));
       descriptor = pbr::FileDescriptor.FromGeneratedCode(descriptorData,
           new pbr::FileDescriptor[] { },
           new pbr::GeneratedClrTypeInfo(new[] {typeof(global::Astra.Network.Wire.InputOriginStream), typeof(global::Astra.Network.Wire.ResultCode), typeof(global::Astra.Network.Wire.FailureCode), }, null, new pbr::GeneratedClrTypeInfo[] {
@@ -155,7 +156,7 @@ namespace Astra.Network.Wire {
             new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Wire.Events), global::Astra.Network.Wire.Events.Parser, new[]{ "Epoch", "Tick", "Items", "AfterRecordsTick" }, new[]{ "AfterRecordsTick" }, null, null, null),
             new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Wire.Ping), global::Astra.Network.Wire.Ping.Parser, new[]{ "Epoch", "Nonce" }, null, null, null, null),
             new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Wire.Pong), global::Astra.Network.Wire.Pong.Parser, new[]{ "Epoch", "Nonce", "ServerTick" }, null, null, null, null),
-            new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Wire.Failure), global::Astra.Network.Wire.Failure.Parser, new[]{ "Code" }, null, null, null, null)
+            new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Wire.Failure), global::Astra.Network.Wire.Failure.Parser, new[]{ "Code", "Reason" }, null, null, null, null)
           }));
     }
     #endregion
@@ -188,6 +189,8 @@ namespace Astra.Network.Wire {
     [pbr::OriginalName("FAILURE_CODE_ROOM_CLOSED")] RoomClosed = 7,
     [pbr::OriginalName("FAILURE_CODE_IDENTITY_IN_USE")] IdentityInUse = 8,
     [pbr::OriginalName("FAILURE_CODE_RECORD_VIEW_LIMIT")] RecordViewLimit = 9,
+    [pbr::OriginalName("FAILURE_CODE_JOIN_REJECTED")] JoinRejected = 10,
+    [pbr::OriginalName("FAILURE_CODE_KICKED")] Kicked = 11,
   }
 
   #endregion
@@ -9039,6 +9042,7 @@ namespace Astra.Network.Wire {
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public Failure(Failure other) : this() {
       code_ = other.code_;
+      reason_ = other.reason_;
       _unknownFields = pb::UnknownFieldSet.Clone(other._unknownFields);
     }
 
@@ -9060,6 +9064,21 @@ namespace Astra.Network.Wire {
       }
     }
 
+    /// <summary>Field number for the "reason" field.</summary>
+    public const int ReasonFieldNumber = 2;
+    private string reason_ = "";
+    /// <summary>
+    /// A registered public gameplay reason, only for JOIN_REJECTED.
+    /// </summary>
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public string Reason {
+      get { return reason_; }
+      set {
+        reason_ = pb::ProtoPreconditions.CheckNotNull(value, "value");
+      }
+    }
+
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public override bool Equals(object other) {
@@ -9076,6 +9095,7 @@ namespace Astra.Network.Wire {
         return true;
       }
       if (Code != other.Code) return false;
+      if (Reason != other.Reason) return false;
       return Equals(_unknownFields, other._unknownFields);
     }
 
@@ -9084,6 +9104,7 @@ namespace Astra.Network.Wire {
     public override int GetHashCode() {
       int hash = 1;
       if (Code != global::Astra.Network.Wire.FailureCode.Unspecified) hash ^= Code.GetHashCode();
+      if (Reason.Length != 0) hash ^= Reason.GetHashCode();
       if (_unknownFields != null) {
         hash ^= _unknownFields.GetHashCode();
       }
@@ -9106,6 +9127,10 @@ namespace Astra.Network.Wire {
         output.WriteRawTag(8);
         output.WriteEnum((int) Code);
       }
+      if (Reason.Length != 0) {
+        output.WriteRawTag(18);
+        output.WriteString(Reason);
+      }
       if (_unknownFields != null) {
         _unknownFields.WriteTo(output);
       }
@@ -9120,6 +9145,10 @@ namespace Astra.Network.Wire {
         output.WriteRawTag(8);
         output.WriteEnum((int) Code);
       }
+      if (Reason.Length != 0) {
+        output.WriteRawTag(18);
+        output.WriteString(Reason);
+      }
       if (_unknownFields != null) {
         _unknownFields.WriteTo(ref output);
       }
@@ -9132,6 +9161,9 @@ namespace Astra.Network.Wire {
       int size = 0;
       if (Code != global::Astra.Network.Wire.FailureCode.Unspecified) {
         size += 1 + pb::CodedOutputStream.ComputeEnumSize((int) Code);
+      }
+      if (Reason.Length != 0) {
+        size += 1 + pb::CodedOutputStream.ComputeStringSize(Reason);
       }
       if (_unknownFields != null) {
         size += _unknownFields.CalculateSize();
@@ -9147,6 +9179,9 @@ namespace Astra.Network.Wire {
       }
       if (other.Code != global::Astra.Network.Wire.FailureCode.Unspecified) {
         Code = other.Code;
+      }
+      if (other.Reason.Length != 0) {
+        Reason = other.Reason;
       }
       _unknownFields = pb::UnknownFieldSet.MergeFrom(_unknownFields, other._unknownFields);
     }
@@ -9171,6 +9206,10 @@ namespace Astra.Network.Wire {
             Code = (global::Astra.Network.Wire.FailureCode) input.ReadEnum();
             break;
           }
+          case 18: {
+            Reason = input.ReadString();
+            break;
+          }
         }
       }
     #endif
@@ -9192,6 +9231,10 @@ namespace Astra.Network.Wire {
             break;
           case 8: {
             Code = (global::Astra.Network.Wire.FailureCode) input.ReadEnum();
+            break;
+          }
+          case 18: {
+            Reason = input.ReadString();
             break;
           }
         }

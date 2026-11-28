@@ -197,6 +197,7 @@ type Room struct {
 	stateRevision      uint64
 	chunkActivity      chunkActivity
 	nextChunks         []ChunkChange
+	nextSeats          []SeatChange
 	actionObservations chan ActionHookResult
 	stopActionObserver context.CancelFunc
 
@@ -370,7 +371,7 @@ func (r *Room) run(ctx context.Context) {
 				started := time.Now()
 				if err = r.advance(ctx); err != nil {
 					switch err {
-					case errRoomTerminationFenced:
+					case errRoomAuthorityLost:
 						seatReason = SeatAuthorityLost
 						err = nil
 					case errRoomTerminationElapsed:
@@ -578,12 +579,13 @@ func (r *Room) join(in roomInput, join *wire.Join, input *TickInput) error {
 			membershipHidden: in.admission.HideMembership}
 	}
 	event := RoomPluginPeer{RoomMember: RoomMember{Principal: s.principal, Actor: s.id, State: MemberConnected}, Tick: input.Tick, Resuming: resuming}
-	if err := runPluginHooks(r.plugins.guards, event, input.Tick); err != nil {
-		if errors.Is(err, errPluginAdmissionDenied) {
-			p.fail(wire.FailureCode_FAILURE_CODE_UNAUTHORIZED)
-			return nil
-		}
+	decision, err := r.allowJoin(event)
+	if err != nil {
 		return err
+	}
+	if !decision.Allow {
+		p.failWithReason(wire.FailureCode_FAILURE_CODE_JOIN_REJECTED, decision.Reason)
+		return nil
 	}
 	if resuming && s.peer != nil {
 		// A valid reconnect credential takes ownership even if the old link
@@ -619,7 +621,8 @@ func (r *Room) join(in roomInput, join *wire.Join, input *TickInput) error {
 }
 
 func (r *Room) advance(ctx context.Context) (advanceErr error) {
-	input := TickInput{Tick: r.tick + 1, ChunkChanges: r.nextChunks}
+	input := TickInput{Tick: r.tick + 1, ChunkChanges: r.nextChunks, Seats: r.nextSeats}
+	r.nextSeats = nil
 	plan := r.termination.Load()
 	if plan != nil {
 		if r.terminationTick != 0 && input.Tick > r.terminationTick {
@@ -729,6 +732,9 @@ func (r *Room) advance(ctx context.Context) (advanceErr error) {
 			return err
 		}
 	}
+	if plan == nil && len(frame.KickActors) != 0 && r.active != nil && !r.active() {
+		return errRoomAuthorityLost
+	}
 	r.updateOccupancy()
 	var batch RoomEvents
 	hasEvents := len(frame.Events) != 0 && (r.commitEvents != nil || r.observe != nil)
@@ -763,10 +769,16 @@ func (r *Room) advance(ctx context.Context) (advanceErr error) {
 			seat.checkpoint.state.Store(actor)
 		}
 	}
+	var kickErr error
+	if len(frame.KickActors) != 0 {
+		operation = "apply world kicks"
+		kickErr = r.applyWorldKicks(frame.KickActors)
+		ids = slices.DeleteFunc(ids, func(id ActorID) bool { return r.seats[id] == nil })
+	}
 	if hasEvents && r.observe != nil {
 		operation = "observe room events"
 		if err := r.observe(batch.forHook(isolateEvents)); err != nil {
-			return fmt.Errorf("observe events at tick %d: %w", r.tick, err)
+			return errors.Join(kickErr, fmt.Errorf("observe events at tick %d: %w", r.tick, err))
 		}
 	}
 	operation = "publish room frame"
@@ -779,14 +791,18 @@ func (r *Room) advance(ctx context.Context) (advanceErr error) {
 		if len(frame.CommandResponses) != 0 {
 			payload = frame.CommandResponses[i]
 		}
-		r.resolve(r.seats[command.Actor], command.Sequence, r.tick, code, payload)
+		if seat := r.seats[command.Actor]; seat != nil {
+			r.resolve(seat, command.Sequence, r.tick, code, payload)
+		}
 		if observation, ok := actions.pending[actionKey{command.Actor, command.Sequence}]; ok {
 			observation.Code, observation.Reply = code, payload
 			r.observeAction(ctx, observation)
 		}
 	}
 	for _, rejected := range actions.denied {
-		r.resolve(r.seats[rejected.Caller.Actor], rejected.Sequence, r.tick, rejected.Code, nil)
+		if seat := r.seats[rejected.Caller.Actor]; seat != nil {
+			r.resolve(seat, rejected.Sequence, r.tick, rejected.Code, nil)
+		}
 		r.observeAction(ctx, rejected)
 	}
 	r.publish(ids, frame)
@@ -800,7 +816,7 @@ func (r *Room) advance(ctx context.Context) (advanceErr error) {
 	for i, request := range signals {
 		request.reply <- frame.SignalResults[i]
 	}
-	return nil
+	return kickErr
 }
 
 func (r *Room) accept(s *seat, packet *wire.Packet, input *TickInput, hooks *roomActionTick) {

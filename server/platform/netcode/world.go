@@ -172,6 +172,9 @@ type Frame struct {
 	CommandResponses [][]byte `json:",omitempty"`
 	// One result for each RoomSignal, in input order. Results are never sent to peers.
 	SignalResults []RoomSignalResult `json:",omitempty"`
+	// KickActors closes existing seats after this frame commits. The next
+	// tick receives the departures. Actors must be distinct current players.
+	KickActors []ActorID `json:",omitempty"`
 	// Records are the current values of the world's gameplay state.
 	Records []RoomRecord `json:",omitempty"`
 	// A regional world seeds the index in InitialFrame, then emits only changes.
@@ -466,6 +469,11 @@ func normalizeFrame(frame Frame, input TickInput, config RoomConfig) (Frame, err
 			return Frame{}, fmt.Errorf("room signal result too large at tick %d", input.Tick)
 		}
 		result.Payload = slices.Clone(result.Payload)
+	}
+	var err error
+	frame.KickActors, err = normalizeWorldKicks(frame.KickActors, input, config.MaxPlayers)
+	if err != nil {
+		return Frame{}, err
 	}
 	records, err := normalizeRecords(frame.Records)
 	if err != nil {

@@ -141,21 +141,25 @@ const (
 	FailureCode_FAILURE_CODE_ROOM_CLOSED       FailureCode = 7
 	FailureCode_FAILURE_CODE_IDENTITY_IN_USE   FailureCode = 8
 	FailureCode_FAILURE_CODE_RECORD_VIEW_LIMIT FailureCode = 9
+	FailureCode_FAILURE_CODE_JOIN_REJECTED     FailureCode = 10
+	FailureCode_FAILURE_CODE_KICKED            FailureCode = 11
 )
 
 // Enum value maps for FailureCode.
 var (
 	FailureCode_name = map[int32]string{
-		0: "FAILURE_CODE_UNSPECIFIED",
-		1: "FAILURE_CODE_PROTOCOL",
-		2: "FAILURE_CODE_ROOM_NOT_FOUND",
-		3: "FAILURE_CODE_UNAUTHORIZED",
-		4: "FAILURE_CODE_ROOM_FULL",
-		5: "FAILURE_CODE_RESUME_EXPIRED",
-		6: "FAILURE_CODE_OVERLOADED",
-		7: "FAILURE_CODE_ROOM_CLOSED",
-		8: "FAILURE_CODE_IDENTITY_IN_USE",
-		9: "FAILURE_CODE_RECORD_VIEW_LIMIT",
+		0:  "FAILURE_CODE_UNSPECIFIED",
+		1:  "FAILURE_CODE_PROTOCOL",
+		2:  "FAILURE_CODE_ROOM_NOT_FOUND",
+		3:  "FAILURE_CODE_UNAUTHORIZED",
+		4:  "FAILURE_CODE_ROOM_FULL",
+		5:  "FAILURE_CODE_RESUME_EXPIRED",
+		6:  "FAILURE_CODE_OVERLOADED",
+		7:  "FAILURE_CODE_ROOM_CLOSED",
+		8:  "FAILURE_CODE_IDENTITY_IN_USE",
+		9:  "FAILURE_CODE_RECORD_VIEW_LIMIT",
+		10: "FAILURE_CODE_JOIN_REJECTED",
+		11: "FAILURE_CODE_KICKED",
 	}
 	FailureCode_value = map[string]int32{
 		"FAILURE_CODE_UNSPECIFIED":       0,
@@ -168,6 +172,8 @@ var (
 		"FAILURE_CODE_ROOM_CLOSED":       7,
 		"FAILURE_CODE_IDENTITY_IN_USE":   8,
 		"FAILURE_CODE_RECORD_VIEW_LIMIT": 9,
+		"FAILURE_CODE_JOIN_REJECTED":     10,
+		"FAILURE_CODE_KICKED":            11,
 	}
 )
 
@@ -2219,8 +2225,10 @@ func (x *Pong) GetServerTick() uint64 {
 }
 
 type Failure struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Code          FailureCode            `protobuf:"varint,1,opt,name=code,proto3,enum=astra.network.v1.FailureCode" json:"code,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Code  FailureCode            `protobuf:"varint,1,opt,name=code,proto3,enum=astra.network.v1.FailureCode" json:"code,omitempty"`
+	// A registered public gameplay reason, only for JOIN_REJECTED.
+	Reason        string `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2260,6 +2268,13 @@ func (x *Failure) GetCode() FailureCode {
 		return x.Code
 	}
 	return FailureCode_FAILURE_CODE_UNSPECIFIED
+}
+
+func (x *Failure) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
 }
 
 var File_astra_v1_network_proto protoreflect.FileDescriptor
@@ -2435,9 +2450,10 @@ const file_astra_v1_network_proto_rawDesc = "" +
 	"\x05epoch\x18\x01 \x01(\x04R\x05epoch\x12\x14\n" +
 	"\x05nonce\x18\x02 \x01(\x04R\x05nonce\x12\x1f\n" +
 	"\vserver_tick\x18\x03 \x01(\x04R\n" +
-	"serverTick\"<\n" +
+	"serverTick\"T\n" +
 	"\aFailure\x121\n" +
-	"\x04code\x18\x01 \x01(\x0e2\x1d.astra.network.v1.FailureCodeR\x04code*v\n" +
+	"\x04code\x18\x01 \x01(\x0e2\x1d.astra.network.v1.FailureCodeR\x04code\x12\x16\n" +
+	"\x06reason\x18\x02 \x01(\tR\x06reason*v\n" +
 	"\x11InputOriginStream\x12#\n" +
 	"\x1fINPUT_ORIGIN_STREAM_UNSPECIFIED\x10\x00\x12\x1e\n" +
 	"\x1aINPUT_ORIGIN_STREAM_ACTION\x10\x01\x12\x1c\n" +
@@ -2449,7 +2465,7 @@ const file_astra_v1_network_proto_rawDesc = "" +
 	"\x14RESULT_CODE_REJECTED\x10\x02\x12\x17\n" +
 	"\x13RESULT_CODE_EXPIRED\x10\x03\x12!\n" +
 	"\x1dRESULT_CODE_ALREADY_PROCESSED\x10\x04\x12\x1c\n" +
-	"\x18RESULT_CODE_OUT_OF_ORDER\x10\x05*\xc4\x02\n" +
+	"\x18RESULT_CODE_OUT_OF_ORDER\x10\x05*\xfd\x02\n" +
 	"\vFailureCode\x12\x1c\n" +
 	"\x18FAILURE_CODE_UNSPECIFIED\x10\x00\x12\x19\n" +
 	"\x15FAILURE_CODE_PROTOCOL\x10\x01\x12\x1f\n" +
@@ -2460,7 +2476,10 @@ const file_astra_v1_network_proto_rawDesc = "" +
 	"\x17FAILURE_CODE_OVERLOADED\x10\x06\x12\x1c\n" +
 	"\x18FAILURE_CODE_ROOM_CLOSED\x10\a\x12 \n" +
 	"\x1cFAILURE_CODE_IDENTITY_IN_USE\x10\b\x12\"\n" +
-	"\x1eFAILURE_CODE_RECORD_VIEW_LIMIT\x10\tBRZ;github.com/kiroeko/astra-wanderer/server/platform/wire;wire\xaa\x02\x12Astra.Network.Wireb\x06proto3"
+	"\x1eFAILURE_CODE_RECORD_VIEW_LIMIT\x10\t\x12\x1e\n" +
+	"\x1aFAILURE_CODE_JOIN_REJECTED\x10\n" +
+	"\x12\x17\n" +
+	"\x13FAILURE_CODE_KICKED\x10\vBRZ;github.com/kiroeko/astra-wanderer/server/platform/wire;wire\xaa\x02\x12Astra.Network.Wireb\x06proto3"
 
 var (
 	file_astra_v1_network_proto_rawDescOnce sync.Once

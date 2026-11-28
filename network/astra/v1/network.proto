@@ -247,8 +247,12 @@ enum FailureCode {
   FAILURE_CODE_ROOM_CLOSED = 7;
   FAILURE_CODE_IDENTITY_IN_USE = 8;
   FAILURE_CODE_RECORD_VIEW_LIMIT = 9;
+  FAILURE_CODE_JOIN_REJECTED = 10;
+  FAILURE_CODE_KICKED = 11;
 }
 
 message Failure {
   FailureCode code = 1;
+  // A registered public gameplay reason, only for JOIN_REJECTED.
+  string reason = 2;
 }

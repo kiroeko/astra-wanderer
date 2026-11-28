@@ -48,6 +48,7 @@ const (
 	RoomPluginLeft
 	RoomPluginResumeExpired
 	RoomPluginRoomClosed
+	RoomPluginWorldKick
 )
 
 type RoomPluginPeer struct {
@@ -58,24 +59,25 @@ type RoomPluginPeer struct {
 }
 
 // RoomPluginHooks are owned by one room. Peer hooks run on its tick goroutine.
-// A false Authorize decision denies just that link. Other hook errors stop the
+// An Authorize rejection denies just that link. Other hook errors stop the
 // room. Hooks must finish promptly and must not reenter synchronous room calls.
 type RoomPluginHooks struct {
-	Value      any
-	Create     RoomPluginHook[RoomPluginLifecycle]
-	Authorize  func(RoomPluginPeer) bool
-	Join       RoomPluginHook[RoomPluginPeer]
-	Disconnect RoomPluginHook[RoomPluginPeer]
-	Reconnect  RoomPluginHook[RoomPluginPeer]
-	Leave      RoomPluginHook[RoomPluginPeer]
-	Close      RoomPluginHook[RoomPluginLifecycle]
-	Actions    []ActionRegistration
+	Value             any
+	Create            RoomPluginHook[RoomPluginLifecycle]
+	Authorize         func(RoomJoinAttempt) RoomJoinDecision
+	JoinDenialReasons []string
+	Join              RoomPluginHook[RoomPluginPeer]
+	Disconnect        RoomPluginHook[RoomPluginPeer]
+	Reconnect         RoomPluginHook[RoomPluginPeer]
+	Leave             RoomPluginHook[RoomPluginPeer]
+	Close             RoomPluginHook[RoomPluginLifecycle]
+	Actions           []ActionRegistration
 }
 
 type roomPlugins struct {
 	create, close                      pluginHooks[RoomPluginLifecycle]
 	join, disconnect, reconnect, leave pluginHooks[RoomPluginPeer]
-	guards                             []pluginHook[RoomPluginPeer]
+	guards                             []roomJoinGuard
 }
 
 type roomPluginError struct {
@@ -246,18 +248,17 @@ func newRoomPlugin(factory func(RoomPluginContext) (RoomPluginHooks, error), con
 	return hooks, err
 }
 
-var errPluginAdmissionDenied = errors.New("room plugin denied admission")
-
 func (p *roomPlugins) register(operation string, hooks RoomPluginHooks) error {
-	if hooks.Authorize != nil {
-		p.guards = append(p.guards, pluginHook[RoomPluginPeer]{operation + " authorize", func(peer RoomPluginPeer) error {
-			if !hooks.Authorize(peer) {
-				return errPluginAdmissionDenied
-			}
-			return nil
-		}})
+	var guardErr error
+	if hooks.Authorize != nil || len(hooks.JoinDenialReasons) != 0 {
+		var guard roomJoinGuard
+		guard, guardErr = newRoomJoinGuard(operation+" authorize", hooks.Authorize, hooks.JoinDenialReasons)
+		if guardErr == nil {
+			p.guards = append(p.guards, guard)
+		}
 	}
 	return errors.Join(
+		guardErr,
 		p.create.add(operation+" create", hooks.Create, RoomPluginBefore),
 		p.join.add(operation+" join", hooks.Join, RoomPluginBefore),
 		p.disconnect.add(operation+" disconnect", hooks.Disconnect, RoomPluginAfter),

@@ -303,6 +303,9 @@ func (c *replayCursor) walk(allowPrefix bool, through *Tick, visit func(*replayC
 			return report, fmt.Errorf("nonconsecutive replay tick: expected %d", next)
 		}
 		input := *record.Input
+		if err := validateRecordedWorldKicks(c.frame, input); err != nil {
+			return report, err
+		}
 		if c.terminationTick != 0 && input.Tick > c.terminationTick {
 			return report, fmt.Errorf("replay tick %d after room termination deadline: %w", next, ErrInvalidRoomTermination)
 		}

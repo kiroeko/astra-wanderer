@@ -323,9 +323,14 @@ func (r *Room) consumeReservation(ticketBytes []byte, now time.Time) (Admission,
 }
 
 func (r *Room) removeSeat(s *seat, input *TickInput, departure RoomPluginDeparture) error {
-	event := s.pluginPeer(input.Tick)
+	input.Seats = append(input.Seats, SeatChange{Actor: s.id})
+	return r.detachSeat(s, input.Tick, departure)
+}
+
+func (r *Room) detachSeat(s *seat, tick Tick, departure RoomPluginDeparture) error {
+	event := s.pluginPeer(tick)
 	event.Departure = departure
-	before := closePluginHooks(r.plugins.leave.before, event, input.Tick)
+	before := closePluginHooks(r.plugins.leave.before, event, tick)
 	if s.peer != nil {
 		s.peer.stop.Store(true)
 		delete(r.byPeer, s.peer)
@@ -335,15 +340,17 @@ func (r *Room) removeSeat(s *seat, input *TickInput, departure RoomPluginDepartu
 	delete(r.identities, s.principal)
 	r.membersChanged = true
 	r.membershipDirty = r.membershipDirty || s.membershipAdmitted
-	input.Seats = append(input.Seats, SeatChange{Actor: s.id})
 	if s.lifecycleSequence != 0 {
 		reason := SeatExplicitLeave
-		if departure == RoomPluginResumeExpired {
+		switch departure {
+		case RoomPluginResumeExpired:
 			reason = SeatResumeExpired
+		case RoomPluginWorldKick:
+			reason = SeatWorldKick
 		}
-		r.observeSeat(s, input.Tick, SeatLeft, reason)
+		r.observeSeat(s, tick, SeatLeft, reason)
 	}
-	return errors.Join(before, closePluginHooks(r.plugins.leave.after, event, input.Tick))
+	return errors.Join(before, closePluginHooks(r.plugins.leave.after, event, tick))
 }
 
 func (r *Room) updateOccupancy() {

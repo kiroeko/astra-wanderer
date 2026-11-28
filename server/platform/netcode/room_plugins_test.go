@@ -64,9 +64,9 @@ func TestRoomPluginsOwnLifecycleAndDependenciesAcrossRooms(t *testing.T) {
 		trace.calls = append(trace.calls, "a factory")
 		return RoomPluginHooks{
 			Create: trace.lifecycle("a create"),
-			Authorize: func(peer RoomPluginPeer) bool {
+			Authorize: func(peer RoomJoinAttempt) RoomJoinDecision {
 				trace.calls = append(trace.calls, "a auth "+peer.Principal)
-				return peer.Principal != "denied" && (!peer.Resuming || !trace.denyResume.Load())
+				return RoomJoinDecision{Allow: peer.Principal != "denied" && (!peer.Resuming || !trace.denyResume.Load())}
 			},
 			Join: RoomPluginHook[RoomPluginPeer]{Run: func(peer RoomPluginPeer) error {
 				trace.joins++
@@ -85,9 +85,9 @@ func TestRoomPluginsOwnLifecycleAndDependenciesAcrossRooms(t *testing.T) {
 		create, join := trace.lifecycle("b create"), trace.peer("b join")
 		create.Phase, join.Phase = RoomPluginAfter, RoomPluginAfter
 		return RoomPluginHooks{
-			Create: create, Join: join, Authorize: func(peer RoomPluginPeer) bool {
+			Create: create, Join: join, Authorize: func(peer RoomJoinAttempt) RoomJoinDecision {
 				trace.calls = append(trace.calls, "b auth "+peer.Principal)
-				return true
+				return RoomJoinDecision{Allow: true}
 			}, Leave: trace.peer("b leave"), Close: trace.lifecycle("b close"),
 		}, nil
 	}}
@@ -139,8 +139,8 @@ func TestRoomPluginsOwnLifecycleAndDependenciesAcrossRooms(t *testing.T) {
 		t.Fatalf("invalid ticket reached a seat: %v", packet)
 	}
 	denied := reserve(first, "denied")
-	for _, id := range []Connection{2, 3} {
-		if packet := join(id, first, denied, nil); packet.GetFailure().GetCode() != wire.FailureCode_FAILURE_CODE_UNAUTHORIZED {
+	for id, code := range []wire.FailureCode{wire.FailureCode_FAILURE_CODE_JOIN_REJECTED, wire.FailureCode_FAILURE_CODE_UNAUTHORIZED} {
+		if packet := join(Connection(id+2), first, denied, nil); packet.GetFailure().GetCode() != code {
 			t.Fatalf("plugin rejection or reservation consumption failed: %v", packet)
 		}
 	}
@@ -167,7 +167,7 @@ func TestRoomPluginsOwnLifecycleAndDependenciesAcrossRooms(t *testing.T) {
 		t.Fatalf("other room reused the first room's plugin state: %v", result)
 	}
 	traces["first"].denyResume.Store(true)
-	if packet := join(7, first, nil, firstWelcome.ResumeToken); packet.GetFailure().GetCode() != wire.FailureCode_FAILURE_CODE_UNAUTHORIZED || first.Occupancy().Connected != 1 {
+	if packet := join(7, first, nil, firstWelcome.ResumeToken); packet.GetFailure().GetCode() != wire.FailureCode_FAILURE_CODE_JOIN_REJECTED || first.Occupancy().Connected != 1 {
 		t.Fatalf("rejected resume displaced the old link: %v %+v", packet, first.Occupancy())
 	}
 	traces["first"].denyResume.Store(false)

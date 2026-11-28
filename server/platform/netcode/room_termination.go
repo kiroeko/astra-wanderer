@@ -38,7 +38,7 @@ func (r *Room) Terminating() bool { return r.termination.Load() != nil }
 var (
 	ErrInvalidRoomTermination = errors.New("invalid room termination plan")
 	errRoomTerminationElapsed = errors.New("room termination deadline elapsed")
-	errRoomTerminationFenced  = errors.New("room termination authority lost")
+	errRoomAuthorityLost      = errors.New("room authority lost")
 )
 
 // BeginTermination schedules one planned stop for a running room. It returns
@@ -62,7 +62,7 @@ func (r *Room) BeginTermination(reason RoomTerminationReason, deadline time.Time
 
 func (r *Room) checkTerminationTick(ctx context.Context) error {
 	if r.active != nil && !r.active() {
-		return errRoomTerminationFenced
+		return errRoomAuthorityLost
 	}
 	if ctx.Err() != nil {
 		return errRoomTerminationElapsed

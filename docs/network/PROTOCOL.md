@@ -12,6 +12,14 @@
 - 断线后服务器将持续移动设为零，席位保留至重连窗口到期。持有效令牌的连接可接管旧连接，因此两条连接同时出现时仍然只有一个有效控制者。重连的第一次 `Welcome` 带新基线和已有序号。令牌按房间和席位作用，失效后返回 `RESUME_EXPIRED`。
 - 新连接的票据通过验证后，如果对应的玩家身份已经有席位，服务端返回 `IDENTITY_IN_USE`。票据验证失败时返回 `UNAUTHORIZED`。
 
+### 房间准入与权威离席
+
+可信玩法可通过 `RoomPluginHooks.Authorize` 对通过验证的入房票据或重连凭据作出决定。房间在 tick 线程传入已确认的席位身份和上一已提交帧。回调可按 Actor ID 查角色状态，也可按集合和键查房间全局记录。查询返回副本。已登记的拒绝原因使用 1 至 48 个 ASCII 字符，以小写字母开头，支持小写字母、数字及下划线。每个插件最多登记 16 个原因。
+
+拒绝时，申请连接收到 `JOIN_REJECTED`，C# SDK 可通过 `ServerFailureReason` 读取已登记的原因。对提供了有效一次性票据的新入房，拒绝后旧票仍已消费。被拒绝的接管只结束这次申请，已连接的原席继续使用原 Actor 和令牌。
+
+权威世界可在 `Frame.KickActors` 指定当前已模拟的不同席位。平台在验证后按 Actor ID 处理，事件和回放经同一 tick 提交流程。已提交的离席会撤销原重连令牌，移出房间名单，向原连接返回 `KICKED`。下一 tick 将离席作为正常模拟输入，回放校验离席与已记录的决定一致。C# SDK 将 `KICKED` 视为终止当前席位，持原令牌再次入房得到 `RESUME_EXPIRED`。 [真实 GNS 和 C# 回归](../../server/game/native/room_authority_udp_windows_test.go) · [提交和回放回归](../../server/platform/netcode/room_world_kick_test.go)
+
 ### 自动重连原席位
 
 Godot 客户端会尝试从短暂断网恢复原席位。嵌入 C# SDK 的调用方可设置 `ClientOptions.Reconnect = new ReconnectPolicy()`，并继续在游戏循环调用 `GameClient.Update`。启用后，已进入的房间遇到应用层静默或 GNS 链路超时，会用原房间、原令牌和原宿主自动重试。重连成功时会收到权威基线，Actor ID 与房间 epoch 保持原值。

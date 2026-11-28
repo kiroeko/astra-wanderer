@@ -851,6 +851,8 @@ if (args.Length == 2 && args[0] == "record-cadence")
     RecordCadenceChecks.Run(args[1]);
 if (args.Length == 2 && args[0] == "event-delivery")
     EventDeliveryChecks.Run(args[1]);
+if (args.Length == 6 && args[0] == "room-authority")
+    RoomAuthorityChecks.Run(args[1], args[2..]);
 if (args.Length == 2 && args[0] == "record-projection")
     RecordProjectionChecks.Run(args[1]);
 if (args.Length == 2 && args[0] == "large-snapshots")
