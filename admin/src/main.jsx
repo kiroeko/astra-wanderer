@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
-  Activity, BellRing, CircleAlert, ClipboardList, Compass, Database, Inbox, LayoutDashboard, LogOut,
-  Flag, Megaphone, MessageSquare, RefreshCw, Search, Server, ShieldCheck, SlidersHorizontal, Trophy, Users, X,
+  Activity, BellRing, CalendarDays, CircleAlert, ClipboardList, Compass, Database, Inbox, LayoutDashboard, LogOut,
+  Flag, Megaphone, MessageSquare, RefreshCw, Search, Server, ShieldCheck, SlidersHorizontal, Swords, Trophy, Users, X,
 } from 'lucide-react';
 import { useOperatorSession } from './api.js';
 import { ChatReview } from './ChatReview.jsx';
@@ -22,7 +22,7 @@ const navigation = [
   ['announcements', '公告', Megaphone, ['announcements.read']],
   ['notifications', '玩家通知', Inbox, ['notifications.read']],
   ['storage', '存档', Database, ['storage.read']],
-  ['seasons', '赛季', Trophy, ['seasons.read']], ['tournaments', '赛事', Trophy, ['tournaments.read']],
+  ['seasons', '排位赛季', CalendarDays, ['seasons.read']], ['tournaments', '活动赛事', Swords, ['tournaments.read']],
   ['rankings', '榜单', Trophy, ['rankings.read']],
   ['configs', '运营配置', SlidersHorizontal, ['configs.read', 'runtime.read']],
   ['host-config', '宿主配置', Server, ['hosts.config']],
