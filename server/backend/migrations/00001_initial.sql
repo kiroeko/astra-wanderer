@@ -60,6 +60,18 @@ CREATE TABLE IF NOT EXISTS account_presence (
     FOREIGN KEY (account_id) REFERENCES accounts(id)
 ) ENGINE=InnoDB;
 
+CREATE TABLE IF NOT EXISTS world_states (
+    id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+    owner_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    mode_key VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    format_version INT UNSIGNED NOT NULL,
+    revision BIGINT UNSIGNED NOT NULL DEFAULT 1,
+    state_data JSON NOT NULL,
+    updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+    UNIQUE KEY world_owner_mode (owner_id, mode_key),
+    FOREIGN KEY (owner_id) REFERENCES accounts(id)
+) ENGINE=InnoDB;
+
 CREATE TABLE IF NOT EXISTS room_hosts (
     id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
     incarnation CHAR(26) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
@@ -78,14 +90,17 @@ CREATE TABLE IF NOT EXISTS hosted_rooms (
     owner_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     mode_key VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     parent_room_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL,
+    world_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL,
     request_id VARCHAR(96) CHARACTER SET ascii COLLATE ascii_bin NULL,
     unlisted BOOLEAN NOT NULL,
     snapshot JSON NOT NULL,
     UNIQUE KEY hosted_room_request (owner_id, request_id),
     INDEX hosted_rooms_mode (unlisted, mode_key, id),
     UNIQUE KEY hosted_rooms_passage (parent_room_id, mode_key),
+    UNIQUE KEY hosted_rooms_world (world_id),
     FOREIGN KEY (host_id) REFERENCES room_hosts(id) ON DELETE CASCADE,
-    FOREIGN KEY (owner_id) REFERENCES accounts(id)
+    FOREIGN KEY (owner_id) REFERENCES accounts(id),
+    FOREIGN KEY (world_id) REFERENCES world_states(id)
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS hosted_seats (
@@ -245,7 +260,22 @@ CREATE TABLE IF NOT EXISTS asset_ledger (
     UNIQUE KEY asset_ledger_receipt (character_id, source, receipt_id),
     INDEX asset_ledger_character (character_id, id),
     FOREIGN KEY (character_id) REFERENCES characters(id),
-    CHECK (source IN ('battle', 'trade', 'grant', 'loot'))
+    CHECK (source IN ('battle', 'trade', 'grant', 'loot', 'farm'))
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS farm_actions (
+    id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+    world_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    character_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    request_id VARCHAR(96) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    operation VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    plot VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    revision BIGINT UNSIGNED NOT NULL,
+    delivered_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    UNIQUE KEY farm_action_request (world_id, character_id, request_id),
+    FOREIGN KEY (world_id) REFERENCES world_states(id),
+    FOREIGN KEY (character_id) REFERENCES characters(id),
+    CHECK (operation IN ('plant', 'harvest'))
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS trade_offers (

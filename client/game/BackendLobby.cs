@@ -110,6 +110,9 @@ public partial class BackendLobby : Control
     internal Task<BackendGrant> TraverseAsync(BackendGrant grant, string portal, string request) =>
         _backend!.TraverseAsync(grant.Room.Id, grant.CharacterId, portal, request, _lifetime.Token);
 
+    internal Task<FarmReceipt> TendFarmAsync(BackendGrant grant, string plot, string operation, string request) =>
+        _backend!.TendFarmAsync(grant.Room.Id, grant.CharacterId, plot, operation, request, _lifetime.Token);
+
     private void UpdatePanels()
     {
         var session = _backend?.Session;
@@ -287,6 +290,7 @@ public partial class BackendLobby : Control
     {
         "arena" => "港湾演练",
         "expedition" => "林地探索",
+        "farm" => "共耕农场",
         _ => mode,
     };
 

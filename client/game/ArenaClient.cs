@@ -65,6 +65,7 @@ public partial class ArenaClient : Node2D
         _hud.BuffRequested += () => QueueAction(ArenaAction.AttackBuff);
         _hud.RestartRequested += RequestRestart;
         _hud.InteractionRequested += Interact;
+        _hud.FarmPlotRequested += TendFarm;
         RegisterInput();
         ReadLaunchArguments();
     }
@@ -81,7 +82,7 @@ public partial class ArenaClient : Node2D
         if (_client is null)
             return;
 
-        var gameInput = !_lobby.Visible && !_traversing;
+        var gameInput = !_lobby.Visible && !_traversing && !IsFarm;
         var movement = gameInput && !_sessionFinished && _client.TryRenderLocal(out var previous) && previous.State.Health > 0
             ? Input.GetVector("arena_left", "arena_right", "arena_up", "arena_down")
             : Vector2.Zero;
@@ -89,6 +90,12 @@ public partial class ArenaClient : Node2D
         HandleConnectionState();
         if (_client.State != ClientState.Active)
             return;
+
+        if (IsFarm)
+        {
+            UpdateFarm();
+            return;
+        }
 
         UpdateFighters(movement);
         if (gameInput && Input.IsActionJustPressed("arena_attack"))
@@ -236,6 +243,7 @@ public partial class ArenaClient : Node2D
                 _teammate.Hide();
                 _dummy.ResetTo(new Vector2(3 * TilePixels, 0));
                 ResetExpedition();
+                ResetFarm();
                 _client.Connect(join.Address, join.Room, ticketBytes ?? Encoding.UTF8.GetBytes(ticket));
                 _lastJoin = join;
                 _activeTicket = ticket;
@@ -257,7 +265,7 @@ public partial class ArenaClient : Node2D
 
     private async void Leave()
     {
-        if (_leaving || _preparingUdp || _traversing)
+        if (_leaving || _preparingUdp || _traversing || _farmBusy)
             return;
         _client?.Disconnect();
         _previousState = ClientState.Disconnected;
@@ -283,6 +291,7 @@ public partial class ArenaClient : Node2D
             _client = null;
             ClearManagedUdp();
             ResetExpedition();
+            ResetFarm();
             _hud.SetManagedConnection(false);
             _hud.ShowConnection(notice, false, false);
             _lobby.Open(message: notice);
@@ -305,7 +314,13 @@ public partial class ArenaClient : Node2D
             case ClientState.Active:
                 _sessionFinished = false;
                 _restartPending = false;
-                _hud.ShowArena(_managedGrant?.Room.Name ?? _lastJoin.Room, IsExpedition);
+                if (IsFarm)
+                {
+                    _farmDirty = true;
+                    _hud.ShowFarm(_managedGrant!.Room.Name);
+                }
+                else
+                    _hud.ShowArena(_managedGrant?.Room.Name ?? _lastJoin.Room, IsExpedition);
                 break;
             case ClientState.Disconnected:
                 if (_traversing)

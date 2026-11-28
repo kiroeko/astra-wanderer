@@ -80,10 +80,18 @@ type Command struct {
 // TickInput lists departures, admissions, held movement and one-shot commands.
 // The room orders each list by actor ID and commands by sequence within an actor.
 type TickInput struct {
-	Tick     Tick
-	Seats    []SeatChange
-	Players  []PlayerInput
-	Commands []Command
+	Tick       Tick
+	Seats      []SeatChange
+	Players    []PlayerInput
+	Commands   []Command
+	WorldState *WorldStateInput `json:",omitempty"`
+}
+
+// WorldStateInput is a complete revision of trusted data from outside the
+// simulation. Replay supplies the same input on the same tick.
+type WorldStateInput struct {
+	Revision uint64
+	Data     []byte
 }
 
 type Frame struct {
@@ -91,6 +99,8 @@ type Frame struct {
 	Events []WorldEvent
 	// One decision for each Command, in input order. False reports a rule rejection.
 	CommandApplied []bool
+	// Records are the current values of the world's gameplay state.
+	Records []RoomRecord `json:",omitempty"`
 }
 
 // History provides immutable actor state from ticks preceding the current Step.
@@ -223,6 +233,11 @@ func normalizeFrame(frame Frame, input TickInput, config RoomConfig) (Frame, err
 		event.Payload = slices.Clone(event.Payload)
 	}
 	frame.CommandApplied = slices.Clone(frame.CommandApplied)
+	records, err := normalizeRecords(frame.Records)
+	if err != nil {
+		return Frame{}, fmt.Errorf("invalid world records at tick %d: %w", input.Tick, err)
+	}
+	frame.Records = records
 	return frame, nil
 }
 

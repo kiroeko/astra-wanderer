@@ -30,6 +30,8 @@ type RoomOptions struct {
 	// it on the tick goroutine with authoritative states. The receiver always
 	// sees itself. A nil policy publishes the full frame to every receiver.
 	VisibleActor func(receiver, other ActorState) bool
+	// VisibleRecord further restricts the read-only record view for a receiver.
+	VisibleRecord func(receiver ActorState, record RoomRecord) bool
 	// Active is checked before each tick. Returning false retires this room.
 	// A host can use it to fence a lost lease without putting I/O in the tick.
 	Active func() bool
@@ -63,32 +65,35 @@ type seat struct {
 	actionSeq    uint64
 	results      []wire.ActionResult
 	lastPing     Tick
+	records      []RoomRecord
 }
 
 type Room struct {
-	name    string
-	epoch   uint64
-	config  RoomConfig
-	latest  *historyBuffer
-	world   World
-	inbox   chan roomInput
-	journal *journalWriter
-	observe func(RoomEvents) error
-	visible func(receiver, other ActorState) bool
-	active  func() bool
-	done    chan struct{}
-	err     atomic.Pointer[error]
-	cancel  context.CancelFunc // The server registry owns this field.
-	steps   atomic.Uint64
-	stepNS  atomic.Uint64
-	maxNS   atomic.Uint64
-	late    atomic.Uint64
-	dropped atomic.Uint64
+	name          string
+	epoch         uint64
+	config        RoomConfig
+	latest        *historyBuffer
+	world         World
+	inbox         chan roomInput
+	journal       *journalWriter
+	observe       func(RoomEvents) error
+	visible       func(receiver, other ActorState) bool
+	visibleRecord func(receiver ActorState, record RoomRecord) bool
+	active        func() bool
+	done          chan struct{}
+	err           atomic.Pointer[error]
+	cancel        context.CancelFunc // The server registry owns this field.
+	steps         atomic.Uint64
+	stepNS        atomic.Uint64
+	maxNS         atomic.Uint64
+	late          atomic.Uint64
+	dropped       atomic.Uint64
 
 	requireReservations bool // Set before the server starts the room.
 	control             chan func(*TickInput)
 	occupancy           atomic.Pointer[RoomOccupancy]
 	members             atomic.Pointer[[]RoomMember]
+	worldState          atomic.Pointer[WorldStateInput]
 
 	// The room loop owns all fields below.
 	tick           Tick
@@ -100,6 +105,7 @@ type Room struct {
 	reservations   map[[seatTicketBytes]byte]pendingSeat
 	accepting      bool
 	membersChanged bool
+	stateRevision  uint64
 }
 
 func newRoom(name string, options RoomOptions) (*Room, error) {
@@ -123,7 +129,7 @@ func newRoom(name string, options RoomOptions) (*Room, error) {
 		name: name, epoch: epoch, config: options.Config,
 		latest: newHistory(options.Config.RewindTicks, initial),
 		world:  world, inbox: make(chan roomInput, options.Config.InboxSize), journal: journal,
-		observe: options.ObserveEvents, visible: options.VisibleActor, active: options.Active,
+		observe: options.ObserveEvents, visible: options.VisibleActor, visibleRecord: options.VisibleRecord, active: options.Active,
 		done: make(chan struct{}), control: make(chan func(*TickInput), 64),
 		nextActor: 1, seats: make(map[ActorID]*seat), byPeer: make(map[*peer]*seat),
 		byToken: make(map[[resumeTokenBytes]byte]*seat), identities: make(map[string]*seat),
@@ -261,6 +267,7 @@ func (r *Room) detachExpired(tick Tick, input *TickInput) {
 			s.peer = nil
 			r.membersChanged = true
 			s.welcomed = false
+			s.records = nil
 			s.expires = tick + Tick(r.config.ResumeTicks)
 			s.move = Direction{}
 		}
@@ -326,6 +333,10 @@ func (r *Room) join(in roomInput, join *wire.Join, input *TickInput) error {
 
 func (r *Room) advance() error {
 	input := TickInput{Tick: r.tick + 1}
+	if state := r.worldState.Load(); state != nil && state.Revision > r.stateRevision {
+		input.WorldState = state
+		r.stateRevision = state.Revision
+	}
 	r.detachExpired(input.Tick, &input)
 	if len(r.reservations) != 0 {
 		r.expireReservations(time.Now())
@@ -510,13 +521,18 @@ func (r *Room) publish(ids []ActorID, frame Frame) {
 			actors = fullActors
 		}
 		if !s.welcomed {
+			s.records = r.recordView(s.id, frame)
+			var records []*wire.StateRecord
+			for _, record := range s.records {
+				records = append(records, wireRecord(record))
+			}
 			snapshot := &wire.Snapshot{Epoch: r.epoch, Tick: uint64(r.tick), LastMoveSequence: s.moveSequence, Actors: actors}
 			s.peer.sendReliable(packetBytes(&wire.Packet{Body: &wire.Packet_Welcome{Welcome: &wire.Welcome{
 				Version: ProtocolVersion, Room: r.name, ActorId: uint32(s.id), ResumeToken: s.token[:],
 				TicksPerSecond: r.config.TicksPerSecond, MoveIntervalTicks: r.config.MoveIntervalTicks,
 				SnapshotIntervalTicks: r.config.SnapshotIntervalTicks, RewindTicks: r.config.RewindTicks,
 				ActionAgeTicks: r.config.MaxActionAgeTicks, MaxActionLeadTicks: r.config.MaxActionLeadTicks,
-				LastActionSequence: s.actionSeq, MaxPendingActions: uint32(r.config.PeerInboxSize - 1), Baseline: snapshot,
+				LastActionSequence: s.actionSeq, MaxPendingActions: uint32(r.config.PeerInboxSize - 1), Baseline: snapshot, Records: records,
 			}}}))
 			s.welcomed = true
 			s.peer.joined.Store(true)
@@ -531,6 +547,7 @@ func (r *Room) publish(ids []ActorID, frame Frame) {
 		if events != nil {
 			s.peer.sendReliable(events)
 		}
+		r.publishRecords(s, r.recordView(s.id, frame))
 	}
 }
 

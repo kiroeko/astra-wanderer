@@ -239,7 +239,7 @@ func serve(args []string, logger *slog.Logger) error {
 		Config: arena, NewWorld: library.NewArena,
 		VisibleActor:  func(receiver, other netcode.ActorState) bool { return receiver.Space == other.Space },
 		ObserveEvents: rewards.OnDefeat("arena", native.ArenaDefeatedEvent, native.ArenaNPC, 25, backend.ItemStack{Key: "arena-medal", Quantity: 1}),
-	}}}
+	}}, backend.FarmMode()}
 	for _, layout := range layouts {
 		roomConfig := netcode.DefaultRoomConfig()
 		roomConfig.MaxPlayers = layout.Capacity

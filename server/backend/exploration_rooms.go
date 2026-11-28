@@ -20,20 +20,34 @@ type passageReceipt struct {
 	committed             bool
 }
 
-// Called with admitMu held. The last completed frame is the authority for
-// interactions, and the seat must still belong to the requesting account.
-func (r *Rooms) explorationActor(room, account, character string) (placement, netcode.ActorState, error) {
+// Called with admitMu held.
+func (r *Rooms) connectedPlacement(room, account, character string) (placement, error) {
 	placed := r.placements[character]
-	if placed.room == nil || placed.room.Name() != room || placed.account != account || placed.progress == nil {
-		return placement{}, netcode.ActorState{}, ErrForbidden
+	if placed.room == nil || placed.room.Name() != room || placed.account != account {
+		return placement{}, ErrForbidden
 	}
 	if !r.LeaseActive() {
-		return placement{}, netcode.ActorState{}, errHostUnavailable
+		return placement{}, errHostUnavailable
+	}
+	if !slices.ContainsFunc(placed.room.Members(), func(member netcode.RoomMember) bool {
+		return member.Principal == character && member.State == netcode.MemberConnected
+	}) {
+		return placement{}, ErrForbidden
+	}
+	return placed, nil
+}
+
+// The last completed tick supplies the authoritative actor position.
+func (r *Rooms) explorationActor(room, account, character string) (placement, netcode.ActorState, error) {
+	placed, err := r.connectedPlacement(room, account, character)
+	if err != nil {
+		return placement{}, netcode.ActorState{}, err
+	}
+	if placed.progress == nil {
+		return placement{}, netcode.ActorState{}, ErrForbidden
 	}
 	state, found := placed.progress.actor.Latest()
-	if !found || !slices.ContainsFunc(placed.room.Members(), func(member netcode.RoomMember) bool {
-		return member.Principal == character && member.Actor == state.ID && member.State == netcode.MemberConnected
-	}) {
+	if !found {
 		return placement{}, netcode.ActorState{}, ErrForbidden
 	}
 	return placed, state, nil

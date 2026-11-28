@@ -178,11 +178,17 @@ func (r *Rooms) allocate(ctx context.Context, owner string, request CreateRoom, 
 		requestID = rand.Text()
 	}
 	request.Name = strings.TrimSpace(request.Name)
-	if _, ok := r.modes[request.Mode]; !ok || !validName(request.Name) || !validKey(requestID, 96) {
+	mode, found := r.modes[request.Mode]
+	if !found || !validName(request.Name) || !validKey(requestID, 96) {
 		return RoomView{}, ErrInvalid
 	}
 	if prior, err := r.previousRoom(ctx, owner, requestID, request); !errors.Is(err, ErrNotFound) {
 		return prior, err
+	}
+	if mode.Persistent && !match {
+		if prior, err := r.activeWorld(ctx, owner, request); !errors.Is(err, ErrNotFound) {
+			return prior, err
+		}
 	}
 	hosts, err := d.allocationHosts(ctx)
 	if err != nil {

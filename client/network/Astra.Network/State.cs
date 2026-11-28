@@ -29,6 +29,7 @@ public readonly record struct RenderActor(ActorState State, double X, double Z);
 public readonly record struct ActionReceipt(ulong Sequence, ulong Tick, ResultCode Code);
 public readonly record struct WorldNotice(
     ulong Tick, int Index, uint Kind, uint Source, uint Target, int Value, ReadOnlyMemory<byte> Payload);
+public readonly record struct RoomRecordKey(string Collection, string Id);
 
 public enum ClientState
 {

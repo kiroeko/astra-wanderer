@@ -34,9 +34,13 @@ type Node struct {
 
 type Mode struct {
 	Key           string
+	Name          string
 	Options       netcode.RoomOptions
 	Layout        *exploration.Layout
 	AdmissionData func(Character) ([]byte, error)
+	// Persistent creates or reopens one saved world per owner and mode.
+	// The world factory receives saved data instead of the configured defaults.
+	Persistent bool
 	// Checkpoint returns the updated save, or nil when nothing changed.
 	Checkpoint func(Character, netcode.ActorState) (json.RawMessage, error)
 }
@@ -58,6 +62,7 @@ type RoomView struct {
 	CreateRoom
 	Owner        string `json:"owner"`
 	ParentRoom   string `json:"parent_room_id,omitempty"`
+	WorldID      string `json:"world_id,omitempty"`
 	Node         Node   `json:"node"`
 	Capacity     int    `json:"capacity"`
 	Connected    int    `json:"connected"`
@@ -81,6 +86,7 @@ type roomInstance struct {
 	requestID  string
 	matchRoom  bool
 	parentRoom string
+	worldID    string
 	idleSince  time.Time
 }
 
@@ -131,6 +137,9 @@ func NewRooms(network *netcode.Server, node Node, modes []Mode) (*Rooms, error) 
 		if _, duplicate := rooms.modes[mode.Key]; duplicate || !validKey(mode.Key, 64) || mode.Options.NewWorld == nil {
 			return nil, ErrInvalid
 		}
+		if mode.Persistent && (mode.Layout != nil || !validSave(mode.Options.Initial)) {
+			return nil, ErrInvalid
+		}
 		rooms.modes[mode.Key] = mode
 	}
 	return rooms, nil
@@ -140,7 +149,7 @@ func (r *Rooms) Modes() []ModeView {
 	result := make([]ModeView, 0, len(r.modes))
 	for _, key := range slices.Sorted(maps.Keys(r.modes)) {
 		mode := r.modes[key]
-		view := ModeView{Key: key, Capacity: mode.Options.Config.MaxPlayers}
+		view := ModeView{Key: key, Capacity: mode.Options.Config.MaxPlayers, Name: mode.Name}
 		if mode.Layout != nil {
 			if mode.Layout.Parent != "" {
 				continue
@@ -169,6 +178,9 @@ func (r *Rooms) createRoom(ctx context.Context, owner string, request CreateRoom
 	if parent == "" && mode.Layout != nil && mode.Layout.Parent != "" {
 		return RoomView{}, ErrForbidden
 	}
+	if mode.Persistent && (matchRoom || parent != "") {
+		return RoomView{}, ErrForbidden
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.draining || !r.LeaseActive() {
@@ -190,10 +202,18 @@ func (r *Rooms) createRoom(ctx context.Context, owner string, request CreateRoom
 				}
 				return r.view(item), nil
 			}
+			if mode.Persistent && item.definition.Mode == mode.Key {
+				return reopenWorld(r.view(item), request)
+			}
 		}
 	}
 	if r.directory != nil && requestID != "" {
 		if prior, err := r.previousRoom(ctx, owner, requestID, request); !errors.Is(err, ErrNotFound) {
+			return prior, err
+		}
+	}
+	if mode.Persistent && r.directory != nil {
+		if prior, err := r.activeWorld(ctx, owner, request); !errors.Is(err, ErrNotFound) {
 			return prior, err
 		}
 	}
@@ -204,6 +224,18 @@ func (r *Rooms) createRoom(ctx context.Context, owner string, request CreateRoom
 		return RoomView{}, netcode.ErrRoomBusy
 	}
 	options := mode.Options
+	var saved persistedWorld
+	if mode.Persistent {
+		if r.store == nil {
+			return RoomView{}, ErrInvalid
+		}
+		var err error
+		saved, err = r.store.openWorld(ctx, owner, mode.Key, options.Initial)
+		if err != nil {
+			return RoomView{}, err
+		}
+		options.Initial = saved.Data
+	}
 	if r.directory != nil {
 		active := options.Active
 		options.Active = func() bool { return r.LeaseActive() && (active == nil || active()) }
@@ -213,7 +245,7 @@ func (r *Rooms) createRoom(ctx context.Context, owner string, request CreateRoom
 		return RoomView{}, err
 	}
 	item := roomInstance{room: room, definition: request, owner: owner, requestID: requestID,
-		matchRoom: matchRoom, parentRoom: parent, idleSince: time.Now()}
+		matchRoom: matchRoom, parentRoom: parent, worldID: saved.ID, idleSince: time.Now()}
 	r.items[room.Name()] = item
 	view := r.view(item)
 	if r.directory != nil {
@@ -225,10 +257,40 @@ func (r *Rooms) createRoom(ctx context.Context, owner string, request CreateRoom
 					return prior, lookupErr
 				}
 			}
+			if mode.Persistent && errors.Is(err, ErrConflict) {
+				return r.activeWorld(ctx, owner, request)
+			}
 			return RoomView{}, err
+		}
+		if mode.Persistent {
+			latest, err := r.store.world(ctx, saved.ID)
+			if err == nil && latest.Revision > saved.Revision {
+				err = room.OfferWorldState(latest.Revision, latest.Data)
+			}
+			if err != nil {
+				r.network.RemoveRoom(room.Name())
+				delete(r.items, room.Name())
+				return RoomView{}, errors.Join(err, r.directory.remove(ctx, room.Name()))
+			}
 		}
 	}
 	return view, nil
+}
+
+func (r *Rooms) activeWorld(ctx context.Context, owner string, request CreateRoom) (RoomView, error) {
+	const query = `SELECT r.snapshot` + liveRoom + ` AND r.owner_id = ? AND r.mode_key = ? AND r.world_id IS NOT NULL`
+	prior, err := scanRoom(r.store.db.QueryRowContext(ctx, query, owner, request.Mode))
+	if err != nil {
+		return RoomView{}, err
+	}
+	return reopenWorld(prior, request)
+}
+
+func reopenWorld(prior RoomView, request CreateRoom) (RoomView, error) {
+	if prior.Unlisted != request.Unlisted {
+		return RoomView{}, ErrConflict
+	}
+	return prior, nil
 }
 
 func (r *Rooms) previousRoom(ctx context.Context, owner, requestID string, request CreateRoom) (RoomView, error) {
@@ -305,7 +367,7 @@ func (r *Rooms) Draining() bool {
 func (r *Rooms) view(item roomInstance) RoomView {
 	occupancy := item.room.Occupancy()
 	return RoomView{
-		ID: item.room.Name(), CreateRoom: item.definition, Owner: item.owner, ParentRoom: item.parentRoom, Node: r.node,
+		ID: item.room.Name(), CreateRoom: item.definition, Owner: item.owner, ParentRoom: item.parentRoom, WorldID: item.worldID, Node: r.node,
 		Capacity: occupancy.Capacity, Connected: occupancy.Connected, Reserved: occupancy.Reserved,
 		Reconnecting: occupancy.Reconnecting, Accepting: occupancy.Accepting && !r.draining && r.LeaseActive(),
 	}

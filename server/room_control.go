@@ -13,14 +13,41 @@ import (
 const seatTicketBytes = 32
 
 var (
-	ErrRoomClosed       = errors.New("room is closed")
-	ErrRoomLocked       = errors.New("room is not accepting reservations")
-	ErrRoomFull         = errors.New("room has no free seats")
-	ErrRoomBusy         = errors.New("room control queue is full")
-	ErrIdentityInUse    = errors.New("identity already holds a room seat")
-	ErrInvalidAdmission = errors.New("invalid seat admission")
-	ErrReservationsOff  = errors.New("room is using direct admission")
+	ErrRoomClosed        = errors.New("room is closed")
+	ErrRoomLocked        = errors.New("room is not accepting reservations")
+	ErrRoomFull          = errors.New("room has no free seats")
+	ErrRoomBusy          = errors.New("room control queue is full")
+	ErrIdentityInUse     = errors.New("identity already holds a room seat")
+	ErrInvalidAdmission  = errors.New("invalid seat admission")
+	ErrReservationsOff   = errors.New("room is using direct admission")
+	ErrInvalidWorldState = errors.New("invalid world state input")
 )
+
+const MaxWorldStateBytes = 32 << 10
+
+// OfferWorldState publishes a complete committed state for the next tick.
+// Publication is bounded to one revision. Slower or retried writes cannot
+// replace newer data. The room copies the caller's bytes before retaining them.
+func (r *Room) OfferWorldState(revision uint64, data []byte) error {
+	if revision == 0 || len(data) > MaxWorldStateBytes {
+		return ErrInvalidWorldState
+	}
+	if r.Closed() {
+		return ErrRoomClosed
+	}
+	current := r.worldState.Load()
+	if current != nil && current.Revision >= revision {
+		return nil
+	}
+	state := &WorldStateInput{Revision: revision, Data: slices.Clone(data)}
+	for current == nil || current.Revision < revision {
+		if r.worldState.CompareAndSwap(current, state) {
+			return nil
+		}
+		current = r.worldState.Load()
+	}
+	return nil
+}
 
 type RoomOccupancy struct {
 	Capacity     int

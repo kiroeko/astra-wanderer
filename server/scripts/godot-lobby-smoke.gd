@@ -60,8 +60,47 @@ func run():
         return
     if not await check_exploration(game, hud):
         return
-    print("Godot community and expedition scene passed.")
+    if not await check_farm(lobby, hud):
+        return
+    print("Godot community, expedition and farm scenes passed.")
     quit(0)
+
+func check_farm(lobby, hud):
+    hud.get_node("%Leave").pressed.emit()
+    if not await until(func(): return lobby.visible and not lobby.get_node("%CreateRoom").disabled):
+        fail("Godot failed to leave the expedition before joining the farm.")
+        return false
+    var modes = lobby.get_node("%Modes")
+    for i in range(modes.item_count):
+        if modes.get_item_text(i).begins_with("共耕农场"):
+            modes.select(i)
+            break
+    if not modes.get_item_text(modes.selected).begins_with("共耕农场"):
+        fail("The farm mode was missing from the lobby.")
+        return false
+    lobby.get_node("%RoomCode").text = ""
+    lobby.get_node("%RoomName").text = "Smoke Farm"
+    lobby.get_node("%CreateRoom").pressed.emit()
+    if not await until(func(): return lobby.get_node("%RoomCode").text.length() > 0):
+        fail("The farm was absent from the room directory.")
+        return false
+    lobby.get_node("%Join").pressed.emit()
+    var plot = hud.get_node("%FarmPlots/Plot1")
+    if not await until(func(): return hud.get_node("%FarmHud").visible and "播种" in plot.text):
+        fail("Godot did not open the UDP farm scene.")
+        return false
+    plot.pressed.emit()
+    if not await until(func(): return "生长中" in plot.text):
+        fail("The plot did not receive the planted crop.")
+        return false
+    if not await until(func(): return "收获" in plot.text):
+        fail("The farm scene did not display the mature crop.")
+        return false
+    plot.pressed.emit()
+    if not await until(func(): return "播种" in plot.text and "已收获萝卜" in hud.get_node("%FarmStatus").text):
+        fail("Godot did not show the confirmed harvest and empty plot.")
+        return false
+    return true
 
 func check_exploration(game, hud):
     var interact = hud.get_node("%Interact")

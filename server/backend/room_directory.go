@@ -250,9 +250,9 @@ func (d *roomDirectory) publish(ctx context.Context, view RoomView, requestID st
 				return struct{}{}, netcode.ErrRoomBusy
 			}
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO hosted_rooms (id, host_id, owner_id, mode_key, parent_room_id, request_id, unlisted, snapshot)
-			VALUES (?, ?, ?, ?, NULLIF(?, ''), NULLIF(?, ''), ?, ?)`, view.ID, d.node.ID, view.Owner, view.Mode,
-			view.ParentRoom, requestID, view.Unlisted, string(data))
+		_, err := tx.ExecContext(ctx, `INSERT INTO hosted_rooms (id, host_id, owner_id, mode_key, parent_room_id, world_id, request_id, unlisted, snapshot)
+			VALUES (?, ?, ?, ?, NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), ?, ?)`, view.ID, d.node.ID, view.Owner, view.Mode,
+			view.ParentRoom, view.WorldID, requestID, view.Unlisted, string(data))
 		return struct{}{}, duplicateRecord(err)
 	})
 	return err

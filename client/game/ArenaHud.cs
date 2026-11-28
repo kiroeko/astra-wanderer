@@ -13,10 +13,15 @@ public partial class ArenaHud : Control
     internal event Action? BuffRequested;
     internal event Action? RestartRequested;
     internal event Action? InteractionRequested;
+    internal event Action<int>? FarmPlotRequested;
 
     private Control _shade = null!;
     private Control _connection = null!;
     private Control _arena = null!;
+    private Control _farm = null!;
+    private Label _farmTitle = null!;
+    private Label _farmStatus = null!;
+    private readonly Button[] _farmPlots = new Button[6];
     private LineEdit _address = null!;
     private LineEdit _room = null!;
     private LineEdit _ticket = null!;
@@ -67,6 +72,9 @@ public partial class ArenaHud : Control
         _shade = GetNode<Control>("%ConnectionShade");
         _connection = GetNode<Control>("%Connection");
         _arena = GetNode<Control>("%ArenaHud");
+        _farm = GetNode<Control>("%FarmHud");
+        _farmTitle = GetNode<Label>("%FarmTitle");
+        _farmStatus = GetNode<Label>("%FarmStatus");
         _address = GetNode<LineEdit>("%Address");
         _room = GetNode<LineEdit>("%Room");
         _ticket = GetNode<LineEdit>("%Ticket");
@@ -102,6 +110,17 @@ public partial class ArenaHud : Control
         _buff.Pressed += () => BuffRequested?.Invoke();
         _restart.Pressed += () => RestartRequested?.Invoke();
         _interact.Pressed += () => InteractionRequested?.Invoke();
+        GetNode<Button>("%FarmLeave").Pressed += () => LeaveRequested?.Invoke();
+        GetNode<Button>("%FarmCommunity").Pressed += () => CommunityRequested?.Invoke();
+        var plots = GetNode<GridContainer>("%FarmPlots");
+        for (var index = 0; index < _farmPlots.Length; index++)
+        {
+            var plot = index;
+            var button = new Button { Name = $"Plot{plot + 1}", CustomMinimumSize = new Vector2(140, 58) };
+            button.Pressed += () => FarmPlotRequested?.Invoke(plot);
+            _farmPlots[index] = button;
+            plots.AddChild(button);
+        }
         foreach (var field in new[] { _address, _room, _ticket })
             field.TextSubmitted += _ => ConnectRequested?.Invoke();
     }
@@ -109,6 +128,7 @@ public partial class ArenaHud : Control
     internal void ShowConnection(string message, bool busy, bool resume)
     {
         _arena.Hide();
+        _farm.Hide();
         _feedback.Hide();
         _shade.Show();
         _connection.Show();
@@ -130,6 +150,7 @@ public partial class ArenaHud : Control
 
     internal void ShowArena(string room, bool expedition)
     {
+        _farm.Hide();
         _connection.Hide();
         _shade.Hide();
         _outcome.Hide();
@@ -141,6 +162,23 @@ public partial class ArenaHud : Control
         UpdateRoomStatus(0, 1);
         _arena.Show();
     }
+
+    internal void ShowFarm(string room)
+    {
+        _connection.Hide();
+        _arena.Hide();
+        _shade.Show();
+        _farmTitle.Text = room;
+        _farm.Show();
+    }
+
+    internal void UpdateFarmPlot(int index, string label, bool enabled)
+    {
+        _farmPlots[index].Text = label;
+        _farmPlots[index].Disabled = !enabled;
+    }
+
+    internal void SetFarmStatus(string message) => _farmStatus.Text = message;
 
     internal void UpdatePlayer(ActorState state) => UpdateHealth(_playerHealth, _playerHealthLabel, state);
     internal void UpdateTarget(ActorState state) => UpdateHealth(_targetHealth, _targetHealthLabel, state);

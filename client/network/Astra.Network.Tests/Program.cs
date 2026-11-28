@@ -449,3 +449,7 @@ if (args.Length == 3 && args[0] == "certified")
     await CheckCertifiedAsync(args[1], args[2]);
 if (args.Length == 3 && args[0] == "exploration")
     await ExplorationChecks.RunAsync(args[1], args[2]);
+if (args.Length == 4 && args[0] == "farm-plant")
+    await FarmChecks.PlantAsync(args[1], args[2], args[3]);
+if (args.Length == 3 && args[0] == "farm-restore")
+    await FarmChecks.RestoreAsync(args[1], args[2]);

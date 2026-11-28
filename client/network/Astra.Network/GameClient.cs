@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Astra.Network.Wire;
@@ -17,6 +18,7 @@ public sealed class GameClient : IDisposable
     private readonly List<PendingAction> _pending = [];
     private readonly List<ActionReceipt> _results = [];
     private readonly List<WorldNotice> _events = [];
+    private readonly Dictionary<RoomRecordKey, ReadOnlyMemory<byte>> _records = [];
     private readonly Stopwatch _time = Stopwatch.StartNew();
     private NativeTransport? _transport;
     private ServerClock? _clock;
@@ -52,6 +54,7 @@ public sealed class GameClient : IDisposable
             ? NativeTransport.MapMovement(map)
             : NativeTransport.StepMove));
         _remote = new RemoteTimeline(_options.SnapshotHistorySize, _options.ExtrapolationTicks);
+        Records = new ReadOnlyDictionary<RoomRecordKey, ReadOnlyMemory<byte>>(_records);
     }
 
     public ClientState State { get; private set; }
@@ -74,6 +77,8 @@ public sealed class GameClient : IDisposable
     // Results and events belong to the most recent Update.
     public ReadOnlySpan<ActionReceipt> Results => CollectionsMarshal.AsSpan(_results);
     public ReadOnlySpan<WorldNotice> Events => CollectionsMarshal.AsSpan(_events);
+    public IReadOnlyDictionary<RoomRecordKey, ReadOnlyMemory<byte>> Records { get; }
+    public ulong RecordsTick { get; private set; }
 
     /// <summary>Bind the Windows DLL by path before the first connection.</summary>
     public static void LoadNativeLibrary(string path) => NativeTransport.LoadLibrary(path);
@@ -133,6 +138,8 @@ public sealed class GameClient : IDisposable
     {
         _transport?.Dispose();
         _transport = null;
+        _records.Clear();
+        RecordsTick = 0;
         State = ClientState.Disconnected;
     }
 
@@ -273,6 +280,8 @@ public sealed class GameClient : IDisposable
         }
         if (packet.Result is { } result && result.Epoch == _epoch)
             ReceiveResult(result);
+        if (packet.Records is { } records && records.Epoch == _epoch && records.Tick > RecordsTick)
+            ApplyRecords(records.Tick, records.Upserts, records.Removed);
         if (packet.Events is { } events && events.Epoch == _epoch && events.Tick > _eventTick)
         {
             _eventTick = events.Tick;
@@ -301,6 +310,7 @@ public sealed class GameClient : IDisposable
         if (!frame.TryActor(welcome.ActorId, out var local) || ActorId != 0 && ActorId != welcome.ActorId)
             throw new InvalidDataException("Invalid local seat.");
 
+        ApplyRecords(frame.Tick, welcome.Records, Array.Empty<Wire.RecordKey>());
         _latest = frame;
         _token = welcome.ResumeToken;
         ActorId = welcome.ActorId;
@@ -320,6 +330,54 @@ public sealed class GameClient : IDisposable
         foreach (var pending in _pending)
             pending.Sent = false;
         State = ClientState.Active;
+    }
+
+    private void ApplyRecords(ulong tick, IList<StateRecord> upserts, IList<Wire.RecordKey> removed)
+    {
+        const int maximumRecords = 128;
+        if (tick >= (1UL << 52) || removed.Count > maximumRecords || upserts.Count > maximumRecords)
+            throw new InvalidDataException("Invalid room record patch bounds.");
+        if (upserts.Count == 0 && removed.Count == 0)
+        {
+            RecordsTick = tick;
+            return;
+        }
+        var applied = new HashSet<RoomRecordKey>();
+        foreach (var entry in removed)
+        {
+            var key = ParseRecordKey(entry);
+            if (!applied.Add(key) || !_records.Remove(key))
+                throw new InvalidDataException("Invalid room record removal.");
+        }
+        foreach (var entry in upserts)
+        {
+            var key = ParseRecordKey(entry.Key);
+            if (!applied.Add(key) || entry.Data.Length > 1024)
+                throw new InvalidDataException("Invalid room record value.");
+            _records[key] = entry.Data.Memory;
+        }
+        if (_records.Count > maximumRecords)
+            throw new InvalidDataException("Room record capacity exceeded.");
+        RecordsTick = tick;
+    }
+
+    private static RoomRecordKey ParseRecordKey(Wire.RecordKey? key)
+    {
+        if (key is null || !ValidRecordName(key.Collection, 32) || !ValidRecordName(key.Id, 48))
+            throw new InvalidDataException("Invalid room record key.");
+        return new RoomRecordKey(key.Collection, key.Id);
+    }
+
+    private static bool ValidRecordName(string name, int maximumLength)
+    {
+        if (name.Length == 0 || name.Length > maximumLength)
+            return false;
+        foreach (var character in name)
+        {
+            if (character is not (>= 'a' and <= 'z' or >= '0' and <= '9' or '-' or '_' or '.'))
+                return false;
+        }
+        return true;
     }
 
     private void ReceiveResult(ActionResult result)

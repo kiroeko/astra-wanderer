@@ -24,4 +24,4 @@ Astra Wanderer 是一个开发中的 2D 开放世界多人角色扮演游戏。W
 
 多人账号服的启动、双向 GNS 认证、MySQL 恢复和完整验收见 [持久化后端](server/BACKEND.md)。
 
-进一步了解 [模拟库](simulation/README.md)、[网络协议与时序](network/PROTOCOL.md)、[持久化后端](server/BACKEND.md) 和 [运营台](admin/README.md)。
+进一步了解 [模拟库](simulation/README.md)、[网络协议与时序](network/PROTOCOL.md)、[持久化后端](server/BACKEND.md)、[服务端功能对照与验收](server/CAPABILITIES.md) 和 [运营台](admin/README.md)。

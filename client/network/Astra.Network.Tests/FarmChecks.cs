@@ -1,0 +1,122 @@
+using System.Text.Json;
+using Astra.Network;
+
+internal static class FarmChecks
+{
+    private const string FirstEmail = "farm-first@example.test";
+    private const string SecondEmail = "farm-second@example.test";
+    private const string TestPassword = "Local test farm credentials";
+    private static readonly RoomRecordKey Plot = new("farm.plot", "1");
+
+    internal static async Task PlantAsync(string survivor, string source, string checkpoint)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(18));
+        var stop = timeout.Token;
+        using var owner = new BackendClient(source);
+        using var visitor = new BackendClient(survivor);
+        var a = await Register(owner, FirstEmail, "农场玩家甲", stop);
+        var b = await Register(visitor, SecondEmail, "农场玩家乙", stop);
+        var room = await owner.CreateRoomAsync("跨节点农场", "farm", false, stop);
+        Require(room.Node.Api == source && room.WorldId is not null, "The durable farm did not start on the test host.");
+        using var otherEntry = new BackendClient(survivor);
+        await otherEntry.LoginAsync(FirstEmail, TestPassword, stop);
+        var duplicate = await otherEntry.CreateRoomAsync("打开原农场", "farm", false, stop);
+        Require(duplicate.Id == room.Id && duplicate.WorldId == room.WorldId, "Another entry created a second live host for the farm.");
+
+        GameClient.LoadNativeLibrary(Path.Combine(AppContext.BaseDirectory, "astra_native.dll"));
+        using var first = Dial(await owner.ReserveAsync(room.Id, a.Id, stop));
+        using var second = Dial(await visitor.ReserveAsync(room.Id, b.Id, stop));
+        await Until(() => first.State == ClientState.Active && second.State == ClientState.Active, stop, first, second);
+        var planted = await otherEntry.TendFarmAsync(room.Id, a.Id, "1", "plant", "plant-first", stop);
+        var retried = await owner.TendFarmAsync(room.Id, a.Id, "1", "plant", "plant-first", stop);
+        Require(planted == retried, "The same plant returned another receipt.");
+        await Expect("conflict", () => owner.TendFarmAsync(room.Id, a.Id, "1", "harvest", "too-early", stop));
+        await Expect("forbidden", () => visitor.TendFarmAsync(room.Id, a.Id, "1", "harvest", "wrong-character", stop));
+        await Until(() => first.Records.ContainsKey(Plot) && second.Records.ContainsKey(Plot), stop, first, second);
+        var crop = FarmCrop.FromRecord(first.Records[Plot].Span);
+        Require(crop == FarmCrop.FromRecord(second.Records[Plot].Span), "Both farmers should receive the same plot update.");
+        second.Reconnect();
+        await Until(() => second.State == ClientState.Active && second.Records.ContainsKey(Plot), stop, first, second);
+        Require(FarmCrop.FromRecord(second.Records[Plot].Span) == crop, "A reconnect lost the committed plot.");
+        await File.WriteAllTextAsync(checkpoint, JsonSerializer.Serialize(new SavedFarm(room.Id, room.WorldId!, crop, planted)), stop);
+    }
+
+    internal static async Task RestoreAsync(string survivor, string checkpoint)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(31));
+        var stop = timeout.Token;
+        var saved = JsonSerializer.Deserialize<SavedFarm>(await File.ReadAllTextAsync(checkpoint, stop))!;
+        using var owner = new BackendClient(survivor);
+        using var visitor = new BackendClient(survivor);
+        await owner.LoginAsync(FirstEmail, TestPassword, stop);
+        await visitor.LoginAsync(SecondEmail, TestPassword, stop);
+        var a = (await owner.CharactersAsync(stop)).Single();
+        var b = (await visitor.CharactersAsync(stop)).Single();
+        while ((await owner.RoomsAsync(stop)).Any(room => room.Id == saved.Room))
+            await Task.Delay(150, stop);
+        // Let maintenance remove the expired directory row and its seat claims.
+        await Task.Delay(2_200, stop);
+        var farm = await owner.CreateRoomAsync("恢复后的农场", "farm", false, stop);
+        Require(farm.Id != saved.Room && farm.WorldId == saved.World && farm.Node.Api == survivor,
+            "The surviving process did not reopen the original saved world.");
+
+        GameClient.LoadNativeLibrary(Path.Combine(AppContext.BaseDirectory, "astra_native.dll"));
+        using var first = Dial(await owner.ReserveAsync(farm.Id, a.Id, stop));
+        using var second = Dial(await visitor.ReserveAsync(farm.Id, b.Id, stop));
+        await Until(() => first.Records.ContainsKey(Plot) && second.Records.ContainsKey(Plot), stop, first, second);
+        Require(FarmCrop.FromRecord(first.Records[Plot].Span) == saved.Crop, "The crop or its offline growth timestamp was lost.");
+        var retriedPlant = await owner.TendFarmAsync(farm.Id, a.Id, "1", "plant", "plant-first", stop);
+        Require(retriedPlant == saved.Plant, "Reopening the farm discarded the plant receipt.");
+        await Expect("forbidden", () => visitor.TendFarmAsync(farm.Id, b.Id, "1", "harvest", "visitor-harvest", stop));
+        var harvests = await Task.WhenAll(Enumerable.Range(0, 2)
+            .Select(_ => owner.TendFarmAsync(farm.Id, a.Id, "1", "harvest", "harvest-first", stop)));
+        Require(harvests[0] == harvests[1] && harvests[0].Reward is { Key: "farm-turnip", Quantity: 1 },
+            "Concurrent delivery of the same harvest did not reuse the credited receipt.");
+        await Expect("conflict", () => owner.TendFarmAsync(farm.Id, a.Id, "2", "harvest", "harvest-first", stop));
+        await Until(() => !first.Records.ContainsKey(Plot) && !second.Records.ContainsKey(Plot), stop, first, second);
+        Require((await owner.InventoryAsync(a.Id, stop)).Items is [{ Key: "farm-turnip", Quantity: 1 }], "Harvest awarded more than one crop.");
+        Console.WriteLine("Durable shared farm, UDP baseline and patches, host failure, offline growth and idempotent harvest verified.");
+    }
+
+    private static async Task<BackendCharacter> Register(BackendClient backend, string email, string name, CancellationToken stop)
+    {
+        await backend.RegisterAsync(email, name, TestPassword, stop);
+        await backend.LoginAsync(email, TestPassword, stop);
+        return await backend.CreateCharacterAsync(name, "vanguard", stop);
+    }
+
+    private static GameClient Dial(BackendGrant grant)
+    {
+        var client = new GameClient(new ClientOptions { AllowDirectIp = true });
+        client.Connect(grant.Room.Node.Udp, grant.Room.Id, grant.GetTicketBytes());
+        return client;
+    }
+
+    private static async Task Until(Func<bool> condition, CancellationToken stop, params GameClient[] players)
+    {
+        while (!condition())
+        {
+            foreach (var player in players)
+            {
+                player.Update();
+                Require(player.State != ClientState.Failed, player.Error ?? "A farm connection failed.");
+            }
+            await Task.Delay(7, stop);
+        }
+    }
+
+    private static async Task Expect(string code, Func<Task> attempt)
+    {
+        try { await attempt(); }
+        catch (BackendException error) when (error.Code == code) { return; }
+        throw new InvalidOperationException($"Expected {code} for the farm operation.");
+    }
+
+    private static void Require(bool condition, string message)
+    {
+        if (!condition)
+            throw new InvalidOperationException(message);
+    }
+
+    private sealed record SavedFarm(string Room, string World, FarmCrop Crop, FarmReceipt Plant);
+}

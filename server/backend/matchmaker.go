@@ -69,7 +69,7 @@ func (m *Matchmaker) submit(ctx context.Context, user Identity, request MatchReq
 		request.Region != "" && !validKey(request.Region, 24) {
 		return MatchStatus{}, ErrInvalid
 	}
-	if mode.Layout != nil && mode.Layout.Parent != "" {
+	if mode.Layout != nil && mode.Layout.Parent != "" || mode.Persistent && request.RoomID == "" {
 		return MatchStatus{}, ErrForbidden
 	}
 	if request.MinPlayers == 0 {

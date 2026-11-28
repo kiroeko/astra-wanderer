@@ -141,6 +141,7 @@ def check_cluster(directory: Path, native: Path, env: dict[str, str], godot: Pat
                 check_godot(godot, lobby, native, env, operator_email, operator_password)
             check_operator_routing(lobby, worker, operator_email, operator_password)
     check_queue_recovery(exe, native, directory, env)
+    check_world_recovery(exe, native, directory, env)
     print("Dual-process HTTP routing and UDP room verified.")
     if certified:
         authority_a = directory / "authority-a.pem"
@@ -243,6 +244,15 @@ def check_queue_recovery(exe: Path, native: Path, directory: Path, env: dict[str
     print("Queue and separate grants survived an abrupt entry-node stop.")
 
 
+def check_world_recovery(exe: Path, native: Path, directory: Path, env: dict[str, str]) -> None:
+    checkpoint = directory / "farm-test.json"
+    client = ["dotnet", env["ASTRA_CLIENT_TEST_DLL"]]
+    with game_host(exe, native, directory, env, "farm-survivor") as survivor:
+        with game_host(exe, native, directory, env, "farm-before-stop") as original:
+            subprocess.run([*client, "farm-plant", survivor, original, checkpoint], check=True, timeout=22)
+        subprocess.run([*client, "farm-restore", survivor, checkpoint], check=True, timeout=35)
+
+
 def check_godot(executable: Path, origin: str, native: Path, env: dict[str, str], admin_email: str, admin_password: str) -> None:
     smoke_email, smoke_password = "godot-smoke@example.test", secrets.token_hex(24)
     account = request(origin, "/v1/accounts", {"email": smoke_email, "password": smoke_password, "display_name": "Smoke Player"})
@@ -266,9 +276,10 @@ def check_godot(executable: Path, origin: str, native: Path, env: dict[str, str]
                    check=True, timeout=45, capture_output=True)
     result = subprocess.run([executable, "--headless", "--path", game, "--script", SERVER / "scripts/godot-lobby-smoke.gd"],
                             env=env, timeout=45, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8", errors="replace")
-    if result.returncode != 0 or "Godot community and expedition scene passed." not in result.stdout:
+    summary = "Godot community, expedition and farm scenes passed."
+    if result.returncode != 0 or summary not in result.stdout:
         raise RuntimeError(f"Godot lobby smoke test failed.\n{result.stdout}")
-    print("Godot community and expedition scene passed.")
+    print(summary)
 
 
 def check_operator_routing(lobby: str, worker: str, email: str, password: str) -> None:
@@ -346,6 +357,8 @@ def check_backup_restore(mysql_bin: Path, directory: Path) -> None:
                   "SELECT * FROM item_stacks ORDER BY character_id, item_key;"
                   "SELECT * FROM battle_rewards ORDER BY result_id, character_id;"
                   "SELECT * FROM exploration_drops ORDER BY id;"
+                  "SELECT * FROM world_states ORDER BY id;"
+                  "SELECT * FROM farm_actions ORDER BY id;"
                   "SELECT * FROM asset_ledger ORDER BY id;"
                   "SELECT * FROM operator_grants ORDER BY id;"
                   "SELECT version_id, is_applied FROM goose_db_version ORDER BY id;")

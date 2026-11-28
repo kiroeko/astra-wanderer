@@ -17,7 +17,7 @@ public sealed record BackendCharacter(string Id, string Name, string Template, u
 public sealed record BackendCharacterSave(uint FormatVersion, JsonElement Data);
 public sealed record BackendNode(string Id, string Api, string Udp, bool DirectIp, string? UdpIdentity = null);
 public sealed record BackendRoom(string Id, string Name, string Mode, BackendNode Node, int Capacity,
-    int Connected, int Reconnecting, int Reserved, bool Accepting);
+    int Connected, int Reconnecting, int Reserved, bool Accepting, string? WorldId = null);
 
 public sealed record BackendGrant(BackendRoom Room, string CharacterId, string Ticket, DateTimeOffset ExpiresAt, BackendMap? Map = null)
 {

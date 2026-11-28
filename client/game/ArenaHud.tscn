@@ -408,3 +408,56 @@ custom_minimum_size = Vector2(0, 40)
 layout_mode = 2
 focus_mode = 0
 text = "再来一场  [R]"
+
+[node name="FarmHud" type="PanelContainer" parent="."]
+unique_name_in_owner = true
+visible = false
+layout_mode = 1
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -256.0
+offset_top = -140.0
+offset_right = 256.0
+offset_bottom = 140.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="Contents" type="VBoxContainer" parent="FarmHud"]
+layout_mode = 2
+theme_override_constants/separation = 14
+
+[node name="FarmTitle" type="Label" parent="FarmHud/Contents"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 24
+text = "共耕农场"
+
+[node name="FarmPlots" type="GridContainer" parent="FarmHud/Contents"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 4
+theme_override_constants/h_separation = 8
+theme_override_constants/v_separation = 8
+columns = 3
+
+[node name="FarmStatus" type="Label" parent="FarmHud/Contents"]
+unique_name_in_owner = true
+layout_mode = 2
+autowrap_mode = 3
+
+[node name="Actions" type="HBoxContainer" parent="FarmHud/Contents"]
+layout_mode = 2
+alignment = 2
+
+[node name="FarmCommunity" type="Button" parent="FarmHud/Contents/Actions"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "玩家面板"
+
+[node name="FarmLeave" type="Button" parent="FarmHud/Contents/Actions"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "离开农场"

@@ -91,6 +91,7 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 	api.registerPartyRoutes()
 	api.registerEconomyRoutes()
 	api.registerExplorationRoutes()
+	api.registerFarmRoutes()
 	api.registerSocialRoutes()
 	api.registerLeaderboardRoutes()
 	api.registerAdminRoutes()
@@ -121,6 +122,9 @@ func (a *API) Maintain(ctx context.Context) {
 	}
 	if err := a.rooms.refreshDirectory(ctx); err != nil {
 		a.logger.Error("Room directory update delayed", "error", err)
+	}
+	if err := a.rooms.refreshWorlds(ctx); err != nil {
+		a.logger.Error("Saved world update delayed", "error", err)
 	}
 	if err := a.FlushRewards(ctx); err != nil {
 		a.logger.Error("Reward settlement delayed", "error", err)

@@ -16,6 +16,7 @@ message Packet {
     Pong pong = 8;
     Failure failure = 9;
     Events events = 10;
+    RecordPatch records = 11;
   }
 }
 
@@ -40,6 +41,24 @@ message Welcome {
   Snapshot baseline = 11;
   uint32 max_pending_actions = 12;
   uint32 max_action_lead_ticks = 13;
+  repeated StateRecord records = 14;
+}
+
+message RecordKey {
+  string collection = 1;
+  string id = 2;
+}
+
+message StateRecord {
+  RecordKey key = 1;
+  bytes data = 2;
+}
+
+message RecordPatch {
+  uint64 epoch = 1;
+  uint64 tick = 2;
+  repeated StateRecord upserts = 3;
+  repeated RecordKey removed = 4;
 }
 
 message Move {

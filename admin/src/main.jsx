@@ -245,7 +245,7 @@ function CharacterAssets({ id, api, canGrant, action, refresh }) {
 
   if (!data) return <p className={error ? 'details notice error' : 'details'} role={error ? 'alert' : 'status'}>{error || '正在读取角色…'}</p>;
   const { character, inventory, rewards, ledger } = data;
-  const sources = { battle: '战斗', trade: '交易', grant: '运营补发', loot: '探索拾取' };
+  const sources = { battle: '战斗', trade: '交易', grant: '运营补发', loot: '探索拾取', farm: '农场收获' };
 
   async function nextPage() {
     setPaging(true);
