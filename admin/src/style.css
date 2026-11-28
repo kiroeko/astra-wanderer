@@ -362,6 +362,12 @@ tr.selected td { background: #f1f5ff; }
 .game-login-header h3 { margin: 0 0 .25rem; font-size: .9rem; }
 .game-login-rooms { font-size: .875rem; gap: .4rem; }
 .game-login-rooms small { display: block; }
+.mode-admission-details { justify-items: stretch; }
+.mode-admission-details > p { color: var(--muted); font-size: .875rem; }
+.mode-admission-form { display: grid; gap: .65rem; padding: .8rem; border: 1px solid var(--border); border-radius: 7px; background: #f7f9fd; }
+.mode-admission-form p { overflow-wrap: anywhere; }
+.mode-admission-form label { flex: 1 1 min(100%, 12rem); }
+.runtime-value-form input { width: 7rem; }
 .room-filter-form { display: grid; gap: .7rem; padding: 0 1.1rem 1rem; }
 .room-filter-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(8.5rem, 100%), 1fr)); gap: .6rem; }
 .room-filter-fields label { min-width: 0; align-content: start; }

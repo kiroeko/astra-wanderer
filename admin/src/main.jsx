@@ -24,6 +24,7 @@ import { OperatorPurchases } from './OperatorPurchases.jsx';
 import { OperatorRankings } from './OperatorRankings.jsx';
 import { OperatorSegments } from './OperatorSegments.jsx';
 import { OperatorRoomDirectory, RoomStatus, SeatMeter } from './OperatorRoomDirectory.jsx';
+import { RuntimeSettings } from './RuntimeSettings.jsx';
 import { StoragePanel } from './StoragePanel.jsx';
 import './style.css';
 
@@ -85,23 +86,6 @@ function Seasons({ seasons, modes, mode, setMode, writable, action }) {
     <label>{t('tournament.startsUTC')}<input name="starts" {...operatorTimeInput} required /></label>
     <label>{t('tournament.endsUTC')}<input name="ends" {...operatorTimeInput} required /></label>
     <button className="primary">{t('season.create')}</button></form></Card>}</>;
-}
-
-function RuntimeSettings({ settings, action, writable, openRooms }) {
-  return <Card title="服务器运行设置" action={openRooms && <button className="secondary" onClick={openRooms}>管理房间准入</button>}>
-    <Table headers={['设置', '作用域', '默认值', '当前值']} rows={Object.values(settings).map((item) =>
-      <tr key={item.key}><td><b>{item.label}</b><small>{item.effect}</small></td><td>{item.scope}</td>
-        <td>{item.default} {item.unit}<small>{item.minimum}–{item.maximum} {item.unit}</small></td>
-        <td>{writable ? <form className="button-row" key={item.revision || 'default'} onSubmit={(event) => {
-          event.preventDefault();
-          const value = Number(new FormData(event.currentTarget).get('value'));
-          action({ title: '更新运行设置', target: `${item.label} · ${value} ${item.unit}`,
-            path: `/v1/admin/runtime-settings/${encoded(item.key)}`, method: 'PUT',
-            requestKey: crypto.randomUUID(), body: { value } });
-        }}><input type="number" aria-label={item.label} name="value" defaultValue={item.value}
-          min={item.minimum} max={item.maximum} step="1" required /><button className="secondary">应用</button></form> : `${item.value} ${item.unit}`}</td></tr>
-    )} />
-  </Card>;
 }
 
 function ConfigReleases({ releases, definitions, writable, action, api, refreshKey }) {
@@ -357,7 +341,9 @@ const permissionNames = {
   'guilds.read': '查看公会及成员', 'guilds.write': '修改公会与成员', 'guilds.delete': '强制解散公会', 'guilds.export': '导出公会及成员',
 };
 
-const gameLoginPermissions = ['accounts.sessions.read', 'accounts.sessions.disconnect', 'accounts.sessions.revoke'];
+const localizedPermissionKeys = [
+  'accounts.sessions.read', 'accounts.sessions.disconnect', 'accounts.sessions.revoke', 'runtime.read', 'runtime.write',
+];
 
 function AccessTemplates({ page, action, more }) {
   const { t } = useLocale();
@@ -383,7 +369,7 @@ function AccessTemplates({ page, action, more }) {
         <label>说明<input name="description" maxLength="256" defaultValue={current?.description} /></label></div>
       <fieldset className="permission-list"><legend>可用操作</legend>{page.rules.map((rule) => <label key={rule.key}>
         <input name="permission" type="checkbox" value={rule.key} defaultChecked={current?.permissions.includes(rule.key)} />
-        <span>{gameLoginPermissions.includes(rule.key) ? t('permission.' + rule.key) : permissionNames[rule.key] || rule.key}</span><small>{roleName[rule.minimum]}起</small>
+        <span>{localizedPermissionKeys.includes(rule.key) ? t('permission.' + rule.key) : permissionNames[rule.key] || rule.key}</span><small>{roleName[rule.minimum]}起</small>
       </label>)}</fieldset>
       <div className="button-row"><button className="primary">保存模板</button>{current &&
         <button className="danger" type="button" onClick={() => action({ title: '删除权限模板', target: current.name,
@@ -408,7 +394,6 @@ function Console({ session, logout, api }) {
   const [seasons, setSeasons] = useState(null);
   const [releases, setReleases] = useState([]);
   const [configDefinitions, setConfigDefinitions] = useState([]);
-  const [runtimeSettings, setRuntimeSettings] = useState({});
   const [modes, setModes] = useState(null);
   const [mode, setMode] = useState('arena');
   const [notice, setNotice] = useState(null);
@@ -477,16 +462,11 @@ function Console({ session, logout, api }) {
         const data = await api('/v1/admin/seasons/' + encoded(mode));
         if (current()) setSeasons({ mode, data });
       }
-      if (active === 'configs') {
-        const [releases, definitions, settings] = await Promise.all([
-          granted('configs.read') ? api('/v1/admin/configs') : [],
-          granted('configs.read') ? api('/v1/admin/config-definitions') : [],
-          granted('runtime.read') ? api('/v1/admin/runtime-settings') : {},
-        ]);
+      if (active === 'configs' && granted('configs.read')) {
+        const [releases, definitions] = await Promise.all([api('/v1/admin/configs'), api('/v1/admin/config-definitions')]);
         if (!current()) return;
         setReleases(releases);
         setConfigDefinitions(definitions);
-        setRuntimeSettings(settings);
       }
       if (active === 'acl' || active === 'staff' || active === 'accounts' && granted('acl.manage')) {
         const data = await api(templatesPath);
@@ -598,7 +578,7 @@ function Console({ session, logout, api }) {
         {tab === 'purchases' && <OperatorPurchases api={api} refreshKey={assetRefresh} />}
         {tab === 'seasons' && <Seasons seasons={seasons?.mode === mode ? seasons.data : []} modes={modes ?? []} mode={mode} setMode={setMode} writable={can('seasons.write')} action={openConfirmation} />}
         {tab === 'configs' && <>
-          {can('runtime.read') && <RuntimeSettings settings={runtimeSettings} writable={can('runtime.write')} action={openConfirmation}
+          {can('runtime.read') && <RuntimeSettings api={api} refreshKey={assetRefresh} writable={can('runtime.write')} action={openConfirmation}
             openRooms={can('rooms.read') ? () => setTab('rooms') : null} />}
           {can('configs.read') && <ConfigReleases releases={releases} definitions={configDefinitions} writable={can('configs.write')}
             action={openConfirmation} api={api} refreshKey={assetRefresh} />}

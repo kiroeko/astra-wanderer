@@ -14,7 +14,7 @@ const actions = {
   mutate_operation: '执行已登记的运营写入',
   room_admission: '调整房间准入', drain_node: '排空节点', remove_chat_batch: '移除聊天消息', purge_chat_range: '按时间清理聊天消息',
   start_host_cpu_profile: '开始宿主 CPU 采样', stop_host_cpu_profile: '停止宿主 CPU 采样', download_host_cpu_profile: '下载宿主 CPU 采样文件',
-  create_season: '创建赛季', grant_assets: '补发资产', publish_config: '发布业务配置', set_runtime_setting: '更新运行设置',
+  create_season: '创建赛季', grant_assets: '补发资产', publish_config: '发布业务配置',
   append_asset_ledger_annotation: '添加资产流水备注',
   create_tournament: '创建赛事', cancel_tournament: '取消赛事', write_storage_object: '写入存档', delete_storage_object: '删除存档',
   grant_storage_collection: '授予存档集合权限', revoke_storage_collection: '撤销存档集合权限', import_storage_objects: '批量导入存档',
@@ -29,7 +29,7 @@ const actions = {
   submit_guild_applications: '批量代为提交入会申请', decide_guild_applications: '批量处理入会申请',
   ban_guild_members: '封禁公会账号', unban_guild_member: '解除公会封禁',
 };
-const gameLoginActions = ['disconnect_game_session', 'revoke_game_session', 'revoke_game_sessions'];
+const localizedActions = ['disconnect_game_session', 'revoke_game_session', 'revoke_game_sessions', 'set_mode_admission', 'set_runtime_setting'];
 
 const outcomes = {
   success: { label: '成功', tone: 'green' },
@@ -74,7 +74,7 @@ function AuditActors({ api, refreshKey, choose, close }) {
 
 export function OperatorAudit({ api, refreshKey, open }) {
   const { t } = useLocale();
-  const actionName = (key) => gameLoginActions.includes(key) ? t('audit.' + key) : actions[key] || key;
+  const actionName = (key) => localizedActions.includes(key) ? t('audit.' + key) : actions[key] || key;
   const [draft, setDraft] = useState(emptyFilter);
   const [filters, setFilters] = useState(emptyFilter);
   const [error, setError] = useState('');
@@ -115,7 +115,7 @@ export function OperatorAudit({ api, refreshKey, open }) {
         <div className="audit-fields">
           <label>操作者 ID<input name="actor_id" value={draft.actor_id} maxLength={64} pattern={keyPattern} onChange={update} /></label>
           <label>动作<input name="action" value={draft.action} maxLength={64} pattern={keyPattern} list="audit-actions" onChange={update} /></label>
-          <datalist id="audit-actions">{[...Object.keys(actions), ...gameLoginActions].map((key) =>
+          <datalist id="audit-actions">{[...Object.keys(actions), ...localizedActions].map((key) =>
             <option key={key} value={key} label={actionName(key)} />)}</datalist>
           <label>目标<input name="target" value={draft.target} maxLength={160} onChange={update} /></label>
           <label>起始时间（本地）<input name="from" type="datetime-local" step="1" value={draft.from} onChange={update} /></label>
