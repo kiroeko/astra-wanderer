@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { X } from 'lucide-react';
 import { Badge, Card, PageStatus, Pagination, queryPath, Table, usePage, usePager } from './OperatorUI.jsx';
 import { RoomInspection } from './RoomInspection.jsx';
+import { useLocale } from './i18n/LocaleProvider.jsx';
 
 const path = '/v1/admin/rooms';
 const keyPattern = '[A-Za-z0-9_.\\u002d]+';
@@ -9,14 +10,16 @@ const roomLabel = /^([a-z0-9_.-]{1,24})=([A-Za-z0-9_.-]{1,48})$/;
 const seatStates = { reserved: '已预留', connected: '已连接', reconnecting: '待重连' };
 
 export function RoomStatus({ room }) {
-  if (room.failure) return <Badge tone="red">失败</Badge>;
-  if (room.draining) return <Badge tone="amber">宿主排空</Badge>;
-  return room.accepting ? <Badge tone="green">开放</Badge> : <Badge tone="amber">已锁定</Badge>;
+  const { t } = useLocale();
+  if (room.failure) return <Badge tone="red">{t('room.unavailable')}</Badge>;
+  if (room.draining) return <Badge tone="amber">{t('room.draining')}</Badge>;
+  return room.accepting ? <Badge tone="green">{t('room.open')}</Badge> : <Badge tone="amber">{t('room.locked')}</Badge>;
 }
 
 export function SeatMeter({ room }) {
+  const { t, number } = useLocale();
   const used = room.connected + room.reserved + room.reconnecting;
-  return <div className="seat-meter"><progress max={room.capacity} value={used} aria-label="席位使用量" /><span>{used} / {room.capacity}</span></div>;
+  return <div className="seat-meter"><progress max={room.capacity} value={used} aria-label={t('room.seats')} /><span>{number(used)} / {number(room.capacity)}</span></div>;
 }
 
 function RoomVisibility({ room }) {

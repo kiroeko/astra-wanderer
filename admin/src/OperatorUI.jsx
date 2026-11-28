@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { useLocale } from './i18n/LocaleProvider.jsx';
 
 export const roleName = { player: '玩家', moderator: '版主', operator: '运营', admin: '管理员' };
 export const roleLevel = { player: 0, moderator: 1, operator: 2, admin: 3 };
@@ -9,9 +10,10 @@ export function Badge({ tone = 'neutral', children }) {
   return <span className={`badge ${tone}`}>{children}</span>;
 }
 
-export function Table({ headers, rows, empty = '暂无记录' }) {
+export function Table({ headers, rows, empty }) {
+  const { t } = useLocale();
   return <div className="table-scroll"><table><thead><tr>{headers.map((header) => <th key={header}>{header}</th>)}</tr></thead>
-    <tbody>{rows.length ? rows : <tr><td className="empty" colSpan={headers.length}>{empty}</td></tr>}</tbody>
+    <tbody>{rows.length ? rows : <tr><td className="empty" colSpan={headers.length}>{empty ?? t('common.empty')}</td></tr>}</tbody>
   </table></div>;
 }
 
@@ -36,7 +38,7 @@ export function usePage(api, path, refreshKey) {
     api(path).then((data) => {
       if (active) setResult({ api, path, refreshKey, retry, data });
     }).catch((error) => {
-      if (active) setResult({ api, path, refreshKey, retry, error: error.message });
+      if (active) setResult({ api, path, refreshKey, retry, error: error.message, failure: error });
     });
     return () => { active = false; };
   }, [api, path, refreshKey, retry]);
@@ -54,17 +56,19 @@ export function usePager() {
   };
 }
 
-export function Pagination({ pager, next, label = '下一页', previousLabel = '上一页', onMove }) {
+export function Pagination({ pager, next, label, previousLabel, onMove }) {
+  const { t } = useLocale();
   if (!pager.previous && !next) return null;
   return <div className="button-row">
-    {pager.previous && <button className="secondary" onClick={() => { pager.previous(); onMove?.(); }}>{previousLabel}</button>}
-    {next && <button className="secondary" onClick={() => { pager.next(next); onMove?.(); }}>{label}</button>}
+    {pager.previous && <button className="secondary" onClick={() => { pager.previous(); onMove?.(); }}>{previousLabel ?? t('common.previous')}</button>}
+    {next && <button className="secondary" onClick={() => { pager.next(next); onMove?.(); }}>{label ?? t('common.next')}</button>}
   </div>;
 }
 
 export function PageStatus({ page }) {
-  if (page.loading) return <div className="details"><p role="status">加载中…</p></div>;
+  const { t, errorText } = useLocale();
+  if (page.loading) return <div className="details"><p role="status">{t('common.loading')}</p></div>;
   if (!page.error) return null;
-  return <div className="details"><p className="notice error" role="alert">{page.error}</p>
-    <button className="secondary" onClick={page.refresh}>重试</button></div>;
+  return <div className="details"><p className="notice error" role="alert">{page.failure ? errorText(page.failure) : page.error}</p>
+    <button className="secondary" onClick={page.refresh}>{t('common.retry')}</button></div>;
 }

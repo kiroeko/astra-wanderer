@@ -74,7 +74,9 @@ small { color: var(--muted); font-size: .8125rem; }
 .login-side > .brand { align-self: flex-start; z-index: 1; }
 .login-compass { position: absolute; right: -18%; bottom: -12%; width: min(86%, 460px); aspect-ratio: 1; color: #a1b7ff3d; }
 .login-compass svg { width: 100%; height: 100%; }
-.login-content { display: grid; place-items: center; padding: 1.5rem; }
+.login-content { display: grid; place-items: center; padding: 4.5rem 1.5rem 1.5rem; position: relative; }
+.login-language { position: absolute; top: 1.25rem; right: 1.5rem; }
+.locale-select { min-height: 2.25rem; padding-block: 0.35rem; }
 .login-form {
   display: grid;
   gap: 1.15rem;

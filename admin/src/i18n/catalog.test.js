@@ -1,0 +1,33 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import chinese from './messages/zh-CN.json' with { type: 'json' };
+import english from './messages/en.json' with { type: 'json' };
+import { describeError, formatMessage, preferredLocale, translate } from './catalog.js';
+
+test('operator locales share every message key and interpolation parameter', () => {
+  const keys = Object.keys(chinese).sort();
+  assert.deepEqual(Object.keys(english).sort(), keys);
+  const parameters = (message) => [...message.matchAll(/\{(\w+)\}/g)].map((match) => match[1]).sort();
+  for (const key of keys) {
+    assert.ok(chinese[key].trim());
+    assert.ok(english[key].trim());
+    assert.deepEqual(parameters(chinese[key]), parameters(english[key]), key);
+  }
+});
+
+test('explicit preference wins, with browser language and Chinese defaults', () => {
+  assert.equal(preferredLocale('en', ['zh-CN']), 'en');
+  assert.equal(preferredLocale(null, ['de-DE', 'en-US', 'zh-CN']), 'en');
+  assert.equal(preferredLocale(null, ['zh-Hans-CN']), 'zh-CN');
+  assert.equal(preferredLocale('de', []), 'zh-CN');
+});
+
+test('confirmation text and API failures can be relocalized after they are stored', () => {
+  const operation = { key: 'app.operationDone', values: { operation: { key: 'app.drain' } } };
+  for (const locale of ['en', 'zh-CN']) {
+    const t = (key, fields) => translate(locale, key, fields);
+    assert.equal(formatMessage(t, operation), t('app.operationDone', { operation: t('app.drain') }));
+    assert.equal(describeError(locale, { code: 'forbidden' }), t('error.forbidden'));
+    assert.equal(describeError(locale, { status: 500, code: 'unexpected', message: 'legacy copy' }), t('error.unknown'));
+  }
+});

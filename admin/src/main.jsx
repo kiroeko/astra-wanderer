@@ -1,10 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
-  Activity, BellRing, CalendarDays, CircleAlert, ClipboardList, Compass, Database, Inbox, LayoutDashboard, LogOut,
+  Activity, BellRing, CalendarDays, CircleAlert, ClipboardList, Database, Inbox, LayoutDashboard, LogOut,
   Flag, ListFilter, Megaphone, MessageSquare, ReceiptText, RefreshCw, Server, ShieldCheck, SlidersHorizontal, Swords, Trophy, Users, X,
 } from 'lucide-react';
 import { useOperatorSession } from './api.js';
+import { LanguageSelect, LocaleProvider, useLocale } from './i18n/LocaleProvider.jsx';
+import { formatMessage } from './i18n/catalog.js';
+import { Brand, Login } from './OperatorLogin.jsx';
 import { ChatReview } from './ChatReview.jsx';
 import { ConfigReleaseEditor } from './ConfigReleaseEditor.jsx';
 import { HostCPUProfile } from './HostCPUProfile.jsx';
@@ -23,174 +26,52 @@ import { StoragePanel } from './StoragePanel.jsx';
 import './style.css';
 
 const navigation = [
-  ['overview', '总览', LayoutDashboard, ['rooms.read']], ['rooms', '房间', Server, ['rooms.read']],
-  ['accounts', '账号', Users, ['accounts.read']], ['segments', '玩家分群', ListFilter, ['segments.read']],
-  ['chat', '聊天管理', MessageSquare, ['chat.read']],
-  ['guilds', '公会', Flag, ['guilds.read']],
-  ['announcements', '公告', Megaphone, ['announcements.read']],
-  ['notifications', '玩家通知', Inbox, ['notifications.read']],
-  ['purchases', '渠道订单', ReceiptText, ['purchases.read']],
-  ['storage', '存档', Database, ['storage.read', 'storage.moderate']],
-  ['seasons', '排位赛季', CalendarDays, ['seasons.read']], ['tournaments', '活动赛事', Swords, ['tournaments.read']],
-  ['rankings', '榜单', Trophy, ['rankings.read']],
-  ['configs', '运营配置', SlidersHorizontal, ['configs.read', 'runtime.read']],
-  ['host-config', '宿主配置', Server, ['hosts.config']],
-  ['host-resources', '宿主资源', Activity, ['metrics.read']],
-  ['match-queues', '匹配队列', Activity, ['metrics.read']],
-  ['operations', '接口操作', ClipboardList, ['operations.read']],
-  ['analytics', '分析事件', Activity, ['analytics.read']],
-  ['audit', '审计记录', ClipboardList, ['audit.read']], ['acl', '权限模板', ShieldCheck, ['acl.manage']],
-  ['staff', '运营人员', Users, ['staff.manage']],
+  ['overview', 'nav.overview', LayoutDashboard, ['rooms.read']], ['rooms', 'nav.rooms', Server, ['rooms.read']],
+  ['accounts', 'nav.accounts', Users, ['accounts.read']], ['segments', 'nav.segments', ListFilter, ['segments.read']],
+  ['chat', 'nav.chat', MessageSquare, ['chat.read']],
+  ['guilds', 'nav.guilds', Flag, ['guilds.read']],
+  ['announcements', 'nav.announcements', Megaphone, ['announcements.read']],
+  ['notifications', 'nav.notifications', Inbox, ['notifications.read']],
+  ['purchases', 'nav.purchases', ReceiptText, ['purchases.read']],
+  ['storage', 'nav.storage', Database, ['storage.read', 'storage.moderate']],
+  ['seasons', 'nav.seasons', CalendarDays, ['seasons.read']], ['tournaments', 'nav.tournaments', Swords, ['tournaments.read']],
+  ['rankings', 'nav.rankings', Trophy, ['rankings.read']],
+  ['configs', 'nav.configs', SlidersHorizontal, ['configs.read', 'runtime.read']],
+  ['host-config', 'nav.host-config', Server, ['hosts.config']],
+  ['host-resources', 'nav.host-resources', Activity, ['metrics.read']],
+  ['match-queues', 'nav.match-queues', Activity, ['metrics.read']],
+  ['operations', 'nav.operations', ClipboardList, ['operations.read']],
+  ['analytics', 'nav.analytics', Activity, ['analytics.read']],
+  ['audit', 'nav.audit', ClipboardList, ['audit.read']], ['acl', 'nav.acl', ShieldCheck, ['acl.manage']],
+  ['staff', 'nav.staff', Users, ['staff.manage']],
 ];
 const nodeRoleName = { combined: '综合节点', matchmaker: '匹配节点', room: '房间节点' };
-const nodeDrainEffect = {
-  combined: '停止本节点的匹配调度、建房和发放新席位。',
-  matchmaker: '停止本节点的匹配调度，集群中的排队请求保留。',
-  room: '停止本节点建房和发放新席位。',
-};
 const nodeOptionLabel = (node) => `${node.id} · ${nodeRoleName[node.role]}`;
 const encoded = encodeURIComponent;
 
-function Brand() {
-  return <div className="brand"><div className="brand-mark"><Compass size={25} /></div><div><b>Astra Wanderer</b><span>运营控制台</span></div></div>;
-}
-
-function Login({ login, requestPasswordReset, resetPassword, resetOperatorPassword, redeemOperatorInvitation, beginEnrollment, confirmEnrollment, finishEnrollment }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const [recovery, setRecovery] = useState('');
-  const [changed, setChanged] = useState('');
-  const [needsCode, setNeedsCode] = useState(false);
-  const [enrollment, setEnrollment] = useState(null);
-  const [confirmed, setConfirmed] = useState(null);
-
-  async function submit(event) {
-    event.preventDefault();
-    const values = new FormData(event.currentTarget);
-    setBusy(true);
-    setError('');
-    const identifier = String(values.get('identifier')).trim();
-    const password = String(values.get('password'));
-    try {
-      if (event.nativeEvent.submitter?.value === 'enroll') setEnrollment(await beginEnrollment(identifier, password));
-      else await login(identifier, password, String(values.get('code') ?? '').trim());
-    } catch (failure) {
-      if (failure.code === 'mfa_required') setNeedsCode(true);
-      if (failure.code === 'operator_password_change_required') setRecovery('operator');
-      setError(failure.message);
-    }
-    finally { setBusy(false); }
-  }
-
-  function closeRecovery() { setRecovery(''); setError(''); setNeedsCode(false); }
-  function finishRecovery() {
-    closeRecovery();
-    setChanged(recovery === 'invite' ? '邀请已接受，请使用受邀用户名和新密码登录。' : '密码已重置，请重新登录。');
-  }
-
-  async function confirm(event) {
-    event.preventDefault();
-    const code = String(new FormData(event.currentTarget).get('code')).trim();
-    setBusy(true);
-    setError('');
-    try {
-      setConfirmed(await confirmEnrollment(enrollment.challenge, code));
-      setEnrollment(null);
-    } catch (failure) { setError(failure.message); }
-    finally { setBusy(false); }
-  }
-
-  return <main className="login-page">
-    <div className="login-side"><Brand /><div className="login-compass" aria-hidden="true"><Compass strokeWidth={0.75} /></div></div>
-    <section className="login-content">{confirmed ? <section className="login-form">
-      <h1>保存恢复码</h1>
-      <p>验证器无法使用时，可以用一个恢复码登录。每个码只能用一次，此页只显示一次。</p>
-      <pre>{confirmed.recovery_codes.join('\n')}</pre>
-      <button className="primary" onClick={() => finishEnrollment(confirmed.session)}>已保存，进入控制台</button>
-    </section> : enrollment ? <form className="login-form" onSubmit={confirm}>
-      <h1>绑定验证器</h1>
-      <p>在验证器中添加基于时间的账号，将下面的密钥输入验证器，再输入它显示的六位代码。</p>
-      <p><code>{enrollment.secret}</code></p>
-      <label>验证器代码<input name="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" required /></label>
-      {error && <p className="notice error" role="alert"><CircleAlert size={17} />{error}</p>}
-      <button className="primary" disabled={busy}>确认绑定</button>
-      <button type="button" className="secondary" disabled={busy} onClick={() => { setEnrollment(null); setError(''); }}>返回登录</button>
-    </form> : recovery ? <PasswordRecovery key={recovery} invitation={recovery === 'invite'} request={recovery === 'email' ? requestPasswordReset : null}
-      reset={recovery === 'invite' ? redeemOperatorInvitation : recovery === 'email' ? resetPassword : resetOperatorPassword} close={closeRecovery} finish={finishRecovery}
-      switchToOperator={() => setRecovery('operator')} /> : <form className="login-form" onSubmit={submit}>
-      <div className="login-icon"><ShieldCheck size={25} /></div><h1>运营账号登录</h1>
-      {changed && <p className="notice success" role="status">{changed}</p>}
-      <label>用户名或邮箱<input name="identifier" type="text" autoComplete="username" autoCapitalize="none" spellCheck={false}
-        maxLength={254} required onChange={() => setNeedsCode(false)} /></label>
-      <label>密码<input name="password" type="password" autoComplete="current-password" required /></label>
-      {needsCode && <label>验证器代码或恢复码<input name="code" autoComplete="one-time-code" required /></label>}
-      {error && <p className="notice error" role="alert"><CircleAlert size={17} />{error}</p>}
-      <button className="primary" disabled={busy}>{busy ? '正在登录…' : '登录'}</button>
-      {!needsCode && <button className="secondary" value="enroll" disabled={busy}>绑定验证器</button>}
-      <button type="button" className="secondary" disabled={busy}
-        onClick={() => { setError(''); setChanged(''); setRecovery('email'); }}>找回密码</button>
-      <button type="button" className="secondary" disabled={busy}
-        onClick={() => { setError(''); setChanged(''); setRecovery('invite'); }}>接受运营邀请</button>
-    </form>}</section>
-  </main>;
-}
-
-function PasswordRecovery({ invitation, request, reset, close, finish, switchToOperator }) {
-  const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState(null);
-  async function submit(event, action) {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    setBusy(true);
-    setNotice(null);
-    try { await action(form); }
-    catch (error) { setNotice({ error: true, text: error.message }); }
-    finally { setBusy(false); }
-  }
-  return <div className="login-form">
-    <h1>{invitation ? '接受运营邀请' : request ? '邮箱找回密码' : '使用管理员重置码'}</h1>
-    {request && <form className="recovery-fields" onSubmit={(event) => submit(event, async (fields) => {
-      await request(String(fields.get('email')).trim());
-      setNotice({ text: '如果该邮箱已关联账号，将收到重置码。' });
-    })}>
-      <label>账号邮箱<input name="email" type="email" autoComplete="username" required /></label>
-      <button className="secondary" disabled={busy}>发送邮件重置码</button>
-    </form>}
-    <form className="recovery-fields" onSubmit={(event) => submit(event, async (fields) => {
-      await reset(String(fields.get('code')).trim(), String(fields.get('password')));
-      finish();
-    })}>
-      <label>{invitation ? '邀请码' : request ? '邮件重置码' : '运营重置码'}<input name="code" autoComplete="one-time-code" maxLength="43" required /></label>
-      <label>新密码<input name="password" type="password" autoComplete="new-password" minLength="12" maxLength="256" required /></label>
-      {notice && <p className={`notice ${notice.error ? 'error' : 'success'}`} role={notice.error ? 'alert' : 'status'}>{notice.text}</p>}
-      <button className="primary" disabled={busy}>{invitation ? '创建运营账号' : '重置密码'}</button>
-    </form>
-    {request && <button type="button" className="secondary" disabled={busy} onClick={switchToOperator}>使用管理员重置码</button>}
-    <button type="button" className="secondary" disabled={busy} onClick={close}>返回登录</button>
-  </div>;
-}
-
 function Overview({ data, openRooms }) {
+  const { t, number } = useLocale();
   const rooms = data?.rooms ?? [];
   const hasRooms = data?.node.role !== 'matchmaker';
   const stats = [
-    ['在线玩家', data?.online, `${data?.accounts ?? '—'} 个账号`, Users, 'blue'],
-    ...(hasRooms ? [['活跃房间', data ? rooms.filter((room) => !room.failure).length : null, data?.node.id || '—', Server, 'teal']] : []),
-    ['等待匹配', data?.queued_groups, '排队组数', Activity, 'violet'],
-    ...(hasRooms ? [['待结算', data?.pending_rewards, '战斗奖励', BellRing, 'amber']] : []),
+    ['overview.online', data?.online, t('overview.accountCount', { count: number(data?.accounts) }), Users, 'blue'],
+    ...(hasRooms ? [['overview.rooms', data ? rooms.filter((room) => !room.failure).length : null, data?.node.id || '—', Server, 'teal']] : []),
+    ['overview.waiting', data?.queued_groups, t('overview.groups'), Activity, 'violet'],
+    ...(hasRooms ? [['overview.pending', data?.pending_rewards, t('overview.rewards'), BellRing, 'amber']] : []),
   ];
   return <>
     <div className={hasRooms ? 'stat-grid' : 'stat-grid matching-stats'}>{stats.map(([label, value, detail, Icon, tone]) => <article className="stat card" key={label}>
-      <div className={`stat-icon ${tone}`}><Icon size={21} /></div><div><p>{label}</p><strong>{value ?? '—'}</strong><small>{detail}</small></div>
+      <div className={'stat-icon ' + tone}><Icon size={21} /></div><div><p>{t(label)}</p><strong>{number(value)}</strong><small>{detail}</small></div>
     </article>)}</div>
-    {hasRooms && <Card title="房间运行" action={<button className="secondary" onClick={openRooms}>查看房间</button>}>
-      <Table headers={['房间', '状态', '席位', '平均 tick 耗时', '丢弃输入']} empty="当前节点没有活跃房间"
+    {hasRooms && <Card title={t('overview.roomStatus')} action={<button className="secondary" onClick={openRooms}>{t('overview.viewRooms')}</button>}>
+      <Table headers={['nav.rooms', 'overview.status', 'overview.seats', 'overview.tickTime', 'overview.droppedInputs'].map((key) => t(key))}
+        empty={t('overview.noRooms')}
         rows={rooms.slice(0, 8).map((room) => <tr key={room.id}><td><b>{room.name}</b><small>{room.mode}</small></td>
           <td><RoomStatus room={room} /></td><td><SeatMeter room={room} /></td>
-          <td className="mono">{room.metrics.mean_step_ms.toFixed(2)} ms</td><td>{room.metrics.dropped_inputs}</td></tr>)} />
+          <td className="mono">{number(Number(room.metrics.mean_step_ms.toFixed(2)))} ms</td><td>{number(room.metrics.dropped_inputs)}</td></tr>)} />
     </Card>}
-    {data && <div className="node-line"><Activity size={17} /><NodeIdentity node={data.node} />
-      {data.node.udp && <span className="mono">{data.node.udp}</span>}<span>{data.goroutines} 个 goroutine</span>
+    {data && <div className="node-line"><Activity size={17} /><b>{data.node.id}</b><Badge>{t('app.node.' + data.node.role)}</Badge>
+      {data.node.udp && <span className="mono">{data.node.udp}</span>}<span>{t('overview.goroutines', { count: number(data.goroutines) })}</span>
     </div>}
   </>;
 }
@@ -761,6 +642,7 @@ function allowedTab(selected, permissions) {
 }
 
 function Console({ session, logout, api }) {
+  const { t, errorText, time } = useLocale();
   const [selectedTab, setTab] = useState('overview');
   const [permissions, setPermissions] = useState([]);
   const [accessLoaded, setAccessLoaded] = useState(false);
@@ -854,7 +736,7 @@ function Console({ session, logout, api }) {
         setInvitations(pending);
       }
     } catch (error) {
-      if (request === dashboardRequest.current) setNotice({ error: true, text: error.message });
+      if (request === dashboardRequest.current) setNotice({ error });
     }
   }
 
@@ -873,17 +755,17 @@ function Console({ session, logout, api }) {
         method: confirmation.method, body: confirmation.body, rawBody: confirmation.rawBody, requestKey: confirmation.requestKey,
         timeoutMs: confirmation.timeoutMs, responseType: confirmation.responseType,
       });
-      if (confirmation.showResetCode) setOperatorCode({ ...receipt, title: '运营密码重置码' });
+      if (confirmation.showResetCode) setOperatorCode({ ...receipt, title: { key: 'app.resetCode' } });
       if (confirmation.showInvitationCode) setOperatorCode({
-        code: receipt.code, expires_at: receipt.invitation.expires_at, username: receipt.invitation.username, title: '运营邀请码',
+        code: receipt.code, expires_at: receipt.invitation.expires_at, username: receipt.invitation.username, title: { key: 'app.invitationCode' },
       });
-      setNotice({ text: confirmation.onSuccess ? confirmation.onSuccess(receipt) : `${confirmation.title}成功。` });
+      setNotice({ text: confirmation.onSuccess?.(receipt) ?? { key: 'app.operationDone', values: { operation: confirmation.title } } });
       if (confirmation.refreshGlobal !== false && confirmation.requestKey) setAssetRefresh((value) => value + 1);
       setConfirmation(null);
       if (confirmation.refreshGlobal !== false) await refresh();
     } catch (error) {
       if (confirmation.onError?.(error)) setConfirmation(null);
-      else setConfirmationError(error.message);
+      else setConfirmationError(error);
     } finally { setBusy(false); }
   }
 
@@ -896,7 +778,7 @@ function Console({ session, logout, api }) {
     try {
       const extra = await api(`${templatesPath}?after=${encoded(templatePage.next)}`);
       setTemplatePage(({ templates }) => ({ ...extra, templates: [...templates, ...extra.templates] }));
-    } catch (error) { setNotice({ error: true, text: error.message }); }
+    } catch (error) { setNotice({ error }); }
   }
 
   async function moreStaff(kind) {
@@ -906,27 +788,27 @@ function Console({ session, logout, api }) {
       const extra = await api(`${pending ? invitationPath : staffPath}?after=${encoded(page.next)}`);
       const update = pending ? setInvitations : setStaff;
       update((current) => ({ ...extra, [kind]: [...current[kind], ...extra[kind]] }));
-    } catch (error) { setNotice({ error: true, text: error.message }); }
+    } catch (error) { setNotice({ error }); }
   }
 
   return <div className="console">
-    <aside className="sidebar"><Brand /><nav aria-label="运营台导航">{navigation.filter(([, , , grants]) => grants.some(can))
-      .map(([key, title, Icon]) => <button key={key} aria-current={tab === key ? 'page' : undefined} onClick={() => setTab(key)}><Icon size={19} />{title}</button>)}</nav>
-      <div className="sidebar-foot"><div className="avatar">{Array.from(session.display_name)[0] || 'A'}</div><div><b>{session.display_name}</b><span>{roleName[session.role]}</span></div>
-        <button className="icon-button logout" aria-label="退出运营账号" onClick={() => logout().catch(() => {})}><LogOut size={18} /></button></div>
+    <aside className="sidebar"><Brand /><nav aria-label={t('app.navigation')}>{navigation.filter(([, , , grants]) => grants.some(can))
+      .map(([key, title, Icon]) => <button key={key} aria-current={tab === key ? 'page' : undefined} onClick={() => setTab(key)}><Icon size={19} />{t(title)}</button>)}</nav>
+      <div className="sidebar-foot"><div className="avatar">{Array.from(session.display_name)[0] || 'A'}</div><div><b>{session.display_name}</b><span>{roleLevel[session.role] === undefined ? session.role : t('role.' + session.role)}</span></div>
+        <button className="icon-button logout" aria-label={t('app.logout')} onClick={() => logout().catch(() => {})}><LogOut size={18} /></button></div>
     </aside>
-    <main className="mainpane"><header className="topbar"><div><h1>{navigation.find(([key]) => key === tab)?.[1] || '运营台'}</h1>
-      {tab === 'overview' && <Badge tone={dashboard?.draining ? 'amber' : dashboard ? 'green' : 'neutral'}>{dashboard?.draining ? '节点排空' : dashboard ? '节点运行中' : '连接待确认'}</Badge>}</div>
-      <div className="button-row">{tab === 'overview' && nodes.length > 1 && <select aria-label="切换节点" value={node || dashboard?.node.id || ''}
+    <main className="mainpane"><header className="topbar"><div><h1>{t(navigation.find(([key]) => key === tab)?.[1] ?? 'app.console')}</h1>
+      {tab === 'overview' && <Badge tone={dashboard?.draining ? 'amber' : dashboard ? 'green' : 'neutral'}>{t(dashboard?.draining ? 'app.nodeDraining' : dashboard ? 'app.nodeReady' : 'app.nodePending')}</Badge>}</div>
+      <div className="button-row"><LanguageSelect />{tab === 'overview' && nodes.length > 1 && <select aria-label={t('app.nodeSelect')} value={node || dashboard?.node.id || ''}
         onChange={(event) => selectNode(event.target.value)}>
-        {nodes.map((host) => <option key={host.id} value={host.id}>{nodeOptionLabel(host)}</option>)}
-      </select>}<button className="secondary" onClick={() => { refresh(); setAssetRefresh((value) => value + 1); }}><RefreshCw size={16} />刷新</button>
-        {tab === 'overview' && can('nodes.drain') && dashboard && !dashboard.draining && <button className="secondary" onClick={() => openConfirmation({ title: '排空节点',
-          target: `${nodeOptionLabel(dashboard.node)}。${nodeDrainEffect[dashboard.node.role]}`,
-          path: `/v1/admin/node/drain?node=${encoded(dashboard.node.id)}`, method: 'POST' })}>排空节点</button>}</div></header>
+        {nodes.map((host) => <option key={host.id} value={host.id}>{host.id} · {t('app.node.' + host.role)}</option>)}
+      </select>}<button className="secondary" onClick={() => { refresh(); setAssetRefresh((value) => value + 1); }}><RefreshCw size={16} />{t('app.reload')}</button>
+        {tab === 'overview' && can('nodes.drain') && dashboard && !dashboard.draining && <button className="secondary" onClick={() => openConfirmation({ title: { key: 'app.drain' },
+          target: { key: 'app.drainTarget', values: { node: dashboard.node.id, effect: { key: 'app.drain.' + dashboard.node.role } } },
+          path: `/v1/admin/node/drain?node=${encoded(dashboard.node.id)}`, method: 'POST' })}>{t('app.drain')}</button>}</div></header>
       <div className="content">
         {notice && <div className={`notice ${notice.error ? 'error' : 'success'}`} role={notice.error ? 'alert' : 'status'}>
-          {notice.error ? <CircleAlert size={18} /> : <ShieldCheck size={18} />}{notice.text}<button className="icon-button" onClick={() => setNotice(null)} aria-label="关闭提示"><X size={16} /></button>
+          {notice.error ? <CircleAlert size={18} /> : <ShieldCheck size={18} />}{notice.error ? errorText(notice.error) : formatMessage(t, notice.text)}<button className="icon-button" onClick={() => setNotice(null)} aria-label={t('app.dismiss')}><X size={16} /></button>
         </div>}
         {tab === 'overview' && <Overview data={dashboard} openRooms={() => setTab('rooms')} />}
         {tab === 'rooms' && <OperatorRoomDirectory nodes={nodes} can={can} action={openConfirmation} api={api} refreshKey={assetRefresh} />}
@@ -967,25 +849,26 @@ function Console({ session, logout, api }) {
         {tab === 'acl' && <AccessTemplates page={templatePage} action={openConfirmation} more={moreTemplates} />}
         {tab === 'staff' && <StaffPanel members={staff} invites={invitations} templates={templatePage.templates}
           action={openConfirmation} ownId={session.id} more={moreStaff} />}
-        {accessLoaded && !tab && <p className="details">此账号暂无运营页面的访问权限。</p>}
+        {accessLoaded && !tab && <p className="details">{t('app.noAccess')}</p>}
       </div>
     </main>
-    {(confirmation || details) && <Modal title={confirmation?.title || '操作详情'} close={() => { if (!busy) { setConfirmation(null); setDetails(null); } }}>
-      {confirmation ? <><p>{confirmation.target}</p>{confirmation.requestKey && <p>工单号 {confirmation.requestKey}</p>}
-        {confirmationError && <p className="notice error" role="alert">{confirmationError}</p>}
-        <div className="modal-actions"><button className="secondary" disabled={busy} onClick={() => openConfirmation(null)}>取消</button>
+    {(confirmation || details) && <Modal title={confirmation ? formatMessage(t, confirmation.title) : t('app.details')} close={() => { if (!busy) { setConfirmation(null); setDetails(null); } }}>
+      {confirmation ? <><p>{formatMessage(t, confirmation.target)}</p>{confirmation.requestKey && <p>{t('app.reference', { id: confirmation.requestKey })}</p>}
+        {confirmationError && <p className="notice error" role="alert">{errorText(confirmationError)}</p>}
+        <div className="modal-actions"><button className="secondary" disabled={busy} onClick={() => openConfirmation(null)}>{t('common.cancel')}</button>
         <button className={confirmation.destructive ? 'danger' : 'primary'} disabled={busy} onClick={confirm}>
-          {busy ? '提交中…' : '确认'}</button></div></> : <pre>{JSON.stringify(details?.details ?? {}, null, 2)}</pre>}
+          {busy ? t('common.submitting') : t('common.confirm')}</button></div></> : <pre>{JSON.stringify(details?.details ?? {}, null, 2)}</pre>}
     </Modal>}
-    {operatorCode && <Modal title={operatorCode.title} close={() => setOperatorCode(null)}>
-      <p>{operatorCode.username ? '通过私下渠道交付用户名和邀请码。' : '通过私下渠道交给账号持有人。'}此码将在 {formatTime(operatorCode.expires_at)} 过期。</p>
-      {operatorCode.username && <label>受邀用户名<input readOnly value={operatorCode.username} onFocus={(event) => event.target.select()} /></label>}
-      <label>一次性代码<input readOnly value={operatorCode.code} onFocus={(event) => event.target.select()} /></label>
+    {operatorCode && <Modal title={formatMessage(t, operatorCode.title)} close={() => setOperatorCode(null)}>
+      <p>{t(operatorCode.username ? 'app.shareInvitation' : 'app.shareReset')} {t('app.codeExpiry', { time: time(operatorCode.expires_at) })}</p>
+      {operatorCode.username && <label>{t('app.invitedUsername')}<input readOnly value={operatorCode.username} onFocus={(event) => event.target.select()} /></label>}
+      <label>{t('app.oneTimeCode')}<input readOnly value={operatorCode.code} onFocus={(event) => event.target.select()} /></label>
     </Modal>}
   </div>;
 }
 
 function Modal({ title, close, children }) {
+  const { t } = useLocale();
   const dialog = useRef(null);
   useEffect(() => {
     const element = dialog.current;
@@ -993,7 +876,7 @@ function Modal({ title, close, children }) {
     return () => element.close();
   }, []);
   return <dialog ref={dialog} className="modal" aria-label={title} onCancel={(event) => { event.preventDefault(); close(); }}>
-    <div className="card-heading"><h2>{title}</h2><button className="icon-button" onClick={close} aria-label="关闭对话框"><X size={20} /></button></div>
+    <div className="card-heading"><h2>{title}</h2><button className="icon-button" onClick={close} aria-label={t('app.closeDialog')}><X size={20} /></button></div>
     <div className="modal-content">{children}</div></dialog>;
 }
 
@@ -1002,4 +885,4 @@ function App() {
   return operator.session ? <Console {...operator} /> : <Login {...operator} />;
 }
 
-createRoot(document.getElementById('root')).render(<App />);
+createRoot(document.getElementById('root')).render(<LocaleProvider><App /></LocaleProvider>);
