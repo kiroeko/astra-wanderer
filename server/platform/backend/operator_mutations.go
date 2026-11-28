@@ -11,7 +11,7 @@ import (
 )
 
 func recordOperatorChange[T any](ctx context.Context, s *Store, actor Identity, permission, requestKey, action, target, reason string,
-	input any, change func(*sql.Tx) (T, error)) (T, error) {
+	input any, change func(*sql.Tx) (T, error), guards ...func(*sql.Tx) error) (T, error) {
 	var empty T
 	reason = strings.TrimSpace(reason)
 	if !ValidKey(requestKey, 96) || !validOperatorReason(reason) {
@@ -39,6 +39,13 @@ func recordOperatorChange[T any](ctx context.Context, s *Store, actor Identity, 
 		inserted, err := result.RowsAffected()
 		if err != nil {
 			return empty, err
+		}
+		// Lock the receipt first. Entry points can then revalidate access
+		// before either applying a change or returning a stored response.
+		for _, guard := range guards {
+			if err := guard(tx); err != nil {
+				return empty, err
+			}
 		}
 		if inserted == 0 {
 			var priorHash, response []byte

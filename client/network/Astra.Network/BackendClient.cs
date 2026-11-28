@@ -132,7 +132,8 @@ public sealed partial class BackendClient : IDisposable
     public void Dispose() => _http.Dispose();
 
     private async Task<T> AuthorizedAsync<T>(HttpMethod method, string path, object? body, CancellationToken stop,
-        string? idempotencyKey = null, bool endSession = false, HttpCompletionOption completion = HttpCompletionOption.ResponseContentRead)
+        string? idempotencyKey = null, bool endSession = false, HttpCompletionOption completion = HttpCompletionOption.ResponseContentRead,
+        Func<BackendSession, T, BackendSession>? updateSession = null)
     {
         await _sessionLock.WaitAsync(stop);
         try
@@ -141,6 +142,8 @@ public sealed partial class BackendClient : IDisposable
             var result = await SendAsync<T>(method, path, body, session.AccessToken, stop, idempotencyKey, completion);
             if (endSession)
                 Session = null;
+            else if (updateSession is not null)
+                Session = updateSession(session, result);
             return result;
         }
         catch (BackendException error) when (error.Status == HttpStatusCode.Unauthorized)

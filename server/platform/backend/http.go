@@ -122,9 +122,9 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 		resetSender:             options.PasswordReset,
 		guestAuthEnabled:        options.GuestAuthEnabled,
 		emailVerificationSender: options.VerifyEmail,
-		exportGameData:           options.ExportGameData,
-		purgeGameData:            options.PurgeGameData,
-		accountExports:           make(chan struct{}, 2),
+		exportGameData:          options.ExportGameData,
+		purgeGameData:           options.PurgeGameData,
+		accountExports:          make(chan struct{}, 2),
 		udpAuthority:            options.UDPAuthority,
 		operatorMFA:             options.OperatorMFA,
 		live:                    newLiveHub(),
@@ -388,6 +388,7 @@ func (a *API) registerAccountRoutes() {
 		writeJSON(w, http.StatusOK, user)
 		return nil
 	})
+	a.Protect("PATCH /v1/accounts/me", a.updateOwnAccountDisplayName)
 	a.Protect("GET /v1/templates", func(w http.ResponseWriter, _ *http.Request, _ Identity) error {
 		templates := make([]CharacterTemplate, 0, len(a.templates))
 		for _, key := range slices.Sorted(maps.Keys(a.templates)) {

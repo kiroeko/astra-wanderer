@@ -2,6 +2,19 @@
 
 玩家账号、角色、存档及资产都以 PostgreSQL 中的稳定账号 ID 或角色 ID 关联。登录和绑定在通用服务端执行，玩法层使用已经授权的账号及角色。玩家 HTTP 会话仍使用相同的访问令牌、刷新令牌与 `game` 范围。[账号与角色接口](BACKEND.md#账号角色和入房)
 
+## 公开资料编辑
+
+当前公开资料字段为 `display_name`。显示名会去掉首尾空白，限 1 至 32 个 Unicode 字符，可以同名。登录邮箱、用户名和密码使用各自的身份流程。玩法可继续用公开资料存档集合保存自定义字段。
+
+| 请求 | 入参 | 结果 |
+| --- | --- | --- |
+| `GET /v1/accounts/me` | 当前游戏会话 | 返回账号资料和十进制字符串 `profile_revision`。C# SDK 使用 `AccountAsync`。 |
+| `PATCH /v1/accounts/me` | `display_name`、上次读取的 `profile_revision` 作为 `revision` | 返回同一账号的最新资料与修订。C# SDK 使用 `UpdateDisplayNameAsync`。 |
+| `GET /v1/admin/accounts/{account}` | `accounts.read` | 账号详情包含 `profile_revision`。登录邮箱和用户名仍按 `accounts.identity` 授权。 |
+| `PATCH /v1/admin/accounts/{account}/profile` | `accounts.profile.write`、`display_name`、`revision`、`reason` 及 `Idempotency-Key` 请求头 | 返回 `account_id`、`display_name` 和 `profile_revision`，每个操作写入一条审计。正式玩家、游客和已封禁的玩家均可作为目标。 |
+
+玩家编辑、运营编辑和玩法的 `MultiUpdate` 使用同一个资料修订。显示名变化时修订递增，同名写入保持原修订。旧修订返回 409，重新读取后再确认修改。运营可以用原请求键重试并得到原回执。已有游戏和房间会话可以继续使用。[跨宿主并发及审计回归](../../server/platform/backend/account_profile_postgres_test.go)
+
 ## 游客登录和转正
 
 在接收玩家登录的宿主启动 JSON 中设置 `"guest_auth_enabled": true`，默认关闭。`check-config` 和运营台「宿主配置」可查看生效状态。C# SDK 用 `CreateGuestKey()` 生成 32 字节随机凭据，以 43 个字符的不带填充 Base64URL 编码存入客户端凭据存储。服务端保存摘要。客户端以 HTTPS 发送密钥。[启动设置](CONFIGURATION.md#可选游客邮件与-steam-服务)

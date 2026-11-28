@@ -242,8 +242,7 @@ func (plan multiUpdatePlan) apply(ctx context.Context, tx *sql.Tx) (MultiUpdateR
 		return MultiUpdateResult{}, err
 	}
 	for _, profile := range request.Profiles {
-		if _, err := tx.ExecContext(ctx, `UPDATE accounts SET display_name = $1 WHERE id = $2`,
-			profile.DisplayName, profile.AccountID); err != nil {
+		if _, err := writeAccountDisplayName(ctx, tx, profile.AccountID, profile.DisplayName); err != nil {
 			return MultiUpdateResult{}, err
 		}
 	}

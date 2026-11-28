@@ -50,9 +50,10 @@ func (s *Store) upgradeGuest(ctx context.Context, user Identity, key, email, pas
 	return InTx(ctx, s, func(tx *sql.Tx) (Account, error) {
 		var account Account
 		var guestHash, passwordHash []byte
-		err := tx.QueryRowContext(ctx, `SELECT id, email, username, display_name, role, guest, guest_key_hash, password_hash
+		err := tx.QueryRowContext(ctx, `SELECT id, email, username, display_name, role, guest, profile_revision::text, guest_key_hash, password_hash
 			FROM accounts WHERE id = $1 AND (banned_until IS NULL OR banned_until <= statement_timestamp()) FOR UPDATE`, user.ID).
-			Scan(&account.ID, &account.Email, &account.Username, &account.DisplayName, &account.Role, &account.Guest, &guestHash, &passwordHash)
+			Scan(&account.ID, &account.Email, &account.Username, &account.DisplayName, &account.Role, &account.Guest, &account.ProfileRevision,
+				&guestHash, &passwordHash)
 		if IsMissing(err) {
 			return Account{}, ErrUnauthorized
 		}

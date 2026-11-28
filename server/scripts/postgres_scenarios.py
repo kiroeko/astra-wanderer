@@ -150,6 +150,9 @@ def check_cluster(directory: Path, native: Path, env: dict[str, str], godot: Pat
     with game_host(exe, native, directory, env, "guest-entry", config=guest_config) as lobby:
         with game_host(exe, native, directory, env, "guest-worker", config=guest_config) as worker:
             subprocess.run(["dotnet", env["ASTRA_CLIENT_TEST_DLL"], "guest-account", lobby, worker], check=True, timeout=30)
+    with game_host(exe, native, directory, env, "profile-entry", config=guest_config) as lobby:
+        with game_host(exe, native, directory, env, "profile-worker", config=guest_config) as worker:
+            subprocess.run(["dotnet", env["ASTRA_CLIENT_TEST_DLL"], "account-profile", lobby, worker], check=True, timeout=30)
     with game_host(exe, native, directory, env, "data-entry", config=guest_config) as lobby:
         with game_host(exe, native, directory, env, "data-worker", config=guest_config) as worker:
             subprocess.run(["dotnet", env["ASTRA_CLIENT_TEST_DLL"], "account-data", lobby, worker], check=True, timeout=45)

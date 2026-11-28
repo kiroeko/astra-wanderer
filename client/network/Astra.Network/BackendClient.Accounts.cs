@@ -6,6 +6,7 @@ namespace Astra.Network;
 
 public sealed record BackendAccount(string Id, string DisplayName, string Email, string Role, bool Guest = false)
 {
+    public required string ProfileRevision { get; init; }
     public override string ToString() => $"Backend account {Id}";
 }
 
@@ -36,6 +37,11 @@ public sealed partial class BackendClient
     public Task<BackendAccount> AccountAsync(CancellationToken stop = default) =>
         AuthorizedAsync<BackendAccount>(HttpMethod.Get, "v1/accounts/me", null, stop);
 
+    /// <summary>Change the signed-in account's display name using the profile revision last read from the server.</summary>
+    public Task<BackendAccount> UpdateDisplayNameAsync(string displayName, string revision, CancellationToken stop = default) =>
+        AuthorizedAsync<BackendAccount>(HttpMethod.Patch, "v1/accounts/me", new { DisplayName = displayName, Revision = revision }, stop,
+            updateSession: static (session, account) => session with { DisplayName = account.DisplayName });
+
     /// <summary>Download the complete v1 export. The caller chooses where to save the private document.</summary>
     public Task<JsonElement> ExportAccountDataAsync(string password, CancellationToken stop = default) =>
         AuthorizedAsync<JsonElement>(HttpMethod.Post, "v1/accounts/me/export", new { Password = password }, stop,
@@ -59,24 +65,9 @@ public sealed partial class BackendClient
         SendAsync<BackendAccountDeletion>(HttpMethod.Get, "v1/account-deletions/current", null, deletionKey, stop);
 
     /// <summary>Add an email and password to the active guest account while keeping its current session.</summary>
-    public async Task<BackendAccount> UpgradeGuestAsync(string guestKey, string email, string password, CancellationToken stop = default)
-    {
-        await _sessionLock.WaitAsync(stop);
-        try
-        {
-            var session = await ActiveSessionAsync(stop);
-            var account = await SendAsync<BackendAccount>(HttpMethod.Post, "v1/accounts/guest/upgrade",
-                new { GuestKey = guestKey, Email = email, Password = password }, session.AccessToken, stop);
-            Session = session with { Guest = account.Guest, DisplayName = account.DisplayName };
-            return account;
-        }
-        catch (BackendException error) when (error.Status == HttpStatusCode.Unauthorized)
-        {
-            Session = null;
-            throw;
-        }
-        finally { _sessionLock.Release(); }
-    }
+    public Task<BackendAccount> UpgradeGuestAsync(string guestKey, string email, string password, CancellationToken stop = default) =>
+        AuthorizedAsync<BackendAccount>(HttpMethod.Post, "v1/accounts/guest/upgrade", new { GuestKey = guestKey, Email = email, Password = password }, stop,
+            updateSession: static (session, account) => session with { Guest = account.Guest, DisplayName = account.DisplayName });
 
     public Task<BackendEmailVerification> EmailVerificationAsync(CancellationToken stop = default) =>
         AuthorizedAsync<BackendEmailVerification>(HttpMethod.Get, "v1/accounts/email-verification", null, stop);

@@ -28,10 +28,11 @@ type operatorAccountDirectory struct {
 
 type operatorAccountDetails struct {
 	operatorAccountSummary
-	Email         string `json:"email,omitempty"`
-	EmailVerified *bool  `json:"email_verified,omitempty"`
-	Username      string `json:"username,omitempty"`
-	ACLTemplate   string `json:"acl_template,omitempty"`
+	Email           string `json:"email,omitempty"`
+	EmailVerified   *bool  `json:"email_verified,omitempty"`
+	Username        string `json:"username,omitempty"`
+	ACLTemplate     string `json:"acl_template,omitempty"`
+	ProfileRevision string `json:"profile_revision"`
 }
 
 type operatorAccountProfile struct {
@@ -45,6 +46,7 @@ func (a *API) registerOperatorAccountRoutes() {
 	const path = "/v1/admin/accounts"
 	a.operator("GET "+path, "accounts.read", a.listOperatorAccounts)
 	a.operator("GET "+path+"/{account}", "accounts.read", a.operatorAccountDetail)
+	a.operator("PATCH "+path+"/{account}/profile", accountProfileWritePermission, a.updateOperatorAccountDisplayName)
 	a.operator("POST "+path+"/{account}/export", "accounts.export", a.exportOperatorAccount)
 	a.operator("DELETE "+path+"/{account}", "accounts.delete", a.deleteOperatorAccount)
 	a.operator("GET "+path+"/{account}/deletion", "accounts.delete", a.operatorAccountDeletion)
@@ -131,11 +133,11 @@ func (a *API) operatorAccountDetail(w http.ResponseWriter, r *http.Request, acto
 		CASE WHEN $2 THEN email ELSE '' END, CASE WHEN $2 THEN username ELSE '' END,
 		CASE WHEN $2 AND email <> '' THEN EXISTS (SELECT 1 FROM account_email_verifications v
 			WHERE v.account_id = a.id AND v.email = a.email AND v.verified_at IS NOT NULL) END,
-		CASE WHEN $3 THEN COALESCE(operator_acl_key, '') ELSE '' END FROM accounts a
+		CASE WHEN $3 THEN COALESCE(operator_acl_key, '') ELSE '' END, a.profile_revision::text FROM accounts a
 		WHERE a.id = $1 AND a.deletion_requested_at IS NULL`,
 		id, slices.Contains(access.Permissions, "accounts.identity"), slices.Contains(access.Permissions, "acl.manage")).
 		Scan(&item.ID, &item.DisplayName, &item.Role, &item.Guest, &item.BannedUntil, &item.CreatedAt, &item.Online,
-			&item.Email, &item.Username, &item.EmailVerified, &item.ACLTemplate)
+			&item.Email, &item.Username, &item.EmailVerified, &item.ACLTemplate, &item.ProfileRevision)
 	if IsMissing(err) {
 		return ErrNotFound
 	}

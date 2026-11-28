@@ -15,7 +15,59 @@ function AccountStatus({ account }) {
   return <Badge tone={account.online ? 'green' : 'neutral'}>{account.online ? '在线' : '离线'}</Badge>;
 }
 
-function AccountProfile({ account, level, ownId, can, templates, action, api, onDeletion }) {
+function AccountNameEditor({ account, path, action, reload }) {
+  const [editing, setEditing] = useState(false);
+  const [error, setError] = useState('');
+  const [conflicted, setConflicted] = useState(false);
+
+  function submit(event) {
+    event.preventDefault();
+    const fields = new FormData(event.currentTarget);
+    const trim = (value) => String(value ?? '').replace(/^\p{White_Space}+|\p{White_Space}+$/gu, '');
+    const displayName = trim(fields.get('display_name'));
+    const reason = trim(fields.get('reason'));
+    if (!displayName || [...displayName].length > 32 || /[\x00\r\n\t\p{Surrogate}]/u.test(displayName)) {
+      setError('昵称需要 1 至 32 个字符，且不能包含换行或制表符。');
+      return;
+    }
+    if (displayName === account.display_name) {
+      setError('请输入与当前昵称不同的昵称。');
+      return;
+    }
+    if (!reason || [...reason].length > 160 || /[\x00\p{Surrogate}]/u.test(reason)) {
+      setError('操作原因需要 1 至 160 个字符。');
+      return;
+    }
+    setError('');
+    action({
+      title: '修改玩家昵称', target: `${account.id} 的昵称将从「${account.display_name}」改为「${displayName}」。`,
+      path: `${path}/profile`, method: 'PATCH', requestKey: crypto.randomUUID(),
+      body: { display_name: displayName, revision: account.profile_revision, reason },
+      onError: (failure) => {
+        if (failure.status !== 409) return false;
+        setConflicted(true);
+        return true;
+      },
+    });
+  }
+
+  if (conflicted) return <div className="button-row">
+    <p className="notice error" role="alert">账号资料已变化。请读取最新资料后重新提交。</p>
+    <button className="secondary" onClick={reload}>读取最新资料</button>
+  </div>;
+  if (!editing) return <button className="secondary" onClick={() => setEditing(true)}>修改昵称</button>;
+  return <>
+    <form className="inline-form" onSubmit={submit}>
+      <label>新昵称<input name="display_name" defaultValue={account.display_name} maxLength={64} required autoFocus /></label>
+      <label>操作原因<input name="reason" maxLength={320} required /></label>
+      <button className="primary">核对修改</button>
+      <button type="button" className="secondary" onClick={() => { setEditing(false); setError(''); }}>取消</button>
+    </form>
+    {error && <p className="notice error" role="alert">{error}</p>}
+  </>;
+}
+
+function AccountProfile({ account, level, ownId, can, templates, action, api, onDeletion, reload }) {
   const path = `${accountsPath}/${encoded(account.id)}`;
   const banned = isBanned(account);
   const canManage = account.id !== ownId && level > (roleLevel[account.role] ?? 0);
@@ -30,6 +82,8 @@ function AccountProfile({ account, level, ownId, can, templates, action, api, on
       <div><dt>创建时间</dt><dd>{formatTime(account.created_at)}</dd></div>
     </dl>
     {banned && <p className="notice error">封禁至 {formatTime(account.banned_until)}</p>}
+    {canManage && account.role === 'player' && can('accounts.profile.write') && typeof account.profile_revision === 'string' &&
+      <AccountNameEditor account={account} path={path} action={action} reload={reload} />}
     {canManage && can('accounts.ban') && (banned ? <button className="secondary" onClick={() => action({
       title: '解除封禁', target: account.display_name, path: `${path}/ban`, method: 'DELETE',
     })}>解除封禁</button> : <form className="inline-form" onSubmit={(event) => {
@@ -139,7 +193,7 @@ export function AccountDirectory({ level, ownId, can, templates, action, api, re
       aria-label="关闭账号详情" onClick={() => setSelected(null)}><X size={18} /></button>}>
       <PageStatus page={detail} />
       {account && <AccountProfile key={account.id} account={account} level={level} ownId={ownId} can={can}
-        templates={templates} action={profileAction} api={api} onDeletion={trackDeletion} />}
+        templates={templates} action={profileAction} api={api} onDeletion={trackDeletion} reload={detail.refresh} />}
     </Card>}
   </div>
     {selected && can('accounts.social.read') && <AccountRelations key={selected.id} account={account ?? selected}

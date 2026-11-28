@@ -36,6 +36,7 @@ CREATE TABLE accounts (
     email VARCHAR(254) COLLATE "C" NOT NULL CHECK (octet_length(email) = char_length(email)),
     username VARCHAR(32) COLLATE "C" NOT NULL DEFAULT '' CHECK (username = '' OR username ~ '^[a-z0-9_.-]{3,32}$'),
     display_name VARCHAR(32) NOT NULL,
+    profile_revision BIGINT NOT NULL DEFAULT 1 CHECK (profile_revision > 0),
     password_hash BYTEA NOT NULL CHECK (octet_length(password_hash) <= 128),
     guest_key_hash BYTEA UNIQUE CHECK (octet_length(guest_key_hash) = 32),
     guest BOOLEAN GENERATED ALWAYS AS (guest_key_hash IS NOT NULL AND email = '') STORED,

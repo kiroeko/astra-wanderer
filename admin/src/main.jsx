@@ -754,6 +754,7 @@ function StaffPanel({ members, invites, templates, ownId, action, more }) {
 
 const permissionNames = {
   'accounts.identity': '查看账号登录身份', 'accounts.social.read': '查看账号社交关系', 'accounts.social.write': '解除好友或撤销申请',
+  'accounts.profile.write': '修改玩家昵称',
   'accounts.export': '导出账号归档', 'accounts.delete': '注销玩家账号',
   'notes.read': '查看客服备注', 'notes.write': '添加客服备注', 'notes.delete': '删除客服备注',
   'chat.read': '查看聊天历史', 'chat.delete': '移除聊天消息', 'chat.private': '审核指定私聊', 'chat.purge': '按时间清理聊天消息',

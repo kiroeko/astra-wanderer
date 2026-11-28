@@ -33,12 +33,13 @@ const (
 )
 
 type Account struct {
-	ID          string `json:"id"`
-	Email       string `json:"email"`
-	Username    string `json:"username,omitempty"`
-	DisplayName string `json:"display_name"`
-	Role        Role   `json:"role"`
-	Guest       bool   `json:"guest,omitempty"`
+	ID              string `json:"id"`
+	Email           string `json:"email"`
+	Username        string `json:"username,omitempty"`
+	DisplayName     string `json:"display_name"`
+	Role            Role   `json:"role"`
+	Guest           bool   `json:"guest,omitempty"`
+	ProfileRevision string `json:"profile_revision,omitempty"`
 }
 
 type Identity struct {
@@ -229,11 +230,11 @@ func (s *Store) Authenticate(ctx context.Context, accessToken string) (Identity,
 		return Identity{}, ErrUnauthorized
 	}
 	var user Identity
-	err := s.db.QueryRowContext(ctx, `SELECT a.id, a.email, a.username, a.display_name, a.role, a.guest, s.id, s.scope
+	err := s.db.QueryRowContext(ctx, `SELECT a.id, a.email, a.username, a.display_name, a.role, a.guest, a.profile_revision::text, s.id, s.scope
 		FROM auth_sessions s JOIN accounts a ON a.id = s.account_id
 		WHERE s.access_hash = $1 AND s.revoked_at IS NULL AND s.access_expires > statement_timestamp()
 		AND a.deletion_requested_at IS NULL AND (a.banned_until IS NULL OR a.banned_until <= statement_timestamp())`, hash[:]).Scan(
-		&user.ID, &user.Email, &user.Username, &user.DisplayName, &user.Role, &user.Guest, &user.SessionID, &user.Scope)
+		&user.ID, &user.Email, &user.Username, &user.DisplayName, &user.Role, &user.Guest, &user.ProfileRevision, &user.SessionID, &user.Scope)
 	if IsMissing(err) {
 		return Identity{}, ErrUnauthorized
 	}
@@ -298,6 +299,19 @@ func lockGameSession(ctx context.Context, tx *sql.Tx, user Identity) error {
 	var id string
 	err := tx.QueryRowContext(ctx, `SELECT id FROM auth_sessions WHERE id = $1 AND account_id = $2 AND scope = 'game'
 		AND revoked_at IS NULL AND access_expires > statement_timestamp() FOR UPDATE`, user.SessionID, user.ID).Scan(&id)
+	if IsMissing(err) {
+		return ErrUnauthorized
+	}
+	return err
+}
+
+// Lock the exact bearer used by the request after locking the account so a
+// concurrent rotation or logout always wins or loses before the mutation.
+func lockAccessSession(ctx context.Context, tx *sql.Tx, user Identity, hash [32]byte) error {
+	var id string
+	err := tx.QueryRowContext(ctx, `SELECT id FROM auth_sessions WHERE id = $1 AND account_id = $2
+		AND scope = $3 AND access_hash = $4 AND revoked_at IS NULL AND access_expires > statement_timestamp()
+		FOR UPDATE`, user.SessionID, user.ID, user.Scope, hash[:]).Scan(&id)
 	if IsMissing(err) {
 		return ErrUnauthorized
 	}

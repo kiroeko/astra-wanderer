@@ -43,14 +43,7 @@ func (a *API) deleteOperatorAccount(w http.ResponseWriter, r *http.Request, acto
 			if err := requireOperatorPermissions(ctx, tx, actor, "accounts.delete"); err != nil {
 				return struct{}{}, err
 			}
-			var session string
-			err := tx.QueryRowContext(ctx, `SELECT id FROM auth_sessions WHERE id = $1 AND account_id = $2
-				AND scope = 'operator' AND access_hash = $3 AND revoked_at IS NULL AND access_expires > statement_timestamp()
-				FOR UPDATE`, actor.SessionID, actor.ID, access[:]).Scan(&session)
-			if IsMissing(err) {
-				return struct{}{}, ErrUnauthorized
-			}
-			if err != nil {
+			if err := lockAccessSession(ctx, tx, actor, access); err != nil {
 				return struct{}{}, err
 			}
 			var role Role
@@ -63,7 +56,7 @@ func (a *API) deleteOperatorAccount(w http.ResponseWriter, r *http.Request, acto
 			// Console users query by account ID. No player receipt is issued.
 			var receipt [32]byte
 			rand.Read(receipt[:])
-			_, err = enqueueAccountDeletion(ctx, tx, account, receipt)
+			_, err := enqueueAccountDeletion(ctx, tx, account, receipt)
 			return struct{}{}, err
 		})
 	if err != nil {
