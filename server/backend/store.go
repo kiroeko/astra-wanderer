@@ -46,6 +46,9 @@ func OpenMySQL(ctx context.Context, source *mysql.Config) (*Store, error) {
 	if config.Params == nil {
 		config.Params = make(map[string]string)
 	}
+	// Single-statement writes must be durable when ExecContext returns, even
+	// if the MySQL server's global autocommit default was changed.
+	config.Params["autocommit"] = "1"
 	config.Params["time_zone"] = "'+00:00'"
 	if config.Timeout <= 0 {
 		config.Timeout = 3 * time.Second

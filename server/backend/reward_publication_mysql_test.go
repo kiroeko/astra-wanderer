@@ -23,6 +23,7 @@ const victoryCrashExit = 37
 type defeatWorld struct {
 	idleWorld
 	defeated bool
+	guard    bool
 }
 
 func (world *defeatWorld) Step(input netcode.TickInput, _ netcode.History) (netcode.Frame, error) {
@@ -33,7 +34,12 @@ func (world *defeatWorld) Step(input netcode.TickInput, _ netcode.History) (netc
 	if !world.defeated && len(input.Seats) == 0 && len(input.Players) == 2 {
 		world.defeated = true
 		defeat := netcode.WorldEvent{Kind: 1, Source: input.Players[0].Actor, Target: 100}
-		frame.Events = []netcode.WorldEvent{defeat, defeat}
+		if world.guard {
+			defeat.Payload = exploration.DefeatPayload(exploration.Point{X: 5}, []netcode.ActorID{input.Players[0].Actor, input.Players[1].Actor})
+			frame.Events = []netcode.WorldEvent{defeat}
+		} else {
+			frame.Events = []netcode.WorldEvent{defeat, defeat}
+		}
 	}
 	return frame, nil
 }
@@ -57,7 +63,7 @@ func (*crashOnVictory) Send(_ netcode.Connection, data []byte, _ netcode.Deliver
 	if err := proto.Unmarshal(data, &packet); err != nil {
 		return false, err
 	}
-	if events := packet.GetEvents().GetItems(); len(events) == 2 && events[0].Kind == 1 && events[0].Target == 100 {
+	if events := packet.GetEvents().GetItems(); len(events) > 0 && events[0].Kind == 1 && events[0].Target == 100 {
 		os.Exit(victoryCrashExit) // Test child only. Skip shutdown and reward flushing at the outbound boundary.
 	}
 	return true, nil
@@ -65,7 +71,7 @@ func (*crashOnVictory) Send(_ netcode.Connection, data []byte, _ netcode.Deliver
 
 func TestMySQLPublishedVictorySurvivesProcessLoss(t *testing.T) {
 	if roomName := os.Getenv("ASTRA_TEST_CRASH_ROOM"); roomName != "" {
-		runVictoryCrashHost(t, roomName, strings.Split(os.Getenv("ASTRA_TEST_CRASH_SEATS"), ","))
+		runDefeatCrashHost(t, roomName, strings.Split(os.Getenv("ASTRA_TEST_CRASH_SEATS"), ","), false)
 		return
 	}
 	store := testStore(t)
@@ -96,14 +102,7 @@ func TestMySQLPublishedVictorySurvivesProcessLoss(t *testing.T) {
 		t.Fatal(err)
 	}
 	roomName := "crash-" + rand.Text()
-	child := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestMySQLPublishedVictorySurvivesProcessLoss$", "-test.v")
-	child.Env = append(os.Environ(), "ASTRA_TEST_CRASH_ROOM="+roomName, "ASTRA_TEST_CRASH_SEATS="+strings.Join(ids, ","))
-	output, err := child.CombinedOutput()
-	var exited *exec.ExitError
-	if !errors.As(err, &exited) || exited.ExitCode() != victoryCrashExit {
-		t.Fatalf("room did not publish victory before process loss: %v\n%s", err, output)
-	}
-	t.Logf("%s", output)
+	crashOnPublishedDefeat(t, ctx, roomName, ids)
 	var pending, paid int
 	if err := store.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM reward_outbox WHERE result_id LIKE CONCAT(?, '/%')`, roomName).Scan(&pending); err != nil {
 		t.Fatal(err)
@@ -136,7 +135,51 @@ func TestMySQLPublishedVictorySurvivesProcessLoss(t *testing.T) {
 	}
 }
 
-func runVictoryCrashHost(t *testing.T, name string, ids []string) {
+func TestMySQLPublishedGuardDropsSurviveProcessLoss(t *testing.T) {
+	if roomName := os.Getenv("ASTRA_TEST_CRASH_ROOM"); roomName != "" {
+		runDefeatCrashHost(t, roomName, strings.Split(os.Getenv("ASTRA_TEST_CRASH_SEATS"), ","), true)
+		return
+	}
+	store := testStore(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	account, err := store.CreateAccount(ctx, strings.ToLower(rand.Text())+"@example.test", "守卫", rand.Text(), Player)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, name := range []string{"甲", "乙"} {
+		character, err := store.CreateCharacter(ctx, account.ID, name, "vanguard", json.RawMessage(`{}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, character.ID)
+	}
+	room := "crash-loot-" + rand.Text()
+	crashOnPublishedDefeat(t, ctx, room, ids)
+	for _, id := range ids {
+		var count int
+		if err := store.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM exploration_drops
+			WHERE room_id = ? AND character_id = ? AND item_key = 'ore' AND quantity = 2
+			  AND experience = 4 AND position_x = 5 AND claimed_at IS NULL`, room, id).Scan(&count); err != nil || count != 1 {
+			t.Fatalf("durable drops for %s after first published defeat: %d, want 1 (%v)", id, count, err)
+		}
+	}
+}
+
+func crashOnPublishedDefeat(t *testing.T, ctx context.Context, room string, ids []string) {
+	t.Helper()
+	child := exec.CommandContext(ctx, os.Args[0], "-test.run=^"+t.Name()+"$", "-test.v")
+	child.Env = append(os.Environ(), "ASTRA_TEST_CRASH_ROOM="+room, "ASTRA_TEST_CRASH_SEATS="+strings.Join(ids, ","))
+	output, err := child.CombinedOutput()
+	var exited *exec.ExitError
+	if !errors.As(err, &exited) || exited.ExitCode() != victoryCrashExit {
+		t.Fatalf("host did not reach the first outgoing defeat packet: %v\n%s", err, output)
+	}
+	t.Logf("%s", output)
+}
+
+func runDefeatCrashHost(t *testing.T, name string, ids []string, guard bool) {
 	t.Helper()
 	store := testStore(t)
 	link := &crashOnVictory{}
@@ -160,8 +203,11 @@ func runVictoryCrashHost(t *testing.T, name string, ids []string) {
 	defer host.Close()
 	rewards := NewRewardQueue(store, DefaultRewardCommitTimeout)
 	commit := rewards.OnDefeat("arena", 1, 100, 25, ItemStack{"arena-medal", 1})
+	if guard {
+		commit = rewards.OnGuardDefeat(1, exploration.Drop{Item: "ore", Quantity: 2, Experience: 4})
+	}
 	room, err := host.AddRoom(name, netcode.RoomOptions{Config: netcode.DefaultRoomConfig(),
-		NewWorld: func([]byte) (netcode.World, error) { return &defeatWorld{}, nil },
+		NewWorld: func([]byte) (netcode.World, error) { return &defeatWorld{guard: guard}, nil },
 		CommitEvents: func(ctx context.Context, events netcode.RoomEvents) error {
 			start := time.Now()
 			err := commit(ctx, events)
@@ -219,4 +265,61 @@ func TestMySQLGuardDropsCommitAsOneBatch(t *testing.T) {
 		t.Fatalf("already published conflicting drop: %v", err)
 	}
 	check(2)
+
+	// A partially replayed tick may add new keys after old drops were claimed.
+	if _, err := store.db.ExecContext(ctx, "UPDATE exploration_drops SET claimed_at = UTC_TIMESTAMP(6) WHERE room_id = ?", batch.Room); err != nil {
+		t.Fatal(err)
+	}
+	defeat := func(target netcode.ActorID, x int32) netcode.WorldEvent {
+		return netcode.WorldEvent{Kind: 1, Target: target, Payload: exploration.DefeatPayload(exploration.Point{X: x}, []netcode.ActorID{1})}
+	}
+	batch.Events = append(batch.Events, batch.Events[0], defeat(102, 6))
+	if err := commit(ctx, batch); err != nil {
+		t.Fatal(err)
+	}
+	check(3)
+	var claimed int
+	if err := store.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM exploration_drops WHERE room_id = ? AND claimed_at IS NOT NULL", batch.Room).Scan(&claimed); err != nil || claimed != 2 {
+		t.Fatalf("claimed drops after replay: %d, want 2 (%v)", claimed, err)
+	}
+
+	batch.Events = []netcode.WorldEvent{defeat(103, 1), defeat(103, 2)}
+	if err := commit(ctx, batch); !errors.Is(err, ErrConflict) {
+		t.Fatalf("conflicting occurrences of a fresh key in one statement: %v", err)
+	}
+	check(3)
+
+	// A conflict after a full successful INSERT must roll back every chunk.
+	batch.Events = nil
+	for i := range dropRowsPerInsert {
+		batch.Events = append(batch.Events, defeat(netcode.ActorID(1000+i), 1))
+	}
+	batch.Events = append(batch.Events, defeat(1000, 2))
+	if err := commit(ctx, batch); !errors.Is(err, ErrConflict) {
+		t.Fatalf("cross-chunk conflict: %v", err)
+	}
+	check(3)
+	batch.Events[dropRowsPerInsert] = defeat(1000+dropRowsPerInsert, 1)
+	if err := commit(ctx, batch); err != nil {
+		t.Fatal(err)
+	}
+	check(3 + dropRowsPerInsert + 1)
+
+	// A retry racing the original write must observe the same committed drops.
+	batch.Events = []netcode.WorldEvent{defeat(2000, 1), defeat(2001, 1)}
+	start := make(chan struct{})
+	outcomes := make(chan error, 4)
+	for range cap(outcomes) {
+		go func() {
+			<-start
+			outcomes <- commit(ctx, batch)
+		}()
+	}
+	close(start)
+	for range cap(outcomes) {
+		if err := <-outcomes; err != nil {
+			t.Fatalf("concurrent replay: %v", err)
+		}
+	}
+	check(3 + dropRowsPerInsert + 1 + 2)
 }

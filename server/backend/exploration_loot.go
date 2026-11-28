@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/gameplay/exploration"
@@ -81,26 +82,64 @@ func (q *RewardQueue) OnGuardDefeat(defeated uint32, drop exploration.Drop) func
 	}
 }
 
+// Bound each statement's packet size independently of the number of drops per tick.
+const dropRowsPerInsert = 128
+
+func dropInsert(drops []pendingDrop) (string, []any) {
+	const prefix = `INSERT INTO exploration_drops
+		(id, room_id, character_id, position_x, position_z, item_key, quantity, experience, expires_at) VALUES `
+	const tuple = "(?,?,?,?,?,?,?,?,?)"
+	args := make([]any, 0, 9*len(drops))
+	for _, d := range drops {
+		args = append(args, d.ID, d.room, d.character, d.Position.X, d.Position.Z, d.Item.Key, d.Item.Quantity,
+			d.Experience, d.expiresAt.Truncate(time.Microsecond))
+	}
+	return prefix + strings.Repeat(tuple+",", len(drops)-1) + tuple, args
+}
+
 func (s *Store) stageDrops(ctx context.Context, drops []pendingDrop) error {
+	if len(drops) == 0 {
+		return nil
+	}
+	if len(drops) <= dropRowsPerInsert {
+		query, args := dropInsert(drops)
+		// InnoDB commits this entire statement before returning. A duplicate
+		// rejects the entire insert, so the replay path starts with zero new rows.
+		_, err := s.db.ExecContext(ctx, query, args...)
+		if !errors.Is(duplicateRecord(err), ErrConflict) {
+			return err
+		}
+	}
 	_, err := withTx(ctx, s, func(tx *sql.Tx) (struct{}, error) {
-		for _, drop := range drops {
-			_, err := tx.ExecContext(ctx, `INSERT INTO exploration_drops
-				(id, room_id, character_id, position_x, position_z, item_key, quantity, experience, expires_at)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-				drop.ID, drop.room, drop.character, drop.Position.X, drop.Position.Z, drop.Item.Key, drop.Item.Quantity,
-				drop.Experience, drop.expiresAt.Truncate(time.Microsecond))
-			if errors.Is(duplicateRecord(err), ErrConflict) {
-				var same bool
-				err = tx.QueryRowContext(ctx, `SELECT room_id = ? AND character_id = ? AND position_x = ? AND position_z = ?
-					AND item_key = ? AND quantity = ? AND experience = ? AND expires_at = ? FROM exploration_drops WHERE id = ?`,
-					drop.room, drop.character, drop.Position.X, drop.Position.Z, drop.Item.Key, drop.Item.Quantity, drop.Experience,
-					drop.expiresAt.Truncate(time.Microsecond), drop.ID).Scan(&same)
-				if err == nil && !same {
-					return struct{}{}, ErrConflict
+		for part := range slices.Chunk(drops, dropRowsPerInsert) {
+			query, args := dropInsert(part)
+			if len(drops) > dropRowsPerInsert {
+				_, err := tx.ExecContext(ctx, query, args...)
+				if err == nil {
+					continue
+				}
+				if !errors.Is(duplicateRecord(err), ErrConflict) {
+					return struct{}{}, err
 				}
 			}
+			// Replays may mix existing and new keys, including duplicates inside
+			// this tick. Lock or insert every row, then verify all immutable values.
+			_, err := tx.ExecContext(ctx, query+" ON DUPLICATE KEY UPDATE id = exploration_drops.id", args...)
 			if err != nil {
 				return struct{}{}, err
+			}
+			for _, d := range part {
+				var same bool
+				err := tx.QueryRowContext(ctx, `SELECT room_id = ? AND character_id = ? AND position_x = ? AND position_z = ?
+					AND item_key = ? AND quantity = ? AND experience = ? AND expires_at = ? FROM exploration_drops WHERE id = ?`,
+					d.room, d.character, d.Position.X, d.Position.Z, d.Item.Key, d.Item.Quantity, d.Experience,
+					d.expiresAt.Truncate(time.Microsecond), d.ID).Scan(&same)
+				if err != nil {
+					return struct{}{}, err
+				}
+				if !same {
+					return struct{}{}, ErrConflict
+				}
 			}
 		}
 		return struct{}{}, nil
