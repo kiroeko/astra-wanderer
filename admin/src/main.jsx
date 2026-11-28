@@ -506,9 +506,10 @@ function HostConfig({ api }) {
         <dt>{name}</dt><dd>{typeof value === 'boolean' ? value ? '启用' : '关闭' : value ?? '—'}</dd>
       </div>)}</dl>
     </div> : <p className="details" role="status">正在读取生效配置…</p>}
-  </Card>{network && <Card title="玩法启动预算"><Table headers={['玩法', '模拟 Hz', '移动 Hz', '快照 Hz', '玩家 / 实体上限', '回溯 tick', '录制']}
+  </Card>{network && <Card title="玩法启动预算"><Table headers={['玩法', '模拟 Hz', '移动 Hz', '快照 Hz', '记录发布 Hz', '玩家 / 实体上限', '回溯 tick', '录制']}
     rows={report.modes.map((mode) => <tr key={mode.key}><td>{mode.key}</td><td>{mode.simulation_hz}</td>
-      <td>{Number(mode.move_hz.toFixed(2))}</td><td>{Number(mode.snapshot_hz.toFixed(2))}</td><td>{mode.max_players} / {mode.max_actors}</td>
+      <td>{Number(mode.move_hz.toFixed(2))}</td><td>{Number(mode.snapshot_hz.toFixed(2))}</td>
+      <td>{mode.record_interval_ticks === 0 ? '手动' : Number(mode.record_hz.toPrecision(4))}</td><td>{mode.max_players} / {mode.max_actors}</td>
       <td>{mode.rewind_ticks}</td><td>{mode.recording ? '启用' : '关闭'}</td></tr>)} /></Card>}</>;
 }
 

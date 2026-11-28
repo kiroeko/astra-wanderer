@@ -208,6 +208,7 @@ type RoomConfig struct {
 	TicksPerSecond            uint32
 	MoveIntervalTicks         uint32
 	SnapshotIntervalTicks     uint32
+	RecordIntervalTicks       uint32 // Zero publishes records only on explicit requests and admission.
 	MoveTimeoutTicks          uint32
 	ResumeTicks               uint32
 	RewindTicks               uint32
@@ -227,7 +228,7 @@ type RoomConfig struct {
 
 func DefaultRoomConfig() RoomConfig {
 	return RoomConfig{
-		TicksPerSecond: 60, MoveIntervalTicks: 2, SnapshotIntervalTicks: 3,
+		TicksPerSecond: 60, MoveIntervalTicks: 2, SnapshotIntervalTicks: 3, RecordIntervalTicks: 1,
 		MoveTimeoutTicks: 12, ResumeTicks: 900, RewindTicks: 18,
 		MaxActionAgeTicks: 60, MaxActionLeadTicks: 12,
 		MaxPlayers: 8, MaxActors: 64, MaxEventsPerTick: 64,

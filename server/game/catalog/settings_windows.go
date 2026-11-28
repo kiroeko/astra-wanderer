@@ -23,6 +23,7 @@ type RoomSettings struct {
 	TicksPerSecond            uint32 `json:"ticks_per_second"`
 	MoveIntervalTicks         uint32 `json:"move_interval_ticks"`
 	SnapshotIntervalTicks     uint32 `json:"snapshot_interval_ticks"`
+	RecordIntervalTicks       uint32 `json:"record_interval_ticks"`
 	MoveTimeoutTicks          uint32 `json:"move_timeout_ticks"`
 	ResumeTicks               uint32 `json:"resume_ticks"`
 	RewindTicks               uint32 `json:"rewind_ticks"`

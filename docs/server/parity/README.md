@@ -23,7 +23,7 @@
 | 能力分组 | 通过 / 适用估计 | 尚待验收的主要范围 |
 | --- | ---: | --- |
 | 宿主、部署与租约 | 10 / 12 | 实际入口代理故障、正式环境目录规模与宿主供应联动。[Colyseus 基础设施](COLYSEUS_INFRASTRUCTURE.md) |
-| 实时网络与房间扩展 | 13 / 15 | 预测实体配对和记录发布控制。逐事件不可靠交付与不可靠投影一并核对。[Colyseus 核心](COLYSEUS.md) |
+| 实时网络与房间扩展 | 13 / 15 | 预测实体配对，以及发布与传输策略组剩余的逐事件不可靠交付和不可靠字段投影。可靠记录的发布控制已单独验收。[Colyseus 核心](COLYSEUS.md) |
 | 大厅、匹配和队伍 | 9 / 11 | 候选索引和可终止的逐级放宽搜索、热点排队公平性。[匹配差距](../CAPABILITIES.md#已核实的功能差距) |
 | 账号与社区 | 9 / 13 | 游客升级、邮箱验证、频道成员流及账号自助数据权利。[Nakama 玩家能力](NAKAMA_PLAYER.md) |
 | 持久化与经济 | 8 / 12 | 应用级文件槽、通用钱包键、多资源范围和资产对账。[Nakama 运行时](NAKAMA_RUNTIME.md) |
@@ -39,7 +39,6 @@
 | --- | --- | --- |
 | 更新运行中房间的发现条件 | Nakama 的 `MatchLabelUpdate`，Colyseus 的 `setMetadata` 和 `setMatchmaking`。Astra 已有创建时标签和过滤。 | 第二宿主用新标签搜到原房间，旧标签移除。关闭房间的显式设置在容量变化后仍生效。 |
 | 受信服务向房间发命令并等答复 | Nakama 的 `MatchSignal` 和 Colyseus 的跨进程房间调用。玩家消息的授权和回执另验。 | 能路由到正确宿主，进入房间串行处理，给出应答、超时或关房结果。改变权威状态的输入可回放。 |
-| 记录发布节奏 | Colyseus CL-R19 的独立更新周期、暂停和主动发布。 | 记录暂停或积压时快照与指令继续推进。恢复发布后对齐完整视图并释放满足条件的事件。 |
 | 不可靠瞬时事件 | Nakama `BroadcastMessage`、`BroadcastMessageDeferred` 的 `reliable` 参数。 | 验证同帧可靠与不可靠事件隔离、独立去重、容量和 AOI。丢包或发送拥塞时保持快照与可靠记录推进。 |
 | 不可靠字段投影 | Colyseus CL-R23 的可选字段和独立传输频率。 | 验证可靠创建与移除、字段绝对值、对象重建代次匹配、区域切换以及丢包或重连后收敛。 |
 | 多对象读写与跨资源组合提交 | Nakama 的 `StorageRead`、`StorageWrite`、`StorageDelete` 和 `MultiUpdate`。 | 批读按对象授权。原子写或删的末项冲突会撤回整个批次与索引变化。组合事务失败时，账号、对象、余额和流水一起回滚。 |
@@ -119,6 +118,7 @@
 | 状态依赖的可靠事件 | 对照 Colyseus CL-R22 的 `afterNextPatch`。真实 GNS 双客户端暂停跨区记录分片，确认开门状态完整提交后才收到一次效果。离区撤销待发效果，重连从基线继续，即时事件和回执保持推进。共耕农场使用同一路径更新播种和收获提示。[顺序协议](../../network/PROTOCOL.md#状态和效果的顺序) · [跨区验收](../../../server/game/native/regional_udp_windows_test.go) |
 | 原席位自动重连 | 对照 Colyseus CL-S07。C# SDK 和 Godot 使用有限退避恢复存活房间的原席位。真实 GNS 验证断流、回执去重、动作过期和输入续号，以及主动取消、预算耗尽、席位过期和旧连接被替换。[协议](../../network/PROTOCOL.md#自动重连原席位) · [双端验收](../../../server/game/native/reconnect_udp_windows_test.go) |
 | 定向可靠房间事件 | 对照 Colyseus CL-R21 与 Nakama `BroadcastMessage` 的可靠发送。真实 GNS 同区三席验证单播、排除、广播、空名单和私有二进制载荷，同一事件保留原始帧索引。定向事件可等个人记录提交，重连从当前状态开始。[收件协议](../../network/PROTOCOL.md#房间事件收件人) · [双端验收](../../../server/game/native/targeted_events_udp_windows_test.go) |
+| 可靠玩法记录的发布节奏 | 对照 Colyseus CL-R19。启动 JSON 可按模式设定周期或手动发布。两个真实宿主分别报告实际启动频率。真实 GNS 和 C# SDK 验证手动发布、恢复自动发布、暂停期间的基线和持续快照，以及回执、即时事件和记录依赖事件的交付顺序。[发布协议](../../network/PROTOCOL.md#记录发布节奏) · [双端验收](../../../server/game/native/record_cadence_udp_windows_test.go) |
 | 玩家与宿主自定义事件 | 对照 Nakama `Event`、`RegisterEvent` 和玩家事件前后置钩子。真实 PostgreSQL 与 HTTP 验证当前凭证、事件来源、前置拒绝、过载及回调隔离，C# SDK 提供上报入口。交付使用宿主内有界异步队列。[事件协议](../PLATFORM_EVENTS.md) · [回归](../../../server/platform/backend/platform_events_test.go) |
 
 ## 覆盖边界

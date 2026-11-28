@@ -4,6 +4,8 @@
 
 `node.role` 给出组合、匹配或房间节点的实际职责。只有承载房间的节点发布 `udp_bind` 与 `network`。匹配节点的模式表来自供配对使用的玩法目录。选址页面只列可承载房间的节点。[角色配置](CONFIGURATION.md#宿主和传输)
 
+模式报告包含可靠记录的启动间隔 `record_interval_ticks` 和等效频率 `record_hz`。两项都为 `0` 时，运营台将该模式的记录发布频率显示为「手动」。单间房通过可信 Go 接口调整的节奏由该房自身维护。[房间配置](CONFIGURATION.md#房间频率和容量)
+
 | HTTP | 返回内容 |
 | --- | --- |
 | `GET /v1/admin/host/config` | 入口节点的配置。来源为 `file`、`defaults` 或 `embedded`。 |

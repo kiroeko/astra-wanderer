@@ -130,6 +130,7 @@ Steam 的 `app_id` 填应用编号，`web_key` 填平台密钥，`products` 接�
 | --- | --- |
 | `ticks_per_second` | 权威模拟每秒 tick 数。客户端从入房基线取得同一频率。 |
 | `move_interval_ticks`、`snapshot_interval_ticks` | 两次连续发送之间的 tick 数。实际 Hz 等于模拟 Hz 除以间隔。 |
+| `record_interval_ticks` | 两次自动发布可靠玩法记录之间的 tick 数。默认 `1`。设为 `0` 时，由可信服务端代码主动发布，入房和重连仍发送完整基线。 |
 | `move_timeout_ticks`、`resume_ticks` | 持续输入停止后保持方向的时间，以及断线后的席位保留时间。 |
 | `rewind_ticks`、`max_view_extrapolation_ticks` | 服务端历史窗口和接受的视图外推上限。 |
 | `max_action_age_ticks`、`max_action_lead_ticks` | 玩法动作允许迟到或提前的 tick 数。 |
@@ -137,7 +138,11 @@ Steam 的 `app_id` 填应用编号，`web_key` 填平台密钥，`products` 接�
 | `inbox_size`、`peer_inbox_size`、`reliable_queue_size`、`result_history_size` | 房间收件容量、单连接积压、可靠发件队列和结果缓存上限。 |
 | `input_queue_size`、`inputs_per_tick` | 每席位逐步输入队列容量和每个权威 tick 消费的最大帧数。容量设为 0 可关闭该通道。 |
 
-默认模拟为 60 Hz，移动间隔 2 tick 即 30 Hz，快照间隔 3 tick 即 20 Hz。要让某个模式使用 30 Hz 模拟、30 Hz 移动发送和 15 Hz 快照，可写 `"modes": {"farm": {"ticks_per_second": 30, "move_interval_ticks": 1, "snapshot_interval_ticks": 2}}`。房间以 tick 为单位的窗口对应秒数随模拟频率变化。例如要在 30 Hz 保持 15 秒重连窗口，还应设置 `resume_ticks` 为 450。客户端主动发送心跳的周期、应用层静默期限和插值缓冲可在 C# SDK 的 `ClientOptions` 中调整。[网络协议](../network/PROTOCOL.md)
+默认模拟为 60 Hz，移动间隔 2 tick 即 30 Hz，快照间隔 3 tick 即 20 Hz，每个 tick 都可发布有变化的可靠玩法记录。要让农场使用 30 Hz 模拟、30 Hz 移动发送、15 Hz 快照及 5 Hz 记录发布，可写 `"modes": {"farm": {"ticks_per_second": 30, "move_interval_ticks": 1, "snapshot_interval_ticks": 2, "record_interval_ticks": 6}}`。`check-config` 和运营宿主配置报告同时显示 `record_interval_ticks` 与 `record_hz`。手动发布模式两项均为 `0`，正值的 Hz 是检查发布的频率，记录无变化时不会发送补丁。同一补丁的分片可以跨多个 tick 发送。[记录发布协议](../network/PROTOCOL.md#记录发布节奏)
+
+手动模式下，依赖记录的可靠事件仍受每席 256 批及 1 MiB 的等待预算约束。房间可主动发布以释放已满足条件的事件。[事件等待规则](../network/PROTOCOL.md#状态和效果的顺序)
+
+以 tick 为单位的窗口换算为秒后随模拟频率变化。例如要在 30 Hz 保持 15 秒重连窗口，还应设置 `resume_ticks` 为 450。客户端主动发送心跳的周期、应用层静默期限和插值缓冲可在 C# SDK 的 `ClientOptions` 中调整。[网络协议](../network/PROTOCOL.md)
 
 演练与探索的原生移动、攻击前摇、冷却和内置攻击 Buff 以 60 Hz 为策划基准，建房时按实际模拟频率换算为整数步数与位移。比如角色基础移速为 80 时，在 30、60、120 Hz 分别每步移动 160、80、40 个单位，一秒直行都为 4800 个单位。其他移速和时长受整数取整影响，客户端从权威状态取得换算后的速度。
 

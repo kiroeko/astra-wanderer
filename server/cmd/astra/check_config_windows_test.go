@@ -17,7 +17,8 @@ func TestCheckConfigReportsEffectiveSettingsWithoutCredentials(t *testing.T) {
 		"host":{"placement":{"region":"cn-east","max_cpu_percent":85.5,"max_memory_percent":90}},
 		"smtp":{"enabled":false},"steam":{"enabled":false},
 		"network":{"receive_quota":{"burst_messages":128}},
-		"gameplay":{"enabled_modes":["arena"]},"modes":{"arena":{"ticks_per_second":30,"snapshot_interval_ticks":2}}}`)
+		"gameplay":{"enabled_modes":["arena","farm"]},
+		"modes":{"arena":{"ticks_per_second":30,"snapshot_interval_ticks":2,"record_interval_ticks":75},"farm":{"record_interval_ticks":0}}}`)
 	var output bytes.Buffer
 	if err := checkConfig([]string{"-config", path}, &output); err != nil {
 		t.Fatal(err)
@@ -32,7 +33,9 @@ func TestCheckConfigReportsEffectiveSettingsWithoutCredentials(t *testing.T) {
 		Redis    bool   `json:"redis_configured"`
 		Database struct{ Address, Name, User string }
 		Modes    map[string]struct {
-			SnapshotHz float64 `json:"snapshot_hz"`
+			SnapshotHz          float64  `json:"snapshot_hz"`
+			RecordIntervalTicks *uint32  `json:"record_interval_ticks"`
+			RecordHz            *float64 `json:"record_hz"`
 		}
 		Quota struct {
 			BurstMessages int `json:"burst_messages"`
@@ -46,11 +49,16 @@ func TestCheckConfigReportsEffectiveSettingsWithoutCredentials(t *testing.T) {
 	if err := json.Unmarshal(output.Bytes(), &view); err != nil {
 		t.Fatal(err)
 	}
+	arena, farm := view.Modes["arena"], view.Modes["farm"]
 	if view.File != path || !view.Redis || view.Database.Address != "db.example.invalid:5432" || view.Database.Name != "preview" ||
-		view.Database.User != "game" || len(view.Modes) != 1 || view.Modes["arena"].SnapshotHz != 15 ||
+		view.Database.User != "game" || len(view.Modes) != 2 || arena.SnapshotHz != 15 ||
 		view.Quota.BurstMessages != 128 || view.Placement.Region != "cn-east" ||
 		view.Placement.MaxCPUPercent != 85.5 || view.Placement.MaxMemoryPercent != 90 {
 		t.Fatalf("incorrect effective configuration: %+v", view)
+	}
+	if arena.RecordIntervalTicks == nil || *arena.RecordIntervalTicks != 75 || arena.RecordHz == nil || *arena.RecordHz != 0.4 ||
+		farm.RecordIntervalTicks == nil || *farm.RecordIntervalTicks != 0 || farm.RecordHz == nil || *farm.RecordHz != 0 {
+		t.Fatalf("incorrect effective record publication rates: %s", output.String())
 	}
 }
 

@@ -8,13 +8,19 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/netcode"
 )
 
 func TestPostgresHostConfigScopeAndRouting(t *testing.T) {
 	store := testPostgresStore(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	first, second, entry, worker := roomTestHostsWithWorker(t, ctx, store)
+	manual := netcode.DefaultRoomConfig()
+	manual.RecordIntervalTicks = 0
+	first, second, entry, worker := roomTestHostsWithWorker(t, ctx, store, Mode{Key: "manual", Options: netcode.RoomOptions{
+		Config: manual, NewWorld: func([]byte) (netcode.World, error) { return idleWorld{}, nil },
+	}})
 	admin := roomTestSession(t, ctx, store, Admin, "operator")
 	moderator := roomTestSession(t, ctx, store, Moderator, "operator")
 	operator := roomTestSession(t, ctx, store, Operator, "operator")
@@ -31,8 +37,10 @@ func TestPostgresHostConfigScopeAndRouting(t *testing.T) {
 	}
 	roomTestRequest(t, ctx, entry, http.MethodGet, targeted, operator.AccessToken, "", 200, &report)
 	if report.Node.ID != second.node.ID || report.Network.PollInterval != second.network.Limits().PollInterval ||
-		len(report.Modes) != 1 || report.Modes[0].Key != "listing" || report.Modes[0].SimulationHz != 60 ||
-		report.Modes[0].MoveHz != 30 || report.Modes[0].SnapshotHz != 20 || report.DatabaseMaxConnections != 24 {
+		len(report.Modes) != 2 || report.Modes[0].Key != "listing" || report.Modes[0].SimulationHz != 60 ||
+		report.Modes[0].MoveHz != 30 || report.Modes[0].SnapshotHz != 20 || report.DatabaseMaxConnections != 24 ||
+		report.Modes[0].RecordIntervalTicks != 1 || report.Modes[0].RecordHz != 60 ||
+		report.Modes[1].Key != "manual" || report.Modes[1].RecordIntervalTicks != 0 || report.Modes[1].RecordHz != 0 {
 		t.Fatalf("wrong effective settings for selected runtime: %+v", report)
 	}
 	var nodes []Node

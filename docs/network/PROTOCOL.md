@@ -29,6 +29,7 @@ Godot 客户端会尝试从短暂断网恢复原席位。嵌入 C# SDK 的调用
 | 权威模拟与本地预测 | 60 tick/s | `RoomConfig.TicksPerSecond`，与世界规则频率一致 |
 | 持续移动 `Move` | 每 2 tick，约 30 次/s | `MoveIntervalTicks` |
 | 位置和状态 `Snapshot` | 每 3 tick，约 20 次/s | `SnapshotIntervalTicks` |
+| 可靠玩法记录 `RecordPatch` | 每 tick 检查变化 | `RecordIntervalTicks` |
 | 无新移动时回中立 | 12 tick，约 200 ms | `MoveTimeoutTicks` |
 | 应用心跳 `Ping/Pong` | 1 s | `ClientOptions.PingInterval` |
 | 单次心跳应答期限 | 4 s | `ClientOptions.ProbeTimeout` |
@@ -89,6 +90,14 @@ C# SDK 的 `GameClient.RequestAsync` 在现有动作序号上独立等待 `Actio
 | 单个可靠记录分包 | 128 项增删改合计 | 24 KiB | 余项自动分包，同一席每 tick 最多排四个分包，并为控制消息留出队列空间 |
 
 记录的内存预算按集合名、ID、值的字节数及每条 16 字节封装余量计算。小基线随 `Welcome.records` 发送。大基线由 `record_baseline_pending` 声明，后续 `RecordPatch` 通过有序可靠通道发送。分包共享 epoch、来源 tick 和已消费输入序号，`part_index` 从零递增，最后一包的 `more_parts` 为 false。SDK 收齐后一次更新 `Records` 并触发 `AuthorityUpdated`，首批完成后 `RecordsReady` 为 true。跨区时旧视图保留到新一批全部收到，传输期间的新变化会在后续批次合并。断线会清理未完成的批次，重连重新建立基线。角色移动继续使用独立的 `Snapshot`。
+
+### 记录发布节奏
+
+房间可以单独安排可靠记录何时检查并发布。两个发布时机之间的变化合并为当时的可见视图。玩家跨区后，记录的增删在下一次发布时根据当前位置计算。定时发布可在启动配置设为手动。暂停期间，权威模拟、快照、心跳、动作回执和即时事件继续推进。加入和重连仍按当前可见内容发送基线，已安排的发布和已开始的分片继续排空。[房间启动配置](../server/CONFIGURATION.md#房间频率和容量)
+
+持有 `netcode.Room` 的可信 Go 调用方可以用 `PublishRecordsNow(ctx)` 在房间应用请求的 tick 安排发布。它返回时表示房间已接受安排。分片积压的席位随后按最新的权威视图补上所欠的发布。`SetRecordInterval(ctx, everyTicks)` 调整本房的自动间隔，`0` 暂停后续安排，正值从调用被应用的 tick 起算，间隔到期后开始发布。多次同 tick 请求合并为一次发布，既定的周期继续按原相位运行。
+
+这两个方法都等待房间处理请求，调用方应在房间同步回调外使用。
 
 ### 状态和效果的顺序
 

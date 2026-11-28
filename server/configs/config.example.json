@@ -70,6 +70,7 @@
     "ticks_per_second": 60,
     "move_interval_ticks": 2,
     "snapshot_interval_ticks": 3,
+    "record_interval_ticks": 1,
     "move_timeout_ticks": 12,
     "resume_ticks": 900,
     "rewind_ticks": 18,

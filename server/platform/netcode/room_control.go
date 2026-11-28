@@ -29,6 +29,32 @@ var (
 
 const MaxWorldStateBytes = 32 << 10
 
+// SetRecordInterval schedules automatic record publication every interval ticks.
+// Its first deadline is interval ticks after the control is applied. Zero pauses
+// new automatic publications. Already scheduled views and in-flight pages drain.
+// Call from outside the room's synchronous callbacks.
+func (r *Room) SetRecordInterval(ctx context.Context, interval uint32) error {
+	_, err := callRoom(ctx, r, func(input *TickInput) (struct{}, error) {
+		r.recordInterval = Tick(interval)
+		r.nextRecordPublish = input.Tick + r.recordInterval
+		return struct{}{}, nil
+	})
+	return err
+}
+
+// PublishRecordsNow requests record publication on the tick applying the control.
+// A seat that is still transferring an earlier revision catches up to the latest
+// authoritative view once that transfer drains. Requests on the same tick
+// coalesce, and the periodic deadline stays unchanged. The call returns after
+// scheduling the request. Call from outside the room's synchronous callbacks.
+func (r *Room) PublishRecordsNow(ctx context.Context) error {
+	_, err := callRoom(ctx, r, func(input *TickInput) (struct{}, error) {
+		r.recordPublishThrough = input.Tick
+		return struct{}{}, nil
+	})
+	return err
+}
+
 // OfferWorldState publishes a complete committed state for the next tick.
 // Publication is bounded to one revision. Slower or retried writes cannot
 // replace newer data. The room copies the caller's bytes before retaining them.

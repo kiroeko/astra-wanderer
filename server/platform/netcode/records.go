@@ -192,6 +192,9 @@ func (r *Room) recordMailboxAvailable(s *seat) bool {
 
 func (r *Room) publishRecordParts(s *seat, view *recordSelection, budget int) int {
 	if s.recordTransfer == nil {
+		if view == nil {
+			return budget // No new view is due. Ready events can still drain.
+		}
 		if s.records == view {
 			s.recordsThrough = r.tick
 			return budget

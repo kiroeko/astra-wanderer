@@ -52,23 +52,25 @@ type hostHTTPConfig struct {
 }
 
 type hostModeConfig struct {
-	Key               string              `json:"key"`
-	Parent            string              `json:"parent,omitempty"`
-	SimulationHz      uint32              `json:"simulation_hz"`
-	MoveHz            float64             `json:"move_hz"`
-	SnapshotHz        float64             `json:"snapshot_hz"`
-	MaxPlayers        int                 `json:"max_players"`
-	MaxActors         int                 `json:"max_actors"`
-	ResumeTicks       uint32              `json:"resume_ticks"`
-	RewindTicks       uint32              `json:"rewind_ticks"`
-	MaxActionAgeTicks uint32              `json:"max_action_age_ticks"`
-	InputQueueSize    int                 `json:"input_queue_size"`
-	InputsPerTick     int                 `json:"inputs_per_tick"`
-	Persistent        bool                `json:"persistent"`
-	Ranked            bool                `json:"ranked"`
-	Recording         bool                `json:"recording"`
-	NumericProperties []string            `json:"numeric_properties,omitempty"`
-	StringProperties  map[string][]string `json:"string_properties,omitempty"`
+	Key                 string              `json:"key"`
+	Parent              string              `json:"parent,omitempty"`
+	SimulationHz        uint32              `json:"simulation_hz"`
+	MoveHz              float64             `json:"move_hz"`
+	SnapshotHz          float64             `json:"snapshot_hz"`
+	RecordIntervalTicks uint32              `json:"record_interval_ticks"`
+	RecordHz            float64             `json:"record_hz"`
+	MaxPlayers          int                 `json:"max_players"`
+	MaxActors           int                 `json:"max_actors"`
+	ResumeTicks         uint32              `json:"resume_ticks"`
+	RewindTicks         uint32              `json:"rewind_ticks"`
+	MaxActionAgeTicks   uint32              `json:"max_action_age_ticks"`
+	InputQueueSize      int                 `json:"input_queue_size"`
+	InputsPerTick       int                 `json:"inputs_per_tick"`
+	Persistent          bool                `json:"persistent"`
+	Ranked              bool                `json:"ranked"`
+	Recording           bool                `json:"recording"`
+	NumericProperties   []string            `json:"numeric_properties,omitempty"`
+	StringProperties    map[string][]string `json:"string_properties,omitempty"`
 }
 
 type hostFeatureConfig struct {
@@ -135,6 +137,7 @@ func (a *API) hostConfig() hostConfigView {
 		config := mode.Options.Config
 		view.Modes = append(view.Modes, hostModeConfig{Key: key, Parent: mode.Parent, SimulationHz: config.TicksPerSecond,
 			MoveHz: reportRate(config.TicksPerSecond, config.MoveIntervalTicks), SnapshotHz: reportRate(config.TicksPerSecond, config.SnapshotIntervalTicks),
+			RecordIntervalTicks: config.RecordIntervalTicks, RecordHz: reportRate(config.TicksPerSecond, config.RecordIntervalTicks),
 			MaxPlayers: config.MaxPlayers, MaxActors: config.MaxActors, ResumeTicks: config.ResumeTicks, RewindTicks: config.RewindTicks,
 			MaxActionAgeTicks: config.MaxActionAgeTicks, InputQueueSize: config.InputQueueSize, InputsPerTick: config.InputsPerTick,
 			Persistent: mode.Persistent, Ranked: mode.Ranked, Recording: mode.Options.Record != nil || mode.Options.RecordDirectory != "",

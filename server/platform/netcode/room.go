@@ -174,6 +174,10 @@ type Room struct {
 	stateRevision  uint64
 	chunkActivity  chunkActivity
 	nextChunks     []ChunkChange
+
+	recordInterval       Tick
+	nextRecordPublish    Tick
+	recordPublishThrough Tick // Latest tick selected for projection by the room's publication schedule.
 }
 
 func newRoom(name string, options RoomOptions) (*Room, error) {
@@ -226,6 +230,7 @@ func newRoom(name string, options RoomOptions) (*Room, error) {
 		byToken: make(map[[resumeTokenBytes]byte]*seat), identities: make(map[string]*seat),
 		reservations: make(map[[seatTicketBytes]byte]pendingSeat), accepting: true, seatLimit: options.Config.MaxPlayers,
 		reservationTTL: DefaultReservationTTL, membersChanged: true,
+		recordInterval: Tick(options.Config.RecordIntervalTicks), nextRecordPublish: Tick(options.Config.RecordIntervalTicks),
 	}
 	room.updateOccupancy()
 	return room, nil
@@ -786,6 +791,10 @@ func (r *Room) sendResult(s *seat, result *wire.ActionResult) {
 }
 
 func (r *Room) publish(ids []ActorID, frame Frame) {
+	if r.recordInterval != 0 && r.tick >= r.nextRecordPublish {
+		r.recordPublishThrough = r.tick
+		r.nextRecordPublish = r.tick + r.recordInterval
+	}
 	var spatial *actorInterest
 	if idx := r.latest.regions; idx != nil && idx.grid.SpatialActors {
 		spatial = &actorInterest{grid: idx.grid}
@@ -800,7 +809,7 @@ func (r *Room) publish(ids []ActorID, frame Frame) {
 			continue
 		}
 		var recordsView *recordSelection
-		if s.recordTransfer == nil {
+		if s.recordTransfer == nil && (!s.welcomed || s.recordsThrough < r.recordPublishThrough) {
 			var fits bool
 			recordsView, fits = r.recordView(id, frame)
 			if !fits {
