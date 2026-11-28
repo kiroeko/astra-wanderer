@@ -1,7 +1,8 @@
-"""Verify account directory access and social moderation against two live hosts."""
+"""Verify the operator account workflows against two live hosts."""
 
 import json
 import secrets
+import time
 from urllib.parse import urlencode
 
 from postgres_live_recovery import _LiveStream
@@ -101,3 +102,45 @@ def check_operator_accounts(entry, worker, admin, *, request, expect_http, creat
             {event["details"]["request_key"] for event in writes} != {"account-relation-moderation", "account-remove-preserve-block"}:
         raise RuntimeError("audit contained private fields, duplicate receipts or missing reads")
     print("Operator account pagination, identity separation, relation audit and live revocation verified across hosts.")
+
+
+def check_operator_account_data(entry, worker, admin, *, request, expect_http, create_player):
+    player, character = create_player(entry, "operator-archive-owner")
+    peer, peer_character = create_player(worker, "operator-archive-peer")
+    account = character["account_id"]
+    path = f"/v1/admin/accounts/{account}"
+    archive = request(worker, path + "/export", {"reason": "Verify account portability"}, admin)
+    if archive["format_version"] != 1 or archive["account"]["id"] != account or \
+            [record["id"] for record in archive["characters"]] != [character["id"]] or \
+            peer_character["id"] in json.dumps(archive) or player in json.dumps(archive):
+        raise RuntimeError("operator export returned an incorrect account archive")
+    audit = request(entry, f"/v1/admin/audit?target={account}&action=export_player_account", token=admin)
+    if len(audit) != 1 or audit[0]["details"] != {"reason": "Verify account portability", "format_version": 1}:
+        raise RuntimeError("operator export did not record its scoped audit")
+
+    key = secrets.token_hex(16)
+    command = {"reason": "Verify durable player deletion", "confirm_account_id": account}
+    accepted = request(worker, path, command, admin, "DELETE", key)
+    expect_http(401, lambda: request(entry, "/v1/accounts/me", token=player))
+    expect_http(404, lambda: request(entry, path, token=admin))
+    expect_http(404, lambda: request(worker, path + "/export", {"reason": "Check account deletion"}, admin))
+    deadline = time.monotonic() + 24
+    while time.monotonic() < deadline:
+        status = request(entry, path + "/deletion", token=admin)
+        if status["requested_at"] != accepted["requested_at"]:
+            raise RuntimeError("the other host did not read the original deletion")
+        if status["state"] == "complete" and status.get("completed_at"):
+            break
+        time.sleep(0.6)
+    else:
+        raise RuntimeError("operator deletion did not complete on the running cluster")
+
+    if request(entry, path, command, admin, "DELETE", key) != status:
+        raise RuntimeError("cross-host retry did not return the completed deletion")
+    expect_http(409, lambda: request(entry, path, {**command, "reason": "Changed request"}, admin, "DELETE", key))
+    audit = request(worker, f"/v1/admin/audit?target={account}&action=delete_player_account", token=admin)
+    if len(audit) != 1 or audit[0]["details"]["reason"] != command["reason"] or audit[0]["details"]["request_key"] != key:
+        raise RuntimeError("deletion lost or duplicated its audit after the account was erased")
+    if request(worker, "/v1/accounts/me", token=peer)["id"] != peer_character["account_id"]:
+        raise RuntimeError("operator deletion affected another player's login")
+    print("Operator player archive, live account revocation, durable deletion and audited cross-host retry verified.")

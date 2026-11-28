@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"time"
 )
 
@@ -17,6 +18,18 @@ const (
 // ErrAccountExportTooLarge means the snapshot exceeded its budget. Callers
 // must return an error instead of serving a partial archive.
 var ErrAccountExportTooLarge = errors.New("account export exceeds its size limit")
+
+func writeAccountExport(w http.ResponseWriter, data AccountExport) error {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="astra-account-v1.json"`)
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(30 * time.Second))
+	encoder := json.NewEncoder(w)
+	encoder.SetEscapeHTML(false)
+	// At this point the response may already have started writing.
+	_ = encoder.Encode(data)
+	return nil
+}
 
 type AccountExportProfile struct {
 	ID              string     `json:"id"`

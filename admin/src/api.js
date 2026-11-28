@@ -11,6 +11,7 @@ const messages = {
   host_unavailable: '房间宿主暂时不可用。',
   conflict: '请求与现有记录冲突，请核对当前状态。',
   busy: '请求较多，请稍后再试。',
+  account_export_too_large: '账号数据超出单次导出的大小上限。',
   timeout: '服务未在规定时间内响应。',
   invalid_reset_code: '重置码无效或已过期。',
   invalid_operator_invitation: '邀请无效或已过期，请联系管理员重新签发。',
@@ -52,13 +53,16 @@ async function send(path, { token, method = 'GET', body, rawBody, requestKey, re
   try {
     result = await fetch(endpoint + path, {
       method, headers, body: rawBody ?? JSON.stringify(body),
-      cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(9000),
+      cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(responseType === 'blob' ? 35000 : 9000),
     });
   } catch {
     throw new Error('无法连接运营服务，请检查 Go 服务和 API 地址。');
   }
   if (result.status === 204) return null;
   if (result.ok && responseType === 'text') return result.text();
+  if (result.ok && responseType === 'blob') {
+    return result.blob().catch(() => { throw new Error('下载中断，请重新导出。'); });
+  }
   if (result.ok && path === '/v1/admin/config-definitions') return configDefinitions(await result.text());
   const data = await result.json().catch(() => null);
   if (!result.ok || data === null) {

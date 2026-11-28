@@ -14,8 +14,7 @@ func recordOperatorChange[T any](ctx context.Context, s *Store, actor Identity, 
 	input any, change func(*sql.Tx) (T, error)) (T, error) {
 	var empty T
 	reason = strings.TrimSpace(reason)
-	if !ValidKey(requestKey, 96) || reason == "" || !utf8.ValidString(reason) ||
-		utf8.RuneCountInString(reason) > 160 || strings.ContainsRune(reason, '\x00') {
+	if !ValidKey(requestKey, 96) || !validOperatorReason(reason) {
 		return empty, ErrInvalid
 	}
 	payload, err := json.Marshal(struct {
@@ -73,4 +72,9 @@ func recordOperatorChange[T any](ctx context.Context, s *Store, actor Identity, 
 			WHERE actor_id = $1 AND request_key = $2`, actor.ID, requestKey, response)
 		return updated, err
 	})
+}
+
+func validOperatorReason(reason string) bool {
+	return reason != "" && utf8.ValidString(reason) &&
+		utf8.RuneCountInString(reason) <= 160 && !strings.ContainsRune(reason, '\x00')
 }

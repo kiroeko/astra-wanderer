@@ -45,3 +45,15 @@ SDK 的 `LoginGuestAsync` 可以在另一宿主用原密钥登录。相同密钥
 提交前用 `CreateAccountDeletionKey()` 生成并保存随机回执键。服务端仅保留摘要。若提交后连接中断，可先用这把键确认是否已接单。需要持续展示进度时，每两秒查询一次。请求提交的同一事务会撤销所有 HTTP 会话、刷新令牌、登录绑定与密码重置凭据。后台宿主接手断开房间连接、撤回房间席位和关闭该账号自有的房间，然后删除活跃数据库中的账号、角色、存档及关联资料。宿主中断后其他节点可以继续处理。[后台接手与回执过期回归](../../server/platform/backend/account_deletion_worker_postgres_test.go)
 
 队伍与公会有其他成员时会移交所有权。其他玩家自己的聊天和已发资产保留，同一次战斗的延迟发奖也仍可为其他玩家完成。保留去重所需的订单记录、摘要、已删除角色的标识和部分运营审计记录。旧备份和历史房间录制按各自的保留流程管理。[数据库回归](../../server/platform/backend/account_delete_store_postgres_test.go) · [Windows 双宿主 GNS 联测](../../client/network/Astra.Network.Tests/AccountDataChecks.cs)
+
+## 运营导出与注销
+
+管理员以运营会话处理指定玩家账号。导出使用 `accounts.export`，提交注销和查询回执使用 `accounts.delete`。已封禁的玩家也可以处理。运营人员的账号和自身账号通过运营人员管理流程处理。
+
+| 请求 | 请求内容 | 结果 |
+| --- | --- | --- |
+| `POST /v1/admin/accounts/{account}/export` | JSON 字段 `reason` | 下载同一格式的 v1 归档。下载响应禁止缓存，记录操作者、目标、原因和版本。 |
+| `DELETE /v1/admin/accounts/{account}` | `confirm_account_id` 必须等于路径账号 ID，同时提交 `reason` 和 `Idempotency-Key` 请求头 | 返回 HTTP 202 和当前清理状态。相同操作者、原请求键和参数可跨节点重试，参数变化返回 409。 |
+| `GET /v1/admin/accounts/{account}/deletion` | 目标账号 ID | 返回 `pending` 或 `complete`、请求时间和完成时间。结案后可查 30 天。 |
+
+注销提交时撤销玩家会话并从运营账号目录移除该账号。后台使用玩家自助注销的同一清理流程。管理页面可通过「注销进度」按账号 ID 查询，结案后仍可按动作 `delete_player_account` 查看原因和请求键。运营导出在读取快照时和写审计前分别校验原会话与目标，导出内容由同一字段白名单控制。[运营台操作](../admin/README.md) · [真实双宿主验收](../../server/scripts/postgres_operator_accounts.py)

@@ -433,7 +433,8 @@ func scrubAccountReceipts(ctx context.Context, tx *sql.Tx, account string, chara
 				WHERE item->>'account_id' IS DISTINCT FROM $1)) END
 			WHERE r.response_data->>'account_id' = $1 OR r.response_data->>'character_id' = ANY($2::varchar[])
 			OR r.response_data->'applications' @> jsonb_build_array(jsonb_build_object('account_id', $1::text))`,
-		`UPDATE audit_log SET details = '{}'::jsonb WHERE actor_id = $1 OR target = $1 OR target = ANY($2::varchar[])
+		`UPDATE audit_log SET details = '{}'::jsonb WHERE actor_id = $1
+			OR (target = $1 AND action <> '` + deletePlayerAccountAction + `') OR target = ANY($2::varchar[])
 			OR details->>'account_id' = $1 OR details->>'character_id' = ANY($2::varchar[])
 			OR details->'change'->>'account_id' = $1 OR details->'change'->>'other_account_id' = $1
 			OR details->'change'->'accounts' ? $1 OR details->'change'->>'character_id' = ANY($2::varchar[])`,

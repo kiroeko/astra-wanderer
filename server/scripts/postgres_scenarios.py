@@ -153,6 +153,11 @@ def check_cluster(directory: Path, native: Path, env: dict[str, str], godot: Pat
     with game_host(exe, native, directory, env, "data-entry", config=guest_config) as lobby:
         with game_host(exe, native, directory, env, "data-worker", config=guest_config) as worker:
             subprocess.run(["dotnet", env["ASTRA_CLIENT_TEST_DLL"], "account-data", lobby, worker], check=True, timeout=45)
+            from postgres_operator_accounts import check_operator_account_data
+            token = request(lobby, "/v1/admin/sessions", {"identifier": operator_username,
+                                                           "password": operator_password})["access_token"]
+            check_operator_account_data(lobby, worker, token, request=request, expect_http=expect_http,
+                                        create_player=create_player)
     check_gameplay_rules(exe, native, directory, env)
     check_queue_recovery(exe, native, directory, env)
     check_match_confirmation(exe, native, directory, env)

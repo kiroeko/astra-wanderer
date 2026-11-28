@@ -754,6 +754,7 @@ function StaffPanel({ members, invites, templates, ownId, action, more }) {
 
 const permissionNames = {
   'accounts.identity': '查看账号登录身份', 'accounts.social.read': '查看账号社交关系', 'accounts.social.write': '解除好友或撤销申请',
+  'accounts.export': '导出账号归档', 'accounts.delete': '注销玩家账号',
   'notes.read': '查看客服备注', 'notes.write': '添加客服备注', 'notes.delete': '删除客服备注',
   'chat.read': '查看聊天历史', 'chat.delete': '移除聊天消息', 'chat.private': '审核指定私聊', 'chat.purge': '按时间清理聊天消息',
   'storage.read': '读取玩家存档', 'storage.write': '写入玩家存档', 'storage.delete': '删除玩家存档',
@@ -823,6 +824,7 @@ function Console({ session, logout, api }) {
   const [confirmation, setConfirmation] = useState(null);
   const [confirmationError, setConfirmationError] = useState('');
   const [assetRefresh, setAssetRefresh] = useState(0);
+  const [accountDeletionTracking, setAccountDeletionTracking] = useState(null);
   const [details, setDetails] = useState(null);
   const [operatorCode, setOperatorCode] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -973,7 +975,8 @@ function Console({ session, logout, api }) {
         {tab === 'overview' && <Overview data={dashboard} openRooms={() => setTab('rooms')} />}
         {tab === 'rooms' && <RoomDirectory data={dashboard} can={can} action={openConfirmation} api={api} />}
         {tab === 'accounts' && <AccountDirectory key={String(can('accounts.identity'))} level={level} ownId={session.id}
-          can={can} templates={templatePage.templates} action={openConfirmation} api={api} refreshKey={assetRefresh} />}
+          can={can} templates={templatePage.templates} action={openConfirmation} api={api} refreshKey={assetRefresh}
+          deletionTracking={accountDeletionTracking} setDeletionTracking={setAccountDeletionTracking} />}
         {tab === 'chat' && <ChatReview key={String(can('chat.private'))} api={api} canDelete={can('chat.delete')}
           canReadPrivate={can('chat.private')} canPurge={can('chat.purge')} action={openConfirmation} refreshKey={assetRefresh} />}
         {tab === 'guilds' && <OperatorGuilds api={api} refreshKey={assetRefresh} action={openConfirmation}

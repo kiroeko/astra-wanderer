@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/subtle"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -102,40 +101,44 @@ func (s *Store) requestAccountDeletion(ctx context.Context, proof accountDataAut
 		if err := proof.check(ctx, tx, true); err != nil {
 			return accountDeletionStatus{}, err
 		}
-		status := accountDeletionStatus{State: "pending"}
-		account := proof.identity.ID
-		if err := tx.QueryRowContext(ctx, `INSERT INTO account_deletions (account_id, request_hash) VALUES ($1, $2)
-			RETURNING requested_at`, account, receipt[:]).Scan(&status.RequestedAt); err != nil {
-			return accountDeletionStatus{}, DuplicateRecord(err)
-		}
-		// Remove login identities in the same commit as the deletion request.
-		// Clearing the hash also fences a password login already in progress.
-		if _, err := tx.ExecContext(ctx, `UPDATE accounts SET deletion_requested_at = $2, email = '', username = '',
-			password_hash = ''::bytea, guest_key_hash = NULL, display_name = '已注销玩家' WHERE id = $1`, account, status.RequestedAt); err != nil {
-			return accountDeletionStatus{}, err
-		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM platform_identities WHERE account_id = $1`, account); err != nil {
-			return accountDeletionStatus{}, err
-		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM password_resets WHERE account_id = $1`, account); err != nil {
-			return accountDeletionStatus{}, err
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE auth_sessions SET revoked_at = statement_timestamp()
-			WHERE account_id = $1 AND revoked_at IS NULL`, account); err != nil {
-			return accountDeletionStatus{}, err
-		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM account_presence WHERE account_id = $1`, account); err != nil {
-			return accountDeletionStatus{}, err
-		}
-		return status, markLive(ctx, tx, inboxTopic(account))
+		return enqueueAccountDeletion(ctx, tx, proof.identity.ID, receipt)
 	})
 }
 
-func (s *Store) accountDeletion(ctx context.Context, receipt [32]byte) (accountDeletionStatus, error) {
+// The caller verifies authorization and locks the account before enqueueing.
+func enqueueAccountDeletion(ctx context.Context, tx *sql.Tx, account string, receipt [32]byte) (accountDeletionStatus, error) {
 	status := accountDeletionStatus{State: "pending"}
-	err := s.db.QueryRowContext(ctx, `SELECT requested_at, completed_at FROM account_deletions WHERE request_hash = $1
-		AND (completed_at IS NULL OR completed_at > statement_timestamp() - INTERVAL '30 days')`, receipt[:]).
-		Scan(&status.RequestedAt, &status.CompletedAt)
+	if err := tx.QueryRowContext(ctx, `INSERT INTO account_deletions (account_id, request_hash) VALUES ($1, $2)
+		RETURNING requested_at`, account, receipt[:]).Scan(&status.RequestedAt); err != nil {
+		return accountDeletionStatus{}, DuplicateRecord(err)
+	}
+	// Remove login identities in the same commit as the deletion request.
+	// Clearing the hash also fences a password login already in progress.
+	if _, err := tx.ExecContext(ctx, `UPDATE accounts SET deletion_requested_at = $2, email = '', username = '',
+		password_hash = ''::bytea, guest_key_hash = NULL, display_name = '已注销玩家' WHERE id = $1`, account, status.RequestedAt); err != nil {
+		return accountDeletionStatus{}, err
+	}
+	if err := execDeletionQueries(ctx, tx, []string{
+		`DELETE FROM platform_identities WHERE account_id = $1`,
+		`DELETE FROM password_resets WHERE account_id = $1`,
+		`UPDATE auth_sessions SET revoked_at = statement_timestamp() WHERE account_id = $1 AND revoked_at IS NULL`,
+		`DELETE FROM account_presence WHERE account_id = $1`,
+	}, account); err != nil {
+		return accountDeletionStatus{}, err
+	}
+	return status, markLive(ctx, tx, inboxTopic(account))
+}
+
+const visibleAccountDeletion = `SELECT requested_at, completed_at FROM account_deletions
+	WHERE (completed_at IS NULL OR completed_at > statement_timestamp() - INTERVAL '30 days')`
+
+func (s *Store) accountDeletion(ctx context.Context, receipt [32]byte) (accountDeletionStatus, error) {
+	return scanAccountDeletion(s.db.QueryRowContext(ctx, visibleAccountDeletion+` AND request_hash = $1`, receipt[:]))
+}
+
+func scanAccountDeletion(row rowScanner) (accountDeletionStatus, error) {
+	status := accountDeletionStatus{State: "pending"}
+	err := row.Scan(&status.RequestedAt, &status.CompletedAt)
 	if IsMissing(err) {
 		return accountDeletionStatus{}, ErrNotFound
 	}
@@ -175,15 +178,7 @@ func (a *API) registerAccountDataRoutes() {
 		if err != nil {
 			return err
 		}
-		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("Content-Type", "application/json; charset=utf-8")
-		w.Header().Set("Content-Disposition", `attachment; filename="astra-account-v1.json"`)
-		writer := http.NewResponseController(w)
-		_ = writer.SetWriteDeadline(time.Now().Add(30 * time.Second))
-		encoder := json.NewEncoder(w)
-		encoder.SetEscapeHTML(false)
-		_ = encoder.Encode(data)
-		return nil
+		return writeAccountExport(w, data)
 	}))
 	a.handle("DELETE "+account, a.rateAuth(func(w http.ResponseWriter, r *http.Request) error {
 		user, err := a.authenticate(r, "game")

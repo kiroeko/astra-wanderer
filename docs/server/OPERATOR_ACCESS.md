@@ -6,6 +6,8 @@
 
 账号目录和基础详情用 `accounts.read`，最低角色为版主。登录邮箱和用户名用 `accounts.identity`，好友关系查询和解除分别用 `accounts.social.read` 与 `accounts.social.write`，这三项最低角色均为运营。[账号和社交权限](SOCIAL.md#运营账号和社交关系)
 
+玩家归档用 `accounts.export`。提交注销和查询进度用 `accounts.delete`。两项最低角色均为管理员，并要求运营会话。[运营账号归档与注销](ACCOUNTS.md#运营导出与注销)
+
 存档浏览、详情与索引使用 `storage.read`，最低角色为运营。跨账号创建和修改使用 `storage.write`，删除使用 `storage.delete`，最低均为管理员。[运营存档管理](DATA.md#运营存档管理)
 
 聊天查阅用 `chat.read`，按消息 ID 撤回用 `chat.delete`，最低角色均为版主。访问指定私聊时还需 `chat.private`。按时间区间清理还需 `chat.purge`。额外权限的最低角色均为运营。[运营聊天审核](BACKEND.md#运营聊天审核)

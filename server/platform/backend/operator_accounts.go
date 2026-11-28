@@ -45,6 +45,9 @@ func (a *API) registerOperatorAccountRoutes() {
 	const path = "/v1/admin/accounts"
 	a.operator("GET "+path, "accounts.read", a.listOperatorAccounts)
 	a.operator("GET "+path+"/{account}", "accounts.read", a.operatorAccountDetail)
+	a.operator("POST "+path+"/{account}/export", "accounts.export", a.exportOperatorAccount)
+	a.operator("DELETE "+path+"/{account}", "accounts.delete", a.deleteOperatorAccount)
+	a.operator("GET "+path+"/{account}/deletion", "accounts.delete", a.operatorAccountDeletion)
 	a.operator("GET "+path+"/{account}/relations", "accounts.social.read", a.listOperatorAccountRelations)
 	a.operator("DELETE "+path+"/{account}/relations/{other}", "accounts.social.write", a.removeOperatorAccountRelation)
 }
@@ -84,7 +87,7 @@ func (a *API) listOperatorAccounts(w http.ResponseWriter, r *http.Request, actor
 func readOperatorAccountPage(ctx context.Context, tx *sql.Tx, search, after, scope string,
 	searchIdentity bool, limit int) (operatorAccountDirectory, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT `+operatorAccountColumns+` FROM accounts a
-		WHERE a.id > $1 AND ($2::text = '' OR a.id = $2
+		WHERE a.deletion_requested_at IS NULL AND a.id > $1 AND ($2::text = '' OR a.id = $2
 			OR strpos(lower(a.display_name COLLATE "und-x-icu"), lower($2 COLLATE "und-x-icu")) > 0
 			OR ($3 AND (a.email = lower($2 COLLATE "C") OR a.username = lower($2 COLLATE "C"))))
 		ORDER BY a.id LIMIT $4`, after, search, searchIdentity, limit+1)
@@ -128,7 +131,8 @@ func (a *API) operatorAccountDetail(w http.ResponseWriter, r *http.Request, acto
 		CASE WHEN $2 THEN email ELSE '' END, CASE WHEN $2 THEN username ELSE '' END,
 		CASE WHEN $2 AND email <> '' THEN EXISTS (SELECT 1 FROM account_email_verifications v
 			WHERE v.account_id = a.id AND v.email = a.email AND v.verified_at IS NOT NULL) END,
-		CASE WHEN $3 THEN COALESCE(operator_acl_key, '') ELSE '' END FROM accounts a WHERE a.id = $1`,
+		CASE WHEN $3 THEN COALESCE(operator_acl_key, '') ELSE '' END FROM accounts a
+		WHERE a.id = $1 AND a.deletion_requested_at IS NULL`,
 		id, slices.Contains(access.Permissions, "accounts.identity"), slices.Contains(access.Permissions, "acl.manage")).
 		Scan(&item.ID, &item.DisplayName, &item.Role, &item.Guest, &item.BannedUntil, &item.CreatedAt, &item.Online,
 			&item.Email, &item.Username, &item.EmailVerified, &item.ACLTemplate)

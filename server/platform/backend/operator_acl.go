@@ -15,6 +15,7 @@ var operatorRules = map[string]Role{
 	"accounts.read": Moderator, "accounts.ban": Moderator,
 	"accounts.identity": Operator, "accounts.social.read": Operator, "accounts.social.write": Operator,
 	"accounts.role": Admin, "accounts.mfa": Admin, "accounts.password": Admin,
+	"accounts.export": Admin, "accounts.delete": Admin,
 	"staff.manage": Admin,
 	"notes.read":   Operator, "notes.write": Operator, "notes.delete": Operator,
 	"characters.read": Operator, "characters.grant": Admin,

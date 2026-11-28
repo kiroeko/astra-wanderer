@@ -3,6 +3,7 @@ import { Search, X } from 'lucide-react';
 import { AccountNotes } from './AccountNotes.jsx';
 import { AccountRelations } from './AccountRelations.jsx';
 import { CharacterAssets } from './AccountCharacters.jsx';
+import { AccountDataActions, AccountDeletionTracker } from './AccountDataActions.jsx';
 import { Badge, Card, formatTime, PageStatus, Pagination, queryPath, roleLevel, roleName, Table, usePage, usePager } from './OperatorUI.jsx';
 
 const accountsPath = '/v1/admin/accounts';
@@ -14,7 +15,7 @@ function AccountStatus({ account }) {
   return <Badge tone={account.online ? 'green' : 'neutral'}>{account.online ? '在线' : '离线'}</Badge>;
 }
 
-function AccountProfile({ account, level, ownId, can, templates, action }) {
+function AccountProfile({ account, level, ownId, can, templates, action, api, onDeletion }) {
   const path = `${accountsPath}/${encoded(account.id)}`;
   const banned = isBanned(account);
   const canManage = account.id !== ownId && level > (roleLevel[account.role] ?? 0);
@@ -63,6 +64,8 @@ function AccountProfile({ account, level, ownId, can, templates, action }) {
         <datalist id="account-acl-options">{templates.map((item) => <option key={item.key} value={item.key}>{item.name}</option>)}</datalist>
         <button className="secondary">应用模板</button>
       </form>}
+    {account.role === 'player' && account.id !== ownId && <AccountDataActions account={account} path={path} api={api}
+      action={action} canExport={can('accounts.export')} canDelete={can('accounts.delete')} onDeletion={onDeletion} />}
   </div>;
 }
 
@@ -79,7 +82,7 @@ function AccountCharacters({ account, characters, api, canGrant, action, refresh
   </Card>;
 }
 
-export function AccountDirectory({ level, ownId, can, templates, action, api, refreshKey }) {
+export function AccountDirectory({ level, ownId, can, templates, action, api, refreshKey, deletionTracking, setDeletionTracking }) {
   const [selected, setSelected] = useState(null);
   const [search, setSearch] = useState('');
   const [profileRefresh, setProfileRefresh] = useState(0);
@@ -87,18 +90,27 @@ export function AccountDirectory({ level, ownId, can, templates, action, api, re
   const showIdentity = can('accounts.identity');
   const showCharacters = can('characters.read');
   const showACL = can('acl.manage');
+  const canDelete = can('accounts.delete');
   const revision = `${refreshKey}/${profileRefresh}`;
   const directory = usePage(api, queryPath(accountsPath, { search, after: pager.cursor }), revision);
   const path = selected ? `${accountsPath}/${encoded(selected.id)}` : null;
   const detail = usePage(api, path, `${revision}/${showIdentity}/${showCharacters}/${showACL}`);
   const account = detail.data?.account;
-  const profileAction = (request) => action({ ...request, onSuccess: () => {
+  const profileAction = (request) => action({ ...request, onSuccess: (receipt) => {
     setProfileRefresh((current) => current + 1);
-    return `${request.title}成功。`;
+    return request.onSuccess ? request.onSuccess(receipt) : `${request.title}成功。`;
   } });
+  function trackDeletion(id, receipt) {
+    setSelected((current) => current?.id === id ? null : current);
+    setDeletionTracking({ id, receipt });
+  }
 
-  return <><div className={selected ? 'split' : undefined}>
-    <Card title="账号列表">
+  return <>
+    {canDelete && deletionTracking && <AccountDeletionTracker api={api} accountsPath={accountsPath} tracking={deletionTracking}
+      onTrack={setDeletionTracking} onClose={() => setDeletionTracking(null)} />}
+    <div className={selected ? 'split' : undefined}>
+    <Card title="账号列表" action={canDelete && !deletionTracking && <button className="secondary"
+      onClick={() => setDeletionTracking({})}>注销进度</button>}>
       <form className="details account-search" onSubmit={(event) => {
         event.preventDefault();
         setSearch(String(new FormData(event.currentTarget).get('search')).trim());
@@ -127,7 +139,7 @@ export function AccountDirectory({ level, ownId, can, templates, action, api, re
       aria-label="关闭账号详情" onClick={() => setSelected(null)}><X size={18} /></button>}>
       <PageStatus page={detail} />
       {account && <AccountProfile key={account.id} account={account} level={level} ownId={ownId} can={can}
-        templates={templates} action={profileAction} />}
+        templates={templates} action={profileAction} api={api} onDeletion={trackDeletion} />}
     </Card>}
   </div>
     {selected && can('accounts.social.read') && <AccountRelations key={selected.id} account={account ?? selected}
