@@ -27,7 +27,11 @@ HTTP 入口沿用原路径、状态码和响应结构。运行时登记的 REST 
 
 对照 Nakama `e33f5e72` 的 `apigrpc/apigrpc.proto` 及 `server/runtime.go`，已接入账号与启用渠道会话、好友与消息历史、通知、对象存档、公会和成员、公开榜单与赛事名次、匹配统计、房间与队伍目录、购买验证所对应的 Astra 路径。Astra 以一个当前公会及其成员读取承载公会成员数据，封闭公会的入会审核走申请流程。Astra 的存档索引查询、固定存档槽和按赛期分页的接口沿本项目的协议。Nakama 的 `StorageIndexList` 是受信运行时调用。
 
-榜单和赛事写分仍由权威玩法和内部服务承担。Nakama 的玩家计分写删、订阅验证和查询、外部好友导入及公用事件接收，在 Astra 当前 REST 操作目录里没有对应的玩家入口。认证渠道以实际注册提供方为准。邮件确认、密码找回、导出、角色其他操作、赛事系列和参赛次数、队伍维护、座位及票据变更、运行时流和运营流程暂未接入本表。GNS 动作沿用实时通道。 [账号、社交、存档和排名回归](../../server/platform/backend/operations_rest_postgres_test.go) · [公会和索引回归](../../server/platform/backend/operations_rest_domains_postgres_test.go)
+`GetAccount` 对应 `GET /v1/accounts/me`。前置只能观察已认证游戏会话或拒绝读取，允许访问时使用本请求已经校验的账号快照。后置读取脱敏视图，原响应继续向本人返回其资料。Nakama 的设备凭据登录对应 Astra 的可选游客密钥登录和原账号恢复。邮箱密码注册、登录分别对应已有两个入口，游客挂接邮箱对应转正。多设备绑定和单设备撤销取决于后续账号能力。
+
+玩家 `POST /v1/events` 使用独立的类型化 `BeforePlayer` 与 `AfterPlayer`。事件前置改写会重新验证，后置在接收成功后运行。频道订阅、在线关注、房间席位及队伍实时动作属于 Nakama 的实时封包钩子范围。Astra 的聊天历史、持久消息发送和编辑已有本表登记，频道名单和在线关注仍通过各自的实时接口。 [玩家事件钩子](PLATFORM_EVENTS.md#go-注册与取消) · [实时消息明细](parity/NAKAMA_PLAYER.md#实时消息)
+
+榜单和赛事写分仍由权威玩法和内部服务承担。Nakama 的玩家计分写删、订阅验证和查询、外部好友导入在 Astra 目前没有对应的玩家入口。认证渠道以实际注册提供方为准。邮件确认、密码找回、导出、角色其他操作、赛事系列和参赛次数、队伍维护、座位及票据变更、运行时流和运营流程暂未接入本表。 [账号、社交、存档和排名回归](../../server/platform/backend/operations_rest_postgres_test.go) · [公会和索引回归](../../server/platform/backend/operations_rest_domains_postgres_test.go) · [身份和游客回归](../../server/platform/backend/operations_rest_identity_postgres_test.go)
 
 ## 运营台
 
