@@ -33,7 +33,30 @@ type FarmReceipt struct {
 	Reward    *backend.ItemStack `json:"reward,omitempty"`
 }
 
-var harvestedCrop = backend.ItemStack{Key: "farm-turnip", Quantity: 1}
+const farmHarvestConfig = "farm-harvest"
+
+// RegisterFarmConfig declares the live balance option consumed at harvest.
+func RegisterFarmConfig(ctx context.Context, store *backend.Store) error {
+	return store.RegisterConfig(ctx, backend.ConfigDefinition{
+		Key: farmHarvestConfig,
+		Schema: json.RawMessage(`{
+			"type": "object",
+			"title": "农场采收奖励",
+			"properties": {
+				"turnip_quantity": {
+					"title": "萝卜数量",
+					"description": "每次成功采收发放的萝卜数量。",
+					"type": "integer",
+					"minimum": 1,
+					"maximum": 20
+				}
+			},
+			"required": ["turnip_quantity"],
+			"additionalProperties": false
+		}`),
+		DefaultValue: json.RawMessage(`{"turnip_quantity":1}`),
+	})
+}
 
 func (s *Service) RegisterFarmRoutes(a *backend.API) {
 	a.Protect("POST /v1/rooms/{room}/farm/{plot}", func(w http.ResponseWriter, r *http.Request, user backend.Identity) error {
@@ -69,7 +92,7 @@ func (s *Service) farmAction(ctx context.Context, room, account, plot, request s
 			return nil, nil
 		}
 		var state json.RawMessage
-		receipt, state, err = applyFarmAction(ctx, tx, world, plot, request, input)
+		receipt, state, err = s.applyFarmAction(ctx, tx, world, account, plot, request, input)
 		return state, err
 	})
 	if err != nil {
@@ -94,7 +117,7 @@ func previousFarmAction(ctx context.Context, tx *sql.Tx, world, character, reque
 	return receipt, err
 }
 
-func applyFarmAction(ctx context.Context, tx *sql.Tx, world backend.WorldSnapshot, plot, request string, input farmOperation) (FarmReceipt, json.RawMessage, error) {
+func (s *Service) applyFarmAction(ctx context.Context, tx *sql.Tx, world backend.WorldSnapshot, account, plot, request string, input farmOperation) (FarmReceipt, json.RawMessage, error) {
 	state, err := farm.Load(world.Data)
 	if err != nil {
 		return FarmReceipt{}, nil, err
@@ -120,8 +143,19 @@ func applyFarmAction(ctx context.Context, tx *sql.Tx, world backend.WorldSnapsho
 		if now.Before(crop.ReadyAt) {
 			return FarmReceipt{}, nil, backend.ErrConflict
 		}
+		release, err := s.Store.ReadConfigTx(ctx, tx, account, farmHarvestConfig)
+		if err != nil {
+			return FarmReceipt{}, nil, err
+		}
+		var rules struct {
+			// JSON Schema permits exactly integral JSON numbers such as 2.0.
+			TurnipQuantity float64 `json:"turnip_quantity"`
+		}
+		if err := json.Unmarshal(release.Value, &rules); err != nil {
+			return FarmReceipt{}, nil, err
+		}
 		delete(state.Plots, plot)
-		reward := harvestedCrop
+		reward := backend.ItemStack{Key: "farm-turnip", Quantity: int64(rules.TurnipQuantity)}
 		receipt.Reward = &reward
 		if err := backend.AddItem(ctx, tx, input.Character, reward); err != nil {
 			return FarmReceipt{}, nil, err

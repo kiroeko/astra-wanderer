@@ -39,7 +39,7 @@ git submodule status
 
 | 编号 | 上游可观察行为 | Astra 的实现与验收 |
 | --- | --- | --- |
-| CL-I06 | `ConfigService.get/set` 接受按键注册的 Standard Schema。读取已注册键可验证数据库值并按 schema 求默认值。写入经过验证后再更新数据库、缓存和通知。表注册表另用拓扑排序发现循环及不存在的依赖，这两类“注册”职责不同。[配置服务][configs] · [建表注册表][registry] | **通用玩法配置存在缺口**。Astra 启动 JSON 及可运行时调整的列举设置有各自校验。一般游戏配置发布检查键、JSON 形状、发布时间及灰度比例，未见按玩法键注册字段规则的入口。可给两个真实玩法键注册不同结构和范围，验证错误类型和缺字段不会新增发布记录。同一账号跨两宿主读到同一有效发布。保留模拟频率仅在启动时配置。[配置发布](../../../server/platform/backend/config_releases.go) · [运行时目录](../../../server/platform/backend/runtime_settings.go) |
+| CL-I06 | `ConfigService.get/set` 接受按键注册的 Standard Schema。读取已注册键可验证数据库值并按 schema 求默认值。写入经过验证后再更新数据库、缓存和通知。表注册表另用拓扑排序发现循环及不存在的依赖。[配置服务][configs] · [建表注册表][registry] | **按键校验已交付**。玩法注册 JSON Schema 和可选默认值，宿主共享同一可验证契约。联测检查字段错误、按账号灰度和农场采收。表建模沿用显式 MySQL schema。配置订阅见 CL-D03。[玩法配置](../CONFIGURATION.md#玩法配置发布) |
 | CL-I07 | auth 导出注册、登录、匿名、找回密码与邮件确认端点。注册可携带已验证的原身份 token，也可调用确认邮件发送钩子。OAuth 起始及回调使用 Grant。默认房间认证可验证 JWT 并调用配置的撤销检查。[入口与房间认证][auth] · [注册及确认邮件][email] · [OAuth][oauth] | **发行选择加已有替代**。Astra 已有邮件密码、找回、平台账号、数据库校验会话及短期 UDP 凭证。玩家确认邮箱所有权与游客升级的公开入口在当前源码中未见。若承诺游客试玩后保留进度，验收原角色及存档归属、已占用邮箱冲突、升级重试。若承诺确认邮箱，单验有效确认、过期、重复提交及新旧地址绑定。[账户](../../../server/platform/backend/auth.go) · [找回](../../../server/platform/backend/password_reset.go) · [平台接入](../../../server/platform/backend/platforms.go) |
 | CL-I08 | admin 可声明资源列表、表单字段、关系和自定义动作。关系读取对源与目标资源执行权限检查。逐行动作验角色、取目标行、执行处理函数，再尝试记录操作审计。[资源定义][resource] · [关系查询][relations] · [动作路由][action] | **可扩展运营资源目录按需**。Astra 当前按显式运营路由和权限授权。若玩法团队需独立登记运营页，先做一个有只读关联的真实资源。验收运营前端能发现允许的资源，直接请求关联时再次验证目标权限。修改走领域操作，能追到操作者和请求。无需开放通用 SQL 编辑器。[运营 ACL](../../../server/platform/backend/http_operator_acl.go) · [运营权限指南](../OPERATOR_ACCESS.md) |
 | CL-I09 | 数据库包导出的 CloudSavesPlugin 可在 join 加载、leave 保存，也支持显式检查点。LeaderboardsPlugin 可在 dispose 为当时仍在房间的客户端提交成绩，或由玩法手动提交。AnalyticsPlugin 可记录房间生命周期和显式事件。这些是对底层服务的玩法接线。[云存档][save-hook] · [榜单][score-hook] · [分析事件][analytics-hook] | **部分**。Astra 已有 RoomPlugin、世界持久化、成绩和持久事件入口。需要可复用接线时，验收同一账号断线重连之后同一轮只结算一次，明确中途退出者的业务规则。在停服重启后核对存档、成绩与应交付事件。在房间 tick 中做同步数据库 I/O 属于另一项设计决策。[房间插件](../../../server/platform/netcode/room_plugins.go) · [平台事件](../../../server/platform/backend/platform_events.go) · [结算交付](../../../server/platform/backend/reward_outbox.go) |
@@ -57,7 +57,7 @@ git submodule status
 
 1. **先测 CL-I01、CL-I03、CL-I11 的同一次事故。** 两台宿主经真实入口开放多人房。暂时中断目录连接、恢复，然后终止其中一台宿主。记录最后一次有效发票、租约过期、旧房从大厅移除、新票成功入房的时间。跟踪同一张票和角色，检查同一角色始终只有一个权威席位。现有 MySQL 用例通过人工令租约过期验证了数据库条件，这个联测还覆盖网络隔离、实际连接池和反向代理。
 2. **再测 CL-I05 的真实玩家路径。** 两个实际客户端在同一热点房活动，只劣化其中一个的下行。检查另一席的 tick 进度、可靠事件与最新可见快照，以及恢复后客户端和权威状态是否收敛。指标给出载荷层级、网络条件和观察窗口。[现有质量基线](../../network/QUALITY.md)
-3. **接下来补 CL-I06 的按键校验契约。** 选择第一个确实会消费配置的玩法，从运营发布、MySQL 落库到玩法读取走完一次。错误配置在写入前可定位具体字段。CL-I07 至 CL-I10 的产品能力按游玩及运营需求分别验收。新增一种数据库或 JS 传输适配器不构成这些验收的前置条件。
+3. **分项核对配置运营和数据查询。** CL-I06 已通过真实采收链路验收。配置订阅和恢复默认继续按 CL-D03、CL-D04 验收。CL-I07 至 CL-I10 各自按游玩及运营用例验证。
 
 [workspace]: https://github.com/colyseus/colyseus/blob/8ddb8531da217eb100054fd8d869cf109cbc72ce/pnpm-workspace.yaml
 [gitmodules]: https://github.com/colyseus/colyseus/blob/8ddb8531da217eb100054fd8d869cf109cbc72ce/.gitmodules

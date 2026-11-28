@@ -15,6 +15,9 @@ import (
 type MatchPolicy struct {
 	Compare      MatchCompare
 	OnGroupReady func(context.Context, MatchBatchView) (MatchRoomPlan, error)
+	// ConfirmationTimeout gates automatic placement on a reply from every selected account.
+	// Zero starts placement immediately.
+	ConfirmationTimeout time.Duration
 }
 
 // MatchCompare may add restrictions after the built-in conditions pass. The

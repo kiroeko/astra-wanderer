@@ -39,3 +39,20 @@ mode.Matchmaking.Compare = func(ctx context.Context, candidate backend.MatchTick
 比较失败时，票据保持排队。房间计划返回普通错误或超时后，平台延迟两秒尝试同一个批次。返回 `backend.ErrMatchGroupRejected`、返回无效计划或发生 panic 时，该批次变为 `failed`，客户端可取消后重新排队。
 
 在计划落库前，客户端可以取消自己的票据，批次中的其他票据回到原队列并保留原入队时间。新选中的组使用新的批次 ID。计划开始分配席位后，取消服从原有的席位分配规则。
+
+## 匹配确认
+
+在启动配置中设置 `"matchmaking_confirmation_seconds":{"arena":15}`，或由玩法设置 `Mode.Matchmaking.ConfirmationTimeout`，即可为自动匹配启用确认。可用时长为 1 至 120 秒。缺省和 0 表示立即分配。指定 `room_id` 的请求直接走房间预留流程。集群中承担同一模式的宿主应部署相同配置。
+
+选中一组后，`GET /v1/matchmaking/current` 返回 `state: "confirming"` 和 `confirmation`。确认结果包含批次 `id`、截止时间 `deadline`、本组人数 `players`、已确认人数 `accepted` 和当前账号是否确认 `confirmed`。原票据的 `id` 和 `players` 仍表示当前票据及其队伍人数。截止时间按数据库时间计算，最晚为本批任意票据的原到期时间。已有的 SSE `matchmaking` 事件提示重新读取状态。
+
+每位成员调用 `POST /v1/matchmaking/tickets/{ticket}/confirmations/{confirmation}`，提交 `{"accept":true}` 或 `{"accept":false}`。票据和批次 ID 必须匹配当前账号，队长和队员各自作答。确认请求可发往任一宿主。重复确认复用已记录的结果，新的匹配提议会生成新批次 ID。C# 客户端使用 `DecideMatchConfirmationAsync`。
+
+| 情况 | 平台处理 |
+| --- | --- |
+| 全员确认 | 进入房间计划与席位分配流程，随后可读取入场票据。 |
+| 一人拒绝 | 拒绝者整张票据变为 `failed`，`failure` 为 `confirmation_declined`。其他票据保留原入队时间和到期时间，回到等待队列。 |
+| 截止时间到达 | 拥有未确认成员的整张票据变为 `failed`，`failure` 为 `confirmation_timeout`。整张票据的成员均已确认时，票据可回到原队列。 |
+| 截止前删除本人票据 | 移除整张票据，批次中的其他票据回到等待队列。 |
+
+再次排队前可删除失败票据。回到队列的票据会重新确认下一批次。房间计划、建房和预留均在全员确认后开始。确认可能收到 `410 confirmation_expired`；对已被移除或已进入另一批次的旧提议请求会返回 `404`。

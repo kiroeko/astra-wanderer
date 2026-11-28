@@ -28,6 +28,7 @@ func TestServeConfigPrecedenceAndRoomSnapshots(t *testing.T) {
         "modes":{"farm":{"ticks_per_second":120,"max_players":12}},
         "matchmaking_properties":{"arena":["rating"]},
         "matchmaking_string_properties":{"arena":{"role":["healer","fighter"],"locale":[]}},
+        "matchmaking_confirmation_seconds":{"arena":15},
         "storage_indexes":{"profile":[]}
     }`)
 	t.Setenv("ASTRA_CONFIG", path)
@@ -50,8 +51,17 @@ func TestServeConfigPrecedenceAndRoomSnapshots(t *testing.T) {
 	if modes["expedition"].MaxPlayers != 4 || modes["arena"].MaxPlayers != 2 || modes["farm"].MaxPlayers != 12 ||
 		modes["farm"].TicksPerSecond != 120 || modes["expedition"].TicksPerSecond != 30 || modes["expedition"].SnapshotIntervalTicks != 2 ||
 		modes["expedition"].RewindTicks != 0 || len(c.StorageIndexes["profile"]) != 0 || len(c.StorageIndexes["preferences"]) != 1 ||
-		len(c.MatchmakingStringProperties["arena"]["role"]) != 2 {
+		len(c.MatchmakingStringProperties["arena"]["role"]) != 2 || c.MatchmakingConfirmationSeconds["arena"] != 15 {
 		t.Fatalf("room settings or storage overrides lost: %+v", modes)
+	}
+	for _, mode := range c.catalog.Modes(nil, nil, nil) {
+		want := time.Duration(0)
+		if mode.Key == "arena" {
+			want = 15 * time.Second
+		}
+		if actual := mode.Matchmaking.ConfirmationTimeout; actual != want {
+			t.Fatalf("mode %s confirmation timeout = %s, want %s", mode.Key, actual, want)
+		}
 	}
 	t.Setenv("ASTRA_CONFIG", filepath.Join(t.TempDir(), "missing.json"))
 	if _, err := loadServeSettings([]string{"-config", path}); err != nil {
@@ -85,6 +95,9 @@ func TestServeRejectsInvalidConfigsBeforeOpeningStore(t *testing.T) {
 		{"unknown string matching mode", `{"format_version":1,"matchmaking_string_properties":{"typo":{"role":[]}}}`},
 		{"invalid string matching property key", `{"format_version":1,"matchmaking_string_properties":{"arena":{"Role":[]}}}`},
 		{"duplicate string matching value", `{"format_version":1,"matchmaking_string_properties":{"arena":{"role":["scout","scout"]}}}`},
+		{"unknown match confirmation mode", `{"format_version":1,"matchmaking_confirmation_seconds":{"typo":15}}`},
+		{"negative match confirmation deadline", `{"format_version":1,"matchmaking_confirmation_seconds":{"arena":-1}}`},
+		{"unbounded match confirmation deadline", `{"format_version":1,"matchmaking_confirmation_seconds":{"arena":121}}`},
 		{"arena too large", `{"format_version":1,"modes":{"arena":{"max_players":3}}}`},
 		{"actors cannot hold guards", `{"format_version":1,"modes":{"expedition":{"max_actors":8}}}`},
 		{"override too slow", `{"format_version":1,"modes":{"farm":{"ticks_per_second":0}}}`},

@@ -133,8 +133,12 @@ func (s *Store) tournamentBoard(ctx context.Context, tournament string) ([]Tourn
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT e.character_id, c.name, e.wins, e.attempts_used, e.extra_attempts FROM tournament_entries e
-		JOIN characters c ON c.id = e.character_id WHERE e.tournament_id = ? ORDER BY e.wins DESC, e.character_id LIMIT 100`, tournament)
+	return tournamentRanks(ctx, s.db, instance.ID, instance.MaxAttempts, 100)
+}
+
+func tournamentRanks(ctx context.Context, reader economyReader, tournament string, maxAttempts uint32, limit int) ([]TournamentRank, error) {
+	rows, err := reader.QueryContext(ctx, `SELECT e.character_id, c.name, e.wins, e.attempts_used, e.extra_attempts FROM tournament_entries e
+		JOIN characters c ON c.id = e.character_id WHERE e.tournament_id = ? ORDER BY e.wins DESC, e.character_id LIMIT ?`, tournament, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -146,7 +150,7 @@ func (s *Store) tournamentBoard(ctx context.Context, tournament string) ([]Tourn
 			&entry.AttemptsUsed, &entry.ExtraAttempts); err != nil {
 			return nil, err
 		}
-		entry.MaxAttempts = attemptLimit(instance.MaxAttempts, entry.ExtraAttempts)
+		entry.MaxAttempts = attemptLimit(maxAttempts, entry.ExtraAttempts)
 		entries = append(entries, entry)
 	}
 	return entries, rows.Err()
@@ -198,7 +202,7 @@ func (s *Store) settleTournaments(ctx context.Context) error {
 	for _, id := range ids {
 		err = errors.Join(err, s.settleTournament(ctx, id))
 	}
-	return errors.Join(materialization, err)
+	return errors.Join(materialization, err, s.enqueueDueTournamentOpenings(ctx))
 }
 
 func (s *Store) settleTournament(ctx context.Context, id string) error {
@@ -224,8 +228,13 @@ func (s *Store) settleTournament(ctx context.Context, id string) error {
 				return struct{}{}, err
 			}
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE tournaments SET winner_id = NULLIF(?, ''), settled_at = UTC_TIMESTAMP(6) WHERE id = ?`, winner, id)
-		return struct{}{}, err
+		if _, err := tx.ExecContext(ctx, `UPDATE tournaments SET winner_id = NULLIF(?, ''), settled_at = UTC_TIMESTAMP(6) WHERE id = ?`, winner, id); err != nil {
+			return struct{}{}, err
+		}
+		if err := enqueueTournamentOpening(ctx, tx, t.ID, t.StartsAt); err != nil {
+			return struct{}{}, err
+		}
+		return struct{}{}, enqueueTournamentPhase(ctx, tx, t.ID, TournamentEnded, t.EndsAt)
 	})
 	return err
 }

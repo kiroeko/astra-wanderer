@@ -47,7 +47,7 @@ internal static class FarmChecks
         await File.WriteAllTextAsync(checkpoint, JsonSerializer.Serialize(new SavedFarm(room.Id, room.WorldId!, crop, planted)), stop);
     }
 
-    internal static async Task RestoreAsync(string survivor, string checkpoint)
+    internal static async Task RestoreAsync(string survivor, string checkpoint, long expectedQuantity)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(31));
         var stop = timeout.Token;
@@ -76,14 +76,18 @@ internal static class FarmChecks
         var retriedPlant = await owner.TendFarmAsync(farm.Id, a.Id, "1", "plant", "plant-first", stop);
         Require(retriedPlant == saved.Plant, "Reopening the farm discarded the plant receipt.");
         await Expect("forbidden", () => visitor.TendFarmAsync(farm.Id, b.Id, "1", "harvest", "visitor-harvest", stop));
+        var config = await owner.ConfigAsync("farm-harvest", stop);
+        Require(!config.Default && config.Value.GetProperty("turnip_quantity").GetInt64() == expectedQuantity,
+            "The surviving host did not expose the published harvest configuration.");
         var harvests = await Task.WhenAll(new[] { owner, ownerAgain }
             .Select(api => api.TendFarmAsync(farm.Id, a.Id, "1", "harvest", "harvest-first", stop)));
-        Require(harvests[0] == harvests[1] && harvests[0].Reward is { Key: "farm-turnip", Quantity: 1 },
+        Require(harvests[0] == harvests[1] && harvests[0].Reward is { Key: "farm-turnip" } reward && reward.Quantity == expectedQuantity,
             "Concurrent delivery of the same harvest did not reuse the credited receipt.");
         await Expect("conflict", () => owner.TendFarmAsync(farm.Id, a.Id, "2", "harvest", "harvest-first", stop));
         await Until(() => !first.Records.ContainsKey(Plot) && !second.Records.ContainsKey(Plot), stop, first, second);
-        Require((await owner.InventoryAsync(a.Id, stop)).Items is [{ Key: "farm-turnip", Quantity: 1 }], "Harvest awarded more than one crop.");
-        Console.WriteLine("Durable shared farm, UDP baseline and patches, host failure, offline growth and idempotent harvest verified.");
+        Require((await owner.InventoryAsync(a.Id, stop)).Items is [{ Key: "farm-turnip" } item] && item.Quantity == expectedQuantity,
+            "Harvest awarded a balance different from the configured reward.");
+        Console.WriteLine("Durable farm, UDP patches, host failure, offline growth and idempotent configured harvest verified.");
     }
 
     private static async Task<BackendCharacter> Register(BackendClient backend, string email, string name, CancellationToken stop)

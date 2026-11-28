@@ -258,6 +258,11 @@ func serve(args []string, logger *slog.Logger) error {
 		host.PublicAPI = scheme + listener.Addr().String()
 	}
 	rewards := backend.NewRewardQueue(store, time.Duration(host.RewardCommitTimeout))
+	if _, enabled := settings.catalog.Configs["farm"]; enabled {
+		if err := game.RegisterFarmConfig(startup, store); err != nil {
+			return err
+		}
+	}
 	gameService := &game.Service{Store: store, Layouts: settings.catalog.Layouts}
 	effects, err := outbox.Open(host.effectJournalPath(), map[string]outbox.Handler{
 		game.GuardDropKind: gameService.PersistGuardDrops,
@@ -345,7 +350,7 @@ func supervise(logger *slog.Logger, server *http.Server, listener net.Listener, 
 	defer stopLive()
 	go api.RunLive(liveCtx)
 	var workers sync.WaitGroup
-	workers.Add(2)
+	workers.Add(3)
 	go func() {
 		defer workers.Done()
 		api.RunAuthMaintenance(runCtx)
@@ -353,6 +358,10 @@ func supervise(logger *slog.Logger, server *http.Server, listener net.Listener, 
 	go func() {
 		defer workers.Done()
 		api.RunScoreboardResets(runCtx)
+	}()
+	go func() {
+		defer workers.Done()
+		api.RunTournamentLifecycle(runCtx)
 	}()
 	defer func() {
 		cancel()

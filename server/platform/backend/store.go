@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"sync"
 	"time"
 
 	"github.com/go-sql-driver/mysql"
@@ -22,6 +23,7 @@ var (
 type Store struct {
 	db            *sql.DB
 	passwordSlots chan struct{}
+	configSchemas sync.Map // string config key -> *configContract
 }
 
 // OpenStore connects to an existing, dedicated MySQL database. The operator

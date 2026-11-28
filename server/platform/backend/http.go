@@ -34,43 +34,45 @@ func (t CharacterTemplate) Validate() error {
 }
 
 type APIOptions struct {
-	AdminOrigin      string
-	Logger           *slog.Logger
-	Templates        []CharacterTemplate
-	Rewards          *RewardQueue
-	EffectStats      func() outbox.Stats
-	PasswordReset    PasswordResetSender
-	UDPAuthority     *UDPAuthority
-	OperatorMFA      *OperatorMFA
-	Collections      []StorageCollection
-	Platforms        []PlatformConfig
-	Events           *PlatformEvents
-	ScoreboardResets *ScoreboardResetDispatcher
-	HostStartup      HostStartupConfig
+	AdminOrigin         string
+	Logger              *slog.Logger
+	Templates           []CharacterTemplate
+	Rewards             *RewardQueue
+	EffectStats         func() outbox.Stats
+	PasswordReset       PasswordResetSender
+	UDPAuthority        *UDPAuthority
+	OperatorMFA         *OperatorMFA
+	Collections         []StorageCollection
+	Platforms           []PlatformConfig
+	Events              *PlatformEvents
+	ScoreboardResets    *ScoreboardResetDispatcher
+	TournamentLifecycle *TournamentLifecycleDispatcher
+	HostStartup         HostStartupConfig
 }
 
 type API struct {
-	store            *Store
-	rooms            *Rooms
-	mux              *http.ServeMux
-	origin           string
-	logger           *slog.Logger
-	templates        map[string]CharacterTemplate
-	collections      map[string]StorageCollection
-	platforms        map[string]PlatformConfig
-	login            authLimiter
-	matcher          Matchmaker
-	rewards          *RewardQueue
-	effectStats      func() outbox.Stats
-	resetSender      PasswordResetSender
-	resetRequests    chan string
-	udpAuthority     *UDPAuthority
-	operatorMFA      *OperatorMFA
-	live             *liveHub
-	events           *PlatformEvents
-	scoreboardResets *ScoreboardResetDispatcher
-	hostStartup      HostStartupConfig
-	hostResources    *hoststats.Sampler
+	store               *Store
+	rooms               *Rooms
+	mux                 *http.ServeMux
+	origin              string
+	logger              *slog.Logger
+	templates           map[string]CharacterTemplate
+	collections         map[string]StorageCollection
+	platforms           map[string]PlatformConfig
+	login               authLimiter
+	matcher             Matchmaker
+	rewards             *RewardQueue
+	effectStats         func() outbox.Stats
+	resetSender         PasswordResetSender
+	resetRequests       chan string
+	udpAuthority        *UDPAuthority
+	operatorMFA         *OperatorMFA
+	live                *liveHub
+	events              *PlatformEvents
+	scoreboardResets    *ScoreboardResetDispatcher
+	tournamentLifecycle *TournamentLifecycleDispatcher
+	hostStartup         HostStartupConfig
+	hostResources       *hoststats.Sampler
 }
 
 type httpEndpoint func(http.ResponseWriter, *http.Request) error
@@ -81,6 +83,9 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 		return nil, ErrInvalid
 	}
 	if options.ScoreboardResets != nil && options.ScoreboardResets.store != store {
+		return nil, ErrInvalid
+	}
+	if options.TournamentLifecycle != nil && options.TournamentLifecycle.store != store {
 		return nil, ErrInvalid
 	}
 	if (rooms.node.UDPIdentity != "") != (options.UDPAuthority != nil) {
@@ -104,8 +109,9 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 		operatorMFA:  options.OperatorMFA,
 		live:         newLiveHub(),
 		events:       options.Events, scoreboardResets: options.ScoreboardResets,
-		hostStartup:   options.HostStartup,
-		hostResources: hoststats.NewSampler(),
+		tournamentLifecycle: options.TournamentLifecycle,
+		hostStartup:         options.HostStartup,
+		hostResources:       hoststats.NewSampler(),
 	}
 	if api.resetSender != nil {
 		api.resetRequests = make(chan string, 64)
@@ -215,6 +221,13 @@ func (a *API) FlushRewards(ctx context.Context) error {
 func (a *API) RunScoreboardResets(ctx context.Context) {
 	if a.scoreboardResets != nil {
 		a.scoreboardResets.Run(ctx, a.logger)
+	}
+}
+
+// RunTournamentLifecycle runs trusted callbacks outside the host lease loop.
+func (a *API) RunTournamentLifecycle(ctx context.Context) {
+	if a.tournamentLifecycle != nil {
+		a.tournamentLifecycle.Run(ctx, a.logger)
 	}
 }
 

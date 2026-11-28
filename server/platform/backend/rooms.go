@@ -162,6 +162,9 @@ func NewRooms(network *netcode.Server, node Node, modes []Mode) (*Rooms, error) 
 		if err := ValidateMatchStringProperties(mode.StringProperties); err != nil {
 			return nil, err
 		}
+		if confirm := mode.Matchmaking.ConfirmationTimeout; confirm != 0 && (confirm < time.Second || confirm > 2*time.Minute) {
+			return nil, ErrInvalid
+		}
 		mode.PublicMap = slices.Clone(mode.PublicMap)
 		mode.Labels = slices.Clone(mode.Labels)
 		mode.NumericProperties = slices.Clone(mode.NumericProperties)

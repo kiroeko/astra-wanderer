@@ -142,37 +142,53 @@ func sameMatchRequest(a, b MatchRequest) bool {
 }
 
 type MatchStatus struct {
-	ID        string     `json:"id"`
-	Mode      string     `json:"mode"`
-	State     string     `json:"state"`
-	Players   int        `json:"players"`
-	ExpiresAt time.Time  `json:"expires_at"`
-	Grant     *JoinGrant `json:"grant,omitempty"`
+	ID           string             `json:"id"`
+	Mode         string             `json:"mode"`
+	State        string             `json:"state"`
+	Players      int                `json:"players"`
+	ExpiresAt    time.Time          `json:"expires_at"`
+	Grant        *JoinGrant         `json:"grant,omitempty"`
+	Confirmation *MatchConfirmation `json:"confirmation,omitempty"`
+	Failure      string             `json:"failure,omitempty"`
 }
 
 type matchData struct {
-	FormatVersion uint32         `json:"format_version"`
-	Leader        string         `json:"leader"`
-	Request       MatchRequest   `json:"request"`
-	Members       []admissionRef `json:"members"`
-	Grants        []JoinGrant    `json:"grants,omitempty"`
-	LowLevel      int            `json:"low_level"`
-	HighLevel     int            `json:"high_level"`
-	RoomPlan      *MatchRoomPlan `json:"room_plan,omitempty"`
+	FormatVersion       uint32         `json:"format_version"`
+	Leader              string         `json:"leader"`
+	Request             MatchRequest   `json:"request"`
+	Members             []admissionRef `json:"members"`
+	Grants              []JoinGrant    `json:"grants,omitempty"`
+	LowLevel            int            `json:"low_level"`
+	HighLevel           int            `json:"high_level"`
+	RoomPlan            *MatchRoomPlan `json:"room_plan,omitempty"`
+	ConfirmationFailure string         `json:"confirmation_failure,omitempty"`
+	DeclinedBy          string         `json:"confirmation_declined_by,omitempty"`
 }
 
 type matchTicket struct {
 	ID, State, Batch string
 	Created, Expires time.Time
+	ConfirmUntil     sql.NullTime
+	Confirmation     MatchConfirmation
+	confirmationOpen bool
 	Data             matchData
 }
 
 func (t *matchTicket) status(slot int) MatchStatus {
 	status := MatchStatus{ID: t.ID, Mode: t.Data.Request.Mode, State: t.State, Players: len(t.Data.Members), ExpiresAt: t.Expires}
-	if t.State == "preparing" || t.State == "allocating" {
+	switch t.State {
+	case "confirming":
+		confirmation := t.Confirmation
+		confirmation.ID, confirmation.Deadline = t.Batch, t.ConfirmUntil.Time
+		status.Confirmation = &confirmation
+	case "preparing", "allocating":
 		status.State = "queued"
-	} else if t.State == "matched" && slot >= 0 && slot < len(t.Data.Grants) {
-		status.Grant = &t.Data.Grants[slot]
+	case "matched":
+		if slot >= 0 && slot < len(t.Data.Grants) {
+			status.Grant = &t.Data.Grants[slot]
+		}
+	case "failed":
+		status.Failure = t.Data.ConfirmationFailure
 	}
 	return status
 }
@@ -371,14 +387,24 @@ func (m *Matchmaker) fill(ctx context.Context, mode string, capacity int, now ti
 	if len(chosen) == 0 {
 		return nil
 	}
-	state := "allocating"
-	if policy.OnGroupReady != nil {
-		state = "preparing"
+	state := matchAssignmentState(policy)
+	if policy.ConfirmationTimeout != 0 {
+		state = "confirming"
 	}
-	if err := m.beginBatch(ctx, chosen, state); err != nil {
+	if err := m.beginBatch(ctx, chosen, state, policy.ConfirmationTimeout); err != nil {
 		return err
 	}
+	if state == "confirming" {
+		return nil
+	}
 	return m.assign(ctx, chosen, capacity)
+}
+
+func matchAssignmentState(policy MatchPolicy) string {
+	if policy.OnGroupReady != nil {
+		return "preparing"
+	}
+	return "allocating"
 }
 
 type matchLevels struct {
@@ -577,6 +603,14 @@ func (m *Matchmaker) assign(ctx context.Context, tickets []*matchTicket, capacit
 		characters = append(characters, fresh...)
 	}
 
+	var expired bool
+	if err := m.store.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM match_tickets
+		WHERE batch_id = ? AND match_state IN ('preparing', 'allocating') AND expires_at <= UTC_TIMESTAMP(6))`, first.Batch).Scan(&expired); err != nil {
+		return err
+	}
+	if expired {
+		return m.assignmentFailed(ctx, tickets, RoomView{}, ErrNotFound)
+	}
 	if first.State == "preparing" {
 		if err := m.readyBatch(ctx, tickets); err != nil {
 			return err
@@ -695,6 +729,18 @@ func (m *Matchmaker) cancel(ctx context.Context, account, id string) error {
 		if ticket.State == "matched" || ticket.State == "allocating" {
 			return ErrConflict
 		}
+		if ticket.State == "confirming" {
+			if ticket.confirmationOpen {
+				return m.resolveConfirmation(ctx, ticket.Batch, ticket.ID, account, true)
+			}
+			if err := m.resolveConfirmation(ctx, ticket.Batch, "", "", false); err != nil {
+				return err
+			}
+			ticket, _, err = m.activeTicket(ctx, account, true)
+			if err != nil || ticket == nil {
+				return err
+			}
+		}
 		_, err = InTx(ctx, m.store, func(tx *sql.Tx) (struct{}, error) {
 			if ticket.State == "preparing" {
 				if err := requeueUnallocatedPeers(ctx, tx, ticket); err != nil {
@@ -719,7 +765,7 @@ func (m *Matchmaker) withEditableParty(ctx context.Context, id string, edit func
 		}
 		var allocating int
 		if err := m.store.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM match_tickets WHERE party_id = ?
-			AND match_state IN ('preparing', 'allocating')`, id).
+			AND match_state IN ('confirming', 'preparing', 'allocating')`, id).
 			Scan(&allocating); err != nil {
 			return err
 		}

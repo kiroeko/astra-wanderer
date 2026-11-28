@@ -18,7 +18,10 @@ public sealed record BackendPartyJoinResult(string State, BackendParty? Party, B
 public sealed record BackendMatch(string State, BackendGrant? Grant)
 {
     public string? Id { get; init; }
+    public BackendMatchConfirmation? Confirmation { get; init; }
+    public string? Failure { get; init; }
 }
+public sealed record BackendMatchConfirmation(string Id, DateTimeOffset Deadline, int Players, int Accepted, bool Confirmed);
 public sealed record BackendNumericRange(double? Min = null, double? Max = null);
 public sealed record BackendMatchOptions(string Region = "", int MinPlayers = 0, int MaxLevelGap = 0)
 {
@@ -127,6 +130,11 @@ public sealed partial class BackendClient
 
     public Task<BackendMatch> CurrentMatchAsync(CancellationToken stop = default) =>
         AuthorizedAsync<BackendMatch>(HttpMethod.Get, "v1/matchmaking/current", null, stop);
+
+    public Task<BackendMatch> DecideMatchConfirmationAsync(string ticket, string confirmation, bool accept, CancellationToken stop = default) =>
+        AuthorizedAsync<BackendMatch>(HttpMethod.Post,
+            $"v1/matchmaking/tickets/{Uri.EscapeDataString(ticket)}/confirmations/{Uri.EscapeDataString(confirmation)}",
+            new { Accept = accept }, stop);
 
     public async Task CancelMatchAsync(CancellationToken stop = default) =>
         await AuthorizedAsync<object>(HttpMethod.Delete, "v1/matchmaking/current", null, stop);

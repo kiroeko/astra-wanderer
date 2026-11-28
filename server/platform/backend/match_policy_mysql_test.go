@@ -51,6 +51,28 @@ func flushMatchRetry(t *testing.T, ctx context.Context, store *Store, batch stri
 	}
 }
 
+func expectMatchTick(t *testing.T, ctx context.Context, matcher *Matchmaker, want error) {
+	t.Helper()
+	retry := time.NewTicker(5 * time.Millisecond)
+	defer retry.Stop()
+	for {
+		err := matcher.Tick(ctx)
+		if errors.Is(err, want) {
+			return
+		}
+		if err != nil {
+			t.Fatalf("want matcher tick error %v, got %v", want, err)
+		}
+		// Another test package can hold the database's advisory lock.
+		// A nonblocking Tick with no lock is allowed to return nil.
+		select {
+		case <-ctx.Done():
+			t.Fatalf("waiting for matcher tick error %v: %v", want, ctx.Err())
+		case <-retry.C:
+		}
+	}
+}
+
 func TestMySQLMatchPolicyAcrossHosts(t *testing.T) {
 	store := testStore(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
@@ -106,9 +128,7 @@ func TestMySQLMatchPolicyAcrossHosts(t *testing.T) {
 		entryRooms.node.ID, workerRooms.node.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := worker.Config.Handler.(*API).matcher.Tick(ctx); !errors.Is(err, netcode.ErrRoomLocked) {
-		t.Fatalf("wanted temporary room allocation failure: %v", err)
-	}
+	expectMatchTick(t, ctx, &worker.Config.Handler.(*API).matcher, netcode.ErrRoomLocked)
 	committed := loadMatchPolicyTicket(t, ctx, entry, anchor)
 	if committed.State != "allocating" || committed.Batch != pending.Batch || committed.Data.RoomPlan == nil ||
 		committed.Data.RoomPlan.RoomName != "Policy arena" || calls.Load() != 2 {
@@ -138,6 +158,12 @@ func TestMySQLMatchPolicyAcrossHosts(t *testing.T) {
 		if err := <-outcomes; err != nil {
 			t.Fatal(err)
 		}
+	}
+	workerMatcher := &worker.Config.Handler.(*API).matcher
+	if err := workerMatcher.coordinate(ctx, 1, func() error {
+		return workerMatcher.resumeBatch(ctx, ModeView{Key: mode, Capacity: 2})
+	}); err != nil {
+		t.Fatal(err)
 	}
 	left := submitMatchPolicy(t, ctx, entry, anchor, request(anchorCharacter, "new"))
 	right := submitMatchPolicy(t, ctx, worker, peer, request(peerCharacter, "new"))
@@ -241,9 +267,7 @@ func TestMySQLMatchPolicyPanicDoesNotBlockStockMode(t *testing.T) {
 	if _, err := store.db.ExecContext(ctx, `UPDATE match_tickets SET created_at = UTC_TIMESTAMP(6) - INTERVAL 9 SECOND WHERE id = ?`, stock.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := worker.Config.Handler.(*API).matcher.Tick(ctx); !errors.Is(err, errMatchPolicyPanic) {
-		t.Fatalf("policy panic was not isolated and reported: %v", err)
-	}
+	expectMatchTick(t, ctx, &worker.Config.Handler.(*API).matcher, errMatchPolicyPanic)
 	var status MatchStatus
 	roomTestRequest(t, ctx, entry, http.MethodGet, "/v1/matchmaking/current", player.AccessToken,
 		"", http.StatusOK, &status)

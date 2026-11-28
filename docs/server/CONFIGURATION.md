@@ -117,6 +117,8 @@ Steam 的 `app_id` 填应用编号，`products` 接受以商品编号为键的 J
 
 `matchmaking_string_properties` 按模式声明一个属性名到枚举值数组的字典。例如 `"matchmaking_string_properties":{"arena":{"role":["healer","fighter","scout"],"locale":[]}}`。空数组允许任意合法值。每个模式最多声明 8 个属性，每个枚举最多声明 16 个不同值。属性名最多 24 个字符，接受小写 ASCII 字母、数字、下划线、连字符和点。值最多 48 个字符，可使用相同字符以及大写 ASCII 字母。所有承担同一模式的宿主应部署相同声明。[匹配请求](BACKEND.md#匹配经济与社交)
 
+`matchmaking_confirmation_seconds` 按模式设置自动匹配的确认时长。例如 `"matchmaking_confirmation_seconds":{"arena":15}`。1 至 120 秒要求每位玩家在分配席位前确认，缺省和 0 保留立即分配。客户端可使用确认 API 处理接受、拒绝和过期状态。[匹配确认](MATCHMAKING.md#匹配确认)
+
 ## 运行时设置
 
 打开 React 运营台的「运营配置」。其中「服务器运行设置」列出集群当前值、范围、默认值和作用时机，可直接调整匹配队列容量及新票据有效期，并进入当前节点的房间准入管理。节点排空沿用顶栏的节点选择与排空操作。「业务配置版本」提供定时和账号灰度发布。[运营台](../admin/README.md)
@@ -127,3 +129,13 @@ Steam 的 `app_id` 填应用编号，`products` 接受以商品编号为键的 J
 | --- | --- | --- |
 | `matchmaking.queue_limit` | 默认 1024 组，范围 0 至 1024 | 新申请进入队列时，0 表示暂停接单。 |
 | `matchmaking.ticket_seconds` | 默认 180 秒，范围 10 至 3600 | 计算新票据的过期时间时。 |
+
+## 玩法配置发布
+
+玩法通过 `Store.RegisterConfig(ctx, backend.ConfigDefinition{…})` 登记配置键、JSON Schema 和可选的完整默认值。默认使用 JSON Schema 2020-12，定义可引用自身片段和内置的元 schema。发布值与默认值沿用配置对象的大小限制，并使用 MySQL JSON 支持的数值范围。所有宿主读同一库时使用同一份登记。重复登记相同定义成功，同名不同定义会报冲突。要改变已登记键的结构，请使用新键。
+
+运营在「运营配置」选择已注册键即可查看字段要求和默认值。简单对象可逐字段输入，复杂结构可直接编辑 JSON。服务端校验发布内容及 MySQL 存储后的值，错误会指出字段。通过后才写入发布历史和审计。未注册的键继续接受通用 JSON 对象。
+
+玩家从 `GET /v1/configs/{key}` 读取适用的发布。玩法可调用 `Store.ReadConfig`，或在已有数据库事务内使用 `Store.ReadConfigTx`。发布按账号灰度和生效时间选取。选中的发布缺失或不符合当前契约时返回默认值，响应带 `"default":true` 和空发布 ID。没有默认值时返回 404。运营台的 `GET /v1/admin/config-definitions` 需 `configs.read`，返回登记的规则和默认值。
+
+共耕农场已登记 `farm-harvest`。默认值为 `{"turnip_quantity":1}`，可发布 1 至 20 的整数。服务端在成功采收、写入库存和收据的同一个事务中取该账号的有效值。重复请求返回原收据。模拟频率仍由启动 JSON 决定。[验证用例](../../server/platform/backend/config_contracts_mysql_test.go) · [双宿主与客户端联测](../../server/scripts/test_mysql.py)

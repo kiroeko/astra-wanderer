@@ -15,8 +15,8 @@
 | `RegisterMatchmakerOverride` | 缺失 | 模式可声明匹配属性。验收模式能替换候选比较策略，拒绝非法组合，超时后保留有效票据。 |
 | `RegisterMatchmakerProcessor` | 缺失 | 验收自定义匹配处理能产生多组不相交的结果，并有模式隔离、限时、候选上限与公平性数据。 |
 | `RegisterMatch` | 已有 | [backend.Mode][rooms] 和 [netcode.World][world] 用 Go 注册编译期玩法。验收至少两模式在宿主内各自使用所属的世界工厂。 |
-| `RegisterTournamentEnd` | 部分 | [赛事结算][tournament] 内建冠军奖励。需为玩法提供截止后可重试的回调，明确回调会看到的快照及同一结果的幂等身份。 |
-| `RegisterTournamentReset` | 缺失 | 赛事目前为固定的单次窗口。需验过渡到新窗口、错过排程时补跑、切换时旧窗口结算顺序。 |
+| `RegisterTournamentEnd` | 等价 | 赛事结束后，可由受信 Go 回调读取结算结果及最终排名。回调使用稳定操作 ID，处理效果与投递确认可在同一事务提交。双宿主验证失败重试和恢复接手。[赛事结算][tournament] |
+| `RegisterTournamentReset` | 等价 | Astra 为周期赛事创建各自独立的实例。监听新一期开放边界可初始化该场状态，旧实例继续按各自的赛程结算。停机跨过多次边界后，可补发开放和结束回调。[赛事结算][tournament] |
 | `RegisterLeaderboardReset` | 缺失 | [胜场榜][leaderboard] 按指定赛季查询。验收周期边界自动切换、重试不会重复记一次重置。 |
 | `RegisterPurchaseNotificationApple`、`RegisterIAPPurchaseNotification`、`RegisterPurchaseNotificationGoogle` | 按需 | 按商店接入。验收购买事件带原始交易引用，重复通知只交付一次权益，后到的旧状态有明确处理。 |
 | `RegisterSubscriptionNotificationApple`、`RegisterIAPSubscriptionNotification`、`RegisterSubscriptionNotificationGoogle` | 按需 | 订阅生命周期独立于一次性购买。验收续期、过期、退款/撤销以及重复回调产生一致的最终权益。 |

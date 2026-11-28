@@ -305,18 +305,21 @@ CREATE TABLE IF NOT EXISTS match_tickets (
     created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
     expires_at DATETIME(6) NOT NULL,
     retry_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    confirm_until DATETIME(6) NULL,
     INDEX match_queue (match_state, mode_key, created_at, id),
     INDEX match_batch (batch_id, match_state),
     INDEX match_party (party_id, match_state),
     INDEX match_expiry (expires_at),
     INDEX match_retry (match_state, retry_at),
-    CHECK (match_state IN ('queued', 'preparing', 'allocating', 'matched', 'failed'))
+    INDEX match_confirm_deadline (match_state, confirm_until, batch_id),
+    CHECK (match_state IN ('queued', 'confirming', 'preparing', 'allocating', 'matched', 'failed'))
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS match_ticket_members (
     account_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
     ticket_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     slot TINYINT UNSIGNED NOT NULL,
+    confirmed_at DATETIME(6) NULL,
     UNIQUE KEY match_ticket_slot (ticket_id, slot),
     FOREIGN KEY (ticket_id) REFERENCES match_tickets(id) ON DELETE CASCADE,
     FOREIGN KEY (account_id) REFERENCES accounts(id),
@@ -598,6 +601,7 @@ CREATE TABLE IF NOT EXISTS tournaments (
     max_entrants INT UNSIGNED NOT NULL DEFAULT 0,
     max_attempts INT UNSIGNED NOT NULL DEFAULT 0,
     entrant_count BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    open_event_queued BOOLEAN NOT NULL DEFAULT FALSE,
     reward_gold BIGINT NOT NULL,
     reward_item VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     reward_qty BIGINT NOT NULL,
@@ -609,6 +613,7 @@ CREATE TABLE IF NOT EXISTS tournaments (
     UNIQUE KEY tournament_series_start (series_id, starts_at),
     INDEX tournament_mode (mode_key, starts_at, ends_at),
     INDEX tournament_settlement (settled_at, ends_at),
+    INDEX tournament_open_schedule (open_event_queued, starts_at, id),
     FOREIGN KEY (winner_id) REFERENCES characters(id),
     FOREIGN KEY (series_id) REFERENCES tournament_series(id),
     CHECK (starts_at < ends_at),
@@ -640,6 +645,34 @@ CREATE TABLE IF NOT EXISTS tournament_entry_operations (
     extra_attempts INT UNSIGNED NOT NULL,
     PRIMARY KEY (tournament_id, character_id, request_key),
     FOREIGN KEY (tournament_id, character_id) REFERENCES tournament_entries(tournament_id, character_id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS tournament_lifecycle_listeners (
+    listener_key VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+    registered_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    INDEX tournament_listener_boundary (registered_at, listener_key)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS tournament_lifecycle_deliveries (
+    tournament_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    listener_key VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    phase ENUM('open', 'end') NOT NULL,
+    next_at DATETIME(6) NOT NULL,
+    completed_at DATETIME(6) NULL,
+    PRIMARY KEY (tournament_id, listener_key, phase),
+    INDEX tournament_lifecycle_due (listener_key, completed_at, next_at, tournament_id),
+    FOREIGN KEY (tournament_id) REFERENCES tournaments(id) ON DELETE CASCADE,
+    FOREIGN KEY (listener_key) REFERENCES tournament_lifecycle_listeners(listener_key)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS config_contracts (
+    config_key VARCHAR(48) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+    definition_hash BINARY(32) NULL,
+    schema_data MEDIUMTEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NULL,
+    default_data TEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NULL,
+    CHECK ((definition_hash IS NULL AND schema_data IS NULL AND default_data IS NULL)
+        OR (definition_hash IS NOT NULL AND schema_data IS NOT NULL AND JSON_TYPE(schema_data) = 'OBJECT'
+            AND (default_data IS NULL OR JSON_TYPE(default_data) = 'OBJECT')))
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS config_releases (

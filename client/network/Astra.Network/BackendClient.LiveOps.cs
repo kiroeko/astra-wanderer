@@ -11,7 +11,7 @@ public sealed record BackendTournamentRank(string CharacterId, string Name, ulon
     ulong AttemptsUsed, ulong MaxAttempts, uint ExtraAttempts);
 public sealed record BackendTournamentEntry(string CharacterId, DateTimeOffset JoinedAt, ulong Wins,
     ulong AttemptsUsed, ulong MaxAttempts, uint ExtraAttempts);
-public sealed record BackendConfig(string Id, string Key, DateTimeOffset EffectiveAt, int RolloutPercent, uint FormatVersion, JsonElement Value);
+public sealed record BackendConfig(string Id, string Key, DateTimeOffset EffectiveAt, int RolloutPercent, uint FormatVersion, JsonElement Value, bool Default = false);
 
 public sealed partial class BackendClient
 {

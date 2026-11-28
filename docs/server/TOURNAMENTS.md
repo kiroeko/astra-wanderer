@@ -47,4 +47,28 @@
 | `POST /v1/admin/tournaments/series` | 运营创建周期，需 `tournaments.write`。 | |
 | `GET /v1/admin/tournaments/series/{key}/instances` | 运营查周期历史，需 `tournaments.read`。 | |
 
-赛事专用的开放与结束回调仍待实现。通用分数榜的重置回调在 [排行榜文档](LEADERBOARDS.md) 说明。
+## 开放和结束回调
+
+业务层可通过 `Store.RegisterTournamentLifecycleListener(ctx, listenerKey)` 登记受信 Go 回调。监听器覆盖单次和周期赛事，从首次登记时刻开始接收边界。多个用途可以使用不同的监听键。同一监听键在所有参与宿主上应对应相同的处理逻辑。重复登记保留初次生效时间和已完成的投递。
+
+```go
+const listenerKey = "tournament-analytics"
+if err := store.RegisterTournamentLifecycleListener(ctx, listenerKey); err != nil {
+    return err
+}
+lifecycle, err := backend.NewTournamentLifecycleDispatcher(store, map[string]backend.TournamentLifecycleHandler{
+    listenerKey: recordTournamentLifecycle,
+})
+if err != nil {
+    return err
+}
+options.TournamentLifecycle = lifecycle
+```
+
+`recordTournamentLifecycle` 接收 `ctx`、MySQL `tx` 和 `TournamentLifecycleEvent`。`TournamentOpened` 的 `Boundary` 是计划开始时刻，`TournamentEnded` 的 `Boundary` 是计划结束时刻。回调一并取得实例 ID、奖励和限制等赛程参数。周期赛事会附带定义和仍在计划内的下一场开始时刻。结束事件在权威结果、冠军和奖励完成结算后可投递，并附带 `Final`。在回调事务中可用 `event.TopEntries(ctx, tx, limit)` 查询最终排名。
+
+同一监听器的同一期赛事先投递开放，再投递结束。若监听登记发生在开放以后，该期只投递结束事件。结算时会补建停机期间遗漏的开放事件。`OperationID` 根据实例、监听键和阶段稳定生成。回调效果与投递确认使用同一个 MySQL 事务提交，主机中断后可以由其他宿主接手，未提交的回调代码可能重跑。需要发送外部消息时，请在回调事务内写入待投递记录，再由独立发送器处理。
+
+通用宿主在独立循环执行回调。自建宿主可运行 `lifecycle.Run(ctx, logger)` 或按需调用 `lifecycle.Dispatch(ctx, limit)`。默认每秒唤醒，单批预算 2 秒且最多 32 项，单次回调事务预算 1 秒。失败的投递在 5 秒后重试。开放回调使用独立的投递锁，赛事报名、房间模拟和冠军结算各自推进。 [赛事生命周期实现](../../server/platform/backend/tournaments_lifecycle.go) · [Nakama 赛事结束与重置通知参考](https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/leaderboard_scheduler.go#L287)
+
+通用分数榜的重置回调见 [排行榜文档](LEADERBOARDS.md)。

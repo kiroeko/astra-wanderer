@@ -191,4 +191,14 @@ func (a *API) registerPartyRoutes() {
 	a.Protect("DELETE /v1/matchmaking/tickets/{ticket}", func(w http.ResponseWriter, r *http.Request, user Identity) error {
 		return emptyResponse(w, a.matcher.CancelTicket(r.Context(), user.ID, r.PathValue("ticket")))
 	})
+	a.Protect("POST /v1/matchmaking/tickets/{ticket}/confirmations/{confirmation}", func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		var body struct {
+			Accept *bool `json:"accept"`
+		}
+		if err := ReadJSON(w, r, &body); err != nil || body.Accept == nil {
+			return ErrInvalid
+		}
+		result, err := a.matcher.DecideConfirmation(r.Context(), user.ID, r.PathValue("ticket"), r.PathValue("confirmation"), *body.Accept)
+		return Respond(w, result, err)
+	})
 }

@@ -126,6 +126,13 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 			r.request_key, r.payload_hash, r.response_data FROM scoreboards b LEFT JOIN scoreboard_entries e ON e.board_id = b.id
 			LEFT JOIN scoreboard_requests r ON r.board_id = b.id LIMIT 0`},
 		{"scoreboard reset listeners", `SELECT board_id, listener_key, next_window_id, next_at FROM scoreboard_reset_listeners LIMIT 0`},
+		{"game config contracts", `SELECT config_key, definition_hash, schema_data, default_data FROM config_contracts LIMIT 0`},
+		{"match confirmation", `SELECT t.confirm_until, m.confirmed_at FROM match_tickets t
+			LEFT JOIN match_ticket_members m ON m.ticket_id = t.id LIMIT 0`},
+		{"tournament lifecycle", `SELECT t.open_event_queued, l.listener_key, l.registered_at,
+			d.tournament_id, d.listener_key, d.phase, d.next_at, d.completed_at FROM tournaments t
+			LEFT JOIN tournament_lifecycle_deliveries d ON d.tournament_id = t.id
+			LEFT JOIN tournament_lifecycle_listeners l ON l.listener_key = d.listener_key LIMIT 0`},
 		{"tournament series", `SELECT s.id, s.series_key, s.mode_key, s.name, s.starts_at, s.ends_at, s.duration_seconds,
 			s.reset_seconds, s.reset_offset_seconds, s.reset_cron, s.reward_gold, s.reward_item, s.reward_qty, s.next_starts_at, s.last_scan_at,
 			s.max_entrants, s.max_attempts, t.series_id, t.one_off_name, t.max_entrants, t.max_attempts, t.entrant_count

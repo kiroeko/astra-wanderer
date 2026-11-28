@@ -93,6 +93,10 @@
       "locale": []
     }
   },
+  "matchmaking_confirmation_seconds": {
+    "arena": 0,
+    "expedition": 0
+  },
   "storage_indexes": {
     "preferences": [{ "name": "volume", "path": "audio.volume", "kind": "number" }],
     "profile": [{ "name": "title", "path": "title", "kind": "string" }]

@@ -23,30 +23,48 @@ const messages = {
 };
 
 class ApiError extends Error {
-  constructor(status, code) {
-    super(messages[code] || '运营接口暂时不可用，请检查服务状态。');
+  constructor(status, code, detail) {
+    super(detail || messages[code] || '运营接口暂时不可用，请检查服务状态。');
     this.status = status;
     this.code = code;
   }
 }
 
-async function send(path, { token, method = 'GET', body, requestKey } = {}) {
+function configDefinitions(text) {
+  const definitions = JSON.parse(text);
+  // Keep the server's numeric literals when copying a default into the JSON editor.
+  // Older browsers can still author JSON without pre-filling a rounded number.
+  if (typeof JSON.rawJSON !== 'function') return definitions;
+  const exact = JSON.parse(text, (_key, value, context) =>
+    typeof value === 'number' ? JSON.rawJSON(context.source) : value);
+  return definitions.map((item, i) => ({ ...item,
+    defaultJSON: JSON.stringify(exact[i].default_value, null, 2),
+    schemaJSON: JSON.stringify(exact[i].schema, null, 2),
+  }));
+}
+
+async function send(path, { token, method = 'GET', body, rawBody, requestKey } = {}) {
   const headers = { Accept: 'application/json' };
   if (token) headers.Authorization = `Bearer ${token}`;
-  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  if (body !== undefined || rawBody !== undefined) headers['Content-Type'] = 'application/json';
   if (requestKey) headers['Idempotency-Key'] = requestKey;
   let result;
   try {
     result = await fetch(endpoint + path, {
-      method, headers, body: body === undefined ? undefined : JSON.stringify(body),
+      method, headers, body: rawBody ?? JSON.stringify(body),
       cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(9000),
     });
   } catch {
     throw new Error('无法连接运营服务，请检查 Go 服务和 API 地址。');
   }
   if (result.status === 204) return null;
+  if (result.ok && path === '/v1/admin/config-definitions') return configDefinitions(await result.text());
   const data = await result.json().catch(() => null);
-  if (!result.ok || data === null) throw new ApiError(result.status, data?.code);
+  if (!result.ok || data === null) {
+    const detail = path === '/v1/admin/configs' && method === 'POST' && data?.code === 'invalid' &&
+      typeof data.message === 'string' ? data.message : undefined;
+    throw new ApiError(result.status, data?.code, detail);
+  }
   return data;
 }
 

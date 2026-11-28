@@ -185,6 +185,7 @@ def check_cluster(directory: Path, native: Path, env: dict[str, str], godot: Pat
             check_operator_routing(lobby, worker, operator_email, operator_password)
     check_gameplay_rules(exe, native, directory, env)
     check_queue_recovery(exe, native, directory, env)
+    check_match_confirmation(exe, native, directory, env)
     check_world_recovery(exe, native, directory, env)
     recordings = sorted((directory / "journals").glob("*.jsonl"), key=lambda path: path.stat().st_size, reverse=True)
     for recording in recordings:
@@ -411,13 +412,24 @@ def check_queue_recovery(exe: Path, native: Path, directory: Path, env: dict[str
     print("Queue and separate grants survived an abrupt entry-node stop.")
 
 
+def check_match_confirmation(exe: Path, native: Path, directory: Path, env: dict[str, str]) -> None:
+    config = directory / "match-confirmation.json"
+    config.write_text(json.dumps({"format_version": 1, "matchmaking_confirmation_seconds": {"arena": 15}}),
+                      encoding="utf-8")
+    settings = dict(env, ASTRA_CONFIG=str(config))
+    with game_host(exe, native, directory, settings, "confirm-entry") as entry:
+        with game_host(exe, native, directory, settings, "confirm-worker") as worker:
+            subprocess.run(["dotnet", env["ASTRA_CLIENT_TEST_DLL"], "match-confirmation", entry, worker],
+                           check=True, timeout=18)
+
+
 def check_world_recovery(exe: Path, native: Path, directory: Path, env: dict[str, str]) -> None:
     checkpoint = directory / "farm-test.json"
     client = ["dotnet", env["ASTRA_CLIENT_TEST_DLL"]]
     with game_host(exe, native, directory, env, "farm-survivor") as survivor:
         with game_host(exe, native, directory, env, "farm-before-stop") as original:
             subprocess.run([*client, "farm-plant", survivor, original, checkpoint], check=True, timeout=22)
-        subprocess.run([*client, "farm-restore", survivor, checkpoint], check=True, timeout=35)
+        subprocess.run([*client, "farm-restore", survivor, checkpoint, "4"], check=True, timeout=35)
 
 
 def check_godot(executable: Path, origin: str, native: Path, env: dict[str, str], admin_email: str, admin_password: str) -> None:
@@ -580,10 +592,57 @@ def check_operator_configs(entry, host, operator):
     for origin in (entry, host):
         if request(origin, "/v1/configs/festival", token=player) != expected:
             raise RuntimeError("the effective or audience-specific version changed between nodes")
-    if len([row for row in request(host, "/v1/admin/audit", token=operator) if row["action"] == "publish_config"]) != 3:
+    if len([row for row in request(host, "/v1/admin/audit", token=operator)
+            if row["action"] == "publish_config" and row["target"] == base["key"]]) != 3:
         raise RuntimeError("version retries should produce only one audit event")
     print("Scheduled configuration, stable rollout and operator audit verified.")
+    check_config_contracts(entry, host, operator, player, character["account_id"])
     check_runtime_settings(entry, host, operator, player, character["id"])
+
+
+def check_config_contracts(entry, host, operator, player, account):
+    definitions_path = "/v1/admin/config-definitions"
+    path = "/v1/admin/configs"
+    key = "farm-harvest"
+    read_path = f"/v1/configs/{key}"
+    expect_http(403, lambda: request(entry, definitions_path, token=player))
+    definitions = request(entry, definitions_path, token=operator)
+    if definitions != request(host, definitions_path, token=operator):
+        raise RuntimeError("configuration contracts differ between nodes")
+    farm = next(row for row in definitions if row["key"] == key)
+    if farm["default_value"] != {"turnip_quantity": 1} or farm["schema"]["properties"]["turnip_quantity"]["maximum"] != 20:
+        raise RuntimeError("the registered farm contract did not expose its constraints and default")
+    for origin in (entry, host):
+        result = request(origin, read_path, token=player)
+        if not result["default"] or result["id"] or result["value"] != farm["default_value"]:
+            raise RuntimeError("farm readers did not resolve the registered default before publication")
+
+    base = {"key": key, "effective_at": "2020-01-01T00:00:00Z", "rollout_percent": 100}
+    before = request(entry, path, token=operator)
+    for index, invalid in enumerate(({}, {"turnip_quantity": "3"}, {"turnip_quantity": 21},
+                                      {"turnip_quantity": 3, "unknown": 0})):
+        try:
+            request(host, path, dict(base, value=invalid), operator, request_key=f"farm-invalid-{index}")
+        except HTTPError as error:
+            detail = json.load(error)["message"]
+            if error.code != 400 or ("unknown" if index == 3 else "turnip_quantity") not in detail:
+                raise RuntimeError(f"typed publish omitted the exact invalid field: {detail}") from error
+        else:
+            raise RuntimeError("typed publish accepted a value outside the contract")
+    if request(host, path, token=operator) != before:
+        raise RuntimeError("a rejected config changed the release history")
+    first = request(entry, path, dict(base, value={"turnip_quantity": 3}), operator, request_key="farm-invalid-0")
+    rollout = request(host, path, dict(base, value={"turnip_quantity": 5}, effective_at="2021-01-01T00:00:00Z",
+                                     rollout_percent=50), operator, request_key="farm-rollout")
+    request(host, path, dict(base, value={"turnip_quantity": 20}, effective_at="2099-01-01T00:00:00Z"),
+            operator, request_key="farm-future")
+    bucket = int.from_bytes(hashlib.sha256(f"{key}:{account}".encode()).digest()[:8], "big") % 100
+    for origin in (entry, host):
+        if request(origin, read_path, token=player) != (rollout if bucket < 50 else first):
+            raise RuntimeError("the typed release selected a different cohort on another host")
+    request(host, path, dict(base, value={"turnip_quantity": 4}, effective_at="2022-01-01T00:00:00Z"),
+            operator, request_key="farm-playtest")
+    print("Cross-host gameplay contract, field errors, default and stable scheduled rollout verified.")
 
 
 def check_runtime_settings(entry, host, operator, player, character):

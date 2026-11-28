@@ -5,6 +5,7 @@ import {
   MessageSquare, RefreshCw, Search, Server, ShieldCheck, SlidersHorizontal, Trophy, Users, X,
 } from 'lucide-react';
 import { useOperatorSession } from './api.js';
+import { ConfigReleaseEditor } from './ConfigReleaseEditor.jsx';
 import './style.css';
 
 const navigation = [
@@ -473,35 +474,13 @@ function RuntimeSettings({ settings, action, writable, openRooms }) {
   </Card>;
 }
 
-function ConfigReleases({ releases, writable, action }) {
-  const [error, setError] = useState('');
-  function publish(event) {
-    event.preventDefault();
-    const fields = new FormData(event.currentTarget);
-    let value;
-    try { value = JSON.parse(String(fields.get('value'))); }
-    catch { setError('配置需要有效的 JSON 对象。'); return; }
-    if (!value || typeof value !== 'object' || Array.isArray(value)) {
-      setError('配置需要有效的 JSON 对象。');
-      return;
-    }
-    setError('');
-    const key = String(fields.get('key')).trim();
-    const time = String(fields.get('effective'));
-    const rollout_percent = Number(fields.get('rollout'));
-    action({ title: '发布配置', target: `${key} · ${rollout_percent}%`, path: '/v1/admin/configs', method: 'POST',
-      requestKey: crypto.randomUUID(), body: { key, effective_at: time ? new Date(time).toISOString() : null, rollout_percent, value } });
-  }
+function ConfigReleases({ releases, definitions, writable, action }) {
   return <><Card title="业务配置版本"><Table headers={['配置键', '版本', '生效时间', '玩家比例', '内容']} rows={releases.map((release) =>
     <tr key={release.id}><td>{release.key}</td><td className="mono">{release.id}</td><td>{formatTime(release.effective_at)}</td>
       <td>{release.rollout_percent}%</td><td className="message-body">{JSON.stringify(release.value)}</td></tr>)} /></Card>
-    {writable && <Card title="发布业务配置"><form className="season-form" onSubmit={publish}>
-      <label>配置键<input name="key" maxLength="48" pattern="[A-Za-z0-9_.\u002d]+" required /></label>
-      <label>生效时间<input name="effective" type="datetime-local" /></label>
-      <label>玩家比例 (%)<input name="rollout" type="number" min="1" max="100" defaultValue="100" required /></label>
-      <label>JSON 配置<textarea name="value" rows="3" defaultValue="{}" required /></label>
-      <button className="primary">发布配置</button>{error && <span role="alert">{error}</span>}
-    </form></Card>}</>;
+    <Card title={writable ? '发布业务配置' : '已注册业务配置'}>
+      <ConfigReleaseEditor definitions={definitions} writable={writable} action={action} />
+    </Card></>;
 }
 
 function useNodeView(api, path, interval = 0) {
@@ -836,6 +815,7 @@ function Console({ session, logout, api }) {
   const [events, setEvents] = useState([]);
   const [seasons, setSeasons] = useState([]);
   const [releases, setReleases] = useState([]);
+  const [configDefinitions, setConfigDefinitions] = useState([]);
   const [runtimeSettings, setRuntimeSettings] = useState({});
   const [tournaments, setTournaments] = useState([]);
   const [tournamentSeries, setTournamentSeries] = useState([]);
@@ -893,11 +873,13 @@ function Console({ session, logout, api }) {
       if (active === 'seasons' || active === 'tournaments') setModes(await api('/v1/admin/modes'));
       if (active === 'seasons') setSeasons(await api(`/v1/admin/seasons/${encoded(mode)}`));
       if (active === 'configs') {
-        const [releases, settings] = await Promise.all([
+        const [releases, definitions, settings] = await Promise.all([
           granted('configs.read') ? api('/v1/admin/configs') : [],
+          granted('configs.read') ? api('/v1/admin/config-definitions') : [],
           granted('runtime.read') ? api('/v1/admin/runtime-settings') : {},
         ]);
         setReleases(releases);
+        setConfigDefinitions(definitions);
         setRuntimeSettings(settings);
       }
       if (active === 'tournaments') {
@@ -927,7 +909,7 @@ function Console({ session, logout, api }) {
     setConfirmationError('');
     try {
       const receipt = await api(confirmation.path, {
-        method: confirmation.method, body: confirmation.body, requestKey: confirmation.requestKey,
+        method: confirmation.method, body: confirmation.body, rawBody: confirmation.rawBody, requestKey: confirmation.requestKey,
       });
       if (confirmation.showResetCode) setOperatorCode({ ...receipt, title: '运营密码重置码' });
       if (confirmation.showInvitationCode) setOperatorCode({ code: receipt.code, expires_at: receipt.invitation.expires_at, title: '运营邀请码' });
@@ -999,7 +981,7 @@ function Console({ session, logout, api }) {
         {tab === 'configs' && <>
           {can('runtime.read') && <RuntimeSettings settings={runtimeSettings} writable={can('runtime.write')} action={openConfirmation}
             openRooms={can('rooms.read') ? () => setTab('rooms') : null} />}
-          {can('configs.read') && <ConfigReleases releases={releases} writable={can('configs.write')} action={openConfirmation} />}
+          {can('configs.read') && <ConfigReleases releases={releases} definitions={configDefinitions} writable={can('configs.write')} action={openConfirmation} />}
         </>}
         {tab === 'tournaments' && <Tournaments tournaments={tournaments} series={tournamentSeries} modes={modes} writable={can('tournaments.write')}
           action={openConfirmation} api={api} />}

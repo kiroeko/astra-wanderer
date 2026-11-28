@@ -787,10 +787,12 @@ if (args.Length == 4 && args[0] == "expedition-profile")
     await ExpeditionSoak.RunAsync(args[1], args[2], int.Parse(args[3]), profile: true);
 if (args.Length == 4 && args[0] == "farm-plant")
     await FarmChecks.PlantAsync(args[1], args[2], args[3]);
-if (args.Length == 3 && args[0] == "farm-restore")
-    await FarmChecks.RestoreAsync(args[1], args[2]);
+if (args.Length == 4 && args[0] == "farm-restore")
+    await FarmChecks.RestoreAsync(args[1], args[2], long.Parse(args[3], System.Globalization.CultureInfo.InvariantCulture));
 if (args.Length == 3 && args[0] == "live")
     await LiveChecks.RunAsync(args[1], args[2]);
+if (args.Length == 3 && args[0] == "match-confirmation")
+    await MatchConfirmationChecks.RunAsync(args[1], args[2]);
 if (args.Length == 2 && args[0] == "gameplay-config")
     await GameplayRuleChecks.RunAsync(args[1]);
 if (args.Length == 8 && args[0] == "scoreboard-window")

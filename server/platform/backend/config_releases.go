@@ -7,6 +7,8 @@ import (
 	"database/sql"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"time"
 )
@@ -18,6 +20,7 @@ type ConfigRelease struct {
 	RolloutPercent int             `json:"rollout_percent"`
 	FormatVersion  uint32          `json:"format_version"`
 	Value          json.RawMessage `json:"value"`
+	Default        bool            `json:"default,omitempty"`
 }
 
 type configPublish struct {
@@ -46,15 +49,40 @@ func scanConfig(row rowScanner, extra ...any) (ConfigRelease, error) {
 	return config, nil
 }
 
-func (s *Store) activeConfig(ctx context.Context, account, key string) (ConfigRelease, error) {
-	if !ValidKey(key, 48) {
+// ReadConfig resolves an account's currently effective release or the
+// registered default.
+func (s *Store) ReadConfig(ctx context.Context, account, key string) (ConfigRelease, error) {
+	return s.resolveConfig(ctx, s.db, account, key)
+}
+
+// ReadConfigTx uses the connection already held for a gameplay transaction.
+func (s *Store) ReadConfigTx(ctx context.Context, tx *sql.Tx, account, key string) (ConfigRelease, error) {
+	if tx == nil {
 		return ConfigRelease{}, ErrInvalid
+	}
+	return s.resolveConfig(ctx, tx, account, key)
+}
+
+func (s *Store) resolveConfig(ctx context.Context, query configQueryer, account, key string) (ConfigRelease, error) {
+	if !ValidKey(key, 48) || !ValidKey(account, 64) {
+		return ConfigRelease{}, ErrInvalid
+	}
+	contract, err := s.configContract(ctx, query, key)
+	if err != nil {
+		return ConfigRelease{}, err
 	}
 	sum := sha256.Sum256([]byte(key + ":" + account))
 	bucket := binary.BigEndian.Uint64(sum[:8]) % 100
-	return scanConfig(s.db.QueryRowContext(ctx, `SELECT `+configColumns+` FROM config_releases
+	release, err := scanConfig(query.QueryRowContext(ctx, `SELECT `+configColumns+` FROM config_releases
 		WHERE config_key = ? AND effective_at <= UTC_TIMESTAMP(6) AND rollout_percent > ?
 		ORDER BY effective_at DESC, id DESC LIMIT 1`, key, bucket))
+	if contract == nil || (err != nil && !errors.Is(err, ErrNotFound)) {
+		return release, err
+	}
+	if err == nil && contract.validate(release.Value) == nil {
+		return release, nil
+	}
+	return contract.defaultRelease()
 }
 
 func (s *Store) configHistory(ctx context.Context) ([]ConfigRelease, error) {
@@ -121,6 +149,31 @@ func (s *Store) writeConfigRelease(ctx context.Context, operator Identity, reque
 		if err != ErrNotFound {
 			return ConfigRelease{}, err
 		}
+		if auditAction == "publish_config" {
+			// Coordinate validation with a developer registering a previously
+			// free-form key on another host.
+			if err := ensureConfigContract(ctx, tx, input.Key); err != nil {
+				return ConfigRelease{}, err
+			}
+			contract, err := s.configContract(ctx, tx, input.Key)
+			if err != nil {
+				return ConfigRelease{}, err
+			}
+			if contract != nil {
+				if err := contract.validate(input.Value); err != nil {
+					return ConfigRelease{}, fmt.Errorf("%w: config %q: %v", ErrInvalid, input.Key, err)
+				}
+				// MySQL may normalize the numeric representation when it
+				// stores JSON. Check the value a reader will actually get.
+				var stored []byte
+				if err := tx.QueryRowContext(ctx, `SELECT CAST(? AS JSON)`, string(input.Value)).Scan(&stored); err != nil {
+					return ConfigRelease{}, err
+				}
+				if err := contract.validate(stored); err != nil {
+					return ConfigRelease{}, fmt.Errorf("%w: stored config %q: %v", ErrInvalid, input.Key, err)
+				}
+			}
+		}
 		result, err := tx.ExecContext(ctx, `INSERT INTO config_releases
 			(config_key, operator_id, request_id, request_hash, effective_at, rollout_percent, format_version, value_data)
 			VALUES (?, ?, ?, ?, COALESCE(?, UTC_TIMESTAMP(6)), ?, 1, ?)`, input.Key, operator.ID, request,
@@ -146,12 +199,16 @@ func (s *Store) writeConfigRelease(ctx context.Context, operator Identity, reque
 func (a *API) registerConfigRoutes() {
 	a.registerRuntimeSettings()
 	a.Protect("GET /v1/configs/{key}", func(w http.ResponseWriter, r *http.Request, user Identity) error {
-		release, err := a.store.activeConfig(r.Context(), user.ID, r.PathValue("key"))
+		release, err := a.store.ReadConfig(r.Context(), user.ID, r.PathValue("key"))
 		return Respond(w, release, err)
 	})
 	a.operator("GET /v1/admin/configs", "configs.read", func(w http.ResponseWriter, r *http.Request, _ Identity) error {
 		releases, err := a.store.configHistory(r.Context())
 		return Respond(w, releases, err)
+	})
+	a.operator("GET /v1/admin/config-definitions", "configs.read", func(w http.ResponseWriter, r *http.Request, _ Identity) error {
+		definitions, err := a.store.configDefinitions(r.Context())
+		return Respond(w, definitions, err)
 	})
 	a.operator("POST /v1/admin/configs", "configs.write", func(w http.ResponseWriter, r *http.Request, operator Identity) error {
 		var input configPublish
