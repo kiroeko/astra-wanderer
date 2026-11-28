@@ -128,9 +128,9 @@ func (s *Store) platformLogin(ctx context.Context, provider, external string) (S
 	}
 	return InTx(ctx, s, func(tx *sql.Tx) (Session, error) {
 		var account Account
-		err := tx.QueryRowContext(ctx, `SELECT id, email, display_name, role FROM accounts
+		err := tx.QueryRowContext(ctx, `SELECT id, email, username, display_name, role FROM accounts
 			WHERE id = $1 AND (banned_until IS NULL OR banned_until <= statement_timestamp()) FOR UPDATE`,
-			accountID).Scan(&account.ID, &account.Email, &account.DisplayName, &account.Role)
+			accountID).Scan(&account.ID, &account.Email, &account.Username, &account.DisplayName, &account.Role)
 		if IsMissing(err) {
 			return Session{}, ErrUnauthorized
 		}

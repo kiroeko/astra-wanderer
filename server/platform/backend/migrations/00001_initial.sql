@@ -33,7 +33,8 @@ CREATE TABLE operator_acl_templates (
 
 CREATE TABLE accounts (
     id VARCHAR(64) COLLATE "C" PRIMARY KEY CHECK (octet_length(id) = char_length(id)),
-    email VARCHAR(254) COLLATE "C" NOT NULL UNIQUE CHECK (octet_length(email) = char_length(email)),
+    email VARCHAR(254) COLLATE "C" NOT NULL CHECK (octet_length(email) = char_length(email)),
+    username VARCHAR(32) COLLATE "C" NOT NULL DEFAULT '' CHECK (username = '' OR username ~ '^[a-z0-9_.-]{3,32}$'),
     display_name VARCHAR(32) NOT NULL,
     password_hash BYTEA NOT NULL CHECK (octet_length(password_hash) <= 128),
     operator_mfa_required BOOLEAN NOT NULL DEFAULT FALSE,
@@ -45,8 +46,11 @@ CREATE TABLE accounts (
     banned_until TIMESTAMPTZ(6) NULL,
     created_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
     FOREIGN KEY (operator_acl_key) REFERENCES operator_acl_templates(template_key),
-    CHECK (role IN ('player', 'moderator', 'operator', 'admin'))
+    CHECK (role IN ('player', 'moderator', 'operator', 'admin')),
+    CHECK (email <> '' OR username <> '')
 );
+CREATE UNIQUE INDEX accounts_login_email ON accounts (email) WHERE email <> '';
+CREATE UNIQUE INDEX accounts_login_username ON accounts (username) WHERE username <> '';
 CREATE INDEX accounts_staff ON accounts (role, id);
 CREATE INDEX accounts_creation_order ON accounts (created_at, id);
 CREATE INDEX accounts_operator_acl_key_fk_idx ON accounts (operator_acl_key);
@@ -116,7 +120,8 @@ CREATE TABLE operator_password_resets (
 );
 
 CREATE TABLE operator_invitations (
-    email VARCHAR(254) COLLATE "C" PRIMARY KEY CHECK (octet_length(email) = char_length(email)),
+    username VARCHAR(32) COLLATE "C" PRIMARY KEY CHECK (username ~ '^[a-z0-9_.-]{3,32}$'),
+    email VARCHAR(254) COLLATE "C" NOT NULL CHECK (octet_length(email) = char_length(email)),
     id VARCHAR(26) COLLATE "C" NOT NULL UNIQUE CHECK (octet_length(id) = char_length(id)),
     inviter_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(inviter_id) = char_length(inviter_id)),
     display_name VARCHAR(32) NOT NULL,
@@ -129,6 +134,7 @@ CREATE TABLE operator_invitations (
     FOREIGN KEY (inviter_id) REFERENCES accounts(id),
     CHECK (role IN ('moderator', 'operator'))
 );
+CREATE UNIQUE INDEX operator_invitations_email ON operator_invitations (email) WHERE email <> '';
 CREATE INDEX operator_invitations_expiry ON operator_invitations (expires_at);
 CREATE INDEX operator_invitations_inviter_id_fk_idx ON operator_invitations (inviter_id);
 

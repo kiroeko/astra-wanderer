@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"io"
 	"net"
-	"os"
 	"strconv"
 )
 
@@ -20,15 +19,15 @@ func checkConfig(args []string, output io.Writer) error {
 	if _, err := settings.Host.checkedBindings(); err != nil {
 		return err
 	}
-	services, err := settings.externalServices(os.LookupEnv)
+	services, err := settings.externalServices()
 	if err != nil {
 		return err
 	}
-	db, err := settings.Database.connection(os.LookupEnv)
+	db, err := settings.Database.connection()
 	if err != nil {
 		return err
 	}
-	redis, err := settings.Redis.client(os.LookupEnv)
+	redis, err := settings.Redis.client()
 	if err != nil {
 		return err
 	}

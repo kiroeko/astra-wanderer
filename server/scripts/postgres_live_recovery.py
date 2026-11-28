@@ -158,10 +158,11 @@ def _expect_status(request, origin, path, expected, token=None):
 
 
 def check_cross_host_live_recovery(binary, native, directory, env, *, start_host, request, create_player):
+    from postgres_scenarios import host_config
     with _database_gate(env["ASTRA_TEST_POSTGRES_DSN"]) as (gate, proxy_dsn):
         with start_host(binary, native, directory, env, "live-db-writer") as writer:
-            observer_env = dict(env, ASTRA_POSTGRES_DSN=proxy_dsn)
-            with start_host(binary, native, directory, observer_env, "live-db-observer", expose_process=True) as (observer, process):
+            config = host_config(directory, "live-db-observer.json", database={"dsn": proxy_dsn})
+            with start_host(binary, native, directory, env, "live-db-observer", config=config, expose_process=True) as (observer, process):
                 _check_projections(gate, writer, observer, process, request, create_player)
 
 

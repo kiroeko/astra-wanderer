@@ -56,14 +56,14 @@ func (a *API) registerAdminRoutes() {
 	a.operator("GET /v1/admin/chat", "chat.read", a.operatorChatHistory)
 	a.handle("POST /v1/admin/sessions", a.rateAuth(func(w http.ResponseWriter, r *http.Request) error {
 		var input struct {
-			Email    string `json:"email"`
-			Password string `json:"password"`
-			Code     string `json:"code"`
+			Identifier string `json:"identifier"`
+			Password   string `json:"password"`
+			Code       string `json:"code"`
 		}
 		if err := ReadJSON(w, r, &input); err != nil {
 			return err
 		}
-		session, err := a.store.loginOperator(r.Context(), a.operatorMFA, input.Email, input.Password, input.Code)
+		session, err := a.store.loginOperator(r.Context(), a.operatorMFA, input.Identifier, input.Password, input.Code)
 		if err != nil {
 			return err
 		}

@@ -64,11 +64,11 @@ python ./server/scripts/postgresql_backup.py --service astra-restore restore ast
 
 恢复先校验归档，再创建一个新的 UTF-8 数据库，并在一个事务中导入。恢复账号需要建库及在新库中建表和写入的权限。恢复沿用目标侧的账号，导入后按当前环境设置应用角色的授权。导入失败时可能留下空的目标库，可用另一个新库名重试。归档包含账号与存档数据，和校验文件一起存入受控目录。
 
-正式切流前排空宿主、停写原库，检查恢复点的旧会话、重置票据和过期房间目录。确认数据和应用权限后更新数据库启动配置，使用 DSN 覆盖的部署同步更新 `ASTRA_POSTGRES_DSN`。运行 `python -u ./server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04 --backup` 可在临时实例恢复并核对角色存档与经济数据，回归归档损坏和已存在目标库的处理。
+正式切流前排空宿主、停写原库，检查恢复点的旧会话、重置票据和过期房间目录。确认数据和应用权限后，在启动 JSON 中更新 `database`。运行 `python -u ./server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04 --backup` 可在临时实例恢复并核对角色存档与经济数据，回归归档损坏和已存在目标库的处理。
 
 ## 运行持久化后端
 
-创建专用 PostgreSQL 数据库，在 `server/configs/config.local.json` 的 `database` 中填写连接地址、端口、数据库名、账号和密码来源。也可以用环境变量 `ASTRA_POSTGRES_DSN` 覆盖整份连接配置。先用有迁移权限的账号初始化，再用可读写游戏表及所需序列的账号启动服务。以下命令在 `server` 目录执行。[启动配置与优先级](CONFIGURATION.md)
+创建专用 PostgreSQL 数据库，在 `server/configs/config.local.json` 的 `database` 中填写连接地址、端口、数据库名、账号和密码，也可填单独的 `database.dsn`。先用有迁移权限的账号初始化，再用可读写游戏表及所需序列的账号启动服务。以下命令在 `server` 目录执行。[启动配置](CONFIGURATION.md)
 
 ```powershell
 go run ./cmd/astra migrate
@@ -121,7 +121,7 @@ HTTP 使用 `/v1`。客户端注册 `POST /v1/accounts`，用 `POST /v1/sessions
 
 ### 邮箱找回
 
-在接收账号请求的节点启动配置中启用 `smtp.enabled`，设置 `smtp.address` 与 `smtp.from`。使用有认证的邮件中继时同时配置 `smtp.user` 和 `smtp.password` 或 `smtp.password_env`。邮件中继需要支持 STARTTLS，证书须受系统信任。两个客户端的登录界面都有「找回密码」。
+在接收账号请求的节点启动配置中启用 `smtp.enabled`，设置 `smtp.address` 与 `smtp.from`。使用有认证的邮件中继时同时配置 `smtp.user` 和 `smtp.password`。邮件中继需要支持 STARTTLS，证书须受系统信任。两个客户端的登录界面都有「找回密码」。
 
 `POST /v1/accounts/password-reset/requests` 接受 `email` 并返回通用受理响应。邮件异步发送，同账号发码有一分钟间隔。将邮件里的重置码与新密码提交到 `POST /v1/accounts/password-reset`。重置码 20 分钟有效，改密成功会撤销账号已有的游戏和运营 HTTP 会话。已经建立的 UDP 房间席位按房间生命周期回收。邮件发送开启前，找回请求会显示当前服务未开启。验收使用临时收件器，实际邮件由部署方配置的中继投递。
 
@@ -204,9 +204,9 @@ Astra 为关闭前和关闭后阶段各提供 1 秒。正常出错或 panic 会�
 
 ### 运营二次验证
 
-为接收运营登录的宿主配置验证器密钥后，可在 React 运营台登录页绑定验证器。运营账号填邮箱和密码，选择「绑定验证器」，把页面提供的密钥录入验证器 App，然后提交当期六位代码。开始绑定使用 `POST /v1/admin/mfa/enrollment`，用返回的挑战和验证器代码提交 `POST /v1/admin/mfa/enrollment/confirm`。挑战五分钟内有效，只有最近开启的挑战可以确认。绑定时撤销该账号原有的运营会话，并返回八枚只展示一次的恢复码。[密钥配置](CONFIGURATION.md#宿主和传输) · [TOTP 标准](https://datatracker.ietf.org/doc/html/rfc6238)
+为接收运营登录的宿主配置验证器密钥后，可在 React 运营台登录页绑定验证器。运营账号填用户名或已设置的邮箱及密码，选择「绑定验证器」，把页面提供的密钥录入验证器 App，然后提交当期六位代码。开始绑定使用 `POST /v1/admin/mfa/enrollment`，提交 `identifier` 和 `password`。用返回的挑战和验证器代码提交 `POST /v1/admin/mfa/enrollment/confirm`。挑战五分钟内有效，只有最近开启的挑战可以确认。绑定时撤销该账号原有的运营会话，并返回八枚只展示一次的恢复码。[密钥配置](CONFIGURATION.md#宿主和传输) · [TOTP 标准](https://datatracker.ietf.org/doc/html/rfc6238)
 
-绑定后，`POST /v1/admin/sessions` 通过 `code` 接受六位代码或一枚恢复码。同一验证器时间步和同一恢复码都只可成功使用一次。错误尝试按账号在各宿主间累计，五分钟内累计五次后暂停接收代码。种子加密保存，恢复码使用摘要保存。登录使用相同密钥的任一宿主均可验证。已绑定或被要求绑定的账号遇到未配置密钥的节点时，运营登录返回 503。
+`POST /v1/admin/sessions` 接收 `identifier` 和 `password`。验证器已绑定时，`code` 填六位代码或一枚恢复码。同一验证器时间步和同一恢复码都只可成功使用一次。错误尝试按账号在各宿主间累计，五分钟内累计五次后暂停接收代码。种子加密保存，恢复码使用摘要保存。登录使用相同密钥的任一宿主均可验证。已绑定或被要求绑定的账号遇到未配置密钥的节点时，运营登录返回 503。
 
 管理员可用自己的运营会话调用 `PATCH /v1/admin/accounts/{account}/mfa`，提交 `{"required":true}` 要求权限低于自己的运营账号先绑定再登录；设置为 `false` 取消强制绑定要求，已绑定的验证器继续生效。对同一路径执行 DELETE 会删除旧绑定及恢复码，并强制重新绑定。策略变化和重置撤销目标账号的运营会话，并写入审计。管理员可自行绑定，重置接口只接受对权限较低账号的请求。
 
@@ -277,7 +277,7 @@ go -C platform test ./netcode -run '^TestEightPlayersAndBoundedQueues$' -bench '
 
 ## 多节点房间
 
-各进程使用同一个 PostgreSQL 数据库和 `host.cluster_key`（或 `host.cluster_key_env` 指定的密钥），带上 `-cluster`，并给每个进程唯一的 `-node`。共享密钥至少 32 字节。分别在两个终端执行以下命令即可在本机启动两个节点。
+各进程使用同一个 PostgreSQL 数据库和 JSON 中的 `host.cluster_key`，带上 `-cluster`，并给每个进程唯一的 `-node`。共享密钥至少 32 字节。分别在两个终端执行以下命令即可在本机启动两个节点。
 
 ```powershell
 go run ./cmd/astra serve -node lobby -cluster
@@ -355,7 +355,7 @@ React 运营台的「运营配置」可发布 JSON、指定生效时间和玩家
 
 ## 平台身份与订单验单
 
-在启动配置中启用 `steam.enabled`，填写 `steam.app_id`，并通过 `steam.web_key` 或 `steam.web_key_env` 提供密钥。客户端通过 Steamworks `GetAuthTicketForWebApi` 以 `astra-wanderer` 作为 identity 取得票据，向 `PUT /v1/platforms/steam/identity` 绑定已登录的 Astra 账号。绑定后可通过 `POST /v1/platforms/steam/sessions` 用票据登录。解绑会撤销该渠道签发的游戏会话。[Steam 票据 Web API](https://partner.steamgames.com/doc/webapi/ISteamUserAuth)
+在启动配置中启用 `steam.enabled`，填写 `steam.app_id` 和 `steam.web_key`。客户端通过 Steamworks `GetAuthTicketForWebApi` 以 `astra-wanderer` 作为 identity 取得票据，向 `PUT /v1/platforms/steam/identity` 绑定已登录的 Astra 账号。绑定后可通过 `POST /v1/platforms/steam/sessions` 用票据登录。解绑会撤销该渠道签发的游戏会话。[Steam 票据 Web API](https://partner.steamgames.com/doc/webapi/ISteamUserAuth)
 
 `steam.products` 是以 Steam 商品编号为键的 JSON 字典，每项包含 `currency`、含税 `amount` 和游戏奖励 `gold` 或 `item`。`POST /v1/platforms/steam/purchases` 接受 `order_id` 和 `character_id`。服务端读取 `QueryTxn` 的已成功单商品订单，核对绑定账号、价格和货币，再把收据、道具或金币一同入库。订单编号全渠道内去重。自动化测试使用模拟响应，发行前用 Steam 测试应用和测试订单联验。[Steam 订单 Web API](https://partner.steamgames.com/doc/webapi/ISteamMicroTxn#QueryTxn)
 

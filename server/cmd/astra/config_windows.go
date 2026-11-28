@@ -42,9 +42,8 @@ type hostSettings struct {
 	Role                    backend.NodeRole            `json:"role"`
 	Cluster                 bool                        `json:"cluster"`
 	Placement               backend.HostPlacementConfig `json:"placement"`
-	ClusterKey              *string                     `json:"cluster_key"`
-	ClusterKeyEnv           *string                     `json:"cluster_key_env"`
-	OperatorMFAKeyEnv       *string                     `json:"operator_mfa_key_env"`
+	ClusterKey              string                      `json:"cluster_key"`
+	OperatorMFAKey          string                      `json:"operator_mfa_key"`
 	DirectIP                bool                        `json:"direct_ip"`
 	UDPCA                   string                      `json:"udp_ca"`
 	ExplorationConfig       string                      `json:"exploration_config"`
@@ -76,6 +75,7 @@ type serveSettings struct {
 	source                         string
 	catalog                        *catalog.Catalog
 	Version                        int                               `json:"format_version"`
+	Administrators                 []backend.AdministratorDefinition `json:"administrators"`
 	Database                       databaseSettings                  `json:"database"`
 	Redis                          redisSettings                     `json:"redis"`
 	Gameplay                       catalog.Settings                  `json:"gameplay"`
@@ -203,7 +203,7 @@ func loadServeSettings(args []string) (serveSettings, error) {
 }
 
 func configPathFlag(f *flag.FlagSet) *string {
-	return f.String("config", os.Getenv("ASTRA_CONFIG"), "path to a version 1 server JSON configuration")
+	return f.String("config", "", "path to a version 1 server JSON configuration")
 }
 
 func loadConfigFile(path string) (serveSettings, error) {
@@ -247,20 +247,6 @@ func loadConfigFile(path string) (serveSettings, error) {
 			if *field != "" && !filepath.IsAbs(*field) {
 				*field = filepath.Join(filepath.Dir(absolute), *field)
 			}
-		}
-	}
-	for _, pair := range []struct {
-		name       string
-		value, env *string
-	}{
-		{"database.password", c.Database.Password, c.Database.PasswordEnv},
-		{"host.cluster_key", c.Host.ClusterKey, c.Host.ClusterKeyEnv},
-		{"host.operator_mfa_key", nil, c.Host.OperatorMFAKeyEnv},
-		{"smtp.password", c.SMTP.Password, c.SMTP.PasswordEnv},
-		{"steam.web_key", c.Steam.WebKey, c.Steam.WebKeyEnv},
-	} {
-		if err := validateSecret(pair.name, pair.value, pair.env); err != nil {
-			return c, err
 		}
 	}
 	return c, nil

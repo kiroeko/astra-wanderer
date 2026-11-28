@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -36,14 +37,19 @@ func readOperatorPasswordState(ctx context.Context, tx *sql.Tx, account string) 
 // withOperatorPassword runs the expensive derivation before taking the row
 // lock. All auth hosts then check the current credential and retry budget
 // under that lock, including requests to start authenticator enrollment.
-func withOperatorPassword[T any](ctx context.Context, s *Store, email, password string,
+func withOperatorPassword[T any](ctx context.Context, s *Store, identifier, password string,
 	authorize func(*sql.Tx, Account, []byte, time.Time) (T, error)) (T, error) {
 	var zero T
-	email, ok := normalizeEmail(email)
+	byUsername := !strings.ContainsRune(identifier, '@')
+	normalize := normalizeEmail
+	if byUsername {
+		normalize = normalizeUsername
+	}
+	identifier, ok := normalize(identifier)
 	if !ok || len(password) == 0 || len(password) > 256 {
 		return zero, ErrUnauthorized
 	}
-	account, expected, allowed, err := s.readPasswordCredential(ctx, email)
+	account, expected, allowed, err := s.readPasswordCredential(ctx, identifier, byUsername)
 	if err != nil {
 		return zero, err
 	}

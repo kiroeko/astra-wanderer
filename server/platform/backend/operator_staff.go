@@ -14,14 +14,14 @@ type operatorStaff struct {
 	PasswordResetPending bool `json:"password_reset_pending"`
 }
 
-const operatorStaffQuery = `SELECT a.id, a.email, a.display_name, a.role, a.banned_until, COALESCE(a.operator_acl_key, ''), a.created_at,
+const operatorStaffQuery = `SELECT a.id, a.email, a.username, a.display_name, a.role, a.banned_until, COALESCE(a.operator_acl_key, ''), a.created_at,
 	COALESCE(f.enabled, FALSE), a.operator_mfa_required, p.account_id IS NOT NULL
 	FROM accounts a LEFT JOIN operator_factors f ON f.account_id = a.id
 	LEFT JOIN operator_password_resets p ON p.account_id = a.id WHERE a.role IN ('moderator', 'operator', 'admin')`
 
 func scanOperatorStaff(row interface{ Scan(...any) error }) (operatorStaff, error) {
 	var staff operatorStaff
-	err := row.Scan(&staff.ID, &staff.Email, &staff.DisplayName, &staff.Role, &staff.BannedUntil, &staff.ACLTemplate, &staff.CreatedAt,
+	err := row.Scan(&staff.ID, &staff.Email, &staff.Username, &staff.DisplayName, &staff.Role, &staff.BannedUntil, &staff.ACLTemplate, &staff.CreatedAt,
 		&staff.MFAEnabled, &staff.MFARequired, &staff.PasswordResetPending)
 	if IsMissing(err) {
 		err = ErrNotFound

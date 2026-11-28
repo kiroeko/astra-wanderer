@@ -105,14 +105,15 @@ def metrics(origin, operator):
     return counters
 
 
-def check_redis_live_recovery(redis, postgres, binary, native, directory, env, email, password, *,
+def check_redis_live_recovery(redis, postgres, binary, native, directory, env, username, password, *,
                               start_host, request, create_player):
+    from postgres_scenarios import host_config
     # Cut both application connections at once. Redis itself stays reachable by
     # the fixture for independent subscriber checks, and both PG pools stay open.
     with tcp_gate(redis.port) as gate:
-        settings = dict(env, ASTRA_REDIS_URL=redis.url_for(gate.server_address[1]))
-        with start_host(binary, native, directory, settings, "live-redis-writer") as writer:
-            operator = request(writer, "/v1/admin/sessions", {"email": email, "password": password})["access_token"]
+        config = host_config(directory, "redis-proxy.json", redis={"url": redis.url_for(gate.server_address[1])})
+        with start_host(binary, native, directory, env, "live-redis-writer", config=config) as writer:
+            operator = request(writer, "/v1/admin/sessions", {"identifier": username, "password": password})["access_token"]
             watcher, watching_actor = create_player(writer, "redis-watcher")
             publisher, publishing_actor = create_player(writer, "redis-publisher")
             writer_id = publishing_actor["account_id"]
@@ -123,11 +124,11 @@ def check_redis_live_recovery(redis, postgres, binary, native, directory, env, e
             key = f"redis-{secrets.token_hex(8)}"
             room = request(writer, "/v1/rooms",
                            {"mode": "arena", "name": "Redis recovery", "labels": {"purpose": key}}, publisher)
-            with start_host(binary, native, directory, settings, "live-redis-observer") as observer:
+            with start_host(binary, native, directory, env, "live-redis-observer", config=config) as observer:
                 latest = _check_projections(redis, postgres, gate, writer, observer, operator, key, room["id"], watcher,
                                             publisher, writer_id, watching_actor["id"], publishing_actor["id"], request)
                 gate.disconnect()
-                with start_host(binary, native, directory, settings, "live-redis-cold") as cold:
+                with start_host(binary, native, directory, env, "live-redis-cold", config=config) as cold:
                     _check_cold_start(cold, operator, watcher, key, latest, request)
 
 

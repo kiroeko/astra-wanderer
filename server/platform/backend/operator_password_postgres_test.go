@@ -55,8 +55,8 @@ func TestPostgresOperatorPasswordPolicyAcrossHosts(t *testing.T) {
 		}
 		roomTestRequest(t, ctx, host, http.MethodPost, path, token, string(payload), status, out)
 	}
-	credentials := func(email, password string) map[string]string {
-		return map[string]string{"email": email, "password": password}
+	credentials := func(identifier, password string) map[string]string {
+		return map[string]string{"identifier": identifier, "password": password}
 	}
 	const login, enroll = "/v1/admin/sessions", "/v1/admin/mfa/enrollment"
 	oldCredentials := credentials(target.Email, oldPassword)
@@ -71,7 +71,7 @@ func TestPostgresOperatorPasswordPolicyAcrossHosts(t *testing.T) {
 	request(second, login, "", oldCredentials, 429, nil)
 	request(first, enroll, "", oldCredentials, 429, nil)
 	request(second, login, "", badCredentials, 401, nil)
-	request(second, "/v1/sessions", "", oldCredentials, 201, &gameSession)
+	request(second, "/v1/sessions", "", map[string]string{"email": target.Email, "password": oldPassword}, 201, &gameSession)
 	if _, err := peer.Authenticate(ctx, oldOperator.AccessToken); err != nil {
 		t.Fatal("failed sign-in revoked an existing operator session", err)
 	}

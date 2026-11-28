@@ -57,11 +57,11 @@ function Login({ login, requestPasswordReset, resetPassword, resetOperatorPasswo
     const values = new FormData(event.currentTarget);
     setBusy(true);
     setError('');
-    const email = String(values.get('email')).trim();
+    const identifier = String(values.get('identifier')).trim();
     const password = String(values.get('password'));
     try {
-      if (event.nativeEvent.submitter?.value === 'enroll') setEnrollment(await beginEnrollment(email, password));
-      else await login(email, password, String(values.get('code') ?? '').trim());
+      if (event.nativeEvent.submitter?.value === 'enroll') setEnrollment(await beginEnrollment(identifier, password));
+      else await login(identifier, password, String(values.get('code') ?? '').trim());
     } catch (failure) {
       if (failure.code === 'mfa_required') setNeedsCode(true);
       if (failure.code === 'operator_password_change_required') setRecovery('operator');
@@ -73,7 +73,7 @@ function Login({ login, requestPasswordReset, resetPassword, resetOperatorPasswo
   function closeRecovery() { setRecovery(''); setError(''); setNeedsCode(false); }
   function finishRecovery() {
     closeRecovery();
-    setChanged(recovery === 'invite' ? '邀请已接受，请使用新密码登录。' : '密码已重置，请重新登录。');
+    setChanged(recovery === 'invite' ? '邀请已接受，请使用受邀用户名和新密码登录。' : '密码已重置，请重新登录。');
   }
 
   async function confirm(event) {
@@ -108,7 +108,8 @@ function Login({ login, requestPasswordReset, resetPassword, resetOperatorPasswo
       switchToOperator={() => setRecovery('operator')} /> : <form className="login-form" onSubmit={submit}>
       <div className="login-icon"><ShieldCheck size={25} /></div><h1>运营账号登录</h1>
       {changed && <p className="notice success" role="status">{changed}</p>}
-      <label>邮箱<input name="email" type="email" autoComplete="username" required onChange={() => setNeedsCode(false)} /></label>
+      <label>用户名或邮箱<input name="identifier" type="text" autoComplete="username" autoCapitalize="none" spellCheck={false}
+        maxLength={254} required onChange={() => setNeedsCode(false)} /></label>
       <label>密码<input name="password" type="password" autoComplete="current-password" required /></label>
       {needsCode && <label>验证器代码或恢复码<input name="code" autoComplete="one-time-code" required /></label>}
       {error && <p className="notice error" role="alert"><CircleAlert size={17} />{error}</p>}
@@ -289,15 +290,21 @@ function AccountDirectory({ people, setQuery, level, ownId, can, templates, acti
   const canManage = account && account.id !== ownId && level > (roleLevel[account.role] ?? 0);
   return <><div className={account ? 'split' : ''}>
     <Card title="账号列表" action={<form className="search" onSubmit={(event) => { event.preventDefault(); setQuery(String(new FormData(event.currentTarget).get('query')).trim()); }}>
-      <Search size={17} /><input name="query" placeholder="昵称、邮箱或 ID" aria-label="搜索账号" /><button className="secondary">搜索</button></form>}>
+      <Search size={17} /><input name="query" placeholder="昵称、用户名、邮箱或 ID" aria-label="搜索账号" /><button className="secondary">搜索</button></form>}>
       <Table headers={['账号', '权限', '状态', '详情']} rows={people.map((item) => <tr key={item.id} className={item.id === selected ? 'selected' : ''}>
-        <td><b>{item.display_name}</b><small>{item.email}</small></td><td>{roleName[item.role] || item.role}</td>
+        <td><b>{item.display_name}</b>{item.username && <small>{item.username}</small>}{item.email && <small>{item.email}</small>}</td>
+        <td>{roleName[item.role] || item.role}</td>
         <td>{item.banned_until && Date.parse(item.banned_until) > Date.now() ? <Badge tone="red">封禁</Badge> : <Badge tone="green">正常</Badge>}</td>
         <td><button className="secondary" onClick={() => setSelected(item.id)}>查看</button></td></tr>)} />
     </Card>
     {account && <Card title={account.display_name} action={<button className="icon-button" aria-label="关闭账号详情" onClick={() => setSelected(null)}><X size={18} /></button>}>
-      <div className="details"><span className="mono identifier">{account.id}</span><span>{account.email}</span>
-        <dl className="key-values"><div><dt>权限</dt><dd>{roleName[account.role] || account.role}</dd></div><div><dt>创建时间</dt><dd>{searchable.format(new Date(account.created_at))}</dd></div></dl>
+      <div className="details"><span className="mono identifier">{account.id}</span>
+        <dl className="key-values">
+          {account.username && <div><dt>用户名</dt><dd>{account.username}</dd></div>}
+          {account.email && <div><dt>邮箱</dt><dd>{account.email}</dd></div>}
+          <div><dt>权限</dt><dd>{roleName[account.role] || account.role}</dd></div>
+          <div><dt>创建时间</dt><dd>{searchable.format(new Date(account.created_at))}</dd></div>
+        </dl>
         {banned && <p className="notice error">封禁至 {formatTime(account.banned_until)}</p>}
         {canManage && can('accounts.ban') && (banned ? <button className="secondary" onClick={() => action({ title: '解除封禁', target: account.display_name,
           path: `/v1/admin/accounts/${encoded(account.id)}/ban`, method: 'DELETE' })}>解除封禁</button> :
@@ -831,14 +838,18 @@ function StaffPanel({ members, invites, templates, ownId, action, more }) {
   function issue(event) {
     event.preventDefault();
     const fields = new FormData(event.currentTarget);
+    const username = String(fields.get('username')).trim();
     const email = String(fields.get('email')).trim();
-    action({ title: '签发运营邀请', target: email, path: invitationPath, method: 'POST', showInvitationCode: true,
-      body: { email, display_name: String(fields.get('display_name')).trim(), role: fields.get('role'),
-        template: String(fields.get('template')).trim(), mfa_required: fields.has('mfa') } });
+    action({ title: '签发运营邀请', target: email ? `${username} · ${email}` : username, path: invitationPath,
+      method: 'POST', showInvitationCode: true,
+      body: { username, email: email || undefined, display_name: String(fields.get('display_name')).trim(), role: fields.get('role'),
+        template: String(fields.get('template')).trim() || undefined, mfa_required: fields.has('mfa') } });
   }
 
   return <><Card title="签发邀请"><form className="season-form" onSubmit={issue}>
-    <label>邮箱<input name="email" type="email" maxLength="254" required /></label>
+    <label>用户名<input name="username" autoCapitalize="none" spellCheck={false} minLength={3} maxLength={32}
+      pattern="[A-Za-z0-9_.\u002d]+" title="3 至 32 位英文字母、数字、点、下划线或连字符" required /></label>
+    <label>邮箱（选填）<input name="email" type="email" maxLength={254} /></label>
     <label>显示名称<input name="display_name" maxLength="32" required /></label>
     <label>运营角色<select name="role"><option value="moderator">版主</option><option value="operator">运营</option></select></label>
     <label>权限模板键<input name="template" list="staff-acl-keys" maxLength="48" /></label>
@@ -846,14 +857,15 @@ function StaffPanel({ members, invites, templates, ownId, action, more }) {
     <label>要求绑定验证器<input name="mfa" type="checkbox" /></label>
     <button className="primary">签发邀请</button>
   </form></Card>
-    <Card title="待接受的邀请"><Table headers={['邮箱', '角色', '到期时间', '操作']} rows={invites.invitations.map((invite) => <tr key={invite.id}>
-      <td>{invite.email}</td><td>{roleName[invite.role]}</td><td>{formatTime(invite.expires_at)}</td>
-      <td><button className="danger" onClick={() => action({ title: '撤销邀请', target: invite.email,
+    <Card title="待接受的邀请"><Table headers={['受邀账号', '角色', '到期时间', '操作']} rows={invites.invitations.map((invite) => <tr key={invite.id}>
+      <td><b>{invite.username}</b>{invite.email && <small>{invite.email}</small>}</td><td>{roleName[invite.role]}</td><td>{formatTime(invite.expires_at)}</td>
+      <td><button className="danger" onClick={() => action({ title: '撤销邀请', target: invite.username,
         path: `${invitationPath}/${encoded(invite.id)}`, method: 'DELETE' })}>撤销</button></td></tr>)} />
       {invites.next && <div className="details"><button className="secondary" onClick={() => more('invitations')}>加载更多邀请</button></div>}
     </Card>
     <Card title="运营人员"><Table headers={['账号', '角色', '模板', '验证器', '操作']} rows={members.staff.map((member) => <tr key={member.id}>
-      <td><b>{member.display_name}</b><small>{member.email}</small></td><td>{roleName[member.role]}</td><td>{member.acl_template || '角色默认权限'}</td>
+      <td><b>{member.display_name}</b>{member.username && <small>{member.username}</small>}{member.email && <small>{member.email}</small>}</td>
+      <td>{roleName[member.role]}</td><td>{member.acl_template || '角色默认权限'}</td>
       <td>{member.mfa_enabled ? '已绑定' : member.mfa_required ? '待绑定' : '未启用'}{member.password_reset_pending && <small>待重置密码</small>}</td>
       <td>{member.id !== ownId && member.role !== 'admin' && <button className="danger" onClick={() => action({ title: '移除运营权限',
         target: `${member.display_name} 将退出运营台。`, path: `${staffPath}/${encoded(member.id)}`, method: 'DELETE' })}>移除运营权限</button>}</td>
@@ -1015,7 +1027,9 @@ function Console({ session, logout, api }) {
         method: confirmation.method, body: confirmation.body, rawBody: confirmation.rawBody, requestKey: confirmation.requestKey,
       });
       if (confirmation.showResetCode) setOperatorCode({ ...receipt, title: '运营密码重置码' });
-      if (confirmation.showInvitationCode) setOperatorCode({ code: receipt.code, expires_at: receipt.invitation.expires_at, title: '运营邀请码' });
+      if (confirmation.showInvitationCode) setOperatorCode({
+        code: receipt.code, expires_at: receipt.invitation.expires_at, username: receipt.invitation.username, title: '运营邀请码',
+      });
       setNotice({ text: confirmation.onSuccess ? confirmation.onSuccess(receipt) : `${confirmation.title}成功。` });
       if (confirmation.requestKey) setAssetRefresh((value) => value + 1);
       setConfirmation(null);
@@ -1115,7 +1129,8 @@ function Console({ session, logout, api }) {
           {busy ? '提交中…' : '确认'}</button></div></> : <pre>{JSON.stringify(details?.details ?? {}, null, 2)}</pre>}
     </Modal>}
     {operatorCode && <Modal title={operatorCode.title} close={() => setOperatorCode(null)}>
-      <p>通过私下渠道交给账号持有人。此码将在 {formatTime(operatorCode.expires_at)} 过期。</p>
+      <p>{operatorCode.username ? '通过私下渠道交付用户名和邀请码。' : '通过私下渠道交给账号持有人。'}此码将在 {formatTime(operatorCode.expires_at)} 过期。</p>
+      {operatorCode.username && <label>受邀用户名<input readOnly value={operatorCode.username} onFocus={(event) => event.target.select()} /></label>}
       <label>一次性代码<input readOnly value={operatorCode.code} onFocus={(event) => event.target.select()} /></label>
     </Modal>}
   </div>;

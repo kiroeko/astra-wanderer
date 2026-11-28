@@ -113,7 +113,8 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 			r.token_hash, r.expires_at FROM accounts a LEFT JOIN operator_password_resets r ON r.account_id = a.id LIMIT 0`},
 		{"operator ACL", `SELECT a.operator_acl_key, t.template_key, t.name, t.description, t.permissions, t.revision FROM accounts a
 			LEFT JOIN operator_acl_templates t ON t.template_key = a.operator_acl_key LIMIT 0`},
-		{"operator invitations", `SELECT email, id, inviter_id, display_name, role, template_key, template_revision, mfa_required,
+		{"account login identities", `SELECT email, username FROM accounts LIMIT 0`},
+		{"operator invitations", `SELECT username, email, id, inviter_id, display_name, role, template_key, template_revision, mfa_required,
 			token_hash, expires_at FROM operator_invitations LIMIT 0`},
 		{"scoreboards", `SELECT b.id, b.board_key, b.name, b.sort_order, b.score_rule, b.created_at, b.reset_seconds,
 			b.reset_offset_seconds, b.reset_cron, b.max_submissions, e.character_id, e.score, e.secondary_score, e.window_id, e.submissions, e.active, e.revision,

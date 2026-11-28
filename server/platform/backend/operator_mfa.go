@@ -78,9 +78,9 @@ func lockOperatorAccount(ctx context.Context, tx *sql.Tx, id string) (Account, [
 	var account Account
 	var record []byte
 	var now time.Time
-	err := tx.QueryRowContext(ctx, `SELECT id, email, display_name, role, password_hash, statement_timestamp()
+	err := tx.QueryRowContext(ctx, `SELECT id, email, username, display_name, role, password_hash, statement_timestamp()
 		FROM accounts WHERE id = $1 AND (banned_until IS NULL OR banned_until <= statement_timestamp()) FOR UPDATE`,
-		id).Scan(&account.ID, &account.Email, &account.DisplayName, &account.Role, &record, &now)
+		id).Scan(&account.ID, &account.Email, &account.Username, &account.DisplayName, &account.Role, &record, &now)
 	if IsMissing(err) || err == nil && roleLevel(account.Role) < roleLevel(Moderator) {
 		return Account{}, nil, time.Time{}, ErrUnauthorized
 	}
@@ -135,8 +135,8 @@ type operatorLoginResult struct {
 	denied  bool
 }
 
-func (s *Store) loginOperator(ctx context.Context, mfa *OperatorMFA, email, password, code string) (Session, error) {
-	out, err := withOperatorPassword(ctx, s, email, password, func(tx *sql.Tx, current Account, _ []byte, now time.Time) (operatorLoginResult, error) {
+func (s *Store) loginOperator(ctx context.Context, mfa *OperatorMFA, identifier, password, code string) (Session, error) {
+	out, err := withOperatorPassword(ctx, s, identifier, password, func(tx *sql.Tx, current Account, _ []byte, now time.Time) (operatorLoginResult, error) {
 		factor, err := readOperatorFactor(ctx, tx, current.ID)
 		if err != nil {
 			return operatorLoginResult{}, err
@@ -214,7 +214,7 @@ type operatorEnrollmentResult struct {
 	denied        bool
 }
 
-func (s *Store) beginOperatorEnrollment(ctx context.Context, mfa *OperatorMFA, email, password string) (operatorEnrollment, error) {
+func (s *Store) beginOperatorEnrollment(ctx context.Context, mfa *OperatorMFA, identifier, password string) (operatorEnrollment, error) {
 	if mfa == nil {
 		return operatorEnrollment{}, errOperatorMFAUnavailable
 	}
@@ -223,7 +223,7 @@ func (s *Store) beginOperatorEnrollment(ctx context.Context, mfa *OperatorMFA, e
 	rand.Read(seed[:])
 	rand.Read(token[:])
 	challenge := sha256.Sum256(token[:])
-	return withOperatorPassword(ctx, s, email, password, func(tx *sql.Tx, current Account, record []byte, now time.Time) (operatorEnrollment, error) {
+	return withOperatorPassword(ctx, s, identifier, password, func(tx *sql.Tx, current Account, record []byte, now time.Time) (operatorEnrollment, error) {
 		factor, err := readOperatorFactor(ctx, tx, current.ID)
 		if err != nil {
 			return operatorEnrollment{}, err
@@ -323,13 +323,13 @@ func (a *API) registerOperatorMFARoutes() {
 	a.registerOperatorFactorManagement()
 	a.handle("POST /v1/admin/mfa/enrollment", a.rateAuth(func(w http.ResponseWriter, r *http.Request) error {
 		var input struct {
-			Email    string `json:"email"`
-			Password string `json:"password"`
+			Identifier string `json:"identifier"`
+			Password   string `json:"password"`
 		}
 		if err := ReadJSON(w, r, &input); err != nil {
 			return err
 		}
-		enrollment, err := a.store.beginOperatorEnrollment(r.Context(), a.operatorMFA, input.Email, input.Password)
+		enrollment, err := a.store.beginOperatorEnrollment(r.Context(), a.operatorMFA, input.Identifier, input.Password)
 		return Respond(w, enrollment, err)
 	}))
 	a.handle("POST /v1/admin/mfa/enrollment/confirm", a.rateAuth(func(w http.ResponseWriter, r *http.Request) error {

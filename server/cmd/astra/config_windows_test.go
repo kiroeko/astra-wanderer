@@ -3,7 +3,10 @@
 package main
 
 import (
+	"encoding/json"
+	"flag"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -31,8 +34,7 @@ func TestServeConfigPrecedenceAndRoomSnapshots(t *testing.T) {
         "matchmaking_confirmation_seconds":{"arena":15},
         "storage_indexes":{"profile":[]}
     }`)
-	t.Setenv("ASTRA_CONFIG", path)
-	c, err := loadServeSettings([]string{"-http", "127.0.0.1:0", "-cluster=false", "-dll", "custom.dll"})
+	c, err := loadServeSettings([]string{"-config", path, "-http", "127.0.0.1:0", "-cluster=false", "-dll", "custom.dll"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,14 +65,9 @@ func TestServeConfigPrecedenceAndRoomSnapshots(t *testing.T) {
 			t.Fatalf("mode %s confirmation timeout = %s, want %s", mode.Key, actual, want)
 		}
 	}
-	t.Setenv("ASTRA_CONFIG", filepath.Join(t.TempDir(), "missing.json"))
-	if _, err := loadServeSettings([]string{"-config", path}); err != nil {
-		t.Fatalf("explicit file did not take precedence: %v", err)
-	}
 }
 
 func TestServeRejectsInvalidConfigsBeforeOpeningStore(t *testing.T) {
-	t.Setenv("ASTRA_POSTGRES_DSN", "")
 	for _, tc := range []struct{ name, body string }{
 		{"missing version", `{}`}, {"unsupported version", `{"format_version":2}`},
 		{"unknown host setting", `{"format_version":1,"host":{"http_bnd":"127.0.0.1:7080"}}`},
@@ -78,8 +75,11 @@ func TestServeRejectsInvalidConfigsBeforeOpeningStore(t *testing.T) {
 		{"matcher requires cluster", `{"format_version":1,"host":{"role":"matchmaker"}}`},
 		{"room-only requires cluster", `{"format_version":1,"host":{"role":"room"}}`},
 		{"unexpected secret", `{"format_version":1,"db_password":"sample"}`},
-		{"ambiguous password", `{"format_version":1,"database":{"password":"unused","password_env":"A_TEST_SECRET"}}`},
-		{"empty password variable", `{"format_version":1,"database":{"password_env":""}}`},
+		{"obsolete database password key", `{"format_version":1,"database":{"password_env":"A_TEST_SECRET"}}`},
+		{"mixed database forms", `{"format_version":1,"database":{"dsn":"fixture","password":""}}`},
+		{"empty database dsn", `{"format_version":1,"database":{"dsn":""}}`},
+		{"duplicate administrator key", `{"format_version":1,"administrators":[{"username":"a","password":"a","password":"b"}]}`},
+		{"unknown administrator field", `{"format_version":1,"administrators":[{"password_env":"A_TEST_SECRET"}]}`},
 		{"duration without unit", `{"format_version":1,"host":{"drain":5}}`},
 		{"invalid reward deadline", `{"format_version":1,"host":{"reward_commit_timeout":"0s"}}`},
 		{"missing effect directory", `{"format_version":1,"host":{"effect_journal_directory":""}}`},
@@ -115,13 +115,17 @@ func TestServeRejectsInvalidConfigsBeforeOpeningStore(t *testing.T) {
 }
 
 func TestLocalAndExplicitDatabaseFiles(t *testing.T) {
-	t.Setenv("ASTRA_CONFIG", "")
+	t.Setenv("ASTRA_CONFIG", filepath.Join(t.TempDir(), "missing.json"))
+	t.Setenv("ASTRA_POSTGRES_DSN", "ignored-old-dsn")
+	t.Setenv("ASTRA_POSTGRES_PASSWORD", "ignored-old-password")
+	t.Setenv("PGPASSWORD", "ignored-libpq-password")
+	t.Setenv("PGSSLROOTCERT", "ignored-libpq-certificate")
 	t.Chdir(t.TempDir())
 	if err := os.Mkdir("configs", 0700); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join("configs", "config.local.json"), []byte(
-		`{"format_version":1,"database":{"host":"[::1]","name":"sandbox","user":"dev","password":"fixture@:/?"}}`,
+		`{"format_version":1,"database":{"host":"[::1]","name":"sandbox","user":"dev","password":"fixture +@:/?"}}`,
 	), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -129,43 +133,116 @@ func TestLocalAndExplicitDatabaseFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	missing := func(string) (string, bool) { return "", false }
-	db, err := c.Database.connection(missing)
-	if err != nil || db.Host != "::1" || db.Port != 5432 || db.Database != "sandbox" || db.User != "dev" || db.Password != "fixture@:/?" || db.TLSConfig != nil {
+	db, err := c.Database.connection()
+	if err != nil || db.Host != "::1" || db.Port != 5432 || db.Database != "sandbox" || db.User != "dev" || db.Password != "fixture +@:/?" || db.TLSConfig != nil {
 		t.Fatal("default discovery or structured PostgreSQL credentials failed", err)
 	}
+	c.Database.Password = ""
+	db, err = c.Database.connection()
+	if err != nil || db.Password != "" {
+		t.Fatal("driver defaults changed the structured JSON password", err)
+	}
 
-	deployment := writeServeConfig(t, `{"format_version":1,"database":{"host":"db.example.invalid","port":5433,"name":"deploy","user":"service","password_env":"TEST_ONLY_PASSWORD"}}`)
-	t.Setenv("ASTRA_CONFIG", deployment)
-	c, err = loadServeSettings(nil)
+	deployment := writeServeConfig(t, `{"format_version":1,"database":{"host":"db.example.invalid","port":5433,"name":"deploy","user":"service","password":"fixture-value"}}`)
+	c, err = loadServeSettings([]string{"-config", deployment})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.Database.connection(missing); err == nil {
-		t.Fatal("accepted missing password variable")
-	}
-	db, err = c.Database.connection(func(key string) (string, bool) { return "env-value", key == "TEST_ONLY_PASSWORD" })
-	if err != nil || db.Host != "db.example.invalid" || db.Port != 5433 || db.Database != "deploy" || db.Password != "env-value" ||
+	db, err = c.Database.connection()
+	if err != nil || db.Host != "db.example.invalid" || db.Port != 5433 || db.Database != "deploy" || db.Password != "fixture-value" ||
 		db.TLSConfig == nil || db.TLSConfig.ServerName != db.Host || db.TLSConfig.InsecureSkipVerify {
 		t.Fatal("explicit configuration must be isolated from the local file", err)
 	}
-	db, err = c.Database.connection(func(key string) (string, bool) {
-		if key != "ASTRA_POSTGRES_DSN" {
-			t.Fatal("DSN override must bypass password lookup")
+	t.Setenv("PGSSLROOTCERT", "")
+	for _, source := range []string{
+		`{"format_version":1,"database":{"dsn":"postgres://temporary:fixture@127.0.0.1:5434/isolated?sslmode=disable&connect_timeout=2&application_name=fixture"}}`,
+		`{"format_version":1,"database":{"dsn":"host=127.0.0.1 port=5434 user=temporary password=fixture dbname=isolated sslmode=disable connect_timeout=2 application_name=fixture"}}`,
+	} {
+		c, err := loadServeSettings([]string{"-config", writeServeConfig(t, source)})
+		if err != nil {
+			t.Fatal(err)
 		}
-		return "postgres://temporary:fixture@127.0.0.1:5434/isolated?sslmode=disable&connect_timeout=2", true
-	})
-	if err != nil || db.Host != "127.0.0.1" || db.Port != 5434 || db.Database != "isolated" || db.ConnectTimeout != 2*time.Second {
-		t.Fatal("DSN override or its options were lost", err)
+		db, err := c.Database.connection()
+		if err != nil || db.Host != "127.0.0.1" || db.Port != 5434 || db.Database != "isolated" ||
+			db.ConnectTimeout != 2*time.Second || db.RuntimeParams["application_name"] != "fixture" {
+			t.Fatal("configured DSN options were lost", err)
+		}
 	}
-	_, err = c.Database.connection(func(string) (string, bool) { return "invalid-test-secret", true })
+	invalid := "invalid-test-secret"
+	_, err = (databaseSettings{DSN: &invalid}).connection()
 	if err == nil || strings.Contains(err.Error(), "invalid-test-secret") {
 		t.Fatal("invalid DSN should return a sanitized error")
 	}
 }
 
+func TestCommandPostgreSQLJSONOnly(t *testing.T) {
+	// Re-enter the executable's startup boundary in a separate process.
+	if args := flag.Args(); len(args) > 0 && args[0] == "astra-process" {
+		os.Args = append(os.Args[:1], args[1:]...)
+		main()
+		os.Exit(0)
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	appData := t.TempDir()
+	profile := filepath.Join(appData, "postgresql")
+	if err := os.Mkdir(profile, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(profile, "root.crt"), []byte("an invalid implicit CA file"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	runWithPoisonedEnvironment := func(command, dsn string) []byte {
+		t.Helper()
+		settings, err := json.Marshal(map[string]any{"format_version": 1, "database": map[string]string{"dsn": dsn}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := writeServeConfig(t, string(settings))
+		child := exec.CommandContext(t.Context(), executable, "-test.run=^"+t.Name()+"$", "--", "astra-process", command, "-config", path)
+		child.Env = append(os.Environ(), "APPDATA="+appData,
+			"PGSERVICE=missing-fixture", "PGSERVICEFILE="+filepath.Join(profile, "missing.conf"),
+			"PGSSLROOTCERT="+filepath.Join(profile, "missing.crt"), "PGSSLCERTMODE=", "PGOPTIONS=-c invalid_fixture_guc=1",
+			"PGPASSWORD=unused-environment-password", "PGCONNECT_TIMEOUT=not-a-number")
+		output, err := child.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s with inherited libpq variables failed: %v\n%s", command, err, output)
+		}
+		return output
+	}
+	const preview = "postgres://preview-user:fixture@127.0.0.1:5433/preview?sslmode=verify-full"
+	var summary struct {
+		Database struct{ Address, Name, User string }
+	}
+	if err := json.Unmarshal(runWithPoisonedEnvironment("check-config", preview), &summary); err != nil ||
+		summary.Database.Address != "127.0.0.1:5433" || summary.Database.Name != "preview" || summary.Database.User != "preview-user" {
+		t.Fatalf("unexpected JSON-only configuration summary: %+v (%v)", summary, err)
+	}
+	if dsn := os.Getenv("ASTRA_TEST_POSTGRES_DSN"); dsn != "" {
+		runWithPoisonedEnvironment("migrate", dsn)
+	}
+}
+
+func TestExplicitDatabaseDSNPreservesHostsAndOverrides(t *testing.T) {
+	dsn := "postgresql://fixture:question?mark@[::1]:5433,127.0.0.1:5434/preview?sslmode=disable"
+	config, err := (databaseSettings{DSN: &dsn}).connection()
+	if err != nil || config.Host != "::1" || config.Port != 5433 || config.Password != "question?mark" ||
+		len(config.Fallbacks) != 1 || config.Fallbacks[0].Host != "127.0.0.1" || config.Fallbacks[0].Port != 5434 {
+		t.Fatal("explicit DSN did not preserve IPv6 host order and authority", err)
+	}
+	for _, input := range []string{
+		"postgres://fixture@127.0.0.1/preview?sslmode=verify-full&sslrootcert=missing-astra-ca.crt",
+		"user=fixture host=127.0.0.1 dbname=preview sslmode=verify-full sslrootcert=missing-astra-ca.crt",
+	} {
+		if _, err := (databaseSettings{DSN: &input}).connection(); err == nil {
+			t.Fatal("an explicit root certificate setting was ignored")
+		}
+	}
+}
+
 func TestServeShippedExampleAndFilelessDefaults(t *testing.T) {
-	t.Setenv("ASTRA_CONFIG", "")
 	template, err := os.ReadFile(filepath.Join("..", "..", "configs", "config.example.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -186,10 +263,9 @@ func TestServeShippedExampleAndFilelessDefaults(t *testing.T) {
 			t.Fatalf("shipped example changed %s defaults: %+v vs %+v", key, room, b[key])
 		}
 	}
-	if example.Host.ClusterKeyEnv == nil || *example.Host.ClusterKeyEnv != "ASTRA_CLUSTER_KEY" {
-		t.Fatal("example must reference the cluster key by name")
+	if example.Host.ClusterKey != "" || example.Host.OperatorMFAKey != "" || len(example.Administrators) != 0 || example.Database.Password != "" {
+		t.Fatal("example must not contain enabled credentials")
 	}
-	example.Host.ClusterKeyEnv = nil // The sample spells out the builtin fallback variable.
 	// JSON paths are resolved relative to the file, including the builtin path.
 	def.Host.EffectJournalDirectory = filepath.Join(filepath.Dir(example.source), def.Host.EffectJournalDirectory)
 	if def.Network != example.Network || def.Host != example.Host {

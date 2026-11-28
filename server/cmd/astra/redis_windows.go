@@ -9,20 +9,15 @@ import (
 )
 
 type redisSettings struct {
-	URL     *string `json:"url"`
-	URLEnv  *string `json:"url_env"`
-	Channel string  `json:"channel"`
+	URL     string `json:"url"`
+	Channel string `json:"channel"`
 }
 
-func (r redisSettings) client(lookup envLookup) (*livebus.Redis, error) {
-	if err := validateSecret("redis.url", r.URL, r.URLEnv); err != nil {
-		return nil, err
+func (r redisSettings) client() (*livebus.Redis, error) {
+	if r.URL == "" {
+		return nil, nil
 	}
-	address, err := secretValue("redis.url", r.URL, r.URLEnv, "ASTRA_REDIS_URL", lookup)
-	if err != nil || address == "" {
-		return nil, err
-	}
-	client, err := livebus.New(address, r.Channel)
+	client, err := livebus.New(r.URL, r.Channel)
 	if err != nil {
 		return nil, fmt.Errorf("redis: %w", err)
 	}

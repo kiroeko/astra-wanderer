@@ -5,16 +5,15 @@ package main
 import (
 	"bytes"
 	"encoding/json"
-	"os"
 	"strings"
 	"testing"
 )
 
 func TestCheckConfigReportsEffectiveSettingsWithoutCredentials(t *testing.T) {
-	t.Setenv("ASTRA_POSTGRES_DSN", "")
-	t.Setenv("ASTRA_REDIS_URL", "rediss://:redis-secret@cache.example.invalid:6380/0")
 	path := writeServeConfig(t, `{"format_version":1,
 		"database":{"host":"db.example.invalid","name":"preview","user":"game","password":"sensitive-fixture"},
+		"redis":{"url":"rediss://:redis-secret@cache.example.invalid:6380/0"},
+		"administrators":[{"username":"operations-fixture","display_name":"Secret name","password":"admin-fixture-secret"}],
 		"host":{"placement":{"region":"cn-east","max_cpu_percent":85.5,"max_memory_percent":90}},
 		"smtp":{"enabled":false},"steam":{"enabled":false},
 		"network":{"receive_quota":{"burst_messages":128}},
@@ -23,11 +22,10 @@ func TestCheckConfigReportsEffectiveSettingsWithoutCredentials(t *testing.T) {
 	if err := checkConfig([]string{"-config", path}, &output); err != nil {
 		t.Fatal(err)
 	}
-	if bytes.Contains(output.Bytes(), []byte("sensitive-fixture")) {
-		t.Fatal("check-config disclosed database credentials")
-	}
-	if bytes.Contains(output.Bytes(), []byte("redis-secret")) {
-		t.Fatal("check-config disclosed Redis credentials")
+	for _, secret := range []string{"sensitive-fixture", "redis-secret", "operations-fixture", "Secret name", "admin-fixture-secret", "administrators"} {
+		if bytes.Contains(output.Bytes(), []byte(secret)) {
+			t.Fatal("check-config disclosed private configuration", secret)
+		}
 	}
 	var view struct {
 		File     string `json:"config_file"`
@@ -57,29 +55,22 @@ func TestCheckConfigReportsEffectiveSettingsWithoutCredentials(t *testing.T) {
 }
 
 func TestRedisConfigSources(t *testing.T) {
-	url := "redis://127.0.0.1:6379/0"
+	const url = "redis://127.0.0.1:6379/0"
 	channel := defaultServeSettings().Redis.Channel
-	explicitEnv, missingEnv := "REDIS_DEPLOYMENT_URL", "REDIS_MISSING_URL"
-	empty, malformed := "", "https://:redis-secret@cache.example.invalid/"
 	t.Setenv("ASTRA_REDIS_URL", url)
-	t.Setenv(explicitEnv, url)
 	for _, test := range []struct {
-		name        string
-		url, urlEnv *string
-		configured  bool
-		invalid     bool
+		name       string
+		url        string
+		configured bool
+		invalid    bool
 	}{
-		{name: "default environment", configured: true},
-		{name: "named environment", urlEnv: &explicitEnv, configured: true},
-		{name: "inline URL", url: &url, configured: true},
-		{name: "explicitly disabled", url: &empty},
-		{name: "missing named environment", urlEnv: &missingEnv, invalid: true},
-		{name: "invalid scheme", url: &malformed, invalid: true},
-		{name: "ambiguous credentials", url: &empty, urlEnv: &explicitEnv, invalid: true},
+		{name: "old environment ignored"},
+		{name: "inline URL", url: url, configured: true},
+		{name: "invalid scheme", url: "https://:redis-secret@cache.example.invalid/", invalid: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			settings := redisSettings{Channel: channel, URL: test.url, URLEnv: test.urlEnv}
-			client, err := settings.client(os.LookupEnv)
+			settings := redisSettings{Channel: channel, URL: test.url}
+			client, err := settings.client()
 			if client != nil {
 				defer client.Close()
 			}
@@ -90,5 +81,8 @@ func TestRedisConfigSources(t *testing.T) {
 				t.Fatal("validation disclosed credentials")
 			}
 		})
+	}
+	if _, err := loadServeSettings([]string{"-config", writeServeConfig(t, `{"format_version":1,"redis":{"url_env":"ASTRA_REDIS_URL"}}`)}); err == nil {
+		t.Fatal("accepted obsolete Redis environment setting")
 	}
 }

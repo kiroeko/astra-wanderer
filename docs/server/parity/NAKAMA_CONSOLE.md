@@ -8,7 +8,7 @@
 
 | Console RPC | 状态 | Astra 现状及验收 |
 | --- | --- | --- |
-| `Authenticate` | 已有 | 以邮箱、密码和已配置的验证器签发独立运营会话，按地址与账号分别限流。完成强制绑定后才能登录，账号锁定跨宿主生效。[运营认证](../BACKEND.md#运营密码锁定与重置) · [上游认证][auth] |
+| `Authenticate` | 已有 | 以用户名或已设置的邮箱、密码和已配置的验证器签发独立运营会话，按地址与账号分别限流。完成强制绑定后才能登录，账号锁定跨宿主生效。[运营认证](../BACKEND.md#运营密码锁定与重置) · [上游认证][auth] |
 | `AuthenticateLogout` | 已有 | `DELETE /v1/admin/sessions/current` 注销当前运营会话。检查注销后凭证失效，其他独立会话保持原权限。[运营路由][admin] |
 | `AuthenticateMFASetup` | 已有 | 运营人员完成有效挑战后绑定验证器并取得一次性恢复码，替换、过期和重放挑战均已验收。[运营验证器](../BACKEND.md#运营二次验证) · [上游认证][auth] |
 | `AuthenticatePasswordChange` | 已有 | 运营人员用管理员签发的一次性码设置新密码。成功时撤销旧会话，跨宿主并发核销只成功一次。[运营密码](../BACKEND.md#运营密码锁定与重置) · [上游认证][auth] |
@@ -16,7 +16,7 @@
 | `UpdateAclTemplate` | 已有 | 修订匹配才可更新，变更即时作用于已引用模板的运营账号，包括已有凭证发出的新请求。[权限模板](../OPERATOR_ACCESS.md) · [上游模板][acl] |
 | `ListAclTemplates` | 已有 | 管理员按模板键分页查看模板和可授予权限。[权限模板](../OPERATOR_ACCESS.md) · [上游模板][acl] |
 | `DeleteAclTemplate` | 已有 | 指定修订可删除模板，仍有账号引用时返回冲突。[权限模板](../OPERATOR_ACCESS.md) · [上游模板][acl] |
-| `AddUser` | 已有 | 命令行可按邮箱创建管理员。运营台可邀请版主或运营，附带权限模板和验证器要求。[运营人员](../OPERATOR_STAFF.md) · [上游运营用户][users] |
+| `AddUser` | 已有 | 管理员按本机 JSON 的名单创建。运营台可邀请版主或运营，附带权限模板和验证器要求。运营账号的邮箱可以省略。[运营人员](../OPERATOR_STAFF.md) · [上游运营用户][users] |
 | `ResetUserPassword` | 已有 | 管理员可给较低权限运营账号签发重置码，新码替换原码，签发与兑换分别撤销运营会话。[运营密码](../BACKEND.md#运营密码锁定与重置) · [上游运营用户][users] |
 | `DeleteUser` | 已有 | 可移除较低权限人员的运营身份、撤销运营会话及安全绑定。共享登录账号保留玩家角色和存档。[运营人员](../OPERATOR_STAFF.md) · [上游运营用户][users] |
 | `GetUser` | 已有 | 按运营账号查角色、模板、验证器及待重置密码状态。[运营人员](../OPERATOR_STAFF.md) · [上游运营用户][users] |

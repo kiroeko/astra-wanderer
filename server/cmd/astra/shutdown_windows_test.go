@@ -45,9 +45,9 @@ func TestWindowsHostShutdownPhases(t *testing.T) {
 	work := t.TempDir()
 	node := "shutdown-" + rand.Text()
 	settings := hostSettings{Node: node, EffectJournalDirectory: filepath.Join(work, "effects")}
-	config, err := json.Marshal(map[string]any{"format_version": 1, "host": map[string]any{
+	config, err := json.Marshal(map[string]any{"format_version": 1, "database": map[string]string{"dsn": dsn}, "host": map[string]any{
 		"http": "127.0.0.1:0", "udp": "127.0.0.1:0", "node": node, "drain": "700ms",
-		"cluster": true, "effect_journal_directory": settings.EffectJournalDirectory, "dll": dll,
+		"cluster": true, "cluster_key": rand.Text() + rand.Text(), "effect_journal_directory": settings.EffectJournalDirectory, "dll": dll,
 	}})
 	if err != nil {
 		t.Fatal(err)
@@ -56,8 +56,6 @@ func TestWindowsHostShutdownPhases(t *testing.T) {
 	if err := os.WriteFile(configPath, config, 0600); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("ASTRA_POSTGRES_DSN", dsn)
-	t.Setenv("ASTRA_CLUSTER_KEY", rand.Text()+rand.Text())
 	client := &http.Client{Timeout: time.Second}
 	defer client.CloseIdleConnections()
 	var host readyHostLog

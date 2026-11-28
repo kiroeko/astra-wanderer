@@ -16,7 +16,7 @@ from urllib.request import Request, urlopen
 
 import psutil
 
-from postgres_scenarios import SERVER, game_host, request
+from postgres_scenarios import SERVER, game_host, provision_admin, request
 from test_postgresql import docker_command, temporary_postgresql
 
 
@@ -144,15 +144,14 @@ def wait_for(process, path, marker, timeout):
 def measure(args, directory, exe, sdk, native, env, database):
     if args.cpus:
         env = dict(env, GOMAXPROCS=str(len(args.cpus)))
-    email, password = "operator@example.test", secrets.token_hex(20)
-    subprocess.run([exe, "migrate"], env=env, cwd=directory, check=True)
-    subprocess.run([exe, "provision-admin", "-email", email, "-name", "Profiler"], cwd=directory,
-                   env=dict(env, ASTRA_ADMIN_PASSWORD=password), check=True)
+    username, password = "profile-operator", secrets.token_hex(20)
+    subprocess.run([exe, "migrate", "-config", directory / "isolated.json"], env=env, cwd=directory, check=True)
+    provision_admin(exe, directory, env, username, password, "Profiler")
     with game_host(exe, native, directory, env, "profile", cluster=True, expose_process=True) as (origin, process), ExitStack() as stack:
         host = psutil.Process(process.pid)
         if args.cpus:
             host.cpu_affinity(args.cpus)
-        token = request(origin, "/v1/admin/sessions", {"email": email, "password": password})["access_token"]
+        token = request(origin, "/v1/admin/sessions", {"identifier": username, "password": password})["access_token"]
         clients, forest_rooms = [], set()
         for i in range(args.rooms):
             path = directory / f"sdk-{i}.log"
@@ -287,16 +286,15 @@ def main():
         subprocess.run(["go", "build", "-o", exe, "./cmd/astra"], check=True, cwd=SERVER)
         subprocess.run(["dotnet", "build", SERVER.parent / "client/network/Astra.Network.Tests", "-c", "Release",
                         "--nologo", "-o", sdk.parent, f"-p:AstraNativeDll={native}"], check=True)
-        config = directory / "profile.json"
-        config.write_text(json.dumps({"format_version": 1, "host": {"record_directory": str(directory / "journals")},
-            "smtp": {"enabled": False}, "steam": {"enabled": False},
-            "gameplay": {"character_templates": [{"key": "vanguard", "name": "Explorer", "initial": {"level": 1,
-                "attributes": {"max_health": 8000, "move_units_per_tick": 80, "attack_damage": 1, "attack_range": 1000}
-            }}]}}), encoding="utf-8")
         with temporary_postgresql(docker_command(args.wsl_distro), args.image) as database:
-            env = dict(os.environ, ASTRA_POSTGRES_DSN=database.dsn, ASTRA_CONFIG=str(config),
-                       ASTRA_CLUSTER_KEY=secrets.token_hex(32))
-            measure(args, directory, exe, sdk, native, env, database)
+            config = directory / "isolated.json"
+            config.write_text(json.dumps({"format_version": 1, "database": {"dsn": database.dsn},
+                "host": {"record_directory": str(directory / "journals"), "cluster_key": secrets.token_hex(32)},
+                "smtp": {"enabled": False}, "steam": {"enabled": False},
+                "gameplay": {"character_templates": [{"key": "vanguard", "name": "Explorer", "initial": {"level": 1,
+                    "attributes": {"max_health": 8000, "move_units_per_tick": 80, "attack_damage": 1, "attack_range": 1000}
+                }}]}}), encoding="utf-8")
+            measure(args, directory, exe, sdk, native, dict(os.environ), database)
 
 
 if __name__ == "__main__":

@@ -127,7 +127,7 @@ func TestBackendHTTPAndManagedUDP(t *testing.T) {
 	}
 	var operator backend.Session
 	credentials := map[string]string{"email": adminEmail, "password": adminPassword}
-	call("POST", "/v1/admin/sessions", "", credentials, &operator, 201)
+	call("POST", "/v1/admin/sessions", "", map[string]string{"identifier": adminEmail, "password": adminPassword}, &operator, 201)
 	call("GET", "/v1/admin/dashboard", a.AccessToken, nil, nil, 403)
 	call("GET", "/v1/characters", operator.AccessToken, nil, nil, 403)
 	var gameAdmin backend.Session

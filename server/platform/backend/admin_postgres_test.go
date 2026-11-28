@@ -65,7 +65,7 @@ func TestPostgresOperatorReissueWhileInvitationIsClaimed(t *testing.T) {
 		t.Fatal(err)
 	}
 	actor := Identity{Account: admin, Scope: "operator"}
-	input := operatorInvitationInput{Email: strings.ToLower(rand.Text()) + "@example.test", DisplayName: "Ops", Role: Operator}
+	input := operatorInvitationInput{Username: strings.ToLower(rand.Text()), Email: strings.ToLower(rand.Text()) + "@example.test", DisplayName: "Ops", Role: Operator}
 	if _, err := store.inviteOperator(ctx, actor, input); err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +79,7 @@ func TestPostgresOperatorReissueWhileInvitationIsClaimed(t *testing.T) {
 	}
 	defer tx.Rollback()
 	var locker int
-	if err := tx.QueryRowContext(ctx, `SELECT pg_backend_pid() FROM operator_invitations WHERE email=$1 FOR UPDATE`, input.Email).Scan(&locker); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT pg_backend_pid() FROM operator_invitations WHERE username=$1 FOR UPDATE`, input.Username).Scan(&locker); err != nil {
 		t.Fatal(err)
 	}
 	reissued := make(chan error, 1)
@@ -103,11 +103,11 @@ func TestPostgresOperatorReissueWhileInvitationIsClaimed(t *testing.T) {
 		case <-time.After(5 * time.Millisecond):
 		}
 	}
-	claimed := Account{ID: rand.Text(), Email: input.Email, DisplayName: input.DisplayName, Role: input.Role}
+	claimed := Account{ID: rand.Text(), Username: input.Username, Email: input.Email, DisplayName: input.DisplayName, Role: input.Role}
 	if err := insertAccount(ctx, tx, claimed, credential, "", false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM operator_invitations WHERE email=$1`, input.Email); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM operator_invitations WHERE username=$1`, input.Username); err != nil {
 		t.Fatal(err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -122,7 +122,7 @@ func TestPostgresOperatorReissueWhileInvitationIsClaimed(t *testing.T) {
 	}
 
 	var pending bool
-	if err := store.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM operator_invitations WHERE email=$1)`, input.Email).Scan(&pending); err != nil || pending {
+	if err := store.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM operator_invitations WHERE username=$1)`, input.Username).Scan(&pending); err != nil || pending {
 		t.Fatalf("an already claimed account has a pending invitation: pending=%v err=%v", pending, err)
 	}
 }

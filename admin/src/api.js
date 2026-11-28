@@ -78,8 +78,8 @@ export function useOperatorSession() {
     setSession(value);
   }, []);
 
-  const login = useCallback(async (email, password, code) => {
-    const result = await send('/v1/admin/sessions', { method: 'POST', body: { email, password, code } });
+  const login = useCallback(async (identifier, password, code) => {
+    const result = await send('/v1/admin/sessions', { method: 'POST', body: { identifier, password, code: code || undefined } });
     replace(result);
   }, [replace]);
 
@@ -124,8 +124,8 @@ export function useOperatorSession() {
     await send('/v1/accounts/password-reset', { method: 'POST', body: { code, password } });
   }
 
-  function beginEnrollment(email, password) {
-    return send('/v1/admin/mfa/enrollment', { method: 'POST', body: { email, password } });
+  function beginEnrollment(identifier, password) {
+    return send('/v1/admin/mfa/enrollment', { method: 'POST', body: { identifier, password } });
   }
 
   function confirmEnrollment(challenge, code) {

@@ -24,10 +24,28 @@ from postgres_live_recovery import check_cross_host_live_recovery
 SERVER = Path(__file__).resolve().parents[1]
 
 
+def host_config(directory: Path, name: str, **settings) -> Path:
+    config = json.loads((directory / "isolated.json").read_text(encoding="utf-8"))
+    if "host" in settings:
+        settings["host"] = dict(config["host"], **settings["host"])
+    config.update(settings)
+    target = directory / name
+    target.write_text(json.dumps(config), encoding="utf-8")
+    return target
+
+
+def provision_admin(binary: Path, directory: Path, env: dict[str, str], username: str, password: str, display_name: str):
+    config = host_config(directory, f"{username}-provision.json", administrators=[{
+        "username": username, "display_name": display_name, "password": password,
+    }])
+    subprocess.run([binary, "provision-admin", "-config", config], env=env, check=True, timeout=20,
+                   creationflags=subprocess.CREATE_NO_WINDOW)
+
+
 @contextmanager
 def game_host(binary: Path, native: Path | None, directory: Path, env: dict[str, str], node: str,
               authority: Path | None = None, tls_paths: tuple[Path, Path] | None = None, cluster: bool = True,
-              expose_process: bool = False):
+              expose_process: bool = False, config: Path | None = None):
     origin = None
     log = directory / f"{node}.log"
     udp_flags = ["-udp", "127.0.0.1:0", "-dll", native] if native is not None else []
@@ -39,7 +57,7 @@ def game_host(binary: Path, native: Path | None, directory: Path, env: dict[str,
         trust = ssl.create_default_context(cafile=str(certificate))
     with log.open("wb") as output:
         process = subprocess.Popen([
-            binary, "serve", "-node", node, f"-cluster={str(cluster).lower()}",
+            binary, "serve", "-config", config or directory / "isolated.json", "-node", node, f"-cluster={str(cluster).lower()}",
             "-http", "127.0.0.1:0", *udp_flags, *credentials,
         ], cwd=directory if native is None else None,
             env=env, stdout=output, stderr=output, creationflags=subprocess.CREATE_NO_WINDOW)
@@ -82,61 +100,46 @@ def check_cluster(directory: Path, native: Path, env: dict[str, str], godot: Pat
         raise RuntimeError("the bundled UDP bridge currently targets Windows x64")
     exe = directory / "astra.exe"
     subprocess.run(["go", "build", "-o", exe, "./cmd/astra"], cwd=SERVER, env=env, check=True, timeout=60)
-    env = dict(env, ASTRA_POSTGRES_DSN=env["ASTRA_TEST_POSTGRES_DSN"], ASTRA_CLUSTER_KEY=secrets.token_hex(32))
     database_now = postgres.now
     hidden = subprocess.CREATE_NO_WINDOW
-    # Exercise file-only discovery against this fixture; the other node uses the temporary DSN override.
-    config = directory / "configs" / "config.local.json"
-    config.parent.mkdir()
+    # Exercise discovery and explicit PostgreSQL fields on one node, JSON DSN on the others.
+    (directory / "configs").mkdir()
     dsn = urlsplit(env["ASTRA_TEST_POSTGRES_DSN"])
-    config.write_text(json.dumps({
-        "format_version": 1,
-        "database": {"host": dsn.hostname, "port": dsn.port, "user": unquote(dsn.username),
-                     "password": unquote(dsn.password), "name": unquote(dsn.path[1:]), "ssl_mode": "disable"},
-        "host": {"cluster_key_env": "ASTRA_TEST_CLUSTER_KEY", "record_directory": "../journals"},
-        "smtp": {"enabled": False}, "steam": {"enabled": False},
-        "matchmaking_string_properties": {"arena": {"role": ["healer", "fighter", "scout"], "locale": []}},
-        "modes": {"farm": {"ticks_per_second": 30}},
-    }), encoding="ascii")
-    file_env = {k: v for k, v in env.items() if k not in {"ASTRA_POSTGRES_DSN", "ASTRA_CONFIG"}}
-    file_env["ASTRA_TEST_CLUSTER_KEY"] = file_env.pop("ASTRA_CLUSTER_KEY")
-    subprocess.run([exe, "migrate"], cwd=directory, env=file_env, check=True, timeout=10, creationflags=hidden)
-    operator_email = "cluster-check@example.test"
+    explicit_database = {"host": dsn.hostname, "port": dsn.port, "user": unquote(dsn.username),
+                         "password": unquote(dsn.password), "name": unquote(dsn.path[1:]), "ssl_mode": "disable"}
+    properties = {"arena": {"role": ["healer", "fighter", "scout"], "locale": []}}
+    config = host_config(directory, "configs/config.local.json", database=explicit_database,
+                         matchmaking_string_properties=properties)
+    subprocess.run([exe, "migrate"], cwd=directory, env=env, check=True, timeout=10, creationflags=hidden)
+    operator_username = "cluster-check"
     operator_password = secrets.token_hex(24)
-    subprocess.run([exe, "provision-admin", "-config", config, "-email", operator_email, "-name", "Cluster check"],
-                   env=dict(file_env, ASTRA_ADMIN_PASSWORD=operator_password), check=True, timeout=10, creationflags=hidden)
-    worker_config = config.with_name("worker.json")
-    worker_settings = json.loads(config.read_text(encoding="ascii"))
-    worker_settings["host"].pop("cluster_key_env")
-    worker_settings.setdefault("network", {}).update(max_rooms=72)
-    worker_config.write_text(json.dumps(worker_settings), encoding="ascii")
-    with game_host(exe, native, directory, dict(file_env, ASTRA_CONFIG=str(config)), "check-lobby",
-                   expose_process=True) as (lobby, lobby_process):
-        with game_host(exe, native, directory, dict(env, ASTRA_CONFIG=str(worker_config)), "check-arena",
-                       expose_process=True) as (worker, worker_process):
+    provision_admin(exe, directory, env, operator_username, operator_password, "Cluster check")
+    worker_config = host_config(directory, "worker.json", network={"max_rooms": 72}, matchmaking_string_properties=properties)
+    cluster_key = json.loads(config.read_text(encoding="utf-8"))["host"]["cluster_key"]
+    with game_host(exe, native, directory, env, "check-lobby", config=config, expose_process=True) as (lobby, lobby_process):
+        with game_host(exe, native, directory, env, "check-arena", config=worker_config, expose_process=True) as (worker, worker_process):
             subprocess.run(["dotnet", env["ASTRA_CLIENT_TEST_DLL"], "backend", lobby, worker], check=True, timeout=30)
             subprocess.run(["dotnet", env["ASTRA_CLIENT_TEST_DLL"], "exploration", lobby, worker], check=True, timeout=45)
             subprocess.run(["dotnet", env["ASTRA_CLIENT_TEST_DLL"], "live", lobby, worker], check=True, timeout=28)
             check_storage(lobby, worker)
             if godot is not None and not certified:
-                check_godot(godot, lobby, native, env, operator_email, operator_password, database_now)
-            check_host_config(lobby, worker, operator_email, operator_password, (
-                str(config), str(worker_config), str(native), env["ASTRA_CLUSTER_KEY"], worker_settings["database"]["password"],
-                worker_settings["database"]["name"],
+                check_godot(godot, lobby, native, env, operator_username, operator_password, database_now)
+            check_host_config(lobby, worker, operator_username, operator_password, (
+                str(config), str(worker_config), str(native), cluster_key, explicit_database["password"], explicit_database["name"],
             ))
-            check_host_resources(lobby, operator_email, operator_password, lobby_process.pid, worker_process.pid)
-            check_operator_routing(lobby, worker, operator_email, operator_password, postgres)
+            check_host_resources(lobby, operator_username, operator_password, lobby_process.pid, worker_process.pid)
+            check_operator_routing(lobby, worker, operator_username, operator_password, postgres)
     check_gameplay_rules(exe, native, directory, env)
     check_queue_recovery(exe, native, directory, env)
     check_match_confirmation(exe, native, directory, env)
-    check_sdk_fixtures(exe, native, directory, env, operator_email, operator_password)
+    check_sdk_fixtures(exe, native, directory, env, operator_username, operator_password)
     from postgres_announcement_checks import check_announcements
-    check_announcements(exe, native, directory, env, operator_email, operator_password,
+    check_announcements(exe, native, directory, env, operator_username, operator_password,
                         start_host=game_host, request=request, expect_http=expect_http, create_player=create_player)
     check_cross_host_live_recovery(exe, native, directory, env, start_host=game_host, request=request, create_player=create_player)
     if redis is not None:
         from redis_live_recovery import check_redis_live_recovery
-        check_redis_live_recovery(redis, postgres, exe, native, directory, env, operator_email, operator_password,
+        check_redis_live_recovery(redis, postgres, exe, native, directory, env, operator_username, operator_password,
                                   start_host=game_host, request=request, create_player=create_player)
     check_lease_failover(directory, native, env, postgres, binary=exe)
     check_world_recovery(exe, native, directory, env)
@@ -165,7 +168,7 @@ def check_cluster(directory: Path, native: Path, env: dict[str, str], godot: Pat
             with game_host(exe, native, directory, env, "secure-room", authority_b) as worker:
                 subprocess.run(["dotnet", env["ASTRA_CLIENT_TEST_DLL"], "certified", lobby, worker], check=True, timeout=40)
                 if godot is not None:
-                    check_godot(godot, lobby, native, env, operator_email, operator_password, database_now)
+                    check_godot(godot, lobby, native, env, operator_username, operator_password, database_now)
         if openssl is not None:
             check_https_credentials(exe, native, directory, env, authority_b, openssl)
 
@@ -231,8 +234,7 @@ def check_storage(entry, host):
 
 
 def check_gameplay_rules(exe: Path, native: Path, directory: Path, env: dict[str, str]) -> None:
-    config = directory / "gameplay.json"
-    config.write_text(json.dumps({"format_version": 1, "gameplay": {
+    config = host_config(directory, "gameplay.json", modes={}, gameplay={
         "enabled_modes": ["arena"],
         "character_templates": [{"key": "pilot", "name": "Pilot", "initial": {
             "level": 3, "quests": ["dock"], "attributes": {
@@ -240,31 +242,27 @@ def check_gameplay_rules(exe: Path, native: Path, directory: Path, env: dict[str
             },
         }}],
         "arena_victory": {"gold": 41, "item": {"key": "pilot-medal", "quantity": 3}},
-    }}), encoding="utf-8")
-    with game_host(exe, native, directory, dict(env, ASTRA_CONFIG=str(config)), "check-rules", cluster=False) as origin:
+    })
+    with game_host(exe, native, directory, env, "check-rules", cluster=False, config=config) as origin:
         subprocess.run(["dotnet", env["ASTRA_CLIENT_TEST_DLL"], "gameplay-config", origin], check=True, timeout=20)
 
 
 def check_expedition_soak(directory: Path, native: Path, env: dict[str, str], seconds: int) -> None:
     exe = directory / "expedition-soak.exe"
     subprocess.run(["go", "build", "-o", exe, "./cmd/astra"], cwd=SERVER, env=env, check=True, timeout=60)
-    config = directory / "soak.json"
     # A 50 HP guard must survive long enough for all eight players to contribute.
-    config.write_text(json.dumps({"format_version": 1, "smtp": {"enabled": False}, "steam": {"enabled": False},
-        "gameplay": {"character_templates": [{"key": "vanguard", "name": "Soak vanguard", "initial": {
+    config = host_config(directory, "soak.json", gameplay={"character_templates": [{"key": "vanguard", "name": "Soak vanguard", "initial": {
             "level": 1, "attributes": {"max_health": 8000, "move_units_per_tick": 80,
-                                       "attack_damage": 1, "attack_range": 1000}}}]}}), encoding="utf-8")
-    env = dict(env, ASTRA_CONFIG=str(config), ASTRA_CLUSTER_KEY=secrets.token_hex(32))
-    subprocess.run([exe, "migrate"], env=env, check=True, timeout=20)
-    email = "soak-operator@example.test"
+                                       "attack_damage": 1, "attack_range": 1000}}}]})
+    subprocess.run([exe, "migrate", "-config", config], env=env, check=True, timeout=20)
+    username = "soak-operator"
     password = secrets.token_hex(24)
-    subprocess.run([exe, "provision-admin", "-email", email, "-name", "Soak observer"],
-                   env=dict(env, ASTRA_ADMIN_PASSWORD=password), check=True, timeout=10)
-    with game_host(exe, native, directory, env, "soak-entry") as entrance:
-        with game_host(exe, native, directory, env, "soak-world") as peer:
+    provision_admin(exe, directory, env, username, password, "Soak observer")
+    with game_host(exe, native, directory, env, "soak-entry", config=config) as entrance:
+        with game_host(exe, native, directory, env, "soak-world", config=config) as peer:
             subprocess.run(["dotnet", env["ASTRA_CLIENT_TEST_DLL"], "expedition-soak", entrance, peer, str(seconds)],
                            check=True, timeout=seconds + 120)
-            token = request(entrance, "/v1/admin/sessions", {"email": email, "password": password})["access_token"]
+            token = request(entrance, "/v1/admin/sessions", {"identifier": username, "password": password})["access_token"]
             for node in ("soak-entry", "soak-world"):
                 req = Request(f"{entrance}/metrics?node={node}", headers={"Authorization": f"Bearer {token}"})
                 histogram = {}
@@ -366,22 +364,19 @@ def check_queue_recovery(exe: Path, native: Path, directory: Path, env: dict[str
 
 
 def check_match_confirmation(exe: Path, native: Path, directory: Path, env: dict[str, str]) -> None:
-    config = directory / "match-confirmation.json"
-    config.write_text(json.dumps({"format_version": 1, "matchmaking_confirmation_seconds": {"arena": 15}}),
-                      encoding="utf-8")
-    settings = dict(env, ASTRA_CONFIG=str(config))
-    with game_host(exe, native, directory, settings, "confirm-entry") as entry:
-        with game_host(exe, native, directory, settings, "confirm-worker") as worker:
+    config = host_config(directory, "match-confirmation.json", matchmaking_confirmation_seconds={"arena": 15})
+    with game_host(exe, native, directory, env, "confirm-entry", config=config) as entry:
+        with game_host(exe, native, directory, env, "confirm-worker", config=config) as worker:
             subprocess.run(["dotnet", env["ASTRA_CLIENT_TEST_DLL"], "match-confirmation", entry, worker],
                            check=True, timeout=18)
 
 
-def check_sdk_fixtures(exe: Path, native: Path, directory: Path, env: dict[str, str], email: str, password: str) -> None:
+def check_sdk_fixtures(exe: Path, native: Path, directory: Path, env: dict[str, str], username: str, password: str) -> None:
     with game_host(exe, native, directory, env, "sdk-fixture-entry") as entry:
         with game_host(exe, native, directory, env, "sdk-fixture-worker") as worker:
             client = ["dotnet", env["ASTRA_CLIENT_TEST_DLL"]]
             subprocess.run([*client, "room-fixture", entry], check=True, timeout=45)
-            access = request(entry, "/v1/admin/sessions", {"email": email, "password": password})["access_token"]
+            access = request(entry, "/v1/admin/sessions", {"identifier": username, "password": password})["access_token"]
             subprocess.run([*client, "config-live", entry, worker], check=True, timeout=18,
                            env=dict(env, ASTRA_TEST_OPERATOR_ACCESS=access))
 
@@ -398,15 +393,14 @@ def check_world_recovery(exe: Path, native: Path, directory: Path, env: dict[str
 def check_lease_failover(directory: Path, native: Path, env: dict[str, str], postgres, *, binary: Path | None = None) -> None:
     if binary is None:
         binary = directory / "lease-failover.exe"
-        env = dict(env, ASTRA_CLUSTER_KEY=secrets.token_hex(32))
         subprocess.run(["go", "build", "-o", binary, "./cmd/astra"], cwd=SERVER, env=env, check=True, timeout=60)
-        subprocess.run([binary, "migrate"], cwd=directory, env=env, check=True, timeout=20)
+        subprocess.run([binary, "migrate", "-config", directory / "isolated.json"], env=env, check=True, timeout=20)
     from postgres_host_failover import check_host_failover
     check_host_failover(binary, native, directory, env, postgres,
                         start_host=game_host, request=request, create_player=create_player)
 
 
-def check_godot(executable: Path, origin: str, native: Path, env: dict[str, str], admin_email: str,
+def check_godot(executable: Path, origin: str, native: Path, env: dict[str, str], admin_username: str,
                 admin_password: str, database_now) -> None:
     smoke_email, smoke_password = "godot-smoke@example.test", secrets.token_hex(24)
     account = request(origin, "/v1/accounts", {"email": smoke_email, "password": smoke_password, "display_name": "Smoke Player"})
@@ -414,7 +408,7 @@ def check_godot(executable: Path, origin: str, native: Path, env: dict[str, str]
     character = request(origin, "/v1/characters", {"name": "Smoke Character", "template": "vanguard"}, session)
     peer, other = create_player(origin, "godot-peer")
     request(origin, f"/v1/social/friends/{account['id']}/request", token=peer, method="POST")
-    admin = request(origin, "/v1/admin/sessions", {"email": admin_email, "password": admin_password})["access_token"]
+    admin = request(origin, "/v1/admin/sessions", {"identifier": admin_username, "password": admin_password})["access_token"]
     from postgres_announcement_checks import ANNOUNCEMENTS, wait_for_announcement
     notice = request(origin, ANNOUNCEMENTS, {
         "audience": "account", "account_id": account["id"], "title": "玩家公告验收",
@@ -445,8 +439,8 @@ def check_godot(executable: Path, origin: str, native: Path, env: dict[str, str]
     print(summary)
 
 
-def check_host_config(lobby: str, worker: str, email: str, password: str, secrets_to_exclude: tuple[str, ...]) -> None:
-    token = request(lobby, "/v1/admin/sessions", {"email": email, "password": password})["access_token"]
+def check_host_config(lobby: str, worker: str, username: str, password: str, secrets_to_exclude: tuple[str, ...]) -> None:
+    token = request(lobby, "/v1/admin/sessions", {"identifier": username, "password": password})["access_token"]
     path = "/v1/admin/host/config"
     for suffix, origin, node, max_rooms in [("", lobby, "check-lobby", 64), ("?node=check-arena", worker, "check-arena", 72)]:
         report = request(lobby, path + suffix, token=token)
@@ -462,8 +456,8 @@ def check_host_config(lobby: str, worker: str, email: str, password: str, secret
     print("Effective startup configuration, remote host overrides and secret exclusion verified.")
 
 
-def check_host_resources(lobby: str, email: str, password: str, lobby_pid: int, worker_pid: int) -> None:
-    token = request(lobby, "/v1/admin/sessions", {"email": email, "password": password})["access_token"]
+def check_host_resources(lobby: str, username: str, password: str, lobby_pid: int, worker_pid: int) -> None:
+    token = request(lobby, "/v1/admin/sessions", {"identifier": username, "password": password})["access_token"]
     path = "/v1/admin/host/resources"
     nodes = request(lobby, path + "/nodes", token=token)
     if {node["id"] for node in nodes} != {"check-lobby", "check-arena"}:
@@ -489,8 +483,8 @@ def check_host_resources(lobby: str, email: str, password: str, lobby_pid: int, 
     print("Resources and metrics reported the actual PID, CPU and resident memory of each host.")
 
 
-def check_operator_routing(lobby: str, worker: str, email: str, password: str, postgres) -> None:
-    login = Request(lobby + "/v1/admin/sessions", data=json.dumps({"email": email, "password": password}).encode(),
+def check_operator_routing(lobby: str, worker: str, username: str, password: str, postgres) -> None:
+    login = Request(lobby + "/v1/admin/sessions", data=json.dumps({"identifier": username, "password": password}).encode(),
                     headers={"Content-Type": "application/json"})
     with urlopen(login, timeout=5) as response:
         headers = {"Authorization": "Bearer " + json.load(response)["access_token"]}

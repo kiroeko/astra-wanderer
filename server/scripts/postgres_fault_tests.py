@@ -1,7 +1,6 @@
 """Verify backup recovery and fault boundaries in the disposable PostgreSQL fixture."""
 
 from contextlib import contextmanager
-import json
 from pathlib import Path
 import secrets
 import subprocess
@@ -176,22 +175,17 @@ def postgres_application(dsn, application):
 
 
 def check_drop_journal(database, directory, native, env, *, start_host):
+    from postgres_scenarios import host_config
     binary = directory / "drop-host.exe"
     subprocess.run(["go", "build", "-o", binary, "./cmd/astra"], cwd=SERVER, env=env, check=True, timeout=60)
-    config = directory / "drop-fixture.json"
-    config.write_text(json.dumps({
-        "format_version": 1,
-        "host": {
-            "record_directory": "drop-fixture-replays",
-            "effect_journal_directory": "drop-fixture-effects",
-            "reward_commit_timeout": "20s",
-        },
-        "smtp": {"enabled": False}, "steam": {"enabled": False},
-    }), encoding="ascii")
     application = "astra-drop-writer-" + secrets.token_hex(8)
-    env = dict(env, ASTRA_CONFIG=str(config), ASTRA_POSTGRES_DSN=postgres_application(database.dsn, application))
-    restart_env = dict(env, ASTRA_POSTGRES_DSN=postgres_application(database.dsn, application + "-restart"))
-    subprocess.run([binary, "migrate"], env=env, cwd=directory, check=True, timeout=20)
+    settings = {"record_directory": "drop-fixture-replays", "effect_journal_directory": "drop-fixture-effects",
+                "reward_commit_timeout": "20s"}
+    config = host_config(directory, "drop-fixture.json", host=settings,
+                         database={"dsn": postgres_application(database.dsn, application)})
+    restart = host_config(directory, "drop-restart.json", host=settings,
+                          database={"dsn": postgres_application(database.dsn, application + "-restart")})
+    subprocess.run([binary, "migrate", "-config", config], env=env, cwd=directory, check=True, timeout=20)
 
     def blocked_writers(holder):
         return psql(database, f"""
@@ -216,7 +210,7 @@ def check_drop_journal(database, directory, native, env, *, start_host):
                                WHERE datname = current_database() AND application_name = '{application}')
         """) == "t", 8, "A crashed host still owns PostgreSQL sessions.")
 
-    with start_host(binary, native, directory, env, "drop-recovery", cluster=False, expose_process=True) as (origin, host):
+    with start_host(binary, native, directory, env, "drop-recovery", cluster=False, config=config, expose_process=True) as (origin, host):
         output_path = directory / "drop-sdk.log"
         with output_path.open("wb") as output, subprocess.Popen(
                 ["dotnet", env["ASTRA_CLIENT_TEST_DLL"], "drop-journal", origin],
@@ -254,7 +248,7 @@ def check_drop_journal(database, directory, native, env, *, start_host):
                           f"through process loss; room {room} had zero committed drops.")
                 if psql(database, f"SELECT COUNT(*) FROM exploration_drops WHERE room_id = '{room}'") != "0":
                     raise RuntimeError("An orphaned PostgreSQL session materialized drops before recovery.")
-                with start_host(binary, native, directory, restart_env, "drop-recovery", cluster=False) as restarted:
+                with start_host(binary, native, directory, env, "drop-recovery", cluster=False, config=restart) as restarted:
                     signal(restarted)
                     if sdk.wait(timeout=30) != 0:
                         raise RuntimeError("The SDK could not claim both rewards after process loss.")

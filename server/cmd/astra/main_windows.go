@@ -29,6 +29,10 @@ import (
 
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
+	if err := clearPostgreSQLEnvironment(); err != nil {
+		logger.Error("Astra stopped", "error", err)
+		os.Exit(1)
+	}
 	if err := run(os.Args[1:], logger); err != nil {
 		logger.Error("Astra stopped", "error", err)
 		os.Exit(1)
@@ -86,8 +90,6 @@ func run(args []string, logger *slog.Logger) error {
 	case "provision-admin":
 		flags := flag.NewFlagSet(command, flag.ContinueOnError)
 		configPath := configPathFlag(flags)
-		email := flags.String("email", "", "operator email")
-		name := flags.String("name", "管理员", "display name")
 		if err := flags.Parse(args); err != nil {
 			return flagResult(err)
 		}
@@ -98,7 +100,10 @@ func run(args []string, logger *slog.Logger) error {
 		if err != nil {
 			return err
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		if len(settings.Administrators) == 0 {
+			return errors.New("configure at least one entry in administrators")
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
 		store, err := settings.Database.openStore(ctx)
 		if err != nil {
@@ -108,11 +113,11 @@ func run(args []string, logger *slog.Logger) error {
 		if err := store.CheckSchema(ctx); err != nil {
 			return err
 		}
-		account, err := store.CreateAccount(ctx, *email, *name, os.Getenv("ASTRA_ADMIN_PASSWORD"), backend.Admin)
+		accounts, err := store.ProvisionAdministrators(ctx, settings.Administrators)
 		if err != nil {
 			return err
 		}
-		logger.Info("Administrator provisioned", "account_id", account.ID)
+		logger.Info("Administrators provisioned", "accounts", len(accounts))
 		return nil
 	case "serve":
 		stop, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -184,11 +189,11 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 	if err != nil {
 		return err
 	}
-	services, err := settings.externalServices(os.LookupEnv)
+	services, err := settings.externalServices()
 	if err != nil {
 		return err
 	}
-	redis, err := settings.Redis.client(os.LookupEnv)
+	redis, err := settings.Redis.client()
 	if err != nil {
 		return err
 	}

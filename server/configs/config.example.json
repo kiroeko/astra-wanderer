@@ -5,9 +5,11 @@
     "port": 5432,
     "name": "astra",
     "user": "astra",
-    "password_env": "ASTRA_POSTGRES_PASSWORD"
+    "password": ""
   },
+  "administrators": [],
   "redis": {
+    "url": "",
     "channel": "astra:live:v1"
   },
   "host": {
@@ -16,7 +18,8 @@
     "node": "local",
     "role": "combined",
     "cluster": false,
-    "cluster_key_env": "ASTRA_CLUSTER_KEY",
+    "cluster_key": "",
+    "operator_mfa_key": "",
     "placement": {},
     "drain": "3s",
     "effect_journal_directory": "state/effects",
@@ -28,12 +31,12 @@
     "address": "smtp.example.com:587",
     "from": "accounts@example.com",
     "user": "relay-user",
-    "password_env": "ASTRA_SMTP_PASSWORD"
+    "password": ""
   },
   "steam": {
     "enabled": false,
     "app_id": 0,
-    "web_key_env": "ASTRA_STEAM_WEB_KEY",
+    "web_key": "",
     "products": {}
   },
   "network": {

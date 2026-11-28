@@ -74,7 +74,6 @@ func TestShippedGameplayRulesMatchDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("ASTRA_CONFIG", "")
 	t.Chdir(t.TempDir())
 	defaults, err := loadServeSettings(nil)
 	if err != nil {

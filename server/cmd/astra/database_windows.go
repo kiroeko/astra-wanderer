@@ -4,7 +4,9 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/netip"
 	"net/url"
@@ -16,26 +18,62 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 )
 
-type databaseSettings struct {
-	Host        string  `json:"host"`
-	Port        uint16  `json:"port"`
-	Name        string  `json:"name"`
-	User        string  `json:"user"`
-	Password    *string `json:"password"`
-	PasswordEnv *string `json:"password_env"`
-	SSLMode     string  `json:"ssl_mode"`
+// pgx v5.12.0 applies libpq environment defaults even to explicit connection
+// strings. The executable clears those inputs once, before opening any store.
+func clearPostgreSQLEnvironment() error {
+	for _, name := range []string{
+		"PGHOST", "PGPORT", "PGDATABASE", "PGUSER", "PGPASSWORD", "PGPASSFILE", "PGAPPNAME",
+		"PGCONNECT_TIMEOUT", "PGSSLMODE", "PGSSLKEY", "PGSSLCERT", "PGSSLCERTMODE", "PGSSLSNI",
+		"PGSSLROOTCERT", "PGSSLPASSWORD", "PGSSLNEGOTIATION", "PGTARGETSESSIONATTRS", "PGSERVICE",
+		"PGSERVICEFILE", "PGTZ", "PGOPTIONS", "PGMINPROTOCOLVERSION", "PGMAXPROTOCOLVERSION",
+		"PGCHANNELBINDING", "PGREQUIREAUTH",
+	} {
+		if err := os.Unsetenv(name); err != nil {
+			return fmt.Errorf("clear inherited PostgreSQL setting %s: %w", name, err)
+		}
+	}
+	return nil
 }
 
-func (d databaseSettings) connection(lookup func(string) (string, bool)) (*pgx.ConnConfig, error) {
-	if dsn, ok := lookup("ASTRA_POSTGRES_DSN"); ok && dsn != "" {
-		config, err := pgx.ParseConfig(dsn)
+type databaseSettings struct {
+	DSN      *string `json:"dsn"`
+	Host     string  `json:"host"`
+	Port     uint16  `json:"port"`
+	Name     string  `json:"name"`
+	User     string  `json:"user"`
+	Password string  `json:"password"`
+	SSLMode  string  `json:"ssl_mode"`
+}
+
+func (d *databaseSettings) UnmarshalJSON(data []byte) error {
+	type databaseFields databaseSettings
+	fields := databaseFields(*d)
+	if err := strictDecode(data, &fields); err != nil {
+		return err
+	}
+	if fields.DSN != nil {
+		var provided map[string]json.RawMessage
+		if err := json.Unmarshal(data, &provided); err != nil {
+			return err
+		}
+		if len(provided) != 1 || strings.TrimSpace(*fields.DSN) == "" {
+			return errors.New("database.dsn requires a connection string and its own database object")
+		}
+	}
+	*d = databaseSettings(fields)
+	return nil
+}
+
+func (d databaseSettings) connection() (*pgx.ConnConfig, error) {
+	if d.DSN != nil {
+		config, err := pgx.ParseConfig(explicitPostgreSQLDSN(*d.DSN))
 		if err != nil || config.Database == "" {
-			return nil, errors.New("ASTRA_POSTGRES_DSN requires a valid PostgreSQL connection string and database name")
+			return nil, errors.New("database.dsn requires a valid PostgreSQL connection string and database name")
 		}
 		return config, nil
 	}
 	if d.User == "" || d.Name == "" || d.Port == 0 || d.Host == "" || strings.TrimSpace(d.Host) != d.Host {
-		return nil, errors.New("configure database.host, port, name and user or provide ASTRA_POSTGRES_DSN")
+		return nil, errors.New("configure database.host, port, name and user or provide database.dsn")
 	}
 	host := d.Host
 	if strings.HasPrefix(host, "[") || strings.HasSuffix(host, "]") {
@@ -67,14 +105,12 @@ func (d databaseSettings) connection(lookup func(string) (string, bool)) (*pgx.C
 	default:
 		return nil, errors.New("database.ssl_mode must be disable, require, verify-ca, or verify-full")
 	}
-	password, err := secretValue("database.password", d.Password, d.PasswordEnv, "", lookup)
-	if err != nil {
-		return nil, err
-	}
+	query := url.Values{"sslmode": {mode}, "password": {d.Password}, "passfile": {""}, "sslcert": {""}, "sslkey": {""}, "sslrootcert": {""}}
 	dsn := url.URL{
-		Scheme: "postgres", User: url.UserPassword(d.User, password), Host: net.JoinHostPort(host, strconv.Itoa(int(d.Port))),
+		Scheme: "postgres", User: url.User(d.User), Host: net.JoinHostPort(host, strconv.Itoa(int(d.Port))),
 		Path: "/" + d.Name, RawPath: "/" + url.PathEscape(d.Name),
-		RawQuery: url.Values{"sslmode": {mode}}.Encode(),
+		// PostgreSQL URI options distinguish a literal plus sign from an encoded space.
+		RawQuery: strings.ReplaceAll(query.Encode(), "+", "%20"),
 	}
 	config, err := pgx.ParseConfig(dsn.String())
 	if err != nil {
@@ -83,8 +119,34 @@ func (d databaseSettings) connection(lookup func(string) (string, bool)) (*pgx.C
 	return config, nil
 }
 
+// Supply empty libpq file defaults before explicit options so the deployment
+// can opt into named files without inheriting files from a user profile.
+func explicitPostgreSQLDSN(dsn string) string {
+	queryStart := 0
+	switch {
+	case strings.HasPrefix(dsn, "postgres://"):
+		queryStart = len("postgres://")
+	case strings.HasPrefix(dsn, "postgresql://"):
+		queryStart = len("postgresql://")
+	default:
+		return "passfile='' servicefile='' sslcert='' sslkey='' sslrootcert='' " + dsn
+	}
+	// Find the query after userinfo. Keeping the raw URI structure preserves
+	// pgx's support for comma-separated and bracketed IPv6 host lists.
+	authority := dsn[queryStart:]
+	if i := strings.IndexAny(authority, "@/"); i >= 0 && authority[i] == '@' {
+		queryStart += i + 1
+	}
+	const defaults = "passfile=&servicefile=&sslcert=&sslkey=&sslrootcert="
+	base, query, _ := strings.Cut(dsn[queryStart:], "?")
+	if query != "" {
+		query = "&" + query
+	}
+	return dsn[:queryStart] + base + "?" + defaults + query
+}
+
 func (d databaseSettings) openStore(ctx context.Context) (*backend.Store, error) {
-	cfg, err := d.connection(os.LookupEnv)
+	cfg, err := d.connection()
 	if err != nil {
 		return nil, err
 	}

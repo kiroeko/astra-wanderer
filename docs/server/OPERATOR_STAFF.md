@@ -1,16 +1,16 @@
 # 运营人员与邀请
 
-管理员在运营台的「运营人员」页面签发邀请、查看状态和移除运营权限。邀请用于尚未注册的邮箱，角色可选版主或运营，可附带权限模板和强制绑定验证器。已有玩家账号通过账号页调整角色。[权限模板](OPERATOR_ACCESS.md) · [Nakama 用户管理参考](https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/console_user.go)
+管理员在运营台的「运营人员」页面签发邀请、查看状态和移除运营权限。邀请填写尚未使用的用户名，邮箱可以省略。角色可选版主或运营，可附带权限模板和强制绑定验证器。已有玩家账号通过账号页调整角色，可以继续用原来的邮箱登录运营台。[权限模板](OPERATOR_ACCESS.md) · [Nakama 用户管理参考](https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/console_user.go)
 
-签发成功时显示一次邀请码，有效期为 24 小时。通过私下渠道交给被邀请的人。对同一邮箱重新签发会替换原码和撤销用的邀请 ID。列表只显示未过期邀请，响应里省略邀请码。PostgreSQL 保存码的摘要。
+签发成功时显示一次邀请码，有效期为 24 小时。通过私下渠道交给被邀请的人。对同一用户名重新签发会替换原码和撤销用的邀请 ID。列表只显示未过期邀请，响应里省略邀请码。PostgreSQL 保存码的摘要。
 
-被邀请的人在运营台登录页选择「接受运营邀请」，输入邀请码并设置密码。成功后使用邮箱和新密码登录。要求二次验证的账号在第一次运营登录前绑定验证器，接收邀请及验证器设置的宿主需配置同一部署的验证器密钥。附带模板的邀请记录签发时的修订。模板更新或删除后需重签。如果邮箱在兑换前已注册为玩家，兑换返回冲突，已有账号继续由其原密码及角色控制。[二次验证配置](BACKEND.md#运营二次验证)
+被邀请的人在运营台登录页选择「接受运营邀请」，输入邀请码并设置密码。成功后使用用户名和新密码登录，填写过邮箱的账号也可用邮箱登录。要求二次验证的账号在第一次运营登录前绑定验证器。接收邀请及验证器设置的宿主需配置同一部署的验证器密钥。附带模板的邀请记录签发时的修订。模板更新或删除后需重签。若用户名或选填的邮箱已被使用，兑换返回冲突，保留已有账号。[二次验证配置](BACKEND.md#运营二次验证)
 
 ## HTTP 接口
 
 | 请求 | 参数与结果 |
 | --- | --- |
-| `POST /v1/admin/staff/invitations` | 管理员传 `email`、`display_name`、`role`，可传 `template` 和 `mfa_required`。返回 201 和 `invitation`、`code`。 |
+| `POST /v1/admin/staff/invitations` | 管理员传 `username`、`display_name`、`role`，可传 `email`、`template` 和 `mfa_required`。返回 201 和 `invitation`、`code`。 |
 | `GET /v1/admin/staff/invitations` | 管理员按 `after`、`limit` 分页读取未过期邀请。响应的 `next` 供续页使用。 |
 | `DELETE /v1/admin/staff/invitations/{id}` | 管理员撤销指定邀请。原邀请 ID 无法撤销重新签发的邀请。 |
 | `POST /v1/admin/staff/invitations/redeem` | 被邀请的人提交 `code` 和 `password`。成功返回 204。并发兑换只有一次成功。 |

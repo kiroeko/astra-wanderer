@@ -14,7 +14,7 @@
 
 | 根键 | 叶子字段 | 与 Astra 的对应关系 |
 | --- | --- | --- |
-| `根` | `name`、`config`、`shutdown_grace_sec`、`data_dir` | Astra 通过 `host.node`、`-config`/`ASTRA_CONFIG`、`host.drain` 设置节点、文件和排空时间。回放、持久事件日志及地图分别指定路径。Nakama 的数据目录还给默认模块目录提供基路径。[Nakama 启动][config] · [Astra 宿主配置](../CONFIGURATION.md) |
+| `根` | `name`、`config`、`shutdown_grace_sec`、`data_dir` | Astra 通过 `host.node`、`-config`、`host.drain` 设置节点、文件和排空时间。回放、持久事件日志及地图分别指定路径。Nakama 的数据目录还给默认模块目录提供基路径。[Nakama 启动][config] · [Astra 宿主配置](../CONFIGURATION.md) |
 | `logger` | `level`、`stdout`、`file`、`rotation`、`max_size`、`max_age`、`max_backups`、`local_time`、`compress`、`format` | Nakama 可选级别、输出目标、编码和本地文件滚动。Astra 启动入口把结构化 JSON 写到标准错误。采集、切分及保留可由部署环境承担，宿主 JSON 尚无级别或输出选项。[上游日志装配][logging] · [Astra 日志初始化](../../../server/cmd/astra/main_windows.go) |
 | `metrics` | `reporting_freq_sec`、`namespace`、`prometheus_port`、`prefix`、`custom_prefix`、`custom_scope_limit` | Astra 在现有 HTTP 监听器以运营权限提供 `GET /metrics`，由采集器设置抓取周期。指标前缀为 `astra_`。独立监听、命名空间以及有作用域上限的自定义扩展指标需另验。Nakama 的内部报告周期与 Prometheus 抓取周期也可各自取值。[上游统计][metrics] · [Astra 导出](../../../server/platform/backend/http_admin.go) |
 | `session` | `encryption_key`、`refresh_encryption_key`、`token_expiry_sec`、`refresh_token_expiry_sec` | Nakama 使用签名密钥和两类时限。Astra 签发随机不透明令牌，PostgreSQL 只存散列，刷新时轮换，撤销时在库中失效。访问和刷新时限分别固定为 30 分钟与 30 天，尚无启动项。[上游会话结构][sessions] · [Astra 签发和刷新](../../../server/platform/backend/auth.go) |
@@ -41,7 +41,7 @@
 | `google_auth` | `credentials_json`、`client_ids` | 上游解析 OAuth 凭据，将许可的客户端 ID 传入身份客户端。Astra 启动装配支持 Steam。Google 身份提供方按发行范围验收 token 受众和绑定等行为。[上游解析][parse] · [身份客户端装配][google-auth] · [Astra 服务装配](../../../server/cmd/astra/services_windows.go) |
 | `satori` | `url`、`api_key_name`、`api_key`、`signing_key`、`server_key`、`cache_enabled`、`cache_disabled`、`cache_mode`、`cache_ttl_sec`、`http_timeout_ms`、`retry_count` | 属于外部 Satori 服务。上游校验连接与缓存策略，运行时使用 `cache_disabled`，`cache_enabled` 是弃用字段。Astra 自有配置发布覆盖部分玩法需求。如选外部供应器，另验鉴权、超时、重试、缓存与用户隔离。[上游配置与校验][satori] · [实际装配][satori-use] · [Astra 配置发布](../../../server/platform/backend/config_releases.go) |
 | `storage` | `disable_index_only` | 上游可覆盖定义为 index-only 的索引，强制读数据库。Astra 从配置声明 PostgreSQL 索引字段，查询从存储对象与持久索引投影取结果。如果引入纯索引返回，要补权限、过期数据和切换一致性验证。[上游查询选择][storage] · [Astra 查询](../../../server/platform/backend/storage_index.go) |
-| `mfa` | `storage_encryption_key`、`admin_account_enabled` | 上游顶层配置控制运营 MFA 加密及内置管理员强制绑定。Astra 以 `host.operator_mfa_key_env` 装载加密密钥，另外支持对运营账号要求绑定、重置与恢复。全局启动强制策略和逐账号策略应分别验证。[上游认证][console-mfa] · [Astra MFA 实现](../../../server/platform/backend/operator_mfa.go) · [Astra 管理入口](../../../server/platform/backend/operator_mfa_management.go) |
+| `mfa` | `storage_encryption_key`、`admin_account_enabled` | 上游顶层配置控制运营 MFA 加密及内置管理员强制绑定。Astra 从启动 JSON 的 `host.operator_mfa_key` 读取加密密钥，支持对运营账号要求绑定、重置与恢复。全局启动强制策略和逐账号策略应分别验证。[上游认证][console-mfa] · [Astra MFA 实现](../../../server/platform/backend/operator_mfa.go) · [Astra 管理入口](../../../server/platform/backend/operator_mfa_management.go) |
 | `party` | `label_update_interval_ms`、`idle_check_interval_ms` | 上游按两种周期处理公开标签并检查队伍空闲。Astra 在队伍事务里提交目录设置，队伍可在 PostgreSQL 持久存在。在线席位、过期申请、临时队伍数据各有生命周期。若引入自动解散空闲队伍，需明确离线保留与重组规则。[上游队伍循环][party] · [Astra 目录](../../../server/platform/backend/party_listings.go) · [队伍生命周期](../PARTIES.md) |
 
 ## 仍需验收的通用能力

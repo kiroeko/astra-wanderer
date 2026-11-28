@@ -63,7 +63,7 @@ func TestPostgresOperatorInvitationsAndRevocationAcrossHosts(t *testing.T) {
 	const templates = "/v1/admin/acl/templates"
 	template := operatorTemplate{Key: strings.ToLower(rand.Text()), Name: "Read chat", Permissions: []string{"chat.read"}}
 	request(first, "POST", templates, adminSession.AccessToken, template, 201, &template)
-	input := operatorInvitationInput{Email: strings.ToUpper(address()), DisplayName: "Invited staff", Role: Moderator,
+	input := operatorInvitationInput{Username: rand.Text(), Email: strings.ToUpper(address()), DisplayName: "Invited staff", Role: Moderator,
 		Template: template.Key, MFARequired: true}
 	request(first, "POST", invites, adminGame.AccessToken, input, 403, nil)
 	request(withoutKey, "POST", invites, adminSession.AccessToken, input, 503, nil)
@@ -73,7 +73,8 @@ func TestPostgresOperatorInvitationsAndRevocationAcrossHosts(t *testing.T) {
 	var old, pending operatorInvitationGrant
 	request(first, "POST", invites, adminSession.AccessToken, input, 201, &old)
 	request(second, "POST", invites, adminSession.AccessToken, input, 201, &pending)
-	if old.Invitation.ID == pending.Invitation.ID || old.Code == pending.Code || pending.Invitation.Email != strings.ToLower(input.Email) {
+	if old.Invitation.ID == pending.Invitation.ID || old.Code == pending.Code || pending.Invitation.Email != strings.ToLower(input.Email) ||
+		pending.Invitation.Username != strings.ToLower(input.Username) {
 		t.Fatal("reissue must replace code and reference and normalize email")
 	}
 	request(first, "DELETE", invites+"/"+old.Invitation.ID, adminSession.AccessToken, nil, 404, nil)
@@ -120,13 +121,14 @@ func TestPostgresOperatorInvitationsAndRevocationAcrossHosts(t *testing.T) {
 		t.Fatalf("concurrent redemption statuses = %d, %d", statusA, statusB)
 	}
 	request(first, "POST", invites, adminSession.AccessToken, input, 409, nil)
-	credentials := map[string]string{"email": input.Email, "password": password}
+	credentials := map[string]string{"identifier": input.Username, "password": password}
 	request(first, "POST", login, "", credentials, 403, nil)
 	var game Session
-	request(second, "POST", "/v1/sessions", "", credentials, 201, &game)
+	request(second, "POST", "/v1/sessions", "", map[string]string{"email": input.Email, "password": password}, 201, &game)
 	var details operatorStaff
 	request(first, "GET", staff+"/"+game.ID, adminSession.AccessToken, nil, 200, &details)
-	if !details.MFARequired || details.MFAEnabled || details.ACLTemplate != template.Key || details.Role != Moderator {
+	if !details.MFARequired || details.MFAEnabled || details.ACLTemplate != template.Key || details.Role != Moderator ||
+		details.Username != strings.ToLower(input.Username) {
 		t.Fatalf("role, template and MFA must derive from issuance: %+v", details)
 	}
 	var setup operatorEnrollment
@@ -154,7 +156,7 @@ func TestPostgresOperatorInvitationsAndRevocationAcrossHosts(t *testing.T) {
 	}
 	request(second, "DELETE", templates+"/"+template.Key+"?revision="+template.Revision, adminSession.AccessToken, nil, 204, nil)
 
-	input.Email, input.Template, input.MFARequired = address(), "", false
+	input.Username, input.Email, input.Template, input.MFARequired = rand.Text(), address(), "", false
 	request(first, "POST", invites, adminSession.AccessToken, input, 201, &pending)
 	if _, err := store.db.ExecContext(ctx, "UPDATE operator_invitations SET expires_at = statement_timestamp() WHERE id = $1", pending.Invitation.ID); err != nil {
 		t.Fatal(err)

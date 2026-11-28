@@ -57,9 +57,9 @@ func (s *Store) adminAccounts(ctx context.Context, search string) ([]ManagedAcco
 	if len(search) > 254 {
 		return nil, ErrInvalid
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT id, email, display_name, role, banned_until, COALESCE(operator_acl_key, ''), created_at FROM accounts
+	rows, err := s.db.QueryContext(ctx, `SELECT id, email, username, display_name, role, banned_until, COALESCE(operator_acl_key, ''), created_at FROM accounts
 		WHERE $1::text = '' OR id = $1 OR strpos(lower(display_name COLLATE "und-x-icu"), lower($1 COLLATE "und-x-icu")) > 0
-		OR strpos(email, $1) > 0 ORDER BY created_at DESC, id LIMIT 100`,
+		OR strpos(email, lower($1 COLLATE "C")) > 0 OR strpos(username, lower($1 COLLATE "C")) > 0 ORDER BY created_at DESC, id LIMIT 100`,
 		search)
 	if err != nil {
 		return nil, err
@@ -68,7 +68,7 @@ func (s *Store) adminAccounts(ctx context.Context, search string) ([]ManagedAcco
 	result := make([]ManagedAccount, 0)
 	for rows.Next() {
 		var item ManagedAccount
-		if err := rows.Scan(&item.ID, &item.Email, &item.DisplayName, &item.Role, &item.BannedUntil, &item.ACLTemplate, &item.CreatedAt); err != nil {
+		if err := rows.Scan(&item.ID, &item.Email, &item.Username, &item.DisplayName, &item.Role, &item.BannedUntil, &item.ACLTemplate, &item.CreatedAt); err != nil {
 			return nil, err
 		}
 		result = append(result, item)

@@ -84,7 +84,7 @@ func TestPostgresOperatorFactorAcrossHosts(t *testing.T) {
 		roomTestRequest(t, ctx, host, http.MethodPost, path, "", string(raw), status, result)
 	}
 	const login, enroll = "/v1/admin/sessions", "/v1/admin/mfa/enrollment"
-	passwordBody := map[string]string{"email": email, "password": password}
+	passwordBody := map[string]string{"identifier": email, "password": password}
 	var old Session
 	call(first, login, passwordBody, 201, &old)
 	var previous, enrollment operatorEnrollment
@@ -121,10 +121,10 @@ func TestPostgresOperatorFactorAcrossHosts(t *testing.T) {
 	if bytes.Equal(seed, storedSeed) || bytes.Contains(storedSeed, seed) {
 		t.Fatal("operator factor seed was stored unsealed")
 	}
-	call(second, login, map[string]string{"email": email, "password": password, "code": pin}, 401, nil)
+	call(second, login, map[string]string{"identifier": email, "password": password, "code": pin}, 401, nil)
 	// Both hosts try to consume the same code. Only the transaction that
 	// deletes the recovery hash can issue a session.
-	body, _ := json.Marshal(map[string]string{"email": email, "password": password, "code": result.RecoveryCodes[0]})
+	body, _ := json.Marshal(map[string]string{"identifier": email, "password": password, "code": result.RecoveryCodes[0]})
 	codes := make(chan int, 2)
 	var wg sync.WaitGroup
 	for _, host := range []*httptest.Server{first, second} {
@@ -145,7 +145,7 @@ func TestPostgresOperatorFactorAcrossHosts(t *testing.T) {
 	if a != 201 && b != 201 || a != 401 && b != 401 {
 		t.Fatalf("concurrent recovery consumption returned %d and %d", a, b)
 	}
-	bad := map[string]string{"email": email, "password": password, "code": "invalid"}
+	bad := map[string]string{"identifier": email, "password": password, "code": "invalid"}
 	for range operatorCodeAttempts - 1 {
 		call(first, login, bad, 401, nil)
 	}
@@ -157,7 +157,7 @@ func TestPostgresOperatorFactorAcrossHosts(t *testing.T) {
 		t.Fatal(err)
 	}
 	var admin Session
-	call(second, login, map[string]string{"email": adminEmail, "password": adminPassword}, 201, &admin)
+	call(second, login, map[string]string{"identifier": adminEmail, "password": adminPassword}, 201, &admin)
 	policyPath := "/v1/admin/accounts/" + account.ID + "/mfa"
 	var policy operatorFactorPolicy
 	roomTestRequest(t, ctx, second, http.MethodPatch, policyPath, admin.AccessToken, `{"required":true}`, 200, &policy)
@@ -173,7 +173,7 @@ func TestPostgresOperatorFactorAcrossHosts(t *testing.T) {
 	}
 	call(second, login, passwordBody, 403, nil)
 	call(disabled, login, passwordBody, 503, nil)
-	call(second, login, map[string]string{"email": email, "password": password, "code": result.RecoveryCodes[1]}, 403, nil)
+	call(second, login, map[string]string{"identifier": email, "password": password, "code": result.RecoveryCodes[1]}, 403, nil)
 	roomTestRequest(t, ctx, first, http.MethodDelete, "/v1/admin/accounts/"+adminAccount.ID+"/mfa",
 		admin.AccessToken, "", 403, nil)
 	var replacement operatorEnrollment

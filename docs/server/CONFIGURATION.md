@@ -1,6 +1,6 @@
 # 服务端启动配置
 
-在 `server` 目录把示例复制为 `configs/config.local.json`，填入本机 PostgreSQL 数据库名和账号。示例使用环境变量 `ASTRA_POSTGRES_PASSWORD` 取密码，也可以将 `password_env` 一行换为 `"password": "你的本机密码"`。Git 忽略 `configs/*.local.json`。首次运行或开发期调整结构后，先建一个空开发库并更新本机配置，再运行 `migrate` 安装当前 v1 表结构。[配置示例](../../server/configs/config.example.json) · [持久化数据协议](DATA.md)
+在 `server` 目录把示例复制为 `configs/config.local.json`。在这份 JSON 填写 PostgreSQL 连接、需要的服务密钥和初始管理员。Git 忽略 `configs/*.local.json`。首次运行或开发期调整结构后，先建一个空开发库并更新本机配置，再安装当前 v1 表结构。[配置示例](../../server/configs/config.example.json) · [持久化数据协议](DATA.md)
 
 ```powershell
 if (!(Test-Path ./configs/config.local.json)) {
@@ -9,6 +9,7 @@ if (!(Test-Path ./configs/config.local.json)) {
 # 填好本机文件后执行
 go run ./cmd/astra check-config
 go run ./cmd/astra migrate
+go run ./cmd/astra provision-admin
 go run ./cmd/astra serve
 ```
 
@@ -16,7 +17,7 @@ go run ./cmd/astra serve
 
 宿主启动后，具有 `hosts.config` 权限的运营人员可以在运营台对照节点的实际生效值。[查看宿主生效配置](HOST_CONFIGURATION.md)
 
-`serve`、`migrate`、`provision-admin` 共用同一个启动配置。选文件的顺序是命令行 `-config`、环境变量 `ASTRA_CONFIG`、自动发现的本机文件。自动发现依次检查工作目录的 `configs/config.local.json`、可执行文件旁的同名相对路径，以及工作目录的 `server/configs/config.local.json`。只读取首个命中的文件，显式选中的文件必须存在。没有发现本机文件时使用内置默认值。示例文件供复制，程序不会自动读取。
+`serve`、`migrate`、`check-config` 和 `provision-admin` 共用 JSON 配置。使用 `-config` 选择文件，省略时依次检查工作目录的 `configs/config.local.json`、可执行文件旁的同名相对路径，以及工作目录的 `server/configs/config.local.json`。只读取首个命中的文件，显式选中的文件必须存在。没有发现本机文件时使用内置默认值。示例文件用于复制。
 
 各字段先取内置默认值，再读取选中的 JSON，最后应用显式命令行参数，包括 `-cluster=false`。例如 `go run ./cmd/astra serve -config ./configs/staging.json -node test-2` 只读取 staging 文件，节点名取命令行的值。配置只在进程启动时读取。修改部署中的文件后排空并重启相应宿主。每个集群节点都读取自己的文件。
 
@@ -24,15 +25,31 @@ go run ./cmd/astra serve
 
 ## PostgreSQL 连接
 
-`database.host` 接受主机名或 IP，默认 `127.0.0.1`。`database.port` 默认 5432。`database.name` 和 `database.user` 分别指定已有数据库和登录账号。密码使用 `password` 或 `password_env` 二选一。通过 `password_env` 选中的环境变量需要在启动前设置。
+`database.host` 接受主机名或 IP，默认 `127.0.0.1`。`database.port` 默认 5432。`database.name`、`database.user`、`database.password` 分别指定数据库、登录账号和密码。
 
 `database.ssl_mode` 可设 `disable`、`require`、`verify-ca` 或 `verify-full`。省略时，`localhost` 与 IP 回环地址使用 `disable`，其他地址使用校验服务端证书和主机名的 `verify-full`。
 
-非空的 `ASTRA_POSTGRES_DSN` 优先覆盖整个数据库连接，包括配置文件中的密码来源。它接受带数据库名的 PostgreSQL URL 或连接参数串，可用于分权迁移账号或为生产连接设置 `sslrootcert` 等参数。管理员初始化账号仍用单独的 `ASTRA_ADMIN_PASSWORD`。
+也可用仅含 `dsn` 的 `database` 对象，填写有明确数据库名的 PostgreSQL URL 或连接参数串。需要 `sslrootcert` 等选项时可用这种形式。初始化和运行使用不同数据库权限时，可分别用 `-config` 选择两份配置。
+
+## 初始管理员
+
+在 `administrators` 数组中为每个管理员填 `username`、`display_name`、`password`，需要邮箱时另填 `email`。用户名由 3 至 32 位英文字母、数字、点、下划线和连字符组成，登录时忽略大小写。每个用户名唯一，已填的邮箱也须唯一。初始密码至少 12 字节。
+
+```json
+{
+  "administrators": [
+    { "username": "ops-admin", "display_name": "运营管理员", "password": "" }
+  ]
+}
+```
+
+将 `administrators` 加到现有本机配置的顶层，并填好密码后执行初始化命令。
+
+`provision-admin` 把名单一次写入 PostgreSQL，库中存储加盐密码哈希。同一名单和密码可安全重跑，任何账号冲突会撤回本批操作。`serve` 读取已建立的账号，`check-config` 只报告常规启动信息。[运营人员登录与邀请](../admin/README.md)
 
 ## Redis 跨宿主通知
 
-在启动 JSON 的 `redis` 对象里填 `url`，或用 `url_env` 指定环境变量名，两项互斥。两项都省略时读取 `ASTRA_REDIS_URL`。本地实例可以填 `redis://127.0.0.1:6379/0`，远程 TLS 实例使用 `rediss://`。URL 支持账号、密码和结尾的库编号，凭据中的保留字符需百分号编码。请把带密钥的 URL 写在被 Git 忽略的本机 JSON 或部署密钥中。`check-config` 只显示 `redis_configured`，校验格式时无需连接。
+在启动 JSON 的 `redis` 对象里填 `url`。本地实例可以填 `redis://127.0.0.1:6379/0`，远程 TLS 实例使用 `rediss://`。URL 支持账号、密码和结尾的库编号，凭据中的保留字符需百分号编码。`check-config` 用 `redis_configured` 表示已配置，并在本地校验格式。
 
 `redis.channel` 默认 `astra:live:v1`。共用同一个 PostgreSQL 业务库的宿主使用同一 Redis 服务和频道。共用 Redis 的不同部署应指定各自的频道，Redis 的库编号不隔离 Pub/Sub。若使用 Redis ACL，运行账号需要在指定频道上发布和订阅，以及执行订阅健康检查。生产部署的 PostgreSQL 地址需要支持会话级的 `LISTEN` 与 advisory lock。经连接池代理访问时选择直连或会话池。
 
@@ -42,7 +59,7 @@ URL 未配置或 Redis 不可用时，宿主每 750 毫秒按需从 PostgreSQL �
 
 `host` 接受 `http`、`udp`、`public_api`、`public_udp`、`admin_origin`、`node`、`role`、`cluster`、`direct_ip`、`udp_ca`、`exploration_config`、`dll`、`tls_cert`、`tls_key`、`drain`。端口可设为 0 以选择临时端口。证书、私钥、地图目录文件和 DLL 填写路径。公开监听沿用正式服务的 TLS、公告地址和 GNS 身份校验。
 
-启用 `host.cluster` 的各宿主需要同一个 32 至 256 字节共享密钥。可在本机 JSON 填 `host.cluster_key`，或用 `host.cluster_key_env` 指定环境变量名。两项均省略时读取 `ASTRA_CLUSTER_KEY`。单节点关闭集群时跳过密钥读取。
+启用 `host.cluster` 的各宿主在 JSON 中设置同一个 32 至 256 字节的 `host.cluster_key`。单节点关闭集群时可以省略该项。
 
 | `host.role` | 节点职责 |
 | --- | --- |
@@ -54,7 +71,7 @@ URL 未配置或 Redis 不可用时，宿主每 750 毫秒按需从 PostgreSQL �
 
 `host.placement` 配置本节点接收新房时的区域和负载条件。`region` 是至多 24 字符的键，例如 `cn-east`。`max_cpu_percent`、`max_memory_percent` 按宿主机资源占用百分比判断，0 或省略关闭对应限制。到达阈值后跳过该宿主，低于阈值后随租约续期恢复，缺失采样不触发限制。已建房间和它们的出入房照常运行。自动匹配优先选票据 `region` 相同的合格宿主，也可用其他合格宿主。手动建房按房间和连接使用比例选址。[集群选址与运营入口](HOST_RESOURCES.md#新建房间选址)
 
-`host.operator_mfa_key_env` 指定运营验证器加密密钥的环境变量名。省略时读取 `ASTRA_OPERATOR_MFA_KEY`，该变量也未设置时不开放绑定。密钥为随机 32 字节的标准 Base64 编码。接收同一套运营账号的节点使用相同密钥，重启与恢复 PostgreSQL 时也需保留该密钥。`check-config` 用 `operator_mfa_configured` 显示密钥是否已正确加载。[绑定与恢复流程](BACKEND.md#运营二次验证)
+`host.operator_mfa_key` 填运营验证器加密密钥，使用随机 32 字节的标准 Base64 编码。接收同一套运营账号的节点使用相同密钥，重启或恢复 PostgreSQL 时也需保留。配置密钥后开放绑定，`check-config` 用 `operator_mfa_configured` 报告状态。[绑定与恢复流程](BACKEND.md#运营二次验证)
 
 `network` 的 `poll_interval` 决定服务端网络循环的轮询周期，`join_timeout` 是新连接等待入房的期限，两者及 `host.drain` 使用 Go 的时长字符串，例如 `"2ms"` 或 `"5s"`。`max_rooms`、`max_connections`、`max_messages_per_poll` 控制单个宿主的资源上限。
 
@@ -86,16 +103,9 @@ URL 未配置或 Redis 不可用时，宿主每 750 毫秒按需从 PostgreSQL �
 
 `smtp.enabled` 和 `steam.enabled` 分别控制密码找回邮件和 Steam 平台服务。示例均为 `false`，单机启动无需外部账号。改为 `true` 时校验该服务的必填参数。省略开关时服务保持关闭。
 
-| 服务 | JSON 字段 | 字段缺省时采用的环境变量 |
-| --- | --- | --- |
-| SMTP | `smtp.address`、`smtp.from`、`smtp.user` | `ASTRA_SMTP_ADDRESS`、`ASTRA_SMTP_FROM`、`ASTRA_SMTP_USER` |
-| SMTP 密码 | `smtp.password` 或 `smtp.password_env` | `ASTRA_SMTP_PASSWORD` |
-| Steam | `steam.app_id`、`steam.products` | `ASTRA_STEAM_APP_ID`、`ASTRA_STEAM_PRODUCTS` |
-| Steam 密钥 | `steam.web_key` 或 `steam.web_key_env` | `ASTRA_STEAM_WEB_KEY` |
+SMTP 的 `address` 填主机和端口，`from` 填发件地址，中继需要支持 STARTTLS。使用认证中继时填写 `smtp.user` 和 `smtp.password`。运营账号用用户名登录和使用管理员发放的重置码都可以在没有 SMTP 时使用。
 
-表中每个 JSON 字段优先于对应的环境变量。密码和密钥允许直接填写本机值，或指定一个环境变量名，二者互斥。显式关闭服务后无需设置这些环境变量。SMTP 的 `address` 填主机和端口，`from` 填发件地址，中继需要支持 STARTTLS。使用认证中继时同时配置账号和密码。
-
-Steam 的 `app_id` 填应用编号，`products` 接受以商品编号为键的 JSON 对象，例如 `{"1001":{"currency":"USD","amount":199,"gold":25}}`。空对象表示仅启用身份验证，清空从环境变量继承的商品目录。[平台身份与订单验单](BACKEND.md#平台身份与订单验单)
+Steam 的 `app_id` 填应用编号，`web_key` 填平台密钥，`products` 接受以商品编号为键的 JSON 对象，例如 `{"1001":{"currency":"USD","amount":199,"gold":25}}`。空商品目录仅启用身份验证。[平台身份与订单验单](BACKEND.md#平台身份与订单验单)
 
 ## 玩法与角色
 

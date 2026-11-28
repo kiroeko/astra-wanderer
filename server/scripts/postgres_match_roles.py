@@ -9,44 +9,39 @@ import time
 from urllib.parse import urlencode
 
 from postgres_fault_tests import await_value, psql
-from postgres_scenarios import SERVER, create_player, game_host, request
+from postgres_scenarios import SERVER, create_player, game_host, host_config, provision_admin, request
 
 
 def check_match_roles(directory: Path, native: Path, env: dict[str, str], postgres) -> None:
     binary = directory / "match-roles.exe"
-    env = dict(env, ASTRA_CLUSTER_KEY=secrets.token_hex(32))
     subprocess.run(["go", "build", "-o", binary, "./cmd/astra"], cwd=SERVER, env=env, check=True, timeout=60)
-    subprocess.run([binary, "migrate"], cwd=directory, env=env, check=True, timeout=20)
-    email = f"match-roles-{secrets.token_hex(8)}@example.test"
+    subprocess.run([binary, "migrate", "-config", directory / "isolated.json"], cwd=directory, env=env, check=True, timeout=20)
+    username = f"match-roles-{secrets.token_hex(8)}"
     password = secrets.token_hex(24)
-    subprocess.run([binary, "provision-admin", "-email", email, "-name", "Match role check"],
-                   cwd=directory, env=dict(env, ASTRA_ADMIN_PASSWORD=password), check=True, timeout=20)
+    provision_admin(binary, directory, env, username, password, "Match role check")
 
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as occupied_udp:
         occupied_udp.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
         occupied_udp.bind(("127.0.0.1", 0))
         ignored_udp = f"127.0.0.1:{occupied_udp.getsockname()[1]}"
-        matcher_env = _role_env(directory, env, "matchmaker", udp=ignored_udp, dll="missing-astra-native.dll")
-        matcher_env.pop("ASTRA_NATIVE_DLL", None)
-        east_env = _role_env(directory, env, "room", region="roles-east")
-        west_env = _role_env(directory, env, "room", region="roles-west")
-        with game_host(binary, native, directory, east_env, "roles-east") as east:
-            with game_host(binary, native, directory, west_env, "roles-west") as west:
-                operator = request(east, "/v1/admin/sessions", {"email": email, "password": password})["access_token"]
-                _exercise_roles(binary, directory, env, matcher_env, postgres, east, west, operator)
+        matcher_config = _role_config(directory, "matchmaker", udp=ignored_udp, dll="missing-astra-native.dll")
+        east_config = _role_config(directory, "room", region="roles-east")
+        west_config = _role_config(directory, "room", region="roles-west")
+        with game_host(binary, native, directory, env, "roles-east", config=east_config) as east:
+            with game_host(binary, native, directory, env, "roles-west", config=west_config) as west:
+                operator = request(east, "/v1/admin/sessions", {"identifier": username, "password": password})["access_token"]
+                _exercise_roles(binary, directory, env, matcher_config, postgres, east, west, operator)
 
 
-def _role_env(directory, env, role, *, region=None, **host_settings):
+def _role_config(directory, role, *, region=None, **host_settings):
     host = {"role": role, "cluster": True, **host_settings}
     if region is not None:
         host["placement"] = {"region": region}
-    config = directory / f"match-role-{region or role}.json"
-    config.write_text(json.dumps({"format_version": 1, "host": host,
-                                  "matchmaking_confirmation_seconds": {"arena": 30}}), encoding="ascii")
-    return dict(env, ASTRA_CONFIG=str(config))
+    return host_config(directory, f"match-role-{region or role}.json", host=host,
+                       matchmaking_confirmation_seconds={"arena": 30})
 
 
-def _exercise_roles(binary, directory, env, matcher_env, postgres, east, west, operator):
+def _exercise_roles(binary, directory, env, matcher_config, postgres, east, west, operator):
     def player(origin):
         return create_player(origin, "Role-" + secrets.token_hex(6))
 
@@ -57,7 +52,7 @@ def _exercise_roles(binary, directory, env, matcher_env, postgres, east, west, o
     _require_worker(east, west, "roles-west", operator)
     _require_worker(west, east, "roles-east", operator)
 
-    with game_host(binary, None, directory, matcher_env, "roles-matcher", expose_process=True) as (matcher, process):
+    with game_host(binary, None, directory, env, "roles-matcher", config=matcher_config, expose_process=True) as (matcher, process):
         _require_matcher(east, matcher, "roles-matcher", operator)
         proposal = _wait_for_proposals((matcher, west), first, queued)
         _accept(east, first[0], proposal[0])
@@ -86,7 +81,7 @@ def _exercise_roles(binary, directory, env, matcher_env, postgres, east, west, o
     _play_grants(env, completed)
 
     _require_queued((east, west), second, remaining)
-    with game_host(binary, None, directory, matcher_env, "roles-matcher-next") as successor:
+    with game_host(binary, None, directory, env, "roles-matcher-next", config=matcher_config) as successor:
         _require_matcher(west, successor, "roles-matcher-next", operator)
         grants = _wait_for_grants((west, successor), second, remaining, west, "roles-west", postgres)
         _play_grants(env, grants)

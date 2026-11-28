@@ -174,16 +174,16 @@ def main() -> int:
 
 def run_tests(database: PostgreSQLFixture, directory: Path, args, packages: list[str], *, redis=None) -> int:
     config = directory / "isolated.json"
-    config.write_text(json.dumps({"format_version": 1, "host": {"record_directory": "journals"},
-                                  "smtp": {"enabled": False}, "steam": {"enabled": False},
-                                  "modes": {"farm": {"ticks_per_second": 30}}}), encoding="utf-8")
-    env = dict(os.environ, ASTRA_POSTGRES_DSN=database.dsn, ASTRA_TEST_POSTGRES_DSN=database.dsn, ASTRA_CONFIG=str(config))
-    # The disposable tests should never connect to an inherited deployment.
-    for key in ("ASTRA_REDIS_URL", "ASTRA_TEST_REDIS_URL"):
-        env.pop(key, None)
+    settings = {"format_version": 1, "database": {"dsn": database.dsn},
+                "host": {"record_directory": str(directory / "journals"), "cluster_key": secrets.token_hex(32)},
+                "smtp": {"enabled": False}, "steam": {"enabled": False},
+                "modes": {"farm": {"ticks_per_second": 30}}}
+    env = dict(os.environ, ASTRA_TEST_POSTGRES_DSN=database.dsn)
+    env.pop("ASTRA_TEST_REDIS_URL", None)
     if redis is not None:
-        env["ASTRA_REDIS_URL"] = redis.url
+        settings["redis"] = {"url": redis.url}
         env["ASTRA_TEST_REDIS_URL"] = redis.url
+    config.write_text(json.dumps(settings), encoding="utf-8")
     native = args.native.resolve(strict=True) if args.native else SERVER / "out/bridge/Release/astra_native.dll"
     if native.is_file():
         env["ASTRA_NATIVE_DLL"] = str(native)

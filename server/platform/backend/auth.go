@@ -35,6 +35,7 @@ const (
 type Account struct {
 	ID          string `json:"id"`
 	Email       string `json:"email"`
+	Username    string `json:"username,omitempty"`
 	DisplayName string `json:"display_name"`
 	Role        Role   `json:"role"`
 }
@@ -67,6 +68,21 @@ func normalizeEmail(email string) (string, bool) {
 	return email, err == nil && address.Address == email && address.Name == ""
 }
 
+func normalizeOptionalEmail(email string) (string, bool) {
+	if strings.TrimSpace(email) == "" {
+		return "", true
+	}
+	return normalizeEmail(email)
+}
+
+func normalizeUsername(username string) (string, bool) {
+	username = strings.TrimSpace(username)
+	if len(username) < 3 || !ValidKey(username, 32) {
+		return "", false
+	}
+	return strings.ToLower(username), true
+}
+
 func validName(name string) bool {
 	return name != "" && utf8.ValidString(name) && utf8.RuneCountInString(name) <= 32 &&
 		!strings.ContainsAny(name, "\x00\r\n\t")
@@ -95,8 +111,8 @@ func (s *Store) passwordRecord(ctx context.Context, password string) ([]byte, er
 	return append(record, digest...), nil
 }
 
-// CreateAccount is also used by the local provisioning command. The public
-// registration route always supplies Player for the role.
+// CreateAccount creates an email-based account. The public registration route
+// always supplies Player for the role.
 func (s *Store) CreateAccount(ctx context.Context, email, displayName, password string, role Role) (Account, error) {
 	email, ok := normalizeEmail(email)
 	displayName = strings.TrimSpace(displayName)
@@ -120,8 +136,9 @@ func insertAccount(ctx context.Context, writer interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
 }, account Account, password []byte, template string, mfaRequired bool) error {
 	_, err := writer.ExecContext(ctx, `INSERT INTO accounts
-		(id, email, display_name, password_hash, role, operator_acl_key, operator_mfa_required)
-		VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), $7)`, account.ID, account.Email, account.DisplayName, password, account.Role, template, mfaRequired)
+		(id, email, username, display_name, password_hash, role, operator_acl_key, operator_mfa_required)
+		VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7, ''), $8)`,
+		account.ID, account.Email, account.Username, account.DisplayName, password, account.Role, template, mfaRequired)
 	return DuplicateRecord(err)
 }
 
@@ -129,11 +146,11 @@ func (s *Store) Login(ctx context.Context, email, password string) (Session, err
 	return s.login(ctx, email, password, "game")
 }
 
-func (s *Store) login(ctx context.Context, email, password, scope string) (Session, error) {
+func (s *Store) login(ctx context.Context, identifier, password, scope string) (Session, error) {
 	if scope == "operator" {
-		return s.loginOperator(ctx, nil, email, password, "")
+		return s.loginOperator(ctx, nil, identifier, password, "")
 	}
-	account, record, err := s.verifyPassword(ctx, email, password)
+	account, record, err := s.verifyPassword(ctx, identifier, password)
 	if err != nil {
 		return Session{}, err
 	}
@@ -159,7 +176,7 @@ func (s *Store) verifyPassword(ctx context.Context, email, password string) (Acc
 	if !ok || !validPassword(password) {
 		return Account{}, nil, ErrUnauthorized
 	}
-	account, record, allowed, err := s.readPasswordCredential(ctx, email)
+	account, record, allowed, err := s.readPasswordCredential(ctx, email, false)
 	if err != nil {
 		return Account{}, nil, err
 	}
@@ -173,15 +190,19 @@ func (s *Store) verifyPassword(ctx context.Context, email, password string) (Acc
 	return account, record, nil
 }
 
-func (s *Store) readPasswordCredential(ctx context.Context, email string) (Account, []byte, bool, error) {
+func (s *Store) readPasswordCredential(ctx context.Context, identifier string, byUsername bool) (Account, []byte, bool, error) {
 	var account Account
 	var record []byte
 	var allowed bool
-	err := s.db.QueryRowContext(ctx, `SELECT id, email, display_name, role, password_hash,
-		(banned_until IS NULL OR banned_until <= statement_timestamp()) FROM accounts WHERE email = $1`, email).Scan(
-		&account.ID, &account.Email, &account.DisplayName, &account.Role, &record, &allowed)
+	predicate := `email = $1 AND email <> ''`
+	if byUsername {
+		predicate = `username = $1 AND username <> ''`
+	}
+	err := s.db.QueryRowContext(ctx, `SELECT id, email, username, display_name, role, password_hash,
+		(banned_until IS NULL OR banned_until <= statement_timestamp()) FROM accounts WHERE `+predicate, identifier).Scan(
+		&account.ID, &account.Email, &account.Username, &account.DisplayName, &account.Role, &record, &allowed)
 	if IsMissing(err) {
-		// An unknown email costs the same password derivation as a valid email.
+		// Unknown credentials cost the same password derivation as known ones.
 		record = make([]byte, 1+passwordSalt+passwordDigest)
 		err = nil
 	} else if err != nil {
@@ -207,11 +228,11 @@ func (s *Store) Authenticate(ctx context.Context, accessToken string) (Identity,
 		return Identity{}, ErrUnauthorized
 	}
 	var user Identity
-	err := s.db.QueryRowContext(ctx, `SELECT a.id, a.email, a.display_name, a.role, s.id, s.scope
+	err := s.db.QueryRowContext(ctx, `SELECT a.id, a.email, a.username, a.display_name, a.role, s.id, s.scope
 		FROM auth_sessions s JOIN accounts a ON a.id = s.account_id
 		WHERE s.access_hash = $1 AND s.revoked_at IS NULL AND s.access_expires > statement_timestamp()
 		AND (a.banned_until IS NULL OR a.banned_until <= statement_timestamp())`, hash[:]).Scan(
-		&user.ID, &user.Email, &user.DisplayName, &user.Role, &user.SessionID, &user.Scope)
+		&user.ID, &user.Email, &user.Username, &user.DisplayName, &user.Role, &user.SessionID, &user.Scope)
 	if IsMissing(err) {
 		return Identity{}, ErrUnauthorized
 	}
@@ -229,11 +250,11 @@ func (s *Store) Refresh(ctx context.Context, refreshToken string) (Session, erro
 	}
 	defer tx.Rollback()
 	var user Identity
-	err = tx.QueryRowContext(ctx, `SELECT a.id, a.email, a.display_name, a.role, s.id, s.scope
+	err = tx.QueryRowContext(ctx, `SELECT a.id, a.email, a.username, a.display_name, a.role, s.id, s.scope
 		FROM auth_sessions s JOIN accounts a ON a.id = s.account_id
 		WHERE s.refresh_hash = $1 AND s.revoked_at IS NULL AND s.refresh_expires > statement_timestamp()
 		AND (a.banned_until IS NULL OR a.banned_until <= statement_timestamp()) FOR UPDATE OF a`, hash[:]).Scan(
-		&user.ID, &user.Email, &user.DisplayName, &user.Role, &user.SessionID, &user.Scope)
+		&user.ID, &user.Email, &user.Username, &user.DisplayName, &user.Role, &user.SessionID, &user.Scope)
 	if IsMissing(err) {
 		return Session{}, ErrUnauthorized
 	}

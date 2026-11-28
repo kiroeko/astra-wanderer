@@ -36,11 +36,11 @@ def _read_notice_signal(stream):
     raise RuntimeError("The open player stream did not see the inbox change.")
 
 
-def check_announcements(binary, native, directory, env, email, password, *,
+def check_announcements(binary, native, directory, env, username, password, *,
                         start_host, request, expect_http, create_player):
     with start_host(binary, native, directory, env, "announcement-entry") as entry:
         with start_host(binary, native, directory, env, "announcement-worker") as worker:
-            token = request(entry, "/v1/admin/sessions", {"email": email, "password": password})["access_token"]
+            token = request(entry, "/v1/admin/sessions", {"identifier": username, "password": password})["access_token"]
             _exercise_announcements(entry, worker, token, request, expect_http, create_player)
     print("Operator announcements: cross-host live wake, targeted and all-account delivery, retry, removal, and player inbox verified.")
 

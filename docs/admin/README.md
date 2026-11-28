@@ -4,13 +4,12 @@
 
 ## 本地开发
 
-首次启动前，在 `server/configs/config.local.json` 指向一个空的 PostgreSQL 数据库，在仓库的 `server/` 目录运行 `go run ./cmd/astra migrate` 建立当前 v1 结构。设置环境变量 `ASTRA_ADMIN_PASSWORD` 后，在同一目录创建首次登录的管理员。两条命令和 Go 服务默认读取同一个启动配置。[数据库和启动配置](../server/CONFIGURATION.md#postgresql-连接)
+首次启动前，在 `server/configs/config.local.json` 配置空的 PostgreSQL 数据库和 `administrators` 名单。每名管理员填写 `username`、`display_name` 和 `password`，可选填 `email`。在仓库的 `server/` 目录执行下面两条命令，然后用用户名和密码登录运营台。此流程可以在 SMTP 关闭时完成。[数据库和启动配置](../server/CONFIGURATION.md#初始管理员)
 
 ```powershell
-go run ./cmd/astra provision-admin -email ops@example.com -name AstraOps
+go run ./cmd/astra migrate
+go run ./cmd/astra provision-admin
 ```
-
-启动 JSON 配置数据库连接。`provision-admin` 从当前进程的 `ASTRA_ADMIN_PASSWORD` 读取初始密码，PostgreSQL 保存密码哈希。每个新邮箱可用该命令创建独立管理员账号。版主和运营账号可通过运营台邀请建立。[人员与邀请](../server/OPERATOR_STAFF.md)
 
 安装 Node.js 22.12 或更新版本。启动 Go 服务后，在仓库的 `admin/` 目录运行以下命令，再打开 Vite 输出的地址。[前端项目](../../admin/package.json)
 

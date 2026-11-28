@@ -22,7 +22,7 @@ type PasswordResetSender func(ctx context.Context, recipient, code string) error
 func (s *Store) startPasswordReset(ctx context.Context, email string) (string, error) {
 	return InTx(ctx, s, func(tx *sql.Tx) (string, error) {
 		var account string
-		err := tx.QueryRowContext(ctx, `SELECT id FROM accounts WHERE email = $1 FOR UPDATE`, email).Scan(&account)
+		err := tx.QueryRowContext(ctx, `SELECT id FROM accounts WHERE email = $1 AND email <> '' FOR UPDATE`, email).Scan(&account)
 		if IsMissing(err) {
 			return "", nil
 		}
