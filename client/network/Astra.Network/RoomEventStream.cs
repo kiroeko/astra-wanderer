@@ -9,7 +9,7 @@ internal sealed class RoomEventStream
     private const int MaxPendingBatches = 256, MaxPendingBytes = 1 << 20;
     private readonly List<WorldNotice> _delivered = [];
     private readonly Queue<(Events Batch, int Bytes)> _pending = [];
-    private ulong _immediateTick, _gatedTick, _requiredRecordsTick;
+    private ulong _immediateTick, _gatedTick, _unreliableTick, _requiredRecordsTick;
     private int _pendingBytes;
 
     internal ReadOnlySpan<WorldNotice> Delivered => CollectionsMarshal.AsSpan(_delivered);
@@ -18,17 +18,28 @@ internal sealed class RoomEventStream
 
     internal void Reset(ulong baselineTick = 0)
     {
-        _immediateTick = _gatedTick = _requiredRecordsTick = baselineTick;
+        _immediateTick = _gatedTick = _unreliableTick = _requiredRecordsTick = baselineTick;
         _pending.Clear();
         _pendingBytes = 0;
         ClearDelivered();
     }
 
-    // Each reliable lane is ordered by source tick. A gated batch can arrive
-    // after a newer immediate batch without replacing its delivery frontier.
-    internal bool Receive(Events batch, RoomRecordReplica records)
+    // Each delivery lane has its own source tick frontier.
+    internal bool Receive(Events batch, RoomRecordReplica records, bool unreliable = false)
     {
         var gated = batch.HasAfterRecordsTick;
+        if (unreliable)
+        {
+            if (gated)
+                throw new InvalidDataException("Unreliable world events cannot declare a record barrier.");
+            if (batch.Tick <= _unreliableTick)
+                return false;
+            Validate(batch);
+            _unreliableTick = batch.Tick;
+            Deliver(batch, unreliable: true);
+            return true;
+        }
+
         if (batch.Tick <= (gated ? _gatedTick : _immediateTick))
             return false;
         Validate(batch);
@@ -85,10 +96,10 @@ internal sealed class RoomEventStream
         }
     }
 
-    private void Deliver(Events batch)
+    private void Deliver(Events batch, bool unreliable = false)
     {
         foreach (var item in batch.Items)
             _delivered.Add(new WorldNotice(batch.Tick, (int)item.Index, item.Kind, item.Source, item.Target, item.Value,
-                item.Payload.Memory));
+                item.Payload.Memory) { Unreliable = unreliable });
     }
 }

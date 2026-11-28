@@ -8,8 +8,9 @@ internal static class EventBarrierChecks
     {
         CommitBeforeDelivery();
         BaselineAndReconnect();
+        UnreliableDelivery();
         RejectMalformedAndOverloadedBatches();
-        Console.WriteLine("Record-dependent event barriers, independent event ordering, reset and queue bounds passed.");
+        Console.WriteLine("Record-dependent event barriers, independent delivery lanes, reset and queue bounds passed.");
     }
 
     private static void CommitBeforeDelivery()
@@ -73,6 +74,40 @@ internal static class EventBarrierChecks
             !stream.Receive(Batch(25, null, 0), records), "The resumed connection exposed a historical event.");
         Require(stream.Receive(Batch(26, 25, 0), records) && Identities(stream).SequenceEqual([(26UL, 0)]),
             "The newly committed connection did not expose its own event.");
+    }
+
+    private static void UnreliableDelivery()
+    {
+        var records = new RoomRecordReplica();
+        records.BeginBaseline(new Welcome { Baseline = new Snapshot { Tick = 7 } });
+        var stream = new RoomEventStream();
+        stream.Reset(7);
+        Require(!stream.Receive(Batch(7, null, 0), records, unreliable: true),
+            "The unreliable lane accepted an effect from before joining.");
+        Reject(() => stream.Receive(Batch(12, 8, 0), records, unreliable: true));
+        Require(stream.Receive(Batch(11, null, 3), records, unreliable: true),
+            "A malformed unreliable batch modified the delivery frontier.");
+        Require(!stream.Receive(Batch(11, null, 3), records, unreliable: true) &&
+            !stream.Receive(Batch(10, null, 3), records, unreliable: true),
+            "The unreliable lane delivered a duplicate or an older batch.");
+        Require(stream.Receive(Batch(10, null, 0), records) && stream.Receive(Batch(11, null, 1), records) &&
+            stream.Receive(Batch(11, 12, 2), records),
+            "An unreliable batch suppressed older or same-tick reliable events.");
+        Require(Identities(stream).SequenceEqual([(11UL, 3), (10UL, 0), (11UL, 1)]),
+            "Independent lanes changed effect identities or released an effect before its commit.");
+        Require(records.Apply(Part(12, 0, false, "committed")) is { Tick: 12 }, "The record view did not commit.");
+        stream.Release(records);
+        Require(stream.Delivered.ToArray().Select(notice => (notice.Tick, notice.Index, notice.Unreliable))
+            .SequenceEqual([(11UL, 3, true), (10UL, 0, false), (11UL, 1, false), (11UL, 2, false)]),
+            "Delivery metadata, event identity or fence order changed.");
+
+        stream.Reset(20);
+        Require(stream.Delivered.IsEmpty && !stream.Receive(Batch(19, null, 0), records, unreliable: true) &&
+            stream.Receive(Batch(21, null, 0), records, unreliable: true),
+            "The resumed connection did not use the welcome tick as the new delivery frontier.");
+        stream.Reset();
+        Require(stream.Receive(Batch(1, null, 0), records, unreliable: true),
+            "A previous room's delivery frontier suppressed a new room's effect.");
     }
 
     private static void RejectMalformedAndOverloadedBatches()

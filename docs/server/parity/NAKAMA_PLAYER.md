@@ -136,7 +136,7 @@
 | `error` | 从属 | 响应或推送 | [UDP Failure、ActionResult][wire]及 [HTTP 错误映射][http-ext]表达固定协议失败。通用业务调用错误随 `rpc` 对照。 |
 | `match` | 从属 | 响应 | [HTTP RoomView 和 UDP Welcome][rooms]分别提供目录信息及权威基线。随 `match_create` 和 `match_join` 验收初始可见状态。 |
 | `match_create` | 按需 | 请求 | [POST /v1/rooms][rooms]可按注册模式创建权威房。上游该消息可由客户端创建转发房，这一模式依产品目标选择。 |
-| `match_data` | 部分 | 推送 | [定向房间事件](../../network/PROTOCOL.md#房间事件收件人)可可靠发送玩法字节给指定席位或经筛选的全房。玩法逐事件选择不可靠交付待验收。 |
+| `match_data` | 已有 | 推送 | 房间可把玩法字节投递给指定席位或经筛选的全房，并逐事件选择可靠或可丢弃交付。真实 UDP 验证两种交付同 tick 共存、独立去重及接收者范围。[房间事件](../../network/PROTOCOL.md#可丢弃的房间事件) |
 | `match_data_send` | 部分 | 请求 | [Action、InputBatch][wire]可向权威房提交输入或命令。缺对载荷类型登记处理器及相关请求语义。转发型模式按需。 |
 | `match_join` | 已有 | 请求 | [预留票据][rooms]加 [UDP Join][room-step]，通过席位与所有权检查，支持恢复。座位票需验一次使用、过期与跨宿主定位。 |
 | `match_leave` | 已有 | 请求 | [DELETE /v1/rooms/{room}/members/{character}][rooms]离房并释放席位。显式离房与掉线保席分别验收。 |

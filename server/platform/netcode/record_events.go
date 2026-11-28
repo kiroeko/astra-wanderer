@@ -4,11 +4,15 @@ import (
 	"slices"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/wire"
+	"google.golang.org/protobuf/encoding/protowire"
+	"google.golang.org/protobuf/proto"
 )
 
 const (
 	maxPendingRecordEventBatches = 256
 	maxPendingRecordEventBytes   = 1 << 20
+	// GameNetworkingSockets promotes messages above 16,500 bytes to reliable.
+	maxUnreliableEventPacketBytes = 16 << 10
 )
 
 type eventAudience struct {
@@ -44,6 +48,7 @@ func (a eventAudience) allows(area *EventPosition, source, target ActorID) bool 
 
 type eventProjection struct {
 	immediate    []byte
+	unreliable   *datagram
 	afterRecords recordEventBatch
 }
 
@@ -65,19 +70,36 @@ type recordEventBatch struct {
 func (r *Room) projectEvents(events []WorldEvent, audience eventAudience, excluded uint64) eventProjection {
 	var projection eventProjection
 	immediate := make([]*wire.WorldEvent, 0, len(events))
+	var unreliable *wire.Events
+	var unreliableSize int
+	unreliableFull := false
 	deferred := &projection.afterRecords
 	deferred.tick = r.tick
 	for index, event := range events {
-		if excluded&(uint64(1)<<index) != 0 || !audience.allows(event.Area, event.Source, event.Target) {
+		if event.Unreliable && unreliableFull || excluded&(uint64(1)<<index) != 0 || !audience.allows(event.Area, event.Source, event.Target) {
 			continue
 		}
 		item := &wire.WorldEvent{Kind: event.Kind, Source: uint32(event.Source), Target: uint32(event.Target),
 			Value: event.Value, Payload: event.Payload, Index: uint32(index)}
-		if event.AfterRecords {
+		switch {
+		case event.Unreliable:
+			if unreliable == nil {
+				unreliable = &wire.Events{Epoch: r.epoch, Tick: uint64(r.tick)}
+				unreliableSize = proto.Size(unreliable)
+			}
+			// Count both length-delimited wrappers: Events.items and Packet.events.
+			withItem := unreliableSize + protowire.SizeTag(3) + protowire.SizeBytes(proto.Size(item))
+			if protowire.SizeTag(10)+protowire.SizeBytes(withItem) > maxUnreliableEventPacketBytes {
+				unreliableFull = true
+				continue
+			}
+			unreliable.Items = append(unreliable.Items, item)
+			unreliableSize = withItem
+		case event.AfterRecords:
 			deferred.items = append(deferred.items, queuedRecordEvent{item: item, area: event.Area})
 			deferred.bytes += recordEventCharge(item)
 			deferred.scoped = deferred.scoped || event.Area != nil || audience.filterActors && (event.Source != 0 || event.Target != 0)
-		} else {
+		default:
 			immediate = append(immediate, item)
 		}
 	}
@@ -85,6 +107,9 @@ func (r *Room) projectEvents(events []WorldEvent, audience eventAudience, exclud
 		projection.immediate = packetBytes(&wire.Packet{Body: &wire.Packet_Events{Events: &wire.Events{
 			Epoch: r.epoch, Tick: uint64(r.tick), Items: immediate,
 		}}})
+	}
+	if unreliable != nil && len(unreliable.Items) != 0 {
+		projection.unreliable = &datagram{data: packetBytes(&wire.Packet{Body: &wire.Packet_Events{Events: unreliable}})}
 	}
 	return projection
 }

@@ -84,6 +84,8 @@ type WorldEvent struct {
 	Area       *EventPosition `json:",omitempty"`
 	// AfterRecords waits for the receiver's complete record view for this tick.
 	AfterRecords bool `json:",omitempty"`
+	// Unreliable allows the notice to be dropped. It cannot wait for records.
+	Unreliable bool `json:",omitempty"`
 	// Recipients restricts delivery to particular seats within the visible audience.
 	Recipients *EventRecipients `json:",omitempty"`
 }
@@ -398,6 +400,9 @@ func normalizeFrame(frame Frame, input TickInput, config RoomConfig) (Frame, err
 		event := &frame.Events[i]
 		if event.Kind == 0 || len(event.Payload) > MaxActionPayload {
 			return Frame{}, fmt.Errorf("invalid world event at tick %d", input.Tick)
+		}
+		if event.Unreliable && event.AfterRecords {
+			return Frame{}, fmt.Errorf("record-dependent world event requires reliable delivery at tick %d", input.Tick)
 		}
 		*event = event.cloneData()
 		var valid bool

@@ -323,7 +323,7 @@ public sealed partial class GameClient : IDisposable
                     ConnectionLost($"UDP connection closed ({TransportReason}).", now, ReconnectSchedule.IsTransportTimeout(item.Reason));
                     return;
                 case 3:
-                    Receive(Packet.Parser.ParseFrom(payload), now);
+                    Receive(Packet.Parser.ParseFrom(payload), now, item.MessageIsUnreliable);
                     if (!ReferenceEquals(_transport, transport))
                         return;
                     break;
@@ -331,7 +331,7 @@ public sealed partial class GameClient : IDisposable
         }
     }
 
-    private void Receive(Packet packet, double now)
+    private void Receive(Packet packet, double now, bool unreliable)
     {
         if (packet.Failure is { } failure)
         {
@@ -386,7 +386,7 @@ public sealed partial class GameClient : IDisposable
             }
             _lastRoomActivity = now;
         }
-        if (packet.Events is { } events && events.Epoch == _epoch && _events.Receive(events, _records))
+        if (packet.Events is { } events && events.Epoch == _epoch && _events.Receive(events, _records, unreliable))
             _lastRoomActivity = now;
     }
 

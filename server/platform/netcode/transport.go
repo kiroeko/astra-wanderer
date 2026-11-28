@@ -48,15 +48,16 @@ type Transport interface {
 type datagram struct{ data []byte }
 
 type peer struct {
-	id       Connection
-	stop     atomic.Bool
-	gone     atomic.Bool
-	joined   atomic.Bool
-	waiting  atomic.Int32
-	reliable chan []byte
-	pages    chan []byte
-	snapshot atomic.Pointer[datagram]
-	pong     atomic.Pointer[datagram]
+	id               Connection
+	stop             atomic.Bool
+	gone             atomic.Bool
+	joined           atomic.Bool
+	waiting          atomic.Int32
+	reliable         chan []byte
+	pages            chan []byte
+	snapshot         atomic.Pointer[datagram]
+	pong             atomic.Pointer[datagram]
+	unreliableEvents atomic.Pointer[datagram]
 
 	// The network loop owns these fields.
 	room         *Room

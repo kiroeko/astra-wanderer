@@ -457,5 +457,13 @@ func (s *Server) flush(p *peer) bool {
 	if p.sentControl {
 		s.flushReliable(p, p.pages, &p.stagedPage, min(recordBurst, budget-controls))
 	}
+	// Disposable effects never wait behind a refused send or consume reliable
+	// queue capacity. A congested transport can drop this attempt as well.
+	if events := p.unreliableEvents.Swap(nil); events != nil && p.sentControl &&
+		p.staged == nil && p.stagedPage == nil && !p.gone.Load() {
+		if _, err := s.transport.Send(p.id, events.data, Unreliable); err != nil {
+			p.gone.Store(true)
+		}
+	}
 	return !p.gone.Load()
 }

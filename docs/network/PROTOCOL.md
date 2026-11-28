@@ -44,7 +44,7 @@ GNS 维护连接保活，适配器为已连接会话配置 5 秒超时，实际�
 
 `Move`、`Snapshot` 和 `Ping/Pong` 不要求可靠重传。移动包携带完整的持续输入状态，序号严格更新时才替换之前的方向。快照彼此独立，包含接收者当时的完整可见实体集合和最后移动序号。后续快照中移除的实体已经离开视野或退出世界。慢客户端的未发快照可被更新的快照覆盖。消息上限 64 KiB。玩法可见性配置见 [持久化后端](../server/BACKEND.md#玩法与可见性)。
 
-`Action`、`ActionResult`、`Events`、`Join/Welcome` 和 `Failure` 通过有序可靠传输。一次性指令从 1 开始连续编号。受理时按序号去重并校验年龄、种类和 payload 长度。结果会在有限窗口内缓存，已经结算但缓存淘汰的序号返回 `ALREADY_PROCESSED`。遇到空缺序号返回 `OUT_OF_ORDER`。应用层重复发送不会再次产生战斗效果。事件按权威 tick 和 `WorldEvent.index` 标识，索引是事件在权限筛选前的原始帧位置。重连基线代表重连以前的结果状态。
+`Action`、`ActionResult`、`Join/Welcome`、`Failure` 和默认的 `Events` 通过有序可靠传输。一次性指令从 1 开始连续编号。受理时按序号去重并校验年龄、种类和 payload 长度。结果会在有限窗口内缓存，已经结算但缓存淘汰的序号返回 `ALREADY_PROCESSED`。遇到空缺序号返回 `OUT_OF_ORDER`。应用层重复发送不会再次产生战斗效果。事件按权威 tick 和 `WorldEvent.index` 标识，索引是事件在权限筛选前的原始帧位置。重连基线代表重连以前的结果状态。[可丢弃的房间事件](#可丢弃的房间事件)
 
 启用 `RoomOptions.Actions` 后，玩法按动作种类登记调用方和载荷校验。未知种类、授权失败、载荷不合规均返回空载荷的 `REJECTED`。已受理的命令可以在 `Frame.CommandResponses` 中按命令顺序附加最长 512 字节的应答。应答随 `ActionResult.payload` 只发给请求席位，与结果一起缓存，并参与回放校验。
 
@@ -71,6 +71,8 @@ C# SDK 的 `GameClient.RequestAsync` 在现有动作序号上独立等待 `Actio
 需要类型化成员、字段级同步和客户端插值的玩法可共用一份 JSON 字段定义。[状态 Schema 协议与接入](STATE_SCHEMA.md)
 
 每条记录以 `collection` 和 `id` 唯一标识，玩法决定值的编码。两个键允许小写 ASCII 字母、数字、点、下划线和连字符，长度分别为 1 至 32 和 1 至 48。单值最多 1,024 字节。`Frame.Records` 提交当步完整的非空间记录，适用于世界时钟或凭 `Owner` 定向发送的任务进度。放在地图上的机关可通过 `Frame.RegionChanges` 发布。
+
+持久化应用可以在事务提交后使用 `Room.OfferWorldState` 向房间提供完整状态。房间每 tick 最多消费一个版本，新的完整版本可覆盖来不及消费的旧版本。玩法在 `TickInput.WorldState` 读取该数据。录制保存实际消费的版本和数据，重放将它交回同一次模拟。这个入口由服务端调用。
 
 ### 开放世界的区域订阅
 
@@ -105,7 +107,7 @@ C# SDK 的 `GameClient.RequestAsync` 在现有动作序号上独立等待 `Actio
 
 记录可能把数个 tick 的变化合并。依赖记录的 `Events` 用 `after_records_tick` 指向实际发送的完整记录版本。某席位当前记录没有变化时，依赖可以指向已发出的较早版本，省去空补丁。服务端将事件排在记录的最后一片之后，后续记录排在该事件之后。C# SDK 检查 `RecordsReady` 和已应用的版本，先调用 `AuthorityUpdated`，再向游戏公开 `GameClient.Events`。同一次 `Update` 内如果继续提交了更高版本，游戏读取的是最新完整视图。
 
-两类事件分别按来源 tick 保序，可以在同一来源 tick 各有一批。后续即时事件可先于正在等待记录的较早事件抵达。记录队列每席每 tick 最多排四个补丁分片或事件消息，和快照、心跳及动作回执的调度预算独立。待交付依赖每席最多 256 批和 1 MiB。越过上限时服务端结束该连接，玩家可按原席位重连。长期积压的同一连接仍受 GNS 的可靠流带宽约束。
+即时可靠事件和依赖记录的可靠事件分别按来源 tick 保序，可以在同一来源 tick 各有一批。后续即时事件可先于正在等待记录的较早事件抵达。记录队列每席每 tick 最多排四个补丁分片或事件消息，和快照、心跳及动作回执的调度预算独立。待交付依赖每席最多 256 批和 1 MiB。越过上限时服务端结束该连接，玩家可按原席位重连。长期积压的同一连接仍受 GNS 的可靠流带宽约束。
 
 等待中的事件在玩家离开可见范围时撤销。换连接或重连时从当前权威记录建立基线，清空旧的瞬时效果。玩法结算、权威事件观察和录像仍使用原事件的发生 tick。[Go 发布实现](../../server/platform/netcode/record_events.go) · [C# 接收顺序](../../client/network/Astra.Network/RoomEventStream.cs)
 
@@ -126,7 +128,13 @@ frame.Events = append(frame.Events, netcode.WorldEvent{
 
 两张名单各最多提交 64 个非零 ID，进入权威投影前排序去重。服务端仅向通过筛选的连接编码玩法 payload，名单随权威帧用于录像校验。含定向事件的批次向各宿主回调分别提供独立副本。C# 继续从 `GameClient.Events` 读取，`WorldNotice.Index` 是筛选前的原始帧索引，在不同客户端可能出现间隔。需要重连后仍可读取的奖励和进度使用持久数据或授权记录。[房间录像](../server/REPLAY.md)
 
-持久化应用可以在事务提交后使用 `Room.OfferWorldState` 提交完整状态。房间每 tick 最多消费一个版本，新的完整版本可覆盖来不及消费的旧版本。模式在 `TickInput.WorldState` 读取该数据。录制保存实际消费的版本和数据，重放将它交回同一次模拟。这个入口由服务端调用。
+### 可丢弃的房间事件
+
+玩法可以为短时粒子、足音等表现设置 `WorldEvent.Unreliable: true`。房间在提交权威帧后，按事件发生时的 `Recipients`、`Area` 及来源和目标角色的可见性选取收件人。即时可靠、依赖记录的可靠事件和可丢弃事件同一 tick 可各有一批，均保留原始帧索引。`AfterRecords` 专用于可靠事件，同时设置两个标记会产生无效帧错误。事件的交付选择也参与录制校验。[Go 事件实现](../../server/platform/netcode/record_events.go)
+
+每个席位最多保留一批待发的可丢弃事件，由更新的可见批次替换。可丢弃事件包的编码上限为 16 KiB，保留预算内按帧索引排列的前段。网络循环先处理可靠回执、快照、心跳与可靠记录，再尝试投递可丢弃事件。可靠消息因拥塞暂未送出时，跳过该轮的可丢弃事件。服务端只尝试一次，遇到拥塞直接丢弃。
+
+可丢弃事件复用现有 `Events` 消息，由 GNS 标识投递类型。C# 从 `GameClient.Events` 读取，使用 `WorldNotice.Unreliable` 识别这类事件。SDK 为它们单独记录已接收的 tick，丢弃这条流上的重复与旧批次。加入和重连会以当前房间基线重置该进度。[C# 事件实现](../../client/network/Astra.Network/RoomEventStream.cs)
 
 ## 一次权威 tick
 

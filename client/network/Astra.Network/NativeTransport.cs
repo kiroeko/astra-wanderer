@@ -163,6 +163,9 @@ internal sealed class NativeTransport : IDisposable
         internal uint Connection;
         internal uint Length;
         internal int Reason;
+
+        // For message events the bridge uses Reason for the delivery flag.
+        internal readonly bool MessageIsUnreliable => Kind == 3 && Reason == 1;
     }
 
     private sealed class EndpointHandle : SafeHandleZeroOrMinusOneIsInvalid

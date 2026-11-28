@@ -903,6 +903,9 @@ func (r *Room) publish(ids []ActorID, frame Frame) {
 			}
 			r.publishRecordEvents(s, budget)
 		}
+		if events.unreliable != nil {
+			s.peer.unreliableEvents.Store(events.unreliable)
+		}
 	}
 }
 

@@ -55,7 +55,11 @@ public readonly record struct ActionReceipt(ulong Sequence, ulong Tick, ResultCo
 }
 /// <summary>An effect identified by its authoritative source tick and original zero-based frame index.</summary>
 public readonly record struct WorldNotice(
-    ulong Tick, int Index, uint Kind, uint Source, uint Target, int Value, ReadOnlyMemory<byte> Payload);
+    ulong Tick, int Index, uint Kind, uint Source, uint Target, int Value, ReadOnlyMemory<byte> Payload)
+{
+    /// <summary>Whether this effect was delivered without reliable transport or retry.</summary>
+    public bool Unreliable { get; init; }
+}
 public readonly record struct RoomRecordKey(string Collection, string Id);
 public enum PredictionStatus { Pending, Confirmed, Rejected, Uncertain }
 public readonly record struct ActionPrediction(ulong Sequence, uint Kind, PredictionStatus Status);
