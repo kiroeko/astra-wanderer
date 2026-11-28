@@ -146,6 +146,7 @@ func (a *API) registerAdminRoutes() {
 			return a.rooms.Drain(r.Context())
 		}))
 	})
+	a.operator("GET /v1/admin/audit/actors", "audit.read", a.listAuditActors)
 	a.operator("GET /v1/admin/audit", "audit.read", func(w http.ResponseWriter, r *http.Request, _ Identity) error {
 		query := r.URL.Query()
 		filter := auditFilter{Actor: query.Get("actor_id"), Action: query.Get("action"), Target: query.Get("target"), Limit: 100}

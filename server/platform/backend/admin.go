@@ -31,7 +31,7 @@ type ManagedAccount struct {
 }
 
 type AuditEvent struct {
-	ID        uint64          `json:"id"`
+	ID        uint64          `json:"id,string"`
 	ActorID   string          `json:"actor_id"`
 	Actor     string          `json:"actor"`
 	Action    string          `json:"action"`

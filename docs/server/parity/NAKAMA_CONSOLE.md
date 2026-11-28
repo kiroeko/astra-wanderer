@@ -113,8 +113,8 @@
 | `GetStatus` | 部分 | 运营可列节点并分别查房间、在线人数和局内指标。上游开源宿主返回当前节点的请求率、流量、连接、Presence 和队伍等状态，Astra 仪表盘缺这些维度。分别验收宿主不可达、未就绪和指标无样本。[Astra 运营路由][admin] · [上游状态][status] · [上游本地状态][local-status] |
 | `ListMatches` | 部分 | 运营仪表盘按宿主列房间、成员与指标。缺运营按匹配 ID 精确查看、按人数或标签表达式筛选，并按权限展示未公开房间。[Astra 运营路由][admin] · [上游匹配][matches] |
 | `GetMatchState` | 部分 | 已有成员与指标、离线回放。缺在线读取指定房当前 tick 的诊断状态，由玩法选择可展示字段。验收并发查询有时限且不阻塞模拟。[Astra 运营路由][admin] · [上游匹配][matches] |
-| `ListAuditLogs` | 已有 | `GET /v1/admin/audit` 支持按操作者、动作、目标和时间组合筛选，以审计 ID 为续页边界。[Astra 审计][adminstore] · [上游审计][audit] |
-| `ListAuditLogsUsers` | 缺失 | 缺审计筛选器读取有权限可见的操作者列表。验收授权和离职账号的历史事件可查性。[上游审计][audit] |
+| `ListAuditLogs` | 已有 | React 审计页和 `GET /v1/admin/audit` 支持按操作者、动作、目标和时间组合筛选，以十进制审计 ID 稳定翻页。[Astra 审计](../BACKEND.md#运营审计) · [上游审计][audit] |
+| `ListAuditLogsUsers` | 已有 | `audit.read` 允许按显示名或 ID 查有审计历史的操作者。跨宿主核对更名、撤出运营角色、删除账号及游标绑定。网页可选择操作者后筛选。[Astra 审计](../BACKEND.md#运营审计) · [跨宿主回归](../../../server/platform/backend/operator_audit_postgres_test.go) |
 | `ListApiEndpoints` | 缺失 | 缺运营端获准可查的公开 API 目录和调用输入描述。根据权限决定登记哪些入口。[上游 API 浏览器][explorer] |
 | `CallApiEndpoint` | 缺失 | 缺运营 API 浏览器从登记入口发起受权限约束的调用。验收调用者、玩家上下文、审计及失败信息。[上游 API 浏览器][explorer] |
 | `CallRpcEndpoint` | 缺失 | 缺具名扩展 RPC 的交互式调用。应依赖同一套扩展登记和授权机制，覆盖超时和找不到方法。[上游 API 浏览器][explorer] |

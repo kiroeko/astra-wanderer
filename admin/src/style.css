@@ -265,6 +265,10 @@ tr.selected td { background: #f1f5ff; }
 .chat-row-controls { min-width: 10rem; }
 .chat-pages { padding-top: .8rem; }
 .chat-removal > label { width: min(100%, 32rem); }
+.audit-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: .75rem; width: 100%; }
+.audit-actor-search { display: flex; flex-wrap: wrap; align-items: end; }
+.audit-actor-search label { flex: 0 1 24rem; }
+.audit-pages { padding-top: .8rem; }
 .operator-message-form, .operator-message-search { display: grid; gap: .8rem; width: 100%; min-width: 0; }
 .operator-message-form > label, .operator-message-fields { width: min(100%, 42rem); }
 .operator-message-form > button { justify-self: start; }

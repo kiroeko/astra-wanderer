@@ -9,6 +9,7 @@ import { ChatReview } from './ChatReview.jsx';
 import { ConfigReleaseEditor } from './ConfigReleaseEditor.jsx';
 import { HostCPUProfile } from './HostCPUProfile.jsx';
 import { AccountDirectory } from './OperatorAccounts.jsx';
+import { OperatorAudit } from './OperatorAudit.jsx';
 import { Badge, Card, formatTime, roleLevel, roleName, Table } from './OperatorUI.jsx';
 import { AnnouncementsPanel, NotificationsPanel } from './OperatorNotices.jsx';
 import { OperatorGuilds } from './OperatorGuilds.jsx';
@@ -660,34 +661,6 @@ function Tournaments({ tournaments, series, modes, writable, action, api }) {
     {writable && <TournamentAttemptGrant tournaments={tournaments} action={action} />}</>;
 }
 
-function Audit({ events, older, open }) {
-  const actions = { ban: '封禁账号', remove_ban: '解除封禁', change_role: '更改权限', kick: '移除席位', close_room: '关闭房间',
-    inspect_account_relations: '查看账号关系', remove_account_relation: '移除账号关系',
-    add_account_note: '添加客服备注', remove_account_note: '删除客服备注',
-    room_admission: '调整房间准入', drain_node: '排空节点', remove_chat_batch: '移除聊天消息', purge_chat_range: '按时间清理聊天消息',
-    start_host_cpu_profile: '开始宿主 CPU 采样', stop_host_cpu_profile: '停止宿主 CPU 采样',
-    download_host_cpu_profile: '下载宿主 CPU 采样文件',
-    create_season: '创建赛季', grant_assets: '补发资产',
-    publish_config: '发布业务配置', set_runtime_setting: '更新运行设置', create_tournament: '创建赛事',
-    write_storage_object: '写入存档', delete_storage_object: '删除存档',
-    write_account_save_slot: '写入账号存档槽', delete_account_save_slot: '删除账号存档槽',
-    publish_announcement: '发布公告', delete_notification: '删除玩家通知',
-    create_scoreboard: '创建普通榜', delete_scoreboard: '下架普通榜', correct_scoreboard_entry: '修正普通榜成绩',
-    delete_scoreboard_entry: '移除榜单记录', correct_tournament_rank: '修正赛事胜场', disqualify_tournament_entry: '取消参赛资格',
-    update_guild: '编辑公会资料', add_guild_members: '添加公会成员', update_guild_member: '修改公会成员角色',
-    remove_guild_member: '移除公会成员', transfer_guild_owner: '转让会长', disband_guild: '强制解散公会',
-    submit_guild_application: '代为提交入会申请', decide_guild_application: '处理入会申请',
-    submit_guild_applications: '批量代为提交入会申请', decide_guild_applications: '批量处理入会申请',
-    ban_guild_members: '封禁公会账号', unban_guild_member: '解除公会封禁' };
-  return <Card title="操作记录" action={events.length > 0 && <button className="secondary" onClick={older}>加载更早</button>}>
-    <Table headers={['时间', '操作者', '操作', '目标', '结果', '详情']} rows={events.map((event) => <tr key={event.id}>
-      <td>{formatTime(event.created_at)}</td><td>{event.actor}</td><td>{actions[event.action] || event.action}</td>
-      <td><span className="mono identifier">{event.target}</span></td><td><Badge tone={event.outcome === 'success' ? 'green' : event.outcome === 'failed' ? 'red' : 'amber'}>
-        {({ success: '成功', failed: '失败', pending: '待确认' })[event.outcome] || event.outcome}</Badge></td>
-      <td><button className="secondary" onClick={() => open(event)}>查看</button></td></tr>)} />
-  </Card>;
-}
-
 const templatesPath = '/v1/admin/acl/templates';
 const staffPath = '/v1/admin/staff';
 const invitationPath = `${staffPath}/invitations`;
@@ -793,7 +766,6 @@ function Console({ session, logout, api }) {
   const [dashboard, setDashboard] = useState(null);
   const [nodes, setNodes] = useState([]);
   const [node, setNode] = useState('');
-  const [events, setEvents] = useState([]);
   const [seasons, setSeasons] = useState([]);
   const [releases, setReleases] = useState([]);
   const [configDefinitions, setConfigDefinitions] = useState([]);
@@ -866,7 +838,6 @@ function Console({ session, logout, api }) {
         setTournaments(instances);
         setTournamentSeries(series);
       }
-      if (active === 'audit') setEvents(await api('/v1/admin/audit'));
       if (active === 'acl' || active === 'staff' || active === 'accounts' && granted('acl.manage')) setTemplatePage(await api(templatesPath));
       if (active === 'staff') {
         const [members, pending] = await Promise.all([api(staffPath), api(invitationPath)]);
@@ -908,15 +879,6 @@ function Console({ session, logout, api }) {
   function openConfirmation(value) {
     setConfirmationError('');
     setConfirmation(value);
-  }
-
-  async function older() {
-    if (events.length === 0) return;
-    try {
-      const extra = await api(`/v1/admin/audit?before=${events.at(-1).id}`);
-      if (extra.length) setEvents((current) => [...current, ...extra]);
-      else setNotice({ text: '已显示全部操作记录。' });
-    } catch (error) { setNotice({ error: true, text: error.message }); }
   }
 
   async function moreTemplates() {
@@ -986,7 +948,7 @@ function Console({ session, logout, api }) {
         {tab === 'host-resources' && <HostResources api={api} canPlace={can('nodes.placement')} canProfile={can('hosts.profile')}
           action={openConfirmation} refreshKey={assetRefresh} />}
         {tab === 'match-queues' && <MatchQueues api={api} />}
-        {tab === 'audit' && <Audit events={events} older={older} open={setDetails} />}
+        {tab === 'audit' && <OperatorAudit api={api} refreshKey={assetRefresh} open={setDetails} />}
         {tab === 'acl' && <AccessTemplates page={templatePage} action={openConfirmation} more={moreTemplates} />}
         {tab === 'staff' && <StaffPanel members={staff} invites={invitations} templates={templatePage.templates}
           action={openConfirmation} ownId={session.id} more={moreStaff} />}

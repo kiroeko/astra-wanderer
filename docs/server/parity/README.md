@@ -18,17 +18,17 @@
 
 ## 当前进度估计
 
-按目前 111 个已登记的适用能力组估算，已有 101 组通过验收。回查 Colyseus 明细补计三个能力组，本轮完成其中的按条件加入已有房和按 ID 批量查房。回查 Nakama 明细另补计八个尚待交付的能力组。Go、HTTP 和 C# 提供的同一行为只计一组。运营流程在需要独立权限、审计及网页操作时单独计入。部分实现、尚缺联测或缺少相应运营操作的流程计入待完成。发行平台专属适配、浏览器和引擎专属工具、商业服务及与本项目已有方案等价的重复实现不计。分母随逐项核对更新。
+按目前 111 个已登记的适用能力组估算，已有 104 组通过验收。最近验收了活房目录补登、按角色读取赛事附近名次及运营审计筛选。Go、HTTP 和 C# 提供的同一行为只计一组。运营流程在需要独立权限、审计及网页操作时单独计入。部分实现、尚缺联测或缺少相应运营操作的流程计入待完成。发行平台专属适配、浏览器和引擎专属工具、商业服务及与本项目已有方案等价的重复实现不计。分母随逐项核对更新。
 
 | 能力分组 | 通过 / 适用估计 | 尚待验收的主要范围 |
 | --- | ---: | --- |
-| 宿主、部署与租约 | 12 / 13 | 宿主仍持有效租约时安全恢复缺失的房间目录和席位。[CL-M15](COLYSEUS.md#匹配远程调用大厅和队列) |
+| 宿主、部署与租约 | 13 / 13 | 当前登记的能力组均已验收。实际部署分别核对公网地址、安全凭据和入口配置。[Colyseus 基础设施](COLYSEUS_INFRASTRUCTURE.md) |
 | 实时网络与房间扩展 | 15 / 16 | 通用已授权实时流的成员、订阅生命周期和定向发送。已有房间、聊天、队伍和状态场景沿各自协议验收。[Nakama Go 扩展](NAKAMA_RUNTIME.md) |
 | 大厅、匹配和队伍 | 13 / 13 | 当前估算的能力组均已验收。[匹配和大厅细项](COLYSEUS.md#匹配远程调用大厅和队列) |
 | 账号与社区 | 13 / 15 | 好友关系元数据。玩家端公会资料管理及可筛选、分页的公会目录。[Nakama 玩家能力](NAKAMA_PLAYER.md) · [好友元数据](NAKAMA_RUNTIME.md) |
 | 持久化与经济 | 12 / 13 | 按存档索引登记对象进入或退出索引的筛选规则。[Nakama Go 扩展](NAKAMA_RUNTIME.md) |
-| 排名、赛事与配置 | 11 / 12 | 玩家读取指定赛期内某角色附近的名次。[Nakama 玩家能力](NAKAMA_PLAYER.md) |
-| 运营工作流 | 17 / 20 | 购买记录查询。审计操作者及筛选界面。扩展 RPC 的受权限目录和运营调用。[Nakama 运营能力](NAKAMA_CONSOLE.md) · [运营台](../../admin/README.md) |
+| 排名、赛事与配置 | 12 / 12 | 当前登记的能力组均已验收。上游的批查与扩展钩子保留细项状态。[Nakama 玩家能力](NAKAMA_PLAYER.md) |
+| 运营工作流 | 18 / 20 | 购买记录查询。扩展 RPC 的受权限目录和运营调用。[Nakama 运营能力](NAKAMA_CONSOLE.md) · [运营台](../../admin/README.md) |
 | 基础设施与工具 | 8 / 9 | 已采用组件的覆盖核查。[Colyseus 配套工具](COLYSEUS_COMPANIONS.md) |
 
 下面的交付记录是具体通过的验收项，能力分组可以对应多条记录。新增上游、部署目标或发现漏计能力组时，在本节标注分母变化。收尾时继续逐项核对能力表中的状态和验收证据。
@@ -113,6 +113,9 @@
 | 万条目录规模与权威发票 | 对照 Colyseus CL-I01 和 Nakama `MatchList`。真实 PostgreSQL 核对混合可见性、标签执行计划、稳定分页和并发查询下的远端发票。已经无对应运行房间的目录行由同一宿主一次检查，770 房占用刷新按批提交。C# 核对筛选入房取得真实 GNS 权威快照。[目录规模验收](../LOAD_PROFILE.md#房间目录规模验收) |
 | 按条件加入已有房 | 对照 Colyseus CL-M04。双宿主核对公开持久房、无合格房、抢最后一席，以及远端已发票但回应丢失后恢复原票。C# 客户端用新接口取得票据并连接远端 GNS 房间。[接口](../BACKEND.md#账号角色和入房) · [跨宿主回归](../../../server/platform/backend/room_join_postgres_test.go) |
 | 按 ID 批量查房 | 对照 Colyseus CL-M06。HTTP 和 C# 按请求顺序返回可发现房间。真实双宿主验证重复 ID、私密隔离、子房、已删除房间、过期宿主和批大小限制。[接口](../BACKEND.md#账号角色和入房) · [跨宿主回归](../../../server/platform/backend/room_lookup_postgres_test.go) |
+| 存活房间补登大厅目录 | 对照 Colyseus CL-M15。删除大厅发布记录后，原房仍可发票，跨宿主抢占同一角色失败。目录批次恢复列表、筛选、批查和 SSE，原房 ID 和席位不变，关闭或过期的房间不会重新发布。双进程真实 GNS 核对原连接继续收到快照。[多节点房间](../BACKEND.md#多节点房间) · [真实双宿主](../../../server/scripts/postgres_host_failover.py) |
+| 从角色附近双向翻阅赛事榜 | 对照 Nakama `ListTournamentRecordsAroundOwner`。双宿主验证同分和大整数、前后页、历史期、公开更正及隐藏成绩。C# 从指定历史实例查询锚点。[赛事协议](../TOURNAMENTS.md#http-和客户端) · [PostgreSQL 回归](../../../server/platform/backend/tournaments_around_postgres_test.go) |
+| 按历史操作者筛选运营审计 | 对照 Nakama `ListAuditLogs`、`ListAuditLogsUsers`。双宿主和 Chromium 验证仅 `audit.read` 授权、历史操作者点选、组合条件、详情及使用超过 JavaScript 安全整数的 ID 续页。[审计接口](../BACKEND.md#运营审计) · [PostgreSQL 回归](../../../server/platform/backend/operator_audit_postgres_test.go) |
 | 按玩法、地区和负载选择宿主 | 对照 Colyseus CL-C11 的选址扩展。真实 PostgreSQL 验证玩法注册、租约、房间和连接用量、CPU 与内存门限、地区偏好及回退。HTTP 匹配测试核对最终票据节点。自定义 Go 策略只能在合格节点中选择。[启动规则](../CONFIGURATION.md#宿主和传输) · [回归](../../../server/platform/backend/host_placement_postgres_test.go) |
 | 宿主异常退出后的目录和席位恢复 | 对照 Colyseus CL-I01、CL-I02、CL-I11 的目录清理与转发。两台真实宿主加 GNS 客户端验证生效租约阻止抢占，过期后旧房从订阅移除，两名原玩家使用新票在另一宿主重入。持久房及同创建键在过期后可重新使用。[Windows 双进程回归](../../../server/scripts/postgres_host_failover.py) · [租约事务](../../../server/platform/backend/room_directory_postgres_test.go) |
 | 真实代理后的排空及房间宿主故障恢复 | 对照 Colyseus CL-I11。Traefik 共享入口使用宿主就绪检查，已连接大厅继续收 SSE。排空前签发的票可继续接入原 UDP 宿主，强停后原玩家取得新票并连接另一权威端点。认证限流支持按受信代理提供的客户端地址计数。[部署入口](../CONFIGURATION.md#http-入口代理) · [回环联测](../../../server/scripts/postgres_proxy_routes.py) |

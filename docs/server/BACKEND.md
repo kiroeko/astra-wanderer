@@ -220,11 +220,15 @@ Astra 为关闭前和关闭后阶段各提供 1 秒。正常出错或 panic 会�
 
 修复在角色资产锁内重算报告，角色收到新奖励后，旧报告会返回 409。修改和审计在同一 PostgreSQL 事务提交。同一个请求键可跨宿主重试，审计记录原因以及修改前后的金额。[双宿主联测](../../server/scripts/postgres_operator_audits.py)
 
-`GET /v1/admin/audit` 支持按 `actor_id`、`action`、`target` 及 RFC 3339 时间区间 `from`、`until` 筛选。结果按审计 ID 降序排列，下一页用末条 ID 作为 `before`，`limit` 最多 100。
-
 运营可分页查找账号，并按权限查看登录标识、角色和好友关系。[账号和社交权限](SOCIAL.md#运营账号和社交关系)
 
 运营可读写 `/v1/admin/accounts/{account}/notes`。新备注用 POST 提交 `body` 与 `Idempotency-Key`。备注仍存在时，同一请求重发返回原备注。GET 按新到旧分页，DELETE `/v1/admin/accounts/{account}/notes/{note}` 删除备注内容并保留请求键，旧重试会收到冲突。返回的备注 ID 是十进制字符串。写入和删除与审计同事务提交，审计只保存备注 ID。
+
+### 运营审计
+
+两个入口均要求 `audit.read`。`GET /v1/admin/audit` 支持组合 `actor_id`、`action`、`target` 及 RFC 3339 时间区间 `from`、`until`。起点包含，终点排除。审计按 `id` 降序排列，`id` 以十进制字符串返回。保持筛选条件，用末条 ID 作 `before` 获取更早记录，`limit` 最多 100。
+
+`GET /v1/admin/audit/actors?search=&after=&limit=` 查询有历史审计记录的操作者，支持按账号 ID 或当前显示名查找。返回 `actors` 及可选的 `next`，续页时沿用搜索词并把 `next` 传给 `after`。账号移除后仍可按原 ID 筛选其历史事件。运营网页可查找并选择操作者，按本地时区填写时间，保留筛选条件前后翻页及查看记录详情。[运营台](../admin/README.md) · [跨宿主回归](../../server/platform/backend/operator_audit_postgres_test.go)
 
 ### 运营二次验证
 
@@ -315,6 +319,8 @@ go run ./cmd/astra serve -node arena-worker -cluster -http 127.0.0.1:7081 -udp 1
 普通房间空闲五分钟后回收，自动匹配房间的空闲期限为一分钟。活跃连接、重连席位和未过期的占位都算作房间占用。
 
 节点靠 12 秒 PostgreSQL 租约注册。宿主失去租约后停止模拟，目录与角色席位随租约过期回收。断线重连使用原宿主和房间实例的令牌。宿主进程故障会结束该实例，玩家可以使用同一角色加入新房间。跨机器部署时给节点配置互相可访问的 `-public-api` HTTPS 源，再提供客户端可达的 `-public-udp`。
+
+大厅列表、筛选、批量查房和 SSE 通过 `room_listings` 发现顶层房间。权威房间、原始建房请求和角色席位分别由 `hosted_rooms`、`hosted_seats` 保存。若大厅发布记录丢失，按房间 ID 和按条件发票仍可用，另一宿主仍无法占用原角色。持有租约的原宿主在下一次处理到该房间的目录批次中补回发布记录，并唤醒大厅订阅。发布记录随关房和租约回收清理。[恢复验收](../../server/platform/backend/room_listing_recovery_postgres_test.go)
 
 ## 持久玩法与共耕农场
 
