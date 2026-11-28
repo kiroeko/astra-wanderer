@@ -7,10 +7,11 @@ import (
 	"encoding/json"
 	"maps"
 	"math"
-	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 )
 
 type AssetChange struct {
@@ -27,28 +28,7 @@ type AssetChange struct {
 // RecordItemChange writes the ledger for an item-only change. The game owns
 // the item mutation and calls this inside that same transaction.
 func RecordItemChange(ctx context.Context, tx *sql.Tx, character, source, receipt string, item ItemStack) error {
-	return recordAssetChange(ctx, tx, character, source, receipt, nil, item)
-}
-
-func recordAssetChange(ctx context.Context, tx *sql.Tx, character, source, receipt string, currencies WalletAmounts, item ItemStack) error {
-	keys := slices.Sorted(maps.Keys(currencies))
-	if len(keys) == 0 {
-		_, err := tx.ExecContext(ctx, `INSERT INTO asset_ledger (character_id, source, receipt_id, wallet_delta_count, item_key, item_delta)
-			VALUES ($1, $2, $3, 0, $4, $5)`, character, source, receipt, item.Key, item.Quantity)
-		return err
-	}
-	deltas := make([]int64, 0, len(keys))
-	for _, key := range keys {
-		deltas = append(deltas, currencies[key])
-	}
-	_, err := tx.ExecContext(ctx, `WITH event AS (
-		INSERT INTO asset_ledger (character_id, source, receipt_id, wallet_delta_count, item_key, item_delta)
-		VALUES ($1, $2, $3, $4, $5, $6) RETURNING id
-	) INSERT INTO asset_ledger_wallet_deltas (ledger_id, currency_key, delta)
-	SELECT event.id, line.currency_key, line.delta FROM event
-	CROSS JOIN unnest($7::varchar[], $8::bigint[]) AS line(currency_key, delta)`,
-		character, source, receipt, len(keys), item.Key, item.Quantity, keys, deltas)
-	return err
+	return assets.RecordItemChange(ctx, tx, character, source, receipt, item)
 }
 
 const assetChangeProjection = `l.id, l.source, l.receipt_id,

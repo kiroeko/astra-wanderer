@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"maps"
 	"slices"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 )
 
 const accountImportAssetSource = "account-import"
@@ -171,7 +173,7 @@ func restoreAccountImportSaveSlots(ctx context.Context, tx *sql.Tx, target strin
 }
 
 func restoreAccountImportWallet(ctx context.Context, tx *sql.Tx, character, restoreID string, wanted WalletAmounts) error {
-	previous, err := readWallet(ctx, tx, character)
+	previous, err := assets.ReadWallet(ctx, tx, character)
 	if err != nil {
 		return err
 	}

@@ -11,6 +11,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 )
 
 func TestPostgresOperatorAssetReconciliation(t *testing.T) {
@@ -277,7 +279,7 @@ func TestPostgresReconciliationChecksMultiUpdateEvidence(t *testing.T) {
 	}
 	sendAssetReconciliation(t, ctx, host, admin.AccessToken, path, drift.Revision, "Remove the incorrect balance",
 		rand.Text(), http.StatusOK, nil)
-	held, err := readWallet(ctx, store.db, character.ID)
+	held, err := assets.ReadWallet(ctx, store.db, character.ID)
 	if err != nil || len(held) != 1 || held[GoldCurrency] != 2 {
 		t.Fatalf("a zero-balance repair left a currency row: %+v (%v)", held, err)
 	}

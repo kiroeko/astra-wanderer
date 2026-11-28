@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 )
 
 func TestPostgresAccountImportRestoresOwnedStateAndLedger(t *testing.T) {
@@ -268,7 +270,7 @@ func TestPostgresAccountImportRestoresOwnedStateAndLedger(t *testing.T) {
 	if _, err := apply(plan, rand.Text()); err != nil {
 		t.Fatal(err)
 	}
-	balances, err := readWallet(ctx, store.db, match.ID)
+	balances, err := assets.ReadWallet(ctx, store.db, match.ID)
 	if err != nil || !maps.Equal(balances, newWallet) {
 		t.Fatalf("complete wallet replacement lost new balances or retained old balances: %v (%v)", balances, err)
 	}

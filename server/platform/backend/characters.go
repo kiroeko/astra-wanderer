@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 )
 
@@ -164,15 +165,4 @@ func EncodeSave(data json.RawMessage) ([]byte, error) {
 	return json.Marshal(CharacterSave{FormatVersion: characterSaveFormat, Data: data})
 }
 
-func ValidKey(key string, maximum int) bool {
-	if key == "" || len(key) > maximum {
-		return false
-	}
-	for _, character := range key {
-		if !(character >= 'a' && character <= 'z' || character >= 'A' && character <= 'Z' ||
-			character >= '0' && character <= '9' || character == '_' || character == '-' || character == '.') {
-			return false
-		}
-	}
-	return true
-}
+func ValidKey(key string, maximum int) bool { return keys.Valid(key, maximum) }

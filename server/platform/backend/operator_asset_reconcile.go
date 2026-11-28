@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 )
 
 const assetReconcilePermission = "characters.reconcile"
@@ -337,7 +339,7 @@ func rebuildAssetBalance(ctx context.Context, tx *sql.Tx, character string, diff
 		return err
 	}
 	if difference.Kind == currencyAssetKind {
-		return setWalletBalance(ctx, tx, character, difference.Asset, expected)
+		return walletError(assets.RestoreBalance(ctx, tx, character, difference.Asset, expected))
 	}
 	if expected == 0 {
 		_, err := tx.ExecContext(ctx, `DELETE FROM item_stacks WHERE character_id = $1 AND item_key = $2`, character, difference.Asset)

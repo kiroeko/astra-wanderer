@@ -10,12 +10,27 @@ import (
 	"testing"
 )
 
-func TestCoreDoesNotImportApplicationPackages(t *testing.T) {
-	const serverModule = "github.com/kiroeko/astra-wanderer/server"
-	const corePrefix = serverModule + "/platform/core/"
+const serverModule = "github.com/kiroeko/astra-wanderer/server"
+const corePrefix = serverModule + "/platform/core/"
+const servicesPrefix = serverModule + "/platform/services/"
+
+func TestPlatformLayerDependencies(t *testing.T) {
+	t.Run("core", func(t *testing.T) {
+		checkLocalImports(t, ".", corePrefix)
+	})
+	t.Run("services", func(t *testing.T) {
+		checkLocalImports(t, filepath.Join("..", "services"), corePrefix, servicesPrefix)
+	})
+	t.Run("assembly", func(t *testing.T) {
+		checkLocalImports(t, filepath.Join("..", "backend"), corePrefix, servicesPrefix)
+	})
+}
+
+func checkLocalImports(t *testing.T, directory string, allowed ...string) {
+	t.Helper()
 	// Check files for every build tag, even when the test runs on one OS.
 	files := token.NewFileSet()
-	err := filepath.WalkDir(".", func(path string, entry fs.DirEntry, err error) error {
+	err := filepath.WalkDir(directory, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil || entry.IsDir() || filepath.Ext(path) != ".go" {
 			return err
 		}
@@ -29,8 +44,18 @@ func TestCoreDoesNotImportApplicationPackages(t *testing.T) {
 				return err
 			}
 			local := strings.HasPrefix(name, serverModule+"/") || name == serverModule
-			if local && !strings.HasPrefix(name, corePrefix) {
-				t.Errorf("%s: core imports %q outside its package boundary", files.Position(dependency.Pos()), name)
+			if !local {
+				continue
+			}
+			valid := false
+			for _, prefix := range allowed {
+				if strings.HasPrefix(name, prefix) {
+					valid = true
+					break
+				}
+			}
+			if !valid {
+				t.Errorf("%s imports %q outside its layer", files.Position(dependency.Pos()), name)
 			}
 		}
 		return nil

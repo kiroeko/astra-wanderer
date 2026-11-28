@@ -14,12 +14,8 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/seasons"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 )
-
-type ItemStack struct {
-	Key      string `json:"key"`
-	Quantity int64  `json:"quantity"`
-}
 
 type Payout struct {
 	Gold int64     `json:"gold"`
@@ -282,7 +278,7 @@ func (s *Store) Inventory(ctx context.Context, account, character string) (Inven
 }
 
 func readInventory(ctx context.Context, query economyReader, character string) (Inventory, error) {
-	currencies, err := readWallet(ctx, query, character)
+	currencies, err := assets.ReadWallet(ctx, query, character)
 	if err != nil {
 		return Inventory{}, err
 	}
