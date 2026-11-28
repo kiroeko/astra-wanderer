@@ -167,7 +167,7 @@ func (a *API) registerHostRoutes() {
 		if !d.authenticated(r) {
 			return ErrForbidden
 		}
-		return emptyResponse(w, a.rooms.Close(r.Context(), r.PathValue("room"), "", true))
+		return emptyResponse(w, a.rooms.forceClose(r.Context(), r.PathValue("room")))
 	})
 	a.handle("GET /internal/v1/rooms/{room}/connected/{character}", func(w http.ResponseWriter, r *http.Request) error {
 		if !d.authenticated(r) || !a.rooms.connectedTo(r.PathValue("room"), r.PathValue("character")) {
@@ -305,7 +305,7 @@ func (d *roomDirectory) createOnHost(ctx context.Context, host Node, input remot
 
 func (r *Rooms) closeAllocated(ctx context.Context, room RoomView) error {
 	if room.Node.ID == r.node.ID {
-		return r.Close(ctx, room.ID, "", true)
+		return r.forceClose(ctx, room.ID)
 	}
 	_, err := hostCall[struct{}](ctx, r.directory, room.Node, http.MethodDelete, "/internal/v1/rooms/"+room.ID, nil)
 	return err

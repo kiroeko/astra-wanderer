@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -21,6 +22,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/hostlifecycle"
+	"github.com/kiroeko/astra-wanderer/server/platform/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/outbox"
 )
 
@@ -43,11 +45,13 @@ func TestWindowsHostShutdownPhases(t *testing.T) {
 		t.Fatal(err)
 	}
 	work := t.TempDir()
+	recordDirectory := filepath.Join(work, "recordings")
 	node := "shutdown-" + rand.Text()
 	settings := hostSettings{Node: node, EffectJournalDirectory: filepath.Join(work, "effects")}
 	config, err := json.Marshal(map[string]any{"format_version": 1, "database": map[string]string{"dsn": dsn}, "host": map[string]any{
 		"http": "127.0.0.1:0", "udp": "127.0.0.1:0", "node": node, "drain": "700ms",
 		"cluster": true, "cluster_key": rand.Text() + rand.Text(), "effect_journal_directory": settings.EffectJournalDirectory, "dll": dll,
+		"record_directory": recordDirectory,
 	}})
 	if err != nil {
 		t.Fatal(err)
@@ -193,6 +197,47 @@ func TestWindowsHostShutdownPhases(t *testing.T) {
 		}
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
+	}
+	assertHostTerminationJournal(t, recordDirectory, room.ID)
+}
+
+func assertHostTerminationJournal(t *testing.T, directory, room string) {
+	t.Helper()
+	matches, err := filepath.Glob(filepath.Join(directory, "room-"+room+"-*.jsonl"))
+	if err != nil || len(matches) != 1 {
+		t.Fatalf("expected one shutdown journal for %s, got %v / %v", room, matches, err)
+	}
+	stream, err := os.Open(matches[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.Close()
+	scanner := bufio.NewScanner(stream)
+	var delivered, lastTick netcode.Tick
+	for scanner.Scan() {
+		var row struct {
+			Input *netcode.TickInput
+			End   *netcode.Tick
+		}
+		if err := json.Unmarshal(scanner.Bytes(), &row); err != nil {
+			t.Fatal(err)
+		}
+		if row.Input != nil && row.Input.Termination != nil {
+			notice := row.Input.Termination
+			if delivered != 0 || notice.Reason != netcode.RoomTerminationHostShutdown || notice.DeadlineTick <= row.Input.Tick {
+				t.Fatalf("incorrect host termination notice: %+v", row.Input)
+			}
+			delivered = row.Input.Tick
+		}
+		if row.End != nil {
+			lastTick = *row.End
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if delivered == 0 || lastTick <= delivered {
+		t.Fatalf("host stopped before committing and recording the planned grace: notice=%d end=%d", delivered, lastTick)
 	}
 }
 

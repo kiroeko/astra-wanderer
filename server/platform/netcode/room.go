@@ -154,6 +154,9 @@ type Room struct {
 	done             chan struct{}
 	err              atomic.Pointer[error]
 	cancel           context.CancelFunc // The server registry owns this field.
+	started          atomic.Bool
+	termination      atomic.Pointer[roomTerminationPlan]
+	terminationWake  chan struct{}
 	steps            atomic.Uint64
 	tickDurations    *tickDurationShard
 	regionTelemetry  regionTelemetry
@@ -190,6 +193,7 @@ type Room struct {
 	reservationTTL     time.Duration
 	membersChanged     bool
 	membershipDirty    bool
+	terminationTick    Tick
 	stateRevision      uint64
 	chunkActivity      chunkActivity
 	nextChunks         []ChunkChange
@@ -257,8 +261,9 @@ func newRoom(name string, options RoomOptions) (*Room, error) {
 		byToken: make(map[[resumeTokenBytes]byte]*seat), identities: make(map[string]*seat),
 		reservations: make(map[[seatTicketBytes]byte]pendingSeat), accepting: true, seatLimit: options.Config.MaxPlayers,
 		reservationTTL: DefaultReservationTTL, membersChanged: true,
-		membership:     roomMembership{changed: make(chan struct{})},
-		recordInterval: Tick(options.Config.RecordIntervalTicks), nextRecordPublish: Tick(options.Config.RecordIntervalTicks),
+		membership:      roomMembership{changed: make(chan struct{})},
+		terminationWake: make(chan struct{}, 1),
+		recordInterval:  Tick(options.Config.RecordIntervalTicks), nextRecordPublish: Tick(options.Config.RecordIntervalTicks),
 	}
 	room.updateOccupancy()
 	return room, nil
@@ -332,10 +337,25 @@ func (r *Room) run(ctx context.Context) {
 	interval := time.Second / time.Duration(r.config.TicksPerSecond)
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
+	var terminationTimer *time.Timer
+	var terminationDeadline <-chan time.Time
+	defer func() {
+		if terminationTimer != nil {
+			terminationTimer.Stop()
+		}
+	}()
 	deadline := time.Now().Add(interval)
 	for {
 		select {
 		case <-ctx.Done():
+			return
+		case <-r.terminationWake:
+			terminationTimer = time.NewTimer(time.Until(r.termination.Load().deadline))
+			terminationDeadline = terminationTimer.C
+		case <-terminationDeadline:
+			if r.active != nil && !r.active() {
+				seatReason = SeatAuthorityLost
+			}
 			return
 		case <-ticker.C:
 			// Catch up a short scheduling delay while keeping the simulated delta fixed.
@@ -349,6 +369,13 @@ func (r *Room) run(ctx context.Context) {
 				operation = "run room"
 				started := time.Now()
 				if err = r.advance(ctx); err != nil {
+					switch err {
+					case errRoomTerminationFenced:
+						seatReason = SeatAuthorityLost
+						err = nil
+					case errRoomTerminationElapsed:
+						err = nil
+					}
 					return
 				}
 				r.recordStep(time.Since(started), interval)
@@ -521,6 +548,10 @@ func (r *Room) join(in roomInput, join *wire.Join, input *TickInput) error {
 		}
 		hooks = &r.plugins.reconnect
 	} else {
+		if !r.requireReservations && r.termination.Load() != nil {
+			p.fail(wire.FailureCode_FAILURE_CODE_ROOM_CLOSED)
+			return nil
+		}
 		if r.requireReservations {
 			admission, ok := r.consumeReservation(join.Ticket, time.Now())
 			if !ok {
@@ -589,6 +620,21 @@ func (r *Room) join(in roomInput, join *wire.Join, input *TickInput) error {
 
 func (r *Room) advance(ctx context.Context) (advanceErr error) {
 	input := TickInput{Tick: r.tick + 1, ChunkChanges: r.nextChunks}
+	plan := r.termination.Load()
+	if plan != nil {
+		if r.terminationTick != 0 && input.Tick > r.terminationTick {
+			return errRoomTerminationElapsed
+		}
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, plan.deadline)
+		defer cancel()
+		if err := r.checkTerminationTick(ctx); err != nil {
+			return err
+		}
+		if r.terminationTick == 0 {
+			input.Termination = plan.notice(input.Tick, r.config.TicksPerSecond)
+		}
+	}
 	actions := roomActionTick{parent: ctx}
 	defer actions.stopPolicy()
 	operation := "prepare room tick"
@@ -654,6 +700,11 @@ func (r *Room) advance(ctx context.Context) (advanceErr error) {
 	if r.signals != nil {
 		signals = r.signals.take(&input)
 	}
+	if plan != nil {
+		if err := r.checkTerminationTick(ctx); err != nil {
+			return err
+		}
+	}
 	operation = "step world"
 	frame, err := r.world.Step(input, r.latest)
 	if err != nil {
@@ -671,6 +722,11 @@ func (r *Room) advance(ctx context.Context) (advanceErr error) {
 		previousRecords := r.latest.frames[r.tick%Tick(len(r.latest.frames))].records
 		if err := r.projectionFields.markLifetimes(input.Tick, frame, previousRecords, r.latest.regions); err != nil {
 			return fmt.Errorf("invalid projected world output at tick %d: %w", input.Tick, err)
+		}
+	}
+	if plan != nil {
+		if err := r.checkTerminationTick(ctx); err != nil {
+			return err
 		}
 	}
 	r.updateOccupancy()
@@ -697,6 +753,9 @@ func (r *Room) advance(ctx context.Context) (advanceErr error) {
 	}
 	operation = "apply world frame"
 	r.tick = input.Tick
+	if input.Termination != nil {
+		r.terminationTick = input.Termination.DeadlineTick
+	}
 	frame.Records = r.latest.append(r.tick, frame)
 	for index := range frame.Actors {
 		actor := &frame.Actors[index]

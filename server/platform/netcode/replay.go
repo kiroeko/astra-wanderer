@@ -174,13 +174,14 @@ func (d *ReplayDivergence) Error() string {
 }
 
 type replayCursor struct {
-	scanner *bufio.Scanner
-	header  journalHeader
-	world   World
-	history *historyBuffer
-	frame   Frame
-	tick    Tick
-	offset  int64 // first byte after the current verified record
+	scanner         *bufio.Scanner
+	header          journalHeader
+	world           World
+	history         *historyBuffer
+	frame           Frame
+	tick            Tick
+	offset          int64 // first byte after the current verified record
+	terminationTick Tick
 }
 
 type replayResolver func(journalHeader) (WorldFactory, error)
@@ -302,6 +303,15 @@ func (c *replayCursor) walk(allowPrefix bool, through *Tick, visit func(*replayC
 			return report, fmt.Errorf("nonconsecutive replay tick: expected %d", next)
 		}
 		input := *record.Input
+		if c.terminationTick != 0 && input.Tick > c.terminationTick {
+			return report, fmt.Errorf("replay tick %d after room termination deadline: %w", next, ErrInvalidRoomTermination)
+		}
+		if input.Termination != nil {
+			if c.terminationTick != 0 || !validRecordedTermination(input, c.header.Config.TicksPerSecond) {
+				return report, fmt.Errorf("replay tick %d: %w", next, ErrInvalidRoomTermination)
+			}
+			c.terminationTick = input.Termination.DeadlineTick
+		}
 		if err := validateRecordedSignals(input.Signals); err != nil {
 			return report, fmt.Errorf("replay tick %d: %w", next, err)
 		}

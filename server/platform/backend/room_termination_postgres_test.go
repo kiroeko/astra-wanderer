@@ -1,0 +1,155 @@
+package backend
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"testing"
+	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/netcode"
+)
+
+type terminationFixtureWorld struct{ idleWorld }
+
+func (w terminationFixtureWorld) Step(input netcode.TickInput, history netcode.History) (netcode.Frame, error) {
+	frame, err := w.idleWorld.Step(input, history)
+	if input.Termination != nil {
+		frame.Events = []netcode.WorldEvent{{Kind: 1, Payload: []byte(input.Termination.Reason), Value: int32(input.Termination.DeadlineTick)}}
+	}
+	return frame, err
+}
+
+func TestPostgresPlannedRoomTerminationAcrossHosts(t *testing.T) {
+	store, observer := testPostgresStore(t), testPostgresStore(t)
+	ctx, stop := context.WithTimeout(t.Context(), 10*time.Second)
+	defer stop()
+	kind := "test-termination-" + rand.Text()
+	if err := store.RegisterAnalyticsKinds(ctx, []string{kind}); err != nil {
+		t.Fatal(err)
+	}
+	committed := make(chan netcode.RoomEvents, 16)
+	mode := Mode{Key: "termination", Options: netcode.RoomOptions{
+		Config: netcode.DefaultRoomConfig(), NewWorld: func([]byte) (netcode.World, error) { return terminationFixtureWorld{}, nil },
+		CommitEvents: func(ctx context.Context, batch netcode.RoomEvents) error {
+			event := batch.Events[0]
+			_, err := store.TrackAnalytics(ctx, AnalyticsEvent{Kind: kind, Key: batch.Room, Room: batch.Room,
+				Properties: json.RawMessage(fmt.Sprintf(`{"reason":%q,"deadline_tick":%d}`, event.Payload, event.Value))})
+			if err == nil {
+				committed <- batch
+			}
+			return err
+		},
+	}}
+	edge, worker, entry, _ := roomTestHostsWithWorker(t, ctx, store, mode)
+	owner := roomTestSession(t, ctx, store, Player, "game")
+	visitor := roomTestSession(t, ctx, store, Player, "game")
+	create := func(name string) RoomView {
+		t.Helper()
+		view, err := worker.create(ctx, owner.ID, CreateRoom{Name: name, Mode: mode.Key}, "", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return view
+	}
+	readEvents := func(view RoomView, reason netcode.RoomTerminationReason) {
+		t.Helper()
+		page, err := observer.ReadAnalytics(ctx, AnalyticsQuery{Kind: kind, Room: view.ID})
+		if err != nil || len(page.Events) != 1 {
+			t.Fatalf("room %s lacks a single durable final effect: %+v / %v", view.ID, page, err)
+		}
+		var properties struct {
+			Reason       netcode.RoomTerminationReason `json:"reason"`
+			DeadlineTick uint64                        `json:"deadline_tick"`
+		}
+		if err := json.Unmarshal(page.Events[0].Properties, &properties); err != nil || properties.Reason != reason || properties.DeadlineTick == 0 {
+			t.Fatalf("incorrect durable close effect: %+v / %v", properties, err)
+		}
+	}
+	removed := func(view RoomView) {
+		t.Helper()
+		var present bool
+		if err := observer.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM hosted_rooms WHERE id = $1)", view.ID).Scan(&present); err != nil || present {
+			t.Fatalf("ended room %s remains in directory: %t / %v", view.ID, present, err)
+		}
+	}
+
+	explicit := create("Explicit close")
+	path := "/v1/rooms/" + explicit.ID
+	roomTestRequest(t, ctx, entry, http.MethodDelete, path, visitor.AccessToken, "", 403, nil)
+	roomTestRequest(t, ctx, entry, http.MethodDelete, path, owner.AccessToken, "", 204, nil)
+	readEvents(explicit, netcode.RoomTerminationClosed)
+	removed(explicit)
+
+	rolledBack := create("Allocation rolled back")
+	if err := edge.closeAllocated(ctx, rolledBack); err != nil {
+		t.Fatal(err)
+	}
+	removed(rolledBack)
+	page, err := observer.ReadAnalytics(ctx, AnalyticsQuery{Kind: kind, Room: rolledBack.ID})
+	if err != nil || len(page.Events) != 0 {
+		t.Fatalf("rolling back the allocation produced a planned termination effect: %+v / %v", page, err)
+	}
+
+	abandoned := create("Caller canceled")
+	runtimeRoom, exists := worker.localRoom(abandoned.ID)
+	if !exists {
+		t.Fatal("missing worker runtime")
+	}
+	closeCall, cancelClose := context.WithCancel(ctx)
+	defer cancelClose()
+	result := make(chan error, 1)
+	go func() { result <- worker.Close(closeCall, abandoned.ID, owner.ID, false) }()
+	for waiting := true; waiting; {
+		select {
+		case notice := <-committed:
+			waiting = notice.Room != abandoned.ID
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
+	cancelClose()
+	if err := <-result; !errors.Is(err, context.Canceled) {
+		t.Fatalf("request did not stop waiting on cancellation: %v", err)
+	}
+	select {
+	case <-runtimeRoom.Done():
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if err := worker.Reap(ctx); err != nil {
+		t.Fatal(err)
+	}
+	readEvents(abandoned, netcode.RoomTerminationClosed)
+	removed(abandoned)
+
+	first, second := create("Shutdown one"), create("Shutdown two")
+	firstRoom, haveFirst := worker.localRoom(first.ID)
+	secondRoom, haveSecond := worker.localRoom(second.ID)
+	if !haveFirst || !haveSecond {
+		t.Fatal("missing worker rooms")
+	}
+	if err := worker.BeginShutdown(ctx, time.Now().Add(500*time.Millisecond)); err != nil {
+		t.Fatal(err)
+	}
+	if !worker.Draining() || firstRoom.Occupancy().Accepting || secondRoom.Occupancy().Accepting {
+		t.Fatal("host grace accepted new reservations")
+	}
+	for _, room := range []*netcode.Room{firstRoom, secondRoom} {
+		select {
+		case <-room.Done():
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
+	if err := worker.Reap(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, view := range []RoomView{first, second} {
+		readEvents(view, netcode.RoomTerminationHostShutdown)
+		removed(view)
+	}
+}

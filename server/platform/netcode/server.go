@@ -171,6 +171,7 @@ func (s *Server) Room(name string) (*Room, bool) {
 func (s *Server) startRoom(room *Room) {
 	ctx, cancel := context.WithCancel(s.runCtx)
 	room.cancel = cancel
+	room.started.Store(true)
 	s.workers.Add(1)
 	go func() {
 		defer s.workers.Done()

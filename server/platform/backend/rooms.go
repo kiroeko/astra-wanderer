@@ -722,18 +722,55 @@ func (r *Rooms) EnforceBan(ctx context.Context, account string, until time.Time)
 }
 
 func (r *Rooms) Close(ctx context.Context, roomID, requester string, manage bool) error {
-	r.admitMu.Lock()
-	defer r.admitMu.Unlock()
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	r.mu.RLock()
 	item, found := r.items[roomID]
+	r.mu.RUnlock()
 	if !found {
 		return ErrNotFound
 	}
 	if !manage && requester != item.owner {
 		return ErrForbidden
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if r.LeaseActive() {
+		interval := time.Second / time.Duration(r.modes[item.definition.Mode].Options.Config.TicksPerSecond)
+		deadline := time.Now().Add(max(500*time.Millisecond, 2*interval))
+		err := item.room.BeginTermination(netcode.RoomTerminationClosed, deadline)
+		if err == nil {
+			select {
+			case <-item.room.Done():
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		} else if !errors.Is(err, netcode.ErrRoomClosed) {
+			return err
+		}
+	}
+	r.admitMu.Lock()
+	defer r.admitMu.Unlock()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if current, ok := r.items[roomID]; !ok || current.room != item.room {
+		return item.room.Err()
+	}
 	return r.close(ctx, roomID, item)
+}
+
+func (r *Rooms) forceClose(ctx context.Context, id string) error {
+	r.admitMu.Lock()
+	defer r.admitMu.Unlock()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	item, found := r.items[id]
+	if !found {
+		return ErrNotFound
+	}
+	return r.close(ctx, id, item)
 }
 
 func (r *Rooms) close(ctx context.Context, id string, item roomInstance) error {
@@ -779,6 +816,39 @@ func (r *Rooms) Drain(ctx context.Context) error {
 		}
 	}
 	return errors.Join(errorsFound...)
+}
+
+// BeginShutdown stops host allocation and schedules each running room against
+// the same deadline. A zero deadline or a lost lease skips the grace period.
+// The caller keeps transport and settlement alive while waiting for the deadline.
+func (r *Rooms) BeginShutdown(ctx context.Context, deadline time.Time) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	r.mu.Lock()
+	r.draining = true
+	rooms := slices.Collect(maps.Values(r.items))
+	r.mu.Unlock()
+	if !r.LeaseActive() {
+		return nil
+	}
+	var failures []error
+	for _, item := range rooms {
+		if deadline.IsZero() || !time.Now().Before(deadline) {
+			break
+		}
+		err := item.room.BeginTermination(netcode.RoomTerminationHostShutdown, deadline)
+		if errors.Is(err, netcode.ErrInvalidRoomTermination) && !time.Now().Before(deadline) {
+			break
+		}
+		if err != nil && !errors.Is(err, netcode.ErrRoomClosed) {
+			failures = append(failures, err)
+		}
+	}
+	if r.directory != nil {
+		failures = append(failures, r.directory.stopAllocation(ctx))
+	}
+	return errors.Join(failures...)
 }
 
 // Reap releases placement records once neither the seat nor a reconnect hold
@@ -833,6 +903,9 @@ func (r *Rooms) Reap(ctx context.Context) error {
 			if err := r.close(ctx, id, item); err != nil {
 				failures = append(failures, err)
 			}
+			continue
+		}
+		if item.room.Terminating() {
 			continue
 		}
 		timeout := roomIdleTimeout

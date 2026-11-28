@@ -468,8 +468,12 @@ func supervise(stop context.Context, logger *slog.Logger, server *http.Server, l
 		result = errors.Join(result, api.CloseCPUProfiler(ctx))
 		if networkDone != nil {
 			logger.Info("Draining game rooms", "grace", grace)
-			result = errors.Join(result, rooms.Drain(ctx))
-			timer := time.NewTimer(grace)
+			var deadline time.Time
+			if grace > 0 && rooms.LeaseActive() {
+				deadline = time.Now().Add(grace)
+			}
+			result = errors.Join(result, rooms.BeginShutdown(ctx, deadline))
+			timer := time.NewTimer(time.Until(deadline))
 			for draining := true; draining; {
 				select {
 				case <-timer.C:

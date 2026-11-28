@@ -149,6 +149,8 @@ type TickInput struct {
 	WorldState *WorldStateInput `json:",omitempty"`
 	// Signals follow server admission order. Replay supplies the same requests.
 	Signals []RoomSignal `json:",omitempty"`
+	// Termination announces a planned close on its first authoritative tick.
+	Termination *RoomTermination `json:",omitempty"`
 	// ChunkChanges are the sorted residency transitions from the preceding
 	// authoritative frame. Journal playback supplies these same scheduling inputs.
 	ChunkChanges []ChunkChange `json:",omitempty"`

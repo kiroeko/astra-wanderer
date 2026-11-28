@@ -128,6 +128,7 @@ func (r *Room) Occupancy() RoomOccupancy {
 	if r.Closed() {
 		return RoomOccupancy{Capacity: view.Capacity, ReservationTTL: view.ReservationTTL}
 	}
+	view.Accepting = view.Accepting && r.termination.Load() == nil
 	return view
 }
 
@@ -255,7 +256,7 @@ func validAdmission(admission Admission) bool {
 }
 
 func (r *Room) reserve(admissions []Admission, ttl time.Duration, now time.Time) ([]SeatReservation, error) {
-	if !r.accepting {
+	if !r.accepting || r.termination.Load() != nil {
 		return nil, ErrRoomLocked
 	}
 	r.expireReservations(now)
