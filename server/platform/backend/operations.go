@@ -3,7 +3,6 @@ package backend
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -56,7 +55,7 @@ type Operation struct {
 	decode     func([]byte) (any, error)
 	readResult func([]byte) (any, error)
 	execute    func(context.Context, OperationCaller, any) (any, error)
-	mutate     func(context.Context, *sql.Tx, OperationCaller, any) (any, error)
+	mutate     func(context.Context, OperatorMutationTx, OperationCaller, any) (any, error)
 	method     string
 	path       string
 	status     int
@@ -92,15 +91,15 @@ func NewOperation[I, O any](definition OperationDefinition, handler func(context
 
 // NewOperatorMutation registers a typed, operator-only write for one account.
 // OperatorPermission must be a registered domain .write permission. The
-// framework owns tx, which also commits the audit and retry receipt. Use tx for
-// all effects and return only data safe for the targeted operator receipt.
+// framework owns the transaction and commits the audit and retry receipt with
+// the effects made through tx. Return data safe for the targeted operator receipt.
 func NewOperatorMutation[I, O any](definition OperationDefinition,
-	handler func(context.Context, *sql.Tx, OperationCaller, I) (O, error),
+	handler func(context.Context, OperatorMutationTx, OperationCaller, I) (O, error),
 ) Operation {
 	definition.TargetAccount = true
 	operation := NewOperation[I, O](definition, nil)
 	if handler != nil {
-		operation.mutate = func(ctx context.Context, tx *sql.Tx, caller OperationCaller, input any) (any, error) {
+		operation.mutate = func(ctx context.Context, tx OperatorMutationTx, caller OperationCaller, input any) (any, error) {
 			return handler(ctx, tx, caller, *input.(*I))
 		}
 	}

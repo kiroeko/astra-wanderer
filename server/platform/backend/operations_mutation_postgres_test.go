@@ -3,11 +3,11 @@ package backend
 import (
 	"context"
 	"crypto/rand"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -31,7 +31,7 @@ func testOperatorMutationDefinition(permission string) OperationDefinition {
 }
 
 func TestOperatorMutationRegistration(t *testing.T) {
-	handler := func(context.Context, *sql.Tx, OperationCaller, operatorMutationFixtureInput) (operatorMutationFixtureResult, error) {
+	handler := func(context.Context, OperatorMutationTx, OperationCaller, operatorMutationFixtureInput) (operatorMutationFixtureResult, error) {
 		return operatorMutationFixtureResult{}, nil
 	}
 	for _, permission := range []string{"notes.write", "notes.read", "unknown.write", ""} {
@@ -49,6 +49,19 @@ func TestOperatorMutationRegistration(t *testing.T) {
 	}
 }
 
+func TestOperatorMutationTxOnlyExposesStatements(t *testing.T) {
+	got := reflect.TypeFor[*OperatorMutationTx]()
+	want := []string{"ExecContext", "QueryContext", "QueryRowContext"}
+	if got.NumMethod() != len(want) {
+		t.Fatalf("%s exposes %d methods, want %v", got, got.NumMethod(), want)
+	}
+	for index, name := range want {
+		if got.Method(index).Name != name {
+			t.Fatalf("%s exposes %s, want %s", got, got.Method(index).Name, name)
+		}
+	}
+}
+
 func TestPostgresOperatorMutationAcrossHosts(t *testing.T) {
 	first, second := testPostgresStore(t), testPostgresStore(t)
 	ctx := t.Context()
@@ -58,7 +71,7 @@ func TestPostgresOperatorMutationAcrossHosts(t *testing.T) {
 	operator := roomTestSession(t, ctx, first, Operator, "operator")
 	configure := func(options *APIOptions) {
 		operation := NewOperatorMutation(testOperatorMutationDefinition("notes.write"),
-			func(ctx context.Context, tx *sql.Tx, caller OperationCaller, input operatorMutationFixtureInput) (operatorMutationFixtureResult, error) {
+			func(ctx context.Context, tx OperatorMutationTx, caller OperationCaller, input operatorMutationFixtureInput) (operatorMutationFixtureResult, error) {
 				result := operatorMutationFixtureResult{Note: input.Note, Number: input.Number}
 				if !caller.Operator || caller.ActorAccountID != operator.ID || caller.SubjectAccountID == caller.ActorAccountID ||
 					caller.SessionID != operator.SessionID || OperationTraceID(ctx) == "" {

@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"net/http"
@@ -9,6 +10,28 @@ import (
 )
 
 const operatorMutationAction = "mutate_operation"
+
+// OperatorMutationTx runs statements inside a framework-owned transaction for
+// the duration of an operator mutation callback. Use its methods for all
+// effects and let the framework manage the transaction lifecycle.
+type OperatorMutationTx struct {
+	tx *sql.Tx
+}
+
+// ExecContext executes a statement that does not return rows.
+func (tx OperatorMutationTx) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	return tx.tx.ExecContext(ctx, query, args...)
+}
+
+// QueryContext executes a statement that returns rows.
+func (tx OperatorMutationTx) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	return tx.tx.QueryContext(ctx, query, args...)
+}
+
+// QueryRowContext executes a statement expected to return at most one row.
+func (tx OperatorMutationTx) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
+	return tx.tx.QueryRowContext(ctx, query, args...)
+}
 
 type operatorOperationReceipt struct {
 	AccountID string `json:"account_id"`
@@ -69,7 +92,7 @@ func (a *API) invokeOperatorMutation(w http.ResponseWriter, r *http.Request, act
 		requestKey, operatorMutationAction, target, reason, details, fingerprint, nil, func(tx *sql.Tx) (operatorOperationReceipt, error) {
 			var output []byte
 			err := a.operationCallback(ctx, definition.ID, "operator mutation", func() error {
-				result, err := operation.mutate(ctx, tx, caller, input)
+				result, err := operation.mutate(ctx, OperatorMutationTx{tx: tx}, caller, input)
 				if err != nil {
 					return err
 				}
