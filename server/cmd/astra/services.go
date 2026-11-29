@@ -50,7 +50,7 @@ func (s steamSettings) platforms() ([]backend.PlatformConfig, error) {
 	if err := backend.ValidatePlatformProducts(s.Products); err != nil {
 		return nil, errors.New("invalid Steam catalogue price, currency or reward")
 	}
-	config := backend.PlatformConfig{Key: "steam", IdentityVerifier: steam, Products: s.Products}
+	config := backend.PlatformConfig{Key: "steam", IdentityVerifier: steam, OrderVerifier: steam, Products: s.Products}
 	if len(s.Products) > 0 {
 		config.PurchaseVerifier = steam
 	}

@@ -145,7 +145,9 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 			FROM asset_ledger_annotations LIMIT 0`},
 		{"wallet grants", `SELECT currency_deltas FROM operator_grants LIMIT 0`},
 		{"platform purchase receipts", `SELECT provider_key, order_id, account_id, character_id, product_key,
-			gold, item_key, quantity, amount, currency, recorded_at FROM platform_purchases LIMIT 0`},
+			gold, item_key, quantity, amount, currency, external_owner_hash, recorded_at FROM platform_purchases LIMIT 0`},
+		{"platform purchase reversals", `SELECT provider_key, order_id, kind, status, confirmed_at, recovered_at
+			FROM platform_purchase_reversals LIMIT 0`},
 		{"account deletions", `SELECT account_id, request_hash, requested_at, retry_at, completed_at FROM account_deletions LIMIT 0`},
 		{"deleted characters", `SELECT id FROM deleted_characters LIMIT 0`},
 		{"account email verification", `SELECT account_id, email, token_hash, created_at, expires_at, verified_at

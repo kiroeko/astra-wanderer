@@ -13,7 +13,7 @@ const maxGrantCurrencies = 64;
 
 const currencyLabel = (t, key) => key === 'gold' ? t('economy.goldKey') : key;
 const sortedCurrencies = (data) => Object.keys(data).sort().map((key) => [key, data[key]]);
-const assetSources = new Set(['battle', 'trade', 'grant', 'loot', 'farm', 'tournament', 'purchase', 'multi-update', 'account-import']);
+const assetSources = new Set(['battle', 'trade', 'grant', 'loot', 'farm', 'tournament', 'purchase', 'purchase_refund', 'multi-update', 'account-import']);
 const assetSource = (t, key) => assetSources.has(key) ? t('ledger.source.' + key) : key;
 const itemAmount = (t, number, item) => item.key
   ? t('economy.quantity', { key: item.key, count: number(exactAmount(item.quantity)) }) : '—';

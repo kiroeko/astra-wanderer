@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Card, PageStatus, Pagination, queryPath, Table, useDetailFocus, usePage, usePager } from './OperatorUI.jsx';
+import React, { useRef, useState } from 'react';
+import { Badge, Card, PageStatus, Pagination, queryPath, Table, useDetailFocus, usePage, usePager } from './OperatorUI.jsx';
 import { useLocale } from './i18n/LocaleProvider.jsx';
 import { economicDateInput, economicInterval, exactAmount } from './operatorEconomy.js';
 
@@ -9,7 +9,59 @@ const purchaseKey = (order) => order.provider + '/' + order.order_id;
 const providerName = (provider) => provider === 'steam' ? 'Steam' : provider;
 const purchaseAmount = (order, number) => number(exactAmount(order.amount)) + ' ' + order.currency;
 
-function PurchaseDetails({ api, selected, close, refreshKey, focusRef }) {
+function PurchaseReconciliation({ order, path, canReconcile, action, refresh }) {
+  const { t, time } = useLocale();
+  const [editing, setEditing] = useState(false);
+  const [error, setError] = useState(false);
+  const intent = useRef(null);
+  const { reversal } = order;
+  const retry = reversal?.status === 'insufficient_assets';
+
+  function review(event) {
+    event.preventDefault();
+    const reason = String(new FormData(event.currentTarget).get('reason')).trim();
+    if (!reason || [...reason].length > 160 || /[\x00\p{Surrogate}]/u.test(reason)) {
+      setError(true);
+      return;
+    }
+    setError(false);
+    if (intent.current?.reason !== reason) intent.current = { reason, key: crypto.randomUUID() };
+    action({
+      title: { key: 'purchase.reconcile' },
+      target: { key: retry ? 'purchase.reconcile.retryTarget' : 'purchase.reconcile.target', values: { order: order.order_id } },
+      path: path + '/reconcile', method: 'POST', body: { reason }, requestKey: intent.current.key, refreshGlobal: false,
+      onSuccess: (result) => {
+        intent.current = null;
+        setEditing(false);
+        refresh();
+        return { key: result.reversal ? 'purchase.reconcile.result.' + result.reversal.status : 'purchase.reconcile.result.paid' };
+      },
+    });
+  }
+
+  const applicable = canReconcile && (retry || !reversal && order.reconciliation_available);
+  return <>
+    {reversal && <section aria-label={t('purchase.reconcile.section')}>
+      <h3>{t('purchase.reconcile.section')}</h3>
+      <Badge tone={retry ? 'amber' : 'neutral'}>{t('purchase.reconcile.result.' + reversal.status)}</Badge>
+      <dl className="key-values">
+        <div><dt>{t('purchase.reconcile.kind')}</dt><dd>{t('purchase.reconcile.kind.' + reversal.kind)}</dd></div>
+        <div><dt>{t('purchase.reconcile.confirmed')}</dt><dd>{time(reversal.confirmed_at, true)}</dd></div>
+        {reversal.recovered_at && <div><dt>{t('purchase.reconcile.recovered')}</dt><dd>{time(reversal.recovered_at, true)}</dd></div>}
+      </dl>
+    </section>}
+    {applicable && (editing ? <form className="inline-form" onSubmit={review}>
+      <label>{t('account.reason')}<input name="reason" maxLength={320} required autoFocus onChange={() => setError(false)} /></label>
+      <button className="primary">{t('purchase.reconcile.review')}</button>
+      <button className="secondary" type="button" onClick={() => { setEditing(false); setError(false); }}>{t('common.cancel')}</button>
+      {error && <p className="notice error" role="alert">{t('account.invalidReason')}</p>}
+    </form> : <button className="secondary" type="button" onClick={() => setEditing(true)}>
+      {t(retry ? 'purchase.reconcile.retry' : 'purchase.reconcile')}
+    </button>)}
+  </>;
+}
+
+function PurchaseDetails({ api, selected, close, refreshKey, focusRef, canReconcile, action }) {
   const { t, number, time } = useLocale();
   const path = purchasePath + '/' + encodeURIComponent(selected.provider) + '/' + encodeURIComponent(selected.order_id);
   const page = usePage(api, path, refreshKey);
@@ -31,11 +83,12 @@ function PurchaseDetails({ api, selected, close, refreshKey, focusRef }) {
           ? t('economy.quantity', { key: order.item.key, count: number(exactAmount(order.item.quantity)) }) : '—'}</dd></div>
         <div><dt>{t('purchase.ledgerId')}</dt><dd className="mono identifier">{order.ledger_id || '—'}</dd></div>
       </dl>
+      <PurchaseReconciliation order={order} path={path} canReconcile={canReconcile} action={action} refresh={page.refresh} />
     </div>}
   </Card>;
 }
 
-export function OperatorPurchases({ api, refreshKey }) {
+export function OperatorPurchases({ api, refreshKey, canReconcile, action }) {
   const { t, time, number } = useLocale();
   const [filters, setFilters] = useState({});
   const [selected, setSelected] = useState(null);
@@ -108,7 +161,8 @@ export function OperatorPurchases({ api, refreshKey }) {
           <Pagination pager={pager} next={page.data?.next} onMove={() => setSelected(null)} />
         </div>}
       </Card>
-      {selected && <PurchaseDetails api={api} selected={selected} focusRef={detailFocus.panel}
+      {selected && <PurchaseDetails key={purchaseKey(selected)} api={api} selected={selected} focusRef={detailFocus.panel}
+        canReconcile={canReconcile} action={action}
         close={() => { setSelected(null); detailFocus.restore(); }} refreshKey={refreshKey} />}
     </div>
   </>;

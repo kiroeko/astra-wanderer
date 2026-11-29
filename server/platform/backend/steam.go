@@ -85,8 +85,19 @@ func (s *SteamVerifier) VerifyIdentity(ctx context.Context, ticket string) (stri
 }
 
 func (s *SteamVerifier) VerifyPurchase(ctx context.Context, order string) (VerifiedPurchase, error) {
+	result, err := s.VerifyOrder(ctx, order)
+	if err != nil {
+		return VerifiedPurchase{}, err
+	}
+	if result.State != PlatformOrderPaid {
+		return VerifiedPurchase{}, ErrForbidden
+	}
+	return result.Purchase, nil
+}
+
+func (s *SteamVerifier) VerifyOrder(ctx context.Context, order string) (VerifiedPlatformOrder, error) {
 	if !steamNumber(order, 64) {
-		return VerifiedPurchase{}, ErrInvalid
+		return VerifiedPlatformOrder{}, ErrInvalid
 	}
 	var data struct {
 		Response struct {
@@ -107,20 +118,47 @@ func (s *SteamVerifier) VerifyPurchase(ctx context.Context, order string) (Verif
 		} `json:"response"`
 	}
 	if err := s.request(ctx, "/ISteamMicroTxn/QueryTxn/v3/", url.Values{"orderid": {order}}, &data); err != nil {
-		return VerifiedPurchase{}, err
+		return VerifiedPlatformOrder{}, err
 	}
 	receipt := data.Response.Params
-	if data.Response.Result != "OK" || receipt.Status != "Succeeded" || receipt.OrderID.String() != order ||
+	if data.Response.Result != "OK" || receipt.OrderID.String() != order ||
 		!steamNumber(receipt.SteamID.String(), 64) || !validCurrency(receipt.Currency) || len(receipt.Items) != 1 {
-		return VerifiedPurchase{}, ErrForbidden
+		return VerifiedPlatformOrder{}, ErrForbidden
 	}
 	item := receipt.Items[0]
-	if item.Status != "Succeeded" || !steamNumber(item.ID.String(), 32) || item.Quantity != 1 ||
+	if !steamNumber(item.ID.String(), 32) || item.Quantity != 1 ||
 		item.Amount < 0 || item.Tax < 0 || item.Amount > 1<<40 || item.Tax > 1<<40 {
-		return VerifiedPurchase{}, ErrForbidden
+		return VerifiedPlatformOrder{}, ErrForbidden
 	}
-	return VerifiedPurchase{Order: order, ExternalAccountID: receipt.SteamID.String(), Product: item.ID.String(), Currency: receipt.Currency,
-		Amount: item.Amount + item.Tax}, nil
+	var state PlatformOrderState
+	switch receipt.Status {
+	case "Succeeded":
+		if item.Status == "Succeeded" {
+			state = PlatformOrderPaid
+		}
+	case "PartialRefund":
+		// A single unit is the complete delivery. Its own status must confirm reversal.
+		state = steamReversalState(item.Status)
+	default:
+		state = steamReversalState(receipt.Status)
+	}
+	if state == "" {
+		return VerifiedPlatformOrder{}, ErrForbidden
+	}
+	purchase := VerifiedPurchase{Order: order, ExternalAccountID: receipt.SteamID.String(), Product: item.ID.String(),
+		Currency: receipt.Currency, Amount: item.Amount + item.Tax}
+	return VerifiedPlatformOrder{Purchase: purchase, State: state}, nil
+}
+
+func steamReversalState(status string) PlatformOrderState {
+	switch status {
+	case "Refunded":
+		return PlatformOrderRefunded
+	case "Chargedback", "RefundedSuspectedFraud", "RefundedFriendlyFraud":
+		return PlatformOrderChargedBack
+	default:
+		return ""
+	}
 }
 
 func steamNumber(value string, bits int) bool {

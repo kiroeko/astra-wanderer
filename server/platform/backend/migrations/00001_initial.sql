@@ -751,6 +751,7 @@ CREATE TABLE platform_purchases (
     quantity BIGINT NOT NULL,
     amount BIGINT NOT NULL,
     currency VARCHAR(3) COLLATE "C" NOT NULL CHECK (octet_length(currency) = char_length(currency)),
+    external_owner_hash BYTEA NOT NULL DEFAULT ''::bytea CHECK (octet_length(external_owner_hash) IN (0, 32)),
     recorded_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
     PRIMARY KEY (provider_key, order_id)
 );
@@ -759,6 +760,18 @@ CREATE INDEX platform_purchases_provider_recent ON platform_purchases (provider_
 CREATE INDEX platform_purchases_account_recent ON platform_purchases (account_id, recorded_at DESC, provider_key DESC, order_id DESC);
 CREATE INDEX platform_purchases_order ON platform_purchases (order_id);
 CREATE INDEX platform_purchases_character_id_fk_idx ON platform_purchases (character_id);
+
+CREATE TABLE platform_purchase_reversals (
+    provider_key VARCHAR(24) COLLATE "C" NOT NULL,
+    order_id VARCHAR(64) COLLATE "C" NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('refund', 'chargeback')),
+    status TEXT NOT NULL CHECK (status IN ('recovered', 'insufficient_assets', 'owner_unavailable')),
+    confirmed_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
+    recovered_at TIMESTAMPTZ(6),
+    PRIMARY KEY (provider_key, order_id),
+    FOREIGN KEY (provider_key, order_id) REFERENCES platform_purchases (provider_key, order_id),
+    CHECK ((status = 'recovered') = (recovered_at IS NOT NULL))
+);
 
 CREATE TABLE trade_offers (
     id VARCHAR(64) COLLATE "C" PRIMARY KEY CHECK (octet_length(id) = char_length(id)),

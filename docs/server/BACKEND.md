@@ -506,13 +506,19 @@ React 运营台的「运营配置」可发布 JSON、指定生效时间和玩家
 
 在启动配置中启用 `steam.enabled`，填写 `steam.app_id` 和 `steam.web_key`。客户端通过 Steamworks `GetAuthTicketForWebApi` 以 `astra-wanderer` 作为 identity 取得票据，向 `PUT /v1/platforms/steam/identity` 绑定已登录的 Astra 账号。绑定后可通过 `POST /v1/platforms/steam/sessions` 用票据登录。解绑会撤销该渠道签发的游戏会话。[Steam 票据 Web API](https://partner.steamgames.com/doc/webapi/ISteamUserAuth)
 
-`steam.products` 是以 Steam 商品编号为键的 JSON 字典，每项包含 `currency`、含税 `amount` 和游戏奖励 `gold` 或 `item`。未配置商品时只启用 Steam 身份能力。`POST /v1/platforms/steam/purchases` 接受 `order_id` 和 `character_id`。服务端读取 `QueryTxn` 的已成功单商品订单，核对绑定账号、价格和货币，再把收据、道具或金币一同入库。同一渠道内按订单编号去重。自动化测试使用模拟响应，发行前用 Steam 测试应用和测试订单联验。[Steam 订单 Web API](https://partner.steamgames.com/doc/webapi/ISteamMicroTxn#QueryTxn)
+`steam.products` 是以 Steam 商品编号为键的 JSON 字典，每项包含 `currency`、含税 `amount` 和游戏奖励 `gold` 或 `item`。未配置商品时暂停验单发货，Steam 身份和既有订单的结算检查仍可使用。`POST /v1/platforms/steam/purchases` 接受 `order_id` 和 `character_id`。服务端读取 `QueryTxn` 的已成功单商品订单，核对绑定账号、价格和货币，再把收据、道具或金币一同入库。同一渠道内按订单编号去重。自动化测试使用模拟响应，发行前用 Steam 测试应用和测试订单联验。[Steam 订单 Web API](https://partner.steamgames.com/doc/webapi/ISteamMicroTxn#QueryTxn)
 
 Go 宿主可独立注册 `PlatformConfig.IdentityVerifier` 和 `PlatformConfig.PurchaseVerifier`。验单需要商品目录。验单返回的 `VerifiedPurchase` 须由可信渠道数据确认唯一订单归属，可以使用同渠道绑定的外部身份 `ExternalAccountID`，也可以使用渠道已核验归属的 Astra 账号 `AccountID`。后者允许只支持验单的渠道接入。平台核对当前游戏会话的账号、角色归属、商品、金额和币种，验单请求只传订单与角色。已发货的运营收据可以在渠道停用后继续查询。[渠道注册与入账](../../server/platform/backend/platforms.go)
 
 ### 运营渠道订单
 
 `GET /v1/admin/platform-purchases` 和 `GET /v1/admin/platform-purchases/{provider}/{order}` 均要求 `purchases.read`。列表可组合 `provider`、`account_id`、`order_id` 及 RFC 3339 时间范围 `from`（含）和 `until`（不含），返回 `purchases` 和可选 `next`。续页用原条件及 `after=next`，单页最多 100 条。详情按渠道和订单号定位，返回用于发货的账号、角色、商品、金额、币种、金币和道具。仍可查询相应资产流水时，详情附 `ledger_id`。金额与流水 ID 是十进制字符串，金额使用渠道最小货币单位。
+
+`POST /v1/admin/platform-purchases/{provider}/{order}/reconcile` 要求 `purchases.read`、`purchases.reconcile`、`Idempotency-Key` 和 JSON `reason`。启用的 Steam 适配器通过 `QueryTxn` 查询渠道状态。已成功的订单返回 `outcome: "paid"`。已退款、拒付或平台判为欺诈的订单须与原始渠道、买家、商品、金额及币种相符。Astra 的 Steam 订单只有单件商品，`PartialRefund` 仅在该商品的状态也明确冲销时登记。此接口读取渠道结算结果，不调用 Steam 的退款交易接口。[Steam 状态定义](https://partner.steamgames.com/doc/features/microtransactions/implementation#AppendixA)
+
+已核验的冲销会随原订单持久保留。系统在同一事务写入原金币及物品的反向资产流水、冲销结果、请求回执和审计。资产不足时整笔留待追回，金币和物品余额都保持原值。补足后以新请求键重试，无需再次查询渠道。账号或角色已注销时记录原对象不可用。相同请求继续返回原回执，已冲销订单遇到迟到的「已支付」答复也不会再次发货。详情返回可选 `reversal`，包含冲销原因、追回状态及 UTC 时间。[双宿主退款、拒付与回滚回归](../../server/platform/backend/platform_refunds_postgres_test.go)
+
+Go 宿主可独立配置 `PlatformConfig.OrderVerifier`。它读取已发货订单的结算证据，外部身份使用发货时保留的摘要核对。Steam 测试使用模拟商户和真实 PostgreSQL。持续账单对账和实际商户凭据的验收按发行渠道推进。[渠道能力对照](parity/NAKAMA_PROVIDERS.md)
 
 `recorded_at` 是本服首次成功写入发货收据的时间，与收据及发货在同一事务内提交，重试沿用原值。停用渠道、解绑或账号注销后，可继续查保留的收据。页面只查询已发货记录。接入渠道支付时间、退款或支付中状态时，需要处理对应的渠道事件。[运营台](../admin/README.md) · [双宿主验收](../../server/platform/backend/operator_purchases_postgres_test.go)
 

@@ -25,6 +25,24 @@ type PlatformPurchaseVerifier interface {
 	VerifyPurchase(context.Context, string) (VerifiedPurchase, error)
 }
 
+// PlatformOrderVerifier reads merchant settlement status for a fulfilled order.
+type PlatformOrderVerifier interface {
+	VerifyOrder(context.Context, string) (VerifiedPlatformOrder, error)
+}
+
+type PlatformOrderState string
+
+const (
+	PlatformOrderPaid        PlatformOrderState = "paid"
+	PlatformOrderRefunded    PlatformOrderState = "refund"
+	PlatformOrderChargedBack PlatformOrderState = "chargeback"
+)
+
+type VerifiedPlatformOrder struct {
+	Purchase VerifiedPurchase
+	State    PlatformOrderState
+}
+
 type VerifiedPurchase struct {
 	Order, Product, Currency string
 	Amount                   int64
@@ -46,6 +64,7 @@ type PlatformConfig struct {
 	Key              string
 	IdentityVerifier PlatformIdentityVerifier
 	PurchaseVerifier PlatformPurchaseVerifier
+	OrderVerifier    PlatformOrderVerifier
 	Products         map[string]PlatformProduct
 }
 
@@ -62,7 +81,7 @@ func (a *API) registerPlatforms(configs []PlatformConfig) error {
 	platforms := make(map[string]PlatformConfig, len(configs))
 	for _, config := range configs {
 		if _, exists := platforms[config.Key]; exists || !ValidKey(config.Key, 24) ||
-			config.IdentityVerifier == nil && config.PurchaseVerifier == nil ||
+			config.IdentityVerifier == nil && config.PurchaseVerifier == nil && config.OrderVerifier == nil ||
 			(config.PurchaseVerifier != nil) != (len(config.Products) > 0) {
 			return ErrInvalid
 		}
@@ -216,6 +235,14 @@ func (s *Store) redeemPlatformPurchase(ctx context.Context, config PlatformConfi
 				amount != purchase.Amount || currency != purchase.Currency {
 				return PlatformReceipt{}, ErrConflict
 			}
+			var reversed bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM platform_purchase_reversals
+				WHERE provider_key = $1 AND order_id = $2)`, config.Key, purchase.Order).Scan(&reversed); err != nil {
+				return PlatformReceipt{}, err
+			}
+			if reversed {
+				return PlatformReceipt{}, errPlatformOrderReversed
+			}
 			return out, nil
 		}
 		if !IsMissing(err) {
@@ -230,9 +257,9 @@ func (s *Store) redeemPlatformPurchase(ctx context.Context, config PlatformConfi
 			return PlatformReceipt{}, err
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO platform_purchases
-			(provider_key, order_id, account_id, character_id, product_key, gold, item_key, quantity, amount, currency)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`, out.Provider, out.Order, account, character, out.Product,
-			out.Gold, out.Item.Key, out.Item.Quantity, purchase.Amount, purchase.Currency); err != nil {
+			(provider_key, order_id, account_id, character_id, product_key, gold, item_key, quantity, amount, currency, external_owner_hash)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`, out.Provider, out.Order, account, character, out.Product,
+			out.Gold, out.Item.Key, out.Item.Quantity, purchase.Amount, purchase.Currency, platformOwnerHash(purchase.ExternalAccountID)); err != nil {
 			return PlatformReceipt{}, DuplicateRecord(err)
 		}
 		if out.Item.Quantity > 0 {

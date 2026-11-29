@@ -38,7 +38,7 @@ func TestExternalServicesUseExplicitSettings(t *testing.T) {
 	}
 }
 
-func TestSteamWithoutProductsRegistersIdentityOnly(t *testing.T) {
+func TestSteamWithoutProductsSupportsIdentityAndReconciliation(t *testing.T) {
 	cfg, err := loadServeSettings([]string{"-config", writeServeConfig(t, `{
 		"format_version":1,
 		"steam":{"enabled":true,"app_id":12345,"web_key":"fixture-key"}
@@ -48,8 +48,8 @@ func TestSteamWithoutProductsRegistersIdentityOnly(t *testing.T) {
 	}
 	services, err := cfg.externalServices()
 	if err != nil || len(services.platforms) != 1 || services.platforms[0].IdentityVerifier == nil ||
-		services.platforms[0].PurchaseVerifier != nil {
-		t.Fatalf("Steam without products did not resolve as identity-only: %v", err)
+		services.platforms[0].OrderVerifier == nil || services.platforms[0].PurchaseVerifier != nil {
+		t.Fatalf("Steam without products must keep identity and reconciliation available: %v", err)
 	}
 }
 

@@ -333,7 +333,8 @@ function Console({ session, logout, api }) {
             {tab === 'operations' && <OperatorOperations api={api} action={openConfirmation} refreshKey={assetRefresh}
               selected={activeId('operations')} open={(id) => setTab('operations', id)} />}
             {tab === 'analytics' && <OperatorAnalytics api={api} refreshKey={assetRefresh} showAccounts={can('accounts.read')} />}
-            {tab === 'purchases' && <OperatorPurchases api={api} refreshKey={assetRefresh} />}
+            {tab === 'purchases' && <OperatorPurchases api={api} refreshKey={assetRefresh}
+              canReconcile={can('purchases.reconcile')} action={openConfirmation} />}
           </Suspense>}
         {tab === 'audit' && <Suspense fallback={<p role="status">{t('common.loading')}</p>}>
           <OperatorAudit api={api} refreshKey={assetRefresh} open={setDetails} /></Suspense>}

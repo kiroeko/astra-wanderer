@@ -12,17 +12,19 @@ import (
 )
 
 type operatorPurchase struct {
-	Provider   string    `json:"provider"`
-	Order      string    `json:"order_id"`
-	Account    string    `json:"account_id"`
-	Character  string    `json:"character_id"`
-	Product    string    `json:"product"`
-	Amount     string    `json:"amount"`
-	Currency   string    `json:"currency"`
-	Gold       int64     `json:"gold"`
-	Item       ItemStack `json:"item"`
-	RecordedAt time.Time `json:"recorded_at"`
-	LedgerID   string    `json:"ledger_id,omitempty"`
+	Provider     string                    `json:"provider"`
+	Order        string                    `json:"order_id"`
+	Account      string                    `json:"account_id"`
+	Character    string                    `json:"character_id"`
+	Product      string                    `json:"product"`
+	Amount       string                    `json:"amount"`
+	Currency     string                    `json:"currency"`
+	Gold         int64                     `json:"gold"`
+	Item         ItemStack                 `json:"item"`
+	RecordedAt   time.Time                 `json:"recorded_at"`
+	LedgerID     string                    `json:"ledger_id,omitempty"`
+	CanReconcile bool                      `json:"reconciliation_available,omitempty"`
+	Reversal     *platformPurchaseReversal `json:"reversal,omitempty"`
 }
 
 type operatorPurchasePage struct {
@@ -110,6 +112,7 @@ func (a *API) registerOperatorPurchaseRoutes() {
 	const path = "/v1/admin/platform-purchases"
 	a.operator("GET "+path, "purchases.read", a.listOperatorPurchases)
 	a.operator("GET "+path+"/{provider}/{order}", "purchases.read", a.operatorPurchaseDetail)
+	a.operator("POST "+path+"/{provider}/{order}/reconcile", reconcilePlatformPurchasePermission, a.reconcileOperatorPlatformPurchase)
 }
 
 func (a *API) listOperatorPurchases(w http.ResponseWriter, r *http.Request, _ Identity) error {
@@ -209,5 +212,10 @@ func (a *API) operatorPurchaseDetail(w http.ResponseWriter, r *http.Request, _ I
 	if IsMissing(err) {
 		return ErrNotFound
 	}
+	if err != nil {
+		return err
+	}
+	entry.Reversal, err = readPlatformPurchaseReversal(r.Context(), a.store.db, provider, order)
+	entry.CanReconcile = a.platforms[provider].OrderVerifier != nil
 	return Respond(w, entry, err)
 }
