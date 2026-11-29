@@ -255,6 +255,10 @@ tr.selected td { background: #f1f5ff; }
 .ranking-window-picker label, .ranking-window-picker select { min-width: 0; max-width: 100%; }
 .ranking-pagination { padding-top: .8rem; }
 .ranking-identifier { overflow-wrap: anywhere; }
+.guild-catalog { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr); gap: 1rem; align-items: start; }
+.guild-workspace { scroll-margin-top: 1rem; }
+.guild-catalog:focus-visible, .guild-workspace:focus-visible { outline: 2px solid #5b83f5; outline-offset: 3px; }
+.guild-catalog td a { text-decoration: none; white-space: nowrap; }
 .guild-search { display: flex; flex-wrap: wrap; align-items: end; }
 .guild-search label { flex: 0 1 24rem; }
 .guild-detail, .guild-editor { grid-template-columns: minmax(0, 1fr); }
@@ -379,6 +383,7 @@ tr.selected td { background: #f1f5ff; }
 
 @media (max-width: 1090px) {
   .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .guild-catalog { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .reward-detail, .operator-message-workspace > .card:nth-child(2) { order: -1; }
   .split { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .room-workspace > .card:nth-child(2), .account-directory > .card:nth-child(2) { grid-row: 1; }

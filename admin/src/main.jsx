@@ -16,7 +16,6 @@ import { HostCPUProfile } from './HostCPUProfile.jsx';
 import { OperatorAnalytics } from './OperatorAnalytics.jsx';
 import { Badge, Card, formatTime, roleLevel, roleName, Table } from './OperatorUI.jsx';
 import { AnnouncementsPanel, NotificationsPanel } from './OperatorNotices.jsx';
-import { OperatorGuilds } from './OperatorGuilds.jsx';
 import { OperatorOperations } from './OperatorOperations.jsx';
 import { OperatorPurchases } from './OperatorPurchases.jsx';
 import { OperatorRankings } from './OperatorRankings.jsx';
@@ -25,6 +24,7 @@ import { OperatorRoomDirectory, RoomStatus, SeatMeter } from './OperatorRoomDire
 import { RuntimeSettings } from './RuntimeSettings.jsx';
 import './style.css';
 
+const OperatorGuilds = lazy(() => import('./OperatorGuilds.jsx').then((module) => ({ default: module.OperatorGuilds })));
 const ChatReview = lazy(() => import('./ChatReview.jsx').then((module) => ({ default: module.ChatReview })));
 const OperatorAudit = lazy(() => import('./OperatorAudit.jsx').then((module) => ({ default: module.OperatorAudit })));
 const RewardDeliveries = lazy(() => import('./RewardDeliveries.jsx').then((module) => ({ default: module.RewardDeliveries })));
@@ -335,13 +335,13 @@ const permissionNames = {
   'operations.read': '查看接口目录', 'operations.invoke': '调用已授权的只读接口',
   'analytics.read': '查看分析事件',
   'rankings.read': '查看榜单', 'rankings.write': '创建榜单和修正成绩', 'rankings.delete': '移除榜单和取消参赛资格',
-  'guilds.read': '查看公会及成员', 'guilds.write': '修改公会与成员', 'guilds.delete': '强制解散公会', 'guilds.export': '导出公会及成员',
 };
 
 const localizedPermissionKeys = [
   'accounts.sessions.read', 'accounts.sessions.disconnect', 'accounts.sessions.revoke', 'runtime.read', 'runtime.write',
   'announcements.read', 'announcements.send', 'notifications.read', 'notifications.delete', 'audit.read',
   'chat.read', 'chat.delete', 'chat.private', 'chat.purge',
+  'guilds.read', 'guilds.write', 'guilds.delete', 'guilds.export',
 ];
 
 function AccessTemplates({ page, action, more }) {
@@ -570,8 +570,11 @@ function Console({ session, logout, api }) {
           <ChatReview key={String(can('chat.private'))} api={api} canDelete={can('chat.delete')}
             canReadPrivate={can('chat.private')} canPurge={can('chat.purge')} action={openConfirmation} refreshKey={assetRefresh} />
         </Suspense>}
-        {tab === 'guilds' && <OperatorGuilds api={api} refreshKey={assetRefresh} action={openConfirmation}
-          canWrite={can('guilds.write')} canDelete={can('guilds.delete')} canExport={can('guilds.export')} />}
+        {tab === 'guilds' && <Suspense fallback={<p role="status">{t('common.loading')}</p>}>
+          <OperatorGuilds api={api} refreshKey={assetRefresh} action={openConfirmation} canWrite={can('guilds.write')}
+            canDelete={can('guilds.delete')} canExport={can('guilds.export')} selected={activeId('guilds')}
+            open={(id) => setTab('guilds', id)} />
+        </Suspense>}
         {tab === 'announcements' && <AnnouncementsPanel api={api} writable={can('announcements.send')}
           action={openConfirmation} refreshKey={assetRefresh} selected={activeId('announcements')}
           open={(id) => setTab('announcements', id)} />}
