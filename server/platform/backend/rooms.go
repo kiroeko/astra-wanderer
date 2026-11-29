@@ -198,6 +198,17 @@ func NewRooms(network *netcode.Server, node roomdirectory.Node, modes []Mode) (*
 	return rooms, nil
 }
 
+// ConfigurePersistence attaches durable room access and world state before
+// the host starts accepting work. A program can use it without mounting NewAPI.
+func (r *Rooms) ConfigurePersistence(store *Store) error {
+	if store == nil || (r.store != nil && r.store != store) ||
+		(r.directory != nil && r.directory.store != store) {
+		return ErrInvalid
+	}
+	r.store = store
+	return nil
+}
+
 func (r *Rooms) localRoom(id string) (*netcode.Room, bool) {
 	if r.network == nil {
 		return nil, false

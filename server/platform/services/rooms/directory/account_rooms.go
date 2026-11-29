@@ -9,6 +9,14 @@ const accountRoomFootprint = `r.owner_id = $1 OR r.world_id IN (SELECT id FROM w
 	OR EXISTS (SELECT 1 FROM hosted_seats seat
 	JOIN characters c ON c.id = seat.character_id WHERE seat.room_id = r.id AND c.account_id = $1)`
 
+// HasAccountPlacementsTx checks persisted rooms even while an expired lease
+// awaits collection. A renewing host can still hold the authority row.
+func HasAccountPlacementsTx(ctx context.Context, tx *sql.Tx, account string) (bool, error) {
+	var present bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM hosted_rooms r WHERE `+accountRoomFootprint+`)`, account).Scan(&present)
+	return present, err
+}
+
 // DeleteExpiredAccountPlacementsTx clears rooms owned or held by a deleting
 // account only after their live host has lost authority.
 func DeleteExpiredAccountPlacementsTx(ctx context.Context, tx *sql.Tx, account string) error {

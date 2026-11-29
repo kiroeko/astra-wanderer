@@ -1,0 +1,86 @@
+package backend
+
+import (
+	"github.com/kiroeko/astra-wanderer/server/platform/schema"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/community/chat"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/community/guilds"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/community/inbox"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/community/relationships"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoreboards"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/seasons"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/tournaments"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/commerce"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/subscriptions"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/trades"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/updates"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/characters"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/deletion"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/staff"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/liveops/analytics"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/liveops/announcements"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/liveops/configs"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/realtime/presence"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/realtime/streams"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/realtime/topics"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/accesschanges"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/matchmaking"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/parties"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/results"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/storage"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
+)
+
+// platformComponents is the full Astra platform installation, in dependency order.
+func platformComponents() []schema.Component {
+	return []schema.Component{
+		identity.SchemaV1(),
+		staff.SchemaV1(),
+		scoreboards.SchemaV1(),
+		deletion.SchemaV1(),
+		storage.SchemaV1(),
+		schema.PrimitivesV1(),
+		identity.EmailSchemaV1(),
+		identity.ProviderSchemaV1(),
+		staff.ManagementSchemaV1(),
+		characters.SchemaV1(),
+		scoreboards.CharacterParticipantsSchemaV1(),
+		storage.SaveSlotsSchemaV1(),
+		storage.OperatorSchemaV1(),
+		topics.SchemaV1(),
+		streams.SchemaV1(),
+		presence.SchemaV1(),
+		accesschanges.SchemaV1(),
+		admission.SchemaV1(),
+		worlds.SchemaV1(),
+		results.SchemaV1(),
+		directory.SchemaV1(),
+		directory.DisconnectSchemaV1(),
+		directory.ControlsSchemaV1(),
+		analytics.SchemaV1(),
+		directory.AnalyticsSchemaV1(),
+		parties.SchemaV1(),
+		matchmaking.SchemaV1(),
+		assets.SchemaV1(),
+		updates.SchemaV1(),
+		results.RewardsSchemaV1(),
+		commerce.SchemaV1(),
+		subscriptions.SchemaV1(),
+		commerce.ReportsSchemaV1(),
+		trades.SchemaV1(),
+		relationships.SchemaV1(),
+		guilds.SchemaV1(),
+		inbox.SchemaV1(),
+		inbox.OnlineSchemaV1(),
+		announcements.SchemaV1(),
+		chat.SchemaV1(),
+		chat.ModerationSchemaV1(),
+		seasons.SchemaV1(),
+		tournaments.SchemaV1(),
+		tournaments.RewardDeliverySchemaV1(),
+		configs.SchemaV1(),
+	}
+}

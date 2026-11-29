@@ -8,7 +8,6 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi/httpjson"
-	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/credentials"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/deletion"
@@ -30,7 +29,7 @@ func RegisterDeletion(public httpapi.Public, player httpapi.Player, service *del
 		}
 		receipt, valid := credentials.TokenHash(input.DeletionKey)
 		if !valid || input.ConfirmAccountID != user.ID {
-			return postgres.ErrInvalid
+			return httpjson.ErrInvalid
 		}
 		access, err := httpapi.BearerHash(r)
 		if err != nil {
@@ -55,7 +54,7 @@ func RegisterDeletion(public httpapi.Public, player httpapi.Player, service *del
 		scheme, token, found := strings.Cut(r.Header.Get("Authorization"), " ")
 		receipt, valid := credentials.TokenHash(token)
 		if !found || !strings.EqualFold(scheme, "Bearer") || !valid {
-			return postgres.ErrNotFound
+			return deletion.ErrNotFound
 		}
 		status, err := service.ByReceipt(r.Context(), receipt)
 		w.Header().Set("Cache-Control", "no-store")

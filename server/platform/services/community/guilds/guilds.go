@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
-	"github.com/kiroeko/astra-wanderer/server/platform/services/community/relationships"
 )
 
 const MaxMembers = 64
@@ -193,11 +192,10 @@ func (s Repository) Invite(ctx context.Context, guild, from, to string) error {
 		if err := lockAccounts(ctx, tx, min(from, to), max(from, to)); err != nil {
 			return struct{}{}, err
 		}
-		if err := relationships.RequireUnblocked(ctx, tx, from, to); err != nil {
-			if errors.Is(err, relationships.ErrBlocked) {
-				err = ErrForbidden
+		if s.effects.AuthorizeInvite != nil {
+			if err := s.effects.AuthorizeInvite(ctx, tx, from, to); err != nil {
+				return struct{}{}, err
 			}
-			return struct{}{}, err
 		}
 		if _, err := LockTx(ctx, tx, guild); err != nil {
 			return struct{}{}, err

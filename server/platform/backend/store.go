@@ -159,7 +159,12 @@ func OpenPostgreSQLWithPool(ctx context.Context, dsn string, pool DatabasePoolCo
 	publisherContext, stopPublishers := context.WithCancel(context.Background())
 	return &Store{db: db, Repository: storage.New(db), Social: social, Queries: economy, Market: market, Inbox: inbox.New(db), Chat: chatStore,
 		Configs: configsStore, configPublication: publication, assetAdmin: assetAdmin, purchases: purchases, subscriptions: subscriptions, reports: reports,
-		Guilds:      guilds.New(db, guilds.Effects{Notify: inbox.NotifyTx, InvalidateMembership: invalidateGuildChat}),
+		Guilds: guilds.New(db, guilds.Effects{
+			AuthorizeInvite: func(ctx context.Context, tx *sql.Tx, from, to string) error {
+				return ensureUnblocked(ctx, tx, orderedPair(from, to))
+			},
+			Notify: inbox.NotifyTx, InvalidateMembership: invalidateGuildChat,
+		}),
 		Scoreboards: scoreboards.New(db), Tournaments: tournaments.New(db), pool: pool, passwords: credentials.NewPasswords(),
 		tournamentPlayers: tournamentPlayers, tournamentAdmin: tournamentAdmin, tournamentSettlement: tournamentSettlement,
 		livePublisherConfig: config.Copy(), livePublisherContext: publisherContext, stopLivePublishers: stopPublishers,

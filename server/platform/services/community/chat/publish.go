@@ -203,7 +203,7 @@ const (
 
 func queueDelivery(ctx context.Context, tx *sql.Tx, channel Channel, message Message, persistent bool) (uint64, error) {
 	var recipients []string
-	err := tx.QueryRowContext(ctx, `SELECT ARRAY(SELECT p.owner_id::text FROM chat_channel_presence p`+PresenceAuthoritySQL+`
+	err := tx.QueryRowContext(ctx, `SELECT ARRAY(SELECT p.owner_id::text FROM chat_channel_presence p`+channelPresenceAuthority(channel.Scope)+`
 		AND p.channel_scope = $1 AND p.channel_key = $2 AND p.delivery <> ''
 		AND NOT EXISTS (SELECT 1 FROM account_blocks b WHERE (b.blocker_id, b.target_id) IN ((a.id, $3), ($3, a.id)))
 		ORDER BY p.owner_id LIMIT $4)`, channel.Scope, channel.Key, message.Sender, maxChatDeliveryRecipients+1).Scan(&recipients)
@@ -240,16 +240,40 @@ func queueDelivery(ctx context.Context, tx *sql.Tx, channel Channel, message Mes
 	return sequence, err
 }
 
-// PresenceAuthoritySQL uses aliases p (presence), s (login) and a (account).
-const PresenceAuthoritySQL = `
+// Both recipient selection and combined presence reads use aliases p
+// (presence), s (login) and a (account).
+const activePresenceSQL = `
 		JOIN auth_sessions s ON s.id = p.session_id AND s.scope = 'game' AND s.access_hash = p.access_hash AND s.revoked_at IS NULL
 			AND s.access_expires > statement_timestamp()
 		JOIN accounts a ON a.id = s.account_id AND a.deletion_requested_at IS NULL AND (a.banned_until IS NULL OR a.banned_until <= statement_timestamp())
-		WHERE p.expires_at > statement_timestamp() AND CASE p.channel_scope
-		WHEN 'party' THEN EXISTS (SELECT 1 FROM party_members m WHERE m.party_id = p.channel_key AND m.account_id = a.id AND m.member_instance = p.binding)
-		WHEN 'guild' THEN EXISTS (SELECT 1 FROM guild_members m WHERE m.guild_id = p.channel_key AND m.account_id = a.id AND m.joined_at::text = p.binding)
-		WHEN 'direct' THEN EXISTS (SELECT 1 FROM friendships f WHERE f.first_id = split_part(p.channel_key, '/', 1)
+		WHERE p.expires_at > statement_timestamp()
+`
+
+const partyPresenceSQL = `EXISTS (SELECT 1 FROM party_members m
+	WHERE m.party_id = p.channel_key AND m.account_id = a.id AND m.member_instance = p.binding)`
+const guildPresenceSQL = `EXISTS (SELECT 1 FROM guild_members m
+	WHERE m.guild_id = p.channel_key AND m.account_id = a.id AND m.joined_at::text = p.binding)`
+const directPresenceSQL = `EXISTS (SELECT 1 FROM friendships f WHERE f.first_id = split_part(p.channel_key, '/', 1)
 			AND f.second_id = split_part(p.channel_key, '/', 2) AND a.id IN (f.first_id, f.second_id) AND f.created_at::text = p.binding
-			AND NOT EXISTS (SELECT 1 FROM account_blocks b WHERE (b.blocker_id, b.target_id) IN ((f.first_id, f.second_id), (f.second_id, f.first_id))))
+			AND NOT EXISTS (SELECT 1 FROM account_blocks b WHERE (b.blocker_id, b.target_id) IN ((f.first_id, f.second_id), (f.second_id, f.first_id))))`
+
+// PresenceAuthoritySQL checks the combined assembly's mixed scope reads.
+const PresenceAuthoritySQL = activePresenceSQL + `AND CASE p.channel_scope
+		WHEN 'party' THEN ` + partyPresenceSQL + `
+		WHEN 'guild' THEN ` + guildPresenceSQL + `
+		WHEN 'direct' THEN ` + directPresenceSQL + `
 		ELSE TRUE END
 `
+
+func channelPresenceAuthority(scope string) string {
+	switch scope {
+	case "party":
+		return activePresenceSQL + "AND " + partyPresenceSQL
+	case "guild":
+		return activePresenceSQL + "AND " + guildPresenceSQL
+	case "direct":
+		return activePresenceSQL + "AND " + directPresenceSQL
+	default:
+		return activePresenceSQL
+	}
+}

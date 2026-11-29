@@ -307,7 +307,9 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 	if api.applicationMetrics != nil {
 		api.applicationMetrics.seal()
 	}
-	rooms.store = store
+	if err := rooms.ConfigurePersistence(store); err != nil {
+		return nil, err
+	}
 	rooms.events = options.Events
 	return api, nil
 }

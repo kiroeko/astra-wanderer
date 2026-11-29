@@ -10,6 +10,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/community/inbox"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/matchmaking"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/parties"
 )
 
 const maxPartyApplicationsPerAccount = 8
@@ -183,7 +184,7 @@ func addPartyMember(ctx context.Context, tx *sql.Tx, partyID, account string) er
 	if err := insertPartyMember(ctx, tx, partyID, account); err != nil {
 		return err
 	}
-	if err := publishPartyChange(ctx, tx, partyID); err != nil {
+	if err := parties.PublishChangeTx(ctx, tx, partyID); err != nil {
 		return err
 	}
 	return clearPartyApplications(ctx, tx, account)

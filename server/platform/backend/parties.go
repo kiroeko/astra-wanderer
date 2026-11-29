@@ -9,6 +9,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/platform/services/community/inbox"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/matchmaking"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/parties"
 )
 
 type Party struct {
@@ -112,7 +113,7 @@ func (s *Store) CreatePartyWithSettings(ctx context.Context, owner string, capac
 		if err := insertPartyMember(ctx, tx, id, owner); err != nil {
 			return struct{}{}, err
 		}
-		if err := publishPartyChange(ctx, tx, id); err != nil {
+		if err := parties.PublishChangeTx(ctx, tx, id); err != nil {
 			return struct{}{}, err
 		}
 		return struct{}{}, clearPartyApplications(ctx, tx, owner)
@@ -250,7 +251,7 @@ func (s *Store) ReadyParty(ctx context.Context, accountID, partyID, characterID 
 		if err != nil {
 			return struct{}{}, err
 		}
-		if err := publishPartyChange(ctx, tx, partyID); err != nil {
+		if err := parties.PublishChangeTx(ctx, tx, partyID); err != nil {
 			return struct{}{}, err
 		}
 		return struct{}{}, matchmaking.CancelPartyQueueTx(ctx, tx, partyID)
@@ -264,7 +265,7 @@ func (s *Store) LeaveParty(ctx context.Context, accountID, partyID string) error
 		if err != nil {
 			return struct{}{}, err
 		}
-		if err := publishPartyChange(ctx, tx, partyID); err != nil {
+		if err := parties.PublishChangeTx(ctx, tx, partyID); err != nil {
 			return struct{}{}, err
 		}
 		deleted, err := tx.ExecContext(ctx, `DELETE FROM party_members WHERE party_id = $1 AND account_id = $2`, partyID, accountID)

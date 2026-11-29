@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"context"
 	"crypto/rand"
 	"database/sql"
 	"net/http"
@@ -11,11 +12,18 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/application/trading"
 	economyhttp "github.com/kiroeko/astra-wanderer/server/platform/httpapi/economy"
 	tradinghttp "github.com/kiroeko/astra-wanderer/server/platform/httpapi/trading"
+	"github.com/kiroeko/astra-wanderer/server/platform/schema"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/trades"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/characters"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/deletion"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/staff"
 )
 
 func TestPostgresStandaloneInventoryAndTrading(t *testing.T) {
-	fixture := testPostgresStore(t)
+	fixture := testPostgresSelectedStore(t, "ASTRA_TRADE_TEST_POSTGRES_DSN", identity.SchemaV1(), deletion.SchemaV1(), staff.SchemaV1(),
+		schema.PrimitivesV1(), characters.SchemaV1(), assets.SchemaV1(), trades.SchemaV1())
 	ctx, db := t.Context(), fixture.DB()
 	seller, sellerCharacter := roomTestPlayer(t, ctx, fixture)
 	buyer, buyerCharacter := roomTestPlayer(t, ctx, fixture)
@@ -84,5 +92,22 @@ func TestPostgresStandaloneInventoryAndTrading(t *testing.T) {
 	roomTestRequest(t, ctx, host, "GET", buyerPath+"/inventory", buyer.AccessToken, "", 200, &bag)
 	if bag.Currencies[GoldCurrency] != 17 {
 		t.Fatalf("operator grant applied more than once: %+v", bag)
+	}
+	accountDeletion := deletion.New(db, fixture.passwords, deletion.Effects{Purge: func(ctx context.Context, tx *sql.Tx, account string) error {
+		return retireTestCharacters(ctx, tx, account, func(ctx context.Context, tx *sql.Tx, ids []string) error {
+			if err := retireTestAssets(ctx, tx, ids); err != nil {
+				return err
+			}
+			return trades.RetireCharactersTx(ctx, tx, ids)
+		})
+	}})
+	retireTestAccount(t, ctx, fixture, accountDeletion, seller.ID)
+	var count int
+	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM trade_offers WHERE id = $1", offer.ID).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("departed account's trade persisted: %d, %v", count, err)
+	}
+	roomTestRequest(t, ctx, host, "GET", buyerPath+"/inventory", buyer.AccessToken, "", 200, &bag)
+	if bag.Currencies[GoldCurrency] != 17 || len(bag.Items) != 1 {
+		t.Fatalf("cleanup changed the other participant's inventory: %+v", bag)
 	}
 }

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/matchmaking"
 )
 
@@ -331,15 +332,14 @@ func (a *API) checkAccountImportTarget(ctx context.Context, tx *sql.Tx, account 
 			}
 		}
 	}
-	var busy bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM hosted_rooms r WHERE `+accountRoomFootprint+`)`,
-		account).Scan(&busy); err != nil {
+	busy, err := directory.HasAccountPlacementsTx(ctx, tx, account)
+	if err != nil {
 		return err
 	}
 	if busy {
 		return errAccountImportActive
 	}
-	busy, err := matchmaking.HasPendingAccountActivityTx(ctx, tx, account)
+	busy, err = matchmaking.HasPendingAccountActivityTx(ctx, tx, account)
 	if err != nil {
 		return err
 	}

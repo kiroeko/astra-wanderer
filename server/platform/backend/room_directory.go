@@ -63,7 +63,7 @@ func ValidClusterKey(key string) bool { return len(key) >= 32 && len(key) <= 256
 // ConfigureCluster prepares the local directory and routing credentials.
 // The host has no lease or placement entry until PublishHost succeeds.
 func (r *Rooms) ConfigureCluster(ctx context.Context, store *Store, key string, options HostClusterOptions) error {
-	if r.directory != nil || !r.node.Role.Valid() || store == nil || !ValidClusterKey(key) ||
+	if r.directory != nil || !r.node.Role.Valid() || store == nil || (r.store != nil && r.store != store) || !ValidClusterKey(key) ||
 		!validHostOrigin(r.node.API) {
 		return ErrInvalid
 	}

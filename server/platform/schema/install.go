@@ -4,8 +4,9 @@ package schema
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
+	"maps"
+	"slices"
 )
 
 const Version = 1
@@ -41,55 +42,76 @@ func InstallTx(ctx context.Context, tx *sql.Tx, components ...Component) error {
 		component TEXT PRIMARY KEY, version INTEGER NOT NULL CHECK (version > 0))`); err != nil {
 		return fmt.Errorf("create platform schema registry: %w", err)
 	}
+	versions, err := readVersions(ctx, tx)
+	if err != nil {
+		return err
+	}
+	var pending []Component
+	selected := make(map[string]bool, len(components))
 	for _, component := range components {
-		if err := installComponent(ctx, tx, component); err != nil {
+		if selected[component.Name] {
+			return fmt.Errorf("schema component %s is selected twice", component.Name)
+		}
+		selected[component.Name] = true
+		if err := checkDependencies(versions, component); err != nil {
 			return err
+		}
+		if version, found := versions[component.Name]; found {
+			if err := checkVersion(component.Name, version); err != nil {
+				return err
+			}
+			continue
+		}
+		versions[component.Name] = Version
+		pending = append(pending, component)
+	}
+	for _, component := range pending {
+		if _, err := tx.ExecContext(ctx, component.DDL); err != nil {
+			return fmt.Errorf("install %s schema: %w", component.Name, err)
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO platform_schema_components (component, version)
+			VALUES ($1, $2)`, component.Name, Version); err != nil {
+			return fmt.Errorf("record %s schema: %w", component.Name, err)
 		}
 	}
 	return nil
 }
 
-type reader interface {
-	QueryRowContext(context.Context, string, ...any) *sql.Row
-}
-
-func installed(ctx context.Context, db reader, name string) (bool, error) {
-	var version int
-	err := db.QueryRowContext(ctx, `SELECT version FROM platform_schema_components WHERE component = $1`, name).Scan(&version)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
+func readVersions(ctx context.Context, db interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}) (map[string]int, error) {
+	rows, err := db.QueryContext(ctx, `SELECT component, version FROM platform_schema_components`)
 	if err != nil {
-		return false, fmt.Errorf("read %s schema version: %w", name, err)
+		return nil, fmt.Errorf("read installed schema components: %w", err)
 	}
-	if version != Version {
-		return false, fmt.Errorf("component %s has schema version %d, requires %d", name, version, Version)
+	defer rows.Close()
+	versions := make(map[string]int)
+	for rows.Next() {
+		var name string
+		var version int
+		if err := rows.Scan(&name, &version); err != nil {
+			return nil, err
+		}
+		versions[name] = version
 	}
-	return true, nil
-}
-
-func installComponent(ctx context.Context, tx *sql.Tx, component Component) error {
-	if err := require(ctx, tx, component.Requires); err != nil {
-		return fmt.Errorf("dependencies of %s: %w", component.Name, err)
-	}
-	found, err := installed(ctx, tx, component.Name)
-	if err != nil || found {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, component.DDL); err != nil {
-		return fmt.Errorf("install %s schema: %w", component.Name, err)
-	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO platform_schema_components (component, version) VALUES ($1, $2)`, component.Name, Version)
-	return err
+	return versions, rows.Err()
 }
 
 // Check verifies the declared component selection using a read-only connection.
 func Check(ctx context.Context, db *sql.DB, components ...Component) error {
+	versions, err := readVersions(ctx, db)
+	if err != nil {
+		return err
+	}
+	return checkComponents(versions, components)
+}
+
+func checkComponents(versions map[string]int, components []Component) error {
 	for _, component := range components {
-		if err := require(ctx, db, component.Requires); err != nil {
+		if err := checkDependencies(versions, component); err != nil {
 			return err
 		}
-		if err := require(ctx, db, []string{component.Name}); err != nil {
+		if err := require(versions, component.Name); err != nil {
 			return err
 		}
 	}
@@ -100,34 +122,42 @@ func Check(ctx context.Context, db *sql.DB, components ...Component) error {
 // selection. A program that runs data cleanup uses this check before starting
 // so its cleanup covers the same database components as its installation.
 func CheckSelection(ctx context.Context, db *sql.DB, components ...Component) error {
-	if err := Check(ctx, db, components...); err != nil {
-		return err
-	}
-	names := make([]string, 0, len(components))
-	for _, component := range components {
-		names = append(names, component.Name)
-	}
-	var unexpected string
-	err := db.QueryRowContext(ctx, `SELECT component FROM platform_schema_components
-		WHERE NOT (component = ANY($1)) ORDER BY component LIMIT 1`, names).Scan(&unexpected)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
+	versions, err := readVersions(ctx, db)
 	if err != nil {
 		return err
 	}
-	return fmt.Errorf("installed schema component %s is outside the application selection", unexpected)
+	if err := checkComponents(versions, components); err != nil {
+		return err
+	}
+	for _, component := range components {
+		delete(versions, component.Name)
+	}
+	if len(versions) != 0 {
+		return fmt.Errorf("installed schema components outside application selection: %v", slices.Sorted(maps.Keys(versions)))
+	}
+	return nil
 }
 
-func require(ctx context.Context, db reader, names []string) error {
-	for _, name := range names {
-		found, err := installed(ctx, db, name)
-		if err != nil {
-			return err
+func checkDependencies(versions map[string]int, component Component) error {
+	for _, name := range component.Requires {
+		if err := require(versions, name); err != nil {
+			return fmt.Errorf("dependencies of %s: %w", component.Name, err)
 		}
-		if !found {
-			return fmt.Errorf("install required schema component %s", name)
-		}
+	}
+	return nil
+}
+
+func require(versions map[string]int, name string) error {
+	version, found := versions[name]
+	if !found {
+		return fmt.Errorf("install required schema component %s", name)
+	}
+	return checkVersion(name, version)
+}
+
+func checkVersion(name string, version int) error {
+	if version != Version {
+		return fmt.Errorf("component %s has schema version %d, requires %d", name, version, Version)
 	}
 	return nil
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/parties"
 	"maps"
 	"net/http"
 	"slices"
@@ -98,7 +99,7 @@ func (a *API) streamParty(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	client, err := a.live.subscribe(user.ID, liveSubscription{watches: []liveWatch{{partyLiveTopic(user.ID), "party"}}})
+	client, err := a.live.subscribe(user.ID, liveSubscription{watches: []liveWatch{{parties.Topic(user.ID), "party"}}})
 	if err != nil {
 		return err
 	}

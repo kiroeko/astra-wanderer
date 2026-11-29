@@ -35,7 +35,10 @@ type Service struct {
 	effects   Effects
 }
 
-var ErrPending = errors.New("account deletion is waiting for active room or match work")
+var (
+	ErrPending  = errors.New("account deletion is waiting for active room or match work")
+	ErrNotFound = postgres.ErrNotFound
+)
 
 func New(db *sql.DB, passwords *credentials.Passwords, effects Effects) *Service {
 	return &Service{db: db, passwords: passwords, effects: effects}
@@ -95,7 +98,7 @@ func scanStatus(row *sql.Row) (Status, error) {
 	status := Status{State: "pending"}
 	err := row.Scan(&status.RequestedAt, &status.CompletedAt)
 	if postgres.IsMissing(err) {
-		return Status{}, postgres.ErrNotFound
+		return Status{}, ErrNotFound
 	}
 	if status.CompletedAt != nil {
 		status.State = "complete"

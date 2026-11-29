@@ -40,7 +40,7 @@ React 运营台是独立的 `admin/` 项目，通过 Go 提供的管理 HTTP API
 
 ## PostgreSQL 测试
 
-在仓库根目录运行下列命令。脚本通过 Docker 启动临时 PostgreSQL 17 实例，使用动态回环端口，结束时清理测试实例。Astra 和平台共用一个测试库。示例模块在同一实例的独立空库中运行，关闭 Go workspace，单独执行竞速最小安装和纯 Go 房间回归。默认完整验收要求三种节点角色和竞速空库用例均实际通过。传给 `--` 的 Go 参数可选跑 Astra 和平台用例，此时只对竞速空库用例检查 `PASS`。Docker 已直接加入 PATH 时可以省去 `--wsl-distro Ubuntu-24.04`。[独立装配验收](MODULES.md#验收)
+在仓库根目录运行下列命令。脚本通过 Docker 启动临时 PostgreSQL 17 实例，使用动态回环端口，结束时清理测试实例。Astra 和平台的通用回归共用一个测试库。完整迁移及按需装配分别使用各自的空库。示例模块关闭 Go workspace。默认完整验收要求三种节点角色、组件依赖、完整安装及各组选装用例均实际通过。传给 `--` 的 Go 参数可定向运行 Astra 和平台用例，示例仍执行整套空库验收。Docker 已直接加入 PATH 时可以省去 `--wsl-distro Ubuntu-24.04`。[独立装配验收](MODULES.md#验收)
 
 ```powershell
 python -u ./server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04

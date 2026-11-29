@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/parties"
 )
 
 type PartyJoinPolicy string
@@ -122,7 +123,7 @@ func (s *Store) UpdatePartySettings(ctx context.Context, partyID, actor string, 
 				return struct{}{}, err
 			}
 		}
-		return struct{}{}, publishPartyChange(ctx, tx, partyID)
+		return struct{}{}, parties.PublishChangeTx(ctx, tx, partyID)
 	})
 	return err
 }

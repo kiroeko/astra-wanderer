@@ -3,6 +3,7 @@ package backend
 import (
 	"context"
 	"database/sql"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/parties"
 	"math"
 )
 
@@ -73,7 +74,7 @@ func (s *Store) SendPartyData(ctx context.Context, user Identity, partyID string
 		if _, err := tx.ExecContext(ctx, `UPDATE parties SET relay_sequence = $1 WHERE id = $2`, sequence, partyID); err != nil {
 			return struct{}{}, err
 		}
-		return struct{}{}, publishPartyChange(ctx, tx, partyID)
+		return struct{}{}, parties.PublishChangeTx(ctx, tx, partyID)
 	})
 	return err
 }
@@ -83,14 +84,5 @@ func (s *Store) prunePartyData(ctx context.Context) error {
 		SELECT party_id, sequence FROM party_data_messages WHERE created_at <= statement_timestamp() - INTERVAL '10 seconds'
 		ORDER BY created_at, party_id, sequence LIMIT 256 FOR UPDATE SKIP LOCKED
 	)`)
-	return err
-}
-
-func partyLiveTopic(account string) string { return "party:" + account }
-
-func publishPartyChange(ctx context.Context, tx *sql.Tx, partyID string) error {
-	_, err := tx.ExecContext(ctx, `INSERT INTO live_topics (topic)
-		SELECT CONCAT('party:', account_id) FROM party_members WHERE party_id = $1 ORDER BY account_id
-		ON CONFLICT (topic) DO UPDATE SET revision = live_topics.revision + 1`, partyID)
 	return err
 }

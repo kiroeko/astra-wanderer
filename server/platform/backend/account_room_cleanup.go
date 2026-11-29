@@ -64,10 +64,6 @@ func (r *Rooms) retireLocalAccount(ctx context.Context, account string) error {
 	return errors.Join(failures...)
 }
 
-const accountRoomFootprint = `r.owner_id = $1 OR r.world_id IN (SELECT id FROM world_states WHERE owner_id = $1)
-	OR EXISTS (SELECT 1 FROM hosted_seats seat
-	JOIN characters c ON c.id = seat.character_id WHERE seat.room_id = r.id AND c.account_id = $1)`
-
 func (s *Store) deleteExpiredAccountPlacements(ctx context.Context, account string) error {
 	_, err := InTx(ctx, s, func(tx *sql.Tx) (struct{}, error) {
 		return struct{}{}, roomdirectory.DeleteExpiredAccountPlacementsTx(ctx, tx, account)

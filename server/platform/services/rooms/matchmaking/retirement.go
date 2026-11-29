@@ -58,6 +58,10 @@ func RetireAccountTx(ctx context.Context, tx *sql.Tx, account string) error {
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE match_tickets SET payload = payload - 'confirmation_declined_by'
 		WHERE payload->>'confirmation_declined_by' = $1`, account)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `DELETE FROM live_topics WHERE topic = $1`, Topic(account))
 	return err
 }
 

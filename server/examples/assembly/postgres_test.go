@@ -21,6 +21,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/schema"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/credentials"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/deletion"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/staff"
 )
 
@@ -176,7 +177,7 @@ func newClient(t *testing.T, ctx context.Context, handler http.Handler) testClie
 	return testClient{ctx, host}
 }
 
-func (c testClient) request(t *testing.T, method, path, token, body string, want int, out any) {
+func (c testClient) request(t *testing.T, method, path, token, body string, want int, out any, requestKey ...string) {
 	t.Helper()
 	r, err := http.NewRequestWithContext(c.ctx, method, c.host.URL+path, strings.NewReader(body))
 	if err != nil {
@@ -187,6 +188,9 @@ func (c testClient) request(t *testing.T, method, path, token, body string, want
 	}
 	if body != "" {
 		r.Header.Set("Content-Type", "application/json")
+	}
+	if len(requestKey) != 0 {
+		r.Header.Set("Idempotency-Key", requestKey[0])
 	}
 	res, err := c.host.Client().Do(r)
 	if err != nil {
@@ -221,4 +225,52 @@ func (c testClient) login(t *testing.T, name string) identity.Session {
 		t.Fatal("session does not identify the registered account")
 	}
 	return session
+}
+
+func operatorSession(t *testing.T, ctx context.Context, db *sql.DB, passwords *credentials.Passwords) identity.Session {
+	t.Helper()
+	const email = "operator@example.test"
+	_, err := postgres.InTx(ctx, db, func(tx *sql.Tx) (struct{}, error) {
+		return struct{}{}, identity.EnsurePasswordAdminTx(ctx, tx, passwords, email, "Operator", testPassword)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := identity.LoginPasswordOnlyOperator(ctx, db, passwords, email, testPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return session
+}
+
+func enableDeletion(t *testing.T, app routes, db *sql.DB, passwords *credentials.Passwords, effects deletion.Effects) *deletion.Service {
+	t.Helper()
+	service := deletion.New(db, passwords, effects)
+	if err := sessions.RegisterDeletion(app.public, app.player, service, nil); err != nil {
+		t.Fatal(err)
+	}
+	return service
+}
+
+func (c testClient) deleteAccount(t *testing.T, service *deletion.Service, account identity.Session) {
+	t.Helper()
+	key, _ := credentials.NewToken()
+	body := `{"confirm_account_id":"` + account.ID + `","deletion_key":"` + key + `","password":"` + testPassword + `"}`
+	c.request(t, http.MethodDelete, "/v1/accounts/me", account.AccessToken, body, http.StatusAccepted, nil)
+	if err := service.ProcessNext(c.ctx); err != nil {
+		t.Fatal(err)
+	}
+	var result deletion.Status
+	c.request(t, http.MethodGet, "/v1/account-deletions/current", key, "", http.StatusOK, &result)
+	if result.State != "complete" || result.CompletedAt == nil {
+		t.Fatalf("deletion did not complete: %+v", result)
+	}
+}
+
+func checkCount(t *testing.T, ctx context.Context, db *sql.DB, want int, query string, args ...any) {
+	t.Helper()
+	var got int
+	if err := db.QueryRowContext(ctx, query, args...).Scan(&got); err != nil || got != want {
+		t.Fatalf("count = %d, want %d (%v) for %s", got, want, err, query)
+	}
 }

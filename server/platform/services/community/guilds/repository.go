@@ -20,8 +20,9 @@ var (
 )
 
 // Effects stage cross-domain writes in the same transaction as a guild change.
-// Either effect may be omitted by an application that does not provide it.
+// Invite authorization may also use the caller's installed social policy.
 type Effects struct {
+	AuthorizeInvite      func(ctx context.Context, tx *sql.Tx, from, to string) error
 	Notify               func(ctx context.Context, tx *sql.Tx, account, key, kind string, data any) error
 	InvalidateMembership func(ctx context.Context, tx *sql.Tx, guild string) error
 }

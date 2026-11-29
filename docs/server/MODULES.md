@@ -4,7 +4,7 @@
 
 ## 选择建表组件
 
-程序在初始化时将选定的组件按依赖顺序传给 `schema.Install`。使用已有事务时调用 `schema.InstallTx`，例如同时建表、建立首个运营账号和创建默认榜。组件维护自己的 SQL，安装器在同一事务记录已安装的 v1 定义。重复安装已登记的组件会复用原表。开服只用 `schema.Check` 检查已安装组件。
+程序在初始化时将选定的组件按依赖顺序传给 `schema.Install`。使用已有事务时调用 `schema.InstallTx`，例如同时建表、建立首个运营账号和创建默认榜。安装器在执行组件 SQL 前验证整组选项的硬依赖。组件的表、索引、约束和安装记录在同一事务提交，重复安装会复用已登记的 v1 组件。启动时用 `schema.Check` 只读校验所需组件。运行跨模块清理的进程使用 `schema.CheckSelection` 核对整份安装名单。
 
 | 组件 | 持久数据 | 依赖 |
 | --- | --- | --- |
@@ -14,17 +14,26 @@
 | `scoreboards.SchemaV1()` | 榜定义、参赛者、分数、记分回执和周期结算进度 | 账号会话 |
 | `storage.SchemaV1()` | 玩家对象、集合索引定义和索引投影 | 账号会话 |
 
-竞速服在空库创建 13 张表，含组件安装记录。Astra 的完整 v1 安装复用上述建表定义，并安装它所需的其他表。通用分数榜以参赛者为外键，竞速服登记账号 ID，Astra 登记角色 ID。各入口可继续参与同一个 PostgreSQL 事务。[组件安装器](../../server/platform/schema/install.go) · [榜单身份与事务](LEADERBOARDS.md#独立装配)
+竞速服在空库创建 13 张表，含组件安装记录。Astra 完整版选择 45 个平台组件，113 张平台业务表各有一份定义。各模块在自己的包里提供 `SchemaV1()` 或具名的扩展组件。完整安装调用这些相同定义，游戏专用表由玩法迁移安装。[组件安装器](../../server/platform/schema/install.go) · [Astra 组件选择](../../server/platform/backend/schema_components.go)
+
+硬依赖包括外键、共享数据库对象和用例执行时必需的表。事务内的组合效果由程序按需接线。公会邀请时可以接好友屏蔽、收件箱通知和聊天成员失效。通用榜单通过参赛者关联账号，Astra 额外安装角色绑定触发器。房间目录依赖结算结果的边界记录，资产发放和赛事派奖分别追加自己的组件。[公会组合效果](../../server/platform/services/community/guilds/repository.go) · [角色榜绑定](../../server/platform/services/competition/scoreboards/character_participants_schema.go) · [房间结果边界](../../server/platform/services/rooms/results/)
 
 ## 复用验收范围
 
-| 范围 | 已验证的装配 |
+| 独立装配 | 空库验收 |
 | --- | --- |
-| 独立安装 | 竞速服和玩家通用存储各从独立空库运行真实 HTTP。通用存储配置账号、删号队列和存储组件。 |
-| 独立挂载 | 配置、收件箱、社交、持久匹配、资产、赛事和支付等使用 Astra 的完整 v1 表结构，进程按需挂载路由和启动任务。 |
-| 复用房间引擎 | `duel` 复用席位 HTTP 和同步引擎，使用独立的纯 Go 对战规则、测试席位实现和内存传输。生产 `Rooms`、跨宿主放置和持久匹配的部署回归在完整 Astra 上执行。 |
+| 账号、运营审计与竞速榜 | 真 HTTP 注册、登录、记分、运营修正、审计与级联。 |
+| 账号与玩家通用存储 | 对象读写、索引回填、失效会话、删号和过期回执清理。 |
+| 配置发布 | 运营权限、幂等发布、定时生效和玩家读回。 |
+| 持久收件箱 | 批量投递、标记已读、删号。加装公告后由后台批次投递。 |
+| 聊天与好友 | 世界聊天及私聊、幂等发布、在线投递、到期清理和删号。会话鉴权及屏蔽规则有效。 |
+| 公会 | 创建、邀请、加入，删号后转移会长。 |
+| 房间与匹配 | 生产 `Rooms` 用测试传输和可替换世界创建房间，验证租约、持久席位定位和删号清退。匹配票在另一空库验证提交、读取、撤销和删号。 |
+| 资产与交易 | 库存、交易结算、授权拒绝、幂等运营发放和删号。 |
+| 赛事 | 发布、报名、运营取消和删号后的名额回收。 |
+| 渠道支付 | 验单、去重、退款任务和资产撤回。加装订阅与结算报表后验证权益更新，以及删号保留支付去重证据。 |
 
-为另一款游戏提供生产安装时，按它选定的能力补齐建表依赖和端到端部署验收。[各能力的接线与依赖](ASSEMBLY.md)
+`duel` 用独立的纯 Go 对战规则复用席位 HTTP 和同步引擎。真实 GNS、跨宿主分房与恢复在完整 Astra 上验收。正式安装组合以空库行为回归为准，其余可装的 SQL 组件逐个验证声明的依赖能建表。[独立示例回归](../../server/examples/assembly/) · [各能力的接线与任务](ASSEMBLY.md)
 
 ## 按装配清理账号
 
@@ -78,7 +87,7 @@ Invoke-RestMethod "$api/v1/scoreboards/sprint" -Headers @{ Authorization = "Bear
 
 ## 验收
 
-在仓库根目录运行以下命令可以一起验证 Astra、平台与独立示例。完整验收要求已构建的原生库，并检查 `combined`、`matchmaker`、`room` 三个节点子用例和独立装配空库用例都报告 `PASS`。脚本为各组独立装配分别创建空库。日常直接运行 `go test` 时，缺少集成环境的用例仍可跳过。[联合验收脚本](../../server/scripts/test_postgresql.py) · [节点角色回归](../../server/cmd/astra/assembly_roles_postgres_test.go)
+在仓库根目录运行以下命令可以一起验证 Astra、平台与独立示例。脚本为完整 `astra migrate` 和各组独立装配分别创建空库。完整验收要求已构建的原生库，并检查三种节点、组件依赖、完整空库安装和各组选装用例都报告 `PASS`。日常直接运行 `go test` 时，缺少集成环境的用例仍可跳过。[联合验收脚本](../../server/scripts/test_postgresql.py) · [完整空库回归](../../server/cmd/astra/schema_postgres_test.go)
 
 ```powershell
 python -B -u server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04 --native server/out/bridge/Release/astra_native.dll

@@ -1,7 +1,9 @@
 package backend
 
 import (
+	"context"
 	"crypto/rand"
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -10,11 +12,17 @@ import (
 
 	tournamentapp "github.com/kiroeko/astra-wanderer/server/platform/application/tournaments"
 	tournamenthttp "github.com/kiroeko/astra-wanderer/server/platform/httpapi/tournaments"
+	"github.com/kiroeko/astra-wanderer/server/platform/schema"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/tournaments"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/characters"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/deletion"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/staff"
 )
 
 func TestPostgresStandaloneTournamentsWithoutRoomHost(t *testing.T) {
-	fixture := testPostgresStore(t)
+	fixture := testPostgresSelectedStore(t, "ASTRA_TOURNAMENTS_TEST_POSTGRES_DSN", identity.SchemaV1(), deletion.SchemaV1(), staff.SchemaV1(),
+		schema.PrimitivesV1(), characters.SchemaV1(), tournaments.SchemaV1())
 	ctx, db := t.Context(), fixture.DB()
 	player, character := roomTestPlayer(t, ctx, fixture)
 	operator := roomTestSession(t, ctx, fixture, Operator, "operator")
@@ -63,5 +71,17 @@ func TestPostgresStandaloneTournamentsWithoutRoomHost(t *testing.T) {
 	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM audit_log WHERE actor_id=$1 AND action=$2 AND target=$3",
 		operator.ID, tournamentapp.CancelAction, instance.ID).Scan(&audits); err != nil || audits != 1 {
 		t.Fatalf("cancellation audit count: %d, %v", audits, err)
+	}
+	accountDeletion := deletion.New(db, fixture.passwords, deletion.Effects{
+		LockDependencies: tournaments.LockForAccountRetirementTx,
+		Purge: func(ctx context.Context, tx *sql.Tx, account string) error {
+			return retireTestCharacters(ctx, tx, account, tournaments.RetireCharactersTx)
+		},
+	})
+	retireTestAccount(t, ctx, fixture, accountDeletion, player.ID)
+	var remaining int
+	if err := db.QueryRowContext(ctx, "SELECT entrant_count FROM tournaments WHERE id = $1", instance.ID).
+		Scan(&remaining); err != nil || remaining != 0 {
+		t.Fatalf("departing entry left the wrong entrant count: %d, %v", remaining, err)
 	}
 }

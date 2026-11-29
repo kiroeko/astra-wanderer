@@ -4,37 +4,20 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
-	_ "embed"
 	"errors"
 	"fmt"
 	"io/fs"
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/schema"
-	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoreboards"
-	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
-	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/deletion"
-	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/staff"
-	"github.com/kiroeko/astra-wanderer/server/platform/services/storage"
 	"github.com/pressly/goose/v3"
 )
 
 const schemaVersion int64 = schema.Version
 
-//go:embed migrations/00001_initial.sql
-var fullPlatformDDL string
-
-func platformComponents() []schema.Component {
-	return []schema.Component{identity.SchemaV1(), staff.SchemaV1(), scoreboards.SchemaV1(), deletion.SchemaV1(), storage.SchemaV1()}
-}
-
 func (s *Store) Migrate(ctx context.Context) error {
 	initial := goose.NewGoMigration(schemaVersion, &goose.GoFunc{RunTx: func(ctx context.Context, tx *sql.Tx) error {
-		if err := schema.InstallTx(ctx, tx, platformComponents()...); err != nil {
-			return err
-		}
-		_, err := tx.ExecContext(ctx, fullPlatformDDL)
-		return err
+		return schema.InstallTx(ctx, tx, platformComponents()...)
 	}}, nil)
 	provider, err := goose.NewProvider(goose.DialectPostgres, s.db, nil,
 		goose.WithGoMigrations(initial), goose.WithSessionLocker(schemaLocker{}))

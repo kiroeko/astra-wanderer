@@ -5,6 +5,7 @@ import (
 	"database/sql"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/matchmaking"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/parties"
 )
 
 type partyActions struct {
@@ -72,7 +73,7 @@ func (m partyActions) changePartyAsLeader(ctx context.Context, party, account st
 			if leader != account {
 				return struct{}{}, ErrForbidden
 			}
-			if err := publishPartyChange(ctx, tx, party); err != nil {
+			if err := parties.PublishChangeTx(ctx, tx, party); err != nil {
 				return struct{}{}, err
 			}
 			if err := change(tx); err != nil {

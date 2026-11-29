@@ -24,14 +24,30 @@ DEFAULT_PACKAGES = [
     "./...",
     f"{SERVER_MODULE}/platform/...",
 ]
-REQUIRED_NODE_TESTS = {
+PLATFORM_ASSEMBLIES = {
+    "rooms": "TestPostgresStandaloneRoomAuthority",
+    "match": "TestPostgresStandaloneMatchTickets",
+    "trade": "TestPostgresStandaloneInventoryAndTrading",
+    "tournaments": "TestPostgresStandaloneTournamentsWithoutRoomHost",
+    "commerce": "TestPostgresStandalonePurchasesAndRefunds",
+}
+REQUIRED_SERVER_TESTS = {
     (f"{SERVER_MODULE}/cmd/astra", f"TestPostgresCompleteAssemblyByNodeRole/{role}")
     for role in ("combined", "matchmaker", "room")
+} | {
+    (f"{SERVER_MODULE}/cmd/astra", "TestPostgresFullAssemblyFromEmptyDatabase"),
+    (f"{SERVER_MODULE}/platform/backend", "TestPostgresSchemaComponentDependencies"),
+} | {(f"{SERVER_MODULE}/platform/backend", test) for test in PLATFORM_ASSEMBLIES.values()}
+EXAMPLE_ASSEMBLIES = {
+    "storage": "TestPostgresAccountsAndStorageFromEmptyDatabase",
+    "configs": "TestPostgresConfigurationFromEmptyDatabase",
+    "inbox": "TestPostgresInboxFromEmptyDatabase",
+    "chat": "TestPostgresChatAndRelationshipsFromEmptyDatabase",
+    "guilds": "TestPostgresGuildsFromEmptyDatabase",
 }
 REQUIRED_EXAMPLE_TESTS = {
     (f"{SERVER_MODULE}/examples/cmd/timetrial", "TestPostgresTimeTrialStartsFromEmptyDatabase"),
-    (f"{SERVER_MODULE}/examples/assembly", "TestPostgresAccountsAndStorageFromEmptyDatabase"),
-}
+} | {(f"{SERVER_MODULE}/examples/assembly", test) for test in EXAMPLE_ASSEMBLIES.values()}
 
 
 @dataclass(frozen=True)
@@ -248,6 +264,9 @@ def run_tests(database: PostgreSQLFixture, directory: Path, args, native: Path, 
     env = dict(os.environ, ASTRA_TEST_POSTGRES_DSN=database.dsn)
     env.pop("ASTRA_EXAMPLE_TEST_POSTGRES_DSN", None)
     env.pop("ASTRA_TEST_REDIS_URL", None)
+    env["ASTRA_FULL_SCHEMA_TEST_POSTGRES_DSN"] = database.create_empty_database("astra_full_schema_test")
+    for name in PLATFORM_ASSEMBLIES:
+        env[f"ASTRA_{name.upper()}_TEST_POSTGRES_DSN"] = database.create_empty_database(f"astra_{name}_test")
     if redis is not None:
         settings["redis"] = {"url": redis.url}
         env["ASTRA_TEST_REDIS_URL"] = redis.url
@@ -276,14 +295,15 @@ def run_tests(database: PostgreSQLFixture, directory: Path, args, native: Path, 
     if packages:
         result = subprocess.run(["go", "test", "-p=1", "-count=1", *packages], cwd=SERVER, env=env).returncode
     else:
-        result = run_go_acceptance(SERVER, env, DEFAULT_PACKAGES, REQUIRED_NODE_TESTS)
+        result = run_go_acceptance(SERVER, env, DEFAULT_PACKAGES, REQUIRED_SERVER_TESTS)
     if result != 0:
         return result
 
     example_dsn = database.create_empty_database("astra_examples_test")
     example_env = dict(os.environ, GOWORK="off", ASTRA_EXAMPLE_TEST_POSTGRES_DSN=example_dsn)
     example_env.pop("ASTRA_TEST_POSTGRES_DSN", None)
-    example_env["ASTRA_STORAGE_TEST_POSTGRES_DSN"] = database.create_empty_database("astra_storage_test")
+    for name in EXAMPLE_ASSEMBLIES:
+        example_env[f"ASTRA_{name.upper()}_TEST_POSTGRES_DSN"] = database.create_empty_database(f"astra_{name}_test")
     print("Running standalone assemblies against separate empty PostgreSQL databases.", flush=True)
     result = run_go_acceptance(SERVER / "examples", example_env, ["./..."], REQUIRED_EXAMPLE_TESTS)
     if result != 0:
