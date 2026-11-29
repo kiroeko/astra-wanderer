@@ -1,4 +1,4 @@
-# 服务端分层、运行可靠性与运营台进度
+# 服务端分层、运行可靠性与运营台验收
 
 本轮从 `6a8f288` 的实现复核开始，覆盖运行故障、代码依赖和后台操作流程。每批记录可观察的验收结果。[分层与运行设计](ARCHITECTURE.md)
 
@@ -17,6 +17,9 @@
 | 原生战斗整房接管 | 集群演练可在启动时启用，默认关闭。两个实际 Windows 宿主通过强停验收。两名 C# 客户端通过账号 API 定位新宿主，故意错开一秒通过签名 GNS 自动拨回同一房间，约 14 至 16 秒后从同一权威 tick 续战。回归保留原角色、Buff、受伤 NPC 和待确认动作回执，且每人获得一次奖励。战斗结果和权威检查点在同一 PostgreSQL 事务内提交。补发固定步输入与动作去重也通过单独 GNS 回归。[跨宿主接管](REPLAY.md#跨宿主接管设计) |
 | Windows 组合回归 | 两个生产宿主、真实 PostgreSQL 与 Redis、签名 GNS 和 C# 客户端通过组合验收。覆盖等待房间宿主、补充宿主后取得原组席位、替换匹配进程、运营跨宿主请求，以及在独立数据库实际恢复 PostgreSQL 备份。 |
 
-## 剩余验收
+## 最终组合验收
 
-- 在最终整合版本复跑跨宿主关键流程，逐项核对跨层依赖、权限、浏览器验收与中央文档记录。
+- **Windows 双宿主。** 固定服务端源码为 `e6f3d8a`。全量 Go 测试和真实 PostgreSQL、Redis、签名 GNS、C# 组合验收通过。验证了强停后的原房间恢复、匹配宿主替换、跨宿主运营、PostgreSQL 与 Redis 断线恢复，以及备份在独立数据库上的实际还原。[集成脚本](../../server/scripts/test_postgresql.py) · [签名 GNS 强停用例](../../server/game/native/managed_authority_failover_windows_test.go)
+- **Linux x64 宿主。** 同一服务端源码在 Debian Trixie 环境重建 Go 宿主和 GNS／C++ 原生库。真实 PostgreSQL、Redis、GNS 入房、C++ 检查点、原席位定位和运营邀请回归通过。正式进程在临时数据库上迁移后通过 `/readyz`，收到 SIGTERM 正常退出。宿主和原生库保存在本地 `server/out/linux-amd64/`。[构建与部署](README.md#linux-x64-构建)
+- **领域依赖。** 单独导出 `server/platform` 后，核心、领域服务和后台装配可独立构建。两个 Go 模块的构建和 `go vet` 均通过，源码依赖检查覆盖所有构建标签。平台和玩法各自使用 v1 初始表结构，共用同一 PostgreSQL 连接池。实时协议、回放和房间检查点均校验当前 v1。[分层设计](ARCHITECTURE.md) · [依赖检查](../../server/platform/core/architecture_test.go)
+- **双语运营台。** 主分支前端 `b1bd1c8` 的单元测试、生产构建与三组 Chrome 复验通过。双宿主 PostgreSQL、GNS 环境覆盖 23 个中英文页面、窄屏与键盘焦点、54 个单次赛事与 23 个周期、旧赛事响应隔离、验证器重置和会话回收。账本乱序用例在修复前复现，修复后对账刷新仍保留新账本的分页入口。[运营台验收](../admin/README.md)
