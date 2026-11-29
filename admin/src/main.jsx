@@ -11,7 +11,6 @@ import { Tournaments } from './OperatorTournaments.jsx';
 import { invitationPath, staffPath, StaffPanel } from './OperatorStaff.jsx';
 import { allowedTab, OperatorNavigation } from './OperatorNavigation.jsx';
 import { useConsoleLocation } from './consoleLocation.js';
-import { ChatReview } from './ChatReview.jsx';
 import { ConfigReleaseEditor } from './ConfigReleaseEditor.jsx';
 import { HostCPUProfile } from './HostCPUProfile.jsx';
 import { OperatorAnalytics } from './OperatorAnalytics.jsx';
@@ -26,6 +25,7 @@ import { OperatorRoomDirectory, RoomStatus, SeatMeter } from './OperatorRoomDire
 import { RuntimeSettings } from './RuntimeSettings.jsx';
 import './style.css';
 
+const ChatReview = lazy(() => import('./ChatReview.jsx').then((module) => ({ default: module.ChatReview })));
 const OperatorAudit = lazy(() => import('./OperatorAudit.jsx').then((module) => ({ default: module.OperatorAudit })));
 const RewardDeliveries = lazy(() => import('./RewardDeliveries.jsx').then((module) => ({ default: module.RewardDeliveries })));
 const AccountDirectory = lazy(() => import('./OperatorAccounts.jsx').then((module) => ({ default: module.AccountDirectory })));
@@ -329,7 +329,6 @@ const permissionNames = {
   'characters.reconcile': '按流水修复资产余额',
   'characters.ledger.annotate': '添加资产流水备注', 'operations.mutate': '执行已登记的运营写入',
   'notes.read': '查看客服备注', 'notes.write': '添加客服备注', 'notes.delete': '删除客服备注',
-  'chat.read': '查看聊天历史', 'chat.delete': '移除聊天消息', 'chat.private': '审核指定私聊', 'chat.purge': '按时间清理聊天消息',
   'storage.read': '读取玩家存档', 'storage.write': '写入玩家存档', 'storage.delete': '删除玩家存档',
   'storage.moderate': '管理获授权的存档集合', 'storage.grants': '授予或撤销存档集合权限', 'storage.import': '批量导入存档',
   'purchases.read': '查询渠道订单',
@@ -342,6 +341,7 @@ const permissionNames = {
 const localizedPermissionKeys = [
   'accounts.sessions.read', 'accounts.sessions.disconnect', 'accounts.sessions.revoke', 'runtime.read', 'runtime.write',
   'announcements.read', 'announcements.send', 'notifications.read', 'notifications.delete', 'audit.read',
+  'chat.read', 'chat.delete', 'chat.private', 'chat.purge',
 ];
 
 function AccessTemplates({ page, action, more }) {
@@ -566,8 +566,10 @@ function Console({ session, logout, api }) {
           deletionTracking={accountDeletionTracking} setDeletionTracking={setAccountDeletionTracking}
           activeId={activeId('accounts')} open={(id) => setTab('accounts', id)} navigate={setTab} /></Suspense>}
         {tab === 'segments' && <OperatorSegments api={api} canReadMembers={can('accounts.read')} refreshKey={assetRefresh} />}
-        {tab === 'chat' && <ChatReview key={String(can('chat.private'))} api={api} canDelete={can('chat.delete')}
-          canReadPrivate={can('chat.private')} canPurge={can('chat.purge')} action={openConfirmation} refreshKey={assetRefresh} />}
+        {tab === 'chat' && <Suspense fallback={<p role="status">{t('common.loading')}</p>}>
+          <ChatReview key={String(can('chat.private'))} api={api} canDelete={can('chat.delete')}
+            canReadPrivate={can('chat.private')} canPurge={can('chat.purge')} action={openConfirmation} refreshKey={assetRefresh} />
+        </Suspense>}
         {tab === 'guilds' && <OperatorGuilds api={api} refreshKey={assetRefresh} action={openConfirmation}
           canWrite={can('guilds.write')} canDelete={can('guilds.delete')} canExport={can('guilds.export')} />}
         {tab === 'announcements' && <AnnouncementsPanel api={api} writable={can('announcements.send')}
