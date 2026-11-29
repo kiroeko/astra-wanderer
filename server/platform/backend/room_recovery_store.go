@@ -22,7 +22,7 @@ const recoveryStageWindow = 2 * time.Second
 // The checkpoint must be recent relative to the source's latest successful
 // lease renewal. A destination which died before publication may relay the
 // same explicitly staged image until its original retention expires.
-const recentRecoveryImage = `(NOT r.recovery_ready OR cp.recover_until >= h.lease_until + $2 * INTERVAL '1 second')`
+const recentRecoveryImage = `cp.tick >= r.checkpoint_min_tick AND (NOT r.recovery_ready OR cp.recover_until >= h.lease_until + $2 * INTERVAL '1 second')`
 
 const checkpointLeaseLagSeconds = int64((checkpointRecoveryWindow - hostLease - checkpointMaximumLag) / time.Second)
 
@@ -120,7 +120,7 @@ func saveRoomCheckpoint(ctx context.Context, tx *sql.Tx, image roomCheckpointIma
 		SELECT r.id, h.incarnation, COALESCE(h.mode_fingerprints ->> r.mode_key, ''), $3, $4, $5, $6,
 			clock_timestamp() + $7 * INTERVAL '1 second'
 		FROM hosted_rooms r JOIN room_hosts h ON h.id = r.host_id
-		WHERE r.id = $1 AND h.id = $2 AND h.incarnation = $8 AND h.lease_until > clock_timestamp()
+		WHERE r.id = $1 AND h.id = $2 AND h.incarnation = $8 AND h.lease_until > clock_timestamp() AND $4 >= r.checkpoint_min_tick
 		ON CONFLICT (room_id) DO UPDATE SET tick = EXCLUDED.tick, digest = EXCLUDED.digest,
 		checkpoint = EXCLUDED.checkpoint, recover_until = EXCLUDED.recover_until
 		WHERE hosted_room_checkpoints.holder_incarnation = EXCLUDED.holder_incarnation
@@ -139,7 +139,7 @@ func saveRoomCheckpoint(ctx context.Context, tx *sql.Tx, image roomCheckpointIma
 	if err := tx.QueryRowContext(ctx, `SELECT cp.digest FROM hosted_room_checkpoints cp
 		JOIN hosted_rooms r ON r.id = cp.room_id JOIN room_hosts h ON h.id = r.host_id
 		WHERE cp.room_id = $1 AND h.id = $2 AND h.incarnation = $3 AND cp.holder_incarnation = h.incarnation
-		AND cp.mode_fingerprint = COALESCE(h.mode_fingerprints ->> r.mode_key, '')
+		AND cp.tick >= r.checkpoint_min_tick AND cp.mode_fingerprint = COALESCE(h.mode_fingerprints ->> r.mode_key, '')
 		AND h.lease_until > clock_timestamp() AND cp.recover_until > clock_timestamp()`, image.Room, host, incarnation).Scan(&previous); err != nil {
 		return recoveryOwnershipError(err)
 	}
@@ -247,7 +247,7 @@ func (d *roomDirectory) claimRecovery(ctx context.Context, candidate retainedRoo
 		var existing bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM hosted_rooms r JOIN hosted_room_checkpoints cp ON cp.room_id = r.id
 			WHERE r.id = $1 AND r.host_id = $2 AND r.recovery_claim = $3 AND cp.holder_incarnation = $4 AND cp.digest = $5
-			AND cp.mode_fingerprint = $6 AND cp.recover_until > clock_timestamp()
+			AND cp.tick >= r.checkpoint_min_tick AND cp.mode_fingerprint = $6 AND cp.recover_until > clock_timestamp()
 			AND (r.recovery_ready OR r.recovery_claim_until > clock_timestamp()))`,
 			candidate.room, d.node.ID, token, d.incarnation, candidate.digest[:], candidate.fingerprint).Scan(&existing); err != nil {
 			return roomRecoveryClaim{}, err
@@ -293,7 +293,7 @@ func (d *roomDirectory) checkRecoveryCandidate(ctx context.Context, tx *sql.Tx, 
 		JOIN hosted_room_checkpoints cp ON cp.room_id = r.id AND cp.holder_incarnation = h.incarnation
 		WHERE r.id = $1 AND r.mode_key = $2 AND r.checkpoint_enabled AND h.id = $3 AND h.incarnation = $4
 		AND `+eligibleRecoverySource+` AND cp.recover_until > clock_timestamp()
-		AND cp.room_epoch = $5 AND cp.tick = $6 AND cp.digest = $7 AND cp.mode_fingerprint = $9
+		AND cp.room_epoch = $5 AND cp.tick = $6 AND cp.tick >= r.checkpoint_min_tick AND cp.digest = $7 AND cp.mode_fingerprint = $9
 		AND (NOT r.recovery_ready OR cp.recover_until >= h.lease_until + $8 * INTERVAL '1 second') FOR UPDATE OF r, cp`,
 		candidate.room, candidate.mode, candidate.source, candidate.incarnation, identity.Epoch, identity.Tick, candidate.digest[:], checkpointLeaseLagSeconds, candidate.fingerprint).Scan(&owner)
 	if IsMissing(err) {

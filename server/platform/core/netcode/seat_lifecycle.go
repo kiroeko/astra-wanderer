@@ -14,12 +14,13 @@ const (
 type SeatLeaveReason string
 
 const (
-	SeatExplicitLeave SeatLeaveReason = "left"
-	SeatResumeExpired SeatLeaveReason = "resume_expired"
-	SeatRoomClosed    SeatLeaveReason = "room_closed"
-	SeatRoomFailed    SeatLeaveReason = "room_failed"
-	SeatAuthorityLost SeatLeaveReason = "authority_lost"
-	SeatWorldKick     SeatLeaveReason = "kicked"
+	SeatExplicitLeave  SeatLeaveReason = "left"
+	SeatResumeExpired  SeatLeaveReason = "resume_expired"
+	SeatResumeReleased SeatLeaveReason = "resume_released"
+	SeatRoomClosed     SeatLeaveReason = "room_closed"
+	SeatRoomFailed     SeatLeaveReason = "room_failed"
+	SeatAuthorityLost  SeatLeaveReason = "authority_lost"
+	SeatWorldKick      SeatLeaveReason = "kicked"
 )
 
 // SeatLifecycleEvent identifies an observation made by the authority. Epoch,

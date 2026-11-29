@@ -215,7 +215,7 @@ func (r *Rooms) beginPassage(ctx context.Context, source placement, destination 
 		}
 	}
 	var progress *characterProgress
-	targetAdmission := netcode.Admission{Principal: character, ActorData: data,
+	targetAdmission := netcode.Admission{Principal: character, ActorData: data, Reconnect: mode.reconnectRetention(profile),
 		HideMembership: mode.HideRoomMember != nil && mode.HideRoomMember(profile)}
 	if mode.Checkpoint != nil {
 		targetAdmission.Checkpoint = new(netcode.ActorCheckpoint)

@@ -48,6 +48,9 @@ type Mode struct {
 	Persistent bool
 	// Checkpoint returns the updated save, or nil when nothing changed.
 	Checkpoint func(Character, netcode.ActorState) (json.RawMessage, error)
+	// ReconnectRetention selects a trusted policy from the authoritative
+	// character at admission. Nil uses the mode's default reconnect grace.
+	ReconnectRetention func(Character) netcode.ReconnectRetention
 }
 
 type ModeView struct {
@@ -74,11 +77,12 @@ type roomInstance struct {
 }
 
 type placement struct {
-	room     *netcode.Room
-	account  string
-	access   admission.AccessState
-	progress *characterProgress
-	passage  *passageReceipt
+	room                 *netcode.Room
+	account              string
+	access               admission.AccessState
+	progress             *characterProgress
+	passage              *passageReceipt
+	reconnectReleaseTick netcode.Tick
 }
 
 type characterProgress struct {
@@ -674,6 +678,7 @@ func (r *Rooms) admission(ctx context.Context, mode Mode, character Character) (
 	}
 	var err error
 	admission.ActorData, err = mode.actorData(character)
+	admission.Reconnect = mode.reconnectRetention(character)
 	admission.HideMembership = mode.HideRoomMember != nil && mode.HideRoomMember(character)
 	return admission, err
 }
@@ -697,7 +702,13 @@ func (r *Rooms) releaseSeat(ctx context.Context, roomID, character string) error
 				return err
 			}
 		}
-		if err := r.directory.seats().Release(ctx, r.directory.incarnation, roomID, character); err != nil {
+		var err error
+		if placed.reconnectReleaseTick != 0 {
+			err = r.directory.seats().ReleaseReconnectHold(ctx, r.directory.seatAuthority(), roomID, character, uint64(placed.reconnectReleaseTick))
+		} else {
+			err = r.directory.seats().Release(ctx, r.directory.incarnation, roomID, character)
+		}
+		if err != nil {
 			return err
 		}
 	}
@@ -715,6 +726,13 @@ func (r *Rooms) releaseAbsent(parent context.Context, room *netcode.Room, charac
 			r.releaseSeat(ctx, room.Name(), character.ID)
 		}
 	}
+}
+
+func (m Mode) reconnectRetention(character Character) netcode.ReconnectRetention {
+	if m.ReconnectRetention == nil {
+		return netcode.ReconnectRetention{}
+	}
+	return m.ReconnectRetention(character)
 }
 
 func (m Mode) actorData(character Character) ([]byte, error) {

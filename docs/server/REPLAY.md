@@ -62,6 +62,8 @@ Windows 回归采集一场拥有两名玩家和活跃 Buff 的原生战斗，关
 
 启用演练恢复的宿主每两秒采集最多 32 间已有角色入场的演练，按 ID 轮转，另有维护任务每轮尝试最多八间待接管房。普通采集在内存完成，PostgreSQL 由维护任务写入。已经开放过的房间仅能从最近一次源租约续期前五秒以内或之后的检查点接管。目标有两秒完成已领取的准备事务。若其超时，仍有效的镜像可由同一宿主或另一宿主重新领取。托管进程失效时，玩家进入已恢复房间需要重新发现目标地址。[启动配置](CONFIGURATION.md) · [Windows 跨进程 GNS 回归](../../server/platform/backend/room_recovery_process_windows_test.go)
 
+检查点保存每席的保留策略。采集前已断开的席位保留原 UTC 截止时间，接管停顿和已经接受但尚未收到房间基线的连接都不会续期。采集时仍在线的席位从新宿主开放恢复时使用本席的保留时限，以检查点保留期为上限。手动释放会同时删除持久席位并推进可接管检查点的最早 tick。同一角色重新入场后，早期镜像也无法恢复旧凭据。更新到包含其余席位的检查点后，其他席位可继续通过原凭据恢复。[重连预算回归](../../server/platform/core/netcode/reconnect_retention_test.go) · [持久释放回归](../../server/platform/backend/seat_reconnect_postgres_test.go)
+
 恢复的模拟等第一个原席位通过验证，然后最多再等两秒，让检查点时在线的原席位能一起从保存 tick 的下一步继续。等候受席位和镜像原有效期约束。超出这一窗口返回的玩家取得届时的权威状态。[恢复等待回归](../../server/platform/core/netcode/room_checkpoint_test.go)
 
 两个实际 `astra.exe` 宿主使用 C++ 演练、原生 GNS 和 PostgreSQL 运行强停验收。两名独立 C# 客户端通过账号会话定位新宿主，用签名 GNS 自动恢复。故意将两名玩家的拨号错开一秒，两人仍从保存 tick 的下一步继续。房间 epoch、原席位、受伤 NPC、Buff 到期 tick 和待确认动作回执均保留，两名角色各获得一次奖励。最近三次同类验收耗时约 14 至 16 秒。生产启动配置默认关闭该能力。[签名 GNS 双客户端强停验收](../../server/game/native/managed_authority_failover_windows_test.go) · [底层 GNS 回归](../../server/game/native/authority_failover_windows_test.go)

@@ -26,8 +26,12 @@ func TestManagedReconnectTermination(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	config := netcode.DefaultServerConfig(func(_ string, ticket []byte) (netcode.Admission, error) {
-		return netcode.Admission{Principal: string(ticket)}, nil
+	config := netcode.DefaultServerConfig(func(room string, ticket []byte) (netcode.Admission, error) {
+		admission := netcode.Admission{Principal: string(ticket)}
+		if room == "reconnect-expired" {
+			admission.Reconnect = netcode.ReconnectRetention{Duration: 200 * time.Millisecond}
+		}
+		return admission, nil
 	})
 	endpoint, err := testSockets(t).Listen("127.0.0.1:0", config.MaxConnections, true)
 	if err != nil {
@@ -44,9 +48,6 @@ func TestManagedReconnectTermination(t *testing.T) {
 	for _, name := range []string{"reconnect-budget", "reconnect-cancel", "reconnect-expired", "reconnect-replaced", "reconnect-native-timeout"} {
 		roomConfig := netcode.DefaultRoomConfig()
 		roomConfig.MaxPlayers = 1
-		if name == "reconnect-expired" {
-			roomConfig.ResumeTicks = 12
-		}
 		if _, err := server.AddRoom(name, netcode.RoomOptions{Config: roomConfig, NewWorld: lib.NewArena}); err != nil {
 			t.Fatal(err)
 		}

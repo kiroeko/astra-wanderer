@@ -17,6 +17,7 @@ type Admission struct {
 	Principal  string
 	ActorData  []byte // Trusted, encoded initial actor data for this World.
 	Checkpoint *ActorCheckpoint
+	Reconnect  ReconnectRetention
 	// HideMembership excludes this seat from the other members' roster.
 	HideMembership bool
 }

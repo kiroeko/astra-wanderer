@@ -30,6 +30,10 @@ Godot 客户端会尝试从短暂断网恢复原席位。嵌入 C# SDK 的调用
 
 恢复期间继续保留此前已经入队的动作和未确认固定步输入。恢复到原席后按原序号处理，已经结算的动作返回缓存回执，已过期的动作消耗原序号并返回 `EXPIRED`。新指令可以在回到 `Active` 后提交。旧连接的瞬时事件随断线清空。[SDK 实现](../../client/network/Astra.Network/GameClient.Reconnect.cs) · [真实 UDP 回归](../../server/game/native/reconnect_udp_windows_test.go)
 
+服务端可为每个席位指定重连保留期限。可信 Go 入场逻辑通过 `Admission.Reconnect` 或 `Mode.ReconnectRetention` 选择模式默认、固定时限，或设有最长时限的手动释放策略。时限最多十分钟，按已断开的逻辑席位计算。重连成功后再次掉线时开始新的保留期限。客户端的尝试次数和总预算独立配置。
+
+可信玩法从当前房间取得 `ReconnectHold`，再用 `ReleaseReconnectHold` 提前释放手动保留的席位。句柄绑定当前房间实例、Actor ID 和最后一次物理连接。玩家已经接回或房间完成接管时，需要重新查询。集群服务通过 `Rooms.ReleaseReconnectHold` 确认持久席位删除后返回成功。释放或过期都会废止 UDP 重连凭据。[逐席实现](../../server/platform/core/netcode/reconnect_retention.go) · [跨宿主回归](../../server/platform/backend/seat_reconnect_postgres_test.go)
+
 ### 跨宿主恢复同一房间
 
 启用了权威检查点的演练分配在入房票据旁提供 `authority_generation`。客户端可在启动 `GameClient` 时提供 `resolveReconnect`，连接时传入该代次。托管客户端使用原账号会话查询 `GET /v1/rooms/{room}/members/{character}/reconnect`。当前席位有效且宿主就绪时，接口返回 `state: ready`、当前代次和宿主信息。镜像有效且正在接管时返回 `state: recovering`，此时只有 HTTP 轮询，没有 UDP 尝试。过期或失去准入的席位返回 404。新连接继续使用原 UDP 重连令牌，并核对目标 GNS 身份、房间 epoch 和 Actor ID。Godot 的接管总预算为 35 秒。[接管配置](../server/CONFIGURATION.md#玩法配置)

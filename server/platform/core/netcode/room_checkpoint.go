@@ -104,7 +104,9 @@ type checkpointSeat struct {
 	Principal         string
 	ResumeHash        [sha256.Size]byte
 	Linked            bool
+	Reconnect         ReconnectRetention
 	ResumeTicks       Tick
+	ResumeDeadline    int64 // UTC Unix nanoseconds, only while awaiting a reconnect.
 	MoveSequence      uint64
 	ActionSequence    uint64
 	InputSequence     uint64
@@ -243,22 +245,18 @@ func (r *Room) captureCheckpointAt(tick Tick, frame *Frame, decisions map[action
 		if s.baselineTick == 0 && frame == nil {
 			return nil, ErrRoomRecoveryPending
 		}
-		saved := checkpointSeat{ID: s.id, Principal: s.principal, ResumeHash: s.resumeHash, Linked: linked,
+		saved := checkpointSeat{ID: s.id, Principal: s.principal, ResumeHash: s.resumeHash, Linked: linked, Reconnect: s.reconnect,
 			MoveSequence: s.moveSequence, ActionSequence: s.actionSeq, InputSequence: s.stepInputs.consumed,
 			LinkVersion: s.linkVersion, LifecycleSequence: s.lifecycleSequence, Admitted: s.membershipAdmitted, Hidden: s.membershipHidden}
 		if !linked {
+			now, deadline := time.Now(), s.reconnectBy()
+			if s.reconnectExpired(tick, now) {
+				return nil, ErrRoomRecoveryPending
+			}
+			saved.ResumeDeadline = deadline.UnixNano()
+			saved.ResumeTicks = retentionTicks(deadline.Sub(now), r.config.TicksPerSecond)
 			if s.resumeBy.IsZero() {
-				if s.expires <= tick {
-					return nil, ErrRoomRecoveryPending
-				}
-				saved.ResumeTicks = s.expires - tick
-			} else {
-				remaining := time.Until(s.resumeBy)
-				if remaining <= 0 {
-					return nil, ErrRoomRecoveryPending
-				}
-				ticks := (remaining*time.Duration(r.config.TicksPerSecond) + time.Second - 1) / time.Second
-				saved.ResumeTicks = Tick(ticks)
+				saved.ResumeTicks = min(saved.ResumeTicks, s.expires-tick)
 			}
 		}
 		for index := range s.results {
@@ -392,8 +390,7 @@ func (r *Room) waitForOriginalSeat(deadline time.Time) {
 	r.waitingForResume = true
 	now := time.Now()
 	for _, seat := range r.seats {
-		remaining := time.Duration(seat.expires-r.tick) * time.Second / time.Duration(r.config.TicksPerSecond)
-		seat.resumeBy = now.Add(min(remaining, deadline.Sub(now)))
+		seat.resumeBy = now.Add(min(seat.reconnectDeadline.Sub(now), deadline.Sub(now)))
 	}
 }
 
@@ -418,18 +415,23 @@ func (r *Room) restoreCheckpointSeat(entry checkpointSeat, frame Frame) error {
 	if entry.ID == 0 || entry.ID >= r.nextActor || r.seats[entry.ID] != nil ||
 		!validAdmission(Admission{Principal: entry.Principal}) || r.identities[entry.Principal] != nil ||
 		entry.ResumeHash == [sha256.Size]byte{} || r.byToken[entry.ResumeHash] != nil ||
-		entry.LinkVersion == 0 || entry.ResumeTicks > Tick(r.config.ResumeTicks) || entry.Linked == (entry.ResumeTicks != 0) ||
+		entry.LinkVersion == 0 || !entry.Reconnect.valid() || entry.ResumeTicks > entry.Reconnect.ticks(r.config) ||
+		entry.Linked == (entry.ResumeTicks != 0) || entry.Linked == (entry.ResumeDeadline != 0) || entry.ResumeDeadline < 0 ||
 		len(entry.Results) > r.config.ResultHistorySize {
 		return errors.New("invalid authority checkpoint seat")
 	}
 	if _, found := findActor(frame.Actors, entry.ID); !found {
 		return errors.New("authority checkpoint seat has no world actor")
 	}
+	now := time.Now()
 	grace := entry.ResumeTicks
+	remaining := min(time.Unix(0, entry.ResumeDeadline).Sub(now), tickRetention(grace, r.config.TicksPerSecond))
 	if entry.Linked {
-		grace = Tick(r.config.ResumeTicks)
+		grace = entry.Reconnect.ticks(r.config)
+		remaining = entry.Reconnect.duration(r.config)
 	}
 	s := &seat{id: entry.ID, principal: entry.Principal, resumeHash: entry.ResumeHash, expires: r.tick + grace,
+		reconnect: entry.Reconnect, reconnectDeadline: now.Add(remaining),
 		resumeTogether: entry.Linked, baselineTick: r.tick, moveSequence: entry.MoveSequence, actionSeq: entry.ActionSequence,
 		stepInputs: seatInputs{consumed: entry.InputSequence, received: entry.InputSequence},
 		results:    make([]wire.ActionResult, r.config.ResultHistorySize), linkVersion: entry.LinkVersion,

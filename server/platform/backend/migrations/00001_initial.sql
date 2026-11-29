@@ -377,6 +377,7 @@ CREATE TABLE hosted_rooms (
     unlisted BOOLEAN NOT NULL,
     snapshot JSONB NOT NULL,
     checkpoint_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+    checkpoint_min_tick BIGINT NOT NULL DEFAULT 0 CHECK (checkpoint_min_tick BETWEEN 0 AND 4503599627370495),
     match_room BOOLEAN NOT NULL DEFAULT FALSE,
     recovery_ready BOOLEAN NOT NULL DEFAULT TRUE,
     recovery_claim VARCHAR(26) COLLATE "C",

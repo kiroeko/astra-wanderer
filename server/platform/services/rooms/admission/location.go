@@ -25,7 +25,7 @@ func (r Seats) Locate(ctx context.Context, room, character, account, session str
 	// is intentionally omitted even if the caller held the original grant.
 	err := r.db.QueryRowContext(ctx, `SELECT r.recovery_ready AND h.lease_until > statement_timestamp(),
 		EXISTS (SELECT 1 FROM hosted_room_checkpoints cp WHERE cp.room_id = r.id
-			AND cp.holder_incarnation = h.incarnation AND cp.recover_until > statement_timestamp()
+			AND cp.holder_incarnation = h.incarnation AND cp.tick >= r.checkpoint_min_tick AND cp.recover_until > statement_timestamp()
 			AND (NOT r.recovery_ready OR cp.recover_until >= h.lease_until + $5 * INTERVAL '1 second')
 			AND NOT EXISTS (SELECT 1 FROM room_reward_results result WHERE result.room_id = r.id
 				AND result.room_epoch = cp.room_epoch AND result.tick > cp.tick)),

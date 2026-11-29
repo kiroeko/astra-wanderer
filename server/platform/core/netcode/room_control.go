@@ -269,7 +269,8 @@ func (r *Room) Leave(ctx context.Context, principal string) error {
 }
 
 func validAdmission(admission Admission) bool {
-	return len(admission.Principal) > 0 && len(admission.Principal) <= 256 && len(admission.ActorData) <= MaxSeatDataBytes
+	return len(admission.Principal) > 0 && len(admission.Principal) <= 256 &&
+		len(admission.ActorData) <= MaxSeatDataBytes && admission.Reconnect.valid()
 }
 
 func (r *Room) reserve(admissions []Admission, ttl time.Duration, now time.Time, allowNew bool) ([]SeatReservation, error) {
@@ -369,6 +370,8 @@ func (r *Room) detachSeat(s *seat, tick Tick, departure RoomPluginDeparture) err
 		switch departure {
 		case RoomPluginResumeExpired:
 			reason = SeatResumeExpired
+		case RoomPluginResumeReleased:
+			reason = SeatResumeReleased
 		case RoomPluginWorldKick:
 			reason = SeatWorldKick
 		}

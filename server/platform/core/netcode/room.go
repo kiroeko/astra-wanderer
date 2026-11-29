@@ -113,6 +113,8 @@ type seat struct {
 	resumeHash        [sha256.Size]byte
 	peer              *peer
 	expires           Tick
+	reconnect         ReconnectRetention
+	reconnectDeadline time.Time // Original absolute deadline after link loss.
 	resumeBy          time.Time // Wall-clock deadline for the initial restored link.
 	resumeTogether    bool      // Linked at the authority checkpoint.
 	welcomed          bool
@@ -570,11 +572,7 @@ func (r *Room) detachExpired(input *TickInput) error {
 				return err
 			}
 		}
-		expired := input.Tick >= s.expires
-		if !s.resumeBy.IsZero() {
-			expired = !time.Now().Before(s.resumeBy)
-		}
-		if s.peer == nil && expired {
+		if s.peer == nil && s.reconnectExpired(input.Tick, time.Now()) {
 			if err := r.removeSeat(s, input, RoomPluginResumeExpired); err != nil {
 				return err
 			}
@@ -598,7 +596,12 @@ func (r *Room) disconnectSeat(s *seat, tick Tick, departure RoomPluginDeparture)
 	r.membershipDirty = r.membershipDirty || s.membershipAdmitted
 	s.welcomed = false
 	s.resetRecords()
-	s.expires = tick + Tick(r.config.ResumeTicks)
+	// A restored link can drop again while parked for its cohort. It has
+	// yet to receive a baseline and still owes the original wall deadline.
+	if s.resumeBy.IsZero() {
+		s.expires = tick + s.reconnect.ticks(r.config)
+		s.reconnectDeadline = time.Now().Add(s.reconnect.duration(r.config))
+	}
 	s.move = Direction{}
 	event.State = MemberReconnecting
 	return runPluginHooks(r.plugins.disconnect.after, event, tick)
@@ -626,10 +629,6 @@ func (r *Room) join(ctx context.Context, in roomInput, join *wire.Join, input *T
 					p.fail(wire.FailureCode_FAILURE_CODE_RESUME_EXPIRED)
 					return r.removeSeat(s, input, RoomPluginLeft)
 				}
-			}
-			if !time.Now().Before(s.resumeBy) {
-				p.fail(wire.FailureCode_FAILURE_CODE_RESUME_EXPIRED)
-				return r.removeSeat(s, input, RoomPluginResumeExpired)
 			}
 		}
 		hooks = &r.plugins.reconnect
@@ -665,7 +664,7 @@ func (r *Room) join(ctx context.Context, in roomInput, join *wire.Join, input *T
 			return nil
 		}
 		s = &seat{id: r.nextActor, principal: in.admission.Principal, checkpoint: in.admission.Checkpoint,
-			membershipHidden: in.admission.HideMembership}
+			membershipHidden: in.admission.HideMembership, reconnect: in.admission.Reconnect}
 	}
 	event := RoomPluginPeer{RoomMember: RoomMember{Principal: s.principal, Actor: s.id, State: MemberConnected}, Tick: input.Tick, Resuming: resuming}
 	decision, err := r.allowJoin(event)
@@ -675,6 +674,10 @@ func (r *Room) join(ctx context.Context, in roomInput, join *wire.Join, input *T
 	if !decision.Allow {
 		p.failWithReason(wire.FailureCode_FAILURE_CODE_JOIN_REJECTED, decision.Reason)
 		return nil
+	}
+	if resuming && s.peer == nil && s.reconnectExpired(input.Tick, time.Now()) {
+		p.fail(wire.FailureCode_FAILURE_CODE_RESUME_EXPIRED)
+		return r.removeSeat(s, input, RoomPluginResumeExpired)
 	}
 	if resuming && s.peer != nil {
 		// A valid reconnect credential takes ownership even if the old link
@@ -699,6 +702,7 @@ func (r *Room) join(ctx context.Context, in roomInput, join *wire.Join, input *T
 		input.Seats = append(input.Seats, SeatChange{Actor: s.id, Join: true, Initial: in.admission.ActorData})
 	} else {
 		copy(s.token[:], join.ResumeToken)
+		s.reconnectDeadline = time.Time{}
 		if !r.waitingForResume {
 			s.resumeBy = time.Time{}
 		}

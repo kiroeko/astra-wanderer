@@ -62,11 +62,15 @@ type recoveryDirectoryFixture struct {
 	wires            map[*Rooms]*lateRoomWire
 }
 
-func prepareRecoveryDirectory(t *testing.T, ctx context.Context, commit func(context.Context, *Store, netcode.RoomEvents) error) recoveryDirectoryFixture {
+func prepareRecoveryDirectory(t *testing.T, ctx context.Context, commit func(context.Context, *Store, netcode.RoomEvents) error,
+	policy ...netcode.ReconnectRetention) recoveryDirectoryFixture {
 	t.Helper()
 	store := testPostgresStore(t)
 	mode := Mode{Key: "recovery", Options: netcode.RoomOptions{Ruleset: "recovery/v1", Config: netcode.DefaultRoomConfig(),
 		Recovery: &netcode.RoomRecovery{}, NewWorld: func([]byte) (netcode.World, error) { return &recoveryTestWorld{}, nil }}}
+	if len(policy) == 1 {
+		mode.ReconnectRetention = func(Character) netcode.ReconnectRetention { return policy[0] }
+	}
 	if commit != nil {
 		mode.Options.CommitEvents = func(ctx context.Context, batch netcode.RoomEvents) error { return commit(ctx, store, batch) }
 	}

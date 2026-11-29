@@ -49,6 +49,7 @@ const (
 	RoomPluginResumeExpired
 	RoomPluginRoomClosed
 	RoomPluginWorldKick
+	RoomPluginResumeReleased
 )
 
 type RoomPluginPeer struct {
