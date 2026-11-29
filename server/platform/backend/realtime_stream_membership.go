@@ -6,6 +6,8 @@ import (
 	"database/sql"
 	"errors"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/realtime/streams"
 )
 
 type streamResume struct {
@@ -47,7 +49,7 @@ func (s *Store) joinRealtimeStream(ctx context.Context, stream string, user Iden
 		if !allowed {
 			return streamSession{}, ErrForbidden
 		}
-		result := streamSession{lease: streamLeaseKey{stream, user.SessionID, rand.Text()}, after: head.reliable, latest: head.latest}
+		result := streamSession{lease: streamLeaseKey{stream, user.SessionID, rand.Text()}, after: head.Reliable, latest: head.Latest}
 		var alreadyActive bool
 		var active int
 		if err := tx.QueryRowContext(ctx, `SELECT count(*), COALESCE(bool_or(p.session_id = $2), false)`+liveStreamMembers,
@@ -64,9 +66,9 @@ func (s *Store) joinRealtimeStream(ctx context.Context, stream string, user Iden
 			return streamSession{}, err
 		}
 		if IsMissing(err) {
-			result.presence, joined = rand.Text(), head.reliable
+			result.presence, joined = rand.Text(), head.Reliable
 		}
-		if cursor.presence == result.presence && cursor.after >= joined && cursor.after <= head.reliable {
+		if cursor.presence == result.presence && cursor.after >= joined && cursor.after <= head.Reliable {
 			result.after, result.resumed = cursor.after, true
 		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO realtime_stream_members AS p
@@ -132,17 +134,15 @@ func (s *Store) changeRealtimeStreamMembership(ctx context.Context, stream, pres
 }
 
 func (s *Store) pruneRealtimeStreams(ctx context.Context) error {
-	_, streams := s.db.ExecContext(ctx, `DELETE FROM realtime_streams WHERE id IN (
+	_, expired := s.db.ExecContext(ctx, `DELETE FROM realtime_streams WHERE id IN (
 		SELECT id FROM realtime_streams WHERE expires_at <= statement_timestamp() ORDER BY expires_at LIMIT 64 FOR UPDATE SKIP LOCKED)`)
 	_, members := s.db.ExecContext(ctx, `DELETE FROM realtime_stream_members WHERE presence_id IN (
 		SELECT presence_id FROM realtime_stream_members WHERE expires_at <= statement_timestamp()
 		ORDER BY expires_at LIMIT 1024 FOR UPDATE SKIP LOCKED)`)
-	_, messages := s.db.ExecContext(ctx, `DELETE FROM realtime_stream_messages WHERE (stream_id, reliable, sequence) IN (
-		SELECT stream_id, reliable, sequence FROM realtime_stream_messages WHERE expires_at <= statement_timestamp()
-		ORDER BY expires_at LIMIT 4096 FOR UPDATE SKIP LOCKED)`)
+	messages := streams.PruneMessages(ctx, s.db)
 	_, topics := s.db.ExecContext(ctx, `DELETE FROM live_topics WHERE topic IN (
 		SELECT live.topic FROM live_topics live WHERE live.topic LIKE 'stream:%' AND NOT EXISTS (
 			SELECT 1 FROM realtime_streams s WHERE s.id = substring(live.topic FROM 8))
 		ORDER BY live.topic LIMIT 1024 FOR UPDATE SKIP LOCKED)`)
-	return errors.Join(streams, members, messages, topics)
+	return errors.Join(expired, members, messages, topics)
 }

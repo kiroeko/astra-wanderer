@@ -10,9 +10,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/credentials"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/gameaccess"
 )
 
 var errPlatformUnavailable = errors.New("platform verification unavailable")
@@ -218,7 +218,7 @@ func unlinkPlatformInTx(ctx context.Context, tx *sql.Tx, account, provider, expe
 	if _, err := tx.ExecContext(ctx, `DELETE FROM platform_identities WHERE provider_key = $1 AND account_id = $2`, provider, account); err != nil {
 		return 0, err
 	}
-	return revokeGameSessions(ctx, tx, account, provider)
+	return gameaccess.RevokeProviderGameSessionsTx(ctx, tx, account, provider)
 }
 
 func (a *API) changeOwnPlatform(r *http.Request, user Identity, change func(*sql.Tx) error) error {
@@ -328,12 +328,7 @@ func (s *Store) redeemPlatformPurchase(ctx context.Context, config PlatformConfi
 			out.Gold, out.Item.Key, out.Item.Quantity, purchase.Amount, purchase.Currency, identity.ProviderOwnerHash(purchase.ExternalAccountID)); err != nil {
 			return PlatformReceipt{}, DuplicateRecord(err)
 		}
-		if out.Item.Quantity > 0 {
-			if err := assets.AddItem(ctx, tx, character, out.Item); err != nil {
-				return PlatformReceipt{}, err
-			}
-		}
-		_, err = applyWalletAndRecord(ctx, tx, character, "purchase", out.Provider+"/"+out.Order, goldWalletDelta(out.Gold), out.Item)
+		err = creditReward(ctx, tx, character, "purchase", out.Provider+"/"+out.Order, goldWalletDelta(out.Gold), out.Item)
 		return out, err
 	})
 }

@@ -61,7 +61,12 @@ func rankWindowHook(window *uint64) string {
 
 func runRankPageREST[O any](a *API, r *http.Request, user Identity, id string, scope RankScopeHookInput,
 	cursor string, limit int, execute func(context.Context, PageHookInput) (O, error)) (O, error) {
-	return runGameREST(a, r, user, id, RankPageHookInput{scope, PageHookInput{Cursor: cursor, Limit: limit}},
+	return runRankPageOperation(a, r.Context(), gameOperationCaller(user), id, scope, cursor, limit, execute)
+}
+
+func runRankPageOperation[O any](a *API, ctx context.Context, caller OperationCaller, id string, scope RankScopeHookInput,
+	cursor string, limit int, execute func(context.Context, PageHookInput) (O, error)) (O, error) {
+	return runRESTOperation(a, ctx, id, &caller, RankPageHookInput{scope, PageHookInput{Cursor: cursor, Limit: limit}},
 		func(ctx context.Context, projected RankPageHookInput) (O, error) {
 			if projected.RankScopeHookInput != scope {
 				var zero O
@@ -73,7 +78,12 @@ func runRankPageREST[O any](a *API, r *http.Request, user Identity, id string, s
 
 func runRankLookupREST[O any](a *API, r *http.Request, user Identity, id string, scope RankScopeHookInput,
 	characters []string, execute func(context.Context, []string) (O, error)) (O, error) {
-	return runGameREST(a, r, user, id, RankLookupHookInput{scope, characters},
+	return runRankLookupOperation(a, r.Context(), gameOperationCaller(user), id, scope, characters, execute)
+}
+
+func runRankLookupOperation[O any](a *API, ctx context.Context, caller OperationCaller, id string, scope RankScopeHookInput,
+	characters []string, execute func(context.Context, []string) (O, error)) (O, error) {
+	return runRESTOperation(a, ctx, id, &caller, RankLookupHookInput{scope, characters},
 		func(ctx context.Context, projected RankLookupHookInput) (O, error) {
 			if projected.RankScopeHookInput != scope {
 				var zero O

@@ -58,7 +58,7 @@ Astra 以 PvE 协作为主，PvP 属于次要玩法。联机优先保障操作�
 | `wire` | 0 | Protobuf，Go 代码由 v1 协议生成 |
 | 合计 | 8,572 | |
 
-可用 `go -C server/platform build ./core/... ./services/...` 单独构建核心层与通用服务。依赖检查也会读取当前系统未编译的 Go 文件。核心只能引用核心包。通用服务可以引用核心或其他通用服务。平台 HTTP 和事务装配可以引用这两层。[包依赖检查](../../server/platform/core/architecture_test.go) · [原生装配入口](../../server/bridge/CMakeLists.txt)
+可用 `go -C server/platform build ./core/... ./services/...` 单独构建核心层与通用服务。依赖检查也会读取当前系统未编译的 Go 文件。用例依赖所需的领域能力，HTTP 入口依赖用例。完整装配层可以接入这些包并提供主服的授权、运行钩子和观测。[包依赖检查](../../server/platform/core/architecture_test.go) · [原生装配入口](../../server/bridge/CMakeLists.txt)
 
 从 `server/platform/core/gns/bridge` 可构建独立传输库，从 `server/bridge` 可构建 Windows 与 Linux 的 GNS 和模拟组合桥。两个平台共享 Go 房间逻辑、C++ 规则和 v1 ABI，各自使用系统的动态库调用。Linux 的正式房间与匹配进程已用真实 PostgreSQL、Redis 和证书认证的 UDP 客户端验证入房、双人快照与停机。[原生联机测试](../../server/game/native/backend_udp_test.go) · [构建](README.md#linux-x64-构建)
 
@@ -74,8 +74,10 @@ server/
       hostlifecycle/ hoststats/ outbox/ livebus/
     services/
       rooms/ identity/ community/
-      competition/ economy/ liveops/ worlds/
-    backend/  # HTTP 路由、跨域事务装配及待迁移的领域实现
+      competition/ economy/ liveops/ realtime/ worlds/
+    application/  # 可独立调用的领域用例
+    httpapi/      # 可独立挂载的 HTTP 入口
+    backend/      # 完整 API 装配、跨域协调与其余平台入口
   game/
     catalog/ combat/ exploration/ farm/ native/
   cmd/astra/
@@ -85,12 +87,16 @@ server/
 | --- | --- |
 | `platform/core` | 权威循环、连接与传输、宿主控制、可靠投递机制。处理 Actor、tick、载荷和交付承诺。 |
 | `platform/services` | 可复用领域能力。身份负责登录与凭据，房间服务负责目录与席位，世界存储负责持久文档及修订，竞赛负责周期和成绩，经济负责钱包与账本，社区和运营各自负责其数据与权限。 |
+| `platform/application`、`platform/httpapi` | 应用用例与请求适配。通用分数榜的玩家查询和运营管理均可通过标准 HTTP 路由单独装配。 |
+| `platform/backend` | 完整平台 API 的装配。为已拆出的入口接入统一的鉴权、限时、审计与操作钩子，协调跨域事务。 |
 | `server/game` | Astra 的创角模板、状态格式、技能与掉落规则、房间内容和游戏表。自行选择使用哪些平台能力。 |
 | `cmd/astra` | 从启动 JSON 装配共享依赖、平台服务与游戏目录，选择节点角色，管理运行与关闭。 |
 
-Go 依赖由玩法指向平台服务和核心，由平台服务指向核心。引擎调用游戏逻辑时使用核心定义的世界契约。领域间共享事务时由协调者显式调用各自的入口。例子是提交比赛结果后通过竞赛入口记分，通过经济入口持久化发奖义务。平台装配层统一处理 HTTP、授权和需要一起提交的跨域操作。[世界契约](../../server/platform/core/netcode/world.go) · [跨域奖励事务](../../server/platform/backend/economy.go)
+农场和远征各自定义规则，并通过核心的世界契约使用同一个房间引擎。跨项目复用还要验收模块能否单独运行。通用分数榜的验收用标准路由装配 PostgreSQL 榜单存储和身份校验，已有平台 v1 表由启动前的迁移提供。模式胜场榜使用完整服务的模式目录。[世界契约](../../server/platform/core/netcode/world.go) · [独立挂载回归](../../server/platform/backend/scoreboard_standalone_postgres_test.go) · [独立装配](LEADERBOARDS.md#独立装配)
 
-玩法按操作取得房间能力。机关使用带访客和编辑权限校验的世界写入口，农场使用公共房间成员存档入口。过图通过路由与交接接口提交目的地，拾取和采集通过探索席位校验当前权限。战果后台使用结果来源、回执事务和房间通知函数。启动入口将这些能力接到同一个房间实现，调用依然在本地进行。[玩法依赖](../../server/game/service.go) · [服务端装配](../../server/cmd/astra/main.go)
+跨域事务由协调者开启，并调用各领域接受现有 `*sql.Tx` 的入口。房间战果先持久登记意图，再由交付进程在一次事务提交成绩、余额、背包、账本和回执。通用分数榜也提供可参与同一事务的受信记分入口。[跨域奖励事务](../../server/platform/backend/economy.go) · [记分事务](../../server/platform/services/competition/scoreboards/mutations.go)
+
+玩法按操作取得房间能力。机关使用带访客和编辑权限校验的世界写入口，农场使用公共房间成员存档入口。过图通过路由与交接接口提交目的地。拾取和采集通过公共或私人房间的角色加锁入口取得已授权的角色。持久战果由结算入口校验权威并锁世界，玩法回调负责写结果，房间目录在原事务推进恢复边界和有序回执。[玩法依赖](../../server/game/service.go) · [结算入口](../../server/platform/services/rooms/directory/result_authority.go) · [服务端装配](../../server/cmd/astra/main.go)
 
 ### 持久数据的写入归属
 
@@ -99,7 +105,10 @@ Go 依赖由玩法指向平台服务和核心，由平台服务指向核心。�
 | 好友、申请与拉黑 | `services/community/relationships`，包含列表、分页、私有备注和账号清理 | 按账号顺序加锁，在同一事务提交收件箱、聊天和在线状态的影响。 |
 | 订阅协议、付款与权益 | `services/economy/subscriptions`，包含回执、状态推进、刷新和渠道对账 | 调用渠道验单与查询，装配玩家授权、运营审计和后台任务。 |
 | 角色实例、存档与版本 | `services/identity/characters`，包含创建、实例查询、修订写入、导入和删除 | 在事务中读取角色，计算成长和拾取的存档变更，再提交角色存档与游戏回执。 |
-| 库存、钱包和账本 | `services/economy/assets` | 由玩法决定消耗或奖励，调用资产入口执行余额变更与流水记录。 |
+| 库存、钱包和账本 | `services/economy/assets` | 角色加锁后调用 `CreditItem` 或 `CreditReward`，在同一事务执行库存、余额和流水变更。交易调用 `ExchangeItem`。 |
+| 通用榜单及记分回执 | `services/competition/scoreboards` | 受信玩法提交成绩。运营用例通过权限和审计事务管理榜单。 |
+| 游戏访问撤销 | `services/identity/gameaccess`、`services/rooms/admission` | 各自撤销会话、供应商授权或私人访客，并在同一事务登记宿主可消费的变更游标。 |
+| 实时发布 | `services/community/chat`、`services/realtime/streams` | 聊天在分配消息 ID 前锁频道。实时流锁定流并分配序号、写入消息后推进订阅版本。各自的发布入口负责同一事务内的顺序。 |
 | 世界存档 `world_states` | `services/worlds`，包含创建、读取校验、修订写入及按所有者清理 | 调用方校验在线成员、可结算的房间代次或账号生命周期权限，并在同一事务提交玩法回执、奖励和存档。 |
 | 房间目录、宿主租约与恢复检查点 | `services/rooms/directory`，包含检查点归属、恢复接管、发布和结果保留 | 准入包调用目录入口完成席位变更所需的检查点更新。宿主装配运行时，按恢复流程校验并发布。 |
 | 匹配票据、票据成员与队列位置 | `services/rooms/matchmaking`，包含确认、重新排队、组队变更和账号清退的票据规则 | 账号与队伍流程在现有事务和锁顺序内调用匹配入口，再处理本领域的数据及通知。 |
@@ -114,10 +123,11 @@ Go 依赖由玩法指向平台服务和核心，由平台服务指向核心。�
 | --- | --- | --- | --- |
 | 在线公共存档，例如农场 | 房间服务确认本地连接、房间权威、当前账号代次、有效游戏会话和公共席位。同账号的合法登录可以操作未绑定特定登录的公共席位。 | 房间 → 账号 → 会话 → 角色 → 集群席位 → 世界。收获沿用已锁定的角色写余额和账本。 | 世界修订、玩法回执、物品和账本一起提交。相同请求键与内容取回原回执。 |
 | 在线个人世界编辑 | 房间服务确认本地连接、房间权威和有效游戏会话，再校验当前个人访问及编辑权。 | 房间 → 账号 → 会话 → 世界 → 个人成员记录。 | 机关状态与回执一起提交。同键重试仍检查成员和编辑权限。 |
+| 个人房角色写入 | 房间服务校验当前房间、登录和访客成员资格后加锁角色。 | 房间 → 账号 → 会话 → 世界 → 个人成员记录 → 角色。 | 拾取、采集等规则在玩法事务内提交资产和回执。 |
 | 需要房间权威证明的远征结算 | 投递进程校验当前宿主代次，或校验退役记录允许提交的房间、epoch 和 tick。 | 活跃来源按宿主 → 房间 → 世界加锁。退役来源在世界锁下读取退役记录。每批按角色 ID 顺序锁定未进入账号删除流程的掉落收件者。 | 遭遇完成收据、世界投影、掉落与有序结果回执一起提交。一次锁等待超过 250 ms 会中止本次事务，由持久日志重试。同一结果沿用原编号。 |
 | 账号清理 | 清理 worker 认领持久删除请求，先释放房间权威和席位，再开启清理事务。 | 锁定删除请求和匹配活动，按既有顺序锁定相关赛事、待删账号、所属角色。访客农地按世界 ID 加锁后修订，所属世界按账号清理。 | 平台和玩法清理、删除完成回执一起提交。失败后请求仍待处理，可在认领期限后由其他节点继续。 |
 
-新增同时变更世界和资产的操作时，由操作的协调方开启事务并校验授权，再调用各数据所有方。验收应在已经写入回执或资产之后让最后一项持久写入失败，核对旧修订、余额和回执都回滚，再用原请求键成功提交一次。玩法持有共享数据库连接以写入自有表和协调事务，角色、资产与世界的变更走各自的所有者入口。[在线授权与提交](../../server/platform/backend/world_mutation.go) · [战果投递](../../server/game/expedition_settlement.go) · [账号清理 worker](../../server/platform/backend/account_deletion_worker.go) · [故障验收](../../server/platform/backend/world_mutation_postgres_test.go)
+新增同时变更世界和资产的操作时，由操作的协调方开启事务并校验授权，再调用各数据所有方。同键同参取原回执，同键异参返回冲突。农场和机关的作用域是世界与角色，分别核对动作与地块、地图与机关。成长的作用域是账号，核对操作、发起角色和参数。验收在已写回执或资产后令最后一项写入失败，核对修订、余额和回执回滚，并用原键重试一次。角色、资产与世界的变更走各自的所有者入口。[在线授权与提交](../../server/platform/backend/world_mutation.go) · [战果投递](../../server/game/expedition_settlement.go) · [农场与机关回归](../../server/game/action_receipts_postgres_test.go) · [成长回归](../../server/game/growth_postgres_test.go)
 
 数据库提交后，在线写入将完整修订交给房间，模拟在后续 tick 生效。维护 worker 每 2 秒为有连接的持久房间补读 PostgreSQL，每轮有 1 秒的执行预算。房间只应用较新的修订，数据库读取在房间 tick 之外。房间发布前也会复核存档，以读到建房期间刚提交的结算。[投影与补读](../../server/platform/backend/world_store.go) · [延迟和读量测量](LOAD_PROFILE.md#世界存档投影)
 

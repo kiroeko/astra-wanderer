@@ -28,18 +28,15 @@ func TestPostgresPersonalActionFencesCancelledAndRevokedSeats(t *testing.T) {
 		}
 		return account
 	}
-	owner, visitor := newAccount(), newAccount()
-	character, err := store.CreateCharacter(ctx, visitor.ID, "Explorer", "vanguard", []byte(`{"level":1}`))
-	if err != nil {
-		t.Fatal(err)
-	}
+	owner := newAccount()
+	visitor, character := roomTestPlayer(t, ctx, store)
 	const mode = "expedition"
 	world, err := store.openPersonalWorld(ctx, owner.ID, mode)
 	if err != nil {
 		t.Fatal(err)
 	}
 	room, host, generation := rand.Text(), rand.Text(), rand.Text()
-	caller := Identity{Account: visitor, SessionID: rand.Text()}
+	caller := Identity{Account: visitor.Account, SessionID: visitor.SessionID}
 	exec(`INSERT INTO room_hosts(id,incarnation,api_origin,udp_endpoint,direct_ip,lease_until)
 		VALUES($1,$2,'http://127.0.0.1:7080','127.0.0.1:7000',true,clock_timestamp()+interval '1 minute')`, host, generation)
 	exec(`INSERT INTO hosted_rooms(id,host_id,owner_id,mode_key,world_id,unlisted,snapshot)
@@ -52,13 +49,14 @@ func TestPostgresPersonalActionFencesCancelledAndRevokedSeats(t *testing.T) {
 	directory := &roomDirectory{node: node, incarnation: generation}
 	deadline := time.Now().Add(time.Minute)
 	directory.deadline.Store(&deadline)
-	rooms := &Rooms{store: store, node: node, directory: directory}
+	rooms := &Rooms{store: store, node: node, directory: directory, placements: map[string]placement{character.ID: {account: visitor.ID}}}
 	member := MemberRoom{Room: roomdirectory.RoomView{
 		ID: room, WorldID: world.ID, CreateRoom: roomdirectory.CreateRoom{Mode: mode, Personal: true},
 	}}
 	fence := func(identity Identity) error {
 		_, err := InTx(ctx, store, func(tx *sql.Tx) (struct{}, error) {
-			return struct{}{}, rooms.FencePersonalAction(ctx, tx, member, identity, character.ID)
+			_, err := rooms.LockPersonalMemberCharacter(ctx, tx, member, identity, character.ID)
+			return struct{}{}, err
 		})
 		return err
 	}
@@ -91,7 +89,7 @@ func TestPostgresPersonalActionFencesCancelledAndRevokedSeats(t *testing.T) {
 	check(nil, true)
 	foreignSession := caller
 	foreignSession.SessionID = rand.Text()
-	if err := fence(foreignSession); !errors.Is(err, ErrForbidden) {
+	if err := fence(foreignSession); !errors.Is(err, ErrUnauthorized) {
 		t.Fatalf("different session was allowed to settle this visit: %v", err)
 	}
 
@@ -104,6 +102,10 @@ func TestPostgresPersonalActionFencesCancelledAndRevokedSeats(t *testing.T) {
 	check(ErrForbidden, false)
 
 	exec(`INSERT INTO personal_world_visitors(world_id,account_id,can_edit) VALUES($1,$2,false)`, world.ID, visitor.ID)
+	exec(`UPDATE auth_sessions SET room_access_revoked=TRUE WHERE id=$1`, caller.SessionID)
+	if err := fence(caller); !errors.Is(err, ErrUnauthorized) {
+		t.Fatalf("action accepted after the existing visit's login was revoked: %v", err)
+	}
 	exec(`UPDATE room_hosts SET lease_until=clock_timestamp()-interval '1 second' WHERE id=$1`, host)
 	if err := fence(caller); !errors.Is(err, roomdirectory.ErrUnavailable) {
 		t.Fatalf("locally active host with an expired database lease passed the fence: %v", err)

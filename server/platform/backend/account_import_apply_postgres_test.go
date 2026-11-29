@@ -75,16 +75,14 @@ func TestPostgresAccountImportRestoresOwnedStateAndLedger(t *testing.T) {
 	sourceSlot := putSlot(source, 0, `null`)
 	_, err := InTx(ctx, store, func(tx *sql.Tx) (struct{}, error) {
 		for _, character := range []string{match.ID, sourceMatch.ID} {
-			for _, stack := range []ItemStack{{Key: "increase", Quantity: 7}, {Key: "remove", Quantity: 4}} {
-				if err := assets.AddItem(ctx, tx, character, stack); err != nil {
-					return struct{}{}, err
-				}
+			if _, err := tx.ExecContext(ctx, `INSERT INTO item_stacks (character_id, item_key, quantity) VALUES ($1, 'remove', 4)`, character); err != nil {
+				return struct{}{}, err
 			}
 			balances := WalletAmounts{GoldCurrency: 70, "shard": 4}
 			if character == match.ID {
 				balances["expired"] = 11
 			}
-			if _, err := applyWalletAndRecord(ctx, tx, character, "fixture", "starting-balances",
+			if err := creditReward(ctx, tx, character, "fixture", "starting-balances",
 				balances, ItemStack{Key: "increase", Quantity: 7}); err != nil {
 				return struct{}{}, err
 			}

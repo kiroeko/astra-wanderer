@@ -5,12 +5,21 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/staff"
 )
 
 func (a *API) operatorSession(pattern string, handler accountEndpoint) {
-	a.protectScope(pattern, "operator", func(w http.ResponseWriter, r *http.Request, user Identity) error {
+	a.mux.Handle(pattern, a.operatorSessionHandler(pattern, handler))
+}
+
+func (a *API) operatorSessionHandler(pattern string, handler accountEndpoint) http.Handler {
+	return a.endpointHandler(pattern, 5*time.Second, func(w http.ResponseWriter, r *http.Request) error {
+		user, err := a.authenticate(r, "operator")
+		if err != nil {
+			return err
+		}
 		if roleLevel(user.Role) < roleLevel(Moderator) {
 			return ErrForbidden
 		}
@@ -19,10 +28,14 @@ func (a *API) operatorSession(pattern string, handler accountEndpoint) {
 }
 
 func (a *API) operator(pattern, permission string, handler accountEndpoint) {
+	a.mux.Handle(pattern, a.operatorHandler(pattern, permission, handler))
+}
+
+func (a *API) operatorHandler(pattern, permission string, handler accountEndpoint) http.Handler {
 	if !staff.KnownPermission(permission) {
 		panic("unknown operator permission: " + permission)
 	}
-	a.operatorSession(pattern, func(w http.ResponseWriter, r *http.Request, user Identity) error {
+	return a.operatorSessionHandler(pattern, func(w http.ResponseWriter, r *http.Request, user Identity) error {
 		if err := a.authorizeOperator(r.Context(), user, permission); err != nil {
 			return err
 		}

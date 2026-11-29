@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	scoreboardhttp "github.com/kiroeko/astra-wanderer/server/platform/httpapi/scoreboards"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoreboards"
 )
 
@@ -91,19 +92,19 @@ func TestPostgresOperatorScoreboardCorrections(t *testing.T) {
 	if err := store.Scoreboards.RegisterResetListener(ctx, board.ID, "operator-rank-test"); err != nil {
 		t.Fatal(err)
 	}
-	var page operatorScoreboardPage
+	var page scoreboardhttp.OperatorPage
 	check(request(second, reader, "GET", base+"/"+key+"?window=1&limit=1", "", ""), 200, &page)
 	if len(page.Entries) != 1 || page.Next == "" || page.Entries[0].Character != leader || page.Entries[0].Revision == "" {
 		t.Fatalf("first operator page: %+v", page)
 	}
-	var secondPage operatorScoreboardPage
+	var secondPage scoreboardhttp.OperatorPage
 	check(request(second, reader, "GET", base+"/"+key+"?after="+url.QueryEscape(page.Next), "", ""), 200, &secondPage)
 	if len(secondPage.Entries) != 1 || secondPage.Entries[0].Character != runner || secondPage.Entries[0].Rank != 2 || secondPage.Next != "" {
 		t.Fatalf("second operator page: %+v", secondPage)
 	}
-	entry := func(id string, window uint64) operatorScoreboardEntry {
+	entry := func(id string, window uint64) scoreboardhttp.OperatorEntry {
 		t.Helper()
-		var detail operatorScoreboardPage
+		var detail scoreboardhttp.OperatorPage
 		path := fmt.Sprintf("%s/%s?window=%d&character_id=%s", base, key, window, id)
 		check(request(second, reader, "GET", path, "", ""), 200, &detail)
 		if len(detail.Entries) != 1 || detail.Entries[0].Character != id {
@@ -133,7 +134,7 @@ func TestPostgresOperatorScoreboardCorrections(t *testing.T) {
 	}
 	remove := fmt.Sprintf(`{"window_id":1,"revision":%q,"reason":"Remove invalid result"}`, corrected.Revision)
 	check(request(first, admin, "DELETE", path, "remove-entry", remove), 204, nil)
-	var missing operatorScoreboardPage
+	var missing scoreboardhttp.OperatorPage
 	check(request(second, reader, "GET", base+"/"+key+"?character_id="+runner, "", ""), 200, &missing)
 	if missing.Board.ID != board.ID || missing.Window.ID != 1 || missing.Entries == nil || len(missing.Entries) != 0 {
 		t.Fatalf("lookup for hidden entry: %+v", missing)

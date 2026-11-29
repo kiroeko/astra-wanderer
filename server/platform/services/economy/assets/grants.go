@@ -94,12 +94,7 @@ func PostGrant(ctx context.Context, tx *sql.Tx, character, primaryCurrency, oper
 	if err != nil {
 		return GrantReceipt{}, false, err
 	}
-	if input.Item.Quantity > 0 {
-		if err := AddItem(ctx, tx, character, input.Item); err != nil {
-			return GrantReceipt{}, false, err
-		}
-	}
-	if _, err := Apply(ctx, tx, character, primaryCurrency, "grant", id, input.Currencies, input.Item); err != nil {
+	if err := CreditReward(ctx, tx, character, primaryCurrency, "grant", id, input.Currencies, input.Item); err != nil {
 		return GrantReceipt{}, false, err
 	}
 	return receipt, true, nil

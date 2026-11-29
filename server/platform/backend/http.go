@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -18,6 +17,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/core/hoststats"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/outbox"
+	"github.com/kiroeko/astra-wanderer/server/platform/httpapi/httpjson"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/community/guilds"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/community/inbox"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoreboards"
@@ -248,6 +248,7 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 	api.registerPartyRoutes()
 	api.registerEconomyRoutes()
 	api.registerSocialRoutes()
+	api.registerScoreboardRoutes()
 	api.registerLeaderboardRoutes()
 	api.registerAdminRoutes()
 	api.registerHostRoutes()
@@ -354,13 +355,17 @@ func (a *API) handle(pattern string, handler httpEndpoint) {
 }
 
 func (a *API) handleWithin(pattern string, timeout time.Duration, handler httpEndpoint) {
-	a.mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+	a.mux.Handle(pattern, a.endpointHandler(pattern, timeout, handler))
+}
+
+func (a *API) endpointHandler(pattern string, timeout time.Duration, handler httpEndpoint) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), timeout)
 		defer cancel()
 		if err := handler(w, r.WithContext(ctx)); err != nil {
 			a.writeError(w, pattern, err)
 		}
-	})
+	}
 }
 
 func (a *API) Protect(pattern string, handler PlayerHandler) {
@@ -610,24 +615,17 @@ func (a *API) registerRoomRoutes() {
 	})
 }
 
-const maxJSONBodyBytes = 32 << 10
+const maxJSONBodyBytes = httpjson.MaxBodyBytes
 
 func ReadJSON(w http.ResponseWriter, r *http.Request, output any) error {
-	decoder := json.NewDecoder(limitHTTPRequestBody(w, r, maxJSONBodyBytes))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(output); err != nil {
-		return ErrInvalid
-	}
-	if err := decoder.Decode(new(any)); err != io.EOF {
+	if err := httpjson.Read(w, r, output); err != nil {
 		return ErrInvalid
 	}
 	return nil
 }
 
 func writeJSON(w http.ResponseWriter, status int, body any) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(status)
-	json.NewEncoder(w).Encode(body)
+	httpjson.Write(w, status, body)
 }
 
 var errRateLimited = errors.New("request limit reached")
@@ -636,7 +634,7 @@ func (a *API) writeError(w http.ResponseWriter, pattern string, err error) {
 	status, code := http.StatusInternalServerError, "internal"
 	var appError *HTTPError
 	switch {
-	case errors.Is(err, ErrInvalid), errors.Is(err, staff.ErrInvalid), errors.Is(err, tournaments.ErrInvalid), errors.Is(err, identity.ErrInvalidPassword), errors.Is(err, scoreboards.ErrInvalid), errors.Is(err, configs.ErrInvalid), errors.Is(err, guilds.ErrInvalid), errors.Is(err, inbox.ErrInvalid), errors.Is(err, netcode.ErrInvalidAdmission):
+	case errors.Is(err, ErrInvalid), errors.Is(err, httpjson.ErrInvalid), errors.Is(err, staff.ErrInvalid), errors.Is(err, tournaments.ErrInvalid), errors.Is(err, identity.ErrInvalidPassword), errors.Is(err, scoreboards.ErrInvalid), errors.Is(err, configs.ErrInvalid), errors.Is(err, guilds.ErrInvalid), errors.Is(err, inbox.ErrInvalid), errors.Is(err, netcode.ErrInvalidAdmission):
 		status, code = http.StatusBadRequest, "invalid"
 	case errors.Is(err, ErrUnauthorized):
 		status, code = http.StatusUnauthorized, "unauthorized"

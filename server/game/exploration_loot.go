@@ -286,9 +286,7 @@ func (s *Service) lockLootMember(ctx context.Context, tx *sql.Tx, place lootLoca
 		if s.Exploration == nil || place.member.Room.WorldID != place.worldID {
 			return backend.Character{}, backend.ErrForbidden
 		}
-		if err := s.Exploration.FencePersonalAction(ctx, tx, place.member, caller, character); err != nil {
-			return backend.Character{}, err
-		}
+		return s.Exploration.LockPersonalMemberCharacter(ctx, tx, place.member, caller, character)
 	} else if s.Exploration != nil {
 		return s.Exploration.LockPublicMemberCharacter(ctx, tx, place.member, caller, character)
 	}
@@ -349,10 +347,7 @@ func awardExplorationItem(ctx context.Context, tx *sql.Tx, character backend.Cha
 			return ExplorationProgress{}, err
 		}
 	}
-	if err := assets.AddItem(ctx, tx, character.ID, loot.Item); err != nil {
-		return ExplorationProgress{}, err
-	}
-	return progress, assets.RecordItemChange(ctx, tx, character.ID, source, loot.ID, loot.Item)
+	return progress, assets.CreditItem(ctx, tx, character.ID, source, loot.ID, loot.Item)
 }
 
 func awardExplorationExperience(ctx context.Context, tx *sql.Tx, character backend.Character, experience int64,

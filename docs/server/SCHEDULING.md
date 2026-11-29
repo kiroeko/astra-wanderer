@@ -23,7 +23,7 @@ go -C server list -deps ./cmd/astra
 
 Go 包的依赖方向与运行时的数据流可以相反。林地房间先调用玩法的 `World.Step`，玩法将本 tick 的权威结果交回房间。需要持久承诺的事件通过 `RoomOptions.CommitEvents` 进入玩法登记的处理器。通用房间、outbox、GNS 和平台 PostgreSQL 组件各自有清晰的接入点。[启动与目录](README.md) · [持久化协议](DATA.md)
 
-以演练奖励为例，玩法决定哪些击倒算胜利、给谁发奖、是否记胜场、发什么通知。它直接把这些值传给平台的 Go 方法。平台先登记结果，再分别提交计分与资产交付。钱包余额、流水和奖励收据在同一笔事务提交，重复交付只会入账一次。胜利条件由玩法维护，资产交付由平台维护。[演练规则](../../server/game/arena_rewards.go) · [平台结算](../../server/platform/backend/economy.go)
+以演练奖励为例，玩法决定哪些击倒算胜利、给谁发奖、是否记胜场、发什么通知。它直接把这些值传给平台的 Go 方法。平台先持久登记意图，后台再在一笔事务中提交适用计分、余额、背包、流水和奖励回执。重复交付沿用已提交记录。[演练规则](../../server/game/arena_rewards.go) · [平台结算](../../server/platform/backend/economy.go)
 
 ## 宿主租约与后台任务
 

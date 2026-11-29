@@ -291,7 +291,7 @@ func (plan multiUpdatePlan) apply(ctx context.Context, tx *sql.Tx) (MultiUpdateR
 	}
 	result.Wallets = make([]WalletChange, 0, len(request.Wallets))
 	for _, character := range plan.characters {
-		changes, err := applyWalletAndRecord(ctx, tx, character, multiUpdateSource, request.RequestKey, plan.wallets[character], ItemStack{})
+		changes, err := applyWalletAndRecord(ctx, tx, character, multiUpdateSource, request.RequestKey, plan.wallets[character])
 		if err != nil {
 			return MultiUpdateResult{}, err
 		}

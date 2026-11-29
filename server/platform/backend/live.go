@@ -14,7 +14,9 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/platform/services/community/chat"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/community/inbox"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/realtime/topics"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/matchmaking"
 )
@@ -32,18 +34,12 @@ type LiveWakeBus interface {
 	Subscribe(context.Context, func(string)) error
 }
 
-func chatTopic(channel chatChannel) string {
-	return "chat:" + channel.scope + ":" + channel.key
-}
+func chatTopic(channel chatChannel) string { return chat.HistoryTopic(channel.scope, channel.key) }
 
-type liveWriter interface {
-	ExecContext(context.Context, string, ...any) (sql.Result, error)
-}
+type liveWriter = topics.Writer
 
 func markLive(ctx context.Context, db liveWriter, topic string) error {
-	_, err := db.ExecContext(ctx, `INSERT INTO live_topics (topic) VALUES ($1)
-		ON CONFLICT (topic) DO UPDATE SET revision = live_topics.revision + 1`, topic)
-	return err
+	return topics.Advance(ctx, db, topic)
 }
 
 func markLiveChange(ctx context.Context, db liveWriter, topic string, result sql.Result, err error) error {

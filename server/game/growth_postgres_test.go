@@ -102,12 +102,46 @@ func TestPostgresCharacterGrowthUsesConfirmedMaterialsAndChangesAdmission(t *tes
 		{Key: "marks", Kind: "chest", Reward: exploration.Drop{Item: "forest-mark", Quantity: 4, Experience: 100}},
 	} {
 		if _, err := backend.InTx(ctx, store, func(tx *sql.Tx) (CollectionReceipt, error) {
-			return claimCollectionTx(ctx, tx, lootLocation{worldID: world, mapKey: "expedition"}, account, character.ID, node, 1, true, nil)
+			profile, err := backend.LockCharacterInTx(ctx, tx, account, character.ID)
+			if err != nil {
+				return CollectionReceipt{}, err
+			}
+			return claimCollectionTx(ctx, tx, lootLocation{worldID: world, mapKey: "expedition"}, profile, node, 1, true, nil)
 		}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	var grown, replayed growthView
+	before, err := store.Character(ctx, account, character.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	func() {
+		if _, err := store.DB().ExecContext(ctx, `ALTER TABLE character_growth_actions ADD CONSTRAINT reject_equipment_receipt
+			CHECK (request_id <> 'equip') NOT VALID`); err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			if _, err := store.DB().ExecContext(cleanup, `ALTER TABLE character_growth_actions DROP CONSTRAINT reject_equipment_receipt`); err != nil {
+				t.Error(err)
+			}
+		}()
+		request("POST", path+"/equipment", token, "equip", equipment, 500, nil)
+		current, err := store.Character(ctx, account, character.ID)
+		if err != nil || current.Revision != before.Revision {
+			t.Fatalf("failed growth receipt left a changed character: revision %d (%v)", current.Revision, err)
+		}
+		var materials, ledger, receipts int
+		if err := store.DB().QueryRowContext(ctx, `SELECT
+			(SELECT quantity FROM item_stacks WHERE character_id = $1 AND item_key = 'forest-supply'),
+			(SELECT count(*) FROM asset_ledger WHERE character_id = $1 AND source = 'growth'),
+			(SELECT count(*) FROM character_growth_actions WHERE account_id = $2 AND request_id = 'equip')`,
+			character.ID, account).Scan(&materials, &ledger, &receipts); err != nil || materials != 1 || ledger != 0 || receipts != 0 {
+			t.Fatalf("failed growth receipt leaked a spend: materials=%d ledger=%d receipts=%d (%v)", materials, ledger, receipts, err)
+		}
+	}()
 	request("POST", path+"/equipment", token, "equip", equipment, 200, &grown)
 	request("POST", path+"/equipment", token, "equip", equipment, 200, &replayed)
 	if grown.Level != 2 || grown.Experience != 125 || grown.Stats.MaxHealth != 205 || grown.Stats.AttackDamage != 16 ||

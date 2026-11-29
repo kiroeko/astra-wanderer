@@ -7,6 +7,7 @@ import (
 	"errors"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
@@ -208,67 +209,21 @@ func (r *Rooms) movePersonalPresence(ctx context.Context, world, source, target,
 	return err
 }
 
-type worldDeparture struct{ Room, Character string }
+type worldDeparture = admission.VisitDeparture
 
 func (s *Store) cancelPersonalPresence(ctx context.Context, world, character string, user Identity) (worldDeparture, error) {
 	return InTx(ctx, s, func(tx *sql.Tx) (worldDeparture, error) {
-		var departure worldDeparture
-		err := tx.QueryRowContext(ctx, `UPDATE personal_world_memberships SET token='',updated_at=statement_timestamp()
-			WHERE character_id=$1 AND world_id=$2 AND session_id=$3 RETURNING room_id,character_id`,
-			character, world, user.SessionID).Scan(&departure.Room, &departure.Character)
-		if IsMissing(err) {
-			return worldDeparture{}, nil
-		}
-		if err != nil {
-			return worldDeparture{}, err
-		}
-		return departure, markRoomAccessChange(ctx, tx, user.ID)
+		return admission.CancelVisitTx(ctx, tx, world, character, user.ID, user.SessionID)
 	})
 }
 
 func (s *Store) changePersonalVisitor(ctx context.Context, world, owner, visitor string, edit *bool) ([]worldDeparture, error) {
 	return InTx(ctx, s, func(tx *sql.Tx) ([]worldDeparture, error) {
-		var id string
-		err := tx.QueryRowContext(ctx, `SELECT id FROM world_states WHERE id=$1 AND owner_id=$2 AND personal FOR UPDATE`, world, owner).Scan(&id)
+		departures, err := admission.SetVisitorTx(ctx, tx, world, owner, visitor, edit)
 		if IsMissing(err) {
 			return nil, ErrNotFound
 		}
-		if err != nil {
-			return nil, err
-		}
-		if edit != nil {
-			if err := tx.QueryRowContext(ctx, `SELECT id FROM accounts WHERE id=$1 AND deletion_requested_at IS NULL`, visitor).Scan(&id); err != nil {
-				if IsMissing(err) {
-					return nil, ErrNotFound
-				}
-				return nil, err
-			}
-			_, err := tx.ExecContext(ctx, `INSERT INTO personal_world_visitors(world_id,account_id,can_edit)
-				VALUES($1,$2,$3) ON CONFLICT(world_id,account_id) DO UPDATE SET can_edit=EXCLUDED.can_edit`, world, visitor, *edit)
-			return nil, err
-		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM personal_world_visitors WHERE world_id=$1 AND account_id=$2`, world, visitor); err != nil {
-			return nil, err
-		}
-		rows, err := tx.QueryContext(ctx, `UPDATE personal_world_memberships m SET token='',updated_at=statement_timestamp()
-			FROM characters c WHERE m.world_id=$1 AND c.id=m.character_id AND c.account_id=$2
-			RETURNING m.room_id,m.character_id`, world, visitor)
-		if err != nil {
-			return nil, err
-		}
-		defer rows.Close()
-		var departures []worldDeparture
-		for rows.Next() {
-			var departure worldDeparture
-			if err := rows.Scan(&departure.Room, &departure.Character); err != nil {
-				return nil, err
-			}
-			departures = append(departures, departure)
-		}
-		if err := rows.Err(); err != nil {
-			return nil, err
-		}
-		return departures, markRoomAccessChange(ctx, tx, visitor)
+		return departures, err
 	})
 }
 

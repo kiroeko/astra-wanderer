@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/accesschanges"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
@@ -72,7 +73,7 @@ func TestPostgresUnrelatedRoomAdmitsDuringSeatTransition(t *testing.T) {
 					if _, err := tx.ExecContext(ctx, `UPDATE accounts SET room_access_generation = room_access_generation + 1 WHERE id = $1`, second.AccountID); err != nil {
 						return struct{}{}, err
 					}
-					return struct{}{}, markRoomAccessChange(ctx, tx, second.AccountID)
+					return struct{}{}, accesschanges.RecordTx(ctx, tx, second.AccountID)
 				}); err != nil {
 					t.Fatal(err)
 				}

@@ -80,7 +80,7 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 		return errors.New("database is missing current room listing, chat, or notification columns")
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT o.count_win, o.tournament_id, o.attempt_count, o.attempted_at, o.failure_code, o.blocked_at,
-		r.digest, r.score_committed_at, r.committed_at, p.character_id
+		r.digest, r.committed_at, p.character_id
 		FROM reward_outbox o LEFT JOIN room_reward_results r ON o.result_id = r.id
 		LEFT JOIN room_reward_receipts p ON p.result_id = r.id LIMIT 0`)
 	if err != nil {

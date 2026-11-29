@@ -7,8 +7,7 @@ import (
 	"slices"
 )
 
-// RecordItemChange writes a ledger entry in the transaction which updates inventory.
-func RecordItemChange(ctx context.Context, tx *sql.Tx, character, source, receipt string, item ItemStack) error {
+func recordItemChange(ctx context.Context, tx *sql.Tx, character, source, receipt string, item ItemStack) error {
 	_, err := tx.ExecContext(ctx, `INSERT INTO asset_ledger (character_id, source, receipt_id, wallet_delta_count, item_key, item_delta)
 		VALUES ($1, $2, $3, 0, $4, $5)`, character, source, receipt, item.Key, item.Quantity)
 	return err

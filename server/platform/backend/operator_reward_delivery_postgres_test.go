@@ -54,7 +54,7 @@ func TestPostgresOperatorRewardDeliveryAcrossHosts(t *testing.T) {
 	}
 	entry := first.Deliveries[0]
 	if entry.ID != full.ID || entry.Room != full.Room || entry.State != "retrying" || entry.Failure != "asset_capacity" ||
-		entry.Attempts != 1 || !entry.ScoreCommitted || entry.AttemptedAt == nil || entry.RetryAt == nil {
+		entry.Attempts != 1 || entry.ScoreCommitted || entry.AttemptedAt == nil || entry.RetryAt == nil {
 		t.Fatalf("unexpected capacity failure detail: %+v", entry)
 	}
 	roomTestRequest(t, ctx, right, http.MethodGet, filter+"&after="+url.QueryEscape(first.Next), operator.AccessToken, "", http.StatusOK, &second)

@@ -12,6 +12,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/core/wire"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -45,18 +46,19 @@ func preparePersonalRecoveryFixture(t *testing.T, ctx context.Context, mutatesWo
 			source := scope.ResultSource()
 			options.CommitEvents = func(ctx context.Context, batch netcode.RoomEvents) error {
 				_, err := InTx(ctx, scope.Store, func(tx *sql.Tx) (struct{}, error) {
-					active, err := source.Lock(ctx, tx, batch.Epoch, batch.Tick)
-					if err != nil {
-						return struct{}{}, err
+					active, err := source.SettleTx(ctx, tx, batch.Epoch, batch.Tick, false, func(saved worlds.Snapshot) (bool, error) {
+						result, err := tx.ExecContext(ctx, `UPDATE world_states SET revision = revision + 1, state_data = '{"completed":true}'::jsonb
+							WHERE id = $1 AND NOT (state_data ? 'completed')`, saved.ID)
+						if err != nil {
+							return false, err
+						}
+						changed, err := result.RowsAffected()
+						return changed != 0, err
+					})
+					if err == nil && active != PersonalResultLive {
+						err = roomdirectory.ErrUnavailable
 					}
-					if active != PersonalResultLive {
-						return struct{}{}, roomdirectory.ErrUnavailable
-					}
-					if _, err := tx.ExecContext(ctx, `UPDATE world_states SET revision = revision + 1, state_data = '{"completed":true}'::jsonb
-						WHERE id = $1 AND NOT (state_data ? 'completed')`, scope.WorldID); err != nil {
-						return struct{}{}, err
-					}
-					return struct{}{}, source.FenceCheckpoint(ctx, tx, batch.Tick)
+					return struct{}{}, err
 				})
 				f.commitErrors <- err
 				return err
@@ -178,7 +180,8 @@ func TestPostgresPersonalRoomCloseRetainsPublishedResultAuthority(t *testing.T) 
 	pending = []netcode.Tick{oldTick, oldTick + 1}
 	// The oldest write committed, but its local journal has not yet ACKed.
 	if _, err := InTx(ctx, f.store, func(tx *sql.Tx) (struct{}, error) {
-		return struct{}{}, source.FinishOrderedResult(ctx, tx, oldTick)
+		_, err := source.SettleTx(ctx, tx, epoch, oldTick, true, rejectRoomResult)
+		return struct{}{}, err
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -195,7 +198,7 @@ func TestPostgresPersonalRoomCloseRetainsPublishedResultAuthority(t *testing.T) 
 	assertAuthority := func(source PersonalResultSource, epoch uint64, tick netcode.Tick, want PersonalResultAuthority) {
 		t.Helper()
 		found, err := InTx(ctx, f.store, func(tx *sql.Tx) (PersonalResultAuthority, error) {
-			return source.Lock(ctx, tx, epoch, tick)
+			return source.SettleTx(ctx, tx, epoch, tick, false, rejectRoomResult)
 		})
 		if err != nil || found != want {
 			t.Fatalf("result authority for epoch %d tick %d = %v, want %v (%v)", epoch, tick, found, want, err)
@@ -211,7 +214,8 @@ func TestPostgresPersonalRoomCloseRetainsPublishedResultAuthority(t *testing.T) 
 		t.Fatalf("replacement opened before the prior critical effect settled: %v", err)
 	}
 	if _, err := InTx(ctx, f.store, func(tx *sql.Tx) (struct{}, error) {
-		return struct{}{}, source.FinishOrderedResult(ctx, tx, oldTick+1)
+		_, err := source.SettleTx(ctx, tx, epoch, oldTick+1, true, rejectRoomResult)
+		return struct{}{}, err
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -238,11 +242,12 @@ func TestPostgresPersonalRoomReopensWithoutTheOldResultJournal(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := InTx(ctx, f.store, func(tx *sql.Tx) (struct{}, error) {
-		if _, err := tx.ExecContext(ctx, `UPDATE world_states SET revision = revision + 1,
-			state_data = '{"door_open":true}'::jsonb WHERE id = $1`, source.World); err != nil {
-			return struct{}{}, err
-		}
-		return struct{}{}, source.FinishOrderedResult(ctx, tx, committed)
+		_, err := source.SettleTx(ctx, tx, f.room.Epoch(), committed, true, func(saved worlds.Snapshot) (bool, error) {
+			_, err := tx.ExecContext(ctx, `UPDATE world_states SET revision = revision + 1,
+				state_data = '{"door_open":true}'::jsonb WHERE id = $1`, saved.ID)
+			return err == nil, err
+		})
+		return struct{}{}, err
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -289,7 +294,7 @@ func TestPostgresPersonalRoomReopensWithoutTheOldResultJournal(t *testing.T) {
 		t.Fatalf("reentry changed a committed reward: %+v, %v", inventory.Items, err)
 	}
 	authority, err := InTx(ctx, f.store, func(tx *sql.Tx) (PersonalResultAuthority, error) {
-		return source.Lock(ctx, tx, f.room.Epoch(), abandoned)
+		return source.SettleTx(ctx, tx, f.room.Epoch(), abandoned, false, rejectRoomResult)
 	})
 	if err != nil || authority != PersonalResultFenced {
 		t.Fatalf("a recovered old disk could still publish the abandoned battle: %v, %v", authority, err)
@@ -309,7 +314,8 @@ func TestPostgresPersonalLocalRetirementReleasesOnOrderedCommit(t *testing.T) {
 		t.Fatalf("local reopen was not fenced: %v", err)
 	}
 	if _, err := InTx(ctx, f.store, func(tx *sql.Tx) (struct{}, error) {
-		return struct{}{}, source.FinishOrderedResult(ctx, tx, resultTick)
+		_, err := source.SettleTx(ctx, tx, 1, resultTick, true, rejectRoomResult)
+		return struct{}{}, err
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -330,7 +336,7 @@ func TestPostgresPersonalLocalRetirementReleasesOnOrderedCommit(t *testing.T) {
 		t.Fatalf("local reopen could not abandon an expired journal intent: %v", err)
 	}
 	if authority, err := InTx(ctx, f.store, func(tx *sql.Tx) (PersonalResultAuthority, error) {
-		return source.Lock(ctx, tx, 1, resultTick)
+		return source.SettleTx(ctx, tx, 1, resultTick, false, rejectRoomResult)
 	}); err != nil || authority != PersonalResultFenced {
 		t.Fatalf("late local replay escaped the abandoned tick fence: %v, %v", authority, err)
 	}
@@ -435,4 +441,64 @@ func TestPostgresPersonalRoomCheckpointExcludesHistoryBeforeDurableResult(t *tes
 	if err != nil || reopened.ID == f.view.ID || reopened.WorldID != f.view.WorldID {
 		t.Fatalf("safe reopen could not retain the durable world: %+v, %v", reopened, err)
 	}
+}
+
+func rejectRoomResult(worlds.Snapshot) (bool, error) { return false, nil }
+
+func TestPostgresPersonalSettlementRollsBackWithItsOrderedReceipt(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+	defer cancel()
+	f := preparePersonalRecoveryFixture(t, ctx, false, nil)
+	source := PersonalRoom{WorldID: f.view.WorldID, RoomID: f.view.ID, Mode: f.view.Mode,
+		RecoveryEnabled: true, rooms: f.source}.ResultSource()
+	const tick = netcode.Tick(42)
+	apply := func() error {
+		_, err := InTx(ctx, f.store, func(tx *sql.Tx) (PersonalResultAuthority, error) {
+			return source.SettleTx(ctx, tx, f.room.Epoch(), tick, true, func(saved worlds.Snapshot) (bool, error) {
+				_, err := worlds.SaveTx(ctx, tx, saved, []byte(`{"settled":true}`))
+				return err == nil, err
+			})
+		})
+		return err
+	}
+	check := func(wantApplied bool, wantFence netcode.Tick, wantReceipts int) {
+		t.Helper()
+		var applied bool
+		var fence netcode.Tick
+		var receipts int
+		err := f.store.db.QueryRowContext(ctx, `SELECT w.state_data ? 'settled', r.checkpoint_min_tick,
+			(SELECT count(*) FROM room_ordered_result_receipts o WHERE o.room_id=r.id)
+			FROM hosted_rooms r JOIN world_states w ON w.id = r.world_id WHERE r.id=$1`, source.Room).Scan(&applied, &fence, &receipts)
+		if err != nil || applied != wantApplied || fence != wantFence || receipts != wantReceipts {
+			t.Fatalf("settlement diverged: world=%t fence=%d receipts=%d (%v)", applied, fence, receipts, err)
+		}
+	}
+	check(false, 0, 0)
+	func() {
+		if _, err := f.store.db.ExecContext(ctx, `ALTER TABLE room_ordered_result_receipts ADD CONSTRAINT reject_result_tick
+			CHECK (tick <> 42) NOT VALID`); err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			if _, err := f.store.db.ExecContext(cleanup, `ALTER TABLE room_ordered_result_receipts DROP CONSTRAINT reject_result_tick`); err != nil {
+				t.Error(err)
+			}
+		}()
+		if err := apply(); SQLState(err) != "23514" {
+			t.Fatalf("expected an ordered receipt failure: %v", err)
+		}
+		check(false, 0, 0)
+	}()
+	if err := apply(); err != nil {
+		t.Fatal(err)
+	}
+	check(true, tick, 1)
+	if _, err := InTx(ctx, f.store, func(tx *sql.Tx) (PersonalResultAuthority, error) {
+		return source.SettleTx(ctx, tx, f.room.Epoch(), tick+1, true, rejectRoomResult)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	check(true, tick, 2)
 }

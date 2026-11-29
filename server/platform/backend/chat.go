@@ -9,11 +9,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
-	"unicode/utf8"
 
+	"github.com/kiroeko/astra-wanderer/server/platform/services/community/chat"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/community/guilds"
-	"github.com/kiroeko/astra-wanderer/server/platform/services/community/inbox"
 )
 
 type chatChannel struct {
@@ -22,16 +20,7 @@ type chatChannel struct {
 	peer  string
 }
 
-type ChatMessage struct {
-	ID         uint64     `json:"id"`
-	Sender     string     `json:"sender_id"`
-	SenderName string     `json:"sender_name"`
-	Scope      string     `json:"scope"`
-	Channel    string     `json:"channel"`
-	Body       string     `json:"body"`
-	CreatedAt  time.Time  `json:"created_at"`
-	EditedAt   *time.Time `json:"edited_at,omitempty"`
-}
+type ChatMessage = chat.Message
 
 type ChatPage struct {
 	Messages []ChatMessage `json:"messages"`
@@ -41,33 +30,8 @@ type ChatPage struct {
 
 const defaultChatPageSize = 50
 
-const chatColumns = `m.id, m.sender_id, a.display_name, m.scope, m.channel_key, COALESCE(m.edited_body, m.body), m.created_at, m.edited_at`
-
-func scanChat(row rowScanner) (ChatMessage, error) {
-	var message ChatMessage
-	err := row.Scan(&message.ID, &message.Sender, &message.SenderName, &message.Scope, &message.Channel, &message.Body, &message.CreatedAt, &message.EditedAt)
-	return message, err
-}
-
-func readChat(ctx context.Context, db rowQuery, id uint64) (ChatMessage, error) {
-	message, err := scanChat(db.QueryRowContext(ctx, `SELECT `+chatColumns+` FROM chat_messages m
-		JOIN accounts a ON a.id = m.sender_id WHERE m.id = $1 AND m.removed_at IS NULL`, id))
-	if IsMissing(err) {
-		return ChatMessage{}, ErrNotFound
-	}
-	return message, err
-}
-
-func chatText(text string) (string, error) {
-	text = strings.TrimSpace(text)
-	if text == "" || !utf8.ValidString(text) || utf8.RuneCountInString(text) > 512 || strings.ContainsAny(text, "\x00\r\n") {
-		return "", ErrInvalid
-	}
-	return text, nil
-}
-
 func (s *Store) sendChat(ctx context.Context, user Identity, channel chatChannel, requestID, text string) (ChatMessage, error) {
-	text, err := chatText(text)
+	text, err := chat.NormalizeText(text)
 	if err != nil || !ValidKey(requestID, 96) {
 		return ChatMessage{}, ErrInvalid
 	}
@@ -92,70 +56,27 @@ func lockChatWriter(ctx context.Context, tx *sql.Tx, account string, channel cha
 }
 
 func postPersistentChat(ctx context.Context, tx *sql.Tx, user Identity, channel chatChannel, requestID, text string) (ChatMessage, error) {
-	var previousID uint64
-	var originalScope, originalChannel, originalText string
-	err := tx.QueryRowContext(ctx, `SELECT id, scope, channel_key, body FROM chat_messages
-		WHERE sender_id = $1 AND client_id = $2`, user.ID, requestID).Scan(&previousID, &originalScope, &originalChannel, &originalText)
-	if err == nil {
-		if originalScope != channel.scope || originalChannel != channel.key || originalText != text {
-			return ChatMessage{}, ErrConflict
-		}
-		return readChat(ctx, tx, previousID)
-	}
-	if !IsMissing(err) {
-		return ChatMessage{}, err
-	}
-	var temporary bool
-	err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM chat_temporary_receipts WHERE sender_id = $1 AND request_key = $2
-		AND created_at > statement_timestamp() - INTERVAL '1 minute')`, user.ID, requestID).Scan(&temporary)
-	if err != nil {
-		return ChatMessage{}, err
-	}
-	if temporary {
-		return ChatMessage{}, ErrConflict
-	}
-	if err := checkChatSendRate(ctx, tx, user.ID); err != nil {
-		return ChatMessage{}, err
-	}
-	// Take the channel's transaction lock before allocating a message ID.
-	// This keeps higher IDs from being visible before a lower ID commits.
-	if err := markLive(ctx, tx, chatTopic(channel)); err != nil {
-		return ChatMessage{}, err
-	}
-	var id uint64
-	err = tx.QueryRowContext(ctx, `INSERT INTO chat_messages (sender_id, scope, channel_key, client_id, body)
-		VALUES ($1, $2, $3, $4, $5) RETURNING id`, user.ID, channel.scope, channel.key, requestID, text).Scan(&id)
-	if err != nil {
-		return ChatMessage{}, err
-	}
-	if channel.peer != "" {
-		if err := inbox.NotifyTx(ctx, tx, channel.peer, "chat/"+user.ID+"/"+requestID, "direct_message", map[string]any{
-			"account_id": user.ID, "message_id": id,
-		}); err != nil {
-			return ChatMessage{}, err
-		}
-	}
-	message, err := readChat(ctx, tx, id)
-	if err != nil {
-		return ChatMessage{}, err
-	}
-	_, err = queueChatDelivery(ctx, tx, channel, message, true)
-	return message, err
+	message, err := chat.PublishPersistentTx(ctx, tx, channel.destination(), user.ID, requestID, text)
+	return message, chatError(err)
 }
 
-func checkChatSendRate(ctx context.Context, tx *sql.Tx, account string) error {
-	var sent int
-	err := tx.QueryRowContext(ctx, `SELECT
-		(SELECT COUNT(*) FROM chat_messages WHERE sender_id = $1 AND created_at > statement_timestamp() - INTERVAL '1 minute')
-		+ (SELECT COUNT(*) FROM chat_temporary_receipts WHERE sender_id = $1 AND created_at > statement_timestamp() - INTERVAL '1 minute')`,
-		account).Scan(&sent)
-	if err != nil {
+func (channel chatChannel) destination() chat.Channel {
+	return chat.Channel{Scope: channel.scope, Key: channel.key, Peer: channel.peer}
+}
+
+func chatError(err error) error {
+	switch err {
+	case chat.ErrInvalid:
+		return ErrInvalid
+	case chat.ErrNotFound:
+		return ErrNotFound
+	case chat.ErrConflict:
+		return ErrConflict
+	case chat.ErrRateLimited:
+		return errRateLimited
+	default:
 		return err
 	}
-	if sent >= 40 {
-		return errRateLimited
-	}
-	return nil
 }
 
 // A nil edit withdraws the message. Editing keeps the original send request
@@ -164,7 +85,7 @@ func (s *Store) changeOwnChat(ctx context.Context, account string, channel chatC
 	var text string
 	if edit != nil {
 		var err error
-		text, err = chatText(*edit)
+		text, err = chat.NormalizeText(*edit)
 		if err != nil {
 			return ChatMessage{}, err
 		}
@@ -194,7 +115,8 @@ func (s *Store) changeOwnChat(ctx context.Context, account string, channel chatC
 		if err := markLiveChange(ctx, tx, chatTopic(channel), result, err); err != nil {
 			return ChatMessage{}, err
 		}
-		return readChat(ctx, tx, id)
+		message, err := chat.Read(ctx, tx, id)
+		return message, chatError(err)
 	})
 }
 
@@ -249,7 +171,7 @@ func (s *Store) chatHistory(ctx context.Context, account string, channel chatCha
 	if anchor > math.MaxInt64 && before != "" {
 		comparison = "<="
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT `+chatColumns+` FROM chat_messages m JOIN accounts a ON a.id = m.sender_id
+	rows, err := s.db.QueryContext(ctx, `SELECT `+chat.Columns+` FROM chat_messages m JOIN accounts a ON a.id = m.sender_id
 		WHERE m.scope = $2 AND m.channel_key = $3 AND m.id `+comparison+` $4 AND m.removed_at IS NULL AND `+notBlockedSQL+
 		` ORDER BY m.id `+direction+` LIMIT $5`, account, channel.scope, channel.key, sqlAnchor, limit+1)
 	if err != nil {
@@ -258,7 +180,7 @@ func (s *Store) chatHistory(ctx context.Context, account string, channel chatCha
 	defer rows.Close()
 	page := ChatPage{Messages: make([]ChatMessage, 0, limit)}
 	for rows.Next() {
-		message, err := scanChat(rows)
+		message, err := chat.Scan(rows)
 		if err != nil {
 			return ChatPage{}, err
 		}

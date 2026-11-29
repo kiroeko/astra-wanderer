@@ -115,7 +115,7 @@ func TestPostgresOperatorAssetReconciliation(t *testing.T) {
 	if err := writer.QueryRowContext(ctx, "SELECT pg_backend_pid()").Scan(&writerPID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := applyWalletAndRecord(ctx, writer, character, "fixture", rand.Text(), WalletAmounts{GoldCurrency: 5}, ItemStack{}); err != nil {
+	if _, err := applyWalletAndRecord(ctx, writer, character, "fixture", rand.Text(), WalletAmounts{GoldCurrency: 5}); err != nil {
 		t.Fatal(err)
 	}
 	staleRequest := newAssetReconciliationRequest(t, ctx, first, admin.AccessToken, path, report.Revision, reason, key)

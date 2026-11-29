@@ -32,7 +32,7 @@ type ExplorationAccess interface {
 	LocalRoomActive(room string) bool
 	ModeTickRate(mode string) uint32
 	CheckPersonalMember(ctx context.Context, member backend.MemberRoom, caller backend.Identity, character string) error
-	FencePersonalAction(ctx context.Context, tx *sql.Tx, member backend.MemberRoom, caller backend.Identity, character string) error
+	LockPersonalMemberCharacter(ctx context.Context, tx *sql.Tx, member backend.MemberRoom, caller backend.Identity, character string) (backend.Character, error)
 	LockPublicMemberCharacter(ctx context.Context, tx *sql.Tx, member backend.MemberRoom, caller backend.Identity, character string) (backend.Character, error)
 }
 

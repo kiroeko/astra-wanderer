@@ -142,7 +142,7 @@ func restoreAccountImportWallet(ctx context.Context, tx *sql.Tx, character, rest
 	if len(changes) == 0 {
 		return nil
 	}
-	_, err = applyWalletAndRecord(ctx, tx, character, accountImportAssetSource, restoreID+"/wallet", changes, ItemStack{})
+	_, err = applyWalletAndRecord(ctx, tx, character, accountImportAssetSource, restoreID+"/wallet", changes)
 	return err
 }
 

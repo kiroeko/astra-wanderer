@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/gameaccess"
 )
 
 const readGameSessionsPermission = "accounts.sessions.read"
@@ -183,31 +185,11 @@ func (a *API) operatorRevokeGameSession(w http.ResponseWriter, r *http.Request, 
 	}{session}
 	receipt, err := a.changeOperatorGameAccess(r, actor, revokeGameSessionsPermission, "revoke_game_session", input.Reason, audit,
 		func(ctx context.Context, tx *sql.Tx, account string) (int64, error) {
-			return revokeGameSession(ctx, tx, realtimeSessionTarget{account, session})
+			count, err := gameaccess.RevokeGameSessionTx(ctx, tx, account, session)
+			if IsMissing(err) {
+				return 0, ErrNotFound
+			}
+			return count, err
 		})
 	return Respond(w, receipt, err)
-}
-
-func revokeGameSession(ctx context.Context, tx *sql.Tx, target realtimeSessionTarget) (int64, error) {
-	var active, seatRevoked bool
-	err := tx.QueryRowContext(ctx, `WITH target AS MATERIALIZED (
-		SELECT id, revoked_at IS NULL AS active, room_access_revoked FROM auth_sessions
-		WHERE account_id = $1 AND id = $2 AND scope = 'game' FOR UPDATE
-	), revoked AS (
-		UPDATE auth_sessions s SET revoked_at = COALESCE(s.revoked_at, statement_timestamp()), room_access_revoked = TRUE
-		FROM target t WHERE s.id = t.id AND (t.active OR NOT t.room_access_revoked) RETURNING s.id
-	), offline AS (
-		DELETE FROM account_presence p USING revoked WHERE p.session_id = revoked.id
-	) SELECT active, room_access_revoked FROM target`, target.Account, target.Session).Scan(&active, &seatRevoked)
-	if IsMissing(err) {
-		return 0, ErrNotFound
-	}
-	if err != nil || !active && seatRevoked {
-		return 0, err
-	}
-	var count int64
-	if active {
-		count = 1
-	}
-	return count, markRoomAccessChange(ctx, tx, target.Account)
 }

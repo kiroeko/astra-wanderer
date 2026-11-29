@@ -197,7 +197,7 @@ func TestPostgresSteamOrderReconciliationAcrossHosts(t *testing.T) {
 		if err := lockCharacters(ctx, tx, []string{spentChar.ID}); err != nil {
 			return nil, err
 		}
-		return applyWalletAndRecord(ctx, tx, spentChar.ID, "fixture", "spend", goldWalletDelta(-14), ItemStack{})
+		return applyWalletAndRecord(ctx, tx, spentChar.ID, "fixture", "spend", goldWalletDelta(-14))
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -211,7 +211,7 @@ func TestPostgresSteamOrderReconciliationAcrossHosts(t *testing.T) {
 		if err := lockCharacters(ctx, tx, []string{spentChar.ID}); err != nil {
 			return nil, err
 		}
-		return applyWalletAndRecord(ctx, tx, spentChar.ID, "fixture", "credit", goldWalletDelta(14), ItemStack{})
+		return applyWalletAndRecord(ctx, tx, spentChar.ID, "fixture", "credit", goldWalletDelta(14))
 	}); err != nil {
 		t.Fatal(err)
 	}

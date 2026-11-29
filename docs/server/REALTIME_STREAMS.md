@@ -10,6 +10,8 @@
 
 `SendRealtimeStreamText` 接收 UTF-8 文本，`SendRealtimeStreamBytes` 接收任意二进制，两者都需要消息 `kind`，单条载荷最多 4 KiB。`nil` 收件名单发给当前全部成员，显式空数组不发送。定向名单使用订阅者的成员 `id`。新加入的成员从当前进度开始。每条流每秒最多接受 16 次发布。
 
+两个发送入口共用 `streams.Publish`。它先锁定流并确定有效收件人，再分配序号并写入消息，最后推进订阅版本。整笔事务失败时，序号、消息和订阅版本一起回滚。[发布实现](../../server/platform/services/realtime/streams/publish.go)
+
 ## 玩家订阅
 
 | 请求 | 行为 |

@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"net/http"
 	"strings"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/gameaccess"
 )
 
 const revokeGameSessionsPermission = "accounts.sessions.revoke"
@@ -104,13 +106,7 @@ func (a *API) operatorRevokeGameSessions(w http.ResponseWriter, r *http.Request,
 	if err := ReadJSON(w, r, &input); err != nil {
 		return err
 	}
-	receipt, err := a.changeOperatorGameAccess(r, actor, revokeGameSessionsPermission, "revoke_game_sessions", input.Reason, nil,
-		func(ctx context.Context, tx *sql.Tx, account string) (int64, error) {
-			if _, err := tx.ExecContext(ctx, `UPDATE accounts SET room_access_generation = room_access_generation + 1 WHERE id = $1`, account); err != nil {
-				return 0, err
-			}
-			return revokeGameSessions(ctx, tx, account, "")
-		})
+	receipt, err := a.changeOperatorGameAccess(r, actor, revokeGameSessionsPermission, "revoke_game_sessions", input.Reason, nil, gameaccess.RevokeAccountGameSessionsTx)
 	return Respond(w, receipt, err)
 }
 
@@ -156,23 +152,4 @@ func requestBearerHash(r *http.Request) ([32]byte, error) {
 		return hash, ErrUnauthorized
 	}
 	return hash, nil
-}
-
-func revokeGameSessions(ctx context.Context, tx *sql.Tx, account, provider string) (int64, error) {
-	var count int64
-	err := tx.QueryRowContext(ctx, `WITH targets AS MATERIALIZED (
-		SELECT id, revoked_at IS NULL AS active FROM auth_sessions WHERE account_id = $1 AND scope = 'game'
-		AND ($2 = '' AND revoked_at IS NULL OR $2 <> '' AND platform_key = $2 AND NOT room_access_revoked)
-		ORDER BY id FOR UPDATE
-	), revoked AS (
-		UPDATE auth_sessions s SET revoked_at = COALESCE(s.revoked_at, statement_timestamp()), room_access_revoked = TRUE
-		FROM targets t WHERE t.id = s.id RETURNING s.id, t.active
-	), offline AS (
-		DELETE FROM account_presence p USING revoked WHERE p.session_id = revoked.id
-	)
-	SELECT COUNT(*) FILTER (WHERE active) FROM revoked`, account, provider).Scan(&count)
-	if err != nil {
-		return 0, err
-	}
-	return count, markRoomAccessChange(ctx, tx, account)
 }

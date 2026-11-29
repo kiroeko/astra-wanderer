@@ -63,13 +63,43 @@ func ReadWallet(ctx context.Context, query assetReader, character string) (Walle
 	return balances, rows.Err()
 }
 
-// Apply updates a locked character's wallet and writes its ledger entry in
-// the supplied transaction. One currency slot is reserved for primaryCurrency.
-// The caller applies any corresponding inventory change in that transaction.
-func Apply(ctx context.Context, tx *sql.Tx, character, primaryCurrency, source, receipt string,
+// ApplyWallet updates a locked character's currency balances and ledger.
+func ApplyWallet(ctx context.Context, tx *sql.Tx, character, primaryCurrency, source, receipt string,
+	deltas WalletAmounts) ([]WalletChange, error) {
+	return applyLedgerChange(ctx, tx, character, primaryCurrency, source, receipt, deltas, ItemStack{})
+}
+
+// CreditReward adds the wallet and inventory components of one award and
+// writes a single ledger entry. The caller locks the character and owns the
+// transaction, including the reward receipt and rollback on any error.
+func CreditReward(ctx context.Context, tx *sql.Tx, character, primaryCurrency, source, receipt string,
+	credits WalletAmounts, item ItemStack) error {
+	if len(credits) == 0 {
+		return CreditItem(ctx, tx, character, source, receipt, item)
+	}
+	if item.Quantity < 0 || item.Quantity == 0 && item.Key != "" || item.Quantity > 0 && !keys.Valid(item.Key, 64) {
+		return ErrInvalid
+	}
+	for _, delta := range credits {
+		if delta <= 0 {
+			return ErrInvalid
+		}
+	}
+	if item.Quantity > 0 {
+		if err := addItem(ctx, tx, character, item); err != nil {
+			return err
+		}
+	}
+	_, err := applyLedgerChange(ctx, tx, character, primaryCurrency, source, receipt, credits, item)
+	return err
+}
+
+// applyLedgerChange assumes the enclosing asset operation has applied the
+// corresponding inventory change. One wallet slot is reserved for primaryCurrency.
+func applyLedgerChange(ctx context.Context, tx *sql.Tx, character, primaryCurrency, source, receipt string,
 	deltas WalletAmounts, item ItemStack) ([]WalletChange, error) {
 	if len(deltas) == 0 {
-		return nil, RecordItemChange(ctx, tx, character, source, receipt, item)
+		return nil, recordItemChange(ctx, tx, character, source, receipt, item)
 	}
 	if len(deltas) > maxWalletDeltas {
 		return nil, ErrInvalid

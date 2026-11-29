@@ -29,7 +29,7 @@ func ReverseDelivery(ctx context.Context, tx *sql.Tx, character, currency, sourc
 				return false, err
 			}
 		} else {
-			debited, err := DebitItem(ctx, tx, character, item)
+			debited, err := debitItem(ctx, tx, character, item)
 			if err != nil || !debited {
 				return false, err
 			}
@@ -40,6 +40,6 @@ func ReverseDelivery(ctx context.Context, tx *sql.Tx, character, currency, sourc
 		deltas = WalletAmounts{currency: -amount}
 	}
 	item.Quantity = -item.Quantity
-	_, err := Apply(ctx, tx, character, currency, source, receipt, deltas, item)
+	_, err := applyLedgerChange(ctx, tx, character, currency, source, receipt, deltas, item)
 	return err == nil, err
 }

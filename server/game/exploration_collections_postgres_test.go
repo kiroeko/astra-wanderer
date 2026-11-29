@@ -53,7 +53,11 @@ func TestPostgresPrivateCollectionClaimsFollowTheCharacterAndWorld(t *testing.T)
 	mint, _ := layout.CollectionNode("camp-mint")
 	claim := func(place lootLocation, character backend.Character, node exploration.CollectionNode, gen int64, closeEnough bool) (CollectionReceipt, error) {
 		return backend.InTx(ctx, store, func(tx *sql.Tx) (CollectionReceipt, error) {
-			return claimCollectionTx(ctx, tx, place, character.AccountID, character.ID, node, gen, closeEnough, nil)
+			profile, err := backend.LockCharacterInTx(ctx, tx, character.AccountID, character.ID)
+			if err != nil {
+				return CollectionReceipt{}, err
+			}
+			return claimCollectionTx(ctx, tx, place, profile, node, gen, closeEnough, nil)
 		})
 	}
 	if _, err := claim(firstWorld, owner, chest, 1, false); !errors.Is(err, errInteractionOutOfRange) {
@@ -159,7 +163,11 @@ func TestPostgresPrivateCollectionClaimsFollowTheCharacterAndWorld(t *testing.T)
 			if err != nil {
 				return CollectionReceipt{}, err
 			}
-			return claimCollectionTx(ctx, tx, place, character.AccountID, character.ID, cache, 1, reachable, active)
+			profile, err := backend.LockCharacterInTx(ctx, tx, character.AccountID, character.ID)
+			if err != nil {
+				return CollectionReceipt{}, err
+			}
+			return claimCollectionTx(ctx, tx, place, profile, cache, 1, reachable, active)
 		})
 	}
 	if view := cacheView(firstWorld, owner); !view.Locked || view.Ready {

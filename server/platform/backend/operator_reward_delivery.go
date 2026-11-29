@@ -33,7 +33,7 @@ const rewardDeliveryState = `CASE WHEN o.blocked_at IS NOT NULL THEN 'blocked'
 	WHEN o.attempt_count > 0 THEN 'retrying' ELSE 'pending' END`
 
 const rewardDeliveryProjection = `o.result_id, o.mode_key, COALESCE(r.room_id, ''), COALESCE(o.tournament_id, ''), ` + rewardDeliveryState + `,
-	COALESCE(o.failure_code, ''), o.attempt_count, o.count_win, r.score_committed_at IS NOT NULL, o.occurred_at,
+	COALESCE(o.failure_code, ''), o.attempt_count, o.count_win, o.count_win AND r.committed_at IS NOT NULL, o.occurred_at,
 	o.attempted_at, CASE WHEN o.blocked_at IS NULL THEN o.retry_at END`
 
 func scanRewardDelivery(row rowScanner) (rewardDelivery, error) {

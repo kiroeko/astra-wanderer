@@ -1,20 +1,18 @@
 package backend
 
 import (
-	"bytes"
 	"context"
-	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/community/chat"
 )
 
 const (
-	maxChatDeliveryRecipients = 4096
-	retainedChatDeliveries    = 64
-	chatDeliveryEvent         = "messages"
+	chatDeliveryEvent = "messages"
 )
 
 type chatDeliveryMode string
@@ -24,11 +22,7 @@ const (
 	chatTemporary  chatDeliveryMode = "temporary"
 )
 
-type ChatDelivery struct {
-	Sequence   uint64      `json:"sequence"`
-	Persistent bool        `json:"persistent"`
-	Message    ChatMessage `json:"message"`
-}
+type ChatDelivery = chat.Delivery
 
 type ChatLiveSendReceipt struct {
 	Persistent bool   `json:"persistent"`
@@ -43,49 +37,7 @@ type chatDeliveryReader struct {
 }
 
 func chatDeliveryTopic(channel chatChannel) string {
-	return "chat-delivery:" + channel.scope + ":" + channel.key
-}
-
-func queueChatDelivery(ctx context.Context, tx *sql.Tx, channel chatChannel, message ChatMessage, persistent bool) (uint64, error) {
-	var recipients []string
-	err := tx.QueryRowContext(ctx, `SELECT ARRAY(SELECT p.owner_id::text FROM chat_channel_presence p`+chatPresenceAuthority+`
-		AND p.channel_scope = $1 AND p.channel_key = $2 AND p.delivery <> ''
-		AND NOT EXISTS (SELECT 1 FROM account_blocks b WHERE (b.blocker_id, b.target_id) IN ((a.id, $3), ($3, a.id)))
-		ORDER BY p.owner_id LIMIT $4)`, channel.scope, channel.key, message.Sender, maxChatDeliveryRecipients+1).Scan(&recipients)
-	if err != nil {
-		return 0, err
-	}
-	if len(recipients) == 0 || len(recipients) > maxChatDeliveryRecipients {
-		if persistent {
-			// The inbox remains available even if the live projection is full.
-			return 0, nil
-		}
-		if len(recipients) == 0 {
-			return 0, ErrForbidden
-		}
-		return 0, errRateLimited
-	}
-	// Allocate sequences under the same per-channel row lock used to publish
-	// committed revisions. A higher sequence cannot be visible first.
-	var sequence uint64
-	err = tx.QueryRowContext(ctx, `INSERT INTO live_topics (topic) VALUES ($1)
-		ON CONFLICT (topic) DO UPDATE SET revision = live_topics.revision + 1
-		RETURNING revision::bigint`, chatDeliveryTopic(channel)).Scan(&sequence)
-	if err != nil {
-		return 0, err
-	}
-	payload, err := json.Marshal(ChatDelivery{sequence, persistent, message})
-	if err != nil {
-		return 0, err
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM chat_live_deliveries WHERE scope = $1 AND channel_key = $2
-		AND (sequence <= $3 - $4::bigint OR expires_at <= statement_timestamp())`,
-		channel.scope, channel.key, sequence, retainedChatDeliveries); err != nil {
-		return 0, err
-	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO chat_live_deliveries (scope, channel_key, sequence, sender_id, payload, recipients)
-		VALUES ($1, $2, $3, $4, $5, $6::varchar(26)[])`, channel.scope, channel.key, sequence, message.Sender, payload, recipients)
-	return sequence, err
+	return chat.DeliveryTopic(channel.scope, channel.key)
 }
 
 func (s *Store) readChatDeliveries(ctx context.Context, key chatPresenceKey, reader *chatDeliveryReader) ([]ChatDelivery, error) {
@@ -97,7 +49,7 @@ func (s *Store) readChatDeliveries(ctx context.Context, key chatPresenceKey, rea
 			WHERE e.scope = $1 AND e.channel_key = $2 AND e.sequence > $6 AND e.expires_at > statement_timestamp()
 			AND p.owner_id = ANY(e.recipients)
 			AND NOT EXISTS (SELECT 1 FROM account_blocks b WHERE (b.blocker_id, b.target_id) IN ((a.id, e.sender_id), (e.sender_id, a.id)))), '[]'::jsonb)
-		FROM chat_channel_presence p`+chatPresenceAuthority+`
+		FROM chat_channel_presence p`+chat.PresenceAuthoritySQL+`
 		AND p.channel_scope = $1 AND p.channel_key = $2 AND p.session_id = $3 AND p.owner_id = $4 AND p.delivery <> ''
 		AND ($1 <> 'room' OR p.binding = $7)`, key.scope, key.channel, reader.user.SessionID, reader.owner,
 		chatDeliveryTopic(channel), reader.cursor, reader.binding).Scan(&cursor, &encoded)
@@ -117,7 +69,7 @@ func (s *Store) readChatDeliveries(ctx context.Context, key chatPresenceKey, rea
 
 func (s *Store) sendJoinedChat(ctx context.Context, user Identity, channel chatChannel, access [32]byte,
 	owner, binding, request, text string) (ChatMessage, ChatLiveSendReceipt, error) {
-	text, err := chatText(text)
+	text, err := chat.NormalizeText(text)
 	if err != nil || !ValidKey(request, 96) {
 		return ChatMessage{}, ChatLiveSendReceipt{}, ErrInvalid
 	}
@@ -144,7 +96,7 @@ func (s *Store) sendJoinedChat(ctx context.Context, user Identity, channel chatC
 			}
 		}
 		var mode chatDeliveryMode
-		err := tx.QueryRowContext(ctx, `SELECT p.delivery FROM chat_channel_presence p`+chatPresenceAuthority+`
+		err := tx.QueryRowContext(ctx, `SELECT p.delivery FROM chat_channel_presence p`+chat.PresenceAuthoritySQL+`
 			AND p.channel_scope = $1 AND p.channel_key = $2 AND p.session_id = $3 AND p.owner_id = $4
 			AND p.access_hash = $5 AND ($1 <> 'room' OR p.binding = $6)
 			FOR SHARE OF p`, channel.scope, channel.key, user.SessionID, owner, access[:], binding).Scan(&mode)
@@ -159,52 +111,13 @@ func (s *Store) sendJoinedChat(ctx context.Context, user Identity, channel chatC
 			message, err := postPersistentChat(ctx, tx, user, channel, request, text)
 			return response{message, ChatLiveSendReceipt{Persistent: true, MessageID: message.ID}}, err
 		case chatTemporary:
-			message, sequence, err := postTemporaryChat(ctx, tx, user, channel, owner, request, text)
-			return response{message, ChatLiveSendReceipt{Sequence: sequence}}, err
+			message, sequence, err := chat.PublishTemporaryTx(ctx, tx, channel.destination(), user.ID, user.DisplayName, owner, request, text)
+			return response{message, ChatLiveSendReceipt{Sequence: sequence}}, chatError(err)
 		default:
 			return response{}, ErrForbidden
 		}
 	})
 	return sent.message, sent.receipt, err
-}
-
-func postTemporaryChat(ctx context.Context, tx *sql.Tx, user Identity, channel chatChannel, owner, request, text string) (ChatMessage, uint64, error) {
-	fingerprint := sha256.Sum256([]byte(owner + ":" + chatDeliveryTopic(channel) + ":" + text))
-	message := ChatMessage{Sender: user.ID, SenderName: user.DisplayName, Scope: channel.scope, Channel: channel.key, Body: text}
-	var sequence uint64
-	var previous []byte
-	err := tx.QueryRowContext(ctx, `SELECT sequence, payload_hash, created_at FROM chat_temporary_receipts
-		WHERE sender_id = $1 AND request_key = $2 AND created_at > statement_timestamp() - INTERVAL '1 minute'`,
-		user.ID, request).Scan(&sequence, &previous, &message.CreatedAt)
-	if err == nil {
-		if !bytes.Equal(previous, fingerprint[:]) {
-			return ChatMessage{}, 0, ErrConflict
-		}
-		return message, sequence, nil
-	}
-	if !IsMissing(err) {
-		return ChatMessage{}, 0, err
-	}
-	var persistent bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM chat_messages WHERE sender_id = $1 AND client_id = $2),
-		statement_timestamp()`, user.ID, request).Scan(&persistent, &message.CreatedAt); err != nil {
-		return ChatMessage{}, 0, err
-	}
-	if persistent {
-		return ChatMessage{}, 0, ErrConflict
-	}
-	if err := checkChatSendRate(ctx, tx, user.ID); err != nil {
-		return ChatMessage{}, 0, err
-	}
-	sequence, err = queueChatDelivery(ctx, tx, channel, message, false)
-	if err != nil {
-		return ChatMessage{}, 0, err
-	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO chat_temporary_receipts (sender_id, request_key, payload_hash, sequence, created_at)
-		VALUES ($1, $2, $3, $4, $5) ON CONFLICT (sender_id, request_key) DO UPDATE SET
-		payload_hash = EXCLUDED.payload_hash, sequence = EXCLUDED.sequence, created_at = EXCLUDED.created_at`,
-		user.ID, request, fingerprint[:], sequence, message.CreatedAt)
-	return message, sequence, err
 }
 
 func (s *Store) pruneChatLive(ctx context.Context) error {

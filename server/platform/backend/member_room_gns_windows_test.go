@@ -254,32 +254,22 @@ func TestPostgresSlowPersonalActionKeepsOtherRoomAdmissionAvailable(t *testing.T
 		t.Fatal(err)
 	}
 	defer blocker.Rollback()
-	if _, err := blocker.ExecContext(ctx, `SELECT id FROM characters WHERE id = $1 FOR UPDATE`, character.ID); err != nil {
+	var blockerPID int
+	if err := blocker.QueryRowContext(ctx, `SELECT pg_backend_pid() FROM characters WHERE id = $1 FOR UPDATE`, character.ID).Scan(&blockerPID); err != nil {
 		t.Fatal(err)
 	}
 
-	fenced, finished := make(chan struct{}), make(chan error, 1)
+	finished := make(chan error, 1)
 	go func() {
 		finished <- host.WithMember(first.Room.ID, owner.ID, character.ID, func(member MemberRoom) error {
 			_, err := InTx(ctx, store, func(tx *sql.Tx) (struct{}, error) {
-				if err := host.FencePersonalAction(ctx, tx, member, owner, character.ID); err != nil {
-					return struct{}{}, err
-				}
-				close(fenced)
-				// A chest fences the visit before it locks the reward recipient.
-				_, err := tx.ExecContext(ctx, `SELECT id FROM characters WHERE id = $1 FOR UPDATE`, character.ID)
+				_, err := host.LockPersonalMemberCharacter(ctx, tx, member, owner, character.ID)
 				return struct{}{}, err
 			})
 			return err
 		})
 	}()
-	select {
-	case <-fenced:
-	case err := <-finished:
-		t.Fatalf("could not start the blocked gameplay transaction: %v", err)
-	case <-ctx.Done():
-		t.Fatal(ctx.Err())
-	}
+	waitForSeatTransaction(t, ctx, store, blockerPID, finished)
 	faster, stop := context.WithTimeout(ctx, 3*time.Second)
 	defer stop()
 	if err := host.directory.renew(faster); err != nil {

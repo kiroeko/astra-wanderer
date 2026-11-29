@@ -5,25 +5,30 @@ import (
 	"database/sql"
 )
 
-// FencePersonalAction keeps the room placement, world access and seat valid
-// through an independent gameplay transaction. Take character locks after this fence.
-func (r *Rooms) FencePersonalAction(ctx context.Context, tx *sql.Tx, member MemberRoom, caller Identity, character string) error {
+// LockPersonalMemberCharacter checks the placement, world access and seat,
+// then locks the owned character for the caller's gameplay transaction.
+func (r *Rooms) LockPersonalMemberCharacter(ctx context.Context, tx *sql.Tx, member MemberRoom, caller Identity, character string) (Character, error) {
 	if !member.Room.Personal || caller.ID == "" || caller.SessionID == "" {
-		return ErrForbidden
+		return Character{}, ErrForbidden
 	}
-	personal := PersonalRoom{Store: r.store, RoomID: member.Room.ID, WorldID: member.Room.WorldID, Mode: member.Room.Mode, rooms: r}
 	if err := r.fenceMemberRoom(ctx, tx, member); err != nil {
-		return err
+		return Character{}, err
+	}
+	if err := r.lockWorldWriter(ctx, tx, member, caller, character); err != nil {
+		return Character{}, err
 	}
 	var world string
-	err := tx.QueryRowContext(ctx, `SELECT id FROM world_states WHERE id=$1 AND personal FOR SHARE`, personal.WorldID).Scan(&world)
+	err := tx.QueryRowContext(ctx, `SELECT id FROM world_states WHERE id=$1 AND personal FOR SHARE`, member.Room.WorldID).Scan(&world)
 	if IsMissing(err) {
-		return ErrForbidden
+		return Character{}, ErrForbidden
 	}
 	if err != nil {
-		return err
+		return Character{}, err
 	}
-	return r.requirePersonalMemberTx(ctx, tx, member, caller, character)
+	if err := r.requirePersonalMemberTx(ctx, tx, member, caller, character); err != nil {
+		return Character{}, err
+	}
+	return LockCharacterInTx(ctx, tx, caller.ID, character)
 }
 
 // requirePersonalMemberTx is used by writes that already locked the room and world.

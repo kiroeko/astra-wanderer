@@ -726,7 +726,6 @@ CREATE TABLE room_reward_results (
     tick NUMERIC(20, 0) NOT NULL CHECK (tick BETWEEN 0 AND 18446744073709551615),
     mode_key VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(mode_key) = char_length(mode_key)),
     digest BYTEA NOT NULL CHECK (octet_length(digest) = 32),
-    score_committed_at TIMESTAMPTZ(6) NULL,
     committed_at TIMESTAMPTZ(6) NULL
 );
 CREATE INDEX room_reward_results_recovery_boundary ON room_reward_results (room_id, room_epoch, tick);

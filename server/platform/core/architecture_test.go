@@ -13,6 +13,8 @@ import (
 const serverModule = "github.com/kiroeko/astra-wanderer/server"
 const corePrefix = serverModule + "/platform/core/"
 const servicesPrefix = serverModule + "/platform/services/"
+const applicationPrefix = serverModule + "/platform/application/"
+const httpapiPrefix = serverModule + "/platform/httpapi/"
 
 func TestPlatformLayerDependencies(t *testing.T) {
 	t.Run("core", func(t *testing.T) {
@@ -21,8 +23,14 @@ func TestPlatformLayerDependencies(t *testing.T) {
 	t.Run("services", func(t *testing.T) {
 		checkLocalImports(t, filepath.Join("..", "services"), corePrefix, servicesPrefix)
 	})
+	t.Run("application", func(t *testing.T) {
+		checkLocalImports(t, filepath.Join("..", "application"), corePrefix, servicesPrefix, applicationPrefix)
+	})
+	t.Run("http adapters", func(t *testing.T) {
+		checkLocalImports(t, filepath.Join("..", "httpapi"), corePrefix, servicesPrefix, applicationPrefix, httpapiPrefix)
+	})
 	t.Run("assembly", func(t *testing.T) {
-		checkLocalImports(t, filepath.Join("..", "backend"), corePrefix, servicesPrefix)
+		checkLocalImports(t, filepath.Join("..", "backend"), corePrefix, servicesPrefix, applicationPrefix, httpapiPrefix)
 	})
 }
 

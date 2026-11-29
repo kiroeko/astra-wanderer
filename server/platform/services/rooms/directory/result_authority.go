@@ -8,6 +8,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
 
 var ErrWorldSettling = errors.New("personal world results are settling")
@@ -36,10 +37,49 @@ const (
 	PersonalResultRetired
 )
 
-// Lock authorizes the effect at the current host or at the final published
+// SettleTx authorizes the result and locks its world before running apply.
+// apply reports whether it wrote effects that exclude earlier checkpoints.
+// An ordered rejection still releases the retirement barrier. The caller
+// rolls back on error and uses its game receipt when replaying an outcome.
+func (s PersonalResultSource) SettleTx(ctx context.Context, tx *sql.Tx, epoch uint64, tick netcode.Tick, ordered bool,
+	apply func(worlds.Snapshot) (bool, error)) (PersonalResultAuthority, error) {
+	if !s.Valid() || epoch == 0 || tick == 0 || apply == nil {
+		return PersonalResultFenced, ErrInvalid
+	}
+	// Bound the time spent holding the authority locks if the world is busy.
+	if _, err := tx.ExecContext(ctx, `SET LOCAL lock_timeout = '250ms'`); err != nil {
+		return PersonalResultFenced, err
+	}
+	authority, err := s.lock(ctx, tx, epoch, tick)
+	if err != nil || authority == PersonalResultFenced {
+		return authority, err
+	}
+	saved, err := worlds.LockPersonalTx(ctx, tx, s.World)
+	if isMissing(err) {
+		return PersonalResultFenced, nil
+	}
+	if err != nil {
+		return authority, err
+	}
+	applied, err := apply(saved)
+	if err != nil {
+		return authority, err
+	}
+	if applied && authority == PersonalResultLive && s.Recoverable {
+		if err := advanceCheckpointFence(ctx, tx, s.Room, tick); err != nil {
+			return authority, err
+		}
+	}
+	if ordered {
+		err = s.finishOrderedResult(ctx, tx, tick)
+	}
+	return authority, err
+}
+
+// lock authorizes the effect at the current host or at the final published
 // tick of an intentionally retired room. The live path keeps host and room
 // locked until the result and its checkpoint fence commit.
-func (s PersonalResultSource) Lock(ctx context.Context, tx *sql.Tx, epoch uint64, tick netcode.Tick) (PersonalResultAuthority, error) {
+func (s PersonalResultSource) lock(ctx context.Context, tx *sql.Tx, epoch uint64, tick netcode.Tick) (PersonalResultAuthority, error) {
 	var id string
 	if s.Incarnation != "" {
 		err := tx.QueryRowContext(ctx, `SELECT id FROM room_hosts WHERE id = $1 AND incarnation = $2
@@ -83,19 +123,10 @@ func (s PersonalResultSource) Lock(ctx context.Context, tx *sql.Tx, epoch uint64
 	return PersonalResultRetired, nil
 }
 
-// FenceCheckpoint excludes images from before a successfully settled result.
-// The same transaction that writes the outcome must advance this boundary.
-func (s PersonalResultSource) FenceCheckpoint(ctx context.Context, tx *sql.Tx, tick netcode.Tick) error {
-	if !s.Recoverable {
-		return nil
-	}
-	return advanceCheckpointFence(ctx, tx, s.Room, tick)
-}
-
-// FinishOrderedResult records a durable decision that must precede reopening
+// finishOrderedResult records a durable decision that must precede reopening
 // the same personal map. Update the receipt and retired backlog atomically
 // with the gameplay commit, regardless of the journal acknowledgement timing.
-func (s PersonalResultSource) FinishOrderedResult(ctx context.Context, tx *sql.Tx, tick netcode.Tick) error {
+func (s PersonalResultSource) finishOrderedResult(ctx context.Context, tx *sql.Tx, tick netcode.Tick) error {
 	_, err := tx.ExecContext(ctx, `WITH recorded AS (
 		INSERT INTO room_ordered_result_receipts (room_id, holder_incarnation, tick, world_id)
 		VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING

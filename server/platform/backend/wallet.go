@@ -27,9 +27,13 @@ func goldWalletDelta(amount int64) WalletAmounts {
 }
 
 func applyWalletAndRecord(ctx context.Context, tx *sql.Tx, character, source, receipt string,
-	deltas WalletAmounts, item ItemStack) ([]WalletChange, error) {
-	changes, err := assets.Apply(ctx, tx, character, GoldCurrency, source, receipt, deltas, item)
+	deltas WalletAmounts) ([]WalletChange, error) {
+	changes, err := assets.ApplyWallet(ctx, tx, character, GoldCurrency, source, receipt, deltas)
 	return changes, assetError(err)
+}
+
+func creditReward(ctx context.Context, tx *sql.Tx, character, source, receipt string, credits WalletAmounts, item ItemStack) error {
+	return assetError(assets.CreditReward(ctx, tx, character, GoldCurrency, source, receipt, credits, item))
 }
 
 func assetError(err error) error {

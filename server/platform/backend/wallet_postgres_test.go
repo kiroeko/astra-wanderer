@@ -16,7 +16,7 @@ func TestPostgresWalletCapacityAndLedgerAtomicity(t *testing.T) {
 			if _, err := lockEconomyCharacters(ctx, tx, []string{character.ID}); err != nil {
 				return nil, err
 			}
-			return applyWalletAndRecord(ctx, tx, character.ID, "wallet-fixture", receipt, deltas, ItemStack{})
+			return applyWalletAndRecord(ctx, tx, character.ID, "wallet-fixture", receipt, deltas)
 		})
 		return err
 	}

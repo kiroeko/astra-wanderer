@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/community/chat"
 )
 
 type operatorChatFilter struct {
@@ -138,7 +140,7 @@ func (s *Store) readOperatorChat(ctx context.Context, filter operatorChatFilter,
 	if anchor != 0 {
 		pageWhere += " AND m.id " + comparison + " " + bind(anchor)
 	}
-	query := "SELECT " + chatColumns + table + " JOIN accounts a ON a.id = m.sender_id" + pageWhere +
+	query := "SELECT " + chat.Columns + table + " JOIN accounts a ON a.id = m.sender_id" + pageWhere +
 		" ORDER BY m.id" + order + " LIMIT " + bind(limit+1)
 
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
@@ -192,7 +194,7 @@ func readOperatorChatRows(rows *sql.Rows, limit int) ([]ChatMessage, error) {
 	defer rows.Close()
 	messages := make([]ChatMessage, 0, limit)
 	for rows.Next() {
-		message, err := scanChat(rows)
+		message, err := chat.Scan(rows)
 		if err != nil {
 			return nil, err
 		}

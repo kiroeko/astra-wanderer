@@ -8,26 +8,17 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/realtime/streams"
 )
 
 const (
-	streamMemberLimit  = 64
-	streamPayloadLimit = 4096
-	streamRetained     = 64
-	streamRenew        = 8 * time.Second
-	streamLease        = 3 * streamRenew
-	streamReliableTTL  = 30 * time.Second
-	streamLatestTTL    = 5 * time.Second
+	streamMemberLimit = streams.MemberLimit
+	streamRenew       = 8 * time.Second
+	streamLease       = 3 * streamRenew
 )
 
-// RealtimeStream identifies one incarnation of a game-owned, temporary stream.
-// Clients receive its ID through the game feature that opened it.
-type RealtimeStream struct {
-	ID        string    `json:"id"`
-	Kind      string    `json:"kind"`
-	Key       string    `json:"key"`
-	ExpiresAt time.Time `json:"expires_at"`
-}
+type RealtimeStream = streams.Stream
 
 type RealtimeStreamOptions struct {
 	Accounts []string
@@ -47,11 +38,11 @@ type RealtimeStreamStatus struct {
 	Hidden bool   `json:"hidden"`
 }
 
-type StreamDelivery string
+type StreamDelivery = streams.Delivery
 
 const (
-	StreamReliable StreamDelivery = "reliable"
-	StreamLatest   StreamDelivery = "latest"
+	StreamReliable = streams.Reliable
+	StreamLatest   = streams.Latest
 )
 
 type RealtimeStreamMessage struct {
@@ -62,28 +53,17 @@ type RealtimeStreamMessage struct {
 	Data     *[]byte        `json:"data,omitempty"`
 }
 
-type streamHead struct {
-	RealtimeStream
-	reliable, latest int64
-}
+type streamHead = streams.Head
 
 type streamLeaseKey struct {
 	stream, session, connection string
 }
 
-// All reads of a presence use the current game login and access token. A
-// refreshed credential may take over its own leased presence on reconnect.
-const liveStreamMembers = ` FROM realtime_stream_members p
-	JOIN auth_sessions auth ON auth.id = p.session_id AND auth.scope = 'game'
-	AND auth.revoked_at IS NULL AND auth.access_hash = p.access_hash AND auth.access_expires > statement_timestamp()
-	JOIN accounts a ON a.id = auth.account_id AND a.deletion_requested_at IS NULL
-	AND (a.banned_until IS NULL OR a.banned_until <= statement_timestamp())
-	JOIN realtime_stream_accounts allowed ON allowed.stream_id = p.stream_id AND allowed.account_id = a.id
-	WHERE p.stream_id = $1 AND p.expires_at > statement_timestamp()`
+const liveStreamMembers = streams.LiveMembersSQL
 
-func streamTopic(id string) string { return "stream:" + id }
+func streamTopic(id string) string { return streams.Topic(id) }
 
-func validStreamID(id string) bool { return len(id) == 26 && ValidKey(id, 26) }
+func validStreamID(id string) bool { return streams.ValidID(id) }
 
 func validStreamStatus(status RealtimeStreamStatus) bool {
 	return len(status.Status) <= 256 && utf8.ValidString(status.Status) && !strings.ContainsRune(status.Status, 0)
@@ -127,17 +107,13 @@ func (s *Store) OpenRealtimeStream(ctx context.Context, kind, key string, option
 }
 
 func lockStream(ctx context.Context, tx *sql.Tx, id string) (streamHead, error) {
-	return readStreamHead(tx.QueryRowContext(ctx, `SELECT id, kind, stream_key, expires_at, reliable_sequence, latest_sequence
-		FROM realtime_streams WHERE id = $1 AND expires_at > statement_timestamp() FOR UPDATE`, id))
+	head, err := streams.LockTx(ctx, tx, id)
+	return head, streamError(err)
 }
 
 func readStreamHead(row *sql.Row) (streamHead, error) {
-	var head streamHead
-	err := row.Scan(&head.ID, &head.Kind, &head.Key, &head.ExpiresAt, &head.reliable, &head.latest)
-	if IsMissing(err) {
-		return streamHead{}, ErrNotFound
-	}
-	return head, err
+	head, err := streams.ReadHead(row)
+	return head, streamError(err)
 }
 
 // RealtimeStreamMembers lists present game sessions. includeHidden is only

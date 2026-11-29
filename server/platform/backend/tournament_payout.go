@@ -8,7 +8,6 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/platform/services/community/inbox"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/tournaments"
-	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 )
 
 const tournamentRewardPrefix = "championship."
@@ -82,13 +81,8 @@ func payTournament(ctx context.Context, tx *sql.Tx, tournament, winner string, p
 	if err != nil {
 		return err
 	}
-	if payout.Item.Quantity > 0 {
-		if err := assets.AddItem(ctx, tx, winner, payout.Item); err != nil {
-			return rewardItemError(err)
-		}
-	}
-	if _, err := applyWalletAndRecord(ctx, tx, winner, "tournament", tournament, goldWalletDelta(payout.Gold), payout.Item); err != nil {
-		return rewardWalletError(err)
+	if err := creditReward(ctx, tx, winner, "tournament", tournament, goldWalletDelta(payout.Gold), payout.Item); err != nil {
+		return rewardAssetError(err)
 	}
 	return inbox.NotifyTx(ctx, tx, owners[winner], "tournament/"+tournament, "tournament_reward", map[string]any{
 		"tournament_id": tournament, "character_id": winner, "gold": payout.Gold, "item": payout.Item,

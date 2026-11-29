@@ -25,6 +25,9 @@ func TestDomainWriteOwnership(t *testing.T) {
 		roomDirectory = "platform/services/rooms/directory/"
 		matchmaking   = "platform/services/rooms/matchmaking/"
 		worlds        = "platform/services/worlds/"
+		accessChanges = "platform/services/rooms/accesschanges/"
+		streams       = "platform/services/realtime/streams/"
+		scoreboards   = "platform/services/competition/scoreboards/"
 	)
 	owners := map[string]string{
 		"friendships":                    relationships,
@@ -48,9 +51,15 @@ func TestDomainWriteOwnership(t *testing.T) {
 		"match_ticket_members":           matchmaking,
 		"match_queue_positions":          matchmaking,
 		"world_states":                   worlds,
+		"room_access_changes":            accessChanges,
+		"realtime_stream_messages":       streams,
+		"scoreboards":                    scoreboards,
+		"scoreboard_entries":             scoreboards,
+		"scoreboard_requests":            scoreboards,
+		"scoreboard_reset_listeners":     scoreboards,
 	}
 	server := filepath.Join("..", "..")
-	for _, directory := range []string{"platform/core", "platform/services", "platform/backend", "game", "cmd"} {
+	for _, directory := range []string{"platform/core", "platform/services", "platform/application", "platform/httpapi", "platform/backend", "game", "cmd"} {
 		platformDirectory, inPlatform := strings.CutPrefix(directory, "platform/")
 		root := filepath.Join("..", platformDirectory)
 		if !inPlatform {

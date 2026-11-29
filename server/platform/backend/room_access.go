@@ -2,7 +2,6 @@ package backend
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"maps"
 	"net/http"
@@ -10,6 +9,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/accesschanges"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 )
 
@@ -36,49 +36,6 @@ func admissionMembers(characters []Character) []admission.Member {
 	return members
 }
 
-const roomAccessTopic = "room-access"
-const roomAccessSweepSize = 32
-
-// A single revision row orders committed changes across accounts and hosts.
-// An account only needs its latest entry because readers inspect current state.
-func markRoomAccessChange(ctx context.Context, tx *sql.Tx, account string) error {
-	_, err := tx.ExecContext(ctx, `WITH changed AS (
-		INSERT INTO live_topics (topic) VALUES ($1)
-		ON CONFLICT (topic) DO UPDATE SET revision = live_topics.revision + 1 RETURNING revision
-	)
-	INSERT INTO room_access_changes (account_id, revision) SELECT $2, revision FROM changed
-	ON CONFLICT (account_id) DO UPDATE SET revision = EXCLUDED.revision`, roomAccessTopic, account)
-	return err
-}
-
-func (s *Store) roomAccessBookmark(ctx context.Context) (int64, error) {
-	var revision int64
-	err := s.db.QueryRowContext(ctx, `SELECT COALESCE((SELECT revision FROM live_topics WHERE topic = $1), 0)`,
-		roomAccessTopic).Scan(&revision)
-	return revision, err
-}
-
-func (s *Store) roomAccessChanges(ctx context.Context, after int64) (map[string]struct{}, int64, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT account_id, revision FROM room_access_changes WHERE revision > $1
-		ORDER BY revision LIMIT $2`, after, roomAccessSweepSize)
-	if err != nil {
-		return nil, after, err
-	}
-	defer rows.Close()
-	var accounts map[string]struct{}
-	for rows.Next() {
-		var account string
-		if err := rows.Scan(&account, &after); err != nil {
-			return nil, after, err
-		}
-		if accounts == nil {
-			accounts = make(map[string]struct{})
-		}
-		accounts[account] = struct{}{}
-	}
-	return accounts, after, rows.Err()
-}
-
 // The watermark is taken before the first admission check. All subsequent
 // seats are checked against PostgreSQL before they are added to the index.
 func (r *Rooms) initializeRoomAccess(ctx context.Context) error {
@@ -88,7 +45,7 @@ func (r *Rooms) initializeRoomAccess(ctx context.Context) error {
 	if ready {
 		return nil
 	}
-	after, err := r.store.roomAccessBookmark(ctx)
+	after, err := accesschanges.Bookmark(ctx, r.store.db)
 	if err != nil {
 		return err
 	}
@@ -108,7 +65,7 @@ func (r *Rooms) reapRoomAccess(ctx context.Context) error {
 	if r.store == nil || !ready {
 		return nil
 	}
-	changed, next, err := r.store.roomAccessChanges(ctx, after)
+	changed, next, err := accesschanges.Read(ctx, r.store.db, after)
 	if err != nil || len(changed) == 0 {
 		return err
 	}

@@ -168,20 +168,12 @@ func (s *Store) finishTrade(ctx context.Context, account, offerID string, accept
 }
 
 func exchange(ctx context.Context, tx *sql.Tx, offer TradeOffer) error {
-	debited, err := assets.DebitItem(ctx, tx, offer.Seller, offer.Item)
+	exchanged, err := assets.ExchangeItem(ctx, tx, offer.Seller, offer.Buyer, GoldCurrency, offer.ID, offer.Item, offer.Price)
 	if err != nil {
-		return err
+		return assetError(err)
 	}
-	if !debited {
+	if !exchanged {
 		return ErrConflict
 	}
-	if err := assets.AddItem(ctx, tx, offer.Buyer, offer.Item); err != nil {
-		return err
-	}
-	sold := ItemStack{Key: offer.Item.Key, Quantity: -offer.Item.Quantity}
-	if _, err := applyWalletAndRecord(ctx, tx, offer.Seller, "trade", offer.ID, goldWalletDelta(offer.Price), sold); err != nil {
-		return err
-	}
-	_, err = applyWalletAndRecord(ctx, tx, offer.Buyer, "trade", offer.ID, goldWalletDelta(-offer.Price), offer.Item)
-	return err
+	return nil
 }

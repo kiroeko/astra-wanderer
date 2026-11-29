@@ -44,8 +44,8 @@ type economyReader interface {
 
 // RoomReward describes one game-defined payout to its recipients. ID identifies
 // the same intent across retries. Source labels the asset ledger; an empty
-// NotificationKind suppresses inbox delivery. CountWin opts into ranking,
-// which commits separately from asset delivery.
+// NotificationKind suppresses inbox delivery. CountWin includes ranking in
+// the same transaction as assets and the result receipt.
 type RoomReward struct {
 	ID               string    `json:"id"`
 	Source           string    `json:"source"`
@@ -98,71 +98,47 @@ func (s *Store) ApplyRoomReward(ctx context.Context, result RoomReward) error {
 		return err
 	}
 	digest := sha256.Sum256(encoded)
-	if result.CountWin {
-		if err := s.recordRoomResultScores(ctx, result, digest); err != nil {
-			return err
-		}
-	}
-	return s.deliverRoomResultAssets(ctx, result, digest)
-}
-
-func (s *Store) recordRoomResultScores(ctx context.Context, result RoomReward, digest [32]byte) error {
-	_, err := InTx(ctx, s, func(tx *sql.Tx) (struct{}, error) {
-		scored, _, err := lockRoomRewardResult(ctx, tx, result, digest)
-		if err != nil || scored {
+	key := result.ID
+	_, err = InTx(ctx, s, func(tx *sql.Tx) (struct{}, error) {
+		committed, err := lockRoomRewardResult(ctx, tx, result, digest)
+		if err != nil || committed {
 			return struct{}{}, err
 		}
-		targets, err := tournaments.LockWinTargetsTx(ctx, tx, result.Mode, result.OccurredAt)
-		if err != nil {
-			return struct{}{}, err
-		}
-		season, err := seasons.ActiveID(ctx, tx, result.Mode, result.OccurredAt)
-		if err != nil {
-			return struct{}{}, err
-		}
-		recipients, _, err := lockRoomRewardRecipients(ctx, tx, result.Characters)
-		if err != nil {
-			return struct{}{}, err
-		}
-		for _, id := range recipients {
-			if err := addRankedWin(ctx, tx, result.Mode, season, id); err != nil {
+		var targets []tournaments.WinTarget
+		var seasonKey string
+		if result.CountWin {
+			// Tournament locks precede account and character locks in both result
+			// settlement and tournament administration.
+			targets, err = tournaments.LockWinTargetsTx(ctx, tx, result.Mode, result.OccurredAt)
+			if err != nil {
 				return struct{}{}, err
 			}
-			for _, target := range targets {
-				if err := target.ApplyWinTx(ctx, tx, id, result.OccurredAt); err != nil {
-					return struct{}{}, err
-				}
+			seasonKey, err = seasons.ActiveID(ctx, tx, result.Mode, result.OccurredAt)
+			if err != nil {
+				return struct{}{}, err
 			}
-		}
-		_, err = tx.ExecContext(ctx, `UPDATE room_reward_results SET score_committed_at = statement_timestamp() WHERE id = $1`, result.ID)
-		return struct{}{}, err
-	})
-	return err
-}
-
-func (s *Store) deliverRoomResultAssets(ctx context.Context, result RoomReward, digest [32]byte) error {
-	key := result.ID
-	_, err := InTx(ctx, s, func(tx *sql.Tx) (struct{}, error) {
-		_, paid, err := lockRoomRewardResult(ctx, tx, result, digest)
-		if err != nil || paid {
-			return struct{}{}, err
 		}
 		recipients, owners, err := lockRoomRewardRecipients(ctx, tx, result.Characters)
 		if err != nil {
 			return struct{}{}, err
 		}
 		for _, id := range recipients {
-			if result.Item.Quantity > 0 {
-				if err := assets.AddItem(ctx, tx, id, result.Item); err != nil {
-					return struct{}{}, rewardItemError(err)
+			if result.CountWin {
+				if err := addRankedWin(ctx, tx, result.Mode, seasonKey, id); err != nil {
+					return struct{}{}, err
+				}
+				for _, target := range targets {
+					if err := target.ApplyWinTx(ctx, tx, id, result.OccurredAt); err != nil {
+						return struct{}{}, err
+					}
 				}
 			}
 			if _, err := tx.ExecContext(ctx, `INSERT INTO room_reward_receipts (result_id, character_id, gold, item_key, quantity)
 				VALUES ($1, $2, $3, $4, $5)`, key, id, result.Gold, result.Item.Key, result.Item.Quantity); err != nil {
 				return struct{}{}, err
 			}
-			if _, err := applyWalletAndRecord(ctx, tx, id, result.Source, key, goldWalletDelta(result.Gold), result.Item); err != nil {
-				return struct{}{}, rewardWalletError(err)
+			if err := creditReward(ctx, tx, id, result.Source, key, goldWalletDelta(result.Gold), result.Item); err != nil {
+				return struct{}{}, rewardAssetError(err)
 			}
 			if result.NotificationKind == "" {
 				continue
@@ -178,32 +154,24 @@ func (s *Store) deliverRoomResultAssets(ctx context.Context, result RoomReward, 
 	return err
 }
 
-func rewardWalletError(err error) error {
-	if errors.Is(err, ErrConflict) {
+func rewardAssetError(err error) error {
+	if errors.Is(err, ErrConflict) || errors.Is(err, assets.ErrInventoryLimit) {
 		return fmt.Errorf("%w: %w", errRewardAssetCapacity, err)
 	}
 	return err
 }
 
-func rewardItemError(err error) error {
-	if SQLState(err) == "23514" {
-		return fmt.Errorf("%w: %w", errRewardAssetCapacity, err)
-	}
-	return err
-}
-
-func lockRoomRewardResult(ctx context.Context, tx *sql.Tx, result RoomReward, digest [32]byte) (scored, paid bool, err error) {
-	// Fence both phases against a different payload reusing the same result ID.
+func lockRoomRewardResult(ctx context.Context, tx *sql.Tx, result RoomReward, digest [32]byte) (committed bool, err error) {
 	if err := registerRoomRewardResult(ctx, tx, result, digest); err != nil {
-		return false, false, err
+		return false, err
 	}
 	var previous []byte
-	err = tx.QueryRowContext(ctx, `SELECT digest, score_committed_at IS NOT NULL, committed_at IS NOT NULL
-		FROM room_reward_results WHERE id = $1 FOR UPDATE`, result.ID).Scan(&previous, &scored, &paid)
+	err = tx.QueryRowContext(ctx, `SELECT digest, committed_at IS NOT NULL
+		FROM room_reward_results WHERE id = $1 FOR UPDATE`, result.ID).Scan(&previous, &committed)
 	if err == nil && !bytes.Equal(previous, digest[:]) {
 		err = ErrConflict
 	}
-	return scored, paid, err
+	return committed, err
 }
 
 func registerRoomRewardResult(ctx context.Context, tx *sql.Tx, result RoomReward, digest [32]byte) error {

@@ -17,6 +17,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/wire"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/accesschanges"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/matchmaking"
@@ -315,7 +316,7 @@ func TestPostgresOperatorGameAccessAcrossHosts(t *testing.T) {
 		)
 		INSERT INTO room_access_changes (account_id, revision)
 		SELECT f.id, watermark.revision - $2 + row_number() OVER (ORDER BY f.id)
-		FROM accounts_fixture f CROSS JOIN watermark`, roomAccessTopic, roomAccessSweepSize, rand.Text(), strings.ToLower(rand.Text()))
+		FROM accounts_fixture f CROSS JOIN watermark`, accesschanges.Topic, accesschanges.SweepSize, rand.Text(), strings.ToLower(rand.Text()))
 		return struct{}{}, err
 	}); err != nil {
 		t.Fatal(err)

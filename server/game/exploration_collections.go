@@ -131,36 +131,33 @@ func (s *Service) claimCollection(ctx context.Context, room string, caller backe
 		inRange := combat.ReadView(actor).GetHealth() > 0 && grid.InView(actor, 0, node.Position.X, node.Position.Z) &&
 			exploration.WithinRadius(node.Position, actor, node.Radius)
 		receipt, err = backend.InTx(ctx, s.Store, func(tx *sql.Tx) (CollectionReceipt, error) {
-			if err := s.Exploration.FencePersonalAction(ctx, tx, member, caller, character); err != nil {
+			profile, err := s.Exploration.LockPersonalMemberCharacter(ctx, tx, member, caller, character)
+			if err != nil {
 				return CollectionReceipt{}, err
 			}
 			var opened map[string]bool
 			if catalog.HasPuzzleDoors() || node.RequiresMechanism != "" {
-				var err error
 				opened, err = readOpenMechanisms(ctx, tx, place.worldID, place.mapKey)
 				if err != nil {
 					return CollectionReceipt{}, err
 				}
 			}
 			reachable := inRange && catalog.InteractionSegmentClear(exploration.Point{X: actor.X, Z: actor.Z}, node.Position, opened)
-			return claimCollectionTx(ctx, tx, place, caller.ID, character, node, generation, reachable, opened)
+			return claimCollectionTx(ctx, tx, place, profile, node, generation, reachable, opened)
 		})
 		return err
 	})
 	return receipt, err
 }
 
-func claimCollectionTx(ctx context.Context, tx *sql.Tx, place lootLocation, account, character string, node exploration.CollectionNode,
+func claimCollectionTx(ctx context.Context, tx *sql.Tx, place lootLocation, profile backend.Character, node exploration.CollectionNode,
 	generation int64, reachable bool, opened map[string]bool) (CollectionReceipt, error) {
-	profile, err := backend.LockCharacterInTx(ctx, tx, account, character)
-	if err != nil {
-		return CollectionReceipt{}, err
-	}
+	character := profile.ID
 	const nodeReceipt = ` WHERE world_id = $1 AND map_key = $2 AND character_id = $3 AND node_key = $4`
 	args := []any{place.worldID, place.mapKey, character, node.Key}
 	receipt := CollectionReceipt{Node: node.Key, Generation: generation}
 	var available sql.NullTime
-	err = tx.QueryRowContext(ctx, `SELECT id, item_key, quantity, experience, level_after, experience_after, available_at
+	err := tx.QueryRowContext(ctx, `SELECT id, item_key, quantity, experience, level_after, experience_after, available_at
 		FROM exploration_collection_receipts`+nodeReceipt+` AND generation = $5`, append(args, generation)...).
 		Scan(&receipt.ID, &receipt.Item.Key, &receipt.Item.Quantity, &receipt.Experience, &receipt.Progress.Level, &receipt.Progress.Experience, &available)
 	if !backend.IsMissing(err) {

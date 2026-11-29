@@ -69,7 +69,8 @@ func (s *Service) PersistPersonalExpeditionResult(ctx context.Context, message o
 	var result personalExpeditionResult
 	if (message.Kind != PersonalExpeditionResultKind && message.Kind != PersonalExpeditionCriticalResultKind) ||
 		message.Version != 1 || json.Unmarshal(message.Payload, &result) != nil ||
-		!result.Source.Valid() || result.Source.Room != message.Scope {
+		!result.Source.Valid() || result.Source.Room != message.Scope ||
+		(message.Kind == PersonalExpeditionCriticalResultKind) != (len(result.Critical) > 0) {
 		return errors.New("invalid personal expedition delivery")
 	}
 	ordinary := result.Ordinary
@@ -100,28 +101,26 @@ func (s *Service) PersistPersonalExpeditionResult(ctx context.Context, message o
 }
 
 func (result personalExpeditionResult) persist(ctx context.Context, tx *sql.Tx) ([]netcode.ActorID, error) {
-	// A blocked world row must release the authority locks promptly so that a
-	// slow save cannot starve the host's independent lease renewal.
-	if _, err := tx.ExecContext(ctx, `SET LOCAL lock_timeout = '250ms'`); err != nil {
-		return nil, err
-	}
 	ordinary := result.Ordinary
-	authority, err := result.Source.Lock(ctx, tx, ordinary.Epoch, ordinary.Tick)
-	if err != nil || authority == directory.PersonalResultFenced {
-		return nil, err
-	}
-	saved, err := worlds.LockPersonalTx(ctx, tx, result.Source.World)
-	if backend.IsMissing(err) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
+	var denied []netcode.ActorID
+	_, err := result.Source.SettleTx(ctx, tx, ordinary.Epoch, ordinary.Tick, len(result.Critical) > 0,
+		func(saved worlds.Snapshot) (bool, error) {
+			var applied bool
+			var err error
+			denied, applied, err = result.writeOutcomes(ctx, tx, saved)
+			return applied, err
+		})
+	return denied, err
+}
+
+func (result personalExpeditionResult) writeOutcomes(ctx context.Context, tx *sql.Tx, saved worlds.Snapshot) ([]netcode.ActorID, bool, error) {
+	ordinary := result.Ordinary
 	var projection encounterProjection
+	var err error
 	if len(result.Critical) > 0 {
 		projection, err = readEncounterProjection(saved)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 	}
 	batch := netcode.RoomEvents{Room: ordinary.Room, Epoch: ordinary.Epoch, Tick: ordinary.Tick, OccurredAt: ordinary.OccurredAt}
@@ -131,7 +130,7 @@ func (result personalExpeditionResult) persist(ctx context.Context, tx *sql.Tx) 
 		projected := slices.Contains(projection.completed[ordinary.MapKey], encounter.Key)
 		prior, err := encounterDeliveryDecision(ctx, tx, saved.ID, ordinary.MapKey, batch, encounter, projected)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		if prior == encounterAlreadyDeclined {
 			declined = append(declined, encounter.Guard)
@@ -142,7 +141,7 @@ func (result personalExpeditionResult) persist(ctx context.Context, tx *sql.Tx) 
 		}
 		recipients, err := eligibleEncounterCharacters(ctx, tx, result.Source.World, encounter.Rewards.Drops)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		encounter.Rewards.Drops = slices.DeleteFunc(slices.Clone(encounter.Rewards.Drops), func(drop exploration.PersonalDrop) bool {
 			return !recipients[drop.Character]
@@ -152,29 +151,19 @@ func (result personalExpeditionResult) persist(ctx context.Context, tx *sql.Tx) 
 			continue
 		}
 		if err := recordEncounterDecline(ctx, tx, result.Source.World, batch, encounter.Guard); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		declined = append(declined, encounter.Guard)
 	}
 	if len(accepted) > 0 {
 		if err := commitCriticalEncounters(ctx, tx, saved, ordinary.MapKey, batch, accepted, projection); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 	}
 	if err := insertPersonalEncounterDrops(ctx, tx, pendingGuardDrops(ordinary)); err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	if authority == directory.PersonalResultLive && (len(accepted) > 0 || len(ordinary.Drops) > 0) {
-		if err := result.Source.FenceCheckpoint(ctx, tx, ordinary.Tick); err != nil {
-			return nil, err
-		}
-	}
-	if len(result.Critical) > 0 {
-		if err := result.Source.FinishOrderedResult(ctx, tx, ordinary.Tick); err != nil {
-			return nil, err
-		}
-	}
-	return declined, nil
+	return declined, len(accepted) > 0 || len(ordinary.Drops) > 0, nil
 }
 
 type encounterDelivery uint8

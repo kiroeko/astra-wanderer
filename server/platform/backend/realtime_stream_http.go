@@ -118,7 +118,7 @@ func (a *API) streamRealtime(w http.ResponseWriter, r *http.Request) error {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Accel-Buffering", "no")
 	writer := http.NewResponseController(w)
-	if !streamEvent(w, writer, "snapshot", realtimeStreamSnapshot{view.RealtimeStream, view.self, view.members, session.after, session.resumed}) {
+	if !streamEvent(w, writer, "snapshot", realtimeStreamSnapshot{view.Stream, view.self, view.members, session.after, session.resumed}) {
 		return nil
 	}
 	r, finishRealtime := a.beginRealtimeHTTP(w, writer, r, user, RealtimeSessionEvent{ID: session.lease.connection, Transport: RealtimeStreamSSE,
@@ -156,7 +156,7 @@ func writeRealtimeMessages(w http.ResponseWriter, writer *http.ResponseControlle
 			return false
 		}
 	}
-	session.after, session.latest = view.reliable, view.latest
+	session.after, session.latest = view.Reliable, view.Latest
 	return true
 }
 

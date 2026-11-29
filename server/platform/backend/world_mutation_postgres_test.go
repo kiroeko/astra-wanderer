@@ -74,10 +74,7 @@ func TestPostgresWorldWriteRollsBackAndProjectionConverges(t *testing.T) {
 					WHERE character_id=$1 AND source='world-test' AND receipt_id=$2)`, character.ID, receipt).Scan(&exists); err != nil || exists {
 					return nil, err
 				}
-				if err := assets.AddItem(ctx, tx, character.ID, item); err != nil {
-					return nil, err
-				}
-				return json.RawMessage(`{"open":true}`), assets.RecordItemChange(ctx, tx, character.ID, "world-test", receipt, item)
+				return json.RawMessage(`{"open":true}`), assets.CreditItem(ctx, tx, character.ID, "world-test", receipt, item)
 			})
 	}
 	assertStored := func(revision uint64, count int) {
@@ -283,7 +280,7 @@ func TestPostgresWorldMutationFencesHostAndRollsBackEffects(t *testing.T) {
 	instance, _ := h.Room(view.ID)
 	member := MemberRoom{Room: view, room: instance}
 	change := func(tx *sql.Tx, _ worlds.Snapshot) (json.RawMessage, error) {
-		return json.RawMessage(`{"open":true}`), assets.AddItem(ctx, tx, character.ID, ItemStack{Key: "token", Quantity: 1})
+		return json.RawMessage(`{"open":true}`), assets.CreditItem(ctx, tx, character.ID, "world-test", rand.Text(), ItemStack{Key: "token", Quantity: 1})
 	}
 	// The input fits exactly, but PostgreSQL adds a space after the colon.
 	expandsInStorage := `{"note":"` + strings.Repeat("x", netcode.MaxWorldStateBytes-len(`{"note":""}`)) + `"}`

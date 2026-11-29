@@ -7,6 +7,8 @@ import (
 	"errors"
 	"slices"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/community/chat"
 )
 
 const (
@@ -41,20 +43,6 @@ type chatPresenceRoster struct {
 	sessions map[string]chatPresenceSlot
 	members  []chatPresenceMember
 }
-
-// chatPresenceAuthority uses aliases p (presence), s (login) and a (account).
-const chatPresenceAuthority = `
-		JOIN auth_sessions s ON s.id = p.session_id AND s.scope = 'game' AND s.access_hash = p.access_hash AND s.revoked_at IS NULL
-			AND s.access_expires > statement_timestamp()
-		JOIN accounts a ON a.id = s.account_id AND a.deletion_requested_at IS NULL AND (a.banned_until IS NULL OR a.banned_until <= statement_timestamp())
-		WHERE p.expires_at > statement_timestamp() AND CASE p.channel_scope
-		WHEN 'party' THEN EXISTS (SELECT 1 FROM party_members m WHERE m.party_id = p.channel_key AND m.account_id = a.id AND m.member_instance = p.binding)
-		WHEN 'guild' THEN EXISTS (SELECT 1 FROM guild_members m WHERE m.guild_id = p.channel_key AND m.account_id = a.id AND m.joined_at::text = p.binding)
-		WHEN 'direct' THEN EXISTS (SELECT 1 FROM friendships f WHERE f.first_id = split_part(p.channel_key, '/', 1)
-			AND f.second_id = split_part(p.channel_key, '/', 2) AND a.id IN (f.first_id, f.second_id) AND f.created_at::text = p.binding
-			AND NOT EXISTS (SELECT 1 FROM account_blocks b WHERE (b.blocker_id, b.target_id) IN ((f.first_id, f.second_id), (f.second_id, f.first_id))))
-		ELSE TRUE END
-`
 
 func (a *API) chatPresenceBinding(ctx context.Context, account, character string, channel chatChannel) (string, error) {
 	var query, binding string
@@ -163,7 +151,7 @@ func (s *Store) readChatPresenceBatch(ctx context.Context, scopes, channels []st
 	rows, err := s.db.QueryContext(ctx, `SELECT p.channel_scope, p.channel_key, p.session_id, p.presence_id, a.id, a.display_name,
 		p.owner_id, p.character_id, p.binding, p.hidden
 		FROM unnest($1::text[], $2::text[]) AS wanted(scope, channel)
-		JOIN chat_channel_presence p ON p.channel_scope = wanted.scope AND p.channel_key = wanted.channel`+chatPresenceAuthority, scopes, channels)
+		JOIN chat_channel_presence p ON p.channel_scope = wanted.scope AND p.channel_key = wanted.channel`+chat.PresenceAuthoritySQL, scopes, channels)
 	if err != nil {
 		return err
 	}

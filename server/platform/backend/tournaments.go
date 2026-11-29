@@ -53,7 +53,7 @@ func (s *Store) settleTournament(ctx context.Context, id string) error {
 			var pending bool
 			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM reward_outbox o
 				LEFT JOIN room_reward_results r ON r.id = o.result_id WHERE o.mode_key = $1 AND o.count_win = TRUE
-				AND o.occurred_at >= $2 AND o.occurred_at < $3 AND r.score_committed_at IS NULL)`,
+				AND o.occurred_at >= $2 AND o.occurred_at < $3 AND r.committed_at IS NULL)`,
 				t.Mode, t.StartsAt, t.EndsAt).Scan(&pending); err != nil || pending {
 				return struct{}{}, err
 			}
