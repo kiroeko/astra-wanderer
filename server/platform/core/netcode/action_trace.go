@@ -6,7 +6,6 @@ import (
 	"os"
 	"sync"
 	"sync/atomic"
-	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/wire"
 	"google.golang.org/protobuf/proto"
@@ -20,7 +19,7 @@ const (
 // ActionTrace is an opt-in diagnostic recorder. The room and transport loops
 // can submit records concurrently and never wait for disk or for queue space.
 type ActionTrace struct {
-	origin time.Time
+	now    func() int64
 	host   string
 	events chan actionTraceLine
 	done   chan struct{}
@@ -47,11 +46,15 @@ type actionTraceLine struct {
 // OpenActionTrace creates a new private JSONL file. Stop the Server before
 // closing the trace so all room and transport samples can be drained.
 func OpenActionTrace(path, host string) (*ActionTrace, error) {
+	clock, err := newActionTraceClock()
+	if err != nil {
+		return nil, err
+	}
 	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return nil, err
 	}
-	trace := &ActionTrace{origin: time.Now(), host: host, events: make(chan actionTraceLine, actionTraceQueue), done: make(chan struct{})}
+	trace := &ActionTrace{now: clock, host: host, events: make(chan actionTraceLine, actionTraceQueue), done: make(chan struct{})}
 	go trace.write(file)
 	return trace, nil
 }
@@ -94,17 +97,17 @@ func (t *ActionTrace) write(file *os.File) {
 	t.err = errors.Join(t.err, file.Close())
 }
 
-func (r *Room) traceAction(stage string, actor ActorID, sequence uint64, tick Tick, kind uint32, code wire.ResultCode, at time.Time) {
+func (r *Room) traceAction(stage string, actor ActorID, sequence uint64, tick Tick, kind uint32, code wire.ResultCode, at int64) {
 	t := r.actionTrace
 	if t == nil || actor == 0 || sequence == 0 {
 		return
 	}
-	if t.full.Load() {
+	if at < 0 || t.full.Load() {
 		t.lost.Add(1)
 		return
 	}
 	record := actionTraceLine{Side: "server", Stage: stage, Host: t.host, Room: r.name, Epoch: r.epoch,
-		Actor: actor, Sequence: sequence, Tick: tick, Kind: kind, Code: code, TimeNS: at.Sub(t.origin).Nanoseconds()}
+		Actor: actor, Sequence: sequence, Tick: tick, Kind: kind, Code: code, TimeNS: at}
 	select {
 	case t.events <- record:
 	default:
@@ -118,7 +121,7 @@ func (p *peer) traceAcceptedControl(data []byte) {
 	if p.room == nil || p.room.actionTrace == nil {
 		return
 	}
-	at := time.Now()
+	at := p.room.actionTrace.now()
 	var packet wire.Packet
 	if proto.Unmarshal(data, &packet) == nil && packet.GetResult() != nil {
 		result := packet.GetResult()

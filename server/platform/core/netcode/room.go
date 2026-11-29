@@ -773,7 +773,7 @@ func (r *Room) advance(ctx context.Context) (advanceErr error) {
 		} else if s := r.byPeer[in.peer]; s != nil && s.welcomed {
 			if r.actionTrace != nil {
 				if action := in.packet.GetAction(); action != nil && action.Epoch == r.epoch {
-					r.traceAction("room_dequeued", s.id, action.Sequence, input.Tick, action.Kind, 0, time.Now())
+					r.traceAction("room_dequeued", s.id, action.Sequence, input.Tick, action.Kind, 0, r.actionTrace.now())
 				}
 			}
 			r.accept(s, in.packet, &input, &actions)
@@ -835,13 +835,14 @@ func (r *Room) advance(ctx context.Context) (advanceErr error) {
 		}
 	}
 	operation = "step world"
-	var simulationStarted time.Time
-	if r.actionTrace != nil && len(input.Commands) != 0 {
-		simulationStarted = time.Now()
+	var simulationStarted int64
+	traceStep := r.actionTrace != nil && len(input.Commands) != 0
+	if traceStep {
+		simulationStarted = r.actionTrace.now()
 	}
 	frame, err := r.world.Step(input, r.latest)
-	if !simulationStarted.IsZero() {
-		finished := time.Now()
+	if traceStep {
+		finished := r.actionTrace.now()
 		for _, command := range input.Commands {
 			r.traceAction("simulation_started", command.Actor, command.Sequence, input.Tick, command.Kind, 0, simulationStarted)
 			r.traceAction("simulation_finished", command.Actor, command.Sequence, input.Tick, command.Kind, 0, finished)
@@ -1090,7 +1091,7 @@ func (r *Room) resolve(s *seat, seq uint64, tick Tick, code wire.ResultCode, pay
 	result := &s.results[seq%uint64(len(s.results))]
 	*result = wire.ActionResult{Epoch: r.epoch, Sequence: seq, Tick: uint64(tick), Code: code, Payload: payload}
 	if r.actionTrace != nil {
-		r.traceAction("ruled", s.id, seq, tick, 0, code, time.Now())
+		r.traceAction("ruled", s.id, seq, tick, 0, code, r.actionTrace.now())
 	}
 	r.sendResult(s, result)
 }
@@ -1102,7 +1103,7 @@ func (r *Room) sendResult(s *seat, result *wire.ActionResult) {
 			s.peer.sendReliable(data)
 			return
 		}
-		at := time.Now()
+		at := r.actionTrace.now()
 		stage := "receipt_queued"
 		if !s.peer.sendReliable(data) {
 			stage = "receipt_queue_rejected"

@@ -381,7 +381,7 @@ func (s *Server) receive(p *peer, data []byte) {
 	case *wire.Packet_Action, *wire.Packet_Move, *wire.Packet_Ping, *wire.Packet_Inputs:
 		if p.room.actionTrace != nil {
 			if action := packet.GetAction(); action != nil && action.Epoch == p.room.epoch {
-				p.room.traceAction("received", ActorID(p.traceActor.Load()), action.Sequence, 0, action.Kind, 0, time.Now())
+				p.room.traceAction("received", ActorID(p.traceActor.Load()), action.Sequence, 0, action.Kind, 0, p.room.actionTrace.now())
 			}
 		}
 		if p.room.submit(roomInput{peer: p, packet: &packet}) {
