@@ -11,20 +11,20 @@ import (
 // EntryRevision changes an existing public score with a revision fence.
 // A nil Score hides the entry. Historical changes affect published ranks only.
 type EntryRevision struct {
-	Character  string
-	WindowID   uint64
-	Revision   int64
-	Historical bool
-	Score      *scoring.Value
+	ParticipantID string
+	WindowID      uint64
+	Revision      int64
+	Historical    bool
+	Score         *scoring.Value
 }
 
 // ReviseEntryTx applies an authorized operator correction in the audit transaction.
 func ReviseEntryTx(ctx context.Context, tx *sql.Tx, id string, change EntryRevision) error {
-	if !ValidID(id) || !keys.Valid(change.Character, 64) || change.Revision < 1 ||
+	if !ValidID(id) || !keys.Valid(change.ParticipantID, 64) || change.Revision < 1 ||
 		change.Score != nil && (!scoring.Valid(change.Score.Score) || !scoring.Valid(change.Score.Secondary)) {
 		return ErrInvalid
 	}
-	character, revision := change.Character, change.Revision
+	participant, revision := change.ParticipantID, change.Revision
 	board, err := lockScoreboard(ctx, tx, id)
 	if err != nil {
 		return err
@@ -32,7 +32,7 @@ func ReviseEntryTx(ctx context.Context, tx *sql.Tx, id string, change EntryRevis
 	if change.Historical {
 		// Take the same locks as current score writers. The reset dispatcher
 		// uses the exclusive board lock and always sees original scores.
-		if err := lockCharacter(ctx, tx, character); err != nil {
+		if err := lockParticipant(ctx, tx, participant); err != nil {
 			return err
 		}
 		clock, err := readScoreboardClock(ctx, tx, board)
@@ -46,29 +46,29 @@ func ReviseEntryTx(ctx context.Context, tx *sql.Tx, id string, change EntryRevis
 		if !window.Closed {
 			return ErrWindowChanged
 		}
-		const matches = ` WHERE board_id = $1 AND window_id = $2 AND character_id = $3
+		const matches = ` WHERE board_id = $1 AND window_id = $2 AND participant_id = $3
 					AND COALESCE(historical_revision, revision) = $4 AND published_active`
 		if change.Score == nil {
 			return requireChanged(tx.ExecContext(ctx, `UPDATE scoreboard_entries
 						SET historical_hidden = TRUE, historical_revision = $4::bigint + 1`+
-				matches, id, change.WindowID, character, revision))
+				matches, id, change.WindowID, participant, revision))
 		}
 		return requireChanged(tx.ExecContext(ctx, `UPDATE scoreboard_entries
 					SET historical_score = $5, historical_secondary_score = $6, historical_revision = $4::bigint + 1`+
-			matches, id, change.WindowID, character, revision, change.Score.Score, change.Score.Secondary))
+			matches, id, change.WindowID, participant, revision, change.Score.Score, change.Score.Secondary))
 	}
-	if err := lockScoreboardCharacter(ctx, tx, board, character, change.WindowID); err != nil {
+	if err := lockScoreboardParticipant(ctx, tx, board, participant, change.WindowID); err != nil {
 		return err
 	}
 	// Hiding keeps the submission count. Correcting replaces the score
 	// directly and leaves the configured rule for gameplay submissions.
-	const matches = ` WHERE board_id = $1 AND window_id = $2 AND character_id = $3 AND revision = $4 AND active = TRUE`
+	const matches = ` WHERE board_id = $1 AND window_id = $2 AND participant_id = $3 AND revision = $4 AND active = TRUE`
 	if change.Score == nil {
 		return requireChanged(tx.ExecContext(ctx, `UPDATE scoreboard_entries SET active = FALSE, revision = revision + 1`+
-			matches, id, change.WindowID, character, revision))
+			matches, id, change.WindowID, participant, revision))
 	}
 	return requireChanged(tx.ExecContext(ctx, `UPDATE scoreboard_entries SET score = $5, secondary_score = $6, revision = revision + 1`+
-		matches, id, change.WindowID, character, revision, change.Score.Score, change.Score.Secondary))
+		matches, id, change.WindowID, participant, revision, change.Score.Score, change.Score.Secondary))
 }
 
 // DeleteRequiredTx removes the exact board in an authorized audit transaction.

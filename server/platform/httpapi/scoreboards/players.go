@@ -60,15 +60,15 @@ func RegisterScoreboardRoutes(mux *http.ServeMux, protect Protect, queries app.Q
 			return err
 		}
 		var input struct {
-			Characters []string `json:"character_ids"`
+			Participants []string `json:"participant_ids"`
 		}
 		if err := httpjson.Read(w, r, &input); err != nil {
 			return err
 		}
-		page, err := queries.Lookup(r.Context(), r.PathValue("board"), window, input.Characters)
+		page, err := queries.Lookup(r.Context(), r.PathValue("board"), window, input.Participants)
 		return httpjson.OK(w, page, err)
 	})
-	register("GET /v1/scoreboards/{board}/around/{character}", func(w http.ResponseWriter, r *http.Request) error {
+	register("GET /v1/scoreboards/{board}/around/{participant}", func(w http.ResponseWriter, r *http.Request) error {
 		limit, err := queryLimit(r, 11)
 		if err != nil {
 			return err
@@ -77,7 +77,7 @@ func RegisterScoreboardRoutes(mux *http.ServeMux, protect Protect, queries app.Q
 		if err != nil {
 			return err
 		}
-		page, err := queries.Around(r.Context(), r.PathValue("board"), r.PathValue("character"), window, limit)
+		page, err := queries.Around(r.Context(), r.PathValue("board"), r.PathValue("participant"), window, limit)
 		return httpjson.OK(w, page, err)
 	})
 	register("GET /v1/scoreboards/{board}/windows", func(w http.ResponseWriter, r *http.Request) error {

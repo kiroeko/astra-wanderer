@@ -36,12 +36,12 @@ type Board struct {
 }
 
 type Submission struct {
-	Character   string `json:"character_id"`
-	Score       int64  `json:"score"`
-	Secondary   int64  `json:"secondary_score"`
-	Applied     bool   `json:"applied"`
-	WindowID    uint64 `json:"window_id"`
-	Submissions uint32 `json:"submissions"`
+	ParticipantID string `json:"participant_id"`
+	Score         int64  `json:"score"`
+	Secondary     int64  `json:"secondary_score"`
+	Applied       bool   `json:"applied"`
+	WindowID      uint64 `json:"window_id"`
+	Submissions   uint32 `json:"submissions"`
 }
 
 // Stable errors so authorities can distinguish a missed reset from a quota
@@ -66,13 +66,16 @@ func scanScoreboard(row rowScanner) (Board, error) {
 // Create registers a standalone authority-only board. Recreating the
 // same key with the same definition returns its current instance.
 func (s Repository) Create(ctx context.Context, definition Definition) (Board, error) {
+	return inTx(ctx, s, func(tx *sql.Tx) (Board, error) { return CreateTx(ctx, tx, definition) })
+}
+
+// CreateTx registers the same board definition alongside a host's setup writes.
+func CreateTx(ctx context.Context, tx *sql.Tx, definition Definition) (Board, error) {
 	definition, err := NormalizeDefinition(definition)
 	if err != nil {
 		return Board{}, err
 	}
-	return inTx(ctx, s, func(tx *sql.Tx) (Board, error) {
-		return createScoreboard(ctx, tx, definition, true)
-	})
+	return createScoreboard(ctx, tx, definition, true)
 }
 
 func NormalizeDefinition(definition Definition) (Definition, error) {
@@ -139,11 +142,25 @@ func lockScoreboard(ctx context.Context, tx *sql.Tx, id string) (Board, error) {
 		FROM scoreboards WHERE id = $1 FOR SHARE`, id))
 }
 
-func lockScoreboardCharacter(ctx context.Context, tx *sql.Tx, board Board, character string, windowID uint64) error {
-	// The character lock also serializes submissions before the entry first exists.
-	if err := lockCharacter(ctx, tx, character); err != nil {
+// LockSubmissionBoardTx starts the lock order for a cross-domain write.
+// Take the application's account and asset locks after this board lock and
+// before SubmitInWindowTx locks the participant.
+func LockSubmissionBoardTx(ctx context.Context, tx *sql.Tx, id string) error {
+	if !ValidID(id) {
+		return ErrInvalid
+	}
+	_, err := lockScoreboard(ctx, tx, id)
+	return err
+}
+
+func lockScoreboardParticipant(ctx context.Context, tx *sql.Tx, board Board, participant string, windowID uint64) error {
+	if err := lockParticipant(ctx, tx, participant); err != nil {
 		return err
 	}
+	return checkCurrentWindow(ctx, tx, board, windowID)
+}
+
+func checkCurrentWindow(ctx context.Context, tx *sql.Tx, board Board, windowID uint64) error {
 	// Sample PostgreSQL after the lock wait. A queued request cannot cross into
 	// the next window, and the shared board lock fences the reset dispatcher.
 	clock, err := readScoreboardClock(ctx, tx, board)
@@ -166,29 +183,29 @@ func (s Repository) Delete(ctx context.Context, id string) error {
 	return err
 }
 
-// Submit changes a character's score on a perpetual board.
-func (s Repository) Submit(ctx context.Context, boardID, character, key string, score, secondary int64) (Submission, error) {
-	return s.SubmitInWindow(ctx, boardID, character, key, 0, score, secondary)
+// Submit changes a participant's score on a perpetual board.
+func (s Repository) Submit(ctx context.Context, boardID, participant, key string, score, secondary int64) (Submission, error) {
+	return s.SubmitInWindow(ctx, boardID, participant, key, 0, score, secondary)
 }
 
 // SubmitInWindow fences a submission to the current window (zero on a
 // perpetual board). The request key stays reserved across windows, so retries
 // return the original result even after reset.
-func (s Repository) SubmitInWindow(ctx context.Context, boardID, character, key string, windowID uint64, score, secondary int64) (Submission, error) {
+func (s Repository) SubmitInWindow(ctx context.Context, boardID, participant, key string, windowID uint64, score, secondary int64) (Submission, error) {
 	return inTx(ctx, s, func(tx *sql.Tx) (Submission, error) {
-		return SubmitInWindowTx(ctx, tx, boardID, character, key, windowID, score, secondary)
+		return SubmitInWindowTx(ctx, tx, boardID, participant, key, windowID, score, secondary)
 	})
 }
 
 // SubmitInWindowTx applies an authorized score and stores its receipt in the
-// caller's transaction. Call it before asset writes. It locks the board,
-// claims the receipt, then locks the character before writing its score.
-func SubmitInWindowTx(ctx context.Context, tx *sql.Tx, boardID, character, key string, windowID uint64, score, secondary int64) (Submission, error) {
+// caller's transaction. It locks the board and participant, then claims the
+// request key. Use LockSubmissionBoardTx first when combining asset writes.
+func SubmitInWindowTx(ctx context.Context, tx *sql.Tx, boardID, participant, key string, windowID uint64, score, secondary int64) (Submission, error) {
 	if !scoring.Valid(score) || !scoring.Valid(secondary) {
 		return Submission{}, ErrInvalid
 	}
 	result, err := applyScoreMutationTx(ctx, tx, boardID, key, scoreMutation{
-		Character: character, Score: score, Secondary: secondary, WindowID: windowID,
+		ParticipantID: participant, Score: score, Secondary: secondary, WindowID: windowID,
 	})
 	if err != nil {
 		return Submission{}, err
@@ -199,26 +216,26 @@ func SubmitInWindowTx(ctx context.Context, tx *sql.Tx, boardID, character, key s
 	return *result.Submission, nil
 }
 
-// DeleteEntry removes a character's entry from a perpetual board.
-func (s Repository) DeleteEntry(ctx context.Context, boardID, character, key string) (bool, error) {
-	return s.DeleteEntryInWindow(ctx, boardID, character, key, 0)
+// DeleteEntry removes a participant's entry from a perpetual board.
+func (s Repository) DeleteEntry(ctx context.Context, boardID, participant, key string) (bool, error) {
+	return s.DeleteEntryInWindow(ctx, boardID, participant, key, 0)
 }
 
 // DeleteEntryInWindow hides the entry in the current window. Its attempts
 // remain counted toward the quota, and a retry cannot hide a later entry.
-func (s Repository) DeleteEntryInWindow(ctx context.Context, boardID, character, key string, windowID uint64) (bool, error) {
+func (s Repository) DeleteEntryInWindow(ctx context.Context, boardID, participant, key string, windowID uint64) (bool, error) {
 	return inTx(ctx, s, func(tx *sql.Tx) (bool, error) {
-		result, err := applyScoreMutationTx(ctx, tx, boardID, key, scoreMutation{Character: character, WindowID: windowID, Remove: true})
+		result, err := applyScoreMutationTx(ctx, tx, boardID, key, scoreMutation{ParticipantID: participant, WindowID: windowID, Remove: true})
 		return result.Removed, err
 	})
 }
 
 type scoreMutation struct {
-	Character string
-	Score     int64
-	Secondary int64
-	WindowID  uint64
-	Remove    bool
+	ParticipantID string
+	Score         int64
+	Secondary     int64
+	WindowID      uint64
+	Remove        bool
 }
 
 type scoreMutationReceipt struct {
@@ -228,7 +245,7 @@ type scoreMutationReceipt struct {
 }
 
 func applyScoreMutationTx(ctx context.Context, tx *sql.Tx, boardID, key string, mutation scoreMutation) (scoreMutationReceipt, error) {
-	if !ValidID(boardID) || !keys.Valid(key, 96) || !keys.Valid(mutation.Character, 64) {
+	if !ValidID(boardID) || !keys.Valid(key, 96) || !keys.Valid(mutation.ParticipantID, 64) {
 		return scoreMutationReceipt{}, ErrInvalid
 	}
 	data, err := json.Marshal(mutation)
@@ -242,17 +259,25 @@ func applyScoreMutationTx(ctx context.Context, tx *sql.Tx, boardID, key string, 
 	if err != nil {
 		return scoreMutationReceipt{}, err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO scoreboard_requests (board_id, request_key, payload_hash)
-		VALUES ($1, $2, $3) ON CONFLICT (board_id, request_key) DO NOTHING`, boardID, key, digest[:]); err != nil {
+	// Participant deletion takes this row before cascading into its receipts.
+	if err := lockParticipant(ctx, tx, mutation.ParticipantID); err != nil {
+		return scoreMutationReceipt{}, err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO scoreboard_requests (board_id, request_key, payload_hash, participant_id)
+		VALUES ($1, $2, $3, $4) ON CONFLICT (board_id, request_key) DO NOTHING`, boardID, key, digest[:], mutation.ParticipantID); err != nil {
 		return scoreMutationReceipt{}, err
 	}
 	var previous, response []byte
-	if err := tx.QueryRowContext(ctx, `SELECT payload_hash, response_data FROM scoreboard_requests
-		WHERE board_id = $1 AND request_key = $2`, boardID, key).Scan(&previous, &response); err != nil {
+	var subject sql.NullString
+	if err := tx.QueryRowContext(ctx, `SELECT payload_hash, response_data, participant_id FROM scoreboard_requests
+		WHERE board_id = $1 AND request_key = $2`, boardID, key).Scan(&previous, &response, &subject); err != nil {
 		return scoreMutationReceipt{}, err
 	}
 	if !bytes.Equal(previous, digest[:]) {
 		return scoreMutationReceipt{}, ErrConflict
+	}
+	if !subject.Valid {
+		return scoreMutationReceipt{}, ErrNotFound
 	}
 	if response != nil {
 		var receipt scoreMutationReceipt
@@ -264,7 +289,7 @@ func applyScoreMutationTx(ctx context.Context, tx *sql.Tx, boardID, key string, 
 		}
 		return receipt, nil
 	}
-	if err := lockScoreboardCharacter(ctx, tx, board, mutation.Character, mutation.WindowID); err != nil {
+	if err := checkCurrentWindow(ctx, tx, board, mutation.WindowID); err != nil {
 		return scoreMutationReceipt{}, err
 	}
 	receipt, err := changeScore(ctx, tx, board, mutation)
@@ -284,8 +309,8 @@ func changeScore(ctx context.Context, tx *sql.Tx, board Board, mutation scoreMut
 	receipt := scoreMutationReceipt{FormatVersion: 1}
 	if mutation.Remove {
 		result, err := tx.ExecContext(ctx, `UPDATE scoreboard_entries SET active = FALSE, revision = revision + 1
-			WHERE board_id = $1 AND window_id = $2 AND character_id = $3 AND active = TRUE`,
-			board.ID, mutation.WindowID, mutation.Character)
+			WHERE board_id = $1 AND window_id = $2 AND participant_id = $3 AND active = TRUE`,
+			board.ID, mutation.WindowID, mutation.ParticipantID)
 		if err != nil {
 			return scoreMutationReceipt{}, err
 		}
@@ -293,11 +318,11 @@ func changeScore(ctx context.Context, tx *sql.Tx, board Board, mutation scoreMut
 		receipt.Removed = count == 1
 		return receipt, err
 	}
-	previous := Submission{Character: mutation.Character}
+	previous := Submission{ParticipantID: mutation.ParticipantID}
 	var active bool
 	err := tx.QueryRowContext(ctx, `SELECT score, secondary_score, submissions, active FROM scoreboard_entries
-		WHERE board_id = $1 AND window_id = $2 AND character_id = $3`,
-		board.ID, mutation.WindowID, mutation.Character).Scan(&previous.Score, &previous.Secondary, &previous.Submissions, &active)
+		WHERE board_id = $1 AND window_id = $2 AND participant_id = $3`,
+		board.ID, mutation.WindowID, mutation.ParticipantID).Scan(&previous.Score, &previous.Secondary, &previous.Submissions, &active)
 	if err != nil && !isMissing(err) {
 		return scoreMutationReceipt{}, err
 	}
@@ -313,14 +338,14 @@ func changeScore(ctx context.Context, tx *sql.Tx, board Board, mutation scoreMut
 	if previous.Submissions == ^uint32(0) || board.MaxSubmissions != 0 && previous.Submissions >= board.MaxSubmissions {
 		return scoreMutationReceipt{}, ErrQuotaExceeded
 	}
-	current := Submission{Character: mutation.Character, Score: value.Score, Secondary: value.Secondary, Applied: applied,
+	current := Submission{ParticipantID: mutation.ParticipantID, Score: value.Score, Secondary: value.Secondary, Applied: applied,
 		WindowID: mutation.WindowID, Submissions: previous.Submissions + 1}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO scoreboard_entries
-		(board_id, window_id, character_id, score, secondary_score, submissions) VALUES ($1, $2, $3, $4, $5, $6)
-		ON CONFLICT (board_id, window_id, character_id) DO UPDATE
+		(board_id, window_id, participant_id, score, secondary_score, submissions) VALUES ($1, $2, $3, $4, $5, $6)
+		ON CONFLICT (board_id, window_id, participant_id) DO UPDATE
 		SET score = EXCLUDED.score, secondary_score = EXCLUDED.secondary_score, submissions = EXCLUDED.submissions,
 			active = TRUE, revision = scoreboard_entries.revision + 1`,
-		board.ID, mutation.WindowID, current.Character, current.Score, current.Secondary, current.Submissions); err != nil {
+		board.ID, mutation.WindowID, current.ParticipantID, current.Score, current.Secondary, current.Submissions); err != nil {
 		return scoreMutationReceipt{}, err
 	}
 	receipt.Submission = &current

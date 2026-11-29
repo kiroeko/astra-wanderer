@@ -75,7 +75,7 @@ func TestPostgresScoreboardWindowResetHistoryAndQuota(t *testing.T) {
 		t.Fatalf("deletion reopened its submission quota: %v", err)
 	}
 	top, err := first.Scoreboards.Entries(ctx, board.Key, nil, "", 1)
-	if err != nil || len(top.Entries) != 1 || top.Entries[0].Character != leader || top.Entries[0].Submissions != 2 || top.Next == "" {
+	if err != nil || len(top.Entries) != 1 || top.Entries[0].ParticipantID != leader || top.Entries[0].Submissions != 2 || top.Next == "" {
 		t.Fatalf("first window's top score: %+v, %v", top, err)
 	}
 
@@ -98,7 +98,7 @@ func TestPostgresScoreboardWindowResetHistoryAndQuota(t *testing.T) {
 	}
 	history, err := second.Scoreboards.Entries(ctx, board.Key, nil, top.Next, 1)
 	if err != nil || history.Window.ID != 1 || !history.Window.Closed || len(history.Entries) != 1 ||
-		history.Entries[0].Character != runnerUp || history.Entries[0].Rank != 2 || history.Next != "" {
+		history.Entries[0].ParticipantID != runnerUp || history.Entries[0].Rank != 2 || history.Next != "" {
 		t.Fatalf("old cursor crossed a window: %+v, %v", history, err)
 	}
 	if _, err := first.Scoreboards.Entries(ctx, board.Key, new(uint64(2)), top.Next, 1); !errors.Is(err, scoreboards.ErrInvalid) {

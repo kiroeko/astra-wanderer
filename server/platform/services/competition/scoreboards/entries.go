@@ -12,13 +12,13 @@ import (
 )
 
 type Entry struct {
-	Character   string `json:"character_id"`
-	Name        string `json:"name"`
-	Score       int64  `json:"score"`
-	Secondary   int64  `json:"secondary_score"`
-	Rank        uint64 `json:"rank"`
-	Submissions uint32 `json:"submissions"`
-	Revision    int64  `json:"-"`
+	ParticipantID string `json:"participant_id"`
+	Name          string `json:"name"`
+	Score         int64  `json:"score"`
+	Secondary     int64  `json:"secondary_score"`
+	Rank          uint64 `json:"rank"`
+	Submissions   uint32 `json:"submissions"`
+	Revision      int64  `json:"-"`
 }
 
 type Page struct {
@@ -34,9 +34,9 @@ type Directory struct {
 }
 
 type scorePosition struct {
-	Character string
-	Score     int64
-	Secondary int64
+	ParticipantID string
+	Score         int64
+	Secondary     int64
 }
 
 type scoreCursor struct {
@@ -47,7 +47,7 @@ type scoreCursor struct {
 }
 
 func (entry Entry) position() scorePosition {
-	return scorePosition{Character: entry.Character, Score: entry.Score, Secondary: entry.Secondary}
+	return scorePosition{ParticipantID: entry.ParticipantID, Score: entry.Score, Secondary: entry.Secondary}
 }
 
 func (s Repository) List(ctx context.Context, after string, limit int) (Directory, error) {
@@ -89,7 +89,7 @@ func (s Repository) Entries(ctx context.Context, key string, windowID *uint64, a
 			windowID != nil && *windowID != cursor.WindowID {
 			return Page{}, ErrInvalid
 		}
-		if p := cursor.Position; p != nil && (!keys.Valid(p.Character, 64) || !scoring.Valid(p.Score) || !scoring.Valid(p.Secondary)) {
+		if p := cursor.Position; p != nil && (!keys.Valid(p.ParticipantID, 64) || !scoring.Valid(p.Score) || !scoring.Valid(p.Secondary)) {
 			return Page{}, ErrInvalid
 		}
 		windowID = &cursor.WindowID
@@ -150,11 +150,11 @@ func scoreboardRankPredecessor(ctx context.Context, tx *sql.Tx, board Board, win
 	}
 	// Both score orders have a partial index on visible entries. The rank
 	// seek reads only the ordering tuple. Following pages use strict keysets.
-	query := `SELECT e.character_id, e.published_score, e.published_secondary_score
+	query := `SELECT e.participant_id, e.published_score, e.published_secondary_score
 		FROM scoreboard_entries e WHERE e.board_id = $1 AND e.window_id = $2 AND e.published_active ORDER BY ` +
 		scoreOrdering(board.Order, false, "e.published_score", "e.published_secondary_score") + ` LIMIT 1 OFFSET $3`
 	var position scorePosition
-	err := tx.QueryRowContext(ctx, query, board.ID, windowID, rank-2).Scan(&position.Character, &position.Score, &position.Secondary)
+	err := tx.QueryRowContext(ctx, query, board.ID, windowID, rank-2).Scan(&position.ParticipantID, &position.Score, &position.Secondary)
 	if isMissing(err) {
 		return nil, ErrNotFound
 	}
@@ -192,9 +192,9 @@ func readScoreboardPage(ctx context.Context, tx *sql.Tx, board Board, window Win
 	return page, err
 }
 
-// Character reads the public rank and revision of one character.
-func (s Repository) Character(ctx context.Context, key, character string, windowID *uint64) (Page, error) {
-	if !keys.Valid(character, 64) {
+// ParticipantEntry reads the public rank and revision of one participant.
+func (s Repository) ParticipantEntry(ctx context.Context, key, participant string, windowID *uint64) (Page, error) {
+	if !keys.Valid(participant, 64) {
 		return Page{}, ErrInvalid
 	}
 	return readScoreboard(ctx, s, key, func(tx *sql.Tx, board Board, clock scoreboardClock) (Page, error) {
@@ -203,7 +203,7 @@ func (s Repository) Character(ctx context.Context, key, character string, window
 			return Page{}, err
 		}
 		page := Page{Board: board, Window: window, Entries: []Entry{}}
-		entry, err := scoreboardEntryAt(ctx, tx, board.ID, window.ID, character)
+		entry, err := scoreboardEntryAt(ctx, tx, board.ID, window.ID, participant)
 		if err == ErrNotFound {
 			return page, nil
 		}
@@ -215,9 +215,9 @@ func (s Repository) Character(ctx context.Context, key, character string, window
 	})
 }
 
-// Around centers a page on a character in the given or current window.
-func (s Repository) Around(ctx context.Context, key, character string, windowID *uint64, limit int) (Page, error) {
-	if !keys.Valid(character, 64) || limit < 1 || limit > 100 {
+// Around centers a page on a participant in the given or current window.
+func (s Repository) Around(ctx context.Context, key, participant string, windowID *uint64, limit int) (Page, error) {
+	if !keys.Valid(participant, 64) || limit < 1 || limit > 100 {
 		return Page{}, ErrInvalid
 	}
 	return readScoreboard(ctx, s, key, func(tx *sql.Tx, board Board, clock scoreboardClock) (Page, error) {
@@ -225,7 +225,7 @@ func (s Repository) Around(ctx context.Context, key, character string, windowID 
 		if err != nil {
 			return Page{}, err
 		}
-		at, err := scoreboardEntryAt(ctx, tx, board.ID, window.ID, character)
+		at, err := scoreboardEntryAt(ctx, tx, board.ID, window.ID, participant)
 		if err != nil {
 			return Page{}, err
 		}
@@ -277,14 +277,14 @@ func readScoreboard[T any](ctx context.Context, s Repository, key string, read f
 	return page, tx.Commit()
 }
 
-const scoreboardEntrySource = ` FROM scoreboard_entries e JOIN characters c ON c.id = e.character_id`
+const scoreboardEntrySource = ` FROM scoreboard_entries e JOIN scoreboard_participant_names p ON p.id = e.participant_id`
 
-const scoreboardEntryQuery = `SELECT e.character_id, c.name, e.published_score, e.published_secondary_score,
+const scoreboardEntryQuery = `SELECT e.participant_id, p.name, e.published_score, e.published_secondary_score,
 	e.submissions, COALESCE(e.historical_revision, e.revision)` + scoreboardEntrySource
 
-func scoreboardEntryAt(ctx context.Context, tx *sql.Tx, boardID string, windowID uint64, character string) (Entry, error) {
+func scoreboardEntryAt(ctx context.Context, tx *sql.Tx, boardID string, windowID uint64, participant string) (Entry, error) {
 	return scanScoreboardEntry(tx.QueryRowContext(ctx, scoreboardEntryQuery+
-		` WHERE e.board_id = $1 AND e.window_id = $2 AND e.character_id = $3 AND e.published_active`, boardID, windowID, character))
+		` WHERE e.board_id = $1 AND e.window_id = $2 AND e.participant_id = $3 AND e.published_active`, boardID, windowID, participant))
 }
 
 func queryScoreboardEntries(ctx context.Context, tx *sql.Tx, board Board, windowID uint64, position *scorePosition, before bool, limit int) ([]Entry, error) {
@@ -322,7 +322,7 @@ func readScoreboardEntries(ctx context.Context, tx *sql.Tx, limit int, query str
 
 func scanScoreboardEntry(row rowScanner) (Entry, error) {
 	var entry Entry
-	err := row.Scan(&entry.Character, &entry.Name, &entry.Score, &entry.Secondary, &entry.Submissions, &entry.Revision)
+	err := row.Scan(&entry.ParticipantID, &entry.Name, &entry.Score, &entry.Secondary, &entry.Submissions, &entry.Revision)
 	if isMissing(err) {
 		return Entry{}, ErrNotFound
 	}
@@ -337,7 +337,7 @@ func scoreOrdering(order scoring.Order, reversed bool, score, secondary string) 
 	if reversed {
 		id = "DESC"
 	}
-	return score + " " + scores + ", " + secondary + " " + scores + ", e.character_id " + id
+	return score + " " + scores + ", " + secondary + " " + scores + ", e.participant_id " + id
 }
 
 func scoreBoundary(order scoring.Order, before bool) string {
@@ -349,11 +349,11 @@ func scoreBoundary(order scoring.Order, before bool) string {
 		id = "<"
 	}
 	return "(e.published_score " + scores + " $3 OR (e.published_score = $3 AND (e.published_secondary_score " + scores +
-		" $4 OR (e.published_secondary_score = $4 AND e.character_id " + id + " $5))))"
+		" $4 OR (e.published_secondary_score = $4 AND e.participant_id " + id + " $5))))"
 }
 
 func appendScoreBoundaryArgs(args []any, position scorePosition) []any {
-	return append(args, position.Score, position.Secondary, position.Character)
+	return append(args, position.Score, position.Secondary, position.ParticipantID)
 }
 
 func setScoreRanks(ctx context.Context, tx *sql.Tx, board Board, windowID uint64, entries []Entry, startsAtTop bool) error {
@@ -377,12 +377,12 @@ func rankScoreboardEntries(entries []Entry, ahead uint64) {
 }
 
 // Lookup returns public absolute ranks from the chosen or current window.
-func (s Repository) Lookup(ctx context.Context, key string, windowID *uint64, characters []string) (Page, error) {
-	if len(characters) < 1 || len(characters) > 64 {
+func (s Repository) Lookup(ctx context.Context, key string, windowID *uint64, participants []string) (Page, error) {
+	if len(participants) < 1 || len(participants) > 64 {
 		return Page{}, ErrInvalid
 	}
-	for _, character := range characters {
-		if !keys.Valid(character, 64) {
+	for _, participant := range participants {
+		if !keys.Valid(participant, 64) {
 			return Page{}, ErrInvalid
 		}
 	}
@@ -392,20 +392,20 @@ func (s Repository) Lookup(ctx context.Context, key string, windowID *uint64, ch
 			return Page{}, err
 		}
 		rows, err := tx.QueryContext(ctx, `WITH ranked AS (
-			SELECT e.character_id, e.published_score, e.published_secondary_score, e.submissions,
+			SELECT e.participant_id, e.published_score, e.published_secondary_score, e.submissions,
 			row_number() OVER (ORDER BY `+scoreOrdering(board.Order, false, "e.published_score", "e.published_secondary_score")+`) AS place
 			FROM scoreboard_entries e WHERE e.board_id = $1 AND e.window_id = $2 AND e.published_active
-		) SELECT ranked.character_id, c.name, ranked.published_score, ranked.published_secondary_score, ranked.submissions, ranked.place
-		FROM ranked JOIN characters c ON c.id = ranked.character_id
-		WHERE ranked.character_id = ANY($3::varchar[]) ORDER BY ranked.place`, board.ID, window.ID, characters)
+		) SELECT ranked.participant_id, p.name, ranked.published_score, ranked.published_secondary_score, ranked.submissions, ranked.place
+		FROM ranked JOIN scoreboard_participant_names p ON p.id = ranked.participant_id
+		WHERE ranked.participant_id = ANY($3::varchar[]) ORDER BY ranked.place`, board.ID, window.ID, participants)
 		if err != nil {
 			return Page{}, err
 		}
 		defer rows.Close()
-		page := Page{Board: board, Window: window, Entries: make([]Entry, 0, len(characters))}
+		page := Page{Board: board, Window: window, Entries: make([]Entry, 0, len(participants))}
 		for rows.Next() {
 			var entry Entry
-			if err := rows.Scan(&entry.Character, &entry.Name, &entry.Score, &entry.Secondary, &entry.Submissions, &entry.Rank); err != nil {
+			if err := rows.Scan(&entry.ParticipantID, &entry.Name, &entry.Score, &entry.Secondary, &entry.Submissions, &entry.Rank); err != nil {
 				return Page{}, err
 			}
 			page.Entries = append(page.Entries, entry)

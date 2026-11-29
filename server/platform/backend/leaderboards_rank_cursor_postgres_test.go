@@ -108,12 +108,12 @@ func TestPostgresScoreboardCursorFromRankAcrossHosts(t *testing.T) {
 				}
 				entry := throughStore.Entries[0]
 				entry.Revision = 0 // Public HTTP deliberately omits the operator revision.
-				if !slices.Equal(throughHTTP.Entries, []scoreboards.Entry{entry}) || entry.Character != expected[rank-1] ||
+				if !slices.Equal(throughHTTP.Entries, []scoreboards.Entry{entry}) || entry.ParticipantID != expected[rank-1] ||
 					entry.Rank != uint64(rank) {
 					t.Fatalf("rank %d expected character %s, got %+v / %+v", rank, expected[rank-1], entry, throughHTTP.Entries)
 				}
-				if (entry.Character == characters[0] && (entry.Score != -scoring.MaxScore || entry.Secondary != scoring.MaxScore)) ||
-					(entry.Character == characters[1] && (entry.Score != scoring.MaxScore || entry.Secondary != -scoring.MaxScore)) {
+				if (entry.ParticipantID == characters[0] && (entry.Score != -scoring.MaxScore || entry.Secondary != scoring.MaxScore)) ||
+					(entry.ParticipantID == characters[1] && (entry.Score != scoring.MaxScore || entry.Secondary != -scoring.MaxScore)) {
 					t.Fatalf("rank seek rounded exact signed score boundaries: %+v", entry)
 				}
 			}
@@ -145,14 +145,14 @@ func TestPostgresScoreboardCursorFromRankAcrossHosts(t *testing.T) {
 			var old scoreboards.Page
 			request(secondHTTP, viewer, requestPath+"?after="+trusted+"&limit=1", 200, &old)
 			if old.Window.ID != firstWindow || !old.Window.Closed || len(old.Entries) != 1 ||
-				old.Entries[0].Character != expected[1] || old.Entries[0].Rank != 1 {
+				old.Entries[0].ParticipantID != expected[1] || old.Entries[0].Rank != 1 {
 				t.Fatalf("old cursor needed its deleted predecessor or leaked the active window: %+v", old)
 			}
 			request(secondHTTP, viewer, requestPath+"?after="+trusted+"&window=2", 400, nil)
 			var continued scoreboards.Page
 			request(secondHTTP, viewer, requestPath+"?after="+firstPage.Next, 200, &continued)
 			if continued.Window.ID != firstWindow || len(continued.Entries) != 2 ||
-				continued.Entries[0].Character != expected[3] || continued.Entries[0].Rank != 3 {
+				continued.Entries[0].ParticipantID != expected[3] || continued.Entries[0].Rank != 3 {
 				t.Fatalf("issued page cursor did not continue from the closed matching window: %+v", continued)
 			}
 			window := firstWindow
@@ -162,12 +162,12 @@ func TestPostgresScoreboardCursorFromRankAcrossHosts(t *testing.T) {
 			}
 			var topPage scoreboards.Page
 			request(firstHTTP, viewer, requestPath+"?after="+top+"&limit=1", 200, &topPage)
-			if topPage.Window.ID != window || topPage.Entries[0].Character != expected[1] {
+			if topPage.Window.ID != window || topPage.Entries[0].ParticipantID != expected[1] {
 				t.Fatalf("explicit top cursor leaked to the active window: %+v", topPage)
 			}
 			var current scoreboards.Page
 			request(firstHTTP, viewer, requestPath+"?from_rank=1", 200, &current)
-			if current.Window.ID != 2 || len(current.Entries) != 1 || current.Entries[0].Character != characters[5] {
+			if current.Window.ID != 2 || len(current.Entries) != 1 || current.Entries[0].ParticipantID != characters[5] {
 				t.Fatalf("default rank seek did not use the new active window: %+v", current)
 			}
 

@@ -122,11 +122,11 @@ function ScoreWindows({ page, pager, selected, choose }) {
   </div>}</>;
 }
 
-function CharacterFilter({ selected, filter }) {
+function RankingFilter({ selected, filter, participant = false }) {
   const { t } = useLocale();
   const [value, setValue] = useState(selected);
   return <form className="inline-form ranking-filter" onSubmit={(event) => { event.preventDefault(); filter(value.trim()); }}>
-    <label>{t('ranking.characterId')}<input value={value} placeholder={t('ranking.characterPlaceholder')} maxLength={64} pattern={keyPattern}
+    <label>{t(participant ? 'ranking.participantId' : 'ranking.characterId')}<input value={value} placeholder={t('ranking.characterPlaceholder')} maxLength={64} pattern={keyPattern}
       onChange={(event) => setValue(event.target.value)} /></label>
     <button className="secondary">{t('ranking.search')}</button>
     {selected && <button className="secondary" type="button" onClick={() => { setValue(''); filter(''); }}>{t('ranking.clearFilter')}</button>}
@@ -205,7 +205,8 @@ function Results({ api, action, writable, deletable, refreshKey, selection, tour
   const pager = usePager();
   const windowsPager = usePager();
   const readPath = tournament ? `${tournamentsPath}/${encodeURIComponent(selection.id)}/rankings` : `${boardsPath}/${encodeURIComponent(selection.key)}`;
-  const page = usePage(api, queryPath(readPath, { character_id: character, after: pager.cursor, window: window?.id }), refreshKey);
+  const idField = tournament ? 'character_id' : 'participant_id';
+  const page = usePage(api, queryPath(readPath, { [idField]: character, after: pager.cursor, window: window?.id }), refreshKey);
   const windowsPath = tournament ? null : queryPath(`${readPath}/windows`, { before: windowsPager.cursor });
   const windowsPage = usePage(api, windowsPath, refreshKey);
   const scoreTournament = tournament && (page.data?.tournament ?? selection).scoring === 'score';
@@ -213,7 +214,7 @@ function Results({ api, action, writable, deletable, refreshKey, selection, tour
   const activeEditable = tournament ? page.data?.editable : sameBoard && !page.data.window.closed;
   const historical = !activeEditable && (tournament ? page.data?.historical_editable : sameBoard && page.data.window.closed);
   const showActions = (activeEditable || historical) && (writable || deletable);
-  const historicalEntry = draft?.historical && page.data?.entries?.find((row) => row.character_id === draft.row.character_id);
+  const historicalEntry = draft?.historical && page.data?.entries?.find((row) => row[idField] === draft.row[idField]);
   const showEditor = draft && (draft.historical ? historical && editableEntry(historicalEntry) && (!tournament || historicalEntry.ranked) : activeEditable) &&
     (tournament || !draft.row || page.data?.window.id === draft.windowID) &&
     (destructiveEffects[draft.kind] ? deletable : writable);
@@ -223,10 +224,10 @@ function Results({ api, action, writable, deletable, refreshKey, selection, tour
   function selectContext(update) { update(); pager.reset(); clear(); }
   function start(kind, row) {
     clear();
-    const path = row ? `${writePath}${tournament ? '' : '/entries'}/${encodeURIComponent(row.character_id)}` : writePath;
+    const path = row ? `${writePath}${tournament ? '' : '/entries'}/${encodeURIComponent(row[idField])}` : writePath;
     const windowID = row && !tournament ? page.data.window.id : undefined;
     const scope = historical && windowID !== undefined ? { key: 'ranking.historicalContext', values: { board: context, id: windowID } } : context;
-    const player = row && (row.name ? { key: 'ranking.namedId', values: { name: row.name, id: row.character_id } } : row.character_id);
+    const player = row && (row.name ? { key: 'ranking.namedId', values: { name: row.name, id: row[idField] } } : row[idField]);
     setDraft({ kind, row, target: row ? { key: 'ranking.rowContext', values: { board: scope, player } } : scope,
       path, revision: row?.revision, windowID, historical: Boolean(row && historical) });
   }
@@ -236,7 +237,7 @@ function Results({ api, action, writable, deletable, refreshKey, selection, tour
     if (kind === 'retire') retired();
   }
   const headers = tournament ? ['rank', 'character', ...(scoreTournament ? ['score', 'secondaryScore'] : ['wins']),
-    'attemptsUsed', 'extraAttempts', 'entryStatus'] : ['rank', 'character', 'score', 'secondaryScore', 'submissionCount'];
+    'attemptsUsed', 'extraAttempts', 'entryStatus'] : ['rank', 'participant', 'score', 'secondaryScore', 'submissionCount'];
   const isWins = tournament && !scoreTournament;
   const editKind = isWins ? 'wins' : scoreTournament ? 'tournament-score' : 'score';
   const editLabel = historical ? (isWins ? 'ranking.correctDisplayWins' : 'ranking.correctDisplayScore')
@@ -249,7 +250,7 @@ function Results({ api, action, writable, deletable, refreshKey, selection, tour
       <div className="details ranking-controls">
         {!tournament && <ScoreWindows page={windowsPage} pager={windowsPager} selected={window}
           choose={(selected) => selectContext(() => setWindow(selected))} />}
-        <CharacterFilter selected={character} filter={(value) => selectContext(() => setCharacter(value))} />
+        <RankingFilter participant={!tournament} selected={character} filter={(value) => selectContext(() => setCharacter(value))} />
         <div className="button-row">
           <button className="secondary" onClick={() => { pager.reset(); windowsPager.reset(); page.refresh(); if (!tournament) windowsPage.refresh(); clear(); }}>{t('ranking.refresh')}</button>
           {!tournament && activeEditable && deletable && <button className="danger" onClick={() => start('retire')}>{t('ranking.edit.retire')}</button>}
@@ -257,8 +258,8 @@ function Results({ api, action, writable, deletable, refreshKey, selection, tour
         {message && <p className="notice error" role="alert">{t(message)}</p>}
       </div>
       <PageStatus page={page} />{page.data && <>
-        <Table headers={(showActions ? [...headers, 'actions'] : headers).map((key) => t('ranking.' + key))} rows={(page.data.entries ?? []).map((row) => <tr key={row.character_id}>
-          <td>{row.rank ? number(decimal(row.rank)) : '—'}</td><td><b>{row.name}</b><small className="mono">{row.character_id}</small></td>
+        <Table headers={(showActions ? [...headers, 'actions'] : headers).map((key) => t('ranking.' + key))} rows={(page.data.entries ?? []).map((row) => <tr key={row[idField]}>
+          <td>{row.rank ? number(decimal(row.rank)) : '—'}</td><td><b>{row.name}</b><small className="mono">{row[idField]}</small></td>
           {tournament ? <>{scoreTournament ? <><td>{number(decimal(row.score))}</td><td>{number(decimal(row.secondary_score))}</td></> : <td>{number(decimal(row.wins))}</td>}<td>{number(decimal(row.attempts_used))}</td><td>{number(decimal(row.extra_attempts))}</td>
             <td>{row.disqualified ? <Badge tone="red">{t('ranking.entry.disqualified')}</Badge> :
               row.historical_hidden ? <Badge>{t('ranking.entry.hidden')}</Badge> : row.ranked ? t('ranking.entry.rank') : t('ranking.entry.unranked')}</td></> :
@@ -267,11 +268,11 @@ function Results({ api, action, writable, deletable, refreshKey, selection, tour
             {writable && (!tournament || row.ranked) && <button className="secondary" onClick={() => start(editKind, row)}>{t(editLabel)}</button>}
             {deletable && (!historical || !tournament || row.ranked) && <button className="danger" onClick={() => start(tournament ? 'disqualify' : 'remove', row)}>{t(deleteLabel)}</button>}
           </div>}</td>}
-        </tr>)} empty={t(character ? 'ranking.noCharacterScore' : 'ranking.noScores')} />
+        </tr>)} empty={t(character ? (tournament ? 'ranking.noCharacterScore' : 'ranking.noParticipantScore') : 'ranking.noScores')} />
         {(pager.previous || page.data.next_cursor) && <div className="ranking-pagination details"><Pagination pager={pager} next={page.data.next_cursor} onMove={clear} /></div>}
       </>}
     </Card>
-    {showEditor && <RankingEditor key={`${draft.kind}:${draft.row?.character_id ?? ''}`} draft={draft} action={action}
+    {showEditor && <RankingEditor key={`${draft.kind}:${draft.row?.[idField] ?? ''}`} draft={draft} action={action}
       close={clear} changed={updated} conflict={() => { setDraft(null); setMessage('ranking.conflict'); pager.reset(); page.refresh(); if (!tournament) windowsPage.refresh(); }} />}
   </>;
 }
@@ -326,7 +327,7 @@ function ModeWinResults({ mode, api, refreshKey }) {
         <Pagination pager={seasonsPager} next={seasons.data?.next_cursor} label={t('ranking.olderSeason')} previousLabel={t('ranking.newerSeason')} />
       </div>
       <PageStatus page={seasons} />
-      <CharacterFilter selected={character} filter={(value) => { setCharacter(value); pager.reset(); wins.refresh(); }} />
+      <RankingFilter selected={character} filter={(value) => { setCharacter(value); pager.reset(); wins.refresh(); }} />
       <div className="button-row">
         <button className="secondary" onClick={() => { pager.reset(); wins.refresh(); }}>{t('ranking.refreshWins')}</button>
       </div>

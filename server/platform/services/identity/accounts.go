@@ -2,8 +2,42 @@ package identity
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
+	"errors"
+	"strings"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/credentials"
 )
+
+var ErrInvalidAccount = errors.New("invalid account")
+
+type accountWriter interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}
+
+// CreatePasswordAccount creates an email login in the supplied database or
+// transaction. Public registration supplies Player. The host selects staff roles.
+func CreatePasswordAccount(ctx context.Context, writer accountWriter, passwords *credentials.Passwords,
+	email, displayName, password string, role Role) (Account, error) {
+	email, valid := NormalizeEmail(email)
+	displayName = strings.TrimSpace(displayName)
+	if !valid || !keys.ValidDisplayName(displayName) || !credentials.ValidPassword(password) {
+		return Account{}, ErrInvalidAccount
+	}
+	switch role {
+	case Player, Moderator, Operator, Admin:
+	default:
+		return Account{}, ErrInvalidAccount
+	}
+	record, err := passwords.Record(ctx, password)
+	if err != nil {
+		return Account{}, err
+	}
+	account := Account{ID: rand.Text(), Email: email, DisplayName: displayName, Role: role}
+	return account, InsertAccount(ctx, writer, account, record, "", false)
+}
 
 // LockAccountForUpdate takes an exclusive row lock on an account that is not
 // pending deletion. The lock is held until the caller's transaction ends.
@@ -34,9 +68,7 @@ func LockAccounts(ctx context.Context, tx *sql.Tx, orderedIDs ...string) error {
 }
 
 // InsertAccount writes an account with its previously derived password record.
-func InsertAccount(ctx context.Context, writer interface {
-	ExecContext(context.Context, string, ...any) (sql.Result, error)
-}, account Account, password []byte, template string, mfaRequired bool) error {
+func InsertAccount(ctx context.Context, writer accountWriter, account Account, password []byte, template string, mfaRequired bool) error {
 	_, err := writer.ExecContext(ctx, `INSERT INTO accounts
 		(id, email, username, display_name, password_hash, role, operator_acl_key, operator_mfa_required)
 		VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7, ''), $8)`,

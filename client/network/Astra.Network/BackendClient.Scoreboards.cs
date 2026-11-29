@@ -3,7 +3,7 @@ namespace Astra.Network;
 public sealed record BackendScoreboard(string Id, string Key, string Name, string Order, string Rule,
     uint ResetSeconds, uint ResetOffsetSeconds, string ResetCron, uint MaxSubmissions, DateTimeOffset CreatedAt);
 public sealed record BackendScoreboardWindow(ulong Id, DateTimeOffset StartsAt, DateTimeOffset? EndsAt, bool Closed);
-public sealed record BackendScoreboardEntry(string CharacterId, string Name, long Score, long SecondaryScore, ulong Rank, uint Submissions);
+public sealed record BackendScoreboardEntry(string ParticipantId, string Name, long Score, long SecondaryScore, ulong Rank, uint Submissions);
 public sealed record BackendScoreboardPage(BackendScoreboard Board, BackendScoreboardWindow Window,
     BackendScoreboardEntry[] Entries, string? NextCursor);
 public sealed record BackendScoreboardDirectory(BackendScoreboard[] Boards, string? NextKey);
@@ -30,19 +30,19 @@ public sealed partial class BackendClient
         ScoreboardEntriesAsync(key, "", limit,
             FormattableString.Invariant($"&from_rank={rank}") + (window is { } id ? WindowParameter(id) : ""), stop);
 
-    public Task<BackendScoreboardPage> LookupScoreboardAsync(string key, IReadOnlyList<string> characters,
+    public Task<BackendScoreboardPage> LookupScoreboardAsync(string key, IReadOnlyList<string> participants,
         ulong? window = null, CancellationToken stop = default) =>
         AuthorizedAsync<BackendScoreboardPage>(HttpMethod.Post,
             $"v1/scoreboards/{Uri.EscapeDataString(key)}/lookup{(window is { } id ? FormattableString.Invariant($"?window={id}") : "")}",
-            new { CharacterIds = characters }, stop);
+            new { ParticipantIds = participants }, stop);
 
-    public Task<BackendScoreboardPage> ScoreboardAroundAsync(string key, string character, int limit = 11,
+    public Task<BackendScoreboardPage> ScoreboardAroundAsync(string key, string participant, int limit = 11,
         CancellationToken stop = default) =>
-        ScoreboardAroundEntriesAsync(key, character, limit, "", stop);
+        ScoreboardAroundEntriesAsync(key, participant, limit, "", stop);
 
-    public Task<BackendScoreboardPage> ScoreboardAroundInWindowAsync(string key, string character, ulong window, int limit = 11,
+    public Task<BackendScoreboardPage> ScoreboardAroundInWindowAsync(string key, string participant, ulong window, int limit = 11,
         CancellationToken stop = default) =>
-        ScoreboardAroundEntriesAsync(key, character, limit, WindowParameter(window), stop);
+        ScoreboardAroundEntriesAsync(key, participant, limit, WindowParameter(window), stop);
 
     public Task<BackendScoreboardWindowsPage> ScoreboardWindowsAsync(string key, ulong before = 0, int limit = 20,
         CancellationToken stop = default) =>
@@ -56,8 +56,8 @@ public sealed partial class BackendClient
             FormattableString.Invariant($"v1/scoreboards/{Uri.EscapeDataString(key)}?after={Uri.EscapeDataString(after)}&limit={limit}{window}"),
             null, stop);
 
-    private Task<BackendScoreboardPage> ScoreboardAroundEntriesAsync(string key, string character, int limit, string window, CancellationToken stop) =>
+    private Task<BackendScoreboardPage> ScoreboardAroundEntriesAsync(string key, string participant, int limit, string window, CancellationToken stop) =>
         AuthorizedAsync<BackendScoreboardPage>(HttpMethod.Get,
-            FormattableString.Invariant($"v1/scoreboards/{Uri.EscapeDataString(key)}/around/{Uri.EscapeDataString(character)}?limit={limit}{window}"),
+            FormattableString.Invariant($"v1/scoreboards/{Uri.EscapeDataString(key)}/around/{Uri.EscapeDataString(participant)}?limit={limit}{window}"),
             null, stop);
 }

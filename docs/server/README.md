@@ -24,6 +24,7 @@ flowchart LR
 | [platform/](../../server/platform/) | 独立 Go 模块。[核心层](../../server/platform/core/)含房间循环、同步、GNS 和持久队列，[通用领域](../../server/platform/services/)各自维护规则和存取，[平台后端](../../server/platform/backend/)装配 HTTP、PostgreSQL 和跨域事务。 |
 | [game/](../../server/game/) | [玩法目录](../../server/game/catalog/) 注册模式、角色模板和默认规则。游戏侧维护存档映射、结算、领取、传送和游戏表。子目录维护 [战斗数据](../../server/game/combat/)、[探索规则](../../server/game/exploration/)、[农场](../../server/game/farm/) 及 [C++ 模拟适配](../../server/game/native/)。 |
 | [cmd/](../../server/cmd/) | `astra` 组合平台和游戏，执行配置检查、迁移、开服和回放。`arena`、`playtest` 提供本地演练入口。 |
+| [examples/](../../server/examples/) | 独立竞速服和纯 Go 对战示例，用于从空库验证模块接入和复用房间引擎。[装配指南](MODULES.md) |
 | [bridge/](../../server/bridge/) | 产品 CMake 入口将 [GNS C 接口](../../server/platform/core/gns/bridge/) 和 [模拟 C 接口](../../server/game/native/bridge/) 装配为 Windows 的 `astra_native.dll` 或 Linux 的 `libastra_native.so`。 |
 | [configs/](../../server/configs/) | 正式宿主的启动配置示例与本机私有文件。 |
 | [scripts/](../../server/scripts/) | 依赖安装、原生构建、联网测试、临时 PostgreSQL 验收与备份脚本。 |

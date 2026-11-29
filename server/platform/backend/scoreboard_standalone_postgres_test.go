@@ -70,6 +70,12 @@ func TestPostgresScoreboardsMountWithoutAstraAssembly(t *testing.T) {
 	scoreKey := rand.Text()
 	settle := func() error {
 		_, err := InTx(ctx, fixture, func(tx *sql.Tx) (struct{}, error) {
+			if err := scoreboards.LockSubmissionBoardTx(ctx, tx, board.ID); err != nil {
+				return struct{}{}, err
+			}
+			if _, err := lockEconomyCharacters(ctx, tx, []string{character.ID}); err != nil {
+				return struct{}{}, err
+			}
 			if _, err := scoreboards.SubmitInWindowTx(ctx, tx, board.ID, character.ID, scoreKey, 0, 100, 7); err != nil {
 				return struct{}{}, err
 			}
@@ -96,7 +102,7 @@ func TestPostgresScoreboardsMountWithoutAstraAssembly(t *testing.T) {
 	if err := settle(); err != nil {
 		t.Fatal(err)
 	}
-	lookup := `{"character_ids":["` + character.ID + `"]}`
+	lookup := `{"participant_ids":["` + character.ID + `"]}`
 	roomTestRequest(t, ctx, playerHTTP, http.MethodPost, public+"/"+boardKey+"/lookup", player.AccessToken, lookup, http.StatusOK, &page)
 	if len(page.Entries) != 1 || page.Entries[0].Score != 100 {
 		t.Fatalf("standalone lookup lost submitted score: %+v", page.Entries)

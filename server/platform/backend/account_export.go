@@ -209,12 +209,12 @@ func (export *AccountExport) sections() []accountExportSection {
 		{"leaderboard_scores", &export.LeaderboardScores, exportRows(`SELECT l.mode_key AS mode, l.season_id, l.character_id, l.wins::text AS wins
 			FROM leaderboard_scores l JOIN characters c ON c.id = l.character_id WHERE c.account_id = $1
 			ORDER BY l.mode_key, l.season_id, l.character_id`)},
-		{"scoreboard_entries", &export.ScoreboardEntries, exportRows(`SELECT s.board_key, e.window_id::text AS window_id, e.character_id,
+		{"scoreboard_entries", &export.ScoreboardEntries, exportRows(`SELECT s.board_key, e.window_id::text AS window_id, e.participant_id,
 			e.score, e.secondary_score, e.submissions, e.active, e.revision::text AS revision,
 			e.historical_score, e.historical_secondary_score, e.historical_hidden, e.historical_revision::text AS historical_revision
 			FROM scoreboard_entries e
-			JOIN characters c ON c.id = e.character_id JOIN scoreboards s ON s.id = e.board_id
-			WHERE c.account_id = $1 ORDER BY s.board_key, e.window_id, e.character_id`)},
+			JOIN scoreboard_participants p ON p.id = e.participant_id JOIN scoreboards s ON s.id = e.board_id
+			WHERE p.account_id = $1 ORDER BY s.board_key, e.window_id, e.participant_id`)},
 		{"tournament_entries", &export.TournamentEntries, exportRows(`SELECT e.tournament_id, e.character_id, e.joined_at,
 			e.wins::text AS wins, e.attempts_used::text AS attempts_used, e.extra_attempts,
 			e.revision::text AS revision, e.disqualified, e.historical_wins::text AS historical_wins,

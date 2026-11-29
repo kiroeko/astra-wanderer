@@ -47,23 +47,27 @@ func (a *API) scoreboardOperations(queries app.Queries) app.Queries {
 					return queries.Entries(ctx, request)
 				})
 		},
-		Around: func(ctx context.Context, board, character string, window *uint64, limit int) (scoreboards.Page, error) {
+		Around: func(ctx context.Context, board, participant string, window *uint64, limit int) (scoreboards.Page, error) {
 			caller, _ := ctx.Value(scoreboardCallerKey{}).(OperationCaller)
-			scope := RankScopeHookInput{Resource: board, Character: character, Window: rankWindowHook(window)}
+			scope := RankScopeHookInput{Resource: board, Participant: participant, Window: rankWindowHook(window)}
 			return runRankPageOperation(a, ctx, caller, "scoreboards.around", scope, "", limit,
 				func(ctx context.Context, page PageHookInput) (scoreboards.Page, error) {
 					if page.Cursor != "" {
 						return scoreboards.Page{}, ErrInvalid
 					}
-					return queries.Around(ctx, board, character, window, page.Limit)
+					return queries.Around(ctx, board, participant, window, page.Limit)
 				})
 		},
-		Lookup: func(ctx context.Context, board string, window *uint64, characters []string) (scoreboards.Page, error) {
+		Lookup: func(ctx context.Context, board string, window *uint64, participants []string) (scoreboards.Page, error) {
 			caller, _ := ctx.Value(scoreboardCallerKey{}).(OperationCaller)
 			scope := RankScopeHookInput{Resource: board, Window: rankWindowHook(window)}
-			return runRankLookupOperation(a, ctx, caller, "scoreboards.lookup", scope, characters,
-				func(ctx context.Context, projected []string) (scoreboards.Page, error) {
-					return queries.Lookup(ctx, board, window, projected)
+			input := ScoreboardLookupHookInput{RankScopeHookInput: scope, Participants: participants}
+			return runRESTOperation(a, ctx, "scoreboards.lookup", &caller, input,
+				func(ctx context.Context, projected ScoreboardLookupHookInput) (scoreboards.Page, error) {
+					if projected.RankScopeHookInput != scope {
+						return scoreboards.Page{}, ErrInvalid
+					}
+					return queries.Lookup(ctx, board, window, projected.Participants)
 				})
 		},
 		Windows: func(ctx context.Context, board string, before uint64, limit int) (scoreboards.WindowsPage, error) {

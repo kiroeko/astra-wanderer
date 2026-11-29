@@ -55,6 +55,7 @@ func TestDomainWriteOwnership(t *testing.T) {
 		"realtime_stream_messages":       streams,
 		"scoreboards":                    scoreboards,
 		"scoreboard_entries":             scoreboards,
+		"scoreboard_participants":        scoreboards,
 		"scoreboard_requests":            scoreboards,
 		"scoreboard_reset_listeners":     scoreboards,
 	}

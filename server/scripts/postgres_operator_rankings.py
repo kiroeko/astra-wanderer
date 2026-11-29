@@ -26,14 +26,14 @@ def check_operator_rankings(entry, host, admin, postgres, *, request, expect_htt
     # Trusted score submission is covered separately in Go. Establish fixture scores without exposing a player write route.
     postgres.exec("--quiet", "--set", f"board={board['id']}", "--set", f"first={players[0]}",
                   "--set", f"second={players[1]}", text=True, input="""
-        INSERT INTO scoreboard_entries (board_id, window_id, character_id, score, secondary_score, submissions)
+        INSERT INTO scoreboard_entries (board_id, window_id, participant_id, score, secondary_score, submissions)
         VALUES (:'board', 0, :'first', 30, 0, 2), (:'board', 0, :'second', 10, 0, 1);
         """)
     read = f"{root}/{definition['key']}"
     full = request(host, read, token=admin)
-    filtered = request(entry, f"{read}?character_id={players[1]}", token=admin)
-    if [row["character_id"] for row in full["entries"]] != players or len(filtered["entries"]) != 1:
-        raise RuntimeError("the operator scoreboard and its character filter disagreed")
+    filtered = request(entry, f"{read}?participant_id={players[1]}", token=admin)
+    if [row["participant_id"] for row in full["entries"]] != players or len(filtered["entries"]) != 1:
+        raise RuntimeError("the operator scoreboard and its participant filter disagreed")
     old = filtered["entries"][0]
     change = {"window_id": full["window"]["id"], "revision": old["revision"], "score": 50, "secondary_score": 2,
               "reason": "confirm timing from score log"}
@@ -44,12 +44,12 @@ def check_operator_rankings(entry, host, admin, postgres, *, request, expect_htt
     expect_http(409, lambda: request(host, record, change, admin, "PUT", "rankings-smoke-stale"))
     public = f"/v1/scoreboards/{definition['key']}"
     rows = request(host, public, token=peer)["entries"]
-    if rows[0]["character_id"] != players[1] or rows[0]["score"] != 50 or rows[0]["submissions"] != 1 or "revision" in rows[0]:
+    if rows[0]["participant_id"] != players[1] or rows[0]["score"] != 50 or rows[0]["submissions"] != 1 or "revision" in rows[0]:
         raise RuntimeError("score correction did not preserve the submission count and rerank the public board")
-    current = request(host, f"{read}?character_id={players[1]}", token=admin)["entries"][0]
+    current = request(host, f"{read}?participant_id={players[1]}", token=admin)["entries"][0]
     delete = {"window_id": change["window_id"], "revision": current["revision"], "reason": "remove rejected result"}
     request(host, record, delete, admin, "DELETE", "rankings-smoke-delete-entry")
-    if [row["character_id"] for row in request(entry, public, token=player)["entries"]] != players[:1]:
+    if [row["participant_id"] for row in request(entry, public, token=player)["entries"]] != players[:1]:
         raise RuntimeError("deleted scoreboard record was still publicly ranked")
     removal = {"reason": "retire preview board"}
     request(host, f"{root}/{board['id']}", removal, admin, "DELETE", "rankings-smoke-delete")
@@ -132,11 +132,11 @@ def check_historical_scoreboard(entry, host, admin, postgres, players, player, r
     postgres.exec("--quiet", "--set", f"board={board['id']}", "--set", f"first={players[0]}",
                   "--set", f"second={players[1]}", "--set", f"closed={closed}",
                   "--set", f"adjacent={adjacent}", "--set", f"current={current}", text=True, input="""
-        INSERT INTO scoreboard_entries (board_id, window_id, character_id, score, secondary_score, submissions)
+        INSERT INTO scoreboard_entries (board_id, window_id, participant_id, score, secondary_score, submissions)
         VALUES (:'board', :closed, :'first', 30, 0, 2), (:'board', :closed, :'second', 10, 0, 1),
                (:'board', :adjacent, :'second', 42, 0, 1), (:'board', :current, :'second', 66, 0, 1);
         """)
-    read = f"{root}/{key}?window={closed}&character_id={players[1]}"
+    read = f"{root}/{key}?window={closed}&participant_id={players[1]}"
     original = request(entry, read, token=admin)["entries"][0]
     write = f"{root}/{board['id']}/entries/{players[1]}"
     change = {"historical": True, "window_id": closed, "revision": original["revision"], "score": 30,
@@ -157,9 +157,9 @@ def check_historical_scoreboard(entry, host, admin, postgres, players, player, r
     tail = request(entry, f"{public}?{next_query}", token=player)
     around = request(host, f"{public}/around/{players[1]}?window={closed}", token=player)
     corrected = request(host, read, token=admin)["entries"][0]
-    if ((page["entries"][0]["character_id"], page["entries"][0]["rank"], page["entries"][0]["secondary_score"])
-            != (players[1], 1, 5) or (tail["entries"][0]["character_id"], tail["entries"][0]["rank"]) != (players[0], 2)
-            or [row["character_id"] for row in around["entries"]] != players[::-1]
+    if ((page["entries"][0]["participant_id"], page["entries"][0]["rank"], page["entries"][0]["secondary_score"])
+            != (players[1], 1, 5) or (tail["entries"][0]["participant_id"], tail["entries"][0]["rank"]) != (players[0], 2)
+            or [row["participant_id"] for row in around["entries"]] != players[::-1]
             or corrected["submissions"] != 1 or corrected["revision"] == original["revision"]):
         raise RuntimeError("historical score publication disagreed across rank, pagination, or around-character reads")
     hide = {"historical": True, "window_id": closed, "revision": corrected["revision"], "reason": "hide invalid result"}
@@ -168,10 +168,10 @@ def check_historical_scoreboard(entry, host, admin, postgres, players, player, r
     visible = request(entry, f"{public}?window={closed}", token=player)["entries"]
     earlier = request(host, f"{public}?window={adjacent}", token=player)["entries"]
     live = request(entry, f"{public}?window={current}", token=player)["entries"]
-    if [row["character_id"] for row in visible] != players[:1] or earlier[0]["score"] != 42 or live[0]["score"] != 66:
+    if [row["participant_id"] for row in visible] != players[:1] or earlier[0]["score"] != 42 or live[0]["score"] != 66:
         raise RuntimeError("historical score was not hidden or affected a different window")
     for action, body in (("correct_historical_scoreboard_entry", change), ("hide_historical_scoreboard_entry", hide)):
-        check_historical_audit(host, admin, request, board["id"], action, players[1], body["reason"])
+        check_historical_audit(host, admin, request, board["id"], action, players[1], body["reason"], subject_field="participant_id")
 
 
 def check_historical_tournament(entry, host, admin, postgres, instance, players, tokens, request, expect_http):
@@ -252,8 +252,8 @@ def tournament_reward_rows(postgres, instance):
     return result.stdout.strip().splitlines()
 
 
-def check_historical_audit(host, admin, request, target, action, player, reason):
+def check_historical_audit(host, admin, request, target, action, player, reason, *, subject_field="character_id"):
     query = urlencode({"target": target, "action": action})
     audit = request(host, f"/v1/admin/audit?{query}", token=admin)
-    if len(audit) != 1 or audit[0]["details"]["reason"] != reason or audit[0]["details"]["change"]["character_id"] != player:
+    if len(audit) != 1 or audit[0]["details"]["reason"] != reason or audit[0]["details"]["change"][subject_field] != player:
         raise RuntimeError(f"cross-host replay did not retain exactly one audit for {action}")

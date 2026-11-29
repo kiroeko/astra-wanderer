@@ -24,7 +24,7 @@ func (r Reset) TopEntries(ctx context.Context, tx *sql.Tx, limit int) ([]Entry, 
 	if limit < 1 || limit > 100 {
 		return nil, ErrInvalid
 	}
-	entries, err := readScoreboardEntries(ctx, tx, limit, `SELECT e.character_id, c.name, e.score, e.secondary_score,
+	entries, err := readScoreboardEntries(ctx, tx, limit, `SELECT e.participant_id, p.name, e.score, e.secondary_score,
 		e.submissions, e.revision`+scoreboardEntrySource+`
 		WHERE e.board_id = $1 AND e.window_id = $2 AND e.active ORDER BY `+
 		scoreOrdering(r.Board.Order, false, "e.score", "e.secondary_score")+` LIMIT $3`, r.Board.ID, r.ClosedWindow.ID, limit)

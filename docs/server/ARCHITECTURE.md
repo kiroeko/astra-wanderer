@@ -1,6 +1,6 @@
 # 服务端分层与运行边界
 
-Astra 保留两个 Go 模块和一套 PostgreSQL。平台模块可独立构建，项目模块提供 Astra 的玩法与生产入口。
+Astra 的生产服务由平台和项目两个 Go 模块组成，共用一套 PostgreSQL。平台模块可独立构建，项目模块提供 Astra 的玩法与生产入口。`server/examples` 是单独的 Go 模块，验证其他程序如何选择平台能力。[模块装配与空库验收](MODULES.md)
 
 | 边界 | Astra 的用法 |
 | --- | --- |
@@ -77,10 +77,12 @@ server/
       competition/ economy/ liveops/ realtime/ worlds/
     application/  # 可独立调用的领域用例
     httpapi/      # 可独立挂载的 HTTP 入口
+    schema/       # 安装与校验程序所选的 v1 建表定义
     backend/      # 完整 API 装配、跨域协调与其余平台入口
   game/
     catalog/ combat/ exploration/ farm/ native/
   cmd/astra/
+  examples/       # 可单独构建的接入示例
 ```
 
 | 责任 | 数据与边界 |
@@ -88,11 +90,12 @@ server/
 | `platform/core` | 权威循环、连接与传输、宿主控制、可靠投递机制。处理 Actor、tick、载荷和交付承诺。 |
 | `platform/services` | 可复用领域能力。身份负责登录与凭据，房间服务负责目录与席位，世界存储负责持久文档及修订，竞赛负责周期和成绩，经济负责钱包与账本，社区和运营各自负责其数据与权限。 |
 | `platform/application`、`platform/httpapi` | 应用用例与请求适配。通用分数榜的玩家查询和运营管理均可通过标准 HTTP 路由单独装配。 |
+| `platform/schema` | 按调用方声明的顺序安装 v1 组件，在一个事务写入建表结果和安装记录。组件各自维护建表定义。 |
 | `platform/backend` | 完整平台 API 的装配。为已拆出的入口接入统一的鉴权、限时、审计与操作钩子，协调跨域事务。 |
 | `server/game` | Astra 的创角模板、状态格式、技能与掉落规则、房间内容和游戏表。自行选择使用哪些平台能力。 |
 | `cmd/astra` | 从启动 JSON 装配共享依赖、平台服务与游戏目录，选择节点角色，管理运行与关闭。 |
 
-农场和远征各自定义规则，并通过核心的世界契约使用同一个房间引擎。跨项目复用还要验收模块能否单独运行。通用分数榜的验收用标准路由装配 PostgreSQL 榜单存储和身份校验，已有平台 v1 表由启动前的迁移提供。模式胜场榜使用完整服务的模式目录。[世界契约](../../server/platform/core/netcode/world.go) · [独立挂载回归](../../server/platform/backend/scoreboard_standalone_postgres_test.go) · [独立装配](LEADERBOARDS.md#独立装配)
+农场和远征各自定义规则，并通过核心的世界契约使用同一个房间引擎。纯 Go 对战示例通过自定义世界工厂和验票回调接入同一个引擎。竞速示例独立启动账号会话、运营审计和分数榜，从空库验收登录、账号计分和榜单修正。Astra 主服使用同一份组件建表定义，再安装完整平台所需的其余表。模式胜场榜使用完整服务的模式目录。[世界契约](../../server/platform/core/netcode/world.go) · [模块装配与验收](MODULES.md)
 
 跨域事务由协调者开启，并调用各领域接受现有 `*sql.Tx` 的入口。房间战果先持久登记意图，再由交付进程在一次事务提交成绩、余额、背包、账本和回执。通用分数榜也提供可参与同一事务的受信记分入口。[跨域奖励事务](../../server/platform/backend/economy.go) · [记分事务](../../server/platform/services/competition/scoreboards/mutations.go)
 
@@ -159,7 +162,7 @@ flowchart LR
 | `services/competition/seasons` | 117 行（cloc） | Go 标准库 | 持有赛季表的创建、同模式重叠校验、翻页、按 ID 校验模式和按结算时间归属分数。运营授权与签名游标由平台 HTTP 层装配。 |
 | `services/competition/scoring` | 78 行（cloc） | Go 标准库 | 通用分数榜和赛事共用主分、次分的排序规则、更新和整数边界。 |
 | `services/competition/schedule` | 48 行（cloc） | Go 标准库、gronx | 通用分数榜和周期赛事共用 UTC 时间桶、Cron 校验与时间边界计算。 |
-| `services/competition/scoreboards` | 1,225 行（cloc） | Go 标准库、`core/keys`、竞赛计分和日历包 | 持有独立比分榜的定义、成绩、收据、排名读取、窗口重置和公开成绩修正。HTTP 授权、运营审计和玩法编排由调用方装配。 |
+| `services/competition/scoreboards` | 1,280 行（cloc） | Go 标准库、`core/keys`、`schema`、竞赛计分和日历包 | 持有独立比分榜的参赛者、定义、成绩、收据、排名读取、窗口重置和公开成绩修正。HTTP 授权、运营审计和玩法编排由调用方装配。 |
 | `services/competition/tournaments` | 1,741 行（cloc） | Go 标准库、`core/keys`、计分、日历和资产服务 | 持有赛事定义、周期、取消和结算状态、参赛次数、成绩和写入回执、公开与运营榜单及历史更正。后端协调房间结果、赛季记分、奖金发放、权限和审计。[赛事](TOURNAMENTS.md) |
 | `services/economy/assets` | 712 行（cloc） | Go 标准库、`core/keys`、`core/jsondoc`、`pgx/v5/pgconn` | 持有钱包、库存、账本、余额替换与清理、补发回执和对账。调用方取得角色锁并传入事务，组装授权、审计和跨领域证据。 |
 | `services/identity` | 685 行（cloc） | Go 标准库、`core/keys`、`services/identity/credentials` | 持有账号和登录模型、会话签发与轮换、密码凭据流程及邮箱验证。HTTP 限流、SMTP、运营授权、审计与宿主实时连接处置由上层装配。 |

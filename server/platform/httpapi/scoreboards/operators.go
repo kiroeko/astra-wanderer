@@ -69,7 +69,7 @@ func RegisterOperatorScoreboardRoutes(mux *http.ServeMux, protect ProtectOperato
 			return err
 		}
 		query := r.URL.Query()
-		page, err := moderation.Entries(r.Context(), r.PathValue("board"), query.Get("character_id"), window, query.Get("after"), limit)
+		page, err := moderation.Entries(r.Context(), r.PathValue("board"), query.Get("participant_id"), window, query.Get("after"), limit)
 		if err != nil {
 			return err
 		}
@@ -111,7 +111,7 @@ func RegisterOperatorScoreboardRoutes(mux *http.ServeMux, protect ProtectOperato
 		}
 		return noContent(w, moderation.Delete(r.Context(), actor, r.Header.Get("Idempotency-Key"), input.Reason, r.PathValue("id")))
 	})
-	register("PUT "+base+"/{id}/entries/{character}", "rankings.write", func(w http.ResponseWriter, r *http.Request, actor identity.Identity) error {
+	register("PUT "+base+"/{id}/entries/{participant}", "rankings.write", func(w http.ResponseWriter, r *http.Request, actor identity.Identity) error {
 		var input struct {
 			entryVersion
 			Score     *int64 `json:"score"`
@@ -122,7 +122,7 @@ func RegisterOperatorScoreboardRoutes(mux *http.ServeMux, protect ProtectOperato
 		}
 		return reviseEntry(w, r, moderation, actor, input.entryVersion, input.Score, input.Secondary)
 	})
-	register("DELETE "+base+"/{id}/entries/{character}", "rankings.delete", func(w http.ResponseWriter, r *http.Request, actor identity.Identity) error {
+	register("DELETE "+base+"/{id}/entries/{participant}", "rankings.delete", func(w http.ResponseWriter, r *http.Request, actor identity.Identity) error {
 		var version entryVersion
 		if err := httpjson.Read(w, r, &version); err != nil {
 			return err
@@ -136,7 +136,7 @@ func reviseEntry(w http.ResponseWriter, r *http.Request, moderation app.Moderati
 	if version.WindowID == nil {
 		return domain.ErrInvalid
 	}
-	change := app.EntryChange{Character: r.PathValue("character"), WindowID: *version.WindowID, Revision: version.Revision,
+	change := app.EntryChange{ParticipantID: r.PathValue("participant"), WindowID: *version.WindowID, Revision: version.Revision,
 		Historical: version.Historical, Score: score, Secondary: secondary}
 	return noContent(w, moderation.ReviseEntry(r.Context(), actor, r.Header.Get("Idempotency-Key"), version.Reason, r.PathValue("id"), change))
 }

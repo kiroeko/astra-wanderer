@@ -48,7 +48,7 @@ func TestPostgresScoreboardResetDispatchIsFencedAndAtomic(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			if len(entries) != 1 || entries[0].Character != character.ID || entries[0].Score != 900 ||
+			if len(entries) != 1 || entries[0].ParticipantID != character.ID || entries[0].Score != 900 ||
 				entries[0].Secondary != 0 || entries[0].Revision != 1 || entries[0].Rank != 1 || entries[0].Submissions != 1 {
 				return fmt.Errorf("settlement missed a final score: %+v", entries)
 			}
@@ -101,7 +101,7 @@ func TestPostgresScoreboardResetDispatchIsFencedAndAtomic(t *testing.T) {
 	if err := scoreTx.QueryRowContext(ctx, `SELECT id FROM scoreboards WHERE id = $1 FOR SHARE`, board.ID).Scan(&board.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := scoreTx.ExecContext(ctx, `INSERT INTO scoreboard_entries (board_id, window_id, character_id, score, secondary_score, submissions)
+	if _, err := scoreTx.ExecContext(ctx, `INSERT INTO scoreboard_entries (board_id, window_id, participant_id, score, secondary_score, submissions)
 		VALUES ($1, 1, $2, 900, 0, 1)`, board.ID, character.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +115,7 @@ func TestPostgresScoreboardResetDispatchIsFencedAndAtomic(t *testing.T) {
 	// retries and first deliveries must keep using the original settlement.
 	if _, err := writer.db.ExecContext(ctx, `UPDATE scoreboard_entries
 		SET historical_score = 10, historical_secondary_score = 5, historical_revision = 2
-		WHERE board_id = $1 AND window_id = 1 AND character_id = $2`, board.ID, character.ID); err != nil {
+		WHERE board_id = $1 AND window_id = 1 AND participant_id = $2`, board.ID, character.ID); err != nil {
 		t.Fatal(err)
 	}
 	corrected, err := peer.Scoreboards.Entries(ctx, board.Key, new(uint64(1)), "", 2)
@@ -125,7 +125,7 @@ func TestPostgresScoreboardResetDispatchIsFencedAndAtomic(t *testing.T) {
 	}
 	if _, err := writer.db.ExecContext(ctx, `UPDATE scoreboard_entries
 		SET historical_hidden = TRUE, historical_revision = 3
-		WHERE board_id = $1 AND window_id = 1 AND character_id = $2`, board.ID, character.ID); err != nil {
+		WHERE board_id = $1 AND window_id = 1 AND participant_id = $2`, board.ID, character.ID); err != nil {
 		t.Fatal(err)
 	}
 	hidden, err := peer.Scoreboards.Entries(ctx, board.Key, new(uint64(1)), "", 2)

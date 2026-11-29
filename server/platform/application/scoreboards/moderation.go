@@ -22,24 +22,24 @@ func NewModeration(db *sql.DB) Moderation {
 }
 
 type EntryChange struct {
-	Character  string `json:"character_id"`
-	WindowID   uint64 `json:"window_id"`
-	Revision   string `json:"revision"`
-	Historical bool   `json:"historical,omitempty"`
-	Score      *int64 `json:"score,omitempty"`
-	Secondary  *int64 `json:"secondary_score,omitempty"`
+	ParticipantID string `json:"participant_id"`
+	WindowID      uint64 `json:"window_id"`
+	Revision      string `json:"revision"`
+	Historical    bool   `json:"historical,omitempty"`
+	Score         *int64 `json:"score,omitempty"`
+	Secondary     *int64 `json:"secondary_score,omitempty"`
 }
 
 func (m Moderation) Directory(ctx context.Context, after string, limit int) (scoreboards.Directory, error) {
 	return m.boards.List(ctx, after, limit)
 }
 
-func (m Moderation) Entries(ctx context.Context, board, character string, window *uint64, after string, limit int) (scoreboards.Page, error) {
-	if limit < 1 || limit > 100 || character != "" && after != "" {
+func (m Moderation) Entries(ctx context.Context, board, participant string, window *uint64, after string, limit int) (scoreboards.Page, error) {
+	if limit < 1 || limit > 100 || participant != "" && after != "" {
 		return scoreboards.Page{}, scoreboards.ErrInvalid
 	}
-	if character != "" {
-		return m.boards.Character(ctx, board, character, window)
+	if participant != "" {
+		return m.boards.ParticipantEntry(ctx, board, participant, window)
 	}
 	return m.boards.Entries(ctx, board, window, after, limit)
 }
@@ -68,7 +68,7 @@ func (m Moderation) Delete(ctx context.Context, actor identity.Identity, key, re
 
 func (m Moderation) ReviseEntry(ctx context.Context, actor identity.Identity, key, reason, boardID string, change EntryChange) error {
 	revision, err := strconv.ParseInt(change.Revision, 10, 64)
-	if !scoreboards.ValidID(boardID) || !keys.Valid(change.Character, 64) || err != nil ||
+	if !scoreboards.ValidID(boardID) || !keys.Valid(change.ParticipantID, 64) || err != nil ||
 		revision < 1 || strconv.FormatInt(revision, 10) != change.Revision {
 		return scoreboards.ErrInvalid
 	}
@@ -89,7 +89,7 @@ func (m Moderation) ReviseEntry(ctx context.Context, actor identity.Identity, ke
 	}
 	_, err = staff.RecordChange(ctx, m.db, actor, permission, key, action, boardID, reason, change, func(tx *sql.Tx) (struct{}, error) {
 		return struct{}{}, scoreboards.ReviseEntryTx(ctx, tx, boardID, scoreboards.EntryRevision{
-			Character: change.Character, WindowID: change.WindowID, Revision: revision, Historical: change.Historical, Score: value,
+			ParticipantID: change.ParticipantID, WindowID: change.WindowID, Revision: revision, Historical: change.Historical, Score: value,
 		})
 	})
 	return err

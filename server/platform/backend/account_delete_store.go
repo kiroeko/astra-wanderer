@@ -8,7 +8,6 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/platform/services/community/inbox"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/community/relationships"
-	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoreboards"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	characterstore "github.com/kiroeko/astra-wanderer/server/platform/services/identity/characters"
@@ -203,9 +202,6 @@ func purgeAccountEconomy(ctx context.Context, tx *sql.Tx, account string, charac
 	if err := characterstore.RecordDeletedIDs(ctx, tx, characters); err != nil {
 		return err
 	}
-	if err := scoreboards.ClearCharacterReceiptsTx(ctx, tx, characters); err != nil {
-		return err
-	}
 	return scrubAccountReceipts(ctx, tx, account, characters)
 }
 
@@ -241,6 +237,7 @@ func scrubAccountReceipts(ctx context.Context, tx *sql.Tx, account string, chara
 			OR (target = $1 AND action <> '` + deletePlayerAccountAction + `') OR target = ANY($2::varchar[])
 			OR details->>'account_id' = $1 OR details->>'character_id' = ANY($2::varchar[])
 			OR details->'change'->>'account_id' = $1 OR details->'change'->>'other_account_id' = $1
-			OR details->'change'->'accounts' ? $1 OR details->'change'->>'character_id' = ANY($2::varchar[])`,
+			OR details->'change'->'accounts' ? $1 OR details->'change'->>'character_id' = ANY($2::varchar[])
+			OR details->'change'->>'participant_id' = $1 OR details->'change'->>'participant_id' = ANY($2::varchar[])`,
 	}, account, characters)
 }

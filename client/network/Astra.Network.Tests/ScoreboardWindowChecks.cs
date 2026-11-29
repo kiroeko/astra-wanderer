@@ -22,11 +22,11 @@ internal static class ScoreboardWindowChecks
 
         var top = await first.ScoreboardWindowAsync(key, 1, limit: 1, stop: stop);
         if (top.Window is not { Id: 1, Closed: true } || top.Entries is not [{ Rank: 1, Score: 100, Submissions: 2 }] ||
-            top.Entries[0].CharacterId != leader || string.IsNullOrEmpty(top.NextCursor))
+            top.Entries[0].ParticipantId != leader || string.IsNullOrEmpty(top.NextCursor))
             throw new InvalidOperationException("Closed top scores or submission counts changed.");
         var olderScore = await second.ScoreboardAsync(key, top.NextCursor, limit: 1, stop: stop);
         if (olderScore.Window.Id != 1 || olderScore.Entries is not [{ Rank: 2, Score: 75 }] ||
-            olderScore.Entries[0].CharacterId != runnerUp)
+            olderScore.Entries[0].ParticipantId != runnerUp)
             throw new InvalidOperationException("The cursor paged the wrong window on the second host.");
         var fromRank = await first.ScoreboardFromRankAsync(key, 2, window: 1, limit: 1, stop: stop);
         var firstByRank = await second.ScoreboardFromRankAsync(key, 1, window: 1, limit: 1, stop: stop);

@@ -11,11 +11,12 @@ import (
 )
 
 type RankScopeHookInput struct {
-	Resource  string `json:"resource"`
-	Season    string `json:"season,omitempty"`
-	Window    string `json:"window,omitempty"`
-	Character string `json:"character_id,omitempty"`
-	FromRank  int64  `json:"from_rank,omitempty"`
+	Resource    string `json:"resource"`
+	Season      string `json:"season,omitempty"`
+	Window      string `json:"window,omitempty"`
+	Character   string `json:"character_id,omitempty"`
+	Participant string `json:"participant_id,omitempty"`
+	FromRank    int64  `json:"from_rank,omitempty"`
 }
 
 type RankPageHookInput struct {
@@ -26,6 +27,11 @@ type RankPageHookInput struct {
 type RankLookupHookInput struct {
 	RankScopeHookInput
 	Characters []string `json:"character_ids"`
+}
+
+type ScoreboardLookupHookInput struct {
+	RankScopeHookInput
+	Participants []string `json:"participant_ids"`
 }
 
 type TournamentDirectoryHookInput struct {
@@ -39,7 +45,7 @@ func rankingRESTOperations() []Operation {
 		restOperation[RankScopeHookInput, []seasons.Season]("leaderboards.seasons"),
 		restOperation[RankPageHookInput, LeaderboardPage]("leaderboards.list"),
 		restOperation[RankPageHookInput, LeaderboardPage]("leaderboards.around"),
-		restOperation[RankLookupHookInput, scoreboards.Page]("scoreboards.lookup"),
+		restOperation[ScoreboardLookupHookInput, scoreboards.Page]("scoreboards.lookup"),
 		restOperation[PageHookInput, scoreboards.Directory]("scoreboards.directory"),
 		restOperation[RankPageHookInput, scoreboards.Page]("scoreboards.list"),
 		restOperation[RankPageHookInput, scoreboards.Page]("scoreboards.around"),

@@ -94,20 +94,20 @@ func TestPostgresOperatorScoreboardCorrections(t *testing.T) {
 	}
 	var page scoreboardhttp.OperatorPage
 	check(request(second, reader, "GET", base+"/"+key+"?window=1&limit=1", "", ""), 200, &page)
-	if len(page.Entries) != 1 || page.Next == "" || page.Entries[0].Character != leader || page.Entries[0].Revision == "" {
+	if len(page.Entries) != 1 || page.Next == "" || page.Entries[0].ParticipantID != leader || page.Entries[0].Revision == "" {
 		t.Fatalf("first operator page: %+v", page)
 	}
 	var secondPage scoreboardhttp.OperatorPage
 	check(request(second, reader, "GET", base+"/"+key+"?after="+url.QueryEscape(page.Next), "", ""), 200, &secondPage)
-	if len(secondPage.Entries) != 1 || secondPage.Entries[0].Character != runner || secondPage.Entries[0].Rank != 2 || secondPage.Next != "" {
+	if len(secondPage.Entries) != 1 || secondPage.Entries[0].ParticipantID != runner || secondPage.Entries[0].Rank != 2 || secondPage.Next != "" {
 		t.Fatalf("second operator page: %+v", secondPage)
 	}
 	entry := func(id string, window uint64) scoreboardhttp.OperatorEntry {
 		t.Helper()
 		var detail scoreboardhttp.OperatorPage
-		path := fmt.Sprintf("%s/%s?window=%d&character_id=%s", base, key, window, id)
+		path := fmt.Sprintf("%s/%s?window=%d&participant_id=%s", base, key, window, id)
 		check(request(second, reader, "GET", path, "", ""), 200, &detail)
-		if len(detail.Entries) != 1 || detail.Entries[0].Character != id {
+		if len(detail.Entries) != 1 || detail.Entries[0].ParticipantID != id {
 			t.Fatalf("operator lookup: %+v", detail)
 		}
 		return detail.Entries[0]
@@ -135,12 +135,12 @@ func TestPostgresOperatorScoreboardCorrections(t *testing.T) {
 	remove := fmt.Sprintf(`{"window_id":1,"revision":%q,"reason":"Remove invalid result"}`, corrected.Revision)
 	check(request(first, admin, "DELETE", path, "remove-entry", remove), 204, nil)
 	var missing scoreboardhttp.OperatorPage
-	check(request(second, reader, "GET", base+"/"+key+"?character_id="+runner, "", ""), 200, &missing)
+	check(request(second, reader, "GET", base+"/"+key+"?participant_id="+runner, "", ""), 200, &missing)
 	if missing.Board.ID != board.ID || missing.Window.ID != 1 || missing.Entries == nil || len(missing.Entries) != 0 {
 		t.Fatalf("lookup for hidden entry: %+v", missing)
 	}
-	check(request(second, reader, "GET", base+"/"+key+"?window=99&character_id="+runner, "", ""), 404, nil)
-	check(request(second, reader, "GET", base+"/missing-"+key+"?character_id="+runner, "", ""), 404, nil)
+	check(request(second, reader, "GET", base+"/"+key+"?window=99&participant_id="+runner, "", ""), 404, nil)
+	check(request(second, reader, "GET", base+"/missing-"+key+"?participant_id="+runner, "", ""), 404, nil)
 	if _, err := peer.Scoreboards.SubmitInWindow(ctx, board.ID, runner, "after-removal", 1, 30, 0); !errors.Is(err, scoreboards.ErrQuotaExceeded) {
 		t.Fatalf("entry removal affected attempt quota: %v", err)
 	}

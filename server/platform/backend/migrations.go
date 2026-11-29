@@ -4,26 +4,42 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
-	"embed"
+	_ "embed"
 	"errors"
 	"fmt"
 	"io/fs"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/platform/schema"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoreboards"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/staff"
 	"github.com/pressly/goose/v3"
 )
 
-const schemaVersion int64 = 1
+const schemaVersion int64 = schema.Version
 
-//go:embed migrations/*.sql
-var migrations embed.FS
+//go:embed migrations/00001_initial.sql
+var fullPlatformDDL string
+
+func platformComponents() []schema.Component {
+	return []schema.Component{identity.SchemaV1(), staff.SchemaV1(), scoreboards.SchemaV1()}
+}
 
 func (s *Store) Migrate(ctx context.Context) error {
-	files, err := fs.Sub(migrations, "migrations")
+	initial := goose.NewGoMigration(schemaVersion, &goose.GoFunc{RunTx: func(ctx context.Context, tx *sql.Tx) error {
+		if err := schema.InstallTx(ctx, tx, platformComponents()...); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, fullPlatformDDL)
+		return err
+	}}, nil)
+	provider, err := goose.NewProvider(goose.DialectPostgres, s.db, nil,
+		goose.WithGoMigrations(initial), goose.WithSessionLocker(schemaLocker{}))
 	if err != nil {
 		return err
 	}
-	if err := s.ApplyMigrations(ctx, files, "goose_db_version"); err != nil {
+	if _, err := provider.Up(ctx); err != nil {
 		return fmt.Errorf("apply platform schema: %w", err)
 	}
 	return s.CheckSchema(ctx)
@@ -51,6 +67,9 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 	}
 	if !applied.Valid || applied.Int64 != schemaVersion {
 		return fmt.Errorf("database schema is %d, server requires %d", applied.Int64, schemaVersion)
+	}
+	if err := schema.Check(ctx, s.db, platformComponents()...); err != nil {
+		return fmt.Errorf("check platform components: %w", err)
 	}
 	var count int
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = current_schema()
@@ -191,10 +210,11 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 		{"operator invitations", `SELECT username, email, id, inviter_id, display_name, role, template_key, template_revision, mfa_required,
 			token_hash, expires_at FROM operator_invitations LIMIT 0`},
 		{"scoreboards", `SELECT b.id, b.board_key, b.name, b.sort_order, b.score_rule, b.created_at, b.reset_seconds,
-			b.reset_offset_seconds, b.reset_cron, b.max_submissions, e.character_id, e.score, e.secondary_score, e.window_id, e.submissions, e.active, e.revision,
+			b.reset_offset_seconds, b.reset_cron, b.max_submissions, e.participant_id, e.score, e.secondary_score, e.window_id, e.submissions, e.active, e.revision,
 			e.historical_score, e.historical_secondary_score, e.historical_hidden, e.historical_revision,
 			e.published_score, e.published_secondary_score, e.published_active,
-			r.request_key, r.payload_hash, r.response_data FROM scoreboards b LEFT JOIN scoreboard_entries e ON e.board_id = b.id
+			r.request_key, r.participant_id, r.payload_hash, r.response_data, p.name FROM scoreboards b LEFT JOIN scoreboard_entries e ON e.board_id = b.id
+			LEFT JOIN scoreboard_participant_names p ON p.id = e.participant_id
 			LEFT JOIN scoreboard_requests r ON r.board_id = b.id LIMIT 0`},
 		{"scoreboard reset listeners", `SELECT board_id, listener_key, next_window_id, next_at FROM scoreboard_reset_listeners LIMIT 0`},
 		{"operator change receipts", `SELECT actor_id, request_key, payload_hash, response_data FROM operator_mutation_receipts LIMIT 0`},
@@ -240,11 +260,13 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 		AND ((tgrelid = 'public.live_topics'::regclass AND tgname = 'astra_live_topic_wake')
 		OR (tgname = 'astra_presence_wake' AND tgrelid IN ('public.account_presence'::regclass,
 			'public.presence_statuses'::regclass, 'public.presence_follows'::regclass))
-		OR (tgrelid = 'public.accounts'::regclass AND tgname = 'astra_account_email_changed'))`).Scan(&platformTriggers); err != nil {
+		OR (tgrelid = 'public.accounts'::regclass AND tgname = 'astra_account_email_changed')
+		OR (tgrelid = 'public.characters'::regclass AND tgname = 'astra_bind_character_to_scoreboards')
+		OR (tgrelid = 'public.scoreboard_requests'::regclass AND tgname = 'scoreboard_forget_participant_response'))`).Scan(&platformTriggers); err != nil {
 		return fmt.Errorf("check platform schema triggers: %w", err)
 	}
-	if platformTriggers != 5 {
-		return errors.New("database is missing enabled live wakeup or account email triggers")
+	if platformTriggers != 7 {
+		return errors.New("database is missing enabled platform triggers")
 	}
 	for _, check := range checks {
 		rows, err := s.db.QueryContext(ctx, check.query)
@@ -266,10 +288,6 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 	return nil
 }
 
-// PostgreSQL advisory locks are scoped to the database. The namespace is
-// reserved for platform and game schema installation on this database.
-const schemaLockKey int64 = 0x4173747261536368
-
 type schemaLocker struct{}
 
 func (schemaLocker) SessionLock(ctx context.Context, conn *sql.Conn) error {
@@ -279,7 +297,7 @@ func (schemaLocker) SessionLock(ctx context.Context, conn *sql.Conn) error {
 	defer probe.Stop()
 	for {
 		var locked bool
-		if err := conn.QueryRowContext(ctx, `SELECT pg_try_advisory_lock($1)`, schemaLockKey).Scan(&locked); err != nil {
+		if err := conn.QueryRowContext(ctx, `SELECT pg_try_advisory_lock($1)`, schema.AdvisoryLockKey).Scan(&locked); err != nil {
 			// A reply may have been lost after PostgreSQL acquired the lock.
 			discardSchemaSession(conn)
 			return fmt.Errorf("acquire PostgreSQL schema lock: %w", err)
@@ -299,7 +317,7 @@ func (schemaLocker) SessionUnlock(ctx context.Context, conn *sql.Conn) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	defer cancel()
 	var released bool
-	err := conn.QueryRowContext(ctx, `SELECT pg_advisory_unlock($1)`, schemaLockKey).Scan(&released)
+	err := conn.QueryRowContext(ctx, `SELECT pg_advisory_unlock($1)`, schema.AdvisoryLockKey).Scan(&released)
 	if err == nil && released {
 		return nil
 	}

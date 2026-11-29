@@ -1,5 +1,3 @@
--- +goose Up
-
 -- PostgreSQL stores timestamps as UTC instants. Statement time supplies
 -- defaults so changes made later within one transaction still get their own time.
 -- The database must use UTF8. Protocol identifiers retain bytewise C ordering
@@ -10,7 +8,6 @@ CREATE COLLATION astra_display_name (
     deterministic = false
 );
 
--- +goose StatementBegin
 CREATE FUNCTION astra_touch_updated_at() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
@@ -20,46 +17,6 @@ BEGIN
     RETURN NEW;
 END;
 $$;
--- +goose StatementEnd
-
-CREATE TABLE operator_acl_templates (
-    template_key VARCHAR(48) COLLATE "C" PRIMARY KEY CHECK (octet_length(template_key) = char_length(template_key)),
-    name VARCHAR(32) NOT NULL,
-    description VARCHAR(256) NOT NULL,
-    permissions JSONB NOT NULL,
-    revision VARCHAR(26) COLLATE "C" NOT NULL CHECK (octet_length(revision) = char_length(revision)),
-    CHECK (jsonb_typeof(permissions) = 'array')
-);
-
-CREATE TABLE accounts (
-    id VARCHAR(64) COLLATE "C" PRIMARY KEY CHECK (octet_length(id) = char_length(id)),
-    email VARCHAR(254) COLLATE "C" NOT NULL CHECK (octet_length(email) = char_length(email)),
-    username VARCHAR(32) COLLATE "C" NOT NULL DEFAULT '' CHECK (username = '' OR username ~ '^[a-z0-9_.-]{3,32}$'),
-    display_name VARCHAR(32) NOT NULL,
-    profile_revision BIGINT NOT NULL DEFAULT 1 CHECK (profile_revision > 0),
-    password_hash BYTEA NOT NULL CHECK (octet_length(password_hash) <= 128),
-    guest_key_hash BYTEA UNIQUE CHECK (octet_length(guest_key_hash) = 32),
-    guest BOOLEAN GENERATED ALWAYS AS (guest_key_hash IS NOT NULL AND email = '') STORED,
-    operator_mfa_required BOOLEAN NOT NULL DEFAULT FALSE,
-    operator_password_failures SMALLINT NOT NULL DEFAULT 0 CHECK (operator_password_failures BETWEEN 0 AND 255),
-    operator_password_window TIMESTAMPTZ(6) NULL,
-    operator_password_lock TIMESTAMPTZ(6) NULL,
-    operator_acl_key VARCHAR(48) COLLATE "C" NULL CHECK (octet_length(operator_acl_key) = char_length(operator_acl_key)),
-    role VARCHAR(16) COLLATE "C" NOT NULL DEFAULT 'player' CHECK (octet_length(role) = char_length(role)),
-    banned_until TIMESTAMPTZ(6) NULL,
-    room_access_generation BIGINT NOT NULL DEFAULT 0 CHECK (room_access_generation >= 0),
-    deletion_requested_at TIMESTAMPTZ(6) NULL,
-    created_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
-    FOREIGN KEY (operator_acl_key) REFERENCES operator_acl_templates(template_key),
-    CHECK (role IN ('player', 'moderator', 'operator', 'admin')),
-    CHECK (email <> '' OR username <> '' OR guest OR deletion_requested_at IS NOT NULL),
-    CHECK (NOT guest OR (role = 'player' AND username = '' AND octet_length(password_hash) = 0))
-);
-CREATE UNIQUE INDEX accounts_login_email ON accounts (email) WHERE email <> '';
-CREATE UNIQUE INDEX accounts_login_username ON accounts (username) WHERE username <> '';
-CREATE INDEX accounts_staff ON accounts (role, id);
-CREATE INDEX accounts_creation_order ON accounts (created_at, id);
-CREATE INDEX accounts_operator_acl_key_fk_idx ON accounts (operator_acl_key);
 
 CREATE TABLE account_segments (
     id VARCHAR(48) COLLATE "C" PRIMARY KEY CHECK (id ~ '^[A-Za-z0-9_.-]{1,48}$'),
@@ -91,34 +48,14 @@ CREATE TABLE account_email_verifications (
 );
 CREATE INDEX account_email_verifications_expiry ON account_email_verifications (expires_at, account_id) WHERE verified_at IS NULL;
 
--- +goose StatementBegin
 CREATE FUNCTION astra_clear_email_verification() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     DELETE FROM account_email_verifications WHERE account_id = NEW.id;
     RETURN NEW;
 END;
 $$;
--- +goose StatementEnd
 CREATE TRIGGER astra_account_email_changed AFTER UPDATE OF email ON accounts
     FOR EACH ROW WHEN (OLD.email IS DISTINCT FROM NEW.email) EXECUTE FUNCTION astra_clear_email_verification();
-
-CREATE TABLE auth_sessions (
-    id VARCHAR(64) COLLATE "C" PRIMARY KEY CHECK (octet_length(id) = char_length(id)),
-    account_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(account_id) = char_length(account_id)),
-    scope VARCHAR(16) COLLATE "C" NOT NULL DEFAULT 'game' CHECK (octet_length(scope) = char_length(scope)),
-    platform_key VARCHAR(24) COLLATE "C" NULL CHECK (octet_length(platform_key) = char_length(platform_key)),
-    access_hash BYTEA NOT NULL UNIQUE CHECK (octet_length(access_hash) = 32),
-    refresh_hash BYTEA NOT NULL UNIQUE CHECK (octet_length(refresh_hash) = 32),
-    access_expires TIMESTAMPTZ(6) NOT NULL,
-    refresh_expires TIMESTAMPTZ(6) NOT NULL,
-    revoked_at TIMESTAMPTZ(6) NULL,
-    room_access_revoked BOOLEAN NOT NULL DEFAULT FALSE,
-    created_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
-    FOREIGN KEY (account_id) REFERENCES accounts(id),
-    CHECK (scope IN ('game', 'operator'))
-);
-CREATE INDEX auth_sessions_expiry ON auth_sessions (refresh_expires);
-CREATE INDEX auth_sessions_account_id_fk_idx ON auth_sessions (account_id);
 
 CREATE TABLE chat_channel_presence (
     channel_scope VARCHAR(12) COLLATE "C" NOT NULL CHECK (channel_scope IN ('world', 'direct', 'guild', 'party', 'room')),
@@ -153,19 +90,6 @@ CREATE TABLE room_access_changes (
     revision BIGINT NOT NULL UNIQUE CHECK (revision > 0)
 );
 
-CREATE TABLE operator_factors (
-    account_id VARCHAR(64) COLLATE "C" PRIMARY KEY CHECK (octet_length(account_id) = char_length(account_id)),
-    seed BYTEA NOT NULL CHECK (octet_length(seed) <= 64),
-    enabled BOOLEAN NOT NULL DEFAULT FALSE,
-    last_counter BIGINT NOT NULL DEFAULT -1,
-    failed_attempts SMALLINT NOT NULL DEFAULT 0 CHECK (failed_attempts BETWEEN 0 AND 255),
-    attempt_until TIMESTAMPTZ(6) NULL,
-    challenge_hash BYTEA NULL UNIQUE CHECK (octet_length(challenge_hash) = 32),
-    credential_hash BYTEA NULL CHECK (octet_length(credential_hash) = 32),
-    challenge_expires TIMESTAMPTZ(6) NULL,
-    FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE
-);
-
 CREATE TABLE operator_recovery_codes (
     account_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(account_id) = char_length(account_id)),
     code_hash BYTEA NOT NULL CHECK (octet_length(code_hash) = 32),
@@ -182,13 +106,6 @@ CREATE TABLE password_resets (
 );
 CREATE INDEX password_resets_account ON password_resets (account_id, created_at);
 CREATE INDEX password_resets_expiry ON password_resets (expires_at);
-
-CREATE TABLE operator_password_resets (
-    account_id VARCHAR(64) COLLATE "C" PRIMARY KEY CHECK (octet_length(account_id) = char_length(account_id)),
-    token_hash BYTEA NOT NULL UNIQUE CHECK (octet_length(token_hash) = 32),
-    expires_at TIMESTAMPTZ(6) NOT NULL,
-    FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE
-);
 
 CREATE TABLE operator_invitations (
     username VARCHAR(32) COLLATE "C" PRIMARY KEY CHECK (username ~ '^[a-z0-9_.-]{3,32}$'),
@@ -223,6 +140,24 @@ CREATE TABLE characters (
 );
 CREATE TRIGGER characters_updated_at BEFORE UPDATE ON characters
     FOR EACH ROW EXECUTE FUNCTION astra_touch_updated_at();
+
+-- The Astra assembly binds its character identities to the shared boards.
+CREATE FUNCTION astra_bind_character_to_scoreboards() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF TG_OP = 'INSERT' THEN
+        INSERT INTO scoreboard_participants (id, account_id, display_name)
+            VALUES (NEW.id, NEW.account_id, NEW.name);
+    ELSIF TG_OP = 'UPDATE' THEN
+        UPDATE scoreboard_participants SET display_name = NEW.name WHERE id = NEW.id;
+    ELSE
+        DELETE FROM scoreboard_participants WHERE id = OLD.id;
+    END IF;
+    RETURN NULL;
+END;
+$$;
+CREATE TRIGGER astra_bind_character_to_scoreboards AFTER INSERT OR UPDATE OF name OR DELETE ON characters
+    FOR EACH ROW EXECUTE FUNCTION astra_bind_character_to_scoreboards();
 
 CREATE TABLE account_presence (
     session_id VARCHAR(64) COLLATE "C" PRIMARY KEY CHECK (octet_length(session_id) = char_length(session_id)),
@@ -476,7 +411,6 @@ CREATE TABLE room_listings (
     room_id VARCHAR(64) COLLATE "C" PRIMARY KEY REFERENCES hosted_rooms(id) ON DELETE CASCADE
 );
 
--- +goose StatementBegin
 CREATE FUNCTION astra_publish_room_listing() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
@@ -484,7 +418,6 @@ BEGIN
     RETURN NEW;
 END;
 $$;
--- +goose StatementEnd
 CREATE TRIGGER hosted_rooms_publish_listing AFTER INSERT ON hosted_rooms
     FOR EACH ROW WHEN (NEW.parent_room_id IS NULL) EXECUTE FUNCTION astra_publish_room_listing();
 
@@ -512,7 +445,6 @@ CREATE INDEX analytics_events_retention ON analytics_events (recorded_at, sequen
 
 -- A directory transition and its record share one commit. Deleting a host
 -- lease can remove many rooms through the existing foreign key cascade.
--- +goose StatementBegin
 CREATE FUNCTION astra_capture_room_analytics() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog AS $$
 DECLARE
@@ -533,7 +465,6 @@ BEGIN
     RETURN NULL;
 END;
 $$;
--- +goose StatementEnd
 CREATE TRIGGER astra_room_analytics AFTER INSERT OR DELETE ON hosted_rooms
     FOR EACH ROW EXECUTE FUNCTION astra_capture_room_analytics();
 
@@ -1032,7 +963,6 @@ CREATE TABLE live_topics (
     revision NUMERIC(20, 0) NOT NULL DEFAULT 1 CHECK (revision BETWEEN 0 AND 18446744073709551615)
 );
 
--- +goose StatementBegin
 CREATE FUNCTION astra_notify_live_topic() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog AS $$
 BEGIN
@@ -1045,7 +975,6 @@ BEGIN
     RETURN NULL;
 END;
 $$;
--- +goose StatementEnd
 
 -- PostgreSQL delivers the signal only after the publishing transaction commits.
 CREATE TRIGGER astra_live_topic_wake AFTER INSERT OR UPDATE ON live_topics
@@ -1433,30 +1362,6 @@ CREATE INDEX config_reset ON config_releases (config_key, is_reset, id);
 CREATE INDEX config_notice_due ON config_releases (notice_pending, effective_at, id);
 CREATE INDEX config_segments ON config_releases (segment_id) WHERE segment_id IS NOT NULL;
 
-CREATE TABLE audit_log (
-    id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY CHECK (id >= 0),
-    actor_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(actor_id) = char_length(actor_id)),
-    action VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(action) = char_length(action)),
-    target VARCHAR(160) COLLATE "C" NOT NULL CHECK (octet_length(target) = char_length(target)),
-    outcome VARCHAR(16) COLLATE "C" NOT NULL DEFAULT 'pending' CHECK (octet_length(outcome) = char_length(outcome)),
-    details JSONB NOT NULL,
-    created_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
-    completed_at TIMESTAMPTZ(6) NULL,
-    CHECK (outcome IN ('pending', 'success', 'failed'))
-);
-CREATE INDEX audit_actor ON audit_log (actor_id, id);
-CREATE INDEX audit_action ON audit_log (action, id);
-CREATE INDEX audit_target ON audit_log (target, id);
-CREATE INDEX audit_time ON audit_log (created_at, id);
-
-CREATE TABLE operator_mutation_receipts (
-    actor_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES accounts(id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED,
-    request_key VARCHAR(96) COLLATE "C" NOT NULL,
-    payload_hash BYTEA NOT NULL CHECK (octet_length(payload_hash) = 32),
-    response_data JSONB,
-    PRIMARY KEY (actor_id, request_key)
-);
-
 CREATE TABLE room_control_operations (
     operation_id VARCHAR(64) COLLATE "C" PRIMARY KEY,
     actor_id VARCHAR(64) COLLATE "C" NOT NULL,
@@ -1490,70 +1395,6 @@ CREATE TABLE account_notes (
 );
 CREATE INDEX account_notes_timeline ON account_notes (account_id, id);
 
-CREATE TABLE scoreboards (
-    id VARCHAR(26) COLLATE "C" PRIMARY KEY CHECK (octet_length(id) = char_length(id)),
-    board_key VARCHAR(64) COLLATE "C" NOT NULL UNIQUE CHECK (octet_length(board_key) = char_length(board_key)),
-    name VARCHAR(32) NOT NULL,
-    sort_order VARCHAR(16) COLLATE "C" NOT NULL CHECK (sort_order IN ('ascending', 'descending')),
-    score_rule VARCHAR(16) COLLATE "C" NOT NULL CHECK (score_rule IN ('replace', 'best', 'increment', 'decrement')),
-    reset_seconds BIGINT NOT NULL DEFAULT 0 CHECK (reset_seconds BETWEEN 0 AND 4294967295),
-    reset_offset_seconds BIGINT NOT NULL DEFAULT 0 CHECK (reset_offset_seconds BETWEEN 0 AND 4294967295),
-    reset_cron VARCHAR(128) COLLATE "C" NOT NULL DEFAULT '' CHECK (octet_length(reset_cron) = char_length(reset_cron)),
-    max_submissions BIGINT NOT NULL DEFAULT 0 CHECK (max_submissions BETWEEN 0 AND 4294967295),
-    created_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
-    CHECK ((reset_seconds = 0 AND reset_offset_seconds = 0) OR (reset_cron = '' AND reset_offset_seconds < reset_seconds))
-);
-
-CREATE TABLE scoreboard_entries (
-    board_id VARCHAR(26) COLLATE "C" NOT NULL CHECK (octet_length(board_id) = char_length(board_id)),
-    window_id NUMERIC(20, 0) NOT NULL CHECK (window_id BETWEEN 0 AND 18446744073709551615),
-    character_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(character_id) = char_length(character_id)),
-    score BIGINT NOT NULL,
-    secondary_score BIGINT NOT NULL,
-    submissions BIGINT NOT NULL CHECK (submissions BETWEEN 0 AND 4294967295),
-    active BOOLEAN NOT NULL DEFAULT TRUE,
-    revision BIGINT NOT NULL DEFAULT 1 CHECK (revision > 0),
-    historical_score BIGINT CHECK (historical_score BETWEEN -9007199254740991 AND 9007199254740991),
-    historical_secondary_score BIGINT CHECK (historical_secondary_score BETWEEN -9007199254740991 AND 9007199254740991),
-    historical_hidden BOOLEAN NOT NULL DEFAULT FALSE,
-    historical_revision BIGINT CHECK (historical_revision > revision),
-    published_score BIGINT GENERATED ALWAYS AS (COALESCE(historical_score, score)) STORED,
-    published_secondary_score BIGINT GENERATED ALWAYS AS (COALESCE(historical_secondary_score, secondary_score)) STORED,
-    published_active BOOLEAN GENERATED ALWAYS AS (active AND NOT historical_hidden) STORED,
-    PRIMARY KEY (board_id, window_id, character_id),
-    FOREIGN KEY (board_id) REFERENCES scoreboards(id) ON DELETE CASCADE,
-    FOREIGN KEY (character_id) REFERENCES characters(id) ON DELETE CASCADE,
-    CHECK (score BETWEEN -9007199254740991 AND 9007199254740991),
-    CHECK (secondary_score BETWEEN -9007199254740991 AND 9007199254740991),
-    CHECK ((historical_score IS NULL) = (historical_secondary_score IS NULL)),
-    CHECK ((historical_revision IS NOT NULL) = (historical_score IS NOT NULL OR historical_hidden))
-);
-CREATE INDEX scoreboards_high ON scoreboard_entries (board_id, window_id, published_score DESC, published_secondary_score DESC, character_id) WHERE published_active;
-CREATE INDEX scoreboards_low ON scoreboard_entries (board_id, window_id, published_score, published_secondary_score, character_id) WHERE published_active;
-CREATE INDEX scoreboard_settlement_high ON scoreboard_entries (board_id, window_id, score DESC, secondary_score DESC, character_id) WHERE active;
-CREATE INDEX scoreboard_settlement_low ON scoreboard_entries (board_id, window_id, score, secondary_score, character_id) WHERE active;
-CREATE INDEX scoreboard_entries_character_id_fk_idx ON scoreboard_entries (character_id);
-
-CREATE TABLE scoreboard_requests (
-    board_id VARCHAR(26) COLLATE "C" NOT NULL CHECK (octet_length(board_id) = char_length(board_id)),
-    request_key VARCHAR(96) COLLATE "C" NOT NULL CHECK (octet_length(request_key) = char_length(request_key)),
-    payload_hash BYTEA NOT NULL CHECK (octet_length(payload_hash) = 32),
-    response_data JSONB NULL,
-    PRIMARY KEY (board_id, request_key),
-    FOREIGN KEY (board_id) REFERENCES scoreboards(id) ON DELETE CASCADE
-);
-
-CREATE TABLE scoreboard_reset_listeners (
-    board_id VARCHAR(26) COLLATE "C" NOT NULL CHECK (octet_length(board_id) = char_length(board_id)),
-    listener_key VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(listener_key) = char_length(listener_key)),
-    next_window_id NUMERIC(20, 0) NOT NULL CHECK (next_window_id BETWEEN 0 AND 18446744073709551615),
-    next_at TIMESTAMPTZ(6) NOT NULL,
-    PRIMARY KEY (board_id, listener_key),
-    FOREIGN KEY (board_id) REFERENCES scoreboards(id) ON DELETE CASCADE,
-    CHECK (next_window_id > 0)
-);
-CREATE INDEX scoreboard_resets_due ON scoreboard_reset_listeners (listener_key, next_at, board_id);
-
 CREATE TABLE presence_follows (
     session_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(session_id) = char_length(session_id)),
     watcher_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(watcher_id) = char_length(watcher_id)),
@@ -1576,7 +1417,6 @@ CREATE TABLE presence_statuses (
 
 -- Presence uses a shared wakeup without updating a shared revision row on
 -- ordinary heartbeats. Authoritative snapshots still handle time-only expiry.
--- +goose StatementBegin
 CREATE FUNCTION astra_notify_presence() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog AS $$
 BEGIN
@@ -1611,7 +1451,6 @@ BEGIN
     RETURN NULL;
 END;
 $$;
--- +goose StatementEnd
 
 CREATE TRIGGER astra_presence_wake AFTER INSERT OR UPDATE OR DELETE ON account_presence
     FOR EACH ROW EXECUTE FUNCTION astra_notify_presence();

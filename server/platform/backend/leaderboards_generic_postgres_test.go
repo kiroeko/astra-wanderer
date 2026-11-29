@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -85,14 +86,14 @@ func TestPostgresPublicRankLookupAcrossHosts(t *testing.T) {
 		}
 		want := make([]scoreboards.Entry, 0, 2)
 		for _, row := range full.Entries {
-			if row.Character == players[3] || row.Character == players[2] {
+			if row.ParticipantID == players[3] || row.ParticipantID == players[2] {
 				row.Revision = 0
 				want = append(want, row)
 			}
 		}
 		var found scoreboards.Page
 		path := "/v1/scoreboards/" + board.Key + "/lookup?window=0"
-		roomTestRequest(t, ctx, hosts[1], http.MethodPost, path, viewer.AccessToken, input, http.StatusOK, &found)
+		roomTestRequest(t, ctx, hosts[1], http.MethodPost, path, viewer.AccessToken, strings.Replace(input, "character_ids", "participant_ids", 1), http.StatusOK, &found)
 		if found.Board.ID != board.ID || found.Window.ID != full.Window.ID || !slices.Equal(found.Entries, want) || found.Next != "" {
 			t.Fatalf("unexpected batch score lookup: %+v, wanted %+v", found, want)
 		}
@@ -161,7 +162,7 @@ func TestPostgresScoreboardPagingTiesAndAuthorityDeletion(t *testing.T) {
 					t.Fatal(err)
 				}
 				for _, row := range page.Entries {
-					actual = append(actual, row.Character)
+					actual = append(actual, row.ParticipantID)
 					if row.Rank != uint64(len(actual)) {
 						t.Fatalf("wrong absolute rank: %+v", row)
 					}
@@ -181,7 +182,7 @@ func TestPostgresScoreboardPagingTiesAndAuthorityDeletion(t *testing.T) {
 				}
 				first := max(0, min(position-1, len(wanted)-3))
 				for i, row := range window.Entries {
-					if row.Character != wanted[first+i] || row.Rank != uint64(first+i+1) {
+					if row.ParticipantID != wanted[first+i] || row.Rank != uint64(first+i+1) {
 						t.Fatalf("wrong window at %d: %+v", position, window.Entries)
 					}
 				}
@@ -192,7 +193,7 @@ func TestPostgresScoreboardPagingTiesAndAuthorityDeletion(t *testing.T) {
 				t.Fatalf("remove score: %v, %v", removed, err)
 			}
 			page, err := store.Scoreboards.Entries(ctx, board.Key, nil, "", 10)
-			if err != nil || len(page.Entries) != 4 || page.Entries[0].Character != wanted[1] || page.Entries[0].Rank != 1 {
+			if err != nil || len(page.Entries) != 4 || page.Entries[0].ParticipantID != wanted[1] || page.Entries[0].Rank != 1 {
 				t.Fatalf("deletion did not rerank the survivors: %+v, %v", page, err)
 			}
 			if _, err := store.Scoreboards.Submit(ctx, board.ID, wanted[0], "resubmit", 42, 18); err != nil {
@@ -247,7 +248,7 @@ func checkPostgresScoreboardHTTP(t *testing.T, store *Store, email, password str
 	send(http.MethodPost, path, session.AccessToken, http.StatusMethodNotAllowed)
 	var result scoreboards.Page
 	if err := json.Unmarshal(send(http.MethodGet, path+"/around/"+first+"?limit=1", session.AccessToken, http.StatusOK), &result); err != nil ||
-		result.Board.ID != board.ID || len(result.Entries) != 1 || result.Entries[0].Character != first || result.Entries[0].Rank != 1 {
+		result.Board.ID != board.ID || len(result.Entries) != 1 || result.Entries[0].ParticipantID != first || result.Entries[0].Rank != 1 {
 		t.Fatalf("invalid scoreboard HTTP response: %+v, %v", result, err)
 	}
 	var directory scoreboards.Directory

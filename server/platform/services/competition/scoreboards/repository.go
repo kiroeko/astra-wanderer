@@ -58,9 +58,10 @@ func inTx[T any](ctx context.Context, repository Repository, work func(*sql.Tx) 
 	return result, nil
 }
 
-func lockCharacter(ctx context.Context, tx *sql.Tx, character string) error {
+func lockParticipant(ctx context.Context, tx *sql.Tx, participant string) error {
 	var locked string
-	err := tx.QueryRowContext(ctx, `SELECT id FROM characters WHERE id = $1 FOR UPDATE`, character).Scan(&locked)
+	err := tx.QueryRowContext(ctx, `SELECT p.id FROM scoreboard_participants p JOIN accounts a ON a.id = p.account_id
+		WHERE p.id = $1 AND a.deletion_requested_at IS NULL FOR UPDATE OF p`, participant).Scan(&locked)
 	if isMissing(err) {
 		return ErrNotFound
 	}
@@ -100,12 +101,4 @@ func (s Repository) LookupDefinitions(ctx context.Context, ids []string) ([]Boar
 		boards = append(boards, board)
 	}
 	return boards, rows.Err()
-}
-
-// ClearCharacterReceiptsTx removes personal results from request receipts.
-// Rows referencing characters are retired through the character foreign key.
-func ClearCharacterReceiptsTx(ctx context.Context, tx *sql.Tx, characters []string) error {
-	_, err := tx.ExecContext(ctx, `UPDATE scoreboard_requests SET response_data = NULL
-        WHERE response_data->'submission'->>'character_id' = ANY($1::varchar[])`, characters)
-	return err
 }

@@ -2,9 +2,8 @@ package backend
 
 import (
 	"context"
-	"crypto/rand"
 	"database/sql"
-	"strings"
+	"errors"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
@@ -30,22 +29,11 @@ func validPassword(password string) bool { return credentials.ValidPassword(pass
 // CreateAccount creates an email-based account. The public registration route
 // always supplies Player for the role.
 func (s *Store) CreateAccount(ctx context.Context, email, displayName, password string, role Role) (Account, error) {
-	email, ok := identity.NormalizeEmail(email)
-	displayName = strings.TrimSpace(displayName)
-	if !ok || !validName(displayName) || !validPassword(password) {
+	account, err := identity.CreatePasswordAccount(ctx, s.db, s.passwords, email, displayName, password, role)
+	if errors.Is(err, identity.ErrInvalidAccount) {
 		return Account{}, ErrInvalid
 	}
-	switch role {
-	case Player, Moderator, Operator, Admin:
-	default:
-		return Account{}, ErrInvalid
-	}
-	record, err := s.passwords.Record(ctx, password)
-	if err != nil {
-		return Account{}, err
-	}
-	account := Account{ID: rand.Text(), Email: email, DisplayName: displayName, Role: role}
-	return account, DuplicateRecord(identity.InsertAccount(ctx, s.db, account, record, "", false))
+	return account, DuplicateRecord(err)
 }
 
 func (s *Store) Login(ctx context.Context, email, password string) (Session, error) {

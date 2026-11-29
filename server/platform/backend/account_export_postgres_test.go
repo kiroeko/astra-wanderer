@@ -78,7 +78,7 @@ func TestPostgresAccountExportOwnedData(t *testing.T) {
 	write(`INSERT INTO item_stacks (character_id, item_key, quantity) VALUES ($1, 'peer-medal', 1)`, peerHero.ID)
 	board := rand.Text()
 	write(`INSERT INTO scoreboards (id, board_key, name, sort_order, score_rule) VALUES ($1, $1, 'Export', 'descending', 'replace')`, board)
-	write(`INSERT INTO scoreboard_entries (board_id, window_id, character_id, score, secondary_score, submissions)
+	write(`INSERT INTO scoreboard_entries (board_id, window_id, participant_id, score, secondary_score, submissions)
 		VALUES ($1, 18446744073709551615, $2, 3, 2, 1), ($1, 1, $3, 983245, 0, 1)`, board, hero.ID, peerHero.ID)
 
 	first, second := owner.ID, peer.ID
