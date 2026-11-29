@@ -36,7 +36,7 @@ func TestPostgresMultiUpdateRollsBackAndReplays(t *testing.T) {
 	}
 	marker := StorageIndex{Name: "marker", Path: "marker", Kind: "string"}
 	collection := StorageCollection{Key: "multi-" + rand.Text(), Indexes: []StorageIndex{marker}}
-	if err := store.registerStorageIndexes(ctx, collection); err != nil {
+	if err := store.RegisterIndexes(ctx, collection); err != nil {
 		t.Fatal(err)
 	}
 	seed := func(key string) StorageObject {

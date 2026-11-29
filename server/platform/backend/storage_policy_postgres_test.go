@@ -57,6 +57,7 @@ func TestPostgresStorageObjectPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	prepareTestPersistence(t, api)
 	const marker = `{"tag":"one"}`
 	created, err := store.PutStorageObjects(ctx, []StorageWriteRequest{
 		{Collection: shared, Owner: owner.ID, Key: "a", Value: json.RawMessage(marker)},

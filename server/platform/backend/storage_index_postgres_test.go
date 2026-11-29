@@ -38,7 +38,7 @@ func TestPostgresStorageIndexBackfillAndUpdates(t *testing.T) {
 	name := StorageIndex{Name: "name", Path: "name", Kind: "string"}
 	definition := collection
 	definition.Indexes = []StorageIndex{index, name}
-	if err := store.registerStorageIndexes(ctx, definition); err != nil {
+	if err := store.RegisterIndexes(ctx, definition); err != nil {
 		t.Fatal(err)
 	}
 	write("array", "", `{"door":[{"angle":1.25}]}`)
@@ -76,7 +76,7 @@ func TestPostgresStorageIndexBackfillAndUpdates(t *testing.T) {
 		t.Fatal("removing a JSON field left stale index values")
 	}
 	definition.Indexes = []StorageIndex{{Name: "angle", Path: "other", Kind: "number"}}
-	if err := store.registerStorageIndexes(ctx, definition); !errors.Is(err, ErrConflict) {
+	if err := store.RegisterIndexes(ctx, definition); !errors.Is(err, ErrConflict) {
 		t.Fatalf("another host silently redefined a registered index: %v", err)
 	}
 }

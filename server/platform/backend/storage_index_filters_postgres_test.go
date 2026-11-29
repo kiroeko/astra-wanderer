@@ -238,11 +238,11 @@ func TestPostgresStorageIndexFiltersAcrossHosts(t *testing.T) {
 	equivalent.Indexes[0].Filter[1].Value = json.RawMessage("9007199254740993.0")
 	equivalent.Indexes[1].Filter = []StorageIndexFilter{}
 	slices.Reverse(equivalent.Indexes[0].Filter)
-	if err := writer.registerStorageIndexes(ctx, equivalent); err != nil {
+	if err := writer.RegisterIndexes(ctx, equivalent); err != nil {
 		t.Fatalf("equivalent conjunct order and decimal rejected: %v", err)
 	}
 	equivalent.Indexes[0].Filter[0].Path = "different"
-	if err := writer.registerStorageIndexes(ctx, equivalent); !errors.Is(err, ErrConflict) {
+	if err := writer.RegisterIndexes(ctx, equivalent); !errors.Is(err, ErrConflict) {
 		t.Fatalf("another host changed the committed filter: %v", err)
 	}
 	unsafe := base
@@ -252,7 +252,7 @@ func TestPostgresStorageIndexFiltersAcrossHosts(t *testing.T) {
 			{Path: "tag", Op: "eq", Value: json.RawMessage(`"\u0000"`)},
 		}},
 	}
-	if err := writer.registerStorageIndexes(ctx, unsafe); !errors.Is(err, ErrInvalid) {
+	if err := writer.RegisterIndexes(ctx, unsafe); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("JSONB-incompatible operand registered: %v", err)
 	}
 	var count int
@@ -387,7 +387,7 @@ func registerStorageFiltersWithWriter(t *testing.T, ctx context.Context, registr
 		t.Fatal(err)
 	}
 	result := make(chan error, 1)
-	go func() { result <- registrar.registerStorageIndexes(ctx, collection) }()
+	go func() { result <- registrar.RegisterIndexes(ctx, collection) }()
 	for {
 		var waiting bool
 		if err := registrar.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity

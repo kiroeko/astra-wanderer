@@ -53,6 +53,7 @@ func TestPostgresStorageBatchAuthorizationAndRollback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	prepareTestPersistence(t, api)
 
 	batch := func(token, operation, body string) *httptest.ResponseRecorder {
 		request := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/storage/batch/"+operation,

@@ -250,6 +250,7 @@ func disconnectTestHost(t *testing.T, ctx context.Context, store *Store, cluster
 	if err != nil {
 		t.Fatal(err)
 	}
+	prepareTestPersistence(t, api)
 	httpServer.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if intercept == nil || !intercept(w, r) {
 			api.ServeHTTP(w, r)

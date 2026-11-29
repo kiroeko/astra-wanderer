@@ -40,7 +40,7 @@ React 运营台是独立的 `admin/` 项目，通过 Go 提供的管理 HTTP API
 
 ## PostgreSQL 测试
 
-在仓库根目录运行下列命令。脚本通过 Docker 启动独立的 PostgreSQL 17 测试库，使用动态回环端口，结束时清理测试实例。Docker 已直接加入 PATH 时可以省去 `--wsl-distro Ubuntu-24.04`。
+在仓库根目录运行下列命令。脚本通过 Docker 启动临时 PostgreSQL 17 实例，使用动态回环端口，结束时清理测试实例。Astra 和平台共用一个测试库。示例模块在同一实例的独立空库中运行，关闭 Go workspace，单独执行竞速最小安装和纯 Go 房间回归。传给 `--` 的 Go 参数应用于 Astra 和平台，示例仍执行整套回归。Docker 已直接加入 PATH 时可以省去 `--wsl-distro Ubuntu-24.04`。[独立装配验收](MODULES.md#验收)
 
 ```powershell
 python -u ./server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04

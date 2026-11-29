@@ -33,6 +33,7 @@ func TestPostgresOperatorStorageImportAcrossHosts(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		prepareTestPersistence(t, host)
 		hosts[i] = host
 	}
 	put := func(s *Store, c StorageCollection, owner, key, revision, value string) StorageObject {

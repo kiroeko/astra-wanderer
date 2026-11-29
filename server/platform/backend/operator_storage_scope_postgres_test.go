@@ -30,6 +30,7 @@ func TestPostgresOperatorStorageScopedAccessAcrossHosts(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		prepareTestPersistence(t, api)
 		host := httptest.NewServer(api)
 		t.Cleanup(host.Close)
 		return host

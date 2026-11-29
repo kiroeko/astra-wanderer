@@ -14,6 +14,16 @@
 
 竞速服在空库创建 13 张表，含组件安装记录。Astra 的完整 v1 安装复用上述建表定义，并安装它所需的其他表。通用分数榜以参赛者为外键，竞速服登记账号 ID，Astra 登记角色 ID。各入口可继续参与同一个 PostgreSQL 事务。[组件安装器](../../server/platform/schema/install.go) · [榜单身份与事务](LEADERBOARDS.md#独立装配)
 
+## 复用验收范围
+
+| 范围 | 已验证的装配 |
+| --- | --- |
+| 独立安装 | 竞速服从空 PostgreSQL 安装账号会话、运营权限与审计、通用分数榜，并通过真实 HTTP 运行。 |
+| 独立挂载 | 配置、存储、收件箱、社交、持久匹配、资产、赛事和支付等使用 Astra 的完整 v1 表结构，进程按需挂载路由和启动任务。 |
+| 复用房间引擎 | `duel` 复用席位 HTTP 和同步引擎，使用独立的纯 Go 对战规则、测试席位实现和内存传输。生产 `Rooms`、跨宿主放置和持久匹配的部署回归在完整 Astra 上执行。 |
+
+为另一款游戏提供生产安装时，按它选定的能力补齐建表依赖和端到端部署验收。[各能力的接线与依赖](ASSEMBLY.md)
+
 ## 运行竞速示例
 
 准备 Go 和一个空 PostgreSQL 数据库。保存以下内容到 `server/configs/timetrial.local.json`，并填入本机数据库连接和所选运营账号。该文件由 Git 忽略。
@@ -60,6 +70,12 @@ Invoke-RestMethod "$api/v1/scoreboards/sprint" -Headers @{ Authorization = "Bear
 
 ## 验收
 
-- **空库和真实 HTTP。** 将 `ASTRA_EXAMPLE_TEST_POSTGRES_DSN` 指向一个单独的空测试库，再运行 `go -C server/examples test ./cmd/timetrial -count=1`。用例检查实际安装的表、重复初始化、注册登录、受信记分、查询、运营修正和回执重试，并验证删账号后的级联及请求键保留。测试会在该库留存数据。[空库用例](../../server/examples/cmd/timetrial/postgres_test.go)
+在仓库根目录运行以下命令可以一起验证 Astra、平台与独立示例。原生库用于实际宿主的 `combined`、`matchmaker` 和 `room` 启停。脚本为示例另建空库，并通过 `ASTRA_EXAMPLE_TEST_POSTGRES_DSN` 传入连接。[联合验收脚本](../../server/scripts/test_postgresql.py) · [节点角色回归](../../server/cmd/astra/assembly_roles_postgres_test.go)
+
+```powershell
+python -B -u server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04 --native server/out/bridge/Release/astra_native.dll
+```
+
+- **空库和真实 HTTP。** 也可将 `ASTRA_EXAMPLE_TEST_POSTGRES_DSN` 指向一个单独的空测试库，再运行 `go -C server/examples test ./cmd/timetrial -count=1`。用例检查实际安装的表、重复初始化、注册登录、受信记分、查询、运营修正和回执重试，并验证删账号后的级联及请求键保留。测试会在该库留存数据。[空库用例](../../server/examples/cmd/timetrial/postgres_test.go)
 - **跨域事务。** 完整平台的 PostgreSQL 用例验证成绩和发奖可以共享事务，写入失败会一起回滚。[事务用例](../../server/platform/backend/scoreboard_standalone_postgres_test.go)
-- **纯 Go 房间。** 运行 `go -C server/examples test ./duel -count=1`。示例使用完整版共用的席位 HTTP 入口，插入自己的世界工厂、验票策略和内存传输。验收登录身份、冒名拒绝、双人领票入房、攻击、重复输入去重、倒地状态和未挂载的路由。[对战用例](../../server/examples/duel/duel_test.go)
+- **纯 Go 房间。** 运行 `go -C server/examples test ./duel -count=1`。示例使用完整版共用的席位 HTTP 入口，接入自己的世界工厂、验票策略和内存传输。验收请求身份、冒名拒绝、双人领票入房、攻击、重复输入去重、倒地状态和未挂载的路由。[对战用例](../../server/examples/duel/duel_test.go)

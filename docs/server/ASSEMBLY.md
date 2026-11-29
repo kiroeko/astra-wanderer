@@ -41,6 +41,10 @@
 
 独立的 PostgreSQL 能力回归使用完整 v1 结构来组合路由和任务。正式支持的最小建表组合是账号、运营权限与审计、通用分数榜。Astra 的完整接线同时提供角色模板、账号数据导入导出、操作目录、运营组合页面、房间控制恢复、集群转发与实时订阅。[最小建表组合](MODULES.md)
 
+## 启动时登记
+
+`backend.NewAPI` 校验声明和依赖并装配路由。Astra 在挂载玩法路由后、开始提供 HTTP 服务前调用 `PreparePersistence`。存储索引定义、回填和渠道商户归属在同一个 PostgreSQL 事务内登记。发现已有声明冲突时，整批回滚并退出启动流程。同一份声明可在多个宿主上重复登记。[启动接线](../../server/cmd/astra/main.go) · [事务回归](../../server/platform/backend/startup_persistence_postgres_test.go)
+
 ## 节点角色
 
 | Astra 节点 | 进程内实时房与 UDP | 本地匹配调度 | 共同生命周期 |

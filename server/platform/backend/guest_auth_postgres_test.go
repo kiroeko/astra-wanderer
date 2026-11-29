@@ -215,6 +215,7 @@ func guestTestHost(t *testing.T, store *Store, configure func(*APIOptions)) *htt
 	if err != nil {
 		t.Fatal(err)
 	}
+	prepareTestPersistence(t, api)
 	host := httptest.NewServer(api)
 	t.Cleanup(host.Close)
 	return host

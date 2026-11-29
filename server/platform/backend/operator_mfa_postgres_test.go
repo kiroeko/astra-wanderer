@@ -50,6 +50,7 @@ func operatorTestHost(t *testing.T, db *Store, mfa *OperatorMFA, platforms ...Pl
 	if err != nil {
 		t.Fatal(err)
 	}
+	prepareTestPersistence(t, api)
 	server := httptest.NewServer(api)
 	t.Cleanup(server.Close)
 	return server

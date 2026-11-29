@@ -212,21 +212,9 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 		return nil, err
 	}
 	api.collections = collections
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
-	for _, collection := range options.Collections {
-		if err := store.registerStorageIndexes(ctx, collections[collection.Key]); err != nil {
-			return nil, err
-		}
-	}
 	if err := api.registerPlatforms(options.Platforms); err != nil {
 		return nil, err
 	}
-	if err := api.bindPlatformCommerceScopes(); err != nil {
-		return nil, err
-	}
-	rooms.store = store
-	rooms.events = options.Events
 	if err := api.registerPasswordSessions(); err != nil {
 		return nil, err
 	}
@@ -316,6 +304,8 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 	if api.applicationMetrics != nil {
 		api.applicationMetrics.seal()
 	}
+	rooms.store = store
+	rooms.events = options.Events
 	return api, nil
 }
 

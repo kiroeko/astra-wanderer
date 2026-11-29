@@ -48,7 +48,7 @@ func TestPostgresAccountImportRestoresOwnedStateAndLedger(t *testing.T) {
 		Indexes: []StorageIndex{{Name: "tag", Kind: "string", Path: "tag"}},
 	}
 	collections := map[string]StorageCollection{collection.Key: collection}
-	if err := store.registerStorageIndexes(ctx, collection); err != nil {
+	if err := store.RegisterIndexes(ctx, collection); err != nil {
 		t.Fatal(err)
 	}
 	saveObject := func(owner, key string) StorageObject {

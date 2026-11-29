@@ -32,6 +32,7 @@ func TestPostgresStorageCompoundQueryAcrossHosts(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		prepareTestPersistence(t, api)
 		h := httptest.NewServer(api)
 		t.Cleanup(h.Close)
 		return h

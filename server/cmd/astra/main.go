@@ -367,6 +367,12 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 	gameService.Passages = rooms
 	gameService.BindSettlementSignal(rooms.SignalPersonalResult)
 	gameService.RegisterRoutes(api)
+	prepare, finishPrepare := context.WithTimeout(stop, time.Minute)
+	err = api.PreparePersistence(prepare)
+	finishPrepare()
+	if err != nil {
+		return fmt.Errorf("prepare service persistence: %w", err)
+	}
 	server.Handler = api
 	server.ConnState = api.ObserveHTTPConnection
 	finishStartup()

@@ -92,6 +92,7 @@ func accountSecurityTestHost(t *testing.T, ctx context.Context, store *Store, cl
 	if err != nil {
 		t.Fatal(err)
 	}
+	prepareTestPersistence(t, api)
 	server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if dropCleanup != nil && dropCleanup.Load() && strings.HasSuffix(r.URL.Path, roomAccessCleanupSuffix) {
 			http.Error(w, "test transport unavailable", http.StatusServiceUnavailable)

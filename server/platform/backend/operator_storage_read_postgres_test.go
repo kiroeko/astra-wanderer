@@ -31,6 +31,7 @@ func TestPostgresOperatorStorageReadsAcrossHosts(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		prepareTestPersistence(t, api)
 		server := httptest.NewServer(api)
 		t.Cleanup(server.Close)
 		return server
@@ -57,7 +58,7 @@ func TestPostgresOperatorStorageReadsAcrossHosts(t *testing.T) {
 	indexes := []StorageIndex{{Name: "level", Path: "stats.level", Kind: "number"}, {Name: "tag", Path: "tag", Kind: "string"}}
 	registered := private
 	registered.Indexes = indexes
-	if err := second.registerStorageIndexes(ctx, registered); err != nil {
+	if err := second.RegisterIndexes(ctx, registered); err != nil {
 		t.Fatal(err)
 	}
 	request := func(host *httptest.Server, session Session, method, path, body string, code int, output any) {

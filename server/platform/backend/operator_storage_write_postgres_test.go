@@ -198,6 +198,7 @@ func operatorStorageWriteTestHost(t *testing.T, store *Store, collection Storage
 	if err != nil {
 		t.Fatal(err)
 	}
+	prepareTestPersistence(t, host)
 	return host
 }
 

@@ -49,6 +49,10 @@ class PostgreSQLFixture:
                            capture_output=True, text=True)
         return datetime.fromisoformat(result.stdout.strip())
 
+    def create_empty_database(self, name: str) -> str:
+        subprocess.run(self.command("createdb", "--template", "template0", name), check=True, timeout=15)
+        return urlsplit(self.dsn)._replace(path=f"/{name}").geturl()
+
 
 def docker_command(distro: str | None) -> list[str]:
     if distro:
@@ -157,7 +161,7 @@ def main() -> int:
     parser.add_argument("--host-failover", action="store_true", help="kill a clustered host and confirm its players rejoin on a survivor")
     parser.add_argument("--match-roles", action="store_true", help="exercise room-worker capacity recovery and replacement HTTP-only matchmakers")
     parser.add_argument("--traefik", type=Path, help="portable Windows Traefik executable for public HTTP/SSE and GNS failover")
-    parser.add_argument("go_args", nargs=argparse.REMAINDER, help="Go packages and flags after --")
+    parser.add_argument("go_args", nargs=argparse.REMAINDER, help="Astra and platform Go packages and flags after --")
     args = parser.parse_args()
     if args.release_pair and (os.name != "nt" or len(args.release_pair) != 2):
         parser.error("--release-pair requires two sets of Windows artifacts")
@@ -191,6 +195,7 @@ def run_tests(database: PostgreSQLFixture, directory: Path, args, packages: list
                 "smtp": {"enabled": False}, "steam": {"enabled": False},
                 "modes": {"farm": {"ticks_per_second": 30}}}
     env = dict(os.environ, ASTRA_TEST_POSTGRES_DSN=database.dsn)
+    env.pop("ASTRA_EXAMPLE_TEST_POSTGRES_DSN", None)
     env.pop("ASTRA_TEST_REDIS_URL", None)
     if redis is not None:
         settings["redis"] = {"url": redis.url}
@@ -218,9 +223,20 @@ def run_tests(database: PostgreSQLFixture, directory: Path, args, packages: list
 
     # Packages share the same real database and local hosts. Isolate their
     # scheduling while allowing controlled intra-test concurrency.
+    print("Running Astra and platform against the PostgreSQL fixture.", flush=True)
     result = subprocess.run(["go", "test", "-p=1", "-count=1", *packages], cwd=SERVER, env=env).returncode
     if result != 0:
         return result
+
+    example_dsn = database.create_empty_database("astra_examples_test")
+    example_env = dict(os.environ, GOWORK="off", ASTRA_EXAMPLE_TEST_POSTGRES_DSN=example_dsn)
+    example_env.pop("ASTRA_TEST_POSTGRES_DSN", None)
+    print("Running standalone examples against a separate empty PostgreSQL database.", flush=True)
+    result = subprocess.run(["go", "test", "-p=1", "-count=1", "-v", "./..."],
+                            cwd=SERVER / "examples", env=example_env).returncode
+    if result != 0:
+        return result
+
     if cluster or args.expedition_soak or args.drop_journal or args.host_failover:
         import postgres_scenarios as scenarios
         if cluster:

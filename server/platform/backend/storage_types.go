@@ -1,10 +1,6 @@
 package backend
 
-import (
-	"context"
-
-	"github.com/kiroeko/astra-wanderer/server/platform/services/storage"
-)
+import "github.com/kiroeko/astra-wanderer/server/platform/services/storage"
 
 type StorageCollection = storage.StorageCollection
 type StorageObject = storage.StorageObject
@@ -45,7 +41,3 @@ func ValidateStorageIndexes(indexes []StorageIndex) error {
 }
 
 func validObjectRevision(value string) bool { return storage.ValidRevision(value) }
-
-func (s *Store) registerStorageIndexes(ctx context.Context, collection StorageCollection) error {
-	return s.Repository.RegisterIndexes(ctx, collection)
-}

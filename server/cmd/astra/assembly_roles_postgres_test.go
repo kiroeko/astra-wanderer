@@ -42,12 +42,16 @@ func TestPostgresCompleteAssemblyByNodeRole(t *testing.T) {
 			defer cancel()
 			root := t.TempDir()
 			node := "assembly-" + rand.Text()
+			index := "assembly_rank_" + string(role)
 			config, err := json.Marshal(map[string]any{
 				"format_version": 1, "database": map[string]string{"dsn": dsn},
 				"host": map[string]any{
 					"http": "127.0.0.1:0", "udp": "127.0.0.1:0", "node": node,
 					"role": role, "cluster": true, "cluster_key": clusterKey, "dll": dll,
 					"drain": "0s", "effect_journal_directory": filepath.Join(root, "effects"),
+				},
+				"storage_indexes": map[string][]backend.StorageIndex{
+					"profile": {{Name: index, Path: "rank", Kind: "number"}},
 				},
 			})
 			if err != nil {
@@ -86,6 +90,11 @@ func TestPostgresCompleteAssemblyByNodeRole(t *testing.T) {
 			}
 			if (host.UDP != "") != role.AllowsRooms() {
 				t.Fatalf("%s advertised UDP address %q", role, host.UDP)
+			}
+			var indexExists bool
+			if err := db.DB().QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM storage_index_definitions
+				WHERE collection_key = 'profile' AND index_name = $1 AND value_kind = 'number')`, index).Scan(&indexExists); err != nil || !indexExists {
+				t.Fatalf("%s did not prepare the profile index before serving: %v", role, err)
 			}
 			var leasedRole directory.NodeRole
 			var endpoint string

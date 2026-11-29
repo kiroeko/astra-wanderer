@@ -176,44 +176,50 @@ func storageIndexDefinitionError(err error) error {
 }
 
 func (s Repository) RegisterIndexes(ctx context.Context, collection StorageCollection) error {
+	_, err := postgres.InTx(ctx, s.db, func(tx *sql.Tx) (struct{}, error) {
+		return struct{}{}, RegisterIndexesTx(ctx, tx, collection)
+	})
+	return err
+}
+
+// RegisterIndexesTx installs and backfills a collection's indexes in the
+// caller's transaction.
+func RegisterIndexesTx(ctx context.Context, tx *sql.Tx, collection StorageCollection) error {
 	if err := ValidateStorageIndexes(collection.Indexes); err != nil {
 		return err
 	}
-	_, err := postgres.InTx(ctx, s.db, func(tx *sql.Tx) (struct{}, error) {
-		if err := LockScopeTx(ctx, tx, collection.Key, true); err != nil {
-			return struct{}{}, err
+	if err := LockScopeTx(ctx, tx, collection.Key, true); err != nil {
+		return err
+	}
+	for _, index := range collection.Indexes {
+		path := `$."` + strings.ReplaceAll(index.Path, ".", `"."`) + `"`
+		filter, err := canonicalStorageIndexFilters(index.Filter)
+		if err != nil {
+			return err
 		}
-		for _, index := range collection.Indexes {
-			path := `$."` + strings.ReplaceAll(index.Path, ".", `"."`) + `"`
-			filter, err := canonicalStorageIndexFilters(index.Filter)
-			if err != nil {
-				return struct{}{}, err
+		var existingPath, kind string
+		var sameFilter bool
+		err = tx.QueryRowContext(ctx, `SELECT json_path, value_kind, object_filter = $3::jsonb FROM storage_index_definitions
+			WHERE collection_key = $1 AND index_name = $2`, collection.Key, index.Name, filter).Scan(&existingPath, &kind, &sameFilter)
+		if err == nil {
+			if existingPath != path || kind != index.Kind || !sameFilter {
+				return fmt.Errorf("%w: %s.%s differs from its committed index definition", ErrConflict, collection.Key, index.Name)
 			}
-			var existingPath, kind string
-			var sameFilter bool
-			err = tx.QueryRowContext(ctx, `SELECT json_path, value_kind, object_filter = $3::jsonb FROM storage_index_definitions
-				WHERE collection_key = $1 AND index_name = $2`, collection.Key, index.Name, filter).Scan(&existingPath, &kind, &sameFilter)
-			if err == nil {
-				if existingPath != path || kind != index.Kind || !sameFilter {
-					return struct{}{}, fmt.Errorf("%w: %s.%s differs from its committed index definition", ErrConflict, collection.Key, index.Name)
-				}
-				continue
-			}
-			if !postgres.IsMissing(err) {
-				return struct{}{}, storageIndexDefinitionError(err)
-			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO storage_index_definitions
-				(collection_key, index_name, json_path, value_kind, object_filter) VALUES ($1, $2, $3, $4, $5::jsonb)`,
-				collection.Key, index.Name, path, index.Kind, filter); err != nil {
-				return struct{}{}, storageIndexDefinitionError(err)
-			}
-			if err := projectStorageIndex(ctx, tx, "d.collection_key = $1 AND d.index_name = $2", collection.Key, index.Name); err != nil {
-				return struct{}{}, err
-			}
+			continue
 		}
-		return struct{}{}, nil
-	})
-	return err
+		if !postgres.IsMissing(err) {
+			return storageIndexDefinitionError(err)
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO storage_index_definitions
+			(collection_key, index_name, json_path, value_kind, object_filter) VALUES ($1, $2, $3, $4, $5::jsonb)`,
+			collection.Key, index.Name, path, index.Kind, filter); err != nil {
+			return storageIndexDefinitionError(err)
+		}
+		if err := projectStorageIndex(ctx, tx, "d.collection_key = $1 AND d.index_name = $2", collection.Key, index.Name); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // An index registration locks a collection exclusively during its backfill.

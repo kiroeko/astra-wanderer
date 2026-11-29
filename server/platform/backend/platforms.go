@@ -4,10 +4,8 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
-	"errors"
 	"maps"
 	"net/http"
-	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/credentials"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/gameaccess"
@@ -86,37 +84,6 @@ func (a *API) registerPlatforms(configs []PlatformConfig) error {
 	}
 	a.platforms = platforms
 	return nil
-}
-
-func (a *API) bindPlatformCommerceScopes() error {
-	for _, config := range a.platforms {
-		if config.PurchaseVerifier == nil && config.OrderVerifier == nil &&
-			config.AgreementProvider == nil && config.Report.Provider == nil {
-			continue
-		}
-		scope := config.CommerceScope
-		if scope == "" {
-			scope = config.Key
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-		err := a.store.bindPlatformCommerceScope(ctx, config.Key, scope)
-		cancel()
-		if err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (s *Store) bindPlatformCommerceScope(ctx context.Context, provider, scope string) error {
-	var owner string
-	err := s.db.QueryRowContext(ctx, `INSERT INTO platform_commerce_scopes(provider_key,commerce_scope)
-		VALUES($1,$2) ON CONFLICT (provider_key) DO UPDATE SET commerce_scope = EXCLUDED.commerce_scope
-		WHERE platform_commerce_scopes.commerce_scope = EXCLUDED.commerce_scope RETURNING commerce_scope`, provider, scope).Scan(&owner)
-	if IsMissing(err) {
-		return errors.New("platform merchant scope does not match this database")
-	}
-	return err
 }
 
 // ValidatePlatformProducts checks currency, amount and the in-game reward for each purchase.

@@ -3,6 +3,7 @@ package backend
 import (
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -43,7 +44,9 @@ func TestPostgresPlatformReportRetainsCorrectionsAndRecoversAcrossHosts(t *testi
 		PurchaseVerifier: purchaseOnlyVerifier{owner: player.ID}, Subscriptions: map[string]PlatformSubscriptionPlan{"recurring": plan},
 		Report: PlatformReportConfig{Provider: report, StartAt: now.Add(-time.Hour)}}
 	first, second := operatorTestHost(t, store, nil, config), operatorTestHost(t, peer, nil, config)
-	if err := peer.bindPlatformCommerceScope(ctx, provider, "other_app"); err == nil {
+	if _, err := InTx(ctx, peer, func(tx *sql.Tx) (struct{}, error) {
+		return struct{}{}, bindPlatformCommerceScopeTx(ctx, tx, provider, "other_app")
+	}); err == nil {
 		t.Fatal("another app reused the commerce namespace")
 	}
 	purchase := VerifiedPurchase{Order: "order-1", ExternalAccountID: owner, Product: "pack", Currency: "USD", Amount: 99}
