@@ -145,6 +145,7 @@ def main() -> int:
     parser.add_argument("--client", action="store_true", help="build and run native C# client fixtures")
     parser.add_argument("--cluster", action="store_true", help="test the actual Windows host and C# SDK across processes")
     parser.add_argument("--godot", type=Path, help="run Godot scenes against the two-host fixture")
+    parser.add_argument("--release-client", type=Path, help="verify a standalone Windows release against matched and mixed deployments")
     parser.add_argument("--backup", action="store_true", help="verify backup and restore into a separate database")
     parser.add_argument("--certified", action="store_true", help="also verify the signed GNS handshake across two hosts")
     parser.add_argument("--tls-openssl", type=Path, help="OpenSSL executable for the optional HTTPS fixture")
@@ -235,6 +236,9 @@ def run_tests(database: PostgreSQLFixture, directory: Path, args, packages: list
     if args.backup:
         from postgres_fault_tests import check_backup_restore
         check_backup_restore(database, directory)
+    if args.release_client:
+        from postgres_release import check_release
+        check_release(directory, native, env, database, args.release_client.resolve(strict=True))
     return 0
 
 

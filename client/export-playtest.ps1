@@ -1,13 +1,14 @@
 param(
     [string]$Godot = 'C:/public/Godot_v472/Godot_v4.7.2-stable_mono_win64_console.exe',
     [string]$RuntimeDirectory,
+    [ValidatePattern('^[A-Za-z0-9_.-]{1,96}$')][string]$Release,
     [switch]$CleanOnly
 )
 
 $ErrorActionPreference = 'Stop'
 
-function Remove-OldPlaytests([string]$OutputDirectory, [string]$Keep) {
-    $versionPattern = 'AstraWanderer-Playtest-Win64-[0-9]{8}-[0-9]{9}'
+function Remove-OldPlaytests([string]$OutputDirectory, [string]$PackageKind, [string]$Keep) {
+    $versionPattern = "AstraWanderer-$PackageKind-Win64-[0-9]{8}-[0-9]{9}"
     $artifacts = Get-ChildItem -LiteralPath $OutputDirectory -Force | Where-Object {
         ($_.PSIsContainer -and $_.Name -match "^$versionPattern$") -or
         (!$_.PSIsContainer -and $_.Name -match "^$versionPattern(\.partial)?\.zip$")
@@ -48,6 +49,7 @@ function Remove-OldPlaytests([string]$OutputDirectory, [string]$Keep) {
 }
 
 $output = Join-Path $PSScriptRoot 'out'
+$packageKind = if ($Release) { 'Client' } else { 'Playtest' }
 if ($CleanOnly -and !(Test-Path -LiteralPath $output)) { return }
 $outputDirectory = [IO.Directory]::CreateDirectory($output)
 if ($outputDirectory.Attributes -band [IO.FileAttributes]::ReparsePoint) {
@@ -65,7 +67,7 @@ try {
 
 try {
     if ($CleanOnly) {
-        Remove-OldPlaytests $output
+        Remove-OldPlaytests $output $packageKind
         return
     }
 
@@ -105,7 +107,7 @@ try {
     & $godotPath --headless --path $gamePath --editor --import
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-    $packageName = "AstraWanderer-Playtest-Win64-$(Get-Date -Format 'yyyyMMdd-HHmmssfff')"
+    $packageName = "AstraWanderer-$packageKind-Win64-$(Get-Date -Format 'yyyyMMdd-HHmmssfff')"
     $package = Join-Path $output $packageName
     New-Item -ItemType Directory -Path $package | Out-Null
     $game = Join-Path $package 'AstraWanderer.exe'
@@ -115,24 +117,40 @@ try {
         throw 'Godot did not export the Windows game and its .NET assemblies.'
     }
 
-    Push-Location -LiteralPath $serverPath
-    try {
-        go build -o (Join-Path $package 'AstraArenaServer.exe') ./cmd/arena
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        go build -ldflags '-H windowsgui' -o (Join-Path $package 'AstraPlaytest.exe') ./cmd/playtest
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    } finally {
-        Pop-Location
+    if (!$Release) {
+        Push-Location -LiteralPath $serverPath
+        try {
+            go build -o (Join-Path $package 'AstraArenaServer.exe') ./cmd/arena
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            go build -ldflags '-H windowsgui' -o (Join-Path $package 'AstraPlaytest.exe') ./cmd/playtest
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        } finally {
+            Pop-Location
+        }
     }
 
     Copy-Item -LiteralPath $nativePath -Destination $package
     Get-ChildItem -LiteralPath $RuntimeDirectory -File -Filter '*.dll' | Copy-Item -Destination $package
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'playtest-readme.txt') -Destination (Join-Path $package '试玩说明.txt')
+    if ($Release) {
+        $files = [ordered]@{}
+        foreach ($member in Get-ChildItem -LiteralPath $package -File -Recurse | Sort-Object FullName -CaseSensitive) {
+            $relative = [IO.Path]::GetRelativePath($package, $member.FullName).Replace('\', '/')
+            $files[$relative] = (Get-FileHash -LiteralPath $member.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+        }
+        $manifest = [ordered]@{ format_version = 1; protocol_version = 1; release = $Release; files = $files }
+        $manifestPath = Join-Path $package 'astra-release.json'
+        [IO.File]::WriteAllText($manifestPath, ($manifest | ConvertTo-Json -Depth 4))
+        $consoleGame = Join-Path $package 'AstraWanderer.console.exe'
+        & $consoleGame --headless -- --verify-release
+        if ($LASTEXITCODE -ne 0) { throw 'The independently exported client did not pass release verification.' }
+    } else {
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'playtest-readme.txt') -Destination (Join-Path $package '试玩说明.txt')
+    }
     $archive = Join-Path $output "$packageName.zip"
     $pendingArchive = Join-Path $output "$packageName.partial.zip"
     Compress-Archive -LiteralPath $package -DestinationPath $pendingArchive -CompressionLevel Fastest
     Move-Item -LiteralPath $pendingArchive -Destination $archive
-    Remove-OldPlaytests $output $packageName
+    Remove-OldPlaytests $output $packageKind $packageName
     Write-Output $archive
 } finally {
     $outputLock.Dispose()

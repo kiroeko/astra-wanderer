@@ -60,7 +60,7 @@ func (a *API) forward(w http.ResponseWriter, r *http.Request, node roomdirectory
 	}
 	// Preserve the existing transport replay policy for forwarded mutations.
 	req.GetBody = nil
-	for _, header := range []string{"Authorization", "Content-Type", "Idempotency-Key"} {
+	for _, header := range []string{"Authorization", "Content-Type", "Idempotency-Key", clientReleaseHeader} {
 		if value := r.Header.Get(header); value != "" {
 			req.Header.Set(header, value)
 		}

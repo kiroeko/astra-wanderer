@@ -41,6 +41,7 @@ type HostStartupConfig struct {
 	RewardCommitTimeout   time.Duration
 	EffectJournalCapacity int
 	CPUProfiling          bool
+	Release               *VerifiedRelease
 }
 
 type hostHTTPConfig struct {
@@ -102,6 +103,7 @@ type hostConfigView struct {
 	Network                    *netcode.ServerLimits `json:"network,omitempty"`
 	Placement                  HostPlacementConfig   `json:"placement"`
 	Features                   hostFeatureConfig     `json:"features"`
+	Release                    *VerifiedRelease      `json:"release,omitempty"`
 	Modes                      []hostModeConfig      `json:"modes"`
 	CharacterTemplates         []string              `json:"character_templates"`
 	StorageIndexes             map[string][]string   `json:"storage_indexes"`
@@ -120,6 +122,7 @@ func (a *API) hostConfig() hostConfigView {
 		startup.Source = HostConfigEmbedded
 	}
 	view := hostConfigView{Node: a.rooms.node, Source: startup.Source, FormatVersion: startup.FormatVersion,
+		Release: startup.Release,
 		HTTP: hostHTTPConfig{TLS: startup.TLSEnabled, ReadHeaderTimeout: startup.ReadHeaderTimeout.String(),
 			ReadTimeout: startup.ReadTimeout.String(), WriteTimeout: startup.WriteTimeout.String(),
 			IdleTimeout: startup.IdleTimeout.String(), MaxHeaderBytes: startup.MaxHeaderBytes},

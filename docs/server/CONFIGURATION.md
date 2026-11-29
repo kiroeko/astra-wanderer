@@ -92,6 +92,25 @@ URL 未配置或 Redis 不可用时，宿主每 750 毫秒按需从 PostgreSQL �
 
 `check-config` 的 `realtime` 输出包含协议版本、发布键和每个顶层玩法族的指纹。指纹包含规则标识、动作载荷、启动玩法配置、角色模板和父子地图。关联子地图的变化会改变整个玩法族的指纹，其他模式可以独立部署。匹配选址仅选择同玩法同指纹的宿主。可信远程建房与发席时，目标宿主再次校验指纹，覆盖选址后目标进程替换的窗口。演练接管也要求宿主指纹与已存检查点一致。具有宿主指标权限的运营人员可在「宿主资源」或 `GET /v1/admin/host/placement` 比较各节点公布的指纹。[检查点接管](REPLAY.md#postgresql-权威转移)
 
+### 联机发布产物校验
+
+正式联机发布可在 `host` 中配置 `release_artifacts`。用 `Get-FileHash -Algorithm SHA256` 计算将要实际部署的 `astra.exe`、房间宿主的 `astra_native.dll` 和各客户端包内 `astra-release.json` 的摘要，填入 64 位小写十六进制字符串。`host.release` 使用导出客户端时的发布键。同一发布的各节点填相同的客户端清单集合，每台节点填其平台对应的服务端和原生库摘要。纯匹配节点只校验服务端程序。
+
+```json
+{
+  "release": "v1-preview",
+  "release_artifacts": {
+    "server_sha256": "<已部署 Go 可执行文件的 SHA-256>",
+    "native_sha256": "<已部署原生模拟库的 SHA-256>",
+    "client_manifests": ["<客户端 astra-release.json 的 SHA-256>"]
+  }
+}
+```
+
+使用已经打包的 `astra.exe check-config` 预检。`serve` 会在监听前校验同一批产物。游戏客户端校验本地安装包后报送清单摘要。服务端按已配置的清单允许登录和游戏 API，包括发席和远程发席。摘要不匹配时返回 `409 client_release_mismatch`。运营凭 `hosts.config` 可以在「宿主启动配置」或 `GET /v1/admin/host/config?node=节点ID` 核对各节点验证过的摘要。发布校验用于发现错包和保证部署一致，连接安全沿用账号令牌、票据和签名 GNS。
+
+切换发布时先排空旧宿主，再切换登录入口与房间流量。匹配和接管按玩法指纹分隔。可用 `python -B -u server/scripts/test_postgresql.py --release-client <已解压的客户端目录> -- ./game/catalog -run '^TestRealtimeFingerprint'` 验证真实 Windows 包、混用原生库和发席前拒绝。[独立客户端导出](../client/README.md#独立联机发布包)
+
 先验证新版匹配节点和房间宿主的指纹一致，再启动可用的新宿主并切换匹配入口。排空旧宿主期间保留原房间和有效旧席位。[宿主排空](BACKEND.md#集群租约与故障恢复)
 
 `host.placement` 配置本节点接收新房时的区域和负载条件。`region` 是至多 24 字符的键，例如 `cn-east`。`max_cpu_percent`、`max_memory_percent` 按宿主机资源占用百分比判断，0 或省略关闭对应限制。到达阈值后跳过该宿主，低于阈值后随租约续期恢复，缺失采样不触发限制。已建房间和它们的出入房照常运行。自动匹配优先选票据 `region` 相同的合格宿主，也可用其他合格宿主。手动建房按房间和连接使用比例选址。[集群选址与运营入口](HOST_RESOURCES.md#新建房间选址)

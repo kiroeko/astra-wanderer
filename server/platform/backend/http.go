@@ -225,6 +225,9 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 	rooms.store = store
 	rooms.events = options.Events
 	api.registerAccountRoutes()
+	api.handle("GET /v1/client/release", func(w http.ResponseWriter, r *http.Request) error {
+		return emptyResponse(w, api.requireClientRelease(r))
+	})
 	api.registerGuestRoutes()
 	api.registerEmailVerificationRoutes()
 	api.registerAccountDataRoutes()
@@ -325,7 +328,7 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if r.Method == http.MethodOptions {
 				preflight = true
 				w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-				w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Idempotency-Key")
+				w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Idempotency-Key, "+clientReleaseHeader)
 				w.WriteHeader(http.StatusNoContent)
 				complete = true
 				return
@@ -365,6 +368,11 @@ func (a *API) protectScope(pattern, scope string, handler accountEndpoint) {
 }
 
 func (a *API) authenticate(r *http.Request, scope string) (Identity, error) {
+	if scope == "game" {
+		if err := a.requireClientRelease(r); err != nil {
+			return Identity{}, err
+		}
+	}
 	kind, token, found := strings.Cut(r.Header.Get("Authorization"), " ")
 	if !found || !strings.EqualFold(kind, "Bearer") {
 		return Identity{}, ErrUnauthorized
@@ -400,6 +408,9 @@ func (a *API) registerAccountRoutes() {
 		return nil
 	}))
 	a.handle("POST /v1/sessions", a.rateAuth(func(w http.ResponseWriter, r *http.Request) error {
+		if err := a.requireClientRelease(r); err != nil {
+			return err
+		}
 		var input struct {
 			Email    string `json:"email"`
 			Password string `json:"password"`

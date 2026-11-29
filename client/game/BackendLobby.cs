@@ -176,7 +176,7 @@ public partial class BackendLobby : Control
 
     private async Task SignInAsync(bool register, CancellationToken stop)
     {
-        var next = new BackendClient(_origin.Text.Trim());
+        var next = new BackendClient(_origin.Text.Trim(), await ClientPackage.Digest(stop));
         _backend?.Dispose();
         _backend = next;
         ResetCommunity();
@@ -318,6 +318,8 @@ public partial class BackendLobby : Control
         BackendException { Code: "room_full" } => "房间已满。",
         BackendException { Code: "room_locked" } => "房间暂时不接收新玩家。",
         BackendException { Code: "portal_reentry_required" } => "传送已结束。请从大厅重新进入探索，角色将从最近保存的位置继续。",
+        BackendException { Code: "client_release_mismatch" } => "客户端版本与服务器不同，请下载当前版本。",
+        BackendException { Code: "client_package_invalid" } => "客户端文件校验失败，请重新下载完整安装包。",
         BackendException { Code: "interaction_out_of_range" } => "请靠近目标，或检查掉落是否已经过期。",
         BackendException { Code: "invalid_reset_code" } => "重置码无效或已过期。",
         BackendException { Code: "password_recovery_unavailable" } => "当前服务器未开启邮件找回。",

@@ -237,7 +237,15 @@ export function HostConfig({ api }) {
         <dt>{t(`host.${name}`)}</dt><dd>{setting(value)}</dd>
       </div>)}</dl>
     </div> : <p className="details" role="status">{t('common.loading')}</p>}
-  </Card>{network && <Card title={t('host.modeBudget')}><Table headers={modes.map((key) => t(`host.${key}`))}
+  </Card>{report?.release && <Card title={t('host.verifiedRelease')}>
+    <div className="details"><dl className="key-values">
+      <div><dt>{t('host.releaseName')}</dt><dd>{report.release.release}</dd></div>
+      <div><dt>{t('host.releaseProtocol')}</dt><dd>{number(report.release.protocol_version)}</dd></div>
+      <div><dt>{t('host.releaseServer')}</dt><dd className="mono break-value">{report.release.server_sha256}</dd></div>
+      {report.release.native_sha256 && <div><dt>{t('host.releaseNative')}</dt><dd className="mono break-value">{report.release.native_sha256}</dd></div>}
+      <div><dt>{t('host.releaseClients')}</dt><dd className="mono break-value">{report.release.client_manifests.map((digest) => <div key={digest}>{digest}</div>)}</dd></div>
+    </dl></div>
+  </Card>}{network && <Card title={t('host.modeBudget')}><Table headers={modes.map((key) => t(`host.${key}`))}
     rows={report.modes.map((mode) => <tr key={mode.key}><td>{mode.key}</td><td>{number(mode.simulation_hz)}</td>
       <td>{number(Number(mode.move_hz.toFixed(2)))}</td><td>{number(Number(mode.snapshot_hz.toFixed(2)))}</td>
       <td>{mode.record_interval_ticks === 0 ? t('host.manual') : number(Number(mode.record_hz.toPrecision(4)))}</td>

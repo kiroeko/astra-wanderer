@@ -38,6 +38,12 @@
 
 同机试玩时解压完整目录，再双击 `AstraPlaytest.exe`。它会同时打开两个已进房的窗口，关闭两个窗口后结束本地服务端。局域网试玩可以让一台电脑运行 `AstraArenaServer.exe -listen 0.0.0.0 -port 7000`，双方各启动 `AstraWanderer.exe`，用主机局域网地址加入 `arena` 房间。票据留空即可自动选席。
 
+### 独立联机发布包
+
+从仓库根目录运行 `./client/export-playtest.ps1 -Release v1-preview`。脚本独立导出 Windows x64 客户端和原生库，生成 `astra-release.json`，启动导出的程序逐个校验文件和实际加载的程序集，再打成 ZIP。联机发布包只需连接正式 Go 宿主。可以把 `-Release` 设成发行编号，并在宿主配置使用同一个发布键。
+
+`./AstraWanderer.console.exe --headless -- --verify-release` 可检查解压后的发布包。加 `--backend=https://game.example.com` 还会用清单哈希访问部署端检查入口。校验退出码为 0 时打印清单的 SHA-256。游戏登录也会在后台校验包内文件，再带上清单哈希。[宿主启动和联机版本校验](../server/CONFIGURATION.md#联机发布产物校验)
+
 ## UI 和角色
 
 - 地图场景保存地图、两个角色和摄像机。[Arena.tscn](../../client/game/Arena.tscn)

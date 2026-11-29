@@ -45,7 +45,7 @@ public sealed record BackendGrant(BackendRoom Room, string CharacterId, string T
     }
 }
 
-public sealed class BackendException(HttpStatusCode status, string code) : Exception(code)
+public sealed class BackendException(HttpStatusCode status, string code, Exception? inner = null) : Exception(code, inner)
 {
     public HttpStatusCode Status { get; } = status;
     public string Code { get; } = code;
@@ -62,20 +62,28 @@ public sealed partial class BackendClient : IDisposable
     private readonly HttpClient _http;
     private readonly SemaphoreSlim _sessionLock = new(1);
 
-    public BackendClient(string origin)
+    public BackendClient(string origin, string? releaseManifestSha256 = null)
     {
         if (!Uri.TryCreate(origin, UriKind.Absolute, out var address) ||
             (address.Scheme != Uri.UriSchemeHttps && !(address.Scheme == Uri.UriSchemeHttp && address.IsLoopback)) ||
             address.AbsolutePath != "/" || address.UserInfo.Length != 0 || address.Query.Length != 0 || address.Fragment.Length != 0)
             throw new ArgumentException("Enter an HTTPS server origin or a local HTTP address.", nameof(origin));
+        if (releaseManifestSha256 is not null && (releaseManifestSha256.Length != 64 ||
+            releaseManifestSha256.Any(value => value is not (>= '0' and <= '9' or >= 'a' and <= 'f'))))
+            throw new ArgumentException("The release manifest must be a lowercase SHA-256 digest.", nameof(releaseManifestSha256));
         _http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
         {
             BaseAddress = address,
             Timeout = TimeSpan.FromSeconds(8),
         };
+        if (releaseManifestSha256 is not null)
+            _http.DefaultRequestHeaders.Add("Astra-Client-Release", releaseManifestSha256);
     }
 
     public BackendSession? Session { get; private set; }
+
+    public async Task CheckReleaseAsync(CancellationToken stop = default) =>
+        await SendAsync<object>(HttpMethod.Get, "v1/client/release", null, null, stop);
 
     public async Task RegisterAsync(string email, string name, string password, CancellationToken stop = default) =>
         await SendAsync<JsonElement>(HttpMethod.Post, "v1/accounts", new { Email = email, DisplayName = name, Password = password }, null, stop);

@@ -196,6 +196,10 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 	if err != nil {
 		return err
 	}
+	verifiedRelease, err := settings.verifyReleaseArtifacts()
+	if err != nil {
+		return err
+	}
 	services, err := settings.externalServices()
 	if err != nil {
 		return err
@@ -332,7 +336,7 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 		LiveBus:            liveBus,
 		MetricsScrapeToken: settings.Metrics.ScrapeToken,
 		ApplicationMetrics: &applicationMetrics,
-		HostStartup: backend.HostStartupConfig{Source: configSource, FormatVersion: settings.Version,
+		HostStartup: backend.HostStartupConfig{Source: configSource, FormatVersion: settings.Version, Release: verifiedRelease,
 			HTTPBind: listener.Addr().(*net.TCPAddr).AddrPort(), UDPBind: room.udpBind,
 			TLSEnabled: host.TLSCert != "", ReadHeaderTimeout: server.ReadHeaderTimeout, ReadTimeout: server.ReadTimeout,
 			WriteTimeout: server.WriteTimeout, IdleTimeout: server.IdleTimeout, MaxHeaderBytes: server.MaxHeaderBytes,

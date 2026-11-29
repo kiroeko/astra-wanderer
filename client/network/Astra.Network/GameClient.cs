@@ -8,7 +8,7 @@ namespace Astra.Network;
 /// <summary>Drive the client from the Godot main thread or another serial game loop.</summary>
 public sealed partial class GameClient : IDisposable
 {
-    private const uint ProtocolVersion = 1;
+    public const uint ProtocolVersion = 1;
     private const int MaxPayloadBytes = 512;
     private const int MaxResponseBytes = 512;
     private readonly ClientOptions _options;

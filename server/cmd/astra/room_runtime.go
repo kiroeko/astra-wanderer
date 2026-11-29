@@ -34,14 +34,12 @@ type roomRuntime struct {
 
 func (r *roomRuntime) open(settings *serveSettings, address netip.AddrPort, service *game.Service) ([]backend.Mode, error) {
 	host := &settings.Host
-	if host.DLL == "" {
-		host.DLL = defaultNativeLibraryPath()
-	}
-	library, err := native.Load(host.DLL)
+	dll := host.nativeLibraryPath()
+	library, err := native.Load(dll)
 	if err != nil {
 		return nil, err
 	}
-	sockets, err := gns.Load(host.DLL)
+	sockets, err := gns.Load(dll)
 	if err != nil {
 		return nil, err
 	}

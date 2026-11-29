@@ -181,6 +181,7 @@ tr.selected td { background: #f1f5ff; }
 .placement-host details { margin-top: .35rem; }
 .placement-host dd { margin-inline-start: 0; }
 .placement-host dd + dt { margin-top: .4rem; }
+.break-value { overflow-wrap: anywhere; }
 .placement-status { display: flex; flex-wrap: wrap; gap: .35rem; min-width: 7rem; }
 .seat-meter { display: flex; gap: .5rem; align-items: center; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .seat-meter progress { width: 62px; height: .4rem; appearance: none; border: 0; border-radius: 99px; background: #e5ebf5; }

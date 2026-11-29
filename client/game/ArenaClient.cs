@@ -602,6 +602,8 @@ public partial class ArenaClient : Node2D
 
     private static string FindNativeLibrary()
     {
+        if (ClientPackage.NativeLibraryPath() is { } packaged)
+            return packaged;
         var configured = OS.GetEnvironment("ASTRA_NATIVE_DLL");
         var candidates = new[]
         {
@@ -618,6 +620,11 @@ public partial class ArenaClient : Node2D
 
     private void ReadLaunchArguments()
     {
+        if (OS.GetCmdlineUserArgs().Contains("--verify-release"))
+        {
+            VerifyRelease();
+            return;
+        }
         var connect = false;
         var backend = OS.GetEnvironment("ASTRA_BACKEND_URL");
         foreach (var arg in OS.GetCmdlineUserArgs())
@@ -635,6 +642,30 @@ public partial class ArenaClient : Node2D
             Join();
         else if (!string.IsNullOrWhiteSpace(backend))
             _lobby.Open(backend);
+    }
+
+    private async void VerifyRelease()
+    {
+        try
+        {
+            var digest = await ClientPackage.Digest(CancellationToken.None);
+            if (digest is null)
+                throw new FileNotFoundException("No client release manifest beside the game.");
+            GameClient.LoadNativeLibrary(FindNativeLibrary());
+            var origin = OS.GetCmdlineUserArgs().FirstOrDefault(arg => arg.StartsWith("--backend=", StringComparison.Ordinal));
+            if (origin is not null)
+            {
+                using var backend = new BackendClient(origin["--backend=".Length..], digest);
+                await backend.CheckReleaseAsync();
+            }
+            GD.Print($"Astra release SHA-256 {digest}");
+            GetTree().Quit(0);
+        }
+        catch (Exception error)
+        {
+            GD.PushError(error.GetBaseException().Message);
+            GetTree().Quit(1);
+        }
     }
 
     private static void RegisterInput()

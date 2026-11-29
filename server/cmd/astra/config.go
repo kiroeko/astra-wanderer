@@ -45,6 +45,7 @@ type hostSettings struct {
 	Role                    roomdirectory.NodeRole      `json:"role"`
 	Cluster                 bool                        `json:"cluster"`
 	Release                 string                      `json:"release"`
+	ReleaseArtifacts        *releaseArtifacts           `json:"release_artifacts"`
 	Placement               backend.HostPlacementConfig `json:"placement"`
 	ClusterKey              string                      `json:"cluster_key"`
 	OperatorMFAKey          string                      `json:"operator_mfa_key"`
@@ -213,7 +214,11 @@ func loadServeSettings(args []string) (serveSettings, error) {
 	if err != nil {
 		return c, err
 	}
-	c.roomFingerprints, err = c.catalog.RealtimeFingerprints(c.Host.Release)
+	release, err := c.Host.releaseContract()
+	if err != nil {
+		return c, err
+	}
+	c.roomFingerprints, err = c.catalog.RealtimeFingerprints(release)
 	if err != nil {
 		return c, fmt.Errorf("fingerprint realtime room families: %w", err)
 	}

@@ -22,6 +22,10 @@ func checkConfig(args []string, output io.Writer) error {
 	if _, err := settings.Host.checkedBindings(); err != nil {
 		return err
 	}
+	verifiedRelease, err := settings.verifyReleaseArtifacts()
+	if err != nil {
+		return err
+	}
 	services, err := settings.externalServices()
 	if err != nil {
 		return err
@@ -82,6 +86,9 @@ func checkConfig(args []string, output io.Writer) error {
 		"redis_configured":                redis != nil,
 		"realtime": map[string]any{"protocol_version": netcode.ProtocolVersion, "release": settings.Host.Release,
 			"mode_fingerprints": settings.roomFingerprints},
+	}
+	if verifiedRelease != nil {
+		summary["verified_release"] = verifiedRelease
 	}
 	if settings.Host.Role.AllowsRooms() {
 		summary["udp"] = settings.Host.UDP
