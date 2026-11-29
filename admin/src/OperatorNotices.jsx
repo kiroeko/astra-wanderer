@@ -1,68 +1,84 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Badge, Card, Table } from './OperatorUI.jsx';
+import { consoleHref, followConsoleLink } from './consoleLocation.js';
+import { useLocale } from './i18n/LocaleProvider.jsx';
 
 const announcementsPath = '/v1/admin/announcements';
 const notificationsPath = '/v1/admin/notifications';
 const accountPattern = '[A-Za-z0-9_.\\u002d]+';
-const dateFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'short' });
-const numberFormat = new Intl.NumberFormat('zh-CN');
-const statusLabels = {
-  queued: ['neutral', '待投递'], sending: ['amber', '投递中'], complete: ['green', '投递完成'],
-};
-const kindLabels = {
-  announcement: '运营公告', direct_message: '私聊', friend_request: '好友申请', friend_accepted: '好友确认',
-  guild_invite: '公会邀请', party_invite: '组队邀请', asset_grant: '补发资产', tournament_reward: '赛事奖励',
-};
-const formatDate = (value) => value ? dateFormat.format(new Date(value)) : '—';
-const targetLabel = (record) => record.audience === 'all' ? '全部现有账号' : record.account_id;
-const itemPath = (base, id) => `${base}/${encodeURIComponent(id)}`;
+const statusTone = { queued: 'neutral', sending: 'amber', complete: 'green' };
+const notificationKinds = new Set([
+  'announcement', 'direct_message', 'friend_request', 'friend_accepted',
+  'guild_invite', 'guild_application', 'guild_application_approved', 'guild_application_rejected', 'guild_joined', 'guild_banned',
+  'party_invite', 'party_join_request', 'party_join_accepted', 'party_join_rejected',
+  'asset_grant', 'battle_reward', 'tournament_reward', 'trade_offer',
+]);
+const itemPath = (base, id) => base + '/' + encodeURIComponent(id);
+const targetLabel = (t, record) => record.audience === 'all' ? t('notice.allAccounts') : record.account_id;
+const kindLabel = (t, kind) => notificationKinds.has(kind) ? t('inbox.kind.' + kind) : t('inbox.otherKind', { kind });
+const emptyPage = { items: [], next: '', busy: true, error: null };
+
+function operatorText(value) {
+  return String(value ?? '').replace(/^\p{White_Space}+|\p{White_Space}+$/gu, '');
+}
+
+function validOperatorText(value, maximum) {
+  return value && [...value].length <= maximum && !/[\x00\p{Surrogate}]/u.test(value);
+}
 
 function useNoticeList(api, base, collection, refreshKey, account = '') {
-  const [page, setPage] = useState({ items: [], next: '', busy: true, error: '' });
+  const [result, setResult] = useState(null);
   const request = useRef(0);
-
   const load = useCallback(async (before = '') => {
     const version = ++request.current;
-    setPage((current) => ({
-      items: before ? current.items : [], next: before, busy: true, error: '',
+    setResult((previous) => ({
+      api, account, refreshKey,
+      page: { items: before ? previous.page.items : [], next: before, busy: true, error: null },
     }));
     const params = new URLSearchParams();
     if (before) params.set('before', before);
     if (account) params.set('account_id', account);
     try {
-      const result = await api(params.size ? `${base}?${params}` : base);
+      const response = await api(params.size ? base + '?' + params : base);
       if (version !== request.current) return;
-      setPage((current) => ({
-        items: before ? [...current.items, ...result[collection]] : result[collection],
-        next: result.next || '', busy: false, error: '',
+      setResult((previous) => ({
+        api, account, refreshKey,
+        page: {
+          items: before ? [...previous.page.items, ...response[collection]] : response[collection],
+          next: response.next || '', busy: false, error: null,
+        },
       }));
     } catch (error) {
-      if (version === request.current) setPage((current) => ({ ...current, busy: false, error: error.message }));
+      if (version === request.current) setResult((previous) => ({
+        ...previous, page: { ...previous.page, busy: false, error },
+      }));
     }
-  }, [api, base, collection, account]);
+  }, [api, base, collection, account, refreshKey]);
 
   useEffect(() => {
     load();
     return () => { request.current++; };
-  }, [load, refreshKey]);
+  }, [load]);
+  const current = result?.api === api && result.account === account && result.refreshKey === refreshKey;
+  const page = current ? result.page : emptyPage;
   return { page, more: () => load(page.next) };
 }
 
 function useNoticeDetail(api, base, id, refreshKey, follow = false) {
-  const [detail, setDetail] = useState(null);
+  const [result, setResult] = useState(null);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
-    if (!id) return undefined;
+    if (!id) return;
     let active = true;
     let timer;
-    setDetail(null);
     async function read() {
       try {
         const item = await api(itemPath(base, id));
         if (!active) return;
-        setDetail({ id, item });
+        setResult({ api, id, refreshKey, attempt, item });
         if (follow && (item.status === 'queued' || item.status === 'sending')) timer = setTimeout(read, 1500);
       } catch (error) {
-        if (active) setDetail({ id, error: error.message });
+        if (active) setResult({ api, id, refreshKey, attempt, error });
       }
     }
     read();
@@ -70,121 +86,169 @@ function useNoticeDetail(api, base, id, refreshKey, follow = false) {
       active = false;
       clearTimeout(timer);
     };
-  }, [api, base, id, refreshKey, follow]);
-  return detail?.id === id ? detail : null;
+  }, [api, base, id, refreshKey, attempt, follow]);
+  const current = result?.api === api && result.id === id && result.refreshKey === refreshKey && result.attempt === attempt;
+  return { ...(current ? result : {}), retry: () => setAttempt((value) => value + 1) };
 }
 
 function ListControls({ page, more }) {
-  return (page.error || page.next) && <div className="details operator-message-footer">
-    {page.error && <p className="notice error" role="alert">{page.error}</p>}
-    {page.next && <button className="secondary" disabled={page.busy} onClick={more}>加载更早记录</button>}
+  const { t, errorText } = useLocale();
+  if (page.busy && page.items.length === 0) return null;
+  if (!page.busy && !page.error && !page.next) return null;
+  return <div className="details operator-message-footer">
+    {page.error && <p className="notice error" role="alert">{errorText(page.error)}</p>}
+    {page.busy ? <p role="status">{t('common.loading')}</p> :
+      <button className="secondary" onClick={more}>{t(page.error ? 'common.retry' : 'notice.loadEarlier')}</button>}
   </div>;
 }
 
-function DetailCard({ id, detail, close, children }) {
+function DetailCard({ id, title, detail, close, children }) {
+  const { t, errorText } = useLocale();
   const panel = useRef(null);
   useEffect(() => {
     panel.current?.focus({ preventScroll: true });
     panel.current?.scrollIntoView({ block: 'nearest' });
   }, [id]);
 
-  return <Card title="详情" action={<button className="secondary" onClick={close}>关闭详情</button>}>
-    <div className="details operator-message-detail" ref={panel} tabIndex={-1}>
-      {detail?.error ? <p className="notice error" role="alert">{detail.error}</p> :
-        detail?.item ? children(detail.item) : <p role="status">正在读取详情…</p>}
+  return <Card title={title} action={<button className="secondary" onClick={close}>{t('notice.closeDetails')}</button>}>
+    <div className="details operator-message-detail" ref={panel} tabIndex={-1} aria-label={title} role="region">
+      {detail.error ? <>
+        <p className="notice error" role="alert">{errorText(detail.error)}</p>
+        <button className="secondary" onClick={detail.retry}>{t('common.retry')}</button>
+      </> : detail.item ? children(detail.item) : <p role="status">{t('common.loading')}</p>}
     </div>
   </Card>;
 }
 
+function NoticeLink({ view, id, selected, open, label }) {
+  const { t } = useLocale();
+  return <a className="secondary" href={consoleHref(view, id)} aria-label={label}
+    aria-current={selected === id ? 'location' : undefined}
+    onClick={(event) => followConsoleLink(event, () => open(id, event.currentTarget))}>{t('notice.view')}</a>;
+}
+
+function useNoticeSelection(open, fallback) {
+  const launcher = useRef(null);
+  return {
+    show(id, element) {
+      launcher.current = element;
+      open(id);
+    },
+    close() {
+      open('');
+      const previous = launcher.current;
+      requestAnimationFrame(() => (previous?.isConnected ? previous : fallback.current)?.focus());
+      launcher.current = null;
+    },
+  };
+}
+
 function AnnouncementStatus({ status }) {
-  const [tone, label] = statusLabels[status] ?? ['neutral', status];
-  return <Badge tone={tone}>{label}</Badge>;
+  const { t } = useLocale();
+  const known = Object.hasOwn(statusTone, status);
+  return <Badge tone={known ? statusTone[status] : 'neutral'}>{known ? t('notice.state.' + status) : status}</Badge>;
 }
 
 function AnnouncementComposer({ action, published, cancel }) {
+  const { t } = useLocale();
   const [audience, setAudience] = useState('account');
+  const [recipient, setRecipient] = useState('');
   const [error, setError] = useState('');
 
   function submit(event) {
     event.preventDefault();
     const fields = new FormData(event.currentTarget);
-    const title = String(fields.get('title')).trim();
-    const body = String(fields.get('body')).trim();
-    if (!title || !body || [...title].length > 100 || [...body].length > 2000) {
-      setError('请填写标题和正文。标题最多 100 字，正文最多 2000 字。');
+    const title = operatorText(fields.get('title'));
+    const body = operatorText(fields.get('body'));
+    if (!validOperatorText(title, 100) || !validOperatorText(body, 2000)) {
+      setError('notice.invalidDraft');
       return;
     }
     setError('');
     const everyone = audience === 'all';
-    const account_id = String(fields.get('account_id') ?? '').trim();
     action({
-      title: everyone ? '确认发布全服公告' : '确认发布公告',
-      target: everyone ? `《${title}》将写入发布时全部现有账号的收件箱，包括离线账号。` :
-        `《${title}》将写入账号 ${account_id} 的收件箱。`,
-      path: announcementsPath, method: 'POST', requestKey: crypto.randomUUID(),
-      body: everyone ? { audience, title, body } : { audience, account_id, title, body },
+      title: { key: everyone ? 'notice.reviewBroadcast' : 'notice.reviewTargeted' },
+      target: { key: everyone ? 'notice.broadcastEffect' : 'notice.targetedEffect', values: { title, recipient } },
+      path: announcementsPath,
+      method: 'POST',
+      requestKey: crypto.randomUUID(),
+      body: everyone ? { audience, title, body } : { audience, account_id: recipient, title, body },
+      refreshGlobal: false,
       onSuccess: (record) => {
         published(record.id);
-        return record.status === 'complete' ? '公告已投递。' : '公告已受理，可在详情中查看投递进度。';
+        return { key: record.status === 'complete' ? 'notice.delivered' : 'notice.queued' };
       },
     });
   }
 
-  return <Card title="发布公告" action={<button className="secondary" onClick={cancel}>取消发布</button>}>
+  return <Card title={t('notice.compose')} action={<button className="secondary" onClick={cancel}>{t('notice.cancelCompose')}</button>}>
     <form className="details operator-message-form" onSubmit={submit}>
       <div className="operator-message-fields">
-        <label>受众<select name="audience" aria-label="受众" value={audience} onChange={(event) => setAudience(event.target.value)}>
-          <option value="account">指定账号</option><option value="all">全部现有账号</option>
+        <label>{t('notice.audience')}<select name="audience" autoFocus value={audience} onChange={(event) => setAudience(event.target.value)}>
+          <option value="account">{t('notice.oneAccount')}</option><option value="all">{t('notice.allAccounts')}</option>
         </select></label>
-        {audience === 'account' && <label>收件账号 ID<input name="account_id" required pattern={accountPattern} maxLength={64} /></label>}
+        {audience === 'account' && <label>{t('notice.recipientId')}
+          <input name="account_id" required pattern={accountPattern} maxLength={64} value={recipient}
+            onChange={(event) => setRecipient(event.target.value)} />
+        </label>}
       </div>
-      {audience === 'all' && <p className="operator-message-help">在线和离线账号都将在收件箱收到公告。</p>}
-      <label>标题<input name="title" required maxLength={200} /></label>
-      <label>正文<textarea aria-label="正文" name="body" required rows={6} maxLength={4000} /></label>
-      {error && <p className="notice error" role="alert">{error}</p>}
-      <button className="primary">发布公告</button>
+      {audience === 'all' && <p className="operator-message-help">{t('notice.broadcastHelp')}</p>}
+      <label>{t('notice.title')}<input name="title" required maxLength={200} /></label>
+      <label>{t('notice.body')}<textarea name="body" required rows={6} maxLength={4000} /></label>
+      {error && <p className="notice error" role="alert">{t(error)}</p>}
+      <button className="primary">{t('notice.compose')}</button>
     </form>
   </Card>;
 }
 
-export function AnnouncementsPanel({ api, action, writable, refreshKey }) {
+export function AnnouncementsPanel({ api, action, writable, refreshKey, selected, open }) {
+  const { t, time, number } = useLocale();
   const [composing, setComposing] = useState(false);
-  const [selected, setSelected] = useState('');
-  const { page, more } = useNoticeList(api, announcementsPath, 'announcements', refreshKey);
-  const detail = useNoticeDetail(api, announcementsPath, selected, refreshKey, true);
+  const [updated, setUpdated] = useState(0);
+  const revision = refreshKey + '/' + updated;
+  const { page, more } = useNoticeList(api, announcementsPath, 'announcements', revision);
+  const detail = useNoticeDetail(api, announcementsPath, selected, revision, true);
+  const history = useRef(null);
+  const composeButton = useRef(null);
+  const selection = useNoticeSelection(open, history);
 
   return <>
-    {composing && writable && <AnnouncementComposer action={action} cancel={() => setComposing(false)} published={(id) => {
-      setSelected(id);
+    {composing && writable && <AnnouncementComposer action={action} cancel={() => {
       setComposing(false);
+      requestAnimationFrame(() => composeButton.current?.focus());
+    }} published={(id) => {
+      selection.show(id);
+      setComposing(false);
+      setUpdated((value) => value + 1);
     }} />}
-    <div className={selected ? 'split' : ''}>
-      <Card title="公告记录" action={writable && !composing &&
-        <button className="primary" onClick={() => setComposing(true)}>新建公告</button>}>
-        <Table headers={['公告', '受众', '投递状态', '写入收件箱', '操作']}
-          empty={page.busy ? '正在读取公告…' : '暂无公告'} rows={page.items.map((listed) => {
-            const record = selected === listed.id && detail?.item ? detail.item : listed;
+    <div className={selected ? 'split operator-message-workspace' : undefined} ref={history}
+      tabIndex={-1} aria-label={t('notice.history')} role="region">
+      <Card title={t('notice.history')} action={writable && !composing &&
+        <button ref={composeButton} className="primary" onClick={() => setComposing(true)}>{t('notice.new')}</button>}>
+        {(!page.error || page.items.length > 0) && <Table headers={['notice.title', 'notice.audience', 'notice.deliveryState', 'notice.inboxCount', 'notice.action'].map((key) => t(key))}
+          empty={t(page.busy ? 'common.loading' : 'notice.noAnnouncements')} rows={page.items.map((listed) => {
+            const record = selected === listed.id && detail.item ? detail.item : listed;
             return <tr key={listed.id} className={selected === listed.id ? 'selected' : undefined}>
-              <td className="operator-message-title"><b>{record.title}</b><small>{formatDate(record.created_at)}</small></td>
-              <td className={record.audience === 'account' ? 'mono identifier' : undefined}>{targetLabel(record)}</td>
+              <td className="operator-message-title"><b>{record.title}</b><small>{time(record.created_at)}</small></td>
+              <td className={record.audience === 'account' ? 'mono identifier' : undefined}>{targetLabel(t, record)}</td>
               <td><AnnouncementStatus status={record.status} /></td>
-              <td>{numberFormat.format(record.delivered)}</td>
-              <td><button className="secondary" onClick={() => setSelected(record.id)}
-                aria-label={`查看公告 ${record.id}`}>查看</button></td>
+              <td>{number(record.delivered)}</td>
+              <td><NoticeLink view="announcements" id={record.id} selected={selected} open={selection.show}
+                label={t('notice.viewAnnouncement', { id: record.id })} /></td>
             </tr>;
-          })} />
+          })} />}
         <ListControls page={page} more={more} />
       </Card>
-      {selected && <DetailCard id={selected} detail={detail} close={() => setSelected('')}>{(record) => <>
+      {selected && <DetailCard id={selected} title={t('notice.details')} detail={detail} close={selection.close}>{(record) => <>
         <div className="button-row"><h3>{record.title}</h3><AnnouncementStatus status={record.status} /></div>
         <p className="operator-message-body">{record.body}</p>
         <dl className="key-values">
-          <div><dt>公告 ID</dt><dd className="mono">{record.id}</dd></div>
-          <div><dt>受众</dt><dd>{targetLabel(record)}</dd></div>
-          <div><dt>已写入收件箱</dt><dd>{numberFormat.format(record.delivered)}</dd></div>
-          <div><dt>发布者账号</dt><dd className="mono identifier">{record.created_by}</dd></div>
-          <div><dt>发布于</dt><dd>{formatDate(record.created_at)}</dd></div>
-          {record.completed_at && <div><dt>完成于</dt><dd>{formatDate(record.completed_at)}</dd></div>}
+          <div><dt>{t('notice.id')}</dt><dd className="mono">{record.id}</dd></div>
+          <div><dt>{t('notice.audience')}</dt><dd>{targetLabel(t, record)}</dd></div>
+          <div><dt>{t('notice.inboxCount')}</dt><dd>{number(record.delivered)}</dd></div>
+          <div><dt>{t('notice.publisher')}</dt><dd className="mono identifier">{record.created_by}</dd></div>
+          <div><dt>{t('notice.publishedAt')}</dt><dd>{time(record.created_at)}</dd></div>
+          {record.completed_at && <div><dt>{t('notice.completedAt')}</dt><dd>{time(record.completed_at)}</dd></div>}
         </dl>
       </>}</DetailCard>}
     </div>
@@ -192,88 +256,111 @@ export function AnnouncementsPanel({ api, action, writable, refreshKey }) {
 }
 
 function InboxStatus({ record }) {
-  if (record.deleted_at) return <Badge tone="red">已删除</Badge>;
-  return record.read_at ? <Badge>已读</Badge> : <Badge tone="amber">未读</Badge>;
+  const { t } = useLocale();
+  if (record.deleted_at) return <Badge tone="red">{t('inbox.withdrawn')}</Badge>;
+  return record.read_at ? <Badge>{t('inbox.read')}</Badge> : <Badge tone="amber">{t('inbox.unread')}</Badge>;
 }
 
 function RemoveNotification({ record, action, removed }) {
-  const [error, setError] = useState('');
+  const { t } = useLocale();
+  const [error, setError] = useState(false);
   return <form className="operator-message-form" onSubmit={(event) => {
     event.preventDefault();
-    const reason = String(new FormData(event.currentTarget).get('reason')).trim();
-    if (!reason || [...reason].length > 160) {
-      setError('请输入 1 至 160 字的删除原因。');
+    const reason = operatorText(new FormData(event.currentTarget).get('reason'));
+    if (!validOperatorText(reason, 160)) {
+      setError(true);
       return;
     }
-    setError('');
+    setError(false);
     action({
-      title: '删除玩家通知', target: `从账号 ${record.account_id} 的收件箱删除通知 ${record.id}。`,
-      path: itemPath(notificationsPath, record.id), method: 'DELETE', destructive: true, body: { reason },
+      title: { key: 'inbox.withdraw' },
+      target: { key: 'inbox.withdrawEffect', values: { account: record.account_id, id: record.id } },
+      path: itemPath(notificationsPath, record.id),
+      method: 'DELETE',
+      destructive: true,
+      body: { reason },
+      refreshGlobal: false,
       onSuccess: () => {
         removed();
-        return '通知已从玩家收件箱移除。';
+        return { key: 'inbox.withdrawnToast' };
       },
     });
   }}>
-    <label>删除原因<input name="reason" required maxLength={320} /></label>
-    {error && <p className="notice error" role="alert">{error}</p>}
-    <button className="danger">删除通知</button>
+    <label>{t('inbox.reason')}<input name="reason" required maxLength={320} onChange={() => setError(false)} /></label>
+    {error && <p className="notice error" role="alert">{t('account.invalidReason')}</p>}
+    <button className="danger">{t('inbox.withdraw')}</button>
   </form>;
 }
 
-export function NotificationsPanel({ api, action, deletable, refreshKey }) {
+export function NotificationsPanel({ api, action, deletable, refreshKey, selected, open, openAnnouncement }) {
+  const { t, time } = useLocale();
   const [account, setAccount] = useState('');
-  const [selected, setSelected] = useState('');
   const [updated, setUpdated] = useState(0);
-  const revision = refreshKey + updated;
+  const [invalidID, setInvalidID] = useState(false);
+  const revision = refreshKey + '/' + updated;
   const { page, more } = useNoticeList(api, notificationsPath, 'notifications', revision, account);
   const detail = useNoticeDetail(api, notificationsPath, selected, revision);
+  const lookup = useRef(null);
+  const selection = useNoticeSelection(open, lookup);
 
-  return <div className={selected ? 'split' : ''}>
-    <Card title="玩家收件箱">
+  return <div className={selected ? 'split operator-message-workspace' : undefined}>
+    <Card title={t('inbox.title')}>
       <div className="operator-message-search">
         <form className="inline-form" onSubmit={(event) => {
           event.preventDefault();
-          setAccount(String(new FormData(event.currentTarget).get('account_id')).trim());
-          setSelected('');
+          setAccount(operatorText(new FormData(event.currentTarget).get('account_id')));
+          selection.show('');
           setUpdated((value) => value + 1);
         }}>
-          <label>收件账号 ID<input name="account_id" pattern={accountPattern} maxLength={64} placeholder="全部账号" /></label>
-          <button className="secondary" disabled={page.busy}>筛选收件人</button>
+          <label>{t('notice.recipientId')}<input name="account_id" pattern={accountPattern} maxLength={64} placeholder={t('inbox.anyAccount')} /></label>
+          <button className="secondary">{t('inbox.filter')}</button>
         </form>
         <form className="inline-form" onSubmit={(event) => {
           event.preventDefault();
           const id = String(new FormData(event.currentTarget).get('id'));
-          if (id === selected) setUpdated((value) => value + 1);
-          else setSelected(id);
+          if (id.length === 19 && id > '9223372036854775807') {
+            setInvalidID(true);
+            return;
+          }
+          setInvalidID(false);
+          if (id === selected) detail.retry();
+          else selection.show(id, document.activeElement);
         }}>
-          <label>通知 ID<input name="id" inputMode="numeric" pattern="[1-9][0-9]*" maxLength={19} required /></label>
-          <button className="secondary">查看通知 ID</button>
+          <label>{t('inbox.id')}<input ref={lookup} name="id" inputMode="numeric" pattern="[1-9][0-9]*" maxLength={19} required
+            onChange={() => setInvalidID(false)} /></label>
+          <button className="secondary">{t('inbox.lookup')}</button>
         </form>
+        {invalidID && <p className="notice error" role="alert">{t('inbox.invalidId')}</p>}
       </div>
-      <Table headers={['通知', '收件账号', '状态', '操作']}
-        empty={page.busy ? '正在读取通知…' : '暂无匹配通知'} rows={page.items.map((record) =>
+      {(!page.error || page.items.length > 0) && <Table headers={['inbox.kind', 'notice.recipient', 'inbox.status', 'notice.action'].map((key) => t(key))}
+        empty={t(page.busy ? 'common.loading' : 'inbox.empty')} rows={page.items.map((record) =>
           <tr key={record.id} className={selected === record.id ? 'selected' : undefined}>
-            <td className="operator-message-title"><b>{kindLabels[record.kind] ?? record.kind}</b>
-              <small>{formatDate(record.created_at)}</small><small className="mono">ID {record.id}</small></td>
+            <td className="operator-message-title"><b>{kindLabel(t, record.kind)}</b>
+              <small>{time(record.created_at)}</small><small className="mono">{t('inbox.rowId', { id: record.id })}</small></td>
             <td className="mono identifier">{record.account_id}</td>
             <td><InboxStatus record={record} /></td>
-            <td><button className="secondary" onClick={() => setSelected(record.id)}
-              aria-label={`查看通知 ${record.id}`}>查看</button></td>
-          </tr>)} />
+            <td><NoticeLink view="notifications" id={record.id} selected={selected} open={selection.show}
+              label={t('inbox.viewNotification', { id: record.id })} /></td>
+          </tr>)} />}
       <ListControls page={page} more={more} />
     </Card>
-    {selected && <DetailCard id={selected} detail={detail} close={() => setSelected('')}>{(record) => {
+    {selected && <DetailCard id={selected} title={t('inbox.details')} detail={detail} close={selection.close}>{(record) => {
       const announcement = record.kind === 'announcement' ? record.data?.data : null;
       return <>
-        <div className="button-row"><h3>{kindLabels[record.kind] ?? record.kind}</h3><InboxStatus record={record} /></div>
+        <div className="button-row"><h3>{kindLabel(t, record.kind)}</h3><InboxStatus record={record} /></div>
         <dl className="key-values">
-          <div><dt>通知 ID</dt><dd className="mono">{record.id}</dd></div>
-          <div><dt>收件账号</dt><dd className="mono identifier">{record.account_id}</dd></div>
-          <div><dt>写入于</dt><dd>{formatDate(record.created_at)}</dd></div>
-          {record.read_at && <div><dt>阅读于</dt><dd>{formatDate(record.read_at)}</dd></div>}
-          {record.deleted_at && <div><dt>删除于</dt><dd>{formatDate(record.deleted_at)}</dd></div>}
+          <div><dt>{t('inbox.id')}</dt><dd className="mono">{record.id}</dd></div>
+          <div><dt>{t('notice.recipient')}</dt><dd className="mono identifier">{record.account_id}</dd></div>
+          <div><dt>{t('inbox.deliveredAt')}</dt><dd>{time(record.created_at)}</dd></div>
+          {record.read_at && <div><dt>{t('inbox.readAt')}</dt><dd>{time(record.read_at)}</dd></div>}
+          {record.deleted_at && <div><dt>{t('inbox.withdrawnAt')}</dt><dd>{time(record.deleted_at)}</dd></div>}
         </dl>
+        {announcement?.announcement_id && <div>
+          {openAnnouncement ? <a className="text-button" href={consoleHref('announcements', announcement.announcement_id)}
+            onClick={(event) => followConsoleLink(event, () => openAnnouncement(announcement.announcement_id))}>
+            {t('inbox.sourceAnnouncement', { id: announcement.announcement_id })}</a>
+            : <small>{t('inbox.sourceAnnouncement', { id: announcement.announcement_id })}</small>}
+        </div>}
         {announcement ? <><b>{announcement.title}</b><p className="operator-message-body">{announcement.body}</p></> :
           <pre className="operator-message-data">{JSON.stringify(record.data, null, 2)}</pre>}
         {deletable && !record.deleted_at && <RemoveNotification key={record.id} record={record} action={action}

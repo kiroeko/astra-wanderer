@@ -332,8 +332,6 @@ const permissionNames = {
   'chat.read': '查看聊天历史', 'chat.delete': '移除聊天消息', 'chat.private': '审核指定私聊', 'chat.purge': '按时间清理聊天消息',
   'storage.read': '读取玩家存档', 'storage.write': '写入玩家存档', 'storage.delete': '删除玩家存档',
   'storage.moderate': '管理获授权的存档集合', 'storage.grants': '授予或撤销存档集合权限', 'storage.import': '批量导入存档',
-  'announcements.read': '查看运营公告', 'announcements.send': '发布运营公告',
-  'notifications.read': '查看玩家通知', 'notifications.delete': '删除玩家通知',
   'purchases.read': '查询渠道订单',
   'operations.read': '查看接口目录', 'operations.invoke': '调用已授权的只读接口',
   'analytics.read': '查看分析事件',
@@ -343,6 +341,7 @@ const permissionNames = {
 
 const localizedPermissionKeys = [
   'accounts.sessions.read', 'accounts.sessions.disconnect', 'accounts.sessions.revoke', 'runtime.read', 'runtime.write',
+  'announcements.read', 'announcements.send', 'notifications.read', 'notifications.delete',
 ];
 
 function AccessTemplates({ page, action, more }) {
@@ -572,9 +571,12 @@ function Console({ session, logout, api }) {
         {tab === 'guilds' && <OperatorGuilds api={api} refreshKey={assetRefresh} action={openConfirmation}
           canWrite={can('guilds.write')} canDelete={can('guilds.delete')} canExport={can('guilds.export')} />}
         {tab === 'announcements' && <AnnouncementsPanel api={api} writable={can('announcements.send')}
-          action={openConfirmation} refreshKey={assetRefresh} />}
+          action={openConfirmation} refreshKey={assetRefresh} selected={activeId('announcements')}
+          open={(id) => setTab('announcements', id)} />}
         {tab === 'notifications' && <NotificationsPanel api={api} deletable={can('notifications.delete')}
-          action={openConfirmation} refreshKey={assetRefresh} />}
+          action={openConfirmation} refreshKey={assetRefresh} selected={activeId('notifications')}
+          open={(id) => setTab('notifications', id)}
+          openAnnouncement={can('announcements.read') ? (id) => setTab('announcements', id) : null} />}
         {tab === 'purchases' && <OperatorPurchases api={api} refreshKey={assetRefresh} />}
         {tab === 'seasons' && <Seasons seasons={seasons?.mode === mode ? seasons.data : []} modes={modes ?? []} mode={mode} setMode={setMode} writable={can('seasons.write')} action={openConfirmation} />}
         {tab === 'configs' && <>

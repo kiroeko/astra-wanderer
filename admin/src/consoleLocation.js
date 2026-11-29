@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react';
 
-const detailKeys = { rooms: 'room', accounts: 'account', tournaments: 'tournament', rewards: 'delivery' };
+const detailKeys = {
+  rooms: 'room', accounts: 'account', tournaments: 'tournament', rewards: 'delivery',
+  announcements: 'announcement', notifications: 'notification',
+};
 
 function currentLocation() {
   const query = new URLSearchParams(window.location.search);
