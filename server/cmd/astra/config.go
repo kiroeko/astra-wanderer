@@ -71,6 +71,8 @@ type networkSettings struct {
 	MaxConnections     int                        `json:"max_connections"`
 	MaxMessagesPerPoll int                        `json:"max_messages_per_poll"`
 	ReceiveQuota       netcode.ReceiveQuotaConfig `json:"receive_quota"`
+	SendBudget         netcode.SendBudgetConfig   `json:"send_budget"`
+	SplitReliableLanes bool                       `json:"split_reliable_lanes"`
 }
 
 type metricsSettings struct {
@@ -117,6 +119,7 @@ func defaultServeSettings() serveSettings {
 		Network: networkSettings{
 			PollInterval: duration(n.PollInterval), JoinTimeout: duration(n.JoinTimeout),
 			MaxRooms: n.MaxRooms, MaxConnections: n.MaxConnections, MaxMessagesPerPoll: n.MaxMessagesPerPoll, ReceiveQuota: n.ReceiveQuota,
+			SendBudget: netcode.DefaultSendBudgetConfig(), SplitReliableLanes: true,
 		},
 		RoomDefaults: catalog.RoomSettings(netcode.DefaultRoomConfig()),
 		StorageIndexes: map[string][]backend.StorageIndex{
@@ -127,9 +130,13 @@ func defaultServeSettings() serveSettings {
 }
 
 func (n networkSettings) config() netcode.ServerConfig {
+	if n.SplitReliableLanes && n.SendBudget == (netcode.SendBudgetConfig{}) {
+		n.SendBudget = netcode.DefaultSendBudgetConfig()
+	}
 	return netcode.ServerConfig{
 		PollInterval: time.Duration(n.PollInterval), JoinTimeout: time.Duration(n.JoinTimeout), MaxRooms: n.MaxRooms,
 		MaxConnections: n.MaxConnections, MaxMessagesPerPoll: n.MaxMessagesPerPoll, ReceiveQuota: n.ReceiveQuota, RequireReservations: true,
+		SendBudget: n.SendBudget, SplitReliableLanes: n.SplitReliableLanes,
 	}
 }
 

@@ -5,10 +5,12 @@
 
 #include <algorithm>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace astra {
@@ -34,6 +36,10 @@ enum Status : int32_t {
     credentials_failed = -5,
 };
 
+struct Peer {
+    bool lanes_configured = false;
+};
+
 struct Endpoint {
     explicit Endpoint(uint32_t limit) : capacity(limit), events(4 * limit) {
         connections.reserve(limit);
@@ -44,10 +50,19 @@ struct Endpoint {
     size_t capacity;
     bool direct_ip = true;
     std::string expected_host;
-    std::vector<HSteamNetConnection> connections;
+    std::unordered_map<HSteamNetConnection, Peer> connections;
     std::vector<AstraNetEvent> events;
     size_t event_head = 0;
     size_t event_count = 0;
+
+    bool add_connection(HSteamNetConnection connection) noexcept {
+        try {
+            connections.try_emplace(connection);
+            return true;
+        } catch (...) {
+            return false;
+        }
+    }
 
     void push(AstraNetEvent event) {
         // Admission leaves room for two transitions per active connection.
@@ -83,11 +98,11 @@ bool local_identity_has_role(std::string_view role) {
 }
 
 bool owned(const Endpoint& endpoint, HSteamNetConnection connection) {
-    return std::ranges::find(endpoint.connections, connection) != endpoint.connections.end();
+    return endpoint.connections.contains(connection);
 }
 
 void close(Endpoint& endpoint, HSteamNetConnection connection, int reason, bool linger) {
-    if (std::erase(endpoint.connections, connection) != 0) {
+    if (endpoint.connections.erase(connection)) {
         SteamNetworkingSockets()->CloseConnection(connection, reason, nullptr, linger);
     }
 }
@@ -118,11 +133,9 @@ void on_connection_changed(SteamNetConnectionStatusChangedCallback_t* event) {
         }
         if (target.connections.size() >= target.capacity || target.event_count >= target.capacity * 2 ||
             sockets->AcceptConnection(connection) != k_EResultOK ||
-            !sockets->SetConnectionPollGroup(connection, target.group)) {
+            !sockets->SetConnectionPollGroup(connection, target.group) || !target.add_connection(connection)) {
             sockets->CloseConnection(connection, end_application_closed, nullptr, false);
-            break;
         }
-        target.connections.push_back(connection);
         break;
     case k_ESteamNetworkingConnectionState_Connected:
         if (owned(target, connection)) {
@@ -177,7 +190,7 @@ void shutdown_runtime() {
 void release_endpoint(Endpoint& endpoint) {
     auto* sockets = SteamNetworkingSockets();
     while (!endpoint.connections.empty()) {
-        close(endpoint, endpoint.connections.back(), end_application_closed, false);
+        close(endpoint, endpoint.connections.begin()->first, end_application_closed, false);
     }
     if (endpoint.listener != k_HSteamListenSocket_Invalid) {
         sockets->CloseListenSocket(endpoint.listener);
@@ -193,6 +206,7 @@ void release_endpoint(Endpoint& endpoint) {
 } // namespace
 
 static_assert(sizeof(AstraNetEvent) == 16);
+static_assert(sizeof(AstraNetLaneStatus) == 24);
 
 uint32_t astra_net_abi_version() {
     return 1;
@@ -310,8 +324,10 @@ static int32_t connect_endpoint(const char* address, bool direct_ip, std::string
         socket_options(options, direct_ip);
         endpoint->group = sockets->CreatePollGroup();
         const auto peer = sockets->ConnectByIPAddress(remote, static_cast<int>(std::size(options)), options);
-        if (peer != k_HSteamNetConnection_Invalid) {
-            endpoint->connections.push_back(peer);
+        if (peer != k_HSteamNetConnection_Invalid && !endpoint->add_connection(peer)) {
+            sockets->CloseConnection(peer, end_application_closed, nullptr, false);
+            release_endpoint(*endpoint);
+            return socket_failed;
         }
         if (endpoint->group == k_HSteamNetPollGroup_Invalid || peer == k_HSteamNetConnection_Invalid ||
             !sockets->SetConnectionPollGroup(peer, endpoint->group)) {
@@ -390,23 +406,107 @@ int32_t astra_net_read(void* handle, AstraNetEvent* event, void* bytes, uint32_t
     return 1;
 }
 
-int32_t astra_net_send(void* handle, uint32_t connection, const void* bytes, uint32_t size,
-                      int32_t reliable) {
-    if (!handle || !bytes || size == 0 || size > max_message_bytes) {
+int32_t astra_net_configure_lanes(void* handle, uint32_t connection) {
+    if (!handle) {
         return invalid_argument;
     }
     std::lock_guard lock(runtime_mutex);
-    if (!owned(*static_cast<Endpoint*>(handle), connection)) {
+    auto& endpoint = *static_cast<Endpoint*>(handle);
+    const auto peer = endpoint.connections.find(connection);
+    if (peer == endpoint.connections.end()) {
         return no_connection;
     }
-    const int flags = reliable ? k_nSteamNetworkingSend_ReliableNoNagle : k_nSteamNetworkingSend_UnreliableNoDelay;
-    const auto status = SteamNetworkingSockets()->SendMessageToConnection(connection, bytes, size, flags, nullptr);
+    if (!peer->second.lanes_configured) {
+        // Equal native priority lets state keep making progress while recent
+        // snapshots and controls are continuously queued in lane zero.
+        constexpr uint16 weights[ASTRA_NET_LANE_COUNT]{4, 1};
+        const auto status = SteamNetworkingSockets()->ConfigureConnectionLanes(
+            connection, ASTRA_NET_LANE_COUNT, nullptr, weights);
+        if (status != k_EResultOK) {
+            return status == k_EResultNoConnection || status == k_EResultInvalidState ? no_connection : socket_failed;
+        }
+        peer->second.lanes_configured = true;
+    }
+    return 1;
+}
+
+int32_t astra_net_lane_status(void* handle, uint32_t connection, AstraNetLaneStatus* lanes) {
+    if (!handle || !lanes) {
+        return invalid_argument;
+    }
+    std::lock_guard lock(runtime_mutex);
+    const auto& endpoint = *static_cast<Endpoint*>(handle);
+    const auto peer = endpoint.connections.find(connection);
+    if (peer == endpoint.connections.end() || !peer->second.lanes_configured) {
+        return 0;
+    }
+    SteamNetConnectionRealTimeLaneStatus_t native[ASTRA_NET_LANE_COUNT]{};
+    const auto status = SteamNetworkingSockets()->GetConnectionRealTimeStatus(connection, nullptr, ASTRA_NET_LANE_COUNT, native);
+    if (status != k_EResultOK) {
+        return status == k_EResultNoConnection ? 0 : socket_failed;
+    }
+    for (const auto& lane : native) {
+        // GNS cannot estimate a queue delay while a connection is not connected.
+        if (lane.m_usecQueueTime == std::numeric_limits<int64_t>::max()) {
+            return 0;
+        }
+    }
+    for (int i = 0; i < ASTRA_NET_LANE_COUNT; ++i) {
+        const auto& lane = native[i];
+        lanes[i] = {lane.m_cbPendingReliable, lane.m_cbPendingUnreliable, lane.m_cbSentUnackedReliable, 0, lane.m_usecQueueTime};
+    }
+    return 1;
+}
+
+static int32_t send_status(EResult status) {
     switch (status) {
     case k_EResultOK: return 1;
     case k_EResultLimitExceeded:
     case k_EResultIgnored: return 0;
     default: return no_connection;
     }
+}
+
+int32_t astra_net_send_lane(void* handle, uint32_t connection, const void* bytes, uint32_t size,
+                           int32_t reliable, uint8_t lane) {
+    if (!handle || !bytes || size == 0 || size > max_message_bytes || lane >= ASTRA_NET_LANE_COUNT) {
+        return invalid_argument;
+    }
+    std::lock_guard lock(runtime_mutex);
+    const auto& endpoint = *static_cast<Endpoint*>(handle);
+    const auto peer = endpoint.connections.find(connection);
+    if (peer == endpoint.connections.end()) {
+        return no_connection;
+    }
+    const int flags = reliable ? k_nSteamNetworkingSend_ReliableNoNagle : k_nSteamNetworkingSend_UnreliableNoDelay;
+    auto* sockets = SteamNetworkingSockets();
+    if (lane == 0) {
+        return send_status(sockets->SendMessageToConnection(connection, bytes, size, flags, nullptr));
+    }
+    if (!peer->second.lanes_configured) {
+        return invalid_argument;
+    }
+    // GNS can retain this message after returning. The native allocation owns
+    // the copy so it cannot reference Go or managed caller memory.
+    auto* message = SteamNetworkingUtils()->AllocateMessage(static_cast<int>(size));
+    if (!message) {
+        return socket_failed;
+    }
+    std::memcpy(message->m_pData, bytes, size);
+    message->m_conn = connection;
+    message->m_nFlags = flags;
+    message->m_idxLane = lane;
+    int64 result = 0;
+    sockets->SendMessages(1, &message, &result, true);
+    if (result > 0) {
+        return 1;
+    }
+    return result == 0 ? socket_failed : send_status(static_cast<EResult>(-result));
+}
+
+int32_t astra_net_send(void* handle, uint32_t connection, const void* bytes, uint32_t size,
+                      int32_t reliable) {
+    return astra_net_send_lane(handle, connection, bytes, size, reliable, 0);
 }
 
 void astra_net_close(void* handle, uint32_t connection, int32_t linger) {

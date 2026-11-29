@@ -78,3 +78,18 @@ if (binding.RenderInto(client.RemoteRenderTick, rendered))
 房间通过可靠基线或补丁发送字段的初值和移除。之后按发布节奏发送当前绝对值，重复发送稳定值可弥补最后一次变化恰好丢包。服务器只向当前有权限且已建立可靠字段的席位投影。重建字段、重新入区或重连时，客户端使用新建立的值，旧订阅的包会被丢弃。玩法在同一 tick 复用仍在输出中的对象键时，可调用 `BoundState.SetIncarnation` 设置新的确定性实例标识，直接构造记录的玩法使用 `RoomRecord.Incarnation`。每次同键重建应给出不同的标识。[发布配置](../server/CONFIGURATION.md#房间频率和容量) · [网络协议](PROTOCOL.md#可丢弃的字段更新)
 
 `StateBinding.RenderInto` 按更新的来源 tick 单独采样可丢弃字段，并对声明了 `interpolate: true` 的字段插值。`GameClient.TryGetProjectedRecord` 可直接读取某字段当前的值和来源 tick，初值来自可靠记录。`RecordProjectionUpdated` 在接受一批更新后报告该批的来源 tick。`StateBinding.Latest`、`Updated` 和回滚输入水位仍按可靠记录推进。依赖 `AfterRecords` 的玩法状态应以可靠字段表达。
+
+### 逐席投影优先级
+
+玩法可以在 `RoomOptions.ProjectionPriority` 配置逐席优先级。回调收到观察者的权威状态，以及已通过当前可见性和可靠版本检查的候选字段。可以参考观察者与对象的距离、字段归属和展示用途。回调运行在房间步进中，输入为只读，适合执行内存查询及简单比较。省略回调时沿用普通轮转。
+
+```go
+options.ProjectionPriority = func(observer netcode.ActorState, field netcode.RoomRecord) netcode.RecordProjectionPriority {
+    if field.Owner == observer.ID {
+        return netcode.RecordProjectionHigh
+    }
+    return netcode.RecordProjectionNormal
+}
+```
+
+启用后，每包先给所有字段的公平轮转预留四分之一的字节和条目配额，再按 `High`、`Normal`、`Low` 选择剩余候选。每席每次最多检查 256 个锚点，两个游标随发布推进。发送槽等待网络循环时，房间继续用当前绝对值刷新同一轮转区间。启用优先级也遵守每包 16 KiB、128 条的协议限制。优先级只影响可丢弃值的选取。字段建立、移除、可靠提交、AOI 及个人归属仍由原有规则决定。 [优先级与慢席轮转回归](../../server/platform/core/netcode/record_projection_priority_test.go)

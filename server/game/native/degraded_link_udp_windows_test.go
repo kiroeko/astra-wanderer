@@ -107,6 +107,15 @@ func (w *degradedLinkWorld) frame() netcode.Frame {
 }
 
 func TestManagedDegradedLinkUDP(t *testing.T) {
+	testManagedDegradedLink(t, false)
+}
+
+func TestManagedGNSLaneRecoveryWithSDK(t *testing.T) {
+	testManagedDegradedLink(t, true)
+}
+
+func testManagedDegradedLink(t *testing.T, splitLanes bool) {
+	t.Helper()
 	client := os.Getenv("ASTRA_CLIENT_TEST_DLL")
 	if os.Getenv("ASTRA_NATIVE_DLL") == "" || client == "" {
 		t.Skip("run server/scripts/test-network.ps1 to test a physically degraded GNS seat")
@@ -114,6 +123,10 @@ func TestManagedDegradedLinkUDP(t *testing.T) {
 	config := netcode.DefaultServerConfig(func(_ string, ticket []byte) (netcode.Admission, error) {
 		return netcode.Admission{Principal: string(ticket)}, nil
 	})
+	if splitLanes {
+		config.SplitReliableLanes = true
+		config.SendBudget = netcode.DefaultSendBudgetConfig()
+	}
 	endpoint, err := testSockets(t).Listen("127.0.0.1:0", config.MaxConnections, true)
 	if err != nil {
 		t.Fatal(err)

@@ -12,6 +12,7 @@ import (
 type Library struct {
 	listen, connect, destroy, pump, read, send, closeConn, conditions nativeabi.Procedure
 	certificateRequest, setCertificate, clearCredentials              nativeabi.Procedure
+	configureLanes, sendLane, laneStatus                              nativeabi.Procedure
 }
 
 // Load checks the transport ABI before any endpoint or credential is created.
@@ -26,6 +27,9 @@ func Load(path string) (*Library, error) {
 		{Name: "astra_net_pump", Destination: &lib.pump},
 		{Name: "astra_net_read", Destination: &lib.read},
 		{Name: "astra_net_send", Destination: &lib.send},
+		{Name: "astra_net_configure_lanes", Destination: &lib.configureLanes},
+		{Name: "astra_net_send_lane", Destination: &lib.sendLane},
+		{Name: "astra_net_lane_status", Destination: &lib.laneStatus},
 		{Name: "astra_net_close", Destination: &lib.closeConn},
 		{Name: "astra_net_test_conditions", Destination: &lib.conditions},
 		{Name: "astra_net_certificate_request", Destination: &lib.certificateRequest},

@@ -35,6 +35,7 @@ type Dashboard struct {
 	PendingRewards int                         `json:"pending_rewards"`
 	EffectJournal  *outbox.Stats               `json:"effect_journal,omitempty"`
 	ReceiveQuota   netcode.ReceiveQuotaMetrics `json:"receive_quota"`
+	Send           netcode.SendMetrics         `json:"send"`
 	Goroutines     int                         `json:"goroutines"`
 }
 
@@ -274,6 +275,7 @@ func (a *API) localDashboard() Dashboard {
 		Modes: a.rooms.Modes(), Goroutines: runtime.NumGoroutine()}
 	if a.rooms.network != nil {
 		data.ReceiveQuota = a.rooms.network.ReceiveQuotaMetrics()
+		data.Send = a.rooms.network.SendMetrics()
 	}
 	if a.effectStats != nil {
 		stats := a.effectStats()

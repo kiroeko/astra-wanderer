@@ -14,6 +14,14 @@ type snapshotBatch struct {
 	parts [][]byte
 }
 
+func (s *snapshotBatch) fragmentBytes() int {
+	var total int
+	for _, part := range s.parts {
+		total += len(part)
+	}
+	return total
+}
+
 func encodeSnapshotBatch(snapshot *wire.Snapshot) *snapshotBatch {
 	data := packetBytes(&wire.Packet{Body: &wire.Packet_Snapshot{Snapshot: snapshot}})
 	if len(data) <= maxSnapshotDatagramBytes {

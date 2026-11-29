@@ -34,6 +34,22 @@ func (lib *Library) sendNative(handle uintptr, connection netcode.Connection, da
 	return int32(status)
 }
 
+func (lib *Library) configureLanesNative(handle uintptr, connection netcode.Connection) int32 {
+	status, _, _ := lib.configureLanes.Call(handle, uintptr(connection))
+	return int32(status)
+}
+
+func (lib *Library) sendLaneNative(handle uintptr, connection netcode.Connection, data []byte, reliable int32, lane uint8) int32 {
+	status, _, _ := lib.sendLane.Call(handle, uintptr(connection), uintptr(unsafe.Pointer(unsafe.SliceData(data))),
+		uintptr(len(data)), uintptr(reliable), uintptr(lane))
+	return int32(status)
+}
+
+func (lib *Library) laneStatusNative(handle uintptr, connection netcode.Connection, lanes *[2]nativeLaneStatus) int32 {
+	status, _, _ := lib.laneStatus.Call(handle, uintptr(connection), uintptr(unsafe.Pointer(lanes)))
+	return int32(status)
+}
+
 func (lib *Library) closeNative(handle uintptr, connection netcode.Connection, linger int32) {
 	lib.closeConn.Call(handle, uintptr(connection), uintptr(linger))
 }

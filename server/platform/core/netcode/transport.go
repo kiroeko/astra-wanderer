@@ -45,6 +45,28 @@ type Transport interface {
 	Close() error
 }
 
+const (
+	ControlLane uint8 = iota
+	StateLane
+)
+
+type LaneQueueStatus struct {
+	PendingReliable, PendingUnreliable, SentUnackedReliable int
+	QueueTime                                               time.Duration
+}
+
+// LaneTransport is serviced by the same network loop as Transport. Per-lane
+// sends retain the delivery class and share the connection's native buffer.
+type LaneTransport interface {
+	ConfigureLanes(Connection) error
+	SendLane(Connection, []byte, Delivery, uint8) (bool, error)
+	LaneStatus(Connection) ([2]LaneQueueStatus, bool, error)
+}
+
+type welcomeStamp struct {
+	epoch, baselineTick uint64
+}
+
 type datagram struct{ data []byte }
 
 type peer struct {
@@ -52,6 +74,7 @@ type peer struct {
 	stop             atomic.Bool
 	gone             atomic.Bool
 	joined           atomic.Bool
+	welcome          atomic.Pointer[welcomeStamp]
 	traceActor       atomic.Uint32 // Set by the room only with tracing enabled.
 	waiting          atomic.Int32
 	reliable         chan []byte
@@ -63,11 +86,14 @@ type peer struct {
 
 	// The network loop owns these fields.
 	room         *Room
+	splitLanes   bool // Fixed before the room processes Join.
+	welcomeAcked bool
 	staged       []byte
 	stagedPage   []byte
 	sentControl  bool
 	joinDeadline time.Time
 	receive      receiveAllowance
+	send         sendAllowance
 }
 
 func newPeer(id Connection, queueSize int) *peer {

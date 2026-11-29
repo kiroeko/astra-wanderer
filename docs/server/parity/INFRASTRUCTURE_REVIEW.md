@@ -6,7 +6,7 @@
 
 | 场景 | 已有实现与证据 | 当前边界 |
 | --- | --- | --- |
-| 房间实时战斗 | 权威固定 tick、输入确认与重演、可见角色插值、命中回溯、同一房间按九宫格发布。Go 调度先处理控制与动作回执，再给记录和快照分配发送机会。C# 与真实 GNS 已验收移动、弱网、重连和状态再同步。 | 当前玩法记录通过声明字段和有稳定 ID 的记录增量传输。原生发送接口仍使用 GNS 默认 lane。已进入该 lane 的可靠消息共用有序交付和连接带宽。[弱网实测](../../network/QUALITY.md) · [九宫格与拥塞](../../network/OPEN_WORLD_AOI.md#公共状态频繁变化时动作何时能发出) · [GNS 原生发送](../../../server/platform/core/gns/bridge/transport.cpp) |
+| 房间实时战斗 | 权威固定 tick、输入确认与重演、可见角色插值、命中回溯、同一房间按九宫格发布。Go 按席分配状态及实时流量额度，原生 GNS 分开可靠控制与可靠状态。C# 与真实 GNS 已验收移动、弱网、重连和状态再同步。 | 两条 lane 各自保序，共用连接带宽及拥塞控制。依赖记录的事件随状态交付。[弱网实测](../../network/QUALITY.md) · [逐席预算和分流](../../network/SEND_SCHEDULING.md) |
 | 大地图、热点和个人奖励 | 权威位置决定中心格和八邻格，边线交集保留订阅。共享门与谜题发给附近玩家，个人掉落按角色授权。玩法声明实际存在的区块，唤醒和休眠作为确定性输入交给玩法。 | 一个房间只有一个模拟宿主。区块索引降低同房同步量。内置探索仍逐 tick 模拟守卫，地形持久流式加载、同地图跨宿主分区、客户端美术流式加载各有自己的工程边界。[地图空间与高度](../../network/OPEN_WORLD_AOI.md#区块空间与高度) · [热点与容量](../../network/OPEN_WORLD_AOI.md#热点与容量边界) |
 | 宿主退出、断线和地图门 | 演练房已有签名 GNS 双宿主强停测试。两名 C# 客户端从最近检查点回同一房间和原席位，战斗继续并提交胜利。父子地图跨房交接用 PostgreSQL 记录席位提交。真实远征宿主强停后可以从安全的已存位置重新进房。 | 演练恢复到最近检查点，检查点之后尚未持久化的模拟进度可能回退。远征强停用例验证安全重入，仍在运行的远征房才支持原席重连。其他玩法要提供各自的检查点和回放验收。[演练双宿主](../../../server/game/native/managed_authority_failover_windows_test.go) · [传送强停验收](../../../server/game/native/portal_failover_windows_test.go) · [交接事务](../../../server/platform/services/rooms/admission/passage.go) |
 | 房间管理与目录 | 运营改容量、新预留开关和发票期限，与修改标签及可发现性各有入口。以操作者和请求键查询回执，按权威代次校验，有未完成操作时同房其他修改返回冲突。PG 故障测试覆盖回执、审计、续租及其他房间继续操作。 | 两组设置可一起提交一次。目录策略、审计和同一修订的回执先在 PostgreSQL 提交，权威房间随后安装。已验证的待处理变更可由有权限的另一位管理员完成或取消。原权威失效后待处理回执过期。[接口与状态](../BACKEND.md#账号角色和入房) · [两连接池回归](../../../server/platform/backend/operator_room_controls_postgres_test.go) |
@@ -21,7 +21,7 @@
 | --- | --- |
 | Colyseus 逐席保留 | `Room.allowReconnection(client, seconds \| "manual")` 可为该席选择期限，也可由应用结束保留承诺。Astra 现在支持由可信玩法为单席选择默认、固定时长或由服务端提前结束的保留，时长上限 10 分钟。原已掉线的席位接管后按其原截止时间恢复，释放操作同时使旧检查点的该席凭据失效。[Colyseus 实现][col-reconnect] · [Astra 重连协议](../../network/PROTOCOL.md#自动重连原席位) |
 | Colyseus 组合目录更新 | `setMatchmaking` 允许一次提交容量、锁、元数据和可见性，PostgreSQL driver 可一次更新目录行。上游 Room 会先改变本机状态并通知可见性，数据库更新失败仍存在观察窗口。Astra 已支持合并更新容量、锁、期限、标签和可见性，使用同一回执及目录修订。故障测试覆盖 PostgreSQL 提交失败后未改变权威房间，以及原操作者撤权后由管理员接手。[Colyseus Room][col-listing] · [PostgreSQL driver][col-postgres] |
-| Colyseus Schema 对象图与集合 | Schema 能跟踪嵌套对象、集合和引用变化。`StateView` 的优先级与 `maxPerTick` 针对已订阅的流式集合条目。该预算按条目计量。Astra 当前用标量声明、AOI、逐人视图、有界分包和可覆盖状态；玩法可把动态集合表达为稳定 ID 的记录。当前待补的是有真实热点需求的逐收件人记录优先级与预算，先度量字段大小、记录积压和关键动作延迟。[Schema 固定源码][schema-stream] · [Astra 韧性实测](../../network/OPEN_WORLD_AOI.md#公共状态频繁变化时动作何时能发出) |
+| Colyseus Schema 对象图与集合 | Schema 能跟踪嵌套对象、集合和引用变化。`StateView` 的优先级与 `maxPerTick` 针对已订阅的流式集合条目，该预算按条目计量。Astra 用标量声明、AOI 和有稳定 ID 的记录表达动态集合，并提供逐席发送字节预算和可丢弃字段的逐席优先级。可靠记录保持整批交付。[Schema 固定源码][schema-stream] · [Astra 韧性实测](../../network/SEND_SCHEDULING.md) |
 | Colyseus 的开发环境与发行选择 | JavaScript 房间注册、可替换的目录及 Presence driver、浏览器传输、通用房间测试/压测工具和独立运营包都属于该生态。Astra 使用 Go 静态注册、GNS 原生传输、PostgreSQL 目录、可选 Redis、C# 测试工具和双语 React 运营台。浏览器实时入房已列为项目范围外。[上游工作区明细](COLYSEUS_INFRASTRUCTURE.md) · [插件和测试](COLYSEUS_COMPANIONS.md) |
 | Nakama 的随包运行时 | 上游内置 Go、JavaScript、Lua、多种钩子、RPC 语境、脚本本地缓存及额外运维接口。Astra 用类型化 Go 注册和房间钩子扩展玩法，PostgreSQL 事务管理跨领域效果。内置 JS/Lua 插件运行时已列为项目范围外。[Nakama Go 登记](NAKAMA_RUNTIME.md) · [脚本差异](NAKAMA_SCRIPTING.md) · [Astra 房间扩展](../ROOM_PLUGINS.md) |
 | Nakama 的身份和支付渠道 | Astra 的身份验证、验单和结算查询可分别接入。Steam 已有已绑定账号登录、单商品发放和经运营主动触发的退款及拒付对账。Nakama 内置更多登录与商店渠道、好友导入、订阅记录及渠道通知。Steam 商户联测、周期账单和额外支付方式随发行渠道验收。[提供器明细](NAKAMA_PROVIDERS.md) |

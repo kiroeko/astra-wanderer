@@ -49,6 +49,8 @@ type degradedLinkStats struct {
 	ImpairedReorderedPackets        uint64
 	BlackoutDroppedPackets          uint64
 	BlackoutDroppedBytes            uint64
+	SizeFilteredPackets             uint64
+	SizeFilteredBytes               uint64
 	QueueHighWater                  uint64
 	QueueOverflowPackets            uint64
 	QueueOverflowBytes              uint64
@@ -65,6 +67,7 @@ type degradedLink struct {
 	address   netip.AddrPort
 	target    netip.AddrPort
 	mode      atomic.Uint64 // Low bits are the mode, high bits are the blackout generation.
+	wideLoss  atomic.Int32  // Nonzero threshold drops the next sufficiently large server data datagram.
 	done      chan struct{}
 	closeOnce sync.Once
 	mu        sync.Mutex
@@ -89,6 +92,11 @@ func newDegradedLink(t *testing.T, target netip.AddrPort) *degradedLink {
 }
 
 func (l *degradedLink) Address() string { return l.address.String() }
+
+// DropNextWideData injects one loss based on the public UDP packet type and size.
+func (l *degradedLink) DropNextWideData(minBytes int32) {
+	l.wideLoss.Store(minBytes)
+}
 
 func (l *degradedLink) SetMode(mode degradedLinkMode) {
 	for {
@@ -242,6 +250,12 @@ func (l *degradedLink) receiveDownlink(state *degradedLinkState, now time.Time, 
 	}
 	state.downlinkSequence++
 	size := uint64(len(data))
+	threshold := l.wideLoss.Load()
+	if threshold > 0 && len(data) >= int(threshold) && data[0]&0x80 != 0 && l.wideLoss.CompareAndSwap(threshold, 0) {
+		state.stats.SizeFilteredPackets++
+		state.stats.SizeFilteredBytes += size
+		return nil
+	}
 	switch mode {
 	case degradedLinkBlackout:
 		state.stats.BlackoutDroppedPackets++

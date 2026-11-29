@@ -34,6 +34,8 @@ type ServerConfig struct {
 	MaxConnections     int
 	MaxMessagesPerPoll int
 	ReceiveQuota       ReceiveQuotaConfig
+	SendBudget         SendBudgetConfig
+	SplitReliableLanes bool
 	Authorize          Authorizer
 	// ActionTrace records diagnostics until the host stops its room and network loops.
 	ActionTrace *ActionTrace
@@ -53,6 +55,7 @@ func DefaultServerConfig(authorize Authorizer) ServerConfig {
 
 type Server struct {
 	transport Transport
+	lanes     LaneTransport
 	config    ServerConfig
 	rooms     map[string]*Room
 	peers     map[Connection]*peer
@@ -60,6 +63,7 @@ type Server struct {
 	// The random room epoch spreads tick writers across fixed, host-lifetime counters.
 	tickDurations [16]tickDurationShard
 	receiveQuota  receiveQuotaCounters
+	sendMetrics   sendCounters
 
 	mu       sync.RWMutex
 	started  bool
@@ -86,6 +90,8 @@ type ServerLimits struct {
 	MaxConnections      int                `json:"max_connections"`
 	MaxMessagesPerPoll  int                `json:"max_messages_per_poll"`
 	ReceiveQuota        ReceiveQuotaConfig `json:"receive_quota"`
+	SendBudget          SendBudgetConfig   `json:"send_budget"`
+	SplitReliableLanes  bool               `json:"split_reliable_lanes"`
 	RequireReservations bool               `json:"require_reservations"`
 }
 
@@ -93,7 +99,8 @@ func (s *Server) Limits() ServerLimits {
 	config := s.config
 	return ServerLimits{PollInterval: config.PollInterval.String(), JoinTimeout: config.JoinTimeout.String(),
 		MaxRooms: config.MaxRooms, MaxConnections: config.MaxConnections, MaxMessagesPerPoll: config.MaxMessagesPerPoll,
-		ReceiveQuota: config.ReceiveQuota, RequireReservations: config.RequireReservations}
+		ReceiveQuota: config.ReceiveQuota, SendBudget: config.SendBudget, SplitReliableLanes: config.SplitReliableLanes,
+		RequireReservations: config.RequireReservations}
 }
 
 // Validate checks connection admission, network timing and capacity limits.
@@ -106,7 +113,7 @@ func (config ServerConfig) Validate() error {
 		config.MaxMessagesPerPoll < 1 || config.MaxMessagesPerPoll > 4096 {
 		return errors.New("invalid server configuration")
 	}
-	return config.ReceiveQuota.validate()
+	return errors.Join(config.ReceiveQuota.validate(), config.SendBudget.validate())
 }
 
 // NewServer takes ownership of transport on success.
@@ -114,11 +121,22 @@ func NewServer(transport Transport, config ServerConfig) (*Server, error) {
 	if transport == nil {
 		return nil, errors.New("transport is required")
 	}
+	var lanes LaneTransport
+	if config.SplitReliableLanes {
+		var ok bool
+		lanes, ok = transport.(LaneTransport)
+		if !ok {
+			return nil, errors.New("split reliable lanes require a lane-capable transport")
+		}
+		if !config.SendBudget.enabled() {
+			config.SendBudget = DefaultSendBudgetConfig()
+		}
+	}
 	if err := config.Validate(); err != nil {
 		return nil, err
 	}
 	return &Server{
-		transport: transport, config: config, rooms: make(map[string]*Room),
+		transport: transport, lanes: lanes, config: config, rooms: make(map[string]*Room),
 		peers: make(map[Connection]*peer), done: make(chan struct{}),
 	}, nil
 }
@@ -339,12 +357,17 @@ func (s *Server) poll(now time.Time) error {
 			}
 		case Message:
 			if p := s.peers[event.Connection]; p != nil && s.acceptReceive(p, event, now) {
-				s.receive(p, event.Data)
+				s.receive(p, event.Data, event.Unreliable)
 			}
 		}
 	}
 	for id, p := range s.peers {
-		if p.gone.Load() || !p.joined.Load() && now.After(p.joinDeadline) {
+		waitingForAck := p.splitLanes && p.joined.Load() && !p.welcomeAcked
+		handshakeExpired := (!p.joined.Load() || waitingForAck) && !now.Before(p.joinDeadline)
+		if p.gone.Load() || handshakeExpired {
+			if handshakeExpired && waitingForAck {
+				s.sendMetrics.welcomeAckTimeouts.Add(1)
+			}
 			s.transport.Disconnect(id, false)
 			p.gone.Store(true)
 			delete(s.peers, id)
@@ -353,7 +376,7 @@ func (s *Server) poll(now time.Time) error {
 		if p.room != nil && p.room.Closed() && !p.stop.Load() {
 			p.fail(wire.FailureCode_FAILURE_CODE_ROOM_CLOSED)
 		}
-		if !s.flush(p) {
+		if !s.flushAt(p, now) {
 			s.transport.Disconnect(id, p.stop.Load() && !p.gone.Load())
 			p.gone.Store(true)
 			delete(s.peers, id)
@@ -363,7 +386,7 @@ func (s *Server) poll(now time.Time) error {
 	return nil
 }
 
-func (s *Server) receive(p *peer, data []byte) {
+func (s *Server) receive(p *peer, data []byte, unreliable bool) {
 	if p.stop.Load() || p.gone.Load() {
 		return
 	}
@@ -375,6 +398,17 @@ func (s *Server) receive(p *peer, data []byte) {
 	}
 	if p.room == nil {
 		s.routeJoin(p, &packet)
+		return
+	}
+	if ack := packet.GetWelcomeAck(); ack != nil {
+		if expected := p.welcome.Load(); p.splitLanes && p.sentControl && !p.welcomeAcked && !unreliable &&
+			expected != nil && ack.Epoch == expected.epoch && ack.BaselineTick == expected.baselineTick {
+			p.welcomeAcked = true
+			s.sendMetrics.welcomeAcks.Add(1)
+		}
+		return
+	}
+	if p.splitLanes && !p.welcomeAcked {
 		return
 	}
 	switch packet.Body.(type) {
@@ -426,6 +460,13 @@ func (s *Server) routeJoin(p *peer, packet *wire.Packet) {
 		}
 		admission.ActorData = slices.Clone(admission.ActorData)
 	}
+	if s.lanes != nil {
+		if err := s.lanes.ConfigureLanes(p.id); err != nil {
+			p.fail(wire.FailureCode_FAILURE_CODE_OVERLOADED)
+			return
+		}
+		p.splitLanes = true
+	}
 	p.room = room
 	p.reliable = make(chan []byte, room.config.ReliableQueueSize)
 	if !room.submit(roomInput{peer: p, packet: packet, admission: admission}) {
@@ -437,7 +478,7 @@ func (s *Server) routeJoin(p *peer, packet *wire.Packet) {
 	}
 }
 
-func (s *Server) flushReliable(p *peer, queue <-chan []byte, staged *[]byte, limit int) int {
+func (s *Server) flushReliable(p *peer, queue <-chan []byte, staged *[]byte, limit int, lane uint8, now time.Time) int {
 	for sent := 0; sent < limit; sent++ {
 		if *staged == nil {
 			select {
@@ -446,54 +487,121 @@ func (s *Server) flushReliable(p *peer, queue <-chan []byte, staged *[]byte, lim
 				return sent
 			}
 		}
-		ok, err := s.transport.Send(p.id, *staged, Reliable)
-		if err != nil {
-			p.gone.Store(true)
-			return sent
+		size := len(*staged)
+		if lane == StateLane {
+			if s.config.SendBudget.enabled() && float64(size) > p.send.state {
+				s.sendMetrics.stateBudgetWaits.Add(1)
+				return sent
+			}
+			if !s.nativeSendRoom(p, now, StateLane, size) {
+				s.sendMetrics.nativeStateWaits.Add(1)
+				return sent
+			}
 		}
-		if !ok {
+		if !s.sendPayload(p, *staged, Reliable, lane) {
 			return sent // This queue retains its exact head for the next poll.
 		}
-		if s.config.ActionTrace != nil && queue == p.reliable {
-			p.traceAcceptedControl(*staged)
+		if lane == StateLane {
+			if s.config.SendBudget.enabled() {
+				p.send.state -= float64(size)
+			}
+			s.sendMetrics.stateBytes.Add(uint64(size))
+		} else {
+			s.sendMetrics.controlBytes.Add(uint64(size))
+			if s.config.ActionTrace != nil {
+				p.traceAcceptedControl(*staged)
+			}
 		}
 		*staged = nil
 	}
 	return limit
 }
 
-func (s *Server) sendUnreliable(p *peer, data []byte) bool {
-	accepted, err := s.transport.Send(p.id, data, Unreliable)
+func (s *Server) sendPayload(p *peer, data []byte, delivery Delivery, lane uint8) bool {
+	var accepted bool
+	var err error
+	if p.splitLanes && lane == StateLane {
+		accepted, err = s.lanes.SendLane(p.id, data, delivery, StateLane)
+	} else {
+		accepted, err = s.transport.Send(p.id, data, delivery)
+	}
 	if err != nil {
 		p.gone.Store(true)
 		return false
 	}
+	if !accepted {
+		s.sendMetrics.nativeRefusals.Add(1)
+		return false
+	}
+	if p.splitLanes && p.send.sampleOK {
+		p.send.accepted(lane, delivery, len(data))
+	}
 	return accepted
 }
 
+func (s *Server) canSendRealtime(p *peer, size int, now time.Time) bool {
+	ok := (!s.config.SendBudget.enabled() || float64(size) <= p.send.realtime) &&
+		s.nativeSendRoom(p, now, ControlLane, size)
+	if !ok {
+		s.sendMetrics.realtimeSkips.Add(1)
+	}
+	return ok
+}
+
+// A complete snapshot is admitted as one unit. Native refusal during the
+// attempt still leaves the client on its last complete snapshot.
+func (s *Server) sendRealtime(p *peer, data []byte) bool {
+	if !s.sendPayload(p, data, Unreliable, ControlLane) {
+		return false
+	}
+	if s.config.SendBudget.enabled() {
+		p.send.realtime -= float64(len(data))
+	}
+	s.sendMetrics.realtimeBytes.Add(uint64(len(data)))
+	return true
+}
+
 func (s *Server) flush(p *peer) bool {
+	return s.flushAt(p, time.Now())
+}
+
+func (s *Server) flushAt(p *peer, now time.Time) bool {
 	const budget = 8
+	if s.config.SendBudget.enabled() {
+		p.send.refill(now, s.config.SendBudget)
+	}
 	controlLimit := budget
-	if p.stagedPage != nil || len(p.pages) > 0 {
+	readyForState := !p.splitLanes || p.welcomeAcked
+	if readyForState && (p.stagedPage != nil || len(p.pages) > 0) {
 		controlLimit-- // Keep a send opportunity for a long-running transfer.
 	}
-	controls := s.flushReliable(p, p.reliable, &p.staged, controlLimit)
-	p.sentControl = p.sentControl || controls > 0
+	controls := s.flushReliable(p, p.reliable, &p.staged, controlLimit, ControlLane, now)
+	if controls > 0 && !p.sentControl {
+		p.sentControl = true
+		if p.splitLanes && p.welcome.Load() != nil {
+			p.joinDeadline = now.Add(s.config.JoinTimeout)
+		}
+	}
 	if p.gone.Load() {
 		return false
 	}
 	if p.stop.Load() {
 		return p.staged != nil || len(p.reliable) != 0
 	}
+	if !readyForState {
+		return true
+	}
 	if pong := p.pong.Swap(nil); pong != nil {
-		s.sendUnreliable(p, pong.data)
+		if s.sendPayload(p, pong.data, Unreliable, ControlLane) {
+			s.sendMetrics.controlBytes.Add(uint64(len(pong.data)))
+		}
 	}
 	if p.gone.Load() {
 		return false
 	}
 	snapshot := p.snapshot.Swap(nil)
-	if snapshot != nil && snapshot.data != nil {
-		s.sendUnreliable(p, snapshot.data)
+	if snapshot != nil && snapshot.data != nil && s.canSendRealtime(p, len(snapshot.data), now) {
+		s.sendRealtime(p, snapshot.data)
 	}
 	if p.gone.Load() {
 		return false
@@ -501,22 +609,32 @@ func (s *Server) flush(p *peer) bool {
 	// Receive-side record assembly starts with Welcome. The room can enqueue
 	// Welcome and a deferred baseline between two polls of these queues.
 	if p.sentControl {
-		s.flushReliable(p, p.pages, &p.stagedPage, min(recordBurst, budget-controls))
+		s.flushReliable(p, p.pages, &p.stagedPage, min(recordBurst, budget-controls), StateLane, now)
 	}
 	// A fragmented snapshot uses the latest slot as one unit. Once a part is
 	// refused, no later part of that snapshot can complete the client's view.
-	if snapshot != nil && p.sentControl && p.staged == nil && !p.gone.Load() {
+	if snapshot != nil && len(snapshot.parts) != 0 && p.sentControl && p.staged == nil && !p.gone.Load() &&
+		s.canSendRealtime(p, snapshot.fragmentBytes(), now) {
 		for _, part := range snapshot.parts {
-			if !s.sendUnreliable(p, part) {
+			if !s.sendRealtime(p, part) {
 				break
 			}
 		}
 	}
 	// Disposable effects never wait behind a refused send or consume reliable
 	// queue capacity. A congested transport can drop this attempt as well.
-	for _, disposable := range []*datagram{p.unreliableEvents.Swap(nil), p.recordProjection.Swap(nil)} {
-		if disposable != nil && p.sentControl && p.staged == nil && p.stagedPage == nil && !p.gone.Load() {
-			s.sendUnreliable(p, disposable.data)
+	if disposable := p.unreliableEvents.Swap(nil); disposable != nil && p.sentControl && p.staged == nil &&
+		p.stagedPage == nil && !p.gone.Load() && s.canSendRealtime(p, len(disposable.data), now) {
+		s.sendRealtime(p, disposable.data)
+	}
+	if !s.config.SendBudget.enabled() {
+		if projection := p.recordProjection.Swap(nil); projection != nil && p.sentControl && p.staged == nil && p.stagedPage == nil && !p.gone.Load() {
+			s.sendRealtime(p, projection.data)
+		}
+	} else if projection := p.recordProjection.Load(); projection != nil && p.sentControl && p.staged == nil &&
+		!p.gone.Load() && s.canSendRealtime(p, len(projection.data), now) {
+		if p.recordProjection.CompareAndSwap(projection, nil) {
+			s.sendRealtime(p, projection.data)
 		}
 	}
 	return !p.gone.Load()

@@ -5,9 +5,11 @@ package gns
 import (
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"net/netip"
 	"syscall"
+	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 )
@@ -19,11 +21,19 @@ type Endpoint struct {
 	buffer []byte
 }
 
+var _ netcode.LaneTransport = (*Endpoint)(nil)
+
 type networkEvent struct {
 	kind       netcode.EventKind
 	connection netcode.Connection
 	size       uint32
 	detail     int32
+}
+
+type nativeLaneStatus struct {
+	pendingReliable, pendingUnreliable, sentUnackedReliable int32
+	_                                                       int32
+	queueMicros                                             int64
 }
 
 func bit(value bool) int32 {
@@ -126,6 +136,51 @@ func (ep *Endpoint) Send(connection netcode.Connection, data []byte, delivery ne
 		return false, fmt.Errorf("send on connection %d: native status %d", connection, status)
 	}
 	return status == 1, nil
+}
+
+// ConfigureLanes enables control and state lanes in this direction only.
+func (ep *Endpoint) ConfigureLanes(connection netcode.Connection) error {
+	if status := ep.lib.configureLanesNative(ep.handle, connection); status != 1 {
+		return fmt.Errorf("configure lanes on connection %d: native status %d", connection, status)
+	}
+	return nil
+}
+
+func (ep *Endpoint) SendLane(connection netcode.Connection, data []byte, delivery netcode.Delivery, lane uint8) (bool, error) {
+	if lane == 0 {
+		return ep.Send(connection, data, delivery)
+	}
+	status := ep.lib.sendLaneNative(ep.handle, connection, data, bit(bool(delivery)), lane)
+	if status < 0 {
+		return false, fmt.Errorf("send lane %d on connection %d: native status %d", lane, connection, status)
+	}
+	return status == 1, nil
+}
+
+func (ep *Endpoint) LaneStatus(connection netcode.Connection) ([2]netcode.LaneQueueStatus, bool, error) {
+	var lanes [2]netcode.LaneQueueStatus
+	var raw [2]nativeLaneStatus
+	status := ep.lib.laneStatusNative(ep.handle, connection, &raw)
+	if status < 0 {
+		return lanes, false, fmt.Errorf("sample lanes on connection %d: native status %d", connection, status)
+	}
+	if status == 0 {
+		return lanes, false, nil
+	}
+	for _, item := range raw {
+		if item.queueMicros < 0 || item.queueMicros > math.MaxInt64/int64(time.Microsecond) {
+			return lanes, false, nil
+		}
+	}
+	for i, item := range raw {
+		lanes[i] = netcode.LaneQueueStatus{
+			PendingReliable:     int(item.pendingReliable),
+			PendingUnreliable:   int(item.pendingUnreliable),
+			SentUnackedReliable: int(item.sentUnackedReliable),
+			QueueTime:           time.Duration(item.queueMicros) * time.Microsecond,
+		}
+	}
+	return lanes, true, nil
 }
 
 func (ep *Endpoint) Disconnect(connection netcode.Connection, linger bool) {

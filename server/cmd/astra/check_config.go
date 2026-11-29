@@ -91,11 +91,14 @@ func checkConfig(args []string, output io.Writer) error {
 		summary["verified_release"] = verifiedRelease
 	}
 	if settings.Host.Role.AllowsRooms() {
+		network := settings.Network.config()
 		summary["udp"] = settings.Host.UDP
 		summary["effect_journal"] = settings.Host.effectJournalPath()
 		summary["effect_journal_max_pending"] = settings.Host.EffectJournalMaxPending
 		summary["host_placement"] = settings.Host.Placement
-		summary["receive_quota"] = settings.Network.ReceiveQuota
+		summary["receive_quota"] = network.ReceiveQuota
+		summary["send_budget"] = network.SendBudget
+		summary["split_reliable_lanes"] = network.SplitReliableLanes
 		summary["combat_trace_enabled"] = settings.Host.CombatTraceFile != ""
 	}
 	if payout := settings.catalog.ArenaVictory; payout != nil {

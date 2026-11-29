@@ -20,6 +20,7 @@ const (
 	MaxSeatDataBytes       = 16 * 1024
 	resumeTokenBytes       = 32
 	MaxInitialBytes        = 16 << 20 // trusted room configuration and authored map data
+	maxWorldEventsPerTick  = 64
 )
 
 type Tick uint64
@@ -255,7 +256,7 @@ func DefaultRoomConfig() RoomConfig {
 		TicksPerSecond: 60, MoveIntervalTicks: 2, SnapshotIntervalTicks: 3, RecordIntervalTicks: 1,
 		MoveTimeoutTicks: 12, ResumeTicks: 900, RewindTicks: 18,
 		MaxActionAgeTicks: 60, MaxActionLeadTicks: 12,
-		MaxPlayers: 8, MaxActors: 64, MaxEventsPerTick: 64,
+		MaxPlayers: 8, MaxActors: 64, MaxEventsPerTick: maxWorldEventsPerTick,
 		InboxSize: 512, PeerInboxSize: 32, ReliableQueueSize: 128, ResultHistorySize: 128,
 		InputQueueSize: 32, InputsPerTick: 1,
 		MaxViewExtrapolationTicks: 2,
@@ -282,7 +283,7 @@ func (c RoomConfig) validate() error {
 		return errors.New("invalid fixed-step input limits")
 	}
 	if c.MaxPlayers < 1 || c.MaxPlayers > 64 || c.MaxActors < c.MaxPlayers || c.MaxActors > 256 ||
-		c.MaxEventsPerTick < 1 || c.MaxEventsPerTick > 64 ||
+		c.MaxEventsPerTick < 1 || c.MaxEventsPerTick > maxWorldEventsPerTick ||
 		c.InboxSize < c.MaxPlayers || c.InboxSize > 4096 ||
 		c.PeerInboxSize < 2 || c.PeerInboxSize > min(c.InboxSize, 128) ||
 		c.ReliableQueueSize < c.PeerInboxSize+2 || c.ReliableQueueSize > 1024 ||

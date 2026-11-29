@@ -187,6 +187,7 @@ func (s *seat) resetRecords() {
 	s.projectionAnchors = nil
 	s.projectionStart = regionRecordKey{}
 	s.projectionCursor = regionRecordKey{}
+	s.projectionRank = projectionWindow{}
 }
 
 func (r *Room) publishRecords(s *seat, view *recordSelection) int {

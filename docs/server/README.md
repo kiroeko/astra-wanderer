@@ -74,7 +74,7 @@ cd server
 
 PostgreSQL 后端的运行方式、集成测试和 HTTP 入房契约见 [后端说明](BACKEND.md)。
 
-在 `server` 目录运行 `go run ./cmd/arena`。示例在 `127.0.0.1:7000` 上开放 UDP，房间名是 `arena`，两位玩家分别使用开发票据 `local-player` 和 `local-player-2`。用 `-port 0` 选择动态端口，用 `-listen 0.0.0.0` 在局域网试玩，用 `-record out/arena.jsonl` 录制一场战斗。结束时用 Ctrl+C，让房间写入录制尾部。
+在 `server` 目录运行 `go run ./cmd/arena`。示例在 `127.0.0.1:7000` 上开放 UDP，房间名是 `arena`，两位玩家分别使用开发票据 `local-player` 和 `local-player-2`。本地演练启用与正式宿主相同的 GNS 分流及默认发送预算。用 `-port 0` 选择动态端口，用 `-listen 0.0.0.0` 在局域网试玩，用 `-record out/arena.jsonl` 录制一场战斗。结束时用 Ctrl+C，让房间写入录制尾部。
 
 本地原型在两端显式开启直连开发模式。这种连接使用 GNS 加密，允许未认证的对端身份。账号服通过 `-udp-ca` 启用严格模式，构建目录中的 GNS 源码副本允许已装载本地签名证书的监听器启动。运行参数与验收见 [公网部署](BACKEND.md#公网部署)。
 

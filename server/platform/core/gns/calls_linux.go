@@ -27,6 +27,15 @@ static int32_t net_read(void *fn, uintptr_t endpoint, AstraNetEvent *event, void
 static int32_t net_send(void *fn, uintptr_t endpoint, uint32_t connection, const void *data, uint32_t size, int32_t reliable) {
 	return CALL(astra_net_send, fn, (void *)endpoint, connection, data, size, reliable);
 }
+static int32_t net_configure_lanes(void *fn, uintptr_t endpoint, uint32_t connection) {
+	return CALL(astra_net_configure_lanes, fn, (void *)endpoint, connection);
+}
+static int32_t net_send_lane(void *fn, uintptr_t endpoint, uint32_t connection, const void *data, uint32_t size, int32_t reliable, uint8_t lane) {
+	return CALL(astra_net_send_lane, fn, (void *)endpoint, connection, data, size, reliable, lane);
+}
+static int32_t net_lane_status(void *fn, uintptr_t endpoint, uint32_t connection, AstraNetLaneStatus *lanes) {
+	return CALL(astra_net_lane_status, fn, (void *)endpoint, connection, lanes);
+}
 static void net_close(void *fn, uintptr_t endpoint, uint32_t connection, int32_t linger) {
 	CALL(astra_net_close, fn, (void *)endpoint, connection, linger);
 }
@@ -75,6 +84,19 @@ func (lib *Library) readNative(handle uintptr, event *networkEvent, buffer []byt
 func (lib *Library) sendNative(handle uintptr, connection netcode.Connection, data []byte, reliable int32) int32 {
 	return int32(C.net_send(lib.send, C.uintptr_t(handle), C.uint32_t(connection),
 		unsafe.Pointer(unsafe.SliceData(data)), C.uint32_t(len(data)), C.int32_t(reliable)))
+}
+
+func (lib *Library) configureLanesNative(handle uintptr, connection netcode.Connection) int32 {
+	return int32(C.net_configure_lanes(lib.configureLanes, C.uintptr_t(handle), C.uint32_t(connection)))
+}
+
+func (lib *Library) sendLaneNative(handle uintptr, connection netcode.Connection, data []byte, reliable int32, lane uint8) int32 {
+	return int32(C.net_send_lane(lib.sendLane, C.uintptr_t(handle), C.uint32_t(connection),
+		unsafe.Pointer(unsafe.SliceData(data)), C.uint32_t(len(data)), C.int32_t(reliable), C.uint8_t(lane)))
+}
+
+func (lib *Library) laneStatusNative(handle uintptr, connection netcode.Connection, lanes *[2]nativeLaneStatus) int32 {
+	return int32(C.net_lane_status(lib.laneStatus, C.uintptr_t(handle), C.uint32_t(connection), (*C.AstraNetLaneStatus)(unsafe.Pointer(lanes))))
 }
 
 func (lib *Library) closeNative(handle uintptr, connection netcode.Connection, linger int32) {

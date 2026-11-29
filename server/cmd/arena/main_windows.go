@@ -61,6 +61,7 @@ func run(host string, port uint, dll, record, trace string) (runErr error) {
 			return netcode.Admission{}, errors.New("invalid local development ticket")
 		}
 	})
+	cfg.SplitReliableLanes = true
 	if trace != "" {
 		cfg.ActionTrace, err = netcode.OpenActionTrace(trace, "local-arena")
 		if err != nil {

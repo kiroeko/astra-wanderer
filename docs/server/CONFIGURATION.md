@@ -155,6 +155,21 @@ python -B -u server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04 `
 
 少量超额的不可靠移动或心跳可以丢弃。同一连接在一秒内第 33 次超额不可靠消息会触发过载关闭。可靠消息一旦超额即返回过载并关闭连接。客户端可以用原席位的重连令牌重发尚未确认的动作和逐步输入。用 `check-config` 查看实际配置，用运营 API 的 `receive_quota` 和 Prometheus 的 `astra_receive_quota_*` 计数器查看消息限额、字节限额、丢包和断开的累计结果。
 
+### 每连接出站预算
+
+正式房间宿主默认启用 `network.split_reliable_lanes`。在 `network.send_budget` 设置每席允许发给 GNS 的状态数据量，以及原生缓冲预留。两个配置均在启动时读取，`check-config` 显示生效值。`split_reliable_lanes: false` 可供单流对照，仍使用应用层字节预算。原生水位和保留空间在分流时生效。
+
+| `network.send_budget` 字段 | 默认字节数 | 作用 |
+| --- | ---: | --- |
+| `state_bytes_per_second` | 262144 | 每秒恢复的可靠状态额度。 |
+| `state_burst_bytes` | 49152 | 可靠状态额度上限，至少能容纳单条允许的最大状态消息，涵盖记录分包和依赖记录的事件批次。 |
+| `realtime_bytes_per_second` | 262144 | 每秒恢复的可丢弃实时数据额度。 |
+| `realtime_burst_bytes` | 81920 | 可丢弃实时额度上限，至少容纳一张完整的大型角色快照及外层分片。 |
+| `native_state_pending_bytes` | 65536 | 原生状态 lane 中待发的字节上限，也须能容纳单条允许的最大状态消息。 |
+| `native_control_reserve_bytes` | 65536 | 为控制消息预留的原生连接缓冲。 |
+
+运营宿主详情的 `send` 和 Prometheus 的 `astra_send_*` 分别提供各类实际提交字节、可靠状态延期、跳过的实时发送机会、原生拒收、握手确认和队列峰值。队列时间峰值是 GNS 估计的待发时间。实际动作确认用客户端计时测量。[发包与实测](../network/SEND_SCHEDULING.md)
+
 可选的 `host.record_directory` 指定回放目录，启动后为每个新房间分别录制，每房缓冲 64 个模拟步。默认关闭录制。[回放文件与校验](REPLAY.md)
 
 `host.reward_commit_timeout` 默认 `"2s"`。它限定演练奖励在房间内提交 PostgreSQL 的等待时间，以及林地后台每次尝试写入 PostgreSQL 的期限。林地公开击倒前等待本地日志持久接收，已开始的磁盘提交需要等待其实际结果。普通移动和未产生奖励的攻击沿用内存计算。[奖励发布与恢复](BACKEND.md#战斗结算与交易)

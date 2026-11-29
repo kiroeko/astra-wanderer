@@ -250,7 +250,7 @@ func TestAdmissionCopiesAndRecordsInitialActorData(t *testing.T) {
 	p := newPeer(1, 1)
 	server.receive(p, packetBytes(&wire.Packet{Body: &wire.Packet_Join{Join: &wire.Join{
 		Version: ProtocolVersion, Room: "test",
-	}}}))
+	}}}), false)
 	initial[0] = 5
 	advanceTest(t, room, 1)
 	welcome := recvTest(t, p).GetWelcome()

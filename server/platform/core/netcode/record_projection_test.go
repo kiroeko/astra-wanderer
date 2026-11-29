@@ -24,6 +24,12 @@ func (w *projectionTestWorld) Step(input TickInput, history History) (Frame, err
 }
 
 func newProjectionTestRoom(t *testing.T, recordInterval, projectionInterval uint32, visible func(ActorState, RoomRecord) bool) (*Room, *projectionTestWorld) {
+	return newProjectionPolicyTestRoom(t, recordInterval, projectionInterval, visible, nil)
+}
+
+func newProjectionPolicyTestRoom(t *testing.T, recordInterval, projectionInterval uint32, visible func(ActorState, RoomRecord) bool,
+	priority func(ActorState, RoomRecord) RecordProjectionPriority,
+) (*Room, *projectionTestWorld) {
 	t.Helper()
 	schema, err := ParseStateSchema([]byte(projectionTestSchema))
 	if err != nil {
@@ -34,7 +40,8 @@ func newProjectionTestRoom(t *testing.T, recordInterval, projectionInterval uint
 	world := &projectionTestWorld{recordEventWorld: &recordEventWorld{testWorld: &testWorld{players: make(map[ActorID]ActorState)},
 		positions: map[ActorID]int32{1: 1, 2: 21}}}
 	room, err := newRoom("record-projection", RoomOptions{Config: config, StateSchemas: []*StateSchema{schema}, VisibleRecord: visible,
-		NewWorld: func([]byte) (World, error) { return world, nil }})
+		ProjectionPriority: priority,
+		NewWorld:           func([]byte) (World, error) { return world, nil }})
 	if err != nil {
 		t.Fatal(err)
 	}

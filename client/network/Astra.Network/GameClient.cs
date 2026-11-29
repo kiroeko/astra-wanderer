@@ -31,6 +31,7 @@ public sealed partial class GameClient : IDisposable
     private string _address = "";
     private string _room = "";
     private byte[]? _joinPacket;
+    private byte[]? _welcomeAck;
     private double _joinDeadline;
     private ulong _epoch;
     private ulong _baselineTick;
@@ -219,6 +220,7 @@ public sealed partial class GameClient : IDisposable
         _transport = null;
         _reconnectTarget = null;
         _joinPacket = null;
+        _welcomeAck = null;
         _snapshots.Reset();
         _records.Reset();
         _events.Reset();
@@ -516,6 +518,9 @@ public sealed partial class GameClient : IDisposable
         ActorId = welcome.ActorId;
         _epoch = baseline.Epoch;
         _baselineTick = frame.Tick;
+        _welcomeAck = welcome.StateLaneRequiresAck
+            ? new Packet { WelcomeAck = new WelcomeAck { Epoch = _epoch, BaselineTick = _baselineTick } }.ToByteArray()
+            : null;
         _snapshots.Reset(_epoch, frame.Tick);
         _events.Reset(frame.Tick);
         _rate = welcome.TicksPerSecond;
@@ -586,6 +591,12 @@ public sealed partial class GameClient : IDisposable
 
     private void UpdateActive(NativeTransport transport, MoveDirection direction, double now, double delta)
     {
+        if (_welcomeAck is { } ack)
+        {
+            if (!transport.Send(ack, reliable: true))
+                return;
+            _welcomeAck = null;
+        }
         var clock = _clock!;
         var estimate = clock.Estimate(now);
         var targetTick = (ulong)Math.Floor(estimate) + _predictionLead;

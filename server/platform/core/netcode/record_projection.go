@@ -239,17 +239,24 @@ func (r *Room) recordProjectionDue() bool {
 
 func (r *Room) publishRecordProjection(s *seat, frame Frame) {
 	previous := s.peer.recordProjection.Load()
-	start := s.projectionCursor
+	start, rankStart := s.projectionCursor, s.projectionRank.cursor
 	if previous != nil {
 		// Refresh this window rather than replacing it with a different set of
 		// keys. Slow polling must still allow every visible field a turn.
-		start = s.projectionStart
+		start, rankStart = s.projectionStart, s.projectionRank.start
 	}
-	next, cursor := r.buildRecordProjection(s, frame, start)
+	var next *datagram
+	var cursor, rankCursor regionRecordKey
+	if r.projectionPriority == nil {
+		next, cursor = r.buildRecordProjection(s, frame, start)
+	} else {
+		next, cursor, rankCursor = r.buildPrioritizedRecordProjection(s, frame, start, rankStart)
+	}
 	if !s.peer.recordProjection.CompareAndSwap(previous, next) {
 		return // The transport consumed the previous window while we built it.
 	}
 	s.projectionStart, s.projectionCursor = start, cursor
+	s.projectionRank = projectionWindow{start: rankStart, cursor: rankCursor}
 }
 
 func (r *Room) buildRecordProjection(s *seat, frame Frame, start regionRecordKey) (*datagram, regionRecordKey) {
@@ -263,28 +270,45 @@ func (r *Room) buildRecordProjection(s *seat, frame Frame, start regionRecordKey
 	}
 	index, _ := slices.BinarySearchFunc(anchors, start, compareProjectionAnchor)
 	index %= len(anchors)
-	projection := &wire.RecordProjection{Epoch: r.epoch, Tick: uint64(r.tick)}
-	bodyBytes := proto.Size(projection)
+	projection := newRecordProjectionPacket(r.epoch, r.tick)
 	for range min(len(anchors), maxProjectionScan) {
 		anchor := anchors[index]
-		if record, visible := r.projectedRecord(anchor, observer, frame.Records); visible {
-			item := &wire.ProjectedRecord{Key: wireRecordKey(record), AnchorTick: anchor.anchorTick, Data: record.Data}
-			withItem := bodyBytes + protowire.SizeTag(3) + protowire.SizeBytes(proto.Size(item))
-			if protowire.SizeTag(13)+protowire.SizeBytes(withItem) > maxRecordProjectionBytes {
-				break // Start the next datagram with this visible key.
-			}
-			projection.Items = append(projection.Items, item)
-			bodyBytes = withItem
+		if record, visible := r.projectedRecord(anchor, observer, frame.Records); visible &&
+			!projection.add(record, anchor.anchorTick, maxRecordProjectionBytes) {
+			break // Start the next datagram with this visible key.
 		}
 		index = (index + 1) % len(anchors)
-		if len(projection.Items) == maxRecordProjectionItems {
+		if len(projection.message.Items) == maxRecordProjectionItems {
 			break
 		}
 	}
-	cursor := anchors[index].key
-	if len(projection.Items) == 0 {
-		return nil, cursor
+	return projection.datagram(), anchors[index].key
+}
+
+type recordProjectionPacket struct {
+	message   *wire.RecordProjection
+	bodyBytes int
+}
+
+func newRecordProjectionPacket(epoch uint64, tick Tick) recordProjectionPacket {
+	message := &wire.RecordProjection{Epoch: epoch, Tick: uint64(tick)}
+	return recordProjectionPacket{message, proto.Size(message)}
+}
+
+func (p *recordProjectionPacket) add(record RoomRecord, anchorTick uint64, limit int) bool {
+	item := &wire.ProjectedRecord{Key: wireRecordKey(record), AnchorTick: anchorTick, Data: record.Data}
+	withItem := p.bodyBytes + protowire.SizeTag(3) + protowire.SizeBytes(proto.Size(item))
+	if protowire.SizeTag(13)+protowire.SizeBytes(withItem) > limit {
+		return false
 	}
-	data := packetBytes(&wire.Packet{Body: &wire.Packet_RecordProjection{RecordProjection: projection}})
-	return &datagram{data: data}, cursor
+	p.message.Items = append(p.message.Items, item)
+	p.bodyBytes = withItem
+	return true
+}
+
+func (p *recordProjectionPacket) datagram() *datagram {
+	if len(p.message.Items) == 0 {
+		return nil
+	}
+	return &datagram{data: packetBytes(&wire.Packet{Body: &wire.Packet_RecordProjection{RecordProjection: p.message}})}
 }

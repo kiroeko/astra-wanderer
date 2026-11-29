@@ -20,6 +20,7 @@ message Packet {
     InputBatch inputs = 12;
     RecordProjection record_projection = 13;
     SnapshotPart snapshot_part = 14;
+    WelcomeAck welcome_ack = 15;
   }
 }
 
@@ -51,6 +52,13 @@ message Welcome {
   // This snapshot's record baseline follows in ordered RecordPatch messages.
   // Until the final part arrives, the seat has no committed record view.
   bool record_baseline_pending = 18;
+  // Reliable state on a separate transport lane starts after SDK acceptance.
+  bool state_lane_requires_ack = 19;
+}
+
+message WelcomeAck {
+  uint64 epoch = 1;
+  uint64 baseline_tick = 2;
 }
 
 message StateContracts {

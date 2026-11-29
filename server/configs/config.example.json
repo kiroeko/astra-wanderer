@@ -57,6 +57,15 @@
     "max_rooms": 64,
     "max_connections": 1024,
     "max_messages_per_poll": 256,
+    "split_reliable_lanes": true,
+    "send_budget": {
+      "state_bytes_per_second": 262144,
+      "state_burst_bytes": 49152,
+      "realtime_bytes_per_second": 262144,
+      "realtime_burst_bytes": 81920,
+      "native_state_pending_bytes": 65536,
+      "native_control_reserve_bytes": 65536
+    },
     "receive_quota": {
       "messages_per_second": 1024,
       "bytes_per_second": 1048576,

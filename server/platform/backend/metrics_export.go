@@ -105,6 +105,7 @@ func (a *API) writeLocalGameMetrics(w io.Writer, data Dashboard) {
 	if a.rooms.network != nil {
 		writeTickDurations(w, a.rooms.network.TickDurations())
 		writeReceiveQuotaMetrics(w, data.ReceiveQuota)
+		writeSendMetrics(w, data.Send)
 	}
 	writeRegionMetrics(w, data.Rooms)
 	a.live.writeMetrics(w)

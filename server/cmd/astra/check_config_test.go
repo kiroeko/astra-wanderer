@@ -17,7 +17,7 @@ func TestCheckConfigReportsEffectiveSettingsWithoutCredentials(t *testing.T) {
 		"administrators":[{"username":"operations-fixture","display_name":"Secret name","password":"admin-fixture-secret"}],
 		"host":{"cpu_profiling":true,"placement":{"region":"cn-east","max_cpu_percent":85.5,"max_memory_percent":90}},
 		"smtp":{"enabled":false},"steam":{"enabled":false},
-		"network":{"receive_quota":{"burst_messages":128}},
+		"network":{"receive_quota":{"burst_messages":128},"send_budget":{"state_bytes_per_second":131072}},
 		"gameplay":{"enabled_modes":["arena","farm"]},
 		"matchmaking_wait_stages":{"arena":[{"after_seconds":0,"preferred_players":2,"max_level_gap":0},{"after_seconds":9,"preferred_players":0}]},
 		"modes":{"arena":{"ticks_per_second":30,"snapshot_interval_ticks":2,"record_interval_ticks":75},"farm":{"record_interval_ticks":0,"record_projection_interval_ticks":5}}}`)
@@ -58,6 +58,11 @@ func TestCheckConfigReportsEffectiveSettingsWithoutCredentials(t *testing.T) {
 		Quota struct {
 			BurstMessages int `json:"burst_messages"`
 		} `json:"receive_quota"`
+		SplitReliableLanes bool `json:"split_reliable_lanes"`
+		SendBudget         struct {
+			StateBytesPerSecond       int `json:"state_bytes_per_second"`
+			NativeControlReserveBytes int `json:"native_control_reserve_bytes"`
+		} `json:"send_budget"`
 		Placement struct {
 			Region           string  `json:"region"`
 			MaxCPUPercent    float64 `json:"max_cpu_percent"`
@@ -73,6 +78,9 @@ func TestCheckConfigReportsEffectiveSettingsWithoutCredentials(t *testing.T) {
 		view.Quota.BurstMessages != 128 || view.Placement.Region != "cn-east" ||
 		view.Placement.MaxCPUPercent != 85.5 || view.Placement.MaxMemoryPercent != 90 {
 		t.Fatalf("incorrect effective configuration: %+v", view)
+	}
+	if !view.SplitReliableLanes || view.SendBudget.StateBytesPerSecond != 131072 || view.SendBudget.NativeControlReserveBytes != 65536 {
+		t.Fatalf("incorrect effective network send settings: %+v", view.SendBudget)
 	}
 	pool := view.Database.Pool
 	if pool.MaxOpenConnections != 16 || pool.MaxIdleConnections == nil || *pool.MaxIdleConnections != 0 ||

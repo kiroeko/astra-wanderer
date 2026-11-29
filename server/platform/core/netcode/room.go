@@ -60,6 +60,10 @@ type RoomOptions struct {
 	VisibleActor func(receiver, other ActorState) bool
 	// VisibleRecord further restricts the read-only record view for a receiver.
 	VisibleRecord func(receiver ActorState, record RoomRecord) bool
+	// ProjectionPriority ranks visible, reliably anchored discardable fields for
+	// this receiver. The callback runs on the room tick and must treat its inputs
+	// as read-only. A nil callback uses the normal round-robin publication.
+	ProjectionPriority func(receiver ActorState, record RoomRecord) RecordProjectionPriority
 	// InspectState projects explicitly exposed operational data. It runs only
 	// on expanded inspection requests and must be safe for concurrent readers.
 	InspectState func(RoomInspectionSource) (map[string]any, error)
@@ -135,6 +139,7 @@ type seat struct {
 	projectionAnchors []recordProjectionAnchor
 	projectionStart   regionRecordKey
 	projectionCursor  regionRecordKey
+	projectionRank    projectionWindow
 
 	membershipAdmitted bool
 	membershipHidden   bool
@@ -155,6 +160,7 @@ type Room struct {
 	observeSeats       func(SeatLifecycleEvent)
 	visible            func(receiver, other ActorState) bool
 	visibleRecord      func(receiver ActorState, record RoomRecord) bool
+	projectionPriority func(receiver ActorState, record RoomRecord) RecordProjectionPriority
 	inspectState       func(RoomInspectionSource) (map[string]any, error)
 	active             func() bool
 	checkpointRequests chan chan checkpointResponse
@@ -290,8 +296,9 @@ func newRoom(name string, options RoomOptions) (*Room, error) {
 		world:  world, inbox: make(chan roomInput, options.Config.InboxSize),
 		commitEvents: options.CommitEvents, observe: options.ObserveEvents, observeSeats: options.ObserveSeats,
 		visible: options.VisibleActor, visibleRecord: options.VisibleRecord, active: options.Active,
-		inspectState: options.InspectState,
-		signals:      signals, actions: actions, plugins: plugins, done: make(chan struct{}), control: make(chan func(*TickInput) error, 64),
+		projectionPriority: options.ProjectionPriority,
+		inspectState:       options.InspectState,
+		signals:            signals, actions: actions, plugins: plugins, done: make(chan struct{}), control: make(chan func(*TickInput) error, 64),
 		nextActor: 1, seats: make(map[ActorID]*seat), byPeer: make(map[*peer]*seat),
 		byToken: make(map[[sha256.Size]byte]*seat), identities: make(map[string]*seat),
 		reservations: make(map[[seatTicketBytes]byte]pendingSeat), accepting: true, seatLimit: options.Config.MaxPlayers,
@@ -1191,11 +1198,15 @@ func (r *Room) publish(ids []ActorID, frame Frame) {
 				MaxViewExtrapolationTicks: &r.config.MaxViewExtrapolationTicks,
 				StateContracts:            r.stateContracts,
 				RecordBaselinePending:     !inline,
+				StateLaneRequiresAck:      s.peer.splitLanes,
 			}
 			packet := &wire.Packet{Body: &wire.Packet_Welcome{Welcome: welcome}}
 			if inline && len(records) > 0 && proto.Size(packet) > MaxPacketBytes {
 				inline = false
 				welcome.Records, welcome.RecordBaselinePending = nil, true
+			}
+			if s.peer.splitLanes {
+				s.peer.welcome.Store(&welcomeStamp{epoch: snapshot.Epoch, baselineTick: snapshot.Tick})
 			}
 			queued := s.peer.sendReliable(packetBytes(packet))
 			s.welcomed = true

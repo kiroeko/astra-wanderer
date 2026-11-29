@@ -13,6 +13,9 @@ const (
 	maxPendingRecordEventBytes   = 1 << 20
 	// GameNetworkingSockets promotes messages above 16,500 bytes to reliable.
 	maxUnreliableEventPacketBytes = 16 << 10
+	// Bound the Events envelope and each WorldEvent, including a full prediction
+	// origin and the repeated-message tag and size.
+	maxRecordEventPacketBytes = 40 + maxWorldEventsPerTick*(MaxActionPayload+64)
 )
 
 type eventAudience struct {

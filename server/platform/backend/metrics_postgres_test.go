@@ -73,7 +73,9 @@ func TestPostgresMetricsScrapeSurvivesUnavailableDatabasePool(t *testing.T) {
 		t.Fatalf("scrape ran out of its database budget: %s", elapsed)
 	}
 	assertMetricText(t, stalled, "astra_metrics_database_up 0\n", "astra_postgres_pool_connections{state=\"in_use\"} 1\n",
-		"astra_postgres_pool_waits_total 1\n", "astra_http_requests_in_flight 2\n", "astra_process_id ")
+		"astra_postgres_pool_waits_total 1\n", "astra_http_requests_in_flight 2\n", "astra_process_id ",
+		"astra_send_payload_bytes_total{class=\"control\"} 0\n", "astra_send_payload_bytes_total{class=\"state\"} 0\n",
+		"astra_send_welcome_ack_total{result=\"accepted\"} 0\n")
 	if err := poolSeat.Close(); err != nil {
 		t.Fatal(err)
 	}

@@ -75,10 +75,20 @@ func newDegradedLinkObserver(endpoint *gns.Endpoint) *degradedLinkObserver {
 
 func (o *degradedLinkObserver) Send(id netcode.Connection, data []byte, delivery netcode.Delivery) (bool, error) {
 	accepted, err := o.Endpoint.Send(id, data, delivery)
+	o.recordSend(id, data, delivery, accepted, err)
+	return accepted, err
+}
+
+func (o *degradedLinkObserver) SendLane(id netcode.Connection, data []byte, delivery netcode.Delivery, lane uint8) (bool, error) {
+	accepted, err := o.Endpoint.SendLane(id, data, delivery, lane)
+	o.recordSend(id, data, delivery, accepted, err)
+	return accepted, err
+}
+
+func (o *degradedLinkObserver) recordSend(id netcode.Connection, data []byte, delivery netcode.Delivery, accepted bool, err error) {
 	if observeErr := o.observe(id, data, delivery, accepted, err); observeErr != nil && o.err == nil {
 		o.err = observeErr
 	}
-	return accepted, err
 }
 
 func (o *degradedLinkObserver) observe(id netcode.Connection, data []byte, delivery netcode.Delivery, accepted bool, err error) error {
