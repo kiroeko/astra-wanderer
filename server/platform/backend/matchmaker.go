@@ -294,7 +294,7 @@ func (m *Matchmaker) submit(ctx context.Context, user Identity, request MatchReq
 				level = min(max(1, mode.MatchLevel(character)), 10_000)
 			}
 			if character.AccountID == user.ID {
-				character.roomAccess = user.roomAccess()
+				character.roomAccess = roomAccessFor(user)
 			}
 			data.Members = append(data.Members, admissionMember(character))
 			data.LowLevel, data.HighLevel = min(data.LowLevel, level), max(data.HighLevel, level)

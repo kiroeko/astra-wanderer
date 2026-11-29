@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 )
 
 func testPostgresStore(t *testing.T) *Store {
@@ -124,7 +126,7 @@ func TestPostgresPlatformLoginAndPasswordRecovery(t *testing.T) {
 	}
 	original, err := store.Login(ctx, admin.Email, password)
 	if err != nil || original.Role != Admin || original.Scope != "game" ||
-		original.RefreshExpires.Sub(original.AccessExpires) != refreshLifetime-accessLifetime {
+		original.RefreshExpires.Sub(original.AccessExpires) != identity.RefreshLifetime-identity.AccessLifetime {
 		t.Fatalf("game session for provisioned admin: role=%s scope=%s, %v", original.Role, original.Scope, err)
 	}
 	other, err := store.CreateAccount(ctx, rand.Text()+"@example.test", "Other", rand.Text(), Player)

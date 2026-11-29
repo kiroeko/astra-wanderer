@@ -515,7 +515,7 @@ func (a *API) registerRoomRoutes() {
 		if err != nil {
 			return err
 		}
-		character.roomAccess = user.roomAccess()
+		character.roomAccess = roomAccessFor(user)
 		grants, err := a.rooms.Reserve(r.Context(), r.PathValue("room"), []Character{character})
 		if err != nil {
 			return err

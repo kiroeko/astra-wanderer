@@ -206,22 +206,6 @@ func (s *Store) changeRelationship(ctx context.Context, account, target string, 
 	return err
 }
 
-func lockAccounts(ctx context.Context, tx *sql.Tx, orderedIDs ...string) error {
-	// Account mutations never move the primary key. Keep foreign-key inserts
-	// (such as inbox notifications) compatible with these ordered row locks.
-	for _, id := range orderedIDs {
-		var found string
-		if err := tx.QueryRowContext(ctx, `SELECT id FROM accounts WHERE id = $1 AND deletion_requested_at IS NULL
-			FOR NO KEY UPDATE`, id).Scan(&found); err != nil {
-			if IsMissing(err) {
-				return ErrNotFound
-			}
-			return err
-		}
-	}
-	return nil
-}
-
 type rowQuery interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }

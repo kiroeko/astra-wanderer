@@ -10,18 +10,7 @@ import (
 	"time"
 )
 
-func roleLevel(role Role) int {
-	switch role {
-	case Moderator:
-		return 1
-	case Operator:
-		return 2
-	case Admin:
-		return 3
-	default:
-		return 0
-	}
-}
+func roleLevel(role Role) int { return role.Level() }
 
 type ManagedAccount struct {
 	Account

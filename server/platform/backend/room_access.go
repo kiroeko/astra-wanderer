@@ -22,7 +22,7 @@ func roomGrantAllowsSession(bound, requested string) bool {
 	return bound == "" || bound == requested
 }
 
-func (user Identity) roomAccess() *roomAccessRef {
+func roomAccessFor(user Identity) *roomAccessRef {
 	if user.SessionID == "" {
 		return nil
 	}

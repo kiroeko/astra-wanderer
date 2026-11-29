@@ -12,12 +12,13 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/credentials"
 )
 
 var (
 	ErrInvalid      = errors.New("invalid request")
-	ErrUnauthorized = errors.New("invalid credentials or expired session")
+	ErrUnauthorized = identity.ErrUnauthorized
 	ErrForbidden    = errors.New("permission denied")
 	ErrNotFound     = errors.New("record not found")
 	ErrConflict     = errors.New("record already exists or has changed")
@@ -135,6 +136,14 @@ func SQLState(err error) string {
 }
 
 func IsMissing(err error) bool { return errors.Is(err, sql.ErrNoRows) }
+
+func lockAccounts(ctx context.Context, tx *sql.Tx, orderedIDs ...string) error {
+	err := identity.LockAccounts(ctx, tx, orderedIDs...)
+	if IsMissing(err) {
+		return ErrNotFound
+	}
+	return err
+}
 
 // InTx invokes the operation once. Callers can retry their own idempotent
 // operations using the returned SQLSTATE or ambiguous connection error.

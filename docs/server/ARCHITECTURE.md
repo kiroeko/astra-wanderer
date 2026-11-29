@@ -85,7 +85,8 @@ Go 依赖由玩法指向平台服务和核心，由平台服务指向核心。�
 | `services/competition/scoring` | 78 行（cloc） | Go 标准库 | 通用分数榜和赛事共用主分、次分的排序规则、更新和整数边界。 |
 | `services/competition/schedule` | 48 行（cloc） | Go 标准库、gronx | 通用分数榜和周期赛事共用 UTC 时间桶、Cron 校验与时间边界计算。 |
 | `services/economy/assets` | 158 行（cloc） | `core/keys` | 钱包读写、变化规则、投影修复与资产流水写入。调用方提供保留的主币种，获得角色锁后传入同一个事务。运营授权、库存写入与跨领域结算由上层协调。 |
-| `services/identity/credentials` | 73 行（cloc） | `x/crypto/argon2` | 密码记录、并发派生预算、访问令牌与一次性口令。账号状态、会话事务和运营权限由上层持有。 |
+| `services/identity` | 184 行（cloc） | `services/identity/credentials` | 账号和身份模型、账号行锁、会话签发、认证、轮换与注销。HTTP 钩子、运营授权及跨宿主实时连接处置由上层装配。 |
+| `services/identity/credentials` | 73 行（cloc） | `x/crypto/argon2` | 密码记录、并发派生预算、访问令牌与一次性口令。 |
 | `services/rooms/admission` | 68 行（cloc） | Go 标准库 | 持有单模式急停状态、模式级事务锁和准入校验。房间目录和匹配用同一条准入策略，运营 HTTP 层负责授权、幂等和审计。[单模式准入急停](CONFIGURATION.md#单模式准入急停) |
 | `services/community/relationships` | 134 行（cloc） | Go 标准库 | 好友请求、接受、解除、拉黑和关系判定，持有相关持久化写入。上层按固定顺序锁定账号，在同一事务提交收件箱变更或聊天、在线状态唤醒。 |
 
@@ -93,7 +94,7 @@ Go 依赖由玩法指向平台服务和核心，由平台服务指向核心。�
 
 创建赛季时在同一事务锁住对应模式，再检查时间区间。房间成绩在原来的计分事务内按实际结束时间查询赛季。赛季查询、榜单和赛事共用的规则已经独立构建，榜单存取与赛事编排仍由平台后端持有。[榜单与赛季](LEADERBOARDS.md) · [赛事](TOURNAMENTS.md) · [赛季双宿主检查](../../server/platform/backend/competition_seasons_postgres_test.go)
 
-这批八个领域包共 867 行手写 Go。`platform/backend` 仍有约 3.9 万行手写 Go，包含尚未迁移的完整领域和应用装配。后续以数据所有权与事务边界划分，一次移动一个能独立交付和验证的领域。一个目录保留几百行或几千行取决于代码实际需要一起变更的范围。[交付与剩余范围](IMPROVEMENTS.md)
+这批九个领域包共 1,051 行手写 Go。`platform/backend` 仍有约 3.9 万行手写 Go，包含尚未迁移的完整领域和应用装配。后续以数据所有权与事务边界划分，一次移动一个能独立交付和验证的领域。一个目录保留几百行或几千行取决于代码实际需要一起变更的范围。[交付与剩余范围](IMPROVEMENTS.md)
 
 ## 拆分顺序与验收
 
