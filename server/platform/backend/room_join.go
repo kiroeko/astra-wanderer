@@ -246,9 +246,7 @@ func (r *Rooms) joinHeldRoom(ctx context.Context, character string) (roomdirecto
 		view, err := d.projection().HeldRoom(ctx, character)
 		return view, directoryError(err)
 	}
-	r.admitMu.Lock()
-	defer r.admitMu.Unlock()
-	room := r.placements[character].room
+	room := r.placementOf(character).room
 	if room != nil {
 		for _, member := range room.Members() {
 			if member.Principal == character {

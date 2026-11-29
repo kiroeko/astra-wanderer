@@ -4,7 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"maps"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
@@ -77,65 +79,109 @@ func (s *Store) roomAccessChanges(ctx context.Context, after int64) (map[string]
 	return accounts, after, rows.Err()
 }
 
-func (r *Rooms) reapRoomAccessLocked(ctx context.Context) error {
-	if r.store == nil || len(r.placements) == 0 {
+// The watermark is taken before the first admission check. All subsequent
+// seats are checked against PostgreSQL before they are added to the index.
+func (r *Rooms) initializeRoomAccess(ctx context.Context) error {
+	r.roomAccessMu.Lock()
+	ready := r.roomAccessReady
+	r.roomAccessMu.Unlock()
+	if ready {
 		return nil
 	}
-	changed, after, err := r.store.roomAccessChanges(ctx, r.roomAccessAfter)
-	if err != nil || len(changed) == 0 {
+	after, err := r.store.roomAccessBookmark(ctx)
+	if err != nil {
 		return err
 	}
-	if err := r.revokeRoomAccessLocked(ctx, changed); err != nil {
-		return err
+	r.roomAccessMu.Lock()
+	defer r.roomAccessMu.Unlock()
+	if !r.roomAccessReady {
+		r.roomAccessAfter = after
+		r.roomAccessReady = true
 	}
-	r.roomAccessAfter = after
 	return nil
 }
 
-// The admission lock ensures a late sweep only removes placements that are
-// outdated when inspected against the committed revocation state.
-func (r *Rooms) revokeRoomAccessLocked(ctx context.Context, accounts map[string]struct{}) error {
-	var refs []admission.Member
-	for id, placement := range r.placements {
-		if _, changed := accounts[placement.account]; changed {
-			refs = append(refs, admission.Member{Account: placement.account, Character: id, RoomAccess: &admission.AccessRef{Session: placement.access.Session}})
+func (r *Rooms) reapRoomAccess(ctx context.Context) error {
+	r.roomAccessMu.Lock()
+	after, ready := r.roomAccessAfter, r.roomAccessReady
+	r.roomAccessMu.Unlock()
+	if r.store == nil || !ready {
+		return nil
+	}
+	changed, next, err := r.store.roomAccessChanges(ctx, after)
+	if err != nil || len(changed) == 0 {
+		return err
+	}
+	// Recovery installs restored placements under the exclusive barrier.
+	// Ordinary admissions advertise their principals before checking access.
+	if !r.admitMu.TryRLock() {
+		return nil
+	}
+	placements := r.placementAccounts()
+	r.admitMu.RUnlock()
+	complete, err := r.applyRoomRevocations(ctx, changed, placements, false)
+	if err != nil || !complete {
+		return err
+	}
+	r.roomAccessMu.Lock()
+	r.roomAccessAfter = next
+	r.roomAccessMu.Unlock()
+	return nil
+}
+
+func (r *Rooms) applyRoomRevocations(ctx context.Context, accounts map[string]struct{}, placements map[string]string, wait bool) (bool, error) {
+	complete := true
+	var failures []error
+	for _, character := range slices.Sorted(maps.Keys(placements)) {
+		account := placements[character]
+		if _, changed := accounts[account]; !changed {
+			continue
+		}
+		err := r.checkRoomRevocation(ctx, account, character, wait)
+		if !wait && errors.Is(err, netcode.ErrRoomBusy) {
+			complete = false
+		} else if err != nil {
+			failures = append(failures, err)
 		}
 	}
+	return complete, errors.Join(failures...)
+}
+
+func (r *Rooms) checkRoomRevocation(ctx context.Context, account, character string, wait bool) error {
+	release, err := r.lockCharacterTransitions(ctx, wait, character)
+	if err != nil {
+		return err
+	}
+	defer release()
+	placed := r.placementOf(character)
+	if placed.room == nil || placed.account != account {
+		return nil
+	}
+	refs := []admission.Member{{Account: account, Character: character, RoomAccess: &admission.AccessRef{Session: placed.access.Session}}}
 	states, err := admission.NewSeats(r.store.db).AccessStates(ctx, refs)
 	if err != nil {
 		return err
 	}
-	var failures []error
-	for i, ref := range refs {
-		state := states[i]
-		placed := r.placements[ref.Character]
-		// Account deletion uses its own cleanup, which also discards the
-		// account's checkpoints and closes rooms it owns.
-		if state.Generation < 0 {
-			continue
-		}
-		if !state.Revoked && placed.access.Generation == state.Generation {
-			if placed.personalWorld == "" {
-				continue
-			}
-			present, err := r.store.hasPersonalPresence(ctx, placed.personalWorld, placed.room.Name(), ref.Character, placed.access.Session)
-			if err != nil {
-				failures = append(failures, err)
-				continue
-			}
-			if present {
-				continue
-			}
-		}
-		if err := placed.room.Leave(ctx, ref.Character); err != nil && !errors.Is(err, netcode.ErrRoomClosed) {
-			failures = append(failures, err)
-			continue
-		}
-		// Reap also releases absent seats. A temporarily failed checkpoint
-		// must not hold up processing later account revocations.
-		_ = r.releaseSeat(ctx, placed.room.Name(), ref.Character)
+	state := states[0]
+	// Account retirement also discards checkpoints and closes owned rooms.
+	if state.Generation < 0 {
+		return nil
 	}
-	return errors.Join(failures...)
+	if !state.Revoked && placed.access.Generation == state.Generation {
+		if placed.personalWorld == "" {
+			return nil
+		}
+		present, err := r.store.hasPersonalPresence(ctx, placed.personalWorld, placed.room.Name(), character, placed.access.Session)
+		if err != nil || present {
+			return err
+		}
+	}
+	if err := placed.room.Leave(ctx, character); err != nil && !errors.Is(err, netcode.ErrRoomClosed) {
+		return err
+	}
+	// The next sweep retries a temporarily failed checkpoint and release.
+	_ = r.releaseSeat(ctx, placed.room.Name(), character)
+	return nil
 }
 
 func (r *Rooms) revokePlacement(ctx context.Context, character string, placed placement) error {
@@ -146,12 +192,11 @@ func (r *Rooms) revokePlacement(ctx context.Context, character string, placed pl
 }
 
 func (r *Rooms) revokeRoomAccess(ctx context.Context, account string) error {
-	r.admitMu.Lock()
-	defer r.admitMu.Unlock()
-	if r.store == nil || len(r.placements) == 0 {
+	if r.store == nil {
 		return nil
 	}
-	return r.revokeRoomAccessLocked(ctx, map[string]struct{}{account: {}})
+	_, err := r.applyRoomRevocations(ctx, map[string]struct{}{account: {}}, r.placementAccounts(), true)
+	return err
 }
 
 const roomAccessCleanupSuffix = "/revoke-room-access"

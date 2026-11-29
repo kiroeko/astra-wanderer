@@ -32,17 +32,17 @@ func TestGameplayRuleSelectionAndFullCharacterSave(t *testing.T) {
 			t.Fatalf("public discovery preference did not reach mode %q", mode.Key)
 		}
 	}
-	templates := c.catalog.Templates
+	templates := c.catalog.Templates.Public()
 	if len(templates) != 1 || templates[0].Key != "pilot" || string(templates[0].Initial) != initial {
 		t.Fatalf("template or its extra designer fields changed: %+v", templates)
 	}
-	admit, _ := game.PositionProgress("arena", nil, game.DefaultGrowthRules())
+	admit, _ := game.PositionProgress("arena", game.TemplateCatalog{}, game.DefaultGrowthRules())
 	data, err := admit(backend.Character{Profile: characters.Profile{Save: backend.CharacterSave{FormatVersion: 1, Data: templates[0].Initial}}})
 	var profile combat.PlayerProfile
 	if err != nil || json.Unmarshal(data, &profile) != nil || profile.Attributes.MaxHealth == nil || *profile.Attributes.MaxHealth != 437 {
 		t.Fatal("configured base health plus two levels of growth did not reach the native profile", err)
 	}
-	if reward := c.catalog.ArenaVictory; reward == nil || reward.Gold != 41 || reward.Item.Quantity != 0 || reward.Validate() != nil {
+	if reward := c.catalog.ArenaVictory(); reward == nil || reward.Gold != 41 || reward.Item.Quantity != 0 || reward.Validate() != nil {
 		t.Fatal("gold-only victory retained the default item")
 	}
 }
@@ -67,6 +67,7 @@ func TestGameplayInvalidRules(t *testing.T) {
 		"save not object":            `"character_templates":[{"key":"a","name":"A","initial":[] }]`,
 		"level range":                `"character_templates":[{"key":"a","name":"A","initial":{"level":0}}]`,
 		"attribute range":            `"character_templates":[{"key":"a","name":"A","initial":{"level":1,"attributes":{"move_units_per_tick":2001}}}]`,
+		"invalid saved growth":       `"character_templates":[{"key":"a","name":"A","initial":{"growth":"starter"}}]`,
 		"reward type":                `"arena_victory":{"gold":"100"}`,
 		"empty reward":               `"arena_victory":{}`,
 		"negative gold":              `"arena_victory":{"gold":-1}`,
@@ -93,14 +94,14 @@ func TestShippedGameplayRulesMatchDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	templates, base := c.catalog.Templates, defaults.catalog.Templates
-	if len(templates) != len(base) || *c.catalog.ArenaVictory != *defaults.catalog.ArenaVictory {
+	templates, base := c.catalog.Templates.Definitions(), defaults.catalog.Templates.Definitions()
+	if len(templates) != len(base) || *c.catalog.ArenaVictory() != *defaults.catalog.ArenaVictory() {
 		t.Fatal("shipped gameplay differs from built-in defaults", err)
 	}
 	for i, template := range templates {
 		var configured, embedded map[string]any
-		if template.Key != base[i].Key || template.Name != base[i].Name || template.RequiresAcquisition != base[i].RequiresAcquisition ||
-			!slices.Equal(c.catalog.ProjectileActions[template.Key], defaults.catalog.ProjectileActions[template.Key]) ||
+		if template.Key != base[i].Key || template.Name != base[i].Name || !reflect.DeepEqual(template.UnlockCost, base[i].UnlockCost) ||
+			!slices.Equal(template.ProjectileActions, base[i].ProjectileActions) ||
 			json.Unmarshal(template.Initial, &configured) != nil || json.Unmarshal(base[i].Initial, &embedded) != nil ||
 			!reflect.DeepEqual(configured, embedded) {
 			t.Errorf("example template %q differs from embedded default", template.Key)

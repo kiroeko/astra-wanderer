@@ -273,18 +273,19 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 	}
 	_, farmEnabled := settings.catalog.Configs["farm"]
 	if farmEnabled {
-		if err := game.RegisterFarmConfig(startup, store); err != nil {
+		if err := game.RegisterFarmConfig(startup, store.Configs); err != nil {
 			return err
 		}
 	}
-	gameService := &game.Service{Store: store, Layouts: settings.catalog.Layouts, Growth: settings.catalog.Growth, ProjectileActions: settings.catalog.ProjectileActions}
+	gameService := &game.Service{Store: store, Configs: store.Configs, Layouts: settings.catalog.Layouts,
+		Growth: settings.catalog.Growth, Templates: settings.catalog.Templates}
 	var applicationMetrics backend.ApplicationMetrics
 	if err := gameService.RegisterMetrics(&applicationMetrics); err != nil {
 		return err
 	}
 	var modes []backend.Mode
 	if host.Role.AllowsRooms() {
-		modes, err = room.open(&settings, udpAddr, gameService)
+		modes, err = room.open(&settings, udpAddr, store, gameService)
 		if err != nil {
 			return err
 		}
@@ -335,7 +336,7 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 	}
 	api, err := backend.NewAPI(store, rooms, backend.APIOptions{
 		AdminOrigin: host.AdminOrigin, TrustedProxyCIDRs: host.TrustedProxyCIDRs, Logger: logger,
-		Templates: settings.catalog.Templates,
+		Templates: settings.catalog.Templates.Public(),
 		Rewards:   room.rewards, EffectStats: effectStats, PasswordReset: services.resetSender, UDPAuthority: room.authority, Platforms: services.platforms,
 		GuestAuthEnabled: settings.GuestAuthEnabled, VerifyEmail: services.verifyEmailSender,
 		ExportGameData: game.ExportAccountData, ImportGameData: game.PrepareAccountImportData, PurgeGameData: game.PurgeAccountData,
@@ -361,10 +362,7 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 		return err
 	}
 	gameService.BindRooms(rooms)
-	gameService.RegisterFarmRoutes(api)
-	gameService.RegisterExplorationRoutes(api)
-	gameService.RegisterWorldObjectRoutes(api)
-	gameService.RegisterGrowthRoutes(api)
+	gameService.RegisterRoutes(api)
 	server.Handler = api
 	server.ConnState = api.ObserveHTTPConnection
 	finishStartup()

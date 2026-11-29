@@ -28,13 +28,19 @@ func (r *Rooms) retireLocalAccount(ctx context.Context, account string) error {
 	}
 	r.admitMu.Lock()
 	defer r.admitMu.Unlock()
+	r.mu.RLock()
+	creating := r.creatingOwner == account
+	r.mu.RUnlock()
+	if creating {
+		return ErrAccountDeletionPending
+	}
 	var failures []error
-	for id, placed := range r.placements {
+	for id, placed := range r.placementSnapshot() {
 		if placed.account != account {
 			continue
 		}
 		placed.progress = nil // This account's checkpoint is being erased.
-		r.placements[id] = placed
+		r.setPlacement(id, placed)
 		if err := placed.room.Leave(ctx, id); err != nil && !errors.Is(err, netcode.ErrRoomClosed) {
 			failures = append(failures, err)
 			continue

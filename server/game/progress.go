@@ -10,51 +10,47 @@ import (
 )
 
 func CharacterLevel(character backend.Character) int {
-	var stats struct {
-		Level int `json:"level"`
-	}
-	if err := json.Unmarshal(character.Save.Data, &stats); err != nil {
+	saved, err := readGrowthSave(character)
+	if err != nil {
 		return 1
 	}
-	return min(max(1, stats.Level), 10_000)
+	return saved.level()
 }
 
-func PersonalPositionAdmission(projectileActions map[string][]uint32, growth GrowthRules) func(backend.Character, *backend.PersonalPosition) ([]byte, error) {
+func PersonalPositionAdmission(templates TemplateCatalog, growth GrowthRules) func(backend.Character, *backend.PersonalPosition) ([]byte, error) {
 	return func(character backend.Character, point *backend.PersonalPosition) ([]byte, error) {
-		data, err := readGrowthSave(character)
-		if err != nil {
-			return nil, errors.Join(backend.ErrInvalid, err)
-		}
-		profile := growth.profile(character, data)
-		profile.ProjectileActions = projectileActions[character.Template]
+		var spawn *combat.SpawnPosition
 		if point != nil {
-			profile.Spawn = &combat.SpawnPosition{X: point.X, Z: point.Z}
+			spawn = &combat.SpawnPosition{X: point.X, Z: point.Z}
 		}
-		if err := profile.Validate(); err != nil {
-			return nil, errors.Join(backend.ErrInvalid, err)
-		}
-		return json.Marshal(profile)
+		return characterAdmission(character, templates, growth, "", spawn)
 	}
+}
+
+func characterAdmission(character backend.Character, templates TemplateCatalog, growth GrowthRules, mapID string, spawn *combat.SpawnPosition) ([]byte, error) {
+	saved, err := readGrowthSave(character)
+	if err != nil {
+		return nil, errors.Join(backend.ErrInvalid, err)
+	}
+	profile := growth.profile(saved)
+	spec, _ := templates.lookup(character.Template)
+	profile.ProjectileActions = spec.ProjectileActions
+	if point, found := saved.Positions[mapID]; spawn == nil && mapID != "" && found {
+		spawn = &point
+	}
+	profile.Spawn = spawn
+	if err := profile.Validate(); err != nil {
+		return nil, errors.Join(backend.ErrInvalid, err)
+	}
+	return json.Marshal(profile)
 }
 
 // PositionProgress adapts a persistent character profile to a named map.
 // The arena, for example, restores position and base attributes while the
 // simulation owns current health, timed buffs and attack cooldowns.
-func PositionProgress(mapID string, projectileActions map[string][]uint32, growth GrowthRules) (func(backend.Character) ([]byte, error), func(backend.Character, netcode.ActorState) (json.RawMessage, error)) {
+func PositionProgress(mapID string, templates TemplateCatalog, growth GrowthRules) (func(backend.Character) ([]byte, error), func(backend.Character, netcode.ActorState) (json.RawMessage, error)) {
 	admission := func(character backend.Character) ([]byte, error) {
-		data, err := readGrowthSave(character)
-		if err != nil {
-			return nil, errors.Join(backend.ErrInvalid, err)
-		}
-		profile := growth.profile(character, data)
-		profile.ProjectileActions = projectileActions[character.Template]
-		if point, found := data.Positions[mapID]; found {
-			profile.Spawn = &point
-		}
-		if err := profile.Validate(); err != nil {
-			return nil, errors.Join(backend.ErrInvalid, err)
-		}
-		return json.Marshal(profile)
+		return characterAdmission(character, templates, growth, mapID, nil)
 	}
 	checkpoint := func(character backend.Character, actor netcode.ActorState) (json.RawMessage, error) {
 		var data map[string]json.RawMessage

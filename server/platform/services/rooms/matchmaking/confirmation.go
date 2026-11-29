@@ -96,23 +96,24 @@ func (r Repository) ResolveConfirmation(ctx context.Context, batch, decliningTic
 				return struct{}{}, err
 			}
 		}
-		if err := ResetConfirmationVotesTx(ctx, tx, batch, "confirming"); err != nil {
-			return struct{}{}, err
-		}
-		_, err := tx.ExecContext(ctx, `UPDATE match_tickets SET match_state = 'queued', batch_id = NULL,
-			payload = payload - 'confirmation_next_state',
-			confirm_until = NULL, retry_at = statement_timestamp() WHERE batch_id = $1 AND match_state = 'confirming'`, batch)
-		return struct{}{}, err
+		return struct{}{}, requeueBatchTx(ctx, tx, batch, "confirming", "", []string{"confirmation_next_state"})
 	})
 	return err
 }
 
-// ResetConfirmationVotesTx also participates in account retirement, whose
-// transaction owns the matching gate and invalidates a retained roster.
-func ResetConfirmationVotesTx(ctx context.Context, tx *sql.Tx, batch, state string) error {
+// requeueBatchTx resets votes before detaching peer tickets from a proposal.
+// A withdrawing ticket is excluded from the requeue and removed by its caller.
+func requeueBatchTx(ctx context.Context, tx *sql.Tx, batch, state, withdrawing string, clearFields []string) error {
 	_, err := tx.ExecContext(ctx, `UPDATE match_ticket_members m SET confirmed_at = NULL
-		FROM match_tickets t WHERE t.id = m.ticket_id AND t.batch_id = $1
-		AND t.match_state = $2 AND m.confirmed_at IS NOT NULL`, batch, state)
+        FROM match_tickets t WHERE t.id = m.ticket_id AND t.batch_id = $1
+        AND t.match_state = $2 AND m.confirmed_at IS NOT NULL`, batch, state)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE match_tickets SET match_state = 'queued', batch_id = NULL,
+        payload = payload - COALESCE($4::text[], ARRAY[]::text[]),
+        confirm_until = NULL, retry_at = statement_timestamp()
+        WHERE batch_id = $1 AND match_state = $2 AND ($3 = '' OR id <> $3)`, batch, state, withdrawing, clearFields)
 	return err
 }
 

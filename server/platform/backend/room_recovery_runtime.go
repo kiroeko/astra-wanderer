@@ -151,14 +151,9 @@ func (r *Rooms) restoreRoom(ctx context.Context, candidate retainedRoomCheckpoin
 	if r.draining || !r.LeaseActive() || r.items[candidate.Room].room != nil || r.network.PeerCount() >= r.network.Limits().MaxConnections {
 		return netcode.ErrRoomBusy
 	}
-	if len(r.placements) == 0 {
-		bookmark, err := r.store.roomAccessBookmark(ctx)
-		if err != nil {
-			return err
-		}
-		r.roomAccessAfter = bookmark
+	if err := r.initializeRoomAccess(ctx); err != nil {
+		return err
 	}
-
 	options := r.roomOptions(mode)
 	if candidate.View.Personal {
 		var err error
@@ -196,7 +191,7 @@ func (r *Rooms) restoreRoom(ctx context.Context, candidate retainedRoomCheckpoin
 		return err
 	}
 	for id, placed := range placements {
-		r.placements[id] = placed
+		r.setPlacement(id, placed)
 	}
 	r.items[candidate.Room] = roomInstance{control: newRoomControlGate(), room: room, owner: candidate.View.Owner, definition: candidate.View.CreateRoom,
 		createRequest: candidate.Original, requestID: candidate.RequestKey, matchRoom: candidate.MatchRoom, worldID: candidate.View.WorldID, idleSince: time.Now()}
@@ -206,7 +201,7 @@ func (r *Rooms) restoreRoom(ctx context.Context, candidate retainedRoomCheckpoin
 func (r *Rooms) prepareRecoveryPlacements(ctx context.Context, tx *sql.Tx, mode Mode, room *netcode.Room,
 	seats []recoverySeatAccess, placements map[string]placement, world string) error {
 	for _, seat := range seats {
-		if r.placements[seat.Character].room != nil || r.bans[seat.Account].After(time.Now()) {
+		if r.placementOf(seat.Character).room != nil || r.bans[seat.Account].After(time.Now()) {
 			return ErrConflict
 		}
 		placed := placement{room: room, account: seat.Account, personalWorld: world,

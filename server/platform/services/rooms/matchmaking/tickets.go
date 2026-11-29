@@ -317,16 +317,6 @@ func (r Repository) DelayBatch(ctx context.Context, batch string) error {
 	return err
 }
 
-func requeueUnallocatedPeers(ctx context.Context, tx *sql.Tx, cancel *Ticket) error {
-	if err := ResetConfirmationVotesTx(ctx, tx, cancel.Batch, "preparing"); err != nil {
-		return err
-	}
-	_, err := tx.ExecContext(ctx, `UPDATE match_tickets SET match_state = 'queued', batch_id = NULL,
-		retry_at = statement_timestamp(), confirm_until = NULL
-		WHERE batch_id = $1 AND match_state = 'preparing' AND id <> $2`, cancel.Batch, cancel.ID)
-	return err
-}
-
 func expectMatchChanges(result sql.Result, err error, want int) error {
 	if err != nil {
 		return err
@@ -438,11 +428,16 @@ func writeMatchQueuePosition(ctx context.Context, db statementWriter, mode strin
 
 func notifyMatch(ctx context.Context, tx *sql.Tx, ticket *Ticket) error {
 	for _, member := range ticket.Data.Members {
-		if _, err := tx.ExecContext(ctx, "INSERT INTO live_topics (topic) VALUES ($1) ON CONFLICT (topic) DO UPDATE SET revision = live_topics.revision + 1", Topic(member.Account)); err != nil {
+		if err := notifyMatchAccount(ctx, tx, member.Account); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func notifyMatchAccount(ctx context.Context, tx *sql.Tx, account string) error {
+	_, err := tx.ExecContext(ctx, "INSERT INTO live_topics (topic) VALUES ($1) ON CONFLICT (topic) DO UPDATE SET revision = live_topics.revision + 1", Topic(account))
+	return err
 }
 
 func isMissing(err error) bool { return errors.Is(err, sql.ErrNoRows) }
@@ -469,7 +464,7 @@ func (r Repository) DropMember(ctx context.Context, account, ticket string) erro
 func (r Repository) Delete(ctx context.Context, ticket *Ticket) error {
 	_, err := inTx(ctx, r, func(tx *sql.Tx) (struct{}, error) {
 		if ticket.State == "preparing" {
-			if err := requeueUnallocatedPeers(ctx, tx, ticket); err != nil {
+			if err := requeueBatchTx(ctx, tx, ticket.Batch, "preparing", ticket.ID, nil); err != nil {
 				return struct{}{}, err
 			}
 		}

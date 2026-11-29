@@ -137,9 +137,12 @@ func (r *Rooms) joinPersonalWorld(ctx context.Context, world PersonalWorld, user
 
 func (r *Rooms) beginPersonalVisit(ctx context.Context, world string, user Identity, character string) (worldMembership, error) {
 	if r.directory == nil {
-		r.admitMu.Lock()
-		defer r.admitMu.Unlock()
-		placed := r.placements[character]
+		release, err := r.lockCharacterTransitions(ctx, true, character)
+		if err != nil {
+			return worldMembership{}, err
+		}
+		defer release()
+		placed := r.placementOf(character)
 		if placed.room != nil && (placed.personalWorld != world || placed.access.Session != user.SessionID) {
 			for _, member := range placed.room.Members() {
 				if member.Principal == character {

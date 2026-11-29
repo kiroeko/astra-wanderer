@@ -46,11 +46,17 @@ func TestRealtimeFingerprintCoversLinkedMapsIndependently(t *testing.T) {
 }
 
 func TestRealtimeFingerprintCoversTemplateInitialData(t *testing.T) {
-	c := &Catalog{
-		modes:     []backend.Mode{{Key: "arena"}, {Key: "field"}},
-		Templates: []backend.CharacterTemplate{{Key: "explorer", Name: "Explorer", Initial: json.RawMessage(`{"health":100}`)}},
+	load := func(initial string) *Catalog {
+		t.Helper()
+		settings := Settings{CharacterTemplates: []CharacterTemplate{{Key: "explorer", Name: "Explorer", Initial: json.RawMessage(initial)}}}
+		catalog, err := Load(settings, "", RoomSettings(netcode.DefaultRoomConfig()), nil, nil, nil, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return catalog
 	}
-	publicBefore, err := json.Marshal(c.Templates[0])
+	c := load(`{"health":100,"memo":{"x":1,"y":2}}`)
+	publicBefore, err := json.Marshal(c.Templates.Public()[0])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,8 +64,13 @@ func TestRealtimeFingerprintCoversTemplateInitialData(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c.Templates[0].Initial = json.RawMessage(`{"health":101}`)
-	next, err := c.RealtimeFingerprints("same-release")
+	reordered := load(`{"memo":{"y":2,"x":1},"health":100}`)
+	same, err := reordered.RealtimeFingerprints("same-release")
+	if err != nil || !maps.Equal(first, same) {
+		t.Fatalf("equivalent template object order changed the fingerprint: %v, %v", same, err)
+	}
+	changed := load(`{"health":101,"memo":{"x":1,"y":2}}`)
+	next, err := changed.RealtimeFingerprints("same-release")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +79,7 @@ func TestRealtimeFingerprintCoversTemplateInitialData(t *testing.T) {
 			t.Errorf("%s ignored a change to the starting character attributes", mode)
 		}
 	}
-	publicAfter, err := json.Marshal(c.Templates[0])
+	publicAfter, err := json.Marshal(changed.Templates.Public()[0])
 	if err != nil || string(publicBefore) != string(publicAfter) {
 		t.Fatalf("the public template contract changed: %s, %s, %v", publicBefore, publicAfter, err)
 	}
@@ -120,5 +131,45 @@ func TestRealtimeFingerprintCoversStateGraph(t *testing.T) {
 	}
 	if next["field"] == first["field"] || next["arena"] != first["arena"] {
 		t.Fatal("only the room family using the changed graph must change its fingerprint")
+	}
+}
+
+func TestRealtimeFingerprintCoversTypedProjectionAndEffectiveSignals(t *testing.T) {
+	schema := func(interpolate bool) *netcode.StateSchema {
+		t.Helper()
+		flag := ""
+		if interpolate {
+			flag = `,"interpolate":true`
+		}
+		parsed, err := netcode.ParseStateSchema([]byte(`{"version":1,"collection":"doors","fields":[{"name":"angle","type":"float64"` + flag + `}]}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return parsed
+	}
+	c := &Catalog{
+		modes: []backend.Mode{{Key: "arena"}, {Key: "field", PersonalWorld: true, Options: netcode.RoomOptions{
+			StateSchemas: []*netcode.StateSchema{schema(false)},
+		}}},
+		declarations: map[string]modeDeclaration{"field": {personalSignals: []string{"reset-encounter"}}},
+	}
+	read := func() map[string]string {
+		t.Helper()
+		value, err := c.RealtimeFingerprints("same-release")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return value
+	}
+	first := read()
+	c.modes[1].Options.StateSchemas[0] = schema(true)
+	second := read()
+	if first["field"] == second["field"] || first["arena"] != second["arena"] {
+		t.Fatal("changing typed projection must invalidate exactly its mode family")
+	}
+	c.declarations["field"] = modeDeclaration{personalSignals: []string{"reset-puzzle"}}
+	third := read()
+	if second["field"] == third["field"] || second["arena"] != third["arena"] {
+		t.Fatal("changing the registered personal-world signal must invalidate exactly its mode family")
 	}
 }

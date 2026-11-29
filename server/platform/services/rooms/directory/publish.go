@@ -90,8 +90,9 @@ func PublishRoomTx(ctx context.Context, tx *sql.Tx, host, incarnation string, vi
 		FROM room_hosts h WHERE h.id = $2 AND h.incarnation = $11 AND h.lease_until > clock_timestamp()
 		AND ($12 = '' OR EXISTS (
 			SELECT 1 FROM room_join_claims WHERE filter_key = $12 AND token = $7 AND expires_at > clock_timestamp()
-		)) AND ($5 = '' OR $6 = '' OR EXISTS (
-			SELECT 1 FROM hosted_rooms p WHERE p.id = $5 AND p.host_id = h.id AND p.world_id = $6
+		)) AND ($5 = '' OR EXISTS (
+			SELECT 1 FROM hosted_rooms p WHERE p.id = $5 AND p.host_id = h.id AND p.recovery_ready
+			AND ($6 = '' OR p.world_id = $6)
 		))`, view.ID, host, view.Owner, view.Mode,
 		view.ParentRoom, view.WorldID, requestID, original, view.Unlisted, string(data), incarnation, joinFilterKey,
 		checkpointEnabled, matchRoom)
@@ -111,4 +112,20 @@ func PublishRoomTx(ctx context.Context, tx *sql.Tx, host, incarnation string, vi
 		}
 	}
 	return nil
+}
+
+// RoomPublicationTx resolves an uncertain commit for this generated room ID.
+// Lock the incarnation before taking the statement snapshot of its rooms.
+func RoomPublicationTx(ctx context.Context, tx *sql.Tx, host, incarnation, room string) (bool, error) {
+	if err := lockRecoveryHost(ctx, tx, host, incarnation, false); err != nil {
+		if err == ErrUnavailable {
+			return false, nil
+		}
+		return false, err
+	}
+	var ready bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM hosted_rooms r JOIN room_hosts h ON h.id = r.host_id
+		WHERE r.id = $1 AND r.host_id = $2 AND h.incarnation = $3 AND r.recovery_ready
+		AND h.lease_until > clock_timestamp())`, room, host, incarnation).Scan(&ready)
+	return ready, err
 }

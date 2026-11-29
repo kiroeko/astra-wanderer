@@ -20,12 +20,9 @@ type WorldObjectReceipt struct {
 	Revision  uint64 `json:"revision"`
 }
 
-func (s *Service) RegisterWorldObjectRoutes(a *backend.API) {
-	a.Protect("POST /v1/rooms/{room}/world-objects/{object}", func(w http.ResponseWriter, r *http.Request, user backend.Identity) error {
+func (s *Service) RegisterWorldObjectRoutes(a RoomRoutes) {
+	a.ProtectRoom("POST /v1/rooms/{room}/world-objects/{object}", func(w http.ResponseWriter, r *http.Request, user backend.Identity) error {
 		room := r.PathValue("room")
-		if forwarded, err := a.RouteRoom(w, r, room); forwarded || err != nil {
-			return err
-		}
 		var input struct {
 			Character string `json:"character_id"`
 		}

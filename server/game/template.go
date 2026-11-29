@@ -3,26 +3,97 @@ package game
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"slices"
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 )
 
-// ValidateTemplate checks the fields read by the bundled modes. The original
-// document, including mode-specific attributes and custom save data, is used at creation.
-func ValidateTemplate(t backend.CharacterTemplate) error {
-	if err := t.Validate(); err != nil {
-		return err
+type TemplateSpec struct {
+	Key               string             `json:"key"`
+	Name              string             `json:"name"`
+	Initial           json.RawMessage    `json:"initial"`
+	ProjectileActions []uint32           `json:"projectile_actions,omitempty"`
+	UnlockCost        *backend.ItemStack `json:"unlock_cost,omitempty"`
+}
+
+// TemplateCatalog owns the validated startup definitions and never exposes its
+// backing slices or the authored save documents.
+type TemplateCatalog struct {
+	entries []TemplateSpec
+	byKey   map[string]int
+}
+
+func NewTemplateCatalog(specs []TemplateSpec) (TemplateCatalog, error) {
+	if len(specs) == 0 {
+		return TemplateCatalog{}, errors.New("must offer at least one template")
 	}
-	var known struct {
-		Level      *int                            `json:"level"`
-		Experience int64                           `json:"experience"`
-		Attributes combat.FighterAttributes        `json:"attributes"`
-		Positions  map[string]combat.SpawnPosition `json:"positions"`
+	result := TemplateCatalog{entries: make([]TemplateSpec, 0, len(specs)), byKey: make(map[string]int, len(specs))}
+	starter := false
+	for i, spec := range specs {
+		if err := spec.public().Validate(); err != nil {
+			return TemplateCatalog{}, fmt.Errorf("[%d]: %w", i, err)
+		}
+		if _, err := parseCharacterSave(spec.Initial); err != nil {
+			return TemplateCatalog{}, fmt.Errorf("[%d].initial: %w", i, err)
+		}
+		if _, found := result.byKey[spec.Key]; found {
+			return TemplateCatalog{}, fmt.Errorf("[%d]: duplicate key", i)
+		}
+		spec = spec.clone()
+		slices.Sort(spec.ProjectileActions)
+		if err := combat.ValidateProjectileActions(spec.ProjectileActions); err != nil {
+			return TemplateCatalog{}, fmt.Errorf("[%d].projectile_actions: %w", i, err)
+		}
+		if spec.UnlockCost != nil && !validGrowthCost(*spec.UnlockCost) {
+			return TemplateCatalog{}, fmt.Errorf("[%d].unlock_cost: invalid material cost", i)
+		}
+		starter = starter || spec.UnlockCost == nil
+		result.byKey[spec.Key] = len(result.entries)
+		result.entries = append(result.entries, spec)
 	}
-	if err := json.Unmarshal(t.Initial, &known); err != nil || known.Level != nil && (*known.Level < 1 || *known.Level > 10_000) ||
-		known.Experience < 0 || known.Experience > 1_000_000_000_000 {
-		return errors.New("invalid initial level, experience, positions or combat attributes")
+	if !starter {
+		return TemplateCatalog{}, errors.New("must offer a starter without an unlock cost")
 	}
-	return (combat.PlayerProfile{Attributes: known.Attributes}).Validate()
+	return result, nil
+}
+
+func (s TemplateSpec) clone() TemplateSpec {
+	s.Initial = slices.Clone(s.Initial)
+	s.ProjectileActions = slices.Clone(s.ProjectileActions)
+	if s.UnlockCost != nil {
+		cost := *s.UnlockCost
+		s.UnlockCost = &cost
+	}
+	return s
+}
+
+func (s TemplateSpec) public() backend.CharacterTemplate {
+	return backend.CharacterTemplate{Key: s.Key, Name: s.Name, Initial: s.Initial, RequiresAcquisition: s.UnlockCost != nil}
+}
+
+func (c TemplateCatalog) Public() []backend.CharacterTemplate {
+	result := make([]backend.CharacterTemplate, 0, len(c.entries))
+	for _, spec := range c.entries {
+		spec.Initial = slices.Clone(spec.Initial)
+		result = append(result, spec.public())
+	}
+	return result
+}
+
+func (c TemplateCatalog) Definitions() []TemplateSpec {
+	result := make([]TemplateSpec, 0, len(c.entries))
+	for _, spec := range c.entries {
+		result = append(result, spec.clone())
+	}
+	return result
+}
+
+func (c TemplateCatalog) lookup(key string) (TemplateSpec, bool) {
+	index, found := c.byKey[key]
+	if !found {
+		return TemplateSpec{}, false
+	}
+	return c.entries[index], true
 }

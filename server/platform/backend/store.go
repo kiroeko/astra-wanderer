@@ -157,9 +157,9 @@ func lockAccounts(ctx context.Context, tx *sql.Tx, orderedIDs ...string) error {
 
 // InTx invokes the operation once. Callers can retry their own idempotent
 // operations using the returned SQLSTATE or ambiguous connection error.
-func InTx[T any](ctx context.Context, store *Store, operation func(*sql.Tx) (T, error)) (T, error) {
+func InTx[T any](ctx context.Context, store interface{ DB() *sql.DB }, operation func(*sql.Tx) (T, error)) (T, error) {
 	var zero T
-	tx, err := store.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	tx, err := store.DB().BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return zero, err
 	}

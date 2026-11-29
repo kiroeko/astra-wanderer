@@ -89,11 +89,11 @@ func (s *Service) PersistPersonalExpeditionResult(ctx context.Context, message o
 	if err != nil || len(denied) == 0 {
 		return err
 	}
-	rooms := s.settlementRooms.Load()
-	if rooms == nil {
+	signal := s.settlementSignal.Load()
+	if signal == nil {
 		return errors.New("room service is starting")
 	}
-	return rooms.SignalPersonalResult(ctx, result.Source, ordinary.Epoch, exploration.EncounterResetSignal,
+	return (*signal)(ctx, result.Source, ordinary.Epoch, exploration.EncounterResetSignal,
 		exploration.EncounterResetPayload(ordinary.Tick, denied))
 }
 

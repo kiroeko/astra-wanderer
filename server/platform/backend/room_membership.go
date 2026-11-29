@@ -143,9 +143,7 @@ func (a *API) streamRoomMembership(w http.ResponseWriter, r *http.Request) error
 }
 
 func (r *Rooms) authorizeRoomMembership(room *netcode.Room, user Identity, character string) (netcode.RoomMembershipView, netcode.RoomSeatMembership, error) {
-	r.admitMu.Lock()
-	defer r.admitMu.Unlock()
-	placed := r.placements[character]
+	placed := r.placementOf(character)
 	if room.Closed() {
 		return netcode.RoomMembershipView{}, netcode.RoomSeatMembership{}, ErrNotFound
 	}

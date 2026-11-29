@@ -87,7 +87,7 @@ func checkConfig(args []string, output io.Writer) error {
 				"max_idle_time": pool.MaxIdleTime.String(), "max_lifetime": pool.MaxLifetime.String(),
 			},
 		},
-		"modes": modes, "character_templates": settings.catalog.Templates, "cluster_enabled": settings.Host.Cluster,
+		"modes": modes, "character_templates": settings.catalog.Templates.Public(), "cluster_enabled": settings.Host.Cluster,
 		"smtp_enabled": services.resetSender != nil, "steam_enabled": len(services.platforms) > 0,
 		"guest_auth_enabled": settings.GuestAuthEnabled, "email_verification_enabled": services.verifyEmailSender != nil,
 		"operator_mfa_configured":         services.operatorMFA != nil,
@@ -121,7 +121,7 @@ func checkConfig(args []string, output io.Writer) error {
 		summary["split_reliable_lanes"] = network.SplitReliableLanes
 		summary["combat_trace_enabled"] = settings.Host.CombatTraceFile != ""
 	}
-	if payout := settings.catalog.ArenaVictory; payout != nil {
+	if payout := settings.catalog.ArenaVictory(); payout != nil {
 		summary["arena_victory"] = payout
 	}
 	encoder := json.NewEncoder(output)

@@ -28,12 +28,17 @@ internal static class ProductionArenaRecoveryChecks
 
         GameClient.LoadNativeLibrary(Path.Combine(AppContext.BaseDirectory, "astra_native.dll"));
         var prepared = source;
-        Task<string?>? allowPartnerDial = null;
+        Task<string?>? allowDial = null;
+        var notifiedDialReady = 0;
         api.PrepareUdpAsync(source, stop).GetAwaiter().GetResult();
         using var client = new GameClient(new ClientOptions
         {
             ExpectedUdpHost = source.UdpIdentity,
-            Reconnect = new ReconnectPolicy { MaxDuration = TimeSpan.FromSeconds(35), MaxAttempts = 8 },
+            Reconnect = new ReconnectPolicy
+            {
+                MaxDuration = TimeSpan.FromSeconds(35), MaxAttempts = 8,
+                MaxDelay = TimeSpan.FromMilliseconds(250), AttemptTimeout = TimeSpan.FromSeconds(5),
+            },
         }, resolveReconnect: async cancellation =>
         {
             try
@@ -49,11 +54,15 @@ internal static class ProductionArenaRecoveryChecks
                     Require(node.Id != source.Id && node.UdpIdentity != source.UdpIdentity && node.Udp != source.Udp &&
                         node.Api == player.Origin && location.AuthorityGeneration != grant.AuthorityGeneration,
                         "The survivor did not advertise its own signed endpoint and authority generation.");
-                    if (allowPartnerDial is { } permission)
-                        Require(await permission.WaitAsync(cancellation) == "DIAL", "Expected the deliberate reconnect delay to end.");
                     await api.PrepareUdpAsync(node, cancellation);
                     cancellation.ThrowIfCancellationRequested();
                     prepared = node;
+                }
+                if (node != source && allowDial is { } permission)
+                {
+                    if (Interlocked.Exchange(ref notifiedDialReady, 1) == 0)
+                        Console.WriteLine("DIAL_READY");
+                    Require(await permission.WaitAsync(cancellation) == "DIAL", "Expected permission to dial the recovered room.");
                 }
                 return new(node.Udp, node.DirectIp, node.UdpIdentity, location.AuthorityGeneration);
             }
@@ -100,6 +109,7 @@ internal static class ProductionArenaRecoveryChecks
             Require(Console.ReadLine() == "CRASHED", "The live production process was not stopped.");
             Require(client.TryQueueAction(AttackBuff, [1, 0, 0, 0], out lostSequence) && lostSequence == 2,
                 "Could not queue the original pending action for round 1.");
+            allowDial = Task.Run(Console.ReadLine, stop);
         }
         else
         {
@@ -110,7 +120,7 @@ internal static class ProductionArenaRecoveryChecks
             woundedHealth = GetActor(Npc).Health;
             Require(woundedHealth > 0, "The second seat ended the fight before the checkpoint.");
             Console.WriteLine($"HIT {woundedHealth}");
-            allowPartnerDial = Task.Run(Console.ReadLine, stop);
+            allowDial = Task.Run(Console.ReadLine, stop);
         }
 
         Wait(() => client.State == ClientState.Active && prepared != source && baselines.Count == 2 &&

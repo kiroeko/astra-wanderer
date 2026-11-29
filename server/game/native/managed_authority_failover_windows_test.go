@@ -125,8 +125,11 @@ func TestPostgresManagedArenaRecoversAcrossSignedProductionHosts(t *testing.T) {
 	}
 	_ = source.Wait()
 	lead.write("CRASHED")
-	// Delay the partner's real signed dial until the lead already holds a
-	// restored connection, then leave a full second of stagger between them.
+	// Let both clients finish discovery and certificate setup before measuring
+	// the stagger between their real signed UDP connections.
+	lead.read("DIAL_READY", 0)
+	partner.read("DIAL_READY", 0)
+	lead.write("DIAL")
 	var reached roomdirectory.RoomView
 	awaitRecovery(t, ctx, func() bool {
 		status, err := nativeRecoveryHTTP(ctx, survivor+"/v1/rooms/"+room.ID, session.AccessToken, nil, &reached)

@@ -18,7 +18,7 @@ func TestPostgresFarmSerializesAssetsWithReconciliation(t *testing.T) {
 	store := testStore(t)
 	ctx, stop := context.WithTimeout(t.Context(), 10*time.Second)
 	defer stop()
-	if err := RegisterFarmConfig(ctx, store); err != nil {
+	if err := RegisterFarmConfig(ctx, store.Configs); err != nil {
 		t.Fatal(err)
 	}
 	account, err := store.CreateAccount(ctx, strings.ToLower(rand.Text())+"@example.test", "Harvest fixture", rand.Text(), backend.Player)
@@ -64,7 +64,7 @@ func TestPostgresFarmSerializesAssetsWithReconciliation(t *testing.T) {
 	}
 	result := make(chan error, 1)
 	go func() {
-		service := &Service{Store: store}
+		service := &Service{Store: store, Configs: store.Configs}
 		_, _, err := service.applyFarmAction(ctx, work, world, account.ID, "1", rand.Text(),
 			farmOperation{Operation: "harvest", Character: character.ID})
 		result <- err

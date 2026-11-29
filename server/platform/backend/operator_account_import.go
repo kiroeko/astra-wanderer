@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/matchmaking"
 )
 
 const accountImportPermission = "accounts.import"
@@ -246,8 +247,8 @@ func (a *API) restoreOperatorAccount(ctx context.Context, actor Identity, access
 			return err
 		}
 		if target != "" {
-			if err := waitForAccountMatchGate(ctx, tx); err != nil {
-				if errors.Is(err, ErrAccountDeletionPending) {
+			if err := matchmaking.LockAccountActivityTx(ctx, tx); err != nil {
+				if errors.Is(err, matchmaking.ErrBusy) {
 					return errRateLimited
 				}
 				return err
@@ -316,7 +317,10 @@ func (a *API) checkAccountImportTarget(ctx context.Context, tx *sql.Tx, account 
 		return ErrForbidden
 	}
 	if a.rooms.directory == nil {
-		for _, placed := range a.rooms.placements {
+		if a.rooms.creatingOwner == account {
+			return errAccountImportActive
+		}
+		for _, placed := range a.rooms.placementSnapshot() {
 			if placed.account == account {
 				return errAccountImportActive
 			}
@@ -328,10 +332,15 @@ func (a *API) checkAccountImportTarget(ctx context.Context, tx *sql.Tx, account 
 		}
 	}
 	var busy bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM hosted_rooms r WHERE `+accountRoomFootprint+`)
-		OR EXISTS (SELECT 1 FROM match_ticket_members m JOIN match_tickets t ON t.id = m.ticket_id WHERE m.account_id = $1
-			AND t.expires_at > statement_timestamp() AND t.match_state IN ('queued', 'confirming', 'preparing', 'allocating'))`,
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM hosted_rooms r WHERE `+accountRoomFootprint+`)`,
 		account).Scan(&busy); err != nil {
+		return err
+	}
+	if busy {
+		return errAccountImportActive
+	}
+	busy, err := matchmaking.HasPendingAccountActivityTx(ctx, tx, account)
+	if err != nil {
 		return err
 	}
 	if busy {

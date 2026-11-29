@@ -69,6 +69,7 @@ func decodePlayerProfile(data []byte) (nativePlayerProfile, combat.PlayerProfile
 	if err := profile.Validate(); err != nil {
 		return nativePlayerProfile{}, combat.PlayerProfile{}, err
 	}
+	profile.Attributes = profile.Attributes.Effective()
 	raw := nativePlayerProfile{}
 	if profile.Spawn != nil {
 		raw.fields |= nativeProfilePosition

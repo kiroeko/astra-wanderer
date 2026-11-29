@@ -1,0 +1,200 @@
+//go:build amd64 && (windows || (linux && cgo))
+
+package catalog
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+
+	"github.com/kiroeko/astra-wanderer/server/game"
+	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/game/farm"
+	"github.com/kiroeko/astra-wanderer/server/game/native"
+	"github.com/kiroeko/astra-wanderer/server/platform/backend"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/outbox"
+)
+
+type modeCapacity struct {
+	defaultPlayers, maxPlayers, npcReserve int
+}
+
+type modeDeclaration struct {
+	key             string
+	layout          *exploration.Layout
+	rules           *rulesetDeclaration
+	personalSignals []string
+	payout          *backend.Payout
+}
+
+type rulesetDeclaration struct {
+	id                string
+	key               string // Empty for modes declared by the exploration map catalog.
+	capacity          func(*exploration.Layout) modeCapacity
+	eventBudget       func(int, int, *exploration.Layout) (int, error)
+	describe          func(*Catalog, Settings, modeDeclaration, netcode.RoomConfig) (backend.Mode, error)
+	native            bool
+	newWorld          func(*native.Library, *exploration.Layout, []byte) (netcode.World, error)
+	bind              func(*backend.Mode, modeDeclaration, *backend.RewardQueue, *outbox.Journal)
+	recoverySetting   string
+	requestRecovery   func(Settings) bool
+	payout            func(Settings) (backend.Payout, error)
+	personalSignals   func(*exploration.Layout) []string
+	defaultProperties []string
+}
+
+var rulesets = []rulesetDeclaration{
+	{
+		id: native.ArenaRuleset, key: "arena", native: true,
+		capacity: func(*exploration.Layout) modeCapacity {
+			return modeCapacity{native.ArenaPlayerCapacity, native.ArenaPlayerCapacity, 1}
+		},
+		describe: describeArena,
+		newWorld: func(lib *native.Library, _ *exploration.Layout, initial []byte) (netcode.World, error) {
+			return lib.NewArena(initial)
+		},
+		bind: bindArenaEffects, payout: arenaPayout,
+		recoverySetting: "arena_recovery", requestRecovery: func(s Settings) bool { return s.ArenaRecovery },
+		defaultProperties: []string{"pace", "rating"},
+	},
+	{
+		id: farm.ReplayRuleset, key: farm.Mode,
+		capacity: func(*exploration.Layout) modeCapacity {
+			return modeCapacity{netcode.MaxRoomPlayers, netcode.MaxRoomPlayers, 0}
+		},
+		describe: func(*Catalog, Settings, modeDeclaration, netcode.RoomConfig) (backend.Mode, error) {
+			return backend.Mode{Name: "共耕农场", Persistent: true,
+				Options: netcode.RoomOptions{Initial: []byte(`{"plots":{}}`), Actions: []netcode.ActionRegistration{},
+					StateGraphs: []*netcode.StateGraph{farm.FarmGraphSchema}, InspectState: farm.ProjectInspection}}, nil
+		},
+		newWorld: func(_ *native.Library, _ *exploration.Layout, initial []byte) (netcode.World, error) {
+			return farm.NewWorld(initial)
+		},
+	},
+	{
+		id: native.ExpeditionRuleset, native: true,
+		capacity: func(layout *exploration.Layout) modeCapacity {
+			return modeCapacity{layout.Capacity, netcode.MaxRoomPlayers, layout.MinimumGuardSlots()}
+		},
+		eventBudget: native.ExpeditionEventBudget, describe: describeExpedition,
+		newWorld: func(lib *native.Library, layout *exploration.Layout, initial []byte) (netcode.World, error) {
+			if layout != nil {
+				return lib.NewExpeditionLayout(layout)
+			}
+			return lib.NewExpedition(initial)
+		},
+		bind: bindExpeditionEffects, recoverySetting: "expedition_recovery",
+		requestRecovery: func(s Settings) bool { return s.ExpeditionRecovery }, defaultProperties: []string{"pace", "rating"},
+		personalSignals: func(layout *exploration.Layout) []string {
+			if len(layout.CriticalEncounters) != 0 {
+				return []string{exploration.EncounterResetSignal}
+			}
+			return nil
+		},
+	},
+}
+
+func declareModes(layouts []exploration.Layout) ([]modeDeclaration, error) {
+	var modes []modeDeclaration
+	seenRules := make(map[string]bool, len(rulesets))
+	seenModes := make(map[string]bool)
+	add := func(mode modeDeclaration) error {
+		if seenModes[mode.key] {
+			return fmt.Errorf("duplicate or reserved mode %q", mode.key)
+		}
+		seenModes[mode.key] = true
+		modes = append(modes, mode)
+		return nil
+	}
+	for i := range rulesets {
+		rules := &rulesets[i]
+		if rules.id == "" || seenRules[rules.id] || rules.describe == nil || rules.capacity == nil || rules.newWorld == nil {
+			return nil, fmt.Errorf("invalid or duplicate ruleset declaration %q", rules.id)
+		}
+		seenRules[rules.id] = true
+		if rules.key != "" {
+			if err := add(modeDeclaration{key: rules.key, rules: rules}); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		for n := range layouts {
+			layout := &layouts[n]
+			var signals []string
+			if rules.personalSignals != nil {
+				signals = rules.personalSignals(layout)
+			}
+			if err := add(modeDeclaration{key: layout.Key, layout: layout, rules: rules, personalSignals: signals}); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return modes, nil
+}
+
+func describeArena(c *Catalog, settings Settings, declaration modeDeclaration, _ netcode.RoomConfig) (backend.Mode, error) {
+	initial, err := native.ArenaInitial(settings.CombatAttributeView)
+	if err != nil {
+		return backend.Mode{}, fmt.Errorf("gameplay.combat_attribute_view: %w", err)
+	}
+	admit, checkpoint := game.PositionProgress(declaration.key, game.TemplateCatalog{}, c.Growth)
+	return backend.Mode{Ranked: true,
+		AdmissionData: admit, Checkpoint: checkpoint, Options: netcode.RoomOptions{Actions: native.ArenaActions(),
+			Initial: initial, StateGraphs: []*netcode.StateGraph{native.CombatAttributesSchema},
+			VisibleActor: func(receiver, other netcode.ActorState) bool { return receiver.Space == other.Space }}}, nil
+}
+
+func arenaPayout(settings Settings) (backend.Payout, error) {
+	payout := settings.victory()
+	if err := payout.Validate(); err != nil {
+		return backend.Payout{}, fmt.Errorf("gameplay.arena_victory requires a valid gold or item award: %w", err)
+	}
+	return payout, nil
+}
+
+func bindArenaEffects(mode *backend.Mode, declaration modeDeclaration, rewards *backend.RewardQueue, _ *outbox.Journal) {
+	payout := declaration.payout
+	mode.Options.CommitEvents = game.OnDefeat(rewards, mode.Key, native.ArenaDefeatedEvent, native.ArenaNPC, payout.Gold, payout.Item)
+}
+
+func describeExpedition(c *Catalog, _ Settings, declaration modeDeclaration, config netcode.RoomConfig) (backend.Mode, error) {
+	layout := declaration.layout
+	layout.Capacity = config.MaxPlayers
+	initial, err := layout.RoomInitial()
+	if err != nil {
+		return backend.Mode{}, err
+	}
+	view, err := layout.View()
+	if err != nil {
+		return backend.Mode{}, err
+	}
+	public, err := json.Marshal(view)
+	if err != nil {
+		return backend.Mode{}, err
+	}
+	admit, checkpoint := game.PositionProgress(layout.Key, c.Templates, c.Growth)
+	return backend.Mode{Name: layout.Name, Parent: layout.Parent, PublicMap: public,
+		AdmissionData: admit, Checkpoint: checkpoint,
+		PersonalWorld: true, PersonalAdmission: game.PersonalPositionAdmission(c.Templates, c.Growth),
+		Options: netcode.RoomOptions{Initial: initial, Actions: native.ExpeditionActions(layout.ProjectileSkills()),
+			StateGraphs: []*netcode.StateGraph{exploration.WorldObjectsGraphSchema}}}, nil
+}
+
+func bindExpeditionEffects(mode *backend.Mode, declaration modeDeclaration, _ *backend.RewardQueue, effects *outbox.Journal) {
+	layout := declaration.layout
+	mode.PendingRoomResults = func(room string) (bool, []netcode.Tick) { return game.PendingPersonalExpeditionResults(effects, room) }
+	mode.PreparePersonalRoom = func(_ context.Context, personal backend.PersonalRoom, options netcode.RoomOptions) (netcode.RoomOptions, error) {
+		options.CommitEvents = game.PersonalExpeditionResults(personal, effects.Submit, native.ArenaDefeatedEvent, native.ArenaNPC, layout)
+		options.SignalNames = slices.Clone(declaration.personalSignals)
+		if options.Recovery != nil {
+			options.Recovery.RetrySignals = len(options.SignalNames) != 0
+			options.Recovery.ReadyToCapture = func() bool { return !effects.PendingScope(personal.RoomID) }
+		}
+		return options, nil
+	}
+	if layout.Drop != nil {
+		mode.Options.CommitEvents = game.GuardDropCommitter(effects.Submit, native.ArenaDefeatedEvent, *layout.Drop, layout.Key)
+	}
+}

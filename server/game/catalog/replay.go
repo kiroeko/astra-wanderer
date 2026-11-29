@@ -5,7 +5,6 @@ package catalog
 import (
 	"sync"
 
-	"github.com/kiroeko/astra-wanderer/server/game/farm"
 	"github.com/kiroeko/astra-wanderer/server/game/native"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 )
@@ -13,18 +12,19 @@ import (
 // ReplayRulesets loads the native DLL only when a recording uses a native simulation.
 func ReplayRulesets(dll string) netcode.ReplayRulesets {
 	load := sync.OnceValues(func() (*native.Library, error) { return native.Load(dll) })
-	nativeWorld := func(create func(*native.Library, []byte) (netcode.World, error)) netcode.WorldFactory {
-		return func(initial []byte) (netcode.World, error) {
-			lib, err := load()
-			if err != nil {
-				return nil, err
+	registered := make(netcode.ReplayRulesets, len(rulesets))
+	for _, rule := range rulesets {
+		registered[rule.id] = func(initial []byte) (netcode.World, error) {
+			var lib *native.Library
+			if rule.native {
+				var err error
+				lib, err = load()
+				if err != nil {
+					return nil, err
+				}
 			}
-			return create(lib, initial)
+			return rule.newWorld(lib, nil, initial)
 		}
 	}
-	return netcode.ReplayRulesets{
-		native.ArenaRuleset:      nativeWorld((*native.Library).NewArena),
-		native.ExpeditionRuleset: nativeWorld((*native.Library).NewExpedition),
-		farm.ReplayRuleset:       farm.NewWorld,
-	}
+	return registered
 }

@@ -160,6 +160,14 @@ func RetireLocalResultsTx(ctx context.Context, tx *sql.Tx, source PersonalResult
 
 // RemoveRoomTx retires the directory authority and any unfinished results.
 func RemoveRoomTx(ctx context.Context, tx *sql.Tx, id, host, incarnation string, epoch uint64, through netcode.Tick, ticks []int64) error {
+	// A publication that lost its commit response may still hold the host
+	// lock. Wait before the deletion takes a new statement snapshot.
+	if err := lockRecoveryHost(ctx, tx, host, incarnation, false); err != nil {
+		if err == ErrUnavailable {
+			return nil
+		}
+		return err
+	}
 	if len(ticks) > 0 {
 		// Wait for the live result transaction before taking the removal
 		// statement's snapshot of the ordered result receipts.

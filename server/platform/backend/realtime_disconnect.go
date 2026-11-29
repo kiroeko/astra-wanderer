@@ -118,16 +118,12 @@ func (r *Rooms) sessionSeatLinks(ctx context.Context, owner realtimeSessionTarge
 }
 
 func (r *Rooms) accountSessionSeatLinks(ctx context.Context, account string, sessions []string) (map[string][]realtimeGNSLink, error) {
-	if !r.admitMu.TryLock() {
-		return nil, netcode.ErrRoomBusy
-	}
 	placements := make(map[string]placement)
-	for id, placed := range r.placements {
+	for id, placed := range r.placementSnapshot() {
 		if placed.account == account && slices.Contains(sessions, placed.access.Session) {
 			placements[id] = placed
 		}
 	}
-	r.admitMu.Unlock()
 	links := make(map[string][]realtimeGNSLink)
 	for _, id := range slices.Sorted(maps.Keys(placements)) {
 		placed := placements[id]
@@ -149,12 +145,7 @@ func (r *Rooms) accountSessionSeatLinks(ctx context.Context, account string, ses
 func (r *Rooms) disconnectSessionLinks(ctx context.Context, owner realtimeSessionTarget, links []realtimeGNSLink, reason RealtimeDisconnectReason) error {
 	var failures []error
 	for _, link := range links {
-		if !r.admitMu.TryLock() {
-			failures = append(failures, netcode.ErrRoomBusy)
-			break
-		}
-		placed := r.placements[link.Character]
-		r.admitMu.Unlock()
+		placed := r.placementOf(link.Character)
 		room := placed.room
 		if room == nil || placed.account != owner.Account || placed.access.Session != owner.Session ||
 			room.Name() != link.Room || room.Epoch() != link.Epoch {

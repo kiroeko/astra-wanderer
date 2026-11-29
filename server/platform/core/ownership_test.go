@@ -23,6 +23,7 @@ func TestDomainWriteOwnership(t *testing.T) {
 		assets        = "platform/services/economy/assets/"
 		characters    = "platform/services/identity/characters/"
 		roomDirectory = "platform/services/rooms/directory/"
+		matchmaking   = "platform/services/rooms/matchmaking/"
 	)
 	owners := map[string]string{
 		"friendships":                    relationships,
@@ -42,6 +43,9 @@ func TestDomainWriteOwnership(t *testing.T) {
 		"room_result_retirements":        roomDirectory,
 		"room_ordered_result_receipts":   roomDirectory,
 		"room_listings":                  roomDirectory,
+		"match_tickets":                  matchmaking,
+		"match_ticket_members":           matchmaking,
+		"match_queue_positions":          matchmaking,
 	}
 	server := filepath.Join("..", "..")
 	for _, directory := range []string{"platform/core", "platform/services", "platform/backend", "game", "cmd"} {

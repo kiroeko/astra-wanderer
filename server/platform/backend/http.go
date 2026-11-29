@@ -117,7 +117,11 @@ type API struct {
 }
 
 type httpEndpoint func(http.ResponseWriter, *http.Request) error
-type accountEndpoint func(http.ResponseWriter, *http.Request, Identity) error
+
+// PlayerHandler handles a game-authenticated request.
+type PlayerHandler = func(http.ResponseWriter, *http.Request, Identity) error
+
+type accountEndpoint = PlayerHandler
 
 func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 	if store == nil || rooms == nil || len(options.Templates) == 0 || !options.HostStartup.Source.valid() || !ValidMetricsScrapeToken(options.MetricsScrapeToken) {
@@ -359,8 +363,19 @@ func (a *API) handleWithin(pattern string, timeout time.Duration, handler httpEn
 	})
 }
 
-func (a *API) Protect(pattern string, handler accountEndpoint) {
+func (a *API) Protect(pattern string, handler PlayerHandler) {
 	a.protectScope(pattern, "game", handler)
+}
+
+// ProtectRoom authenticates a game request before forwarding it by its room
+// path parameter. A forwarded request never also runs the local handler.
+func (a *API) ProtectRoom(pattern string, handler PlayerHandler) {
+	a.Protect(pattern, func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		if forwarded, err := a.RouteRoom(w, r, r.PathValue("room")); forwarded || err != nil {
+			return err
+		}
+		return handler(w, r, user)
+	})
 }
 
 // Public registers a gameplay resource independent of the caller or room state.

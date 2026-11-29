@@ -2,11 +2,14 @@ package netcode
 
 import (
 	"bytes"
+	"cmp"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"reflect"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -21,9 +24,13 @@ const (
 
 // StateSchema describes independent fields in a room record collection.
 type StateSchema struct {
-	collection string
-	fields     []schemaField
+	collection  string
+	fields      []schemaField
+	fingerprint [sha256.Size]byte
 }
+
+// Fingerprint identifies the typed record schema, including the projection flags.
+func (s *StateSchema) Fingerprint() [sha256.Size]byte { return s.fingerprint }
 
 func stateContracts(schemas []*StateSchema, graphs []*StateGraph) (*wire.StateContracts, error) {
 	contracts := &wire.StateContracts{}
@@ -97,7 +104,15 @@ func ParseStateSchema(data []byte) (*StateSchema, error) {
 		}
 		names[field.Name] = true
 	}
-	return &StateSchema{collection: spec.Collection, fields: spec.Fields}, nil
+	schema := &StateSchema{collection: spec.Collection, fields: spec.Fields}
+	spec.Fields = slices.Clone(spec.Fields)
+	slices.SortFunc(spec.Fields, func(left, right schemaField) int { return cmp.Compare(left.Name, right.Name) })
+	canonical, err := json.Marshal(spec)
+	if err != nil {
+		return nil, err
+	}
+	schema.fingerprint = sha256.Sum256(canonical)
+	return schema, nil
 }
 
 // BoundState reads exported fields from a live struct during World.Step.

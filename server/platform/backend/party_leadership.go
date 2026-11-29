@@ -73,41 +73,8 @@ func (m *Matchmaker) changePartyAsLeader(ctx context.Context, party, account str
 			if err := change(tx); err != nil {
 				return struct{}{}, err
 			}
-			return struct{}{}, cancelPartyQueue(ctx, tx, party)
+			return struct{}{}, matchmaking.CancelPartyQueueTx(ctx, tx, party)
 		})
 		return err
 	})
-}
-
-func cancelPartyQueue(ctx context.Context, tx *sql.Tx, party string) error {
-	rows, err := tx.QueryContext(ctx, `SELECT m.account_id FROM match_tickets t
-		JOIN match_ticket_members m ON m.ticket_id = t.id
-		WHERE t.party_id = $1 AND t.match_state = 'queued' ORDER BY m.account_id`, party)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	var accounts []string
-	for rows.Next() {
-		var account string
-		if err := rows.Scan(&account); err != nil {
-			return err
-		}
-		accounts = append(accounts, account)
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	if len(accounts) == 0 {
-		return nil
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM match_tickets WHERE party_id = $1 AND match_state = 'queued'`, party); err != nil {
-		return err
-	}
-	for _, account := range accounts {
-		if err := markLive(ctx, tx, matchmaking.Topic(account)); err != nil {
-			return err
-		}
-	}
-	return nil
 }

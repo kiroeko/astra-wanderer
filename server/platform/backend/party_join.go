@@ -92,7 +92,7 @@ func (s *Store) joinParty(ctx context.Context, partyID, account string, canEditR
 			if err := addPartyMember(ctx, tx, partyID, account); err != nil {
 				return PartyJoinResult{}, err
 			}
-			return PartyJoinResult{State: "joined"}, cancelPartyQueue(ctx, tx, partyID)
+			return PartyJoinResult{State: "joined"}, matchmaking.CancelPartyQueueTx(ctx, tx, partyID)
 		case PartyApproval:
 			if err := verifyPartyApplicant(ctx, tx, partyID, leader, account); err != nil {
 				return PartyJoinResult{}, err
@@ -177,26 +177,8 @@ func clearPartyApplications(ctx context.Context, tx *sql.Tx, account string) err
 }
 
 func addPartyMember(ctx context.Context, tx *sql.Tx, partyID, account string) error {
-	// A pending solo search no longer represents this player's intention.
-	// Already issued game tickets remain valid, and allocating searches
-	// must settle before a roster change can commit.
-	var id, state string
-	err := tx.QueryRowContext(ctx, `SELECT t.id, t.match_state FROM match_ticket_members m
-		JOIN match_tickets t ON t.id = m.ticket_id
-		WHERE m.account_id = $1 AND t.expires_at > statement_timestamp()`, account).Scan(&id, &state)
-	if err != nil && !IsMissing(err) {
-		return err
-	}
-	switch state {
-	case "confirming", "preparing", "allocating":
-		return netcode.ErrRoomBusy
-	case "queued":
-		if _, err := tx.ExecContext(ctx, `DELETE FROM match_tickets WHERE id = $1 AND match_state = 'queued'`, id); err != nil {
-			return err
-		}
-		if err := markLive(ctx, tx, matchmaking.Topic(account)); err != nil {
-			return err
-		}
+	if err := matchmaking.PreparePartyJoinTx(ctx, tx, account); err != nil {
+		return matchError(err)
 	}
 	if err := insertPartyMember(ctx, tx, partyID, account); err != nil {
 		return err

@@ -3,6 +3,7 @@
 package catalog
 
 import (
+	"bytes"
 	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
@@ -10,33 +11,34 @@ import (
 	"slices"
 
 	"github.com/kiroeko/astra-wanderer/server/game"
+	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 )
 
 type releaseMode struct {
-	Key        string
-	Parent     string
-	Ruleset    string
-	Ranked     bool
-	Persistent bool
-	Recovery   bool
-	Config     netcode.RoomConfig
-	Initial    []byte
-	Actions    []netcode.RoomActionInfo
-	Graphs     []string `json:",omitempty"`
-	Layouts    *exploration.Layout
-	Properties []string
-	Text       map[string][]string
-}
-
-type releaseTemplate struct {
-	Key               string
-	Name              string
-	Initial           json.RawMessage
-	ProjectileActions []uint32
-	UnlockCost        *backend.ItemStack
+	Key             string
+	Name            string
+	Parent          string
+	Ruleset         string
+	Ranked          bool
+	Persistent      bool
+	PersonalWorld   bool
+	Recovery        bool
+	Config          netcode.RoomConfig
+	Initial         []byte
+	Actions         []netcode.RoomActionInfo
+	Schemas         []string `json:",omitempty"`
+	Graphs          []string `json:",omitempty"`
+	Signals         []string `json:",omitempty"`
+	PersonalSignals []string `json:",omitempty"`
+	Layouts         *exploration.Layout
+	PublicMap       json.RawMessage `json:",omitempty"`
+	Labels          []string
+	Properties      []string
+	Text            map[string][]string
+	Payout          *backend.Payout `json:",omitempty"`
 }
 
 // RealtimeFingerprints identifies the effective startup contract of each room
@@ -62,6 +64,14 @@ func (c *Catalog) RealtimeFingerprints(release string) (map[string]string, error
 		}
 		properties := slices.Clone(mode.NumericProperties)
 		slices.Sort(properties)
+		labels := slices.Clone(mode.Labels)
+		slices.Sort(labels)
+		var schemas []string
+		for _, schema := range mode.Options.StateSchemas {
+			fingerprint := schema.Fingerprint()
+			schemas = append(schemas, hex.EncodeToString(fingerprint[:]))
+		}
+		slices.Sort(schemas)
 		var graphs []string
 		for _, graph := range mode.Options.StateGraphs {
 			fingerprint := graph.Fingerprint()
@@ -73,38 +83,45 @@ func (c *Catalog) RealtimeFingerprints(release string) (map[string]string, error
 			text[key] = slices.Clone(values)
 			slices.Sort(text[key])
 		}
+		declaration := c.declarations[mode.Key]
+		signals := slices.Clone(mode.Options.SignalNames)
+		slices.Sort(signals)
+		personalSignals := slices.Clone(declaration.personalSignals)
+		slices.Sort(personalSignals)
 		families[root] = append(families[root], releaseMode{
-			Key: mode.Key, Parent: mode.Parent, Ruleset: mode.Options.Ruleset, Ranked: mode.Ranked,
-			Persistent: mode.Persistent, Recovery: mode.Options.Recovery != nil, Config: mode.Options.Config,
-			Initial: mode.Options.Initial, Actions: actions, Graphs: graphs, Layouts: c.Layouts[mode.Key], Properties: properties, Text: text,
+			Key: mode.Key, Name: mode.Name, Parent: mode.Parent, Ruleset: mode.Options.Ruleset, Ranked: mode.Ranked,
+			Persistent: mode.Persistent, PersonalWorld: mode.PersonalWorld, Recovery: mode.Options.Recovery != nil, Config: mode.Options.Config,
+			Initial: mode.Options.Initial, Actions: actions, Schemas: schemas, Graphs: graphs, Signals: signals, PersonalSignals: personalSignals,
+			PublicMap: mode.PublicMap, Layouts: c.Layouts[mode.Key], Labels: labels, Properties: properties, Text: text, Payout: declaration.payout,
 		})
 	}
 
-	templates := make([]releaseTemplate, 0, len(c.Templates))
-	costs := make(map[string]*backend.ItemStack, len(c.Growth.Acquisitions))
-	for _, acquisition := range c.Growth.Acquisitions {
-		costs[acquisition.Template.Key] = &acquisition.Cost
+	templates := c.Templates.Definitions()
+	for i := range templates {
+		decoder := json.NewDecoder(bytes.NewReader(templates[i].Initial))
+		decoder.UseNumber()
+		var initial map[string]any
+		if err := decoder.Decode(&initial); err != nil {
+			return nil, err
+		}
+		canonical, err := json.Marshal(initial)
+		if err != nil {
+			return nil, err
+		}
+		templates[i].Initial = canonical
 	}
-	for _, template := range c.Templates {
-		templates = append(templates, releaseTemplate{Key: template.Key, Name: template.Name, Initial: template.Initial,
-			ProjectileActions: c.ProjectileActions[template.Key], UnlockCost: costs[template.Key]})
-	}
-	slices.SortFunc(templates, func(a, b releaseTemplate) int { return cmp.Compare(a.Key, b.Key) })
+	slices.SortFunc(templates, func(a, b game.TemplateSpec) int { return cmp.Compare(a.Key, b.Key) })
 	fingerprints := make(map[string]string, len(families))
 	for root, modes := range families {
 		slices.SortFunc(modes, func(a, b releaseMode) int { return cmp.Compare(a.Key, b.Key) })
-		var payout *backend.Payout
-		if root == "arena" {
-			payout = c.ArenaVictory
-		}
 		data, err := json.Marshal(struct {
-			Protocol  uint32
-			Release   string
-			Modes     []releaseMode
-			Templates []releaseTemplate
-			Payout    *backend.Payout
-			Growth    game.GrowthRules
-		}{netcode.ProtocolVersion, release, modes, templates, payout, c.Growth})
+			Protocol   uint32
+			Release    string
+			Modes      []releaseMode
+			Templates  []game.TemplateSpec
+			Growth     game.GrowthRules
+			Attributes combat.FighterAttributes
+		}{netcode.ProtocolVersion, release, modes, templates, c.Growth, (combat.FighterAttributes{}).Effective()})
 		if err != nil {
 			return nil, err
 		}

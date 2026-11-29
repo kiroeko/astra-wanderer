@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/services/community/inbox"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/matchmaking"
 )
 
 type Party struct {
@@ -211,7 +212,7 @@ func (s *Store) AcceptPartyInvite(ctx context.Context, accountID, partyID, invit
 		if err := addPartyMember(ctx, tx, partyID, accountID); err != nil {
 			return struct{}{}, err
 		}
-		return struct{}{}, cancelPartyQueue(ctx, tx, partyID)
+		return struct{}{}, matchmaking.CancelPartyQueueTx(ctx, tx, partyID)
 	})
 	if err != nil {
 		return nil, err
@@ -252,7 +253,7 @@ func (s *Store) ReadyParty(ctx context.Context, accountID, partyID, characterID 
 		if err := publishPartyChange(ctx, tx, partyID); err != nil {
 			return struct{}{}, err
 		}
-		return struct{}{}, cancelPartyQueue(ctx, tx, partyID)
+		return struct{}{}, matchmaking.CancelPartyQueueTx(ctx, tx, partyID)
 	})
 	return err
 }
@@ -277,7 +278,7 @@ func (s *Store) LeaveParty(ctx context.Context, accountID, partyID string) error
 		if count == 0 {
 			return struct{}{}, ErrForbidden
 		}
-		if err := cancelPartyQueue(ctx, tx, partyID); err != nil {
+		if err := matchmaking.CancelPartyQueueTx(ctx, tx, partyID); err != nil {
 			return struct{}{}, err
 		}
 		if leader != accountID {

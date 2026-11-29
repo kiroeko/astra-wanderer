@@ -65,9 +65,9 @@ type MemberRoom struct {
 	seat     netcode.RoomMember
 }
 
-// Called with admitMu held. Read the seat and checkpoint once for the action.
+// Read the locally indexed placement and the last completed room checkpoint.
 func (r *Rooms) memberRoom(room, account, character string) (MemberRoom, error) {
-	placed := r.placements[character]
+	placed := r.placementOf(character)
 	if placed.room == nil || placed.room.Name() != room || placed.account != account {
 		return MemberRoom{}, ErrForbidden
 	}
@@ -93,15 +93,12 @@ func (r *Rooms) memberRoom(room, account, character string) (MemberRoom, error) 
 	return member, nil
 }
 
-// WithMember supplies an authenticated seat snapshot. The callback runs outside
-// the admission lock. Durable actions fence the room and seat in their transaction.
+// WithMember supplies an authenticated seat snapshot. Durable actions fence the room and seat in their transaction.
 func (r *Rooms) WithMember(room, account, character string, run func(MemberRoom) error) error {
 	if run == nil {
 		return ErrInvalid
 	}
-	r.admitMu.Lock()
 	member, err := r.memberRoom(room, account, character)
-	r.admitMu.Unlock()
 	if err != nil {
 		return err
 	}
@@ -189,9 +186,12 @@ func (r *Rooms) Transfer(ctx context.Context, from string, caller Identity, char
 	if !ValidKey(character, 64) || !ValidKey(key, 64) || !ValidKey(request, 96) || plan == nil || r.store == nil {
 		return admission.Grant{}, ErrInvalid
 	}
-	r.admitMu.Lock()
-	defer r.admitMu.Unlock()
-	placed := r.placements[character]
+	release, err := r.lockCharacterTransitions(ctx, true, character)
+	if err != nil {
+		return admission.Grant{}, err
+	}
+	defer release()
+	placed := r.placementOf(character)
 	if placed.account == caller.ID && !roomGrantAllowsSession(placed.access.Session, caller.SessionID) {
 		return admission.Grant{}, ErrForbidden
 	}
@@ -331,7 +331,7 @@ func (r *Rooms) beginPassage(ctx context.Context, source placement, destination 
 		}
 	}
 	source.passage = passage
-	r.placements[character] = source
+	r.setPlacement(character, source)
 	return r.resolvePassage(work, character, passage)
 }
 
@@ -342,7 +342,7 @@ func (r *Rooms) resolvePassage(ctx context.Context, character string, passage *p
 	return passage.grant, nil
 }
 
-// Called with admitMu held. The pending target ticket is private until both
+// Called under the character's transition guard. The pending target ticket is private until both
 // the old actor and the durable seat have been moved. A previous uncertain SQL
 // result is resolved by replaying the exact command.
 func (r *Rooms) finishPassage(ctx context.Context, character string, passage *passageReceipt) error {
@@ -352,7 +352,7 @@ func (r *Rooms) finishPassage(ctx context.Context, character string, passage *pa
 	if passage.committed {
 		return nil
 	}
-	placed := r.placements[character]
+	placed := r.placementOf(character)
 	if passage.rejected != nil {
 		return r.rejectPassage(ctx, character, placed)
 	}
@@ -413,7 +413,7 @@ func (r *Rooms) finishPassage(ctx context.Context, character string, passage *pa
 		placed.room = passage.target
 		placed.access.Session = passage.intent.Session
 		placed.progress = passage.progress
-		r.placements[character] = placed
+		r.setPlacement(character, placed)
 	}
 	if r.directory != nil {
 		if err := seatError(r.directory.seats().CommitPassage(ctx, passage.intent)); err != nil {
@@ -452,6 +452,6 @@ func (r *Rooms) cancelPassage(ctx context.Context, character string, placed plac
 		return err
 	}
 	placed.passage = nil
-	r.placements[character] = placed
+	r.setPlacement(character, placed)
 	return nil
 }

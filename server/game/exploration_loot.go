@@ -205,14 +205,11 @@ func insertDropBatchTx(ctx context.Context, tx *sql.Tx, drops []pendingDrop) err
 }
 
 func readProgress(character backend.Character) (ExplorationProgress, error) {
-	var data struct {
-		Experience int64 `json:"experience"`
-	}
-	err := json.Unmarshal(character.Save.Data, &data)
-	if err != nil || data.Experience < 0 || data.Experience > xpLimit {
+	saved, err := readGrowthSave(character)
+	if err != nil {
 		return ExplorationProgress{}, backend.ErrInvalid
 	}
-	return ExplorationProgress{Level: CharacterLevel(character), Experience: data.Experience}, nil
+	return ExplorationProgress{Level: saved.level(), Experience: saved.Experience}, nil
 }
 
 // An expired room can no longer be revisited. Its owner-only drops can still

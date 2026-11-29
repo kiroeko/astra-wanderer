@@ -6,8 +6,19 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 )
+
+func TestNativeAdmissionUsesEffectiveFighterAttributes(t *testing.T) {
+	raw, _, err := decodePlayerProfile([]byte(`{"attributes":{"attack_damage":0}}`))
+	defaults := (combat.FighterAttributes{}).Effective()
+	const allAttributeFields = 1<<1 | 1<<2 | 1<<3 | 1<<4
+	if err != nil || raw.fields != allAttributeFields ||
+		raw.maxHealth != *defaults.MaxHealth || raw.speed != *defaults.MoveSpeed || raw.reach != *defaults.Range || raw.damage != 0 {
+		t.Fatalf("native admission did not receive the explicit game attributes: %+v, %v", raw, err)
+	}
+}
 
 func TestNativeArenaAttributeViewReadsSelectedEffectiveValues(t *testing.T) {
 	lib := expeditionLibrary(t)

@@ -19,7 +19,7 @@ func TestPostgresGameOperationsReadEffectiveRules(t *testing.T) {
 	store := testStore(t)
 	ctx, stop := context.WithTimeout(t.Context(), 10*time.Second)
 	defer stop()
-	if err := RegisterFarmConfig(ctx, store); err != nil {
+	if err := RegisterFarmConfig(ctx, store.Configs); err != nil {
 		t.Fatal(err)
 	}
 	email, password := strings.ToLower(rand.Text())+"@example.test", rand.Text()
@@ -30,7 +30,7 @@ func TestPostgresGameOperationsReadEffectiveRules(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	service := &Service{Store: store, Layouts: map[string]*exploration.Layout{
+	service := &Service{Store: store, Configs: store.Configs, Layouts: map[string]*exploration.Layout{
 		"overland": {Key: "overland", Name: "Overland"},
 		"vault":    {Key: "vault", Name: "Vault", Parent: "overland"},
 	}}

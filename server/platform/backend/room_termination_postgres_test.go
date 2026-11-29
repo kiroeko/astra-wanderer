@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"sync"
 	"testing"
 	"time"
 
@@ -22,6 +23,89 @@ func (w terminationFixtureWorld) Step(input netcode.TickInput, history netcode.H
 		frame.Events = []netcode.WorldEvent{{Kind: 1, Payload: []byte(input.Termination.Reason), Value: int32(input.Termination.DeadlineTick)}}
 	}
 	return frame, err
+}
+
+func TestPostgresRoomFamilyCloseProtectsLinkedPlayers(t *testing.T) {
+	store := testPostgresStore(t)
+	ctx, stop := context.WithTimeout(t.Context(), 10*time.Second)
+	defer stop()
+	started, release := make(chan struct{}), make(chan struct{})
+	resume := sync.OnceFunc(func() { close(release) })
+	defer resume()
+	childMode := Mode{Key: "close-child", Name: "Linked room", Parent: "listing", Options: netcode.RoomOptions{
+		Config: netcode.DefaultRoomConfig(), NewWorld: func([]byte) (netcode.World, error) {
+			close(started)
+			<-release
+			return idleWorld{}, nil
+		},
+	}}
+	_, worker, entry, _ := roomTestHostsWithWorker(t, ctx, store, childMode)
+	owner := roomTestSession(t, ctx, store, Player, "game")
+	admin := roomTestSession(t, ctx, store, Admin, "operator")
+	parent, err := worker.create(ctx, owner.ID, roomdirectory.CreateRoom{Name: "Parent room", Mode: "listing"}, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type childResult struct {
+		view roomdirectory.RoomView
+		err  error
+	}
+	result := make(chan childResult, 1)
+	go func() {
+		view, err := worker.linkedRoom(ctx, parent, childMode.Key)
+		result <- childResult{view, err}
+	}()
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if err := worker.Close(ctx, parent.ID, owner.ID, false); !errors.Is(err, ErrConflict) {
+		t.Fatalf("parent closed during linked room startup: %v", err)
+	}
+	resume()
+	var child roomdirectory.RoomView
+	select {
+	case opened := <-result:
+		if opened.err != nil {
+			t.Fatal(opened.err)
+		}
+		child = opened.view
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	runtime, found := worker.localRoom(child.ID)
+	if !found {
+		t.Fatal("linked room runtime is absent")
+	}
+	principal := rand.Text()
+	if _, err := runtime.ReserveSeats(ctx, []netcode.Admission{{Principal: principal}}, 0); err != nil {
+		t.Fatal(err)
+	}
+	roomTestRequest(t, ctx, entry, http.MethodDelete, "/v1/rooms/"+parent.ID, owner.AccessToken, "", http.StatusConflict, nil)
+	roomTestRequest(t, ctx, entry, http.MethodDelete, "/v1/admin/rooms/"+parent.ID, admin.AccessToken, "", http.StatusConflict, nil)
+	if exit, err := worker.linkedRoom(ctx, child, parent.Mode); err != nil || exit.ID != parent.ID {
+		t.Fatalf("linked room lost its exit after a rejected close: %+v, %v", exit, err)
+	}
+	if err := runtime.Leave(ctx, principal); err != nil {
+		t.Fatal(err)
+	}
+	_, wait, err := worker.beginRoomClose(ctx, parent.ID, owner.ID, false)
+	if err != nil || !wait {
+		t.Fatalf("empty family could not begin closing: %t, %v", wait, err)
+	}
+	if _, err := worker.linkedRoom(ctx, parent, childMode.Key); !errors.Is(err, netcode.ErrRoomLocked) {
+		t.Fatalf("terminating parent reused its linked room: %v", err)
+	}
+	roomTestRequest(t, ctx, entry, http.MethodDelete, "/v1/rooms/"+parent.ID, owner.AccessToken, "", http.StatusNoContent, nil)
+	for _, id := range []string{parent.ID, child.ID} {
+		if worker.LocalRoomActive(id) {
+			t.Fatalf("closed family room %s still has a runtime", id)
+		}
+		if _, err := roomdirectory.New(store.db).Get(ctx, id); !errors.Is(err, roomdirectory.ErrNotFound) {
+			t.Fatalf("closed family room %s is still routable: %v", id, err)
+		}
+	}
 }
 
 func TestPostgresPlannedRoomTerminationAcrossHosts(t *testing.T) {

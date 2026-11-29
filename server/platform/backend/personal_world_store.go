@@ -320,23 +320,21 @@ func (r *Rooms) savePersonalPosition(ctx context.Context, room, world, mode, cha
 	return err
 }
 
-// Called with admitMu held. A parent and its children share one admission limit.
+// A parent and its children share one admission limit. The root's control
+// gate serializes new reservations, while the placement index counts each
+// member once even when it transfers between rooms during the check.
 func (r *Rooms) checkPersonalCapacity(root roomInstance, character string) error {
-	r.mu.RLock()
-	var family []*netcode.Room
-	for _, item := range r.items {
-		if item.worldID == root.worldID && !item.room.Closed() {
-			family = append(family, item.room)
+	count := 0
+	for id, placed := range r.placementSnapshot() {
+		if placed.personalWorld != root.worldID {
+			continue
 		}
-	}
-	r.mu.RUnlock()
-	members := make(map[string]bool)
-	for _, room := range family {
-		for _, member := range room.Members() {
-			members[member.Principal] = true
+		if id == character {
+			return nil
 		}
+		count++
 	}
-	if !members[character] && len(members) >= root.room.Occupancy().Capacity {
+	if count >= root.room.Occupancy().Capacity {
 		return netcode.ErrRoomFull
 	}
 	return nil
@@ -346,10 +344,13 @@ func (r *Rooms) leaveCancelledPersonalSeat(ctx context.Context, room, character,
 	if !ValidKey(room, 64) || !ValidKey(character, 64) || !ValidKey(world, 64) {
 		return ErrInvalid
 	}
-	r.admitMu.Lock()
-	defer r.admitMu.Unlock()
+	release, err := r.lockCharacterTransitions(ctx, true, character)
+	if err != nil {
+		return err
+	}
+	defer release()
 	var cancelled bool
-	err := r.store.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM personal_world_memberships
+	err = r.store.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM personal_world_memberships
 		WHERE character_id=$1 AND world_id=$2 AND room_id=$3 AND token='')`, character, world, room).Scan(&cancelled)
 	if err != nil || !cancelled {
 		return err

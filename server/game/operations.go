@@ -26,7 +26,7 @@ func (s *Service) Operations(farmEnabled bool) []backend.Operation {
 			ID: "farm.harvest-reward", Summary: "读取账号当前的农场采收奖励规则",
 			InputSchema: json.RawMessage(backend.EmptyOperationSchema), OperatorPermission: "configs.read", TargetAccount: true,
 		}, func(ctx context.Context, caller backend.OperationCaller, _ backend.EmptyOperationInput) (farmHarvestRules, error) {
-			release, err := s.Store.Configs.Read(ctx, caller.SubjectAccountID, farmHarvestConfig)
+			release, err := s.Configs.Read(ctx, caller.SubjectAccountID, farmHarvestConfig)
 			if err != nil {
 				return farmHarvestRules{}, err
 			}

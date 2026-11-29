@@ -1,0 +1,34 @@
+package game
+
+import (
+	"net/http"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/backend"
+)
+
+// PlayerRoutes registers endpoints that require a game session.
+type PlayerRoutes interface {
+	Protect(pattern string, handler backend.PlayerHandler)
+}
+
+// RoomRoutes registers endpoints that require a game session and must run on
+// the host holding the room named in the path.
+type RoomRoutes interface {
+	ProtectRoom(pattern string, handler backend.PlayerHandler)
+}
+
+// GameplayRoutes also supports public resources and portals whose retry can
+// be routed to a different host than the room in the original request.
+type GameplayRoutes interface {
+	PlayerRoutes
+	RoomRoutes
+	Public(pattern string, handler func(http.ResponseWriter, *http.Request) error)
+	RouteRoom(w http.ResponseWriter, r *http.Request, room string) (bool, error)
+}
+
+func (s *Service) RegisterRoutes(routes GameplayRoutes) {
+	s.RegisterFarmRoutes(routes)
+	s.RegisterExplorationRoutes(routes)
+	s.RegisterWorldObjectRoutes(routes)
+	s.RegisterGrowthRoutes(routes)
+}

@@ -95,10 +95,13 @@ func TestPostgresRoomLookupAcrossHosts(t *testing.T) {
 func TestRoomLookupLocalVisibility(t *testing.T) {
 	ctx := t.Context()
 	rooms := newDirectoryTestHost(t, rand.Text())
+	childMode := rooms.modes["arena"]
+	childMode.Key, childMode.Parent = "side-room", "arena"
+	rooms.modes[childMode.Key] = childMode
 	owner := "fixture-owner"
 	public := makeLookupRoom(t, ctx, rooms, owner, "arena", "", false)
 	private := makeLookupRoom(t, ctx, rooms, owner, "arena", "", true)
-	child := makeLookupRoom(t, ctx, rooms, owner, "arena", public, false)
+	child := makeLookupRoom(t, ctx, rooms, owner, childMode.Key, public, false)
 	closing := makeLookupRoom(t, ctx, rooms, owner, "arena", "", false)
 	// A room can close in the runtime before its Rooms entry is reaped.
 	if err := rooms.network.RemoveRoom(closing); err != nil {

@@ -65,6 +65,21 @@ type FighterAttributes struct {
 	Range     *int32 `json:"attack_range,omitempty"`
 }
 
+// Effective supplies the gameplay defaults before a fighter enters the native
+// simulation. Explicit zeros on authored attributes remain meaningful.
+func (a FighterAttributes) Effective() FighterAttributes {
+	fill := func(value *int32, fallback int32) *int32 {
+		if value != nil {
+			return value
+		}
+		return &fallback
+	}
+	return FighterAttributes{
+		MaxHealth: fill(a.MaxHealth, 200), MoveSpeed: fill(a.MoveSpeed, 80),
+		Damage: fill(a.Damage, 10), Range: fill(a.Range, 1_000),
+	}
+}
+
 func (p PlayerProfile) Validate() error {
 	if err := ValidateProjectileActions(p.ProjectileActions); err != nil {
 		return err

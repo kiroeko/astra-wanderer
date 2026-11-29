@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -118,17 +119,26 @@ type Rooms struct {
 	analyticsFailures atomic.Uint64
 	directoryMetrics  roomDirectoryMetrics
 
-	mu       sync.RWMutex
-	items    map[string]roomInstance
-	draining bool
-	joinMu   sync.Mutex
+	mu             sync.RWMutex
+	items          map[string]roomInstance
+	draining       bool
+	creatingParent string // Guarded by mu. Only one construction runs at a time.
+	creatingOwner  string
+	createMu       sync.Mutex
+	joinMu         sync.Mutex
 
-	// A character can have one reservation or live seat across local rooms.
-	// Local placement mutations are serialized around tick control and claims.
-	admitMu                sync.Mutex
+	// Normal seat transitions share this barrier and lock their characters.
+	// Exclusive access is reserved for host-wide recovery and shutdown work.
+	admitMu                sync.RWMutex
+	characterTransitions   characterTransitions
+	placementMu            sync.RWMutex
 	placements             map[string]placement
+	pendingAdmissions      map[string]string // Character to account, before access checks finish.
 	bans                   map[string]time.Time
+	roomAccessMu           sync.Mutex
+	roomAccessReady        bool
 	roomAccessAfter        int64
+	reapMu                 sync.Mutex
 	checkpointCaptureAfter string // Owned by the checkpoint maintenance lane.
 	checkpointRestoreAfter string // Owned by the transfer maintenance lane.
 }
@@ -252,53 +262,27 @@ func (r *Rooms) createRoom(ctx context.Context, owner string, request roomdirect
 		joinFilterKey != (JoinRoomFilter{Mode: request.Mode, Labels: request.Labels}).key()) {
 		return roomdirectory.RoomView{}, ErrInvalid
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.draining || !r.LeaseActive() {
-		return roomdirectory.RoomView{}, netcode.ErrRoomLocked
+	r.createMu.Lock()
+	defer r.createMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return roomdirectory.RoomView{}, err
+	}
+	creation, err := r.inspectRoomCreation(owner, &request, requestID, parent, mode)
+	if err != nil {
+		return roomdirectory.RoomView{}, err
+	}
+	if creation.existing.ID == "" {
+		defer r.finishRoomCreation()
 	}
 	if r.store != nil && r.directory == nil {
 		if err := r.store.requireRoomAccount(ctx, owner); err != nil {
 			return roomdirectory.RoomView{}, err
 		}
 	}
-	var parentWorld string
-	if parent != "" {
-		if source, ok := r.items[parent]; ok && source.definition.Personal {
-			if source.room.Closed() || !mode.PersonalWorld || source.owner != owner || mode.Parent != source.definition.Mode {
-				return roomdirectory.RoomView{}, ErrForbidden
-			}
-			request.Personal, parentWorld = true, source.worldID
-		}
+	if creation.existing.ID != "" {
+		return creation.existing, nil
 	}
 	savedMode := mode.Persistent || request.Personal && parent == ""
-	count := 0
-	for _, item := range r.items {
-		if item.room.Closed() {
-			// A local room has no directory row to keep a replacement out
-			// while maintenance retires its pending ordered results.
-			if r.directory == nil && request.Personal && item.definition.Personal && item.worldID != "" &&
-				item.owner == owner && item.parentRoom == parent && item.definition.Mode == mode.Key {
-				return roomdirectory.RoomView{}, errPersonalWorldRecovering
-			}
-			continue
-		}
-		if parent != "" && item.parentRoom == parent && item.definition.Mode == request.Mode {
-			return r.view(item), nil
-		}
-		if item.owner == owner && item.parentRoom == "" {
-			count++
-			if requestID != "" && requestID == item.requestID {
-				if !roomdirectory.SameRoomRequest(request, item.createRequest) {
-					return roomdirectory.RoomView{}, ErrConflict
-				}
-				return r.view(item), nil
-			}
-			if savedMode && item.definition.Mode == mode.Key && item.worldID != "" && item.definition.Personal == request.Personal {
-				return reopenWorld(r.view(item), request)
-			}
-		}
-	}
 	if r.directory != nil && requestID != "" {
 		if prior, err := r.previousRoom(ctx, owner, requestID, request); !errors.Is(err, ErrNotFound) {
 			return prior, err
@@ -312,10 +296,10 @@ func (r *Rooms) createRoom(ctx context.Context, owner string, request roomdirect
 	if err := r.checkModeAdmission(ctx, mode.Key); err != nil {
 		return roomdirectory.RoomView{}, err
 	}
-	if parent == "" && count >= maxRoomsPerAccount {
+	if parent == "" && creation.ownerRooms >= maxRoomsPerAccount {
 		return roomdirectory.RoomView{}, netcode.ErrRoomBusy
 	}
-	if len(r.items) >= r.network.MaxRooms() {
+	if creation.totalRooms >= r.network.MaxRooms() {
 		return roomdirectory.RoomView{}, netcode.ErrRoomBusy
 	}
 	if r.directory != nil && parent == "" && r.network.PeerCount() >= r.network.Limits().MaxConnections {
@@ -326,7 +310,6 @@ func (r *Rooms) createRoom(ctx context.Context, owner string, request roomdirect
 		options.Recovery = nil
 	}
 	var saved WorldSnapshot
-	var err error
 	roomID := rand.Text()
 	if mode.Persistent {
 		if r.store == nil {
@@ -341,8 +324,8 @@ func (r *Rooms) createRoom(ctx context.Context, owner string, request roomdirect
 		if r.store == nil {
 			return roomdirectory.RoomView{}, ErrInvalid
 		}
-		if parentWorld != "" {
-			saved, err = r.store.world(ctx, parentWorld)
+		if creation.parentWorld != "" {
+			saved, err = r.store.world(ctx, creation.parentWorld)
 		} else {
 			saved, err = r.store.openPersonalWorld(ctx, owner, mode.Key)
 		}
@@ -378,12 +361,17 @@ func (r *Rooms) createRoom(ctx context.Context, owner string, request roomdirect
 	}
 	item := roomInstance{control: newRoomControlGate(), room: room, definition: request, createRequest: request, owner: owner, requestID: requestID,
 		matchRoom: matchRoom, parentRoom: parent, worldID: saved.ID, idleSince: time.Now()}
-	r.items[room.Name()] = item
-	view := r.view(item)
+	view, err := r.createdRoomView(item, false)
+	if err != nil {
+		r.stopUnpublishedRoom(item, false)
+		return roomdirectory.RoomView{}, err
+	}
 	if r.directory != nil {
-		if err := r.directory.publish(ctx, view, requestID, joinFilterKey, matchRoom); err != nil {
-			r.network.RemoveRoom(room.Name())
-			delete(r.items, room.Name())
+		cleanup, err := r.directory.publishCreation(ctx, view, requestID, joinFilterKey, matchRoom, func(tx *sql.Tx) error {
+			return prepareRoomPublication(ctx, tx, room, saved)
+		})
+		if err != nil {
+			r.stopUnpublishedRoom(item, cleanup)
 			if requestID != "" && (errors.Is(err, ErrConflict) || errors.Is(err, netcode.ErrRoomBusy)) {
 				if prior, lookupErr := r.previousRoom(ctx, owner, requestID, request); !errors.Is(lookupErr, ErrNotFound) {
 					return prior, lookupErr
@@ -394,18 +382,18 @@ func (r *Rooms) createRoom(ctx context.Context, owner string, request roomdirect
 			}
 			return roomdirectory.RoomView{}, err
 		}
-		if saved.ID != "" {
-			latest, err := r.store.world(ctx, saved.ID)
-			if err == nil && latest.Revision > saved.Revision {
-				err = room.OfferWorldState(latest.Revision, latest.Data)
-			}
-			if err != nil {
-				r.network.RemoveRoom(room.Name())
-				delete(r.items, room.Name())
-				return roomdirectory.RoomView{}, errors.Join(err, r.directory.remove(ctx, room.Name()))
-			}
+	}
+	view, err = r.createdRoomView(item, true)
+	if err != nil {
+		r.stopUnpublishedRoom(item, r.directory != nil)
+		if r.directory != nil {
+			work, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+			defer cancel()
+			err = errors.Join(err, r.directory.remove(work, room.Name()))
 		}
-	} else if r.store != nil {
+		return roomdirectory.RoomView{}, err
+	}
+	if r.directory == nil && r.store != nil {
 		r.recordLocalRoomAnalytics(ctx, item, roomCreatedAnalytics)
 	}
 	return view, nil
@@ -444,6 +432,11 @@ func (r *Rooms) activeWorld(ctx context.Context, owner string, request roomdirec
 	if err != nil {
 		return roomdirectory.RoomView{}, directoryError(err)
 	}
+	if prior.Node.ID == r.node.ID {
+		if _, err := r.Get(prior.ID); err != nil {
+			return roomdirectory.RoomView{}, roomdirectory.ErrUnavailable
+		}
+	}
 	return reopenWorld(prior, request)
 }
 
@@ -456,6 +449,11 @@ func reopenWorld(prior roomdirectory.RoomView, request roomdirectory.CreateRoom)
 
 func (r *Rooms) previousRoom(ctx context.Context, owner, requestID string, request roomdirectory.CreateRoom) (roomdirectory.RoomView, error) {
 	view, err := r.directory.projection().ByRequest(ctx, owner, requestID, request)
+	if err == nil && view.Node.ID == r.node.ID {
+		if _, err := r.Get(view.ID); err != nil {
+			return roomdirectory.RoomView{}, roomdirectory.ErrUnavailable
+		}
+	}
 	return view, directoryError(err)
 }
 
@@ -578,11 +576,6 @@ func (r *Rooms) reservePersonal(ctx context.Context, roomID string, characters [
 		return nil, err
 	}
 	defer release()
-	r.admitMu.Lock()
-	defer r.admitMu.Unlock()
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
 	r.mu.RLock()
 	item, found := r.items[roomID]
 	draining := r.draining || !r.LeaseActive()
@@ -600,6 +593,17 @@ func (r *Rooms) reservePersonal(ctx context.Context, roomID string, characters [
 	if len(characters) == 0 || len(characters) > mode.Options.Config.MaxPlayers {
 		return nil, netcode.ErrInvalidAdmission
 	}
+	ids := make([]string, len(characters))
+	for index, character := range characters {
+		ids[index] = character.ID
+	}
+	releaseCharacters, err := r.lockCharacterTransitions(ctx, true, ids...)
+	if err != nil {
+		return nil, err
+	}
+	defer releaseCharacters()
+	forgetAdmissions := r.trackAdmissions(characters)
+	defer forgetAdmissions()
 	if item.definition.Personal {
 		if personal == nil || personal.WorldID != item.worldID || len(characters) != 1 || filter != nil ||
 			characters[0].roomAccess == nil || !ValidKey(personal.Token, 64) {
@@ -625,14 +629,8 @@ func (r *Rooms) reservePersonal(ctx context.Context, roomID string, characters [
 		members = admissionMembers(characters)
 	}
 	if r.store != nil {
-		if len(r.placements) == 0 {
-			// Take the bookmark before checking grants. A later revocation
-			// has either invalidated that grant or remains visible to Reap.
-			after, err := r.store.roomAccessBookmark(ctx)
-			if err != nil {
-				return nil, err
-			}
-			r.roomAccessAfter = after
+		if err := r.initializeRoomAccess(ctx); err != nil {
+			return nil, err
 		}
 		var err error
 		access, err = admission.NewSeats(r.store.db).CheckAccess(ctx, members)
@@ -655,7 +653,7 @@ func (r *Rooms) reservePersonal(ctx context.Context, roomID string, characters [
 				return nil, err
 			}
 		}
-		if placed := r.placements[character.ID]; placed.room != nil {
+		if placed := r.placementOf(character.ID); placed.room != nil {
 			if placed.passage != nil && !placed.passage.committed {
 				return nil, netcode.ErrRoomBusy
 			}
@@ -695,18 +693,18 @@ func (r *Rooms) reservePersonal(ctx context.Context, roomID string, characters [
 		return nil, err
 	}
 	for index, character := range characters {
-		if r.placements[character.ID].room == nil {
+		if r.placementOf(character.ID).room == nil {
 			placed := placement{room: item.room, account: character.AccountID, access: access[index]}
 			if personal != nil {
 				placed.personalWorld = personal.WorldID
 			}
-			r.placements[character.ID] = placed
+			r.setPlacement(character.ID, placed)
 		}
 	}
 	if r.directory != nil {
 		if r.directory.recoveryModes[mode.Key] != "" || personal != nil {
 			for i := range members {
-				bound := r.placements[members[i].Character].access
+				bound := r.placementOf(members[i].Character).access
 				members[i].RoomAccess = &admission.AccessRef{Generation: &bound.Generation, Session: bound.Session}
 			}
 		}
@@ -786,7 +784,7 @@ func (r *Rooms) reservationGrants(roomID string, mode Mode, characters []Charact
 func (r *Rooms) admission(ctx context.Context, mode Mode, character Character, personal *personalReservation) (netcode.Admission, error) {
 	admission := netcode.Admission{Principal: character.ID}
 	if mode.Checkpoint != nil {
-		placed := r.placements[character.ID]
+		placed := r.placementOf(character.ID)
 		if placed.progress == nil {
 			if r.store == nil {
 				return netcode.Admission{}, ErrInvalid
@@ -802,7 +800,7 @@ func (r *Rooms) admission(ctx context.Context, mode Mode, character Character, p
 			if personal != nil {
 				placed.progress.worldID, placed.progress.modeKey = personal.WorldID, mode.Key
 			}
-			r.placements[character.ID] = placed
+			r.setPlacement(character.ID, placed)
 		}
 		character = placed.progress.character
 		admission.Checkpoint = placed.progress.actor
@@ -825,12 +823,12 @@ func (r *Rooms) admission(ctx context.Context, mode Mode, character Character, p
 }
 
 func (r *Rooms) releaseSeat(ctx context.Context, roomID, character string) error {
-	placed := r.placements[character]
+	placed := r.placementOf(character)
 	if placed.passage != nil && !placed.passage.committed && placed.room != placed.passage.target {
 		if err := r.cancelPassage(ctx, character, placed); err != nil {
 			return err
 		}
-		placed = r.placements[character]
+		placed = r.placementOf(character)
 	}
 	if placed.progress != nil && r.LeaseActive() {
 		if err := r.checkpoint(ctx, placed); err != nil {
@@ -852,7 +850,7 @@ func (r *Rooms) releaseSeat(ctx context.Context, roomID, character string) error
 			return err
 		}
 	}
-	delete(r.placements, character)
+	r.deletePlacement(character)
 	return nil
 }
 
@@ -887,8 +885,11 @@ func (m Mode) actorData(character Character) ([]byte, error) {
 }
 
 func (r *Rooms) Leave(ctx context.Context, roomID, characterID string) error {
-	r.admitMu.Lock()
-	defer r.admitMu.Unlock()
+	release, err := r.lockCharacterTransitions(ctx, true, characterID)
+	if err != nil {
+		return err
+	}
+	defer release()
 	return r.leaveSeat(ctx, roomID, characterID, true)
 }
 
@@ -908,7 +909,7 @@ func (r *Rooms) leaveSeat(ctx context.Context, roomID, characterID string, cance
 			return err
 		}
 	}
-	if r.placements[characterID].room == item.room {
+	if r.placementOf(characterID).room == item.room {
 		return r.releaseSeat(ctx, roomID, characterID)
 	}
 	return nil
@@ -925,7 +926,7 @@ func (r *Rooms) EnforceBan(ctx context.Context, account string, until time.Time)
 		r.bans[account] = until
 	}
 	var failures []error
-	for id, placement := range r.placements {
+	for id, placement := range r.placementSnapshot() {
 		if placement.account != account {
 			continue
 		}
@@ -941,33 +942,15 @@ func (r *Rooms) EnforceBan(ctx context.Context, account string, until time.Time)
 }
 
 func (r *Rooms) Close(ctx context.Context, roomID, requester string, manage bool) error {
-	if err := ctx.Err(); err != nil {
+	item, wait, err := r.beginRoomClose(ctx, roomID, requester, manage)
+	if err != nil {
 		return err
 	}
-	r.mu.RLock()
-	item, found := r.items[roomID]
-	r.mu.RUnlock()
-	if !found {
-		return ErrNotFound
-	}
-	if !manage && requester != item.owner {
-		return ErrForbidden
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if r.LeaseActive() {
-		interval := time.Second / time.Duration(r.modes[item.definition.Mode].Options.Config.TicksPerSecond)
-		deadline := time.Now().Add(max(500*time.Millisecond, 2*interval))
-		err := item.room.BeginTermination(netcode.RoomTerminationClosed, deadline)
-		if err == nil {
-			select {
-			case <-item.room.Done():
-			case <-ctx.Done():
-				return ctx.Err()
-			}
-		} else if !errors.Is(err, netcode.ErrRoomClosed) {
-			return err
+	if wait {
+		select {
+		case <-item.room.Done():
+		case <-ctx.Done():
+			return ctx.Err()
 		}
 	}
 	r.admitMu.Lock()
@@ -978,6 +961,46 @@ func (r *Rooms) Close(ctx context.Context, roomID, requester string, manage bool
 		return item.room.Err()
 	}
 	return r.close(ctx, roomID, item)
+}
+
+// Gate transfers while checking linked rooms and starting termination. New
+// transfers from this root cannot open or reuse a child after it starts.
+func (r *Rooms) beginRoomClose(ctx context.Context, roomID, requester string, manage bool) (roomInstance, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return roomInstance{}, false, err
+	}
+	r.admitMu.Lock()
+	defer r.admitMu.Unlock()
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	item, found := r.items[roomID]
+	if !found {
+		return roomInstance{}, false, ErrNotFound
+	}
+	if !manage && requester != item.owner {
+		return roomInstance{}, false, ErrForbidden
+	}
+	if err := ctx.Err(); err != nil {
+		return roomInstance{}, false, err
+	}
+	if !r.LeaseActive() || item.room.Closed() {
+		return item, false, nil
+	}
+	if r.creatingParent == roomID {
+		return roomInstance{}, false, fmt.Errorf("a linked room is still starting: %w", ErrConflict)
+	}
+	for _, child := range r.items {
+		if child.parentRoom == roomID && !child.room.Closed() && occupied(child.room.Occupancy()) {
+			return roomInstance{}, false, fmt.Errorf("a linked room still holds players: %w", ErrConflict)
+		}
+	}
+	interval := time.Second / time.Duration(r.modes[item.definition.Mode].Options.Config.TicksPerSecond)
+	deadline := time.Now().Add(max(500*time.Millisecond, 2*interval))
+	err := item.room.BeginTermination(netcode.RoomTerminationClosed, deadline)
+	if errors.Is(err, netcode.ErrRoomClosed) {
+		return item, false, nil
+	}
+	return item, err == nil, err
 }
 
 func (r *Rooms) forceClose(ctx context.Context, id string) error {
@@ -993,6 +1016,20 @@ func (r *Rooms) forceClose(ctx context.Context, id string) error {
 }
 
 func (r *Rooms) close(ctx context.Context, id string, item roomInstance) error {
+	if r.creatingParent == id {
+		return netcode.ErrRoomBusy
+	}
+	// Idle, forced and interrupted close paths must retire linked rooms too.
+	// A linked room holds its own seats and delayed result receipts.
+	if item.parentRoom == "" {
+		for childID, child := range r.items {
+			if child.parentRoom == id {
+				if err := r.close(ctx, childID, child); err != nil {
+					return err
+				}
+			}
+		}
+	}
 	var err error
 	if _, registered := r.network.Room(id); registered {
 		err = r.network.RemoveRoom(id)
@@ -1000,7 +1037,7 @@ func (r *Rooms) close(ctx context.Context, id string, item roomInstance) error {
 	if !item.room.Closed() {
 		return err
 	}
-	for character, placed := range r.placements {
+	for character, placed := range r.placementSnapshot() {
 		if placed.room == item.room {
 			if save := r.releaseSeat(ctx, id, character); save != nil {
 				return errors.Join(err, save)
@@ -1088,65 +1125,66 @@ func (r *Rooms) BeginShutdown(ctx context.Context, deadline time.Time) error {
 // Reap releases placement records once neither the seat nor a reconnect hold
 // exists. The runtime room is the source of truth for reservation expiry.
 func (r *Rooms) Reap(ctx context.Context) error {
-	r.admitMu.Lock()
-	defer r.admitMu.Unlock()
+	if !r.reapMu.TryLock() {
+		return nil
+	}
+	defer r.reapMu.Unlock()
 	var failures []error
-	if err := r.reapRoomAccessLocked(ctx); err != nil {
+	if err := r.reapRoomAccess(ctx); err != nil {
 		failures = append(failures, err)
 	}
 	now := time.Now()
-	members := make(map[*netcode.Room][]netcode.RoomMember)
-	for id, placement := range r.placements {
-		room := placement.room
-		if passage := placement.passage; passage != nil && !passage.committed && room != passage.target {
-			if passage.targetAvailable(now) {
-				if err := r.finishPassage(ctx, id, passage); err != nil {
-					failures = append(failures, err)
-				}
-			} else if err := r.cancelPassage(ctx, id, placement); err != nil {
-				failures = append(failures, err)
-			}
-			continue
-		}
-		list, read := members[room]
-		if !read {
-			list = room.Members()
-			members[room] = list
-		}
-		if !slices.ContainsFunc(list, func(member netcode.RoomMember) bool { return member.Principal == id }) {
-			if err := r.releaseSeat(ctx, room.Name(), id); err != nil {
-				failures = append(failures, err)
-			}
-		} else if placement.passage != nil && !placement.passage.committed {
-			if err := r.finishPassage(ctx, id, placement.passage); err != nil {
-				failures = append(failures, err)
-			}
-		} else if placement.progress != nil && r.LeaseActive() && !now.Before(placement.progress.nextSave) {
-			if err := r.checkpoint(ctx, placement); err != nil {
-				failures = append(failures, err)
-			} else {
-				placement.progress.nextSave = now.Add(checkpointInterval)
-			}
+	for id := range r.placementSnapshot() {
+		if err := r.reapCharacter(ctx, id, now); err != nil && !errors.Is(err, netcode.ErrRoomBusy) {
+			failures = append(failures, err)
 		}
 	}
+	// Most sweeps have no lifecycle work. Inspect in-memory occupancy first
+	// so ordinary admission does not have to yield a host-wide quiet instant.
+	r.mu.Lock()
+	due := r.roomsDueToRetire(now)
+	r.mu.Unlock()
+	if len(due) != 0 {
+		r.admitMu.Lock()
+	} else if !r.admitMu.TryLock() {
+		return errors.Join(failures...)
+	}
+	defer r.admitMu.Unlock()
 	for id, until := range r.bans {
 		if !time.Now().Before(until) {
 			delete(r.bans, id)
 		}
 	}
+	if len(due) == 0 {
+		return errors.Join(failures...)
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	for _, id := range r.roomsDueToRetire(now) {
+		if item, exists := r.items[id]; exists {
+			if err := r.close(ctx, id, item); err != nil {
+				failures = append(failures, err)
+			}
+		}
+	}
+	return errors.Join(failures...)
+}
+
+// Called with mu held. Recheck this list after closing the transition barrier.
+func (r *Rooms) roomsDueToRetire(now time.Time) []string {
 	parentsWithVisitors := make(map[string]bool)
 	for _, item := range r.items {
 		if item.parentRoom != "" && occupied(item.room.Occupancy()) {
 			parentsWithVisitors[item.parentRoom] = true
 		}
 	}
+	var due []string
 	for id, item := range r.items {
+		if r.creatingParent == id {
+			continue
+		}
 		if item.room.Closed() {
-			if err := r.close(ctx, id, item); err != nil {
-				failures = append(failures, err)
-			}
+			due = append(due, id)
 			continue
 		}
 		if item.room.Terminating() {
@@ -1161,12 +1199,44 @@ func (r *Rooms) Reap(ctx context.Context) error {
 			item.idleSince = now
 			r.items[id] = item
 		} else if now.Sub(item.idleSince) >= timeout {
-			if err := r.close(ctx, id, item); err != nil {
-				failures = append(failures, err)
-			}
+			due = append(due, id)
 		}
 	}
-	return errors.Join(failures...)
+	return due
+}
+
+func (r *Rooms) reapCharacter(ctx context.Context, id string, now time.Time) error {
+	release, err := r.lockCharacterTransitions(ctx, false, id)
+	if err != nil {
+		return err
+	}
+	defer release()
+	placed := r.placementOf(id)
+	room := placed.room
+	if room == nil {
+		return nil
+	}
+	passage := placed.passage
+	if passage != nil && !passage.committed && room != passage.target {
+		if passage.targetAvailable(now) {
+			return r.finishPassage(ctx, id, passage)
+		}
+		return r.cancelPassage(ctx, id, placed)
+	}
+	if !slices.ContainsFunc(room.Members(), func(member netcode.RoomMember) bool { return member.Principal == id }) {
+		return r.releaseSeat(ctx, room.Name(), id)
+	}
+	if passage != nil && !passage.committed {
+		return r.finishPassage(ctx, id, passage)
+	}
+	if placed.progress == nil || !r.LeaseActive() || now.Before(placed.progress.nextSave) {
+		return nil
+	}
+	if err := r.checkpoint(ctx, placed); err != nil {
+		return err
+	}
+	placed.progress.nextSave = now.Add(checkpointInterval)
+	return nil
 }
 
 func occupied(room netcode.RoomOccupancy) bool {

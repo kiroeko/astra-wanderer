@@ -10,19 +10,9 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/game/farm"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
-	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/liveops/configs"
 )
-
-func FarmMode() backend.Mode {
-	return backend.Mode{Key: farm.Mode, Name: "共耕农场", Labels: []string{"language", "purpose"}, Persistent: true, Options: netcode.RoomOptions{
-		Config: netcode.DefaultRoomConfig(), Initial: []byte(`{"plots":{}}`), NewWorld: farm.NewWorld, Ruleset: farm.ReplayRuleset,
-		Actions:      []netcode.ActionRegistration{},
-		StateGraphs:  []*netcode.StateGraph{farm.FarmGraphSchema},
-		InspectState: farm.ProjectInspection,
-	}}
-}
 
 type farmOperation struct {
 	Character string `json:"character_id"`
@@ -40,8 +30,8 @@ type FarmReceipt struct {
 const farmHarvestConfig = "farm-harvest"
 
 // RegisterFarmConfig declares the live balance option consumed at harvest.
-func RegisterFarmConfig(ctx context.Context, store *backend.Store) error {
-	return store.Configs.Register(ctx, configs.Definition{
+func RegisterFarmConfig(ctx context.Context, repository *configs.Repository) error {
+	return repository.Register(ctx, configs.Definition{
 		Key: farmHarvestConfig,
 		Schema: json.RawMessage(`{
 			"type": "object",
@@ -62,12 +52,9 @@ func RegisterFarmConfig(ctx context.Context, store *backend.Store) error {
 	})
 }
 
-func (s *Service) RegisterFarmRoutes(a *backend.API) {
-	a.Protect("POST /v1/rooms/{room}/farm/{plot}", func(w http.ResponseWriter, r *http.Request, user backend.Identity) error {
+func (s *Service) RegisterFarmRoutes(a RoomRoutes) {
+	a.ProtectRoom("POST /v1/rooms/{room}/farm/{plot}", func(w http.ResponseWriter, r *http.Request, user backend.Identity) error {
 		room, plot := r.PathValue("room"), r.PathValue("plot")
-		if forwarded, err := a.RouteRoom(w, r, room); forwarded || err != nil {
-			return err
-		}
 		var input farmOperation
 		if err := backend.ReadJSON(w, r, &input); err != nil {
 			return err
@@ -147,7 +134,7 @@ func (s *Service) applyFarmAction(ctx context.Context, tx *sql.Tx, world backend
 		if now.Before(crop.ReadyAt) {
 			return FarmReceipt{}, nil, backend.ErrConflict
 		}
-		release, err := s.Store.Configs.ReadTx(ctx, tx, account, farmHarvestConfig)
+		release, err := s.Configs.ReadTx(ctx, tx, account, farmHarvestConfig)
 		if err != nil {
 			return FarmReceipt{}, nil, err
 		}

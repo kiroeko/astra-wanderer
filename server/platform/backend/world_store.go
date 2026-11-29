@@ -3,6 +3,7 @@ package backend
 import (
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"encoding/json"
 	"errors"
 
@@ -52,6 +53,25 @@ func (s *Store) openWorld(ctx context.Context, owner, mode string, initial []byt
 
 func (s *Store) world(ctx context.Context, id string) (WorldSnapshot, error) {
 	return scanWorld(s.db.QueryRowContext(ctx, `SELECT `+worldColumns+` FROM world_states WHERE id = $1`, id))
+}
+
+func prepareRoomPublication(ctx context.Context, tx *sql.Tx, room *netcode.Room, initial WorldSnapshot) error {
+	if room.Closed() {
+		return netcode.ErrRoomClosed
+	}
+	if initial.ID == "" {
+		return nil
+	}
+	// A retired result may have committed while this runtime was built.
+	// Refresh against the locked world before the room becomes routable.
+	latest, err := scanWorld(tx.QueryRowContext(ctx, `SELECT `+worldColumns+` FROM world_states WHERE id = $1 FOR SHARE`, initial.ID))
+	if err != nil {
+		return err
+	}
+	if latest.Revision > initial.Revision {
+		return room.OfferWorldState(latest.Revision, latest.Data)
+	}
+	return nil
 }
 
 // Reconcile a committed revision after an interrupted request or failed reply.

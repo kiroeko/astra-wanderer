@@ -28,10 +28,17 @@ func TestPostgresCharacterGrowthUsesConfirmedMaterialsAndChangesAdmission(t *tes
 			RequiresAcquisition: required}
 	}
 	starter, archer := template("vanguard", "Vanguard", false), template("farshot", "Farshot", true)
+	templates, err := NewTemplateCatalog([]TemplateSpec{
+		{Key: starter.Key, Name: starter.Name, Initial: starter.Initial},
+		{Key: archer.Key, Name: archer.Name, Initial: archer.Initial,
+			ProjectileActions: []uint32{exploration.ChargedArrowAction}, UnlockCost: &backend.ItemStack{Key: "forest-mark", Quantity: 2}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	rules := DefaultGrowthRules()
-	rules.Acquisitions = []AcquisitionSpec{{Template: archer, Cost: backend.ItemStack{Key: "forest-mark", Quantity: 2}}}
-	service := &Service{Store: store, Growth: rules, ProjectileActions: map[string][]uint32{"farshot": {exploration.ChargedArrowAction}}}
-	api, err := backend.NewAPI(store, &backend.Rooms{}, backend.APIOptions{Templates: []backend.CharacterTemplate{starter, archer}})
+	service := &Service{Store: store, Growth: rules, Templates: templates}
+	api, err := backend.NewAPI(store, &backend.Rooms{}, backend.APIOptions{Templates: templates.Public()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +125,7 @@ func TestPostgresCharacterGrowthUsesConfirmedMaterialsAndChangesAdmission(t *tes
 		if err != nil {
 			t.Fatal(err)
 		}
-		admit := PersonalPositionAdmission(service.ProjectileActions, rules)
+		admit := PersonalPositionAdmission(service.Templates, rules)
 		data, err := admit(current, nil)
 		var profile combat.PlayerProfile
 		if err != nil || json.Unmarshal(data, &profile) != nil || profile.Validate() != nil || profile.Attributes.Damage == nil ||

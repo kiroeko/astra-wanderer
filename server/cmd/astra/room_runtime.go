@@ -33,7 +33,7 @@ type roomRuntime struct {
 	clearUDP    func() error
 }
 
-func (r *roomRuntime) open(settings *serveSettings, address netip.AddrPort, service *game.Service) ([]backend.Mode, error) {
+func (r *roomRuntime) open(settings *serveSettings, address netip.AddrPort, store *backend.Store, service *game.Service) ([]backend.Mode, error) {
 	host := &settings.Host
 	dll := host.nativeLibraryPath()
 	library, err := native.Load(dll)
@@ -88,7 +88,7 @@ func (r *roomRuntime) open(settings *serveSettings, address netip.AddrPort, serv
 		host.PublicUDP = r.udpBind.String()
 	}
 
-	r.rewards = backend.NewRewardQueue(service.Store, time.Duration(host.RewardCommitTimeout))
+	r.rewards = backend.NewRewardQueue(store, time.Duration(host.RewardCommitTimeout))
 	r.effects, err = outbox.Open(host.effectJournalPath(), map[string]outbox.Handler{
 		game.GuardDropKind:                        service.PersistGuardDrops,
 		game.PersonalExpeditionResultKind:         service.PersistPersonalExpeditionResult,
@@ -99,7 +99,7 @@ func (r *roomRuntime) open(settings *serveSettings, address netip.AddrPort, serv
 		return nil, fmt.Errorf("open durable effect journal: %w", err)
 	}
 	modes := settings.catalog.Modes(library, r.rewards, r.effects)
-	r.analytics, err = backend.OpenSeatAnalytics(service.Store, host.effectJournalPath()+".analytics", host.Node, nil)
+	r.analytics, err = backend.OpenSeatAnalytics(store, host.effectJournalPath()+".analytics", host.Node, nil)
 	if err != nil {
 		slog.Warn("Seat analytics journal unavailable", "error", err)
 	} else {

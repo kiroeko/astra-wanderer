@@ -2,6 +2,7 @@ package game
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -24,16 +25,10 @@ type EquipmentSpec struct {
 	Bonus GrowthBonus       `json:"bonus"`
 }
 
-type AcquisitionSpec struct {
-	Template backend.CharacterTemplate
-	Cost     backend.ItemStack
-}
-
 type GrowthRules struct {
-	PerLevel      GrowthBonus       `json:"per_level"`
-	PerRefinement GrowthBonus       `json:"per_refinement"`
-	Equipment     []EquipmentSpec   `json:"equipment"`
-	Acquisitions  []AcquisitionSpec `json:"-"`
+	PerLevel      GrowthBonus     `json:"per_level"`
+	PerRefinement GrowthBonus     `json:"per_refinement"`
+	Equipment     []EquipmentSpec `json:"equipment"`
 }
 
 func DefaultGrowthRules() GrowthRules {
@@ -55,11 +50,6 @@ func (g GrowthRules) Validate() error {
 			return fmt.Errorf("invalid or duplicate growth equipment %q", item.Key)
 		}
 		seen[item.Key] = true
-	}
-	for _, option := range g.Acquisitions {
-		if !validGrowthCost(option.Cost) {
-			return fmt.Errorf("invalid growth acquisition cost for template %q", option.Template.Key)
-		}
 	}
 	return nil
 }
@@ -84,14 +74,22 @@ type characterGrowth struct {
 }
 
 type growthSave struct {
+	Level      *int                            `json:"level"`
 	Attributes combat.FighterAttributes        `json:"attributes"`
 	Positions  map[string]combat.SpawnPosition `json:"positions"`
 	Experience int64                           `json:"experience"`
 	Growth     characterGrowth                 `json:"growth"`
 }
 
-func (g GrowthRules) profile(character backend.Character, saved growthSave) combat.PlayerProfile {
-	level := int64(CharacterLevel(character) - 1)
+func (s growthSave) level() int {
+	if s.Level != nil {
+		return *s.Level
+	}
+	return 1
+}
+
+func (g GrowthRules) profile(saved growthSave) combat.PlayerProfile {
+	level := int64(saved.level() - 1)
 	refinement := int64(min(max(0, saved.Growth.Refinement), maxRefinement))
 	health := level*int64(g.PerLevel.Health) + refinement*int64(g.PerRefinement.Health)
 	damage := level*int64(g.PerLevel.Damage) + refinement*int64(g.PerRefinement.Damage)
@@ -104,15 +102,13 @@ func (g GrowthRules) profile(character backend.Character, saved growthSave) comb
 			damage += int64(spec.Bonus.Damage)
 		}
 	}
-	attributes := saved.Attributes
-	// Keep absent values on the native defaults until growth changes them. A
-	// deliberately zero base attack is still a valid authored attribute.
+	attributes := saved.Attributes.Effective()
 	if health != 0 {
-		value := int32(min(1_000_000, int64(withDefault(attributes.MaxHealth, 200))+health))
+		value := int32(min(1_000_000, int64(*attributes.MaxHealth)+health))
 		attributes.MaxHealth = &value
 	}
 	if damage != 0 {
-		value := int32(min(1_000_000, int64(withDefault(attributes.Damage, 10))+damage))
+		value := int32(min(1_000_000, int64(*attributes.Damage)+damage))
 		attributes.Damage = &value
 	}
 	return combat.PlayerProfile{Attributes: attributes, RangedDamageBonus: int32(min(1_000_000, damage))}
@@ -127,14 +123,21 @@ func (g GrowthRules) equipment(key string) (EquipmentSpec, bool) {
 }
 
 func readGrowthSave(character backend.Character) (growthSave, error) {
-	var saved growthSave
-	err := json.Unmarshal(character.Save.Data, &saved)
-	return saved, err
+	return parseCharacterSave(character.Save.Data)
 }
 
-func withDefault(value *int32, fallback int32) int32 {
-	if value != nil {
-		return *value
+// Only the fields used by gameplay are decoded. Writers retain the original
+// JSON and replace the fields owned by the operation.
+func parseCharacterSave(data json.RawMessage) (growthSave, error) {
+	var saved growthSave
+	if err := json.Unmarshal(data, &saved); err != nil {
+		return growthSave{}, err
 	}
-	return fallback
+	if saved.level() < 1 || saved.level() > 10_000 || saved.Experience < 0 || saved.Experience > xpLimit {
+		return growthSave{}, errors.New("invalid character level or experience")
+	}
+	if err := (combat.PlayerProfile{Attributes: saved.Attributes}).Validate(); err != nil {
+		return growthSave{}, err
+	}
+	return saved, nil
 }

@@ -80,7 +80,7 @@ type acquisitionReceipt struct {
 	Created     bool   `json:"created"`
 }
 
-func (s *Service) RegisterGrowthRoutes(a *backend.API) {
+func (s *Service) RegisterGrowthRoutes(a PlayerRoutes) {
 	const path = "/v1/characters/{character}/growth"
 	a.Protect("GET "+path, func(w http.ResponseWriter, r *http.Request, caller backend.Identity) error {
 		view, err := s.characterGrowth(r.Context(), caller.ID, r.PathValue("character"))
@@ -134,13 +134,14 @@ func (s *Service) growthView(ctx context.Context, tx *sql.Tx, character backend.
 	if err != nil {
 		return growthView{}, err
 	}
-	profile := s.Growth.profile(character, saved)
-	view := growthView{CharacterID: character.ID, Level: CharacterLevel(character), Experience: saved.Experience, Refinement: saved.Growth.Refinement,
+	profile := s.Growth.profile(saved)
+	template, _ := s.Templates.lookup(character.Template)
+	view := growthView{CharacterID: character.ID, Level: saved.level(), Experience: saved.Experience, Refinement: saved.Growth.Refinement,
 		Equipment: make([]growthGear, 0), Options: make([]growthGearOption, 0, len(s.Growth.Equipment)),
-		Acquisitions: make([]growthAcquisition, 0, len(s.Growth.Acquisitions)),
-		ChargedBow:   slices.Contains(s.ProjectileActions[character.Template], exploration.ChargedArrowAction),
-		Stats: growthStats{MaxHealth: withDefault(profile.Attributes.MaxHealth, 200), AttackDamage: withDefault(profile.Attributes.Damage, 10),
-			AttackRange: withDefault(profile.Attributes.Range, 1000), MoveSpeed: withDefault(profile.Attributes.MoveSpeed, 80), RangedDamageBonus: profile.RangedDamageBonus}}
+		Acquisitions: make([]growthAcquisition, 0, len(s.Templates.entries)),
+		ChargedBow:   slices.Contains(template.ProjectileActions, exploration.ChargedArrowAction),
+		Stats: growthStats{MaxHealth: *profile.Attributes.MaxHealth, AttackDamage: *profile.Attributes.Damage,
+			AttackRange: *profile.Attributes.Range, MoveSpeed: *profile.Attributes.MoveSpeed, RangedDamageBonus: profile.RangedDamageBonus}}
 	stacks, err := assets.ReadItems(ctx, tx, character.ID)
 	if err != nil {
 		return growthView{}, err
@@ -158,8 +159,11 @@ func (s *Service) growthView(ctx context.Context, tx *sql.Tx, character backend.
 			view.Equipment = append(view.Equipment, growthGear{Slot: spec.Slot, Item: spec.Key, Name: spec.Name, InstanceID: owned.ID})
 		}
 	}
-	for _, spec := range s.Growth.Acquisitions {
-		owned, err := backend.FirstCharacterOfTemplateInTx(ctx, tx, character.AccountID, spec.Template.Key)
+	for _, spec := range s.Templates.entries {
+		if spec.UnlockCost == nil {
+			continue
+		}
+		owned, err := backend.FirstCharacterOfTemplateInTx(ctx, tx, character.AccountID, spec.Key)
 		if err != nil && err != backend.ErrNotFound {
 			return growthView{}, err
 		}
@@ -171,9 +175,9 @@ func (s *Service) growthView(ctx context.Context, tx *sql.Tx, character backend.
 			}
 			refinement = ownedSave.Growth.Refinement
 		}
-		view.Acquisitions = append(view.Acquisitions, growthAcquisition{Template: spec.Template.Key, Name: spec.Template.Name,
-			Material: spec.Cost.Key, Quantity: spec.Cost.Quantity, Owned: owned.ID != "", Refinement: refinement,
-			Available: refinement < maxRefinement && materials[spec.Cost.Key] >= spec.Cost.Quantity})
+		view.Acquisitions = append(view.Acquisitions, growthAcquisition{Template: spec.Key, Name: spec.Name,
+			Material: spec.UnlockCost.Key, Quantity: spec.UnlockCost.Quantity, Owned: owned.ID != "", Refinement: refinement,
+			Available: refinement < maxRefinement && materials[spec.UnlockCost.Key] >= spec.UnlockCost.Quantity})
 	}
 	return view, nil
 }
@@ -267,25 +271,24 @@ func (s *Service) equipGrowth(ctx context.Context, tx *sql.Tx, character backend
 }
 
 func (s *Service) acquireGrowth(ctx context.Context, tx *sql.Tx, source backend.Character, request, template string) (acquisitionReceipt, error) {
-	index := slices.IndexFunc(s.Growth.Acquisitions, func(spec AcquisitionSpec) bool { return spec.Template.Key == template })
-	if index < 0 {
+	spec, found := s.Templates.lookup(template)
+	if !found || spec.UnlockCost == nil {
 		return acquisitionReceipt{}, backend.ErrInvalid
 	}
-	spec := s.Growth.Acquisitions[index]
 	target, err := backend.LockFirstCharacterOfTemplateInTx(ctx, tx, source.AccountID, template)
 	if err != nil && err != backend.ErrNotFound {
 		return acquisitionReceipt{}, err
 	}
 	created := target.ID == ""
-	if err := spendGrowthMaterial(ctx, tx, source.ID, request, spec.Cost); err != nil {
+	if err := spendGrowthMaterial(ctx, tx, source.ID, request, *spec.UnlockCost); err != nil {
 		return acquisitionReceipt{}, err
 	}
 	if created {
-		name := []rune(spec.Template.Name)
+		name := []rune(spec.Name)
 		if len(name) > 24 {
 			name = name[:24]
 		}
-		target, err = backend.CreateCharacterInTx(ctx, tx, source.AccountID, string(name)+"-"+rand.Text()[:6], template, spec.Template.Initial)
+		target, err = backend.CreateCharacterInTx(ctx, tx, source.AccountID, string(name)+"-"+rand.Text()[:6], template, spec.Initial)
 		return acquisitionReceipt{CharacterID: target.ID, Template: template, Created: true}, err
 	}
 	saved, err := readGrowthSave(target)

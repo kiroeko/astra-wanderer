@@ -78,3 +78,30 @@ func (r Repository) acquireGate(ctx context.Context, key int64, wait bool) (*sql
 		}
 	}
 }
+
+// LockAccountActivityTx serializes an account lifecycle operation against matching.
+// Callers acquire this transaction lock before locking the account or characters.
+func LockAccountActivityTx(ctx context.Context, tx *sql.Tx) error {
+	// Queue briefly before taking any account locks. Repeated try-locks can
+	// otherwise collide with the scheduler's periodic maintenance indefinitely.
+	wait, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	defer cancel()
+	_, err := tx.ExecContext(wait, `SELECT pg_advisory_xact_lock($1)`, GlobalGate)
+	if err != nil && errors.Is(wait.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
+		return ErrBusy
+	}
+	return err
+}
+
+func tryLockRetiringModeTx(ctx context.Context, tx *sql.Tx, mode string) error {
+	// Match placement may hold its mode gate while waiting for the shared
+	// gate. Once we hold the shared gate, never wait for a mode gate.
+	var acquired bool
+	if err := tx.QueryRowContext(ctx, `SELECT pg_try_advisory_xact_lock($1)`, ModeGate(mode)).Scan(&acquired); err != nil {
+		return err
+	}
+	if !acquired {
+		return ErrBusy
+	}
+	return nil
+}

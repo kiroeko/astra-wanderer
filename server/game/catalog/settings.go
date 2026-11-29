@@ -13,8 +13,6 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game"
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
-	"github.com/kiroeko/astra-wanderer/server/game/farm"
-	"github.com/kiroeko/astra-wanderer/server/game/native"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 )
@@ -55,13 +53,7 @@ type Settings struct {
 	CombatAttributeView []string            `json:"combat_attribute_view,omitempty"`
 }
 
-type CharacterTemplate struct {
-	Key               string             `json:"key"`
-	Name              string             `json:"name"`
-	Initial           json.RawMessage    `json:"initial"`
-	ProjectileActions []uint32           `json:"projectile_actions,omitempty"`
-	UnlockCost        *backend.ItemStack `json:"unlock_cost,omitempty"`
-}
+type CharacterTemplate = game.TemplateSpec
 
 func (g Settings) victory() backend.Payout {
 	if g.ArenaVictory != nil {
@@ -70,59 +62,38 @@ func (g Settings) victory() backend.Payout {
 	return backend.Payout{Gold: 25, Item: backend.ItemStack{Key: "arena-medal", Quantity: 1}}
 }
 
-func (g Settings) templates() ([]backend.CharacterTemplate, map[string][]uint32, game.GrowthRules, error) {
+func (g Settings) templates() (game.TemplateCatalog, game.GrowthRules, error) {
 	growth := game.DefaultGrowthRules()
 	if g.Growth != nil {
 		growth = *g.Growth
+		growth.Equipment = slices.Clone(growth.Equipment)
 	}
 	input := g.CharacterTemplates
 	if input == nil {
+		initial, err := json.Marshal(struct {
+			Level      int                      `json:"level"`
+			Attributes combat.FighterAttributes `json:"attributes"`
+		}{Level: 1, Attributes: (combat.FighterAttributes{}).Effective()})
+		if err != nil {
+			return game.TemplateCatalog{}, game.GrowthRules{}, err
+		}
 		input = []CharacterTemplate{
-			{Key: "vanguard", Name: "海军先锋", Initial: json.RawMessage(
-				`{"level":1,"attributes":{"max_health":200,"move_units_per_tick":80,"attack_damage":10,"attack_range":1000}}`)},
+			{Key: "vanguard", Name: "海军先锋", Initial: initial},
 			{Key: "farshot", Name: "远射手", ProjectileActions: []uint32{exploration.ChargedArrowAction},
-				UnlockCost: &backend.ItemStack{Key: "forest-mark", Quantity: 2}, Initial: json.RawMessage(
-					`{"level":1,"attributes":{"max_health":200,"move_units_per_tick":80,"attack_damage":10,"attack_range":1000}}`)},
+				UnlockCost: &backend.ItemStack{Key: "forest-mark", Quantity: 2}, Initial: initial},
 		}
 	}
-	if len(input) == 0 {
-		return nil, nil, game.GrowthRules{}, errors.New("gameplay.character_templates must offer at least one template")
-	}
-	seen := make(map[string]bool, len(input))
-	templates := make([]backend.CharacterTemplate, 0, len(input))
-	projectileActions := make(map[string][]uint32)
-	for i, spec := range input {
-		t := backend.CharacterTemplate{Key: spec.Key, Name: spec.Name, Initial: spec.Initial, RequiresAcquisition: spec.UnlockCost != nil}
-		if err := game.ValidateTemplate(t); err != nil {
-			return nil, nil, game.GrowthRules{}, fmt.Errorf("gameplay.character_templates[%d]: %w", i, err)
-		}
-		if seen[t.Key] {
-			return nil, nil, game.GrowthRules{}, fmt.Errorf("gameplay.character_templates[%d]: duplicate key", i)
-		}
-		seen[t.Key] = true
-		templates = append(templates, t)
-		if spec.UnlockCost != nil {
-			growth.Acquisitions = append(growth.Acquisitions, game.AcquisitionSpec{Template: t, Cost: *spec.UnlockCost})
-		}
-		if len(spec.ProjectileActions) != 0 {
-			actions := slices.Clone(spec.ProjectileActions)
-			slices.Sort(actions)
-			if err := combat.ValidateProjectileActions(actions); err != nil {
-				return nil, nil, game.GrowthRules{}, fmt.Errorf("gameplay.character_templates[%d].projectile_actions: %w", i, err)
-			}
-			projectileActions[t.Key] = actions
-		}
-	}
-	if len(growth.Acquisitions) == len(templates) {
-		return nil, nil, game.GrowthRules{}, errors.New("gameplay.character_templates must offer a starter without an unlock cost")
+	templates, err := game.NewTemplateCatalog(input)
+	if err != nil {
+		return game.TemplateCatalog{}, game.GrowthRules{}, fmt.Errorf("gameplay.character_templates: %w", err)
 	}
 	if err := growth.Validate(); err != nil {
-		return nil, nil, game.GrowthRules{}, fmt.Errorf("gameplay.growth: %w", err)
+		return game.TemplateCatalog{}, game.GrowthRules{}, fmt.Errorf("gameplay.growth: %w", err)
 	}
-	return templates, projectileActions, growth, nil
+	return templates, growth, nil
 }
 
-func (g Settings) selectModes(all map[string]netcode.RoomConfig, layouts []exploration.Layout) (map[string]netcode.RoomConfig, error) {
+func (g Settings) selectModes(all map[string]netcode.RoomConfig, declarations []modeDeclaration) (map[string]netcode.RoomConfig, error) {
 	if g.EnabledModes == nil {
 		return all, nil
 	}
@@ -137,7 +108,11 @@ func (g Settings) selectModes(all map[string]netcode.RoomConfig, layouts []explo
 		}
 		selected[key] = cfg
 	}
-	for _, layout := range layouts {
+	for _, declaration := range declarations {
+		layout := declaration.layout
+		if layout == nil {
+			continue
+		}
 		if _, enabled := selected[layout.Key]; !enabled {
 			continue
 		}
@@ -153,22 +128,12 @@ func (g Settings) selectModes(all map[string]netcode.RoomConfig, layouts []explo
 	return selected, nil
 }
 
-func (g Settings) roomConfigs(layouts []exploration.Layout, defaults RoomSettings, overrides map[string]json.RawMessage,
+func (g Settings) roomConfigs(declarations []modeDeclaration, defaults RoomSettings, overrides map[string]json.RawMessage,
 	properties map[string][]string, stringProperties map[string]map[string][]string, confirmationSeconds map[string]int,
 	waitStages map[string][]backend.MatchWaitStage) (map[string]netcode.RoomConfig, error) {
-	type bounds struct {
-		defaultPlayers, maxPlayers, npcReserve int
-		layout                                 *exploration.Layout
-	}
-	modes := map[string]bounds{
-		"arena":   {defaultPlayers: native.ArenaPlayerCapacity, maxPlayers: native.ArenaPlayerCapacity, npcReserve: 1},
-		farm.Mode: {defaultPlayers: netcode.MaxRoomPlayers, maxPlayers: netcode.MaxRoomPlayers},
-	}
-	for _, layout := range layouts {
-		if _, exists := modes[layout.Key]; exists {
-			return nil, fmt.Errorf("duplicate or reserved mode %q", layout.Key)
-		}
-		modes[layout.Key] = bounds{layout.Capacity, netcode.MaxRoomPlayers, layout.MinimumGuardSlots(), &layout}
+	modes := make(map[string]modeDeclaration, len(declarations))
+	for _, mode := range declarations {
+		modes[mode.key] = mode
 	}
 	for key := range overrides {
 		if _, ok := modes[key]; !ok {
@@ -202,7 +167,9 @@ func (g Settings) roomConfigs(layouts []exploration.Layout, defaults RoomSetting
 		}
 	}
 	result := make(map[string]netcode.RoomConfig, len(modes))
-	for key, limit := range modes {
+	for _, mode := range declarations {
+		key := mode.key
+		limit := mode.rules.capacity(mode.layout)
 		cfg := defaults
 		cfg.MaxPlayers = min(cfg.MaxPlayers, limit.defaultPlayers)
 		if raw, ok := overrides[key]; ok {
@@ -218,8 +185,8 @@ func (g Settings) roomConfigs(layouts []exploration.Layout, defaults RoomSetting
 		if cfg.MaxActors < cfg.MaxPlayers+limit.npcReserve {
 			return nil, fmt.Errorf("modes.%s.max_actors must cover %d player seats and %d NPC slots", key, cfg.MaxPlayers, limit.npcReserve)
 		}
-		if limit.layout != nil && cfg.MaxEventsPerTick > 0 {
-			budget, err := native.ExpeditionEventBudget(cfg.MaxPlayers, cfg.MaxActors, limit.layout)
+		if mode.rules.eventBudget != nil && cfg.MaxEventsPerTick > 0 {
+			budget, err := mode.rules.eventBudget(cfg.MaxPlayers, cfg.MaxActors, mode.layout)
 			if err != nil {
 				return nil, fmt.Errorf("mode %s: %w", key, err)
 			}
@@ -234,5 +201,5 @@ func (g Settings) roomConfigs(layouts []exploration.Layout, defaults RoomSetting
 		}
 		result[key] = room
 	}
-	return g.selectModes(result, layouts)
+	return g.selectModes(result, declarations)
 }

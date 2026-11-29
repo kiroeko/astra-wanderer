@@ -170,7 +170,8 @@ func TestPostgresAccountPurgeFencesMatchAllocationAndRequeuesPeers(t *testing.T)
 		t.Helper()
 		id := rand.Text()
 		data := matchmaking.TicketData{FormatVersion: 1, Leader: character.AccountID, Members: []admission.Member{{Account: character.AccountID, Character: character.ID}},
-			Request: matchmaking.Request{Mode: "fixture", CharacterID: character.ID}, ConfirmationNext: "allocating"}
+			Request: matchmaking.Request{Mode: "fixture", CharacterID: character.ID}, ConfirmationNext: "allocating",
+			RoomPlan: &matchmaking.RoomPlan{RoomName: "stale proposal"}}
 		payload, err := json.Marshal(data)
 		if err != nil {
 			t.Fatal(err)
@@ -183,29 +184,51 @@ func TestPostgresAccountPurgeFencesMatchAllocationAndRequeuesPeers(t *testing.T)
 	}
 	removed, remaining := addTicket(target), addTicket(peer)
 	execAccountPurgeFixture(t, store, `UPDATE accounts SET deletion_requested_at = statement_timestamp() WHERE id = $1`, target.AccountID)
-	purge := func() error {
+	purge := func(ctx context.Context) error {
 		_, err := InTx(ctx, store, func(tx *sql.Tx) (struct{}, error) {
 			return struct{}{}, store.purgeAccountData(ctx, tx, target.AccountID, nil)
 		})
 		return err
 	}
-	if err := purge(); !errors.Is(err, ErrAccountDeletionPending) {
+	if err := purge(ctx); !errors.Is(err, ErrAccountDeletionPending) {
 		t.Fatalf("active allocation was not fenced: %v", err)
 	}
+	execAccountPurgeFixture(t, store, `UPDATE match_tickets SET expires_at = statement_timestamp() - INTERVAL '1 second' WHERE id = $1`, removed)
+	// The placement worker takes a mode gate before the shared matchmaking
+	// gate. Purging an expired allocation must avoid the reverse lock wait.
+	modeHolder, err := store.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer modeHolder.Rollback()
+	if _, err := modeHolder.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, matchmaking.ModeGate("fixture")); err != nil {
+		t.Fatal(err)
+	}
+	blocked, cancel := context.WithTimeout(ctx, 2*time.Second)
+	err = purge(blocked)
+	cancel()
+	if !errors.Is(err, ErrAccountDeletionPending) {
+		t.Fatalf("expired allocation bypassed or waited on the mode gate: %v", err)
+	}
+	if err := modeHolder.Rollback(); err != nil {
+		t.Fatal(err)
+	}
 	execAccountPurgeFixture(t, store, `UPDATE match_tickets SET match_state = 'confirming',
-		confirm_until = statement_timestamp() + INTERVAL '20 seconds' WHERE batch_id = $1`, batch)
-	if err := purge(); err != nil {
+		confirm_until = statement_timestamp() + INTERVAL '20 seconds', expires_at = statement_timestamp() + INTERVAL '60 seconds' WHERE batch_id = $1`, batch)
+	if err := purge(ctx); err != nil {
 		t.Fatal(err)
 	}
 	var state string
 	var standalone, removedTicket, noVote bool
-	err := store.db.QueryRowContext(ctx, `SELECT t.match_state, t.batch_id IS NULL AND t.confirm_until IS NULL
-		AND NOT (t.payload ? 'confirmation_next_state'), NOT EXISTS (SELECT 1 FROM match_tickets WHERE id = $1),
-		m.confirmed_at IS NULL FROM match_tickets t JOIN match_ticket_members m ON m.ticket_id = t.id WHERE t.id = $2`,
-		removed, remaining).Scan(&state, &standalone, &removedTicket, &noVote)
-	if err != nil || state != "queued" || !standalone || !removedTicket || !noVote {
-		t.Fatalf("peer not returned to queue: state %q, independent %v, removed %v, vote reset %v, %v",
-			state, standalone, removedTicket, noVote, err)
+	var revision int64
+	err = store.db.QueryRowContext(ctx, `SELECT t.match_state, t.batch_id IS NULL AND t.confirm_until IS NULL
+		AND NOT (t.payload ?| ARRAY['confirmation_next_state', 'room_plan']), NOT EXISTS (SELECT 1 FROM match_tickets WHERE id = $1),
+		m.confirmed_at IS NULL, COALESCE((SELECT revision FROM live_topics WHERE topic = $3), 0)
+		FROM match_tickets t JOIN match_ticket_members m ON m.ticket_id = t.id WHERE t.id = $2`,
+		removed, remaining, matchmaking.Topic(peer.AccountID)).Scan(&state, &standalone, &removedTicket, &noVote, &revision)
+	if err != nil || state != "queued" || !standalone || !removedTicket || !noVote || revision != 1 {
+		t.Fatalf("peer not returned to queue: state %q, independent %v, removed %v, vote reset %v, revision %d, %v",
+			state, standalone, removedTicket, noVote, revision, err)
 	}
 }
 

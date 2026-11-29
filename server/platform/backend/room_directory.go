@@ -343,14 +343,48 @@ func (r *Rooms) ReleaseHost(ctx context.Context) error {
 }
 
 func (d *roomDirectory) publish(ctx context.Context, view roomdirectory.RoomView, requestID, joinFilterKey string, matchRoom bool) error {
+	_, err := d.publishCreation(ctx, view, requestID, joinFilterKey, matchRoom, nil)
+	return err
+}
+
+// publishCreation says whether a failed publication still needs durable cleanup.
+// Preparation runs while the directory row is still private to this transaction.
+func (d *roomDirectory) publishCreation(ctx context.Context, view roomdirectory.RoomView, requestID, joinFilterKey string,
+	matchRoom bool, prepare func(*sql.Tx) error) (bool, error) {
+	prepared := false
 	_, err := InTx(ctx, d.store, func(tx *sql.Tx) (struct{}, error) {
 		if err := roomdirectory.PublishRoomTx(ctx, tx, d.node.ID, d.incarnation, view, requestID, joinFilterKey,
 			d.recoveryEnabled(view), matchRoom, maxRoomsPerAccount); err != nil {
 			return struct{}{}, err
 		}
-		return struct{}{}, admission.RequireOpen(ctx, tx, view.Mode)
+		if err := admission.RequireOpen(ctx, tx, view.Mode); err != nil {
+			return struct{}{}, err
+		}
+		if prepare != nil {
+			if err := prepare(tx); err != nil {
+				return struct{}{}, err
+			}
+		}
+		prepared = true
+		return struct{}{}, nil
 	})
-	return directoryError(err)
+	if err == nil || !prepared {
+		return false, directoryError(err)
+	}
+	// The server may have committed before the caller timed out or lost its
+	// connection. Check the exact authority and generated room ID once more.
+	work, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+	defer cancel()
+	ready, lookupErr := InTx(work, d.store, func(tx *sql.Tx) (bool, error) {
+		return roomdirectory.RoomPublicationTx(work, tx, d.node.ID, d.incarnation, view.ID)
+	})
+	if lookupErr != nil {
+		return true, errors.Join(directoryError(err), fmt.Errorf("verify room publication: %w", lookupErr))
+	}
+	if ready {
+		return false, nil
+	}
+	return false, directoryError(err)
 }
 
 func (d *roomDirectory) remove(ctx context.Context, id string) error {
