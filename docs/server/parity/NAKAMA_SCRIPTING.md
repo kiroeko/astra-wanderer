@@ -67,7 +67,7 @@ for exported in (js_names, lua_names):
     print(len(go.intersection(map(canonical, exported))))           # 147
 ```
 
-此页核对静态可调用表和重点分派路径。嵌入 JS/Lua VM、插件部署与真正运行脚本的互操作测试属于另一项产品决策。外部 Satori、Fleet、支付供应器的内部实现与真实渠道验收独立登记。
+此页核对上游静态可调用表和重点分派路径。Astra 通过 Go 接入可复用能力。内置 JS/Lua VM 和该类运行时插件部署属于项目范围外。外部 Satori、Fleet、支付供应器的内部实现与真实渠道验收独立登记。[联机实现范围](../ARCHITECTURE.md#联机实现范围)
 
 [js-nk]: https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/runtime_javascript_nakama.go#L131-L328
 [lua-nk]: https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/runtime_lua_nakama.go#L140-L349

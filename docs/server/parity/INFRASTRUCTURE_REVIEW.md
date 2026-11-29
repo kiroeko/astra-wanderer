@@ -22,10 +22,10 @@
 | Colyseus 逐席保留 | `Room.allowReconnection(client, seconds \| "manual")` 可为该席选择期限，也可由应用结束保留承诺。Astra 现在支持由可信玩法为单席选择默认、固定时长或由服务端提前结束的保留，时长上限 10 分钟。原已掉线的席位接管后按其原截止时间恢复，释放操作同时使旧检查点的该席凭据失效。[Colyseus 实现][col-reconnect] · [Astra 重连协议](../../network/PROTOCOL.md#自动重连原席位) |
 | Colyseus 组合目录更新 | `setMatchmaking` 允许一次提交容量、锁、元数据和可见性，PostgreSQL driver 可一次更新目录行。上游 Room 会先改变本机状态并通知可见性，数据库更新失败仍存在观察窗口。Astra 已支持合并更新容量、锁、期限、标签和可见性，使用同一回执及目录修订。故障测试覆盖 PostgreSQL 提交失败后未改变权威房间，以及原操作者撤权后由管理员接手。[Colyseus Room][col-listing] · [PostgreSQL driver][col-postgres] |
 | Colyseus Schema 对象图与集合 | Schema 能跟踪嵌套对象、集合和引用变化。`StateView` 的优先级与 `maxPerTick` 针对已订阅的流式集合条目。该预算按条目计量。Astra 当前用标量声明、AOI、逐人视图、有界分包和可覆盖状态；玩法可把动态集合表达为稳定 ID 的记录。当前待补的是有真实热点需求的逐收件人记录优先级与预算，先度量字段大小、记录积压和关键动作延迟。[Schema 固定源码][schema-stream] · [Astra 韧性实测](../../network/OPEN_WORLD_AOI.md#公共状态频繁变化时动作何时能发出) |
-| Colyseus 的开发环境与发行选择 | JavaScript 房间注册、可替换的目录及 Presence driver、浏览器传输、通用房间测试/压测工具和独立运营包都属于该生态。Astra 对应路线上有 Go 静态注册、GNS 原生运行、PostgreSQL 目录、可选 Redis、C# 测试工具和双语 React 运营台。现有产品可继续走这一套；浏览器实时入口或其他 driver 在确定平台或部署需求时各自验收。[上游工作区明细](COLYSEUS_INFRASTRUCTURE.md) · [插件和测试](COLYSEUS_COMPANIONS.md) |
-| Nakama 的随包运行时 | 上游内置 Go、JavaScript、Lua、多种钩子、RPC 语境、脚本本地缓存及额外运维接口。Astra 已用类型化 Go 注册和 room hooks 开放当前玩法扩展，并通过 PostgreSQL 事务管理跨领域效果。仍缺等价的多解释器运行环境、运行时上下文面和使用上游消息体系的第三方客户端生态。[Nakama Go 登记](NAKAMA_RUNTIME.md) · [脚本差异](NAKAMA_SCRIPTING.md) · [Astra 房间扩展](../ROOM_PLUGINS.md) |
+| Colyseus 的开发环境与发行选择 | JavaScript 房间注册、可替换的目录及 Presence driver、浏览器传输、通用房间测试/压测工具和独立运营包都属于该生态。Astra 使用 Go 静态注册、GNS 原生传输、PostgreSQL 目录、可选 Redis、C# 测试工具和双语 React 运营台。浏览器实时入房已列为项目范围外。[上游工作区明细](COLYSEUS_INFRASTRUCTURE.md) · [插件和测试](COLYSEUS_COMPANIONS.md) |
+| Nakama 的随包运行时 | 上游内置 Go、JavaScript、Lua、多种钩子、RPC 语境、脚本本地缓存及额外运维接口。Astra 用类型化 Go 注册和房间钩子扩展玩法，PostgreSQL 事务管理跨领域效果。内置 JS/Lua 插件运行时已列为项目范围外。[Nakama Go 登记](NAKAMA_RUNTIME.md) · [脚本差异](NAKAMA_SCRIPTING.md) · [Astra 房间扩展](../ROOM_PLUGINS.md) |
 | Nakama 的身份和支付渠道 | Astra 的身份验证、验单和结算查询可分别接入。Steam 已有已绑定账号登录、单商品发放和经运营主动触发的退款及拒付对账。Nakama 内置更多登录与商店渠道、好友导入、订阅记录及渠道通知。Steam 商户联测、周期账单和额外支付方式随发行渠道验收。[提供器明细](NAKAMA_PROVIDERS.md) |
-| Nakama 的中继、控制面和外部服务 | 上游公开对等中继、更多 Console API、外部 LiveOps 客户端和舰队扩展点。Astra 权威房间由服务器计算战斗，HTTP 做控制与持久业务，客户端 UDP 直连房间宿主。P2P 和玩家间的游戏流量中继属于范围外项目。按运营需求扩展观察、审计和节点供应功能。[玩家与实时明细](NAKAMA_PLAYER.md) · [Console 明细](NAKAMA_CONSOLE.md) · [外部扩展](NAKAMA_RUNTIME.md) |
+| Nakama 的中继、控制面和外部服务 | 上游公开对等中继、更多 Console API、外部 LiveOps 客户端和舰队扩展点。Astra 权威房间由服务器计算战斗，HTTP 做控制与持久业务，客户端 UDP 直连房间宿主。P2P 和实时游戏流量中继分别属于范围外项目。按运营需求扩展观察、审计和节点供应功能。[玩家与实时明细](NAKAMA_PLAYER.md) · [Console 明细](NAKAMA_CONSOLE.md) · [外部扩展](NAKAMA_RUNTIME.md) |
 
 ## 代码所有权
 
@@ -41,7 +41,7 @@
 
 开放世界动作 RPG 常用版本更新和限时活动轮换。同一活动可以复用配置修订、灰度、公告和奖励投递，地图门、谜题与组队挑战则经权威房间执行。共享结果按房间和相关区域发布。个人奖励按结果与领取角色提交，并留出运营查询和补发依据。配置回退用于控制接下来开放的内容，已发资产的修正走有审计的独立操作。活动开放时间、参与资格和奖励规则由玩法层定义。[玩法配置发布](../CONFIGURATION.md#玩法配置发布) · [奖励投递诊断](../BACKEND.md#奖励投递诊断)
 
-Astra 以 PvE 为主。服务端范围包含有界命中回溯以及已支持房间的故障接管。整世界回滚和 P2P 联机属于范围外项目。[联机模拟实现范围](../ARCHITECTURE.md#联机模拟实现范围)
+Astra 以 PvE 为主。服务端范围包含有界命中回溯以及已支持房间的故障接管。整世界回滚、P2P、实时游戏流量中继、浏览器实时入房及内置 JS/Lua 运行时属于范围外项目。[联机实现范围](../ARCHITECTURE.md#联机实现范围)
 
 1. **在发行环境复测发布。** 独立 Windows 导出已实测文件校验、部署清单查询和发席前拒绝。上线前在实际入口重复登录、多人匹配、断线续接及宿主排空，核对客户端、Go 和模拟库的产物摘要与玩法族指纹。[发布产物校验](../CONFIGURATION.md#联机发布产物校验)
 2. **在目标规格复测混合负载。** 当前压测同时运行演练攻击、远征移动和农场持久写入，可注入 Redis 断流和原席续接。报告可按房间、权威代次、Actor、序号与 tick 查询实测的输入和动作确认。拟租机器、跨机网络、热点机关密集更新、大规模奖励落库、GNS 原生可靠队列及跨节点关联仍需独立测量。[混合负载入口](../LOAD_PROFILE.md#战斗移动与共享写入混合验收) · [网络测量口径](../../network/QUALITY.md)
