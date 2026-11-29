@@ -146,7 +146,7 @@ func TestPostgresOperatorRoomDirectoryAcrossHosts(t *testing.T) {
 		t.Fatalf("detail returned persisted occupancy instead of authoritative occupancy: %+v", detail)
 	}
 	roomTestRequest(t, ctx, worker, http.MethodPatch, detailPath+"/listing", admin.AccessToken, fmt.Sprintf(`{"labels":{"phase":"running","zone":%q}}`, zone),
-		http.StatusOK, nil)
+		http.StatusOK, nil, rand.Text())
 	list(filtered)
 	list(strings.Replace(filtered, "waiting", "running", 1), public.ID)
 	execAccountPurgeFixture(t, store, "DELETE FROM room_listings WHERE room_id=$1", public.ID)

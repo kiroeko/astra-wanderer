@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { lazy, Suspense, useState } from 'react';
 import { X } from 'lucide-react';
 import { Badge, Card, PageStatus, Pagination, queryPath, Table, useDetailFocus, usePage, usePager } from './OperatorUI.jsx';
 import { RoomInspection } from './RoomInspection.jsx';
@@ -9,6 +9,7 @@ const path = '/v1/admin/rooms';
 const keyPattern = '[A-Za-z0-9_.\\u002d]+';
 const roomLabel = /^([a-z0-9_.-]{1,24})=([A-Za-z0-9_.-]{1,48})$/;
 const seatStates = ['reserved', 'connected', 'reconnecting'];
+const RoomPolicyControls = lazy(() => import('./RoomPolicyControls.jsx').then((module) => ({ default: module.RoomPolicyControls })));
 
 export function RoomStatus({ room }) {
   const { t } = useLocale();
@@ -74,16 +75,16 @@ function RoomDetails({ id, api, can, action, refreshKey, open, close, focusRef }
           <div><dt>{t('room.peakTime')}</dt><dd>{number(Number(room.metrics.peak_step_ms.toFixed(2)))} ms</dd></div>
           <div><dt>{t('room.inputQueue')}</dt><dd>{number(room.metrics.input_queue)}</dd></div>
           <div><dt>{t('room.slowSteps')}</dt><dd>{number(room.metrics.slow_steps)}</dd></div></dl>
-        {(can('rooms.admission') || can('rooms.close')) && <div className="button-row">
-          {can('rooms.admission') && <button className="secondary" disabled={room.draining && !room.accepting}
-            onClick={() => action({ title: { key: room.accepting ? 'room.pauseAdmission' : 'room.resumeAdmission' }, target: room.name,
-              path: roomPath + '/admission', method: 'PATCH', body: { accepting: !room.accepting } })}>
-            {t(room.accepting ? 'room.pause' : 'room.resume')}</button>}
-          {can('rooms.close') && <button className="danger" onClick={() => action({
+        {can('rooms.close') && <div className="button-row"><button className="danger" onClick={() => action({
             title: { key: 'room.closeRoom' }, target: room.name, path: roomPath, method: 'DELETE', destructive: true,
-          }, true)}>{t('room.closeRoom')}</button>}
-        </div>}
+          }, true)}>{t('room.closeRoom')}</button></div>}
       </div>
+    </>}
+    {(can('rooms.admission') || can('rooms.listing')) &&
+      <Suspense fallback={<p role="status">{t('common.loading')}</p>}>
+        <RoomPolicyControls roomPath={roomPath} room={room} can={can} action={action} api={api} refreshRoom={page.refresh} />
+      </Suspense>}
+    {room && <>
       <Table headers={['room.character', 'overview.seats', ...(canKick ? ['staff.actions'] : [])].map((key) => t(key))} empty={t('room.noSeats')}
         rows={room.members.map((member) => <tr key={member.character_id}>
           <td><span className="mono identifier">{member.character_id}</span><small>
@@ -152,10 +153,11 @@ export function OperatorRoomDirectory({ nodes, can, action, api, refreshKey, act
   }
 
   function roomAction(operation, closesRoom = false) {
-    action({ ...operation, onSuccess: () => {
+    action({ ...operation, onSuccess: (receipt) => {
       page.refresh();
       if (closesRoom) closeDetails();
       else setDetailRefresh((previous) => previous + 1);
+      return operation.onSuccess?.(receipt);
     } });
   }
 
