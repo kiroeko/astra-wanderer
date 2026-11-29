@@ -110,8 +110,20 @@ func check_farm(lobby, hud):
 func check_exploration(game, hud):
     var interact = hud.get_node("%Interact")
     var progress = hud.get_node("%ExplorationProgress")
+    var player = game.get_node("Fighters/Marin")
+    var melee = hud.get_node("%Melee")
+    var health = hud.get_node("%TargetHealth")
+    if not await until(func(): return not melee.disabled):
+        fail("The expedition melee button did not become available.")
+        return false
+    var health_before = health.value
+    melee.pressed.emit()
+    if player.get("IsWindingUp") != true or health.value != health_before:
+        fail("The controlled fighter should start winding up on the press, before the room resolves damage.")
+        return false
+
     if not await until(func():
-        hud.get_node("%Melee").pressed.emit()
+        melee.pressed.emit()
         return interact.visible and "拾取" in interact.text
     ):
         fail("The defeated guard did not produce a visible pickup interaction.")
@@ -121,7 +133,6 @@ func check_exploration(game, hud):
         fail("The exploration HUD did not render the saved pickup experience.")
         return false
 
-    var player = game.get_node("Fighters/Marin")
     if not await walk_to(player, Vector2(492, -97)) or not await until(func(): return interact.visible and "林地石室" in interact.text):
         fail("Walking the scene did not reveal the configured chamber portal.")
         return false
