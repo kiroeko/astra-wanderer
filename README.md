@@ -10,6 +10,15 @@ Astra Wanderer 是一个开发中的 2D 开放世界多人角色扮演游戏。�
 - **运行与运维**　初始化 PostgreSQL，部署 HTTP 和 UDP 服务，使用 React 运营台调整匹配、管理房间及查看指标。[Linux x64 构建](docs/server/README.md#linux-x64-构建) · [部署与备份](docs/server/BACKEND.md) · [运营台](docs/admin/README.md) · [Steam 退款、订阅和对账](docs/server/COMMERCE.md) · [账号云存档](docs/server/DATA.md#账号云存档槽) · [玩家分群与配置发布](docs/server/CONFIGURATION.md#玩家分群)
 - **八人合作首版**　地图分块流送、客户端预判、世界结算与发行验收。[首版实现与验收边界](docs/server/FIRST_RELEASE.md)
 
+## 服务端模块设计标准
+
+Astra 的服务端以复用账号、角色和实时房间能力来接入不同玩法为目标。核心、通用服务、后端装配和具体玩法各自负责一层。[服务端分层](docs/server/ARCHITECTURE.md#目标代码目录)
+
+- **用实际接入检验复用。** 共用规则的新地图通过配置接入。已有平台能力覆盖需求时，新玩法只需增加玩法实现，并在 `game/catalog` 注册。
+- **核心能独立构建和测试。** 房间引擎通过 `World` 和 `Transport` 接入实现。关闭 Go workspace 后，`platform` 仍应能独立构建和测试。
+- **领域模块保证数据规则。** 必须一起发生的写入由领域接口统一执行。例如，发放道具的接口应在调用方事务内同时更新库存和账本。跨域操作应明确事务所有者，并验证失败回滚与同键重试。[跨域事务规则](docs/server/ARCHITECTURE.md#世界存档的跨域事务)
+- **按实际复用需求拆分。** `backend` 负责把各领域能力装配成可运行的服务。出现具体的独立复用需求时，再提取对应领域的路由和用例入口。
+
 ## 开发文档
 
 | 领域 | 源码 | 文档 |
