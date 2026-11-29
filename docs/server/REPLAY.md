@@ -50,7 +50,15 @@ return index.ReadRange(960, 990, renderFrame)
 
 恢复后可另起一份同 epoch 的录制，从原检查点的 tick 开始验证，继续使用 v1。录制起始块只保存模拟和历史数据以及摘要。房间席位标识和重连凭据不写入录制。索引、逐步验证和逐帧读取均以各录制的起始 tick 为准。区域记录、房间插件和外部世界状态尚未接入权威检查点。[房间快照测试](../../server/platform/core/netcode/room_checkpoint_test.go)
 
-Windows 回归采集一场拥有两名玩家和活跃 Buff 的原生战斗，关停旧 UDP 端点，再以同一房间 ID 切到新 GNS 端点。两名玩家用各自原凭据重新进入，原角色 ID、Buff 到期 tick 和动作回执得到保留。该场景由测试显式协调两个端点。生产宿主仍按现有租约过期和重新分房流程运行。接入共享存储前须同时设计旧宿主隔离、账号准入检查、客户端重查端点，以及奖励意图与检查点的原子提交边界。[原生 GNS 回归](../../server/game/native/room_checkpoint_gns_windows_test.go)
+Windows 回归采集一场拥有两名玩家和活跃 Buff 的原生战斗，关停旧 UDP 端点，再以同一房间 ID 切到新 GNS 端点。两名玩家用各自原凭据重新进入，原角色 ID、Buff 到期 tick 和动作回执得到保留。该场景由测试显式协调两个端点。[原生 GNS 回归](../../server/game/native/room_checkpoint_gns_windows_test.go)
+
+### PostgreSQL 权威转移
+
+启用了完整检查点的顶层房间可以保存最近一份已验证状态。储存要求当期宿主租约、单调 tick 和完整席位匹配。保存后最多保留 45 秒，期间过期宿主的目录和角色席位不会被其他建房或发票请求占用。接管事务检查源和目标的启动代次、目标容量、原房间归属、检查点摘要以及现存账号和登录会话。此阶段保留房间 ID 和席位，列表与查房接口继续隐藏房间。
+
+目标先重建权威状态，再用原接管凭证发布新地址和 UDP 身份。发布必须匹配构建房间时实际使用的检查点内容，并再次检查账号和登录准入。在目标 UDP 注册完成之前，抢先发来的重连请求可以重试。若目标在准备时失效，下一宿主可以从仍有效的同一检查点接手。若座位、账号或绑定登录有变化，此轮拒绝恢复整房。到期后按普通租约规则回收。旧宿主 ID 在其保留记录转出或到期后可再次启动。[PostgreSQL 竞争与权限回归](../../server/platform/backend/room_recovery_store_postgres_test.go)
+
+生产配置目前未为任何玩法启用此路径。自动启动接管、奖励与检查点的原子提交、动作与输入确认边界以及客户端的新端点发现仍需一起完成。[Windows 跨进程 GNS 回归](../../server/platform/backend/room_recovery_process_windows_test.go)
 
 ## 跨宿主接管设计
 

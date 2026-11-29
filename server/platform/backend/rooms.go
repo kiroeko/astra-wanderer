@@ -594,7 +594,15 @@ func (r *Rooms) reserve(ctx context.Context, roomID string, characters []Charact
 		}
 	}
 	if r.directory != nil {
-		if err := r.directory.claim(ctx, roomID, characters); err != nil {
+		placements := characters
+		if r.directory.recoveryModes[mode.Key] != "" {
+			placements = slices.Clone(characters)
+			for i := range placements {
+				bound := r.placements[placements[i].ID].access
+				placements[i].roomAccess = &roomAccessRef{Generation: &bound.generation, Session: bound.session}
+			}
+		}
+		if err := r.directory.claim(ctx, roomID, placements); err != nil {
 			r.releaseAbsent(ctx, item.room, characters)
 			if allHeld && errors.Is(err, admission.ErrPaused) {
 				return r.replayModeReservations(ctx, item.room, mode, characters)

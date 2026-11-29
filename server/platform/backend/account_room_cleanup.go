@@ -67,7 +67,7 @@ func (s *Store) deleteExpiredAccountPlacements(ctx context.Context, account stri
 			SELECT h.id FROM room_hosts h WHERE h.lease_until <= clock_timestamp() AND EXISTS (
 				SELECT 1 FROM hosted_rooms r WHERE r.host_id = h.id AND (`+accountRoomFootprint+`))
 			ORDER BY h.id FOR UPDATE SKIP LOCKED
-		) DELETE FROM room_hosts h USING expired WHERE h.id = expired.id`, account)
+		) DELETE FROM hosted_rooms r USING expired h WHERE r.host_id = h.id AND (`+accountRoomFootprint+`)`, account)
 		return struct{}{}, markLiveChange(ctx, tx, roomTopic, result, err)
 	})
 	return err

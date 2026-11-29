@@ -25,6 +25,16 @@ var ErrRoomRecoveryPending = errors.New("room is between stable authority checkp
 // that room across processes must first fence the previous owner.
 type RoomRecovery struct {
 	Checkpoint []byte
+	// Publish runs after restoring the world and before registering it with the
+	// transport. A published room's endpoint answers resume attempts with a
+	// retryable response until the server completes that registration.
+	Publish func(*Room) error
+}
+
+// RestoredFromCheckpoint ties the local runtime to the exact image whose
+// ownership was moved, even if several images share the same room epoch.
+func (r *Room) RestoredFromCheckpoint(digest [sha256.Size]byte) bool {
+	return digest != [sha256.Size]byte{} && r.restoredCheckpoint == digest
 }
 
 type checkpointSimulation struct {
@@ -73,6 +83,41 @@ type roomCheckpoint struct {
 type checkpointResponse struct {
 	data []byte
 	err  error
+}
+
+// RecoveryCheckpointIdentity describes durable ownership without exposing
+// resume credentials, digests, or private simulation data to the directory.
+type RecoveryCheckpointIdentity struct {
+	Room, Ruleset string
+	Epoch         uint64
+	Tick          Tick
+	Principals    []string
+}
+
+// InspectRecoveryCheckpoint validates the checkpoint envelope and ownership
+// metadata. Registering a restored room additionally checks the world state.
+func InspectRecoveryCheckpoint(data []byte) (RecoveryCheckpointIdentity, error) {
+	checkpoint, err := decodeRoomCheckpoint(data)
+	if err != nil {
+		return RecoveryCheckpointIdentity{}, err
+	}
+	if checkpoint.Simulation.Tick == 0 || checkpoint.Simulation.Tick >= 1<<52 || !validRoomName(checkpoint.Room) ||
+		checkpoint.Ruleset == "" || len(checkpoint.Ruleset) > 128 || checkpoint.Config.validate() != nil {
+		return RecoveryCheckpointIdentity{}, errors.New("invalid authority checkpoint identity")
+	}
+	principals := make([]string, len(checkpoint.Seats))
+	for i, seat := range checkpoint.Seats {
+		if !validAdmission(Admission{Principal: seat.Principal}) {
+			return RecoveryCheckpointIdentity{}, errors.New("invalid authority checkpoint principal")
+		}
+		principals[i] = seat.Principal
+	}
+	slices.Sort(principals)
+	if len(slices.Compact(slices.Clone(principals))) != len(principals) {
+		return RecoveryCheckpointIdentity{}, errors.New("duplicate authority checkpoint principal")
+	}
+	return RecoveryCheckpointIdentity{Room: checkpoint.Room, Ruleset: checkpoint.Ruleset, Epoch: checkpoint.Epoch,
+		Tick: checkpoint.Simulation.Tick, Principals: principals}, nil
 }
 
 // Checkpoint retrieves a completed checkpoint without performing persistence

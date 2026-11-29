@@ -375,10 +375,15 @@ CREATE TABLE hosted_rooms (
     create_request JSONB NULL,
     unlisted BOOLEAN NOT NULL,
     snapshot JSONB NOT NULL,
+    checkpoint_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+    recovery_ready BOOLEAN NOT NULL DEFAULT TRUE,
+    recovery_claim VARCHAR(26) COLLATE "C",
     labels JSONB GENERATED ALWAYS AS (COALESCE(snapshot->'labels', '{}'::jsonb)) STORED,
     CONSTRAINT hosted_room_request UNIQUE (owner_id, request_id),
     CONSTRAINT hosted_rooms_passage UNIQUE (parent_room_id, mode_key),
     CONSTRAINT hosted_rooms_world UNIQUE (world_id),
+    CHECK (NOT checkpoint_enabled OR (parent_room_id IS NULL AND world_id IS NULL)),
+    CHECK (recovery_ready OR (checkpoint_enabled AND recovery_claim IS NOT NULL)),
     FOREIGN KEY (host_id) REFERENCES room_hosts(id) ON DELETE CASCADE,
     FOREIGN KEY (owner_id) REFERENCES accounts(id),
     FOREIGN KEY (world_id) REFERENCES world_states(id)
@@ -387,6 +392,16 @@ CREATE INDEX hosted_rooms_mode ON hosted_rooms (unlisted, mode_key, id);
 CREATE INDEX hosted_rooms_host_id_fk_idx ON hosted_rooms (host_id);
 CREATE INDEX hosted_rooms_labels ON hosted_rooms USING GIN (labels jsonb_path_ops) WHERE parent_room_id IS NULL;
 CREATE INDEX hosted_rooms_public_match ON hosted_rooms (mode_key, host_id) WHERE NOT unlisted AND parent_room_id IS NULL;
+
+CREATE TABLE hosted_room_checkpoints (
+    room_id VARCHAR(64) COLLATE "C" PRIMARY KEY REFERENCES hosted_rooms(id) ON DELETE CASCADE,
+    holder_incarnation VARCHAR(26) COLLATE "C" NOT NULL,
+    room_epoch NUMERIC(20, 0) NOT NULL CHECK (room_epoch BETWEEN 1 AND 18446744073709551615),
+    tick BIGINT NOT NULL CHECK (tick BETWEEN 1 AND 4503599627370495),
+    digest BYTEA NOT NULL CHECK (octet_length(digest) = 32),
+    checkpoint BYTEA NOT NULL CHECK (octet_length(checkpoint) BETWEEN 1 AND 2097152),
+    recover_until TIMESTAMPTZ NOT NULL
+);
 
 -- Discoverability has a rebuildable projection. Room and seat authority does not depend on it.
 CREATE TABLE room_listings (
@@ -457,6 +472,8 @@ CREATE TRIGGER astra_room_analytics AFTER INSERT OR DELETE ON hosted_rooms
 CREATE TABLE hosted_seats (
     character_id VARCHAR(64) COLLATE "C" PRIMARY KEY CHECK (octet_length(character_id) = char_length(character_id)),
     room_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(room_id) = char_length(room_id)),
+    access_generation BIGINT NOT NULL DEFAULT 0 CHECK (access_generation >= 0),
+    access_session_id VARCHAR(64) COLLATE "C",
     FOREIGN KEY (character_id) REFERENCES characters(id),
     FOREIGN KEY (room_id) REFERENCES hosted_rooms(id) ON DELETE CASCADE
 );

@@ -138,10 +138,17 @@ func (s *Server) AddRoom(name string, options RoomOptions) (*Room, error) {
 	defer s.workers.Done()
 
 	room, err := newRoom(name, options)
+	if err == nil && options.Recovery != nil && options.Recovery.Publish != nil {
+		err = publishRecoveredRoom(room, options.Recovery.Publish)
+	}
 	s.mu.Lock()
 	if err != nil {
 		delete(s.rooms, name)
 		s.mu.Unlock()
+		if room != nil {
+			room.finish(err)
+			return nil, room.Err()
+		}
 		return nil, err
 	}
 	if s.stopping {
@@ -158,6 +165,12 @@ func (s *Server) AddRoom(name string, options RoomOptions) (*Room, error) {
 	}
 	s.mu.Unlock()
 	return room, nil
+}
+
+func publishRecoveredRoom(room *Room, publish func(*Room) error) (err error) {
+	operation := "publish recovered authority"
+	defer recoverRoomPanic(&err, &operation, room.tick)
+	return publish(room)
 }
 
 // Room returns the currently registered instance, including its closing state.
@@ -384,10 +397,14 @@ func (s *Server) routeJoin(p *peer, packet *wire.Packet) {
 		return
 	}
 	s.mu.RLock()
-	room := s.rooms[join.Room]
+	room, pending := s.rooms[join.Room]
 	s.mu.RUnlock()
 	if room == nil {
-		p.fail(wire.FailureCode_FAILURE_CODE_ROOM_NOT_FOUND)
+		code := wire.FailureCode_FAILURE_CODE_ROOM_NOT_FOUND
+		if pending && len(join.ResumeToken) != 0 {
+			code = wire.FailureCode_FAILURE_CODE_OVERLOADED
+		}
+		p.fail(code)
 		return
 	}
 	var admission Admission

@@ -244,8 +244,9 @@ func TestPostgresRealtimeDisconnectNativeGNS(t *testing.T) {
 }
 
 type disconnectGNSClient struct {
-	endpoint *gns.Endpoint
-	welcome  *wire.Welcome
+	endpoint   *gns.Endpoint
+	connection netcode.Connection
+	welcome    *wire.Welcome
 }
 
 func (c *disconnectGNSClient) awaitDisconnect(t *testing.T, ctx context.Context) {
@@ -279,8 +280,11 @@ func dialDisconnectGNS(t *testing.T, ctx context.Context, lib *gns.Library, udp,
 	if err != nil {
 		t.Fatal(err)
 	}
-	client := &disconnectGNSClient{endpoint: peer}
+	client := &disconnectGNSClient{endpoint: peer, connection: conn}
 	analyticsEventually(t, ctx, func() bool {
+		if err := peer.Pump(); err != nil {
+			t.Fatal(err)
+		}
 		for {
 			event, available, err := peer.Read()
 			if err != nil {

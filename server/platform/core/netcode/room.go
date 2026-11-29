@@ -155,6 +155,7 @@ type Room struct {
 	checkpointRequests chan chan checkpointResponse
 	checkpointRuleset  string
 	checkpointInitial  [sha256.Size]byte
+	restoredCheckpoint [sha256.Size]byte
 	signals            *signalQueue
 	actions            map[uint32]registeredAction
 	plugins            roomPlugins
@@ -238,7 +239,8 @@ func newRoom(name string, options RoomOptions) (*Room, error) {
 	var checkpoint *roomCheckpoint
 	var initialHash [sha256.Size]byte
 	if options.Recovery != nil {
-		if options.Ruleset == "" || len(options.Plugins) != 0 || len(options.StateSchemas) != 0 || len(options.SignalNames) != 0 {
+		if options.Ruleset == "" || len(options.Plugins) != 0 || len(options.StateSchemas) != 0 || len(options.SignalNames) != 0 ||
+			options.Recovery.Publish != nil && len(options.Recovery.Checkpoint) == 0 {
 			return nil, ErrRoomRecoveryUnsupported
 		}
 		initialHash = sha256.Sum256(options.Initial)
@@ -301,6 +303,7 @@ func newRoom(name string, options RoomOptions) (*Room, error) {
 				return nil, plugins.shutdown(world, 0, err)
 			}
 			base = &checkpoint.Simulation
+			room.restoredCheckpoint = sha256.Sum256(options.Recovery.Checkpoint)
 		}
 	}
 	room.journal, err = newJournalWriter(name, epoch, options, initial, base)
