@@ -48,6 +48,7 @@ type expedition struct {
 	players                   []netcode.ActorID
 	plannedSeats              []netcode.ActorID
 	profiles                  []nativePlayerProfile
+	chargedBow                []bool
 	revisions                 []uint32
 	fighters                  []fighterView
 	applied                   []uint32
@@ -85,7 +86,11 @@ func (lib *Library) NewExpeditionLayout(layout *exploration.Layout) (netcode.Wor
 	config := netcode.DefaultRoomConfig()
 	config.MaxPlayers = layout.Capacity
 	config.MaxActors = max(config.MaxActors, layout.Capacity+layout.MinimumGuardSlots())
-	config.MaxEventsPerTick = max(config.MaxEventsPerTick, ExpeditionEventBudget(config.MaxPlayers, config.MaxActors, len(layout.Guards)))
+	budget, err := ExpeditionEventBudget(config.MaxPlayers, config.MaxActors, layout)
+	if err != nil {
+		return nil, err
+	}
+	config.MaxEventsPerTick = max(config.MaxEventsPerTick, budget)
 	if err := e.ConfigureRoom(config); err != nil {
 		return nil, err
 	}
@@ -96,7 +101,11 @@ func (e *expedition) ConfigureRoom(config netcode.RoomConfig) error {
 	if err := config.Validate(); err != nil {
 		return err
 	}
-	return e.configureRuntime(config.MaxPlayers, config.MaxActors-config.MaxPlayers, config.MaxEventsPerTick, config.TicksPerSecond)
+	budget, err := ExpeditionEventBudget(config.MaxPlayers, config.MaxActors, e.layout)
+	if err != nil {
+		return err
+	}
+	return e.configureRuntime(config.MaxPlayers, config.MaxActors-config.MaxPlayers, max(config.MaxEventsPerTick, budget), config.TicksPerSecond)
 }
 
 func (e *expedition) configureRuntime(seats, npcCapacity, eventCapacity int, rate uint32) error {
@@ -125,6 +134,7 @@ func (e *expedition) configureRuntime(seats, npcCapacity, eventCapacity int, rat
 	e.players = make([]netcode.ActorID, seats)
 	e.plannedSeats = make([]netcode.ActorID, seats)
 	e.profiles = make([]nativePlayerProfile, seats)
+	e.chargedBow = make([]bool, seats)
 	e.revisions = make([]uint32, seats)
 	e.fighters = make([]fighterView, seats)
 	e.applied = make([]uint32, seats)
@@ -134,7 +144,7 @@ func (e *expedition) configureRuntime(seats, npcCapacity, eventCapacity int, rat
 	e.events = make([]arenaEvent, eventCapacity)
 	e.last = expeditionFrame{}
 	e.residency = expeditionResidency{}
-	e.projectiles = expeditionProjectiles{cooldowns: make([]expeditionBowCooldown, seats)}
+	e.projectiles = newExpeditionProjectiles(seats, e.layout.ProjectileSkills())
 	e.worldObjects = expeditionWorldObjects{}
 	e.hits = make(map[netcode.ActorID]map[netcode.ActorID]struct{})
 	e.criticalGuards = make(map[uint32]struct{}, len(e.layout.CriticalEncounters))
@@ -196,25 +206,27 @@ func (e *expedition) changeSeat(change netcode.SeatChange) error {
 		}
 		e.players[seat] = 0
 		e.profiles[seat] = nativePlayerProfile{}
-		e.projectiles.cooldowns[seat] = expeditionBowCooldown{}
+		e.chargedBow[seat] = false
+		e.projectiles.clearSeat(seat)
 		for _, hits := range e.hits {
 			delete(hits, change.Actor)
 		}
 		return nil
 	}
-	profile, transfer, err := decodePlayerProfile(change.Initial)
+	profile, admission, err := decodePlayerProfile(change.Initial)
 	if err != nil {
 		return err
 	}
 	if err := e.spawn(seat, profile); err != nil {
 		return err
 	}
-	if transfer != nil {
-		if err := e.restoreSeatTransfer(seat, change.Actor, *transfer); err != nil {
+	if admission.Passage != nil {
+		if err := e.restoreSeatTransfer(seat, change.Actor, *admission.Passage); err != nil {
 			return err
 		}
 	}
 	e.players[seat], e.profiles[seat] = change.Actor, profile
+	e.chargedBow[seat] = admission.ChargedBow
 	e.fighters[seat] = fighterView{}
 	return nil
 }
@@ -398,12 +410,19 @@ func (e *expedition) frameActors() []netcode.ActorState {
 	actors := make([]netcode.ActorState, 0, len(e.players)+int(e.last.npcCount))
 	for seat, id := range e.players {
 		if id != 0 {
-			actors = append(actors, fighterState(id, e.fighters[seat], e.revisions[seat], 0, e.tick))
+			view := &combat.View{ChargedBow: e.chargedBow[seat]}
+			if charge := e.projectiles.charges[seat]; charge.owner == id {
+				view.ChargedReleaseTick = uint64(charge.releaseTick)
+			}
+			if cooldown := e.projectiles.chargedCooldowns[seat]; cooldown.owner == id {
+				view.ChargedReadyTick = uint64(cooldown.until)
+			}
+			actors = append(actors, fighterState(id, e.fighters[seat], e.revisions[seat], 0, e.tick, view))
 		}
 	}
 	for _, npc := range e.npcs[:e.last.npcCount] {
 		guard := e.actorID(npc.code)
-		actors = append(actors, fighterState(guard, npc.fighter, e.guardInstances[guard].Revision, 0, e.tick))
+		actors = append(actors, fighterState(guard, npc.fighter, e.guardInstances[guard].Revision, 0, e.tick, &combat.View{}))
 	}
 	return actors
 }

@@ -122,6 +122,7 @@ type CollisionCatalog struct {
 	portalCells     map[netcode.ChunkID][]int
 	worldObjects    map[string]WorldObject
 	worldObjectIDs  map[string]string
+	regionFootprint netcode.RegionUpdateCost
 	objectCells     map[netcode.ChunkID][]WorldObject
 	collectionNodes map[string]CollectionNode
 	collectionCells map[netcode.ChunkID][]CollectionNode

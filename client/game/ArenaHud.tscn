@@ -359,6 +359,15 @@ focus_mode = 0
 tooltip_text = "按 E 朝鼠标方向射击。点击则瞄准最近的守卫。"
 text = "长弓  [E]"
 
+[node name="ChargedBow" type="Button" parent="ArenaHud/Actions/Buttons"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+size_flags_horizontal = 3
+focus_mode = 0
+tooltip_text = "按 T 朝鼠标方向蓄力，完成后自动发射。点击则瞄准最近的守卫。"
+text = "蓄力箭  [T]"
+
 [node name="Interact" type="Button" parent="ArenaHud/Actions/Buttons"]
 unique_name_in_owner = true
 visible = false

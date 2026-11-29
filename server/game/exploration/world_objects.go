@@ -95,10 +95,7 @@ func (c *CollisionCatalog) indexWorldObjects(objects []WorldObject) error {
 		cell := c.grid.ChunkAt(0, object.Position.X, object.Position.Z)
 		c.objectCells[cell] = append(c.objectCells[cell], object)
 	}
-	const projectileRecordBytes = netcode.MaxRecordData + 32 + 48 + 16
-	if budget.Records > c.grid.RecordLimit()-MaxRoomProjectiles || budget.Bytes > c.grid.ByteLimit()-MaxRoomProjectiles*projectileRecordBytes {
-		return fmt.Errorf("regional graph and portal footprint needs %d records and %d bytes, excluding live projectiles", budget.Records, budget.Bytes)
-	}
+	c.regionFootprint = budget
 	return nil
 }
 

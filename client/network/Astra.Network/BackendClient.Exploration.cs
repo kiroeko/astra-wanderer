@@ -7,7 +7,8 @@ public sealed record BackendPortal(string Key, string Name, Position Position, i
 public sealed record BackendWorldObject(string Key, string Name, Position Position, int Radius, bool Active);
 public sealed record BackendWorldObjectReceipt(string Id, string WorldId, string MapKey, string ObjectKey, bool Active, ulong Revision);
 public sealed record BackendMap(string Key, string Name, BackendMapRect Bounds, Position Camp, bool Indoor,
-    int CellSize, string Revision, BackendItem? PreviewGuardDrop = null, bool PuzzleDoors = false);
+    int CellSize, string Revision, BackendItem? PreviewGuardDrop = null, bool PuzzleDoors = false,
+    BackendRangedSkills? RangedSkills = null);
 public readonly record struct BackendMapCell(int X, int Z);
 public sealed record BackendMapBlocker(uint Id, BackendMapRect Bounds, string? Mechanism = null);
 internal sealed record BackendCollisionPage(string Map, string Revision, int X, int Z, int Offset, int NextOffset,

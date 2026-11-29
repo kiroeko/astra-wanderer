@@ -209,7 +209,7 @@ const seamPursuitMap = `{
 }`
 
 const seamPursuitTemplates = `[
-  {"key": "seam-alpha", "name": "First explorer",
+  {"key": "seam-alpha", "name": "First explorer", "charged_bow": true,
    "initial": {"level": 1, "positions": {"expedition": {"x": 7400, "z": 0}},
                "attributes": {"max_health": 5000, "move_units_per_tick": 22, "attack_damage": 6, "attack_range": 1800}}},
   {"key": "seam-bravo", "name": "Second explorer",

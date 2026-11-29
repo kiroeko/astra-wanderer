@@ -53,9 +53,10 @@ type Settings struct {
 }
 
 type CharacterTemplate struct {
-	Key     string          `json:"key"`
-	Name    string          `json:"name"`
-	Initial json.RawMessage `json:"initial"`
+	Key        string          `json:"key"`
+	Name       string          `json:"name"`
+	Initial    json.RawMessage `json:"initial"`
+	ChargedBow bool            `json:"charged_bow,omitempty"`
 }
 
 func (g Settings) victory() backend.Payout {
@@ -65,29 +66,37 @@ func (g Settings) victory() backend.Payout {
 	return backend.Payout{Gold: 25, Item: backend.ItemStack{Key: "arena-medal", Quantity: 1}}
 }
 
-func (g Settings) templates() ([]backend.CharacterTemplate, error) {
+func (g Settings) templates() ([]backend.CharacterTemplate, map[string]bool, error) {
 	input := g.CharacterTemplates
 	if input == nil {
-		input = []CharacterTemplate{{Key: "vanguard", Name: "海军先锋", Initial: json.RawMessage(
-			`{"level":1,"attributes":{"max_health":200,"move_units_per_tick":80,"attack_damage":10,"attack_range":1000}}`)}}
+		input = []CharacterTemplate{
+			{Key: "vanguard", Name: "海军先锋", Initial: json.RawMessage(
+				`{"level":1,"attributes":{"max_health":200,"move_units_per_tick":80,"attack_damage":10,"attack_range":1000}}`)},
+			{Key: "farshot", Name: "远射手", ChargedBow: true, Initial: json.RawMessage(
+				`{"level":1,"attributes":{"max_health":200,"move_units_per_tick":80,"attack_damage":10,"attack_range":1000}}`)},
+		}
 	}
 	if len(input) == 0 {
-		return nil, errors.New("gameplay.character_templates must offer at least one template")
+		return nil, nil, errors.New("gameplay.character_templates must offer at least one template")
 	}
 	seen := make(map[string]bool, len(input))
 	templates := make([]backend.CharacterTemplate, 0, len(input))
+	chargedBow := make(map[string]bool)
 	for i, spec := range input {
 		t := backend.CharacterTemplate{Key: spec.Key, Name: spec.Name, Initial: spec.Initial}
 		if err := game.ValidateTemplate(t); err != nil {
-			return nil, fmt.Errorf("gameplay.character_templates[%d]: %w", i, err)
+			return nil, nil, fmt.Errorf("gameplay.character_templates[%d]: %w", i, err)
 		}
 		if seen[t.Key] {
-			return nil, fmt.Errorf("gameplay.character_templates[%d]: duplicate key", i)
+			return nil, nil, fmt.Errorf("gameplay.character_templates[%d]: duplicate key", i)
 		}
 		seen[t.Key] = true
 		templates = append(templates, t)
+		if spec.ChargedBow {
+			chargedBow[t.Key] = true
+		}
 	}
-	return templates, nil
+	return templates, chargedBow, nil
 }
 
 func (g Settings) selectModes(all map[string]netcode.RoomConfig, layouts []exploration.Layout) (map[string]netcode.RoomConfig, error) {
@@ -126,7 +135,7 @@ func (g Settings) roomConfigs(layouts []exploration.Layout, defaults RoomSetting
 	waitStages map[string][]backend.MatchWaitStage) (map[string]netcode.RoomConfig, error) {
 	type bounds struct {
 		defaultPlayers, maxPlayers, npcReserve int
-		guards                                 int
+		layout                                 *exploration.Layout
 	}
 	modes := map[string]bounds{
 		"arena":   {defaultPlayers: native.ArenaPlayerCapacity, maxPlayers: native.ArenaPlayerCapacity, npcReserve: 1},
@@ -136,7 +145,7 @@ func (g Settings) roomConfigs(layouts []exploration.Layout, defaults RoomSetting
 		if _, exists := modes[layout.Key]; exists {
 			return nil, fmt.Errorf("duplicate or reserved mode %q", layout.Key)
 		}
-		modes[layout.Key] = bounds{layout.Capacity, netcode.MaxRoomPlayers, layout.MinimumGuardSlots(), len(layout.Guards)}
+		modes[layout.Key] = bounds{layout.Capacity, netcode.MaxRoomPlayers, layout.MinimumGuardSlots(), &layout}
 	}
 	for key := range overrides {
 		if _, ok := modes[key]; !ok {
@@ -186,8 +195,12 @@ func (g Settings) roomConfigs(layouts []exploration.Layout, defaults RoomSetting
 		if cfg.MaxActors < cfg.MaxPlayers+limit.npcReserve {
 			return nil, fmt.Errorf("modes.%s.max_actors must cover %d player seats and %d NPC slots", key, cfg.MaxPlayers, limit.npcReserve)
 		}
-		if limit.guards != 0 && cfg.MaxEventsPerTick > 0 {
-			cfg.MaxEventsPerTick = max(cfg.MaxEventsPerTick, native.ExpeditionEventBudget(cfg.MaxPlayers, cfg.MaxActors, limit.guards))
+		if limit.layout != nil && cfg.MaxEventsPerTick > 0 {
+			budget, err := native.ExpeditionEventBudget(cfg.MaxPlayers, cfg.MaxActors, limit.layout)
+			if err != nil {
+				return nil, fmt.Errorf("mode %s: %w", key, err)
+			}
+			cfg.MaxEventsPerTick = max(cfg.MaxEventsPerTick, budget)
 		}
 		room := netcode.RoomConfig(cfg)
 		if err := room.Validate(); err != nil {

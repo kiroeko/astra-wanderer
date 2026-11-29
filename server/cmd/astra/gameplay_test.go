@@ -34,7 +34,7 @@ func TestGameplayRuleSelectionAndFullCharacterSave(t *testing.T) {
 	if len(templates) != 1 || templates[0].Key != "pilot" || string(templates[0].Initial) != initial {
 		t.Fatalf("template or its extra designer fields changed: %+v", templates)
 	}
-	admit, _ := game.PositionProgress("arena")
+	admit, _ := game.PositionProgress("arena", nil)
 	data, err := admit(backend.Character{Save: backend.CharacterSave{FormatVersion: 1, Data: templates[0].Initial}})
 	var profile combat.PlayerProfile
 	if err != nil || json.Unmarshal(data, &profile) != nil || profile.Attributes.MaxHealth == nil || *profile.Attributes.MaxHealth != 427 {
@@ -90,13 +90,15 @@ func TestShippedGameplayRulesMatchDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	templates, base := c.catalog.Templates, defaults.catalog.Templates
-	if len(templates) != 1 || templates[0].Name != base[0].Name || templates[0].Key != base[0].Key ||
-		*c.catalog.ArenaVictory != *defaults.catalog.ArenaVictory {
+	if len(templates) != len(base) || *c.catalog.ArenaVictory != *defaults.catalog.ArenaVictory {
 		t.Fatal("shipped gameplay differs from built-in defaults", err)
 	}
-	var configured, embedded map[string]any
-	if json.Unmarshal(templates[0].Initial, &configured) != nil || json.Unmarshal(base[0].Initial, &embedded) != nil ||
-		!reflect.DeepEqual(configured, embedded) {
-		t.Fatal("example template differs from embedded default")
+	for i, template := range templates {
+		var configured, embedded map[string]any
+		if template.Key != base[i].Key || template.Name != base[i].Name ||
+			json.Unmarshal(template.Initial, &configured) != nil || json.Unmarshal(base[i].Initial, &embedded) != nil ||
+			!reflect.DeepEqual(configured, embedded) {
+			t.Errorf("example template %q differs from embedded default", template.Key)
+		}
 	}
 }

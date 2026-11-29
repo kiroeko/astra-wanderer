@@ -19,9 +19,6 @@ import (
 //go:embed layouts.json
 var defaultLayouts []byte
 
-// MaxRoomProjectiles bounds the live regional records needed by flight state.
-const MaxRoomProjectiles = 8
-
 type Point = combat.SpawnPosition
 
 type Rect struct {
@@ -72,6 +69,7 @@ type Layout struct {
 	RecordGrid                  *netcode.RecordGrid   `json:"record_grid,omitempty"`
 	CollisionIdleGrace          *uint32               `json:"collision_idle_grace_ticks,omitempty"`
 	Drop                        *Drop                 `json:"drop,omitempty"`
+	RangedSkills                *RangedSkills         `json:"ranged_skills,omitempty"`
 	CollisionLayers             []CollisionLayer      `json:"collision_layers,omitempty"`
 	CollisionTransitions        []CollisionTransition `json:"collision_transitions,omitempty"`
 	portalIndex                 map[string]int
@@ -88,6 +86,7 @@ type MapView struct {
 	CellSize         int32             `json:"cell_size"`
 	PuzzleDoors      bool              `json:"puzzle_doors,omitempty"`
 	PreviewGuardDrop *GuardDropPreview `json:"preview_guard_drop,omitempty"`
+	RangedSkills     RangedSkills      `json:"ranged_skills"`
 }
 
 type GuardDropPreview struct {
@@ -119,7 +118,8 @@ func (m *Layout) View() (MapView, error) {
 		return MapView{}, err
 	}
 	view := MapView{Key: m.Key, Revision: catalog.groundRevision, Name: m.Name, Bounds: m.Bounds,
-		Camp: m.Camp, Indoor: m.Parent != "", CellSize: m.InterestGrid().CellSize, PuzzleDoors: catalog.HasPuzzleDoors()}
+		Camp: m.Camp, Indoor: m.Parent != "", CellSize: m.InterestGrid().CellSize, PuzzleDoors: catalog.HasPuzzleDoors(),
+		RangedSkills: m.ProjectileSkills()}
 	if m.Drop != nil {
 		view.PreviewGuardDrop = &GuardDropPreview{Key: m.Drop.Item, Quantity: m.Drop.Quantity}
 	}
@@ -188,8 +188,17 @@ func portalRecord(ordinal int, p Portal) (netcode.RegionChange, error) {
 }
 
 func (m Layout) RoomInitial() ([]byte, error) {
+	catalog, err := m.CollisionCatalog()
+	if err != nil {
+		return nil, err
+	}
+	if err := catalog.CheckProjectileCapacity(m.ProjectileSkills(), m.Capacity); err != nil {
+		return nil, fmt.Errorf("exploration map %q: %w", m.Key, err)
+	}
 	grid := m.InterestGrid()
 	m.RecordGrid = &grid
+	skills := m.ProjectileSkills()
+	m.RangedSkills = &skills
 	data, err := json.Marshal(m)
 	if err == nil && len(data) > netcode.MaxInitialBytes {
 		return nil, fmt.Errorf("exploration map %q exceeds the %d-byte initial data budget", m.Key, netcode.MaxInitialBytes)
@@ -238,9 +247,6 @@ func (m Layout) compileCollision() (*CollisionCatalog, error) {
 	if err := grid.Validate(); err != nil {
 		return nil, fmt.Errorf("exploration layout %q: %w", m.Key, err)
 	}
-	if len(m.Portals)+len(m.WorldObjects)+MaxRoomProjectiles > grid.RecordLimit() {
-		return nil, fmt.Errorf("exploration map %q exceeds the regional record budget", m.Key)
-	}
 	collision, err := newCollisionCatalog(m, grid)
 	if err != nil {
 		return nil, fmt.Errorf("exploration map %q: %w", m.Key, err)
@@ -270,6 +276,9 @@ func (m Layout) compileCollision() (*CollisionCatalog, error) {
 		return nil, err
 	}
 	if err := collision.indexWorldObjects(m.WorldObjects); err != nil {
+		return nil, fmt.Errorf("exploration map %q: %w", m.Key, err)
+	}
+	if err := collision.CheckProjectileCapacity(m.ProjectileSkills(), m.Capacity); err != nil {
 		return nil, fmt.Errorf("exploration map %q: %w", m.Key, err)
 	}
 	if err := collision.indexCollectionNodes(m.CollectionNodes); err != nil {

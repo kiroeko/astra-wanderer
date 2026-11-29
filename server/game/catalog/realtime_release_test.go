@@ -74,6 +74,28 @@ func TestRealtimeFingerprintCoversTemplateInitialData(t *testing.T) {
 	}
 }
 
+func TestRealtimeFingerprintCoversTemplateChargedBowEntitlement(t *testing.T) {
+	settings := Settings{CharacterTemplates: []CharacterTemplate{{Key: "vanguard", Name: "Vanguard", Initial: json.RawMessage(`{}`)}}}
+	load := func() map[string]string {
+		t.Helper()
+		c, err := Load(settings, "", RoomSettings(netcode.DefaultRoomConfig()), nil, nil, nil, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fingerprints, err := c.RealtimeFingerprints("same-release")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fingerprints
+	}
+	first := load()
+	settings.CharacterTemplates[0].ChargedBow = true
+	next := load()
+	if first["expedition"] == "" || first["expedition"] == next["expedition"] {
+		t.Fatalf("expedition fingerprint ignored a change to charged_bow: %v, %v", first, next)
+	}
+}
+
 func TestRealtimeFingerprintCoversStateGraph(t *testing.T) {
 	graph := func(scalar string) *netcode.StateGraph {
 		t.Helper()

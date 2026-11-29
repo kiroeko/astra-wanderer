@@ -16,16 +16,14 @@ import (
 )
 
 const (
-	ExpeditionBow                  = 8
-	expeditionBowBytes             = roundRevisionBytes + 8 // Revision followed by integer X/Z aim.
-	ExpeditionProjectileEvent      = 40
-	ExpeditionProjectileResult     = 41
-	expeditionProjectileCollection = "expedition-projectiles"
-	expeditionBowSpeed             = 24_000 // World units per second.
-	expeditionBowLifetime          = 6      // Seconds.
-	expeditionBowDamage            = 50
-	expeditionBowHitRadius         = 180
-	expeditionBowAimLimit          = 2_000_000
+	ExpeditionBow              = 8
+	ExpeditionChargedBow       = 9
+	expeditionBowBytes         = roundRevisionBytes + 8 // Revision followed by integer X/Z aim.
+	ExpeditionProjectileEvent  = 40
+	ExpeditionProjectileResult = 41
+	ExpeditionChargeCanceled   = 42
+	expeditionBowHitRadius     = 180
+	expeditionBowAimLimit      = 2_000_000
 )
 
 type expeditionArrow struct {
@@ -35,6 +33,7 @@ type expeditionArrow struct {
 	sequence       uint64
 	anchorTick     netcode.Tick
 	anchorPosition projectile.Point
+	charged        bool
 }
 
 type expeditionBowCooldown struct {
@@ -42,10 +41,38 @@ type expeditionBowCooldown struct {
 	until netcode.Tick
 }
 
+type expeditionCharge struct {
+	owner       netcode.ActorID
+	revision    uint32
+	sequence    uint64
+	releaseTick netcode.Tick
+	velocity    projectile.Point
+}
+
 type expeditionProjectiles struct {
-	flights   []expeditionArrow
-	cooldowns []expeditionBowCooldown
-	nextID    uint64
+	skills           exploration.RangedSkills
+	flights          []expeditionArrow
+	cooldowns        []expeditionBowCooldown
+	chargedCooldowns []expeditionBowCooldown
+	charges          []expeditionCharge
+	nextID           uint64
+}
+
+func newExpeditionProjectiles(seats int, skills exploration.RangedSkills) expeditionProjectiles {
+	return expeditionProjectiles{skills: skills, cooldowns: make([]expeditionBowCooldown, seats),
+		chargedCooldowns: make([]expeditionBowCooldown, seats), charges: make([]expeditionCharge, seats)}
+}
+
+func (p *expeditionProjectiles) clearSeat(seat int) {
+	p.cooldowns[seat], p.chargedCooldowns[seat] = expeditionBowCooldown{}, expeditionBowCooldown{}
+	p.charges[seat] = expeditionCharge{}
+}
+
+func (p *expeditionProjectiles) skill(charged bool) exploration.RangedSkill {
+	if charged {
+		return p.skills.Charged
+	}
+	return p.skills.Ordinary
 }
 
 // step uses positions after the native movement tick. An accepted launch starts
@@ -76,12 +103,13 @@ func (p *expeditionProjectiles) step(e *expedition, input netcode.TickInput, app
 				return nil, nil, false, fmt.Errorf("expedition arrow %d resolved an unknown guard %d", arrow.ID, result.Target)
 			}
 			guard := &targets.guards[index]
-			switch status := e.lib.damageExpeditionNPC(e.handle, bowOwnerCode(arrow.seat), guard.code, expeditionBowDamage); {
+			damage := p.skill(arrow.charged).Damage
+			switch status := e.lib.damageExpeditionNPC(e.handle, bowOwnerCode(arrow.seat), guard.code, damage); {
 			case status < 0:
 				return nil, nil, false, fmt.Errorf("apply expedition arrow %d to guard %d: native status %d", arrow.ID, guard.code, status)
 			case status == 0:
 				damaged = true
-				guard.health = max(0, guard.health-expeditionBowDamage)
+				guard.health = max(0, guard.health-damage)
 			default:
 				result.Stop, result.Target = projectile.Expired, 0
 			}
@@ -103,46 +131,88 @@ func (p *expeditionProjectiles) step(e *expedition, input netcode.TickInput, app
 	}
 	p.flights = remaining
 
-	for index, command := range input.Commands {
-		if command.Kind != ExpeditionBow || len(command.Payload) != expeditionBowBytes || len(p.flights) >= exploration.MaxRoomProjectiles {
+	for seat, charge := range p.charges {
+		if charge.owner == 0 {
 			continue
 		}
-		seat := -1
-		for i, id := range e.players {
-			if id != 0 && id == command.Actor {
-				seat = i
-				break
+		if e.players[seat] != charge.owner || e.revisions[seat] != charge.revision || e.fighters[seat].health <= 0 {
+			p.charges[seat] = expeditionCharge{}
+			if e.players[seat] == charge.owner {
+				events = append(events, charge.canceled())
 			}
+			continue
 		}
-		if seat < 0 || e.fighters[seat].health <= 0 ||
+		if input.Tick >= charge.releaseTick {
+			p.charges[seat] = expeditionCharge{}
+			changes = append(changes, p.launch(e, seat, charge.sequence, input.Tick, charge.velocity, true))
+		}
+	}
+
+	for index, command := range input.Commands {
+		if command.Kind != ExpeditionBow && command.Kind != ExpeditionChargedBow || len(command.Payload) != expeditionBowBytes {
+			continue
+		}
+		seat := slices.Index(e.players, command.Actor)
+		if command.Actor == 0 || seat < 0 || e.fighters[seat].health <= 0 ||
 			binary.LittleEndian.Uint32(command.Payload) != e.revisions[seat] {
 			continue
 		}
+		charged := command.Kind == ExpeditionChargedBow
+		skill := p.skill(charged)
 		cooldown := p.cooldowns[seat]
+		if charged {
+			if !e.chargedBow[seat] || p.charges[seat].owner != 0 {
+				continue
+			}
+			cooldown = p.chargedCooldowns[seat]
+		}
 		if cooldown.owner == command.Actor && input.Tick < cooldown.until {
 			continue
 		}
-		velocity, valid := expeditionBowVelocity(e.rate, command.Payload[roundRevisionBytes:])
+		velocity, valid := expeditionBowVelocity(e.rate, skill.Speed, command.Payload[roundRevisionBytes:])
 		if !valid {
 			continue
 		}
-		p.nextID++
-		fighter := e.fighters[seat]
-		arrow := expeditionArrow{
-			Flight: projectile.Flight{ID: p.nextID, Owner: command.Actor, Position: projectile.Point{X: fighter.x, Z: fighter.z},
-				Velocity: velocity, ExpiresAt: input.Tick + netcode.Tick(e.rate*expeditionBowLifetime)},
-			seat: seat, revision: e.revisions[seat], sequence: command.Sequence, anchorTick: input.Tick,
-			anchorPosition: projectile.Point{X: fighter.x, Z: fighter.z},
+		if charged {
+			p.charges[seat] = expeditionCharge{owner: command.Actor, revision: e.revisions[seat], sequence: command.Sequence,
+				releaseTick: input.Tick + skill.ChargeTicks(e.rate), velocity: velocity}
+		} else {
+			changes = append(changes, p.launch(e, seat, command.Sequence, input.Tick, velocity, false))
 		}
-		p.flights = append(p.flights, arrow)
-		p.cooldowns[seat] = expeditionBowCooldown{owner: command.Actor, until: input.Tick + netcode.Tick(e.rate)}
-		changes = append(changes, arrow.regionRecord())
 		applied[index] = true
 	}
 	return changes, events, damaged, nil
 }
 
-func expeditionBowVelocity(rate uint32, packed []byte) (projectile.Point, bool) {
+func (p *expeditionProjectiles) launch(e *expedition, seat int, sequence uint64, tick netcode.Tick, velocity projectile.Point, charged bool) netcode.RegionChange {
+	p.nextID++
+	fighter := e.fighters[seat]
+	position := projectile.Point{X: fighter.x, Z: fighter.z}
+	skill := p.skill(charged)
+	owner := e.players[seat]
+	arrow := expeditionArrow{
+		Flight: projectile.Flight{ID: p.nextID, Owner: owner, Position: position, Velocity: velocity,
+			ExpiresAt: tick + skill.LifetimeTicks(e.rate)},
+		seat: seat, revision: e.revisions[seat], sequence: sequence,
+		anchorTick: tick, anchorPosition: position, charged: charged,
+	}
+	p.flights = append(p.flights, arrow)
+	cooldown := expeditionBowCooldown{owner: owner, until: tick + skill.CooldownTicks(e.rate)}
+	if charged {
+		p.chargedCooldowns[seat] = cooldown
+	} else {
+		p.cooldowns[seat] = cooldown
+	}
+	return arrow.regionRecord()
+}
+
+func (charge expeditionCharge) canceled() netcode.WorldEvent {
+	command := netcode.Command{Actor: charge.owner, Sequence: charge.sequence}
+	return netcode.WorldEvent{Kind: ExpeditionChargeCanceled, Origin: command.PredictionOrigin(0),
+		Recipients: &netcode.EventRecipients{Only: []netcode.ActorID{charge.owner}}}
+}
+
+func expeditionBowVelocity(rate uint32, speed int32, packed []byte) (projectile.Point, bool) {
 	if rate == 0 || len(packed) != expeditionBowBytes-roundRevisionBytes {
 		return projectile.Point{}, false
 	}
@@ -155,7 +225,7 @@ func expeditionBowVelocity(rate uint32, packed []byte) (projectile.Point, bool) 
 	// Use a fixed-point norm for small integer vectors such as (1,1).
 	const scale = 1 << 10
 	length := int64(projectileIntegerSqrt(uint64(x*x+z*z) * scale * scale))
-	step := int64(expeditionBowSpeed / rate)
+	step := int64(uint32(speed) / rate)
 	return projectile.Point{X: int32(x * step * scale / length), Z: int32(z * step * scale / length)}, true
 }
 
@@ -251,12 +321,12 @@ func bowOwnerCode(seat int) uint32 {
 }
 
 func (arrow expeditionArrow) regionKey() netcode.RoomRecord {
-	return netcode.RoomRecord{Collection: expeditionProjectileCollection, ID: strconv.FormatUint(arrow.ID, 10)}
+	return netcode.RoomRecord{Collection: exploration.ProjectileCollection, ID: strconv.FormatUint(arrow.ID, 10)}
 }
 
 func (arrow expeditionArrow) regionRecord() netcode.RegionChange {
 	key := arrow.regionKey()
-	payload := binary.LittleEndian.AppendUint64(make([]byte, 0, 44), uint64(arrow.anchorTick))
+	payload := binary.LittleEndian.AppendUint64(make([]byte, 0, exploration.ProjectileRecordBytes), uint64(arrow.anchorTick))
 	payload = binary.LittleEndian.AppendUint64(payload, uint64(arrow.ExpiresAt))
 	payload = appendProjectilePoint(payload, arrow.anchorPosition)
 	payload = appendProjectilePoint(payload, arrow.Velocity)

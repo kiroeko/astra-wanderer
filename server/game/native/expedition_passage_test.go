@@ -86,6 +86,83 @@ func TestExpeditionPassageCarriesWoundsAndCooldownsOnDestinationClock(t *testing
 	}
 }
 
+func TestExpeditionPassageKeepsChargedCooldownWithoutTransferringFlight(t *testing.T) {
+	lib := expeditionLibrary(t)
+	source := residencyWorld(t, lib, residencyLayout(0))
+	destination := residencyWorld(t, lib, residencyLayout(0))
+	if err := destination.SetTickRate(30); err != nil {
+		t.Fatal(err)
+	}
+	const sourceActor, targetActor netcode.ActorID = 7, 11
+	sourceInput := netcode.TickInput{
+		Seats:   []netcode.SeatChange{{Actor: sourceActor, Join: true, Initial: []byte(`{"charged_bow":true}`)}},
+		Players: []netcode.PlayerInput{{Actor: sourceActor, Observing: true}},
+	}
+	residencyStep(t, source, sourceInput)
+	sourceInput.Seats = nil
+	sourceInput.Commands = []netcode.Command{{Actor: sourceActor, Kind: ExpeditionChargedBow, Sequence: 1, Payload: passageTestBow(source.revisions[0])}}
+	if !residencyStep(t, source, sourceInput).CommandApplied[0] {
+		t.Fatal("the source actor could not start charging")
+	}
+	charging, err := source.CaptureSeatTransfer(sourceActor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var travel combat.PassageCombat
+	if err := json.Unmarshal(charging, &travel); err != nil || travel.ChargedBowWait != 0 {
+		t.Fatalf("a pending windup started a transferred cooldown: %+v, %v", travel, err)
+	}
+	sourceInput.Commands = nil
+	for range source.TickRate() {
+		residencyStep(t, source, sourceInput)
+	}
+	if len(source.projectiles.flights) != 1 {
+		t.Fatal("the source actor did not release its charge")
+	}
+	data, err := source.CaptureSeatTransfer(sourceActor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &travel); err != nil {
+		t.Fatal(err)
+	}
+	if travel.TickRate != 60 || travel.ChargedBowWait != 480 || travel.BowWait != 0 {
+		t.Fatalf("charged cooldown was not captured independently: %+v", travel)
+	}
+	admission, err := json.Marshal(combat.PlayerProfile{ChargedBow: true, Passage: &travel})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 11 {
+		residencyStep(t, destination, netcode.TickInput{})
+	}
+	destinationInput := netcode.TickInput{
+		Seats:   []netcode.SeatChange{{Actor: targetActor, Join: true, Initial: admission}},
+		Players: []netcode.PlayerInput{{Actor: targetActor, Observing: true}},
+	}
+	arrival := residencyStep(t, destination, destinationInput)
+	view := combat.ReadView(residencyActor(t, arrival, targetActor))
+	if !view.GetChargedBow() || view.GetChargedReadyTick() != 251 || view.GetChargedReleaseTick() != 0 || len(destination.projectiles.flights) != 0 {
+		t.Fatalf("destination did not restore only the charged cooldown: %+v", view)
+	}
+	destinationInput.Seats = nil
+	command := netcode.Command{Actor: targetActor, Kind: ExpeditionChargedBow, Payload: passageTestBow(destination.revisions[0])}
+	for destination.tick < 249 {
+		residencyStep(t, destination, destinationInput)
+	}
+	destinationInput.Commands = []netcode.Command{command}
+	if residencyStep(t, destination, destinationInput).CommandApplied[0] {
+		t.Fatal("the charged cooldown expired one tick early after crossing")
+	}
+	if !residencyStep(t, destination, destinationInput).CommandApplied[0] {
+		t.Fatal("the charged cooldown did not expire on the destination's clock")
+	}
+	residencyStep(t, source, netcode.TickInput{Seats: []netcode.SeatChange{{Actor: sourceActor}}})
+	if len(source.projectiles.flights) != 0 {
+		t.Fatal("the charged flight survived the source actor's departure")
+	}
+}
+
 func passageTestBow(revision uint32) []byte {
 	return appendProjectilePoint(binary.LittleEndian.AppendUint32(nil, revision), projectile.Point{Z: -1})
 }

@@ -1,6 +1,7 @@
 package netcode
 
 import (
+	"errors"
 	"slices"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/wire"
@@ -19,6 +20,18 @@ const (
 	// Keep the same state-lane headroom for high-count, low-payload batches.
 	maxRecordEventPacketBytes = eventEnvelopeBytes + 64*(MaxActionPayload+eventItemOverheadBytes)
 )
+
+// CheckReliableEventBudget validates a world's estimated worst simultaneous
+// event batches using the same accounting as the authoritative tick.
+func CheckReliableEventBudget(immediate, immediatePayload, gated, gatedPayload int) error {
+	if eventEnvelopeBytes+immediate*eventItemOverheadBytes+immediatePayload > MaxPacketBytes {
+		return errors.New("immediate world events exceed packet budget")
+	}
+	if eventEnvelopeBytes+gated*eventItemOverheadBytes+gatedPayload > maxRecordEventPacketBytes {
+		return errors.New("record-dependent world events exceed packet budget")
+	}
+	return nil
+}
 
 type eventAudience struct {
 	grid         *RecordGrid

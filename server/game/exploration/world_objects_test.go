@@ -80,7 +80,7 @@ func TestWorldObjectCatalogKeepsCompactIDsStableAndValidatesExpandedRecords(t *t
 		t.Fatalf("unstable or oversized compact mechanism ID %q", id)
 	}
 	grid := layout.InterestGrid()
-	grid.MaxRecords = MaxRoomProjectiles + 2 // Enough for two old object records, smaller than two expanded graphs.
+	grid.MaxRecords = int32(layout.ProjectileSkills().ProjectileCapacity(layout.Capacity) + 2)
 	layout.RecordGrid = &grid
 	if err := layout.Validate(); err == nil || !strings.Contains(err.Error(), "regional graph and portal footprint") {
 		t.Fatalf("expected compile-time graph footprint error, got %v", err)

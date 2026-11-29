@@ -34,11 +34,16 @@ public static class CombatPreview
     }
 
     public static bool TryBowImpact(Position from, Position to, ReadOnlySpan<ActorState> actors, uint firstGuard,
-        double terrainFraction, out BowImpactPreview impact)
+        double terrainFraction, out BowImpactPreview impact) =>
+        TryBowImpact(from, to, actors, firstGuard, terrainFraction, BackendRangedSkills.Defaults.Ordinary.Damage, out impact);
+
+    public static bool TryBowImpact(Position from, Position to, ReadOnlySpan<ActorState> actors, uint firstGuard,
+        double terrainFraction, int damage, out BowImpactPreview impact)
     {
         const int radius = 180; // The currently authored expedition longbow collider.
-        const int damage = 50;
         impact = default;
+        if (damage <= 0)
+            return false;
         var distance = terrainFraction;
         foreach (var target in actors)
         {

@@ -19,7 +19,7 @@ const (
 	MaxRoomNameBytes         = 64
 	MaxRoomPlayers           = 64
 	MaxRoomActors            = 256
-	MaxRoomEventsPerTick     = 544
+	MaxRoomEventsPerTick     = 2_048
 	MaxSeatDataBytes         = 16 * 1024
 	resumeTokenBytes         = 32
 	MaxInitialBytes          = 16 << 20 // trusted room configuration and authored map data

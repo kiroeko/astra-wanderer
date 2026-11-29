@@ -19,27 +19,29 @@ func CharacterLevel(character backend.Character) int {
 	return min(max(1, stats.Level), 10_000)
 }
 
-func PersonalPositionAdmission(character backend.Character, point *backend.PersonalPosition) ([]byte, error) {
-	var data struct {
-		Attributes combat.FighterAttributes `json:"attributes"`
+func PersonalPositionAdmission(chargedBowTemplates map[string]bool) func(backend.Character, *backend.PersonalPosition) ([]byte, error) {
+	return func(character backend.Character, point *backend.PersonalPosition) ([]byte, error) {
+		var data struct {
+			Attributes combat.FighterAttributes `json:"attributes"`
+		}
+		if err := json.Unmarshal(character.Save.Data, &data); err != nil {
+			return nil, errors.Join(backend.ErrInvalid, err)
+		}
+		profile := combat.PlayerProfile{Attributes: data.Attributes, ChargedBow: chargedBowTemplates[character.Template]}
+		if point != nil {
+			profile.Spawn = &combat.SpawnPosition{X: point.X, Z: point.Z}
+		}
+		if err := profile.Validate(); err != nil {
+			return nil, errors.Join(backend.ErrInvalid, err)
+		}
+		return json.Marshal(profile)
 	}
-	if err := json.Unmarshal(character.Save.Data, &data); err != nil {
-		return nil, errors.Join(backend.ErrInvalid, err)
-	}
-	profile := combat.PlayerProfile{Attributes: data.Attributes}
-	if point != nil {
-		profile.Spawn = &combat.SpawnPosition{X: point.X, Z: point.Z}
-	}
-	if err := profile.Validate(); err != nil {
-		return nil, errors.Join(backend.ErrInvalid, err)
-	}
-	return json.Marshal(profile)
 }
 
 // PositionProgress adapts a persistent character profile to a named map.
 // The arena, for example, restores position and base attributes while the
 // simulation owns current health, timed buffs and attack cooldowns.
-func PositionProgress(mapID string) (func(backend.Character) ([]byte, error), func(backend.Character, netcode.ActorState) (json.RawMessage, error)) {
+func PositionProgress(mapID string, chargedBowTemplates map[string]bool) (func(backend.Character) ([]byte, error), func(backend.Character, netcode.ActorState) (json.RawMessage, error)) {
 	admission := func(character backend.Character) ([]byte, error) {
 		var data struct {
 			Attributes combat.FighterAttributes        `json:"attributes"`
@@ -48,7 +50,7 @@ func PositionProgress(mapID string) (func(backend.Character) ([]byte, error), fu
 		if err := json.Unmarshal(character.Save.Data, &data); err != nil {
 			return nil, errors.Join(backend.ErrInvalid, err)
 		}
-		profile := combat.PlayerProfile{Attributes: data.Attributes}
+		profile := combat.PlayerProfile{Attributes: data.Attributes, ChargedBow: chargedBowTemplates[character.Template]}
 		if point, found := data.Positions[mapID]; found {
 			profile.Spawn = &point
 		}

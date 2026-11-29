@@ -88,6 +88,15 @@
           "level": 1,
           "attributes": { "max_health": 200, "move_units_per_tick": 80, "attack_damage": 10, "attack_range": 1000 }
         }
+      },
+      {
+        "key": "farshot",
+        "name": "远射手",
+        "charged_bow": true,
+        "initial": {
+          "level": 1,
+          "attributes": { "max_health": 200, "move_units_per_tick": 80, "attack_damage": 10, "attack_range": 1000 }
+        }
       }
     ],
     "arena_victory": { "gold": 25, "item": { "key": "arena-medal", "quantity": 1 } },

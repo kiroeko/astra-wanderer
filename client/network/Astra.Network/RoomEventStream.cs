@@ -5,7 +5,7 @@ namespace Astra.Network;
 
 internal sealed class RoomEventStream
 {
-    private const int MaxItems = 544, MaxPayloadBytes = 512;
+    private const int MaxItems = 2_048, MaxPayloadBytes = 512;
     private const int MaxPendingBatches = 256, MaxPendingBytes = 1 << 20;
     private readonly List<WorldNotice> _delivered = [];
     private readonly Queue<(Events Batch, int Bytes)> _pending = [];

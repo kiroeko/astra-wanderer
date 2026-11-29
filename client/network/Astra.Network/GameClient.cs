@@ -85,6 +85,8 @@ public sealed partial class GameClient : IDisposable
     public ulong Epoch => _epoch;
     public ulong LatestTick => _latest?.Tick ?? 0;
     public ulong PredictedTick => _movement.Tick;
+    /// <summary>The simulation tick that a newly queued action will carry.</summary>
+    public ulong NextActionTick => Math.Max(LatestTick, _movement.Tick) + 1;
     public ulong LastMoveAcknowledged { get; private set; }
     public ulong LastInputAcknowledged => _stepInputs.Acknowledged;
     public int InputQueueSize => _stepInputs.Capacity;
@@ -290,7 +292,7 @@ public sealed partial class GameClient : IDisposable
             Epoch = _epoch,
             Sequence = sequence,
             Kind = kind,
-            IssuedTick = Math.Max(LatestTick, _movement.Tick) + 1,
+            IssuedTick = NextActionTick,
             Payload = ByteString.CopyFrom(payload),
             View = _remote.CaptureView(),
         };

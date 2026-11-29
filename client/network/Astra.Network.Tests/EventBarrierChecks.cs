@@ -4,6 +4,8 @@ using Google.Protobuf;
 
 internal static class EventBarrierChecks
 {
+    private const int MaxFrameEvents = 2_048;
+
     internal static void Run()
     {
         CommitBeforeDelivery();
@@ -120,8 +122,8 @@ internal static class EventBarrierChecks
         var stream = new RoomEventStream();
         stream.Reset(7);
         Reject(() => stream.Receive(Batch(8, null), records));
-        Reject(() => stream.Receive(Batch(8, null, Enumerable.Range(0, 545).Select(i => (uint)i).ToArray()), records));
-        Reject(() => stream.Receive(Batch(8, null, 544), records));
+        Reject(() => stream.Receive(Batch(8, null, Enumerable.Range(0, MaxFrameEvents + 1).Select(i => (uint)i).ToArray()), records));
+        Reject(() => stream.Receive(Batch(8, null, MaxFrameEvents), records));
         Reject(() => stream.Receive(Batch(8, null, 2, 2), records));
         Reject(() => stream.Receive(Batch(8, null, 2, 1), records));
         Reject(() => stream.Receive(Batch(1UL << 52, null, 0), records));
@@ -169,17 +171,18 @@ internal static class EventBarrierChecks
         records.BeginBaseline(new Welcome { Baseline = new Snapshot { Tick = 1 } });
         var stream = new RoomEventStream();
         stream.Reset(1);
-        var full = Batch(2, null, Enumerable.Range(0, 544).Select(i => (uint)i).ToArray());
-        Require(stream.Receive(full, records) && stream.Delivered.Length == 544 && stream.Delivered[^1].Index == 543,
+        const int lastIndex = MaxFrameEvents - 1;
+        var full = Batch(2, null, Enumerable.Range(0, MaxFrameEvents).Select(i => (uint)i).ToArray());
+        Require(stream.Receive(full, records) && stream.Delivered.Length == MaxFrameEvents && stream.Delivered[^1].Index == lastIndex,
             "A valid large event batch lost its highest index.");
 
         stream.ClearDelivered();
         Require(stream.Receive(Batch(3, null, 63, 128), records) &&
-            stream.Receive(Batch(3, null, 64, 511), records, unreliable: true) &&
-            stream.Receive(Batch(3, 4, 65, 543), records), "Event projections changed lanes at a high frame index.");
+            stream.Receive(Batch(3, null, 64, 1_024), records, unreliable: true) &&
+            stream.Receive(Batch(3, 4, 65, lastIndex), records), "Event projections changed lanes at a high frame index.");
         Require(records.Apply(Part(4, 0, false, "committed")) is { Tick: 4 }, "The record view did not commit.");
         stream.Release(records);
-        Require(Identities(stream).SequenceEqual([(3UL, 63), (3UL, 128), (3UL, 64), (3UL, 511), (3UL, 65), (3UL, 543)]),
+        Require(Identities(stream).SequenceEqual([(3UL, 63), (3UL, 128), (3UL, 64), (3UL, 1_024), (3UL, 65), (3UL, lastIndex)]),
             "Projected or deferred events lost their original identities.");
     }
 

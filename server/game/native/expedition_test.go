@@ -115,7 +115,11 @@ func TestExpeditionCopiesSynchronizedMeleeBeyondSixtyFourEvents(t *testing.T) {
 	e := residencyWorld(t, expeditionLibrary(t), layout)
 	config := netcode.DefaultRoomConfig()
 	config.MaxPlayers, config.MaxActors = seats, seats+len(layout.Guards)
-	config.MaxEventsPerTick = ExpeditionEventBudget(seats, config.MaxActors, len(layout.Guards))
+	eventBudget, err := ExpeditionEventBudget(seats, config.MaxActors, &layout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config.MaxEventsPerTick = eventBudget
 	if err := e.ConfigureRoom(config); err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +142,7 @@ func TestExpeditionCopiesSynchronizedMeleeBeyondSixtyFourEvents(t *testing.T) {
 		payload = binary.LittleEndian.AppendUint32(payload, uint32(ArenaNPC))
 		input.Commands = append(input.Commands, netcode.Command{Actor: player.Actor, Kind: ArenaMelee, Payload: payload, ViewTick: 1})
 	}
-	frame, err := e.Step(input, history)
+	frame, err = e.Step(input, history)
 	if err != nil || len(frame.CommandApplied) != seats || slices.Contains(frame.CommandApplied, false) {
 		t.Fatalf("synchronized windups were not accepted: %v, %v", frame.CommandApplied, err)
 	}

@@ -12,6 +12,7 @@ public partial class ArenaHud : Control
     internal event Action? AttackRequested;
     internal event Action? BuffRequested;
     internal event Action? BowRequested;
+    internal event Action? ChargedBowRequested;
     internal event Action? RestartRequested;
     internal event Action? InteractionRequested;
     internal event Action<int>? FarmPlotRequested;
@@ -34,6 +35,7 @@ public partial class ArenaHud : Control
     private Button _melee = null!;
     private Button _buff = null!;
     private Button _bow = null!;
+    private Button _chargedBow = null!;
     private Control _actions = null!;
     private Button _interact = null!;
     private Label _progress = null!;
@@ -89,6 +91,7 @@ public partial class ArenaHud : Control
         _melee = GetNode<Button>("%Melee");
         _buff = GetNode<Button>("%Buff");
         _bow = GetNode<Button>("%Bow");
+        _chargedBow = GetNode<Button>("%ChargedBow");
         _actions = GetNode<Control>("ArenaHud/Actions");
         _interact = GetNode<Button>("%Interact");
         _progress = GetNode<Label>("%ExplorationProgress");
@@ -114,6 +117,7 @@ public partial class ArenaHud : Control
         _melee.Pressed += () => AttackRequested?.Invoke();
         _buff.Pressed += () => BuffRequested?.Invoke();
         _bow.Pressed += () => BowRequested?.Invoke();
+        _chargedBow.Pressed += () => ChargedBowRequested?.Invoke();
         _restart.Pressed += () => RestartRequested?.Invoke();
         _interact.Pressed += () => InteractionRequested?.Invoke();
         GetNode<Button>("%FarmLeave").Pressed += () => LeaveRequested?.Invoke();
@@ -165,8 +169,7 @@ public partial class ArenaHud : Control
         _activeRoom = room;
         _expedition = expedition;
         _bow.Visible = expedition;
-        _actions.OffsetLeft = expedition ? -220 : -171;
-        _actions.OffsetRight = expedition ? 220 : 171;
+        SetChargedBow(visible: false, enabled: false, charging: false);
         _target.Visible = !expedition;
         _targetName.Text = expedition ? "林地守卫" : "演武人偶";
         _lastLatency = -1;
@@ -203,6 +206,22 @@ public partial class ArenaHud : Control
     internal void SetMeleeEnabled(bool enabled) => _melee.Disabled = !enabled;
     internal void SetBuffEnabled(bool enabled) => _buff.Disabled = !enabled;
     internal void SetBowEnabled(bool enabled) => _bow.Disabled = !enabled;
+
+    internal void SetChargedBow(bool visible, bool enabled, bool charging)
+    {
+        var width = visible ? 272 : _expedition ? 220 : 171;
+        if (_actions.OffsetRight != width)
+        {
+            _actions.OffsetLeft = -width;
+            _actions.OffsetRight = width;
+        }
+        if (_chargedBow.Visible != visible)
+            _chargedBow.Visible = visible;
+        _chargedBow.Disabled = !enabled;
+        var text = charging ? "蓄力中…" : "蓄力箭  [T]";
+        if (_chargedBow.Text != text)
+            _chargedBow.Text = text;
+    }
 
     internal void SetInteraction(string? label)
     {

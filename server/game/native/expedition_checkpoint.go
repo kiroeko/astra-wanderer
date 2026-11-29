@@ -38,9 +38,10 @@ type expeditionCheckpoint struct {
 }
 
 type expeditionCheckpointSeat struct {
-	Actor    netcode.ActorID
-	Profile  [7]int32
-	Revision uint32
+	Actor      netcode.ActorID
+	Profile    [7]int32
+	Revision   uint32
+	ChargedBow bool `json:",omitempty"`
 }
 
 type expeditionCheckpointHits struct {
@@ -61,9 +62,9 @@ func (e *expedition) SaveReplayState() ([]byte, error) {
 		Residency: e.residency.checkpoint(), Mechanisms: e.worldObjects.checkpoint(), Projectiles: e.projectiles.checkpoint()}
 	for index, id := range e.players {
 		profile := e.profiles[index]
-		saved.Seats[index] = expeditionCheckpointSeat{id,
-			[7]int32{int32(profile.fields), profile.x, profile.z, profile.maxHealth, profile.speed, profile.damage, profile.reach},
-			e.revisions[index]}
+		saved.Seats[index] = expeditionCheckpointSeat{
+			Actor: id, Profile: [7]int32{int32(profile.fields), profile.x, profile.z, profile.maxHealth, profile.speed, profile.damage, profile.reach},
+			Revision: e.revisions[index], ChargedBow: e.chargedBow[index]}
 	}
 	saved.Completed = slices.Sorted(maps.Keys(e.completedGuards))
 	for _, guard := range slices.Sorted(maps.Keys(e.hits)) {
@@ -188,7 +189,7 @@ func (e *expedition) restoreExpeditionActors(saved expeditionCheckpoint) error {
 	for index, seat := range saved.Seats {
 		p := seat.Profile
 		if seat.Actor >= ArenaNPC || seat.Actor != 0 && players[seat.Actor] || p[0] < 0 || p[0] > 31 ||
-			seat.Actor == 0 && p != [7]int32{} {
+			seat.Actor == 0 && (p != [7]int32{} || seat.ChargedBow) {
 			return errors.New("invalid seat in expedition checkpoint")
 		}
 		var profile combat.PlayerProfile
@@ -204,6 +205,7 @@ func (e *expedition) restoreExpeditionActors(saved expeditionCheckpoint) error {
 		players[seat.Actor] = seat.Actor != 0
 		e.players[index], e.revisions[index] = seat.Actor, seat.Revision
 		e.profiles[index] = nativePlayerProfile{uint32(p[0]), p[1], p[2], p[3], p[4], p[5], p[6]}
+		e.chargedBow[index] = seat.ChargedBow
 	}
 	if saved.Loaded {
 		e.completedGuards = make(map[uint32]bool, len(saved.Completed))

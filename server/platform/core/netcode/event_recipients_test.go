@@ -221,7 +221,7 @@ func TestTargetedEventProjectionKeepsIndicesAcrossMaskWords(t *testing.T) {
 
 	world.events = make([]WorldEvent, config.MaxEventsPerTick)
 	for i := range world.events {
-		world.events[i] = WorldEvent{Kind: 1, Recipients: &EventRecipients{Only: []ActorID{}}}
+		world.events[i] = WorldEvent{Kind: 1, Unreliable: true, Recipients: &EventRecipients{Only: []ActorID{}}}
 	}
 	last := len(world.events) - 1
 	world.events[63] = WorldEvent{Kind: 2}

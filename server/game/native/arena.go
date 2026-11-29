@@ -59,15 +59,15 @@ type nativePlayerProfile struct {
 
 const nativeProfilePosition = 1
 
-func decodePlayerProfile(data []byte) (nativePlayerProfile, *combat.PassageCombat, error) {
+func decodePlayerProfile(data []byte) (nativePlayerProfile, combat.PlayerProfile, error) {
 	var profile combat.PlayerProfile
 	if len(data) != 0 {
 		if err := json.Unmarshal(data, &profile); err != nil {
-			return nativePlayerProfile{}, nil, err
+			return nativePlayerProfile{}, combat.PlayerProfile{}, err
 		}
 	}
 	if err := profile.Validate(); err != nil {
-		return nativePlayerProfile{}, nil, err
+		return nativePlayerProfile{}, combat.PlayerProfile{}, err
 	}
 	raw := nativePlayerProfile{}
 	if profile.Spawn != nil {
@@ -85,7 +85,7 @@ func decodePlayerProfile(data []byte) (nativePlayerProfile, *combat.PassageComba
 			*field.destination = *field.value
 		}
 	}
-	return raw, profile.Passage, nil
+	return raw, profile, nil
 }
 
 type arena struct {
@@ -325,11 +325,11 @@ func (a *arena) updateSeat(change netcode.SeatChange, tick netcode.Tick) error {
 		return errors.New("Arena seat unavailable")
 	}
 	if change.Join {
-		profile, transfer, err := decodePlayerProfile(change.Initial)
+		profile, admission, err := decodePlayerProfile(change.Initial)
 		if err != nil {
 			return fmt.Errorf("decode arena player profile: %w", err)
 		}
-		if transfer != nil {
+		if admission.Passage != nil {
 			return errors.New("arena admission cannot carry expedition combat state")
 		}
 		if a.lib.spawnArenaPlayer(a.handle, seat, &profile) < 0 {
@@ -373,10 +373,10 @@ func (a *arena) frame(raw arenaFrame, applied []bool) (netcode.Frame, error) {
 }
 
 func (a *arena) actor(id netcode.ActorID, f fighterView) netcode.ActorState {
-	return fighterState(id, f, a.revision, a.origin, a.tick)
+	return fighterState(id, f, a.revision, a.origin, a.tick, &combat.View{})
 }
 
-func fighterState(id netcode.ActorID, f fighterView, revision uint32, origin, roomTick netcode.Tick) netcode.ActorState {
+func fighterState(id netcode.ActorID, f fighterView, revision uint32, origin, roomTick netcode.Tick, view *combat.View) netcode.ActorState {
 	impact, ready := f.impactTick, f.readyTick
 	if impact != 0 {
 		impact += origin
@@ -390,7 +390,8 @@ func fighterState(id netcode.ActorID, f fighterView, revision uint32, origin, ro
 	if f.attackBuffTicksLeft != 0 {
 		actor.Statuses = []netcode.ActorStatus{{ID: ArenaAttackBuffStatus, ExpiresAtTick: roomTick + netcode.Tick(f.attackBuffTicksLeft)}}
 	}
-	return combat.WithView(actor, &combat.View{Health: f.health, MaxHealth: f.maxHealth, HitRadius: 200,
-		AttackImpactTick: uint64(impact), AttackReadyTick: uint64(ready), AttackDamage: f.attackDamage,
-		AttackRange: uint32(f.attackRange), AttackWindupTicks: f.attackWindupTicks})
+	view.Health, view.MaxHealth, view.HitRadius = f.health, f.maxHealth, 200
+	view.AttackImpactTick, view.AttackReadyTick = uint64(impact), uint64(ready)
+	view.AttackDamage, view.AttackRange, view.AttackWindupTicks = f.attackDamage, uint32(f.attackRange), f.attackWindupTicks
+	return combat.WithView(actor, view)
 }

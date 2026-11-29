@@ -26,6 +26,9 @@ func (e *expedition) CaptureSeatTransfer(actor netcode.ActorID) ([]byte, error) 
 	if cooldown := e.projectiles.cooldowns[seat]; cooldown.owner == actor && cooldown.until > e.tick {
 		state.BowWait = uint32(cooldown.until - e.tick)
 	}
+	if cooldown := e.projectiles.chargedCooldowns[seat]; cooldown.owner == actor && cooldown.until > e.tick {
+		state.ChargedBowWait = uint32(cooldown.until - e.tick)
+	}
 	return json.Marshal(state)
 }
 
@@ -38,6 +41,9 @@ func (e *expedition) restoreSeatTransfer(seat int, actor netcode.ActorID, state 
 		// Admission precedes the first world step in the destination. Both the
 		// native melee timer and the Go bow timer start before that same step.
 		e.projectiles.cooldowns[seat] = expeditionBowCooldown{owner: actor, until: e.tick - 1 + bow}
+	}
+	if bow := passageTicks(state.ChargedBowWait, state.TickRate, e.rate); bow > 0 {
+		e.projectiles.chargedCooldowns[seat] = expeditionBowCooldown{owner: actor, until: e.tick - 1 + bow}
 	}
 	return nil
 }

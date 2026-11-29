@@ -9,16 +9,19 @@ type PlayerProfile struct {
 	Spawn      *SpawnPosition    `json:"spawn,omitempty"`
 	Attributes FighterAttributes `json:"attributes,omitzero"`
 	Passage    *PassageCombat    `json:"passage,omitempty"`
+	// ChargedBow comes from the admitted character's authored template.
+	ChargedBow bool `json:"charged_bow,omitempty"`
 }
 
 // PassageCombat is generated solely by the expedition authority at a source
 // departure. It is transient admission data, not a character save or client
 // request field. Cooldown durations use the source clock until arrival.
 type PassageCombat struct {
-	Health    int32  `json:"health"`
-	TickRate  uint32 `json:"tick_rate"`
-	MeleeWait uint32 `json:"melee_wait,omitempty"`
-	BowWait   uint32 `json:"bow_wait,omitempty"`
+	Health         int32  `json:"health"`
+	TickRate       uint32 `json:"tick_rate"`
+	MeleeWait      uint32 `json:"melee_wait,omitempty"`
+	BowWait        uint32 `json:"bow_wait,omitempty"`
+	ChargedBowWait uint32 `json:"charged_bow_wait,omitempty"`
 }
 
 func (p PassageCombat) Validate() error {

@@ -22,13 +22,18 @@ import (
 func TestExpeditionLongbowThroughColdCorridorOverUDP(t *testing.T) {
 	lib := expeditionLibrary(t)
 	sockets := testSockets(t)
-	for _, wall := range []bool{false, true} {
-		name := "open corridor"
-		if wall {
-			name = "thin wall in the unwatched tile"
-		}
-		t.Run(name, func(t *testing.T) {
-			checkExpeditionArrowCorridor(t, lib, sockets, wall)
+	for _, probe := range []struct {
+		name string
+		kind uint32
+		wall bool
+		stop projectile.StopReason
+	}{
+		{"ordinary arrow expires before the far seat", ExpeditionBow, false, projectile.Expired},
+		{"charged arrow reaches the far seat", ExpeditionChargedBow, false, projectile.Hit},
+		{"thin wall blocks the charged arrow in a cold tile", ExpeditionChargedBow, true, projectile.Blocked},
+	} {
+		t.Run(probe.name, func(t *testing.T) {
+			checkExpeditionArrowCorridor(t, lib, sockets, probe.kind, probe.wall, probe.stop)
 		})
 	}
 }
@@ -46,12 +51,13 @@ type arrowObserver struct {
 	privateTick     uint64
 }
 
-func checkExpeditionArrowCorridor(t *testing.T, lib *Library, sockets *gns.Library, wall bool) {
+func checkExpeditionArrowCorridor(t *testing.T, lib *Library, sockets *gns.Library, kind uint32, wall bool, stop projectile.StopReason) {
+	t.Helper()
 	const (
 		shooterX   = 200
-		observerX  = 18000
+		observerX  = 20000
 		coldGuardX = 10000
-		targetX    = 20000
+		targetX    = 22000
 		blockingX  = 9801
 	)
 	camp := exploration.Point{X: shooterX}
@@ -84,8 +90,9 @@ func checkExpeditionArrowCorridor(t *testing.T, lib *Library, sockets *gns.Libra
 	}
 	defer server.Close()
 	payouts := make(chan exploration.GuardRewards, 1)
+	roomConfig := netcode.DefaultRoomConfig()
 	room, err := server.AddRoom("arrow-probe", netcode.RoomOptions{
-		Initial: initial, Config: netcode.DefaultRoomConfig(), NewWorld: lib.NewExpedition, Actions: ExpeditionActions(),
+		Initial: initial, Config: roomConfig, NewWorld: lib.NewExpedition, Actions: ExpeditionActions(),
 		CommitEvents: func(_ context.Context, batch netcode.RoomEvents) error {
 			payout, err := exploration.ResolveGuardRewards(batch, ArenaDefeatedEvent, *layout.Drop, layout.Key)
 			if err == nil && len(payout.Drops) != 0 {
@@ -106,7 +113,7 @@ func checkExpeditionArrowCorridor(t *testing.T, lib *Library, sockets *gns.Libra
 	done := make(chan error, 1)
 	go func() { done <- server.Run(ctx) }()
 	grants, err := room.ReserveSeats(ctx, []netcode.Admission{
-		{Principal: "arrow-shooter", ActorData: []byte(fmt.Sprintf(`{"spawn":{"x":%d,"z":0}}`, shooterX))},
+		{Principal: "arrow-shooter", ActorData: []byte(fmt.Sprintf(`{"spawn":{"x":%d,"z":0},"charged_bow":true}`, shooterX))},
 		{Principal: "arrow-observer", ActorData: []byte(fmt.Sprintf(`{"spawn":{"x":%d,"z":0}}`, observerX))},
 	}, 4*time.Second)
 	if err != nil {
@@ -185,38 +192,60 @@ func checkExpeditionArrowCorridor(t *testing.T, lib *Library, sockets *gns.Libra
 		t.Fatalf("corridor positions must not depend on native join order: shooter=%v watcher=%v", shooter, watcher)
 	}
 	before := observer.health(t, targetID)
-	packed := binary.LittleEndian.AppendUint32(nil, shooter.MotionRevision)
-	packed = appendProjectilePoint(packed, projectile.Point{X: 1})
+	forged := expeditionArrowPayload(watcher.MotionRevision, projectile.Point{X: -1})
+	sendUDP(t, observer.endpoint, observer.connection, &wire.Packet{Body: &wire.Packet_Action{Action: &wire.Action{
+		Epoch: room.Epoch(), Sequence: 1, Kind: ExpeditionChargedBow, IssuedTick: observer.snapshot.Tick, Payload: forged,
+	}}})
+	wait("rejection of the observer's ungranted charged shot", func() bool { return observer.receipt != nil })
+	if observer.receipt.GetSequence() != 1 || observer.receipt.GetCode() != wire.ResultCode_RESULT_CODE_REJECTED {
+		t.Fatalf("an ungranted player queued a charged shot: %v", observer.receipt)
+	}
+	packed := expeditionArrowPayload(shooter.MotionRevision, projectile.Point{X: 1})
 	sendUDP(t, source.endpoint, source.connection, &wire.Packet{Body: &wire.Packet_Action{Action: &wire.Action{
-		Epoch: room.Epoch(), Sequence: 1, Kind: ExpeditionBow, IssuedTick: source.snapshot.Tick, Payload: packed,
+		Epoch: room.Epoch(), Sequence: 1, Kind: kind, IssuedTick: source.snapshot.Tick, Payload: packed,
 	}}})
 	wait("accepted launch and the source's own initial anchor", func() bool {
 		return source.receipt != nil && len(source.anchors) != 0
 	})
-	if !wall {
+	if source.receipt.GetSequence() != 1 || source.receipt.GetCode() != wire.ResultCode_RESULT_CODE_APPLIED {
+		t.Fatalf("the shot was not accepted: %v", source.receipt)
+	}
+	var windupTicks uint64
+	lifeTicks := uint64(roomConfig.TicksPerSecond / 2)
+	if kind == ExpeditionChargedBow {
+		windupTicks = uint64(roomConfig.TicksPerSecond)
+		lifeTicks = 6 * uint64(roomConfig.TicksPerSecond)
+	}
+	launch := source.anchors[0].GetData()
+	if len(launch) != 44 || binary.LittleEndian.Uint64(launch) != source.receipt.Tick+windupTicks ||
+		binary.LittleEndian.Uint64(launch[8:]) != source.receipt.Tick+windupTicks+lifeTicks ||
+		binary.LittleEndian.Uint32(launch[32:]) != shooter.Id || binary.LittleEndian.Uint64(launch[36:]) != 1 {
+		t.Fatalf("launch time, lifetime or command identity differs from receipt %v: %x", source.receipt, launch)
+	}
+	if stop == projectile.Hit {
 		wait("receiver gets a current anchor inside its own AOI", func() bool { return len(observer.anchors) != 0 })
 	}
 	wait("the shooter's private terminal result", func() bool {
 		return len(source.privateOutcomes) != 0
 	})
-	if source.receipt.GetSequence() != 1 || source.receipt.GetCode() != wire.ResultCode_RESULT_CODE_APPLIED {
-		t.Fatalf("the longbow launch was not accepted: %v", source.receipt)
-	}
 	terminal := source.privateOutcomes[0].Payload
-	if len(terminal) != 13 || binary.LittleEndian.Uint64(terminal) != 1 {
-		t.Fatalf("invalid private arrow result: %x", terminal)
+	if len(terminal) != 13 || binary.LittleEndian.Uint64(terminal) != 1 || projectile.StopReason(terminal[12]) != stop {
+		t.Fatalf("invalid private arrow result: %x, want stop %v", terminal, stop)
 	}
-	if wall {
-		wait("observer snapshots after the cold wall blocked the shot", func() bool {
-			return observer.snapshot.Tick >= source.privateTick+3
+	if stop == projectile.Expired && source.privateTick != binary.LittleEndian.Uint64(launch[8:]) {
+		t.Fatalf("ordinary arrow expired at tick %d, announced boundary was %d", source.privateTick, binary.LittleEndian.Uint64(launch[8:]))
+	}
+	if stop != projectile.Hit {
+		wait("observer snapshots after the shot stopped and a false charge could have launched", func() bool {
+			return observer.snapshot.Tick >= max(source.privateTick, observer.receipt.Tick+uint64(roomConfig.TicksPerSecond))+3
 		})
-		if projectile.StopReason(terminal[12]) != projectile.Blocked || binary.LittleEndian.Uint32(terminal[8:]) != 0 ||
+		if binary.LittleEndian.Uint32(terminal[8:]) != 0 ||
 			len(observer.anchors) != 0 || len(observer.effects) != 0 || observer.health(t, targetID) != before {
-			t.Fatalf("thin wall leaked an arrow or damage past its cold cell: terminal=%x anchors=%d effects=%d", terminal, len(observer.anchors), len(observer.effects))
+			t.Fatalf("a stopped arrow affected the far seat: terminal=%x anchors=%d effects=%d", terminal, len(observer.anchors), len(observer.effects))
 		}
 		select {
 		case payout := <-payouts:
-			t.Fatalf("a blocked arrow generated rewards: %+v", payout)
+			t.Fatalf("a shot that missed generated rewards: %+v", payout)
 		default:
 		}
 	} else {
@@ -229,9 +258,9 @@ func checkExpeditionArrowCorridor(t *testing.T, lib *Library, sockets *gns.Libra
 			t.Fatalf("unexpected arrow record or impact shape: anchor=%x effects=%v", first, observer.effects)
 		}
 		anchorX := int32(binary.LittleEndian.Uint32(first[16:]))
-		if projectile.StopReason(terminal[12]) != projectile.Hit || binary.LittleEndian.Uint32(terminal[8:]) != targetID ||
+		if binary.LittleEndian.Uint32(terminal[8:]) != targetID ||
 			binary.LittleEndian.Uint32(first[32:]) != shooter.Id || binary.LittleEndian.Uint64(first[36:]) != 1 ||
-			anchorX < 12000 || anchorX >= targetX || projectile.StopReason(effect[24]) != projectile.Hit ||
+			anchorX < 16000 || anchorX >= targetX || projectile.StopReason(effect[24]) != projectile.Hit ||
 			int32(binary.LittleEndian.Uint32(effect[16:])) != targetX-expeditionBowHitRadius {
 			t.Fatalf("the far observer replayed a hidden launch or diverged from the hit: result=%x anchor x=%d effect=%x", terminal, anchorX, effect)
 		}
@@ -289,12 +318,12 @@ func (visitor *arrowObserver) accept(t *testing.T, packet *wire.Packet) {
 		visitor.snapshot = snapshot
 	}
 	for _, record := range packet.GetRecords().GetUpserts() {
-		if record.GetKey().GetCollection() == expeditionProjectileCollection {
+		if record.GetKey().GetCollection() == exploration.ProjectileCollection {
 			visitor.anchors = append(visitor.anchors, record)
 		}
 	}
 	for _, record := range packet.GetRecords().GetRemoved() {
-		if record.Collection == expeditionProjectileCollection {
+		if record.Collection == exploration.ProjectileCollection {
 			visitor.removed = true
 		}
 	}

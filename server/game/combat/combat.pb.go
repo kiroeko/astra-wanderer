@@ -31,8 +31,13 @@ type View struct {
 	AttackDamage      int32                  `protobuf:"zigzag32,6,opt,name=attack_damage,json=attackDamage,proto3" json:"attack_damage,omitempty"`
 	AttackRange       uint32                 `protobuf:"varint,7,opt,name=attack_range,json=attackRange,proto3" json:"attack_range,omitempty"`
 	AttackWindupTicks uint32                 `protobuf:"varint,8,opt,name=attack_windup_ticks,json=attackWindupTicks,proto3" json:"attack_windup_ticks,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// The character's template grants the long-range charged shot.
+	ChargedBow bool `protobuf:"varint,9,opt,name=charged_bow,json=chargedBow,proto3" json:"charged_bow,omitempty"`
+	// Room ticks for the active windup and when the skill becomes available.
+	ChargedReleaseTick uint64 `protobuf:"varint,10,opt,name=charged_release_tick,json=chargedReleaseTick,proto3" json:"charged_release_tick,omitempty"`
+	ChargedReadyTick   uint64 `protobuf:"varint,11,opt,name=charged_ready_tick,json=chargedReadyTick,proto3" json:"charged_ready_tick,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *View) Reset() {
@@ -121,11 +126,32 @@ func (x *View) GetAttackWindupTicks() uint32 {
 	return 0
 }
 
+func (x *View) GetChargedBow() bool {
+	if x != nil {
+		return x.ChargedBow
+	}
+	return false
+}
+
+func (x *View) GetChargedReleaseTick() uint64 {
+	if x != nil {
+		return x.ChargedReleaseTick
+	}
+	return 0
+}
+
+func (x *View) GetChargedReadyTick() uint64 {
+	if x != nil {
+		return x.ChargedReadyTick
+	}
+	return 0
+}
+
 var File_astra_game_v1_combat_proto protoreflect.FileDescriptor
 
 const file_astra_game_v1_combat_proto_rawDesc = "" +
 	"\n" +
-	"\x1aastra/game/v1/combat.proto\x12\rastra.game.v1\"\xae\x02\n" +
+	"\x1aastra/game/v1/combat.proto\x12\rastra.game.v1\"\xaf\x03\n" +
 	"\x04View\x12\x16\n" +
 	"\x06health\x18\x01 \x01(\x11R\x06health\x12\x1d\n" +
 	"\n" +
@@ -136,7 +162,12 @@ const file_astra_game_v1_combat_proto_rawDesc = "" +
 	"\x11attack_ready_tick\x18\x05 \x01(\x04R\x0fattackReadyTick\x12#\n" +
 	"\rattack_damage\x18\x06 \x01(\x11R\fattackDamage\x12!\n" +
 	"\fattack_range\x18\a \x01(\rR\vattackRange\x12.\n" +
-	"\x13attack_windup_ticks\x18\b \x01(\rR\x11attackWindupTicksBVZ;github.com/kiroeko/astra-wanderer/server/game/combat;combat\xaa\x02\x16Astra.Network.Gameplayb\x06proto3"
+	"\x13attack_windup_ticks\x18\b \x01(\rR\x11attackWindupTicks\x12\x1f\n" +
+	"\vcharged_bow\x18\t \x01(\bR\n" +
+	"chargedBow\x120\n" +
+	"\x14charged_release_tick\x18\n" +
+	" \x01(\x04R\x12chargedReleaseTick\x12,\n" +
+	"\x12charged_ready_tick\x18\v \x01(\x04R\x10chargedReadyTickBVZ;github.com/kiroeko/astra-wanderer/server/game/combat;combat\xaa\x02\x16Astra.Network.Gameplayb\x06proto3"
 
 var (
 	file_astra_game_v1_combat_proto_rawDescOnce sync.Once

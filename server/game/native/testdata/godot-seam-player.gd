@@ -34,6 +34,10 @@ func run():
     if not probe.Watch() or not probe.SeesOnly("west-marker"):
         fail("missing original west AOI or authoritative snapshot")
         return
+    var charged_bow = hud.get_node("%ChargedBow")
+    if not await wait_for(func(): return probe.CanUseChargedBow() == (role == "a") and charged_bow.visible == (role == "a"),
+            "charged shot access matches the character template"):
+        return
     mark("ready-" + role)
     if not await wait_for(func(): return marked("ready-a") and marked("ready-b"), "other player ready"):
         return
@@ -91,8 +95,9 @@ func run():
     mark("looted-" + role)
     if not await wait_for(func(): return marked("looted-a") and marked("looted-b"), "both personal pickups"):
         return
-    if role == "a" and not await predict_arrow(hud.get_node("%Bow")):
-        return
+    if role == "a":
+        if not await predict_arrow(hud.get_node("%Bow")) or not await predict_charged_arrow(charged_bow):
+            return
     # Let the other engine see both markers before either connection closes.
     probe.set_process(false)
     await create_timer(0.15).timeout
@@ -135,6 +140,24 @@ func predict_arrow(bow: Button) -> bool:
         return false
     var matched = await wait_for(func(): return probe.Receipts() == before_receipts + 1 and not probe.HasPredictedArrow() \
         and probe.AuthoritativeArrows() == 1, "the authoritative arrow replaces the local one")
+    probe.SetSendLag(0)
+    return matched
+
+func predict_charged_arrow(bow: Button) -> bool:
+    if not await wait_for(func(): return not bow.disabled and probe.AuthoritativeArrows() == 0, "ready charged bow control"):
+        return false
+    var before_receipts = probe.Receipts()
+    probe.SetSendLag(200)
+    bow.pressed.emit()
+    if not probe.HasPredictedCharge() or probe.HasPredictedArrow() or probe.AuthoritativeArrows() != 0 \
+            or probe.Receipts() != before_receipts:
+        fail("the local draw did not start immediately before the shot was released")
+        return false
+    if not await wait_for(func(): return probe.HasPredictedArrow() and not probe.HasPredictedCharge() \
+            and probe.AuthoritativeArrows() == 0, "local charged release ahead of authority"):
+        return false
+    var matched = await wait_for(func(): return probe.Receipts() == before_receipts + 1 and not probe.HasPredictedArrow() \
+        and probe.AuthoritativeArrows() == 1 and bow.disabled, "the charged arrow reconciles into its cooldown")
     probe.SetSendLag(0)
     return matched
 

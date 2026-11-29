@@ -31,9 +31,10 @@ type releaseMode struct {
 }
 
 type releaseTemplate struct {
-	Key     string
-	Name    string
-	Initial json.RawMessage
+	Key        string
+	Name       string
+	Initial    json.RawMessage
+	ChargedBow bool
 }
 
 // RealtimeFingerprints identifies the effective startup contract of each room
@@ -79,7 +80,8 @@ func (c *Catalog) RealtimeFingerprints(release string) (map[string]string, error
 
 	templates := make([]releaseTemplate, 0, len(c.Templates))
 	for _, template := range c.Templates {
-		templates = append(templates, releaseTemplate{Key: template.Key, Name: template.Name, Initial: template.Initial})
+		templates = append(templates, releaseTemplate{Key: template.Key, Name: template.Name, Initial: template.Initial,
+			ChargedBow: c.chargedBow[template.Key]})
 	}
 	slices.SortFunc(templates, func(a, b releaseTemplate) int { return cmp.Compare(a.Key, b.Key) })
 	fingerprints := make(map[string]string, len(families))

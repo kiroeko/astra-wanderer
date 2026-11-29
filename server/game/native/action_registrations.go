@@ -26,6 +26,7 @@ func ExpeditionActions() []netcode.ActionRegistration {
 		{Kind: ArenaMelee, Name: "melee", PayloadBytes: []int{expeditionMeleeBytes}},
 		{Kind: ArenaAttackBuff, Name: "attack-buff", PayloadBytes: []int{roundRevisionBytes}},
 		{Kind: ArenaRestart, Name: "respawn", PayloadBytes: []int{roundRevisionBytes}},
-		{Kind: ExpeditionBow, Name: "longbow", PayloadBytes: []int{expeditionBowBytes}},
+		{Kind: ExpeditionBow, Name: "ordinary-bow", PayloadBytes: []int{expeditionBowBytes}},
+		{Kind: ExpeditionChargedBow, Name: "charged-bow", PayloadBytes: []int{expeditionBowBytes}},
 	}
 }

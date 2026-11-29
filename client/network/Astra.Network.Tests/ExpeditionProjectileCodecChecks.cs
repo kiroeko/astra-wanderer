@@ -1,5 +1,8 @@
 using System.Buffers.Binary;
+using System.Text.Json;
 using Astra.Network;
+using Google.Protobuf;
+using ResultCode = Astra.Network.Wire.ResultCode;
 
 internal static class ExpeditionProjectileCodecChecks
 {
@@ -26,6 +29,48 @@ internal static class ExpeditionProjectileCodecChecks
         Require(ExplorationProjectiles.TryPreviewBowStep(60, new(-3, 4), out var step) && step == new Position(-240, 320) &&
             ExplorationProjectiles.TryPreviewBowStep(60, new(1, -1), out step) && step == new Position(282, -282) &&
             !ExplorationProjectiles.TryPreviewBowStep(60, default, out _), "Local bow prediction disagreed with integer launch rules.");
+        var skills = JsonSerializer.Deserialize<BackendRangedSkills>("""
+            {"ordinary":{"speed":18000,"lifetime_ms":500,"cooldown_ms":1000,"charge_ms":0,"damage":24},
+             "charged":{"speed":24000,"lifetime_ms":6000,"cooldown_ms":8000,"charge_ms":1000,"damage":55}}
+            """, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower })!;
+        Require(skills.Ordinary.LifetimeTicks(61) == 31 && skills.Charged.LifetimeTicks(61) == 366 &&
+            skills.Charged.ChargeTicks(61) == 61 && skills.Charged.CooldownTicks(61) == 488 && skills.Charged.Damage == 55 &&
+            ExplorationProjectiles.TryPreviewBowStep(skills.Ordinary, 60, new(1, 0), out step) && step == new Position(300, 0),
+            "Configured ranged skill values did not control the local preview at the room's tick rate.");
+
+        var snapshot = new Astra.Network.Wire.Snapshot { Tick = 121 };
+        snapshot.Actors.Add(new Astra.Network.Wire.Actor { Id = 17 });
+        snapshot.Actors.Add(new Astra.Network.Wire.Actor
+        {
+            Id = 18,
+            Data = new Astra.Network.Gameplay.View { ChargedBow = true, ChargedReleaseTick = 150 }.ToByteString(),
+        });
+        snapshot.Actors.Add(new Astra.Network.Wire.Actor
+        {
+            Id = 19,
+            Data = new Astra.Network.Gameplay.View { ChargedBow = true, ChargedReadyTick = 175 }.ToByteString(),
+        });
+        Require(SnapshotFrame.FromWire(snapshot).Actors is
+            [{ CanUseChargedBow: false }, { CanUseChargedBow: true, ChargedReleaseTick: 150, ChargedReadyTick: 0 },
+                { CanUseChargedBow: true, ChargedReleaseTick: 0, ChargedReadyTick: 175 }],
+            "The actor baseline lost template capability, current charge time, or cooldown for a resumed client.");
+
+        var cooldown = new ExpeditionBowCooldown();
+        cooldown.Start(20, issuedTick: 100, cooldownTicks: 3);
+        Require(cooldown.ReadyTick == 103, "The next ordinary shot waited for a network receipt or ignored local cooldown.");
+        cooldown.Start(21, issuedTick: 103, cooldownTicks: 3);
+        cooldown.Start(22, issuedTick: 106, cooldownTicks: 3);
+        cooldown.Resolve(new(21, 105, ResultCode.Rejected), cooldownTicks: 3);
+        Require(cooldown.ReadyTick == 109, "Rejecting one shot canceled the cooldown of a different pending shot.");
+        cooldown.Resolve(new(22, 108, ResultCode.Applied), cooldownTicks: 3);
+        cooldown.Resolve(new(20, 104, ResultCode.Applied), cooldownTicks: 3);
+        Require(cooldown.ReadyTick == 111, "Reordered receipts let a confirmed cooldown move backwards.");
+        cooldown.Start(23, issuedTick: 111, cooldownTicks: 3);
+        cooldown.Resolve(new(23, 115, ResultCode.Expired), cooldownTicks: 3);
+        Require(cooldown.ReadyTick == 111, "An expired shot consumed a cooldown.");
+        cooldown.Start(24, issuedTick: 116, cooldownTicks: 3);
+        cooldown.ClearPending();
+        Require(cooldown.ReadyTick == 111, "A revision change retained a pending cooldown or discarded a confirmed one.");
         var attacker = new ActorState(17, default, 1, 4, 80, 100, 100, 200, 0, 0)
             { AttackDamage = 10, AttackRange = 1_000, AttackWindupTicks = 6 };
         var target = attacker with { Id = 18, Health = 8 };
@@ -39,11 +84,13 @@ internal static class ExpeditionProjectileCodecChecks
             CombatPreview.TerrainFraction(new(0, 20), new(1_000, 20), wall) == 1 &&
             CombatPreview.TerrainFraction(new(1_000, 0), default, wall) == 0.775,
             "A local combat preview crossed the loaded wall or blocked a clear segment.");
-        ActorState[] guards = [target with { Position = new(550, 0), Space = 0, Id = 1u << 31 }];
+        ActorState[] guards = [target with { Health = 50, Position = new(550, 0), Space = 0, Id = 1u << 31 }];
         Require(!CombatPreview.TryBowImpact(default, new(1_000, 0), guards, 1u << 31, 0.2, out _) &&
             CombatPreview.TryBowImpact(default, new(1_000, 0), guards, 1u << 31, 1, out var bowImpact) &&
-            bowImpact.Impact.Fatal && bowImpact.Impact.Damage == 50 && bowImpact.Fraction == 0.37,
-            "An arrow preview crossed terrain or failed to estimate a visible guard's lethal hit.");
+            bowImpact.Impact == new HitPreview(24, false) && bowImpact.Fraction == 0.37 &&
+            CombatPreview.TryBowImpact(default, new(1_000, 0), guards, 1u << 31, 1, skills.Charged.Damage, out bowImpact) &&
+            bowImpact.Impact == new HitPreview(55, true),
+            "An arrow preview crossed terrain or used the wrong skill damage to estimate a lethal hit.");
 
         var path = new byte[25];
         BinaryPrimitives.WriteUInt64LittleEndian(path, 7);
@@ -65,6 +112,13 @@ internal static class ExpeditionProjectileCodecChecks
             outcome == new ExpeditionProjectileResult(7, 1u << 31, ProjectileStop.Hit), "The owner lost its hit result.");
         response[12] = (byte)ProjectileStop.Expired;
         Require(!privateNotice.TryReadProjectileResult(out _), "An expired projectile cannot contain a hit target.");
+        var command = new PredictionOrigin(17, PredictionStream.Action, 13, 0);
+        var canceled = new WorldNotice(123, 0, 42, 17, 0, 0, default) { Origin = command };
+        Require(canceled.TryReadChargeCancellation(out var matched) && matched == command &&
+            !(canceled with { Unreliable = true }).TryReadChargeCancellation(out _) &&
+            !(canceled with { Origin = null }).TryReadChargeCancellation(out _) &&
+            !(canceled with { Payload = new byte[1] }).TryReadChargeCancellation(out _),
+            "A cancellation lost its originating charge or accepted a malformed notice.");
         Console.WriteLine("Expedition projectile anchors and scoped effects passed.");
     }
 

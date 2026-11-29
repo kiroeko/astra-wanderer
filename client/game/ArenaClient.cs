@@ -16,7 +16,11 @@ public partial class ArenaClient : Node2D
     private const string SecondPlaytestTicket = "local-player-2";
     private const int UdpIdentityMismatch = 2002;
 
-    private enum ArenaAction : uint { Melee = 1, AttackBuff = 2, Restart = 3, Bow = ExplorationProjectiles.BowAction }
+    private enum ArenaAction : uint
+    {
+        Melee = 1, AttackBuff = 2, Restart = 3, Bow = ExplorationProjectiles.BowAction,
+        ChargedBow = ExplorationProjectiles.ChargedBowAction,
+    }
     private enum ArenaEvent : uint { Windup = 1, Hit = 2, Miss = 3, Defeated = 4 }
 
     private ArenaHud _hud = null!;
@@ -105,8 +109,7 @@ public partial class ArenaClient : Node2D
         if (_client is not { State: ClientState.Active })
         {
             ResetLocalMelee();
-            ClearBowImpact(cancel: true);
-            _bowDisplay.Clear();
+            ClearBowPresentation();
             return;
         }
 
@@ -126,6 +129,8 @@ public partial class ArenaClient : Node2D
             QueueAction(ArenaAction.AttackBuff);
         if (gameInput && Input.IsActionJustPressed("expedition_bow"))
             QueueExpeditionBow(aimAtMouse: true);
+        if (gameInput && Input.IsActionJustPressed("expedition_charged_bow"))
+            QueueExpeditionBow(aimAtMouse: true, charged: true);
         if (gameInput && Input.IsActionJustPressed("arena_restart"))
             RequestRestart();
         UpdateExplorationInteraction(delta);
@@ -519,7 +524,9 @@ public partial class ArenaClient : Node2D
             _roundSnapshotTick = client.LatestTick;
             _restartPending = false;
             _pending.Clear();
-            _bowPending = 0;
+            _ordinaryBow.ClearPending();
+            _lastChargeSequence = _chargedReadyTick = 0;
+            ClearBowPresentation();
             ResetLocalMelee();
             _hud.ClearFeedback();
             _player.ResetTo(playerPosition);
@@ -687,9 +694,9 @@ public partial class ArenaClient : Node2D
         {
             if (!_pending.Remove(receipt.Sequence, out var action))
                 continue;
-            if (action == ArenaAction.Bow)
+            if (action is ArenaAction.Bow or ArenaAction.ChargedBow)
             {
-                ApplyBowReceipt(receipt, _client);
+                ApplyBowReceipt(receipt, _client, charged: action == ArenaAction.ChargedBow);
                 continue;
             }
             if (action == ArenaAction.Melee && _pendingMelee == receipt.Sequence)
@@ -880,6 +887,7 @@ public partial class ArenaClient : Node2D
         AddKeys("arena_restart", Key.R);
         AddKeys("arena_interact", Key.F);
         AddKeys("expedition_bow", Key.E);
+        AddKeys("expedition_charged_bow", Key.T);
     }
 
     private static void AddKeys(string action, params Key[] keys)

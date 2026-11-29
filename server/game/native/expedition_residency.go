@@ -187,14 +187,17 @@ func (r *expeditionResidency) update(e *expedition, input netcode.TickInput) ([]
 	if err != nil {
 		return nil, err
 	}
-	published := r.publishPortals(e.catalog, visible, len(objects))
+	// Every existing projectile may change its record and each seat can launch
+	// both skills. Portals can finish publishing on a later tick.
+	reserved := len(e.projectiles.flights) + 2*len(e.players)
+	published := r.publishPortals(e.catalog, visible, netcode.MaxRegionChangesPerTick-reserved-len(objects))
 	r.visible = visible
 	r.simulated = active
 	r.status.SimulatedCells, r.status.CollisionTiles, r.status.DormantPositions = len(active), len(r.loaded), len(r.displaced)
 	return append(published, objects...), nil
 }
 
-func (r *expeditionResidency) publishPortals(catalog *exploration.CollisionCatalog, visible map[netcode.ChunkID]struct{}, objectChanges int) []netcode.RegionChange {
+func (r *expeditionResidency) publishPortals(catalog *exploration.CollisionCatalog, visible map[netcode.ChunkID]struct{}, limit int) []netcode.RegionChange {
 	for cell := range r.visible {
 		if _, stays := visible[cell]; !stays {
 			r.pendingPortals[cell] = 0
@@ -205,8 +208,6 @@ func (r *expeditionResidency) publishPortals(catalog *exploration.CollisionCatal
 			r.pendingPortals[cell] = catalog.PortalCount(cell)
 		}
 	}
-	// Leave room for simultaneous projectile expiry and launches.
-	limit := netcode.MaxRegionChangesPerTick - 2*exploration.MaxRoomProjectiles - objectChanges
 	var published []netcode.RegionChange
 	for _, cell := range slices.SortedFunc(maps.Keys(r.pendingPortals), compareExpeditionCells) {
 		if len(published) == limit {

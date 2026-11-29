@@ -24,18 +24,20 @@ namespace Astra.Network.Gameplay {
     static CombatReflection() {
       byte[] descriptorData = global::System.Convert.FromBase64String(
           string.Concat(
-            "Chphc3RyYS9nYW1lL3YxL2NvbWJhdC5wcm90bxINYXN0cmEuZ2FtZS52MSK/",
-            "AQoEVmlldxIOCgZoZWFsdGgYASABKBESEgoKbWF4X2hlYWx0aBgCIAEoERIS",
+            "Chphc3RyYS9nYW1lL3YxL2NvbWJhdC5wcm90bxINYXN0cmEuZ2FtZS52MSKO",
+            "AgoEVmlldxIOCgZoZWFsdGgYASABKBESEgoKbWF4X2hlYWx0aBgCIAEoERIS",
             "CgpoaXRfcmFkaXVzGAMgASgNEhoKEmF0dGFja19pbXBhY3RfdGljaxgEIAEo",
             "BBIZChFhdHRhY2tfcmVhZHlfdGljaxgFIAEoBBIVCg1hdHRhY2tfZGFtYWdl",
             "GAYgASgREhQKDGF0dGFja19yYW5nZRgHIAEoDRIbChNhdHRhY2tfd2luZHVw",
-            "X3RpY2tzGAggASgNQlZaO2dpdGh1Yi5jb20va2lyb2Vrby9hc3RyYS13YW5k",
-            "ZXJlci9zZXJ2ZXIvZ2FtZS9jb21iYXQ7Y29tYmF0qgIWQXN0cmEuTmV0d29y",
-            "ay5HYW1lcGxheWIGcHJvdG8z"));
+            "X3RpY2tzGAggASgNEhMKC2NoYXJnZWRfYm93GAkgASgIEhwKFGNoYXJnZWRf",
+            "cmVsZWFzZV90aWNrGAogASgEEhoKEmNoYXJnZWRfcmVhZHlfdGljaxgLIAEo",
+            "BEJWWjtnaXRodWIuY29tL2tpcm9la28vYXN0cmEtd2FuZGVyZXIvc2VydmVy",
+            "L2dhbWUvY29tYmF0O2NvbWJhdKoCFkFzdHJhLk5ldHdvcmsuR2FtZXBsYXli",
+            "BnByb3RvMw=="));
       descriptor = pbr::FileDescriptor.FromGeneratedCode(descriptorData,
           new pbr::FileDescriptor[] { },
           new pbr::GeneratedClrTypeInfo(null, null, new pbr::GeneratedClrTypeInfo[] {
-            new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Gameplay.View), global::Astra.Network.Gameplay.View.Parser, new[]{ "Health", "MaxHealth", "HitRadius", "AttackImpactTick", "AttackReadyTick", "AttackDamage", "AttackRange", "AttackWindupTicks" }, null, null, null, null)
+            new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Gameplay.View), global::Astra.Network.Gameplay.View.Parser, new[]{ "Health", "MaxHealth", "HitRadius", "AttackImpactTick", "AttackReadyTick", "AttackDamage", "AttackRange", "AttackWindupTicks", "ChargedBow", "ChargedReleaseTick", "ChargedReadyTick" }, null, null, null, null)
           }));
     }
     #endregion
@@ -85,6 +87,9 @@ namespace Astra.Network.Gameplay {
       attackDamage_ = other.attackDamage_;
       attackRange_ = other.attackRange_;
       attackWindupTicks_ = other.attackWindupTicks_;
+      chargedBow_ = other.chargedBow_;
+      chargedReleaseTick_ = other.chargedReleaseTick_;
+      chargedReadyTick_ = other.chargedReadyTick_;
       _unknownFields = pb::UnknownFieldSet.Clone(other._unknownFields);
     }
 
@@ -190,6 +195,48 @@ namespace Astra.Network.Gameplay {
       }
     }
 
+    /// <summary>Field number for the "charged_bow" field.</summary>
+    public const int ChargedBowFieldNumber = 9;
+    private bool chargedBow_;
+    /// <summary>
+    /// The character's template grants the long-range charged shot.
+    /// </summary>
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public bool ChargedBow {
+      get { return chargedBow_; }
+      set {
+        chargedBow_ = value;
+      }
+    }
+
+    /// <summary>Field number for the "charged_release_tick" field.</summary>
+    public const int ChargedReleaseTickFieldNumber = 10;
+    private ulong chargedReleaseTick_;
+    /// <summary>
+    /// Room ticks for the active windup and when the skill becomes available.
+    /// </summary>
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public ulong ChargedReleaseTick {
+      get { return chargedReleaseTick_; }
+      set {
+        chargedReleaseTick_ = value;
+      }
+    }
+
+    /// <summary>Field number for the "charged_ready_tick" field.</summary>
+    public const int ChargedReadyTickFieldNumber = 11;
+    private ulong chargedReadyTick_;
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public ulong ChargedReadyTick {
+      get { return chargedReadyTick_; }
+      set {
+        chargedReadyTick_ = value;
+      }
+    }
+
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public override bool Equals(object other) {
@@ -213,6 +260,9 @@ namespace Astra.Network.Gameplay {
       if (AttackDamage != other.AttackDamage) return false;
       if (AttackRange != other.AttackRange) return false;
       if (AttackWindupTicks != other.AttackWindupTicks) return false;
+      if (ChargedBow != other.ChargedBow) return false;
+      if (ChargedReleaseTick != other.ChargedReleaseTick) return false;
+      if (ChargedReadyTick != other.ChargedReadyTick) return false;
       return Equals(_unknownFields, other._unknownFields);
     }
 
@@ -228,6 +278,9 @@ namespace Astra.Network.Gameplay {
       if (AttackDamage != 0) hash ^= AttackDamage.GetHashCode();
       if (AttackRange != 0) hash ^= AttackRange.GetHashCode();
       if (AttackWindupTicks != 0) hash ^= AttackWindupTicks.GetHashCode();
+      if (ChargedBow != false) hash ^= ChargedBow.GetHashCode();
+      if (ChargedReleaseTick != 0UL) hash ^= ChargedReleaseTick.GetHashCode();
+      if (ChargedReadyTick != 0UL) hash ^= ChargedReadyTick.GetHashCode();
       if (_unknownFields != null) {
         hash ^= _unknownFields.GetHashCode();
       }
@@ -278,6 +331,18 @@ namespace Astra.Network.Gameplay {
         output.WriteRawTag(64);
         output.WriteUInt32(AttackWindupTicks);
       }
+      if (ChargedBow != false) {
+        output.WriteRawTag(72);
+        output.WriteBool(ChargedBow);
+      }
+      if (ChargedReleaseTick != 0UL) {
+        output.WriteRawTag(80);
+        output.WriteUInt64(ChargedReleaseTick);
+      }
+      if (ChargedReadyTick != 0UL) {
+        output.WriteRawTag(88);
+        output.WriteUInt64(ChargedReadyTick);
+      }
       if (_unknownFields != null) {
         _unknownFields.WriteTo(output);
       }
@@ -320,6 +385,18 @@ namespace Astra.Network.Gameplay {
         output.WriteRawTag(64);
         output.WriteUInt32(AttackWindupTicks);
       }
+      if (ChargedBow != false) {
+        output.WriteRawTag(72);
+        output.WriteBool(ChargedBow);
+      }
+      if (ChargedReleaseTick != 0UL) {
+        output.WriteRawTag(80);
+        output.WriteUInt64(ChargedReleaseTick);
+      }
+      if (ChargedReadyTick != 0UL) {
+        output.WriteRawTag(88);
+        output.WriteUInt64(ChargedReadyTick);
+      }
       if (_unknownFields != null) {
         _unknownFields.WriteTo(ref output);
       }
@@ -353,6 +430,15 @@ namespace Astra.Network.Gameplay {
       }
       if (AttackWindupTicks != 0) {
         size += 1 + pb::CodedOutputStream.ComputeUInt32Size(AttackWindupTicks);
+      }
+      if (ChargedBow != false) {
+        size += 1 + 1;
+      }
+      if (ChargedReleaseTick != 0UL) {
+        size += 1 + pb::CodedOutputStream.ComputeUInt64Size(ChargedReleaseTick);
+      }
+      if (ChargedReadyTick != 0UL) {
+        size += 1 + pb::CodedOutputStream.ComputeUInt64Size(ChargedReadyTick);
       }
       if (_unknownFields != null) {
         size += _unknownFields.CalculateSize();
@@ -389,6 +475,15 @@ namespace Astra.Network.Gameplay {
       }
       if (other.AttackWindupTicks != 0) {
         AttackWindupTicks = other.AttackWindupTicks;
+      }
+      if (other.ChargedBow != false) {
+        ChargedBow = other.ChargedBow;
+      }
+      if (other.ChargedReleaseTick != 0UL) {
+        ChargedReleaseTick = other.ChargedReleaseTick;
+      }
+      if (other.ChargedReadyTick != 0UL) {
+        ChargedReadyTick = other.ChargedReadyTick;
       }
       _unknownFields = pb::UnknownFieldSet.MergeFrom(_unknownFields, other._unknownFields);
     }
@@ -441,6 +536,18 @@ namespace Astra.Network.Gameplay {
             AttackWindupTicks = input.ReadUInt32();
             break;
           }
+          case 72: {
+            ChargedBow = input.ReadBool();
+            break;
+          }
+          case 80: {
+            ChargedReleaseTick = input.ReadUInt64();
+            break;
+          }
+          case 88: {
+            ChargedReadyTick = input.ReadUInt64();
+            break;
+          }
         }
       }
     #endif
@@ -490,6 +597,18 @@ namespace Astra.Network.Gameplay {
           }
           case 64: {
             AttackWindupTicks = input.ReadUInt32();
+            break;
+          }
+          case 72: {
+            ChargedBow = input.ReadBool();
+            break;
+          }
+          case 80: {
+            ChargedReleaseTick = input.ReadUInt64();
+            break;
+          }
+          case 88: {
+            ChargedReadyTick = input.ReadUInt64();
             break;
           }
         }
