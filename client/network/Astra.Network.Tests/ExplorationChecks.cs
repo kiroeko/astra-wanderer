@@ -22,7 +22,15 @@ internal static partial class ExplorationChecks
         var grantA = await first.ReserveAsync(forest.Id, a.Id, stop);
         var grantB = await second.ReserveAsync(forest.Id, b.Id, stop);
         var forestMap = grantA.Map ?? throw new InvalidOperationException("The join omitted the configured map.");
-        Require(grantB.Map == forestMap && forestMap.Revision.Length == 64,
+        var forwardedMap = grantB.Map ?? throw new InvalidOperationException("The forwarded join omitted the configured map.");
+        var localSkills = forestMap.RangedSkills;
+        var forwardedSkills = forwardedMap.RangedSkills;
+        var sameSkills = localSkills is null
+            ? forwardedSkills is null
+            : forwardedSkills is not null && localSkills.Count == forwardedSkills.Count &&
+              localSkills.All(pair => forwardedSkills.TryGetValue(pair.Key, out var skill) && skill == pair.Value);
+        Require((forwardedMap with { RangedSkills = null }) == (forestMap with { RangedSkills = null }) &&
+            forestMap.Revision.Length == 64 && sameSkills,
             "The local and forwarded grants did not identify the same map revision.");
         var local = await first.FetchMapCollisionAsync(forestMap, new(-1, -1), stop);
         var forwarded = await second.FetchMapCollisionAsync(forestMap, new(-1, -1), stop);
