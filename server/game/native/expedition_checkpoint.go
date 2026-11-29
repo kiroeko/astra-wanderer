@@ -1,0 +1,221 @@
+//go:build amd64 && (windows || (linux && cgo))
+
+package native
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"slices"
+
+	"github.com/kiroeko/astra-wanderer/server/game/combat"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+)
+
+const (
+	maxExpeditionNativeImage   = 1 << 20
+	nativeCheckpointOverBudget = -2
+)
+
+type expeditionCheckpoint struct {
+	Format      uint32
+	Map         string
+	Rate        uint32
+	Tick        netcode.Tick
+	Seats       []expeditionCheckpointSeat
+	Completed   []uint32                   `json:",omitempty"`
+	Loaded      bool                       `json:",omitempty"`
+	Hits        []expeditionCheckpointHits `json:",omitempty"`
+	Residency   *expeditionResidencyImage  `json:",omitempty"`
+	Mechanisms  *expeditionMechanismImage  `json:",omitempty"`
+	Projectiles expeditionProjectileImage
+}
+
+type expeditionCheckpointSeat struct {
+	Actor    netcode.ActorID
+	Profile  [7]int32
+	Revision uint32
+}
+
+type expeditionCheckpointHits struct {
+	Guard   netcode.ActorID
+	Players []netcode.ActorID
+}
+
+var _ netcode.ReplayCheckpointWorld = (*expedition)(nil)
+
+func (e *expedition) SaveReplayState() ([]byte, error) {
+	saved := expeditionCheckpoint{Format: 1, Map: e.layout.Key, Rate: e.rate, Tick: e.tick,
+		Seats: make([]expeditionCheckpointSeat, len(e.players)), Loaded: e.worldEncounterStateLoaded,
+		Residency: e.residency.checkpoint(), Mechanisms: e.worldObjects.checkpoint(), Projectiles: e.projectiles.checkpoint()}
+	for index, id := range e.players {
+		profile := e.profiles[index]
+		saved.Seats[index] = expeditionCheckpointSeat{id,
+			[7]int32{int32(profile.fields), profile.x, profile.z, profile.maxHealth, profile.speed, profile.damage, profile.reach},
+			e.revisions[index]}
+	}
+	saved.Completed = slices.Sorted(maps.Keys(e.completedGuards))
+	for _, guard := range slices.Sorted(maps.Keys(e.hits)) {
+		saved.Hits = append(saved.Hits, expeditionCheckpointHits{guard, slices.Sorted(maps.Keys(e.hits[guard]))})
+	}
+	metadata, err := json.Marshal(saved)
+	if err != nil {
+		return nil, err
+	}
+	length := e.lib.saveCombat(e.handle, nil)
+	if length == nativeCheckpointOverBudget || length > maxExpeditionNativeImage {
+		return nil, fmt.Errorf("expedition native image: %w", netcode.ErrRoomCheckpointBudget)
+	}
+	if length < 1 {
+		return nil, errors.New("cannot size expedition native checkpoint")
+	}
+	// Store the native image outside JSON. The room already encodes this byte
+	// buffer, so an inner encoding would reduce the space available to history.
+	size := 4 + len(metadata) + int(length) + sha256.Size
+	if size > netcode.MaxRoomCheckpointBytes {
+		return nil, fmt.Errorf("expedition world image: %w", netcode.ErrRoomCheckpointBudget)
+	}
+	data := binary.LittleEndian.AppendUint32(make([]byte, 0, size), uint32(len(metadata)))
+	data = append(data, metadata...)
+	nativeStart := len(data)
+	data = data[:nativeStart+int(length)]
+	written := e.lib.saveCombat(e.handle, data[nativeStart:])
+	if written == nativeCheckpointOverBudget {
+		return nil, fmt.Errorf("expedition native image: %w", netcode.ErrRoomCheckpointBudget)
+	}
+	if written != length {
+		return nil, errors.New("cannot capture expedition native checkpoint")
+	}
+	digest := sha256.Sum256(data)
+	return append(data, digest[:]...), nil
+}
+
+func decodeExpeditionCheckpoint(data []byte) (expeditionCheckpoint, []byte, error) {
+	var saved expeditionCheckpoint
+	if len(data) <= 4+sha256.Size || len(data) > netcode.MaxRoomCheckpointBytes {
+		return saved, nil, errors.New("invalid expedition checkpoint size")
+	}
+	payloadEnd := len(data) - sha256.Size
+	metadataEnd := 4 + int(binary.LittleEndian.Uint32(data))
+	if metadataEnd <= 4 || metadataEnd >= payloadEnd || payloadEnd-metadataEnd > maxExpeditionNativeImage {
+		return saved, nil, errors.New("invalid expedition checkpoint framing")
+	}
+	digest := sha256.Sum256(data[:payloadEnd])
+	if !bytes.Equal(digest[:], data[payloadEnd:]) {
+		return saved, nil, errors.New("expedition checkpoint integrity check failed")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data[4:metadataEnd]))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&saved); err != nil {
+		return saved, nil, fmt.Errorf("decode expedition checkpoint: %w", err)
+	}
+	if decoder.Decode(new(any)) != io.EOF || saved.Format != 1 || saved.Tick >= 1<<52 {
+		return saved, nil, errors.New("invalid expedition checkpoint metadata")
+	}
+	return saved, data[metadataEnd:payloadEnd], nil
+}
+
+func (e *expedition) RestoreReplayState(data []byte) error {
+	saved, native, err := decodeExpeditionCheckpoint(data)
+	if err != nil {
+		return err
+	}
+	if saved.Map != e.layout.Key || saved.Rate != e.rate || len(saved.Seats) != len(e.players) {
+		return errors.New("expedition checkpoint belongs to a different map or runtime")
+	}
+	next := expedition{lib: e.lib, layout: e.layout, catalog: e.catalog}
+	if err := next.configureRuntime(len(e.players), len(e.npcs), len(e.events), e.rate); err != nil {
+		return err
+	}
+	defer next.Close()
+	next.tick, next.worldEncounterStateLoaded = saved.Tick, saved.Loaded
+	if err := next.restoreExpeditionActors(saved); err != nil {
+		return err
+	}
+	if err := next.restoreResidency(saved.Residency); err != nil {
+		return err
+	}
+	if err := next.restoreMechanisms(saved.Mechanisms); err != nil {
+		return err
+	}
+	if err := next.restoreProjectiles(saved.Projectiles); err != nil {
+		return err
+	}
+	if next.lib.restoreCombat(next.handle, native) != 0 {
+		return errors.New("cannot restore expedition native checkpoint")
+	}
+	if next.lib.readExpedition(next.handle, &next.last, next.fighters, next.applied, next.npcs, next.events) != 0 {
+		return errors.New("cannot read the restored expedition native state")
+	}
+	for index, actor := range next.players {
+		if (next.fighters[index].maxHealth > 0) != (actor != 0) {
+			return errors.New("restored native state does not match expedition seats")
+		}
+	}
+	for _, npc := range next.npcs[:next.last.npcCount] {
+		if !next.checkpointGuard(next.actorID(npc.code)) {
+			return errors.New("unknown native guard in expedition checkpoint")
+		}
+	}
+	next.residency.status.ActiveGuards = int(next.last.npcCount)
+	e.Close()
+	*e = next
+	next.handle = 0
+	return nil
+}
+
+func (e *expedition) restoreExpeditionActors(saved expeditionCheckpoint) error {
+	players := make(map[netcode.ActorID]bool, len(saved.Seats))
+	for index, seat := range saved.Seats {
+		p := seat.Profile
+		if seat.Actor >= ArenaNPC || seat.Actor != 0 && players[seat.Actor] || p[0] < 0 || p[0] > 31 ||
+			seat.Actor == 0 && p != [7]int32{} {
+			return errors.New("invalid seat in expedition checkpoint")
+		}
+		var profile combat.PlayerProfile
+		values := []**int32{&profile.Attributes.MaxHealth, &profile.Attributes.MoveSpeed, &profile.Attributes.Damage, &profile.Attributes.Range}
+		for offset, value := range values {
+			if p[0]&(1<<(offset+1)) != 0 {
+				*value = &p[offset+3]
+			}
+		}
+		if err := profile.Validate(); err != nil {
+			return fmt.Errorf("invalid expedition checkpoint seat attributes: %w", err)
+		}
+		players[seat.Actor] = seat.Actor != 0
+		e.players[index], e.revisions[index] = seat.Actor, seat.Revision
+		e.profiles[index] = nativePlayerProfile{uint32(p[0]), p[1], p[2], p[3], p[4], p[5], p[6]}
+	}
+	if saved.Loaded {
+		e.completedGuards = make(map[uint32]bool, len(saved.Completed))
+	}
+	for _, guard := range saved.Completed {
+		if !saved.Loaded || guard == 0 || guard > uint32(len(e.layout.Guards)) || e.completedGuards[guard] {
+			return errors.New("invalid completed guard in expedition checkpoint")
+		}
+		e.completedGuards[guard] = true
+	}
+	for _, item := range saved.Hits {
+		if !e.checkpointGuard(item.Guard) || e.hits[item.Guard] != nil {
+			return errors.New("invalid damage history in expedition checkpoint")
+		}
+		hits := make(map[netcode.ActorID]struct{}, len(item.Players))
+		for _, actor := range item.Players {
+			if _, duplicate := hits[actor]; duplicate || !players[actor] {
+				return errors.New("invalid damage participant in expedition checkpoint")
+			}
+			hits[actor] = struct{}{}
+		}
+		e.hits[item.Guard] = hits
+	}
+	return nil
+}
+
+func (e *expedition) checkpointGuard(id netcode.ActorID) bool {
+	return id >= ArenaNPC && uint32(id-ArenaNPC) < uint32(len(e.layout.Guards))
+}

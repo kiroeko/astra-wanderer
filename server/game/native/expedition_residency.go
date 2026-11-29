@@ -273,6 +273,10 @@ func (r *expeditionResidency) updateCollision(e *expedition, changes []explorati
 	if !baseChanged {
 		return nil
 	}
+	return r.installCollision(e)
+}
+
+func (r *expeditionResidency) installCollision(e *expedition) error {
 	known := make(map[uint32]exploration.Rect)
 	for tile, blocks := range r.loaded {
 		if tile.Layer == 0 {

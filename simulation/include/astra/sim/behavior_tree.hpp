@@ -168,7 +168,7 @@ private:
     void record(TraceEvent event) noexcept;
     void clear_trace() noexcept;
     void write_checkpoint(checkpoint::Writer& writer) const;
-    void read_checkpoint(checkpoint::Reader& reader, Tick now);
+    void read_checkpoint(checkpoint::Reader& reader, Tick now, bool may_be_idle);
 
     std::shared_ptr<const Tree> tree_;
     Blackboard blackboard_;

@@ -425,6 +425,15 @@ func (b *BoundStateGraph) RemoveRegionRecords(dst []RegionChange) []RegionChange
 	return append(dst, update.Changes...)
 }
 
+// AppendRegionSeed copies the root's committed regional view. Values staged
+// for a later tick do not change the seed.
+func (b *BoundStateGraph) AppendRegionSeed(dst []RegionChange) []RegionChange {
+	for _, record := range b.regional {
+		dst = append(dst, RegionChange{Record: record, Space: b.space, X: b.x, Z: b.z})
+	}
+	return dst
+}
+
 // PrepareRegionRemoval stages an entire root departure.
 func (b *BoundStateGraph) PrepareRegionRemoval() RegionUpdate {
 	changes := make([]RegionChange, 0, len(b.regional))

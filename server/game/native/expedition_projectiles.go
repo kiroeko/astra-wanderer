@@ -30,8 +30,10 @@ const (
 
 type expeditionArrow struct {
 	projectile.Flight
-	seat     int
-	revision uint32
+	seat           int
+	revision       uint32
+	anchorTick     netcode.Tick
+	anchorPosition projectile.Point
 }
 
 type expeditionBowCooldown struct {
@@ -84,11 +86,12 @@ func (p *expeditionProjectiles) step(e *expedition, input netcode.TickInput, app
 			}
 		}
 		if result.Stop == projectile.Flying {
-			remaining = append(remaining, arrow)
 			nextCell := grid.ChunkAt(arrow.Space, arrow.Position.X, arrow.Position.Z)
 			if nextCell != previousCell {
-				changes = append(changes, arrow.regionRecord(input.Tick))
+				arrow.anchorTick, arrow.anchorPosition = input.Tick, arrow.Position
+				changes = append(changes, arrow.regionRecord())
 			}
+			remaining = append(remaining, arrow)
 		} else {
 			changes = append(changes, netcode.RegionChange{Record: arrow.regionKey(), Remove: true})
 			events = append(events, arrow.resultEvent(result))
@@ -127,11 +130,12 @@ func (p *expeditionProjectiles) step(e *expedition, input netcode.TickInput, app
 		arrow := expeditionArrow{
 			Flight: projectile.Flight{ID: p.nextID, Owner: command.Actor, Position: projectile.Point{X: fighter.x, Z: fighter.z},
 				Velocity: velocity, ExpiresAt: input.Tick + netcode.Tick(e.rate*expeditionBowLifetime)},
-			seat: seat, revision: e.revisions[seat],
+			seat: seat, revision: e.revisions[seat], anchorTick: input.Tick,
+			anchorPosition: projectile.Point{X: fighter.x, Z: fighter.z},
 		}
 		p.flights = append(p.flights, arrow)
 		p.cooldowns[seat] = expeditionBowCooldown{owner: command.Actor, until: input.Tick + netcode.Tick(e.rate)}
-		changes = append(changes, arrow.regionRecord(input.Tick))
+		changes = append(changes, arrow.regionRecord())
 		applied[index] = true
 	}
 	return changes, events, damaged, nil
@@ -249,13 +253,13 @@ func (arrow expeditionArrow) regionKey() netcode.RoomRecord {
 	return netcode.RoomRecord{Collection: expeditionProjectileCollection, ID: strconv.FormatUint(arrow.ID, 10)}
 }
 
-func (arrow expeditionArrow) regionRecord(tick netcode.Tick) netcode.RegionChange {
+func (arrow expeditionArrow) regionRecord() netcode.RegionChange {
 	key := arrow.regionKey()
-	payload := binary.LittleEndian.AppendUint64(make([]byte, 0, 32), uint64(tick))
+	payload := binary.LittleEndian.AppendUint64(make([]byte, 0, 32), uint64(arrow.anchorTick))
 	payload = binary.LittleEndian.AppendUint64(payload, uint64(arrow.ExpiresAt))
-	payload = appendProjectilePoint(payload, arrow.Position)
+	payload = appendProjectilePoint(payload, arrow.anchorPosition)
 	key.Data = appendProjectilePoint(payload, arrow.Velocity)
-	return netcode.RegionChange{Record: key, X: arrow.Position.X, Z: arrow.Position.Z, Space: arrow.Space}
+	return netcode.RegionChange{Record: key, X: arrow.anchorPosition.X, Z: arrow.anchorPosition.Z, Space: arrow.Space}
 }
 
 func (arrow expeditionArrow) observerEvent(e *expedition, grid netcode.RecordGrid, result projectile.Result) (netcode.WorldEvent, bool) {

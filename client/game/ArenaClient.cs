@@ -36,6 +36,7 @@ public partial class ArenaClient : Node2D
     private bool _preparedUdp;
     private DateTimeOffset _udpExpiresAt;
     private BackendNode? _preparedUdpHost;
+    private string _joinedAuthorityGeneration = "";
     private JoinDetails _lastJoin;
     private string _activeTicket = "";
     private ClientState _previousState;
@@ -338,7 +339,8 @@ public partial class ArenaClient : Node2D
                 _dummy.ResetTo(new Vector2(3 * TilePixels, 0));
                 ResetExpedition();
                 ResetFarm();
-                _client.Connect(join.Address, join.Room, ticketBytes ?? Encoding.UTF8.GetBytes(ticket), authorityGeneration: generation ?? "");
+                _joinedAuthorityGeneration = generation ?? "";
+                _client.Connect(join.Address, join.Room, ticketBytes ?? Encoding.UTF8.GetBytes(ticket), authorityGeneration: _joinedAuthorityGeneration);
                 _lastJoin = join;
                 _activeTicket = ticket;
                 GetWindow().Title = _managedGrant is not null ? "Astra Wanderer · 在线" :
@@ -426,6 +428,9 @@ public partial class ArenaClient : Node2D
                 _hud.ShowConnection($"正在进入 {_lastJoin.Room}…", true, false);
                 break;
             case ClientState.Active:
+                var authority = client.TraceRoom.AuthorityGeneration;
+                var resumedOnNewAuthority = authority.Length != 0 && authority != _joinedAuthorityGeneration;
+                _joinedAuthorityGeneration = authority;
                 _personalWorldReached = _managedGrant is { Room: { Personal: true, WorldId.Length: > 0 }, Map: not null } ? _managedGrant : null;
                 _sessionFinished = false;
                 _restartPending = false;
@@ -442,6 +447,8 @@ public partial class ArenaClient : Node2D
                     _personalWorldArrival = null;
                     _hud.ShowFeedback("已返回原世界。进行中的战斗已重开。");
                 }
+                else if (_personalWorldReached is not null && resumedOnNewAuthority)
+                    _hud.ShowFeedback("已接回原席位，可以继续当前探索。");
                 break;
             case ClientState.Disconnected:
                 if (_traversing)

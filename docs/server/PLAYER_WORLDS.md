@@ -24,9 +24,9 @@ Godot 大厅的「个人世界」可以打开自己的林地世界，也可以�
 
 ## 断线与宿主更替
 
-短时掉线先按模式的重连窗口尝试回原席位。宿主终止或连接持续失效时，Godot 尝试安全重进。客户端提交旧房间 ID 和原角色身份，沿用同一个登录会话。后端等旧权威退出后，在健康宿主上重新打开该 `world_id`，给原来具备访问权且保留恢复资格的角色签发各自的新票。多名队员同时请求时汇合到同一新房。进出子地图的席位、过图收据和恢复记录在同一事务更新。若交接已提交但客户端没收到结果，仍可用最近的源房间定位该次联机。显式离开或被房主撤权后，旧房间 ID 无法再用于恢复。
+短时掉线先按模式的重连窗口尝试回原席位。集群启用 `gameplay.expedition_recovery` 后，个人世界顶层房在宿主失效时先尝试从已完成 tick 的检查点续跑。新宿主用同一 `world_id`、房间 ID、epoch 和席位恢复权威。Godot 通过账号接口查到新宿主，用原凭据重接，收到当前位置、战斗、机关和投射物的可见基线。进度以最近有效的检查点为准。
 
-安全重进统一回到林地营地。已提交的世界改动、关键遭遇与奖励继续生效，未完成战斗从新房初值开始，当前血量、冷却、临时 Buff 和飞行物随旧实例结束。每份个人世界同一时间由一个宿主管理。整个房间族可以换宿主，九宫格仍按现有规则控制区块驻留和同步。[原席重连协议](../network/PROTOCOL.md#自动重连原席位) · [房间录制和恢复](REPLAY.md)
+检查点不可用时，Godot 可安全重进。客户端提交旧房间 ID 和原角色身份，沿用同一个登录会话。后端等旧权威退出后，在健康宿主上重新打开该 `world_id`，给原来具备访问权且保留恢复资格的角色签发各自的新票。多名队员同时请求时汇合到同一新房。安全重进落到林地营地，已提交的机关、关键遭遇与奖励继续生效，进行中的战斗从新房初值开始。顶层原地接管适用于权威检查点能完整验证的房间，子地图和跨房中断沿用过图收据及安全重进。显式离开或被房主撤权后，旧房间无法用来恢复该席位。[原席重连协议](../network/PROTOCOL.md#自动重连原席位) · [房间录制和恢复](REPLAY.md)
 
 ## 客户端接口
 
@@ -50,4 +50,10 @@ python -B -u server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04 --clien
 
 同一场景分别使用默认八席和启动 JSON 配置的十二席。客户端在旧宿主激活信标、击倒关键守卫、留下待领掉落，并打伤一个普通守卫。房满时额外授权访客取票会收到 `room_full`。强停旧进程后，全队回到同一世界的新房，看到已激活信标和满血的普通守卫。验收还会检查关键守卫保持已完成、每席奖励各结算一次、主动离开后旧凭据失效，以及访客自己的世界分支保持独立。[强停及持久化断言](../../server/game/native/personal_world_recovery_windows_test.go) · [客户端操作](../../client/network/Astra.Network.Tests/PersonalWorldRecoveryChecks.cs)
 
-将 `ASTRA_TEST_GODOT_EXE` 设为 Godot .NET 控制台程序的完整路径，再用相同命令运行 `TestPostgresGodotAutomaticallyReentersPersonalWorldAfterHostExit`，可验证试玩大厅、信标交互和强停后自动重进。[Godot 试玩验收脚本](../../server/game/native/testdata/godot-personal-recovery.gd)
+开启顶层续跑的独立用例保留八名玩家的 SDK 席位和原重连凭据。强停源宿主后，八席接入新的签名 GNS 地址。原房间 ID、epoch、角色 ID、离开营地后的玩家位置、已激活信标和未击倒守卫的剩余血量均被核对。队员在新宿主继续战斗，完成普通守卫结算，并检查旧奖励幂等。
+
+```powershell
+python -B -u server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04 --client -- ./game/native '-run=^TestPostgresPersonalExpeditionResumesEightOriginalSeatsAcrossSignedHosts$' -v
+```
+
+将 `ASTRA_TEST_GODOT_EXE` 设为 Godot .NET 控制台程序的完整路径，再用相同命令运行 `TestPostgresGodotAutomaticallyResumesOriginalExpeditionAfterHostExit` 或 `TestPostgresGodotAutomaticallyReentersPersonalWorldAfterHostExit`，分别验证强停后自动接回原席位和自动安全重进。两个用例都通过试玩大厅进入并操作信标。[Godot 试玩验收脚本](../../server/game/native/testdata/godot-personal-recovery.gd)

@@ -1,6 +1,7 @@
 package exploration
 
 import (
+	"errors"
 	"slices"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
@@ -48,6 +49,45 @@ type CollisionDemandSet struct {
 	sources map[CollisionDemandSource][]CollisionTileRequest
 	wanted  map[CollisionTile]CollisionResidency
 	leases  map[CollisionTile]collisionLease
+}
+
+// CollisionDemandLease is the acquired tier and remaining grace of a tile.
+// Requests can be supplied again on the first Sync after restoration.
+type CollisionDemandLease struct {
+	Tile                            CollisionTile
+	Wanted, Current                 CollisionResidency
+	CollisionUntil, SimulationUntil netcode.Tick
+}
+
+func (s *CollisionDemandSet) Leases() []CollisionDemandLease {
+	leases := make([]CollisionDemandLease, 0, len(s.leases))
+	for tile, lease := range s.leases {
+		leases = append(leases, CollisionDemandLease{tile, lease.wanted, lease.current, lease.collisionUntil, lease.simulationUntil})
+	}
+	slices.SortFunc(leases, func(a, b CollisionDemandLease) int { return compareCollisionTiles(a.Tile, b.Tile) })
+	return leases
+}
+
+// RestoreLeases installs a completed tick's collision state. Call Sync next
+// with the complete focus set, which replaces the previous source requests.
+func (s *CollisionDemandSet) RestoreLeases(tick netcode.Tick, leases []CollisionDemandLease) error {
+	next := make(map[CollisionTile]collisionLease, len(leases))
+	for _, saved := range leases {
+		current := saved.Wanted
+		if tick < saved.SimulationUntil {
+			current = ActiveSimulation
+		} else if tick < saved.CollisionUntil {
+			current = max(current, CollisionOnly)
+		}
+		if _, duplicate := next[saved.Tile]; duplicate || saved.Current != current || current < ResultOnly || current > ActiveSimulation ||
+			saved.Wanted > ActiveSimulation || saved.Wanted >= CollisionOnly && saved.CollisionUntil != 0 ||
+			saved.Wanted >= ActiveSimulation && saved.SimulationUntil != 0 {
+			return errors.New("invalid saved collision demand lease")
+		}
+		next[saved.Tile] = collisionLease{saved.Wanted, saved.Current, saved.CollisionUntil, saved.SimulationUntil}
+	}
+	*s = CollisionDemandSet{leases: next, wanted: make(map[CollisionTile]CollisionResidency, len(next))}
+	return nil
 }
 
 func (s *CollisionDemandSet) Replace(source CollisionDemandSource, requests []CollisionTileRequest) {

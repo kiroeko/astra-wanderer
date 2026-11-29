@@ -6,10 +6,10 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
-// ReleaseReconnectHold records established in-memory revocation under the
-// exact live room authority and fences earlier snapshots in the same write.
-// It is safe when the durable seat is already gone.
-func (r Seats) ReleaseReconnectHold(ctx context.Context, authority HostAuthority, room, character string, firstValidTick uint64) error {
+// ReleaseAtCheckpointBoundary records an in-memory departure under the exact
+// live room authority and fences earlier snapshots in the same write. It is
+// safe when the durable seat is already gone.
+func (r Seats) ReleaseAtCheckpointBoundary(ctx context.Context, authority HostAuthority, room, character string, firstValidTick uint64) error {
 	var active bool
 	err := r.db.QueryRowContext(ctx, `WITH live_host AS MATERIALIZED (
 		SELECT id FROM room_hosts WHERE id = $2 AND incarnation = $3 AND lease_until > clock_timestamp() FOR SHARE

@@ -69,6 +69,7 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 	if _, enabled := configs[farm.Mode]; enabled {
 		c.modes = append(c.modes, game.FarmMode())
 	}
+	expeditionRecoveryEnabled := false
 	for i := range layouts {
 		layout := &layouts[i]
 		cfg, enabled := configs[layout.Key]
@@ -91,6 +92,13 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 			PersonalWorld: true, PersonalAdmission: game.PersonalPositionAdmission,
 			Options: netcode.RoomOptions{Initial: initial, Ruleset: native.ExpeditionRuleset, Actions: native.ExpeditionActions(),
 				StateGraphs: []*netcode.StateGraph{exploration.WorldObjectsGraphSchema}}})
+		if settings.ExpeditionRecovery && layout.Parent == "" {
+			c.modes[len(c.modes)-1].Options.Recovery = &netcode.RoomRecovery{}
+			expeditionRecoveryEnabled = true
+		}
+	}
+	if settings.ExpeditionRecovery && !expeditionRecoveryEnabled {
+		return nil, errors.New("gameplay.expedition_recovery requires an enabled top-level expedition map")
 	}
 	preferFilled := make(map[string]bool, len(settings.PreferFilledRooms))
 	for _, key := range settings.PreferFilledRooms {

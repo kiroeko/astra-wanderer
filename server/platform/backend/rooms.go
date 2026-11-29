@@ -152,7 +152,7 @@ func NewRooms(network *netcode.Server, node roomdirectory.Node, modes []Mode) (*
 			len(mode.PublicMap) > 0 && !json.Valid(mode.PublicMap) {
 			return nil, ErrInvalid
 		}
-		if mode.PersonalWorld && (mode.Persistent || mode.PersonalAdmission == nil || mode.Options.Recovery != nil) {
+		if mode.PersonalWorld && (mode.Persistent || mode.PersonalAdmission == nil || mode.Options.Recovery != nil && mode.Parent != "") {
 			return nil, ErrInvalid
 		}
 		if !validLabelKeys(mode.Labels) || !validLabelKeys(mode.NumericProperties) {
@@ -310,6 +310,9 @@ func (r *Rooms) createRoom(ctx context.Context, owner string, request roomdirect
 		return roomdirectory.RoomView{}, netcode.ErrRoomBusy
 	}
 	options := r.roomOptions(mode)
+	if parent != "" || mode.PersonalWorld && !request.Personal {
+		options.Recovery = nil
+	}
 	var saved WorldSnapshot
 	var err error
 	roomID := rand.Text()
@@ -334,13 +337,9 @@ func (r *Rooms) createRoom(ctx context.Context, owner string, request roomdirect
 		if err != nil {
 			return roomdirectory.RoomView{}, err
 		}
-		if mode.PreparePersonalRoom != nil {
-			options, err = mode.PreparePersonalRoom(ctx, PersonalRoom{
-				Store: r.store, WorldID: saved.ID, RoomID: roomID, Mode: mode.Key, rooms: r,
-			}, options)
-			if err != nil {
-				return roomdirectory.RoomView{}, err
-			}
+		options, err = r.preparePersonalWorldOptions(ctx, mode, options, saved.ID, roomID)
+		if err != nil {
+			return roomdirectory.RoomView{}, err
 		}
 	}
 	room, err := r.network.AddRoom(roomID, options)
@@ -409,6 +408,19 @@ func (r *Rooms) roomOptions(mode Mode) netcode.RoomOptions {
 
 func (r *Rooms) activeWorld(ctx context.Context, owner string, request roomdirectory.CreateRoom) (roomdirectory.RoomView, error) {
 	prior, err := r.directory.projection().ActiveWorld(ctx, owner, request.Mode)
+	if errors.Is(err, roomdirectory.ErrNotFound) && request.Personal {
+		var recovering bool
+		lookup := r.store.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM hosted_rooms r JOIN room_hosts h ON h.id = r.host_id
+			WHERE r.owner_id = $1 AND r.mode_key = $2 AND r.parent_room_id IS NULL AND r.world_id IS NOT NULL
+			AND (NOT r.recovery_ready OR h.lease_until <= clock_timestamp()) AND `+roomdirectory.RoomRetainsCheckpoint+`)`,
+			owner, request.Mode).Scan(&recovering)
+		if lookup != nil {
+			return roomdirectory.RoomView{}, lookup
+		}
+		if recovering {
+			return roomdirectory.RoomView{}, errPersonalWorldRecovering
+		}
+	}
 	if err != nil {
 		return roomdirectory.RoomView{}, directoryError(err)
 	}
@@ -745,7 +757,7 @@ func (r *Rooms) reservationGrants(roomID string, mode Mode, characters []Charact
 		id := characters[index].ID
 		grants[index] = admission.Grant{
 			Room: view, Character: id, Ticket: base64.RawURLEncoding.EncodeToString(seat.Ticket[:]), ExpiresAt: seat.ExpiresAt,
-			Map: slices.Clone(mode.PublicMap), AuthorityGeneration: r.recoveryGeneration(mode),
+			Map: slices.Clone(mode.PublicMap), AuthorityGeneration: r.recoveryGeneration(view),
 		}
 	}
 	return grants
@@ -807,17 +819,16 @@ func (r *Rooms) releaseSeat(ctx context.Context, roomID, character string) error
 	}
 	if r.directory != nil {
 		if placed.passage != nil && !placed.passage.committed {
-			if err := r.directory.seats().Release(ctx, r.directory.incarnation, placed.passage.intent.Source, character); err != nil {
+			intent := placed.passage.intent
+			if err := r.directory.releaseSeat(ctx, intent.Source, character, intent.SourceCheckpointTick); err != nil {
 				return err
 			}
 		}
-		var err error
-		if placed.reconnectReleaseTick != 0 {
-			err = r.directory.seats().ReleaseReconnectHold(ctx, r.directory.seatAuthority(), roomID, character, uint64(placed.reconnectReleaseTick))
-		} else {
-			err = r.directory.seats().Release(ctx, r.directory.incarnation, roomID, character)
+		firstValidTick := uint64(placed.reconnectReleaseTick)
+		if firstValidTick == 0 {
+			firstValidTick = nextSeatCheckpointTick(placed.room)
 		}
-		if err != nil {
+		if err := r.directory.releaseSeat(ctx, roomID, character, firstValidTick); err != nil {
 			return err
 		}
 	}

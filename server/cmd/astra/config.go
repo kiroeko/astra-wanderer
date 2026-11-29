@@ -199,6 +199,9 @@ func loadServeSettings(args []string) (serveSettings, error) {
 	if c.Gameplay.ArenaRecovery && !c.Host.Cluster {
 		return c, errors.New("gameplay.arena_recovery requires host.cluster")
 	}
+	if c.Gameplay.ExpeditionRecovery && !c.Host.Cluster {
+		return c, errors.New("gameplay.expedition_recovery requires host.cluster")
+	}
 	if c.Host.RewardCommitTimeout <= 0 {
 		return c, errors.New("host.reward_commit_timeout must be positive")
 	}

@@ -252,7 +252,7 @@ func (r *Rooms) beginPassage(ctx context.Context, source placement, destination 
 	r.mu.RUnlock()
 	grant := admission.Grant{Room: destination, Character: character,
 		Ticket: base64.RawURLEncoding.EncodeToString(reserved[0].Ticket[:]), ExpiresAt: reserved[0].ExpiresAt,
-		Map: slices.Clone(mode.PublicMap), AuthorityGeneration: r.recoveryGeneration(mode)}
+		Map: slices.Clone(mode.PublicMap), AuthorityGeneration: r.recoveryGeneration(destination)}
 	intent := admission.Passage{
 		Account: source.account, Session: caller.SessionID, Generation: source.access.Generation,
 		Character: character, Request: request, Portal: key, Source: source.room.Name(), Target: target.Name(),
@@ -316,6 +316,7 @@ func (r *Rooms) finishPassage(ctx context.Context, character string, passage *pa
 		if err := placed.room.Leave(ctx, character); err != nil && !errors.Is(err, netcode.ErrRoomClosed) {
 			return err
 		}
+		passage.intent.SourceCheckpointTick = nextSeatCheckpointTick(placed.room)
 		placed.room = passage.target
 		placed.access.Session = passage.intent.Session
 		placed.progress = passage.progress

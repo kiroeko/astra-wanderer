@@ -39,6 +39,7 @@ type roomDirectory struct {
 	network            *netcode.Server
 	modeFingerprints   map[string]string
 	recoveryModes      map[string]string // mode key -> checkpoint-compatible ruleset
+	personalRecovery   map[string]bool
 	publicCacheScope   string
 	publicCacheMetrics publicRoomCacheMetrics
 
@@ -94,11 +95,13 @@ func (r *Rooms) EnableCluster(ctx context.Context, store *Store, key string, opt
 	}
 	modes := make([]string, 0, len(r.modes))
 	d.recoveryModes = make(map[string]string)
+	d.personalRecovery = make(map[string]bool)
 	for key, mode := range r.modes {
 		if mode.Parent == "" {
 			modes = append(modes, key)
 			if !mode.Persistent && mode.Options.Recovery != nil && mode.Options.Ruleset != "" {
 				d.recoveryModes[key] = mode.Options.Ruleset
+				d.personalRecovery[key] = mode.PersonalWorld
 			}
 		}
 	}
@@ -459,7 +462,7 @@ func (d *roomDirectory) publish(ctx context.Context, view roomdirectory.RoomView
 		}
 		if conflictKey {
 			if _, err := tx.ExecContext(ctx, `DELETE FROM hosted_rooms r USING room_hosts h
-				WHERE h.id = r.host_id AND h.id = ANY($1) AND h.lease_until <= clock_timestamp()
+				WHERE h.id = r.host_id AND h.id = ANY($1) AND (h.lease_until <= clock_timestamp() OR NOT r.recovery_ready)
 				AND NOT `+roomdirectory.RoomRetainsCheckpoint+` AND ((r.owner_id = $2 AND r.request_id = NULLIF($3, '')) OR r.world_id = NULLIF($4, ''))`,
 				lockedHosts, view.Owner, requestID, view.WorldID); err != nil {
 				return struct{}{}, err
@@ -484,7 +487,7 @@ func (d *roomDirectory) publish(ctx context.Context, view roomdirectory.RoomView
 				SELECT 1 FROM hosted_rooms p WHERE p.id = $5 AND p.host_id = h.id AND p.world_id = $6
 			))`, view.ID, d.node.ID, view.Owner, view.Mode,
 			view.ParentRoom, view.WorldID, requestID, original, view.Unlisted, string(data), d.incarnation, joinFilterKey,
-			view.ParentRoom == "" && view.WorldID == "" && d.recoveryModes[view.Mode] != "", matchRoom)
+			d.recoveryEnabled(view), matchRoom)
 		if err != nil {
 			return struct{}{}, DuplicateRecord(err)
 		}

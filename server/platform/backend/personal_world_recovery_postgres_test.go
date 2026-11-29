@@ -1,0 +1,257 @@
+package backend
+
+import (
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/wire"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
+	"google.golang.org/protobuf/proto"
+)
+
+type personalRecoveryFixture struct {
+	store        *Store
+	source       *Rooms
+	replacement  *Rooms
+	transport    *lateRoomWire
+	view         roomdirectory.RoomView
+	room         *netcode.Room
+	players      [2]Identity
+	characters   [2]Character
+	commitErrors chan error
+}
+
+const personalRecoveryChild = "recoverable-world-child"
+
+func preparePersonalRecoveryFixture(t *testing.T, ctx context.Context, mutatesWorld bool) personalRecoveryFixture {
+	t.Helper()
+	f := personalRecoveryFixture{store: testPostgresStore(t), commitErrors: make(chan error, 1)}
+	mode := Mode{Key: "recoverable-world", PersonalWorld: true,
+		PersonalAdmission: func(Character, *PersonalPosition) ([]byte, error) { return nil, nil },
+		Options: netcode.RoomOptions{Ruleset: "recovery-world/v1", Config: netcode.DefaultRoomConfig(),
+			Recovery: &netcode.RoomRecovery{}, NewWorld: func([]byte) (netcode.World, error) { return &recoveryTestWorld{}, nil }}}
+	mode.PreparePersonalRoom = func(ctx context.Context, scope PersonalRoom, options netcode.RoomOptions) (netcode.RoomOptions, error) {
+		if !scope.RecoveryEnabled {
+			t.Fatal("private authority checkpoint support was not bound to the world")
+		}
+		if mutatesWorld {
+			options.CommitEvents = func(ctx context.Context, batch netcode.RoomEvents) error {
+				err := scope.CommitRecoveryResult(ctx, batch, func(tx *sql.Tx) error {
+					_, err := tx.ExecContext(ctx, `UPDATE world_states SET revision = revision + 1, state_data = '{"completed":true}'::jsonb
+						WHERE id = $1 AND NOT (state_data ? 'completed')`, scope.WorldID)
+					return err
+				})
+				f.commitErrors <- err
+				return err
+			}
+		}
+		return options, nil
+	}
+	child := Mode{Key: personalRecoveryChild, Parent: mode.Key, Name: "Linked room", PersonalWorld: true,
+		PersonalAdmission: mode.PersonalAdmission, Options: mode.Options}
+	child.Options.Recovery = nil
+	key := rand.Text() + rand.Text()
+	f.source, _, f.transport = lateRoomTestHost(t, ctx, f.store, key, mode, "", nil, child)
+	f.replacement, _, _ = lateRoomTestHost(t, ctx, f.store, key, mode, "", nil, child)
+	for i := range f.players {
+		user, character := roomTestPlayer(t, ctx, f.store)
+		f.players[i] = Identity{Account: user.Account, SessionID: user.SessionID}
+		character.roomAccess = roomAccessFor(f.players[i])
+		f.characters[i] = character
+	}
+	var err error
+	f.view, err = f.source.create(ctx, f.players[0].ID, roomdirectory.CreateRoom{Name: "Recoverable expedition", Mode: mode.Key, Unlisted: true, Personal: true}, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	allowEdit := false
+	if _, err := f.store.changePersonalVisitor(ctx, f.view.WorldID, f.view.Owner, f.players[1].ID, &allowEdit); err != nil {
+		t.Fatal(err)
+	}
+	for i, user := range f.players {
+		character := f.characters[i]
+		presence, err := f.store.beginPersonalVisit(ctx, f.view.WorldID, user, character.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		grants, err := f.source.reservePersonal(ctx, f.view.ID, []Character{character}, nil, &presence.personalReservation)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(grants) != 1 || grants[0].AuthorityGeneration != f.source.directory.incarnation {
+			t.Fatal("personal seat has no resumable authority generation")
+		}
+		f.transport.join(t, ctx, netcode.Connection(i+1), grants[0])
+	}
+	f.room, _ = f.source.localRoom(f.view.ID)
+	data, err := f.room.Checkpoint(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.source.directory.saveCheckpoint(ctx, data); err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+func TestPostgresPersonalRoomCheckpointPreservesWorldAndSeat(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	f := preparePersonalRecoveryFixture(t, ctx, false)
+	child, err := f.source.linkedRoom(ctx, f.view, personalRecoveryChild)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expireRecoveryHost(t, ctx, recoveryDirectoryFixture{store: f.store}, f.source)
+	if _, err := f.replacement.activeWorld(ctx, f.view.Owner, f.view.CreateRoom); !errors.Is(err, errPersonalWorldRecovering) {
+		t.Fatalf("world opening could escape a retained authority: %v", err)
+	}
+	seat := func(i int) (admission.SeatLocation, error) {
+		return f.replacement.directory.seats().Locate(ctx, f.view.ID, f.characters[i].ID, f.players[i].ID, f.players[i].SessionID, checkpointLeaseLagSeconds)
+	}
+	if location, err := seat(1); err != nil || location.State != "recovering" || location.Node != nil {
+		t.Fatalf("retained visitor seat lacked a private pending locator: %+v, %v", location, err)
+	}
+	if err := f.replacement.restoreExpiredRooms(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var oldChildExists bool
+	if err := f.store.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM hosted_rooms WHERE id = $1)`, child.ID).Scan(&oldChildExists); err != nil || oldChildExists {
+		t.Fatalf("recovery retained the old idle child authority: %v, %v", oldChildExists, err)
+	}
+	restored, found := f.replacement.localRoom(f.view.ID)
+	if !found || restored.Epoch() != f.room.Epoch() {
+		t.Fatal("replacement did not recreate the exact runtime")
+	}
+	opened, err := f.replacement.activeWorld(ctx, f.view.Owner, f.view.CreateRoom)
+	if err != nil || opened.ID != f.view.ID || opened.WorldID != f.view.WorldID || opened.Node.ID != f.replacement.node.ID {
+		t.Fatalf("personal world lost its original public identity: %+v, %v", opened, err)
+	}
+	for i := range f.players {
+		location, err := seat(i)
+		if err != nil || location.State != "ready" || location.Generation != f.replacement.directory.incarnation {
+			t.Fatalf("seat did not remain on the restored room: %+v, %v", location, err)
+		}
+		var host, incarnation string
+		if err := f.store.db.QueryRowContext(ctx, `SELECT host_id, host_incarnation FROM personal_world_memberships WHERE character_id = $1`,
+			f.characters[i].ID).Scan(&host, &incarnation); err != nil || host != f.replacement.node.ID || incarnation != location.Generation {
+			t.Fatalf("personal membership did not follow its authority: %q, %q, %v", host, incarnation, err)
+		}
+	}
+	if _, err := f.store.cancelPersonalPresence(ctx, f.view.WorldID, f.characters[1].ID, f.players[1]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := seat(1); !errors.Is(err, admission.ErrNotFound) {
+		t.Fatalf("cancelled visit retained the restored seat locator: %v", err)
+	}
+	if allowed, err := f.replacement.directory.recoveryResumeAllowed(ctx, f.view.ID, f.characters[1].ID); err != nil || allowed {
+		t.Fatalf("cancelled visit retained the restored resume right: %v, %v", allowed, err)
+	}
+}
+
+func TestPostgresPersonalRoomCheckpointRejectsPartialRoomFamily(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	f := preparePersonalRecoveryFixture(t, ctx, false)
+	child, err := f.source.linkedRoom(ctx, f.view, personalRecoveryChild)
+	if err != nil {
+		t.Fatal(err)
+	}
+	guest, character := f.players[1], f.characters[1]
+	intent := admission.Passage{Authority: f.source.directory.seatAuthority(), Account: guest.ID, Session: guest.SessionID,
+		Character: character.ID, Request: "enter-linked-room", Portal: "gate", Source: f.view.ID, SourceEpoch: "0000000000000001",
+		WorldID: f.view.WorldID, SourceActor: 7, Target: child.ID, TargetEpoch: "0000000000000002",
+		ReservationEnd: time.Now().Add(20 * time.Second).Truncate(time.Microsecond)}
+	seats := f.source.directory.seats()
+	if err := seats.PreparePassage(ctx, intent); err != nil {
+		t.Fatal(err)
+	}
+	image, err := f.room.Checkpoint(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.source.directory.saveCheckpoint(ctx, image); !errors.Is(err, ErrConflict) {
+		t.Fatalf("captured a partial image while a passage was pending: %v", err)
+	}
+	intent.SourceCheckpointTick = nextSeatCheckpointTick(f.room)
+	if err := seats.CommitPassage(ctx, intent); err != nil {
+		t.Fatal(err)
+	}
+	expireRecoveryHost(t, ctx, recoveryDirectoryFixture{store: f.store}, f.source)
+	if _, err := f.replacement.directory.loadRecoveryCandidate(ctx, f.view.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("replacement loaded only the root with a player still in a child: %v", err)
+	}
+	reopened, err := f.replacement.create(ctx, f.view.Owner, f.view.CreateRoom, "", false)
+	if err != nil || reopened.ID == f.view.ID || reopened.WorldID != f.view.WorldID {
+		t.Fatalf("safe reopen could not retain the durable world: %+v, %v", reopened, err)
+	}
+}
+
+func TestPostgresPersonalRoomCheckpointCannotRestoreReleasedCredentialAfterReseat(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	f := preparePersonalRecoveryFixture(t, ctx, false)
+	guest, character := f.players[1], f.characters[1]
+	if err := f.source.Leave(ctx, f.view.ID, character.ID); err != nil {
+		t.Fatal(err)
+	}
+	visit, err := f.store.beginPersonalVisit(ctx, f.view.WorldID, guest, character.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	grants, err := f.source.reservePersonal(ctx, f.view.ID, []Character{character}, nil, &visit.personalReservation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.transport.join(t, ctx, 3, grants[0])
+	expireRecoveryHost(t, ctx, recoveryDirectoryFixture{store: f.store}, f.source)
+	if _, err := f.replacement.directory.loadRecoveryCandidate(ctx, f.view.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("a replacement credential made the earlier image eligible: %v", err)
+	}
+}
+
+func TestPostgresPersonalRoomCheckpointExcludesHistoryBeforeDurableResult(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	f := preparePersonalRecoveryFixture(t, ctx, true)
+	tick, _ := f.room.State()
+	packet, err := proto.Marshal(&wire.Packet{Body: &wire.Packet_Action{Action: &wire.Action{
+		Epoch: f.room.Epoch(), Sequence: 1, Kind: 1, IssuedTick: uint64(tick),
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.transport.input <- netcode.TransportEvent{Connection: 1, Kind: netcode.Message, Data: packet}
+	select {
+	case err := <-f.commitErrors:
+		if err != nil {
+			t.Fatalf("world result could not commit with its checkpoint fence: %v", err)
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	var revision, minimum, prior uint64
+	if err := f.store.db.QueryRowContext(ctx, `SELECT w.revision, r.checkpoint_min_tick, cp.tick FROM hosted_rooms r
+		JOIN hosted_room_checkpoints cp ON cp.room_id = r.id JOIN world_states w ON w.id = r.world_id WHERE r.id = $1`, f.view.ID).
+		Scan(&revision, &minimum, &prior); err != nil || revision != 2 || minimum <= prior {
+		t.Fatalf("checkpoint floor was not advanced in the result transaction: revision=%d floor=%d previous=%d, %v", revision, minimum, prior, err)
+	}
+	expireRecoveryHost(t, ctx, recoveryDirectoryFixture{store: f.store}, f.source)
+	if _, err := f.replacement.directory.loadRecoveryCandidate(ctx, f.view.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("replacement loaded an image from before the durable result: %v", err)
+	}
+	if _, err := f.replacement.directory.seats().Locate(ctx, f.view.ID, f.characters[0].ID, f.players[0].ID,
+		f.players[0].SessionID, checkpointLeaseLagSeconds); !errors.Is(err, admission.ErrNotFound) {
+		t.Fatalf("seat locator advertised a stale world image: %v", err)
+	}
+	reopened, err := f.replacement.create(ctx, f.view.Owner, f.view.CreateRoom, "", false)
+	if err != nil || reopened.ID == f.view.ID || reopened.WorldID != f.view.WorldID {
+		t.Fatalf("safe reopen could not retain the durable world: %+v, %v", reopened, err)
+	}
+}

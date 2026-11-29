@@ -209,16 +209,17 @@ void Runner::write_checkpoint(checkpoint::Writer& writer) const {
     }
 }
 
-void Runner::read_checkpoint(checkpoint::Reader& reader, Tick now) {
+void Runner::read_checkpoint(checkpoint::Reader& reader, Tick now, bool may_be_idle) {
     using checkpoint::require;
     last_tick_ = reader.flag() ? std::optional{reader.number<Tick>()} : std::nullopt;
-    require(last_tick_.value_or(0) == now && reader.count(memory_.size()) == memory_.size());
+    const auto last_step = last_tick_.value_or(0);
+    require((may_be_idle ? last_step <= now : last_step == now) && reader.count(memory_.size()) == memory_.size());
     for (NodeId id = 0; id < memory_.size(); ++id) {
         auto& memory = memory_[id];
         const auto& node = tree_->nodes_[id];
         memory.active = reader.flag();
         memory.started_at = reader.number<Tick>();
-        require(memory.started_at <= now);
+        require(memory.started_at <= last_step && (!memory.active || last_tick_.has_value()));
         const auto cursor_limit = node.kind == NodeKind::repeat ? node.parameter : node.children.size();
         memory.cursor = reader.count(cursor_limit);
         const auto is_child = [&](NodeId candidate) { return std::ranges::find(node.children, candidate) != node.children.end(); };

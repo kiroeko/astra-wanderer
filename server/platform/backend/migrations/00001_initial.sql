@@ -417,7 +417,7 @@ CREATE TABLE hosted_rooms (
     room_name TEXT COLLATE "C" GENERATED ALWAYS AS (snapshot->>'name') STORED,
     CONSTRAINT hosted_room_request UNIQUE (owner_id, request_id),
     CONSTRAINT hosted_rooms_passage UNIQUE (parent_room_id, mode_key),
-    CHECK (NOT checkpoint_enabled OR (parent_room_id IS NULL AND world_id IS NULL)),
+    CHECK (NOT checkpoint_enabled OR (parent_room_id IS NULL AND (world_id IS NULL OR unlisted))),
     CHECK (recovery_ready OR (checkpoint_enabled AND recovery_claim IS NOT NULL AND recovery_claim_until IS NOT NULL)),
     FOREIGN KEY (host_id) REFERENCES room_hosts(id) ON DELETE CASCADE,
     FOREIGN KEY (owner_id) REFERENCES accounts(id),
@@ -436,6 +436,8 @@ CREATE TABLE hosted_room_checkpoints (
     mode_fingerprint VARCHAR(64) COLLATE "C" NOT NULL CHECK (mode_fingerprint ~ '^([0-9a-f]{64})?$'),
     room_epoch NUMERIC(20, 0) NOT NULL CHECK (room_epoch BETWEEN 1 AND 18446744073709551615),
     tick BIGINT NOT NULL CHECK (tick BETWEEN 1 AND 4503599627370495),
+    world_revision NUMERIC(20, 0) NOT NULL DEFAULT 0 CHECK (world_revision BETWEEN 0 AND 18446744073709551615),
+    principals VARCHAR(64)[] NOT NULL CHECK (cardinality(principals) > 0),
     digest BYTEA NOT NULL CHECK (octet_length(digest) = 32),
     checkpoint BYTEA NOT NULL CHECK (octet_length(checkpoint) BETWEEN 1 AND 2097152),
     recover_until TIMESTAMPTZ NOT NULL
@@ -537,6 +539,8 @@ CREATE TABLE room_passages (
     CHECK (source_room <> target_room)
 );
 CREATE INDEX room_passages_expiry ON room_passages (retained_until);
+CREATE INDEX room_passages_pending_source ON room_passages (source_room, reservation_expires) WHERE committed_at IS NULL;
+CREATE INDEX room_passages_pending_target ON room_passages (target_room, reservation_expires) WHERE committed_at IS NULL;
 
 CREATE TABLE room_join_claims (
     filter_key VARCHAR(64) COLLATE "C" PRIMARY KEY CHECK (octet_length(filter_key) = char_length(filter_key)),

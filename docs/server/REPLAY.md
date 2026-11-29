@@ -74,9 +74,15 @@ Windows 回归采集一场拥有两名玩家和活跃 Buff 的原生战斗，关
 
 ## 跨宿主接管设计
 
-个人远征使用安全重进。宿主更换后重开房间，原队伍从营地开始，已事务提交的机关、关键战斗结果与个人奖励继续生效。原地续跑需要远征 C++ 运行时导出完整的流式私有状态，包含活动与休眠 NPC、战斗进度、地形驻留和跨区投射物。下文的生产权威检查点接管描述演练模式。[个人远征重进](PLAYER_WORLDS.md#断线与宿主更替)
+生产支持顶层原生演练和启用了检查点的顶层个人远征。恢复的房间保留原房间 ID、逻辑 epoch、角色 ID 和重连凭据。宿主标识与启动代次标识具体进程，PostgreSQL 确认当前唯一写入者。连接地址按当前宿主分配，客户端重查地址后直接连接。这与 Nakama 的权威对局归属及 GameLift 的连接指派分别对应。[原地续跑和安全重进](PLAYER_WORLDS.md#断线与宿主更替) · [Nakama 权威对局](https://heroiclabs.com/docs/nakama/concepts/multiplayer/authoritative/) · [GameLift 会话分配](https://docs.aws.amazon.com/gameliftservers/latest/developerguide/gamelift-howitworks.html)
 
-当前支持顶层原生演练的异常终止恢复。房间 ID、逻辑 epoch、角色 ID 及重连凭据属于同一场战斗。宿主标识与启动代次标识当前进程，控制面通过 PostgreSQL 确认唯一写入者。每步模拟和高频 GNS 数据由权威宿主在本机处理。这样的房间内存所有权与 Nakama 对权威对局的安排一致。连接地址按当前宿主分配，客户端重查地址后直接连接，参考 GameLift 对控制面和对局宿主的职责划分。[Nakama 权威对局](https://heroiclabs.com/docs/nakama/concepts/multiplayer/authoritative/) · [GameLift 会话分配](https://docs.aws.amazon.com/gameliftservers/latest/developerguide/gamelift-howitworks.html)
+### 林地私有镜像和世界修订
+
+林地检查点保留 C++ 活动和休眠守卫、位置和血量、行为树、攻击前摇及 Buff。Go 保存已驻留的碰撞块和租期、传送口、机关已提交视图与排队变更、飞行中的投射物及其发布锚点。恢复时先按地图重建碰撞工作集，再验证和接续原生模拟。C++ 流送部分最多 1 MiB，完整房间镜像继续使用 2 MiB 上限。地图或 Schema 变动由发布指纹检查捕获。[原生镜像](../../simulation/src/arena.cpp) · [远征镜像](../../server/game/native/expedition_checkpoint.go)
+
+检查点以一个房间的权威为单位。有占用的子地图和未完成的过图会影响整个世界房间族。顶层续跑须先确认这些交接已没有待处置的席位。否则沿用世界的安全重进，让原世界在一处重新建立，确保访客的有效成员权和过图收据一致。[个人世界房间族](PLAYER_WORLDS.md#断线与宿主更替) · [接管范围校验](../../server/platform/services/rooms/directory/authority.go)
+
+启用续跑的个人远征把影响掉落与持久战果的写入和检查点围栏放在同一事务。结果及其 tick 的镜像若都能保存，可以恢复现场及同一序号的动作结果。机关或关键遭遇可能先提交新的世界修订，恢复选择已看到该修订且包含有效席位的镜像。提交战果时镜像尚不满足条件，事务仍可保存战果并抬高检查点最低 tick，后续稳定帧可以重新建立可恢复的镜像。宿主在这个间隙失效时，玩家使用持久结果安全重进。这样已领取的奖励和已提交的机关不会被早期镜像倒退。[战斗结果](../../server/game/expedition_encounters.go) · [检查点与结果事务](../../server/platform/backend/personal_world_recovery.go)
 
 - **保留权威记录。** 有新鲜检查点的房间保留目录和角色席位，直到保留期满或新宿主完成接管。明确关闭的房间走正常关闭流程。超过期限后恢复常规分房和席位回收。
 - **分阶段交接。** 新宿主重建规则和状态后，以事务确认源宿主已失去写权限、目标租约仍有效、当前账号和席位准入仍有效，并迁移目录归属。提交发布事务后，定位接口返回已启动的目标 GNS 端点。若请求在房间完成本地注册前到达，目标返回可重试的 `OVERLOADED`，客户端重新拨号。源宿主租约过期、目标恢复中失去租约和多个宿主竞争时都按代次校验。异常终止后从最后一个可验证的持久边界恢复。

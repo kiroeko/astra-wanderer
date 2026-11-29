@@ -49,6 +49,28 @@ type queuedRegionUpdate struct {
 	lane int
 }
 
+// RegionUpdateRequest is an uncommitted request in a regional projection queue.
+type RegionUpdateRequest struct {
+	Key    string
+	Remove bool
+}
+
+// Pending copies current requests in their publication order. A restored world
+// can rebuild a queue by scheduling the requests in this order.
+func (q *RegionUpdateQueue) Pending() []RegionUpdateRequest {
+	if len(q.pending) == 0 {
+		return nil
+	}
+	requests := make([]RegionUpdateRequest, 0, len(q.pending))
+	for lane := range q.lanes {
+		for item := q.lanes[lane].Front(); item != nil; item = item.Next() {
+			request := item.Value.(queuedRegionUpdate)
+			requests = append(requests, RegionUpdateRequest{Key: request.key, Remove: request.lane == retiring})
+		}
+	}
+	return requests
+}
+
 func (q *RegionUpdateQueue) Schedule(key string, remove bool) {
 	if q.pending == nil {
 		q.pending = make(map[string]*list.Element)

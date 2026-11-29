@@ -33,7 +33,8 @@ func run():
     marker.store_string("ready")
     marker.close()
 
-    if not await wait_for(func(): return arena.visible and feedback.visible and "已返回原世界" in feedback.text and not lobby.visible,
+    var resumed = "已接回原席位" if OS.get_environment("ASTRA_RALLY_SAME_ROOM") == "1" else "已返回原世界"
+    if not await wait_for(func(): return arena.visible and feedback.visible and resumed in feedback.text and not lobby.visible,
             "automatic personal-world recovery", 55000):
         return
     print("GODOT_PERSONAL_WORLD_PASS")

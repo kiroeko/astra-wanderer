@@ -48,6 +48,7 @@ type Settings struct {
 	CharacterTemplates  []CharacterTemplate `json:"character_templates"`
 	ArenaVictory        *backend.Payout     `json:"arena_victory"`
 	ArenaRecovery       bool                `json:"arena_recovery"`
+	ExpeditionRecovery  bool                `json:"expedition_recovery"`
 	CombatAttributeView []string            `json:"combat_attribute_view,omitempty"`
 }
 

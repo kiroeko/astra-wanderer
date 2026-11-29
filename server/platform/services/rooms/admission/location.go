@@ -27,6 +27,7 @@ func (r Seats) Locate(ctx context.Context, room, character, account, session str
 		EXISTS (SELECT 1 FROM hosted_room_checkpoints cp WHERE cp.room_id = r.id
 			AND cp.holder_incarnation = h.incarnation AND cp.tick >= r.checkpoint_min_tick AND cp.recover_until > statement_timestamp()
 			AND (NOT r.recovery_ready OR cp.recover_until >= h.lease_until + $5 * INTERVAL '1 second')
+			AND `+roomdirectory.CheckpointWorldBoundary+`
 			AND NOT EXISTS (SELECT 1 FROM room_reward_results result WHERE result.room_id = r.id
 				AND result.room_epoch = cp.room_epoch AND result.tick > cp.tick)),
 		h.incarnation, h.id, h.role, h.api_origin, h.udp_endpoint, h.direct_ip, h.udp_identity
@@ -36,7 +37,8 @@ func (r Seats) Locate(ctx context.Context, room, character, account, session str
 		WHERE r.id = $1 AND c.id = $2 AND a.id = $3 AND a.room_access_generation = s.access_generation
 		AND a.deletion_requested_at IS NULL AND (a.banned_until IS NULL OR a.banned_until <= statement_timestamp())
 		AND caller.revoked_at IS NULL AND NOT caller.room_access_revoked AND caller.access_expires > statement_timestamp()
-		AND (s.access_session_id IS NULL OR s.access_session_id = caller.id)`, room, character, account, session, checkpointLagSeconds).
+		AND (s.access_session_id IS NULL OR s.access_session_id = caller.id)
+		AND (r.world_id IS NULL OR NOT r.checkpoint_enabled OR `+roomdirectory.PersonalCheckpointSeat+`)`, room, character, account, session, checkpointLagSeconds).
 		Scan(&ready, &pending, &generation, &node.ID, &node.Role, &node.API, &node.UDP, &node.DirectIP, &node.UDPIdentity)
 	if errors.Is(err, sql.ErrNoRows) {
 		return SeatLocation{}, ErrNotFound

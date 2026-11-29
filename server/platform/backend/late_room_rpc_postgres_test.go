@@ -333,7 +333,7 @@ func TestPostgresConfirmedAutoRoomLostReservationResponse(t *testing.T) {
 }
 
 func lateRoomTestHost(t *testing.T, ctx context.Context, store *Store, key string, mode Mode, region string,
-	wrap func(*API) http.Handler,
+	wrap func(*API) http.Handler, linked ...Mode,
 ) (*Rooms, *httptest.Server, *lateRoomWire) {
 	t.Helper()
 	httpServer := httptest.NewUnstartedServer(nil)
@@ -347,7 +347,7 @@ func lateRoomTestHost(t *testing.T, ctx context.Context, store *Store, key strin
 	}
 	t.Cleanup(func() { _ = network.Close() })
 	rooms, err := NewRooms(network, roomdirectory.Node{ID: rand.Text(), API: "http://" + httpServer.Listener.Addr().String(),
-		UDP: "127.0.0.1:7000"}, []Mode{mode})
+		UDP: "127.0.0.1:7000"}, append([]Mode{mode}, linked...))
 	if err != nil {
 		t.Fatal(err)
 	}

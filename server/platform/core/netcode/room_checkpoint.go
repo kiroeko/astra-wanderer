@@ -21,6 +21,7 @@ const restoredSeatRendezvous = 2 * time.Second
 
 var ErrRoomRecoveryUnsupported = errors.New("room does not support authority checkpoints")
 var ErrRoomRecoveryPending = errors.New("room is between stable authority checkpoints")
+var ErrRoomCheckpointBudget = errors.New("authority checkpoint exceeds storage budget")
 var errRestoredRoomResumeElapsed = errors.New("restored room had no eligible resume before its deadline")
 
 // RoomRecovery enables serial capture between ticks. An optional checkpoint
@@ -147,6 +148,7 @@ type RecoveryCheckpointIdentity struct {
 	Epoch         uint64
 	Tick          Tick
 	Principals    []string
+	WorldRevision uint64
 }
 
 // InspectRecoveryCheckpoint validates the checkpoint envelope and ownership
@@ -172,14 +174,14 @@ func InspectRecoveryCheckpoint(data []byte) (RecoveryCheckpointIdentity, error) 
 		return RecoveryCheckpointIdentity{}, errors.New("duplicate authority checkpoint principal")
 	}
 	return RecoveryCheckpointIdentity{Room: checkpoint.Room, Ruleset: checkpoint.Ruleset, Epoch: checkpoint.Epoch,
-		Tick: checkpoint.Simulation.Tick, Principals: principals}, nil
+		Tick: checkpoint.Simulation.Tick, Principals: principals, WorldRevision: checkpoint.WorldRevision}, nil
 }
 
 // Checkpoint retrieves a completed checkpoint without performing persistence
 // work on the room owner. Pending seat tickets and transport queues are not
 // transferred. Active and reconnecting seats keep their existing credentials.
 func (r *Room) Checkpoint(ctx context.Context) ([]byte, error) {
-	if r.checkpointRequests == nil {
+	if !r.RecoveryEnabled() {
 		return nil, ErrRoomRecoveryUnsupported
 	}
 	if !r.started.Load() || r.Closed() {
@@ -202,6 +204,9 @@ func (r *Room) Checkpoint(ctx context.Context) ([]byte, error) {
 		return nil, ctx.Err()
 	}
 }
+
+// RecoveryEnabled reports whether this room supports authority checkpoints.
+func (r *Room) RecoveryEnabled() bool { return r.checkpointRequests != nil }
 
 func (r *Room) captureCheckpoint() (_ []byte, err error) {
 	return r.captureCheckpointAt(r.tick, nil, r.stateRevision, nil)

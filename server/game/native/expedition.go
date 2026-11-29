@@ -162,8 +162,7 @@ func (e *expedition) InitialFrame() (netcode.Frame, error) {
 	if e.lib.readExpedition(e.handle, &e.last, e.fighters, e.applied, e.npcs, e.events) != 0 {
 		return netcode.Frame{}, errors.New("cannot read the initial expedition state")
 	}
-	frame := e.frame(nil)
-	return frame, nil
+	return netcode.Frame{Actors: e.frameActors(), RegionChanges: e.regionSeed()}, nil
 }
 
 func (e *expedition) changeSeat(change netcode.SeatChange) error {
@@ -346,15 +345,7 @@ func expeditionGuardCode(ordinal uint32) uint32 {
 }
 
 func (e *expedition) frame(applied []bool) netcode.Frame {
-	frame := netcode.Frame{Actors: make([]netcode.ActorState, 0, len(e.players)+int(e.last.npcCount)), CommandApplied: applied}
-	for seat, id := range e.players {
-		if id != 0 {
-			frame.Actors = append(frame.Actors, fighterState(id, e.fighters[seat], e.revisions[seat], 0, e.tick))
-		}
-	}
-	for _, npc := range e.npcs[:e.last.npcCount] {
-		frame.Actors = append(frame.Actors, fighterState(e.actorID(npc.code), npc.fighter, 0, 0, e.tick))
-	}
+	frame := netcode.Frame{Actors: e.frameActors(), CommandApplied: applied}
 	for _, event := range e.events[:e.last.count] {
 		world := netcode.WorldEvent{
 			Kind: event.kind, Source: e.actorID(event.source), Target: e.actorID(event.target), Value: event.value,
@@ -365,6 +356,19 @@ func (e *expedition) frame(applied []bool) netcode.Frame {
 		frame.Events = append(frame.Events, world)
 	}
 	return frame
+}
+
+func (e *expedition) frameActors() []netcode.ActorState {
+	actors := make([]netcode.ActorState, 0, len(e.players)+int(e.last.npcCount))
+	for seat, id := range e.players {
+		if id != 0 {
+			actors = append(actors, fighterState(id, e.fighters[seat], e.revisions[seat], 0, e.tick))
+		}
+	}
+	for _, npc := range e.npcs[:e.last.npcCount] {
+		actors = append(actors, fighterState(e.actorID(npc.code), npc.fighter, 0, 0, e.tick))
+	}
+	return actors
 }
 
 func (e *expedition) trackDefeat(event *netcode.WorldEvent) {

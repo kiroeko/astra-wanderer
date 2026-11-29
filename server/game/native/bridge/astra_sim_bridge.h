@@ -67,7 +67,8 @@ ASTRA_SIM_API uint32_t astra_arena_attack_buff_type(void);
 ASTRA_SIM_API int32_t astra_arena_step_players(void* handle, const AstraPlayerCommand commands[2],
                                          AstraArenaFrame* frame);
 
-// A null destination returns the required length. Other calls return the bytes written or -1.
+// A null destination queries the required length. The return value is the byte
+// count, -2 when the image or destination is over budget, or -1 on other failure.
 ASTRA_SIM_API int32_t astra_combat_save(void* handle, uint8_t* data, uint32_t capacity);
 ASTRA_SIM_API int32_t astra_combat_restore(void* handle, const uint8_t* data, uint32_t length);
 

@@ -23,14 +23,18 @@ import (
 )
 
 func TestPostgresPersonalWorldRalliesEightPlayersAcrossSignedProductionHosts(t *testing.T) {
-	testPostgresPersonalWorldRally(t, 0)
+	testPostgresPersonalWorldRally(t, 0, false)
 }
 
 func TestPostgresPersonalWorldRalliesConfiguredTwelvePlayers(t *testing.T) {
-	testPostgresPersonalWorldRally(t, 12)
+	testPostgresPersonalWorldRally(t, 12, false)
 }
 
-func testPostgresPersonalWorldRally(t *testing.T, configuredCapacity int) {
+func TestPostgresPersonalExpeditionResumesEightOriginalSeatsAcrossSignedHosts(t *testing.T) {
+	testPostgresPersonalWorldRally(t, 0, true)
+}
+
+func testPostgresPersonalWorldRally(t *testing.T, configuredCapacity int, resumeAuthority bool) {
 	t.Helper()
 	dsn, dll, managed := os.Getenv("ASTRA_TEST_POSTGRES_DSN"), os.Getenv("ASTRA_NATIVE_DLL"), os.Getenv("ASTRA_CLIENT_TEST_DLL")
 	if dsn == "" || dll == "" || managed == "" {
@@ -42,7 +46,7 @@ func testPostgresPersonalWorldRally(t *testing.T, configuredCapacity int) {
 	if capacity == 0 {
 		capacity = 8
 	}
-	store, work, binary, config := preparePersonalRecoveryHost(t, ctx, dsn, dll, configuredCapacity)
+	store, work, binary, config := preparePersonalRecoveryHost(t, ctx, dsn, dll, configuredCapacity, resumeAuthority)
 	sourceID, survivorID := rand.Text(), rand.Text()
 	origin, source := startProductionRecoveryHost(t, ctx, binary, config, work, sourceID)
 	front, pointAt := personalRecoveryProxy(t, origin)
@@ -54,12 +58,20 @@ func testPostgresPersonalWorldRally(t *testing.T, configuredCapacity int) {
 		Origin, Source, Survivor string
 		Players                  []personalRecoveryPlayer
 		Outsider                 personalRecoveryPlayer
-	}{front, sourceID, survivorID, players, createPersonalRecoveryPlayer(t, ctx, store)}
+		ResumeAuthority          bool
+	}{front, sourceID, survivorID, players, createPersonalRecoveryPlayer(t, ctx, store), resumeAuthority}
 	client := startProductionManagedClient(t, ctx, managed, "personal-world-recovery", fixture)
-	before := client.readFields("PERSONAL_WORLD_BEFORE_CRASH", 3)
+	fields := 3
+	if resumeAuthority {
+		fields++
+	}
+	before := client.readFields("PERSONAL_WORLD_BEFORE_CRASH", fields)
 	assertPersonalRecoveryCommit(t, ctx, store, before[0], before[1], capacity, 1)
 
 	replacementHTTP, _ := startProductionRecoveryHost(t, ctx, binary, config, work, survivorID)
+	if resumeAuthority {
+		waitForPersonalCheckpoint(t, ctx, store, before[1], before[3])
+	}
 	crashed := time.Now()
 	if err := source.Process.Kill(); err != nil {
 		t.Fatal(err)
@@ -71,26 +83,45 @@ func testPostgresPersonalWorldRally(t *testing.T, configuredCapacity int) {
 	rallied := time.Since(crashed)
 	after := client.readFields("PERSONAL_WORLD_PASS", 5)
 	client.finish()
-	if before[0] != after[0] || before[1] != after[1] || before[2] != after[3] || before[1] == after[2] || before[2] == after[4] {
+	if before[0] != after[0] || before[1] != after[1] || before[2] != after[3] ||
+		(before[1] == after[2]) != resumeAuthority || (before[2] == after[4]) != resumeAuthority {
 		t.Fatalf("unexpected world or authority after recovery: %v -> %v", before, after)
 	}
 	assertPersonalRecoveryCommit(t, ctx, store, before[0], before[1], capacity, capacity)
+	if resumeAuthority {
+		var ordinaryDrops int
+		if err := store.DB().QueryRowContext(ctx, `SELECT count(*) FROM exploration_drops
+			WHERE room_id = $1 AND world_id = $2 AND character_id = $3 AND expires_at IS NOT NULL`,
+			before[1], before[0], players[0].Character).Scan(&ordinaryDrops); err != nil || ordinaryDrops != 1 {
+			t.Fatalf("the continued ordinary fight did not produce one timed drop: drops=%d %v", ordinaryDrops, err)
+		}
+	}
 	var settledNewSeats int
-	if err := store.DB().QueryRowContext(ctx, `SELECT count(DISTINCT character_id) FROM hosted_seats WHERE room_id = $1`, after[2]).Scan(&settledNewSeats); err != nil ||
+	if err := store.DB().QueryRowContext(ctx, `SELECT count(DISTINCT s.character_id) FROM hosted_seats s
+		JOIN hosted_rooms r ON r.id = s.room_id WHERE r.id = $1 AND r.host_id = $2`, after[2], survivorID).Scan(&settledNewSeats); err != nil ||
 		settledNewSeats != capacity-1 {
 		t.Fatalf("expected one replacement seat per remaining member after explicit leave, got %d: %v", settledNewSeats, err)
 	}
-	t.Logf("%d managed GNS players recovered one persistent world with a new room and epoch in %s", capacity, rallied.Round(time.Millisecond))
+	t.Logf("%d managed GNS players recovered in %s, original room and epoch preserved: %v", capacity, rallied.Round(time.Millisecond), resumeAuthority)
 }
 
 func TestPostgresGodotAutomaticallyReentersPersonalWorldAfterHostExit(t *testing.T) {
+	testPostgresGodotPersonalWorldAfterHostExit(t, false)
+}
+
+func TestPostgresGodotAutomaticallyResumesOriginalExpeditionAfterHostExit(t *testing.T) {
+	testPostgresGodotPersonalWorldAfterHostExit(t, true)
+}
+
+func testPostgresGodotPersonalWorldAfterHostExit(t *testing.T, resumeAuthority bool) {
+	t.Helper()
 	dsn, dll, godot := os.Getenv("ASTRA_TEST_POSTGRES_DSN"), os.Getenv("ASTRA_NATIVE_DLL"), os.Getenv("ASTRA_TEST_GODOT_EXE")
 	if dsn == "" || dll == "" || godot == "" {
 		t.Skip("run with disposable PostgreSQL, GNS/C++ and ASTRA_TEST_GODOT_EXE")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 105*time.Second)
 	defer cancel()
-	store, work, binary, config := preparePersonalRecoveryHost(t, ctx, dsn, dll, 0)
+	store, work, binary, config := preparePersonalRecoveryHost(t, ctx, dsn, dll, 0, resumeAuthority)
 	origin, source := startProductionRecoveryHost(t, ctx, binary, config, work, rand.Text())
 	front, pointAt := personalRecoveryProxy(t, origin)
 	player := createPersonalRecoveryPlayer(t, ctx, store)
@@ -111,6 +142,9 @@ func TestPostgresGodotAutomaticallyReentersPersonalWorldAfterHostExit(t *testing
 	client := exec.CommandContext(ctx, godot, "--headless", "--path", filepath.Join(work, "scene"), "--script", script)
 	client.Env = append(os.Environ(), "ASTRA_RALLY_ORIGIN="+front, "ASTRA_RALLY_EMAIL="+player.Email,
 		"ASTRA_RALLY_PASSWORD="+player.Password, "ASTRA_RALLY_READY="+ready)
+	if resumeAuthority {
+		client.Env = append(client.Env, "ASTRA_RALLY_SAME_ROOM=1")
+	}
 	client.Stdout, client.Stderr = log, log
 	err = client.Start()
 	_ = log.Close()
@@ -137,8 +171,15 @@ func TestPostgresGodotAutomaticallyReentersPersonalWorldAfterHostExit(t *testing
 	if err := store.DB().QueryRowContext(ctx, `SELECT world_id FROM expedition_object_actions WHERE character_id = $1`, player.Character).Scan(&world); err != nil {
 		t.Fatal(err)
 	}
+	var originalRoom string
+	if err := store.DB().QueryRowContext(ctx, `SELECT id FROM hosted_rooms WHERE world_id = $1 AND parent_room_id IS NULL`, world).Scan(&originalRoom); err != nil {
+		t.Fatal(err)
+	}
 	survivorID := rand.Text()
 	replacementHTTP, _ := startProductionRecoveryHost(t, ctx, binary, config, work, survivorID)
+	if resumeAuthority {
+		waitForPersonalCheckpoint(t, ctx, store, originalRoom, "0")
+	}
 	crashed := time.Now()
 	if err := source.Process.Kill(); err != nil {
 		t.Fatal(err)
@@ -148,16 +189,41 @@ func TestPostgresGodotAutomaticallyReentersPersonalWorldAfterHostExit(t *testing
 	if err := client.Wait(); err != nil {
 		t.Fatalf("Godot did not return to the personal world: %v", err)
 	}
-	var seats int
-	err = store.DB().QueryRowContext(ctx, `SELECT count(*) FROM hosted_seats s JOIN hosted_rooms r ON r.id = s.room_id
-		WHERE s.character_id = $1 AND r.world_id = $2 AND r.host_id = $3`, player.Character, world, survivorID).Scan(&seats)
-	if err != nil || seats != 1 {
-		t.Fatalf("the recovered scene did not admit the same world and character on the survivor: seats=%d %v", seats, err)
+	var currentRoom string
+	err = store.DB().QueryRowContext(ctx, `SELECT r.id FROM hosted_seats s JOIN hosted_rooms r ON r.id = s.room_id
+		WHERE s.character_id = $1 AND r.world_id = $2 AND r.host_id = $3`, player.Character, world, survivorID).Scan(&currentRoom)
+	if err != nil || (currentRoom == originalRoom) != resumeAuthority {
+		t.Fatalf("the recovered scene used an unexpected room on the survivor: room=%q %v", currentRoom, err)
 	}
 	t.Logf("Godot displayed the recovered world without manual input in %s", time.Since(crashed).Round(time.Millisecond))
 }
 
-func preparePersonalRecoveryHost(t *testing.T, ctx context.Context, dsn, dll string, configuredCapacity int) (*backend.Store, string, string, string) {
+func waitForPersonalCheckpoint(t *testing.T, ctx context.Context, store *backend.Store, room, throughTick string) {
+	t.Helper()
+	wait, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	for wait.Err() == nil {
+		var ready bool
+		err := store.DB().QueryRowContext(wait, `SELECT EXISTS (
+			SELECT 1 FROM hosted_room_checkpoints cp JOIN hosted_rooms r ON r.id = cp.room_id
+			JOIN world_states w ON w.id = r.world_id WHERE r.id = $1 AND cp.tick >= $2::numeric
+			AND cp.tick >= r.checkpoint_min_tick AND cp.world_revision = w.revision
+			AND cp.recover_until > clock_timestamp())`, room, throughTick).Scan(&ready)
+		if err != nil && wait.Err() == nil {
+			t.Fatal(err)
+		}
+		if ready {
+			return
+		}
+		select {
+		case <-wait.Done():
+		case <-time.After(40 * time.Millisecond):
+		}
+	}
+	t.Fatalf("no recoverable checkpoint for room %s at or beyond tick %s", room, throughTick)
+}
+
+func preparePersonalRecoveryHost(t *testing.T, ctx context.Context, dsn, dll string, configuredCapacity int, resumeAuthority bool) (*backend.Store, string, string, string) {
 	t.Helper()
 	store, err := backend.OpenStore(ctx, dsn)
 	if err != nil {
@@ -184,7 +250,7 @@ func preparePersonalRecoveryHost(t *testing.T, ctx context.Context, dsn, dll str
 		"host": map[string]any{"http": "127.0.0.1:0", "udp": "127.0.0.1:0", "cluster": true,
 			"cluster_key": rand.Text() + rand.Text(), "dll": dll, "udp_ca": certFile, "exploration_config": mapFile,
 			"effect_journal_directory": filepath.Join(work, "effects")},
-		"gameplay": map[string]any{"enabled_modes": []string{"expedition"}},
+		"gameplay": map[string]any{"enabled_modes": []string{"expedition"}, "expedition_recovery": resumeAuthority},
 	}
 	if configuredCapacity != 0 {
 		settings["modes"] = map[string]any{"expedition": map[string]int{"max_players": configuredCapacity}}
@@ -244,7 +310,7 @@ func assertPersonalRecoveryCommit(t *testing.T, ctx context.Context, store *back
 		(SELECT count(*) FROM expedition_object_actions WHERE world_id = $1 AND object_key = 'survey-beacon'),
 		count(*), count(*) FILTER (WHERE d.claimed_at IS NOT NULL),
 		(SELECT count(*) FROM asset_ledger WHERE character_id IN (SELECT character_id FROM exploration_drops WHERE world_id = $1) AND source = 'loot')
-		FROM exploration_drops d WHERE d.world_id = $1 AND d.room_id = $2`, world, room).Scan(&receipts, &activations, &drops, &paid, &ledger)
+		FROM exploration_drops d WHERE d.world_id = $1 AND d.room_id = $2 AND d.expires_at IS NULL`, world, room).Scan(&receipts, &activations, &drops, &paid, &ledger)
 	if err != nil || receipts != 1 || activations != 1 || drops != wantDrops || paid != wantPaid || ledger != wantPaid {
 		t.Fatalf("unexpected committed world results: encounters=%d activations=%d drops=%d paid=%d ledger=%d: %v",
 			receipts, activations, drops, paid, ledger, err)

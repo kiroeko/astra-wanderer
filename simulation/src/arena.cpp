@@ -73,8 +73,11 @@ constexpr std::optional<std::size_t> player_slot(Combatant id) noexcept {
 }
 
 static_assert(arena_player_slot_limit < arena_first_extra_npc_code);
-// Only the arena's static roster is written into the compact checkpoint format.
-static_assert(arena_first_extra_npc_code + arena_max_npcs - 2 <= std::numeric_limits<std::uint8_t>::max());
+
+constexpr std::size_t streamed_checkpoint_bytes = 1024 * 1024;
+constexpr std::size_t dormant_checkpoint_bytes = 4 + 8 + 4 + 8 + 1;
+constexpr std::size_t active_npc_checkpoint_min_bytes = (4 + 8) + (1 + 8 + 4 + 4 + 4 + 8 + 1);
+constexpr std::size_t combat_event_checkpoint_bytes = 1 + 4 + 4 + 4;
 
 std::int32_t clamp_to_int32(std::int64_t value) noexcept {
     return static_cast<std::int32_t>(std::clamp<std::int64_t>(
@@ -887,15 +890,32 @@ Arena::Arena(ArenaDescription description)
 Arena::~Arena() = default;
 
 std::vector<std::uint8_t> Arena::save_checkpoint() const {
-    if (state_->stream_npcs) {
-        throw std::logic_error("Streamed expedition checkpoints are managed by the room.");
-    }
-    checkpoint::Writer writer;
+    checkpoint::Writer writer(state_->stream_npcs ? streamed_checkpoint_bytes : checkpoint::max_bytes);
     writer.number<std::uint32_t>(1);
     writer.number(rate_);
+    writer.flag(state_->stream_npcs);
     writer.number(state_->tick);
+    writer.count(state_->last_npc_steps);
+    writer.number(static_cast<std::uint64_t>(state_->last_movement_blockers_tested));
     writer.count(state_->players.size());
     writer.count(state_->npcs.size());
+    for (const auto id : state_->npcs) {
+        writer.number(static_cast<std::uint32_t>(id));
+        writer.position(state_->active_npcs.at(id).spawn);
+    }
+    writer.count(state_->dormant_npcs.size());
+    for (const auto& [id, npc] : state_->dormant_npcs) {
+        writer.number(static_cast<std::uint32_t>(id));
+        writer.position(npc.position);
+        writer.integer(npc.health);
+        writer.number(npc.ready_tick);
+        writer.flag(npc.buffs != nullptr);
+        if (npc.buffs) {
+            // Dormant attributes advance only after this actor wakes again.
+            writer.number(npc.buffs->tick_);
+            npc.buffs->write_checkpoint(writer);
+        }
+    }
     for (const auto who : state_->combatants) {
         const auto entity = state_->entity_for(who);
         writer.flag(entity != entt::null);
@@ -909,7 +929,7 @@ std::vector<std::uint8_t> Arena::save_checkpoint() const {
         writer.flag(attack.impact.has_value());
         if (attack.impact) {
             writer.number(attack.impact->tick);
-            writer.number(static_cast<std::uint8_t>(attack.impact->target));
+            writer.number(static_cast<std::uint32_t>(attack.impact->target));
             writer.flag(attack.impact->confirmed_in_history);
         }
         buffs.write_checkpoint(writer);
@@ -920,32 +940,89 @@ std::vector<std::uint8_t> Arena::save_checkpoint() const {
     writer.count(state_->events.size());
     for (const auto& event : state_->events) {
         writer.number(static_cast<std::uint8_t>(event.kind));
-        writer.number(static_cast<std::uint8_t>(event.source));
-        writer.number(static_cast<std::uint8_t>(event.target));
+        writer.number(static_cast<std::uint32_t>(event.source));
+        writer.number(static_cast<std::uint32_t>(event.target));
         writer.integer(event.damage);
     }
     return std::move(writer).finish();
 }
 
 void Arena::restore_checkpoint(std::span<const std::uint8_t> bytes) {
-    if (state_->stream_npcs) {
-        throw std::logic_error("Streamed expedition checkpoints are managed by the room.");
-    }
     using checkpoint::require;
-    checkpoint::Reader reader(bytes);
+    checkpoint::Reader reader(bytes, state_->stream_npcs ? streamed_checkpoint_bytes : checkpoint::max_bytes);
     require(reader.number<std::uint32_t>() == 1 && reader.number<std::uint32_t>() == rate_);
+    require(reader.flag() == state_->stream_npcs);
     auto next = std::make_unique<State>(description_);
     next->tick = reader.number<Tick>();
     require(next->tick < std::numeric_limits<Tick>::max() - std::numeric_limits<std::uint32_t>::max());
-    require(reader.count(next->players.size()) == next->players.size() && reader.count(next->npcs.size()) == next->npcs.size());
-    const auto read_combatant = [&] {
-        const auto target = static_cast<Combatant>(reader.number<std::uint8_t>());
-        require(std::ranges::find(next->combatants, target) != next->combatants.end());
-        return target;
+    next->actors.state_->tick = next->tick;
+    next->last_npc_steps = reader.number<std::uint32_t>();
+    const auto blocker_tests = reader.number<std::uint64_t>();
+    require(blocker_tests <= std::numeric_limits<std::size_t>::max());
+    next->last_movement_blockers_tested = static_cast<std::size_t>(blocker_tests);
+
+    require(reader.count(next->players.size()) == next->players.size());
+    const auto active = reader.count(reader.remaining() / active_npc_checkpoint_min_bytes);
+    require(next->stream_npcs || active == next->npcs.size());
+    const auto read_id = [&] { return static_cast<Combatant>(reader.number<std::uint32_t>()); };
+    std::optional<Combatant> previous;
+    for (std::uint32_t index = 0; index < active; ++index) {
+        const auto id = read_id();
+        const auto spawn = reader.position();
+        require(is_npc(id) && (!previous || *previous < id));
+        if (next->stream_npcs) {
+            auto fighter = next->npc_template;
+            fighter.spawn = spawn;
+            next->add_npc(id, fighter, spawn);
+        } else {
+            require(next->npcs[index] == id && next->active_npcs.at(id).spawn == spawn);
+        }
+        previous = id;
+    }
+
+    const auto dormant = reader.count(next->stream_npcs ? reader.remaining() / dormant_checkpoint_bytes : 0);
+    previous.reset();
+    std::optional<std::int32_t> maximum_without_buffs;
+    for (std::uint32_t index = 0; index < dormant; ++index) {
+        const auto id = read_id();
+        const auto position = reader.position();
+        const auto health = reader.integer();
+        const auto ready = reader.number<Tick>();
+        require(is_npc(id) && (!previous || *previous < id) && !next->active_npcs.contains(id) &&
+            position == next->in_bounds(position) && health >= 0);
+        std::unique_ptr<BuffSet> buffs;
+        if (reader.flag()) {
+            const auto frozen_at = reader.number<Tick>();
+            require(frozen_at <= next->tick);
+            buffs = std::make_unique<BuffSet>(next->actors.state_->catalog, next->npc_template.actor.attributes);
+            buffs->read_checkpoint(reader, frozen_at);
+            require(buffs->next_handle_ != 1 &&
+                health <= std::get<std::int32_t>(buffs->effective(next->npc_template.max_health_attribute).value()));
+        } else {
+            if (!maximum_without_buffs) {
+                BuffSet defaults(next->actors.state_->catalog, next->npc_template.actor.attributes);
+                maximum_without_buffs =
+                    std::get<std::int32_t>(defaults.effective(next->npc_template.max_health_attribute).value());
+            }
+            require(health <= *maximum_without_buffs);
+        }
+        next->dormant_npcs.emplace(id, DormantNpc{position, health, ready, std::move(buffs)});
+        previous = id;
+    }
+
+    const auto event_id = [&] {
+        const auto id = read_id();
+        if (const auto slot = player_slot(id)) {
+            require(*slot < next->players.size());
+        } else {
+            // A completed event can outlive residency of its streamed source or target.
+            require(next->stream_npcs || next->active_npcs.contains(id));
+        }
+        return id;
     };
     for (const auto who : next->combatants) {
         const bool present = reader.flag();
-        if (std::ranges::find(next->players, who) != next->players.end()) {
+        if (!is_npc(who)) {
             next->set_player_present(who, present);
         } else {
             require(present);
@@ -954,7 +1031,7 @@ void Arena::restore_checkpoint(std::span<const std::uint8_t> bytes) {
         const auto entity = next->require_fighter(who);
         auto [position, health, attack, buffs] = next->registry.get<Position, Health, MeleeAttack, BuffSet>(entity);
         position = reader.position();
-        require(position == next->in_bounds(position) && !next->collision.contains(position));
+        require(position == next->in_bounds(position));
         health.current = reader.integer();
         attack.windup_ticks = reader.number<std::uint32_t>();
         attack.cooldown_ticks = reader.number<std::uint32_t>();
@@ -963,20 +1040,35 @@ void Arena::restore_checkpoint(std::span<const std::uint8_t> bytes) {
             const auto impact = reader.number<Tick>();
             require(impact > next->tick && impact <= attack.ready_tick &&
                 attack.ready_tick - impact == attack.cooldown_ticks && health.current > 0);
-            attack.impact = AttackImpact{impact, read_combatant(), reader.flag()};
+            const auto target = read_id();
+            require(is_npc(who) != is_npc(target));
+            attack.impact = AttackImpact{impact, target, reader.flag()};
         }
         buffs.read_checkpoint(reader, next->tick);
         require(health.current >= 0 && health.current <= next->fighter_attribute(entity, &FighterAttributes::max_health));
     }
-    next->actors.state_->tick = next->tick;
-    for (const auto id : next->npcs) {
-        next->active_npcs.at(id).behavior->read_checkpoint(reader, next->tick);
+    // The host installs the working set before restore. Validate actual fighter
+    // locations against it after constructing the roster at its authored spawns.
+    next->collision = state_->collision;
+    for (const auto who : next->combatants) {
+        const auto entity = next->entity_for(who);
+        if (entity == entt::null) continue;
+        require(!next->collision.contains(next->registry.get<Position>(entity)));
+        const auto& impact = next->registry.get<MeleeAttack>(entity).impact;
+        require(!impact || next->entity_for(impact->target) != entt::null);
     }
-    const auto events = reader.count(next->combatants.size() * 3);
+    for (const auto id : next->npcs) {
+        next->active_npcs.at(id).behavior->read_checkpoint(reader, next->tick, next->stream_npcs);
+    }
+    const auto events = reader.count(reader.remaining() / combat_event_checkpoint_bytes);
     for (std::uint32_t i = 0; i < events; ++i) {
         const auto kind = reader.number<std::uint8_t>();
         require(kind <= static_cast<std::uint8_t>(CombatEventKind::defeated));
-        next->events.push_back({static_cast<CombatEventKind>(kind), next->tick, read_combatant(), read_combatant(), reader.integer()});
+        const auto source = event_id();
+        const auto target = event_id();
+        const auto damage = reader.integer();
+        require(damage >= 0 && is_npc(source) != is_npc(target));
+        next->events.push_back({static_cast<CombatEventKind>(kind), next->tick, source, target, damage});
     }
     require(reader.remaining() == 0);
     state_ = std::move(next);

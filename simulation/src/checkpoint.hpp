@@ -18,6 +18,8 @@ inline void require(bool valid) {
 
 class Writer {
 public:
+    explicit Writer(std::size_t limit = max_bytes) : limit_(limit) {}
+
     template<std::unsigned_integral T>
     void number(T value) {
         reserve(sizeof(T));
@@ -57,14 +59,17 @@ public:
     [[nodiscard]] std::vector<std::uint8_t> finish() && { return std::move(bytes_); }
 
 private:
-    void reserve(std::size_t extra) const { require(extra <= max_bytes - bytes_.size()); }
+    void reserve(std::size_t extra) const {
+        if (extra > limit_ - bytes_.size()) throw std::length_error("Simulation checkpoint exceeds its byte budget.");
+    }
+    std::size_t limit_;
     std::vector<std::uint8_t> bytes_;
 };
 
 class Reader {
 public:
-    explicit Reader(std::span<const std::uint8_t> bytes) : bytes_(bytes) {
-        require(bytes.size() <= max_bytes);
+    explicit Reader(std::span<const std::uint8_t> bytes, std::size_t limit = max_bytes) : bytes_(bytes) {
+        require(bytes.size() <= limit);
     }
 
     template<std::unsigned_integral T>

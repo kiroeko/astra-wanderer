@@ -4,10 +4,11 @@ import (
 	"net/http"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
-func (r *Rooms) recoveryGeneration(mode Mode) string {
-	if r.directory == nil || r.directory.recoveryModes[mode.Key] == "" {
+func (r *Rooms) recoveryGeneration(view roomdirectory.RoomView) string {
+	if r.directory == nil || !r.directory.recoveryEnabled(view) {
 		return ""
 	}
 	return r.directory.incarnation

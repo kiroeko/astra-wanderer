@@ -38,8 +38,8 @@ func TestExpeditionBowPayloadKeepsDirectionAndRate(t *testing.T) {
 func TestExpeditionArrowRecordAndAudience(t *testing.T) {
 	arrow := expeditionArrow{Flight: projectile.Flight{
 		ID: 7, Owner: 1, Position: projectile.Point{X: -3, Z: 4}, Velocity: projectile.Point{X: 100}, ExpiresAt: 125,
-	}}
-	change := arrow.regionRecord(120)
+	}, anchorTick: 120, anchorPosition: projectile.Point{X: -3, Z: 4}}
+	change := arrow.regionRecord()
 	if change.Record.Collection != expeditionProjectileCollection || change.Record.ID != "7" || change.X != -3 ||
 		change.Z != 4 || len(change.Record.Data) != 32 || binary.LittleEndian.Uint64(change.Record.Data) != 120 ||
 		binary.LittleEndian.Uint64(change.Record.Data[8:]) != 125 ||

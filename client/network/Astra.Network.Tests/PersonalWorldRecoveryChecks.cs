@@ -12,7 +12,7 @@ internal static class PersonalWorldRecoveryChecks
     private const string Prize = "rally-mark";
 
     private sealed record Account(string Email, string Password, string Character);
-    private sealed record Fixture(string Origin, string Source, string Survivor, Account[] Players, Account Outsider);
+    private sealed record Fixture(string Origin, string Source, string Survivor, Account[] Players, Account Outsider, bool ResumeAuthority = false);
 
     internal static async Task RunAsync()
     {
@@ -59,7 +59,11 @@ internal static class PersonalWorldRecoveryChecks
             await apis[0].RevokePersonalWorldVisitorAsync(world, outsider.Session!.Id, stop);
             await apis[0].PrepareUdpAsync(first.Room.Node, stop);
             for (var i = 0; i < seats.Length; i++)
-                seats[i] = Dial(original[i], out mechanisms[i]);
+            {
+                var grant = original[i];
+                var api = apis[i];
+                seats[i] = Dial(grant, out mechanisms[i], fixture.ResumeAuthority ? token => ResolveSeatAsync(api, grant, token) : null);
+            }
             await Until(() => seats.All(seat => seat.State == ClientState.Active && seat.RecordsReady &&
                 Actor(seat, CriticalGuard) is { Health: > 0 } && Actor(seat, OrdinaryGuard) is { Health: > 0 }) &&
                 mechanisms.All(view => view.ReadVisibleWorldObjects() is [{ Key: Beacon, Active: false }]),
@@ -115,34 +119,71 @@ internal static class PersonalWorldRecoveryChecks
             directions[0] = new(0, -1);
             await Until(() => Actor(seats[0], seats[0].ActorId) is { Position.Z: < -500 }, "moving the owner away from the safe camp");
             directions[0] = default;
-            Console.WriteLine($"PERSONAL_WORLD_BEFORE_CRASH {world} {room} {seats[0].Epoch}");
+            var movementTick = seats[0].LatestTick;
+            await Until(() => seats[0].LatestTick >= movementTick + 12, "committing the owner's stop before the crash");
             var oldEpoch = seats[0].Epoch;
+            var oldActorIds = seats.Select(seat => seat.ActorId).ToArray();
+            var woundedGuard = Actor(seats[0], OrdinaryGuard)!.Value.Health;
+            var savedPosition = Actor(seats[0], seats[0].ActorId)!.Value.Position;
+            var through = fixture.ResumeAuthority ? $" {seats[0].LatestTick}" : "";
+            Console.WriteLine($"PERSONAL_WORLD_BEFORE_CRASH {world} {room} {oldEpoch}{through}");
             Require(await Console.In.ReadLineAsync(stop) == "RECOVER", "Expected the source-host crash signal.");
-            await Until(() => seats.All(seat => seat.State is ClientState.Disconnected or ClientState.Failed),
-                "detecting the real source transport failure", allowDisconnected: true, seconds: 16);
-            for (var i = 0; i < seats.Length; i++)
-            {
-                mechanisms[i].Dispose();
-                seats[i].Dispose();
-            }
 
-            var replacements = await Task.WhenAll(apis.Select((api, i) => api.WaitForPersonalWorldRecoveryAsync(original[i], TimeSpan.FromSeconds(35), stop)));
-            var replacement = replacements[0].Room;
-            Require(replacement.Id != room && replacement.Node.Id == fixture.Survivor && replacement.Node.UdpIdentity != first.Room.Node.UdpIdentity &&
-                replacements.All(value => value.Room.Id == replacement.Id && value.Room.WorldId == world),
-                "The original members did not regroup on a single new signed authority.");
+            BackendRoom replacement;
+            if (fixture.ResumeAuthority)
+            {
+                var generation = first.AuthorityGeneration;
+                Require(generation is { Length: > 0 }, "The source did not issue a recoverable room grant.");
+                // The fixture runs all players in one process and GNS has one process-wide certificate.
+                // Keep the SDK seats and their tokens, then renew the shared socket identity once.
+                foreach (var seat in seats)
+                    seat.Disconnect();
+                GameClient.ResetUdpCredentials();
+                var location = await WaitForReplacementEndpointAsync(room);
+                await apis[0].PrepareUdpAsync(location.Node, stop);
+                foreach (var seat in seats)
+                    seat.Reconnect();
+                await Until(() => seats.All(seat => seat.State == ClientState.Active && seat.RecordsReady &&
+                    seat.TraceRoom.AuthorityGeneration != generation), "reconnecting all original signed seats", seconds: 40);
+                Require(location.Node.Id == fixture.Survivor && location.Node.UdpIdentity != first.Room.Node.UdpIdentity,
+                    "The original room did not move to the survivor's signed endpoint.");
+                replacement = first.Room with { Node = location.Node };
+                Require(seats.Select(seat => seat.ActorId).SequenceEqual(oldActorIds) && seats.All(seat =>
+                    seat.Epoch == oldEpoch && seat.TraceRoom.Room == room &&
+                    seat.TraceRoom.AuthorityGeneration == location.AuthorityGeneration && Actor(seat, OrdinaryGuard)?.Health == woundedGuard &&
+                    Actor(seat, CriticalGuard) is null or { Health: 0 }) &&
+                    Actor(seats[0], oldActorIds[0])?.Position == savedPosition && mechanisms.All(view =>
+                        view.ReadVisibleWorldObjects() is [{ Key: Beacon, Active: true }]),
+                    "Same-room recovery changed a seat, player position, guard health, or the committed mechanism view.");
+            }
+            else
+            {
+                await Until(() => seats.All(seat => seat.State is ClientState.Disconnected or ClientState.Failed),
+                    "detecting the real source transport failure", allowDisconnected: true, seconds: 16);
+                for (var i = 0; i < seats.Length; i++)
+                {
+                    mechanisms[i].Dispose();
+                    seats[i].Dispose();
+                }
+
+                var replacements = await Task.WhenAll(apis.Select((api, i) => api.WaitForPersonalWorldRecoveryAsync(original[i], TimeSpan.FromSeconds(35), stop)));
+                replacement = replacements[0].Room;
+                Require(replacement.Id != room && replacement.Node.Id == fixture.Survivor && replacement.Node.UdpIdentity != first.Room.Node.UdpIdentity &&
+                    replacements.All(value => value.Room.Id == replacement.Id && value.Room.WorldId == world),
+                    "The original members did not regroup on a single new signed authority.");
+                await apis[0].PrepareUdpAsync(replacement.Node, stop);
+                for (var i = 0; i < seats.Length; i++)
+                    seats[i] = Dial(replacements[i], out mechanisms[i]);
+                await Until(() => seats.All(seat => seat.State == ClientState.Active && seat.RecordsReady &&
+                    Actor(seat, OrdinaryGuard)?.Health == ordinaryHealth) && mechanisms.All(view =>
+                    view.ReadVisibleWorldObjects() is [{ Key: Beacon, Active: true }]),
+                    "an active beacon, fresh ordinary guard and all seats in the replacement world");
+                Require(seats.All(seat => seat.Epoch == seats[0].Epoch && seat.Epoch != oldEpoch && Actor(seat, CriticalGuard) is null) &&
+                    seats.Select(seat => seat.ActorId).Distinct().Count() == seats.Length &&
+                    Actor(seats[0], seats[0].ActorId) is { Position.Z: >= -400 },
+                    "The replacement did not rally safely, reset ordinary combat, or suppress the completed guard.");
+            }
             await ExpectDenied(() => outsider.RecoverPersonalWorldAsync(world, room, fixture.Outsider.Character, stop));
-            await apis[0].PrepareUdpAsync(replacement.Node, stop);
-            for (var i = 0; i < seats.Length; i++)
-                seats[i] = Dial(replacements[i], out mechanisms[i]);
-            await Until(() => seats.All(seat => seat.State == ClientState.Active && seat.RecordsReady &&
-                Actor(seat, OrdinaryGuard)?.Health == ordinaryHealth) && mechanisms.All(view =>
-                view.ReadVisibleWorldObjects() is [{ Key: Beacon, Active: true }]),
-                "an active beacon, fresh ordinary guard and all seats in the replacement world");
-            Require(seats.All(seat => seat.Epoch == seats[0].Epoch && seat.Epoch != oldEpoch && Actor(seat, CriticalGuard) is null) &&
-                seats.Select(seat => seat.ActorId).Distinct().Count() == seats.Length &&
-                Actor(seats[0], seats[0].ActorId) is { Position.Z: >= -400 },
-                "The replacement did not rally safely, reset ordinary combat, or suppress the completed guard.");
             Console.WriteLine("PERSONAL_WORLD_RALLIED");
             Require(activation == await apis[1].ActivateWorldObjectAsync(replacement.Id, accounts[1].Character, Beacon, "activate-rally-beacon", stop),
                 "The authorized edit could not recover its original receipt on the new host.");
@@ -159,6 +200,16 @@ internal static class PersonalWorldRecoveryChecks
                 var bag = await apis[i].InventoryAsync(accounts[i].Character, stop);
                 Require(pickup == retry && (i != 0 || pickup == firstPickup) && bag.Items is [{ Key: Prize, Quantity: 1 }],
                     $"Seat {i + 1} did not receive exactly one durable reward.");
+            }
+
+            if (fixture.ResumeAuthority)
+            {
+                for (var hit = 0; hit < 16 && Actor(seats[0], OrdinaryGuard) is { Health: > 0 }; hit++)
+                    await Strike(0, OrdinaryGuard);
+                Require(Actor(seats[0], OrdinaryGuard) is { Health: 0 }, "The resumed ordinary fight did not finish.");
+                var result = await apis[0].ExplorationAsync(room, accounts[0].Character, stop);
+                Require(result.Drops is [{ Item.Key: Prize } timed] && timed.Id != drops[0].Id,
+                    "The resumed ordinary fight did not produce exactly one distinct drop.");
             }
 
             await apis[^1].LeavePersonalWorldAsync(world, accounts[^1].Character, stop);
@@ -181,6 +232,25 @@ internal static class PersonalWorldRecoveryChecks
                 seat?.Dispose();
             foreach (var api in apis)
                 api.Dispose();
+        }
+
+        async Task<RoomReconnectTarget?> ResolveSeatAsync(BackendClient api, BackendGrant grant, CancellationToken token)
+        {
+            var location = await api.LocateRoomSeatAsync(grant.Room.Id, grant.CharacterId, token);
+            return location is null ? null : new(location.Node.Udp, location.Node.DirectIp, location.Node.UdpIdentity, location.AuthorityGeneration);
+        }
+
+        async Task<BackendRoomSeatLocation> WaitForReplacementEndpointAsync(string room)
+        {
+            using var waiting = CancellationTokenSource.CreateLinkedTokenSource(stop);
+            waiting.CancelAfter(TimeSpan.FromSeconds(35));
+            while (true)
+            {
+                var location = await apis[0].LocateRoomSeatAsync(room, accounts[0].Character, waiting.Token);
+                if (location?.Node.Id == fixture.Survivor)
+                    return location;
+                await Task.Delay(100, waiting.Token);
+            }
         }
 
         async Task Strike(int index, uint target)
@@ -244,10 +314,15 @@ internal static class PersonalWorldRecoveryChecks
         }
     }
 
-    private static GameClient Dial(BackendGrant grant, out StateGraphBinding<WorldObjectsGraphMechanism> mechanisms)
+    private static GameClient Dial(BackendGrant grant, out StateGraphBinding<WorldObjectsGraphMechanism> mechanisms,
+        Func<CancellationToken, Task<RoomReconnectTarget?>>? resolve = null)
     {
         var node = grant.Room.Node;
-        var client = new GameClient(new ClientOptions { Map = grant.Map, ExpectedUdpHost = node.UdpIdentity });
+        var client = new GameClient(new ClientOptions
+        {
+            Map = grant.Map, ExpectedUdpHost = node.UdpIdentity,
+            Reconnect = resolve is null ? null : new ReconnectPolicy { MaxDuration = TimeSpan.FromSeconds(38), MaxAttempts = 8 },
+        }, resolveReconnect: resolve);
         mechanisms = WorldObjectsGraph.Bind(client);
         client.Connect(node.Udp, grant.Room.Id, grant.GetTicketBytes(), authorityGeneration: grant.AuthorityGeneration ?? "");
         return client;

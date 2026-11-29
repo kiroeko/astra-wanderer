@@ -14,7 +14,7 @@ type expeditionWorldObjects struct {
 	active   map[string]bool
 	visible  map[netcode.ChunkID]struct{}
 	resident map[string]*expeditionMechanismProjection
-	pending  netcode.RegionUpdateQueue
+	pending  *netcode.RegionUpdateQueue
 }
 
 type expeditionMechanismProjection struct {
@@ -31,6 +31,7 @@ func (r *expeditionWorldObjects) step(layout *exploration.Layout, catalog *explo
 	}
 	if r.resident == nil {
 		r.resident = make(map[string]*expeditionMechanismProjection)
+		r.pending = new(netcode.RegionUpdateQueue)
 	}
 	changed := make(map[string]struct{})
 	mark := func(object exploration.WorldObject) { changed[object.Key] = struct{}{} }

@@ -27,29 +27,48 @@ type PersonalPosition struct {
 type PersonalRoom struct {
 	Store                 *Store
 	WorldID, RoomID, Mode string
+	RecoveryEnabled       bool
 	rooms                 *Rooms
 }
 
+func (r *Rooms) preparePersonalWorldOptions(ctx context.Context, mode Mode, options netcode.RoomOptions, world, room string) (netcode.RoomOptions, error) {
+	if mode.PreparePersonalRoom == nil {
+		return options, nil
+	}
+	return mode.PreparePersonalRoom(ctx, PersonalRoom{Store: r.store, WorldID: world, RoomID: room, Mode: mode.Key,
+		RecoveryEnabled: options.Recovery != nil, rooms: r}, options)
+}
+
 func (p PersonalRoom) Fence(ctx context.Context, tx *sql.Tx) error {
+	_, err := p.fence(ctx, tx, false)
+	return err
+}
+
+func (p PersonalRoom) fence(ctx context.Context, tx *sql.Tx, checkpoint bool) (string, error) {
 	if p.rooms == nil || tx == nil || !p.rooms.LeaseActive() {
-		return roomdirectory.ErrUnavailable
+		return "", roomdirectory.ErrUnavailable
 	}
 	if d := p.rooms.directory; d != nil {
-		var id string
-		err := tx.QueryRowContext(ctx, `SELECT r.id FROM hosted_rooms r JOIN room_hosts h ON h.id=r.host_id
-			WHERE r.id=$1 AND r.world_id=$2 AND r.mode_key=$3 AND h.id=$4 AND h.incarnation=$5
-				AND h.lease_until > clock_timestamp() FOR SHARE OF r,h`,
-			p.RoomID, p.WorldID, p.Mode, d.node.ID, d.incarnation).Scan(&id)
-		if IsMissing(err) {
-			return roomdirectory.ErrUnavailable
+		var owner string
+		lock := ` FOR SHARE OF r`
+		if checkpoint {
+			lock = ` AND r.checkpoint_enabled FOR NO KEY UPDATE OF r`
 		}
-		return err
+		err := tx.QueryRowContext(ctx, `WITH authority AS MATERIALIZED (
+			SELECT id FROM room_hosts WHERE id=$4 AND incarnation=$5 AND lease_until > clock_timestamp() FOR SHARE
+		) SELECT r.owner_id FROM authority h JOIN hosted_rooms r ON r.host_id=h.id
+			WHERE r.id=$1 AND r.world_id=$2 AND r.mode_key=$3 AND r.recovery_ready`+lock,
+			p.RoomID, p.WorldID, p.Mode, d.node.ID, d.incarnation).Scan(&owner)
+		if IsMissing(err) {
+			return "", roomdirectory.ErrUnavailable
+		}
+		return owner, err
 	}
 	view, err := p.rooms.Get(p.RoomID)
 	if err != nil || view.WorldID != p.WorldID || view.Mode != p.Mode || !view.Personal {
-		return roomdirectory.ErrUnavailable
+		return "", roomdirectory.ErrUnavailable
 	}
-	return nil
+	return view.Owner, nil
 }
 
 func (s *Store) openPersonalWorld(ctx context.Context, owner, mode string) (WorldSnapshot, error) {
@@ -151,7 +170,7 @@ func (s *Store) beginPersonalVisit(ctx context.Context, world string, user Ident
 		WHERE (personal_world_memberships.world_id, personal_world_memberships.session_id) = ($2,$3)
 		OR NOT EXISTS (SELECT 1 FROM hosted_seats s JOIN hosted_rooms r ON r.id=s.room_id
 			JOIN room_hosts h ON h.id=r.host_id
-			WHERE s.character_id=$1 AND h.lease_until > clock_timestamp())
+			WHERE s.character_id=$1 AND (h.lease_until > clock_timestamp() OR `+roomdirectory.RoomRetainsCheckpoint+`))
 		RETURNING `+worldMembershipColumns, character, world, user.SessionID, rand.Text()))
 	if errors.Is(err, ErrNotFound) {
 		return worldMembership{}, ErrConflict

@@ -26,6 +26,9 @@ type Passage struct {
 	TargetEpoch    string
 	WorldID        string
 	ReservationEnd time.Time
+	// Local checkpoint boundary after removing the source actor. The prepared
+	// receipt binds the actor rather than a tick because removal can retry.
+	SourceCheckpointTick uint64
 }
 
 type PassageRoute struct {
@@ -70,7 +73,7 @@ func (r Seats) PreparePassage(ctx context.Context, p Passage) error {
 		return err
 	}
 	defer tx.Rollback()
-	mode, err := lockPassageAuthority(ctx, tx, p)
+	mode, err := lockPassageAuthority(ctx, tx, p, false)
 	if err != nil {
 		return err
 	}
@@ -125,7 +128,7 @@ func (r Seats) CommitPassage(ctx context.Context, p Passage) error {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := lockPassageAuthority(ctx, tx, p); err != nil {
+	if _, err := lockPassageAuthority(ctx, tx, p, true); err != nil {
 		return err
 	}
 	var room string
@@ -161,6 +164,12 @@ func (r Seats) CommitPassage(ctx context.Context, p Passage) error {
 		if _, err := tx.ExecContext(ctx, `UPDATE hosted_seats SET room_id = $1, access_session_id = $3 WHERE character_id = $2`, p.Target, p.Character, p.Session); err != nil {
 			return err
 		}
+		if p.SourceCheckpointTick != 0 {
+			if _, err := tx.ExecContext(ctx, `UPDATE hosted_rooms SET checkpoint_min_tick = GREATEST(checkpoint_min_tick, $2)
+				WHERE id = $1 AND checkpoint_enabled`, p.Source, p.SourceCheckpointTick); err != nil {
+				return err
+			}
+		}
 		if _, err := tx.ExecContext(ctx, `UPDATE room_passages SET committed_at = statement_timestamp()
 			WHERE character_id = $1 AND request_key = $2`, p.Character, p.Request); err != nil {
 			return err
@@ -169,7 +178,7 @@ func (r Seats) CommitPassage(ctx context.Context, p Passage) error {
 	return tx.Commit()
 }
 
-func lockPassageAuthority(ctx context.Context, tx *sql.Tx, p Passage) (string, error) {
+func lockPassageAuthority(ctx context.Context, tx *sql.Tx, p Passage, committing bool) (string, error) {
 	var host, mode string
 	err := tx.QueryRowContext(ctx, `SELECT id FROM room_hosts WHERE id = $1 AND incarnation = $2
 		AND lease_until > clock_timestamp() FOR SHARE`, p.Authority.HostID, p.Authority.Incarnation).Scan(&host)
@@ -179,13 +188,16 @@ func lockPassageAuthority(ctx context.Context, tx *sql.Tx, p Passage) (string, e
 	if err != nil {
 		return "", err
 	}
+	roomLock := ` FOR SHARE OF src, dest`
+	if committing && p.SourceCheckpointTick != 0 {
+		roomLock = ` FOR NO KEY UPDATE OF src FOR SHARE OF dest`
+	}
 	err = tx.QueryRowContext(ctx, `SELECT dest.mode_key FROM hosted_rooms src JOIN hosted_rooms dest ON dest.id = $3
 		WHERE src.host_id = $1 AND dest.host_id = $1 AND src.id = $2 AND src.recovery_ready AND dest.recovery_ready
 		AND (src.parent_room_id = dest.id OR dest.parent_room_id = src.id)
 		AND (NOT EXISTS (SELECT 1 FROM world_states w WHERE w.id IN (src.world_id, dest.world_id) AND w.personal)
 			AND $4 = '' OR $4 <> '' AND src.world_id = $4 AND dest.world_id = $4
-			AND EXISTS (SELECT 1 FROM world_states w WHERE w.id = $4 AND w.personal))
-		FOR SHARE OF src, dest`, host, p.Source, p.Target, p.WorldID).Scan(&mode)
+			AND EXISTS (SELECT 1 FROM world_states w WHERE w.id = $4 AND w.personal))`+roomLock, host, p.Source, p.Target, p.WorldID).Scan(&mode)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", directory.ErrUnavailable
 	}

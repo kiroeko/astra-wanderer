@@ -13,7 +13,7 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-var errCheckpointBudget = errors.New("authority checkpoint exceeds storage budget")
+var errCheckpointBudget = ErrRoomCheckpointBudget
 
 type checkpointFrame struct {
 	Actors        []ActorState

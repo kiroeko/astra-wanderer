@@ -504,6 +504,108 @@ void expedition_accepts_live_collision_tiles() {
             "Negative-coordinate cells and their exact border must retain the same movement clipping.");
 }
 
+void expedition_checkpoint_continues_streamed_combat_and_collision() {
+    ArenaConfig config;
+    config.stream_npcs = true;
+    config.player_capacity = 4;
+    config.player.move_units_per_tick = 450;
+    config.player.melee.windup_ticks = 10;
+    config.npc_detection_range = 2'000;
+    config.npc.melee.windup_ticks = 12;
+    const auto near = npc_combatant(100'000);
+    const auto cold = npc_combatant(50'000);
+    const auto dead = npc_combatant(600);
+    const auto fresh = npc_combatant(300);
+    const auto relocated = npc_combatant(301);
+    const Position cold_spawn{40'000, 100};
+    const Position old_wake_point{1'400, 300};
+    const std::array blocks{ArenaBounds{{100, -50}, {210, 50}}};
+    const std::array restored_blocks{blocks[0], ArenaBounds{{1'390, 290}, {1'410, 310}}};
+    Arena original(config);
+    original.set_collision_blocks(blocks, 100);
+    original.set_player_present(player_combatant(3), true);
+    original.wake_npc(near, {600, 0});
+    original.wake_npc(cold, cold_spawn);
+    original.wake_npc(dead, {10'000, 0});
+    original.wake_npc(relocated, old_wake_point);
+    original.step({.attack = true, .activate_attack_buff = true});
+    require(original.fighter(near)->attack_impact_tick.has_value() &&
+            original.fighter(Combatant::player)->attack_impact_tick.has_value(),
+            "A streamed image must include active windups in both directions.");
+    require(original.damage_npc(Combatant::player, dead, config.npc.max_health), "The dead guard must stay resident.");
+    require(original.damage_npc(Combatant::player, cold, 7), "The cold guard must retain its wound.");
+    const BuffDefinition timed{.type = 53, .modifiers = {{"attack_damage", 3}}, .duration_ticks = 2};
+    const auto old_handle = original.apply_buff(cold, timed, 42);
+    require(original.sleep_npc(cold), "The wounded guard must go dormant.");
+    for (int i = 0; i < 4; ++i) original.step();
+    original.wake_npc(fresh, {25'000, 0});
+    require(original.damage_npc(Combatant::player, near, 1), "The checkpoint must include a wide ID in completed events.");
+    require(original.fighter(relocated)->position != old_wake_point, "The relocated guard must have left its wake point.");
+    original.set_collision_blocks(restored_blocks, 100);
+    const auto image = original.save_checkpoint();
+
+    Arena restored(config);
+    restored.set_collision_blocks(restored_blocks, 100);
+    try {
+        restored.restore_checkpoint(std::span(image).first(image.size() - 1));
+        require(false, "A truncated streamed image should fail.");
+    } catch (const std::invalid_argument&) {
+        require(restored.active_npcs().empty() && restored.tick() == 0,
+                "A failed streamed restore must retain the original arena.");
+    }
+    restored.restore_checkpoint(image);
+    require(std::ranges::equal(restored.active_npcs(), std::array{fresh, relocated, dead, near}) &&
+            restored.fighter(dead)->health == 0 && !restored.fighter(cold) &&
+            std::ranges::equal(original.events(), restored.events()) &&
+            restored.save_checkpoint() == image, "The streamed image must round trip exactly.");
+
+    for (auto* arena : {&original, &restored}) {
+        arena->wake_npc(cold, cold_spawn);
+        require(arena->fighter(cold)->health == config.npc.max_health - 7 && arena->buffs(cold).empty(),
+                "A restored dormant guard must preserve health and expire buffs on wake.");
+        require(arena->apply_buff(cold, timed, 42) > old_handle, "Dormant buffs must preserve future handle allocation.");
+    }
+    bool resolved = false;
+    for (int i = 0; i < 15; ++i) {
+        const PlayerInput input{.move = {1, 0}};
+        original.step(input);
+        restored.step(input);
+        require(original.save_checkpoint() == restored.save_checkpoint(), "The restored streamed fight diverged.");
+        if (i == 0) {
+            require(restored.fighter(Combatant::player)->position == Position{99, 0},
+                    "The hosted collision working set must remain installed on restore.");
+        }
+        resolved |= std::ranges::any_of(restored.events(), [&](const CombatEvent& event) {
+            return event.kind == CombatEventKind::attack_hit && event.target == near;
+        });
+    }
+    require(resolved, "The attack pending in the checkpoint must resolve after restore.");
+}
+
+void expedition_checkpoint_keeps_a_large_changed_cold_population() {
+    ArenaConfig config;
+    config.stream_npcs = true;
+    Arena original(config);
+    constexpr std::size_t cold_count = 12'000;
+    const Position spawn{40'000, 0};
+    for (std::size_t i = 0; i < cold_count; ++i) {
+        const auto guard = npc_combatant(i + 1);
+        original.wake_npc(guard, spawn);
+        require(original.damage_npc(Combatant::player, guard, 1) && original.sleep_npc(guard),
+                "Each visited guard should leave a compact record.");
+    }
+    original.step();
+    const auto image = original.save_checkpoint();
+    require(image.size() > 256 * 1024, "The streamed image should exceed the compact static arena budget.");
+    Arena restored(config);
+    restored.restore_checkpoint(image);
+    require(restored.active_npcs().empty() && restored.save_checkpoint() == image,
+            "A large checkpoint must restore dormant data without materializing fighters.");
+    restored.wake_npc(npc_combatant(cold_count), spawn);
+    require(restored.fighter(npc_combatant(cold_count))->health == config.npc.max_health - 1,
+            "The final dormant record must preserve its wound.");
+}
+
 } // namespace
 
 int main() {
@@ -522,6 +624,8 @@ int main() {
     expedition_guard_windup_and_defeat_survive_the_residency_boundary();
     expedition_capacity_sets_the_valid_seats_and_input_count();
     expedition_accepts_live_collision_tiles();
+    expedition_checkpoint_continues_streamed_combat_and_collision();
+    expedition_checkpoint_keeps_a_large_changed_cold_population();
     player_survives_fifteen_seconds_in_melee_range();
     std::cout << "Astra arena checks passed.\n";
 }

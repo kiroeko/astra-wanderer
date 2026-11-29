@@ -1,6 +1,7 @@
 package game
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -25,15 +26,15 @@ type encounterResult struct {
 	drops []pendingDrop
 }
 
-// PersonalExpeditionResults keeps normal enemy drops on the local journal and
-// commits a marked guard's completion and recoverable drops before publishing.
+// PersonalExpeditionResults commits persistent defeats before publication.
+// Checkpoint-enabled rooms share one transaction for the result and its image.
 func PersonalExpeditionResults(personal backend.PersonalRoom, submit func(context.Context, outbox.Message) error,
 	kind uint32, firstGuard netcode.ActorID, layout *exploration.Layout) func(context.Context, netcode.RoomEvents) error {
 	if layout.Drop == nil {
 		return nil
 	}
 	ordinary := guardDropCommitter(submit, kind, *layout.Drop, layout.Key, personal.WorldID)
-	if len(layout.CriticalEncounters) == 0 {
+	if len(layout.CriticalEncounters) == 0 && !personal.RecoveryEnabled {
 		return ordinary
 	}
 	critical := make(map[netcode.ActorID]string, len(layout.CriticalEncounters))
@@ -44,10 +45,8 @@ func PersonalExpeditionResults(personal backend.PersonalRoom, submit func(contex
 		if batch.Room != personal.RoomID {
 			return backend.ErrConflict
 		}
-		if !slices.ContainsFunc(batch.Events, func(event netcode.WorldEvent) bool {
-			return event.Kind == kind && critical[event.Target] != ""
-		}) {
-			return ordinary(ctx, batch)
+		if !slices.ContainsFunc(batch.Events, func(event netcode.WorldEvent) bool { return event.Kind == kind }) {
+			return nil
 		}
 		normalBatch := batch
 		normalBatch.Events = make([]netcode.WorldEvent, 0, len(batch.Events))
@@ -69,11 +68,39 @@ func PersonalExpeditionResults(personal backend.PersonalRoom, submit func(contex
 			}
 			completed = append(completed, result)
 		}
-		if err := persistCriticalEncounters(ctx, personal, layout.Key, batch, completed); err != nil {
-			return err
+		if personal.RecoveryEnabled {
+			return persistRecoverableExpeditionResults(ctx, personal, layout, kind, batch, normalBatch, completed)
+		}
+		if len(completed) != 0 {
+			if err := persistCriticalEncounters(ctx, personal, layout.Key, batch, completed); err != nil {
+				return err
+			}
 		}
 		return ordinary(ctx, normalBatch)
 	}
+}
+
+func persistRecoverableExpeditionResults(ctx context.Context, personal backend.PersonalRoom, layout *exploration.Layout,
+	kind uint32, batch, normalBatch netcode.RoomEvents, completed []encounterResult) error {
+	rewards, err := exploration.ResolveGuardRewards(normalBatch, kind, *layout.Drop, layout.Key)
+	if errors.Is(err, exploration.ErrDropConflict) {
+		return backend.ErrConflict
+	}
+	if err != nil || len(rewards.Drops) == 0 && len(completed) == 0 {
+		return err
+	}
+	rewards.WorldID = personal.WorldID
+	ordinary := pendingGuardDrops(rewards)
+	commit, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	return personal.CommitRecoveryResult(commit, batch, func(tx *sql.Tx) error {
+		if len(completed) != 0 {
+			if err := commitPersonalCriticalEncounters(commit, tx, personal, layout.Key, batch, completed); err != nil {
+				return err
+			}
+		}
+		return insertPersonalEncounterDrops(commit, tx, ordinary)
+	})
 }
 
 func resolveCriticalEncounter(worldID, mapKey, encounterKey string, kind uint32, rule exploration.Drop,
@@ -106,31 +133,37 @@ func persistCriticalEncounters(ctx context.Context, personal backend.PersonalRoo
 		if err := personal.Fence(writeCtx, tx); err != nil {
 			return struct{}{}, err
 		}
-		saved, err := lockCriticalWorld(writeCtx, tx, personal.WorldID)
-		if err != nil {
-			return struct{}{}, err
-		}
-		var characters []string
-		for _, result := range completed {
-			for _, drop := range result.drops {
-				characters = append(characters, drop.character)
-			}
-		}
-		active, err := personal.ActiveContributors(writeCtx, tx, characters)
-		if err != nil {
-			return struct{}{}, err
-		}
-		if err := retainActiveCriticalContributors(completed, active); err != nil {
-			return struct{}{}, err
-		}
-		return struct{}{}, commitCriticalEncounters(writeCtx, tx, personal.WorldID, mapKey, batch, completed, saved)
+		return struct{}{}, commitPersonalCriticalEncounters(writeCtx, tx, personal, mapKey, batch, completed)
 	})
 	return err
 }
 
+func commitPersonalCriticalEncounters(ctx context.Context, tx *sql.Tx, personal backend.PersonalRoom, mapKey string,
+	batch netcode.RoomEvents, completed []encounterResult) error {
+	saved, err := lockCriticalWorld(ctx, tx, personal.WorldID)
+	if err != nil {
+		return err
+	}
+	var characters []string
+	for _, result := range completed {
+		for _, drop := range result.drops {
+			characters = append(characters, drop.character)
+		}
+	}
+	active, err := personal.ActiveContributors(ctx, tx, characters)
+	if err != nil {
+		return err
+	}
+	completed = slices.Clone(completed)
+	if err := retainActiveCriticalContributors(completed, active); err != nil {
+		return err
+	}
+	return commitCriticalEncounters(ctx, tx, personal.WorldID, mapKey, batch, completed, saved)
+}
+
 func retainActiveCriticalContributors(completed []encounterResult, active map[string]bool) error {
 	for i := range completed {
-		completed[i].drops = slices.DeleteFunc(completed[i].drops, func(drop pendingDrop) bool {
+		completed[i].drops = slices.DeleteFunc(slices.Clone(completed[i].drops), func(drop pendingDrop) bool {
 			return !active[drop.character]
 		})
 		if len(completed[i].drops) == 0 {
@@ -189,7 +222,7 @@ func commitCriticalEncounters(ctx context.Context, tx *sql.Tx, worldID, mapKey s
 		}
 		keys[mapKey] = append(keys[mapKey], result.key)
 		added = true
-		if err := insertCriticalEncounterDrops(ctx, tx, result.drops); err != nil {
+		if err := insertPersonalEncounterDrops(ctx, tx, result.drops); err != nil {
 			return err
 		}
 	}
@@ -217,7 +250,7 @@ func commitCriticalEncounters(ctx context.Context, tx *sql.Tx, worldID, mapKey s
 	return nil
 }
 
-func insertCriticalEncounterDrops(ctx context.Context, tx *sql.Tx, drops []pendingDrop) error {
+func insertPersonalEncounterDrops(ctx context.Context, tx *sql.Tx, drops []pendingDrop) error {
 	if len(drops) == 0 {
 		return nil
 	}
@@ -250,10 +283,6 @@ func insertCriticalEncounterDrops(ctx context.Context, tx *sql.Tx, drops []pendi
 			eligible = append(eligible, drop)
 		}
 	}
-	if len(eligible) == 0 {
-		return nil
-	}
-	query, args := dropInsert(eligible)
-	_, err = tx.ExecContext(ctx, query, args...)
-	return err
+	slices.SortFunc(eligible, func(a, b pendingDrop) int { return cmp.Compare(a.ID, b.ID) })
+	return insertDropBatchTx(ctx, tx, eligible)
 }

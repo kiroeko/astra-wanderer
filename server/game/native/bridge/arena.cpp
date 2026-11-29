@@ -3,6 +3,7 @@
 #include <astra/sim/arena.hpp>
 
 #include <algorithm>
+#include <stdexcept>
 #include <variant>
 
 using namespace astra::sim;
@@ -207,10 +208,12 @@ int32_t astra_combat_save(void* handle, uint8_t* data, uint32_t capacity) {
     try {
         const auto bytes = static_cast<Arena*>(handle)->save_checkpoint();
         if (data) {
-            if (capacity < bytes.size()) return -1;
+            if (capacity < bytes.size()) return -2;
             std::ranges::copy(bytes, data);
         }
         return static_cast<int32_t>(bytes.size());
+    } catch (const std::length_error&) {
+        return -2;
     } catch (...) {
         return -1;
     }

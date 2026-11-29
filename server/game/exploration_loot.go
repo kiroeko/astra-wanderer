@@ -157,39 +157,42 @@ func (s *Service) stageDrops(ctx context.Context, drops []pendingDrop) error {
 				return drop.worldID != "" && !live[drop.worldID]
 			})
 		}
-		for part := range slices.Chunk(drops, dropRowsPerInsert) {
-			query, args := dropInsert(part)
-			// ON CONFLICT preserves the transaction when a replay mixes new
-			// and existing keys, including duplicate IDs in the same batch.
-			result, err := tx.ExecContext(ctx, query+" ON CONFLICT (id) DO NOTHING", args...)
-			if err != nil {
-				return struct{}{}, err
-			}
-			inserted, err := result.RowsAffected()
-			if err != nil {
-				return struct{}{}, err
-			}
-			if inserted == int64(len(part)) {
-				continue
-			}
-			for _, d := range part {
-				var same bool
-				err := tx.QueryRowContext(ctx, `SELECT room_id = $1 AND map_key = $2 AND character_id = $3 AND position_x = $4 AND position_z = $5
-					AND item_key = $6 AND quantity = $7 AND experience = $8 AND expires_at IS NOT DISTINCT FROM $9
-					AND world_id IS NOT DISTINCT FROM NULLIF($11,'') FROM exploration_drops WHERE id = $10`,
-					d.room, d.mapKey, d.character, d.Position.X, d.Position.Z, d.Item.Key, d.Item.Quantity, d.Experience,
-					dropExpiry(d.expiresAt), d.ID, d.worldID).Scan(&same)
-				if err != nil {
-					return struct{}{}, err
-				}
-				if !same {
-					return struct{}{}, backend.ErrConflict
-				}
-			}
-		}
-		return struct{}{}, nil
+		return struct{}{}, insertDropBatchTx(ctx, tx, drops)
 	})
 	return err
+}
+
+func insertDropBatchTx(ctx context.Context, tx *sql.Tx, drops []pendingDrop) error {
+	for part := range slices.Chunk(drops, dropRowsPerInsert) {
+		query, args := dropInsert(part)
+		// A retry can contain both new IDs and the exact committed drop rows.
+		result, err := tx.ExecContext(ctx, query+" ON CONFLICT (id) DO NOTHING", args...)
+		if err != nil {
+			return err
+		}
+		inserted, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if inserted == int64(len(part)) {
+			continue
+		}
+		for _, d := range part {
+			var same bool
+			err := tx.QueryRowContext(ctx, `SELECT room_id = $1 AND map_key = $2 AND character_id = $3 AND position_x = $4 AND position_z = $5
+				AND item_key = $6 AND quantity = $7 AND experience = $8 AND expires_at IS NOT DISTINCT FROM $9
+				AND world_id IS NOT DISTINCT FROM NULLIF($11,'') FROM exploration_drops WHERE id = $10`,
+				d.room, d.mapKey, d.character, d.Position.X, d.Position.Z, d.Item.Key, d.Item.Quantity, d.Experience,
+				dropExpiry(d.expiresAt), d.ID, d.worldID).Scan(&same)
+			if err != nil {
+				return err
+			}
+			if !same {
+				return backend.ErrConflict
+			}
+		}
+	}
+	return nil
 }
 
 func readProgress(character backend.Character) (ExplorationProgress, error) {

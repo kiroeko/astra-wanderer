@@ -34,7 +34,7 @@ func TestPostgresManagedReconnectReleaseFencesOlderAuthority(t *testing.T) {
 			if hold.Link.Actor == 0 || hold.Link.Version != 1 || time.Until(hold.Deadline) < 30*time.Second {
 				t.Fatalf("mode policy did not reach the actual reservation: %+v", hold)
 			}
-			if err := f.left.directory.seats().ReleaseReconnectHold(ctx, f.left.directory.seatAuthority(),
+			if err := f.left.directory.seats().ReleaseAtCheckpointBoundary(ctx, f.left.directory.seatAuthority(),
 				f.room.ID, character, 100); !errors.Is(err, roomdirectory.ErrUnavailable) {
 				t.Fatalf("a different host released the retained seat: %v", err)
 			}
