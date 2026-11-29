@@ -31,16 +31,48 @@ internal static class LiveChecks
         var last = await observer.SearchRoomsAsync(query with { Offset = 2 }, stop);
         Require(first is [{ Name: "A practice" }] && second is [{ Name: "B practice" }] && last.Length == 0,
             "The paged labelled directory leaked a private room or sorted incorrectly.");
+        var firstCursorPage = await observer.SearchRoomPageAsync(query, stop: stop);
+        Require(firstCursorPage.Rooms is [{ Name: "A practice" }] && firstCursorPage.Next is { Length: > 0 },
+            "The room cursor page did not produce the same first visible room and a continuation.");
+        var secondCursorPage = await observer.SearchRoomPageAsync(query, firstCursorPage.Next!, stop);
+        Require(secondCursorPage.Rooms is [{ Name: "B practice" }] && secondCursorPage.Next is null,
+            "The room cursor did not advance to the last visible room.");
+        await Expect("invalid", () => outsider.SearchRoomPageAsync(query, firstCursorPage.Next!, stop));
         await Expect("invalid", () => owner.CreateRoomWithLabelsAsync("Invalid", "arena", false,
             new Dictionary<string, string> { ["unregistered"] = "value" }, stop));
 
+        var visibleQuery = query with { Limit = 2 };
+        BackendGrant firstReservation;
+        using (var roomFeedStop = CancellationTokenSource.CreateLinkedTokenSource(stop))
+        await using (var roomFeed = observer.WatchPublicRoomsAsync(visibleQuery, roomFeedStop.Token).GetAsyncEnumerator())
+        {
+            Require(await roomFeed.MoveNextAsync() && roomFeed.Current.Rooms is [{ Name: "A practice" }, { Name: "B practice" }],
+                "The shared public lobby did not send a clean filtered snapshot.");
+            await using var accountFeed = outsider.LiveAsync(stop: stop, roomChanges: false).GetAsyncEnumerator(stop);
+            await WaitFor(accountFeed, BackendChange.Ready);
+            var baseline = roomFeed.Current.Revision;
+            firstReservation = await owner.ReserveAsync(room.Id, a.Id, stop);
+            Require(await roomFeed.MoveNextAsync() && roomFeed.Current.Revision > baseline &&
+                roomFeed.Current.Rooms is [{ Name: "B practice" }], "The shared lobby did not remove a room that fell below its free-seat filter.");
+            await owner.RequestFriendAsync(outsider.Session!.Id, stop);
+            Require(await accountFeed.MoveNextAsync() && accountFeed.Current == BackendChange.Notifications,
+                "The account-only stream lost notifications or still emitted room changes.");
+            await StopRoomFeedAsync(roomFeed, roomFeedStop);
+        }
+        using (var roomFeedStop = CancellationTokenSource.CreateLinkedTokenSource(stop))
+        await using (var reconnected = observer.WatchPublicRoomsAsync(visibleQuery, roomFeedStop.Token).GetAsyncEnumerator())
+        {
+            Require(await reconnected.MoveNextAsync() && reconnected.Current.Rooms is [{ Name: "B practice" }],
+                "Reconnecting the public directory did not start from a fresh baseline.");
+            await StopRoomFeedAsync(reconnected, roomFeedStop);
+        }
         await owner.RequestFriendAsync(observer.Session!.Id, stop);
         await WaitFor(directory, BackendChange.Notifications);
         Require((await observer.NotificationsAsync(unread: true, stop: stop)).Any(notification => notification.Kind == "friend_request"),
             "The notification invalidation arrived before its durable data.");
 
         GameClient.LoadNativeLibrary(Path.Combine(AppContext.BaseDirectory, "astra_native.dll"));
-        using var firstPlayer = Dial(await owner.ReserveAsync(room.Id, a.Id, stop));
+        using var firstPlayer = Dial(firstReservation);
         using var secondPlayer = Dial(await observer.ReserveAsync(room.Id, b.Id, stop));
         while (firstPlayer.State != ClientState.Active || secondPlayer.State != ClientState.Active)
         {
@@ -243,6 +275,14 @@ internal static class LiveChecks
         var client = new GameClient(new ClientOptions { AllowDirectIp = true });
         client.Connect(grant.Room.Node.Udp, grant.Room.Id, grant.GetTicketBytes());
         return client;
+    }
+
+    private static async Task StopRoomFeedAsync(IAsyncEnumerator<BackendRoomLobbyView> stream, CancellationTokenSource stop)
+    {
+        var pending = stream.MoveNextAsync();
+        stop.Cancel();
+        try { await pending; }
+        catch (OperationCanceledException) { }
     }
 
     private static async Task WaitFor(IAsyncEnumerator<BackendChange> stream, BackendChange change)

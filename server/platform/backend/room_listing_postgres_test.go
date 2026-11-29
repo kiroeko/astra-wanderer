@@ -155,7 +155,7 @@ func TestPostgresRoomListingUpdateAcrossHosts(t *testing.T) {
 	revision := func() uint64 {
 		t.Helper()
 		var value uint64
-		if err := store.db.QueryRowContext(ctx, `SELECT revision FROM live_topics WHERE topic = $1`, roomdirectory.Topic).Scan(&value); err != nil {
+		if err := store.db.QueryRowContext(ctx, `SELECT revision FROM live_topics WHERE topic = $1`, roomdirectory.ModeTopic(room.Mode)).Scan(&value); err != nil {
 			t.Fatal(err)
 		}
 		return value

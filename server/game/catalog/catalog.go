@@ -86,9 +86,19 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 			PersonalWorld: true, PersonalAdmission: game.PersonalPositionAdmission,
 			Options: netcode.RoomOptions{Initial: initial, Ruleset: native.ExpeditionRuleset, Actions: native.ExpeditionActions()}})
 	}
+	preferFilled := make(map[string]bool, len(settings.PreferFilledRooms))
+	for _, key := range settings.PreferFilledRooms {
+		_, enabled := configs[key]
+		layout := c.Layouts[key]
+		if !enabled || preferFilled[key] || layout != nil && layout.Parent != "" {
+			return nil, fmt.Errorf("gameplay.prefer_filled_rooms requires distinct enabled top-level modes, got %q", key)
+		}
+		preferFilled[key] = true
+	}
 	for i := range c.modes {
 		mode := &c.modes[i]
 		mode.Options.Config = configs[mode.Key]
+		mode.PreferFilledRooms = preferFilled[mode.Key]
 		mode.MatchLevel = game.CharacterLevel
 		mode.StringProperties = stringProperties[mode.Key]
 		mode.Matchmaking.ConfirmationTimeout = time.Duration(confirmationSeconds[mode.Key]) * time.Second

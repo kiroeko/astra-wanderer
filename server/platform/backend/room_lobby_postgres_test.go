@@ -104,11 +104,12 @@ func TestPostgresFilteredRoomLobbyAcrossHosts(t *testing.T) {
 	}
 	// Let a host lease expire without a lobby notification. The periodic
 	// comparison on the other host must remove the last visible room.
-	versions := map[string]uint64{roomdirectory.Topic: 0}
+	roomTopic := roomdirectory.ModeTopic("listing")
+	versions := map[string]uint64{roomdirectory.Topic: 0, roomTopic: 0}
 	if err := store.liveVersions(ctx, versions); err != nil {
 		t.Fatal(err)
 	}
-	before := versions[roomdirectory.Topic]
+	before, beforeMode := versions[roomdirectory.Topic], versions[roomTopic]
 	if _, err := store.db.ExecContext(ctx, `UPDATE room_hosts SET lease_until = clock_timestamp() - INTERVAL '1 second' WHERE id = $1`,
 		second.node.ID); err != nil {
 		t.Fatal(err)
@@ -116,9 +117,88 @@ func TestPostgresFilteredRoomLobbyAcrossHosts(t *testing.T) {
 	if patch := readLobbyStream(t, reopened, "rooms_patch"); !slices.Equal(patch.Remove, []string{b.ID}) || len(patch.Upsert) != 0 {
 		t.Fatalf("periodic recovery did not remove the expired listing: %+v", patch)
 	}
-	if err := store.liveVersions(ctx, versions); err != nil || before != versions[roomdirectory.Topic] {
+	if err := store.liveVersions(ctx, versions); err != nil || before != versions[roomdirectory.Topic] || beforeMode != versions[roomTopic] {
 		t.Fatalf("expiry recovery test unexpectedly received a directory topic revision: %v %v", versions, err)
 	}
+}
+
+func TestPostgresRoomLobbyRefreshesOnlyAffectedMode(t *testing.T) {
+	store := testPostgresStore(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+	defer cancel()
+	mode := useMatchPolicy("listing-other", MatchPolicy{})
+	mode.PersonalWorld = true
+	mode.PersonalAdmission = func(Character, *PersonalPosition) ([]byte, error) { return nil, nil }
+	_, host, entry, _ := roomTestHostsWithWorker(t, ctx, store, mode)
+	api := entry.Config.Handler.(*API)
+	owner := roomTestSession(t, ctx, store, Player, "game")
+	create := func(mode string, personal bool) roomdirectory.RoomView {
+		t.Helper()
+		view, err := host.create(ctx, owner.ID, roomdirectory.CreateRoom{Name: "Discovery fixture", Mode: mode, Personal: personal, Unlisted: personal}, "", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := host.publishOccupancy(ctx, view.ID); err != nil {
+			t.Fatal(err)
+		}
+		return view
+	}
+	first := create("listing", false)
+	second := create(mode.Key, false)
+	private := create(mode.Key, true)
+	watch := func(mode string) *roomLobby {
+		t.Helper()
+		player := roomTestSession(t, ctx, store, Player, "game")
+		client, err := api.live.subscribe(player.ID, liveSubscription{lobby: &roomdirectory.SearchQuery{Mode: mode, Limit: 64}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { api.live.unsubscribe(client) })
+		return client.lobby
+	}
+	a, b, all := watch(first.Mode), watch(second.Mode), watch("")
+	refresh := func(selected map[string]struct{}) {
+		t.Helper()
+		if _, err := api.refreshLive(ctx, selected, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	refresh(nil)
+	if len(a.frame.Load().rooms) != 1 || len(b.frame.Load().rooms) != 1 || len(all.frame.Load().rooms) != 2 {
+		t.Fatal("public filters returned a private world or lost a public room")
+	}
+	beforeA, beforeB, beforeAll := a.frame.Load(), b.frame.Load(), all.frame.Load()
+	baseline := api.live.lobbyQueries.Load()
+	versions := map[string]uint64{roomdirectory.Topic: 0, roomdirectory.ModeTopic(mode.Key): 0}
+	if err := store.liveVersions(ctx, versions); err != nil {
+		t.Fatal(err)
+	}
+	beforeHostChange, beforeModeChange := versions[roomdirectory.Topic], versions[roomdirectory.ModeTopic(mode.Key)]
+	for i := range 24 {
+		occupancy := roomdirectory.RoomOccupancy(private)
+		occupancy.Accepting = i%2 == 0
+		if err := roomdirectory.PatchOccupancy(ctx, store.db, host.node.ID, host.directory.incarnation,
+			map[string]roomdirectory.Occupancy{private.ID: occupancy}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.liveVersions(ctx, versions); err != nil || versions[roomdirectory.Topic] != beforeHostChange ||
+		versions[roomdirectory.ModeTopic(mode.Key)] != beforeModeChange {
+		t.Fatalf("private occupancy advanced public directory revisions: %v (%v)", versions, err)
+	}
+	refresh(nil)
+	if got := api.live.lobbyQueries.Load(); got != baseline {
+		t.Fatalf("private changes issued %d public projection queries", got-baseline)
+	}
+	accepting := false
+	if _, err := host.UpdateAdmission(ctx, second.ID, owner.ID, false, RoomAdmissionUpdate{Accepting: &accepting}); err != nil {
+		t.Fatal(err)
+	}
+	refresh(map[string]struct{}{roomdirectory.ModeTopic(second.Mode): {}})
+	if got := api.live.lobbyQueries.Load(); got != baseline+2 || a.frame.Load() != beforeA || b.frame.Load() == beforeB || all.frame.Load() == beforeAll {
+		t.Fatalf("changing one mode used %d queries, want 2 for the affected mode and unfiltered views", got-baseline)
+	}
+	t.Log("24 private changes resulted in zero public projection queries; one public mode change queried two of three groups")
 }
 
 type roomLobbyTestEvent struct {

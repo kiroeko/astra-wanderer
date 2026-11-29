@@ -454,6 +454,92 @@ func TestPostgresJoinExistingOnlyReservesEligibleRooms(t *testing.T) {
 	countRooms(persistent.Key, 1)
 }
 
+func TestPostgresQuickJoinRanksRegionAndAvailableRooms(t *testing.T) {
+	store := testPostgresStore(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	mode := useMatchPolicy(rand.Text(), MatchPolicy{})
+	mode.PreferFilledRooms = true
+	mode.Options.Config.MaxPlayers = 3
+	local, remote, entry, _ := roomTestHostsWithWorker(t, ctx, store, mode)
+	go func() { _ = local.network.Run(ctx) }()
+	if _, err := store.db.ExecContext(ctx, `UPDATE room_hosts SET region = CASE id WHEN $1 THEN 'east' ELSE 'west' END
+		WHERE id IN ($1, $2)`, local.node.ID, remote.node.ID); err != nil {
+		t.Fatal(err)
+	}
+	owner, resident := roomTestPlayer(t, ctx, store)
+	group := JoinRoomFilter{Mode: mode.Key, Labels: map[string]string{"phase": rand.Text()}}
+	create := func(host *Rooms) roomdirectory.RoomView {
+		t.Helper()
+		view, err := host.create(ctx, owner.ID, roomdirectory.CreateRoom{Name: "Expedition", Mode: mode.Key, Labels: group.Labels}, "", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return view
+	}
+	east, emptyWest, activeWest := create(local), create(remote), create(remote)
+	if emptyWest.ID > activeWest.ID {
+		emptyWest, activeWest = activeWest, emptyWest
+	}
+	if _, err := remote.Reserve(ctx, activeWest.ID, []Character{resident}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := remote.publishOccupancy(ctx, activeWest.ID); err != nil {
+		t.Fatal(err)
+	}
+	request := func(path string, player Session, character Character, filter JoinRoomFilter, wantStatus int) admission.Grant {
+		t.Helper()
+		var grant admission.Grant
+		var output any
+		if wantStatus == http.StatusCreated {
+			output = &grant
+		}
+		roomTestRequest(t, ctx, entry, http.MethodPost, path, player.AccessToken,
+			existingJoinRequest(t, character.ID, filter), wantStatus, output)
+		return grant
+	}
+	player, character := roomTestPlayer(t, ctx, store)
+	preferEast := group
+	preferEast.Region = "east"
+	first := request("/v1/rooms/join", player, character, preferEast, http.StatusCreated)
+	if first.Room.ID != east.ID {
+		t.Fatalf("east preference lost to more occupied west room: %s", first.Room.ID)
+	}
+	preferWest := group
+	preferWest.Region = "west"
+	if preferEast.key() != preferWest.key() {
+		t.Fatal("regional preferences split the room creation coordination key")
+	}
+	retry := request("/v1/rooms/join-or-create", player, character, preferWest, http.StatusCreated)
+	if retry.Room.ID != east.ID || retry.Ticket != first.Ticket || !retry.ExpiresAt.Equal(first.ExpiresAt) {
+		t.Fatalf("a different preference displaced the existing ticket: %+v", retry)
+	}
+	joiner, joining := roomTestPlayer(t, ctx, store)
+	best := request("/v1/rooms/join", joiner, joining, group, http.StatusCreated)
+	if best.Room.ID != activeWest.ID {
+		t.Fatalf("filled-room policy picked %s instead of %s", best.Room.ID, activeWest.ID)
+	}
+	closed := false
+	for _, room := range []roomdirectory.RoomView{emptyWest, activeWest} {
+		if _, err := remote.UpdateAdmission(ctx, room.ID, owner.ID, false, RoomAdmissionUpdate{Accepting: &closed}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	visitor, visiting := roomTestPlayer(t, ctx, store)
+	fallback := request("/v1/rooms/join-or-create", visitor, visiting, preferWest, http.StatusCreated)
+	if fallback.Room.ID != east.ID {
+		t.Fatalf("join-or-create did not fall back to an existing east room: %s", fallback.Room.ID)
+	}
+	newOwner, newCharacter := roomTestPlayer(t, ctx, store)
+	preferWest.Labels = map[string]string{"phase": rand.Text()}
+	created := request("/v1/rooms/join-or-create", newOwner, newCharacter, preferWest, http.StatusCreated)
+	if created.Room.Node.ID != remote.node.ID {
+		t.Fatalf("new allocation did not carry the west preference: %s", created.Room.Node.ID)
+	}
+	preferWest.Region = "invalid/region"
+	request("/v1/rooms/join", newOwner, newCharacter, preferWest, http.StatusBadRequest)
+}
+
 func TestPostgresJoinExistingReplaysLostCandidateGrant(t *testing.T) {
 	store := testPostgresStore(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)

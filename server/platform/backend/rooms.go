@@ -36,10 +36,12 @@ type Mode struct {
 	// Parent designates a linked child mode which cannot be entered directly.
 	Parent string
 	// PublicMap is optional client-facing metadata included verbatim in admission grants.
-	PublicMap     json.RawMessage
-	MatchLevel    func(Character) int
-	Matchmaking   MatchPolicy
-	AdmissionData func(Character) ([]byte, error)
+	PublicMap   json.RawMessage
+	MatchLevel  func(Character) int
+	Matchmaking MatchPolicy
+	// PreferFilledRooms ranks available public quick-join rooms by held seats.
+	PreferFilledRooms bool
+	AdmissionData     func(Character) ([]byte, error)
 	// HideRoomMember is a trusted admission policy. A hidden seat still
 	// participates in gameplay but other players do not see it in the roster.
 	HideRoomMember func(Character) bool

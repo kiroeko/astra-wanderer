@@ -20,6 +20,9 @@ import (
 )
 
 const presenceTopic = "presence"
+
+// This aggregate is computed when an unfiltered reader watches public rooms.
+const publicRoomTopic = "rooms:public"
 const maxLiveSubscriptionsPerAccount = 3
 
 // LiveWakeBus carries hints. The empty topic marks an acknowledged subscription.
@@ -91,6 +94,7 @@ type liveHub struct {
 	busConnected atomic.Bool
 	busPolls     atomic.Uint64
 	reconciles   atomic.Uint64
+	lobbyQueries atomic.Uint64
 }
 
 func newLiveHub() *liveHub {
@@ -172,8 +176,13 @@ func (a *API) refreshLive(ctx context.Context, selected map[string]struct{}, tim
 	h.mu.Lock()
 	clients := slices.Collect(maps.Keys(h.clients))
 	var lobbies []*roomLobby
-	if watchesTopic(selected, roomdirectory.Topic) {
-		lobbies = slices.Collect(maps.Values(h.lobbies))
+	roomChanges := watchesPublicRooms(selected)
+	allRoomChanges := watchesTopic(selected, roomdirectory.Topic)
+	for _, lobby := range h.lobbies {
+		topic := lobby.topic()
+		if allRoomChanges || topic == publicRoomTopic && roomChanges || watchesTopic(selected, topic) {
+			lobbies = append(lobbies, lobby)
+		}
 	}
 	h.mu.Unlock()
 	if len(clients) == 0 {
@@ -183,7 +192,8 @@ func (a *API) refreshLive(ctx context.Context, selected map[string]struct{}, tim
 	configsWatched := false
 	presenceWatched := false
 	checkPresence := watchesTopic(selected, presenceTopic)
-	if len(lobbies) != 0 {
+	for _, lobby := range lobbies {
+		topics[lobby.topic()] = 0
 		topics[roomdirectory.Topic] = 0
 	}
 	for _, client := range clients {
@@ -194,7 +204,7 @@ func (a *API) refreshLive(ctx context.Context, selected map[string]struct{}, tim
 			}
 		}
 		for _, watch := range client.watches {
-			if watchesTopic(selected, watch.topic) {
+			if watchesTopic(selected, watch.topic) || watch.topic == publicRoomTopic && roomChanges {
 				topics[watch.topic] = 0
 			}
 			configsWatched = configsWatched || (timers && strings.HasPrefix(watch.topic, configTopicPrefix))
@@ -204,10 +214,20 @@ func (a *API) refreshLive(ctx context.Context, selected map[string]struct{}, tim
 	if configsWatched {
 		noticesErr = a.store.Configs.ActivateDue(ctx)
 	}
+	_, localRoomWatch := topics[publicRoomTopic]
+	localRooms := a.rooms.directory == nil && (len(lobbies) != 0 || localRoomWatch)
+	if localRooms {
+		// Standalone rooms have no persisted directory revisions.
+		delete(topics, publicRoomTopic)
+		delete(topics, roomdirectory.Topic)
+		for _, lobby := range lobbies {
+			delete(topics, lobby.topic())
+		}
+	}
 	if err := a.store.liveVersions(ctx, topics); err != nil {
 		return true, errors.Join(noticesErr, controlErr, err)
 	}
-	if _, watchesRooms := topics[roomdirectory.Topic]; watchesRooms && a.rooms.directory == nil {
+	if localRooms {
 		catalog, err := json.Marshal(a.rooms.List("", "", false))
 		if err != nil {
 			return true, errors.Join(noticesErr, controlErr, err)
@@ -216,7 +236,12 @@ func (a *API) refreshLive(ctx context.Context, selected map[string]struct{}, tim
 			h.localCatalog = string(catalog)
 			h.localVersion++
 		}
-		topics[roomdirectory.Topic] = h.localVersion
+		for _, lobby := range lobbies {
+			topics[lobby.topic()] = h.localVersion
+		}
+		if localRoomWatch {
+			topics[publicRoomTopic] = h.localVersion
+		}
 	}
 	for _, client := range clients {
 		var changed uint32
@@ -239,7 +264,7 @@ func (a *API) refreshLive(ctx context.Context, selected map[string]struct{}, tim
 	if presenceWatched {
 		presenceErr = a.pollPresence(ctx, clients)
 	}
-	lobbiesErr := a.pollRoomLobbies(ctx, lobbies, topics[roomdirectory.Topic])
+	lobbiesErr := a.pollRoomLobbies(ctx, lobbies, topics)
 	chatWatched, chatErr := a.pollChatPresence(ctx, clients, selected, topics, timers)
 	return controlWorked || configsWatched || len(topics) != 0 || presenceWatched || chatWatched,
 		errors.Join(controlErr, noticesErr, presenceErr, lobbiesErr, chatErr)
@@ -248,6 +273,18 @@ func (a *API) refreshLive(ctx context.Context, selected map[string]struct{}, tim
 func watchesTopic(selected map[string]struct{}, topic string) bool {
 	_, watch := selected[topic]
 	return selected == nil || watch
+}
+
+func watchesPublicRooms(selected map[string]struct{}) bool {
+	if watchesTopic(selected, roomdirectory.Topic) {
+		return true
+	}
+	for topic := range selected {
+		if strings.HasPrefix(topic, roomdirectory.ModeTopicPrefix) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Store) liveVersions(ctx context.Context, topics map[string]uint64) error {
@@ -261,7 +298,14 @@ func (s *Store) liveVersions(ctx context.Context, topics map[string]uint64) erro
 }
 
 func (s *Store) readLiveVersions(ctx context.Context, keys []string, topics map[string]uint64) error {
-	rows, err := s.db.QueryContext(ctx, `SELECT topic, revision FROM live_topics WHERE topic = ANY($1)`, keys)
+	statement := `SELECT topic, revision FROM live_topics WHERE topic = ANY($1)`
+	args := []any{keys}
+	if slices.Contains(keys, publicRoomTopic) {
+		statement += ` UNION ALL SELECT $2, COALESCE(SUM(revision), 0) FROM live_topics
+			WHERE topic = $3 OR topic LIKE $4`
+		args = append(args, publicRoomTopic, roomdirectory.Topic, roomdirectory.ModeTopicPrefix+"%")
+	}
+	rows, err := s.db.QueryContext(ctx, statement, args...)
 	if err != nil {
 		return err
 	}
@@ -313,8 +357,15 @@ func (a *API) streamLive(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	watches := []liveWatch{{roomdirectory.Topic, "rooms"}, {inbox.Topic(user.ID), "notifications"}, {matchmaking.Topic(user.ID), "matchmaking"}}
 	query := r.URL.Query()
+	watches := []liveWatch{{inbox.Topic(user.ID), "notifications"}, {matchmaking.Topic(user.ID), "matchmaking"}}
+	switch query.Get("rooms") {
+	case "", "true":
+		watches = append(watches, liveWatch{publicRoomTopic, "rooms"})
+	case "false":
+	default:
+		return ErrInvalid
+	}
 	scope, target := query.Get("scope"), query.Get("channel")
 	if scope != "" || target != "" {
 		r.SetPathValue("scope", scope)

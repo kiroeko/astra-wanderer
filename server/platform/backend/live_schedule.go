@@ -145,4 +145,5 @@ func (h *liveHub) writeMetrics(w io.Writer) {
 	fmt.Fprintln(w, "# TYPE astra_live_polls_total counter")
 	fmt.Fprintf(w, "astra_live_polls_total{source=\"redis\"} %d\nastra_live_polls_total{source=\"reconcile\"} %d\n",
 		h.busPolls.Load(), h.reconciles.Load())
+	fmt.Fprintf(w, "# TYPE astra_room_lobby_queries_total counter\nastra_room_lobby_queries_total %d\n", h.lobbyQueries.Load())
 }

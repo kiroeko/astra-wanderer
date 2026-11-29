@@ -101,12 +101,16 @@ PostgreSQL 核对 612 份已领取的个人掉落、612 条资产流水，以及
 
 稀有标签改用 GIN 后，索引候选从 7,771 条降至 98 条，共享缓冲区命中从 1,075 降至 160。高命中率过滤和深偏移仍扫描或排序较多的数据。六个并发读者在两宿主共完成 120 次 HTTP 查询，同时远端房间的实际 HTTP 发票请求用时 34.3 ms，确认了数据库席位和返回地址。该组是短时 Windows 回环与 WSL PostgreSQL 验收，生产机器和网络的延迟单独测量。
 
+名称游标复测在同一个万条目录里从第 3,334 项开始读 37 个房间。偏移和游标各取 100 次经过认证的 HTTP 请求，两条路径返回相同的房间。偏移的 p95 为 7.913 ms，p99 为 8.326 ms。游标的 p95 为 1.698 ms，p99 为 2.178 ms。测试在 Windows 回环与 WSL PostgreSQL 上运行。[游标分页协议](BACKEND.md#账号角色和入房)
+
 找房另测同一存活宿主上的 1,024 条无对应运行房间的目录记录。一间实际可加入的房间排在这些记录之后。改动前发票需要 1,025 次跨宿主请求，耗时 122.0 ms。改动后由权威宿主检查本地房间，同一操作一次请求完成，耗时 23.9 ms。独立用例核对目录仍显示满员时复用已过期预留、私密切换、丢失发票应答后的原票重试。C# 跨宿主联测还从筛选入口拿到实际 GNS 票并收到完整权威状态。[入房回归](../../server/platform/backend/room_join_postgres_test.go) · [C# 联测](../../client/network/Astra.Network.Tests/Program.cs)
 
 占用刷新以 770 房对照以前的逐房 SQL。全量稳定时从 770 次调用降至 12 次，耗时约 183 → 152 ms。全量变化时从 1,540 次降至 12 次，约 440 → 160 ms。12 次含四批的更新、BEGIN 和 COMMIT。每批最多 256 房，只写占用相关字段，实际有变化才推进目录通知。回归核对锁冲突后的补刷、达到时限后从后续批次继续、宿主租约及代次，以及与立即调整入场策略并发的结果。[占用刷新回归](../../server/platform/backend/room_occupancy_scale_postgres_test.go)
 
+两个宿主的回归使用三个大厅过滤组，分别订阅两种玩法和全部玩法。24 次私人房间占用变化触发零次公开目录查询。改动一个公开房时只查询该玩法与全部玩法两个组。Windows 正式进程联测验证 Redis 选择性唤醒、断开时从 PostgreSQL 补读、恢复订阅和新宿主读取初始快照。[大厅回归](../../server/platform/backend/room_lobby_postgres_test.go) · [Redis 断流验收](../../server/scripts/redis_live_recovery.py)
+
 ```powershell
-python -B -u server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04 -- github.com/kiroeko/astra-wanderer/server/platform/backend '-run=^TestPostgres(RoomDirectoryScale|RoomOccupancyBatches|JoinOrCreateWithDenseDirectory)$' -v
+python -B -u server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04 -- github.com/kiroeko/astra-wanderer/server/platform/backend '-run=^TestPostgres(RoomDirectoryScale|RoomOccupancyBatches|JoinOrCreateWithDenseDirectory|RoomLobbyRefreshesOnlyAffectedMode|QuickJoinRanksRegionAndAvailableRooms)$' -v
 ```
 
 ## 测试环境

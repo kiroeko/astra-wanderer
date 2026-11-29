@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"net"
+	"slices"
 	"strconv"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
@@ -51,6 +52,7 @@ func checkConfig(args []string, output io.Writer) error {
 		RecordProjectionHz            float64                  `json:"record_projection_hz"`
 		MaxPlayers                    int                      `json:"max_players"`
 		MatchmakingWaitStages         []backend.MatchWaitStage `json:"matchmaking_wait_stages,omitempty"`
+		PreferFilledRooms             bool                     `json:"prefer_filled_rooms"`
 	}
 	modes := make(map[string]roomRates, len(settings.catalog.Configs))
 	for key, room := range settings.catalog.Configs {
@@ -58,7 +60,8 @@ func checkConfig(args []string, output io.Writer) error {
 			MoveHz:              float64(room.TicksPerSecond) / float64(room.MoveIntervalTicks),
 			SnapshotHz:          float64(room.TicksPerSecond) / float64(room.SnapshotIntervalTicks),
 			RecordIntervalTicks: room.RecordIntervalTicks, RecordProjectionIntervalTicks: room.RecordProjectionIntervalTicks,
-			MaxPlayers: room.MaxPlayers, MatchmakingWaitStages: settings.MatchmakingWaitStages[key]}
+			MaxPlayers: room.MaxPlayers, MatchmakingWaitStages: settings.MatchmakingWaitStages[key],
+			PreferFilledRooms: slices.Contains(settings.Gameplay.PreferFilledRooms, key)}
 		if room.RecordIntervalTicks != 0 {
 			rate.RecordHz = float64(room.TicksPerSecond) / float64(room.RecordIntervalTicks)
 		}

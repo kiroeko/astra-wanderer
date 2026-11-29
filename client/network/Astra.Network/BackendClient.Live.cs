@@ -17,23 +17,40 @@ public abstract record BackendLiveEvent
 
 public sealed record BackendRoomQuery(string Mode = "", string Sort = "", int Limit = 256, int Offset = 0, int MinSeats = 0,
     IReadOnlyDictionary<string, string>? Labels = null);
+public sealed record BackendRoomPage(BackendRoom[] Rooms, string? Next);
 
 public sealed partial class BackendClient
 {
-    public Task<BackendRoom[]> SearchRoomsAsync(BackendRoomQuery query, CancellationToken stop = default)
+    public Task<BackendRoom[]> SearchRoomsAsync(BackendRoomQuery query, CancellationToken stop = default) =>
+        AuthorizedAsync<BackendRoom[]>(HttpMethod.Get, RoomSearchPath("v1/rooms", query), null, stop);
+
+    /// <summary>Read a page ordered by room ID or by name and ID. Use the same filters for the next cursor.</summary>
+    public Task<BackendRoomPage> SearchRoomPageAsync(BackendRoomQuery query, string? after = null, CancellationToken stop = default)
     {
-        var path = FormattableString.Invariant($"v1/rooms?mode={Uri.EscapeDataString(query.Mode)}&sort={Uri.EscapeDataString(query.Sort)}&limit={query.Limit}&offset={query.Offset}&min_seats={query.MinSeats}");
+        if (query.Offset != 0)
+            throw new ArgumentException("Cursor pagination cannot use an offset.", nameof(query));
+        var path = RoomSearchPath("v1/rooms/page", query, includeOffset: false);
+        if (!string.IsNullOrEmpty(after))
+            path += $"&after={Uri.EscapeDataString(after)}";
+        return AuthorizedAsync<BackendRoomPage>(HttpMethod.Get, path, null, stop);
+    }
+
+    private static string RoomSearchPath(string endpoint, BackendRoomQuery query, bool includeOffset = true)
+    {
+        var path = FormattableString.Invariant($"{endpoint}?mode={Uri.EscapeDataString(query.Mode)}&sort={Uri.EscapeDataString(query.Sort)}&limit={query.Limit}&min_seats={query.MinSeats}");
+        if (includeOffset)
+            path += FormattableString.Invariant($"&offset={query.Offset}");
         if (query.Labels is not null)
             foreach (var (key, value) in query.Labels)
                 path += $"&label.{Uri.EscapeDataString(key)}={Uri.EscapeDataString(value)}";
-        return AuthorizedAsync<BackendRoom[]>(HttpMethod.Get, path, null, stop);
+        return path;
     }
 
     /// <summary>Wait for invalidations and fetch the affected state with the existing API.</summary>
     public async IAsyncEnumerable<BackendChange> LiveAsync(BackendChatSubscription? chat = null,
-        [EnumeratorCancellation] CancellationToken stop = default)
+        [EnumeratorCancellation] CancellationToken stop = default, bool roomChanges = true)
     {
-        await foreach (var update in LiveEventsAsync(chat, stop: stop))
+        await foreach (var update in LiveEventsAsync(chat, stop: stop, roomChanges: roomChanges))
         {
             if (update is BackendLiveEvent.Change change)
                 yield return change.Kind;
@@ -42,12 +59,14 @@ public sealed partial class BackendClient
 
     /// <summary>Observe invalidations and optionally consume notifications sent while this subscription is active.</summary>
     public async IAsyncEnumerable<BackendLiveEvent> LiveEventsAsync(BackendChatSubscription? chat = null,
-        bool onlineNotifications = false, [EnumeratorCancellation] CancellationToken stop = default)
+        bool onlineNotifications = false, [EnumeratorCancellation] CancellationToken stop = default, bool roomChanges = true)
     {
         var path = chat is null ? "v1/live" : $"v1/live?scope={Uri.EscapeDataString(chat.Scope)}" +
             $"&channel={Uri.EscapeDataString(chat.Channel)}&character_id={Uri.EscapeDataString(chat.CharacterId)}";
         if (onlineNotifications)
             path += chat is null ? "?online_notifications=true" : "&online_notifications=true";
+        if (!roomChanges)
+            path += path.Contains('?') ? "&rooms=false" : "?rooms=false";
         using var response = await OpenEventStreamAsync(path, stop);
         using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(stop));
         string? kind = null;

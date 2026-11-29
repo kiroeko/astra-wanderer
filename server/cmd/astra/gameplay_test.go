@@ -15,6 +15,7 @@ import (
 func TestGameplayRuleSelectionAndFullCharacterSave(t *testing.T) {
 	const initial = `{"level":3,"attributes":{"max_health":427,"fishing_luck":2.5,"title":"navigator","gifted":true},"quests":["dock"]}`
 	path := writeServeConfig(t, `{"format_version":1,"gameplay":{"enabled_modes":["farm","arena"],
+		"prefer_filled_rooms":["arena"],
 		"character_templates":[{"key":"pilot","name":"Pilot","initial":`+initial+`}],"arena_victory":{"gold":41}}}`)
 	c, err := loadServeSettings([]string{"-config", path})
 	if err != nil {
@@ -23,6 +24,11 @@ func TestGameplayRuleSelectionAndFullCharacterSave(t *testing.T) {
 	modes := c.catalog.Configs
 	if len(modes) != 2 || modes["farm"].MaxPlayers < 1 || modes["arena"].MaxPlayers < 1 {
 		t.Fatalf("wrong enabled modes: %v", modes)
+	}
+	for _, mode := range c.catalog.Definitions() {
+		if mode.PreferFilledRooms != (mode.Key == "arena") {
+			t.Fatalf("public discovery preference did not reach mode %q", mode.Key)
+		}
 	}
 	templates := c.catalog.Templates
 	if len(templates) != 1 || templates[0].Key != "pilot" || string(templates[0].Initial) != initial {
@@ -41,13 +47,17 @@ func TestGameplayRuleSelectionAndFullCharacterSave(t *testing.T) {
 
 func TestGameplayInvalidRules(t *testing.T) {
 	for name, rules := range map[string]string{
-		"typo":           `"arena_loot":{}`,
-		"empty modes":    `"enabled_modes":[]`,
-		"unknown mode":   `"enabled_modes":["raids"]`,
-		"duplicate mode": `"enabled_modes":["farm","farm"]`,
-		"missing child":  `"enabled_modes":["expedition"]`,
-		"missing parent": `"enabled_modes":["forest-chamber"]`,
-		"no templates":   `"character_templates":[]`,
+		"typo":                      `"arena_loot":{}`,
+		"empty modes":               `"enabled_modes":[]`,
+		"unknown mode":              `"enabled_modes":["raids"]`,
+		"duplicate mode":            `"enabled_modes":["farm","farm"]`,
+		"missing child":             `"enabled_modes":["expedition"]`,
+		"missing parent":            `"enabled_modes":["forest-chamber"]`,
+		"unknown quick-join mode":   `"prefer_filled_rooms":["raids"]`,
+		"disabled quick-join mode":  `"enabled_modes":["arena"],"prefer_filled_rooms":["farm"]`,
+		"duplicate quick-join mode": `"prefer_filled_rooms":["farm","farm"]`,
+		"child quick-join mode":     `"prefer_filled_rooms":["forest-chamber"]`,
+		"no templates":              `"character_templates":[]`,
 		"duplicate templates": `"character_templates":[{"key":"a","name":"A","initial":{"level":1}},
 				{"key":"a","name":"B","initial":{"level":2}}]`,
 		"save not object": `"character_templates":[{"key":"a","name":"A","initial":[] }]`,

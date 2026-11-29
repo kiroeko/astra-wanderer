@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -24,10 +25,11 @@ const (
 )
 
 // JoinRoomFilter matches a public room of the requested mode and labels.
-// Labels omitted by the caller do not restrict the search.
+// Region is an ordering preference with fallback to the other regions.
 type JoinRoomFilter struct {
 	Mode   string            `json:"mode"`
 	Labels map[string]string `json:"labels,omitempty"`
+	Region string            `json:"region,omitempty"`
 }
 
 func (filter JoinRoomFilter) matches(room roomdirectory.RoomView) bool {
@@ -40,7 +42,8 @@ func (filter JoinRoomFilter) matchesListing(room roomdirectory.CreateRoom, paren
 
 func (filter JoinRoomFilter) key() string {
 	// The JSON encoding orders map keys and gives label sets with the same
-	// meaning a single key across hosts.
+	// meaning a single key across hosts. A preference does not split this set.
+	filter.Region = ""
 	data, _ := json.Marshal(filter)
 	digest := sha256.Sum256(data)
 	return hex.EncodeToString(digest[:])
@@ -48,7 +51,8 @@ func (filter JoinRoomFilter) key() string {
 
 func (r *Rooms) joinMode(character Character, filter JoinRoomFilter) (Mode, error) {
 	mode, found := r.modes[filter.Mode]
-	if !found || !mode.validLabels(filter.Labels) || !ValidKey(character.ID, 64) || !ValidKey(character.AccountID, 64) {
+	if !found || !mode.validLabels(filter.Labels) || filter.Region != "" && !ValidKey(filter.Region, 24) ||
+		!ValidKey(character.ID, 64) || !ValidKey(character.AccountID, 64) {
 		return Mode{}, ErrInvalid
 	}
 	return mode, nil
@@ -108,7 +112,7 @@ func (r *Rooms) joinOrCreate(ctx context.Context, character Character, filter Jo
 	if !noCandidate {
 		return grant, err
 	}
-	room, err := r.allocateRoom(ctx, character.AccountID, roomdirectory.CreateRoom{Name: name, Mode: filter.Mode, Labels: filter.Labels}, token, false, key, "")
+	room, err := r.allocateRoom(ctx, character.AccountID, roomdirectory.CreateRoom{Name: name, Mode: filter.Mode, Labels: filter.Labels}, token, false, key, filter.Region)
 	if err != nil {
 		return admission.Grant{}, err
 	}
@@ -151,7 +155,8 @@ func (r *Rooms) reserveJoinCandidate(ctx context.Context, character Character, f
 	if r.directory == nil {
 		return r.reserveLocalJoinCandidate(ctx, character, filter)
 	}
-	hosts, err := r.directory.projection().JoinCandidateHosts(ctx, r.directory.node.ID, filter.Mode, filter.Labels)
+	hosts, err := r.directory.projection().JoinCandidateHosts(ctx, r.directory.node.ID, filter.Mode, filter.Labels,
+		filter.Region, r.modes[filter.Mode].PreferFilledRooms)
 	if err != nil {
 		return admission.Grant{}, err
 	}
@@ -175,24 +180,36 @@ func (r *Rooms) reserveJoinCandidate(ctx context.Context, character Character, f
 }
 
 func (r *Rooms) reserveLocalJoinCandidate(ctx context.Context, character Character, filter JoinRoomFilter) (admission.Grant, error) {
+	type candidate struct {
+		id        string
+		heldSeats int
+	}
+	preferFilled := r.modes[filter.Mode].PreferFilledRooms
 	r.mu.RLock()
 	now := time.Now()
-	candidates := make([]string, 0)
+	candidates := make([]candidate, 0)
 	if !r.draining && r.LeaseActive() {
 		for id, item := range r.items {
 			if item.control.pending.Load() != nil ||
 				filter.matchesListing(item.definition, item.parentRoom) && item.room.MayReserveNewSeat(now) {
-				candidates = append(candidates, id)
+				room := candidate{id: id}
+				if preferFilled {
+					occ := item.room.Occupancy()
+					room.heldSeats = occ.Connected + occ.Reconnecting + occ.Reserved
+				}
+				candidates = append(candidates, room)
 			}
 		}
 	}
 	r.mu.RUnlock()
-	slices.Sort(candidates)
-	for _, id := range candidates {
+	slices.SortFunc(candidates, func(a, b candidate) int {
+		return cmp.Or(cmp.Compare(b.heldSeats, a.heldSeats), cmp.Compare(a.id, b.id))
+	})
+	for _, candidate := range candidates {
 		if err := ctx.Err(); err != nil {
 			return admission.Grant{}, err
 		}
-		grants, err := r.reserve(ctx, id, []Character{character}, &filter)
+		grants, err := r.reserve(ctx, candidate.id, []Character{character}, &filter)
 		switch {
 		case err == nil:
 			return grants[0], nil

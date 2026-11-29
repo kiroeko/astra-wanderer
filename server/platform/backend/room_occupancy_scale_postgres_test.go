@@ -62,6 +62,7 @@ func TestPostgresRoomOccupancyBatches(t *testing.T) {
 	other, foreign := occupancyScaleHost(t, ctx, counted, account.ID, 1)
 	dir := host.directory
 	head, tail := views[0], views[rooms-1]
+	topic := roomdirectory.ModeTopic(head.Mode)
 	exec := func(query string, args ...any) {
 		t.Helper()
 		if _, err := store.db.ExecContext(ctx, query, args...); err != nil {
@@ -76,7 +77,7 @@ func TestPostgresRoomOccupancyBatches(t *testing.T) {
 	revision := func() uint64 {
 		t.Helper()
 		var revision uint64
-		if err := store.db.QueryRowContext(ctx, `SELECT revision FROM live_topics WHERE topic = $1`, roomdirectory.Topic).Scan(&revision); err != nil {
+		if err := store.db.QueryRowContext(ctx, `SELECT revision FROM live_topics WHERE topic = $1`, topic).Scan(&revision); err != nil {
 			t.Fatal(err)
 		}
 		return revision
@@ -88,7 +89,7 @@ func TestPostgresRoomOccupancyBatches(t *testing.T) {
 		if dirty {
 			want = roomdirectory.Occupancy{Connected: 11, Reconnecting: 12, Reserved: 13}
 		}
-		if err != nil || roomdirectory.RoomOccupancy(got) != want || !got.Unlisted || got.Labels["phase"] != "database" ||
+		if err != nil || roomdirectory.RoomOccupancy(got) != want || got.Unlisted || got.Labels["phase"] != "database" ||
 			got.ID != expected.ID || got.Name != expected.Name || got.Node != expected.Node || got.Mode != expected.Mode || got.Owner != account.ID {
 			t.Fatalf("occupancy or listing for %s: got %+v, want occupancy %+v, %v", expected.ID, got, want, err)
 		}
@@ -119,7 +120,7 @@ func TestPostgresRoomOccupancyBatches(t *testing.T) {
 		t.Logf("%s: %d rooms, %d SQL calls in %s", label, rooms, queries, time.Since(started))
 	}
 
-	exec(`INSERT INTO live_topics (topic) VALUES ($1) ON CONFLICT DO NOTHING`, roomdirectory.Topic)
+	exec(`INSERT INTO live_topics (topic) VALUES ($1) ON CONFLICT DO NOTHING`, topic)
 	before := revision()
 	measure("stable row by row", rooms, baseline)
 	measure("stable batches", 3*batches, refresh)
@@ -147,7 +148,7 @@ func TestPostgresRoomOccupancyBatches(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer blocked.Rollback()
-	if _, err := blocked.ExecContext(ctx, `SELECT revision FROM live_topics WHERE topic = $1 FOR UPDATE`, roomdirectory.Topic); err != nil {
+	if _, err := blocked.ExecContext(ctx, `SELECT revision FROM live_topics WHERE topic = $1 FOR UPDATE`, topic); err != nil {
 		t.Fatal(err)
 	}
 	work, done := context.WithTimeout(ctx, 100*time.Millisecond)
@@ -252,12 +253,12 @@ func occupancyScaleHost(t *testing.T, ctx context.Context, store *Store, owner s
 		if err != nil {
 			t.Fatal(err)
 		}
-		item := roomInstance{control: newRoomControlGate(), room: room, definition: roomdirectory.CreateRoom{Name: "Occupancy fixture", Mode: mode.Key, Labels: map[string]string{"phase": "runtime"}}, owner: owner}
+		item := roomInstance{control: newRoomControlGate(), room: room, definition: roomdirectory.CreateRoom{Name: "Occupancy fixture", Mode: mode.Key, Labels: map[string]string{"phase": "runtime"}, Unlisted: true}, owner: owner}
 		host.items[id] = item
 		ids[i], views[i] = id, host.view(item)
 	}
 	example := views[0]
-	example.Unlisted, example.Labels = true, map[string]string{"phase": "database"}
+	example.Unlisted, example.Labels = false, map[string]string{"phase": "database"}
 	data, err := json.Marshal(example)
 	if err != nil {
 		t.Fatal(err)
@@ -265,7 +266,7 @@ func occupancyScaleHost(t *testing.T, ctx context.Context, store *Store, owner s
 	// The fixture models rooms owned by many players without issuing one
 	// application allocation request (and creating an account) for every room.
 	if _, err := store.db.ExecContext(ctx, `INSERT INTO hosted_rooms (id, host_id, owner_id, mode_key, unlisted, snapshot)
-		SELECT id, $2, $3, $4, true, $5::jsonb || jsonb_build_object('id', id) FROM unnest($1::text[]) id`,
+		SELECT id, $2, $3, $4, false, $5::jsonb || jsonb_build_object('id', id) FROM unnest($1::text[]) id`,
 		ids, node.ID, owner, mode.Key, string(data)); err != nil {
 		t.Fatal(err)
 	}
@@ -285,5 +286,5 @@ func publishOccupancyRowByRow(ctx context.Context, d *roomDirectory, view roomdi
 		FROM room_hosts h WHERE h.id = r.host_id AND r.id = $2 AND h.id = $3 AND h.incarnation = $4
 		AND h.lease_until > clock_timestamp() AND NOT r.snapshot @> $1::jsonb`,
 		string(data), view.ID, d.node.ID, d.incarnation)
-	return markLiveChange(ctx, d.store.db, roomdirectory.Topic, result, err)
+	return markLiveChange(ctx, d.store.db, roomdirectory.ModeTopic(view.Mode), result, err)
 }

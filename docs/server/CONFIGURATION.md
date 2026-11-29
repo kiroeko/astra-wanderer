@@ -68,6 +68,8 @@ go run ./cmd/astra serve
 
 URL 未配置或 Redis 不可用时，宿主每 750 毫秒按需从 PostgreSQL 检查实时投影。Redis 正常时，已提交的主题变化会唤醒关注该主题的宿主，仍每 3 秒核对全部在用的实时投影，补读可能错过的通知。定时发布和在线过期每 750 毫秒独立检查。指标 `astra_live_redis_connected`、`astra_live_polls_total{source="redis"}` 和 `astra_live_polls_total{source="reconcile"}` 分别显示订阅状态、定向刷新和全量核对次数。[迁移验收](POSTGRESQL_MIGRATION.md)
 
+公开房间目录按玩法推进 PostgreSQL 修订。Redis 转发对应的提示，筛选某个玩法的大厅只需要刷新自己的目录。未指定玩法的大厅会跟踪所有公开玩法，私人世界的占用更新只影响该房间自身。[公开目录接口](BACKEND.md#账号角色和入房)
+
 ## Prometheus 抓取令牌
 
 可在本机生效的启动 JSON 中设置 `metrics.scrape_token`，由 Prometheus 作为 `Authorization: Bearer …` 访问该进程的 `GET /metrics`。留空时继续使用具有 `metrics.read` 的运营会话。令牌长度为 32 至 256 个无空格的可打印 ASCII 字符。账号密码所在的本机配置同样可保存此令牌。`check-config` 和运营配置检查只显示是否已设置。[指标语义](BACKEND.md#运行指标)
@@ -206,6 +208,7 @@ Steam 的 `app_id` 填应用编号，`web_key` 填平台密钥，`products` 接�
 | 启动字段 | 运行效果 |
 | --- | --- |
 | `gameplay.enabled_modes` | 本节点可以承载的玩法键列表。例如 `["arena","farm"]` 仅开放演练和农场。省略列表时启用全部内置玩法及当前地图目录的所有地图。显式列表至少一个键，每个键应存在且唯一。 |
+| `gameplay.prefer_filled_rooms` | 快速加入公开房时优先填充的玩法键数组，例如 `["expedition"]`。仅接受已启用的顶层玩法。默认空数组。`check-config` 为每个玩法显示生效值。 |
 | `host.exploration_config` | 探索地图目录文件的路径。省略时读取随程序编入的地图。启用的室内地图需要同时启用父地图，启用的传送门需要同时启用目的地。 [默认地图目录](../../server/game/exploration/layouts.json) · [地形层和预热配置](../network/WORLD_RESIDENCY.md#作者配置与预算) |
 | `gameplay.character_templates` | 创角界面的完整模板列表。每项包含唯一的 `key`、显示名 `name` 和存档对象 `initial`。创建角色时服务把所选模板的完整初始数据写入 PostgreSQL；已有角色再次登录时读取自己的存档。 |
 | `gameplay.arena_victory` | 演练击败目标 NPC 时，给每名参与角色发放 `gold` 和 `item`。可只写金币或只写物品，例如 `{"gold":40}`。金币和道具数量各不超过 1,000,000，至少一项大于零。 |

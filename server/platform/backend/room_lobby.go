@@ -29,9 +29,24 @@ type roomLobby struct {
 	clients map[*liveClient]struct{} // guarded by liveHub.mu
 
 	mu              sync.Mutex
-	catalogRevision uint64
+	catalogRevision roomLobbyRevision
 	checkedAt       time.Time
 	frame           atomic.Pointer[roomLobbyFrame]
+}
+
+type roomLobbyRevision struct {
+	scope, hosts uint64
+}
+
+func (l *roomLobby) topic() string {
+	if l.query.Mode == "" {
+		return publicRoomTopic
+	}
+	return roomdirectory.ModeTopic(l.query.Mode)
+}
+
+func (l *roomLobby) revision(versions map[string]uint64) roomLobbyRevision {
+	return roomLobbyRevision{scope: versions[l.topic()], hosts: versions[roomdirectory.Topic]}
 }
 
 type roomLobbyFrame struct {
@@ -60,7 +75,7 @@ func lobbyQueryKey(query roomdirectory.SearchQuery) string {
 	return values.Encode()
 }
 
-func (l *roomLobby) refresh(ctx context.Context, rooms *Rooms, revision uint64, force bool) (*roomLobbyFrame, bool, error) {
+func (a *API) refreshRoomLobby(ctx context.Context, l *roomLobby, revision roomLobbyRevision, force bool) (*roomLobbyFrame, bool, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	previous := l.frame.Load()
@@ -69,7 +84,10 @@ func (l *roomLobby) refresh(ctx context.Context, rooms *Rooms, revision uint64, 
 	}
 	// The subscribed catalog is public. An empty viewer never qualifies
 	// for the owner exception used by the ordinary room list.
-	visible, err := rooms.search(ctx, "", l.query)
+	if a.rooms.directory != nil {
+		a.live.lobbyQueries.Add(1)
+	}
+	visible, err := a.rooms.search(ctx, "", l.query)
 	if err != nil {
 		return nil, false, err
 	}
@@ -149,7 +167,7 @@ func (h *liveHub) notifyLobby(lobby *roomLobby) {
 	}
 }
 
-func (a *API) pollRoomLobbies(ctx context.Context, lobbies []*roomLobby, revision uint64) error {
+func (a *API) pollRoomLobbies(ctx context.Context, lobbies []*roomLobby, versions map[string]uint64) error {
 	if len(lobbies) == 0 {
 		return nil
 	}
@@ -162,7 +180,7 @@ func (a *API) pollRoomLobbies(ctx context.Context, lobbies []*roomLobby, revisio
 		index := a.live.lobbyCursor % len(lobbies)
 		a.live.lobbyCursor = (index + 1) % len(lobbies)
 		lobby := lobbies[index]
-		_, changed, err := lobby.refresh(ctx, a.rooms, revision, false)
+		_, changed, err := a.refreshRoomLobby(ctx, lobby, lobby.revision(versions), false)
 		if err != nil {
 			failures = append(failures, err)
 		} else if changed {
@@ -188,15 +206,15 @@ func (a *API) streamRoomLobby(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	defer a.live.unsubscribe(client)
-	var revision uint64
+	var revision roomLobbyRevision
 	if a.rooms.directory != nil {
-		versions := map[string]uint64{roomdirectory.Topic: 0}
+		versions := map[string]uint64{client.lobby.topic(): 0, roomdirectory.Topic: 0}
 		if err := a.store.liveVersions(setup, versions); err != nil {
 			return err
 		}
-		revision = versions[roomdirectory.Topic]
+		revision = client.lobby.revision(versions)
 	}
-	frame, changed, err := client.lobby.refresh(setup, a.rooms, revision, a.rooms.directory == nil)
+	frame, changed, err := a.refreshRoomLobby(setup, client.lobby, revision, a.rooms.directory == nil)
 	if err != nil {
 		return err
 	}

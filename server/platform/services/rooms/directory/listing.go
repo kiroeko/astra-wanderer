@@ -96,8 +96,10 @@ func (r Repository) UpdateSettingsTx(ctx context.Context, tx *sql.Tx, host, inca
 	if changed != 1 {
 		return RoomView{}, ErrUnavailable
 	}
-	if _, err := tx.ExecContext(ctx, "INSERT INTO live_topics (topic) VALUES ($1) ON CONFLICT (topic) DO UPDATE SET revision = live_topics.revision + 1", Topic); err != nil {
-		return RoomView{}, err
+	if next.ParentRoom == "" && (!current.Unlisted || !next.Unlisted) {
+		if err := MarkModeChanged(ctx, tx, next.Mode); err != nil {
+			return RoomView{}, err
+		}
 	}
 	return next, nil
 }

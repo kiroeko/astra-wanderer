@@ -134,13 +134,17 @@ HTTP 使用 `/v1`。客户端注册 `POST /v1/accounts`，用 `POST /v1/sessions
 
 回执仍为 `pending` 时，原操作者可用相同键与内容继续提交。`GET /v1/admin/rooms/{room}/pending-control` 允许有 `rooms.resolve`、`rooms.read` 和该操作修改权限的管理员查看当前权威宿主尚待处理的请求、原提交者、提交前设置及已校验的变更字段。无待处理项时返回 `{"operation":null}`。原操作者失权后，可在 `POST /v1/admin/rooms/{room}/control-operations/{operation}/resolution` 填写 `action` 为 `apply` 或 `cancel`，并注明 `reason`。应用使用原来的修订和请求内容，取消不会改动房间策略。审计记录原提交者、实际处置者、请求和原因。完成后重复同一处置返回原回执，改为相反处置会返回 409。权威失效后该代次的待处理操作成为 `stale`。[双宿主、提交故障及运营接手验收](../../server/platform/backend/operator_room_controls_postgres_test.go)
 
-`POST /v1/rooms/join-or-create` 接受 `character_id`、`mode`、可选 `labels` 和用于新建房间的 `name`，返回普通入房票据。C# SDK 提供 `JoinOrCreateAsync`。同组筛选请求跨节点协调，先检查角色已有的预留，再按目录找含匹配公开房的存活宿主。先查本宿主，随后按宿主 ID 查询，其内部按房间 ID 检查实时空位、标签和准入状态。确实找不到可用房时才创建。如果发票响应超时，下次请求先检查已提交的席位。房内传送和持久世界有各自的进入流程。[目录规模验收](LOAD_PROFILE.md#房间目录规模验收)
+`POST /v1/rooms/join-or-create` 接受 `character_id`、`mode`、可选 `labels`、可选 `region` 和用于新建房间的 `name`，返回普通入房票据。C# SDK 提供 `JoinOrCreateAsync`。先检查角色已有的预留，再按目录寻找匹配公开房。同地区的候选排在前面，其次尝试其他地区。`gameplay.prefer_filled_rooms` 可给指定玩法开启优先填充，宿主先查已占席更多且还有位的房。目录占用用于排序，实际空位、标签和准入由宿主确认。确实找不到可用房时才创建，并将同一个地区偏好交给新房分配器。发票响应超时后重试先检查已提交的席位。[目录规模验收](LOAD_PROFILE.md#房间目录规模验收)
 
-`POST /v1/rooms/join` 接受 `character_id`、`mode` 和可选 `labels`。它只给已存在且接受新席位的公开顶层房间预留席位，包括公开的持久房。无合格房间时返回 `404 not_found`。相同角色重试可取回尚有效的原票。C# SDK 提供 `JoinExistingAsync`。[跨宿主验收](../../server/platform/backend/room_join_postgres_test.go)
+`POST /v1/rooms/join` 接受 `character_id`、`mode`、可选 `labels` 和可选 `region`。它按同一策略寻找已存在且接受新席位的公开顶层房间，包括公开的持久房。无合格房间时返回 `404 not_found`。角色重试可取回尚有效的原票，即使改变了地区偏好。C# SDK 提供 `JoinExistingAsync`。[跨宿主验收](../../server/platform/backend/room_join_postgres_test.go)
 
 `POST /v1/rooms/lookup` 接受形如 `{"ids":["room-a","room-b"]}` 的对象，单次可提交 1 至 256 个 ID。返回房间数组，按每个 ID 第一次出现的顺序去重。可查看公开顶层房和账号自己创建的隐藏顶层房。过期、删除、其他账号的隐藏房及子房均忽略。C# SDK 提供 `LookupRoomsAsync`。[跨宿主验收](../../server/platform/backend/room_lookup_postgres_test.go)
 
-`GET /v1/rooms/live` 可用房间列表的筛选和分页参数订阅公开房。新连接先收 `rooms_snapshot`，再按顺序收含新增或变更房间、移除 ID 的 `rooms_patch`。排序变化时补发 `order`。服务端可用新的快照替换落后订阅的视图，改筛选或重连也会收到新快照。
+`GET /v1/rooms/page` 按游标浏览同一可见范围，支持 `mode`、`label.<key>`、`min_seats` 和 1 至 256 的 `limit`。`sort=id` 按房间 ID 排序，省略时也是这个顺序。`sort=name` 按名称和房间 ID 排序，同名房间也能连续翻页。首请求省略 `after`，后续把返回的 `next` 作为 `after`，直至响应省略 `next`。游标绑定账号和筛选条件，更换条件时应从第一页开始。每页读取最新的可见目录。C# SDK 提供 `SearchRoomPageAsync`。[跨宿主游标验收](../../server/platform/backend/room_search_page_postgres_test.go)
+
+`GET /v1/rooms/live` 可用房间列表的筛选和分页参数订阅公开房。新连接先收 `rooms_snapshot`，再按顺序收含新增或变更房间、移除 ID 的 `rooms_patch`。排序变化时补发 `order`。服务端可用新的快照替换落后订阅的视图，改筛选或重连也会收到新快照。平台按筛选条件合并查询。一个玩法的目录变化只唤醒该玩法与订阅全部玩法的目录，私人世界的占用变化不唤醒公开目录。宿主变化和定期核对处理租约失效及遗漏的通知。可用 `astra_room_lobby_queries_total` 观测大厅读取 PostgreSQL 的次数。[目录验收](LOAD_PROFILE.md#房间目录规模验收)
+
+C# SDK 的 `WatchPublicRoomsAsync` 会把补丁合并为当前列表。Godot 公共大厅使用这条推送，断开后重连以获取新的基线。个人世界通过各自的授权列表进入。客户端同时订阅账号通知时，可给 `GET /v1/live` 加 `rooms=false`，使该连接只接收选定的账号事件。
 
 ### 邮箱找回
 

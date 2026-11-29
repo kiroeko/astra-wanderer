@@ -3,8 +3,10 @@ package backend
 import (
 	"cmp"
 	"context"
+	"net/http"
 	"net/url"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -44,6 +46,8 @@ func readRoomQuery(values url.Values) (roomdirectory.SearchQuery, error) {
 	}
 	switch query.Sort {
 	case "", "name", "fullest", "emptiest":
+	case "id":
+		query.Sort = ""
 	default:
 		return roomdirectory.SearchQuery{}, ErrInvalid
 	}
@@ -85,6 +89,12 @@ func (r *Rooms) search(ctx context.Context, viewer string, query roomdirectory.S
 	if r.directory != nil {
 		return r.directory.projection().Search(ctx, viewer, query)
 	}
+	rooms := r.searchLocalRooms(viewer, query)
+	start := min(query.Offset, len(rooms))
+	return rooms[start:min(start+query.Limit, len(rooms))], nil
+}
+
+func (r *Rooms) searchLocalRooms(viewer string, query roomdirectory.SearchQuery) []roomdirectory.RoomView {
 	rooms := r.List(viewer, query.Mode, false)
 	rooms = slices.DeleteFunc(rooms, func(room roomdirectory.RoomView) bool {
 		return !roomdirectory.MatchesLabels(room.Labels, query.Labels) ||
@@ -105,6 +115,44 @@ func (r *Rooms) search(ctx context.Context, viewer string, query roomdirectory.S
 		}
 		return order
 	})
-	start := min(query.Offset, len(rooms))
-	return rooms[start:min(start+query.Limit, len(rooms))], nil
+	return rooms
+}
+
+func (r *Rooms) searchRoomPage(ctx context.Context, viewer string, query roomdirectory.SearchQuery, after string) (roomdirectory.RoomSearchPage, error) {
+	selection, err := roomdirectory.PrepareSearchPage(viewer, query, after)
+	if err != nil {
+		return roomdirectory.RoomSearchPage{}, directoryError(err)
+	}
+	if r.directory != nil {
+		return r.directory.projection().SearchPage(ctx, selection)
+	}
+	rooms := r.searchLocalRooms(viewer, query)
+	start := sort.Search(len(rooms), func(index int) bool { return selection.StartsAfter(rooms[index]) })
+	return selection.Page(rooms[start:]), nil
+}
+
+func (a *API) listRoomPage(w http.ResponseWriter, r *http.Request, user Identity) error {
+	values, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		return ErrInvalid
+	}
+	for key, value := range values {
+		if len(value) != 1 || key != "mode" && key != "sort" && key != "limit" && key != "min_seats" &&
+			key != "after" && !strings.HasPrefix(key, "label.") {
+			return ErrInvalid
+		}
+	}
+	query, err := readRoomQuery(values)
+	if err != nil {
+		return err
+	}
+	input := RoomPageHookInput{Mode: query.Mode, Sort: query.Sort, Labels: query.Labels, Limit: query.Limit, MinSeats: query.MinSeats, After: values.Get("after")}
+	page, err := runGameREST(a, r, user, "rooms.list_page", input, func(ctx context.Context, projected RoomPageHookInput) (roomdirectory.RoomSearchPage, error) {
+		query, err := projected.query()
+		if err != nil {
+			return roomdirectory.RoomSearchPage{}, err
+		}
+		return a.rooms.searchRoomPage(ctx, user.ID, query, projected.After)
+	})
+	return Respond(w, page, err)
 }

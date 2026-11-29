@@ -483,8 +483,10 @@ func (d *roomDirectory) publish(ctx context.Context, view roomdirectory.RoomView
 		if changed != 1 {
 			return struct{}{}, roomdirectory.ErrUnavailable
 		}
-		if err := markLive(ctx, tx, roomdirectory.Topic); err != nil {
-			return struct{}{}, err
+		if view.ParentRoom == "" && !view.Unlisted {
+			if err := roomdirectory.MarkModeChanged(ctx, tx, view.Mode); err != nil {
+				return struct{}{}, err
+			}
 		}
 		return struct{}{}, admission.RequireOpen(ctx, tx, view.Mode)
 	})
@@ -492,9 +494,13 @@ func (d *roomDirectory) publish(ctx context.Context, view roomdirectory.RoomView
 }
 
 func (d *roomDirectory) remove(ctx context.Context, id string) error {
-	result, err := d.store.db.ExecContext(ctx, `DELETE FROM hosted_rooms r USING room_hosts h
-		WHERE h.id = r.host_id AND r.id = $1 AND h.id = $2 AND h.incarnation = $3 AND h.lease_until > clock_timestamp()`, id, d.node.ID, d.incarnation)
-	return markLiveChange(ctx, d.store.db, roomdirectory.Topic, result, err)
+	_, err := d.store.db.ExecContext(ctx, `WITH removed AS (
+		DELETE FROM hosted_rooms r USING room_hosts h
+		WHERE h.id = r.host_id AND r.id = $1 AND h.id = $2 AND h.incarnation = $3 AND h.lease_until > clock_timestamp()
+		RETURNING r.mode_key, (r.parent_room_id IS NULL AND NOT r.unlisted AND r.recovery_ready) AS public
+	) INSERT INTO live_topics (topic) SELECT $4 || mode_key FROM removed WHERE public
+	ON CONFLICT (topic) DO UPDATE SET revision = live_topics.revision + 1`, id, d.node.ID, d.incarnation, roomdirectory.ModeTopicPrefix)
+	return err
 }
 
 func (d *roomDirectory) seats() admission.Seats {

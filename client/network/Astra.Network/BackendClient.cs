@@ -27,6 +27,7 @@ public sealed record BackendRoom(string Id, string Name, string Mode, BackendNod
 {
     public string? WorldId { get; init; }
     public bool Personal { get; init; }
+    public bool Unlisted { get; init; }
     public Dictionary<string, string>? Labels { get; init; }
 }
 
@@ -136,14 +137,14 @@ public sealed partial class BackendClient : IDisposable
             idempotencyKey: Guid.NewGuid().ToString("N"));
 
     public Task<BackendGrant> JoinOrCreateAsync(string mode, string character, IReadOnlyDictionary<string, string>? labels = null,
-        string? name = null, CancellationToken stop = default) =>
+        string? name = null, CancellationToken stop = default, string? region = null) =>
         AuthorizedAsync<BackendGrant>(HttpMethod.Post, "v1/rooms/join-or-create",
-            new { Mode = mode, CharacterId = character, Labels = labels, Name = name }, stop);
+            new { Mode = mode, CharacterId = character, Labels = labels, Name = name, Region = region }, stop);
 
     public Task<BackendGrant> JoinExistingAsync(string mode, string character, IReadOnlyDictionary<string, string>? labels = null,
-        CancellationToken stop = default) =>
+        CancellationToken stop = default, string? region = null) =>
         AuthorizedAsync<BackendGrant>(HttpMethod.Post, "v1/rooms/join",
-            new { Mode = mode, CharacterId = character, Labels = labels }, stop);
+            new { Mode = mode, CharacterId = character, Labels = labels, Region = region }, stop);
 
     public Task<BackendGrant> ReserveAsync(string room, string character, CancellationToken stop = default) =>
         AuthorizedAsync<BackendGrant>(HttpMethod.Post, $"v1/rooms/{Uri.EscapeDataString(room)}/reservations",

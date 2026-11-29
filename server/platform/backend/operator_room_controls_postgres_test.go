@@ -300,11 +300,12 @@ func TestPostgresRoomControlResolvesAfterOriginalOperatorRevoked(t *testing.T) {
 			base := "/v1/admin/rooms/" + room.ID
 			topicRevision := func() uint64 {
 				t.Helper()
-				var revision uint64
-				if err := right.db.QueryRowContext(ctx, `SELECT revision FROM live_topics WHERE topic = $1`, roomdirectory.Topic).Scan(&revision); err != nil {
+				topic := roomdirectory.ModeTopic(room.Mode)
+				versions := map[string]uint64{topic: 0}
+				if err := right.liveVersions(ctx, versions); err != nil {
 					t.Fatal(err)
 				}
-				return revision
+				return versions[topic]
 			}
 			beforeRevision := topicRevision()
 			body := `{"admission":{"capacity":3,"accepting":false,"reservation_seconds":34},"listing":{"labels":{"phase":"new"},"unlisted":true}}`

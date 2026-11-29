@@ -35,6 +35,10 @@ type SearchQuery struct {
 }
 
 func SearchStatement(user string, query SearchQuery) (string, []any) {
+	return searchStatement(user, query, roomSearchAnchor{})
+}
+
+func searchStatement(user string, query SearchQuery, after roomSearchAnchor) (string, []any) {
 	const filled = `((r.snapshot->>'connected')::integer + (r.snapshot->>'reserved')::integer
 		+ (r.snapshot->>'reconnecting')::integer)`
 	statement := `SELECT r.snapshot` + discoverableRoom + ` AND r.parent_room_id IS NULL`
@@ -55,16 +59,26 @@ func SearchStatement(user string, query SearchQuery) (string, []any) {
 	if query.MinSeats > 0 {
 		statement += ` AND (r.snapshot->>'accepting')::boolean AND (r.snapshot->>'capacity')::integer - ` + filled + ` >= ` + bind(query.MinSeats)
 	}
+	if after.ID != "" {
+		if query.Sort == "name" {
+			statement += ` AND (r.room_name, r.id) > (` + bind(after.Name) + `, ` + bind(after.ID) + `)`
+		} else {
+			statement += ` AND r.id > ` + bind(after.ID)
+		}
+	}
 	statement += ` ORDER BY `
 	switch query.Sort {
 	case "name":
-		statement += `(r.snapshot->>'name') COLLATE "C", `
+		statement += `r.room_name, `
 	case "fullest":
 		statement += filled + ` DESC, `
 	case "emptiest":
 		statement += filled + ` ASC, `
 	}
-	statement += `r.id LIMIT ` + bind(query.Limit) + ` OFFSET ` + bind(query.Offset)
+	statement += `r.id LIMIT ` + bind(query.Limit)
+	if query.Offset != 0 {
+		statement += ` OFFSET ` + bind(query.Offset)
+	}
 	return statement, args
 }
 
@@ -76,19 +90,27 @@ func roomLabelConditions(labels map[string]string, bind func(any) string) string
 	return ` AND r.labels @> ` + bind(string(encoded)) + `::jsonb`
 }
 
-func (r Repository) JoinCandidateHosts(ctx context.Context, local, mode string, labels map[string]string) ([]Node, error) {
+func (r Repository) JoinCandidateHosts(ctx context.Context, local, mode string, labels map[string]string, region string, preferFilled bool) ([]Node, error) {
 	args := []any{mode, local}
 	bind := func(value any) string {
 		args = append(args, value)
 		return "$" + strconv.Itoa(len(args))
 	}
-	// Restrict the owner set with committed listing data. Only the owner
-	// checks capacity, since directory occupancy can lag an expired ticket.
+	eligibleRooms := `FROM hosted_rooms r WHERE r.host_id = h.id AND r.mode_key = $1
+		AND r.recovery_ready AND NOT r.unlisted AND r.parent_room_id IS NULL` + roomLabelConditions(labels, bind)
+	// A projected empty seat is a ranking hint. The owner checks capacity,
+	// including expired reservations that have yet to be reflected here.
 	statement := `SELECT h.id, h.role, h.api_origin, h.udp_endpoint, h.direct_ip, h.udp_identity FROM room_hosts h
-		WHERE h.lease_until > statement_timestamp() AND h.accepts_rooms AND EXISTS (
-			SELECT 1 FROM hosted_rooms r WHERE r.host_id = h.id AND r.mode_key = $1
-				AND NOT r.unlisted AND r.parent_room_id IS NULL` + roomLabelConditions(labels, bind) +
-		`) ORDER BY (h.id = $2) DESC, h.id`
+		WHERE h.lease_until > statement_timestamp() AND h.accepts_rooms AND EXISTS (SELECT 1 ` + eligibleRooms + `) ORDER BY `
+	if region != "" {
+		statement += `(h.region = ` + bind(region) + `) DESC, `
+	}
+	if preferFilled {
+		const filled = `((r.snapshot->>'connected')::integer + (r.snapshot->>'reserved')::integer + (r.snapshot->>'reconnecting')::integer)`
+		statement += `COALESCE((SELECT MAX(` + filled + `) ` + eligibleRooms + `
+			AND (r.snapshot->>'accepting')::boolean AND ` + filled + ` < (r.snapshot->>'capacity')::integer), -1) DESC, `
+	}
+	statement += `(h.id = $2) DESC, h.id`
 	rows, err := r.db.QueryContext(ctx, statement, args...)
 	if err != nil {
 		return nil, err
@@ -106,7 +128,11 @@ func (r Repository) JoinCandidateHosts(ctx context.Context, local, mode string, 
 }
 
 func (r Repository) Search(ctx context.Context, user string, query SearchQuery) ([]RoomView, error) {
-	statement, args := SearchStatement(user, query)
+	return r.search(ctx, user, query, roomSearchAnchor{})
+}
+
+func (r Repository) search(ctx context.Context, user string, query SearchQuery, after roomSearchAnchor) ([]RoomView, error) {
+	statement, args := searchStatement(user, query, after)
 	rows, err := r.db.QueryContext(ctx, statement, args...)
 	if err != nil {
 		return nil, err

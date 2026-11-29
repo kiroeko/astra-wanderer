@@ -16,6 +16,19 @@ type RoomListHookInput struct {
 	MinSeats int               `json:"min_seats"`
 }
 
+type RoomPageHookInput struct {
+	Mode     string            `json:"mode"`
+	Sort     string            `json:"sort"`
+	Labels   map[string]string `json:"labels"`
+	Limit    int               `json:"limit"`
+	MinSeats int               `json:"min_seats"`
+	After    string            `json:"after"`
+}
+
+func (input RoomPageHookInput) query() (roomdirectory.SearchQuery, error) {
+	return (RoomListHookInput{Mode: input.Mode, Sort: input.Sort, Labels: input.Labels, Limit: input.Limit, MinSeats: input.MinSeats}).query()
+}
+
 type RoomLookupHookInput struct {
 	IDs []string `json:"ids"`
 }

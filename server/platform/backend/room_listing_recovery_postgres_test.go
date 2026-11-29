@@ -175,11 +175,12 @@ func TestPostgresRoomListingRecoveryPreservesAuthorityAndSeats(t *testing.T) {
 	}
 	revision := func() uint64 {
 		t.Helper()
-		values := map[string]uint64{roomdirectory.Topic: 0}
+		topic := roomdirectory.ModeTopic(mode.Key)
+		values := map[string]uint64{topic: 0}
 		if err := store.liveVersions(ctx, values); err != nil {
 			t.Fatal(err)
 		}
-		return values[roomdirectory.Topic]
+		return values[topic]
 	}
 	before := revision()
 	if err := ownerRooms.refreshDirectory(ctx); err != nil {

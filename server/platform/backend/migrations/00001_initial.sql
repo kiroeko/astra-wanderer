@@ -414,6 +414,7 @@ CREATE TABLE hosted_rooms (
     recovery_claim VARCHAR(26) COLLATE "C",
     recovery_claim_until TIMESTAMPTZ,
     labels JSONB GENERATED ALWAYS AS (COALESCE(snapshot->'labels', '{}'::jsonb)) STORED,
+    room_name TEXT COLLATE "C" GENERATED ALWAYS AS (snapshot->>'name') STORED,
     CONSTRAINT hosted_room_request UNIQUE (owner_id, request_id),
     CONSTRAINT hosted_rooms_passage UNIQUE (parent_room_id, mode_key),
     CHECK (NOT checkpoint_enabled OR (parent_room_id IS NULL AND world_id IS NULL)),
@@ -423,6 +424,7 @@ CREATE TABLE hosted_rooms (
     FOREIGN KEY (world_id) REFERENCES world_states(id)
 );
 CREATE INDEX hosted_rooms_mode ON hosted_rooms (unlisted, mode_key, id);
+CREATE INDEX hosted_rooms_name ON hosted_rooms (room_name, id) WHERE parent_room_id IS NULL AND recovery_ready;
 CREATE UNIQUE INDEX hosted_rooms_world ON hosted_rooms (world_id) WHERE parent_room_id IS NULL;
 CREATE INDEX hosted_rooms_host_id_fk_idx ON hosted_rooms (host_id);
 CREATE INDEX hosted_rooms_labels ON hosted_rooms USING GIN (labels jsonb_path_ops) WHERE parent_room_id IS NULL;

@@ -42,6 +42,7 @@ func restOperations() []Operation {
 	operations = append(operations,
 		restOperation[PartyDirectoryQuery, PartyDirectoryPage]("parties.directory"),
 		restOperation[RoomListHookInput, []roomdirectory.RoomView]("rooms.list"),
+		restOperation[RoomPageHookInput, roomdirectory.RoomSearchPage]("rooms.list_page"),
 		restOperation[RoomLookupHookInput, []roomdirectory.RoomView]("rooms.lookup"),
 		restOperation[RoomTargetHookInput, roomdirectory.RoomView]("rooms.get"),
 		restOperation[EmptyOperationInput, MatchQueueOccupancyView]("matchmaking.queues"))

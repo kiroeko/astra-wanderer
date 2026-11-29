@@ -8,8 +8,13 @@ public partial class BackendLobby
     private BackendChatSubscription? _liveChat;
     private CancellationTokenSource? _liveStop;
     private bool _liveReady;
-    private bool _roomsDirty;
+    private BackendClient? _roomLobbyBackend;
+    private CancellationTokenSource? _roomLobbyStop;
+    private BackendRoomLobbyView? _pendingRoomLobby;
+    private bool _roomLobbyReady;
     private double _roomsPollDue;
+
+    private bool RoomLobbyVisible => Visible && _worlds.Visible;
 
     private void EnsureLiveSubscription()
     {
@@ -44,21 +49,19 @@ public partial class BackendLobby
         {
             try
             {
-                await foreach (var change in backend.LiveAsync(chat, stop))
+                await foreach (var change in backend.LiveAsync(chat, stop, roomChanges: false))
                 {
                     if (stop.IsCancellationRequested)
                         return;
                     if (change == BackendChange.Ready)
                         _liveReady = true;
-                    if (change is BackendChange.Ready or BackendChange.Rooms)
-                        _roomsDirty = true;
                     if (change is BackendChange.Ready or BackendChange.Matchmaking or BackendChange.Notifications)
                         _partyPollDue = 0;
                     if (change is BackendChange.Ready or BackendChange.Chat or BackendChange.Notifications)
                         _communityPollDue = 0;
                 }
             }
-            catch (Exception error) when (IsBackendError(error) || error is IOException or ObjectDisposedException) { }
+            catch (Exception error) when (IsBackendError(error) || error is InvalidDataException or IOException or ObjectDisposedException) { }
             finally
             {
                 if (!stop.IsCancellationRequested)
@@ -71,15 +74,74 @@ public partial class BackendLobby
         }
     }
 
-    private async Task RefreshLiveRoomsAsync(CancellationToken stop)
+    private void EnsureRoomLobbySubscription()
     {
-        _roomsPollDue = 1;
-        _roomsDirty = false;
+        var backend = RoomLobbyVisible && _backend?.Session is not null ? _backend : null;
+        if (ReferenceEquals(backend, _roomLobbyBackend))
+            return;
+
+        StopRoomLobbySubscription();
+        if (backend is null)
+            return;
+        _roomLobbyBackend = backend;
+        _roomsPollDue = 2;
+        _roomLobbyStop = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        _ = ObserveRoomLobbyAsync(backend, _roomLobbyStop.Token);
+    }
+
+    private void StopRoomLobbySubscription()
+    {
+        _roomLobbyStop?.Cancel();
+        _roomLobbyStop?.Dispose();
+        _roomLobbyStop = null;
+        _roomLobbyBackend = null;
+        _pendingRoomLobby = null;
+        _roomLobbyReady = false;
+    }
+
+    private async Task ObserveRoomLobbyAsync(BackendClient backend, CancellationToken stop)
+    {
+        while (!stop.IsCancellationRequested)
+        {
+            try
+            {
+                await foreach (var view in backend.WatchPublicRoomsAsync(stop: stop))
+                {
+                    if (stop.IsCancellationRequested)
+                        return;
+                    _roomLobbyReady = true;
+                    _pendingRoomLobby = view;
+                }
+            }
+            catch (Exception error) when (IsBackendError(error) || error is InvalidDataException or IOException or ObjectDisposedException) { }
+            finally
+            {
+                if (!stop.IsCancellationRequested)
+                    _roomLobbyReady = false;
+            }
+            try { await Task.Delay(TimeSpan.FromSeconds(2), stop); }
+            catch (OperationCanceledException) { return; }
+        }
+    }
+
+    private void ApplyPendingRoomLobby()
+    {
+        if (_pendingRoomLobby is not { } view || !RoomLobbyVisible || _rooms.GetPopup().Visible)
+            return;
+        _pendingRoomLobby = null;
+        SetRooms(view.Rooms, SelectedRoom()?.Id);
+    }
+
+    private async Task RefreshRoomsFallbackAsync(CancellationToken stop)
+    {
+        _roomsPollDue = 5;
         var backend = _backend!;
         var rooms = await backend.RoomsAsync(stop);
-        if (ReferenceEquals(backend, _backend) && Visible && _worlds.Visible && !_busy && !stop.IsCancellationRequested)
+        if (ReferenceEquals(backend, _backend) && RoomLobbyVisible && !_busy && !stop.IsCancellationRequested &&
+            !_roomLobbyReady && !_rooms.GetPopup().Visible)
+        {
+            _pendingRoomLobby = null;
             SetRooms(rooms, SelectedRoom()?.Id);
-        else
-            _roomsDirty = true;
+        }
     }
 }

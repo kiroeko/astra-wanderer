@@ -99,12 +99,14 @@ public partial class BackendLobby
         _communityPollDue -= delta;
         _roomsPollDue -= delta;
         EnsureLiveSubscription();
+        EnsureRoomLobbySubscription();
         if (_backend?.Session is null || _polling || _busy)
             return;
+        ApplyPendingRoomLobby();
         var heartbeat = _heartbeatDue <= 0;
         var pollParty = Visible && _showParty && _partyPollDue <= 0;
         var pollCommunity = PollingCommunity && _communityPollDue <= 0;
-        var pollRooms = _roomsDirty && _roomsPollDue <= 0 && Visible && _worlds.Visible;
+        var pollRooms = !_roomLobbyReady && _roomsPollDue <= 0 && RoomLobbyVisible;
         if (heartbeat || pollParty || pollCommunity || pollRooms)
             PollAsync(heartbeat, pollParty, pollCommunity, pollRooms);
     }
@@ -129,8 +131,8 @@ public partial class BackendLobby
                 _communityPollDue = _liveReady ? 8 : _community.CurrentTab == ChatTab ? 2 : 4;
                 await PollCommunityAsync(_lifetime.Token);
             }
-            if (pollRooms && !_busy && Visible && _worlds.Visible)
-                await RefreshLiveRoomsAsync(_lifetime.Token);
+            if (pollRooms && !_roomLobbyReady && !_busy && RoomLobbyVisible)
+                await RefreshRoomsFallbackAsync(_lifetime.Token);
         }
         catch (Exception error) when (IsBackendError(error))
         {

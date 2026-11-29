@@ -483,6 +483,7 @@ func (a *API) registerRoomRoutes() {
 	a.Protect("POST /v1/rooms/join", a.joinExistingRoom)
 	a.Protect("POST /v1/rooms/join-or-create", a.joinOrCreateRoom)
 	a.Protect("POST /v1/rooms/lookup", a.lookupRooms)
+	a.Protect("GET /v1/rooms/page", a.listRoomPage)
 	a.Protect("GET /v1/modes", func(w http.ResponseWriter, _ *http.Request, _ Identity) error {
 		writeJSON(w, http.StatusOK, a.rooms.Modes())
 		return nil

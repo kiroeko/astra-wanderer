@@ -111,7 +111,7 @@ func TestPostgresRoomAdmissionUpdateAcrossHosts(t *testing.T) {
 	}
 	defer blocker.Rollback()
 	var blockerPID int
-	if err := blocker.QueryRowContext(ctx, `SELECT pg_backend_pid() FROM live_topics WHERE topic = $1 FOR UPDATE`, roomdirectory.Topic).Scan(&blockerPID); err != nil {
+	if err := blocker.QueryRowContext(ctx, `SELECT pg_backend_pid() FROM live_topics WHERE topic = $1 FOR UPDATE`, roomdirectory.ModeTopic(room.Mode)).Scan(&blockerPID); err != nil {
 		t.Fatal(err)
 	}
 	refreshDone, updateDone := make(chan error, 1), make(chan error, 1)

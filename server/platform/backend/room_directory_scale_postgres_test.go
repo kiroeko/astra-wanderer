@@ -70,6 +70,7 @@ func TestPostgresRoomDirectoryScale(t *testing.T) {
 			}
 
 			if count == 10000 {
+				checkDirectoryScaleCursor(t, ctx, entry, owner, fixture)
 				checkDirectoryScaleAdmission(t, ctx, store, owner, peer, fixture)
 			}
 		})
@@ -357,6 +358,41 @@ func logDirectoryScaleLatency(t *testing.T, name string, samples []time.Duration
 	slices.Sort(samples)
 	percentile := func(p int) time.Duration { return samples[(p*len(samples)+99)/100-1].Round(time.Microsecond) }
 	t.Logf("%s samples=%d p50=%s p95=%s p99=%s", name, len(samples), percentile(50), percentile(95), percentile(99))
+}
+
+func checkDirectoryScaleCursor(t *testing.T, ctx context.Context, entry *httptest.Server, owner Session, fixture directoryScaleFixture) {
+	t.Helper()
+	depth, limit := len(fixture.rooms)/3, 37
+	query := roomdirectory.SearchQuery{Mode: fixture.mode, Sort: "name", Limit: limit, Offset: depth}
+	want := fixture.page(owner.ID, query)
+	path := "/v1/rooms/page?mode=" + url.QueryEscape(fixture.mode) + "&sort=name&limit="
+	readPage := func(pageLimit int, after string) roomdirectory.RoomSearchPage {
+		t.Helper()
+		var page roomdirectory.RoomSearchPage
+		roomTestRequest(t, ctx, entry, http.MethodGet, path+strconv.Itoa(pageLimit)+"&after="+url.QueryEscape(after), owner.AccessToken,
+			"", http.StatusOK, &page)
+		return page
+	}
+	after := ""
+	for remaining := depth; remaining > 0; {
+		step := min(remaining, 256)
+		page := readPage(step, after)
+		if len(page.Rooms) != step || page.Next == "" {
+			t.Fatalf("cursor ended before deep-page sample at offset %d", depth-remaining)
+		}
+		after = page.Next
+		remaining -= step
+	}
+	var samples [100]time.Duration
+	for i := range samples {
+		start := time.Now()
+		page := readPage(limit, after)
+		samples[i] = time.Since(start)
+		if actual := directoryScaleIDs(page.Rooms); !slices.Equal(actual, want) {
+			t.Fatalf("cursor sample %d at offset %d: got %v, want %v", i, depth, actual, want)
+		}
+	}
+	logDirectoryScaleLatency(t, "name_deep_cursor_http_and_decode", samples[:])
 }
 
 func checkDirectoryScaleAdmission(t *testing.T, ctx context.Context, store *Store, owner, peer Session, fixture directoryScaleFixture) {

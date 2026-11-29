@@ -282,7 +282,10 @@ func (d *roomDirectory) claimRecovery(ctx context.Context, candidate retainedRoo
 		if _, err := tx.ExecContext(ctx, `DELETE FROM room_listings WHERE room_id = $1`, candidate.room); err != nil {
 			return roomRecoveryClaim{}, err
 		}
-		return claim, markLive(ctx, tx, roomdirectory.Topic)
+		if !candidate.view.Unlisted {
+			return claim, roomdirectory.MarkModeChanged(ctx, tx, candidate.mode)
+		}
+		return claim, nil
 	})
 }
 
@@ -337,13 +340,13 @@ func (d *roomDirectory) publishRecovery(ctx context.Context, claim roomRecoveryC
 			return struct{}{}, err
 		}
 		var owner, mode string
-		var published bool
-		if err := tx.QueryRowContext(ctx, `SELECT r.owner_id, r.mode_key, r.recovery_ready
+		var published, unlisted bool
+		if err := tx.QueryRowContext(ctx, `SELECT r.owner_id, r.mode_key, r.recovery_ready, r.unlisted
 			FROM hosted_rooms r JOIN room_hosts h ON h.id = r.host_id
 			WHERE r.id = $1 AND h.id = $2 AND r.recovery_claim = $3
 			AND COALESCE(h.mode_fingerprints ->> r.mode_key, '') = $4
 			AND (r.recovery_ready OR r.recovery_claim_until > clock_timestamp()) FOR UPDATE OF r`,
-			claim.room, d.node.ID, claim.token, claim.fingerprint).Scan(&owner, &mode, &published); err != nil {
+			claim.room, d.node.ID, claim.token, claim.fingerprint).Scan(&owner, &mode, &published, &unlisted); err != nil {
 			return struct{}{}, recoveryOwnershipError(err)
 		}
 		if d.recoveryModes[mode] == "" || d.modeFingerprints[mode] != claim.fingerprint {
@@ -393,7 +396,10 @@ func (d *roomDirectory) publishRecovery(ctx context.Context, claim roomRecoveryC
 		if _, err := tx.ExecContext(ctx, `INSERT INTO room_listings (room_id) VALUES ($1) ON CONFLICT (room_id) DO NOTHING`, claim.room); err != nil {
 			return struct{}{}, err
 		}
-		return struct{}{}, markLive(ctx, tx, roomdirectory.Topic)
+		if !unlisted {
+			return struct{}{}, roomdirectory.MarkModeChanged(ctx, tx, mode)
+		}
+		return struct{}{}, nil
 	})
 	return err
 }
@@ -401,14 +407,11 @@ func (d *roomDirectory) publishRecovery(ctx context.Context, claim roomRecoveryC
 // Remove terminal staged rooms even when the last candidate owner remains
 // live. Ready runtimes retain full control over when their rooms close.
 func (d *roomDirectory) dropAbandonedRecoveryStages(ctx context.Context) error {
-	_, err := InTx(ctx, d.store, func(tx *sql.Tx) (struct{}, error) {
-		removed, err := tx.ExecContext(ctx, `DELETE FROM hosted_rooms r USING (
+	_, err := d.store.db.ExecContext(ctx, `DELETE FROM hosted_rooms r USING (
 			SELECT room.id FROM hosted_rooms room JOIN hosted_room_checkpoints cp ON cp.room_id = room.id
 			WHERE NOT room.recovery_ready AND cp.recover_until <= clock_timestamp()
 			ORDER BY room.id LIMIT 32 FOR UPDATE OF room SKIP LOCKED
 		) expired WHERE r.id = expired.id AND NOT r.recovery_ready`)
-		return struct{}{}, markLiveChange(ctx, tx, roomdirectory.Topic, removed, err)
-	})
 	return err
 }
 

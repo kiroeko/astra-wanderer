@@ -21,7 +21,7 @@ HTTP 入口沿用原路径、状态码和响应结构。运行时登记的 REST 
 | 榜单与赛期 | `leaderboards.lookup` · `leaderboards.seasons` · `leaderboards.list` · `leaderboards.around` · `scoreboards.lookup` · `scoreboards.directory` · `scoreboards.list` · `scoreboards.around` · `scoreboards.windows` · `tournaments.directory` · `tournaments.ranks` · `tournaments.lookup` · `tournaments.around` · `tournaments.join` | 排名分页、批查角色列表和赛程筛选。任何榜单、赛期窗口、角色锚点或起始名次都沿用该请求原先的范围。 |
 | 公会和成员 | `guilds.directory` · `guilds.current` · `guilds.create` · `guilds.update` · `guilds.delete` · `guilds.join` · `guilds.invite` · `guilds.change_member_role` · `guilds.remove_member` · `guilds.ban` · `guilds.unban` · `guilds.bans` | 分页、创建字段、公开资料、分配角色以及封禁时长。公会、成员、目标批次和资料修订保持原请求值。 |
 | 公会申请 | `guilds.applications.mine` · `guilds.applications.list` · `guilds.applications.submit` · `guilds.applications.withdraw` · `guilds.applications.review` · `guilds.applications.review_batch` | 分页与审批决定。公会、申请和审核人的范围按原请求校验。 |
-| 房间与大厅目录 | `rooms.list` · `rooms.lookup` · `rooms.get` · `parties.directory` · `matchmaking.queues` | 可见目录的筛选条件与批查 ID。读取单房间时沿用路径目标。 |
+| 房间与大厅目录 | `rooms.list` · `rooms.list_page` · `rooms.lookup` · `rooms.get` · `parties.directory` · `matchmaking.queues` | 可见目录的筛选条件、公开列表游标与批查 ID。读取单房间时沿用路径目标。 |
 | 渠道购买 | `purchases.redeem` | 可允许或拒绝操作。原购买凭据和角色仍在验证及入账流程中处理，后置仅获商品及奖励。 |
 | 角色创建 | `characters.create` | 名称及已登记的角色模板。 |
 
