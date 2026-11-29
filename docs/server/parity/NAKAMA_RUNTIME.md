@@ -8,8 +8,8 @@
 | --- | --- | --- |
 | `GetConfig` | 部分 | 已从启动配置装配平台参数。一个玩法可读取自己的已验证配置快照即可闭合对应语义。配置更新应校验版本与作用域，读取与日志应限制敏感字段。 |
 | `RegisterRpc` | 已有 | [具名 HTTP RPC](../OPERATIONS.md)可在 Go 宿主登记类型、输入边界、身份和执行逻辑，双宿主验证重名、两种实际玩法、超时与返回值。 |
-| `RegisterAuthenticateProvider` | 部分 | [PlatformVerifier][platforms] 可装配渠道验证器。验收两种适配器可独立更换，认证和绑定保留相同的重名、冲突、撤回边界。 |
-| `RegisterIAPProvider` | 部分 | 同一平台适配器可验证 Steam 一次性购买。验收身份与商品能力可独立声明，记录来源、重发和发货结果，扩展订阅须另验。 |
+| `RegisterAuthenticateProvider` | 部分 | [PlatformIdentityVerifier][platforms] 可独立装配渠道验证器，双宿主已验证绑定、登录、解绑及会话撤销。自动创号和自定义会话变量仍按渠道跟踪。 |
+| `RegisterIAPProvider` | 部分 | [PlatformPurchaseVerifier][platforms] 可独立注册验单及商品目录。双宿主已验证已核验购买归属、跨宿主重发和唯一发货。订阅、渠道状态通知与多笔收据仍需独立验收。 |
 | `RegisterBeforeRt`、`RegisterAfterRt` | 已有 | GNS 按已登记动作类型执行限时的前置拒绝和载荷改写，并在权威提交后隔离观察。真实 UDP 验证改写、拒绝、缓存回执和确定性回放。固定步输入、移动及心跳仍属于各自的传输入口。 [上游调用顺序](https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/pipeline.go#L160) · [回归](../../../server/game/native/action_hooks_udp_windows_test.go) |
 | `RegisterMatchmakerMatched` | 已有 | `OnGroupReady` 在持久批次上读取匹配结果，并选择房间计划。双宿主验证超时重试和已提交计划接手。玩法可选目标房间，平台统一校验并分配席位。[房间计划](../MATCHMAKING.md#选好队伍后的房间计划) |
 | `RegisterMatchmakerOverride` | 已有 | 模式用 `Compare` 拒绝候选，也可用 `Group` 提交整轮组合。平台按同一套硬约束核对，并在超时或非法输出后保留原票据。[候选比较](../MATCHMAKING.md#比较候选票据) · [整批选择](../MATCHMAKING.md#一轮选择多组) |

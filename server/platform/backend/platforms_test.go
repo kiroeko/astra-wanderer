@@ -51,7 +51,7 @@ func TestSteamVerifierRejectsIncompleteOrRefundedOrders(t *testing.T) {
 		t.Fatalf("unexpected verified SteamID: %q %v", subject, err)
 	}
 	order, err := steam.VerifyPurchase(t.Context(), "31")
-	if err != nil || order != (VerifiedPurchase{Order: "31", Account: subject, Product: "6", Currency: "USD", Amount: 99}) {
+	if err != nil || order != (VerifiedPurchase{Order: "31", ExternalAccountID: subject, Product: "6", Currency: "USD", Amount: 99}) {
 		t.Fatalf("wrong completed order: %+v %v", order, err)
 	}
 	if _, err := steam.VerifyPurchase(t.Context(), "32"); !errors.Is(err, ErrForbidden) {
@@ -117,7 +117,7 @@ func TestPostgresPlatformIdentityAndExactlyOnceRedemption(t *testing.T) {
 	config := PlatformConfig{Key: platform, Products: map[string]PlatformProduct{
 		"17": {Amount: 199, Currency: "USD", Gold: 10, Item: ItemStack{Key: "test-purchase", Quantity: 2}},
 	}}
-	receipt := VerifiedPurchase{Order: orderID, Account: external, Product: "17", Currency: "USD", Amount: 199}
+	receipt := VerifiedPurchase{Order: orderID, ExternalAccountID: external, Product: "17", Currency: "USD", Amount: 199}
 	if _, err := store.redeemPlatformPurchase(ctx, config, receipt, b.AccountID, b.ID); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("a different account redeemed the purchase: %v", err)
 	}

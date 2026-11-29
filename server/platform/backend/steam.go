@@ -119,7 +119,7 @@ func (s *SteamVerifier) VerifyPurchase(ctx context.Context, order string) (Verif
 		item.Amount < 0 || item.Tax < 0 || item.Amount > 1<<40 || item.Tax > 1<<40 {
 		return VerifiedPurchase{}, ErrForbidden
 	}
-	return VerifiedPurchase{Order: order, Account: receipt.SteamID.String(), Product: item.ID.String(), Currency: receipt.Currency,
+	return VerifiedPurchase{Order: order, ExternalAccountID: receipt.SteamID.String(), Product: item.ID.String(), Currency: receipt.Currency,
 		Amount: item.Amount + item.Tax}, nil
 }
 

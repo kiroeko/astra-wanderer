@@ -42,10 +42,6 @@ func (v *delayedIdentityVerifier) VerifyIdentity(ctx context.Context, ticket str
 	}
 }
 
-func (*delayedIdentityVerifier) VerifyPurchase(context.Context, string) (VerifiedPurchase, error) {
-	return VerifiedPurchase{}, ErrForbidden
-}
-
 type accountSecurityWire struct {
 	*lateRoomWire
 	disconnected chan netcode.Connection
@@ -149,7 +145,7 @@ func TestPostgresOperatorGameAccessAcrossHosts(t *testing.T) {
 	verifier := &delayedIdentityVerifier{external: "18446744073709551615", started: make(chan struct{}), resume: make(chan struct{})}
 	entryRooms, entry := accountSecurityTestHost(t, ctx, store, cluster, wireTransport(), nil, nil)
 	var dropCleanup atomic.Bool
-	rooms, worker := accountSecurityTestHost(t, ctx, peer, cluster, transport, []PlatformConfig{{Key: "steam", Verifier: verifier}}, &dropCleanup)
+	rooms, worker := accountSecurityTestHost(t, ctx, peer, cluster, transport, []PlatformConfig{{Key: "steam", IdentityVerifier: verifier}}, &dropCleanup)
 	admin := roomTestSession(t, ctx, store, Admin, "operator")
 	denied := roomTestSession(t, ctx, store, Operator, "operator")
 	staff := roomTestSession(t, ctx, store, Operator, "operator")

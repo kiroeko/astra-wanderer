@@ -68,7 +68,7 @@ func (a *API) readOperatorPlatformBindings(ctx context.Context, tx *sql.Tx, acco
 		if binding.Provider == "" {
 			continue
 		}
-		_, binding.Enabled = a.platforms[binding.Provider]
+		binding.Enabled = a.platforms[binding.Provider].IdentityVerifier != nil
 		bindings = append(bindings, binding)
 	}
 	if err := rows.Err(); err != nil {

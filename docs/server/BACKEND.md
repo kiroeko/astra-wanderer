@@ -491,7 +491,9 @@ React 运营台的「运营配置」可发布 JSON、指定生效时间和玩家
 
 在启动配置中启用 `steam.enabled`，填写 `steam.app_id` 和 `steam.web_key`。客户端通过 Steamworks `GetAuthTicketForWebApi` 以 `astra-wanderer` 作为 identity 取得票据，向 `PUT /v1/platforms/steam/identity` 绑定已登录的 Astra 账号。绑定后可通过 `POST /v1/platforms/steam/sessions` 用票据登录。解绑会撤销该渠道签发的游戏会话。[Steam 票据 Web API](https://partner.steamgames.com/doc/webapi/ISteamUserAuth)
 
-`steam.products` 是以 Steam 商品编号为键的 JSON 字典，每项包含 `currency`、含税 `amount` 和游戏奖励 `gold` 或 `item`。`POST /v1/platforms/steam/purchases` 接受 `order_id` 和 `character_id`。服务端读取 `QueryTxn` 的已成功单商品订单，核对绑定账号、价格和货币，再把收据、道具或金币一同入库。订单编号全渠道内去重。自动化测试使用模拟响应，发行前用 Steam 测试应用和测试订单联验。[Steam 订单 Web API](https://partner.steamgames.com/doc/webapi/ISteamMicroTxn#QueryTxn)
+`steam.products` 是以 Steam 商品编号为键的 JSON 字典，每项包含 `currency`、含税 `amount` 和游戏奖励 `gold` 或 `item`。未配置商品时只启用 Steam 身份能力。`POST /v1/platforms/steam/purchases` 接受 `order_id` 和 `character_id`。服务端读取 `QueryTxn` 的已成功单商品订单，核对绑定账号、价格和货币，再把收据、道具或金币一同入库。同一渠道内按订单编号去重。自动化测试使用模拟响应，发行前用 Steam 测试应用和测试订单联验。[Steam 订单 Web API](https://partner.steamgames.com/doc/webapi/ISteamMicroTxn#QueryTxn)
+
+Go 宿主可独立注册 `PlatformConfig.IdentityVerifier` 和 `PlatformConfig.PurchaseVerifier`。验单需要商品目录。验单返回的 `VerifiedPurchase` 须由可信渠道数据确认唯一订单归属，可以使用同渠道绑定的外部身份 `ExternalAccountID`，也可以使用渠道已核验归属的 Astra 账号 `AccountID`。后者允许只支持验单的渠道接入。平台核对当前游戏会话的账号、角色归属、商品、金额和币种，验单请求只传订单与角色。已发货的运营收据可以在渠道停用后继续查询。[渠道注册与入账](../../server/platform/backend/platforms.go)
 
 ### 运营渠道订单
 

@@ -17,7 +17,7 @@
 | `SessionRefresh` | 部分 | [POST /v1/sessions/refresh][accounts] 轮换访问和刷新凭证。 | Nakama 可随刷新保留或换入会话变量。验收变量作用域、旧凭证和并发刷新。[上游刷新][up-session] |
 | `SessionLogout` | 部分 | [DELETE /v1/sessions/current][accounts] 撤销当前会话。 | 核对请求携带指定访问或刷新凭证时的定向撤销、凭证归属和重复登出。[上游登出][up-logout] |
 | `AuthenticateEmail` | 已有 | [POST /v1/accounts 与 POST /v1/sessions][accounts]分开创建、登录，均有并发保护。 | 创建与登录可保持两个 HTTP 入口。 |
-| `Authenticate` | 部分 | [渠道会话入口][identity]和 `PlatformVerifier` 按提供方选择。 | 验收渠道可注册，以及渠道首次登录按产品规则创建或绑定账号。Astra 当前要求已绑定。 |
+| `Authenticate` | 部分 | [渠道会话入口][identity]按提供方选择 `PlatformIdentityVerifier`。 | 已验证仅提供身份的渠道可以绑定、登录和解绑。首次创号随渠道确认，Astra 当前要求已绑定。 |
 | `AuthenticateSteam` | 部分 | [SteamVerifier][steam] 校验本应用票据，经 [渠道会话入口][identity]登录已绑定账号。 | 验证可选首次创号，用户身份冲突和回滚。好友导入见独立条目。 |
 | `AuthenticateApple` | 按需 | [渠道验证接口][identity]可接入。 | 按发行渠道接入 Apple 身份验证。 |
 | `AuthenticateCustom` | 按需 | [渠道验证接口][identity]可接入。 | 注册自有身份渠道并验证稳定 ID 归属。 |

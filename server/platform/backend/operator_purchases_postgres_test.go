@@ -30,7 +30,7 @@ func (v *purchaseOperatorVerifier) VerifyPurchase(_ context.Context, order strin
 	if order == "provider-declined" {
 		return VerifiedPurchase{}, ErrForbidden
 	}
-	return VerifiedPurchase{Order: order, Account: v.external, Product: "fixture-product", Currency: "USD", Amount: v.amount}, nil
+	return VerifiedPurchase{Order: order, ExternalAccountID: v.external, Product: "fixture-product", Currency: "USD", Amount: v.amount}, nil
 }
 
 func TestPostgresOperatorPurchaseReceiptsAcrossHosts(t *testing.T) {
@@ -68,7 +68,8 @@ func TestPostgresOperatorPurchaseReceiptsAcrossHosts(t *testing.T) {
 	const order = "18446744073709551615"
 	verifier := &purchaseOperatorVerifier{external: rand.Text(), amount: amount}
 	product := PlatformProduct{Currency: "USD", Amount: amount, Gold: 7, Item: ItemStack{Key: "ore", Quantity: 2}}
-	config := PlatformConfig{Key: primary, Verifier: verifier, Products: map[string]PlatformProduct{"fixture-product": product}}
+	config := PlatformConfig{Key: primary, IdentityVerifier: verifier, PurchaseVerifier: verifier,
+		Products: map[string]PlatformProduct{"fixture-product": product}}
 	otherConfig := config
 	otherConfig.Key = secondary
 	if err := first.Config.Handler.(*API).registerPlatforms([]PlatformConfig{config, otherConfig}); err != nil {

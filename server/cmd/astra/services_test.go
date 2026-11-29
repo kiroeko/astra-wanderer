@@ -20,7 +20,8 @@ func TestExternalServicesUseExplicitSettings(t *testing.T) {
 	}
 	services, err := cfg.externalServices()
 	if err != nil || services.clusterKey != "abcdefghijklmnopqrstuvwxyzABCDEF" || services.resetSender == nil || services.verifyEmailSender == nil ||
-		len(services.platforms) != 1 || services.platforms[0].Products["11"].Gold != 17 {
+		len(services.platforms) != 1 || services.platforms[0].IdentityVerifier == nil || services.platforms[0].PurchaseVerifier == nil ||
+		services.platforms[0].Products["11"].Gold != 17 {
 		t.Fatal("configured services did not resolve", err)
 	}
 
@@ -34,6 +35,21 @@ func TestExternalServicesUseExplicitSettings(t *testing.T) {
 	services, err = cfg.externalServices()
 	if err != nil || services.clusterKey != "" || services.resetSender != nil || services.verifyEmailSender != nil || len(services.platforms) != 0 {
 		t.Fatal("disabled services were initialized", err)
+	}
+}
+
+func TestSteamWithoutProductsRegistersIdentityOnly(t *testing.T) {
+	cfg, err := loadServeSettings([]string{"-config", writeServeConfig(t, `{
+		"format_version":1,
+		"steam":{"enabled":true,"app_id":12345,"web_key":"fixture-key"}
+	}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	services, err := cfg.externalServices()
+	if err != nil || len(services.platforms) != 1 || services.platforms[0].IdentityVerifier == nil ||
+		services.platforms[0].PurchaseVerifier != nil {
+		t.Fatalf("Steam without products did not resolve as identity-only: %v", err)
 	}
 }
 

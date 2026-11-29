@@ -15,15 +15,24 @@ import (
 
 var errPlatformUnavailable = errors.New("platform verification unavailable")
 
-// PlatformVerifier authenticates publisher-scoped credentials on a trusted server.
-type PlatformVerifier interface {
+// PlatformIdentityVerifier checks a publisher-scoped credential and returns its external identity.
+type PlatformIdentityVerifier interface {
 	VerifyIdentity(context.Context, string) (string, error)
+}
+
+// PlatformPurchaseVerifier checks an order using the merchant's trusted purchase evidence.
+type PlatformPurchaseVerifier interface {
 	VerifyPurchase(context.Context, string) (VerifiedPurchase, error)
 }
 
 type VerifiedPurchase struct {
-	Order, Account, Product, Currency string
-	Amount                            int64
+	Order, Product, Currency string
+	Amount                   int64
+	// Set exactly one owner using verified merchant data.
+	// ExternalAccountID refers to an identity linked under this provider's key.
+	// AccountID is an Astra account confirmed by the merchant's order attribution.
+	ExternalAccountID string
+	AccountID         string
 }
 
 type PlatformProduct struct {
@@ -34,9 +43,10 @@ type PlatformProduct struct {
 }
 
 type PlatformConfig struct {
-	Key      string
-	Verifier PlatformVerifier
-	Products map[string]PlatformProduct
+	Key              string
+	IdentityVerifier PlatformIdentityVerifier
+	PurchaseVerifier PlatformPurchaseVerifier
+	Products         map[string]PlatformProduct
 }
 
 type PlatformReceipt struct {
@@ -49,17 +59,20 @@ type PlatformReceipt struct {
 }
 
 func (a *API) registerPlatforms(configs []PlatformConfig) error {
-	a.platforms = make(map[string]PlatformConfig, len(configs))
+	platforms := make(map[string]PlatformConfig, len(configs))
 	for _, config := range configs {
-		if _, exists := a.platforms[config.Key]; exists || !ValidKey(config.Key, 24) || config.Verifier == nil {
+		if _, exists := platforms[config.Key]; exists || !ValidKey(config.Key, 24) ||
+			config.IdentityVerifier == nil && config.PurchaseVerifier == nil ||
+			(config.PurchaseVerifier != nil) != (len(config.Products) > 0) {
 			return ErrInvalid
 		}
 		if err := ValidatePlatformProducts(config.Products); err != nil {
 			return err
 		}
 		config.Products = maps.Clone(config.Products)
-		a.platforms[config.Key] = config
+		platforms[config.Key] = config
 	}
+	a.platforms = platforms
 	return nil
 }
 
@@ -189,19 +202,13 @@ func (s *Store) redeemPlatformPurchase(ctx context.Context, config PlatformConfi
 		if err := lockAccounts(ctx, tx, account); err != nil {
 			return PlatformReceipt{}, err
 		}
-		var external string
-		err := tx.QueryRowContext(ctx, `SELECT external_id FROM platform_identities WHERE provider_key = $1 AND account_id = $2`,
-			config.Key, account).Scan(&external)
-		if IsMissing(err) || err == nil && external != purchase.Account {
-			return PlatformReceipt{}, ErrForbidden
-		}
-		if err != nil {
+		if err := checkPlatformPurchaseOwner(ctx, tx, config.Key, account, purchase); err != nil {
 			return PlatformReceipt{}, err
 		}
 		out := PlatformReceipt{Provider: config.Key, Order: purchase.Order}
 		var previous, currency string
 		var amount int64
-		err = tx.QueryRowContext(ctx, `SELECT account_id, character_id, product_key, gold, item_key, quantity, amount, currency FROM platform_purchases
+		err := tx.QueryRowContext(ctx, `SELECT account_id, character_id, product_key, gold, item_key, quantity, amount, currency FROM platform_purchases
 			WHERE provider_key = $1 AND order_id = $2 FOR UPDATE`, config.Key, purchase.Order).
 			Scan(&previous, &out.Character, &out.Product, &out.Gold, &out.Item.Key, &out.Item.Quantity, &amount, &currency)
 		if err == nil {
@@ -238,9 +245,28 @@ func (s *Store) redeemPlatformPurchase(ctx context.Context, config PlatformConfi
 	})
 }
 
+func checkPlatformPurchaseOwner(ctx context.Context, tx *sql.Tx, provider, account string, purchase VerifiedPurchase) error {
+	if purchase.AccountID != "" {
+		if purchase.AccountID != account || purchase.ExternalAccountID != "" {
+			return ErrForbidden
+		}
+		return nil
+	}
+	if !ValidKey(purchase.ExternalAccountID, 96) {
+		return ErrForbidden
+	}
+	var linked string
+	err := tx.QueryRowContext(ctx, `SELECT external_id FROM platform_identities WHERE provider_key = $1 AND account_id = $2`,
+		provider, account).Scan(&linked)
+	if IsMissing(err) || err == nil && linked != purchase.ExternalAccountID {
+		return ErrForbidden
+	}
+	return err
+}
+
 func (a *API) platformProof(w http.ResponseWriter, r *http.Request) (PlatformConfig, string, error) {
-	config, exists := a.platforms[r.PathValue("provider")]
-	if !exists {
+	config := a.platforms[r.PathValue("provider")]
+	if config.IdentityVerifier == nil {
 		return PlatformConfig{}, "", errPlatformUnavailable
 	}
 	var body struct {
@@ -249,7 +275,7 @@ func (a *API) platformProof(w http.ResponseWriter, r *http.Request) (PlatformCon
 	if err := ReadJSON(w, r, &body); err != nil || len(body.Ticket) == 0 || len(body.Ticket) > 8192 {
 		return PlatformConfig{}, "", ErrInvalid
 	}
-	external, err := config.Verifier.VerifyIdentity(r.Context(), body.Ticket)
+	external, err := config.IdentityVerifier.VerifyIdentity(r.Context(), body.Ticket)
 	if err == nil && !ValidKey(external, 96) {
 		err = ErrUnauthorized
 	}
@@ -287,8 +313,8 @@ func (a *API) registerPlatformRoutes() {
 			}))
 	})
 	a.Protect("DELETE /v1/platforms/{provider}/identity", func(w http.ResponseWriter, r *http.Request, user Identity) error {
-		config, exists := a.platforms[r.PathValue("provider")]
-		if !exists {
+		config := a.platforms[r.PathValue("provider")]
+		if config.IdentityVerifier == nil {
 			return errPlatformUnavailable
 		}
 		err := runGameRESTEmpty(a, r, user, "accounts.platform_unlink", PlatformHookInput{config.Key},
@@ -307,8 +333,8 @@ func (a *API) registerPlatformRoutes() {
 		return emptyResponse(w, err)
 	})
 	a.Protect("POST /v1/platforms/{provider}/purchases", func(w http.ResponseWriter, r *http.Request, user Identity) error {
-		config, exists := a.platforms[r.PathValue("provider")]
-		if !exists || len(config.Products) == 0 {
+		config := a.platforms[r.PathValue("provider")]
+		if config.PurchaseVerifier == nil {
 			return errPlatformUnavailable
 		}
 		var input struct {
@@ -325,11 +351,11 @@ func (a *API) registerPlatformRoutes() {
 				if projected != target {
 					return PlatformPurchaseHookView{}, ErrInvalid
 				}
-				order, err := config.Verifier.VerifyPurchase(ctx, input.Order)
+				order, err := config.PurchaseVerifier.VerifyPurchase(ctx, input.Order)
 				if err != nil {
 					return PlatformPurchaseHookView{}, err
 				}
-				if order.Order != input.Order || !ValidKey(order.Account, 96) {
+				if order.Order != input.Order {
 					return PlatformPurchaseHookView{}, ErrForbidden
 				}
 				receipt, err = a.store.redeemPlatformPurchase(ctx, config, order, user.ID, input.Character)
