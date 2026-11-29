@@ -29,6 +29,10 @@ export function translate(locale, key, values) {
   )) : message;
 }
 
+export function hasMessage(key) {
+  return Object.hasOwn(catalogs[defaultLocale], key);
+}
+
 export function describeError(locale, error) {
   if (error.detail) return error.detail;
   const key = 'error.' + error.code;

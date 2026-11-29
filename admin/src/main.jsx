@@ -4,6 +4,7 @@ import {
   Activity, BellRing, CircleAlert, LogOut, RefreshCw, Server, ShieldCheck, Users, X,
 } from 'lucide-react';
 import { useOperatorSession } from './api.js';
+import { AccessTemplates, templatesPath } from './AccessTemplates.jsx';
 import { LanguageSelect, LocaleProvider, useLocale } from './i18n/LocaleProvider.jsx';
 import { formatMessage, operatorTimeInput, utcInstant } from './i18n/catalog.js';
 import { Brand, Login } from './OperatorLogin.jsx';
@@ -13,7 +14,7 @@ import { allowedTab, OperatorNavigation } from './OperatorNavigation.jsx';
 import { useConsoleLocation } from './consoleLocation.js';
 import { HostConfig, HostResources, MatchQueues } from './OperatorHosts.jsx';
 import { OperatorAnalytics } from './OperatorAnalytics.jsx';
-import { Badge, Card, roleLevel, roleName, Table } from './OperatorUI.jsx';
+import { Badge, Card, roleLevel, Table } from './OperatorUI.jsx';
 import { AnnouncementsPanel, NotificationsPanel } from './OperatorNotices.jsx';
 import { OperatorOperations } from './OperatorOperations.jsx';
 import { OperatorPurchases } from './OperatorPurchases.jsx';
@@ -84,64 +85,6 @@ function Seasons({ seasons, modes, mode, setMode, writable, action }) {
     <label>{t('tournament.startsUTC')}<input name="starts" {...operatorTimeInput} required /></label>
     <label>{t('tournament.endsUTC')}<input name="ends" {...operatorTimeInput} required /></label>
     <button className="primary">{t('season.create')}</button></form></Card>}</>;
-}
-
-const templatesPath = '/v1/admin/acl/templates';
-const permissionNames = {
-  'accounts.identity': '查看账号登录身份', 'accounts.social.read': '查看账号社交关系', 'accounts.social.write': '解除好友或撤销申请',
-  'accounts.identity.unlink': '解除渠道身份绑定',
-  'accounts.profile.write': '修改玩家昵称',
-  'hosts.profile': '采样宿主 CPU 并下载结果',
-  'accounts.export': '导出账号归档', 'accounts.import': '导入账号归档', 'accounts.delete': '注销玩家账号',
-  'characters.reconcile': '按流水修复资产余额',
-  'characters.ledger.annotate': '添加资产流水备注', 'operations.mutate': '执行已登记的运营写入',
-  'notes.read': '查看客服备注', 'notes.write': '添加客服备注', 'notes.delete': '删除客服备注',
-  'storage.read': '读取玩家存档', 'storage.write': '写入玩家存档', 'storage.delete': '删除玩家存档',
-  'storage.moderate': '管理获授权的存档集合', 'storage.grants': '授予或撤销存档集合权限', 'storage.import': '批量导入存档',
-  'purchases.read': '查询渠道订单',
-  'operations.read': '查看接口目录', 'operations.invoke': '调用已授权的只读接口',
-  'analytics.read': '查看分析事件',
-};
-
-const localizedPermissionKeys = [
-  'accounts.sessions.read', 'accounts.sessions.disconnect', 'accounts.sessions.revoke', 'runtime.read', 'runtime.write',
-  'announcements.read', 'announcements.send', 'notifications.read', 'notifications.delete', 'audit.read',
-  'chat.read', 'chat.delete', 'chat.private', 'chat.purge',
-  'guilds.read', 'guilds.write', 'guilds.delete', 'guilds.export', 'segments.read', 'configs.read', 'configs.write',
-  'rankings.read', 'rankings.write', 'rankings.delete',
-];
-
-function AccessTemplates({ page, action, more }) {
-  const { t } = useLocale();
-  const [selected, setSelected] = useState('');
-  const current = page.templates.find((item) => item.key === selected);
-  return <><Card title="权限模板" action={<button className="secondary" onClick={() => setSelected('')}>新建模板</button>}>
-    <Table headers={['模板', '说明', '权限数', '操作']} rows={page.templates.map((item) => <tr key={item.key}>
-      <td><b>{item.name}</b><small>{item.key}</small></td><td>{item.description || '—'}</td><td>{item.permissions.length}</td>
-      <td><button className="secondary" onClick={() => setSelected(item.key)}>编辑</button></td></tr>)} />
-    {page.next && <div className="details"><button className="secondary" onClick={more}>加载更多</button></div>}
-  </Card><Card title={current ? `编辑 ${current.name}` : '新建权限模板'}>
-    <form className="details" key={current?.revision ?? 'new'} onSubmit={(event) => {
-      event.preventDefault();
-      const fields = new FormData(event.currentTarget);
-      const key = String(fields.get('key')).trim();
-      action({ title: current ? '更新权限模板' : '创建权限模板', target: key,
-        path: current ? `${templatesPath}/${encoded(key)}` : templatesPath, method: current ? 'PUT' : 'POST',
-        body: { key, name: String(fields.get('name')).trim(), description: String(fields.get('description')).trim(),
-          permissions: fields.getAll('permission'), revision: current?.revision } });
-    }}>
-      <div className="inline-form"><label>模板键<input name="key" maxLength="48" pattern="[A-Za-z0-9_.\u002d]+" readOnly={Boolean(current)} defaultValue={current?.key} required /></label>
-        <label>模板名称<input name="name" maxLength="32" defaultValue={current?.name} required /></label>
-        <label>说明<input name="description" maxLength="256" defaultValue={current?.description} /></label></div>
-      <fieldset className="permission-list"><legend>可用操作</legend>{page.rules.map((rule) => <label key={rule.key}>
-        <input name="permission" type="checkbox" value={rule.key} defaultChecked={current?.permissions.includes(rule.key)} />
-        <span>{localizedPermissionKeys.includes(rule.key) ? t('permission.' + rule.key) : permissionNames[rule.key] || rule.key}</span><small>{roleName[rule.minimum]}起</small>
-      </label>)}</fieldset>
-      <div className="button-row"><button className="primary">保存模板</button>{current &&
-        <button className="danger" type="button" onClick={() => action({ title: '删除权限模板', target: current.name,
-          path: `${templatesPath}/${encoded(current.key)}?revision=${encoded(current.revision)}`, method: 'DELETE' })}>删除模板</button>}</div>
-    </form>
-  </Card></>;
 }
 
 function Console({ session, logout, api }) {
@@ -278,11 +221,13 @@ function Console({ session, logout, api }) {
 
   async function moreTemplates() {
     const view = pageRequest.current;
+    const cursor = templatePage.next;
+    if (!cursor) return;
     try {
-      const extra = await api(`${templatesPath}?after=${encoded(templatePage.next)}`);
+      const extra = await api(`${templatesPath}?after=${encoded(cursor)}`);
       if (view !== pageRequest.current) return;
-      setTemplatePage(({ templates }) => ({ ...extra, templates: [...templates, ...extra.templates] }));
-    } catch (error) { setNotice({ error }); }
+      setTemplatePage((current) => current.next === cursor ? { ...extra, templates: [...current.templates, ...extra.templates] } : current);
+    } catch (error) { if (view === pageRequest.current) setNotice({ error }); }
   }
 
   async function moreStaff(kind) {
