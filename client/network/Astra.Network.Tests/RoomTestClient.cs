@@ -13,14 +13,14 @@ internal sealed class RoomTestClient : IDisposable
     private bool snapshotBaseline, recordBaseline, disposed;
     private int waiting;
 
-    private RoomTestClient(BackendGrant grant, TimeSpan timeout)
+    private RoomTestClient(BackendClient api, BackendGrant grant, TimeSpan timeout)
     {
         if (timeout <= TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(timeout));
         room = grant.Room;
         this.timeout = timeout;
         var host = room.Node;
         client = new GameClient(new ClientOptions { AllowDirectIp = host.DirectIp,
-            ExpectedUdpHost = host.DirectIp ? null : host.UdpIdentity, Map = grant.Map });
+            ExpectedUdpHost = host.DirectIp ? null : host.UdpIdentity, MapCollision = api.CreateMapCollision(grant.Map) });
         try
         {
             client.AuthorityUpdated += ObserveAuthority;
@@ -33,7 +33,7 @@ internal sealed class RoomTestClient : IDisposable
         TimeSpan timeout, CancellationToken stop)
     {
         await api.PrepareUdpAsync(grant.Room.Node, stop);
-        var fixture = new RoomTestClient(grant, timeout);
+        var fixture = new RoomTestClient(api, grant, timeout);
         try
         {
             await fixture.AwaitAsync("initial actor and record baselines",

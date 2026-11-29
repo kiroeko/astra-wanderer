@@ -22,12 +22,13 @@ import (
 const completedEncounterField = "completed_encounters"
 
 type encounterResult struct {
-	key   string
-	drops []pendingDrop
+	Key     string                   `json:"key"`
+	Guard   netcode.ActorID          `json:"guard"`
+	Rewards exploration.GuardRewards `json:"rewards"`
 }
 
-// PersonalExpeditionResults commits persistent defeats before publication.
-// Checkpoint-enabled rooms share one transaction for the result and its image.
+// PersonalExpeditionResults accepts a durable delivery before publishing the
+// fight. It never waits on PostgreSQL from the room loop.
 func PersonalExpeditionResults(personal backend.PersonalRoom, submit func(context.Context, outbox.Message) error,
 	kind uint32, firstGuard netcode.ActorID, layout *exploration.Layout) func(context.Context, netcode.RoomEvents) error {
 	if layout.Drop == nil {
@@ -37,6 +38,7 @@ func PersonalExpeditionResults(personal backend.PersonalRoom, submit func(contex
 	if len(layout.CriticalEncounters) == 0 && !personal.RecoveryEnabled {
 		return ordinary
 	}
+	source := personal.ResultSource()
 	critical := make(map[netcode.ActorID]string, len(layout.CriticalEncounters))
 	for _, encounter := range layout.CriticalEncounters {
 		critical[firstGuard+netcode.ActorID(encounter.Guard-1)] = encounter.Key
@@ -63,44 +65,16 @@ func PersonalExpeditionResults(personal backend.PersonalRoom, submit func(contex
 			if err != nil {
 				return err
 			}
-			if slices.ContainsFunc(completed, func(prior encounterResult) bool { return prior.key == key }) {
+			if slices.ContainsFunc(completed, func(prior encounterResult) bool { return prior.Key == key }) {
 				return backend.ErrConflict
 			}
 			completed = append(completed, result)
 		}
-		if personal.RecoveryEnabled {
-			return persistRecoverableExpeditionResults(ctx, personal, layout, kind, batch, normalBatch, completed)
+		if !personal.RecoveryEnabled && len(completed) == 0 {
+			return ordinary(ctx, normalBatch)
 		}
-		if len(completed) != 0 {
-			if err := persistCriticalEncounters(ctx, personal, layout.Key, batch, completed); err != nil {
-				return err
-			}
-		}
-		return ordinary(ctx, normalBatch)
+		return stagePersonalResult(ctx, submit, source, layout, kind, batch, normalBatch, completed)
 	}
-}
-
-func persistRecoverableExpeditionResults(ctx context.Context, personal backend.PersonalRoom, layout *exploration.Layout,
-	kind uint32, batch, normalBatch netcode.RoomEvents, completed []encounterResult) error {
-	rewards, err := exploration.ResolveGuardRewards(normalBatch, kind, *layout.Drop, layout.Key)
-	if errors.Is(err, exploration.ErrDropConflict) {
-		return backend.ErrConflict
-	}
-	if err != nil || len(rewards.Drops) == 0 && len(completed) == 0 {
-		return err
-	}
-	rewards.WorldID = personal.WorldID
-	ordinary := pendingGuardDrops(rewards)
-	commit, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	return personal.CommitRecoveryResult(commit, batch, func(tx *sql.Tx) error {
-		if len(completed) != 0 {
-			if err := commitPersonalCriticalEncounters(commit, tx, personal, layout.Key, batch, completed); err != nil {
-				return err
-			}
-		}
-		return insertPersonalEncounterDrops(commit, tx, ordinary)
-	})
 }
 
 func resolveCriticalEncounter(worldID, mapKey, encounterKey string, kind uint32, rule exploration.Drop,
@@ -122,57 +96,7 @@ func resolveCriticalEncounter(worldID, mapKey, encounterKey string, kind uint32,
 		digest := sha256.Sum256([]byte(key))
 		rewards.Drops[i].ID = hex.EncodeToString(digest[:])
 	}
-	return encounterResult{key: encounterKey, drops: pendingGuardDrops(rewards)}, nil
-}
-
-func persistCriticalEncounters(ctx context.Context, personal backend.PersonalRoom, mapKey string,
-	batch netcode.RoomEvents, completed []encounterResult) error {
-	writeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	_, err := backend.InTx(writeCtx, personal.Store, func(tx *sql.Tx) (struct{}, error) {
-		if err := personal.Fence(writeCtx, tx); err != nil {
-			return struct{}{}, err
-		}
-		return struct{}{}, commitPersonalCriticalEncounters(writeCtx, tx, personal, mapKey, batch, completed)
-	})
-	return err
-}
-
-func commitPersonalCriticalEncounters(ctx context.Context, tx *sql.Tx, personal backend.PersonalRoom, mapKey string,
-	batch netcode.RoomEvents, completed []encounterResult) error {
-	saved, err := lockCriticalWorld(ctx, tx, personal.WorldID)
-	if err != nil {
-		return err
-	}
-	var characters []string
-	for _, result := range completed {
-		for _, drop := range result.drops {
-			characters = append(characters, drop.character)
-		}
-	}
-	active, err := personal.ActiveContributors(ctx, tx, characters)
-	if err != nil {
-		return err
-	}
-	completed = slices.Clone(completed)
-	if err := retainActiveCriticalContributors(completed, active); err != nil {
-		return err
-	}
-	return commitCriticalEncounters(ctx, tx, personal.WorldID, mapKey, batch, completed, saved)
-}
-
-func retainActiveCriticalContributors(completed []encounterResult, active map[string]bool) error {
-	for i := range completed {
-		completed[i].drops = slices.DeleteFunc(slices.Clone(completed[i].drops), func(drop pendingDrop) bool {
-			return !active[drop.character]
-		})
-		if len(completed[i].drops) == 0 {
-			// A revoked seat can still exist for a few ticks if its kick has
-			// not reached this host. Do not publish an uncredited defeat.
-			return backend.ErrForbidden
-		}
-	}
-	return nil
+	return encounterResult{Key: encounterKey, Guard: defeat.Target, Rewards: rewards}, nil
 }
 
 func lockCriticalWorld(ctx context.Context, tx *sql.Tx, worldID string) ([]byte, error) {
@@ -204,7 +128,7 @@ func commitCriticalEncounters(ctx context.Context, tx *sql.Tx, worldID, mapKey s
 	for _, result := range completed {
 		row, err := tx.ExecContext(ctx, `INSERT INTO exploration_encounter_completions
 			(world_id, map_key, encounter_key, source_room_id, source_epoch, source_tick, completed_at)
-			VALUES ($1,$2,$3,$4,$5::numeric,$6::numeric,$7) ON CONFLICT DO NOTHING`, worldID, mapKey, result.key,
+			VALUES ($1,$2,$3,$4,$5::numeric,$6::numeric,$7) ON CONFLICT DO NOTHING`, worldID, mapKey, result.Key,
 			batch.Room, strconv.FormatUint(batch.Epoch, 10), strconv.FormatUint(uint64(batch.Tick), 10), batch.OccurredAt.Truncate(time.Microsecond))
 		if err != nil {
 			return err
@@ -213,16 +137,16 @@ func commitCriticalEncounters(ctx context.Context, tx *sql.Tx, worldID, mapKey s
 		if err != nil {
 			return err
 		}
-		projected := slices.Contains(keys[mapKey], result.key)
+		projected := slices.Contains(keys[mapKey], result.Key)
 		if projected != (count == 0) {
 			return backend.ErrConflict
 		}
 		if count == 0 {
 			continue
 		}
-		keys[mapKey] = append(keys[mapKey], result.key)
+		keys[mapKey] = append(keys[mapKey], result.Key)
 		added = true
-		if err := insertPersonalEncounterDrops(ctx, tx, result.drops); err != nil {
+		if err := insertPersonalEncounterDrops(ctx, tx, pendingGuardDrops(result.Rewards)); err != nil {
 			return err
 		}
 	}

@@ -38,13 +38,14 @@ func TestExpeditionBowPayloadKeepsDirectionAndRate(t *testing.T) {
 func TestExpeditionArrowRecordAndAudience(t *testing.T) {
 	arrow := expeditionArrow{Flight: projectile.Flight{
 		ID: 7, Owner: 1, Position: projectile.Point{X: -3, Z: 4}, Velocity: projectile.Point{X: 100}, ExpiresAt: 125,
-	}, anchorTick: 120, anchorPosition: projectile.Point{X: -3, Z: 4}}
+	}, sequence: 13, anchorTick: 120, anchorPosition: projectile.Point{X: -3, Z: 4}}
 	change := arrow.regionRecord()
 	if change.Record.Collection != expeditionProjectileCollection || change.Record.ID != "7" || change.X != -3 ||
-		change.Z != 4 || len(change.Record.Data) != 32 || binary.LittleEndian.Uint64(change.Record.Data) != 120 ||
+		change.Z != 4 || len(change.Record.Data) != 44 || binary.LittleEndian.Uint64(change.Record.Data) != 120 ||
 		binary.LittleEndian.Uint64(change.Record.Data[8:]) != 125 ||
 		int32(binary.LittleEndian.Uint32(change.Record.Data[16:])) != -3 ||
-		int32(binary.LittleEndian.Uint32(change.Record.Data[24:])) != 100 {
+		int32(binary.LittleEndian.Uint32(change.Record.Data[24:])) != 100 ||
+		binary.LittleEndian.Uint32(change.Record.Data[32:]) != 1 || binary.LittleEndian.Uint64(change.Record.Data[36:]) != 13 {
 		t.Fatalf("unexpected visible anchor: %+v", change)
 	}
 
@@ -66,6 +67,7 @@ func TestExpeditionArrowRecordAndAudience(t *testing.T) {
 	private := arrow.resultEvent(result)
 	if private.Kind != ExpeditionProjectileResult || private.Source != 0 || private.Target != 0 ||
 		len(private.Payload) != 13 || binary.LittleEndian.Uint32(private.Payload[8:]) != uint32(ArenaNPC) ||
+		private.Origin == nil || private.Origin.Actor != 1 || private.Origin.Sequence != 13 ||
 		!slices.Equal(private.Recipients.Only, []netcode.ActorID{1}) {
 		t.Fatalf("authoritative hit result should go to the owner: %+v", private)
 	}

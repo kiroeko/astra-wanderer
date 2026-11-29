@@ -498,7 +498,8 @@ internal sealed class RoomLoad
         {
             var node = grant.Room.Node;
             _authority = grant.AuthorityGeneration;
-            Client = new(new ClientOptions { AllowDirectIp = node.DirectIp, ExpectedUdpHost = node.DirectIp ? null : node.UdpIdentity, Map = grant.Map });
+            Client = new(new ClientOptions { AllowDirectIp = node.DirectIp, ExpectedUdpHost = node.DirectIp ? null : node.UdpIdentity,
+                MapCollision = Api.CreateMapCollision(grant.Map) });
             if (grant.Room.Mode == "farm")
                 _farm = new(Client);
             Client.AuthorityUpdated += Observe;

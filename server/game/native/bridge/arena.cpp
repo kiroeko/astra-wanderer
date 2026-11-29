@@ -8,13 +8,13 @@
 
 using namespace astra::sim;
 
-static_assert(sizeof(AstraFighterView) == 40);
+static_assert(sizeof(AstraFighterView) == 56);
 static_assert(sizeof(AstraPlayerCommand) == 12);
 static_assert(sizeof(AstraPlayerProfile) == 28);
-static_assert(sizeof(AstraArenaFrame) == 328);
+static_assert(sizeof(AstraArenaFrame) == 376);
 static_assert(sizeof(AstraExpeditionCommand) == 32);
 static_assert(sizeof(AstraExpeditionFrame) == 12);
-static_assert(sizeof(AstraExpeditionNPC) == 48);
+static_assert(sizeof(AstraExpeditionNPC) == 64);
 static_assert(sizeof(AstraAttributeName) == 32);
 static_assert(sizeof(AstraAttributeValue) == 1036);
 
@@ -86,6 +86,9 @@ AstraFighterView view(const Arena& arena, Combatant target) {
         .attack_buff_ticks_left = attack_buff_ticks_left,
         .impact_tick = fighter->attack_impact_tick.value_or(0),
         .ready_tick = fighter->attack_ready_tick,
+        .attack_damage = fighter->attack_damage,
+        .attack_range = fighter->attack_range,
+        .attack_windup_ticks = fighter->attack_windup_ticks,
     };
 }
 
@@ -139,7 +142,7 @@ int32_t copy_frame(const Arena& arena, AstraExpeditionFrame& frame, std::span<As
 } // namespace
 
 uint32_t astra_sim_abi_version() {
-    return 1;
+    return 2;
 }
 
 uint32_t astra_arena_attack_buff_type() {
@@ -312,6 +315,17 @@ int32_t astra_expedition_sleep_npc(void* handle, uint32_t code) {
     }
     try {
         return static_cast<Arena*>(handle)->sleep_npc(static_cast<Combatant>(code)) ? 0 : 1;
+    } catch (...) {
+        return -1;
+    }
+}
+
+int32_t astra_expedition_reset_npc(void* handle, uint32_t code, int32_t x, int32_t z, uint32_t keep_awake) {
+    if (!handle || keep_awake > 1) {
+        return -1;
+    }
+    try {
+        return static_cast<Arena*>(handle)->reset_defeated_npc(static_cast<Combatant>(code), {x, z}, keep_awake != 0) ? 0 : 1;
     } catch (...) {
         return -1;
     }

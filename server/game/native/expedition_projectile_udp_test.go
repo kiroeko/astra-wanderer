@@ -225,11 +225,12 @@ func checkExpeditionArrowCorridor(t *testing.T, lib *Library, sockets *gns.Libra
 		})
 		first := observer.anchors[0].Data
 		effect := observer.effects[0].Payload
-		if len(first) != 32 || len(effect) != 25 || len(observer.effects) != 1 {
+		if len(first) != 44 || len(effect) != 25 || len(observer.effects) != 1 {
 			t.Fatalf("unexpected arrow record or impact shape: anchor=%x effects=%v", first, observer.effects)
 		}
 		anchorX := int32(binary.LittleEndian.Uint32(first[16:]))
 		if projectile.StopReason(terminal[12]) != projectile.Hit || binary.LittleEndian.Uint32(terminal[8:]) != targetID ||
+			binary.LittleEndian.Uint32(first[32:]) != shooter.Id || binary.LittleEndian.Uint64(first[36:]) != 1 ||
 			anchorX < 12000 || anchorX >= targetX || projectile.StopReason(effect[24]) != projectile.Hit ||
 			int32(binary.LittleEndian.Uint32(effect[16:])) != targetX-expeditionBowHitRadius {
 			t.Fatalf("the far observer replayed a hidden launch or diverged from the hit: result=%x anchor x=%d effect=%x", terminal, anchorX, effect)

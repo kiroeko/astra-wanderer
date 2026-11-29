@@ -10,6 +10,7 @@ internal static class PersonalWorldRecoveryChecks
     private const uint OrdinaryGuard = CriticalGuard + 1;
     private const string Beacon = "survey-beacon";
     private const string Prize = "rally-mark";
+    private const string Supply = "rally-supply";
 
     private sealed record Account(string Email, string Password, string Character);
     private sealed record Fixture(string Origin, string Source, string Survivor, Account[] Players, Account Outsider, bool ResumeAuthority = false);
@@ -62,7 +63,7 @@ internal static class PersonalWorldRecoveryChecks
             {
                 var grant = original[i];
                 var api = apis[i];
-                seats[i] = Dial(grant, out mechanisms[i], fixture.ResumeAuthority ? token => ResolveSeatAsync(api, grant, token) : null);
+                seats[i] = Dial(api, grant, out mechanisms[i], fixture.ResumeAuthority ? token => ResolveSeatAsync(api, grant, token) : null);
             }
             await Until(() => seats.All(seat => seat.State == ClientState.Active && seat.RecordsReady &&
                 Actor(seat, CriticalGuard) is { Health: > 0 } && Actor(seat, OrdinaryGuard) is { Health: > 0 }) &&
@@ -70,6 +71,27 @@ internal static class PersonalWorldRecoveryChecks
                 "all admitted signed seats and the inactive beacon");
             Require(seats.Select(seat => seat.ActorId).Distinct().Count() == accounts.Length && seats.All(seat => seat.Epoch == seats[0].Epoch),
                 "The original world has conflicting seats or authority epochs.");
+            await GatherAtCamp();
+
+            var supplies = new BackendCollectionReceipt[2];
+            await Until(() =>
+            {
+                for (var i = 0; i < supplies.Length; i++)
+                {
+                    var position = Actor(seats[i], seats[i].ActorId)!.Value.Position;
+                    directions[i] = new(0, Math.Abs(position.Z + 2_000) <= 120 ? 0 : -Math.Sign(position.Z + 2_000));
+                }
+                return directions.Take(supplies.Length).All(direction => direction == default);
+            }, "the owner and readonly visitor approaching the same private chest");
+            for (var i = 0; i < supplies.Length; i++)
+            {
+                seats[i].Update(default);
+                var status = await apis[i].ExplorationAsync(room, accounts[i].Character, stop);
+                Require(status.Nodes is [{ Key: Supply, Ready: true, Generation: 1 }], "The shared chest lost a player's independent claim.");
+                supplies[i] = await apis[i].ClaimCollectionAsync(room, accounts[i].Character, Supply, status.Nodes[0].Generation, stop);
+            }
+            Require(supplies[0].Id != supplies[1].Id && supplies.All(receipt => receipt.Item is { Key: Supply, Quantity: 1 }),
+                "An authorized readonly visitor could not receive their own award.");
             await GatherAtCamp();
 
             await ExpectDenied(() => apis[1].ActivateWorldObjectAsync(room, accounts[1].Character, Beacon, "readonly", stop));
@@ -173,7 +195,7 @@ internal static class PersonalWorldRecoveryChecks
                     "The original members did not regroup on a single new signed authority.");
                 await apis[0].PrepareUdpAsync(replacement.Node, stop);
                 for (var i = 0; i < seats.Length; i++)
-                    seats[i] = Dial(replacements[i], out mechanisms[i]);
+                    seats[i] = Dial(apis[i], replacements[i], out mechanisms[i]);
                 await Until(() => seats.All(seat => seat.State == ClientState.Active && seat.RecordsReady &&
                     Actor(seat, OrdinaryGuard)?.Health == ordinaryHealth) && mechanisms.All(view =>
                     view.ReadVisibleWorldObjects() is [{ Key: Beacon, Active: true }]),
@@ -198,8 +220,15 @@ internal static class PersonalWorldRecoveryChecks
                 var pickup = await apis[i].PickUpAsync(replacement.Id, accounts[i].Character, drops[i].Id, stop);
                 var retry = await apis[i].PickUpAsync(replacement.Id, accounts[i].Character, drops[i].Id, stop);
                 var bag = await apis[i].InventoryAsync(accounts[i].Character, stop);
-                Require(pickup == retry && (i != 0 || pickup == firstPickup) && bag.Items is [{ Key: Prize, Quantity: 1 }],
+                BackendItem[] expected = i < supplies.Length ? [new(Prize, 1), new(Supply, 1)] : [new(Prize, 1)];
+                Require(pickup == retry && (i != 0 || pickup == firstPickup) && bag.Items.SequenceEqual(expected),
                     $"Seat {i + 1} did not receive exactly one durable reward.");
+                if (i < supplies.Length)
+                {
+                    var replay = await apis[i].ClaimCollectionAsync(replacement.Id, accounts[i].Character, Supply, 1, stop);
+                    Require(replay == supplies[i] && status.Nodes is [{ Key: Supply, Ready: false }],
+                        $"Seat {i + 1} could not retrieve its original chest receipt after takeover.");
+                }
             }
 
             if (fixture.ResumeAuthority)
@@ -218,7 +247,7 @@ internal static class PersonalWorldRecoveryChecks
             Require(separate.Room.WorldId != world && separate.Room.Id != replacement.Id, "The guest's own world reused the visited branch.");
             mechanisms[^1].Dispose();
             seats[^1].Dispose();
-            seats[^1] = Dial(separate, out mechanisms[^1]);
+            seats[^1] = Dial(apis[^1], separate, out mechanisms[^1]);
             await Until(() => seats[^1] is { State: ClientState.Active, RecordsReady: true } &&
                 Actor(seats[^1], CriticalGuard) is { Health: > 0 } && mechanisms[^1].ReadVisibleWorldObjects() is [{ Key: Beacon, Active: false }],
                 "the former guest's independent world with its own beacon and encounter");
@@ -314,13 +343,13 @@ internal static class PersonalWorldRecoveryChecks
         }
     }
 
-    private static GameClient Dial(BackendGrant grant, out StateGraphBinding<WorldObjectsGraphMechanism> mechanisms,
+    private static GameClient Dial(BackendClient api, BackendGrant grant, out StateGraphBinding<WorldObjectsGraphMechanism> mechanisms,
         Func<CancellationToken, Task<RoomReconnectTarget?>>? resolve = null)
     {
         var node = grant.Room.Node;
         var client = new GameClient(new ClientOptions
         {
-            Map = grant.Map, ExpectedUdpHost = node.UdpIdentity,
+            MapCollision = api.CreateMapCollision(grant.Map), ExpectedUdpHost = node.UdpIdentity,
             Reconnect = resolve is null ? null : new ReconnectPolicy { MaxDuration = TimeSpan.FromSeconds(38), MaxAttempts = 8 },
         }, resolveReconnect: resolve);
         mechanisms = WorldObjectsGraph.Bind(client);

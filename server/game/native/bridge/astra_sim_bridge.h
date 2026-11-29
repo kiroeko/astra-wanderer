@@ -22,6 +22,8 @@ typedef struct AstraFighterView {
     // Remaining simulated ticks of the authored attack increase, zero when absent.
     uint32_t attack_buff_ticks_left;
     uint64_t impact_tick, ready_tick;
+    int32_t attack_damage, attack_range;
+    uint32_t attack_windup_ticks;
 } AstraFighterView;
 
 typedef struct AstraCombatEvent {
@@ -125,6 +127,8 @@ ASTRA_SIM_API int32_t astra_expedition_set_collision(void* handle, const AstraMa
 ASTRA_SIM_API int32_t astra_expedition_wake_npc(void* handle, uint32_t code, int32_t x, int32_t z);
 // A return value of 1 defers sleep until an in-flight combat action finishes.
 ASTRA_SIM_API int32_t astra_expedition_sleep_npc(void* handle, uint32_t code);
+// Discard a defeated NPC. Zero keeps its active slot; one releases it or discards dormant state.
+ASTRA_SIM_API int32_t astra_expedition_reset_npc(void* handle, uint32_t code, int32_t x, int32_t z, uint32_t keep_awake);
 // Apply authority damage after a completed simulation step and before reading its final frame.
 ASTRA_SIM_API int32_t astra_expedition_damage_npc(void* handle, uint32_t source, uint32_t target, int32_t damage);
 ASTRA_SIM_API int32_t astra_step_map_move(int32_t x, int32_t z, int32_t dx, int32_t dz, int32_t speed,

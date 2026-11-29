@@ -96,6 +96,53 @@ public partial class BackendLobby
         var grant = world is null
             ? await _backend!.OpenPersonalWorldAsync("expedition", character.Id, stop)
             : await _backend!.VisitPersonalWorldAsync(world.WorldId, character.Id, stop);
+        EnterPersonalWorld(grant, character, stop);
+    }
+
+    private async Task SharePartyWorldAsync(CancellationToken stop)
+    {
+        if (!HasParty(out var party) || PartyWorldMode is not { } mode)
+            return;
+        if (SelectedPartyCharacter is not { } character)
+        {
+            _message.Text = "请先选择角色。";
+            return;
+        }
+
+        await _backend!.SharePersonalWorldWithPartyAsync(mode.Key, party.Id, stop);
+        try
+        {
+            EnterPersonalWorld(await _backend.OpenPersonalWorldAsync(mode.Key, character.Id, stop), character, stop);
+        }
+        catch (BackendException error)
+        {
+            _message.Text = "已向当前队员共享。" + Describe(error);
+        }
+    }
+
+    private async Task VisitPartyWorldAsync(CancellationToken stop)
+    {
+        if (!HasParty(out var party) || PartyWorldMode is not { } mode)
+            return;
+        if (SelectedPartyCharacter is not { } character)
+        {
+            _message.Text = "请先选择角色。";
+            return;
+        }
+
+        try
+        {
+            var grant = await _backend!.VisitPartyPersonalWorldAsync(mode.Key, party.Id, character.Id, stop);
+            EnterPersonalWorld(grant, character, stop);
+        }
+        catch (BackendException error) when (error.Code == "not_found")
+        {
+            _message.Text = "请让队长共享个人世界，或确认你仍有该世界的访问权限。";
+        }
+    }
+
+    private void EnterPersonalWorld(BackendGrant grant, BackendCharacter character, CancellationToken stop)
+    {
         stop.ThrowIfCancellationRequested();
         Hide();
         RoomRequested?.Invoke(grant, character.Name);

@@ -8,7 +8,7 @@ import (
 // CheckAssetReconciliation checks settled game receipts which still exist. A
 // player's ledger can validly outlive a visitor action in a removed farm.
 func CheckAssetReconciliation(ctx context.Context, tx *sql.Tx, character string) ([]string, error) {
-	var missingFarm, missingLoot bool
+	var missingFarm, missingLoot, missingCollection bool
 	err := tx.QueryRowContext(ctx, `SELECT EXISTS (
 		SELECT 1 FROM farm_actions f
 		WHERE f.character_id = $1 AND f.operation = 'harvest' AND NOT EXISTS (
@@ -23,7 +23,13 @@ func CheckAssetReconciliation(ctx context.Context, tx *sql.Tx, character string)
 				AND l.wallet_delta_count = 0 AND l.item_key = d.item_key AND l.item_delta = d.quantity
 				AND NOT EXISTS (SELECT 1 FROM asset_ledger_wallet_deltas w WHERE w.ledger_id = l.id)
 		)
-	)`, character).Scan(&missingFarm, &missingLoot)
+	), EXISTS (
+		SELECT 1 FROM exploration_collection_receipts r WHERE r.character_id = $1 AND NOT EXISTS (
+			SELECT 1 FROM asset_ledger l WHERE l.character_id = $1 AND l.source = 'collection' AND l.receipt_id = r.id
+				AND l.wallet_delta_count = 0 AND l.item_key = r.item_key AND l.item_delta = r.quantity
+				AND NOT EXISTS (SELECT 1 FROM asset_ledger_wallet_deltas w WHERE w.ledger_id = l.id)
+		)
+	)`, character).Scan(&missingFarm, &missingLoot, &missingCollection)
 	if err != nil {
 		return nil, err
 	}
@@ -33,6 +39,9 @@ func CheckAssetReconciliation(ctx context.Context, tx *sql.Tx, character string)
 	}
 	if missingLoot {
 		issues = append(issues, "loot_evidence")
+	}
+	if missingCollection {
+		issues = append(issues, "collection_evidence")
 	}
 	return issues, nil
 }

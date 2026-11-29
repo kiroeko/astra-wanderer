@@ -15,6 +15,14 @@ public sealed partial class BackendClient
         AuthorizedAsync<BackendGrant>(HttpMethod.Post, $"v1/personal-worlds/{Uri.EscapeDataString(world)}/visit",
             new { CharacterId = character }, stop);
 
+    public Task<BackendPersonalWorld> SharePersonalWorldWithPartyAsync(string mode, string party, CancellationToken stop = default) =>
+        AuthorizedAsync<BackendPersonalWorld>(HttpMethod.Post, $"v1/personal-worlds/{Uri.EscapeDataString(mode)}/party/share",
+            new { PartyId = party }, stop);
+
+    public Task<BackendGrant> VisitPartyPersonalWorldAsync(string mode, string party, string character, CancellationToken stop = default) =>
+        AuthorizedAsync<BackendGrant>(HttpMethod.Post, $"v1/personal-worlds/{Uri.EscapeDataString(mode)}/party/visit",
+            new { PartyId = party, CharacterId = character }, stop);
+
     public Task<BackendGrant> RecoverPersonalWorldAsync(string world, string previousRoom, string character,
         CancellationToken stop = default) =>
         AuthorizedAsync<BackendGrant>(HttpMethod.Post, $"v1/personal-worlds/{Uri.EscapeDataString(world)}/recover",

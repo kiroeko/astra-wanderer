@@ -55,35 +55,43 @@ type Drop struct {
 }
 
 type Layout struct {
-	Key                  string                `json:"key"`
-	Name                 string                `json:"name"`
-	Parent               string                `json:"parent,omitempty"`
-	Capacity             int                   `json:"capacity"` // Authored default, or the effective value in room initial data.
-	Bounds               Rect                  `json:"bounds"`
-	Camp                 Point                 `json:"camp"`
-	Blockers             []Rect                `json:"blockers"`
-	Guards               []Point               `json:"guards"`
-	CriticalEncounters   []CriticalEncounter   `json:"critical_encounters,omitempty"`
-	DetectionRange       int32                 `json:"detection_range"`
-	Portals              []Portal              `json:"portals"`
-	WorldObjects         []WorldObject         `json:"world_objects,omitempty"`
-	RecordGrid           *netcode.RecordGrid   `json:"record_grid,omitempty"`
-	CollisionIdleGrace   *uint32               `json:"collision_idle_grace_ticks,omitempty"`
-	Drop                 *Drop                 `json:"drop,omitempty"`
-	CollisionLayers      []CollisionLayer      `json:"collision_layers,omitempty"`
-	CollisionTransitions []CollisionTransition `json:"collision_transitions,omitempty"`
-	portalIndex          map[string]int
-	collision            *CollisionCatalog
+	Key                         string                `json:"key"`
+	Name                        string                `json:"name"`
+	Parent                      string                `json:"parent,omitempty"`
+	Capacity                    int                   `json:"capacity"` // Authored default, or the effective value in room initial data.
+	Bounds                      Rect                  `json:"bounds"`
+	Camp                        Point                 `json:"camp"`
+	Blockers                    []Rect                `json:"blockers"`
+	Guards                      []Point               `json:"guards"`
+	CriticalEncounters          []CriticalEncounter   `json:"critical_encounters,omitempty"`
+	OrdinaryGuardRespawnSeconds uint32                `json:"ordinary_guard_respawn_seconds,omitempty"`
+	DetectionRange              int32                 `json:"detection_range"`
+	Portals                     []Portal              `json:"portals"`
+	WorldObjects                []WorldObject         `json:"world_objects,omitempty"`
+	CollectionNodes             []CollectionNode      `json:"collection_nodes,omitempty"`
+	RecordGrid                  *netcode.RecordGrid   `json:"record_grid,omitempty"`
+	CollisionIdleGrace          *uint32               `json:"collision_idle_grace_ticks,omitempty"`
+	Drop                        *Drop                 `json:"drop,omitempty"`
+	CollisionLayers             []CollisionLayer      `json:"collision_layers,omitempty"`
+	CollisionTransitions        []CollisionTransition `json:"collision_transitions,omitempty"`
+	portalIndex                 map[string]int
+	collision                   *CollisionCatalog
 }
 
 type MapView struct {
+	Key              string            `json:"key"`
+	Revision         string            `json:"revision"`
+	Name             string            `json:"name"`
+	Bounds           Rect              `json:"bounds"`
+	Camp             Point             `json:"camp"`
+	Indoor           bool              `json:"indoor"`
+	CellSize         int32             `json:"cell_size"`
+	PreviewGuardDrop *GuardDropPreview `json:"preview_guard_drop,omitempty"`
+}
+
+type GuardDropPreview struct {
 	Key      string `json:"key"`
-	Name     string `json:"name"`
-	Bounds   Rect   `json:"bounds"`
-	Camp     Point  `json:"camp"`
-	Indoor   bool   `json:"indoor"`
-	CellSize int32  `json:"cell_size"`
-	Blockers []Rect `json:"blockers"`
+	Quantity int64  `json:"quantity"`
 }
 
 // InterestGrid is the live exploration catalog's shared policy for network
@@ -104,12 +112,17 @@ func (m Layout) CollisionGraceTicks() uint32 {
 	return m.InterestGrid().IdleGraceTicks
 }
 
-func (m *Layout) View() *MapView {
-	if m == nil {
-		return nil
+func (m *Layout) View() (MapView, error) {
+	catalog, err := m.CollisionCatalog()
+	if err != nil {
+		return MapView{}, err
 	}
-	return &MapView{Key: m.Key, Name: m.Name, Bounds: m.Bounds, Camp: m.Camp, Indoor: m.Parent != "",
-		CellSize: m.InterestGrid().CellSize, Blockers: m.Blockers}
+	view := MapView{Key: m.Key, Revision: catalog.groundRevision, Name: m.Name, Bounds: m.Bounds,
+		Camp: m.Camp, Indoor: m.Parent != "", CellSize: m.InterestGrid().CellSize}
+	if m.Drop != nil {
+		view.PreviewGuardDrop = &GuardDropPreview{Key: m.Drop.Item, Quantity: m.Drop.Quantity}
+	}
+	return view, nil
 }
 
 func (m Layout) Portal(key string) (Portal, bool) {
@@ -249,10 +262,16 @@ func (m Layout) compileCollision() (*CollisionCatalog, error) {
 	if err := m.validateCriticalEncounters(); err != nil {
 		return nil, err
 	}
+	if m.OrdinaryGuardRespawnSeconds > 86_400 {
+		return nil, fmt.Errorf("exploration map %q ordinary_guard_respawn_seconds exceeds one day", m.Key)
+	}
 	if err := collision.indexPortals(m.Portals); err != nil {
 		return nil, err
 	}
 	if err := collision.indexWorldObjects(m.WorldObjects); err != nil {
+		return nil, fmt.Errorf("exploration map %q: %w", m.Key, err)
+	}
+	if err := collision.indexCollectionNodes(m.CollectionNodes); err != nil {
 		return nil, fmt.Errorf("exploration map %q: %w", m.Key, err)
 	}
 	return collision, nil

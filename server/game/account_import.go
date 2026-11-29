@@ -33,6 +33,7 @@ func PrepareAccountImportData(raw json.RawMessage, sourceCharacters []string) (b
 		data json.RawMessage
 	}{
 		{"game_data.exploration_drops", archive.ExplorationDrops},
+		{"game_data.exploration_collection_receipts", archive.CollectionReceipts},
 		{"game_data.farm_actions", archive.FarmActions},
 	} {
 		data := bytes.TrimSpace(history.data)

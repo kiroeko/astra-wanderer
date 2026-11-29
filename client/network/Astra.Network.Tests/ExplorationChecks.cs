@@ -5,7 +5,7 @@ internal static partial class ExplorationChecks
 {
     private const uint Guard = 1U << 31;
 
-    internal static async Task RunAsync(string entrance, string host)
+    internal static async Task RunAsync(string entrance, string host, bool denseMap = false)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(32));
         var stop = timeout.Token;
@@ -22,9 +22,22 @@ internal static partial class ExplorationChecks
         var grantA = await first.ReserveAsync(forest.Id, a.Id, stop);
         var grantB = await second.ReserveAsync(forest.Id, b.Id, stop);
         var forestMap = grantA.Map ?? throw new InvalidOperationException("The join omitted the configured map.");
-        Require(forestMap.Blockers is { Length: > 0 }, "The configured obstacles were absent from the wire map.");
-        using var playerA = Dial(grantA);
-        using var playerB = Dial(grantB);
+        Require(grantB.Map == forestMap && forestMap.Revision.Length == 64,
+            "The local and forwarded grants did not identify the same map revision.");
+        var local = await first.FetchMapCollisionAsync(forestMap, new(-1, -1), stop);
+        var forwarded = await second.FetchMapCollisionAsync(forestMap, new(-1, -1), stop);
+        Require(local.Length > 0 && local.SequenceEqual(forwarded), "Both entry points must serve identical collision pages.");
+        await ExpectCode("not_found", () => second.FetchMapCollisionAsync(forestMap with { Revision = new string('0', 64) }, new(-1, -1), stop));
+        if (denseMap)
+        {
+            // This single distant cell contains more collision than a former
+            // full grant could transport, independently of all other terrain.
+            var dense = await second.FetchMapCollisionAsync(forestMap, new(2, 1), stop);
+            Require(dense.Length == 1500 && dense[0].Id == 4 && dense[^1].Id == 1503,
+                "The dense collision cell was not reconstructed across all pages.");
+        }
+        using var playerA = Dial(first, grantA);
+        using var playerB = Dial(second, grantB);
         await DriveUntil(() => Active(playerA, playerB) && playerA.RecordsReady, () => Update(playerA, playerB), stop);
         var door = playerA.ReadVisiblePortals().Single();
         await ExpectCode("interaction_out_of_range", () =>
@@ -57,13 +70,13 @@ internal static partial class ExplorationChecks
             chamberA.Ticket == repeat.Ticket && chamberA.Room.Node == forest.Node, "Portal visitors did not receive the same child room or retry ticket.");
         playerA.Disconnect();
         playerB.Disconnect();
-        using var insideA = Dial(chamberA);
-        using var insideB = Dial(chamberB);
+        using var insideA = Dial(first, chamberA);
+        using var insideB = Dial(second, chamberB);
         await DriveUntil(() => Active(insideA, insideB) && insideA.RecordsReady, () => Update(insideA, insideB), stop);
         Require((await second.RoomsAsync(stop)).All(room => room.Id != chamberA.Room.Id), "The child room was in the lobby list.");
         await ExpectCode("forbidden", () => visitor.ReserveAsync(chamberA.Room.Id, c.Id, stop));
 
-        using var waiting = Dial(await visitor.ReserveAsync(forest.Id, c.Id, stop));
+        using var waiting = Dial(visitor, await visitor.ReserveAsync(forest.Id, c.Id, stop));
         await DriveUntil(() => Active(waiting), () => Update(insideA, insideB, waiting), stop);
         await DriveUntil(() => At(waiting, door), () => { Update(insideA, insideB); MoveTo(waiting, door); }, stop);
         var waitingActor = waiting.ActorId;
@@ -83,8 +96,8 @@ internal static partial class ExplorationChecks
         Require(returnA.Room.Id == forest.Id && returnB.Room.Id == forest.Id, "The exit did not return the players to their original forest.");
         insideA.Disconnect();
         insideB.Disconnect();
-        using var outsideA = Dial(returnA);
-        using var outsideB = Dial(returnB);
+        using var outsideA = Dial(first, returnA);
+        using var outsideB = Dial(second, returnB);
         await DriveUntil(() => Active(outsideA, outsideB), () => Update(outsideA, outsideB), stop);
         var returned = Actor(outsideA, outsideA.ActorId)!.Value.Position;
         await first.LeaveAsync(forest.Id, a.Id, stop);
@@ -105,7 +118,7 @@ internal static partial class ExplorationChecks
             "The item was missing after a new login.");
         var newForest = await resumed.CreateRoomAsync("恢复后的林地", "expedition", false, stop);
         Require(newForest.Node.Api == entrance, "The test did not move to the other host.");
-        using var restored = Dial(await resumed.ReserveAsync(newForest.Id, a.Id, stop));
+        using var restored = Dial(resumed, await resumed.ReserveAsync(newForest.Id, a.Id, stop));
         await DriveUntil(() => Active(restored), () => restored.Update(), stop);
         Require(Actor(restored, restored.ActorId)?.Position == returned, "The new room did not load the saved position.");
         await resumed.LeaveAsync(newForest.Id, a.Id, stop);
@@ -115,9 +128,10 @@ internal static partial class ExplorationChecks
         Console.WriteLine("Co-op expedition combat, personal loot, idempotent pickup, full portal, return and cross-host progress verified.");
     }
 
-    private static GameClient Dial(BackendGrant grant)
+    private static GameClient Dial(BackendClient backend, BackendGrant grant)
     {
-        var client = new GameClient(new ClientOptions { AllowDirectIp = grant.Room.Node.DirectIp, Map = grant.Map });
+        var client = new GameClient(new ClientOptions { AllowDirectIp = grant.Room.Node.DirectIp,
+            MapCollision = backend.CreateMapCollision(grant.Map) });
         client.Connect(grant.Room.Node.Udp, grant.Room.Id, grant.GetTicketBytes());
         return client;
     }

@@ -5,6 +5,7 @@ package native
 import (
 	"fmt"
 	"os"
+	"reflect"
 	"slices"
 	"testing"
 
@@ -112,6 +113,88 @@ func TestExpeditionReopensWithoutCompletedCriticalGuard(t *testing.T) {
 	residencyActor(t, private, ArenaNPC+1)
 	if slices.ContainsFunc(private.Actors, func(actor netcode.ActorState) bool { return actor.ID == ArenaNPC }) {
 		t.Fatal("replacement room spawned a completed encounter")
+	}
+}
+
+func TestExpeditionGuardBudgetContinuesEightSeparatedSeats(t *testing.T) {
+	layout := residencyLayout(0)
+	layout.Guards = nil
+	layout.Drop = &exploration.Drop{Item: "ore", Quantity: 1, Experience: 1}
+	layout.CriticalEncounters = []exploration.CriticalEncounter{{Key: "warden", Guard: 8}}
+	seats := make([]netcode.SeatChange, 8)
+	players := make([]netcode.PlayerInput, len(seats))
+	for index := range seats {
+		point := exploration.Point{X: 1_500 + 8_000*int32(index), Z: 500}
+		layout.Guards = append(layout.Guards, exploration.Point{X: point.X + 300, Z: point.Z})
+		actor := netcode.ActorID(index + 1)
+		seats[index] = netcode.SeatChange{Actor: actor, Join: true,
+			Initial: []byte(fmt.Sprintf(`{"spawn":{"x":%d,"z":%d}}`, point.X, point.Z))}
+		players[index] = netcode.PlayerInput{Actor: actor, Observing: true}
+	}
+	lib := expeditionLibrary(t)
+	original, resumed := residencyWorld(t, lib, layout), residencyWorld(t, lib, layout)
+	config := netcode.DefaultRoomConfig()
+	config.MaxPlayers, config.MaxActors = len(seats), len(seats)+1
+	if err := original.ConfigureRoom(config); err == nil {
+		t.Fatal("mixed guard layout accepted an actor budget with no slots for ordinary guards")
+	}
+	config.MaxActors++
+	for _, world := range []*expedition{original, resumed} {
+		if err := world.ConfigureRoom(config); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first, last := ArenaNPC, ArenaNPC+netcode.ActorID(len(layout.Guards)-1)
+	point := layout.Guards[0]
+	firstCell := layout.InterestGrid().ChunkAt(0, point.X, point.Z)
+	guardIDs := func(frame netcode.Frame) []netcode.ActorID {
+		var ids []netcode.ActorID
+		for _, actor := range frame.Actors {
+			if actor.ID >= ArenaNPC {
+				ids = append(ids, actor.ID)
+			}
+		}
+		return ids
+	}
+	arrive := netcode.TickInput{Seats: seats[:7], Players: players[:7],
+		ChunkChanges: []netcode.ChunkChange{{Cell: firstCell, Awake: true}}}
+	before := residencyStep(t, original, arrive)
+	if got := guardIDs(before); !slices.Equal(got, []netcode.ActorID{first}) {
+		t.Fatalf("ordinary guards consumed the critical encounter reserve: %v", got)
+	}
+	before = residencyStep(t, original, netcode.TickInput{Seats: seats[7:], Players: players})
+	if got := guardIDs(before); !slices.Equal(got, []netcode.ActorID{first, last}) || len(before.Actors) != config.MaxActors {
+		t.Fatalf("eight seats did not keep their critical and ordinary guards: %v, %d actors", got, len(before.Actors))
+	}
+	if pending := len(original.residency.pendingGuards); pending != 6 {
+		t.Fatalf("waiting regions: %d, want 6", pending)
+	}
+	image, err := original.SaveReplayState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := resumed.RestoreReplayState(image); err != nil {
+		t.Fatal(err)
+	}
+	for range 4 {
+		input := netcode.TickInput{Players: players}
+		before = residencyStep(t, original, input)
+		after := residencyStep(t, resumed, input)
+		if !reflect.DeepEqual(before, after) || !slices.Equal(guardIDs(after), []netcode.ActorID{first, last}) {
+			t.Fatal("a full budget churned active guards or changed after takeover")
+		}
+	}
+	leave := netcode.TickInput{Seats: []netcode.SeatChange{{Actor: seats[0].Actor}}, Players: players[1:]}
+	before = residencyStep(t, original, leave)
+	after := residencyStep(t, resumed, leave)
+	if !reflect.DeepEqual(before, after) || !slices.Equal(guardIDs(after), []netcode.ActorID{first, last}) {
+		t.Fatal("the observer grace did not retain the current guard")
+	}
+	expire := netcode.TickInput{Players: players[1:], ChunkChanges: []netcode.ChunkChange{{Cell: firstCell}}}
+	before = residencyStep(t, original, expire)
+	after = residencyStep(t, resumed, expire)
+	if !reflect.DeepEqual(before, after) || !slices.Equal(guardIDs(after), []netcode.ActorID{first + 1, last}) {
+		t.Fatal("a waiting guard did not get the slot on both authorities")
 	}
 }
 

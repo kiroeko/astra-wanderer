@@ -6,7 +6,7 @@ Godot 大厅的「个人世界」可以打开自己的林地世界，也可以�
 | --- | --- |
 | `map_key` | 地形、默认机关、守卫和出生点的地图内容。 |
 | `world_id` | 每账号、每远征模式的一份长期存档。林地与从林地进入的子地图共享这一标识。 |
-| `room_id`、`epoch` | 当前模拟房间及其实例代次。宿主更替后使用新房间和新代次。 |
+| `room_id`、`epoch` | 当前模拟房间及其实例代次。原地接管保留两者，安全重进分配新房间和新代次。 |
 
 ## 访客与持久写入
 
@@ -16,11 +16,23 @@ Godot 大厅的「个人世界」可以打开自己的林地世界，也可以�
 
 世界状态使用 `world_states` 的 v1 JSONB 文档和递增修订号，按地图保存已激活物件和已完成关键遭遇。机关收据与文档同事务提交。同一个角色用同一请求键重试，可以取回原结果。客户端按现有九宫格读取机关的权威状态。角色位置按世界、角色、地图另存，供正常进入林地时读取。[世界驻留和预取](../network/WORLD_RESIDENCY.md) · [存档数据](DATA.md)
 
+### 共享给当前队伍
+
+队长可以在 Godot 队伍页共享个人世界并进入。服务端以提交时的当前队伍成员一次授予访问权限，已有编辑权限继续有效。以后接受组队邀请的人需要队长再次共享，或在个人世界页单独授权。退出队伍后，原先明确授予的访问权可继续在个人世界页使用，房主可随时撤销。
+
+队员在队伍页选角色后进入当前队长的世界。领票时仍核验队伍成员、访客权限和世界容量。队长更替后，入口使用新队长的世界及其授权。[两入口八席与权限回归](../../server/platform/backend/personal_world_party_postgres_test.go)
+
 ## 关键遭遇和个人掉落
 
 远征地图可在 `critical_encounters` 里指定一次性遭遇。`key` 是存档使用的稳定标识。`guard` 从 1 开始对应地图里的守卫顺序。默认林地的遗迹守卫 `ruins-warden` 使用这套规则。发布后应保留已使用的遭遇键，避免把同一个 Boss 的存档识别成新遭遇。
 
-服务端在 PostgreSQL 的同一事务里提交世界完成标记、战斗收据和每个合资格贡献角色的个人掉落，按世界、地图、遭遇键去重。新房读取完成状态后跳过已完成守卫。未领取的关键掉落在同一世界、同一地图继续领取，直到领取或所属数据删除。领取的物品、经验、资产流水和收据同事务提交。普通守卫沿用限时掉落流程，个人世界里的领取范围仍绑定原 `world_id`。[探索存档与掉落](DATA.md#探索地图与掉落)
+房间将击倒结果交给宿主日志后继续战斗。后台在 PostgreSQL 的同一事务里提交世界完成标记、战斗收据和每个合资格贡献角色的个人掉落，按世界、地图、遭遇键去重。击倒时贡献者由房间裁定，正常离场保留资格，持久提交前的访问撤销会移除该访客奖励。所有贡献者均失去资格时，房间会复位该次关键遭遇。新房跳过已完成守卫，未领取的关键掉落在同一世界同一地图继续可领。领取的物品、经验、资产流水和收据同事务提交。普通守卫的限时掉落归原 `world_id` 和领取者。[探索存档与掉落](DATA.md#探索地图与掉落) · [首版结算与恢复](FIRST_RELEASE.md#客户端预测与持久结果)
+
+## 私人宝箱与采集点
+
+地图的 `collection_nodes` 登记节点键、名称、类型、位置、交互半径和奖励。`chest` 在同一世界中每个角色可开一次。`gather` 配置 `respawn_seconds`，每个角色领取后从数据库时间计算下次可采时间。林地营地附近提供一个补给箱和一株薄荷。节点键用于持久化，发布后的名称、造型和位置可以调整。状态按世界、地图、节点和角色隔离。房主撤销访客访问权后，访客失去该世界的领取权限。允许访问的访客可独立领取，和共享机关的编辑权分别判断。[地图示例](../../server/game/exploration/layouts.json) · [权限与结算](../../server/game/exploration_collections.go)
+
+探索状态的 `nodes` 返回当前九宫格中的定义，以及请求角色的领取代次、可用状态和刷新时间。Godot 按 F 可开箱或采集，界面立即显示动作等待状态。服务端核对权威位置、存活状态和席位，之后在同一事务中提交奖励、流水、经验和收据。调用使用视图里的 `generation`。提交后再次发同一代次返回原收据。刷新后要领取下一代次，提前猜下一代次会被拒绝。永久箱和冷却进度存于 PostgreSQL，可随同世界安全重进继续。[领取事务回归](../../server/game/exploration_collections_postgres_test.go)
 
 ## 断线与宿主更替
 
@@ -34,11 +46,14 @@ Godot 大厅的「个人世界」可以打开自己的林地世界，也可以�
 | --- | --- |
 | `GET /v1/personal-worlds` | 列出自己拥有及受邀访问的世界。 |
 | `POST /v1/personal-worlds/{mode}/open` | 提交 `character_id`，打开自己的世界并取票。 |
+| `POST /v1/personal-worlds/{mode}/party/share` | 队长提交 `party_id`，向当前队员授予自己世界的访问权并返回世界摘要。 |
+| `POST /v1/personal-worlds/{mode}/party/visit` | 当前队员提交 `party_id`、`character_id`，在已有访客授权的条件下领取现任队长世界的入房票。 |
 | `POST /v1/personal-worlds/{world}/visit` | 提交 `character_id`，访问已授权世界并取票。 |
 | `PUT / DELETE /v1/personal-worlds/{world}/visitors/{account}` | 房主授权或撤销。授权时提交 `can_edit`。 |
 | `POST /v1/personal-worlds/{world}/recover` | 提交原 `character_id` 及 `room_id`，取得替换票。等待旧权威退出时返回 `409 world_recovering`，客户端按现有重试间隔等待。 |
 | `DELETE /v1/personal-worlds/{world}/presence/{character}` | 本次离开世界，作废恢复资格并释放当前席位。 |
 | `POST /v1/rooms/{room}/world-objects/{object}` | 提交 `character_id` 和请求头 `Idempotency-Key`，请求激活采用此协议的物件。 |
+| `POST /v1/rooms/{room}/collections/{node}/claim` | 提交 `character_id` 和视图给出的 `generation`，领取角色自己的节点奖励。 |
 
 ## 验收
 
@@ -56,4 +71,4 @@ python -B -u server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04 --clien
 python -B -u server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04 --client -- ./game/native '-run=^TestPostgresPersonalExpeditionResumesEightOriginalSeatsAcrossSignedHosts$' -v
 ```
 
-将 `ASTRA_TEST_GODOT_EXE` 设为 Godot .NET 控制台程序的完整路径，再用相同命令运行 `TestPostgresGodotAutomaticallyResumesOriginalExpeditionAfterHostExit` 或 `TestPostgresGodotAutomaticallyReentersPersonalWorldAfterHostExit`，分别验证强停后自动接回原席位和自动安全重进。两个用例都通过试玩大厅进入并操作信标。[Godot 试玩验收脚本](../../server/game/native/testdata/godot-personal-recovery.gd)
+将 `ASTRA_TEST_GODOT_EXE` 设为 Godot .NET 控制台程序的完整路径，再用相同命令运行 `TestPostgresGodotAutomaticallyResumesOriginalExpeditionAfterHostExit` 或 `TestPostgresGodotAutomaticallyReentersPersonalWorldAfterHostExit`，分别验证强停后自动接回原席位和自动安全重进。两个用例都通过试玩大厅进入并操作信标。安全重进用例先在队伍页创建八席队伍，再通过共享按钮进入房主世界。[Godot 试玩验收脚本](../../server/game/native/testdata/godot-personal-recovery.gd)

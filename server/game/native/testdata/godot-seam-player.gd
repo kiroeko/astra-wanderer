@@ -4,6 +4,7 @@ var role: String
 var marks: String
 var probe
 var melee: Button
+var queued_predicted_pickup := false
 
 func _initialize():
     run.call_deferred()
@@ -62,20 +63,26 @@ func run():
         for attempt in range(10):
             if probe.GuardHealth() == 0:
                 break
-            if not await strike():
+            if not await strike(hud if probe.ExpectsLethal() else null):
                 return
 
     if not await wait_for(func(): return probe.GuardHealth() == 0, "original guard defeat"):
         return
     var interact = hud.get_node("%Interact")
-    if not await wait_for(func(): return interact.visible and "拾取" in interact.text, "personal drop in the Godot scene"):
-        return
-    interact.pressed.emit()
+    if not queued_predicted_pickup:
+        if role == "a":
+            fail("the lethal windup did not queue a local pickup intent")
+            return
+        if not await wait_for(func(): return interact.visible and "拾取" in interact.text, "personal drop in the Godot scene"):
+            return
+        interact.pressed.emit()
     var progress = hud.get_node("%ExplorationProgress")
     if not await wait_for(func(): return progress.visible and "经验 100" in progress.text, "own claimed experience"):
         return
     mark("looted-" + role)
     if not await wait_for(func(): return marked("looted-a") and marked("looted-b"), "both personal pickups"):
+        return
+    if role == "a" and not await predict_arrow(hud.get_node("%Bow")):
         return
     # Let the other engine see both markers before either connection closes.
     probe.set_process(false)
@@ -83,13 +90,44 @@ func run():
     print("GODOT_SEAM_PASS ", role, " ", probe.Epoch(), " ", probe.Crossed(), " ", probe.Receipts())
     quit(0)
 
-func strike() -> bool:
+func strike(hud = null) -> bool:
     if not await wait_for(func(): return not melee.disabled and probe.Pending() == 0, "ready melee control"):
         return false
     var before_receipts = probe.Receipts()
     var before_health = probe.GuardHealth()
+    if hud != null:
+        probe.SetSendLag(200)
     melee.pressed.emit()
-    return await wait_for(func(): return probe.Receipts() == before_receipts + 1 and probe.GuardHealth() < before_health, "correlated applied melee and guard damage")
+    if hud != null:
+        var interact = hud.get_node("%Interact")
+        if not await wait_for(func(): return probe.PendingLootMarkers() == 1 and interact.visible, "local lethal loot preview"):
+            return false
+        if probe.GuardHealth() != before_health or probe.Receipts() != before_receipts:
+            fail("loot was previewed after authority had already decided damage")
+            return false
+        interact.pressed.emit()
+        if probe.PendingLootMarkers() != 0 or not "正在拾取 seam-mark × 1 · 待确认" in hud.get_node("%Feedback").text:
+            fail("pressing pickup did not immediately hide the provisional marker and queue the intent")
+            return false
+        queued_predicted_pickup = true
+    var applied = await wait_for(func(): return probe.Receipts() == before_receipts + 1 and probe.GuardHealth() < before_health, "correlated applied melee and guard damage")
+    if hud != null:
+        probe.SetSendLag(0)
+    return applied
+
+func predict_arrow(bow: Button) -> bool:
+    if not await wait_for(func(): return not bow.disabled, "ready bow control"):
+        return false
+    var before_receipts = probe.Receipts()
+    probe.SetSendLag(200)
+    bow.pressed.emit()
+    if not probe.HasPredictedArrow() or probe.AuthoritativeArrows() != 0 or probe.Receipts() != before_receipts:
+        fail("the local arrow waited for the authoritative launch")
+        return false
+    var matched = await wait_for(func(): return probe.Receipts() == before_receipts + 1 and not probe.HasPredictedArrow() \
+        and probe.AuthoritativeArrows() == 1, "the authoritative arrow replaces the local one")
+    probe.SetSendLag(0)
+    return matched
 
 func mark(label: String):
     var file = FileAccess.open(marks.path_join(label), FileAccess.WRITE)

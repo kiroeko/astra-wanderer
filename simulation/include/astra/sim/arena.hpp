@@ -158,6 +158,7 @@ struct FighterSnapshot {
     // The impact tick marks the end of windup. An empty value means no attack is pending.
     std::optional<Tick> attack_impact_tick;
     Tick attack_ready_tick;
+    std::uint32_t attack_windup_ticks;
 
     bool operator==(const FighterSnapshot&) const = default;
 };
@@ -189,6 +190,8 @@ public:
     void wake_npc(Combatant id, Position spawn);
     // A pending melee impact keeps its source and target resident until it resolves.
     [[nodiscard]] bool sleep_npc(Combatant id);
+    // Discard one defeated incarnation. Keep its active slot only when requested.
+    [[nodiscard]] bool reset_defeated_npc(Combatant id, Position spawn, bool keep_awake);
     [[nodiscard]] std::span<const Combatant> active_npcs() const noexcept;
     [[nodiscard]] std::size_t last_npc_steps() const noexcept;
     [[nodiscard]] std::size_t last_movement_blockers_tested() const noexcept;

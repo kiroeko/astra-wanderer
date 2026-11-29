@@ -41,11 +41,21 @@ func preparePersonalRecoveryFixture(t *testing.T, ctx context.Context, mutatesWo
 			t.Fatal("private authority checkpoint support was not bound to the world")
 		}
 		if mutatesWorld {
+			source := scope.ResultSource()
 			options.CommitEvents = func(ctx context.Context, batch netcode.RoomEvents) error {
-				err := scope.CommitRecoveryResult(ctx, batch, func(tx *sql.Tx) error {
-					_, err := tx.ExecContext(ctx, `UPDATE world_states SET revision = revision + 1, state_data = '{"completed":true}'::jsonb
-						WHERE id = $1 AND NOT (state_data ? 'completed')`, scope.WorldID)
-					return err
+				_, err := InTx(ctx, scope.Store, func(tx *sql.Tx) (struct{}, error) {
+					active, err := source.Lock(ctx, tx)
+					if err != nil {
+						return struct{}{}, err
+					}
+					if !active {
+						return struct{}{}, roomdirectory.ErrUnavailable
+					}
+					if _, err := tx.ExecContext(ctx, `UPDATE world_states SET revision = revision + 1, state_data = '{"completed":true}'::jsonb
+						WHERE id = $1 AND NOT (state_data ? 'completed')`, scope.WorldID); err != nil {
+						return struct{}{}, err
+					}
+					return struct{}{}, source.FenceCheckpoint(ctx, tx, batch.Tick)
 				})
 				f.commitErrors <- err
 				return err

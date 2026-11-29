@@ -324,6 +324,8 @@ const personalRecoveryMap = `{
     "bounds":{"min":{"x":-8000,"z":-8000},"max":{"x":8000,"z":8000}},
     "camp":{"x":0,"z":0}, "guards":[{"x":500,"z":0},{"x":1050,"z":0}], "detection_range":100,
     "world_objects":[{"key":"survey-beacon","name":"Survey beacon","position":{"x":0,"z":0},"radius":3000}],
+    "collection_nodes":[{"key":"rally-supply","name":"Rally supplies","kind":"chest","position":{"x":0,"z":-2000},"radius":500,
+      "reward":{"item":"rally-supply","quantity":1,"experience":0}}],
     "critical_encounters":[{"key":"rally-warden","guard":1}],
     "drop":{"item":"rally-mark","quantity":1,"experience":100}
   }]

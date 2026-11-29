@@ -10,6 +10,7 @@ public partial class ArenaClient
     private Vector2 _bowFacing = Vector2.Right;
     private ulong _bowPending;
     private ulong _bowReadyTick;
+    private (ulong Sequence, uint Guard)? _bowImpact;
 
     private void InitializeExpeditionBow()
     {
@@ -21,6 +22,7 @@ public partial class ArenaClient
     private void ResetExpeditionBow()
     {
         _bowPending = _bowReadyTick = 0;
+        ClearBowImpact(cancel: true);
         _bowFacing = Vector2.Right;
         _bowDisplay.Clear();
     }
@@ -44,15 +46,16 @@ public partial class ArenaClient
                 direction = new Vector2(offset.X, offset.Y / GroundDepth).Normalized();
         }
         var aim = new Position(Mathf.RoundToInt(direction.X * 10_000), Mathf.RoundToInt(direction.Y * 10_000));
-        if (!client.TryQueueExpeditionBow(revision, aim, out var sequence))
+        if (!client.TryRenderLocal(out var actor) || !ExplorationProjectiles.TryPreviewBowStep(client.TickRate, aim, out var step) ||
+            !client.TryQueueExpeditionBow(revision, aim, out var sequence))
             return;
 
         _bowFacing = direction;
         _bowPending = sequence;
         _pending.Add(sequence, ArenaAction.Bow);
         _hud.SetBowEnabled(false);
-        _bowDisplay.ShowLocalRelease(_bowDisplay.ToLocal(_player.GlobalPosition),
-            Project(direction.X, direction.Y).Normalized());
+        ClearBowImpact(cancel: true);
+        _bowDisplay.ShowLocalRelease(sequence, SampleWorldPosition(actor), step);
     }
 
     private void ApplyBowReceipt(ActionReceipt receipt, GameClient client)
@@ -64,8 +67,10 @@ public partial class ArenaClient
             _bowReadyTick = receipt.Tick + client.TickRate;
         else
         {
-            _bowDisplay.CancelLocalRelease();
-            _hud.ShowFeedback("长弓未能发射");
+            _bowDisplay.CancelLocalRelease(receipt.Sequence);
+            ClearBowImpact(cancel: true);
+            if (receipt.Code is ResultCode.Expired or ResultCode.Rejected)
+                _hud.ShowFeedback("长弓未能发射");
         }
     }
 
@@ -76,11 +81,25 @@ public partial class ArenaClient
         if (movement.LengthSquared() > 0)
             _bowFacing = movement.Normalized();
         _hud.SetBowEnabled(CanQueueBow(client));
-        _bowDisplay.Present(client, elapsed);
+        if (_bowDisplay.Present(client, elapsed, DummyId) is { } projected)
+        {
+            _bowImpact = (projected.Sequence, projected.Impact.Guard);
+            Fighter(projected.Impact.Guard)?.PreviewImpact(projected.Sequence, projected.Impact.Impact);
+            if (projected.Impact.Impact.Fatal)
+                PreviewGuardLoot(projected.Sequence, projected.Impact.Guard, projected.Impact.GuardPosition);
+        }
         foreach (var notice in client.Events)
         {
             if (!notice.TryReadProjectileResult(out var result))
                 continue;
+            if (_bowImpact is { } prediction && notice.Origin?.Sequence == prediction.Sequence)
+            {
+                if (result.Stop == ProjectileStop.Hit && result.Target == prediction.Guard)
+                    ResolveGuardLootPrediction(prediction.Sequence, notice.Tick);
+                else
+                    CancelGuardLootPrediction(prediction.Sequence);
+                ClearBowImpact(cancel: false);
+            }
             switch (result.Stop)
             {
                 case ProjectileStop.Hit:
@@ -91,5 +110,16 @@ public partial class ArenaClient
                     break;
             }
         }
+    }
+
+    private void ClearBowImpact(bool cancel)
+    {
+        if (_bowImpact is not { } preview)
+            return;
+        _bowImpact = null;
+        if (_client is not null)
+            Fighter(preview.Guard)?.ClearImpactPreview(preview.Sequence);
+        if (cancel)
+            CancelGuardLootPrediction(preview.Sequence);
     }
 }

@@ -8,17 +8,29 @@ public partial class ArenaGround : Node2D
     [Export] public Texture2D Courtyard { get; set; } = null!;
     private bool _expedition;
     private BackendMap? _map;
+    private IReadOnlyList<BackendMapBlocker> _collision = [];
     private BackendPortal[] _portals = [];
     private BackendWorldObject[] _worldObjects = [];
+    private BackendCollectionNode[] _collections = [];
     private BackendLoot[] _loot = [];
+    private Position[] _lootPreviews = [];
 
     internal void SetExpedition(bool active, BackendMap? map)
     {
         _expedition = active;
         _map = map;
+        _collision = [];
         _portals = [];
         _worldObjects = [];
+        _collections = [];
         _loot = [];
+        _lootPreviews = [];
+        QueueRedraw();
+    }
+
+    internal void SetCollision(IReadOnlyList<BackendMapBlocker> collision)
+    {
+        _collision = collision;
         QueueRedraw();
     }
 
@@ -36,11 +48,25 @@ public partial class ArenaGround : Node2D
         QueueRedraw();
     }
 
+    internal void SetLootPreviews(Position[] positions)
+    {
+        _lootPreviews = positions;
+        QueueRedraw();
+    }
+
     internal void SetWorldObjects(BackendWorldObject[] objects)
     {
         if (_worldObjects.SequenceEqual(objects))
             return;
         _worldObjects = objects;
+        QueueRedraw();
+    }
+
+    internal void SetCollections(BackendCollectionNode[] nodes)
+    {
+        if (_collections.SequenceEqual(nodes))
+            return;
+        _collections = nodes;
         QueueRedraw();
     }
 
@@ -98,11 +124,12 @@ public partial class ArenaGround : Node2D
             DrawArc(position, 28, MathF.PI, MathF.Tau, 24, portalColor, 5, true);
             DrawLine(position + new Vector2(-24, 19), position + new Vector2(24, 19), portalColor, 3, true);
         }
-        foreach (var obstacle in map.Blockers ?? [])
+        foreach (var obstacle in _collision)
         {
-            var area = Project(obstacle);
+            var area = Project(obstacle.Bounds);
             DrawRect(area, edge);
-            DrawRect(area.Grow(-4), edge.Lightened(0.25f), false, 3);
+            if (area.Size.X > 8 && area.Size.Y > 8)
+                DrawRect(area.Grow(-4), edge.Lightened(0.25f), false, 3);
         }
         foreach (var item in _worldObjects)
         {
@@ -112,6 +139,23 @@ public partial class ArenaGround : Node2D
             DrawArc(position, 14, 0, MathF.Tau, 24, light, 2, true);
             DrawCircle(position, item.Active ? 9 : 3, light);
         }
+        foreach (var node in _collections)
+        {
+            var position = Project(node.Position);
+            if (node.Kind == "chest")
+            {
+                DrawRect(new Rect2(position - new Vector2(13, 9), new Vector2(26, 18)), edge);
+                var latch = node.Ready ? new Color("#e9cb77") : edge.Lightened(0.25f);
+                DrawLine(position - new Vector2(9, 0), position + new Vector2(9, 0), latch, 3, true);
+            }
+            else
+            {
+                var leaves = node.Ready ? new Color("#b4e8a7") : edge.Lightened(0.25f);
+                DrawLine(position + new Vector2(0, 10), position + new Vector2(0, -6), edge, 3, true);
+                DrawCircle(position + new Vector2(-5, -3), 5, leaves);
+                DrawCircle(position + new Vector2(5, -6), 5, leaves);
+            }
+        }
         foreach (var drop in _loot)
         {
             var position = Project(drop.Position);
@@ -120,6 +164,13 @@ public partial class ArenaGround : Node2D
                 position + new Vector2(0, -14), position + new Vector2(10, 0),
                 position + new Vector2(0, 14), position + new Vector2(-10, 0),
             ], new Color("#f6d774"));
+        }
+        foreach (var point in _lootPreviews)
+        {
+            var position = Project(point);
+            var tint = new Color(1, 0.83f, 0.43f, 0.65f);
+            DrawLine(position + new Vector2(0, -18), position + new Vector2(0, -4), tint, 2, true);
+            DrawArc(position, 10, 0, MathF.Tau, 20, tint, 2, true);
         }
         DrawRect(bounds, edge, false, 9);
     }

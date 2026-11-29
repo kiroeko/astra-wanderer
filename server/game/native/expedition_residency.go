@@ -17,6 +17,7 @@ type expeditionResidency struct {
 	watched          map[netcode.ChunkID]struct{}
 	visible          map[netcode.ChunkID]struct{}
 	simulated        map[netcode.ChunkID]struct{}
+	pendingGuards    map[netcode.ChunkID]guardDemand
 	pendingPortals   map[netcode.ChunkID]int
 	publishedPortals map[netcode.ChunkID]int
 	parked           map[netcode.ChunkID]map[uint32]exploration.Point
@@ -32,12 +33,26 @@ type expeditionResidencyStats struct {
 	ActiveGuards                                     int
 }
 
+type guardDemand uint8
+
+const (
+	criticalGuard guardDemand = 1 << iota
+	ordinaryGuard
+)
+
+type expeditionGuardCandidate struct {
+	id   uint32
+	cell netcode.ChunkID
+	kind guardDemand
+}
+
 func (r *expeditionResidency) update(e *expedition, input netcode.TickInput) ([]netcode.RegionChange, error) {
 	if r.watched == nil {
 		r.watched = make(map[netcode.ChunkID]struct{})
 		r.parked = make(map[netcode.ChunkID]map[uint32]exploration.Point)
 		r.displaced = make(map[uint32]netcode.ChunkID)
 		r.loaded = make(map[exploration.CollisionTile][]exploration.CollisionBlocker)
+		r.pendingGuards = make(map[netcode.ChunkID]guardDemand)
 		r.pendingPortals = make(map[netcode.ChunkID]int)
 		r.publishedPortals = make(map[netcode.ChunkID]int)
 	}
@@ -332,43 +347,96 @@ func (r *expeditionResidency) updateGuards(e *expedition, active map[netcode.Chu
 			return fmt.Errorf("cannot sleep expedition guard %d", id)
 		}
 	}
-	candidates := make(map[uint32]exploration.Point)
+	// Ordinary guards keep their slots while their cells are warm. Preserve
+	// enough headroom for nearby critical encounters even if ordinary guards
+	// were seen first. Multi-encounter hotspots can also use any free slots.
+	reserve := min(len(e.players), len(e.criticalGuards)-len(e.completedGuards), len(e.npcs))
+	if len(e.criticalGuards) < len(e.layout.Guards) {
+		reserve = min(reserve, len(e.npcs)-1)
+	}
+	ordinaryLimit := len(e.npcs) - reserve
+	ordinary := 0
+	for id := range live {
+		if e.guardKind(id) == ordinaryGuard {
+			ordinary++
+		}
+	}
+	var available guardDemand
+	if len(live) < len(e.npcs) {
+		available = criticalGuard
+		if ordinary < ordinaryLimit {
+			available |= ordinaryGuard
+		}
+	}
+	for cell := range r.pendingGuards {
+		if _, stays := active[cell]; !stays {
+			delete(r.pendingGuards, cell)
+		}
+	}
+	var candidates []expeditionGuardCandidate
 	for cell := range active {
-		if _, already := r.simulated[cell]; already {
+		if _, warm := r.simulated[cell]; warm && r.pendingGuards[cell]&available == 0 {
 			continue
 		}
-		e.catalog.ForEachGuard(cell, func(guard exploration.GuardSpawn) {
-			if e.completedGuards[guard.ID] {
+		delete(r.pendingGuards, cell)
+		add := func(id uint32) {
+			if _, already := live[id]; already || e.completedGuards[id] {
 				return
 			}
+			kind := e.guardKind(id)
+			if kind&available == 0 {
+				r.pendingGuards[cell] |= kind
+				return
+			}
+			candidates = append(candidates, expeditionGuardCandidate{id: id, cell: cell, kind: kind})
+		}
+		e.catalog.ForEachGuard(cell, func(guard exploration.GuardSpawn) {
 			if _, parkedElsewhere := r.displaced[guard.ID]; !parkedElsewhere {
-				candidates[guard.ID] = guard.Position
+				add(guard.ID)
 			}
 		})
-		maps.Copy(candidates, r.parked[cell])
+		for id := range r.parked[cell] {
+			add(id)
+		}
 	}
-	for _, id := range slices.Sorted(maps.Keys(candidates)) {
-		if _, already := live[id]; already {
+	slices.SortFunc(candidates, func(a, b expeditionGuardCandidate) int {
+		return cmp.Or(cmp.Compare(a.kind, b.kind), cmp.Compare(a.id, b.id))
+	})
+	for _, guard := range candidates {
+		if len(live) >= len(e.npcs) || guard.kind == ordinaryGuard && ordinary >= ordinaryLimit {
+			r.pendingGuards[guard.cell] |= guard.kind
 			continue
 		}
-		if len(live) >= len(e.npcs) {
-			return fmt.Errorf("expedition active guard count exceeds max_actors at tick %d", e.tick)
-		}
+		id := guard.id
 		// The core restores any saved position and HP for this stable id.
 		if e.lib.wakeExpeditionNPC(e.handle, expeditionGuardCode(id), e.layout.Guards[id-1]) != 0 {
 			return fmt.Errorf("cannot wake expedition guard %d", id)
 		}
 		live[id] = struct{}{}
-		if cell, found := r.displaced[id]; found {
-			delete(r.displaced, id)
-			delete(r.parked[cell], id)
-			if len(r.parked[cell]) == 0 {
-				delete(r.parked, cell)
-			}
+		if guard.kind == ordinaryGuard {
+			ordinary++
 		}
+		r.unparkGuard(id)
 	}
 	r.status.ActiveGuards = len(live)
 	return nil
+}
+
+func (r *expeditionResidency) unparkGuard(id uint32) {
+	if cell, found := r.displaced[id]; found {
+		delete(r.displaced, id)
+		delete(r.parked[cell], id)
+		if len(r.parked[cell]) == 0 {
+			delete(r.parked, cell)
+		}
+	}
+}
+
+func (e *expedition) guardKind(id uint32) guardDemand {
+	if _, critical := e.criticalGuards[id]; critical {
+		return criticalGuard
+	}
+	return ordinaryGuard
 }
 
 func compareExpeditionCells(a, b netcode.ChunkID) int {

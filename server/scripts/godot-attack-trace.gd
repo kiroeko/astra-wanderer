@@ -72,7 +72,8 @@ func run():
         return
     if not await until(func():
         return game.HasCombatTraceStage("windup_authority_received") and game.HasCombatTraceStage("windup_drawn") \
-            and (seat == "observer" or game.HasCombatTraceStage("receipt"))
+            and (seat == "observer" or (game.HasCombatTraceStage("receipt") and game.HasCombatTraceStage("strike_presented") \
+                and game.HasCombatTraceStage("impact_authority_received")))
     ):
         fail("The authoritative windup or client receipt did not reach the trace.")
         return

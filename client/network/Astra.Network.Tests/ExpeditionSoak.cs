@@ -225,7 +225,8 @@ internal static class ExpeditionSoak
         {
             Client?.Dispose();
             Grant = grant;
-            Client = new GameClient(new ClientOptions { AllowDirectIp = grant.Room.Node.DirectIp, Map = grant.Map });
+            Client = new GameClient(new ClientOptions { AllowDirectIp = grant.Room.Node.DirectIp,
+                MapCollision = Api.CreateMapCollision(grant.Map) });
             Client.AuthorityUpdated += update =>
             {
                 if (update.Stream != AuthorityStream.Snapshot) return;

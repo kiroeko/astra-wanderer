@@ -15,6 +15,7 @@ public sealed record BackendSession(string Id, string DisplayName, string Access
 public sealed record BackendTemplate(string Key, string Name);
 public sealed record BackendMode(string Key, int Capacity, string? Name = null)
 {
+    public bool PersonalWorld { get; init; }
     public string[]? NumericProperties { get; init; }
     public IReadOnlyDictionary<string, string[]>? StringProperties { get; init; }
     public string[]? Labels { get; init; }

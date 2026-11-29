@@ -1,11 +1,14 @@
 package game
 
 import (
+	"context"
 	"crypto/rand"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"math"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -14,7 +17,124 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/outbox"
 )
+
+func TestPostgresPersonalResultAcceptsDuringSlowStoreAndPreservesDecline(t *testing.T) {
+	store := testStore(t)
+	service := &Service{Store: store}
+	ctx, stop := context.WithTimeout(t.Context(), 15*time.Second)
+	defer stop()
+	owner, err := store.CreateAccount(ctx, strings.ToLower(rand.Text())+"@example.test", "房主", rand.Text(), backend.Player)
+	if err != nil {
+		t.Fatal(err)
+	}
+	visitor, err := store.CreateAccount(ctx, strings.ToLower(rand.Text())+"@example.test", "访客", rand.Text(), backend.Player)
+	if err != nil {
+		t.Fatal(err)
+	}
+	character, err := store.CreateCharacter(ctx, visitor.ID, "旅人", "vanguard", []byte(`{"level":1}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const mapKey, kind, guard = "forest", 4, netcode.ActorID(201)
+	source := backend.PersonalResultSource{World: rand.Text(), Room: rand.Text(), Host: "testhost", Mode: mapKey}
+	if _, err := store.DB().ExecContext(ctx, `INSERT INTO world_states (id,owner_id,mode_key,format_version,state_data,personal)
+		VALUES ($1,$2,$3,1,'{}'::jsonb,true)`, source.World, owner.ID, mapKey); err != nil {
+		t.Fatal(err)
+	}
+	grant := func() {
+		t.Helper()
+		if _, err := store.DB().ExecContext(ctx, `INSERT INTO personal_world_visitors (world_id,account_id,can_edit)
+			VALUES ($1,$2,false)`, source.World, visitor.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	grant()
+	drop := exploration.Drop{Item: "ore", Quantity: 2, Experience: 7}
+	layout := exploration.Layout{Key: mapKey, Drop: &drop}
+	batch := netcode.RoomEvents{Room: source.Room, Epoch: math.MaxUint64, Tick: 11, OccurredAt: time.Now().UTC(),
+		Members: []netcode.RoomMember{{Actor: 1, Principal: character.ID}},
+		Events: []netcode.WorldEvent{exploration.GuardDefeatEvent(netcode.WorldEvent{Kind: kind, Target: guard},
+			exploration.Point{X: 300, Z: 500}, []netcode.ActorID{1})}}
+	ordinary := batch
+	ordinary.Events = nil
+	critical, err := resolveCriticalEncounter(source.World, mapKey, "first-guard", kind, drop, batch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	journal, err := outbox.Open(filepath.Join(t.TempDir(), "test-effects.db"),
+		map[string]outbox.Handler{PersonalExpeditionResultKind: service.PersistPersonalExpeditionResult}, 150*time.Millisecond, 16)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer journal.Close()
+	locked, err := store.DB().BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer locked.Rollback()
+	if _, err := lockCriticalWorld(ctx, locked, source.World); err != nil {
+		t.Fatal(err)
+	}
+	stageCtx, cancel := context.WithTimeout(ctx, time.Second)
+	err = stagePersonalResult(stageCtx, journal.Submit, source, &layout, kind, batch, ordinary, []encounterResult{critical})
+	cancel()
+	if err != nil || !journal.PendingScope(source.Room) {
+		t.Fatalf("combat loop must accept the result while the durable world row is locked: %v", err)
+	}
+	for deadline := time.Now().Add(2 * time.Second); journal.Stats().LastError == ""; {
+		if time.Now().After(deadline) {
+			t.Fatal("worker did not observe the locked store")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := locked.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.WaitScope(ctx, source.Room); err != nil || journal.PendingScope(source.Room) {
+		t.Fatalf("delivery did not clear after the store recovered: %v", err)
+	}
+	checkCount := func(table string, expected int) {
+		t.Helper()
+		var count int
+		if err := store.DB().QueryRowContext(ctx, `SELECT count(*) FROM `+table+` WHERE world_id=$1`, source.World).Scan(&count); err != nil || count != expected {
+			t.Fatalf("unexpected %s count %d, expected %d (%v)", table, count, expected, err)
+		}
+	}
+	checkCount("exploration_encounter_completions", 1)
+	actor := combat.WithView(netcode.ActorState{ID: 1, X: 300, Z: 500}, &combat.View{Health: 100})
+	status, err := service.nearbyLoot(ctx, lootLocation{room: source.Room, worldID: source.World, mapKey: mapKey}, character, actor,
+		netcode.RecordGrid{CellSize: 4000, Radius: 1})
+	if err != nil || len(status.Drops) != 1 || status.Drops[0].SourceRoom != batch.Room ||
+		status.Drops[0].RoomEpoch != batch.Epoch || status.Drops[0].DefeatTick != batch.Tick || status.Drops[0].GuardActor != guard {
+		t.Fatalf("authoritative drop correlation changed: %+v (%v)", status.Drops, err)
+	}
+	if _, err := store.DB().ExecContext(ctx, `DELETE FROM personal_world_visitors WHERE world_id=$1 AND account_id=$2`, source.World, visitor.ID); err != nil {
+		t.Fatal(err)
+	}
+	batch.Tick++
+	declined, err := resolveCriticalEncounter(source.World, mapKey, "second-guard", kind, drop, batch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rewards := exploration.GuardRewards{Room: batch.Room, MapKey: mapKey, WorldID: source.World,
+		Epoch: batch.Epoch, Tick: batch.Tick, OccurredAt: batch.OccurredAt, ExpiresAt: batch.OccurredAt.Add(time.Minute)}
+	result := personalExpeditionResult{Source: source, Ordinary: rewards, Critical: []encounterResult{declined}}
+	verifyDecline := func() {
+		t.Helper()
+		denied, err := backend.InTx(ctx, store, func(tx *sql.Tx) ([]netcode.ActorID, error) { return result.persist(ctx, tx) })
+		if err != nil || !slices.Equal(denied, []netcode.ActorID{guard}) {
+			t.Fatalf("revocation should request a retryable native correction: %v (%v)", denied, err)
+		}
+	}
+	verifyDecline()
+	grant()
+	verifyDecline() // Re-granting access cannot change the previously committed decision.
+	checkCount("exploration_encounter_declines", 1)
+	checkCount("exploration_encounter_completions", 1)
+	checkCount("exploration_drops", 1)
+}
 
 func TestPostgresCriticalEncounterCompletionAndWorldScopedRewards(t *testing.T) {
 	store := testStore(t)
@@ -124,10 +244,10 @@ func TestPostgresCriticalEncounterCompletionAndWorldScopedRewards(t *testing.T) 
 	grid := netcode.RecordGrid{CellSize: 4000, Radius: 1}
 	actor := combat.WithView(netcode.ActorState{ID: 1, X: position.X, Z: position.Z}, &combat.View{Health: 100})
 	result, err := resolveCriticalEncounter(world, mapKey, encounterKey, defeat, rule, batch)
-	if err != nil || len(result.drops) != 1 {
+	if err != nil || len(result.Rewards.Drops) != 1 {
 		t.Fatalf("resolve original drop: %+v, %v", result, err)
 	}
-	id := result.drops[0].ID
+	id := result.Rewards.Drops[0].ID
 	pickUpInWorld := func() (PickupReceipt, error) {
 		return backend.InTx(ctx, store, func(tx *sql.Tx) (PickupReceipt, error) {
 			return claimNearbyLoot(ctx, tx, place, account.ID, player.ID, id, actor, grid)

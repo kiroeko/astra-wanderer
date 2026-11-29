@@ -360,7 +360,7 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 	if err != nil {
 		return err
 	}
-	gameService.Rooms = rooms
+	gameService.BindRooms(rooms)
 	gameService.RegisterFarmRoutes(api)
 	gameService.RegisterExplorationRoutes(api)
 	gameService.RegisterWorldObjectRoutes(api)

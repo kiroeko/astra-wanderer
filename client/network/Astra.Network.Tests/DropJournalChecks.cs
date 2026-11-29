@@ -16,8 +16,8 @@ internal static partial class ExplorationChecks
         var a = await Create(first, "探险者甲", stop);
         var b = await Create(second, "探险者乙", stop);
         var forest = await first.CreateRoomAsync("掉落慢写", "expedition", false, stop);
-        using var player = Dial(await first.ReserveAsync(forest.Id, a.Character.Id, stop));
-        using var ally = Dial(await second.ReserveAsync(forest.Id, b.Character.Id, stop));
+        using var player = Dial(first, await first.ReserveAsync(forest.Id, a.Character.Id, stop));
+        using var ally = Dial(second, await second.ReserveAsync(forest.Id, b.Character.Id, stop));
         GameClient[] clients = [player, ally];
         await DriveUntil(() => Active(clients), () => Update(clients), stop);
         Console.WriteLine($"DROP_JOURNAL_SEATS {a.Character.Id} {b.Character.Id}");
@@ -93,8 +93,8 @@ internal static partial class ExplorationChecks
         await readerB.LoginAsync(b.Email, b.Password, stop);
         var newForest = await readerA.CreateRoomAsync("重启后的林地", "expedition", false, stop);
         Require(newForest.Id != forest.Id, "Recovery reused the original runtime room.");
-        using var backA = Dial(await readerA.ReserveAsync(newForest.Id, a.Character.Id, stop));
-        using var backB = Dial(await readerB.ReserveAsync(newForest.Id, b.Character.Id, stop));
+        using var backA = Dial(readerA, await readerA.ReserveAsync(newForest.Id, a.Character.Id, stop));
+        using var backB = Dial(readerB, await readerB.ReserveAsync(newForest.Id, b.Character.Id, stop));
         await DriveUntil(() => Active(backA, backB), () => Update(backA, backB), stop);
         var dropA = await FindDrop(readerA, newForest.Id, a.Character.Id, backA, backB, stop);
         var dropB = await FindDrop(readerB, newForest.Id, b.Character.Id, backA, backB, stop);

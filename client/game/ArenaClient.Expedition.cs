@@ -79,12 +79,13 @@ public partial class ArenaClient
         _expeditionTarget = target?.Id ?? 0;
         _hud.SetExpeditionTarget(target);
         _sessionFinished = local.State.Health <= 0;
-        _hud.UpdateOutcome(_sessionFinished ? "已倒下" : null, _sessionFinished, _restartPending);
+        _hud.UpdateOutcome(_sessionFinished ? (_restartPending ? "正在返回营地…" : "已倒下") : null,
+            _sessionFinished, _restartPending);
         _camera.Position = _player.Position - new Vector2(0, 20);
         if (respawned)
             _camera.ResetSmoothing();
         _hud.UpdateRoomStatus(client.RoundTripMilliseconds, playerCount);
         _hud.SetMeleeEnabled(!_sessionFinished && _expeditionTarget != 0 && CanQueueMelee(client, local.State));
-        _hud.SetBuffEnabled(!_sessionFinished);
+        _hud.SetBuffEnabled(!_sessionFinished && _pendingBuff == 0);
     }
 }

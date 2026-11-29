@@ -39,6 +39,13 @@ type RoomRecovery struct {
 	// CheckResume verifies a restored principal after its token matches and
 	// before its first resumed connection. A failed check never opens the seat.
 	CheckResume func(context.Context, string) (bool, error)
+	// ReadyToCapture can postpone periodic checkpoints until previously
+	// published effects have crossed their durable recovery boundary. It must
+	// return promptly and runs on the room loop between completed ticks.
+	ReadyToCapture func() bool
+	// RetrySignals allows deterministic, idempotent room signals. A trusted
+	// sender must retry undelivered input because the queue belongs to one host.
+	RetrySignals bool
 	// Publish runs after restoring the world and before registering it with the
 	// transport. A published room's endpoint answers resume attempts with a
 	// retryable response until the server completes that registration.
@@ -239,6 +246,9 @@ func (r *Room) captureCheckpointAt(tick Tick, frame *Frame, worldRevision uint64
 		return nil, errRoomAuthorityLost
 	}
 	if r.waitingForResume || len(r.nextSeats) != 0 || tick == 0 || frame == nil && r.termination.Load() != nil {
+		return nil, ErrRoomRecoveryPending
+	}
+	if frame == nil && r.checkpointReady != nil && !r.checkpointReady() {
 		return nil, ErrRoomRecoveryPending
 	}
 	world, err := r.world.(ReplayCheckpointWorld).SaveReplayState()

@@ -65,8 +65,8 @@ public sealed partial class GameClient : IDisposable
         _resolveReconnect = resolveReconnect;
         if (resolveReconnect is not null && _options.Reconnect is null)
             throw new ArgumentException("Resolving a room authority requires a reconnect policy.", nameof(options));
-        _movement = new MovementPredictor(_options, movement ?? (_options.Map is { } map
-            ? NativeTransport.MapMovement(map)
+        _movement = new MovementPredictor(_options, movement ?? (_options.MapCollision is { } collision
+            ? collision.Move
             : NativeTransport.StepMove));
         _remote = new RemoteTimeline(_options.SnapshotHistorySize, _options.ExtrapolationTicks);
         _probes = new HeartbeatProbes(_options.ProbeTimeout);
@@ -80,6 +80,7 @@ public sealed partial class GameClient : IDisposable
     public int TransportReason { get; private set; }
     public string? Error { get; private set; }
     public uint ActorId { get; private set; }
+    public MapCollisionStream? MapCollision => _options.MapCollision;
     public uint TickRate => _rate;
     public ulong Epoch => _epoch;
     public ulong LatestTick => _latest?.Tick ?? 0;
@@ -243,6 +244,7 @@ public sealed partial class GameClient : IDisposable
     {
         Disconnect();
         _disposed = true;
+        MapCollision?.Dispose();
         AbandonPredictions();
     }
 
@@ -329,6 +331,9 @@ public sealed partial class GameClient : IDisposable
         {
             if (State == ClientState.Active)
                 _movement.Decay(delta);
+            var collision = MapCollision;
+            var before = collision is null ? default : ActorId == 0 ? collision.Map.Camp : _movement.Render.State.Position;
+            collision?.Update(before, now);
             NativeTransport.Pump();
             ReadPackets(transport, now);
             if (!ReferenceEquals(_transport, transport))
@@ -337,6 +342,8 @@ public sealed partial class GameClient : IDisposable
                 _joinPacket = null;
             if (State == ClientState.Active)
             {
+                if (collision is not null && _movement.Render.State.Position != before)
+                    collision.Update(_movement.Render.State.Position, now);
                 _probes.Expire(now);
                 if (_options.RoomIdleTimeout != TimeSpan.Zero && now - _lastRoomActivity >= _options.RoomIdleTimeout.TotalSeconds)
                 {

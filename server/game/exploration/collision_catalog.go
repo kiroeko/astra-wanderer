@@ -3,6 +3,9 @@ package exploration
 import (
 	"bytes"
 	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"slices"
 
@@ -107,17 +110,20 @@ type collisionTransitionIndex struct {
 // CollisionCatalog contains immutable data for one map release. Room worlds
 // share it and materialize only the tiles and spawns they currently need.
 type CollisionCatalog struct {
-	grid           netcode.RecordGrid
-	layerInfo      []CollisionLayerInfo
-	layers         map[uint32]*collisionLayerIndex
-	blockers       []CollisionBlocker
-	guards         map[netcode.ChunkID][]GuardSpawn
-	portals        []netcode.RegionChange
-	portalCells    map[netcode.ChunkID][]int
-	worldObjects   map[string]WorldObject
-	worldObjectIDs map[string]string
-	objectCells    map[netcode.ChunkID][]WorldObject
-	transitions    []collisionTransitionIndex
+	groundRevision  string
+	grid            netcode.RecordGrid
+	layerInfo       []CollisionLayerInfo
+	layers          map[uint32]*collisionLayerIndex
+	blockers        []CollisionBlocker
+	guards          map[netcode.ChunkID][]GuardSpawn
+	portals         []netcode.RegionChange
+	portalCells     map[netcode.ChunkID][]int
+	worldObjects    map[string]WorldObject
+	worldObjectIDs  map[string]string
+	objectCells     map[netcode.ChunkID][]WorldObject
+	collectionNodes map[string]CollectionNode
+	collectionCells map[netcode.ChunkID][]CollectionNode
+	transitions     []collisionTransitionIndex
 }
 
 func (c *CollisionCatalog) Grid() netcode.RecordGrid { return c.grid }
@@ -394,6 +400,19 @@ func newCollisionCatalog(layout Layout, grid netcode.RecordGrid) (*CollisionCata
 	if err := indexLayer(CollisionLayerInfo{Bounds: layout.Bounds}, layout.Blockers); err != nil {
 		return nil, err
 	}
+	// This version names immutable client geometry and its tile layout. Match
+	// fingerprints separately cover the full rules and private map catalog.
+	ground, err := json.Marshal(struct {
+		Format   int
+		Bounds   Rect
+		CellSize int32
+		Blockers []Rect
+	}{1, layout.Bounds, grid.CellSize, layout.Blockers})
+	if err != nil {
+		return nil, err
+	}
+	digest := sha256.Sum256(ground)
+	c.groundRevision = hex.EncodeToString(digest[:])
 	// IDs follow authored order; sorting the public layer metadata doesn't
 	// renumber the collision objects in the immutable catalog.
 	for _, layer := range layout.CollisionLayers {

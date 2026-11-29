@@ -362,6 +362,11 @@ func (a *API) Protect(pattern string, handler accountEndpoint) {
 	a.protectScope(pattern, "game", handler)
 }
 
+// Public registers a gameplay resource independent of the caller or room state.
+func (a *API) Public(pattern string, handler func(http.ResponseWriter, *http.Request) error) {
+	a.handle(pattern, handler)
+}
+
 func (a *API) protectScope(pattern, scope string, handler accountEndpoint) {
 	a.handle(pattern, func(w http.ResponseWriter, r *http.Request) error {
 		user, err := a.authenticate(r, scope)

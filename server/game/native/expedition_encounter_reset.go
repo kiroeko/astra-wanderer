@@ -1,0 +1,101 @@
+//go:build amd64 && (windows || (linux && cgo))
+
+package native
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+
+	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+)
+
+type guardInstance struct {
+	Defeat   netcode.Tick
+	Revision uint32
+}
+
+func (e *expedition) isCriticalGuard(guard netcode.ActorID) bool {
+	return guard >= ArenaNPC && e.guardKind(uint32(guard-ArenaNPC)+1) == criticalGuard
+}
+
+func (e *expedition) guardRespawnDuration() netcode.Tick {
+	return netcode.Tick(e.layout.OrdinaryGuardRespawnSeconds) * netcode.Tick(e.rate)
+}
+
+func (e *expedition) markGuardDefeat(guard netcode.ActorID) {
+	if !e.isCriticalGuard(guard) {
+		if e.guardRespawns == nil {
+			return
+		}
+		due := e.tick + e.guardRespawnDuration()
+		e.guardRespawns[due] = append(e.guardRespawns[due], guard)
+	}
+	instance := e.guardInstances[guard]
+	instance.Defeat = e.tick
+	e.guardInstances[guard] = instance
+}
+
+func (e *expedition) applyGuardResets(input []netcode.RoomSignal) ([]netcode.RoomSignalResult, error) {
+	due := e.guardRespawns[e.tick]
+	if len(input) == 0 && len(due) == 0 {
+		return nil, nil
+	}
+	slices.Sort(due)
+	for _, guard := range due {
+		if err := e.resetDefeatedGuard(guard); err != nil {
+			return nil, err
+		}
+	}
+	delete(e.guardRespawns, e.tick)
+	output := make([]netcode.RoomSignalResult, len(input))
+	changed := len(due) > 0
+	for index, signal := range input {
+		if signal.Name != exploration.EncounterResetSignal {
+			output[index].Rejected = true
+			continue
+		}
+		defeat, guards, valid := exploration.DecodeEncounterReset(signal.Payload)
+		if !valid || defeat >= e.tick || slices.ContainsFunc(guards, func(guard netcode.ActorID) bool { return !e.isCriticalGuard(guard) }) {
+			output[index].Rejected = true
+			continue
+		}
+		for _, guard := range guards {
+			instance := e.guardInstances[guard]
+			if instance.Defeat != defeat {
+				continue
+			}
+			if err := e.resetDefeatedGuard(guard); err != nil {
+				return nil, err
+			}
+			changed = true
+		}
+	}
+	if changed && e.lib.readExpedition(e.handle, &e.last, e.fighters, e.applied, e.npcs, e.events) != 0 {
+		return nil, errors.New("cannot read expedition after resetting a defeated guard")
+	}
+	return output, nil
+}
+
+func (e *expedition) resetDefeatedGuard(guard netcode.ActorID) error {
+	id := uint32(guard-ArenaNPC) + 1
+	spawn := e.layout.Guards[id-1]
+	home := e.RecordGrid().ChunkAt(0, spawn.X, spawn.Z)
+	rest := &e.residency
+	var keepAwake uint32
+	if _, warm := rest.simulated[home]; warm {
+		keepAwake = 1
+	}
+	status := e.lib.resetExpeditionNPC(e.handle, expeditionGuardCode(id), spawn, keepAwake)
+	if status < 0 {
+		return fmt.Errorf("cannot reset defeated expedition guard %d", id)
+	}
+	rest.unparkGuard(id)
+	if keepAwake != 0 && status == 1 {
+		rest.pendingGuards[home] |= e.guardKind(id)
+	}
+	delete(e.hits, guard)
+	e.guardInstances[guard] = guardInstance{Revision: e.guardInstances[guard].Revision + 1}
+	return nil
+}

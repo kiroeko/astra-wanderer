@@ -13,6 +13,14 @@
 
 网格是索引。实际碰撞、通行和命中使用玩法定义的边界、表面、形状和空间。相隔很远的队伍可以在同一地图的不同地区活动，重叠订阅中的同一只守卫只由房间权威计算一次。 [订阅和发送规则](OPEN_WORLD_AOI.md) · [世界区块接口](../../server/platform/core/netcode/chunk_activity.go)
 
+## 客户端按区块读取地形
+
+入房票携带小型地图描述，包括地图键、碰撞修订、边界、营地和格长。碰撞修订由地面形状、网格和边界生成，区块内容在同一修订内固定。客户端从 `GET /v1/exploration/maps/{map}/{revision}/collision/{x}/{z}/{offset}` 获取当前层零碰撞，每页最多 512 个形状，空区块也有明确的空页。区块 URL 可以公开缓存。该入口只读宿主的共享地图目录。玩家、守卫、共享机关以及个人战利品由各自的权威入口发布。[轻量地图描述](../../server/game/exploration/layout.go) · [碰撞分页与修订检查](../../server/game/exploration/streamed_collision.go)
+
+C# SDK 预取角色所在区块和八邻格，保留最近经过的一圈供纠偏重放。形状跨格时按作者 ID 去重，按相同顺序交给共享 C++ 移动求解器。首次收到实际出生点、过图或同房传送后，以新位置更新请求并释放远处缓存。路径经过尚未加载的碰撞格时，本地保持最后一个安全位置，同时继续发输入并应用权威快照。Godot 从当前驻留格绘制障碍，远景美术可沿用同一个地图键和区块坐标单独流送。[SDK 地形流送](../../client/network/Astra.Network/MapCollisionStream.cs) · [Godot 地形显示](../../client/game/ArenaGround.cs)
+
+跨宿主回归在真实 PostgreSQL 和同机两个 Windows 宿主进程中使用追加 1,500 个碰撞矩形的地图，核对远程领票、同版碰撞分页、传送进入和返回。运行 `python -B -u server/scripts/test_postgresql.py --client -- ./game/native -run '^TestPostgresExpeditionStreamsDenseMapAcrossHosts$' -v` 可复测。[跨宿主回归](../../server/game/native/map_streaming_windows_test.go)
+
 ## 驻留需求和宽限
 
 每个需求带类型、类型内的来源 ID、区块、地形层和目标等级。角色与投射物即使使用相同数字，也各自取得和释放自己的需求。来源可以每 tick 提交当前完整集合，或在目标变化时更新。多个来源重叠时，以该区块和地形层的最高等级为准。

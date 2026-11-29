@@ -12,9 +12,10 @@ import (
 )
 
 type accountGameExport struct {
-	ExplorationDrops json.RawMessage    `json:"exploration_drops"`
-	FarmActions      json.RawMessage    `json:"farm_actions"`
-	FarmWorld        *accountFarmExport `json:"farm_world,omitempty"`
+	ExplorationDrops   json.RawMessage    `json:"exploration_drops"`
+	CollectionReceipts json.RawMessage    `json:"exploration_collection_receipts"`
+	FarmActions        json.RawMessage    `json:"farm_actions"`
+	FarmWorld          *accountFarmExport `json:"farm_world,omitempty"`
 }
 
 type accountFarmExport struct {
@@ -41,6 +42,14 @@ func ExportAccountData(ctx context.Context, tx *sql.Tx, account string) (json.Ra
 		WHERE c.account_id = $1 ORDER BY d.id`)
 	if err != nil {
 		return nil, fmt.Errorf("export exploration drops: %w", err)
+	}
+	archive.CollectionReceipts, err = exportGameRows(ctx, tx, account, &rows, &bytes, `SELECT
+		r.id, r.world_id, r.map_key, r.character_id, r.node_key, r.generation, r.item_key,
+		r.quantity, r.experience, r.level_after, r.experience_after, r.claimed_at, r.available_at
+		FROM characters c JOIN exploration_collection_receipts r ON r.character_id = c.id
+		WHERE c.account_id = $1 ORDER BY r.id`)
+	if err != nil {
+		return nil, fmt.Errorf("export exploration collection receipts: %w", err)
 	}
 	archive.FarmActions, err = exportGameRows(ctx, tx, account, &rows, &bytes, `SELECT
 		a.id, a.world_id, a.character_id, a.operation, a.plot, a.revision::text AS revision, a.delivered_at

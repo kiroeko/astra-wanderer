@@ -35,8 +35,10 @@ func CheckSchema(ctx context.Context, store *backend.Store) error {
 		return fmt.Errorf("game schema version %v, expected 1", version)
 	}
 	for _, table := range []struct{ name, columns string }{
-		{"exploration_drops", "id, room_id, map_key, world_id, character_id, position_x, position_z, item_key, quantity, experience, expires_at, claimed_at"},
+		{"exploration_drops", "id, room_id, map_key, world_id, character_id, position_x, position_z, item_key, quantity, experience, expires_at, claimed_at, defeat_epoch, defeat_tick, guard_actor"},
+		{"exploration_collection_receipts", "world_id, map_key, character_id, node_key, generation, id, item_key, quantity, experience, level_after, experience_after, claimed_at, available_at"},
 		{"exploration_encounter_completions", "world_id, map_key, encounter_key, source_room_id, source_epoch, source_tick, completed_at"},
+		{"exploration_encounter_declines", "world_id, source_room_id, source_epoch, source_tick, guard_actor"},
 		{"farm_actions", "id, world_id, character_id, request_id, operation, plot, revision"},
 		{"expedition_object_actions", "id, world_id, character_id, request_id, map_key, object_key, revision"},
 	} {

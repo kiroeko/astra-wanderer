@@ -29,6 +29,8 @@ type fighterView struct {
 	x, z, speed, health, maxHealth int32
 	attackBuffTicksLeft            uint32
 	impactTick, readyTick          netcode.Tick
+	attackDamage, attackRange      int32
+	attackWindupTicks              uint32
 }
 
 type arenaEvent struct {
@@ -385,5 +387,7 @@ func fighterState(id netcode.ActorID, f fighterView, revision uint32, origin, ro
 	if f.attackBuffTicksLeft != 0 {
 		actor.Statuses = []netcode.ActorStatus{{ID: ArenaAttackBuffStatus, ExpiresAtTick: roomTick + netcode.Tick(f.attackBuffTicksLeft)}}
 	}
-	return combat.WithView(actor, &combat.View{Health: f.health, MaxHealth: f.maxHealth, HitRadius: 200, AttackImpactTick: uint64(impact), AttackReadyTick: uint64(ready)})
+	return combat.WithView(actor, &combat.View{Health: f.health, MaxHealth: f.maxHealth, HitRadius: 200,
+		AttackImpactTick: uint64(impact), AttackReadyTick: uint64(ready), AttackDamage: f.attackDamage,
+		AttackRange: uint32(f.attackRange), AttackWindupTicks: f.attackWindupTicks})
 }

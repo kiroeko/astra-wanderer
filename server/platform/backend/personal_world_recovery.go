@@ -9,50 +9,83 @@ import (
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
-// CommitRecoveryResult gives the durable gameplay write and its recovery fence
-// a single transaction. The world and room remain playable when the exact image
-// cannot be retained. A previously captured image then cannot replay the result.
-func (p PersonalRoom) CommitRecoveryResult(ctx context.Context, batch netcode.RoomEvents, write func(*sql.Tx) error) error {
-	if !p.RecoveryEnabled || p.rooms == nil || p.rooms.directory == nil || p.Store == nil ||
-		batch.Room != p.RoomID || batch.Tick == 0 || write == nil {
-		return ErrInvalid
+// PersonalResultSource gives a background transaction the same room and host
+// identity that accepted the combat result. It contains no player credential.
+type PersonalResultSource struct {
+	World       string `json:"world"`
+	Room        string `json:"room"`
+	Mode        string `json:"mode"`
+	Host        string `json:"host"`
+	Incarnation string `json:"incarnation,omitempty"`
+	Recoverable bool   `json:"recoverable,omitempty"`
+}
+
+func (p PersonalRoom) ResultSource() PersonalResultSource {
+	source := PersonalResultSource{World: p.WorldID, Room: p.RoomID, Mode: p.Mode, Host: p.rooms.node.ID,
+		Recoverable: p.RecoveryEnabled}
+	if p.rooms.directory != nil {
+		source.Incarnation = p.rooms.directory.incarnation
 	}
-	d := p.rooms.directory
-	boundary, err := batch.ResultCheckpoint()
-	var image roomCheckpointImage
-	if err == nil {
-		image, err = checkRoomCheckpoint(boundary.Data)
-		if err != nil || boundary.Authority != d.incarnation || image.Room != batch.Room || image.Epoch != batch.Epoch ||
-			image.Tick != batch.Tick || image.Ruleset != d.recoveryModes[p.Mode] {
-			return ErrInvalid
-		}
-	} else if !errors.Is(err, netcode.ErrRoomRecoveryPending) && !errors.Is(err, netcode.ErrRoomCheckpointBudget) {
-		return err
+	return source
+}
+
+func (s PersonalResultSource) Valid() bool {
+	return ValidKey(s.World, 64) && ValidKey(s.Room, 64) && ValidKey(s.Mode, 64) && ValidKey(s.Host, 64) &&
+		(s.Incarnation == "" && !s.Recoverable || ValidKey(s.Incarnation, 64))
+}
+
+// Lock checks whether this journal entry still belongs to the live room.
+// Keep the host and room locked until its world, rewards and checkpoint fence
+// commit. Once another incarnation takes over, it owns any unsettled combat.
+func (s PersonalResultSource) Lock(ctx context.Context, tx *sql.Tx) (bool, error) {
+	if s.Incarnation == "" {
+		return true, nil
 	}
-	return CommitIdempotent(ctx, DefaultRewardCommitTimeout, func(ctx context.Context) error {
-		_, err := InTx(ctx, p.Store, func(tx *sql.Tx) (struct{}, error) {
-			owner, err := p.fence(ctx, tx, true)
-			if err != nil {
-				return struct{}{}, err
-			}
-			if err := write(tx); err != nil {
-				return struct{}{}, err
-			}
-			if image.data != nil {
-				_, err := validateCheckpointPlacement(ctx, tx, p.WorldID, owner, p.Mode, image.RecoveryCheckpointIdentity)
-				if err == nil {
-					return struct{}{}, saveRoomCheckpoint(ctx, tx, image, d.node.ID, d.incarnation)
-				}
-				if !errors.Is(err, ErrConflict) && !errors.Is(err, ErrForbidden) && !errors.Is(err, ErrUnauthorized) {
-					return struct{}{}, err
-				}
-			}
-			changed, err := tx.ExecContext(ctx, `UPDATE hosted_rooms SET checkpoint_min_tick = GREATEST(checkpoint_min_tick, $2)
-				WHERE id = $1 AND checkpoint_enabled`, p.RoomID, batch.Tick)
-			return struct{}{}, requireRecoveryRow(changed, err)
-		})
-		return err
-	})
+	var id string
+	err := tx.QueryRowContext(ctx, `SELECT id FROM room_hosts WHERE id = $1 AND incarnation = $2
+		AND lease_until > clock_timestamp() FOR SHARE`, s.Host, s.Incarnation).Scan(&id)
+	if err != nil {
+		return false, optionalPersonalResultRow(err)
+	}
+	err = tx.QueryRowContext(ctx, `SELECT id FROM hosted_rooms WHERE id = $1 AND host_id = $2 AND world_id = $3
+		AND mode_key = $4 AND recovery_ready AND checkpoint_enabled = $5 FOR NO KEY UPDATE`,
+		s.Room, s.Host, s.World, s.Mode, s.Recoverable).Scan(&id)
+	return err == nil, optionalPersonalResultRow(err)
+}
+
+func optionalPersonalResultRow(err error) error {
+	if IsMissing(err) {
+		return nil
+	}
+	return err
+}
+
+// FenceCheckpoint excludes images from before a successfully settled result.
+// The same transaction that writes the outcome must advance this boundary.
+func (s PersonalResultSource) FenceCheckpoint(ctx context.Context, tx *sql.Tx, tick netcode.Tick) error {
+	if !s.Recoverable {
+		return nil
+	}
+	changed, err := tx.ExecContext(ctx, `UPDATE hosted_rooms SET checkpoint_min_tick = GREATEST(checkpoint_min_tick, $2)
+		WHERE id = $1 AND checkpoint_enabled`, s.Room, tick)
+	return requireRecoveryRow(changed, err)
+}
+
+// SignalPersonalResult routes a delivery decision only to the accepting local
+// room incarnation. A recovered or replacement source starts from its image.
+func (r *Rooms) SignalPersonalResult(ctx context.Context, source PersonalResultSource, epoch uint64, name string, payload []byte) error {
+	if r.node.ID != source.Host || r.directory != nil && r.directory.incarnation != source.Incarnation || !r.LeaseActive() {
+		return nil
+	}
+	room, found := r.localRoom(source.Room)
+	if !found || room.Epoch() != epoch {
+		return nil
+	}
+	_, err := room.Signal(ctx, name, payload)
+	if errors.Is(err, netcode.ErrRoomClosed) {
+		return nil
+	}
+	return err
 }
 
 // validateCheckpointPlacement runs after locking the authority room (and the

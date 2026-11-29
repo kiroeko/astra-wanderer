@@ -10,6 +10,13 @@ public partial class GodotSeamProbe : Node
     private const uint Guard = 1U << 31;
     private static readonly FieldInfo ClientField = typeof(ArenaClient).GetField("_client", BindingFlags.NonPublic | BindingFlags.Instance)
         ?? throw new InvalidOperationException("The Godot seam probe must observe the scene's live GameClient.");
+    private static readonly FieldInfo LocalLootPreview = typeof(ArenaGround).GetField("_lootPreviews", BindingFlags.NonPublic | BindingFlags.Instance)
+        ?? throw new InvalidOperationException("The Godot seam probe must observe local-only loot markers.");
+    private static readonly FieldInfo BowDisplayField = typeof(ArenaClient).GetField("_bowDisplay", BindingFlags.NonPublic | BindingFlags.Instance)
+        ?? throw new InvalidOperationException("The Godot seam probe needs the arrow display.");
+    private static readonly MethodInfo Conditions = typeof(GameClient).Assembly.GetType("Astra.Network.NativeTransport")!
+        .GetMethod("SetTestConditions", BindingFlags.NonPublic | BindingFlags.Static)
+        ?? throw new InvalidOperationException("The Godot seam probe needs the GNS test conditions.");
     private ArenaClient _scene = null!;
     private GameClient? _client;
     private bool _watching;
@@ -47,7 +54,7 @@ public partial class GodotSeamProbe : Node
         foreach (var receipt in _client.Results)
         {
             if (receipt.Code != ResultCode.Applied || receipt.Sequence != _lastReceipt + 1)
-                _failure = $"Expected one ordered accepted melee receipt, got {receipt}.";
+                _failure = $"Expected one ordered accepted action receipt, got {receipt}.";
             _lastReceipt = receipt.Sequence;
             _receipts++;
         }
@@ -74,6 +81,18 @@ public partial class GodotSeamProbe : Node
 
     public int X() => Find(_actor)?.Position.X ?? int.MinValue;
     public int GuardHealth() => Find(Guard)?.Health ?? -1;
+    public bool ExpectsLethal() => Find(_actor) is { AttackDamage: > 0 } actor && Find(Guard) is { Health: > 0 } guard &&
+        guard.Health <= actor.AttackDamage;
+    public int PendingLootMarkers() => LocalLootPreview.GetValue(_scene.GetNode<ArenaGround>("Ground")) is Position[] points ? points.Length : -1;
+    public bool HasPredictedArrow() => ReadBowDisplay("_preview") is not null;
+    public int AuthoritativeArrows() => ReadBowDisplay("_flights") is System.Collections.IDictionary flights ? flights.Count : -1;
+    public void SetSendLag(uint milliseconds) => Conditions.Invoke(null, [milliseconds, 0u, 0u]);
+
+    private object? ReadBowDisplay(string field)
+    {
+        var display = BowDisplayField.GetValue(_scene)!;
+        return display.GetType().GetField(field, BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(display);
+    }
     public int Receipts() => _receipts;
     public int Pending() => _client?.PendingActions ?? 0;
     public long Crossed() => checked((long)_crossed);

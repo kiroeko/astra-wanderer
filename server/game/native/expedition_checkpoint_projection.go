@@ -16,10 +16,16 @@ import (
 type expeditionResidencyImage struct {
 	Watched          []netcode.ChunkID                  `json:",omitempty"`
 	Visible          []netcode.ChunkID                  `json:",omitempty"`
+	PendingGuards    []expeditionGuardDemandImage       `json:",omitempty"`
 	PendingPortals   []expeditionPortalImage            `json:",omitempty"`
 	PublishedPortals []expeditionPortalImage            `json:",omitempty"`
 	Parked           []expeditionParkedGuard            `json:",omitempty"`
 	Demand           []exploration.CollisionDemandLease `json:",omitempty"`
+}
+
+type expeditionGuardDemandImage struct {
+	Cell  netcode.ChunkID
+	Kinds guardDemand
 }
 
 type expeditionPortalImage struct {
@@ -40,6 +46,9 @@ func (r *expeditionResidency) checkpoint() *expeditionResidencyImage {
 		Visible:        slices.SortedFunc(maps.Keys(r.visible), compareExpeditionCells),
 		PendingPortals: capturePortalCells(r.pendingPortals), PublishedPortals: capturePortalCells(r.publishedPortals),
 		Demand: r.demand.Leases()}
+	for _, cell := range slices.SortedFunc(maps.Keys(r.pendingGuards), compareExpeditionCells) {
+		saved.PendingGuards = append(saved.PendingGuards, expeditionGuardDemandImage{cell, r.pendingGuards[cell]})
+	}
 	for _, id := range slices.Sorted(maps.Keys(r.displaced)) {
 		saved.Parked = append(saved.Parked, expeditionParkedGuard{id, r.parked[r.displaced[id]][id]})
 	}
@@ -101,6 +110,14 @@ func (e *expedition) restoreResidency(saved *expeditionResidencyImage) error {
 		if entry.Tile.Layer == 0 && entry.Current == exploration.ActiveSimulation {
 			r.simulated[entry.Tile.Cell] = struct{}{}
 		}
+	}
+	r.pendingGuards = make(map[netcode.ChunkID]guardDemand, len(saved.PendingGuards))
+	for _, entry := range saved.PendingGuards {
+		if _, active := r.simulated[entry.Cell]; !active || r.pendingGuards[entry.Cell] != 0 ||
+			entry.Kinds == 0 || entry.Kinds&^(criticalGuard|ordinaryGuard) != 0 {
+			return errors.New("invalid pending guard cell in expedition checkpoint")
+		}
+		r.pendingGuards[entry.Cell] = entry.Kinds
 	}
 	r.status.SimulatedCells, r.status.CollisionTiles, r.status.DormantPositions = len(r.simulated), len(r.loaded), len(r.displaced)
 	return r.installCollision(e)
@@ -206,6 +223,7 @@ type expeditionArrowImage struct {
 	Flight         projectile.Flight
 	Seat           int
 	Revision       uint32
+	Sequence       uint64
 	AnchorTick     netcode.Tick
 	AnchorPosition projectile.Point
 }
@@ -219,7 +237,7 @@ type expeditionCooldownImage struct {
 func (p *expeditionProjectiles) checkpoint() expeditionProjectileImage {
 	saved := expeditionProjectileImage{NextID: p.nextID}
 	for _, arrow := range p.flights {
-		saved.Flights = append(saved.Flights, expeditionArrowImage{arrow.Flight, arrow.seat, arrow.revision, arrow.anchorTick, arrow.anchorPosition})
+		saved.Flights = append(saved.Flights, expeditionArrowImage{arrow.Flight, arrow.seat, arrow.revision, arrow.sequence, arrow.anchorTick, arrow.anchorPosition})
 	}
 	for seat, cooldown := range p.cooldowns {
 		if cooldown.owner != 0 {
@@ -251,7 +269,7 @@ func (e *expedition) restoreProjectiles(saved expeditionProjectileImage) error {
 			!e.layout.Bounds.Contains(position) || !e.layout.Bounds.Contains(anchorPosition) {
 			return errors.New("invalid projectile in expedition checkpoint")
 		}
-		p.flights = append(p.flights, expeditionArrow{flight, shot.Seat, shot.Revision, shot.AnchorTick, shot.AnchorPosition})
+		p.flights = append(p.flights, expeditionArrow{flight, shot.Seat, shot.Revision, shot.Sequence, shot.AnchorTick, shot.AnchorPosition})
 		previous = flight.ID
 	}
 	for _, item := range saved.Cooldowns {

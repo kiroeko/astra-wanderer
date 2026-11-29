@@ -51,7 +51,11 @@ func (s *Service) explorationStatus(ctx context.Context, room string, caller bac
 	if err != nil {
 		return ExplorationStatus{}, err
 	}
-	return s.nearbyLoot(ctx, place, profile, place.member.Actor, grid)
+	status, err := s.nearbyLoot(ctx, place, profile, place.member.Actor, grid)
+	if err == nil && place.worldID != "" {
+		status.Nodes, err = s.nearbyCollections(ctx, place, character)
+	}
+	return status, err
 }
 
 func (s *Service) collect(ctx context.Context, room string, caller backend.Identity, character, drop string) (PickupReceipt, error) {

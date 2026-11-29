@@ -11,6 +11,9 @@ CREATE TABLE exploration_drops (
     item_key VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(item_key) = char_length(item_key)),
     quantity BIGINT NOT NULL,
     experience BIGINT NOT NULL,
+    defeat_epoch NUMERIC(20, 0) NOT NULL DEFAULT 0 CHECK (defeat_epoch BETWEEN 0 AND 18446744073709551615),
+    defeat_tick NUMERIC(20, 0) NOT NULL DEFAULT 0 CHECK (defeat_tick BETWEEN 0 AND 18446744073709551615),
+    guard_actor BIGINT NOT NULL DEFAULT 0 CHECK (guard_actor BETWEEN 0 AND 4294967295),
     expires_at TIMESTAMPTZ(6) NULL,
     claimed_at TIMESTAMPTZ(6) NULL,
     FOREIGN KEY (character_id) REFERENCES characters(id) ON DELETE CASCADE,
@@ -19,6 +22,25 @@ CREATE TABLE exploration_drops (
 CREATE INDEX exploration_room_drops ON exploration_drops (room_id, character_id, claimed_at, expires_at);
 CREATE INDEX exploration_personal_map_drops ON exploration_drops (character_id, map_key, world_id, claimed_at, expires_at);
 CREATE INDEX exploration_world_drops ON exploration_drops (world_id) WHERE world_id IS NOT NULL;
+
+CREATE TABLE exploration_collection_receipts (
+    world_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES world_states(id) ON DELETE CASCADE,
+    map_key VARCHAR(64) COLLATE "C" NOT NULL,
+    character_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+    node_key VARCHAR(64) COLLATE "C" NOT NULL,
+    generation BIGINT NOT NULL CHECK (generation > 0),
+    id VARCHAR(64) COLLATE "C" NOT NULL UNIQUE,
+    item_key VARCHAR(64) COLLATE "C" NOT NULL,
+    quantity BIGINT NOT NULL CHECK (quantity > 0),
+    experience BIGINT NOT NULL CHECK (experience >= 0),
+    level_after INT NOT NULL CHECK (level_after > 0),
+    experience_after BIGINT NOT NULL CHECK (experience_after >= 0),
+    claimed_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
+    available_at TIMESTAMPTZ(6),
+    PRIMARY KEY (world_id, map_key, character_id, node_key, generation),
+    CHECK (available_at IS NULL OR available_at > claimed_at)
+);
+CREATE INDEX exploration_collection_character ON exploration_collection_receipts (character_id);
 
 CREATE TABLE exploration_encounter_completions (
     world_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES world_states(id) ON DELETE CASCADE,
@@ -29,6 +51,15 @@ CREATE TABLE exploration_encounter_completions (
     source_tick NUMERIC(20, 0) NOT NULL CHECK (source_tick BETWEEN 1 AND 18446744073709551615),
     completed_at TIMESTAMPTZ(6) NOT NULL,
     PRIMARY KEY (world_id, map_key, encounter_key)
+);
+
+CREATE TABLE exploration_encounter_declines (
+    world_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES world_states(id) ON DELETE CASCADE,
+    source_room_id VARCHAR(64) COLLATE "C" NOT NULL,
+    source_epoch NUMERIC(20, 0) NOT NULL,
+    source_tick NUMERIC(20, 0) NOT NULL,
+    guard_actor BIGINT NOT NULL CHECK (guard_actor BETWEEN 1 AND 4294967295),
+    PRIMARY KEY (world_id, source_room_id, source_epoch, source_tick, guard_actor)
 );
 
 CREATE TABLE farm_actions (

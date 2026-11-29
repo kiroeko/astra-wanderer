@@ -28,6 +28,9 @@ public readonly record struct ActorState(
     ulong AttackReadyTick)
 {
     public ReadOnlyMemory<ActorStatus> Statuses { get; init; }
+    public int AttackDamage { get; init; }
+    public uint AttackRange { get; init; }
+    public uint AttackWindupTicks { get; init; }
     /// <summary>The input responsible for this actor, when the room supplies a prediction origin.</summary>
     public PredictionOrigin? Origin { get; init; }
 
@@ -92,7 +95,8 @@ public sealed record ClientOptions
 {
     public bool AllowDirectIp { get; init; }
     public string? ExpectedUdpHost { get; init; }
-    public BackendMap? Map { get; init; }
+    /// <summary>Chunk source and cache owned by this room client for exploration movement prediction.</summary>
+    public MapCollisionStream? MapCollision { get; init; }
     public TimeSpan JoinTimeout { get; init; } = TimeSpan.FromSeconds(8);
     public TimeSpan PingInterval { get; init; } = TimeSpan.FromSeconds(1);
     public TimeSpan ProbeTimeout { get; init; } = TimeSpan.FromSeconds(4);
@@ -176,7 +180,11 @@ internal sealed class SnapshotFrame(ulong tick, ActorState[] actors)
                 throw new InvalidDataException("Duplicate snapshot prediction origin.");
             actors[i] = new ActorState(actor.Id, new(actor.X, actor.Z), actor.Space, actor.MotionRevision,
                 actor.MoveUnitsPerTick, fighter.Health, fighter.MaxHealth, fighter.HitRadius,
-                fighter.AttackImpactTick, fighter.AttackReadyTick) { Statuses = ReadStatuses(actor, snapshot.Tick), Origin = origin };
+                fighter.AttackImpactTick, fighter.AttackReadyTick)
+            {
+                Statuses = ReadStatuses(actor, snapshot.Tick), Origin = origin, AttackDamage = fighter.AttackDamage,
+                AttackRange = fighter.AttackRange, AttackWindupTicks = fighter.AttackWindupTicks,
+            };
         }
         return new SnapshotFrame(snapshot.Tick, actors);
     }

@@ -524,7 +524,7 @@ void expedition_checkpoint_continues_streamed_combat_and_collision() {
     Arena original(config);
     original.set_collision_blocks(blocks, 100);
     original.set_player_present(player_combatant(3), true);
-    original.wake_npc(near, {600, 0});
+    original.wake_npc(near, {60, 450});
     original.wake_npc(cold, cold_spawn);
     original.wake_npc(dead, {10'000, 0});
     original.wake_npc(relocated, old_wake_point);
@@ -606,6 +606,28 @@ void expedition_checkpoint_keeps_a_large_changed_cold_population() {
             "The final dormant record must preserve its wound.");
 }
 
+void melee_is_occluded_and_guard_routes_around_a_local_wall() {
+    ArenaConfig config;
+    config.player.spawn = {-120, 0};
+    config.npc.spawn = {120, 0};
+    config.npc.move_units_per_tick = 20;
+    config.player.melee = {.damage = 7, .range = 500, .windup_ticks = 0, .cooldown_ticks = 1};
+    config.npc.melee = {.damage = 7, .range = 500, .windup_ticks = 0, .cooldown_ticks = 1};
+    config.bounds = ArenaBounds{{-400, -400}, {400, 400}};
+    config.blockers = {ArenaBounds{{-10, -60}, {10, 60}}};
+    Arena arena(config);
+    const MeleeAim rewind{Combatant::npc, config.player.spawn, config.npc.spawn};
+    arena.step(PlayerInput{.attack = true, .historical_aim = rewind});
+    require(arena.events().empty() && arena.snapshot().npc.health == config.npc.max_health &&
+            arena.snapshot().player.health == config.player.max_health,
+            "The wall must block both historical player aim and guard melee.");
+    for (int i = 0; i != 12 && arena.snapshot().player.health == config.player.max_health; ++i) {
+        arena.step();
+    }
+    require(arena.snapshot().player.health < config.player.max_health,
+            "A guard should navigate around the wall and eventually land a visible strike.");
+}
+
 } // namespace
 
 int main() {
@@ -626,6 +648,7 @@ int main() {
     expedition_accepts_live_collision_tiles();
     expedition_checkpoint_continues_streamed_combat_and_collision();
     expedition_checkpoint_keeps_a_large_changed_cold_population();
+    melee_is_occluded_and_guard_routes_around_a_local_wall();
     player_survives_fifteen_seconds_in_melee_range();
     std::cout << "Astra arena checks passed.\n";
 }

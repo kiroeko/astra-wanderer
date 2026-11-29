@@ -67,6 +67,7 @@ type ModeView struct {
 	NumericProperties []string            `json:"numeric_properties,omitempty"`
 	StringProperties  map[string][]string `json:"string_properties,omitempty"`
 	Ranked            bool                `json:"ranked,omitempty"`
+	PersonalWorld     bool                `json:"personal_world,omitempty"`
 }
 
 type roomInstance struct {
@@ -203,7 +204,8 @@ func (r *Rooms) Modes() []ModeView {
 	result := make([]ModeView, 0, len(r.modes))
 	for _, key := range slices.Sorted(maps.Keys(r.modes)) {
 		mode := r.modes[key]
-		view := ModeView{Key: key, Capacity: mode.Options.Config.MaxPlayers, Name: mode.Name, Labels: slices.Clone(mode.Labels), Ranked: mode.Ranked}
+		view := ModeView{Key: key, Capacity: mode.Options.Config.MaxPlayers, Name: mode.Name, Labels: slices.Clone(mode.Labels),
+			Ranked: mode.Ranked, PersonalWorld: mode.PersonalWorld}
 		view.NumericProperties = slices.Clone(mode.NumericProperties)
 		view.StringProperties = cloneMatchStringProperties(mode.StringProperties)
 		if mode.Parent != "" {

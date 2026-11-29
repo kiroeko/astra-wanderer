@@ -191,6 +191,7 @@ func TestServeRejectsInvalidConfigsBeforeOpeningStore(t *testing.T) {
 		{"expedition exceeds room seat budget", `{"format_version":1,"modes":{"expedition":{"max_players":65,"max_actors":66}}}`},
 		{"expedition without seats", `{"format_version":1,"modes":{"expedition":{"max_players":0}}}`},
 		{"actors cannot hold guards", `{"format_version":1,"modes":{"expedition":{"max_actors":8}}}`},
+		{"actors cannot hold both forest guard types", `{"format_version":1,"modes":{"expedition":{"max_actors":9}}}`},
 		{"override too slow", `{"format_version":1,"modes":{"farm":{"ticks_per_second":0}}}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

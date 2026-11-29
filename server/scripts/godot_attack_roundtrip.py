@@ -287,6 +287,8 @@ def correlate(room, server_rows, attacker_rows, observer_rows):
     authority = events_for(server_rows, key, "server")
     if actor["input"].get("input_source") != "keyboard" or any(stage in observer for stage in ("input", "queued", "receipt")):
         raise RuntimeError("The matching action was not a keyboard input exclusive to the attacker.")
+    if sum(row.get("stage") == "strike_presented" and trace_key(row) == key for row in attacker_rows) != 1:
+        raise RuntimeError("Expected exactly one presented swing for the local action.")
     # The Godot script also requires damage to reach both seats before exit.
     for source in (actor, authority):
         if source.get("receipt", source.get("ruled", {})).get("code") != RESULT_APPLIED:
@@ -297,6 +299,8 @@ def correlate(room, server_rows, attacker_rows, observer_rows):
         "input_to_action_queued_ms": duration(actor, "input", "queued"),
         "action_queued_to_client_gns_ms": duration(actor, "queued", "transport_accepted"),
         "input_to_local_windup_drawn_ms": duration(actor, "input", "windup_drawn"),
+        "input_to_strike_presented_ms": duration(actor, "input", "strike_presented"),
+        "input_to_impact_authority_ms": duration(actor, "input", "impact_authority_received"),
         "input_to_client_gns_ms": duration(actor, "input", "transport_accepted"),
         "client_gns_to_receipt_ms": duration(actor, "transport_accepted", "receipt"),
         "input_to_receipt_ms": duration(actor, "input", "receipt"),
@@ -316,6 +320,8 @@ def correlate(room, server_rows, attacker_rows, observer_rows):
         "attacker_smoothed_heartbeat_rtt_ms": actor["receipt"].get("round_trip_ms"),
         "windup_drawn_in_input_frame": actor["input"]["frame"] == actor["windup_drawn"]["frame"],
         "windup_drawn_before_gns": int(actor["windup_drawn"]["time_ns"]) < int(actor["transport_accepted"]["time_ns"]),
+        "strike_predicted_before_impact": actor["strike_presented"].get("input_source") == "prediction" and
+            int(actor["strike_presented"]["time_ns"]) < int(actor["impact_authority_received"]["time_ns"]),
         "events": {"attacker": actor, "observer": observer, "authority": authority},
     }
 
@@ -349,6 +355,8 @@ def check_trial(args, profile, seed, binary, work, env, label, index):
                               "The Godot seats did not both finish the authoritative attack.")
                 sample = correlate(room["id"], read_trace(authority_trace), read_trace(seen[1][2]), read_trace(seen[0][2]))
         sample["path"] = relay.summary()
+        if profile.one_way_ms and not sample["strike_predicted_before_impact"]:
+            raise RuntimeError("The visible strike waited for authority on the delayed link.")
         if profile.loss and sample["path"]["attacker"]["downlink"]["forced_combat_drops"] != 1:
             raise RuntimeError("The jitter/loss trial did not exercise its scheduled loss during combat.")
         sample["seed"] = seed

@@ -52,6 +52,9 @@ static int32_t wake_expedition_npc(void *fn, uintptr_t handle, uint32_t code, in
 static int32_t sleep_expedition_npc(void *fn, uintptr_t handle, uint32_t code) {
 	return CALL(astra_expedition_sleep_npc, fn, (void *)handle, code);
 }
+static int32_t reset_expedition_npc(void *fn, uintptr_t handle, uint32_t code, int32_t x, int32_t z, uint32_t keep_awake) {
+	return CALL(astra_expedition_reset_npc, fn, (void *)handle, code, x, z, keep_awake);
+}
 static int32_t damage_expedition_npc(void *fn, uintptr_t handle, uint32_t source, uint32_t target, int32_t damage) {
 	return CALL(astra_expedition_damage_npc, fn, (void *)handle, source, target, damage);
 }
@@ -142,6 +145,11 @@ func (lib *Library) wakeExpeditionNPC(handle uintptr, code uint32, spawn explora
 
 func (lib *Library) sleepExpeditionNPC(handle uintptr, code uint32) int32 {
 	return int32(C.sleep_expedition_npc(lib.expeditionSleep, C.uintptr_t(handle), C.uint32_t(code)))
+}
+
+func (lib *Library) resetExpeditionNPC(handle uintptr, code uint32, spawn exploration.Point, keepAwake uint32) int32 {
+	return int32(C.reset_expedition_npc(lib.expeditionReset, C.uintptr_t(handle), C.uint32_t(code),
+		C.int32_t(spawn.X), C.int32_t(spawn.Z), C.uint32_t(keepAwake)))
 }
 
 func (lib *Library) damageExpeditionNPC(handle uintptr, source, target uint32, damage int32) int32 {

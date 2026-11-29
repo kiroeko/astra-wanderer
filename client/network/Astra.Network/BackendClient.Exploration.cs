@@ -7,10 +7,15 @@ public sealed record BackendPortal(string Key, string Name, Position Position, i
 public sealed record BackendWorldObject(string Key, string Name, Position Position, int Radius, bool Active);
 public sealed record BackendWorldObjectReceipt(string Id, string WorldId, string MapKey, string ObjectKey, bool Active, ulong Revision);
 public sealed record BackendMap(string Key, string Name, BackendMapRect Bounds, Position Camp, bool Indoor,
-    int CellSize, BackendMapRect[]? Blockers);
-public sealed record BackendLoot(string Id, Position Position, BackendItem Item, long Experience);
+    int CellSize, string Revision, BackendItem? PreviewGuardDrop = null);
+public readonly record struct BackendMapCell(int X, int Z);
+public sealed record BackendMapBlocker(uint Id, BackendMapRect Bounds);
+internal sealed record BackendCollisionPage(string Map, string Revision, int X, int Z, int Offset, int NextOffset,
+    BackendMapBlocker[] Blockers);
+public sealed record BackendLoot(string Id, Position Position, BackendItem Item, long Experience,
+    string SourceRoom = "", ulong RoomEpoch = 0, ulong DefeatTick = 0, uint GuardActor = 0);
 public sealed record BackendProgress(int Level, long Experience);
-public sealed record BackendExploration(BackendProgress Progress, BackendLoot[] Drops);
+public sealed record BackendExploration(BackendProgress Progress, BackendLoot[] Drops, BackendCollectionNode[] Nodes);
 public sealed record BackendPickup(string Id, BackendItem Item, long Experience, BackendProgress Progress);
 
 public static class ExplorationPortalView
@@ -37,6 +42,42 @@ public static class ExplorationPortalView
 
 public sealed partial class BackendClient
 {
+    private const int CollisionPageSize = 512;
+    private const int MaxMapBlockers = 65_536;
+
+    /// <summary>Create a bounded collision stream for one room client.</summary>
+    public MapCollisionStream? CreateMapCollision(BackendMap? map) => map is null ? null :
+        new(map, (cell, stop) => FetchMapCollisionAsync(map, cell, stop));
+
+    /// <summary>Load all pages of one immutable ground collision cell, in authored order.</summary>
+    public async Task<BackendMapBlocker[]> FetchMapCollisionAsync(BackendMap map, BackendMapCell cell,
+        CancellationToken stop = default)
+    {
+        var path = $"v1/exploration/maps/{Uri.EscapeDataString(map.Key)}/{Uri.EscapeDataString(map.Revision)}/collision";
+        var blockers = new List<BackendMapBlocker>();
+        for (var offset = 0; ; offset = blockers.Count)
+        {
+            var page = await SendAsync<BackendCollisionPage>(HttpMethod.Get,
+                FormattableString.Invariant($"{path}/{cell.X}/{cell.Z}/{offset}"), null, null, stop).ConfigureAwait(false);
+            if (page is null || page.Map != map.Key || page.Revision != map.Revision || page.X != cell.X ||
+                page.Z != cell.Z || page.Offset != offset || page.Blockers is null || page.Blockers.Length > CollisionPageSize ||
+                (page.NextOffset != 0 && (page.Blockers.Length != CollisionPageSize ||
+                    page.NextOffset != offset + CollisionPageSize || page.NextOffset >= MaxMapBlockers)))
+                throw new InvalidDataException("The backend returned an invalid collision page.");
+            var last = blockers.Count == 0 ? 0 : blockers[^1].Id;
+            foreach (var blocker in page.Blockers)
+            {
+                if (blocker is null || blocker.Id <= last || blocker.Id > MaxMapBlockers || blocker.Bounds is null ||
+                    !MapCollisionStream.BlockerInCell(map, cell, blocker.Bounds))
+                    throw new InvalidDataException("The collision page contains an invalid blocker or order.");
+                last = blocker.Id;
+                blockers.Add(blocker);
+            }
+            if (page.NextOffset == 0)
+                return blockers.ToArray();
+        }
+    }
+
     public Task<BackendExploration> ExplorationAsync(string room, string character, CancellationToken stop = default) =>
         AuthorizedAsync<BackendExploration>(HttpMethod.Get,
             $"v1/rooms/{Uri.EscapeDataString(room)}/exploration?character_id={Uri.EscapeDataString(character)}", null, stop);

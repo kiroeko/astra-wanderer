@@ -24,7 +24,7 @@ type checkpointFrame struct {
 
 type checkpointRecordKey struct{ Collection, ID string }
 
-func checkpointContractFingerprint(contracts *wire.StateContracts) ([sha256.Size]byte, error) {
+func checkpointContractFingerprint(contracts *wire.StateContracts, signals []string) ([sha256.Size]byte, error) {
 	canonical := proto.CloneOf(contracts)
 	slices.SortFunc(canonical.Collections, func(a, b *wire.CollectionContract) int {
 		return strings.Compare(a.Collection, b.Collection)
@@ -33,6 +33,14 @@ func checkpointContractFingerprint(contracts *wire.StateContracts) ([sha256.Size
 		slices.Sort(collection.UnreliableFields)
 	}
 	encoded, err := (proto.MarshalOptions{Deterministic: true}).Marshal(canonical)
+	if len(signals) > 0 {
+		ordered := slices.Clone(signals)
+		slices.Sort(ordered)
+		for _, name := range ordered {
+			encoded = append(encoded, 0)
+			encoded = append(encoded, name...)
+		}
+	}
 	return sha256.Sum256(encoded), err
 }
 

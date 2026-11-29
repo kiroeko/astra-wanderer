@@ -82,6 +82,7 @@ type Journal struct {
 	mu      sync.Mutex
 	pending map[uint64]entry
 	byKey   map[string]uint64
+	scopes  map[string]int
 	stats   Stats
 	latest  uint64
 	changed chan struct{}
@@ -116,7 +117,8 @@ func Open(path string, handlers map[string]Handler, timeout time.Duration, maxPe
 	}
 	j := &Journal{db: db, handlers: registered, batched: batched, timeout: timeout, writes: make(chan submission, min(128, maxPending)),
 		stopped: make(chan struct{}), wake: make(chan struct{}, 1), changed: make(chan struct{}),
-		pending: make(map[uint64]entry), byKey: make(map[string]uint64), stats: Stats{MaxPending: maxPending}}
+		pending: make(map[uint64]entry), byKey: make(map[string]uint64), scopes: make(map[string]int),
+		stats: Stats{MaxPending: maxPending}}
 	err = db.Update(func(tx *bolt.Tx) error {
 		b, err := tx.CreateBucketIfNotExists(bucket)
 		if err != nil {
@@ -134,6 +136,7 @@ func Open(path string, handlers map[string]Handler, timeout time.Duration, maxPe
 				return errors.New("duplicate pending outbox key")
 			}
 			j.pending[seq], j.byKey[meta.identity] = meta, seq
+			j.scopes[meta.scope]++
 			return nil
 		})
 	})
@@ -235,6 +238,7 @@ func (j *Journal) write(group []submission) {
 	if err == nil {
 		for seq, meta := range added {
 			j.pending[seq], j.byKey[meta.identity] = meta, seq
+			j.scopes[meta.scope]++
 			j.latest = max(j.latest, seq)
 		}
 		if len(added) > 0 {
@@ -258,6 +262,15 @@ func (j *Journal) Stats() Stats {
 	value := j.stats
 	value.Pending = len(j.pending)
 	return value
+}
+
+// PendingScope reports durable messages whose deliveries have yet to be
+// acknowledged. A caller can use it to hold back a recovery boundary while
+// live simulation continues.
+func (j *Journal) PendingScope(scope string) bool {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.scopes[scope] != 0
 }
 
 // WaitScope waits for messages already accepted in scope. Subsequent submissions
@@ -465,8 +478,13 @@ func (j *Journal) acknowledge(committed []uint64) error {
 		return err
 	}
 	for _, seq := range committed {
-		delete(j.byKey, j.pending[seq].identity)
+		meta := j.pending[seq]
+		delete(j.byKey, meta.identity)
 		delete(j.pending, seq)
+		j.scopes[meta.scope]--
+		if j.scopes[meta.scope] == 0 {
+			delete(j.scopes, meta.scope)
+		}
 	}
 	close(j.changed)
 	j.changed = make(chan struct{})

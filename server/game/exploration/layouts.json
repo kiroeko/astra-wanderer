@@ -11,6 +11,10 @@
       "world_objects": [
         { "key": "survey-beacon", "name": "营地勘测信标", "position": { "x": 0, "z": 0 }, "radius": 3000 }
       ],
+      "collection_nodes": [
+        { "key": "camp-supply", "name": "营地补给箱", "kind": "chest", "position": { "x": -2600, "z": 1600 }, "radius": 1100, "reward": { "item": "forest-supply", "quantity": 1, "experience": 25 } },
+        { "key": "camp-mint", "name": "林地薄荷", "kind": "gather", "position": { "x": 2400, "z": 2300 }, "radius": 1100, "respawn_seconds": 60, "reward": { "item": "forest-mint", "quantity": 1, "experience": 0 } }
+      ],
       "blockers": [
         { "min": { "x": -6000, "z": -4500 }, "max": { "x": -3200, "z": -2600 } },
         { "min": { "x": 3500, "z": 3800 }, "max": { "x": 5400, "z": 6300 } },
@@ -24,6 +28,7 @@
       ],
       "detection_range": 5200,
       "critical_encounters": [{ "key": "ruins-warden", "guard": 7 }],
+      "ordinary_guard_respawn_seconds": 120,
       "portals": [
         {
           "key": "chamber", "name": "林地石室", "position": { "x": 6000, "z": -1600 },

@@ -30,8 +30,8 @@ internal static partial class ExplorationChecks
             "Both expedition seats must be reserved in the same test room.");
 
         GameClient.LoadNativeLibrary(Path.Combine(AppContext.BaseDirectory, "astra_native.dll"));
-        using var playerA = Dial(grants[0]);
-        using var playerB = Dial(grants[1]);
+        using var playerA = Dial(first, grants[0]);
+        using var playerB = Dial(second, grants[1]);
         GameClient[] clients = [playerA, playerB];
         var actors = new uint[2];
         var revisions = new uint[2];

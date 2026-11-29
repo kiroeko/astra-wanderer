@@ -25,6 +25,8 @@ func (a *API) registerPersonalWorldRoutes() {
 		return Respond(w, worlds, err)
 	})
 	a.Protect("POST "+base+"/{mode}/open", a.openOwnPersonalWorld)
+	a.Protect("POST "+base+"/{mode}/party/share", a.sharePartyPersonalWorld)
+	a.Protect("POST "+base+"/{mode}/party/visit", a.visitPartyPersonalWorld)
 	a.Protect("POST "+base+"/{world}/visit", a.visitPersonalWorld)
 	a.Protect("POST "+base+"/{world}/recover", a.recoverPersonalWorld)
 	a.Protect("PUT "+base+"/{world}/visitors/{account}", a.setPersonalVisitor)

@@ -1,10 +1,39 @@
 package exploration
 
 import (
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"slices"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 )
+
+const EncounterResetSignal = "exploration.encounter-reset"
+
+// EncounterResetPayload identifies the exact defeat to undo for each guard.
+func EncounterResetPayload(tick netcode.Tick, guards []netcode.ActorID) []byte {
+	payload := binary.LittleEndian.AppendUint64(make([]byte, 0, 8+4*len(guards)), uint64(tick))
+	for _, guard := range guards {
+		payload = binary.LittleEndian.AppendUint32(payload, uint32(guard))
+	}
+	return payload
+}
+
+func DecodeEncounterReset(payload []byte) (netcode.Tick, []netcode.ActorID, bool) {
+	if len(payload) < 12 || len(payload) > 8+4*netcode.MaxRoomActors || (len(payload)-8)%4 != 0 {
+		return 0, nil, false
+	}
+	tick := netcode.Tick(binary.LittleEndian.Uint64(payload))
+	if tick == 0 {
+		return 0, nil, false
+	}
+	guards := make([]netcode.ActorID, (len(payload)-8)/4)
+	for i := range guards {
+		guards[i] = netcode.ActorID(binary.LittleEndian.Uint32(payload[8+4*i:]))
+	}
+	return tick, guards, true
+}
 
 // CriticalEncounter binds a durable completion key to an authored guard.
 // Guard is the one-based ordinal in the map's guards list. Key stays stable
@@ -12,6 +41,15 @@ import (
 type CriticalEncounter struct {
 	Key   string `json:"key"`
 	Guard int    `json:"guard"`
+}
+
+// MinimumGuardSlots leaves space for each kind of guard authored on this map.
+// Larger groups share the configured active budget as players approach them.
+func (m Layout) MinimumGuardSlots() int {
+	if len(m.CriticalEncounters) > 0 && len(m.CriticalEncounters) < len(m.Guards) {
+		return 2
+	}
+	return 1
 }
 
 func (m Layout) validateCriticalEncounters() error {

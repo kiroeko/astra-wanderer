@@ -22,11 +22,15 @@ public partial class ArenaFighter : Node2D
     private float _phase;
     private float _windup;
     private ulong _predictedWindup;
-    private ulong _windupAuthorityTick;
+    private ulong _predictedStrike;
     private Action? _traceWindupDraw;
     private float _strike;
     private float _hurt;
     private bool _attackBuff;
+    private ulong _buffPreview;
+    private ulong? _buffConfirmedAt;
+    private bool _respawnPending;
+    private (ulong Sequence, HitPreview Impact)? _impactPreview;
 
     public override void _Ready()
     {
@@ -45,6 +49,10 @@ public partial class ArenaFighter : Node2D
         _traceWindupDraw = null;
         ClearPredictedWindup();
         _attackBuff = false;
+        _predictedStrike = 0;
+        ClearBuffPreview();
+        _respawnPending = false;
+        _impactPreview = null;
         _damage.Clear();
     }
 
@@ -60,6 +68,9 @@ public partial class ArenaFighter : Node2D
             _windup = _strike = 0;
             _traceWindupDraw = null;
             ClearPredictedWindup();
+            ClearBuffPreview();
+            _predictedStrike = 0;
+            _impactPreview = null;
         }
         if (IsWindingUp || _strike > 0)
             return;
@@ -86,25 +97,27 @@ public partial class ArenaFighter : Node2D
         _predictedWindup = sequence;
     }
 
-    internal void ConfirmPredictedWindup(ulong sequence, ulong tick, Vector2? target = null)
+    internal void AdjustPredictedWindup(ulong sequence, Vector2 target)
     {
-        if (_predictedWindup != sequence)
-            return;
-        _windupAuthorityTick = tick;
-        if (target is { } position)
-            Face(position - Position);
+        if (_predictedWindup == sequence)
+            Face(target - Position);
     }
 
-    internal void CancelPredictedWindup(ulong sequence)
+    internal void PredictStrikeAt(ulong sequence, Vector2 target)
+    {
+        StrikeAt(target);
+        _predictedStrike = sequence;
+    }
+
+    internal void CancelPredictedSwing(ulong sequence)
     {
         if (_predictedWindup == sequence)
             ClearPredictedWindup();
-    }
-
-    internal void SyncPredictedWindup(ActorState state, ulong snapshotTick)
-    {
-        if (_windupAuthorityTick != 0 && snapshotTick >= _windupAuthorityTick && state.AttackImpactTick == 0)
-            ClearPredictedWindup();
+        if (_predictedStrike == sequence)
+        {
+            _predictedStrike = 0;
+            _strike = 0;
+        }
     }
 
     internal void ClearPredictedWindup()
@@ -114,7 +127,7 @@ public partial class ArenaFighter : Node2D
             _windup = 0;
             _traceWindupDraw = null;
         }
-        _predictedWindup = _windupAuthorityTick = 0;
+        _predictedWindup = 0;
     }
 
     internal void StrikeAt(Vector2 target)
@@ -123,7 +136,46 @@ public partial class ArenaFighter : Node2D
         _windup = 0;
         _traceWindupDraw = null;
         ClearPredictedWindup();
+        _predictedStrike = 0;
         _strike = StrikeDuration;
+    }
+
+    internal void PreviewAttackBuff(ulong sequence)
+    {
+        _buffPreview = sequence;
+        _buffConfirmedAt = null;
+    }
+
+    internal void ResolveAttackBuff(ulong sequence, ulong tick, bool applied)
+    {
+        if (_buffPreview != sequence)
+            return;
+        if (applied)
+            _buffConfirmedAt = tick;
+        else
+            ClearBuffPreview();
+    }
+
+    internal void SyncBuffPreview(ulong snapshotTick)
+    {
+        if (_buffConfirmedAt is { } accepted && snapshotTick >= accepted)
+            ClearBuffPreview();
+    }
+
+    internal void ClearBuffPreview()
+    {
+        _buffPreview = 0;
+        _buffConfirmedAt = null;
+    }
+
+    internal void SetRespawnPending(bool pending) => _respawnPending = pending;
+
+    internal void PreviewImpact(ulong sequence, HitPreview impact) => _impactPreview = (sequence, impact);
+
+    internal void ClearImpactPreview(ulong sequence)
+    {
+        if (_impactPreview?.Sequence == sequence)
+            _impactPreview = null;
     }
 
     internal void ShowDamage(int value)
@@ -150,6 +202,8 @@ public partial class ArenaFighter : Node2D
         var dt = (float)delta;
         _windup = Mathf.Max(0, _windup - dt);
         _strike = Mathf.Max(0, _strike - dt);
+        if (_strike == 0)
+            _predictedStrike = 0;
         _hurt = Mathf.Max(0, _hurt - dt);
         for (var i = _damage.Count - 1; i >= 0; i--)
         {
@@ -172,10 +226,12 @@ public partial class ArenaFighter : Node2D
 
         var bob = _moving && !hasWalk ? (1 - Mathf.Cos(_phase * 19)) * 1.35f : 0;
         var lunge = _strike > 0 ? 7 * Mathf.Sin(_strike / StrikeDuration * Mathf.Pi) : 0;
+        var predictedFall = _impactPreview is { Impact.Fatal: true } ? -0.12f : 0;
         _sprite.Position = _alive ? new Vector2(0, -bob) + _facing * lunge : Vector2.Zero;
-        _sprite.Rotation = _alive ? -_facing.X * (IsWindingUp ? 0.065f : 0) : -0.17f;
+        _sprite.Rotation = _alive ? predictedFall - _facing.X * (IsWindingUp ? 0.065f : 0) : -0.17f;
         _sprite.Modulate = !_alive ? new Color(0.72f, 0.74f, 0.73f, 0.78f) :
             _hurt > 0 ? new Color(1.32f, 0.72f, 0.68f) :
+            _impactPreview is not null ? new Color(1.14f, 0.85f, 0.76f) :
             Teammate ? new Color(0.84f, 0.97f, 1f) : Colors.White;
         QueueRedraw();
     }
@@ -189,11 +245,21 @@ public partial class ArenaFighter : Node2D
             var ring = Player ? new Color(0.19f, 0.46f, 0.5f, 0.67f) : new Color(0.71f, 0.47f, 0.18f, 0.85f);
             DrawArc(Vector2.Zero, 29, 0, Mathf.Tau, 48, ring, 2, true);
         }
-        if (_attackBuff)
+        if (_attackBuff || _buffPreview != 0)
         {
-            DrawArc(Vector2.Zero, 35, 0, Mathf.Tau, 58, new Color(1, 0.81f, 0.37f, 0.86f), 3, true);
+            DrawArc(Vector2.Zero, 35, 0, Mathf.Tau, 58, new Color(1, 0.81f, 0.37f, _attackBuff ? 0.86f : 0.45f), 3, true);
         }
+        if (_respawnPending && !_alive)
+            DrawArc(Vector2.Zero, 33, 0, Mathf.Tau, 48, new Color(0.44f, 0.9f, 1, 0.48f), 2, true);
         DrawSetTransform(Vector2.Zero);
+
+        if (_impactPreview is { Impact: var preview })
+        {
+            var text = preview.Fatal ? $"{preview.Damage} · 待判定" : $"{preview.Damage}?";
+            var width = DamageFont.GetStringSize(text, fontSize: 19).X;
+            DrawString(DamageFont, new Vector2(-width / 2, -103), text, fontSize: 19,
+                modulate: new Color(1, 0.84f, 0.54f, 0.70f));
+        }
 
         var angle = _facing.Angle();
         if (IsWindingUp)

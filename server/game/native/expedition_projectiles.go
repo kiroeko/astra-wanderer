@@ -32,6 +32,7 @@ type expeditionArrow struct {
 	projectile.Flight
 	seat           int
 	revision       uint32
+	sequence       uint64
 	anchorTick     netcode.Tick
 	anchorPosition projectile.Point
 }
@@ -130,7 +131,7 @@ func (p *expeditionProjectiles) step(e *expedition, input netcode.TickInput, app
 		arrow := expeditionArrow{
 			Flight: projectile.Flight{ID: p.nextID, Owner: command.Actor, Position: projectile.Point{X: fighter.x, Z: fighter.z},
 				Velocity: velocity, ExpiresAt: input.Tick + netcode.Tick(e.rate*expeditionBowLifetime)},
-			seat: seat, revision: e.revisions[seat], anchorTick: input.Tick,
+			seat: seat, revision: e.revisions[seat], sequence: command.Sequence, anchorTick: input.Tick,
 			anchorPosition: projectile.Point{X: fighter.x, Z: fighter.z},
 		}
 		p.flights = append(p.flights, arrow)
@@ -255,10 +256,12 @@ func (arrow expeditionArrow) regionKey() netcode.RoomRecord {
 
 func (arrow expeditionArrow) regionRecord() netcode.RegionChange {
 	key := arrow.regionKey()
-	payload := binary.LittleEndian.AppendUint64(make([]byte, 0, 32), uint64(arrow.anchorTick))
+	payload := binary.LittleEndian.AppendUint64(make([]byte, 0, 44), uint64(arrow.anchorTick))
 	payload = binary.LittleEndian.AppendUint64(payload, uint64(arrow.ExpiresAt))
 	payload = appendProjectilePoint(payload, arrow.anchorPosition)
-	key.Data = appendProjectilePoint(payload, arrow.Velocity)
+	payload = appendProjectilePoint(payload, arrow.Velocity)
+	payload = binary.LittleEndian.AppendUint32(payload, uint32(arrow.Owner))
+	key.Data = binary.LittleEndian.AppendUint64(payload, arrow.sequence)
 	return netcode.RegionChange{Record: key, X: arrow.anchorPosition.X, Z: arrow.anchorPosition.Z, Space: arrow.Space}
 }
 
@@ -293,8 +296,13 @@ func (arrow expeditionArrow) observerEvent(e *expedition, grid netcode.RecordGri
 func (arrow expeditionArrow) resultEvent(result projectile.Result) netcode.WorldEvent {
 	payload := binary.LittleEndian.AppendUint64(make([]byte, 0, 13), arrow.ID)
 	payload = binary.LittleEndian.AppendUint32(payload, uint32(result.Target))
-	return netcode.WorldEvent{Kind: ExpeditionProjectileResult, Payload: append(payload, byte(result.Stop)),
+	event := netcode.WorldEvent{Kind: ExpeditionProjectileResult, Payload: append(payload, byte(result.Stop)),
 		Recipients: &netcode.EventRecipients{Only: []netcode.ActorID{arrow.Owner}}}
+	if arrow.sequence != 0 {
+		command := netcode.Command{Actor: arrow.Owner, Sequence: arrow.sequence}
+		event.Origin = command.PredictionOrigin(0)
+	}
+	return event
 }
 
 func appendProjectilePoint(payload []byte, point projectile.Point) []byte {

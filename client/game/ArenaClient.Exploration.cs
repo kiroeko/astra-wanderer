@@ -15,14 +15,18 @@ public partial class ArenaClient
     private bool _pollingExploration;
     private bool _interacting;
     private bool _traversing;
+    private int _lootVersion;
     private (BackendGrant Grant, string Portal, string Request)? _pendingPassage;
     private (BackendGrant Grant, string Key, string Request)? _pendingWorldObject;
 
     private void ResetExplorationInteraction()
     {
         _visibleLoot = [];
+        _lootVersion++;
+        ResetLootPreviews();
         _visiblePortals = [];
         _visibleWorldObjects = [];
+        SetCollectionNodes([]);
         _worldObjectView?.Dispose();
         _worldObjectView = _client is { } client && _managedGrant?.Map is not null ? WorldObjectsGraph.Bind(client) : null;
         if (_worldObjectView is { } view)
@@ -62,7 +66,9 @@ public partial class ArenaClient
             _visibleWorldObjects = [];
             _ground.SetPortals(_visiblePortals);
             _ground.SetWorldObjects(_visibleWorldObjects);
+            SetCollectionNodes([]);
         }
+        TickGuardLootPreviews(delta);
         _explorationPollDue -= delta;
         if (_explorationPollDue <= 0 && !_pollingExploration && !_interacting)
             PollExploration(grant);
@@ -79,8 +85,10 @@ public partial class ArenaClient
         if (!InteractionPosition(out var position))
             return null;
         var loot = NearbyLoot(position);
-        if (loot is not null)
+        if (loot is not null || NearbyLootPreview(position) is not null)
             return "拾取";
+        if (NearbyCollection(position) is { } node)
+            return node.Kind == "chest" ? $"打开{node.Name}" : $"采集{node.Name}";
         if (NearbyWorldObject(position) is { } target)
             return $"启动{target.Name}";
         var portal = NearbyPortal(position);
@@ -89,16 +97,24 @@ public partial class ArenaClient
 
     private async void PollExploration(BackendGrant grant)
     {
+        var version = _lootVersion;
         _pollingExploration = true;
         _explorationPollDue = 1.5;
         try
         {
             var status = await _lobby.ExplorationAsync(grant);
-            if (_exiting || _interacting || !ReferenceEquals(grant, _managedGrant))
+            if (_exiting || _interacting || version != _lootVersion || !ReferenceEquals(grant, _managedGrant))
                 return;
             _visibleLoot = status.Drops;
             _ground.SetLoot(_visibleLoot);
+            SetCollectionNodes(status.Nodes);
             _hud.UpdateExplorationProgress(status.Progress);
+            if (AcceptCanonicalExplorationLoot(grant, status.Drops) is { } pickup)
+            {
+                _interacting = true;
+                try { await CollectLootAsync(grant, pickup); }
+                finally { _interacting = false; }
+            }
         }
         catch (Exception error) when (BackendLobby.IsBackendError(error))
         {
@@ -143,18 +159,28 @@ public partial class ArenaClient
         // A retried transfer may already have retired the old UDP seat.
         var pending = _pendingPassage is { } previous && ReferenceEquals(previous.Grant, grant) ? previous.Portal : null;
         BackendLoot? loot = null;
+        BackendCollectionNode? collection = null;
         BackendWorldObject? target = null;
         if (pending is null && InteractionPosition(out var position))
         {
             loot = NearbyLoot(position);
             if (loot is null)
             {
-                target = NearbyWorldObject(position);
-                if (target is null)
-                    pending = NearbyPortal(position)?.Key;
+                if (NearbyLootPreview(position) is { } preview)
+                {
+                    QueueProvisionalPickup(preview);
+                    return;
+                }
+                collection = NearbyCollection(position);
+                if (collection is null)
+                {
+                    target = NearbyWorldObject(position);
+                    if (target is null)
+                        pending = NearbyPortal(position)?.Key;
+                }
             }
         }
-        if (loot is null && pending is null && target is null)
+        if (loot is null && pending is null && target is null && collection is null)
             return;
 
         _interacting = true;
@@ -162,13 +188,12 @@ public partial class ArenaClient
         {
             if (loot is not null)
             {
-                var receipt = await _lobby.PickUpAsync(grant, loot.Id);
-                if (_exiting || !ReferenceEquals(grant, _managedGrant))
-                    return;
-                _visibleLoot = _visibleLoot.Where(item => item.Id != loot.Id).ToArray();
-                _ground.SetLoot(_visibleLoot);
-                _hud.UpdateExplorationProgress(receipt.Progress);
-                _hud.ShowFeedback($"获得 {receipt.Item.Key} × {receipt.Item.Quantity}，经验 +{receipt.Experience}");
+                await CollectLootAsync(grant, loot);
+                return;
+            }
+            if (collection is not null)
+            {
+                await ClaimCollectionAsync(grant, collection);
                 return;
             }
             if (target is not null)

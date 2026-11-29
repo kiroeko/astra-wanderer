@@ -28,11 +28,12 @@ type expeditionCheckpoint struct {
 	Rate        uint32
 	Tick        netcode.Tick
 	Seats       []expeditionCheckpointSeat
-	Completed   []uint32                   `json:",omitempty"`
-	Loaded      bool                       `json:",omitempty"`
-	Hits        []expeditionCheckpointHits `json:",omitempty"`
-	Residency   *expeditionResidencyImage  `json:",omitempty"`
-	Mechanisms  *expeditionMechanismImage  `json:",omitempty"`
+	Completed   []uint32                    `json:",omitempty"`
+	Loaded      bool                        `json:",omitempty"`
+	Hits        []expeditionCheckpointHits  `json:",omitempty"`
+	Guards      []expeditionCheckpointGuard `json:",omitempty"`
+	Residency   *expeditionResidencyImage   `json:",omitempty"`
+	Mechanisms  *expeditionMechanismImage   `json:",omitempty"`
 	Projectiles expeditionProjectileImage
 }
 
@@ -45,6 +46,11 @@ type expeditionCheckpointSeat struct {
 type expeditionCheckpointHits struct {
 	Guard   netcode.ActorID
 	Players []netcode.ActorID
+}
+
+type expeditionCheckpointGuard struct {
+	Actor netcode.ActorID
+	guardInstance
 }
 
 var _ netcode.ReplayCheckpointWorld = (*expedition)(nil)
@@ -62,6 +68,9 @@ func (e *expedition) SaveReplayState() ([]byte, error) {
 	saved.Completed = slices.Sorted(maps.Keys(e.completedGuards))
 	for _, guard := range slices.Sorted(maps.Keys(e.hits)) {
 		saved.Hits = append(saved.Hits, expeditionCheckpointHits{guard, slices.Sorted(maps.Keys(e.hits[guard]))})
+	}
+	for _, guard := range slices.Sorted(maps.Keys(e.guardInstances)) {
+		saved.Guards = append(saved.Guards, expeditionCheckpointGuard{guard, e.guardInstances[guard]})
 	}
 	metadata, err := json.Marshal(saved)
 	if err != nil {
@@ -158,7 +167,8 @@ func (e *expedition) RestoreReplayState(data []byte) error {
 		}
 	}
 	for _, npc := range next.npcs[:next.last.npcCount] {
-		if !next.checkpointGuard(next.actorID(npc.code)) {
+		guard := next.actorID(npc.code)
+		if !next.checkpointGuard(guard) || next.guardInstances[guard].Defeat != 0 && npc.fighter.health > 0 {
 			return errors.New("unknown native guard in expedition checkpoint")
 		}
 	}
@@ -195,7 +205,7 @@ func (e *expedition) restoreExpeditionActors(saved expeditionCheckpoint) error {
 		e.completedGuards = make(map[uint32]bool, len(saved.Completed))
 	}
 	for _, guard := range saved.Completed {
-		if !saved.Loaded || guard == 0 || guard > uint32(len(e.layout.Guards)) || e.completedGuards[guard] {
+		if !saved.Loaded || e.guardKind(guard) != criticalGuard || e.completedGuards[guard] {
 			return errors.New("invalid completed guard in expedition checkpoint")
 		}
 		e.completedGuards[guard] = true
@@ -212,6 +222,25 @@ func (e *expedition) restoreExpeditionActors(saved expeditionCheckpoint) error {
 			hits[actor] = struct{}{}
 		}
 		e.hits[item.Guard] = hits
+	}
+	for _, guard := range saved.Guards {
+		if _, duplicate := e.guardInstances[guard.Actor]; duplicate || !e.checkpointGuard(guard.Actor) ||
+			guard.Defeat > saved.Tick || netcode.Tick(guard.Revision) > saved.Tick || guard.guardInstance == (guardInstance{}) {
+			return errors.New("invalid guard incarnation in expedition checkpoint")
+		}
+		if !e.isCriticalGuard(guard.Actor) {
+			if e.guardRespawns == nil {
+				return errors.New("unexpected ordinary guard incarnation in expedition checkpoint")
+			}
+			if guard.Defeat != 0 {
+				due := guard.Defeat + e.guardRespawnDuration()
+				if due <= saved.Tick {
+					return errors.New("expired guard respawn in expedition checkpoint")
+				}
+				e.guardRespawns[due] = append(e.guardRespawns[due], guard.Actor)
+			}
+		}
+		e.guardInstances[guard.Actor] = guard.guardInstance
 	}
 	return nil
 }

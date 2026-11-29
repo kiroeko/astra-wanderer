@@ -136,8 +136,8 @@ std::shared_ptr<const bt::Tree> npc_behavior_tree(const std::optional<bt::TreeDe
 
 struct NpcPerception {
     Position position;
-    Position target;
-    std::int32_t attack_range;
+    Position destination;
+    bool can_attack;
     bool can_fight;
     bool winding_up;
 };
@@ -153,7 +153,7 @@ public:
         case NpcTask::winding_up:
             return perception_.winding_up;
         case NpcTask::in_range:
-            return is_in_range(perception_.position, perception_.target, perception_.attack_range);
+            return perception_.can_attack;
         default:
             return false;
         }
@@ -168,10 +168,10 @@ public:
             return bt::Status::running;
         case NpcTask::pursue: {
             const auto origin = perception_.position;
-            const auto target = perception_.target;
-            intent_.move = {(target.x > origin.x) - (target.x < origin.x),
-                            (target.z > origin.z) - (target.z < origin.z)};
-            intent_.destination = target;
+            const auto destination = perception_.destination;
+            intent_.move = {(destination.x > origin.x) - (destination.x < origin.x),
+                            (destination.z > origin.z) - (destination.z < origin.z)};
+            intent_.destination = destination;
             return bt::Status::running;
         }
         default:
@@ -300,6 +300,45 @@ static bool inside_blocker(Position point, std::span<const ArenaBounds> blockers
 
 namespace {
 
+struct SegmentFraction {
+    std::uint64_t numerator;
+    std::uint64_t denominator;
+
+    bool operator<(const SegmentFraction& other) const noexcept {
+        // Both terms are bounded by the distance between two int32 endpoints.
+        return numerator * other.denominator < other.numerator * denominator;
+    }
+};
+
+bool restrict_segment_axis(std::int32_t start, std::int32_t end, std::int32_t minimum, std::int32_t maximum,
+                           SegmentFraction& lower, SegmentFraction& upper) noexcept {
+    const auto delta = std::int64_t{end} - start;
+    if (delta == 0) {
+        return start >= minimum && start <= maximum;
+    }
+    const auto length = std::abs(delta);
+    const auto enter = delta > 0 ? std::int64_t{minimum} - start : std::int64_t{start} - maximum;
+    const auto exit = delta > 0 ? std::int64_t{maximum} - start : std::int64_t{start} - minimum;
+    if (exit < 0 || enter > length) {
+        return false;
+    }
+    lower = std::max(lower, SegmentFraction{static_cast<std::uint64_t>(std::max<std::int64_t>(0, enter)),
+                                           static_cast<std::uint64_t>(length)});
+    upper = std::min(upper, SegmentFraction{static_cast<std::uint64_t>(std::min(length, exit)),
+                                           static_cast<std::uint64_t>(length)});
+    return !(upper < lower);
+}
+
+bool segment_intersects(Position from, Position to, const ArenaBounds& block) noexcept {
+    SegmentFraction lower{0, 1}, upper{1, 1};
+    return restrict_segment_axis(from.x, to.x, block.minimum.x, block.maximum.x, lower, upper) &&
+           restrict_segment_axis(from.z, to.z, block.minimum.z, block.maximum.z, lower, upper);
+}
+
+std::int64_t path_distance(Position from, Position to) noexcept {
+    return std::abs(std::int64_t{to.x} - from.x) + std::abs(std::int64_t{to.z} - from.z);
+}
+
 std::int32_t cell_at(std::int32_t coordinate, std::int32_t cell_size) noexcept {
     return coordinate / cell_size - (coordinate % cell_size < 0);
 }
@@ -375,6 +414,14 @@ public:
 
     bool contains(Position point) {
         return inside_blocker(point, for_path(point, point));
+    }
+
+    std::optional<ArenaBounds> touching(Position from, Position to) {
+        const auto candidates = for_path(from, to);
+        const auto hit = std::ranges::find_if(candidates, [=](const auto& block) {
+            return segment_intersects(from, to, block);
+        });
+        return hit == candidates.end() ? std::nullopt : std::optional{*hit};
     }
 
 private:
@@ -528,12 +575,48 @@ struct Arena::State {
             dormant_npcs.emplace(id, DormantNpc{position, health.current, attack.ready_tick,
                 changed_buffs ? std::make_unique<BuffSet>(buffs) : nullptr});
         }
+        erase_active_npc(id, entity);
+        return true;
+    }
+
+    [[nodiscard]] bool reset_defeated_npc(Combatant id, Position spawn, bool keep_awake) {
+        if (!stream_npcs || !is_npc(id)) {
+            throw std::invalid_argument("Expected a streamed NPC identifier.");
+        }
+        const auto entry = active_npcs.find(id);
+        if (entry == active_npcs.end()) {
+            const auto dormant = dormant_npcs.find(id);
+            if (dormant == dormant_npcs.end() || dormant->second.health > 0) {
+                throw std::invalid_argument("Expected a defeated dormant NPC.");
+            }
+            dormant_npcs.erase(dormant);
+            return false;
+        }
+        if (alive(id)) {
+            throw std::invalid_argument("Expected a defeated active NPC.");
+        }
+        for (const auto player : players) {
+            const auto entity = entity_for(player);
+            if (entity != entt::null) {
+                auto& attack = registry.get<MeleeAttack>(entity);
+                if (attack.impact && attack.impact->target == id) {
+                    attack.impact.reset();
+                }
+            }
+        }
+        erase_active_npc(id, entry->second.entity);
+        if (keep_awake) {
+            wake_npc(id, spawn);
+        }
+        return keep_awake;
+    }
+
+    void erase_active_npc(Combatant id, entt::entity entity) {
         const auto index = std::ranges::lower_bound(npcs, id) - npcs.begin();
         npcs.erase(npcs.begin() + index);
         combatants.erase(combatants.begin() + static_cast<std::ptrdiff_t>(players.size()) + index);
         registry.destroy(entity);
-        active_npcs.erase(entry);
-        return true;
+        active_npcs.erase(id);
     }
 
     entt::entity configure_fighter(const FighterDescription& description) {
@@ -644,6 +727,35 @@ struct Arena::State {
         return nearest;
     }
 
+    Position detour(Position from, Position target, const ArenaBounds& block) {
+        const auto left = clamp_to_int32(std::int64_t{block.minimum.x} - 1);
+        const auto right = clamp_to_int32(std::int64_t{block.maximum.x} + 1);
+        const auto top = clamp_to_int32(std::int64_t{block.minimum.z} - 1);
+        const auto bottom = clamp_to_int32(std::int64_t{block.maximum.z} + 1);
+        const std::array corners{Position{left, top}, Position{left, bottom}, Position{right, top}, Position{right, bottom}};
+        Position next = from;
+        auto best = std::numeric_limits<std::int64_t>::max();
+        // A local rectangle needs at most two corners. Each leg is checked
+        // against currently resident blockers. Ties keep authored axis order.
+        for (const auto entry : corners) {
+            if (entry == from || in_bounds(entry) != entry || collision.touching(from, entry)) {
+                continue;
+            }
+            const auto distance = path_distance(from, entry);
+            for (const auto exit : corners) {
+                if (in_bounds(exit) != exit || collision.touching(entry, exit) || collision.touching(exit, target)) {
+                    continue;
+                }
+                const auto route = distance + path_distance(entry, exit) + path_distance(exit, target);
+                if (route < best) {
+                    best = route;
+                    next = entry;
+                }
+            }
+        }
+        return next;
+    }
+
     void step(std::span<const PlayerInput> inputs) {
         ++tick;
         events.clear();
@@ -691,11 +803,15 @@ struct Arena::State {
             const auto position = registry.get<Position>(npc);
             auto& intent = registry.get<Intent>(npc);
             intent = {.target = target};
-            NpcTasks tasks({
-                position, target ? registry.get<Position>(entity_for(*target)) : position,
-                fighter_attribute(npc, &FighterAttributes::range),
-                can_fight && target.has_value(), registry.get<MeleeAttack>(npc).impact.has_value(),
-            }, intent);
+            const auto winding_up = registry.get<MeleeAttack>(npc).impact.has_value();
+            NpcPerception perception{position, position, false, can_fight && target.has_value(), winding_up};
+            if (perception.can_fight && !winding_up) {
+                const auto destination = registry.get<Position>(entity_for(*target));
+                const auto block = collision.touching(position, destination);
+                perception.can_attack = !block && is_in_range(position, destination, fighter_attribute(npc, &FighterAttributes::range));
+                perception.destination = block ? detour(position, destination, *block) : destination;
+            }
+            NpcTasks tasks(perception, intent);
             (void)active.behavior->tick(tick, tasks);
             ++last_npc_steps;
         }
@@ -741,8 +857,8 @@ struct Arena::State {
                 continue;
             }
             const bool in_range = intent.historical_aim
-                ? is_in_range(intent.historical_aim->player_at_view_tick, intent.historical_aim->target_at_view_tick,
-                              fighter_attribute(attacker, &FighterAttributes::range))
+                ? melee_reachable(intent.historical_aim->player_at_view_tick, intent.historical_aim->target_at_view_tick,
+                                  fighter_attribute(attacker, &FighterAttributes::range))
                 : in_attack_range(source, *intent.target);
             if (!in_range) {
                 continue;
@@ -814,7 +930,7 @@ struct Arena::State {
         return {
             registry.get<Position>(entity), health.current, fighter_attribute(entity, &FighterAttributes::max_health),
             fighter_attribute(entity, &FighterAttributes::damage), fighter_attribute(entity, &FighterAttributes::range),
-            attack.impact ? std::optional{attack.impact->tick} : std::nullopt, attack.ready_tick,
+            attack.impact ? std::optional{attack.impact->tick} : std::nullopt, attack.ready_tick, attack.windup_ticks,
         };
     }
 
@@ -828,10 +944,14 @@ struct Arena::State {
         return std::get<std::int32_t>(value);
     }
 
-    [[nodiscard]] bool in_attack_range(Combatant source, Combatant target) const {
-        return is_in_range(registry.get<Position>(entity_for(source)),
-                           registry.get<Position>(entity_for(target)),
-                           fighter_attribute(entity_for(source), &FighterAttributes::range));
+    [[nodiscard]] bool melee_reachable(Position from, Position to, std::int32_t range) {
+        return is_in_range(from, to, range) && !collision.touching(from, to);
+    }
+
+    [[nodiscard]] bool in_attack_range(Combatant source, Combatant target) {
+        return melee_reachable(registry.get<Position>(entity_for(source)),
+                               registry.get<Position>(entity_for(target)),
+                               fighter_attribute(entity_for(source), &FighterAttributes::range));
     }
 
     [[nodiscard]] bool alive(Combatant who) const {
@@ -1107,6 +1227,10 @@ void Arena::wake_npc(Combatant id, Position spawn) {
 
 bool Arena::sleep_npc(Combatant id) {
     return state_->sleep_npc(id);
+}
+
+bool Arena::reset_defeated_npc(Combatant id, Position spawn, bool keep_awake) {
+    return state_->reset_defeated_npc(id, spawn, keep_awake);
 }
 
 std::span<const Combatant> Arena::active_npcs() const noexcept {

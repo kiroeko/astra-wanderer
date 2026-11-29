@@ -24,16 +24,18 @@ namespace Astra.Network.Gameplay {
     static CombatReflection() {
       byte[] descriptorData = global::System.Convert.FromBase64String(
           string.Concat(
-            "Chphc3RyYS9nYW1lL3YxL2NvbWJhdC5wcm90bxINYXN0cmEuZ2FtZS52MSJ1",
-            "CgRWaWV3Eg4KBmhlYWx0aBgBIAEoERISCgptYXhfaGVhbHRoGAIgASgREhIK",
-            "CmhpdF9yYWRpdXMYAyABKA0SGgoSYXR0YWNrX2ltcGFjdF90aWNrGAQgASgE",
-            "EhkKEWF0dGFja19yZWFkeV90aWNrGAUgASgEQlZaO2dpdGh1Yi5jb20va2ly",
-            "b2Vrby9hc3RyYS13YW5kZXJlci9zZXJ2ZXIvZ2FtZS9jb21iYXQ7Y29tYmF0",
-            "qgIWQXN0cmEuTmV0d29yay5HYW1lcGxheWIGcHJvdG8z"));
+            "Chphc3RyYS9nYW1lL3YxL2NvbWJhdC5wcm90bxINYXN0cmEuZ2FtZS52MSK/",
+            "AQoEVmlldxIOCgZoZWFsdGgYASABKBESEgoKbWF4X2hlYWx0aBgCIAEoERIS",
+            "CgpoaXRfcmFkaXVzGAMgASgNEhoKEmF0dGFja19pbXBhY3RfdGljaxgEIAEo",
+            "BBIZChFhdHRhY2tfcmVhZHlfdGljaxgFIAEoBBIVCg1hdHRhY2tfZGFtYWdl",
+            "GAYgASgREhQKDGF0dGFja19yYW5nZRgHIAEoDRIbChNhdHRhY2tfd2luZHVw",
+            "X3RpY2tzGAggASgNQlZaO2dpdGh1Yi5jb20va2lyb2Vrby9hc3RyYS13YW5k",
+            "ZXJlci9zZXJ2ZXIvZ2FtZS9jb21iYXQ7Y29tYmF0qgIWQXN0cmEuTmV0d29y",
+            "ay5HYW1lcGxheWIGcHJvdG8z"));
       descriptor = pbr::FileDescriptor.FromGeneratedCode(descriptorData,
           new pbr::FileDescriptor[] { },
           new pbr::GeneratedClrTypeInfo(null, null, new pbr::GeneratedClrTypeInfo[] {
-            new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Gameplay.View), global::Astra.Network.Gameplay.View.Parser, new[]{ "Health", "MaxHealth", "HitRadius", "AttackImpactTick", "AttackReadyTick" }, null, null, null, null)
+            new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Gameplay.View), global::Astra.Network.Gameplay.View.Parser, new[]{ "Health", "MaxHealth", "HitRadius", "AttackImpactTick", "AttackReadyTick", "AttackDamage", "AttackRange", "AttackWindupTicks" }, null, null, null, null)
           }));
     }
     #endregion
@@ -80,6 +82,9 @@ namespace Astra.Network.Gameplay {
       hitRadius_ = other.hitRadius_;
       attackImpactTick_ = other.attackImpactTick_;
       attackReadyTick_ = other.attackReadyTick_;
+      attackDamage_ = other.attackDamage_;
+      attackRange_ = other.attackRange_;
+      attackWindupTicks_ = other.attackWindupTicks_;
       _unknownFields = pb::UnknownFieldSet.Clone(other._unknownFields);
     }
 
@@ -149,6 +154,42 @@ namespace Astra.Network.Gameplay {
       }
     }
 
+    /// <summary>Field number for the "attack_damage" field.</summary>
+    public const int AttackDamageFieldNumber = 6;
+    private int attackDamage_;
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public int AttackDamage {
+      get { return attackDamage_; }
+      set {
+        attackDamage_ = value;
+      }
+    }
+
+    /// <summary>Field number for the "attack_range" field.</summary>
+    public const int AttackRangeFieldNumber = 7;
+    private uint attackRange_;
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public uint AttackRange {
+      get { return attackRange_; }
+      set {
+        attackRange_ = value;
+      }
+    }
+
+    /// <summary>Field number for the "attack_windup_ticks" field.</summary>
+    public const int AttackWindupTicksFieldNumber = 8;
+    private uint attackWindupTicks_;
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public uint AttackWindupTicks {
+      get { return attackWindupTicks_; }
+      set {
+        attackWindupTicks_ = value;
+      }
+    }
+
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public override bool Equals(object other) {
@@ -169,6 +210,9 @@ namespace Astra.Network.Gameplay {
       if (HitRadius != other.HitRadius) return false;
       if (AttackImpactTick != other.AttackImpactTick) return false;
       if (AttackReadyTick != other.AttackReadyTick) return false;
+      if (AttackDamage != other.AttackDamage) return false;
+      if (AttackRange != other.AttackRange) return false;
+      if (AttackWindupTicks != other.AttackWindupTicks) return false;
       return Equals(_unknownFields, other._unknownFields);
     }
 
@@ -181,6 +225,9 @@ namespace Astra.Network.Gameplay {
       if (HitRadius != 0) hash ^= HitRadius.GetHashCode();
       if (AttackImpactTick != 0UL) hash ^= AttackImpactTick.GetHashCode();
       if (AttackReadyTick != 0UL) hash ^= AttackReadyTick.GetHashCode();
+      if (AttackDamage != 0) hash ^= AttackDamage.GetHashCode();
+      if (AttackRange != 0) hash ^= AttackRange.GetHashCode();
+      if (AttackWindupTicks != 0) hash ^= AttackWindupTicks.GetHashCode();
       if (_unknownFields != null) {
         hash ^= _unknownFields.GetHashCode();
       }
@@ -219,6 +266,18 @@ namespace Astra.Network.Gameplay {
         output.WriteRawTag(40);
         output.WriteUInt64(AttackReadyTick);
       }
+      if (AttackDamage != 0) {
+        output.WriteRawTag(48);
+        output.WriteSInt32(AttackDamage);
+      }
+      if (AttackRange != 0) {
+        output.WriteRawTag(56);
+        output.WriteUInt32(AttackRange);
+      }
+      if (AttackWindupTicks != 0) {
+        output.WriteRawTag(64);
+        output.WriteUInt32(AttackWindupTicks);
+      }
       if (_unknownFields != null) {
         _unknownFields.WriteTo(output);
       }
@@ -249,6 +308,18 @@ namespace Astra.Network.Gameplay {
         output.WriteRawTag(40);
         output.WriteUInt64(AttackReadyTick);
       }
+      if (AttackDamage != 0) {
+        output.WriteRawTag(48);
+        output.WriteSInt32(AttackDamage);
+      }
+      if (AttackRange != 0) {
+        output.WriteRawTag(56);
+        output.WriteUInt32(AttackRange);
+      }
+      if (AttackWindupTicks != 0) {
+        output.WriteRawTag(64);
+        output.WriteUInt32(AttackWindupTicks);
+      }
       if (_unknownFields != null) {
         _unknownFields.WriteTo(ref output);
       }
@@ -273,6 +344,15 @@ namespace Astra.Network.Gameplay {
       }
       if (AttackReadyTick != 0UL) {
         size += 1 + pb::CodedOutputStream.ComputeUInt64Size(AttackReadyTick);
+      }
+      if (AttackDamage != 0) {
+        size += 1 + pb::CodedOutputStream.ComputeSInt32Size(AttackDamage);
+      }
+      if (AttackRange != 0) {
+        size += 1 + pb::CodedOutputStream.ComputeUInt32Size(AttackRange);
+      }
+      if (AttackWindupTicks != 0) {
+        size += 1 + pb::CodedOutputStream.ComputeUInt32Size(AttackWindupTicks);
       }
       if (_unknownFields != null) {
         size += _unknownFields.CalculateSize();
@@ -300,6 +380,15 @@ namespace Astra.Network.Gameplay {
       }
       if (other.AttackReadyTick != 0UL) {
         AttackReadyTick = other.AttackReadyTick;
+      }
+      if (other.AttackDamage != 0) {
+        AttackDamage = other.AttackDamage;
+      }
+      if (other.AttackRange != 0) {
+        AttackRange = other.AttackRange;
+      }
+      if (other.AttackWindupTicks != 0) {
+        AttackWindupTicks = other.AttackWindupTicks;
       }
       _unknownFields = pb::UnknownFieldSet.MergeFrom(_unknownFields, other._unknownFields);
     }
@@ -340,6 +429,18 @@ namespace Astra.Network.Gameplay {
             AttackReadyTick = input.ReadUInt64();
             break;
           }
+          case 48: {
+            AttackDamage = input.ReadSInt32();
+            break;
+          }
+          case 56: {
+            AttackRange = input.ReadUInt32();
+            break;
+          }
+          case 64: {
+            AttackWindupTicks = input.ReadUInt32();
+            break;
+          }
         }
       }
     #endif
@@ -377,6 +478,18 @@ namespace Astra.Network.Gameplay {
           }
           case 40: {
             AttackReadyTick = input.ReadUInt64();
+            break;
+          }
+          case 48: {
+            AttackDamage = input.ReadSInt32();
+            break;
+          }
+          case 56: {
+            AttackRange = input.ReadUInt32();
+            break;
+          }
+          case 64: {
+            AttackWindupTicks = input.ReadUInt32();
             break;
           }
         }

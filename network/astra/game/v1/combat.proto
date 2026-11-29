@@ -10,4 +10,7 @@ message View {
   uint32 hit_radius = 3;
   uint64 attack_impact_tick = 4;
   uint64 attack_ready_tick = 5;
+  sint32 attack_damage = 6;
+  uint32 attack_range = 7;
+  uint32 attack_windup_ticks = 8;
 }

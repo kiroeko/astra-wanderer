@@ -66,8 +66,8 @@ internal static partial class ExplorationChecks
         Require(forest.Capacity >= seats.Length && grants.All(grant => grant.Room.Id == forest.Id),
             "Both expedition reservations must be in the same room.");
         await seats[0].Api.PrepareUdpAsync(grants[0].Room.Node, stop);
-        using var playerA = Connect(grants[0]);
-        using var playerB = Connect(grants[1]);
+        using var playerA = Connect(seats[0].Api, grants[0]);
+        using var playerB = Connect(seats[1].Api, grants[1]);
         GameClient[] clients = [playerA, playerB];
         var directions = new MoveDirection[2];
         var actors = new uint[2];
@@ -366,7 +366,7 @@ internal static partial class ExplorationChecks
         }
     }
 
-    private static GameClient Connect(BackendGrant grant)
+    private static GameClient Connect(BackendClient api, BackendGrant grant)
     {
         var node = grant.Room.Node;
         var client = new GameClient(new ClientOptions
@@ -374,7 +374,7 @@ internal static partial class ExplorationChecks
             AllowDirectIp = node.DirectIp,
             ExpectedUdpHost = node.UdpIdentity,
             JoinTimeout = TimeSpan.FromSeconds(10),
-            Map = grant.Map,
+            MapCollision = api.CreateMapCollision(grant.Map),
         });
         client.Connect(node.Udp, grant.Room.Id, grant.GetTicketBytes());
         return client;

@@ -22,14 +22,17 @@ const (
 )
 
 type View struct {
-	state            protoimpl.MessageState `protogen:"open.v1"`
-	Health           int32                  `protobuf:"zigzag32,1,opt,name=health,proto3" json:"health,omitempty"`
-	MaxHealth        int32                  `protobuf:"zigzag32,2,opt,name=max_health,json=maxHealth,proto3" json:"max_health,omitempty"`
-	HitRadius        uint32                 `protobuf:"varint,3,opt,name=hit_radius,json=hitRadius,proto3" json:"hit_radius,omitempty"`
-	AttackImpactTick uint64                 `protobuf:"varint,4,opt,name=attack_impact_tick,json=attackImpactTick,proto3" json:"attack_impact_tick,omitempty"`
-	AttackReadyTick  uint64                 `protobuf:"varint,5,opt,name=attack_ready_tick,json=attackReadyTick,proto3" json:"attack_ready_tick,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	Health            int32                  `protobuf:"zigzag32,1,opt,name=health,proto3" json:"health,omitempty"`
+	MaxHealth         int32                  `protobuf:"zigzag32,2,opt,name=max_health,json=maxHealth,proto3" json:"max_health,omitempty"`
+	HitRadius         uint32                 `protobuf:"varint,3,opt,name=hit_radius,json=hitRadius,proto3" json:"hit_radius,omitempty"`
+	AttackImpactTick  uint64                 `protobuf:"varint,4,opt,name=attack_impact_tick,json=attackImpactTick,proto3" json:"attack_impact_tick,omitempty"`
+	AttackReadyTick   uint64                 `protobuf:"varint,5,opt,name=attack_ready_tick,json=attackReadyTick,proto3" json:"attack_ready_tick,omitempty"`
+	AttackDamage      int32                  `protobuf:"zigzag32,6,opt,name=attack_damage,json=attackDamage,proto3" json:"attack_damage,omitempty"`
+	AttackRange       uint32                 `protobuf:"varint,7,opt,name=attack_range,json=attackRange,proto3" json:"attack_range,omitempty"`
+	AttackWindupTicks uint32                 `protobuf:"varint,8,opt,name=attack_windup_ticks,json=attackWindupTicks,proto3" json:"attack_windup_ticks,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *View) Reset() {
@@ -97,11 +100,32 @@ func (x *View) GetAttackReadyTick() uint64 {
 	return 0
 }
 
+func (x *View) GetAttackDamage() int32 {
+	if x != nil {
+		return x.AttackDamage
+	}
+	return 0
+}
+
+func (x *View) GetAttackRange() uint32 {
+	if x != nil {
+		return x.AttackRange
+	}
+	return 0
+}
+
+func (x *View) GetAttackWindupTicks() uint32 {
+	if x != nil {
+		return x.AttackWindupTicks
+	}
+	return 0
+}
+
 var File_astra_game_v1_combat_proto protoreflect.FileDescriptor
 
 const file_astra_game_v1_combat_proto_rawDesc = "" +
 	"\n" +
-	"\x1aastra/game/v1/combat.proto\x12\rastra.game.v1\"\xb6\x01\n" +
+	"\x1aastra/game/v1/combat.proto\x12\rastra.game.v1\"\xae\x02\n" +
 	"\x04View\x12\x16\n" +
 	"\x06health\x18\x01 \x01(\x11R\x06health\x12\x1d\n" +
 	"\n" +
@@ -109,7 +133,10 @@ const file_astra_game_v1_combat_proto_rawDesc = "" +
 	"\n" +
 	"hit_radius\x18\x03 \x01(\rR\thitRadius\x12,\n" +
 	"\x12attack_impact_tick\x18\x04 \x01(\x04R\x10attackImpactTick\x12*\n" +
-	"\x11attack_ready_tick\x18\x05 \x01(\x04R\x0fattackReadyTickBVZ;github.com/kiroeko/astra-wanderer/server/game/combat;combat\xaa\x02\x16Astra.Network.Gameplayb\x06proto3"
+	"\x11attack_ready_tick\x18\x05 \x01(\x04R\x0fattackReadyTick\x12#\n" +
+	"\rattack_damage\x18\x06 \x01(\x11R\fattackDamage\x12!\n" +
+	"\fattack_range\x18\a \x01(\rR\vattackRange\x12.\n" +
+	"\x13attack_windup_ticks\x18\b \x01(\rR\x11attackWindupTicksBVZ;github.com/kiroeko/astra-wanderer/server/game/combat;combat\xaa\x02\x16Astra.Network.Gameplayb\x06proto3"
 
 var (
 	file_astra_game_v1_combat_proto_rawDescOnce sync.Once

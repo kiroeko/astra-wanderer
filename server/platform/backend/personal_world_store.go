@@ -40,50 +40,48 @@ func (r *Rooms) preparePersonalWorldOptions(ctx context.Context, mode Mode, opti
 }
 
 func (p PersonalRoom) Fence(ctx context.Context, tx *sql.Tx) error {
-	_, err := p.fence(ctx, tx, false)
-	return err
-}
-
-func (p PersonalRoom) fence(ctx context.Context, tx *sql.Tx, checkpoint bool) (string, error) {
 	if p.rooms == nil || tx == nil || !p.rooms.LeaseActive() {
-		return "", roomdirectory.ErrUnavailable
+		return roomdirectory.ErrUnavailable
 	}
 	if d := p.rooms.directory; d != nil {
-		var owner string
-		lock := ` FOR SHARE OF r`
-		if checkpoint {
-			lock = ` AND r.checkpoint_enabled FOR NO KEY UPDATE OF r`
-		}
+		var room string
 		err := tx.QueryRowContext(ctx, `WITH authority AS MATERIALIZED (
 			SELECT id FROM room_hosts WHERE id=$4 AND incarnation=$5 AND lease_until > clock_timestamp() FOR SHARE
-		) SELECT r.owner_id FROM authority h JOIN hosted_rooms r ON r.host_id=h.id
-			WHERE r.id=$1 AND r.world_id=$2 AND r.mode_key=$3 AND r.recovery_ready`+lock,
-			p.RoomID, p.WorldID, p.Mode, d.node.ID, d.incarnation).Scan(&owner)
+		) SELECT r.id FROM authority h JOIN hosted_rooms r ON r.host_id=h.id
+			WHERE r.id=$1 AND r.world_id=$2 AND r.mode_key=$3 AND r.recovery_ready FOR SHARE OF r`,
+			p.RoomID, p.WorldID, p.Mode, d.node.ID, d.incarnation).Scan(&room)
 		if IsMissing(err) {
-			return "", roomdirectory.ErrUnavailable
+			return roomdirectory.ErrUnavailable
 		}
-		return owner, err
+		return err
 	}
 	view, err := p.rooms.Get(p.RoomID)
 	if err != nil || view.WorldID != p.WorldID || view.Mode != p.Mode || !view.Personal {
-		return "", roomdirectory.ErrUnavailable
+		return roomdirectory.ErrUnavailable
 	}
-	return view.Owner, nil
+	return nil
 }
 
 func (s *Store) openPersonalWorld(ctx context.Context, owner, mode string) (WorldSnapshot, error) {
+	return openPersonalWorld(ctx, s.db, owner, mode)
+}
+
+func openPersonalWorld(ctx context.Context, db interface {
+	rowQuery
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}, owner, mode string) (WorldSnapshot, error) {
 	const query = `SELECT ` + worldColumns + ` FROM world_states WHERE owner_id=$1 AND mode_key=$2 AND personal`
-	world, err := scanWorld(s.db.QueryRowContext(ctx, query, owner, mode))
+	world, err := scanWorld(db.QueryRowContext(ctx, query, owner, mode))
 	if !errors.Is(err, ErrNotFound) {
 		return world, err
 	}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO world_states(id,owner_id,mode_key,format_version,state_data,personal)
+	_, err = db.ExecContext(ctx, `INSERT INTO world_states(id,owner_id,mode_key,format_version,state_data,personal)
 		SELECT $1,id,$3,$4,'{}'::jsonb,true FROM accounts WHERE id=$2 AND deletion_requested_at IS NULL
 		ON CONFLICT(owner_id,mode_key) DO NOTHING`, rand.Text(), owner, mode, persistedWorldFormat)
 	if err != nil {
 		return WorldSnapshot{}, err
 	}
-	return scanWorld(s.db.QueryRowContext(ctx, query, owner, mode))
+	return scanWorld(db.QueryRowContext(ctx, query, owner, mode))
 }
 
 func scanPersonalWorld(row rowScanner) (PersonalWorld, error) {

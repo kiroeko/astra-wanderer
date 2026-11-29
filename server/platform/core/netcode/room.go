@@ -170,6 +170,7 @@ type Room struct {
 	active             func() bool
 	checkpointRequests chan chan checkpointResponse
 	checkpointRuleset  string
+	checkpointReady    func() bool
 	checkpointInitial  [sha256.Size]byte
 	checkpointSchema   [sha256.Size]byte
 	recoveryAuthority  string
@@ -269,12 +270,12 @@ func newRoom(name string, options RoomOptions) (*Room, error) {
 	var initialHash [sha256.Size]byte
 	var contractsHash [sha256.Size]byte
 	if options.Recovery != nil {
-		if options.Ruleset == "" || len(options.Plugins) != 0 || len(options.SignalNames) != 0 ||
+		if options.Ruleset == "" || len(options.Plugins) != 0 || signals != nil && !options.Recovery.RetrySignals ||
 			options.Recovery.Publish != nil && len(options.Recovery.Checkpoint) == 0 {
 			return nil, ErrRoomRecoveryUnsupported
 		}
 		initialHash = sha256.Sum256(options.Initial)
-		contractsHash, err = checkpointContractFingerprint(contracts)
+		contractsHash, err = checkpointContractFingerprint(contracts, options.SignalNames)
 		if err != nil {
 			return nil, fmt.Errorf("fingerprint room state contracts: %w", err)
 		}
@@ -335,6 +336,7 @@ func newRoom(name string, options RoomOptions) (*Room, error) {
 		}
 		room.checkpointRequests = make(chan chan checkpointResponse, 1)
 		room.checkpointRuleset, room.checkpointInitial = options.Ruleset, initialHash
+		room.checkpointReady = options.Recovery.ReadyToCapture
 		room.checkpointSchema = contractsHash
 		room.recoveryAuthority = options.Recovery.Authority
 		if checkpoint != nil {

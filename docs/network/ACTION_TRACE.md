@@ -4,11 +4,20 @@
 
 回环 UDP 夹具为两席各自保留一条到宿主的实际 GNS 路径。基线两向不加延迟。稳定档在攻击席的上行和下行各排队 60 ms。抖动丢包档在同样基础上加 ±20 ms 的逐包抖动，以 3% 概率丢弃 UDP 数据报，并固定丢弃两席就绪后的首个攻击席下行包。每次种子随样本递增，报告记录实际丢包数和每个方向的转发延迟。观察席始终使用健康档。[Python 夹具](../../server/scripts/godot_attack_roundtrip.py) · [Godot 战斗场景](../../server/scripts/godot-attack-trace.gd)
 
+## 本地动作和权威纠偏
+
+- 本机近战立即朝目标起手，按服务器同步的前摇步数完成挥击。射击先放出本地箭，尽量沿已加载的碰撞区块推进。权威箭按射手和动作序号接替本地箭，位置差随呈现平滑消退。增伤先播淡色光环，原席重生立即给出返回营地反馈。共享战斗属性、角色位置和死亡状态随服务端快照校正。[本机近战](../../client/game/ArenaClient.CombatPrediction.cs) · [长弓接替](../../client/game/ExpeditionProjectileDisplay.cs)
+- 本机看到活着的目标、距离和已加载的碰撞满足条件时，可以先画一次暂定命中。近战使用快照中的有效攻击力、范围和前摇步数，长弓使用本玩法的固定飞行参数。回执和效果用本次动作的序号配对，完成或撤回暂定反馈。每次挥击只播放一次。重演已提交输入也沿用原序号。[估计规则](../../client/network/Astra.Network/CombatPreview.cs) · [预测输出协议](PROTOCOL.md#配对预测实体与表现事件)
+- 暂定致命一击可以立即显示一个个人掉落光标。提前按拾取会隐藏光标并排队本次拾取意图，固定掉落显示待确认的物品和数量。获得本人真实掉落后，原房、epoch、守卫 ID、击倒 tick 一起配对，再用服务端发出的掉落 ID 领取。动作拒绝或预览过期会撤掉待确认提示，领取未获确认会恢复仍可见的掉落，资产和经验只从正式领取回执更新。[预测拾取](../../client/game/ArenaClient.LootPrediction.cs) · [个人掉落与存档](../server/PLAYER_WORLDS.md#关键遭遇和个人掉落)
+
+远征跨区回归在最后一击和长弓发射时给发起席的真实 GNS 连接各加 200 ms 上行延迟。它核对回执抵达前的暂定掉落，验证提前按拾取即时隐藏光标，随后两席各收到且只领取一份持久奖励。长弓验证先绘制本机箭，再由唯一一支权威箭接替。[Godot 远征场景](../../server/game/native/testdata/godot-seam-player.gd) · [PostgreSQL 验收入口](../../server/game/native/expedition_seam_windows_test.go)
+
 ## 怎样读每个阶段
 
 | 计量 | 源与边界 |
 | --- | --- |
 | 输入至本地起手 | `input` 是 Godot 捕获到动作按下的时刻。`windup_requested` 是向表现层请求起手，`windup_drawn` 是 Godot 第一次执行该状态的 `_Draw`。无窗口测试以 60 FPS 为上限，测量到 CanvasItem 绘制提交。 |
+| 挥击与命中 | `strike_presented` 标记攻击席本地播放挥击，`impact_authority_received` 标记该席收到同一次攻击的命中或未命中效果。延迟档要求本地预测的挥击早于权威效果。 |
 | 客户端提交 | `queued` 记录 SDK 接收动作，`transport_accepted` 记录 GNS 接受发送。两者给出输入、动作队列和传输提交各自的耗时。 |
 | 服务端动作 | `received` 到 `room_dequeued` 是 GNS 到房间取出请求的等待，后续分别记录模拟开始与结束、权威裁决、回执入队、GNS 接受回执。 |
 | 回执与观察者 | 攻击席按同一序号收到 `receipt`，状态为已应用。`windup_authority_received` 记录权威起手抵达的时刻。观察席额外测收到起手到绘制提交的耗时。伤害另由两席看到目标血量下降验证。 |
@@ -29,6 +38,8 @@ Windows x64 本机回环共完成 15 个独立房间，每档 5 个。15 次本�
 稳定档实际中位插入延迟两向合计约 125 ms，抖动档约 126 ms。抖动档攻击席收到 288 个待转发数据报，夹具丢弃其中 8 个，上行 2 个、下行 6 个。5 个房间各有一次就绪后的固定下行丢包。输入至回执最大值分别为 33.77、183.69、167.43 ms。三档观察席从收到权威起手到绘制提交的中位数在 1.02–1.09 ms。抖动档的 SDK 心跳 RTT 中位数来自 4 个有效样本。单独运行一个抖动丢包样本也通过，实际丢弃就绪后的一个下行包。
 
 客户端从输入到 GNS 接受发送的中位数约为 16.4–16.5 ms。服务器从收包到房间取出动作的中位数为 10.26、12.73、13.84 ms。Windows `QueryPerformanceCounter` 采样显示三档 `World.Step` 的中位数分别为 0.023、0.015、0.016 ms，15 次采样的范围为 0.013–0.054 ms。这个区间覆盖该 tick 的 Go 玩法入口和 C++ 模拟。这组样本覆盖单次攻击链路，满房持续战斗的容量与分位数另按负载场景测量。[Windows 性能计数器](https://learn.microsoft.com/en-us/windows/win32/api/profileapi/nf-profileapi-queryperformancecounter) · [计时实现](../../server/platform/core/netcode/action_clock_windows.go) · [混合工况](../server/LOAD_PROFILE.md)
+
+接入本地挥击后，双向各延迟 60 ms 的独立样本在输入后 116.06 ms 播放挥击，265.66 ms 收到权威命中。抖动丢包档的独立样本分别为 116.48 ms 和 250.17 ms。两次观察席都收到同一次命中并看到目标血量下降。
 
 ## 复现
 

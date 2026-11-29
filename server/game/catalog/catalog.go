@@ -81,7 +81,11 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 		if err != nil {
 			return nil, err
 		}
-		public, err := json.Marshal(layout.View())
+		view, err := layout.View()
+		if err != nil {
+			return nil, err
+		}
+		public, err := json.Marshal(view)
 		if err != nil {
 			return nil, err
 		}
@@ -142,6 +146,13 @@ func (c *Catalog) Modes(lib *native.Library, rewards *backend.RewardQueue, effec
 			mode.Options.NewWorld = func([]byte) (netcode.World, error) { return lib.NewExpeditionLayout(layout) }
 			mode.PreparePersonalRoom = func(_ context.Context, personal backend.PersonalRoom, options netcode.RoomOptions) (netcode.RoomOptions, error) {
 				options.CommitEvents = game.PersonalExpeditionResults(personal, effects.Submit, native.ArenaDefeatedEvent, native.ArenaNPC, layout)
+				if len(layout.CriticalEncounters) > 0 {
+					options.SignalNames = []string{exploration.EncounterResetSignal}
+				}
+				if options.Recovery != nil {
+					options.Recovery.RetrySignals = len(options.SignalNames) != 0
+					options.Recovery.ReadyToCapture = func() bool { return !effects.PendingScope(personal.RoomID) }
+				}
 				return options, nil
 			}
 			if layout.Drop != nil {

@@ -38,7 +38,10 @@ func TestLargePortalCatalogStaysOutOfAdmission(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := loaded[0]
-	view := m.View()
+	view, err := m.View()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if view.CellSize != m.InterestGrid().CellSize {
 		t.Fatalf("prediction uses cell size %d; AOI uses %d", view.CellSize, m.InterestGrid().CellSize)
 	}
