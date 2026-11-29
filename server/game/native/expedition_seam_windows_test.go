@@ -1,0 +1,137 @@
+//go:build windows && amd64
+
+package native
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/game"
+	"github.com/kiroeko/astra-wanderer/server/platform/backend"
+)
+
+func TestPostgresExpeditionPursuitAcrossOneRoomSeam(t *testing.T) {
+	dsn, dll, managed := os.Getenv("ASTRA_TEST_POSTGRES_DSN"), os.Getenv("ASTRA_NATIVE_DLL"), os.Getenv("ASTRA_CLIENT_TEST_DLL")
+	if dsn == "" || dll == "" || managed == "" {
+		t.Skip("run the disposable PostgreSQL fixture with --client and the GNS/C++ bridge")
+	}
+	ctx, stop := context.WithTimeout(t.Context(), 50*time.Second)
+	defer stop()
+	store, err := backend.OpenStore(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if err := store.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := game.Migrate(ctx, store); err != nil {
+		t.Fatal(err)
+	}
+
+	work := t.TempDir()
+	layout := filepath.Join(work, "seam-layout.json")
+	if err := os.WriteFile(layout, []byte(seamPursuitMap), 0600); err != nil {
+		t.Fatal(err)
+	}
+	settings, err := json.Marshal(map[string]any{
+		"format_version": 1,
+		"database":       map[string]string{"dsn": dsn},
+		"host": map[string]any{
+			"http": "127.0.0.1:0", "udp": "127.0.0.1:0", "cluster": true,
+			"cluster_key": rand.Text() + rand.Text(), "dll": dll, "exploration_config": layout,
+			"effect_journal_directory": filepath.Join(work, "effects"),
+		},
+		"gameplay": map[string]any{
+			"enabled_modes":       []string{"expedition", "forest-chamber"},
+			"character_templates": json.RawMessage(seamPursuitTemplates),
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := filepath.Join(work, "config.json")
+	if err := os.WriteFile(config, settings, 0600); err != nil {
+		t.Fatal(err)
+	}
+	node := rand.Text()
+	host, _ := startProductionRecoveryHost(t, ctx, buildProductionRecoveryHost(t, ctx, work), config, work, node)
+	output, err := exec.CommandContext(ctx, "dotnet", managed, "expedition-seam", host).CombinedOutput()
+	t.Logf("%s", output)
+	if err != nil {
+		t.Fatalf("native C# seam pursuit: %v", err)
+	}
+	var proof []string
+	for line := range strings.SplitSeq(string(output), "\n") {
+		if fields := strings.Fields(line); len(fields) == 4 && fields[0] == "AOI_SEAM_PASS" {
+			if proof != nil {
+				t.Fatal("the SDK reported more than one scenario")
+			}
+			proof = fields[1:]
+		}
+	}
+	if len(proof) != 3 || proof[1] == proof[2] {
+		t.Fatal("the SDK did not report one room and two distinct characters")
+	}
+
+	var rooms, seats, drops, claimed, ledger int
+	err = store.DB().QueryRowContext(ctx, `SELECT
+		(SELECT count(*) FROM hosted_rooms WHERE host_id = $1),
+		(SELECT count(*) FROM hosted_seats WHERE room_id = $2 AND character_id IN ($3, $4)),
+		count(*),
+		count(DISTINCT d.character_id) FILTER (WHERE d.character_id IN ($3, $4) AND d.claimed_at IS NOT NULL
+			AND d.position_x >= 8000 AND d.item_key = 'seam-mark' AND d.quantity = 1 AND d.experience = 100),
+		(SELECT count(*) FROM asset_ledger WHERE character_id IN ($3, $4) AND source = 'loot')
+		FROM exploration_drops d WHERE d.room_id = $2`,
+		node, proof[0], proof[1], proof[2]).Scan(&rooms, &seats, &drops, &claimed, &ledger)
+	if err != nil || rooms != 1 || seats != 2 || drops != 2 || claimed != 2 || ledger != 2 {
+		t.Fatalf("expected one original room, two seats and two settled drops, got rooms=%d seats=%d drops=%d claimed=%d ledger=%d: %v",
+			rooms, seats, drops, claimed, ledger, err)
+	}
+}
+
+const seamPursuitMap = `{
+  "format_version": 1,
+  "maps": [
+    {
+      "key": "expedition", "name": "Seam forest", "capacity": 2,
+      "record_grid": {"cell_size": 8000, "radius": 1, "idle_grace_ticks": 60},
+      "bounds": {"min": {"x": -10000, "z": -8000}, "max": {"x": 24000, "z": 8000}},
+      "camp": {"x": 7400, "z": 0},
+      "guards": [{"x": 8600, "z": 40}], "detection_range": 1100,
+      "portals": [
+        {"key": "west-marker", "name": "West marker", "position": {"x": -3000, "z": 0},
+         "arrival": {"x": 0, "z": 0}, "radius": 250, "destination": "forest-chamber"},
+        {"key": "east-marker", "name": "East marker", "position": {"x": 17000, "z": 0},
+         "arrival": {"x": 0, "z": 0}, "radius": 250, "destination": "forest-chamber"}
+      ],
+      "drop": {"item": "seam-mark", "quantity": 1, "experience": 100}
+    },
+    {
+      "key": "forest-chamber", "name": "Marker chamber", "parent": "expedition", "capacity": 2,
+      "bounds": {"min": {"x": -2200, "z": -2200}, "max": {"x": 2200, "z": 2200}},
+      "camp": {"x": 0, "z": 0},
+      "guards": [{"x": 1500, "z": 0}], "detection_range": 600,
+      "portals": [
+        {"key": "return", "name": "Return", "position": {"x": -800, "z": 0},
+         "arrival": {"x": 7400, "z": 0}, "radius": 250, "destination": "expedition"}
+      ]
+    }
+  ]
+}`
+
+const seamPursuitTemplates = `[
+  {"key": "seam-alpha", "name": "First explorer",
+   "initial": {"level": 1, "positions": {"expedition": {"x": 7400, "z": 0}},
+               "attributes": {"max_health": 5000, "move_units_per_tick": 22, "attack_damage": 6, "attack_range": 1800}}},
+  {"key": "seam-bravo", "name": "Second explorer",
+   "initial": {"level": 1, "positions": {"expedition": {"x": 7350, "z": 80}},
+               "attributes": {"max_health": 5000, "move_units_per_tick": 22, "attack_damage": 6, "attack_range": 1800}}}
+]`

@@ -56,6 +56,16 @@ C# 的 `GameClient.ApplicationTraffic` 分别返回收发方向、可靠和不�
 
 转发器的包数和字节数以 UDP 套接字收到的载荷为准。服务端另记录 GNS 接受的可靠和不可靠应用消息，验证每类事件对每席只入队一次、依赖记录的事件遵循发送顺序，以及重连后重新发布完整状态。GNS 内部的重传次数没有逐包归因。以上结果适用于该回环负载和网络配置，公网延迟与容量需另测。[GNS 入口观察](../../server/game/native/degraded_link_observer_windows_test.go)
 
+## 同房双人跨区追击
+
+在 Windows x64 运行下列命令。用例启动正式 `astra.exe`、真实 PostgreSQL 和两个使用原生 GNS 的 C# SDK 客户端，在临时 v1 林地图上使用默认 8,000 单位区块及九宫格订阅。两人先后从西向东走过 X = 8,000。每次过界都会按各席位置切换边缘区块的标记。两人在追击和近战期间一直使用原房间、epoch、Actor ID 和运动代次，每份权威快照都保留队友和同一只守卫，直到守卫在东边被击倒。
+
+两席各有过界前、过界途中和过界后的近战命令与对应回执。每个固定步输入批次都确认消费到最后一条，其中一批横跨两侧。两人看到同一击倒位置，分别领取个人掉落并重试。PostgreSQL 验证房间只有两条掉落和两条拾取资产流水。临时地图上的门只作为 AOI 标记，整个用例没有发生传送。 [联测入口](../../server/game/native/expedition_seam_windows_test.go) · [C# 断言](../../client/network/Astra.Network.Tests/ExpeditionSeamChecks.cs)
+
+```powershell
+python -B -u server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04 --client -- ./game/native -run '^TestPostgresExpeditionPursuitAcrossOneRoomSeam$' -v
+```
+
 ## 八人探索与可见字段容量
 
 在仓库根目录运行以下命令。第一项通过 Docker 启动临时 PostgreSQL 数据库，并运行两个正式服务进程。C# SDK 先经 HTTP 组队匹配，再用八张独立票据通过真实 UDP 进入同一张默认林地地图。首次构建原生 DLL 可运行 `python ./server/scripts/setup.py`。第二项用 Go 房间的收发队列独立测量字段发布成本，第三项测量内存中的匹配耗时。[服务端构建环境](../server/README.md)
