@@ -7,6 +7,8 @@ import (
 	"io"
 	"net"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 )
 
 const DefaultRewardCommitTimeout = 2 * time.Second
@@ -25,6 +27,31 @@ func NewRewardQueue(store *Store, timeout time.Duration) *RewardQueue {
 
 func (q *RewardQueue) Submit(ctx context.Context, result RoomReward) error {
 	if err := CommitIdempotent(ctx, q.timeout, func(ctx context.Context) error { return q.store.stageRoomReward(ctx, result) }); err != nil {
+		return err
+	}
+	q.signal()
+	return nil
+}
+
+// SubmitRoomResult registers the immutable result and its exact authority image
+// together when recovery is configured for this room.
+func (q *RewardQueue) SubmitRoomResult(ctx context.Context, result RoomReward, batch netcode.RoomEvents) error {
+	boundary, err := batch.ResultCheckpoint()
+	if err != nil {
+		return err
+	}
+	if boundary.Authority == "" {
+		return q.Submit(ctx, result)
+	}
+	image, err := checkRoomCheckpoint(boundary.Data)
+	if err != nil || len(boundary.Authority) != 26 || !ValidKey(boundary.Authority, 26) ||
+		image.Room != result.Room || image.Epoch != result.Epoch || uint64(image.Tick) != result.Tick {
+		return ErrInvalid
+	}
+	checkpoint := &roomRewardCheckpoint{image: image, incarnation: boundary.Authority}
+	if err := CommitIdempotent(ctx, q.timeout, func(ctx context.Context) error {
+		return q.store.stageRoomRewardWithCheckpoint(ctx, result, checkpoint)
+	}); err != nil {
 		return err
 	}
 	q.signal()

@@ -25,10 +25,30 @@ var ErrRoomRecoveryPending = errors.New("room is between stable authority checkp
 // that room across processes must first fence the previous owner.
 type RoomRecovery struct {
 	Checkpoint []byte
+	// Authority identifies the current persistence owner for critical commits.
+	// The platform treats it as opaque. It is never sent to room clients.
+	Authority string
 	// Publish runs after restoring the world and before registering it with the
 	// transport. A published room's endpoint answers resume attempts with a
 	// retryable response until the server completes that registration.
 	Publish func(*Room) error
+}
+
+// RoomResultCheckpoint is a private image of the same tick as a durable room
+// result. The writer verifies Authority against the current room lease.
+type RoomResultCheckpoint struct {
+	Authority string
+	Data      []byte
+}
+
+// ResultCheckpoint captures the unpublished tick from a synchronous event
+// committer. The committer stores it in the same transaction as the effect.
+// Read it only within that callback and only for effects that need durability.
+func (batch RoomEvents) ResultCheckpoint() (RoomResultCheckpoint, error) {
+	if batch.checkpoint == nil {
+		return RoomResultCheckpoint{}, nil
+	}
+	return batch.checkpoint()
 }
 
 // RestoredFromCheckpoint ties the local runtime to the exact image whose
@@ -149,12 +169,32 @@ func (r *Room) Checkpoint(ctx context.Context) ([]byte, error) {
 }
 
 func (r *Room) captureCheckpoint() (_ []byte, err error) {
+	return r.captureCheckpointAt(r.tick, nil, nil)
+}
+
+func (r *Room) captureResultCheckpoint(input TickInput, frame Frame, denied []ActionHookResult) (RoomResultCheckpoint, error) {
+	if len(frame.KickActors) != 0 {
+		return RoomResultCheckpoint{}, ErrRoomRecoveryPending
+	}
+	decisions := make(map[actionKey]checkpointReceipt, len(input.Commands)+len(denied))
+	for index, action := range input.Commands {
+		code, payload := commandReceipt(frame, index)
+		decisions[actionKey{action.Actor, action.Sequence}] = checkpointReceipt{action.Sequence, input.Tick, code, payload}
+	}
+	for _, decision := range denied {
+		decisions[actionKey{decision.Caller.Actor, decision.Sequence}] = checkpointReceipt{decision.Sequence, input.Tick, decision.Code, nil}
+	}
+	state, err := r.captureCheckpointAt(input.Tick, &frame, decisions)
+	return RoomResultCheckpoint{Authority: r.recoveryAuthority, Data: state}, err
+}
+
+func (r *Room) captureCheckpointAt(tick Tick, frame *Frame, decisions map[actionKey]checkpointReceipt) (_ []byte, err error) {
 	operation := "capture authority checkpoint"
-	defer recoverRoomPanic(&err, &operation, r.tick)
+	defer recoverRoomPanic(&err, &operation, tick)
 	if r.active != nil && !r.active() {
 		return nil, errRoomAuthorityLost
 	}
-	if r.termination.Load() != nil || len(r.nextSeats) != 0 || r.tick == 0 {
+	if len(r.nextSeats) != 0 || tick == 0 || frame == nil && r.termination.Load() != nil {
 		return nil, ErrRoomRecoveryPending
 	}
 	world, err := r.world.(ReplayCheckpointWorld).SaveReplayState()
@@ -164,25 +204,32 @@ func (r *Room) captureCheckpoint() (_ []byte, err error) {
 	image := roomCheckpoint{Format: ProtocolVersion, Room: r.name, Epoch: r.epoch, Ruleset: r.checkpointRuleset,
 		Config: r.config, Initial: r.checkpointInitial, NextActor: r.nextActor, SeatLimit: r.seatLimit,
 		ReservationTTL: r.reservationTTL, Accepting: r.accepting,
-		Simulation: checkpointSimulation{Tick: r.tick, World: world}}
-	if image.Simulation.History, err = r.latest.checkpointActors(); err != nil {
+		Simulation: checkpointSimulation{Tick: tick, World: world}}
+	if image.Simulation.History, err = r.latest.checkpointActors(tick, frame); err != nil {
 		return nil, err
 	}
 	for _, id := range slices.Sorted(maps.Keys(r.seats)) {
 		s := r.seats[id]
-		linked := s.peer != nil && s.baselineTick != 0
-		if s.baselineTick == 0 || !linked && s.expires <= r.tick {
+		linked := s.peer != nil
+		if s.baselineTick == 0 && frame == nil || !linked && s.expires <= tick {
 			return nil, ErrRoomRecoveryPending
 		}
 		saved := checkpointSeat{ID: s.id, Principal: s.principal, ResumeHash: s.resumeHash, Linked: linked,
 			MoveSequence: s.moveSequence, ActionSequence: s.actionSeq, InputSequence: s.stepInputs.consumed,
 			LinkVersion: s.linkVersion, LifecycleSequence: s.lifecycleSequence, Admitted: s.membershipAdmitted, Hidden: s.membershipHidden}
 		if !linked {
-			saved.ResumeTicks = s.expires - r.tick
+			saved.ResumeTicks = s.expires - tick
 		}
 		for index := range s.results {
 			result := &s.results[index]
-			if result.Sequence != 0 {
+			if result.Sequence == 0 {
+				continue
+			}
+			if receipt, found := decisions[actionKey{id, result.Sequence}]; found {
+				saved.Results = append(saved.Results, receipt)
+			} else if result.Code == wire.ResultCode_RESULT_CODE_UNSPECIFIED {
+				return nil, ErrRoomRecoveryPending
+			} else {
 				saved.Results = append(saved.Results, checkpointReceipt{result.Sequence, Tick(result.Tick), result.Code, result.Payload})
 			}
 		}
@@ -222,20 +269,26 @@ func decodeRoomCheckpoint(data []byte) (*roomCheckpoint, error) {
 	return &saved, nil
 }
 
-func (h *historyBuffer) checkpointActors() ([][]ActorState, error) {
+func (h *historyBuffer) checkpointActors(tick Tick, pending *Frame) ([][]ActorState, error) {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
-	if h.regions != nil {
+	if h.regions != nil || pending != nil && len(pending.Records) != 0 {
 		return nil, ErrRoomRecoveryUnsupported
 	}
-	width := min(h.latest, Tick(len(h.frames)-1))
+	if pending == nil && tick != h.latest || pending != nil && tick != h.latest+1 {
+		return nil, ErrRoomRecoveryPending
+	}
+	width := min(tick, Tick(len(h.frames)-1))
 	frames := make([][]ActorState, 0, width+1)
-	for tick := h.latest - width; tick <= h.latest; tick++ {
-		frame := h.frames[tick%Tick(len(h.frames))]
+	for sample := tick - width; sample <= h.latest; sample++ {
+		frame := h.frames[sample%Tick(len(h.frames))]
 		if len(frame.records) != 0 {
 			return nil, ErrRoomRecoveryUnsupported
 		}
 		frames = append(frames, frame.actors)
+	}
+	if pending != nil {
+		frames = append(frames, pending.Actors)
 	}
 	return frames, nil
 }

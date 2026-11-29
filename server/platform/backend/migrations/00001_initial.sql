@@ -638,6 +638,7 @@ CREATE TABLE room_reward_results (
     score_committed_at TIMESTAMPTZ(6) NULL,
     committed_at TIMESTAMPTZ(6) NULL
 );
+CREATE INDEX room_reward_results_recovery_boundary ON room_reward_results (room_id, room_epoch, tick);
 
 CREATE TABLE room_reward_receipts (
     result_id VARCHAR(160) COLLATE "C" NOT NULL CHECK (octet_length(result_id) = char_length(result_id)),

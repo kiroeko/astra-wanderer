@@ -77,6 +77,7 @@ type RoomEvents struct {
 	OccurredAt time.Time
 	Members    []RoomMember
 	Events     []WorldEvent
+	checkpoint func() (RoomResultCheckpoint, error)
 }
 
 func (batch RoomEvents) forHook(isolate bool) RoomEvents {
@@ -155,6 +156,7 @@ type Room struct {
 	checkpointRequests chan chan checkpointResponse
 	checkpointRuleset  string
 	checkpointInitial  [sha256.Size]byte
+	recoveryAuthority  string
 	restoredCheckpoint [sha256.Size]byte
 	signals            *signalQueue
 	actions            map[uint32]registeredAction
@@ -297,6 +299,7 @@ func newRoom(name string, options RoomOptions) (*Room, error) {
 		}
 		room.checkpointRequests = make(chan chan checkpointResponse, 1)
 		room.checkpointRuleset, room.checkpointInitial = options.Ruleset, initialHash
+		room.recoveryAuthority = options.Recovery.Authority
 		if checkpoint != nil {
 			initial, err = room.restoreCheckpoint(checkpoint)
 			if err != nil {
@@ -794,9 +797,13 @@ func (r *Room) advance(ctx context.Context) (advanceErr error) {
 		})
 		if r.commitEvents != nil {
 			operation = "commit room events"
+			if r.recoveryAuthority != "" {
+				batch.checkpoint = func() (RoomResultCheckpoint, error) { return r.captureResultCheckpoint(input, frame, actions.denied) }
+			}
 			if err := r.commitEvents(ctx, batch.forHook(isolateEvents)); err != nil {
 				return fmt.Errorf("commit events at tick %d: %w", input.Tick, err)
 			}
+			batch.checkpoint = nil
 		}
 	}
 	if r.journal != nil {
@@ -831,14 +838,7 @@ func (r *Room) advance(ctx context.Context) (advanceErr error) {
 	}
 	operation = "publish room frame"
 	for i, command := range input.Commands {
-		code := wire.ResultCode_RESULT_CODE_REJECTED
-		if frame.CommandApplied[i] {
-			code = wire.ResultCode_RESULT_CODE_APPLIED
-		}
-		var payload []byte
-		if len(frame.CommandResponses) != 0 {
-			payload = frame.CommandResponses[i]
-		}
+		code, payload := commandReceipt(frame, i)
 		if seat := r.seats[command.Actor]; seat != nil {
 			r.resolve(seat, command.Sequence, r.tick, code, payload)
 		}
@@ -865,6 +865,17 @@ func (r *Room) advance(ctx context.Context) (advanceErr error) {
 		request.reply <- frame.SignalResults[i]
 	}
 	return kickErr
+}
+
+func commandReceipt(frame Frame, index int) (wire.ResultCode, []byte) {
+	code := wire.ResultCode_RESULT_CODE_REJECTED
+	if frame.CommandApplied[index] {
+		code = wire.ResultCode_RESULT_CODE_APPLIED
+	}
+	if len(frame.CommandResponses) != 0 {
+		return code, frame.CommandResponses[index]
+	}
+	return code, nil
 }
 
 func (r *Room) accept(s *seat, packet *wire.Packet, input *TickInput, hooks *roomActionTick) {

@@ -25,6 +25,10 @@ type rewardIntent struct {
 }
 
 func (s *Store) stageRoomReward(ctx context.Context, result RoomReward) error {
+	return s.stageRoomRewardWithCheckpoint(ctx, result, nil)
+}
+
+func (s *Store) stageRoomRewardWithCheckpoint(ctx context.Context, result RoomReward, checkpoint *roomRewardCheckpoint) error {
 	result, err := result.normalized()
 	if err != nil {
 		return err
@@ -41,6 +45,11 @@ func (s *Store) stageRoomReward(ctx context.Context, result RoomReward) error {
 	}
 	resultHash := sha256.Sum256(canonical)
 	_, err = InTx(ctx, s, func(tx *sql.Tx) (struct{}, error) {
+		if checkpoint != nil {
+			if err := checkpoint.write(ctx, tx, result.Mode); err != nil {
+				return struct{}{}, err
+			}
+		}
 		if err := registerRoomRewardResult(ctx, tx, result, resultHash); err != nil {
 			return struct{}{}, err
 		}

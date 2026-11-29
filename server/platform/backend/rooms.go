@@ -315,10 +315,7 @@ func (r *Rooms) createRoom(ctx context.Context, owner string, request CreateRoom
 	if r.directory != nil && parent == "" && r.network.PeerCount() >= r.network.Limits().MaxConnections {
 		return RoomView{}, netcode.ErrRoomBusy
 	}
-	options := mode.Options
-	if r.events != nil && r.events.queue != nil {
-		options.ObserveSeats = r.events.observeRoomSeats(r.node.ID, mode.Key, options.ObserveSeats)
-	}
+	options := r.roomOptions(mode)
 	var saved WorldSnapshot
 	if mode.Persistent {
 		if r.store == nil {
@@ -330,10 +327,6 @@ func (r *Rooms) createRoom(ctx context.Context, owner string, request CreateRoom
 			return RoomView{}, err
 		}
 		options.Initial = saved.Data
-	}
-	if r.directory != nil {
-		active := options.Active
-		options.Active = func() bool { return r.LeaseActive() && (active == nil || active()) }
 	}
 	room, err := r.network.AddRoom(rand.Text(), options)
 	if err != nil {
@@ -372,6 +365,25 @@ func (r *Rooms) createRoom(ctx context.Context, owner string, request CreateRoom
 		r.recordLocalRoomAnalytics(ctx, item, roomCreatedAnalytics)
 	}
 	return view, nil
+}
+
+func (r *Rooms) roomOptions(mode Mode) netcode.RoomOptions {
+	options := mode.Options
+	if r.events != nil && r.events.queue != nil {
+		options.ObserveSeats = r.events.observeRoomSeats(r.node.ID, mode.Key, options.ObserveSeats)
+	}
+	if r.directory == nil {
+		options.Recovery = nil
+		return options
+	}
+	active := options.Active
+	options.Active = func() bool { return r.LeaseActive() && (active == nil || active()) }
+	if options.Recovery != nil {
+		recovery := *options.Recovery
+		recovery.Authority = r.directory.incarnation
+		options.Recovery = &recovery
+	}
+	return options
 }
 
 func (r *Rooms) activeWorld(ctx context.Context, owner string, request CreateRoom) (RoomView, error) {

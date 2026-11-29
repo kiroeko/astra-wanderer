@@ -29,7 +29,7 @@ func OnDefeat(q *backend.RewardQueue, mode string, eventKind uint32, target netc
 			if len(result.Characters) == 0 {
 				return nil
 			}
-			return q.Submit(ctx, result)
+			return q.SubmitRoomResult(ctx, result, batch)
 		}
 		return nil
 	}

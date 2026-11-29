@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"testing"
@@ -33,6 +35,9 @@ func (w *recoveryTestWorld) Step(input netcode.TickInput, _ netcode.History) (ne
 	frame := netcode.Frame{Actors: w.Actors, CommandApplied: make([]bool, len(input.Commands))}
 	for index, command := range input.Commands {
 		frame.CommandApplied[index] = command.Kind == 1
+		if frame.CommandApplied[index] {
+			frame.Events = append(frame.Events, netcode.WorldEvent{Kind: 1, Source: command.Actor})
+		}
 	}
 	return frame, nil
 }
@@ -54,17 +59,20 @@ type recoveryDirectoryFixture struct {
 	wires            map[*Rooms]*lateRoomWire
 }
 
-func prepareRecoveryDirectory(t *testing.T, ctx context.Context) recoveryDirectoryFixture {
+func prepareRecoveryDirectory(t *testing.T, ctx context.Context, commit func(context.Context, *Store, netcode.RoomEvents) error) recoveryDirectoryFixture {
 	t.Helper()
 	store := testPostgresStore(t)
 	mode := Mode{Key: "recovery", Options: netcode.RoomOptions{Ruleset: "recovery/v1", Config: netcode.DefaultRoomConfig(),
 		Recovery: &netcode.RoomRecovery{}, NewWorld: func([]byte) (netcode.World, error) { return &recoveryTestWorld{}, nil }}}
+	if commit != nil {
+		mode.Options.CommitEvents = func(ctx context.Context, batch netcode.RoomEvents) error { return commit(ctx, store, batch) }
+	}
 	key := rand.Text() + rand.Text()
 	old, _, wire := lateRoomTestHost(t, ctx, store, key, mode, "", nil)
 	left, _, leftWire := lateRoomTestHost(t, ctx, store, key, mode, "", nil)
 	right, _, rightWire := lateRoomTestHost(t, ctx, store, key, mode, "", nil)
 	f := recoveryDirectoryFixture{store: store, old: old, left: left, right: right, requestKey: rand.Text(), options: mode.Options,
-		wires: map[*Rooms]*lateRoomWire{left: leftWire, right: rightWire}}
+		wires: map[*Rooms]*lateRoomWire{old: wire, left: leftWire, right: rightWire}}
 	for index := range f.players {
 		player, character := roomTestPlayer(t, ctx, store)
 		character.roomAccess = &roomAccessRef{Session: player.SessionID}
@@ -145,7 +153,7 @@ func assertPendingResume(t *testing.T, ctx context.Context, transport *lateRoomW
 func TestPostgresRoomCheckpointTransfersOnlyOneExactAuthority(t *testing.T) {
 	ctx, stop := context.WithTimeout(t.Context(), 12*time.Second)
 	defer stop()
-	f := prepareRecoveryDirectory(t, ctx)
+	f := prepareRecoveryDirectory(t, ctx, nil)
 	if err := f.old.directory.saveCheckpoint(ctx, f.checkpoint); err != nil {
 		t.Fatalf("identical checkpoint retry failed: %v", err)
 	}
@@ -251,7 +259,7 @@ func TestPostgresRoomCheckpointTransfersOnlyOneExactAuthority(t *testing.T) {
 func TestPostgresRoomCheckpointReassignsFailedStagingAndRefusesRevokedSeat(t *testing.T) {
 	ctx, stop := context.WithTimeout(t.Context(), 12*time.Second)
 	defer stop()
-	f := prepareRecoveryDirectory(t, ctx)
+	f := prepareRecoveryDirectory(t, ctx, nil)
 	// Graceful release also keeps the approved image while dropping the lease.
 	if err := f.old.network.Close(); err != nil {
 		t.Fatal(err)
@@ -310,5 +318,92 @@ func TestPostgresRoomCheckpointReassignsFailedStagingAndRefusesRevokedSeat(t *te
 	var seats int
 	if err := f.store.db.QueryRowContext(ctx, `SELECT count(*) FROM hosted_seats WHERE room_id = $1`, f.room.ID).Scan(&seats); err != nil || seats != 0 {
 		t.Fatalf("expired recovery retained %d seats: %v", seats, err)
+	}
+}
+
+func TestPostgresRoomCheckpointAndResultShareCommit(t *testing.T) {
+	ctx, stop := context.WithTimeout(t.Context(), 12*time.Second)
+	defer stop()
+	results := make(chan RoomReward, 2)
+	f := prepareRecoveryDirectory(t, ctx, func(ctx context.Context, store *Store, batch netcode.RoomEvents) error {
+		result := RoomReward{ID: fmt.Sprintf("%s.%016x.%d", batch.Room, batch.Epoch, batch.Tick), Room: batch.Room, Epoch: batch.Epoch,
+			Tick: uint64(batch.Tick), Mode: "recovery", Source: "battle", OccurredAt: batch.OccurredAt,
+			Gold: 9, NotificationKind: "battle_reward"}
+		for _, member := range batch.Members {
+			if member.Actor != 0 {
+				result.Characters = append(result.Characters, member.Principal)
+			}
+		}
+		err := NewRewardQueue(store, time.Second).SubmitRoomResult(ctx, result, batch)
+		results <- result
+		return err
+	})
+	room, _ := f.old.localRoom(f.room.ID)
+	issue := func(seq uint64) RoomReward {
+		t.Helper()
+		tick, _ := room.State()
+		packet := &wire.Packet{Body: &wire.Packet_Action{Action: &wire.Action{
+			Epoch: room.Epoch(), Sequence: seq, IssuedTick: uint64(tick), Kind: 1,
+		}}}
+		payload, err := proto.Marshal(packet)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.wires[f.old].input <- netcode.TransportEvent{Connection: 1, Kind: netcode.Message, Data: payload}
+		select {
+		case result := <-results:
+			return result
+		case <-ctx.Done():
+			t.Fatal("room did not attempt to commit its result")
+			return RoomReward{}
+		}
+	}
+	first := issue(1)
+	var storedTick uint64
+	var checkpoint []byte
+	if err := f.store.db.QueryRowContext(ctx, `SELECT c.tick, c.checkpoint FROM hosted_room_checkpoints c
+		JOIN room_reward_results r ON r.room_id = c.room_id AND r.room_epoch = c.room_epoch
+		JOIN reward_outbox o ON o.result_id = r.id WHERE r.id = $1 AND r.tick = c.tick`, first.ID).
+		Scan(&storedTick, &checkpoint); err != nil || storedTick != first.Tick {
+		t.Fatalf("result and checkpoint did not commit at the same tick: %v %v", storedTick, err)
+	}
+	if _, err := f.store.db.ExecContext(ctx, `ALTER TABLE reward_outbox ADD CONSTRAINT recovery_fixture_reject_new_result
+		CHECK (result_id NOT LIKE '`+f.room.ID+`.%' OR result_id = '`+first.ID+`')`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = f.store.db.Exec(`ALTER TABLE reward_outbox DROP CONSTRAINT IF EXISTS recovery_fixture_reject_new_result`)
+	})
+	failed := issue(2)
+	<-room.Done()
+	if SQLState(room.Err()) != "23514" {
+		t.Fatalf("fixture did not reject the result inside its transaction: %v", room.Err())
+	}
+	var latest []byte
+	if err := f.store.db.QueryRowContext(ctx, `SELECT checkpoint FROM hosted_room_checkpoints WHERE room_id = $1`, f.room.ID).Scan(&latest); err != nil || !bytes.Equal(latest, checkpoint) {
+		t.Fatalf("failed result advanced the recovery image: %v", err)
+	}
+	var marker string
+	if err := f.store.db.QueryRowContext(ctx, `SELECT id FROM room_reward_results WHERE id = $1`, failed.ID).Scan(&marker); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("failed outbox commit saved a result: %v %s", err, marker)
+	}
+	if _, err := f.store.db.ExecContext(ctx, `ALTER TABLE reward_outbox DROP CONSTRAINT recovery_fixture_reject_new_result`); err != nil {
+		t.Fatal(err)
+	}
+	// Even a newer result written through an independent backend entry point
+	// must prevent recovery from an older checkpoint.
+	if err := f.store.stageRoomReward(ctx, failed); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.old.network.RemoveRoom(f.room.ID); SQLState(err) != "23514" {
+		t.Fatalf("expected the retired runtime to retain the failed result error: %v", err)
+	}
+	expireRecoveryHost(t, ctx, f, f.old)
+	candidate, err := f.left.directory.loadRecoveryCandidate(ctx, f.room.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.left.directory.claimRecovery(ctx, candidate, rand.Text()); !errors.Is(err, ErrConflict) {
+		t.Fatalf("recovery from before a committed result was permitted: %v", err)
 	}
 }

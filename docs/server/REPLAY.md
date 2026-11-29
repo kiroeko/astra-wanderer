@@ -58,7 +58,9 @@ Windows 回归采集一场拥有两名玩家和活跃 Buff 的原生战斗，关
 
 目标先重建权威状态，再用原接管凭证发布新地址和 UDP 身份。发布必须匹配构建房间时实际使用的检查点内容，并再次检查账号和登录准入。在目标 UDP 注册完成之前，抢先发来的重连请求可以重试。若目标在准备时失效，下一宿主可以从仍有效的同一检查点接手。若座位、账号或绑定登录有变化，此轮拒绝恢复整房。到期后按普通租约规则回收。旧宿主 ID 在其保留记录转出或到期后可再次启动。[PostgreSQL 竞争与权限回归](../../server/platform/backend/room_recovery_store_postgres_test.go)
 
-生产配置目前未为任何玩法启用此路径。自动启动接管、奖励与检查点的原子提交、动作与输入确认边界以及客户端的新端点发现仍需一起完成。[Windows 跨进程 GNS 回归](../../server/platform/backend/room_recovery_process_windows_test.go)
+演练击倒产生的结果和该 tick 的私有检查点使用一个 PostgreSQL 事务。事务提交前，房间尚未发送这一步的状态或动作回执。检查点包含该步已裁决的动作，宿主迁移依据原逻辑 epoch 继续。若数据库已有更新的战斗结果，较早镜像不能接管。测试验证劫持旧镜像会失败，并通过约束故障确认奖励事务失败时原检查点保持有效。[结果提交与恢复事务验收](../../server/platform/backend/room_recovery_store_postgres_test.go)
+
+生产配置目前未为任何玩法启用此路径。自动启动接管、动作与输入确认边界以及客户端的新端点发现仍需一起完成。[Windows 跨进程 GNS 回归](../../server/platform/backend/room_recovery_process_windows_test.go)
 
 ## 跨宿主接管设计
 
