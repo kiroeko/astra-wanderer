@@ -224,6 +224,9 @@ func TestPostgresRoomCheckpointTransfersOnlyOneExactAuthority(t *testing.T) {
 	if _, err := f.left.directory.room(ctx, f.room.ID); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("staged room was visible before its runtime was ready: %v", err)
 	}
+	if allowed, err := winner.host.directory.recoveryResumeAllowed(ctx, f.room.ID, f.characters[0].ID); err != nil || allowed {
+		t.Fatalf("the staged host accepted a resumed seat: %v %v", allowed, err)
+	}
 	if err := f.left.refreshDirectory(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -254,6 +257,19 @@ func TestPostgresRoomCheckpointTransfersOnlyOneExactAuthority(t *testing.T) {
 			t.Fatalf("transfer did not preserve %s placement: %v %v", character.ID, held, err)
 		}
 	}
+	resumes := func(host *Rooms, seat int, want bool) {
+		t.Helper()
+		if allowed, err := host.directory.recoveryResumeAllowed(ctx, f.room.ID, f.characters[seat].ID); err != nil || allowed != want {
+			t.Fatalf("host %s resume for seat %d = %v / %v, want %v", host.node.ID, seat, allowed, err, want)
+		}
+	}
+	resumes(winner.host, 0, true)
+	resumes(f.old, 0, false)
+	if _, err := f.store.db.ExecContext(ctx, `UPDATE auth_sessions SET room_access_revoked = TRUE WHERE id = $1`, f.players[0].SessionID); err != nil {
+		t.Fatal(err)
+	}
+	resumes(winner.host, 0, false)
+	resumes(winner.host, 1, true)
 }
 
 func TestPostgresRoomCheckpointReassignsFailedStagingAndRefusesRevokedSeat(t *testing.T) {

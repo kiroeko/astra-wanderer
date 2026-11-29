@@ -273,7 +273,7 @@ func validAdmission(admission Admission) bool {
 }
 
 func (r *Room) reserve(admissions []Admission, ttl time.Duration, now time.Time, allowNew bool) ([]SeatReservation, error) {
-	if !r.accepting || r.termination.Load() != nil {
+	if !r.accepting || r.waitingForResume || r.termination.Load() != nil {
 		return nil, ErrRoomLocked
 	}
 	if allowNew {
@@ -379,7 +379,7 @@ func (r *Room) detachSeat(s *seat, tick Tick, departure RoomPluginDeparture) err
 
 func (r *Room) updateOccupancy() {
 	view := RoomOccupancy{
-		Capacity: r.seatLimit, Accepting: r.accepting, Reserved: len(r.reservations), ReservationTTL: r.reservationTTL,
+		Capacity: r.seatLimit, Accepting: r.accepting && !r.waitingForResume, Reserved: len(r.reservations), ReservationTTL: r.reservationTTL,
 		Connected: len(r.byPeer), Reconnecting: len(r.seats) - len(r.byPeer),
 	}
 	previous := r.occupancy.Load()

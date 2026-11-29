@@ -147,6 +147,12 @@ func (r *Rooms) restoreRoom(ctx context.Context, candidate retainedRoomCheckpoin
 
 	options := r.roomOptions(mode)
 	options.Recovery.Checkpoint = candidate.data
+	options.Recovery.ResumeBy = candidate.recoverUntil
+	options.Recovery.CheckResume = func(ctx context.Context, character string) (bool, error) {
+		ctx, cancel := context.WithTimeout(ctx, checkpointTaskTimeout)
+		defer cancel()
+		return r.directory.recoveryResumeAllowed(ctx, candidate.room, character)
+	}
 	placements := make(map[string]placement)
 	options.Recovery.Publish = func(room *netcode.Room) error {
 		var claim roomRecoveryClaim

@@ -19,6 +19,7 @@ const MaxRoomCheckpointBytes = 2 << 20
 
 var ErrRoomRecoveryUnsupported = errors.New("room does not support authority checkpoints")
 var ErrRoomRecoveryPending = errors.New("room is between stable authority checkpoints")
+var errRestoredRoomResumeElapsed = errors.New("restored room had no eligible resume before its deadline")
 
 // RoomRecovery enables serial capture between ticks. An optional checkpoint
 // restores authority before the server registers the room. A caller publishing
@@ -28,6 +29,13 @@ type RoomRecovery struct {
 	// Authority identifies the current persistence owner for critical commits.
 	// The platform treats it as opaque. It is never sent to room clients.
 	Authority string
+	// ResumeBy parks a restored room until an original seat resumes. Every
+	// seat also keeps its own remaining resume budget, measured on the room's
+	// monotonic clock. The retained image sets this outer deadline.
+	ResumeBy time.Time
+	// CheckResume verifies a restored principal after its token matches and
+	// before its first resumed connection. A failed check never opens the seat.
+	CheckResume func(context.Context, string) (bool, error)
 	// Publish runs after restoring the world and before registering it with the
 	// transport. A published room's endpoint answers resume attempts with a
 	// retryable response until the server completes that registration.
@@ -213,7 +221,7 @@ func (r *Room) captureCheckpointAt(tick Tick, frame *Frame, decisions map[action
 	if r.active != nil && !r.active() {
 		return nil, errRoomAuthorityLost
 	}
-	if len(r.nextSeats) != 0 || tick == 0 || frame == nil && r.termination.Load() != nil {
+	if r.waitingForResume || len(r.nextSeats) != 0 || tick == 0 || frame == nil && r.termination.Load() != nil {
 		return nil, ErrRoomRecoveryPending
 	}
 	world, err := r.world.(ReplayCheckpointWorld).SaveReplayState()
@@ -230,14 +238,26 @@ func (r *Room) captureCheckpointAt(tick Tick, frame *Frame, decisions map[action
 	for _, id := range slices.Sorted(maps.Keys(r.seats)) {
 		s := r.seats[id]
 		linked := s.peer != nil
-		if s.baselineTick == 0 && frame == nil || !linked && s.expires <= tick {
+		if s.baselineTick == 0 && frame == nil {
 			return nil, ErrRoomRecoveryPending
 		}
 		saved := checkpointSeat{ID: s.id, Principal: s.principal, ResumeHash: s.resumeHash, Linked: linked,
 			MoveSequence: s.moveSequence, ActionSequence: s.actionSeq, InputSequence: s.stepInputs.consumed,
 			LinkVersion: s.linkVersion, LifecycleSequence: s.lifecycleSequence, Admitted: s.membershipAdmitted, Hidden: s.membershipHidden}
 		if !linked {
-			saved.ResumeTicks = s.expires - tick
+			if s.resumeBy.IsZero() {
+				if s.expires <= tick {
+					return nil, ErrRoomRecoveryPending
+				}
+				saved.ResumeTicks = s.expires - tick
+			} else {
+				remaining := time.Until(s.resumeBy)
+				if remaining <= 0 {
+					return nil, ErrRoomRecoveryPending
+				}
+				ticks := (remaining*time.Duration(r.config.TicksPerSecond) + time.Second - 1) / time.Second
+				saved.ResumeTicks = Tick(ticks)
+			}
 		}
 		for index := range s.results {
 			result := &s.results[index]
@@ -364,6 +384,15 @@ func (r *Room) restoreCheckpoint(saved *roomCheckpoint) (Frame, error) {
 	r.membershipDirty = true
 	r.publishMembership()
 	return frame, nil
+}
+
+func (r *Room) waitForOriginalSeat(deadline time.Time) {
+	r.waitingForResume = true
+	now := time.Now()
+	for _, seat := range r.seats {
+		remaining := time.Duration(seat.expires-r.tick) * time.Second / time.Duration(r.config.TicksPerSecond)
+		seat.resumeBy = now.Add(min(remaining, deadline.Sub(now)))
+	}
 }
 
 func (r *Room) restoreCheckpointSeat(entry checkpointSeat, frame Frame) error {

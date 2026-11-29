@@ -2,9 +2,13 @@ package netcode
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/wire"
 )
@@ -139,5 +143,94 @@ func TestRoomCheckpointRestoresSeatsReceiptsHistoryAndReplaySegment(t *testing.T
 	}
 	if _, err := views.FrameAt(checkpointTick - 1); err == nil {
 		t.Fatal("restored recording reported a frame before its base tick")
+	}
+}
+
+func TestCheckpointWaitsForAuthorizedOriginalSeat(t *testing.T) {
+	factory := func([]byte) (World, error) {
+		return &authorityTestWorld{Players: make(map[ActorID]ActorState)}, nil
+	}
+	opts := RoomOptions{Config: DefaultRoomConfig(), Ruleset: "checkpoint/v1", NewWorld: factory, Recovery: &RoomRecovery{}}
+	const room = "resume-held"
+	source, err := newRoom(room, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { source.finish(nil) })
+	_, live := joinTest(t, source, 1, "live", nil)
+	_, revoked := joinTest(t, source, 2, "revoked", nil)
+	_, expired := joinTest(t, source, 3, "expired", nil)
+	image, err := source.captureCheckpoint()
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, _ := source.State()
+
+	cap := time.Now().Add(5 * time.Second)
+	var checks []string
+	opts.Recovery = &RoomRecovery{Checkpoint: image, ResumeBy: cap, CheckResume: func(_ context.Context, principal string) (bool, error) {
+		checks = append(checks, principal)
+		return principal == "live", nil
+	}}
+	replacement, err := newRoom(room, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { replacement.finish(nil) })
+	if view := replacement.Occupancy(); view.Accepting || view.Reconnecting != 3 {
+		t.Fatalf("unexpected occupancy while awaiting restored seats: %+v", view)
+	}
+	for _, seat := range replacement.seats {
+		if !seat.resumeBy.Equal(cap) {
+			t.Fatalf("the retained image deadline did not cap seat %d", seat.id)
+		}
+	}
+	advanceTest(t, replacement, 17)
+	if current, _ := replacement.State(); current != saved || replacement.world.(*authorityTestWorld).Tick != saved {
+		t.Fatalf("the recovered world advanced from %d to %d without an accepted seat", saved, current)
+	}
+	if _, err := replacement.captureCheckpoint(); !errors.Is(err, ErrRoomRecoveryPending) {
+		t.Fatalf("the parked authority captured a new image: %v", err)
+	}
+
+	reject := func(id Connection, token []byte, code wire.FailureCode) {
+		t.Helper()
+		p := newPeer(id, replacement.config.ReliableQueueSize)
+		enqueue(t, replacement, p, "stranger", &wire.Packet{Body: &wire.Packet_Join{Join: &wire.Join{
+			Version: ProtocolVersion, Room: room, ResumeToken: token,
+		}}})
+		advanceTest(t, replacement, 1)
+		if reply := recvTest(t, p).GetFailure(); reply == nil || reply.Code != code {
+			t.Fatalf("want %s, got %v", code, reply)
+		}
+	}
+	reject(4, nil, wire.FailureCode_FAILURE_CODE_OVERLOADED)
+	reject(5, make([]byte, resumeTokenBytes), wire.FailureCode_FAILURE_CODE_RESUME_EXPIRED)
+	replacement.seats[ActorID(expired.ActorId)].resumeBy = time.Now().Add(-time.Second)
+	reject(6, expired.ResumeToken, wire.FailureCode_FAILURE_CODE_RESUME_EXPIRED)
+	reject(7, revoked.ResumeToken, wire.FailureCode_FAILURE_CODE_RESUME_EXPIRED)
+	if current, _ := replacement.State(); current != saved || !slices.Equal(checks, []string{"revoked"}) ||
+		replacement.Occupancy().Reconnecting != 1 {
+		t.Fatalf("an invalid seat opened the checkpoint: tick %d, access checks %v, occupancy %+v",
+			current, checks, replacement.Occupancy())
+	}
+	_, welcome := joinTest(t, replacement, 8, "", live.ResumeToken)
+	if welcome.ActorId != live.ActorId || welcome.Baseline.Epoch != live.Baseline.Epoch ||
+		welcome.Baseline.Tick != uint64(saved+1) || len(welcome.Baseline.Actors) != 2 ||
+		!replacement.Occupancy().Accepting || !slices.Equal(checks, []string{"revoked", "live"}) {
+		t.Fatalf("the authorized seat did not continue the exact checkpoint: %+v, checks %v", welcome, checks)
+	}
+	if _, err := replacement.captureCheckpoint(); err != nil {
+		t.Fatal(err)
+	}
+
+	opts.Recovery.ResumeBy = time.Now().Add(-time.Second)
+	closed, err := newRoom(room, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { closed.finish(nil) })
+	if err := closed.advance(t.Context()); !errors.Is(err, errRestoredRoomResumeElapsed) || closed.tick != saved {
+		t.Fatalf("expired hold should close at checkpoint tick %d, got %d / %v", saved, closed.tick, err)
 	}
 }

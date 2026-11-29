@@ -40,6 +40,7 @@ type retainedRoomCheckpoint struct {
 	view                            RoomView
 	requestKey                      string
 	original                        CreateRoom
+	recoverUntil                    time.Time
 }
 
 type roomRecoveryClaim struct {
@@ -159,13 +160,13 @@ func (d *roomDirectory) loadRecoveryCandidate(ctx context.Context, id string) (r
 	var candidate retainedRoomCheckpoint
 	var digest, snapshot, original []byte
 	err := d.store.db.QueryRowContext(ctx, `SELECT r.id, r.mode_key, h.id, h.incarnation, cp.checkpoint, cp.digest,
-		r.snapshot, COALESCE(r.request_id,''), COALESCE(r.create_request,'null'::jsonb), r.match_room
+		r.snapshot, COALESCE(r.request_id,''), COALESCE(r.create_request,'null'::jsonb), r.match_room, cp.recover_until
 		FROM hosted_rooms r JOIN room_hosts h ON r.host_id = h.id
 		JOIN hosted_room_checkpoints cp ON cp.room_id = r.id AND cp.holder_incarnation = h.incarnation
 		WHERE r.id = $1 AND r.checkpoint_enabled AND `+eligibleRecoverySource+` AND cp.recover_until > clock_timestamp()
 		AND `+recentRecoveryImage, id, checkpointLeaseLagSeconds).
 		Scan(&candidate.room, &candidate.mode, &candidate.source, &candidate.incarnation, &candidate.data, &digest,
-			&snapshot, &candidate.requestKey, &original, &candidate.view.matchRoom)
+			&snapshot, &candidate.requestKey, &original, &candidate.view.matchRoom, &candidate.recoverUntil)
 	if IsMissing(err) {
 		return retainedRoomCheckpoint{}, ErrNotFound
 	}
@@ -184,6 +185,22 @@ func (d *roomDirectory) loadRecoveryCandidate(ctx context.Context, id string) (r
 		return retainedRoomCheckpoint{}, fmt.Errorf("invalid stored create request: %w", ErrConflict)
 	}
 	return candidate, nil
+}
+
+// recoveryResumeAllowed checks the original seat after publication. Only a
+// matching restored resume token can reach this query from the room.
+func (d *roomDirectory) recoveryResumeAllowed(ctx context.Context, room, character string) (bool, error) {
+	var allowed bool
+	err := d.store.db.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM hosted_seats s JOIN hosted_rooms r ON r.id = s.room_id JOIN room_hosts h ON h.id = r.host_id
+		JOIN characters c ON c.id = s.character_id JOIN accounts a ON a.id = c.account_id
+		LEFT JOIN auth_sessions login ON login.id = s.access_session_id AND login.account_id = a.id AND login.scope = 'game'
+		WHERE r.id = $1 AND c.id = $2 AND h.id = $3 AND h.incarnation = $4 AND r.recovery_ready
+		AND h.lease_until > statement_timestamp() AND a.room_access_generation = s.access_generation
+		AND a.deletion_requested_at IS NULL AND (a.banned_until IS NULL OR a.banned_until <= statement_timestamp())
+		AND (s.access_session_id IS NULL OR login.id IS NOT NULL AND login.revoked_at IS NULL AND NOT login.room_access_revoked)
+	)`, room, character, d.node.ID, d.incarnation).Scan(&allowed)
+	return allowed, err
 }
 
 // claimRecovery transfers an exact expired checkpoint under the source and

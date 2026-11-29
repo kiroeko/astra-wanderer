@@ -113,6 +113,7 @@ type seat struct {
 	resumeHash        [sha256.Size]byte
 	peer              *peer
 	expires           Tick
+	resumeBy          time.Time // For an original seat in a parked restored room.
 	welcomed          bool
 	baselineTick      Tick
 	move              Direction
@@ -158,6 +159,7 @@ type Room struct {
 	checkpointInitial  [sha256.Size]byte
 	recoveryAuthority  string
 	restoredCheckpoint [sha256.Size]byte
+	checkRestoredSeat  func(context.Context, string) (bool, error)
 	signals            *signalQueue
 	actions            map[uint32]registeredAction
 	plugins            roomPlugins
@@ -204,6 +206,7 @@ type Room struct {
 	membersChanged     bool
 	membershipDirty    bool
 	terminationTick    Tick
+	waitingForResume   bool
 	stateRevision      uint64
 	chunkActivity      chunkActivity
 	nextChunks         []ChunkChange
@@ -307,6 +310,10 @@ func newRoom(name string, options RoomOptions) (*Room, error) {
 			}
 			base = &checkpoint.Simulation
 			room.restoredCheckpoint = sha256.Sum256(options.Recovery.Checkpoint)
+			if !options.Recovery.ResumeBy.IsZero() {
+				room.waitForOriginalSeat(options.Recovery.ResumeBy)
+				room.checkRestoredSeat = options.Recovery.CheckResume
+			}
 		}
 	}
 	room.journal, err = newJournalWriter(name, epoch, options, initial, base)
@@ -419,17 +426,24 @@ func (r *Room) run(ctx context.Context) {
 				}
 				operation = "run room"
 				started := time.Now()
+				wasWaiting := r.waitingForResume
 				if err = r.advance(ctx); err != nil {
 					switch err {
 					case errRoomAuthorityLost:
 						seatReason = SeatAuthorityLost
 						err = nil
-					case errRoomTerminationElapsed:
+					case errRoomTerminationElapsed, errRestoredRoomResumeElapsed:
 						err = nil
 					}
 					return
 				}
-				r.recordStep(time.Since(started), interval)
+				if !r.waitingForResume {
+					r.recordStep(time.Since(started), interval)
+				}
+				if wasWaiting {
+					deadline = time.Now().Add(interval)
+					break
+				}
 				deadline = deadline.Add(interval)
 			}
 			if deadline.Before(now) {
@@ -554,7 +568,11 @@ func (r *Room) detachExpired(input *TickInput) error {
 				return err
 			}
 		}
-		if s.peer == nil && input.Tick >= s.expires {
+		expired := input.Tick >= s.expires
+		if !s.resumeBy.IsZero() {
+			expired = !time.Now().Before(s.resumeBy)
+		}
+		if s.peer == nil && expired {
 			if err := r.removeSeat(s, input, RoomPluginResumeExpired); err != nil {
 				return err
 			}
@@ -584,7 +602,7 @@ func (r *Room) disconnectSeat(s *seat, tick Tick, departure RoomPluginDeparture)
 	return runPluginHooks(r.plugins.disconnect.after, event, tick)
 }
 
-func (r *Room) join(in roomInput, join *wire.Join, input *TickInput) error {
+func (r *Room) join(ctx context.Context, in roomInput, join *wire.Join, input *TickInput) error {
 	p := in.peer
 	var s *seat
 	hooks := &r.plugins.join
@@ -595,8 +613,29 @@ func (r *Room) join(in roomInput, join *wire.Join, input *TickInput) error {
 			p.fail(wire.FailureCode_FAILURE_CODE_RESUME_EXPIRED)
 			return nil
 		}
+		if !s.resumeBy.IsZero() {
+			if r.checkRestoredSeat != nil {
+				allowed, err := r.checkRestoredSeat(ctx, s.principal)
+				if err != nil {
+					p.fail(wire.FailureCode_FAILURE_CODE_OVERLOADED)
+					return nil
+				}
+				if !allowed {
+					p.fail(wire.FailureCode_FAILURE_CODE_RESUME_EXPIRED)
+					return r.removeSeat(s, input, RoomPluginLeft)
+				}
+			}
+			if !time.Now().Before(s.resumeBy) {
+				p.fail(wire.FailureCode_FAILURE_CODE_RESUME_EXPIRED)
+				return r.removeSeat(s, input, RoomPluginResumeExpired)
+			}
+		}
 		hooks = &r.plugins.reconnect
 	} else {
+		if r.waitingForResume {
+			p.fail(wire.FailureCode_FAILURE_CODE_OVERLOADED)
+			return nil
+		}
 		if !r.requireReservations && r.termination.Load() != nil {
 			p.fail(wire.FailureCode_FAILURE_CODE_ROOM_CLOSED)
 			return nil
@@ -658,6 +697,7 @@ func (r *Room) join(in roomInput, join *wire.Join, input *TickInput) error {
 		input.Seats = append(input.Seats, SeatChange{Actor: s.id, Join: true, Initial: in.admission.ActorData})
 	} else {
 		copy(s.token[:], join.ResumeToken)
+		s.resumeBy = time.Time{}
 	}
 	s.peer = p
 	s.linkVersion++
@@ -715,7 +755,7 @@ func (r *Room) advance(ctx context.Context) (advanceErr error) {
 			continue
 		}
 		if join := in.packet.GetJoin(); join != nil {
-			if err := r.join(in, join, &input); err != nil {
+			if err := r.join(ctx, in, join, &input); err != nil {
 				return err
 			}
 		} else if s := r.byPeer[in.peer]; s != nil && s.welcomed {
@@ -723,6 +763,21 @@ func (r *Room) advance(ctx context.Context) (advanceErr error) {
 		}
 	}
 	actions.stopPolicy()
+	if r.waitingForResume {
+		if len(r.seats) == 0 {
+			return errRestoredRoomResumeElapsed
+		}
+		if len(r.byPeer) == 0 {
+			r.nextSeats = input.Seats
+			r.updateOccupancy()
+			r.publishMembership()
+			return nil
+		}
+		if r.active != nil && !r.active() {
+			return errRoomAuthorityLost
+		}
+		r.waitingForResume = false
+	}
 	ids := slices.Sorted(maps.Keys(r.seats))
 	for _, id := range ids {
 		s := r.seats[id]
