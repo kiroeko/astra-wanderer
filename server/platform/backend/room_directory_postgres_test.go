@@ -11,11 +11,12 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 func TestPostgresRoomHostLeasesAndAtomicPlacement(t *testing.T) {
-	store := testPostgresStore(t)
+	store, peer := testPostgresStore(t), testPostgresStore(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	lobby := rand.Text()
@@ -24,8 +25,12 @@ func TestPostgresRoomHostLeasesAndAtomicPlacement(t *testing.T) {
 		return newDirectoryTestHost(t, id)
 	}
 	first, second, duplicate := createHost(lobby), createHost(rand.Text()), createHost(lobby)
-	for _, node := range []*Rooms{first, second} {
-		if err := node.EnableCluster(ctx, store, key, HostClusterOptions{}); err != nil {
+	for _, fixture := range []struct {
+		host  *Rooms
+		store *Store
+	}{{first, store}, {second, peer}} {
+		node := fixture.host
+		if err := node.EnableCluster(ctx, fixture.store, key, HostClusterOptions{}); err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { node.ReleaseHost(context.Background()) })
@@ -46,6 +51,11 @@ func TestPostgresRoomHostLeasesAndAtomicPlacement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Force the new seat to sort before the occupied seat. A failed batch
+	// must undo an insertion that has already executed in the transaction.
+	if left.ID < right.ID {
+		left, right = right, left
+	}
 	rooms := make([]roomdirectory.RoomView, 0, 2)
 	for _, host := range []*Rooms{first, second} {
 		room := roomdirectory.RoomView{ID: rand.Text(), Owner: account.ID, Node: host.node, Capacity: 8, Accepting: true,
@@ -55,20 +65,22 @@ func TestPostgresRoomHostLeasesAndAtomicPlacement(t *testing.T) {
 		}
 		rooms = append(rooms, room)
 	}
-	if bans, err := first.directory.bannedAccounts(ctx); len(bans) != 0 || err != nil {
+	if bans, err := first.directory.seats().BannedAccounts(ctx, first.directory.node.ID); len(bans) != 0 || err != nil {
 		t.Fatalf("unexpected bans: %v %v", bans, err)
 	}
 
 	results := make(chan error, 2)
 	for i, host := range []*Rooms{first, second} {
-		go func() { results <- host.directory.claim(ctx, rooms[i].ID, []Character{left}) }()
+		go func() {
+			results <- host.directory.seats().Claim(ctx, host.directory.seatAuthority(), rooms[i].ID, admissionMembers([]Character{left}))
+		}()
 	}
 	wins, conflicts := 0, 0
 	for range 2 {
 		switch err := <-results; {
 		case err == nil:
 			wins++
-		case errors.Is(err, ErrConflict):
+		case errors.Is(err, admission.ErrConflict):
 			conflicts++
 		default:
 			t.Fatal(err)
@@ -77,7 +89,7 @@ func TestPostgresRoomHostLeasesAndAtomicPlacement(t *testing.T) {
 	if wins != 1 || conflicts != 1 {
 		t.Fatalf("cross-host placement won %d times with %d conflicts", wins, conflicts)
 	}
-	placedFirst, err := first.directory.hasSeat(ctx, rooms[0].ID, left.ID)
+	placedFirst, err := first.directory.seats().Contains(ctx, rooms[0].ID, left.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,14 +99,19 @@ func TestPostgresRoomHostLeasesAndAtomicPlacement(t *testing.T) {
 		winner, loser = loser, winner
 		active, other = other, active
 	}
-	if err := loser.directory.claim(ctx, other.ID, []Character{right, left}); !errors.Is(err, ErrConflict) {
+	stale := loser.directory.seatAuthority()
+	stale.Incarnation = rand.Text()
+	if err := loser.directory.seats().Claim(ctx, stale, other.ID, admissionMembers([]Character{right})); !errors.Is(err, roomdirectory.ErrUnavailable) {
+		t.Fatalf("a stale host incarnation could start a group claim: %v", err)
+	}
+	if err := loser.directory.seats().Claim(ctx, loser.directory.seatAuthority(), other.ID, admissionMembers([]Character{right, left})); !errors.Is(err, admission.ErrConflict) {
 		t.Fatalf("party claim with a member on another host: %v", err)
 	}
-	if held, err := loser.directory.hasSeat(ctx, other.ID, right.ID); held || err != nil {
+	if held, err := loser.directory.seats().Contains(ctx, other.ID, right.ID); held || err != nil {
 		t.Fatalf("failed party claim kept a partial seat: %v %v", held, err)
 	}
-	checkPlacementWhileRenewing(t, ctx, store, winner.node.ID, func() error {
-		return loser.directory.claim(ctx, other.ID, []Character{left})
+	checkPlacementWhileRenewing(t, ctx, store, winner.node.ID, admission.ErrConflict, func() error {
+		return loser.directory.seats().Claim(ctx, loser.directory.seatAuthority(), other.ID, admissionMembers([]Character{left}))
 	})
 	if _, err := store.db.ExecContext(ctx, `UPDATE room_hosts SET lease_until = clock_timestamp() - INTERVAL '1 second' WHERE id = $1`, winner.node.ID); err != nil {
 		t.Fatal(err)
@@ -105,14 +122,14 @@ func TestPostgresRoomHostLeasesAndAtomicPlacement(t *testing.T) {
 	if _, err := loser.directory.room(ctx, active.ID); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("expired host is still listed: %v", err)
 	}
-	if err := loser.directory.claim(ctx, other.ID, []Character{left, right}); err != nil {
+	if err := loser.directory.seats().Claim(ctx, loser.directory.seatAuthority(), other.ID, admissionMembers([]Character{left, right})); err != nil {
 		t.Fatalf("expired host still held the character before sweeping: %v", err)
 	}
 	if err := loser.refreshDirectory(ctx); err != nil {
 		t.Fatal(err)
 	}
 	for _, character := range []Character{left, right} {
-		if held, err := loser.directory.hasSeat(ctx, other.ID, character.ID); err != nil || !held {
+		if held, err := loser.directory.seats().Contains(ctx, other.ID, character.ID); err != nil || !held {
 			t.Fatalf("sweeping the dead host removed the replacement seat: %v, %v", held, err)
 		}
 	}
@@ -157,7 +174,7 @@ func TestPostgresRoomPublishReusesExpiredKeysBeforeSweeping(t *testing.T) {
 			t.Fatalf("live key was stolen by another host: %v", err)
 		}
 	}
-	checkPlacementWhileRenewing(t, ctx, store, old.node.ID, func() error {
+	checkPlacementWhileRenewing(t, ctx, store, old.node.ID, ErrConflict, func() error {
 		return replacement.directory.publish(ctx, next[0], keys[0], "", false)
 	})
 	if _, err := store.db.ExecContext(ctx, `UPDATE room_hosts SET lease_until = clock_timestamp() - INTERVAL '1 second' WHERE id = $1`, old.node.ID); err != nil {
@@ -202,7 +219,7 @@ func newDirectoryTestHost(t *testing.T, id string) *Rooms {
 	return rooms
 }
 
-func checkPlacementWhileRenewing(t *testing.T, ctx context.Context, store *Store, host string, place func() error) {
+func checkPlacementWhileRenewing(t *testing.T, ctx context.Context, store *Store, host string, conflict error, place func() error) {
 	t.Helper()
 	// Expose the old timestamp to competing readers while a valid renewal has
 	// already locked the row and will commit a future timestamp.
@@ -244,7 +261,7 @@ func checkPlacementWhileRenewing(t *testing.T, ctx context.Context, store *Store
 	if err := renewal.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	if err := <-result; !errors.Is(err, ErrConflict) {
+	if err := <-result; !errors.Is(err, conflict) {
 		t.Fatalf("placement stole the room or seat from a renewed host: %v", err)
 	}
 }

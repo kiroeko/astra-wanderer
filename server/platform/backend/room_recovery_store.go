@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
@@ -28,11 +29,7 @@ const checkpointLeaseLagSeconds = int64((checkpointRecoveryWindow - hostLease - 
 const eligibleRecoverySource = `(h.lease_until <= clock_timestamp() OR
 	(NOT r.recovery_ready AND r.recovery_claim_until <= clock_timestamp()))`
 
-// Retain just enough directory state to recover room and seat ownership after
-// lease expiry. A staged room keeps its checkpoint under the new incarnation.
-const roomRetainsCheckpoint = `EXISTS (SELECT 1 FROM hosted_room_checkpoints cp
-	WHERE cp.room_id = r.id AND cp.holder_incarnation = h.incarnation AND cp.recover_until > clock_timestamp())`
-const hostRetainsCheckpoints = `EXISTS (SELECT 1 FROM hosted_rooms r WHERE r.host_id = h.id AND ` + roomRetainsCheckpoint + `)`
+const hostRetainsCheckpoints = `EXISTS (SELECT 1 FROM hosted_rooms r WHERE r.host_id = h.id AND ` + roomdirectory.RoomRetainsCheckpoint + `)`
 
 type retainedRoomCheckpoint struct {
 	matchRoom                       bool
@@ -217,7 +214,7 @@ func (d *roomDirectory) claimRecovery(ctx context.Context, candidate retainedRoo
 		return roomRecoveryClaim{}, ErrInvalid
 	}
 	return InTx(ctx, d.store, func(tx *sql.Tx) (roomRecoveryClaim, error) {
-		locked, err := lockDirectoryHosts(ctx, tx, `SELECT id FROM room_hosts WHERE id IN ($1, $2) ORDER BY id FOR UPDATE`, candidate.source, d.node.ID)
+		locked, err := roomdirectory.LockHosts(ctx, tx, `SELECT id FROM room_hosts WHERE id IN ($1, $2) ORDER BY id FOR UPDATE`, candidate.source, d.node.ID)
 		if err != nil {
 			return roomRecoveryClaim{}, err
 		}
@@ -435,19 +432,6 @@ func lockRecoveryOwner(ctx context.Context, tx *sql.Tx, owner string) error {
 	return err
 }
 
-func lockRecoverySession(ctx context.Context, tx *sql.Tx, owner, session string) error {
-	if session == "" {
-		return nil
-	}
-	var id string
-	err := tx.QueryRowContext(ctx, `SELECT id FROM auth_sessions WHERE id = $1 AND account_id = $2 AND scope = 'game'
-		AND revoked_at IS NULL AND NOT room_access_revoked FOR SHARE`, session, owner).Scan(&id)
-	if IsMissing(err) {
-		return ErrUnauthorized
-	}
-	return err
-}
-
 type recoverySeatAccess struct {
 	id, owner, session string
 	generation         int64
@@ -488,7 +472,7 @@ func readCheckpointSeats(ctx context.Context, tx *sql.Tx, room string, principal
 		return nil, ErrConflict
 	}
 	for _, seat := range seats {
-		if err := lockRecoverySession(ctx, tx, seat.owner, seat.session); err != nil {
+		if err := seatError(admission.LockSessionAccess(ctx, tx, seat.owner, seat.session)); err != nil {
 			return nil, err
 		}
 	}

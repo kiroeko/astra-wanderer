@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 )
 
 func TestPostgresRoomReconnectLocatorFollowsSeatAuthority(t *testing.T) {
@@ -26,9 +27,9 @@ func TestPostgresRoomReconnectLocatorFollowsSeatAuthority(t *testing.T) {
 	entry := httptest.NewServer(api)
 	defer entry.Close()
 	path := "/v1/rooms/" + f.room.ID + "/members/" + f.characters[0].ID + "/reconnect"
-	read := func(token string, want int) roomSeatLocation {
+	read := func(token string, want int) admission.SeatLocation {
 		t.Helper()
-		var result roomSeatLocation
+		var result admission.SeatLocation
 		var output any
 		if want == http.StatusOK {
 			output = &result

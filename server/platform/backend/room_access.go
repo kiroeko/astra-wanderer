@@ -26,66 +26,12 @@ func admissionMember(character Character) admission.Member {
 	return admission.Member{Account: character.AccountID, Character: character.ID, RoomAccess: character.roomAccess}
 }
 
-type roomAccessState struct {
-	generation int64
-	session    string
-	valid      bool // May be used for new grants.
-	revoked    bool // A durable request to close an existing seat.
-}
-
-func (s *Store) roomAccessStates(ctx context.Context, members []admission.Member) ([]roomAccessState, error) {
-	states := make([]roomAccessState, len(members))
-	if len(members) == 0 {
-		return states, nil
+func admissionMembers(characters []Character) []admission.Member {
+	members := make([]admission.Member, len(characters))
+	for i, character := range characters {
+		members[i] = admissionMember(character)
 	}
-	accounts, sessions := make([]string, len(members)), make([]string, len(members))
-	for i, member := range members {
-		accounts[i] = member.Account
-		if member.RoomAccess != nil {
-			sessions[i] = member.RoomAccess.Session
-		}
-	}
-	rows, err := s.db.QueryContext(ctx, `SELECT candidate.ordinal, COALESCE(a.room_access_generation, -1),
-		(candidate.session = '' OR (s.id IS NOT NULL AND s.revoked_at IS NULL)),
-		COALESCE(s.room_access_revoked, FALSE)
-		FROM unnest($1::varchar[], $2::varchar[]) WITH ORDINALITY AS candidate(account, session, ordinal)
-		LEFT JOIN accounts a ON a.id = candidate.account AND a.deletion_requested_at IS NULL
-		LEFT JOIN auth_sessions s ON s.id = candidate.session AND s.account_id = a.id AND s.scope = 'game'`,
-		accounts, sessions)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var ordinal int
-		var state roomAccessState
-		if err := rows.Scan(&ordinal, &state.generation, &state.valid, &state.revoked); err != nil {
-			return nil, err
-		}
-		state.session = sessions[ordinal-1]
-		states[ordinal-1] = state
-	}
-	return states, rows.Err()
-}
-
-func (s *Store) checkRoomAccess(ctx context.Context, members []admission.Member) ([]roomAccessState, error) {
-	states, err := s.roomAccessStates(ctx, members)
-	if err != nil {
-		return nil, err
-	}
-	for i, member := range members {
-		state := states[i]
-		if state.generation < 0 {
-			return nil, ErrForbidden
-		}
-		if !state.valid {
-			return nil, ErrUnauthorized
-		}
-		if ref := member.RoomAccess; ref != nil && ref.Generation != nil && *ref.Generation != state.generation {
-			return nil, ErrForbidden
-		}
-	}
-	return states, nil
+	return members
 }
 
 const roomAccessTopic = "room-access"
@@ -152,10 +98,10 @@ func (r *Rooms) revokeRoomAccessLocked(ctx context.Context, accounts map[string]
 	var refs []admission.Member
 	for id, placement := range r.placements {
 		if _, changed := accounts[placement.account]; changed {
-			refs = append(refs, admission.Member{Account: placement.account, Character: id, RoomAccess: &admission.AccessRef{Session: placement.access.session}})
+			refs = append(refs, admission.Member{Account: placement.account, Character: id, RoomAccess: &admission.AccessRef{Session: placement.access.Session}})
 		}
 	}
-	states, err := r.store.roomAccessStates(ctx, refs)
+	states, err := admission.NewSeats(r.store.db).AccessStates(ctx, refs)
 	if err != nil {
 		return err
 	}
@@ -165,7 +111,7 @@ func (r *Rooms) revokeRoomAccessLocked(ctx context.Context, accounts map[string]
 		placed := r.placements[ref.Character]
 		// Account deletion uses its own cleanup, which also discards the
 		// account's checkpoints and closes rooms it owns.
-		if state.generation < 0 || !state.revoked && placed.access.generation == state.generation {
+		if state.Generation < 0 || !state.Revoked && placed.access.Generation == state.Generation {
 			continue
 		}
 		if err := placed.room.Leave(ctx, ref.Character); err != nil && !errors.Is(err, netcode.ErrRoomClosed) {

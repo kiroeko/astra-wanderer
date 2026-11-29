@@ -421,7 +421,7 @@ func checkDirectoryScaleAdmission(t *testing.T, ctx context.Context, store *Stor
 	if grant.Room.ID != room.ID || grant.Room.Node.ID != remote.node.ID || grant.Character != character.ID || grant.Ticket == "" {
 		t.Fatal("reservation did not return the remote authoritative seat")
 	}
-	if held, err := remote.directory.hasSeat(ctx, room.ID, character.ID); err != nil || !held {
+	if held, err := remote.directory.seats().Contains(ctx, room.ID, character.ID); err != nil || !held {
 		t.Fatalf("reservation did not commit its PostgreSQL seat: %v, %v", held, err)
 	}
 }

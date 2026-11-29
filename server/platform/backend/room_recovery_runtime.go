@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
@@ -190,7 +191,7 @@ func (r *Rooms) prepareRecoveryPlacements(ctx context.Context, tx *sql.Tx, mode 
 			return ErrConflict
 		}
 		placed := placement{room: room, account: seat.owner,
-			access: roomAccessState{generation: seat.generation, session: seat.session, valid: true}}
+			access: admission.AccessState{Generation: seat.generation, Session: seat.session, Valid: true}}
 		if mode.Checkpoint != nil {
 			character, err := ScanCharacter(tx.QueryRowContext(ctx, `SELECT `+CharacterColumns+` FROM characters WHERE id = $1 AND account_id = $2`, seat.id, seat.owner))
 			if err != nil {

@@ -75,7 +75,7 @@ type roomInstance struct {
 type placement struct {
 	room     *netcode.Room
 	account  string
-	access   roomAccessState
+	access   admission.AccessState
 	progress *characterProgress
 	passage  *passageReceipt
 }
@@ -492,7 +492,11 @@ func (r *Rooms) reserve(ctx context.Context, roomID string, characters []Charact
 			return nil, err
 		}
 	}
-	access := make([]roomAccessState, len(characters))
+	access := make([]admission.AccessState, len(characters))
+	var members []admission.Member
+	if r.store != nil || r.directory != nil {
+		members = admissionMembers(characters)
+	}
 	if r.store != nil {
 		if len(r.placements) == 0 {
 			// Take the bookmark before checking grants. A later revocation
@@ -503,14 +507,10 @@ func (r *Rooms) reserve(ctx context.Context, roomID string, characters []Charact
 			}
 			r.roomAccessAfter = after
 		}
-		members := make([]admission.Member, len(characters))
-		for index, character := range characters {
-			members[index] = admissionMember(character)
-		}
 		var err error
-		access, err = r.store.checkRoomAccess(ctx, members)
+		access, err = admission.NewSeats(r.store.db).CheckAccess(ctx, members)
 		if err != nil {
-			return nil, err
+			return nil, seatError(err)
 		}
 	}
 	allHeld := true
@@ -530,7 +530,7 @@ func (r *Rooms) reserve(ctx context.Context, roomID string, characters []Charact
 		}
 		if placed := r.placements[character.ID]; placed.room != nil {
 			previous := placed.room
-			if placed.access.generation != access[index].generation {
+			if placed.access.Generation != access[index].Generation {
 				if err := r.revokePlacement(ctx, character.ID, placed); err != nil {
 					return nil, err
 				}
@@ -544,7 +544,7 @@ func (r *Rooms) reserve(ctx context.Context, roomID string, characters []Charact
 					return nil, ErrConflict
 				}
 				if members[held].State == netcode.MemberReserved &&
-					!roomGrantAllowsSession(placed.access.session, access[index].session) {
+					!roomGrantAllowsSession(placed.access.Session, access[index].Session) {
 					return nil, ErrForbidden
 				}
 				continue
@@ -570,15 +570,13 @@ func (r *Rooms) reserve(ctx context.Context, roomID string, characters []Charact
 		}
 	}
 	if r.directory != nil {
-		placements := characters
 		if r.directory.recoveryModes[mode.Key] != "" {
-			placements = slices.Clone(characters)
-			for i := range placements {
-				bound := r.placements[placements[i].ID].access
-				placements[i].roomAccess = &admission.AccessRef{Generation: &bound.generation, Session: bound.session}
+			for i := range members {
+				bound := r.placements[members[i].Character].access
+				members[i].RoomAccess = &admission.AccessRef{Generation: &bound.Generation, Session: bound.Session}
 			}
 		}
-		if err := r.directory.claim(ctx, roomID, placements); err != nil {
+		if err := seatError(r.directory.seats().Claim(ctx, r.directory.seatAuthority(), roomID, members)); err != nil {
 			r.releaseAbsent(ctx, item.room, characters)
 			if allHeld && errors.Is(err, admission.ErrPaused) {
 				return r.replayModeReservations(ctx, item.room, mode, characters)
@@ -669,11 +667,11 @@ func (r *Rooms) releaseSeat(ctx context.Context, roomID, character string) error
 	}
 	if r.directory != nil {
 		if placed.passage != nil && !placed.passage.committed {
-			if err := r.directory.releaseSeat(ctx, placed.passage.from, character); err != nil {
+			if err := r.directory.seats().Release(ctx, r.directory.incarnation, placed.passage.from, character); err != nil {
 				return err
 			}
 		}
-		if err := r.directory.releaseSeat(ctx, roomID, character); err != nil {
+		if err := r.directory.seats().Release(ctx, r.directory.incarnation, roomID, character); err != nil {
 			return err
 		}
 	}

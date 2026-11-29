@@ -381,7 +381,7 @@ go run ./cmd/astra serve -node arena-worker -cluster -http 127.0.0.1:7081 -udp 1
 
 普通房间空闲五分钟后回收，自动匹配房间的空闲期限为一分钟。活跃连接、重连席位和未过期的占位都算作房间占用。
 
-节点靠 12 秒 PostgreSQL 租约注册。宿主失去租约后停止模拟，目录与角色席位随租约过期回收。断线重连使用原宿主和房间实例的令牌。宿主进程故障会结束该实例，玩家可以使用同一角色加入新房间。跨机器部署时给节点配置互相可访问的 `-public-api` HTTPS 源，再提供客户端可达的 `-public-udp`。
+节点靠 12 秒 PostgreSQL 租约注册。宿主失去租约后停止模拟。房间席位服务按宿主代次和角色登录状态处理占位、释放及重连地址。占位按整组提交，组内任一角色仍在有效房间时会回滚整组。持有有效恢复检查点的房间保留原席位，接管期间隐藏连接地址，接管完成后用原房间 ID 定位新宿主。其余房间在租约过期后释放席位。跨机器部署时给节点配置互相可访问的 `-public-api` HTTPS 源，再提供客户端可达的 `-public-udp`。[席位服务](../../server/platform/services/rooms/admission) · [双宿主占位回归](../../server/platform/backend/room_directory_postgres_test.go) · [重连回归](../../server/platform/backend/room_reconnect_postgres_test.go)
 
 大厅列表、筛选、批量查房和 SSE 通过 `room_listings` 发现顶层房间。权威房间、原始建房请求和角色席位分别由 `hosted_rooms`、`hosted_seats` 保存。若大厅发布记录丢失，按房间 ID 和按条件发票仍可用，另一宿主仍无法占用原角色。持有租约的原宿主在下一次处理到该房间的目录批次中补回发布记录，并唤醒大厅订阅。发布记录随关房和租约回收清理。[恢复验收](../../server/platform/backend/room_listing_recovery_postgres_test.go)
 

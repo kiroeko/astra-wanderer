@@ -95,7 +95,7 @@ func (r *Rooms) Transfer(ctx context.Context, from string, caller Identity, char
 	r.admitMu.Lock()
 	defer r.admitMu.Unlock()
 	placed := r.placements[character]
-	if placed.account == caller.ID && !roomGrantAllowsSession(placed.access.session, caller.SessionID) {
+	if placed.account == caller.ID && !roomGrantAllowsSession(placed.access.Session, caller.SessionID) {
 		return admission.Grant{}, ErrForbidden
 	}
 	if placed.account == caller.ID && placed.passage != nil && placed.passage.request == request {
@@ -204,35 +204,10 @@ func (r *Rooms) finishPassage(ctx context.Context, character string, passage *pa
 		return nil
 	}
 	if r.directory != nil {
-		if err := r.directory.moveSeat(ctx, character, passage.from, passage.grant.Room.ID); err != nil {
+		if err := seatError(r.directory.seats().Move(ctx, r.directory.seatAuthority(), character, passage.from, passage.grant.Room.ID)); err != nil {
 			return err
 		}
 	}
 	passage.committed = true
-	return nil
-}
-
-func (d *roomDirectory) moveSeat(ctx context.Context, character, from, to string) error {
-	result, err := d.store.db.ExecContext(ctx, `UPDATE hosted_seats s SET room_id = dest.id
-		FROM hosted_rooms src
-		JOIN hosted_rooms dest ON dest.id = $1 AND dest.host_id = src.host_id
-		JOIN room_hosts h ON h.id = src.host_id
-		WHERE src.id = s.room_id AND s.character_id = $2 AND src.id = $3 AND h.id = $4 AND h.incarnation = $5
-		AND h.lease_until > clock_timestamp()`, to, character, from, d.node.ID, d.incarnation)
-	if err != nil {
-		return err
-	}
-	changed, err := result.RowsAffected()
-	if err != nil || changed == 1 {
-		return err
-	}
-	// A previous UPDATE may have committed while its response was interrupted.
-	held, err := d.hasSeat(ctx, to, character)
-	if err != nil {
-		return err
-	}
-	if !held {
-		return ErrConflict
-	}
 	return nil
 }

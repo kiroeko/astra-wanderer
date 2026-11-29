@@ -12,7 +12,6 @@ import (
 	"net/netip"
 	"net/url"
 	"slices"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -90,7 +89,7 @@ func (r *Rooms) EnableCluster(ctx context.Context, store *Store, key string, opt
 	}
 	slices.Sort(modes)
 	_, err := InTx(ctx, store, func(tx *sql.Tx) (struct{}, error) {
-		if _, err := lockDirectoryHosts(ctx, tx, `SELECT id FROM room_hosts WHERE id = $1 AND lease_until <= clock_timestamp() FOR UPDATE`, r.node.ID); err != nil {
+		if _, err := roomdirectory.LockHosts(ctx, tx, `SELECT id FROM room_hosts WHERE id = $1 AND lease_until <= clock_timestamp() FOR UPDATE`, r.node.ID); err != nil {
 			return struct{}{}, err
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM room_hosts h WHERE h.id = $1 AND h.lease_until <= clock_timestamp() AND NOT `+hostRetainsCheckpoints, r.node.ID); err != nil {
@@ -183,7 +182,7 @@ func (r *Rooms) refreshDirectory(ctx context.Context) error {
 		}
 	}
 	_, err := InTx(ctx, d.store, func(tx *sql.Tx) (struct{}, error) {
-		locked, err := lockDirectoryHosts(ctx, tx, `SELECT h.id FROM room_hosts h WHERE h.lease_until <= statement_timestamp()
+		locked, err := roomdirectory.LockHosts(ctx, tx, `SELECT h.id FROM room_hosts h WHERE h.lease_until <= statement_timestamp()
 			AND NOT `+hostRetainsCheckpoints+` ORDER BY h.id FOR UPDATE SKIP LOCKED`)
 		if err != nil || len(locked) == 0 {
 			return struct{}{}, err
@@ -207,7 +206,7 @@ func (r *Rooms) refreshDirectory(ctx context.Context) error {
 	)`); err != nil {
 		return err
 	}
-	bans, err := d.bannedAccounts(ctx)
+	bans, err := d.seats().BannedAccounts(ctx, d.node.ID)
 	if err != nil {
 		return err
 	}
@@ -314,7 +313,7 @@ func (r *Rooms) ReleaseHost(ctx context.Context) error {
 	d := r.directory
 	d.client.CloseIdleConnections()
 	_, err := InTx(ctx, d.store, func(tx *sql.Tx) (struct{}, error) {
-		if _, err := lockDirectoryHosts(ctx, tx, `SELECT id FROM room_hosts WHERE id = $1 AND incarnation = $2 FOR UPDATE`, d.node.ID, d.incarnation); err != nil {
+		if _, err := roomdirectory.LockHosts(ctx, tx, `SELECT id FROM room_hosts WHERE id = $1 AND incarnation = $2 FOR UPDATE`, d.node.ID, d.incarnation); err != nil {
 			return struct{}{}, err
 		}
 		removed, err := tx.ExecContext(ctx, `DELETE FROM room_hosts h WHERE h.id = $1 AND h.incarnation = $2 AND NOT `+hostRetainsCheckpoints, d.node.ID, d.incarnation)
@@ -363,7 +362,7 @@ func (d *roomDirectory) publish(ctx context.Context, view roomdirectory.RoomView
 		if conflictKey {
 			// Lock the destination and any conflicting owner/world placement in host ID
 			// order. A lease renewal already in flight must resolve before pruning.
-			locked, err := lockDirectoryHosts(ctx, tx, `SELECT h.id FROM room_hosts h
+			locked, err := roomdirectory.LockHosts(ctx, tx, `SELECT h.id FROM room_hosts h
 				WHERE h.id = $1 OR h.id IN (SELECT r.host_id FROM hosted_rooms r
 					WHERE (r.owner_id = $2 AND r.request_id = NULLIF($3, '')) OR r.world_id = NULLIF($4, ''))
 				ORDER BY h.id FOR UPDATE`, d.node.ID, view.Owner, requestID, view.WorldID)
@@ -394,7 +393,7 @@ func (d *roomDirectory) publish(ctx context.Context, view roomdirectory.RoomView
 		if conflictKey {
 			if _, err := tx.ExecContext(ctx, `DELETE FROM hosted_rooms r USING room_hosts h
 				WHERE h.id = r.host_id AND h.id = ANY($1) AND h.lease_until <= clock_timestamp()
-				AND NOT `+roomRetainsCheckpoint+` AND ((r.owner_id = $2 AND r.request_id = NULLIF($3, '')) OR r.world_id = NULLIF($4, ''))`,
+				AND NOT `+roomdirectory.RoomRetainsCheckpoint+` AND ((r.owner_id = $2 AND r.request_id = NULLIF($3, '')) OR r.world_id = NULLIF($4, ''))`,
 				lockedHosts, view.Owner, requestID, view.WorldID); err != nil {
 				return struct{}{}, err
 			}
@@ -441,146 +440,12 @@ func (d *roomDirectory) remove(ctx context.Context, id string) error {
 	return markLiveChange(ctx, d.store.db, roomdirectory.Topic, result, err)
 }
 
-// claim commits an all-or-nothing placement for this group before the runtime
-// room is allowed to issue UDP credentials. A row is held until the runtime
-// seat ends or its host lease expires.
-func (d *roomDirectory) claim(ctx context.Context, room string, characters []Character) error {
-	ordered := slices.Clone(characters)
-	slices.SortFunc(ordered, func(a, b Character) int { return strings.Compare(a.ID, b.ID) })
-	ids := make([]string, len(ordered))
-	for i, character := range ordered {
-		ids[i] = character.ID
-	}
-	_, err := InTx(ctx, d.store, func(tx *sql.Tx) (struct{}, error) {
-		lockedHosts, err := lockDirectoryHosts(ctx, tx, `SELECT h.id FROM room_hosts h
-			WHERE h.id = $1 OR h.id IN (SELECT r.host_id FROM hosted_seats s JOIN hosted_rooms r ON s.room_id = r.id
-				WHERE s.character_id = ANY($2)) ORDER BY h.id FOR SHARE`, d.node.ID, ids)
-		if err != nil {
-			return struct{}{}, err
-		}
-		var mode string
-		var checkpointEnabled bool
-		if err := tx.QueryRowContext(ctx, `SELECT r.mode_key, r.checkpoint_enabled`+roomdirectory.LiveRoom+
-			` AND r.id = $1 AND h.id = $2 AND h.incarnation = $3 AND EXISTS (
-				SELECT 1 FROM accounts a WHERE a.id = r.owner_id AND a.deletion_requested_at IS NULL) FOR SHARE OF r`,
-			room, d.node.ID, d.incarnation).Scan(&mode, &checkpointEnabled); err != nil {
-			if IsMissing(err) {
-				return struct{}{}, roomdirectory.ErrUnavailable
-			}
-			return struct{}{}, err
-		}
-		for _, character := range ordered {
-			var banned bool
-			var generation int64
-			if err := tx.QueryRowContext(ctx, `SELECT COALESCE(banned_until > clock_timestamp(), FALSE), room_access_generation FROM accounts
-				WHERE id = $1 AND deletion_requested_at IS NULL FOR SHARE`, character.AccountID).Scan(&banned, &generation); err != nil {
-				if IsMissing(err) {
-					return struct{}{}, ErrForbidden
-				}
-				return struct{}{}, err
-			}
-			if banned {
-				return struct{}{}, ErrForbidden
-			}
-			var session string
-			if access := character.roomAccess; checkpointEnabled && access != nil {
-				session = access.Session
-				if access.Generation != nil && *access.Generation != generation {
-					return struct{}{}, ErrForbidden
-				}
-				if err := lockRecoverySession(ctx, tx, character.AccountID, session); err != nil {
-					return struct{}{}, err
-				}
-			}
-			var placed string
-			err := tx.QueryRowContext(ctx, `SELECT room_id FROM hosted_seats WHERE character_id = $1 FOR UPDATE`, character.ID).Scan(&placed)
-			if err == nil {
-				if placed != room {
-					// The directory sweeper can lag the lease deadline. Move the existing
-					// unique seat only after its locked authoritative lease has expired.
-					result, err := tx.ExecContext(ctx, `UPDATE hosted_seats s SET room_id = $1, access_generation = $4, access_session_id = NULLIF($5, '')
-						FROM hosted_rooms r JOIN room_hosts h ON h.id = r.host_id
-						WHERE s.character_id = $2 AND s.room_id = r.id AND h.id = ANY($3)
-						AND h.lease_until <= clock_timestamp() AND NOT `+roomRetainsCheckpoint, room, character.ID, lockedHosts, generation, session)
-					if err != nil {
-						return struct{}{}, err
-					}
-					changed, err := result.RowsAffected()
-					if err != nil {
-						return struct{}{}, err
-					}
-					if changed != 1 {
-						return struct{}{}, ErrConflict
-					}
-				}
-				continue
-			}
-			if !IsMissing(err) {
-				return struct{}{}, err
-			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO hosted_seats (character_id, room_id, access_generation, access_session_id)
-				VALUES ($1, $2, $3, NULLIF($4, ''))`, character.ID, room, generation, session); err != nil {
-				return struct{}{}, DuplicateRecord(err)
-			}
-		}
-		return struct{}{}, admission.RequireOpen(ctx, tx, mode)
-	})
-	return err
+func (d *roomDirectory) seats() admission.Seats {
+	return admission.NewSeats(d.store.db)
 }
 
-func lockDirectoryHosts(ctx context.Context, tx *sql.Tx, query string, args ...any) ([]string, error) {
-	rows, err := tx.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var locked []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		locked = append(locked, id)
-	}
-	return locked, rows.Err()
-}
-
-func (d *roomDirectory) bannedAccounts(ctx context.Context) (map[string]time.Time, error) {
-	rows, err := d.store.db.QueryContext(ctx, `SELECT DISTINCT a.id, a.banned_until FROM hosted_seats s
-		JOIN hosted_rooms r ON r.id = s.room_id JOIN characters c ON c.id = s.character_id
-		JOIN accounts a ON a.id = c.account_id WHERE r.host_id = $1 AND a.banned_until > statement_timestamp()`, d.node.ID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	result := make(map[string]time.Time)
-	for rows.Next() {
-		var account string
-		var until time.Time
-		if err := rows.Scan(&account, &until); err != nil {
-			return nil, err
-		}
-		result[account] = until
-	}
-	return result, rows.Err()
-}
-
-func (d *roomDirectory) releaseSeat(ctx context.Context, room, character string) error {
-	_, err := d.store.db.ExecContext(ctx, `DELETE FROM hosted_seats s
-		USING hosted_rooms r JOIN room_hosts h ON h.id = r.host_id
-		WHERE r.id = s.room_id AND s.character_id = $1 AND r.id = $2 AND h.incarnation = $3 AND h.lease_until > clock_timestamp()`, character, room, d.incarnation)
-	return err
-}
-
-func (d *roomDirectory) hasSeat(ctx context.Context, room, character string) (bool, error) {
-	var id string
-	err := d.store.db.QueryRowContext(ctx, `SELECT s.character_id FROM hosted_seats s JOIN hosted_rooms r ON r.id = s.room_id
-		JOIN room_hosts h ON h.id = r.host_id WHERE s.character_id = $1 AND r.id = $2 AND h.lease_until > statement_timestamp() AND r.recovery_ready`,
-		character, room).Scan(&id)
-	if IsMissing(err) {
-		return false, nil
-	}
-	return err == nil, err
+func (d *roomDirectory) seatAuthority() admission.HostAuthority {
+	return admission.HostAuthority{HostID: d.node.ID, Incarnation: d.incarnation}
 }
 
 func (d *roomDirectory) projection() roomdirectory.Repository {
@@ -604,6 +469,20 @@ func directoryError(err error) error {
 		return ErrNotFound
 	case errors.Is(err, roomdirectory.ErrConflict):
 		return ErrConflict
+	}
+	return err
+}
+
+func seatError(err error) error {
+	switch err {
+	case admission.ErrConflict:
+		return ErrConflict
+	case admission.ErrForbidden:
+		return ErrForbidden
+	case admission.ErrUnauthorized:
+		return ErrUnauthorized
+	case admission.ErrNotFound:
+		return ErrNotFound
 	}
 	return err
 }

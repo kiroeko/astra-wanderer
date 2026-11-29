@@ -149,7 +149,7 @@ func (r *Rooms) authorizeRoomMembership(room *netcode.Room, user Identity, chara
 	if room.Closed() {
 		return netcode.RoomMembershipView{}, netcode.RoomSeatMembership{}, ErrNotFound
 	}
-	if placed.room != room || placed.account != user.ID || (placed.access.session != "" && placed.access.session != user.SessionID) {
+	if placed.room != room || placed.account != user.ID || (placed.access.Session != "" && placed.access.Session != user.SessionID) {
 		return netcode.RoomMembershipView{}, netcode.RoomSeatMembership{}, ErrForbidden
 	}
 	view := room.Membership(0)

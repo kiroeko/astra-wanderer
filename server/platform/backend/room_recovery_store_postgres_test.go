@@ -177,10 +177,10 @@ func TestPostgresRoomCheckpointTransfersOnlyOneExactAuthority(t *testing.T) {
 	if err := f.old.directory.remove(ctx, f.room.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.old.directory.releaseSeat(ctx, f.room.ID, f.characters[0].ID); err != nil {
+	if err := f.old.directory.seats().Release(ctx, f.old.directory.incarnation, f.room.ID, f.characters[0].ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.left.directory.claim(ctx, f.standby.ID, []Character{f.characters[0]}); !errors.Is(err, ErrConflict) {
+	if err := f.left.directory.seats().Claim(ctx, f.left.directory.seatAuthority(), f.standby.ID, admissionMembers([]Character{f.characters[0]})); !errors.Is(err, admission.ErrConflict) {
 		t.Fatalf("retained room lost its unique character placement: %v", err)
 	}
 	if err := f.left.directory.publish(ctx, roomdirectory.RoomView{ID: rand.Text(), Owner: f.room.Owner, Node: f.left.node,
@@ -259,7 +259,7 @@ func TestPostgresRoomCheckpointTransfersOnlyOneExactAuthority(t *testing.T) {
 	}
 	assertDirectoryAuthority(t, ctx, f, winner.host)
 	for _, character := range f.characters {
-		if held, err := f.left.directory.hasSeat(ctx, f.room.ID, character.ID); !held || err != nil {
+		if held, err := f.left.directory.seats().Contains(ctx, f.room.ID, character.ID); !held || err != nil {
 			t.Fatalf("transfer did not preserve %s placement: %v %v", character.ID, held, err)
 		}
 	}
@@ -483,7 +483,7 @@ func TestPostgresRoomCheckpointRetriesAnAbandonedPreparation(t *testing.T) {
 	f.left.admitMu.Lock()
 	defer f.left.admitMu.Unlock()
 	for i, character := range f.characters {
-		if placed := f.left.placements[character.ID]; placed.room == nil || placed.access.session != f.players[i].SessionID {
+		if placed := f.left.placements[character.ID]; placed.room == nil || placed.access.Session != f.players[i].SessionID {
 			t.Fatalf("local recovery lost the exact access binding for %s", character.ID)
 		}
 	}

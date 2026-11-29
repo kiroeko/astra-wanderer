@@ -123,7 +123,7 @@ func (r *Rooms) accountSessionSeatLinks(ctx context.Context, account string, ses
 	}
 	placements := make(map[string]placement)
 	for id, placed := range r.placements {
-		if placed.account == account && slices.Contains(sessions, placed.access.session) {
+		if placed.account == account && slices.Contains(sessions, placed.access.Session) {
 			placements[id] = placed
 		}
 	}
@@ -140,7 +140,7 @@ func (r *Rooms) accountSessionSeatLinks(ctx context.Context, account string, ses
 			return nil, err
 		}
 		if link.Version != 0 {
-			links[placed.access.session] = append(links[placed.access.session], realtimeGNSLink{room.Name(), room.Epoch(), id, link})
+			links[placed.access.Session] = append(links[placed.access.Session], realtimeGNSLink{room.Name(), room.Epoch(), id, link})
 		}
 	}
 	return links, nil
@@ -156,7 +156,7 @@ func (r *Rooms) disconnectSessionLinks(ctx context.Context, owner realtimeSessio
 		placed := r.placements[link.Character]
 		r.admitMu.Unlock()
 		room := placed.room
-		if room == nil || placed.account != owner.Account || placed.access.session != owner.Session ||
+		if room == nil || placed.account != owner.Account || placed.access.Session != owner.Session ||
 			room.Name() != link.Room || room.Epoch() != link.Epoch {
 			continue
 		}

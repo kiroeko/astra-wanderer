@@ -193,12 +193,12 @@ func (m *Matchmaker) submit(ctx context.Context, user Identity, request matchmak
 		if request.MaxLevelGap != 0 && data.HighLevel-data.LowLevel > request.MaxLevelGap {
 			return ErrConflict
 		}
-		access, err := m.store.checkRoomAccess(ctx, data.Members)
+		access, err := admission.NewSeats(m.store.db).CheckAccess(ctx, data.Members)
 		if err != nil {
-			return err
+			return seatError(err)
 		}
 		for index, state := range access {
-			data.Members[index].RoomAccess = &admission.AccessRef{Session: state.session, Generation: &state.generation}
+			data.Members[index].RoomAccess = &admission.AccessRef{Session: state.Session, Generation: &state.Generation}
 		}
 		now, err := m.queue().Now(ctx)
 		if err != nil {
@@ -799,7 +799,7 @@ func (m *Matchmaker) activeTicket(ctx context.Context, account string, clearRele
 	grant := ticket.Data.Grants[slot]
 	var held bool
 	if m.rooms.directory != nil {
-		held, err = m.rooms.directory.hasSeat(ctx, grant.Room.ID, grant.Character)
+		held, err = m.rooms.directory.seats().Contains(ctx, grant.Room.ID, grant.Character)
 	} else if room, found := m.rooms.localRoom(grant.Room.ID); found {
 		held = slices.ContainsFunc(room.Members(), func(member netcode.RoomMember) bool { return member.Principal == grant.Character })
 	}
