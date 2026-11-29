@@ -312,7 +312,8 @@ function Console({ session, logout, api }) {
         {tab === 'host-resources' && <HostResources api={api} canPlace={can('nodes.placement')} canProfile={can('hosts.profile')}
           action={openConfirmation} refreshKey={assetRefresh} />}
         {tab === 'match-queues' && <MatchQueues api={api} />}
-        {tab === 'operations' && <OperatorOperations api={api} action={openConfirmation} refreshKey={assetRefresh} />}
+        {tab === 'operations' && <OperatorOperations api={api} action={openConfirmation} refreshKey={assetRefresh}
+          selected={activeId('operations')} open={(id) => setTab('operations', id)} />}
         {tab === 'analytics' && <OperatorAnalytics api={api} refreshKey={assetRefresh} showAccounts={can('accounts.read')} />}
         {tab === 'audit' && <Suspense fallback={<p role="status">{t('common.loading')}</p>}>
           <OperatorAudit api={api} refreshKey={assetRefresh} open={setDetails} /></Suspense>}

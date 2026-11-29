@@ -1,13 +1,13 @@
 import React, { useCallback, useState } from 'react';
-import { Card, formatTime, PageStatus, Pagination, queryPath, Table, usePage, usePager } from './OperatorUI.jsx';
+import { useLocale } from './i18n/LocaleProvider.jsx';
+import { Card, PageStatus, Pagination, queryPath, Table, usePage, usePager } from './OperatorUI.jsx';
 
 const empty = { kind: '', mode: '', room: '' };
 const namePattern = '[A-Za-z0-9_.\\-]+';
-const names = {
-  'room.created': '创建房间', 'room.removed': '移除房间', 'seat.joined': '加入席位', 'seat.resumed': '恢复席位', 'seat.left': '离开席位',
-};
+const builtInKinds = new Set(['room.created', 'room.removed', 'seat.joined', 'seat.resumed', 'seat.left']);
 
 export function OperatorAnalytics({ api, refreshKey, showAccounts }) {
+  const { t, time } = useLocale();
   const [filters, setFilters] = useState(empty);
   const pager = usePager();
   const read = useCallback(async (path) => {
@@ -16,7 +16,7 @@ export function OperatorAnalytics({ api, refreshKey, showAccounts }) {
       ? JSON.rawJSON(context.source) : value);
   }, [api]);
   const page = usePage(read, queryPath('/v1/admin/analytics', { ...filters, after: pager.cursor }), refreshKey);
-  const headers = ['记录时间', '事件', '模式 / 房间', ...(showAccounts ? ['关联账号'] : []), '属性'];
+  const headers = ['recordedAt', 'event', 'scope', ...(showAccounts ? ['account'] : []), 'properties'];
 
   function submit(event) {
     event.preventDefault();
@@ -25,28 +25,30 @@ export function OperatorAnalytics({ api, refreshKey, showAccounts }) {
     pager.reset();
   }
 
-  return <Card title="分析事件" action={<button className="secondary" onClick={page.refresh}>刷新事件</button>}>
+  return <Card title={t('nav.analytics')} action={<button className="secondary" onClick={page.refresh}>{t('app.reload')}</button>}>
     <form className="details filter-grid" onSubmit={submit}>
-      <label>事件类型<input name="kind" maxLength={64} pattern={namePattern} list="analytics-event-kinds" /></label>
-      <datalist id="analytics-event-kinds">{Object.keys(names).map(kind => <option key={kind} value={kind}>{names[kind]}</option>)}</datalist>
-      <label>模式<input name="mode" maxLength={64} pattern={namePattern} /></label>
-      <label>房间 ID<input name="room" maxLength={64} pattern={namePattern} /></label>
-      <div className="button-row"><button className="primary">筛选</button><button type="reset" className="secondary" onClick={() => {
+      <label>{t('analytics.kind')}<input name="kind" maxLength={64} pattern={namePattern} list="analytics-event-kinds" /></label>
+      <datalist id="analytics-event-kinds">{Array.from(builtInKinds, (kind) =>
+        <option key={kind} value={kind}>{t('analytics.kind.' + kind)}</option>)}</datalist>
+      <label>{t('analytics.mode')}<input name="mode" maxLength={64} pattern={namePattern} /></label>
+      <label>{t('analytics.room')}<input name="room" maxLength={64} pattern={namePattern} /></label>
+      <div className="button-row"><button className="primary">{t('analytics.apply')}</button><button type="reset" className="secondary" onClick={() => {
         setFilters(empty);
         pager.reset();
-      }}>清空筛选</button></div>
+      }}>{t('analytics.clear')}</button></div>
     </form>
     <PageStatus page={page} />
     {page.data && <>
-      <Table headers={headers} empty="没有符合条件的分析事件" rows={page.data.events.map(event => <tr key={event.sequence}>
-        <td>{formatTime(event.recorded_at)}</td>
-        <td><b>{names[event.kind] ?? event.kind}</b>{names[event.kind] && <small className="mono">{event.kind}</small>}</td>
+      <Table headers={headers.map((key) => t('analytics.' + key))} empty={t('analytics.empty')} rows={page.data.events.map(event => <tr key={event.sequence}>
+        <td><time dateTime={event.recorded_at}>{time(event.recorded_at, true)}</time></td>
+        <td><b>{builtInKinds.has(event.kind) ? t('analytics.kind.' + event.kind) : event.kind}</b>
+          {builtInKinds.has(event.kind) && <small className="mono">{event.kind}</small>}</td>
         <td>{event.mode || '—'}{event.room && <small className="mono identifier">{event.room}</small>}</td>
         {showAccounts && <td className="mono identifier">{event.account_id || '—'}</td>}
-        <td><details><summary>查看属性</summary><pre>{JSON.stringify(event.properties, null, 2)}</pre></details></td>
+        <td><details><summary>{t('analytics.showProperties')}</summary><pre>{JSON.stringify(event.properties, null, 2)}</pre></details></td>
       </tr>)} />
       {(pager.previous || page.data.next_cursor) && <div className="details">
-        <Pagination pager={pager} next={page.data.next_cursor} label="下一页事件" previousLabel="上一页事件" />
+        <Pagination pager={pager} next={page.data.next_cursor} />
       </div>}
     </>}
   </Card>;
