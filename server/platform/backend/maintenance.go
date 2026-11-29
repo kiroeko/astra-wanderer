@@ -77,6 +77,9 @@ func (a *API) RunMaintenance(ctx context.Context) {
 		{failure: "Party application cleanup delayed", run: a.store.prunePartyApplications, level: slog.LevelWarn},
 		{failure: "Party data cleanup delayed", run: a.store.prunePartyData, level: slog.LevelWarn},
 	}
+	if directory := a.rooms.directory; directory != nil {
+		jobs = append(jobs, maintenanceJob{failure: "Portal handoff cleanup delayed", run: directory.seats().PrunePassages, level: slog.LevelWarn})
+	}
 	if a.rewards != nil {
 		jobs = append(jobs, maintenanceJob{failure: "Reward settlement delayed", run: a.FlushRewards, level: slog.LevelError, wake: a.rewards.wake})
 	}

@@ -308,7 +308,9 @@ public partial class ArenaClient : Node2D
         }
     }
 
-    private async void Leave()
+    private void Leave() => Leave("已离开房间。");
+
+    private async void Leave(string successNotice)
     {
         var reconnecting = _client?.IsReconnecting == true;
         if (_leaving || _preparingUdp || _traversing || _farmBusy && !reconnecting)
@@ -319,7 +321,7 @@ public partial class ArenaClient : Node2D
         {
             _leaving = true;
             _hud.ShowConnection("正在离开房间…", true, false);
-            var notice = "已离开房间。";
+            var notice = successNotice;
             try
             {
                 await _lobby.ReleaseAsync(grant);

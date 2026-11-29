@@ -529,6 +529,9 @@ func (r *Rooms) reserve(ctx context.Context, roomID string, characters []Charact
 			}
 		}
 		if placed := r.placements[character.ID]; placed.room != nil {
+			if placed.passage != nil && !placed.passage.committed {
+				return nil, netcode.ErrRoomBusy
+			}
 			previous := placed.room
 			if placed.access.Generation != access[index].Generation {
 				if err := r.revokePlacement(ctx, character.ID, placed); err != nil {
@@ -660,6 +663,12 @@ func (r *Rooms) admission(ctx context.Context, mode Mode, character Character) (
 
 func (r *Rooms) releaseSeat(ctx context.Context, roomID, character string) error {
 	placed := r.placements[character]
+	if placed.passage != nil && !placed.passage.committed && placed.room != placed.passage.target {
+		if err := r.cancelPassage(ctx, character, placed); err != nil {
+			return err
+		}
+		placed = r.placements[character]
+	}
 	if placed.progress != nil && r.LeaseActive() {
 		if err := r.checkpoint(ctx, placed); err != nil {
 			return err
@@ -667,7 +676,7 @@ func (r *Rooms) releaseSeat(ctx context.Context, roomID, character string) error
 	}
 	if r.directory != nil {
 		if placed.passage != nil && !placed.passage.committed {
-			if err := r.directory.seats().Release(ctx, r.directory.incarnation, placed.passage.from, character); err != nil {
+			if err := r.directory.seats().Release(ctx, r.directory.incarnation, placed.passage.intent.Source, character); err != nil {
 				return err
 			}
 		}
@@ -889,6 +898,16 @@ func (r *Rooms) Reap(ctx context.Context) error {
 	members := make(map[*netcode.Room][]netcode.RoomMember)
 	for id, placement := range r.placements {
 		room := placement.room
+		if passage := placement.passage; passage != nil && !passage.committed && room != passage.target {
+			if passage.targetAvailable(now) {
+				if err := r.finishPassage(ctx, id, passage); err != nil {
+					failures = append(failures, err)
+				}
+			} else if err := r.cancelPassage(ctx, id, placement); err != nil {
+				failures = append(failures, err)
+			}
+			continue
+		}
 		list, read := members[room]
 		if !read {
 			list = room.Members()

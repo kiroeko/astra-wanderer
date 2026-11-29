@@ -482,6 +482,27 @@ CREATE TABLE hosted_seats (
 );
 CREATE INDEX hosted_seats_room_id_fk_idx ON hosted_seats (room_id);
 
+CREATE TABLE room_passages (
+    character_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+    request_key VARCHAR(96) COLLATE "C" NOT NULL,
+    source_room VARCHAR(64) COLLATE "C" NOT NULL,
+    source_epoch CHAR(16) COLLATE "C" NOT NULL,
+    source_actor BIGINT NOT NULL CHECK (source_actor > 0 AND source_actor <= 4294967295),
+    portal_key VARCHAR(64) COLLATE "C" NOT NULL,
+    target_room VARCHAR(64) COLLATE "C" NOT NULL,
+    target_epoch CHAR(16) COLLATE "C" NOT NULL,
+    host_id VARCHAR(64) COLLATE "C" NOT NULL,
+    host_incarnation VARCHAR(64) COLLATE "C" NOT NULL,
+    session_id VARCHAR(64) COLLATE "C" NOT NULL,
+    access_generation BIGINT NOT NULL CHECK (access_generation >= 0),
+    reservation_expires TIMESTAMPTZ(6) NOT NULL,
+    retained_until TIMESTAMPTZ(6) NOT NULL DEFAULT (statement_timestamp() + INTERVAL '1 day'),
+    committed_at TIMESTAMPTZ(6),
+    PRIMARY KEY (character_id, request_key),
+    CHECK (source_room <> target_room)
+);
+CREATE INDEX room_passages_expiry ON room_passages (retained_until);
+
 CREATE TABLE room_join_claims (
     filter_key VARCHAR(64) COLLATE "C" PRIMARY KEY CHECK (octet_length(filter_key) = char_length(filter_key)),
     token VARCHAR(32) COLLATE "C" NOT NULL CHECK (octet_length(token) = char_length(token)),

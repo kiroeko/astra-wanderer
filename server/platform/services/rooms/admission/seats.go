@@ -171,31 +171,6 @@ func (r Seats) Contains(ctx context.Context, room, character string) (bool, erro
 	return err == nil, err
 }
 
-func (r Seats) Move(ctx context.Context, authority HostAuthority, character, from, to string) error {
-	result, err := r.db.ExecContext(ctx, `UPDATE hosted_seats s SET room_id = dest.id
-		FROM hosted_rooms src
-		JOIN hosted_rooms dest ON dest.id = $1 AND dest.host_id = src.host_id
-		JOIN room_hosts h ON h.id = src.host_id
-		WHERE src.id = s.room_id AND s.character_id = $2 AND src.id = $3 AND h.id = $4 AND h.incarnation = $5
-		AND h.lease_until > clock_timestamp()`, to, character, from, authority.HostID, authority.Incarnation)
-	if err != nil {
-		return err
-	}
-	changed, err := result.RowsAffected()
-	if err != nil || changed == 1 {
-		return err
-	}
-	// A previous UPDATE may have committed while its response was interrupted.
-	held, err := r.Contains(ctx, to, character)
-	if err != nil {
-		return err
-	}
-	if !held {
-		return ErrConflict
-	}
-	return nil
-}
-
 // LockSessionAccess checks a bound game login in the caller's seat
 // transaction. A party grant without a login binding needs no session lock.
 func LockSessionAccess(ctx context.Context, tx *sql.Tx, owner, session string) error {

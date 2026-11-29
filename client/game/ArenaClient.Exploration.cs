@@ -148,6 +148,12 @@ public partial class ArenaClient
             if (_exiting)
                 return;
             var text = BackendLobby.Describe(error);
+            if (error is BackendException { Code: "portal_reentry_required" } && _client?.State is not ClientState.Active)
+            {
+                _traversing = false;
+                Leave(text);
+                return;
+            }
             if (_client?.State is ClientState.Disconnected or ClientState.Failed)
                 _hud.ShowConnection(text, false, _pendingPassage is not null || CanResume());
             else

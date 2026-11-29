@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
+	"net/http"
 	"slices"
 	"time"
 
@@ -12,10 +14,40 @@ import (
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
+var errPassageReentry = &HTTPError{
+	Status: http.StatusConflict, Code: "portal_reentry_required",
+	Message: "portal handoff ended; re-enter exploration from the saved position",
+}
+
 type passageReceipt struct {
-	from, key, request string
-	grant              admission.Grant
-	committed          bool
+	intent    admission.Passage
+	grant     admission.Grant
+	target    *netcode.Room
+	progress  *characterProgress
+	prepared  bool
+	committed bool
+}
+
+// PassageRoute resolves an existing request before routing to its room host.
+// Expired hosts cannot recreate their old exploration rooms or UDP tickets.
+func (r *Rooms) PassageRoute(ctx context.Context, from string, caller Identity, character, portal, request string) (string, error) {
+	if !ValidKey(from, 64) || !ValidKey(character, 64) || !ValidKey(portal, 64) || !ValidKey(request, 96) {
+		return "", ErrInvalid
+	}
+	if r.directory == nil {
+		return from, nil
+	}
+	route, err := r.directory.seats().LocatePassage(ctx, caller.ID, caller.SessionID, character, from, portal, request)
+	if err != nil {
+		return "", seatError(err)
+	}
+	if route.Target == "" {
+		return from, nil
+	}
+	if !route.Available {
+		return "", errPassageReentry
+	}
+	return route.Target, nil
 }
 
 // MemberRoom identifies an authenticated local seat and, when available,
@@ -98,12 +130,27 @@ func (r *Rooms) Transfer(ctx context.Context, from string, caller Identity, char
 	if placed.account == caller.ID && !roomGrantAllowsSession(placed.access.Session, caller.SessionID) {
 		return admission.Grant{}, ErrForbidden
 	}
-	if placed.account == caller.ID && placed.passage != nil && placed.passage.request == request {
+	if placed.account == caller.ID && placed.passage != nil {
 		past := placed.passage
-		if past.from != from || past.key != key || time.Now().After(past.grant.ExpiresAt) {
-			return admission.Grant{}, ErrConflict
+		if past.intent.Request == request {
+			if past.intent.Source != from || past.intent.Portal != key {
+				return admission.Grant{}, ErrConflict
+			}
+			if past.intent.Session != caller.SessionID {
+				return admission.Grant{}, ErrForbidden
+			}
+			return r.resolvePassage(ctx, character, past)
 		}
-		return past.grant, r.finishPassage(ctx, character, past)
+		if !past.committed {
+			return admission.Grant{}, netcode.ErrRoomBusy
+		}
+	}
+	hostRoom, err := r.PassageRoute(ctx, from, caller, character, key, request)
+	if err != nil {
+		return admission.Grant{}, err
+	}
+	if hostRoom != from {
+		return admission.Grant{}, errPassageReentry
 	}
 	member, err := r.memberRoom(from, caller.ID, character)
 	if err != nil {
@@ -123,7 +170,7 @@ func (r *Rooms) Transfer(ctx context.Context, from string, caller Identity, char
 	if err != nil {
 		return admission.Grant{}, err
 	}
-	return r.beginPassage(ctx, placed, destination, character, key, request, target.PrepareAdmission)
+	return r.beginPassage(ctx, placed, destination, caller, character, key, request, member.Actor.ID, target.PrepareAdmission)
 }
 
 func (r *Rooms) linkedRoom(ctx context.Context, source roomdirectory.RoomView, modeKey string) (roomdirectory.RoomView, error) {
@@ -141,8 +188,8 @@ func (r *Rooms) linkedRoom(ctx context.Context, source roomdirectory.RoomView, m
 	return r.createRoom(ctx, source.Owner, roomdirectory.CreateRoom{Name: mode.Name, Mode: mode.Key, Unlisted: true}, "", false, source.ID, "")
 }
 
-func (r *Rooms) beginPassage(ctx context.Context, source placement, destination roomdirectory.RoomView, character, key, request string,
-	prepare func([]byte) ([]byte, error)) (admission.Grant, error) {
+func (r *Rooms) beginPassage(ctx context.Context, source placement, destination roomdirectory.RoomView, caller Identity, character, key, request string,
+	actor netcode.ActorID, prepare func([]byte) ([]byte, error)) (admission.Grant, error) {
 	target, found := r.localRoom(destination.ID)
 	if !found {
 		return admission.Grant{}, ErrNotFound
@@ -184,30 +231,95 @@ func (r *Rooms) beginPassage(ctx context.Context, source placement, destination 
 	}
 	work, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	defer cancel()
-	if err := source.room.Leave(work, character); err != nil {
-		return admission.Grant{}, errors.Join(err, target.Leave(work, character))
-	}
 	r.mu.RLock()
 	destination = r.withOccupancy(destination, target)
 	r.mu.RUnlock()
 	grant := admission.Grant{Room: destination, Character: character,
 		Ticket: base64.RawURLEncoding.EncodeToString(reserved[0].Ticket[:]), ExpiresAt: reserved[0].ExpiresAt,
 		Map: slices.Clone(mode.PublicMap), AuthorityGeneration: r.recoveryGeneration(mode)}
-	passage := &passageReceipt{from: source.room.Name(), key: key, request: request, grant: grant}
-	r.placements[character] = placement{room: target, account: source.account, access: source.access, passage: passage,
-		progress: progress}
-	return grant, r.finishPassage(work, character, passage)
+	intent := admission.Passage{
+		Account: source.account, Session: caller.SessionID, Generation: source.access.Generation,
+		Character: character, Request: request, Portal: key, Source: source.room.Name(), Target: target.Name(),
+		SourceEpoch: fmt.Sprintf("%016x", source.room.Epoch()), SourceActor: uint32(actor),
+		TargetEpoch: fmt.Sprintf("%016x", target.Epoch()), ReservationEnd: grant.ExpiresAt.Truncate(time.Microsecond),
+	}
+	if r.directory != nil {
+		intent.Authority = r.directory.seatAuthority()
+	}
+	passage := &passageReceipt{intent: intent, grant: grant, target: target, progress: progress}
+	source.passage = passage
+	r.placements[character] = source
+	return r.resolvePassage(work, character, passage)
 }
 
+func (r *Rooms) resolvePassage(ctx context.Context, character string, passage *passageReceipt) (admission.Grant, error) {
+	if err := r.finishPassage(ctx, character, passage); err != nil {
+		return admission.Grant{}, err
+	}
+	return passage.grant, nil
+}
+
+// Called with admitMu held. The pending target ticket is private until both
+// the old actor and the durable seat have been moved. A previous uncertain SQL
+// result is resolved by replaying the exact command.
 func (r *Rooms) finishPassage(ctx context.Context, character string, passage *passageReceipt) error {
+	if !passage.targetAvailable(time.Now()) {
+		return errPassageReentry
+	}
 	if passage.committed {
 		return nil
 	}
+	placed := r.placements[character]
+	if !passage.prepared {
+		if r.directory != nil {
+			if err := seatError(r.directory.seats().PreparePassage(ctx, passage.intent)); err != nil {
+				if errors.Is(err, admission.ErrPaused) || errors.Is(err, ErrConflict) ||
+					errors.Is(err, ErrForbidden) || errors.Is(err, ErrUnauthorized) {
+					return errors.Join(err, r.cancelPassage(ctx, character, placed))
+				}
+				return err
+			}
+		}
+		passage.prepared = true
+	}
+	if placed.room != passage.target {
+		if !passage.targetAvailable(time.Now()) {
+			return errors.Join(errPassageReentry, r.cancelPassage(ctx, character, placed))
+		}
+		if !r.LeaseActive() {
+			return roomdirectory.ErrUnavailable
+		}
+		if slices.ContainsFunc(placed.room.Members(), func(member netcode.RoomMember) bool {
+			return member.Principal == character && uint32(member.Actor) != passage.intent.SourceActor
+		}) {
+			return errors.Join(ErrConflict, r.cancelPassage(ctx, character, placed))
+		}
+		if err := placed.room.Leave(ctx, character); err != nil && !errors.Is(err, netcode.ErrRoomClosed) {
+			return err
+		}
+		placed.room = passage.target
+		placed.access.Session = passage.intent.Session
+		placed.progress = passage.progress
+		r.placements[character] = placed
+	}
 	if r.directory != nil {
-		if err := seatError(r.directory.seats().Move(ctx, r.directory.seatAuthority(), character, passage.from, passage.grant.Room.ID)); err != nil {
+		if err := seatError(r.directory.seats().CommitPassage(ctx, passage.intent)); err != nil {
 			return err
 		}
 	}
 	passage.committed = true
+	return nil
+}
+
+func (p *passageReceipt) targetAvailable(now time.Time) bool {
+	return now.Before(p.grant.ExpiresAt) && !p.target.Closed() && !p.target.Terminating()
+}
+
+func (r *Rooms) cancelPassage(ctx context.Context, character string, placed placement) error {
+	if err := placed.passage.target.Leave(ctx, character); err != nil && !errors.Is(err, netcode.ErrRoomClosed) {
+		return err
+	}
+	placed.passage = nil
+	r.placements[character] = placed
 	return nil
 }
