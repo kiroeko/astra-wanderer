@@ -70,6 +70,8 @@ URL 未配置或 Redis 不可用时，宿主每 750 毫秒按需从 PostgreSQL �
 
 公开房间目录按玩法推进 PostgreSQL 修订。Redis 转发对应的提示，筛选某个玩法的大厅只需要刷新自己的目录。未指定玩法的大厅会跟踪所有公开玩法，私人世界的占用更新只影响该房间自身。[公开目录接口](BACKEND.md#账号角色和入房)
 
+集群可将 `redis.public_room_directory` 设为 `true`，用相同的 Redis URL 开启公开目录页缓存。默认关闭。`check-config` 的 `public_room_directory` 显示 `memory`、`postgresql` 或 `redis`。缓存占用独立连接池，按过滤条件和 PostgreSQL 修订共享首屏，每页最多 256 KiB，最长保留两秒并随宿主租约提前到期。Redis 账号需要对 `astra:public-rooms:v1:*` 执行 `GET` 和 `SET`。Redis 读写超时后宿主短暂退避，并继续查 PostgreSQL。[目录压力测试](LOAD_PROFILE.md#房间目录规模验收)
+
 ## Prometheus 抓取令牌
 
 可在本机生效的启动 JSON 中设置 `metrics.scrape_token`，由 Prometheus 作为 `Authorization: Bearer …` 访问该进程的 `GET /metrics`。留空时继续使用具有 `metrics.read` 的运营会话。令牌长度为 32 至 256 个无空格的可打印 ASCII 字符。账号密码所在的本机配置同样可保存此令牌。`check-config` 和运营配置检查只显示是否已设置。[指标语义](BACKEND.md#运行指标)

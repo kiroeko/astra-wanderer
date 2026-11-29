@@ -111,6 +111,7 @@ type Rooms struct {
 	chatWatches roomChatWatches
 
 	analyticsFailures atomic.Uint64
+	directoryMetrics  roomDirectoryMetrics
 
 	mu       sync.RWMutex
 	items    map[string]roomInstance
@@ -537,7 +538,9 @@ func (r *Rooms) reserve(ctx context.Context, roomID string, characters []Charact
 }
 
 func (r *Rooms) reservePersonal(ctx context.Context, roomID string, characters []Character, filter *JoinRoomFilter,
-	personal *personalReservation) ([]admission.Grant, error) {
+	personal *personalReservation) (_ []admission.Grant, err error) {
+	started := time.Now()
+	defer func() { r.directoryMetrics.observePhase(seatIssuePhase, started, err) }()
 	release, err := r.lockRoomControl(ctx, roomID)
 	if err != nil {
 		return nil, err
@@ -675,7 +678,10 @@ func (r *Rooms) reservePersonal(ctx context.Context, roomID string, characters [
 				members[i].RoomAccess = &admission.AccessRef{Generation: &bound.Generation, Session: bound.Session}
 			}
 		}
-		if err := seatError(r.directory.seats().Claim(ctx, r.directory.seatAuthority(), roomID, members)); err != nil {
+		claimStarted := time.Now()
+		err := seatError(r.directory.seats().Claim(ctx, r.directory.seatAuthority(), roomID, members))
+		r.directoryMetrics.observePhase(seatClaimPhase, claimStarted, err)
+		if err != nil {
 			r.releaseAbsent(ctx, item.room, characters)
 			if allHeld && errors.Is(err, admission.ErrPaused) {
 				return r.replayModeReservations(ctx, item.room, mode, characters)
@@ -692,7 +698,9 @@ func (r *Rooms) reservePersonal(ctx context.Context, roomID string, characters [
 		}
 		admissions[index] = admission
 	}
+	ticketStarted := time.Now()
 	reserved, err := item.room.ReserveSeats(ctx, admissions, 0)
+	r.directoryMetrics.observePhase(seatTicketPhase, ticketStarted, err)
 	if err != nil {
 		r.releaseAbsent(ctx, item.room, characters)
 		return nil, err
@@ -716,7 +724,9 @@ func (r *Rooms) replayModeReservations(ctx context.Context, room *netcode.Room, 
 	for i, character := range characters {
 		ids[i] = character.ID
 	}
+	started := time.Now()
 	reserved, err := room.ReplayReservations(ctx, ids)
+	r.directoryMetrics.observePhase(seatTicketPhase, started, err)
 	if errors.Is(err, netcode.ErrRoomLocked) || errors.Is(err, netcode.ErrIdentityInUse) {
 		return nil, admission.ErrPaused
 	}

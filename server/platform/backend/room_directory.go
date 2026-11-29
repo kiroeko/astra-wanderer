@@ -27,18 +27,20 @@ const hostLease = 12 * time.Second
 const roomOccupancyBatchSize = 256
 
 type roomDirectory struct {
-	store            *Store
-	node             roomdirectory.Node
-	incarnation      string
-	key              [32]byte
-	deadline         atomic.Pointer[time.Time]
-	client           *http.Client
-	placement        HostClusterOptions
-	sampler          *hoststats.Sampler
-	snapshot         func() hoststats.Snapshot
-	network          *netcode.Server
-	modeFingerprints map[string]string
-	recoveryModes    map[string]string // mode key -> checkpoint-compatible ruleset
+	store              *Store
+	node               roomdirectory.Node
+	incarnation        string
+	key                [32]byte
+	deadline           atomic.Pointer[time.Time]
+	client             *http.Client
+	placement          HostClusterOptions
+	sampler            *hoststats.Sampler
+	snapshot           func() hoststats.Snapshot
+	network            *netcode.Server
+	modeFingerprints   map[string]string
+	recoveryModes      map[string]string // mode key -> checkpoint-compatible ruleset
+	publicCacheScope   string
+	publicCacheMetrics publicRoomCacheMetrics
 
 	occupancySweepMu sync.Mutex
 	occupancyAfter   string // Last room in the attempted batch, protected by occupancySweepMu.
@@ -48,7 +50,8 @@ type HostClusterOptions struct {
 	Placement  HostPlacementConfig
 	SelectHost HostPlacementPolicy
 	// ModeFingerprints optionally verifies the effective contract for every top-level mode.
-	ModeFingerprints map[string]string
+	ModeFingerprints     map[string]string
+	PublicDirectoryCache roomdirectory.PublicPageCache
 }
 
 // ValidClusterKey checks whether a shared host credential can be used for routing.
@@ -73,6 +76,15 @@ func (r *Rooms) EnableCluster(ctx context.Context, store *Store, key string, opt
 		client: &http.Client{Transport: transport, Timeout: 4 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		}},
+	}
+	if options.PublicDirectoryCache != nil {
+		var database string
+		var startedAt time.Time
+		if err := store.db.QueryRowContext(ctx, `SELECT oid::text, pg_postmaster_start_time()
+			FROM pg_catalog.pg_database WHERE datname = current_database()`).Scan(&database, &startedAt); err != nil {
+			return err
+		}
+		d.publicCacheScope = database + ":" + startedAt.UTC().Format(time.RFC3339Nano)
 	}
 	started := time.Now()
 	load := d.placementLoad()

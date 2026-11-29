@@ -20,7 +20,8 @@
   },
   "redis": {
     "url": "",
-    "channel": "astra:live:v1"
+    "channel": "astra:live:v1",
+    "public_room_directory": false
   },
   "host": {
     "http": "127.0.0.1:7080",

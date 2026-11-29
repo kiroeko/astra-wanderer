@@ -39,10 +39,14 @@ type roomLobbyRevision struct {
 }
 
 func (l *roomLobby) topic() string {
-	if l.query.Mode == "" {
+	return roomLobbyTopic(l.query.Mode)
+}
+
+func roomLobbyTopic(mode string) string {
+	if mode == "" {
 		return publicRoomTopic
 	}
-	return roomdirectory.ModeTopic(l.query.Mode)
+	return roomdirectory.ModeTopic(mode)
 }
 
 func (l *roomLobby) revision(versions map[string]uint64) roomLobbyRevision {
@@ -75,31 +79,51 @@ func lobbyQueryKey(query roomdirectory.SearchQuery) string {
 	return values.Encode()
 }
 
-func (a *API) refreshRoomLobby(ctx context.Context, l *roomLobby, revision roomLobbyRevision, force bool) (*roomLobbyFrame, bool, error) {
+func (a *API) refreshRoomLobby(ctx context.Context, l *roomLobby, revision roomLobbyRevision, force bool) (_ *roomLobbyFrame, _ bool, err error) {
+	started := time.Now()
+	outcome := directorySkipped
+	defer func() {
+		if err != nil {
+			outcome = classifyRoomDirectoryOutcome(err)
+		}
+		a.rooms.directoryMetrics.observePhaseOutcome(lobbyRefreshPhase, started, outcome)
+	}()
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	previous := l.frame.Load()
+	// A stream may have sampled a revision before another reader entered the
+	// group. Keep a late refresh from republishing an older cache page.
+	revision.scope = max(revision.scope, l.catalogRevision.scope)
+	revision.hosts = max(revision.hosts, l.catalogRevision.hosts)
 	if !force && previous != nil && revision == l.catalogRevision && time.Since(l.checkedAt) < roomLobbyRecheck {
 		return previous, false, nil
 	}
 	// The subscribed catalog is public. An empty viewer never qualifies
 	// for the owner exception used by the ordinary room list.
-	if a.rooms.directory != nil {
+	readStarted := time.Now()
+	visible, postgres, err := a.rooms.readPublicRoomDirectory(ctx, l.query, &revision)
+	if postgres {
 		a.live.lobbyQueries.Add(1)
 	}
-	visible, err := a.rooms.search(ctx, "", l.query)
+	a.rooms.directoryMetrics.observePhase(lobbyReadPhase, readStarted, err)
 	if err != nil {
 		return nil, false, err
 	}
+	projectionStarted := time.Now()
 	next, err := buildRoomLobbyFrame(visible[:min(len(visible), l.query.Limit)], previous)
 	if err != nil {
+		a.rooms.directoryMetrics.observePhase(lobbyProjectionPhase, projectionStarted, err)
 		return nil, false, err
 	}
 	l.catalogRevision, l.checkedAt = revision, time.Now()
 	if next == previous {
+		outcome = directoryUnchanged
+		a.rooms.directoryMetrics.observePhaseOutcome(lobbyProjectionPhase, projectionStarted, outcome)
 		return previous, false, nil
 	}
 	l.frame.Store(next)
+	outcome = directoryChanged
+	a.rooms.directoryMetrics.observePhaseOutcome(lobbyProjectionPhase, projectionStarted, outcome)
 	return next, true, nil
 }
 

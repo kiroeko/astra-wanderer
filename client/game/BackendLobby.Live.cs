@@ -136,7 +136,7 @@ public partial class BackendLobby
     {
         _roomsPollDue = 5;
         var backend = _backend!;
-        var rooms = await backend.RoomsAsync(stop);
+        var rooms = await backend.SearchPublicRoomsAsync(stop: stop);
         if (ReferenceEquals(backend, _backend) && RoomLobbyVisible && !_busy && !stop.IsCancellationRequested &&
             !_roomLobbyReady && !_rooms.GetPopup().Visible)
         {

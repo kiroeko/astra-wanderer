@@ -204,7 +204,7 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 	if err != nil {
 		return err
 	}
-	redis, err := settings.Redis.client()
+	redis, err := settings.Redis.client(host.Cluster)
 	if err != nil {
 		return err
 	}
@@ -299,8 +299,17 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 		return err
 	}
 	if host.Cluster {
+		var publicDirectoryCache roomdirectory.PublicPageCache
+		if settings.Redis.PublicRoomDirectory {
+			cache, err := roomdirectory.NewRedisPublicRoomCache(settings.Redis.URL)
+			if err != nil {
+				return fmt.Errorf("public room directory: %w", err)
+			}
+			resources = append(resources, cache.Close)
+			publicDirectoryCache = cache
+		}
 		if err := rooms.EnableCluster(startup, store, services.clusterKey, backend.HostClusterOptions{
-			Placement: host.Placement, ModeFingerprints: settings.roomFingerprints,
+			Placement: host.Placement, ModeFingerprints: settings.roomFingerprints, PublicDirectoryCache: publicDirectoryCache,
 		}); err != nil {
 			return fmt.Errorf("register room host: %w", err)
 		}

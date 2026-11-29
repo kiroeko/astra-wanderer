@@ -9,6 +9,39 @@ import (
 	"testing"
 )
 
+func TestPublicRoomDirectoryRequiresClusterAndReportsProvider(t *testing.T) {
+	var output bytes.Buffer
+	clusterKey := strings.Repeat("k", 40)
+	for _, check := range []struct{ name, host, redis, provider string }{
+		{"standalone", `{}`, `{}`, "memory"},
+		{"cluster", `{"cluster":true,"cluster_key":"` + clusterKey + `"}`, `{}`, "postgresql"},
+		{"redis", `{"cluster":true,"cluster_key":"` + clusterKey + `"}`, `{"url":"redis://127.0.0.1:6379/0","public_room_directory":true}`, "redis"},
+		{"missing Redis URL", `{"cluster":true,"cluster_key":"` + clusterKey + `"}`, `{"public_room_directory":true}`, ""},
+		{"Redis in standalone", `{}`, `{"url":"redis://127.0.0.1:6379/0","public_room_directory":true}`, ""},
+	} {
+		t.Run(check.name, func(t *testing.T) {
+			config := `{"format_version":1,"database":{"name":"preview","user":"game"},"host":` + check.host + `,"redis":` + check.redis + `}`
+			output.Reset()
+			err := checkConfig([]string{"-config", writeServeConfig(t, config)}, &output)
+			if check.provider == "" {
+				if err == nil || !strings.Contains(err.Error(), "redis.public_room_directory requires") {
+					t.Fatalf("invalid cache settings: %v", err)
+				}
+				return
+			}
+			var report struct {
+				Provider string `json:"public_room_directory"`
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal(output.Bytes(), &report); err != nil || report.Provider != check.provider {
+				t.Fatalf("public directory provider %q, want %q: %v", report.Provider, check.provider, err)
+			}
+		})
+	}
+}
+
 func TestCheckConfigReportsEffectiveSettingsWithoutCredentials(t *testing.T) {
 	path := writeServeConfig(t, `{"format_version":1,
 		"database":{"host":"db.example.invalid","name":"preview","user":"game","password":"sensitive-fixture",
@@ -117,7 +150,7 @@ func TestRedisConfigSources(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			settings := redisSettings{Channel: channel, URL: test.url}
-			client, err := settings.client()
+			client, err := settings.client(false)
 			if client != nil {
 				defer client.Close()
 			}

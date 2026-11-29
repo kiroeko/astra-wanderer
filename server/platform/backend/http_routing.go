@@ -20,6 +20,11 @@ import (
 
 const clusterHeader = "X-Astra-Host-Key"
 const roomJoinCandidatePath = "/internal/v1/rooms/join-candidate"
+const incompatibleRoomCandidateCode = "candidate_mode_mismatch"
+
+var errIncompatibleRoomCandidate = &HTTPError{
+	Status: http.StatusConflict, Code: incompatibleRoomCandidateCode, Message: "candidate host uses a different mode fingerprint",
+}
 
 func (d *roomDirectory) authenticated(r *http.Request) bool {
 	signed, err := hex.DecodeString(r.Header.Get(clusterHeader))
@@ -195,7 +200,7 @@ func (a *API) registerHostRoutes() {
 			return ErrNotFound // The entry may use a different mode catalog.
 		}
 		if d.modeFingerprints[input.Filter.Mode] != input.ModeFingerprint {
-			return netcode.ErrRoomLocked
+			return errIncompatibleRoomCandidate
 		}
 		if !ValidKey(input.Member.Account, 64) || !ValidKey(input.Member.Character, 64) {
 			return ErrInvalid
@@ -273,7 +278,9 @@ func (r *Rooms) allocateRoom(ctx context.Context, owner string, request roomdire
 	if err := r.checkModeAdmission(ctx, request.Mode); err != nil {
 		return roomdirectory.RoomView{}, err
 	}
+	placementStarted := time.Now()
 	hosts, err := d.allocationHosts(ctx, HostPlacementRequest{Mode: request.Mode, PreferredRegion: preferredRegion})
+	r.directoryMetrics.observePhase(hostPlacementQueryPhase, placementStarted, err)
 	if err != nil {
 		return roomdirectory.RoomView{}, err
 	}
@@ -414,6 +421,9 @@ func hostCall[T any](ctx context.Context, directory *roomDirectory, node roomdir
 		var failure struct{ Code string }
 		if err := decoder.Decode(&failure); err != nil {
 			return output, roomdirectory.ErrUnavailable
+		}
+		if path == roomJoinCandidatePath && res.StatusCode == http.StatusConflict && failure.Code == incompatibleRoomCandidateCode {
+			return output, errIncompatibleRoomCandidate
 		}
 		return output, roomRoutingError(failure.Code)
 	}

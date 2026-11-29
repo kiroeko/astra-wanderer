@@ -59,7 +59,9 @@ func (r *Rooms) joinMode(character Character, filter JoinRoomFilter) (Mode, erro
 }
 
 // JoinExisting reserves a seat in a matching public room without allocating a room.
-func (r *Rooms) JoinExisting(ctx context.Context, character Character, filter JoinRoomFilter) (admission.Grant, error) {
+func (r *Rooms) JoinExisting(ctx context.Context, character Character, filter JoinRoomFilter) (_ admission.Grant, err error) {
+	started := time.Now()
+	defer func() { r.directoryMetrics.observeJoin(false, started, err) }()
 	mode, err := r.joinMode(character, filter)
 	if err != nil {
 		return admission.Grant{}, err
@@ -76,7 +78,9 @@ func (r *Rooms) JoinExisting(ctx context.Context, character Character, filter Jo
 
 // JoinOrCreate reserves one seat for a verified character. When no matching
 // public room accepts the character, it creates one using the same labels.
-func (r *Rooms) JoinOrCreate(ctx context.Context, character Character, filter JoinRoomFilter, name string) (admission.Grant, error) {
+func (r *Rooms) JoinOrCreate(ctx context.Context, character Character, filter JoinRoomFilter, name string) (_ admission.Grant, err error) {
+	started := time.Now()
+	defer func() { r.directoryMetrics.observeJoin(true, started, err) }()
 	mode, err := r.joinMode(character, filter)
 	if err != nil {
 		return admission.Grant{}, err
@@ -133,7 +137,9 @@ func (r *Rooms) reserveMatchingRoom(ctx context.Context, character Character, fi
 	if err := ctx.Err(); err != nil {
 		return admission.Grant{}, false, err
 	}
+	started := time.Now()
 	held, err := r.joinHeldRoom(ctx, character.ID)
+	r.directoryMetrics.observePhase(heldSeatLookupPhase, started, err)
 	if err == nil {
 		if !filter.matches(held) {
 			return admission.Grant{}, false, ErrConflict
@@ -152,11 +158,19 @@ func (r *Rooms) reserveMatchingRoom(ctx context.Context, character Character, fi
 }
 
 func (r *Rooms) reserveJoinCandidate(ctx context.Context, character Character, filter JoinRoomFilter) (admission.Grant, error) {
+	probes := 0
+	defer func() { r.directoryMetrics.observeProbes(probes) }()
 	if r.directory == nil {
-		return r.reserveLocalJoinCandidate(ctx, character, filter)
+		probes++
+		started := time.Now()
+		grant, err := r.reserveLocalJoinCandidate(ctx, character, filter)
+		r.directoryMetrics.observePhase(localCandidatePhase, started, err)
+		return grant, err
 	}
-	hosts, err := r.directory.projection().JoinCandidateHosts(ctx, r.directory.node.ID, filter.Mode, filter.Labels,
-		filter.Region, r.modes[filter.Mode].PreferFilledRooms)
+	queryStarted := time.Now()
+	hosts, err := r.directory.projection().JoinCandidateHosts(ctx, r.directory.node.ID, filter.Mode,
+		r.directory.modeFingerprints[filter.Mode], filter.Labels, filter.Region, r.modes[filter.Mode].PreferFilledRooms)
+	r.directoryMetrics.observePhase(candidateQueryPhase, queryStarted, err)
 	if err != nil {
 		return admission.Grant{}, err
 	}
@@ -164,15 +178,19 @@ func (r *Rooms) reserveJoinCandidate(ctx context.Context, character Character, f
 		if err := ctx.Err(); err != nil {
 			return admission.Grant{}, err
 		}
+		probes++
+		probeStarted := time.Now()
 		var grant admission.Grant
 		if host.ID == r.node.ID {
 			grant, err = r.reserveLocalJoinCandidate(ctx, character, filter)
+			r.directoryMetrics.observePhase(localCandidatePhase, probeStarted, err)
 		} else {
 			grant, err = r.directory.reserveJoinOnHost(ctx, host, character, filter)
+			r.directoryMetrics.observePhase(remoteCandidatePhase, probeStarted, err)
 		}
-		if !errors.Is(err, ErrNotFound) {
+		if !errors.Is(err, ErrNotFound) && !errors.Is(err, errIncompatibleRoomCandidate) {
 			// A remote call may have issued a ticket before its response
-			// was lost. Only a definitive empty result advances the search.
+			// was lost. Advance only after a definitive no-seat response.
 			return grant, err
 		}
 	}

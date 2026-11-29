@@ -109,6 +109,10 @@ func (a *API) writeLocalGameMetrics(w io.Writer, data Dashboard) {
 	}
 	writeRegionMetrics(w, data.Rooms)
 	a.live.writeMetrics(w)
+	if d := a.rooms.directory; d != nil && d.placement.PublicDirectoryCache != nil {
+		d.publicCacheMetrics.write(w)
+	}
+	a.rooms.directoryMetrics.write(w)
 	writeHostResourcesMetrics(w, a.hostResources.Snapshot(), a.rooms.peerCount())
 	if journal := data.EffectJournal; journal != nil {
 		fmt.Fprintf(w, "astra_effect_journal_pending %d\nastra_effect_journal_capacity %d\n", journal.Pending, journal.MaxPending)

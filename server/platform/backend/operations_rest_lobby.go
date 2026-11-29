@@ -8,12 +8,13 @@ import (
 )
 
 type RoomListHookInput struct {
-	Mode     string            `json:"mode"`
-	Sort     string            `json:"sort"`
-	Labels   map[string]string `json:"labels"`
-	Limit    int               `json:"limit"`
-	Offset   int               `json:"offset"`
-	MinSeats int               `json:"min_seats"`
+	Mode       string            `json:"mode"`
+	Sort       string            `json:"sort"`
+	Labels     map[string]string `json:"labels"`
+	Limit      int               `json:"limit"`
+	Offset     int               `json:"offset"`
+	MinSeats   int               `json:"min_seats"`
+	PublicOnly bool              `json:"public_only"`
 }
 
 type RoomPageHookInput struct {
@@ -41,6 +42,7 @@ func (input RoomListHookInput) query() (roomdirectory.SearchQuery, error) {
 	values := url.Values{
 		"mode": {input.Mode}, "sort": {input.Sort}, "limit": {strconv.Itoa(input.Limit)},
 		"offset": {strconv.Itoa(input.Offset)}, "min_seats": {strconv.Itoa(input.MinSeats)},
+		"public_only": {strconv.FormatBool(input.PublicOnly)},
 	}
 	for key, value := range input.Labels {
 		values.Set("label."+key, value)

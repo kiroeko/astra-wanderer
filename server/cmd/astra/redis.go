@@ -9,11 +9,15 @@ import (
 )
 
 type redisSettings struct {
-	URL     string `json:"url"`
-	Channel string `json:"channel"`
+	URL                 string `json:"url"`
+	Channel             string `json:"channel"`
+	PublicRoomDirectory bool   `json:"public_room_directory"`
 }
 
-func (r redisSettings) client() (*livebus.Redis, error) {
+func (r redisSettings) client(cluster bool) (*livebus.Redis, error) {
+	if r.PublicRoomDirectory && (!cluster || r.URL == "") {
+		return nil, fmt.Errorf("redis.public_room_directory requires host.cluster and redis.url")
+	}
 	if r.URL == "" {
 		return nil, nil
 	}

@@ -5,10 +5,9 @@ import (
 	"context"
 	"errors"
 	"net"
-	"net/url"
-	"strconv"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/platform/core/redisclient"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -29,31 +28,11 @@ func New(address, channel string) (*Redis, error) {
 	if !validName(channel, false) {
 		return nil, errors.New("livebus: invalid Redis channel")
 	}
-	invalidURL := errors.New("livebus: invalid Redis URL")
-	u, err := url.Parse(address)
-	if err != nil || (u.Scheme != "redis" && u.Scheme != "rediss") || u.Hostname() == "" ||
-		u.Fragment != "" || u.RawQuery != "" {
-		return nil, invalidURL
-	}
-	if p := u.Port(); p != "" {
-		port, err := strconv.ParseUint(p, 10, 16)
-		if err != nil || port == 0 {
-			return nil, invalidURL
-		}
-	}
-	options, err := redis.ParseURL(address)
+	client, err := redisclient.Open(address, commandTimeout)
 	if err != nil {
-		// Both parsers may include the original URL or part of its credentials.
-		return nil, invalidURL
+		return nil, err
 	}
-	options.DialTimeout = commandTimeout
-	options.DialerRetries = 1
-	options.ReadTimeout = commandTimeout
-	options.WriteTimeout = commandTimeout
-	options.PoolTimeout = commandTimeout
-	options.MaxRetries = -1
-	options.ContextTimeoutEnabled = true
-	return &Redis{client: redis.NewClient(options), channel: channel}, nil
+	return &Redis{client: client, channel: channel}, nil
 }
 
 func validName(value string, allowSlash bool) bool {

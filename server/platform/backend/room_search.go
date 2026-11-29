@@ -75,6 +75,12 @@ func readRoomQuery(values url.Values) (roomdirectory.SearchQuery, error) {
 			*bound.value = value
 		}
 	}
+	if raw, exists := values["public_only"]; exists {
+		if len(raw) != 1 || raw[0] != "true" && raw[0] != "false" {
+			return roomdirectory.SearchQuery{}, ErrInvalid
+		}
+		query.PublicOnly = raw[0] == "true"
+	}
 	return query, nil
 }
 
@@ -83,7 +89,10 @@ func occupiedSeats(room roomdirectory.RoomView) int {
 }
 
 func (r *Rooms) search(ctx context.Context, viewer string, query roomdirectory.SearchQuery) ([]roomdirectory.RoomView, error) {
-	if len(query.Labels) == 0 && query.Sort == "" && query.MinSeats == 0 && query.Offset == 0 && query.Limit == 256 {
+	if query.PublicOnly {
+		viewer = ""
+	}
+	if !query.PublicOnly && len(query.Labels) == 0 && query.Sort == "" && query.MinSeats == 0 && query.Offset == 0 && query.Limit == 256 {
 		return r.browse(ctx, viewer, query.Mode)
 	}
 	if r.directory != nil {

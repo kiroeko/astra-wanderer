@@ -35,12 +35,19 @@ func checkConfig(args []string, output io.Writer) error {
 	if err != nil {
 		return err
 	}
-	redis, err := settings.Redis.client()
+	redis, err := settings.Redis.client(settings.Host.Cluster)
 	if err != nil {
 		return err
 	}
 	if redis != nil {
 		defer redis.Close()
+	}
+	publicDirectory := "memory"
+	if settings.Host.Cluster {
+		publicDirectory = "postgresql"
+	}
+	if settings.Redis.PublicRoomDirectory {
+		publicDirectory = "redis"
 	}
 	type roomRates struct {
 		SimulationHz                  uint32                   `json:"simulation_hz"`
@@ -87,6 +94,7 @@ func checkConfig(args []string, output io.Writer) error {
 		"cpu_profiling_enabled":           settings.Host.CPUProfiling,
 		"metrics_scrape_token_configured": settings.Metrics.ScrapeToken != "",
 		"redis_configured":                redis != nil,
+		"public_room_directory":           publicDirectory,
 		"realtime": map[string]any{"protocol_version": netcode.ProtocolVersion, "release": settings.Host.Release,
 			"mode_fingerprints": settings.roomFingerprints},
 	}

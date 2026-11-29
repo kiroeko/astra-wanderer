@@ -113,6 +113,25 @@ PostgreSQL 核对 612 份已领取的个人掉落、612 条资产流水，以及
 python -B -u server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04 -- github.com/kiroeko/astra-wanderer/server/platform/backend '-run=^TestPostgres(RoomDirectoryScale|RoomOccupancyBatches|JoinOrCreateWithDenseDirectory|RoomLobbyRefreshesOnlyAffectedMode|QuickJoinRanksRegionAndAvailableRooms)$' -v
 ```
 
+### 公开目录混合负载
+
+三个宿主共用真实 PostgreSQL 17，目录有 513 个公开房。20 个 SSE 连接订阅 16 组同玩法筛选，同时执行 12 轮批量占用更新、192 次公开 HTTP 查询和 36 次远端发票。每次发票都从另一个入口重试，核对取回同一张票且数据库只留一个有效席位。两个配置都用 PostgreSQL 轮询通知。Redis 对照组额外启用 `redis.public_room_directory`。[混合负载源码](../../server/platform/backend/room_directory_mixed_postgres_test.go)
+
+一次 Windows 回环与 WSL 复测中，SSE 大厅的 PostgreSQL 目录查询从 260 次降至 60 次，减少 77%。这个计数只覆盖读取房间列表的查询。HTTP 与 SSE 合计有 237 次 Redis 命中和 215 次未命中。各项时延单位为毫秒。
+
+| 操作 | PostgreSQL p95 / p99 | PostgreSQL + Redis 公开缓存 p95 / p99 |
+| --- | ---: | ---: |
+| HTTP 公开列表 | 18.10 / 25.39 | 21.70 / 28.15 |
+| 占用提交至 SSE | 748.20 / 749.26 | 748.55 / 750.00 |
+| 首次远端发票 | 62.46 / 93.94 | 61.76 / 73.13 |
+| 跨入口重试取回原票 | 50.43 / 50.50 | 50.73 / 50.82 |
+
+本轮缓存的收益体现在减少列表查询。SSE 延迟主要受本组的 750 ms 轮询周期影响。独立的 Windows 进程联测切断 Redis TCP 连接，核对公开 HTTP 和 SSE 继续从 PostgreSQL 更新、Redis 恢复后重新命中，以及断连期间启动的宿主可直接读到基线。[真实进程断流验收](../../server/scripts/redis_live_recovery.py)
+
+```powershell
+python -B -u server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04 --redis -- github.com/kiroeko/astra-wanderer/server/platform/backend '-run=^TestPostgres(RoomDirectoryMixedLoad.*|PublicRoomDirectoryRedisAcrossHosts|QuickJoinSkipsIncompatibleCandidates)$' -v
+```
+
 ## 测试环境
 
 Windows 11 工作站版 26300，Go 1.27.4，基础提交 `4073491`。i9-13900K 有 8 个 P 核、16 个 E 核和 32 个逻辑处理器，安装 64 GiB RAM。项目及临时 MySQL 数据都在 Samsung 990 PRO 2 TB NVMe 上。全机档允许使用全部 32 个逻辑处理器，双 P 核档使用两个不同物理核各一个硬件线程（逻辑 CPU 4、6，掩码 `0x50`）。移动另测两个 E 核（16、20，掩码 `0x110000`）。Go 的 `GOMAXPROCS` 全机为 32，双核为 2，各档均可用本机内存。表中的等效核数是进程 CPU 秒除以采样墙钟秒。

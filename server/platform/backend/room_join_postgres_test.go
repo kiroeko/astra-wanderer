@@ -540,6 +540,77 @@ func TestPostgresQuickJoinRanksRegionAndAvailableRooms(t *testing.T) {
 	request("/v1/rooms/join", newOwner, newCharacter, preferWest, http.StatusBadRequest)
 }
 
+func TestPostgresQuickJoinSkipsIncompatibleCandidates(t *testing.T) {
+	store := testPostgresStore(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	entryRooms, preferred, entry, _ := roomTestHostsWithWorker(t, ctx, store)
+	go func() { _ = entryRooms.network.Run(ctx) }()
+	filter := JoinRoomFilter{Mode: "listing", Region: "east", Labels: map[string]string{"phase": rand.Text()}}
+	current, previous := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	entryRooms.directory.modeFingerprints[filter.Mode] = current
+	preferred.directory.modeFingerprints[filter.Mode] = previous
+	if _, err := store.db.ExecContext(ctx, `UPDATE room_hosts SET
+		region = CASE id WHEN $1 THEN 'west' ELSE 'east' END,
+		mode_fingerprints = jsonb_build_object($3::text, CASE id WHEN $1 THEN $4::text ELSE $5::text END)
+		WHERE id IN ($1, $2)`, entryRooms.node.ID, preferred.node.ID, filter.Mode, current, previous); err != nil {
+		t.Fatal(err)
+	}
+	owner, _ := roomTestPlayer(t, ctx, store)
+	create := func(host *Rooms) roomdirectory.RoomView {
+		t.Helper()
+		room, err := host.create(ctx, owner.ID, roomdirectory.CreateRoom{Name: "Public expedition", Mode: filter.Mode, Labels: filter.Labels}, "", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return room
+	}
+	compatible, incompatible := create(entryRooms), create(preferred)
+	var probes atomic.Int32
+	transport := entryRooms.directory.client.Transport
+	entryRooms.directory.client.Transport = roomJoinRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+		if request.URL.Path == roomJoinCandidatePath {
+			probes.Add(1)
+		}
+		return transport.RoundTrip(request)
+	})
+	tryBoth := func(wantProbes int32) {
+		t.Helper()
+		before := probes.Load()
+		for _, route := range []string{"/v1/rooms/join", "/v1/rooms/join-or-create"} {
+			player, character := roomTestPlayer(t, ctx, store)
+			var grant admission.Grant
+			roomTestRequest(t, ctx, entry, http.MethodPost, route, player.AccessToken,
+				existingJoinRequest(t, character.ID, filter), http.StatusCreated, &grant)
+			if grant.Room.ID != compatible.ID || grant.Ticket == "" {
+				t.Fatalf("%s did not choose the existing compatible room: %+v", route, grant)
+			}
+		}
+		if got := probes.Load() - before; got != wantProbes {
+			t.Fatalf("incompatible host received %d candidate calls, want %d", got, wantProbes)
+		}
+	}
+	tryBoth(0)
+
+	// Simulate a host replacement after selection by leaving its old, matching
+	// fingerprint in the directory and retaining the different runtime contract.
+	if _, err := store.db.ExecContext(ctx, `UPDATE room_hosts SET mode_fingerprints = jsonb_build_object($2::text, $3::text)
+		WHERE id = $1`, preferred.node.ID, filter.Mode, current); err != nil {
+		t.Fatal(err)
+	}
+	tryBoth(2)
+
+	// Explicit reservations continue to reject the mismatch as a locked room.
+	_, member := roomTestPlayer(t, ctx, store)
+	if _, err := entryRooms.reserveHosted(ctx, incompatible, []Character{member}, &filter); !errors.Is(err, netcode.ErrRoomLocked) {
+		t.Fatalf("explicit incompatible reservation returned %v, want room locked", err)
+	}
+	var wrongSeats int
+	if err := store.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM hosted_seats WHERE room_id = $1`, incompatible.ID).Scan(&wrongSeats); err != nil || wrongSeats != 0 {
+		t.Fatalf("incompatible room received %d seats: %v", wrongSeats, err)
+	}
+}
+
 func TestPostgresJoinExistingReplaysLostCandidateGrant(t *testing.T) {
 	store := testPostgresStore(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)

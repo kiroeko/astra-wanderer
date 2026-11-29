@@ -136,7 +136,7 @@ HTTP 使用 `/v1`。客户端注册 `POST /v1/accounts`，用 `POST /v1/sessions
 
 `POST /v1/rooms/join-or-create` 接受 `character_id`、`mode`、可选 `labels`、可选 `region` 和用于新建房间的 `name`，返回普通入房票据。C# SDK 提供 `JoinOrCreateAsync`。先检查角色已有的预留，再按目录寻找匹配公开房。同地区的候选排在前面，其次尝试其他地区。`gameplay.prefer_filled_rooms` 可给指定玩法开启优先填充，宿主先查已占席更多且还有位的房。目录占用用于排序，实际空位、标签和准入由宿主确认。确实找不到可用房时才创建，并将同一个地区偏好交给新房分配器。发票响应超时后重试先检查已提交的席位。[目录规模验收](LOAD_PROFILE.md#房间目录规模验收)
 
-`POST /v1/rooms/join` 接受 `character_id`、`mode`、可选 `labels` 和可选 `region`。它按同一策略寻找已存在且接受新席位的公开顶层房间，包括公开的持久房。无合格房间时返回 `404 not_found`。角色重试可取回尚有效的原票，即使改变了地区偏好。C# SDK 提供 `JoinExistingAsync`。[跨宿主验收](../../server/platform/backend/room_join_postgres_test.go)
+`POST /v1/rooms/join` 接受 `character_id`、`mode`、可选 `labels` 和可选 `region`。它按同一策略寻找已存在且接受新席位的公开顶层房间，包括公开的持久房。候选宿主须公布相同的玩法发布指纹。远端宿主在发票前再次核对指纹，明确拒绝不兼容的查找请求后可以继续试下一个候选。发票结果未知时，重试先查角色的持久席位。无合格房间时返回 `404 not_found`。角色重试可取回尚有效的原票，即使改变了地区偏好。C# SDK 提供 `JoinExistingAsync`。[混版与跨宿主验收](../../server/platform/backend/room_join_postgres_test.go)
 
 `POST /v1/rooms/lookup` 接受形如 `{"ids":["room-a","room-b"]}` 的对象，单次可提交 1 至 256 个 ID。返回房间数组，按每个 ID 第一次出现的顺序去重。可查看公开顶层房和账号自己创建的隐藏顶层房。过期、删除、其他账号的隐藏房及子房均忽略。C# SDK 提供 `LookupRoomsAsync`。[跨宿主验收](../../server/platform/backend/room_lookup_postgres_test.go)
 
@@ -145,6 +145,8 @@ HTTP 使用 `/v1`。客户端注册 `POST /v1/accounts`，用 `POST /v1/sessions
 `GET /v1/rooms/live` 可用房间列表的筛选和分页参数订阅公开房。新连接先收 `rooms_snapshot`，再按顺序收含新增或变更房间、移除 ID 的 `rooms_patch`。排序变化时补发 `order`。服务端可用新的快照替换落后订阅的视图，改筛选或重连也会收到新快照。平台按筛选条件合并查询。一个玩法的目录变化只唤醒该玩法与订阅全部玩法的目录，私人世界的占用变化不唤醒公开目录。宿主变化和定期核对处理租约失效及遗漏的通知。可用 `astra_room_lobby_queries_total` 观测大厅读取 PostgreSQL 的次数。[目录验收](LOAD_PROFILE.md#房间目录规模验收)
 
 C# SDK 的 `WatchPublicRoomsAsync` 会把补丁合并为当前列表。Godot 公共大厅使用这条推送，断开后重连以获取新的基线。个人世界通过各自的授权列表进入。客户端同时订阅账号通知时，可给 `GET /v1/live` 加 `rooms=false`，使该连接只接收选定的账号事件。
+
+`GET /v1/rooms?public_only=true` 与 C# SDK 的 `SearchPublicRoomsAsync` 使用大厅的公开可见范围，即使调用者恰好是某个隐藏房的房主。集群可给公开列表首屏和 `GET /v1/rooms/live` 启用 Redis 页缓存。PostgreSQL 的目录修订决定查询读取哪个页面。缓存还按宿主租约提前到期，缺失、校验失败或 Redis 断开时从 PostgreSQL 查并按需重建。带偏移的搜索、当前游标接口、房主可见列表、候选宿主、票据和席位各走现有的权威查询。[Redis 设置](CONFIGURATION.md#redis-跨宿主通知)
 
 ### 邮箱找回
 
@@ -249,6 +251,15 @@ C# SDK 的 `WatchPublicRoomsAsync` 会把补丁合并为当前列表。Godot 公
 ### 运行指标
 
 Prometheus 可使用启动配置中的专用令牌抓取本进程，运营会话可以按权限查询指定宿主。HTTP 按请求方法、注册路由模板和状态记录请求数，以固定分桶统计时延。另有请求与响应正文的字节数、正在处理的请求、HTTP 连接状态及 PostgreSQL 池占用、等待和关闭计数。正文统计按处理器读写计数，长连接在结束时写入时延。
+
+快速加入和目录指标可以区分下列阶段。标签来自固定枚举。
+
+| 指标 | 统计内容 |
+| --- | --- |
+| `astra_room_directory_phase_duration_seconds` | 候选查询、宿主探测、建房选址、PostgreSQL 席位提交、宿主发票、大厅读取和投影生成。大厅刷新结果区分有变化、无变化和跳过。 |
+| `astra_room_directory_join_duration_seconds` | 两个快速加入入口在认证后处理找房和发票的总用时。 |
+| `astra_room_directory_candidate_probes` | 每次候选搜索实际尝试的宿主数直方图。 |
+| `astra_public_room_directory_cache_reads_total`、`astra_public_room_directory_cache_writes_total` | 公开页的 Redis 命中、未命中、不可用、写入成功和写入失败。 |
 
 数据库不可达时，专用令牌仍可读取 HTTP、UDP、进程和 PostgreSQL 池的本机数据。`astra_metrics_database_up` 变为 `0`，依赖数据库的聚合暂时从响应中省略。数据库恢复后，聚合随下一次抓取恢复。该行为通过真实宿主的 PostgreSQL TCP 断开测试验收。[启动配置](CONFIGURATION.md#prometheus-抓取令牌) · [故障联测](../../server/scripts/postgres_live_recovery.py)
 

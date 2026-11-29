@@ -209,7 +209,7 @@ public partial class BackendLobby : Control
         selectedRoom ??= SelectedRoom()?.Id;
         var templates = await _backend!.TemplatesAsync(stop);
         var characters = await _backend.CharactersAsync(stop);
-        var rooms = await _backend.RoomsAsync(stop);
+        var rooms = await _backend.SearchPublicRoomsAsync(stop: stop);
         var mode = SelectedMode;
         var modes = await _backend.ModesAsync(stop);
         stop.ThrowIfCancellationRequested();

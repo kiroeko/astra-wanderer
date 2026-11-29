@@ -24,6 +24,10 @@ public sealed partial class BackendClient
     public Task<BackendRoom[]> SearchRoomsAsync(BackendRoomQuery query, CancellationToken stop = default) =>
         AuthorizedAsync<BackendRoom[]>(HttpMethod.Get, RoomSearchPath("v1/rooms", query), null, stop);
 
+    public Task<BackendRoom[]> SearchPublicRoomsAsync(BackendRoomQuery? query = null, CancellationToken stop = default) =>
+        AuthorizedAsync<BackendRoom[]>(HttpMethod.Get, query is null ? "v1/rooms?public_only=true" :
+            RoomSearchPath("v1/rooms", query) + "&public_only=true", null, stop);
+
     /// <summary>Read a page ordered by room ID or by name and ID. Use the same filters for the next cursor.</summary>
     public Task<BackendRoomPage> SearchRoomPageAsync(BackendRoomQuery query, string? after = null, CancellationToken stop = default)
     {

@@ -32,6 +32,7 @@ type SearchQuery struct {
 	Mode, Sort              string
 	Labels                  map[string]string
 	Limit, Offset, MinSeats int
+	PublicOnly              bool
 }
 
 func SearchStatement(user string, query SearchQuery) (string, []any) {
@@ -39,15 +40,19 @@ func SearchStatement(user string, query SearchQuery) (string, []any) {
 }
 
 func searchStatement(user string, query SearchQuery, after roomSearchAnchor) (string, []any) {
+	return searchColumns(`r.snapshot`, user, query, after)
+}
+
+func searchColumns(columns, user string, query SearchQuery, after roomSearchAnchor) (string, []any) {
 	const filled = `((r.snapshot->>'connected')::integer + (r.snapshot->>'reserved')::integer
 		+ (r.snapshot->>'reconnecting')::integer)`
-	statement := `SELECT r.snapshot` + discoverableRoom + ` AND r.parent_room_id IS NULL`
+	statement := `SELECT ` + columns + discoverableRoom + ` AND r.parent_room_id IS NULL`
 	var args []any
 	bind := func(value any) string {
 		args = append(args, value)
 		return "$" + strconv.Itoa(len(args))
 	}
-	if user == "" {
+	if user == "" || query.PublicOnly {
 		statement += ` AND r.unlisted = FALSE`
 	} else {
 		statement += ` AND (r.unlisted = FALSE OR r.owner_id = ` + bind(user) + `)`
@@ -90,8 +95,8 @@ func roomLabelConditions(labels map[string]string, bind func(any) string) string
 	return ` AND r.labels @> ` + bind(string(encoded)) + `::jsonb`
 }
 
-func (r Repository) JoinCandidateHosts(ctx context.Context, local, mode string, labels map[string]string, region string, preferFilled bool) ([]Node, error) {
-	args := []any{mode, local}
+func (r Repository) JoinCandidateHosts(ctx context.Context, local, mode, fingerprint string, labels map[string]string, region string, preferFilled bool) ([]Node, error) {
+	args := []any{mode, local, fingerprint}
 	bind := func(value any) string {
 		args = append(args, value)
 		return "$" + strconv.Itoa(len(args))
@@ -101,7 +106,8 @@ func (r Repository) JoinCandidateHosts(ctx context.Context, local, mode string, 
 	// A projected empty seat is a ranking hint. The owner checks capacity,
 	// including expired reservations that have yet to be reflected here.
 	statement := `SELECT h.id, h.role, h.api_origin, h.udp_endpoint, h.direct_ip, h.udp_identity FROM room_hosts h
-		WHERE h.lease_until > statement_timestamp() AND h.accepts_rooms AND EXISTS (SELECT 1 ` + eligibleRooms + `) ORDER BY `
+		WHERE h.lease_until > statement_timestamp() AND h.accepts_rooms AND COALESCE(h.mode_fingerprints ->> $1::text, '') = $3
+		AND EXISTS (SELECT 1 ` + eligibleRooms + `) ORDER BY `
 	if region != "" {
 		statement += `(h.region = ` + bind(region) + `) DESC, `
 	}

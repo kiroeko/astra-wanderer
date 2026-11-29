@@ -28,6 +28,10 @@ func roomTestHostsWithWorker(t *testing.T, ctx context.Context, store *Store, ex
 }
 
 func roomTestHostsOnStores(t *testing.T, ctx context.Context, entryStore, workerStore *Store, extraModes ...Mode) (*Rooms, *Rooms, *httptest.Server, *httptest.Server) {
+	return roomTestHostsOnStoresWithOptions(t, ctx, entryStore, workerStore, HostClusterOptions{}, extraModes...)
+}
+
+func roomTestHostsOnStoresWithOptions(t *testing.T, ctx context.Context, entryStore, workerStore *Store, options HostClusterOptions, extraModes ...Mode) (*Rooms, *Rooms, *httptest.Server, *httptest.Server) {
 	t.Helper()
 	key := rand.Text() + rand.Text()
 	modes := append([]Mode{{Key: "listing", Labels: []string{"phase", "zone"}, Options: netcode.RoomOptions{
@@ -51,7 +55,7 @@ func roomTestHostsOnStores(t *testing.T, ctx context.Context, entryStore, worker
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := rooms.EnableCluster(ctx, store, key, HostClusterOptions{}); err != nil {
+		if err := rooms.EnableCluster(ctx, store, key, options); err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = rooms.ReleaseHost(context.Background()) })

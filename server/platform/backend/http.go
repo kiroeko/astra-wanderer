@@ -493,11 +493,16 @@ func (a *API) registerRoomRoutes() {
 		if err != nil {
 			return err
 		}
-		input := RoomListHookInput{query.Mode, query.Sort, query.Labels, query.Limit, query.Offset, query.MinSeats}
+		input := RoomListHookInput{Mode: query.Mode, Sort: query.Sort, Labels: query.Labels, Limit: query.Limit,
+			Offset: query.Offset, MinSeats: query.MinSeats, PublicOnly: query.PublicOnly}
 		rooms, err := runGameREST(a, r, user, "rooms.list", input, func(ctx context.Context, projected RoomListHookInput) ([]roomdirectory.RoomView, error) {
 			query, err := projected.query()
 			if err != nil {
 				return nil, err
+			}
+			if input.PublicOnly || projected.PublicOnly {
+				rooms, _, err := a.rooms.readPublicRoomDirectory(ctx, query, nil)
+				return rooms, err
 			}
 			return a.rooms.search(ctx, user.ID, query)
 		})
