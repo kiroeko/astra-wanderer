@@ -1,6 +1,6 @@
 # 独立装配与空库验收
 
-`cmd/astra` 装配完整的 Astra 服务。`server/examples/cmd/timetrial` 用自己的程序入口装配账号会话、运营权限与审计、通用分数榜。它直接启动 HTTP，收到退出信号后停止接收请求并关闭数据库连接。示例使用永久榜，所选功能无需周期任务。
+`cmd/astra` 装配完整的 Astra 服务。`server/examples/cmd/timetrial` 用自己的程序入口装配账号会话、运营权限与审计、通用分数榜。两个程序共用 `httpapi/sessions.RegisterPassword` 的注册、登录、刷新和退出路由。示例直接启动 HTTP，收到退出信号后停止接收请求并关闭数据库连接。示例使用永久榜，所选功能无需周期任务。[完整版能力及节点角色](ASSEMBLY.md)
 
 ## 选择建表组件
 

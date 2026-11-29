@@ -376,7 +376,7 @@ func (a *API) registerPlatformRoutes() {
 		if err != nil {
 			return err
 		}
-		session, err := runSessionREST(a, r, "sessions.platform_login", OperationCaller{}, PlatformHookInput{config.Key},
+		session, err := runSessionREST(a, r.Context(), "sessions.platform_login", OperationCaller{}, PlatformHookInput{config.Key},
 			func(ctx context.Context, projected PlatformHookInput) (Session, error) {
 				if projected.Provider != config.Key {
 					return Session{}, ErrInvalid

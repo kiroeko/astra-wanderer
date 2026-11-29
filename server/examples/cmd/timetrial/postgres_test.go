@@ -164,6 +164,15 @@ func TestPostgresTimeTrialStartsFromEmptyDatabase(t *testing.T) {
 	}
 	a := register("a@example.test", "Runner A")
 	b := register("b@example.test", "Runner B")
+	refresh := map[string]string{"refresh_token": b.RefreshToken}
+	var renewed identity.Session
+	request("POST", "/v1/sessions/refresh", "", "", refresh, 200, &renewed)
+	if renewed.ID != b.ID || renewed.SessionID != b.SessionID || renewed.AccessToken == b.AccessToken {
+		t.Fatal("refresh must rotate credentials for the same session")
+	}
+	request("POST", "/v1/sessions/refresh", "", "", refresh, 401, nil)
+	request("GET", "/v1/scoreboards", b.AccessToken, "", nil, 401, nil)
+	b = renewed
 	var admin identity.Session
 	request("POST", "/v1/admin/sessions", "", "", loginInput{Email: adminLogin.Email, Password: adminLogin.Password}, 201, &admin)
 	if _, err := db.ExecContext(ctx, `UPDATE accounts SET operator_mfa_required = TRUE WHERE id = $1`, admin.ID); err != nil {

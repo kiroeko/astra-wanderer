@@ -96,7 +96,11 @@ func run(ctx context.Context, args []string, output io.Writer) error {
 		}
 		return json.NewEncoder(output).Encode(result)
 	}
-	return serve(ctx, config.Listen, newRoutes(db, credentials.NewPasswords()), output)
+	routes, err := newRoutes(db, credentials.NewPasswords())
+	if err != nil {
+		return err
+	}
+	return serve(ctx, config.Listen, routes, output)
 }
 
 func readSettings(path string) (settings, error) {

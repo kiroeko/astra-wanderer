@@ -163,9 +163,9 @@ type PlatformPurchaseHookView struct {
 	Item    ItemStack `json:"item"`
 }
 
-func runAccountREST[I any](a *API, r *http.Request, id string, caller OperationCaller, input I,
+func runAccountREST[I any](a *API, ctx context.Context, id string, caller OperationCaller, input I,
 	execute func(context.Context, I) (Account, error)) (account Account, err error) {
-	_, err = runRESTOperation(a, r.Context(), id, &caller, input, func(ctx context.Context, input I) (AccountHookView, error) {
+	_, err = runRESTOperation(a, ctx, id, &caller, input, func(ctx context.Context, input I) (AccountHookView, error) {
 		created, err := execute(ctx, input)
 		if err != nil {
 			return AccountHookView{}, err
@@ -177,9 +177,9 @@ func runAccountREST[I any](a *API, r *http.Request, id string, caller OperationC
 	return
 }
 
-func runSessionREST[I any](a *API, r *http.Request, id string, caller OperationCaller, input I,
+func runSessionREST[I any](a *API, ctx context.Context, id string, caller OperationCaller, input I,
 	execute func(context.Context, I) (Session, error)) (session Session, err error) {
-	_, err = runRESTOperation(a, r.Context(), id, &caller, input, func(ctx context.Context, input I) (SessionHookView, error) {
+	_, err = runRESTOperation(a, ctx, id, &caller, input, func(ctx context.Context, input I) (SessionHookView, error) {
 		issued, err := execute(ctx, input)
 		if err != nil {
 			return SessionHookView{}, err

@@ -17,6 +17,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/core/hoststats"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/outbox"
+	"github.com/kiroeko/astra-wanderer/server/platform/httpapi"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi/httpjson"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/community/guilds"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/community/inbox"
@@ -232,6 +233,9 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 	}
 	rooms.store = store
 	rooms.events = options.Events
+	if err := api.registerPasswordSessions(); err != nil {
+		return nil, err
+	}
 	api.registerAccountRoutes()
 	api.handle("GET /v1/client/release", func(w http.ResponseWriter, r *http.Request) error {
 		return emptyResponse(w, api.requireClientRelease(r))
@@ -404,11 +408,7 @@ func (a *API) authenticate(r *http.Request, scope string) (Identity, error) {
 			return Identity{}, err
 		}
 	}
-	kind, token, found := strings.Cut(r.Header.Get("Authorization"), " ")
-	if !found || !strings.EqualFold(kind, "Bearer") {
-		return Identity{}, ErrUnauthorized
-	}
-	user, err := a.store.Authenticate(r.Context(), token)
+	user, err := httpapi.AuthenticateBearer(r, a.store.Authenticate)
 	if err != nil {
 		return Identity{}, err
 	}
@@ -419,64 +419,6 @@ func (a *API) authenticate(r *http.Request, scope string) (Identity, error) {
 }
 
 func (a *API) registerAccountRoutes() {
-	a.handle("POST /v1/accounts", a.rateAuth(func(w http.ResponseWriter, r *http.Request) error {
-		var input struct {
-			Email       string `json:"email"`
-			DisplayName string `json:"display_name"`
-			Password    string `json:"password"`
-		}
-		if err := ReadJSON(w, r, &input); err != nil {
-			return err
-		}
-		account, err := runAccountREST(a, r, "accounts.create", OperationCaller{}, DisplayNameHookInput{input.DisplayName},
-			func(ctx context.Context, projected DisplayNameHookInput) (Account, error) {
-				return a.store.CreateAccount(ctx, input.Email, projected.DisplayName, input.Password, Player)
-			})
-		if err != nil {
-			return err
-		}
-		writeJSON(w, http.StatusCreated, account)
-		return nil
-	}))
-	a.handle("POST /v1/sessions", a.rateAuth(func(w http.ResponseWriter, r *http.Request) error {
-		if err := a.requireClientRelease(r); err != nil {
-			return err
-		}
-		var input struct {
-			Email    string `json:"email"`
-			Password string `json:"password"`
-		}
-		if err := ReadJSON(w, r, &input); err != nil {
-			return err
-		}
-		session, err := runSessionREST(a, r, "sessions.login", OperationCaller{}, EmptyOperationInput{},
-			func(ctx context.Context, _ EmptyOperationInput) (Session, error) {
-				return a.store.Login(ctx, input.Email, input.Password)
-			})
-		if err != nil {
-			return err
-		}
-		writeJSON(w, http.StatusCreated, session)
-		return nil
-	}))
-	a.handle("POST /v1/sessions/refresh", a.rateAuth(func(w http.ResponseWriter, r *http.Request) error {
-		var input struct {
-			Token string `json:"refresh_token"`
-		}
-		if err := ReadJSON(w, r, &input); err != nil {
-			return err
-		}
-		session, err := a.refreshSessionREST(r, input.Token)
-		if err != nil {
-			return err
-		}
-		writeJSON(w, http.StatusOK, session)
-		return nil
-	}))
-	a.Protect("DELETE /v1/sessions/current", func(w http.ResponseWriter, r *http.Request, user Identity) error {
-		return emptyResponse(w, runGameRESTEmpty(a, r, user, "sessions.logout", EmptyOperationInput{},
-			func(ctx context.Context, _ EmptyOperationInput) error { return a.store.Logout(ctx, user) }))
-	})
 	a.Protect("GET /v1/accounts/me", func(w http.ResponseWriter, r *http.Request, user Identity) error {
 		_, err := runGameREST(a, r, user, "accounts.get", EmptyOperationInput{},
 			func(context.Context, EmptyOperationInput) (AccountHookView, error) {

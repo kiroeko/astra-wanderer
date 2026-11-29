@@ -6,12 +6,13 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"strings"
 	"time"
 
 	app "github.com/kiroeko/astra-wanderer/server/platform/application/scoreboards"
+	"github.com/kiroeko/astra-wanderer/server/platform/httpapi"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi/httpjson"
 	boardshttp "github.com/kiroeko/astra-wanderer/server/platform/httpapi/scoreboards"
+	"github.com/kiroeko/astra-wanderer/server/platform/httpapi/sessions"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoreboards"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/credentials"
@@ -23,56 +24,61 @@ type trialHTTP struct {
 	passwords *credentials.Passwords
 }
 
-func newRoutes(db *sql.DB, passwords *credentials.Passwords) *http.ServeMux {
+func newRoutes(db *sql.DB, passwords *credentials.Passwords) (*http.ServeMux, error) {
 	s := trialHTTP{db: db, passwords: passwords}
 	mux := http.NewServeMux()
-	mux.Handle("POST /v1/accounts", endpoint(s.register))
-	mux.Handle("POST /v1/sessions", endpoint(s.login))
+	public := func(pattern string, handle httpapi.Endpoint) { mux.Handle(pattern, endpoint(handle)) }
+	player := func(pattern string, handle httpapi.AccountEndpoint) {
+		public(pattern, func(w http.ResponseWriter, r *http.Request) error {
+			user, err := s.gameIdentity(r)
+			if err != nil {
+				return err
+			}
+			return handle(w, r, user)
+		})
+	}
+	if err := sessions.RegisterPassword(public, player, sessions.PasswordUseCases{
+		Create: s.register,
+		Login: func(ctx context.Context, email, password string) (identity.Session, error) {
+			return identity.LoginGamePassword(ctx, db, passwords, email, password)
+		},
+		Refresh: func(ctx context.Context, token string) (identity.Session, error) {
+			return identity.Refresh(ctx, db, token)
+		},
+		Logout: func(ctx context.Context, user identity.Identity) error {
+			return identity.Logout(ctx, db, user)
+		},
+	}, nil); err != nil {
+		return nil, err
+	}
 	mux.Handle("POST /v1/admin/sessions", endpoint(s.loginOperator))
-	mux.Handle("POST /v1/sessions/refresh", endpoint(s.refresh))
-	mux.Handle("DELETE /v1/sessions/current", endpoint(s.logout))
 	boardshttp.RegisterScoreboardRoutes(mux, boardshttp.RequirePlayer(s.requirePlayer), app.NewQueries(scoreboards.New(db)))
 	boardshttp.RegisterOperatorScoreboardRoutes(mux, boardshttp.RequireOperator(s.authorizeOperator), app.NewModeration(db))
-	return mux
+	return mux, nil
 }
 
-func (s trialHTTP) register(w http.ResponseWriter, r *http.Request) error {
-	var input passwordAccount
-	if err := httpjson.Read(w, r, &input); err != nil {
-		return err
-	}
-	ctx := r.Context()
+func (s trialHTTP) register(ctx context.Context, input sessions.Registration) (identity.Account, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return identity.Account{}, err
 	}
 	defer tx.Rollback()
 	account, err := identity.CreatePasswordAccount(ctx, tx, s.passwords, input.Email, input.DisplayName, input.Password, identity.Player)
 	if err != nil {
-		return err
+		return identity.Account{}, err
 	}
 	if err := scoreboards.RegisterAccountParticipantTx(ctx, tx, account.ID); err != nil {
-		return err
+		return identity.Account{}, err
 	}
 	if err := tx.Commit(); err != nil {
-		return err
+		return identity.Account{}, err
 	}
-	httpjson.Write(w, http.StatusCreated, account)
-	return nil
+	return account, nil
 }
 
 type loginInput struct {
 	Email    string `json:"email"`
 	Password string `json:"password"`
-}
-
-func (s trialHTTP) login(w http.ResponseWriter, r *http.Request) error {
-	var input loginInput
-	if err := httpjson.Read(w, r, &input); err != nil {
-		return err
-	}
-	session, err := identity.LoginGamePassword(r.Context(), s.db, s.passwords, input.Email, input.Password)
-	return createdSession(w, session, err)
 }
 
 func (s trialHTTP) loginOperator(w http.ResponseWriter, r *http.Request) error {
@@ -85,42 +91,22 @@ func (s trialHTTP) loginOperator(w http.ResponseWriter, r *http.Request) error {
 	return createdSession(w, session, err)
 }
 
-func (s trialHTTP) refresh(w http.ResponseWriter, r *http.Request) error {
-	var input struct {
-		Token string `json:"refresh_token"`
-	}
-	if err := httpjson.Read(w, r, &input); err != nil {
-		return err
-	}
-	session, err := identity.Refresh(r.Context(), s.db, input.Token)
-	return createdSession(w, session, err)
-}
-
-func (s trialHTTP) logout(w http.ResponseWriter, r *http.Request) error {
-	user, err := s.authenticate(r)
-	if err != nil {
-		return err
-	}
-	if err := identity.Logout(r.Context(), s.db, user); err != nil {
-		return err
-	}
-	w.WriteHeader(http.StatusNoContent)
-	return nil
-}
-
 func (s trialHTTP) authenticate(r *http.Request) (identity.Identity, error) {
-	scheme, token, found := strings.Cut(r.Header.Get("Authorization"), " ")
-	if !found || !strings.EqualFold(scheme, "Bearer") {
-		return identity.Identity{}, identity.ErrUnauthorized
+	return httpapi.AuthenticateBearer(r, func(ctx context.Context, token string) (identity.Identity, error) {
+		return identity.Authenticate(ctx, s.db, token)
+	})
+}
+
+func (s trialHTTP) gameIdentity(r *http.Request) (identity.Identity, error) {
+	user, err := s.authenticate(r)
+	if err == nil && user.Scope != "game" {
+		return identity.Identity{}, identity.ErrForbidden
 	}
-	return identity.Authenticate(r.Context(), s.db, token)
+	return user, err
 }
 
 func (s trialHTTP) requirePlayer(r *http.Request) error {
-	user, err := s.authenticate(r)
-	if err == nil && user.Scope != "game" {
-		return identity.ErrForbidden
-	}
+	_, err := s.gameIdentity(r)
 	return err
 }
 

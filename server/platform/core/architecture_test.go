@@ -61,7 +61,7 @@ func checkLocalImports(t *testing.T, directory string, allowed ...string) {
 			}
 			valid := false
 			for _, prefix := range allowed {
-				if strings.HasPrefix(name, prefix) {
+				if name == strings.TrimSuffix(prefix, "/") || strings.HasSuffix(prefix, "/") && strings.HasPrefix(name, prefix) {
 					valid = true
 					break
 				}
