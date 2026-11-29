@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
@@ -50,7 +51,7 @@ func TestPostgresWorldMutationFencesHostAndRollsBackEffects(t *testing.T) {
 	instance, _ := h.Room(view.ID)
 	member := MemberRoom{Room: view, room: instance}
 	change := func(tx *sql.Tx, _ WorldSnapshot) (json.RawMessage, error) {
-		return json.RawMessage(`{"open":true}`), AddItem(ctx, tx, character.ID, ItemStack{Key: "token", Quantity: 1})
+		return json.RawMessage(`{"open":true}`), assets.AddItem(ctx, tx, character.ID, ItemStack{Key: "token", Quantity: 1})
 	}
 	if err := rooms.updateWorld(ctx, member, func(tx *sql.Tx, world WorldSnapshot) (json.RawMessage, error) {
 		if _, err := change(tx, world); err != nil {

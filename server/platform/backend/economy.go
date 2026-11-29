@@ -153,7 +153,7 @@ func (s *Store) deliverRoomResultAssets(ctx context.Context, result RoomReward, 
 		}
 		for _, id := range recipients {
 			if result.Item.Quantity > 0 {
-				if err := AddItem(ctx, tx, id, result.Item); err != nil {
+				if err := assets.AddItem(ctx, tx, id, result.Item); err != nil {
 					return struct{}{}, rewardItemError(err)
 				}
 			}
@@ -417,10 +417,4 @@ func lockCharacters(ctx context.Context, tx *sql.Tx, ids []string) error {
 // Call it before writing a balance or its ledger in the same transaction.
 func LockCharacterAssets(ctx context.Context, tx *sql.Tx, character string) error {
 	return lockCharacters(ctx, tx, []string{character})
-}
-
-func AddItem(ctx context.Context, tx *sql.Tx, id string, item ItemStack) error {
-	_, err := tx.ExecContext(ctx, `INSERT INTO item_stacks (character_id, item_key, quantity) VALUES ($1, $2, $3)
-		ON CONFLICT (character_id, item_key) DO UPDATE SET quantity = item_stacks.quantity + EXCLUDED.quantity`, id, item.Key, item.Quantity)
-	return err
 }

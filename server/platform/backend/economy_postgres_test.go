@@ -6,6 +6,7 @@ import (
 	"database/sql/driver"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"strings"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/platform/services/community/inbox"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/seasons"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 )
 
 func TestPostgresSettlementAndTradeAreAtomic(t *testing.T) {
@@ -246,16 +248,50 @@ func TestPostgresAssetGrantAndNotificationRollback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	input := AssetGrant{Currencies: WalletAmounts{GoldCurrency: 7, "grant-token": 19},
+	input := assets.Grant{Currencies: WalletAmounts{GoldCurrency: 7, "grant-token": 19},
 		Item: ItemStack{Key: "grant-token", Quantity: 2}, Reason: "Authorized fixture"}
 	if _, err := first.grantAssets(ctx, Identity{Account: account}, access, character.ID, "unauthorized", input); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("player granted their own assets: %v", err)
 	}
 	type outcome struct {
-		receipt GrantReceipt
+		receipt assets.GrantReceipt
 		err     error
 	}
 	request := rand.Text()
+	// The inbox is written after the receipt, asset changes, ledger and
+	// audit. Force its insert to fail for just this grant recipient.
+	constraint := "grant_inbox_failure_" + strings.ToLower(rand.Text())
+	query := fmt.Sprintf(`ALTER TABLE notifications ADD CONSTRAINT %s CHECK (kind <> 'asset_grant' OR account_id <> '%s') NOT VALID`,
+		constraint, account.ID)
+	if _, err := first.db.ExecContext(ctx, query); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if _, err := first.db.ExecContext(cleanup, "ALTER TABLE notifications DROP CONSTRAINT IF EXISTS "+constraint); err != nil {
+			t.Errorf("remove grant inbox fixture: %v", err)
+		}
+	})
+	if _, err := first.grantAssets(ctx, operator.Identity, access, character.ID, request, input); SQLState(err) != "23514" {
+		t.Fatalf("expected the inbox insert to fail: %v", err)
+	}
+	if inventory, err := peer.Inventory(ctx, account.ID, character.ID); err != nil ||
+		len(inventory.Currencies) != 0 || len(inventory.Items) != 0 {
+		t.Fatalf("failed notification leaked inventory: %+v, %v", inventory, err)
+	}
+	var leftWrites bool
+	if err := peer.db.QueryRowContext(ctx, `SELECT
+		EXISTS (SELECT 1 FROM operator_grants WHERE character_id = $1)
+		OR EXISTS (SELECT 1 FROM asset_ledger WHERE character_id = $1)
+		OR EXISTS (SELECT 1 FROM audit_log WHERE target = $1 AND action = 'grant_assets')
+		OR EXISTS (SELECT 1 FROM live_topics WHERE topic = $2)`, character.ID, inbox.Topic(account.ID)).
+		Scan(&leftWrites); err != nil || leftWrites {
+		t.Fatalf("failed notification leaked a grant write: %t, %v", leftWrites, err)
+	}
+	if _, err := first.db.ExecContext(ctx, "ALTER TABLE notifications DROP CONSTRAINT "+constraint); err != nil {
+		t.Fatal(err)
+	}
 	results := make(chan outcome, 2)
 	for _, host := range []*Store{first, peer} {
 		go func() {

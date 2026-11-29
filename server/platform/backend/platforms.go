@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/credentials"
 )
 
@@ -228,7 +229,7 @@ func (s *Store) redeemPlatformPurchase(ctx context.Context, config PlatformConfi
 			return PlatformReceipt{}, DuplicateRecord(err)
 		}
 		if out.Item.Quantity > 0 {
-			if err := AddItem(ctx, tx, character, out.Item); err != nil {
+			if err := assets.AddItem(ctx, tx, character, out.Item); err != nil {
 				return PlatformReceipt{}, err
 			}
 		}

@@ -67,3 +67,32 @@ func Compile(uri string, document any) (*jsonschema.Schema, error) {
 	}
 	return compiler.Compile(uri)
 }
+
+// ValidDepth checks the nesting of an already validated JSON value.
+func ValidDepth(encoded []byte, maximum int) bool {
+	depth := 0
+	inString := false
+	for index := 0; index < len(encoded); index++ {
+		if inString {
+			switch encoded[index] {
+			case '\\':
+				index++
+			case '"':
+				inString = false
+			}
+			continue
+		}
+		switch encoded[index] {
+		case '"':
+			inString = true
+		case '{', '[':
+			depth++
+			if depth > maximum {
+				return false
+			}
+		case '}', ']':
+			depth--
+		}
+	}
+	return true
+}

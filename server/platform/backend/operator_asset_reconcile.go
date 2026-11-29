@@ -163,7 +163,7 @@ func (a *API) reconcileOperatorCharacter(w http.ResponseWriter, r *http.Request,
 				details.Differences = differences
 				return assetReconciliationReceipt{owner, character, len(differences)}, nil
 			default:
-				return assetReconciliationReceipt{}, walletError(err)
+				return assetReconciliationReceipt{}, assetError(err)
 			}
 		}, guard)
 	return Respond(w, receipt, err)

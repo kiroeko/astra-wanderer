@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 )
 
 type ManagedCharacter struct {
@@ -36,7 +38,7 @@ func (a *API) registerOperationsEconomyRoutes() {
 		return Respond(w, items, err)
 	})
 	a.operator("POST /v1/admin/characters/{character}/grants", "characters.grant", func(w http.ResponseWriter, r *http.Request, actor Identity) error {
-		var input AssetGrant
+		var input assets.Grant
 		if err := ReadJSON(w, r, &input); err != nil {
 			return err
 		}

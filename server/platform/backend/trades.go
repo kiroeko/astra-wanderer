@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/services/community/inbox"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 )
 
 type TradeOffer struct {
@@ -174,7 +175,7 @@ func exchange(ctx context.Context, tx *sql.Tx, offer TradeOffer) error {
 	if err := mustChange(result, err); err != nil {
 		return err
 	}
-	if err := AddItem(ctx, tx, offer.Buyer, offer.Item); err != nil {
+	if err := assets.AddItem(ctx, tx, offer.Buyer, offer.Item); err != nil {
 		return err
 	}
 	sold := ItemStack{Key: offer.Item.Key, Quantity: -offer.Item.Quantity}

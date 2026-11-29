@@ -225,7 +225,7 @@ func compileOperationSchema(id string, raw []byte) (*jsonschema.Schema, error) {
 }
 
 func validOperationJSON(raw []byte) bool {
-	return utf8.Valid(raw) && json.Valid(raw) && validJSONDepth(raw, 60)
+	return utf8.Valid(raw) && json.Valid(raw) && jsondoc.ValidDepth(raw, 60)
 }
 
 func (operation *registeredOperation) decodeInput(raw []byte) (any, error) {

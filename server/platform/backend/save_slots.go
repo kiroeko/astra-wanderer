@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"time"
 	"unicode/utf8"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/core/jsondoc"
 )
 
 const (
@@ -49,40 +51,10 @@ func compactSaveSlot(value json.RawMessage) (string, error) {
 		return "", ErrInvalid
 	}
 	var compact bytes.Buffer
-	if json.Compact(&compact, value) != nil || compact.Len() > maxSaveSlotBytes || !validJSONDepth(compact.Bytes(), maxSaveSlotDepth) {
+	if json.Compact(&compact, value) != nil || compact.Len() > maxSaveSlotBytes || !jsondoc.ValidDepth(compact.Bytes(), maxSaveSlotDepth) {
 		return "", ErrInvalid
 	}
 	return compact.String(), nil
-}
-
-// The input is already valid JSON. Count containers outside strings so API
-// envelopes also fit within the SDK's JSON decoder limit.
-func validJSONDepth(encoded []byte, maximum int) bool {
-	depth := 0
-	inString := false
-	for index := 0; index < len(encoded); index++ {
-		if inString {
-			switch encoded[index] {
-			case '\\':
-				index++
-			case '"':
-				inString = false
-			}
-			continue
-		}
-		switch encoded[index] {
-		case '"':
-			inString = true
-		case '{', '[':
-			depth++
-			if depth > maximum {
-				return false
-			}
-		case '}', ']':
-			depth--
-		}
-	}
-	return true
 }
 
 // ListSaveSlots returns only metadata for an active account. The left join

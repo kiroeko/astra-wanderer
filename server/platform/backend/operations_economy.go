@@ -2,14 +2,10 @@ package backend
 
 import (
 	"context"
-	"crypto/rand"
 	"database/sql"
 	"encoding/json"
-	"maps"
 	"math"
-	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/services/community/inbox"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
@@ -24,12 +20,6 @@ type AssetChange struct {
 	RequestKey     string        `json:"request_key,omitempty"`
 	Reason         string        `json:"reason,omitempty"`
 	At             time.Time     `json:"at"`
-}
-
-// RecordItemChange writes the ledger for an item-only change. The game owns
-// the item mutation and calls this inside that same transaction.
-func RecordItemChange(ctx context.Context, tx *sql.Tx, character, source, receipt string, item ItemStack) error {
-	return assets.RecordItemChange(ctx, tx, character, source, receipt, item)
 }
 
 const assetChangeProjection = `l.id, l.source, l.receipt_id,
@@ -98,90 +88,40 @@ func assetHistory(ctx context.Context, query economyReader, character string, be
 	return items, rows.Err()
 }
 
-type AssetGrant struct {
-	Currencies WalletAmounts `json:"currencies"`
-	Item       ItemStack     `json:"item"`
-	Reason     string        `json:"reason"`
-}
-
-type GrantReceipt struct {
-	ID          string `json:"id"`
-	CharacterID string `json:"character_id"`
-	OperatorID  string `json:"operator_id"`
-	RequestKey  string `json:"request_key"`
-	AssetGrant
-	At time.Time `json:"at"`
-}
-
-func (grant AssetGrant) valid() bool {
-	if len(grant.Currencies) > maxWalletCurrencies || grant.Item.Quantity < 0 || grant.Item.Quantity > 1_000_000 ||
-		len(grant.Currencies) == 0 && grant.Item.Quantity == 0 || len(grant.Reason) == 0 || len(grant.Reason) > 512 ||
-		!utf8.ValidString(grant.Reason) || strings.ContainsRune(grant.Reason, '\x00') ||
-		grant.Item.Quantity == 0 && grant.Item.Key != "" || grant.Item.Quantity > 0 && !ValidKey(grant.Item.Key, 64) {
-		return false
+func (s *Store) grantAssets(ctx context.Context, actor Identity, access [32]byte, character, request string, input assets.Grant) (assets.GrantReceipt, error) {
+	if !ValidKey(character, 64) || !ValidKey(request, 64) {
+		return assets.GrantReceipt{}, ErrInvalid
 	}
-	for key, amount := range grant.Currencies {
-		if !validCurrencyKey(key) || amount <= 0 || amount > 1_000_000 {
-			return false
-		}
+	input, err := input.Normalize()
+	if err != nil {
+		return assets.GrantReceipt{}, assetError(err)
 	}
-	return true
-}
-
-const grantColumns = "id, character_id, operator_id, request_key, currency_deltas, item_key, quantity, reason, created_at"
-
-func scanGrant(row rowScanner) (GrantReceipt, error) {
-	var result GrantReceipt
-	var currencies []byte
-	err := row.Scan(&result.ID, &result.CharacterID, &result.OperatorID, &result.RequestKey,
-		&currencies, &result.Item.Key, &result.Item.Quantity, &result.Reason, &result.At)
-	if err == nil {
-		err = json.Unmarshal(currencies, &result.Currencies)
-	}
-	return result, err
-}
-
-func (s *Store) grantAssets(ctx context.Context, actor Identity, access [32]byte, character, request string, input AssetGrant) (GrantReceipt, error) {
-	input.Reason = strings.TrimSpace(input.Reason)
-	if !ValidKey(character, 64) || !ValidKey(request, 64) || !input.valid() {
-		return GrantReceipt{}, ErrInvalid
-	}
-	if input.Currencies == nil {
-		input.Currencies = WalletAmounts{}
-	}
-	return InTx(ctx, s, func(tx *sql.Tx) (GrantReceipt, error) {
+	return InTx(ctx, s, func(tx *sql.Tx) (assets.GrantReceipt, error) {
 		if err := requireOperatorPermissions(ctx, tx, actor, "characters.grant"); err != nil {
-			return GrantReceipt{}, err
+			return assets.GrantReceipt{}, err
 		}
 		characters := []string{character}
 		owners, err := characterOwners(ctx, tx, characters)
 		if err != nil {
-			return GrantReceipt{}, err
+			return assets.GrantReceipt{}, err
 		}
 		if err := lockEconomyAccounts(ctx, tx, nil, nil, []string{actor.ID, owners[character]}); err != nil {
-			return GrantReceipt{}, err
+			return assets.GrantReceipt{}, err
 		}
 		if err := requireOperatorPermissions(ctx, tx, actor, "characters.grant"); err != nil {
-			return GrantReceipt{}, err
+			return assets.GrantReceipt{}, err
 		}
 		if err := lockAccessSession(ctx, tx, actor, access); err != nil {
-			return GrantReceipt{}, err
+			return assets.GrantReceipt{}, err
 		}
 		if err := lockCharacters(ctx, tx, characters); err != nil {
-			return GrantReceipt{}, err
+			return assets.GrantReceipt{}, err
 		}
-		previous, err := scanGrant(tx.QueryRowContext(ctx, `SELECT `+grantColumns+` FROM operator_grants
-			WHERE character_id = $1 AND request_key = $2`, character, request))
-		if err == nil {
-			if previous.Item != input.Item || previous.Reason != input.Reason || !maps.Equal(previous.Currencies, input.Currencies) {
-				return GrantReceipt{}, ErrConflict
-			}
-			return previous, nil
+		receipt, created, err := assets.PostGrant(ctx, tx, character, GoldCurrency, actor.ID, request, input)
+		if err != nil || !created {
+			return receipt, assetError(err)
 		}
-		if !IsMissing(err) {
-			return GrantReceipt{}, err
-		}
-		return applyGrant(ctx, tx, actor.ID, owners[character], character, request, input)
+		return receipt, recordGrantEffects(ctx, tx, actor.ID, owners[character], receipt)
 	})
 }
 
@@ -195,38 +135,17 @@ func requireGrantAdmin(ctx context.Context, tx *sql.Tx, account string) error {
 	return err
 }
 
-func applyGrant(ctx context.Context, tx *sql.Tx, admin, recipient, character, request string, input AssetGrant) (GrantReceipt, error) {
-	id := rand.Text()
-	currencies, err := json.Marshal(input.Currencies)
-	if err != nil {
-		return GrantReceipt{}, err
-	}
-	receipt, err := scanGrant(tx.QueryRowContext(ctx, `INSERT INTO operator_grants
-		(id, character_id, operator_id, request_key, currency_deltas, item_key, quantity, reason)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING `+grantColumns,
-		id, character, admin, request, currencies, input.Item.Key, input.Item.Quantity, input.Reason))
-	if err != nil {
-		return GrantReceipt{}, err
-	}
-	if input.Item.Quantity > 0 {
-		if err := AddItem(ctx, tx, character, input.Item); err != nil {
-			return GrantReceipt{}, err
-		}
-	}
-	if _, err := applyWalletAndRecord(ctx, tx, character, "grant", id, input.Currencies, input.Item); err != nil {
-		return GrantReceipt{}, err
-	}
+func recordGrantEffects(ctx context.Context, tx *sql.Tx, admin, recipient string, receipt assets.GrantReceipt) error {
 	details, err := json.Marshal(receipt)
 	if err != nil {
-		return GrantReceipt{}, err
+		return err
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO audit_log (actor_id, action, target, outcome, details, completed_at)
-		VALUES ($1, 'grant_assets', $2, 'success', $3, statement_timestamp())`, admin, character, details)
+		VALUES ($1, 'grant_assets', $2, 'success', $3, statement_timestamp())`, admin, receipt.CharacterID, details)
 	if err != nil {
-		return GrantReceipt{}, err
+		return err
 	}
-	err = inbox.NotifyTx(ctx, tx, recipient, "grant/"+id, "asset_grant", map[string]any{
-		"character_id": character, "receipt_id": id, "currencies": input.Currencies, "item": input.Item, "reason": input.Reason,
+	return inbox.NotifyTx(ctx, tx, recipient, "grant/"+receipt.ID, "asset_grant", map[string]any{
+		"character_id": receipt.CharacterID, "receipt_id": receipt.ID, "currencies": receipt.Currencies, "item": receipt.Item, "reason": receipt.Reason,
 	})
-	return receipt, err
 }

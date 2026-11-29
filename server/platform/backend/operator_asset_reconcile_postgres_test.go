@@ -36,7 +36,7 @@ func TestPostgresOperatorAssetReconciliation(t *testing.T) {
 	}
 	character, clean := create("Reconciliation target"), create("Untouched character")
 	access, _ := tokenHash(admin.AccessToken)
-	grant, err := left.grantAssets(ctx, admin.Identity, access, character, rand.Text(), AssetGrant{
+	grant, err := left.grantAssets(ctx, admin.Identity, access, character, rand.Text(), assets.Grant{
 		Currencies: WalletAmounts{GoldCurrency: 15, "ore": 6}, Item: ItemStack{Key: "ore", Quantity: 4},
 		Reason: "Seed original assets",
 	})

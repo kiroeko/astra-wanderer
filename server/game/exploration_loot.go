@@ -14,6 +14,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 )
 
 const (
@@ -261,10 +262,10 @@ func settlePickup(ctx context.Context, tx *sql.Tx, character backend.Character, 
 		save, character.ID); err != nil {
 		return PickupReceipt{}, err
 	}
-	if err := backend.AddItem(ctx, tx, character.ID, receipt.Item); err != nil {
+	if err := assets.AddItem(ctx, tx, character.ID, receipt.Item); err != nil {
 		return PickupReceipt{}, err
 	}
-	if err := backend.RecordItemChange(ctx, tx, character.ID, "loot", receipt.ID, receipt.Item); err != nil {
+	if err := assets.RecordItemChange(ctx, tx, character.ID, "loot", receipt.ID, receipt.Item); err != nil {
 		return PickupReceipt{}, err
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE exploration_drops SET claimed_at = statement_timestamp() WHERE id = $1`, receipt.ID)

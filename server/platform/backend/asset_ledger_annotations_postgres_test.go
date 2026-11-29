@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 )
 
 func TestPostgresAssetLedgerAnnotationsAcrossHosts(t *testing.T) {
@@ -32,7 +34,7 @@ func TestPostgresAssetLedgerAnnotationsAcrossHosts(t *testing.T) {
 	}
 	character, other := createCharacter("Annotated asset"), createCharacter("Other character")
 	access, _ := tokenHash(admin.AccessToken)
-	grantInput := AssetGrant{Currencies: WalletAmounts{GoldCurrency: 73, "ore": 12},
+	grantInput := assets.Grant{Currencies: WalletAmounts{GoldCurrency: 73, "ore": 12},
 		Item: ItemStack{Key: "token", Quantity: 2}, Reason: "Open ledger annotation fixture"}
 	grantKey := rand.Text()
 	grant, err := left.grantAssets(ctx, admin.Identity, access, character, grantKey, grantInput)
@@ -62,7 +64,7 @@ func TestPostgresAssetLedgerAnnotationsAcrossHosts(t *testing.T) {
 	exec(`INSERT INTO operator_acl_templates (template_key, name, description, permissions, revision)
 		VALUES ($1,'Ledger read only','','["characters.read"]',$1)`, acl)
 	exec(`UPDATE accounts SET operator_acl_key = $1 WHERE id = $2`, acl, reader.ID)
-	post := func(host *httptest.Server, target, bearer, key, payload string, status int) AssetLedgerAnnotation {
+	post := func(host *httptest.Server, target, bearer, key, payload string, status int) assets.LedgerAnnotation {
 		t.Helper()
 		request, err := http.NewRequestWithContext(ctx, http.MethodPost, host.URL+target, strings.NewReader(payload))
 		if err != nil {
@@ -80,7 +82,7 @@ func TestPostgresAssetLedgerAnnotationsAcrossHosts(t *testing.T) {
 			body, _ := io.ReadAll(response.Body)
 			t.Fatalf("POST %s: got %d want %d: %s", target, response.StatusCode, status, body)
 		}
-		var result AssetLedgerAnnotation
+		var result assets.LedgerAnnotation
 		if status == http.StatusCreated {
 			if err := json.NewDecoder(response.Body).Decode(&result); err != nil {
 				t.Fatal(err)
@@ -88,7 +90,7 @@ func TestPostgresAssetLedgerAnnotationsAcrossHosts(t *testing.T) {
 		}
 		return result
 	}
-	var page AssetLedgerAnnotationPage
+	var page assets.LedgerAnnotationPage
 	roomTestRequest(t, ctx, first, http.MethodGet, path, reader.AccessToken, "", http.StatusOK, &page)
 	if page.Annotations == nil || len(page.Annotations) != 0 {
 		t.Fatalf("new ledger should have an empty annotation array: %+v", page)
@@ -102,7 +104,7 @@ func TestPostgresAssetLedgerAnnotationsAcrossHosts(t *testing.T) {
 	post(first, path, operator.AccessToken, rand.Text(), `{"metadata":{"note":"\u0000"},"reason":"unsupported JSON text"}`, http.StatusBadRequest)
 
 	type runtimeResult struct {
-		annotation AssetLedgerAnnotation
+		annotation assets.LedgerAnnotation
 		err        error
 	}
 	runtimeReplies := make(chan runtimeResult, 2)
@@ -155,7 +157,7 @@ func TestPostgresAssetLedgerAnnotationsAcrossHosts(t *testing.T) {
 	}
 	post(second, path, operator.AccessToken, rand.Text(), payload, http.StatusCreated)
 	query := "?limit=1&after=" + url.QueryEscape(page.Next)
-	var older AssetLedgerAnnotationPage
+	var older assets.LedgerAnnotationPage
 	roomTestRequest(t, ctx, second, http.MethodGet, path+query, reader.AccessToken, "", http.StatusOK, &older)
 	if len(older.Annotations) != 1 || older.Annotations[0].ID != firstRuntime.annotation.ID || older.Next != "" {
 		t.Fatalf("append disturbed continuation: %+v", older)

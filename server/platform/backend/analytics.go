@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"time"
 	"unicode/utf8"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/core/jsondoc"
 )
 
 const (
@@ -110,7 +112,7 @@ func (s *Store) trackAnalytics(ctx context.Context, event AnalyticsEvent) (Analy
 		properties = []byte(`{}`)
 	}
 	if len(event.Properties) > analyticsPropertyBytes || len(properties) == 0 || properties[0] != '{' ||
-		!utf8.Valid(properties) || !json.Valid(properties) || !validJSONDepth(properties, 16) {
+		!utf8.Valid(properties) || !json.Valid(properties) || !jsondoc.ValidDepth(properties, 16) {
 		return AnalyticsRecord{}, ErrInvalid
 	}
 	// The conflict clause serializes duplicate retries across hosts. JSONB

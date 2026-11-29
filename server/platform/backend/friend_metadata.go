@@ -6,6 +6,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"unicode/utf8"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/core/jsondoc"
 )
 
 const (
@@ -21,7 +23,7 @@ func (s *Store) SetFriendMetadata(ctx context.Context, account, friend string, m
 	}
 	var value bytes.Buffer
 	if json.Compact(&value, metadata) != nil || value.Bytes()[0] != '{' ||
-		!validJSONDepth(value.Bytes(), maxFriendMetadataDepth) {
+		!jsondoc.ValidDepth(value.Bytes(), maxFriendMetadataDepth) {
 		return ErrInvalid
 	}
 	return s.changeRelationship(ctx, account, friend, func(tx *sql.Tx, pair relationship) error {

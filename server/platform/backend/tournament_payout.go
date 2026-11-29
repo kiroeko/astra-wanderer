@@ -8,6 +8,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/platform/services/community/inbox"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/tournaments"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 )
 
 const tournamentRewardPrefix = "championship."
@@ -82,7 +83,7 @@ func payTournament(ctx context.Context, tx *sql.Tx, tournament, winner string, p
 		return err
 	}
 	if payout.Item.Quantity > 0 {
-		if err := AddItem(ctx, tx, winner, payout.Item); err != nil {
+		if err := assets.AddItem(ctx, tx, winner, payout.Item); err != nil {
 			return rewardItemError(err)
 		}
 	}

@@ -75,7 +75,7 @@ func TestPostgresAccountImportRestoresOwnedStateAndLedger(t *testing.T) {
 	_, err := InTx(ctx, store, func(tx *sql.Tx) (struct{}, error) {
 		for _, character := range []string{match.ID, sourceMatch.ID} {
 			for _, stack := range []ItemStack{{Key: "increase", Quantity: 7}, {Key: "remove", Quantity: 4}} {
-				if err := AddItem(ctx, tx, character, stack); err != nil {
+				if err := assets.AddItem(ctx, tx, character, stack); err != nil {
 					return struct{}{}, err
 				}
 			}

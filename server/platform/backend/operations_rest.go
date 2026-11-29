@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/platform/core/jsondoc"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
@@ -52,7 +53,7 @@ func gameOperationCaller(identity Identity) OperationCaller {
 }
 
 func restHookInput(operation *registeredOperation, raw []byte) (any, error) {
-	if len(raw) > maxJSONBodyBytes || !json.Valid(raw) || !validJSONDepth(raw, 64) {
+	if len(raw) > maxJSONBodyBytes || !json.Valid(raw) || !jsondoc.ValidDepth(raw, 64) {
 		return nil, ErrInvalid
 	}
 	return operation.decode(raw)

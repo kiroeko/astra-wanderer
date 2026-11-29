@@ -11,6 +11,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game/farm"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/liveops/configs"
 )
 
@@ -159,10 +160,10 @@ func (s *Service) applyFarmAction(ctx context.Context, tx *sql.Tx, world backend
 		if err := backend.LockCharacterAssets(ctx, tx, input.Character); err != nil {
 			return FarmReceipt{}, nil, err
 		}
-		if err := backend.AddItem(ctx, tx, input.Character, reward); err != nil {
+		if err := assets.AddItem(ctx, tx, input.Character, reward); err != nil {
 			return FarmReceipt{}, nil, err
 		}
-		if err := backend.RecordItemChange(ctx, tx, input.Character, "farm", receipt.ID, reward); err != nil {
+		if err := assets.RecordItemChange(ctx, tx, input.Character, "farm", receipt.ID, reward); err != nil {
 			return FarmReceipt{}, nil, err
 		}
 	}

@@ -29,14 +29,14 @@ func goldWalletDelta(amount int64) WalletAmounts {
 func applyWalletAndRecord(ctx context.Context, tx *sql.Tx, character, source, receipt string,
 	deltas WalletAmounts, item ItemStack) ([]WalletChange, error) {
 	changes, err := assets.Apply(ctx, tx, character, GoldCurrency, source, receipt, deltas, item)
-	return changes, walletError(err)
+	return changes, assetError(err)
 }
 
-func walletError(err error) error {
+func assetError(err error) error {
 	switch err {
-	case assets.ErrInvalid:
+	case assets.ErrInvalid, assets.ErrInvalidAnnotation:
 		return ErrInvalid
-	case assets.ErrBalanceLimit:
+	case assets.ErrBalanceLimit, assets.ErrReceiptConflict:
 		return ErrConflict
 	default:
 		return err

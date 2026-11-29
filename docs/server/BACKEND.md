@@ -255,7 +255,7 @@ Go 世界在首次可处理的权威 tick 从 `TickInput.Termination` 读取 `ro
 
 截止时间之外不会开始计划中的新 tick。已进入事件提交的工作共享同一截止时间，提交结果按原事务规则处理。传输已停、权威租约失效或宽限为零时可立即结束。世界步和资源清理仍须遵守原调用契约。计划通知在仿真关闭前发生，房间插件原有的关闭前后回调用于最终资源回收。 [双宿主回归](../../server/platform/backend/room_termination_postgres_test.go) · [回放和故障回归](../../server/platform/core/netcode/room_termination_test.go)
 
-运营权限可以从账号详情查看角色存档、各币种余额、背包、最近的战斗奖励收据和分页资产流水。管理员可通过 `POST /v1/admin/characters/{character}/grants` 补发，提交 `currencies`、可选道具和原因。每个币种或道具的发放上限为 1,000,000。请求携带 `Idempotency-Key`，同一角色的同一工单和内容返回原收据，修改内容会产生冲突。补发、按币种记录的流水和成功审计在同一事务提交。[钱包数据规则](DATA.md#钱包与资产流水)
+运营权限可以从账号详情查看角色存档、各币种余额、背包、最近的战斗奖励收据和分页资产流水。管理员可通过 `POST /v1/admin/characters/{character}/grants` 补发，提交 `currencies`、可选道具和原因。每个币种或道具的发放上限为 1,000,000。请求携带 `Idempotency-Key`，同一角色的同一工单和内容返回原收据，修改内容会产生冲突。补发收据、余额、流水、成功审计和收件箱通知在同一事务提交。通知写入失败时，另一个宿主可以用原工单重试。[补发服务](../../server/platform/services/economy/assets/grants.go) · [双宿主回归](../../server/platform/backend/economy_postgres_test.go) · [钱包数据规则](DATA.md#钱包与资产流水)
 
 ### 角色资产对账
 
@@ -267,7 +267,7 @@ Go 世界在首次可处理的权威 tick 从 `TickInput.Termination` 读取 `ro
 
 写入使用同一路径的 `POST`，同时需要 `characters.read` 和 `characters.ledger.annotate`。提交 `Idempotency-Key` 及 `{"metadata":{"note":"已核对发货工单"},"reason":"处理客服反馈"}`。理由去除首尾空白后为 1–160 字符，元数据必须是有效 JSON 对象，最多 4,096 字节和 16 层容器。PostgreSQL 规范化后的文本另限 8,192 字节。响应 201 返回附注 ID、流水 ID、来源、作者、元数据和时间，两个 ID 都是十进制字符串。
 
-受信 Go 可先用 `Store.CharacterAssetLedger(ctx, character, before)` 找到流水，再用 `Store.AppendAssetLedgerAnnotation` 和 `Store.AssetLedgerAnnotations` 写入及查询附注。角色流水最多返回 50 条，传 `before=0` 取最新页，用最后一条的 ID 继续。请求键按流水、作者类型和作者隔离，等价元数据及理由重试返回原附注，内容冲突返回 409。运营写入和成功审计原子提交，审计包含理由和 ID，备注正文保存在附注表。原流水、资产和发放收据保持不变。进入删除流程的账号停止对该接口开放，清除流水时级联清除附注。[双宿主回归](../../server/platform/backend/asset_ledger_annotations_postgres_test.go)
+受信 Go 可先用 `Store.CharacterAssetLedger(ctx, character, before)` 找到流水，再用 `Store.AppendAssetLedgerAnnotation` 和 `Store.AssetLedgerAnnotations` 写入及查询附注。角色流水最多返回 50 条，传 `before=0` 取最新页，用最后一条的 ID 继续。请求键按流水、作者类型和作者隔离，等价元数据及理由重试返回原附注，内容冲突返回 409。运营写入和成功审计原子提交，审计包含理由和 ID，备注正文保存在附注表。原流水、资产和发放收据保持不变。进入删除流程的账号停止对该接口开放，清除流水时级联清除附注。[附注服务](../../server/platform/services/economy/assets/ledger_annotations.go) · [双宿主回归](../../server/platform/backend/asset_ledger_annotations_postgres_test.go)
 
 ### 资产对账报告
 
