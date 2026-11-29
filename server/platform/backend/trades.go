@@ -66,9 +66,8 @@ func (s *Store) OfferTrade(ctx context.Context, account, seller, buyer, request 
 		if !errors.Is(err, ErrNotFound) {
 			return TradeOffer{}, err
 		}
-		var quantity int64
-		err = tx.QueryRowContext(ctx, `SELECT quantity FROM item_stacks WHERE character_id = $1 AND item_key = $2`, seller, item.Key).Scan(&quantity)
-		if err != nil && !IsMissing(err) {
+		quantity, err := assets.ReadItemQuantity(ctx, tx, seller, item.Key)
+		if err != nil {
 			return TradeOffer{}, err
 		}
 		if quantity < item.Quantity {
@@ -169,11 +168,12 @@ func (s *Store) finishTrade(ctx context.Context, account, offerID string, accept
 }
 
 func exchange(ctx context.Context, tx *sql.Tx, offer TradeOffer) error {
-	result, err := tx.ExecContext(ctx, `UPDATE item_stacks SET quantity = quantity - $1
-		WHERE character_id = $2 AND item_key = $3 AND quantity >= $4`,
-		offer.Item.Quantity, offer.Seller, offer.Item.Key, offer.Item.Quantity)
-	if err := mustChange(result, err); err != nil {
+	debited, err := assets.DebitItem(ctx, tx, offer.Seller, offer.Item)
+	if err != nil {
 		return err
+	}
+	if !debited {
+		return ErrConflict
 	}
 	if err := assets.AddItem(ctx, tx, offer.Buyer, offer.Item); err != nil {
 		return err
@@ -183,16 +183,5 @@ func exchange(ctx context.Context, tx *sql.Tx, offer TradeOffer) error {
 		return err
 	}
 	_, err = applyWalletAndRecord(ctx, tx, offer.Buyer, "trade", offer.ID, goldWalletDelta(-offer.Price), offer.Item)
-	return err
-}
-
-func mustChange(result sql.Result, err error) error {
-	if err != nil {
-		return err
-	}
-	count, err := result.RowsAffected()
-	if err == nil && count != 1 {
-		return ErrConflict
-	}
 	return err
 }

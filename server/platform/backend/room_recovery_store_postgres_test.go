@@ -209,11 +209,11 @@ func TestPostgresRoomCheckpointTransfersOnlyOneExactAuthority(t *testing.T) {
 		t.Fatal(err)
 	}
 	candidate, err := f.left.directory.loadRecoveryCandidate(ctx, f.room.ID)
-	if err != nil || !bytes.Equal(candidate.data, f.checkpoint) || candidate.incarnation != oldIncarnation {
+	if err != nil || !bytes.Equal(candidate.Data, f.checkpoint) || candidate.Incarnation != oldIncarnation {
 		t.Fatalf("wrong expired authority checkpoint: %v", err)
 	}
 	stale := candidate
-	stale.incarnation = rand.Text()
+	stale.Incarnation = rand.Text()
 	if _, err := f.left.directory.claimRecovery(ctx, stale, rand.Text()); !errors.Is(err, ErrConflict) {
 		t.Fatalf("stale source generation could claim the room: %v", err)
 	}
@@ -242,7 +242,7 @@ func TestPostgresRoomCheckpointTransfersOnlyOneExactAuthority(t *testing.T) {
 	if winner.host == nil {
 		t.Fatal("no replacement acquired authority")
 	}
-	if replay, err := winner.host.directory.claimRecovery(ctx, candidate, winner.claim.token); err != nil || replay != winner.claim {
+	if replay, err := winner.host.directory.claimRecovery(ctx, candidate, winner.claim.Token); err != nil || replay != winner.claim {
 		t.Fatalf("retry lost the original claim: %v, %v", replay, err)
 	}
 	assertDirectoryAuthority(t, ctx, f, nil)
@@ -255,7 +255,7 @@ func TestPostgresRoomCheckpointTransfersOnlyOneExactAuthority(t *testing.T) {
 	room, err := f.reconstruct(winner.host, func(room *netcode.Room) error {
 		assertPendingResume(t, ctx, f.wires[winner.host], f.room.ID)
 		wrong := winner.claim
-		wrong.token = rand.Text()
+		wrong.Token = rand.Text()
 		if err := winner.host.directory.completeRecovery(ctx, wrong, room); !errors.Is(err, roomdirectory.ErrUnavailable) {
 			t.Fatalf("wrong receipt published the staged room: %v", err)
 		}
@@ -341,7 +341,7 @@ func TestPostgresRoomCheckpointReassignsFailedStagingAndRefusesRevokedSeat(t *te
 	}
 	expireRecoveryHost(t, ctx, f, f.left)
 	candidate, err = f.right.directory.loadRecoveryCandidate(ctx, f.room.ID)
-	if err != nil || candidate.source != f.left.node.ID || !slices.Equal(candidate.data, f.checkpoint) {
+	if err != nil || candidate.Source != f.left.node.ID || !slices.Equal(candidate.Data, f.checkpoint) {
 		t.Fatalf("replacement of an unfinished claim lost the checkpoint: %v", err)
 	}
 	claim, err := f.right.directory.claimRecovery(ctx, candidate, rand.Text())
@@ -527,14 +527,14 @@ func TestPostgresRoomCheckpointFencesReleaseAcrossStaging(t *testing.T) {
 		t.Fatalf("incompatible release loaded a checkpoint: %v", err)
 	}
 	candidate, err := f.left.directory.loadRecoveryCandidate(ctx, f.room.ID)
-	if err != nil || candidate.fingerprint != previous {
-		t.Fatalf("checkpoint lost the release captured by its authority: %q %v", candidate.fingerprint, err)
+	if err != nil || candidate.Fingerprint != previous {
+		t.Fatalf("checkpoint lost the release captured by its authority: %q %v", candidate.Fingerprint, err)
 	}
 	if _, err := f.right.directory.claimRecovery(ctx, candidate, rand.Text()); !errors.Is(err, ErrConflict) {
 		t.Fatalf("incompatible release acquired the expired room: %v", err)
 	}
 	forged := candidate
-	forged.fingerprint = next
+	forged.Fingerprint = next
 	if _, err := f.right.directory.claimRecovery(ctx, forged, rand.Text()); !errors.Is(err, ErrConflict) {
 		t.Fatalf("a stale candidate could change the durable release: %v", err)
 	}

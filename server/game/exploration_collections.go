@@ -152,8 +152,7 @@ func (s *Service) claimCollection(ctx context.Context, room string, caller backe
 
 func claimCollectionTx(ctx context.Context, tx *sql.Tx, place lootLocation, account, character string, node exploration.CollectionNode,
 	generation int64, reachable bool, opened map[string]bool) (CollectionReceipt, error) {
-	profile, err := backend.ScanCharacter(tx.QueryRowContext(ctx, `SELECT `+backend.CharacterColumns+` FROM characters
-		WHERE id = $1 AND account_id = $2 FOR UPDATE`, character, account))
+	profile, err := backend.LockCharacterInTx(ctx, tx, account, character)
 	if err != nil {
 		return CollectionReceipt{}, err
 	}

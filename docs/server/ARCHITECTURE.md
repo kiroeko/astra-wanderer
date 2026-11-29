@@ -88,7 +88,19 @@ server/
 | `server/game` | Astra 的创角模板、状态格式、技能与掉落规则、房间内容和游戏表。自行选择使用哪些平台能力。 |
 | `cmd/astra` | 从启动 JSON 装配共享依赖、平台服务与游戏目录，选择节点角色，管理运行与关闭。 |
 
-Go 依赖由玩法指向平台服务和核心，由平台服务指向核心。引擎调用游戏逻辑时使用核心定义的世界契约。领域间共享事务时由协调者显式调用各自的窄入口。例子是提交比赛结果后通过竞赛入口记分，通过经济入口持久化发奖义务。账号归档和删除由身份层协调，各数据拥有方在同一快照或事务内处理自己的数据。[现有世界契约](../../server/platform/core/netcode/world.go) · [现有跨域奖励事务](../../server/platform/backend/economy.go) · [归档扩展](../../server/platform/backend/account_export.go)
+Go 依赖由玩法指向平台服务和核心，由平台服务指向核心。引擎调用游戏逻辑时使用核心定义的世界契约。领域间共享事务时由协调者显式调用各自的入口。例子是提交比赛结果后通过竞赛入口记分，通过经济入口持久化发奖义务。平台装配层统一处理 HTTP、授权和需要一起提交的跨域操作。[世界契约](../../server/platform/core/netcode/world.go) · [跨域奖励事务](../../server/platform/backend/economy.go)
+
+### 持久数据的写入归属
+
+| 数据 | 所有方 | 调用方职责 |
+| --- | --- | --- |
+| 好友、申请与拉黑 | `services/community/relationships`，包含列表、分页、私有备注和账号清理 | 按账号顺序加锁，在同一事务提交收件箱、聊天和在线状态的影响。 |
+| 订阅协议、付款与权益 | `services/economy/subscriptions`，包含回执、状态推进、刷新和渠道对账 | 调用渠道验单与查询，装配玩家授权、运营审计和后台任务。 |
+| 角色实例、存档与版本 | `services/identity/characters`，包含创建、实例查询、修订写入、导入和删除 | 在事务中读取角色，计算成长和拾取的存档变更，再提交角色存档与游戏回执。 |
+| 库存、钱包和账本 | `services/economy/assets` | 由玩法决定消耗或奖励，调用资产入口执行余额变更与流水记录。 |
+| 房间目录、宿主租约与恢复检查点 | `services/rooms/directory`，包含检查点归属、恢复接管、发布和结果保留 | 准入包调用目录入口完成席位变更所需的检查点更新。宿主装配运行时，按恢复流程校验并发布。 |
+
+账号导出在同一份 PostgreSQL 快照中读取各领域允许导出的字段，共用行数和字节预算。账号删除在同一事务中调用数据所有方的清理方法。依赖检查覆盖 Go 包方向，写入检查约束已收拢的表，避免业务或 HTTP 处理器再次直接写入这些数据。[账号导出](../../server/platform/backend/account_export.go) · [依赖方向](../../server/platform/core/architecture_test.go) · [写入归属检查](../../server/platform/core/ownership_test.go)
 
 拆包时记录每个包的手写生产代码量、直接依赖、路由与数据所有者、后台任务和应用层协作入口。包的规模与需要一起变更的职责对应。可以一起验收的路由、规则、存取和任务随同一领域移动。使用 Go 的导出边界和依赖图验证核心可独立构建，以及平台源码独立于 Astra。项目维持当前唯一的 v1 协议和初始数据库结构。
 
@@ -118,14 +130,16 @@ flowchart LR
 | `services/competition/schedule` | 48 行（cloc） | Go 标准库、gronx | 通用分数榜和周期赛事共用 UTC 时间桶、Cron 校验与时间边界计算。 |
 | `services/competition/scoreboards` | 1,225 行（cloc） | Go 标准库、`core/keys`、竞赛计分和日历包 | 持有独立比分榜的定义、成绩、收据、排名读取、窗口重置和公开成绩修正。HTTP 授权、运营审计和玩法编排由调用方装配。 |
 | `services/competition/tournaments` | 1,741 行（cloc） | Go 标准库、`core/keys`、计分、日历和资产服务 | 持有赛事定义、周期、取消和结算状态、参赛次数、成绩和写入回执、公开与运营榜单及历史更正。后端协调房间结果、赛季记分、奖金发放、权限和审计。[赛事](TOURNAMENTS.md) |
-| `services/economy/assets` | 575 行（cloc） | Go 标准库、`core/keys`、`core/jsondoc`、`pgx/v5/pgconn` | 持有钱包和库存写入、资产流水、补发回执、流水附注、对账报告和余额修复。调用方取得角色锁并传入事务，组装授权、审计、通知、跨领域收据证据和游戏校验。 |
+| `services/economy/assets` | 712 行（cloc） | Go 标准库、`core/keys`、`core/jsondoc`、`pgx/v5/pgconn` | 持有钱包、库存、账本、余额替换与清理、补发回执和对账。调用方取得角色锁并传入事务，组装授权、审计和跨领域证据。 |
 | `services/identity` | 685 行（cloc） | Go 标准库、`core/keys`、`services/identity/credentials` | 持有账号和登录模型、会话签发与轮换、密码凭据流程及邮箱验证。HTTP 限流、SMTP、运营授权、审计与宿主实时连接处置由上层装配。 |
+| `services/identity/characters` | 280 行（cloc） | `core/keys`、`core/netcode`、`services/identity` | 持有角色档案及存档格式。锁定角色、普通修订写入、按宿主权威修订写入、导入与删除从这里进入。 |
 | `services/identity/credentials` | 73 行（cloc） | `x/crypto/argon2` | 密码记录、并发派生预算、访问令牌与一次性口令。 |
 | `services/identity/staff` | 649 行（cloc） | Go 标准库、`core/keys`、`services/identity`、`services/identity/credentials` | 持有运营角色上限、权限目录与有效授权、模板修订及分派、运营成员撤权、邀请签发与兑换。后端在共享事务中组合审计、存储集合授权和游戏会话影响。[运营权限](OPERATOR_ACCESS.md) |
-| `services/rooms/admission` | 384 行（cloc） | Go 标准库、`services/rooms/directory` | 持有单模式急停、模式事务锁、整组占位、席位释放和转移、登录代次校验与重连定位。后端协调原生运行时席位和检查点恢复。[单模式准入急停](CONFIGURATION.md#单模式准入急停) |
-| `services/rooms/directory` | 651 行（cloc） | Go 标准库、`core/keys`、`golang.org/x/text` | 持有跨宿主目录读模型、玩家检索与可见性、运营查询游标、房间占用投影，以及接管所需的宿主锁定规则。房间实例、租约和检查点接管由上层协调。 |
+| `services/rooms/admission` | 539 行（cloc） | Go 标准库、`services/rooms/directory` | 持有单模式急停、模式事务锁、整组占位、席位释放和转移、登录代次校验与重连定位。后端协调原生运行时席位和检查点恢复。[单模式准入急停](CONFIGURATION.md#单模式准入急停) |
+| `services/rooms/directory` | 2,068 行（cloc） | `core/keys`、`core/netcode`、`core/redisclient`、`golang.org/x/text` | 持有目录与租约、持久房间发布、检查点恢复、转移时的权威锁和结果保留。上层协调实时房间实例和跨域授权。 |
 | `services/rooms/matchmaking` | 856 行（cloc） | Go 标准库、`services/rooms/admission` | 持有持久票据、队列游标、投票确认、分房重试、席位回执和实时修订。调度、玩法策略、队伍与账号的复合写入，以及实际房间和席位分配由后端装配。[匹配](MATCHMAKING.md) |
-| `services/community/relationships` | 134 行（cloc） | Go 标准库 | 好友请求、接受、解除、拉黑和关系判定，持有相关持久化写入。上层按固定顺序锁定账号，在同一事务提交收件箱变更或聊天、在线状态唤醒。 |
+| `services/community/relationships` | 464 行（cloc） | `core/jsondoc`、`core/keys`、`services/identity` | 持有好友、申请、拉黑、备注的读写和导出。上层按固定顺序锁定账号，在同一事务提交收件箱变更或聊天、在线状态唤醒。 |
+| `services/economy/subscriptions` | 644 行（cloc） | `core/keys`、`services/identity` | 持有订阅协议、付款事件、权益、对账及刷新调度。渠道调用和运营授权由上层装配。 |
 | `services/community/guilds` | 1,626 行（cloc） | Go 标准库、`core/keys`、`services/identity`、`services/community/relationships` | 持有公会、成员角色、目录与名册、邀请、申请和禁入。运营和账号删除可在自己的事务内调用公会变更。HTTP 装配授权、审计、收件箱和聊天唤醒。 |
 | `services/community/inbox` | 573 行（cloc） | Go 标准库、`core/keys`、`services/identity` | 持有持久收件箱、批次去重回执、已读及软删除、批量修正和账号清理。写入与主题修订同事务提交。运营授权、审计与实时连接生命周期由后端装配。[持久通知](BACKEND.md#批量业务通知与在线投递) |
 
@@ -133,7 +147,7 @@ flowchart LR
 
 创建赛季时在同一事务锁住对应模式，再检查时间区间。房间成绩在计分事务内按实际结束时间查询赛季。独立比分榜共享榜行锁、窗口和收据规则。赛事与独立比分榜分别持有自己的计分和结算规则。房间结果、模式胜场、赛事入分和奖励在需要共享提交时由后端编排。[榜单与赛季](LEADERBOARDS.md) · [赛事](TOURNAMENTS.md) · [赛季双宿主检查](../../server/platform/backend/competition_seasons_postgres_test.go)
 
-按这批代码的快照统计，十七个领域包共 10,443 行手写 Go，`platform/backend` 有 31,466 行，包含领域实现和应用装配。后续以数据所有权与事务边界划分，一次移动一个能独立交付和验证的领域。一个目录保留几百行或几千行取决于代码实际需要一起变更的范围。[交付与剩余范围](IMPROVEMENTS.md)
+`platform/backend` 仍承载应用装配及逐步迁出的领域实现。按数据所有权与事务边界移动能独立验证的领域，同类规则的查询和写入随同一领域维护。[交付与剩余范围](IMPROVEMENTS.md)
 
 ## 拆分顺序与验收
 

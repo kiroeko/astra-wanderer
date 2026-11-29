@@ -54,7 +54,7 @@ func TestPostgresPickupIntentBindsCanonicalDefeatAndSettlesOnce(t *testing.T) {
 	}
 	redeem := func(session string, roomEpoch uint64) (pickupIntentResolution, error) {
 		return backend.InTx(ctx, store, func(tx *sql.Tx) (pickupIntentResolution, error) {
-			profile, err := lockLootCharacter(ctx, tx, account.ID, player.ID)
+			profile, err := backend.LockCharacterInTx(ctx, tx, account.ID, player.ID)
 			if err != nil {
 				return pickupIntentResolution{}, err
 			}

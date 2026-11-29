@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/community/relationships"
 )
 
 func TestPostgresPublicAccountLookupAcrossHosts(t *testing.T) {
@@ -60,8 +62,8 @@ func TestPostgresPublicAccountLookupAcrossHosts(t *testing.T) {
 	if profiles == nil || len(profiles) != 0 {
 		t.Fatalf("hidden and missing accounts should yield an empty array: %v", profiles)
 	}
-	boundary := strings.Split(strings.Repeat(online.ID+",", maxSocialBatchTargets)+online.ID, ",")
-	roomTestRequest(t, ctx, entry, http.MethodPost, path, viewer.AccessToken, body(boundary[:maxSocialBatchTargets]...), http.StatusOK, &profiles)
+	boundary := strings.Split(strings.Repeat(online.ID+",", relationships.MaxBatchTargets)+online.ID, ",")
+	roomTestRequest(t, ctx, entry, http.MethodPost, path, viewer.AccessToken, body(boundary[:relationships.MaxBatchTargets]...), http.StatusOK, &profiles)
 	if len(profiles) != 1 {
 		t.Fatalf("lookup limit failed to coalesce duplicates: %v", profiles)
 	}

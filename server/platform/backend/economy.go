@@ -284,23 +284,11 @@ func readInventory(ctx context.Context, query economyReader, character string) (
 	if err != nil {
 		return Inventory{}, err
 	}
-	bag := Inventory{Currencies: currencies, Items: make([]ItemStack, 0)}
-	rows, err := query.QueryContext(ctx, `SELECT item_key, quantity FROM item_stacks WHERE character_id = $1 AND quantity > 0 ORDER BY item_key`, character)
+	items, err := assets.ReadItems(ctx, query, character)
 	if err != nil {
 		return Inventory{}, err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var stack ItemStack
-		if err := rows.Scan(&stack.Key, &stack.Quantity); err != nil {
-			return Inventory{}, err
-		}
-		bag.Items = append(bag.Items, stack)
-	}
-	if err := rows.Err(); err != nil {
-		return Inventory{}, err
-	}
-	return bag, nil
+	return Inventory{Currencies: currencies, Items: items}, nil
 }
 
 func (s *Store) RewardReceipts(ctx context.Context, account, character string) ([]RewardReceipt, error) {

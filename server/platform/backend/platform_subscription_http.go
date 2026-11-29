@@ -1,7 +1,6 @@
 package backend
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"encoding/hex"
@@ -138,7 +137,8 @@ func (a *API) applyPlayerSubscriptionAgreement(r *http.Request, config PlatformC
 		if proof.ExternalAccountID != external {
 			return PlatformSubscription{}, ErrForbidden
 		}
-		return applyPlatformAgreement(ctx, tx, config.Key, config.Subscriptions[proof.Product], proof, actor.ID)
+		view, err := subscriptions.ApplyAgreementTx(ctx, tx, config.Key, config.Subscriptions[proof.Product], proof, actor.ID)
+		return view, subscriptionError(err)
 	})
 }
 
@@ -242,7 +242,8 @@ func (a *API) reconcileOperatorSubscription(w http.ResponseWriter, r *http.Reque
 			if err != nil {
 				return PlatformSubscription{}, err
 			}
-			return applyPlatformAgreement(ctx, tx, provider, config.Subscriptions[proof.Product], proof, data.AccountID)
+			view, err := subscriptions.ApplyAgreementTx(ctx, tx, provider, config.Subscriptions[proof.Product], proof, data.AccountID)
+			return view, subscriptionError(err)
 		}, func(tx *sql.Tx) error {
 			if err := requireOperatorPermissions(ctx, tx, actor, "purchases.read"); err != nil {
 				return err
@@ -297,27 +298,6 @@ func verifyPlatformAgreement(ctx context.Context, operator PlatformAgreementProv
 }
 
 func linkedSubscriptionExternal(ctx context.Context, db rowQuery, provider, subscription, account string) (string, string, error) {
-	var external string
-	err := db.QueryRowContext(ctx, `SELECT p.external_id FROM platform_identities p JOIN accounts a ON a.id = p.account_id
-		WHERE p.provider_key = $1 AND p.account_id = $2 AND a.deletion_requested_at IS NULL`, provider, account).Scan(&external)
-	if IsMissing(err) {
-		return "", "", ErrSubscriptionOwnerUnavailable
-	}
-	if err != nil {
-		return "", "", err
-	}
-	var owner, product string
-	var hash []byte
-	err = db.QueryRowContext(ctx, `SELECT account_id, product_key, external_owner_hash FROM platform_subscriptions
-		WHERE provider_key = $1 AND subscription_id = $2`, provider, subscription).Scan(&owner, &product, &hash)
-	if IsMissing(err) {
-		return external, "", nil
-	}
-	if err != nil {
-		return "", "", err
-	}
-	if owner != account || !bytes.Equal(hash, platformOwnerHash(external)) {
-		return "", "", ErrForbidden
-	}
-	return external, product, nil
+	external, product, err := subscriptions.LinkedExternal(ctx, db, provider, subscription, account)
+	return external, product, subscriptionError(err)
 }

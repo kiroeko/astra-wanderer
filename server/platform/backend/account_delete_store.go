@@ -9,7 +9,11 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/services/community/inbox"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/community/relationships"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoreboards"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
+	characterstore "github.com/kiroeko/astra-wanderer/server/platform/services/identity/characters"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/liveops/announcements"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/matchmaking"
 )
@@ -33,28 +37,14 @@ func (s *Store) purgeAccountData(ctx context.Context, tx *sql.Tx, account string
 	) OR t.winner_id IN (SELECT id FROM characters WHERE account_id = $1) ORDER BY t.id FOR UPDATE`, account); err != nil {
 		return err
 	}
-	var locked string
-	err := tx.QueryRowContext(ctx, `SELECT id FROM accounts WHERE id = $1 AND deletion_requested_at IS NOT NULL FOR UPDATE`, account).Scan(&locked)
-	if IsMissing(err) {
-		return ErrNotFound
-	}
-	if err != nil {
-		return err
-	}
-	rows, err := tx.QueryContext(ctx, `SELECT id FROM characters WHERE account_id = $1 ORDER BY id FOR UPDATE`, account)
-	if err != nil {
-		return err
-	}
-	var characters []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return err
+	if err := identity.LockAccountPendingDeletionForUpdate(ctx, tx, account); err != nil {
+		if IsMissing(err) {
+			return ErrNotFound
 		}
-		characters = append(characters, id)
+		return err
 	}
-	if err := rows.Err(); err != nil {
+	characters, err := characterstore.LockOwnedIDs(ctx, tx, account)
+	if err != nil {
 		return err
 	}
 	if err := checkAccountRoomsReleased(ctx, tx, account); err != nil {
@@ -80,14 +70,20 @@ func (s *Store) purgeAccountData(ctx context.Context, tx *sql.Tx, account string
 			return fmt.Errorf("purge game account data: %w", err)
 		}
 	}
-	return execDeletionQueries(ctx, tx, []string{
+	if err := execDeletionQueries(ctx, tx, []string{
 		`DELETE FROM account_notes WHERE account_id = $1 OR author_id = $1`,
 		`DELETE FROM operator_invitations WHERE inviter_id = $1`,
 		`DELETE FROM password_resets WHERE account_id = $1`,
 		`DELETE FROM platform_identities WHERE account_id = $1`,
 		`DELETE FROM auth_sessions WHERE account_id = $1`,
 		`DELETE FROM world_states WHERE owner_id = $1`,
-		`DELETE FROM characters WHERE account_id = $1`,
+	}, account); err != nil {
+		return err
+	}
+	if err := characterstore.DeleteOwned(ctx, tx, account); err != nil {
+		return err
+	}
+	return execDeletionQueries(ctx, tx, []string{
 		`DELETE FROM live_topics WHERE topic IN ('inbox:' || $1, 'party:' || $1, 'match:' || $1)`,
 		`DELETE FROM accounts WHERE id = $1`,
 	}, account)
@@ -326,10 +322,10 @@ func purgeAccountCommunication(ctx context.Context, tx *sql.Tx, account string, 
 			INSERT INTO live_topics (topic) SELECT DISTINCT 'chat-members:' || channel_scope || ':' || channel_key FROM removed ORDER BY 1
 			ON CONFLICT (topic) DO UPDATE SET revision = live_topics.revision + 1`,
 		`DELETE FROM account_presence WHERE account_id = $1`,
-		`DELETE FROM friend_requests WHERE sender_id = $1 OR target_id = $1`,
-		`DELETE FROM friendships WHERE first_id = $1 OR second_id = $1`,
-		`DELETE FROM account_blocks WHERE blocker_id = $1 OR target_id = $1`,
 	}, account); err != nil {
+		return err
+	}
+	if err := relationships.RetireAccountTx(ctx, tx, account); err != nil {
 		return err
 	}
 	if err := announcements.DeleteRecipient(ctx, tx, account); err != nil {
@@ -341,20 +337,26 @@ func purgeAccountCommunication(ctx context.Context, tx *sql.Tx, account string, 
 func purgeAccountEconomy(ctx context.Context, tx *sql.Tx, account string, characters []string) error {
 	// Keep provider/order purchase receipts and reward result digests. Neither
 	// deleting a recipient nor recreating a login can make a payout reusable.
+	if err := assets.DeleteBalancesInTx(ctx, tx, characters); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM room_reward_receipts WHERE character_id = ANY($1::varchar[])`, characters); err != nil {
+		return err
+	}
+	if err := assets.DeleteHistoryInTx(ctx, tx, characters); err != nil {
+		return err
+	}
 	if err := execDeletionQueries(ctx, tx, []string{
-		`DELETE FROM wallets WHERE character_id = ANY($1::varchar[])`,
-		`DELETE FROM item_stacks WHERE character_id = ANY($1::varchar[])`,
-		`DELETE FROM room_reward_receipts WHERE character_id = ANY($1::varchar[])`,
-		`DELETE FROM operator_grants WHERE character_id = ANY($1::varchar[])`,
-		`DELETE FROM asset_ledger WHERE character_id = ANY($1::varchar[])`,
 		`DELETE FROM trade_offers WHERE seller_id = ANY($1::varchar[]) OR buyer_id = ANY($1::varchar[])`,
 		`DELETE FROM leaderboard_scores WHERE character_id = ANY($1::varchar[])`,
 		`WITH removed AS (DELETE FROM tournament_entries WHERE character_id = ANY($1::varchar[]) RETURNING tournament_id),
 			counts AS (SELECT tournament_id, COUNT(*) AS removed_count FROM removed GROUP BY tournament_id)
 			UPDATE tournaments t SET entrant_count = entrant_count - counts.removed_count FROM counts WHERE t.id = counts.tournament_id`,
 		`UPDATE tournaments SET winner_id = NULL WHERE winner_id = ANY($1::varchar[])`,
-		`INSERT INTO deleted_characters (id) SELECT unnest($1::varchar[]) ON CONFLICT (id) DO NOTHING`,
 	}, characters); err != nil {
+		return err
+	}
+	if err := characterstore.RecordDeletedIDs(ctx, tx, characters); err != nil {
 		return err
 	}
 	if err := scoreboards.ClearCharacterReceiptsTx(ctx, tx, characters); err != nil {

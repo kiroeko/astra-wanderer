@@ -64,32 +64,13 @@ const accountRoomFootprint = `r.owner_id = $1 OR r.world_id IN (SELECT id FROM w
 
 func (s *Store) deleteExpiredAccountPlacements(ctx context.Context, account string) error {
 	_, err := InTx(ctx, s, func(tx *sql.Tx) (struct{}, error) {
-		result, err := tx.ExecContext(ctx, `WITH expired AS (
-			SELECT h.id FROM room_hosts h WHERE h.lease_until <= clock_timestamp() AND EXISTS (
-				SELECT 1 FROM hosted_rooms r WHERE r.host_id = h.id AND (`+accountRoomFootprint+`))
-			ORDER BY h.id FOR UPDATE SKIP LOCKED
-		) DELETE FROM hosted_rooms r USING expired h WHERE r.host_id = h.id AND (`+accountRoomFootprint+`)`, account)
-		return struct{}{}, markLiveChange(ctx, tx, roomdirectory.Topic, result, err)
+		return struct{}{}, roomdirectory.DeleteExpiredAccountPlacementsTx(ctx, tx, account)
 	})
 	return err
 }
 
 func (s *Store) deletionRoomHosts(ctx context.Context, account string) ([]roomdirectory.Node, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT h.id, h.api_origin FROM room_hosts h WHERE h.lease_until > clock_timestamp()
-		AND EXISTS (SELECT 1 FROM hosted_rooms r WHERE r.host_id = h.id AND (`+accountRoomFootprint+`)) ORDER BY h.id`, account)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var hosts []roomdirectory.Node
-	for rows.Next() {
-		var host roomdirectory.Node
-		if err := rows.Scan(&host.ID, &host.API); err != nil {
-			return nil, err
-		}
-		hosts = append(hosts, host)
-	}
-	return hosts, rows.Err()
+	return roomdirectory.New(s.db).AccountRoomHosts(ctx, account)
 }
 
 const accountRetireRoomPath = "/internal/v1/accounts/"

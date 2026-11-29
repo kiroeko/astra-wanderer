@@ -177,8 +177,7 @@ func (r Seats) CommitPassage(ctx context.Context, p Passage) error {
 			return err
 		}
 		if p.SourceCheckpointTick != 0 {
-			if _, err := tx.ExecContext(ctx, `UPDATE hosted_rooms SET checkpoint_min_tick = GREATEST(checkpoint_min_tick, $2)
-				WHERE id = $1 AND checkpoint_enabled`, p.Source, p.SourceCheckpointTick); err != nil {
+			if err := directory.FencePassageCheckpointTx(ctx, tx, p.Source, p.SourceCheckpointTick); err != nil {
 				return err
 			}
 		}
@@ -226,7 +225,7 @@ func lockPassageAuthority(ctx context.Context, tx *sql.Tx, p Passage, committing
 	if err != nil {
 		return "", err
 	}
-	if err := LockSessionAccess(ctx, tx, p.Account, p.Session); err != nil {
+	if err := directory.LockSessionAccessTx(ctx, tx, p.Account, p.Session); err != nil {
 		return "", err
 	}
 	if p.WorldID != "" {

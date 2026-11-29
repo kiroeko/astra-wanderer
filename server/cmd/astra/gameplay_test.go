@@ -11,6 +11,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game"
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/characters"
 )
 
 func TestGameplayRuleSelectionAndFullCharacterSave(t *testing.T) {
@@ -36,7 +37,7 @@ func TestGameplayRuleSelectionAndFullCharacterSave(t *testing.T) {
 		t.Fatalf("template or its extra designer fields changed: %+v", templates)
 	}
 	admit, _ := game.PositionProgress("arena", nil, game.DefaultGrowthRules())
-	data, err := admit(backend.Character{Save: backend.CharacterSave{FormatVersion: 1, Data: templates[0].Initial}})
+	data, err := admit(backend.Character{Profile: characters.Profile{Save: backend.CharacterSave{FormatVersion: 1, Data: templates[0].Initial}}})
 	var profile combat.PlayerProfile
 	if err != nil || json.Unmarshal(data, &profile) != nil || profile.Attributes.MaxHealth == nil || *profile.Attributes.MaxHealth != 437 {
 		t.Fatal("configured base health plus two levels of growth did not reach the native profile", err)

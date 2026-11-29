@@ -275,7 +275,7 @@ func TestPostgresCriticalEncounterCompletionAndWorldScopedRewards(t *testing.T) 
 	id := result.Rewards.Drops[0].ID
 	pickUpInWorld := func() (PickupReceipt, error) {
 		return backend.InTx(ctx, store, func(tx *sql.Tx) (PickupReceipt, error) {
-			profile, err := lockLootCharacter(ctx, tx, account.ID, player.ID)
+			profile, err := backend.LockCharacterInTx(ctx, tx, account.ID, player.ID)
 			if err != nil {
 				return PickupReceipt{}, err
 			}

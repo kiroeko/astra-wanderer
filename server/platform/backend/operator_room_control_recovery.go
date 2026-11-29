@@ -6,8 +6,6 @@ import (
 	"net/http"
 	"strings"
 	"time"
-
-	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 type roomControlResolution struct {
@@ -45,7 +43,8 @@ func (a *API) operatorPendingRoomControl(w http.ResponseWriter, request *http.Re
 		query := `SELECT ` + roomControlColumns + ` FROM room_control_operations
 			WHERE room_id = $1 AND applied_room IS NULL AND NOT cancelled AND authority = `
 		if a.rooms.directory != nil {
-			query += `(SELECT h.incarnation` + roomdirectory.LiveRoom + ` AND r.id = $1)`
+			query += `(SELECT h.incarnation FROM hosted_rooms r JOIN room_hosts h ON h.id = r.host_id
+				WHERE r.id = $1 AND h.lease_until > statement_timestamp() AND r.recovery_ready)`
 		} else {
 			if _, err := a.rooms.Get(room); err != nil {
 				return nil, err

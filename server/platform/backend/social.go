@@ -3,53 +3,18 @@ package backend
 import (
 	"context"
 	"database/sql"
-	"strings"
-	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/services/community/inbox"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/community/relationships"
 )
 
-type PublicAccount struct {
-	ID          string `json:"id"`
-	DisplayName string `json:"display_name"`
-	Online      bool   `json:"online"`
-}
-
-type FriendRequest struct {
-	ID        string    `json:"id"`
-	From      string    `json:"from"`
-	To        string    `json:"to"`
-	Name      string    `json:"name"`
-	CreatedAt time.Time `json:"created_at"`
-}
-
-type PublicCharacter struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-}
+type PublicAccount = relationships.PublicAccount
+type FriendRequest = relationships.FriendRequest
+type PublicCharacter = relationships.PublicCharacter
 
 func (s *Store) FriendCharacters(ctx context.Context, viewer, friend string) ([]PublicCharacter, error) {
-	if !ValidKey(friend, 64) || viewer == friend {
-		return nil, ErrInvalid
-	}
-	pair := orderedPair(viewer, friend)
-	rows, err := s.db.QueryContext(ctx, `SELECT c.id, c.name FROM characters c
-		JOIN friendships f ON f.first_id = $1 AND f.second_id = $2
-		WHERE c.account_id = $3 ORDER BY c.created_at, c.id`, pair.first, pair.second, friend)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	list := make([]PublicCharacter, 0, maxCharactersPerAccount)
-	for rows.Next() {
-		var item PublicCharacter
-		if err := rows.Scan(&item.ID, &item.Name); err != nil {
-			return nil, err
-		}
-		list = append(list, item)
-	}
-	return list, rows.Err()
+	characters, err := relationships.FriendCharacters(ctx, s.db, viewer, friend)
+	return characters, relationshipError(err)
 }
 
 const onlineSQL = `EXISTS (SELECT 1 FROM account_presence p JOIN auth_sessions ss ON p.session_id = ss.id
@@ -60,61 +25,20 @@ const notBlockedSQL = `NOT EXISTS (SELECT 1 FROM account_blocks b WHERE (b.block
 	OR (b.blocker_id = $1 AND b.target_id = a.id))`
 
 func (s *Store) SearchAccounts(ctx context.Context, viewer, name string) ([]PublicAccount, error) {
-	name = strings.TrimSpace(name)
-	if !validName(name) {
-		return nil, ErrInvalid
-	}
-	return s.listAccounts(ctx, `SELECT a.id, a.display_name, `+onlineSQL+` FROM accounts a
-		WHERE a.id <> $1 AND strpos(lower(a.display_name COLLATE "und-x-icu"), lower($2 COLLATE "und-x-icu")) > 0
-		AND `+notBlockedSQL+` ORDER BY a.display_name, a.id LIMIT 30`,
-		viewer, name)
+	accounts, err := relationships.SearchAccounts(ctx, s.db, viewer, name)
+	return accounts, relationshipError(err)
 }
 
 func (s *Store) Friends(ctx context.Context, viewer string) ([]PublicAccount, error) {
-	return s.listAccounts(ctx, `SELECT a.id, a.display_name, `+onlineSQL+` FROM friendships f
-		JOIN accounts a ON a.id = CASE WHEN f.first_id = $1 THEN f.second_id ELSE f.first_id END
-		WHERE f.first_id = $1 OR f.second_id = $1 ORDER BY a.display_name, a.id`, viewer)
+	return relationships.Friends(ctx, s.db, viewer)
 }
 
 func (s *Store) Blocks(ctx context.Context, viewer string) ([]PublicAccount, error) {
-	return s.listAccounts(ctx, `SELECT a.id, a.display_name, FALSE FROM account_blocks b
-		JOIN accounts a ON a.id = b.target_id WHERE b.blocker_id = $1 ORDER BY a.display_name, a.id`, viewer)
-}
-
-func (s *Store) listAccounts(ctx context.Context, query string, args ...any) ([]PublicAccount, error) {
-	rows, err := s.db.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	list := make([]PublicAccount, 0)
-	for rows.Next() {
-		var item PublicAccount
-		if err := rows.Scan(&item.ID, &item.DisplayName, &item.Online); err != nil {
-			return nil, err
-		}
-		list = append(list, item)
-	}
-	return list, rows.Err()
+	return relationships.Blocks(ctx, s.db, viewer)
 }
 
 func (s *Store) FriendRequests(ctx context.Context, account string) ([]FriendRequest, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT f.id, f.sender_id, f.target_id, a.display_name, f.created_at
-		FROM friend_requests f JOIN accounts a ON a.id = CASE WHEN f.sender_id = $1 THEN f.target_id ELSE f.sender_id END
-		WHERE f.sender_id = $1 OR f.target_id = $1 ORDER BY f.created_at DESC, f.id LIMIT 100`, account)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	list := make([]FriendRequest, 0)
-	for rows.Next() {
-		var item FriendRequest
-		if err := rows.Scan(&item.ID, &item.From, &item.To, &item.Name, &item.CreatedAt); err != nil {
-			return nil, err
-		}
-		list = append(list, item)
-	}
-	return list, rows.Err()
+	return relationships.FriendRequests(ctx, s.db, account)
 }
 
 func (s *Store) RequestFriend(ctx context.Context, sender, target string) error {
@@ -221,6 +145,8 @@ func isFriend(ctx context.Context, db rowQuery, pair relationship) (bool, error)
 
 func relationshipError(err error) error {
 	switch err {
+	case relationships.ErrInvalid:
+		return ErrInvalid
 	case relationships.ErrBlocked:
 		return ErrForbidden
 	case relationships.ErrConflict:

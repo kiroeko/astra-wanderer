@@ -41,11 +41,11 @@ type ItemStack struct {
 
 func ValidCurrency(key string) bool { return keys.Valid(key, 64) }
 
-type walletReader interface {
+type assetReader interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 }
 
-func ReadWallet(ctx context.Context, query walletReader, character string) (WalletAmounts, error) {
+func ReadWallet(ctx context.Context, query assetReader, character string) (WalletAmounts, error) {
 	rows, err := query.QueryContext(ctx, `SELECT currency_key, balance FROM wallets WHERE character_id = $1`, character)
 	if err != nil {
 		return nil, err

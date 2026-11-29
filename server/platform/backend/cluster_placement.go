@@ -11,23 +11,17 @@ import (
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
-type hostPlacementLoad struct {
-	connections int
-	cpu, memory *float64
-	high        bool
-}
-
-func (d *roomDirectory) placementLoad() hostPlacementLoad {
+func (d *roomDirectory) placementLoad() roomdirectory.HostLoad {
 	if d.network == nil {
-		return hostPlacementLoad{}
+		return roomdirectory.HostLoad{}
 	}
 	snapshot := d.snapshot()
-	load := hostPlacementLoad{connections: d.network.PeerCount(), cpu: snapshot.System.CPUPercent}
+	load := roomdirectory.HostLoad{Connections: d.network.PeerCount(), CPU: snapshot.System.CPUPercent}
 	if memory := snapshot.System.Memory; memory != nil && memory.TotalBytes != 0 {
 		used := memory.TotalBytes - min(memory.TotalBytes, memory.AvailableBytes)
-		load.memory = new(100 * float64(used) / float64(memory.TotalBytes))
+		load.Memory = new(100 * float64(used) / float64(memory.TotalBytes))
 	}
-	load.high = !d.placement.Placement.permits(load.cpu, load.memory)
+	load.High = !d.placement.Placement.permits(load.CPU, load.Memory)
 	return load
 }
 
@@ -108,27 +102,13 @@ type hostPlacementChange struct {
 
 func (d *roomDirectory) setPlacementPaused(ctx context.Context, operator, node string, paused bool) error {
 	_, err := InTx(ctx, d.store, func(tx *sql.Tx) (struct{}, error) {
-		var accepts, previous bool
-		err := tx.QueryRowContext(ctx, `SELECT accepts_rooms, placement_paused FROM room_hosts
-			WHERE id = $1 AND role <> 'matchmaker' AND lease_until > clock_timestamp() FOR UPDATE`, node).Scan(&accepts, &previous)
-		if IsMissing(err) {
-			return struct{}{}, ErrNotFound
-		}
-		if err != nil {
-			return struct{}{}, err
-		}
-		if !accepts {
-			return struct{}{}, ErrConflict
-		}
-		if previous == paused {
-			return struct{}{}, nil
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE room_hosts SET placement_paused = $2 WHERE id = $1`, node, paused); err != nil {
+		changed, err := roomdirectory.PauseHostTx(ctx, tx, node, paused)
+		if err != nil || !changed {
 			return struct{}{}, err
 		}
 		return struct{}{}, writeCompletedAudit(ctx, tx, operator, "set_host_placement_pause", node, hostPlacementChange{Paused: &paused})
 	})
-	return err
+	return directoryError(err)
 }
 
 func (a *API) registerHostPlacement() {

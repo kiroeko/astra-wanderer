@@ -51,7 +51,7 @@ func (r Repository) UpdateListingTx(ctx context.Context, tx *sql.Tx, host, incar
 func (r Repository) UpdateSettingsTx(ctx context.Context, tx *sql.Tx, host, incarnation, id string,
 	listing *RoomListingUpdate, occupancy *Occupancy,
 ) (RoomView, error) {
-	current, err := ScanRoom(tx.QueryRowContext(ctx, `SELECT r.snapshot`+LiveRoom+
+	current, err := ScanRoom(tx.QueryRowContext(ctx, `SELECT r.snapshot`+liveRoom+
 		` AND r.id = $1 AND h.id = $2 AND h.incarnation = $3 FOR UPDATE OF r`, id, host, incarnation))
 	if err == ErrNotFound {
 		return RoomView{}, ErrUnavailable

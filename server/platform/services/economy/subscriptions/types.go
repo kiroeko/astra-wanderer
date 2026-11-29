@@ -17,7 +17,7 @@ type Plan struct {
 }
 
 func (p Plan) Valid() bool {
-	if p.Amount <= 0 || len(p.Currency) != 3 || strings.IndexFunc(p.Currency, func(r rune) bool { return r < 'A' || r > 'Z' }) != -1 ||
+	if p.Amount <= 0 || !validCurrency(p.Currency) ||
 		!keys.Valid(p.Entitlement, 64) || p.Frequency < 1 {
 		return false
 	}
@@ -33,6 +33,14 @@ func (p Plan) Valid() bool {
 	default:
 		return false
 	}
+}
+
+func validCurrency(currency string) bool {
+	return len(currency) == 3 && strings.IndexFunc(currency, func(r rune) bool { return r < 'A' || r > 'Z' }) == -1
+}
+
+func validEvidenceTime(at time.Time) bool {
+	return at.Year() >= 2000 && !at.After(time.Now().UTC().Add(15*time.Minute))
 }
 
 // End returns the exclusive UTC end of a paid interval that starts at start.

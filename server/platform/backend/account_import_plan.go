@@ -7,6 +7,8 @@ import (
 	"io"
 	"strings"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/characters"
 )
 
 const maxImportedItemQuantity = 1_000_000_000_000
@@ -14,20 +16,13 @@ const maxImportedItemQuantity = 1_000_000_000_000
 type accountImportPlan struct {
 	SourceAccount string
 	DisplayName   string
-	Characters    []accountImportCharacter
+	Characters    []characters.RestoreSnapshot
 	Storage       []StorageWriteRequest
 	SaveSlots     []accountImportSaveSlot
 	Wallets       map[string]WalletAmounts
 	Items         map[string]map[string]int64
 	GameData      json.RawMessage
 	Skipped       []string
-}
-
-type accountImportCharacter struct {
-	ID       string
-	Name     string
-	Template string
-	Save     json.RawMessage
 }
 
 type accountImportSaveSlot struct {
@@ -107,7 +102,7 @@ func planImportedSaveSlots(plan *accountImportPlan, rows []json.RawMessage) erro
 }
 
 func (a *API) planImportedCharacters(plan *accountImportPlan, rows []json.RawMessage) (map[string]bool, error) {
-	plan.Characters = make([]accountImportCharacter, 0, len(rows))
+	plan.Characters = make([]characters.RestoreSnapshot, 0, len(rows))
 	ids := make(map[string]bool, len(rows))
 	names := make(map[string]bool, len(rows))
 	for index, row := range rows {
@@ -129,7 +124,7 @@ func (a *API) planImportedCharacters(plan *accountImportPlan, rows []json.RawMes
 			return nil, invalidAccountImportRow("characters", index)
 		}
 		var saved CharacterSave
-		if !decodeAccountArchive(entry.Save, &saved) || saved.FormatVersion != characterSaveFormat {
+		if !decodeAccountArchive(entry.Save, &saved) || saved.FormatVersion != characters.SaveFormat {
 			return nil, invalidAccountImportRow("characters", index)
 		}
 		encoded, err := EncodeSave(saved.Data)
@@ -137,7 +132,7 @@ func (a *API) planImportedCharacters(plan *accountImportPlan, rows []json.RawMes
 			return nil, invalidAccountImportRow("characters", index)
 		}
 		ids[entry.ID], names[name] = true, true
-		plan.Characters = append(plan.Characters, accountImportCharacter{
+		plan.Characters = append(plan.Characters, characters.RestoreSnapshot{
 			ID: entry.ID, Name: name, Template: entry.Template, Save: encoded,
 		})
 	}

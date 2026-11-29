@@ -5,6 +5,21 @@ import (
 	"database/sql"
 )
 
+// LockAccountForUpdate takes an exclusive row lock on an account that is not
+// pending deletion. The lock is held until the caller's transaction ends.
+func LockAccountForUpdate(ctx context.Context, tx *sql.Tx, account string) error {
+	var found string
+	return tx.QueryRowContext(ctx, `SELECT id FROM accounts WHERE id = $1 AND deletion_requested_at IS NULL
+		FOR UPDATE`, account).Scan(&found)
+}
+
+// LockAccountPendingDeletionForUpdate locks the row that a purge is completing.
+func LockAccountPendingDeletionForUpdate(ctx context.Context, tx *sql.Tx, account string) error {
+	var found string
+	return tx.QueryRowContext(ctx, `SELECT id FROM accounts WHERE id = $1 AND deletion_requested_at IS NOT NULL
+		FOR UPDATE`, account).Scan(&found)
+}
+
 // LockAccounts locks active accounts in the supplied canonical ID order.
 // A no-key lock keeps foreign-key writes, such as inbox delivery, compatible.
 func LockAccounts(ctx context.Context, tx *sql.Tx, orderedIDs ...string) error {

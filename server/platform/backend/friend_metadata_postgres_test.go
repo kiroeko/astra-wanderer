@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/community/relationships"
 )
 
 func TestPostgresFriendMetadataIsPrivateAndKeepsPagination(t *testing.T) {
@@ -63,8 +65,8 @@ func TestPostgresFriendMetadataIsPrivateAndKeepsPagination(t *testing.T) {
 	put(worker, Session{}, owner.ID, `{"metadata":{}}`, http.StatusUnauthorized)
 	for _, invalid := range []string{
 		`{}`, `{"metadata":null}`, `{"metadata":[]}`, `{"metadata":"text"}`, `{"metadata":{"value":"\u0000"}}`,
-		`{"metadata":{"value":1e5000}}`, `{"metadata":{"value":"` + strings.Repeat("x", maxFriendMetadataBytes) + `"}}`,
-		`{"metadata":{"nested":` + strings.Repeat("[", maxFriendMetadataDepth) + `0` + strings.Repeat("]", maxFriendMetadataDepth) + `}}`,
+		`{"metadata":{"value":1e5000}}`, `{"metadata":{"value":"` + strings.Repeat("x", relationships.MaxFriendMetadataBytes) + `"}}`,
+		`{"metadata":{"nested":` + strings.Repeat("[", relationships.MaxFriendMetadataDepth) + `0` + strings.Repeat("]", relationships.MaxFriendMetadataDepth) + `}}`,
 	} {
 		put(entry, owner, peer.ID, invalid, http.StatusBadRequest)
 	}

@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 )
 
 func TestPostgresAccountExportOwnedData(t *testing.T) {
@@ -181,8 +183,9 @@ func TestPostgresAccountExportSnapshotAndLimits(t *testing.T) {
 	}
 	defer tx.Rollback()
 	query := `SELECT repeat('x', n) AS value FROM generate_series(1, 2) n WHERE $1::text <> '' ORDER BY n`
-	for _, budget := range []accountExportBudget{{rows: 1, bytes: 100}, {rows: 10, bytes: 1}, {rows: 10, bytes: 20}} {
-		values, err := readAccountExportSection(ctx, tx, owner.ID, query, &budget)
+	for _, limit := range []struct{ rows, bytes int }{{rows: 1, bytes: 100}, {rows: 10, bytes: 1}, {rows: 10, bytes: 20}} {
+		budget := identity.NewAccountExportBudget(limit.rows, limit.bytes)
+		values, err := budget.ReadSection(ctx, tx, owner.ID, query)
 		if !errors.Is(err, ErrAccountExportTooLarge) || values != nil {
 			t.Fatalf("oversized section was served: %v, %v", values, err)
 		}

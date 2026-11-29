@@ -454,9 +454,7 @@ func (a *API) operatorRoomControlStatus(w http.ResponseWriter, request *http.Req
 			return roomControlRecord{}, err
 		}
 		if record.Status == roomControlPending && record.authority != "" {
-			var live bool
-			err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1`+roomdirectory.LiveRoom+
-				` AND r.id = $1 AND h.incarnation = $2)`, record.RoomID, record.authority).Scan(&live)
+			live, err := roomdirectory.HasLiveAuthorityTx(ctx, tx, record.RoomID, record.authority)
 			if err != nil {
 				return roomControlRecord{}, err
 			}

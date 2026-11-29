@@ -9,6 +9,7 @@ import (
 	"slices"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/characters"
 )
 
 const accountImportAssetSource = "account-import"
@@ -42,9 +43,9 @@ func checkAccountImportStorage(ctx context.Context, tx *sql.Tx, target string, c
 // The caller holds the account and storage scopes and has fenced active room
 // writers. All changes commit together with the operator import receipt.
 func applyAccountImport(ctx context.Context, tx *sql.Tx, target, restoreID string, plan accountImportPlan) (map[string]string, error) {
-	mapping, err := restoreAccountImportCharacters(ctx, tx, target, plan.Characters)
+	mapping, err := characters.RestoreSnapshots(ctx, tx, target, plan.Characters)
 	if err != nil {
-		return nil, err
+		return nil, characterError(err)
 	}
 	if err := restoreAccountImportStorage(ctx, tx, target, plan.Storage); err != nil {
 		return nil, err
@@ -57,59 +58,9 @@ func applyAccountImport(ctx context.Context, tx *sql.Tx, target, restoreID strin
 		if err := restoreAccountImportWallet(ctx, tx, id, restoreID, plan.Wallets[character.ID]); err != nil {
 			return nil, err
 		}
-		if err := restoreAccountImportItems(ctx, tx, id, restoreID, plan.Items[character.ID]); err != nil {
+		if err := assets.ReplaceItemsInTx(ctx, tx, id, accountImportAssetSource, restoreID, plan.Items[character.ID]); err != nil {
 			return nil, err
 		}
-	}
-	return mapping, nil
-}
-
-func restoreAccountImportCharacters(ctx context.Context, tx *sql.Tx, target string,
-	characters []accountImportCharacter) (map[string]string, error) {
-	mapping := make(map[string]string, len(characters))
-	if len(characters) == 0 {
-		return mapping, nil
-	}
-	var count int
-	err := tx.QueryRowContext(ctx, `WITH locked AS (
-		SELECT id FROM characters WHERE account_id = $1 ORDER BY id FOR UPDATE
-	) SELECT COUNT(*) FROM locked`, target).Scan(&count)
-	if err != nil {
-		return nil, err
-	}
-	mapped := make(map[string]bool, len(characters))
-	for _, character := range characters {
-		// Use the character-name collation from PostgreSQL's unique constraint.
-		// IDs from another account never become target IDs.
-		var id, template string
-		err := tx.QueryRowContext(ctx, `SELECT id, template_key FROM characters WHERE account_id = $1
-			AND (id = $2 OR name = $3) ORDER BY (id = $2) DESC LIMIT 1`,
-			target, character.ID, character.Name).Scan(&id, &template)
-		switch {
-		case IsMissing(err):
-			if count >= maxCharactersPerAccount {
-				return nil, ErrConflict
-			}
-			id = rand.Text()
-			_, err = tx.ExecContext(ctx, `INSERT INTO characters (id, account_id, name, template_key, save_data)
-				VALUES ($1, $2, $3, $4, $5::jsonb)`, id, target, character.Name, character.Template, []byte(character.Save))
-			count++
-		case err != nil:
-			return nil, err
-		default:
-			if mapped[id] || template != character.Template {
-				return nil, ErrConflict
-			}
-			// Existing characters keep their name and identity. Advancing the
-			// target revision invalidates save writers issued before the import.
-			_, err = tx.ExecContext(ctx, `UPDATE characters SET save_data = $2::jsonb,
-				save_version = save_version + 1 WHERE id = $1`, id, []byte(character.Save))
-		}
-		if err != nil {
-			return nil, accountImportWriteError(err)
-		}
-		mapped[id] = true
-		mapping[character.ID] = id
 	}
 	return mapping, nil
 }
@@ -192,37 +143,6 @@ func restoreAccountImportWallet(ctx context.Context, tx *sql.Tx, character, rest
 		return nil
 	}
 	_, err = applyWalletAndRecord(ctx, tx, character, accountImportAssetSource, restoreID+"/wallet", changes, ItemStack{})
-	return err
-}
-
-func restoreAccountImportItems(ctx context.Context, tx *sql.Tx, character, restoreID string, items map[string]int64) error {
-	keys := slices.Sorted(maps.Keys(items))
-	quantities := make([]int64, len(keys))
-	for index, key := range keys {
-		quantities[index] = items[key]
-	}
-	// The character lock protects this snapshot from trades and other economy
-	// writers. Remove and upsert disjoint sets and account for each net delta.
-	_, err := tx.ExecContext(ctx, `WITH wanted AS (
-		SELECT item_key, quantity FROM unnest($4::varchar[], $5::bigint[]) AS archive(item_key, quantity)
-		WHERE quantity > 0
-	), before AS MATERIALIZED (
-		SELECT item_key, quantity FROM item_stacks WHERE character_id = $1
-	), removed AS (
-		DELETE FROM item_stacks AS stock WHERE character_id = $1
-		AND NOT EXISTS (SELECT 1 FROM wanted WHERE wanted.item_key = stock.item_key)
-	), restored AS (
-		INSERT INTO item_stacks (character_id, item_key, quantity)
-		SELECT $1, wanted.item_key, wanted.quantity FROM wanted LEFT JOIN before USING (item_key)
-		WHERE before.quantity IS DISTINCT FROM wanted.quantity
-		ON CONFLICT (character_id, item_key) DO UPDATE SET quantity = EXCLUDED.quantity
-	)
-	INSERT INTO asset_ledger (character_id, source, receipt_id, wallet_delta_count, item_key, item_delta)
-	SELECT $1, $2, $3 || '/item/' || item_key, 0, item_key,
-		COALESCE(wanted.quantity, 0) - COALESCE(before.quantity, 0)
-	FROM before FULL JOIN wanted USING (item_key)
-	WHERE COALESCE(wanted.quantity, 0) <> COALESCE(before.quantity, 0)
-	ORDER BY item_key`, character, accountImportAssetSource, restoreID, keys, quantities)
 	return err
 }
 

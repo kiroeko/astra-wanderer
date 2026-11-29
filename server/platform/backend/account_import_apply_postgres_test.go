@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/characters"
 )
 
 func TestPostgresAccountImportRestoresOwnedStateAndLedger(t *testing.T) {
@@ -118,7 +119,7 @@ func TestPostgresAccountImportRestoresOwnedStateAndLedger(t *testing.T) {
 	restoreID := rand.Text()
 	plan := accountImportPlan{
 		SourceAccount: source,
-		Characters: []accountImportCharacter{
+		Characters: []characters.RestoreSnapshot{
 			{ID: sourceMatch.ID, Name: sourceMatch.Name, Template: "fixture", Save: json.RawMessage(`{"format_version":1,"data":{"level":2}}`)},
 			{ID: remap.ID, Name: remap.Name, Template: "fixture", Save: json.RawMessage(`{"format_version":1,"data":{"level":3}}`)},
 		},

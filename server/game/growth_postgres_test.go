@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -106,6 +107,9 @@ func TestPostgresCharacterGrowthUsesConfirmedMaterialsAndChangesAdmission(t *tes
 		grown.Stats.RangedDamageBonus != 6 || len(grown.Equipment) != 1 || len(replayed.Equipment) != 1 ||
 		grown.Equipment[0].InstanceID == "" || grown.Equipment[0].InstanceID != replayed.Equipment[0].InstanceID {
 		t.Fatalf("incorrect growth or replay: %+v / %+v", grown, replayed)
+	}
+	if err := store.SaveCharacter(ctx, account, character.ID, character.Revision, character.Save.Data); !errors.Is(err, backend.ErrConflict) {
+		t.Fatalf("stale checkpoint could overwrite growth: %v", err)
 	}
 	request("POST", path+"/equipment", token, "equip", `{"slot":"weapon","item":""}`, 409, nil)
 	assertProfile := func(id string, expectedDamage, expectedRanged int32, hasCharged bool) {

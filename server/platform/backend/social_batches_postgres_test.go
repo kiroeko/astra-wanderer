@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"testing"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/community/relationships"
 )
 
 func TestPostgresSocialBatchRoutes(t *testing.T) {
@@ -80,7 +82,7 @@ func TestPostgresSocialBatchRoutes(t *testing.T) {
 	batch(first, actor, http.MethodPost, requests, 400)
 	batch(first, actor, http.MethodPost, requests, 400, left.ID, actor.ID)
 	batch(first, actor, http.MethodPost, requests, 400, left.ID, "bad key/with spaces")
-	tooMany := make([]string, maxSocialBatchTargets+1)
+	tooMany := make([]string, relationships.MaxBatchTargets+1)
 	for index := range tooMany {
 		tooMany[index] = left.ID
 	}

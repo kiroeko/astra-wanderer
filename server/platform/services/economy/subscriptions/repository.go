@@ -3,9 +3,37 @@ package subscriptions
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"strconv"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 )
+
+var (
+	ErrInvalid          = errors.New("invalid request")
+	ErrConflict         = errors.New("record already exists or has changed")
+	ErrForbidden        = errors.New("permission denied")
+	ErrNotFound         = errors.New("record not found")
+	ErrOwnerUnavailable = errors.New("no linked subscription owner")
+	ErrPlanUnavailable  = errors.New("no configured subscription plan")
+)
+
+func transact(ctx context.Context, db *sql.DB, operation func(*sql.Tx) (View, error)) (View, error) {
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return View{}, err
+	}
+	defer tx.Rollback()
+	result, err := operation(tx)
+	if err != nil {
+		return View{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return View{}, err
+	}
+	return result, nil
+}
 
 type rowQuery interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
@@ -126,6 +154,9 @@ func RecentPayments(ctx context.Context, db *sql.DB, provider, id string, limit 
 }
 
 func AccountHasAccess(ctx context.Context, db rowQuery, account, entitlement string) (bool, error) {
+	if !keys.Valid(account, 64) || !keys.Valid(entitlement, 64) {
+		return false, ErrInvalid
+	}
 	var allowed bool
 	err := db.QueryRowContext(ctx, `SELECT EXISTS (
 		SELECT 1 FROM platform_subscriptions s
@@ -135,4 +166,21 @@ func AccountHasAccess(ctx context.Context, db rowQuery, account, entitlement str
 			AND p.period_start <= statement_timestamp() AND statement_timestamp() < p.period_end
 	)`, account, entitlement).Scan(&allowed)
 	return allowed, err
+}
+
+// RetainedPlan returns the terms retained with an established
+// agreement so historical settlement evidence stays checkable after a catalog edit.
+func RetainedPlan(ctx context.Context, db rowQuery, provider, subscriptionID string) (string, Plan, error) {
+	if !keys.Valid(provider, 24) || !keys.Valid(subscriptionID, 64) {
+		return "", Plan{}, ErrInvalid
+	}
+	var product string
+	var plan Plan
+	err := db.QueryRowContext(ctx, `SELECT product_key, currency, amount, entitlement, period_unit, period_count
+		FROM platform_subscriptions WHERE provider_key = $1 AND subscription_id = $2`, provider, subscriptionID).
+		Scan(&product, &plan.Currency, &plan.Amount, &plan.Entitlement, &plan.Period, &plan.Frequency)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", Plan{}, ErrNotFound
+	}
+	return product, plan, err
 }

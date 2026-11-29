@@ -234,7 +234,7 @@ func (r Repository) Query(ctx context.Context, s Selection) (RoomDirectoryPage, 
 func (s Selection) Statement() (string, []any) {
 	filter := s.filter
 	statement := `SELECT r.snapshot, EXISTS (SELECT 1 FROM room_listings l WHERE l.room_id = r.id), h.accepts_rooms` +
-		LiveRoom + ` AND h.role <> 'matchmaker' AND r.id > $1`
+		liveRoom + ` AND h.role <> 'matchmaker' AND r.id > $1`
 	args := []any{s.after}
 	bind := func(value any) string {
 		args = append(args, value)

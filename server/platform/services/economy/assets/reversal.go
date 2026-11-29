@@ -3,7 +3,6 @@ package assets
 import (
 	"context"
 	"database/sql"
-	"errors"
 )
 
 // ReverseDelivery removes a complete grant from a locked character and appends
@@ -20,23 +19,20 @@ func ReverseDelivery(ctx context.Context, tx *sql.Tx, character, currency, sourc
 		}
 	}
 	if item.Quantity > 0 {
-		var quantity int64
-		err := tx.QueryRowContext(ctx, `SELECT quantity FROM item_stacks WHERE character_id = $1 AND item_key = $2`,
-			character, item.Key).Scan(&quantity)
-		if errors.Is(err, sql.ErrNoRows) || err == nil && quantity < item.Quantity {
-			return false, nil
-		}
-		if err != nil {
+		quantity, err := ReadItemQuantity(ctx, tx, character, item.Key)
+		if err != nil || quantity < item.Quantity {
 			return false, err
 		}
 		if quantity == item.Quantity {
 			_, err = tx.ExecContext(ctx, `DELETE FROM item_stacks WHERE character_id = $1 AND item_key = $2`, character, item.Key)
+			if err != nil {
+				return false, err
+			}
 		} else {
-			_, err = tx.ExecContext(ctx, `UPDATE item_stacks SET quantity = quantity - $3
-				WHERE character_id = $1 AND item_key = $2`, character, item.Key, item.Quantity)
-		}
-		if err != nil {
-			return false, err
+			debited, err := DebitItem(ctx, tx, character, item)
+			if err != nil || !debited {
+				return false, err
+			}
 		}
 	}
 	var deltas WalletAmounts

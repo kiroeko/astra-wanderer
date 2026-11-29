@@ -14,7 +14,7 @@ import (
 var (
 	ErrConflict     = errors.New("seat ownership conflicts")
 	ErrForbidden    = errors.New("seat access denied")
-	ErrUnauthorized = errors.New("seat login is unauthorized")
+	ErrUnauthorized = roomdirectory.ErrUnauthorized
 	ErrNotFound     = errors.New("seat location was not found")
 )
 
@@ -56,21 +56,12 @@ func (r Seats) Claim(ctx context.Context, authority HostAuthority, room string, 
 		return err
 	}
 	defer tx.Rollback()
-	lockedHosts, err := roomdirectory.LockHosts(ctx, tx, `SELECT h.id FROM room_hosts h
-		WHERE h.id = $1 OR h.id IN (SELECT r.host_id FROM hosted_seats s JOIN hosted_rooms r ON s.room_id = r.id
-			WHERE s.character_id = ANY($2)) ORDER BY h.id FOR SHARE`, authority.HostID, ids)
+	lockedHosts, err := roomdirectory.LockSeatHostsTx(ctx, tx, authority.HostID, ids)
 	if err != nil {
 		return err
 	}
-	var mode string
-	var checkpointEnabled bool
-	if err := tx.QueryRowContext(ctx, `SELECT r.mode_key, r.checkpoint_enabled`+roomdirectory.LiveRoom+
-		` AND r.id = $1 AND h.id = $2 AND h.incarnation = $3 AND EXISTS (
-			SELECT 1 FROM accounts a WHERE a.id = r.owner_id AND a.deletion_requested_at IS NULL) FOR SHARE OF r`,
-		room, authority.HostID, authority.Incarnation).Scan(&mode, &checkpointEnabled); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return roomdirectory.ErrUnavailable
-		}
+	mode, checkpointEnabled, err := roomdirectory.LockSeatRoomTx(ctx, tx, room, authority.HostID, authority.Incarnation)
+	if err != nil {
 		return err
 	}
 	for _, character := range ordered {
@@ -92,7 +83,7 @@ func (r Seats) Claim(ctx context.Context, authority HostAuthority, room string, 
 			if access.Generation != nil && *access.Generation != generation {
 				return ErrForbidden
 			}
-			if err := LockSessionAccess(ctx, tx, character.Account, session); err != nil {
+			if err := roomdirectory.LockSessionAccessTx(ctx, tx, character.Account, session); err != nil {
 				return err
 			}
 		}
@@ -102,18 +93,11 @@ func (r Seats) Claim(ctx context.Context, authority HostAuthority, room string, 
 			if placed != room {
 				// The directory sweeper can lag the lease deadline. Move the existing
 				// unique seat only after its locked authoritative lease has expired.
-				result, err := tx.ExecContext(ctx, `UPDATE hosted_seats s SET room_id = $1, access_generation = $4, access_session_id = NULLIF($5, '')
-					FROM hosted_rooms r JOIN room_hosts h ON h.id = r.host_id
-					WHERE s.character_id = $2 AND s.room_id = r.id AND h.id = ANY($3)
-					AND h.lease_until <= clock_timestamp() AND NOT `+roomdirectory.RoomRetainsCheckpoint, room, character.Character, lockedHosts, generation, session)
+				moved, err := roomdirectory.MoveExpiredSeatTx(ctx, tx, room, character.Character, lockedHosts, generation, session)
 				if err != nil {
 					return err
 				}
-				changed, err := result.RowsAffected()
-				if err != nil {
-					return err
-				}
-				if changed != 1 {
+				if !moved {
 					return ErrConflict
 				}
 			}
@@ -169,19 +153,4 @@ func (r Seats) Contains(ctx context.Context, room, character string) (bool, erro
 		return false, nil
 	}
 	return err == nil, err
-}
-
-// LockSessionAccess checks a bound game login in the caller's seat
-// transaction. A party grant without a login binding needs no session lock.
-func LockSessionAccess(ctx context.Context, tx *sql.Tx, owner, session string) error {
-	if session == "" {
-		return nil
-	}
-	var id string
-	err := tx.QueryRowContext(ctx, `SELECT id FROM auth_sessions WHERE id = $1 AND account_id = $2 AND scope = 'game'
-		AND revoked_at IS NULL AND NOT room_access_revoked FOR SHARE`, session, owner).Scan(&id)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ErrUnauthorized
-	}
-	return err
 }

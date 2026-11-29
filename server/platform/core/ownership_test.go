@@ -1,0 +1,92 @@
+package core_test
+
+import (
+	"errors"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+var tableMutation = regexp.MustCompile(`(?i)\b(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+(?:public\.)?([a-z_][a-z_0-9]*)\b`)
+
+func TestDomainWriteOwnership(t *testing.T) {
+	const (
+		relationships = "platform/services/community/relationships/"
+		subscriptions = "platform/services/economy/subscriptions/"
+		assets        = "platform/services/economy/assets/"
+		characters    = "platform/services/identity/characters/"
+		roomDirectory = "platform/services/rooms/directory/"
+	)
+	owners := map[string]string{
+		"friendships":                    relationships,
+		"friend_requests":                relationships,
+		"account_blocks":                 relationships,
+		"platform_subscriptions":         subscriptions,
+		"platform_subscription_payments": subscriptions,
+		"item_stacks":                    assets,
+		"wallets":                        assets,
+		"asset_ledger":                   assets,
+		"asset_ledger_wallet_deltas":     assets,
+		"characters":                     characters,
+		"deleted_characters":             characters,
+		"room_hosts":                     roomDirectory,
+		"hosted_rooms":                   roomDirectory,
+		"hosted_room_checkpoints":        roomDirectory,
+		"room_result_retirements":        roomDirectory,
+		"room_ordered_result_receipts":   roomDirectory,
+		"room_listings":                  roomDirectory,
+	}
+	server := filepath.Join("..", "..")
+	for _, directory := range []string{"platform/core", "platform/services", "platform/backend", "game", "cmd"} {
+		platformDirectory, inPlatform := strings.CutPrefix(directory, "platform/")
+		root := filepath.Join("..", platformDirectory)
+		if !inPlatform {
+			root = filepath.Join(server, directory)
+			// A standalone platform checkout has no application packages to scan.
+			if _, err := os.Stat(root); errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+		}
+		files := token.NewFileSet()
+		err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+			if err != nil || entry.IsDir() || filepath.Ext(path) != ".go" ||
+				strings.HasSuffix(path, "_test.go") || strings.HasSuffix(path, ".pb.go") {
+				return err
+			}
+			file, err := parser.ParseFile(files, path, nil, parser.SkipObjectResolution)
+			if err != nil {
+				return err
+			}
+			relative, err := filepath.Rel(root, path)
+			if err != nil {
+				return err
+			}
+			local := directory + "/" + filepath.ToSlash(relative)
+			ast.Inspect(file, func(node ast.Node) bool {
+				literal, ok := node.(*ast.BasicLit)
+				if !ok || literal.Kind != token.STRING {
+					return true
+				}
+				statement, _ := strconv.Unquote(literal.Value)
+				for _, mutation := range tableMutation.FindAllStringSubmatch(statement, -1) {
+					table := strings.ToLower(mutation[1])
+					if owner, owned := owners[table]; owned && !strings.HasPrefix(local, owner) {
+						t.Errorf("%s writes %s outside its owner %s", files.Position(literal.Pos()), table, owner)
+					}
+				}
+				return true
+			})
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+}

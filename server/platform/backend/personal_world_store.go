@@ -150,30 +150,8 @@ func scanWorldMembership(row rowScanner) (worldMembership, error) {
 const worldMembershipColumns = `world_id,token,room_id`
 
 func (s *Store) beginPersonalVisit(ctx context.Context, world string, user Identity, character string) (worldMembership, error) {
-	membership, err := scanWorldMembership(s.db.QueryRowContext(ctx, `INSERT INTO personal_world_memberships
-		(character_id,world_id,session_id,token) VALUES($1,$2,$3,$4)
-		ON CONFLICT(character_id) DO UPDATE SET
-		world_id=EXCLUDED.world_id, session_id=EXCLUDED.session_id,
-		token=CASE WHEN personal_world_memberships.world_id=$2 AND personal_world_memberships.session_id=$3 AND personal_world_memberships.token<>''
-			THEN personal_world_memberships.token ELSE EXCLUDED.token END,
-		room_id=CASE WHEN personal_world_memberships.world_id=$2 AND personal_world_memberships.session_id=$3
-			THEN personal_world_memberships.room_id ELSE '' END,
-		previous_room_id=CASE WHEN personal_world_memberships.world_id=$2 AND personal_world_memberships.session_id=$3
-			THEN personal_world_memberships.previous_room_id ELSE '' END,
-		host_id=CASE WHEN personal_world_memberships.world_id=$2 AND personal_world_memberships.session_id=$3
-			THEN personal_world_memberships.host_id ELSE '' END,
-		host_incarnation=CASE WHEN personal_world_memberships.world_id=$2 AND personal_world_memberships.session_id=$3
-			THEN personal_world_memberships.host_incarnation ELSE '' END,
-		updated_at=statement_timestamp()
-		WHERE (personal_world_memberships.world_id, personal_world_memberships.session_id) = ($2,$3)
-		OR NOT EXISTS (SELECT 1 FROM hosted_seats s JOIN hosted_rooms r ON r.id=s.room_id
-			JOIN room_hosts h ON h.id=r.host_id
-			WHERE s.character_id=$1 AND (h.lease_until > clock_timestamp() OR `+roomdirectory.RoomRetainsCheckpoint+`))
-		RETURNING `+worldMembershipColumns, character, world, user.SessionID, rand.Text()))
-	if errors.Is(err, ErrNotFound) {
-		return worldMembership{}, ErrConflict
-	}
-	return membership, err
+	visit, err := roomdirectory.New(s.db).BeginPersonalVisit(ctx, world, character, user.SessionID, rand.Text())
+	return worldMembership{personalReservation: personalReservation{WorldID: visit.World, Token: visit.Token}, Room: visit.Room}, directoryError(err)
 }
 
 func (s *Store) recoverPersonalVisit(ctx context.Context, world string, user Identity, character, oldRoom string) (worldMembership, error) {

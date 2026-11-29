@@ -12,6 +12,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 )
 
 var errGrowthMaterial = &backend.HTTPError{Status: http.StatusConflict, Code: "growth_material_missing", Message: "not enough confirmed materials"}
@@ -117,7 +118,7 @@ func (s *Service) characterGrowth(ctx context.Context, account, id string) (grow
 		return growthView{}, err
 	}
 	defer tx.Rollback()
-	character, err := backend.ScanCharacter(tx.QueryRowContext(ctx, `SELECT `+backend.CharacterColumns+` FROM characters WHERE account_id = $1 AND id = $2`, account, id))
+	character, err := backend.ReadCharacterInTx(ctx, tx, account, id)
 	if err != nil {
 		return growthView{}, err
 	}
@@ -140,9 +141,13 @@ func (s *Service) growthView(ctx context.Context, tx *sql.Tx, character backend.
 		ChargedBow:   slices.Contains(s.ProjectileActions[character.Template], exploration.ChargedArrowAction),
 		Stats: growthStats{MaxHealth: withDefault(profile.Attributes.MaxHealth, 200), AttackDamage: withDefault(profile.Attributes.Damage, 10),
 			AttackRange: withDefault(profile.Attributes.Range, 1000), MoveSpeed: withDefault(profile.Attributes.MoveSpeed, 80), RangedDamageBonus: profile.RangedDamageBonus}}
-	materials, err := growthMaterials(ctx, tx, character.ID)
+	stacks, err := assets.ReadItems(ctx, tx, character.ID)
 	if err != nil {
 		return growthView{}, err
+	}
+	materials := make(map[string]int64, len(stacks))
+	for _, stack := range stacks {
+		materials[stack.Key] = stack.Quantity
 	}
 	for _, spec := range s.Growth.Equipment {
 		owned := saved.Growth.Owned[spec.Key]
@@ -154,7 +159,7 @@ func (s *Service) growthView(ctx context.Context, tx *sql.Tx, character backend.
 		}
 	}
 	for _, spec := range s.Growth.Acquisitions {
-		owned, err := findGrowthCharacter(ctx, tx, character.AccountID, spec.Template.Key, false)
+		owned, err := backend.FirstCharacterOfTemplateInTx(ctx, tx, character.AccountID, spec.Template.Key)
 		if err != nil && err != backend.ErrNotFound {
 			return growthView{}, err
 		}
@@ -173,24 +178,6 @@ func (s *Service) growthView(ctx context.Context, tx *sql.Tx, character backend.
 	return view, nil
 }
 
-func growthMaterials(ctx context.Context, tx *sql.Tx, character string) (map[string]int64, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT item_key, quantity FROM item_stacks WHERE character_id = $1 AND quantity > 0`, character)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	materials := make(map[string]int64)
-	for rows.Next() {
-		var key string
-		var quantity int64
-		if err := rows.Scan(&key, &quantity); err != nil {
-			return nil, err
-		}
-		materials[key] = quantity
-	}
-	return materials, rows.Err()
-}
-
 func (s *Service) mutateGrowth(ctx context.Context, account, key string, request growthRequest) (json.RawMessage, error) {
 	if !backend.ValidKey(key, 96) || !backend.ValidKey(request.Character, 64) {
 		return nil, backend.ErrInvalid
@@ -200,8 +187,7 @@ func (s *Service) mutateGrowth(ctx context.Context, account, key string, request
 		return nil, err
 	}
 	return backend.InTx(ctx, s.Store, func(tx *sql.Tx) (json.RawMessage, error) {
-		var locked string
-		if err := tx.QueryRowContext(ctx, `SELECT id FROM accounts WHERE id = $1 AND deletion_requested_at IS NULL FOR UPDATE`, account).Scan(&locked); err != nil {
+		if err := identity.LockAccountForUpdate(ctx, tx, account); err != nil {
 			if backend.IsMissing(err) {
 				return nil, backend.ErrNotFound
 			}
@@ -217,8 +203,7 @@ func (s *Service) mutateGrowth(ctx context.Context, account, key string, request
 			}
 			return replay, err
 		}
-		character, err := backend.ScanCharacter(tx.QueryRowContext(ctx, `SELECT `+backend.CharacterColumns+` FROM characters WHERE account_id = $1 AND id = $2 FOR UPDATE`,
-			account, request.Character))
+		character, err := backend.LockCharacterInTx(ctx, tx, account, request.Character)
 		if err != nil {
 			return nil, err
 		}
@@ -287,7 +272,7 @@ func (s *Service) acquireGrowth(ctx context.Context, tx *sql.Tx, source backend.
 		return acquisitionReceipt{}, backend.ErrInvalid
 	}
 	spec := s.Growth.Acquisitions[index]
-	target, err := findGrowthCharacter(ctx, tx, source.AccountID, template, true)
+	target, err := backend.LockFirstCharacterOfTemplateInTx(ctx, tx, source.AccountID, template)
 	if err != nil && err != backend.ErrNotFound {
 		return acquisitionReceipt{}, err
 	}
@@ -315,25 +300,15 @@ func (s *Service) acquireGrowth(ctx context.Context, tx *sql.Tx, source backend.
 	return acquisitionReceipt{CharacterID: target.ID, Template: template, Refinement: saved.Growth.Refinement}, err
 }
 
-func findGrowthCharacter(ctx context.Context, tx *sql.Tx, account, template string, lock bool) (backend.Character, error) {
-	query := `SELECT ` + backend.CharacterColumns + ` FROM characters WHERE account_id = $1 AND template_key = $2 ORDER BY created_at, id LIMIT 1`
-	if lock {
-		query += ` FOR UPDATE`
-	}
-	return backend.ScanCharacter(tx.QueryRowContext(ctx, query, account, template))
-}
-
 func spendGrowthMaterial(ctx context.Context, tx *sql.Tx, character, receipt string, cost backend.ItemStack) error {
-	var remaining int64
-	err := tx.QueryRowContext(ctx, `UPDATE item_stacks SET quantity = quantity - $3 WHERE character_id = $1 AND item_key = $2 AND quantity >= $3 RETURNING quantity`,
-		character, cost.Key, cost.Quantity).Scan(&remaining)
-	if backend.IsMissing(err) {
-		return errGrowthMaterial
-	}
+	spent, err := assets.SpendItem(ctx, tx, character, "growth", receipt, cost)
 	if err != nil {
 		return err
 	}
-	return assets.RecordItemChange(ctx, tx, character, "growth", receipt, backend.ItemStack{Key: cost.Key, Quantity: -cost.Quantity})
+	if !spent {
+		return errGrowthMaterial
+	}
+	return nil
 }
 
 func writeGrowthSave(ctx context.Context, tx *sql.Tx, character backend.Character, growth characterGrowth) (backend.Character, error) {
@@ -350,10 +325,9 @@ func writeGrowthSave(ctx context.Context, tx *sql.Tx, character backend.Characte
 	if err != nil {
 		return backend.Character{}, err
 	}
-	save, err := backend.EncodeSave(data)
-	if err != nil {
+	updated, err := backend.SaveLockedCharacterInTx(ctx, tx, character, data)
+	if err == backend.ErrInvalid {
 		return backend.Character{}, fmt.Errorf("encode growth save: %w", err)
 	}
-	return backend.ScanCharacter(tx.QueryRowContext(ctx, `UPDATE characters SET save_data = $2::jsonb, save_version = save_version + 1 WHERE id = $1 RETURNING `+backend.CharacterColumns,
-		character.ID, string(save)))
+	return updated, err
 }

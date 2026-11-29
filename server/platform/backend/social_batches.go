@@ -5,9 +5,9 @@ import (
 	"database/sql"
 	"net/http"
 	"slices"
-)
 
-const maxSocialBatchTargets = 64
+	"github.com/kiroeko/astra-wanderer/server/platform/services/community/relationships"
+)
 
 type SocialBatchInput struct {
 	AccountIDs []string `json:"account_ids"`
@@ -30,23 +30,9 @@ func (a *API) registerSocialBatchRoutes() {
 	a.Protect("POST /v1/social/blocks", a.socialBatchEndpoint("social.blocks.add_batch", a.store.BlockAccounts))
 }
 
-// LookupPublicAccounts returns visible player accounts once, in first-requested order.
 func (s *Store) LookupPublicAccounts(ctx context.Context, viewer string, targets []string) ([]PublicAccount, error) {
-	if len(targets) == 0 || len(targets) > maxSocialBatchTargets {
-		return nil, ErrInvalid
-	}
-	for _, id := range targets {
-		if !ValidKey(id, 64) {
-			return nil, ErrInvalid
-		}
-	}
-	return s.listAccounts(ctx, `SELECT a.id, a.display_name, `+onlineSQL+`
-		FROM (SELECT id, min(position) AS position FROM unnest($2::varchar[])
-			WITH ORDINALITY AS requested(id, position) GROUP BY id) wanted
-		JOIN accounts a ON a.id = wanted.id
-		WHERE a.role = 'player' AND a.deletion_requested_at IS NULL
-			AND (a.banned_until IS NULL OR a.banned_until <= statement_timestamp())
-			AND `+notBlockedSQL+` ORDER BY wanted.position`, viewer, targets)
+	accounts, err := relationships.LookupPublicAccounts(ctx, s.db, viewer, targets)
+	return accounts, relationshipError(err)
 }
 
 func (a *API) socialBatchEndpoint(id string, change func(context.Context, string, []string) error) accountEndpoint {
@@ -86,7 +72,7 @@ func (s *Store) BlockAccounts(ctx context.Context, account string, targets []str
 
 func (s *Store) changeSocialBatch(ctx context.Context, account string, targets []string,
 	change func(*sql.Tx, relationship, string) error) error {
-	if len(targets) == 0 || len(targets) > maxSocialBatchTargets {
+	if len(targets) == 0 || len(targets) > relationships.MaxBatchTargets {
 		return ErrInvalid
 	}
 	for _, target := range targets {

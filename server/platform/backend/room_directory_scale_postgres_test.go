@@ -286,11 +286,11 @@ type directoryScalePlanNode struct {
 	NodeType          string                   `json:"Node Type"`
 	Relation          string                   `json:"Relation Name"`
 	Index             string                   `json:"Index Name"`
-	Rows              int                      `json:"Actual Rows"`
+	Rows              float64                  `json:"Actual Rows"`
 	Loops             int                      `json:"Actual Loops"`
-	RowsRemoved       int                      `json:"Rows Removed by Filter"`
-	RowsRecheck       int                      `json:"Rows Removed by Index Recheck"`
-	RowsRemovedByJoin int                      `json:"Rows Removed by Join Filter"`
+	RowsRemoved       float64                  `json:"Rows Removed by Filter"`
+	RowsRecheck       float64                  `json:"Rows Removed by Index Recheck"`
+	RowsRemovedByJoin float64                  `json:"Rows Removed by Join Filter"`
 	SharedHitBlocks   int                      `json:"Shared Hit Blocks"`
 	SharedReadBlocks  int                      `json:"Shared Read Blocks"`
 	Children          []directoryScalePlanNode `json:"Plans"`
@@ -312,12 +312,12 @@ func explainDirectoryScale(t *testing.T, ctx context.Context, store *Store, view
 		t.Fatalf("could not read PostgreSQL plan: %v", err)
 	}
 	root := plans[0]
-	t.Logf("explain planning_ms=%.3f execution_ms=%.3f result_rows=%d shared_hits=%d shared_reads=%d",
+	t.Logf("explain planning_ms=%.3f execution_ms=%.3f result_rows=%g shared_hits=%d shared_reads=%d",
 		root.Planning, root.Execution, root.Plan.Rows, root.Plan.SharedHitBlocks, root.Plan.SharedReadBlocks)
 	var logPlan func(directoryScalePlanNode)
 	logPlan = func(node directoryScalePlanNode) {
 		if node.Relation != "" || node.Index != "" || node.RowsRemovedByJoin != 0 {
-			t.Logf("plan_node=%q relation=%q index=%q rows_per_loop=%d loops=%d rows_filtered_per_loop=%d rows_rechecked_per_loop=%d rows_join_filtered_per_loop=%d",
+			t.Logf("plan_node=%q relation=%q index=%q rows_per_loop=%g loops=%d rows_filtered_per_loop=%g rows_rechecked_per_loop=%g rows_join_filtered_per_loop=%g",
 				node.NodeType, node.Relation, node.Index, node.Rows, node.Loops, node.RowsRemoved, node.RowsRecheck, node.RowsRemovedByJoin)
 		}
 		for _, child := range node.Children {

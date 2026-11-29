@@ -210,7 +210,7 @@ func TestPostgresRoomCheckpointSurvivesNativeHostTermination(t *testing.T) {
 		return err == nil
 	})
 	t.Logf("source PID %d terminated, exact checkpoint available after %s", process.Process.Pid, time.Since(crash).Round(time.Millisecond))
-	identity, err := netcode.InspectRecoveryCheckpoint(retained.data)
+	identity, err := netcode.InspectRecoveryCheckpoint(retained.Data)
 	if err != nil || identity.Epoch != clients[0].welcome.Baseline.Epoch || len(identity.Principals) != 2 {
 		t.Fatalf("retained checkpoint differs from the actual room: %+v %v", identity, err)
 	}
@@ -219,7 +219,7 @@ func TestPostgresRoomCheckpointSurvivesNativeHostTermination(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mode.Options.Recovery = &netcode.RoomRecovery{Checkpoint: retained.data, Publish: func(room *netcode.Room) error {
+	mode.Options.Recovery = &netcode.RoomRecovery{Checkpoint: retained.Data, Publish: func(room *netcode.Room) error {
 		return target.directory.completeRecovery(ctx, claim, room)
 	}}
 	if _, err := target.network.AddRoom(first.ID, mode.Options); err != nil {

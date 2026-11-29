@@ -123,26 +123,7 @@ func (d *roomDirectory) recoveryCandidates(ctx context.Context, after string) ([
 	for i, mode := range modes {
 		fingerprints[i] = d.modeFingerprints[mode]
 	}
-	rows, err := d.store.db.QueryContext(ctx, `SELECT r.id FROM hosted_rooms r JOIN room_hosts h ON r.host_id = h.id
-		JOIN hosted_room_checkpoints cp ON cp.room_id = r.id AND cp.holder_incarnation = h.incarnation
-		JOIN unnest($1::text[], $5::text[]) AS supported(mode_key, fingerprint)
-			ON supported.mode_key = r.mode_key AND supported.fingerprint = cp.mode_fingerprint
-		WHERE r.checkpoint_enabled AND `+eligibleRecoverySource+`
-		AND cp.recover_until > clock_timestamp() AND `+recentRecoveryImage+`
-		ORDER BY (r.id <= $3), r.id LIMIT $4`, modes, checkpointLeaseLagSeconds, after, checkpointRestoreBatch, fingerprints)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		ids = append(ids, id)
-	}
-	return ids, rows.Err()
+	return d.projection().RecoveryCandidates(ctx, modes, fingerprints, checkpointLeaseLagSeconds, after, checkpointRestoreBatch)
 }
 
 func ordinaryRecoveryRace(err error) bool {
@@ -152,11 +133,11 @@ func ordinaryRecoveryRace(err error) bool {
 }
 
 func (r *Rooms) restoreRoom(ctx context.Context, candidate retainedRoomCheckpoint) error {
-	mode, exists := r.modes[candidate.mode]
-	if !exists || mode.Options.Recovery == nil || !r.directory.recoveryEnabled(candidate.view) {
+	mode, exists := r.modes[candidate.Mode]
+	if !exists || mode.Options.Recovery == nil || !r.directory.recoveryEnabled(candidate.View) {
 		return ErrInvalid
 	}
-	if candidate.fingerprint != r.directory.modeFingerprints[mode.Key] {
+	if candidate.Fingerprint != r.directory.modeFingerprints[mode.Key] {
 		return ErrConflict
 	}
 	if !r.admitMu.TryLock() {
@@ -167,7 +148,7 @@ func (r *Rooms) restoreRoom(ctx context.Context, candidate retainedRoomCheckpoin
 		return netcode.ErrRoomBusy
 	}
 	defer r.mu.Unlock()
-	if r.draining || !r.LeaseActive() || r.items[candidate.room].room != nil || r.network.PeerCount() >= r.network.Limits().MaxConnections {
+	if r.draining || !r.LeaseActive() || r.items[candidate.Room].room != nil || r.network.PeerCount() >= r.network.Limits().MaxConnections {
 		return netcode.ErrRoomBusy
 	}
 	if len(r.placements) == 0 {
@@ -179,19 +160,19 @@ func (r *Rooms) restoreRoom(ctx context.Context, candidate retainedRoomCheckpoin
 	}
 
 	options := r.roomOptions(mode)
-	if candidate.view.Personal {
+	if candidate.View.Personal {
 		var err error
-		options, err = r.preparePersonalWorldOptions(ctx, mode, options, candidate.view.WorldID, candidate.room)
+		options, err = r.preparePersonalWorldOptions(ctx, mode, options, candidate.View.WorldID, candidate.Room)
 		if err != nil {
 			return err
 		}
 	}
-	options.Recovery.Checkpoint = candidate.data
-	options.Recovery.ResumeBy = candidate.recoverUntil
+	options.Recovery.Checkpoint = candidate.Data
+	options.Recovery.ResumeBy = candidate.RecoverUntil
 	options.Recovery.CheckResume = func(ctx context.Context, character string) (bool, error) {
 		ctx, cancel := context.WithTimeout(ctx, checkpointTaskTimeout)
 		defer cancel()
-		return r.directory.recoveryResumeAllowed(ctx, candidate.room, character)
+		return r.directory.recoveryResumeAllowed(ctx, candidate.Room, character)
 	}
 	placements := make(map[string]placement)
 	options.Recovery.Publish = func(room *netcode.Room) error {
@@ -206,43 +187,43 @@ func (r *Rooms) restoreRoom(ctx context.Context, candidate retainedRoomCheckpoin
 		}
 		return CommitIdempotent(ctx, checkpointTaskTimeout, func(work context.Context) error {
 			return r.directory.publishRecovery(work, claim, room, func(tx *sql.Tx, seats []recoverySeatAccess) error {
-				return r.prepareRecoveryPlacements(work, tx, mode, room, seats, placements, candidate.view.WorldID)
+				return r.prepareRecoveryPlacements(work, tx, mode, room, seats, placements, candidate.View.WorldID)
 			})
 		})
 	}
-	room, err := r.network.AddRoom(candidate.room, options)
+	room, err := r.network.AddRoom(candidate.Room, options)
 	if err != nil {
 		return err
 	}
 	for id, placed := range placements {
 		r.placements[id] = placed
 	}
-	r.items[candidate.room] = roomInstance{control: newRoomControlGate(), room: room, owner: candidate.view.Owner, definition: candidate.view.CreateRoom,
-		createRequest: candidate.original, requestID: candidate.requestKey, matchRoom: candidate.matchRoom, worldID: candidate.view.WorldID, idleSince: time.Now()}
+	r.items[candidate.Room] = roomInstance{control: newRoomControlGate(), room: room, owner: candidate.View.Owner, definition: candidate.View.CreateRoom,
+		createRequest: candidate.Original, requestID: candidate.RequestKey, matchRoom: candidate.MatchRoom, worldID: candidate.View.WorldID, idleSince: time.Now()}
 	return nil
 }
 
 func (r *Rooms) prepareRecoveryPlacements(ctx context.Context, tx *sql.Tx, mode Mode, room *netcode.Room,
 	seats []recoverySeatAccess, placements map[string]placement, world string) error {
 	for _, seat := range seats {
-		if r.placements[seat.id].room != nil || r.bans[seat.owner].After(time.Now()) {
+		if r.placements[seat.Character].room != nil || r.bans[seat.Account].After(time.Now()) {
 			return ErrConflict
 		}
-		placed := placement{room: room, account: seat.owner, personalWorld: world,
-			access: admission.AccessState{Generation: seat.generation, Session: seat.session, Valid: true}}
+		placed := placement{room: room, account: seat.Account, personalWorld: world,
+			access: admission.AccessState{Generation: seat.Generation, Session: seat.Session, Valid: true}}
 		if mode.Checkpoint != nil {
-			character, err := ScanCharacter(tx.QueryRowContext(ctx, `SELECT `+CharacterColumns+` FROM characters WHERE id = $1 AND account_id = $2`, seat.id, seat.owner))
+			character, err := ReadCharacterInTx(ctx, tx, seat.Account, seat.Character)
 			if err != nil {
 				return err
 			}
 			progress := new(netcode.ActorCheckpoint)
-			if err := room.BindRecoveredActor(seat.id, progress); err != nil {
+			if err := room.BindRecoveredActor(seat.Character, progress); err != nil {
 				return err
 			}
 			placed.progress = &characterProgress{character: character, actor: progress,
 				capture: mode.Checkpoint, nextSave: time.Now().Add(checkpointInterval), worldID: world, modeKey: mode.Key}
 		}
-		placements[seat.id] = placed
+		placements[seat.Character] = placed
 	}
 	return nil
 }

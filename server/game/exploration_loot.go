@@ -295,7 +295,7 @@ func (s *Service) lockLootMember(ctx context.Context, tx *sql.Tx, place lootLoca
 	} else if s.Rooms != nil {
 		return s.Rooms.LockPublicMemberCharacter(ctx, tx, place.member, caller, character)
 	}
-	return lockLootCharacter(ctx, tx, caller.ID, character)
+	return backend.LockCharacterInTx(ctx, tx, caller.ID, character)
 }
 
 func claimNearbyLoot(ctx context.Context, tx *sql.Tx, place lootLocation, profile backend.Character, dropID string, actor netcode.ActorState,
@@ -304,11 +304,6 @@ func claimNearbyLoot(ctx context.Context, tx *sql.Tx, place lootLocation, profil
 		return combat.ReadView(actor).GetHealth() > 0 && inPickupRange(actor, drop.Position, grid) &&
 			(reachable == nil || reachable(actor, drop.Position))
 	})
-}
-
-func lockLootCharacter(ctx context.Context, tx *sql.Tx, account, character string) (backend.Character, error) {
-	return backend.ScanCharacter(tx.QueryRowContext(ctx, `SELECT `+backend.CharacterColumns+` FROM characters
-			WHERE id = $1 AND account_id = $2 FOR UPDATE`, character, account))
 }
 
 func inPickupRange(actor netcode.ActorState, target exploration.Point, grid netcode.RecordGrid) bool {
@@ -378,10 +373,9 @@ func awardExplorationExperience(ctx context.Context, tx *sql.Tx, character backe
 	if err != nil {
 		return ExplorationProgress{}, err
 	}
-	save, err := backend.EncodeSave(data)
-	if err != nil {
+	_, err = backend.SaveLockedCharacterInTx(ctx, tx, character, data)
+	if err == backend.ErrInvalid {
 		return ExplorationProgress{}, err
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE characters SET save_data = $1, save_version = save_version+1 WHERE id = $2`, save, character.ID)
 	return progress, err
 }

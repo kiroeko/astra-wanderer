@@ -1,4 +1,4 @@
-// Package directory owns the durable room projection and its read rules.
+// Package directory owns the durable room projection and its authority fences.
 package directory
 
 import (
@@ -9,10 +9,12 @@ import (
 )
 
 var (
-	ErrInvalid     = errors.New("invalid request")
-	ErrNotFound    = errors.New("record not found")
-	ErrConflict    = errors.New("record already exists or has changed")
-	ErrUnavailable = errors.New("room host is unavailable")
+	ErrInvalid      = errors.New("invalid request")
+	ErrNotFound     = errors.New("record not found")
+	ErrConflict     = errors.New("record already exists or has changed")
+	ErrUnavailable  = errors.New("room host is unavailable")
+	ErrForbidden    = errors.New("room access is denied")
+	ErrUnauthorized = errors.New("seat login is unauthorized")
 )
 
 type Repository struct {
@@ -25,16 +27,16 @@ type rowScanner interface{ Scan(...any) error }
 
 func isMissing(err error) bool { return errors.Is(err, sql.ErrNoRows) }
 
-const LiveRoom = ` FROM hosted_rooms r JOIN room_hosts h ON h.id = r.host_id WHERE h.lease_until > statement_timestamp() AND r.recovery_ready`
-const discoverableRoom = LiveRoom + ` AND EXISTS (SELECT 1 FROM room_listings l WHERE l.room_id = r.id)`
+const liveRoom = ` FROM hosted_rooms r JOIN room_hosts h ON h.id = r.host_id WHERE h.lease_until > statement_timestamp() AND r.recovery_ready`
+const discoverableRoom = liveRoom + ` AND EXISTS (SELECT 1 FROM room_listings l WHERE l.room_id = r.id)`
 
 func (r Repository) Get(ctx context.Context, id string) (RoomView, error) {
-	return ScanRoom(r.db.QueryRowContext(ctx, `SELECT r.snapshot`+LiveRoom+` AND r.id = $1`, id))
+	return ScanRoom(r.db.QueryRowContext(ctx, `SELECT r.snapshot`+liveRoom+` AND r.id = $1`, id))
 }
 
 func (r Repository) ByRequest(ctx context.Context, owner, requestID string, request CreateRoom) (RoomView, error) {
 	var snapshot, original []byte
-	err := r.db.QueryRowContext(ctx, `SELECT r.snapshot, r.create_request`+LiveRoom+
+	err := r.db.QueryRowContext(ctx, `SELECT r.snapshot, r.create_request`+liveRoom+
 		` AND r.owner_id = $1 AND r.request_id = $2`, owner, requestID).Scan(&snapshot, &original)
 	if isMissing(err) {
 		return RoomView{}, ErrNotFound
@@ -68,12 +70,12 @@ func ScanRoom(row rowScanner) (RoomView, error) {
 }
 
 func (r Repository) ActiveWorld(ctx context.Context, owner, mode string) (RoomView, error) {
-	const query = "SELECT r.snapshot" + LiveRoom + " AND r.owner_id = $1 AND r.mode_key = $2 AND r.world_id IS NOT NULL AND r.parent_room_id IS NULL"
+	const query = "SELECT r.snapshot" + liveRoom + " AND r.owner_id = $1 AND r.mode_key = $2 AND r.world_id IS NOT NULL AND r.parent_room_id IS NULL"
 	return ScanRoom(r.db.QueryRowContext(ctx, query, owner, mode))
 }
 
 func (r Repository) HeldRoom(ctx context.Context, character string) (RoomView, error) {
-	return ScanRoom(r.db.QueryRowContext(ctx, "SELECT r.snapshot"+LiveRoom+
+	return ScanRoom(r.db.QueryRowContext(ctx, "SELECT r.snapshot"+liveRoom+
 		" AND r.id = (SELECT room_id FROM hosted_seats WHERE character_id = $1)", character))
 }
 
@@ -122,4 +124,12 @@ func (r Repository) Hosts(ctx context.Context) ([]Node, error) {
 		result = append(result, node)
 	}
 	return result, rows.Err()
+}
+
+func duplicateRecord(err error) error {
+	var state interface{ SQLState() string }
+	if errors.As(err, &state) && state.SQLState() == "23505" {
+		return ErrConflict
+	}
+	return err
 }

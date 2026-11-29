@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 )
 
 const reconcilePlatformPurchasePermission = "purchases.reconcile"
@@ -41,14 +42,6 @@ type fulfilledPlatformPurchase struct {
 	item                                  ItemStack
 }
 
-func platformOwnerHash(id string) []byte {
-	if id == "" {
-		return []byte{}
-	}
-	sum := sha256.Sum256([]byte(id))
-	return sum[:]
-}
-
 func readPlatformPurchaseReversal(ctx context.Context, db rowQuery, provider, order string) (*platformPurchaseReversal, error) {
 	var reversal platformPurchaseReversal
 	err := db.QueryRowContext(ctx, `SELECT kind, status, confirmed_at, recovered_at
@@ -68,7 +61,7 @@ func (p fulfilledPlatformPurchase) matches(order string, proof VerifiedPurchase)
 		return proof.ExternalAccountID == "" && proof.AccountID == p.account
 	}
 	return proof.AccountID == "" && ValidKey(proof.ExternalAccountID, 96) &&
-		bytes.Equal(p.ownerHash, platformOwnerHash(proof.ExternalAccountID))
+		bytes.Equal(p.ownerHash, identity.ProviderOwnerHash(proof.ExternalAccountID))
 }
 
 func readFulfilledPlatformPurchase(ctx context.Context, tx rowQuery, provider, order string) (fulfilledPlatformPurchase, error) {

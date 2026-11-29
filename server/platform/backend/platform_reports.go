@@ -5,8 +5,9 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/subscriptions"
 )
 
 const platformReportBatch = 1000
@@ -193,57 +194,15 @@ func (s *Store) claimPlatformReportEntry(ctx context.Context, provider string) (
 
 func (s *Store) applyPlatformReportEntry(ctx context.Context, config PlatformConfig, entry PlatformSettlementEntry) (string, error) {
 	if entry.Payment != nil {
-		payment := *entry.Payment
-		plan := config.Subscriptions[payment.Product]
-		if payment.PeriodEnd.IsZero() {
-			product, retained, err := s.PlatformSubscriptionPlan(ctx, config.Key, payment.SubscriptionID)
-			switch {
-			case err == nil && product != payment.Product:
-				return "evidence_mismatch", nil
-			case err == nil:
-				plan = retained
-			case !errors.Is(err, ErrNotFound):
-				return "", err
-			}
-			if !plan.Valid() {
-				return "unsupported", nil
-			}
-			payment.PeriodEnd = plan.End(payment.PeriodStart)
-		}
-		_, err := s.ApplyPlatformSubscriptionPayment(ctx, config.Key, plan, payment)
-		switch {
-		case errors.Is(err, ErrSubscriptionOwnerUnavailable):
-			return "owner_unavailable", nil
-		case errors.Is(err, ErrConflict), errors.Is(err, ErrForbidden):
-			return "evidence_mismatch", nil
-		case errors.Is(err, ErrInvalid), errors.Is(err, ErrSubscriptionPlanUnavailable):
-			return "unsupported", nil
-		case err != nil:
-			return "", err
+		issue, err := subscriptions.ApplyReportedPayment(ctx, s.db, config.Key, config.Subscriptions, entry.Payment.evidence())
+		if issue != "" || err != nil {
+			return issue, subscriptionError(err)
 		}
 	}
 	if entry.Agreement != nil {
-		agreement := *entry.Agreement
-		if agreement.Product == "" {
-			product, _, err := s.PlatformSubscriptionPlan(ctx, config.Key, agreement.SubscriptionID)
-			if errors.Is(err, ErrNotFound) {
-				return "owner_unavailable", nil
-			}
-			if err != nil {
-				return "", err
-			}
-			agreement.Product = product
-		}
-		_, err := s.ApplyPlatformSubscriptionAgreement(ctx, config.Key, config.Subscriptions[agreement.Product], agreement)
-		switch {
-		case errors.Is(err, ErrSubscriptionOwnerUnavailable):
-			return "owner_unavailable", nil
-		case errors.Is(err, ErrConflict), errors.Is(err, ErrForbidden):
-			return "evidence_mismatch", nil
-		case errors.Is(err, ErrInvalid), errors.Is(err, ErrSubscriptionPlanUnavailable):
-			return "unsupported", nil
-		case err != nil:
-			return "", err
+		issue, err := subscriptions.ApplyReportedAgreement(ctx, s.db, config.Key, config.Subscriptions, *entry.Agreement)
+		if issue != "" || err != nil {
+			return issue, subscriptionError(err)
 		}
 	}
 	if entry.Order != nil {

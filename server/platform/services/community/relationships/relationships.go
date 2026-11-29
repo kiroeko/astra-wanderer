@@ -1,4 +1,4 @@
-// Package relationships owns friendship, invitation, and block mutations.
+// Package relationships owns friendship, invitation, and block data.
 // Callers lock affected accounts in order and stage cross-domain side effects
 // in the same transaction as the relationship change.
 package relationships
@@ -11,6 +11,7 @@ import (
 )
 
 var (
+	ErrInvalid  = errors.New("invalid relationship input")
 	ErrBlocked  = errors.New("the accounts are blocked")
 	ErrConflict = errors.New("relationship limit or conflicting request")
 	ErrNotFound = errors.New("relationship not found")
@@ -151,4 +152,18 @@ func removeRequests(ctx context.Context, tx *sql.Tx, left, right string) error {
 	_, err := tx.ExecContext(ctx, `DELETE FROM friend_requests WHERE (sender_id = $1 AND target_id = $2)
 		OR (sender_id = $2 AND target_id = $1)`, left, right)
 	return err
+}
+
+// RetireAccountTx removes all relationships of a locked account being purged.
+func RetireAccountTx(ctx context.Context, tx *sql.Tx, account string) error {
+	for _, query := range []string{
+		`DELETE FROM friend_requests WHERE sender_id = $1 OR target_id = $1`,
+		`DELETE FROM friendships WHERE first_id = $1 OR second_id = $1`,
+		`DELETE FROM account_blocks WHERE blocker_id = $1 OR target_id = $1`,
+	} {
+		if _, err := tx.ExecContext(ctx, query, account); err != nil {
+			return err
+		}
+	}
+	return nil
 }

@@ -11,6 +11,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/characters"
 )
 
 func TestExpeditionProjectileGrantsUseServerTemplate(t *testing.T) {
@@ -35,7 +36,7 @@ func TestExpeditionProjectileGrantsUseServerTemplate(t *testing.T) {
 				{"unknown", `{"projectile_actions":[9],"template":"farshot"}`, false},
 				{"farshot", `{"projectile_actions":[],"template":"vanguard"}`, true},
 			} {
-				character := backend.Character{Template: tc.key, Save: backend.CharacterSave{Data: json.RawMessage(tc.save)}}
+				character := backend.Character{Profile: characters.Profile{Template: tc.key, Save: backend.CharacterSave{Data: json.RawMessage(tc.save)}}}
 				check := func(data []byte, err error) {
 					t.Helper()
 					if err != nil {

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/credentials"
 )
 
@@ -324,7 +325,7 @@ func (s *Store) redeemPlatformPurchase(ctx context.Context, config PlatformConfi
 		if _, err := tx.ExecContext(ctx, `INSERT INTO platform_purchases
 			(provider_key, order_id, account_id, character_id, product_key, gold, item_key, quantity, amount, currency, external_owner_hash)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`, out.Provider, out.Order, account, character, out.Product,
-			out.Gold, out.Item.Key, out.Item.Quantity, purchase.Amount, purchase.Currency, platformOwnerHash(purchase.ExternalAccountID)); err != nil {
+			out.Gold, out.Item.Key, out.Item.Quantity, purchase.Amount, purchase.Currency, identity.ProviderOwnerHash(purchase.ExternalAccountID)); err != nil {
 			return PlatformReceipt{}, DuplicateRecord(err)
 		}
 		if out.Item.Quantity > 0 {

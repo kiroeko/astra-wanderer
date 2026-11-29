@@ -149,8 +149,7 @@ func (r *Rooms) LockPublicMemberCharacter(ctx context.Context, tx *sql.Tx, membe
 	if err := r.fenceMemberRoom(ctx, tx, member); err != nil {
 		return Character{}, err
 	}
-	profile, err := ScanCharacter(tx.QueryRowContext(ctx, `SELECT `+CharacterColumns+` FROM characters
-		WHERE id = $1 AND account_id = $2 FOR UPDATE`, character, caller.ID))
+	profile, err := LockCharacterInTx(ctx, tx, caller.ID, character)
 	if err != nil {
 		return Character{}, err
 	}

@@ -433,11 +433,7 @@ func (r *Rooms) roomOptions(mode Mode) netcode.RoomOptions {
 func (r *Rooms) activeWorld(ctx context.Context, owner string, request roomdirectory.CreateRoom) (roomdirectory.RoomView, error) {
 	prior, err := r.directory.projection().ActiveWorld(ctx, owner, request.Mode)
 	if errors.Is(err, roomdirectory.ErrNotFound) && request.Personal {
-		var recovering bool
-		lookup := r.store.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM hosted_rooms r JOIN room_hosts h ON h.id = r.host_id
-			WHERE r.owner_id = $1 AND r.mode_key = $2 AND r.parent_room_id IS NULL AND r.world_id IS NOT NULL
-			AND (NOT r.recovery_ready OR h.lease_until <= clock_timestamp()) AND `+roomdirectory.RoomRetainsCheckpoint+`)`,
-			owner, request.Mode).Scan(&recovering)
+		recovering, lookup := r.directory.projection().RecoveringWorld(ctx, owner, request.Mode)
 		if lookup != nil {
 			return roomdirectory.RoomView{}, lookup
 		}

@@ -6,14 +6,13 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"net/http"
 	"net/netip"
 	"net/url"
 	"slices"
-	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -121,29 +120,14 @@ func (r *Rooms) EnableCluster(ctx context.Context, store *Store, key string, opt
 			d.modeFingerprints[mode] = fingerprint
 		}
 	}
-	fingerprints, err := json.Marshal(d.modeFingerprints)
-	if err != nil {
-		return err
-	}
-	_, err = InTx(ctx, store, func(tx *sql.Tx) (struct{}, error) {
-		if _, err := roomdirectory.LockHosts(ctx, tx, `SELECT id FROM room_hosts WHERE id = $1 AND lease_until <= clock_timestamp() FOR UPDATE`, r.node.ID); err != nil {
-			return struct{}{}, err
-		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM room_hosts h WHERE h.id = $1 AND h.lease_until <= clock_timestamp() AND NOT `+hostRetainsCheckpoints, r.node.ID); err != nil {
-			return struct{}{}, err
-		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO room_hosts (id, incarnation, api_origin, udp_endpoint, direct_ip, udp_identity, lease_until,
-			region, mode_keys, max_rooms, max_connections, connections, cpu_percent, memory_percent, load_high, role, accepts_rooms,
-			mode_fingerprints)
-			VALUES ($1, $2, $3, $4, $5, $6, clock_timestamp() + $7::integer * INTERVAL '1 second',
-			$8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)`, r.node.ID, d.incarnation,
-			r.node.API, r.node.UDP, r.node.DirectIP, r.node.UDPIdentity, int(hostLease/time.Second),
-			options.Placement.Region, modes, limits.MaxRooms, limits.MaxConnections,
-			load.connections, load.cpu, load.memory, load.high, r.node.Role, r.node.Role.AllowsRooms(), fingerprints)
-		return struct{}{}, DuplicateRecord(err)
+	_, err := InTx(ctx, store, func(tx *sql.Tx) (struct{}, error) {
+		return struct{}{}, roomdirectory.RegisterHostTx(ctx, tx, roomdirectory.HostRegistration{
+			Node: r.node, Incarnation: d.incarnation, Lease: hostLease, Region: options.Placement.Region,
+			Modes: modes, Fingerprints: d.modeFingerprints, MaxRooms: limits.MaxRooms, MaxConnections: limits.MaxConnections, Load: load,
+		})
 	})
 	if err != nil {
-		return err
+		return directoryError(err)
 	}
 	d.setDeadline(started)
 	r.directory = d
@@ -179,18 +163,11 @@ func (d *roomDirectory) renew(ctx context.Context) error {
 		return roomdirectory.ErrUnavailable
 	}
 	load := d.placementLoad()
-	result, err := d.store.db.ExecContext(ctx, `UPDATE room_hosts SET lease_until = clock_timestamp() + $1::integer * INTERVAL '1 second',
-		connections = $4, cpu_percent = $5, memory_percent = $6, load_high = $7
-		WHERE id = $2 AND incarnation = $3 AND lease_until > clock_timestamp()`,
-		int(hostLease/time.Second), d.node.ID, d.incarnation, load.connections, load.cpu, load.memory, load.high)
+	updated, err := d.projection().RenewHost(ctx, d.node.ID, d.incarnation, hostLease, load)
 	if err != nil {
 		return err
 	}
-	updated, err := result.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if updated != 1 {
+	if !updated {
 		d.deadline.Store(&started)
 		return roomdirectory.ErrUnavailable
 	}
@@ -204,9 +181,7 @@ func (d *roomDirectory) renew(ctx context.Context) error {
 func (r *Rooms) LeaseActive() bool { return r.directory == nil || r.directory.active() }
 
 func (d *roomDirectory) stopAllocation(ctx context.Context) error {
-	_, err := d.store.db.ExecContext(ctx, `UPDATE room_hosts SET accepts_rooms = FALSE WHERE id = $1 AND incarnation = $2`,
-		d.node.ID, d.incarnation)
-	return err
+	return d.projection().StopAllocation(ctx, d.node.ID, d.incarnation)
 }
 
 func (r *Rooms) refreshDirectory(ctx context.Context) error {
@@ -220,21 +195,13 @@ func (r *Rooms) refreshDirectory(ctx context.Context) error {
 		}
 	}
 	_, err := InTx(ctx, d.store, func(tx *sql.Tx) (struct{}, error) {
-		locked, err := roomdirectory.LockHosts(ctx, tx, `SELECT h.id FROM room_hosts h WHERE h.lease_until <= statement_timestamp()
-			AND NOT `+hostRetainsCheckpoints+` ORDER BY h.id FOR UPDATE SKIP LOCKED`)
-		if err != nil || len(locked) == 0 {
-			return struct{}{}, err
-		}
-		// Use a statement taken after the host locks. A checkpoint committing
-		// just before lease expiry may not have been visible to the scan.
-		removed, err := tx.ExecContext(ctx, `DELETE FROM room_hosts h WHERE h.id = ANY($1) AND NOT `+hostRetainsCheckpoints, locked)
-		return struct{}{}, markLiveChange(ctx, tx, roomdirectory.Topic, removed, err)
+		return struct{}{}, roomdirectory.SweepExpiredHostsTx(ctx, tx)
 	})
 	if err != nil {
 		return err
 	}
 	if len(d.recoveryModes) != 0 {
-		if err := d.dropAbandonedRecoveryStages(ctx); err != nil {
+		if err := d.projection().DropAbandonedRecoveryStages(ctx); err != nil {
 			return err
 		}
 	}
@@ -358,22 +325,8 @@ func (d *roomDirectory) publishOccupancyTx(ctx context.Context, tx *sql.Tx, view
 		map[string]roomdirectory.Occupancy{view.ID: roomdirectory.RoomOccupancy(view)})
 }
 
-// Only the affected room row is held during a control write. Lease/authority
-// is also checked in the actual projection statement.
 func (d *roomDirectory) lockControlledRoom(ctx context.Context, tx *sql.Tx, room string) error {
-	var current string
-	// Lock the room first, then use a new statement snapshot to check
-	// the lease in case the lock waited beyond the authority deadline.
-	err := tx.QueryRowContext(ctx, `SELECT id FROM hosted_rooms
-		WHERE id = $1 AND host_id = $2 AND recovery_ready FOR UPDATE`, room, d.node.ID).Scan(&current)
-	if err == nil {
-		err = tx.QueryRowContext(ctx, `SELECT id FROM room_hosts
-			WHERE id = $1 AND incarnation = $2 AND lease_until > clock_timestamp()`, d.node.ID, d.incarnation).Scan(&current)
-	}
-	if IsMissing(err) {
-		return roomdirectory.ErrUnavailable
-	}
-	return err
+	return roomdirectory.LockControlledRoomTx(ctx, tx, room, d.node.ID, d.incarnation)
 }
 
 // ReleaseHost is called after the transport and its rooms have stopped.
@@ -384,134 +337,20 @@ func (r *Rooms) ReleaseHost(ctx context.Context) error {
 	d := r.directory
 	d.client.CloseIdleConnections()
 	_, err := InTx(ctx, d.store, func(tx *sql.Tx) (struct{}, error) {
-		if _, err := roomdirectory.LockHosts(ctx, tx, `SELECT id FROM room_hosts WHERE id = $1 AND incarnation = $2 FOR UPDATE`, d.node.ID, d.incarnation); err != nil {
-			return struct{}{}, err
-		}
-		removed, err := tx.ExecContext(ctx, `DELETE FROM room_hosts h WHERE h.id = $1 AND h.incarnation = $2 AND NOT `+hostRetainsCheckpoints, d.node.ID, d.incarnation)
-		if err != nil {
-			return struct{}{}, err
-		}
-		if count, err := removed.RowsAffected(); err != nil || count != 0 {
-			return struct{}{}, markLiveChange(ctx, tx, roomdirectory.Topic, removed, err)
-		}
-		// The local transport is already stopped. Release authority immediately
-		// while retaining the expiring checkpoint and its directory rows.
-		retired, err := tx.ExecContext(ctx, `UPDATE room_hosts SET lease_until = clock_timestamp(), accepts_rooms = FALSE
-			WHERE id = $1 AND incarnation = $2 AND lease_until > clock_timestamp()`, d.node.ID, d.incarnation)
-		return struct{}{}, markLiveChange(ctx, tx, roomdirectory.Topic, retired, err)
+		return struct{}{}, roomdirectory.ReleaseHostTx(ctx, tx, d.node.ID, d.incarnation)
 	})
 	return err
 }
 
 func (d *roomDirectory) publish(ctx context.Context, view roomdirectory.RoomView, requestID, joinFilterKey string, matchRoom bool) error {
-	data, err := json.Marshal(view)
-	if err != nil {
-		return err
-	}
-	var original any
-	if requestID != "" {
-		request, err := json.Marshal(view.CreateRoom)
-		if err != nil {
-			return err
-		}
-		original = string(request)
-	}
-	_, err = InTx(ctx, d.store, func(tx *sql.Tx) (struct{}, error) {
-		if joinFilterKey != "" {
-			var token string
-			err := tx.QueryRowContext(ctx, `SELECT token FROM room_join_claims WHERE filter_key = $1
-				AND token = $2 AND expires_at > clock_timestamp() FOR UPDATE`, joinFilterKey, requestID).Scan(&token)
-			if IsMissing(err) {
-				err = roomdirectory.ErrUnavailable
-			}
-			if err != nil {
-				return struct{}{}, err
-			}
-		}
-		var lockedHosts []string
-		conflictKey := requestID != "" || view.WorldID != ""
-		if conflictKey {
-			// Lock the destination and any conflicting owner/world placement in host ID
-			// order. A lease renewal already in flight must resolve before pruning.
-			locked, err := roomdirectory.LockHosts(ctx, tx, `SELECT h.id FROM room_hosts h
-				WHERE h.id = $1 OR h.id IN (SELECT r.host_id FROM hosted_rooms r
-					WHERE (r.owner_id = $2 AND r.request_id = NULLIF($3, '')) OR r.world_id = NULLIF($4, ''))
-				ORDER BY h.id FOR UPDATE`, d.node.ID, view.Owner, requestID, view.WorldID)
-			if err != nil {
-				return struct{}{}, err
-			}
-			lockedHosts = locked
-		}
-		var acceptsRooms, placementPaused, loadHigh bool
-		if err := tx.QueryRowContext(ctx, `SELECT accepts_rooms, placement_paused, load_high FROM room_hosts
-			WHERE id = $1 AND incarnation = $2 AND role <> 'matchmaker' AND lease_until > clock_timestamp() FOR UPDATE`,
-			d.node.ID, d.incarnation).Scan(&acceptsRooms, &placementPaused, &loadHigh); err != nil {
-			if IsMissing(err) {
-				return struct{}{}, roomdirectory.ErrUnavailable
-			}
+	_, err := InTx(ctx, d.store, func(tx *sql.Tx) (struct{}, error) {
+		if err := roomdirectory.PublishRoomTx(ctx, tx, d.node.ID, d.incarnation, view, requestID, joinFilterKey,
+			d.recoveryEnabled(view), matchRoom, maxRoomsPerAccount); err != nil {
 			return struct{}{}, err
-		}
-		if view.ParentRoom == "" && (!acceptsRooms || placementPaused || loadHigh) {
-			return struct{}{}, netcode.ErrRoomLocked
-		}
-		var owner string
-		if err := tx.QueryRowContext(ctx, `SELECT id FROM accounts WHERE id = $1 AND deletion_requested_at IS NULL FOR UPDATE`, view.Owner).Scan(&owner); err != nil {
-			if IsMissing(err) {
-				return struct{}{}, ErrForbidden
-			}
-			return struct{}{}, err
-		}
-		if conflictKey {
-			if _, err := tx.ExecContext(ctx, `DELETE FROM hosted_rooms r USING room_hosts h
-				WHERE h.id = r.host_id AND h.id = ANY($1) AND (h.lease_until <= clock_timestamp() OR NOT r.recovery_ready)
-				AND NOT `+roomdirectory.RoomRetainsCheckpoint+` AND ((r.owner_id = $2 AND r.request_id = NULLIF($3, '')) OR r.world_id = NULLIF($4, ''))`,
-				lockedHosts, view.Owner, requestID, view.WorldID); err != nil {
-				return struct{}{}, err
-			}
-		}
-		if view.Personal && view.WorldID != "" {
-			if err := resolveRetiredResults(ctx, tx, view.WorldID, view.Mode); err != nil {
-				return struct{}{}, err
-			}
-		}
-		if view.ParentRoom == "" {
-			var rooms int
-			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*)`+roomdirectory.LiveRoom+` AND r.owner_id = $1 AND r.parent_room_id IS NULL`, view.Owner).Scan(&rooms); err != nil {
-				return struct{}{}, err
-			}
-			if rooms >= maxRoomsPerAccount {
-				return struct{}{}, netcode.ErrRoomBusy
-			}
-		}
-		result, err := tx.ExecContext(ctx, `INSERT INTO hosted_rooms (id, host_id, owner_id, mode_key, parent_room_id, world_id,
-			request_id, create_request, unlisted, snapshot, checkpoint_enabled, match_room)
-			SELECT $1, h.id, $3, $4, NULLIF($5, ''), NULLIF($6, ''), NULLIF($7, ''), $8::jsonb, $9, $10::jsonb, $13, $14
-			FROM room_hosts h WHERE h.id = $2 AND h.incarnation = $11 AND h.lease_until > clock_timestamp()
-			AND ($12 = '' OR EXISTS (
-				SELECT 1 FROM room_join_claims WHERE filter_key = $12 AND token = $7 AND expires_at > clock_timestamp()
-			)) AND ($5 = '' OR $6 = '' OR EXISTS (
-				SELECT 1 FROM hosted_rooms p WHERE p.id = $5 AND p.host_id = h.id AND p.world_id = $6
-			))`, view.ID, d.node.ID, view.Owner, view.Mode,
-			view.ParentRoom, view.WorldID, requestID, original, view.Unlisted, string(data), d.incarnation, joinFilterKey,
-			d.recoveryEnabled(view), matchRoom)
-		if err != nil {
-			return struct{}{}, DuplicateRecord(err)
-		}
-		changed, err := result.RowsAffected()
-		if err != nil {
-			return struct{}{}, err
-		}
-		if changed != 1 {
-			return struct{}{}, roomdirectory.ErrUnavailable
-		}
-		if view.ParentRoom == "" && !view.Unlisted {
-			if err := roomdirectory.MarkModeChanged(ctx, tx, view.Mode); err != nil {
-				return struct{}{}, err
-			}
 		}
 		return struct{}{}, admission.RequireOpen(ctx, tx, view.Mode)
 	})
-	return err
+	return directoryError(err)
 }
 
 func (d *roomDirectory) remove(ctx context.Context, id string) error {
@@ -521,35 +360,7 @@ func (d *roomDirectory) remove(ctx context.Context, id string) error {
 func (d *roomDirectory) removeWithResultBoundary(ctx context.Context, id string, epoch uint64, through netcode.Tick, ordered []netcode.Tick) error {
 	ticks := resultTicks(through, ordered)
 	_, err := InTx(ctx, d.store, func(tx *sql.Tx) (struct{}, error) {
-		if len(ticks) > 0 {
-			// Wait for the live result transaction before taking the removal
-			// statement's snapshot of the ordered result receipts.
-			var source string
-			err := tx.QueryRowContext(ctx, `WITH authority AS MATERIALIZED (SELECT id FROM room_hosts
-				WHERE id = $2 AND incarnation = $3 AND lease_until > clock_timestamp() FOR SHARE)
-				SELECT r.id FROM hosted_rooms r JOIN authority h ON h.id = r.host_id WHERE r.id = $1 FOR UPDATE OF r`,
-				id, d.node.ID, d.incarnation).Scan(&source)
-			if err != nil && !IsMissing(err) {
-				return struct{}{}, err
-			}
-		}
-		_, err := tx.ExecContext(ctx, `WITH source AS MATERIALIZED (
-		SELECT id, incarnation FROM room_hosts WHERE id = $2 AND incarnation = $3 AND lease_until > clock_timestamp() FOR SHARE
-	), removed AS (
-		DELETE FROM hosted_rooms r USING source h WHERE h.id = r.host_id AND r.id = $1
-		RETURNING r.id, r.world_id, r.mode_key, r.host_id, h.incarnation,
-		(r.parent_room_id IS NULL AND NOT r.unlisted AND r.recovery_ready) AS public
-	), retained AS (
-		INSERT INTO room_result_retirements (room_id, world_id, mode_key, host_id, holder_incarnation, room_epoch, through_tick, pending_ordered_ticks)
-		SELECT r.id, r.world_id, r.mode_key, r.host_id, r.incarnation, $5::numeric, $6::bigint,
-		ARRAY(SELECT DISTINCT pending.tick FROM unnest($7::bigint[]) pending(tick)
-			WHERE NOT EXISTS (SELECT 1 FROM room_ordered_result_receipts o
-				WHERE o.room_id = r.id AND o.holder_incarnation = r.incarnation AND o.tick = pending.tick))
-		FROM removed r WHERE r.world_id IS NOT NULL AND $6::bigint > 0
-	) INSERT INTO live_topics (topic) SELECT $4 || mode_key FROM removed WHERE public
-	ON CONFLICT (topic) DO UPDATE SET revision = live_topics.revision + 1`, id, d.node.ID, d.incarnation, roomdirectory.ModeTopicPrefix,
-			strconv.FormatUint(epoch, 10), through, ticks)
-		return struct{}{}, err
+		return struct{}{}, roomdirectory.RemoveRoomTx(ctx, tx, id, d.node.ID, d.incarnation, epoch, through, ticks)
 	})
 	return err
 }
@@ -582,7 +393,16 @@ func directoryError(err error) error {
 	case errors.Is(err, roomdirectory.ErrNotFound):
 		return ErrNotFound
 	case errors.Is(err, roomdirectory.ErrConflict):
+		if err != roomdirectory.ErrConflict {
+			return fmt.Errorf("%w (%v)", ErrConflict, err)
+		}
 		return ErrConflict
+	case errors.Is(err, roomdirectory.ErrForbidden):
+		return ErrForbidden
+	case errors.Is(err, roomdirectory.ErrUnauthorized):
+		return ErrUnauthorized
+	case errors.Is(err, roomdirectory.ErrWorldSettling):
+		return errPersonalWorldRecovering
 	}
 	return err
 }

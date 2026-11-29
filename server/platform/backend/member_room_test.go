@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/characters"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
@@ -57,7 +58,7 @@ func TestOpaqueModeMetadataAndLinkedRooms(t *testing.T) {
 	if err != nil || back.ID != lobby.ID || table.ParentRoom != lobby.ID {
 		t.Fatalf("linked room round trip: table=%+v lobby=%+v err=%v", table, back, err)
 	}
-	character := Character{ID: "guest", AccountID: "owner", Save: CharacterSave{Data: json.RawMessage(`{}`)}}
+	character := Character{Profile: characters.Profile{ID: "guest", AccountID: "owner", Save: CharacterSave{Data: json.RawMessage(`{}`)}}}
 	grants, err := rooms.Reserve(ctx, lobby.ID, []Character{character})
 	if err != nil {
 		t.Fatal(err)
