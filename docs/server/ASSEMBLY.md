@@ -45,6 +45,8 @@
 
 `backend.NewAPI` 校验声明和依赖并装配路由。Astra 在挂载玩法路由后、开始提供 HTTP 服务前调用 `PreparePersistence`。存储索引定义、回填和渠道商户归属在同一个 PostgreSQL 事务内登记。发现已有声明冲突时，整批回滚并退出启动流程。同一份声明可在多个宿主上重复登记。[启动接线](../../server/cmd/astra/main.go) · [事务回归](../../server/platform/backend/startup_persistence_postgres_test.go)
 
+集群节点先在本地配置房间目录和内部路由。持久化准备成功，HTTP 开始接收连接后，节点才向 PostgreSQL 登记宿主并开始续租。房间节点在发布前已启动 UDP 服务。分房节点只选有有效租约且接受房间的宿主。回归用 PostgreSQL 锁阻塞准备超过一个租约周期，验证此时宿主不可分房，解锁成功后可接到房间，登记冲突退出后始终不可分房。[启动与分房回归](../../server/cmd/astra/cluster_startup_postgres_test.go)
+
 ## 节点角色
 
 | Astra 节点 | 进程内实时房与 UDP | 本地匹配调度 | 共同生命周期 |

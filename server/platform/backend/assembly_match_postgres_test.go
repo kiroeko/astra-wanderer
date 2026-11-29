@@ -30,7 +30,7 @@ func TestPostgresStandaloneMatchTickets(t *testing.T) {
 	if _, err := NewMatchmaker(fixture.DB(), rooms, fixture.matchCharacters, settings, nil); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("match gateway started without a room directory: %v", err)
 	}
-	if err := rooms.EnableCluster(ctx, fixture, rand.Text()+rand.Text(), HostClusterOptions{}); err != nil {
+	if err := publishTestCluster(ctx, rooms, fixture, rand.Text()+rand.Text(), HostClusterOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {

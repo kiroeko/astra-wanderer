@@ -26,10 +26,14 @@ func (r *Rooms) RunHostLease(ctx context.Context, logger *slog.Logger) error {
 		<-ctx.Done()
 		return nil
 	}
+	deadline := directory.deadline.Load()
+	if deadline == nil {
+		return ErrHostLeaseExpired
+	}
 
 	ticker := time.NewTicker(maintenanceInterval)
 	defer ticker.Stop()
-	expiry := time.NewTimer(time.Until(*directory.deadline.Load()))
+	expiry := time.NewTimer(time.Until(*deadline))
 	defer expiry.Stop()
 
 	for ctx.Err() == nil {

@@ -32,12 +32,14 @@ type roomDirectory struct {
 	incarnation        string
 	key                [32]byte
 	deadline           atomic.Pointer[time.Time]
+	publicationTried   bool // Used by the startup and shutdown owner.
 	client             *http.Client
 	placement          HostClusterOptions
 	sampler            *hoststats.Sampler
 	snapshot           func() hoststats.Snapshot
 	network            *netcode.Server
 	modeFingerprints   map[string]string
+	modeKeys           []string
 	recoveryModes      map[string]string // mode key -> checkpoint-compatible ruleset
 	personalRecovery   map[string]bool
 	publicCacheScope   string
@@ -58,9 +60,9 @@ type HostClusterOptions struct {
 // ValidClusterKey checks whether a shared host credential can be used for routing.
 func ValidClusterKey(key string) bool { return len(key) >= 32 && len(key) <= 256 }
 
-// EnableCluster acquires this process's host lease before starting its HTTP
-// and UDP listeners. All hosts share a database and a host credential.
-func (r *Rooms) EnableCluster(ctx context.Context, store *Store, key string, options HostClusterOptions) error {
+// ConfigureCluster prepares the local directory and routing credentials.
+// The host has no lease or placement entry until PublishHost succeeds.
+func (r *Rooms) ConfigureCluster(ctx context.Context, store *Store, key string, options HostClusterOptions) error {
 	if r.directory != nil || !r.node.Role.Valid() || store == nil || !ValidClusterKey(key) ||
 		!validHostOrigin(r.node.API) {
 		return ErrInvalid
@@ -86,12 +88,6 @@ func (r *Rooms) EnableCluster(ctx context.Context, store *Store, key string, opt
 			return err
 		}
 		d.publicCacheScope = database + ":" + startedAt.UTC().Format(time.RFC3339Nano)
-	}
-	started := time.Now()
-	load := d.placementLoad()
-	var limits netcode.ServerLimits
-	if r.network != nil {
-		limits = r.network.Limits()
 	}
 	modes := make([]string, 0, len(r.modes))
 	d.recoveryModes = make(map[string]string)
@@ -120,17 +116,35 @@ func (r *Rooms) EnableCluster(ctx context.Context, store *Store, key string, opt
 			d.modeFingerprints[mode] = fingerprint
 		}
 	}
-	_, err := InTx(ctx, store, func(tx *sql.Tx) (struct{}, error) {
+	d.modeKeys = modes
+	r.directory = d
+	return nil
+}
+
+// PublishHost starts the authority lease once the configured host is ready to
+// accept traffic. The startup owner calls it once, before starting lease renewal.
+func (r *Rooms) PublishHost(ctx context.Context) error {
+	d := r.directory
+	if d == nil || d.publicationTried {
+		return ErrInvalid
+	}
+	d.publicationTried = true
+	var limits netcode.ServerLimits
+	if r.network != nil {
+		limits = r.network.Limits()
+	}
+	load := d.placementLoad()
+	started := time.Now()
+	_, err := InTx(ctx, d.store, func(tx *sql.Tx) (struct{}, error) {
 		return struct{}{}, roomdirectory.RegisterHostTx(ctx, tx, roomdirectory.HostRegistration{
-			Node: r.node, Incarnation: d.incarnation, Lease: hostLease, Region: options.Placement.Region,
-			Modes: modes, Fingerprints: d.modeFingerprints, MaxRooms: limits.MaxRooms, MaxConnections: limits.MaxConnections, Load: load,
+			Node: d.node, Incarnation: d.incarnation, Lease: hostLease, Region: d.placement.Placement.Region,
+			Modes: d.modeKeys, Fingerprints: d.modeFingerprints, MaxRooms: limits.MaxRooms, MaxConnections: limits.MaxConnections, Load: load,
 		})
 	})
 	if err != nil {
 		return directoryError(err)
 	}
 	d.setDeadline(started)
-	r.directory = d
 	return nil
 }
 
@@ -154,7 +168,8 @@ func (d *roomDirectory) setDeadline(started time.Time) {
 }
 
 func (d *roomDirectory) active() bool {
-	return time.Now().Before(*d.deadline.Load())
+	deadline := d.deadline.Load()
+	return deadline != nil && time.Now().Before(*deadline)
 }
 
 func (d *roomDirectory) renew(ctx context.Context) error {
@@ -336,6 +351,11 @@ func (r *Rooms) ReleaseHost(ctx context.Context) error {
 	}
 	d := r.directory
 	d.client.CloseIdleConnections()
+	if !d.publicationTried {
+		return nil
+	}
+	// Even an unsuccessful publication may have committed before losing its
+	// response. ReleaseHostTx fences cleanup by this process's incarnation.
 	_, err := InTx(ctx, d.store, func(tx *sql.Tx) (struct{}, error) {
 		return struct{}{}, roomdirectory.ReleaseHostTx(ctx, tx, d.node.ID, d.incarnation)
 	})

@@ -36,7 +36,7 @@ func TestPostgresMatchSchedulerUsesDurableConfirmationAcrossRoles(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := coordinator.EnableCluster(ctx, store, key, HostClusterOptions{}); err != nil {
+	if err := publishTestCluster(ctx, coordinator, store, key, HostClusterOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {

@@ -19,10 +19,18 @@ from urllib.parse import urlsplit
 
 
 SERVER = Path(__file__).resolve().parents[1]
+SERVER_MODULE = "github.com/kiroeko/astra-wanderer/server"
 DEFAULT_PACKAGES = [
     "./...",
-    "github.com/kiroeko/astra-wanderer/server/platform/...",
+    f"{SERVER_MODULE}/platform/...",
 ]
+REQUIRED_NODE_TESTS = {
+    (f"{SERVER_MODULE}/cmd/astra", f"TestPostgresCompleteAssemblyByNodeRole/{role}")
+    for role in ("combined", "matchmaker", "room")
+}
+REQUIRED_EXAMPLE_TESTS = {
+    (f"{SERVER_MODULE}/examples/cmd/timetrial", "TestPostgresTimeTrialStartsFromEmptyDatabase"),
+}
 
 
 @dataclass(frozen=True)
@@ -140,6 +148,44 @@ def temporary_workspace():
                 time.sleep(0.5)
 
 
+def run_go_acceptance(directory: Path, env: dict[str, str], packages: list[str],
+                      required: set[tuple[str, str]]) -> int:
+    pending = required.copy()
+    test_output: dict[str, list[str]] = {}
+    with subprocess.Popen(["go", "test", "-json", "-p=1", "-count=1", *packages],
+                          cwd=directory, env=env, stdout=subprocess.PIPE,
+                          text=True, encoding="utf-8", errors="replace") as process:
+        for line in process.stdout:
+            try:
+                event = json.loads(line)
+            except json.JSONDecodeError:
+                print(line, end="")
+                continue
+            package, test = event.get("Package"), event.get("Test")
+            action = event.get("Action")
+            if action == "pass" and (package, test) in pending:
+                pending.remove((package, test))
+                print(f"PASS {package} {test}", flush=True)
+            if action == "fail" and not test:
+                print("".join(test_output.pop(package, [])), end="")
+            elif action == "pass" and not test:
+                test_output.pop(package, None)
+            if output := event.get("Output"):
+                if test:
+                    test_output.setdefault(package, []).append(output)
+                elif output != "PASS\n":
+                    print(output, end="", flush=True)
+        result = process.wait()
+    if result:
+        return result
+    if pending:
+        print("Required PostgreSQL tests did not report PASS:", file=sys.stderr)
+        for package, test in sorted(pending):
+            print(f"  {package} {test}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--image", default="postgres:17-bookworm")
@@ -169,6 +215,10 @@ def main() -> int:
         parser.error("--expedition-soak requires at least 30 seconds")
     packages = args.go_args[1:] if args.go_args[:1] == ["--"] else args.go_args
     try:
+        platform_library = "Release/astra_native.dll" if os.name == "nt" else "linux-amd64/libastra_native.so"
+        native = args.native.resolve(strict=True) if args.native else SERVER / "out/bridge" / platform_library
+        if (not packages or args.native) and not native.is_file():
+            raise RuntimeError("Full PostgreSQL acceptance requires the native bridge. Build it with server/scripts/setup.py or pass --native.")
         with temporary_workspace() as work:
             docker = docker_command(args.wsl_distro)
             redis_context = nullcontext()
@@ -176,7 +226,7 @@ def main() -> int:
                 from redis_live_recovery import temporary_redis
                 redis_context = temporary_redis(docker)
             with temporary_postgresql(docker, args.image) as database, redis_context as redis:
-                return run_tests(database, work, args, packages or DEFAULT_PACKAGES, redis=redis)
+                return run_tests(database, work, args, native, packages, redis=redis)
     except subprocess.CalledProcessError as error:
         print(f"PostgreSQL test fixture command exited with status {error.returncode}.", file=sys.stderr)
     except subprocess.TimeoutExpired:
@@ -188,7 +238,7 @@ def main() -> int:
     return 1
 
 
-def run_tests(database: PostgreSQLFixture, directory: Path, args, packages: list[str], *, redis=None) -> int:
+def run_tests(database: PostgreSQLFixture, directory: Path, args, native: Path, packages: list[str], *, redis=None) -> int:
     config = directory / "isolated.json"
     settings = {"format_version": 1, "database": {"dsn": database.dsn},
                 "host": {"record_directory": str(directory / "journals"), "cluster_key": secrets.token_hex(32)},
@@ -201,8 +251,6 @@ def run_tests(database: PostgreSQLFixture, directory: Path, args, packages: list
         settings["redis"] = {"url": redis.url}
         env["ASTRA_TEST_REDIS_URL"] = redis.url
     config.write_text(json.dumps(settings), encoding="utf-8")
-    platform_library = "Release/astra_native.dll" if os.name == "nt" else "linux-amd64/libastra_native.so"
-    native = args.native.resolve(strict=True) if args.native else SERVER / "out/bridge" / platform_library
     if native.is_file():
         env["ASTRA_NATIVE_DLL"] = str(native)
     godot = args.godot.resolve(strict=True) if args.godot else None
@@ -224,7 +272,10 @@ def run_tests(database: PostgreSQLFixture, directory: Path, args, packages: list
     # Packages share the same real database and local hosts. Isolate their
     # scheduling while allowing controlled intra-test concurrency.
     print("Running Astra and platform against the PostgreSQL fixture.", flush=True)
-    result = subprocess.run(["go", "test", "-p=1", "-count=1", *packages], cwd=SERVER, env=env).returncode
+    if packages:
+        result = subprocess.run(["go", "test", "-p=1", "-count=1", *packages], cwd=SERVER, env=env).returncode
+    else:
+        result = run_go_acceptance(SERVER, env, DEFAULT_PACKAGES, REQUIRED_NODE_TESTS)
     if result != 0:
         return result
 
@@ -232,8 +283,7 @@ def run_tests(database: PostgreSQLFixture, directory: Path, args, packages: list
     example_env = dict(os.environ, GOWORK="off", ASTRA_EXAMPLE_TEST_POSTGRES_DSN=example_dsn)
     example_env.pop("ASTRA_TEST_POSTGRES_DSN", None)
     print("Running standalone examples against a separate empty PostgreSQL database.", flush=True)
-    result = subprocess.run(["go", "test", "-p=1", "-count=1", "-v", "./..."],
-                            cwd=SERVER / "examples", env=example_env).returncode
+    result = run_go_acceptance(SERVER / "examples", example_env, ["./..."], REQUIRED_EXAMPLE_TESTS)
     if result != 0:
         return result
 

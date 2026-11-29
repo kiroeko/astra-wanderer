@@ -15,7 +15,7 @@ func TestPostgresMaintenanceSeparatesBlockedRewardsFromLeaseAndSettlement(t *tes
 	ctx, stop := context.WithTimeout(t.Context(), 9*time.Second)
 	defer stop()
 	host := newDirectoryTestHost(t, rand.Text())
-	if err := host.EnableCluster(ctx, store, rand.Text()+rand.Text(), HostClusterOptions{}); err != nil {
+	if err := publishTestCluster(ctx, host, store, rand.Text()+rand.Text(), HostClusterOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	defer host.ReleaseHost(ctx)

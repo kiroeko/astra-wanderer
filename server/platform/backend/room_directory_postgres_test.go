@@ -30,12 +30,12 @@ func TestPostgresRoomHostLeasesAndAtomicPlacement(t *testing.T) {
 		store *Store
 	}{{first, store}, {second, peer}} {
 		node := fixture.host
-		if err := node.EnableCluster(ctx, fixture.store, key, HostClusterOptions{}); err != nil {
+		if err := publishTestCluster(ctx, node, fixture.store, key, HostClusterOptions{}); err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { node.ReleaseHost(context.Background()) })
 	}
-	if err := duplicate.EnableCluster(ctx, store, key, HostClusterOptions{}); !errors.Is(err, ErrConflict) {
+	if err := publishTestCluster(ctx, duplicate, store, key, HostClusterOptions{}); !errors.Is(err, ErrConflict) {
 		t.Fatalf("two incarnations own the same lease: %v", err)
 	}
 	email := strings.ToLower(rand.Text()) + "@example.test"
@@ -145,7 +145,7 @@ func TestPostgresRoomPublishReusesExpiredKeysBeforeSweeping(t *testing.T) {
 	old, replacement := newHost(), newHost()
 	key := rand.Text() + rand.Text()
 	for _, host := range []*Rooms{old, replacement} {
-		if err := host.EnableCluster(ctx, store, key, HostClusterOptions{}); err != nil {
+		if err := publishTestCluster(ctx, host, store, key, HostClusterOptions{}); err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { host.ReleaseHost(context.Background()) })
@@ -264,4 +264,11 @@ func checkPlacementWhileRenewing(t *testing.T, ctx context.Context, store *Store
 	if err := <-result; !errors.Is(err, conflict) {
 		t.Fatalf("placement stole the room or seat from a renewed host: %v", err)
 	}
+}
+
+func publishTestCluster(ctx context.Context, rooms *Rooms, store *Store, key string, options HostClusterOptions) error {
+	if err := rooms.ConfigureCluster(ctx, store, key, options); err != nil {
+		return err
+	}
+	return rooms.PublishHost(ctx)
 }

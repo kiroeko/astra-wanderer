@@ -372,7 +372,7 @@ func TestPostgresRoomCheckpointReassignsFailedStagingAndRefusesRevokedSeat(t *te
 	expireRecoveryHost(t, ctx, f, f.right)
 	// A new directory sweeper can remove terminal retention with no stray seats.
 	replacement := newDirectoryTestHost(t, rand.Text())
-	if err := replacement.EnableCluster(ctx, f.store, rand.Text()+rand.Text(), HostClusterOptions{}); err != nil {
+	if err := publishTestCluster(ctx, replacement, f.store, rand.Text()+rand.Text(), HostClusterOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = replacement.ReleaseHost(context.Background()) })

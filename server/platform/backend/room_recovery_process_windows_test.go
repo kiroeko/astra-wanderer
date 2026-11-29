@@ -48,7 +48,7 @@ func recoveryNativeHost(t *testing.T, ctx context.Context, store *Store, lib *gn
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := rooms.EnableCluster(ctx, store, key, HostClusterOptions{}); err != nil {
+	if err := publishTestCluster(ctx, rooms, store, key, HostClusterOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = rooms.ReleaseHost(context.Background()) })

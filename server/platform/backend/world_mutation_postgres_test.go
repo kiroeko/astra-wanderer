@@ -269,7 +269,7 @@ func TestPostgresWorldMutationFencesHostAndRollsBackEffects(t *testing.T) {
 		t.Fatal(err)
 	}
 	rooms.store = store
-	if err := rooms.EnableCluster(ctx, store, rand.Text()+rand.Text(), HostClusterOptions{}); err != nil {
+	if err := publishTestCluster(ctx, rooms, store, rand.Text()+rand.Text(), HostClusterOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { rooms.ReleaseHost(context.Background()) })

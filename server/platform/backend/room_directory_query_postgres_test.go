@@ -134,7 +134,7 @@ func TestPostgresRoomDirectoryContextualNameCase(t *testing.T) {
 	defer stop()
 	standalone := newDirectoryTestHost(t, rand.Text())
 	cluster := newDirectoryTestHost(t, rand.Text())
-	if err := cluster.EnableCluster(ctx, store, rand.Text()+rand.Text(), HostClusterOptions{}); err != nil {
+	if err := publishTestCluster(ctx, cluster, store, rand.Text()+rand.Text(), HostClusterOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = cluster.ReleaseHost(context.Background()) })

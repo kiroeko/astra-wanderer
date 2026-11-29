@@ -47,7 +47,7 @@ func TestPostgresRoomMembershipAcrossHostsGNS(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := rooms.EnableCluster(ctx, store, key, HostClusterOptions{}); err != nil {
+		if err := publishTestCluster(ctx, rooms, store, key, HostClusterOptions{}); err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = rooms.ReleaseHost(context.Background()) })

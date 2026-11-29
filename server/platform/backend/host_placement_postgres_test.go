@@ -49,7 +49,7 @@ func placementTestHost(t *testing.T, ctx context.Context, store *Store, key stri
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := rooms.EnableCluster(ctx, store, key, options); err != nil {
+	if err := publishTestCluster(ctx, rooms, store, key, options); err != nil {
 		t.Fatal(err)
 	}
 	api, err := NewAPI(store, rooms, APIOptions{Templates: []CharacterTemplate{

@@ -241,7 +241,7 @@ func occupancyScaleHost(t *testing.T, ctx context.Context, store *Store, owner s
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := host.EnableCluster(ctx, store, rand.Text()+rand.Text(), HostClusterOptions{}); err != nil {
+	if err := publishTestCluster(ctx, host, store, rand.Text()+rand.Text(), HostClusterOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = host.ReleaseHost(context.Background()) })

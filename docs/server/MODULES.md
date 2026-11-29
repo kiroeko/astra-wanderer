@@ -70,7 +70,7 @@ Invoke-RestMethod "$api/v1/scoreboards/sprint" -Headers @{ Authorization = "Bear
 
 ## 验收
 
-在仓库根目录运行以下命令可以一起验证 Astra、平台与独立示例。原生库用于实际宿主的 `combined`、`matchmaker` 和 `room` 启停。脚本为示例另建空库，并通过 `ASTRA_EXAMPLE_TEST_POSTGRES_DSN` 传入连接。[联合验收脚本](../../server/scripts/test_postgresql.py) · [节点角色回归](../../server/cmd/astra/assembly_roles_postgres_test.go)
+在仓库根目录运行以下命令可以一起验证 Astra、平台与独立示例。完整验收要求已构建的原生库，并检查 `combined`、`matchmaker`、`room` 三个节点子用例和竞速空库用例都报告 `PASS`。脚本为示例另建空库，并通过 `ASTRA_EXAMPLE_TEST_POSTGRES_DSN` 传入连接。日常直接运行 `go test` 时，缺少集成环境的用例仍可跳过。[联合验收脚本](../../server/scripts/test_postgresql.py) · [节点角色回归](../../server/cmd/astra/assembly_roles_postgres_test.go)
 
 ```powershell
 python -B -u server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04 --native server/out/bridge/Release/astra_native.dll

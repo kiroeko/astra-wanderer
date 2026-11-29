@@ -18,7 +18,7 @@ func TestPostgresUnrelatedRoomAdmitsDuringSeatTransition(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
 			defer cancel()
 			host := newDirectoryTestHost(t, rand.Text())
-			if err := host.EnableCluster(ctx, store, rand.Text()+rand.Text(), HostClusterOptions{}); err != nil {
+			if err := publishTestCluster(ctx, host, store, rand.Text()+rand.Text(), HostClusterOptions{}); err != nil {
 				t.Fatal(err)
 			}
 			host.store = store

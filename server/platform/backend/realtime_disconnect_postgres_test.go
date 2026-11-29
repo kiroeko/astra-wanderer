@@ -239,7 +239,7 @@ func disconnectTestHost(t *testing.T, ctx context.Context, store *Store, cluster
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := rooms.EnableCluster(ctx, store, cluster, HostClusterOptions{}); err != nil {
+	if err := publishTestCluster(ctx, rooms, store, cluster, HostClusterOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {

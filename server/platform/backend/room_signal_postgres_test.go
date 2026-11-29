@@ -102,7 +102,7 @@ func TestPostgresOperationTraceCrossesTrustedRoomSignal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := entryRooms.EnableCluster(ctx, store, key, HostClusterOptions{}); err != nil {
+	if err := publishTestCluster(ctx, entryRooms, store, key, HostClusterOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = entryRooms.ReleaseHost(context.Background()) })

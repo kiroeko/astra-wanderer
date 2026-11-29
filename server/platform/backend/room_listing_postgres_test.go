@@ -55,7 +55,7 @@ func roomTestHostsOnStoresWithOptions(t *testing.T, ctx context.Context, entrySt
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := rooms.EnableCluster(ctx, store, key, options); err != nil {
+		if err := publishTestCluster(ctx, rooms, store, key, options); err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = rooms.ReleaseHost(context.Background()) })

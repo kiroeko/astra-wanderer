@@ -351,7 +351,7 @@ func lateRoomTestHost(t *testing.T, ctx context.Context, store *Store, key strin
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := rooms.EnableCluster(ctx, store, key, HostClusterOptions{
+	if err := publishTestCluster(ctx, rooms, store, key, HostClusterOptions{
 		Placement: HostPlacementConfig{Region: region},
 	}); err != nil {
 		t.Fatal(err)
