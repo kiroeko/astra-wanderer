@@ -9,7 +9,9 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/platform/httpapi/httpjson"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/community/inbox"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/staff"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/liveops/announcements"
 )
 
@@ -40,7 +42,7 @@ func (s *Store) publishAnnouncement(ctx context.Context, actor, requestKey strin
 		if err := lockAccounts(ctx, tx, accounts...); err != nil {
 			return announcements.Announcement{}, err
 		}
-		if err := requireGrantAdmin(ctx, tx, actor); err != nil {
+		if err := staff.RequireActiveAdminTx(ctx, tx, actor); err != nil {
 			return announcements.Announcement{}, err
 		}
 
@@ -59,7 +61,7 @@ func (s *Store) publishAnnouncement(ctx context.Context, actor, requestKey strin
 func (a *API) registerAnnouncementRoutes() {
 	a.operator("GET /v1/admin/announcements", "announcements.read", a.listOperatorAnnouncements)
 	a.operator("GET /v1/admin/announcements/{id}", "announcements.read", func(w http.ResponseWriter, r *http.Request, _ Identity) error {
-		id, err := parseOperatorInboxID(r.PathValue("id"))
+		id, err := httpjson.PositiveInt64(r.PathValue("id"))
 		if err != nil {
 			return err
 		}
@@ -85,7 +87,7 @@ func (a *API) listOperatorAnnouncements(w http.ResponseWriter, r *http.Request, 
 	var before int64
 	var err error
 	if raw := query.Get("before"); raw != "" {
-		before, err = parseOperatorInboxID(raw)
+		before, err = httpjson.PositiveInt64(raw)
 		if err != nil {
 			return err
 		}

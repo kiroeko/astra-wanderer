@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kiroeko/astra-wanderer/server/platform/httpapi/httpjson"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/community/inbox"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/liveops/announcements"
 )
@@ -75,7 +76,7 @@ func TestPostgresAnnouncementPublishAcrossHosts(t *testing.T) {
 	requireAnnouncementStatus(t, announcementTestRequest(ctx, second, operator.AccessToken, "GET", path+"?limit=101", "", nil), http.StatusBadRequest)
 
 	deliverTestAnnouncements(t, peer)
-	id, _ := parseOperatorInboxID(created.ID)
+	id, _ := httpjson.PositiveInt64(created.ID)
 	complete, err := announcements.Get(ctx, store.db, id)
 	if err != nil || complete.Status != "complete" || complete.Delivered != 1 || complete.CompletedAt == nil {
 		t.Fatalf("incorrect completed state: %+v (%v)", complete, err)
@@ -132,7 +133,7 @@ func TestPostgresAnnouncementBroadcastResumesFromBoundedBatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	id, _ := parseOperatorInboxID(created.ID)
+	id, _ := httpjson.PositiveInt64(created.ID)
 	newAccount := roomTestSession(t, ctx, peer, Player, "game")
 	work, err := store.deliverAnnouncementBatch(ctx)
 	if err != nil || !work {
@@ -214,7 +215,7 @@ func TestPostgresAnnouncementRollbackLeavesBatchQueued(t *testing.T) {
 	if _, err := store.deliverAnnouncementBatch(ctx); SQLState(err) != "23514" {
 		t.Fatalf("expected deliberate inbox update failure, got %v", err)
 	}
-	id, _ := parseOperatorInboxID(created.ID)
+	id, _ := httpjson.PositiveInt64(created.ID)
 	item, err := announcements.Get(ctx, replacement.db, id)
 	if err != nil || item.Status != "queued" || item.Delivered != 0 {
 		t.Fatalf("failed inbox batch advanced job state: %+v (%v)", item, err)

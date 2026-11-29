@@ -9,7 +9,6 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/community/guilds"
-	"github.com/kiroeko/astra-wanderer/server/platform/services/community/inbox"
 )
 
 func (a *API) registerSocialRoutes() {
@@ -83,42 +82,6 @@ func (a *API) registerSocialRoutes() {
 	})
 	a.Protect("POST /v1/social/blocks/{account}", a.socialTargetREST("social.blocks.add", a.store.BlockAccount))
 	a.Protect("DELETE /v1/social/blocks/{account}", a.socialTargetREST("social.blocks.remove", a.store.UnblockAccount))
-	a.Protect("GET /v1/social/notifications", func(w http.ResponseWriter, r *http.Request, user Identity) error {
-		after, err := cursor(r)
-		if err != nil {
-			return err
-		}
-		input := NotificationPageHookInput{After: after, Unread: r.URL.Query().Get("unread") == "true"}
-		list, err := runGameREST(a, r, user, "notifications.list", input,
-			func(ctx context.Context, projected NotificationPageHookInput) ([]inbox.Notification, error) {
-				return a.store.Inbox.List(ctx, user.ID, projected.After, projected.Unread)
-			})
-		return Respond(w, list, err)
-	})
-	a.Protect("POST /v1/social/notifications/{id}/read", func(w http.ResponseWriter, r *http.Request, user Identity) error {
-		id, err := strconv.ParseUint(r.PathValue("id"), 10, 64)
-		if err != nil || id == 0 {
-			return ErrInvalid
-		}
-		target := NotificationHookInput{id}
-		return emptyResponse(w, runGameRESTEmpty(a, r, user, "notifications.read", target,
-			func(ctx context.Context, projected NotificationHookInput) error {
-				if projected != target {
-					return ErrInvalid
-				}
-				return a.store.Inbox.MarkRead(ctx, user.ID, id)
-			}))
-	})
-	a.Protect("DELETE /v1/social/notifications", func(w http.ResponseWriter, r *http.Request, user Identity) error {
-		var body NotificationIDsHookInput
-		if err := ReadJSON(w, r, &body); err != nil {
-			return err
-		}
-		return emptyResponse(w, runGameRESTEmpty(a, r, user, "notifications.delete", body,
-			func(ctx context.Context, projected NotificationIDsHookInput) error {
-				return a.store.Inbox.Delete(ctx, user.ID, projected.IDs)
-			}))
-	})
 	a.Protect("GET /v1/chat/{scope}/{channel}", func(w http.ResponseWriter, r *http.Request, user Identity) error {
 		if r.PathValue("scope") == "room" {
 			if forwarded, err := a.RouteRoom(w, r, r.PathValue("channel")); forwarded || err != nil {

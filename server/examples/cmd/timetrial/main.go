@@ -15,8 +15,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/schema"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoreboards"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoring"
@@ -122,19 +121,8 @@ func readSettings(path string) (settings, error) {
 }
 
 func openDatabase(ctx context.Context, dsn string) (*sql.DB, error) {
-	config, err := pgx.ParseConfig(dsn)
-	if err != nil || dsn == "" || config.Database == "" {
-		return nil, errors.New("provide a PostgreSQL database DSN")
-	}
-	config.RuntimeParams["timezone"] = "UTC"
-	config.RuntimeParams["search_path"] = "public"
-	config.ConnectTimeout = 5 * time.Second
-	db := stdlib.OpenDB(*config)
-	if err := db.PingContext(ctx); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("connect to PostgreSQL: %w", err)
-	}
-	return db, nil
+	db, _, err := postgres.Open(ctx, dsn, postgres.DefaultPool())
+	return db, err
 }
 
 func raceBoard() scoreboards.Definition {

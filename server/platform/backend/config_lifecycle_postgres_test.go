@@ -25,17 +25,17 @@ func TestPostgresConfigResetCancelsEarlierSchedule(t *testing.T) {
 		t.Fatal(err)
 	}
 	future := now.Add(time.Hour)
-	scheduled, err := store.publishConfig(ctx, user, "old-schedule", configs.Publication{
+	scheduled, err := store.configPublication.Publish(ctx, user, "old-schedule", configs.Publication{
 		Key: key, RolloutPercent: 100, EffectiveAt: &future, Value: json.RawMessage(`{"old":true}`),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	reset, err := store.resetConfig(ctx, user, "reset", key)
+	reset, err := store.configPublication.Reset(ctx, user, "reset", key)
 	if err != nil || !reset.Reset {
 		t.Fatalf("reset: %+v %v", reset, err)
 	}
-	immediate, err := store.publishConfig(ctx, user, "post-reset", configs.Publication{
+	immediate, err := store.configPublication.Publish(ctx, user, "post-reset", configs.Publication{
 		Key: key, RolloutPercent: 100, Value: json.RawMessage(`{"new":true}`),
 	})
 	if err != nil {
@@ -61,7 +61,7 @@ func TestPostgresConfigResetCancelsEarlierSchedule(t *testing.T) {
 	if err != nil || actual.ID != immediate.ID {
 		t.Fatalf("a cancelled future release returned: %+v %v", actual, err)
 	}
-	if _, err := store.publishConfig(ctx, user, "reset", configs.Publication{
+	if _, err := store.configPublication.Publish(ctx, user, "reset", configs.Publication{
 		Key: key, RolloutPercent: 100, Value: json.RawMessage(`{}`),
 	}); !errors.Is(err, configs.ErrConflict) {
 		t.Fatalf("reused reset idempotency key: %v", err)
@@ -82,7 +82,7 @@ func TestPostgresConfigPageUsesKeyCursorAndAccountVisibility(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	published, err := store.publishConfig(ctx, user, "page-item", configs.Publication{Key: third, RolloutPercent: 100, Value: json.RawMessage(`{}`)})
+	published, err := store.configPublication.Publish(ctx, user, "page-item", configs.Publication{Key: third, RolloutPercent: 100, Value: json.RawMessage(`{}`)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +107,7 @@ func TestPostgresScheduledConfigPublishesRevisionOnce(t *testing.T) {
 	actor := postgresConfigOperator(t, entry)
 	key := rand.Text()
 	effective := time.Now().Add(time.Hour)
-	scheduled, err := entry.publishConfig(ctx, actor, "activation", configs.Publication{
+	scheduled, err := entry.configPublication.Publish(ctx, actor, "activation", configs.Publication{
 		Key: key, EffectiveAt: &effective, RolloutPercent: 100, Value: json.RawMessage(`{"new":true}`),
 	})
 	if err != nil {

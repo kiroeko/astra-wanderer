@@ -9,6 +9,18 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 )
 
+// RequireActiveAdminTx checks the current administrator role after the
+// request edge has verified the operator's session.
+func RequireActiveAdminTx(ctx context.Context, tx *sql.Tx, account string) error {
+	var admin string
+	err := tx.QueryRowContext(ctx, `SELECT id FROM accounts WHERE id = $1 AND role = 'admin'
+		AND (banned_until IS NULL OR banned_until <= statement_timestamp())`, account).Scan(&admin)
+	if isMissing(err) {
+		return identity.ErrForbidden
+	}
+	return err
+}
+
 func RequireTx(ctx context.Context, tx *sql.Tx, actor identity.Identity, keys ...string) error {
 	if actor.Scope != "operator" {
 		return ErrForbidden

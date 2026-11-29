@@ -64,7 +64,7 @@ func TestPostgresConfigRedisFanout(t *testing.T) {
 	}
 	request := rand.Text()
 	input := configs.Publication{Key: key, RolloutPercent: 100, Value: json.RawMessage(`{"coins":12}`)}
-	release, err := entry.publishConfig(ctx, operator, request, input)
+	release, err := entry.configPublication.Publish(ctx, operator, request, input)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +80,7 @@ func TestPostgresConfigRedisFanout(t *testing.T) {
 	if err != nil || loaded.ID != release.ID {
 		t.Fatalf("the receiving host could not load the committed release: %+v, %v", loaded, err)
 	}
-	retry, err := worker.publishConfig(ctx, operator, request, input)
+	retry, err := worker.configPublication.Publish(ctx, operator, request, input)
 	if err != nil || retry.ID != release.ID {
 		t.Fatalf("another host could not replay the release receipt: %+v, %v", retry, err)
 	}

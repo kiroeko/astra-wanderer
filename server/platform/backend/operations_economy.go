@@ -125,16 +125,6 @@ func (s *Store) grantAssets(ctx context.Context, actor Identity, access [32]byte
 	})
 }
 
-func requireGrantAdmin(ctx context.Context, tx *sql.Tx, account string) error {
-	var admin string
-	err := tx.QueryRowContext(ctx, `SELECT id FROM accounts WHERE id = $1 AND role = 'admin'
-		AND (banned_until IS NULL OR banned_until <= statement_timestamp())`, account).Scan(&admin)
-	if IsMissing(err) {
-		return ErrForbidden
-	}
-	return err
-}
-
 func recordGrantEffects(ctx context.Context, tx *sql.Tx, admin, recipient string, receipt assets.GrantReceipt) error {
 	details, err := json.Marshal(receipt)
 	if err != nil {

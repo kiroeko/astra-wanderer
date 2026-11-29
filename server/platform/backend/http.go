@@ -249,9 +249,13 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 	api.registerRoomRoutes()
 	api.registerRoomMembershipRoute()
 	api.registerRoomListingRoutes()
+	api.registerModeAdmission()
 	api.registerPartyRoutes()
 	api.registerEconomyRoutes()
 	api.registerSocialRoutes()
+	if err := api.registerInboxRoutes(); err != nil {
+		return nil, err
+	}
 	api.registerScoreboardRoutes()
 	api.registerLeaderboardRoutes()
 	api.registerAdminRoutes()
@@ -262,7 +266,10 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 	api.registerStreamRoutes()
 	api.registerStorageRoutes()
 	api.registerSaveSlotRoutes()
-	api.registerConfigRoutes()
+	if err := api.registerConfigRoutes(); err != nil {
+		return nil, err
+	}
+	api.registerRuntimeSettings()
 	api.registerOperatorSegments()
 	api.registerGuildRoutes()
 	api.registerTournamentRoutes()

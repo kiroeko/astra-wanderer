@@ -4,13 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
-	"strings"
-	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/jackc/pgx/v5/stdlib"
+	configapp "github.com/kiroeko/astra-wanderer/server/platform/application/configs"
+	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/community/guilds"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/community/inbox"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoreboards"
@@ -31,6 +28,7 @@ var (
 type Store struct {
 	Inbox                inbox.Repository
 	Configs              *configs.Repository
+	configPublication    configapp.Publication
 	Guilds               guilds.Repository
 	Scoreboards          scoreboards.Repository
 	Tournaments          tournaments.Repository
@@ -47,29 +45,10 @@ func OpenStore(ctx context.Context, dsn string) (*Store, error) {
 }
 
 // DatabasePoolConfig sets the per-process SQL connection budget.
-type DatabasePoolConfig struct {
-	MaxOpenConnections int
-	MaxIdleConnections int
-	MaxIdleTime        time.Duration
-	MaxLifetime        time.Duration
-}
+type DatabasePoolConfig = postgres.PoolConfig
 
 func DefaultDatabasePoolConfig() DatabasePoolConfig {
-	return DatabasePoolConfig{MaxOpenConnections: 24, MaxIdleConnections: 8,
-		MaxIdleTime: 5 * time.Minute, MaxLifetime: 30 * time.Minute}
-}
-
-func (p DatabasePoolConfig) Validate() error {
-	if p.MaxOpenConnections < 1 {
-		return errors.New("max_open_connections must be positive")
-	}
-	if p.MaxIdleConnections < 0 || p.MaxIdleConnections > p.MaxOpenConnections {
-		return errors.New("max_idle_connections must be between 0 and max_open_connections")
-	}
-	if p.MaxIdleTime < 0 || p.MaxLifetime < 0 {
-		return errors.New("max_idle_time and max_lifetime must be non-negative durations")
-	}
-	return nil
+	return postgres.DefaultPool()
 }
 
 // OpenPostgreSQL opens the application's dedicated database. The operator
@@ -80,42 +59,21 @@ func OpenPostgreSQL(ctx context.Context, dsn string) (*Store, error) {
 
 // OpenPostgreSQLWithPool opens a store with an explicit connection budget.
 func OpenPostgreSQLWithPool(ctx context.Context, dsn string, pool DatabasePoolConfig) (*Store, error) {
-	if err := pool.Validate(); err != nil {
+	db, config, err := postgres.Open(ctx, dsn, pool)
+	if err != nil {
 		return nil, err
 	}
-	if strings.TrimSpace(dsn) == "" {
-		return nil, errors.New("a PostgreSQL connection string is required")
-	}
-	config, err := pgx.ParseConfig(dsn)
-	if err != nil || config.Database == "" {
-		// The driver's parse error may contain the raw connection string.
-		return nil, errors.New("provide a valid PostgreSQL connection string with a database name")
-	}
-	config.RuntimeParams["timezone"] = "UTC"
-	config.RuntimeParams["search_path"] = "public"
-	if config.ConnectTimeout <= 0 {
-		config.ConnectTimeout = 3 * time.Second
-	}
-	probe, cancel := context.WithTimeout(ctx, config.ConnectTimeout)
-	defer cancel()
-	db := stdlib.OpenDB(*config, stdlib.OptionAfterConnect(func(_ context.Context, conn *pgx.Conn) error {
-		conn.TypeMap().RegisterType(&pgtype.Type{Name: "timestamptz", OID: pgtype.TimestamptzOID,
-			Codec: &pgtype.TimestamptzCodec{ScanLocation: time.UTC}})
-		return nil
-	}))
-	db.SetMaxOpenConns(pool.MaxOpenConnections)
-	db.SetMaxIdleConns(pool.MaxIdleConnections)
-	db.SetConnMaxIdleTime(pool.MaxIdleTime)
-	db.SetConnMaxLifetime(pool.MaxLifetime)
-	if err := db.PingContext(probe); err != nil {
+	configsStore := configs.New(db, func(ctx context.Context, tx *sql.Tx, key string) error {
+		return markLive(ctx, tx, configTopic(key))
+	})
+	publication, err := configapp.NewPublication(db, configsStore)
+	if err != nil {
 		db.Close()
-		return nil, fmt.Errorf("connect to PostgreSQL: %w", err)
+		return nil, err
 	}
 	publisherContext, stopPublishers := context.WithCancel(context.Background())
 	return &Store{db: db, Inbox: inbox.New(db),
-		Configs: configs.New(db, func(ctx context.Context, tx *sql.Tx, key string) error {
-			return markLive(ctx, tx, configTopic(key))
-		}),
+		Configs: configsStore, configPublication: publication,
 		Guilds:      guilds.New(db, guilds.Effects{Notify: inbox.NotifyTx, InvalidateMembership: invalidateGuildChat}),
 		Scoreboards: scoreboards.New(db), Tournaments: tournaments.New(db), pool: pool, passwords: credentials.NewPasswords(),
 		livePublisherConfig: config.Copy(), livePublisherContext: publisherContext, stopLivePublishers: stopPublishers,
@@ -158,20 +116,7 @@ func lockAccounts(ctx context.Context, tx *sql.Tx, orderedIDs ...string) error {
 // InTx invokes the operation once. Callers can retry their own idempotent
 // operations using the returned SQLSTATE or ambiguous connection error.
 func InTx[T any](ctx context.Context, store interface{ DB() *sql.DB }, operation func(*sql.Tx) (T, error)) (T, error) {
-	var zero T
-	tx, err := store.DB().BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
-	if err != nil {
-		return zero, err
-	}
-	defer tx.Rollback()
-	value, err := operation(tx)
-	if err != nil {
-		return zero, err
-	}
-	if err := tx.Commit(); err != nil {
-		return zero, err
-	}
-	return value, nil
+	return postgres.InTx(ctx, store.DB(), operation)
 }
 
 // DB gives application repositories access to the configured connection pool.

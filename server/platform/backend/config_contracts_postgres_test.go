@@ -24,7 +24,7 @@ func TestPostgresGameConfigContractIsSharedAndImmutable(t *testing.T) {
 		"type":"object","properties":{"coins":{"type":"integer","minimum":1}},"required":["coins"]
 	}`), DefaultValue: json.RawMessage(`{"coins":1}`)}
 	unstructured := configs.Publication{Key: spec.Key, RolloutPercent: 100, Value: json.RawMessage(`{"coins":"untyped"}`)}
-	if _, err := worker.publishConfig(ctx, operator, "untyped", unstructured); err != nil {
+	if _, err := worker.configPublication.Publish(ctx, operator, "untyped", unstructured); err != nil {
 		t.Fatal(err)
 	}
 	badDefault := spec
@@ -50,7 +50,7 @@ func TestPostgresGameConfigContractIsSharedAndImmutable(t *testing.T) {
 			t.Fatalf("invalid stored value must fall back to the same declared default: %+v %v", read, err)
 		}
 	}
-	if _, err := worker.publishConfig(ctx, operator, "rejected", unstructured); !errors.Is(err, configs.ErrInvalid) {
+	if _, err := worker.configPublication.Publish(ctx, operator, "rejected", unstructured); !errors.Is(err, configs.ErrInvalid) {
 		t.Fatalf("publish after registration accepted the invalid legacy value: %v", err)
 	}
 	spec.Key, spec.DefaultValue = rand.Text(), nil
@@ -71,7 +71,7 @@ func TestPostgresGameConfigContractIsSharedAndImmutable(t *testing.T) {
 		t.Fatalf("another host lost the exact default: %+v %v", defaulted, err)
 	}
 	precise := configs.Publication{Key: spec.Key, RolloutPercent: 100, Value: spec.DefaultValue}
-	published, err := worker.publishConfig(ctx, operator, "precise", precise)
+	published, err := worker.configPublication.Publish(ctx, operator, "precise", precise)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -59,7 +59,7 @@ func (a *API) registerAdminRoutes() {
 	a.registerOperatorStorageWrites()
 	a.registerOperatorStorageImport()
 	a.registerAnnouncementRoutes()
-	a.registerOperatorNotificationRoutes()
+	a.operator("POST /v1/admin/notifications/online", sendOnlineNotificationPermission, a.sendOperatorOnlineNotification)
 	a.registerOperatorAnalytics()
 	a.registerOperatorRankingRoutes()
 	a.registerOperatorChatRemovalRoutes()

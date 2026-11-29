@@ -26,12 +26,8 @@ func (a *API) registerPasswordSessions() error {
 		},
 		Refresh: a.refreshSessionREST,
 		Logout: func(ctx context.Context, user Identity) error {
-			caller := gameOperationCaller(user)
-			_, err := runRESTOperation(a, ctx, "sessions.logout", &caller, EmptyOperationInput{},
-				func(ctx context.Context, _ EmptyOperationInput) (EmptyOperationInput, error) {
-					return EmptyOperationInput{}, a.store.Logout(ctx, user)
-				})
-			return err
+			return runGameOperationEmpty(a, ctx, user, "sessions.logout", EmptyOperationInput{},
+				func(ctx context.Context, _ EmptyOperationInput) error { return a.store.Logout(ctx, user) })
 		},
 	}, a.requireClientRelease)
 }

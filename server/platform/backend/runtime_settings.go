@@ -73,7 +73,7 @@ func (s *Store) setRuntimeSetting(ctx context.Context, user Identity, request, k
 	if err != nil {
 		return runtimeSetting{}, err
 	}
-	release, err := s.publishRuntimeConfig(ctx, user, request, key, raw)
+	release, err := s.configPublication.SaveRuntime(ctx, user, request, key, raw)
 	if err != nil {
 		return runtimeSetting{}, err
 	}
@@ -82,7 +82,6 @@ func (s *Store) setRuntimeSetting(ctx context.Context, user Identity, request, k
 }
 
 func (a *API) registerRuntimeSettings() {
-	a.registerModeAdmission()
 	a.operator("GET /v1/admin/runtime-settings", "runtime.read", func(w http.ResponseWriter, r *http.Request, _ Identity) error {
 		settings, err := a.store.runtimeSettings(r.Context())
 		return Respond(w, settings, err)

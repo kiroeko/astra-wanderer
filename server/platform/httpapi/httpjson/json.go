@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 )
 
 const MaxBodyBytes = 32 << 10
@@ -44,4 +45,20 @@ func OK(w http.ResponseWriter, body any, err error) error {
 	}
 	Write(w, http.StatusOK, body)
 	return nil
+}
+
+func NoContent(w http.ResponseWriter, err error) error {
+	if err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+func PositiveInt64(raw string) (int64, error) {
+	id, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || id <= 0 || strconv.FormatInt(id, 10) != raw {
+		return 0, ErrInvalid
+	}
+	return id, nil
 }

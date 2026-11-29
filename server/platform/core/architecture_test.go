@@ -13,6 +13,7 @@ import (
 const serverModule = "github.com/kiroeko/astra-wanderer/server"
 const corePrefix = serverModule + "/platform/core/"
 const servicesPrefix = serverModule + "/platform/services/"
+const persistencePrefix = serverModule + "/platform/persistence/"
 const schemaPrefix = serverModule + "/platform/schema"
 const applicationPrefix = serverModule + "/platform/application/"
 const httpapiPrefix = serverModule + "/platform/httpapi/"
@@ -22,19 +23,22 @@ func TestPlatformLayerDependencies(t *testing.T) {
 		checkLocalImports(t, ".", corePrefix)
 	})
 	t.Run("services", func(t *testing.T) {
-		checkLocalImports(t, filepath.Join("..", "services"), corePrefix, servicesPrefix, schemaPrefix)
+		checkLocalImports(t, filepath.Join("..", "services"), corePrefix, persistencePrefix, servicesPrefix, schemaPrefix)
+	})
+	t.Run("persistence", func(t *testing.T) {
+		checkLocalImports(t, filepath.Join("..", "persistence"))
 	})
 	t.Run("schema", func(t *testing.T) {
 		checkLocalImports(t, filepath.Join("..", "schema"))
 	})
 	t.Run("application", func(t *testing.T) {
-		checkLocalImports(t, filepath.Join("..", "application"), corePrefix, servicesPrefix, applicationPrefix)
+		checkLocalImports(t, filepath.Join("..", "application"), corePrefix, persistencePrefix, servicesPrefix, applicationPrefix)
 	})
 	t.Run("http adapters", func(t *testing.T) {
 		checkLocalImports(t, filepath.Join("..", "httpapi"), corePrefix, servicesPrefix, applicationPrefix, httpapiPrefix)
 	})
 	t.Run("assembly", func(t *testing.T) {
-		checkLocalImports(t, filepath.Join("..", "backend"), corePrefix, servicesPrefix, schemaPrefix, applicationPrefix, httpapiPrefix)
+		checkLocalImports(t, filepath.Join("..", "backend"), corePrefix, persistencePrefix, servicesPrefix, schemaPrefix, applicationPrefix, httpapiPrefix)
 	})
 }
 

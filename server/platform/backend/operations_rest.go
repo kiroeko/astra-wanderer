@@ -110,13 +110,23 @@ func runRESTOperation[I, O any](a *API, ctx context.Context, id string, caller *
 
 func runGameREST[I, O any](a *API, r *http.Request, user Identity, id string, input I,
 	execute func(context.Context, I) (O, error)) (O, error) {
+	return runGameOperation(a, r.Context(), user, id, input, execute)
+}
+
+func runGameOperation[I, O any](a *API, ctx context.Context, user Identity, id string, input I,
+	execute func(context.Context, I) (O, error)) (O, error) {
 	caller := gameOperationCaller(user)
-	return runRESTOperation(a, r.Context(), id, &caller, input, execute)
+	return runRESTOperation(a, ctx, id, &caller, input, execute)
 }
 
 func runGameRESTEmpty[I any](a *API, r *http.Request, user Identity, id string, input I,
 	execute func(context.Context, I) error) error {
-	_, err := runGameREST(a, r, user, id, input, func(ctx context.Context, input I) (EmptyOperationInput, error) {
+	return runGameOperationEmpty(a, r.Context(), user, id, input, execute)
+}
+
+func runGameOperationEmpty[I any](a *API, ctx context.Context, user Identity, id string, input I,
+	execute func(context.Context, I) error) error {
+	_, err := runGameOperation(a, ctx, user, id, input, func(ctx context.Context, input I) (EmptyOperationInput, error) {
 		return EmptyOperationInput{}, execute(ctx, input)
 	})
 	return err

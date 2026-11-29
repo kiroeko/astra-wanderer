@@ -50,14 +50,14 @@ func TestPostgresTargetedConfigRolloutAndFallback(t *testing.T) {
 	if rollout == 0 {
 		t.Fatal("could not create a rollout fixture with distinct buckets")
 	}
-	global, err := entry.publishConfig(ctx, actor, "global", configs.Publication{
+	global, err := entry.configPublication.Publish(ctx, actor, "global", configs.Publication{
 		Key: key, RolloutPercent: 100, Value: json.RawMessage(`{"global":true}`),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	input := configs.Publication{Key: key, SegmentID: segment.ID, RolloutPercent: rollout, Value: json.RawMessage(`{"guest":true}`)}
-	targeted, err := entry.publishConfig(ctx, actor, "targeted", input)
+	targeted, err := entry.configPublication.Publish(ctx, actor, "targeted", input)
 	if err != nil || targeted.SegmentID != segment.ID {
 		t.Fatalf("published targeted config: %+v, %v", targeted, err)
 	}
@@ -80,18 +80,18 @@ func TestPostgresTargetedConfigRolloutAndFallback(t *testing.T) {
 	if err != nil || resolved.ID != targeted.ID || resolved.SegmentID != "" {
 		t.Fatalf("gameplay transaction did not resolve the proper projection: %+v, %v", resolved, err)
 	}
-	if saved, err := unregistered.publishConfig(ctx, actor, "targeted", input); err != nil || saved.ID != targeted.ID || saved.SegmentID != segment.ID {
+	if saved, err := unregistered.configPublication.Publish(ctx, actor, "targeted", input); err != nil || saved.ID != targeted.ID || saved.SegmentID != segment.ID {
 		t.Fatalf("retry without local registration lost its original committed result: %+v, %v", saved, err)
 	}
-	if _, err := unregistered.publishConfig(ctx, actor, "unknown-here", input); !errors.Is(err, configs.ErrInvalid) {
+	if _, err := unregistered.configPublication.Publish(ctx, actor, "unknown-here", input); !errors.Is(err, configs.ErrInvalid) {
 		t.Fatalf("host lacking the audience accepted a new release: %v", err)
 	}
 	changed := input
 	changed.SegmentID = ""
-	if _, err := worker.publishConfig(ctx, actor, "targeted", changed); !errors.Is(err, configs.ErrConflict) {
+	if _, err := worker.configPublication.Publish(ctx, actor, "targeted", changed); !errors.Is(err, configs.ErrConflict) {
 		t.Fatalf("changing the audience reused an existing request key: %v", err)
 	}
-	if _, err := worker.publishConfig(ctx, actor, "runtime-targeted", configs.Publication{
+	if _, err := worker.configPublication.Publish(ctx, actor, "runtime-targeted", configs.Publication{
 		Key: configs.RuntimePrefix + matchTicketSeconds, SegmentID: segment.ID, RolloutPercent: 100, Value: json.RawMessage(`{"value":91}`),
 	}); !errors.Is(err, configs.ErrInvalid) {
 		t.Fatalf("runtime settings accepted an audience: %v", err)
@@ -131,7 +131,7 @@ func TestPostgresTargetedConfigRolloutAndFallback(t *testing.T) {
 	if err := entry.Configs.RegisterSegments(ctx, []configs.SegmentDefinition{broken}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := entry.publishConfig(ctx, actor, "faulty-rule", configs.Publication{
+	if _, err := entry.configPublication.Publish(ctx, actor, "faulty-rule", configs.Publication{
 		Key: key, SegmentID: broken.ID, RolloutPercent: 100, Value: json.RawMessage(`{"broken":true}`),
 	}); err != nil {
 		t.Fatal(err)
@@ -158,7 +158,7 @@ func TestPostgresScheduledTargetedConfigStreamAndReset(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	global, err := entry.publishConfig(ctx, actor, "initial", configs.Publication{
+	global, err := entry.configPublication.Publish(ctx, actor, "initial", configs.Publication{
 		Key: key, RolloutPercent: 100, Value: json.RawMessage(`{"global":true}`),
 	})
 	if err != nil {
@@ -170,7 +170,7 @@ func TestPostgresScheduledTargetedConfigStreamAndReset(t *testing.T) {
 	}
 	scheduledInput := configs.Publication{Key: key, SegmentID: segment.ID, RolloutPercent: 100, EffectiveAt: &future,
 		Value: json.RawMessage(`{"guest_only":true}`)}
-	scheduled, err := entry.publishConfig(ctx, actor, "scheduled-segment", scheduledInput)
+	scheduled, err := entry.configPublication.Publish(ctx, actor, "scheduled-segment", scheduledInput)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -230,11 +230,11 @@ func TestPostgresScheduledTargetedConfigStreamAndReset(t *testing.T) {
 		t.Fatalf("next fetch did not resolve the changed membership: %+v", current)
 	}
 
-	canceled, err := entry.publishConfig(ctx, actor, "later-segment", scheduledInput)
+	canceled, err := entry.configPublication.Publish(ctx, actor, "later-segment", scheduledInput)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := entry.resetConfig(ctx, actor, "reset-targets", key); err != nil {
+	if _, err := entry.configPublication.Reset(ctx, actor, "reset-targets", key); err != nil {
 		t.Fatal(err)
 	}
 	var pending bool
