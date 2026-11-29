@@ -144,6 +144,7 @@ func (c *Catalog) Modes(lib *native.Library, rewards *backend.RewardQueue, effec
 			mode.Options.CommitEvents = game.OnDefeat(rewards, mode.Key, native.ArenaDefeatedEvent, native.ArenaNPC, payout.Gold, payout.Item)
 		} else if layout := c.Layouts[mode.Key]; layout != nil {
 			mode.Options.NewWorld = func([]byte) (netcode.World, error) { return lib.NewExpeditionLayout(layout) }
+			mode.PendingRoomResults = func(room string) (bool, []netcode.Tick) { return game.PendingPersonalExpeditionResults(effects, room) }
 			mode.PreparePersonalRoom = func(_ context.Context, personal backend.PersonalRoom, options netcode.RoomOptions) (netcode.RoomOptions, error) {
 				options.CommitEvents = game.PersonalExpeditionResults(personal, effects.Submit, native.ArenaDefeatedEvent, native.ArenaNPC, layout)
 				if len(layout.CriticalEncounters) > 0 {

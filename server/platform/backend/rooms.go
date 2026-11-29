@@ -51,7 +51,10 @@ type Mode struct {
 	// PersonalWorld permits explicitly opening a private, durable world for this map family.
 	PersonalWorld       bool
 	PreparePersonalRoom func(context.Context, PersonalRoom, netcode.RoomOptions) (netcode.RoomOptions, error)
-	PersonalAdmission   func(Character, *PersonalPosition) ([]byte, error)
+	// PendingRoomResults reports locally accepted persistent effects of this
+	// room. Closing retains their authority after removing the live route.
+	PendingRoomResults func(string) (pending bool, ordered []netcode.Tick)
+	PersonalAdmission  func(Character, *PersonalPosition) ([]byte, error)
 	// Checkpoint returns the updated save, or nil when nothing changed.
 	Checkpoint func(Character, netcode.ActorState) (json.RawMessage, error)
 	// ReconnectRetention selects a trusted policy from the authoritative
@@ -338,6 +341,16 @@ func (r *Rooms) createRoom(ctx context.Context, owner string, request roomdirect
 		}
 		if err != nil {
 			return roomdirectory.RoomView{}, err
+		}
+		if r.directory == nil {
+			if err := waitForRetiredResults(ctx, r.store.db, saved.ID, mode.Key); err != nil {
+				return roomdirectory.RoomView{}, err
+			}
+			// A retired critical result may have committed after the first read.
+			saved, err = r.store.world(ctx, saved.ID)
+			if err != nil {
+				return roomdirectory.RoomView{}, err
+			}
 		}
 		options, err = r.preparePersonalWorldOptions(ctx, mode, options, saved.ID, roomID)
 		if err != nil {
@@ -989,11 +1002,26 @@ func (r *Rooms) close(ctx context.Context, id string, item roomInstance) error {
 			}
 		}
 	}
+	var through netcode.Tick
+	var ordered []netcode.Tick
+	if pending := r.modes[item.definition.Mode].PendingRoomResults; item.definition.Personal &&
+		item.worldID != "" && pending != nil {
+		if exists, ticks := pending(id); exists {
+			through, _ = item.room.State()
+			ordered = ticks
+		}
+	}
 	if r.directory != nil {
-		if remove := r.directory.remove(ctx, id); remove != nil {
+		if remove := r.directory.removeWithResultBoundary(ctx, id, item.room.Epoch(), through, ordered); remove != nil {
 			return errors.Join(err, remove)
 		}
 	} else if r.store != nil {
+		if len(ordered) > 0 {
+			source := PersonalResultSource{World: item.worldID, Room: id, Mode: item.definition.Mode, Host: r.node.ID}
+			if retire := r.store.retireLocalResults(ctx, source, item.room.Epoch(), through, ordered); retire != nil {
+				return errors.Join(err, retire)
+			}
+		}
 		r.recordLocalRoomAnalytics(ctx, item, roomRemovedAnalytics)
 	}
 	delete(r.items, id)

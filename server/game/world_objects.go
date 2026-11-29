@@ -53,6 +53,10 @@ func (s *Service) activateWorldObject(ctx context.Context, room string, caller b
 	if !found {
 		return WorldObjectReceipt{}, backend.ErrNotFound
 	}
+	catalog, err := layout.CollisionCatalog()
+	if err != nil {
+		return WorldObjectReceipt{}, err
+	}
 	var receipt WorldObjectReceipt
 	err = s.Rooms.UpdateMemberWorldAs(ctx, room, caller.ID, character, layout.Key, func(tx *sql.Tx, world backend.WorldSnapshot, member backend.MemberRoom) (json.RawMessage, error) {
 		if err := s.Rooms.RequirePersonalMemberTx(ctx, tx, member, caller, character); err != nil {
@@ -77,6 +81,15 @@ func (s *Service) activateWorldObject(ctx context.Context, room string, caller b
 			return nil, nil
 		}
 		if !member.HasActor || !layout.CanActivate(object, member.Actor) {
+			return nil, errInteractionOutOfRange
+		}
+		var opened map[string]bool
+		if catalog.HasPuzzleDoors() {
+			if opened, err = exploration.OpenMechanisms(world.Data, layout.Key); err != nil {
+				return nil, err
+			}
+		}
+		if !catalog.InteractionSegmentClear(exploration.Point{X: member.Actor.X, Z: member.Actor.Z}, object.Position, opened) {
 			return nil, errInteractionOutOfRange
 		}
 		data, changed, err := exploration.ActivateWorldObject(world.Data, layout.Key, object.Key)

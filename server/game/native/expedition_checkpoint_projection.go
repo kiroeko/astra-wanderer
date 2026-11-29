@@ -7,6 +7,7 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/game/projectile"
@@ -87,7 +88,7 @@ func (e *expedition) restoreResidency(saved *expeditionResidencyImage) error {
 	for _, guard := range saved.Parked {
 		cell := grid.ChunkAt(0, guard.Position.X, guard.Position.Z)
 		if _, duplicate := r.displaced[guard.ID]; duplicate || guard.ID == 0 || guard.ID > uint32(len(e.layout.Guards)) ||
-			!e.ChunkExists(cell) || !e.catalog.Walkable(0, guard.Position) {
+			!e.ChunkExists(cell) || !e.catalog.WalkableWithDoors(0, guard.Position, e.worldObjects.active) {
 			return errors.New("invalid parked guard in expedition checkpoint")
 		}
 		if r.parked[cell] == nil {
@@ -149,6 +150,7 @@ func (e *expedition) restorePortalCells(saved []expeditionPortalImage, pending b
 type expeditionMechanismImage struct {
 	Active    []string                       `json:",omitempty"`
 	Published []expeditionPublishedMechanism `json:",omitempty"`
+	OpenDoors []string                       `json:",omitempty"`
 	Pending   []netcode.RegionUpdateRequest  `json:",omitempty"`
 }
 
@@ -161,7 +163,8 @@ func (r *expeditionWorldObjects) checkpoint() *expeditionMechanismImage {
 	if r.active == nil {
 		return nil
 	}
-	saved := expeditionMechanismImage{Active: slices.Sorted(maps.Keys(r.active)), Pending: r.pending.Pending()}
+	saved := expeditionMechanismImage{Active: slices.Sorted(maps.Keys(r.active)), Pending: r.pending.Pending(),
+		OpenDoors: slices.Sorted(maps.Keys(r.doors))}
 	for _, key := range slices.Sorted(maps.Keys(r.resident)) {
 		saved.Published = append(saved.Published, expeditionPublishedMechanism{key, r.resident[key].active})
 	}
@@ -172,19 +175,25 @@ func (e *expedition) restoreMechanisms(saved *expeditionMechanismImage) error {
 	if saved == nil {
 		return nil
 	}
-	if len(e.layout.WorldObjects) == 0 || e.residency.visible == nil {
+	if len(e.layout.WorldObjects) == 0 {
 		return errors.New("expedition mechanism checkpoint has no regional world")
 	}
 	r := &e.worldObjects
 	r.active = make(map[string]bool, len(saved.Active))
 	r.resident = make(map[string]*expeditionMechanismProjection, len(saved.Published))
+	r.doors = make(map[string]bool, len(saved.OpenDoors))
 	r.pending = new(netcode.RegionUpdateQueue)
-	r.visible = e.residency.visible
 	for _, key := range saved.Active {
 		if r.active[key] {
 			return errors.New("duplicate active mechanism in expedition checkpoint")
 		}
 		r.active[key] = true
+	}
+	for _, key := range saved.OpenDoors {
+		if !e.catalog.DefinesPuzzleDoor(key) || r.doors[key] {
+			return errors.New("invalid open door in expedition checkpoint")
+		}
+		r.doors[key] = true
 	}
 	for _, item := range saved.Published {
 		object, ok := e.catalog.WorldObject(item.Key)
@@ -203,12 +212,27 @@ func (e *expedition) restoreMechanisms(saved *expeditionMechanismImage) error {
 	}
 	pending := make(map[string]bool, len(saved.Pending))
 	for _, item := range saved.Pending {
+		if door, ok := strings.CutPrefix(item.Key, doorQueuePrefix); ok {
+			if !e.catalog.DefinesPuzzleDoor(door) || pending[item.Key] || item.Remove != !r.active[door] || r.doors[door] == r.active[door] {
+				return errors.New("invalid pending door in expedition checkpoint")
+			}
+			r.pending.Schedule(item.Key, item.Remove)
+			pending[item.Key] = true
+			continue
+		}
 		_, known := e.catalog.WorldObject(item.Key)
 		if !known || pending[item.Key] || item.Remove && r.resident[item.Key] == nil {
 			return errors.New("invalid pending mechanism in expedition checkpoint")
 		}
 		r.pending.Schedule(item.Key, item.Remove)
 		pending[item.Key] = true
+	}
+	for _, keys := range []map[string]bool{r.active, r.doors} {
+		for key := range keys {
+			if e.catalog.DefinesPuzzleDoor(key) && r.active[key] != r.doors[key] && !pending[doorQueuePrefix+key] {
+				return errors.New("missing pending door in expedition checkpoint")
+			}
+		}
 	}
 	return nil
 }
@@ -289,6 +313,9 @@ func (e *expedition) regionSeed() []netcode.RegionChange {
 	}
 	for _, mechanism := range e.worldObjects.resident {
 		changes = mechanism.binder.AppendRegionSeed(changes)
+	}
+	for key := range e.worldObjects.doors {
+		changes = e.catalog.AppendDoorChanges(changes, key, true)
 	}
 	for _, arrow := range e.projectiles.flights {
 		changes = append(changes, arrow.regionRecord())

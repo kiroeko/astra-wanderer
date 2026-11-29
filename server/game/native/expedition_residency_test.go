@@ -114,6 +114,18 @@ func TestExpeditionReopensWithoutCompletedCriticalGuard(t *testing.T) {
 	if slices.ContainsFunc(private.Actors, func(actor netcode.ActorState) bool { return actor.ID == ArenaNPC }) {
 		t.Fatal("replacement room spawned a completed encounter")
 	}
+	active := residencyWorld(t, lib, layout)
+	input := netcode.TickInput{Seats: []netcode.SeatChange{{Actor: player, Join: true}},
+		Players:    []netcode.PlayerInput{{Actor: player, Observing: true}},
+		WorldState: &netcode.WorldStateInput{Revision: 1, Data: []byte(`{}`)}}
+	residencyActor(t, residencyStep(t, active, input), ArenaNPC)
+	input.Seats = nil
+	input.WorldState = &netcode.WorldStateInput{Revision: 2, Data: []byte(`{"completed_encounters":{"residency":["warden"]}}`)}
+	updated := residencyStep(t, active, input)
+	residencyActor(t, updated, ArenaNPC+1)
+	if slices.ContainsFunc(updated.Actors, func(actor netcode.ActorState) bool { return actor.ID == ArenaNPC }) {
+		t.Fatal("a live replacement did not apply the retired room's late completion")
+	}
 }
 
 func TestExpeditionGuardBudgetContinuesEightSeparatedSeats(t *testing.T) {

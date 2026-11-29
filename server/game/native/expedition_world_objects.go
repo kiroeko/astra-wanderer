@@ -5,6 +5,7 @@ package native
 import (
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
@@ -14,8 +15,13 @@ type expeditionWorldObjects struct {
 	active   map[string]bool
 	visible  map[netcode.ChunkID]struct{}
 	resident map[string]*expeditionMechanismProjection
+	doors    map[string]bool
 	pending  *netcode.RegionUpdateQueue
 }
+
+// Authored keys cannot contain a NUL. Door records and lever graphs share a
+// publication budget but use independent queue keys and visibility.
+const doorQueuePrefix = "\x00"
 
 type expeditionMechanismProjection struct {
 	view   *exploration.WorldObjectsGraphMechanism
@@ -23,39 +29,55 @@ type expeditionMechanismProjection struct {
 	active bool
 }
 
-func (r *expeditionWorldObjects) step(layout *exploration.Layout, catalog *exploration.CollisionCatalog,
-	state *netcode.WorldStateInput, visible map[netcode.ChunkID]struct{},
-) ([]netcode.RegionChange, error) {
-	if len(layout.WorldObjects) == 0 || (r.active == nil && state == nil) {
-		return nil, nil
+func (r *expeditionWorldObjects) applyState(layout *exploration.Layout, catalog *exploration.CollisionCatalog,
+	state *netcode.WorldStateInput) (map[string]struct{}, bool, error) {
+	if len(layout.WorldObjects) == 0 || state == nil {
+		return nil, false, nil
 	}
 	if r.resident == nil {
 		r.resident = make(map[string]*expeditionMechanismProjection)
+		r.doors = make(map[string]bool)
 		r.pending = new(netcode.RegionUpdateQueue)
 	}
-	changed := make(map[string]struct{})
-	mark := func(object exploration.WorldObject) { changed[object.Key] = struct{}{} }
-	if state != nil {
-		keys, err := exploration.ActiveWorldObjects(state.Data, layout.Key)
-		if err != nil {
-			return nil, err
-		}
-		active := make(map[string]bool, len(keys))
-		for _, key := range keys {
-			active[key] = true
-		}
-		for key := range r.active {
-			if !active[key] {
-				changed[key] = struct{}{}
-			}
-		}
-		for key := range active {
-			if !r.active[key] {
-				changed[key] = struct{}{}
-			}
-		}
-		r.active = active
+	active, err := exploration.OpenMechanisms(state.Data, layout.Key)
+	if err != nil {
+		return nil, false, err
 	}
+	changed := make(map[string]struct{})
+	for key := range r.active {
+		if !active[key] {
+			changed[key] = struct{}{}
+		}
+	}
+	for key := range active {
+		if !r.active[key] {
+			changed[key] = struct{}{}
+		}
+	}
+	r.active = active
+	doorsChanged := false
+	for _, key := range slices.Sorted(maps.Keys(changed)) {
+		if catalog.DefinesPuzzleDoor(key) {
+			doorsChanged = true
+			if active[key] == r.doors[key] {
+				r.pending.Cancel(doorQueuePrefix + key)
+			} else {
+				r.pending.Schedule(doorQueuePrefix+key, !active[key])
+			}
+		}
+	}
+	return changed, doorsChanged, nil
+}
+
+func (r *expeditionWorldObjects) publish(catalog *exploration.CollisionCatalog, visible map[netcode.ChunkID]struct{},
+	changed map[string]struct{}) ([]netcode.RegionChange, error) {
+	if r.active == nil {
+		return nil, nil
+	}
+	if changed == nil {
+		changed = make(map[string]struct{})
+	}
+	mark := func(object exploration.WorldObject) { changed[object.Key] = struct{}{} }
 	for cell := range r.visible {
 		if _, stays := visible[cell]; !stays {
 			catalog.ForEachWorldObject(cell, mark)
@@ -92,6 +114,15 @@ func (r *expeditionWorldObjects) step(layout *exploration.Layout, catalog *explo
 }
 
 func (r *expeditionWorldObjects) prepare(catalog *exploration.CollisionCatalog, key string, remove bool) (netcode.RegionUpdate, error) {
+	if door, ok := strings.CutPrefix(key, doorQueuePrefix); ok {
+		return netcode.RegionUpdate{Changes: catalog.AppendDoorChanges(nil, door, !remove), Commit: func() {
+			if remove {
+				delete(r.doors, door)
+			} else {
+				r.doors[door] = true
+			}
+		}}, nil
+	}
 	entry := r.resident[key]
 	if remove {
 		update := entry.binder.PrepareRegionRemoval()

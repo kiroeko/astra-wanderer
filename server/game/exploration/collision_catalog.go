@@ -31,8 +31,9 @@ type CollisionTile struct {
 }
 
 type CollisionBlocker struct {
-	ID     uint32 `json:"id"`
-	Bounds Rect   `json:"bounds"`
+	ID        uint32 `json:"id"`
+	Bounds    Rect   `json:"bounds"`
+	Mechanism string `json:"mechanism,omitempty"`
 }
 
 // GuardSpawn IDs are stable within an authored map release and independent of
@@ -115,6 +116,7 @@ type CollisionCatalog struct {
 	layerInfo       []CollisionLayerInfo
 	layers          map[uint32]*collisionLayerIndex
 	blockers        []CollisionBlocker
+	openDoors       map[string][]netcode.RegionChange
 	guards          map[netcode.ChunkID][]GuardSpawn
 	portals         []netcode.RegionChange
 	portalCells     map[netcode.ChunkID][]int
@@ -165,10 +167,17 @@ func (c *CollisionCatalog) ForEachBlocker(tile CollisionTile, visit func(Collisi
 // RectsForCells returns the unique collision rectangles of selected cells in
 // authored order, independent of their acquisition or traversal order.
 func (c *CollisionCatalog) RectsForCells(cells []netcode.ChunkID, layer uint32) []Rect {
+	return c.ClosedRectsForCells(cells, layer, nil)
+}
+
+// ClosedRectsForCells filters unlocked doors while preserving blocker order.
+func (c *CollisionCatalog) ClosedRectsForCells(cells []netcode.ChunkID, layer uint32, opened map[string]bool) []Rect {
 	entries := make(map[uint32]Rect)
 	for _, cell := range cells {
 		c.ForEachBlocker(CollisionTile{Cell: cell, Layer: layer}, func(blocker CollisionBlocker) bool {
-			entries[blocker.ID] = blocker.Bounds
+			if !blocker.IsOpen(opened) {
+				entries[blocker.ID] = blocker.Bounds
+			}
 			return true
 		})
 	}
@@ -247,13 +256,17 @@ func (c *CollisionCatalog) allPortalChanges() []netcode.RegionChange {
 }
 
 func (c *CollisionCatalog) Walkable(layer uint32, point Point) bool {
+	return c.WalkableWithDoors(layer, point, nil)
+}
+
+func (c *CollisionCatalog) WalkableWithDoors(layer uint32, point Point, opened map[string]bool) bool {
 	index := c.layers[layer]
 	info, found := c.layer(layer)
 	if !found || !info.Bounds.Contains(point) {
 		return false
 	}
 	for _, blocker := range index.blockers[c.grid.ChunkAt(0, point.X, point.Z)] {
-		if c.blockers[blocker].Bounds.Contains(point) {
+		if entry := c.blockers[blocker]; !entry.IsOpen(opened) && entry.Bounds.Contains(point) {
 			return false
 		}
 	}
@@ -366,7 +379,7 @@ func newCollisionCatalog(layout Layout, grid netcode.RecordGrid) (*CollisionCata
 		guards: make(map[netcode.ChunkID][]GuardSpawn), transitions: make([]collisionTransitionIndex, 0, len(layout.CollisionTransitions))}
 	const maxHeight = 1_000_000
 	var authoredBlockers, references int64
-	indexLayer := func(info CollisionLayerInfo, blockers []Rect) error {
+	indexLayer := func(info CollisionLayerInfo, blockers []Rect, doors []WorldObject) error {
 		if c.layers[info.ID] != nil || !info.Bounds.valid() || !layout.Bounds.containsRect(info.Bounds) ||
 			info.Height < -maxHeight || info.Height > maxHeight {
 			return fmt.Errorf("invalid collision layer %d", info.ID)
@@ -376,7 +389,7 @@ func newCollisionCatalog(layout Layout, grid netcode.RecordGrid) (*CollisionCata
 			blockers: make(map[netcode.ChunkID][]uint32), transitions: make(map[netcode.ChunkID][]int)}
 		c.layers[info.ID] = index
 		c.layerInfo = append(c.layerInfo, info)
-		for _, bounds := range blockers {
+		indexBlocker := func(bounds Rect, mechanism string) error {
 			authoredBlockers++
 			if authoredBlockers > maxMapBlockers {
 				return fmt.Errorf("map exceeds %d collision blockers", maxMapBlockers)
@@ -390,14 +403,28 @@ func newCollisionCatalog(layout Layout, grid netcode.RecordGrid) (*CollisionCata
 				return fmt.Errorf("map exceeds %d collision cell references", maxCollisionCellReferences)
 			}
 			blockerIndex := uint32(len(c.blockers))
-			c.blockers = append(c.blockers, CollisionBlocker{ID: blockerIndex + 1, Bounds: bounds})
+			c.blockers = append(c.blockers, CollisionBlocker{ID: blockerIndex + 1, Bounds: bounds, Mechanism: mechanism})
 			for cell := range collisionCells(first, last) {
 				index.blockers[cell] = append(index.blockers[cell], blockerIndex)
+			}
+			return nil
+		}
+		for _, bounds := range blockers {
+			if err := indexBlocker(bounds, ""); err != nil {
+				return err
+			}
+		}
+		for _, door := range doors {
+			if err := indexBlocker(*door.OpensDoor, door.Key); err != nil {
+				return fmt.Errorf("door for %q: %w", door.Key, err)
+			}
+			if err := c.indexOpenDoor(c.blockers[len(c.blockers)-1]); err != nil {
+				return err
 			}
 		}
 		return nil
 	}
-	if err := indexLayer(CollisionLayerInfo{Bounds: layout.Bounds}, layout.Blockers); err != nil {
+	if err := indexLayer(CollisionLayerInfo{Bounds: layout.Bounds}, layout.Blockers, sortedPuzzleDoors(layout.WorldObjects)); err != nil {
 		return nil, err
 	}
 	// This version names immutable client geometry and its tile layout. Match
@@ -406,8 +433,8 @@ func newCollisionCatalog(layout Layout, grid netcode.RecordGrid) (*CollisionCata
 		Format   int
 		Bounds   Rect
 		CellSize int32
-		Blockers []Rect
-	}{1, layout.Bounds, grid.CellSize, layout.Blockers})
+		Blockers []CollisionBlocker
+	}{1, layout.Bounds, grid.CellSize, c.blockers})
 	if err != nil {
 		return nil, err
 	}
@@ -416,7 +443,7 @@ func newCollisionCatalog(layout Layout, grid netcode.RecordGrid) (*CollisionCata
 	// IDs follow authored order; sorting the public layer metadata doesn't
 	// renumber the collision objects in the immutable catalog.
 	for _, layer := range layout.CollisionLayers {
-		if err := indexLayer(layer.CollisionLayerInfo, layer.Blockers); err != nil {
+		if err := indexLayer(layer.CollisionLayerInfo, layer.Blockers, nil); err != nil {
 			return nil, err
 		}
 	}

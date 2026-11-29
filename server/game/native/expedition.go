@@ -196,17 +196,23 @@ func (e *expedition) changeSeat(change netcode.SeatChange) error {
 		}
 		e.players[seat] = 0
 		e.profiles[seat] = nativePlayerProfile{}
+		e.projectiles.cooldowns[seat] = expeditionBowCooldown{}
 		for _, hits := range e.hits {
 			delete(hits, change.Actor)
 		}
 		return nil
 	}
-	profile, err := decodePlayerProfile(change.Initial)
+	profile, transfer, err := decodePlayerProfile(change.Initial)
 	if err != nil {
 		return err
 	}
 	if err := e.spawn(seat, profile); err != nil {
 		return err
+	}
+	if transfer != nil {
+		if err := e.restoreSeatTransfer(seat, change.Actor, *transfer); err != nil {
+			return err
+		}
 	}
 	e.players[seat], e.profiles[seat] = change.Actor, profile
 	e.fighters[seat] = fighterView{}
@@ -226,10 +232,15 @@ func (e *expedition) spawn(seat int, profile nativePlayerProfile) error {
 
 func (e *expedition) Step(input netcode.TickInput, history netcode.History) (netcode.Frame, error) {
 	e.tick = input.Tick
-	if input.WorldState != nil && !e.worldEncounterStateLoaded {
+	if input.WorldState != nil {
 		completed, err := e.layout.CompletedEncounterGuards(input.WorldState.Data)
 		if err != nil {
 			return netcode.Frame{}, fmt.Errorf("read completed encounters: %w", err)
+		}
+		for id := range completed {
+			if !e.completedGuards[id] {
+				e.residency.unparkGuard(id)
+			}
 		}
 		e.completedGuards = completed
 		e.worldEncounterStateLoaded = true
@@ -328,6 +339,9 @@ func (e *expedition) respawn(seat int) error {
 func (e *expedition) aim(history netcode.History, command netcode.Command, seat int, aim *expeditionCommand) bool {
 	target := netcode.ActorID(binary.LittleEndian.Uint32(command.Payload[roundRevisionBytes:]))
 	if history == nil || target < ArenaNPC || int(target-ArenaNPC) >= len(e.layout.Guards) {
+		return false
+	}
+	if e.completedGuards[uint32(target-ArenaNPC)+1] {
 		return false
 	}
 	player, playerFound := command.ViewedActor(history, command.Actor, nil)

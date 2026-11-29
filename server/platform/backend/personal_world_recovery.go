@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strconv"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
@@ -34,30 +35,42 @@ func (s PersonalResultSource) Valid() bool {
 		(s.Incarnation == "" && !s.Recoverable || ValidKey(s.Incarnation, 64))
 }
 
-// Lock checks whether this journal entry still belongs to the live room.
-// Keep the host and room locked until its world, rewards and checkpoint fence
-// commit. Once another incarnation takes over, it owns any unsettled combat.
-func (s PersonalResultSource) Lock(ctx context.Context, tx *sql.Tx) (bool, error) {
+type PersonalResultAuthority uint8
+
+const (
+	PersonalResultFenced PersonalResultAuthority = iota
+	PersonalResultLive
+	PersonalResultRetired
+)
+
+// Lock authorizes the effect at the current host or at the final published
+// tick of an intentionally retired room. The live path keeps host and room
+// locked until the result and its checkpoint fence commit.
+func (s PersonalResultSource) Lock(ctx context.Context, tx *sql.Tx, epoch uint64, tick netcode.Tick) (PersonalResultAuthority, error) {
 	if s.Incarnation == "" {
-		return true, nil
+		return PersonalResultLive, nil
 	}
 	var id string
 	err := tx.QueryRowContext(ctx, `SELECT id FROM room_hosts WHERE id = $1 AND incarnation = $2
 		AND lease_until > clock_timestamp() FOR SHARE`, s.Host, s.Incarnation).Scan(&id)
-	if err != nil {
-		return false, optionalPersonalResultRow(err)
+	if err == nil {
+		err = tx.QueryRowContext(ctx, `SELECT id FROM hosted_rooms WHERE id = $1 AND host_id = $2 AND world_id = $3
+			AND mode_key = $4 AND recovery_ready AND checkpoint_enabled = $5 FOR NO KEY UPDATE`,
+			s.Room, s.Host, s.World, s.Mode, s.Recoverable).Scan(&id)
+		if err == nil {
+			return PersonalResultLive, nil
+		}
 	}
-	err = tx.QueryRowContext(ctx, `SELECT id FROM hosted_rooms WHERE id = $1 AND host_id = $2 AND world_id = $3
-		AND mode_key = $4 AND recovery_ready AND checkpoint_enabled = $5 FOR NO KEY UPDATE`,
-		s.Room, s.Host, s.World, s.Mode, s.Recoverable).Scan(&id)
-	return err == nil, optionalPersonalResultRow(err)
-}
-
-func optionalPersonalResultRow(err error) error {
+	if !IsMissing(err) {
+		return PersonalResultFenced, err
+	}
+	err = tx.QueryRowContext(ctx, `SELECT room_id FROM room_result_retirements WHERE room_id = $1 AND world_id = $2
+		AND mode_key = $3 AND host_id = $4 AND holder_incarnation = $5 AND room_epoch = $6::numeric
+		AND through_tick >= $7`, s.Room, s.World, s.Mode, s.Host, s.Incarnation, strconv.FormatUint(epoch, 10), tick).Scan(&id)
 	if IsMissing(err) {
-		return nil
+		return PersonalResultFenced, nil
 	}
-	return err
+	return PersonalResultRetired, err
 }
 
 // FenceCheckpoint excludes images from before a successfully settled result.
@@ -69,6 +82,68 @@ func (s PersonalResultSource) FenceCheckpoint(ctx context.Context, tx *sql.Tx, t
 	changed, err := tx.ExecContext(ctx, `UPDATE hosted_rooms SET checkpoint_min_tick = GREATEST(checkpoint_min_tick, $2)
 		WHERE id = $1 AND checkpoint_enabled`, s.Room, tick)
 	return requireRecoveryRow(changed, err)
+}
+
+// FinishOrderedResult records a durable decision that must precede reopening
+// the same personal map. Update the receipt and retired backlog atomically
+// with the gameplay commit, regardless of the journal acknowledgement timing.
+func (s PersonalResultSource) FinishOrderedResult(ctx context.Context, tx *sql.Tx, tick netcode.Tick) error {
+	_, err := tx.ExecContext(ctx, `WITH recorded AS (
+		INSERT INTO room_ordered_result_receipts (room_id, holder_incarnation, tick, world_id)
+		VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING
+	) UPDATE room_result_retirements SET pending_ordered_ticks = array_remove(pending_ordered_ticks, $3::bigint)
+		WHERE room_id = $1 AND holder_incarnation = $2 AND $3::bigint = ANY(pending_ordered_ticks)`,
+		s.Room, s.Incarnation, tick, s.World)
+	return err
+}
+
+type personalResultReader interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+func waitForRetiredResults(ctx context.Context, db personalResultReader, world, mode string) error {
+	var settling bool
+	err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM room_result_retirements
+		WHERE world_id = $1 AND mode_key = $2 AND cardinality(pending_ordered_ticks) > 0)`, world, mode).Scan(&settling)
+	if err == nil && settling {
+		return errPersonalWorldRecovering
+	}
+	return err
+}
+
+func resultTicks(through netcode.Tick, ordered []netcode.Tick) []int64 {
+	ticks := make([]int64, 0, len(ordered))
+	for _, tick := range ordered {
+		if tick > 0 && tick <= through {
+			ticks = append(ticks, int64(tick))
+		}
+	}
+	return ticks
+}
+
+func (s *Store) retireLocalResults(ctx context.Context, source PersonalResultSource, epoch uint64, through netcode.Tick, ordered []netcode.Tick) error {
+	ticks := resultTicks(through, ordered)
+	if len(ticks) == 0 {
+		return nil
+	}
+	_, err := InTx(ctx, s, func(tx *sql.Tx) (struct{}, error) {
+		// Local result transactions lock the personal world while committing.
+		var world string
+		if err := tx.QueryRowContext(ctx, `SELECT id FROM world_states WHERE id = $1 AND personal FOR UPDATE`, source.World).Scan(&world); err != nil {
+			if IsMissing(err) {
+				return struct{}{}, nil
+			}
+			return struct{}{}, err
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO room_result_retirements
+			(room_id, world_id, mode_key, host_id, holder_incarnation, room_epoch, through_tick, pending_ordered_ticks)
+			SELECT $1::varchar, $2, $3, $4, '', $5::numeric, $6,
+			ARRAY(SELECT DISTINCT p.tick FROM unnest($7::bigint[]) p(tick) WHERE NOT EXISTS (
+				SELECT 1 FROM room_ordered_result_receipts o WHERE o.room_id = $1::varchar AND o.holder_incarnation = '' AND o.tick = p.tick))
+			ON CONFLICT DO NOTHING`, source.Room, world, source.Mode, source.Host, strconv.FormatUint(epoch, 10), through, ticks)
+		return struct{}{}, err
+	})
+	return err
 }
 
 // SignalPersonalResult routes a delivery decision only to the accepting local

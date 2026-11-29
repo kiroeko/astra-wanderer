@@ -68,6 +68,15 @@ func run():
 
     if not await wait_for(func(): return probe.GuardHealth() == 0, "original guard defeat"):
         return
+    if role == "a":
+        if not await wait_for(func(): return marked("intent-accepted-a"), "server accepted pickup before drop persistence"):
+            return
+        Input.action_press("arena_right")
+        var left_range = await wait_for(func(): return probe.X() >= probe.GuardX() + 1700, "out of pickup range before drop persistence")
+        Input.action_release("arena_right")
+        if not left_range:
+            return
+        mark("outside-pickup-a")
     var interact = hud.get_node("%Interact")
     if not queued_predicted_pickup:
         if role == "a":

@@ -9,6 +9,7 @@ import (
 	"math"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -64,7 +65,7 @@ func TestPostgresPersonalResultAcceptsDuringSlowStoreAndPreservesDecline(t *test
 		t.Fatal(err)
 	}
 	journal, err := outbox.Open(filepath.Join(t.TempDir(), "test-effects.db"),
-		map[string]outbox.Handler{PersonalExpeditionResultKind: service.PersistPersonalExpeditionResult}, 150*time.Millisecond, 16)
+		map[string]outbox.Handler{PersonalExpeditionCriticalResultKind: service.PersistPersonalExpeditionResult}, 150*time.Millisecond, 16)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,6 +135,30 @@ func TestPostgresPersonalResultAcceptsDuringSlowStoreAndPreservesDecline(t *test
 	checkCount("exploration_encounter_declines", 1)
 	checkCount("exploration_encounter_completions", 1)
 	checkCount("exploration_drops", 1)
+
+	// The room was retired while the journal waited on the database. A new
+	// process can settle its published result without recreating its room row.
+	batch.Tick++
+	rewards.Tick = batch.Tick
+	source.Incarnation, source.Recoverable = rand.Text(), true
+	last, err := resolveCriticalEncounter(source.World, mapKey, "retired-guard", kind, drop, batch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.DB().ExecContext(ctx, `INSERT INTO room_result_retirements
+		(room_id, world_id, mode_key, host_id, holder_incarnation, room_epoch, through_tick)
+		VALUES ($1, $2, $3, $4, $5, $6::numeric, $7)`, source.Room, source.World, source.Mode, source.Host,
+		source.Incarnation, strconv.FormatUint(batch.Epoch, 10), batch.Tick); err != nil {
+		t.Fatal(err)
+	}
+	result = personalExpeditionResult{Source: source, Ordinary: rewards, Critical: []encounterResult{last}}
+	for range 2 {
+		if denied, err := backend.InTx(ctx, store, func(tx *sql.Tx) ([]netcode.ActorID, error) { return result.persist(ctx, tx) }); err != nil || len(denied) != 0 {
+			t.Fatalf("publish retired encounter without a live room: %v (%v)", denied, err)
+		}
+	}
+	checkCount("exploration_encounter_completions", 2)
+	checkCount("exploration_drops", 2)
 }
 
 func TestPostgresCriticalEncounterCompletionAndWorldScopedRewards(t *testing.T) {
@@ -250,7 +275,7 @@ func TestPostgresCriticalEncounterCompletionAndWorldScopedRewards(t *testing.T) 
 	id := result.Rewards.Drops[0].ID
 	pickUpInWorld := func() (PickupReceipt, error) {
 		return backend.InTx(ctx, store, func(tx *sql.Tx) (PickupReceipt, error) {
-			return claimNearbyLoot(ctx, tx, place, account.ID, player.ID, id, actor, grid)
+			return claimNearbyLoot(ctx, tx, place, account.ID, player.ID, id, actor, grid, nil)
 		})
 	}
 	status, err := service.nearbyLoot(ctx, place, player, actor, grid)

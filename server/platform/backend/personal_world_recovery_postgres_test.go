@@ -29,11 +29,12 @@ type personalRecoveryFixture struct {
 
 const personalRecoveryChild = "recoverable-world-child"
 
-func preparePersonalRecoveryFixture(t *testing.T, ctx context.Context, mutatesWorld bool) personalRecoveryFixture {
+func preparePersonalRecoveryFixture(t *testing.T, ctx context.Context, mutatesWorld bool, pendingResults func(string) (bool, []netcode.Tick)) personalRecoveryFixture {
 	t.Helper()
 	f := personalRecoveryFixture{store: testPostgresStore(t), commitErrors: make(chan error, 1)}
 	mode := Mode{Key: "recoverable-world", PersonalWorld: true,
-		PersonalAdmission: func(Character, *PersonalPosition) ([]byte, error) { return nil, nil },
+		PendingRoomResults: pendingResults,
+		PersonalAdmission:  func(Character, *PersonalPosition) ([]byte, error) { return nil, nil },
 		Options: netcode.RoomOptions{Ruleset: "recovery-world/v1", Config: netcode.DefaultRoomConfig(),
 			Recovery: &netcode.RoomRecovery{}, NewWorld: func([]byte) (netcode.World, error) { return &recoveryTestWorld{}, nil }}}
 	mode.PreparePersonalRoom = func(ctx context.Context, scope PersonalRoom, options netcode.RoomOptions) (netcode.RoomOptions, error) {
@@ -44,11 +45,11 @@ func preparePersonalRecoveryFixture(t *testing.T, ctx context.Context, mutatesWo
 			source := scope.ResultSource()
 			options.CommitEvents = func(ctx context.Context, batch netcode.RoomEvents) error {
 				_, err := InTx(ctx, scope.Store, func(tx *sql.Tx) (struct{}, error) {
-					active, err := source.Lock(ctx, tx)
+					active, err := source.Lock(ctx, tx, batch.Epoch, batch.Tick)
 					if err != nil {
 						return struct{}{}, err
 					}
-					if !active {
+					if active != PersonalResultLive {
 						return struct{}{}, roomdirectory.ErrUnavailable
 					}
 					if _, err := tx.ExecContext(ctx, `UPDATE world_states SET revision = revision + 1, state_data = '{"completed":true}'::jsonb
@@ -113,7 +114,7 @@ func preparePersonalRecoveryFixture(t *testing.T, ctx context.Context, mutatesWo
 func TestPostgresPersonalRoomCheckpointPreservesWorldAndSeat(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
-	f := preparePersonalRecoveryFixture(t, ctx, false)
+	f := preparePersonalRecoveryFixture(t, ctx, false, nil)
 	child, err := f.source.linkedRoom(ctx, f.view, personalRecoveryChild)
 	if err != nil {
 		t.Fatal(err)
@@ -165,10 +166,86 @@ func TestPostgresPersonalRoomCheckpointPreservesWorldAndSeat(t *testing.T) {
 	}
 }
 
+func TestPostgresPersonalRoomCloseRetainsPublishedResultAuthority(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	var pending []netcode.Tick
+	f := preparePersonalRecoveryFixture(t, ctx, false, func(string) (bool, []netcode.Tick) { return true, pending })
+	source := PersonalRoom{Store: f.store, WorldID: f.view.WorldID, RoomID: f.view.ID, Mode: f.view.Mode,
+		RecoveryEnabled: true, rooms: f.source}.ResultSource()
+	epoch := f.room.Epoch()
+	oldTick, _ := f.room.State()
+	pending = []netcode.Tick{oldTick, oldTick + 1}
+	// The oldest write committed, but its local journal has not yet ACKed.
+	if _, err := InTx(ctx, f.store, func(tx *sql.Tx) (struct{}, error) {
+		return struct{}{}, source.FinishOrderedResult(ctx, tx, oldTick)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.source.Close(ctx, f.view.ID, f.view.Owner, false); err != nil {
+		t.Fatal(err)
+	}
+	through, _ := f.room.State()
+	if through == 0 {
+		t.Fatal("no finished ticks to retain")
+	}
+	if err := f.source.ReleaseHost(ctx); err != nil {
+		t.Fatal(err)
+	}
+	assertAuthority := func(source PersonalResultSource, epoch uint64, tick netcode.Tick, want PersonalResultAuthority) {
+		t.Helper()
+		found, err := InTx(ctx, f.store, func(tx *sql.Tx) (PersonalResultAuthority, error) {
+			return source.Lock(ctx, tx, epoch, tick)
+		})
+		if err != nil || found != want {
+			t.Fatalf("result authority for epoch %d tick %d = %v, want %v (%v)", epoch, tick, found, want, err)
+		}
+	}
+	assertAuthority(source, epoch, through, PersonalResultRetired)
+	assertAuthority(source, epoch, through+1, PersonalResultFenced)
+	assertAuthority(source, epoch^1, through, PersonalResultFenced)
+	other := source
+	other.Incarnation = rand.Text()
+	assertAuthority(other, epoch, through, PersonalResultFenced)
+	if _, err := f.replacement.create(ctx, f.view.Owner, f.view.CreateRoom, "", false); !errors.Is(err, errPersonalWorldRecovering) {
+		t.Fatalf("replacement opened before the prior critical effect settled: %v", err)
+	}
+	if _, err := InTx(ctx, f.store, func(tx *sql.Tx) (struct{}, error) {
+		return struct{}{}, source.FinishOrderedResult(ctx, tx, oldTick+1)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if next, err := f.replacement.create(ctx, f.view.Owner, f.view.CreateRoom, "", false); err != nil || next.WorldID != f.view.WorldID {
+		t.Fatalf("same world did not reopen after the previous result finished: %v", err)
+	}
+}
+
+func TestPostgresPersonalLocalRetirementReleasesOnOrderedCommit(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	f := preparePersonalRecoveryFixture(t, ctx, false, nil)
+	source := PersonalResultSource{World: f.view.WorldID, Room: rand.Text(), Mode: f.view.Mode, Host: "local"}
+	const resultTick = netcode.Tick(2)
+	if err := f.store.retireLocalResults(ctx, source, 1, 2, []netcode.Tick{resultTick}); err != nil {
+		t.Fatal(err)
+	}
+	if err := waitForRetiredResults(ctx, f.store.db, source.World, source.Mode); !errors.Is(err, errPersonalWorldRecovering) {
+		t.Fatalf("local reopen was not fenced: %v", err)
+	}
+	if _, err := InTx(ctx, f.store, func(tx *sql.Tx) (struct{}, error) {
+		return struct{}{}, source.FinishOrderedResult(ctx, tx, resultTick)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := waitForRetiredResults(ctx, f.store.db, source.World, source.Mode); err != nil {
+		t.Fatalf("local reopen remained fenced after the committed result: %v", err)
+	}
+}
+
 func TestPostgresPersonalRoomCheckpointRejectsPartialRoomFamily(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
-	f := preparePersonalRecoveryFixture(t, ctx, false)
+	f := preparePersonalRecoveryFixture(t, ctx, false, nil)
 	child, err := f.source.linkedRoom(ctx, f.view, personalRecoveryChild)
 	if err != nil {
 		t.Fatal(err)
@@ -206,7 +283,7 @@ func TestPostgresPersonalRoomCheckpointRejectsPartialRoomFamily(t *testing.T) {
 func TestPostgresPersonalRoomCheckpointCannotRestoreReleasedCredentialAfterReseat(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
-	f := preparePersonalRecoveryFixture(t, ctx, false)
+	f := preparePersonalRecoveryFixture(t, ctx, false, nil)
 	guest, character := f.players[1], f.characters[1]
 	if err := f.source.Leave(ctx, f.view.ID, character.ID); err != nil {
 		t.Fatal(err)
@@ -229,7 +306,7 @@ func TestPostgresPersonalRoomCheckpointCannotRestoreReleasedCredentialAfterResea
 func TestPostgresPersonalRoomCheckpointExcludesHistoryBeforeDurableResult(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
-	f := preparePersonalRecoveryFixture(t, ctx, true)
+	f := preparePersonalRecoveryFixture(t, ctx, true, nil)
 	tick, _ := f.room.State()
 	packet, err := proto.Marshal(&wire.Packet{Body: &wire.Packet_Action{Action: &wire.Action{
 		Epoch: f.room.Epoch(), Sequence: 1, Kind: 1, IssuedTick: uint64(tick),

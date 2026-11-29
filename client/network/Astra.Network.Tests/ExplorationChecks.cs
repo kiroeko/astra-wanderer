@@ -33,7 +33,13 @@ internal static partial class ExplorationChecks
             // This single distant cell contains more collision than a former
             // full grant could transport, independently of all other terrain.
             var dense = await second.FetchMapCollisionAsync(forestMap, new(2, 1), stop);
-            Require(dense.Length == 1500 && dense[0].Id == 4 && dense[^1].Id == 1503,
+            Require(dense.Length == 1500 && dense.Select((blocker, index) =>
+            {
+                var x = 18_300 + index % 50 * 8;
+                var z = 13_600 + index / 50 * 8;
+                return blocker.Id == dense[0].Id + (uint)index && blocker.Mechanism is null &&
+                    blocker.Bounds == new BackendMapRect(new(x, z), new(x + 2, z + 2));
+            }).All(matches => matches),
                 "The dense collision cell was not reconstructed across all pages.");
         }
         using var playerA = Dial(first, grantA);
@@ -43,6 +49,8 @@ internal static partial class ExplorationChecks
         await ExpectCode("interaction_out_of_range", () =>
             second.TraverseAsync(forest.Id, b.Id, door.Key, "far-portal", stop));
 
+        await DriveUntil(() => Actor(playerA, playerA.ActorId) is { } left && Actor(playerB, playerB.ActorId) is { } right &&
+            (left.Health < left.MaxHealth || right.Health < right.MaxHealth), () => Update(playerA, playerB), stop);
         await DriveUntil(() => Actor(playerA, Guard) is { Health: 0 },
             () => { AttackGuard(playerA); AttackGuard(playerB); }, stop);
         await CheckBuffResume(playerA, playerB, stop);
@@ -63,6 +71,14 @@ internal static partial class ExplorationChecks
 
         await DriveUntil(() => At(playerA, door) && At(playerB, door),
             () => { MoveTo(playerA, door); MoveTo(playerB, door); }, stop);
+        var beforeA = Actor(playerA, playerA.ActorId)!.Value;
+        var beforeB = Actor(playerB, playerB.ActorId)!.Value;
+        Require(beforeA.Health < beforeA.MaxHealth || beforeB.Health < beforeB.MaxHealth,
+            "The portal must be exercised with a wounded party.");
+        var buff = new byte[4];
+        BinaryPrimitives.WriteUInt32LittleEndian(buff, beforeA.MotionRevision);
+        Require(playerA.TryQueueAction(2, buff, out _), "Could not queue the pre-portal buff.");
+        await DriveUntil(() => AttackBuffOn(playerA, playerA.ActorId) is not null, () => Update(playerA, playerB), stop);
         var chamberA = await first.TraverseAsync(forest.Id, a.Id, door.Key, "portal-a", stop);
         var repeat = await first.TraverseAsync(forest.Id, a.Id, door.Key, "portal-a", stop);
         var chamberB = await second.TraverseAsync(forest.Id, b.Id, door.Key, "portal-b", stop);
@@ -73,6 +89,8 @@ internal static partial class ExplorationChecks
         using var insideA = Dial(first, chamberA);
         using var insideB = Dial(second, chamberB);
         await DriveUntil(() => Active(insideA, insideB) && insideA.RecordsReady, () => Update(insideA, insideB), stop);
+        Require(Actor(insideA, insideA.ActorId)?.Health == beforeA.Health && Actor(insideB, insideB.ActorId)?.Health == beforeB.Health &&
+            AttackBuffOn(insideA, insideA.ActorId) is null, "The portal refreshed HP or retained a room-local buff.");
         Require((await second.RoomsAsync(stop)).All(room => room.Id != chamberA.Room.Id), "The child room was in the lobby list.");
         await ExpectCode("forbidden", () => visitor.ReserveAsync(chamberA.Room.Id, c.Id, stop));
 
@@ -99,6 +117,8 @@ internal static partial class ExplorationChecks
         using var outsideA = Dial(first, returnA);
         using var outsideB = Dial(second, returnB);
         await DriveUntil(() => Active(outsideA, outsideB), () => Update(outsideA, outsideB), stop);
+        Require(Actor(outsideA, outsideA.ActorId)?.Health == beforeA.Health && Actor(outsideB, outsideB.ActorId)?.Health == beforeB.Health,
+            "The return portal refreshed the expedition party's HP.");
         var returned = Actor(outsideA, outsideA.ActorId)!.Value.Position;
         await first.LeaveAsync(forest.Id, a.Id, stop);
         await second.LeaveAsync(forest.Id, b.Id, stop);

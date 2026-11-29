@@ -142,7 +142,7 @@ int32_t copy_frame(const Arena& arena, AstraExpeditionFrame& frame, std::span<As
 } // namespace
 
 uint32_t astra_sim_abi_version() {
-    return 2;
+    return 3;
 }
 
 uint32_t astra_arena_attack_buff_type() {
@@ -388,6 +388,22 @@ int32_t astra_expedition_set_player(void* handle, uint32_t seat, const AstraPlay
         } else {
             arena.set_player_present(player_combatant(seat), false);
         }
+        return 0;
+    } catch (...) {
+        return -1;
+    }
+}
+
+int32_t astra_expedition_restore_player(void* handle, uint32_t seat, int32_t health, uint64_t melee_wait) {
+    if (!handle) {
+        return -1;
+    }
+    try {
+        auto& arena = *static_cast<Arena*>(handle);
+        if (seat >= arena.player_capacity()) {
+            return -1;
+        }
+        arena.restore_player_passage(player_combatant(seat), health, melee_wait);
         return 0;
     } catch (...) {
         return -1;

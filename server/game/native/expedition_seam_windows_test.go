@@ -43,12 +43,65 @@ func TestPostgresGodotExpeditionPursuitAcrossOneRoomSeam(t *testing.T) {
 	defer stop()
 	work := t.TempDir()
 	store, host, node := startSeamPursuitHost(t, ctx, work, dsn, dll)
+	hold, err := store.DB().BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hold.Rollback()
+	if _, err := hold.ExecContext(ctx, `LOCK TABLE exploration_drops IN SHARE MODE`); err != nil {
+		t.Fatal(err)
+	}
+	barrier := make(chan error, 1)
+	go func() {
+		barrier <- requireMovementBeforeDropSettlement(ctx, store, work, node)
+		_ = hold.Rollback()
+	}()
 	output, err := exec.CommandContext(ctx, "python", "-B", "-u", "../../scripts/godot_expedition_seam.py", godot, host, work).CombinedOutput()
 	t.Logf("%s", output)
 	if err != nil {
 		t.Fatalf("two Godot exploration scenes: %v", err)
 	}
+	if err := <-barrier; err != nil {
+		t.Fatal(err)
+	}
 	assertSeamPursuitPersistence(t, ctx, store, node, output)
+}
+
+func requireMovementBeforeDropSettlement(ctx context.Context, store *backend.Store, work, node string) error {
+	timer := time.NewTicker(25 * time.Millisecond)
+	defer timer.Stop()
+	for {
+		var prepared bool
+		err := store.DB().QueryRowContext(ctx, `SELECT EXISTS (
+			SELECT 1 FROM exploration_pickup_intents i JOIN hosted_rooms r ON r.id = i.room_id
+			WHERE r.host_id = $1 AND i.pickup_id = '')`, node).Scan(&prepared)
+		if err != nil {
+			return err
+		}
+		if prepared {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-timer.C:
+		}
+	}
+	if err := os.WriteFile(filepath.Join(work, "intent-accepted-a"), []byte("ready"), 0600); err != nil {
+		return err
+	}
+	for {
+		if _, err := os.Stat(filepath.Join(work, "outside-pickup-a")); err == nil {
+			return nil
+		} else if !os.IsNotExist(err) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-timer.C:
+		}
+	}
 }
 
 func startSeamPursuitHost(t *testing.T, ctx context.Context, work, dsn, dll string) (*backend.Store, string, string) {

@@ -18,7 +18,7 @@ const (
 	ArenaMelee                   = 1
 	ArenaAttackBuff              = 2
 	ArenaRestart                 = 3
-	ArenaNPC                     = netcode.ActorID(1 << 31)
+	ArenaNPC                     = combat.FirstGuardActor
 	ArenaPlayerCapacity          = 2
 	ArenaWindupEvent             = 1
 	ArenaDefeatedEvent           = 4
@@ -59,15 +59,15 @@ type nativePlayerProfile struct {
 
 const nativeProfilePosition = 1
 
-func decodePlayerProfile(data []byte) (nativePlayerProfile, error) {
+func decodePlayerProfile(data []byte) (nativePlayerProfile, *combat.PassageCombat, error) {
 	var profile combat.PlayerProfile
 	if len(data) != 0 {
 		if err := json.Unmarshal(data, &profile); err != nil {
-			return nativePlayerProfile{}, err
+			return nativePlayerProfile{}, nil, err
 		}
 	}
 	if err := profile.Validate(); err != nil {
-		return nativePlayerProfile{}, err
+		return nativePlayerProfile{}, nil, err
 	}
 	raw := nativePlayerProfile{}
 	if profile.Spawn != nil {
@@ -85,7 +85,7 @@ func decodePlayerProfile(data []byte) (nativePlayerProfile, error) {
 			*field.destination = *field.value
 		}
 	}
-	return raw, nil
+	return raw, profile.Passage, nil
 }
 
 type arena struct {
@@ -325,9 +325,12 @@ func (a *arena) updateSeat(change netcode.SeatChange, tick netcode.Tick) error {
 		return errors.New("Arena seat unavailable")
 	}
 	if change.Join {
-		profile, err := decodePlayerProfile(change.Initial)
+		profile, transfer, err := decodePlayerProfile(change.Initial)
 		if err != nil {
 			return fmt.Errorf("decode arena player profile: %w", err)
+		}
+		if transfer != nil {
+			return errors.New("arena admission cannot carry expedition combat state")
 		}
 		if a.lib.spawnArenaPlayer(a.handle, seat, &profile) < 0 {
 			return errors.New("cannot spawn the C++ Arena seat")

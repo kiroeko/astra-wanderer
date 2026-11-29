@@ -86,6 +86,7 @@ type MapView struct {
 	Camp             Point             `json:"camp"`
 	Indoor           bool              `json:"indoor"`
 	CellSize         int32             `json:"cell_size"`
+	PuzzleDoors      bool              `json:"puzzle_doors,omitempty"`
 	PreviewGuardDrop *GuardDropPreview `json:"preview_guard_drop,omitempty"`
 }
 
@@ -118,7 +119,7 @@ func (m *Layout) View() (MapView, error) {
 		return MapView{}, err
 	}
 	view := MapView{Key: m.Key, Revision: catalog.groundRevision, Name: m.Name, Bounds: m.Bounds,
-		Camp: m.Camp, Indoor: m.Parent != "", CellSize: m.InterestGrid().CellSize}
+		Camp: m.Camp, Indoor: m.Parent != "", CellSize: m.InterestGrid().CellSize, PuzzleDoors: catalog.HasPuzzleDoors()}
 	if m.Drop != nil {
 		view.PreviewGuardDrop = &GuardDropPreview{Key: m.Drop.Item, Quantity: m.Drop.Quantity}
 	}

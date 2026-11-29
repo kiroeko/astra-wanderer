@@ -19,6 +19,8 @@
 
 C# SDK 预取角色所在区块和八邻格，保留最近经过的一圈供纠偏重放。形状跨格时按作者 ID 去重，按相同顺序交给共享 C++ 移动求解器。首次收到实际出生点、过图或同房传送后，以新位置更新请求并释放远处缓存。路径经过尚未加载的碰撞格时，本地保持最后一个安全位置，同时继续发输入并应用权威快照。Godot 从当前驻留格绘制障碍，远景美术可沿用同一个地图键和区块坐标单独流送。[SDK 地形流送](../../client/network/Astra.Network/MapCollisionStream.cs) · [Godot 地形显示](../../client/game/ArenaGround.cs)
 
+谜题门的区块形状附带关联机关键，并参与碰撞修订计算。个人世界开启门后，房间把门碰到的每个区块纳入 `puzzle.open-doors` 可靠区域记录。玩家靠近门就能收到开启状态。客户端在应用记录后过滤对应形状，重进时以当前房间的基线恢复。权威移动、长弓和交互都根据同一存档的开启状态选择有效墙体。加载检查点时先还原开启状态，再加载碰撞并恢复 C++ 角色。[机关和上锁宝箱](../server/PLAYER_WORLDS.md#共享机关与上锁宝箱)
+
 跨宿主回归在真实 PostgreSQL 和同机两个 Windows 宿主进程中使用追加 1,500 个碰撞矩形的地图，核对远程领票、同版碰撞分页、传送进入和返回。运行 `python -B -u server/scripts/test_postgresql.py --client -- ./game/native -run '^TestPostgresExpeditionStreamsDenseMapAcrossHosts$' -v` 可复测。[跨宿主回归](../../server/game/native/map_streaming_windows_test.go)
 
 ## 驻留需求和宽限

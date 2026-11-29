@@ -80,6 +80,7 @@ public partial class GodotSeamProbe : Node
     }
 
     public int X() => Find(_actor)?.Position.X ?? int.MinValue;
+    public int GuardX() => Find(Guard)?.Position.X ?? int.MinValue;
     public int GuardHealth() => Find(Guard)?.Health ?? -1;
     public bool ExpectsLethal() => Find(_actor) is { AttackDamage: > 0 } actor && Find(Guard) is { Health: > 0 } guard &&
         guard.Health <= actor.AttackDamage;

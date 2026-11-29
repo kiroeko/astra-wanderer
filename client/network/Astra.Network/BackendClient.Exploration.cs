@@ -7,9 +7,9 @@ public sealed record BackendPortal(string Key, string Name, Position Position, i
 public sealed record BackendWorldObject(string Key, string Name, Position Position, int Radius, bool Active);
 public sealed record BackendWorldObjectReceipt(string Id, string WorldId, string MapKey, string ObjectKey, bool Active, ulong Revision);
 public sealed record BackendMap(string Key, string Name, BackendMapRect Bounds, Position Camp, bool Indoor,
-    int CellSize, string Revision, BackendItem? PreviewGuardDrop = null);
+    int CellSize, string Revision, BackendItem? PreviewGuardDrop = null, bool PuzzleDoors = false);
 public readonly record struct BackendMapCell(int X, int Z);
-public sealed record BackendMapBlocker(uint Id, BackendMapRect Bounds);
+public sealed record BackendMapBlocker(uint Id, BackendMapRect Bounds, string? Mechanism = null);
 internal sealed record BackendCollisionPage(string Map, string Revision, int X, int Z, int Offset, int NextOffset,
     BackendMapBlocker[] Blockers);
 public sealed record BackendLoot(string Id, Position Position, BackendItem Item, long Experience,
@@ -17,6 +17,7 @@ public sealed record BackendLoot(string Id, Position Position, BackendItem Item,
 public sealed record BackendProgress(int Level, long Experience);
 public sealed record BackendExploration(BackendProgress Progress, BackendLoot[] Drops, BackendCollectionNode[] Nodes);
 public sealed record BackendPickup(string Id, BackendItem Item, long Experience, BackendProgress Progress);
+public sealed record BackendPickupIntent(BackendPickup? Receipt);
 
 public static class ExplorationPortalView
 {
@@ -68,6 +69,7 @@ public sealed partial class BackendClient
             foreach (var blocker in page.Blockers)
             {
                 if (blocker is null || blocker.Id <= last || blocker.Id > MaxMapBlockers || blocker.Bounds is null ||
+                    blocker.Mechanism is { } mechanism && (!map.PuzzleDoors || !MapCollisionStream.ValidMechanism(mechanism)) ||
                     !MapCollisionStream.BlockerInCell(map, cell, blocker.Bounds))
                     throw new InvalidDataException("The collision page contains an invalid blocker or order.");
                 last = blocker.Id;
@@ -85,6 +87,16 @@ public sealed partial class BackendClient
     public Task<BackendPickup> PickUpAsync(string room, string character, string drop, CancellationToken stop = default) =>
         AuthorizedAsync<BackendPickup>(HttpMethod.Post,
             $"v1/rooms/{Uri.EscapeDataString(room)}/loot/{Uri.EscapeDataString(drop)}/pickup",
+            new { CharacterId = character }, stop);
+
+    public Task PreparePickupAsync(string room, string character, string request, ulong roomEpoch, uint guardActor,
+        ulong afterTick, ulong observedDefeatTick, CancellationToken stop = default) => AuthorizedAsync<object>(HttpMethod.Post,
+            $"v1/rooms/{Uri.EscapeDataString(room)}/loot-intents/{Uri.EscapeDataString(request)}",
+            new { CharacterId = character, RoomEpoch = roomEpoch, GuardActor = guardActor, AfterTick = afterTick, ObservedDefeatTick = observedDefeatTick }, stop);
+
+    public Task<BackendPickupIntent> ResolvePickupAsync(string room, string character, string request, CancellationToken stop = default) =>
+        AuthorizedAsync<BackendPickupIntent>(HttpMethod.Post,
+            $"v1/rooms/{Uri.EscapeDataString(room)}/loot-intents/{Uri.EscapeDataString(request)}/pickup",
             new { CharacterId = character }, stop);
 
     public Task<BackendGrant> TraverseAsync(string room, string character, string portal, string requestId, CancellationToken stop = default) =>

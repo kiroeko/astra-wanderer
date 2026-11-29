@@ -33,10 +33,10 @@ func TestCollisionCatalogUsesSignedCellsAndDeduplicatesSpanningBlockers(t *testi
 	}
 	westTile := CollisionTile{Cell: west}
 	eastTile := CollisionTile{Cell: east}
-	if got := catalog.Blockers(westTile); !slices.Equal(got, []CollisionBlocker{{1, span}, {2, westOnly}}) {
+	if got := catalog.Blockers(westTile); !slices.Equal(got, []CollisionBlocker{{ID: 1, Bounds: span}, {ID: 2, Bounds: westOnly}}) {
 		t.Fatalf("west tile missed an overlapping shape: %+v", got)
 	}
-	if got := catalog.Blockers(eastTile); !slices.Equal(got, []CollisionBlocker{{1, span}}) {
+	if got := catalog.Blockers(eastTile); !slices.Equal(got, []CollisionBlocker{{ID: 1, Bounds: span}}) {
 		t.Fatalf("east tile missed the spanning shape: %+v", got)
 	}
 	if got := catalog.RectsForCells([]netcode.ChunkID{east, west, east}, 0); !slices.Equal(got, []Rect{span, westOnly}) {

@@ -9,16 +9,23 @@
       "bounds": { "min": { "x": -36000, "z": -22000 }, "max": { "x": 36000, "z": 22000 } },
       "camp": { "x": 0, "z": 0 },
       "world_objects": [
-        { "key": "survey-beacon", "name": "营地勘测信标", "position": { "x": 0, "z": 0 }, "radius": 3000 }
+        { "key": "survey-beacon", "name": "营地勘测信标", "position": { "x": 0, "z": 0 }, "radius": 3000 },
+        { "key": "ruins-gate-switch", "name": "遗迹石门机关", "position": { "x": -7050, "z": 3400 }, "radius": 1100,
+          "opens_door": { "min": { "x": -9750, "z": 2800 }, "max": { "x": -9420, "z": 4030 } } }
       ],
       "collection_nodes": [
         { "key": "camp-supply", "name": "营地补给箱", "kind": "chest", "position": { "x": -2600, "z": 1600 }, "radius": 1100, "reward": { "item": "forest-supply", "quantity": 1, "experience": 25 } },
-        { "key": "camp-mint", "name": "林地薄荷", "kind": "gather", "position": { "x": 2400, "z": 2300 }, "radius": 1100, "respawn_seconds": 60, "reward": { "item": "forest-mint", "quantity": 1, "experience": 0 } }
+        { "key": "camp-mint", "name": "林地薄荷", "kind": "gather", "position": { "x": 2400, "z": 2300 }, "radius": 1100, "respawn_seconds": 60, "reward": { "item": "forest-mint", "quantity": 1, "experience": 0 } },
+        { "key": "ruins-cache", "name": "遗迹藏宝箱", "kind": "chest", "position": { "x": -10700, "z": 3400 }, "radius": 1400,
+          "requires_mechanism": "ruins-gate-switch", "reward": { "item": "ruins-token", "quantity": 1, "experience": 40 } }
       ],
       "blockers": [
         { "min": { "x": -6000, "z": -4500 }, "max": { "x": -3200, "z": -2600 } },
         { "min": { "x": 3500, "z": 3800 }, "max": { "x": 5400, "z": 6300 } },
-        { "min": { "x": 9100, "z": -8100 }, "max": { "x": 11900, "z": -5800 } }
+        { "min": { "x": 9100, "z": -8100 }, "max": { "x": 11900, "z": -5800 } },
+        { "min": { "x": -12200, "z": 2500 }, "max": { "x": -9200, "z": 2800 } },
+        { "min": { "x": -12200, "z": 4030 }, "max": { "x": -9200, "z": 4330 } },
+        { "min": { "x": -12400, "z": 2500 }, "max": { "x": -12180, "z": 4330 } }
       ],
       "guards": [
         { "x": 3000, "z": 0 }, { "x": 7000, "z": 4000 }, { "x": 13000, "z": -4500 },

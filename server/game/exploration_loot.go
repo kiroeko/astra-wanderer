@@ -267,6 +267,14 @@ func (s *Service) nearbyLoot(ctx context.Context, place lootLocation, character 
 }
 
 func (s *Service) pickUp(ctx context.Context, place lootLocation, caller backend.Identity, character, dropID string, actor netcode.ActorState, grid netcode.RecordGrid) (PickupReceipt, error) {
+	var reachable func(netcode.ActorState, exploration.Point) bool
+	if layout := s.Layouts[place.mapKey]; layout != nil {
+		var err error
+		reachable, err = s.interactionReachability(ctx, layout, place.member)
+		if err != nil {
+			return PickupReceipt{}, err
+		}
+	}
 	return backend.InTx(ctx, s.Store, func(tx *sql.Tx) (PickupReceipt, error) {
 		if place.worldID != "" {
 			if s.Rooms == nil || place.member.Room.WorldID != place.worldID {
@@ -276,16 +284,32 @@ func (s *Service) pickUp(ctx context.Context, place lootLocation, caller backend
 				return PickupReceipt{}, err
 			}
 		}
-		return claimNearbyLoot(ctx, tx, place, caller.ID, character, dropID, actor, grid)
+		return claimNearbyLoot(ctx, tx, place, caller.ID, character, dropID, actor, grid, reachable)
 	})
 }
 
-func claimNearbyLoot(ctx context.Context, tx *sql.Tx, place lootLocation, account, character, dropID string, actor netcode.ActorState, grid netcode.RecordGrid) (PickupReceipt, error) {
-	profile, err := backend.ScanCharacter(tx.QueryRowContext(ctx, `SELECT `+backend.CharacterColumns+` FROM characters
-			WHERE id = $1 AND account_id = $2 FOR UPDATE`, character, account))
+func claimNearbyLoot(ctx context.Context, tx *sql.Tx, place lootLocation, account, character, dropID string, actor netcode.ActorState,
+	grid netcode.RecordGrid, reachable func(netcode.ActorState, exploration.Point) bool) (PickupReceipt, error) {
+	profile, err := lockLootCharacter(ctx, tx, account, character)
 	if err != nil {
 		return PickupReceipt{}, err
 	}
+	return claimLoot(ctx, tx, place, profile, dropID, func(drop Loot) bool {
+		return combat.ReadView(actor).GetHealth() > 0 && inPickupRange(actor, drop.Position, grid) &&
+			(reachable == nil || reachable(actor, drop.Position))
+	})
+}
+
+func lockLootCharacter(ctx context.Context, tx *sql.Tx, account, character string) (backend.Character, error) {
+	return backend.ScanCharacter(tx.QueryRowContext(ctx, `SELECT `+backend.CharacterColumns+` FROM characters
+			WHERE id = $1 AND account_id = $2 FOR UPDATE`, character, account))
+}
+
+func inPickupRange(actor netcode.ActorState, target exploration.Point, grid netcode.RecordGrid) bool {
+	return grid.InView(actor, 0, target.X, target.Z) && exploration.WithinRadius(target, actor, pickupRange)
+}
+
+func claimLoot(ctx context.Context, tx *sql.Tx, place lootLocation, profile backend.Character, dropID string, verify func(Loot) bool) (PickupReceipt, error) {
 	progress, err := readProgress(profile)
 	if err != nil {
 		return PickupReceipt{}, err
@@ -295,7 +319,7 @@ func claimNearbyLoot(ctx context.Context, tx *sql.Tx, place lootLocation, accoun
 	err = tx.QueryRowContext(ctx, `SELECT d.room_id, position_x, position_z, item_key, quantity, experience,
 			defeat_epoch::text, defeat_tick::text, guard_actor, claimed_at IS NOT NULL,
 			COALESCE(expires_at <= statement_timestamp(),false) FROM exploration_drops d WHERE d.id = $5 AND d.character_id = $4 AND `+lootSourceFilter+` FOR UPDATE`,
-		place.room, place.mapKey, place.worldID, character, dropID).Scan(&receipt.SourceRoom, &receipt.Position.X, &receipt.Position.Z,
+		place.room, place.mapKey, place.worldID, profile.ID, dropID).Scan(&receipt.SourceRoom, &receipt.Position.X, &receipt.Position.Z,
 		&receipt.Item.Key, &receipt.Item.Quantity, &receipt.Experience, &receipt.RoomEpoch, &receipt.DefeatTick, &receipt.GuardActor, &claimed, &expired)
 	if backend.IsMissing(err) || (err == nil && !place.permits(receipt.SourceRoom)) {
 		return PickupReceipt{}, backend.ErrNotFound
@@ -303,7 +327,7 @@ func claimNearbyLoot(ctx context.Context, tx *sql.Tx, place lootLocation, accoun
 	if err != nil || claimed {
 		return receipt, err
 	}
-	if expired || combat.ReadView(actor).GetHealth() <= 0 || !grid.InView(actor, 0, receipt.Position.X, receipt.Position.Z) || !exploration.WithinRadius(receipt.Position, actor, pickupRange) {
+	if expired || !verify(receipt.Loot) {
 		return PickupReceipt{}, errInteractionOutOfRange
 	}
 	return settlePickup(ctx, tx, profile, receipt)

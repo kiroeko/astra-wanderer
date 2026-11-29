@@ -103,6 +103,12 @@ func (r Rect) contains(p Point) bool {
 	return p.X >= r.Min.X && p.X <= r.Max.X && p.Z >= r.Min.Z && p.Z <= r.Max.Z
 }
 
+// Intersects reports any contact of a closed rectangle with the segment.
+func (r Rect) Intersects(path Segment) bool {
+	_, _, ok := r.interval(path)
+	return ok
+}
+
 // Slab intersection uses an exact fraction of the segment, avoiding rounding
 // a near-wall target ahead of the wall. Each term is the difference of two
 // int32 positions. Products are bounded by (2^32-1)^2 and fit in uint64.

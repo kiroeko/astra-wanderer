@@ -7,6 +7,7 @@ import (
 	"unsafe"
 
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 )
 
 func (lib *Library) createArena(rate uint32) uintptr {
@@ -102,6 +103,11 @@ func (lib *Library) damageExpeditionNPC(handle uintptr, source, target uint32, d
 
 func (lib *Library) setExpeditionPlayer(handle uintptr, seat int, profile *nativePlayerProfile) int32 {
 	status, _, _ := lib.expeditionSetPlayer.Call(handle, uintptr(seat), uintptr(unsafe.Pointer(profile)))
+	return int32(status)
+}
+
+func (lib *Library) restoreExpeditionPlayer(handle uintptr, seat int, health int32, meleeWait netcode.Tick) int32 {
+	status, _, _ := lib.expeditionRestorePlayer.Call(handle, uintptr(seat), uintptr(health), uintptr(meleeWait))
 	return int32(status)
 }
 

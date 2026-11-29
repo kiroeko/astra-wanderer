@@ -181,7 +181,7 @@ func queryProjectileTerrain(e *expedition, space uint32, path projectile.Segment
 	seen := make(map[uint32]struct{})
 	projectile.VisitCells(e.RecordGrid(), space, path, func(cell netcode.ChunkID) bool {
 		e.catalog.ForEachBlocker(exploration.CollisionTile{Cell: cell}, func(blocker exploration.CollisionBlocker) bool {
-			if _, added := seen[blocker.ID]; !added {
+			if _, added := seen[blocker.ID]; !added && !blocker.IsOpen(e.worldObjects.active) {
 				seen[blocker.ID] = struct{}{}
 				add(projectile.Collider{Bounds: projectileBounds(blocker.Bounds)})
 			}

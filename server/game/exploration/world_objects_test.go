@@ -63,6 +63,7 @@ func TestWorldObjectCatalogKeepsCompactIDsStableAndValidatesExpandedRecords(t *t
 	newObject := beacon
 	newObject.Key = strings.Repeat("z", 64)
 	layout.Portals = nil
+	layout.CollectionNodes = nil // This synthetic layout replaces the authored mechanisms.
 	layout.WorldObjects = []WorldObject{newObject, beacon}
 	catalog, err := layout.compileCollision()
 	if err != nil {

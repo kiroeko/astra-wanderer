@@ -21,10 +21,11 @@ const (
 // WorldObject is an authored mechanism that can be permanently activated
 // through an authorized interaction in a personal expedition world.
 type WorldObject struct {
-	Key      string `json:"key"`
-	Name     string `json:"name"`
-	Position Point  `json:"position"`
-	Radius   int32  `json:"radius"`
+	Key       string `json:"key"`
+	Name      string `json:"name"`
+	Position  Point  `json:"position"`
+	Radius    int32  `json:"radius"`
+	OpensDoor *Rect  `json:"opens_door,omitempty"`
 }
 
 func (m Layout) WorldObject(key string) (WorldObject, bool) {
@@ -83,6 +84,12 @@ func (c *CollisionCatalog) indexWorldObjects(objects []WorldObject) error {
 		}
 		budget.Records += cost.Records
 		budget.Bytes += cost.Bytes
+		doorCost := netcode.MeasureRegionUpdate(c.openDoors[object.Key])
+		if doorCost.Records > WorldObjectRecordsPerTick || doorCost.Bytes > WorldObjectBytesPerTick {
+			return fmt.Errorf("door for %q cannot fit in one publication tick", object.Key)
+		}
+		budget.Records += doorCost.Records
+		budget.Bytes += doorCost.Bytes
 		c.worldObjects[object.Key] = object
 		c.worldObjectIDs[object.Key] = id
 		cell := c.grid.ChunkAt(0, object.Position.X, object.Position.Z)

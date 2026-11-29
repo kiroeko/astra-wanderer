@@ -16,13 +16,14 @@ const (
 
 // CollectionNode is the immutable definition of a privately claimed reward.
 type CollectionNode struct {
-	Key            string `json:"key"`
-	Name           string `json:"name"`
-	Kind           string `json:"kind"`
-	Position       Point  `json:"position"`
-	Radius         int32  `json:"radius"`
-	RespawnSeconds uint32 `json:"respawn_seconds,omitempty"`
-	Reward         Drop   `json:"reward"`
+	Key               string `json:"key"`
+	Name              string `json:"name"`
+	Kind              string `json:"kind"`
+	Position          Point  `json:"position"`
+	Radius            int32  `json:"radius"`
+	RespawnSeconds    uint32 `json:"respawn_seconds,omitempty"`
+	RequiresMechanism string `json:"requires_mechanism,omitempty"`
+	Reward            Drop   `json:"reward"`
 }
 
 func (c *CollisionCatalog) indexCollectionNodes(nodes []CollectionNode) error {
@@ -40,6 +41,11 @@ func (c *CollisionCatalog) indexCollectionNodes(nodes []CollectionNode) error {
 			!validKey(node.Reward.Item) || node.Reward.Quantity < 1 || node.Reward.Quantity > 10_000 ||
 			node.Reward.Experience < 0 || node.Reward.Experience > 10_000 {
 			return fmt.Errorf("invalid collection node %q", node.Key)
+		}
+		if node.RequiresMechanism != "" {
+			if _, known := c.WorldObject(node.RequiresMechanism); !known {
+				return fmt.Errorf("collection node %q requires an unknown mechanism %q", node.Key, node.RequiresMechanism)
+			}
 		}
 		cell := c.grid.ChunkAt(0, node.Position.X, node.Position.Z)
 		if len(c.collectionCells[cell]) >= maxNodesPerCell {

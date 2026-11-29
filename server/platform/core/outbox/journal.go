@@ -273,6 +273,24 @@ func (j *Journal) PendingScope(scope string) bool {
 	return j.scopes[scope] != 0
 }
 
+// PendingKeys returns accepted keys of one kind that still await delivery.
+func (j *Journal) PendingKeys(kind, scope string) []string {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	var keys []string
+	if j.scopes[scope] != 0 {
+		prefix := kind + "\x00"
+		for _, meta := range j.pending {
+			if meta.scope == scope {
+				if key, found := strings.CutPrefix(meta.identity, prefix); found {
+					keys = append(keys, key)
+				}
+			}
+		}
+	}
+	return keys
+}
+
 // WaitScope waits for messages already accepted in scope. Subsequent submissions
 // and messages in other scopes do not extend this barrier.
 func (j *Journal) WaitScope(ctx context.Context, scope string) error {

@@ -443,6 +443,30 @@ CREATE TABLE hosted_room_checkpoints (
     recover_until TIMESTAMPTZ NOT NULL
 );
 
+-- Keep authorization for already-published effects of an explicitly retired
+-- personal room. The old room identifier can never be assigned again.
+CREATE TABLE room_result_retirements (
+    room_id VARCHAR(64) COLLATE "C" PRIMARY KEY,
+    world_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES world_states(id) ON DELETE CASCADE,
+    mode_key VARCHAR(64) COLLATE "C" NOT NULL,
+    host_id VARCHAR(64) COLLATE "C" NOT NULL,
+    holder_incarnation VARCHAR(26) COLLATE "C" NOT NULL,
+    room_epoch NUMERIC(20,0) NOT NULL CHECK (room_epoch BETWEEN 1 AND 18446744073709551615),
+    through_tick BIGINT NOT NULL CHECK (through_tick BETWEEN 1 AND 4503599627370495),
+    pending_ordered_ticks BIGINT[] NOT NULL DEFAULT '{}'
+);
+CREATE INDEX room_result_retirements_world ON room_result_retirements (world_id);
+CREATE INDEX room_result_retirements_pending ON room_result_retirements (world_id) WHERE cardinality(pending_ordered_ticks) > 0;
+
+CREATE TABLE room_ordered_result_receipts (
+    room_id VARCHAR(64) COLLATE "C" NOT NULL,
+    holder_incarnation VARCHAR(26) COLLATE "C" NOT NULL,
+    tick BIGINT NOT NULL CHECK (tick BETWEEN 1 AND 4503599627370495),
+    world_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES world_states(id) ON DELETE CASCADE,
+    PRIMARY KEY (room_id, holder_incarnation, tick)
+);
+CREATE INDEX room_ordered_result_receipts_world ON room_ordered_result_receipts (world_id);
+
 -- Discoverability has a rebuildable projection. Room and seat authority does not depend on it.
 CREATE TABLE room_listings (
     room_id VARCHAR(64) COLLATE "C" PRIMARY KEY REFERENCES hosted_rooms(id) ON DELETE CASCADE

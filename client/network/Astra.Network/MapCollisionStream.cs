@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text;
 
 namespace Astra.Network;
 
@@ -14,6 +15,7 @@ public sealed class MapCollisionStream : IDisposable
     private readonly Dictionary<BackendMapCell, Request> _pending = [];
     private readonly Dictionary<BackendMapCell, double> _retryAt = [];
     private readonly List<BackendMapCell> _wanted = [];
+    private HashSet<string> _openDoors = new(StringComparer.Ordinal);
     private BackendMapCell? _center;
     private CellRange? _lastQuery;
     private BackendMapBlocker[] _candidateBlockers = [];
@@ -69,14 +71,41 @@ public sealed class MapCollisionStream : IDisposable
             }
         }
         if (changed)
-        {
-            _lastQuery = null;
-            var visible = Collect(_wanted.Where(_resident.ContainsKey));
-            if (!VisibleBlockers.SequenceEqual(visible))
+            RefreshBlockers();
+    }
+
+    internal void ApplyDoorRecords(IReadOnlyDictionary<RoomRecordKey, ReadOnlyMemory<byte>>? records)
+    {
+        if (!Map.PuzzleDoors)
+            return;
+        var open = new HashSet<string>(StringComparer.Ordinal);
+        if (records is not null)
+            foreach (var (key, data) in records)
             {
-                VisibleBlockers = visible;
-                VisibleBlockersChanged?.Invoke(visible);
+                if (key.Collection != "puzzle.open-doors")
+                    continue;
+                var mechanism = Encoding.ASCII.GetString(data.Span);
+                if (!ValidMechanism(mechanism))
+                    throw new InvalidDataException("Invalid puzzle door state.");
+                open.Add(mechanism);
             }
+        if (_openDoors.SetEquals(open))
+            return;
+        _openDoors = open;
+        RefreshBlockers();
+    }
+
+    internal static bool ValidMechanism(string key) => key.Length is > 0 and <= 64 &&
+        key.All(c => c is >= 'a' and <= 'z' or >= '0' and <= '9' or '-' or '_');
+
+    private void RefreshBlockers()
+    {
+        _lastQuery = null;
+        var visible = Collect(_wanted.Where(_resident.ContainsKey));
+        if (!VisibleBlockers.SequenceEqual(visible))
+        {
+            VisibleBlockers = visible;
+            VisibleBlockersChanged?.Invoke(visible);
         }
     }
 
@@ -163,7 +192,8 @@ public sealed class MapCollisionStream : IDisposable
         var unique = new Dictionary<uint, BackendMapBlocker>();
         foreach (var cell in cells)
             foreach (var blocker in _resident[cell])
-                unique.TryAdd(blocker.Id, blocker);
+                if (blocker.Mechanism is null || !_openDoors.Contains(blocker.Mechanism))
+                    unique.TryAdd(blocker.Id, blocker);
         return unique.Values.OrderBy(blocker => blocker.Id).ToArray();
     }
 

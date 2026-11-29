@@ -27,7 +27,11 @@ func TestExpeditionWorldObjectProjectionUsesPersistedStateAndAOI(t *testing.T) {
 	var projection expeditionWorldObjects
 	step := func(state *netcode.WorldStateInput, cells map[netcode.ChunkID]struct{}) []netcode.RegionChange {
 		t.Helper()
-		changes, err := projection.step(layout, catalog, state, cells)
+		dirty, _, err := projection.applyState(layout, catalog, state)
+		if err != nil {
+			t.Fatal(err)
+		}
+		changes, err := projection.publish(catalog, cells, dirty)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -110,7 +114,11 @@ func TestExpeditionWorldObjectGraphDrainsWholeRootsInDenseCells(t *testing.T) {
 	publicationTicks := 0
 	step := func(state *netcode.WorldStateInput, cells map[netcode.ChunkID]struct{}) []netcode.RegionChange {
 		t.Helper()
-		changes, err := projection.step(layout, catalog, state, cells)
+		dirty, _, err := projection.applyState(layout, catalog, state)
+		if err != nil {
+			t.Fatal(err)
+		}
+		changes, err := projection.publish(catalog, cells, dirty)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -169,4 +177,55 @@ func TestExpeditionWorldObjectGraphDrainsWholeRootsInDenseCells(t *testing.T) {
 	}
 	t.Logf("warmed and retired %d nearby roots over %d publication ticks (peak %d records, %d charged bytes); %d cold roots stayed unbound",
 		hotCount, publicationTicks, peak.Records, peak.Bytes, coldCount)
+}
+
+func TestExpeditionPuzzleDoorOpensMovementAndSurvivesReload(t *testing.T) {
+	layout := residencyLayout(0)
+	layout.Camp.X = 980
+	layout.Blockers = nil
+	door := residencyRect(1_000, 480, 1_010, 530)
+	layout.WorldObjects = []exploration.WorldObject{{Key: "switch", Name: "Switch", Position: exploration.Point{X: 5_000, Z: 500},
+		Radius: 100, OpensDoor: &door}}
+	lib := expeditionLibrary(t)
+	const player netcode.ActorID = 7
+	input := netcode.TickInput{Seats: []netcode.SeatChange{{Actor: player, Join: true}},
+		Players:    []netcode.PlayerInput{{Actor: player, Observing: true, Move: netcode.Direction{X: 1}}},
+		WorldState: &netcode.WorldStateInput{Revision: 1, Data: []byte(`{}`)}}
+	e := residencyWorld(t, lib, layout)
+	if frame := residencyStep(t, e, input); residencyActor(t, frame, player).X >= 1_000 {
+		t.Fatal("closed door did not block the authoritative simulation")
+	}
+	input.Seats = nil
+	input.WorldState = &netcode.WorldStateInput{Revision: 2, Data: []byte(`{"objects":{"residency":["switch"]}}`)}
+	frame := residencyStep(t, e, input)
+	if residencyActor(t, frame, player).X <= 1_010 {
+		t.Fatal("activating the mechanism did not open the door for C++ movement")
+	}
+	if len(frame.RegionChanges) != 1 || frame.RegionChanges[0].Record.Collection != exploration.OpenDoorCollection ||
+		string(frame.RegionChanges[0].Record.Data) != "switch" || frame.RegionChanges[0].X != 1_000 {
+		t.Fatalf("players near the gate require its record even when far from the switch: %+v", frame.RegionChanges)
+	}
+	saved, err := e.SaveReplayState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored := residencyWorld(t, lib, layout)
+	if err := restored.RestoreReplayState(saved); err != nil {
+		t.Fatal(err)
+	}
+	if seed := restored.regionSeed(); len(seed) != 1 || seed[0].Record.Collection != exploration.OpenDoorCollection {
+		t.Fatalf("restored baseline forgot the open gate: %+v", seed)
+	}
+	input.WorldState = nil
+	input.Players[0].Move.X = -1
+	if frame := residencyStep(t, restored, input); residencyActor(t, frame, player).X >= 1_000 {
+		t.Fatal("restoring the warm block closed the persisted door")
+	}
+	fresh := residencyWorld(t, lib, layout)
+	input.Seats = []netcode.SeatChange{{Actor: player, Join: true}}
+	input.WorldState = &netcode.WorldStateInput{Revision: 2, Data: []byte(`{"objects":{"residency":["switch"]}}`)}
+	input.Players[0].Move.X = 1
+	if frame := residencyStep(t, fresh, input); residencyActor(t, frame, player).X <= 1_010 {
+		t.Fatal("reopening the personal world forgot its previously unlocked door")
+	}
 }

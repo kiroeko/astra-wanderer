@@ -8,6 +8,24 @@ import "errors"
 type PlayerProfile struct {
 	Spawn      *SpawnPosition    `json:"spawn,omitempty"`
 	Attributes FighterAttributes `json:"attributes,omitzero"`
+	Passage    *PassageCombat    `json:"passage,omitempty"`
+}
+
+// PassageCombat is generated solely by the expedition authority at a source
+// departure. It is transient admission data, not a character save or client
+// request field. Cooldown durations use the source clock until arrival.
+type PassageCombat struct {
+	Health    int32  `json:"health"`
+	TickRate  uint32 `json:"tick_rate"`
+	MeleeWait uint32 `json:"melee_wait,omitempty"`
+	BowWait   uint32 `json:"bow_wait,omitempty"`
+}
+
+func (p PassageCombat) Validate() error {
+	if p.Health < 1 || p.Health > 1_000_000 || p.TickRate < 1 || p.TickRate > 240 {
+		return errors.New("invalid transferred combat state")
+	}
+	return nil
 }
 
 type SpawnPosition struct {
@@ -23,6 +41,11 @@ type FighterAttributes struct {
 }
 
 func (p PlayerProfile) Validate() error {
+	if p.Passage != nil {
+		if err := p.Passage.Validate(); err != nil {
+			return err
+		}
+	}
 	values := []struct {
 		value   *int32
 		minimum int32

@@ -47,6 +47,10 @@ type expeditionGuardCandidate struct {
 }
 
 func (r *expeditionResidency) update(e *expedition, input netcode.TickInput) ([]netcode.RegionChange, error) {
+	mechanisms, doorsChanged, err := e.worldObjects.applyState(e.layout, e.catalog, input.WorldState)
+	if err != nil {
+		return nil, err
+	}
 	if r.watched == nil {
 		r.watched = make(map[netcode.ChunkID]struct{})
 		r.parked = make(map[netcode.ChunkID]map[uint32]exploration.Point)
@@ -84,7 +88,7 @@ func (r *expeditionResidency) update(e *expedition, input netcode.TickInput) ([]
 			return nil, fmt.Errorf("expedition seat unavailable")
 		}
 		planned[index] = seat.Actor
-		profile, err := decodePlayerProfile(seat.Initial)
+		profile, _, err := decodePlayerProfile(seat.Initial)
 		if err != nil {
 			return nil, err
 		}
@@ -132,7 +136,7 @@ func (r *expeditionResidency) update(e *expedition, input netcode.TickInput) ([]
 				for _, tile := range touched {
 					cells = append(cells, tile.Tile.Cell)
 				}
-				blocks := e.catalog.RectsForCells(cells, 0)
+				blocks := e.catalog.ClosedRectsForCells(cells, 0, e.worldObjects.active)
 				arrival, ok := e.lib.stepMapMove(point, playerInput.Move.X, playerInput.Move.Z, player.speed, e.layout.Bounds, blocks)
 				if !ok {
 					return nil, fmt.Errorf("cannot prepare expedition boundary movement at tick %d", input.Tick)
@@ -167,7 +171,7 @@ func (r *expeditionResidency) update(e *expedition, input netcode.TickInput) ([]
 		})
 	}
 	changes := r.demand.Sync(input.Tick, demands, exploration.CollisionDemandGrace{Collision: netcode.Tick(e.layout.CollisionGraceTicks())})
-	if err := r.updateCollision(e, changes); err != nil {
+	if err := r.updateCollision(e, changes, doorsChanged); err != nil {
 		return nil, err
 	}
 	active := make(map[netcode.ChunkID]struct{}, len(visible))
@@ -179,7 +183,7 @@ func (r *expeditionResidency) update(e *expedition, input netcode.TickInput) ([]
 	if err := r.updateGuards(e, active); err != nil {
 		return nil, err
 	}
-	objects, err := e.worldObjects.step(e.layout, e.catalog, input.WorldState, visible)
+	objects, err := e.worldObjects.publish(e.catalog, visible, mechanisms)
 	if err != nil {
 		return nil, err
 	}
@@ -242,7 +246,7 @@ func (e *expedition) spawnPoint(seat int, profile nativePlayerProfile) explorati
 	bounds := e.layout.Bounds
 	point.X = max(bounds.Min.X, min(bounds.Max.X, point.X))
 	point.Z = max(bounds.Min.Z, min(bounds.Max.Z, point.Z))
-	if !e.catalog.Walkable(0, point) {
+	if !e.catalog.WalkableWithDoors(0, point, e.worldObjects.active) {
 		return e.layout.Camp
 	}
 	return point
@@ -273,8 +277,8 @@ func addExpeditionNeighborhood(e *expedition, cells map[netcode.ChunkID]struct{}
 	})
 }
 
-func (r *expeditionResidency) updateCollision(e *expedition, changes []exploration.CollisionDemandChange) error {
-	baseChanged := false
+func (r *expeditionResidency) updateCollision(e *expedition, changes []exploration.CollisionDemandChange, doorsChanged bool) error {
+	baseChanged := doorsChanged
 	for _, change := range changes {
 		if change.Before < exploration.CollisionOnly && change.After >= exploration.CollisionOnly {
 			r.loaded[change.Tile] = e.catalog.Blockers(change.Tile)
@@ -296,7 +300,9 @@ func (r *expeditionResidency) installCollision(e *expedition) error {
 	for tile, blocks := range r.loaded {
 		if tile.Layer == 0 {
 			for _, block := range blocks {
-				known[block.ID] = block.Bounds
+				if !block.IsOpen(e.worldObjects.active) {
+					known[block.ID] = block.Bounds
+				}
 			}
 		}
 	}
@@ -328,12 +334,17 @@ func (r *expeditionResidency) updateGuards(e *expedition, active map[netcode.Chu
 		id := uint32(e.actorID(npc.code)-ArenaNPC) + 1
 		point := exploration.Point{X: npc.fighter.x, Z: npc.fighter.z}
 		cell := grid.ChunkAt(0, point.X, point.Z)
-		if _, stays := active[cell]; stays {
+		// Another room can retire a boss after this room already started.
+		// Let a locally defeated guard's corpse follow normal residency.
+		if _, stays := active[cell]; stays && (!e.completedGuards[id] || npc.fighter.health <= 0) {
 			live[id] = struct{}{}
 			continue
 		}
 		switch e.lib.sleepExpeditionNPC(e.handle, npc.code) {
 		case 0:
+			if e.completedGuards[id] {
+				continue
+			}
 			spawn := e.layout.Guards[id-1]
 			if home := grid.ChunkAt(0, spawn.X, spawn.Z); home != cell {
 				if r.parked[cell] == nil {

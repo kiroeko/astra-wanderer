@@ -331,6 +331,7 @@ public partial class BackendLobby : Control
         BackendException { Code: "client_package_invalid" } => "客户端文件校验失败，请重新下载完整安装包。",
         BackendException { Code: "interaction_out_of_range" } => "请靠近目标，或检查掉落是否已经过期。",
         BackendException { Code: "collection_unavailable" } => "当前无法领取，请等待采集点刷新。",
+        BackendException { Code: "collection_locked" } => "附近的机关尚未开启宝箱。",
         BackendException { Code: "invalid_reset_code" } => "重置码无效或已过期。",
         BackendException { Code: "password_recovery_unavailable" } => "当前服务器未开启邮件找回。",
         BackendException { Code: "conflict" } => "请求与当前状态冲突，请刷新后再试。",

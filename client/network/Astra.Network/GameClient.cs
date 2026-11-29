@@ -234,6 +234,7 @@ public sealed partial class GameClient : IDisposable
         _welcomeAck = null;
         _snapshots.Reset();
         _records.Reset();
+        MapCollision?.ApplyDoorRecords(null);
         _events.Reset();
         _outputs.ClearPresentation();
         ActiveStateContracts = new();
@@ -433,6 +434,7 @@ public sealed partial class GameClient : IDisposable
         {
             if (_records.Apply(records) is { } update)
             {
+                MapCollision?.ApplyDoorRecords(_records.Records);
                 AuthorityUpdated?.Invoke(update);
                 var delivered = _events.Delivered.Length;
                 _events.Release(_records);
@@ -532,6 +534,7 @@ public sealed partial class GameClient : IDisposable
         CheckingStateContracts?.Invoke(contracts);
         ActiveStateContracts = contracts;
         _records.BeginBaseline(welcome);
+        MapCollision?.ApplyDoorRecords(_records.Records);
         _latest = frame;
         _token = welcome.ResumeToken;
         ActorId = welcome.ActorId;

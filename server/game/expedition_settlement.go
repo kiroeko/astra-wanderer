@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
@@ -15,7 +16,22 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/core/outbox"
 )
 
-const PersonalExpeditionResultKind = "exploration.personal-result"
+const (
+	PersonalExpeditionResultKind         = "exploration.personal-result"
+	PersonalExpeditionCriticalResultKind = "exploration.personal-critical-result"
+)
+
+func PendingPersonalExpeditionResults(journal *outbox.Journal, room string) (bool, []netcode.Tick) {
+	var ordered []netcode.Tick
+	for _, key := range journal.PendingKeys(PersonalExpeditionCriticalResultKind, room) {
+		if split := strings.LastIndexByte(key, '/'); split >= 0 {
+			if tick, err := strconv.ParseUint(key[split+1:], 10, 64); err == nil {
+				ordered = append(ordered, netcode.Tick(tick))
+			}
+		}
+	}
+	return len(ordered) != 0 || journal.PendingScope(room), ordered
+}
 
 type personalExpeditionResult struct {
 	Source   backend.PersonalResultSource `json:"source"`
@@ -38,14 +54,19 @@ func stagePersonalResult(ctx context.Context, submit func(context.Context, outbo
 		return err
 	}
 	key := fmt.Sprintf("%s/%d/%d", batch.Room, batch.Epoch, batch.Tick)
-	return submit(ctx, outbox.Message{Kind: PersonalExpeditionResultKind, Version: 1, Key: key, Scope: source.Room, Payload: payload})
+	messageKind := PersonalExpeditionResultKind
+	if len(critical) > 0 {
+		messageKind = PersonalExpeditionCriticalResultKind
+	}
+	return submit(ctx, outbox.Message{Kind: messageKind, Version: 1, Key: key, Scope: source.Room, Payload: payload})
 }
 
 // PersistPersonalExpeditionResult runs on the delivery worker. The room has
 // already applied its combat tick and may continue accepting input.
 func (s *Service) PersistPersonalExpeditionResult(ctx context.Context, message outbox.Message) error {
 	var result personalExpeditionResult
-	if message.Kind != PersonalExpeditionResultKind || message.Version != 1 || json.Unmarshal(message.Payload, &result) != nil ||
+	if (message.Kind != PersonalExpeditionResultKind && message.Kind != PersonalExpeditionCriticalResultKind) ||
+		message.Version != 1 || json.Unmarshal(message.Payload, &result) != nil ||
 		!result.Source.Valid() || result.Source.Room != message.Scope {
 		return errors.New("invalid personal expedition delivery")
 	}
@@ -82,8 +103,9 @@ func (result personalExpeditionResult) persist(ctx context.Context, tx *sql.Tx) 
 	if _, err := tx.ExecContext(ctx, `SET LOCAL lock_timeout = '250ms'`); err != nil {
 		return nil, err
 	}
-	active, err := result.Source.Lock(ctx, tx)
-	if err != nil || !active {
+	ordinary := result.Ordinary
+	authority, err := result.Source.Lock(ctx, tx, ordinary.Epoch, ordinary.Tick)
+	if err != nil || authority == backend.PersonalResultFenced {
 		return nil, err
 	}
 	saved, err := lockCriticalWorld(ctx, tx, result.Source.World)
@@ -93,7 +115,6 @@ func (result personalExpeditionResult) persist(ctx context.Context, tx *sql.Tx) 
 	if err != nil {
 		return nil, err
 	}
-	ordinary := result.Ordinary
 	batch := netcode.RoomEvents{Room: ordinary.Room, Epoch: ordinary.Epoch, Tick: ordinary.Tick, OccurredAt: ordinary.OccurredAt}
 	var accepted []encounterResult
 	var declined []netcode.ActorID
@@ -133,8 +154,13 @@ func (result personalExpeditionResult) persist(ctx context.Context, tx *sql.Tx) 
 	if err := insertPersonalEncounterDrops(ctx, tx, pendingGuardDrops(ordinary)); err != nil {
 		return nil, err
 	}
-	if len(accepted) > 0 || len(ordinary.Drops) > 0 {
+	if authority == backend.PersonalResultLive && (len(accepted) > 0 || len(ordinary.Drops) > 0) {
 		if err := result.Source.FenceCheckpoint(ctx, tx, ordinary.Tick); err != nil {
+			return nil, err
+		}
+	}
+	if len(result.Critical) > 0 {
+		if err := result.Source.FinishOrderedResult(ctx, tx, ordinary.Tick); err != nil {
 			return nil, err
 		}
 	}

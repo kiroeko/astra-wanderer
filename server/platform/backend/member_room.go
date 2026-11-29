@@ -24,6 +24,10 @@ type passageReceipt struct {
 	grant     admission.Grant
 	target    *netcode.Room
 	progress  *characterProgress
+	ticket    netcode.SeatReservation
+	prepare   func(netcode.ActorState, []byte) ([]byte, error)
+	departure *netcode.SeatDeparture
+	rejected  error
 	prepared  bool
 	committed bool
 }
@@ -113,10 +117,12 @@ func (r *Rooms) LocalRoomActive(id string) bool {
 }
 
 // LinkedTransfer selects a registered child mode or the current room's parent.
-// PrepareAdmission adjusts destination actor data after the source checkpoint.
+// PrepareAdmission adjusts the destination admission using the final source
+// actor and opaque world transfer state. It runs on the source room loop,
+// so it can use live validation and must avoid I/O.
 type LinkedTransfer struct {
 	Mode             string
-	PrepareAdmission func([]byte) ([]byte, error)
+	PrepareAdmission func(actor netcode.ActorState, transfer, destination []byte) ([]byte, error)
 }
 
 func (r *Rooms) Transfer(ctx context.Context, from string, caller Identity, character, key, request string,
@@ -170,7 +176,7 @@ func (r *Rooms) Transfer(ctx context.Context, from string, caller Identity, char
 	if err != nil {
 		return admission.Grant{}, err
 	}
-	return r.beginPassage(ctx, placed, destination, caller, character, key, request, member.Actor.ID, target.PrepareAdmission)
+	return r.beginPassage(ctx, placed, destination, caller, character, key, request, member.Actor.ID, target)
 }
 
 func (r *Rooms) linkedRoom(ctx context.Context, source roomdirectory.RoomView, modeKey string) (roomdirectory.RoomView, error) {
@@ -189,7 +195,7 @@ func (r *Rooms) linkedRoom(ctx context.Context, source roomdirectory.RoomView, m
 }
 
 func (r *Rooms) beginPassage(ctx context.Context, source placement, destination roomdirectory.RoomView, caller Identity, character, key, request string,
-	actor netcode.ActorID, prepare func([]byte) ([]byte, error)) (admission.Grant, error) {
+	actor netcode.ActorID, transfer LinkedTransfer) (admission.Grant, error) {
 	target, found := r.localRoom(destination.ID)
 	if !found {
 		return admission.Grant{}, ErrNotFound
@@ -215,12 +221,6 @@ func (r *Rooms) beginPassage(ctx context.Context, source placement, destination 
 	}
 	if err != nil {
 		return admission.Grant{}, err
-	}
-	if prepare != nil {
-		data, err = prepare(data)
-		if err != nil {
-			return admission.Grant{}, err
-		}
 	}
 	var progress *characterProgress
 	targetAdmission := netcode.Admission{Principal: character, ActorData: data, Reconnect: mode.reconnectRetention(profile),
@@ -265,7 +265,12 @@ func (r *Rooms) beginPassage(ctx context.Context, source placement, destination 
 	if r.directory != nil {
 		intent.Authority = r.directory.seatAuthority()
 	}
-	passage := &passageReceipt{intent: intent, grant: grant, target: target, progress: progress}
+	passage := &passageReceipt{intent: intent, grant: grant, target: target, progress: progress, ticket: reserved[0]}
+	if transfer.PrepareAdmission != nil {
+		passage.prepare = func(actor netcode.ActorState, state []byte) ([]byte, error) {
+			return transfer.PrepareAdmission(actor, state, data)
+		}
+	}
 	source.passage = passage
 	r.placements[character] = source
 	return r.resolvePassage(work, character, passage)
@@ -289,6 +294,9 @@ func (r *Rooms) finishPassage(ctx context.Context, character string, passage *pa
 		return nil
 	}
 	placed := r.placements[character]
+	if passage.rejected != nil {
+		return r.rejectPassage(ctx, character, placed)
+	}
 	if !passage.prepared {
 		if r.directory != nil {
 			if err := seatError(r.directory.seats().PreparePassage(ctx, passage.intent)); err != nil {
@@ -313,10 +321,36 @@ func (r *Rooms) finishPassage(ctx context.Context, character string, passage *pa
 		}) {
 			return errors.Join(ErrConflict, r.cancelPassage(ctx, character, placed))
 		}
-		if err := placed.room.Leave(ctx, character); err != nil && !errors.Is(err, netcode.ErrRoomClosed) {
-			return err
+		if passage.prepare != nil {
+			if passage.departure == nil {
+				departure, err := placed.room.DepartSeat(ctx, character, netcode.ActorID(passage.intent.SourceActor), passage.prepare)
+				if err != nil {
+					if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, netcode.ErrRoomBusy) {
+						return err
+					}
+					if errors.Is(err, netcode.ErrRoomClosed) {
+						return errPassageReentry
+					}
+					passage.rejected = err
+					return r.rejectPassage(ctx, character, placed)
+				}
+				passage.departure = &departure
+				if placed.room.RecoveryEnabled() {
+					passage.intent.SourceCheckpointTick = uint64(departure.FirstAbsentTick)
+				}
+			}
+			if err := passage.target.SetReservationActorData(ctx, passage.ticket.Ticket, character, passage.departure.ActorData); err != nil {
+				if errors.Is(err, netcode.ErrRoomClosed) || errors.Is(err, netcode.ErrInvalidAdmission) {
+					return errPassageReentry
+				}
+				return err
+			}
+		} else {
+			if err := placed.room.Leave(ctx, character); err != nil && !errors.Is(err, netcode.ErrRoomClosed) {
+				return err
+			}
+			passage.intent.SourceCheckpointTick = nextSeatCheckpointTick(placed.room)
 		}
-		passage.intent.SourceCheckpointTick = nextSeatCheckpointTick(placed.room)
 		placed.room = passage.target
 		placed.access.Session = passage.intent.Session
 		placed.progress = passage.progress
@@ -332,7 +366,17 @@ func (r *Rooms) finishPassage(ctx context.Context, character string, passage *pa
 		}
 	}
 	passage.committed = true
+	passage.prepare = nil
+	passage.departure = nil
 	return nil
+}
+
+func (r *Rooms) rejectPassage(ctx context.Context, character string, placed placement) error {
+	outcome := placed.passage.rejected
+	if err := r.cancelPassage(ctx, character, placed); err != nil {
+		return err
+	}
+	return outcome
 }
 
 func (p *passageReceipt) targetAvailable(now time.Time) bool {
@@ -340,6 +384,11 @@ func (p *passageReceipt) targetAvailable(now time.Time) bool {
 }
 
 func (r *Rooms) cancelPassage(ctx context.Context, character string, placed placement) error {
+	if r.directory != nil && placed.passage.rejected != nil {
+		if err := r.directory.seats().CancelPreparedPassage(ctx, placed.passage.intent); err != nil {
+			return err
+		}
+	}
 	if err := placed.passage.target.Leave(ctx, character); err != nil && !errors.Is(err, netcode.ErrRoomClosed) {
 		return err
 	}

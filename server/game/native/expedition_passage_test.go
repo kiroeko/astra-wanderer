@@ -1,0 +1,91 @@
+//go:build amd64 && (windows || (linux && cgo))
+
+package native
+
+import (
+	"encoding/binary"
+	"encoding/json"
+	"testing"
+
+	"github.com/kiroeko/astra-wanderer/server/game/combat"
+	"github.com/kiroeko/astra-wanderer/server/game/projectile"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+)
+
+func TestExpeditionPassageCarriesWoundsAndCooldownsOnDestinationClock(t *testing.T) {
+	lib := expeditionLibrary(t)
+	source := residencyWorld(t, lib, residencyLayout(0))
+	destination := residencyWorld(t, lib, residencyLayout(0))
+	if err := destination.SetTickRate(30); err != nil {
+		t.Fatal(err)
+	}
+	const sourceActor, targetActor netcode.ActorID = 7, 11
+	sourceInput := netcode.TickInput{
+		Seats:   []netcode.SeatChange{{Actor: sourceActor, Join: true}},
+		Players: []netcode.PlayerInput{{Actor: sourceActor, Observing: true}},
+	}
+	residencyStep(t, source, sourceInput)
+	if status := source.lib.restoreExpeditionPlayer(source.handle, 0, 63, 32); status != 0 {
+		t.Fatalf("could not set up authoritative source vitals: %v", status)
+	}
+	sourceInput.Seats = nil
+	sourceInput.Commands = []netcode.Command{
+		{Actor: sourceActor, Kind: ArenaAttackBuff, Payload: binary.LittleEndian.AppendUint32(nil, source.revisions[0])},
+		{Actor: sourceActor, Kind: ExpeditionBow, Payload: passageTestBow(source.revisions[0])},
+	}
+	before := residencyActor(t, residencyStep(t, source, sourceInput), sourceActor)
+	if combat.ReadView(before).GetHealth() != 63 || len(before.Statuses) != 1 || len(source.projectiles.flights) != 1 {
+		t.Fatalf("source must be wounded, buffed and have an active projectile: actor=%+v", before)
+	}
+	data, err := source.CaptureSeatTransfer(sourceActor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var travel combat.PassageCombat
+	if err := json.Unmarshal(data, &travel); err != nil {
+		t.Fatal(err)
+	}
+	if travel.Health != 63 || travel.TickRate != 60 || travel.MeleeWait != 31 || travel.BowWait != 60 {
+		t.Fatalf("wrong authoritative departure snapshot: %+v", travel)
+	}
+	// Move this clock away from room creation to exercise remaining-time
+	// conversion rather than copying the source's absolute tick numbers.
+	for range 71 {
+		residencyStep(t, destination, netcode.TickInput{})
+	}
+	admission, err := json.Marshal(combat.PlayerProfile{Passage: &travel})
+	if err != nil {
+		t.Fatal(err)
+	}
+	destinationInput := netcode.TickInput{
+		Seats:   []netcode.SeatChange{{Actor: targetActor, Join: true, Initial: admission}},
+		Players: []netcode.PlayerInput{{Actor: targetActor, Observing: true}},
+	}
+	after := residencyActor(t, residencyStep(t, destination, destinationInput), targetActor)
+	view := combat.ReadView(after)
+	if view.GetHealth() != 63 || view.GetAttackReadyTick() != 87 || view.GetAttackImpactTick() != 0 || len(after.Statuses) != 0 {
+		t.Fatalf("invalid arrival combat state: %+v, status %v", view, after.Statuses)
+	}
+	if cooldown := destination.projectiles.cooldowns[0]; cooldown.owner != targetActor || cooldown.until != 101 {
+		t.Fatalf("bow wait was not preserved on its destination clock: %+v", cooldown)
+	}
+	destinationInput.Seats = nil
+	destinationInput.Commands = []netcode.Command{{Actor: targetActor, Kind: ExpeditionBow, Payload: passageTestBow(destination.revisions[0])}}
+	for destination.tick < 100 {
+		frame := residencyStep(t, destination, destinationInput)
+		if frame.CommandApplied[0] {
+			t.Fatal("an early bow action bypassed the restored cooldown")
+		}
+	}
+	if !residencyStep(t, destination, destinationInput).CommandApplied[0] {
+		t.Fatal("the transferred cooldown did not release on the expected tick")
+	}
+	residencyStep(t, source, netcode.TickInput{Seats: []netcode.SeatChange{{Actor: sourceActor}}})
+	if len(source.projectiles.flights) != 0 || source.projectiles.cooldowns[0] != (expeditionBowCooldown{}) {
+		t.Fatal("source-room projectiles or cooldowns survived seat departure")
+	}
+}
+
+func passageTestBow(revision uint32) []byte {
+	return appendProjectilePoint(binary.LittleEndian.AppendUint32(nil, revision), projectile.Point{Z: -1})
+}

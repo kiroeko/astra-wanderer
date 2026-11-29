@@ -61,6 +61,9 @@ static int32_t damage_expedition_npc(void *fn, uintptr_t handle, uint32_t source
 static int32_t set_expedition_player(void *fn, uintptr_t handle, uint32_t seat, const AstraPlayerProfile *profile) {
 	return CALL(astra_expedition_set_player, fn, (void *)handle, seat, profile);
 }
+static int32_t restore_expedition_player(void *fn, uintptr_t handle, uint32_t seat, int32_t health, uint64_t melee_wait) {
+	return CALL(astra_expedition_restore_player, fn, (void *)handle, seat, health, melee_wait);
+}
 static int32_t read_expedition(void *fn, uintptr_t handle, AstraExpeditionFrame *frame,
                                AstraFighterView *players, uint32_t *applied, uint32_t seats, AstraExpeditionNPC *npcs, uint32_t capacity,
                                AstraCombatEvent *events, uint32_t event_capacity) {
@@ -78,6 +81,7 @@ import (
 	"unsafe"
 
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 )
 
 func (lib *Library) createArena(rate uint32) uintptr {
@@ -159,6 +163,10 @@ func (lib *Library) damageExpeditionNPC(handle uintptr, source, target uint32, d
 func (lib *Library) setExpeditionPlayer(handle uintptr, seat int, profile *nativePlayerProfile) int32 {
 	return int32(C.set_expedition_player(lib.expeditionSetPlayer, C.uintptr_t(handle), C.uint32_t(seat),
 		(*C.AstraPlayerProfile)(unsafe.Pointer(profile))))
+}
+
+func (lib *Library) restoreExpeditionPlayer(handle uintptr, seat int, health int32, meleeWait netcode.Tick) int32 {
+	return int32(C.restore_expedition_player(lib.expeditionRestorePlayer, C.uintptr_t(handle), C.uint32_t(seat), C.int32_t(health), C.uint64_t(meleeWait)))
 }
 
 func (lib *Library) readExpedition(handle uintptr, frame *expeditionFrame,

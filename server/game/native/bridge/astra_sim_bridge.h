@@ -136,6 +136,7 @@ ASTRA_SIM_API int32_t astra_step_map_move(int32_t x, int32_t z, int32_t dx, int3
     int32_t* next_x, int32_t* next_z);
 // An empty profile pointer removes the player.
 ASTRA_SIM_API int32_t astra_expedition_set_player(void* handle, uint32_t seat, const AstraPlayerProfile* profile);
+ASTRA_SIM_API int32_t astra_expedition_restore_player(void* handle, uint32_t seat, int32_t health, uint64_t melee_wait);
 // Commands, players and applied must each have the player_count used to create the room.
 ASTRA_SIM_API int32_t astra_expedition_read_frame(void* handle, AstraExpeditionFrame* frame,
     AstraFighterView* players, uint32_t* applied, uint32_t player_count, AstraExpeditionNPC* npcs, uint32_t npc_capacity,

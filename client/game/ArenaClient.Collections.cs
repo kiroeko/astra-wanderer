@@ -13,7 +13,8 @@ public partial class ArenaClient
     }
 
     private BackendCollectionNode? NearbyCollection(Position position) => _visibleCollections
-        .Where(node => node.Ready && DistanceSquared(node.Position, position) <= (long)node.Radius * node.Radius)
+        .Where(node => node.Ready && DistanceSquared(node.Position, position) <= (long)node.Radius * node.Radius &&
+            CanReachInteraction(position, node.Position))
         .MinBy(node => DistanceSquared(node.Position, position));
 
     private async Task ClaimCollectionAsync(BackendGrant grant, BackendCollectionNode target)

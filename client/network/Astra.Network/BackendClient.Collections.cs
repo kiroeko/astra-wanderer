@@ -1,7 +1,7 @@
 namespace Astra.Network;
 
 public sealed record BackendCollectionNode(string Key, string Name, string Kind, Position Position, int Radius,
-    long Generation, bool Ready, DateTimeOffset? AvailableAt);
+    long Generation, bool Ready, DateTimeOffset? AvailableAt, bool Locked = false);
 
 public sealed record BackendCollectionReceipt(string Id, string Node, long Generation, BackendItem Item,
     long Experience, BackendProgress Progress, DateTimeOffset? AvailableAt);

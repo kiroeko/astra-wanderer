@@ -872,6 +872,8 @@ if (args.Length == 1 && args[0] == "production-arena-recovery")
     ProductionArenaRecoveryChecks.Run();
 if (args.Length == 1 && args[0] == "personal-world-recovery")
     await PersonalWorldRecoveryChecks.RunAsync();
+if (args.Length == 1 && args[0] == "personal-puzzle")
+    await PersonalPuzzleChecks.RunAsync();
 if (args.Length == 3 && args[0] == "checkpoint-reconnect")
     CheckpointReconnectChecks.Run(args[1], args[2]);
 if (args.Length == 2 && args[0] == "room-predictions")

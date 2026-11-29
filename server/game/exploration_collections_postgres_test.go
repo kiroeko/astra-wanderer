@@ -53,7 +53,7 @@ func TestPostgresPrivateCollectionClaimsFollowTheCharacterAndWorld(t *testing.T)
 	mint, _ := layout.CollectionNode("camp-mint")
 	claim := func(place lootLocation, character backend.Character, node exploration.CollectionNode, gen int64, closeEnough bool) (CollectionReceipt, error) {
 		return backend.InTx(ctx, store, func(tx *sql.Tx) (CollectionReceipt, error) {
-			return claimCollectionTx(ctx, tx, place, character.AccountID, character.ID, node, gen, closeEnough)
+			return claimCollectionTx(ctx, tx, place, character.AccountID, character.ID, node, gen, closeEnough, nil)
 		})
 	}
 	if _, err := claim(firstWorld, owner, chest, 1, false); !errors.Is(err, errInteractionOutOfRange) {
@@ -131,5 +131,65 @@ func TestPostgresPrivateCollectionClaimsFollowTheCharacterAndWorld(t *testing.T)
 	}
 	if err != nil || ledger != 4 || !reflect.DeepEqual(bag.Items, []backend.ItemStack{{Key: "forest-mint", Quantity: 2}, {Key: "forest-supply", Quantity: 2}}) {
 		t.Fatalf("replayed grants touched inventories or ledger: %+v, ledger %d, %v", bag, ledger, err)
+	}
+
+	cache, ok := layout.CollectionNode("ruins-cache")
+	if !ok || cache.RequiresMechanism == "" {
+		t.Fatal("the forest layout is missing its gated chest")
+	}
+	firstWorld.member.Actor = netcode.ActorState{X: -9_400, Z: 3_400}
+	secondWorld.member.Actor = firstWorld.member.Actor
+	cacheView := func(place lootLocation, character backend.Character) CollectionNodeView {
+		t.Helper()
+		views, err := service.nearbyCollections(ctx, place, character.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, view := range views {
+			if view.Key == cache.Key {
+				return view
+			}
+		}
+		t.Fatal("missing nearby ruins cache")
+		return CollectionNodeView{}
+	}
+	claimCache := func(place lootLocation, character backend.Character, reachable bool) (CollectionReceipt, error) {
+		return backend.InTx(ctx, store, func(tx *sql.Tx) (CollectionReceipt, error) {
+			active, err := readOpenMechanisms(ctx, tx, place.worldID, layout.Key)
+			if err != nil {
+				return CollectionReceipt{}, err
+			}
+			return claimCollectionTx(ctx, tx, place, character.AccountID, character.ID, cache, 1, reachable, active)
+		})
+	}
+	if view := cacheView(firstWorld, owner); !view.Locked || view.Ready {
+		t.Fatalf("the closed shared prerequisite permits a personal claim: %+v", view)
+	}
+	if _, err := claimCache(firstWorld, owner, true); !errors.Is(err, errCollectionLocked) {
+		t.Fatalf("claim ignored the closed shared prerequisite: %v", err)
+	}
+	activated, changed, err := exploration.ActivateWorldObject([]byte(`{}`), layout.Key, cache.RequiresMechanism)
+	if err != nil || !changed {
+		t.Fatalf("could not prepare authoritative unlock: %t, %v", changed, err)
+	}
+	if _, err := store.DB().ExecContext(ctx, `UPDATE world_states SET state_data=$2, revision=revision+1 WHERE id=$1`, firstWorld.worldID, activated); err != nil {
+		t.Fatal(err)
+	}
+	if view := cacheView(firstWorld, owner); view.Locked || !view.Ready {
+		t.Fatalf("the committed mechanism did not unlock the visible cache: %+v", view)
+	}
+	if view := cacheView(secondWorld, owner); !view.Locked || view.Ready {
+		t.Fatalf("shared unlock escaped its host's world: %+v", view)
+	}
+	if _, err := claimCache(firstWorld, owner, false); !errors.Is(err, errInteractionOutOfRange) {
+		t.Fatalf("unlock bypassed authoritative reachability: %v", err)
+	}
+	oneCache, err := claimCache(firstWorld, owner, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	twoCache, err := claimCache(firstWorld, visitor, true)
+	if err != nil || twoCache.ID == oneCache.ID || twoCache.Item.Key != "ruins-token" || cacheView(firstWorld, visitor).Ready {
+		t.Fatalf("each eligible character must get one distinct claim: %+v, %v", twoCache, err)
 	}
 }

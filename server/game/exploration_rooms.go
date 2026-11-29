@@ -94,12 +94,30 @@ func (s *Service) traverse(ctx context.Context, from string, caller backend.Iden
 		if !layout.CanEnter(portal, member.Actor) {
 			return backend.LinkedTransfer{}, errInteractionOutOfRange
 		}
-		return backend.LinkedTransfer{Mode: portal.Destination, PrepareAdmission: func(data []byte) ([]byte, error) {
+		reachable, err := s.interactionReachability(ctx, layout, member)
+		if err != nil {
+			return backend.LinkedTransfer{}, err
+		}
+		if !reachable(member.Actor, portal.Position) {
+			return backend.LinkedTransfer{}, errInteractionOutOfRange
+		}
+		return backend.LinkedTransfer{Mode: portal.Destination, PrepareAdmission: func(actor netcode.ActorState, transfer, data []byte) ([]byte, error) {
+			if !layout.CanEnter(portal, actor) || !reachable(actor, portal.Position) {
+				return nil, errInteractionOutOfRange
+			}
+			var vitals combat.PassageCombat
+			if err := json.Unmarshal(transfer, &vitals); err != nil {
+				return nil, err
+			}
+			if err := vitals.Validate(); err != nil || vitals.Health != combat.ReadView(actor).GetHealth() {
+				return nil, backend.ErrConflict
+			}
 			var profile combat.PlayerProfile
 			if err := json.Unmarshal(data, &profile); err != nil {
 				return nil, err
 			}
 			profile.Spawn = &portal.Arrival
+			profile.Passage = &vitals
 			return json.Marshal(profile)
 		}}, nil
 	})

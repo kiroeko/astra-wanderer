@@ -13,6 +13,7 @@ import (
 	"net/netip"
 	"net/url"
 	"slices"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -468,6 +469,11 @@ func (d *roomDirectory) publish(ctx context.Context, view roomdirectory.RoomView
 				return struct{}{}, err
 			}
 		}
+		if view.Personal && view.WorldID != "" {
+			if err := waitForRetiredResults(ctx, tx, view.WorldID, view.Mode); err != nil {
+				return struct{}{}, err
+			}
+		}
 		if view.ParentRoom == "" {
 			var rooms int
 			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*)`+roomdirectory.LiveRoom+` AND r.owner_id = $1 AND r.parent_room_id IS NULL`, view.Owner).Scan(&rooms); err != nil {
@@ -509,12 +515,42 @@ func (d *roomDirectory) publish(ctx context.Context, view roomdirectory.RoomView
 }
 
 func (d *roomDirectory) remove(ctx context.Context, id string) error {
-	_, err := d.store.db.ExecContext(ctx, `WITH removed AS (
-		DELETE FROM hosted_rooms r USING room_hosts h
-		WHERE h.id = r.host_id AND r.id = $1 AND h.id = $2 AND h.incarnation = $3 AND h.lease_until > clock_timestamp()
-		RETURNING r.mode_key, (r.parent_room_id IS NULL AND NOT r.unlisted AND r.recovery_ready) AS public
+	return d.removeWithResultBoundary(ctx, id, 0, 0, nil)
+}
+
+func (d *roomDirectory) removeWithResultBoundary(ctx context.Context, id string, epoch uint64, through netcode.Tick, ordered []netcode.Tick) error {
+	ticks := resultTicks(through, ordered)
+	_, err := InTx(ctx, d.store, func(tx *sql.Tx) (struct{}, error) {
+		if len(ticks) > 0 {
+			// Wait for the live result transaction before taking the removal
+			// statement's snapshot of the ordered result receipts.
+			var source string
+			err := tx.QueryRowContext(ctx, `WITH authority AS MATERIALIZED (SELECT id FROM room_hosts
+				WHERE id = $2 AND incarnation = $3 AND lease_until > clock_timestamp() FOR SHARE)
+				SELECT r.id FROM hosted_rooms r JOIN authority h ON h.id = r.host_id WHERE r.id = $1 FOR UPDATE OF r`,
+				id, d.node.ID, d.incarnation).Scan(&source)
+			if err != nil && !IsMissing(err) {
+				return struct{}{}, err
+			}
+		}
+		_, err := tx.ExecContext(ctx, `WITH source AS MATERIALIZED (
+		SELECT id, incarnation FROM room_hosts WHERE id = $2 AND incarnation = $3 AND lease_until > clock_timestamp() FOR SHARE
+	), removed AS (
+		DELETE FROM hosted_rooms r USING source h WHERE h.id = r.host_id AND r.id = $1
+		RETURNING r.id, r.world_id, r.mode_key, r.host_id, h.incarnation,
+		(r.parent_room_id IS NULL AND NOT r.unlisted AND r.recovery_ready) AS public
+	), retained AS (
+		INSERT INTO room_result_retirements (room_id, world_id, mode_key, host_id, holder_incarnation, room_epoch, through_tick, pending_ordered_ticks)
+		SELECT r.id, r.world_id, r.mode_key, r.host_id, r.incarnation, $5::numeric, $6::bigint,
+		ARRAY(SELECT DISTINCT pending.tick FROM unnest($7::bigint[]) pending(tick)
+			WHERE NOT EXISTS (SELECT 1 FROM room_ordered_result_receipts o
+				WHERE o.room_id = r.id AND o.holder_incarnation = r.incarnation AND o.tick = pending.tick))
+		FROM removed r WHERE r.world_id IS NOT NULL AND $6::bigint > 0
 	) INSERT INTO live_topics (topic) SELECT $4 || mode_key FROM removed WHERE public
-	ON CONFLICT (topic) DO UPDATE SET revision = live_topics.revision + 1`, id, d.node.ID, d.incarnation, roomdirectory.ModeTopicPrefix)
+	ON CONFLICT (topic) DO UPDATE SET revision = live_topics.revision + 1`, id, d.node.ID, d.incarnation, roomdirectory.ModeTopicPrefix,
+			strconv.FormatUint(epoch, 10), through, ticks)
+		return struct{}{}, err
+	})
 	return err
 }
 

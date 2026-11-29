@@ -127,9 +127,10 @@ public partial class ArenaGround : Node2D
         foreach (var obstacle in _collision)
         {
             var area = Project(obstacle.Bounds);
-            DrawRect(area, edge);
+            var surface = obstacle.Mechanism is null ? edge : new Color("#8a6947");
+            DrawRect(area, surface);
             if (area.Size.X > 8 && area.Size.Y > 8)
-                DrawRect(area.Grow(-4), edge.Lightened(0.25f), false, 3);
+                DrawRect(area.Grow(-4), surface.Lightened(0.25f), false, 3);
         }
         foreach (var item in _worldObjects)
         {
@@ -145,7 +146,7 @@ public partial class ArenaGround : Node2D
             if (node.Kind == "chest")
             {
                 DrawRect(new Rect2(position - new Vector2(13, 9), new Vector2(26, 18)), edge);
-                var latch = node.Ready ? new Color("#e9cb77") : edge.Lightened(0.25f);
+                var latch = node.Locked ? new Color("#b27562") : node.Ready ? new Color("#e9cb77") : edge.Lightened(0.25f);
                 DrawLine(position - new Vector2(9, 0), position + new Vector2(9, 0), latch, 3, true);
             }
             else

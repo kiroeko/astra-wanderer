@@ -105,16 +105,10 @@ public partial class ArenaClient
             var status = await _lobby.ExplorationAsync(grant);
             if (_exiting || _interacting || version != _lootVersion || !ReferenceEquals(grant, _managedGrant))
                 return;
-            _visibleLoot = status.Drops;
+            _visibleLoot = AcceptCanonicalExplorationLoot(grant, status.Drops);
             _ground.SetLoot(_visibleLoot);
             SetCollectionNodes(status.Nodes);
             _hud.UpdateExplorationProgress(status.Progress);
-            if (AcceptCanonicalExplorationLoot(grant, status.Drops) is { } pickup)
-            {
-                _interacting = true;
-                try { await CollectLootAsync(grant, pickup); }
-                finally { _interacting = false; }
-            }
         }
         catch (Exception error) when (BackendLobby.IsBackendError(error))
         {
@@ -137,12 +131,17 @@ public partial class ArenaClient
         .MinBy(loot => DistanceSquared(loot.Position, position));
 
     private BackendPortal? NearbyPortal(Position position) => _visiblePortals
-        .Where(portal => DistanceSquared(portal.Position, position) <= (long)portal.Radius * portal.Radius)
+        .Where(portal => DistanceSquared(portal.Position, position) <= (long)portal.Radius * portal.Radius &&
+            CanReachInteraction(position, portal.Position))
         .MinBy(portal => DistanceSquared(portal.Position, position));
 
     private BackendWorldObject? NearbyWorldObject(Position position) => _visibleWorldObjects
-        .Where(item => !item.Active && DistanceSquared(item.Position, position) <= (long)item.Radius * item.Radius)
+        .Where(item => !item.Active && DistanceSquared(item.Position, position) <= (long)item.Radius * item.Radius &&
+            CanReachInteraction(position, item.Position))
         .MinBy(item => DistanceSquared(item.Position, position));
+
+    private bool CanReachInteraction(Position from, Position to) => _client?.MapCollision is { } terrain &&
+        terrain.TryReadSegment(from, to, out var blockers) && CombatPreview.TerrainFraction(from, to, blockers) >= 1;
 
     private static long DistanceSquared(Position a, Position b)
     {
@@ -168,7 +167,7 @@ public partial class ArenaClient
             {
                 if (NearbyLootPreview(position) is { } preview)
                 {
-                    QueueProvisionalPickup(preview);
+                    QueueProvisionalPickup(grant, preview);
                     return;
                 }
                 collection = NearbyCollection(position);

@@ -1221,6 +1221,16 @@ void Arena::spawn_player(Combatant seat, const FighterConfig& config, std::optio
     state_->spawn_player(seat, describe_fighter(config, rate_), position);
 }
 
+void Arena::restore_player_passage(Combatant seat, std::int32_t health, Tick melee_wait) {
+    const auto entity = state_->player_entity(seat);
+    if (entity == entt::null || health < 1 || melee_wait > std::numeric_limits<Tick>::max() - state_->tick) {
+        throw std::invalid_argument("Invalid player passage vitals.");
+    }
+    auto& attack = state_->registry.get<MeleeAttack>(entity);
+    attack.ready_tick = state_->tick + melee_wait;
+    state_->registry.get<Health>(entity).current = std::min(health, state_->fighter_attribute(entity, &FighterAttributes::max_health));
+}
+
 void Arena::wake_npc(Combatant id, Position spawn) {
     state_->wake_npc(id, spawn);
 }

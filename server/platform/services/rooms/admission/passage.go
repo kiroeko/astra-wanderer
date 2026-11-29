@@ -119,6 +119,18 @@ func (r Seats) PreparePassage(ctx context.Context, p Passage) error {
 	return tx.Commit()
 }
 
+// CancelPreparedPassage discards an exact intent whose final source check
+// rejected the departure. A committed or different request is never changed.
+func (r Seats) CancelPreparedPassage(ctx context.Context, p Passage) error {
+	_, err := r.db.ExecContext(ctx, `DELETE FROM room_passages WHERE character_id = $1 AND request_key = $2
+		AND source_room = $3 AND source_epoch = $4 AND source_actor = $5 AND portal_key = $6
+		AND target_room = $7 AND target_epoch = $8 AND host_id = $9 AND host_incarnation = $10
+		AND session_id = $11 AND access_generation = $12 AND reservation_expires = $13 AND committed_at IS NULL`,
+		p.Character, p.Request, p.Source, p.SourceEpoch, p.SourceActor, p.Portal, p.Target, p.TargetEpoch, p.Authority.HostID,
+		p.Authority.Incarnation, p.Session, p.Generation, p.ReservationEnd)
+	return err
+}
+
 // CommitPassage moves the unique durable seat and completes its exact receipt
 // in the same transaction. The room caller must have already retired its
 // source actor and kept the destination ticket private.

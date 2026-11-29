@@ -146,12 +146,16 @@ func (e *expedition) RestoreReplayState(data []byte) error {
 	if err := next.restoreExpeditionActors(saved); err != nil {
 		return err
 	}
-	if err := next.restoreResidency(saved.Residency); err != nil {
-		return err
-	}
 	if err := next.restoreMechanisms(saved.Mechanisms); err != nil {
 		return err
 	}
+	if err := next.restoreResidency(saved.Residency); err != nil {
+		return err
+	}
+	if saved.Mechanisms != nil && next.residency.visible == nil {
+		return errors.New("expedition mechanism checkpoint has no regional world")
+	}
+	next.worldObjects.visible = next.residency.visible
 	if err := next.restoreProjectiles(saved.Projectiles); err != nil {
 		return err
 	}

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
@@ -20,6 +21,11 @@ var errCollectionUnavailable = &backend.HTTPError{
 	Message: "collection generation is unavailable",
 }
 
+var errCollectionLocked = &backend.HTTPError{
+	Status: http.StatusConflict, Code: "collection_locked",
+	Message: "a shared mechanism must unlock this collection",
+}
+
 type CollectionNodeView struct {
 	Key         string            `json:"key"`
 	Name        string            `json:"name"`
@@ -28,6 +34,7 @@ type CollectionNodeView struct {
 	Radius      int32             `json:"radius"`
 	Generation  int64             `json:"generation"`
 	Ready       bool              `json:"ready"`
+	Locked      bool              `json:"locked"`
 	AvailableAt *time.Time        `json:"available_at,omitempty"`
 }
 
@@ -47,13 +54,22 @@ func (s *Service) nearbyCollections(ctx context.Context, place lootLocation, cha
 	if len(nodes) == 0 {
 		return views, nil
 	}
+	var opened map[string]bool
+	if slices.ContainsFunc(nodes, func(node exploration.CollectionNode) bool { return node.RequiresMechanism != "" }) {
+		var err error
+		opened, err = readOpenMechanisms(ctx, s.Store.DB(), place.worldID, place.mapKey)
+		if err != nil {
+			return nil, err
+		}
+	}
 	keys := make([]string, 0, len(nodes))
 	indices := make(map[string]int, len(nodes))
 	for index, node := range nodes {
 		keys = append(keys, node.Key)
 		indices[node.Key] = index
+		locked := node.RequiresMechanism != "" && !opened[node.RequiresMechanism]
 		views[index] = CollectionNodeView{Key: node.Key, Name: node.Name, Kind: node.Kind, Position: node.Position,
-			Radius: node.Radius, Generation: 1, Ready: true}
+			Radius: node.Radius, Generation: 1, Ready: !locked, Locked: locked}
 	}
 	rows, err := s.Store.DB().QueryContext(ctx, `SELECT keys.key, latest.generation, latest.available_at,
 		COALESCE(latest.available_at <= statement_timestamp(), FALSE)
@@ -77,7 +93,7 @@ func (s *Service) nearbyCollections(ctx context.Context, place lootLocation, cha
 		view.Generation, view.Ready = generation, false
 		if generation < math.MaxInt64 {
 			view.Generation++
-			view.Ready = view.Kind == exploration.CollectionGather && ready
+			view.Ready = view.Kind == exploration.CollectionGather && ready && !view.Locked
 		}
 		view.AvailableAt = collectionTime(available)
 	}
@@ -102,9 +118,14 @@ func (s *Service) claimCollection(ctx context.Context, room string, caller backe
 		if place.worldID == "" {
 			return backend.ErrNotFound
 		}
-		node, found := s.Layouts[place.mapKey].CollectionNode(key)
+		layout := s.Layouts[place.mapKey]
+		node, found := layout.CollectionNode(key)
 		if !found {
 			return backend.ErrNotFound
+		}
+		catalog, err := layout.CollisionCatalog()
+		if err != nil {
+			return err
 		}
 		actor := member.Actor
 		inRange := combat.ReadView(actor).GetHealth() > 0 && grid.InView(actor, 0, node.Position.X, node.Position.Z) &&
@@ -113,7 +134,16 @@ func (s *Service) claimCollection(ctx context.Context, room string, caller backe
 			if err := s.Rooms.FencePersonalAction(ctx, tx, member, caller, character); err != nil {
 				return CollectionReceipt{}, err
 			}
-			return claimCollectionTx(ctx, tx, place, caller.ID, character, node, generation, inRange)
+			var opened map[string]bool
+			if catalog.HasPuzzleDoors() || node.RequiresMechanism != "" {
+				var err error
+				opened, err = readOpenMechanisms(ctx, tx, place.worldID, place.mapKey)
+				if err != nil {
+					return CollectionReceipt{}, err
+				}
+			}
+			reachable := inRange && catalog.InteractionSegmentClear(exploration.Point{X: actor.X, Z: actor.Z}, node.Position, opened)
+			return claimCollectionTx(ctx, tx, place, caller.ID, character, node, generation, reachable, opened)
 		})
 		return err
 	})
@@ -121,7 +151,7 @@ func (s *Service) claimCollection(ctx context.Context, room string, caller backe
 }
 
 func claimCollectionTx(ctx context.Context, tx *sql.Tx, place lootLocation, account, character string, node exploration.CollectionNode,
-	generation int64, inRange bool) (CollectionReceipt, error) {
+	generation int64, reachable bool, opened map[string]bool) (CollectionReceipt, error) {
 	profile, err := backend.ScanCharacter(tx.QueryRowContext(ctx, `SELECT `+backend.CharacterColumns+` FROM characters
 		WHERE id = $1 AND account_id = $2 FOR UPDATE`, character, account))
 	if err != nil {
@@ -138,7 +168,10 @@ func claimCollectionTx(ctx context.Context, tx *sql.Tx, place lootLocation, acco
 		receipt.AvailableAt = collectionTime(available)
 		return receipt, err
 	}
-	if !inRange {
+	if node.RequiresMechanism != "" && !opened[node.RequiresMechanism] {
+		return CollectionReceipt{}, errCollectionLocked
+	}
+	if !reachable {
 		return CollectionReceipt{}, errInteractionOutOfRange
 	}
 	var prior int64

@@ -34,6 +34,31 @@ func (s *Service) RegisterExplorationRoutes(a *backend.API) {
 		receipt, err := s.collect(r.Context(), room, user, input.Character, r.PathValue("drop"))
 		return backend.Respond(w, receipt, err)
 	})
+	a.Protect("POST /v1/rooms/{room}/loot-intents/{request}", func(w http.ResponseWriter, r *http.Request, user backend.Identity) error {
+		room, request := r.PathValue("room"), r.PathValue("request")
+		if forwarded, err := a.RouteRoom(w, r, room); forwarded || err != nil {
+			return err
+		}
+		var input pickupIntentInput
+		if !backend.ValidKey(request, 96) || backend.ReadJSON(w, r, &input) != nil || !input.valid() {
+			return backend.ErrInvalid
+		}
+		return backend.Respond(w, struct{}{}, s.preparePickupIntent(r.Context(), room, user, request, input))
+	})
+	a.Protect("POST /v1/rooms/{room}/loot-intents/{request}/pickup", func(w http.ResponseWriter, r *http.Request, user backend.Identity) error {
+		room, request := r.PathValue("room"), r.PathValue("request")
+		if forwarded, err := a.RouteRoom(w, r, room); forwarded || err != nil {
+			return err
+		}
+		var input struct {
+			Character string `json:"character_id"`
+		}
+		if !backend.ValidKey(request, 96) || backend.ReadJSON(w, r, &input) != nil || !backend.ValidKey(input.Character, 64) {
+			return backend.ErrInvalid
+		}
+		resolution, err := s.resolvePickupIntent(r.Context(), room, user, input.Character, request)
+		return backend.Respond(w, resolution, err)
+	})
 	a.Protect("POST /v1/rooms/{room}/collections/{node}/claim", func(w http.ResponseWriter, r *http.Request, user backend.Identity) error {
 		room, node := r.PathValue("room"), r.PathValue("node")
 		if forwarded, err := a.RouteRoom(w, r, room); forwarded || err != nil {
