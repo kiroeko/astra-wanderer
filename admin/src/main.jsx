@@ -347,7 +347,12 @@ function Modal({ title, close, children }) {
     return () => element.close();
   }, []);
   return <dialog ref={dialog} className="modal" aria-label={title} onCancel={(event) => { event.preventDefault(); close(); }}>
-    <div className="card-heading"><h2>{title}</h2><button className="icon-button" onClick={close} aria-label={t('app.closeDialog')}><X size={20} /></button></div>
+    <div className="card-heading">
+      <h2>{title}</h2>
+      <div className="button-row"><LanguageSelect />
+        <button className="icon-button" onClick={close} aria-label={t('app.closeDialog')}><X size={20} /></button>
+      </div>
+    </div>
     <div className="modal-content">{children}</div></dialog>;
 }
 

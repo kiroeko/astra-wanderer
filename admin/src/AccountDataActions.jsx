@@ -1,15 +1,18 @@
-import React, { useEffect, useState } from 'react';
-import { Badge, Card, formatTime } from './OperatorUI.jsx';
+import React, { useEffect, useRef, useState } from 'react';
+import { Badge, Card } from './OperatorUI.jsx';
+import { useLocale } from './i18n/LocaleProvider.jsx';
 
 export function AccountDataActions({ account, api, action, path, canExport, canDelete, onDeletion }) {
+  const { t, errorText } = useLocale();
   const [operation, setOperation] = useState('');
-  const [error, setError] = useState('');
+  const [error, setError] = useState(null);
   const [exporting, setExporting] = useState(false);
+  const deleteIntent = useRef(null);
   const deleting = operation === 'delete';
   const canUseOperation = deleting ? canDelete : operation === 'export' && canExport;
 
   function choose(operation) {
-    setError('');
+    setError(null);
     setOperation(operation);
   }
 
@@ -17,22 +20,26 @@ export function AccountDataActions({ account, api, action, path, canExport, canD
     event.preventDefault();
     const fields = new FormData(event.currentTarget);
     const reason = String(fields.get('reason')).trim();
-    setError('');
-    if (!reason) {
-      setError('请输入操作原因。');
+    setError(null);
+    if (!reason || [...reason].length > 160) {
+      setError({ key: 'account.invalidReason' });
       return;
     }
     if (deleting) {
       const confirmAccountId = String(fields.get('confirm_account_id')).trim();
       if (confirmAccountId !== account.id) {
-        setError('输入的账号 ID 与当前账号不一致。');
+        setError({ key: 'accountArchive.confirmMismatch' });
         return;
       }
-      action({ title: '永久注销账号', target: `${account.display_name}（${account.id}）将立即退出，账号及角色存档随后清理。`,
-        path, method: 'DELETE', requestKey: crypto.randomUUID(), destructive: true, body: { confirm_account_id: confirmAccountId, reason },
+      if (deleteIntent.current?.reason !== reason) deleteIntent.current = { reason, key: crypto.randomUUID() };
+      action({
+        title: { key: 'accountData.deletePermanent' },
+        target: { key: 'accountData.deleteTarget', values: { name: account.display_name, id: account.id } },
+        path, method: 'DELETE', requestKey: deleteIntent.current.key, destructive: true,
+        body: { confirm_account_id: confirmAccountId, reason },
         onSuccess: (receipt) => {
           onDeletion(account.id, receipt);
-          return '注销申请已提交。';
+          return { key: 'accountData.deleteSubmitted' };
         },
       });
       return;
@@ -49,7 +56,7 @@ export function AccountDataActions({ account, api, action, path, canExport, canD
       setTimeout(() => URL.revokeObjectURL(url), 1000);
       setOperation('');
     } catch (failure) {
-      setError(failure.message);
+      setError({ failure });
     } finally {
       setExporting(false);
     }
@@ -57,23 +64,26 @@ export function AccountDataActions({ account, api, action, path, canExport, canD
 
   if (!canExport && !canDelete) return null;
   if (!canUseOperation) return <div className="button-row">
-    {canExport && <button className="secondary" onClick={() => choose('export')}>导出账号数据</button>}
-    {canDelete && <button className="danger" onClick={() => choose('delete')}>注销账号</button>}
+    {canExport && <button className="secondary" onClick={() => choose('export')}>{t('accountData.export')}</button>}
+    {canDelete && <button className="danger" onClick={() => choose('delete')}>{t('accountData.delete')}</button>}
   </div>;
 
   return <>
     <form className="inline-form" onSubmit={submit} key={operation}>
-      {deleting && <label>输入当前账号 ID<input name="confirm_account_id" maxLength={64} autoComplete="off" spellCheck={false} required /></label>}
-      <label>{deleting ? '注销原因' : '导出原因'}<input name="reason" maxLength={160} disabled={exporting} required /></label>
+      {deleting && <label>{t('accountArchive.confirmAccount')}<input name="confirm_account_id" maxLength={64}
+        autoComplete="off" spellCheck={false} required /></label>}
+      <label>{t(deleting ? 'accountData.deleteReason' : 'accountData.exportReason')}
+        <input name="reason" maxLength={320} disabled={exporting} required /></label>
       <button className={deleting ? 'danger' : 'primary'} disabled={exporting}>
-        {deleting ? '核对注销申请' : exporting ? '导出中…' : '下载归档'}</button>
-      <button type="button" className="secondary" disabled={exporting} onClick={() => choose('')}>取消</button>
+        {t(deleting ? 'accountData.reviewDeletion' : exporting ? 'accountData.exporting' : 'accountData.download')}</button>
+      <button type="button" className="secondary" disabled={exporting} onClick={() => choose('')}>{t('common.cancel')}</button>
     </form>
-    {error && <p className="notice error" role="alert">{error}</p>}
+    {error && <p className="notice error" role="alert">{error.key ? t(error.key) : errorText(error.failure)}</p>}
   </>;
 }
 
 export function AccountDeletionTracker({ api, accountsPath, tracking, onTrack, onClose }) {
+  const { t, time, errorText } = useLocale();
   const account = tracking.id;
   const [result, setResult] = useState(null);
   const current = result?.tracking === tracking ? result : {};
@@ -92,35 +102,37 @@ export function AccountDeletionTracker({ api, accountsPath, tracking, onTrack, o
       } catch (error) {
         if (!active) return;
         setResult((previous) => ({ tracking, receipt: previous?.tracking === tracking ? previous.receipt : undefined,
-          error: error.status === 404 ? '未查到仍在保留期内的注销记录。' : error.message }));
+          error }));
       }
     }
     check();
     return () => { active = false; clearTimeout(timer); };
   }, [account, accountsPath, api, tracking]);
 
-  return <Card title="账号注销进度" action={<button className="secondary" onClick={onClose}>关闭</button>}>
+  return <Card title={t('accountData.tracker')} action={<button className="secondary" onClick={onClose}>{t('common.close')}</button>}>
     <div className="details">
       <form className="inline-form" onSubmit={(event) => {
         event.preventDefault();
         const id = String(new FormData(event.currentTarget).get('account_id')).trim();
         onTrack({ id });
       }}>
-        <label>账号 ID<input key={account || ''} name="account_id" defaultValue={account || ''} maxLength={64}
+        <label>{t('accountData.accountId')}<input key={account || ''} name="account_id" defaultValue={account || ''} maxLength={64}
           pattern="[A-Za-z0-9_.\u002d]+" autoComplete="off" spellCheck={false} required /></label>
-        <button className="secondary">查询进度</button>
+        <button className="secondary">{t('accountData.checkStatus')}</button>
       </form>
-      {account && !receipt && !current.error && <p role="status">查询中…</p>}
+      {account && !receipt && !current.error && <p role="status">{t('common.loading')}</p>}
       {receipt && <div role="status" className="button-row">
         <Badge tone={receipt.state === 'complete' ? 'green' : 'amber'}>
-          {receipt.state === 'complete' ? '已注销' : '清理中'}
+          {t(receipt.state === 'complete' ? 'accountData.deleted' : 'accountData.deleting')}
         </Badge>
-        <span>申请时间 <time dateTime={receipt.requested_at}>{formatTime(receipt.requested_at)}</time></span>
-        {receipt.completed_at && <span>完成时间 <time dateTime={receipt.completed_at}>{formatTime(receipt.completed_at)}</time></span>}
+        <span>{t('accountData.requestedAt')} <time dateTime={receipt.requested_at}>{time(receipt.requested_at, true)}</time></span>
+        {receipt.completed_at && <span>{t('accountData.completedAt')} <time dateTime={receipt.completed_at}>{time(receipt.completed_at, true)}</time></span>}
       </div>}
       {current.error && <div className="button-row">
-        <p className="notice error" role="alert">{current.error}</p>
-        <button className="secondary" onClick={() => onTrack({ id: account, receipt })}>重试</button>
+        <p className="notice error" role="alert">
+          {current.error.status === 404 ? t('accountData.deletionMissing') : errorText(current.error)}
+        </p>
+        <button className="secondary" onClick={() => onTrack({ id: account, receipt })}>{t('common.retry')}</button>
       </div>}
     </div>
   </Card>;
