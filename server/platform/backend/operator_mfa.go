@@ -17,6 +17,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 )
 
 const (
@@ -74,19 +76,6 @@ func readOperatorFactor(ctx context.Context, tx *sql.Tx, account string) (operat
 	return factor, err
 }
 
-func lockOperatorAccount(ctx context.Context, tx *sql.Tx, id string) (Account, []byte, time.Time, error) {
-	var account Account
-	var record []byte
-	var now time.Time
-	err := tx.QueryRowContext(ctx, `SELECT id, email, username, display_name, role, password_hash, statement_timestamp()
-		FROM accounts WHERE id = $1 AND (banned_until IS NULL OR banned_until <= statement_timestamp()) FOR UPDATE`,
-		id).Scan(&account.ID, &account.Email, &account.Username, &account.DisplayName, &account.Role, &record, &now)
-	if IsMissing(err) || err == nil && roleLevel(account.Role) < roleLevel(Moderator) {
-		return Account{}, nil, time.Time{}, ErrUnauthorized
-	}
-	return account, record, now, err
-}
-
 func issueOperatorSession(ctx context.Context, tx *sql.Tx, account Account) (Session, error) {
 	return issueSession(ctx, tx, Identity{Account: account, SessionID: rand.Text(), Scope: "operator"}, "")
 }
@@ -136,7 +125,7 @@ type operatorLoginResult struct {
 }
 
 func (s *Store) loginOperator(ctx context.Context, mfa *OperatorMFA, identifier, password, code string) (Session, error) {
-	out, err := withOperatorPassword(ctx, s, identifier, password, func(tx *sql.Tx, current Account, _ []byte, now time.Time) (operatorLoginResult, error) {
+	out, err := identity.WithOperatorPassword(ctx, s.db, s.passwords, identifier, password, func(tx *sql.Tx, current Account, _ []byte, now time.Time) (operatorLoginResult, error) {
 		factor, err := readOperatorFactor(ctx, tx, current.ID)
 		if err != nil {
 			return operatorLoginResult{}, err
@@ -223,7 +212,7 @@ func (s *Store) beginOperatorEnrollment(ctx context.Context, mfa *OperatorMFA, i
 	rand.Read(seed[:])
 	rand.Read(token[:])
 	challenge := sha256.Sum256(token[:])
-	return withOperatorPassword(ctx, s, identifier, password, func(tx *sql.Tx, current Account, record []byte, now time.Time) (operatorEnrollment, error) {
+	return identity.WithOperatorPassword(ctx, s.db, s.passwords, identifier, password, func(tx *sql.Tx, current Account, record []byte, now time.Time) (operatorEnrollment, error) {
 		factor, err := readOperatorFactor(ctx, tx, current.ID)
 		if err != nil {
 			return operatorEnrollment{}, err
@@ -264,7 +253,7 @@ func (s *Store) confirmOperatorEnrollment(ctx context.Context, mfa *OperatorMFA,
 		return operatorEnrollmentResult{}, err
 	}
 	result, err := InTx(ctx, s, func(tx *sql.Tx) (operatorEnrollmentResult, error) {
-		account, record, now, err := lockOperatorAccount(ctx, tx, id)
+		account, record, now, err := identity.LockOperatorAccount(ctx, tx, id)
 		if err != nil {
 			return operatorEnrollmentResult{}, err
 		}

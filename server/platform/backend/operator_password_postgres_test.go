@@ -4,13 +4,17 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 )
 
 func TestPostgresOperatorPasswordPolicyAcrossHosts(t *testing.T) {
@@ -64,7 +68,7 @@ func TestPostgresOperatorPasswordPolicyAcrossHosts(t *testing.T) {
 	var oldOperator, adminSession, gameSession Session
 	request(first, login, "", oldCredentials, 201, &oldOperator)
 	request(second, login, "", credentials(admin.Email, adminPassword), 201, &adminSession)
-	for range operatorPasswordAttempts - 1 {
+	for range 4 {
 		request(first, login, "", badCredentials, 401, nil)
 	}
 	request(second, enroll, "", badCredentials, 401, nil)
@@ -91,7 +95,7 @@ func TestPostgresOperatorPasswordPolicyAcrossHosts(t *testing.T) {
 	request(first, issue, adminPlayerScope.AccessToken, nil, 403, nil)
 	request(second, issue, oldOperator.AccessToken, nil, 403, nil)
 	request(first, "/v1/admin/accounts/"+admin.ID+"/password-reset", adminSession.AccessToken, nil, 403, nil)
-	var replaced, expired, grant operatorPasswordReset
+	var replaced, expired, grant identity.OperatorPasswordReset
 	request(first, issue, adminSession.AccessToken, nil, 200, &replaced)
 	request(second, issue, adminSession.AccessToken, nil, 200, &expired)
 	if _, err := peer.Authenticate(ctx, oldOperator.AccessToken); err != ErrUnauthorized {
@@ -119,6 +123,20 @@ func TestPostgresOperatorPasswordPolicyAcrossHosts(t *testing.T) {
 	hash, _ := tokenHash(grant.Code)
 	if !bytes.Equal(stored, hash[:]) {
 		t.Fatal("issued password reset grant did not store only its digest")
+	}
+	auditFailed := errors.New("test audit failed")
+	err = identity.RedeemOperatorPasswordReset(ctx, peer.db, peer.passwords, grant.Code, newPassword,
+		func(_ context.Context, _ *sql.Tx, account string) error {
+			if account != target.ID {
+				t.Errorf("credential callback was for %s, want %s", account, target.ID)
+			}
+			return auditFailed
+		})
+	if !errors.Is(err, auditFailed) {
+		t.Fatalf("failed audit did not abort password reset: %v", err)
+	}
+	if _, err := store.Authenticate(ctx, gameSession.AccessToken); err != nil {
+		t.Fatal("the failed audit revoked the game session", err)
 	}
 	raw, _ := json.Marshal(redemption(grant.Code))
 	statuses := make(chan int, 2)

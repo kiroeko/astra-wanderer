@@ -158,22 +158,22 @@ func TestPostgresPlatformLoginAndPasswordRecovery(t *testing.T) {
 	if _, err := store.Authenticate(ctx, original.AccessToken); err != nil {
 		t.Fatalf("unlink also revoked unrelated password session: %v", err)
 	}
-	code, err := store.startPasswordReset(ctx, admin.Email)
+	code, err := identity.StartPasswordReset(ctx, store.db, admin.Email)
 	if err != nil || code == "" {
 		t.Fatalf("start password reset: %v", err)
 	}
-	if again, err := store.startPasswordReset(ctx, admin.Email); err != nil || again != "" {
+	if again, err := identity.StartPasswordReset(ctx, store.db, admin.Email); err != nil || again != "" {
 		t.Fatalf("resend within the cooldown yielded a code: %v", err)
 	}
 	resetResults := make(chan error, 2)
 	for range 2 {
-		go func() { resetResults <- store.resetPassword(ctx, code, replacement) }()
+		go func() { resetResults <- identity.ResetPassword(ctx, store.db, store.passwords, code, replacement) }()
 	}
 	first, second := <-resetResults, <-resetResults
 	if first != nil {
 		first, second = second, first
 	}
-	if first != nil || !errors.Is(second, errInvalidResetCode) {
+	if first != nil || !errors.Is(second, identity.ErrInvalidResetCode) {
 		t.Fatalf("reset race: %v, %v", first, second)
 	}
 	if _, err := store.Authenticate(ctx, original.AccessToken); !errors.Is(err, ErrUnauthorized) {

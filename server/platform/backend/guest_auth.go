@@ -7,6 +7,8 @@ import (
 	"database/sql"
 	"net/http"
 	"strings"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 )
 
 var errGuestAuthUnavailable = &HTTPError{
@@ -43,7 +45,7 @@ func (s *Store) guestSession(ctx context.Context, key, displayName string) (Sess
 
 func (s *Store) upgradeGuest(ctx context.Context, user Identity, key, email, password string) (Account, error) {
 	hash, validKey := tokenHash(key)
-	email, validEmail := normalizeEmail(email)
+	email, validEmail := identity.NormalizeEmail(email)
 	if !validKey || !validEmail || !validPassword(password) {
 		return Account{}, ErrInvalid
 	}

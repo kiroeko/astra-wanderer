@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 )
 
 func TestPostgresPasswordRecoveryConsumesCodeAndRevokesSessions(t *testing.T) {
@@ -82,7 +84,7 @@ func TestPostgresPasswordRecoveryConsumesCodeAndRevokesSessions(t *testing.T) {
 		t.Fatalf("unknown addresses received a different response: %d", response.Code)
 	}
 	expired := requestCode()
-	if code, err := peer.startPasswordReset(ctx, account.Email); err != nil || code != "" {
+	if code, err := identity.StartPasswordReset(ctx, peer.db, account.Email); err != nil || code != "" {
 		t.Fatalf("a second node bypassed the cooldown: %v", err)
 	}
 	if _, err := store.db.ExecContext(ctx, `UPDATE password_resets SET expires_at = statement_timestamp() - INTERVAL '1 second',

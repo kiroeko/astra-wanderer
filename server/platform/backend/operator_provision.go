@@ -6,6 +6,8 @@ import (
 	"database/sql"
 	"fmt"
 	"strings"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 )
 
 type AdministratorDefinition struct {
@@ -22,8 +24,8 @@ func (s *Store) ProvisionAdministrators(ctx context.Context, definitions []Admin
 	usernames := make(map[string]bool, len(definitions))
 	emails := make(map[string]bool, len(definitions))
 	for i, definition := range definitions {
-		username, userOK := normalizeUsername(definition.Username)
-		email, emailOK := normalizeOptionalEmail(definition.Email)
+		username, userOK := identity.NormalizeUsername(definition.Username)
+		email, emailOK := identity.NormalizeOptionalEmail(definition.Email)
 		name := strings.TrimSpace(definition.DisplayName)
 		if !userOK || !emailOK || !validName(name) || !validPassword(definition.Password) {
 			return nil, fmt.Errorf("administrator %d: %w", i+1, ErrInvalid)

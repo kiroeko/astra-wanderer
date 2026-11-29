@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
@@ -87,7 +88,7 @@ func TestPostgresEmailVerificationAcrossHosts(t *testing.T) {
 		}
 	}
 	first := request(entry, owner.Email)
-	if code, err := peerStore.startEmailVerification(ctx, emailVerificationRequest{account: owner.ID, email: owner.Email}); err != nil || code != "" {
+	if code, err := identity.StartEmailVerification(ctx, peerStore.db, owner.ID, owner.Email); err != nil || code != "" {
 		t.Fatalf("a second host bypassed the resend cooldown: %v", err)
 	}
 	confirm(peer, owner, "not-a-code", false)
@@ -103,7 +104,7 @@ func TestPostgresEmailVerificationAcrossHosts(t *testing.T) {
 		t.Fatal(err)
 	}
 	confirm(entry, owner, replaced, false)
-	if err := peerStore.pruneEmailVerification(ctx); err != nil {
+	if err := identity.PruneExpiredEmailVerifications(ctx, peerStore.db); err != nil {
 		t.Fatal(err)
 	}
 	final := request(entry, owner.Email)
@@ -124,7 +125,7 @@ func TestPostgresEmailVerificationAcrossHosts(t *testing.T) {
 		limited.Account.Email != "" || limited.Account.EmailVerified != nil {
 		t.Fatal("operator profile exposed or hid verification outside the account identity permission")
 	}
-	if code, err := peerStore.startEmailVerification(ctx, emailVerificationRequest{account: owner.ID, email: owner.Email}); err != nil || code != "" {
+	if code, err := identity.StartEmailVerification(ctx, peerStore.db, owner.ID, owner.Email); err != nil || code != "" {
 		t.Fatalf("a verified address triggered another code: %v", err)
 	}
 

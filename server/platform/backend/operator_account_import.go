@@ -12,6 +12,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 )
 
 const accountImportPermission = "accounts.import"
@@ -178,7 +180,7 @@ func (a *API) importOperatorAccount(w http.ResponseWriter, r *http.Request, acto
 		return ErrInvalid
 	}
 	if target == "" {
-		email, valid := normalizeEmail(input.Email)
+		email, valid := identity.NormalizeEmail(input.Email)
 		if !valid || !validPassword(input.Password) || input.ConfirmAccountID != "" {
 			return ErrInvalid
 		}

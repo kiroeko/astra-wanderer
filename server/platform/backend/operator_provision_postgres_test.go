@@ -9,6 +9,8 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 )
 
 func TestPostgresProvisionAdministrators(t *testing.T) {
@@ -61,7 +63,7 @@ func TestPostgresProvisionAdministrators(t *testing.T) {
 	if _, err := store.Login(ctx, definitions[0].Username, definitions[0].Password); !errors.Is(err, ErrUnauthorized) {
 		t.Fatalf("a staff username should not be a game credential: %v", err)
 	}
-	if code, err := store.startPasswordReset(ctx, ""); err != nil || code != "" {
+	if code, err := identity.StartPasswordReset(ctx, store.db, ""); err != nil || code != "" {
 		t.Fatalf("an absent email matched a password recovery account: %q %v", code, err)
 	}
 	newAccount := AdministratorDefinition{Username: rand.Text(), DisplayName: "New admin", Password: rand.Text()}
@@ -133,7 +135,7 @@ func TestPostgresOperatorStaffWithoutEmail(t *testing.T) {
 	if len(people.Accounts) != 1 || people.Accounts[0].ID != staff.ID {
 		t.Fatalf("admin directory did not find the username: %+v", people)
 	}
-	var reset operatorPasswordReset
+	var reset identity.OperatorPasswordReset
 	request(first, "POST", "/v1/admin/accounts/"+staff.ID+"/password-reset", admin.AccessToken, nil, 200, &reset)
 	if _, err := peer.Authenticate(ctx, staff.AccessToken); !errors.Is(err, ErrUnauthorized) {
 		t.Fatalf("previous session survived staff reset: %v", err)

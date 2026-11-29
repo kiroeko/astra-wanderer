@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/credentials"
 )
 
@@ -36,8 +37,8 @@ type operatorInvitationGrant struct {
 }
 
 func (s *Store) inviteOperator(ctx context.Context, actor Identity, input operatorInvitationInput) (operatorInvitationGrant, error) {
-	username, userOK := normalizeUsername(input.Username)
-	email, emailOK := normalizeOptionalEmail(input.Email)
+	username, userOK := identity.NormalizeUsername(input.Username)
+	email, emailOK := identity.NormalizeOptionalEmail(input.Email)
 	input.Username, input.Email, input.DisplayName = username, email, strings.TrimSpace(input.DisplayName)
 	if !userOK || !emailOK || !validName(input.DisplayName) || input.Role != Moderator && input.Role != Operator ||
 		input.Template != "" && !ValidKey(input.Template, 48) {

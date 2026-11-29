@@ -9,6 +9,8 @@ import (
 	"net"
 	"net/smtp"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 )
 
 type authCodeEmail struct {
@@ -41,7 +43,7 @@ func NewSMTPEmailVerificationSender(address, from, username, password string) (E
 
 func newSMTPCodeSender(address, from, username, password string, message authCodeEmail) (func(context.Context, string, string) error, error) {
 	host, port, err := net.SplitHostPort(address)
-	sender, valid := normalizeEmail(from)
+	sender, valid := identity.NormalizeEmail(from)
 	if err != nil || host == "" || port == "" || !valid || (username == "") != (password == "") {
 		return nil, errors.New("configure an SMTP host:port, sender address and optional credentials")
 	}

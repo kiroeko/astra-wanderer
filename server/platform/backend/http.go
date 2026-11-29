@@ -21,6 +21,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/services/community/guilds"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/community/inbox"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoreboards"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/liveops/configs"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
@@ -581,15 +582,19 @@ func (a *API) writeError(w http.ResponseWriter, pattern string, err error) {
 	status, code := http.StatusInternalServerError, "internal"
 	var appError *HTTPError
 	switch {
-	case errors.Is(err, ErrInvalid), errors.Is(err, scoreboards.ErrInvalid), errors.Is(err, configs.ErrInvalid), errors.Is(err, guilds.ErrInvalid), errors.Is(err, inbox.ErrInvalid), errors.Is(err, netcode.ErrInvalidAdmission):
+	case errors.Is(err, ErrInvalid), errors.Is(err, identity.ErrInvalidPassword), errors.Is(err, scoreboards.ErrInvalid), errors.Is(err, configs.ErrInvalid), errors.Is(err, guilds.ErrInvalid), errors.Is(err, inbox.ErrInvalid), errors.Is(err, netcode.ErrInvalidAdmission):
 		status, code = http.StatusBadRequest, "invalid"
 	case errors.Is(err, ErrUnauthorized):
 		status, code = http.StatusUnauthorized, "unauthorized"
-	case errors.Is(err, errInvalidResetCode):
+	case errors.Is(err, identity.ErrInvalidResetCode):
 		status, code = http.StatusBadRequest, "invalid_reset_code"
+	case errors.Is(err, identity.ErrInvalidEmailVerificationCode):
+		status, code = http.StatusBadRequest, "invalid_email_verification_code"
+	case errors.Is(err, identity.ErrOperatorPasswordChange):
+		status, code = http.StatusForbidden, "operator_password_change_required"
 	case errors.Is(err, errResetUnavailable):
 		status, code = http.StatusServiceUnavailable, "password_recovery_unavailable"
-	case errors.Is(err, ErrForbidden), errors.Is(err, guilds.ErrForbidden), errors.Is(err, inbox.ErrForbidden):
+	case errors.Is(err, ErrForbidden), errors.Is(err, identity.ErrOperatorPasswordTarget), errors.Is(err, guilds.ErrForbidden), errors.Is(err, inbox.ErrForbidden):
 		status, code = http.StatusForbidden, "forbidden"
 	case errors.Is(err, ErrNotFound), errors.Is(err, scoreboards.ErrNotFound), errors.Is(err, configs.ErrNotFound), errors.Is(err, guilds.ErrNotFound), errors.Is(err, inbox.ErrNotFound):
 		status, code = http.StatusNotFound, "not_found"
@@ -605,7 +610,7 @@ func (a *API) writeError(w http.ResponseWriter, pattern string, err error) {
 		status, code = http.StatusConflict, "mode_paused"
 	case errors.Is(err, netcode.ErrRoomLocked):
 		status, code = http.StatusConflict, "room_locked"
-	case errors.Is(err, errRateLimited), errors.Is(err, netcode.ErrRoomBusy):
+	case errors.Is(err, errRateLimited), errors.Is(err, identity.ErrOperatorPasswordLocked), errors.Is(err, netcode.ErrRoomBusy):
 		status, code = http.StatusTooManyRequests, "busy"
 	case errors.Is(err, errPlatformUnavailable):
 		status, code = http.StatusServiceUnavailable, "platform_unavailable"
