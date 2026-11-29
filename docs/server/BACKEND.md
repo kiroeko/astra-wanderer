@@ -358,6 +358,8 @@ Go 进程启动时注册玩法 `Mode`。`Options.NewWorld` 创建该房间独立
 
 传送收据保留 24 小时，UDP 票据沿用目标房间的原到期时间。目标票据过期或原宿主租约失效后，重试返回 HTTP 409 `portal_reentry_required`。Godot 客户端会引导离线玩家回大厅重新进入探索。独立 SDK 调用可读取 `BackendException.Code` 并为同一角色发起普通入房。重新进入后使用所选地图上最近保存的位置和角色成长数据。房间实例、怪物和其他玩家的运行状态沿用探索房间的生命周期。
 
+Windows 强停验收启动两个正式宿主和真实 PostgreSQL，通过 GNS 进入林地，在转移提交时注入数据库故障并强制结束原宿主。原席位的重连凭据已经失效，另一宿主在租约过期后返回重新入场提示，新房间从已保存的坐标入场并保留经验。[生产进程强停验收](../../server/game/native/portal_failover_windows_test.go) · [意图与完成事务的分别故障验收](../../server/platform/backend/member_room_gns_windows_test.go)
+
 `GET /v1/rooms/{room}/exploration?character_id=...` 返回经验与视野内的个人掉落。`POST /v1/rooms/{room}/loot/{drop}/pickup` 拾取。`POST /v1/rooms/{room}/portals/{portal}` 使用 `Idempotency-Key` 通过传送门。两个写接口都提交 `character_id`。使用 `python -u ./server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04 --cluster` 复现双人战斗、拾取去重、石室满员、返回和跨宿主重登。
 
 运行 `python -u ./server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04 --cluster` 会覆盖八个实际 GNS 客户端在 35 ms 延迟、15 ms 抖动和 5% 丢包下的票据入房和跨视野移动。C++ 回溯回归用例单独验证同一个实时位置在普通距离下无法命中，权威历史中的有效位置能启动攻击并在冲击 tick 造成伤害。
