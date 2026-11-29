@@ -1,5 +1,6 @@
 import React, { useCallback, useRef, useState } from 'react';
-import { Badge, formatTime, PageStatus, Pagination, queryPath, usePage, usePager } from './OperatorUI.jsx';
+import { Badge, PageStatus, Pagination, queryPath, usePage, usePager } from './OperatorUI.jsx';
+import { useLocale } from './i18n/LocaleProvider.jsx';
 
 const encoded = encodeURIComponent;
 const maxMetadataBytes = 4096;
@@ -12,13 +13,15 @@ function plainNote(metadata) {
 }
 
 function AnnotationContent({ metadata }) {
+  const { t } = useLocale();
   const note = plainNote(metadata);
   if (note !== null) return <p className="ledger-annotation-content">{note}</p>;
-  if (!exactJSON) return <p>在本页的 JSON 原文中查看这条备注。</p>;
+  if (!exactJSON) return <p>{t('ledger.note.rawFallback')}</p>;
   return <pre className="storage-json ledger-annotation-content">{JSON.stringify(metadata, null, 2)}</pre>;
 }
 
 export function LedgerAnnotations({ character, entry, api, canWrite, action }) {
+  const { t, time } = useLocale();
   const [note, setNote] = useState('');
   const [reason, setReason] = useState('');
   const [error, setError] = useState('');
@@ -38,14 +41,14 @@ export function LedgerAnnotations({ character, entry, api, canWrite, action }) {
   function addNote(event) {
     event.preventDefault();
     const trimmed = note.trim();
-    const explanation = reason.trim();
+    const explanation = reason.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, '');
     const metadata = { note: trimmed };
     if (!trimmed || invalidText.test(trimmed) || new TextEncoder().encode(JSON.stringify(metadata)).length > maxMetadataBytes) {
-      setError('请输入有效的备注。备注转换为 JSON 后最多 4,096 个 UTF-8 字节。');
+      setError('ledger.note.invalid');
       return;
     }
     if (!explanation || invalidText.test(explanation) || [...explanation].length > maxReasonCharacters) {
-      setError('操作原因需要 1 至 160 个字符。');
+      setError('account.invalidReason');
       return;
     }
     setError('');
@@ -53,7 +56,10 @@ export function LedgerAnnotations({ character, entry, api, canWrite, action }) {
       lastIntent.current = { note: trimmed, reason: explanation, key: crypto.randomUUID() };
     }
     action({
-      title: '添加资产流水备注', target: `流水 ${entry.id} · 收据 ${entry.receipt_id}`, path, method: 'POST',
+      title: { key: 'ledger.note.add' },
+      target: { key: 'ledger.note.target', values: { id: entry.id, receipt: entry.receipt_id } },
+      path,
+      method: 'POST',
       body: { metadata, reason: explanation }, requestKey: lastIntent.current.key, refreshGlobal: false,
       onSuccess: () => {
         lastIntent.current = null;
@@ -61,34 +67,35 @@ export function LedgerAnnotations({ character, entry, api, canWrite, action }) {
         setReason('');
         pager.reset();
         page.refresh();
-        return '已添加资产流水备注。';
+        return { key: 'ledger.note.saved' };
       },
     });
   }
 
   const annotations = page.data?.annotations;
   const raw = page.data?.raw;
-  return <section className="ledger-annotations" aria-label={`流水 ${entry.id} 的备注`}>
-    <h4>流水备注 <span className="mono identifier">{entry.id}</span></h4>
+  return <section className="ledger-annotations" aria-label={t('ledger.note.titleFor', { id: entry.id })}>
+    <h4>{t('ledger.note.title')} <span className="mono identifier">{entry.id}</span></h4>
     <PageStatus page={page} />
     {annotations && (annotations.length ? <ul className="ledger-annotation-list">{annotations.map((item) =>
       <li key={item.id}>
-        <div className="ledger-annotation-byline"><Badge>{item.author_kind === 'runtime' ? '服务端' : '运营'}</Badge>
+        <div className="ledger-annotation-byline"><Badge>{item.author_kind === 'runtime' || item.author_kind === 'operator'
+          ? t('ledger.note.author.' + item.author_kind) : item.author_kind}</Badge>
           <span className="mono identifier">{item.author_key}</span>
-          <time dateTime={item.created_at}>{formatTime(item.created_at)}</time></div>
+          <time dateTime={item.created_at}>{time(item.created_at, true)}</time></div>
         <AnnotationContent metadata={item.metadata} />
-      </li>)}</ul> : <p>这笔流水暂无备注。</p>)}
+      </li>)}</ul> : <p>{t('ledger.note.empty')}</p>)}
     {raw && annotations?.some((item) => plainNote(item.metadata) === null) && <details>
-      <summary>备注 JSON 原文</summary><pre className="storage-json">{raw}</pre>
+      <summary>{t('ledger.note.raw')}</summary><pre className="storage-json">{raw}</pre>
     </details>}
-    <Pagination pager={pager} next={page.data?.next} label="下一页流水备注" previousLabel="上一页流水备注" />
+    <Pagination pager={pager} next={page.data?.next} label={t('ledger.note.next')} previousLabel={t('ledger.note.previous')} />
     {canWrite && annotations && <form className="account-editor ledger-annotation-form" onSubmit={addNote}>
-      <label>备注内容<textarea rows={3} name="note" value={note} maxLength={maxMetadataBytes} required spellCheck={false}
+      <label>{t('ledger.note.content')}<textarea rows={3} name="note" value={note} maxLength={maxMetadataBytes} required spellCheck={false}
         onChange={(event) => setNote(event.target.value)} /></label>
-      <label>操作原因<input name="reason" value={reason} maxLength={2 * maxReasonCharacters} required
+      <label>{t('ledger.note.reason')}<input name="reason" value={reason} maxLength={2 * maxReasonCharacters} required
         onChange={(event) => setReason(event.target.value)} /></label>
-      {error && <p className="notice error" role="alert">{error}</p>}
-      <button className="primary">核对流水备注</button>
+      {error && <p className="notice error" role="alert">{t(error)}</p>}
+      <button className="primary">{t('ledger.note.review')}</button>
     </form>}
   </section>;
 }

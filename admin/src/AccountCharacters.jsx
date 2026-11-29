@@ -1,6 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Badge, formatTime, PageStatus, Pagination, queryPath, Table, usePage, usePager } from './OperatorUI.jsx';
+import { Badge, PageStatus, Pagination, queryPath, Table, usePage, usePager } from './OperatorUI.jsx';
 import { LedgerAnnotations } from './LedgerAnnotations.jsx';
+import { formatMessage } from './i18n/catalog.js';
+import { useLocale } from './i18n/LocaleProvider.jsx';
+import { economicDateInput, economicInterval, exactAmount } from './operatorEconomy.js';
 
 const encoded = encodeURIComponent;
 const assetKey = /^[A-Za-z0-9_.\-]{1,64}$/;
@@ -8,10 +11,12 @@ const assetKeyPattern = assetKey.source.slice(1, -1);
 const maxGrantAmount = 1_000_000;
 const maxGrantCurrencies = 64;
 
-const currencyLabel = (key) => key === 'gold' ? '金币（gold）' : key;
+const currencyLabel = (t, key) => key === 'gold' ? t('economy.goldKey') : key;
 const sortedCurrencies = (data) => Object.keys(data).sort().map((key) => [key, data[key]]);
-const assetSources = { battle: '战斗', trade: '交易', grant: '运营补发', loot: '探索拾取', farm: '农场收获', tournament: '赛事奖励', purchase: '平台购买',
-  'multi-update': '批量更新', 'account-import': '归档导入' };
+const assetSources = new Set(['battle', 'trade', 'grant', 'loot', 'farm', 'tournament', 'purchase', 'multi-update', 'account-import']);
+const assetSource = (t, key) => assetSources.has(key) ? t('ledger.source.' + key) : key;
+const itemAmount = (t, number, item) => item.key
+  ? t('economy.quantity', { key: item.key, count: number(exactAmount(item.quantity)) }) : '—';
 
 const reconciliationStatuses = {
   balanced: ['green', '账实一致'], drift: ['amber', '发现差额'], unverified: ['red', '证据不足'],
@@ -57,6 +62,7 @@ export function AccountReconciliation({ account, characters, api, refresh, selec
 }
 
 function AccountAssetLedger({ account, api, refresh, canAnnotate, action }) {
+  const { t, time, number } = useLocale();
   const [open, setOpen] = useState(false);
   const [filters, setFilters] = useState({});
   const [error, setError] = useState('');
@@ -69,18 +75,12 @@ function AccountAssetLedger({ account, api, refresh, canAnnotate, action }) {
     event.preventDefault();
     const fields = new FormData(event.currentTarget);
     try {
-      const from = fields.get('from') ? new Date(fields.get('from')).toISOString() : '';
-      const until = fields.get('until') ? new Date(fields.get('until')).toISOString() : '';
-      if (from && until && from >= until) {
-        setError('截止时间须晚于起始时间。');
-        return;
-      }
-      setFilters({ from, until });
+      setFilters(economicInterval(fields));
       setError('');
       setAnnotationLedger('');
       pager.reset();
-    } catch {
-      setError('请选择有效的筛选时间。');
+    } catch (failure) {
+      setError(failure.message);
     }
   }
 
@@ -95,19 +95,19 @@ function AccountAssetLedger({ account, api, refresh, canAnnotate, action }) {
     setOpen(event.currentTarget.open);
     if (!event.currentTarget.open) setAnnotationLedger('');
   }}>
-    <summary>账号资产流水</summary>
+    <summary>{t('ledger.account')}</summary>
     <form className="inline-form" onSubmit={apply} onReset={clear}>
-      <label>起始时间（本地）<input name="from" type="datetime-local" step="1" /></label>
-      <label>截止时间（本地）<input name="until" type="datetime-local" step="1" /></label>
-      <button className="primary">筛选流水</button><button className="secondary" type="reset">清除筛选</button>
+      <label>{t('economy.fromUTC')}<input name="from" {...economicDateInput} /></label>
+      <label>{t('economy.untilUTC')}<input name="until" {...economicDateInput} /></label>
+      <button className="primary">{t('ledger.filter')}</button><button className="secondary" type="reset">{t('audit.clear')}</button>
     </form>
-    {error && <p className="notice error" role="alert">{error}</p>}
+    {error && <p className="notice error" role="alert">{t(error)}</p>}
     <PageStatus page={page} />
-    {page.data && <Table headers={['时间', '角色', '来源', '货币变动', '物品变动', '收据与说明']} rows={page.data.entries.map((entry) =>
+    {page.data && <Table headers={['ledger.time', 'ranking.character', 'ledger.source', 'ledger.currencyDeltas', 'ledger.itemDelta', 'ledger.receiptColumn'].map((key) => t(key))} rows={page.data.entries.map((entry) =>
       <React.Fragment key={entry.id}>
-        <tr><td>{formatTime(entry.at)}</td><td>{entry.character_name}<small className="mono identifier">{entry.character_id}</small></td>
-          <td>{assetSources[entry.source] ?? entry.source}</td><td><CurrencyChanges changes={entry.currency_deltas} /></td>
-          <td>{entry.item.key ? `${entry.item.key} × ${entry.item.quantity}` : '—'}</td>
+        <tr><td>{time(entry.at, true)}</td><td>{entry.character_name}<small className="mono identifier">{entry.character_id}</small></td>
+          <td>{assetSource(t, entry.source)}</td><td><CurrencyChanges changes={entry.currency_deltas} /></td>
+          <td>{itemAmount(t, number, entry.item)}</td>
           <td><AssetReceipt entry={entry} expanded={annotationLedger === entry.id} toggle={setAnnotationLedger} /></td></tr>
         {annotationLedger === entry.id && <tr className="ledger-annotation-row"><td colSpan={6}>
           <LedgerAnnotations character={entry.character_id} entry={entry} api={api} canWrite={canAnnotate} action={action} />
@@ -118,6 +118,7 @@ function AccountAssetLedger({ account, api, refresh, canAnnotate, action }) {
 }
 
 function CharacterReconciliation({ character, path, api, canReconcile, action, refresh }) {
+  const { t } = useLocale();
   const [open, setOpen] = useState(false);
   const [stale, setStale] = useState(false);
   const [error, setError] = useState('');
@@ -174,7 +175,7 @@ function CharacterReconciliation({ character, path, api, canReconcile, action, r
         {result.issues.length > 0 && <ul>{result.issues.map((issue) => <li key={issue}>{reconciliationIssues[issue] ?? issue}</li>)}</ul>}
         <Table headers={['类型', '资产键', '实际余额', '流水合计']} empty="暂无余额差额。" rows={result.differences.map((row) =>
           <tr key={`${row.kind}/${row.asset}`}><td>{row.kind === 'currency' ? '货币' : '物品'}</td>
-            <td>{row.kind === 'currency' ? currencyLabel(row.asset) : row.asset}</td><td>{row.actual}</td><td>{row.expected}</td>
+            <td>{row.kind === 'currency' ? currencyLabel(t, row.asset) : row.asset}</td><td>{row.actual}</td><td>{row.expected}</td>
         </tr>)} />
         {canReconcile && repairable && !stale && <form className="inline-form" key={result.revision} onSubmit={requestRepair}>
           <label>修复原因<input name="reason" maxLength={320} required /></label>
@@ -186,20 +187,27 @@ function CharacterReconciliation({ character, path, api, canReconcile, action, r
 }
 
 function CurrencyChanges({ changes }) {
+  const { t, number } = useLocale();
   const deltas = sortedCurrencies(changes);
   if (!deltas.length) return '—';
-  return deltas.map(([key, delta]) => <div key={key}>{currencyLabel(key)} · {delta > 0 ? `+${delta}` : delta}</div>);
+  return deltas.map(([key, delta]) => {
+    const value = exactAmount(delta);
+    const text = number(value);
+    return <div key={key}>{t('ledger.currencyChange', { currency: currencyLabel(t, key), delta: value > 0 ? '+' + text : text })}</div>;
+  });
 }
 
 function AssetReceipt({ entry, expanded, toggle }) {
+  const { t } = useLocale();
   return <><span className="mono identifier">{entry.receipt_id}</span>
-    {entry.request_key && <small>工单号 {entry.request_key}</small>}{entry.reason && <small>{entry.reason}</small>}
+    {entry.request_key && <small>{t('ledger.reference', { key: entry.request_key })}</small>}{entry.reason && <small>{entry.reason}</small>}
     <button type="button" className="secondary ledger-annotation-toggle" aria-expanded={expanded}
-      aria-label={`${expanded ? '收起' : '查看'}流水备注 ${entry.id}`}
-      onClick={() => toggle(expanded ? '' : entry.id)}>{expanded ? '收起备注' : '查看备注'}</button></>;
+      aria-label={t(expanded ? 'ledger.note.closeFor' : 'ledger.note.openFor', { id: entry.id })}
+      onClick={() => toggle(expanded ? '' : entry.id)}>{t(expanded ? 'ledger.note.close' : 'ledger.note.open')}</button></>;
 }
 
 function AssetGrantForm({ character, path, action, setError }) {
+  const { t, number } = useLocale();
   const [rows, setRows] = useState([0]);
   const nextRow = useRef(1);
 
@@ -215,11 +223,11 @@ function AssetGrantForm({ character, path, action, setError }) {
       if (!key && !rawAmount) continue;
       const amount = Number(rawAmount);
       if (!assetKey.test(key) || !Number.isInteger(amount) || amount < 1 || amount > maxGrantAmount) {
-        setError('每种货币都需要有效的币种键和 1 至 1,000,000 的整数数量。');
+        setError({ key: 'grant.invalidCurrency' });
         return;
       }
       if (currencies.has(key)) {
-        setError(`币种「${key}」重复。每次补发只能填写一次同一个币种。`);
+        setError({ key: 'grant.duplicate', values: { key } });
         return;
       }
       currencies.set(key, amount);
@@ -231,105 +239,115 @@ function AssetGrantForm({ character, path, action, setError }) {
     const requestKey = String(fields.get('request')).trim();
     if (!Number.isInteger(quantity) || quantity < 0 || quantity > maxGrantAmount ||
         (key ? !assetKey.test(key) || quantity === 0 : quantity > 0)) {
-      setError('补发物品时，请填写有效的物品键，以及 1 至 1,000,000 的整数数量。');
+      setError({ key: 'grant.invalidItem' });
       return;
     }
     if (!currencies.size && !quantity) {
-      setError('请至少填写一种需要补发的货币或物品。');
+      setError({ key: 'grant.empty' });
       return;
     }
     if (!assetKey.test(requestKey) || !reason || new TextEncoder().encode(reason).length > 512) {
-      setError('请填写有效的工单号及操作原因，原因最多 512 个 UTF-8 字节。');
+      setError({ key: 'grant.invalidReference' });
       return;
     }
 
-    setError('');
-    const assets = [...currencies].map(([currency, amount]) => `${currencyLabel(currency)} × ${amount}`);
-    if (quantity) assets.push(`${key} × ${quantity}`);
-    action({ title: '补发资产', target: `${character.name} · ${assets.join('、')} · ${reason}`,
-      path: `${path}/grants`, method: 'POST', body: { currencies: Object.fromEntries(currencies), item: { key, quantity }, reason }, requestKey,
-      onSuccess: (receipt) => `补发已入账。收据 ${receipt.id}` });
+    setError(null);
+    const assets = [...currencies].map(([currency, amount]) => t('economy.quantity', {
+      key: currencyLabel(t, currency), count: number(amount),
+    }));
+    if (quantity) assets.push(t('economy.quantity', { key, count: number(quantity) }));
+    action({
+      title: { key: 'grant.title' },
+      target: { key: 'grant.reviewTarget', values: { name: character.name, assets: assets.join(', '), reason } },
+      path: path + '/grants',
+      method: 'POST',
+      body: { currencies: Object.fromEntries(currencies), item: { key, quantity }, reason },
+      requestKey,
+      onSuccess: (receipt) => ({ key: 'grant.saved', values: { id: receipt.id } }),
+    });
   }
 
-  return <section><h3>补发资产</h3><form className="asset-grant-form" onSubmit={requestGrant}>
-    <div className="inline-form"><label>工单号<input name="request" pattern={assetKeyPattern} maxLength={64} required /></label></div>
+  return <section><h3>{t('grant.title')}</h3><form className="asset-grant-form" onSubmit={requestGrant}>
+    <div className="inline-form"><label>{t('grant.reference')}<input name="request" pattern={assetKeyPattern} maxLength={64} required /></label></div>
     {rows.map((row) => <div className="inline-form" key={row}>
-      <label>币种键<input name="currency" pattern={assetKeyPattern} maxLength={64} placeholder="如 gold" /></label>
-      <label>货币数量<input name="amount" type="number" min="1" max={maxGrantAmount} step="1" /></label>
-      <button type="button" className="secondary" onClick={() => setRows((current) => current.filter((key) => key !== row))}>移除币种</button>
+      <label>{t('grant.currency')}<input name="currency" pattern={assetKeyPattern} maxLength={64} placeholder="gold" /></label>
+      <label>{t('grant.currencyAmount')}<input name="amount" type="number" min="1" max={maxGrantAmount} step="1" /></label>
+      <button type="button" className="secondary" onClick={() => setRows((current) => current.filter((key) => key !== row))}>{t('grant.removeCurrency')}</button>
     </div>)}
     <div className="button-row"><button type="button" className="secondary" disabled={rows.length >= maxGrantCurrencies}
       onClick={() => {
         const row = nextRow.current++;
         setRows((current) => [...current, row]);
-      }}>添加币种</button></div>
+      }}>{t('grant.addCurrency')}</button></div>
     <div className="inline-form">
-      <label>物品键<input name="item" pattern={assetKeyPattern} maxLength={64} /></label>
-      <label>物品数量<input name="quantity" type="number" min="0" max={maxGrantAmount} step="1" defaultValue="0" required /></label>
-      <label>原因<input name="reason" maxLength={512} required /></label>
-      <button className="primary">核对补发</button>
+      <label>{t('economy.itemKey')}<input name="item" pattern={assetKeyPattern} maxLength={64} /></label>
+      <label>{t('grant.itemCount')}<input name="quantity" type="number" min="0" max={maxGrantAmount} step="1" defaultValue="0" required /></label>
+      <label>{t('grant.reason')}<input name="reason" maxLength={512} required /></label>
+      <button className="primary">{t('grant.review')}</button>
     </div>
   </form></section>;
 }
 
 export function CharacterAssets({ id, api, canGrant, canReconcile, canAnnotate, action, refresh }) {
+  const { t, time, number, errorText } = useLocale();
   const [data, setData] = useState(null);
-  const [error, setError] = useState('');
+  const [error, setError] = useState(null);
   const [paging, setPaging] = useState(false);
   const [older, setOlder] = useState(true);
   const [annotationLedger, setAnnotationLedger] = useState('');
   const path = `/v1/admin/characters/${encoded(id)}`;
   useEffect(() => {
     let active = true;
-    setError('');
+    setError(null);
     setOlder(true);
     api(path).then((snapshot) => { if (active) setData(snapshot); })
-      .catch((failure) => { if (active) setError(failure.message); });
+      .catch((failure) => { if (active) setError(failure); });
     return () => { active = false; };
   }, [path, api, refresh]);
 
-  if (!data) return <p className={error ? 'details notice error' : 'details'} role={error ? 'alert' : 'status'}>{error || '正在读取角色…'}</p>;
+  const errorMessage = error && (error.key ? formatMessage(t, error) : errorText(error));
+  if (!data) return <p className={error ? 'details notice error' : 'details'} role={error ? 'alert' : 'status'}>{errorMessage || t('common.loading')}</p>;
   const { character, inventory, rewards, ledger } = data;
 
   async function nextPage() {
     setPaging(true);
-    setError('');
+    setError(null);
     const before = ledger.at(-1).id;
     try {
       const rows = await api(`${path}/ledger?before=${encoded(before)}`);
       if (rows.length === 0) setOlder(false);
       else setData((current) => current.ledger.at(-1)?.id === before ?
         { ...current, ledger: [...current.ledger, ...rows] } : current);
-    } catch (failure) { setError(failure.message); }
+    } catch (failure) { setError(failure); }
     finally { setPaging(false); }
   }
 
   return <div className="details character-assets">
-    {error && <p className="notice error" role="alert">{error}</p>}
-    <dl className="key-values"><div><dt>角色 ID</dt><dd className="mono identifier">{id}</dd></div>
-      <div><dt>模板</dt><dd>{character.template}</dd></div><div><dt>存档修订</dt><dd>{character.revision}</dd></div>
-      <div><dt>保存时间</dt><dd>{formatTime(character.updated_at)}</dd></div></dl>
-    <details><summary>存档内容</summary><pre>{JSON.stringify(character.save, null, 2)}</pre></details>
-    <section><h3>钱包</h3><Table headers={['币种键', '余额']} empty="暂无货币余额" rows={sortedCurrencies(inventory.currencies).map(([key, balance]) =>
-      <tr key={key}><td>{currencyLabel(key)}</td><td>{balance}</td></tr>)} /></section>
-    <section><h3>背包</h3><Table headers={['物品键', '数量']} rows={inventory.items.map((item) =>
-      <tr key={item.key}><td>{item.key}</td><td>{item.quantity}</td></tr>)} /></section>
-    <section><h3>资产流水</h3><Table headers={['时间', '来源', '货币变动', '物品变动', '收据与说明']}
+    {error && <p className="notice error" role="alert">{errorMessage}</p>}
+    <dl className="key-values"><div><dt>{t('ranking.characterId')}</dt><dd className="mono identifier">{id}</dd></div>
+      <div><dt>{t('economy.template')}</dt><dd>{character.template}</dd></div><div><dt>{t('economy.saveRevision')}</dt><dd>{character.revision}</dd></div>
+      <div><dt>{t('economy.savedAt')}</dt><dd>{time(character.updated_at, true)}</dd></div></dl>
+    <details><summary>{t('economy.saveContents')}</summary><pre>{JSON.stringify(character.save, null, 2)}</pre></details>
+    <section><h3>{t('economy.wallet')}</h3><Table headers={[t('grant.currency'), t('economy.balance')]} empty={t('economy.noBalance')} rows={sortedCurrencies(inventory.currencies).map(([key, balance]) =>
+      <tr key={key}><td>{currencyLabel(t, key)}</td><td>{number(exactAmount(balance))}</td></tr>)} /></section>
+    <section><h3>{t('economy.inventory')}</h3><Table headers={[t('economy.itemKey'), t('economy.count')]} rows={inventory.items.map((item) =>
+      <tr key={item.key}><td>{item.key}</td><td>{number(exactAmount(item.quantity))}</td></tr>)} /></section>
+    <section><h3>{t('ledger.title')}</h3><Table headers={['ledger.time', 'ledger.source', 'ledger.currencyDeltas', 'ledger.itemDelta', 'ledger.receiptColumn'].map((key) => t(key))}
       rows={ledger.map((entry) => <React.Fragment key={entry.id}>
-        <tr><td>{formatTime(entry.at)}</td><td>{assetSources[entry.source] ?? entry.source}</td>
-          <td><CurrencyChanges changes={entry.currency_deltas} /></td><td>{entry.item.key ? `${entry.item.key} × ${entry.item.quantity}` : '—'}</td>
+        <tr><td>{time(entry.at, true)}</td><td>{assetSource(t, entry.source)}</td>
+          <td><CurrencyChanges changes={entry.currency_deltas} /></td><td>{itemAmount(t, number, entry.item)}</td>
           <td><AssetReceipt entry={entry} expanded={annotationLedger === entry.id} toggle={setAnnotationLedger} /></td></tr>
         {annotationLedger === entry.id && <tr className="ledger-annotation-row"><td colSpan={5}>
           <LedgerAnnotations character={id} entry={entry} api={api} canWrite={canAnnotate} action={action} />
         </td></tr>}
       </React.Fragment>)} />
-      {ledger.length >= 50 && older && <button className="secondary" disabled={paging} onClick={nextPage}>加载更早流水</button>}</section>
+      {ledger.length >= 50 && older && <button className="secondary" disabled={paging} onClick={nextPage}>{t('ledger.loadEarlier')}</button>}</section>
     <CharacterReconciliation character={character} path={`${path}/reconciliation`} api={api}
       canReconcile={canReconcile} action={action} refresh={refresh} />
-    <details><summary>战斗奖励收据（最近 50 笔）</summary>
-      <Table headers={['时间', '玩法', '收据', '金币', '物品']} rows={rewards.map((reward) =>
-        <tr key={reward.result_id}><td>{formatTime(reward.at)}</td><td>{reward.mode}</td>
-          <td className="mono identifier">{reward.result_id}</td><td>{reward.gold}</td><td>{reward.item.key} × {reward.item.quantity}</td></tr>)} /></details>
+    <details><summary>{t('economy.recentRewards')}</summary>
+      <Table headers={['ledger.time', 'tournament.mode', 'economy.receipt', 'economy.gold', 'economy.item'].map((key) => t(key))} rows={rewards.map((reward) =>
+        <tr key={reward.result_id}><td>{time(reward.at, true)}</td><td>{reward.mode}</td>
+          <td className="mono identifier">{reward.result_id}</td><td>{number(exactAmount(reward.gold))}</td><td>{itemAmount(t, number, reward.item)}</td></tr>)} /></details>
     {canGrant && <AssetGrantForm character={character} path={path} action={action} setError={setError} />}
   </div>;
 }
