@@ -1,0 +1,76 @@
+package backend
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+)
+
+func TestPostgresRoomReconnectLocatorFollowsSeatAuthority(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+	defer cancel()
+	f := prepareRecoveryDirectory(t, ctx)
+	api, err := NewAPI(f.store, f.right, APIOptions{Templates: []CharacterTemplate{
+		{Key: "fixture", Name: "Fixture", Initial: json.RawMessage(`{}`)},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := httptest.NewServer(api)
+	defer entry.Close()
+	path := "/v1/rooms/" + f.room.ID + "/members/" + f.characters[0].ID + "/reconnect"
+	read := func(token string, want int) roomSeatLocation {
+		t.Helper()
+		var result roomSeatLocation
+		var output any
+		if want == http.StatusOK {
+			output = &result
+		}
+		roomTestRequest(t, ctx, entry, http.MethodGet, path, token, "", want, output)
+		return result
+	}
+	bound := f.players[0]
+	initial := read(bound.AccessToken, http.StatusOK)
+	if initial.Node == nil || initial.Node.ID != f.old.node.ID || initial.Generation != f.old.directory.incarnation || initial.State != "ready" {
+		t.Fatalf("incorrect initial host: %+v", initial)
+	}
+	read(f.players[1].AccessToken, http.StatusNotFound)
+	expireRecoveryHost(t, ctx, f, f.old)
+	assertHidden := func() {
+		t.Helper()
+		location := read(bound.AccessToken, http.StatusOK)
+		if location.State != "recovering" || location.Node != nil || location.Generation != "" {
+			t.Fatalf("locator exposed an unavailable endpoint: %+v", location)
+		}
+	}
+	assertHidden()
+	candidate, err := f.left.directory.loadRecoveryCandidate(ctx, f.room.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claim, err := f.left.directory.claimRecovery(ctx, candidate, rand.Text())
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertHidden()
+	if _, err := f.reconstruct(f.left, func(room *netcode.Room) error {
+		return f.left.directory.completeRecovery(ctx, claim, room)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ready := read(bound.AccessToken, http.StatusOK)
+	if ready.State != "ready" || ready.Node == nil || *ready.Node != f.left.node || ready.Generation != f.left.directory.incarnation ||
+		ready.Generation == initial.Generation {
+		t.Fatalf("locator did not switch to the new authority: %+v", ready)
+	}
+	if _, err := f.store.db.ExecContext(ctx, `UPDATE accounts SET room_access_generation = room_access_generation + 1 WHERE id = $1`, bound.ID); err != nil {
+		t.Fatal(err)
+	}
+	read(bound.AccessToken, http.StatusNotFound)
+}

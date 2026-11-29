@@ -91,11 +91,12 @@ type RoomView struct {
 }
 
 type JoinGrant struct {
-	Room      RoomView        `json:"room"`
-	Character string          `json:"character_id"`
-	Ticket    string          `json:"ticket"`
-	ExpiresAt time.Time       `json:"expires_at"`
-	Map       json.RawMessage `json:"map,omitempty"`
+	Room                RoomView        `json:"room"`
+	Character           string          `json:"character_id"`
+	Ticket              string          `json:"ticket"`
+	ExpiresAt           time.Time       `json:"expires_at"`
+	Map                 json.RawMessage `json:"map,omitempty"`
+	AuthorityGeneration string          `json:"authority_generation,omitempty"`
 }
 
 type roomInstance struct {
@@ -651,7 +652,7 @@ func (r *Rooms) reservationGrants(roomID string, mode Mode, characters []Charact
 		id := characters[index].ID
 		grants[index] = JoinGrant{
 			Room: view, Character: id, Ticket: base64.RawURLEncoding.EncodeToString(seat.Ticket[:]), ExpiresAt: seat.ExpiresAt,
-			Map: slices.Clone(mode.PublicMap),
+			Map: slices.Clone(mode.PublicMap), AuthorityGeneration: r.authorityGeneration(),
 		}
 	}
 	return grants

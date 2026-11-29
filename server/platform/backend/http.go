@@ -454,6 +454,7 @@ func (a *API) registerAccountRoutes() {
 }
 
 func (a *API) registerRoomRoutes() {
+	a.Protect("GET /v1/rooms/{room}/members/{character}/reconnect", a.locateRoomSeat)
 	a.Protect("POST /v1/rooms/join", a.joinExistingRoom)
 	a.Protect("POST /v1/rooms/join-or-create", a.joinOrCreateRoom)
 	a.Protect("POST /v1/rooms/lookup", a.lookupRooms)
