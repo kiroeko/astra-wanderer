@@ -23,6 +23,7 @@ public partial class ArenaFighter : Node2D
     private float _windup;
     private ulong _predictedWindup;
     private ulong _windupAuthorityTick;
+    private Action? _traceWindupDraw;
     private float _strike;
     private float _hurt;
     private bool _attackBuff;
@@ -41,6 +42,7 @@ public partial class ArenaFighter : Node2D
         _facing = Vector2.Down;
         _direction = 0;
         _windup = _strike = _hurt = 0;
+        _traceWindupDraw = null;
         ClearPredictedWindup();
         _attackBuff = false;
         _damage.Clear();
@@ -56,6 +58,7 @@ public partial class ArenaFighter : Node2D
         if (!_alive)
         {
             _windup = _strike = 0;
+            _traceWindupDraw = null;
             ClearPredictedWindup();
         }
         if (IsWindingUp || _strike > 0)
@@ -71,7 +74,10 @@ public partial class ArenaFighter : Node2D
         Face(target - Position);
         _windup = 0.23f;
         _strike = 0;
+        _traceWindupDraw = null;
     }
+
+    internal void TraceNextWindupDraw(Action record) => _traceWindupDraw = record;
 
     internal void PredictWindupAt(ulong sequence, Vector2 target)
     {
@@ -104,7 +110,10 @@ public partial class ArenaFighter : Node2D
     internal void ClearPredictedWindup()
     {
         if (_predictedWindup != 0)
+        {
             _windup = 0;
+            _traceWindupDraw = null;
+        }
         _predictedWindup = _windupAuthorityTick = 0;
     }
 
@@ -112,6 +121,7 @@ public partial class ArenaFighter : Node2D
     {
         Face(target - Position);
         _windup = 0;
+        _traceWindupDraw = null;
         ClearPredictedWindup();
         _strike = StrikeDuration;
     }
@@ -190,6 +200,11 @@ public partial class ArenaFighter : Node2D
         {
             DrawArc(new Vector2(0, -13), 44, angle - 0.49f, angle + 0.49f, 18,
                 new Color(0.99f, 0.78f, 0.45f, 0.8f), 2, true);
+            if (_traceWindupDraw is { } record)
+            {
+                _traceWindupDraw = null;
+                record();
+            }
         }
         if (_strike > 0)
         {

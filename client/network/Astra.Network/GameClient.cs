@@ -282,6 +282,7 @@ public sealed partial class GameClient : IDisposable
         var pending = new PendingAction(sequence, kind, action.IssuedTick, new Packet { Action = action }.ToByteArray(), predicted, reply);
         RecordActionForRecovery(pending);
         _pending.Add(pending);
+        TraceAction(ActionTraceStage.Queued, pending, LatestTick);
         ReportPrediction(pending, PredictionStatus.Pending);
         return true;
     }
@@ -569,6 +570,7 @@ public sealed partial class GameClient : IDisposable
         // repairs the simulation. The original caller was already notified.
         if (pending.Historical)
             return true;
+        TraceAction(ActionTraceStage.Receipt, pending, receipt.Tick, receipt.Code);
         _results.Add(receipt);
         pending.Reply?.TrySetResult(receipt);
         _outputs.ObserveReceipt(result.Sequence, result.Code);
@@ -606,6 +608,8 @@ public sealed partial class GameClient : IDisposable
                 if (LatestTick < pending.WaitForTick || !transport.Send(pending.Packet, reliable: true))
                     break;
                 pending.Sent = true;
+                if (!pending.Historical)
+                    TraceAction(ActionTraceStage.TransportAccepted, pending, LatestTick);
             }
         }
         if (targetTick >= _nextMoveTick && _moveSequence < ulong.MaxValue)

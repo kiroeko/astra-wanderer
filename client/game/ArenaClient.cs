@@ -27,6 +27,7 @@ public partial class ArenaClient : Node2D
     private ArenaGround _ground = null!;
     private Camera2D _camera = null!;
     private GameClient? _client;
+    private ArenaCombatTrace? _combatTrace;
     private BackendGrant? _managedGrant;
     private string _managedCharacterName = "";
     private bool _leaving;
@@ -81,6 +82,7 @@ public partial class ArenaClient : Node2D
         _exiting = true;
         _client?.Dispose();
         ClearManagedUdp();
+        _combatTrace?.Flush();
     }
 
     public override void _Process(double delta)
@@ -111,7 +113,7 @@ public partial class ArenaClient : Node2D
         if (_client.TryRenderLocal(out var authoritative))
             _player.SyncPredictedWindup(authoritative.State, _client.LatestTick);
         if (gameInput && Input.IsActionJustPressed("arena_attack"))
-            QueueAction(ArenaAction.Melee);
+            QueueAction(ArenaAction.Melee, "keyboard");
         if (gameInput && Input.IsActionJustPressed("arena_buff"))
             QueueAction(ArenaAction.AttackBuff);
         if (gameInput && Input.IsActionJustPressed("arena_restart"))
@@ -286,6 +288,11 @@ public partial class ArenaClient : Node2D
                 }, prepareReconnect: clustered ? null : PrepareReconnectAsync,
                     resolveReconnect: clustered ? ResolveManagedReconnectAsync : null);
                 _client.PredictedEffectChanged += OnMeleePrediction;
+                if (_combatTrace is { } trace)
+                {
+                    var client = _client;
+                    client.ActionTraced += point => trace.RecordSdk(point, client);
+                }
                 _pending.Clear();
                 ResetLocalMelee();
                 _sessionFinished = false;
@@ -512,13 +519,15 @@ public partial class ArenaClient : Node2D
         fighter.ApplyState(pose, position, useDelayed ? (ulong)client.RemoteRenderTick : client.LatestTick);
     }
 
-    private void QueueAction(ArenaAction action)
+    private void QueueAction(ArenaAction action, string source = "hud")
     {
+        ArenaCombatTrace.Stamp? pressed = action == ArenaAction.Melee && _combatTrace is not null
+            ? ArenaCombatTrace.Now() : null;
         if (_client is null || _sessionFinished || !_client.TryRenderLocal(out var local) || local.State.Health <= 0)
             return;
         if (action == ArenaAction.Melee && !CanQueueMelee(_client, local.State))
             return;
-        TryQueueRoundAction(action);
+        TryQueueRoundAction(action, pressed, source);
     }
 
     private void RequestRestart()
@@ -527,7 +536,7 @@ public partial class ArenaClient : Node2D
             _restartPending = true;
     }
 
-    private bool TryQueueRoundAction(ArenaAction action)
+    private bool TryQueueRoundAction(ArenaAction action, ArenaCombatTrace.Stamp? pressed = null, string? inputSource = null)
     {
         if (_client is null || _roundRevision is not uint revision)
             return false;
@@ -546,12 +555,23 @@ public partial class ArenaClient : Node2D
         _pending.Add(sequence, action);
         if (action == ArenaAction.Melee)
         {
+            if (_combatTrace is { } inputTrace && pressed is { } input)
+                inputTrace.Record(new(_client.TraceRoom, _client.ActorId, sequence), "input", input, _client.LatestTick, source: inputSource);
             _pendingMelee = sequence;
             _meleeQueuedAtTick = _client.LatestTick;
             _hud.SetMeleeEnabled(false);
             var fighter = Fighter(target != 0 ? target : DummyId);
             if (fighter is not null && _client.TryPredictEffect(PredictionStream.Action, sequence, 0))
+            {
                 _player.PredictWindupAt(sequence, fighter.Position);
+                if (_combatTrace is { } trace)
+                {
+                    var traceKey = new ArenaCombatTrace.Key(_client.TraceRoom, _client.ActorId, sequence);
+                    var traceTarget = target != 0 ? target : DummyId;
+                    trace.Record(traceKey, "windup_requested", ArenaCombatTrace.Now(), _client.LatestTick, target: traceTarget);
+                    trace.TrackDraw(_player, traceKey, target: traceTarget);
+                }
+            }
         }
         return true;
     }
@@ -573,6 +593,8 @@ public partial class ArenaClient : Node2D
                 PredictionOutputStatus.Removed)
             _player.CancelPredictedWindup(change.Origin.Sequence);
     }
+
+    internal bool HasCombatTraceStage(string stage) => _combatTrace?.HasStage(stage) == true;
 
     private void ApplyNotices()
     {
@@ -608,8 +630,14 @@ public partial class ArenaClient : Node2D
         foreach (var notice in _client.Events)
         {
             if (notice.Kind == (uint)ArenaEvent.Windup && notice.Tick >= _roundSnapshotTick &&
-                notice.Source == _client.ActorId && notice.Origin is { Stream: PredictionStream.Action, Ordinal: 0 } origin)
-                _player.ConfirmPredictedWindup(origin.Sequence, notice.Tick, Fighter(notice.Target)?.Position);
+                notice.Origin is { Stream: PredictionStream.Action, Ordinal: 0 } origin && origin.ActorId == notice.Source)
+            {
+                if (notice.Source == _client.ActorId)
+                    _player.ConfirmPredictedWindup(origin.Sequence, notice.Tick, Fighter(notice.Target)?.Position);
+                if (_combatTrace is { } trace)
+                    trace.Record(new(_client.TraceRoom, origin.ActorId, origin.Sequence), "windup_authority_received",
+                        ArenaCombatTrace.Now(), notice.Tick, target: notice.Target);
+            }
         }
 
         foreach (var notice in _client.PresentationEvents)
@@ -627,7 +655,12 @@ public partial class ArenaClient : Node2D
             {
                 case ArenaEvent.Windup:
                     if (canAnimate)
+                    {
                         source.WindupAt(target.Position);
+                        if (_combatTrace is { } trace && notice.Origin is { Stream: PredictionStream.Action, Ordinal: 0 } origin &&
+                            origin.ActorId == notice.Source)
+                            trace.TrackDraw(source, new(_client.TraceRoom, origin.ActorId, origin.Sequence), notice.Tick, notice.Target);
+                    }
                     break;
                 case ArenaEvent.Hit:
                     if (canAnimate)
@@ -700,6 +733,8 @@ public partial class ArenaClient : Node2D
                 _hud.Ticket = arg["--ticket=".Length..];
             if (arg.StartsWith("--backend=", StringComparison.Ordinal))
                 backend = arg["--backend=".Length..];
+            if (arg.StartsWith("--combat-trace=", StringComparison.Ordinal))
+                _combatTrace = new ArenaCombatTrace(arg["--combat-trace=".Length..]);
             if (arg == "--join")
                 connect = true;
         }
