@@ -211,7 +211,7 @@ func TestPostgresOperatorMutationAcrossHosts(t *testing.T) {
 	deletion := fmt.Sprintf(`{"confirm_account_id":%q,"reason":"Fixture cleanup"}`, player.ID)
 	expect(send(left, http.MethodDelete, "/v1/admin/accounts/"+player.ID, admin.AccessToken, rand.Text(), deletion), http.StatusAccepted)
 	expect(send(right, http.MethodPost, invoke, operator.AccessToken, key, want), http.StatusNotFound)
-	if err := right.Config.Handler.(*API).processAccountDeletion(ctx); err != nil {
+	if err := right.Config.Handler.(*API).deletions.ProcessNext(ctx); err != nil {
 		t.Fatal(err)
 	}
 	var persisted string

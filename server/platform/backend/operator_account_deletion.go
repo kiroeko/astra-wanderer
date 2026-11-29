@@ -1,11 +1,12 @@
 package backend
 
 import (
-	"context"
 	"crypto/rand"
 	"database/sql"
 	"net/http"
 	"strings"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/deletion"
 )
 
 const deletePlayerAccountAction = "delete_player_account"
@@ -56,13 +57,13 @@ func (a *API) deleteOperatorAccount(w http.ResponseWriter, r *http.Request, acto
 			// Console users query by account ID. No player receipt is issued.
 			var receipt [32]byte
 			rand.Read(receipt[:])
-			_, err := enqueueAccountDeletion(ctx, tx, account, receipt)
+			_, err := a.deletions.EnqueueTx(ctx, tx, account, receipt)
 			return struct{}{}, err
 		})
 	if err != nil {
 		return err
 	}
-	status, err := accountDeletionForAccount(ctx, a.store.db, account)
+	status, err := deletion.ByAccount(ctx, a.store.db, account)
 	if err != nil {
 		return err
 	}
@@ -80,11 +81,7 @@ func (a *API) operatorAccountDeletion(w http.ResponseWriter, r *http.Request, ac
 		if err := requireOperatorPermissions(ctx, tx, actor, "accounts.delete"); err != nil {
 			return AccountDeletionStatus{}, err
 		}
-		return accountDeletionForAccount(ctx, tx, account)
+		return deletion.ByAccount(ctx, tx, account)
 	})
 	return Respond(w, status, err)
-}
-
-func accountDeletionForAccount(ctx context.Context, db rowQuery, account string) (AccountDeletionStatus, error) {
-	return scanAccountDeletion(db.QueryRowContext(ctx, visibleAccountDeletion+` AND account_id = $1`, account))
 }

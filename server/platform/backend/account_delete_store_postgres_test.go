@@ -86,7 +86,7 @@ func TestPostgresAccountPurgePreservesSharedState(t *testing.T) {
 	}
 	purge := func(game AccountPurgeGameData) error {
 		_, err := InTx(ctx, store, func(tx *sql.Tx) (struct{}, error) {
-			return struct{}{}, store.purgeAccountData(ctx, tx, target.AccountID, game)
+			return struct{}{}, store.accountDeletion(game, nil).PurgeTx(ctx, tx, target.AccountID)
 		})
 		return err
 	}
@@ -186,7 +186,7 @@ func TestPostgresAccountPurgeFencesMatchAllocationAndRequeuesPeers(t *testing.T)
 	execAccountPurgeFixture(t, store, `UPDATE accounts SET deletion_requested_at = statement_timestamp() WHERE id = $1`, target.AccountID)
 	purge := func(ctx context.Context) error {
 		_, err := InTx(ctx, store, func(tx *sql.Tx) (struct{}, error) {
-			return struct{}{}, store.purgeAccountData(ctx, tx, target.AccountID, nil)
+			return struct{}{}, store.accountDeletion(nil, nil).PurgeTx(ctx, tx, target.AccountID)
 		})
 		return err
 	}
@@ -254,7 +254,7 @@ func TestPostgresAccountPurgePreservesSurvivingMatchGrant(t *testing.T) {
 		VALUES ($1, $3, 0), ($2, $3, 1)`, target.AccountID, peer.AccountID, ticket)
 	execAccountPurgeFixture(t, store, `UPDATE accounts SET deletion_requested_at = statement_timestamp() WHERE id = $1`, target.AccountID)
 	if _, err := InTx(ctx, store, func(tx *sql.Tx) (struct{}, error) {
-		return struct{}{}, store.purgeAccountData(ctx, tx, target.AccountID, nil)
+		return struct{}{}, store.accountDeletion(nil, nil).PurgeTx(ctx, tx, target.AccountID)
 	}); err != nil {
 		t.Fatal(err)
 	}

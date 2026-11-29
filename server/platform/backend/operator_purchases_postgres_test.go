@@ -197,7 +197,7 @@ func TestPostgresOperatorPurchaseReceiptsAcrossHosts(t *testing.T) {
 	roomTestRequest(t, ctx, first, http.MethodDelete, "/v1/platforms/"+primary+"/identity", player.AccessToken, "", http.StatusNoContent, nil)
 	execAccountPurgeFixture(t, store, "UPDATE accounts SET deletion_requested_at = statement_timestamp() WHERE id = $1", player.ID)
 	if _, err := InTx(ctx, store, func(tx *sql.Tx) (struct{}, error) {
-		return struct{}{}, store.purgeAccountData(ctx, tx, player.ID, nil)
+		return struct{}{}, store.accountDeletion(nil, nil).PurgeTx(ctx, tx, player.ID)
 	}); err != nil {
 		t.Fatal(err)
 	}

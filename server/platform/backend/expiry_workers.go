@@ -41,5 +41,5 @@ func (a *API) RunRealtimeDisconnectExpiry(ctx context.Context) {
 }
 
 func (a *API) RunAccountReceiptExpiry(ctx context.Context) {
-	a.runExpiry(ctx, "account deletion receipts", a.store.pruneAccountDeletionReceipts)
+	a.runExpiry(ctx, "account deletion receipts", a.deletions.PruneReceipts)
 }

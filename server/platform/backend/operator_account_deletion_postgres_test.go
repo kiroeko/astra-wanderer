@@ -98,7 +98,7 @@ func TestPostgresOperatorAccountDeletionAcrossHosts(t *testing.T) {
 	if pending.State != "pending" || !pending.RequestedAt.Equal(first.RequestedAt) {
 		t.Fatalf("pending receipt on second host: %+v", pending)
 	}
-	if err := worker.Config.Handler.(*API).processAccountDeletion(ctx); err != nil {
+	if err := worker.Config.Handler.(*API).deletions.ProcessNext(ctx); err != nil {
 		t.Fatal(err)
 	}
 	var complete AccountDeletionStatus
@@ -131,7 +131,7 @@ func TestPostgresOperatorAccountDeletionAcrossHosts(t *testing.T) {
 
 	execAccountPurgeFixture(t, right, `UPDATE accounts SET banned_until = statement_timestamp() + INTERVAL '1 day' WHERE id = $1`, peer.ID)
 	expect(remove(worker, admin.AccessToken, peer.ID, peer.ID, rand.Text(), reason), http.StatusAccepted)
-	if err := worker.Config.Handler.(*API).processAccountDeletion(ctx); err != nil {
+	if err := worker.Config.Handler.(*API).deletions.ProcessNext(ctx); err != nil {
 		t.Fatal(err)
 	}
 }

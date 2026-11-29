@@ -30,6 +30,7 @@ REQUIRED_NODE_TESTS = {
 }
 REQUIRED_EXAMPLE_TESTS = {
     (f"{SERVER_MODULE}/examples/cmd/timetrial", "TestPostgresTimeTrialStartsFromEmptyDatabase"),
+    (f"{SERVER_MODULE}/examples/assembly", "TestPostgresAccountsAndStorageFromEmptyDatabase"),
 }
 
 
@@ -282,7 +283,8 @@ def run_tests(database: PostgreSQLFixture, directory: Path, args, native: Path, 
     example_dsn = database.create_empty_database("astra_examples_test")
     example_env = dict(os.environ, GOWORK="off", ASTRA_EXAMPLE_TEST_POSTGRES_DSN=example_dsn)
     example_env.pop("ASTRA_TEST_POSTGRES_DSN", None)
-    print("Running standalone examples against a separate empty PostgreSQL database.", flush=True)
+    example_env["ASTRA_STORAGE_TEST_POSTGRES_DSN"] = database.create_empty_database("astra_storage_test")
+    print("Running standalone assemblies against separate empty PostgreSQL databases.", flush=True)
     result = run_go_acceptance(SERVER / "examples", example_env, ["./..."], REQUIRED_EXAMPLE_TESTS)
     if result != 0:
         return result

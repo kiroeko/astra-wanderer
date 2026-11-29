@@ -61,12 +61,12 @@ func TestPostgresAccountDeletionRecoversOnAnotherHost(t *testing.T) {
 		"confirm_account_id": session.ID, "guest_key": sessionKey, "deletion_key": deletionKey,
 	}, http.StatusAccepted, nil)
 
-	if err := left.Config.Handler.(*API).processAccountDeletion(ctx); !errors.Is(err, interrupted) {
+	if err := left.Config.Handler.(*API).deletions.ProcessNext(ctx); !errors.Is(err, interrupted) {
 		t.Fatalf("first worker did not fail during cleanup: %v", err)
 	}
 	checkWorld(1, true)
 	worker := right.Config.Handler.(*API)
-	if err := worker.processAccountDeletion(ctx); err != nil {
+	if err := worker.deletions.ProcessNext(ctx); err != nil {
 		t.Fatal(err)
 	}
 	const receipt = "/v1/account-deletions/current"
@@ -81,7 +81,7 @@ func TestPostgresAccountDeletionRecoversOnAnotherHost(t *testing.T) {
 	if _, err := second.DB().ExecContext(ctx, "UPDATE account_deletions SET retry_at = statement_timestamp() WHERE account_id = $1", session.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := worker.processAccountDeletion(ctx); err != nil {
+	if err := worker.deletions.ProcessNext(ctx); err != nil {
 		t.Fatal(err)
 	}
 	guestTestRequest(t, ctx, right, http.MethodGet, receipt, deletionKey, nil, http.StatusOK, &status)
@@ -99,7 +99,7 @@ func TestPostgresAccountDeletionRecoversOnAnotherHost(t *testing.T) {
 		t.Fatal(err)
 	}
 	guestTestRequest(t, ctx, left, http.MethodGet, receipt, deletionKey, nil, http.StatusNotFound, nil)
-	if err := first.pruneAccountDeletionReceipts(ctx); err != nil {
+	if err := worker.deletions.PruneReceipts(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if err := second.DB().QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM account_deletions WHERE account_id = $1)", session.ID).

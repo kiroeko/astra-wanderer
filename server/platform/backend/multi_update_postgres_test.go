@@ -268,7 +268,7 @@ func TestPostgresMultiUpdateReplaysReceiptWhenTargetPurgesAfterPreflight(t *test
 		t.Fatalf("a new batch modified an account pending deletion: %v", err)
 	}
 	_, err := InTx(ctx, store, func(tx *sql.Tx) (struct{}, error) {
-		return struct{}{}, store.purgeAccountData(ctx, tx, target.AccountID, nil)
+		return struct{}{}, store.accountDeletion(nil, nil).PurgeTx(ctx, tx, target.AccountID)
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -10,8 +10,8 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/services/community/inbox"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/community/relationships"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
-	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	characterstore "github.com/kiroeko/astra-wanderer/server/platform/services/identity/characters"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/deletion"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/liveops/announcements"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/matchmaking"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
@@ -19,29 +19,45 @@ import (
 
 // ErrAccountDeletionPending tells the durable worker to retry after room and
 // match activity has settled. The account stays inaccessible while it waits.
-var ErrAccountDeletionPending = errors.New("account deletion is waiting for active room or match work")
+var ErrAccountDeletionPending = deletion.ErrPending
 
-// purgeAccountData runs in the transaction that completes the durable request.
-// Authentication and room eviction have already run. Locks below keep writes
-// that raced with revocation from recreating data after the purge.
-func (s *Store) purgeAccountData(ctx context.Context, tx *sql.Tx, account string, game AccountPurgeGameData) error {
+func (s *Store) accountDeletion(game AccountPurgeGameData, evict func(context.Context, string) error) *deletion.Service {
+	return deletion.New(s.db, s.passwords, deletion.Effects{
+		Revoke: revokeDepartingAccount, Quiesce: evict, LockDependencies: lockAccountDeletionDependencies,
+		Purge: func(ctx context.Context, tx *sql.Tx, account string) error {
+			return s.purgeAccountDependencies(ctx, tx, account, game)
+		},
+	})
+}
+
+func (a *API) RunAccountDeletions(ctx context.Context) { a.deletions.Run(ctx, a.logger) }
+
+func revokeDepartingAccount(ctx context.Context, tx *sql.Tx, account string) error {
+	if err := execDeletionQueries(ctx, tx, []string{
+		`DELETE FROM platform_identities WHERE account_id = $1`,
+		`DELETE FROM password_resets WHERE account_id = $1`,
+		`DELETE FROM account_presence WHERE account_id = $1`,
+	}, account); err != nil {
+		return err
+	}
+	return markLive(ctx, tx, inbox.Topic(account))
+}
+
+func lockAccountDeletionDependencies(ctx context.Context, tx *sql.Tx, account string) error {
 	if err := matchmaking.LockAccountActivityTx(ctx, tx); err != nil {
 		return accountMatchActivityError(err)
 	}
 	// Tournament settlement and reward application lock tournaments before
 	// accounts and characters. Take the same ordering for affected rounds.
-	if _, err := tx.ExecContext(ctx, `SELECT t.id FROM tournaments t WHERE EXISTS (
+	_, err := tx.ExecContext(ctx, `SELECT t.id FROM tournaments t WHERE EXISTS (
 		SELECT 1 FROM tournament_entries e JOIN characters c ON c.id = e.character_id
 		WHERE e.tournament_id = t.id AND c.account_id = $1
-	) OR t.winner_id IN (SELECT id FROM characters WHERE account_id = $1) ORDER BY t.id FOR UPDATE`, account); err != nil {
-		return err
-	}
-	if err := identity.LockAccountPendingDeletionForUpdate(ctx, tx, account); err != nil {
-		if IsMissing(err) {
-			return ErrNotFound
-		}
-		return err
-	}
+	) OR t.winner_id IN (SELECT id FROM characters WHERE account_id = $1) ORDER BY t.id FOR UPDATE`, account)
+	return err
+}
+
+// purgeAccountDependencies runs after live eviction and under the account lock.
+func (s *Store) purgeAccountDependencies(ctx context.Context, tx *sql.Tx, account string, game AccountPurgeGameData) error {
 	characters, err := characterstore.LockOwnedIDs(ctx, tx, account)
 	if err != nil {
 		return err
@@ -74,7 +90,6 @@ func (s *Store) purgeAccountData(ctx context.Context, tx *sql.Tx, account string
 		`DELETE FROM operator_invitations WHERE inviter_id = $1`,
 		`DELETE FROM password_resets WHERE account_id = $1`,
 		`DELETE FROM platform_identities WHERE account_id = $1`,
-		`DELETE FROM auth_sessions WHERE account_id = $1`,
 	}, account); err != nil {
 		return err
 	}
@@ -84,10 +99,8 @@ func (s *Store) purgeAccountData(ctx context.Context, tx *sql.Tx, account string
 	if err := characterstore.DeleteOwned(ctx, tx, account); err != nil {
 		return err
 	}
-	return execDeletionQueries(ctx, tx, []string{
-		`DELETE FROM live_topics WHERE topic IN ('inbox:' || $1, 'party:' || $1, 'match:' || $1)`,
-		`DELETE FROM accounts WHERE id = $1`,
-	}, account)
+	_, err = tx.ExecContext(ctx, `DELETE FROM live_topics WHERE topic IN ('inbox:' || $1, 'party:' || $1, 'match:' || $1)`, account)
+	return err
 }
 
 func execDeletionQueries(ctx context.Context, tx *sql.Tx, queries []string, args ...any) error {

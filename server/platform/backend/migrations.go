@@ -13,7 +13,9 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/schema"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoreboards"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/deletion"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/staff"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/storage"
 	"github.com/pressly/goose/v3"
 )
 
@@ -23,7 +25,7 @@ const schemaVersion int64 = schema.Version
 var fullPlatformDDL string
 
 func platformComponents() []schema.Component {
-	return []schema.Component{identity.SchemaV1(), staff.SchemaV1(), scoreboards.SchemaV1()}
+	return []schema.Component{identity.SchemaV1(), staff.SchemaV1(), scoreboards.SchemaV1(), deletion.SchemaV1(), storage.SchemaV1()}
 }
 
 func (s *Store) Migrate(ctx context.Context) error {
@@ -68,7 +70,7 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 	if !applied.Valid || applied.Int64 != schemaVersion {
 		return fmt.Errorf("database schema is %d, server requires %d", applied.Int64, schemaVersion)
 	}
-	if err := schema.Check(ctx, s.db, platformComponents()...); err != nil {
+	if err := schema.CheckSelection(ctx, s.db, platformComponents()...); err != nil {
 		return fmt.Errorf("check platform components: %w", err)
 	}
 	var count int

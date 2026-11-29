@@ -96,6 +96,29 @@ func Check(ctx context.Context, db *sql.DB, components ...Component) error {
 	return nil
 }
 
+// CheckSelection also rejects components outside the application's declared
+// selection. A program that runs data cleanup uses this check before starting
+// so its cleanup covers the same database components as its installation.
+func CheckSelection(ctx context.Context, db *sql.DB, components ...Component) error {
+	if err := Check(ctx, db, components...); err != nil {
+		return err
+	}
+	names := make([]string, 0, len(components))
+	for _, component := range components {
+		names = append(names, component.Name)
+	}
+	var unexpected string
+	err := db.QueryRowContext(ctx, `SELECT component FROM platform_schema_components
+		WHERE NOT (component = ANY($1)) ORDER BY component LIMIT 1`, names).Scan(&unexpected)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return fmt.Errorf("installed schema component %s is outside the application selection", unexpected)
+}
+
 func require(ctx context.Context, db reader, names []string) error {
 	for _, name := range names {
 		found, err := installed(ctx, db, name)

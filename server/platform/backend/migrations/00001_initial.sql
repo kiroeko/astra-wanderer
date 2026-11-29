@@ -24,16 +24,6 @@ CREATE TABLE account_segments (
     rule_hash BYTEA NOT NULL CHECK (octet_length(rule_hash) = 32)
 );
 
-CREATE TABLE account_deletions (
-    account_id VARCHAR(64) COLLATE "C" PRIMARY KEY,
-    request_hash BYTEA NOT NULL UNIQUE CHECK (octet_length(request_hash) = 32),
-    requested_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
-    retry_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
-    completed_at TIMESTAMPTZ(6) NULL
-);
-CREATE INDEX account_deletions_pending ON account_deletions (retry_at, account_id) WHERE completed_at IS NULL;
-CREATE INDEX account_deletions_completed ON account_deletions (completed_at) WHERE completed_at IS NOT NULL;
-
 CREATE TABLE deleted_characters (
     id VARCHAR(64) COLLATE "C" PRIMARY KEY CHECK (octet_length(id) = char_length(id))
 );
@@ -169,25 +159,6 @@ CREATE TABLE account_presence (
 CREATE INDEX presence_account_expiry ON account_presence (account_id, expires_at);
 CREATE INDEX presence_expiry ON account_presence (expires_at);
 
-CREATE TABLE storage_objects (
-    collection_key VARCHAR(48) COLLATE "C" NOT NULL CHECK (octet_length(collection_key) = char_length(collection_key)),
-    owner_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(owner_id) = char_length(owner_id)),
-    account_owner_id VARCHAR(64) COLLATE "C" GENERATED ALWAYS AS (NULLIF(owner_id, '@system')) STORED,
-    object_key VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(object_key) = char_length(object_key)),
-    format_version BIGINT NOT NULL CHECK (format_version BETWEEN 0 AND 4294967295),
-    revision VARCHAR(26) COLLATE "C" NOT NULL CHECK (octet_length(revision) = char_length(revision)),
-    value_data JSONB NOT NULL,
-    read_access SMALLINT NOT NULL DEFAULT 0 CHECK (read_access BETWEEN 0 AND 255),
-    server_write_only BOOLEAN NOT NULL DEFAULT FALSE,
-    PRIMARY KEY (collection_key, owner_id, object_key),
-    FOREIGN KEY (account_owner_id) REFERENCES accounts(id) ON DELETE CASCADE,
-    CHECK (read_access <= 2),
-    CHECK (owner_id <> '@system' OR (read_access = 2 AND server_write_only))
-);
-CREATE INDEX storage_objects_account_owner_fk_idx ON storage_objects (account_owner_id) WHERE account_owner_id IS NOT NULL;
-CREATE INDEX storage_objects_owner_lookup ON storage_objects (owner_id, collection_key, object_key);
-CREATE INDEX storage_objects_key_lookup ON storage_objects (object_key, collection_key, owner_id);
-
 CREATE TABLE account_save_slots (
     owner_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
     slot SMALLINT NOT NULL CHECK (slot BETWEEN 0 AND 63),
@@ -196,35 +167,6 @@ CREATE TABLE account_save_slots (
     value_data JSON NOT NULL CHECK (octet_length(value_data::text) <= 16384),
     PRIMARY KEY (owner_id, slot)
 );
-
-CREATE TABLE storage_index_scopes (
-    collection_key VARCHAR(48) COLLATE "C" PRIMARY KEY CHECK (octet_length(collection_key) = char_length(collection_key))
-);
-
-CREATE TABLE storage_index_definitions (
-    collection_key VARCHAR(48) COLLATE "C" NOT NULL CHECK (octet_length(collection_key) = char_length(collection_key)),
-    index_name VARCHAR(48) COLLATE "C" NOT NULL CHECK (octet_length(index_name) = char_length(index_name)),
-    json_path VARCHAR(192) COLLATE "C" NOT NULL CHECK (octet_length(json_path) = char_length(json_path)),
-    value_kind VARCHAR(16) COLLATE "C" NOT NULL CHECK (value_kind IN ('string', 'number')),
-    object_filter JSONB NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(object_filter) = 'array' AND jsonb_array_length(object_filter) <= 8),
-    PRIMARY KEY (collection_key, index_name),
-    FOREIGN KEY (collection_key) REFERENCES storage_index_scopes(collection_key)
-);
-
-CREATE TABLE storage_index_values (
-    collection_key VARCHAR(48) COLLATE "C" NOT NULL CHECK (octet_length(collection_key) = char_length(collection_key)),
-    index_name VARCHAR(48) COLLATE "C" NOT NULL CHECK (octet_length(index_name) = char_length(index_name)),
-    owner_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(owner_id) = char_length(owner_id)),
-    object_key VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(object_key) = char_length(object_key)),
-    text_value BYTEA NULL CHECK (octet_length(text_value) <= 256),
-    number_value NUMERIC NULL,
-    PRIMARY KEY (collection_key, index_name, owner_id, object_key),
-    FOREIGN KEY (collection_key, index_name) REFERENCES storage_index_definitions(collection_key, index_name) ON DELETE CASCADE,
-    FOREIGN KEY (collection_key, owner_id, object_key) REFERENCES storage_objects(collection_key, owner_id, object_key) ON DELETE CASCADE
-);
-CREATE INDEX storage_text_search ON storage_index_values (collection_key, index_name, text_value, owner_id, object_key);
-CREATE INDEX storage_number_search ON storage_index_values (collection_key, index_name, number_value, owner_id, object_key);
-CREATE INDEX storage_index_values_collection_key_owner_id_object_key_fk_idx ON storage_index_values (collection_key, owner_id, object_key);
 
 CREATE TABLE operator_storage_receipts (
     actor_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(actor_id) = char_length(actor_id)),

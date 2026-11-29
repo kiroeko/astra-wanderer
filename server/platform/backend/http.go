@@ -27,6 +27,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/tournaments"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/deletion"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/staff"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/liveops/configs"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
@@ -98,7 +99,7 @@ type API struct {
 	emailVerificationRequests chan emailVerificationRequest
 	exportGameData            AccountExportGameData
 	importGameData            AccountImportGameData
-	purgeGameData             AccountPurgeGameData
+	deletions                 *deletion.Service
 	assetEvidence             assets.ReconciliationEvidence
 	accountExports            chan struct{}
 	accountImports            chan struct{}
@@ -172,7 +173,6 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 		emailVerificationSender: options.VerifyEmail,
 		exportGameData:          options.ExportGameData,
 		importGameData:          options.ImportGameData,
-		purgeGameData:           options.PurgeGameData,
 		assetEvidence:           options.AssetEvidence,
 		accountExports:          make(chan struct{}, 2),
 		accountImports:          make(chan struct{}, 2),
@@ -188,6 +188,7 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 	if rooms.directory != nil {
 		api.hostResources = rooms.directory.sampler
 	}
+	api.deletions = store.accountDeletion(options.PurgeGameData, api.retireAccountRooms)
 	if options.HostStartup.CPUProfiling {
 		api.cpuProfiler = hoststats.NewCPUProfiler()
 	}
@@ -224,7 +225,9 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 	})
 	api.registerGuestRoutes()
 	api.registerEmailVerificationRoutes()
-	api.registerAccountDataRoutes()
+	if err := api.registerAccountDataRoutes(); err != nil {
+		return nil, err
+	}
 	api.Protect("POST /v1/events", api.submitPlatformEvent)
 	api.registerPasswordResetRoutes()
 	api.registerUDPCredentialRoutes()
@@ -503,6 +506,8 @@ func (a *API) writeError(w http.ResponseWriter, pattern string, err error) {
 		status, code = http.StatusForbidden, "operator_password_change_required"
 	case errors.Is(err, errResetUnavailable):
 		status, code = http.StatusServiceUnavailable, "password_recovery_unavailable"
+	case errors.Is(err, identity.ErrAccountProofRejected):
+		status, code = http.StatusForbidden, "account_proof_rejected"
 	case errors.Is(err, ErrForbidden), errors.Is(err, identity.ErrOperatorPasswordTarget), errors.Is(err, guilds.ErrForbidden), errors.Is(err, inbox.ErrForbidden):
 		status, code = http.StatusForbidden, "forbidden"
 	case errors.Is(err, ErrNotFound), errors.Is(err, staff.ErrNotFound), errors.Is(err, tournaments.ErrNotFound), errors.Is(err, scoreboards.ErrNotFound), errors.Is(err, configs.ErrNotFound), errors.Is(err, guilds.ErrNotFound), errors.Is(err, inbox.ErrNotFound):

@@ -109,7 +109,7 @@ func TestPostgresAnnouncementPublishAcrossHosts(t *testing.T) {
 
 	execAccountPurgeFixture(t, store, `UPDATE accounts SET deletion_requested_at = statement_timestamp() WHERE id = $1`, recipient.ID)
 	if _, err := InTx(ctx, store, func(tx *sql.Tx) (struct{}, error) {
-		return struct{}{}, store.purgeAccountData(ctx, tx, recipient.ID, nil)
+		return struct{}{}, store.accountDeletion(nil, nil).PurgeTx(ctx, tx, recipient.ID)
 	}); err != nil {
 		t.Fatalf("purge announcement recipient: %v", err)
 	}
