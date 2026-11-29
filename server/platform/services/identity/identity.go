@@ -1,7 +1,12 @@
 // Package identity owns authenticated account and session records.
 package identity
 
-import "time"
+import (
+	"errors"
+	"time"
+)
+
+var ErrForbidden = errors.New("permission denied")
 
 type Role string
 

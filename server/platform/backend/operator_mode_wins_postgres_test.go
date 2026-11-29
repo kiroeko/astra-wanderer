@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/staff"
 )
 
 func TestPostgresOperatorModeWinsAcrossHosts(t *testing.T) {
@@ -28,7 +29,7 @@ func TestPostgresOperatorModeWinsAcrossHosts(t *testing.T) {
 	operator := roomTestSession(t, ctx, store, Operator, "operator")
 	player := roomTestSession(t, ctx, store, Player, "game")
 	templateKey := "mode-wins-" + rand.Text()
-	permissionTemplate, err := json.Marshal(operatorTemplate{Key: templateKey, Name: "Win board reader", Permissions: []string{"rankings.read"}})
+	permissionTemplate, err := json.Marshal(staff.Template{Key: templateKey, Name: "Win board reader", Permissions: []string{"rankings.read"}})
 	if err != nil {
 		t.Fatal(err)
 	}

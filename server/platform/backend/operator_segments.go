@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"slices"
 
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/staff"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/liveops/configs"
 )
 
@@ -34,7 +35,7 @@ func (a *API) operatorSegmentCount(w http.ResponseWriter, r *http.Request, _ Ide
 
 func (a *API) operatorSegmentMembers(w http.ResponseWriter, r *http.Request, actor Identity) error {
 	ctx := r.Context()
-	access, err := a.store.readOperatorAccess(ctx, actor)
+	access, err := staff.ResolveAccess(ctx, a.store.db, actor)
 	if err != nil {
 		return err
 	}

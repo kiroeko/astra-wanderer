@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/staff"
 )
 
 const (
@@ -94,30 +96,26 @@ func (operation *registeredOperation) responseStatus() int {
 	return operation.status
 }
 
-func (operation *registeredOperation) mayDiscover(access operatorAccess) bool {
-	return !operation.rest && access.allows(operationsReadPermission) && (operation.definition.OperatorPermission == "" ||
-		access.allows(operation.definition.OperatorPermission))
+func (operation *registeredOperation) mayDiscover(access staff.Access) bool {
+	return !operation.rest && access.Allows(operationsReadPermission) && (operation.definition.OperatorPermission == "" ||
+		access.Allows(operation.definition.OperatorPermission))
 }
 
-func (operation *registeredOperation) mayInvoke(access operatorAccess) bool {
-	return operation.mayDiscover(access) && access.allows(operationsInvokePermission) && operation.definition.OperatorPermission != "" &&
-		(!operation.definition.TargetAccount || access.allows("accounts.read")) &&
-		(operation.mutate == nil || access.allows(operationsMutatePermission))
-}
-
-func (access operatorAccess) allows(permission string) bool {
-	return slices.Contains(access.Permissions, permission)
+func (operation *registeredOperation) mayInvoke(access staff.Access) bool {
+	return operation.mayDiscover(access) && access.Allows(operationsInvokePermission) && operation.definition.OperatorPermission != "" &&
+		(!operation.definition.TargetAccount || access.Allows("accounts.read")) &&
+		(operation.mutate == nil || access.Allows(operationsMutatePermission))
 }
 
 func (a *API) operationDescriptions(r *http.Request, actor Identity) ([]operationDescription, error) {
 	if r.URL.RawQuery != "" {
 		return nil, ErrInvalid
 	}
-	access, err := a.store.readOperatorAccess(r.Context(), actor)
+	access, err := staff.ResolveAccess(r.Context(), a.store.db, actor)
 	if err != nil {
 		return nil, err
 	}
-	if !access.allows(operationsReadPermission) {
+	if !access.Allows(operationsReadPermission) {
 		return nil, ErrForbidden
 	}
 	result := make([]operationDescription, 0, len(a.operations))
@@ -152,11 +150,11 @@ func (a *API) invokeOperation(w http.ResponseWriter, r *http.Request, actor Iden
 	if r.URL.RawQuery != "" {
 		return ErrInvalid
 	}
-	access, err := a.store.readOperatorAccess(r.Context(), actor)
+	access, err := staff.ResolveAccess(r.Context(), a.store.db, actor)
 	if err != nil {
 		return err
 	}
-	if !access.allows(operationsReadPermission) || !access.allows(operationsInvokePermission) {
+	if !access.Allows(operationsReadPermission) || !access.Allows(operationsInvokePermission) {
 		return ErrForbidden
 	}
 	operation := a.operations[r.PathValue("id")]

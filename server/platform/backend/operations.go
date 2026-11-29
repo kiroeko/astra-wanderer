@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/jsondoc"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/staff"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
@@ -159,11 +160,11 @@ func makeOperationRegistry(operations []Operation, hooks []OperationHook) (opera
 			return nil, fmt.Errorf("operation %q: %w", definition.ID, ErrInvalid)
 		}
 		if operation.mutate != nil {
-			if _, found := operatorRules[definition.OperatorPermission]; !found || !strings.HasSuffix(definition.OperatorPermission, ".write") {
+			if !staff.KnownPermission(definition.OperatorPermission) || !strings.HasSuffix(definition.OperatorPermission, ".write") {
 				return nil, fmt.Errorf("operation %q has an invalid operator write permission: %w", definition.ID, ErrInvalid)
 			}
 		} else if definition.OperatorPermission != "" {
-			if _, found := operatorRules[definition.OperatorPermission]; !found || !strings.HasSuffix(definition.OperatorPermission, ".read") ||
+			if !staff.KnownPermission(definition.OperatorPermission) || !strings.HasSuffix(definition.OperatorPermission, ".read") ||
 				operation.method != "" && operation.method != "GET" {
 				return nil, fmt.Errorf("operation %q has an invalid operator read permission: %w", definition.ID, ErrInvalid)
 			}

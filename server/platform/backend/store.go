@@ -23,7 +23,7 @@ import (
 var (
 	ErrInvalid      = errors.New("invalid request")
 	ErrUnauthorized = identity.ErrUnauthorized
-	ErrForbidden    = errors.New("permission denied")
+	ErrForbidden    = identity.ErrForbidden
 	ErrNotFound     = errors.New("record not found")
 	ErrConflict     = errors.New("record already exists or has changed")
 )

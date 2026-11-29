@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/staff"
 )
 
 func TestPostgresOperatorStorageReadsAcrossHosts(t *testing.T) {
@@ -167,7 +169,7 @@ func TestPostgresOperatorStorageReadsAcrossHosts(t *testing.T) {
 	request(primary, operator, http.MethodPost, indexURL+"?owner_id=*", `{"index":"tag"}`, 400, nil)
 
 	const templates = "/v1/admin/acl/templates"
-	template := operatorTemplate{Key: "ops-storage-" + suffix, Name: "Storage restriction", Permissions: []string{"rooms.read"}}
+	template := staff.Template{Key: "ops-storage-" + suffix, Name: "Storage restriction", Permissions: []string{"rooms.read"}}
 	body, err := json.Marshal(template)
 	if err != nil {
 		t.Fatal(err)

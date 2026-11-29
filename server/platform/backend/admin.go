@@ -8,16 +8,11 @@ import (
 	"math"
 	"strconv"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/staff"
 )
 
 func roleLevel(role Role) int { return role.Level() }
-
-type ManagedAccount struct {
-	Account
-	BannedUntil *time.Time `json:"banned_until"`
-	ACLTemplate string     `json:"acl_template,omitempty"`
-	CreatedAt   time.Time  `json:"created_at"`
-}
 
 type AuditEvent struct {
 	ID        uint64          `json:"id,string"`
@@ -85,24 +80,11 @@ func (s *Store) changeRole(ctx context.Context, actor Identity, target string, r
 }
 
 func canManageAccount(ctx context.Context, tx *sql.Tx, actor Identity, target string) error {
-	if target == actor.ID {
-		return ErrForbidden
+	err := staff.LockManagedAccountTx(ctx, tx, actor, target)
+	if errors.Is(err, staff.ErrNotFound) {
+		return ErrNotFound
 	}
-	pair := orderedPair(actor.ID, target)
-	if err := lockAccounts(ctx, tx, pair.first, pair.second); err != nil {
-		return err
-	}
-	var role, current Role
-	if err := tx.QueryRowContext(ctx, `SELECT role FROM accounts WHERE id = $1`, target).Scan(&role); err != nil {
-		return err
-	}
-	if err := tx.QueryRowContext(ctx, `SELECT role FROM accounts WHERE id = $1`, actor.ID).Scan(&current); err != nil {
-		return err
-	}
-	if current != actor.Role || roleLevel(current) <= roleLevel(role) {
-		return ErrForbidden
-	}
-	return nil
+	return err
 }
 
 func (s *Store) audit(ctx context.Context, user Identity, action, target string, details any, operation func() error) error {

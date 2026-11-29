@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/staff"
 )
 
 func TestPostgresOperatorStorageScopedAccessAcrossHosts(t *testing.T) {
@@ -83,7 +85,7 @@ func TestPostgresOperatorStorageScopedAccessAcrossHosts(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := object(allowed.Key, owner.ID, "alpha")
-	var permissions operatorAccess
+	var permissions staff.Access
 	call(worker, moderator, "GET", "/v1/admin/access", "", "", 200, &permissions)
 	if slices.Contains(permissions.Permissions, scopedStoragePermission) {
 		t.Fatal("unassigned storage page was advertised")

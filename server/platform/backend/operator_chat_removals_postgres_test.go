@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/staff"
 )
 
 func TestPostgresOperatorChatRemovalRejectsForeignIDsAndReplays(t *testing.T) {
@@ -161,7 +163,7 @@ func TestPostgresOperatorChatRemovalRangeAndPrivateACL(t *testing.T) {
 	private := seedOperatorChatRemovalMessage(t, store, player.ID, direct, from)
 	removal := operatorChatRemovalInput{Scope: direct.scope, Channel: direct.key, IDs: []string{private}, Reason: "reported message"}
 	checkOperatorChatRemovalResponse(t, operatorChatRemovalRequest(first, moderator, "private", removal), 403, operatorChatRemovalReceipt{})
-	template, err := store.saveOperatorTemplate(ctx, admin.Identity, operatorTemplate{
+	template, err := store.saveOperatorTemplate(ctx, admin.Identity, staff.Template{
 		Key: strings.ToLower(rand.Text()), Name: "Restrict chat remediation", Permissions: []string{"chat.delete"},
 	}, true)
 	if err != nil {

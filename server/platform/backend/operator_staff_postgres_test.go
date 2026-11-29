@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/staff"
 )
 
 func TestPostgresOperatorInvitationsAndRevocationAcrossHosts(t *testing.T) {
@@ -55,13 +57,13 @@ func TestPostgresOperatorInvitationsAndRevocationAcrossHosts(t *testing.T) {
 		}
 		roomTestRequest(t, ctx, host, method, path, token, string(raw), status, output)
 	}
-	const staff = "/v1/admin/staff"
-	const invites = staff + "/invitations"
+	const staffPath = "/v1/admin/staff"
+	const invites = staffPath + "/invitations"
 	const redeem = invites + "/redeem"
 	const login = "/v1/admin/sessions"
 	const enrollment = "/v1/admin/mfa/enrollment"
 	const templates = "/v1/admin/acl/templates"
-	template := operatorTemplate{Key: strings.ToLower(rand.Text()), Name: "Read chat", Permissions: []string{"chat.read"}}
+	template := staff.Template{Key: strings.ToLower(rand.Text()), Name: "Read chat", Permissions: []string{"chat.read"}}
 	request(first, "POST", templates, adminSession.AccessToken, template, 201, &template)
 	input := operatorInvitationInput{Username: rand.Text(), Email: strings.ToUpper(address()), DisplayName: "Invited staff", Role: Moderator,
 		Template: template.Key, MFARequired: true}
@@ -125,8 +127,8 @@ func TestPostgresOperatorInvitationsAndRevocationAcrossHosts(t *testing.T) {
 	request(first, "POST", login, "", credentials, 403, nil)
 	var game Session
 	request(second, "POST", "/v1/sessions", "", map[string]string{"email": input.Email, "password": password}, 201, &game)
-	var details operatorStaff
-	request(first, "GET", staff+"/"+game.ID, adminSession.AccessToken, nil, 200, &details)
+	var details staff.Member
+	request(first, "GET", staffPath+"/"+game.ID, adminSession.AccessToken, nil, 200, &details)
 	if !details.MFARequired || details.MFAEnabled || details.ACLTemplate != template.Key || details.Role != Moderator ||
 		details.Username != strings.ToLower(input.Username) {
 		t.Fatalf("role, template and MFA must derive from issuance: %+v", details)
@@ -145,12 +147,12 @@ func TestPostgresOperatorInvitationsAndRevocationAcrossHosts(t *testing.T) {
 	request(first, "POST", enrollment+"/confirm", "", map[string]string{"challenge": setup.Challenge,
 		"code": operatorCode(seed, now.Unix()/30)}, 200, &ready)
 	request(second, "GET", "/v1/admin/chat", ready.Session.AccessToken, nil, 200, nil)
-	request(second, "GET", staff, ready.Session.AccessToken, nil, 403, nil)
-	request(first, "DELETE", staff+"/"+adminSession.ID, adminSession.AccessToken, nil, 403, nil)
-	request(first, "DELETE", staff+"/"+game.ID, adminSession.AccessToken, nil, 204, nil)
-	request(first, "DELETE", staff+"/"+game.ID, adminSession.AccessToken, nil, 204, nil)
+	request(second, "GET", staffPath, ready.Session.AccessToken, nil, 403, nil)
+	request(first, "DELETE", staffPath+"/"+adminSession.ID, adminSession.AccessToken, nil, 403, nil)
+	request(first, "DELETE", staffPath+"/"+game.ID, adminSession.AccessToken, nil, 204, nil)
+	request(first, "DELETE", staffPath+"/"+game.ID, adminSession.AccessToken, nil, 204, nil)
 	request(second, "GET", "/v1/admin/chat", ready.Session.AccessToken, nil, 401, nil)
-	request(second, "GET", staff+"/"+game.ID, adminSession.AccessToken, nil, 404, nil)
+	request(second, "GET", staffPath+"/"+game.ID, adminSession.AccessToken, nil, 404, nil)
 	if identity, err := peer.Authenticate(ctx, game.AccessToken); err != nil || identity.Role != Player {
 		t.Fatalf("staff revocation must preserve game identity as player: %+v %v", identity, err)
 	}

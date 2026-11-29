@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/staff"
 )
 
 type AccountSummary struct {
@@ -150,10 +152,10 @@ func (a *API) operatorAccountDetail(w http.ResponseWriter, r *http.Request, acto
 	return Respond(w, profile, tx.Commit())
 }
 
-func operatorAccountAccess(ctx context.Context, tx *sql.Tx, actor Identity) (operatorAccess, error) {
-	access, err := readOperatorAccess(ctx, tx, actor)
+func operatorAccountAccess(ctx context.Context, tx *sql.Tx, actor Identity) (staff.Access, error) {
+	access, err := staff.ResolveAccess(ctx, tx, actor)
 	if err == nil && !slices.Contains(access.Permissions, "accounts.read") {
-		return operatorAccess{}, ErrForbidden
+		return staff.Access{}, ErrForbidden
 	}
 	return access, err
 }

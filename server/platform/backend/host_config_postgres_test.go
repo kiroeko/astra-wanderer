@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/staff"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
@@ -52,7 +53,7 @@ func TestPostgresHostConfigScopeAndRouting(t *testing.T) {
 		}
 	}
 	const templates = "/v1/admin/acl/templates"
-	template := operatorTemplate{Key: rand.Text(), Name: "Host configuration", Permissions: []string{"hosts.config"}}
+	template := staff.Template{Key: rand.Text(), Name: "Host configuration", Permissions: []string{"hosts.config"}}
 	raw, err := json.Marshal(template)
 	if err != nil {
 		t.Fatal(err)

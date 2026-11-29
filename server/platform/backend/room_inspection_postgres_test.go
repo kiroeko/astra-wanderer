@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/staff"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
@@ -145,7 +146,7 @@ func TestPostgresRoomInspectionAcrossHosts(t *testing.T) {
 	if plain.ActionCatalog == nil || plain.ActionCatalog.Restricted || plain.ActionCatalog.Actions == nil || len(plain.ActionCatalog.Actions) != 0 {
 		t.Fatalf("unregistered world did not expose an empty unrestricted catalog: %+v", plain)
 	}
-	readOnly, err := store.saveOperatorTemplate(ctx, admin.Identity, operatorTemplate{Key: rand.Text(), Name: "Room summary",
+	readOnly, err := store.saveOperatorTemplate(ctx, admin.Identity, staff.Template{Key: rand.Text(), Name: "Room summary",
 		Permissions: []string{"rooms.read"}}, true)
 	if err != nil {
 		t.Fatal(err)

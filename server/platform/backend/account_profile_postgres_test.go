@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/staff"
 )
 
 type accountProfileFixture struct {
@@ -26,14 +28,14 @@ func TestPostgresAccountProfileWritersShareRevision(t *testing.T) {
 	entry, worker := operatorTestHost(t, left, nil), operatorTestHost(t, right, nil)
 	player := roomTestSession(t, ctx, left, Player, "game")
 	admin := roomTestSession(t, ctx, left, Admin, "operator")
-	staff := roomTestSession(t, ctx, left, Operator, "operator")
+	staffSession := roomTestSession(t, ctx, left, Operator, "operator")
 	moderator := roomTestSession(t, ctx, right, Moderator, "operator")
 
 	templateKey := strings.ToLower(rand.Text())
-	guestTestRequest(t, ctx, entry, http.MethodPost, "/v1/admin/acl/templates", admin.AccessToken, operatorTemplate{
+	guestTestRequest(t, ctx, entry, http.MethodPost, "/v1/admin/acl/templates", admin.AccessToken, staff.Template{
 		Key: templateKey, Name: "Player names only", Permissions: []string{"accounts.read", "accounts.profile.write"},
 	}, http.StatusCreated, nil)
-	guestTestRequest(t, ctx, worker, http.MethodPatch, "/v1/admin/accounts/"+staff.ID+"/access", admin.AccessToken,
+	guestTestRequest(t, ctx, worker, http.MethodPatch, "/v1/admin/accounts/"+staffSession.ID+"/access", admin.AccessToken,
 		map[string]string{"previous": "", "template": templateKey}, http.StatusNoContent, nil)
 
 	const selfPath = "/v1/accounts/me"
@@ -48,7 +50,7 @@ func TestPostgresAccountProfileWritersShareRevision(t *testing.T) {
 	var detail struct {
 		Account accountProfileFixture `json:"account"`
 	}
-	guestTestRequest(t, ctx, worker, http.MethodGet, detailPath, staff.AccessToken, nil, http.StatusOK, &detail)
+	guestTestRequest(t, ctx, worker, http.MethodGet, detailPath, staffSession.AccessToken, nil, http.StatusOK, &detail)
 	if initial.ID != player.ID || initial.Email == "" || initial.ProfileRevision == "" ||
 		detail.Account.ID != player.ID || detail.Account.ProfileRevision != initial.ProfileRevision || detail.Account.Email != "" {
 		t.Fatal("the two profile readers disagree on identity, field access or revision")
@@ -87,9 +89,9 @@ func TestPostgresAccountProfileWritersShareRevision(t *testing.T) {
 	input := payload("更名后的旅人", initial.ProfileRevision, "Approved display-name correction")
 	require(patch(worker, operatorPath, player.AccessToken, rand.Text(), input), http.StatusForbidden)
 	require(patch(worker, operatorPath, moderator.AccessToken, rand.Text(), input), http.StatusForbidden)
-	require(patch(worker, "/v1/admin/accounts/"+staff.ID+"/profile", staff.AccessToken, rand.Text(), input), http.StatusForbidden)
-	require(patch(worker, operatorPath, staff.AccessToken, "", input), http.StatusBadRequest)
-	require(patch(worker, operatorPath, staff.AccessToken, rand.Text(),
+	require(patch(worker, "/v1/admin/accounts/"+staffSession.ID+"/profile", staffSession.AccessToken, rand.Text(), input), http.StatusForbidden)
+	require(patch(worker, operatorPath, staffSession.AccessToken, "", input), http.StatusBadRequest)
+	require(patch(worker, operatorPath, staffSession.AccessToken, rand.Text(),
 		`{"display_name":"Only a name","revision":"`+initial.ProfileRevision+`","reason":"Work item","email":"other@example.test"}`),
 		http.StatusBadRequest)
 	require(patch(entry, selfPath, player.AccessToken, "", payload(strings.Repeat("旅", 33), initial.ProfileRevision, "")),
@@ -103,7 +105,7 @@ func TestPostgresAccountProfileWritersShareRevision(t *testing.T) {
 	}()
 	go func() {
 		<-start
-		outcomes <- patch(worker, operatorPath, staff.AccessToken, rand.Text(), input)
+		outcomes <- patch(worker, operatorPath, staffSession.AccessToken, rand.Text(), input)
 	}()
 	close(start)
 	var winner accountProfileFixture
@@ -126,7 +128,7 @@ func TestPostgresAccountProfileWritersShareRevision(t *testing.T) {
 	const approvedReason = "Approved display-name correction"
 	key := rand.Text()
 	approved := payload("玩家支持", current.ProfileRevision, approvedReason)
-	written := require(patch(worker, operatorPath, staff.AccessToken, key, approved), http.StatusOK)
+	written := require(patch(worker, operatorPath, staffSession.AccessToken, key, approved), http.StatusOK)
 	if written.AccountID != player.ID || written.Email != "" || written.DisplayName != "玩家支持" ||
 		written.ProfileRevision == current.ProfileRevision {
 		t.Fatal("operator response exposed identity or lost the new display name or revision")
@@ -142,10 +144,10 @@ func TestPostgresAccountProfileWritersShareRevision(t *testing.T) {
 		t.Fatal("trusted write did not advance the public profile revision")
 	}
 	require(patch(entry, selfPath, player.AccessToken, "", payload("Old player form", written.ProfileRevision, "")), http.StatusConflict)
-	if replay := require(patch(entry, operatorPath, staff.AccessToken, key, approved), http.StatusOK); replay != written {
+	if replay := require(patch(entry, operatorPath, staffSession.AccessToken, key, approved), http.StatusOK); replay != written {
 		t.Fatal("retry returned a different operator receipt")
 	}
-	require(patch(entry, operatorPath, staff.AccessToken, key, payload("Changed request", current.ProfileRevision, approvedReason)),
+	require(patch(entry, operatorPath, staffSession.AccessToken, key, payload("Changed request", current.ProfileRevision, approvedReason)),
 		http.StatusConflict)
 	unchanged := require(patch(worker, selfPath, player.AccessToken, "", payload(trusted.DisplayName, trusted.ProfileRevision, "")), http.StatusOK)
 	if unchanged != trusted || read(entry) != trusted {
@@ -155,7 +157,7 @@ func TestPostgresAccountProfileWritersShareRevision(t *testing.T) {
 	var reason string
 	err := left.db.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(MAX(details->>'reason'), '') FROM audit_log
 		WHERE actor_id = $1 AND target = $2 AND outcome = 'success' AND details->>'request_key' = $3`,
-		staff.ID, player.ID, key).Scan(&count, &reason)
+		staffSession.ID, player.ID, key).Scan(&count, &reason)
 	if err != nil || count != 1 || reason != approvedReason {
 		t.Fatalf("operator replay lost or duplicated its audit: %d (%v)", count, err)
 	}

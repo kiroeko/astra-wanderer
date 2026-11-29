@@ -10,6 +10,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/staff"
 )
 
 type operatorMutationFixtureInput struct {
@@ -112,7 +114,7 @@ func TestPostgresOperatorMutationAcrossHosts(t *testing.T) {
 		return response.Body.String()
 	}
 	grants := []string{operationsReadPermission, operationsInvokePermission, "accounts.read", "notes.write"}
-	template, err := first.saveOperatorTemplate(ctx, admin.Identity, operatorTemplate{Key: rand.Text(), Name: "Support tooling",
+	template, err := first.saveOperatorTemplate(ctx, admin.Identity, staff.Template{Key: rand.Text(), Name: "Support tooling",
 		Permissions: grants}, true)
 	if err != nil {
 		t.Fatal(err)

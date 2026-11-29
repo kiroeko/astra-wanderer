@@ -13,6 +13,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/hoststats"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/staff"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/matchmaking"
@@ -259,7 +260,7 @@ func TestPostgresHostPlacementOperatorPauseAcrossHosts(t *testing.T) {
 	reader := roomTestSession(t, ctx, store, Operator, "operator")
 	player, character := roomTestPlayer(t, ctx, store)
 
-	template := operatorTemplate{Key: rand.Text(), Name: "Read host placement", Permissions: []string{"metrics.read"}}
+	template := staff.Template{Key: rand.Text(), Name: "Read host placement", Permissions: []string{"metrics.read"}}
 	body, err := json.Marshal(template)
 	if err != nil {
 		t.Fatal(err)

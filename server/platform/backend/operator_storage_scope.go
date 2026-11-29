@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"net/http"
 	"slices"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/staff"
 )
 
 const (
@@ -18,7 +20,7 @@ type operatorStorageReader interface {
 }
 
 type operatorStorageRights struct {
-	access operatorAccess
+	access staff.Access
 	scopes map[string]struct{}
 }
 
@@ -83,7 +85,7 @@ func operatorStorageAccess(ctx context.Context, db operatorStorageReader, actor 
 	if actor.Scope != "operator" {
 		return operatorStorageRights{}, ErrForbidden
 	}
-	access, err := readOperatorAccess(ctx, db, actor)
+	access, err := staff.ResolveAccess(ctx, db, actor)
 	if err != nil {
 		return operatorStorageRights{}, err
 	}

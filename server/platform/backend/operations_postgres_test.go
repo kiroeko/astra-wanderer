@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/staff"
 )
 
 type operationFixtureInput struct {
@@ -212,7 +214,7 @@ func TestPostgresRuntimeOperationsAcrossHosts(t *testing.T) {
 		t.Fatalf("missing or unsafe operation audit: %+v %v", audit, err)
 	}
 	key := "operation-fixture-" + strings.ToLower(rand.Text())
-	_, err = first.saveOperatorTemplate(ctx, admin.Identity, operatorTemplate{Key: key, Name: "Operations without config", Permissions: []string{
+	_, err = first.saveOperatorTemplate(ctx, admin.Identity, staff.Template{Key: key, Name: "Operations without config", Permissions: []string{
 		operationsReadPermission, operationsInvokePermission, "accounts.read", "storage.read",
 	}}, true)
 	if err != nil {

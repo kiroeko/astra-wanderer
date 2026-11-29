@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/staff"
 )
 
 func (a *API) operatorSession(pattern string, handler accountEndpoint) {
@@ -17,7 +19,7 @@ func (a *API) operatorSession(pattern string, handler accountEndpoint) {
 }
 
 func (a *API) operator(pattern, permission string, handler accountEndpoint) {
-	if _, valid := operatorRules[permission]; !valid {
+	if !staff.KnownPermission(permission) {
 		panic("unknown operator permission: " + permission)
 	}
 	a.operatorSession(pattern, func(w http.ResponseWriter, r *http.Request, user Identity) error {
@@ -29,21 +31,7 @@ func (a *API) operator(pattern, permission string, handler accountEndpoint) {
 }
 
 func (a *API) authorizeOperator(ctx context.Context, user Identity, permission string) error {
-	minimum, valid := operatorRules[permission]
-	if !valid || user.Scope != "operator" || roleLevel(user.Role) < roleLevel(minimum) {
-		return ErrForbidden
-	}
-	if user.Role == Admin {
-		return nil
-	}
-	access, err := a.store.readOperatorAccess(ctx, user)
-	if err != nil {
-		return err
-	}
-	if !slices.Contains(access.Permissions, permission) {
-		return ErrForbidden
-	}
-	return nil
+	return staff.Authorize(ctx, a.store.db, user, permission)
 }
 
 func (a *API) registerOperatorACL() {
@@ -68,11 +56,11 @@ func (a *API) registerOperatorACL() {
 			}
 			limit = parsed
 		}
-		page, err := a.store.listOperatorTemplates(r.Context(), r.URL.Query().Get("after"), limit)
+		page, err := staff.ListTemplates(r.Context(), a.store.db, r.URL.Query().Get("after"), limit)
 		return Respond(w, page, err)
 	})
 	a.operator("POST "+templates, "acl.manage", func(w http.ResponseWriter, r *http.Request, user Identity) error {
-		var input operatorTemplate
+		var input staff.Template
 		if err := ReadJSON(w, r, &input); err != nil {
 			return err
 		}
@@ -84,7 +72,7 @@ func (a *API) registerOperatorACL() {
 		return nil
 	})
 	a.operator("PUT "+templates+"/{key}", "acl.manage", func(w http.ResponseWriter, r *http.Request, user Identity) error {
-		var input operatorTemplate
+		var input staff.Template
 		if err := ReadJSON(w, r, &input); err != nil {
 			return err
 		}

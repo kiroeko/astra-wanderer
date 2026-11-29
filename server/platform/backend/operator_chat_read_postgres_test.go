@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/staff"
 )
 
 func TestPostgresOperatorChatHistory(t *testing.T) {
@@ -142,7 +144,7 @@ func TestPostgresOperatorChatHistory(t *testing.T) {
 	get(second, a, privateQuery, 403)
 	assertRows(get(second, admin, privateQuery, 200), false, false, private)
 	assertRows(get(second, operator, privateQuery, 200), false, false, private)
-	template, err := store.saveOperatorTemplate(ctx, admin.Identity, operatorTemplate{
+	template, err := store.saveOperatorTemplate(ctx, admin.Identity, staff.Template{
 		Key: rand.Text(), Name: "Chat without private access", Permissions: []string{"chat.read"},
 	}, true)
 	if err != nil {

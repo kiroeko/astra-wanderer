@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/staff"
 )
 
 func analyticsEventually(t *testing.T, ctx context.Context, ready func() bool) {
@@ -114,7 +115,7 @@ func TestPostgresOperatorAnalyticsAcrossHosts(t *testing.T) {
 	limited := roomTestSession(t, ctx, store, Operator, "operator")
 	player := roomTestSession(t, ctx, store, Player, "game")
 	key := "analytics-" + strings.ToLower(rand.Text())
-	template, err := store.saveOperatorTemplate(ctx, admin.Identity, operatorTemplate{Key: key, Name: "Analytics fixture",
+	template, err := store.saveOperatorTemplate(ctx, admin.Identity, staff.Template{Key: key, Name: "Analytics fixture",
 		Permissions: []string{operatorAnalyticsPermission}}, true)
 	if err != nil {
 		t.Fatal(err)
