@@ -132,7 +132,8 @@ type MatchQueueSettings struct {
 // starting workers. Member lookup supplies the game's participant rules.
 func NewMatchmaker(db *sql.DB, rooms *Rooms, members MatchMembers,
 	settings func(context.Context) (MatchQueueSettings, error), logger *slog.Logger) (*Matchmaker, error) {
-	if db == nil || rooms == nil || members == nil || settings == nil {
+	if db == nil || rooms == nil || members == nil || settings == nil ||
+		!rooms.node.Role.AllowsRooms() && rooms.directory == nil {
 		return nil, ErrInvalid
 	}
 	if logger == nil {

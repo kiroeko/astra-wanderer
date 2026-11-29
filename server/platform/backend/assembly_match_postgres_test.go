@@ -3,6 +3,7 @@ package backend
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -23,9 +24,23 @@ func TestPostgresStandaloneMatchTickets(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The queue accepts requests on a gateway without a local room worker.
-	matcher, err := NewMatchmaker(fixture.DB(), rooms, fixture.matchCharacters, func(context.Context) (MatchQueueSettings, error) {
+	settings := func(context.Context) (MatchQueueSettings, error) {
 		return MatchQueueSettings{MaxGroups: 16, TicketLife: 30 * time.Second}, nil
-	}, nil)
+	}
+	if _, err := NewMatchmaker(fixture.DB(), rooms, fixture.matchCharacters, settings, nil); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("match gateway started without a room directory: %v", err)
+	}
+	if err := rooms.EnableCluster(ctx, fixture, rand.Text()+rand.Text(), HostClusterOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		cleanup, stop := context.WithTimeout(context.Background(), 3*time.Second)
+		defer stop()
+		if err := rooms.ReleaseHost(cleanup); err != nil {
+			t.Errorf("release match gateway lease: %v", err)
+		}
+	})
+	matcher, err := NewMatchmaker(fixture.DB(), rooms, fixture.matchCharacters, settings, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
