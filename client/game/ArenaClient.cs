@@ -16,7 +16,7 @@ public partial class ArenaClient : Node2D
     private const string SecondPlaytestTicket = "local-player-2";
     private const int UdpIdentityMismatch = 2002;
 
-    private enum ArenaAction : uint { Melee = 1, AttackBuff = 2, Restart = 3 }
+    private enum ArenaAction : uint { Melee = 1, AttackBuff = 2, Restart = 3, Bow = ExplorationProjectiles.BowAction }
     private enum ArenaEvent : uint { Windup = 1, Hit = 2, Miss = 3 }
 
     private ArenaHud _hud = null!;
@@ -73,6 +73,7 @@ public partial class ArenaClient : Node2D
         _hud.RestartRequested += RequestRestart;
         _hud.InteractionRequested += Interact;
         _hud.FarmPlotRequested += TendFarm;
+        InitializeExpeditionBow();
         RegisterInput();
         ReadLaunchArguments();
     }
@@ -99,6 +100,7 @@ public partial class ArenaClient : Node2D
         if (_client.State != ClientState.Active)
         {
             ResetLocalMelee();
+            _bowDisplay.Clear();
             return;
         }
 
@@ -110,12 +112,15 @@ public partial class ArenaClient : Node2D
 
         UpdateFighters(movement);
         ApplyNotices();
+        UpdateExpeditionBow(_client, movement, delta);
         if (_client.TryRenderLocal(out var authoritative))
             _player.SyncPredictedWindup(authoritative.State, _client.LatestTick);
         if (gameInput && Input.IsActionJustPressed("arena_attack"))
             QueueAction(ArenaAction.Melee, "keyboard");
         if (gameInput && Input.IsActionJustPressed("arena_buff"))
             QueueAction(ArenaAction.AttackBuff);
+        if (gameInput && Input.IsActionJustPressed("expedition_bow"))
+            QueueExpeditionBow(aimAtMouse: true);
         if (gameInput && Input.IsActionJustPressed("arena_restart"))
             RequestRestart();
         UpdateExplorationInteraction(delta);
@@ -449,6 +454,7 @@ public partial class ArenaClient : Node2D
             _roundSnapshotTick = client.LatestTick;
             _restartPending = false;
             _pending.Clear();
+            _bowPending = 0;
             ResetLocalMelee();
             _hud.ClearFeedback();
             _player.ResetTo(playerPosition);
@@ -602,6 +608,11 @@ public partial class ArenaClient : Node2D
         {
             if (!_pending.Remove(receipt.Sequence, out var action))
                 continue;
+            if (action == ArenaAction.Bow)
+            {
+                ApplyBowReceipt(receipt, _client);
+                continue;
+            }
             if (action == ArenaAction.Melee && _pendingMelee == receipt.Sequence)
             {
                 _pendingMelee = 0;
@@ -778,6 +789,7 @@ public partial class ArenaClient : Node2D
         AddKeys("arena_buff", Key.Q);
         AddKeys("arena_restart", Key.R);
         AddKeys("arena_interact", Key.F);
+        AddKeys("expedition_bow", Key.E);
     }
 
     private static void AddKeys(string action, params Key[] keys)

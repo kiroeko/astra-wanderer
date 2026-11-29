@@ -18,6 +18,7 @@ public partial class ArenaClient
             fighter.QueueFree();
         _expeditionFighters.Clear();
         _expeditionTarget = 0;
+        ResetExpeditionBow();
         _dummy.Visible = !IsExpedition;
         _ground.SetExpedition(IsExpedition, _managedGrant?.Map);
         ResetExplorationInteraction();

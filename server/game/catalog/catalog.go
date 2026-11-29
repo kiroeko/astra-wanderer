@@ -113,7 +113,7 @@ func (c *Catalog) Modes(lib *native.Library, rewards *backend.RewardQueue, effec
 			payout := c.ArenaVictory
 			mode.Options.CommitEvents = game.OnDefeat(rewards, mode.Key, native.ArenaDefeatedEvent, native.ArenaNPC, payout.Gold, payout.Item)
 		} else if layout := c.Layouts[mode.Key]; layout != nil {
-			mode.Options.NewWorld = lib.NewExpedition
+			mode.Options.NewWorld = func([]byte) (netcode.World, error) { return lib.NewExpeditionLayout(layout) }
 			if layout.Drop != nil {
 				mode.Options.CommitEvents = game.GuardDropCommitter(effects.Submit, native.ArenaDefeatedEvent, *layout.Drop, layout.Key)
 			}

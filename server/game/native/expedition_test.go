@@ -221,8 +221,9 @@ func TestExpeditionEightPlayersAndVisibilityOverUDP(t *testing.T) {
 		t.Fatal("NPC visibility did not depend on the receiving position")
 	}
 	_, all := room.State()
-	if len(all) != ExpeditionPlayerCapacity+expeditionNPCs {
-		t.Fatalf("authority had %d actors instead of %d", len(all), ExpeditionPlayerCapacity+expeditionNPCs)
+	if len(all) <= ExpeditionPlayerCapacity || len(all) >= ExpeditionPlayerCapacity+len(layout.Guards) ||
+		slices.ContainsFunc(all, func(actor netcode.ActorState) bool { return actor.ID == ArenaNPC+11 }) {
+		t.Fatalf("authority did not limit guard residency to the two watched areas: %+v", all)
 	}
 
 	var sequence uint64
@@ -304,12 +305,14 @@ func TestExpeditionMeleeUsesAuthoritativeHistoricalPosition(t *testing.T) {
 	payload = binary.LittleEndian.AppendUint32(payload, uint32(ArenaNPC))
 	attack := netcode.Command{Actor: actor, Kind: ArenaMelee, Sequence: 11, Payload: payload, ViewTick: 1}
 	input.Seats = nil
+	input.ChunkChanges = []netcode.ChunkChange{{Cell: netcode.ChunkID{}, Awake: true}}
 	input.Tick++
 	input.Commands = []netcode.Command{attack}
 	frame, err = world.Step(input, history)
 	if err != nil || frame.CommandApplied[0] {
 		t.Fatalf("out-of-range history unexpectedly hit: %v %v", frame.CommandApplied, err)
 	}
+	input.ChunkChanges = nil
 	player.X = history[ArenaNPC].X - 350
 	history[actor] = player
 	input.Tick++

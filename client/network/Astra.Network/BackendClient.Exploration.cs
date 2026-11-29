@@ -5,7 +5,7 @@ namespace Astra.Network;
 public sealed record BackendMapRect(Position Min, Position Max);
 public sealed record BackendPortal(string Key, string Name, Position Position, int Radius);
 public sealed record BackendMap(string Key, string Name, BackendMapRect Bounds, Position Camp, bool Indoor,
-    BackendMapRect[]? Blockers);
+    int CellSize, BackendMapRect[]? Blockers);
 public sealed record BackendLoot(string Id, Position Position, BackendItem Item, long Experience);
 public sealed record BackendProgress(int Level, long Experience);
 public sealed record BackendExploration(BackendProgress Progress, BackendLoot[] Drops);

@@ -8,14 +8,13 @@
 #include <array>
 #include <cstdlib>
 #include <limits>
+#include <map>
 #include <stdexcept>
 #include <utility>
 #include <vector>
 
 namespace astra::sim {
 namespace {
-
-constexpr std::size_t combatant_slots = arena_max_players + arena_max_npcs;
 
 struct Health {
     std::int32_t current;
@@ -48,6 +47,23 @@ struct Intent {
     std::optional<Combatant> target;
     std::optional<MeleeAim> historical_aim;
 };
+
+struct ActiveNpc {
+    entt::entity entity;
+    Position spawn;
+    std::unique_ptr<bt::Runner> behavior;
+};
+
+struct DormantNpc {
+    Position position;
+    std::int32_t health;
+    Tick ready_tick;
+    std::unique_ptr<BuffSet> buffs;
+};
+
+constexpr bool is_npc(Combatant id) noexcept {
+    return id == Combatant::npc || static_cast<std::uint32_t>(id) > arena_max_players;
+}
 
 std::int32_t clamp_to_int32(std::int64_t value) noexcept {
     return static_cast<std::int32_t>(std::clamp<std::int64_t>(
@@ -201,6 +217,7 @@ ArenaDescription describe_arena(const ArenaConfig& config, std::uint32_t rate) {
         .bounds = config.bounds,
         .blockers = config.blockers,
         .npc_detection_range = config.npc_detection_range,
+        .stream_npcs = config.stream_npcs,
     };
     if (config.attack_buff_duration_ticks != 0) {
         description.player_attack_buff = BuffDefinition{
@@ -267,6 +284,105 @@ static bool inside_blocker(Position point, std::span<const ArenaBounds> blockers
     });
 }
 
+namespace {
+
+std::int32_t cell_at(std::int32_t coordinate, std::int32_t cell_size) noexcept {
+    return coordinate / cell_size - (coordinate % cell_size < 0);
+}
+
+class MovementCollision {
+public:
+    explicit MovementCollision(std::vector<ArenaBounds> initial) : blocks_(std::move(initial)) {}
+
+    void replace(std::span<const ArenaBounds> blocks, std::int32_t cell_size) {
+        if (cell_size <= 0) {
+            throw std::invalid_argument("Collision cell size must be positive.");
+        }
+        std::vector<ArenaBounds> next_blocks(blocks.begin(), blocks.end());
+        Columns next_columns;
+        // The authored map catalog applies the same limit to the full release.
+        std::int64_t references_left = 1 << 20;
+        for (std::size_t id = 0; id < next_blocks.size(); ++id) {
+            const auto& [min, max] = next_blocks[id];
+            if (min.x > max.x || min.z > max.z) {
+                throw std::invalid_argument("Invalid collision block.");
+            }
+            const auto [first, last] = envelope(min, max, cell_size);
+            const auto width = static_cast<std::int64_t>(last.x) - first.x + 1;
+            const auto depth = static_cast<std::int64_t>(last.z) - first.z + 1;
+            if (depth > references_left / width) {
+                throw std::invalid_argument("Collision tiles exceed the reference budget.");
+            }
+            references_left -= width * depth;
+            for (std::int64_t x = first.x; x <= last.x; ++x) {
+                auto& column = next_columns[static_cast<std::int32_t>(x)];
+                for (std::int64_t z = first.z; z <= last.z; ++z) {
+                    column[static_cast<std::int32_t>(z)].push_back(id);
+                }
+            }
+        }
+        marked_.resize(next_blocks.size());
+        blocks_ = std::move(next_blocks);
+        columns_ = std::move(next_columns);
+        cell_size_ = cell_size;
+        last_envelope_.reset();
+    }
+
+    std::span<const ArenaBounds> for_path(Position from, Position to) {
+        if (cell_size_ == 0) return blocks_;
+        const auto query = envelope(from, to, cell_size_);
+        if (last_envelope_ == query) return candidates_;
+        ids_.clear();
+        const auto& [first, last] = query;
+        for (auto x = columns_.lower_bound(first.x); x != columns_.end() && x->first <= last.x; ++x) {
+            auto& rows = x->second;
+            for (auto z = rows.lower_bound(first.z); z != rows.end() && z->first <= last.z; ++z) {
+                for (const auto id : z->second) {
+                    if (!marked_[id]) {
+                        ids_.push_back(id);
+                        marked_[id] = true;
+                    }
+                }
+            }
+        }
+        // Obstacles are supplied in authored order, matching unindexed clipping.
+        std::ranges::sort(ids_);
+        candidates_.clear();
+        if (candidates_.capacity() < ids_.size()) {
+            candidates_.reserve(std::max(ids_.size(), candidates_.capacity() * 2));
+        }
+        for (const auto id : ids_) {
+            candidates_.push_back(blocks_[id]);
+            marked_[id] = false;
+        }
+        last_envelope_ = query;
+        return candidates_;
+    }
+
+    bool contains(Position point) {
+        return inside_blocker(point, for_path(point, point));
+    }
+
+private:
+    using Envelope = std::pair<Position, Position>;
+    using Columns = std::map<std::int32_t, std::map<std::int32_t, std::vector<std::size_t>>>;
+
+    static Envelope envelope(Position from, Position to, std::int32_t cell_size) noexcept {
+        return {{cell_at(std::min(from.x, to.x), cell_size), cell_at(std::min(from.z, to.z), cell_size)},
+                {cell_at(std::max(from.x, to.x), cell_size), cell_at(std::max(from.z, to.z), cell_size)}};
+    }
+
+    std::vector<ArenaBounds> blocks_;
+    Columns columns_;
+    std::int32_t cell_size_{};
+    std::optional<Envelope> last_envelope_;
+    std::vector<std::uint8_t> marked_;
+    std::vector<std::size_t> ids_;
+    std::vector<ArenaBounds> candidates_;
+};
+
+} // namespace
+
 bool is_in_range(Position origin, Position target, std::int32_t radius) noexcept {
     const auto x = std::abs(static_cast<std::int64_t>(target.x) - origin.x);
     const auto z = std::abs(static_cast<std::int64_t>(target.z) - origin.z);
@@ -279,38 +395,34 @@ bool is_in_range(Position origin, Position target, std::int32_t radius) noexcept
 struct Arena::State {
     explicit State(ArenaDescription description)
         : actors(std::move(description.attributes)), registry(actors.state_->registry),
+          npc_tree(npc_behavior_tree(description.npc_behavior)),
+          npc_initial_variables(std::move(description.npc_initial_variables)),
+          npc_trace_capacity(description.npc_trace_capacity),
           player_attack_buff(std::move(description.player_attack_buff)),
-          player_template(std::move(description.player)), bounds(description.bounds), blockers(std::move(description.blockers)),
-          npc_detection_range(description.npc_detection_range) {
+          player_template(std::move(description.player)), npc_template(std::move(description.npc)),
+          bounds(description.bounds), collision(std::move(description.blockers)),
+          npc_detection_range(description.npc_detection_range), stream_npcs(description.stream_npcs) {
         if (description.player_capacity == 0 || description.player_capacity > arena_max_players ||
             description.additional_npcs.size() >= arena_max_npcs || npc_detection_range < 0 ||
+            (stream_npcs && !description.additional_npcs.empty()) ||
             (bounds && (bounds->minimum.x > bounds->maximum.x || bounds->minimum.z > bounds->maximum.z))) {
             throw std::invalid_argument("Invalid arena bounds or fighter capacity.");
         }
-        entities.fill(entt::null);
+        player_entities.fill(entt::null);
         for (std::size_t i = 0; i < description.player_capacity; ++i) {
             players.push_back(player_combatant(i));
         }
         combatants = players;
-        entities[0] = configure_fighter(player_template);
-        const auto tree = npc_behavior_tree(description.npc_behavior);
-        const auto create_npc = [&](const FighterDescription& fighter) {
-            const auto id = npc_combatant(npcs.size());
-            entities[static_cast<std::size_t>(id)] = configure_fighter(fighter);
-            npcs.push_back(id);
-            combatants.push_back(id);
-            npc_behaviors.push_back(std::make_unique<bt::Runner>(bt::RunnerDescription{
-                .tree = tree, .initial_variables = description.npc_initial_variables,
-                .trace_capacity = description.npc_trace_capacity,
-            }));
-        };
-        create_npc(description.npc);
-        for (const auto& fighter : description.additional_npcs) {
-            create_npc(fighter);
+        player_entities[0] = configure_fighter(player_template);
+        if (!stream_npcs) {
+            add_npc(Combatant::npc, npc_template, npc_template.spawn);
+            for (const auto& fighter : description.additional_npcs) {
+                add_npc(npc_combatant(npcs.size()), fighter, fighter.spawn);
+            }
         }
         if (player_attack_buff) {
             // Use the same validation as an in-game application, on a copy of the initial attributes.
-            auto initial_attributes = registry.get<BuffSet>(entities[0]);
+            auto initial_attributes = registry.get<BuffSet>(player_entities[0]);
             (void)initial_attributes.apply(*player_attack_buff, 0);
         }
         events.reserve(combatants.size() * 3);
@@ -324,39 +436,129 @@ struct Arena::State {
                 std::clamp(point.z, bounds->minimum.z, bounds->maximum.z)};
     }
 
-    entt::entity configure_fighter(const FighterDescription& description) {
-        const auto actor = actors.spawn(description.actor);
-        const auto entity = actors.state_->entity_for(actor);
-        const auto& attributes = actors.attributes(actor);
-        const auto bind = [&](const std::string& name, std::int32_t minimum, bool allow_decimal = false) {
-            const auto id = attributes.require_attribute(name);
-            const auto type = actors.catalog().definition(id).type;
-            if (type != AttributeType::integer && !(allow_decimal && type == AttributeType::decimal)) {
-                throw AttributeError(AttributeErrorCode::type_mismatch, name);
-            }
-            if (actors.catalog().numeric_bounds(id)->minimum < minimum) {
-                throw AttributeError(AttributeErrorCode::invalid_definition, name);
-            }
-            return id;
-        };
-        const FighterAttributes fields{
-            bind(description.max_health_attribute, 1), bind(description.movement_attribute, 0),
-            bind(description.damage_attribute, 0, true), bind(description.range_attribute, 0),
-        };
-        const auto maximum = std::get<std::int32_t>(attributes.effective(fields.max_health).value());
-        const auto current = description.current_health.value_or(maximum);
-        if (current < 0 || current > maximum) {
-            throw std::invalid_argument("Current health must be between zero and the actor's maximum health.");
+    entt::entity add_npc(Combatant id, const FighterDescription& fighter, Position spawn) {
+        const auto count = npcs.size() + 1;
+        if (npcs.capacity() < count) {
+            const auto capacity = std::max(count, 2 * npcs.capacity());
+            combatants.reserve(players.size() + capacity);
+            impacts.reserve(players.size() + capacity);
+            npcs.reserve(capacity);
         }
-        registry.emplace<FighterAttributes>(entity, fields);
+        auto runner = std::make_unique<bt::Runner>(bt::RunnerDescription{
+            .tree = npc_tree, .initial_variables = npc_initial_variables,
+            .trace_capacity = npc_trace_capacity,
+        });
+        const auto entity = configure_fighter(fighter);
+        try {
+            active_npcs.emplace(id, ActiveNpc{entity, spawn, std::move(runner)});
+        } catch (...) {
+            registry.destroy(entity);
+            throw;
+        }
+        const auto index = std::ranges::lower_bound(npcs, id) - npcs.begin();
+        npcs.insert(npcs.begin() + index, id);
+        combatants.insert(combatants.begin() + static_cast<std::ptrdiff_t>(players.size()) + index, id);
+        return entity;
+    }
+
+    void wake_npc(Combatant id, Position spawn) {
+        if (!stream_npcs || !is_npc(id)) {
+            throw std::invalid_argument("Expected a streamed NPC identifier.");
+        }
+        if (active_npcs.contains(id)) {
+            return;
+        }
+        auto fighter = npc_template;
+        fighter.spawn = spawn;
+        const auto cold = dormant_npcs.find(id);
+        if (cold == dormant_npcs.end()) {
+            add_npc(id, fighter, spawn);
+            return;
+        }
+        const auto& saved = cold->second;
+        fighter.spawn = saved.position;
+        const auto entity = add_npc(id, fighter, spawn);
+        if (saved.buffs) {
+            auto& buffs = registry.get<BuffSet>(entity);
+            buffs = std::move(*saved.buffs);
+            buffs.advance_to(tick);
+        }
+        registry.get<Health>(entity).current = saved.health;
+        clamp_health(entity);
+        registry.get<MeleeAttack>(entity).ready_tick = saved.ready_tick;
+        dormant_npcs.erase(cold);
+    }
+
+    [[nodiscard]] bool sleep_npc(Combatant id) {
+        if (!stream_npcs || !is_npc(id)) {
+            throw std::invalid_argument("Expected a streamed NPC identifier.");
+        }
+        const auto entry = active_npcs.find(id);
+        if (entry == active_npcs.end()) {
+            return true;
+        }
+        const auto entity = entry->second.entity;
+        auto [position, health, attack, buffs] = registry.get<Position, Health, MeleeAttack, BuffSet>(entity);
+        if (attack.impact || std::ranges::any_of(players, [&](Combatant seat) {
+                const auto player = entity_for(seat);
+                if (player == entt::null) return false;
+                const auto& impact = registry.get<MeleeAttack>(player).impact;
+                return impact && impact->target == id;
+            })) {
+            return false;
+        }
+        const auto maximum = fighter_attribute(entity, &FighterAttributes::max_health);
+        const bool changed_buffs = buffs.next_handle_ != 1;
+        if (position != entry->second.spawn || health.current != maximum || attack.ready_tick != 0 || changed_buffs) {
+            dormant_npcs.emplace(id, DormantNpc{position, health.current, attack.ready_tick,
+                changed_buffs ? std::make_unique<BuffSet>(buffs) : nullptr});
+        }
+        const auto index = std::ranges::lower_bound(npcs, id) - npcs.begin();
+        npcs.erase(npcs.begin() + index);
+        combatants.erase(combatants.begin() + static_cast<std::ptrdiff_t>(players.size()) + index);
+        registry.destroy(entity);
+        active_npcs.erase(entry);
+        return true;
+    }
+
+    entt::entity configure_fighter(const FighterDescription& description) {
         const auto position = in_bounds(description.spawn);
-        if (inside_blocker(position, blockers)) {
+        if (collision.contains(position)) {
             throw std::invalid_argument("Fighter spawn overlaps an obstacle.");
         }
-        registry.emplace<Position>(entity, position);
-        registry.emplace<Health>(entity, current);
-        registry.emplace<MeleeAttack>(entity, description.windup_ticks, description.cooldown_ticks);
-        registry.emplace<Intent>(entity);
+        const auto actor = actors.spawn(description.actor);
+        const auto entity = actors.state_->entity_for(actor);
+        try {
+            const auto& attributes = actors.attributes(actor);
+            const auto bind = [&](const std::string& name, std::int32_t minimum, bool allow_decimal = false) {
+                const auto id = attributes.require_attribute(name);
+                const auto type = actors.catalog().definition(id).type;
+                if (type != AttributeType::integer && !(allow_decimal && type == AttributeType::decimal)) {
+                    throw AttributeError(AttributeErrorCode::type_mismatch, name);
+                }
+                if (actors.catalog().numeric_bounds(id)->minimum < minimum) {
+                    throw AttributeError(AttributeErrorCode::invalid_definition, name);
+                }
+                return id;
+            };
+            const FighterAttributes fields{
+                bind(description.max_health_attribute, 1), bind(description.movement_attribute, 0),
+                bind(description.damage_attribute, 0, true), bind(description.range_attribute, 0),
+            };
+            const auto maximum = std::get<std::int32_t>(attributes.effective(fields.max_health).value());
+            const auto current = description.current_health.value_or(maximum);
+            if (current < 0 || current > maximum) {
+                throw std::invalid_argument("Current health must be between zero and the actor's maximum health.");
+            }
+            registry.emplace<FighterAttributes>(entity, fields);
+            registry.emplace<Position>(entity, position);
+            registry.emplace<Health>(entity, current);
+            registry.emplace<MeleeAttack>(entity, description.windup_ticks, description.cooldown_ticks);
+            registry.emplace<Intent>(entity);
+        } catch (...) {
+            registry.destroy(entity);
+            throw;
+        }
         return entity;
     }
 
@@ -364,7 +566,7 @@ struct Arena::State {
         if (std::ranges::find(players, seat) == players.end()) {
             throw std::invalid_argument("Expected a player seat.");
         }
-        return entities[static_cast<std::size_t>(seat)];
+        return player_entities[static_cast<std::size_t>(seat)];
     }
 
     void spawn_player(Combatant seat, FighterDescription fighter, std::optional<Position> position) {
@@ -379,7 +581,7 @@ struct Arena::State {
             fighter.spawn.x = clamp_to_int32(static_cast<std::int64_t>(fighter.spawn.x) - 700 * (slot % 3));
             fighter.spawn.z = clamp_to_int32(static_cast<std::int64_t>(fighter.spawn.z) + 900 * (1 + slot / 3));
         }
-        if (inside_blocker(in_bounds(fighter.spawn), blockers)) {
+        if (collision.contains(in_bounds(fighter.spawn))) {
             fighter.spawn = player_template.spawn;
         }
         entity = configure_fighter(fighter);
@@ -432,6 +634,8 @@ struct Arena::State {
         }
         ++tick;
         events.clear();
+        last_npc_steps = 0;
+        last_movement_blockers_tested = 0;
 
         actors.advance_to(tick);
         for (std::size_t i = 0; i < players.size(); ++i) {
@@ -446,7 +650,7 @@ struct Arena::State {
             intent = {.move = input.move, .attack = input.attack};
             if (input.attack) {
                 if (input.historical_aim) {
-                    if (std::ranges::find(npcs, input.historical_aim->target) != npcs.end()) {
+                    if (active_npcs.contains(input.historical_aim->target)) {
                         intent.target = input.historical_aim->target;
                         intent.historical_aim = input.historical_aim;
                     }
@@ -460,10 +664,15 @@ struct Arena::State {
             }
         }
 
-        for (std::size_t i = 0; i < npcs.size(); ++i) {
-            const auto id = npcs[i];
-            const auto npc = entity_for(id);
+        for (const auto id : npcs) {
+            const auto& active = active_npcs.at(id);
+            const auto npc = active.entity;
             clamp_health(npc);
+            const bool can_fight = registry.get<Health>(npc).current > 0;
+            if (stream_npcs && !can_fight) {
+                registry.get<Intent>(npc) = {};
+                continue;
+            }
             const auto target = nearest_target(id, players, npc_detection_range);
             const auto position = registry.get<Position>(npc);
             auto& intent = registry.get<Intent>(npc);
@@ -471,9 +680,10 @@ struct Arena::State {
             NpcTasks tasks({
                 position, target ? registry.get<Position>(entity_for(*target)) : position,
                 fighter_attribute(npc, &FighterAttributes::range),
-                alive(id) && target.has_value(), registry.get<MeleeAttack>(npc).impact.has_value(),
+                can_fight && target.has_value(), registry.get<MeleeAttack>(npc).impact.has_value(),
             }, intent);
-            (void)npc_behaviors[i]->tick(tick, tasks);
+            (void)active.behavior->tick(tick, tasks);
+            ++last_npc_steps;
         }
 
         move_fighters();
@@ -495,7 +705,13 @@ struct Arena::State {
                 next.x = std::clamp(next.x, std::min(position.x, goal.x), std::max(position.x, goal.x));
                 next.z = std::clamp(next.z, std::min(position.z, goal.z), std::max(position.z, goal.z));
             }
-            position = clip_movement(position, next, bounds ? &*bounds : nullptr, blockers);
+            next = in_bounds(next);
+            if (next == position) {
+                continue;
+            }
+            const auto blockers = collision.for_path(position, next);
+            last_movement_blockers_tested += blockers.size();
+            position = clip_movement(position, next, nullptr, blockers);
         }
     }
 
@@ -524,8 +740,7 @@ struct Arena::State {
     }
 
     void resolve_attacks() {
-        std::array<CombatEvent, combatant_slots> impacts{};
-        std::size_t impact_count = 0;
+        impacts.clear();
 
         // Evaluate all impacts before applying damage, so same-tick attacks can trade.
         for (const Combatant source : combatants) {
@@ -542,28 +757,40 @@ struct Arena::State {
             const bool confirmed = attack.impact->confirmed_in_history;
             attack.impact.reset();
             const bool hit = alive(target) && (confirmed || in_attack_range(source, target));
-            impacts[impact_count++] = {
+            impacts.push_back({
                 hit ? CombatEventKind::attack_hit : CombatEventKind::attack_missed,
                 tick, source, target, hit ? fighter_attribute(attacker, &FighterAttributes::damage) : 0,
-            };
+            });
         }
 
-        for (CombatEvent impact : std::span(impacts).first(impact_count)) {
+        for (const auto& impact : impacts) {
             if (impact.kind == CombatEventKind::attack_hit) {
-                const auto victim = entity_for(impact.target);
-                auto& health = registry.get<Health>(victim);
-                const bool was_alive = health.current > 0;
-                impact.damage = std::min(impact.damage, health.current);
-                health.current -= impact.damage;
-                events.push_back(impact);
-                if (was_alive && health.current == 0) {
-                    registry.get<MeleeAttack>(victim).impact.reset();
-                    events.push_back({CombatEventKind::defeated, tick, impact.source, impact.target});
-                }
+                resolve_hit(impact.source, impact.target, impact.damage);
             } else {
                 events.push_back(impact);
             }
         }
+    }
+
+    void resolve_hit(Combatant source, Combatant target, std::int32_t damage) {
+        const auto victim = entity_for(target);
+        auto& health = registry.get<Health>(victim);
+        const bool was_alive = health.current > 0;
+        damage = std::min(damage, health.current);
+        health.current -= damage;
+        events.push_back({CombatEventKind::attack_hit, tick, source, target, damage});
+        if (was_alive && health.current == 0) {
+            registry.get<MeleeAttack>(victim).impact.reset();
+            events.push_back({CombatEventKind::defeated, tick, source, target});
+        }
+    }
+
+    [[nodiscard]] bool damage_npc(Combatant owner, Combatant target, std::int32_t damage) {
+        if (damage <= 0 || is_npc(owner) || entity_for(owner) == entt::null || !is_npc(target) || !alive(target)) {
+            return false;
+        }
+        resolve_hit(owner, target, damage);
+        return true;
     }
 
     [[nodiscard]] FighterSnapshot fighter_snapshot(Combatant who) const {
@@ -599,11 +826,11 @@ struct Arena::State {
     }
 
     [[nodiscard]] entt::entity entity_for(Combatant who) const {
-        const auto index = static_cast<std::size_t>(who);
-        if (index >= entities.size()) {
-            throw std::invalid_argument("Unknown combatant.");
+        if (!is_npc(who)) {
+            return player_entities[static_cast<std::size_t>(who)];
         }
-        return entities[index];
+        const auto active = active_npcs.find(who);
+        return active != active_npcs.end() ? active->second.entity : entt::null;
     }
 
     [[nodiscard]] entt::entity require_fighter(Combatant who) const {
@@ -621,16 +848,23 @@ struct Arena::State {
 
     ActorStore actors;
     entt::registry& registry;
-    std::array<entt::entity, combatant_slots> entities;
+    // Player combatant codes occupy [0, 8] except 1, which is the first NPC.
+    std::array<entt::entity, arena_max_players + 1> player_entities;
     std::vector<Combatant> players, npcs, combatants;
+    std::map<Combatant, ActiveNpc> active_npcs;
+    std::map<Combatant, DormantNpc> dormant_npcs;
     Tick tick{};
-    std::vector<CombatEvent> events;
-    std::vector<std::unique_ptr<bt::Runner>> npc_behaviors;
+    std::vector<CombatEvent> events, impacts;
+    std::size_t last_npc_steps{}, last_movement_blockers_tested{};
+    std::shared_ptr<const bt::Tree> npc_tree;
+    std::vector<bt::VariableValue> npc_initial_variables;
+    std::size_t npc_trace_capacity;
     std::optional<BuffDefinition> player_attack_buff;
-    FighterDescription player_template;
+    FighterDescription player_template, npc_template;
     std::optional<ArenaBounds> bounds;
-    std::vector<ArenaBounds> blockers;
+    MovementCollision collision;
     std::int32_t npc_detection_range;
+    bool stream_npcs;
 };
 
 Arena::Arena(const ArenaConfig& config, std::uint32_t rate) : Arena(describe_arena(config, rate)) {
@@ -643,6 +877,9 @@ Arena::Arena(ArenaDescription description)
 Arena::~Arena() = default;
 
 std::vector<std::uint8_t> Arena::save_checkpoint() const {
+    if (state_->stream_npcs) {
+        throw std::logic_error("Streamed expedition checkpoints are managed by the room.");
+    }
     checkpoint::Writer writer;
     writer.number<std::uint32_t>(1);
     writer.number(rate_);
@@ -667,8 +904,8 @@ std::vector<std::uint8_t> Arena::save_checkpoint() const {
         }
         buffs.write_checkpoint(writer);
     }
-    for (const auto& runner : state_->npc_behaviors) {
-        runner->write_checkpoint(writer);
+    for (const auto id : state_->npcs) {
+        state_->active_npcs.at(id).behavior->write_checkpoint(writer);
     }
     writer.count(state_->events.size());
     for (const auto& event : state_->events) {
@@ -681,6 +918,9 @@ std::vector<std::uint8_t> Arena::save_checkpoint() const {
 }
 
 void Arena::restore_checkpoint(std::span<const std::uint8_t> bytes) {
+    if (state_->stream_npcs) {
+        throw std::logic_error("Streamed expedition checkpoints are managed by the room.");
+    }
     using checkpoint::require;
     checkpoint::Reader reader(bytes);
     require(reader.number<std::uint32_t>() == 1 && reader.number<std::uint32_t>() == rate_);
@@ -704,7 +944,7 @@ void Arena::restore_checkpoint(std::span<const std::uint8_t> bytes) {
         const auto entity = next->require_fighter(who);
         auto [position, health, attack, buffs] = next->registry.get<Position, Health, MeleeAttack, BuffSet>(entity);
         position = reader.position();
-        require(position == next->in_bounds(position) && !inside_blocker(position, next->blockers));
+        require(position == next->in_bounds(position) && !next->collision.contains(position));
         health.current = reader.integer();
         attack.windup_ticks = reader.number<std::uint32_t>();
         attack.cooldown_ticks = reader.number<std::uint32_t>();
@@ -719,8 +959,8 @@ void Arena::restore_checkpoint(std::span<const std::uint8_t> bytes) {
         require(health.current >= 0 && health.current <= next->fighter_attribute(entity, &FighterAttributes::max_health));
     }
     next->actors.state_->tick = next->tick;
-    for (const auto& runner : next->npc_behaviors) {
-        runner->read_checkpoint(reader, next->tick);
+    for (const auto id : next->npcs) {
+        next->active_npcs.at(id).behavior->read_checkpoint(reader, next->tick);
     }
     const auto events = reader.count(next->combatants.size() * 3);
     for (std::uint32_t i = 0; i < events; ++i) {
@@ -753,6 +993,34 @@ void Arena::spawn_player(Combatant seat, const FighterConfig& config, std::optio
     state_->spawn_player(seat, describe_fighter(config, rate_), position);
 }
 
+void Arena::wake_npc(Combatant id, Position spawn) {
+    state_->wake_npc(id, spawn);
+}
+
+bool Arena::sleep_npc(Combatant id) {
+    return state_->sleep_npc(id);
+}
+
+std::span<const Combatant> Arena::active_npcs() const noexcept {
+    return state_->npcs;
+}
+
+std::size_t Arena::last_npc_steps() const noexcept {
+    return state_->last_npc_steps;
+}
+
+std::size_t Arena::last_movement_blockers_tested() const noexcept {
+    return state_->last_movement_blockers_tested;
+}
+
+void Arena::set_collision_blocks(std::span<const ArenaBounds> blocks, std::int32_t cell_size) {
+    state_->collision.replace(blocks, cell_size);
+}
+
+bool Arena::damage_npc(Combatant owner, Combatant target, std::int32_t damage) {
+    return state_->damage_npc(owner, target, damage);
+}
+
 Position Arena::camp() const noexcept { return state_->player_template.spawn; }
 
 std::optional<FighterSnapshot> Arena::fighter(Combatant who) const {
@@ -763,7 +1031,8 @@ std::optional<FighterSnapshot> Arena::fighter(Combatant who) const {
 }
 
 ArenaSnapshot Arena::snapshot() const {
-    return {state_->tick, fighter(Combatant::player).value_or(FighterSnapshot{}), state_->fighter_snapshot(Combatant::npc)};
+    return {state_->tick, fighter(Combatant::player).value_or(FighterSnapshot{}),
+        fighter(Combatant::npc).value_or(FighterSnapshot{})};
 }
 
 Tick Arena::tick() const noexcept {
@@ -799,8 +1068,8 @@ std::optional<AttributeValue> Arena::attribute(Combatant target, std::string_vie
     return state_->registry.get<BuffSet>(state_->require_fighter(target)).effective(name);
 }
 
-const bt::Runner& Arena::npc_behavior() const noexcept {
-    return *state_->npc_behaviors.front();
+const bt::Runner& Arena::npc_behavior() const {
+    return *state_->active_npcs.at(Combatant::npc).behavior;
 }
 
 std::span<const CombatEvent> Arena::events() const noexcept {

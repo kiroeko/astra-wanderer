@@ -70,6 +70,7 @@ struct ArenaConfig {
     std::optional<ArenaBounds> bounds{};
     std::vector<ArenaBounds> blockers{};
     std::int32_t npc_detection_range{};
+    bool stream_npcs{};
 };
 
 // The arena binds its combat rules to fields already owned by each actor.
@@ -98,9 +99,10 @@ struct ArenaDescription {
     std::optional<ArenaBounds> bounds{};
     std::vector<ArenaBounds> blockers{};
     std::int32_t npc_detection_range{};
+    bool stream_npcs{};
 };
 
-enum class Combatant : std::uint8_t {
+enum class Combatant : std::uint32_t {
     player,
     npc,
     second_player,
@@ -180,6 +182,16 @@ public:
     void step_inputs(std::span<const PlayerInput> inputs);
     void set_player_present(Combatant seat, bool present);
     void spawn_player(Combatant seat, const FighterConfig& config, std::optional<Position> position);
+    // The host supplies stable NPC IDs and authored spawns as each area becomes active.
+    void wake_npc(Combatant id, Position spawn);
+    // A pending melee impact keeps its source and target resident until it resolves.
+    [[nodiscard]] bool sleep_npc(Combatant id);
+    [[nodiscard]] std::span<const Combatant> active_npcs() const noexcept;
+    [[nodiscard]] std::size_t last_npc_steps() const noexcept;
+    [[nodiscard]] std::size_t last_movement_blockers_tested() const noexcept;
+    void set_collision_blocks(std::span<const ArenaBounds> blocks, std::int32_t cell_size = 8'000);
+    // Apply a server-resolved projectile hit after the melee step at the same tick.
+    [[nodiscard]] bool damage_npc(Combatant owner, Combatant target, std::int32_t damage);
     [[nodiscard]] Position camp() const noexcept;
     [[nodiscard]] Tick tick() const noexcept;
     [[nodiscard]] std::optional<FighterSnapshot> fighter(Combatant who) const;
@@ -190,7 +202,7 @@ public:
     std::size_t remove_buffs_from_source(Combatant target, BuffSource source);
     [[nodiscard]] std::span<const BuffInstance> buffs(Combatant target) const;
     [[nodiscard]] std::optional<AttributeValue> attribute(Combatant target, std::string_view name) const;
-    [[nodiscard]] const bt::Runner& npc_behavior() const noexcept;
+    [[nodiscard]] const bt::Runner& npc_behavior() const;
 
     // A private state image of a completed step. Restore requires the same arena configuration.
     [[nodiscard]] std::vector<std::uint8_t> save_checkpoint() const;

@@ -118,6 +118,8 @@ type SeatChange struct {
 type PlayerInput struct {
 	Actor ActorID
 	Move  Direction
+	// Observing includes an attached peer waiting for its first current baseline.
+	Observing bool `json:",omitempty"`
 }
 
 // StepInput is one ordered, mode-defined sample consumed during this world tick.
@@ -322,6 +324,12 @@ func prepareWorld(config RoomConfig, initial []byte, factory WorldFactory) (_ Wo
 	}
 	if rate != config.TicksPerSecond {
 		return nil, Frame{}, errors.New("world tick rate differs from room tick rate")
+	}
+	if configurable, ok := world.(interface{ ConfigureRoom(RoomConfig) error }); ok {
+		operation = "configure world resource limits"
+		if err := configurable.ConfigureRoom(config); err != nil {
+			return nil, Frame{}, err
+		}
 	}
 	operation = "initialize world frame"
 	frame, err = world.InitialFrame()

@@ -12,13 +12,14 @@ static_assert(sizeof(AstraPlayerCommand) == 12);
 static_assert(sizeof(AstraPlayerProfile) == 28);
 static_assert(sizeof(AstraArenaFrame) == 328);
 static_assert(sizeof(AstraExpeditionCommand) == 32);
-static_assert(sizeof(AstraExpeditionFrame) == 1864);
-static_assert(ASTRA_EXPEDITION_PLAYERS == arena_max_players && ASTRA_EXPEDITION_NPCS == arena_max_npcs);
+static_assert(sizeof(AstraExpeditionFrame) == 1392);
+static_assert(sizeof(AstraExpeditionNPC) == 48);
+static_assert(ASTRA_EXPEDITION_PLAYERS == arena_max_players);
 
 namespace {
 
 constexpr std::array seats{Combatant::player, Combatant::second_player};
-constexpr uint32_t max_map_blockers = 32;
+constexpr uint32_t stack_map_blockers = 32;
 
 Position decode_point(AstraMapPoint point) {
     return {point.x, point.z};
@@ -106,10 +107,11 @@ int32_t copy_frame(const Arena& arena, AstraArenaFrame& frame, std::array<uint32
     return 0;
 }
 
-int32_t copy_frame(const Arena& arena, AstraExpeditionFrame& frame,
+int32_t copy_frame(const Arena& arena, AstraExpeditionFrame& frame, std::span<AstraExpeditionNPC> npcs,
                    std::array<uint32_t, ASTRA_EXPEDITION_PLAYERS> applied = {}) {
     const auto events = arena.events();
-    if (events.size() > std::size(frame.events)) {
+    const auto active = arena.active_npcs();
+    if (events.size() > std::size(frame.events) || active.size() > npcs.size()) {
         return -1;
     }
     frame = {};
@@ -117,8 +119,10 @@ int32_t copy_frame(const Arena& arena, AstraExpeditionFrame& frame,
         frame.players[i] = view(arena, player_combatant(i));
         frame.applied[i] = applied[i];
     }
-    for (std::size_t i = 0; i < std::size(frame.npcs); ++i) {
-        frame.npcs[i] = view(arena, npc_combatant(i));
+    frame.npc_count = static_cast<uint32_t>(active.size());
+    frame.npc_steps = static_cast<uint32_t>(arena.last_npc_steps());
+    for (std::size_t i = 0; i < active.size(); ++i) {
+        npcs[i] = {static_cast<uint32_t>(active[i]), view(arena, active[i])};
     }
     for (const auto& event : events) {
         frame.events[frame.event_count++] = encode_event(event);
@@ -207,10 +211,8 @@ int32_t astra_arena_spawn_player(void* handle, uint32_t seat, const AstraPlayerP
 }
 
 void* astra_expedition_create_map_at_rate(const AstraMapRect* bounds, const AstraMapPoint* camp, int32_t detection_range,
-                                 const AstraMapRect* blockers, uint32_t blocker_count,
-                                 const AstraMapPoint* guards, uint32_t guard_count, uint32_t rate) {
-    if (!bounds || !camp || detection_range <= 0 || !guards || guard_count == 0 ||
-        guard_count > ASTRA_EXPEDITION_NPCS || blocker_count > max_map_blockers || (blocker_count && !blockers)) {
+                                        uint32_t rate) {
+    if (!bounds || !camp || detection_range <= 0 || !valid_rect(decode_rect(*bounds))) {
         return nullptr;
     }
     try {
@@ -219,19 +221,7 @@ void* astra_expedition_create_map_at_rate(const AstraMapRect* bounds, const Astr
         config.bounds = decode_rect(*bounds);
         config.player.spawn = decode_point(*camp);
         config.npc_detection_range = detection_range;
-        config.npc.spawn = decode_point(guards[0]);
-        for (uint32_t i = 1; i < guard_count; ++i) {
-            auto npc = config.npc;
-            npc.spawn = decode_point(guards[i]);
-            config.additional_npcs.push_back(npc);
-        }
-        for (uint32_t i = 0; i < blocker_count; ++i) {
-            const auto rect = decode_rect(blockers[i]);
-            if (!valid_rect(rect)) {
-                return nullptr;
-            }
-            config.blockers.push_back(rect);
-        }
+        config.stream_npcs = true;
         auto arena = std::make_unique<Arena>(config, rate);
         arena->set_player_present(Combatant::player, false);
         return arena.release();
@@ -240,26 +230,91 @@ void* astra_expedition_create_map_at_rate(const AstraMapRect* bounds, const Astr
     }
 }
 
+int32_t astra_expedition_set_collision(void* handle, const AstraMapRect* blockers, uint32_t count, int32_t cell_size) {
+    if (!handle || cell_size <= 0 || (count && !blockers)) {
+        return -1;
+    }
+    try {
+        std::vector<ArenaBounds> shapes;
+        shapes.reserve(count);
+        for (uint32_t i = 0; i < count; ++i) {
+            const auto rect = decode_rect(blockers[i]);
+            if (!valid_rect(rect)) {
+                return -1;
+            }
+            shapes.push_back(rect);
+        }
+        static_cast<Arena*>(handle)->set_collision_blocks(shapes, cell_size);
+        return 0;
+    } catch (...) {
+        return -1;
+    }
+}
+
+int32_t astra_expedition_wake_npc(void* handle, uint32_t code, int32_t x, int32_t z) {
+    if (!handle) {
+        return -1;
+    }
+    try {
+        static_cast<Arena*>(handle)->wake_npc(static_cast<Combatant>(code), {x, z});
+        return 0;
+    } catch (...) {
+        return -1;
+    }
+}
+
+int32_t astra_expedition_sleep_npc(void* handle, uint32_t code) {
+    if (!handle) {
+        return -1;
+    }
+    try {
+        return static_cast<Arena*>(handle)->sleep_npc(static_cast<Combatant>(code)) ? 0 : 1;
+    } catch (...) {
+        return -1;
+    }
+}
+
+int32_t astra_expedition_damage_npc(void* handle, uint32_t source, uint32_t target, int32_t damage) {
+    if (!handle) {
+        return -1;
+    }
+    try {
+        return static_cast<Arena*>(handle)->damage_npc(static_cast<Combatant>(source),
+            static_cast<Combatant>(target), damage) ? 0 : 1;
+    } catch (...) {
+        return -1;
+    }
+}
+
 int32_t astra_step_map_move(int32_t x, int32_t z, int32_t dx, int32_t dz, int32_t speed,
                             const AstraMapRect* bounds, const AstraMapRect* blockers, uint32_t blocker_count,
                             int32_t* next_x, int32_t* next_z) {
-    if (!bounds || !next_x || !next_z || blocker_count > max_map_blockers || (blocker_count && !blockers)) {
+    if (!bounds || !next_x || !next_z || (blocker_count && !blockers)) {
         return -1;
     }
     const auto limit = decode_rect(*bounds);
     if (!valid_rect(limit)) {
         return -1;
     }
-    std::array<ArenaBounds, max_map_blockers> obstacles{};
-    for (uint32_t i = 0; i < blocker_count; ++i) {
-        obstacles[i] = decode_rect(blockers[i]);
+    try {
+        std::array<ArenaBounds, stack_map_blockers> local;
+        std::vector<ArenaBounds> overflow;
+        auto obstacles = std::span{local.data(), std::min<std::size_t>(local.size(), blocker_count)};
+        if (blocker_count > local.size()) {
+            overflow.resize(blocker_count);
+            obstacles = overflow;
+        }
+        for (uint32_t i = 0; i < blocker_count; ++i) {
+            obstacles[i] = decode_rect(blockers[i]);
+        }
+        const Position from{x, z};
+        const auto point = clip_movement(from, step_move(from, {dx, dz}, speed), &limit, obstacles);
+        *next_x = point.x;
+        *next_z = point.z;
+        return 0;
+    } catch (...) {
+        return -1;
     }
-    const Position from{x, z};
-    const auto point = clip_movement(from, step_move(from, {dx, dz}, speed), &limit,
-        std::span{obstacles.data(), blocker_count});
-    *next_x = point.x;
-    *next_z = point.z;
-    return 0;
 }
 
 int32_t astra_expedition_set_player(void* handle, uint32_t seat, const AstraPlayerProfile* profile) {
@@ -279,19 +334,20 @@ int32_t astra_expedition_set_player(void* handle, uint32_t seat, const AstraPlay
     }
 }
 
-int32_t astra_expedition_state(void* handle, AstraExpeditionFrame* frame) {
-    if (!handle || !frame) {
+int32_t astra_expedition_state(void* handle, AstraExpeditionFrame* frame, AstraExpeditionNPC* npcs, uint32_t capacity) {
+    if (!handle || !frame || (capacity && !npcs)) {
         return -1;
     }
     try {
-        return copy_frame(*static_cast<Arena*>(handle), *frame);
+        return copy_frame(*static_cast<Arena*>(handle), *frame, {npcs, capacity});
     } catch (...) {
         return -1;
     }
 }
 
-int32_t astra_expedition_step(void* handle, const AstraExpeditionCommand* commands, AstraExpeditionFrame* frame) {
-    if (!handle || !commands || !frame) {
+int32_t astra_expedition_step(void* handle, const AstraExpeditionCommand* commands, AstraExpeditionFrame* frame,
+                             AstraExpeditionNPC* npcs, uint32_t capacity) {
+    if (!handle || !commands || !frame || (capacity && !npcs)) {
         return -1;
     }
     try {
@@ -305,16 +361,13 @@ int32_t astra_expedition_step(void* handle, const AstraExpeditionCommand* comman
             auto& input = inputs[i];
             input = {{command.input.x, command.input.z}, (command.input.actions & 1U) != 0, buff};
             if (command.target != 0) {
-                if (command.target >= ASTRA_EXPEDITION_PLAYERS + ASTRA_EXPEDITION_NPCS) {
-                    return -1;
-                }
                 input.historical_aim = MeleeAim{static_cast<Combatant>(command.target),
                     {command.player_view_x, command.player_view_z}, {command.target_view_x, command.target_view_z}};
             }
             applied[i] = buff ? 2U : 0U;
         }
         arena.step_inputs(inputs);
-        return copy_frame(arena, *frame, applied);
+        return copy_frame(arena, *frame, {npcs, capacity}, applied);
     } catch (...) {
         return -1;
     }

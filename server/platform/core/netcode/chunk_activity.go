@@ -6,7 +6,8 @@ import (
 	"slices"
 )
 
-// ChunkID is a floor/map and a pair of signed cell coordinates.
+// ChunkID identifies a horizontal cell in one network space. Physical surfaces
+// and height within that cell belong to the world.
 type ChunkID struct {
 	Space uint32
 	X, Z  int64
@@ -15,6 +16,14 @@ type ChunkID struct {
 func (g RecordGrid) ChunkAt(space uint32, x, z int32) ChunkID {
 	c := g.cell(space, x, z)
 	return ChunkID{c.space, c.x, c.z}
+}
+
+// VisitNeighborhood applies the same inclusive cell rule used by the room's
+// observer counts. The world can exclude cells outside its authored map.
+func (g RecordGrid) VisitNeighborhood(center ChunkID, visit func(ChunkID)) {
+	g.visitCells(regionCell{center.Space, center.X, center.Z}, func(cell regionCell) {
+		visit(ChunkID{cell.space, cell.x, cell.z})
+	})
 }
 
 // ViewBounds returns the inclusive world-coordinate rectangle for an AOI.

@@ -64,7 +64,7 @@ def build_fixture_host(output: Path, work: Path, hotspot_records: int = DEFAULT_
     original = SERVER / "game/native/expedition.go"
     source = original.read_text(encoding="utf-8")
     for anchor, call in [
-        ("frame.RegionChanges, err = e.layout.PortalRecords()", "e.mixedSoakHotspot(&frame, 0)"),
+        ("frame := e.frame(nil)", "e.mixedSoakHotspot(&frame, 0)"),
         ("tagPlayerWindups(&frame, input.Commands)", "e.mixedSoakHotspot(&frame, input.Tick)"),
     ]:
         if source.count(anchor) != 1:

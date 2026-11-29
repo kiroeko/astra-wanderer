@@ -71,7 +71,7 @@ ASTRA_SIM_API int32_t astra_arena_step_players(void* handle, const AstraPlayerCo
 ASTRA_SIM_API int32_t astra_combat_save(void* handle, uint8_t* data, uint32_t capacity);
 ASTRA_SIM_API int32_t astra_combat_restore(void* handle, const uint8_t* data, uint32_t length);
 
-enum { ASTRA_EXPEDITION_PLAYERS = 8, ASTRA_EXPEDITION_NPCS = 12 };
+enum { ASTRA_EXPEDITION_PLAYERS = 8 };
 typedef struct AstraExpeditionCommand {
     AstraPlayerCommand input;
     uint32_t target; // Nonzero native NPC code carries a server-validated historical aim.
@@ -79,11 +79,16 @@ typedef struct AstraExpeditionCommand {
 } AstraExpeditionCommand;
 
 typedef struct AstraExpeditionFrame {
-    AstraFighterView players[ASTRA_EXPEDITION_PLAYERS], npcs[ASTRA_EXPEDITION_NPCS];
+    AstraFighterView players[ASTRA_EXPEDITION_PLAYERS];
     uint32_t applied[ASTRA_EXPEDITION_PLAYERS];
-    uint32_t event_count;
+    uint32_t npc_count, npc_steps, event_count;
     AstraCombatEvent events[64];
 } AstraExpeditionFrame;
+
+typedef struct AstraExpeditionNPC {
+    uint32_t code;
+    AstraFighterView fighter;
+} AstraExpeditionNPC;
 
 typedef struct AstraMapPoint {
     int32_t x, z;
@@ -94,16 +99,22 @@ typedef struct AstraMapRect {
 } AstraMapRect;
 
 ASTRA_SIM_API void* astra_expedition_create_map_at_rate(const AstraMapRect* bounds, const AstraMapPoint* camp,
-    int32_t detection_range, const AstraMapRect* blockers, uint32_t blocker_count,
-    const AstraMapPoint* guards, uint32_t guard_count, uint32_t rate);
+    int32_t detection_range, uint32_t rate);
+ASTRA_SIM_API int32_t astra_expedition_set_collision(void* handle, const AstraMapRect* blockers, uint32_t count, int32_t cell_size);
+ASTRA_SIM_API int32_t astra_expedition_wake_npc(void* handle, uint32_t code, int32_t x, int32_t z);
+// A return value of 1 defers sleep until an in-flight combat action finishes.
+ASTRA_SIM_API int32_t astra_expedition_sleep_npc(void* handle, uint32_t code);
+// Apply authority damage after a completed simulation step and before reading its final frame.
+ASTRA_SIM_API int32_t astra_expedition_damage_npc(void* handle, uint32_t source, uint32_t target, int32_t damage);
 ASTRA_SIM_API int32_t astra_step_map_move(int32_t x, int32_t z, int32_t dx, int32_t dz, int32_t speed,
     const AstraMapRect* bounds, const AstraMapRect* blockers, uint32_t blocker_count,
     int32_t* next_x, int32_t* next_z);
 // An empty profile pointer removes the player.
 ASTRA_SIM_API int32_t astra_expedition_set_player(void* handle, uint32_t seat, const AstraPlayerProfile* profile);
-ASTRA_SIM_API int32_t astra_expedition_state(void* handle, AstraExpeditionFrame* frame);
+ASTRA_SIM_API int32_t astra_expedition_state(void* handle, AstraExpeditionFrame* frame,
+    AstraExpeditionNPC* npcs, uint32_t capacity);
 ASTRA_SIM_API int32_t astra_expedition_step(void* handle, const AstraExpeditionCommand commands[ASTRA_EXPEDITION_PLAYERS],
-                                      AstraExpeditionFrame* frame);
+    AstraExpeditionFrame* frame, AstraExpeditionNPC* npcs, uint32_t capacity);
 ASTRA_SIM_API uint32_t astra_sim_tick_rate(void);
 ASTRA_SIM_API void astra_step_move(int32_t x, int32_t z, int32_t dx, int32_t dz, int32_t speed,
                               int32_t* next_x, int32_t* next_z);

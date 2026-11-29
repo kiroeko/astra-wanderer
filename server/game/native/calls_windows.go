@@ -51,11 +51,40 @@ func (lib *Library) restoreCombat(handle uintptr, data []byte) int32 {
 func (lib *Library) createExpedition(layout *exploration.Layout, rate uint32) uintptr {
 	handle, _, _ := lib.expeditionCreateMap.Call(
 		uintptr(unsafe.Pointer(&layout.Bounds)), uintptr(unsafe.Pointer(&layout.Camp)), uintptr(layout.DetectionRange),
-		uintptr(unsafe.Pointer(unsafe.SliceData(layout.Blockers))), uintptr(len(layout.Blockers)),
-		uintptr(unsafe.Pointer(unsafe.SliceData(layout.Guards))), uintptr(len(layout.Guards)), uintptr(rate),
+		uintptr(rate),
 	)
 	runtime.KeepAlive(layout)
 	return handle
+}
+
+func (lib *Library) setExpeditionCollision(handle uintptr, blocks []exploration.Rect, cellSize int32) int32 {
+	status, _, _ := lib.expeditionSetCollision.Call(handle, uintptr(unsafe.Pointer(unsafe.SliceData(blocks))), uintptr(len(blocks)), uintptr(cellSize))
+	runtime.KeepAlive(blocks)
+	return int32(status)
+}
+
+func (lib *Library) stepMapMove(current exploration.Point, dx, dz, speed int32, bounds exploration.Rect,
+	blocks []exploration.Rect) (next exploration.Point, ok bool) {
+	status, _, _ := lib.mapMove.Call(uintptr(current.X), uintptr(current.Z), uintptr(dx), uintptr(dz), uintptr(speed),
+		uintptr(unsafe.Pointer(&bounds)), uintptr(unsafe.Pointer(unsafe.SliceData(blocks))), uintptr(len(blocks)),
+		uintptr(unsafe.Pointer(&next.X)), uintptr(unsafe.Pointer(&next.Z)))
+	runtime.KeepAlive(blocks)
+	return next, int32(status) == 0
+}
+
+func (lib *Library) wakeExpeditionNPC(handle uintptr, code uint32, spawn exploration.Point) int32 {
+	status, _, _ := lib.expeditionWake.Call(handle, uintptr(code), uintptr(spawn.X), uintptr(spawn.Z))
+	return int32(status)
+}
+
+func (lib *Library) sleepExpeditionNPC(handle uintptr, code uint32) int32 {
+	status, _, _ := lib.expeditionSleep.Call(handle, uintptr(code))
+	return int32(status)
+}
+
+func (lib *Library) damageExpeditionNPC(handle uintptr, source, target uint32, damage int32) int32 {
+	status, _, _ := lib.expeditionDamage.Call(handle, uintptr(source), uintptr(target), uintptr(damage))
+	return int32(status)
 }
 
 func (lib *Library) setExpeditionPlayer(handle uintptr, seat int, profile *nativePlayerProfile) int32 {
@@ -63,12 +92,16 @@ func (lib *Library) setExpeditionPlayer(handle uintptr, seat int, profile *nativ
 	return int32(status)
 }
 
-func (lib *Library) readExpedition(handle uintptr, frame *expeditionFrame) int32 {
-	status, _, _ := lib.expeditionState.Call(handle, uintptr(unsafe.Pointer(frame)))
+func (lib *Library) readExpedition(handle uintptr, frame *expeditionFrame, npcs []expeditionNPC) int32 {
+	status, _, _ := lib.expeditionState.Call(handle, uintptr(unsafe.Pointer(frame)),
+		uintptr(unsafe.Pointer(unsafe.SliceData(npcs))), uintptr(len(npcs)))
+	runtime.KeepAlive(npcs)
 	return int32(status)
 }
 
-func (lib *Library) stepExpedition(handle uintptr, commands *[ExpeditionPlayerCapacity]expeditionCommand, frame *expeditionFrame) int32 {
-	status, _, _ := lib.expeditionStep.Call(handle, uintptr(unsafe.Pointer(commands)), uintptr(unsafe.Pointer(frame)))
+func (lib *Library) stepExpedition(handle uintptr, commands *[ExpeditionPlayerCapacity]expeditionCommand, frame *expeditionFrame, npcs []expeditionNPC) int32 {
+	status, _, _ := lib.expeditionStep.Call(handle, uintptr(unsafe.Pointer(commands)), uintptr(unsafe.Pointer(frame)),
+		uintptr(unsafe.Pointer(unsafe.SliceData(npcs))), uintptr(len(npcs)))
+	runtime.KeepAlive(npcs)
 	return int32(status)
 }

@@ -191,7 +191,7 @@ Steam 的 `app_id` 填应用编号，`web_key` 填平台密钥，`products` 接�
 | 启动字段 | 运行效果 |
 | --- | --- |
 | `gameplay.enabled_modes` | 本节点可以承载的玩法键列表。例如 `["arena","farm"]` 仅开放演练和农场。省略列表时启用全部内置玩法及当前地图目录的所有地图。显式列表至少一个键，每个键应存在且唯一。 |
-| `host.exploration_config` | 探索地图目录文件的路径。省略时读取随程序编入的地图。启用的室内地图需要同时启用父地图，启用的传送门需要同时启用目的地。[默认地图目录](../../server/game/exploration/layouts.json) |
+| `host.exploration_config` | 探索地图目录文件的路径。省略时读取随程序编入的地图。启用的室内地图需要同时启用父地图，启用的传送门需要同时启用目的地。 [默认地图目录](../../server/game/exploration/layouts.json) · [地形层和预热配置](../network/WORLD_RESIDENCY.md#作者配置与预算) |
 | `gameplay.character_templates` | 创角界面的完整模板列表。每项包含唯一的 `key`、显示名 `name` 和存档对象 `initial`。创建角色时服务把所选模板的完整初始数据写入 PostgreSQL；已有角色再次登录时读取自己的存档。 |
 | `gameplay.arena_victory` | 演练击败目标 NPC 时，给每名参与角色发放 `gold` 和 `item`。可只写金币或只写物品，例如 `{"gold":40}`。金币和道具数量各不超过 1,000,000，至少一项大于零。 |
 | `gameplay.arena_recovery` | 默认 `false`。在共同部署的演练宿主配置中设为 `true`，且启用 `host.cluster`，可恢复原房间、角色席位和近期战斗状态。各宿主需使用相同玩法配置。接管条件和恢复窗口见 [权威房间检查点](REPLAY.md#权威房间检查点)。 |

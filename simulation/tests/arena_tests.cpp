@@ -354,6 +354,112 @@ void checkpoint_resumes_buffs_and_windup() {
     require(applied_hit && expired, "Continuation must resolve the pending attack and run through buff expiry.");
 }
 
+void expedition_guards_restore_changed_state_without_stepping_the_cold_population() {
+    ArenaConfig config;
+    config.stream_npcs = true;
+    config.npc_detection_range = 2'000;
+    const auto guard = npc_combatant(100'000);
+    const auto spare = npc_combatant(1);
+    const Position spawn{1'400, 0};
+    Arena arena(config);
+    require(arena.active_npcs().empty() && !arena.fighter(guard), "A streamed map starts without actors.");
+
+    arena.wake_npc(guard, spawn);
+    arena.wake_npc(spare, {30'000, 0});
+    require(std::ranges::equal(arena.active_npcs(), std::array{spare, guard}), "Guard order follows stable IDs.");
+    arena.step();
+    require(arena.last_npc_steps() == 2, "Each eligible active NPC should tick exactly once.");
+    const auto position = arena.fighter(guard)->position;
+    require(position != spawn, "The guard should chase before going dormant.");
+    const BuffDefinition timed{.type = 55, .modifiers = {{"attack_damage", 9}}, .duration_ticks = 3};
+    const auto handle = arena.apply_buff(guard, timed, 9);
+    require(arena.damage_npc(Combatant::player, guard, 7), "Damage must apply to the visible guard.");
+    require(arena.sleep_npc(guard) && arena.sleep_npc(spare), "An idle guard can leave the active simulation.");
+
+    for (std::size_t i = 2; i < 256; ++i) {
+        const auto visited = npc_combatant(i);
+        arena.wake_npc(visited, {40'000, 0});
+        require(arena.damage_npc(Combatant::player, visited, 1) && arena.sleep_npc(visited),
+                "Visited wounded guards should leave compact state without active entities.");
+    }
+    for (int i = 0; i < 8; ++i) {
+        arena.step();
+        require(arena.last_npc_steps() == 0 && arena.active_npcs().empty() && !arena.fighter(guard),
+                "A large cold population must not retain live entities or execute NPC logic.");
+    }
+    arena.wake_npc(guard, spawn);
+    require(arena.fighter(guard)->position == position && arena.fighter(guard)->health == config.npc.max_health - 7,
+            "Waking must restore the same guard's position and health.");
+    require(arena.buffs(guard).empty() && arena.fighter(guard)->attack_damage == config.npc.melee.damage,
+            "Timed buffs must expire while the guard is unloaded.");
+    require(arena.apply_buff(guard, timed, 9) > handle, "A wake must not reuse the guard's prior buff handles.");
+    arena.step();
+    require(arena.last_npc_steps() == 1, "Only the reactivated guard should step.");
+}
+
+void expedition_guard_windup_and_defeat_survive_the_residency_boundary() {
+    ArenaConfig config;
+    config.stream_npcs = true;
+    config.npc_detection_range = 2'000;
+    config.player.melee.windup_ticks = 2;
+    config.npc.melee.windup_ticks = 3;
+    const auto guard = npc_combatant(300);
+    const Position spawn{500, 0};
+    Arena arena(config);
+    arena.wake_npc(guard, spawn);
+    arena.step({.attack = true});
+    require(!arena.sleep_npc(guard), "Pending strikes must keep a guard active through its impact tick.");
+    arena.step();
+    arena.step();
+    require(!arena.sleep_npc(guard), "An outgoing strike should keep the guard after the incoming strike resolves.");
+    arena.step();
+    require(arena.sleep_npc(guard), "The guard should be eligible for sleep when both impacts settle.");
+    arena.wake_npc(guard, spawn);
+    require(arena.fighter(guard)->attack_ready_tick > arena.tick(), "An absolute cooldown must survive reactivation.");
+    require(arena.damage_npc(Combatant::player, guard, config.npc.max_health), "First lethal projectile should apply.");
+    require(!arena.damage_npc(Combatant::player, guard, 1), "Subsequent projectile must not defeat the guard again.");
+    require(std::ranges::count_if(arena.events(), [](const CombatEvent& event) {
+        return event.kind == CombatEventKind::defeated;
+    }) == 1, "A lethal projectile should use one standard defeat event.");
+    require(arena.sleep_npc(guard), "The defeated guard can unload immediately.");
+    arena.step();
+    arena.wake_npc(guard, spawn);
+    arena.step();
+    require(arena.fighter(guard)->health == 0 && arena.last_npc_steps() == 0 && arena.events().empty(),
+            "Reactivating a defeated guard must not revive it or generate a second defeat.");
+}
+
+void expedition_accepts_live_collision_tiles() {
+    ArenaConfig config;
+    config.stream_npcs = true;
+    config.player.move_units_per_tick = 450;
+    Arena arena(config);
+    std::vector<ArenaBounds> warm_blocks{{{100, -50}, {210, 50}}};
+    for (std::int32_t i = 0; i < 2'000; ++i) {
+        const auto x = 1'000 + 100 * i;
+        warm_blocks.push_back({{x, -10}, {x + 10, 10}});
+    }
+    arena.set_collision_blocks(warm_blocks, 100);
+    arena.step({.move = {1, 0}});
+    require(arena.snapshot().player.position == Position{99, 0}, "The supplied collision tile must stop authoritative movement.");
+    require(arena.last_movement_blockers_tested() == 1,
+            "One mover must test only its cells and deduplicate the blocker spanning two cells.");
+    arena.step();
+    require(arena.last_movement_blockers_tested() == 0, "An idle fighter must not query movement blockers.");
+    arena.set_collision_blocks({});
+    arena.step({.move = {1, 0}});
+    require(arena.snapshot().player.position == Position{549, 0}, "After a tile is released, the streamed collider is gone.");
+
+    ArenaConfig negative = config;
+    negative.player.spawn = {-240, -10};
+    Arena west(negative);
+    const std::array barrier{ArenaBounds{{-100, -18}, {-90, -2}}};
+    west.set_collision_blocks(barrier, 100);
+    west.step({.move = {1, 0}});
+    require(west.snapshot().player.position == Position{-101, -10},
+            "Negative-coordinate cells and their exact border must retain the same movement clipping.");
+}
+
 } // namespace
 
 int main() {
@@ -368,6 +474,9 @@ int main() {
     departing_player_cancels_targeted_windup();
     authored_collision_clips_movement_and_recovers_blocked_spawn();
     checkpoint_resumes_buffs_and_windup();
+    expedition_guards_restore_changed_state_without_stepping_the_cold_population();
+    expedition_guard_windup_and_defeat_survive_the_residency_boundary();
+    expedition_accepts_live_collision_tiles();
     player_survives_fifteen_seconds_in_melee_range();
     std::cout << "Astra arena checks passed.\n";
 }

@@ -38,7 +38,11 @@ func TestLargePortalCatalogStaysOutOfAdmission(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := loaded[0]
-	public, err := json.Marshal(m.View())
+	view := m.View()
+	if view.CellSize != m.InterestGrid().CellSize {
+		t.Fatalf("prediction uses cell size %d; AOI uses %d", view.CellSize, m.InterestGrid().CellSize)
+	}
+	public, err := json.Marshal(view)
 	if err != nil || bytes.Contains(public, []byte("portals")) || len(public) > 1024 {
 		t.Fatalf("public admission unexpectedly contains a portal catalog (%d bytes): %v", len(public), err)
 	}

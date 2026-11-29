@@ -11,6 +11,7 @@ public partial class ArenaHud : Control
     internal event Action? LeaveRequested;
     internal event Action? AttackRequested;
     internal event Action? BuffRequested;
+    internal event Action? BowRequested;
     internal event Action? RestartRequested;
     internal event Action? InteractionRequested;
     internal event Action<int>? FarmPlotRequested;
@@ -32,6 +33,8 @@ public partial class ArenaHud : Control
     private Button _connect = null!;
     private Button _melee = null!;
     private Button _buff = null!;
+    private Button _bow = null!;
+    private Control _actions = null!;
     private Button _interact = null!;
     private Label _progress = null!;
     private Label _message = null!;
@@ -85,6 +88,8 @@ public partial class ArenaHud : Control
         _connect = GetNode<Button>("%Connect");
         _melee = GetNode<Button>("%Melee");
         _buff = GetNode<Button>("%Buff");
+        _bow = GetNode<Button>("%Bow");
+        _actions = GetNode<Control>("ArenaHud/Actions");
         _interact = GetNode<Button>("%Interact");
         _progress = GetNode<Label>("%ExplorationProgress");
         _message = GetNode<Label>("%ConnectionMessage");
@@ -108,6 +113,7 @@ public partial class ArenaHud : Control
         GetNode<Button>("%Leave").Pressed += () => LeaveRequested?.Invoke();
         _melee.Pressed += () => AttackRequested?.Invoke();
         _buff.Pressed += () => BuffRequested?.Invoke();
+        _bow.Pressed += () => BowRequested?.Invoke();
         _restart.Pressed += () => RestartRequested?.Invoke();
         _interact.Pressed += () => InteractionRequested?.Invoke();
         GetNode<Button>("%FarmLeave").Pressed += () => LeaveRequested?.Invoke();
@@ -158,6 +164,9 @@ public partial class ArenaHud : Control
         _outcome.Hide();
         _activeRoom = room;
         _expedition = expedition;
+        _bow.Visible = expedition;
+        _actions.OffsetLeft = expedition ? -220 : -171;
+        _actions.OffsetRight = expedition ? 220 : 171;
         _target.Visible = !expedition;
         _targetName.Text = expedition ? "林地守卫" : "演武人偶";
         _lastLatency = -1;
@@ -193,6 +202,7 @@ public partial class ArenaHud : Control
 
     internal void SetMeleeEnabled(bool enabled) => _melee.Disabled = !enabled;
     internal void SetBuffEnabled(bool enabled) => _buff.Disabled = !enabled;
+    internal void SetBowEnabled(bool enabled) => _bow.Disabled = !enabled;
 
     internal void SetInteraction(string? label)
     {

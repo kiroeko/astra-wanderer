@@ -801,11 +801,12 @@ func (r *Room) advance(ctx context.Context) (advanceErr error) {
 	ids := slices.Sorted(maps.Keys(r.seats))
 	for _, id := range ids {
 		s := r.seats[id]
-		if s.peer == nil || s.peer.gone.Load() || s.peer.stop.Load() || input.Tick-s.moveTick > Tick(r.config.MoveTimeoutTicks) {
+		observing := s.peer != nil && !s.peer.gone.Load() && !s.peer.stop.Load()
+		if !observing || input.Tick-s.moveTick > Tick(r.config.MoveTimeoutTicks) {
 			s.move = Direction{}
 		}
-		input.Players = append(input.Players, PlayerInput{Actor: id, Move: s.move})
-		if s.peer != nil && s.welcomed && !s.peer.gone.Load() && !s.peer.stop.Load() {
+		input.Players = append(input.Players, PlayerInput{Actor: id, Move: s.move, Observing: observing})
+		if observing && s.welcomed {
 			input.Inputs = s.stepInputs.consume(input.Inputs, r.config.InputsPerTick)
 		}
 	}

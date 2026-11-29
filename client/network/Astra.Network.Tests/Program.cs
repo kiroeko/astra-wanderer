@@ -839,6 +839,8 @@ if (args.Length > 0 && args[0] == "expedition-mixed-soak")
 
 CheckTimelines();
 CheckAdvancedNetcode();
+ExpeditionProjectileCodecChecks.Run();
+CollisionPredictionChecks.Run();
 RecordAssemblyChecks.Run();
 EventBarrierChecks.Run();
 ReconnectPolicyChecks.Run();

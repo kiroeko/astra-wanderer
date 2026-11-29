@@ -127,7 +127,7 @@ func (g Settings) roomConfigs(layouts []exploration.Layout, defaults RoomSetting
 		if _, exists := modes[layout.Key]; exists {
 			return nil, fmt.Errorf("duplicate or reserved mode %q", layout.Key)
 		}
-		modes[layout.Key] = bounds{layout.Capacity, len(layout.Guards)}
+		modes[layout.Key] = bounds{layout.Capacity, 1}
 	}
 	for key := range overrides {
 		if _, ok := modes[key]; !ok {

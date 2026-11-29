@@ -17,7 +17,6 @@ import (
 
 const (
 	ExpeditionPlayerCapacity = 8
-	expeditionNPCs           = 12
 	ExpeditionRuleset        = "expedition/v1"
 )
 
@@ -28,24 +27,33 @@ type expeditionCommand struct {
 }
 
 type expeditionFrame struct {
-	players [ExpeditionPlayerCapacity]fighterView
-	npcs    [expeditionNPCs]fighterView
-	applied [ExpeditionPlayerCapacity]uint32
-	count   uint32
-	events  [64]arenaEvent
+	players                   [ExpeditionPlayerCapacity]fighterView
+	applied                   [ExpeditionPlayerCapacity]uint32
+	npcCount, npcSteps, count uint32
+	events                    [64]arenaEvent
+}
+
+type expeditionNPC struct {
+	code    uint32
+	_       uint32
+	fighter fighterView
 }
 
 type expedition struct {
-	lib       *Library
-	rate      uint32
-	tick      netcode.Tick
-	layout    *exploration.Layout
-	handle    uintptr
-	players   [ExpeditionPlayerCapacity]netcode.ActorID
-	profiles  [ExpeditionPlayerCapacity]nativePlayerProfile
-	revisions [ExpeditionPlayerCapacity]uint32
-	last      expeditionFrame
-	hits      [expeditionNPCs]map[netcode.ActorID]struct{}
+	lib         *Library
+	rate        uint32
+	tick        netcode.Tick
+	layout      *exploration.Layout
+	catalog     *exploration.CollisionCatalog
+	handle      uintptr
+	players     [ExpeditionPlayerCapacity]netcode.ActorID
+	profiles    [ExpeditionPlayerCapacity]nativePlayerProfile
+	revisions   [ExpeditionPlayerCapacity]uint32
+	last        expeditionFrame
+	npcs        []expeditionNPC
+	hits        map[netcode.ActorID]map[netcode.ActorID]struct{}
+	residency   expeditionResidency
+	projectiles expeditionProjectiles
 }
 
 func (lib *Library) NewExpedition(initial []byte) (netcode.World, error) {
@@ -53,28 +61,34 @@ func (lib *Library) NewExpedition(initial []byte) (netcode.World, error) {
 	if err := json.Unmarshal(initial, &layout); err != nil {
 		return nil, fmt.Errorf("read expedition layout: %w", err)
 	}
-	grid := layout.InterestGrid()
-	layout.RecordGrid = &grid
-	if err := layout.Validate(); err != nil {
+	return lib.NewExpeditionLayout(&layout)
+}
+
+// NewExpeditionLayout binds the live host's shared immutable authored data.
+func (lib *Library) NewExpeditionLayout(layout *exploration.Layout) (netcode.World, error) {
+	catalog, err := layout.CollisionCatalog()
+	if err != nil {
 		return nil, err
 	}
-	e := &expedition{lib: lib, layout: &layout}
+	e := &expedition{lib: lib, layout: layout, catalog: catalog}
 	if err := e.SetTickRate(netcode.DefaultRoomConfig().TicksPerSecond); err != nil {
 		return nil, err
+	}
+	if err := e.ConfigureRoom(netcode.DefaultRoomConfig()); err != nil {
+		return nil, errors.Join(err, e.Close())
 	}
 	return e, nil
 }
 
-func (e *expedition) RecordGrid() netcode.RecordGrid { return *e.layout.RecordGrid }
+func (e *expedition) ConfigureRoom(config netcode.RoomConfig) error {
+	e.npcs = make([]expeditionNPC, config.MaxActors-config.MaxPlayers)
+	return nil
+}
+
+func (e *expedition) RecordGrid() netcode.RecordGrid { return e.layout.InterestGrid() }
 
 func (e *expedition) ChunkExists(cell netcode.ChunkID) bool {
-	if cell.Space != 0 {
-		return false
-	}
-	grid, bounds := e.RecordGrid(), e.layout.Bounds
-	first := grid.ChunkAt(0, bounds.Min.X, bounds.Min.Z)
-	last := grid.ChunkAt(0, bounds.Max.X, bounds.Max.Z)
-	return cell.X >= first.X && cell.X <= last.X && cell.Z >= first.Z && cell.Z <= last.Z
+	return e.catalog.ChunkExists(cell)
 }
 
 func (e *expedition) visibleAt(viewer, other netcode.ActorState) bool {
@@ -88,6 +102,9 @@ func (e *expedition) SetTickRate(rate uint32) error {
 	}
 	e.Close()
 	e.handle, e.rate = handle, rate
+	e.last = expeditionFrame{}
+	e.residency = expeditionResidency{}
+	e.hits = make(map[netcode.ActorID]map[netcode.ActorID]struct{})
 	return nil
 }
 
@@ -102,13 +119,11 @@ func (e *expedition) Close() error {
 }
 
 func (e *expedition) InitialFrame() (netcode.Frame, error) {
-	if e.lib.readExpedition(e.handle, &e.last) != 0 {
+	if e.lib.readExpedition(e.handle, &e.last, e.npcs) != 0 {
 		return netcode.Frame{}, errors.New("cannot read the initial expedition state")
 	}
 	frame := e.frame(nil)
-	var err error
-	frame.RegionChanges, err = e.layout.PortalRecords()
-	return frame, err
+	return frame, nil
 }
 
 func (e *expedition) changeSeat(change netcode.SeatChange) error {
@@ -146,6 +161,9 @@ func (e *expedition) changeSeat(change netcode.SeatChange) error {
 }
 
 func (e *expedition) spawn(seat int, profile nativePlayerProfile) error {
+	point := e.spawnPoint(seat, profile)
+	profile.x, profile.z = point.X, point.Z
+	profile.fields |= nativeProfilePosition
 	if e.lib.setExpeditionPlayer(e.handle, seat, &profile) != 0 {
 		return errors.New("cannot spawn the expedition actor")
 	}
@@ -155,6 +173,10 @@ func (e *expedition) spawn(seat int, profile nativePlayerProfile) error {
 
 func (e *expedition) Step(input netcode.TickInput, history netcode.History) (netcode.Frame, error) {
 	e.tick = input.Tick
+	regional, err := e.residency.update(e, input)
+	if err != nil {
+		return netcode.Frame{}, err
+	}
 	for _, change := range input.Seats {
 		if err := e.changeSeat(change); err != nil {
 			return netcode.Frame{}, err
@@ -201,7 +223,7 @@ func (e *expedition) Step(input netcode.TickInput, history netcode.History) (net
 			applied[index] = true
 		}
 	}
-	if e.lib.stepExpedition(e.handle, &commands, &e.last) != 0 {
+	if e.lib.stepExpedition(e.handle, &commands, &e.last, e.npcs) != 0 {
 		return netcode.Frame{}, fmt.Errorf("C++ expedition step failed at tick %d", input.Tick)
 	}
 	for seat, indices := range first {
@@ -211,7 +233,16 @@ func (e *expedition) Step(input netcode.TickInput, history netcode.History) (net
 			}
 		}
 	}
+	projectileRecords, projectileEvents, damaged, err := e.projectiles.step(e, input, applied)
+	if err != nil {
+		return netcode.Frame{}, err
+	}
+	if damaged && e.lib.readExpedition(e.handle, &e.last, e.npcs) != 0 {
+		return netcode.Frame{}, fmt.Errorf("cannot read expedition damage at tick %d", input.Tick)
+	}
 	frame := e.frame(applied)
+	frame.RegionChanges = append(regional, projectileRecords...)
+	frame.Events = append(frame.Events, projectileEvents...)
 	tagPlayerWindups(&frame, input.Commands)
 	return frame, nil
 }
@@ -228,7 +259,7 @@ func (e *expedition) respawn(seat int) error {
 
 func (e *expedition) aim(history netcode.History, command netcode.Command, seat int, aim *expeditionCommand) bool {
 	target := netcode.ActorID(binary.LittleEndian.Uint32(command.Payload[roundRevisionBytes:]))
-	if history == nil || target < ArenaNPC || target >= ArenaNPC+expeditionNPCs {
+	if history == nil || target < ArenaNPC || int(target-ArenaNPC) >= len(e.layout.Guards) {
 		return false
 	}
 	player, playerFound := command.ViewedActor(history, command.Actor, nil)
@@ -261,16 +292,14 @@ func (e *expedition) actorID(code uint32) netcode.ActorID {
 }
 
 func (e *expedition) frame(applied []bool) netcode.Frame {
-	frame := netcode.Frame{Actors: make([]netcode.ActorState, 0, ExpeditionPlayerCapacity+expeditionNPCs), CommandApplied: applied}
+	frame := netcode.Frame{Actors: make([]netcode.ActorState, 0, ExpeditionPlayerCapacity+int(e.last.npcCount)), CommandApplied: applied}
 	for seat, id := range e.players {
 		if id != 0 {
 			frame.Actors = append(frame.Actors, fighterState(id, e.last.players[seat], e.revisions[seat], 0, e.tick))
 		}
 	}
-	for slot, fighter := range e.last.npcs {
-		if fighter.maxHealth != 0 {
-			frame.Actors = append(frame.Actors, fighterState(ArenaNPC+netcode.ActorID(slot), fighter, 0, 0, e.tick))
-		}
+	for _, npc := range e.npcs[:e.last.npcCount] {
+		frame.Actors = append(frame.Actors, fighterState(e.actorID(npc.code), npc.fighter, 0, 0, e.tick))
 	}
 	for _, event := range e.last.events[:e.last.count] {
 		world := netcode.WorldEvent{
@@ -285,19 +314,22 @@ func (e *expedition) frame(applied []bool) netcode.Frame {
 }
 
 func (e *expedition) trackDefeat(event *netcode.WorldEvent) {
-	slot := event.Target - ArenaNPC
 	switch event.Kind {
 	case 2: // A positive native hit contributes to this guard's eventual defeat.
 		if event.Value > 0 {
-			if e.hits[slot] == nil {
-				e.hits[slot] = make(map[netcode.ActorID]struct{})
+			if e.hits[event.Target] == nil {
+				e.hits[event.Target] = make(map[netcode.ActorID]struct{})
 			}
-			e.hits[slot][event.Source] = struct{}{}
+			e.hits[event.Target][event.Source] = struct{}{}
 		}
 	case ArenaDefeatedEvent:
-		guard := e.last.npcs[slot]
-		participants := slices.Sorted(maps.Keys(e.hits[slot]))
-		*event = exploration.GuardDefeatEvent(*event, exploration.Point{X: guard.x, Z: guard.z}, participants)
-		e.hits[slot] = nil
+		for _, npc := range e.npcs[:e.last.npcCount] {
+			if e.actorID(npc.code) == event.Target {
+				participants := slices.Sorted(maps.Keys(e.hits[event.Target]))
+				*event = exploration.GuardDefeatEvent(*event, exploration.Point{X: npc.fighter.x, Z: npc.fighter.z}, participants)
+				break
+			}
+		}
+		delete(e.hits, event.Target)
 	}
 }

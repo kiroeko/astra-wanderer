@@ -52,19 +52,23 @@ type Drop struct {
 }
 
 type Layout struct {
-	Key            string              `json:"key"`
-	Name           string              `json:"name"`
-	Parent         string              `json:"parent,omitempty"`
-	Capacity       int                 `json:"capacity"`
-	Bounds         Rect                `json:"bounds"`
-	Camp           Point               `json:"camp"`
-	Blockers       []Rect              `json:"blockers"`
-	Guards         []Point             `json:"guards"`
-	DetectionRange int32               `json:"detection_range"`
-	Portals        []Portal            `json:"portals"`
-	RecordGrid     *netcode.RecordGrid `json:"record_grid,omitempty"`
-	Drop           *Drop               `json:"drop,omitempty"`
-	portalIndex    map[string]int
+	Key                  string                `json:"key"`
+	Name                 string                `json:"name"`
+	Parent               string                `json:"parent,omitempty"`
+	Capacity             int                   `json:"capacity"`
+	Bounds               Rect                  `json:"bounds"`
+	Camp                 Point                 `json:"camp"`
+	Blockers             []Rect                `json:"blockers"`
+	Guards               []Point               `json:"guards"`
+	DetectionRange       int32                 `json:"detection_range"`
+	Portals              []Portal              `json:"portals"`
+	RecordGrid           *netcode.RecordGrid   `json:"record_grid,omitempty"`
+	CollisionIdleGrace   *uint32               `json:"collision_idle_grace_ticks,omitempty"`
+	Drop                 *Drop                 `json:"drop,omitempty"`
+	CollisionLayers      []CollisionLayer      `json:"collision_layers,omitempty"`
+	CollisionTransitions []CollisionTransition `json:"collision_transitions,omitempty"`
+	portalIndex          map[string]int
+	collision            *CollisionCatalog
 }
 
 type MapView struct {
@@ -73,6 +77,7 @@ type MapView struct {
 	Bounds   Rect   `json:"bounds"`
 	Camp     Point  `json:"camp"`
 	Indoor   bool   `json:"indoor"`
+	CellSize int32  `json:"cell_size"`
 	Blockers []Rect `json:"blockers"`
 }
 
@@ -87,12 +92,19 @@ func (m Layout) InterestGrid() netcode.RecordGrid {
 	return grid
 }
 
+func (m Layout) CollisionGraceTicks() uint32 {
+	if m.CollisionIdleGrace != nil {
+		return *m.CollisionIdleGrace
+	}
+	return m.InterestGrid().IdleGraceTicks
+}
+
 func (m *Layout) View() *MapView {
 	if m == nil {
 		return nil
 	}
 	return &MapView{Key: m.Key, Name: m.Name, Bounds: m.Bounds, Camp: m.Camp, Indoor: m.Parent != "",
-		Blockers: m.Blockers}
+		CellSize: m.InterestGrid().CellSize, Blockers: m.Blockers}
 }
 
 func (m Layout) Portal(key string) (Portal, bool) {
@@ -127,22 +139,33 @@ func WithinRadius(point Point, actor netcode.ActorState, radius int32) bool {
 // PortalRecords seeds regional replication once per room. The layout is immutable
 // during the room's lifetime, so its ordinals also identify records during replay.
 func (m Layout) PortalRecords() ([]netcode.RegionChange, error) {
+	if m.collision != nil {
+		return m.collision.allPortalChanges(), nil
+	}
 	changes := make([]netcode.RegionChange, 0, len(m.Portals))
 	for i, p := range m.Portals {
-		public := struct {
-			Key      string `json:"key"`
-			Name     string `json:"name"`
-			Position Point  `json:"position"`
-			Radius   int32  `json:"radius"`
-		}{p.Key, p.Name, p.Position, p.Radius}
-		data, err := json.Marshal(public)
+		change, err := portalRecord(i, p)
 		if err != nil {
 			return nil, err
 		}
-		record := netcode.RoomRecord{Collection: "portals", ID: strconv.Itoa(i), Data: data}
-		changes = append(changes, netcode.RegionChange{Record: record, X: p.Position.X, Z: p.Position.Z})
+		changes = append(changes, change)
 	}
 	return changes, nil
+}
+
+func portalRecord(ordinal int, p Portal) (netcode.RegionChange, error) {
+	public := struct {
+		Key      string `json:"key"`
+		Name     string `json:"name"`
+		Position Point  `json:"position"`
+		Radius   int32  `json:"radius"`
+	}{p.Key, p.Name, p.Position, p.Radius}
+	data, err := json.Marshal(public)
+	if err != nil {
+		return netcode.RegionChange{}, err
+	}
+	record := netcode.RoomRecord{Collection: "portals", ID: strconv.Itoa(ordinal), Data: data}
+	return netcode.RegionChange{Record: record, X: p.Position.X, Z: p.Position.Z}, nil
 }
 
 func (m Layout) RoomInitial() ([]byte, error) {
@@ -156,6 +179,9 @@ func (m Layout) RoomInitial() ([]byte, error) {
 }
 
 func (m Layout) Walkable(point Point) bool {
+	if m.collision != nil {
+		return m.collision.Walkable(0, point)
+	}
 	if !m.Bounds.Contains(point) {
 		return false
 	}
@@ -168,45 +194,57 @@ func (m Layout) Walkable(point Point) bool {
 }
 
 func (m Layout) Validate() error {
+	_, err := m.compileCollision()
+	return err
+}
+
+// CollisionCatalog returns the map's shared immutable data. A layout loaded
+// through Load is validated and compiled once. Replay can compile its embedded
+// authored layout without a live map catalog.
+func (m Layout) CollisionCatalog() (*CollisionCatalog, error) {
+	if m.collision != nil {
+		return m.collision, nil
+	}
+	return m.compileCollision()
+}
+
+func (m Layout) compileCollision() (*CollisionCatalog, error) {
 	if !validKey(m.Key) || !validLabel(m.Name) || m.Capacity < 1 || m.Capacity > 8 ||
-		!m.Bounds.valid() || len(m.Blockers) > 32 || len(m.Guards) < 1 || len(m.Guards) > 12 ||
+		!m.Bounds.valid() || len(m.Guards) < 1 || len(m.Guards) > maxMapGuards ||
+		len(m.CollisionLayers) >= maxMapLayers || len(m.CollisionTransitions) > maxMapTransitions ||
 		m.DetectionRange < 1 || m.DetectionRange > 32_000 {
-		return fmt.Errorf("invalid exploration layout %q", m.Key)
+		return nil, fmt.Errorf("invalid exploration layout %q", m.Key)
 	}
-	if m.RecordGrid != nil {
-		if err := m.RecordGrid.Validate(); err != nil {
-			return fmt.Errorf("exploration layout %q: %w", m.Key, err)
-		}
+	grid := m.InterestGrid()
+	if err := grid.Validate(); err != nil {
+		return nil, fmt.Errorf("exploration layout %q: %w", m.Key, err)
 	}
-	if len(m.Portals) > m.RecordGrid.RecordLimit() {
-		return fmt.Errorf("exploration map %q exceeds the regional record budget", m.Key)
+	if len(m.Portals) > grid.RecordLimit() {
+		return nil, fmt.Errorf("exploration map %q exceeds the regional record budget", m.Key)
 	}
-	for _, rect := range m.Blockers {
-		if !rect.valid() || !m.Bounds.Contains(rect.Min) || !m.Bounds.Contains(rect.Max) {
-			return fmt.Errorf("invalid blocker in %q", m.Key)
-		}
+	collision, err := newCollisionCatalog(m, grid)
+	if err != nil {
+		return nil, fmt.Errorf("exploration map %q: %w", m.Key, err)
 	}
-	if !m.Walkable(m.Camp) {
-		return fmt.Errorf("camp is blocked in %q", m.Key)
-	}
-	for _, guard := range m.Guards {
-		if !m.Walkable(guard) {
-			return fmt.Errorf("guard spawn is blocked in %q", m.Key)
-		}
+	if !collision.Walkable(0, m.Camp) {
+		return nil, fmt.Errorf("camp is blocked in %q", m.Key)
 	}
 	keys := make(map[string]bool, len(m.Portals))
 	for _, p := range m.Portals {
 		if !validKey(p.Key) || keys[p.Key] || !validLabel(p.Name) || !validKey(p.Destination) ||
-			p.Radius < 1 || p.Radius > 3_000 || !m.Walkable(p.Position) {
-			return fmt.Errorf("invalid portal %q in %q", p.Key, m.Key)
+			p.Radius < 1 || p.Radius > 3_000 || !collision.Walkable(0, p.Position) {
+			return nil, fmt.Errorf("invalid portal %q in %q", p.Key, m.Key)
 		}
 		keys[p.Key] = true
 	}
 	if d := m.Drop; d != nil && (!validKey(d.Item) || d.Quantity < 1 || d.Quantity > 10_000 ||
 		d.Experience < 1 || d.Experience > 10_000) {
-		return fmt.Errorf("invalid drop in %q", m.Key)
+		return nil, fmt.Errorf("invalid drop in %q", m.Key)
 	}
-	return nil
+	if err := collision.indexPortals(m.Portals); err != nil {
+		return nil, err
+	}
+	return collision, nil
 }
 
 func Load(path string) ([]Layout, error) {
@@ -235,9 +273,11 @@ func Load(path string) ([]Layout, error) {
 		m := &catalog.Maps[i]
 		grid := m.InterestGrid()
 		m.RecordGrid = &grid
-		if err := m.Validate(); err != nil {
+		collision, err := m.compileCollision()
+		if err != nil {
 			return nil, err
 		}
+		m.collision = collision
 		if _, found := byKey[m.Key]; found || m.Key == "arena" {
 			return nil, fmt.Errorf("duplicate or reserved map key %q", m.Key)
 		}
