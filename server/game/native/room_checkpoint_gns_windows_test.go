@@ -5,6 +5,7 @@ package native
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -23,8 +24,12 @@ func TestNativeArenaCheckpointResumesBothSeatsOnNewGNSEndpoint(t *testing.T) {
 	roomConfig := netcode.DefaultRoomConfig()
 	roomConfig.MaxPlayers = 2
 	const roomID = "recoverable-arena"
+	initial, err := ArenaInitial([]string{"attack_damage", "max_health"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	options := netcode.RoomOptions{Config: roomConfig, Ruleset: ArenaRuleset,
-		NewWorld: lib.NewArena, Recovery: &netcode.RoomRecovery{}}
+		Initial: initial, StateGraphs: []*netcode.StateGraph{CombatAttributesSchema}, NewWorld: lib.NewArena, Recovery: &netcode.RoomRecovery{}}
 
 	start := func(opts netcode.RoomOptions) (*netcode.Room, string, func()) {
 		t.Helper()
@@ -76,6 +81,8 @@ func TestNativeArenaCheckpointResumesBothSeatsOnNewGNSEndpoint(t *testing.T) {
 	original, address, closeOriginal := start(options)
 	client, connection, first := join(address, "first", nil)
 	_, _, second := join(address, "second", nil)
+	assertArenaAttributeView(t, first, "p0", 10)
+	assertArenaAttributeView(t, second, "p1", 10)
 	epoch := original.Epoch()
 	attack := &wire.Packet{Body: &wire.Packet_Action{Action: &wire.Action{Epoch: epoch, Sequence: 1,
 		Kind: ArenaAttackBuff, IssuedTick: second.Baseline.Tick}}}
@@ -98,6 +105,8 @@ func TestNativeArenaCheckpointResumesBothSeatsOnNewGNSEndpoint(t *testing.T) {
 	}
 	client, connection, resumed := join(newAddress, "", first.ResumeToken)
 	_, _, resumedSecond := join(newAddress, "", second.ResumeToken)
+	assertArenaAttributeView(t, resumed, "p0", 15)
+	assertArenaAttributeView(t, resumedSecond, "p1", 10)
 	if resumed.ActorId != first.ActorId || resumedSecond.ActorId != second.ActorId || len(resumed.Baseline.Actors) != 3 ||
 		resumed.Baseline.Tick <= result.Tick || resumed.LastActionSequence != 1 {
 		t.Fatalf("invalid restored authority baselines: %v / %v", resumed, resumedSecond)
@@ -116,5 +125,23 @@ func TestNativeArenaCheckpointResumesBothSeatsOnNewGNSEndpoint(t *testing.T) {
 		func(packet *wire.Packet) bool { return packet.GetResult() != nil }).GetResult()
 	if replayed.Tick != result.Tick || replayed.Code != result.Code {
 		t.Fatalf("duplicate action was reapplied instead of returning its prior receipt: %v / %v", result, replayed)
+	}
+}
+
+func assertArenaAttributeView(t *testing.T, welcome *wire.Welcome, root string, damage int) {
+	t.Helper()
+	got := make(map[string]string)
+	for _, record := range welcome.Records {
+		if record.Key.Collection != CombatAttributesCollection {
+			continue
+		}
+		if !strings.HasPrefix(record.Key.Id, root+"."+root) {
+			t.Fatalf("received another seat's attributes: %v", record)
+		}
+		got[record.Key.Id] = string(record.Data)
+	}
+	if len(got) != 3 || got[root+"."+root+".stats.attack_damage"] != fmt.Sprintf(`["int64",%d]`, damage) ||
+		got[root+"."+root+".stats.max_health"] != `["int64",200]` {
+		t.Fatalf("unexpected effective attribute baseline: %v", got)
 	}
 }

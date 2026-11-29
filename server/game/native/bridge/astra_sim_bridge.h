@@ -71,6 +71,30 @@ ASTRA_SIM_API int32_t astra_arena_step_players(void* handle, const AstraPlayerCo
 ASTRA_SIM_API int32_t astra_combat_save(void* handle, uint8_t* data, uint32_t capacity);
 ASTRA_SIM_API int32_t astra_combat_restore(void* handle, const uint8_t* data, uint32_t length);
 
+enum AstraAttributeKind {
+    ASTRA_ATTRIBUTE_ABSENT = 0,
+    ASTRA_ATTRIBUTE_BOOL = 1,
+    ASTRA_ATTRIBUTE_INTEGER = 2,
+    ASTRA_ATTRIBUTE_DECIMAL = 3,
+    ASTRA_ATTRIBUTE_STRING = 4,
+};
+
+typedef struct AstraAttributeName {
+    uint8_t bytes[32];
+} AstraAttributeName;
+
+typedef struct AstraAttributeValue {
+    uint32_t kind;
+    int32_t value; // Booleans are 0/1. Decimals are signed thousandths.
+    uint32_t length;
+    uint8_t text[1024];
+} AstraAttributeValue;
+
+// Read only the named effective attributes for one active player. No buffers
+// are retained. Unknown or unowned attributes return ASTRA_ATTRIBUTE_ABSENT.
+ASTRA_SIM_API int32_t astra_combat_read_attributes(void* handle, uint32_t seat,
+    const AstraAttributeName* names, AstraAttributeValue* values, uint32_t count);
+
 typedef struct AstraExpeditionCommand {
     AstraPlayerCommand input;
     uint32_t target; // Nonzero native NPC code carries a server-validated historical aim.

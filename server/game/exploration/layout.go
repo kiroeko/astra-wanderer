@@ -19,6 +19,9 @@ import (
 //go:embed layouts.json
 var defaultLayouts []byte
 
+// MaxRoomProjectiles bounds the live regional records needed by flight state.
+const MaxRoomProjectiles = 8
+
 type Point = combat.SpawnPosition
 
 type Rect struct {
@@ -221,7 +224,7 @@ func (m Layout) compileCollision() (*CollisionCatalog, error) {
 	if err := grid.Validate(); err != nil {
 		return nil, fmt.Errorf("exploration layout %q: %w", m.Key, err)
 	}
-	if len(m.Portals)+len(m.WorldObjects) > grid.RecordLimit() {
+	if len(m.Portals)+len(m.WorldObjects)+MaxRoomProjectiles > grid.RecordLimit() {
 		return nil, fmt.Errorf("exploration map %q exceeds the regional record budget", m.Key)
 	}
 	collision, err := newCollisionCatalog(m, grid)

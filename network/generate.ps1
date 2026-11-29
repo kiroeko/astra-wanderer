@@ -4,6 +4,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $compiler = (Resolve-Path -LiteralPath $Protoc).Path
+python -B (Join-Path $PSScriptRoot 'generate_state_graphs.py')
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 # go_package selects the Go destination relative to this module prefix.
 $module = 'github.com/kiroeko/astra-wanderer/server'
 $schema = Join-Path $PSScriptRoot 'astra/v1/network.proto'

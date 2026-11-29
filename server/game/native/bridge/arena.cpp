@@ -14,6 +14,8 @@ static_assert(sizeof(AstraArenaFrame) == 328);
 static_assert(sizeof(AstraExpeditionCommand) == 32);
 static_assert(sizeof(AstraExpeditionFrame) == 12);
 static_assert(sizeof(AstraExpeditionNPC) == 48);
+static_assert(sizeof(AstraAttributeName) == 32);
+static_assert(sizeof(AstraAttributeValue) == 1036);
 
 namespace {
 
@@ -141,6 +143,45 @@ uint32_t astra_sim_abi_version() {
 
 uint32_t astra_arena_attack_buff_type() {
     return arena_attack_buff_type;
+}
+
+int32_t astra_combat_read_attributes(void* handle, uint32_t seat, const AstraAttributeName* names,
+                                     AstraAttributeValue* values, uint32_t count) {
+    if (!handle || !names || !values || count == 0 || count > 64) return -1;
+    const auto& arena = *static_cast<const Arena*>(handle);
+    if (seat >= arena.player_capacity()) return -1;
+    try {
+        const auto actor = player_combatant(seat);
+        if (!arena.fighter(actor)) return -1;
+        for (uint32_t i = 0; i < count; ++i) {
+            auto& output = values[i];
+            output.kind = ASTRA_ATTRIBUTE_ABSENT;
+            output.value = 0;
+            output.length = 0;
+            const auto& name = names[i].bytes;
+            const auto length = std::find(std::begin(name), std::end(name), 0) - std::begin(name);
+            const auto value = arena.attribute(actor, {reinterpret_cast<const char*>(name), static_cast<std::size_t>(length)});
+            if (!value) continue;
+            if (const auto* flag = std::get_if<bool>(&*value)) {
+                output.kind = ASTRA_ATTRIBUTE_BOOL;
+                output.value = *flag ? 1 : 0;
+            } else if (const auto* integer = std::get_if<std::int32_t>(&*value)) {
+                output.kind = ASTRA_ATTRIBUTE_INTEGER;
+                output.value = *integer;
+            } else if (const auto* decimal = std::get_if<FixedPoint>(&*value)) {
+                output.kind = ASTRA_ATTRIBUTE_DECIMAL;
+                output.value = decimal->raw;
+            } else if (const auto* text = std::get_if<std::string>(&*value)) {
+                if (text->size() > std::size(output.text)) return -1;
+                output.kind = ASTRA_ATTRIBUTE_STRING;
+                output.length = static_cast<uint32_t>(text->size());
+                std::ranges::copy(*text, output.text);
+            }
+        }
+        return 0;
+    } catch (...) {
+        return -1;
+    }
 }
 
 void* astra_arena_create() {

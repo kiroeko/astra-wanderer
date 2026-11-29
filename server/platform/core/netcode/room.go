@@ -171,6 +171,7 @@ type Room struct {
 	checkpointRequests chan chan checkpointResponse
 	checkpointRuleset  string
 	checkpointInitial  [sha256.Size]byte
+	checkpointSchema   [sha256.Size]byte
 	recoveryAuthority  string
 	restoredCheckpoint [sha256.Size]byte
 	checkRestoredSeat  func(context.Context, string) (bool, error)
@@ -266,12 +267,17 @@ func newRoom(name string, options RoomOptions) (*Room, error) {
 	epoch := max(1, binary.LittleEndian.Uint64(epochBytes[:]))
 	var checkpoint *roomCheckpoint
 	var initialHash [sha256.Size]byte
+	var contractsHash [sha256.Size]byte
 	if options.Recovery != nil {
-		if options.Ruleset == "" || len(options.Plugins) != 0 || len(contracts.Collections) != 0 || len(options.SignalNames) != 0 ||
+		if options.Ruleset == "" || len(options.Plugins) != 0 || len(options.SignalNames) != 0 ||
 			options.Recovery.Publish != nil && len(options.Recovery.Checkpoint) == 0 {
 			return nil, ErrRoomRecoveryUnsupported
 		}
 		initialHash = sha256.Sum256(options.Initial)
+		contractsHash, err = checkpointContractFingerprint(contracts)
+		if err != nil {
+			return nil, fmt.Errorf("fingerprint room state contracts: %w", err)
+		}
 		if len(options.Recovery.Checkpoint) != 0 {
 			checkpoint, err = decodeRoomCheckpoint(options.Recovery.Checkpoint)
 			if err != nil {
@@ -280,6 +286,9 @@ func newRoom(name string, options RoomOptions) (*Room, error) {
 			if checkpoint.Room != name || checkpoint.Ruleset != options.Ruleset ||
 				checkpoint.Config != options.Config || checkpoint.Initial != initialHash {
 				return nil, errors.New("authority checkpoint belongs to a different room or ruleset configuration")
+			}
+			if checkpoint.StateContracts != contractsHash {
+				return nil, errors.New("authority checkpoint belongs to different room state contracts")
 			}
 			epoch = checkpoint.Epoch
 		}
@@ -321,14 +330,15 @@ func newRoom(name string, options RoomOptions) (*Room, error) {
 	}
 	var base *checkpointSimulation
 	if options.Recovery != nil {
-		if _, ok := world.(ReplayCheckpointWorld); !ok || initial.RegionGrid != nil || len(initial.Records) != 0 {
+		if _, ok := world.(ReplayCheckpointWorld); !ok {
 			return nil, plugins.shutdown(world, 0, ErrRoomRecoveryUnsupported)
 		}
 		room.checkpointRequests = make(chan chan checkpointResponse, 1)
 		room.checkpointRuleset, room.checkpointInitial = options.Ruleset, initialHash
+		room.checkpointSchema = contractsHash
 		room.recoveryAuthority = options.Recovery.Authority
 		if checkpoint != nil {
-			initial, err = room.restoreCheckpoint(checkpoint)
+			initial, err = room.restoreCheckpoint(checkpoint, initial.RegionGrid)
 			if err != nil {
 				return nil, plugins.shutdown(world, 0, err)
 			}
@@ -766,7 +776,6 @@ func (r *Room) advance(ctx context.Context) (advanceErr error) {
 	defer recoverRoomPanic(&advanceErr, &operation, input.Tick)
 	if state := r.worldState.Load(); state != nil && state.Revision > r.stateRevision {
 		input.WorldState = state
-		r.stateRevision = state.Revision
 	}
 	if err := r.detachExpired(&input); err != nil {
 		return err
@@ -921,6 +930,9 @@ func (r *Room) advance(ctx context.Context) (advanceErr error) {
 	}
 	operation = "apply world frame"
 	r.tick = input.Tick
+	if input.WorldState != nil {
+		r.stateRevision = input.WorldState.Revision
+	}
 	if input.Termination != nil {
 		r.terminationTick = input.Termination.DeadlineTick
 	}

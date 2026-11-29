@@ -66,7 +66,7 @@ func (a *arena) RestoreReplayState(data []byte) error {
 	}
 
 	next := arena{lib: a.lib, rate: a.rate, revision: state.Revision, origin: state.Origin, tick: state.Tick,
-		players: state.Actors}
+		players: state.Actors, attributes: arenaAttributeProjection{plan: a.attributes.plan}}
 	for index, profile := range state.Profiles {
 		if next.players[index] >= ArenaNPC || profile[0] < 0 || profile[0] > 31 ||
 			next.players[index] == 0 && profile != [7]int32{} {

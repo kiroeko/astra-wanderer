@@ -25,7 +25,6 @@ const (
 	expeditionBowLifetime          = 6      // Seconds.
 	expeditionBowDamage            = 50
 	expeditionBowHitRadius         = 180
-	expeditionBowRoomLimit         = 8
 	expeditionBowAimLimit          = 2_000_000
 )
 
@@ -101,7 +100,7 @@ func (p *expeditionProjectiles) step(e *expedition, input netcode.TickInput, app
 	p.flights = remaining
 
 	for index, command := range input.Commands {
-		if command.Kind != ExpeditionBow || len(command.Payload) != expeditionBowBytes || len(p.flights) >= expeditionBowRoomLimit {
+		if command.Kind != ExpeditionBow || len(command.Payload) != expeditionBowBytes || len(p.flights) >= exploration.MaxRoomProjectiles {
 			continue
 		}
 		seat := -1

@@ -53,9 +53,14 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 	}
 	if _, enabled := configs["arena"]; enabled {
 		c.ArenaVictory = &payout
+		initial, err := native.ArenaInitial(settings.CombatAttributeView)
+		if err != nil {
+			return nil, fmt.Errorf("gameplay.combat_attribute_view: %w", err)
+		}
 		admit, checkpoint := game.PositionProgress("arena")
 		c.modes = append(c.modes, backend.Mode{Key: "arena", Ranked: true, Labels: []string{"language", "purpose"},
 			AdmissionData: admit, Checkpoint: checkpoint, Options: netcode.RoomOptions{Ruleset: native.ArenaRuleset, Actions: native.ArenaActions(),
+				Initial: initial, StateGraphs: []*netcode.StateGraph{native.CombatAttributesSchema},
 				VisibleActor: func(receiver, other netcode.ActorState) bool { return receiver.Space == other.Space }}})
 		if settings.ArenaRecovery {
 			c.modes[len(c.modes)-1].Options.Recovery = &netcode.RoomRecovery{}
@@ -84,7 +89,8 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 		c.modes = append(c.modes, backend.Mode{Key: layout.Key, Name: layout.Name, Parent: layout.Parent,
 			PublicMap: public, Labels: []string{"language", "purpose"}, AdmissionData: admit, Checkpoint: checkpoint,
 			PersonalWorld: true, PersonalAdmission: game.PersonalPositionAdmission,
-			Options: netcode.RoomOptions{Initial: initial, Ruleset: native.ExpeditionRuleset, Actions: native.ExpeditionActions()}})
+			Options: netcode.RoomOptions{Initial: initial, Ruleset: native.ExpeditionRuleset, Actions: native.ExpeditionActions(),
+				StateGraphs: []*netcode.StateGraph{exploration.WorldObjectsGraphSchema}}})
 	}
 	preferFilled := make(map[string]bool, len(settings.PreferFilledRooms))
 	for _, key := range settings.PreferFilledRooms {

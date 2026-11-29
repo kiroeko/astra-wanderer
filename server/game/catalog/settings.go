@@ -43,11 +43,12 @@ type RoomSettings struct {
 }
 
 type Settings struct {
-	EnabledModes       []string            `json:"enabled_modes"`
-	PreferFilledRooms  []string            `json:"prefer_filled_rooms,omitempty"`
-	CharacterTemplates []CharacterTemplate `json:"character_templates"`
-	ArenaVictory       *backend.Payout     `json:"arena_victory"`
-	ArenaRecovery      bool                `json:"arena_recovery"`
+	EnabledModes        []string            `json:"enabled_modes"`
+	PreferFilledRooms   []string            `json:"prefer_filled_rooms,omitempty"`
+	CharacterTemplates  []CharacterTemplate `json:"character_templates"`
+	ArenaVictory        *backend.Payout     `json:"arena_victory"`
+	ArenaRecovery       bool                `json:"arena_recovery"`
+	CombatAttributeView []string            `json:"combat_attribute_view,omitempty"`
 }
 
 type CharacterTemplate struct {

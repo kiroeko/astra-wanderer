@@ -8,6 +8,8 @@ public partial class ArenaClient
     private BackendLoot[] _visibleLoot = [];
     private BackendPortal[] _visiblePortals = [];
     private BackendWorldObject[] _visibleWorldObjects = [];
+    private StateGraphBinding<WorldObjectsGraphMechanism>? _worldObjectView;
+    private bool _worldObjectsDirty;
     private ulong? _portalRecordsTick;
     private double _explorationPollDue;
     private bool _pollingExploration;
@@ -21,6 +23,11 @@ public partial class ArenaClient
         _visibleLoot = [];
         _visiblePortals = [];
         _visibleWorldObjects = [];
+        _worldObjectView?.Dispose();
+        _worldObjectView = _client is { } client && _managedGrant?.Map is not null ? WorldObjectsGraph.Bind(client) : null;
+        if (_worldObjectView is { } view)
+            view.Updated += _ => _worldObjectsDirty = true;
+        _worldObjectsDirty = true;
         _portalRecordsTick = null;
         _explorationPollDue = 0;
         _pendingPassage = null;
@@ -38,9 +45,13 @@ public partial class ArenaClient
             if (_portalRecordsTick != client.RecordsTick)
             {
                 _visiblePortals = client.ReadVisiblePortals();
-                _visibleWorldObjects = client.ReadVisibleWorldObjects();
                 _portalRecordsTick = client.RecordsTick;
                 _ground.SetPortals(_visiblePortals);
+            }
+            if (_worldObjectsDirty)
+            {
+                _worldObjectsDirty = false;
+                _visibleWorldObjects = _worldObjectView?.ReadVisibleWorldObjects() ?? [];
                 _ground.SetWorldObjects(_visibleWorldObjects);
             }
         }

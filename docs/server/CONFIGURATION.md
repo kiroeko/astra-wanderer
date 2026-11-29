@@ -215,6 +215,7 @@ Steam 的 `app_id` 填应用编号，`web_key` 填平台密钥，`products` 接�
 | `gameplay.character_templates` | 创角界面的完整模板列表。每项包含唯一的 `key`、显示名 `name` 和存档对象 `initial`。创建角色时服务把所选模板的完整初始数据写入 PostgreSQL；已有角色再次登录时读取自己的存档。 |
 | `gameplay.arena_victory` | 演练击败目标 NPC 时，给每名参与角色发放 `gold` 和 `item`。可只写金币或只写物品，例如 `{"gold":40}`。金币和道具数量各不超过 1,000,000，至少一项大于零。 |
 | `gameplay.arena_recovery` | 默认 `false`。在共同部署的演练宿主配置中设为 `true`，且启用 `host.cluster`，可恢复原房间、角色席位和近期战斗状态。各宿主需使用相同玩法配置。接管条件和恢复窗口见 [权威房间检查点](REPLAY.md#权威房间检查点)。 |
+| `gameplay.combat_attribute_view` | 演练房向本席展示的 C++ 有效属性。默认包括 `attack_damage`、`attack_range` 和 `move_units_per_tick`。空数组关闭投影。最多 64 个不重复的名称，每个用最多 32 位小写 ASCII 字母、数字、下划线或连字符。未拥有的属性省略。选择参与房间发布指纹。 [状态图设计](../network/STATE_GRAPH_DESIGN.md#可扩展属性) |
 
 模板 `initial.level` 为 1 至 10,000 的整数。当前战斗世界从 `initial.attributes` 读取 `max_health`（1 至 1,000,000）、`move_units_per_tick`（0 至 2,000）、`attack_damage` 和 `attack_range`（均为 0 至 1,000,000）。省略的战斗属性取相应世界的默认值。模板可以添加其他具名属性和玩法存档字段，例如 `attributes.fishing_luck` 或 `quests`。创角时原样保留这些字段，其计算语义由使用它的玩法定义。探索地图的守卫、阻挡和掉落读取所选地图目录。
 

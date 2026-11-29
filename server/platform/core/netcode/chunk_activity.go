@@ -60,7 +60,13 @@ type chunkActivity struct {
 }
 
 func (a *chunkActivity) update(r *Room, catalog ChunkWorld, ids []ActorID, actors []ActorState) []ChunkChange {
-	grid := r.latest.regions.grid
+	return a.updateAt(catalog, r.latest.regions.grid, r.tick, ids, actors, func(id ActorID) bool {
+		s := r.seats[id]
+		return s != nil && s.peer != nil && s.welcomed && !s.peer.gone.Load() && !s.peer.stop.Load()
+	})
+}
+
+func (a *chunkActivity) updateAt(catalog ChunkWorld, grid RecordGrid, tick Tick, ids []ActorID, actors []ActorState, observes func(ActorID) bool) []ChunkChange {
 	if a.centers == nil {
 		a.centers = make(map[ActorID]regionCell)
 		a.resident = make(map[regionCell]int)
@@ -78,10 +84,9 @@ func (a *chunkActivity) update(r *Room, catalog ChunkWorld, ids []ActorID, actor
 		})
 	}
 	for _, id := range ids {
-		s := r.seats[id]
 		actor, found := findActor(actors, id)
 		old, tracked := a.centers[id]
-		if !found || s.peer == nil || !s.welcomed || s.peer.gone.Load() || s.peer.stop.Load() {
+		if !found || !observes(id) {
 			if tracked {
 				adjust(old, -1)
 				delete(a.centers, id)
@@ -99,7 +104,7 @@ func (a *chunkActivity) update(r *Room, catalog ChunkWorld, ids []ActorID, actor
 		a.centers[id] = next
 	}
 	for id, old := range a.centers {
-		if r.seats[id] == nil {
+		if _, present := slices.BinarySearch(ids, id); !present {
 			adjust(old, -1)
 			delete(a.centers, id)
 		}
@@ -125,7 +130,7 @@ func (a *chunkActivity) update(r *Room, catalog ChunkWorld, ids []ActorID, actor
 			delete(a.deadline, c)
 		}
 		if a.resident[c] == 0 {
-			until := r.tick + Tick(grid.IdleGraceTicks)
+			until := tick + Tick(grid.IdleGraceTicks)
 			if a.expiring[until] == nil {
 				a.expiring[until] = make(map[regionCell]struct{})
 			}
@@ -133,16 +138,18 @@ func (a *chunkActivity) update(r *Room, catalog ChunkWorld, ids []ActorID, actor
 			a.deadline[c] = until
 		}
 	}
-	for c := range a.expiring[r.tick] {
+	for c := range a.expiring[tick] {
 		delete(a.resident, c)
 		delete(a.deadline, c)
 		emit(c, false)
 	}
-	delete(a.expiring, r.tick)
-	slices.SortFunc(changes, func(a, b ChunkChange) int {
-		return cmp.Or(cmp.Compare(a.Cell.Space, b.Cell.Space), cmp.Compare(a.Cell.X, b.Cell.X), cmp.Compare(a.Cell.Z, b.Cell.Z))
-	})
+	delete(a.expiring, tick)
+	slices.SortFunc(changes, func(a, b ChunkChange) int { return compareChunkID(a.Cell, b.Cell) })
 	return changes
+}
+
+func compareChunkID(a, b ChunkID) int {
+	return cmp.Or(cmp.Compare(a.Space, b.Space), cmp.Compare(a.X, b.X), cmp.Compare(a.Z, b.Z))
 }
 
 func (g RecordGrid) visitCells(center regionCell, visit func(regionCell)) {

@@ -42,6 +42,14 @@ internal static class RoomFixtureChecks
     private static async Task CheckArenaAsync(RoomTestClient client, CancellationToken stop)
     {
         const uint attackBuff = 2, attackBuffStatus = 1;
+        using var attributes = CombatAttributes.Bind(client.Connection);
+        var root = attributes.Roots.Values.SingleOrDefault();
+        if (root?.Stats.TryGetValue("attack_damage", out var damage) != true)
+            throw new InvalidDataException("The owner's native attribute baseline is missing.");
+        var baseDamage = damage.AsInteger();
+        var changes = new List<StateGraphChange>();
+        using var watch = root.WatchStats((_, change) => changes.Add(change));
+        var damageRecord = client.ObserveRecord(new RoomRecordKey(CombatAttributes.Collection, $"{root.Id}.{root.Id}.stats.attack_damage"));
         var buff = client.QueueAction(attackBuff, []);
         var unknown = client.QueueAction(77, []);
         var malformed = client.QueueAction(attackBuff, [0]);
@@ -57,6 +65,11 @@ internal static class RoomFixtureChecks
         await client.WaitForLocalActorAsync("arena attack buff",
             actor => actor.TryGetStatus(attackBuffStatus, out var status) && status.ExpiresAtTick > applied.Tick,
             applied.Tick, stop);
+        await client.WaitForRecordChangeAsync(damageRecord,
+            bytes => bytes.HasValue && StateGraphValue.Read(bytes.Value.Span).AsInteger() == baseDamage + 5, stop);
+        if (root.Stats["attack_damage"].AsInteger() != baseDamage + 5 ||
+            changes is not [{ EntryKey: "attack_damage", Kind: StateGraphChangeKind.Updated }])
+            throw new InvalidDataException("The typed graph missed an effective C++ Buff attribute.");
     }
 
     private static async Task CheckFarmAsync(RoomTestClient client, BackendClient api, string room, string character,

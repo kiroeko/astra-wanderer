@@ -30,17 +30,9 @@ public static class ExplorationPortalView
         return portals.ToArray();
     }
 
-    public static BackendWorldObject[] ReadVisibleWorldObjects(this GameClient client)
-    {
-        var objects = new List<BackendWorldObject>();
-        foreach (var (key, data) in client.Records)
-        {
-            if (key.Collection == "world_objects")
-                objects.Add(JsonSerializer.Deserialize<BackendWorldObject>(data.Span, Json)
-                    ?? throw new InvalidDataException("Missing expedition world object data."));
-        }
-        return objects.ToArray();
-    }
+    public static BackendWorldObject[] ReadVisibleWorldObjects(this StateGraphBinding<WorldObjectsGraphMechanism> view) =>
+        view.Roots.Values.Select(node => new BackendWorldObject(node.Key, node.Name,
+            new Position(checked((int)node.X), checked((int)node.Z)), checked((int)node.Radius), node.Active)).ToArray();
 }
 
 public sealed partial class BackendClient

@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "collection": "combat.attributes",
+  "root": "character",
+  "types": {
+    "character": [
+      { "name": "stats", "type": "values" }
+    ]
+  }
+}

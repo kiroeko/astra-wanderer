@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "collection": "world_objects.graph",
+  "root": "mechanism",
+  "types": {
+    "mechanism": [
+      { "name": "key", "type": "string" },
+      { "name": "name", "type": "string" },
+      { "name": "x", "type": "int64" },
+      { "name": "z", "type": "int64" },
+      { "name": "radius", "type": "int64" },
+      { "name": "active", "type": "bool" }
+    ]
+  }
+}

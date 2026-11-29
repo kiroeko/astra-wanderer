@@ -98,43 +98,39 @@ options.ProjectionPriority = func(observer netcode.ActorState, field netcode.Roo
 
 ## 状态对象图
 
-`StateGraph` 允许用一份 v1 JSON 声明根类型、节点类型、标量字段、单个引用 `ref`、具名集合 `map` 和有序集合 `list`。例如共耕农场是 `farm → plots[地块ID] → crop`。多个关系可以指向同一节点，也可以形成环。节点在同一根内用稳定 ID 标识，客户端在节点仍可见时保留节点实例。客户端从权威视图读取数据，通过现有命令提交玩家意图。[农场的共享声明](../../server/game/farm/state.schema.json)
+`StateGraph` 允许用一份 v1 JSON 声明根类型、节点类型、标量字段、单个引用 `ref`、具名节点集合 `map`、有序节点集合 `list` 和类型化标量集合 `values`。例如共耕农场是 `farm → plots[地块ID] → crop`。多个关系可以指向同一节点，也可以形成环。节点在同一根内用稳定 ID 标识，客户端在节点仍可见时保留节点实例。客户端从权威视图读取数据，通过现有命令提交玩家意图。[农场的共享声明](../../server/game/farm/state.schema.json) · [设计决策](STATE_GRAPH_DESIGN.md)
+
+在 `server/game` 下为玩法编辑 `state.schema.json` 或 `<name>.state.schema.json`。修改后从仓库根目录生成并校验 Go、C# 两端产物。`optional: true` 生成可缺席的 Go 指针和 C# nullable 字段。网络生成脚本也会生成对象图，首次安装脚本会检查生成物一致性。
+
+```powershell
+python -B network/generate_state_graphs.py
+python -B network/generate_state_graphs.py --check
+```
 
 ```go
-type Farm struct {
-    ID    string
-    Plots map[string]*Crop
-}
-
-type Crop struct {
-    ID      string
-    Planter string
-    ReadyAt string `json:"ready_at"`
-}
-
-schema, err := netcode.ParseStateGraph(definition)
+options.StateGraphs = []*netcode.StateGraph{farm.FarmGraphSchema}
+view := &farm.FarmGraphFarm{ID: "farm", Plots: map[string]*farm.FarmGraphCrop{}}
+binding, err := view.BindStateGraph(0)
 if err != nil { return err }
-options.StateGraphs = []*netcode.StateGraph{schema}
-binding, err := schema.Bind(0, &farm)
-if err != nil { return err }
-// Publish once after gameplay updates ordinary struct fields, map entries or references.
+// Publish after assigning values and changing entries in this view.
 frame.Records, err = binding.AppendRecords(frame.Records)
 ```
 
 Go 在发布时读取该绑定下所有可达节点，自动识别字段、引用和集合变化，并复用未变字段的编码。每席的可靠补丁只发送其视图内实际变化的键。区域对象调用 `AppendRegionChanges` 后只产生这次发布的变更，可在同一 tick 的玩法修改结束后仅发布受影响的根。根下各节点使用同一归属与位置，`VisibleRecord` 收到根 ID 并决定整个根的可见性。区域根离开视野、销毁或失去权限时，其节点与关系一起移除。跨度大的实体分别绑定到各自的区域根，以免把远处对象带入本席视图。
 
 ```csharp
-using var farm = StateGraph.Parse(File.ReadAllText(path)).Bind(client);
-farm.Updated += update =>
+using var farm = FarmGraph.Bind(client);
+farm.Changed += update =>
 {
-    var crop = farm.FindRoot("farm")?.Map("plots").GetValueOrDefault("1");
-    var planter = crop?.Get<string>("planter");
-    UpdatePlot(planter, update.Tick);
+    var crop = farm.FindRoot("farm")?.Plots.GetValueOrDefault("1");
+    UpdatePlot(crop?.Planter, update.Authority.Tick);
 };
+// For a node that is currently visible, keep a field subscription with the UI.
+using var timer = cropNode.WatchReadyAt((authority, change) => RefreshTimer(cropNode.ReadyAt));
 ```
 
-C# 使用 `Reference`、`Map` 和 `List` 读取关系，用 `TryGet<T>` 区分缺失字段与零值。完整可靠补丁提交后才触发 `Updated`，同一步依赖记录的玩法效果此后可读。初次加入、重连与重新进入可见区域都从权威记录建立所需节点。新增、移除或更换链接与其节点数据在同一个记录版本内生效。
+C# 生成的视图使用普通属性读取值和关系。完整可靠补丁提交后触发 `Changed`，其中包含同一版本的节点、字段和集合条目增删改。`Watch<Field>` 只看当前节点的对应字段，并返回可释放的订阅。初次加入、重连与重新进入可见区域都从权威记录建立节点，界面从新的基线重新绑定。新增、移除或更换链接与其节点数据在同一个记录版本内生效。同一步依赖记录的玩法效果此后可读。
 
 握手通过 `CollectionContract.graph_fingerprint` 发送共享 JSON 原始 UTF-8 字节的 SHA-256。构建两端时应使用同一份文件，包含相同换行。每根最多 4,096 条记录，并遵守房间与每席的记录预算。节点、字段和映射键用最多 32 个小写 ASCII 字母、数字、下划线或连字符。合成键最多 48 个字符。对象图使用可靠记录交付，标量 Schema 可另行承担高频可丢弃投影。
 
-记录键采用 `根ID.节点ID` 标明节点类型，`根ID.节点ID.字段` 放标量或引用目标 ID，`根ID.节点ID.字段.条目` 放集合成员的目标 ID。列表条目用从零开始的连续十进制索引。节点从根不可达时退出视图。若从列表中间插入元素，后移的索引也有变化。频繁以 ID 增删的集合适用 `map`。发送仍走现有 v1 的基线、AOI 和可靠分片。[房间补丁验收](../../server/platform/core/netcode/state_graph_test.go) · [C# 图与分片验收](../../client/network/Astra.Network.Tests/StateGraphChecks.cs)
+记录键采用 `根ID.节点ID` 标明节点类型，`根ID.节点ID.字段` 放标量或引用目标 ID，`根ID.节点ID.字段.条目` 放集合条目。列表条目用从零开始的连续十进制索引。节点从根不可达时退出视图。若从列表中间插入元素，后移的索引也有变化。频繁以 ID 增删的节点集合适用 `map`。`values` 条目用 `[类型, 值]`，例如 `["decimal", 1250]` 代表 1.250。允许 `bool`、`int64`、`decimal` 和 `string`。发送使用 v1 的基线、AOI 和可靠分片。[房间补丁验收](../../server/platform/core/netcode/state_graph_test.go) · [C# 图与分片验收](../../client/network/Astra.Network.Tests/StateGraphChecks.cs)

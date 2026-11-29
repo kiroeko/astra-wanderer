@@ -70,9 +70,6 @@ func (r *Room) PublishRecordProjectionNow(ctx context.Context) error {
 // Publication is bounded to one revision. Slower or retried writes cannot
 // replace newer data. The room copies the caller's bytes before retaining them.
 func (r *Room) OfferWorldState(revision uint64, data []byte) error {
-	if r.checkpointRequests != nil {
-		return ErrRoomRecoveryUnsupported
-	}
 	if revision == 0 || len(data) > MaxWorldStateBytes {
 		return ErrInvalidWorldState
 	}

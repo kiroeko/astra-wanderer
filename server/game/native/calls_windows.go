@@ -48,6 +48,14 @@ func (lib *Library) restoreCombat(handle uintptr, data []byte) int32 {
 	return int32(status)
 }
 
+func (lib *Library) readCombatAttributes(handle uintptr, seat int, names []nativeAttributeName, values []nativeAttributeValue) int32 {
+	status, _, _ := lib.combatAttributes.Call(handle, uintptr(seat),
+		uintptr(unsafe.Pointer(unsafe.SliceData(names))), uintptr(unsafe.Pointer(unsafe.SliceData(values))), uintptr(len(names)))
+	runtime.KeepAlive(names)
+	runtime.KeepAlive(values)
+	return int32(status)
+}
+
 func (lib *Library) createExpedition(layout *exploration.Layout, rate uint32, seats int) uintptr {
 	handle, _, _ := lib.expeditionCreateMap.Call(
 		uintptr(unsafe.Pointer(&layout.Bounds)), uintptr(unsafe.Pointer(&layout.Camp)), uintptr(layout.DetectionRange),

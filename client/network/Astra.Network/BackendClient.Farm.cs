@@ -9,10 +9,9 @@ public sealed record FarmCrop(
 
 public sealed class FarmRoomState : IDisposable
 {
-    private static readonly StateGraph Schema = LoadSchema();
-    private readonly StateGraphBinding _binding;
+    private readonly StateGraphBinding<FarmGraphFarm> _binding;
 
-    public FarmRoomState(GameClient client) => _binding = Schema.Bind(client);
+    public FarmRoomState(GameClient client) => _binding = FarmGraph.Bind(client);
 
     public event Action<AuthorityUpdate> Updated
     {
@@ -22,23 +21,14 @@ public sealed class FarmRoomState : IDisposable
 
     public FarmCrop? GetPlot(string key)
     {
-        if (_binding.FindRoot("farm")?.Map("plots").GetValueOrDefault(key) is not { } crop)
+        if (_binding.FindRoot("farm")?.Plots.GetValueOrDefault(key) is not { } crop)
             return null;
-        if (!crop.TryGet<string>("planter", out var planter) || !crop.TryGet<string>("ready_at", out var timestamp) ||
-            !DateTimeOffset.TryParse(timestamp, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var readyAt))
+        if (!DateTimeOffset.TryParse(crop.ReadyAt, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var readyAt))
             throw new InvalidDataException("Invalid farm crop state.");
-        return new(planter, readyAt);
+        return new(crop.Planter, readyAt);
     }
 
     public void Dispose() => _binding.Dispose();
-
-    private static StateGraph LoadSchema()
-    {
-        using var stream = typeof(FarmRoomState).Assembly.GetManifestResourceStream("Astra.Network.FarmStateSchema.json")
-            ?? throw new InvalidOperationException("The farm state schema resource is missing.");
-        using var reader = new StreamReader(stream);
-        return StateGraph.Parse(reader.ReadToEnd());
-    }
 }
 
 public sealed record FarmReceipt(string Id, string Operation, string Plot, ulong Revision, BackendItem? Reward = null);

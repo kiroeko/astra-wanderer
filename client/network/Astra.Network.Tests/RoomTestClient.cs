@@ -51,6 +51,7 @@ internal sealed class RoomTestClient : IDisposable
     }
 
     internal ulong Tick => client.LatestTick;
+    internal GameClient Connection => client;
 
     internal async Task<ulong> NextSnapshotAsync(CancellationToken stop)
     {

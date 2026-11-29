@@ -1,7 +1,6 @@
 package farm
 
 import (
-	_ "embed"
 	"encoding/json"
 	"errors"
 	"slices"
@@ -15,24 +14,12 @@ import (
 const (
 	Mode             = "farm"
 	ReplayRuleset    = "farm/v1"
-	graphCollection  = "farm.graph"
 	PlotCount        = 6
 	GrowTime         = 5 * time.Second
 	plotChangesEvent = 1
 	plotPlanted      = 1
 	plotHarvested    = 2
 )
-
-//go:embed state.schema.json
-var stateDefinition []byte
-
-var StateSchema = func() *netcode.StateGraph {
-	schema, err := netcode.ParseStateGraph(stateDefinition)
-	if err != nil {
-		panic(err)
-	}
-	return schema
-}()
 
 type Crop struct {
 	Planter string    `json:"planter"`
@@ -67,27 +54,16 @@ type world struct {
 	records       []netcode.RoomRecord
 	plotsDocument json.RawMessage
 	plots         map[string]Crop
-	projection    roomState
+	projection    FarmGraphFarm
 	graph         *netcode.BoundStateGraph
-}
-
-type roomState struct {
-	ID    string
-	Plots map[string]*cropState
-}
-
-type cropState struct {
-	ID      string
-	Planter string
-	ReadyAt string `json:"ready_at"`
 }
 
 func cropNodeID(plot string) string { return "crop-" + plot }
 
 func NewWorld(initial []byte) (netcode.World, error) {
 	w := &world{rate: netcode.DefaultRoomConfig().TicksPerSecond, players: make(map[netcode.ActorID]netcode.ActorState),
-		projection: roomState{ID: "farm"}}
-	graph, err := StateSchema.Bind(0, &w.projection)
+		projection: FarmGraphFarm{ID: "farm"}}
+	graph, err := w.projection.BindStateGraph(0)
 	if err != nil {
 		return nil, err
 	}
@@ -103,9 +79,9 @@ func (w *world) load(data []byte) error {
 	if err != nil {
 		return err
 	}
-	w.projection.Plots = make(map[string]*cropState, len(state.Plots))
+	w.projection.Plots = make(map[string]*FarmGraphCrop, len(state.Plots))
 	for id, crop := range state.Plots {
-		w.projection.Plots[id] = &cropState{ID: cropNodeID(id), Planter: crop.Planter, ReadyAt: crop.ReadyAt.UTC().Format(time.RFC3339Nano)}
+		w.projection.Plots[id] = &FarmGraphCrop{ID: cropNodeID(id), Planter: crop.Planter, ReadyAt: crop.ReadyAt.UTC().Format(time.RFC3339Nano)}
 	}
 	w.records, err = w.graph.AppendRecords(nil)
 	if err != nil {

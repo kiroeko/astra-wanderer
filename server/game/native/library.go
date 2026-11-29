@@ -11,6 +11,7 @@ import (
 
 type Library struct {
 	combatSave, combatRestore                                        nativeabi.Procedure
+	combatAttributes                                                 nativeabi.Procedure
 	arenaCreate, arenaDestroy, arenaSetPlayer, arenaState, arenaStep nativeabi.Procedure
 	arenaSpawn                                                       nativeabi.Procedure
 	expeditionSetPlayer, expeditionState, expeditionStep             nativeabi.Procedure
@@ -33,6 +34,7 @@ func Load(path string) (*Library, error) {
 		{Name: "astra_arena_step_players", Destination: &lib.arenaStep},
 		{Name: "astra_combat_save", Destination: &lib.combatSave},
 		{Name: "astra_combat_restore", Destination: &lib.combatRestore},
+		{Name: "astra_combat_read_attributes", Destination: &lib.combatAttributes},
 		{Name: "astra_expedition_create", Destination: &lib.expeditionCreateMap},
 		{Name: "astra_expedition_set_collision", Destination: &lib.expeditionSetCollision},
 		{Name: "astra_expedition_wake_npc", Destination: &lib.expeditionWake},

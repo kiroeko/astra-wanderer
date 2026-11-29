@@ -89,7 +89,8 @@ func (r *Room) BindRecoveredActor(principal string, checkpoint *ActorCheckpoint)
 type checkpointSimulation struct {
 	Tick    Tick
 	World   []byte
-	History [][]ActorState // Consecutive restartable frames ending at Tick.
+	Grid    *RecordGrid       `json:",omitempty"`
+	History []checkpointFrame // Consecutive restartable frames ending at Tick.
 }
 
 type checkpointReceipt struct {
@@ -123,7 +124,10 @@ type roomCheckpoint struct {
 	Ruleset        string
 	Config         RoomConfig
 	Initial        [sha256.Size]byte
+	StateContracts [sha256.Size]byte
 	Simulation     checkpointSimulation
+	WorldRevision  uint64            `json:",omitempty"`
+	Chunks         *checkpointChunks `json:",omitempty"`
 	NextActor      ActorID
 	SeatLimit      int
 	ReservationTTL time.Duration
@@ -200,7 +204,7 @@ func (r *Room) Checkpoint(ctx context.Context) ([]byte, error) {
 }
 
 func (r *Room) captureCheckpoint() (_ []byte, err error) {
-	return r.captureCheckpointAt(r.tick, nil, nil)
+	return r.captureCheckpointAt(r.tick, nil, r.stateRevision, nil)
 }
 
 func (r *Room) captureResultCheckpoint(input TickInput, frame Frame, denied []ActionHookResult) (RoomResultCheckpoint, error) {
@@ -215,11 +219,15 @@ func (r *Room) captureResultCheckpoint(input TickInput, frame Frame, denied []Ac
 	for _, decision := range denied {
 		decisions[actionKey{decision.Caller.Actor, decision.Sequence}] = checkpointReceipt{decision.Sequence, input.Tick, decision.Code, nil}
 	}
-	state, err := r.captureCheckpointAt(input.Tick, &frame, decisions)
+	worldRevision := r.stateRevision
+	if input.WorldState != nil {
+		worldRevision = input.WorldState.Revision
+	}
+	state, err := r.captureCheckpointAt(input.Tick, &frame, worldRevision, decisions)
 	return RoomResultCheckpoint{Authority: r.recoveryAuthority, Data: state}, err
 }
 
-func (r *Room) captureCheckpointAt(tick Tick, frame *Frame, decisions map[actionKey]checkpointReceipt) (_ []byte, err error) {
+func (r *Room) captureCheckpointAt(tick Tick, frame *Frame, worldRevision uint64, decisions map[actionKey]checkpointReceipt) (_ []byte, err error) {
 	operation := "capture authority checkpoint"
 	defer recoverRoomPanic(&err, &operation, tick)
 	if r.active != nil && !r.active() {
@@ -232,11 +240,18 @@ func (r *Room) captureCheckpointAt(tick Tick, frame *Frame, decisions map[action
 	if err != nil {
 		return nil, err
 	}
+	if len(world) > MaxRoomCheckpointBytes-sha256.Size {
+		return nil, errCheckpointBudget
+	}
 	image := roomCheckpoint{Format: ProtocolVersion, Room: r.name, Epoch: r.epoch, Ruleset: r.checkpointRuleset,
-		Config: r.config, Initial: r.checkpointInitial, NextActor: r.nextActor, SeatLimit: r.seatLimit,
+		Config: r.config, Initial: r.checkpointInitial, StateContracts: r.checkpointSchema,
+		NextActor: r.nextActor, SeatLimit: r.seatLimit, WorldRevision: worldRevision,
 		ReservationTTL: r.reservationTTL, Accepting: r.accepting,
 		Simulation: checkpointSimulation{Tick: tick, World: world}}
-	if image.Simulation.History, err = r.latest.checkpointActors(tick, frame); err != nil {
+	if err := r.latest.captureProjection(&image.Simulation, frame); err != nil {
+		return nil, err
+	}
+	if image.Chunks, err = r.captureCheckpointChunks(tick, frame); err != nil {
 		return nil, err
 	}
 	for _, id := range slices.Sorted(maps.Keys(r.seats)) {
@@ -279,7 +294,7 @@ func (r *Room) captureCheckpointAt(tick Tick, frame *Frame, decisions map[action
 		return nil, err
 	}
 	if len(data) > MaxRoomCheckpointBytes-sha256.Size {
-		return nil, errors.New("authority checkpoint exceeds storage budget")
+		return nil, errCheckpointBudget
 	}
 	sum := sha256.Sum256(data)
 	return append(data, sum[:]...), nil
@@ -301,6 +316,7 @@ func decodeRoomCheckpoint(data []byte) (*roomCheckpoint, error) {
 		return nil, fmt.Errorf("read authority checkpoint: %w", err)
 	}
 	if err := dec.Decode(new(any)); err != io.EOF || saved.Format != ProtocolVersion || saved.Epoch == 0 ||
+		saved.StateContracts == [sha256.Size]byte{} ||
 		saved.NextActor == 0 || saved.NextActor > 1<<31 || saved.SeatLimit < 1 || saved.SeatLimit > saved.Config.MaxPlayers ||
 		saved.ReservationTTL <= 0 || saved.ReservationTTL > MaxReservationTTL || len(saved.Seats) > saved.Config.MaxPlayers {
 		return nil, errors.New("invalid authority checkpoint metadata")
@@ -308,78 +324,24 @@ func decodeRoomCheckpoint(data []byte) (*roomCheckpoint, error) {
 	return &saved, nil
 }
 
-func (h *historyBuffer) checkpointActors(tick Tick, pending *Frame) ([][]ActorState, error) {
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-	if h.regions != nil || pending != nil && len(pending.Records) != 0 {
-		return nil, ErrRoomRecoveryUnsupported
-	}
-	if pending == nil && tick != h.latest || pending != nil && tick != h.latest+1 {
-		return nil, ErrRoomRecoveryPending
-	}
-	width := min(tick, Tick(len(h.frames)-1))
-	frames := make([][]ActorState, 0, width+1)
-	for sample := tick - width; sample <= h.latest; sample++ {
-		frame := h.frames[sample%Tick(len(h.frames))]
-		if len(frame.records) != 0 {
-			return nil, ErrRoomRecoveryUnsupported
-		}
-		frames = append(frames, frame.actors)
-	}
-	if pending != nil {
-		frames = append(frames, pending.Actors)
-	}
-	return frames, nil
-}
-
-func (snapshot checkpointSimulation) restore(world ReplayCheckpointWorld, config RoomConfig) (_ *historyBuffer, _ Frame, err error) {
-	operation := "restore authority checkpoint"
-	defer recoverRoomPanic(&err, &operation, snapshot.Tick)
-	if snapshot.Tick == 0 || snapshot.Tick >= 1<<52 || len(snapshot.World) == 0 ||
-		len(snapshot.History) != int(min(Tick(config.RewindTicks), snapshot.Tick))+1 {
-		return nil, Frame{}, errors.New("invalid authority checkpoint simulation window")
-	}
-	if err := world.RestoreReplayState(snapshot.World); err != nil {
-		return nil, Frame{}, fmt.Errorf("restore private world: %w", err)
-	}
-	history := newHistory(config.RewindTicks, Frame{})
-	var last Frame
-	first := snapshot.Tick - Tick(len(snapshot.History)-1)
-	for index, actors := range snapshot.History {
-		tick := first + Tick(index)
-		frame, err := normalizeFrame(Frame{Actors: actors}, TickInput{Tick: tick}, config)
-		if err != nil {
-			return nil, Frame{}, err
-		}
-		history.append(tick, frame)
-		last = frame
-	}
-	worldFrame, err := world.InitialFrame()
-	if err != nil {
-		return nil, Frame{}, err
-	}
-	if worldFrame.RegionGrid != nil || len(worldFrame.Records) != 0 || len(worldFrame.RegionChanges) != 0 {
-		return nil, Frame{}, ErrRoomRecoveryUnsupported
-	}
-	projection, err := normalizeFrame(Frame{Actors: worldFrame.Actors}, TickInput{Tick: snapshot.Tick}, config)
-	if err != nil || frameDigest(projection) != frameDigest(last) {
-		return nil, Frame{}, errors.New("restored world does not match its authority checkpoint")
-	}
-	return history, last, nil
-}
-
-func (r *Room) restoreCheckpoint(saved *roomCheckpoint) (Frame, error) {
-	history, frame, err := saved.Simulation.restore(r.world.(ReplayCheckpointWorld), r.config)
+func (r *Room) restoreCheckpoint(saved *roomCheckpoint, grid *RecordGrid) (Frame, error) {
+	history, frame, err := saved.Simulation.restore(r.world.(ReplayCheckpointWorld), r.config, grid, r.projectionFields)
 	if err != nil {
 		return Frame{}, err
 	}
 	r.latest, r.tick, r.nextActor = history, saved.Simulation.Tick, saved.NextActor
 	r.seatLimit, r.reservationTTL, r.accepting = saved.SeatLimit, saved.ReservationTTL, saved.Accepting
+	if r.stateRevision = saved.WorldRevision; r.stateRevision != 0 {
+		r.worldState.Store(&WorldStateInput{Revision: r.stateRevision})
+	}
 	r.nextRecordPublish = r.tick + r.recordInterval
 	for _, entry := range saved.Seats {
 		if err := r.restoreCheckpointSeat(entry, frame); err != nil {
 			return Frame{}, err
 		}
+	}
+	if err := r.restoreCheckpointChunks(saved.Chunks, frame.Actors); err != nil {
+		return Frame{}, err
 	}
 	r.membershipDirty = true
 	r.publishMembership()

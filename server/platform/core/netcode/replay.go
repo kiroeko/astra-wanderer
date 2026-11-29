@@ -208,8 +208,9 @@ type replayResolver func(journalHeader) (WorldFactory, error)
 
 func replayScanner(stream io.Reader) *bufio.Scanner {
 	scanner := bufio.NewScanner(stream)
-	// A header base64-encodes the room's original map plus its config and digest.
-	scanner.Buffer(make([]byte, 4096), (MaxInitialBytes+2)/3*4+(1<<20))
+	// A resumed header includes a checkpoint projection in addition to the
+	// original map, which JSON encodes as base64.
+	scanner.Buffer(make([]byte, 4096), (MaxInitialBytes+2)/3*4+MaxRoomCheckpointBytes+(1<<20))
 	scanner.Split(splitJournalLine)
 	return scanner
 }
@@ -247,11 +248,11 @@ func openReplay(stream io.Reader, resolve replayResolver) (*replayCursor, error)
 			return nil, errors.Join(errors.New("replay checkpoint digest differs from the header"), world.Close())
 		}
 		stateful, supported := world.(ReplayCheckpointWorld)
-		if !supported || initial.RegionGrid != nil || len(initial.Records) != 0 {
+		if !supported {
 			return nil, errors.Join(ErrRoomRecoveryUnsupported, world.Close())
 		}
 		start = header.Base.Tick
-		history, initial, err = header.Base.restore(stateful, header.Config)
+		history, initial, err = header.Base.restore(stateful, header.Config, initial.RegionGrid, nil)
 		if err != nil {
 			return nil, errors.Join(err, world.Close())
 		}

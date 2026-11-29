@@ -3,6 +3,7 @@ package exploration
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -49,5 +50,38 @@ func TestWorldObjectCatalogChecksAuthoredIdentityAndLocation(t *testing.T) {
 	layout.WorldObjects = []WorldObject{beacon}
 	if err := layout.Validate(); err == nil {
 		t.Fatal("unreachable world object was accepted")
+	}
+}
+
+func TestWorldObjectCatalogKeepsCompactIDsStableAndValidatesExpandedRecords(t *testing.T) {
+	layouts, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	layout := layouts[0]
+	beacon := layout.WorldObjects[0]
+	newObject := beacon
+	newObject.Key = strings.Repeat("z", 64)
+	layout.Portals = nil
+	layout.WorldObjects = []WorldObject{newObject, beacon}
+	catalog, err := layout.compileCollision()
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Reverse(layout.WorldObjects)
+	reordered, err := layout.compileCollision()
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := catalog.WorldObjectGraphID(newObject.Key)
+	if id == "" || id == catalog.WorldObjectGraphID(beacon.Key) || id != reordered.WorldObjectGraphID(newObject.Key) ||
+		!strings.HasPrefix(id, "m") || len(id)*2+len(".active") >= 48 {
+		t.Fatalf("unstable or oversized compact mechanism ID %q", id)
+	}
+	grid := layout.InterestGrid()
+	grid.MaxRecords = MaxRoomProjectiles + 2 // Enough for two old object records, smaller than two expanded graphs.
+	layout.RecordGrid = &grid
+	if err := layout.Validate(); err == nil || !strings.Contains(err.Error(), "regional graph and portal footprint") {
+		t.Fatalf("expected compile-time graph footprint error, got %v", err)
 	}
 }

@@ -152,6 +152,7 @@ def main() -> int:
         missing = [tool for tool in tools if not shutil.which(tool)]
         if missing:
             raise RuntimeError(f"Install and add to PATH: {', '.join(missing)}.")
+        run(sys.executable, "-B", SERVER.parent / "network/generate_state_graphs.py", "--check")
         if windows:
             capabilities = json.loads(subprocess.check_output(["cmake", "-E", "capabilities"]))
             if not any(generator["name"] == GENERATOR for generator in capabilities["generators"]):

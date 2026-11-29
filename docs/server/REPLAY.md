@@ -48,9 +48,11 @@ return index.ReadRange(960, 990, renderFrame)
 
 ## 权威房间检查点
 
-支持完整私有状态的普通房间可以用 `RoomOptions.Recovery` 启用 `Room.Checkpoint`。采集在房间循环完成一步之后运行，限 2 MiB，存储由上层协调。恢复要求同一房间 ID、规则、初始数据及运行频率。已入场席位通过原重连凭据恢复，检查点只保存其摘要。房间刻度、角色 ID、动作回执、移动及已消费输入序号和回溯历史保留。重连后发新的权威基线，尚在传输中的指令按原重连流程处理。未使用的入场票据需要重新申请。
+实现完整私有状态恢复的房间可以用 `RoomOptions.Recovery` 启用 `Room.Checkpoint`。采集在房间完成一步后运行，限 2 MiB，持久化由上层协调。恢复核对房间 ID、规则、初始数据、运行配置和状态 Schema 指纹。已入场席位通过原重连凭据恢复，检查点只保存其摘要。房间 tick、角色 ID、动作回执、移动及已消费输入序号和回溯历史保留。重连后发新的权威基线，尚在传输中的指令按原重连流程处理。未使用的入场票据需要重新申请。
 
-恢复后可另起一份同 epoch 的录制，从原检查点的 tick 开始验证，继续使用 v1。录制起始块只保存模拟和历史数据以及摘要。房间席位标识和重连凭据不写入录制。索引、逐步验证和逐帧读取均以各录制的起始 tick 为准。区域记录、房间插件和外部世界状态尚未接入权威检查点。[房间快照测试](../../server/platform/core/netcode/room_checkpoint_test.go)
+对象图和其他玩法记录可以进入房间检查点。历史保存最早一帧的全局和区域记录种子，后续每步只保存变化。区块观察者、休眠宽限和下一步唤醒或休眠请求也一起保存。玩法的 `SaveReplayState` 管理权威状态和排队未发布的更新，恢复后的 `InitialFrame` 返回保存 tick 的完整已发布视图。房间核对这个视图和历史重建的结果，再为原席按当前 AOI、归属和权限建立基线。已消费的 `OfferWorldState` 修订也会随检查点保存，恢复后只接收更高修订。[对象图检查点测试](../../server/platform/core/netcode/room_checkpoint_graph_test.go)
+
+恢复后可另起一份同 epoch 的录制，从原检查点的 tick 开始验证，继续使用 v1。录制起始块保存私有模拟和历史数据以及摘要。房间席位标识、租约和重连凭据留在接管检查点内。录制文件供可信服务端诊断，可能包含只有特定席位可见的状态。索引、逐步验证和逐帧读取均以各录制的起始 tick 为准。房间插件和信号队列仍需独立的检查点支持。[房间快照测试](../../server/platform/core/netcode/room_checkpoint_test.go)
 
 Windows 回归采集一场拥有两名玩家和活跃 Buff 的原生战斗，关停旧 UDP 端点，再以同一房间 ID 切到新 GNS 端点。两名玩家用各自原凭据重新进入，原角色 ID、Buff 到期 tick 和动作回执得到保留。该场景由测试显式协调两个端点。[原生 GNS 回归](../../server/game/native/room_checkpoint_gns_windows_test.go)
 
@@ -72,7 +74,7 @@ Windows 回归采集一场拥有两名玩家和活跃 Buff 的原生战斗，关
 
 ## 跨宿主接管设计
 
-个人远征另有安全重进流程。宿主更换后重开房间，原队伍从营地开始，已事务提交的机关、关键战斗结果与个人奖励继续生效。下文的权威检查点接管描述演练模式。[个人远征重进](PLAYER_WORLDS.md#断线与宿主更替)
+个人远征使用安全重进。宿主更换后重开房间，原队伍从营地开始，已事务提交的机关、关键战斗结果与个人奖励继续生效。原地续跑需要远征 C++ 运行时导出完整的流式私有状态，包含活动与休眠 NPC、战斗进度、地形驻留和跨区投射物。下文的生产权威检查点接管描述演练模式。[个人远征重进](PLAYER_WORLDS.md#断线与宿主更替)
 
 当前支持顶层原生演练的异常终止恢复。房间 ID、逻辑 epoch、角色 ID 及重连凭据属于同一场战斗。宿主标识与启动代次标识当前进程，控制面通过 PostgreSQL 确认唯一写入者。每步模拟和高频 GNS 数据由权威宿主在本机处理。这样的房间内存所有权与 Nakama 对权威对局的安排一致。连接地址按当前宿主分配，客户端重查地址后直接连接，参考 GameLift 对控制面和对局宿主的职责划分。[Nakama 权威对局](https://heroiclabs.com/docs/nakama/concepts/multiplayer/authoritative/) · [GameLift 会话分配](https://docs.aws.amazon.com/gameliftservers/latest/developerguide/gamelift-howitworks.html)
 

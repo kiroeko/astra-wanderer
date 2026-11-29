@@ -7,6 +7,5 @@
   <ItemGroup>
     <PackageReference Include="Google.Protobuf" Version="3.36.2" />
     <InternalsVisibleTo Include="Astra.Network.Tests" />
-    <EmbeddedResource Include="../../../server/game/farm/state.schema.json" LogicalName="Astra.Network.FarmStateSchema.json" />
   </ItemGroup>
 </Project>

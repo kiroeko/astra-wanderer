@@ -13,8 +13,14 @@ import (
 type expeditionWorldObjects struct {
 	active   map[string]bool
 	visible  map[netcode.ChunkID]struct{}
-	resident map[string]bool
-	pending  map[string]bool
+	resident map[string]*expeditionMechanismProjection
+	pending  netcode.RegionUpdateQueue
+}
+
+type expeditionMechanismProjection struct {
+	view   *exploration.WorldObjectsGraphMechanism
+	binder *netcode.BoundStateGraph
+	active bool
 }
 
 func (r *expeditionWorldObjects) step(layout *exploration.Layout, catalog *exploration.CollisionCatalog,
@@ -23,10 +29,11 @@ func (r *expeditionWorldObjects) step(layout *exploration.Layout, catalog *explo
 	if len(layout.WorldObjects) == 0 || (r.active == nil && state == nil) {
 		return nil, nil
 	}
-	if r.pending == nil {
-		r.pending = make(map[string]bool)
-		r.resident = make(map[string]bool)
+	if r.resident == nil {
+		r.resident = make(map[string]*expeditionMechanismProjection)
 	}
+	changed := make(map[string]struct{})
+	mark := func(object exploration.WorldObject) { changed[object.Key] = struct{}{} }
 	if state != nil {
 		keys, err := exploration.ActiveWorldObjects(state.Data, layout.Key)
 		if err != nil {
@@ -38,63 +45,82 @@ func (r *expeditionWorldObjects) step(layout *exploration.Layout, catalog *explo
 		}
 		for key := range r.active {
 			if !active[key] {
-				r.refreshVisible(layout, visible, key)
+				changed[key] = struct{}{}
 			}
 		}
 		for key := range active {
 			if !r.active[key] {
-				r.refreshVisible(layout, visible, key)
+				changed[key] = struct{}{}
 			}
 		}
 		r.active = active
 	}
 	for cell := range r.visible {
 		if _, stays := visible[cell]; !stays {
-			catalog.ForEachWorldObject(cell, func(object exploration.WorldObject) { r.pending[object.Key] = false })
+			catalog.ForEachWorldObject(cell, mark)
 		}
 	}
 	for cell := range visible {
 		if _, was := r.visible[cell]; !was {
-			catalog.ForEachWorldObject(cell, func(object exploration.WorldObject) { r.pending[object.Key] = true })
+			catalog.ForEachWorldObject(cell, mark)
 		}
 	}
 	r.visible = visible
 
-	// A room can load many nearby objects at once. Page their revision so a
-	// world state change cannot starve portal or projectile updates.
-	const objectChangeBudget = 64
-	var changes []netcode.RegionChange
-	for _, key := range slices.Sorted(maps.Keys(r.pending)) {
-		if len(changes) == objectChangeBudget {
-			break
+	grid := catalog.Grid()
+	for _, key := range slices.Sorted(maps.Keys(changed)) {
+		object, known := catalog.WorldObject(key)
+		if !known {
+			continue
 		}
-		show := r.pending[key]
-		wasActive, wasVisible := r.resident[key]
-		delete(r.pending, key)
+		_, show := visible[grid.ChunkAt(0, object.Position.X, object.Position.Z)]
+		published := r.resident[key]
 		switch {
-		case show && (!wasVisible || wasActive != r.active[key]):
-			object, _ := layout.WorldObject(key)
-			change, err := object.RegionChange(r.active[key])
-			if err != nil {
-				return nil, err
-			}
-			changes = append(changes, change)
-			r.resident[key] = r.active[key]
-		case !show && wasVisible:
-			changes = append(changes, netcode.RegionChange{
-				Record: netcode.RoomRecord{Collection: exploration.WorldObjectCollection, ID: key}, Remove: true,
-			})
-			delete(r.resident, key)
+		case show && (published == nil || published.active != r.active[key]):
+			r.pending.Schedule(key, false)
+		case !show && published != nil:
+			r.pending.Schedule(key, true)
+		default:
+			r.pending.Cancel(key)
 		}
 	}
-	return changes, nil
+	limit := netcode.RegionUpdateCost{Records: exploration.WorldObjectRecordsPerTick, Bytes: exploration.WorldObjectBytesPerTick}
+	return r.pending.Flush(limit, func(key string, remove bool) (netcode.RegionUpdate, error) {
+		return r.prepare(catalog, key, remove)
+	})
 }
 
-func (r *expeditionWorldObjects) refreshVisible(layout *exploration.Layout, visible map[netcode.ChunkID]struct{}, key string) {
-	if object, found := layout.WorldObject(key); found {
-		position := object.Position
-		if _, show := visible[layout.InterestGrid().ChunkAt(0, position.X, position.Z)]; show {
-			r.pending[key] = true
+func (r *expeditionWorldObjects) prepare(catalog *exploration.CollisionCatalog, key string, remove bool) (netcode.RegionUpdate, error) {
+	entry := r.resident[key]
+	if remove {
+		update := entry.binder.PrepareRegionRemoval()
+		commit := update.Commit
+		update.Commit = func() {
+			commit()
+			delete(r.resident, key)
 		}
+		return update, nil
 	}
+	object, _ := catalog.WorldObject(key) // Only catalogued roots enter the queue.
+	active := r.active[key]
+	if entry == nil {
+		view := object.MechanismView(catalog.WorldObjectGraphID(key), active)
+		binder, err := view.BindStateGraph(0)
+		if err != nil {
+			return netcode.RegionUpdate{}, err
+		}
+		entry = &expeditionMechanismProjection{view: view, binder: binder}
+	}
+	entry.view.Active = active
+	update, err := entry.binder.PrepareRegionUpdate(0, object.Position.X, object.Position.Z)
+	if err != nil {
+		return netcode.RegionUpdate{}, err
+	}
+	commit := update.Commit
+	update.Commit = func() {
+		commit()
+		entry.active = active
+		r.resident[key] = entry
+	}
+	return update, nil
 }

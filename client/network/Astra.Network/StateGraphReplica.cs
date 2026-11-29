@@ -35,7 +35,8 @@ internal sealed class StateGraphReplica
         _roots.Clear();
     }
 
-    internal bool Apply(IReadOnlyDictionary<RoomRecordKey, ReadOnlyMemory<byte>> upserts, IReadOnlyCollection<RoomRecordKey> removed)
+    internal bool Apply(IReadOnlyDictionary<RoomRecordKey, ReadOnlyMemory<byte>> upserts, IReadOnlyCollection<RoomRecordKey> removed,
+        List<StateGraphChange>? notifications = null, bool includeAllChanges = true)
     {
         Dictionary<string, List<Change>>? changes = null;
         foreach (var key in removed)
@@ -52,8 +53,39 @@ internal sealed class StateGraphReplica
         foreach (var (root, records) in changes)
             updates.Add(Prepare(root, records));
         foreach (var update in updates)
+        {
+            if (notifications is not null)
+                CollectChanges(update, changes[update.Id], notifications, includeAllChanges);
             Commit(update);
+        }
         return true;
+    }
+
+    private void CollectChanges(RootUpdate update, List<Change> changes, List<StateGraphChange> notifications, bool includeAllChanges)
+    {
+        var before = _views.GetValueOrDefault(update.Id);
+        foreach (var change in changes)
+        {
+            var previous = before?.Nodes.GetValueOrDefault(change.Node);
+            var next = update.Replacements[change.Node];
+            var observed = change.Value.HasValue ? next!.Node : previous!.Node;
+            if (!includeAllChanges && !observed.IsWatched)
+                continue;
+            ReadOnlyMemory<byte> prior = default;
+            var hadKey = previous?.Records.TryGetValue(change.Path, out prior) == true;
+            if (change.Value is { } current)
+            {
+                if (hadKey && current.Span.SequenceEqual(prior.Span))
+                    continue;
+                notifications.Add(new(update.Id, observed, change.Path.Field, change.Path.Entry,
+                    hadKey ? StateGraphChangeKind.Updated : StateGraphChangeKind.Added));
+            }
+            else
+            {
+                notifications.Add(new(update.Id, observed, change.Path.Field, change.Path.Entry,
+                    StateGraphChangeKind.Removed));
+            }
+        }
     }
 
     private static void Stage(ref Dictionary<string, List<Change>>? changes, RoomRecordKey key, ReadOnlyMemory<byte>? data)
@@ -132,15 +164,26 @@ internal sealed class StateGraphReplica
         var shape = _schema.Fields(view.Node.Type);
         var values = new Dictionary<string, object>(StringComparer.Ordinal);
         Dictionary<string, Dictionary<string, StateGraphNode>>? collections = null;
+        Dictionary<string, Dictionary<string, StateGraphValue>>? scalarCollections = null;
         foreach (var (path, encoded) in view.Records)
         {
             if (path.Field is null)
                 continue;
             if (!shape.TryGetValue(path.Field, out var field))
                 throw new InvalidDataException($"Undeclared state graph field '{view.Node.Type}.{path.Field}'.");
-            var collection = field.Type is "map" or "list";
-            if (collection != (path.Entry is not null))
+            if (field.IsCollection != (path.Entry is not null))
                 throw new InvalidDataException($"Invalid entry on state graph field '{view.Node.Type}.{path.Field}'.");
+            if (field.Type == "values")
+            {
+                scalarCollections ??= new(StringComparer.Ordinal);
+                if (!scalarCollections.TryGetValue(field.Name, out var scalarEntries))
+                {
+                    scalarEntries = new(StringComparer.Ordinal);
+                    scalarCollections.Add(field.Name, scalarEntries);
+                }
+                scalarEntries.Add(path.Entry!, StateGraphValue.Read(encoded.Span));
+                continue;
+            }
             if (!field.IsRelationship)
             {
                 values.Add(field.Name, StateSchema.ReadValue(field.Type, encoded.Span));
@@ -167,6 +210,9 @@ internal sealed class StateGraphReplica
             foreach (var (name, entries) in collections)
                 values.Add(name, shape[name].Type == "map"
                     ? new ReadOnlyDictionary<string, StateGraphNode>(entries) : ReadList(entries));
+        if (scalarCollections is not null)
+            foreach (var (name, entries) in scalarCollections)
+                values.Add(name, new ReadOnlyDictionary<string, StateGraphValue>(entries));
         return values;
     }
 

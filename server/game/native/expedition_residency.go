@@ -187,7 +187,7 @@ func (r *expeditionResidency) publishPortals(catalog *exploration.CollisionCatal
 		}
 	}
 	// Leave room for simultaneous projectile expiry and launches.
-	limit := netcode.MaxRegionChangesPerTick - 2*expeditionBowRoomLimit - objectChanges
+	limit := netcode.MaxRegionChangesPerTick - 2*exploration.MaxRoomProjectiles - objectChanges
 	var published []netcode.RegionChange
 	for _, cell := range slices.SortedFunc(maps.Keys(r.pendingPortals), compareExpeditionCells) {
 		if len(published) == limit {

@@ -87,22 +87,33 @@ func decodePlayerProfile(data []byte) (nativePlayerProfile, error) {
 }
 
 type arena struct {
-	lib      *Library
-	rate     uint32
-	handle   uintptr
-	players  [ArenaPlayerCapacity]netcode.ActorID
-	profiles [ArenaPlayerCapacity]nativePlayerProfile
-	origin   netcode.Tick
-	tick     netcode.Tick
-	revision uint32
+	lib        *Library
+	rate       uint32
+	handle     uintptr
+	players    [ArenaPlayerCapacity]netcode.ActorID
+	profiles   [ArenaPlayerCapacity]nativePlayerProfile
+	origin     netcode.Tick
+	tick       netcode.Tick
+	revision   uint32
+	attributes arenaAttributeProjection
 }
 
 // NewArena constructs a C++ combat prototype with up to two player seats and one NPC.
 func (lib *Library) NewArena(initial []byte) (netcode.World, error) {
+	var settings arenaInitial
 	if len(initial) != 0 {
-		return nil, errors.New("the Arena prototype uses the built-in initial data")
+		if err := json.Unmarshal(initial, &settings); err != nil {
+			return nil, fmt.Errorf("read arena initial data: %w", err)
+		}
+		if settings.AttributeView == nil {
+			return nil, errors.New("arena initial data requires an attribute_view array")
+		}
 	}
-	world := &arena{lib: lib, rate: netcode.DefaultRoomConfig().TicksPerSecond}
+	attributes, err := arenaAttributePlanFor(settings.AttributeView)
+	if err != nil {
+		return nil, err
+	}
+	world := &arena{lib: lib, rate: netcode.DefaultRoomConfig().TicksPerSecond, attributes: arenaAttributeProjection{plan: attributes}}
 	if err := world.reset(); err != nil {
 		return nil, err
 	}
@@ -153,7 +164,7 @@ func (a *arena) InitialFrame() (netcode.Frame, error) {
 	if err != nil {
 		return netcode.Frame{}, err
 	}
-	return a.frame(raw, nil), nil
+	return a.frame(raw, nil)
 }
 
 func (a *arena) readFrame() (arenaFrame, error) {
@@ -223,7 +234,10 @@ func (a *arena) Step(input netcode.TickInput, _ netcode.History) (netcode.Frame,
 			}
 		}
 	}
-	frame := a.frame(raw, applied)
+	frame, err := a.frame(raw, applied)
+	if err != nil {
+		return netcode.Frame{}, err
+	}
 	tagPlayerWindups(&frame, input.Commands)
 	return frame, nil
 }
@@ -269,7 +283,8 @@ func (a *arena) tryRestart(input netcode.TickInput, applied []bool) (netcode.Fra
 		if err != nil {
 			return netcode.Frame{}, false, err
 		}
-		return a.frame(fresh, applied), true, nil
+		frame, err := a.frame(fresh, applied)
+		return frame, true, err
 	}
 	return netcode.Frame{}, false, nil
 }
@@ -331,7 +346,11 @@ func (a *arena) updateSeat(change netcode.SeatChange, tick netcode.Tick) error {
 	return nil
 }
 
-func (a *arena) frame(raw arenaFrame, applied []bool) netcode.Frame {
+func (a *arena) frame(raw arenaFrame, applied []bool) (netcode.Frame, error) {
+	records, err := a.appendAttributeRecords(nil)
+	if err != nil {
+		return netcode.Frame{}, err
+	}
 	actors := []netcode.ActorState{a.actor(ArenaNPC, raw.npc)}
 	for seat, player := range a.players {
 		if player != 0 {
@@ -345,7 +364,7 @@ func (a *arena) frame(raw arenaFrame, applied []bool) netcode.Frame {
 			Kind: event.kind, Source: ids[event.source], Target: ids[event.target], Value: event.value,
 		})
 	}
-	return netcode.Frame{Actors: actors, Events: events, CommandApplied: applied}
+	return netcode.Frame{Actors: actors, Events: events, CommandApplied: applied, Records: records}, nil
 }
 
 func (a *arena) actor(id netcode.ActorID, f fighterView) netcode.ActorState {

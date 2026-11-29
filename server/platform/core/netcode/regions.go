@@ -47,7 +47,8 @@ func (g *RecordGrid) RecordLimit() int {
 	return int(g.MaxRecords)
 }
 
-func (g *RecordGrid) byteLimit() int64 {
+// ByteLimit is the maximum charged size of resident regional records.
+func (g *RecordGrid) ByteLimit() int64 {
 	if g == nil || g.MaxBytes == 0 {
 		return MaxRegionalRecordBytes
 	}
@@ -174,8 +175,8 @@ func normalizeRegionChanges(input []RegionChange, tick Tick, grid *RecordGrid) (
 		}
 		if tick == 0 {
 			size += int64(record.budgetSize())
-			if size > grid.byteLimit() {
-				return nil, fmt.Errorf("regional seed exceeds %d bytes", grid.byteLimit())
+			if size > grid.ByteLimit() {
+				return nil, fmt.Errorf("regional seed exceeds %d bytes", grid.ByteLimit())
 			}
 		}
 		record.Data = slices.Clone(record.Data)
@@ -224,8 +225,8 @@ func (idx *regionIndex) validate(frame Frame) error {
 			return fmt.Errorf("duplicate regional/global record %s/%s", record.Collection, record.ID)
 		}
 	}
-	if count > idx.grid.RecordLimit() || size > idx.grid.byteLimit() {
-		return fmt.Errorf("regional records require %d records and %d bytes; configured limits %d and %d", count, size, idx.grid.RecordLimit(), idx.grid.byteLimit())
+	if count > idx.grid.RecordLimit() || size > idx.grid.ByteLimit() {
+		return fmt.Errorf("regional records require %d records and %d bytes; configured limits %d and %d", count, size, idx.grid.RecordLimit(), idx.grid.ByteLimit())
 	}
 	return nil
 }

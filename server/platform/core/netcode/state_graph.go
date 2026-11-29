@@ -23,9 +23,10 @@ type StateGraph struct {
 }
 
 type stateGraphField struct {
-	Name   string  `json:"name"`
-	Type   string  `json:"type"`
-	Target *string `json:"target"`
+	Name     string  `json:"name"`
+	Type     string  `json:"type"`
+	Target   *string `json:"target"`
+	Optional bool    `json:"optional,omitempty"`
 }
 
 // ParseStateGraph validates one v1 graph declaration. Both peers fingerprint the
@@ -61,7 +62,9 @@ func ParseStateGraph(data []byte) (*StateGraph, error) {
 			validType := false
 			switch field.Type {
 			case "ref", "map", "list":
-				validType = field.Target != nil && spec.Types[*field.Target] != nil
+				validType = field.Target != nil && spec.Types[*field.Target] != nil && !field.Optional
+			case "values":
+				validType = field.Target == nil && !field.Optional
 			default:
 				validType = scalarKinds[field.Type] != reflect.Invalid && field.Target == nil
 			}
@@ -173,7 +176,7 @@ func (s *StateGraph) bindNode(name string, pointer reflect.Type, seen map[graphS
 		member := value.Field(index).Type
 		entry := graphFieldBinding{stateGraphField: field, index: index}
 		switch field.Type {
-		case "map":
+		case "map", "values":
 			if member.Kind() != reflect.Map || member.Key().Kind() != reflect.String {
 				return nil, fmt.Errorf("state graph field %s.%s requires a string-keyed map", name, field.Name)
 			}
@@ -190,6 +193,10 @@ func (s *StateGraph) bindNode(name string, pointer reflect.Type, seen map[graphS
 				return nil, fmt.Errorf("state graph field %s.%s: %w", name, field.Name, err)
 			}
 			entry.target = target
+		} else if field.Type == "values" {
+			if member != reflect.TypeFor[StateGraphValue]() {
+				return nil, fmt.Errorf("state graph field %s.%s requires StateGraphValue entries", name, field.Name)
+			}
 		} else {
 			if member.Kind() == reflect.Pointer {
 				member = member.Elem()
@@ -287,6 +294,17 @@ func (c *graphCapture) field(field graphFieldBinding, id string, member reflect.
 				return err
 			}
 		}
+	case "values":
+		entries := member.MapRange()
+		for entries.Next() {
+			key := entries.Key().String()
+			if !validGraphName(key) {
+				return fmt.Errorf("invalid state graph value key %q for %s", key, id)
+			}
+			if err := c.emit(id+"."+key, entries.Value().Interface().(StateGraphValue)); err != nil {
+				return err
+			}
+		}
 	case "list":
 		for index := range member.Len() {
 			if err := c.edge(id+"."+strconv.Itoa(index), field.target, member.Index(index)); err != nil {
@@ -355,17 +373,31 @@ func (b *BoundStateGraph) AppendRecords(dst []RoomRecord) ([]RoomRecord, error) 
 // AppendRegionChanges emits only changes to this graph's placed projection.
 // Call once after all changes to the graph and its placement in the same tick.
 func (b *BoundStateGraph) AppendRegionChanges(dst []RegionChange, space uint32, x, z int32) ([]RegionChange, error) {
-	current, last, err := b.capture()
+	update, err := b.PrepareRegionUpdate(space, x, z)
 	if err != nil {
 		return dst, err
 	}
-	start := len(dst)
+	if len(dst)+len(update.Changes) > MaxRegionChangesPerTick {
+		return dst, errors.New("state graph changes exceed regional record capacity")
+	}
+	update.Commit()
+	return append(dst, update.Changes...), nil
+}
+
+// PrepareRegionUpdate builds a complete root transition. Commit it only after
+// reserving space for every change in the transition.
+func (b *BoundStateGraph) PrepareRegionUpdate(space uint32, x, z int32) (RegionUpdate, error) {
+	current, last, err := b.capture()
+	if err != nil {
+		return RegionUpdate{}, err
+	}
+	var changes []RegionChange
 	previous, remaining := b.regional, current
 	moved := b.space != space || b.x != x || b.z != z
 	for len(previous) > 0 || len(remaining) > 0 {
 		switch {
 		case len(remaining) == 0 || len(previous) > 0 && compareRecordKey(previous[0], remaining[0]) < 0:
-			dst = append(dst, graphRemoval(previous[0]))
+			changes = append(changes, graphRemoval(previous[0]))
 			previous = previous[1:]
 		default:
 			next := remaining[0]
@@ -375,26 +407,31 @@ func (b *BoundStateGraph) AppendRegionChanges(dst []RegionChange, space uint32, 
 				previous = previous[1:]
 			}
 			if moved || !same {
-				dst = append(dst, RegionChange{Record: next, Space: space, X: x, Z: z})
+				changes = append(changes, RegionChange{Record: next, Space: space, X: x, Z: z})
 			}
 			remaining = remaining[1:]
 		}
-		if len(dst) > MaxRegionChangesPerTick {
-			return dst[:start], errors.New("state graph changes exceed regional record capacity")
-		}
 	}
-	b.last, b.regional = last, current
-	b.space, b.x, b.z = space, x, z
-	return dst, nil
+	return RegionUpdate{Changes: changes, Commit: func() {
+		b.last, b.regional = last, current
+		b.space, b.x, b.z = space, x, z
+	}}, nil
 }
 
 // RemoveRegionRecords unpublishes all records of the placed graph.
 func (b *BoundStateGraph) RemoveRegionRecords(dst []RegionChange) []RegionChange {
+	update := b.PrepareRegionRemoval()
+	update.Commit()
+	return append(dst, update.Changes...)
+}
+
+// PrepareRegionRemoval stages an entire root departure.
+func (b *BoundStateGraph) PrepareRegionRemoval() RegionUpdate {
+	changes := make([]RegionChange, 0, len(b.regional))
 	for _, record := range b.regional {
-		dst = append(dst, graphRemoval(record))
+		changes = append(changes, graphRemoval(record))
 	}
-	b.regional = nil
-	return dst
+	return RegionUpdate{Changes: changes, Commit: func() { b.regional = nil }}
 }
 
 func graphRemoval(record RoomRecord) RegionChange {

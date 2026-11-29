@@ -31,6 +31,10 @@ static int32_t save_combat(void *fn, uintptr_t handle, uint8_t *data, uint32_t c
 static int32_t restore_combat(void *fn, uintptr_t handle, const uint8_t *data, uint32_t length) {
 	return CALL(astra_combat_restore, fn, (void *)handle, data, length);
 }
+static int32_t read_combat_attributes(void *fn, uintptr_t handle, uint32_t seat, const AstraAttributeName *names,
+                                     AstraAttributeValue *values, uint32_t count) {
+	return CALL(astra_combat_read_attributes, fn, (void *)handle, seat, names, values, count);
+}
 static uintptr_t create_expedition(void *fn, const AstraMapRect *bounds, const AstraMapPoint *camp, int32_t detection,
                                   uint32_t rate, uint32_t seats) {
 	return (uintptr_t)CALL(astra_expedition_create, fn, bounds, camp, detection, rate, seats);
@@ -105,6 +109,12 @@ func (lib *Library) saveCombat(handle uintptr, data []byte) int32 {
 
 func (lib *Library) restoreCombat(handle uintptr, data []byte) int32 {
 	return int32(C.restore_combat(lib.combatRestore, C.uintptr_t(handle), (*C.uint8_t)(unsafe.SliceData(data)), C.uint32_t(len(data))))
+}
+
+func (lib *Library) readCombatAttributes(handle uintptr, seat int, names []nativeAttributeName, values []nativeAttributeValue) int32 {
+	return int32(C.read_combat_attributes(lib.combatAttributes, C.uintptr_t(handle), C.uint32_t(seat),
+		(*C.AstraAttributeName)(unsafe.Pointer(unsafe.SliceData(names))),
+		(*C.AstraAttributeValue)(unsafe.Pointer(unsafe.SliceData(values))), C.uint32_t(len(names))))
 }
 
 func (lib *Library) createExpedition(layout *exploration.Layout, rate uint32, seats int) uintptr {

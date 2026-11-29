@@ -13,7 +13,7 @@ func ProjectInspection(source netcode.RoomInspectionSource) (map[string]any, err
 	plots := make(map[string]any, PlotCount)
 	for number := 1; number <= PlotCount; number++ {
 		id := strconv.Itoa(number)
-		data, planted := source.PublicRecord(graphCollection, Mode+"."+cropNodeID(id)+".ready_at")
+		data, planted := source.PublicRecord(FarmGraphCollection, Mode+"."+cropNodeID(id)+".ready_at")
 		plot := map[string]any{"planted": planted}
 		if planted {
 			var readyAt time.Time

@@ -18,7 +18,7 @@ func TestFarmInspectionExcludesPlanter(t *testing.T) {
 	t.Cleanup(func() { _ = server.Close() })
 	room, err := server.AddRoom("farm-inspect", netcode.RoomOptions{
 		Config: netcode.DefaultRoomConfig(), NewWorld: NewWorld, InspectState: ProjectInspection,
-		StateGraphs: []*netcode.StateGraph{StateSchema},
+		StateGraphs: []*netcode.StateGraph{FarmGraphSchema},
 		Initial:     []byte(`{"plots":{"1":{"planter":"hidden-character-id","ready_at":"2026-11-28T13:30:00+08:00"}}}`),
 	})
 	if err != nil {

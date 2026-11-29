@@ -90,7 +90,8 @@
         }
       }
     ],
-    "arena_victory": { "gold": 25, "item": { "key": "arena-medal", "quantity": 1 } }
+    "arena_victory": { "gold": 25, "item": { "key": "arena-medal", "quantity": 1 } },
+    "combat_attribute_view": ["attack_damage", "attack_range", "move_units_per_tick"]
   },
   "room_defaults": {
     "ticks_per_second": 60,

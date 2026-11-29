@@ -1,0 +1,55 @@
+//go:build amd64 && (windows || (linux && cgo))
+
+package native
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+)
+
+func TestNativeArenaAttributeViewReadsSelectedEffectiveValues(t *testing.T) {
+	lib := expeditionLibrary(t)
+	initial, err := ArenaInitial([]string{"attack_damage", "future_optional_stat", "max_health"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	world, err := lib.NewArena(initial)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = world.Close() })
+	const player netcode.ActorID = 7
+	input := netcode.TickInput{Tick: 1, Seats: []netcode.SeatChange{{Actor: player, Join: true}},
+		Players: []netcode.PlayerInput{{Actor: player}}}
+	assert := func(expectDamage string) {
+		t.Helper()
+		frame, err := world.Step(input, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(frame.Records) != 3 {
+			t.Fatalf("want one root and two selected attributes: %+v", frame.Records)
+		}
+		damage, health := "", ""
+		for _, record := range frame.Records {
+			if record.Owner != player || record.Collection != CombatAttributesCollection {
+				t.Fatalf("attribute view was not owner-scoped: %+v", record)
+			}
+			if strings.HasSuffix(record.ID, ".attack_damage") {
+				damage = string(record.Data)
+			} else if strings.HasSuffix(record.ID, ".max_health") {
+				health = string(record.Data)
+			}
+		}
+		if damage != expectDamage || health != `["int64",200]` {
+			t.Fatalf("got damage=%s, health=%s", damage, health)
+		}
+	}
+	assert(`["int64",10]`)
+	input.Tick++
+	input.Seats = nil
+	input.Commands = []netcode.Command{{Actor: player, Kind: ArenaAttackBuff}}
+	assert(`["int64",15]`)
+}

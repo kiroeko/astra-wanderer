@@ -11,9 +11,10 @@ namespace Astra.Network;
 /// <summary>Shared declaration of the node types and relationships in a room state graph.</summary>
 public sealed class StateGraph
 {
-    internal sealed record Field(string Name, string Type, string? Target = null)
+    internal sealed record Field(string Name, string Type, string? Target = null, bool Optional = false)
     {
         internal bool IsRelationship => Type is "ref" or "map" or "list";
+        internal bool IsCollection => Type is "map" or "list" or "values";
     }
 
     private sealed record Definition(int Version, string Collection, string Root, Dictionary<string, Field[]> Types);
@@ -61,13 +62,21 @@ public sealed class StateGraph
             foreach (var field in fields)
             {
                 if (field is null || !ValidSegment(field.Name) || !declared.TryAdd(field.Name, field) ||
-                    (StateSchema.ValidType(field.Type) ? !string.IsNullOrEmpty(field.Target) :
-                        field.Type is not ("ref" or "map" or "list") || !ValidSegment(field.Target) || !spec.Types.ContainsKey(field.Target)))
+                    !ValidField(field, spec.Types))
                     throw new InvalidDataException($"Invalid or duplicate field on state graph type '{type}'.");
             }
             types.Add(type, declared);
         }
         return new(spec, types, SHA256.HashData(Encoding.UTF8.GetBytes(json)));
+    }
+
+    private static bool ValidField(Field field, Dictionary<string, Field[]> types)
+    {
+        if (field.IsRelationship)
+            return !field.Optional && ValidSegment(field.Target) && types.ContainsKey(field.Target);
+        if (field.Type == "values")
+            return !field.Optional && string.IsNullOrEmpty(field.Target);
+        return StateSchema.ValidType(field.Type) && string.IsNullOrEmpty(field.Target);
     }
 
     /// <summary>Maintain a read-only graph in the client's latest reliable record view.</summary>
@@ -94,13 +103,17 @@ public sealed class StateGraphBinding : IDisposable
     private readonly StateGraph _schema;
     private readonly GameClient _client;
     private readonly StateGraphReplica _replica;
-    private bool _changed, _disposed;
+    private List<StateGraphChange>? _pendingChanges;
+    private bool _disposed;
 
     public IReadOnlyDictionary<string, StateGraphNode> Roots => _replica.Roots;
     public StateGraphNode? FindRoot(string id) => Roots.GetValueOrDefault(id);
 
     /// <summary>Reports a baseline or graph change after all records for that tick are committed.</summary>
     public event Action<AuthorityUpdate>? Updated;
+
+    /// <summary>Reports changed graph keys after the complete batch is committed.</summary>
+    public event Action<StateGraphUpdate>? Changed;
 
     internal StateGraphBinding(StateGraph schema, GameClient client)
     {
@@ -120,21 +133,29 @@ public sealed class StateGraphBinding : IDisposable
     }
 
     private void ReadCommittedRecords(bool baseline, IReadOnlyDictionary<RoomRecordKey, ReadOnlyMemory<byte>> values,
-        IReadOnlyCollection<RoomRecordKey> removed) => _changed = _replica.Apply(values, removed) || baseline;
+        IReadOnlyCollection<RoomRecordKey> removed)
+    {
+        List<StateGraphChange> changes = [];
+        _pendingChanges = _replica.Apply(values, removed, changes, includeAllChanges: Changed is not null) || baseline
+            ? changes : null;
+    }
 
     private void PublishUpdate(AuthorityUpdate update)
     {
-        if (update.Stream == AuthorityStream.Records && _changed)
-        {
-            _changed = false;
-            Updated?.Invoke(update);
-        }
+        if (update.Stream != AuthorityStream.Records || _pendingChanges is not { } changes)
+            return;
+        _pendingChanges = null;
+        foreach (var change in changes)
+            change.Node.Notify(update, change);
+        if (changes.Count != 0 || update.Baseline)
+            Changed?.Invoke(new(update, changes.AsReadOnly()));
+        Updated?.Invoke(update);
     }
 
     private void Reset()
     {
         _replica.Reset();
-        _changed = false;
+        _pendingChanges = null;
     }
 
     public void Dispose()
@@ -150,12 +171,28 @@ public sealed class StateGraphBinding : IDisposable
     }
 }
 
+public enum StateGraphChangeKind { Added, Updated, Removed }
+
+/// <summary>
+/// A committed graph change. A null field identifies a node marker.
+/// Collection entries carry a map key or a zero-based list index.
+/// </summary>
+public readonly record struct StateGraphChange(string RootId, StateGraphNode Node, string? Field, string? EntryKey,
+    StateGraphChangeKind Kind);
+
+/// <summary>All graph changes from one authoritative record commit.</summary>
+public readonly record struct StateGraphUpdate(AuthorityUpdate Authority, IReadOnlyList<StateGraphChange> Changes);
+
 /// <summary>A node retains its identity while present in this client's view.</summary>
 public sealed class StateGraphNode
 {
     private static readonly IReadOnlyDictionary<string, StateGraphNode> EmptyMap =
         new ReadOnlyDictionary<string, StateGraphNode>(new Dictionary<string, StateGraphNode>());
+    private static readonly IReadOnlyDictionary<string, StateGraphValue> EmptyValues =
+        new ReadOnlyDictionary<string, StateGraphValue>(new Dictionary<string, StateGraphValue>());
     private readonly Dictionary<string, StateGraph.Field> _fields;
+    private StateGraphNodeView? _view;
+    private event Action<AuthorityUpdate, StateGraphChange>? Observers;
 
     internal Dictionary<string, object>? Values { get; set; }
     public string Id { get; }
@@ -165,11 +202,54 @@ public sealed class StateGraphNode
     internal StateGraphNode(string id, string type, Dictionary<string, StateGraph.Field> fields) =>
         (Id, Type, _fields) = (id, type, fields);
 
+    internal TView View<TView>(Func<StateGraphNode, TView> create) where TView : StateGraphNodeView =>
+        (TView)(_view ??= create(this));
+
+    /// <summary>
+    /// Observe commits to this node's field, including its collection entries.
+    /// A removal leaves the node or field absent by the time the observer runs.
+    /// </summary>
+    public IDisposable Watch(string field, Action<AuthorityUpdate, StateGraphChange> observer)
+    {
+        ArgumentNullException.ThrowIfNull(observer);
+        if (!_fields.ContainsKey(field))
+            throw new ArgumentException($"'{Type}.{field}' is not a graph field.", nameof(field));
+        if (!IsPresent)
+            throw new InvalidOperationException("Cannot watch a node outside the current graph view.");
+        Action<AuthorityUpdate, StateGraphChange> filter = (update, change) =>
+        {
+            if (change.Field == field)
+                observer(update, change);
+        };
+        Observers += filter;
+        return new WatchSubscription(this, filter);
+    }
+
+    internal void Notify(AuthorityUpdate update, StateGraphChange change) => Observers?.Invoke(update, change);
+    internal bool IsWatched => Observers is not null;
+
+    private sealed class WatchSubscription(StateGraphNode node, Action<AuthorityUpdate, StateGraphChange> filter) : IDisposable
+    {
+        private StateGraphNode? _node = node;
+
+        public void Dispose()
+        {
+            if (_node is { } observed)
+            {
+                observed.Observers -= filter;
+                _node = null;
+            }
+        }
+    }
+
     public T? Get<T>(string field) => TryGet<T>(field, out var value) ? value : default;
+
+    internal T Require<T>(string field) => TryGet<T>(field, out var value) ? value :
+        throw new InvalidDataException($"Required graph field '{Type}.{field}' is absent.");
 
     public bool TryGet<T>(string field, [MaybeNullWhen(false)] out T value)
     {
-        if (!_fields.TryGetValue(field, out var definition) || definition.IsRelationship)
+        if (!_fields.TryGetValue(field, out var definition) || !StateSchema.ValidType(definition.Type))
             throw new ArgumentException($"'{Type}.{field}' is not a scalar graph field.", nameof(field));
         var expected = definition.Type switch
         {
@@ -193,6 +273,9 @@ public sealed class StateGraphNode
 
     public IReadOnlyList<StateGraphNode> List(string field) =>
         ReadRelationship<IReadOnlyList<StateGraphNode>>(field, "list") ?? Array.Empty<StateGraphNode>();
+
+    public IReadOnlyDictionary<string, StateGraphValue> ValuesMap(string field) =>
+        ReadRelationship<IReadOnlyDictionary<string, StateGraphValue>>(field, "values") ?? EmptyValues;
 
     private T? ReadRelationship<T>(string field, string kind) where T : class
     {

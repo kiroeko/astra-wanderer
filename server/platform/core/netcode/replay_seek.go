@@ -26,6 +26,9 @@ func (rules ReplayRulesets) Verify(stream io.Reader, observe func(Tick, Frame) e
 
 // ReplayCheckpointWorld saves and restores the complete private state needed for
 // the next Step. The library saves the authoritative rewind history separately.
+// In a room that enables authority checkpoints, InitialFrame after a restore
+// returns the actors, global records and complete published regional seed at the
+// saved tick. Any pending publication belongs to the world's private state.
 type ReplayCheckpointWorld interface {
 	World
 	SaveReplayState() ([]byte, error)
