@@ -115,22 +115,25 @@ func (a *API) routeHost(w http.ResponseWriter, r *http.Request, host string) (bo
 }
 
 type remotePartyAdmission struct {
-	Mode    string             `json:"mode"`
-	Members []admission.Member `json:"members"`
-	Filter  *JoinRoomFilter    `json:"filter,omitempty"`
+	Mode            string             `json:"mode"`
+	ModeFingerprint string             `json:"mode_fingerprint,omitempty"`
+	Members         []admission.Member `json:"members"`
+	Filter          *JoinRoomFilter    `json:"filter,omitempty"`
 }
 
 type remoteJoinCandidate struct {
-	Member admission.Member `json:"member"`
-	Filter JoinRoomFilter   `json:"filter"`
+	Member          admission.Member `json:"member"`
+	Filter          JoinRoomFilter   `json:"filter"`
+	ModeFingerprint string           `json:"mode_fingerprint,omitempty"`
 }
 
 type remoteRoomAllocation struct {
-	Owner         string                   `json:"owner"`
-	Request       roomdirectory.CreateRoom `json:"request"`
-	RequestID     string                   `json:"request_id"`
-	Match         bool                     `json:"match"`
-	JoinFilterKey string                   `json:"join_filter_key,omitempty"`
+	Owner           string                   `json:"owner"`
+	Request         roomdirectory.CreateRoom `json:"request"`
+	RequestID       string                   `json:"request_id"`
+	Match           bool                     `json:"match"`
+	JoinFilterKey   string                   `json:"join_filter_key,omitempty"`
+	ModeFingerprint string                   `json:"mode_fingerprint,omitempty"`
 }
 
 func (a *API) registerHostRoutes() {
@@ -152,8 +155,9 @@ func (a *API) registerHostRoutes() {
 		if !ValidKey(input.Owner, 64) || !ValidKey(input.RequestID, 96) {
 			return ErrInvalid
 		}
-		if _, enabled := a.rooms.modes[input.Request.Mode]; !enabled {
-			// The entry node offers this mode. Try another host during rolling changes.
+		if _, enabled := a.rooms.modes[input.Request.Mode]; !enabled ||
+			d.modeFingerprints[input.Request.Mode] != input.ModeFingerprint {
+			// An endpoint can be replaced after it was selected. Let the entry try another host.
 			return netcode.ErrRoomLocked
 		}
 		room, err := a.rooms.createRoom(r.Context(), input.Owner, input.Request, input.RequestID, input.Match, "", input.JoinFilterKey)
@@ -183,6 +187,9 @@ func (a *API) registerHostRoutes() {
 		if !enabled || mode.Parent != "" || !mode.validLabels(input.Filter.Labels) {
 			return ErrNotFound // The entry may use a different mode catalog.
 		}
+		if d.modeFingerprints[input.Filter.Mode] != input.ModeFingerprint {
+			return netcode.ErrRoomLocked
+		}
 		if !ValidKey(input.Member.Account, 64) || !ValidKey(input.Member.Character, 64) {
 			return ErrInvalid
 		}
@@ -209,6 +216,9 @@ func (a *API) registerHostRoutes() {
 		if input.Mode != view.Mode || len(input.Members) < 1 ||
 			len(input.Members) > a.rooms.modes[view.Mode].Options.Config.MaxPlayers {
 			return ErrInvalid
+		}
+		if d.modeFingerprints[view.Mode] != input.ModeFingerprint {
+			return netcode.ErrRoomLocked
 		}
 		members := make([]Character, 0, len(input.Members))
 		for _, ref := range input.Members {
@@ -274,7 +284,8 @@ func (r *Rooms) allocateRoom(ctx context.Context, owner string, request roomdire
 			room, createErr = r.createRoom(ctx, owner, request, requestID, match, "", joinFilterKey)
 		} else {
 			room, createErr = d.createOnHost(ctx, host,
-				remoteRoomAllocation{Owner: owner, Request: request, RequestID: requestID, Match: match, JoinFilterKey: joinFilterKey})
+				remoteRoomAllocation{Owner: owner, Request: request, RequestID: requestID, Match: match,
+					JoinFilterKey: joinFilterKey, ModeFingerprint: d.modeFingerprints[request.Mode]})
 		}
 		if createErr == nil {
 			return room, nil
@@ -316,8 +327,9 @@ func (r *Rooms) reserveMatch(ctx context.Context, room roomdirectory.RoomView, c
 
 func (d *roomDirectory) reserveJoinOnHost(ctx context.Context, host roomdirectory.Node, character Character, filter JoinRoomFilter) (admission.Grant, error) {
 	grant, err := hostCall[admission.Grant](ctx, d, host, http.MethodPost, roomJoinCandidatePath, remoteJoinCandidate{
-		Member: admissionMember(character),
-		Filter: filter,
+		Member:          admissionMember(character),
+		Filter:          filter,
+		ModeFingerprint: d.modeFingerprints[filter.Mode],
 	})
 	if err == nil && (grant.Character != character.ID || grant.Room.Node.ID != host.ID ||
 		!ValidKey(grant.Room.ID, 64) || !filter.matches(grant.Room) || grant.Ticket == "") {
@@ -339,7 +351,7 @@ func (r *Rooms) reserveHosted(ctx context.Context, room roomdirectory.RoomView, 
 		members = append(members, admissionMember(character))
 	}
 	grants, err := hostCall[[]admission.Grant](ctx, d, room.Node, http.MethodPost, "/internal/v1/rooms/"+room.ID+"/reservations",
-		remotePartyAdmission{Mode: room.Mode, Members: members, Filter: filter})
+		remotePartyAdmission{Mode: room.Mode, ModeFingerprint: d.modeFingerprints[room.Mode], Members: members, Filter: filter})
 	if err != nil {
 		return nil, err
 	}

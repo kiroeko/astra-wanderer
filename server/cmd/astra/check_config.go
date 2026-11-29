@@ -9,6 +9,7 @@ import (
 	"strconv"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 )
 
 // Use the same resolution rules as serve. Only operator-visible fields are
@@ -79,6 +80,8 @@ func checkConfig(args []string, output io.Writer) error {
 		"cpu_profiling_enabled":           settings.Host.CPUProfiling,
 		"metrics_scrape_token_configured": settings.Metrics.ScrapeToken != "",
 		"redis_configured":                redis != nil,
+		"realtime": map[string]any{"protocol_version": netcode.ProtocolVersion, "release": settings.Host.Release,
+			"mode_fingerprints": settings.roomFingerprints},
 	}
 	if settings.Host.Role.AllowsRooms() {
 		summary["udp"] = settings.Host.UDP

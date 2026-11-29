@@ -333,6 +333,7 @@ CREATE TABLE room_hosts (
     placement_paused BOOLEAN NOT NULL DEFAULT FALSE,
     region VARCHAR(24) COLLATE "C" NOT NULL DEFAULT '' CHECK (octet_length(region) = char_length(region)),
     mode_keys TEXT[] NOT NULL DEFAULT '{}',
+    mode_fingerprints JSONB NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(mode_fingerprints) = 'object'),
     max_rooms INTEGER NOT NULL DEFAULT 64 CHECK (max_rooms BETWEEN 0 AND 4096),
     max_connections INTEGER NOT NULL DEFAULT 1024 CHECK (max_connections BETWEEN 0 AND 4096),
     connections INTEGER NOT NULL DEFAULT 0 CHECK (connections BETWEEN 0 AND max_connections),

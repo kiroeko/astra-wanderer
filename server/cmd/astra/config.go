@@ -44,6 +44,7 @@ type hostSettings struct {
 	Node                    string                      `json:"node"`
 	Role                    roomdirectory.NodeRole      `json:"role"`
 	Cluster                 bool                        `json:"cluster"`
+	Release                 string                      `json:"release"`
 	Placement               backend.HostPlacementConfig `json:"placement"`
 	ClusterKey              string                      `json:"cluster_key"`
 	OperatorMFAKey          string                      `json:"operator_mfa_key"`
@@ -82,6 +83,7 @@ func (h hostSettings) effectJournalPath() string {
 type serveSettings struct {
 	source                         string
 	catalog                        *catalog.Catalog
+	roomFingerprints               map[string]string
 	Version                        int                                 `json:"format_version"`
 	Administrators                 []backend.AdministratorDefinition   `json:"administrators"`
 	Database                       databaseSettings                    `json:"database"`
@@ -200,6 +202,9 @@ func loadServeSettings(args []string) (serveSettings, error) {
 	if err := c.Host.Placement.Validate(); err != nil {
 		return c, fmt.Errorf("host.placement: %w", err)
 	}
+	if c.Host.Release != "" && !backend.ValidKey(c.Host.Release, 96) {
+		return c, errors.New("host.release must be a key of up to 96 characters")
+	}
 	if err := netcode.RoomConfig(c.RoomDefaults).Validate(); err != nil {
 		return c, fmt.Errorf("room_defaults: %w", err)
 	}
@@ -207,6 +212,10 @@ func loadServeSettings(args []string) (serveSettings, error) {
 		c.MatchmakingProperties, c.MatchmakingStringProperties, c.MatchmakingConfirmationSeconds, c.MatchmakingWaitStages)
 	if err != nil {
 		return c, err
+	}
+	c.roomFingerprints, err = c.catalog.RealtimeFingerprints(c.Host.Release)
+	if err != nil {
+		return c, fmt.Errorf("fingerprint realtime room families: %w", err)
 	}
 	for key, indexes := range c.StorageIndexes {
 		if key != "preferences" && key != "profile" && key != "progress" {

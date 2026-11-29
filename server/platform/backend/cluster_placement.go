@@ -3,6 +3,7 @@ package backend
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"net/http"
 	"time"
 
@@ -31,33 +32,35 @@ func (d *roomDirectory) placementLoad() hostPlacementLoad {
 }
 
 type hostPlacementStatus struct {
-	Node            roomdirectory.Node `json:"node"`
-	Region          string             `json:"region"`
-	Modes           []string           `json:"modes"`
-	Rooms           int                `json:"rooms"`
-	RoomLimit       int                `json:"room_limit"`
-	Connections     int                `json:"connections"`
-	ConnectionLimit int                `json:"connection_limit"`
-	CPUPercent      *float64           `json:"cpu_percent,omitempty"`
-	MemoryPercent   *float64           `json:"memory_percent,omitempty"`
-	Draining        bool               `json:"draining"`
-	Paused          bool               `json:"paused"`
-	Overloaded      bool               `json:"overloaded"`
-	LeaseUntil      time.Time          `json:"lease_until"`
+	Node             roomdirectory.Node `json:"node"`
+	Region           string             `json:"region"`
+	Modes            []string           `json:"modes"`
+	ModeFingerprints map[string]string  `json:"mode_fingerprints,omitempty"`
+	Rooms            int                `json:"rooms"`
+	RoomLimit        int                `json:"room_limit"`
+	Connections      int                `json:"connections"`
+	ConnectionLimit  int                `json:"connection_limit"`
+	CPUPercent       *float64           `json:"cpu_percent,omitempty"`
+	MemoryPercent    *float64           `json:"memory_percent,omitempty"`
+	Draining         bool               `json:"draining"`
+	Paused           bool               `json:"paused"`
+	Overloaded       bool               `json:"overloaded"`
+	LeaseUntil       time.Time          `json:"lease_until"`
 }
 
 // A nonempty mode queries only eligible destinations. The operator view uses
 // the same directory and also shows why each live node may be excluded.
 func (d *roomDirectory) placementStatuses(ctx context.Context, mode string) ([]hostPlacementStatus, error) {
 	rows, err := d.store.db.QueryContext(ctx, `SELECT h.id, h.role, h.api_origin, h.udp_endpoint, h.direct_ip, h.udp_identity,
-		h.region, h.mode_keys, usage.rooms, h.max_rooms, h.connections, h.max_connections,
+		h.region, h.mode_keys, h.mode_fingerprints, usage.rooms, h.max_rooms, h.connections, h.max_connections,
 		h.cpu_percent, h.memory_percent, NOT h.accepts_rooms, h.placement_paused, h.load_high, h.lease_until
 		FROM room_hosts h
 		CROSS JOIN LATERAL (SELECT COUNT(*) AS rooms FROM hosted_rooms r WHERE r.host_id = h.id) usage
 		WHERE h.role <> 'matchmaker' AND h.lease_until > statement_timestamp()
-		AND ($1 = '' OR ($1 = ANY(h.mode_keys) AND h.accepts_rooms AND NOT h.placement_paused AND NOT h.load_high
+		AND ($1 = '' OR ($1 = ANY(h.mode_keys) AND COALESCE(h.mode_fingerprints ->> $1::text, '') = $2
+			AND h.accepts_rooms AND NOT h.placement_paused AND NOT h.load_high
 			AND usage.rooms < h.max_rooms AND h.connections < h.max_connections))
-		ORDER BY h.id`, mode)
+		ORDER BY h.id`, mode, d.modeFingerprints[mode])
 	if err != nil {
 		return nil, err
 	}
@@ -66,9 +69,13 @@ func (d *roomDirectory) placementStatuses(ctx context.Context, mode string) ([]h
 	results := make([]hostPlacementStatus, 0)
 	for rows.Next() {
 		var host hostPlacementStatus
+		var fingerprints []byte
 		if err := rows.Scan(&host.Node.ID, &host.Node.Role, &host.Node.API, &host.Node.UDP, &host.Node.DirectIP, &host.Node.UDPIdentity,
-			&host.Region, scanner.SQLScanner(&host.Modes), &host.Rooms, &host.RoomLimit, &host.Connections, &host.ConnectionLimit,
+			&host.Region, scanner.SQLScanner(&host.Modes), &fingerprints, &host.Rooms, &host.RoomLimit, &host.Connections, &host.ConnectionLimit,
 			&host.CPUPercent, &host.MemoryPercent, &host.Draining, &host.Paused, &host.Overloaded, &host.LeaseUntil); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal(fingerprints, &host.ModeFingerprints); err != nil {
 			return nil, err
 		}
 		results = append(results, host)

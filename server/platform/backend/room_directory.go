@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"maps"
@@ -26,17 +27,18 @@ const hostLease = 12 * time.Second
 const roomOccupancyBatchSize = 256
 
 type roomDirectory struct {
-	store         *Store
-	node          roomdirectory.Node
-	incarnation   string
-	key           [32]byte
-	deadline      atomic.Pointer[time.Time]
-	client        *http.Client
-	placement     HostClusterOptions
-	sampler       *hoststats.Sampler
-	snapshot      func() hoststats.Snapshot
-	network       *netcode.Server
-	recoveryModes map[string]string // mode key -> checkpoint-compatible ruleset
+	store            *Store
+	node             roomdirectory.Node
+	incarnation      string
+	key              [32]byte
+	deadline         atomic.Pointer[time.Time]
+	client           *http.Client
+	placement        HostClusterOptions
+	sampler          *hoststats.Sampler
+	snapshot         func() hoststats.Snapshot
+	network          *netcode.Server
+	modeFingerprints map[string]string
+	recoveryModes    map[string]string // mode key -> checkpoint-compatible ruleset
 
 	occupancyMu      sync.Mutex
 	occupancySweepMu sync.Mutex
@@ -46,6 +48,8 @@ type roomDirectory struct {
 type HostClusterOptions struct {
 	Placement  HostPlacementConfig
 	SelectHost HostPlacementPolicy
+	// ModeFingerprints optionally verifies the effective contract for every top-level mode.
+	ModeFingerprints map[string]string
 }
 
 // ValidClusterKey checks whether a shared host credential can be used for routing.
@@ -88,7 +92,25 @@ func (r *Rooms) EnableCluster(ctx context.Context, store *Store, key string, opt
 		}
 	}
 	slices.Sort(modes)
-	_, err := InTx(ctx, store, func(tx *sql.Tx) (struct{}, error) {
+	d.modeFingerprints = make(map[string]string, len(options.ModeFingerprints))
+	if options.ModeFingerprints != nil {
+		if len(options.ModeFingerprints) != len(modes) {
+			return ErrInvalid
+		}
+		for _, mode := range modes {
+			fingerprint := options.ModeFingerprints[mode]
+			raw, err := hex.DecodeString(fingerprint)
+			if err != nil || len(raw) != sha256.Size || hex.EncodeToString(raw) != fingerprint {
+				return ErrInvalid
+			}
+			d.modeFingerprints[mode] = fingerprint
+		}
+	}
+	fingerprints, err := json.Marshal(d.modeFingerprints)
+	if err != nil {
+		return err
+	}
+	_, err = InTx(ctx, store, func(tx *sql.Tx) (struct{}, error) {
 		if _, err := roomdirectory.LockHosts(ctx, tx, `SELECT id FROM room_hosts WHERE id = $1 AND lease_until <= clock_timestamp() FOR UPDATE`, r.node.ID); err != nil {
 			return struct{}{}, err
 		}
@@ -96,12 +118,13 @@ func (r *Rooms) EnableCluster(ctx context.Context, store *Store, key string, opt
 			return struct{}{}, err
 		}
 		_, err := tx.ExecContext(ctx, `INSERT INTO room_hosts (id, incarnation, api_origin, udp_endpoint, direct_ip, udp_identity, lease_until,
-			region, mode_keys, max_rooms, max_connections, connections, cpu_percent, memory_percent, load_high, role, accepts_rooms)
+			region, mode_keys, max_rooms, max_connections, connections, cpu_percent, memory_percent, load_high, role, accepts_rooms,
+			mode_fingerprints)
 			VALUES ($1, $2, $3, $4, $5, $6, clock_timestamp() + $7::integer * INTERVAL '1 second',
-			$8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`, r.node.ID, d.incarnation,
+			$8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)`, r.node.ID, d.incarnation,
 			r.node.API, r.node.UDP, r.node.DirectIP, r.node.UDPIdentity, int(hostLease/time.Second),
 			options.Placement.Region, modes, limits.MaxRooms, limits.MaxConnections,
-			load.connections, load.cpu, load.memory, load.high, r.node.Role, r.node.Role.AllowsRooms())
+			load.connections, load.cpu, load.memory, load.high, r.node.Role, r.node.Role.AllowsRooms(), fingerprints)
 		return struct{}{}, DuplicateRecord(err)
 	})
 	if err != nil {

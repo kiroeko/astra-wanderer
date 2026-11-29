@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -80,6 +81,44 @@ func requirePlacementHosts(t *testing.T, ctx context.Context, directory *roomDir
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("eligible hosts for %+v: got %v, want %v", request, got, want)
+	}
+}
+
+func TestPostgresRoomPlacementFencesIncompatibleRelease(t *testing.T) {
+	store, peer := testPostgresStore(t), testPostgresStore(t)
+	ctx, stop := context.WithTimeout(t.Context(), 10*time.Second)
+	defer stop()
+	key := rand.Text() + rand.Text()
+	mode := useMatchPolicy(rand.Text(), MatchPolicy{})
+	current, other := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	entry, _ := placementTestHost(t, ctx, store, key, HostClusterOptions{
+		ModeFingerprints: map[string]string{mode.Key: current},
+	}, 3, 8, mode)
+	worker, _ := placementTestHost(t, ctx, peer, key, HostClusterOptions{
+		Placement:        HostPlacementConfig{Region: "east"},
+		ModeFingerprints: map[string]string{mode.Key: current},
+	}, 3, 8, mode)
+	stale, _ := placementTestHost(t, ctx, peer, key, HostClusterOptions{
+		Placement:        HostPlacementConfig{Region: "west"},
+		ModeFingerprints: map[string]string{mode.Key: other},
+	}, 3, 8, mode)
+	requirePlacementHosts(t, ctx, entry.directory, HostPlacementRequest{Mode: mode.Key, PreferredRegion: "east"}, worker, entry)
+	hosts, err := entry.directory.placementStatuses(ctx, "")
+	if err != nil || !slices.ContainsFunc(hosts, func(host hostPlacementStatus) bool {
+		return host.Node.ID == stale.node.ID && host.ModeFingerprints[mode.Key] == other
+	}) {
+		t.Fatalf("operator placement view lost the incompatible release: %+v, %v", hosts, err)
+	}
+	player := roomTestSession(t, ctx, store, Player, "game")
+	input := roomdirectory.CreateRoom{Name: "Release fence fixture", Mode: mode.Key}
+	if _, err := entry.directory.createOnHost(ctx, stale.node, remoteRoomAllocation{
+		Owner: player.ID, Request: input, RequestID: rand.Text(), ModeFingerprint: current,
+	}); !errors.Is(err, netcode.ErrRoomLocked) {
+		t.Fatalf("incompatible worker accepted a late allocation: %v", err)
+	}
+	room, err := entry.allocateRoom(ctx, player.ID, input, rand.Text(), false, "", "east")
+	if err != nil || room.Node.ID != worker.node.ID {
+		t.Fatalf("compatible worker did not allocate: %+v, %v", room, err)
 	}
 }
 
