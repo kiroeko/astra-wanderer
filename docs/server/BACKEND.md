@@ -207,7 +207,9 @@ HTTP 使用 `/v1`。客户端注册 `POST /v1/accounts`，用 `POST /v1/sessions
 
 ### 批量业务通知与在线投递
 
-受信 Go 模块可调用 `Store.SendNotificationBatch`，一次向多个账号写入最多 64 条持久通知。单条 JSON 对象不超过 4 KiB，整批内容和标识合计不超过 64 KiB。来源和请求键标识批次。接收者、项目键及 JSON 内容经规范化后相同的重试返回原条数，内容变化返回冲突。批次回执、收件箱和 SSE 修订同事务提交。玩家可在收件箱按正常规则补读。 [持久批次实现](../../server/platform/backend/notification_batches.go)
+收件箱服务负责通知数据和回执。玩法、好友和公会的单条通知使用 `inbox.NotifyTx` 与触发该通知的业务一同提交。Redis 转发收件箱修订，接收宿主从 PostgreSQL 读取已提交的数据。公告服务维护自己的投递批次及进度。在线通知由后端根据当前登录和订阅状态调度。[收件箱服务](../../server/platform/services/community/inbox) · [Redis 双宿主验收](../../server/platform/backend/notification_redis_postgres_test.go)
+
+受信 Go 模块可调用 `store.Inbox.SendBatch`，一次向多个账号写入最多 64 条持久通知。单条 JSON 对象不超过 4 KiB，整批内容和标识合计不超过 64 KiB。来源和请求键标识批次。接收者、项目键及 JSON 内容经规范化后相同的重试返回原条数，内容变化返回冲突。批次回执、收件箱和 SSE 修订同事务提交。玩家可在收件箱按正常规则补读。 [持久批次实现](../../server/platform/services/community/inbox/batches.go)
 
 `Store.SendOnlineNotifications` 按指定账号即时投递，`Store.BroadcastOnlineNotification` 向调用时捕获的活跃订阅广播一条消息。广播最多覆盖 4,096 个活跃订阅，超过上限时拒绝整个广播。排队前会再次检查当前游戏会话。返回值表示已入队的订阅数。每账号最多三个在线通知订阅，每条订阅最多排八批，超过时移除最早批次，未交付的批次十秒后过期。正常关闭连接会清理队列。宿主意外退出时，未交付的短期队列仍会按时过期，订阅租约最长 30 秒。新连接使用独立订阅标识。临时消息只从活跃订阅读取。 [在线投递实现](../../server/platform/backend/notification_online.go)
 
@@ -215,9 +217,9 @@ HTTP 使用 `/v1`。客户端注册 `POST /v1/accounts`，用 `POST /v1/sessions
 
 #### 受信通知维护
 
-受信 Go 调用方使用 `NotificationRef{AccountID, ID}` 指定每条通知的接收者和编号。调用方负责授权。 `Store.NotificationsByID` 每次最多查询 100 条，按数字 ID 升序返回仍可见的指定通知。 `Store.DeleteNotificationsByID` 最多批量隐藏 100 条，返回实际隐藏数量。接收者不匹配、通知缺失或已隐藏时跳过。删除保留原投递键和已读时间，原投递重试仍沿用原回执。
+受信 Go 调用方使用 `inbox.Ref{AccountID, ID}` 指定每条通知的接收者和编号。调用方负责授权。 `store.Inbox.Lookup` 每次最多查询 100 条，按数字 ID 升序返回仍可见的指定通知。 `store.Inbox.DeleteByID` 最多批量隐藏 100 条，返回实际隐藏数量。接收者不匹配、通知缺失或已隐藏时跳过。删除保留原投递键和已读时间，原投递重试仍沿用原回执。
 
-`Store.CorrectNotifications` 每次可替换最多 64 条业务通知的 `data` 对象，沿用业务发送的 4 KiB 单条和 64 KiB 整批上限。任一条不匹配、已隐藏或不可修改时整批撤回。业务通知保留接收者、ID、种类、数据版本、投递键、创建时间和已读时间。原生通知由各业务系统维护结构化内容与归属。多条修改提交后，每个有变更的收件箱更新一次 SSE 修订，提交内容与当前值相同时返回零条变更。现有玩家读删和运营撤回权限继续适用。[维护实现](../../server/platform/backend/notification_maintenance.go) · [真实双宿主回归](../../server/platform/backend/notification_maintenance_postgres_test.go)
+`store.Inbox.Correct` 每次可替换最多 64 条业务通知的 `data` 对象，沿用业务发送的 4 KiB 单条和 64 KiB 整批上限。任一条不匹配、已隐藏或不可修改时整批撤回。业务通知保留接收者、ID、种类、数据版本、投递键、创建时间和已读时间。原生通知由各业务系统维护结构化内容与归属。多条修改提交后，每个有变更的收件箱更新一次 SSE 修订，提交内容与当前值相同时返回零条变更。现有玩家读删和运营撤回权限继续适用。[维护实现](../../server/platform/services/community/inbox/maintenance.go) · [真实双宿主回归](../../server/platform/backend/notification_maintenance_postgres_test.go)
 
 赛季和总榜使用 `/v1/leaderboards/{mode}`。每个角色的名次按胜场降序和角色 ID 排序，翻页使用 `next_cursor`。`GET /v1/leaderboards/{mode}/around/{character}` 返回该角色的绝对名次与附近成绩。可选 `season` 和 `limit`，默认返回 11 条，最多 100 条。临近榜单边缘时从另一侧补齐，角色无成绩时返回 404。玩法也可以使用独立的积分或竞速榜。[通用分数榜](LEADERBOARDS.md)
 

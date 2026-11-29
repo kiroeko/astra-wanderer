@@ -9,6 +9,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/community/guilds"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/community/inbox"
 )
 
 func (a *API) registerSocialRoutes() {
@@ -89,8 +90,8 @@ func (a *API) registerSocialRoutes() {
 		}
 		input := NotificationPageHookInput{After: after, Unread: r.URL.Query().Get("unread") == "true"}
 		list, err := runGameREST(a, r, user, "notifications.list", input,
-			func(ctx context.Context, projected NotificationPageHookInput) ([]Notification, error) {
-				return a.store.Notifications(ctx, user.ID, projected.After, projected.Unread)
+			func(ctx context.Context, projected NotificationPageHookInput) ([]inbox.Notification, error) {
+				return a.store.Inbox.List(ctx, user.ID, projected.After, projected.Unread)
 			})
 		return Respond(w, list, err)
 	})
@@ -105,7 +106,7 @@ func (a *API) registerSocialRoutes() {
 				if projected != target {
 					return ErrInvalid
 				}
-				return a.store.ReadNotification(ctx, user.ID, id)
+				return a.store.Inbox.MarkRead(ctx, user.ID, id)
 			}))
 	})
 	a.Protect("DELETE /v1/social/notifications", func(w http.ResponseWriter, r *http.Request, user Identity) error {
@@ -115,7 +116,7 @@ func (a *API) registerSocialRoutes() {
 		}
 		return emptyResponse(w, runGameRESTEmpty(a, r, user, "notifications.delete", body,
 			func(ctx context.Context, projected NotificationIDsHookInput) error {
-				return a.store.DeleteNotifications(ctx, user.ID, projected.IDs)
+				return a.store.Inbox.Delete(ctx, user.ID, projected.IDs)
 			}))
 	})
 	a.Protect("GET /v1/chat/{scope}/{channel}", func(w http.ResponseWriter, r *http.Request, user Identity) error {

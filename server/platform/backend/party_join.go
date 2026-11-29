@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/community/inbox"
 )
 
 const maxPartyApplicationsPerAccount = 8
@@ -162,7 +163,7 @@ func requestPartyApproval(ctx context.Context, tx *sql.Tx, partyID string, capac
 		VALUES ($1, $2, $3, $4, $5)`, item.ID, partyID, account, item.CreatedAt, item.ExpiresAt); err != nil {
 		return PartyJoinRequest{}, err
 	}
-	return item, notify(ctx, tx, leader, "party-join/"+item.ID, "party_join_request", partyJoinNotice(item))
+	return item, inbox.NotifyTx(ctx, tx, leader, "party-join/"+item.ID, "party_join_request", partyJoinNotice(item))
 }
 
 func partyJoinNotice(item PartyJoinRequest) map[string]string {
@@ -264,7 +265,7 @@ func (m *Matchmaker) AcceptPartyJoin(ctx context.Context, partyID, leader, reque
 		if err := addPartyMember(ctx, tx, partyID, item.AccountID); err != nil {
 			return err
 		}
-		return notify(ctx, tx, item.AccountID, "party-join-decision/"+item.ID, "party_join_accepted", partyJoinNotice(item))
+		return inbox.NotifyTx(ctx, tx, item.AccountID, "party-join-decision/"+item.ID, "party_join_accepted", partyJoinNotice(item))
 	})
 }
 
@@ -306,7 +307,7 @@ func (s *Store) RemovePartyJoinRequest(ctx context.Context, partyID, actor, requ
 				}
 				return struct{}{}, err
 			}
-			return struct{}{}, notify(ctx, tx, item.AccountID, "party-join-decision/"+item.ID, "party_join_rejected", partyJoinNotice(item))
+			return struct{}{}, inbox.NotifyTx(ctx, tx, item.AccountID, "party-join-decision/"+item.ID, "party_join_rejected", partyJoinNotice(item))
 		}
 		return struct{}{}, nil
 	})

@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/community/inbox"
 )
 
 type AccountPurgeGameData func(context.Context, *sql.Tx, string) error
@@ -126,7 +128,7 @@ func enqueueAccountDeletion(ctx context.Context, tx *sql.Tx, account string, rec
 	}, account); err != nil {
 		return AccountDeletionStatus{}, err
 	}
-	return status, markLive(ctx, tx, inboxTopic(account))
+	return status, markLive(ctx, tx, inbox.Topic(account))
 }
 
 const visibleAccountDeletion = `SELECT requested_at, completed_at FROM account_deletions

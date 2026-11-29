@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/services/community/guilds"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/community/inbox"
 )
 
 type chatChannel struct {
@@ -128,7 +129,7 @@ func postPersistentChat(ctx context.Context, tx *sql.Tx, user Identity, channel 
 		return ChatMessage{}, err
 	}
 	if channel.peer != "" {
-		if err := notify(ctx, tx, channel.peer, "chat/"+user.ID+"/"+requestID, "direct_message", map[string]any{
+		if err := inbox.NotifyTx(ctx, tx, channel.peer, "chat/"+user.ID+"/"+requestID, "direct_message", map[string]any{
 			"account_id": user.ID, "message_id": id,
 		}); err != nil {
 			return ChatMessage{}, err

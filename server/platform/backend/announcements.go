@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/platform/services/community/inbox"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/liveops/announcements"
 )
 
@@ -102,7 +103,7 @@ func (a *API) listOperatorAnnouncements(w http.ResponseWriter, r *http.Request, 
 
 func (s *Store) deliverAnnouncementBatch(ctx context.Context) (bool, error) {
 	return InTx(ctx, s, func(tx *sql.Tx) (bool, error) {
-		return announcements.DeliverBatch(ctx, tx, inboxTopic(""))
+		return announcements.DeliverBatch(ctx, tx, inbox.Topic(""))
 	})
 }
 

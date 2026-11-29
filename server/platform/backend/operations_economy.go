@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/kiroeko/astra-wanderer/server/platform/services/community/inbox"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 )
 
@@ -224,7 +225,7 @@ func applyGrant(ctx context.Context, tx *sql.Tx, admin, recipient, character, re
 	if err != nil {
 		return GrantReceipt{}, err
 	}
-	err = notify(ctx, tx, recipient, "grant/"+id, "asset_grant", map[string]any{
+	err = inbox.NotifyTx(ctx, tx, recipient, "grant/"+id, "asset_grant", map[string]any{
 		"character_id": character, "receipt_id": id, "currencies": input.Currencies, "item": input.Item, "reason": input.Reason,
 	})
 	return receipt, err

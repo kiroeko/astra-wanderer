@@ -45,7 +45,7 @@ func TestPostgresSocialBatchRoutes(t *testing.T) {
 	}
 	assertNotices := func(target Session, want int) {
 		t.Helper()
-		notices, err := peer.Notifications(ctx, target.ID, 0, true)
+		notices, err := peer.Inbox.List(ctx, target.ID, 0, true)
 		if err != nil || len(notices) != want || (want > 0 && notices[0].Kind != "friend_request") {
 			t.Fatalf("inbox notices for %s: %+v, %v; want %d invitations", target.ID, notices, err, want)
 		}

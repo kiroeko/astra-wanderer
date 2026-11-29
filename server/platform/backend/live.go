@@ -13,6 +13,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/community/inbox"
 )
 
 const roomTopic = "rooms"
@@ -26,7 +28,6 @@ type LiveWakeBus interface {
 	Subscribe(context.Context, func(string)) error
 }
 
-func inboxTopic(account string) string { return "inbox:" + account }
 func matchTopic(account string) string { return "match:" + account }
 func chatTopic(channel chatChannel) string {
 	return "chat:" + channel.scope + ":" + channel.key
@@ -312,7 +313,7 @@ func (a *API) streamLive(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	watches := []liveWatch{{roomTopic, "rooms"}, {inboxTopic(user.ID), "notifications"}, {matchTopic(user.ID), "matchmaking"}}
+	watches := []liveWatch{{roomTopic, "rooms"}, {inbox.Topic(user.ID), "notifications"}, {matchTopic(user.ID), "matchmaking"}}
 	query := r.URL.Query()
 	scope, target := query.Get("scope"), query.Get("channel")
 	if scope != "" || target != "" {

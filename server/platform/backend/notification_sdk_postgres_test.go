@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/community/inbox"
 )
 
 func TestPostgresBusinessNotificationsSDK(t *testing.T) {
@@ -62,14 +64,14 @@ func TestPostgresBusinessNotificationsSDK(t *testing.T) {
 		t.Fatalf("notification SDK did not report %s: %v", marker, lines.Err())
 	}
 	await("NOTICES_READY")
-	if count, err := entry.SendNotificationBatch(ctx, rand.Text(), "sdk", []BusinessNotification{
-		{player.ID, "saved", "saved_notice", []byte(`{}`)},
+	if count, err := entry.Inbox.SendBatch(ctx, rand.Text(), "sdk", []inbox.Delivery{
+		{AccountID: player.ID, Key: "saved", Kind: "saved_notice", Data: []byte(`{}`)},
 	}); err != nil || count != 1 {
 		t.Fatalf("durable notification count=%d: %v", count, err)
 	}
-	if count, err := entry.SendOnlineNotifications(ctx, []BusinessNotification{
-		{player.ID, "first", "arrival", []byte(`{"serial":9007199254740993123456789}`)},
-		{player.ID, "second", "short_notice", []byte(`{}`)},
+	if count, err := entry.SendOnlineNotifications(ctx, []inbox.Delivery{
+		{AccountID: player.ID, Key: "first", Kind: "arrival", Data: []byte(`{"serial":9007199254740993123456789}`)},
+		{AccountID: player.ID, Key: "second", Kind: "short_notice", Data: []byte(`{}`)},
 	}); err != nil || count != 1 {
 		t.Fatalf("online notification subscriptions=%d: %v", count, err)
 	}

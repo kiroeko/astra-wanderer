@@ -105,7 +105,7 @@ func TestPostgresGuildScopedBans(t *testing.T) {
 	if err != nil || state != "rejected" || !decided || invites != 0 {
 		t.Fatalf("ban left pending admission state: %s %t %d (%v)", state, decided, invites, err)
 	}
-	notes, err := peer.Notifications(ctx, member.ID, 0, false)
+	notes, err := peer.Inbox.List(ctx, member.ID, 0, false)
 	if err != nil || len(notes) != 1 || notes[0].Kind != "guild_banned" {
 		t.Fatalf("expected one durable ban notice: %+v (%v)", notes, err)
 	}

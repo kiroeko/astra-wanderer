@@ -209,7 +209,7 @@ func TestPostgresMultiUpdateAndNotifyingRoomRewardsShareLockOrder(t *testing.T) 
 	if err != nil || wallet.Currencies[GoldCurrency] != count*3 {
 		t.Fatalf("combined wallet returned %+v, %v", wallet, err)
 	}
-	notes, err := store.Notifications(ctx, account.ID, 0, false)
+	notes, err := store.Inbox.List(ctx, account.ID, 0, false)
 	if err != nil || len(notes) != count {
 		t.Fatalf("reward notifications returned %d records, %v", len(notes), err)
 	}

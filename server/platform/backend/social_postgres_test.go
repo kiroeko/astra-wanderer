@@ -47,18 +47,18 @@ func TestPostgresFriendChatAndNotificationVisibility(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	notices, err := store.Notifications(ctx, b.ID, 0, true)
+	notices, err := store.Inbox.List(ctx, b.ID, 0, true)
 	if err != nil || len(notices) != 1 || notices[0].Kind != "friend_request" {
 		t.Fatalf("idempotent invitation receipt: %+v, %v", notices, err)
 	}
-	if err := store.ReadNotification(ctx, c.ID, notices[0].ID); err != nil {
+	if err := store.Inbox.MarkRead(ctx, c.ID, notices[0].ID); err != nil {
 		t.Fatal(err)
 	}
-	stillUnread, err := store.Notifications(ctx, b.ID, 0, true)
+	stillUnread, err := store.Inbox.List(ctx, b.ID, 0, true)
 	if err != nil || len(stillUnread) != 1 {
 		t.Fatalf("another user marked the notification read: %v", err)
 	}
-	if err := store.ReadNotification(ctx, b.ID, notices[0].ID); err != nil {
+	if err := store.Inbox.MarkRead(ctx, b.ID, notices[0].ID); err != nil {
 		t.Fatal(err)
 	}
 	requests, err := store.FriendRequests(ctx, b.ID)
@@ -209,7 +209,7 @@ func TestPostgresGuildInvitesAndChatCursors(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	notices, err := store.Notifications(ctx, member.ID, 0, true)
+	notices, err := store.Inbox.List(ctx, member.ID, 0, true)
 	if err != nil || len(notices) != 1 || notices[0].Kind != "guild_invite" {
 		t.Fatalf("duplicate invite delivery: %+v, %v", notices, err)
 	}

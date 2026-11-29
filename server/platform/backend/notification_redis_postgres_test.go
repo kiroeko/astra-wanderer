@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/livebus"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/community/inbox"
 )
 
 func TestPostgresBusinessNotificationsRedisFanout(t *testing.T) {
@@ -70,6 +71,26 @@ func TestPostgresBusinessNotificationsRedisFanout(t *testing.T) {
 		}
 	}
 	assertOnlineNoticeKinds(t, feed.reader, "broadcast_pubsub")
+
+	if _, err := entryStore.Inbox.SendBatch(ctx, "redis-fixture", rand.Text(), []inbox.Delivery{{
+		AccountID: player.ID, Key: "durable", Kind: "durable_pubsub", Data: []byte(`{"coins":12}`),
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	for durableSeen := false; !durableSeen; {
+		select {
+		case actual := <-probe.seen:
+			durableSeen = actual == inbox.Topic(player.ID)
+		case <-ctx.Done():
+			t.Fatal("the receiving host did not see the durable inbox Redis hint")
+		}
+	}
+	awaitMaintenanceInboxHint(t, feed.reader)
+	durable, err := workerStore.Inbox.List(ctx, player.ID, 0, true)
+	if err != nil || len(durable) != 1 || durable[0].Kind != "durable_pubsub" {
+		t.Fatalf("durable revision did not refer to the committed inbox: %+v, %v", durable, err)
+	}
+
 	if err := entryBus.Publish(ctx, topic); err != nil {
 		t.Fatal(err)
 	}
@@ -81,8 +102,8 @@ func TestPostgresBusinessNotificationsRedisFanout(t *testing.T) {
 		case <-time.After(10 * time.Millisecond):
 		}
 	}
-	if count, err := entryStore.SendOnlineNotifications(ctx, []BusinessNotification{
-		{player.ID, "a", "after_bus_disconnect", []byte(`{}`)},
+	if count, err := entryStore.SendOnlineNotifications(ctx, []inbox.Delivery{
+		{AccountID: player.ID, Key: "a", Kind: "after_bus_disconnect", Data: []byte(`{}`)},
 	}); err != nil || count != 1 {
 		t.Fatalf("polling update queued %d feeds: %v", count, err)
 	}

@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/community/inbox"
 )
 
 func TestPostgresOperatorNotificationsAcrossHosts(t *testing.T) {
@@ -45,7 +47,7 @@ func TestPostgresOperatorNotificationsAcrossHosts(t *testing.T) {
 	request(entry, owner, "GET", object, "", 403, nil)
 	request(entry, reader, "DELETE", object, `{"reason":"read access only"}`, 403, nil)
 
-	var page operatorNotificationPage
+	var page inbox.OperatorPage
 	request(worker, reader, "GET", base+"?limit=2", "", 200, &page)
 	if len(page.Notifications) != 2 || page.Notifications[0].ID != recent ||
 		page.Notifications[0].AccountID != owner.ID || page.Notifications[1].ID != otherID || page.Next != otherID {
@@ -56,7 +58,7 @@ func TestPostgresOperatorNotificationsAcrossHosts(t *testing.T) {
 	if len(page.Notifications) != 1 || page.Notifications[0].ID != recent || page.Next != recent {
 		t.Fatalf("unexpected first account inbox page: %+v", page)
 	}
-	var next operatorNotificationPage
+	var next inbox.OperatorPage
 	request(worker, reader, "GET", accountList+"&before="+page.Next, "", 200, &next)
 	if len(next.Notifications) != 1 || next.Notifications[0].ID != old || next.Next != "" {
 		t.Fatalf("unexpected second account inbox page: %+v", next)
@@ -73,7 +75,7 @@ func TestPostgresOperatorNotificationsAcrossHosts(t *testing.T) {
 	request(entry, admin, "DELETE", object, `{"reason":"bad\u0000value"}`, 400, nil)
 
 	request(entry, owner, "POST", playerInbox+"/"+recent+"/read", "", 204, nil)
-	var detail operatorNotification
+	var detail inbox.OperatorNotice
 	request(worker, reader, "GET", object, "", 200, &detail)
 	if detail.ID != recent || detail.AccountID != owner.ID || detail.Kind != "operator-notification-fixture" ||
 		detail.DeletedAt != nil || detail.ReadAt == nil || detail.CreatedAt.IsZero() || !strings.Contains(string(detail.Data), message) {
@@ -104,19 +106,19 @@ func TestPostgresOperatorNotificationsAcrossHosts(t *testing.T) {
 		t.Fatalf("missing operator tombstone: %+v", detail)
 	}
 	if _, err := InTx(ctx, second, func(tx *sql.Tx) (struct{}, error) {
-		return struct{}{}, notify(ctx, tx, owner.ID, eventKey, detail.Kind, "late delivery retry")
+		return struct{}{}, inbox.NotifyTx(ctx, tx, owner.ID, eventKey, detail.Kind, "late delivery retry")
 	}); err != nil {
 		t.Fatal(err)
 	}
 	if got := operatorNotificationRevision(t, second, owner.ID); got != revision+1 {
 		t.Fatalf("the deletion should mark the account inbox once: was %d, got %d", revision, got)
 	}
-	var visible []Notification
+	var visible []inbox.Notification
 	request(worker, owner, "GET", playerInbox, "", 200, &visible)
 	if len(visible) != 1 || strconv.FormatUint(visible[0].ID, 10) != old {
 		t.Fatalf("player inbox did not hide the operator's deletion: %+v", visible)
 	}
-	page = operatorNotificationPage{}
+	page = inbox.OperatorPage{}
 	request(worker, reader, "GET", accountList, "", 200, &page)
 	if len(page.Notifications) != 1 || page.Notifications[0].ID != old || page.Next != "" {
 		t.Fatalf("deleted record remained in operator list: %+v", page)
@@ -160,7 +162,7 @@ func TestPostgresOperatorNotificationAuditRollback(t *testing.T) {
 	t.Cleanup(server.Close)
 	const base = "/v1/admin/notifications/"
 	roomTestRequest(t, ctx, server, "DELETE", base+id, admin.AccessToken, `{"reason":"test rollback"}`, 500, nil)
-	var detail operatorNotification
+	var detail inbox.OperatorNotice
 	roomTestRequest(t, ctx, server, "GET", base+id, admin.AccessToken, "", 200, &detail)
 	if got := operatorNotificationRevision(t, store, owner.ID); detail.DeletedAt != nil || got != revision {
 		t.Fatalf("failed audit must roll back both the deletion and inbox revision: %+v, %d (want %d)", detail, got, revision)
@@ -187,7 +189,7 @@ func TestPostgresOperatorNotificationNumericCursor(t *testing.T) {
 	server := httptest.NewServer(operatorNotificationHost(t, store))
 	t.Cleanup(server.Close)
 	path := "/v1/admin/notifications?limit=1&account_id=" + owner.ID
-	var first, second operatorNotificationPage
+	var first, second inbox.OperatorPage
 	roomTestRequest(t, ctx, server, "GET", path, reader.AccessToken, "", 200, &first)
 	if len(first.Notifications) != 1 || first.Notifications[0].ID != strconv.FormatInt(newer, 10) || first.Next != first.Notifications[0].ID {
 		t.Fatalf("unexpected first numeric page: %+v", first)
@@ -211,7 +213,7 @@ func seedOperatorNotification(t *testing.T, store *Store, owner, body string) (s
 	t.Helper()
 	ctx, eventKey := t.Context(), rand.Text()
 	id, err := InTx(ctx, store, func(tx *sql.Tx) (string, error) {
-		if err := notify(ctx, tx, owner, eventKey, "operator-notification-fixture", body); err != nil {
+		if err := inbox.NotifyTx(ctx, tx, owner, eventKey, "operator-notification-fixture", body); err != nil {
 			return "", err
 		}
 		var id string
@@ -227,7 +229,7 @@ func seedOperatorNotification(t *testing.T, store *Store, owner, body string) (s
 func operatorNotificationRevision(t *testing.T, store *Store, owner string) uint64 {
 	t.Helper()
 	var revision uint64
-	if err := store.db.QueryRowContext(t.Context(), "SELECT revision FROM live_topics WHERE topic = $1", inboxTopic(owner)).Scan(&revision); err != nil {
+	if err := store.db.QueryRowContext(t.Context(), "SELECT revision FROM live_topics WHERE topic = $1", inbox.Topic(owner)).Scan(&revision); err != nil {
 		t.Fatal(err)
 	}
 	return revision

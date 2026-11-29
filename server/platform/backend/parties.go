@@ -6,6 +6,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/community/inbox"
 )
 
 type Party struct {
@@ -159,7 +161,7 @@ func (s *Store) InviteParty(ctx context.Context, partyID, from, target string) (
 		if err != nil {
 			return PartyInvite{}, err
 		}
-		return invite, notify(ctx, tx, target, "party-invite/"+invite.ID, "party_invite",
+		return invite, inbox.NotifyTx(ctx, tx, target, "party-invite/"+invite.ID, "party_invite",
 			map[string]string{"party_id": partyID, "invite_id": invite.ID, "account_id": from})
 	})
 }

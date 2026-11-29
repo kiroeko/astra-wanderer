@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/community/guilds"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/community/inbox"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoreboards"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/credentials"
@@ -27,6 +28,7 @@ var (
 )
 
 type Store struct {
+	Inbox                inbox.Repository
 	Configs              *configs.Repository
 	Guilds               guilds.Repository
 	Scoreboards          scoreboards.Repository
@@ -108,11 +110,11 @@ func OpenPostgreSQLWithPool(ctx context.Context, dsn string, pool DatabasePoolCo
 		return nil, fmt.Errorf("connect to PostgreSQL: %w", err)
 	}
 	publisherContext, stopPublishers := context.WithCancel(context.Background())
-	return &Store{db: db,
+	return &Store{db: db, Inbox: inbox.New(db),
 		Configs: configs.New(db, func(ctx context.Context, tx *sql.Tx, key string) error {
 			return markLive(ctx, tx, configTopic(key))
 		}),
-		Guilds:      guilds.New(db, guilds.Effects{Notify: notify, InvalidateMembership: invalidateGuildChat}),
+		Guilds:      guilds.New(db, guilds.Effects{Notify: inbox.NotifyTx, InvalidateMembership: invalidateGuildChat}),
 		Scoreboards: scoreboards.New(db), pool: pool, passwords: credentials.NewPasswords(),
 		livePublisherConfig: config.Copy(), livePublisherContext: publisherContext, stopLivePublishers: stopPublishers,
 	}, nil

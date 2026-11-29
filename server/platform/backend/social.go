@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/platform/services/community/inbox"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/community/relationships"
 )
 
@@ -127,7 +128,7 @@ func requestFriend(ctx context.Context, tx *sql.Tx, sender, target string) error
 	if err != nil || id == "" {
 		return relationshipError(err)
 	}
-	return notify(ctx, tx, target, "friend-request/"+id, "friend_request", map[string]string{"account_id": sender, "request_id": id})
+	return inbox.NotifyTx(ctx, tx, target, "friend-request/"+id, "friend_request", map[string]string{"account_id": sender, "request_id": id})
 }
 
 func (s *Store) AcceptFriend(ctx context.Context, recipient, sender string) error {
@@ -136,7 +137,7 @@ func (s *Store) AcceptFriend(ctx context.Context, recipient, sender string) erro
 		if err != nil || requestID == "" {
 			return relationshipError(err)
 		}
-		return notify(ctx, tx, sender, "friend-accepted/"+requestID, "friend_accepted", map[string]string{"account_id": recipient})
+		return inbox.NotifyTx(ctx, tx, sender, "friend-accepted/"+requestID, "friend_accepted", map[string]string{"account_id": recipient})
 	})
 }
 

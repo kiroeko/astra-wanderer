@@ -12,6 +12,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/community/inbox"
 )
 
 func TestPostgresOperatorGameSessionsAcrossHosts(t *testing.T) {
@@ -121,7 +123,7 @@ func TestPostgresOperatorGameSessionsAcrossHosts(t *testing.T) {
 		t.Fatalf("replay changed the original receipt: %+v", captured)
 	}
 	accountSecurityRequest(t, ctx, entryHTTP, staff.AccessToken, http.MethodPost, path, key, `{"reason":"Different request"}`, http.StatusConflict, nil)
-	if _, err := second.SendNotificationBatch(ctx, rand.Text(), rand.Text(), []BusinessNotification{
+	if _, err := second.Inbox.SendBatch(ctx, rand.Text(), rand.Text(), []inbox.Delivery{
 		{AccountID: player.ID, Key: "marker", Kind: "session_fixture", Data: json.RawMessage(`{}`)},
 	}); err != nil {
 		t.Fatal(err)

@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/community/inbox"
 )
 
 func TestPostgresBusinessNotificationsOnlineAcrossHosts(t *testing.T) {
@@ -29,14 +31,14 @@ func TestPostgresBusinessNotificationsOnlineAcrossHosts(t *testing.T) {
 	first := openOnlineNotificationFeed(t, ctx, entry, owner, "")
 	second := openOnlineNotificationFeed(t, ctx, worker, secondLogin, "")
 	different := openOnlineNotificationFeed(t, ctx, worker, other, "&account_id="+owner.ID)
-	send := func(store *Store, count int, batch ...BusinessNotification) {
+	send := func(store *Store, count int, batch ...inbox.Delivery) {
 		t.Helper()
 		if got, err := store.SendOnlineNotifications(ctx, batch); err != nil || got != count {
 			t.Fatalf("online feeds queued=%d want=%d: %v", got, count, err)
 		}
 	}
-	notice := func(account, key, kind string) BusinessNotification {
-		return BusinessNotification{AccountID: account, Key: key, Kind: kind, Data: []byte(`{"serial":9007199254740993}`)}
+	notice := func(account, key, kind string) inbox.Delivery {
+		return inbox.Delivery{AccountID: account, Key: key, Kind: kind, Data: []byte(`{"serial":9007199254740993}`)}
 	}
 	send(entryStore, 2, notice(owner.ID, "b", "second"), notice(offline.ID, "a", "offline_only"), notice(owner.ID, "a", "first"))
 	for _, feed := range []*bufio.Reader{first.reader, second.reader} {
@@ -73,7 +75,7 @@ func TestPostgresBusinessNotificationsOnlineAcrossHosts(t *testing.T) {
 	send(entryStore, 1, notice(owner.ID, "a", "only_current_session"))
 	assertOnlineNoticeKinds(t, reconnected.reader, "only_current_session")
 	for _, player := range []Session{owner, other, offline} {
-		var messages []Notification
+		var messages []inbox.Notification
 		roomTestRequest(t, ctx, worker, http.MethodGet, "/v1/social/notifications", player.AccessToken, "", http.StatusOK, &messages)
 		if len(messages) != 0 {
 			t.Fatalf("online messages leaked to offline-readable inbox: %+v", messages)
@@ -93,7 +95,7 @@ func TestPostgresBusinessNotificationsOnlineQueueAndLeaseBounds(t *testing.T) {
 	}
 	for i := range maxPendingOnlineNotificationBatches + 3 {
 		kind := fmt.Sprintf("bounded_%d", i)
-		if count, err := store.SendOnlineNotifications(ctx, []BusinessNotification{{player.ID, "a", kind, []byte(`{}`)}}); err != nil || count != 1 {
+		if count, err := store.SendOnlineNotifications(ctx, []inbox.Delivery{{AccountID: player.ID, Key: "a", Kind: kind, Data: []byte(`{}`)}}); err != nil || count != 1 {
 			t.Fatalf("queued %d: %v", count, err)
 		}
 	}
@@ -104,7 +106,7 @@ func TestPostgresBusinessNotificationsOnlineQueueAndLeaseBounds(t *testing.T) {
 	if again, err := store.takeOnlineNotifications(ctx, id); err != nil || len(again) != 0 {
 		t.Fatalf("already drained payload was delivered again: %+v %v", again, err)
 	}
-	if _, err := store.SendOnlineNotifications(ctx, []BusinessNotification{{player.ID, "a", "short_lived", []byte(`{}`)}}); err != nil {
+	if _, err := store.SendOnlineNotifications(ctx, []inbox.Delivery{{AccountID: player.ID, Key: "a", Kind: "short_lived", Data: []byte(`{}`)}}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.db.ExecContext(ctx, `UPDATE online_notification_deliveries SET expires_at = statement_timestamp() - INTERVAL '1 second'

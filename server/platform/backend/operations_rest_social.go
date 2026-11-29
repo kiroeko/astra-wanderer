@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/community/inbox"
 )
 
 type PageHookInput struct {
@@ -79,7 +81,7 @@ func socialRESTOperations() []Operation {
 		restOperation[SocialTargetHookInput, EmptyOperationInput]("social.blocks.add"),
 		restOperation[SocialTargetHookInput, EmptyOperationInput]("social.blocks.remove"),
 		restOperation[FriendMetadataHookInput, EmptyOperationInput]("social.friends.metadata"),
-		restOperation[NotificationPageHookInput, []Notification]("notifications.list"),
+		restOperation[NotificationPageHookInput, []inbox.Notification]("notifications.list"),
 		restOperation[NotificationHookInput, EmptyOperationInput]("notifications.read"),
 		restOperation[NotificationIDsHookInput, EmptyOperationInput]("notifications.delete"),
 		restOperation[ChatHistoryHookInput, ChatPage]("chat.history"),

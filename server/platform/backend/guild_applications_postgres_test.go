@@ -143,7 +143,7 @@ func TestPostgresPlayerGuildApplications(t *testing.T) {
 
 func checkGuildApplicationNotice(t *testing.T, store *Store, account, kind string, item guilds.Application) {
 	t.Helper()
-	notices, err := store.Notifications(t.Context(), account, 0, false)
+	notices, err := store.Inbox.List(t.Context(), account, 0, false)
 	if err != nil {
 		t.Fatal(err)
 	}

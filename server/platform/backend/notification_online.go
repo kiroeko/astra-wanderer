@@ -8,6 +8,8 @@ import (
 	"errors"
 	"slices"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/community/inbox"
 )
 
 const (
@@ -47,13 +49,13 @@ func onlineInboxTopic(account string) string { return "online-inbox:" + account 
 // connections. Offline recipients simply receive nothing. A later subscription
 // does not consume an earlier connection's delivery. The result counts the
 // current feeds that were queued, before socket writes have taken place.
-func (s *Store) SendOnlineNotifications(ctx context.Context, notifications []BusinessNotification) (int, error) {
-	batch, err := prepareNotificationBatch(notifications)
+func (s *Store) SendOnlineNotifications(ctx context.Context, notifications []inbox.Delivery) (int, error) {
+	batch, err := inbox.PrepareBatch(notifications)
 	if err != nil {
-		return 0, err
+		return 0, onlineNotificationInputError(err)
 	}
-	groups := make([]onlineNotificationGroup, 0, len(batch.accounts))
-	for _, item := range batch.items {
+	groups := make([]onlineNotificationGroup, 0, len(batch.Accounts))
+	for _, item := range batch.Items {
 		message, err := encodeOnlineNotification(item.Kind, item.Data)
 		if err != nil {
 			return 0, err
@@ -69,7 +71,7 @@ func (s *Store) SendOnlineNotifications(ctx context.Context, notifications []Bus
 		return 0, err
 	}
 	return InTx(ctx, s, func(tx *sql.Tx) (int, error) {
-		if err := lockAccounts(ctx, tx, batch.accounts...); err != nil {
+		if err := lockAccounts(ctx, tx, batch.Accounts...); err != nil {
 			return 0, err
 		}
 		return enqueueOnlineNotifications(ctx, tx, data, nil, nil)
@@ -83,9 +85,9 @@ func (s *Store) BroadcastOnlineNotification(ctx context.Context, kind string, da
 	if !ValidKey(kind, 32) {
 		return 0, ErrInvalid
 	}
-	data, err := normalizeNotificationData(data)
+	data, err := inbox.NormalizeData(data)
 	if err != nil {
-		return 0, err
+		return 0, onlineNotificationInputError(err)
 	}
 	message, err := encodeOnlineNotification(kind, data)
 	if err != nil {
@@ -167,7 +169,14 @@ func enqueueOnlineNotifications(ctx context.Context, tx *sql.Tx, groups []byte, 
 		GROUP BY a.account_id ORDER BY a.account_id
 		ON CONFLICT (topic) DO UPDATE SET revision = live_topics.revision + 1
 	) SELECT count(*) FROM queued`, groups, onlineInboxTopic(""), ids, broadcast, maxPendingOnlineNotificationBatches-1).Scan(&queued)
-	return queued, notificationWriteError(err)
+	return queued, onlineNotificationInputError(inbox.PayloadWriteError(err))
+}
+
+func onlineNotificationInputError(err error) error {
+	if errors.Is(err, inbox.ErrInvalid) {
+		return ErrInvalid
+	}
+	return err
 }
 
 func (s *Store) subscribeOnlineNotifications(ctx context.Context, user Identity, access [32]byte) (string, error) {

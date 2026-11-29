@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/platform/services/community/inbox"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/seasons"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 )
@@ -165,7 +166,7 @@ func (s *Store) deliverRoomResultAssets(ctx context.Context, result RoomReward, 
 			if result.NotificationKind == "" {
 				continue
 			}
-			if err := notify(ctx, tx, owners[id], "reward/"+key+"/"+id, result.NotificationKind,
+			if err := inbox.NotifyTx(ctx, tx, owners[id], "reward/"+key+"/"+id, result.NotificationKind,
 				map[string]any{"character_id": id, "result_id": key, "gold": result.Gold, "item": result.Item}); err != nil {
 				return struct{}{}, err
 			}

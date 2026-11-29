@@ -7,6 +7,8 @@ import (
 	"errors"
 	"slices"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/community/inbox"
 )
 
 type TradeOffer struct {
@@ -87,7 +89,7 @@ func (s *Store) OfferTrade(ctx context.Context, account, seller, buyer, request 
 		if err != nil {
 			return TradeOffer{}, DuplicateRecord(err)
 		}
-		return offer, notify(ctx, tx, buyerAccount, "trade-offer/"+offer.ID, "trade_offer",
+		return offer, inbox.NotifyTx(ctx, tx, buyerAccount, "trade-offer/"+offer.ID, "trade_offer",
 			map[string]string{"trade_id": offer.ID, "character_id": buyer})
 	})
 }

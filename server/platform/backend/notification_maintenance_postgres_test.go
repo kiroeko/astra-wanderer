@@ -16,6 +16,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/community/inbox"
 )
 
 func TestPostgresNotificationMaintenanceAcrossHosts(t *testing.T) {
@@ -27,35 +29,35 @@ func TestPostgresNotificationMaintenanceAcrossHosts(t *testing.T) {
 	bob := roomTestSession(t, ctx, second, Player, "game")
 
 	source, request := rand.Text(), rand.Text()
-	batch := []BusinessNotification{
-		{alice.ID, "a", "first_business", []byte(`{"title":"first original"}`)},
-		{alice.ID, "b", "second_business", []byte(`{"title":"second original"}`)},
-		{bob.ID, "c", "other_business", []byte(`{"title":"other original"}`)},
+	batch := []inbox.Delivery{
+		{AccountID: alice.ID, Key: "a", Kind: "first_business", Data: []byte(`{"title":"first original"}`)},
+		{AccountID: alice.ID, Key: "b", Kind: "second_business", Data: []byte(`{"title":"second original"}`)},
+		{AccountID: bob.ID, Key: "c", Kind: "other_business", Data: []byte(`{"title":"other original"}`)},
 	}
-	if n, err := first.SendNotificationBatch(ctx, source, request, batch); err != nil || n != 3 {
+	if n, err := first.Inbox.SendBatch(ctx, source, request, batch); err != nil || n != 3 {
 		t.Fatalf("seed exact inbox entries: count=%d err=%v", n, err)
 	}
-	const inbox = "/v1/social/notifications"
-	var aliceOriginal, bobOriginal []Notification
-	roomTestRequest(t, ctx, reader, http.MethodGet, inbox, alice.AccessToken, "", http.StatusOK, &aliceOriginal)
-	roomTestRequest(t, ctx, reader, http.MethodGet, inbox, bob.AccessToken, "", http.StatusOK, &bobOriginal)
+	const inboxPath = "/v1/social/notifications"
+	var aliceOriginal, bobOriginal []inbox.Notification
+	roomTestRequest(t, ctx, reader, http.MethodGet, inboxPath, alice.AccessToken, "", http.StatusOK, &aliceOriginal)
+	roomTestRequest(t, ctx, reader, http.MethodGet, inboxPath, bob.AccessToken, "", http.StatusOK, &bobOriginal)
 	if len(aliceOriginal) != 2 || len(bobOriginal) != 1 {
 		t.Fatalf("unexpected initial inboxes: %v / %v", aliceOriginal, bobOriginal)
 	}
-	aliceOne := NotificationRef{alice.ID, aliceOriginal[0].ID}
-	aliceTwo := NotificationRef{alice.ID, aliceOriginal[1].ID}
-	bobOne := NotificationRef{bob.ID, bobOriginal[0].ID}
-	mismatch := NotificationRef{bob.ID, aliceOne.ID}
-	missing := NotificationRef{alice.ID, math.MaxInt64}
-	idPath := inbox + "/" + strconv.FormatUint(aliceOne.ID, 10)
+	aliceOne := inbox.Ref{AccountID: alice.ID, ID: aliceOriginal[0].ID}
+	aliceTwo := inbox.Ref{AccountID: alice.ID, ID: aliceOriginal[1].ID}
+	bobOne := inbox.Ref{AccountID: bob.ID, ID: bobOriginal[0].ID}
+	mismatch := inbox.Ref{AccountID: bob.ID, ID: aliceOne.ID}
+	missing := inbox.Ref{AccountID: alice.ID, ID: math.MaxInt64}
+	idPath := inboxPath + "/" + strconv.FormatUint(aliceOne.ID, 10)
 	roomTestRequest(t, ctx, writer, http.MethodPost, idPath+"/read", alice.AccessToken, "", http.StatusNoContent, nil)
-	entries, err := second.NotificationsByID(ctx, []NotificationRef{bobOne, mismatch, aliceTwo, aliceOne, aliceOne, missing})
+	entries, err := second.Inbox.Lookup(ctx, []inbox.Ref{bobOne, mismatch, aliceTwo, aliceOne, aliceOne, missing})
 	if err != nil || len(entries) != 3 {
 		t.Fatalf("exact-ID query leaked recipients or duplicates: %+v %v", entries, err)
 	}
-	expected := []NotificationRef{aliceOne, aliceTwo, bobOne}
-	slices.SortFunc(expected, func(a, b NotificationRef) int { return cmp.Compare(a.ID, b.ID) })
-	var before NotificationEntry
+	expected := []inbox.Ref{aliceOne, aliceTwo, bobOne}
+	slices.SortFunc(expected, func(a, b inbox.Ref) int { return cmp.Compare(a.ID, b.ID) })
+	var before inbox.Entry
 	for i, entry := range entries {
 		target := expected[i]
 		if entry.ID != target.ID || entry.AccountID != target.AccountID || (entry.ReadAt != nil) != (target == aliceOne) {
@@ -66,10 +68,10 @@ func TestPostgresNotificationMaintenanceAcrossHosts(t *testing.T) {
 		}
 	}
 	readAt := before.ReadAt
-	selections := []NotificationCorrection{
-		{bobOne, []byte(`{"title":"other corrected"}`)},
-		{aliceTwo, []byte(`{"title":"second corrected"}`)},
-		{aliceOne, []byte(`{"title":"first corrected","serial":9007199254740993123456789}`)},
+	selections := []inbox.Correction{
+		{Ref: bobOne, Data: []byte(`{"title":"other corrected"}`)},
+		{Ref: aliceTwo, Data: []byte(`{"title":"second corrected"}`)},
+		{Ref: aliceOne, Data: []byte(`{"title":"first corrected","serial":9007199254740993123456789}`)},
 	}
 	feed := openOnlineNotificationFeed(t, ctx, reader, alice, "")
 	workerAPI := reader.Config.Handler.(*API)
@@ -82,22 +84,22 @@ func TestPostgresNotificationMaintenanceAcrossHosts(t *testing.T) {
 
 	aliceRevision := operatorNotificationRevision(t, first, alice.ID)
 	bobRevision := operatorNotificationRevision(t, first, bob.ID)
-	if changed, err := first.CorrectNotifications(ctx, selections); err != nil || changed != 3 {
+	if changed, err := first.Inbox.Correct(ctx, selections); err != nil || changed != 3 {
 		t.Fatalf("cross-account correction failed: changed=%d err=%v", changed, err)
 	}
 	awaitMaintenanceInboxHint(t, feed.reader)
-	if changed, err := second.CorrectNotifications(ctx, selections); err != nil || changed != 0 {
+	if changed, err := second.Inbox.Correct(ctx, selections); err != nil || changed != 0 {
 		t.Fatalf("same-content replay rewrote rows: count=%d err=%v", changed, err)
 	}
 	if a, b := operatorNotificationRevision(t, first, alice.ID), operatorNotificationRevision(t, second, bob.ID); a != aliceRevision+1 || b != bobRevision+1 {
 		t.Fatalf("one correction did not produce exactly one change per affected inbox: %d %d", a, b)
 	}
-	var unread []Notification
-	roomTestRequest(t, ctx, reader, http.MethodGet, inbox+"?unread=true", alice.AccessToken, "", http.StatusOK, &unread)
+	var unread []inbox.Notification
+	roomTestRequest(t, ctx, reader, http.MethodGet, inboxPath+"?unread=true", alice.AccessToken, "", http.StatusOK, &unread)
 	if len(unread) != 1 || unread[0].ID != aliceTwo.ID || !bytes.Contains(unread[0].Data, []byte("second corrected")) {
 		t.Fatalf("correction changed read status or failed to refresh player data: %+v", unread)
 	}
-	entries, err = second.NotificationsByID(ctx, []NotificationRef{aliceOne})
+	entries, err = second.Inbox.Lookup(ctx, []inbox.Ref{aliceOne})
 	if err != nil || len(entries) != 1 || entries[0].Kind != before.Kind || !entries[0].CreatedAt.Equal(before.CreatedAt) ||
 		entries[0].ReadAt == nil || !entries[0].ReadAt.Equal(*readAt) ||
 		!bytes.Contains(entries[0].Data, []byte("9007199254740993123456789")) {
@@ -111,25 +113,25 @@ func TestPostgresNotificationMaintenanceAcrossHosts(t *testing.T) {
 		t.Fatalf("business payload lost its versioned envelope: %s", entries[0].Data)
 	}
 
-	roomTestRequest(t, ctx, reader, http.MethodDelete, inbox, bob.AccessToken,
+	roomTestRequest(t, ctx, reader, http.MethodDelete, inboxPath, bob.AccessToken,
 		fmt.Sprintf(`{"ids":[%d,18446744073709551615]}`, aliceOne.ID), http.StatusNoContent, nil)
-	if changed, err := first.DeleteNotificationsByID(ctx, []NotificationRef{mismatch, missing, aliceOne, aliceOne, bobOne}); err != nil || changed != 2 {
+	if changed, err := first.Inbox.DeleteByID(ctx, []inbox.Ref{mismatch, missing, aliceOne, aliceOne, bobOne}); err != nil || changed != 2 {
 		t.Fatalf("scoped delete count=%d err=%v", changed, err)
 	}
 	awaitMaintenanceInboxHint(t, feed.reader)
-	if changed, err := second.DeleteNotificationsByID(ctx, []NotificationRef{aliceOne, bobOne, mismatch}); err != nil || changed != 0 {
+	if changed, err := second.Inbox.DeleteByID(ctx, []inbox.Ref{aliceOne, bobOne, mismatch}); err != nil || changed != 0 {
 		t.Fatalf("deleted entries were not idempotent: count=%d err=%v", changed, err)
 	}
 	if a, b := operatorNotificationRevision(t, first, alice.ID), operatorNotificationRevision(t, second, bob.ID); a != aliceRevision+2 || b != bobRevision+2 {
 		t.Fatalf("unmatched or repeated deletion rewrote inbox revisions: %d %d", a, b)
 	}
-	if _, err := second.CorrectNotifications(ctx, []NotificationCorrection{selections[2]}); !errors.Is(err, ErrNotFound) {
+	if _, err := second.Inbox.Correct(ctx, []inbox.Correction{selections[2]}); !errors.Is(err, inbox.ErrNotFound) {
 		t.Fatalf("correction resurrected a deleted notice: %v", err)
 	}
-	if n, err := second.SendNotificationBatch(ctx, source, request, batch); err != nil || n != 3 {
+	if n, err := second.Inbox.SendBatch(ctx, source, request, batch); err != nil || n != 3 {
 		t.Fatalf("original business send retry no longer has a stable receipt: %d %v", n, err)
 	}
-	entries, err = first.NotificationsByID(ctx, []NotificationRef{aliceOne, bobOne, aliceTwo})
+	entries, err = first.Inbox.Lookup(ctx, []inbox.Ref{aliceOne, bobOne, aliceTwo})
 	if err != nil || len(entries) != 1 || entries[0].ID != aliceTwo.ID || !bytes.Contains(entries[0].Data, []byte("second corrected")) {
 		t.Fatalf("send retry restored deleted rows or overwrote corrected content: %+v %v", entries, err)
 	}
@@ -148,11 +150,11 @@ func TestPostgresNotificationMaintenanceCorrectionRollbackAndConcurrentRetry(t *
 	defer stop()
 	alice := roomTestSession(t, ctx, first, Player, "game")
 	bob := roomTestSession(t, ctx, second, Player, "game")
-	batch := []BusinessNotification{
-		{alice.ID, "a", "fixture", []byte(`{"state":"original"}`)},
-		{bob.ID, "b", "fixture", []byte(`{"state":"original"}`)},
+	batch := []inbox.Delivery{
+		{AccountID: alice.ID, Key: "a", Kind: "fixture", Data: []byte(`{"state":"original"}`)},
+		{AccountID: bob.ID, Key: "b", Kind: "fixture", Data: []byte(`{"state":"original"}`)},
 	}
-	if _, err := first.SendNotificationBatch(ctx, rand.Text(), rand.Text(), batch); err != nil {
+	if _, err := first.Inbox.SendBatch(ctx, rand.Text(), rand.Text(), batch); err != nil {
 		t.Fatal(err)
 	}
 	savedNative, _ := seedOperatorNotification(t, first, alice.ID, "native text")
@@ -160,31 +162,31 @@ func TestPostgresNotificationMaintenanceCorrectionRollbackAndConcurrentRetry(t *
 	if err != nil {
 		t.Fatal(err)
 	}
-	var selections []NotificationCorrection
+	var selections []inbox.Correction
 	for _, user := range []Session{alice, bob} {
-		entries, err := second.Notifications(ctx, user.ID, 0, false)
+		entries, err := second.Inbox.List(ctx, user.ID, 0, false)
 		if err != nil || len(entries) == 0 || entries[0].Kind != "fixture" {
 			t.Fatalf("fixture inbox seed: %+v %v", entries, err)
 		}
-		selections = append(selections, NotificationCorrection{NotificationRef{user.ID, entries[0].ID}, []byte(`{"state":"corrected"}`)})
+		selections = append(selections, inbox.Correction{Ref: inbox.Ref{AccountID: user.ID, ID: entries[0].ID}, Data: []byte(`{"state":"corrected"}`)})
 	}
-	ref := selections[0].NotificationRef
+	ref := selections[0].Ref
 	tests := []struct {
 		name   string
-		target NotificationCorrection
+		target inbox.Correction
 		status error
 	}{
-		{"missing", NotificationCorrection{NotificationRef{bob.ID, math.MaxInt64}, []byte(`{}`)}, ErrNotFound},
-		{"wrong owner", NotificationCorrection{NotificationRef{alice.ID, selections[1].ID}, []byte(`{}`)}, ErrNotFound},
-		{"duplicate", selections[0], ErrInvalid},
-		{"native attribution", NotificationCorrection{NotificationRef{alice.ID, nativeID}, []byte(`{}`)}, ErrForbidden},
-		{"not object", NotificationCorrection{selections[1].NotificationRef, []byte(`[]`)}, ErrInvalid},
-		{"PostgreSQL rejects null byte", NotificationCorrection{selections[1].NotificationRef, []byte(`{"x":"\u0000"}`)}, ErrInvalid},
+		{"missing", inbox.Correction{Ref: inbox.Ref{AccountID: bob.ID, ID: math.MaxInt64}, Data: []byte(`{}`)}, inbox.ErrNotFound},
+		{"wrong owner", inbox.Correction{Ref: inbox.Ref{AccountID: alice.ID, ID: selections[1].ID}, Data: []byte(`{}`)}, inbox.ErrNotFound},
+		{"duplicate", selections[0], inbox.ErrInvalid},
+		{"native attribution", inbox.Correction{Ref: inbox.Ref{AccountID: alice.ID, ID: nativeID}, Data: []byte(`{}`)}, inbox.ErrForbidden},
+		{"not object", inbox.Correction{Ref: selections[1].Ref, Data: []byte(`[]`)}, inbox.ErrInvalid},
+		{"PostgreSQL rejects null byte", inbox.Correction{Ref: selections[1].Ref, Data: []byte(`{"x":"\u0000"}`)}, inbox.ErrInvalid},
 	}
 	before := operatorNotificationRevision(t, first, alice.ID)
 	checkUnchanged := func() {
 		t.Helper()
-		entries, err := second.NotificationsByID(ctx, []NotificationRef{ref})
+		entries, err := second.Inbox.Lookup(ctx, []inbox.Ref{ref})
 		if err != nil || len(entries) != 1 || !bytes.Contains(entries[0].Data, []byte("original")) ||
 			operatorNotificationRevision(t, first, alice.ID) != before {
 			t.Fatalf("invalid batch partially changed a sibling or its revision: %+v %v", entries, err)
@@ -192,7 +194,7 @@ func TestPostgresNotificationMaintenanceCorrectionRollbackAndConcurrentRetry(t *
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			if n, err := first.CorrectNotifications(ctx, []NotificationCorrection{selections[0], tc.target}); !errors.Is(err, tc.status) || n != 0 {
+			if n, err := first.Inbox.Correct(ctx, []inbox.Correction{selections[0], tc.target}); !errors.Is(err, tc.status) || n != 0 {
 				t.Fatalf("count=%d err=%v wanted %v", n, err, tc.status)
 			}
 			checkUnchanged()
@@ -206,13 +208,13 @@ func TestPostgresNotificationMaintenanceCorrectionRollbackAndConcurrentRetry(t *
 			t.Fatal(err)
 		}
 	}
-	exec(fmt.Sprintf("ALTER TABLE live_topics ADD CONSTRAINT %s CHECK (topic <> '%s') NOT VALID", constraint, inboxTopic(bob.ID)))
+	exec(fmt.Sprintf("ALTER TABLE live_topics ADD CONSTRAINT %s CHECK (topic <> '%s') NOT VALID", constraint, inbox.Topic(bob.ID)))
 	t.Cleanup(func() {
 		cleanup, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		_, _ = first.db.ExecContext(cleanup, "ALTER TABLE live_topics DROP CONSTRAINT IF EXISTS "+constraint)
 	})
-	if changed, err := first.CorrectNotifications(ctx, selections); SQLState(err) != "23514" || changed != 0 {
+	if changed, err := first.Inbox.Correct(ctx, selections); SQLState(err) != "23514" || changed != 0 {
 		t.Fatalf("expected revision constraint to abort transaction: changed=%d err=%v", changed, err)
 	}
 	checkUnchanged()
@@ -225,8 +227,8 @@ func TestPostgresNotificationMaintenanceCorrectionRollbackAndConcurrentRetry(t *
 		err     error
 	}
 	results := make(chan result, 2)
-	go func() { n, err := first.CorrectNotifications(ctx, selections); results <- result{n, err} }()
-	go func() { n, err := second.CorrectNotifications(ctx, reversed); results <- result{n, err} }()
+	go func() { n, err := first.Inbox.Correct(ctx, selections); results <- result{n, err} }()
+	go func() { n, err := second.Inbox.Correct(ctx, reversed); results <- result{n, err} }()
 	a, b := <-results, <-results
 	if a.err != nil || b.err != nil || a.changed+b.changed != 2 ||
 		operatorNotificationRevision(t, first, alice.ID) != before+1 {

@@ -16,6 +16,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/livebus"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/community/inbox"
 )
 
 func TestPostgresRealtimeDisconnectAcrossHosts(t *testing.T) {
@@ -99,7 +100,7 @@ func TestPostgresRealtimeDisconnectAcrossHosts(t *testing.T) {
 	for _, login := range []Session{target, sibling} {
 		roomTestRequest(t, ctx, entryHTTP, http.MethodGet, "/v1/characters", login.AccessToken, "", http.StatusOK, nil)
 	}
-	if _, err := second.SendNotificationBatch(ctx, rand.Text(), rand.Text(), []BusinessNotification{
+	if _, err := second.Inbox.SendBatch(ctx, rand.Text(), rand.Text(), []inbox.Delivery{
 		{AccountID: target.ID, Key: "marker", Kind: "disconnect_fixture", Data: json.RawMessage(`{}`)},
 	}); err != nil {
 		t.Fatal(err)

@@ -11,6 +11,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/community/inbox"
 )
 
 func TestPostgresBusinessNotificationBatchIsAtomicAndIdempotent(t *testing.T) {
@@ -23,10 +25,10 @@ func TestPostgresBusinessNotificationBatchIsAtomicAndIdempotent(t *testing.T) {
 	bystander := roomTestSession(t, ctx, workerStore, Player, "game")
 	source, batchKey := rand.Text(), "room-rewards"
 	const serial = "9007199254740993123456789"
-	batch := []BusinessNotification{
-		{first.ID, "b", "challenge_complete", []byte(`{"nested":{"s":` + serial + `},"points":2}`)},
-		{second.ID, "a", "reward_ready", []byte(`{"map":"forest"}`)},
-		{first.ID, "a", "challenge_started", []byte(`{}`)},
+	batch := []inbox.Delivery{
+		{AccountID: first.ID, Key: "b", Kind: "challenge_complete", Data: []byte(`{"nested":{"s":` + serial + `},"points":2}`)},
+		{AccountID: second.ID, Key: "a", Kind: "reward_ready", Data: []byte(`{"map":"forest"}`)},
+		{AccountID: first.ID, Key: "a", Kind: "challenge_started", Data: []byte(`{}`)},
 	}
 	reordered := slices.Clone(batch)
 	slices.Reverse(reordered)
@@ -39,7 +41,7 @@ func TestPostgresBusinessNotificationBatchIsAtomicAndIdempotent(t *testing.T) {
 			if index != 0 {
 				request = reordered
 			}
-			count, err := store.SendNotificationBatch(ctx, source, batchKey, request)
+			count, err := store.Inbox.SendBatch(ctx, source, batchKey, request)
 			if err != nil || count != len(batch) {
 				results <- fmt.Errorf("notification batch count=%d: %w", count, err)
 			}
@@ -50,46 +52,46 @@ func TestPostgresBusinessNotificationBatchIsAtomicAndIdempotent(t *testing.T) {
 	for err := range results {
 		t.Fatal(err)
 	}
-	const inbox = "/v1/social/notifications"
-	var inboxFirst, inboxSecond, unrelated []Notification
-	roomTestRequest(t, ctx, worker, http.MethodGet, inbox+"?account_id="+second.ID, first.AccessToken, "", http.StatusOK, &inboxFirst)
-	roomTestRequest(t, ctx, entry, http.MethodGet, inbox, second.AccessToken, "", http.StatusOK, &inboxSecond)
-	roomTestRequest(t, ctx, worker, http.MethodGet, inbox, bystander.AccessToken, "", http.StatusOK, &unrelated)
+	const inboxPath = "/v1/social/notifications"
+	var inboxFirst, inboxSecond, unrelated []inbox.Notification
+	roomTestRequest(t, ctx, worker, http.MethodGet, inboxPath+"?account_id="+second.ID, first.AccessToken, "", http.StatusOK, &inboxFirst)
+	roomTestRequest(t, ctx, entry, http.MethodGet, inboxPath, second.AccessToken, "", http.StatusOK, &inboxSecond)
+	roomTestRequest(t, ctx, worker, http.MethodGet, inboxPath, bystander.AccessToken, "", http.StatusOK, &unrelated)
 	if len(inboxFirst) != 2 || inboxFirst[0].Kind != "challenge_started" || inboxFirst[1].Kind != "challenge_complete" ||
 		!strings.Contains(string(inboxFirst[1].Data), serial) || len(inboxSecond) != 1 || inboxSecond[0].Kind != "reward_ready" || len(unrelated) != 0 {
 		t.Fatalf("recipient, ordering, or number changed: %v %v %v", inboxFirst, inboxSecond, unrelated)
 	}
 	var version uint64
-	if err := workerStore.db.QueryRowContext(ctx, "SELECT revision FROM live_topics WHERE topic = $1", inboxTopic(first.ID)).Scan(&version); err != nil || version != 1 {
+	if err := workerStore.db.QueryRowContext(ctx, "SELECT revision FROM live_topics WHERE topic = $1", inbox.Topic(first.ID)).Scan(&version); err != nil || version != 1 {
 		t.Fatalf("two source items and one retry produced the wrong revision: %d %v", version, err)
 	}
 	changed := slices.Clone(batch)
 	changed[2].Kind = "other_business_event"
-	if _, err := workerStore.SendNotificationBatch(ctx, source, batchKey, changed); !errors.Is(err, ErrConflict) {
+	if _, err := workerStore.Inbox.SendBatch(ctx, source, batchKey, changed); !errors.Is(err, inbox.ErrConflict) {
 		t.Fatalf("idempotency accepted a changed body: %v", err)
 	}
-	if err := entryStore.DeleteNotifications(ctx, first.ID, []uint64{inboxFirst[0].ID}); err != nil {
+	if err := entryStore.Inbox.Delete(ctx, first.ID, []uint64{inboxFirst[0].ID}); err != nil {
 		t.Fatal(err)
 	}
-	if count, err := workerStore.SendNotificationBatch(ctx, source, batchKey, reordered); err != nil || count != 3 {
+	if count, err := workerStore.Inbox.SendBatch(ctx, source, batchKey, reordered); err != nil || count != 3 {
 		t.Fatalf("retry after deletion: %d %v", count, err)
 	}
-	if after, err := entryStore.Notifications(ctx, first.ID, 0, false); err != nil || len(after) != 1 || after[0].ID != inboxFirst[1].ID {
+	if after, err := entryStore.Inbox.List(ctx, first.ID, 0, false); err != nil || len(after) != 1 || after[0].ID != inboxFirst[1].ID {
 		t.Fatalf("retry silently resurrected deleted data: %v %v", after, err)
 	}
 	invalid := slices.Clone(batch)
 	invalid = append(invalid, invalid[0])
-	if _, err := entryStore.SendNotificationBatch(ctx, source, "duplicate-entry", invalid); !errors.Is(err, ErrInvalid) {
+	if _, err := entryStore.Inbox.SendBatch(ctx, source, "duplicate-entry", invalid); !errors.Is(err, inbox.ErrInvalid) {
 		t.Fatalf("same recipient/key did not reject whole batch: %v", err)
 	}
-	if _, err := entryStore.SendNotificationBatch(ctx, source, "bad-object", []BusinessNotification{
-		{first.ID, "a", "valid", []byte(`{}`)}, {second.ID, "b", "invalid", []byte(`[]`)},
-	}); !errors.Is(err, ErrInvalid) {
+	if _, err := entryStore.Inbox.SendBatch(ctx, source, "bad-object", []inbox.Delivery{
+		{AccountID: first.ID, Key: "a", Kind: "valid", Data: []byte(`{}`)}, {AccountID: second.ID, Key: "b", Kind: "invalid", Data: []byte(`[]`)},
+	}); !errors.Is(err, inbox.ErrInvalid) {
 		t.Fatalf("malformed payload accepted: %v", err)
 	}
-	if _, err := entryStore.SendNotificationBatch(ctx, source, "missing-account", []BusinessNotification{
-		{first.ID, "a", "valid", []byte(`{}`)}, {rand.Text(), "b", "valid", []byte(`{}`)},
-	}); !errors.Is(err, ErrNotFound) {
+	if _, err := entryStore.Inbox.SendBatch(ctx, source, "missing-account", []inbox.Delivery{
+		{AccountID: first.ID, Key: "a", Kind: "valid", Data: []byte(`{}`)}, {AccountID: rand.Text(), Key: "b", Kind: "valid", Data: []byte(`{}`)},
+	}); !errors.Is(err, inbox.ErrNotFound) {
 		t.Fatalf("unknown account was silently dropped: %v", err)
 	}
 
@@ -102,12 +104,12 @@ func TestPostgresBusinessNotificationBatchIsAtomicAndIdempotent(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	exec(fmt.Sprintf("ALTER TABLE live_topics ADD CONSTRAINT %s CHECK (topic <> '%s') NOT VALID", constraint, inboxTopic(bystander.ID)))
+	exec(fmt.Sprintf("ALTER TABLE live_topics ADD CONSTRAINT %s CHECK (topic <> '%s') NOT VALID", constraint, inbox.Topic(bystander.ID)))
 	defer exec("ALTER TABLE live_topics DROP CONSTRAINT " + constraint)
-	late := []BusinessNotification{
-		{first.ID, "a", "valid", []byte(`{}`)}, {bystander.ID, "a", "valid", []byte(`{}`)},
+	late := []inbox.Delivery{
+		{AccountID: first.ID, Key: "a", Kind: "valid", Data: []byte(`{}`)}, {AccountID: bystander.ID, Key: "a", Kind: "valid", Data: []byte(`{}`)},
 	}
-	if _, err := entryStore.SendNotificationBatch(ctx, source, "late-failure", late); SQLState(err) != "23514" {
+	if _, err := entryStore.Inbox.SendBatch(ctx, source, "late-failure", late); SQLState(err) != "23514" {
 		t.Fatalf("fixture did not reach a late SQL failure: %v", err)
 	}
 	var notices, receipts int

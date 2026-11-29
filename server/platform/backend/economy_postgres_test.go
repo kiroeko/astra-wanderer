@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/platform/services/community/inbox"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/seasons"
 )
 
@@ -281,27 +282,27 @@ func TestPostgresAssetGrantAndNotificationRollback(t *testing.T) {
 		!maps.Equal(ledger[0].CurrencyDeltas, input.Currencies) || !maps.Equal(a.receipt.Currencies, b.receipt.Currencies) {
 		t.Fatalf("grant ledger: %+v, %v", ledger, err)
 	}
-	inbox, err := peer.Notifications(ctx, account.ID, 0, true)
-	if err != nil || len(inbox) != 1 || inbox[0].Kind != "asset_grant" || inbox[0].ID == 0 {
-		t.Fatalf("grant notification: %+v, %v", inbox, err)
+	inboxItems, err := peer.Inbox.List(ctx, account.ID, 0, true)
+	if err != nil || len(inboxItems) != 1 || inboxItems[0].Kind != "asset_grant" || inboxItems[0].ID == 0 {
+		t.Fatalf("grant notification: %+v, %v", inboxItems, err)
 	}
-	notif := inbox[0].ID
+	notif := inboxItems[0].ID
 	for _, host := range []*Store{first, peer} {
-		if err := host.ReadNotification(ctx, account.ID, notif); err != nil {
+		if err := host.Inbox.MarkRead(ctx, account.ID, notif); err != nil {
 			t.Fatal(err)
 		}
 	}
-	inbox, err = peer.Notifications(ctx, account.ID, 0, false)
-	if err != nil || len(inbox) != 1 || inbox[0].ReadAt == nil {
-		t.Fatalf("notification read did not persist: %+v, %v", inbox, err)
+	inboxItems, err = peer.Inbox.List(ctx, account.ID, 0, false)
+	if err != nil || len(inboxItems) != 1 || inboxItems[0].ReadAt == nil {
+		t.Fatalf("notification read did not persist: %+v, %v", inboxItems, err)
 	}
 	for _, host := range []*Store{first, peer} {
-		if err := host.DeleteNotifications(ctx, account.ID, []uint64{notif, ^uint64(0)}); err != nil {
+		if err := host.Inbox.Delete(ctx, account.ID, []uint64{notif, ^uint64(0)}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	var feedRevision uint64
-	if err := peer.db.QueryRowContext(ctx, `SELECT revision FROM live_topics WHERE topic = $1`, inboxTopic(account.ID)).Scan(&feedRevision); err != nil || feedRevision != 3 {
+	if err := peer.db.QueryRowContext(ctx, `SELECT revision FROM live_topics WHERE topic = $1`, inbox.Topic(account.ID)).Scan(&feedRevision); err != nil || feedRevision != 3 {
 		t.Fatalf("idempotent mutations advanced inbox revision %d: %v", feedRevision, err)
 	}
 	if _, err := first.db.ExecContext(ctx, `UPDATE wallets SET balance = $2 WHERE character_id = $1 AND currency_key = 'gold'`,

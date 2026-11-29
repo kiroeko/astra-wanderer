@@ -5,6 +5,8 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/community/inbox"
 )
 
 const tournamentRewardPrefix = "championship."
@@ -86,7 +88,7 @@ func payTournament(ctx context.Context, tx *sql.Tx, tournament, winner string, p
 	if _, err := applyWalletAndRecord(ctx, tx, winner, "tournament", tournament, goldWalletDelta(payout.Gold), payout.Item); err != nil {
 		return rewardWalletError(err)
 	}
-	return notify(ctx, tx, owners[winner], "tournament/"+tournament, "tournament_reward", map[string]any{
+	return inbox.NotifyTx(ctx, tx, owners[winner], "tournament/"+tournament, "tournament_reward", map[string]any{
 		"tournament_id": tournament, "character_id": winner, "gold": payout.Gold, "item": payout.Item,
 	})
 }

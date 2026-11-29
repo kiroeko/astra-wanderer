@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kiroeko/astra-wanderer/server/platform/services/community/inbox"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/liveops/announcements"
 )
 
@@ -79,7 +80,7 @@ func TestPostgresAnnouncementPublishAcrossHosts(t *testing.T) {
 	if err != nil || complete.Status != "complete" || complete.Delivered != 1 || complete.CompletedAt == nil {
 		t.Fatalf("incorrect completed state: %+v (%v)", complete, err)
 	}
-	notices, err := store.Notifications(ctx, recipient.ID, 0, true)
+	notices, err := store.Inbox.List(ctx, recipient.ID, 0, true)
 	if err != nil || len(notices) != 2 || notices[0].Kind != "announcement" {
 		t.Fatalf("unexpected recipient notices: %+v (%v)", notices, err)
 	}
@@ -95,7 +96,7 @@ func TestPostgresAnnouncementPublishAcrossHosts(t *testing.T) {
 		notice.Data.ID != created.ID || notice.Data.Title != created.Title || notice.Data.Body != published.Body {
 		t.Fatalf("unexpected announcement envelope: %+v (%v)", notice, err)
 	}
-	if other, err := peer.Notifications(ctx, operator.ID, 0, false); err != nil || len(other) != 0 {
+	if other, err := peer.Inbox.List(ctx, operator.ID, 0, false); err != nil || len(other) != 0 {
 		t.Fatalf("direct announcement reached another account: %+v (%v)", other, err)
 	}
 	var auditCount, privateContentCount int
@@ -150,7 +151,7 @@ func TestPostgresAnnouncementBroadcastResumesFromBoundedBatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.DeleteNotifications(ctx, firstAccount, []uint64{firstID}); err != nil {
+	if err := store.Inbox.Delete(ctx, firstAccount, []uint64{firstID}); err != nil {
 		t.Fatal(err)
 	}
 	// A concurrent dispatcher skips the job while its claim is locked. Closing
@@ -182,7 +183,7 @@ func TestPostgresAnnouncementBroadcastResumesFromBoundedBatch(t *testing.T) {
 		count(*) FILTER (WHERE n.account_id = $3),
 		count(*) FILTER (WHERE n.id = $4 AND n.deleted_at IS NOT NULL)
 		FROM notifications n LEFT JOIN live_topics l ON l.topic = $5 || n.account_id WHERE n.event_key = $1`,
-		event, created.CreatedAt, newAccount.ID, firstID, inboxTopic("")).Scan(&createdBefore, &delivered, &live, &unknown, &tombstoned)
+		event, created.CreatedAt, newAccount.ID, firstID, inbox.Topic("")).Scan(&createdBefore, &delivered, &live, &unknown, &tombstoned)
 	if err != nil || delivered != createdBefore || delivered != complete.Delivered || live != delivered ||
 		unknown != 0 || tombstoned != 1 {
 		t.Fatalf("broadcast cohort, live topics, or tombstone incorrect: cohort=%d delivered=%d live=%d new=%d tombstoned=%d (%v)",
@@ -200,7 +201,7 @@ func TestPostgresAnnouncementRollbackLeavesBatchQueued(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	topic := inboxTopic(recipient.ID)
+	topic := inbox.Topic(recipient.ID)
 	const constraint = "test_announcement_inbox_write_failure"
 	if _, err := store.db.ExecContext(ctx, `ALTER TABLE live_topics ADD CONSTRAINT `+constraint+` CHECK (topic <> '`+topic+`')`); err != nil {
 		t.Fatal(err)
@@ -218,7 +219,7 @@ func TestPostgresAnnouncementRollbackLeavesBatchQueued(t *testing.T) {
 	if err != nil || item.Status != "queued" || item.Delivered != 0 {
 		t.Fatalf("failed inbox batch advanced job state: %+v (%v)", item, err)
 	}
-	notices, err := replacement.Notifications(ctx, recipient.ID, 0, false)
+	notices, err := replacement.Inbox.List(ctx, recipient.ID, 0, false)
 	if err != nil || len(notices) != 0 {
 		t.Fatalf("inbox entries escaped rolled back batch: %+v (%v)", notices, err)
 	}

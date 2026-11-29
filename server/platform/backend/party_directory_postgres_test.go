@@ -93,7 +93,7 @@ func TestPostgresPartyDirectoryAndAdmissionAcrossHosts(t *testing.T) {
 	if len(pending) != 2 {
 		t.Fatalf("leader cannot see the bounded pending list: %+v", pending)
 	}
-	notices, err := store.Notifications(ctx, leader.ID, 0, true)
+	notices, err := store.Inbox.List(ctx, leader.ID, 0, true)
 	if err != nil || len(notices) != 2 || notices[0].Kind != "party_join_request" || notices[1].Kind != "party_join_request" {
 		t.Fatalf("pending request did not notify the leader once per applicant: %+v %v", notices, err)
 	}
@@ -176,7 +176,7 @@ func TestPostgresPartyDirectoryAndAdmissionAcrossHosts(t *testing.T) {
 	for _, expected := range []struct {
 		account, kind string
 	}{{winner.application.AccountID, "party_join_accepted"}, {loser.application.AccountID, "party_join_rejected"}} {
-		notifications, err := store.Notifications(ctx, expected.account, 0, true)
+		notifications, err := store.Inbox.List(ctx, expected.account, 0, true)
 		if err != nil || len(notifications) != 1 || notifications[0].Kind != expected.kind {
 			t.Fatalf("party decision was not delivered: %+v %v", notifications, err)
 		}
