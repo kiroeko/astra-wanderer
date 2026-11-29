@@ -17,6 +17,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/wire"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 	"google.golang.org/protobuf/proto"
 )
@@ -117,7 +118,7 @@ func checkRoomMembershipAcrossHosts(t *testing.T, startWorker openMembershipWork
 	}
 	reserve := func(who Session, character Character) []byte {
 		t.Helper()
-		var grant JoinGrant
+		var grant admission.Grant
 		request(entry, who, http.MethodPost, root+"/reservations", fmt.Sprintf(`{"character_id":%q}`, character.ID), 201, &grant)
 		data, err := base64.RawURLEncoding.DecodeString(grant.Ticket)
 		if err != nil {

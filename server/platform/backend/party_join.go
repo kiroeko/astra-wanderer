@@ -9,6 +9,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/community/inbox"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/matchmaking"
 )
 
 const maxPartyApplicationsPerAccount = 8
@@ -193,7 +194,7 @@ func addPartyMember(ctx context.Context, tx *sql.Tx, partyID, account string) er
 		if _, err := tx.ExecContext(ctx, `DELETE FROM match_tickets WHERE id = $1 AND match_state = 'queued'`, id); err != nil {
 			return err
 		}
-		if err := markLive(ctx, tx, matchTopic(account)); err != nil {
+		if err := markLive(ctx, tx, matchmaking.Topic(account)); err != nil {
 			return err
 		}
 	}

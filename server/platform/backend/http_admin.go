@@ -306,6 +306,6 @@ func (a *API) readDashboardDatabase(ctx context.Context, data *Dashboard) error 
 		}
 	}
 	var err error
-	data.QueuedGroups, err = a.matcher.count(ctx)
+	data.QueuedGroups, err = a.matcher.queue().Count(ctx)
 	return err
 }

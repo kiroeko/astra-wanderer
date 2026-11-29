@@ -7,6 +7,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/matchmaking"
 )
 
 func TestMatchWaitStageValidationAndOwnership(t *testing.T) {
@@ -49,7 +51,7 @@ func TestMatchWaitStagesApplyToEveryTicket(t *testing.T) {
 	old := queuedParty("old", 1, 2, now.Add(-30*time.Second))
 	young := queuedParty("young", 1, 2, now.Add(-7*time.Second))
 	young.Data.LowLevel, young.Data.HighLevel = 7, 7
-	queue := []*matchTicket{old, young}
+	queue := []*matchmaking.Ticket{old, young}
 	check := func(now time.Time, policy MatchPolicy, want bool) {
 		t.Helper()
 		result, err := searchMatch(t.Context(), queue, 4, now, policy, 0)
@@ -86,7 +88,7 @@ func TestMatchWaitStageChecksFullGroupAndPremadeLevels(t *testing.T) {
 	middle := queuedParty("middle", 1, 3, now)
 	premade := queuedParty("premade", 3, 3, now)
 	premade.Data.LowLevel, premade.Data.HighLevel = 4, 6
-	for _, queue := range [][]*matchTicket{{low, high, middle}, {premade}} {
+	for _, queue := range [][]*matchmaking.Ticket{{low, high, middle}, {premade}} {
 		strict, err := searchMatch(t.Context(), queue, 3, now, policy, 0)
 		if err != nil || len(strict.group) != 0 {
 			t.Fatalf("group exceeded an active stage's level gap: %v, %v", strict.group, err)
@@ -102,7 +104,7 @@ func TestMatchSearchCancellationDiscardsCompatibleGroup(t *testing.T) {
 	now := time.Unix(100, 0)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	queue := []*matchTicket{queuedParty("first", 1, 2, now), queuedParty("second", 1, 2, now)}
+	queue := []*matchmaking.Ticket{queuedParty("first", 1, 2, now), queuedParty("second", 1, 2, now)}
 	policy := MatchPolicy{Compare: func(context.Context, MatchTicketView, MatchGroupView) bool {
 		cancel()
 		return true
@@ -115,7 +117,7 @@ func TestMatchSearchCancellationDiscardsCompatibleGroup(t *testing.T) {
 
 func TestMatchSearchContinuesAfterResponsiveCompareUsesItsBudget(t *testing.T) {
 	now := time.Unix(100, 0)
-	queue := make([]*matchTicket, 24)
+	queue := make([]*matchmaking.Ticket, 24)
 	for i := range queue {
 		queue[i] = queuedParty(fmt.Sprintf("ticket-%02d", i), 1, 2, now)
 	}
@@ -123,7 +125,7 @@ func TestMatchSearchContinuesAfterResponsiveCompareUsesItsBudget(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 		return false
 	}}, 0)
-	if err != nil || len(result.group) != 0 || result.resume == nil || result.resume.index(queue) == 0 {
+	if err != nil || len(result.group) != 0 || result.resume == nil || result.resume.Index(queue) == 0 {
 		t.Fatalf("slow cooperative comparison lost its resume position: %+v / %v", result, err)
 	}
 }
@@ -148,10 +150,10 @@ func TestMatchSearchSweepContinuesPastIncompatibleHead(t *testing.T) {
 			}
 			return
 		}
-		if result.resume == nil || result.resume.index(queue) <= start {
+		if result.resume == nil || result.resume.Index(queue) <= start {
 			t.Fatalf("bounded pass %d failed to leave later FIFO work: %+v", pass, result.resume)
 		}
-		start = result.resume.index(queue)
+		start = result.resume.Index(queue)
 	}
 	t.Fatal("queue tail never received a search turn")
 }
@@ -165,8 +167,8 @@ func TestMatchSearchKeepsLegalPartialGroupWhenFullSearchRunsOutOfWork(t *testing
 	}
 }
 
-func incompatibleMatchPairs(created time.Time, minimum, size int) []*matchTicket {
-	queue := make([]*matchTicket, size)
+func incompatibleMatchPairs(created time.Time, minimum, size int) []*matchmaking.Ticket {
+	queue := make([]*matchmaking.Ticket, size)
 	for i := range queue {
 		party := queuedParty(fmt.Sprintf("pair-%04d", i), 1, minimum, created)
 		key := "a"
@@ -174,8 +176,8 @@ func incompatibleMatchPairs(created time.Time, minimum, size int) []*matchTicket
 			key = "b"
 		}
 		limit := float64(i + 1)
-		party.Data.Request.NumericProperties = NumericProperties{"a": 0, "b": 0, key: limit}
-		party.Data.Request.NumericFilters = map[string]NumericRange{key: {Max: &limit}}
+		party.Data.Request.NumericProperties = matchmaking.NumericProperties{"a": 0, "b": 0, key: limit}
+		party.Data.Request.NumericFilters = map[string]matchmaking.NumericRange{key: {Max: &limit}}
 		queue[i] = party
 	}
 	return queue

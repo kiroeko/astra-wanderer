@@ -6,6 +6,9 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/matchmaking"
 )
 
 func TestMatchGroupValidatesEveryReturnedTicket(t *testing.T) {
@@ -14,29 +17,29 @@ func TestMatchGroupValidatesEveryReturnedTicket(t *testing.T) {
 	for _, fixture := range []struct {
 		name   string
 		groups [][]string
-		change func(*matchTicket)
+		change func(*matchmaking.Ticket)
 	}{
 		{name: "unknown", groups: [][]string{{"a", "b"}, {"c", "foreign"}}},
 		{name: "overlapping", groups: [][]string{{"a", "b"}, {"b", "c"}}},
 		{name: "empty", groups: [][]string{{"a", "b"}, {}}},
 		{name: "too many groups", groups: [][]string{{"a", "b"}, {"c", "d"}, {"e", "f"}}},
 		{name: "minimum", groups: [][]string{{"a", "b"}, {"d"}}},
-		{name: "whole party capacity", change: func(ticket *matchTicket) { ticket.Data.Members = make([]admissionRef, 2) }},
-		{name: "region", change: func(ticket *matchTicket) { ticket.Data.Request.Region = "west" }},
-		{name: "labels", change: func(ticket *matchTicket) { ticket.Data.Request.Labels = map[string]string{"build": "1"} }},
-		{name: "level gap", change: func(ticket *matchTicket) {
+		{name: "whole party capacity", change: func(ticket *matchmaking.Ticket) { ticket.Data.Members = make([]admission.Member, 2) }},
+		{name: "region", change: func(ticket *matchmaking.Ticket) { ticket.Data.Request.Region = "west" }},
+		{name: "labels", change: func(ticket *matchmaking.Ticket) { ticket.Data.Request.Labels = map[string]string{"build": "1"} }},
+		{name: "level gap", change: func(ticket *matchmaking.Ticket) {
 			ticket.Data.LowLevel, ticket.Data.HighLevel, ticket.Data.Request.MaxLevelGap = 3, 3, 1
 		}},
-		{name: "numeric filter", change: func(ticket *matchTicket) {
-			ticket.Data.Request.NumericFilters = map[string]NumericRange{"rating": {Min: new(1.0)}}
+		{name: "numeric filter", change: func(ticket *matchmaking.Ticket) {
+			ticket.Data.Request.NumericFilters = map[string]matchmaking.NumericRange{"rating": {Min: new(1.0)}}
 		}},
-		{name: "string filter", change: func(ticket *matchTicket) {
+		{name: "string filter", change: func(ticket *matchmaking.Ticket) {
 			ticket.Data.Request.StringFilters = map[string][]string{"locale": {"zh"}}
 		}},
-		{name: "expired", change: func(ticket *matchTicket) { ticket.Expires = now }},
+		{name: "expired", change: func(ticket *matchmaking.Ticket) { ticket.Expires = now }},
 	} {
 		t.Run(fixture.name, func(t *testing.T) {
-			tickets := make([]*matchTicket, 0, 6)
+			tickets := make([]*matchmaking.Ticket, 0, 6)
 			for index, id := range []string{"a", "b", "c", "d", "e", "f"} {
 				ticket := queuedParty(id, 1, 2, now.Add(-time.Duration(6-index)*time.Second))
 				ticket.Expires = now.Add(time.Minute)
@@ -64,7 +67,7 @@ func TestMatchGroupComposesWithWaitRequirementsAndCompare(t *testing.T) {
 	old := queuedParty("a", 1, 2, now.Add(-12*time.Second))
 	peer := queuedParty("b", 1, 2, now.Add(-10*time.Second))
 	young := queuedParty("c", 1, 2, now.Add(-time.Second))
-	tickets := []*matchTicket{old, peer, young}
+	tickets := []*matchmaking.Ticket{old, peer, young}
 	for _, ticket := range tickets {
 		ticket.Expires = now.Add(time.Minute)
 	}
@@ -90,7 +93,7 @@ func TestMatchGroupComposesWithWaitRequirementsAndCompare(t *testing.T) {
 		},
 	}
 	result, err := selectMatchGroups(t.Context(), mode, now, 1, policy, tickets, 2)
-	if err != nil || len(result) != 1 || !slices.Equal(result[0], []*matchTicket{old, peer}) {
+	if err != nil || len(result) != 1 || !slices.Equal(result[0], []*matchmaking.Ticket{old, peer}) {
 		t.Fatalf("valid selection yielded %v, %v", result, err)
 	}
 	allow = false

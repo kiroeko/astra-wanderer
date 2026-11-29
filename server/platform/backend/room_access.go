@@ -8,29 +8,22 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 )
-
-// Player-initiated grants are bound to the requesting game session. A match
-// may also grant access on behalf of a party member, outside any one session.
-// A saved generation fences delayed allocations from before a full revocation.
-type roomAccessRef struct {
-	Session    string `json:"session_id,omitempty"`
-	Generation *int64 `json:"generation,omitempty"`
-}
 
 func roomGrantAllowsSession(bound, requested string) bool {
 	return bound == "" || bound == requested
 }
 
-func roomAccessFor(user Identity) *roomAccessRef {
+func roomAccessFor(user Identity) *admission.AccessRef {
 	if user.SessionID == "" {
 		return nil
 	}
-	return &roomAccessRef{Session: user.SessionID}
+	return &admission.AccessRef{Session: user.SessionID}
 }
 
-func admissionMember(character Character) admissionRef {
-	return admissionRef{Account: character.AccountID, Character: character.ID, RoomAccess: character.roomAccess}
+func admissionMember(character Character) admission.Member {
+	return admission.Member{Account: character.AccountID, Character: character.ID, RoomAccess: character.roomAccess}
 }
 
 type roomAccessState struct {
@@ -40,7 +33,7 @@ type roomAccessState struct {
 	revoked    bool // A durable request to close an existing seat.
 }
 
-func (s *Store) roomAccessStates(ctx context.Context, members []admissionRef) ([]roomAccessState, error) {
+func (s *Store) roomAccessStates(ctx context.Context, members []admission.Member) ([]roomAccessState, error) {
 	states := make([]roomAccessState, len(members))
 	if len(members) == 0 {
 		return states, nil
@@ -75,7 +68,7 @@ func (s *Store) roomAccessStates(ctx context.Context, members []admissionRef) ([
 	return states, rows.Err()
 }
 
-func (s *Store) checkRoomAccess(ctx context.Context, members []admissionRef) ([]roomAccessState, error) {
+func (s *Store) checkRoomAccess(ctx context.Context, members []admission.Member) ([]roomAccessState, error) {
 	states, err := s.roomAccessStates(ctx, members)
 	if err != nil {
 		return nil, err
@@ -156,10 +149,10 @@ func (r *Rooms) reapRoomAccessLocked(ctx context.Context) error {
 // The admission lock ensures a late sweep only removes placements that are
 // outdated when inspected against the committed revocation state.
 func (r *Rooms) revokeRoomAccessLocked(ctx context.Context, accounts map[string]struct{}) error {
-	var refs []admissionRef
+	var refs []admission.Member
 	for id, placement := range r.placements {
 		if _, changed := accounts[placement.account]; changed {
-			refs = append(refs, admissionRef{Account: placement.account, Character: id, RoomAccess: &roomAccessRef{Session: placement.access.session}})
+			refs = append(refs, admission.Member{Account: placement.account, Character: id, RoomAccess: &admission.AccessRef{Session: placement.access.session}})
 		}
 	}
 	states, err := r.store.roomAccessStates(ctx, refs)

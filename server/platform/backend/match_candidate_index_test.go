@@ -7,10 +7,12 @@ import (
 	"slices"
 	"strconv"
 	"testing"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/matchmaking"
 )
 
-func candidateTestParty(request MatchRequest) searchParty {
-	party := searchParty{matchTicket: &matchTicket{Data: matchData{Request: request}}}
+func candidateTestParty(request matchmaking.Request) searchParty {
+	party := searchParty{Ticket: &matchmaking.Ticket{Data: matchmaking.TicketData{Request: request}}}
 	for key, limits := range request.NumericFilters {
 		party.filters = append(party.filters, matchFilter{key, limits})
 	}
@@ -21,16 +23,16 @@ func candidateTestParty(request MatchRequest) searchParty {
 }
 
 func TestCandidateIndexPartitionsCanonicalLabels(t *testing.T) {
-	first := MatchRequest{Region: "east", Labels: map[string]string{"weather": "clear", "difficulty": "hard"}}
-	same := MatchRequest{Region: "east", Labels: map[string]string{"difficulty": "hard", "weather": "clear"}}
+	first := matchmaking.Request{Region: "east", Labels: map[string]string{"weather": "clear", "difficulty": "hard"}}
+	same := matchmaking.Request{Region: "east", Labels: map[string]string{"difficulty": "hard", "weather": "clear"}}
 	parties := []searchParty{
 		candidateTestParty(first),
-		candidateTestParty(MatchRequest{Region: "west", Labels: same.Labels}),
+		candidateTestParty(matchmaking.Request{Region: "west", Labels: same.Labels}),
 		candidateTestParty(same),
-		candidateTestParty(MatchRequest{Region: "east", Labels: map[string]string{"difficulty": "hard"}}),
+		candidateTestParty(matchmaking.Request{Region: "east", Labels: map[string]string{"difficulty": "hard"}}),
 		candidateTestParty(same),
-		candidateTestParty(MatchRequest{Region: "east"}),
-		candidateTestParty(MatchRequest{Region: "east", Labels: map[string]string{}}),
+		candidateTestParty(matchmaking.Request{Region: "east"}),
+		candidateTestParty(matchmaking.Request{Region: "east", Labels: map[string]string{}}),
 	}
 	index := newMatchCandidateIndex(t.Context(), parties)
 	if got, _ := index.candidates(0, []int{-1}); !slices.Equal(got, []int{-1, 2, 4}) {
@@ -43,8 +45,8 @@ func TestCandidateIndexPartitionsCanonicalLabels(t *testing.T) {
 		t.Fatalf("nil and empty labels have different equality: %v", got)
 	}
 	// A fingerprint made with unescaped delimiters would alias these maps.
-	a := MatchRequest{Labels: map[string]string{"x=y": "z"}}
-	b := MatchRequest{Labels: map[string]string{"x": "y=z"}}
+	a := matchmaking.Request{Labels: map[string]string{"x=y": "z"}}
+	b := matchmaking.Request{Labels: map[string]string{"x": "y=z"}}
 	if candidateBucketKey(a) == candidateBucketKey(b) {
 		t.Fatal("unequal label maps received the same canonical key")
 	}
@@ -53,26 +55,26 @@ func TestCandidateIndexPartitionsCanonicalLabels(t *testing.T) {
 func TestCandidateIndexSelectsTypedFIFOShortlists(t *testing.T) {
 	minRating, maxRating := 4.0, 6.0
 	parties := []searchParty{
-		candidateTestParty(MatchRequest{NumericFilters: map[string]NumericRange{"rating": {Min: &minRating, Max: &maxRating}}}),
-		candidateTestParty(MatchRequest{NumericProperties: NumericProperties{"rating": 6}}),
-		candidateTestParty(MatchRequest{NumericProperties: NumericProperties{"rating": 8}}),
-		candidateTestParty(MatchRequest{NumericProperties: NumericProperties{"rating": 5}}),
-		candidateTestParty(MatchRequest{}),
-		candidateTestParty(MatchRequest{NumericProperties: NumericProperties{"rating": 4}}),
-		candidateTestParty(MatchRequest{NumericProperties: NumericProperties{"rating": 6}}),
+		candidateTestParty(matchmaking.Request{NumericFilters: map[string]matchmaking.NumericRange{"rating": {Min: &minRating, Max: &maxRating}}}),
+		candidateTestParty(matchmaking.Request{NumericProperties: matchmaking.NumericProperties{"rating": 6}}),
+		candidateTestParty(matchmaking.Request{NumericProperties: matchmaking.NumericProperties{"rating": 8}}),
+		candidateTestParty(matchmaking.Request{NumericProperties: matchmaking.NumericProperties{"rating": 5}}),
+		candidateTestParty(matchmaking.Request{}),
+		candidateTestParty(matchmaking.Request{NumericProperties: matchmaking.NumericProperties{"rating": 4}}),
+		candidateTestParty(matchmaking.Request{NumericProperties: matchmaking.NumericProperties{"rating": 6}}),
 	}
 	index := newMatchCandidateIndex(t.Context(), parties)
 	if got, _ := index.candidates(0, nil); !slices.Equal(got, []int{1, 3, 5, 6}) {
 		t.Fatalf("numeric posting changed FIFO order or lost an inclusive endpoint: %v", got)
 	}
 	parties = []searchParty{
-		candidateTestParty(MatchRequest{StringFilters: map[string][]string{"role": {"healer", "tank"}}}),
-		candidateTestParty(MatchRequest{StringProperties: map[string]string{"role": "tank"}}),
-		candidateTestParty(MatchRequest{StringProperties: map[string]string{"role": "healer"}}),
-		candidateTestParty(MatchRequest{StringProperties: map[string]string{"role": "other"},
+		candidateTestParty(matchmaking.Request{StringFilters: map[string][]string{"role": {"healer", "tank"}}}),
+		candidateTestParty(matchmaking.Request{StringProperties: map[string]string{"role": "tank"}}),
+		candidateTestParty(matchmaking.Request{StringProperties: map[string]string{"role": "healer"}}),
+		candidateTestParty(matchmaking.Request{StringProperties: map[string]string{"role": "other"},
 			StringFilters: map[string][]string{"role": {"dps"}}}),
-		candidateTestParty(MatchRequest{}),
-		candidateTestParty(MatchRequest{StringProperties: map[string]string{"role": "tank"}}),
+		candidateTestParty(matchmaking.Request{}),
+		candidateTestParty(matchmaking.Request{StringProperties: map[string]string{"role": "tank"}}),
 	}
 	index = newMatchCandidateIndex(t.Context(), parties)
 	if got, _ := index.candidates(0, nil); !slices.Equal(got, []int{1, 2, 5}) {
@@ -86,12 +88,12 @@ func TestCandidateIndexSelectsTypedFIFOShortlists(t *testing.T) {
 func TestCandidateIndexCountsOlderPositionsExaminedInNumericPosting(t *testing.T) {
 	maxRating := 1.0
 	parties := []searchParty{
-		candidateTestParty(MatchRequest{NumericProperties: NumericProperties{"rating": 1}}),
-		candidateTestParty(MatchRequest{NumericProperties: NumericProperties{"rating": 1}}),
-		candidateTestParty(MatchRequest{NumericFilters: map[string]NumericRange{"rating": {Max: &maxRating}}}),
-		candidateTestParty(MatchRequest{NumericProperties: NumericProperties{"rating": 2}}),
-		candidateTestParty(MatchRequest{NumericProperties: NumericProperties{"rating": 3}}),
-		candidateTestParty(MatchRequest{NumericProperties: NumericProperties{"rating": 4}}),
+		candidateTestParty(matchmaking.Request{NumericProperties: matchmaking.NumericProperties{"rating": 1}}),
+		candidateTestParty(matchmaking.Request{NumericProperties: matchmaking.NumericProperties{"rating": 1}}),
+		candidateTestParty(matchmaking.Request{NumericFilters: map[string]matchmaking.NumericRange{"rating": {Max: &maxRating}}}),
+		candidateTestParty(matchmaking.Request{NumericProperties: matchmaking.NumericProperties{"rating": 2}}),
+		candidateTestParty(matchmaking.Request{NumericProperties: matchmaking.NumericProperties{"rating": 3}}),
+		candidateTestParty(matchmaking.Request{NumericProperties: matchmaking.NumericProperties{"rating": 4}}),
 	}
 	index := newMatchCandidateIndex(t.Context(), parties)
 	if got, work := index.candidates(2, nil); len(got) != 0 || work != 2 {
@@ -104,16 +106,16 @@ func TestCandidateIndexPreservesMutuallyCompatiblePairs(t *testing.T) {
 	const count = 160
 	parties := make([]searchParty, count)
 	for i := range parties {
-		request := MatchRequest{Region: strconv.Itoa(rng.Intn(3)), Labels: map[string]string{"tier": strconv.Itoa(rng.Intn(3))}}
+		request := matchmaking.Request{Region: strconv.Itoa(rng.Intn(3)), Labels: map[string]string{"tier": strconv.Itoa(rng.Intn(3))}}
 		if rng.Intn(3) != 0 {
-			request.NumericProperties = NumericProperties{"rating": float64(rng.Intn(8))}
+			request.NumericProperties = matchmaking.NumericProperties{"rating": float64(rng.Intn(8))}
 		}
 		if rng.Intn(3) != 0 {
 			value := float64(rng.Intn(8))
 			if rng.Intn(2) == 0 {
-				request.NumericFilters = map[string]NumericRange{"rating": {Min: &value}}
+				request.NumericFilters = map[string]matchmaking.NumericRange{"rating": {Min: &value}}
 			} else {
-				request.NumericFilters = map[string]NumericRange{"rating": {Max: &value}}
+				request.NumericFilters = map[string]matchmaking.NumericRange{"rating": {Max: &value}}
 			}
 		}
 		if rng.Intn(3) != 0 {
@@ -158,10 +160,10 @@ func TestCandidateIndexPreservesMutuallyCompatiblePairs(t *testing.T) {
 
 func TestCandidateIndexBreaksPostingTiesDeterministically(t *testing.T) {
 	value := 1.0
-	for _, tickets := range [][]MatchRequest{{
-		{NumericFilters: map[string]NumericRange{"alpha": {Min: &value}, "beta": {Min: &value}}},
-		{NumericProperties: NumericProperties{"alpha": 1}},
-		{NumericProperties: NumericProperties{"beta": 1}},
+	for _, tickets := range [][]matchmaking.Request{{
+		{NumericFilters: map[string]matchmaking.NumericRange{"alpha": {Min: &value}, "beta": {Min: &value}}},
+		{NumericProperties: matchmaking.NumericProperties{"alpha": 1}},
+		{NumericProperties: matchmaking.NumericProperties{"beta": 1}},
 	}, {
 		{StringFilters: map[string][]string{"alpha": {"yes"}, "beta": {"yes"}}},
 		{StringProperties: map[string]string{"alpha": "yes"}},
@@ -189,7 +191,7 @@ func TestCandidateIndexSkipsUnrelatedBucketsAndCancels(t *testing.T) {
 		if i == 0 || i == 1000 {
 			label = "match"
 		}
-		parties[i] = candidateTestParty(MatchRequest{Region: "east", Labels: map[string]string{"group": label}})
+		parties[i] = candidateTestParty(matchmaking.Request{Region: "east", Labels: map[string]string{"group": label}})
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	index := newMatchCandidateIndex(ctx, parties)

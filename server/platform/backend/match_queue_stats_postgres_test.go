@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/matchmaking"
 )
 
 func TestPostgresMatchQueueStatsAreScopedAcrossHosts(t *testing.T) {
@@ -44,8 +46,8 @@ func TestPostgresMatchQueueStatsAreScopedAcrossHosts(t *testing.T) {
 		t.Fatalf("mode not reported: %+v", report)
 		return matchQueueReport{}, matchQueueView{}
 	}
-	request := func(character Character, phase string) MatchRequest {
-		return MatchRequest{Mode: mode.Key, CharacterID: character.ID, Labels: map[string]string{"phase": phase}}
+	request := func(character Character, phase string) matchmaking.Request {
+		return matchmaking.Request{Mode: mode.Key, CharacterID: character.ID, Labels: map[string]string{"phase": phase}}
 	}
 	queued := submitMatchPolicy(t, ctx, entry, anchor, request(anchorCharacter, "co-op"))
 	if _, err := store.db.ExecContext(ctx, `UPDATE match_tickets SET created_at = statement_timestamp() - INTERVAL '3 seconds' WHERE id = $1`, queued.ID); err != nil {
@@ -76,7 +78,7 @@ func TestPostgresMatchQueueStatsAreScopedAcrossHosts(t *testing.T) {
 		return summary
 	}
 	players := readPlayer(worker)
-	i := slices.IndexFunc(players.Queues, func(queue matchQueueOccupancy) bool { return queue.Mode == mode.Key })
+	i := slices.IndexFunc(players.Queues, func(queue matchmaking.QueueOccupancy) bool { return queue.Mode == mode.Key })
 	if players.SampledAt.IsZero() || i < 0 || players.Queues[i].QueuedGroups != 1 {
 		t.Fatalf("player could not see the queued group: %+v", players)
 	}

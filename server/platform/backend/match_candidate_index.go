@@ -7,6 +7,8 @@ import (
 	"maps"
 	"slices"
 	"sort"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/matchmaking"
 )
 
 type matchCandidateIndex struct {
@@ -28,7 +30,7 @@ type matchNumericPosting struct {
 
 type matchBucketKey struct{ region, labels string }
 
-func candidateBucketKey(request MatchRequest) matchBucketKey {
+func candidateBucketKey(request matchmaking.Request) matchBucketKey {
 	if len(request.Labels) == 0 {
 		return matchBucketKey{region: request.Region}
 	}
@@ -184,7 +186,7 @@ func candidateSuffix(positions []int, first int) []int {
 	return positions[start:]
 }
 
-func numericCandidates(posting []matchNumericPosting, bounds NumericRange) []matchNumericPosting {
+func numericCandidates(posting []matchNumericPosting, bounds matchmaking.NumericRange) []matchNumericPosting {
 	if bounds.Min != nil {
 		start, _ := slices.BinarySearchFunc(posting, *bounds.Min, func(entry matchNumericPosting, bound float64) int {
 			return cmp.Compare(entry.value, bound)

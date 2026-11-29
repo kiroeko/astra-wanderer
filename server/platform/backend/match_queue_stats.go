@@ -1,9 +1,7 @@
 package backend
 
 import (
-	"cmp"
 	"context"
-	"database/sql"
 	"fmt"
 	"io"
 	"maps"
@@ -14,6 +12,7 @@ import (
 	"time"
 
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/matchmaking"
 )
 
 const (
@@ -142,16 +141,9 @@ func (s *matchQueueStats) observe(mode string, interval int64, seconds []float64
 	metric.wait.observe(interval, seconds)
 }
 
-type matchQueueOccupancy struct {
-	Mode               string   `json:"mode"`
-	QueuedGroups       int      `json:"queued_groups"`
-	InFlightGroups     int      `json:"in_flight_groups"`
-	OldestQueueSeconds *float64 `json:"oldest_queue_seconds"`
-}
-
 type matchQueueOccupancyView struct {
-	SampledAt time.Time             `json:"sampled_at"`
-	Queues    []matchQueueOccupancy `json:"queues"`
+	SampledAt time.Time                    `json:"sampled_at"`
+	Queues    []matchmaking.QueueOccupancy `json:"queues"`
 }
 
 type matchQueueOccupancyCache struct {
@@ -160,7 +152,7 @@ type matchQueueOccupancyCache struct {
 }
 
 type matchQueueView struct {
-	matchQueueOccupancy
+	matchmaking.QueueOccupancy
 	MatchWait     matchLatencyView `json:"match_wait"`
 	CancelLatency matchLatencyView `json:"cancel_latency"`
 	waitTotal     matchLatencyHistogram
@@ -192,42 +184,23 @@ func (m *Matchmaker) playerQueueReport(ctx context.Context) (matchQueueOccupancy
 	return cache.view, nil
 }
 
-func (m *Matchmaker) readQueueOccupancy(ctx context.Context) ([]matchQueueOccupancy, error) {
-	queues := make([]matchQueueOccupancy, 0, len(m.rooms.modes))
+func (m *Matchmaker) readQueueOccupancy(ctx context.Context) ([]matchmaking.QueueOccupancy, error) {
+	queues := make([]matchmaking.QueueOccupancy, 0, len(m.rooms.modes))
 	for _, key := range slices.Sorted(maps.Keys(m.rooms.modes)) {
 		if m.rooms.modes[key].Parent == "" {
-			queues = append(queues, matchQueueOccupancy{Mode: key})
+			queues = append(queues, matchmaking.QueueOccupancy{Mode: key})
 		}
 	}
-	rows, err := m.store.db.QueryContext(ctx, `SELECT mode_key,
-		COUNT(*) FILTER (WHERE match_state = 'queued'),
-		COUNT(*) FILTER (WHERE match_state <> 'queued'),
-		EXTRACT(EPOCH FROM (statement_timestamp() - MIN(created_at) FILTER (WHERE match_state = 'queued')))::double precision
-		FROM match_tickets WHERE expires_at > statement_timestamp()
-		AND match_state IN ('queued', 'confirming', 'preparing', 'allocating') GROUP BY mode_key`)
+	occupancy, err := m.queue().Occupancy(ctx)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var key string
-		var queued, inFlight int
-		var oldest sql.NullFloat64
-		if err := rows.Scan(&key, &queued, &inFlight, &oldest); err != nil {
-			return nil, err
-		}
-		i, found := slices.BinarySearchFunc(queues, key, func(queue matchQueueOccupancy, key string) int {
-			return cmp.Compare(queue.Mode, key)
-		})
-		if found {
-			queues[i].QueuedGroups, queues[i].InFlightGroups = queued, inFlight
-			if oldest.Valid {
-				age := max(0, oldest.Float64)
-				queues[i].OldestQueueSeconds = &age
-			}
+	for i, queue := range queues {
+		if counts, found := occupancy[queue.Mode]; found {
+			queues[i] = counts
 		}
 	}
-	return queues, rows.Err()
+	return queues, nil
 }
 
 func (m *Matchmaker) queueReport(ctx context.Context) ([]matchQueueView, error) {
@@ -237,7 +210,7 @@ func (m *Matchmaker) queueReport(ctx context.Context) ([]matchQueueView, error) 
 	}
 	queues := make([]matchQueueView, len(occupancy))
 	for i, item := range occupancy {
-		queues[i].matchQueueOccupancy = item
+		queues[i].QueueOccupancy = item
 	}
 	m.queueStats.snapshot(queues, matchStatsEpoch(time.Now()))
 	return queues, nil

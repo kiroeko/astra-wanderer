@@ -9,6 +9,9 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/matchmaking"
 )
 
 func TestPostgresMatchGroupAcrossHosts(t *testing.T) {
@@ -48,7 +51,7 @@ func TestPostgresMatchGroupAcrossHosts(t *testing.T) {
 	for i := range players {
 		player, character := roomTestPlayer(t, ctx, store)
 		players[i] = player
-		status := submitMatchPolicy(t, ctx, entry, player, MatchRequest{Mode: key, CharacterID: character.ID})
+		status := submitMatchPolicy(t, ctx, entry, player, matchmaking.Request{Mode: key, CharacterID: character.ID})
 		if status.State != "queued" {
 			t.Fatalf("inline submission claimed a ticket: %+v", status)
 		}
@@ -165,7 +168,7 @@ func TestPostgresMatchGroupClaimRollsBackWhenLastTicketExpires(t *testing.T) {
 	mode := "group-rollback-" + rand.Text()
 	seedMatchLoad(t, ctx, store, mode, 4)
 	matcher := &Matchmaker{store: store}
-	tickets, err := matcher.candidates(ctx, mode, "")
+	tickets, err := matcher.queue().Candidates(ctx, mode, "")
 	if err != nil || len(tickets) != 4 {
 		t.Fatalf("load candidate snapshot: %v, %v", tickets, err)
 	}
@@ -173,8 +176,8 @@ func TestPostgresMatchGroupClaimRollsBackWhenLastTicketExpires(t *testing.T) {
 		tickets[3].ID); err != nil {
 		t.Fatal(err)
 	}
-	resume := &matchQueuePosition{tickets[1].Created, tickets[1].ID}
-	claimed, err := matcher.claimMatchGroups(ctx, [][]*matchTicket{tickets[:2], tickets[2:]}, MatchPolicy{ConfirmationTimeout: time.Minute}, resume)
+	resume := &matchmaking.QueuePosition{Created: tickets[1].Created, ID: tickets[1].ID}
+	claimed, err := matcher.claimMatchGroups(ctx, [][]*matchmaking.Ticket{tickets[:2], tickets[2:]}, MatchPolicy{ConfirmationTimeout: time.Minute}, resume)
 	if err != nil || claimed {
 		t.Fatalf("claim should lose to expiry: %t, %v", claimed, err)
 	}
@@ -188,8 +191,51 @@ func TestPostgresMatchGroupClaimRollsBackWhenLastTicketExpires(t *testing.T) {
 		JOIN match_tickets t ON m.ticket_id = t.id WHERE t.mode_key = $1`, mode).Scan(&notices); err != nil || notices != 0 {
 		t.Fatalf("a rolled-back proposal reached a live topic: %d, %v", notices, err)
 	}
-	if position, err := matcher.queuePosition(ctx, mode); err != nil || position != nil {
+	if position, err := matcher.queue().Position(ctx, mode); err != nil || position != nil {
 		t.Fatalf("a rolled-back claim advanced the cursor: %+v, %v", position, err)
+	}
+}
+
+func TestPostgresMatchPlacementReceiptRollsBackAcrossHosts(t *testing.T) {
+	store, worker := testPostgresStore(t), testPostgresStore(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	mode := "receipt-rollback-" + rand.Text()
+	seedMatchLoad(t, ctx, store, mode, 2)
+	queue, other := matchmaking.New(store.db), matchmaking.New(worker.db)
+	tickets, err := queue.Candidates(ctx, mode, "")
+	if err != nil || len(tickets) != 2 {
+		t.Fatalf("load candidates: %+v, %v", tickets, err)
+	}
+	if err := queue.Gate(ctx, matchmaking.GlobalGate, time.Second, func() error {
+		return queue.BeginGroups(ctx, [][]*matchmaking.Ticket{tickets}, "allocating", 0, nil)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// A second host retires one ticket before the first can commit its results.
+	// The first UPDATE can succeed, but no receipt or live revision survives.
+	if _, err := worker.db.ExecContext(ctx, `UPDATE match_tickets SET match_state = 'failed' WHERE id = $1`, tickets[1].ID); err != nil {
+		t.Fatal(err)
+	}
+	var grants []admission.Grant
+	for _, ticket := range tickets {
+		grants = append(grants, admission.Grant{Character: ticket.Data.Members[0].Character,
+			Ticket: rand.Text(), ExpiresAt: ticket.Expires.Add(-time.Second)})
+	}
+	expires, batch := tickets[0].Expires, tickets[0].Batch
+	waits, err := queue.Complete(ctx, tickets, grants)
+	if !errors.Is(err, matchmaking.ErrConflict) || len(waits) != 0 || tickets[0].State != "allocating" ||
+		len(tickets[0].Data.Grants) != 0 || !tickets[0].Expires.Equal(expires) {
+		t.Fatalf("rolled-back placement leaked a local result: %+v, waits=%v, %v", tickets[0], waits, err)
+	}
+	persisted, err := other.Candidates(ctx, mode, batch)
+	if err != nil || len(persisted) != 1 || persisted[0].ID != tickets[0].ID || len(persisted[0].Data.Grants) != 0 {
+		t.Fatalf("replacement observed rolled-back receipts: %+v, %v", persisted, err)
+	}
+	var notices int
+	if err := worker.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM live_topics WHERE topic = $1",
+		matchmaking.Topic(tickets[0].Data.Members[0].Account)).Scan(&notices); err != nil || notices != 0 {
+		t.Fatalf("rolled-back placement notified a client: %d, %v", notices, err)
 	}
 }
 
@@ -198,7 +244,7 @@ func TestPostgresMatchGroupCandidateLimitAndModeIsolation(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	key := "group-cap-" + rand.Text()
-	seedMatchLoad(t, ctx, store, key, maxMatchQueueLimit+1)
+	seedMatchLoad(t, ctx, store, key, matchmaking.MaxQueueLimit+1)
 	seedMatchLoad(t, ctx, store, "different-"+rand.Text(), 1)
 	var count atomic.Int32
 	policy := MatchPolicy{Group: func(_ context.Context, input MatchCandidateBatch) ([][]string, error) {
@@ -214,7 +260,7 @@ func TestPostgresMatchGroupCandidateLimitAndModeIsolation(t *testing.T) {
 		return nil, nil
 	}}
 	coordinator, _ := matchLoadHost(t, ctx, store, rand.Text()+rand.Text(), useMatchPolicy(key, policy))
-	if err := coordinator.matcher.tickMode(ctx, ModeView{Key: key, Capacity: 2}, 4); err != nil || count.Load() != maxMatchQueueLimit {
-		t.Fatalf("maximum queue sweep received %d candidates, want %d: %v", count.Load(), maxMatchQueueLimit, err)
+	if err := coordinator.matcher.tickMode(ctx, ModeView{Key: key, Capacity: 2}, 4); err != nil || count.Load() != matchmaking.MaxQueueLimit {
+		t.Fatalf("maximum queue sweep received %d candidates, want %d: %v", count.Load(), matchmaking.MaxQueueLimit, err)
 	}
 }

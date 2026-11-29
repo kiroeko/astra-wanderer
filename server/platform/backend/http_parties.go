@@ -3,6 +3,8 @@ package backend
 import (
 	"context"
 	"net/http"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/matchmaking"
 )
 
 func (a *API) registerPartyRoutes() {
@@ -175,7 +177,7 @@ func (a *API) registerPartyRoutes() {
 		return Respond(w, status, err)
 	})
 	a.Protect("POST /v1/matchmaking", func(w http.ResponseWriter, r *http.Request, user Identity) error {
-		var request MatchRequest
+		var request matchmaking.Request
 		if err := ReadJSON(w, r, &request); err != nil {
 			return err
 		}
@@ -210,9 +212,9 @@ func (a *API) registerPartyRoutes() {
 	})
 }
 
-func matchGrantForSession(status MatchStatus, err error, session string) (MatchStatus, error) {
-	if err == nil && status.Grant != nil && !roomGrantAllowsSession(status.grantSession, session) {
-		return MatchStatus{}, ErrForbidden
+func matchGrantForSession(status matchmaking.Status, err error, session string) (matchmaking.Status, error) {
+	if err == nil && status.Grant != nil && !roomGrantAllowsSession(status.GrantSession, session) {
+		return matchmaking.Status{}, ErrForbidden
 	}
 	return status, err
 }

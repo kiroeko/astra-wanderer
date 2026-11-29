@@ -12,6 +12,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 )
 
 const maxCharactersPerAccount = 8
@@ -30,7 +31,7 @@ type Character struct {
 	Save       CharacterSave `json:"save"`
 	Revision   uint64        `json:"revision"`
 	UpdatedAt  time.Time     `json:"updated_at"`
-	roomAccess *roomAccessRef
+	roomAccess *admission.AccessRef
 }
 
 const CharacterColumns = "id, account_id, name, template_key, save_data, save_version, updated_at"

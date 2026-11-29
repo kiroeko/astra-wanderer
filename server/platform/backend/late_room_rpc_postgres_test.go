@@ -17,7 +17,9 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/wire"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/matchmaking"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -80,8 +82,8 @@ func TestPostgresLateMatchRoomAllocation(t *testing.T) {
 
 			first, firstCharacter := roomTestPlayer(t, ctx, store)
 			second, secondCharacter := roomTestPlayer(t, ctx, store)
-			left := MatchRequest{Mode: mode.Key, Region: "west", CharacterID: firstCharacter.ID}
-			right := MatchRequest{Mode: mode.Key, Region: "west", CharacterID: secondCharacter.ID}
+			left := matchmaking.Request{Mode: mode.Key, Region: "west", CharacterID: firstCharacter.ID}
+			right := matchmaking.Request{Mode: mode.Key, Region: "west", CharacterID: secondCharacter.ID}
 			firstStatus := submitMatchPolicy(t, ctx, entry, first, left)
 			if firstStatus.State != "queued" {
 				t.Fatalf("first player was not queued: %+v", firstStatus)
@@ -131,7 +133,7 @@ func TestPostgresLateMatchRoomAllocation(t *testing.T) {
 			if fixture.publishBefore {
 				wantHost, wantWire = workerRooms, workerWire
 			}
-			got := make([]MatchStatus, 2)
+			got := make([]matchmaking.Status, 2)
 			for i, player := range []Session{first, second} {
 				roomTestRequest(t, ctx, worker, http.MethodGet, "/v1/matchmaking/current",
 					player.AccessToken, "", http.StatusOK, &got[i])
@@ -187,7 +189,7 @@ func TestPostgresConfirmedAutoRoomLostReservationResponse(t *testing.T) {
 
 	type droppedReservation struct {
 		path   string
-		grants []JoinGrant
+		grants []admission.Grant
 		err    error
 	}
 	dropped := make(chan droppedReservation, 1)
@@ -220,8 +222,8 @@ func TestPostgresConfirmedAutoRoomLostReservationResponse(t *testing.T) {
 	second, secondCharacter := roomTestPlayer(t, ctx, store)
 	players := [2]Session{first, second}
 	characters := [2]string{firstCharacter.ID, secondCharacter.ID}
-	left := submitMatchPolicy(t, ctx, entry, first, MatchRequest{Mode: mode.Key, Region: "west", CharacterID: characters[0]})
-	right := submitMatchPolicy(t, ctx, entry, second, MatchRequest{Mode: mode.Key, Region: "west", CharacterID: characters[1]})
+	left := submitMatchPolicy(t, ctx, entry, first, matchmaking.Request{Mode: mode.Key, Region: "west", CharacterID: characters[0]})
+	right := submitMatchPolicy(t, ctx, entry, second, matchmaking.Request{Mode: mode.Key, Region: "west", CharacterID: characters[1]})
 	if left.State != "queued" || right.State != "confirming" || right.Confirmation == nil ||
 		right.Confirmation.ID == "" || right.Confirmation.Players != len(players) {
 		t.Fatalf("players did not form a confirmation batch: %+v %+v", left, right)
@@ -239,7 +241,7 @@ func TestPostgresConfirmedAutoRoomLostReservationResponse(t *testing.T) {
 		var values [2]uint64
 		for index, player := range players {
 			if err := store.db.QueryRowContext(ctx, "SELECT revision FROM live_topics WHERE topic = $1",
-				matchTopic(player.ID)).Scan(&values[index]); err != nil {
+				matchmaking.Topic(player.ID)).Scan(&values[index]); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -299,7 +301,7 @@ func TestPostgresConfirmedAutoRoomLostReservationResponse(t *testing.T) {
 		t.Fatalf("expected one renewed request to the original room owner, got %d reservation requests", attempts)
 	}
 	checkPlacement()
-	assertGrant := func(index int, status MatchStatus) {
+	assertGrant := func(index int, status matchmaking.Status) {
 		t.Helper()
 		want := lost.grants[index]
 		got := status.Grant
@@ -417,7 +419,7 @@ func (transport *lateRoomWire) Send(connection netcode.Connection, data []byte, 
 	return true, nil
 }
 
-func (transport *lateRoomWire) join(t *testing.T, ctx context.Context, connection netcode.Connection, grant JoinGrant) {
+func (transport *lateRoomWire) join(t *testing.T, ctx context.Context, connection netcode.Connection, grant admission.Grant) {
 	t.Helper()
 	ticket, err := base64.RawURLEncoding.DecodeString(grant.Ticket)
 	if err != nil {

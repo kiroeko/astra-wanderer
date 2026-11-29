@@ -15,6 +15,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/matchmaking"
 )
 
 func useMatchPolicy(key string, policy MatchPolicy) Mode {
@@ -25,20 +26,20 @@ func useMatchPolicy(key string, policy MatchPolicy) Mode {
 		Matchmaking: policy}
 }
 
-func submitMatchPolicy(t *testing.T, ctx context.Context, host *httptest.Server, player Session, request MatchRequest) MatchStatus {
+func submitMatchPolicy(t *testing.T, ctx context.Context, host *httptest.Server, player Session, request matchmaking.Request) matchmaking.Status {
 	t.Helper()
 	body, err := json.Marshal(request)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var status MatchStatus
+	var status matchmaking.Status
 	roomTestRequest(t, ctx, host, http.MethodPost, "/v1/matchmaking", player.AccessToken, string(body), http.StatusCreated, &status)
 	return status
 }
 
-func loadMatchPolicyTicket(t *testing.T, ctx context.Context, host *httptest.Server, player Session) *matchTicket {
+func loadMatchPolicyTicket(t *testing.T, ctx context.Context, host *httptest.Server, player Session) *matchmaking.Ticket {
 	t.Helper()
-	ticket, _, err := host.Config.Handler.(*API).matcher.ticketFor(ctx, player.ID)
+	ticket, _, err := host.Config.Handler.(*API).matcher.queue().TicketFor(ctx, player.ID)
 	if err != nil || ticket == nil {
 		t.Fatalf("ticket unavailable: %v", err)
 	}
@@ -91,16 +92,16 @@ func TestPostgresMatchPolicyAcrossHosts(t *testing.T) {
 			theirs, hasBuild := group.Ticket(0).StringProperty("build")
 			return ok && hasBuild && mine == theirs
 		},
-		OnGroupReady: func(_ context.Context, group MatchBatchView) (MatchRoomPlan, error) {
+		OnGroupReady: func(_ context.Context, group MatchBatchView) (matchmaking.RoomPlan, error) {
 			record := batchRecord{id: group.ID, mode: group.Mode}
 			for _, ticket := range group.Tickets {
 				record.tickets = append(record.tickets, ticket.ID)
 			}
 			observed <- record
 			if calls.Add(1) == 1 {
-				return MatchRoomPlan{}, errors.New("temporary fixture readiness error")
+				return matchmaking.RoomPlan{}, errors.New("temporary fixture readiness error")
 			}
-			return MatchRoomPlan{RoomName: "Policy arena"}, nil
+			return matchmaking.RoomPlan{RoomName: "Policy arena"}, nil
 		},
 	}
 	entryRooms, workerRooms, entry, worker := roomTestHostsWithWorker(t, ctx, store, useMatchPolicy(mode, policy))
@@ -108,8 +109,8 @@ func TestPostgresMatchPolicyAcrossHosts(t *testing.T) {
 	incompatible, incompatibleCharacter := roomTestPlayer(t, ctx, store)
 	peer, peerCharacter := roomTestPlayer(t, ctx, store)
 	phase := rand.Text()
-	request := func(character Character, build string) MatchRequest {
-		return MatchRequest{Mode: mode, CharacterID: character.ID, StringProperties: map[string]string{"build": build},
+	request := func(character Character, build string) matchmaking.Request {
+		return matchmaking.Request{Mode: mode, CharacterID: character.ID, StringProperties: map[string]string{"build": build},
 			Labels: map[string]string{"phase": phase}}
 	}
 	first := submitMatchPolicy(t, ctx, entry, anchor, request(anchorCharacter, "new"))
@@ -191,20 +192,20 @@ func TestPostgresMatchPolicyCancelsTimedOutPreparation(t *testing.T) {
 	defer release()
 	var attempts atomic.Int32
 	batches := make(chan string, 3)
-	ready := func(_ context.Context, group MatchBatchView) (MatchRoomPlan, error) {
+	ready := func(_ context.Context, group MatchBatchView) (matchmaking.RoomPlan, error) {
 		batches <- group.ID
 		if attempts.Add(1) == 1 {
 			<-pause
 			close(finished)
-			return MatchRoomPlan{RoomName: "Ignored late plan"}, nil
+			return matchmaking.RoomPlan{RoomName: "Ignored late plan"}, nil
 		}
-		return MatchRoomPlan{RoomName: "Replacement batch"}, nil
+		return matchmaking.RoomPlan{RoomName: "Replacement batch"}, nil
 	}
 	_, _, entry, worker := roomTestHostsWithWorker(t, ctx, store, useMatchPolicy(mode, MatchPolicy{OnGroupReady: ready}))
 	first, firstCharacter := roomTestPlayer(t, ctx, store)
 	second, secondCharacter := roomTestPlayer(t, ctx, store)
-	a := MatchRequest{Mode: mode, CharacterID: firstCharacter.ID}
-	b := MatchRequest{Mode: mode, CharacterID: secondCharacter.ID}
+	a := matchmaking.Request{Mode: mode, CharacterID: firstCharacter.ID}
+	b := matchmaking.Request{Mode: mode, CharacterID: secondCharacter.ID}
 	initial := submitMatchPolicy(t, ctx, entry, first, a)
 	held := submitMatchPolicy(t, ctx, entry, second, b)
 	if held.State != "queued" || loadMatchPolicyTicket(t, ctx, worker, second).State != "preparing" || attempts.Load() != 1 {
@@ -249,26 +250,26 @@ func TestPostgresMatchPolicyPanicDoesNotBlockStockMode(t *testing.T) {
 		useMatchPolicy(compareMode, MatchPolicy{Compare: func(context.Context, MatchTicketView, MatchGroupView) bool {
 			panic("fixture comparison panic")
 		}}),
-		useMatchPolicy(readyMode, MatchPolicy{OnGroupReady: func(context.Context, MatchBatchView) (MatchRoomPlan, error) {
+		useMatchPolicy(readyMode, MatchPolicy{OnGroupReady: func(context.Context, MatchBatchView) (matchmaking.RoomPlan, error) {
 			panic("fixture readiness panic")
 		}}),
 		useMatchPolicy(stockMode, MatchPolicy{}))
 	for _, fixture := range []struct{ mode, want string }{{compareMode, "queued"}, {readyMode, "failed"}} {
 		a, first := roomTestPlayer(t, ctx, store)
 		b, second := roomTestPlayer(t, ctx, store)
-		submitMatchPolicy(t, ctx, entry, a, MatchRequest{Mode: fixture.mode, CharacterID: first.ID})
-		last := submitMatchPolicy(t, ctx, worker, b, MatchRequest{Mode: fixture.mode, CharacterID: second.ID})
+		submitMatchPolicy(t, ctx, entry, a, matchmaking.Request{Mode: fixture.mode, CharacterID: first.ID})
+		last := submitMatchPolicy(t, ctx, worker, b, matchmaking.Request{Mode: fixture.mode, CharacterID: second.ID})
 		if last.State != fixture.want || loadMatchPolicyTicket(t, ctx, entry, a).State != fixture.want {
 			t.Fatalf("wrong policy panic result for %s: %+v", fixture.mode, last)
 		}
 	}
 	player, character := roomTestPlayer(t, ctx, store)
-	stock := submitMatchPolicy(t, ctx, entry, player, MatchRequest{Mode: stockMode, CharacterID: character.ID, MinPlayers: 1})
+	stock := submitMatchPolicy(t, ctx, entry, player, matchmaking.Request{Mode: stockMode, CharacterID: character.ID, MinPlayers: 1})
 	if _, err := store.db.ExecContext(ctx, `UPDATE match_tickets SET created_at = statement_timestamp() - INTERVAL '9 seconds' WHERE id = $1`, stock.ID); err != nil {
 		t.Fatal(err)
 	}
 	expectMatchTick(t, ctx, &worker.Config.Handler.(*API).matcher, errMatchPolicyPanic)
-	var status MatchStatus
+	var status matchmaking.Status
 	roomTestRequest(t, ctx, entry, http.MethodGet, "/v1/matchmaking/current", player.AccessToken,
 		"", http.StatusOK, &status)
 	if status.ID != stock.ID || status.State != "matched" || status.Grant == nil || status.Grant.Room.Mode != stockMode {
@@ -282,8 +283,8 @@ func TestPostgresMatchPolicyExistingRoomKeepsLabelAndOwnershipChecks(t *testing.
 	defer cancel()
 	const mode = "policy-existing"
 	var chosen atomic.Pointer[string]
-	policy := MatchPolicy{OnGroupReady: func(context.Context, MatchBatchView) (MatchRoomPlan, error) {
-		return MatchRoomPlan{RoomID: *chosen.Load()}, nil
+	policy := MatchPolicy{OnGroupReady: func(context.Context, MatchBatchView) (matchmaking.RoomPlan, error) {
+		return matchmaking.RoomPlan{RoomID: *chosen.Load()}, nil
 	}}
 	_, workerRooms, entry, _ := roomTestHostsWithWorker(t, ctx, store, useMatchPolicy(mode, policy))
 	roomOwner := roomTestSession(t, ctx, store, Player, "game")
@@ -296,8 +297,8 @@ func TestPostgresMatchPolicyExistingRoomKeepsLabelAndOwnershipChecks(t *testing.
 	for _, fixture := range []struct{ phase, want string }{{rand.Text(), "failed"}, {phase, "matched"}} {
 		first, firstCharacter := roomTestPlayer(t, ctx, store)
 		second, secondCharacter := roomTestPlayer(t, ctx, store)
-		a := MatchRequest{Mode: mode, CharacterID: firstCharacter.ID, Labels: map[string]string{"phase": fixture.phase}}
-		b := MatchRequest{Mode: mode, CharacterID: secondCharacter.ID, Labels: map[string]string{"phase": fixture.phase}}
+		a := matchmaking.Request{Mode: mode, CharacterID: firstCharacter.ID, Labels: map[string]string{"phase": fixture.phase}}
+		b := matchmaking.Request{Mode: mode, CharacterID: secondCharacter.ID, Labels: map[string]string{"phase": fixture.phase}}
 		submitMatchPolicy(t, ctx, entry, first, a)
 		result := submitMatchPolicy(t, ctx, entry, second, b)
 		if result.State != fixture.want {

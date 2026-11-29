@@ -7,35 +7,37 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/matchmaking"
 )
 
 func (m *Matchmaker) selectMatchBatch(ctx context.Context, mode ModeView, now time.Time, limit int, policy MatchPolicy) (int, error) {
-	tickets, err := m.candidates(ctx, mode.Key, "")
+	tickets, err := m.queue().Candidates(ctx, mode.Key, "")
 	if err != nil || len(tickets) == 0 {
 		return 0, err
 	}
-	position, err := m.queuePosition(ctx, mode.Key)
+	position, err := m.queue().Position(ctx, mode.Key)
 	if err != nil {
 		return 0, err
 	}
 	start := 0
 	if position != nil {
-		start = position.index(tickets)
+		start = position.Index(tickets)
 	}
-	groups, err := runMatchPolicy(ctx, m, mode.Key, "group", matchGroupTimeout, func(work context.Context) ([][]*matchTicket, error) {
+	groups, err := runMatchPolicy(ctx, m, mode.Key, "group", matchGroupTimeout, func(work context.Context) ([][]*matchmaking.Ticket, error) {
 		return selectMatchGroups(work, mode, now, limit, policy, tickets, start)
 	})
 	if err != nil || !m.canSchedule() {
 		return 0, err
 	}
-	var resume *matchQueuePosition
+	var resume *matchmaking.QueuePosition
 	if len(tickets) > 1 {
 		next := tickets[(start+1)%len(tickets)]
-		resume = &matchQueuePosition{next.Created, next.ID}
+		resume = &matchmaking.QueuePosition{Created: next.Created, ID: next.ID}
 	}
 	if len(groups) == 0 {
 		if position != nil || resume != nil {
-			return 0, m.saveQueuePosition(ctx, mode.Key, resume)
+			return 0, m.queue().SavePosition(ctx, mode.Key, resume)
 		}
 		return 0, nil
 	}
@@ -52,10 +54,10 @@ func (m *Matchmaker) selectMatchBatch(ctx context.Context, mode ModeView, now ti
 }
 
 func selectMatchGroups(ctx context.Context, mode ModeView, now time.Time, limit int, policy MatchPolicy,
-	tickets []*matchTicket, start int) ([][]*matchTicket, error) {
+	tickets []*matchmaking.Ticket, start int) ([][]*matchmaking.Ticket, error) {
 	input := MatchCandidateBatch{Mode: mode.Key, Now: now, Capacity: mode.Capacity, MaxGroups: limit,
 		Tickets: make([]MatchCandidate, 0, len(tickets))}
-	byID := make(map[string]*matchTicket, len(tickets))
+	byID := make(map[string]*matchmaking.Ticket, len(tickets))
 	for offset := range tickets {
 		ticket := tickets[(start+offset)%len(tickets)]
 		players, gap := matchWaitRequirements(ticket, mode.Capacity, now.Sub(ticket.Created), policy.WaitStages)
@@ -76,7 +78,7 @@ func selectMatchGroups(ctx context.Context, mode ModeView, now time.Time, limit 
 	if len(result) > limit {
 		return nil, errMatchSelection
 	}
-	groups := make([][]*matchTicket, 0, len(result))
+	groups := make([][]*matchmaking.Ticket, 0, len(result))
 	for _, selected := range result {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -84,7 +86,7 @@ func selectMatchGroups(ctx context.Context, mode ModeView, now time.Time, limit 
 		if len(selected) == 0 || len(selected) > mode.Capacity {
 			return nil, errMatchSelection
 		}
-		group := make([]*matchTicket, 0, len(selected))
+		group := make([]*matchmaking.Ticket, 0, len(selected))
 		for _, id := range selected {
 			ticket, ok := byID[id]
 			if !ok {
@@ -93,7 +95,7 @@ func selectMatchGroups(ctx context.Context, mode ModeView, now time.Time, limit 
 			delete(byID, id) // A ticket can appear only once, across the whole result.
 			group = append(group, ticket)
 		}
-		slices.SortFunc(group, func(a, b *matchTicket) int {
+		slices.SortFunc(group, func(a, b *matchmaking.Ticket) int {
 			if byTime := a.Created.Compare(b.Created); byTime != 0 {
 				return byTime
 			}
@@ -107,7 +109,7 @@ func selectMatchGroups(ctx context.Context, mode ModeView, now time.Time, limit 
 	return groups, ctx.Err()
 }
 
-func validSelectedMatchGroup(ctx context.Context, capacity int, now time.Time, policy MatchPolicy, group []*matchTicket) bool {
+func validSelectedMatchGroup(ctx context.Context, capacity int, now time.Time, policy MatchPolicy, group []*matchmaking.Ticket) bool {
 	anchor := group[0].Data.Request
 	selected := make([]*searchParty, 0, len(group))
 	levels := matchLevels{low: group[0].Data.LowLevel, high: group[0].Data.HighLevel, gap: unrestrictedMatchGap}
@@ -128,7 +130,7 @@ func validSelectedMatchGroup(ctx context.Context, capacity int, now time.Time, p
 		if levels, fits = levels.add(data, gap); !fits {
 			return false
 		}
-		party := &searchParty{matchTicket: ticket}
+		party := &searchParty{Ticket: ticket}
 		party.indexFilters(nil, nil)
 		if !compatibleGroup(selected, party) {
 			return false

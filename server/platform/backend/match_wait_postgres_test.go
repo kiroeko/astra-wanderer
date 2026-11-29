@@ -9,6 +9,8 @@ import (
 	"net/http/httptest"
 	"testing"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/matchmaking"
 )
 
 func TestPostgresMatchWaitStagesAcrossHosts(t *testing.T) {
@@ -42,7 +44,7 @@ func TestPostgresMatchWaitStagesAcrossHosts(t *testing.T) {
 		id     string
 	}
 	phase := rand.Text()
-	submit := func(host *httptest.Server, level int, rating, low, high float64, change func(*MatchRequest)) entryTicket {
+	submit := func(host *httptest.Server, level int, rating, low, high float64, change func(*matchmaking.Request)) entryTicket {
 		t.Helper()
 		player := roomTestSession(t, ctx, store, Player, "game")
 		character, err := store.CreateCharacter(ctx, player.ID, "Search fixture", "fixture",
@@ -50,9 +52,9 @@ func TestPostgresMatchWaitStagesAcrossHosts(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		request := MatchRequest{Mode: mode.Key, CharacterID: character.ID, Region: "east", MinPlayers: 2,
-			Labels: map[string]string{"phase": phase}, NumericProperties: NumericProperties{"rating": rating},
-			NumericFilters:   map[string]NumericRange{"rating": {Min: &low, Max: &high}},
+		request := matchmaking.Request{Mode: mode.Key, CharacterID: character.ID, Region: "east", MinPlayers: 2,
+			Labels: map[string]string{"phase": phase}, NumericProperties: matchmaking.NumericProperties{"rating": rating},
+			NumericFilters:   map[string]matchmaking.NumericRange{"rating": {Min: &low, Max: &high}},
 			StringProperties: map[string]string{"build": "release"}, StringFilters: map[string][]string{"build": {"release"}}}
 		if change != nil {
 			change(&request)
@@ -63,25 +65,28 @@ func TestPostgresMatchWaitStagesAcrossHosts(t *testing.T) {
 		}
 		return entryTicket{player, status.ID}
 	}
-	anchor := submit(entry, 10, 50, 45, 55, func(r *MatchRequest) { r.MaxLevelGap = 3 })
+	anchor := submit(entry, 10, 50, 45, 55, func(r *matchmaking.Request) { r.MaxLevelGap = 3 })
 	peer := submit(worker, 13, 55, 50, 50, nil)
 	fresh := submit(worker, 10, 54, 50, 50, nil)
-	strictSeats := submit(worker, 10, 51, 50, 50, func(r *MatchRequest) { r.MinPlayers = capacity })
-	strictLevel := submit(entry, 13, 52, 50, 50, func(r *MatchRequest) { r.MaxLevelGap = 1 })
+	strictSeats := submit(worker, 10, 51, 50, 50, func(r *matchmaking.Request) { r.MinPlayers = capacity })
+	strictLevel := submit(entry, 13, 52, 50, 50, func(r *matchmaking.Request) { r.MaxLevelGap = 1 })
 	reverseFilter := submit(worker, 10, 50, 70, 70, nil)
 	blocked := []entryTicket{strictSeats, strictLevel, reverseFilter,
 		submit(entry, 10, 56, 50, 50, nil),
-		submit(worker, 10, 51, 50, 50, func(r *MatchRequest) { r.StringProperties["build"] = "canary" }),
-		submit(entry, 10, 51, 50, 50, func(r *MatchRequest) { r.Region = "west" }),
-		submit(worker, 10, 51, 50, 50, func(r *MatchRequest) { r.Labels["phase"] = "other" }),
+		submit(worker, 10, 51, 50, 50, func(r *matchmaking.Request) { r.StringProperties["build"] = "canary" }),
+		submit(entry, 10, 51, 50, 50, func(r *matchmaking.Request) { r.Region = "west" }),
+		submit(worker, 10, 51, 50, 50, func(r *matchmaking.Request) { r.Labels["phase"] = "other" }),
 	}
 
 	age := func(ticket entryTicket, seconds int) {
 		t.Helper()
 		result, err := store.db.ExecContext(ctx, `UPDATE match_tickets
 			SET created_at = statement_timestamp() - $2::integer * INTERVAL '1 second' WHERE id = $1`, ticket.id, seconds)
-		if err := expectMatchChanges(result, err, 1); err != nil {
+		if err != nil {
 			t.Fatal(err)
+		}
+		if changed, err := result.RowsAffected(); err != nil || changed != 1 {
+			t.Fatalf("age changed %d tickets: %v", changed, err)
 		}
 	}
 	sweep := func(host *httptest.Server) {

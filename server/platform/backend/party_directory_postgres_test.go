@@ -9,6 +9,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/matchmaking"
 )
 
 func TestPostgresPartyDirectoryAndAdmissionAcrossHosts(t *testing.T) {
@@ -103,8 +105,8 @@ func TestPostgresPartyDirectoryAndAdmissionAcrossHosts(t *testing.T) {
 		request(server, http.MethodPatch, "/v1/parties/"+partyID+"/members/me", user,
 			map[string]any{"character_id": character.ID, "ready": true}, nil, http.StatusNoContent)
 	}
-	enqueueSearch := func(user Session, filter MatchRequest) {
-		var match MatchStatus
+	enqueueSearch := func(user Session, filter matchmaking.Request) {
+		var match matchmaking.Status
 		request(entry, http.MethodPost, "/v1/matchmaking", user, filter, &match, http.StatusCreated)
 		if match.State != "queued" {
 			t.Fatalf("fixture did not enter matchmaking: %+v", match)
@@ -112,11 +114,11 @@ func TestPostgresPartyDirectoryAndAdmissionAcrossHosts(t *testing.T) {
 	}
 	ready(entry, leader, leaderCharacter, approval.ID)
 	matchLabels := map[string]string{"phase": label}
-	enqueueSearch(leader, MatchRequest{Mode: "listing", PartyID: approval.ID, Labels: matchLabels})
-	enqueueSearch(first, MatchRequest{Mode: "listing", CharacterID: firstCharacter.ID, Labels: matchLabels})
-	enqueueSearch(second, MatchRequest{Mode: "listing", CharacterID: secondCharacter.ID, Labels: matchLabels})
+	enqueueSearch(leader, matchmaking.Request{Mode: "listing", PartyID: approval.ID, Labels: matchLabels})
+	enqueueSearch(first, matchmaking.Request{Mode: "listing", CharacterID: firstCharacter.ID, Labels: matchLabels})
+	enqueueSearch(second, matchmaking.Request{Mode: "listing", CharacterID: secondCharacter.ID, Labels: matchLabels})
 	request(worker, http.MethodDelete, path+"/members/me", first, nil, nil, http.StatusForbidden)
-	var stillQueued MatchStatus
+	var stillQueued matchmaking.Status
 	request(entry, http.MethodGet, "/v1/matchmaking/current", leader, nil, &stillQueued, http.StatusOK)
 	if stillQueued.State != "queued" {
 		t.Fatalf("non-member's leave request cancelled the party search: %+v", stillQueued)

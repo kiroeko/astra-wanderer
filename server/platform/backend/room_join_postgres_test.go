@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
@@ -54,13 +55,13 @@ func TestPostgresJoinOrCreateConvergesAcrossHosts(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	request := func(server *httptest.Server, participant player, labels map[string]string, want int) JoinGrant {
+	request := func(server *httptest.Server, participant player, labels map[string]string, want int) admission.Grant {
 		t.Helper()
 		body, err := json.Marshal(map[string]any{"mode": filter.Mode, "labels": labels, "character_id": participant.character.ID})
 		if err != nil {
 			t.Fatal(err)
 		}
-		var grant JoinGrant
+		var grant admission.Grant
 		var output any
 		if want == http.StatusCreated {
 			output = &grant
@@ -71,7 +72,7 @@ func TestPostgresJoinOrCreateConvergesAcrossHosts(t *testing.T) {
 	}
 
 	const concurrent = 6
-	granted := make([]JoinGrant, concurrent)
+	granted := make([]admission.Grant, concurrent)
 	start := make(chan struct{})
 	var running sync.WaitGroup
 	for index := range concurrent {
@@ -167,8 +168,8 @@ func TestPostgresJoinOrCreateFencesLateRemoteCreate(t *testing.T) {
 	}
 
 	lateToken := rand.Text()
-	_, err = first.directory.withJoinClaim(ctx, filter.key(), lateToken, func() (JoinGrant, error) {
-		return JoinGrant{}, context.Canceled
+	_, err = first.directory.withJoinClaim(ctx, filter.key(), lateToken, func() (admission.Grant, error) {
+		return admission.Grant{}, context.Canceled
 	})
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("did not establish then release the canceled coordinator claim: %v", err)
@@ -297,7 +298,7 @@ func TestPostgresJoinOrCreateRecoversLostCandidateReply(t *testing.T) {
 		room, changes = changes, room // Edit the locally preferred room before it is admitted.
 	}
 	transport := first.directory.client.Transport
-	var lost JoinGrant
+	var lost admission.Grant
 	first.directory.client.Transport = roomJoinRoundTripFunc(func(request *http.Request) (*http.Response, error) {
 		if request.URL.Path != roomJoinCandidatePath {
 			return transport.RoundTrip(request)
@@ -347,10 +348,10 @@ func TestPostgresJoinExistingOnlyReservesEligibleRooms(t *testing.T) {
 	firstPlayer, firstCharacter := roomTestPlayer(t, ctx, store)
 	secondPlayer, secondCharacter := roomTestPlayer(t, ctx, store)
 	filter := JoinRoomFilter{Mode: mode.Key, Labels: map[string]string{"phase": rand.Text()}}
-	request := func(host *httptest.Server, player Session, character string, filter JoinRoomFilter, path string, wantStatus int) JoinGrant {
+	request := func(host *httptest.Server, player Session, character string, filter JoinRoomFilter, path string, wantStatus int) admission.Grant {
 		t.Helper()
 		body := existingJoinRequest(t, character, filter)
-		var grant JoinGrant
+		var grant admission.Grant
 		if wantStatus == http.StatusCreated {
 			roomTestRequest(t, ctx, host, http.MethodPost, path, player.AccessToken, body, wantStatus, &grant)
 		} else {
@@ -406,7 +407,7 @@ func TestPostgresJoinExistingOnlyReservesEligibleRooms(t *testing.T) {
 		host      *Rooms
 		player    Session
 		character Character
-		grant     JoinGrant
+		grant     admission.Grant
 		err       error
 	}
 	start := make(chan struct{})
@@ -466,7 +467,7 @@ func TestPostgresJoinExistingReplaysLostCandidateGrant(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lost := make(chan JoinGrant, 1)
+	lost := make(chan admission.Grant, 1)
 	transport := first.directory.client.Transport
 	first.directory.client.Transport = roomJoinRoundTripFunc(func(request *http.Request) (*http.Response, error) {
 		response, err := transport.RoundTrip(request)
@@ -474,7 +475,7 @@ func TestPostgresJoinExistingReplaysLostCandidateGrant(t *testing.T) {
 			return response, err
 		}
 		defer response.Body.Close()
-		var grant JoinGrant
+		var grant admission.Grant
 		if err := json.NewDecoder(response.Body).Decode(&grant); err != nil {
 			return nil, err
 		}
@@ -488,13 +489,13 @@ func TestPostgresJoinExistingReplaysLostCandidateGrant(t *testing.T) {
 	if failure.Code != "host_unavailable" {
 		t.Fatalf("ambiguous join response was reported as %q", failure.Code)
 	}
-	var committed JoinGrant
+	var committed admission.Grant
 	select {
 	case committed = <-lost:
 	case <-ctx.Done():
 		t.Fatal("room host did not commit a seat before losing the response")
 	}
-	var retry JoinGrant
+	var retry admission.Grant
 	roomTestRequest(t, ctx, worker, http.MethodPost, join, player.AccessToken, body, http.StatusCreated, &retry)
 	if committed.Room.ID != room.ID || retry.Room.ID != room.ID || retry.Character != character.ID ||
 		retry.Ticket != committed.Ticket || !retry.ExpiresAt.Equal(committed.ExpiresAt) {

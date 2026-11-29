@@ -212,7 +212,7 @@
 [runtime]: https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/vendor/github.com/heroiclabs/nakama-common/runtime/runtime.go
 [http]: ../../../server/platform/backend/http.go
 [platforms]: ../../../server/platform/backend/platforms.go
-[matching]: ../../../server/platform/backend/match_store.go
+[matching]: ../../../server/platform/services/rooms/matchmaking
 [rooms]: ../../../server/platform/backend/rooms.go
 [world]: ../../../server/platform/core/netcode/world.go
 [tournament]: ../../../server/platform/backend/tournaments.go

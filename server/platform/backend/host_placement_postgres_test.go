@@ -13,7 +13,9 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/hoststats"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/matchmaking"
 )
 
 func placementTestHost(t *testing.T, ctx context.Context, store *Store, key string,
@@ -229,15 +231,15 @@ func TestPostgresHostPlacementUsesMatchmakingRegion(t *testing.T) {
 	first, firstCharacter := roomTestPlayer(t, ctx, store)
 	second, secondCharacter := roomTestPlayer(t, ctx, store)
 
-	pending := submitMatchPolicy(t, ctx, entry, first, MatchRequest{Mode: mode.Key, CharacterID: firstCharacter.ID, Region: "west"})
+	pending := submitMatchPolicy(t, ctx, entry, first, matchmaking.Request{Mode: mode.Key, CharacterID: firstCharacter.ID, Region: "west"})
 	if pending.State != "queued" {
 		t.Fatalf("first player was not queued: %+v", pending)
 	}
-	found := submitMatchPolicy(t, ctx, entry, second, MatchRequest{Mode: mode.Key, CharacterID: secondCharacter.ID, Region: "west"})
+	found := submitMatchPolicy(t, ctx, entry, second, matchmaking.Request{Mode: mode.Key, CharacterID: secondCharacter.ID, Region: "west"})
 	if found.State != "matched" || found.Grant == nil || found.Grant.Room.Node.ID != worker.node.ID {
 		t.Fatalf("match did not place the new room in the players' requested region: %+v", found)
 	}
-	var firstStatus MatchStatus
+	var firstStatus matchmaking.Status
 	roomTestRequest(t, ctx, entry, http.MethodGet, "/v1/matchmaking/current", first.AccessToken, "", http.StatusOK, &firstStatus)
 	if firstStatus.Grant == nil || firstStatus.Grant.Room.ID != found.Grant.Room.ID {
 		t.Fatalf("players were not sent to the same preferred host room: %+v vs %+v", firstStatus, found)
@@ -292,7 +294,7 @@ func TestPostgresHostPlacementOperatorPauseAcrossHosts(t *testing.T) {
 	if !report.Cluster || index < 0 || !report.Hosts[index].Paused || report.Hosts[index].Draining || report.Hosts[index].Rooms != 1 {
 		t.Fatalf("paused worker did not appear consistently on another HTTP host after renewal: %+v", report)
 	}
-	var grant JoinGrant
+	var grant admission.Grant
 	roomTestRequest(t, ctx, entry, http.MethodPost, "/v1/rooms/"+active.ID+"/reservations", player.AccessToken,
 		`{"character_id":"`+character.ID+`"}`, http.StatusCreated, &grant)
 	if grant.Room.ID != active.ID || grant.Ticket == "" {

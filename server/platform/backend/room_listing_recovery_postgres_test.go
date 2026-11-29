@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
@@ -62,9 +63,9 @@ func TestPostgresRoomListingRecoveryPreservesAuthorityAndSeats(t *testing.T) {
 		t.Fatal(err)
 	}
 	reservePath := "/v1/rooms/" + recovering.ID + "/reservations"
-	reserve := func(player Session, character string) JoinGrant {
+	reserve := func(player Session, character string) admission.Grant {
 		t.Helper()
-		var grant JoinGrant
+		var grant admission.Grant
 		roomTestRequest(t, ctx, entry, http.MethodPost, reservePath, player.AccessToken,
 			fmt.Sprintf(`{"character_id":%q}`, character), http.StatusCreated, &grant)
 		return grant
@@ -159,7 +160,7 @@ func TestPostgresRoomListingRecoveryPreservesAuthorityAndSeats(t *testing.T) {
 	roomTestRequest(t, ctx, entry, http.MethodPost, "/v1/rooms/"+other.ID+"/reservations", pendingPlayer.AccessToken,
 		fmt.Sprintf(`{"character_id":%q}`, pending.ID), http.StatusConflict, nil)
 	option := JoinRoomFilter{Mode: mode.Key, Labels: currentLabels}
-	var filteredGrant JoinGrant
+	var filteredGrant admission.Grant
 	roomTestRequest(t, ctx, entry, http.MethodPost, "/v1/rooms/join", visitor.AccessToken,
 		existingJoinRequest(t, visitorCharacter.ID, option), http.StatusCreated, &filteredGrant)
 	if filteredGrant.Room.ID != recovering.ID {
@@ -213,7 +214,7 @@ func TestPostgresRoomListingRecoveryPreservesAuthorityAndSeats(t *testing.T) {
 	}
 	wire.join(t, ctx, 2, pendingGrant)
 	assertAuthority()
-	var recoveredGrant JoinGrant
+	var recoveredGrant admission.Grant
 	roomTestRequest(t, ctx, entry, http.MethodPost, "/v1/rooms/join", visitor.AccessToken,
 		existingJoinRequest(t, visitorCharacter.ID, option), http.StatusCreated, &recoveredGrant)
 	if recoveredGrant.Room.ID != recovering.ID || recoveredGrant.Ticket != filteredGrant.Ticket ||

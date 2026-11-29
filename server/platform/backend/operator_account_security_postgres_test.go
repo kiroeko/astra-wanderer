@@ -17,7 +17,9 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/wire"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/matchmaking"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -212,13 +214,13 @@ func TestPostgresOperatorGameAccessAcrossHosts(t *testing.T) {
 		t.Fatal("authoritative room is missing")
 	}
 	joinPath := "/v1/rooms/" + created.ID + "/reservations"
-	reserve := func(account, token, name string) (Character, JoinGrant) {
+	reserve := func(account, token, name string) (Character, admission.Grant) {
 		t.Helper()
 		character, err := store.CreateCharacter(ctx, account, name, "fixture", json.RawMessage(`{}`))
 		if err != nil {
 			t.Fatal(err)
 		}
-		var grant JoinGrant
+		var grant admission.Grant
 		roomTestRequest(t, ctx, entry, http.MethodPost, joinPath, token, fmt.Sprintf(`{"character_id":%q}`, character.ID), http.StatusCreated, &grant)
 		return character, grant
 	}
@@ -283,7 +285,7 @@ func TestPostgresOperatorGameAccessAcrossHosts(t *testing.T) {
 	_, pending := reserve(target.ID, passwordSession.AccessToken, "Pending old admission")
 	// A queued document includes the generation even for a party-granted seat
 	// that is not tied to an individual game login.
-	var queued MatchStatus
+	var queued matchmaking.Status
 	roomTestRequest(t, ctx, entry, http.MethodPost, "/v1/matchmaking", passwordSession.AccessToken,
 		fmt.Sprintf(`{"mode":"security-fixture","character_id":%q,"min_players":2}`, passwordCharacter.ID),
 		http.StatusCreated, &queued)
@@ -291,7 +293,7 @@ func TestPostgresOperatorGameAccessAcrossHosts(t *testing.T) {
 	if err := store.db.QueryRowContext(ctx, "SELECT payload FROM match_tickets WHERE id = $1", queued.ID).Scan(&queuedPayload); err != nil {
 		t.Fatal(err)
 	}
-	var queuedData matchData
+	var queuedData matchmaking.TicketData
 	if err := json.Unmarshal(queuedPayload, &queuedData); err != nil {
 		t.Fatal(err)
 	}
@@ -340,7 +342,7 @@ func TestPostgresOperatorGameAccessAcrossHosts(t *testing.T) {
 	if !rooms.connectedTo(created.ID, otherCharacter.ID) || local.Occupancy().Reserved != 0 {
 		t.Fatalf("cleanup failed to remove old reservation and keep the peer: %+v", local.Occupancy())
 	}
-	passwordCharacter.roomAccess = &roomAccessRef{Generation: queuedData.Members[0].RoomAccess.Generation}
+	passwordCharacter.roomAccess = &admission.AccessRef{Generation: queuedData.Members[0].RoomAccess.Generation}
 	if _, err := entryRooms.reserveMatch(ctx, created, []Character{passwordCharacter}); err != ErrForbidden {
 		t.Fatalf("account-level queued allocation produced a seat after revocation: %v", err)
 	}
@@ -373,7 +375,7 @@ func TestPostgresOperatorGameAccessAcrossHosts(t *testing.T) {
 	var newLogin Session
 	roomTestRequest(t, ctx, worker, http.MethodPost, "/v1/sessions", "", fmt.Sprintf(`{"email":%q,"password":%q}`, target.Email, password),
 		http.StatusCreated, &newLogin)
-	var next JoinGrant
+	var next admission.Grant
 	roomTestRequest(t, ctx, entry, http.MethodPost, joinPath, newLogin.AccessToken,
 		fmt.Sprintf(`{"character_id":%q}`, passwordCharacter.ID), http.StatusCreated, &next)
 	transport.join(t, ctx, 5, next)

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
@@ -47,9 +48,9 @@ func TestPostgresGuestUpgradePreservesProgressAcrossHosts(t *testing.T) {
 	var room roomdirectory.RoomView
 	guestTestRequest(t, ctx, left, http.MethodPost, "/v1/rooms", created.AccessToken,
 		roomdirectory.CreateRoom{Name: "Guest fixture room", Mode: "guest-fixture"}, http.StatusCreated, &room)
-	reserve := func() JoinGrant {
+	reserve := func() admission.Grant {
 		t.Helper()
-		var grant JoinGrant
+		var grant admission.Grant
 		guestTestRequest(t, ctx, left, http.MethodPost, "/v1/rooms/"+room.ID+"/reservations", created.AccessToken,
 			map[string]string{"character_id": character.ID}, http.StatusCreated, &grant)
 		return grant

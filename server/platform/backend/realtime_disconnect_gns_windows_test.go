@@ -17,6 +17,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/core/gns"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/wire"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 	"google.golang.org/protobuf/proto"
 )
@@ -75,14 +76,14 @@ func TestPostgresRealtimeDisconnectNativeGNS(t *testing.T) {
 		}
 		return character
 	}
-	reserve := func(user Session, character Character) JoinGrant {
+	reserve := func(user Session, character Character) admission.Grant {
 		t.Helper()
-		var grant JoinGrant
+		var grant admission.Grant
 		roomTestRequest(t, ctx, entryHTTP, http.MethodPost, "/v1/rooms/"+room.ID+"/reservations", user.AccessToken,
 			fmt.Sprintf(`{"character_id":"%s"}`, character.ID), http.StatusCreated, &grant)
 		return grant
 	}
-	dial := func(grant JoinGrant) *disconnectGNSClient {
+	dial := func(grant admission.Grant) *disconnectGNSClient {
 		t.Helper()
 		ticket, err := base64.RawURLEncoding.DecodeString(grant.Ticket)
 		if err != nil {

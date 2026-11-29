@@ -8,6 +8,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/matchmaking"
 )
 
 const (
@@ -42,7 +43,7 @@ func (m *Matchmaker) withModeSweep(ctx context.Context, mode string, work func()
 	if active > matchModeWorkers || !m.canSchedule() {
 		return nil
 	}
-	return m.withMatchGate(ctx, matchModeGate(mode), 0, func() error {
+	return m.queue().Gate(ctx, matchmaking.ModeGate(mode), 0, func() error {
 		if !m.canSchedule() {
 			return nil
 		}
@@ -77,13 +78,13 @@ func (m *Matchmaker) inlineMatch(ctx context.Context, mode Mode, batch string, n
 
 func (m *Matchmaker) tickMode(ctx context.Context, mode ModeView, burst int) error {
 	return m.withModeSweep(ctx, mode.Key, func() error {
-		if err := m.coordinate(ctx, 0, func() error { return m.pruneMatchPlacements(ctx, mode.Key) }); err != nil {
+		if err := m.coordinate(ctx, 0, func() error { return m.queue().PrunePlacements(ctx, mode.Key) }); err != nil {
 			return err
 		}
 		if open, err := m.admissionOpen(ctx, mode.Key); !open {
 			return err
 		}
-		batches, err := m.dueMatchBatches(ctx, mode.Key, burst)
+		batches, err := m.queue().DueBatches(ctx, mode.Key, burst)
 		if err != nil {
 			return err
 		}
@@ -132,10 +133,10 @@ func (m *Matchmaker) tickMode(ctx context.Context, mode ModeView, burst int) err
 }
 
 func (m *Matchmaker) maintainQueue(ctx context.Context) error {
-	if err := m.coordinate(ctx, 0, func() error { return m.prune(ctx) }); err != nil {
+	if err := m.coordinate(ctx, 0, func() error { return m.queue().Prune(ctx) }); err != nil {
 		return err
 	}
-	modes, err := m.expiredPlacementModes(ctx)
+	modes, err := m.queue().ExpiredPlacementModes(ctx)
 	if err != nil {
 		return err
 	}
@@ -145,7 +146,7 @@ func (m *Matchmaker) maintainQueue(ctx context.Context) error {
 			continue // The active mode loop already owns its placement cleanup.
 		}
 		delayed = errors.Join(delayed, m.withModeSweep(ctx, mode, func() error {
-			return m.coordinate(ctx, 0, func() error { return m.pruneMatchPlacements(ctx, mode) })
+			return m.coordinate(ctx, 0, func() error { return m.queue().PrunePlacements(ctx, mode) })
 		}))
 	}
 	return delayed

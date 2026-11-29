@@ -11,6 +11,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/services/community/inbox"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoreboards"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/liveops/announcements"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/matchmaking"
 )
 
 // ErrAccountDeletionPending tells the durable worker to retry after room and
@@ -106,7 +107,7 @@ func waitForAccountMatchGate(ctx context.Context, tx *sql.Tx) error {
 	// otherwise collide with the scheduler's periodic maintenance indefinitely.
 	wait, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
 	defer cancel()
-	_, err := tx.ExecContext(wait, `SELECT pg_advisory_xact_lock($1)`, matchGateKey)
+	_, err := tx.ExecContext(wait, `SELECT pg_advisory_xact_lock($1)`, matchmaking.GlobalGate)
 	if err != nil && errors.Is(wait.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
 		return ErrAccountDeletionPending
 	}
@@ -190,7 +191,7 @@ func removeAccountMatchTicket(ctx context.Context, tx *sql.Tx, account string, t
 		}
 		// An expired allocation may still be issuing reservations. The mode
 		// gate is nonblocking because its holder can also need the shared gate.
-		if err := lockDeletionMatchGate(ctx, tx, matchModeGate(ticket.mode)); err != nil {
+		if err := lockDeletionMatchGate(ctx, tx, matchmaking.ModeGate(ticket.mode)); err != nil {
 			return err
 		}
 	case "matched":
@@ -206,7 +207,7 @@ func removeAccountMatchTicket(ctx context.Context, tx *sql.Tx, account string, t
 	}
 	switch ticket.state {
 	case "confirming", "preparing":
-		if err := resetConfirmationVotes(ctx, tx, ticket.batch, ticket.state); err != nil {
+		if err := matchmaking.ResetConfirmationVotesTx(ctx, tx, ticket.batch, ticket.state); err != nil {
 			return err
 		}
 		// Tickets with a now-invalid roster will be removed. Unaffected peers
@@ -227,14 +228,14 @@ func removeAccountMatchTicket(ctx context.Context, tx *sql.Tx, account string, t
 
 func markDeletionMatchChanges(ctx context.Context, tx *sql.Tx, id, batch, state string) error {
 	_, err := tx.ExecContext(ctx, `INSERT INTO live_topics (topic)
-		SELECT 'match:' || m.account_id FROM match_ticket_members m JOIN match_tickets t ON t.id = m.ticket_id
+		SELECT $4::text || m.account_id FROM match_ticket_members m JOIN match_tickets t ON t.id = m.ticket_id
 		WHERE t.id = $1 OR (t.batch_id = $2 AND t.match_state = $3 AND $3 IN ('confirming', 'preparing', 'allocating'))
-		ORDER BY m.account_id ON CONFLICT (topic) DO UPDATE SET revision = live_topics.revision + 1`, id, batch, state)
+		ORDER BY m.account_id ON CONFLICT (topic) DO UPDATE SET revision = live_topics.revision + 1`, id, batch, state, matchmaking.Topic(""))
 	return err
 }
 
 func removeAccountMatchGrant(ctx context.Context, tx *sql.Tx, account string, ticket deletionMatchTicket) (bool, error) {
-	var data matchData
+	var data matchmaking.TicketData
 	if err := json.Unmarshal(ticket.payload, &data); err != nil {
 		return false, err
 	}
@@ -255,7 +256,7 @@ func removeAccountMatchGrant(ctx context.Context, tx *sql.Tx, account string, ti
 	data.Grants = append(data.Grants[:slot], data.Grants[slot+1:]...)
 	if data.Leader == account {
 		data.Leader = data.Members[0].Account
-		data.Request = MatchRequest{Mode: data.Request.Mode, PartyID: data.Request.PartyID, RoomID: data.Request.RoomID,
+		data.Request = matchmaking.Request{Mode: data.Request.Mode, PartyID: data.Request.PartyID, RoomID: data.Request.RoomID,
 			CharacterID: data.Members[0].Character}
 		data.RoomPlan = nil
 		data.LowLevel, data.HighLevel = 0, 0

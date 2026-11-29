@@ -3,6 +3,8 @@ package backend
 import (
 	"context"
 	"database/sql"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/matchmaking"
 )
 
 func (m *Matchmaker) TransferPartyLeadership(ctx context.Context, party, leader, next string) error {
@@ -103,7 +105,7 @@ func cancelPartyQueue(ctx context.Context, tx *sql.Tx, party string) error {
 		return err
 	}
 	for _, account := range accounts {
-		if err := markLive(ctx, tx, matchTopic(account)); err != nil {
+		if err := markLive(ctx, tx, matchmaking.Topic(account)); err != nil {
 			return err
 		}
 	}

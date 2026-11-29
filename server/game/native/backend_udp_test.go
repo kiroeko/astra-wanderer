@@ -23,7 +23,9 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/core/gns"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/wire"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/matchmaking"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -160,11 +162,11 @@ func TestBackendHTTPAndManagedUDP(t *testing.T) {
 	if len(party.Members) != 2 || !party.Members[0].Online || !party.Members[1].Online {
 		t.Fatal("accepted party lacks members or presence")
 	}
-	group := backend.MatchRequest{Mode: "arena", PartyID: party.ID, RoomID: room.ID}
+	group := matchmaking.Request{Mode: "arena", PartyID: party.ID, RoomID: room.ID}
 	call("POST", "/v1/matchmaking", a.AccessToken, group, nil, 409)
 	call("PATCH", partyPath+"/members/me", a.AccessToken, map[string]any{"character_id": first.ID, "ready": true}, nil, 204)
 	call("PATCH", partyPath+"/members/me", b.AccessToken, map[string]any{"character_id": second.ID, "ready": true}, nil, 204)
-	var matchA, matchB backend.MatchStatus
+	var matchA, matchB matchmaking.Status
 	call("POST", "/v1/matchmaking", a.AccessToken, group, &matchA, 201)
 	call("GET", "/v1/matchmaking/current", b.AccessToken, nil, &matchB, 200)
 	if matchA.State != "matched" || matchB.State != "matched" || matchA.Grant == nil || matchB.Grant == nil ||
@@ -175,7 +177,7 @@ func TestBackendHTTPAndManagedUDP(t *testing.T) {
 	call("POST", path+"/reservations", c.AccessToken, map[string]string{"character_id": third.ID}, nil, 409)
 	call("DELETE", path, b.AccessToken, nil, nil, 403)
 
-	connect := func(grant backend.JoinGrant, resumeToken []byte) (*gns.Endpoint, netcode.Connection, *wire.Packet) {
+	connect := func(grant admission.Grant, resumeToken []byte) (*gns.Endpoint, netcode.Connection, *wire.Packet) {
 		t.Helper()
 		var ticket []byte
 		if len(resumeToken) == 0 {
@@ -245,8 +247,8 @@ func TestBackendHTTPAndManagedUDP(t *testing.T) {
 		t.Fatalf("leaving did not revoke the resume token: %v", stale)
 	}
 	call("DELETE", path, a.AccessToken, nil, nil, 204)
-	soloA := backend.MatchRequest{Mode: "arena", CharacterID: first.ID}
-	soloC := backend.MatchRequest{Mode: "arena", CharacterID: third.ID}
+	soloA := matchmaking.Request{Mode: "arena", CharacterID: first.ID}
+	soloC := matchmaking.Request{Mode: "arena", CharacterID: third.ID}
 	call("POST", "/v1/matchmaking", a.AccessToken, soloA, &matchA, 201)
 	if matchA.State != "queued" {
 		t.Fatal("single player matched without a partner")

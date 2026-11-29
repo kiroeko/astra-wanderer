@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/matchmaking"
 )
 
 const maxMatchStringValues = 16
@@ -45,7 +46,7 @@ func acceptsMatchString(properties map[string][]string, key, value string) bool 
 	return declared && ValidKey(value, 48) && (len(values) == 0 || slices.Contains(values, value))
 }
 
-func normalizeMatchStrings(mode Mode, request *MatchRequest) error {
+func normalizeMatchStrings(mode Mode, request *matchmaking.Request) error {
 	if len(request.StringProperties) > roomdirectory.MaxRoomLabels || len(request.StringFilters) > roomdirectory.MaxRoomLabels ||
 		request.RoomID != "" && (len(request.StringProperties) != 0 || len(request.StringFilters) != 0) {
 		return ErrInvalid

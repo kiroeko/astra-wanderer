@@ -19,6 +19,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/core/gns"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/wire"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 	"google.golang.org/protobuf/proto"
 )
@@ -77,7 +78,7 @@ func TestPostgresRoomCheckpointSourceProcess(t *testing.T) {
 	players := make([]Character, 2)
 	for i := range players {
 		session, character := roomTestPlayer(t, ctx, store)
-		character.roomAccess = &roomAccessRef{Session: session.SessionID}
+		character.roomAccess = &admission.AccessRef{Session: session.SessionID}
 		players[i] = character
 	}
 	view, err := host.create(ctx, players[0].AccountID, roomdirectory.CreateRoom{Name: "Recovery process", Mode: mode.Key}, rand.Text(), false)
@@ -163,7 +164,7 @@ func TestPostgresRoomCheckpointSurvivesNativeHostTermination(t *testing.T) {
 		t.Fatalf("source process stopped before %q: %v", prefix, reader.Err())
 		return ""
 	}
-	var grants []JoinGrant
+	var grants []admission.Grant
 	if err := json.Unmarshal([]byte(waitForLine("RECOVERY_ROOM ")), &grants); err != nil || len(grants) != 2 {
 		t.Fatalf("source process returned invalid grants: %v", err)
 	}

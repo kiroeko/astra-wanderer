@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"sort"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/matchmaking"
 )
 
 // MatchWaitStage changes the mode's preferred group size and level spread
@@ -54,7 +56,7 @@ func cloneMatchWaitStages(stages []MatchWaitStage) []MatchWaitStage {
 
 const unrestrictedMatchGap = -1
 
-func matchWaitRequirements(ticket *matchTicket, capacity int, age time.Duration, stages []MatchWaitStage) (players, gap int) {
+func matchWaitRequirements(ticket *matchmaking.Ticket, capacity int, age time.Duration, stages []MatchWaitStage) (players, gap int) {
 	players, gap = ticket.Data.Request.MinPlayers, ticket.Data.Request.MaxLevelGap
 	if gap == 0 {
 		gap = unrestrictedMatchGap // The request uses zero for an unspecified hard gap.

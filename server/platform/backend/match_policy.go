@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/matchmaking"
 )
 
 // MatchPolicy is trusted, in-process code outside the simulation tick. Hooks
@@ -14,7 +16,7 @@ import (
 // platform. Another host can retry a hook whose result was not committed.
 type MatchPolicy struct {
 	Compare      MatchCompare
-	OnGroupReady func(context.Context, MatchBatchView) (MatchRoomPlan, error)
+	OnGroupReady func(context.Context, MatchBatchView) (matchmaking.RoomPlan, error)
 	// Group selects disjoint groups of whole tickets from one mode's queue.
 	// A nil selector uses the built-in search.
 	Group MatchGroupSelector
@@ -55,10 +57,10 @@ type MatchTicketView struct {
 	Region    string
 	LowLevel  int
 	HighLevel int
-	data      *matchData
+	data      *matchmaking.TicketData
 }
 
-func matchTicketView(ticket *matchTicket) MatchTicketView {
+func matchTicketView(ticket *matchmaking.Ticket) MatchTicketView {
 	data := &ticket.Data
 	return MatchTicketView{ID: ticket.ID, CreatedAt: ticket.Created, PartyID: data.Request.PartyID, Region: data.Request.Region,
 		LowLevel: data.LowLevel, HighLevel: data.HighLevel, data: data}
@@ -91,7 +93,7 @@ type MatchGroupView struct{ selected []*searchParty }
 
 func (view MatchGroupView) Len() int { return len(view.selected) }
 func (view MatchGroupView) Ticket(index int) MatchTicketView {
-	return matchTicketView(view.selected[index].matchTicket)
+	return matchTicketView(view.selected[index].Ticket)
 }
 
 // MatchBatchView retains the same ID and ticket order across retries.
@@ -99,13 +101,6 @@ type MatchBatchView struct {
 	ID      string
 	Mode    string
 	Tickets []MatchTicketView
-}
-
-// MatchRoomPlan chooses an existing room of the same mode or names a room for
-// the platform to allocate. The zero value uses the default hidden room.
-type MatchRoomPlan struct {
-	RoomID   string `json:"room_id,omitempty"`
-	RoomName string `json:"room_name,omitempty"`
 }
 
 // ErrMatchGroupRejected requests a terminal result for this ready batch.
@@ -177,7 +172,7 @@ func runMatchPolicy[T any](ctx context.Context, matcher *Matchmaker, mode, stage
 	}
 }
 
-func (m *Matchmaker) readyBatch(ctx context.Context, tickets []*matchTicket) error {
+func (m *Matchmaker) readyBatch(ctx context.Context, tickets []*matchmaking.Ticket) error {
 	anchor := tickets[0]
 	mode := anchor.Data.Request.Mode
 	hook := m.rooms.modes[mode].Matchmaking.OnGroupReady
@@ -194,7 +189,7 @@ func (m *Matchmaker) readyBatch(ctx context.Context, tickets []*matchTicket) err
 		}
 		return strings.Compare(a.ID, b.ID)
 	})
-	plan, err := runMatchPolicy(ctx, m, mode, "group-ready", matchReadyTimeout, func(work context.Context) (MatchRoomPlan, error) {
+	plan, err := runMatchPolicy(ctx, m, mode, "group-ready", matchReadyTimeout, func(work context.Context) (matchmaking.RoomPlan, error) {
 		return hook(work, group)
 	})
 	if err != nil {
@@ -206,25 +201,18 @@ func (m *Matchmaker) readyBatch(ctx context.Context, tickets []*matchTicket) err
 		return m.failPreparation(ctx, tickets, &matchPolicyError{mode, "group-ready", ErrMatchGroupRejected})
 	}
 	plan.RoomName = name
-	return m.coordinate(ctx, 1, func() error { return m.commitMatchPlan(ctx, tickets, plan) })
+	return m.coordinate(ctx, 1, func() error { return m.queue().CommitPlan(ctx, tickets, plan) })
 }
 
-func (m *Matchmaker) failPreparation(ctx context.Context, tickets []*matchTicket, cause error) error {
+func (m *Matchmaker) failPreparation(ctx context.Context, tickets []*matchmaking.Ticket, cause error) error {
 	err := m.coordinate(ctx, 1, func() error {
 		if errors.Is(cause, ErrMatchGroupRejected) || errors.Is(cause, errMatchPolicyPanic) {
-			return m.failMatchBatch(ctx, tickets)
+			return m.queue().FailBatch(ctx, tickets)
 		}
-		return m.delayMatchBatch(ctx, tickets[0].Batch)
+		return m.queue().DelayBatch(ctx, tickets[0].Batch)
 	})
 	if err != nil {
 		return err
 	}
 	return cause
-}
-
-func (ticket *matchTicket) destinationRoom() string {
-	if ticket.Data.RoomPlan != nil {
-		return ticket.Data.RoomPlan.RoomID
-	}
-	return ticket.Data.Request.RoomID
 }

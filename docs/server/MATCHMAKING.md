@@ -1,5 +1,7 @@
 # 匹配玩法扩展
 
+匹配服务持有票据、匹配队列游标、确认票数、分房重试和最终席位回执。它通过 PostgreSQL 协调入口和匹配工作宿主。后端按各玩法策略选人并请求房间宿主分配席位，席位结果与匹配通知修订一起提交。[匹配服务](../../server/platform/services/rooms/matchmaking) · [跨宿主回归](../../server/platform/backend/match_scheduler_postgres_test.go)
+
 服务端玩法可以通过 Go 的 `backend.Mode.Matchmaking` 注册 `backend.MatchPolicy`。客户端继续使用同一套匹配、取消和席位接口。数值、字符串、标签、地区和等级条件仍按[匹配协议](BACKEND.md#大厅筛选与实时更新)执行。
 
 ## 集群调度

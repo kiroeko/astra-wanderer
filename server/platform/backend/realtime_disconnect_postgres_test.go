@@ -18,6 +18,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/community/inbox"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/matchmaking"
 )
 
 func TestPostgresRealtimeDisconnectAcrossHosts(t *testing.T) {
@@ -192,9 +193,9 @@ func TestPostgresRealtimeDisconnectMatchGrantIsBoundToOriginalLogin(t *testing.T
 		t.Fatal(err)
 	}
 	opponent, opponentCharacter := roomTestPlayer(t, ctx, store)
-	request := MatchRequest{Mode: mode.Key, CharacterID: character.ID}
+	request := matchmaking.Request{Mode: mode.Key, CharacterID: character.ID}
 	waiting := submitMatchPolicy(t, ctx, entry, target, request)
-	offered := submitMatchPolicy(t, ctx, worker, opponent, MatchRequest{Mode: mode.Key, CharacterID: opponentCharacter.ID})
+	offered := submitMatchPolicy(t, ctx, worker, opponent, matchmaking.Request{Mode: mode.Key, CharacterID: opponentCharacter.ID})
 	if offered.Confirmation == nil {
 		t.Fatal("the match did not enter confirmation")
 	}
@@ -214,7 +215,7 @@ func TestPostgresRealtimeDisconnectMatchGrantIsBoundToOriginalLogin(t *testing.T
 	roomTestRequest(t, ctx, worker, http.MethodPost, "/v1/matchmaking", sibling.AccessToken, string(payload), http.StatusForbidden, nil)
 	confirmMatch(t, ctx, entry, sibling, waiting.ID, group, true, http.StatusForbidden)
 
-	for _, status := range []MatchStatus{
+	for _, status := range []matchmaking.Status{
 		submitMatchPolicy(t, ctx, entry, target, request),
 		confirmMatch(t, ctx, worker, target, waiting.ID, group, true, http.StatusOK),
 	} {

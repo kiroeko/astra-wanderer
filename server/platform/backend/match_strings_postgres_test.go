@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/matchmaking"
 )
 
 func TestPostgresMatchStringFiltersAcrossHosts(t *testing.T) {
@@ -38,22 +39,22 @@ func TestPostgresMatchStringFiltersAcrossHosts(t *testing.T) {
 		t.Fatalf("mode did not advertise enum and unrestricted properties: %+v", modes)
 	}
 	label := rand.Text()
-	request := func(character Character, role, locale string, filters map[string][]string) MatchRequest {
-		return MatchRequest{Mode: mode, CharacterID: character.ID, Labels: map[string]string{"phase": label},
+	request := func(character Character, role, locale string, filters map[string][]string) matchmaking.Request {
+		return matchmaking.Request{Mode: mode, CharacterID: character.ID, Labels: map[string]string{"phase": label},
 			StringProperties: map[string]string{"role": role, "locale": locale}, StringFilters: filters}
 	}
 	const path = "/v1/matchmaking"
-	submit := func(host *httptest.Server, player Session, request MatchRequest, code int) MatchStatus {
+	submit := func(host *httptest.Server, player Session, request matchmaking.Request, code int) matchmaking.Status {
 		t.Helper()
 		body, err := json.Marshal(request)
 		if err != nil {
 			t.Fatal(err)
 		}
-		var reply MatchStatus
+		var reply matchmaking.Status
 		roomTestRequest(t, ctx, host, http.MethodPost, path, player.AccessToken, string(body), code, &reply)
 		return reply
 	}
-	invalid := []MatchRequest{
+	invalid := []matchmaking.Request{
 		{StringProperties: map[string]string{"unknown": "yes"}},
 		{StringProperties: map[string]string{"role": "string-outside-the-enum"}},
 		{StringProperties: map[string]string{"locale": "with whitespace"}},
@@ -78,14 +79,14 @@ func TestPostgresMatchStringFiltersAcrossHosts(t *testing.T) {
 	retry.StringFilters["role"] = []string{"scout"}
 	submit(worker, owner, retry, http.StatusConflict)
 	workerMatcher := &worker.Config.Handler.(*API).matcher
-	if ticket, _, err := workerMatcher.ticketFor(ctx, owner.ID); err != nil || ticket == nil ||
+	if ticket, _, err := workerMatcher.queue().TicketFor(ctx, owner.ID); err != nil || ticket == nil ||
 		!slices.Equal(ticket.Data.Request.StringFilters["role"], []string{"fighter", "scout"}) {
 		t.Fatalf("other host did not read the canonical filters from PostgreSQL: %+v %v", ticket, err)
 	}
 
 	for _, candidate := range []struct {
 		user    Session
-		request MatchRequest
+		request matchmaking.Request
 	}{
 		{oneWay, request(oneWayCharacter, "fighter", "Zh", map[string][]string{"role": {"scout"}})},
 		{wrongCase, request(wrongCaseCharacter, "scout", "zh", map[string][]string{"role": {"healer"}})},
@@ -99,13 +100,13 @@ func TestPostgresMatchStringFiltersAcrossHosts(t *testing.T) {
 	if found.State != "matched" || found.Grant == nil || found.Grant.Room.Labels["phase"] != label || len(found.Grant.Room.Labels) != 1 {
 		t.Fatalf("compatible cross-host request failed or copied ticket properties into the room: %+v", found)
 	}
-	var matched MatchStatus
+	var matched matchmaking.Status
 	roomTestRequest(t, ctx, entry, http.MethodGet, path+"/current", owner.AccessToken, "", http.StatusOK, &matched)
 	if matched.State != "matched" || matched.Grant == nil || matched.Grant.Room.ID != found.Grant.Room.ID {
 		t.Fatalf("the oldest ticket was not matched with its compatible peer: %+v", matched)
 	}
 	for _, rejected := range []Session{oneWay, wrongCase} {
-		var pending MatchStatus
+		var pending matchmaking.Status
 		roomTestRequest(t, ctx, entry, http.MethodGet, path+"/current", rejected.AccessToken, "", http.StatusOK, &pending)
 		if pending.State != "queued" {
 			t.Fatalf("an incompatible candidate did not keep its queue position: %+v", pending)

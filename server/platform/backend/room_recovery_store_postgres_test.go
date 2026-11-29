@@ -15,6 +15,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/wire"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 	"google.golang.org/protobuf/proto"
 )
@@ -76,7 +77,7 @@ func prepareRecoveryDirectory(t *testing.T, ctx context.Context, commit func(con
 		wires: map[*Rooms]*lateRoomWire{old: wire, left: leftWire, right: rightWire}}
 	for index := range f.players {
 		player, character := roomTestPlayer(t, ctx, store)
-		character.roomAccess = &roomAccessRef{Session: player.SessionID}
+		character.roomAccess = &admission.AccessRef{Session: player.SessionID}
 		f.players[index], f.characters[index] = player, character
 	}
 	var err error

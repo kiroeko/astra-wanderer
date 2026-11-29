@@ -60,15 +60,6 @@ type ModeView struct {
 	Ranked            bool                `json:"ranked,omitempty"`
 }
 
-type JoinGrant struct {
-	Room                roomdirectory.RoomView `json:"room"`
-	Character           string                 `json:"character_id"`
-	Ticket              string                 `json:"ticket"`
-	ExpiresAt           time.Time              `json:"expires_at"`
-	Map                 json.RawMessage        `json:"map,omitempty"`
-	AuthorityGeneration string                 `json:"authority_generation,omitempty"`
-}
-
 type roomInstance struct {
 	room          *netcode.Room
 	definition    roomdirectory.CreateRoom
@@ -469,11 +460,11 @@ func (r *Rooms) withOccupancy(view roomdirectory.RoomView, room *netcode.Room) r
 	return view
 }
 
-func (r *Rooms) Reserve(ctx context.Context, roomID string, characters []Character) ([]JoinGrant, error) {
+func (r *Rooms) Reserve(ctx context.Context, roomID string, characters []Character) ([]admission.Grant, error) {
 	return r.reserve(ctx, roomID, characters, nil)
 }
 
-func (r *Rooms) reserve(ctx context.Context, roomID string, characters []Character, filter *JoinRoomFilter) ([]JoinGrant, error) {
+func (r *Rooms) reserve(ctx context.Context, roomID string, characters []Character, filter *JoinRoomFilter) ([]admission.Grant, error) {
 	r.admitMu.Lock()
 	defer r.admitMu.Unlock()
 	if err := ctx.Err(); err != nil {
@@ -512,7 +503,7 @@ func (r *Rooms) reserve(ctx context.Context, roomID string, characters []Charact
 			}
 			r.roomAccessAfter = after
 		}
-		members := make([]admissionRef, len(characters))
+		members := make([]admission.Member, len(characters))
 		for index, character := range characters {
 			members[index] = admissionMember(character)
 		}
@@ -584,7 +575,7 @@ func (r *Rooms) reserve(ctx context.Context, roomID string, characters []Charact
 			placements = slices.Clone(characters)
 			for i := range placements {
 				bound := r.placements[placements[i].ID].access
-				placements[i].roomAccess = &roomAccessRef{Generation: &bound.generation, Session: bound.session}
+				placements[i].roomAccess = &admission.AccessRef{Generation: &bound.generation, Session: bound.session}
 			}
 		}
 		if err := r.directory.claim(ctx, roomID, placements); err != nil {
@@ -612,7 +603,7 @@ func (r *Rooms) reserve(ctx context.Context, roomID string, characters []Charact
 	return r.reservationGrants(item.room.Name(), mode, characters, reserved), nil
 }
 
-func (r *Rooms) replayModeReservations(ctx context.Context, room *netcode.Room, mode Mode, characters []Character) ([]JoinGrant, error) {
+func (r *Rooms) replayModeReservations(ctx context.Context, room *netcode.Room, mode Mode, characters []Character) ([]admission.Grant, error) {
 	ids := make([]string, len(characters))
 	for i, character := range characters {
 		ids[i] = character.ID
@@ -627,14 +618,14 @@ func (r *Rooms) replayModeReservations(ctx context.Context, room *netcode.Room, 
 	return r.reservationGrants(room.Name(), mode, characters, reserved), nil
 }
 
-func (r *Rooms) reservationGrants(roomID string, mode Mode, characters []Character, reserved []netcode.SeatReservation) []JoinGrant {
+func (r *Rooms) reservationGrants(roomID string, mode Mode, characters []Character, reserved []netcode.SeatReservation) []admission.Grant {
 	r.mu.RLock()
 	view := r.view(r.items[roomID])
 	r.mu.RUnlock()
-	grants := make([]JoinGrant, len(reserved))
+	grants := make([]admission.Grant, len(reserved))
 	for index, seat := range reserved {
 		id := characters[index].ID
-		grants[index] = JoinGrant{
+		grants[index] = admission.Grant{
 			Room: view, Character: id, Ticket: base64.RawURLEncoding.EncodeToString(seat.Ticket[:]), ExpiresAt: seat.ExpiresAt,
 			Map: slices.Clone(mode.PublicMap), AuthorityGeneration: r.recoveryGeneration(mode),
 		}

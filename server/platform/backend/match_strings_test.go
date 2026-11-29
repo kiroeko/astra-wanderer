@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/matchmaking"
 )
 
 func TestMatchStringSelectionChecksEveryPair(t *testing.T) {
@@ -22,11 +24,11 @@ func TestMatchStringSelectionChecksEveryPair(t *testing.T) {
 	missingLocale.Data.Request.StringProperties = map[string]string{"role": "scout"}
 	match.Data.Request.StringProperties = map[string]string{"role": "scout", "locale": "zh"}
 	match.Data.Request.StringFilters = map[string][]string{"role": {"healer", "scout"}}
-	queue := []*matchTicket{anchor, second, wrongRole, missingLocale, match}
-	if got := chooseMatch(queue, 3, now); !slices.Equal(got, []*matchTicket{anchor, second, match}) {
+	queue := []*matchmaking.Ticket{anchor, second, wrongRole, missingLocale, match}
+	if got := chooseMatch(queue, 3, now); !slices.Equal(got, []*matchmaking.Ticket{anchor, second, match}) {
 		t.Fatalf("selection ignored another candidate's filters: %v", got)
 	}
-	if got := chooseMatch([]*matchTicket{anchor, second, missingLocale}, 3, now); len(got) != 0 {
+	if got := chooseMatch([]*matchmaking.Ticket{anchor, second, missingLocale}, 3, now); len(got) != 0 {
 		t.Fatalf("an omitted locale passed an explicit filter: %v", got)
 	}
 }
@@ -51,7 +53,7 @@ func TestMatchStringDeclarationsAndCanonicalSets(t *testing.T) {
 		}
 	}
 	original := []string{"scout", "fighter", "scout"}
-	request := MatchRequest{StringFilters: map[string][]string{"role": original}}
+	request := matchmaking.Request{StringFilters: map[string][]string{"role": original}}
 	if err := normalizeMatchStrings(Mode{StringProperties: rules}, &request); err != nil {
 		t.Fatal(err)
 	}

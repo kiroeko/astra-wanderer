@@ -17,6 +17,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/core/wire"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/matchmaking"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -48,7 +49,7 @@ func TestPostgresModeAdmissionAcrossHosts(t *testing.T) {
 	}
 	reserveURL := "/v1/rooms/" + room.ID + "/reservations"
 	characterJSON := func(character Character) string { return fmt.Sprintf(`{"character_id":%q}`, character.ID) }
-	var retainedGrant, shortGrant JoinGrant
+	var retainedGrant, shortGrant admission.Grant
 	roomTestRequest(t, ctx, entry, http.MethodPost, reserveURL, retained.AccessToken, characterJSON(retainedCharacter), 201, &retainedGrant)
 	short := time.Second
 	if err := local.UpdateAdmission(ctx, netcode.AdmissionUpdate{ReservationTTL: &short}); err != nil {
@@ -62,9 +63,9 @@ func TestPostgresModeAdmissionAcrossHosts(t *testing.T) {
 
 	// Preserve an already queued placement without letting submit's inline sweep run it.
 	entryMatcher := &entry.Config.Handler.(*API).matcher
-	work := MatchRequest{Mode: mode.Key, CharacterID: matchCharacter.ID, RoomID: room.ID}
-	var before MatchStatus
-	err = entryMatcher.withMatchGate(ctx, matchModeGate(mode.Key), 1, func() error {
+	work := matchmaking.Request{Mode: mode.Key, CharacterID: matchCharacter.ID, RoomID: room.ID}
+	var before matchmaking.Status
+	err = entryMatcher.queue().Gate(ctx, matchmaking.ModeGate(mode.Key), time.Second, func() error {
 		before = submitMatchPolicy(t, ctx, entry, matcher, work)
 		return nil
 	})
@@ -120,7 +121,7 @@ func TestPostgresModeAdmissionAcrossHosts(t *testing.T) {
 	roomTestRequest(t, ctx, entry, http.MethodPost, "/v1/rooms/"+unrelated.ID+"/reservations", visitor.AccessToken,
 		characterJSON(visitorCharacter), 201, nil)
 
-	var replay JoinGrant
+	var replay admission.Grant
 	roomTestRequest(t, ctx, entry, http.MethodPost, reserveURL, retained.AccessToken, characterJSON(retainedCharacter), 201, &replay)
 	if replay.Ticket != retainedGrant.Ticket || !replay.ExpiresAt.Equal(retainedGrant.ExpiresAt) {
 		t.Fatalf("pause reissued an existing ticket: %+v vs %+v", replay, retainedGrant)

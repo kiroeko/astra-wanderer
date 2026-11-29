@@ -22,6 +22,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/core/gns"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/wire"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 	"google.golang.org/protobuf/proto"
 )
@@ -104,7 +105,7 @@ func TestPostgresNativeArenaContinuesAfterProductionHostLoss(t *testing.T) {
 	var pilot *gns.Endpoint
 	var link netcode.Connection
 	for i, character := range characters {
-		var grant backend.JoinGrant
+		var grant admission.Grant
 		if code, err := nativeRecoveryHTTP(ctx, original+"/v1/rooms/"+room.ID+"/reservations", players[i].AccessToken,
 			map[string]string{"character_id": character.ID}, &grant); err != nil || code != http.StatusCreated {
 			t.Fatalf("reserve arena seat: %d %v", code, err)

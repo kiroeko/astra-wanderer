@@ -13,6 +13,7 @@ import (
 	"time"
 
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/matchmaking"
 )
 
 func createConfirmationParty(t *testing.T, ctx context.Context, store *Store, entry, worker *httptest.Server) (Session, Session, string) {
@@ -46,8 +47,8 @@ func TestPostgresMatchConfirmationNeverAllocatesAnExpiredPartialBatch(t *testing
 	_, _, entry, worker := roomTestHostsWithWorker(t, ctx, store, rule)
 	first, firstCharacter := roomTestPlayer(t, ctx, store)
 	last, lastCharacter := roomTestPlayer(t, ctx, store)
-	a := submitMatchPolicy(t, ctx, entry, first, MatchRequest{Mode: mode, CharacterID: firstCharacter.ID})
-	b := submitMatchPolicy(t, ctx, worker, last, MatchRequest{Mode: mode, CharacterID: lastCharacter.ID})
+	a := submitMatchPolicy(t, ctx, entry, first, matchmaking.Request{Mode: mode, CharacterID: firstCharacter.ID})
+	b := submitMatchPolicy(t, ctx, worker, last, matchmaking.Request{Mode: mode, CharacterID: lastCharacter.ID})
 	if b.Confirmation == nil {
 		t.Fatal("proposal missing")
 	}
@@ -56,14 +57,14 @@ func TestPostgresMatchConfirmationNeverAllocatesAnExpiredPartialBatch(t *testing
 	if err := matcher.coordinate(ctx, 1, func() error {
 		// Simulate the entry point stopping immediately after the last vote
 		// committed, and time passing before another host loads its batch.
-		ticket, _, err := matcher.ticketFor(ctx, last.ID)
+		ticket, _, err := matcher.queue().TicketFor(ctx, last.ID)
 		if err != nil {
 			return err
 		}
 		if ticket == nil {
 			return ErrNotFound
 		}
-		ready, err := matcher.agreeConfirmation(ctx, last.ID, ticket)
+		ready, err := matcher.queue().AgreeConfirmation(ctx, last.ID, ticket)
 		if err != nil {
 			return err
 		}
@@ -73,7 +74,7 @@ func TestPostgresMatchConfirmationNeverAllocatesAnExpiredPartialBatch(t *testing
 		if _, err := store.db.ExecContext(ctx, `UPDATE match_tickets SET expires_at = statement_timestamp() - INTERVAL '1 second' WHERE id = $1`, a.ID); err != nil {
 			return err
 		}
-		group, err := matcher.candidates(ctx, mode, b.Confirmation.ID)
+		group, err := matcher.queue().Candidates(ctx, mode, b.Confirmation.ID)
 		if err != nil {
 			return err
 		}
@@ -101,16 +102,16 @@ func matchConfirmationPath(ticket, confirmation string) string {
 	return "/v1/matchmaking/tickets/" + ticket + "/confirmations/" + confirmation
 }
 
-func matchConfirmationStatus(t *testing.T, ctx context.Context, host *httptest.Server, player Session) MatchStatus {
+func matchConfirmationStatus(t *testing.T, ctx context.Context, host *httptest.Server, player Session) matchmaking.Status {
 	t.Helper()
-	var status MatchStatus
+	var status matchmaking.Status
 	roomTestRequest(t, ctx, host, http.MethodGet, "/v1/matchmaking/current", player.AccessToken, "", http.StatusOK, &status)
 	return status
 }
 
-func confirmMatch(t *testing.T, ctx context.Context, host *httptest.Server, player Session, ticket, batch string, accept bool, code int) MatchStatus {
+func confirmMatch(t *testing.T, ctx context.Context, host *httptest.Server, player Session, ticket, batch string, accept bool, code int) matchmaking.Status {
 	t.Helper()
-	var status MatchStatus
+	var status matchmaking.Status
 	roomTestRequest(t, ctx, host, http.MethodPost, matchConfirmationPath(ticket, batch), player.AccessToken,
 		fmt.Sprintf(`{"accept":%t}`, accept), code, &status)
 	return status
@@ -123,9 +124,9 @@ func TestPostgresMatchConfirmationAcrossHosts(t *testing.T) {
 	const mode = "confirm-seats"
 	var plans atomic.Int32
 	rule := useMatchPolicy(mode, MatchPolicy{ConfirmationTimeout: 30 * time.Second,
-		OnGroupReady: func(context.Context, MatchBatchView) (MatchRoomPlan, error) {
+		OnGroupReady: func(context.Context, MatchBatchView) (matchmaking.RoomPlan, error) {
 			plans.Add(1)
-			return MatchRoomPlan{RoomName: "Confirmed arena"}, nil
+			return matchmaking.RoomPlan{RoomName: "Confirmed arena"}, nil
 		},
 	})
 	rule.Options.Config.MaxPlayers = 3
@@ -135,8 +136,8 @@ func TestPostgresMatchConfirmationAcrossHosts(t *testing.T) {
 	solo, character := roomTestPlayer(t, ctx, store)
 	outsider := roomTestSession(t, ctx, store, Player, "game")
 	labels := map[string]string{"phase": rand.Text()}
-	queued := submitMatchPolicy(t, ctx, entry, leader, MatchRequest{Mode: mode, PartyID: party, Labels: labels})
-	offered := submitMatchPolicy(t, ctx, worker, solo, MatchRequest{Mode: mode, CharacterID: character.ID, Labels: labels})
+	queued := submitMatchPolicy(t, ctx, entry, leader, matchmaking.Request{Mode: mode, PartyID: party, Labels: labels})
+	offered := submitMatchPolicy(t, ctx, worker, solo, matchmaking.Request{Mode: mode, CharacterID: character.ID, Labels: labels})
 	if queued.State != "queued" || offered.State != "confirming" || offered.Grant != nil ||
 		offered.Confirmation == nil || offered.Confirmation.Players != 3 || offered.Confirmation.Accepted != 0 ||
 		!offered.Confirmation.Deadline.Before(offered.ExpiresAt) || plans.Load() != 0 {
@@ -151,7 +152,7 @@ func TestPostgresMatchConfirmationAcrossHosts(t *testing.T) {
 	confirmMatch(t, ctx, worker, member, queued.ID, rand.Text(), true, http.StatusNotFound)
 	roomTestRequest(t, ctx, entry, http.MethodPost, matchConfirmationPath(queued.ID, batch), leader.AccessToken,
 		`{}`, http.StatusBadRequest, nil)
-	topics := map[string]uint64{matchTopic(leader.ID): 0, matchTopic(member.ID): 0, matchTopic(solo.ID): 0}
+	topics := map[string]uint64{matchmaking.Topic(leader.ID): 0, matchmaking.Topic(member.ID): 0, matchmaking.Topic(solo.ID): 0}
 	if err := store.liveVersions(ctx, topics); err != nil {
 		t.Fatal(err)
 	}
@@ -162,7 +163,7 @@ func TestPostgresMatchConfirmationAcrossHosts(t *testing.T) {
 			t.Fatalf("duplicate acceptance changed progress: %+v", receipt)
 		}
 	}
-	after := map[string]uint64{matchTopic(leader.ID): 0, matchTopic(member.ID): 0, matchTopic(solo.ID): 0}
+	after := map[string]uint64{matchmaking.Topic(leader.ID): 0, matchmaking.Topic(member.ID): 0, matchmaking.Topic(solo.ID): 0}
 	if err := store.liveVersions(ctx, after); err != nil {
 		t.Fatal(err)
 	}
@@ -235,7 +236,7 @@ func TestPostgresMatchConfirmationAcrossHosts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	explicit := submitMatchPolicy(t, ctx, entry, direct, MatchRequest{Mode: mode, CharacterID: directCharacter.ID, RoomID: existing.ID})
+	explicit := submitMatchPolicy(t, ctx, entry, direct, matchmaking.Request{Mode: mode, CharacterID: directCharacter.ID, RoomID: existing.ID})
 	if explicit.State != "matched" || explicit.Confirmation != nil || explicit.Grant == nil ||
 		explicit.Grant.Room.ID != existing.ID || plans.Load() != 1 {
 		t.Fatalf("confirmations changed explicit room reservations: %+v", explicit)
@@ -253,7 +254,7 @@ func TestPostgresMatchConfirmationDeclineAndExpiry(t *testing.T) {
 	leader, member, party := createConfirmationParty(t, ctx, store, entry, worker)
 	solo, character := roomTestPlayer(t, ctx, store)
 	labels := map[string]string{"phase": rand.Text()}
-	partyRequest, soloRequest := MatchRequest{Mode: mode, PartyID: party, Labels: labels}, MatchRequest{Mode: mode, CharacterID: character.ID, Labels: labels}
+	partyRequest, soloRequest := matchmaking.Request{Mode: mode, PartyID: party, Labels: labels}, matchmaking.Request{Mode: mode, CharacterID: character.ID, Labels: labels}
 	original := submitMatchPolicy(t, ctx, entry, solo, soloRequest)
 	expectRequeued := func() {
 		t.Helper()
@@ -271,7 +272,7 @@ func TestPostgresMatchConfirmationDeclineAndExpiry(t *testing.T) {
 	confirmMatch(t, ctx, worker, solo, original.ID, oldBatch, true, http.StatusOK)
 	for _, host := range []*httptest.Server{entry, worker} {
 		declined := confirmMatch(t, ctx, host, member, first.ID, oldBatch, false, http.StatusOK)
-		if declined.State != "failed" || declined.Failure != confirmationDeclined || declined.Grant != nil {
+		if declined.State != "failed" || declined.Failure != matchmaking.ConfirmationDeclined || declined.Grant != nil {
 			t.Fatalf("decline was not durable: %+v", declined)
 		}
 	}
@@ -291,12 +292,12 @@ func TestPostgresMatchConfirmationDeclineAndExpiry(t *testing.T) {
 		t.Fatal(err)
 	}
 	workerMatcher := &worker.Config.Handler.(*API).matcher
-	if err := workerMatcher.coordinate(ctx, 1, func() error { return workerMatcher.prune(ctx) }); err != nil {
+	if err := workerMatcher.coordinate(ctx, 1, func() error { return workerMatcher.queue().Prune(ctx) }); err != nil {
 		t.Fatal(err)
 	}
 	for _, account := range []Session{leader, member} {
 		status := matchConfirmationStatus(t, ctx, entry, account)
-		if status.State != "failed" || status.Failure != confirmationTimeout || status.Grant != nil {
+		if status.State != "failed" || status.Failure != matchmaking.ConfirmationTimeout || status.Grant != nil {
 			t.Fatalf("timeout split the original party: %+v", status)
 		}
 	}
@@ -322,7 +323,7 @@ func TestPostgresMatchConfirmationDeclineAndExpiry(t *testing.T) {
 	}
 	roomTestRequest(t, ctx, entry, http.MethodDelete, "/v1/matchmaking/tickets/"+fourth.ID, leader.AccessToken, "", http.StatusNoContent, nil)
 	status := matchConfirmationStatus(t, ctx, worker, solo)
-	if status.State != "failed" || status.Failure != confirmationTimeout {
+	if status.State != "failed" || status.Failure != matchmaking.ConfirmationTimeout {
 		t.Fatalf("late cancellation bypassed the deadline for the other unconfirmed ticket: %+v", status)
 	}
 	var rooms int

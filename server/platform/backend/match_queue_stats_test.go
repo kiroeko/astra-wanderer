@@ -3,6 +3,8 @@ package backend
 import (
 	"strings"
 	"testing"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/matchmaking"
 )
 
 func TestMatchQueueLatencyWindowAndMetrics(t *testing.T) {
@@ -12,7 +14,7 @@ func TestMatchQueueLatencyWindowAndMetrics(t *testing.T) {
 	stats.observe("arena", 129, []float64{0.64}, false)
 	stats.observe("arena", 129, []float64{0.002}, true)
 	stats.observe("other", 129, []float64{10}, false)
-	queues := []matchQueueView{{matchQueueOccupancy: matchQueueOccupancy{Mode: "arena", QueuedGroups: 4, InFlightGroups: 2}}}
+	queues := []matchQueueView{{QueueOccupancy: matchmaking.QueueOccupancy{Mode: "arena", QueuedGroups: 4, InFlightGroups: 2}}}
 	stats.snapshot(queues, 129)
 	arena := queues[0]
 	if wait := arena.MatchWait; wait.Samples != 5 || !isBound(wait.P50Seconds, 0.16) || !isBound(wait.P95Seconds, 2) || !isBound(wait.P99Seconds, 2) {

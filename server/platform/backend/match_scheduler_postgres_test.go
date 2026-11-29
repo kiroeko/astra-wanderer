@@ -13,6 +13,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/matchmaking"
 )
 
 func TestPostgresMatchSchedulerUsesDurableConfirmationAcrossRoles(t *testing.T) {
@@ -26,9 +27,9 @@ func TestPostgresMatchSchedulerUsesDurableConfirmationAcrossRoles(t *testing.T) 
 	var calls atomic.Int32
 	mode := useMatchPolicy(modeKey, MatchPolicy{
 		ConfirmationTimeout: 8 * time.Second,
-		OnGroupReady: func(_ context.Context, _ MatchBatchView) (MatchRoomPlan, error) {
+		OnGroupReady: func(_ context.Context, _ MatchBatchView) (matchmaking.RoomPlan, error) {
 			calls.Add(1)
-			return MatchRoomPlan{RoomName: "Coordinator planned match"}, nil
+			return matchmaking.RoomPlan{RoomName: "Coordinator planned match"}, nil
 		},
 	})
 	coordinator, err := NewRooms(nil, roomdirectory.Node{ID: rand.Text(), API: "http://127.0.0.1:7980", Role: roomdirectory.NodeMatchmaker}, []Mode{mode})
@@ -69,7 +70,7 @@ func TestPostgresMatchSchedulerUsesDurableConfirmationAcrossRoles(t *testing.T) 
 			}
 		}
 	}
-	waitFor := func(account, state string) MatchStatus {
+	waitFor := func(account, state string) matchmaking.Status {
 		t.Helper()
 		ticker := time.NewTicker(10 * time.Millisecond)
 		defer ticker.Stop()
@@ -91,11 +92,11 @@ func TestPostgresMatchSchedulerUsesDurableConfirmationAcrossRoles(t *testing.T) 
 
 	first, firstCharacter := roomTestPlayer(t, ctx, store)
 	second, secondCharacter := roomTestPlayer(t, ctx, store)
-	a, err := api.matcher.submit(ctx, first.Identity, MatchRequest{Mode: modeKey, CharacterID: firstCharacter.ID})
+	a, err := api.matcher.submit(ctx, first.Identity, matchmaking.Request{Mode: modeKey, CharacterID: firstCharacter.ID})
 	if err != nil || a.State != "queued" {
 		t.Fatalf("submit without scheduler: %+v, %v", a, err)
 	}
-	b, err := api.matcher.submit(ctx, second.Identity, MatchRequest{Mode: modeKey, CharacterID: secondCharacter.ID})
+	b, err := api.matcher.submit(ctx, second.Identity, matchmaking.Request{Mode: modeKey, CharacterID: secondCharacter.ID})
 	if err != nil || b.State != "queued" {
 		t.Fatalf("second submit did not defer grouping: %+v, %v", b, err)
 	}
@@ -140,7 +141,7 @@ func TestPostgresMatchSchedulerBalancesConfirmedBacklogAndFreshGroups(t *testing
 
 	type player struct {
 		session Session
-		request MatchRequest
+		request matchmaking.Request
 		ticket  string
 	}
 	submitPair := func() [2]player {
@@ -149,7 +150,7 @@ func TestPostgresMatchSchedulerBalancesConfirmedBacklogAndFreshGroups(t *testing
 		labels := map[string]string{"phase": rand.Text()}
 		for i := range pair {
 			session, character := roomTestPlayer(t, ctx, store)
-			request := MatchRequest{Mode: mode.Key, CharacterID: character.ID, Labels: labels}
+			request := matchmaking.Request{Mode: mode.Key, CharacterID: character.ID, Labels: labels}
 			status := submitMatchPolicy(t, ctx, entry, session, request)
 			if status.State != "queued" {
 				t.Fatalf("submission made progress before the sweep: %+v", status)
@@ -215,7 +216,7 @@ func TestPostgresMatchSchedulerBalancesConfirmedBacklogAndFreshGroups(t *testing
 			t.Fatalf("recovery consumed the wrong slots or lost its retry delay: batch %d, %s -> %s", i, originalRetry[i], after)
 		}
 	}
-	due, err := match.dueMatchBatches(ctx, mode.Key, matchModeBurst)
+	due, err := match.queue().DueBatches(ctx, mode.Key, matchModeBurst)
 	if err != nil || !slices.Equal(due, batches[2:]) {
 		t.Fatalf("only never-attempted batches should still be due: %v, %v", due, err)
 	}

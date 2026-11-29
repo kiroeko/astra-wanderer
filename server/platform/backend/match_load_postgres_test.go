@@ -14,7 +14,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/matchmaking"
 )
 
 func TestPostgresMatchHotQueueAcrossWindows(t *testing.T) {
@@ -133,7 +135,7 @@ func TestPostgresMatchHotQueueAcrossWindows(t *testing.T) {
 	}
 
 	var notices []time.Duration
-	matched := make([]MatchStatus, len(subscribers))
+	matched := make([]matchmaking.Status, len(subscribers))
 	for range subscribers {
 		select {
 		case update := <-observations:
@@ -283,7 +285,7 @@ func TestPostgresMatchHotQueueContinuesOnReplacement(t *testing.T) {
 	if err := first.matcher.Tick(ctx); err != nil {
 		t.Fatal(err)
 	}
-	position, err := first.matcher.queuePosition(ctx, mode.Key)
+	position, err := first.matcher.queue().Position(ctx, mode.Key)
 	if err != nil || position == nil {
 		t.Fatalf("first matcher failed to checkpoint its exhausted work: %+v %v", position, err)
 	}
@@ -293,15 +295,15 @@ func TestPostgresMatchHotQueueContinuesOnReplacement(t *testing.T) {
 	if err := first.rooms.ReleaseHost(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if reloaded, err := replacement.matcher.queuePosition(ctx, mode.Key); err != nil || reloaded == nil ||
-		!reloaded.created.Equal(position.created) || reloaded.id != position.id {
+	if reloaded, err := replacement.matcher.queue().Position(ctx, mode.Key); err != nil || reloaded == nil ||
+		!reloaded.Created.Equal(position.Created) || reloaded.ID != position.ID {
 		t.Fatalf("replacement's pool cannot read predecessor's cursor: %+v vs %+v, %v", reloaded, position, err)
 	}
 	if err := replacement.matcher.Tick(ctx); err != nil {
 		t.Fatal(err)
 	}
-	advanced, err := replacement.matcher.queuePosition(ctx, mode.Key)
-	if err != nil || advanced == nil || !advanced.created.After(position.created) {
+	advanced, err := replacement.matcher.queue().Position(ctx, mode.Key)
+	if err != nil || advanced == nil || !advanced.Created.After(position.Created) {
 		t.Fatalf("replacement restarted its scan at the queue head: %+v -> %+v, %v", position, advanced, err)
 	}
 	started := time.Now()
@@ -319,7 +321,7 @@ func TestPostgresMatchHotQueueContinuesOnReplacement(t *testing.T) {
 			t.Fatalf("replacement selected the wrong participants: %+v / %+v", selected, peer)
 		}
 		t.Logf("replacement reached the tail on pass %d after checkpointing %s, advancing to %s, and running %s without pacing",
-			pass, position.id, advanced.id, time.Since(started).Round(time.Millisecond))
+			pass, position.ID, advanced.ID, time.Since(started).Round(time.Millisecond))
 		return
 	}
 	t.Fatal("replacement never reached the tail after resuming a bounded search")
@@ -332,12 +334,12 @@ func TestPostgresMatchHotQueueAtAdmissionLimit(t *testing.T) {
 	mode := useMatchPolicy("queue-limit-"+rand.Text(), MatchPolicy{ConfirmationTimeout: 20 * time.Second})
 	mode.NumericProperties = []string{"rating"}
 	matcher, host := matchLoadHost(t, ctx, store, rand.Text()+rand.Text(), mode)
-	setMatchLoadQueueLimit(t, ctx, store, maxMatchQueueLimit)
-	seedMatchLoad(t, ctx, store, mode.Key, maxMatchQueueLimit-2)
-	left := submitMatchLoadPlayer(t, ctx, store, host, mode.Key, maxMatchQueueLimit, true)
-	right := submitMatchLoadPlayer(t, ctx, store, host, mode.Key, maxMatchQueueLimit, true)
+	setMatchLoadQueueLimit(t, ctx, store, matchmaking.MaxQueueLimit)
+	seedMatchLoad(t, ctx, store, mode.Key, matchmaking.MaxQueueLimit-2)
+	left := submitMatchLoadPlayer(t, ctx, store, host, mode.Key, matchmaking.MaxQueueLimit, true)
+	right := submitMatchLoadPlayer(t, ctx, store, host, mode.Key, matchmaking.MaxQueueLimit, true)
 	overflow, character := roomTestPlayer(t, ctx, store)
-	body, err := json.Marshal(MatchRequest{Mode: mode.Key, CharacterID: character.ID})
+	body, err := json.Marshal(matchmaking.Request{Mode: mode.Key, CharacterID: character.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -351,7 +353,7 @@ func TestPostgresMatchHotQueueAtAdmissionLimit(t *testing.T) {
 	if first.Confirmation == nil || second.Confirmation == nil || first.Confirmation.ID != second.Confirmation.ID {
 		t.Fatalf("the two compatible tickets at the queue limit did not form a match: %+v / %+v", first, second)
 	}
-	t.Logf("formed a group at the end of %d tickets in %s", maxMatchQueueLimit, time.Since(started).Round(time.Millisecond))
+	t.Logf("formed a group at the end of %d tickets in %s", matchmaking.MaxQueueLimit, time.Since(started).Round(time.Millisecond))
 }
 
 func TestPostgresMatchRetiresExpiredPlacementsFromRemovedModes(t *testing.T) {
@@ -362,17 +364,17 @@ func TestPostgresMatchRetiresExpiredPlacementsFromRemovedModes(t *testing.T) {
 	newMode := useMatchPolicy("active-"+rand.Text(), MatchPolicy{})
 	matcher, host := matchLoadHost(t, ctx, store, rand.Text()+rand.Text(), newMode)
 	player, character := roomTestPlayer(t, ctx, store)
-	data := matchData{FormatVersion: 1, Leader: player.Identity.ID, Request: MatchRequest{Mode: oldMode, CharacterID: character.ID},
-		Members: []admissionRef{{Account: player.Identity.ID, Character: character.ID}}}
-	stale := &matchTicket{ID: rand.Text(), State: "allocating", Created: time.Now().Add(-time.Minute), Expires: time.Now().Add(-time.Second), Data: data}
+	data := matchmaking.TicketData{FormatVersion: 1, Leader: player.Identity.ID, Request: matchmaking.Request{Mode: oldMode, CharacterID: character.ID},
+		Members: []admission.Member{{Account: player.Identity.ID, Character: character.ID}}}
+	stale := &matchmaking.Ticket{ID: rand.Text(), State: "allocating", Created: time.Now().Add(-time.Minute), Expires: time.Now().Add(-time.Second), Data: data}
 	stale.Batch = stale.ID
-	if err := matcher.matcher.insert(ctx, stale); err != nil {
+	if err := matcher.matcher.queue().Insert(ctx, stale); err != nil {
 		t.Fatal(err)
 	}
 	if err := matcher.matcher.Tick(ctx); err != nil {
 		t.Fatal(err)
 	}
-	current := submitMatchPolicy(t, ctx, host, player, MatchRequest{Mode: newMode.Key, CharacterID: character.ID})
+	current := submitMatchPolicy(t, ctx, host, player, matchmaking.Request{Mode: newMode.Key, CharacterID: character.ID})
 	if current.State != "queued" || current.ID == stale.ID {
 		t.Fatalf("the disabled mode still held the player's queue slot: %+v", current)
 	}
@@ -404,10 +406,10 @@ func submitMatchLoadPlayer(t *testing.T, ctx context.Context, store *Store, host
 	rating float64, filter bool) matchLoadPlayer {
 	t.Helper()
 	player, character := roomTestPlayer(t, ctx, store)
-	request := MatchRequest{Mode: mode, CharacterID: character.ID, Region: "east", Labels: map[string]string{"phase": "open"}}
+	request := matchmaking.Request{Mode: mode, CharacterID: character.ID, Region: "east", Labels: map[string]string{"phase": "open"}}
 	if filter {
-		request.NumericProperties = NumericProperties{"rating": rating}
-		request.NumericFilters = map[string]NumericRange{"rating": {Min: &rating, Max: &rating}}
+		request.NumericProperties = matchmaking.NumericProperties{"rating": rating}
+		request.NumericFilters = map[string]matchmaking.NumericRange{"rating": {Min: &rating, Max: &rating}}
 	}
 	started := time.Now()
 	status := submitMatchPolicy(t, ctx, host, player, request)
@@ -492,7 +494,7 @@ func matchLoadHost(t *testing.T, ctx context.Context, store *Store, key string, 
 
 type matchLoadObservation struct {
 	index  int
-	status MatchStatus
+	status matchmaking.Status
 	delay  time.Duration
 	err    error
 }
@@ -528,21 +530,21 @@ func awaitMatchLoadEvent(scanner *bufio.Scanner, event string) error {
 	return fmt.Errorf("SSE stream ended waiting for %s: %v", event, scanner.Err())
 }
 
-func readMatchLoadStatus(ctx context.Context, host *httptest.Server, player Session) (MatchStatus, error) {
+func readMatchLoadStatus(ctx context.Context, host *httptest.Server, player Session) (matchmaking.Status, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, host.URL+"/v1/matchmaking/current", nil)
 	if err != nil {
-		return MatchStatus{}, err
+		return matchmaking.Status{}, err
 	}
 	request.Header.Set("Authorization", "Bearer "+player.AccessToken)
 	response, err := host.Client().Do(request)
 	if err != nil {
-		return MatchStatus{}, err
+		return matchmaking.Status{}, err
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return MatchStatus{}, fmt.Errorf("match status returned %d", response.StatusCode)
+		return matchmaking.Status{}, fmt.Errorf("match status returned %d", response.StatusCode)
 	}
-	var status MatchStatus
+	var status matchmaking.Status
 	err = json.NewDecoder(response.Body).Decode(&status)
 	return status, err
 }

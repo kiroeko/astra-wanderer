@@ -115,20 +115,14 @@ func (a *API) routeHost(w http.ResponseWriter, r *http.Request, host string) (bo
 }
 
 type remotePartyAdmission struct {
-	Mode    string          `json:"mode"`
-	Members []admissionRef  `json:"members"`
-	Filter  *JoinRoomFilter `json:"filter,omitempty"`
-}
-
-type admissionRef struct {
-	Account    string         `json:"account_id"`
-	Character  string         `json:"character_id"`
-	RoomAccess *roomAccessRef `json:"room_access,omitempty"`
+	Mode    string             `json:"mode"`
+	Members []admission.Member `json:"members"`
+	Filter  *JoinRoomFilter    `json:"filter,omitempty"`
 }
 
 type remoteJoinCandidate struct {
-	Member admissionRef   `json:"member"`
-	Filter JoinRoomFilter `json:"filter"`
+	Member admission.Member `json:"member"`
+	Filter JoinRoomFilter   `json:"filter"`
 }
 
 type remoteRoomAllocation struct {
@@ -316,23 +310,23 @@ func (r *Rooms) closeAllocated(ctx context.Context, room roomdirectory.RoomView)
 	return err
 }
 
-func (r *Rooms) reserveMatch(ctx context.Context, room roomdirectory.RoomView, characters []Character) ([]JoinGrant, error) {
+func (r *Rooms) reserveMatch(ctx context.Context, room roomdirectory.RoomView, characters []Character) ([]admission.Grant, error) {
 	return r.reserveHosted(ctx, room, characters, nil)
 }
 
-func (d *roomDirectory) reserveJoinOnHost(ctx context.Context, host roomdirectory.Node, character Character, filter JoinRoomFilter) (JoinGrant, error) {
-	grant, err := hostCall[JoinGrant](ctx, d, host, http.MethodPost, roomJoinCandidatePath, remoteJoinCandidate{
+func (d *roomDirectory) reserveJoinOnHost(ctx context.Context, host roomdirectory.Node, character Character, filter JoinRoomFilter) (admission.Grant, error) {
+	grant, err := hostCall[admission.Grant](ctx, d, host, http.MethodPost, roomJoinCandidatePath, remoteJoinCandidate{
 		Member: admissionMember(character),
 		Filter: filter,
 	})
 	if err == nil && (grant.Character != character.ID || grant.Room.Node.ID != host.ID ||
 		!ValidKey(grant.Room.ID, 64) || !filter.matches(grant.Room) || grant.Ticket == "") {
-		return JoinGrant{}, roomdirectory.ErrUnavailable
+		return admission.Grant{}, roomdirectory.ErrUnavailable
 	}
 	return grant, err
 }
 
-func (r *Rooms) reserveHosted(ctx context.Context, room roomdirectory.RoomView, characters []Character, filter *JoinRoomFilter) ([]JoinGrant, error) {
+func (r *Rooms) reserveHosted(ctx context.Context, room roomdirectory.RoomView, characters []Character, filter *JoinRoomFilter) ([]admission.Grant, error) {
 	if room.Node.ID == r.node.ID {
 		return r.reserve(ctx, room.ID, characters, filter)
 	}
@@ -340,11 +334,11 @@ func (r *Rooms) reserveHosted(ctx context.Context, room roomdirectory.RoomView, 
 	if d == nil {
 		return nil, roomdirectory.ErrUnavailable
 	}
-	members := make([]admissionRef, 0, len(characters))
+	members := make([]admission.Member, 0, len(characters))
 	for _, character := range characters {
 		members = append(members, admissionMember(character))
 	}
-	grants, err := hostCall[[]JoinGrant](ctx, d, room.Node, http.MethodPost, "/internal/v1/rooms/"+room.ID+"/reservations",
+	grants, err := hostCall[[]admission.Grant](ctx, d, room.Node, http.MethodPost, "/internal/v1/rooms/"+room.ID+"/reservations",
 		remotePartyAdmission{Mode: room.Mode, Members: members, Filter: filter})
 	if err != nil {
 		return nil, err

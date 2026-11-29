@@ -11,7 +11,9 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoreboards"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoring"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/matchmaking"
 )
 
 func TestPostgresAccountPurgePreservesSharedState(t *testing.T) {
@@ -167,8 +169,8 @@ func TestPostgresAccountPurgeFencesMatchAllocationAndRequeuesPeers(t *testing.T)
 	addTicket := func(character Character) string {
 		t.Helper()
 		id := rand.Text()
-		data := matchData{FormatVersion: 1, Leader: character.AccountID, Members: []admissionRef{{Account: character.AccountID, Character: character.ID}},
-			Request: MatchRequest{Mode: "fixture", CharacterID: character.ID}, ConfirmationNext: "allocating"}
+		data := matchmaking.TicketData{FormatVersion: 1, Leader: character.AccountID, Members: []admission.Member{{Account: character.AccountID, Character: character.ID}},
+			Request: matchmaking.Request{Mode: "fixture", CharacterID: character.ID}, ConfirmationNext: "allocating"}
 		payload, err := json.Marshal(data)
 		if err != nil {
 			t.Fatal(err)
@@ -214,10 +216,10 @@ func TestPostgresAccountPurgePreservesSurvivingMatchGrant(t *testing.T) {
 	ticket, room := rand.Text(), rand.Text()
 	expires := time.Now().Add(time.Minute).UTC().Truncate(time.Microsecond)
 	view := roomdirectory.RoomView{ID: room, Owner: peer.AccountID}
-	data := matchData{FormatVersion: 1, Leader: target.AccountID,
-		Members: []admissionRef{{Account: target.AccountID, Character: target.ID}, {Account: peer.AccountID, Character: peer.ID}},
-		Request: MatchRequest{Mode: "fixture", CharacterID: target.ID},
-		Grants: []JoinGrant{{Room: view, Character: target.ID, Ticket: "remove", ExpiresAt: expires},
+	data := matchmaking.TicketData{FormatVersion: 1, Leader: target.AccountID,
+		Members: []admission.Member{{Account: target.AccountID, Character: target.ID}, {Account: peer.AccountID, Character: peer.ID}},
+		Request: matchmaking.Request{Mode: "fixture", CharacterID: target.ID},
+		Grants: []admission.Grant{{Room: view, Character: target.ID, Ticket: "remove", ExpiresAt: expires},
 			{Room: view, Character: peer.ID, Ticket: "keep", ExpiresAt: expires}}}
 	payload, err := json.Marshal(data)
 	if err != nil {
@@ -240,7 +242,7 @@ func TestPostgresAccountPurgePreservesSurvivingMatchGrant(t *testing.T) {
 	if err != nil || slot != 0 {
 		t.Fatalf("surviving grant moved to mismatched slot %d: %v", slot, err)
 	}
-	var actual matchData
+	var actual matchmaking.TicketData
 	if err := json.Unmarshal(body, &actual); err != nil || actual.Leader != peer.AccountID || actual.Request.CharacterID != peer.ID ||
 		len(actual.Members) != 1 || actual.Members[0].Account != peer.AccountID || len(actual.Grants) != 1 || actual.Grants[0].Ticket != "keep" {
 		t.Fatalf("surviving match grant lost or references removed account: %+v, %v", actual, err)

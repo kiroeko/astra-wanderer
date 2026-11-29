@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
@@ -48,9 +49,9 @@ func TestPostgresRoomAdmissionUpdateAcrossHosts(t *testing.T) {
 		}
 		return character
 	}
-	reserve := func(owner Session, character Character, status int) JoinGrant {
+	reserve := func(owner Session, character Character, status int) admission.Grant {
 		t.Helper()
-		var grant JoinGrant
+		var grant admission.Grant
 		var output any
 		if status == http.StatusCreated {
 			output = &grant

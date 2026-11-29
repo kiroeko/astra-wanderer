@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
@@ -404,7 +405,7 @@ func checkDirectoryScaleAdmission(t *testing.T, ctx context.Context, store *Stor
 		<-entered
 	}
 	admitStart := time.Now()
-	var grant JoinGrant
+	var grant admission.Grant
 	roomTestRequest(t, ctx, entry, http.MethodPost, "/v1/rooms/"+room.ID+"/reservations", peer.AccessToken,
 		fmt.Sprintf(`{"character_id":%q}`, character.ID), http.StatusCreated, &grant)
 	t.Logf("remote_reservation_under_read_load=%s", time.Since(admitStart).Round(time.Microsecond))
@@ -466,7 +467,7 @@ func TestPostgresJoinOrCreateWithDenseDirectory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var grant JoinGrant
+	var grant admission.Grant
 	started := time.Now()
 	defer func() {
 		t.Logf("join_or_create_decoys=%d owner_requests=%d elapsed=%s", decoys, probes.Load(), time.Since(started).Round(time.Microsecond))

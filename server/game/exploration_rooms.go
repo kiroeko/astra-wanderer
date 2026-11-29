@@ -8,6 +8,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 )
 
 var errInteractionOutOfRange = &backend.HTTPError{
@@ -56,7 +57,7 @@ func (s *Service) collect(ctx context.Context, room, account, character, drop st
 	return s.pickUp(ctx, place, account, character, drop, actor, grid)
 }
 
-func (s *Service) traverse(ctx context.Context, from string, caller backend.Identity, character, key, request string) (backend.JoinGrant, error) {
+func (s *Service) traverse(ctx context.Context, from string, caller backend.Identity, character, key, request string) (admission.Grant, error) {
 	return s.Rooms.Transfer(ctx, from, caller, character, key, request, func(member backend.MemberRoom) (backend.LinkedTransfer, error) {
 		if !member.HasActor {
 			return backend.LinkedTransfer{}, backend.ErrForbidden

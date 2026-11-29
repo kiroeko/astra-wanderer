@@ -8,12 +8,13 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 type passageReceipt struct {
 	from, key, request string
-	grant              JoinGrant
+	grant              admission.Grant
 	committed          bool
 }
 
@@ -87,40 +88,40 @@ type LinkedTransfer struct {
 }
 
 func (r *Rooms) Transfer(ctx context.Context, from string, caller Identity, character, key, request string,
-	plan func(MemberRoom) (LinkedTransfer, error)) (JoinGrant, error) {
+	plan func(MemberRoom) (LinkedTransfer, error)) (admission.Grant, error) {
 	if !ValidKey(character, 64) || !ValidKey(key, 64) || !ValidKey(request, 96) || plan == nil || r.store == nil {
-		return JoinGrant{}, ErrInvalid
+		return admission.Grant{}, ErrInvalid
 	}
 	r.admitMu.Lock()
 	defer r.admitMu.Unlock()
 	placed := r.placements[character]
 	if placed.account == caller.ID && !roomGrantAllowsSession(placed.access.session, caller.SessionID) {
-		return JoinGrant{}, ErrForbidden
+		return admission.Grant{}, ErrForbidden
 	}
 	if placed.account == caller.ID && placed.passage != nil && placed.passage.request == request {
 		past := placed.passage
 		if past.from != from || past.key != key || time.Now().After(past.grant.ExpiresAt) {
-			return JoinGrant{}, ErrConflict
+			return admission.Grant{}, ErrConflict
 		}
 		return past.grant, r.finishPassage(ctx, character, past)
 	}
 	member, err := r.memberRoom(from, caller.ID, character)
 	if err != nil {
-		return JoinGrant{}, err
+		return admission.Grant{}, err
 	}
 	target, err := plan(member)
 	if err != nil {
-		return JoinGrant{}, err
+		return admission.Grant{}, err
 	}
 	if r.Draining() {
-		return JoinGrant{}, netcode.ErrRoomLocked
+		return admission.Grant{}, netcode.ErrRoomLocked
 	}
 	if err := r.checkModeAdmission(ctx, target.Mode); err != nil {
-		return JoinGrant{}, err
+		return admission.Grant{}, err
 	}
 	destination, err := r.linkedRoom(ctx, member.Room, target.Mode)
 	if err != nil {
-		return JoinGrant{}, err
+		return admission.Grant{}, err
 	}
 	return r.beginPassage(ctx, placed, destination, character, key, request, target.PrepareAdmission)
 }
@@ -141,55 +142,55 @@ func (r *Rooms) linkedRoom(ctx context.Context, source roomdirectory.RoomView, m
 }
 
 func (r *Rooms) beginPassage(ctx context.Context, source placement, destination roomdirectory.RoomView, character, key, request string,
-	prepare func([]byte) ([]byte, error)) (JoinGrant, error) {
+	prepare func([]byte) ([]byte, error)) (admission.Grant, error) {
 	target, found := r.localRoom(destination.ID)
 	if !found {
-		return JoinGrant{}, ErrNotFound
+		return admission.Grant{}, ErrNotFound
 	}
 	if source.progress != nil {
 		if err := r.checkpoint(ctx, source); err != nil {
-			return JoinGrant{}, err
+			return admission.Grant{}, err
 		}
 	}
 	profile, err := r.store.Character(ctx, source.account, character)
 	if err != nil {
-		return JoinGrant{}, err
+		return admission.Grant{}, err
 	}
 	mode := r.modes[destination.Mode]
 	data, err := mode.actorData(profile)
 	if err != nil {
-		return JoinGrant{}, err
+		return admission.Grant{}, err
 	}
 	if prepare != nil {
 		data, err = prepare(data)
 		if err != nil {
-			return JoinGrant{}, err
+			return admission.Grant{}, err
 		}
 	}
 	var progress *characterProgress
-	admission := netcode.Admission{Principal: character, ActorData: data,
+	targetAdmission := netcode.Admission{Principal: character, ActorData: data,
 		HideMembership: mode.HideRoomMember != nil && mode.HideRoomMember(profile)}
 	if mode.Checkpoint != nil {
-		admission.Checkpoint = new(netcode.ActorCheckpoint)
-		progress = &characterProgress{character: profile, actor: admission.Checkpoint, capture: mode.Checkpoint,
+		targetAdmission.Checkpoint = new(netcode.ActorCheckpoint)
+		progress = &characterProgress{character: profile, actor: targetAdmission.Checkpoint, capture: mode.Checkpoint,
 			nextSave: time.Now().Add(checkpointInterval)}
 	}
 	if err := r.checkModeAdmission(ctx, mode.Key); err != nil {
-		return JoinGrant{}, err
+		return admission.Grant{}, err
 	}
-	reserved, err := target.ReserveSeats(ctx, []netcode.Admission{admission}, 0)
+	reserved, err := target.ReserveSeats(ctx, []netcode.Admission{targetAdmission}, 0)
 	if err != nil {
-		return JoinGrant{}, err
+		return admission.Grant{}, err
 	}
 	work, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	defer cancel()
 	if err := source.room.Leave(work, character); err != nil {
-		return JoinGrant{}, errors.Join(err, target.Leave(work, character))
+		return admission.Grant{}, errors.Join(err, target.Leave(work, character))
 	}
 	r.mu.RLock()
 	destination = r.withOccupancy(destination, target)
 	r.mu.RUnlock()
-	grant := JoinGrant{Room: destination, Character: character,
+	grant := admission.Grant{Room: destination, Character: character,
 		Ticket: base64.RawURLEncoding.EncodeToString(reserved[0].Ticket[:]), ExpiresAt: reserved[0].ExpiresAt,
 		Map: slices.Clone(mode.PublicMap), AuthorityGeneration: r.recoveryGeneration(mode)}
 	passage := &passageReceipt{from: source.room.Name(), key: key, request: request, grant: grant}

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
@@ -54,13 +55,13 @@ func (r *Rooms) joinMode(character Character, filter JoinRoomFilter) (Mode, erro
 }
 
 // JoinExisting reserves a seat in a matching public room without allocating a room.
-func (r *Rooms) JoinExisting(ctx context.Context, character Character, filter JoinRoomFilter) (JoinGrant, error) {
+func (r *Rooms) JoinExisting(ctx context.Context, character Character, filter JoinRoomFilter) (admission.Grant, error) {
 	mode, err := r.joinMode(character, filter)
 	if err != nil {
-		return JoinGrant{}, err
+		return admission.Grant{}, err
 	}
 	if mode.Parent != "" {
-		return JoinGrant{}, ErrNotFound
+		return admission.Grant{}, ErrNotFound
 	}
 	filter.Labels = maps.Clone(filter.Labels)
 	ctx, cancel := context.WithTimeout(ctx, roomJoinRequestTimeout)
@@ -71,13 +72,13 @@ func (r *Rooms) JoinExisting(ctx context.Context, character Character, filter Jo
 
 // JoinOrCreate reserves one seat for a verified character. When no matching
 // public room accepts the character, it creates one using the same labels.
-func (r *Rooms) JoinOrCreate(ctx context.Context, character Character, filter JoinRoomFilter, name string) (JoinGrant, error) {
+func (r *Rooms) JoinOrCreate(ctx context.Context, character Character, filter JoinRoomFilter, name string) (admission.Grant, error) {
 	mode, err := r.joinMode(character, filter)
 	if err != nil {
-		return JoinGrant{}, err
+		return admission.Grant{}, err
 	}
 	if mode.Persistent || mode.Parent != "" {
-		return JoinGrant{}, ErrForbidden
+		return admission.Grant{}, ErrForbidden
 	}
 	if name = strings.TrimSpace(name); name == "" {
 		name = mode.Name
@@ -86,7 +87,7 @@ func (r *Rooms) JoinOrCreate(ctx context.Context, character Character, filter Jo
 		}
 	}
 	if !validName(name) {
-		return JoinGrant{}, ErrInvalid
+		return admission.Grant{}, ErrInvalid
 	}
 	filter.Labels = maps.Clone(filter.Labels)
 	if r.directory == nil {
@@ -97,68 +98,68 @@ func (r *Rooms) JoinOrCreate(ctx context.Context, character Character, filter Jo
 	ctx, cancel := context.WithTimeout(ctx, roomJoinRequestTimeout)
 	defer cancel()
 	key, token := filter.key(), rand.Text()
-	return r.directory.withJoinClaim(ctx, key, token, func() (JoinGrant, error) {
+	return r.directory.withJoinClaim(ctx, key, token, func() (admission.Grant, error) {
 		return r.joinOrCreate(ctx, character, filter, name, key, token)
 	})
 }
 
-func (r *Rooms) joinOrCreate(ctx context.Context, character Character, filter JoinRoomFilter, name, key, token string) (JoinGrant, error) {
+func (r *Rooms) joinOrCreate(ctx context.Context, character Character, filter JoinRoomFilter, name, key, token string) (admission.Grant, error) {
 	grant, noCandidate, err := r.reserveMatchingRoom(ctx, character, filter)
 	if !noCandidate {
 		return grant, err
 	}
 	room, err := r.allocateRoom(ctx, character.AccountID, roomdirectory.CreateRoom{Name: name, Mode: filter.Mode, Labels: filter.Labels}, token, false, key, "")
 	if err != nil {
-		return JoinGrant{}, err
+		return admission.Grant{}, err
 	}
 	return r.reserveJoinRoom(ctx, room, character, filter)
 }
 
-func (r *Rooms) reserveJoinRoom(ctx context.Context, room roomdirectory.RoomView, character Character, filter JoinRoomFilter) (JoinGrant, error) {
+func (r *Rooms) reserveJoinRoom(ctx context.Context, room roomdirectory.RoomView, character Character, filter JoinRoomFilter) (admission.Grant, error) {
 	grants, err := r.reserveHosted(ctx, room, []Character{character}, &filter)
 	if err != nil {
-		return JoinGrant{}, err
+		return admission.Grant{}, err
 	}
 	return grants[0], nil
 }
 
 // noCandidate permits allocation only after a definitive empty discovery.
 // A failed attempt to replay a known seat keeps its original result.
-func (r *Rooms) reserveMatchingRoom(ctx context.Context, character Character, filter JoinRoomFilter) (grant JoinGrant, noCandidate bool, err error) {
+func (r *Rooms) reserveMatchingRoom(ctx context.Context, character Character, filter JoinRoomFilter) (grant admission.Grant, noCandidate bool, err error) {
 	if err := ctx.Err(); err != nil {
-		return JoinGrant{}, false, err
+		return admission.Grant{}, false, err
 	}
 	held, err := r.joinHeldRoom(ctx, character.ID)
 	if err == nil {
 		if !filter.matches(held) {
-			return JoinGrant{}, false, ErrConflict
+			return admission.Grant{}, false, ErrConflict
 		}
 		grant, err := r.reserveJoinRoom(ctx, held, character, filter)
 		return grant, false, err
 	}
 	if !errors.Is(err, ErrNotFound) {
-		return JoinGrant{}, false, err
+		return admission.Grant{}, false, err
 	}
 	if err := r.checkModeAdmission(ctx, filter.Mode); err != nil {
-		return JoinGrant{}, false, err
+		return admission.Grant{}, false, err
 	}
 	grant, err = r.reserveJoinCandidate(ctx, character, filter)
 	return grant, errors.Is(err, ErrNotFound), err
 }
 
-func (r *Rooms) reserveJoinCandidate(ctx context.Context, character Character, filter JoinRoomFilter) (JoinGrant, error) {
+func (r *Rooms) reserveJoinCandidate(ctx context.Context, character Character, filter JoinRoomFilter) (admission.Grant, error) {
 	if r.directory == nil {
 		return r.reserveLocalJoinCandidate(ctx, character, filter)
 	}
 	hosts, err := r.directory.projection().JoinCandidateHosts(ctx, r.directory.node.ID, filter.Mode, filter.Labels)
 	if err != nil {
-		return JoinGrant{}, err
+		return admission.Grant{}, err
 	}
 	for _, host := range hosts {
 		if err := ctx.Err(); err != nil {
-			return JoinGrant{}, err
+			return admission.Grant{}, err
 		}
-		var grant JoinGrant
+		var grant admission.Grant
 		if host.ID == r.node.ID {
 			grant, err = r.reserveLocalJoinCandidate(ctx, character, filter)
 		} else {
@@ -170,10 +171,10 @@ func (r *Rooms) reserveJoinCandidate(ctx context.Context, character Character, f
 			return grant, err
 		}
 	}
-	return JoinGrant{}, ErrNotFound
+	return admission.Grant{}, ErrNotFound
 }
 
-func (r *Rooms) reserveLocalJoinCandidate(ctx context.Context, character Character, filter JoinRoomFilter) (JoinGrant, error) {
+func (r *Rooms) reserveLocalJoinCandidate(ctx context.Context, character Character, filter JoinRoomFilter) (admission.Grant, error) {
 	r.mu.RLock()
 	now := time.Now()
 	candidates := make([]string, 0)
@@ -188,7 +189,7 @@ func (r *Rooms) reserveLocalJoinCandidate(ctx context.Context, character Charact
 	slices.Sort(candidates)
 	for _, id := range candidates {
 		if err := ctx.Err(); err != nil {
-			return JoinGrant{}, err
+			return admission.Grant{}, err
 		}
 		grants, err := r.reserve(ctx, id, []Character{character}, &filter)
 		switch {
@@ -198,10 +199,10 @@ func (r *Rooms) reserveLocalJoinCandidate(ctx context.Context, character Charact
 			errors.Is(err, netcode.ErrRoomClosed), errors.Is(err, ErrNotFound):
 			continue
 		default:
-			return JoinGrant{}, err
+			return admission.Grant{}, err
 		}
 	}
-	return JoinGrant{}, ErrNotFound
+	return admission.Grant{}, ErrNotFound
 }
 
 func (r *Rooms) joinHeldRoom(ctx context.Context, character string) (roomdirectory.RoomView, error) {
@@ -222,7 +223,7 @@ func (r *Rooms) joinHeldRoom(ctx context.Context, character string) (roomdirecto
 	return roomdirectory.RoomView{}, ErrNotFound
 }
 
-func (d *roomDirectory) withJoinClaim(ctx context.Context, key, token string, work func() (JoinGrant, error)) (grant JoinGrant, err error) {
+func (d *roomDirectory) withJoinClaim(ctx context.Context, key, token string, work func() (admission.Grant, error)) (grant admission.Grant, err error) {
 	defer func() {
 		release, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
 		defer cancel()
@@ -239,14 +240,14 @@ func (d *roomDirectory) withJoinClaim(ctx context.Context, key, token string, wo
 			WHERE room_join_claims.expires_at <= clock_timestamp()
 			RETURNING token`, key, token, seconds).Scan(&holder)
 		if err != nil && !IsMissing(err) {
-			return JoinGrant{}, err
+			return admission.Grant{}, err
 		}
 		if holder == token {
 			return work()
 		}
 		select {
 		case <-ctx.Done():
-			return JoinGrant{}, ctx.Err()
+			return admission.Grant{}, ctx.Err()
 		case <-time.After(25 * time.Millisecond):
 		}
 	}
