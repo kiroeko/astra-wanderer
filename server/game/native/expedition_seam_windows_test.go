@@ -24,11 +24,40 @@ func TestPostgresExpeditionPursuitAcrossOneRoomSeam(t *testing.T) {
 	}
 	ctx, stop := context.WithTimeout(t.Context(), 50*time.Second)
 	defer stop()
+	work := t.TempDir()
+	store, host, node := startSeamPursuitHost(t, ctx, work, dsn, dll)
+	output, err := exec.CommandContext(ctx, "dotnet", managed, "expedition-seam", host).CombinedOutput()
+	t.Logf("%s", output)
+	if err != nil {
+		t.Fatalf("native C# seam pursuit: %v", err)
+	}
+	assertSeamPursuitPersistence(t, ctx, store, node, output)
+}
+
+func TestPostgresGodotExpeditionPursuitAcrossOneRoomSeam(t *testing.T) {
+	dsn, dll, godot := os.Getenv("ASTRA_TEST_POSTGRES_DSN"), os.Getenv("ASTRA_NATIVE_DLL"), os.Getenv("ASTRA_TEST_GODOT_EXE")
+	if dsn == "" || dll == "" || godot == "" {
+		t.Skip("run with disposable PostgreSQL, GNS/C++ and ASTRA_TEST_GODOT_EXE")
+	}
+	ctx, stop := context.WithTimeout(t.Context(), 105*time.Second)
+	defer stop()
+	work := t.TempDir()
+	store, host, node := startSeamPursuitHost(t, ctx, work, dsn, dll)
+	output, err := exec.CommandContext(ctx, "python", "-B", "-u", "../../scripts/godot_expedition_seam.py", godot, host, work).CombinedOutput()
+	t.Logf("%s", output)
+	if err != nil {
+		t.Fatalf("two Godot exploration scenes: %v", err)
+	}
+	assertSeamPursuitPersistence(t, ctx, store, node, output)
+}
+
+func startSeamPursuitHost(t *testing.T, ctx context.Context, work, dsn, dll string) (*backend.Store, string, string) {
+	t.Helper()
 	store, err := backend.OpenStore(ctx, dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	t.Cleanup(func() { _ = store.Close() })
 	if err := store.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -36,7 +65,6 @@ func TestPostgresExpeditionPursuitAcrossOneRoomSeam(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	work := t.TempDir()
 	layout := filepath.Join(work, "seam-layout.json")
 	if err := os.WriteFile(layout, []byte(seamPursuitMap), 0600); err != nil {
 		t.Fatal(err)
@@ -63,11 +91,11 @@ func TestPostgresExpeditionPursuitAcrossOneRoomSeam(t *testing.T) {
 	}
 	node := rand.Text()
 	host, _ := startProductionRecoveryHost(t, ctx, buildProductionRecoveryHost(t, ctx, work), config, work, node)
-	output, err := exec.CommandContext(ctx, "dotnet", managed, "expedition-seam", host).CombinedOutput()
-	t.Logf("%s", output)
-	if err != nil {
-		t.Fatalf("native C# seam pursuit: %v", err)
-	}
+	return store, host, node
+}
+
+func assertSeamPursuitPersistence(t *testing.T, ctx context.Context, store *backend.Store, node string, output []byte) {
+	t.Helper()
 	var proof []string
 	for line := range strings.SplitSeq(string(output), "\n") {
 		if fields := strings.Fields(line); len(fields) == 4 && fields[0] == "AOI_SEAM_PASS" {
@@ -82,7 +110,7 @@ func TestPostgresExpeditionPursuitAcrossOneRoomSeam(t *testing.T) {
 	}
 
 	var rooms, seats, drops, claimed, ledger int
-	err = store.DB().QueryRowContext(ctx, `SELECT
+	err := store.DB().QueryRowContext(ctx, `SELECT
 		(SELECT count(*) FROM hosted_rooms WHERE host_id = $1),
 		(SELECT count(*) FROM hosted_seats WHERE room_id = $2 AND character_id IN ($3, $4)),
 		count(*),

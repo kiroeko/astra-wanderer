@@ -68,6 +68,13 @@ C# 的 `GameClient.ApplicationTraffic` 分别返回收发方向、可靠和不�
 python -B -u server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04 --client -- ./game/native -run '^TestPostgresExpeditionPursuitAcrossOneRoomSeam$' -v
 ```
 
+同一地图另有双 Godot 场景验收。两个独立 Godot .NET 进程通过大厅登录及加入同一房间，依次使用移动输入过界，并通过近战和拾取按钮完成战斗。测试用观察器只编入临时项目，从场景实际使用的 GameClient 核对原 epoch、角色、守卫、当前 AOI 和近战回执。两边的场景分别显示经验 100，PostgreSQL 仍只结算两份个人掉落。[Godot 双进程脚本](../../server/scripts/godot_expedition_seam.py)
+
+```powershell
+$env:ASTRA_TEST_GODOT_EXE = 'C:/public/Godot_v472/Godot_v4.7.2-stable_mono_win64_console.exe'
+python -B -u server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04 -- ./game/native -run '^TestPostgresGodotExpeditionPursuitAcrossOneRoomSeam$' -v
+```
+
 ## 八人探索与可见字段容量
 
 在仓库根目录运行以下命令。第一项通过 Docker 启动临时 PostgreSQL 数据库，并运行两个正式服务进程。C# SDK 先经 HTTP 组队匹配，再用八张独立票据通过真实 UDP 进入同一张默认林地地图。首次构建原生 DLL 可运行 `python ./server/scripts/setup.py`。第二项用 Go 房间的收发队列独立测量字段发布成本，第三项测量内存中的匹配耗时。[服务端构建环境](../server/README.md)
