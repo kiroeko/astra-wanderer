@@ -34,6 +34,7 @@ public partial class ArenaClient : Node2D
     private bool _preparingUdp;
     private bool _preparedUdp;
     private DateTimeOffset _udpExpiresAt;
+    private BackendNode? _preparedUdpHost;
     private JoinDetails _lastJoin;
     private string _activeTicket = "";
     private ClientState _previousState;
@@ -129,7 +130,7 @@ public partial class ArenaClient : Node2D
             }
             if (CanResume())
             {
-                if (!grant.Room.Node.DirectIp && _udpExpiresAt <= DateTimeOffset.UtcNow.AddMinutes(1) &&
+                if (string.IsNullOrEmpty(grant.AuthorityGeneration) && !grant.Room.Node.DirectIp && _udpExpiresAt <= DateTimeOffset.UtcNow.AddMinutes(1) &&
                     !await PrepareManagedUdpAsync(grant.Room.Node, fresh: false))
                     return;
                 StartConnection(_lastJoin, resume: true, _lastJoin.Ticket);
@@ -193,6 +194,7 @@ public partial class ArenaClient : Node2D
                 _preparedUdp = true;
             }
             _udpExpiresAt = await _lobby.PrepareUdpAsync(host);
+            _preparedUdpHost = host;
             return !_exiting;
         }
         catch (Exception error) when (BackendLobby.IsBackendError(error) || IsNativeConnectionError(error))
@@ -211,6 +213,7 @@ public partial class ArenaClient : Node2D
             GameClient.ResetUdpCredentials();
             _preparedUdp = false;
             _udpExpiresAt = default;
+            _preparedUdpHost = null;
         }
     }
 
@@ -222,6 +225,30 @@ public partial class ArenaClient : Node2D
         var expires = await _lobby.PrepareUdpAsync(host, stop);
         stop.ThrowIfCancellationRequested();
         _udpExpiresAt = expires;
+    }
+
+    private async Task<RoomReconnectTarget?> ResolveManagedReconnectAsync(CancellationToken stop)
+    {
+        var grant = _managedGrant ?? throw new InvalidOperationException("The room grant is unavailable.");
+        try
+        {
+            var location = await _lobby.LocateRoomSeatAsync(grant, stop);
+            if (location is null)
+                return null;
+            var host = location.Node;
+            if (host.DirectIp != grant.Room.Node.DirectIp)
+                throw new IOException("The new room host changed its UDP authentication mode.");
+            if (!host.DirectIp && (_preparedUdpHost != host || _udpExpiresAt <= DateTimeOffset.UtcNow.AddMinutes(1)))
+            {
+                var expires = await _lobby.PrepareUdpAsync(host, stop);
+                stop.ThrowIfCancellationRequested();
+                _udpExpiresAt = expires;
+                _preparedUdpHost = host;
+            }
+            return new(host.Udp, host.DirectIp, host.UdpIdentity, location.AuthorityGeneration);
+        }
+        catch (BackendException error) when ((int)error.Status is 429 or 502 or 503 or 504) { return null; }
+        catch (HttpRequestException) { return null; }
     }
 
     private static bool IsNativeConnectionError(Exception error) => error is IOException or ArgumentException
@@ -240,13 +267,16 @@ public partial class ArenaClient : Node2D
             else
             {
                 _client?.Dispose();
+                var generation = _managedGrant?.AuthorityGeneration;
+                var clustered = !string.IsNullOrEmpty(generation);
                 _client = new GameClient(new ClientOptions
                 {
                     AllowDirectIp = join.AllowDirectIp,
                     ExpectedUdpHost = join.ExpectedUdpHost,
                     Map = _managedGrant?.Map,
-                    Reconnect = new ReconnectPolicy(),
-                }, prepareReconnect: PrepareReconnectAsync);
+                    Reconnect = clustered ? new ReconnectPolicy { MaxDuration = TimeSpan.FromSeconds(35), MaxAttempts = 8 } : new ReconnectPolicy(),
+                }, prepareReconnect: clustered ? null : PrepareReconnectAsync,
+                    resolveReconnect: clustered ? ResolveManagedReconnectAsync : null);
                 _pending.Clear();
                 _sessionFinished = false;
                 _restartPending = false;
@@ -258,7 +288,7 @@ public partial class ArenaClient : Node2D
                 _dummy.ResetTo(new Vector2(3 * TilePixels, 0));
                 ResetExpedition();
                 ResetFarm();
-                _client.Connect(join.Address, join.Room, ticketBytes ?? Encoding.UTF8.GetBytes(ticket));
+                _client.Connect(join.Address, join.Room, ticketBytes ?? Encoding.UTF8.GetBytes(ticket), authorityGeneration: generation ?? "");
                 _lastJoin = join;
                 _activeTicket = ticket;
                 GetWindow().Title = _managedGrant is not null ? "Astra Wanderer · 在线" :

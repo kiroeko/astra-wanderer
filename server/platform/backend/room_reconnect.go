@@ -11,8 +11,8 @@ type roomSeatLocation struct {
 	Node       *Node  `json:"node,omitempty"`
 }
 
-func (r *Rooms) authorityGeneration() string {
-	if r.directory == nil {
+func (r *Rooms) recoveryGeneration(mode Mode) string {
+	if r.directory == nil || r.directory.recoveryModes[mode.Key] == "" {
 		return ""
 	}
 	return r.directory.incarnation
@@ -37,7 +37,10 @@ func (s *Store) roomSeatLocation(ctx context.Context, room, character string, us
 	// is intentionally omitted even if the caller held the original grant.
 	err := s.db.QueryRowContext(ctx, `SELECT r.recovery_ready AND h.lease_until > statement_timestamp(),
 		EXISTS (SELECT 1 FROM hosted_room_checkpoints cp WHERE cp.room_id = r.id
-			AND cp.holder_incarnation = h.incarnation AND cp.recover_until > statement_timestamp()),
+			AND cp.holder_incarnation = h.incarnation AND cp.recover_until > statement_timestamp()
+			AND (NOT r.recovery_ready OR cp.recover_until >= h.lease_until + $5 * INTERVAL '1 second')
+			AND NOT EXISTS (SELECT 1 FROM room_reward_results result WHERE result.room_id = r.id
+				AND result.room_epoch = cp.room_epoch AND result.tick > cp.tick)),
 		h.incarnation, h.id, h.role, h.api_origin, h.udp_endpoint, h.direct_ip, h.udp_identity
 		FROM hosted_seats s JOIN hosted_rooms r ON r.id = s.room_id JOIN room_hosts h ON h.id = r.host_id
 		JOIN characters c ON c.id = s.character_id JOIN accounts a ON a.id = c.account_id
@@ -45,7 +48,7 @@ func (s *Store) roomSeatLocation(ctx context.Context, room, character string, us
 		WHERE r.id = $1 AND c.id = $2 AND a.id = $3 AND a.room_access_generation = s.access_generation
 		AND a.deletion_requested_at IS NULL AND (a.banned_until IS NULL OR a.banned_until <= statement_timestamp())
 		AND caller.revoked_at IS NULL AND NOT caller.room_access_revoked AND caller.access_expires > statement_timestamp()
-		AND (s.access_session_id IS NULL OR s.access_session_id = caller.id)`, room, character, user.ID, user.SessionID).
+		AND (s.access_session_id IS NULL OR s.access_session_id = caller.id)`, room, character, user.ID, user.SessionID, checkpointLeaseLagSeconds).
 		Scan(&ready, &pending, &generation, &node.ID, &node.Role, &node.API, &node.UDP, &node.DirectIP, &node.UDPIdentity)
 	if IsMissing(err) {
 		return roomSeatLocation{}, ErrNotFound

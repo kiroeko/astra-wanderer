@@ -28,7 +28,13 @@ Godot 客户端会尝试从短暂断网恢复原席位。嵌入 C# SDK 的调用
 
 可选 `prepareReconnect` 回调在每次尝试之前运行，接收可取消的 `CancellationToken`。Godot 在严格认证模式下使用它更新临近到期的 UDP 证书，并继续验证原宿主身份。准备失败或超时会停止自动恢复。证书、账号会话和新席位申请由调用方负责。
 
-恢复期间继续保留此前已经入队的动作和未确认固定步输入。恢复到原席后按原序号处理，已经结算的动作返回缓存回执，已过期的动作消耗原序号并返回 `EXPIRED`。恢复期间等待布置的新指令可以等回到 `Active` 后再提交。旧连接的瞬时事件随断线清空。原宿主退出后的开房和新席位分配走独立流程。[SDK 实现](../../client/network/Astra.Network/GameClient.Reconnect.cs) · [真实 UDP 回归](../../server/game/native/reconnect_udp_windows_test.go)
+恢复期间继续保留此前已经入队的动作和未确认固定步输入。恢复到原席后按原序号处理，已经结算的动作返回缓存回执，已过期的动作消耗原序号并返回 `EXPIRED`。新指令可以在回到 `Active` 后提交。旧连接的瞬时事件随断线清空。[SDK 实现](../../client/network/Astra.Network/GameClient.Reconnect.cs) · [真实 UDP 回归](../../server/game/native/reconnect_udp_windows_test.go)
+
+### 跨宿主恢复同一房间
+
+启用了权威检查点的演练分配在入房票据旁提供 `authority_generation`。客户端可在启动 `GameClient` 时提供 `resolveReconnect`，连接时传入该代次。托管客户端使用原账号会话查询 `GET /v1/rooms/{room}/members/{character}/reconnect`。当前席位有效且宿主就绪时，接口返回 `state: ready`、当前代次和宿主信息。镜像有效且正在接管时返回 `state: recovering`，此时只有 HTTP 轮询，没有 UDP 尝试。过期或失去准入的席位返回 404。新连接继续使用原 UDP 重连令牌，并核对目标 GNS 身份、房间 epoch 和 Actor ID。Godot 的接管总预算为 35 秒。[接管配置](../server/CONFIGURATION.md#玩法配置)
+
+经账号接口确认更换代次后，SDK 可从较早基线恢复。客户端最多保留最近 256 条动作和 1,024 个已分配固定步输入，接受最长 20 秒模拟时间的回退。快照中的确认序号决定要补发哪些原包，补发仍遵守目标宿主的动作提前量和固定步队列容量。已有结算回执的动作补发用于恢复模拟，其原调用者仅收到一次回执。持续移动以重连后的当前方向恢复。超过本地保留范围时结束恢复，以免从不完整的输入序列继续。[C# 和原生 GNS 检查点续跑测试](../../server/game/native/managed_checkpoint_windows_test.go)
 
 ## 频率和消息
 

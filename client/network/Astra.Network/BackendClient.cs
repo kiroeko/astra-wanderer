@@ -31,6 +31,7 @@ public sealed record BackendRoom(string Id, string Name, string Mode, BackendNod
 
 public sealed record BackendGrant(BackendRoom Room, string CharacterId, string Ticket, DateTimeOffset ExpiresAt, BackendMap? Map = null)
 {
+    public string? AuthorityGeneration { get; init; }
     public override string ToString() => $"Reservation for room {Room.Id}";
 
     public byte[] GetTicketBytes()

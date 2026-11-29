@@ -3,6 +3,7 @@ package backend
 import (
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -15,7 +16,7 @@ import (
 func TestPostgresRoomReconnectLocatorFollowsSeatAuthority(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
 	defer cancel()
-	f := prepareRecoveryDirectory(t, ctx)
+	f := prepareRecoveryDirectory(t, ctx, nil)
 	api, err := NewAPI(f.store, f.right, APIOptions{Templates: []CharacterTemplate{
 		{Key: "fixture", Name: "Fixture", Initial: json.RawMessage(`{}`)},
 	}})
@@ -41,7 +42,26 @@ func TestPostgresRoomReconnectLocatorFollowsSeatAuthority(t *testing.T) {
 		t.Fatalf("incorrect initial host: %+v", initial)
 	}
 	read(f.players[1].AccessToken, http.StatusNotFound)
+	sibling, err := InTx(ctx, f.store, func(tx *sql.Tx) (Session, error) {
+		return issueSession(ctx, tx, Identity{Account: bound.Account, SessionID: rand.Text(), Scope: "game"}, "")
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	read(sibling.AccessToken, http.StatusNotFound)
 	expireRecoveryHost(t, ctx, f, f.old)
+	var recoverUntil time.Time
+	if err := f.store.db.QueryRowContext(ctx, `SELECT recover_until FROM hosted_room_checkpoints WHERE room_id = $1`, f.room.ID).Scan(&recoverUntil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.db.ExecContext(ctx, `UPDATE hosted_room_checkpoints SET recover_until = h.lease_until + INTERVAL '27 seconds'
+		FROM room_hosts h WHERE room_id = $1 AND h.id = $2`, f.room.ID, f.old.node.ID); err != nil {
+		t.Fatal(err)
+	}
+	read(bound.AccessToken, http.StatusNotFound)
+	if _, err := f.store.db.ExecContext(ctx, `UPDATE hosted_room_checkpoints SET recover_until = $2 WHERE room_id = $1`, f.room.ID, recoverUntil); err != nil {
+		t.Fatal(err)
+	}
 	assertHidden := func() {
 		t.Helper()
 		location := read(bound.AccessToken, http.StatusOK)

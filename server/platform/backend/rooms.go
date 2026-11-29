@@ -667,7 +667,7 @@ func (r *Rooms) reservationGrants(roomID string, mode Mode, characters []Charact
 		id := characters[index].ID
 		grants[index] = JoinGrant{
 			Room: view, Character: id, Ticket: base64.RawURLEncoding.EncodeToString(seat.Ticket[:]), ExpiresAt: seat.ExpiresAt,
-			Map: slices.Clone(mode.PublicMap), AuthorityGeneration: r.authorityGeneration(),
+			Map: slices.Clone(mode.PublicMap), AuthorityGeneration: r.recoveryGeneration(mode),
 		}
 	}
 	return grants

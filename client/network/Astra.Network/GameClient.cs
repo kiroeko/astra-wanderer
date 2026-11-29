@@ -51,14 +51,19 @@ public sealed partial class GameClient : IDisposable
     /// <param name="options">Room client options.</param>
     /// <param name="movement">Optional deterministic movement step.</param>
     /// <param name="prepareReconnect">Optional asynchronous preparation before an automatic attempt. Honor cancellation before changing transport credentials.</param>
+    /// <param name="resolveReconnect">Resolve a clustered seat through its authenticated control plane. A null target means authority is still moving.</param>
     public GameClient(ClientOptions? options = null, Func<ActorState, MoveDirection, Position>? movement = null,
-        Func<CancellationToken, Task>? prepareReconnect = null)
+        Func<CancellationToken, Task>? prepareReconnect = null,
+        Func<CancellationToken, Task<RoomReconnectTarget?>>? resolveReconnect = null)
     {
         _options = options ?? new ClientOptions();
         _options.Validate();
         _outputs = new PredictionOutputs(_options.PredictionHistoryTicks);
         _hasPendingPredictionInput = HasPendingPredictionInput;
         _prepareReconnect = prepareReconnect;
+        _resolveReconnect = resolveReconnect;
+        if (resolveReconnect is not null && _options.Reconnect is null)
+            throw new ArgumentException("Resolving a room authority requires a reconnect policy.", nameof(options));
         _movement = new MovementPredictor(_options, movement ?? (_options.Map is { } map
             ? NativeTransport.MapMovement(map)
             : NativeTransport.StepMove));
@@ -134,12 +139,13 @@ public sealed partial class GameClient : IDisposable
 
     /// <summary>Start a fresh join or restore a saved seat with its resume token.</summary>
     public void Connect(string address, string room, ReadOnlySpan<byte> ticket,
-        ReadOnlySpan<byte> resumeToken = default)
+        ReadOnlySpan<byte> resumeToken = default, string authorityGeneration = "")
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (string.IsNullOrEmpty(address) || address.Contains('\0') || string.IsNullOrEmpty(room) ||
             room.Length > 64 || ticket.Length > 2048 ||
-            !resumeToken.IsEmpty && (resumeToken.Length != 32 || !ticket.IsEmpty))
+            !resumeToken.IsEmpty && (resumeToken.Length != 32 || !ticket.IsEmpty) ||
+            _resolveReconnect is not null && !ValidAuthorityGeneration(authorityGeneration))
             throw new ArgumentException("Invalid address, room or credentials.");
         _address = address;
         _room = room;
@@ -150,6 +156,10 @@ public sealed partial class GameClient : IDisposable
         _latest = null;
         Disconnect();
         AbandonPredictions();
+        _authorityGeneration = authorityGeneration;
+        _expectedUdpHost = _options.ExpectedUdpHost;
+        if (_resolveReconnect is not null)
+            _stepInputs.RetainForRecovery();
         StartConnection(ByteString.CopyFrom(ticket));
     }
 
@@ -161,6 +171,12 @@ public sealed partial class GameClient : IDisposable
             throw new InvalidOperationException("The server has not issued a resume token.");
         if (!CanResume)
             throw new InvalidOperationException("The previous room seat cannot be resumed.");
+        if (_resolveReconnect is not null)
+        {
+            Disconnect();
+            BeginReconnect(_time.Elapsed.TotalSeconds);
+            return;
+        }
         Disconnect();
         StartConnection(ByteString.Empty);
     }
@@ -180,7 +196,8 @@ public sealed partial class GameClient : IDisposable
         ServerFailureReason = null;
         Error = null;
         TransportReason = 0;
-        _transport = NativeTransport.Connect(_address, _options.AllowDirectIp, _options.ExpectedUdpHost);
+        _transport = NativeTransport.Connect(_reconnectTarget?.Address ?? _address, _options.AllowDirectIp,
+            _reconnectTarget?.ExpectedUdpHost ?? _expectedUdpHost);
         _joinDeadline = deadline ?? _time.Elapsed.TotalSeconds + _options.JoinTimeout.TotalSeconds;
         State = ClientState.Connecting;
     }
@@ -200,6 +217,7 @@ public sealed partial class GameClient : IDisposable
             _closedTraffic = _closedTraffic.Add(transport.ApplicationTraffic);
         }
         _transport = null;
+        _reconnectTarget = null;
         _joinPacket = null;
         _snapshots.Reset();
         _records.Reset();
@@ -261,7 +279,8 @@ public sealed partial class GameClient : IDisposable
             Payload = ByteString.CopyFrom(payload),
             View = _remote.CaptureView(),
         };
-        var pending = new PendingAction(sequence, kind, predicted, new Packet { Action = action }.ToByteArray(), reply);
+        var pending = new PendingAction(sequence, kind, action.IssuedTick, new Packet { Action = action }.ToByteArray(), predicted, reply);
+        RecordActionForRecovery(pending);
         _pending.Add(pending);
         ReportPrediction(pending, PredictionStatus.Pending);
         return true;
@@ -467,8 +486,22 @@ public sealed partial class GameClient : IDisposable
             welcome.InputQueueSize > 128)
             throw new InvalidDataException("Invalid Astra welcome.");
         var frame = SnapshotFrame.FromWire(baseline);
-        if (!frame.TryActor(welcome.ActorId, out var local) || ActorId != 0 && ActorId != welcome.ActorId)
+        if (!frame.TryActor(welcome.ActorId, out var local) || ActorId != 0 && ActorId != welcome.ActorId ||
+            !_token.IsEmpty && !_token.Equals(welcome.ResumeToken))
             throw new InvalidDataException("Invalid local seat.");
+
+        var moved = _reconnectTarget is { } target && target.AuthorityGeneration != _authorityGeneration;
+        if (moved)
+        {
+            if (LatestTick > frame.Tick && LatestTick - frame.Tick > welcome.TicksPerSecond * 20UL)
+                throw new InvalidDataException("The restored authority exceeds the retained time window.");
+            _stepInputs.ResumeFromCheckpoint((int)welcome.InputQueueSize, baseline.LastInputSequence);
+            ReplayActions(welcome.LastActionSequence, welcome.MaxActionLeadTicks);
+        }
+        else
+        {
+            _stepInputs.Resume((int)welcome.InputQueueSize, baseline.LastInputSequence);
+        }
 
         var contracts = welcome.StateContracts;
         if (contracts == null || contracts.CalculateSize() > 8 * 1024 ||
@@ -489,7 +522,6 @@ public sealed partial class GameClient : IDisposable
         _predictionLead = Math.Min(_options.PredictionLeadTicks, welcome.MaxActionLeadTicks);
         _maxPending = welcome.MaxPendingActions;
         _moveSequence = LastMoveAcknowledged = baseline.LastMoveSequence;
-        _stepInputs.Resume((int)welcome.InputQueueSize, baseline.LastInputSequence);
         _actionSequence = Math.Max(_actionSequence, welcome.LastActionSequence);
         _nextMoveTick = frame.Tick;
         _nextPing = now;
@@ -502,6 +534,12 @@ public sealed partial class GameClient : IDisposable
         _remote.Reset(frame);
         foreach (var pending in _pending)
             pending.Sent = false;
+        if (_reconnectTarget is { } resolved)
+        {
+            _authorityGeneration = resolved.AuthorityGeneration;
+            _address = resolved.Address;
+            _expectedUdpHost = resolved.ExpectedUdpHost;
+        }
         StopReconnect();
         State = ClientState.Active;
         _outputs.Begin(_epoch, ActorId);
@@ -525,9 +563,13 @@ public sealed partial class GameClient : IDisposable
             !result.Payload.IsEmpty && result.Code is not (ResultCode.Applied or ResultCode.Rejected))
             throw new InvalidDataException("Invalid room action response payload.");
         var receipt = new ActionReceipt(result.Sequence, result.Tick, result.Code) { Payload = result.Payload.Memory };
-        _results.Add(receipt);
         var pending = _pending[index];
         _pending.RemoveAt(index);
+        // A replay of an action already completed on the previous authority
+        // repairs the simulation. The original caller was already notified.
+        if (pending.Historical)
+            return true;
+        _results.Add(receipt);
         pending.Reply?.TrySetResult(receipt);
         _outputs.ObserveReceipt(result.Sequence, result.Code);
         ReportPrediction(pending, result.Code switch
@@ -554,11 +596,14 @@ public sealed partial class GameClient : IDisposable
         _remote.Advance(estimate - _snapshotTiming.DelaySeconds * _rate);
         _stepInputs.Flush(transport, _epoch);
 
+        var outstanding = 0U;
         foreach (var pending in _pending)
         {
+            if (outstanding++ >= _maxPending)
+                break;
             if (!pending.Sent)
             {
-                if (!transport.Send(pending.Packet, reliable: true))
+                if (LatestTick < pending.WaitForTick || !transport.Send(pending.Packet, reliable: true))
                     break;
                 pending.Sent = true;
             }
@@ -597,6 +642,7 @@ public sealed partial class GameClient : IDisposable
     private void AbandonPredictions()
     {
         _stepInputs.Reset();
+        _actionHistory = null;
         _outputs.Reset();
         var abandoned = _pending.FindAll(pending => pending.Predicted);
         foreach (var pending in _pending)
@@ -613,13 +659,17 @@ public sealed partial class GameClient : IDisposable
             PredictionChanged?.Invoke(new ActionPrediction(pending.Sequence, pending.Kind, status));
     }
 
-    private sealed class PendingAction(ulong sequence, uint kind, bool predicted, byte[] packet, TaskCompletionSource<ActionReceipt>? reply)
+    private sealed class PendingAction(ulong sequence, uint kind, ulong issuedTick, byte[] packet, bool predicted = false,
+        TaskCompletionSource<ActionReceipt>? reply = null)
     {
         internal ulong Sequence { get; } = sequence;
         internal uint Kind { get; } = kind;
+        internal ulong IssuedTick { get; } = issuedTick;
         internal bool Predicted { get; } = predicted;
         internal byte[] Packet { get; } = packet;
         internal TaskCompletionSource<ActionReceipt>? Reply { get; } = reply;
         internal bool Sent { get; set; }
+        internal bool Historical { get; init; }
+        internal ulong WaitForTick { get; set; }
     }
 }

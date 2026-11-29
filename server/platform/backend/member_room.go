@@ -190,7 +190,7 @@ func (r *Rooms) beginPassage(ctx context.Context, source placement, destination 
 	r.mu.RUnlock()
 	grant := JoinGrant{Room: destination, Character: character,
 		Ticket: base64.RawURLEncoding.EncodeToString(reserved[0].Ticket[:]), ExpiresAt: reserved[0].ExpiresAt,
-		Map: slices.Clone(mode.PublicMap), AuthorityGeneration: r.authorityGeneration()}
+		Map: slices.Clone(mode.PublicMap), AuthorityGeneration: r.recoveryGeneration(mode)}
 	passage := &passageReceipt{from: source.room.Name(), key: key, request: request, grant: grant}
 	r.placements[character] = placement{room: target, account: source.account, access: source.access, passage: passage,
 		progress: progress}

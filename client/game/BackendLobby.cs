@@ -105,6 +105,12 @@ public partial class BackendLobby : Control
         return await _backend!.PrepareUdpAsync(node, cancellation.Token);
     }
 
+    internal async Task<BackendRoomSeatLocation?> LocateRoomSeatAsync(BackendGrant grant, CancellationToken stop)
+    {
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, stop);
+        return await _backend!.LocateRoomSeatAsync(grant.Room.Id, grant.CharacterId, cancellation.Token);
+    }
+
     internal Task<BackendExploration> ExplorationAsync(BackendGrant grant) =>
         _backend!.ExplorationAsync(grant.Room.Id, grant.CharacterId, _lifetime.Token);
 

@@ -42,6 +42,13 @@ internal sealed class ReconnectSchedule(ReconnectPolicy policy, double startedAt
         return true;
     }
 
+    // A control-plane poll which found no ready host has not used a UDP attempt.
+    internal void AwaitAuthority(double now)
+    {
+        Attempts--;
+        _nextAttempt = now + 0.5;
+    }
+
     // GameNetworkingSockets Remote_Timeout and Misc_Timeout. Bridge closes
     // use the application reason range and cannot collide with these values.
     internal static bool IsTransportTimeout(int reason) => reason is 4001 or 5003;
