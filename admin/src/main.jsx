@@ -17,11 +17,11 @@ import { Badge, Card, roleLevel, roleName, Table } from './OperatorUI.jsx';
 import { AnnouncementsPanel, NotificationsPanel } from './OperatorNotices.jsx';
 import { OperatorOperations } from './OperatorOperations.jsx';
 import { OperatorPurchases } from './OperatorPurchases.jsx';
-import { OperatorRankings } from './OperatorRankings.jsx';
 import { OperatorRoomDirectory, RoomStatus, SeatMeter } from './OperatorRoomDirectory.jsx';
 import { RuntimeSettings } from './RuntimeSettings.jsx';
 import './style.css';
 
+const OperatorRankings = lazy(() => import('./OperatorRankings.jsx').then((module) => ({ default: module.OperatorRankings })));
 const OperatorConfigReleases = lazy(() => import('./ConfigReleaseEditor.jsx').then((module) => ({ default: module.OperatorConfigReleases })));
 const OperatorSegments = lazy(() => import('./OperatorSegments.jsx').then((module) => ({ default: module.OperatorSegments })));
 const OperatorGuilds = lazy(() => import('./OperatorGuilds.jsx').then((module) => ({ default: module.OperatorGuilds })));
@@ -101,7 +101,6 @@ const permissionNames = {
   'purchases.read': '查询渠道订单',
   'operations.read': '查看接口目录', 'operations.invoke': '调用已授权的只读接口',
   'analytics.read': '查看分析事件',
-  'rankings.read': '查看榜单', 'rankings.write': '创建榜单和修正成绩', 'rankings.delete': '移除榜单和取消参赛资格',
 };
 
 const localizedPermissionKeys = [
@@ -109,6 +108,7 @@ const localizedPermissionKeys = [
   'announcements.read', 'announcements.send', 'notifications.read', 'notifications.delete', 'audit.read',
   'chat.read', 'chat.delete', 'chat.private', 'chat.purge',
   'guilds.read', 'guilds.write', 'guilds.delete', 'guilds.export', 'segments.read', 'configs.read', 'configs.write',
+  'rankings.read', 'rankings.write', 'rankings.delete',
 ];
 
 function AccessTemplates({ page, action, more }) {
@@ -217,7 +217,7 @@ function Console({ session, logout, api }) {
         }
       }
       if (overviewOnly || !current()) return;
-      if (active === 'seasons' || active === 'tournaments' || active === 'rankings') {
+      if (active === 'seasons' || active === 'tournaments') {
         const data = await api('/v1/admin/modes');
         if (!current()) return;
         setModes(data);
@@ -356,8 +356,10 @@ function Console({ session, logout, api }) {
         {tab === 'tournaments' && <Tournaments modes={modes ?? []} writable={can('tournaments.write')} action={openConfirmation} api={api}
           refreshKey={assetRefresh} activeId={activeId('tournaments')}
           open={(id) => setTab('tournaments', id)} />}
-        {tab === 'rankings' && <OperatorRankings api={api} modes={modes} writable={can('rankings.write')} deletable={can('rankings.delete')}
-          action={openConfirmation} refreshKey={assetRefresh} />}
+        {tab === 'rankings' && <Suspense fallback={<p role="status">{t('common.loading')}</p>}>
+          <OperatorRankings api={api} writable={can('rankings.write')} deletable={can('rankings.delete')}
+            action={openConfirmation} refreshKey={assetRefresh} />
+        </Suspense>}
         {tab === 'host-config' && <HostConfig api={api} />}
         {tab === 'storage' && <Suspense fallback={<p role="status">{t('common.loading')}</p>}><StoragePanel api={api} manageGrants={can('storage.grants')}
           importEnabled={(can('storage.import') && can('storage.write')) || can('storage.moderate')}
