@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"slices"
 	"strconv"
@@ -69,7 +70,7 @@ type Layout struct {
 	RecordGrid                  *netcode.RecordGrid   `json:"record_grid,omitempty"`
 	CollisionIdleGrace          *uint32               `json:"collision_idle_grace_ticks,omitempty"`
 	Drop                        *Drop                 `json:"drop,omitempty"`
-	RangedSkills                *RangedSkills         `json:"ranged_skills,omitempty"`
+	RangedSkills                RangedSkills          `json:"ranged_skills,omitzero"`
 	CollisionLayers             []CollisionLayer      `json:"collision_layers,omitempty"`
 	CollisionTransitions        []CollisionTransition `json:"collision_transitions,omitempty"`
 	portalIndex                 map[string]int
@@ -197,8 +198,7 @@ func (m Layout) RoomInitial() ([]byte, error) {
 	}
 	grid := m.InterestGrid()
 	m.RecordGrid = &grid
-	skills := m.ProjectileSkills()
-	m.RangedSkills = &skills
+	m.RangedSkills = m.ProjectileSkills()
 	data, err := json.Marshal(m)
 	if err == nil && len(data) > netcode.MaxInitialBytes {
 		return nil, fmt.Errorf("exploration map %q exceeds the %d-byte initial data budget", m.Key, netcode.MaxInitialBytes)
@@ -309,6 +309,7 @@ func Load(path string) ([]Layout, error) {
 		return nil, fmt.Errorf("invalid exploration catalog version or contents")
 	}
 	byKey := make(map[string]Layout, len(catalog.Maps))
+	skillKeys := make(map[uint32]string)
 	for i := range catalog.Maps {
 		m := &catalog.Maps[i]
 		grid := m.InterestGrid()
@@ -318,6 +319,14 @@ func Load(path string) ([]Layout, error) {
 			return nil, err
 		}
 		m.collision = collision
+		skills := m.ProjectileSkills()
+		for _, action := range slices.Sorted(maps.Keys(skills)) {
+			key := skills[action].Key
+			if registered, found := skillKeys[action]; found && registered != key {
+				return nil, fmt.Errorf("exploration map %q uses ranged action %d for %q, already defined as %q", m.Key, action, key, registered)
+			}
+			skillKeys[action] = key
+		}
 		if _, found := byKey[m.Key]; found || m.Key == "arena" {
 			return nil, fmt.Errorf("duplicate or reserved map key %q", m.Key)
 		}

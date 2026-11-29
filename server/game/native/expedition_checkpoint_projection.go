@@ -238,32 +238,30 @@ func (e *expedition) restoreMechanisms(saved *expeditionMechanismImage) error {
 }
 
 type expeditionProjectileImage struct {
-	Flights          []expeditionArrowImage    `json:",omitempty"`
-	Cooldowns        []expeditionCooldownImage `json:",omitempty"`
-	ChargedCooldowns []expeditionCooldownImage `json:",omitempty"`
-	Charges          []expeditionChargeImage   `json:",omitempty"`
-	NextID           uint64                    `json:",omitempty"`
+	Flights []expeditionFlightImage `json:",omitempty"`
+	Skills  []expeditionSkillImage  `json:",omitempty"`
+	NextID  uint64                  `json:",omitempty"`
 }
 
-type expeditionArrowImage struct {
-	Flight         projectile.Flight
-	Seat           int
-	Revision       uint32
-	Sequence       uint64
-	AnchorTick     netcode.Tick
-	AnchorPosition projectile.Point
-	Charged        bool `json:",omitempty"`
+type expeditionFlightImage struct {
+	Flight    projectile.Flight
+	Seat      int
+	Revision  uint32
+	Sequence  uint64
+	BasisTick netcode.Tick
+	Origin    projectile.Point
+	Published projectile.Point
+	Action    uint32
 }
 
-type expeditionCooldownImage struct {
-	Seat  int
-	Owner netcode.ActorID
-	Until netcode.Tick
+type expeditionSkillImage struct {
+	Seat   int
+	Action uint32
+	Ready  netcode.Tick           `json:",omitempty"`
+	Charge *expeditionChargeImage `json:",omitempty"`
 }
 
 type expeditionChargeImage struct {
-	Seat        int
-	Owner       netcode.ActorID
 	Revision    uint32
 	Sequence    uint64
 	ReleaseTick netcode.Tick
@@ -272,25 +270,20 @@ type expeditionChargeImage struct {
 
 func (p *expeditionProjectiles) checkpoint() expeditionProjectileImage {
 	saved := expeditionProjectileImage{NextID: p.nextID}
-	for _, arrow := range p.flights {
-		saved.Flights = append(saved.Flights, expeditionArrowImage{arrow.Flight, arrow.seat, arrow.revision, arrow.sequence, arrow.anchorTick, arrow.anchorPosition, arrow.charged})
+	for _, shot := range p.flights {
+		saved.Flights = append(saved.Flights, expeditionFlightImage{Flight: shot.Flight, Seat: shot.seat, Revision: shot.revision,
+			Sequence: shot.sequence, BasisTick: shot.basisTick, Origin: shot.origin, Published: shot.published, Action: shot.action})
 	}
-	saved.Cooldowns = saveExpeditionCooldowns(p.cooldowns)
-	saved.ChargedCooldowns = saveExpeditionCooldowns(p.chargedCooldowns)
-	for seat, charge := range p.charges {
-		if charge.owner != 0 {
-			saved.Charges = append(saved.Charges, expeditionChargeImage{seat, charge.owner, charge.revision,
-				charge.sequence, charge.releaseTick, charge.velocity})
-		}
-	}
-	return saved
-}
-
-func saveExpeditionCooldowns(cooldowns []expeditionBowCooldown) []expeditionCooldownImage {
-	var saved []expeditionCooldownImage
-	for seat, cooldown := range cooldowns {
-		if cooldown.owner != 0 {
-			saved = append(saved, expeditionCooldownImage{seat, cooldown.owner, cooldown.until})
+	for _, action := range p.actions {
+		for seat, state := range p.states[action] {
+			if state == (projectileSkillState{}) {
+				continue
+			}
+			item := expeditionSkillImage{Seat: seat, Action: action, Ready: state.ready}
+			if charge := state.charge; charge.releaseTick != 0 {
+				item.Charge = &expeditionChargeImage{charge.revision, charge.sequence, charge.releaseTick, charge.velocity}
+			}
+			saved.Skills = append(saved.Skills, item)
 		}
 	}
 	return saved
@@ -298,67 +291,65 @@ func saveExpeditionCooldowns(cooldowns []expeditionBowCooldown) []expeditionCool
 
 func (e *expedition) restoreProjectiles(saved expeditionProjectileImage) error {
 	p := &e.projectiles
-	if len(saved.Flights) > p.skills.ProjectileCapacity(len(e.players)) || len(saved.Cooldowns) > len(e.players) ||
-		len(saved.ChargedCooldowns) > len(e.players) || len(saved.Charges) > len(e.players) {
+	if len(saved.Flights) > p.skills.ProjectileCapacity(len(e.players)) || len(saved.Skills) > len(e.players)*len(p.actions) {
 		return errors.New("expedition checkpoint exceeds projectile capacity")
 	}
 	p.nextID = saved.NextID
 	grid := e.RecordGrid()
-	ordinary, charged := make([]int, len(e.players)), make([]int, len(e.players))
+	type flightSlot struct {
+		seat   int
+		action uint32
+	}
+	counts := make(map[flightSlot]int)
 	var previous uint64
 	for _, shot := range saved.Flights {
 		flight := shot.Flight
-		skill := p.skill(shot.Charged)
+		skill := p.skills[shot.Action]
 		cell := grid.ChunkAt(flight.Space, flight.Position.X, flight.Position.Z)
-		anchor := grid.ChunkAt(flight.Space, shot.AnchorPosition.X, shot.AnchorPosition.Z)
+		published := grid.ChunkAt(flight.Space, shot.Published.X, shot.Published.Z)
 		position := exploration.Point{X: flight.Position.X, Z: flight.Position.Z}
-		anchorPosition := exploration.Point{X: shot.AnchorPosition.X, Z: shot.AnchorPosition.Z}
+		origin := exploration.Point{X: shot.Origin.X, Z: shot.Origin.Z}
+		placement := exploration.Point{X: shot.Published.X, Z: shot.Published.Z}
 		if shot.Seat < 0 || shot.Seat >= len(e.players) || flight.ID <= previous || flight.ID > p.nextID ||
 			flight.Owner == 0 || e.players[shot.Seat] != flight.Owner || e.revisions[shot.Seat] != shot.Revision ||
-			shot.Charged && !e.chargedBow[shot.Seat] ||
-			shot.AnchorTick == 0 || shot.AnchorTick > e.tick || flight.ExpiresAt <= e.tick ||
-			flight.ExpiresAt-shot.AnchorTick > skill.LifetimeTicks(e.rate) ||
-			flight.Velocity == (projectile.Point{}) || cell != anchor || !e.ChunkExists(cell) ||
-			!e.layout.Bounds.Contains(position) || !e.layout.Bounds.Contains(anchorPosition) {
+			!p.canUse(shot.Action, e.projectileGrants[shot.Seat]) ||
+			shot.BasisTick == 0 || shot.BasisTick > e.tick || flight.ExpiresAt <= e.tick ||
+			flight.ExpiresAt-shot.BasisTick != skill.LifetimeTicks(e.rate) ||
+			flight.Velocity == (projectile.Point{}) || cell != published || !e.ChunkExists(cell) ||
+			!e.layout.Bounds.Contains(position) || !e.layout.Bounds.Contains(origin) || !e.layout.Bounds.Contains(placement) {
 			return errors.New("invalid projectile in expedition checkpoint")
 		}
-		counts := ordinary
-		if shot.Charged {
-			counts = charged
+		elapsed := int64(e.tick - shot.BasisTick)
+		if int64(shot.Origin.X)+int64(flight.Velocity.X)*elapsed != int64(flight.Position.X) ||
+			int64(shot.Origin.Z)+int64(flight.Velocity.Z)*elapsed != int64(flight.Position.Z) {
+			return errors.New("projectile does not match its trajectory in expedition checkpoint")
 		}
-		counts[shot.Seat]++
-		if counts[shot.Seat] > skill.MaxLiveFlights() {
+		slot := flightSlot{shot.Seat, shot.Action}
+		counts[slot]++
+		if counts[slot] > skill.MaxLiveFlights() {
 			return errors.New("projectile seat exceeds its flight timings in expedition checkpoint")
 		}
-		p.flights = append(p.flights, expeditionArrow{flight, shot.Seat, shot.Revision, shot.Sequence, shot.AnchorTick, shot.AnchorPosition, shot.Charged})
+		p.flights = append(p.flights, expeditionProjectile{Flight: flight, seat: shot.Seat, revision: shot.Revision,
+			sequence: shot.Sequence, basisTick: shot.BasisTick, origin: shot.Origin, published: shot.Published, action: shot.Action})
 		previous = flight.ID
 	}
-	if err := e.restoreExpeditionCooldowns(saved.Cooldowns, p.cooldowns); err != nil {
-		return err
-	}
-	if err := e.restoreExpeditionCooldowns(saved.ChargedCooldowns, p.chargedCooldowns); err != nil {
-		return err
-	}
-	for _, charge := range saved.Charges {
-		seat := charge.Seat
-		if seat < 0 || seat >= len(e.players) || charge.Owner == 0 || charge.Owner != e.players[seat] ||
-			!e.chargedBow[seat] || p.charges[seat].owner != 0 || charge.Revision != e.revisions[seat] ||
-			charge.ReleaseTick <= e.tick || charge.ReleaseTick-e.tick > p.skills.Charged.ChargeTicks(e.rate) ||
-			charge.Velocity == (projectile.Point{}) || p.chargedCooldowns[seat].until > e.tick {
-			return errors.New("invalid charge in expedition checkpoint")
+	for _, item := range saved.Skills {
+		seat := item.Seat
+		if seat < 0 || seat >= len(e.players) || e.players[seat] == 0 || !p.canUse(item.Action, e.projectileGrants[seat]) ||
+			item.Ready > e.tick+netcode.Tick(600*e.rate) || item.Ready == 0 && item.Charge == nil ||
+			p.states[item.Action][seat] != (projectileSkillState{}) {
+			return errors.New("invalid projectile skill in expedition checkpoint")
 		}
-		p.charges[seat] = expeditionCharge{charge.Owner, charge.Revision, charge.Sequence, charge.ReleaseTick, charge.Velocity}
-	}
-	return nil
-}
-
-func (e *expedition) restoreExpeditionCooldowns(saved []expeditionCooldownImage, cooldowns []expeditionBowCooldown) error {
-	for _, item := range saved {
-		if item.Seat < 0 || item.Seat >= len(cooldowns) || cooldowns[item.Seat].owner != 0 ||
-			item.Owner == 0 || item.Owner != e.players[item.Seat] || item.Until == 0 || item.Until > e.tick+netcode.Tick(600*e.rate) {
-			return errors.New("invalid bow cooldown in expedition checkpoint")
+		state := projectileSkillState{ready: item.Ready}
+		if charge := item.Charge; charge != nil {
+			skill := p.skills[item.Action]
+			if charge.Revision != e.revisions[seat] || charge.ReleaseTick <= e.tick ||
+				charge.ReleaseTick-e.tick > skill.ChargeTicks(e.rate) || charge.Velocity == (projectile.Point{}) || item.Ready > e.tick {
+				return errors.New("invalid charge in expedition checkpoint")
+			}
+			state.charge = expeditionCharge{charge.Revision, charge.Sequence, charge.ReleaseTick, charge.Velocity}
 		}
-		cooldowns[item.Seat] = expeditionBowCooldown{item.Owner, item.Until}
+		p.states[item.Action][seat] = state
 	}
 	return nil
 }

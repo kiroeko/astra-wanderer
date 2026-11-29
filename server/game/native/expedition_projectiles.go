@@ -6,9 +6,9 @@ import (
 	"cmp"
 	"encoding/binary"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
-	"strconv"
 
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/game/projectile"
@@ -16,33 +16,33 @@ import (
 )
 
 const (
-	ExpeditionBow              = 8
-	ExpeditionChargedBow       = 9
-	expeditionBowBytes         = roundRevisionBytes + 8 // Revision followed by integer X/Z aim.
+	ExpeditionBow              = exploration.OrdinaryArrowAction
+	ExpeditionChargedBow       = exploration.ChargedArrowAction
+	projectileCastBytes        = roundRevisionBytes + 8 // Revision followed by integer X/Z aim.
 	ExpeditionProjectileEvent  = 40
 	ExpeditionProjectileResult = 41
 	ExpeditionChargeCanceled   = 42
-	expeditionBowHitRadius     = 180
-	expeditionBowAimLimit      = 2_000_000
+	expeditionProjectileRadius = 180
+	projectileAimLimit         = 2_000_000
 )
 
-type expeditionArrow struct {
+type expeditionProjectile struct {
 	projectile.Flight
-	seat           int
-	revision       uint32
-	sequence       uint64
-	anchorTick     netcode.Tick
-	anchorPosition projectile.Point
-	charged        bool
+	seat      int
+	revision  uint32
+	sequence  uint64
+	basisTick netcode.Tick
+	origin    projectile.Point
+	published projectile.Point
+	action    uint32
 }
 
-type expeditionBowCooldown struct {
-	owner netcode.ActorID
-	until netcode.Tick
+type projectileSkillState struct {
+	ready  netcode.Tick
+	charge expeditionCharge
 }
 
 type expeditionCharge struct {
-	owner       netcode.ActorID
 	revision    uint32
 	sequence    uint64
 	releaseTick netcode.Tick
@@ -50,42 +50,43 @@ type expeditionCharge struct {
 }
 
 type expeditionProjectiles struct {
-	skills           exploration.RangedSkills
-	flights          []expeditionArrow
-	cooldowns        []expeditionBowCooldown
-	chargedCooldowns []expeditionBowCooldown
-	charges          []expeditionCharge
-	nextID           uint64
+	skills  exploration.RangedSkills
+	actions []uint32
+	flights []expeditionProjectile
+	states  map[uint32][]projectileSkillState
+	nextID  uint64
 }
 
 func newExpeditionProjectiles(seats int, skills exploration.RangedSkills) expeditionProjectiles {
-	return expeditionProjectiles{skills: skills, cooldowns: make([]expeditionBowCooldown, seats),
-		chargedCooldowns: make([]expeditionBowCooldown, seats), charges: make([]expeditionCharge, seats)}
+	p := expeditionProjectiles{skills: skills, actions: slices.Sorted(maps.Keys(skills)), states: make(map[uint32][]projectileSkillState, len(skills))}
+	for _, action := range p.actions {
+		p.states[action] = make([]projectileSkillState, seats)
+	}
+	return p
 }
 
 func (p *expeditionProjectiles) clearSeat(seat int) {
-	p.cooldowns[seat], p.chargedCooldowns[seat] = expeditionBowCooldown{}, expeditionBowCooldown{}
-	p.charges[seat] = expeditionCharge{}
+	for _, states := range p.states {
+		states[seat] = projectileSkillState{}
+	}
 }
 
-func (p *expeditionProjectiles) skill(charged bool) exploration.RangedSkill {
-	if charged {
-		return p.skills.Charged
-	}
-	return p.skills.Ordinary
+func (p *expeditionProjectiles) canUse(action uint32, grants []uint32) bool {
+	skill, exists := p.skills[action]
+	return exists && (!skill.RequiresGrant || slices.Contains(grants, action))
 }
 
 // step uses positions after the native movement tick. An accepted launch starts
 // moving on the next tick. Terrain queries never change chunk residency.
-func (p *expeditionProjectiles) step(e *expedition, input netcode.TickInput, applied []bool) (
+func (p *expeditionProjectiles) step(e *expedition, input netcode.TickInput, applied []bool, deferred *[]netcode.Tick) (
 	changes []netcode.RegionChange, events []netcode.WorldEvent, damaged bool, err error,
 ) {
 	grid := e.RecordGrid()
 	bounds := projectileBounds(e.layout.Bounds)
 	remaining := p.flights[:0]
-	var targets expeditionArrowTargets
+	var targets expeditionProjectileTargets
 	if len(p.flights) != 0 {
-		targets = newExpeditionArrowTargets(e)
+		targets = newExpeditionProjectileTargets(e)
 	}
 	for _, arrow := range p.flights {
 		before := arrow.Position
@@ -100,15 +101,15 @@ func (p *expeditionProjectiles) step(e *expedition, input netcode.TickInput, app
 		if result.Stop == projectile.Hit {
 			index, found := targets.byActor[result.Target]
 			if !found {
-				return nil, nil, false, fmt.Errorf("expedition arrow %d resolved an unknown guard %d", arrow.ID, result.Target)
+				return nil, nil, false, fmt.Errorf("expedition projectile %d resolved an unknown guard %d", arrow.ID, result.Target)
 			}
 			guard := &targets.guards[index]
 			// A flight belongs to the admission revision. The growth bonus stays
 			// fixed for that revision, including across checkpoint restoration.
-			damage := min(1_000_000, p.skill(arrow.charged).Damage+e.rangedDamageBonus[arrow.seat])
-			switch status := e.lib.damageExpeditionNPC(e.handle, bowOwnerCode(arrow.seat), guard.code, damage); {
+			damage := min(1_000_000, p.skills[arrow.action].Damage+e.rangedDamageBonus[arrow.seat])
+			switch status := e.lib.damageExpeditionNPC(e.handle, expeditionOwnerCode(arrow.seat), guard.code, damage); {
 			case status < 0:
-				return nil, nil, false, fmt.Errorf("apply expedition arrow %d to guard %d: native status %d", arrow.ID, guard.code, status)
+				return nil, nil, false, fmt.Errorf("apply expedition projectile %d to guard %d: native status %d", arrow.ID, guard.code, status)
 			case status == 0:
 				damaged = true
 				guard.health = max(0, guard.health-damage)
@@ -119,12 +120,12 @@ func (p *expeditionProjectiles) step(e *expedition, input netcode.TickInput, app
 		if result.Stop == projectile.Flying {
 			nextCell := grid.ChunkAt(arrow.Space, arrow.Position.X, arrow.Position.Z)
 			if nextCell != previousCell {
-				arrow.anchorTick, arrow.anchorPosition = input.Tick, arrow.Position
+				arrow.published = arrow.Position
 				changes = append(changes, arrow.regionRecord())
 			}
 			remaining = append(remaining, arrow)
 		} else {
-			changes = append(changes, netcode.RegionChange{Record: arrow.regionKey(), Remove: true})
+			changes = append(changes, netcode.RegionChange{Record: projectile.RecordKey(arrow.ID), Remove: true})
 			events = append(events, arrow.resultEvent(result))
 		}
 		if notice, visible := arrow.observerEvent(e, grid, result); visible {
@@ -133,95 +134,95 @@ func (p *expeditionProjectiles) step(e *expedition, input netcode.TickInput, app
 	}
 	p.flights = remaining
 
-	for seat, charge := range p.charges {
-		if charge.owner == 0 {
+	for _, action := range p.actions {
+		if p.skills[action].ChargeMS == 0 {
 			continue
 		}
-		if e.players[seat] != charge.owner || e.revisions[seat] != charge.revision || e.fighters[seat].health <= 0 {
-			p.charges[seat] = expeditionCharge{}
-			if e.players[seat] == charge.owner {
-				events = append(events, charge.canceled())
+		for seat, state := range p.states[action] {
+			charge := state.charge
+			if charge.releaseTick == 0 {
+				continue
 			}
-			continue
-		}
-		if input.Tick >= charge.releaseTick {
-			p.charges[seat] = expeditionCharge{}
-			changes = append(changes, p.launch(e, seat, charge.sequence, input.Tick, charge.velocity, true))
+			if e.revisions[seat] != charge.revision || e.fighters[seat].health <= 0 {
+				p.states[action][seat].charge = expeditionCharge{}
+				events = append(events, charge.canceled(e.players[seat]))
+				continue
+			}
+			if input.Tick >= charge.releaseTick {
+				p.states[action][seat].charge = expeditionCharge{}
+				changes = append(changes, p.launch(e, seat, charge.sequence, input.Tick, charge.velocity, action))
+			}
 		}
 	}
 
 	for index, command := range input.Commands {
-		if command.Kind != ExpeditionBow && command.Kind != ExpeditionChargedBow || len(command.Payload) != expeditionBowBytes {
+		skill, found := p.skills[command.Kind]
+		if !found || len(command.Payload) != projectileCastBytes {
 			continue
 		}
 		seat := slices.Index(e.players, command.Actor)
 		if command.Actor == 0 || seat < 0 || e.fighters[seat].health <= 0 ||
-			binary.LittleEndian.Uint32(command.Payload) != e.revisions[seat] {
+			binary.LittleEndian.Uint32(command.Payload) != e.revisions[seat] ||
+			!p.canUse(command.Kind, e.projectileGrants[seat]) {
 			continue
 		}
-		charged := command.Kind == ExpeditionChargedBow
-		skill := p.skill(charged)
-		cooldown := p.cooldowns[seat]
-		if charged {
-			if !e.chargedBow[seat] || p.charges[seat].owner != 0 {
-				continue
-			}
-			cooldown = p.chargedCooldowns[seat]
-		}
-		if cooldown.owner == command.Actor && input.Tick < cooldown.until {
-			continue
-		}
-		velocity, valid := expeditionBowVelocity(e.rate, skill.Speed, command.Payload[roundRevisionBytes:])
+		velocity, valid := expeditionProjectileVelocity(e.rate, skill.Speed, command.Payload[roundRevisionBytes:])
 		if !valid {
 			continue
 		}
-		if charged {
-			p.charges[seat] = expeditionCharge{owner: command.Actor, revision: e.revisions[seat], sequence: command.Sequence,
+		state := &p.states[command.Kind][seat]
+		ready := state.ready
+		if state.charge.releaseTick != 0 {
+			ready = state.charge.releaseTick + skill.CooldownTicks(e.rate)
+		}
+		if input.Tick < ready {
+			if command.CanDefer(input.Tick, ready) {
+				deferCombatCommand(deferred, len(input.Commands), index, ready)
+			}
+			continue
+		}
+		if skill.ChargeMS != 0 {
+			state.charge = expeditionCharge{revision: e.revisions[seat], sequence: command.Sequence,
 				releaseTick: input.Tick + skill.ChargeTicks(e.rate), velocity: velocity}
 		} else {
-			changes = append(changes, p.launch(e, seat, command.Sequence, input.Tick, velocity, false))
+			changes = append(changes, p.launch(e, seat, command.Sequence, input.Tick, velocity, command.Kind))
 		}
 		applied[index] = true
 	}
 	return changes, events, damaged, nil
 }
 
-func (p *expeditionProjectiles) launch(e *expedition, seat int, sequence uint64, tick netcode.Tick, velocity projectile.Point, charged bool) netcode.RegionChange {
+func (p *expeditionProjectiles) launch(e *expedition, seat int, sequence uint64, tick netcode.Tick, velocity projectile.Point, action uint32) netcode.RegionChange {
 	p.nextID++
 	fighter := e.fighters[seat]
 	position := projectile.Point{X: fighter.x, Z: fighter.z}
-	skill := p.skill(charged)
+	skill := p.skills[action]
 	owner := e.players[seat]
-	arrow := expeditionArrow{
+	arrow := expeditionProjectile{
 		Flight: projectile.Flight{ID: p.nextID, Owner: owner, Position: position, Velocity: velocity,
 			ExpiresAt: tick + skill.LifetimeTicks(e.rate)},
 		seat: seat, revision: e.revisions[seat], sequence: sequence,
-		anchorTick: tick, anchorPosition: position, charged: charged,
+		basisTick: tick, origin: position, published: position, action: action,
 	}
 	p.flights = append(p.flights, arrow)
-	cooldown := expeditionBowCooldown{owner: owner, until: tick + skill.CooldownTicks(e.rate)}
-	if charged {
-		p.chargedCooldowns[seat] = cooldown
-	} else {
-		p.cooldowns[seat] = cooldown
-	}
+	p.states[action][seat].ready = tick + skill.CooldownTicks(e.rate)
 	return arrow.regionRecord()
 }
 
-func (charge expeditionCharge) canceled() netcode.WorldEvent {
-	command := netcode.Command{Actor: charge.owner, Sequence: charge.sequence}
+func (charge expeditionCharge) canceled(owner netcode.ActorID) netcode.WorldEvent {
+	command := netcode.Command{Actor: owner, Sequence: charge.sequence}
 	return netcode.WorldEvent{Kind: ExpeditionChargeCanceled, Origin: command.PredictionOrigin(0),
-		Recipients: &netcode.EventRecipients{Only: []netcode.ActorID{charge.owner}}}
+		Recipients: &netcode.EventRecipients{Only: []netcode.ActorID{owner}}}
 }
 
-func expeditionBowVelocity(rate uint32, speed int32, packed []byte) (projectile.Point, bool) {
-	if rate == 0 || len(packed) != expeditionBowBytes-roundRevisionBytes {
+func expeditionProjectileVelocity(rate uint32, speed int32, packed []byte) (projectile.Point, bool) {
+	if rate == 0 || len(packed) != projectileCastBytes-roundRevisionBytes {
 		return projectile.Point{}, false
 	}
 	x := int64(int32(binary.LittleEndian.Uint32(packed)))
 	z := int64(int32(binary.LittleEndian.Uint32(packed[4:])))
-	if x < -expeditionBowAimLimit || x > expeditionBowAimLimit || z < -expeditionBowAimLimit ||
-		z > expeditionBowAimLimit || x == 0 && z == 0 {
+	if x < -projectileAimLimit || x > projectileAimLimit || z < -projectileAimLimit ||
+		z > projectileAimLimit || x == 0 && z == 0 {
 		return projectile.Point{}, false
 	}
 	// Use a fixed-point norm for small integer vectors such as (1,1).
@@ -263,34 +264,34 @@ func queryProjectileTerrain(e *expedition, space uint32, path projectile.Segment
 	})
 }
 
-type expeditionArrowTarget struct {
+type expeditionProjectileTarget struct {
 	projectile.Collider
 	code   uint32
 	health int32
 }
 
-type expeditionArrowTargets struct {
-	guards  []expeditionArrowTarget
+type expeditionProjectileTargets struct {
+	guards  []expeditionProjectileTarget
 	byActor map[netcode.ActorID]int
 }
 
-func newExpeditionArrowTargets(e *expedition) expeditionArrowTargets {
-	targets := expeditionArrowTargets{guards: make([]expeditionArrowTarget, 0, e.last.npcCount), byActor: make(map[netcode.ActorID]int)}
+func newExpeditionProjectileTargets(e *expedition) expeditionProjectileTargets {
+	targets := expeditionProjectileTargets{guards: make([]expeditionProjectileTarget, 0, e.last.npcCount), byActor: make(map[netcode.ActorID]int)}
 	for _, guard := range e.npcs[:e.last.npcCount] {
 		if guard.fighter.health <= 0 {
 			continue
 		}
 		x, z := guard.fighter.x, guard.fighter.z
-		targets.guards = append(targets.guards, expeditionArrowTarget{
+		targets.guards = append(targets.guards, expeditionProjectileTarget{
 			Collider: projectile.Collider{
-				Bounds: projectile.Rect{Min: projectile.Point{X: x - expeditionBowHitRadius, Z: z - expeditionBowHitRadius},
-					Max: projectile.Point{X: x + expeditionBowHitRadius, Z: z + expeditionBowHitRadius}},
+				Bounds: projectile.Rect{Min: projectile.Point{X: x - expeditionProjectileRadius, Z: z - expeditionProjectileRadius},
+					Max: projectile.Point{X: x + expeditionProjectileRadius, Z: z + expeditionProjectileRadius}},
 				Target: e.actorID(guard.code),
 			},
 			code: guard.code, health: guard.fighter.health,
 		})
 	}
-	slices.SortFunc(targets.guards, func(a, b expeditionArrowTarget) int {
+	slices.SortFunc(targets.guards, func(a, b expeditionProjectileTarget) int {
 		return cmp.Or(cmp.Compare(a.Bounds.Min.X, b.Bounds.Min.X), cmp.Compare(a.Target, b.Target))
 	})
 	for index, guard := range targets.guards {
@@ -299,7 +300,7 @@ func newExpeditionArrowTargets(e *expedition) expeditionArrowTargets {
 	return targets
 }
 
-func (targets expeditionArrowTargets) visit(path projectile.Segment, add func(projectile.Collider)) {
+func (targets expeditionProjectileTargets) visit(path projectile.Segment, add func(projectile.Collider)) {
 	minX, maxX := min(path.From.X, path.To.X), max(path.From.X, path.To.X)
 	minZ, maxZ := min(path.From.Z, path.To.Z), max(path.From.Z, path.To.Z)
 	// All guard hitboxes have the same radius, so sorting by Min.X also
@@ -315,29 +316,18 @@ func (targets expeditionArrowTargets) visit(path projectile.Segment, add func(pr
 	}
 }
 
-func bowOwnerCode(seat int) uint32 {
+func expeditionOwnerCode(seat int) uint32 {
 	if seat == 0 {
 		return 0
 	}
 	return uint32(seat + 1)
 }
 
-func (arrow expeditionArrow) regionKey() netcode.RoomRecord {
-	return netcode.RoomRecord{Collection: exploration.ProjectileCollection, ID: strconv.FormatUint(arrow.ID, 10)}
+func (shot expeditionProjectile) regionRecord() netcode.RegionChange {
+	return shot.Flight.Region(shot.basisTick, shot.origin, shot.published, shot.sequence, shot.action)
 }
 
-func (arrow expeditionArrow) regionRecord() netcode.RegionChange {
-	key := arrow.regionKey()
-	payload := binary.LittleEndian.AppendUint64(make([]byte, 0, exploration.ProjectileRecordBytes), uint64(arrow.anchorTick))
-	payload = binary.LittleEndian.AppendUint64(payload, uint64(arrow.ExpiresAt))
-	payload = appendProjectilePoint(payload, arrow.anchorPosition)
-	payload = appendProjectilePoint(payload, arrow.Velocity)
-	payload = binary.LittleEndian.AppendUint32(payload, uint32(arrow.Owner))
-	key.Data = binary.LittleEndian.AppendUint64(payload, arrow.sequence)
-	return netcode.RegionChange{Record: key, X: arrow.anchorPosition.X, Z: arrow.anchorPosition.Z, Space: arrow.Space}
-}
-
-func (arrow expeditionArrow) observerEvent(e *expedition, grid netcode.RecordGrid, result projectile.Result) (netcode.WorldEvent, bool) {
+func (arrow expeditionProjectile) observerEvent(e *expedition, grid netcode.RecordGrid, result projectile.Result) (netcode.WorldEvent, bool) {
 	var seats []netcode.ActorID
 	for seat, id := range e.players {
 		if id == 0 {
@@ -358,14 +348,14 @@ func (arrow expeditionArrow) observerEvent(e *expedition, grid netcode.RecordGri
 		return netcode.WorldEvent{}, false
 	}
 	payload := binary.LittleEndian.AppendUint64(make([]byte, 0, 25), arrow.ID)
-	payload = appendProjectilePoint(payload, result.Path.From)
-	payload = appendProjectilePoint(payload, result.Path.To)
+	payload = projectile.AppendPoint(payload, result.Path.From)
+	payload = projectile.AppendPoint(payload, result.Path.To)
 	return netcode.WorldEvent{Kind: ExpeditionProjectileEvent, Payload: append(payload, byte(result.Stop)),
 		Recipients: &netcode.EventRecipients{Only: seats}, Unreliable: result.Stop == projectile.Flying,
 		AfterRecords: result.Stop != projectile.Flying}, true
 }
 
-func (arrow expeditionArrow) resultEvent(result projectile.Result) netcode.WorldEvent {
+func (arrow expeditionProjectile) resultEvent(result projectile.Result) netcode.WorldEvent {
 	payload := binary.LittleEndian.AppendUint64(make([]byte, 0, 13), arrow.ID)
 	payload = binary.LittleEndian.AppendUint32(payload, uint32(result.Target))
 	event := netcode.WorldEvent{Kind: ExpeditionProjectileResult, Payload: append(payload, byte(result.Stop)),
@@ -375,8 +365,4 @@ func (arrow expeditionArrow) resultEvent(result projectile.Result) netcode.World
 		event.Origin = command.PredictionOrigin(0)
 	}
 	return event
-}
-
-func appendProjectilePoint(payload []byte, point projectile.Point) []byte {
-	return binary.LittleEndian.AppendUint32(binary.LittleEndian.AppendUint32(payload, uint32(point.X)), uint32(point.Z))
 }

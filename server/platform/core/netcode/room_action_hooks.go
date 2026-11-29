@@ -130,12 +130,16 @@ func (r *Room) filterAction(step *roomActionTick, request ActionHookRequest, pay
 		}
 	}
 	if registration.after != nil {
-		if step.pending == nil {
-			step.pending = make(map[actionKey]ActionHookResult)
-		}
-		step.pending[actionKey{request.Caller.Actor, request.Sequence}] = result
+		step.trackObservation(result)
 	}
 	return result.Payload, true
+}
+
+func (step *roomActionTick) trackObservation(result ActionHookResult) {
+	if step.pending == nil {
+		step.pending = make(map[actionKey]ActionHookResult)
+	}
+	step.pending[actionKey{result.Caller.Actor, result.Sequence}] = result
 }
 
 func (r *Room) observeAction(ctx context.Context, result ActionHookResult) {

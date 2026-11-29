@@ -11,6 +11,8 @@ type historyBuffer struct {
 	frames  []historyFrame
 	latest  Tick
 	regions *regionIndex
+	// Only already-admitted buffered actions may look past the normal ring.
+	bufferedActors []bufferedActorFrame
 }
 
 type historyFrame struct {
@@ -18,6 +20,12 @@ type historyFrame struct {
 	records []RoomRecord
 	// Entries before this tick's regional changes. A zero record marks an insertion.
 	before map[regionRecordKey]regionEntry
+}
+
+type bufferedActorFrame struct {
+	Tick   Tick
+	Actors []ActorState
+	valid  bool
 }
 
 func newHistory(rewindTicks uint32, initial Frame) *historyBuffer {
@@ -37,7 +45,12 @@ func (h *historyBuffer) append(tick Tick, frame Frame) []RoomRecord {
 		frame.Records = previous
 	}
 	before := h.regions.apply(frame.RegionChanges, true)
-	h.frames[tick%Tick(len(h.frames))] = historyFrame{actors: frame.Actors, records: frame.Records, before: before}
+	slot := tick % Tick(len(h.frames))
+	if len(h.bufferedActors) != 0 && tick >= Tick(len(h.frames)) {
+		oldTick := tick - Tick(len(h.frames))
+		h.bufferedActors[oldTick%Tick(len(h.bufferedActors))] = bufferedActorFrame{Tick: oldTick, Actors: h.frames[slot].actors, valid: true}
+	}
+	h.frames[slot] = historyFrame{actors: frame.Actors, records: frame.Records, before: before}
 	h.latest = tick
 	return frame.Records
 }
@@ -57,6 +70,32 @@ func (h *historyBuffer) ActorAt(tick Tick, actor ActorID) (ActorState, Tick, boo
 	sampled := h.clamp(tick)
 	state, found := findActor(h.frames[sampled%Tick(len(h.frames))].actors, actor)
 	return state.clone(), sampled, found
+}
+
+func (h *historyBuffer) actorAtBuffered(tick Tick, id ActorID) (ActorState, Tick, bool) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	frame, present := h.bufferedActorSample(tick)
+	if !present {
+		return ActorState{}, 0, false
+	}
+	actor, found := findActor(frame.Actors, id)
+	return actor.clone(), tick, found
+}
+
+// Called under the history lock. The normal window has priority while an old
+// frame still fits it, including during a before-publish checkpoint capture.
+func (h *historyBuffer) bufferedActorSample(tick Tick) (bufferedActorFrame, bool) {
+	if tick <= h.latest && h.latest-tick < Tick(len(h.frames)) {
+		return bufferedActorFrame{Tick: tick, Actors: h.frames[tick%Tick(len(h.frames))].actors, valid: true}, true
+	}
+	if len(h.bufferedActors) != 0 {
+		frame := h.bufferedActors[tick%Tick(len(h.bufferedActors))]
+		if frame.valid && frame.Tick == tick {
+			return frame, true
+		}
+	}
+	return bufferedActorFrame{}, false
 }
 
 func (h *historyBuffer) RecordAt(tick Tick, collection, id string) (RoomRecord, Tick, bool) {

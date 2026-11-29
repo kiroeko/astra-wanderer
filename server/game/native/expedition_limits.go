@@ -9,7 +9,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 )
 
-// ExpeditionEventBudget covers simultaneous melee hits, defeats and arrows
+// ExpeditionEventBudget covers simultaneous melee hits, defeats and projectiles
 // for the largest active group allowed by this room's map and actor budget.
 func ExpeditionEventBudget(seats, maxActors int, layout *exploration.Layout) (int, error) {
 	catalog, err := layout.CollisionCatalog()
@@ -23,8 +23,14 @@ func ExpeditionEventBudget(seats, maxActors int, layout *exploration.Layout) (in
 	flights := skills.ProjectileCapacity(seats)
 	activeActors := min(maxActors, seats+len(layout.Guards))
 	// Each existing flight can resolve two combat events, one owner result
-	// and one area effect. There can also be one canceled charge per seat.
-	immediate := 2*activeActors + 3*flights + seats
+	// and one area effect. Each charged skill can also cancel on every seat.
+	charged := 0
+	for _, skill := range skills {
+		if skill.ChargeMS != 0 {
+			charged++
+		}
+	}
+	immediate := 2*activeActors + 3*flights + charged*seats
 	defeatPayload := 0
 	if layout.Drop != nil {
 		defeatPayload = 8 * (activeActors - seats)

@@ -74,7 +74,7 @@ func TestRealtimeFingerprintCoversTemplateInitialData(t *testing.T) {
 	}
 }
 
-func TestRealtimeFingerprintCoversTemplateChargedBowEntitlement(t *testing.T) {
+func TestRealtimeFingerprintCoversTemplateProjectileGrants(t *testing.T) {
 	settings := Settings{CharacterTemplates: []CharacterTemplate{{Key: "vanguard", Name: "Vanguard", Initial: json.RawMessage(`{}`)}}}
 	load := func() map[string]string {
 		t.Helper()
@@ -89,10 +89,10 @@ func TestRealtimeFingerprintCoversTemplateChargedBowEntitlement(t *testing.T) {
 		return fingerprints
 	}
 	first := load()
-	settings.CharacterTemplates[0].ChargedBow = true
+	settings.CharacterTemplates[0].ProjectileActions = []uint32{exploration.ChargedArrowAction}
 	next := load()
 	if first["expedition"] == "" || first["expedition"] == next["expedition"] {
-		t.Fatalf("expedition fingerprint ignored a change to charged_bow: %v, %v", first, next)
+		t.Fatalf("expedition fingerprint ignored a change to projectile_actions: %v, %v", first, next)
 	}
 }
 

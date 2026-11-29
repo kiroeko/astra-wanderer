@@ -24,20 +24,23 @@ namespace Astra.Network.Gameplay {
     static CombatReflection() {
       byte[] descriptorData = global::System.Convert.FromBase64String(
           string.Concat(
-            "Chphc3RyYS9nYW1lL3YxL2NvbWJhdC5wcm90bxINYXN0cmEuZ2FtZS52MSKr",
+            "Chphc3RyYS9nYW1lL3YxL2NvbWJhdC5wcm90bxINYXN0cmEuZ2FtZS52MSKb",
             "AgoEVmlldxIOCgZoZWFsdGgYASABKBESEgoKbWF4X2hlYWx0aBgCIAEoERIS",
             "CgpoaXRfcmFkaXVzGAMgASgNEhoKEmF0dGFja19pbXBhY3RfdGljaxgEIAEo",
             "BBIZChFhdHRhY2tfcmVhZHlfdGljaxgFIAEoBBIVCg1hdHRhY2tfZGFtYWdl",
             "GAYgASgREhQKDGF0dGFja19yYW5nZRgHIAEoDRIbChNhdHRhY2tfd2luZHVw",
-            "X3RpY2tzGAggASgNEhMKC2NoYXJnZWRfYm93GAkgASgIEhwKFGNoYXJnZWRf",
-            "cmVsZWFzZV90aWNrGAogASgEEhoKEmNoYXJnZWRfcmVhZHlfdGljaxgLIAEo",
-            "BBIbChNyYW5nZWRfZGFtYWdlX2JvbnVzGAwgASgRQlZaO2dpdGh1Yi5jb20v",
-            "a2lyb2Vrby9hc3RyYS13YW5kZXJlci9zZXJ2ZXIvZ2FtZS9jb21iYXQ7Y29t",
-            "YmF0qgIWQXN0cmEuTmV0d29yay5HYW1lcGxheWIGcHJvdG8z"));
+            "X3RpY2tzGAggASgNEj0KEXByb2plY3RpbGVfc2tpbGxzGAkgAygLMiIuYXN0",
+            "cmEuZ2FtZS52MS5Qcm9qZWN0aWxlU2tpbGxWaWV3EhsKE3JhbmdlZF9kYW1h",
+            "Z2VfYm9udXMYDCABKBEiTwoTUHJvamVjdGlsZVNraWxsVmlldxIOCgZhY3Rp",
+            "b24YASABKA0SEgoKcmVhZHlfdGljaxgCIAEoBBIUCgxyZWxlYXNlX3RpY2sY",
+            "AyABKARCVlo7Z2l0aHViLmNvbS9raXJvZWtvL2FzdHJhLXdhbmRlcmVyL3Nl",
+            "cnZlci9nYW1lL2NvbWJhdDtjb21iYXSqAhZBc3RyYS5OZXR3b3JrLkdhbWVw",
+            "bGF5YgZwcm90bzM="));
       descriptor = pbr::FileDescriptor.FromGeneratedCode(descriptorData,
           new pbr::FileDescriptor[] { },
           new pbr::GeneratedClrTypeInfo(null, null, new pbr::GeneratedClrTypeInfo[] {
-            new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Gameplay.View), global::Astra.Network.Gameplay.View.Parser, new[]{ "Health", "MaxHealth", "HitRadius", "AttackImpactTick", "AttackReadyTick", "AttackDamage", "AttackRange", "AttackWindupTicks", "ChargedBow", "ChargedReleaseTick", "ChargedReadyTick", "RangedDamageBonus" }, null, null, null, null)
+            new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Gameplay.View), global::Astra.Network.Gameplay.View.Parser, new[]{ "Health", "MaxHealth", "HitRadius", "AttackImpactTick", "AttackReadyTick", "AttackDamage", "AttackRange", "AttackWindupTicks", "ProjectileSkills", "RangedDamageBonus" }, null, null, null, null),
+            new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Gameplay.ProjectileSkillView), global::Astra.Network.Gameplay.ProjectileSkillView.Parser, new[]{ "Action", "ReadyTick", "ReleaseTick" }, null, null, null, null)
           }));
     }
     #endregion
@@ -87,9 +90,7 @@ namespace Astra.Network.Gameplay {
       attackDamage_ = other.attackDamage_;
       attackRange_ = other.attackRange_;
       attackWindupTicks_ = other.attackWindupTicks_;
-      chargedBow_ = other.chargedBow_;
-      chargedReleaseTick_ = other.chargedReleaseTick_;
-      chargedReadyTick_ = other.chargedReadyTick_;
+      projectileSkills_ = other.projectileSkills_.Clone();
       rangedDamageBonus_ = other.rangedDamageBonus_;
       _unknownFields = pb::UnknownFieldSet.Clone(other._unknownFields);
     }
@@ -196,46 +197,18 @@ namespace Astra.Network.Gameplay {
       }
     }
 
-    /// <summary>Field number for the "charged_bow" field.</summary>
-    public const int ChargedBowFieldNumber = 9;
-    private bool chargedBow_;
+    /// <summary>Field number for the "projectile_skills" field.</summary>
+    public const int ProjectileSkillsFieldNumber = 9;
+    private static readonly pb::FieldCodec<global::Astra.Network.Gameplay.ProjectileSkillView> _repeated_projectileSkills_codec
+        = pb::FieldCodec.ForMessage(74, global::Astra.Network.Gameplay.ProjectileSkillView.Parser);
+    private readonly pbc::RepeatedField<global::Astra.Network.Gameplay.ProjectileSkillView> projectileSkills_ = new pbc::RepeatedField<global::Astra.Network.Gameplay.ProjectileSkillView>();
     /// <summary>
-    /// The character's template grants the long-range charged shot.
+    /// Room projectile actions available to this character.
     /// </summary>
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
-    public bool ChargedBow {
-      get { return chargedBow_; }
-      set {
-        chargedBow_ = value;
-      }
-    }
-
-    /// <summary>Field number for the "charged_release_tick" field.</summary>
-    public const int ChargedReleaseTickFieldNumber = 10;
-    private ulong chargedReleaseTick_;
-    /// <summary>
-    /// Room ticks for the active windup and when the skill becomes available.
-    /// </summary>
-    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
-    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
-    public ulong ChargedReleaseTick {
-      get { return chargedReleaseTick_; }
-      set {
-        chargedReleaseTick_ = value;
-      }
-    }
-
-    /// <summary>Field number for the "charged_ready_tick" field.</summary>
-    public const int ChargedReadyTickFieldNumber = 11;
-    private ulong chargedReadyTick_;
-    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
-    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
-    public ulong ChargedReadyTick {
-      get { return chargedReadyTick_; }
-      set {
-        chargedReadyTick_ = value;
-      }
+    public pbc::RepeatedField<global::Astra.Network.Gameplay.ProjectileSkillView> ProjectileSkills {
+      get { return projectileSkills_; }
     }
 
     /// <summary>Field number for the "ranged_damage_bonus" field.</summary>
@@ -273,9 +246,7 @@ namespace Astra.Network.Gameplay {
       if (AttackDamage != other.AttackDamage) return false;
       if (AttackRange != other.AttackRange) return false;
       if (AttackWindupTicks != other.AttackWindupTicks) return false;
-      if (ChargedBow != other.ChargedBow) return false;
-      if (ChargedReleaseTick != other.ChargedReleaseTick) return false;
-      if (ChargedReadyTick != other.ChargedReadyTick) return false;
+      if(!projectileSkills_.Equals(other.projectileSkills_)) return false;
       if (RangedDamageBonus != other.RangedDamageBonus) return false;
       return Equals(_unknownFields, other._unknownFields);
     }
@@ -292,9 +263,7 @@ namespace Astra.Network.Gameplay {
       if (AttackDamage != 0) hash ^= AttackDamage.GetHashCode();
       if (AttackRange != 0) hash ^= AttackRange.GetHashCode();
       if (AttackWindupTicks != 0) hash ^= AttackWindupTicks.GetHashCode();
-      if (ChargedBow != false) hash ^= ChargedBow.GetHashCode();
-      if (ChargedReleaseTick != 0UL) hash ^= ChargedReleaseTick.GetHashCode();
-      if (ChargedReadyTick != 0UL) hash ^= ChargedReadyTick.GetHashCode();
+      hash ^= projectileSkills_.GetHashCode();
       if (RangedDamageBonus != 0) hash ^= RangedDamageBonus.GetHashCode();
       if (_unknownFields != null) {
         hash ^= _unknownFields.GetHashCode();
@@ -346,18 +315,7 @@ namespace Astra.Network.Gameplay {
         output.WriteRawTag(64);
         output.WriteUInt32(AttackWindupTicks);
       }
-      if (ChargedBow != false) {
-        output.WriteRawTag(72);
-        output.WriteBool(ChargedBow);
-      }
-      if (ChargedReleaseTick != 0UL) {
-        output.WriteRawTag(80);
-        output.WriteUInt64(ChargedReleaseTick);
-      }
-      if (ChargedReadyTick != 0UL) {
-        output.WriteRawTag(88);
-        output.WriteUInt64(ChargedReadyTick);
-      }
+      projectileSkills_.WriteTo(output, _repeated_projectileSkills_codec);
       if (RangedDamageBonus != 0) {
         output.WriteRawTag(96);
         output.WriteSInt32(RangedDamageBonus);
@@ -404,18 +362,7 @@ namespace Astra.Network.Gameplay {
         output.WriteRawTag(64);
         output.WriteUInt32(AttackWindupTicks);
       }
-      if (ChargedBow != false) {
-        output.WriteRawTag(72);
-        output.WriteBool(ChargedBow);
-      }
-      if (ChargedReleaseTick != 0UL) {
-        output.WriteRawTag(80);
-        output.WriteUInt64(ChargedReleaseTick);
-      }
-      if (ChargedReadyTick != 0UL) {
-        output.WriteRawTag(88);
-        output.WriteUInt64(ChargedReadyTick);
-      }
+      projectileSkills_.WriteTo(ref output, _repeated_projectileSkills_codec);
       if (RangedDamageBonus != 0) {
         output.WriteRawTag(96);
         output.WriteSInt32(RangedDamageBonus);
@@ -454,15 +401,7 @@ namespace Astra.Network.Gameplay {
       if (AttackWindupTicks != 0) {
         size += 1 + pb::CodedOutputStream.ComputeUInt32Size(AttackWindupTicks);
       }
-      if (ChargedBow != false) {
-        size += 1 + 1;
-      }
-      if (ChargedReleaseTick != 0UL) {
-        size += 1 + pb::CodedOutputStream.ComputeUInt64Size(ChargedReleaseTick);
-      }
-      if (ChargedReadyTick != 0UL) {
-        size += 1 + pb::CodedOutputStream.ComputeUInt64Size(ChargedReadyTick);
-      }
+      size += projectileSkills_.CalculateSize(_repeated_projectileSkills_codec);
       if (RangedDamageBonus != 0) {
         size += 1 + pb::CodedOutputStream.ComputeSInt32Size(RangedDamageBonus);
       }
@@ -502,15 +441,7 @@ namespace Astra.Network.Gameplay {
       if (other.AttackWindupTicks != 0) {
         AttackWindupTicks = other.AttackWindupTicks;
       }
-      if (other.ChargedBow != false) {
-        ChargedBow = other.ChargedBow;
-      }
-      if (other.ChargedReleaseTick != 0UL) {
-        ChargedReleaseTick = other.ChargedReleaseTick;
-      }
-      if (other.ChargedReadyTick != 0UL) {
-        ChargedReadyTick = other.ChargedReadyTick;
-      }
+      projectileSkills_.Add(other.projectileSkills_);
       if (other.RangedDamageBonus != 0) {
         RangedDamageBonus = other.RangedDamageBonus;
       }
@@ -565,16 +496,8 @@ namespace Astra.Network.Gameplay {
             AttackWindupTicks = input.ReadUInt32();
             break;
           }
-          case 72: {
-            ChargedBow = input.ReadBool();
-            break;
-          }
-          case 80: {
-            ChargedReleaseTick = input.ReadUInt64();
-            break;
-          }
-          case 88: {
-            ChargedReadyTick = input.ReadUInt64();
+          case 74: {
+            projectileSkills_.AddEntriesFrom(input, _repeated_projectileSkills_codec);
             break;
           }
           case 96: {
@@ -632,20 +555,287 @@ namespace Astra.Network.Gameplay {
             AttackWindupTicks = input.ReadUInt32();
             break;
           }
-          case 72: {
-            ChargedBow = input.ReadBool();
-            break;
-          }
-          case 80: {
-            ChargedReleaseTick = input.ReadUInt64();
-            break;
-          }
-          case 88: {
-            ChargedReadyTick = input.ReadUInt64();
+          case 74: {
+            projectileSkills_.AddEntriesFrom(ref input, _repeated_projectileSkills_codec);
             break;
           }
           case 96: {
             RangedDamageBonus = input.ReadSInt32();
+            break;
+          }
+        }
+      }
+    }
+    #endif
+
+  }
+
+  [global::System.Diagnostics.DebuggerDisplayAttribute("{ToString(),nq}")]
+  public sealed partial class ProjectileSkillView : pb::IMessage<ProjectileSkillView>
+  #if !GOOGLE_PROTOBUF_REFSTRUCT_COMPATIBILITY_MODE
+      , pb::IBufferMessage
+  #endif
+  {
+    private static readonly pb::MessageParser<ProjectileSkillView> _parser = new pb::MessageParser<ProjectileSkillView>(() => new ProjectileSkillView());
+    private pb::UnknownFieldSet _unknownFields;
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public static pb::MessageParser<ProjectileSkillView> Parser { get { return _parser; } }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public static pbr::MessageDescriptor Descriptor {
+      get { return global::Astra.Network.Gameplay.CombatReflection.Descriptor.MessageTypes[1]; }
+    }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    pbr::MessageDescriptor pb::IMessage.Descriptor {
+      get { return Descriptor; }
+    }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public ProjectileSkillView() {
+      OnConstruction();
+    }
+
+    partial void OnConstruction();
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public ProjectileSkillView(ProjectileSkillView other) : this() {
+      action_ = other.action_;
+      readyTick_ = other.readyTick_;
+      releaseTick_ = other.releaseTick_;
+      _unknownFields = pb::UnknownFieldSet.Clone(other._unknownFields);
+    }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public ProjectileSkillView Clone() {
+      return new ProjectileSkillView(this);
+    }
+
+    /// <summary>Field number for the "action" field.</summary>
+    public const int ActionFieldNumber = 1;
+    private uint action_;
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public uint Action {
+      get { return action_; }
+      set {
+        action_ = value;
+      }
+    }
+
+    /// <summary>Field number for the "ready_tick" field.</summary>
+    public const int ReadyTickFieldNumber = 2;
+    private ulong readyTick_;
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public ulong ReadyTick {
+      get { return readyTick_; }
+      set {
+        readyTick_ = value;
+      }
+    }
+
+    /// <summary>Field number for the "release_tick" field.</summary>
+    public const int ReleaseTickFieldNumber = 3;
+    private ulong releaseTick_;
+    /// <summary>
+    /// Room tick at which an active windup releases, or zero without a windup.
+    /// </summary>
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public ulong ReleaseTick {
+      get { return releaseTick_; }
+      set {
+        releaseTick_ = value;
+      }
+    }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public override bool Equals(object other) {
+      return Equals(other as ProjectileSkillView);
+    }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public bool Equals(ProjectileSkillView other) {
+      if (ReferenceEquals(other, null)) {
+        return false;
+      }
+      if (ReferenceEquals(other, this)) {
+        return true;
+      }
+      if (Action != other.Action) return false;
+      if (ReadyTick != other.ReadyTick) return false;
+      if (ReleaseTick != other.ReleaseTick) return false;
+      return Equals(_unknownFields, other._unknownFields);
+    }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public override int GetHashCode() {
+      int hash = 1;
+      if (Action != 0) hash ^= Action.GetHashCode();
+      if (ReadyTick != 0UL) hash ^= ReadyTick.GetHashCode();
+      if (ReleaseTick != 0UL) hash ^= ReleaseTick.GetHashCode();
+      if (_unknownFields != null) {
+        hash ^= _unknownFields.GetHashCode();
+      }
+      return hash;
+    }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public override string ToString() {
+      return pb::JsonFormatter.ToDiagnosticString(this);
+    }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public void WriteTo(pb::CodedOutputStream output) {
+    #if !GOOGLE_PROTOBUF_REFSTRUCT_COMPATIBILITY_MODE
+      output.WriteRawMessage(this);
+    #else
+      if (Action != 0) {
+        output.WriteRawTag(8);
+        output.WriteUInt32(Action);
+      }
+      if (ReadyTick != 0UL) {
+        output.WriteRawTag(16);
+        output.WriteUInt64(ReadyTick);
+      }
+      if (ReleaseTick != 0UL) {
+        output.WriteRawTag(24);
+        output.WriteUInt64(ReleaseTick);
+      }
+      if (_unknownFields != null) {
+        _unknownFields.WriteTo(output);
+      }
+    #endif
+    }
+
+    #if !GOOGLE_PROTOBUF_REFSTRUCT_COMPATIBILITY_MODE
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    void pb::IBufferMessage.InternalWriteTo(ref pb::WriteContext output) {
+      if (Action != 0) {
+        output.WriteRawTag(8);
+        output.WriteUInt32(Action);
+      }
+      if (ReadyTick != 0UL) {
+        output.WriteRawTag(16);
+        output.WriteUInt64(ReadyTick);
+      }
+      if (ReleaseTick != 0UL) {
+        output.WriteRawTag(24);
+        output.WriteUInt64(ReleaseTick);
+      }
+      if (_unknownFields != null) {
+        _unknownFields.WriteTo(ref output);
+      }
+    }
+    #endif
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public int CalculateSize() {
+      int size = 0;
+      if (Action != 0) {
+        size += 1 + pb::CodedOutputStream.ComputeUInt32Size(Action);
+      }
+      if (ReadyTick != 0UL) {
+        size += 1 + pb::CodedOutputStream.ComputeUInt64Size(ReadyTick);
+      }
+      if (ReleaseTick != 0UL) {
+        size += 1 + pb::CodedOutputStream.ComputeUInt64Size(ReleaseTick);
+      }
+      if (_unknownFields != null) {
+        size += _unknownFields.CalculateSize();
+      }
+      return size;
+    }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public void MergeFrom(ProjectileSkillView other) {
+      if (other == null) {
+        return;
+      }
+      if (other.Action != 0) {
+        Action = other.Action;
+      }
+      if (other.ReadyTick != 0UL) {
+        ReadyTick = other.ReadyTick;
+      }
+      if (other.ReleaseTick != 0UL) {
+        ReleaseTick = other.ReleaseTick;
+      }
+      _unknownFields = pb::UnknownFieldSet.MergeFrom(_unknownFields, other._unknownFields);
+    }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public void MergeFrom(pb::CodedInputStream input) {
+    #if !GOOGLE_PROTOBUF_REFSTRUCT_COMPATIBILITY_MODE
+      input.ReadRawMessage(this);
+    #else
+      uint tag;
+      while ((tag = input.ReadTag()) != 0) {
+      if ((tag & 7) == 4) {
+        // Abort on any end group tag.
+        return;
+      }
+      switch(tag) {
+          default:
+            _unknownFields = pb::UnknownFieldSet.MergeFieldFrom(_unknownFields, input);
+            break;
+          case 8: {
+            Action = input.ReadUInt32();
+            break;
+          }
+          case 16: {
+            ReadyTick = input.ReadUInt64();
+            break;
+          }
+          case 24: {
+            ReleaseTick = input.ReadUInt64();
+            break;
+          }
+        }
+      }
+    #endif
+    }
+
+    #if !GOOGLE_PROTOBUF_REFSTRUCT_COMPATIBILITY_MODE
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    void pb::IBufferMessage.InternalMergeFrom(ref pb::ParseContext input) {
+      uint tag;
+      while ((tag = input.ReadTag()) != 0) {
+      if ((tag & 7) == 4) {
+        // Abort on any end group tag.
+        return;
+      }
+      switch(tag) {
+          default:
+            _unknownFields = pb::UnknownFieldSet.MergeFieldFrom(_unknownFields, ref input);
+            break;
+          case 8: {
+            Action = input.ReadUInt32();
+            break;
+          }
+          case 16: {
+            ReadyTick = input.ReadUInt64();
+            break;
+          }
+          case 24: {
+            ReleaseTick = input.ReadUInt64();
             break;
           }
         }

@@ -32,11 +32,11 @@ type releaseMode struct {
 }
 
 type releaseTemplate struct {
-	Key        string
-	Name       string
-	Initial    json.RawMessage
-	ChargedBow bool
-	UnlockCost *backend.ItemStack
+	Key               string
+	Name              string
+	Initial           json.RawMessage
+	ProjectileActions []uint32
+	UnlockCost        *backend.ItemStack
 }
 
 // RealtimeFingerprints identifies the effective startup contract of each room
@@ -56,7 +56,7 @@ func (c *Catalog) RealtimeFingerprints(release string) (map[string]string, error
 			for _, action := range mode.Options.Actions {
 				payloads := slices.Clone(action.PayloadBytes)
 				slices.Sort(payloads)
-				actions = append(actions, netcode.RoomActionInfo{Kind: action.Kind, Name: action.Name, PayloadBytes: payloads})
+				actions = append(actions, netcode.RoomActionInfo{Kind: action.Kind, Name: action.Name, PayloadBytes: payloads, BufferTime: action.BufferTime})
 			}
 			slices.SortFunc(actions, func(a, b netcode.RoomActionInfo) int { return cmp.Compare(a.Kind, b.Kind) })
 		}
@@ -87,7 +87,7 @@ func (c *Catalog) RealtimeFingerprints(release string) (map[string]string, error
 	}
 	for _, template := range c.Templates {
 		templates = append(templates, releaseTemplate{Key: template.Key, Name: template.Name, Initial: template.Initial,
-			ChargedBow: c.ChargedBow[template.Key], UnlockCost: costs[template.Key]})
+			ProjectileActions: c.ProjectileActions[template.Key], UnlockCost: costs[template.Key]})
 	}
 	slices.SortFunc(templates, func(a, b releaseTemplate) int { return cmp.Compare(a.Key, b.Key) })
 	fingerprints := make(map[string]string, len(families))

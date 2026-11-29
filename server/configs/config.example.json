@@ -92,7 +92,7 @@
       {
         "key": "farshot",
         "name": "远射手",
-        "charged_bow": true,
+        "projectile_actions": [9],
         "unlock_cost": { "key": "forest-mark", "quantity": 2 },
         "initial": {
           "level": 1,

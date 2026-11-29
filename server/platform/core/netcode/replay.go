@@ -16,14 +16,15 @@ import (
 )
 
 type journalHeader struct {
-	Version    int
-	Config     RoomConfig
-	Initial    []byte
-	Digest     string
-	Ruleset    string
-	RegionGrid *RecordGrid           `json:",omitempty"`
-	Base       *checkpointSimulation `json:",omitempty"`
-	BaseDigest string                `json:",omitempty"`
+	Version            int
+	Config             RoomConfig
+	Initial            []byte
+	Digest             string
+	Ruleset            string
+	RegionGrid         *RecordGrid           `json:",omitempty"`
+	Base               *checkpointSimulation `json:",omitempty"`
+	BaseDigest         string                `json:",omitempty"`
+	BufferedActorTicks uint32                `json:",omitempty"`
 }
 
 type journalRecord struct {
@@ -48,7 +49,7 @@ type recordedStep struct {
 	policies []recordedActionPolicy
 }
 
-func newJournalWriter(room string, epoch uint64, options RoomOptions, frame Frame, base *checkpointSimulation) (*journalWriter, error) {
+func newJournalWriter(room string, epoch uint64, options RoomOptions, frame Frame, base *checkpointSimulation, actorBufferTicks uint32) (*journalWriter, error) {
 	queueSize := options.RecordQueueSize
 	if queueSize < 0 || queueSize > 1024 || len(options.Ruleset) > 128 {
 		return nil, errors.New("invalid recording options")
@@ -79,7 +80,8 @@ func newJournalWriter(room string, epoch uint64, options RoomOptions, frame Fram
 	}
 	journal := &journalWriter{encoder: json.NewEncoder(stream), file: file}
 	header := journalHeader{Version: ProtocolVersion, Config: options.Config, Initial: options.Initial,
-		Digest: frameDigest(frame), Ruleset: options.Ruleset, RegionGrid: frame.RegionGrid, Base: base}
+		Digest: frameDigest(frame), Ruleset: options.Ruleset, RegionGrid: frame.RegionGrid, Base: base,
+		BufferedActorTicks: actorBufferTicks}
 	if base != nil {
 		header.BaseDigest = checkpointDigest(base)
 	}
@@ -233,6 +235,9 @@ func openReplay(stream io.Reader, resolve replayResolver) (*replayCursor, error)
 	if err := header.Config.validate(); err != nil {
 		return nil, err
 	}
+	if header.BufferedActorTicks > actionBufferTicks(maxActionBufferTime, header.Config.TicksPerSecond) {
+		return nil, errors.New("invalid replay buffered actor history")
+	}
 	factory, err := resolve(header)
 	if err != nil {
 		return nil, err
@@ -243,6 +248,7 @@ func openReplay(stream io.Reader, resolve replayResolver) (*replayCursor, error)
 	}
 	start := Tick(0)
 	history := newHistory(header.Config.RewindTicks, initial)
+	history.bufferedActors = make([]bufferedActorFrame, header.BufferedActorTicks)
 	if header.Base != nil {
 		if checkpointDigest(header.Base) != header.BaseDigest {
 			return nil, errors.Join(errors.New("replay checkpoint digest differs from the header"), world.Close())
@@ -252,7 +258,7 @@ func openReplay(stream io.Reader, resolve replayResolver) (*replayCursor, error)
 			return nil, errors.Join(ErrRoomRecoveryUnsupported, world.Close())
 		}
 		start = header.Base.Tick
-		history, initial, err = header.Base.restore(stateful, header.Config, initial.RegionGrid, nil)
+		history, initial, err = header.Base.restore(stateful, header.Config, initial.RegionGrid, nil, header.BufferedActorTicks)
 		if err != nil {
 			return nil, errors.Join(err, world.Close())
 		}

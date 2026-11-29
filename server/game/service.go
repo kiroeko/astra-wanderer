@@ -9,13 +9,13 @@ import (
 
 // Service wires this game's persistent operations to its host and content catalog.
 type Service struct {
-	Store           *backend.Store
-	Rooms           *backend.Rooms
-	Layouts         map[string]*exploration.Layout
-	Growth          GrowthRules
-	ChargedBow      map[string]bool
-	metrics         operationMetrics
-	settlementRooms atomic.Pointer[backend.Rooms]
+	Store             *backend.Store
+	Rooms             *backend.Rooms
+	Layouts           map[string]*exploration.Layout
+	Growth            GrowthRules
+	ProjectileActions map[string][]uint32
+	metrics           operationMetrics
+	settlementRooms   atomic.Pointer[backend.Rooms]
 }
 
 // BindRooms publishes the authority to the already-running effect worker.

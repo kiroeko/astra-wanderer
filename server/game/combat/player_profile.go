@@ -3,31 +3,52 @@ package combat
 
 import "errors"
 
+const (
+	MinProjectileAction  = 8 // Lower action IDs belong to other combat commands.
+	MaxProjectileActions = 8
+)
+
 // PlayerProfile carries the attributes understood by the current native
 // combat worlds. An absent value uses the world's authored default.
 type PlayerProfile struct {
 	Spawn      *SpawnPosition    `json:"spawn,omitempty"`
 	Attributes FighterAttributes `json:"attributes,omitzero"`
 	Passage    *PassageCombat    `json:"passage,omitempty"`
-	// ChargedBow comes from the admitted character's authored template.
-	ChargedBow        bool  `json:"charged_bow,omitempty"`
-	RangedDamageBonus int32 `json:"ranged_damage_bonus,omitempty"`
+	// ProjectileActions comes from the admitted character's authored template.
+	ProjectileActions []uint32 `json:"projectile_actions,omitempty"`
+	RangedDamageBonus int32    `json:"ranged_damage_bonus,omitempty"`
 }
 
 // PassageCombat is generated solely by the expedition authority at a source
 // departure. It is transient admission data, not a character save or client
 // request field. Cooldown durations use the source clock until arrival.
 type PassageCombat struct {
-	Health         int32  `json:"health"`
-	TickRate       uint32 `json:"tick_rate"`
-	MeleeWait      uint32 `json:"melee_wait,omitempty"`
-	BowWait        uint32 `json:"bow_wait,omitempty"`
-	ChargedBowWait uint32 `json:"charged_bow_wait,omitempty"`
+	Health         int32             `json:"health"`
+	TickRate       uint32            `json:"tick_rate"`
+	MeleeWait      uint32            `json:"melee_wait,omitempty"`
+	ProjectileWait map[uint32]uint32 `json:"projectile_wait,omitempty"`
 }
 
 func (p PassageCombat) Validate() error {
-	if p.Health < 1 || p.Health > 1_000_000 || p.TickRate < 1 || p.TickRate > 240 {
+	if p.Health < 1 || p.Health > 1_000_000 || p.TickRate < 1 || p.TickRate > 240 || len(p.ProjectileWait) > MaxProjectileActions {
 		return errors.New("invalid transferred combat state")
+	}
+	for action, ticks := range p.ProjectileWait {
+		if action < MinProjectileAction || ticks == 0 || ticks > p.TickRate*600 {
+			return errors.New("invalid transferred projectile cooldown")
+		}
+	}
+	return nil
+}
+
+func ValidateProjectileActions(actions []uint32) error {
+	if len(actions) > MaxProjectileActions {
+		return errors.New("too many projectile grants")
+	}
+	for i, action := range actions {
+		if action < MinProjectileAction || i > 0 && actions[i-1] >= action {
+			return errors.New("projectile grants must be sorted, unique action IDs starting at 8")
+		}
 	}
 	return nil
 }
@@ -45,6 +66,9 @@ type FighterAttributes struct {
 }
 
 func (p PlayerProfile) Validate() error {
+	if err := ValidateProjectileActions(p.ProjectileActions); err != nil {
+		return err
+	}
 	if p.RangedDamageBonus < 0 || p.RangedDamageBonus > 1_000_000 {
 		return errors.New("ranged damage bonus is outside the supported range")
 	}

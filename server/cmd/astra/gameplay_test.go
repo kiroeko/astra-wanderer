@@ -5,6 +5,7 @@ package main
 import (
 	"encoding/json"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/kiroeko/astra-wanderer/server/game"
@@ -60,14 +61,16 @@ func TestGameplayInvalidRules(t *testing.T) {
 		"no templates":              `"character_templates":[]`,
 		"duplicate templates": `"character_templates":[{"key":"a","name":"A","initial":{"level":1}},
 				{"key":"a","name":"B","initial":{"level":2}}]`,
-		"save not object": `"character_templates":[{"key":"a","name":"A","initial":[] }]`,
-		"level range":     `"character_templates":[{"key":"a","name":"A","initial":{"level":0}}]`,
-		"attribute range": `"character_templates":[{"key":"a","name":"A","initial":{"level":1,"attributes":{"move_units_per_tick":2001}}}]`,
-		"reward type":     `"arena_victory":{"gold":"100"}`,
-		"empty reward":    `"arena_victory":{}`,
-		"negative gold":   `"arena_victory":{"gold":-1}`,
-		"missing item":    `"arena_victory":{"item":{"quantity":12}}`,
-		"reward range":    `"arena_victory":{"item":{"key":"prize","quantity":1000001}}`,
+		"reserved projectile action": `"character_templates":[{"key":"a","name":"A","initial":{},"projectile_actions":[4]}]`,
+		"duplicate projectile grant": `"character_templates":[{"key":"a","name":"A","initial":{},"projectile_actions":[9,10,9]}]`,
+		"save not object":            `"character_templates":[{"key":"a","name":"A","initial":[] }]`,
+		"level range":                `"character_templates":[{"key":"a","name":"A","initial":{"level":0}}]`,
+		"attribute range":            `"character_templates":[{"key":"a","name":"A","initial":{"level":1,"attributes":{"move_units_per_tick":2001}}}]`,
+		"reward type":                `"arena_victory":{"gold":"100"}`,
+		"empty reward":               `"arena_victory":{}`,
+		"negative gold":              `"arena_victory":{"gold":-1}`,
+		"missing item":               `"arena_victory":{"item":{"quantity":12}}`,
+		"reward range":               `"arena_victory":{"item":{"key":"prize","quantity":1000001}}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			file := writeServeConfig(t, `{"format_version":1,"gameplay":{`+rules+`}}`)
@@ -96,6 +99,7 @@ func TestShippedGameplayRulesMatchDefaults(t *testing.T) {
 	for i, template := range templates {
 		var configured, embedded map[string]any
 		if template.Key != base[i].Key || template.Name != base[i].Name || template.RequiresAcquisition != base[i].RequiresAcquisition ||
+			!slices.Equal(c.catalog.ProjectileActions[template.Key], defaults.catalog.ProjectileActions[template.Key]) ||
 			json.Unmarshal(template.Initial, &configured) != nil || json.Unmarshal(base[i].Initial, &embedded) != nil ||
 			!reflect.DeepEqual(configured, embedded) {
 			t.Errorf("example template %q differs from embedded default", template.Key)

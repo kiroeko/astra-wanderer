@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -28,7 +29,7 @@ func TestPostgresCharacterGrowthUsesConfirmedMaterialsAndChangesAdmission(t *tes
 	starter, archer := template("vanguard", "Vanguard", false), template("farshot", "Farshot", true)
 	rules := DefaultGrowthRules()
 	rules.Acquisitions = []AcquisitionSpec{{Template: archer, Cost: backend.ItemStack{Key: "forest-mark", Quantity: 2}}}
-	service := &Service{Store: store, Growth: rules, ChargedBow: map[string]bool{"farshot": true}}
+	service := &Service{Store: store, Growth: rules, ProjectileActions: map[string][]uint32{"farshot": {exploration.ChargedArrowAction}}}
 	api, err := backend.NewAPI(store, &backend.Rooms{}, backend.APIOptions{Templates: []backend.CharacterTemplate{starter, archer}})
 	if err != nil {
 		t.Fatal(err)
@@ -113,11 +114,12 @@ func TestPostgresCharacterGrowthUsesConfirmedMaterialsAndChangesAdmission(t *tes
 		if err != nil {
 			t.Fatal(err)
 		}
-		admit := PersonalPositionAdmission(service.ChargedBow, rules)
+		admit := PersonalPositionAdmission(service.ProjectileActions, rules)
 		data, err := admit(current, nil)
 		var profile combat.PlayerProfile
 		if err != nil || json.Unmarshal(data, &profile) != nil || profile.Validate() != nil || profile.Attributes.Damage == nil ||
-			*profile.Attributes.Damage != expectedDamage || profile.RangedDamageBonus != expectedRanged || profile.ChargedBow != hasCharged ||
+			*profile.Attributes.Damage != expectedDamage || profile.RangedDamageBonus != expectedRanged ||
+			slices.Contains(profile.ProjectileActions, exploration.ChargedArrowAction) != hasCharged ||
 			!strings.Contains(string(current.Save.Data), `"kept"`) {
 			t.Fatalf("wrong effective combat admission: %s, %v", data, err)
 		}

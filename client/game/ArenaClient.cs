@@ -16,11 +16,7 @@ public partial class ArenaClient : Node2D
     private const string SecondPlaytestTicket = "local-player-2";
     private const int UdpIdentityMismatch = 2002;
 
-    private enum ArenaAction : uint
-    {
-        Melee = 1, AttackBuff = 2, Restart = 3, Bow = ExplorationProjectiles.BowAction,
-        ChargedBow = ExplorationProjectiles.ChargedBowAction,
-    }
+    private enum ArenaAction : uint { Melee = 1, AttackBuff = 2, Restart = 3 }
     private enum ArenaEvent : uint { Windup = 1, Hit = 2, Miss = 3, Defeated = 4 }
 
     private ArenaHud _hud = null!;
@@ -128,9 +124,9 @@ public partial class ArenaClient : Node2D
         if (gameInput && Input.IsActionJustPressed("arena_buff"))
             QueueAction(ArenaAction.AttackBuff);
         if (gameInput && Input.IsActionJustPressed("expedition_bow"))
-            QueueExpeditionBow(aimAtMouse: true);
+            QueueExpeditionProjectile(OrdinaryBowAction, aimAtMouse: true);
         if (gameInput && Input.IsActionJustPressed("expedition_charged_bow"))
-            QueueExpeditionBow(aimAtMouse: true, charged: true);
+            QueueExpeditionProjectile(ChargedBowAction, aimAtMouse: true);
         if (gameInput && Input.IsActionJustPressed("arena_restart"))
             RequestRestart();
         UpdateExplorationInteraction(delta);
@@ -526,9 +522,8 @@ public partial class ArenaClient : Node2D
             _roundSnapshotTick = client.LatestTick;
             _restartPending = false;
             _pending.Clear();
-            _ordinaryBow.ClearPending();
-            _lastChargeSequence = _chargedReadyTick = 0;
             ClearBowPresentation();
+            _localProjectileSkills.Clear();
             ResetLocalMelee();
             _hud.ClearFeedback();
             _player.ResetTo(playerPosition);
@@ -650,30 +645,20 @@ public partial class ArenaClient : Node2D
             _pendingMelee = sequence;
             _meleeQueuedAtTick = _client.LatestTick;
             _hud.SetMeleeEnabled(false);
-            var fighter = Fighter(target != 0 ? target : DummyId);
-            if (fighter is not null && _client.TryRenderLocal(out var actor) &&
-                _client.TryPredictEffect(PredictionStream.Action, sequence, 0))
-            {
-                StartLocalMelee(sequence, target != 0 ? target : DummyId, fighter, actor.State, _client.TickRate);
-                if (_combatTrace is { } trace)
-                {
-                    var traceKey = new ArenaCombatTrace.Key(_client.TraceRoom, _client.ActorId, sequence);
-                    var traceTarget = target != 0 ? target : DummyId;
-                    trace.Record(traceKey, "windup_requested", ArenaCombatTrace.Now(), _client.LatestTick, target: traceTarget);
-                    trace.TrackDraw(_player, traceKey, target: traceTarget);
-                }
-            }
+            if (_client.TryRenderLocal(out var actor))
+                QueueLocalMeleePresentation(_client, actor.State, sequence, target != 0 ? target : DummyId);
         }
         return true;
     }
 
     private bool CanQueueMelee(GameClient client, ActorState local) =>
         _pendingMelee == 0 && _meleeAcceptedAtTick <= client.LatestTick && local.Health > 0 &&
-        local.AttackImpactTick == 0 && local.AttackReadyTick <= client.LatestTick;
+        CanSendBufferedAction(client, MeleeReadyTick(local));
 
     private void ResetLocalMelee()
     {
         _pendingMelee = _meleeQueuedAtTick = _meleeAcceptedAtTick = 0;
+        _queuedMeleePresentation = null;
         _pendingBuff = 0;
         ClearLocalMelee(cancel: true);
         _player.ClearBuffPreview();
@@ -696,14 +681,13 @@ public partial class ArenaClient : Node2D
         {
             if (!_pending.Remove(receipt.Sequence, out var action))
                 continue;
-            if (action is ArenaAction.Bow or ArenaAction.ChargedBow)
-            {
-                ApplyBowReceipt(receipt, _client, charged: action == ArenaAction.ChargedBow);
+            if (ApplyProjectileReceipt(receipt, _client, (uint)action))
                 continue;
-            }
             if (action == ArenaAction.Melee && _pendingMelee == receipt.Sequence)
             {
                 _pendingMelee = 0;
+                if (_queuedMeleePresentation?.Sequence == receipt.Sequence)
+                    _queuedMeleePresentation = null;
                 if (receipt.Code == ResultCode.Applied)
                 {
                     _meleeAcceptedAtTick = receipt.Tick;

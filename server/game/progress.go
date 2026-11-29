@@ -19,14 +19,14 @@ func CharacterLevel(character backend.Character) int {
 	return min(max(1, stats.Level), 10_000)
 }
 
-func PersonalPositionAdmission(chargedBowTemplates map[string]bool, growth GrowthRules) func(backend.Character, *backend.PersonalPosition) ([]byte, error) {
+func PersonalPositionAdmission(projectileActions map[string][]uint32, growth GrowthRules) func(backend.Character, *backend.PersonalPosition) ([]byte, error) {
 	return func(character backend.Character, point *backend.PersonalPosition) ([]byte, error) {
 		data, err := readGrowthSave(character)
 		if err != nil {
 			return nil, errors.Join(backend.ErrInvalid, err)
 		}
 		profile := growth.profile(character, data)
-		profile.ChargedBow = chargedBowTemplates[character.Template]
+		profile.ProjectileActions = projectileActions[character.Template]
 		if point != nil {
 			profile.Spawn = &combat.SpawnPosition{X: point.X, Z: point.Z}
 		}
@@ -40,14 +40,14 @@ func PersonalPositionAdmission(chargedBowTemplates map[string]bool, growth Growt
 // PositionProgress adapts a persistent character profile to a named map.
 // The arena, for example, restores position and base attributes while the
 // simulation owns current health, timed buffs and attack cooldowns.
-func PositionProgress(mapID string, chargedBowTemplates map[string]bool, growth GrowthRules) (func(backend.Character) ([]byte, error), func(backend.Character, netcode.ActorState) (json.RawMessage, error)) {
+func PositionProgress(mapID string, projectileActions map[string][]uint32, growth GrowthRules) (func(backend.Character) ([]byte, error), func(backend.Character, netcode.ActorState) (json.RawMessage, error)) {
 	admission := func(character backend.Character) ([]byte, error) {
 		data, err := readGrowthSave(character)
 		if err != nil {
 			return nil, errors.Join(backend.ErrInvalid, err)
 		}
 		profile := growth.profile(character, data)
-		profile.ChargedBow = chargedBowTemplates[character.Template]
+		profile.ProjectileActions = projectileActions[character.Template]
 		if point, found := data.Positions[mapID]; found {
 			profile.Spawn = &point
 		}

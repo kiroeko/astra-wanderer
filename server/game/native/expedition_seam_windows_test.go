@@ -200,6 +200,11 @@ const seamPursuitMap = `{
       "bounds": {"min": {"x": -10000, "z": -8000}, "max": {"x": 24000, "z": 8000}},
       "camp": {"x": 7400, "z": 0},
       "guards": [{"x": 8600, "z": 40}], "detection_range": 1100,
+      "ranged_skills": {
+        "8": {"key": "ordinary-bow", "speed": 24000, "lifetime_ms": 500, "cooldown_ms": 1000, "charge_ms": 0, "damage": 24},
+        "9": {"key": "charged-bow", "requires_grant": true, "speed": 24000, "lifetime_ms": 6000, "cooldown_ms": 8000, "charge_ms": 1000, "damage": 55},
+        "12": {"key": "test-bolt", "speed": 6000, "lifetime_ms": 500, "cooldown_ms": 1000, "charge_ms": 0, "damage": 6}
+      },
       "portals": [
         {"key": "west-marker", "name": "West marker", "position": {"x": -3000, "z": 0},
          "arrival": {"x": 0, "z": 0}, "radius": 250, "destination": "forest-chamber"},
@@ -222,7 +227,7 @@ const seamPursuitMap = `{
 }`
 
 const seamPursuitTemplates = `[
-  {"key": "seam-alpha", "name": "First explorer", "charged_bow": true,
+  {"key": "seam-alpha", "name": "First explorer", "projectile_actions": [9],
    "initial": {"level": 1, "positions": {"expedition": {"x": 7400, "z": 0}},
                "attributes": {"max_health": 5000, "move_units_per_tick": 22, "attack_damage": 6, "attack_range": 1800}}},
   {"key": "seam-bravo", "name": "Second explorer",

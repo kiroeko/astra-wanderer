@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"testing"
@@ -58,5 +59,43 @@ func TestLargePortalCatalogStaysOutOfAdmission(t *testing.T) {
 	if !found || last.X != portal.Position.X || last.Z != portal.Position.Z ||
 		!bytes.Contains(last.Record.Data, []byte(portal.Key)) || bytes.Contains(last.Record.Data, []byte("arrival")) {
 		t.Fatalf("wrong public or authoritative portal: %+v %s", portal, last.Record.Data)
+	}
+}
+
+func TestRangedSkillActionsSurviveRoomInitialAndAdmission(t *testing.T) {
+	layouts, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name   string
+		skills RangedSkills
+	}{
+		{name: "omitted uses defaults"},
+		{name: "explicit empty disables projectiles", skills: RangedSkills{}},
+		{name: "additional authored skill", skills: RangedSkills{12: {
+			Key: "firebolt", RequiresGrant: true, Speed: 6_000, LifetimeMS: 1_000, CooldownMS: 250, Damage: 20,
+		}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			layout := layouts[0]
+			layout.RangedSkills = tc.skills
+			want := tc.skills
+			if want == nil {
+				want = DefaultRangedSkills()
+			}
+			initial, err := layout.RoomInitial()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var restored Layout
+			if err := json.Unmarshal(initial, &restored); err != nil {
+				t.Fatal(err)
+			}
+			view, err := layout.View()
+			if err != nil || restored.RangedSkills == nil || !maps.Equal(restored.ProjectileSkills(), want) || !maps.Equal(view.RangedSkills, want) {
+				t.Fatalf("projectile definitions were changed in room initial or admission: %v / %v, want %v: %v", restored.RangedSkills, view.RangedSkills, want, err)
+			}
+		})
 	}
 }

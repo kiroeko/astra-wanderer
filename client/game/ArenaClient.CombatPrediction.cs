@@ -6,6 +6,31 @@ namespace Astra.Game;
 public partial class ArenaClient
 {
     private LocalMelee? _localMelee;
+    private QueuedMeleePresentation? _queuedMeleePresentation;
+
+    private static ulong MeleeReadyTick(ActorState actor) => Math.Max(actor.AttackReadyTick, actor.AttackImpactTick);
+
+    private void QueueLocalMeleePresentation(GameClient client, ActorState actor, ulong sequence, uint target)
+    {
+        var ready = MeleeReadyTick(actor);
+        if (ready > client.NextActionTick)
+            _queuedMeleePresentation = new(sequence, target, ready);
+        else
+            PresentMeleeWindup(client, actor, sequence, target);
+    }
+
+    private void PresentMeleeWindup(GameClient client, ActorState actor, ulong sequence, uint target)
+    {
+        if (Fighter(target) is not { } fighter || !client.TryPredictEffect(PredictionStream.Action, sequence, 0))
+            return;
+        StartLocalMelee(sequence, target, fighter, actor, client.TickRate);
+        if (_combatTrace is { } trace)
+        {
+            var key = new ArenaCombatTrace.Key(client.TraceRoom, client.ActorId, sequence);
+            trace.Record(key, "windup_requested", ArenaCombatTrace.Now(), client.LatestTick, target: target);
+            trace.TrackDraw(_player, key, target: target);
+        }
+    }
 
     private void StartLocalMelee(ulong sequence, uint target, ArenaFighter fighter, ActorState state, uint tickRate)
     {
@@ -19,6 +44,12 @@ public partial class ArenaClient
     private void AdvanceLocalCombat(GameClient client, double elapsed)
     {
         _player.SyncBuffPreview(client.LatestTick);
+        if (_queuedMeleePresentation is { } queued && queued.StartTick <= client.NextActionTick)
+        {
+            _queuedMeleePresentation = null;
+            if (_pendingMelee == queued.Sequence && client.TryRenderLocal(out var local) && local.State.Health > 0)
+                PresentMeleeWindup(client, local.State, queued.Sequence, queued.Target);
+        }
         if (_localMelee is not { } swing)
             return;
         swing.Elapsed += elapsed;
@@ -112,6 +143,8 @@ public partial class ArenaClient
 
     private static Position SampleWorldPosition(RenderActor actor) =>
         new((int)Math.Round(actor.X), (int)Math.Round(actor.Z));
+
+    private readonly record struct QueuedMeleePresentation(ulong Sequence, uint Target, ulong StartTick);
 
     private sealed class LocalMelee(ulong sequence, uint target, uint windupTicks, double windupSeconds)
     {

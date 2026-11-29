@@ -4,14 +4,16 @@ package catalog
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
+	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 )
 
-func TestExpeditionChargedBowUsesServerTemplate(t *testing.T) {
+func TestExpeditionProjectileGrantsUseServerTemplate(t *testing.T) {
 	c, err := Load(Settings{}, "", RoomSettings(netcode.DefaultRoomConfig()), nil, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -29,9 +31,9 @@ func TestExpeditionChargedBowUsesServerTemplate(t *testing.T) {
 				save string
 				want bool
 			}{
-				{"vanguard", `{"charged_bow":true,"template":"farshot"}`, false},
-				{"unknown", `{"charged_bow":true,"template":"farshot"}`, false},
-				{"farshot", `{"charged_bow":false,"template":"vanguard"}`, true},
+				{"vanguard", `{"projectile_actions":[9],"template":"farshot"}`, false},
+				{"unknown", `{"projectile_actions":[9],"template":"farshot"}`, false},
+				{"farshot", `{"projectile_actions":[],"template":"vanguard"}`, true},
 			} {
 				character := backend.Character{Template: tc.key, Save: backend.CharacterSave{Data: json.RawMessage(tc.save)}}
 				check := func(data []byte, err error) {
@@ -43,8 +45,8 @@ func TestExpeditionChargedBowUsesServerTemplate(t *testing.T) {
 					if err := json.Unmarshal(data, &profile); err != nil {
 						t.Fatal(err)
 					}
-					if profile.ChargedBow != tc.want {
-						t.Errorf("template %q charged bow = %t, want %t", tc.key, profile.ChargedBow, tc.want)
+					if charged := slices.Contains(profile.ProjectileActions, exploration.ChargedArrowAction); charged != tc.want {
+						t.Errorf("template %q projectile grants = %v, want charged arrow granted: %t", tc.key, profile.ProjectileActions, tc.want)
 					}
 				}
 				check(mode.AdmissionData(character))

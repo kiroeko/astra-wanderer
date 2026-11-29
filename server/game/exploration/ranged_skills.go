@@ -2,46 +2,61 @@ package exploration
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 
+	"github.com/kiroeko/astra-wanderer/server/game/combat"
+	"github.com/kiroeko/astra-wanderer/server/game/projectile"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 )
 
-const ProjectileCollection = "expedition-projectiles"
-const ProjectileRecordBytes = 44
+const (
+	OrdinaryArrowAction = 8
+	ChargedArrowAction  = 9
+)
 
 // RangedSkill describes one projectile skill in map units and milliseconds.
 type RangedSkill struct {
-	Speed      int32  `json:"speed"`
-	LifetimeMS uint32 `json:"lifetime_ms"`
-	CooldownMS uint32 `json:"cooldown_ms"`
-	ChargeMS   uint32 `json:"charge_ms"`
-	Damage     int32  `json:"damage"`
+	Key           string `json:"key"`
+	RequiresGrant bool   `json:"requires_grant,omitempty"`
+	Speed         int32  `json:"speed"`
+	LifetimeMS    uint32 `json:"lifetime_ms"`
+	CooldownMS    uint32 `json:"cooldown_ms"`
+	ChargeMS      uint32 `json:"charge_ms"`
+	Damage        int32  `json:"damage"`
 }
 
-type RangedSkills struct {
-	Ordinary RangedSkill `json:"ordinary"`
-	Charged  RangedSkill `json:"charged"`
-}
+// RangedSkills maps the room action ID to the trajectory emitted by that skill.
+type RangedSkills map[uint32]RangedSkill
 
 func (m Layout) ProjectileSkills() RangedSkills {
 	if m.RangedSkills != nil {
-		return *m.RangedSkills
+		return m.RangedSkills
 	}
+	return DefaultRangedSkills()
+}
+
+func DefaultRangedSkills() RangedSkills {
 	return RangedSkills{
-		Ordinary: RangedSkill{Speed: 24_000, LifetimeMS: 500, CooldownMS: 1_000, Damage: 24},
-		Charged:  RangedSkill{Speed: 24_000, LifetimeMS: 6_000, CooldownMS: 8_000, ChargeMS: 1_000, Damage: 55},
+		OrdinaryArrowAction: {Key: "ordinary-bow", Speed: 24_000, LifetimeMS: 500, CooldownMS: 1_000, Damage: 24},
+		ChargedArrowAction:  {Key: "charged-bow", RequiresGrant: true, Speed: 24_000, LifetimeMS: 6_000, CooldownMS: 8_000, ChargeMS: 1_000, Damage: 55},
 	}
 }
 
 func (s RangedSkills) validate() error {
-	if err := s.Ordinary.validate(); err != nil {
-		return fmt.Errorf("ordinary ranged skill: %w", err)
+	if len(s) > combat.MaxProjectileActions {
+		return fmt.Errorf("ranged_skills allows up to %d actions per map", combat.MaxProjectileActions)
 	}
-	if err := s.Charged.validate(); err != nil {
-		return fmt.Errorf("charged ranged skill: %w", err)
-	}
-	if s.Ordinary.ChargeMS != 0 || s.Charged.ChargeMS == 0 {
-		return fmt.Errorf("ordinary ranged skill must launch immediately and charged skill must have a windup")
+	keys := make(map[string]bool, len(s))
+	for _, action := range slices.Sorted(maps.Keys(s)) {
+		skill := s[action]
+		if action < combat.MinProjectileAction || !validKey(skill.Key) || keys[skill.Key] {
+			return fmt.Errorf("ranged skill %d has a reserved action ID or invalid/duplicate key %q", action, skill.Key)
+		}
+		if err := skill.validate(); err != nil {
+			return fmt.Errorf("ranged skill %d (%s): %w", action, skill.Key, err)
+		}
+		keys[skill.Key] = true
 	}
 	return nil
 }
@@ -57,7 +72,11 @@ func (s RangedSkill) validate() error {
 // ProjectileCapacity reserves all flights that legal commands can leave in the
 // air. Rounding both durations up to whole ticks cannot increase this bound.
 func (s RangedSkills) ProjectileCapacity(seats int) int {
-	return seats * (s.Ordinary.MaxLiveFlights() + s.Charged.MaxLiveFlights())
+	var perSeat int
+	for _, skill := range s {
+		perSeat += skill.MaxLiveFlights()
+	}
+	return seats * perSeat
 }
 
 func (s RangedSkill) MaxLiveFlights() int {
@@ -65,7 +84,7 @@ func (s RangedSkill) MaxLiveFlights() int {
 }
 
 func (s RangedSkills) ProjectileChanges(seats int) int {
-	return s.ProjectileCapacity(seats) + 2*seats // Existing flights plus each seat's two possible launches.
+	return s.ProjectileCapacity(seats) + len(s)*seats // Existing flights plus the launches possible this tick.
 }
 
 // CheckProjectileCapacity runs when the layout is built and again when the
@@ -81,8 +100,8 @@ func (c *CollisionCatalog) CheckProjectileCapacity(skills RangedSkills, seats in
 	if edits := skills.ProjectileChanges(seats); edits > netcode.MaxRegionChangesPerTick-WorldObjectRecordsPerTick {
 		return fmt.Errorf("ranged skills at %d seats require %d regional changes per tick; adjust seat count or skill timings", seats, edits)
 	}
-	record := netcode.RegionChange{Record: netcode.RoomRecord{Collection: ProjectileCollection,
-		ID: "18446744073709551615", Data: make([]byte, ProjectileRecordBytes)}}
+	record := netcode.RegionChange{Record: netcode.RoomRecord{Collection: projectile.Collection,
+		ID: "18446744073709551615", Data: make([]byte, projectile.RecordBytes)}}
 	bytes := c.regionFootprint.Bytes + int64(flights)*netcode.MeasureRegionUpdate([]netcode.RegionChange{record}).Bytes
 	if c.regionFootprint.Records+flights > c.grid.RecordLimit() || bytes > c.grid.ByteLimit() {
 		return fmt.Errorf("regional graph and portal footprint plus %d live projectiles exceed the regional record budget (%d records, %d bytes needed)",

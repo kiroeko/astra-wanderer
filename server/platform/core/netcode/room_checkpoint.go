@@ -95,10 +95,11 @@ func (r *Room) BindRecoveredActor(principal string, checkpoint *ActorCheckpoint)
 }
 
 type checkpointSimulation struct {
-	Tick    Tick
-	World   []byte
-	Grid    *RecordGrid       `json:",omitempty"`
-	History []checkpointFrame // Consecutive restartable frames ending at Tick.
+	Tick           Tick
+	World          []byte
+	Grid           *RecordGrid          `json:",omitempty"`
+	History        []checkpointFrame    // Consecutive restartable frames ending at Tick.
+	BufferedActors []bufferedActorFrame `json:",omitempty"` // Older views referenced by pending commands.
 }
 
 type checkpointReceipt struct {
@@ -123,6 +124,7 @@ type checkpointSeat struct {
 	LifecycleSequence uint64
 	Admitted, Hidden  bool
 	Results           []checkpointReceipt
+	DeferredActions   []deferredAction `json:",omitempty"`
 }
 
 type roomCheckpoint struct {
@@ -225,6 +227,9 @@ func (r *Room) captureResultCheckpoint(input TickInput, frame Frame, denied []Ac
 	}
 	decisions := make(map[actionKey]checkpointReceipt, len(input.Commands)+len(denied))
 	for index, action := range input.Commands {
+		if seat := r.seats[action.Actor]; seat != nil && seat.isDeferred(action.Sequence) {
+			continue
+		}
 		code, payload := commandReceipt(frame, index)
 		decisions[actionKey{action.Actor, action.Sequence}] = checkpointReceipt{action.Sequence, input.Tick, code, payload}
 	}
@@ -266,6 +271,9 @@ func (r *Room) captureCheckpointAt(tick Tick, frame *Frame, worldRevision uint64
 	if err := r.latest.captureProjection(&image.Simulation, frame); err != nil {
 		return nil, err
 	}
+	if err := r.captureBufferedActorFrames(&image.Simulation); err != nil {
+		return nil, err
+	}
 	if image.Chunks, err = r.captureCheckpointChunks(tick, frame); err != nil {
 		return nil, err
 	}
@@ -277,7 +285,8 @@ func (r *Room) captureCheckpointAt(tick Tick, frame *Frame, worldRevision uint64
 		}
 		saved := checkpointSeat{ID: s.id, Principal: s.principal, ResumeHash: s.resumeHash, Linked: linked, Reconnect: s.reconnect,
 			MoveSequence: s.moveSequence, ActionSequence: s.actionSeq, InputSequence: s.stepInputs.consumed,
-			LinkVersion: s.linkVersion, LifecycleSequence: s.lifecycleSequence, Admitted: s.membershipAdmitted, Hidden: s.membershipHidden}
+			LinkVersion: s.linkVersion, LifecycleSequence: s.lifecycleSequence, Admitted: s.membershipAdmitted, Hidden: s.membershipHidden,
+			DeferredActions: s.deferredActions}
 		if !linked {
 			now, deadline := time.Now(), s.reconnectBy()
 			if s.reconnectExpired(tick, now) {
@@ -340,7 +349,8 @@ func decodeRoomCheckpoint(data []byte) (*roomCheckpoint, error) {
 }
 
 func (r *Room) restoreCheckpoint(saved *roomCheckpoint, grid *RecordGrid) (Frame, error) {
-	history, frame, err := saved.Simulation.restore(r.world.(ReplayCheckpointWorld), r.config, grid, r.projectionFields)
+	history, frame, err := saved.Simulation.restore(r.world.(ReplayCheckpointWorld), r.config, grid,
+		r.projectionFields, uint32(len(r.latest.bufferedActors)))
 	if err != nil {
 		return Frame{}, err
 	}
@@ -423,6 +433,9 @@ func (r *Room) restoreCheckpointSeat(entry checkpointSeat, frame Frame) error {
 			return errors.New("invalid authority checkpoint action receipt")
 		}
 		*slot = wire.ActionResult{Epoch: r.epoch, Sequence: result.Sequence, Tick: uint64(result.Tick), Code: result.Code, Payload: result.Payload}
+	}
+	if err := r.restoreDeferredActions(s, entry.DeferredActions); err != nil {
+		return err
 	}
 	r.seats[s.id], r.byToken[s.resumeHash], r.identities[s.principal] = s, s, s
 	return nil

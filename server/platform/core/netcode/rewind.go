@@ -25,12 +25,9 @@ func (v RenderView) valid() bool {
 // fields other than position come from the visible lower endpoint. Missing or
 // discontinuous upper endpoints hold that lower pose until the next snapshot.
 func (c Command) ViewedActor(history History, id ActorID, visible func(viewer, other ActorState) bool) (ActorState, bool) {
-	view := RenderView{FromTick: c.ViewTick, ToTick: c.ViewTick}
-	if c.View != nil {
-		view = *c.View
-		if !view.valid() {
-			return ActorState{}, false
-		}
+	view := c.originalView()
+	if !view.valid() {
+		return ActorState{}, false
 	}
 	from, found := c.actorAt(history, view.FromTick, id, visible)
 	if view.ExtrapolationFraction > 0 {
@@ -50,6 +47,13 @@ func (c Command) ViewedActor(history History, id ActorID, visible func(viewer, o
 		from.Z = interpolatePosition(from.Z, to.Z, view.Fraction)
 	}
 	return from, true
+}
+
+func (c Command) originalView() RenderView {
+	if c.View != nil {
+		return *c.View
+	}
+	return RenderView{FromTick: c.ViewTick, ToTick: c.ViewTick}
 }
 
 func (a ActorState) continuousWith(other ActorState) bool {
@@ -76,12 +80,16 @@ func extrapolatePosition(from, to int32, view RenderView) int32 {
 }
 
 func (c Command) actorAt(history History, tick Tick, id ActorID, visible func(viewer, other ActorState) bool) (ActorState, bool) {
-	actor, sampled, found := history.ActorAt(tick, id)
+	actorAt := history.ActorAt
+	if retained, supported := history.(*historyBuffer); c.Buffered && supported {
+		actorAt = retained.actorAtBuffered
+	}
+	actor, sampled, found := actorAt(tick, id)
 	if !found || sampled != tick {
 		return ActorState{}, false
 	}
 	if visible != nil && id != c.Actor {
-		viewer, sampled, found := history.ActorAt(tick, c.Actor)
+		viewer, sampled, found := actorAt(tick, c.Actor)
 		if !found || sampled != tick || !visible(viewer, actor) {
 			return ActorState{}, false
 		}

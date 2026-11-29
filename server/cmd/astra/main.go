@@ -277,7 +277,7 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 			return err
 		}
 	}
-	gameService := &game.Service{Store: store, Layouts: settings.catalog.Layouts, Growth: settings.catalog.Growth, ChargedBow: settings.catalog.ChargedBow}
+	gameService := &game.Service{Store: store, Layouts: settings.catalog.Layouts, Growth: settings.catalog.Growth, ProjectileActions: settings.catalog.ProjectileActions}
 	var applicationMetrics backend.ApplicationMetrics
 	if err := gameService.RegisterMetrics(&applicationMetrics); err != nil {
 		return err

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"slices"
 
+	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 )
@@ -135,7 +136,8 @@ func (s *Service) growthView(ctx context.Context, tx *sql.Tx, character backend.
 	profile := s.Growth.profile(character, saved)
 	view := growthView{CharacterID: character.ID, Level: CharacterLevel(character), Experience: saved.Experience, Refinement: saved.Growth.Refinement,
 		Equipment: make([]growthGear, 0), Options: make([]growthGearOption, 0, len(s.Growth.Equipment)),
-		Acquisitions: make([]growthAcquisition, 0, len(s.Growth.Acquisitions)), ChargedBow: s.ChargedBow[character.Template],
+		Acquisitions: make([]growthAcquisition, 0, len(s.Growth.Acquisitions)),
+		ChargedBow:   slices.Contains(s.ProjectileActions[character.Template], exploration.ChargedArrowAction),
 		Stats: growthStats{MaxHealth: withDefault(profile.Attributes.MaxHealth, 200), AttackDamage: withDefault(profile.Attributes.Damage, 10),
 			AttackRange: withDefault(profile.Attributes.Range, 1000), MoveSpeed: withDefault(profile.Attributes.MoveSpeed, 80), RangedDamageBonus: profile.RangedDamageBonus}}
 	materials, err := growthMaterials(ctx, tx, character.ID)

@@ -133,6 +133,7 @@ type seat struct {
 	stepInputs        seatInputs
 	actionSeq         uint64
 	results           []wire.ActionResult
+	deferredActions   []deferredAction
 	lastPing          Tick
 	records           *recordSelection
 	regionView        regionViewCache
@@ -330,6 +331,8 @@ func newRoom(name string, options RoomOptions) (*Room, error) {
 		terminationWake: make(chan struct{}, 1),
 		recordInterval:  Tick(options.Config.RecordIntervalTicks), nextRecordPublish: Tick(options.Config.RecordIntervalTicks),
 	}
+	actorBufferTicks := retainedActionHistoryTicks(actions, options.Config.TicksPerSecond)
+	room.latest.bufferedActors = make([]bufferedActorFrame, actorBufferTicks)
 	var base *checkpointSimulation
 	if options.Recovery != nil {
 		if _, ok := world.(ReplayCheckpointWorld); !ok {
@@ -353,7 +356,7 @@ func newRoom(name string, options RoomOptions) (*Room, error) {
 			}
 		}
 	}
-	room.journal, err = newJournalWriter(name, epoch, options, initial, base)
+	room.journal, err = newJournalWriter(name, epoch, options, initial, base, actorBufferTicks)
 	if err != nil {
 		return nil, plugins.shutdown(world, 0, err)
 	}
@@ -855,6 +858,7 @@ func (r *Room) advance(ctx context.Context) (advanceErr error) {
 		if observing && s.welcomed {
 			input.Inputs = s.stepInputs.consume(input.Inputs, r.config.InputsPerTick)
 		}
+		r.collectDeferredActions(s, observing, &input, &actions)
 	}
 	slices.SortFunc(input.Seats, func(a, b SeatChange) int { return cmp.Compare(a.Actor, b.Actor) })
 	slices.SortFunc(input.Commands, func(a, b Command) int {
@@ -920,6 +924,7 @@ func (r *Room) advance(ctx context.Context) (advanceErr error) {
 	if plan == nil && len(frame.KickActors) != 0 && r.active != nil && !r.active() {
 		return errRoomAuthorityLost
 	}
+	r.stageDeferredActions(input, frame, &actions)
 	r.updateOccupancy()
 	var batch RoomEvents
 	hasEvents := len(frame.Events) != 0 && (r.commitEvents != nil || r.observe != nil)
@@ -977,6 +982,9 @@ func (r *Room) advance(ctx context.Context) (advanceErr error) {
 	for i, command := range input.Commands {
 		code, payload := commandReceipt(frame, i)
 		if seat := r.seats[command.Actor]; seat != nil {
+			if seat.isDeferred(command.Sequence) {
+				continue
+			}
 			r.resolve(seat, command.Sequence, r.tick, code, payload)
 		}
 		if observation, ok := actions.pending[actionKey{command.Actor, command.Sequence}]; ok {
@@ -1052,6 +1060,9 @@ func (r *Room) acceptAction(s *seat, action *wire.Action, input *TickInput, hook
 	}
 	entry := &s.results[seq%uint64(len(s.results))]
 	if seq <= s.actionSeq {
+		if s.isDeferred(seq) {
+			return
+		}
 		if entry.Sequence != seq {
 			r.sendResult(s, &wire.ActionResult{
 				Epoch: r.epoch, Sequence: seq, Tick: uint64(r.tick), Code: wire.ResultCode_RESULT_CODE_ALREADY_PROCESSED,
@@ -1078,12 +1089,16 @@ func (r *Room) acceptAction(s *seat, action *wire.Action, input *TickInput, hook
 		r.resolve(s, seq, input.Tick, wire.ResultCode_RESULT_CODE_EXPIRED, nil)
 	default:
 		payload := action.Payload
+		var bufferUntil Tick
 		if r.actions != nil {
 			registration, registered := r.actions[action.Kind]
 			caller := RoomMember{Principal: s.principal, Actor: s.id, State: MemberConnected, LinkVersion: s.linkVersion}
 			if !registered || !registration.accepts(caller, payload) {
 				r.resolve(s, seq, input.Tick, wire.ResultCode_RESULT_CODE_REJECTED, nil)
 				return
+			}
+			if window := r.actionBufferTicks(registration.info.BufferTime); window != 0 {
+				bufferUntil = input.Tick + window
 			}
 			if registration.before != nil || registration.after != nil {
 				request := ActionHookRequest{Room: r.name, Epoch: r.epoch, Caller: caller, Tick: input.Tick,
@@ -1103,7 +1118,7 @@ func (r *Room) acceptAction(s *seat, action *wire.Action, input *TickInput, hook
 		}
 		input.Commands = append(input.Commands, Command{
 			Actor: s.id, Sequence: seq, Kind: action.Kind,
-			ViewTick: viewTick, View: view, Payload: payload,
+			ViewTick: viewTick, View: view, Payload: payload, BufferUntil: bufferUntil,
 		})
 	}
 }
@@ -1138,7 +1153,12 @@ func (r *Room) resolveActionView(s *seat, action *wire.Action) (Tick, *RenderVie
 }
 
 func (r *Room) resolve(s *seat, seq uint64, tick Tick, code wire.ResultCode, payload []byte) {
-	result := &s.results[seq%uint64(len(s.results))]
+	var result *wire.ActionResult
+	if s.actionSeq-seq < uint64(len(s.results)) {
+		result = &s.results[seq%uint64(len(s.results))]
+	} else {
+		result = &wire.ActionResult{}
+	}
 	*result = wire.ActionResult{Epoch: r.epoch, Sequence: seq, Tick: uint64(tick), Code: code, Payload: payload}
 	if r.actionTrace != nil {
 		r.traceAction("ruled", s.id, seq, tick, 0, code, r.actionTrace.now())

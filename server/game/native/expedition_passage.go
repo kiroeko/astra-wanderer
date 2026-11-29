@@ -23,27 +23,27 @@ func (e *expedition) CaptureSeatTransfer(actor netcode.ActorID) ([]byte, error) 
 	if fighter.readyTick > e.tick {
 		state.MeleeWait = uint32(fighter.readyTick - e.tick)
 	}
-	if cooldown := e.projectiles.cooldowns[seat]; cooldown.owner == actor && cooldown.until > e.tick {
-		state.BowWait = uint32(cooldown.until - e.tick)
-	}
-	if cooldown := e.projectiles.chargedCooldowns[seat]; cooldown.owner == actor && cooldown.until > e.tick {
-		state.ChargedBowWait = uint32(cooldown.until - e.tick)
+	for action, states := range e.projectiles.states {
+		if ready := states[seat].ready; ready > e.tick {
+			if state.ProjectileWait == nil {
+				state.ProjectileWait = make(map[uint32]uint32)
+			}
+			state.ProjectileWait[action] = uint32(ready - e.tick)
+		}
 	}
 	return json.Marshal(state)
 }
 
-func (e *expedition) restoreSeatTransfer(seat int, actor netcode.ActorID, state combat.PassageCombat) error {
+func (e *expedition) restoreSeatTransfer(seat int, state combat.PassageCombat) error {
 	melee := passageTicks(state.MeleeWait, state.TickRate, e.rate)
 	if e.lib.restoreExpeditionPlayer(e.handle, seat, state.Health, melee) != 0 {
 		return errors.New("cannot apply expedition passage combat state")
 	}
-	if bow := passageTicks(state.BowWait, state.TickRate, e.rate); bow > 0 {
-		// Admission precedes the first world step in the destination. Both the
-		// native melee timer and the Go bow timer start before that same step.
-		e.projectiles.cooldowns[seat] = expeditionBowCooldown{owner: actor, until: e.tick - 1 + bow}
-	}
-	if bow := passageTicks(state.ChargedBowWait, state.TickRate, e.rate); bow > 0 {
-		e.projectiles.chargedCooldowns[seat] = expeditionBowCooldown{owner: actor, until: e.tick - 1 + bow}
+	for action, wait := range state.ProjectileWait {
+		if e.projectiles.canUse(action, e.projectileGrants[seat]) {
+			// Admission happens before the destination's first world step.
+			e.projectiles.states[action][seat].ready = e.tick - 1 + passageTicks(wait, state.TickRate, e.rate)
+		}
 	}
 	return nil
 }

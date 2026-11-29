@@ -6,59 +6,67 @@ namespace Astra.Game;
 
 public partial class ArenaClient
 {
-    private ExpeditionProjectileDisplay _bowDisplay = null!;
-    private Vector2 _bowFacing = Vector2.Right;
-    private readonly ExpeditionBowCooldown _ordinaryBow = new();
-    private readonly Dictionary<ulong, uint> _bowImpacts = [];
-    private ChargedDraw? _chargedDraw;
-    private ulong _lastChargeSequence;
-    private ulong _chargedReadyTick;
+    internal const uint OrdinaryBowAction = 8;
+    internal const uint ChargedBowAction = 9;
 
-    private BackendRangedSkills RangedSkills => _managedGrant?.Map?.RangedSkills ?? BackendRangedSkills.Defaults;
+    private ProjectileDisplay _bowDisplay = null!;
+    private Vector2 _bowFacing = Vector2.Right;
+    private readonly Dictionary<uint, LocalProjectileSkill> _localProjectileSkills = [];
+    private readonly Dictionary<ulong, uint> _projectileImpacts = [];
+    private Dictionary<uint, BackendProjectileSkill>? AuthoredProjectileSkills => _managedGrant?.Map?.RangedSkills;
+
+    private static ulong ActionBufferTicks(GameClient client) => (ulong)client.TickRate * 150 / 1_000;
 
     private void InitializeExpeditionBow()
     {
-        _bowDisplay = new ExpeditionProjectileDisplay { Name = "ExpeditionProjectiles", ZIndex = 1 };
+        _bowDisplay = new ProjectileDisplay { Name = "Projectiles", ZIndex = 1 };
         AddChild(_bowDisplay);
-        _hud.BowRequested += () => QueueExpeditionBow(aimAtMouse: false);
-        _hud.ChargedBowRequested += () => QueueExpeditionBow(aimAtMouse: false, charged: true);
+        _hud.ProjectileRequested += action => QueueExpeditionProjectile(action, aimAtMouse: false);
     }
 
     private void ResetExpeditionBow()
     {
-        _ordinaryBow.Reset();
-        _lastChargeSequence = _chargedReadyTick = 0;
         ClearBowPresentation();
+        _localProjectileSkills.Clear();
+        _hud.ClearProjectileButtons();
         _bowFacing = Vector2.Right;
     }
 
     private void ClearBowPresentation()
     {
-        _chargedDraw = null;
-        foreach (var sequence in _bowImpacts.Keys.ToArray())
-            ClearBowImpact(sequence, cancel: true);
+        foreach (var use in _localProjectileSkills.Values)
+            use.Launch = null;
+        foreach (var sequence in _projectileImpacts.Keys.ToArray())
+            ClearProjectileImpact(sequence, cancel: true);
         _bowDisplay.Clear();
     }
 
-    private bool CanQueueBow(GameClient client, ActorState local, bool charged)
+    private static ulong ProjectileReadyTick(GameClient client, ProjectileSkillState state, BackendProjectileSkill skill,
+        LocalProjectileSkill? use)
     {
-        if (local.Health <= 0 || !_roundRevision.HasValue)
-            return false;
-        var tick = client.NextActionTick;
-        if (!charged)
-            return tick >= _ordinaryBow.ReadyTick;
-
-        var readyAfterRelease = local.ChargedReleaseTick == 0 ? 0 :
-            local.ChargedReleaseTick + RangedSkills.Charged.CooldownTicks(client.TickRate);
-        return local.CanUseChargedBow && _chargedDraw is null && tick >= _chargedReadyTick &&
-            tick >= local.ChargedReadyTick && tick >= readyAfterRelease;
+        var afterRelease = state.ReleaseTick == 0 ? 0 : state.ReleaseTick + skill.CooldownTicks(client.TickRate);
+        return Math.Max(Math.Max(state.ReadyTick, afterRelease), use?.Cooldown.ReadyTick ?? 0);
     }
 
-    private void QueueExpeditionBow(bool aimAtMouse, bool charged = false)
+    private bool CanQueueProjectile(GameClient client, ActorState actor, LocalProjectileSkill? use, ulong readyTick) =>
+        actor.Health > 0 && _roundRevision.HasValue && use?.Launch is null &&
+        CanSendBufferedAction(client, readyTick);
+
+    // The prediction clock can lead the host. Use the last authoritative step
+    // when deciding whether an action fits in the host's acceptance window.
+    private static bool CanSendBufferedAction(GameClient client, ulong readyTick) =>
+        readyTick <= client.LatestTick + ActionBufferTicks(client);
+
+    private void QueueExpeditionProjectile(uint action, bool aimAtMouse)
     {
         if (!IsExpedition || _lobby.Visible || _traversing || _client is not { State: ClientState.Active } client ||
             _roundRevision is not { } revision || !client.TryRenderLocal(out var actor) ||
-            !CanQueueBow(client, actor.State, charged))
+            AuthoredProjectileSkills is not { } authored || !authored.TryGetValue(action, out var skill) ||
+            !actor.State.TryGetProjectileSkill(action, out var state))
+            return;
+        var use = _localProjectileSkills.GetValueOrDefault(action);
+        var readyTick = ProjectileReadyTick(client, state, skill, use);
+        if (!CanQueueProjectile(client, actor.State, use, readyTick))
             return;
 
         var direction = _bowFacing;
@@ -70,60 +78,51 @@ public partial class ArenaClient
                 direction = new Vector2(offset.X, offset.Y / GroundDepth).Normalized();
         }
         var aim = new Position(Mathf.RoundToInt(direction.X * 10_000), Mathf.RoundToInt(direction.Y * 10_000));
-        var skill = charged ? RangedSkills.Charged : RangedSkills.Ordinary;
-        if (!ExplorationProjectiles.TryPreviewBowStep(skill, client.TickRate, aim, out var step))
-            return;
-        var issuedTick = client.NextActionTick;
-        ulong sequence;
-        var queued = charged ? client.TryQueueExpeditionChargedBow(revision, aim, out sequence) :
-            client.TryQueueExpeditionBow(revision, aim, out sequence);
-        if (!queued)
+        if (!ProjectileTrajectories.TryLinearStep(skill.Speed, client.TickRate, aim, out var step) ||
+            !client.TryQueueProjectile(action, revision, aim, out var sequence))
             return;
 
         _bowFacing = direction;
-        var position = SampleWorldPosition(actor);
+        var start = Math.Max(client.NextActionTick, readyTick);
+        var charge = skill.ChargeTicks(client.TickRate);
         var lifetime = (double)skill.LifetimeTicks(client.TickRate) / client.TickRate;
-        var cooldown = skill.CooldownTicks(client.TickRate);
         var damage = Math.Min(1_000_000, skill.Damage + actor.State.RangedDamageBonus);
-        if (charged)
+        if (use is null)
+            _localProjectileSkills.Add(action, use = new());
+        use.Cooldown.Start(sequence, start, charge + skill.CooldownTicks(client.TickRate));
+        use.LastSequence = sequence;
+        use.Launch = new(sequence, start, charge, step, lifetime, damage);
+        _pending.Add(sequence, (ArenaAction)action);
+        AdvanceProjectileLaunch(use, actor, client.NextActionTick);
+    }
+
+    private bool ApplyProjectileReceipt(ActionReceipt receipt, GameClient client, uint action)
+    {
+        if (AuthoredProjectileSkills is not { } authored || !authored.TryGetValue(action, out var skill) ||
+            !_localProjectileSkills.TryGetValue(action, out var use))
+            return false;
+
+        use.Cooldown.Resolve(receipt, skill.ChargeTicks(client.TickRate) + skill.CooldownTicks(client.TickRate));
+        if (receipt.Code == ResultCode.Applied)
         {
-            var charge = skill.ChargeTicks(client.TickRate);
-            _lastChargeSequence = sequence;
-            _chargedReadyTick = issuedTick + charge + cooldown;
-            _pending.Add(sequence, ArenaAction.ChargedBow);
-            _chargedDraw = new(sequence, step, (double)charge / client.TickRate, lifetime, damage);
-            _bowDisplay.ShowLocalCharge(position, step, 0);
-            _hud.SetChargedBow(visible: true, enabled: false, charging: true);
+            if (use.Launch?.Sequence == receipt.Sequence)
+            {
+                if (use.Launch.ChargeTicks > 0)
+                    use.Launch.StartTick = receipt.Tick;
+                else
+                    use.Launch = null; // The authority launched the shot before the local start estimate.
+            }
         }
         else
         {
-            _ordinaryBow.Start(sequence, issuedTick, cooldown);
-            _pending.Add(sequence, ArenaAction.Bow);
-            _hud.SetBowEnabled(false);
-            _bowDisplay.ShowLocalRelease(sequence, position, step, lifetime, damage);
+            if (use.Launch?.Sequence == receipt.Sequence)
+                use.Launch = null;
+            _bowDisplay.CancelLocalRelease(receipt.Sequence);
+            ClearProjectileImpact(receipt.Sequence, cancel: true);
+            if (receipt.Code is ResultCode.Expired or ResultCode.Rejected)
+                _hud.ShowFeedback("投射物未能发射");
         }
-    }
-
-    private void ApplyBowReceipt(ActionReceipt receipt, GameClient client, bool charged)
-    {
-        if (!charged)
-            _ordinaryBow.Resolve(receipt, RangedSkills.Ordinary.CooldownTicks(client.TickRate));
-        else if (_lastChargeSequence == receipt.Sequence)
-        {
-            var skill = RangedSkills.Charged;
-            if (receipt.Code == ResultCode.Applied)
-                _chargedReadyTick = receipt.Tick + skill.ChargeTicks(client.TickRate) + skill.CooldownTicks(client.TickRate);
-            else if (receipt.Code != ResultCode.AlreadyProcessed)
-                _lastChargeSequence = _chargedReadyTick = 0;
-        }
-        if (receipt.Code == ResultCode.Applied)
-            return;
-        if (_chargedDraw?.Sequence == receipt.Sequence)
-            CloseChargedDraw();
-        _bowDisplay.CancelLocalRelease(receipt.Sequence);
-        ClearBowImpact(receipt.Sequence, cancel: true);
-        if (receipt.Code is ResultCode.Expired or ResultCode.Rejected)
-            _hud.ShowFeedback(charged ? "蓄力箭未能发射" : "长弓未能发射");
+        return true;
     }
 
     private void UpdateExpeditionBow(GameClient client, Vector2 movement, double elapsed)
@@ -132,17 +131,19 @@ public partial class ArenaClient
             return;
         if (movement.LengthSquared() > 0)
             _bowFacing = movement.Normalized();
-        _bowDisplay.Present(client, elapsed, DummyId, PreviewBowImpact);
         foreach (var notice in client.Events)
         {
-            if (notice.TryReadChargeCancellation(out var command) && command.ActorId == client.ActorId)
+            if (notice.TryReadProjectileCancellation(out var command) && command.ActorId == client.ActorId)
             {
-                if (_chargedDraw?.Sequence == command.Sequence)
-                    CloseChargedDraw();
+                foreach (var use in _localProjectileSkills.Values)
+                {
+                    if (use.Launch?.Sequence == command.Sequence)
+                        use.Launch = null;
+                    if (use.LastSequence == command.Sequence)
+                        use.Cooldown.Reset();
+                }
                 _bowDisplay.CancelLocalRelease(command.Sequence);
-                ClearBowImpact(command.Sequence, cancel: true);
-                if (_lastChargeSequence == command.Sequence)
-                    _lastChargeSequence = _chargedReadyTick = 0;
+                ClearProjectileImpact(command.Sequence, cancel: true);
                 _hud.ShowFeedback("蓄力中断");
                 continue;
             }
@@ -150,87 +151,105 @@ public partial class ArenaClient
                 continue;
             if (notice.Origin is { } origin)
             {
-                if (_chargedDraw?.Sequence == origin.Sequence)
-                    CloseChargedDraw();
-                if (_bowImpacts.TryGetValue(origin.Sequence, out var guard))
+                foreach (var use in _localProjectileSkills.Values)
+                    if (use.Launch?.Sequence == origin.Sequence)
+                        use.Launch = null;
+                if (_projectileImpacts.TryGetValue(origin.Sequence, out var target))
                 {
-                    var matched = result.Stop == ProjectileStop.Hit && result.Target == guard;
+                    var matched = result.Stop == ProjectileStop.Hit && result.Target == target;
                     if (matched)
                         ResolveGuardLootPrediction(origin.Sequence, notice.Tick);
-                    ClearBowImpact(origin.Sequence, cancel: !matched);
+                    ClearProjectileImpact(origin.Sequence, cancel: !matched);
                 }
             }
-            switch (result.Stop)
-            {
-                case ProjectileStop.Hit:
-                    _hud.ShowFeedback("长弓命中");
-                    break;
-                case ProjectileStop.Blocked:
-                    _hud.ShowFeedback("箭被挡住");
-                    break;
-            }
+            if (result.Stop == ProjectileStop.Hit)
+                _hud.ShowFeedback("投射物命中");
+            else if (result.Stop == ProjectileStop.Blocked)
+                _hud.ShowFeedback("投射物被挡住");
         }
-        if (client.TryRenderLocal(out var local))
+        _bowDisplay.Present(client, elapsed, SweepProjectile);
+        if (!client.TryRenderLocal(out var local))
+            return;
+        _bowDisplay.ClearLocalCharge();
+        foreach (var use in _localProjectileSkills.Values)
+            AdvanceProjectileLaunch(use, local, client.NextActionTick);
+        if (AuthoredProjectileSkills is not { } authored)
+            return;
+        _hud.BeginProjectileButtons();
+        foreach (var state in local.State.ProjectileSkills.Span)
         {
-            AdvanceChargedDraw(local, elapsed);
-            _hud.SetBowEnabled(CanQueueBow(client, local.State, charged: false));
-            _hud.SetChargedBow(local.State.CanUseChargedBow, CanQueueBow(client, local.State, charged: true),
-                charging: _chargedDraw is not null || local.State.Health > 0 &&
-                    local.State.ChargedReleaseTick > client.PredictedTick &&
-                    !_bowDisplay.HasAuthoritativeRelease(_lastChargeSequence));
+            if (!authored.TryGetValue(state.Action, out var skill))
+                continue;
+            var use = _localProjectileSkills.GetValueOrDefault(state.Action);
+            var readyTick = ProjectileReadyTick(client, state, skill, use);
+            var charging = local.State.Health > 0 && (use?.Launch is { ChargeTicks: > 0 } localLaunch &&
+                localLaunch.StartTick <= client.NextActionTick || state.ReleaseTick > client.PredictedTick &&
+                !_bowDisplay.HasAuthoritativeRelease(use?.LastSequence ?? 0));
+            _hud.SetProjectileButton(state.Action, skill.Key, CanQueueProjectile(client, local.State, use, readyTick), charging);
         }
+        _hud.EndProjectileButtons();
     }
 
-    private void AdvanceChargedDraw(RenderActor actor, double elapsed)
+    private void AdvanceProjectileLaunch(LocalProjectileSkill use, RenderActor actor, ulong tick)
     {
-        if (_chargedDraw is not { } draw)
+        if (use.Launch is not { } launch)
             return;
-        if (actor.State.Health <= 0 || !actor.State.CanUseChargedBow || _bowDisplay.HasAuthoritativeRelease(draw.Sequence))
+        if (actor.State.Health <= 0 || _bowDisplay.HasAuthoritativeRelease(launch.Sequence))
         {
-            CloseChargedDraw();
+            use.Launch = null;
             return;
         }
-        draw.Elapsed += elapsed;
+        if (tick < launch.StartTick)
+            return;
         var position = SampleWorldPosition(actor);
-        if (draw.Elapsed < draw.Duration)
-            _bowDisplay.ShowLocalCharge(position, draw.Step, (float)(draw.Elapsed / draw.Duration));
+        var elapsed = tick - launch.StartTick;
+        if (elapsed < launch.ChargeTicks)
+            _bowDisplay.ShowLocalCharge(position, launch.Step, (float)elapsed / launch.ChargeTicks);
         else
         {
-            CloseChargedDraw();
-            _bowDisplay.ShowLocalRelease(draw.Sequence, position, draw.Step, draw.Lifetime, draw.Damage);
+            use.Launch = null;
+            _bowDisplay.ShowLocalRelease(launch.Sequence, position, launch.Step, launch.Lifetime, launch.Damage);
         }
     }
 
-    private void CloseChargedDraw()
+    private double? SweepProjectile(ulong sequence, Position from, Position to, int damage)
     {
-        _chargedDraw = null;
-        _bowDisplay.ClearLocalCharge();
+        if (_client?.MapCollision is not { } collision || !collision.TryReadSegment(from, to, out var blockers))
+            return null;
+        var wall = CombatPreview.TerrainFraction(from, to, blockers);
+        if (!CombatPreview.TryProjectileImpact(from, to, _client.LatestActors, DummyId, wall, damage, out var impact))
+            return wall;
+        _projectileImpacts[sequence] = impact.Target;
+        Fighter(impact.Target)?.PreviewImpact(sequence, impact.Impact);
+        if (impact.Impact.Fatal)
+            PreviewGuardLoot(sequence, impact.Target, impact.Position);
+        return impact.Fraction;
     }
 
-    private void PreviewBowImpact(ulong sequence, BowImpactPreview preview)
+    private void ClearProjectileImpact(ulong sequence, bool cancel)
     {
-        _bowImpacts[sequence] = preview.Guard;
-        Fighter(preview.Guard)?.PreviewImpact(sequence, preview.Impact);
-        if (preview.Impact.Fatal)
-            PreviewGuardLoot(sequence, preview.Guard, preview.GuardPosition);
-    }
-
-    private void ClearBowImpact(ulong sequence, bool cancel)
-    {
-        if (!_bowImpacts.Remove(sequence, out var guard))
+        if (!_projectileImpacts.Remove(sequence, out var target))
             return;
-        Fighter(guard)?.ClearImpactPreview(sequence);
+        Fighter(target)?.ClearImpactPreview(sequence);
         if (cancel)
             CancelGuardLootPrediction(sequence);
     }
 
-    private sealed class ChargedDraw(ulong sequence, Position step, double duration, double lifetime, int damage)
+    private sealed class LocalProjectileSkill
+    {
+        public ProjectileCooldown Cooldown { get; } = new();
+        public ProjectileLaunch? Launch { get; set; }
+        public ulong LastSequence { get; set; }
+    }
+
+    private sealed class ProjectileLaunch(ulong sequence, ulong startTick, ulong chargeTicks, Position step,
+        double lifetime, int damage)
     {
         public ulong Sequence { get; } = sequence;
+        public ulong StartTick { get; set; } = startTick;
+        public ulong ChargeTicks { get; } = chargeTicks;
         public Position Step { get; } = step;
-        public double Duration { get; } = duration;
         public double Lifetime { get; } = lifetime;
         public int Damage { get; } = damage;
-        public double Elapsed { get; set; }
     }
 }

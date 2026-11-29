@@ -36,14 +36,14 @@ func TestExpeditionCheckpointContinuesNativeAndRegionalState(t *testing.T) {
 		ChunkChanges: []netcode.ChunkChange{{Cell: farCell, Awake: true}},
 		WorldState:   &netcode.WorldStateInput{Revision: 1, Data: []byte(`{}`)}}
 	residencyStep(t, original, input)
-	if original.lib.damageExpeditionNPC(original.handle, bowOwnerCode(0), expeditionGuardCode(2), 8) != 0 {
+	if original.lib.damageExpeditionNPC(original.handle, expeditionOwnerCode(0), expeditionGuardCode(2), 8) != 0 {
 		t.Fatal("setup did not damage the far guard while it was awake")
 	}
 	input.Seats, input.WorldState = nil, nil
 	input.ChunkChanges = []netcode.ChunkChange{{Cell: farCell, Awake: false}}
 	revision := binary.LittleEndian.AppendUint32(nil, original.revisions[0])
 	input.Commands = []netcode.Command{{Actor: owner, Kind: ArenaAttackBuff, Payload: revision},
-		{Actor: owner, Kind: ExpeditionBow, Payload: appendProjectilePoint(bytes.Clone(revision), projectile.Point{Z: 1})}}
+		{Actor: owner, Kind: ExpeditionBow, Payload: projectile.AppendPoint(bytes.Clone(revision), projectile.Point{Z: 1})}}
 	cast := residencyStep(t, original, input)
 	if !reflect.DeepEqual(cast.CommandApplied, []bool{true, true}) {
 		t.Fatalf("setup did not launch projectile and cast Buff: %+v", cast.CommandApplied)
@@ -59,7 +59,7 @@ func TestExpeditionCheckpointContinuesNativeAndRegionalState(t *testing.T) {
 		t.Fatal("setup needs a live projectile, guard, portal, collision and an unpublished active gate")
 	}
 	flight := original.projectiles.flights[0]
-	if flight.Position == flight.anchorPosition || flight.anchorTick >= original.tick {
+	if flight.Position == flight.published || flight.basisTick >= original.tick {
 		t.Fatal("setup needs a projectile that moved beyond its last published anchor")
 	}
 	farTile := exploration.CollisionTile{Cell: farCell}
@@ -98,7 +98,7 @@ func TestExpeditionCheckpointContinuesNativeAndRegionalState(t *testing.T) {
 
 	input.Players[0].Move.X = 1
 	input.Commands = []netcode.Command{{Actor: owner, Kind: ExpeditionBow,
-		Payload: appendProjectilePoint(bytes.Clone(revision), projectile.Point{Z: 1})}}
+		Payload: projectile.AppendPoint(bytes.Clone(revision), projectile.Point{Z: 1})}}
 	for index := range 20 {
 		want, got := residencyStep(t, original, input), residencyStep(t, resumed, input)
 		if !reflect.DeepEqual(want, got) {

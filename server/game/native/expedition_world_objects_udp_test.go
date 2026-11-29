@@ -51,7 +51,7 @@ func TestExpeditionWorldObjectGraphTwoSeatsOverUDP(t *testing.T) {
 	}
 	defer server.Close()
 	room, err := server.AddRoom("mechanism-probe", netcode.RoomOptions{
-		Initial: initial, Config: netcode.DefaultRoomConfig(), NewWorld: lib.NewExpedition, Actions: ExpeditionActions(),
+		Initial: initial, Config: netcode.DefaultRoomConfig(), NewWorld: lib.NewExpedition, Actions: ExpeditionActions(layout.ProjectileSkills()),
 		StateGraphs: []*netcode.StateGraph{exploration.WorldObjectsGraphSchema},
 	})
 	if err != nil {

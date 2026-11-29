@@ -230,7 +230,8 @@ func sortCheckpointChanges(changes []RegionChange) {
 	slices.SortFunc(changes, func(a, b RegionChange) int { return compareRecordKey(a.Record, b.Record) })
 }
 
-func (snapshot checkpointSimulation) restore(world ReplayCheckpointWorld, config RoomConfig, grid *RecordGrid, fields recordProjectionFields) (_ *historyBuffer, _ Frame, err error) {
+func (snapshot checkpointSimulation) restore(world ReplayCheckpointWorld, config RoomConfig, grid *RecordGrid,
+	fields recordProjectionFields, actorBufferTicks uint32) (_ *historyBuffer, _ Frame, err error) {
 	operation := "restore authority checkpoint"
 	defer recoverRoomPanic(&err, &operation, snapshot.Tick)
 	if snapshot.Tick == 0 || snapshot.Tick >= 1<<52 || len(snapshot.World) == 0 ||
@@ -245,6 +246,9 @@ func (snapshot checkpointSimulation) restore(world ReplayCheckpointWorld, config
 	}
 	history, current, err := snapshot.restoreHistory(config, fields)
 	if err != nil {
+		return nil, Frame{}, err
+	}
+	if err := history.restoreBufferedActorFrames(snapshot, config, actorBufferTicks); err != nil {
 		return nil, Frame{}, err
 	}
 	worldFrame, err := world.InitialFrame()
@@ -268,6 +272,30 @@ func (snapshot checkpointSimulation) restore(world ReplayCheckpointWorld, config
 		return nil, Frame{}, errors.New("restored world does not match its authority checkpoint")
 	}
 	return history, current, nil
+}
+
+func (h *historyBuffer) restoreBufferedActorFrames(snapshot checkpointSimulation, config RoomConfig, ticks uint32) error {
+	if len(snapshot.BufferedActors) > int(ticks) {
+		return errors.New("too many buffered actor frames in checkpoint")
+	}
+	h.bufferedActors = make([]bufferedActorFrame, ticks)
+	first := snapshot.Tick - Tick(len(snapshot.History)-1)
+	oldest := first - min(first, Tick(ticks))
+	for _, sample := range snapshot.BufferedActors {
+		if sample.Tick < oldest || sample.Tick >= first {
+			return errors.New("buffered actor frame outside checkpoint history")
+		}
+		slot := sample.Tick % Tick(ticks)
+		if h.bufferedActors[slot].valid {
+			return errors.New("duplicate buffered actor frame in checkpoint")
+		}
+		frame, err := normalizeFrame(Frame{Actors: sample.Actors}, TickInput{Tick: sample.Tick}, config)
+		if err != nil {
+			return fmt.Errorf("restore buffered actor frame: %w", err)
+		}
+		h.bufferedActors[slot] = bufferedActorFrame{Tick: sample.Tick, Actors: frame.Actors, valid: true}
+	}
+	return nil
 }
 
 func (snapshot checkpointSimulation) restoreHistory(config RoomConfig, fields recordProjectionFields) (*historyBuffer, Frame, error) {

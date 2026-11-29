@@ -13,10 +13,14 @@ message View {
   sint32 attack_damage = 6;
   uint32 attack_range = 7;
   uint32 attack_windup_ticks = 8;
-  // The character's template grants the long-range charged shot.
-  bool charged_bow = 9;
-  // Room ticks for the active windup and when the skill becomes available.
-  uint64 charged_release_tick = 10;
-  uint64 charged_ready_tick = 11;
+  // Room projectile actions available to this character.
+  repeated ProjectileSkillView projectile_skills = 9;
   sint32 ranged_damage_bonus = 12;
+}
+
+message ProjectileSkillView {
+  uint32 action = 1;
+  uint64 ready_tick = 2;
+  // Room tick at which an active windup releases, or zero without a windup.
+  uint64 release_tick = 3;
 }

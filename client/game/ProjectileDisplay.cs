@@ -3,14 +3,14 @@ using Godot;
 
 namespace Astra.Game;
 
-internal partial class ExpeditionProjectileDisplay : Node2D
+internal partial class ProjectileDisplay : Node2D
 {
     private static readonly Color Shaft = new("#ffd481");
     private static readonly Color Edge = new("#4e2e24");
-    private readonly Dictionary<ulong, ExpeditionProjectile> _flights = [];
+    private readonly Dictionary<ulong, ProjectileTrack> _flights = [];
     private readonly HashSet<ulong> _visible = [];
     private readonly List<ulong> _departed = [];
-    private readonly List<(ExpeditionProjectileTrace Trace, double Seconds)> _trails = [];
+    private readonly List<(ProjectileTrace Trace, double Seconds)> _trails = [];
     private readonly Dictionary<ulong, LocalFlight> _previews = [];
     private readonly Dictionary<ulong, Vector2> _flightOffsets = [];
     private readonly List<ulong> _finishedPreviews = [];
@@ -41,7 +41,7 @@ internal partial class ExpeditionProjectileDisplay : Node2D
             QueueRedraw();
     }
 
-    internal void Present(GameClient client, double elapsed, uint firstGuard, Action<ulong, BowImpactPreview> predictImpact)
+    internal void Present(GameClient client, double elapsed, Func<ulong, Position, Position, int, double?> sweepPreview)
     {
         var previouslyVisible = HasDisplay;
         _releaseRemaining = Math.Max(0, _releaseRemaining - elapsed);
@@ -72,8 +72,8 @@ internal partial class ExpeditionProjectileDisplay : Node2D
             preview.Elapsed += elapsed;
             if (preview.Elapsed >= preview.DisplaySeconds)
                 _finishedPreviews.Add(sequence);
-            else if (AdvancePreview(preview, client, firstGuard) is { } impact)
-                predictImpact(sequence, impact);
+            else
+                AdvancePreview(sequence, preview, client.TickRate, sweepPreview);
         }
         foreach (var sequence in _finishedPreviews)
             _previews.Remove(sequence);
@@ -121,7 +121,7 @@ internal partial class ExpeditionProjectileDisplay : Node2D
     }
 
     internal bool HasAuthoritativeRelease(ulong sequence) =>
-        _flights.Values.Any(projectile => projectile.MatchesLocalShot(_localActor, sequence));
+        _flights.Values.Any(projectile => projectile.MatchesAction(_localActor, sequence));
 
     internal void CancelLocalRelease(ulong sequence)
     {
@@ -137,24 +137,19 @@ internal partial class ExpeditionProjectileDisplay : Node2D
 
     private bool HasDisplay => _flights.Count > 0 || _trails.Count > 0 || _previews.Count > 0 || _releaseRemaining > 0 || _charge is not null;
 
-    private static BowImpactPreview? AdvancePreview(LocalFlight preview, GameClient client, uint firstGuard)
+    private static void AdvancePreview(ulong sequence, LocalFlight preview, uint tickRate,
+        Func<ulong, Position, Position, int, double?> sweepPreview)
     {
-        if (preview.Stopped || client.MapCollision is not { } collision)
-            return null;
-        var ticks = Math.Min(preview.Elapsed, preview.PredictionSeconds) * client.TickRate;
+        if (preview.Stopped)
+            return;
+        var ticks = Math.Min(preview.Elapsed, preview.PredictionSeconds) * tickRate;
         var next = new Position(preview.Start.X + (int)Math.Round(preview.Step.X * ticks),
             preview.Start.Z + (int)Math.Round(preview.Step.Z * ticks));
-        if (preview.Point == next || !collision.TryReadSegment(preview.Point, next, out var blockers))
-            return null;
-        var fraction = CombatPreview.TerrainFraction(preview.Point, next, blockers);
-        var hitsGuard = CombatPreview.TryBowImpact(preview.Point, next, client.LatestActors, firstGuard, fraction, preview.Damage,
-            out var localImpact);
-        if (hitsGuard)
-            fraction = localImpact.Fraction;
+        if (preview.Point == next || sweepPreview(sequence, preview.Point, next, preview.Damage) is not { } fraction)
+            return;
         preview.Stopped = fraction < 1;
         preview.Point = new(preview.Point.X + (int)Math.Round(((long)next.X - preview.Point.X) * fraction),
             preview.Point.Z + (int)Math.Round(((long)next.Z - preview.Point.Z) * fraction));
-        return hitsGuard ? localImpact : null;
     }
 
     private void ReadFlightAnchors(GameClient client)
@@ -164,19 +159,20 @@ internal partial class ExpeditionProjectileDisplay : Node2D
         _departed.Clear();
         foreach (var (key, bytes) in client.Records)
         {
-            if (!ExplorationProjectiles.TryReadProjectile(key, bytes.Span, out var projectile))
+            if (!ProjectileTrajectories.TryReadTrajectory(key, bytes.Span, out var projectile))
                 continue;
             if (projectile.Owner == _localActor && _endedLocalFlights.Contains(projectile.Id))
                 continue;
             _visible.Add(projectile.Id);
-            if (projectile.Owner == _localActor && _previews.Remove(projectile.ShotSequence, out var preview))
+            if (projectile.Owner == _localActor && _previews.Remove(projectile.ActionSequence, out var preview))
             {
-                var (x, z) = projectile.SampleAt(_localRenderTick);
+                var (x, z) = projectile.SampleAt(Math.Max(_localRenderTick, client.RecordsTick));
                 _flightOffsets[projectile.Id] = ArenaClient.Project(preview.Point.X, preview.Point.Z) - ArenaClient.Project(x, z);
             }
-            // The velocity is constant. Keep the first anchor while visible
-            // so a fresh cell record cannot jump ahead of the render clock.
-            _flights.TryAdd(projectile.Id, projectile);
+            if (_flights.TryGetValue(projectile.Id, out var track))
+                track.Update(projectile);
+            else
+                _flights.Add(projectile.Id, new(projectile, client.RecordsTick));
         }
         foreach (var id in _flights.Keys)
             if (!_visible.Contains(id))
@@ -207,15 +203,13 @@ internal partial class ExpeditionProjectileDisplay : Node2D
             var heading = ArenaClient.Project(preview.Step.X, preview.Step.Z).Normalized();
             DrawShaft(tip - heading * 24, tip, 0.68f);
         }
-        foreach (var flight in _flights.Values)
+        foreach (var (id, flight) in _flights)
         {
             var renderTick = flight.Owner == _localActor ? _localRenderTick : _renderTick;
-            if (renderTick < flight.AnchorTick || renderTick >= flight.ExpiresAtTick)
+            if (!flight.TrySampleAt(renderTick, out var sample))
                 continue;
-            var (x, z) = flight.SampleAt(renderTick);
-            var tip = ArenaClient.Project(x, z);
-            tip += _flightOffsets.GetValueOrDefault(flight.Id);
-            var heading = ArenaClient.Project(flight.Step.X, flight.Step.Z).Normalized();
+            var tip = ArenaClient.Project(sample.X, sample.Z) + _flightOffsets.GetValueOrDefault(id);
+            var heading = ArenaClient.Project(sample.Step.X, sample.Step.Z).Normalized();
             DrawShaft(tip - heading * 24, tip, 1);
         }
         foreach (var (trace, remaining) in _trails)

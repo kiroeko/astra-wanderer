@@ -15,6 +15,9 @@ public readonly record struct ActorStatus(uint Id, ulong ExpiresAtTick)
     public bool IsActiveAt(ulong tick) => ExpiresAtTick == 0 || tick < ExpiresAtTick;
 }
 
+/// <summary>A projectile skill available to the actor, with its authoritative activation and cooldown timing.</summary>
+public readonly record struct ProjectileSkillState(uint Action, ulong ReadyTick, ulong ReleaseTick);
+
 public readonly record struct ActorState(
     uint Id,
     Position Position,
@@ -32,9 +35,7 @@ public readonly record struct ActorState(
     public uint AttackRange { get; init; }
     public uint AttackWindupTicks { get; init; }
     public int RangedDamageBonus { get; init; }
-    public bool CanUseChargedBow { get; init; }
-    public ulong ChargedReleaseTick { get; init; }
-    public ulong ChargedReadyTick { get; init; }
+    public ReadOnlyMemory<ProjectileSkillState> ProjectileSkills { get; init; }
     /// <summary>The input responsible for this actor, when the room supplies a prediction origin.</summary>
     public PredictionOrigin? Origin { get; init; }
 
@@ -49,6 +50,20 @@ public readonly record struct ActorState(
             }
         }
         status = default;
+        return false;
+    }
+
+    public bool TryGetProjectileSkill(uint action, out ProjectileSkillState skill)
+    {
+        foreach (var state in ProjectileSkills.Span)
+        {
+            if (state.Action == action)
+            {
+                skill = state;
+                return true;
+            }
+        }
+        skill = default;
         return false;
     }
 
@@ -189,11 +204,29 @@ internal sealed class SnapshotFrame(ulong tick, ActorState[] actors)
                 Statuses = ReadStatuses(actor, snapshot.Tick), Origin = origin, AttackDamage = fighter.AttackDamage,
                 AttackRange = fighter.AttackRange, AttackWindupTicks = fighter.AttackWindupTicks,
                 RangedDamageBonus = fighter.RangedDamageBonus,
-                CanUseChargedBow = fighter.ChargedBow,
-                ChargedReleaseTick = fighter.ChargedReleaseTick, ChargedReadyTick = fighter.ChargedReadyTick,
+                ProjectileSkills = ReadProjectileSkills(fighter),
             };
         }
         return new SnapshotFrame(snapshot.Tick, actors);
+    }
+
+    private static ReadOnlyMemory<ProjectileSkillState> ReadProjectileSkills(Gameplay.View view)
+    {
+        if (view.ProjectileSkills.Count == 0)
+            return default;
+        if (view.ProjectileSkills.Count > ProjectileActions.MaximumSkills)
+            throw new InvalidDataException("Too many projectile skills in the actor state.");
+        var skills = new ProjectileSkillState[view.ProjectileSkills.Count];
+        var previous = ProjectileActions.FirstAction - 1;
+        for (var index = 0; index < skills.Length; index++)
+        {
+            var skill = view.ProjectileSkills[index];
+            if (skill.Action <= previous || skill.ReadyTick >= (1UL << 52) || skill.ReleaseTick >= (1UL << 52))
+                throw new InvalidDataException("Invalid or unordered projectile skill state.");
+            previous = skill.Action;
+            skills[index] = new(skill.Action, skill.ReadyTick, skill.ReleaseTick);
+        }
+        return skills;
     }
 
     private static ReadOnlyMemory<ActorStatus> ReadStatuses(Actor actor, ulong tick)

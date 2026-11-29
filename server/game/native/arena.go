@@ -240,6 +240,20 @@ func (a *arena) Step(input netcode.TickInput, _ netcode.History) (netcode.Frame,
 	if err != nil {
 		return netcode.Frame{}, err
 	}
+	for index, command := range input.Commands {
+		if applied[index] || command.Kind != ArenaMelee || command.BufferUntil == 0 ||
+			len(command.Payload) != 0 && !a.roundMatches(command.Payload) {
+			continue
+		}
+		seat := slices.Index(a.players[:], command.Actor)
+		if command.Actor == 0 || seat < 0 || raw.players[seat].health <= 0 {
+			continue
+		}
+		ready := a.origin + raw.players[seat].readyTick
+		if command.CanDefer(input.Tick, ready) {
+			deferCombatCommand(&frame.CommandDeferredUntil, len(input.Commands), index, ready)
+		}
+	}
 	tagPlayerWindups(&frame, input.Commands)
 	return frame, nil
 }

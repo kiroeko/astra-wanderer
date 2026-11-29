@@ -5,7 +5,10 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"time"
 )
+
+const maxActionBufferTime = 150 * time.Millisecond
 
 // ActionRegistration allows a mode to admit one kind of reliable player action.
 // Validate runs on the room tick and must not block or modify the payload.
@@ -18,6 +21,9 @@ type ActionRegistration struct {
 	// A custom validator can impose additional shape or caller constraints.
 	PayloadBytes []int
 	Validate     func(caller RoomMember, payload []byte) bool
+	// BufferTime lets the world request a short wait before applying a command.
+	// Zero keeps the action immediate. The room starts the window at receipt.
+	BufferTime time.Duration
 	// Before can reject the request or return a replacement payload. The
 	// platform reruns validation when that payload changes.
 	Before func(context.Context, ActionHookRequest, []byte) ([]byte, bool)
@@ -31,10 +37,11 @@ type RoomActionCatalog struct {
 }
 
 type RoomActionInfo struct {
-	Kind         uint32 `json:"kind"`
-	Name         string `json:"name,omitempty"`
-	Plugin       string `json:"plugin,omitempty"`
-	PayloadBytes []int  `json:"payload_bytes,omitempty"`
+	Kind         uint32        `json:"kind"`
+	Name         string        `json:"name,omitempty"`
+	Plugin       string        `json:"plugin,omitempty"`
+	PayloadBytes []int         `json:"payload_bytes,omitempty"`
+	BufferTime   time.Duration `json:"buffer_time_ns,omitempty"`
 }
 
 type registeredAction struct {
@@ -64,7 +71,8 @@ func registeredActions(actions []ActionRegistration) (map[uint32]registeredActio
 
 func registerAction(registry map[uint32]registeredAction, action ActionRegistration, plugin string) error {
 	if action.Kind == 0 || action.Name != "" && !validRoomName(action.Name) ||
-		action.Validate == nil && len(action.PayloadBytes) == 0 || len(action.PayloadBytes) > MaxActionPayload+1 {
+		action.Validate == nil && len(action.PayloadBytes) == 0 || len(action.PayloadBytes) > MaxActionPayload+1 ||
+		action.BufferTime < 0 || action.BufferTime > maxActionBufferTime {
 		return fmt.Errorf("invalid registration for room action %d", action.Kind)
 	}
 	if _, exists := registry[action.Kind]; exists {
@@ -78,7 +86,7 @@ func registerAction(registry map[uint32]registeredAction, action ActionRegistrat
 		}
 	}
 	registry[action.Kind] = registeredAction{
-		info:     RoomActionInfo{Kind: action.Kind, Name: action.Name, Plugin: plugin, PayloadBytes: sizes},
+		info:     RoomActionInfo{Kind: action.Kind, Name: action.Name, Plugin: plugin, PayloadBytes: sizes, BufferTime: action.BufferTime},
 		validate: action.Validate,
 		before:   action.Before,
 		after:    action.After,

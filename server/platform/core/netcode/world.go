@@ -142,7 +142,16 @@ type Command struct {
 	ViewTick Tick
 	Payload  []byte
 	View     *RenderView `json:",omitempty"`
+	// BufferUntil is the last server tick on which this command may execute
+	// after a deferral. The room derives it from arrival, never the client tick.
+	BufferUntil Tick `json:",omitempty"`
+	// Buffered marks a server retry of an already-admitted command. It keeps
+	// the original trusted view even after the normal rewind window passes it.
+	Buffered bool `json:",omitempty"`
 }
+
+// CanDefer reports whether the room grants this command time to wait for ready.
+func (c Command) CanDefer(now, ready Tick) bool { return ready > now && ready <= c.BufferUntil }
 
 // TickInput lists departures, admissions, held movement and one-shot commands.
 // The room orders each list by actor ID and commands by sequence within an actor.
@@ -174,6 +183,10 @@ type Frame struct {
 	Events []WorldEvent
 	// One decision for each Command, in input order. False reports a rule rejection.
 	CommandApplied []bool
+	// Optional parallel decisions. A nonzero tick requests a new attempt with
+	// the same sequence after that tick begins. The world must not apply any
+	// effects of the command or return a reply when requesting a deferral.
+	CommandDeferredUntil []Tick `json:",omitempty"`
 	// Optional replies in command order. An empty slice sends status-only receipts.
 	CommandResponses [][]byte `json:",omitempty"`
 	// One result for each RoomSignal, in input order. Results are never sent to peers.
@@ -476,6 +489,9 @@ func normalizeFrame(frame Frame, input TickInput, config RoomConfig) (Frame, err
 		}
 	}
 	frame.CommandApplied = slices.Clone(frame.CommandApplied)
+	if len(frame.CommandDeferredUntil) != 0 && len(frame.CommandDeferredUntil) != len(input.Commands) {
+		return Frame{}, fmt.Errorf("wrong number of room action deferrals at tick %d", input.Tick)
+	}
 	if len(frame.CommandResponses) != 0 && len(frame.CommandResponses) != len(input.Commands) {
 		return Frame{}, fmt.Errorf("wrong number of room action responses at tick %d", input.Tick)
 	}
@@ -485,6 +501,13 @@ func normalizeFrame(frame Frame, input TickInput, config RoomConfig) (Frame, err
 			return Frame{}, fmt.Errorf("room action response too large at tick %d", input.Tick)
 		}
 		frame.CommandResponses[i] = slices.Clone(payload)
+	}
+	frame.CommandDeferredUntil = slices.Clone(frame.CommandDeferredUntil)
+	for i, ready := range frame.CommandDeferredUntil {
+		if ready != 0 && (!input.Commands[i].CanDefer(input.Tick, ready) || frame.CommandApplied[i] ||
+			len(frame.CommandResponses) != 0 && len(frame.CommandResponses[i]) != 0) {
+			return Frame{}, fmt.Errorf("invalid room action deferral at tick %d", input.Tick)
+		}
 	}
 	if len(frame.SignalResults) != len(input.Signals) {
 		return Frame{}, fmt.Errorf("wrong number of room signal results at tick %d", input.Tick)

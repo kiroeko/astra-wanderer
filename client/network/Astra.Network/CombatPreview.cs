@@ -1,7 +1,7 @@
 namespace Astra.Network;
 
 public readonly record struct HitPreview(int Damage, bool Fatal);
-public readonly record struct BowImpactPreview(uint Guard, Position GuardPosition, HitPreview Impact, double Fraction);
+public readonly record struct ProjectileImpactPreview(uint Target, Position Position, HitPreview Impact, double Fraction);
 
 /// <summary>Local combat estimates for presentation. Actor states remain authoritative.</summary>
 public static class CombatPreview
@@ -33,31 +33,27 @@ public static class CombatPreview
         return first;
     }
 
-    public static bool TryBowImpact(Position from, Position to, ReadOnlySpan<ActorState> actors, uint firstGuard,
-        double terrainFraction, out BowImpactPreview impact) =>
-        TryBowImpact(from, to, actors, firstGuard, terrainFraction, BackendRangedSkills.Defaults.Ordinary.Damage, out impact);
-
-    public static bool TryBowImpact(Position from, Position to, ReadOnlySpan<ActorState> actors, uint firstGuard,
-        double terrainFraction, int damage, out BowImpactPreview impact)
+    public static bool TryProjectileImpact(Position from, Position to, ReadOnlySpan<ActorState> actors, uint firstTarget,
+        double terrainFraction, int damage, out ProjectileImpactPreview impact)
     {
-        const int radius = 180; // The currently authored expedition longbow collider.
+        const int radius = 180; // The expedition's target collider used by authoritative projectile sweeps.
         impact = default;
         if (damage <= 0)
             return false;
         var distance = terrainFraction;
         foreach (var target in actors)
         {
-            if (target.Id < firstGuard || target.Health <= 0 || target.Space != 0)
+            if (target.Id < firstTarget || target.Health <= 0 || target.Space != 0)
                 continue;
             var point = target.Position;
             if (Intersect(from, to, new(point.X - radius, point.Z - radius), new(point.X + radius, point.Z + radius), distance,
-                out var fraction) && (fraction < distance || impact.Guard != 0 && fraction == distance && target.Id < impact.Guard))
+                out var fraction) && (fraction < distance || impact.Target != 0 && fraction == distance && target.Id < impact.Target))
             {
                 distance = fraction;
                 impact = new(target.Id, point, new(damage, damage >= target.Health), fraction);
             }
         }
-        return impact.Guard != 0;
+        return impact.Target != 0;
     }
 
     private static bool Intersect(Position from, Position to, Position min, Position max, double limit, out double enter)

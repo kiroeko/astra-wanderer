@@ -11,8 +11,7 @@ public partial class ArenaHud : Control
     internal event Action? LeaveRequested;
     internal event Action? AttackRequested;
     internal event Action? BuffRequested;
-    internal event Action? BowRequested;
-    internal event Action? ChargedBowRequested;
+    internal event Action<uint>? ProjectileRequested;
     internal event Action? RestartRequested;
     internal event Action? InteractionRequested;
     internal event Action<int>? FarmPlotRequested;
@@ -36,6 +35,8 @@ public partial class ArenaHud : Control
     private Button _buff = null!;
     private Button _bow = null!;
     private Button _chargedBow = null!;
+    private readonly Dictionary<uint, Button> _projectileButtons = [];
+    private readonly HashSet<uint> _visibleProjectiles = [];
     private Control _actions = null!;
     private Button _interact = null!;
     private Label _progress = null!;
@@ -116,8 +117,10 @@ public partial class ArenaHud : Control
         GetNode<Button>("%Leave").Pressed += () => LeaveRequested?.Invoke();
         _melee.Pressed += () => AttackRequested?.Invoke();
         _buff.Pressed += () => BuffRequested?.Invoke();
-        _bow.Pressed += () => BowRequested?.Invoke();
-        _chargedBow.Pressed += () => ChargedBowRequested?.Invoke();
+        _projectileButtons.Add(ArenaClient.OrdinaryBowAction, _bow);
+        _projectileButtons.Add(ArenaClient.ChargedBowAction, _chargedBow);
+        _bow.Pressed += () => ProjectileRequested?.Invoke(ArenaClient.OrdinaryBowAction);
+        _chargedBow.Pressed += () => ProjectileRequested?.Invoke(ArenaClient.ChargedBowAction);
         _restart.Pressed += () => RestartRequested?.Invoke();
         _interact.Pressed += () => InteractionRequested?.Invoke();
         GetNode<Button>("%FarmLeave").Pressed += () => LeaveRequested?.Invoke();
@@ -168,8 +171,7 @@ public partial class ArenaHud : Control
         _outcome.Hide();
         _activeRoom = room;
         _expedition = expedition;
-        _bow.Visible = expedition;
-        SetChargedBow(visible: false, enabled: false, charging: false);
+        ClearProjectileButtons();
         _target.Visible = !expedition;
         _targetName.Text = expedition ? "林地守卫" : "演武人偶";
         _lastLatency = -1;
@@ -205,22 +207,50 @@ public partial class ArenaHud : Control
 
     internal void SetMeleeEnabled(bool enabled) => _melee.Disabled = !enabled;
     internal void SetBuffEnabled(bool enabled) => _buff.Disabled = !enabled;
-    internal void SetBowEnabled(bool enabled) => _bow.Disabled = !enabled;
+    internal void BeginProjectileButtons() => _visibleProjectiles.Clear();
 
-    internal void SetChargedBow(bool visible, bool enabled, bool charging)
+    internal void ClearProjectileButtons()
     {
-        var width = visible ? 272 : _expedition ? 220 : 171;
+        BeginProjectileButtons();
+        EndProjectileButtons();
+    }
+
+    internal void SetProjectileButton(uint action, string key, bool enabled, bool charging)
+    {
+        var label = action switch
+        {
+            ArenaClient.OrdinaryBowAction => "长弓  [E]",
+            ArenaClient.ChargedBowAction => "蓄力箭  [T]",
+            _ => key,
+        };
+        if (!_projectileButtons.TryGetValue(action, out var button))
+        {
+            button = new Button { Name = $"ProjectileAction{action}", FocusMode = FocusModeEnum.None, SizeFlagsHorizontal = SizeFlags.ExpandFill,
+                CustomMinimumSize = new Vector2(68, 0), ClipText = true, TooltipText = key };
+            button.Pressed += () => ProjectileRequested?.Invoke(action);
+            _bow.GetParent().AddChild(button);
+            _bow.GetParent().MoveChild(button, _interact.GetIndex());
+            _projectileButtons.Add(action, button);
+        }
+        _visibleProjectiles.Add(action);
+        button.Show();
+        button.Disabled = !enabled;
+        var text = charging ? "蓄力中…" : label;
+        if (button.Text != text)
+            button.Text = text;
+    }
+
+    internal void EndProjectileButtons()
+    {
+        foreach (var (action, button) in _projectileButtons)
+            if (!_visibleProjectiles.Contains(action))
+                button.Hide();
+        var width = (_expedition ? 220 : 171) + Math.Max(0, _visibleProjectiles.Count - 1) * 49;
         if (_actions.OffsetRight != width)
         {
             _actions.OffsetLeft = -width;
             _actions.OffsetRight = width;
         }
-        if (_chargedBow.Visible != visible)
-            _chargedBow.Visible = visible;
-        _chargedBow.Disabled = !enabled;
-        var text = charging ? "蓄力中…" : "蓄力箭  [T]";
-        if (_chargedBow.Text != text)
-            _chargedBow.Text = text;
     }
 
     internal void SetInteraction(string? label)

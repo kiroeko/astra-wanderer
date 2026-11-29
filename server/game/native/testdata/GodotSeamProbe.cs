@@ -54,7 +54,8 @@ public partial class GodotSeamProbe : Node
         foreach (var receipt in _client.Results)
         {
             if (receipt.Code != ResultCode.Applied || receipt.Sequence != _lastReceipt + 1)
-                _failure = $"Expected one ordered accepted action receipt, got {receipt}.";
+                _failure = $"Expected one ordered accepted action receipt, got {receipt}. " +
+                    $"Latest={_client.LatestTick}, next={_client.NextActionTick}, meleeReady={Find(_actor)?.AttackReadyTick}.";
             _lastReceipt = receipt.Sequence;
             _receipts++;
         }
@@ -87,12 +88,25 @@ public partial class GodotSeamProbe : Node
     public int X() => Find(_actor)?.Position.X ?? int.MinValue;
     public int GuardX() => Find(Guard)?.Position.X ?? int.MinValue;
     public int GuardHealth() => Find(Guard)?.Health ?? -1;
+    public bool MeleeIsReady() => _client is { } client && Find(_actor) is { } actor &&
+        client.LatestTick >= System.Math.Max(actor.AttackReadyTick, actor.AttackImpactTick);
     public bool ExpectsLethal() => Find(_actor) is { AttackDamage: > 0 } actor && Find(Guard) is { Health: > 0 } guard &&
         guard.Health <= actor.AttackDamage;
     public int PendingLootMarkers() => LocalLootPreview.GetValue(_scene.GetNode<ArenaGround>("Ground")) is Position[] points ? points.Length : -1;
     public bool HasPredictedArrow() => ReadBowDisplay("_previews") is System.Collections.IDictionary previews && previews.Count > 0;
     public bool HasPredictedCharge() => ReadBowDisplay("_charge") is not null;
-    public bool CanUseChargedBow() => Find(_actor) is { CanUseChargedBow: true };
+    public bool CanUseChargedBow() => Find(_actor) is { } actor &&
+        actor.TryGetProjectileSkill(ArenaClient.ChargedBowAction, out _);
+    public bool CanUseProjectile(uint action) => Find(_actor) is { } actor && actor.TryGetProjectileSkill(action, out _);
+    public bool SeesProjectile(uint action)
+    {
+        if (_client is null)
+            return false;
+        foreach (var (key, data) in _client.Records)
+            if (ProjectileTrajectories.TryReadTrajectory(key, data.Span, out var trajectory) && trajectory.Action == action)
+                return true;
+        return false;
+    }
     public int AuthoritativeArrows() => ReadBowDisplay("_flights") is System.Collections.IDictionary flights ? flights.Count : -1;
     public void SetSendLag(uint milliseconds) => Conditions.Invoke(null, [milliseconds, 0u, 0u]);
 

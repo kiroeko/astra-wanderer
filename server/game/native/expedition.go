@@ -48,7 +48,7 @@ type expedition struct {
 	players                   []netcode.ActorID
 	plannedSeats              []netcode.ActorID
 	profiles                  []nativePlayerProfile
-	chargedBow                []bool
+	projectileGrants          [][]uint32
 	rangedDamageBonus         []int32
 	revisions                 []uint32
 	fighters                  []fighterView
@@ -135,7 +135,7 @@ func (e *expedition) configureRuntime(seats, npcCapacity, eventCapacity int, rat
 	e.players = make([]netcode.ActorID, seats)
 	e.plannedSeats = make([]netcode.ActorID, seats)
 	e.profiles = make([]nativePlayerProfile, seats)
-	e.chargedBow = make([]bool, seats)
+	e.projectileGrants = make([][]uint32, seats)
 	e.rangedDamageBonus = make([]int32, seats)
 	e.revisions = make([]uint32, seats)
 	e.fighters = make([]fighterView, seats)
@@ -208,7 +208,7 @@ func (e *expedition) changeSeat(change netcode.SeatChange) error {
 		}
 		e.players[seat] = 0
 		e.profiles[seat] = nativePlayerProfile{}
-		e.chargedBow[seat] = false
+		e.projectileGrants[seat] = nil
 		e.rangedDamageBonus[seat] = 0
 		e.projectiles.clearSeat(seat)
 		for _, hits := range e.hits {
@@ -223,13 +223,13 @@ func (e *expedition) changeSeat(change netcode.SeatChange) error {
 	if err := e.spawn(seat, profile); err != nil {
 		return err
 	}
+	e.projectileGrants[seat] = admission.ProjectileActions
 	if admission.Passage != nil {
-		if err := e.restoreSeatTransfer(seat, change.Actor, *admission.Passage); err != nil {
+		if err := e.restoreSeatTransfer(seat, *admission.Passage); err != nil {
 			return err
 		}
 	}
 	e.players[seat], e.profiles[seat] = change.Actor, profile
-	e.chargedBow[seat] = admission.ChargedBow
 	e.rangedDamageBonus[seat] = admission.RangedDamageBonus
 	e.fighters[seat] = fighterView{}
 	return nil
@@ -327,7 +327,22 @@ func (e *expedition) Step(input netcode.TickInput, history netcode.History) (net
 			}
 		}
 	}
-	projectileRecords, projectileEvents, damaged, err := e.projectiles.step(e, input, applied)
+	var deferred []netcode.Tick
+	for index, command := range input.Commands {
+		if applied[index] || command.Kind != ArenaMelee || command.BufferUntil == 0 || len(command.Payload) != expeditionMeleeBytes {
+			continue
+		}
+		seat := slices.Index(e.players, command.Actor)
+		if command.Actor == 0 || seat < 0 || e.fighters[seat].health <= 0 ||
+			binary.LittleEndian.Uint32(command.Payload) != e.revisions[seat] {
+			continue
+		}
+		ready := e.fighters[seat].readyTick
+		if command.CanDefer(input.Tick, ready) && e.aim(history, command, seat, &expeditionCommand{}) {
+			deferCombatCommand(&deferred, len(input.Commands), index, ready)
+		}
+	}
+	projectileRecords, projectileEvents, damaged, err := e.projectiles.step(e, input, applied, &deferred)
 	if err != nil {
 		return netcode.Frame{}, err
 	}
@@ -335,6 +350,7 @@ func (e *expedition) Step(input netcode.TickInput, history netcode.History) (net
 		return netcode.Frame{}, fmt.Errorf("cannot read expedition damage at tick %d", input.Tick)
 	}
 	frame := e.frame(applied)
+	frame.CommandDeferredUntil = deferred
 	frame.SignalResults = signals
 	frame.RegionChanges = append(regional, projectileRecords...)
 	frame.Events = append(frame.Events, projectileEvents...)
@@ -414,12 +430,13 @@ func (e *expedition) frameActors() []netcode.ActorState {
 	actors := make([]netcode.ActorState, 0, len(e.players)+int(e.last.npcCount))
 	for seat, id := range e.players {
 		if id != 0 {
-			view := &combat.View{ChargedBow: e.chargedBow[seat], RangedDamageBonus: e.rangedDamageBonus[seat]}
-			if charge := e.projectiles.charges[seat]; charge.owner == id {
-				view.ChargedReleaseTick = uint64(charge.releaseTick)
-			}
-			if cooldown := e.projectiles.chargedCooldowns[seat]; cooldown.owner == id {
-				view.ChargedReadyTick = uint64(cooldown.until)
+			view := &combat.View{RangedDamageBonus: e.rangedDamageBonus[seat]}
+			for _, action := range e.projectiles.actions {
+				if e.projectiles.canUse(action, e.projectileGrants[seat]) {
+					state := e.projectiles.states[action][seat]
+					view.ProjectileSkills = append(view.ProjectileSkills, &combat.ProjectileSkillView{Action: action,
+						ReadyTick: uint64(state.ready), ReleaseTick: uint64(state.charge.releaseTick)})
+				}
 			}
 			actors = append(actors, fighterState(id, e.fighters[seat], e.revisions[seat], 0, e.tick, view))
 		}

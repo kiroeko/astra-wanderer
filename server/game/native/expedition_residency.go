@@ -187,9 +187,9 @@ func (r *expeditionResidency) update(e *expedition, input netcode.TickInput) ([]
 	if err != nil {
 		return nil, err
 	}
-	// Every existing projectile may change its record and each seat can launch
-	// both skills. Portals can finish publishing on a later tick.
-	reserved := len(e.projectiles.flights) + 2*len(e.players)
+	// Each flight may change its region and each ready skill can launch once.
+	// Portals can finish publishing on a later tick.
+	reserved := len(e.projectiles.flights) + len(e.projectiles.actions)*len(e.players)
 	published := r.publishPortals(e.catalog, visible, netcode.MaxRegionChangesPerTick-reserved-len(objects))
 	r.visible = visible
 	r.simulated = active

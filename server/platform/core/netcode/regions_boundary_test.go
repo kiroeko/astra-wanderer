@@ -1,6 +1,7 @@
 package netcode
 
 import (
+	"bytes"
 	"fmt"
 	"slices"
 	"testing"
@@ -219,6 +220,66 @@ func TestVisibleKeyMigrationAcrossCellsGlobalAndOwner(t *testing.T) {
 	update(5, []RegionChange{key}, nil)
 	check(1, "", false)
 	check(2, "", true)
+}
+
+func TestRegionalPlacementMovesWithoutRepublishingVisibleRecord(t *testing.T) {
+	grid := RecordGrid{CellSize: 100, Radius: 1}
+	room := &Room{config: DefaultRoomConfig(), latest: newHistory(4, Frame{RegionGrid: &grid}), seats: make(map[ActorID]*seat)}
+	frame := Frame{Actors: []ActorState{{ID: 1, X: 30}, {ID: 2, X: 220}}}
+	for _, actor := range frame.Actors {
+		room.seats[actor.ID] = &seat{id: actor.ID, peer: newPeer(Connection(actor.ID), 128)}
+	}
+	launch := RegionChange{Record: RoomRecord{Collection: "projectiles", ID: "one", Data: []byte("immutable trajectory")}, X: 30}
+	move := func(tick Tick, change RegionChange) {
+		t.Helper()
+		room.tick = tick
+		room.latest.append(tick, Frame{RegionChanges: []RegionChange{change}})
+		for _, actor := range frame.Actors {
+			view, ok := room.recordView(actor.ID, frame)
+			if !ok {
+				t.Fatal("view overflow")
+			}
+			room.publishRecords(room.seats[actor.ID], view)
+		}
+	}
+	assertUpsert := func(id ActorID) {
+		t.Helper()
+		patch := recvTest(t, room.seats[id].peer).GetRecords()
+		if len(patch.GetUpserts()) != 1 || len(patch.GetRemoved()) != 0 ||
+			patch.Upserts[0].GetKey().GetId() != launch.Record.ID || !bytes.Equal(patch.Upserts[0].GetData(), launch.Record.Data) {
+			t.Fatalf("seat %d did not receive the original trajectory: %v", id, patch)
+		}
+	}
+	assertNoUpdate := func(id ActorID) {
+		t.Helper()
+		if room.seats[id].peer.queuedReliable() != 0 {
+			t.Fatalf("seat %d was sent a trajectory it already had or could not see", id)
+		}
+	}
+	move(1, launch)
+	assertUpsert(1)
+	assertNoUpdate(2)
+	placement := launch
+	placement.X = 110
+	move(2, placement)
+	assertNoUpdate(1)
+	assertUpsert(2)
+	placement.X = 210
+	move(3, placement)
+	patch := recvTest(t, room.seats[1].peer).GetRecords()
+	if len(patch.GetRemoved()) != 1 || patch.Removed[0].GetId() != launch.Record.ID || len(patch.GetUpserts()) != 0 {
+		t.Fatalf("flight should leave the old observer's view: %v", patch)
+	}
+	assertNoUpdate(2)
+	room.seats[2].resetRecords()
+	view, ok := room.recordView(2, frame)
+	if !ok {
+		t.Fatal("reconnecting observer's view overflowed")
+	}
+	baseline, fits := inlineRecordBaseline(view)
+	if !fits || len(baseline) != 1 || !bytes.Equal(baseline[0].GetData(), launch.Record.Data) {
+		t.Fatalf("AOI placement did not restore the flight's original trajectory on reconnect: %v", baseline)
+	}
 }
 
 // Include authoritative edits and history plus actual encoding to all eight

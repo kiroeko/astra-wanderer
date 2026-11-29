@@ -8,8 +8,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/kiroeko/astra-wanderer/server/game"
+	"github.com/kiroeko/astra-wanderer/server/game/combat"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/game/farm"
 	"github.com/kiroeko/astra-wanderer/server/game/native"
@@ -54,11 +56,11 @@ type Settings struct {
 }
 
 type CharacterTemplate struct {
-	Key        string             `json:"key"`
-	Name       string             `json:"name"`
-	Initial    json.RawMessage    `json:"initial"`
-	ChargedBow bool               `json:"charged_bow,omitempty"`
-	UnlockCost *backend.ItemStack `json:"unlock_cost,omitempty"`
+	Key               string             `json:"key"`
+	Name              string             `json:"name"`
+	Initial           json.RawMessage    `json:"initial"`
+	ProjectileActions []uint32           `json:"projectile_actions,omitempty"`
+	UnlockCost        *backend.ItemStack `json:"unlock_cost,omitempty"`
 }
 
 func (g Settings) victory() backend.Payout {
@@ -68,7 +70,7 @@ func (g Settings) victory() backend.Payout {
 	return backend.Payout{Gold: 25, Item: backend.ItemStack{Key: "arena-medal", Quantity: 1}}
 }
 
-func (g Settings) templates() ([]backend.CharacterTemplate, map[string]bool, game.GrowthRules, error) {
+func (g Settings) templates() ([]backend.CharacterTemplate, map[string][]uint32, game.GrowthRules, error) {
 	growth := game.DefaultGrowthRules()
 	if g.Growth != nil {
 		growth = *g.Growth
@@ -78,7 +80,7 @@ func (g Settings) templates() ([]backend.CharacterTemplate, map[string]bool, gam
 		input = []CharacterTemplate{
 			{Key: "vanguard", Name: "海军先锋", Initial: json.RawMessage(
 				`{"level":1,"attributes":{"max_health":200,"move_units_per_tick":80,"attack_damage":10,"attack_range":1000}}`)},
-			{Key: "farshot", Name: "远射手", ChargedBow: true,
+			{Key: "farshot", Name: "远射手", ProjectileActions: []uint32{exploration.ChargedArrowAction},
 				UnlockCost: &backend.ItemStack{Key: "forest-mark", Quantity: 2}, Initial: json.RawMessage(
 					`{"level":1,"attributes":{"max_health":200,"move_units_per_tick":80,"attack_damage":10,"attack_range":1000}}`)},
 		}
@@ -88,7 +90,7 @@ func (g Settings) templates() ([]backend.CharacterTemplate, map[string]bool, gam
 	}
 	seen := make(map[string]bool, len(input))
 	templates := make([]backend.CharacterTemplate, 0, len(input))
-	chargedBow := make(map[string]bool)
+	projectileActions := make(map[string][]uint32)
 	for i, spec := range input {
 		t := backend.CharacterTemplate{Key: spec.Key, Name: spec.Name, Initial: spec.Initial, RequiresAcquisition: spec.UnlockCost != nil}
 		if err := game.ValidateTemplate(t); err != nil {
@@ -102,8 +104,13 @@ func (g Settings) templates() ([]backend.CharacterTemplate, map[string]bool, gam
 		if spec.UnlockCost != nil {
 			growth.Acquisitions = append(growth.Acquisitions, game.AcquisitionSpec{Template: t, Cost: *spec.UnlockCost})
 		}
-		if spec.ChargedBow {
-			chargedBow[t.Key] = true
+		if len(spec.ProjectileActions) != 0 {
+			actions := slices.Clone(spec.ProjectileActions)
+			slices.Sort(actions)
+			if err := combat.ValidateProjectileActions(actions); err != nil {
+				return nil, nil, game.GrowthRules{}, fmt.Errorf("gameplay.character_templates[%d].projectile_actions: %w", i, err)
+			}
+			projectileActions[t.Key] = actions
 		}
 	}
 	if len(growth.Acquisitions) == len(templates) {
@@ -112,7 +119,7 @@ func (g Settings) templates() ([]backend.CharacterTemplate, map[string]bool, gam
 	if err := growth.Validate(); err != nil {
 		return nil, nil, game.GrowthRules{}, fmt.Errorf("gameplay.growth: %w", err)
 	}
-	return templates, chargedBow, growth, nil
+	return templates, projectileActions, growth, nil
 }
 
 func (g Settings) selectModes(all map[string]netcode.RoomConfig, layouts []exploration.Layout) (map[string]netcode.RoomConfig, error) {

@@ -45,7 +45,7 @@ func TestExpeditionPassageCarriesWoundsAndCooldownsOnDestinationClock(t *testing
 	if err := json.Unmarshal(data, &travel); err != nil {
 		t.Fatal(err)
 	}
-	if travel.Health != 63 || travel.TickRate != 60 || travel.MeleeWait != 31 || travel.BowWait != 60 {
+	if travel.Health != 63 || travel.TickRate != 60 || travel.MeleeWait != 31 || travel.ProjectileWait[ExpeditionBow] != 60 {
 		t.Fatalf("wrong authoritative departure snapshot: %+v", travel)
 	}
 	// Move this clock away from room creation to exercise remaining-time
@@ -66,7 +66,7 @@ func TestExpeditionPassageCarriesWoundsAndCooldownsOnDestinationClock(t *testing
 	if view.GetHealth() != 63 || view.GetAttackReadyTick() != 87 || view.GetAttackImpactTick() != 0 || len(after.Statuses) != 0 {
 		t.Fatalf("invalid arrival combat state: %+v, status %v", view, after.Statuses)
 	}
-	if cooldown := destination.projectiles.cooldowns[0]; cooldown.owner != targetActor || cooldown.until != 101 {
+	if cooldown := destination.projectiles.states[ExpeditionBow][0].ready; cooldown != 101 {
 		t.Fatalf("bow wait was not preserved on its destination clock: %+v", cooldown)
 	}
 	destinationInput.Seats = nil
@@ -81,7 +81,7 @@ func TestExpeditionPassageCarriesWoundsAndCooldownsOnDestinationClock(t *testing
 		t.Fatal("the transferred cooldown did not release on the expected tick")
 	}
 	residencyStep(t, source, netcode.TickInput{Seats: []netcode.SeatChange{{Actor: sourceActor}}})
-	if len(source.projectiles.flights) != 0 || source.projectiles.cooldowns[0] != (expeditionBowCooldown{}) {
+	if len(source.projectiles.flights) != 0 || source.projectiles.states[ExpeditionBow][0] != (projectileSkillState{}) {
 		t.Fatal("source-room projectiles or cooldowns survived seat departure")
 	}
 }
@@ -95,7 +95,7 @@ func TestExpeditionPassageKeepsChargedCooldownWithoutTransferringFlight(t *testi
 	}
 	const sourceActor, targetActor netcode.ActorID = 7, 11
 	sourceInput := netcode.TickInput{
-		Seats:   []netcode.SeatChange{{Actor: sourceActor, Join: true, Initial: []byte(`{"charged_bow":true}`)}},
+		Seats:   []netcode.SeatChange{{Actor: sourceActor, Join: true, Initial: []byte(`{"projectile_actions":[9]}`)}},
 		Players: []netcode.PlayerInput{{Actor: sourceActor, Observing: true}},
 	}
 	residencyStep(t, source, sourceInput)
@@ -109,7 +109,7 @@ func TestExpeditionPassageKeepsChargedCooldownWithoutTransferringFlight(t *testi
 		t.Fatal(err)
 	}
 	var travel combat.PassageCombat
-	if err := json.Unmarshal(charging, &travel); err != nil || travel.ChargedBowWait != 0 {
+	if err := json.Unmarshal(charging, &travel); err != nil || travel.ProjectileWait[ExpeditionChargedBow] != 0 {
 		t.Fatalf("a pending windup started a transferred cooldown: %+v, %v", travel, err)
 	}
 	sourceInput.Commands = nil
@@ -126,10 +126,10 @@ func TestExpeditionPassageKeepsChargedCooldownWithoutTransferringFlight(t *testi
 	if err := json.Unmarshal(data, &travel); err != nil {
 		t.Fatal(err)
 	}
-	if travel.TickRate != 60 || travel.ChargedBowWait != 480 || travel.BowWait != 0 {
+	if travel.TickRate != 60 || travel.ProjectileWait[ExpeditionChargedBow] != 480 || travel.ProjectileWait[ExpeditionBow] != 0 {
 		t.Fatalf("charged cooldown was not captured independently: %+v", travel)
 	}
-	admission, err := json.Marshal(combat.PlayerProfile{ChargedBow: true, Passage: &travel})
+	admission, err := json.Marshal(combat.PlayerProfile{ProjectileActions: []uint32{ExpeditionChargedBow}, Passage: &travel})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +142,8 @@ func TestExpeditionPassageKeepsChargedCooldownWithoutTransferringFlight(t *testi
 	}
 	arrival := residencyStep(t, destination, destinationInput)
 	view := combat.ReadView(residencyActor(t, arrival, targetActor))
-	if !view.GetChargedBow() || view.GetChargedReadyTick() != 251 || view.GetChargedReleaseTick() != 0 || len(destination.projectiles.flights) != 0 {
+	if len(view.ProjectileSkills) != 2 || view.ProjectileSkills[1].Action != ExpeditionChargedBow ||
+		view.ProjectileSkills[1].ReadyTick != 251 || view.ProjectileSkills[1].ReleaseTick != 0 || len(destination.projectiles.flights) != 0 {
 		t.Fatalf("destination did not restore only the charged cooldown: %+v", view)
 	}
 	destinationInput.Seats = nil
@@ -164,5 +165,5 @@ func TestExpeditionPassageKeepsChargedCooldownWithoutTransferringFlight(t *testi
 }
 
 func passageTestBow(revision uint32) []byte {
-	return appendProjectilePoint(binary.LittleEndian.AppendUint32(nil, revision), projectile.Point{Z: -1})
+	return projectile.AppendPoint(binary.LittleEndian.AppendUint32(nil, revision), projectile.Point{Z: -1})
 }

@@ -212,7 +212,7 @@ Steam 的 `app_id` 填应用编号，`web_key` 填平台密钥，`products` 接�
 | `gameplay.enabled_modes` | 本节点可以承载的玩法键列表。例如 `["arena","farm"]` 仅开放演练和农场。省略列表时启用全部内置玩法及当前地图目录的所有地图。显式列表至少一个键，每个键应存在且唯一。 |
 | `gameplay.prefer_filled_rooms` | 快速加入公开房时优先填充的玩法键数组，例如 `["expedition"]`。仅接受已启用的顶层玩法。默认空数组。`check-config` 为每个玩法显示生效值。 |
 | `host.exploration_config` | 探索地图目录文件的路径。省略时读取随程序编入的地图。启用的室内地图需要同时启用父地图，启用的传送门需要同时启用目的地。 [默认地图目录](../../server/game/exploration/layouts.json) · [地形层和预热配置](../network/WORLD_RESIDENCY.md#作者配置与预算) |
-| `gameplay.character_templates` | 角色模板列表。每项包含唯一的 `key`、显示名 `name` 和存档对象 `initial`。`charged_bow: true` 授予探索远射蓄力技能。带 `unlock_cost` 的模板在大厅的角色成长中消耗已确认材料获得，重复获得时培养同一个实例。费用填写物品 `key` 和 `quantity`。至少保留一个可直接创角的模板。 |
+| `gameplay.character_templates` | 角色模板列表。每项包含唯一的 `key`、显示名 `name` 和存档对象 `initial`。`projectile_actions` 最多列出 8 个授予角色的投射物动作编号，例如 `[9]` 授予远射蓄力。只对当前地图定义的动作生效。带 `unlock_cost` 的模板在大厅的角色成长中消耗已确认材料获得，重复获得时培养同一个实例。费用填写物品 `key` 和 `quantity`。至少保留一个可直接创角的模板。[投射物配置](../network/WORLD_RESIDENCY.md#远程攻击配置) |
 | `gameplay.growth` | 可覆盖整份成长规则。`per_level` 和 `per_refinement` 填 `max_health` 与 `attack_damage` 增量。`equipment` 各项包含 `key`、`name`、`slot`、材料 `cost` 和属性 `bonus`。材料费用包含物品 `key` 和 `quantity`。省略时使用内置配置。 [首版成长规则](FIRST_RELEASE.md#角色成长) |
 | `gameplay.arena_victory` | 演练击败目标 NPC 时，给每名参与角色发放 `gold` 和 `item`。可只写金币或只写物品，例如 `{"gold":40}`。金币和道具数量各不超过 1,000,000，至少一项大于零。 |
 | `gameplay.arena_recovery` | 默认 `false`。在共同部署的演练宿主配置中设为 `true`，且启用 `host.cluster`，可恢复原房间、角色席位和近期战斗状态。各宿主需使用相同玩法配置。接管条件和恢复窗口见 [权威房间检查点](REPLAY.md#权威房间检查点)。 |

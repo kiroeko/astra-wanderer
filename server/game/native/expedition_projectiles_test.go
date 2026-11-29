@@ -17,12 +17,12 @@ import (
 )
 
 func expeditionArrowPayload(revision uint32, aim projectile.Point) []byte {
-	return appendProjectilePoint(binary.LittleEndian.AppendUint32(nil, revision), aim)
+	return projectile.AppendPoint(binary.LittleEndian.AppendUint32(nil, revision), aim)
 }
 
 func TestExpeditionBowPayloadKeepsDirectionAndRate(t *testing.T) {
 	aim := func(x, z int32) []byte {
-		return appendProjectilePoint(nil, projectile.Point{X: x, Z: z})
+		return projectile.AppendPoint(nil, projectile.Point{X: x, Z: z})
 	}
 	for _, test := range []struct {
 		rate  uint32
@@ -36,27 +36,28 @@ func TestExpeditionBowPayloadKeepsDirectionAndRate(t *testing.T) {
 		{60, 36_000, aim(-3, 4), projectile.Point{X: -360, Z: 480}, true},
 		{60, 24_000, aim(1, -1), projectile.Point{X: 282, Z: -282}, true},
 		{60, 24_000, aim(0, 0), projectile.Point{}, false},
-		{60, 24_000, aim(0, expeditionBowAimLimit+1), projectile.Point{}, false},
+		{60, 24_000, aim(0, projectileAimLimit+1), projectile.Point{}, false},
 		{60, 24_000, aim(-1, -1)[:7], projectile.Point{}, false},
 		{0, 24_000, aim(1, 1), projectile.Point{}, false},
 	} {
-		if got, ok := expeditionBowVelocity(test.rate, test.speed, test.aim); got != test.step || ok != test.good {
+		if got, ok := expeditionProjectileVelocity(test.rate, test.speed, test.aim); got != test.step || ok != test.good {
 			t.Fatalf("bow aim %x at %d Hz with speed %d: velocity %+v valid=%v, want %+v valid=%v", test.aim, test.rate, test.speed, got, ok, test.step, test.good)
 		}
 	}
 }
 
 func TestExpeditionArrowRecordAndAudience(t *testing.T) {
-	arrow := expeditionArrow{Flight: projectile.Flight{
+	arrow := expeditionProjectile{Flight: projectile.Flight{
 		ID: 7, Owner: 1, Position: projectile.Point{X: -3, Z: 4}, Velocity: projectile.Point{X: 100}, ExpiresAt: 125,
-	}, sequence: 13, anchorTick: 120, anchorPosition: projectile.Point{X: -3, Z: 4}}
+	}, sequence: 13, basisTick: 120, origin: projectile.Point{X: -3, Z: 4}, published: projectile.Point{X: 97, Z: 4}, action: ExpeditionBow}
 	change := arrow.regionRecord()
-	if change.Record.Collection != exploration.ProjectileCollection || change.Record.ID != "7" || change.X != -3 ||
-		change.Z != 4 || len(change.Record.Data) != 44 || binary.LittleEndian.Uint64(change.Record.Data) != 120 ||
+	if change.Record.Collection != projectile.Collection || change.Record.ID != "7" || change.X != 97 ||
+		change.Z != 4 || len(change.Record.Data) != projectile.RecordBytes || binary.LittleEndian.Uint64(change.Record.Data) != 120 ||
 		binary.LittleEndian.Uint64(change.Record.Data[8:]) != 125 ||
 		int32(binary.LittleEndian.Uint32(change.Record.Data[16:])) != -3 ||
 		int32(binary.LittleEndian.Uint32(change.Record.Data[24:])) != 100 ||
-		binary.LittleEndian.Uint32(change.Record.Data[32:]) != 1 || binary.LittleEndian.Uint64(change.Record.Data[36:]) != 13 {
+		binary.LittleEndian.Uint32(change.Record.Data[32:]) != 1 || binary.LittleEndian.Uint64(change.Record.Data[36:]) != 13 ||
+		binary.LittleEndian.Uint32(change.Record.Data[44:]) != ExpeditionBow {
 		t.Fatalf("unexpected visible anchor: %+v", change)
 	}
 
@@ -184,8 +185,10 @@ func TestExpeditionSupportsAuthorizedOrdinaryCadenceWithOverlappingFlights(t *te
 	layout := residencyLayout(0)
 	layout.Blockers = nil
 	skills := layout.ProjectileSkills()
-	skills.Ordinary.CooldownMS = 125
-	layout.RangedSkills = &skills
+	ordinary := skills[ExpeditionBow]
+	ordinary.CooldownMS = 125
+	skills[ExpeditionBow] = ordinary
+	layout.RangedSkills = skills
 	world := residencyWorld(t, expeditionLibrary(t), layout)
 	const player netcode.ActorID = 1
 	input := netcode.TickInput{Seats: []netcode.SeatChange{{Actor: player, Join: true}},
@@ -205,6 +208,70 @@ func TestExpeditionSupportsAuthorizedOrdinaryCadenceWithOverlappingFlights(t *te
 		for range 7 {
 			residencyStep(t, world, input)
 		}
+	}
+}
+
+func TestExpeditionDefersMeleeAndAnAuthoredProjectileUntilReady(t *testing.T) {
+	const player, spell = netcode.ActorID(1), uint32(12)
+	layout := residencyLayout(0)
+	layout.Blockers = nil
+	layout.Guards = []exploration.Point{{X: 1_600, Z: layout.Camp.Z}}
+	layout.RangedSkills = exploration.RangedSkills{spell: {Key: "ember-bolt", RequiresGrant: true,
+		Speed: 12_000, LifetimeMS: 500, CooldownMS: 125, Damage: 1}}
+	w := residencyWorld(t, expeditionLibrary(t), layout)
+	input := netcode.TickInput{Seats: []netcode.SeatChange{{Actor: player, Join: true, Initial: []byte(`{"projectile_actions":[12]}`)}},
+		Players: []netcode.PlayerInput{{Actor: player, Observing: true}}}
+	joined := residencyStep(t, w, input)
+	actor := residencyActor(t, joined, player)
+	if skills := combat.ReadView(actor).ProjectileSkills; len(skills) != 1 || skills[0].Action != spell {
+		t.Fatalf("the authored skill was not projected: %+v", skills)
+	}
+	history := expeditionHistory{player: actor, ArenaNPC: residencyActor(t, joined, ArenaNPC)}
+	advance := func(commands ...netcode.Command) netcode.Frame {
+		t.Helper()
+		input.Tick, input.Seats, input.Commands = w.tick+1, nil, commands
+		frame, err := w.Step(input, history)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return frame
+	}
+	spellCast := netcode.Command{Actor: player, Kind: spell, Sequence: 2,
+		Payload: expeditionArrowPayload(actor.MotionRevision, projectile.Point{X: -1})}
+	secondSpell := spellCast
+	secondSpell.Sequence, secondSpell.BufferUntil = 3, 11
+	melee := netcode.Command{Actor: player, Kind: ArenaMelee, Sequence: 1, ViewTick: w.tick,
+		Payload: binary.LittleEndian.AppendUint32(binary.LittleEndian.AppendUint32(nil, actor.MotionRevision), uint32(ArenaNPC))}
+	first := advance(melee, spellCast, secondSpell)
+	if !slices.Equal(first.CommandApplied, []bool{true, true, false}) ||
+		!slices.Equal(first.CommandDeferredUntil, []netcode.Tick{0, 0, 10}) {
+		t.Fatalf("same-tick commands had the wrong result/buffer: %v %v", first.CommandApplied, first.CommandDeferredUntil)
+	}
+	ready := netcode.Tick(combat.ReadView(residencyActor(t, first, player)).AttackReadyTick)
+	for w.tick < 9 {
+		advance()
+	}
+	frame := advance(secondSpell)
+	if !slices.Equal(frame.CommandApplied, []bool{true}) || len(w.projectiles.flights) != 2 ||
+		w.projectiles.flights[1].sequence != secondSpell.Sequence || w.projectiles.flights[1].action != spell {
+		t.Fatalf("queued authored projectile lost its original action: %+v", frame.CommandApplied)
+	}
+	for w.tick < ready-3 {
+		advance()
+	}
+	melee.Sequence, melee.BufferUntil = 4, ready+1
+	frame = advance(melee)
+	if !slices.Equal(frame.CommandApplied, []bool{false}) || !slices.Equal(frame.CommandDeferredUntil, []netcode.Tick{ready}) {
+		t.Fatalf("near-ready melee was not buffered: %v %v", frame.CommandApplied, frame.CommandDeferredUntil)
+	}
+	for w.tick < ready-1 {
+		advance()
+	}
+	frame = advance(melee)
+	if !slices.Equal(frame.CommandApplied, []bool{true}) || !slices.ContainsFunc(frame.Events, func(event netcode.WorldEvent) bool {
+		return event.Kind == ArenaWindupEvent && event.Origin != nil && event.Origin.Sequence == melee.Sequence
+	}) {
+		t.Fatalf("buffered melee did not start once with its original sequence: %+v", frame)
 	}
 }
 
@@ -234,7 +301,7 @@ func TestExpeditionRangedSkillsKeepEightSeatsIndependentAcrossCheckpoint(t *test
 	var input netcode.TickInput
 	for index := range seats {
 		actor := netcode.ActorID(index + 1)
-		input.Seats = append(input.Seats, netcode.SeatChange{Actor: actor, Join: true, Initial: []byte(`{"charged_bow":true}`)})
+		input.Seats = append(input.Seats, netcode.SeatChange{Actor: actor, Join: true, Initial: []byte(`{"projectile_actions":[9]}`)})
 		input.Players = append(input.Players, netcode.PlayerInput{Actor: actor, Observing: true})
 	}
 	joined := residencyStep(t, world, input)
@@ -259,8 +326,9 @@ func TestExpeditionRangedSkillsKeepEightSeatsIndependentAcrossCheckpoint(t *test
 		seen := make(map[uint32]bool)
 		for _, change := range frame.RegionChanges {
 			payload := change.Record.Data
-			if change.Remove || change.Record.Collection != exploration.ProjectileCollection ||
-				len(payload) != 44 || binary.LittleEndian.Uint64(payload[36:]) != sequence {
+			if change.Remove || change.Record.Collection != projectile.Collection ||
+				len(payload) != projectile.RecordBytes || binary.LittleEndian.Uint64(payload[36:]) != sequence ||
+				binary.LittleEndian.Uint64(payload) != uint64(tick) {
 				continue
 			}
 			owner := binary.LittleEndian.Uint32(payload[32:])
@@ -302,7 +370,9 @@ func TestExpeditionRangedSkillsKeepEightSeatsIndependentAcrossCheckpoint(t *test
 	}
 	var view combat.View
 	actor := residencyActor(t, baseline, input.Players[0].Actor)
-	if err := proto.Unmarshal(actor.Data, &view); err != nil || !view.GetChargedBow() {
+	if err := proto.Unmarshal(actor.Data, &view); err != nil || !slices.ContainsFunc(view.ProjectileSkills, func(skill *combat.ProjectileSkillView) bool {
+		return skill.Action == ExpeditionChargedBow && skill.ReleaseTick == uint64(start+rate)
+	}) {
 		t.Fatalf("restored actor lost access to its charged skill: %v", err)
 	}
 	release := start + rate

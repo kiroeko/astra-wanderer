@@ -2,18 +2,26 @@
 
 package native
 
-import "github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+import (
+	"maps"
+	"slices"
+	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+)
 
 const (
 	roundRevisionBytes   = 4                      // One little-endian uint32.
 	expeditionMeleeBytes = roundRevisionBytes + 4 // Round revision and target actor ID.
+	attackBufferTime     = 150 * time.Millisecond
 )
 
 // ArenaActions declares the byte shapes admitted before the simulation
 // checks round revision, combat eligibility and whether a restart can run.
 func ArenaActions() []netcode.ActionRegistration {
 	return []netcode.ActionRegistration{
-		{Kind: ArenaMelee, Name: "melee", PayloadBytes: []int{0, roundRevisionBytes}},
+		{Kind: ArenaMelee, Name: "melee", PayloadBytes: []int{0, roundRevisionBytes}, BufferTime: attackBufferTime},
 		{Kind: ArenaAttackBuff, Name: "attack-buff", PayloadBytes: []int{0, roundRevisionBytes}},
 		{Kind: ArenaRestart, Name: "restart-round", PayloadBytes: []int{roundRevisionBytes}},
 	}
@@ -21,12 +29,22 @@ func ArenaActions() []netcode.ActionRegistration {
 
 // ExpeditionActions uses the same command kinds, with the target actor
 // appended to melee commands and restart interpreted as a local respawn.
-func ExpeditionActions() []netcode.ActionRegistration {
-	return []netcode.ActionRegistration{
-		{Kind: ArenaMelee, Name: "melee", PayloadBytes: []int{expeditionMeleeBytes}},
+func ExpeditionActions(skills exploration.RangedSkills) []netcode.ActionRegistration {
+	actions := []netcode.ActionRegistration{
+		{Kind: ArenaMelee, Name: "melee", PayloadBytes: []int{expeditionMeleeBytes}, BufferTime: attackBufferTime},
 		{Kind: ArenaAttackBuff, Name: "attack-buff", PayloadBytes: []int{roundRevisionBytes}},
 		{Kind: ArenaRestart, Name: "respawn", PayloadBytes: []int{roundRevisionBytes}},
-		{Kind: ExpeditionBow, Name: "ordinary-bow", PayloadBytes: []int{expeditionBowBytes}},
-		{Kind: ExpeditionChargedBow, Name: "charged-bow", PayloadBytes: []int{expeditionBowBytes}},
 	}
+	for _, action := range slices.Sorted(maps.Keys(skills)) {
+		actions = append(actions, netcode.ActionRegistration{Kind: action, Name: skills[action].Key,
+			PayloadBytes: []int{projectileCastBytes}, BufferTime: attackBufferTime})
+	}
+	return actions
+}
+
+func deferCombatCommand(deferred *[]netcode.Tick, count, index int, ready netcode.Tick) {
+	if len(*deferred) == 0 {
+		*deferred = make([]netcode.Tick, count)
+	}
+	(*deferred)[index] = ready
 }
