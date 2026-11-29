@@ -1,10 +1,11 @@
 package farm
 
 import (
-	"bytes"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/game/combat"
@@ -14,13 +15,24 @@ import (
 const (
 	Mode             = "farm"
 	ReplayRuleset    = "farm/v1"
-	Collection       = "farm.plot"
+	graphCollection  = "farm.graph"
 	PlotCount        = 6
 	GrowTime         = 5 * time.Second
 	plotChangesEvent = 1
 	plotPlanted      = 1
 	plotHarvested    = 2
 )
+
+//go:embed state.schema.json
+var stateDefinition []byte
+
+var StateSchema = func() *netcode.StateGraph {
+	schema, err := netcode.ParseStateGraph(stateDefinition)
+	if err != nil {
+		panic(err)
+	}
+	return schema
+}()
 
 type Crop struct {
 	Planter string    `json:"planter"`
@@ -54,10 +66,32 @@ type world struct {
 	players       map[netcode.ActorID]netcode.ActorState
 	records       []netcode.RoomRecord
 	plotsDocument json.RawMessage
+	plots         map[string]Crop
+	projection    roomState
+	graph         *netcode.BoundStateGraph
 }
 
+type roomState struct {
+	ID    string
+	Plots map[string]*cropState
+}
+
+type cropState struct {
+	ID      string
+	Planter string
+	ReadyAt string `json:"ready_at"`
+}
+
+func cropNodeID(plot string) string { return "crop-" + plot }
+
 func NewWorld(initial []byte) (netcode.World, error) {
-	w := &world{rate: netcode.DefaultRoomConfig().TicksPerSecond, players: make(map[netcode.ActorID]netcode.ActorState)}
+	w := &world{rate: netcode.DefaultRoomConfig().TicksPerSecond, players: make(map[netcode.ActorID]netcode.ActorState),
+		projection: roomState{ID: "farm"}}
+	graph, err := StateSchema.Bind(0, &w.projection)
+	if err != nil {
+		return nil, err
+	}
+	w.graph = graph
 	if err := w.load(initial); err != nil {
 		return nil, err
 	}
@@ -69,15 +103,15 @@ func (w *world) load(data []byte) error {
 	if err != nil {
 		return err
 	}
-	records := make([]netcode.RoomRecord, 0, len(state.Plots))
+	w.projection.Plots = make(map[string]*cropState, len(state.Plots))
 	for id, crop := range state.Plots {
-		value, err := json.Marshal(crop)
-		if err != nil {
-			return err
-		}
-		records = append(records, netcode.RoomRecord{Collection: Collection, ID: id, Data: value})
+		w.projection.Plots[id] = &cropState{ID: cropNodeID(id), Planter: crop.Planter, ReadyAt: crop.ReadyAt.UTC().Format(time.RFC3339Nano)}
 	}
-	w.records = records
+	w.records, err = w.graph.AppendRecords(nil)
+	if err != nil {
+		return err
+	}
+	w.plots = state.Plots
 	w.plotsDocument = slices.Clone(data)
 	return nil
 }
@@ -126,11 +160,11 @@ func (w *world) InitialFrame() (netcode.Frame, error) {
 func (w *world) Step(input netcode.TickInput, _ netcode.History) (netcode.Frame, error) {
 	var events []netcode.WorldEvent
 	if input.WorldState != nil {
-		previous := w.records
+		previous := w.plots
 		if err := w.load(input.WorldState.Data); err != nil {
 			return netcode.Frame{}, err
 		}
-		if changes := plotChanges(previous, w.records); len(changes) != 0 {
+		if changes := plotChanges(previous, w.plots); len(changes) != 0 {
 			events = []netcode.WorldEvent{{Kind: plotChangesEvent, Payload: changes, AfterRecords: true}}
 		}
 	}
@@ -149,24 +183,19 @@ func (w *world) Step(input netcode.TickInput, _ netcode.History) (netcode.Frame,
 	return frame, nil
 }
 
-func plotChanges(previous, current []netcode.RoomRecord) []byte {
-	var before, after [PlotCount][]byte
-	for _, plot := range previous {
-		before[plot.ID[0]-'1'] = plot.Data
-	}
-	for _, plot := range current {
-		after[plot.ID[0]-'1'] = plot.Data
-	}
+func plotChanges(previous, current map[string]Crop) []byte {
 	var changes []byte
-	for index, data := range after {
-		if bytes.Equal(before[index], data) {
+	for index := 1; index <= PlotCount; index++ {
+		id := strconv.Itoa(index)
+		before, after := previous[id], current[id]
+		if before.Planter == after.Planter && before.ReadyAt.Equal(after.ReadyAt) {
 			continue
 		}
 		operation := byte(plotPlanted)
-		if data == nil {
+		if after.Planter == "" {
 			operation = plotHarvested
 		}
-		changes = append(changes, byte(index+1), operation)
+		changes = append(changes, byte(index), operation)
 	}
 	return changes
 }

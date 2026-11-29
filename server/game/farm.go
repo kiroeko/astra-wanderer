@@ -19,6 +19,7 @@ func FarmMode() backend.Mode {
 	return backend.Mode{Key: farm.Mode, Name: "共耕农场", Labels: []string{"language", "purpose"}, Persistent: true, Options: netcode.RoomOptions{
 		Config: netcode.DefaultRoomConfig(), Initial: []byte(`{"plots":{}}`), NewWorld: farm.NewWorld, Ruleset: farm.ReplayRuleset,
 		Actions:      []netcode.ActionRegistration{},
+		StateGraphs:  []*netcode.StateGraph{farm.StateSchema},
 		InspectState: farm.ProjectInspection,
 	}}
 }

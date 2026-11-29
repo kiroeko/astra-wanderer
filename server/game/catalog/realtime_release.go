@@ -24,6 +24,7 @@ type releaseMode struct {
 	Config     netcode.RoomConfig
 	Initial    []byte
 	Actions    []netcode.RoomActionInfo
+	Graphs     []string `json:",omitempty"`
 	Layouts    *exploration.Layout
 	Properties []string
 	Text       map[string][]string
@@ -58,6 +59,12 @@ func (c *Catalog) RealtimeFingerprints(release string) (map[string]string, error
 		}
 		properties := slices.Clone(mode.NumericProperties)
 		slices.Sort(properties)
+		var graphs []string
+		for _, graph := range mode.Options.StateGraphs {
+			fingerprint := graph.Fingerprint()
+			graphs = append(graphs, hex.EncodeToString(fingerprint[:]))
+		}
+		slices.Sort(graphs)
 		text := make(map[string][]string, len(mode.StringProperties))
 		for key, values := range mode.StringProperties {
 			text[key] = slices.Clone(values)
@@ -66,7 +73,7 @@ func (c *Catalog) RealtimeFingerprints(release string) (map[string]string, error
 		families[root] = append(families[root], releaseMode{
 			Key: mode.Key, Parent: mode.Parent, Ruleset: mode.Options.Ruleset, Ranked: mode.Ranked,
 			Persistent: mode.Persistent, Recovery: mode.Options.Recovery != nil, Config: mode.Options.Config,
-			Initial: mode.Options.Initial, Actions: actions, Layouts: c.Layouts[mode.Key], Properties: properties, Text: text,
+			Initial: mode.Options.Initial, Actions: actions, Graphs: graphs, Layouts: c.Layouts[mode.Key], Properties: properties, Text: text,
 		})
 	}
 

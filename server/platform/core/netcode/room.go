@@ -24,6 +24,8 @@ type RoomOptions struct {
 	NewWorld WorldFactory
 	// StateSchemas publishes the field contracts used by typed room records.
 	StateSchemas []*StateSchema
+	// StateGraphs publishes the contracts used by bound object graphs.
+	StateGraphs []*StateGraph
 	// SignalNames are the requests handled through TickInput.Signals.
 	// A room with no registered names accepts no server signals.
 	SignalNames []string
@@ -59,6 +61,8 @@ type RoomOptions struct {
 	// sees itself. A spatial actor grid selects local candidates first.
 	VisibleActor func(receiver, other ActorState) bool
 	// VisibleRecord further restricts the read-only record view for a receiver.
+	// For a state graph, the record contains its collection, root ID and owner.
+	// The decision applies to every node, field and relation in that root.
 	VisibleRecord func(receiver ActorState, record RoomRecord) bool
 	// ProjectionPriority ranks visible, reliably anchored discardable fields for
 	// this receiver. The callback runs on the room tick and must treat its inputs
@@ -150,6 +154,7 @@ type Room struct {
 	epoch              uint64
 	config             RoomConfig
 	stateContracts     *wire.StateContracts
+	graphCollections   map[string]struct{}
 	projectionFields   recordProjectionFields
 	latest             *historyBuffer
 	world              World
@@ -235,9 +240,16 @@ func newRoom(name string, options RoomOptions) (*Room, error) {
 	if err := options.Config.validate(); err != nil {
 		return nil, err
 	}
-	contracts, err := stateContracts(options.StateSchemas)
+	contracts, err := stateContracts(options.StateSchemas, options.StateGraphs)
 	if err != nil {
 		return nil, err
+	}
+	var graphCollections map[string]struct{}
+	if len(options.StateGraphs) != 0 {
+		graphCollections = make(map[string]struct{}, len(options.StateGraphs))
+		for _, graph := range options.StateGraphs {
+			graphCollections[graph.collection] = struct{}{}
+		}
 	}
 	signals, err := newSignalQueue(options.SignalNames)
 	if err != nil {
@@ -255,7 +267,7 @@ func newRoom(name string, options RoomOptions) (*Room, error) {
 	var checkpoint *roomCheckpoint
 	var initialHash [sha256.Size]byte
 	if options.Recovery != nil {
-		if options.Ruleset == "" || len(options.Plugins) != 0 || len(options.StateSchemas) != 0 || len(options.SignalNames) != 0 ||
+		if options.Ruleset == "" || len(options.Plugins) != 0 || len(contracts.Collections) != 0 || len(options.SignalNames) != 0 ||
 			options.Recovery.Publish != nil && len(options.Recovery.Checkpoint) == 0 {
 			return nil, ErrRoomRecoveryUnsupported
 		}
@@ -291,7 +303,7 @@ func newRoom(name string, options RoomOptions) (*Room, error) {
 		return nil, plugins.shutdown(world, 0, err)
 	}
 	room := &Room{
-		name: name, epoch: epoch, config: options.Config, stateContracts: contracts, projectionFields: fields,
+		name: name, epoch: epoch, config: options.Config, stateContracts: contracts, graphCollections: graphCollections, projectionFields: fields,
 		latest: newHistory(options.Config.RewindTicks, initial),
 		world:  world, inbox: make(chan roomInput, options.Config.InboxSize),
 		commitEvents: options.CommitEvents, observe: options.ObserveEvents, observeSeats: options.ObserveSeats,

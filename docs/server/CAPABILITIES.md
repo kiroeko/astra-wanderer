@@ -95,7 +95,7 @@ Windows x64 本机回环负载记录为 8 个林地房间、64 个 UDP 客户端
 | --- | --- | --- |
 | 战斗房故障恢复 | 同一存活宿主可重连原席位，农场可从数据库重开。当前探索房只接了角色位置等进度，宿主退出后无法在另一节点还原该帧的 NPC AI、Buff、攻击阶段和输入确认 | 这是本项目的大世界可靠性需求。验收应在出招中途终止宿主，逐项核对恢复后的权威状态。[正式玩法挂接](../../server/cmd/astra/main.go) · [恢复验收条件](../network/QUALITY.md#已知边界与验收方法) |
 | 匹配和大厅扩容 | 按玩法协调搜索和分房，单模式最多 4,096 张候选票，预算用完可跨宿主续跑。真实负载验证旧窗口两端能组队、热点分房阻塞不影响另一玩法的入队和取消。Redis 为订阅定向唤醒，双宿主验证断连时回退至 PostgreSQL，恢复后重订。 | 运营台记录等待及取消的分位数。本机测量和可重跑条件已登记，部署规模及弱网验收仍见基础设施项。[匹配验收](MATCHMAKING.md#队列监控) · [Redis 故障回归](../../server/scripts/redis_live_recovery.py) |
-| 玩法数据表达 | 已有九宫格与按席位可见的增量字段，玩法用稳定记录 ID 表达嵌套对象和集合。存档支持复合查询、声明字段排序、持久筛选以及 ACL。 | Colyseus 的 Schema 对象图自动跟踪嵌套集合。Astra 确定性模拟与 C# 采用显式 v1 记录。复合存档查询已通过双宿主回归。[状态契约](../network/STATE_SCHEMA.md) · [存档查询回归](../../server/platform/backend/storage_query_postgres_test.go) |
+| 玩法数据表达 | Go 和 C# 共用 v1 对象图声明，按节点自动同步嵌套对象、引用及集合。逐席视图支持区域与归属。存档支持复合查询、声明字段排序、持久筛选以及 ACL。 | Colyseus 在对象修改时记录变化。Astra 在发布绑定根时采集变化，已在共耕农场验证 GNS 收获、重连与跨宿主恢复。复合存档查询已通过双宿主回归。[状态契约](../network/STATE_SCHEMA.md) · [存档查询回归](../../server/platform/backend/storage_query_postgres_test.go) |
 | 运营与渠道 | 周期赛事自动开窗和结算、后台多因素认证及恢复码、Steam 查单发货和退款，订阅账期与对账已接入。 | Apple 与 Google 的订阅验证、退款和推送按发行渠道单独采用。双宿主验收周期实例隔离、结算、运营二次验证及渠道对账。[周期赛事回归](../../server/platform/backend/tournaments_series_postgres_test.go) · [运营 MFA 回归](../../server/platform/backend/operator_mfa_postgres_test.go) · [Steam](COMMERCE.md) |
 
 对八人即时战斗，近期优先看掉落结算的尾延迟、宿主故障的恢复范围、目标部署机器的长期负载。Windows 本机短时负载已经可复现，云盘和公网需要在目标环境验收。多语言扩展、更多商店和数据库驱动可以随实际玩法与发行渠道决定。[多房间负载实测](LOAD_PROFILE.md) · [弱网、回滚与 AOI 验收](../network/QUALITY.md)

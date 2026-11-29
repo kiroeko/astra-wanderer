@@ -3,6 +3,7 @@ package netcode
 import (
 	"cmp"
 	"slices"
+	"strings"
 )
 
 // The room keeps a seat's view as ordered cells, with each cell's records
@@ -146,6 +147,11 @@ func (r *Room) recordVisible(actor ActorState, record RoomRecord) bool {
 	}
 	if r.visibleRecord == nil {
 		return true
+	}
+	if _, graph := r.graphCollections[record.Collection]; graph {
+		root, _, _ := strings.Cut(record.ID, ".")
+		// The policy sees the same key for every record in this graph.
+		return r.visibleRecord(actor, RoomRecord{Collection: record.Collection, ID: root, Owner: record.Owner})
 	}
 	record.projectionGeneration = 0
 	return r.visibleRecord(actor, record)

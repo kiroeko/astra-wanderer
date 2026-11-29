@@ -25,7 +25,7 @@ type StateSchema struct {
 	fields     []schemaField
 }
 
-func stateContracts(schemas []*StateSchema) (*wire.StateContracts, error) {
+func stateContracts(schemas []*StateSchema, graphs []*StateGraph) (*wire.StateContracts, error) {
 	contracts := &wire.StateContracts{}
 	seen := make(map[string]bool)
 	for _, schema := range schemas {
@@ -41,6 +41,19 @@ func stateContracts(schemas []*StateSchema) (*wire.StateContracts, error) {
 			}
 		}
 		contracts.Collections = append(contracts.Collections, contract)
+		if proto.Size(contracts) > maxStateContractsBytes {
+			return nil, errors.New("room state contracts exceed 8 KiB")
+		}
+	}
+	for _, graph := range graphs {
+		if graph == nil || graph.collection == "" || seen[graph.collection] {
+			return nil, errors.New("invalid or duplicate room state graph")
+		}
+		seen[graph.collection] = true
+		fingerprint := graph.Fingerprint()
+		contracts.Collections = append(contracts.Collections, &wire.CollectionContract{
+			Collection: graph.collection, GraphFingerprint: fingerprint[:],
+		})
 		if proto.Size(contracts) > maxStateContractsBytes {
 			return nil, errors.New("room state contracts exceed 8 KiB")
 		}

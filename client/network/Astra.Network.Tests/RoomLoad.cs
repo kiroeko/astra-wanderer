@@ -8,7 +8,7 @@ internal sealed class RoomLoad
 {
     private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower };
     private static readonly TimeSpan AttemptLimit = TimeSpan.FromSeconds(12);
-    private static readonly RoomRecordKey TestPlot = new("farm.plot", "1");
+    private const string TestPlot = "1";
 
     private readonly Seat[] _seats;
     private readonly string _mode;
@@ -157,14 +157,14 @@ internal sealed class RoomLoad
         var operation = _farmHasCrop ? "harvest" : "plant";
         var before = _seats.Select(seat => seat.RecordChanges).ToArray();
         using var budget = new CancellationTokenSource(AttemptLimit);
-        var receipt = await AwaitAsync(owner.Api.TendFarmAsync(_room!.Id, owner.Character, TestPlot.Id,
+        var receipt = await AwaitAsync(owner.Api.TendFarmAsync(_room!.Id, owner.Character, TestPlot,
             operation, Guid.NewGuid().ToString("N"), budget.Token));
-        if (receipt.Plot != TestPlot.Id || receipt.Operation != operation || receipt.Revision == 0)
+        if (receipt.Plot != TestPlot || receipt.Operation != operation || receipt.Revision == 0)
             throw new LoadFailure("farm_receipt", owner.Number);
         var deadline = _clock.Elapsed + AttemptLimit;
         var expectedPlanter = _farmHasCrop ? null : owner.Character;
         while (_seats.FirstOrDefault(seat => seat.RecordChanges <= before[seat.Number - 1] ||
-            !seat.ObservedPlot(expectedPlanter)) is { } pending)
+            seat.Plot?.Planter != expectedPlanter) is { } pending)
         {
             if (_clock.Elapsed >= deadline)
                 throw new LoadFailure("farm_patch_timeout", pending.Number);
@@ -172,7 +172,7 @@ internal sealed class RoomLoad
         }
         _farmHasCrop = !_farmHasCrop;
         _nextFarmTend = _farmHasCrop
-            ? FarmCrop.FromRecord(owner.Client!.Records[TestPlot].Span).ReadyAt.AddMilliseconds(250)
+            ? owner.Plot!.ReadyAt.AddMilliseconds(250)
             : DateTimeOffset.UtcNow;
     }
 
@@ -470,6 +470,7 @@ internal sealed class RoomLoad
         public int Number { get; } = number;
         public string Character { get; private set; } = "";
         public GameClient? Client { get; private set; }
+        public FarmCrop? Plot => _farm?.GetPlot(TestPlot);
         public bool ExpectActive { get; set; }
         public int Baselines { get; private set; }
         public ulong LastBaselineTick { get; private set; }
@@ -484,6 +485,7 @@ internal sealed class RoomLoad
         private long _pumpTime, _measureStarted, _nextInputProbe, _nextActionProbe;
         private string? _authority;
         private bool _measuring;
+        private FarmRoomState? _farm;
 
         public async Task RegisterAsync(CancellationToken stop)
         {
@@ -497,6 +499,8 @@ internal sealed class RoomLoad
             var node = grant.Room.Node;
             _authority = grant.AuthorityGeneration;
             Client = new(new ClientOptions { AllowDirectIp = node.DirectIp, ExpectedUdpHost = node.DirectIp ? null : node.UdpIdentity, Map = grant.Map });
+            if (grant.Room.Mode == "farm")
+                _farm = new(Client);
             Client.AuthorityUpdated += Observe;
             var ticket = grant.GetTicketBytes();
             if (invalidTicket)
@@ -590,10 +594,6 @@ internal sealed class RoomLoad
             }
         }
 
-        public bool ObservedPlot(string? planter) => Client!.Records.TryGetValue(TestPlot, out var bytes)
-            ? planter is not null && FarmCrop.FromRecord(bytes.Span).Planter == planter
-            : planter is null;
-
         private Measurements Totals() => new(Number, _snapshots, _inputs, _movements, _recordChanges,
             _traffic.Total(Client?.ApplicationTraffic ?? default));
 
@@ -624,6 +624,8 @@ internal sealed class RoomLoad
         {
             if (Client is not { } client)
                 return;
+            _farm?.Dispose();
+            _farm = null;
             client.AuthorityUpdated -= Observe;
             client.Dispose();
             _traffic.Add(client.ApplicationTraffic);

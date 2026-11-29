@@ -21,7 +21,7 @@
 | --- | --- |
 | Colyseus 逐席保留 | Astra 已支持由可信玩法为单席选择默认、固定时长或可提前结束的保留。八人远征默认使用模式窗口。原已掉线的席位接管后保留原截止时间，释放操作同时使旧检查点的该席凭据失效。[Colyseus 实现][col-reconnect] · [Astra 重连协议](../../network/PROTOCOL.md#自动重连原席位) |
 | Colyseus 组合目录更新 | Astra 已支持单房合并更新容量、锁、后续发票期限、标签和可见性，使用同一回执及目录修订。关闭准入后已有成员照常游玩和重连，已发未过期的票仍可使用。房主的停止接收开关随邀请流程接入。[Colyseus Room][col-listing] · [运营接口](../BACKEND.md#账号角色和入房) · [房主邀请设计](../PLAYER_WORLDS.md#开放访问与结束招募) |
-| Colyseus Schema 对象图与集合 | Schema 能跟踪嵌套对象、集合和引用变化。`StateView` 的优先级与 `maxPerTick` 针对已订阅的流式集合条目，该预算按条目计量。Astra 用标量声明、AOI 和有稳定 ID 的记录表达动态集合，并提供逐席发送字节预算和可丢弃字段的逐席优先级。可靠记录保持整批交付。[Schema 固定源码][schema-stream] · [Astra 韧性实测](../../network/SEND_SCHEDULING.md) |
+| Colyseus Schema 对象图与集合 | Schema 能跟踪嵌套对象、集合和引用变化。`StateView` 的优先级与 `maxPerTick` 针对已订阅的流式集合条目，该预算按条目计量。Astra 自动追踪绑定对象图的字段与关系，通过 AOI 交付完整的根变更，拥有逐席发送字节预算和可丢弃标量的逐席优先级。[Schema 固定源码][schema-stream] · [Astra 对象图](../../network/STATE_SCHEMA.md#状态对象图) |
 | Colyseus 的开发环境与发行选择 | JavaScript 房间注册、可替换的目录及 Presence driver、浏览器传输、通用房间测试/压测工具和独立运营包都属于该生态。Astra 使用 Go 静态注册、GNS 原生传输、PostgreSQL 目录、可选 Redis、C# 测试工具和双语 React 运营台。浏览器实时入房已列为项目范围外。[上游工作区明细](COLYSEUS_INFRASTRUCTURE.md) · [插件和测试](COLYSEUS_COMPANIONS.md) |
 | Nakama 的随包运行时 | 上游内置 Go、JavaScript、Lua、多种钩子、RPC 语境、脚本本地缓存及额外运维接口。Astra 用类型化 Go 注册和房间钩子扩展玩法，PostgreSQL 事务管理跨领域效果。内置 JS/Lua 插件运行时已列为项目范围外。[Nakama Go 登记](NAKAMA_RUNTIME.md) · [脚本差异](NAKAMA_SCRIPTING.md) · [Astra 房间扩展](../ROOM_PLUGINS.md) |
 | Nakama 的身份和支付渠道 | Astra 的身份验证、验单、退款、订阅协议与结算报表可分别接入。Steam 已有已绑定账号登录、单商品发放、主动退款、订阅权益与自动对账。Nakama 内置更多登录与商店渠道、好友导入和渠道通知。Steam 商户沙箱与额外支付方式随发行环境验收。[Steam 能力](../COMMERCE.md) · [提供器明细](NAKAMA_PROVIDERS.md) |

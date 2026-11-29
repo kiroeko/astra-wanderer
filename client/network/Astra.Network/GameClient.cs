@@ -126,6 +126,16 @@ public sealed partial class GameClient : IDisposable
     public event System.Action<ulong>? RecordProjectionUpdated;
     internal StateContracts ActiveStateContracts { get; private set; } = new();
     internal event System.Action<StateContracts>? CheckingStateContracts;
+    internal event System.Action<bool, IReadOnlyDictionary<RoomRecordKey, ReadOnlyMemory<byte>>, IReadOnlyCollection<RoomRecordKey>> CommittedRecords
+    {
+        add => _records.Committed += value;
+        remove => _records.Committed -= value;
+    }
+    internal event System.Action ResettingRecords
+    {
+        add => _records.Resetting += value;
+        remove => _records.Resetting -= value;
+    }
 
     /// <summary>Bind the Windows DLL by path before the first connection.</summary>
     public static void LoadNativeLibrary(string path) => NativeTransport.LoadLibrary(path);
@@ -508,6 +518,8 @@ public sealed partial class GameClient : IDisposable
 
         var contracts = welcome.StateContracts;
         if (contracts == null || contracts.CalculateSize() > 8 * 1024 ||
+            contracts.Collections.Any(c => !c.GraphFingerprint.IsEmpty &&
+                (c.GraphFingerprint.Length != 32 || c.Fields.Count != 0 || c.UnreliableFields.Count != 0)) ||
             contracts.Collections.Select(c => c.Collection).Distinct(StringComparer.Ordinal).Count() != contracts.Collections.Count)
             throw new InvalidDataException("Invalid room state contracts.");
         CheckingStateContracts?.Invoke(contracts);

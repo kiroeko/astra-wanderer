@@ -6,10 +6,9 @@ namespace Astra.Game;
 
 public partial class ArenaClient
 {
-    private const string FarmPlotCollection = "farm.plot";
     private const string FarmInstructions = "空地可播种。成熟后由播种的角色收获。";
     private readonly FarmCrop?[] _farmCrops = new FarmCrop?[6];
-    private ulong _farmRecordTick;
+    private FarmRoomState? _farmState;
     private long _farmClock;
     private bool _farmBusy, _farmDirty;
     private (int Plot, string Operation, string Request)? _farmPending;
@@ -21,8 +20,11 @@ public partial class ArenaClient
 
     private void ResetFarm()
     {
+        _farmState?.Dispose();
+        _farmState = IsFarm && _client is { } client ? new FarmRoomState(client) : null;
+        if (_farmState is { } state)
+            state.Updated += _ => _farmDirty = true;
         Array.Clear(_farmCrops);
-        _farmRecordTick = _client?.RecordsTick ?? 0;
         _farmBusy = false;
         _farmDirty = true;
         _farmPending = null;
@@ -48,14 +50,13 @@ public partial class ArenaClient
             _farmActivityUntil = now.AddSeconds(3);
             _farmDirty = true;
         }
-        if (_farmRecordTick != client.RecordsTick || _farmDirty)
+        if (_farmDirty)
         {
             for (var index = 0; index < _farmCrops.Length; index++)
             {
-                var key = new RoomRecordKey(FarmPlotCollection, (index + 1).ToString(CultureInfo.InvariantCulture));
-                _farmCrops[index] = client.Records.TryGetValue(key, out var value) ? FarmCrop.FromRecord(value.Span) : null;
+                var key = (index + 1).ToString(CultureInfo.InvariantCulture);
+                _farmCrops[index] = _farmState?.GetPlot(key);
             }
-            _farmRecordTick = client.RecordsTick;
         }
         else if (_farmClock == now.ToUnixTimeSeconds())
             return;
@@ -69,7 +70,7 @@ public partial class ArenaClient
             var own = crop is not null && crop.Planter == character;
             var remaining = crop is not null ? (long)Math.Ceiling((crop.ReadyAt - now).TotalSeconds) : 0;
             var text = crop is null ? "播种" : !own ? "队友的作物" : remaining > 0 ? $"生长中 · {remaining}s" : "收获";
-            var enabled = !_farmBusy && (crop is null || own);
+            var enabled = client.RecordsReady && !_farmBusy && (crop is null || own);
             if (_farmPending is { } pending)
             {
                 enabled = !_farmBusy && index == pending.Plot;
@@ -82,7 +83,7 @@ public partial class ArenaClient
 
     private async void TendFarm(int index)
     {
-        if (_farmBusy || !IsFarm || _client?.State != ClientState.Active || _managedGrant is not { } grant)
+        if (_farmBusy || !IsFarm || _client is not { State: ClientState.Active, RecordsReady: true } || _managedGrant is not { } grant)
             return;
         if (_farmPending is { } waiting && waiting.Plot != index)
             return;

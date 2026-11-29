@@ -26,10 +26,10 @@ dotnet client/network/Astra.Network.Tests/bin/Release/net8.0/Astra.Network.Tests
 
 ```csharp
 using var client = await RoomTestClient.ConnectAsync(api, grant, TimeSpan.FromSeconds(6), stop);
-var plot = client.ObserveRecord(new RoomRecordKey("farm.plot", "1"));
+var plot = client.ObserveRecord(new RoomRecordKey("farm.graph", "farm.crop-1.planter"));
 var receipt = await api.TendFarmAsync(grant.Room.Id, grant.CharacterId, "1", "plant", requestId, stop);
 var patch = await client.WaitForRecordChangeAsync(plot,
-    bytes => bytes.HasValue && FarmCrop.FromRecord(bytes.Value.Span).Planter == grant.CharacterId, stop);
+    bytes => bytes.HasValue && JsonSerializer.Deserialize<string>(bytes.Value.Span) == grant.CharacterId, stop);
 ```
 
 `receipt.Revision` 是农场的持久化版本，`patch.Tick` 是 SDK 提交可见记录的房间 tick，两者使用各自的时序。超时异常包含所等条件、房间与宿主、连接状态、epoch、快照和记录 tick。调用方取消会保留原取消令牌。每个夹具同时驱动一个等待操作。退出等待后可接着复用，也可以用 `using` 关闭原生连接。HTTP 房间和席位的清理由拥有它们的测试负责。

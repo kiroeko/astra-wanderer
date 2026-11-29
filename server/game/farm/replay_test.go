@@ -64,7 +64,11 @@ func TestFarmJournalSupportsIndexedPlayback(t *testing.T) {
 	}
 	count := 0
 	if err := index.ReadRange(4, 6, func(tick netcode.Tick, frame netcode.Frame) error {
-		if len(frame.Records) != 1 || frame.Records[0].ID != "1" || !bytes.Contains(frame.Records[0].Data, []byte("gardener")) {
+		found := false
+		for _, field := range frame.Records {
+			found = found || field.ID == "farm.crop-1.planter" && bytes.Equal(field.Data, []byte(`"gardener"`))
+		}
+		if len(frame.Records) != 5 || !found {
 			t.Fatalf("lost saved crop at tick %d", tick)
 		}
 		count++
@@ -101,7 +105,7 @@ func TestFarmPlotChangesShareOneRecordedEvent(t *testing.T) {
 		t.Fatal(err)
 	}
 	initial, err := world.InitialFrame()
-	if err != nil || len(initial.Records) != 1 || len(initial.Events) != 0 {
+	if err != nil || len(initial.Records) != 5 || len(initial.Events) != 0 {
 		t.Fatalf("farm baseline should contain only the map projection: %+v %v", initial, err)
 	}
 	state := &netcode.WorldStateInput{Revision: 1, Data: []byte(`{"plots":{
@@ -109,7 +113,7 @@ func TestFarmPlotChangesShareOneRecordedEvent(t *testing.T) {
 		"1":{"planter":"gardener","ready_at":"2026-01-01T00:00:00Z"}
 	}}`)}
 	frame, err := world.Step(netcode.TickInput{Tick: 1, WorldState: state}, nil)
-	if err != nil || len(frame.Events) != 1 || len(frame.Records) != 2 {
+	if err != nil || len(frame.Events) != 1 || len(frame.Records) != 9 {
 		t.Fatalf("farm changes did not produce one event for the new state: %+v %v", frame, err)
 	}
 	event := frame.Events[0]

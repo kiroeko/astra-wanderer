@@ -27,7 +27,7 @@ git submodule status
 
 | 固定依赖 | 采用情况与待验收行为 |
 | --- | --- |
-| `@colyseus/schema` `5.0.51` | 支持共享引用、集合元素、动态类型反射及保留存活对象身份的重同步。每席 `StateView` 还可按元素优先级与配额逐步交付。Astra 采用 v1 Protobuf 信封、标量记录契约、原子基线和 AOI；对象图表达及逐席元素队列仍按 CL-S01、CL-S02 核对。[重同步][schema-resync] · [每席视图][schema-views] · [Astra 状态协议](../../network/STATE_SCHEMA.md) |
+| `@colyseus/schema` `5.0.51` | 支持共享引用、集合元素、动态类型反射及保留存活对象身份的重同步。每席 `StateView` 还可按元素优先级与配额逐步交付。Astra 使用共用 JSON 声明和指纹校验，为对象图沿用 v1 Protobuf、原子基线、AOI 及逐席字节预算。差异见 CL-S01、CL-S02。[重同步][schema-resync] · [每席视图][schema-views] · [Astra 状态协议](../../network/STATE_SCHEMA.md) |
 | `@colyseus/better-call` `1.3.4` | 固定源码可查请求校验、直接调用、HTTP 中间件和可选 OpenAPI。Astra 的独立 HTTP 匹配进程、类型化具名操作目录、输入契约和按权限生成的 OpenAPI 已验收。[路由器][better-call-router] · [输入校验][better-call-validator] · [Astra 具名操作](../OPERATIONS.md) |
 
 ## 目录与消息交付

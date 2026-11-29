@@ -1,14 +1,44 @@
-using System.Text.Json;
+using System.Globalization;
 using System.Text.Json.Serialization;
 
 namespace Astra.Network;
 
 public sealed record FarmCrop(
     [property: JsonPropertyName("planter")] string Planter,
-    [property: JsonPropertyName("ready_at")] DateTimeOffset ReadyAt)
+    [property: JsonPropertyName("ready_at")] DateTimeOffset ReadyAt);
+
+public sealed class FarmRoomState : IDisposable
 {
-    public static FarmCrop FromRecord(ReadOnlySpan<byte> data) =>
-        JsonSerializer.Deserialize<FarmCrop>(data) ?? throw new JsonException("Invalid farm crop.");
+    private static readonly StateGraph Schema = LoadSchema();
+    private readonly StateGraphBinding _binding;
+
+    public FarmRoomState(GameClient client) => _binding = Schema.Bind(client);
+
+    public event Action<AuthorityUpdate> Updated
+    {
+        add => _binding.Updated += value;
+        remove => _binding.Updated -= value;
+    }
+
+    public FarmCrop? GetPlot(string key)
+    {
+        if (_binding.FindRoot("farm")?.Map("plots").GetValueOrDefault(key) is not { } crop)
+            return null;
+        if (!crop.TryGet<string>("planter", out var planter) || !crop.TryGet<string>("ready_at", out var timestamp) ||
+            !DateTimeOffset.TryParse(timestamp, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var readyAt))
+            throw new InvalidDataException("Invalid farm crop state.");
+        return new(planter, readyAt);
+    }
+
+    public void Dispose() => _binding.Dispose();
+
+    private static StateGraph LoadSchema()
+    {
+        using var stream = typeof(FarmRoomState).Assembly.GetManifestResourceStream("Astra.Network.FarmStateSchema.json")
+            ?? throw new InvalidOperationException("The farm state schema resource is missing.");
+        using var reader = new StreamReader(stream);
+        return StateGraph.Parse(reader.ReadToEnd());
+    }
 }
 
 public sealed record FarmReceipt(string Id, string Operation, string Plot, ulong Revision, BackendItem? Reward = null);

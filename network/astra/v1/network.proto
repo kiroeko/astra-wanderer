@@ -69,6 +69,8 @@ message CollectionContract {
   string collection = 1;
   map<string, string> fields = 2;
   repeated string unreliable_fields = 3;
+  // SHA-256 of the shared graph definition. Graph contracts have no flat fields.
+  bytes graph_fingerprint = 4;
 }
 
 // Reliable, consecutive samples from a mode-defined fixed-step input stream.

@@ -82,6 +82,7 @@ public partial class ArenaClient : Node2D
     {
         _exiting = true;
         _personalWorldRecovery?.Cancel();
+        _farmState?.Dispose();
         _client?.Dispose();
         ClearManagedUdp();
         _combatTrace?.Flush();

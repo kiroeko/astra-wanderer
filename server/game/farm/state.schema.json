@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "collection": "farm.graph",
+  "root": "farm",
+  "types": {
+    "farm": [
+      { "name": "plots", "type": "map", "target": "crop" }
+    ],
+    "crop": [
+      { "name": "planter", "type": "string" },
+      { "name": "ready_at", "type": "string" }
+    ]
+  }
+}

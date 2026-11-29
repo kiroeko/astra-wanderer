@@ -73,3 +73,30 @@ func TestRealtimeFingerprintCoversTemplateInitialData(t *testing.T) {
 		t.Fatalf("the public template contract changed: %s, %s, %v", publicBefore, publicAfter, err)
 	}
 }
+
+func TestRealtimeFingerprintCoversStateGraph(t *testing.T) {
+	graph := func(scalar string) *netcode.StateGraph {
+		t.Helper()
+		parsed, err := netcode.ParseStateGraph([]byte(`{"version":1,"collection":"doors","root":"room",` +
+			`"types":{"room":[{"name":"angle","type":"` + scalar + `"}]}}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return parsed
+	}
+	c := &Catalog{modes: []backend.Mode{{Key: "arena"}, {Key: "field", Options: netcode.RoomOptions{
+		StateGraphs: []*netcode.StateGraph{graph("float64")},
+	}}}}
+	first, err := c.RealtimeFingerprints("same-release")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.modes[1].Options.StateGraphs[0] = graph("int64")
+	next, err := c.RealtimeFingerprints("same-release")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if next["field"] == first["field"] || next["arena"] != first["arena"] {
+		t.Fatal("only the room family using the changed graph must change its fingerprint")
+	}
+}

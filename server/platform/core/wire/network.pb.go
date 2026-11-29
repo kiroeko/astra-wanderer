@@ -854,6 +854,8 @@ type CollectionContract struct {
 	Collection       string                 `protobuf:"bytes,1,opt,name=collection,proto3" json:"collection,omitempty"`
 	Fields           map[string]string      `protobuf:"bytes,2,rep,name=fields,proto3" json:"fields,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	UnreliableFields []string               `protobuf:"bytes,3,rep,name=unreliable_fields,json=unreliableFields,proto3" json:"unreliable_fields,omitempty"`
+	// SHA-256 of the shared graph definition. Graph contracts have no flat fields.
+	GraphFingerprint []byte `protobuf:"bytes,4,opt,name=graph_fingerprint,json=graphFingerprint,proto3" json:"graph_fingerprint,omitempty"`
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache
 }
@@ -905,6 +907,13 @@ func (x *CollectionContract) GetFields() map[string]string {
 func (x *CollectionContract) GetUnreliableFields() []string {
 	if x != nil {
 		return x.UnreliableFields
+	}
+	return nil
+}
+
+func (x *CollectionContract) GetGraphFingerprint() []byte {
+	if x != nil {
+		return x.GraphFingerprint
 	}
 	return nil
 }
@@ -2410,13 +2419,14 @@ const file_astra_v1_network_proto_rawDesc = "" +
 	"\x05epoch\x18\x01 \x01(\x04R\x05epoch\x12#\n" +
 	"\rbaseline_tick\x18\x02 \x01(\x04R\fbaselineTick\"X\n" +
 	"\x0eStateContracts\x12F\n" +
-	"\vcollections\x18\x01 \x03(\v2$.astra.network.v1.CollectionContractR\vcollections\"\xe6\x01\n" +
+	"\vcollections\x18\x01 \x03(\v2$.astra.network.v1.CollectionContractR\vcollections\"\x93\x02\n" +
 	"\x12CollectionContract\x12\x1e\n" +
 	"\n" +
 	"collection\x18\x01 \x01(\tR\n" +
 	"collection\x12H\n" +
 	"\x06fields\x18\x02 \x03(\v20.astra.network.v1.CollectionContract.FieldsEntryR\x06fields\x12+\n" +
-	"\x11unreliable_fields\x18\x03 \x03(\tR\x10unreliableFields\x1a9\n" +
+	"\x11unreliable_fields\x18\x03 \x03(\tR\x10unreliableFields\x12+\n" +
+	"\x11graph_fingerprint\x18\x04 \x01(\fR\x10graphFingerprint\x1a9\n" +
 	"\vFieldsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x82\x01\n" +

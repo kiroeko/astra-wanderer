@@ -1,6 +1,8 @@
 # 类型化房间状态 v1
 
-同一份 JSON 文件声明一类对象的记录集合和字段。Go 的 `ParseStateSchema` 和 C# 的 `StateSchema.Parse` 在载入时校验版本、字段类型和重名。玩法负责分发该文件，并在两端绑定对象。例如北门可声明开合角度、已使用次数及提示文字。[完整示例](../../network/examples/switch.schema.json)
+房间可以声明独立标量字段，也可以声明包含节点和关系的[状态对象图](#状态对象图)。两种形态都由 Go 权威发布，C# 订阅提交后的状态。
+
+标量 Schema 用一份 JSON 文件声明一类对象的记录集合和字段。Go 的 `ParseStateSchema` 和 C# 的 `StateSchema.Parse` 在载入时校验版本、字段类型和重名。玩法负责分发该文件，并在两端绑定对象。例如北门可声明开合角度、已使用次数及提示文字。[完整示例](../../network/examples/switch.schema.json)
 
 创建房间时将声明加入 `RoomOptions.StateSchemas`。使用托管玩法时，入口在 `backend.Mode.Options.StateSchemas`。首次加入和重连均通过 `Welcome.state_contracts` 发布集合、字段类型和可丢弃字段，目录上限 8 KiB。SDK 在激活房间前检查已绑定的声明，运行中新增绑定时也检查当前目录。服务端可以增加字段。客户端要求的集合或字段缺失、字段类型或交付方式改变时，错误包含具体名称，类型不同时还会报告双方类型。单个对象的可选字段仍可在运行中出现和移除。房间没有声明集合时发送空目录。握手缺少目录时，SDK 会拒绝进入房间。
 
@@ -93,3 +95,46 @@ options.ProjectionPriority = func(observer netcode.ActorState, field netcode.Roo
 ```
 
 启用后，每包先给所有字段的公平轮转预留四分之一的字节和条目配额，再按 `High`、`Normal`、`Low` 选择剩余候选。每席每次最多检查 256 个锚点，两个游标随发布推进。发送槽等待网络循环时，房间继续用当前绝对值刷新同一轮转区间。启用优先级也遵守每包 16 KiB、128 条的协议限制。优先级只影响可丢弃值的选取。字段建立、移除、可靠提交、AOI 及个人归属仍由原有规则决定。 [优先级与慢席轮转回归](../../server/platform/core/netcode/record_projection_priority_test.go)
+
+## 状态对象图
+
+`StateGraph` 允许用一份 v1 JSON 声明根类型、节点类型、标量字段、单个引用 `ref`、具名集合 `map` 和有序集合 `list`。例如共耕农场是 `farm → plots[地块ID] → crop`。多个关系可以指向同一节点，也可以形成环。节点在同一根内用稳定 ID 标识，客户端在节点仍可见时保留节点实例。客户端从权威视图读取数据，通过现有命令提交玩家意图。[农场的共享声明](../../server/game/farm/state.schema.json)
+
+```go
+type Farm struct {
+    ID    string
+    Plots map[string]*Crop
+}
+
+type Crop struct {
+    ID      string
+    Planter string
+    ReadyAt string `json:"ready_at"`
+}
+
+schema, err := netcode.ParseStateGraph(definition)
+if err != nil { return err }
+options.StateGraphs = []*netcode.StateGraph{schema}
+binding, err := schema.Bind(0, &farm)
+if err != nil { return err }
+// Publish once after gameplay updates ordinary struct fields, map entries or references.
+frame.Records, err = binding.AppendRecords(frame.Records)
+```
+
+Go 在发布时读取该绑定下所有可达节点，自动识别字段、引用和集合变化，并复用未变字段的编码。每席的可靠补丁只发送其视图内实际变化的键。区域对象调用 `AppendRegionChanges` 后只产生这次发布的变更，可在同一 tick 的玩法修改结束后仅发布受影响的根。根下各节点使用同一归属与位置，`VisibleRecord` 收到根 ID 并决定整个根的可见性。区域根离开视野、销毁或失去权限时，其节点与关系一起移除。跨度大的实体分别绑定到各自的区域根，以免把远处对象带入本席视图。
+
+```csharp
+using var farm = StateGraph.Parse(File.ReadAllText(path)).Bind(client);
+farm.Updated += update =>
+{
+    var crop = farm.FindRoot("farm")?.Map("plots").GetValueOrDefault("1");
+    var planter = crop?.Get<string>("planter");
+    UpdatePlot(planter, update.Tick);
+};
+```
+
+C# 使用 `Reference`、`Map` 和 `List` 读取关系，用 `TryGet<T>` 区分缺失字段与零值。完整可靠补丁提交后才触发 `Updated`，同一步依赖记录的玩法效果此后可读。初次加入、重连与重新进入可见区域都从权威记录建立所需节点。新增、移除或更换链接与其节点数据在同一个记录版本内生效。
+
+握手通过 `CollectionContract.graph_fingerprint` 发送共享 JSON 原始 UTF-8 字节的 SHA-256。构建两端时应使用同一份文件，包含相同换行。每根最多 4,096 条记录，并遵守房间与每席的记录预算。节点、字段和映射键用最多 32 个小写 ASCII 字母、数字、下划线或连字符。合成键最多 48 个字符。对象图使用可靠记录交付，标量 Schema 可另行承担高频可丢弃投影。
+
+记录键采用 `根ID.节点ID` 标明节点类型，`根ID.节点ID.字段` 放标量或引用目标 ID，`根ID.节点ID.字段.条目` 放集合成员的目标 ID。列表条目用从零开始的连续十进制索引。节点从根不可达时退出视图。若从列表中间插入元素，后移的索引也有变化。频繁以 ID 增删的集合适用 `map`。发送仍走现有 v1 的基线、AOI 和可靠分片。[房间补丁验收](../../server/platform/core/netcode/state_graph_test.go) · [C# 图与分片验收](../../client/network/Astra.Network.Tests/StateGraphChecks.cs)

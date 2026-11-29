@@ -24,6 +24,8 @@ internal sealed class RoomRecordReplica
     internal bool Ready { get; private set; }
     internal ulong Tick { get; private set; }
     internal ulong InputAcknowledged { get; private set; }
+    internal event Action<bool, IReadOnlyDictionary<RoomRecordKey, ReadOnlyMemory<byte>>, IReadOnlyCollection<RoomRecordKey>>? Committed;
+    internal event System.Action? Resetting;
 
     internal void Reset()
     {
@@ -34,6 +36,7 @@ internal sealed class RoomRecordReplica
         _projected.Clear();
         _unreliableFields.Clear();
         ClearParts();
+        Resetting?.Invoke();
     }
 
     internal void BeginBaseline(Welcome welcome)
@@ -160,6 +163,7 @@ internal sealed class RoomRecordReplica
         int size = _viewBytes - _replacedBytes + _upsertBytes;
         if (_records.Count - _removed.Count + _newKeys > MaxRecords || size > MaxViewBytes)
             throw new InvalidDataException("Room record view exceeds capacity.");
+        var baseline = !Ready;
         foreach (var key in _removed)
         {
             _records.Remove(key);
@@ -184,7 +188,14 @@ internal sealed class RoomRecordReplica
         Ready = true;
         Tick = _pendingTick;
         InputAcknowledged = _pendingInput;
-        ClearParts();
+        try
+        {
+            Committed?.Invoke(baseline, _upserts, _removed);
+        }
+        finally
+        {
+            ClearParts();
+        }
     }
 
     private void ClearParts()

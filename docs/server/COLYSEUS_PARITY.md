@@ -16,7 +16,7 @@
 | 广播、定向、分包、合并、消息时序 | 已接入角色及区域的发送策略。`actor_interest.go`、`records.go`、`server.go:flush` 过滤并缓存可见视图，给小型可靠消息留通路。 | `Room.ts:batchMessages/broadcast` 允许模式显式分组和补丁后发送。Astra 缺少“依赖某个记录修订的可靠事件”的通用客户端屏障，不能从事件先到推断区域大包已拼完。 |
 | 权威时间、输入队列、心跳与回滚 | 已接入。`netcode/step_inputs.go`、`rewind.go`、C# `ServerClock.cs`、`RollbackBuffer.cs` 实现确认、回滚重放、插值、短时外推与回溯。 | `core/src/input/types.ts` 还提供每类输入的缺帧填充值、按字段清洗与消费策略，`Room.ts:setFixedTimestep` 可做物理子步。Astra 现有固定输入序列与持续移动分别处理，通用策略和可选子步待需要这些语义的玩法验收。 |
 | 权威可见性、增量、晚加入基线 | 已接入。`netcode/actor_interest.go`、`region_metrics.go`、`record_selection.go` 实现按九宫格、所有者、多席共享视图与晚加入基线。 | Colyseus 的 `SchemaSerializer.ts` 有共享与按客户端视图编码缓存。Astra 使用自有九宫格和分帧分页，另有 5,120 扇门与慢席实测。[区域验收](../network/OPEN_WORLD_AOI.md) |
-| 玩法状态表达、字段的交付选择 | 部分。`state_schema.go` 支持 bool、int64、float64、string 与可选标量，`RoomRecord` 使用可靠更新，`Actor` 快照可替换。 | `SchemaSerializer.ts:applyPatches` 和 `applyUnreliablePatches` 所在实现支持对象图视图与独立不可靠字段流。Astra 尚需手拆集合与引用，玩法不能为任意自定义字段选择后到覆盖。验收集合插删、包乱序、重连基线与慢席。 |
+| 玩法状态表达、字段的交付选择 | 已有共享 `StateGraph`，按可见根交付嵌套节点、引用和集合变更。标量 Schema 可声明独立可丢弃投影。 | Colyseus 对每个实例记录修改。Astra 在绑定根发布时检测变化，沿用可靠记录批次。测试覆盖集合插删、单字段补丁、重连基线与 AOI 退出后重入。[状态契约](../network/STATE_SCHEMA.md#状态对象图) |
 | 预测对象和表现事件 | 部分。`GameClient.TryQueuePredictedAction` 可获确认或回退，`RollbackBuffer` 重演自定义逻辑。 | `sdk/src/predict/predictedSpawns.ts`、`predictedEvents.ts` 提供预测实例与权威对象配对、拒绝、超时和去重。Astra 尚无对应玩法可复用的实体配对 API。验收预测投射物确认时只出现一份。 |
 | 重连策略 | 部分。席位恢复、动作序号和输入补交已在 SDK 与实际玩法测试。`GameClient.cs` 提供重连入口。 | `sdk/src/Reconnection.ts` 将自动重试次数、退避、断网发送缓冲封装在 SDK。需区分 UI 中一次重连与所有接入者能复用的重试策略，并验收遇明确拒绝及时停止。 |
 | 录制与恢复 | Astra 自有确定性录制、逐 tick 摘要、前缀校验和回放定位见 `netcode/replay*.go`，持久农场可换宿主重开。 | Colyseus `utils/DevMode.ts`、`Room.ts:onCacheRoom/onRestoreRoom` 是开发期恢复。二者均不能据此宣称生产中实时战斗房可无缝移宿主。验收应强停正在施法的房间，比对另一节点的 NPC、输入确认、Buff 与资产。 |

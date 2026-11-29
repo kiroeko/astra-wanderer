@@ -59,78 +59,79 @@ namespace Astra.Network.Wire {
             "GBMgASgIQh8KHV9tYXhfdmlld19leHRyYXBvbGF0aW9uX3RpY2tzIjIKCldl",
             "bGNvbWVBY2sSDQoFZXBvY2gYASABKAQSFQoNYmFzZWxpbmVfdGljaxgCIAEo",
             "BCJLCg5TdGF0ZUNvbnRyYWN0cxI5Cgtjb2xsZWN0aW9ucxgBIAMoCzIkLmFz",
-            "dHJhLm5ldHdvcmsudjEuQ29sbGVjdGlvbkNvbnRyYWN0IrQBChJDb2xsZWN0",
+            "dHJhLm5ldHdvcmsudjEuQ29sbGVjdGlvbkNvbnRyYWN0Is8BChJDb2xsZWN0",
             "aW9uQ29udHJhY3QSEgoKY29sbGVjdGlvbhgBIAEoCRJACgZmaWVsZHMYAiAD",
             "KAsyMC5hc3RyYS5uZXR3b3JrLnYxLkNvbGxlY3Rpb25Db250cmFjdC5GaWVs",
-            "ZHNFbnRyeRIZChF1bnJlbGlhYmxlX2ZpZWxkcxgDIAMoCRotCgtGaWVsZHNF",
-            "bnRyeRILCgNrZXkYASABKAkSDQoFdmFsdWUYAiABKAk6AjgBImMKCklucHV0",
-            "QmF0Y2gSDQoFZXBvY2gYASABKAQSFgoOZmlyc3Rfc2VxdWVuY2UYAiABKAQS",
-            "LgoHc2FtcGxlcxgDIAMoCzIdLmFzdHJhLm5ldHdvcmsudjEuSW5wdXRTYW1w",
-            "bGUiMwoLSW5wdXRTYW1wbGUSEwoLY2xpZW50X3RpY2sYASABKAQSDwoHcGF5",
-            "bG9hZBgCIAEoDCIrCglSZWNvcmRLZXkSEgoKY29sbGVjdGlvbhgBIAEoCRIK",
-            "CgJpZBgCIAEoCSJFCgtTdGF0ZVJlY29yZBIoCgNrZXkYASABKAsyGy5hc3Ry",
-            "YS5uZXR3b3JrLnYxLlJlY29yZEtleRIMCgRkYXRhGAIgASgMIs0BCgtSZWNv",
-            "cmRQYXRjaBINCgVlcG9jaBgBIAEoBBIMCgR0aWNrGAIgASgEEi4KB3Vwc2Vy",
-            "dHMYAyADKAsyHS5hc3RyYS5uZXR3b3JrLnYxLlN0YXRlUmVjb3JkEiwKB3Jl",
-            "bW92ZWQYBCADKAsyGy5hc3RyYS5uZXR3b3JrLnYxLlJlY29yZEtleRIbChNs",
-            "YXN0X2lucHV0X3NlcXVlbmNlGAUgASgEEhIKCnBhcnRfaW5kZXgYBiABKA0S",
-            "EgoKbW9yZV9wYXJ0cxgHIAEoCCJhChBSZWNvcmRQcm9qZWN0aW9uEg0KBWVw",
-            "b2NoGAEgASgEEgwKBHRpY2sYAiABKAQSMAoFaXRlbXMYAyADKAsyIS5hc3Ry",
-            "YS5uZXR3b3JrLnYxLlByb2plY3RlZFJlY29yZCJeCg9Qcm9qZWN0ZWRSZWNv",
-            "cmQSKAoDa2V5GAEgASgLMhsuYXN0cmEubmV0d29yay52MS5SZWNvcmRLZXkS",
-            "EwoLYW5jaG9yX3RpY2sYAiABKAQSDAoEZGF0YRgDIAEoDCI9CgRNb3ZlEg0K",
-            "BWVwb2NoGAEgASgEEhAKCHNlcXVlbmNlGAIgASgEEgkKAXgYAyABKBESCQoB",
-            "ehgEIAEoESKJAQoGQWN0aW9uEg0KBWVwb2NoGAEgASgEEhAKCHNlcXVlbmNl",
-            "GAIgASgEEgwKBGtpbmQYAyABKA0SEwoLaXNzdWVkX3RpY2sYBCABKAQSDwoH",
-            "cGF5bG9hZBgGIAEoDBIqCgR2aWV3GAcgASgLMhwuYXN0cmEubmV0d29yay52",
-            "MS5SZW5kZXJWaWV3ImIKClJlbmRlclZpZXcSEQoJZnJvbV90aWNrGAEgASgE",
-            "Eg8KB3RvX3RpY2sYAiABKAQSEAoIZnJhY3Rpb24YAyABKA0SHgoWZXh0cmFw",
-            "b2xhdGlvbl9mcmFjdGlvbhgEIAEoDSIyCgtBY3RvclN0YXR1cxIKCgJpZBgB",
-            "IAEoDRIXCg9leHBpcmVzX2F0X3RpY2sYAiABKAQifAoQUHJlZGljdGlvbk9y",
-            "aWdpbhIQCghhY3Rvcl9pZBgBIAEoDRIzCgZzdHJlYW0YAiABKA4yIy5hc3Ry",
-            "YS5uZXR3b3JrLnYxLklucHV0T3JpZ2luU3RyZWFtEhAKCHNlcXVlbmNlGAMg",
-            "ASgEEg8KB29yZGluYWwYBCABKA0i7AEKBUFjdG9yEgoKAmlkGAEgASgNEgkK",
-            "AXgYAiABKBESCQoBehgDIAEoERINCgVzcGFjZRgEIAEoDRIXCg9tb3Rpb25f",
-            "cmV2aXNpb24YBSABKA0SGwoTbW92ZV91bml0c19wZXJfdGljaxgGIAEoERIM",
-            "CgRkYXRhGAcgASgMEi8KCHN0YXR1c2VzGAwgAygLMh0uYXN0cmEubmV0d29y",
-            "ay52MS5BY3RvclN0YXR1cxI9ChFwcmVkaWN0aW9uX29yaWdpbhgNIAEoCzIi",
-            "LmFzdHJhLm5ldHdvcmsudjEuUHJlZGljdGlvbk9yaWdpbiKJAQoIU25hcHNo",
-            "b3QSDQoFZXBvY2gYASABKAQSDAoEdGljaxgCIAEoBBIaChJsYXN0X21vdmVf",
-            "c2VxdWVuY2UYAyABKAQSJwoGYWN0b3JzGAQgAygLMhcuYXN0cmEubmV0d29y",
-            "ay52MS5BY3RvchIbChNsYXN0X2lucHV0X3NlcXVlbmNlGAUgASgEIl0KDFNu",
-            "YXBzaG90UGFydBINCgVlcG9jaBgBIAEoBBIMCgR0aWNrGAIgASgEEhMKC3Rv",
-            "dGFsX2J5dGVzGAMgASgNEg0KBWluZGV4GAQgASgNEgwKBGRhdGEYBSABKAwi",
-            "egoMQWN0aW9uUmVzdWx0Eg0KBWVwb2NoGAEgASgEEhAKCHNlcXVlbmNlGAIg",
-            "ASgEEgwKBHRpY2sYAyABKAQSKgoEY29kZRgEIAEoDjIcLmFzdHJhLm5ldHdv",
-            "cmsudjEuUmVzdWx0Q29kZRIPCgdwYXlsb2FkGAUgASgMIqgBCgpXb3JsZEV2",
-            "ZW50EgwKBGtpbmQYASABKA0SDgoGc291cmNlGAIgASgNEg4KBnRhcmdldBgD",
-            "IAEoDRINCgV2YWx1ZRgEIAEoERIPCgdwYXlsb2FkGAUgASgMEg0KBWluZGV4",
-            "GAYgASgNEj0KEXByZWRpY3Rpb25fb3JpZ2luGAcgASgLMiIuYXN0cmEubmV0",
-            "d29yay52MS5QcmVkaWN0aW9uT3JpZ2luIooBCgZFdmVudHMSDQoFZXBvY2gY",
-            "ASABKAQSDAoEdGljaxgCIAEoBBIrCgVpdGVtcxgDIAMoCzIcLmFzdHJhLm5l",
-            "dHdvcmsudjEuV29ybGRFdmVudBIfChJhZnRlcl9yZWNvcmRzX3RpY2sYBCAB",
-            "KARIAIgBAUIVChNfYWZ0ZXJfcmVjb3Jkc190aWNrIiQKBFBpbmcSDQoFZXBv",
-            "Y2gYASABKAQSDQoFbm9uY2UYAiABKAQiOQoEUG9uZxINCgVlcG9jaBgBIAEo",
-            "BBINCgVub25jZRgCIAEoBBITCgtzZXJ2ZXJfdGljaxgDIAEoBCJGCgdGYWls",
-            "dXJlEisKBGNvZGUYASABKA4yHS5hc3RyYS5uZXR3b3JrLnYxLkZhaWx1cmVD",
-            "b2RlEg4KBnJlYXNvbhgCIAEoCSp2ChFJbnB1dE9yaWdpblN0cmVhbRIjCh9J",
-            "TlBVVF9PUklHSU5fU1RSRUFNX1VOU1BFQ0lGSUVEEAASHgoaSU5QVVRfT1JJ",
-            "R0lOX1NUUkVBTV9BQ1RJT04QARIcChhJTlBVVF9PUklHSU5fU1RSRUFNX1NU",
-            "RVAQAiq2AQoKUmVzdWx0Q29kZRIbChdSRVNVTFRfQ09ERV9VTlNQRUNJRklF",
-            "RBAAEhcKE1JFU1VMVF9DT0RFX0FQUExJRUQQARIYChRSRVNVTFRfQ09ERV9S",
-            "RUpFQ1RFRBACEhcKE1JFU1VMVF9DT0RFX0VYUElSRUQQAxIhCh1SRVNVTFRf",
-            "Q09ERV9BTFJFQURZX1BST0NFU1NFRBAEEhwKGFJFU1VMVF9DT0RFX09VVF9P",
-            "Rl9PUkRFUhAFKv0CCgtGYWlsdXJlQ29kZRIcChhGQUlMVVJFX0NPREVfVU5T",
-            "UEVDSUZJRUQQABIZChVGQUlMVVJFX0NPREVfUFJPVE9DT0wQARIfChtGQUlM",
-            "VVJFX0NPREVfUk9PTV9OT1RfRk9VTkQQAhIdChlGQUlMVVJFX0NPREVfVU5B",
-            "VVRIT1JJWkVEEAMSGgoWRkFJTFVSRV9DT0RFX1JPT01fRlVMTBAEEh8KG0ZB",
-            "SUxVUkVfQ09ERV9SRVNVTUVfRVhQSVJFRBAFEhsKF0ZBSUxVUkVfQ09ERV9P",
-            "VkVSTE9BREVEEAYSHAoYRkFJTFVSRV9DT0RFX1JPT01fQ0xPU0VEEAcSIAoc",
-            "RkFJTFVSRV9DT0RFX0lERU5USVRZX0lOX1VTRRAIEiIKHkZBSUxVUkVfQ09E",
-            "RV9SRUNPUkRfVklFV19MSU1JVBAJEh4KGkZBSUxVUkVfQ09ERV9KT0lOX1JF",
-            "SkVDVEVEEAoSFwoTRkFJTFVSRV9DT0RFX0tJQ0tFRBALQldaQGdpdGh1Yi5j",
-            "b20va2lyb2Vrby9hc3RyYS13YW5kZXJlci9zZXJ2ZXIvcGxhdGZvcm0vY29y",
-            "ZS93aXJlO3dpcmWqAhJBc3RyYS5OZXR3b3JrLldpcmViBnByb3RvMw=="));
+            "ZHNFbnRyeRIZChF1bnJlbGlhYmxlX2ZpZWxkcxgDIAMoCRIZChFncmFwaF9m",
+            "aW5nZXJwcmludBgEIAEoDBotCgtGaWVsZHNFbnRyeRILCgNrZXkYASABKAkS",
+            "DQoFdmFsdWUYAiABKAk6AjgBImMKCklucHV0QmF0Y2gSDQoFZXBvY2gYASAB",
+            "KAQSFgoOZmlyc3Rfc2VxdWVuY2UYAiABKAQSLgoHc2FtcGxlcxgDIAMoCzId",
+            "LmFzdHJhLm5ldHdvcmsudjEuSW5wdXRTYW1wbGUiMwoLSW5wdXRTYW1wbGUS",
+            "EwoLY2xpZW50X3RpY2sYASABKAQSDwoHcGF5bG9hZBgCIAEoDCIrCglSZWNv",
+            "cmRLZXkSEgoKY29sbGVjdGlvbhgBIAEoCRIKCgJpZBgCIAEoCSJFCgtTdGF0",
+            "ZVJlY29yZBIoCgNrZXkYASABKAsyGy5hc3RyYS5uZXR3b3JrLnYxLlJlY29y",
+            "ZEtleRIMCgRkYXRhGAIgASgMIs0BCgtSZWNvcmRQYXRjaBINCgVlcG9jaBgB",
+            "IAEoBBIMCgR0aWNrGAIgASgEEi4KB3Vwc2VydHMYAyADKAsyHS5hc3RyYS5u",
+            "ZXR3b3JrLnYxLlN0YXRlUmVjb3JkEiwKB3JlbW92ZWQYBCADKAsyGy5hc3Ry",
+            "YS5uZXR3b3JrLnYxLlJlY29yZEtleRIbChNsYXN0X2lucHV0X3NlcXVlbmNl",
+            "GAUgASgEEhIKCnBhcnRfaW5kZXgYBiABKA0SEgoKbW9yZV9wYXJ0cxgHIAEo",
+            "CCJhChBSZWNvcmRQcm9qZWN0aW9uEg0KBWVwb2NoGAEgASgEEgwKBHRpY2sY",
+            "AiABKAQSMAoFaXRlbXMYAyADKAsyIS5hc3RyYS5uZXR3b3JrLnYxLlByb2pl",
+            "Y3RlZFJlY29yZCJeCg9Qcm9qZWN0ZWRSZWNvcmQSKAoDa2V5GAEgASgLMhsu",
+            "YXN0cmEubmV0d29yay52MS5SZWNvcmRLZXkSEwoLYW5jaG9yX3RpY2sYAiAB",
+            "KAQSDAoEZGF0YRgDIAEoDCI9CgRNb3ZlEg0KBWVwb2NoGAEgASgEEhAKCHNl",
+            "cXVlbmNlGAIgASgEEgkKAXgYAyABKBESCQoBehgEIAEoESKJAQoGQWN0aW9u",
+            "Eg0KBWVwb2NoGAEgASgEEhAKCHNlcXVlbmNlGAIgASgEEgwKBGtpbmQYAyAB",
+            "KA0SEwoLaXNzdWVkX3RpY2sYBCABKAQSDwoHcGF5bG9hZBgGIAEoDBIqCgR2",
+            "aWV3GAcgASgLMhwuYXN0cmEubmV0d29yay52MS5SZW5kZXJWaWV3ImIKClJl",
+            "bmRlclZpZXcSEQoJZnJvbV90aWNrGAEgASgEEg8KB3RvX3RpY2sYAiABKAQS",
+            "EAoIZnJhY3Rpb24YAyABKA0SHgoWZXh0cmFwb2xhdGlvbl9mcmFjdGlvbhgE",
+            "IAEoDSIyCgtBY3RvclN0YXR1cxIKCgJpZBgBIAEoDRIXCg9leHBpcmVzX2F0",
+            "X3RpY2sYAiABKAQifAoQUHJlZGljdGlvbk9yaWdpbhIQCghhY3Rvcl9pZBgB",
+            "IAEoDRIzCgZzdHJlYW0YAiABKA4yIy5hc3RyYS5uZXR3b3JrLnYxLklucHV0",
+            "T3JpZ2luU3RyZWFtEhAKCHNlcXVlbmNlGAMgASgEEg8KB29yZGluYWwYBCAB",
+            "KA0i7AEKBUFjdG9yEgoKAmlkGAEgASgNEgkKAXgYAiABKBESCQoBehgDIAEo",
+            "ERINCgVzcGFjZRgEIAEoDRIXCg9tb3Rpb25fcmV2aXNpb24YBSABKA0SGwoT",
+            "bW92ZV91bml0c19wZXJfdGljaxgGIAEoERIMCgRkYXRhGAcgASgMEi8KCHN0",
+            "YXR1c2VzGAwgAygLMh0uYXN0cmEubmV0d29yay52MS5BY3RvclN0YXR1cxI9",
+            "ChFwcmVkaWN0aW9uX29yaWdpbhgNIAEoCzIiLmFzdHJhLm5ldHdvcmsudjEu",
+            "UHJlZGljdGlvbk9yaWdpbiKJAQoIU25hcHNob3QSDQoFZXBvY2gYASABKAQS",
+            "DAoEdGljaxgCIAEoBBIaChJsYXN0X21vdmVfc2VxdWVuY2UYAyABKAQSJwoG",
+            "YWN0b3JzGAQgAygLMhcuYXN0cmEubmV0d29yay52MS5BY3RvchIbChNsYXN0",
+            "X2lucHV0X3NlcXVlbmNlGAUgASgEIl0KDFNuYXBzaG90UGFydBINCgVlcG9j",
+            "aBgBIAEoBBIMCgR0aWNrGAIgASgEEhMKC3RvdGFsX2J5dGVzGAMgASgNEg0K",
+            "BWluZGV4GAQgASgNEgwKBGRhdGEYBSABKAwiegoMQWN0aW9uUmVzdWx0Eg0K",
+            "BWVwb2NoGAEgASgEEhAKCHNlcXVlbmNlGAIgASgEEgwKBHRpY2sYAyABKAQS",
+            "KgoEY29kZRgEIAEoDjIcLmFzdHJhLm5ldHdvcmsudjEuUmVzdWx0Q29kZRIP",
+            "CgdwYXlsb2FkGAUgASgMIqgBCgpXb3JsZEV2ZW50EgwKBGtpbmQYASABKA0S",
+            "DgoGc291cmNlGAIgASgNEg4KBnRhcmdldBgDIAEoDRINCgV2YWx1ZRgEIAEo",
+            "ERIPCgdwYXlsb2FkGAUgASgMEg0KBWluZGV4GAYgASgNEj0KEXByZWRpY3Rp",
+            "b25fb3JpZ2luGAcgASgLMiIuYXN0cmEubmV0d29yay52MS5QcmVkaWN0aW9u",
+            "T3JpZ2luIooBCgZFdmVudHMSDQoFZXBvY2gYASABKAQSDAoEdGljaxgCIAEo",
+            "BBIrCgVpdGVtcxgDIAMoCzIcLmFzdHJhLm5ldHdvcmsudjEuV29ybGRFdmVu",
+            "dBIfChJhZnRlcl9yZWNvcmRzX3RpY2sYBCABKARIAIgBAUIVChNfYWZ0ZXJf",
+            "cmVjb3Jkc190aWNrIiQKBFBpbmcSDQoFZXBvY2gYASABKAQSDQoFbm9uY2UY",
+            "AiABKAQiOQoEUG9uZxINCgVlcG9jaBgBIAEoBBINCgVub25jZRgCIAEoBBIT",
+            "CgtzZXJ2ZXJfdGljaxgDIAEoBCJGCgdGYWlsdXJlEisKBGNvZGUYASABKA4y",
+            "HS5hc3RyYS5uZXR3b3JrLnYxLkZhaWx1cmVDb2RlEg4KBnJlYXNvbhgCIAEo",
+            "CSp2ChFJbnB1dE9yaWdpblN0cmVhbRIjCh9JTlBVVF9PUklHSU5fU1RSRUFN",
+            "X1VOU1BFQ0lGSUVEEAASHgoaSU5QVVRfT1JJR0lOX1NUUkVBTV9BQ1RJT04Q",
+            "ARIcChhJTlBVVF9PUklHSU5fU1RSRUFNX1NURVAQAiq2AQoKUmVzdWx0Q29k",
+            "ZRIbChdSRVNVTFRfQ09ERV9VTlNQRUNJRklFRBAAEhcKE1JFU1VMVF9DT0RF",
+            "X0FQUExJRUQQARIYChRSRVNVTFRfQ09ERV9SRUpFQ1RFRBACEhcKE1JFU1VM",
+            "VF9DT0RFX0VYUElSRUQQAxIhCh1SRVNVTFRfQ09ERV9BTFJFQURZX1BST0NF",
+            "U1NFRBAEEhwKGFJFU1VMVF9DT0RFX09VVF9PRl9PUkRFUhAFKv0CCgtGYWls",
+            "dXJlQ29kZRIcChhGQUlMVVJFX0NPREVfVU5TUEVDSUZJRUQQABIZChVGQUlM",
+            "VVJFX0NPREVfUFJPVE9DT0wQARIfChtGQUlMVVJFX0NPREVfUk9PTV9OT1Rf",
+            "Rk9VTkQQAhIdChlGQUlMVVJFX0NPREVfVU5BVVRIT1JJWkVEEAMSGgoWRkFJ",
+            "TFVSRV9DT0RFX1JPT01fRlVMTBAEEh8KG0ZBSUxVUkVfQ09ERV9SRVNVTUVf",
+            "RVhQSVJFRBAFEhsKF0ZBSUxVUkVfQ09ERV9PVkVSTE9BREVEEAYSHAoYRkFJ",
+            "TFVSRV9DT0RFX1JPT01fQ0xPU0VEEAcSIAocRkFJTFVSRV9DT0RFX0lERU5U",
+            "SVRZX0lOX1VTRRAIEiIKHkZBSUxVUkVfQ09ERV9SRUNPUkRfVklFV19MSU1J",
+            "VBAJEh4KGkZBSUxVUkVfQ09ERV9KT0lOX1JFSkVDVEVEEAoSFwoTRkFJTFVS",
+            "RV9DT0RFX0tJQ0tFRBALQldaQGdpdGh1Yi5jb20va2lyb2Vrby9hc3RyYS13",
+            "YW5kZXJlci9zZXJ2ZXIvcGxhdGZvcm0vY29yZS93aXJlO3dpcmWqAhJBc3Ry",
+            "YS5OZXR3b3JrLldpcmViBnByb3RvMw=="));
       descriptor = pbr::FileDescriptor.FromGeneratedCode(descriptorData,
           new pbr::FileDescriptor[] { },
           new pbr::GeneratedClrTypeInfo(new[] {typeof(global::Astra.Network.Wire.InputOriginStream), typeof(global::Astra.Network.Wire.ResultCode), typeof(global::Astra.Network.Wire.FailureCode), }, null, new pbr::GeneratedClrTypeInfo[] {
@@ -139,7 +140,7 @@ namespace Astra.Network.Wire {
             new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Wire.Welcome), global::Astra.Network.Wire.Welcome.Parser, new[]{ "Version", "Room", "ActorId", "ResumeToken", "TicksPerSecond", "MoveIntervalTicks", "SnapshotIntervalTicks", "RewindTicks", "ActionAgeTicks", "LastActionSequence", "Baseline", "MaxPendingActions", "MaxActionLeadTicks", "Records", "InputQueueSize", "MaxViewExtrapolationTicks", "StateContracts", "RecordBaselinePending", "StateLaneRequiresAck" }, new[]{ "MaxViewExtrapolationTicks" }, null, null, null),
             new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Wire.WelcomeAck), global::Astra.Network.Wire.WelcomeAck.Parser, new[]{ "Epoch", "BaselineTick" }, null, null, null, null),
             new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Wire.StateContracts), global::Astra.Network.Wire.StateContracts.Parser, new[]{ "Collections" }, null, null, null, null),
-            new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Wire.CollectionContract), global::Astra.Network.Wire.CollectionContract.Parser, new[]{ "Collection", "Fields", "UnreliableFields" }, null, null, null, new pbr::GeneratedClrTypeInfo[] { null, }),
+            new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Wire.CollectionContract), global::Astra.Network.Wire.CollectionContract.Parser, new[]{ "Collection", "Fields", "UnreliableFields", "GraphFingerprint" }, null, null, null, new pbr::GeneratedClrTypeInfo[] { null, }),
             new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Wire.InputBatch), global::Astra.Network.Wire.InputBatch.Parser, new[]{ "Epoch", "FirstSequence", "Samples" }, null, null, null, null),
             new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Wire.InputSample), global::Astra.Network.Wire.InputSample.Parser, new[]{ "ClientTick", "Payload" }, null, null, null, null),
             new pbr::GeneratedClrTypeInfo(typeof(global::Astra.Network.Wire.RecordKey), global::Astra.Network.Wire.RecordKey.Parser, new[]{ "Collection", "Id" }, null, null, null, null),
@@ -2847,6 +2848,7 @@ namespace Astra.Network.Wire {
       collection_ = other.collection_;
       fields_ = other.fields_.Clone();
       unreliableFields_ = other.unreliableFields_.Clone();
+      graphFingerprint_ = other.graphFingerprint_;
       _unknownFields = pb::UnknownFieldSet.Clone(other._unknownFields);
     }
 
@@ -2890,6 +2892,21 @@ namespace Astra.Network.Wire {
       get { return unreliableFields_; }
     }
 
+    /// <summary>Field number for the "graph_fingerprint" field.</summary>
+    public const int GraphFingerprintFieldNumber = 4;
+    private pb::ByteString graphFingerprint_ = pb::ByteString.Empty;
+    /// <summary>
+    /// SHA-256 of the shared graph definition. Graph contracts have no flat fields.
+    /// </summary>
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public pb::ByteString GraphFingerprint {
+      get { return graphFingerprint_; }
+      set {
+        graphFingerprint_ = pb::ProtoPreconditions.CheckNotNull(value, "value");
+      }
+    }
+
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public override bool Equals(object other) {
@@ -2908,6 +2925,7 @@ namespace Astra.Network.Wire {
       if (Collection != other.Collection) return false;
       if (!Fields.Equals(other.Fields)) return false;
       if(!unreliableFields_.Equals(other.unreliableFields_)) return false;
+      if (GraphFingerprint != other.GraphFingerprint) return false;
       return Equals(_unknownFields, other._unknownFields);
     }
 
@@ -2918,6 +2936,7 @@ namespace Astra.Network.Wire {
       if (Collection.Length != 0) hash ^= Collection.GetHashCode();
       hash ^= Fields.GetHashCode();
       hash ^= unreliableFields_.GetHashCode();
+      if (GraphFingerprint.Length != 0) hash ^= GraphFingerprint.GetHashCode();
       if (_unknownFields != null) {
         hash ^= _unknownFields.GetHashCode();
       }
@@ -2942,6 +2961,10 @@ namespace Astra.Network.Wire {
       }
       fields_.WriteTo(output, _map_fields_codec);
       unreliableFields_.WriteTo(output, _repeated_unreliableFields_codec);
+      if (GraphFingerprint.Length != 0) {
+        output.WriteRawTag(34);
+        output.WriteBytes(GraphFingerprint);
+      }
       if (_unknownFields != null) {
         _unknownFields.WriteTo(output);
       }
@@ -2958,6 +2981,10 @@ namespace Astra.Network.Wire {
       }
       fields_.WriteTo(ref output, _map_fields_codec);
       unreliableFields_.WriteTo(ref output, _repeated_unreliableFields_codec);
+      if (GraphFingerprint.Length != 0) {
+        output.WriteRawTag(34);
+        output.WriteBytes(GraphFingerprint);
+      }
       if (_unknownFields != null) {
         _unknownFields.WriteTo(ref output);
       }
@@ -2973,6 +3000,9 @@ namespace Astra.Network.Wire {
       }
       size += fields_.CalculateSize(_map_fields_codec);
       size += unreliableFields_.CalculateSize(_repeated_unreliableFields_codec);
+      if (GraphFingerprint.Length != 0) {
+        size += 1 + pb::CodedOutputStream.ComputeBytesSize(GraphFingerprint);
+      }
       if (_unknownFields != null) {
         size += _unknownFields.CalculateSize();
       }
@@ -2990,6 +3020,9 @@ namespace Astra.Network.Wire {
       }
       fields_.MergeFrom(other.fields_);
       unreliableFields_.Add(other.unreliableFields_);
+      if (other.GraphFingerprint.Length != 0) {
+        GraphFingerprint = other.GraphFingerprint;
+      }
       _unknownFields = pb::UnknownFieldSet.MergeFrom(_unknownFields, other._unknownFields);
     }
 
@@ -3021,6 +3054,10 @@ namespace Astra.Network.Wire {
             unreliableFields_.AddEntriesFrom(input, _repeated_unreliableFields_codec);
             break;
           }
+          case 34: {
+            GraphFingerprint = input.ReadBytes();
+            break;
+          }
         }
       }
     #endif
@@ -3050,6 +3087,10 @@ namespace Astra.Network.Wire {
           }
           case 26: {
             unreliableFields_.AddEntriesFrom(ref input, _repeated_unreliableFields_codec);
+            break;
+          }
+          case 34: {
+            GraphFingerprint = input.ReadBytes();
             break;
           }
         }

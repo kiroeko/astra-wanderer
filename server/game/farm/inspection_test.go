@@ -18,13 +18,14 @@ func TestFarmInspectionExcludesPlanter(t *testing.T) {
 	t.Cleanup(func() { _ = server.Close() })
 	room, err := server.AddRoom("farm-inspect", netcode.RoomOptions{
 		Config: netcode.DefaultRoomConfig(), NewWorld: NewWorld, InspectState: ProjectInspection,
-		Initial: []byte(`{"plots":{"1":{"planter":"hidden-character-id","ready_at":"2026-11-28T13:30:00+08:00"}}}`),
+		StateGraphs: []*netcode.StateGraph{StateSchema},
+		Initial:     []byte(`{"plots":{"1":{"planter":"hidden-character-id","ready_at":"2026-11-28T13:30:00+08:00"}}}`),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	view, err := room.Inspect(true)
-	if err != nil || !view.StateAvailable || view.RecordCount != 1 || bytes.Contains(view.State, []byte("hidden-character-id")) ||
+	if err != nil || !view.StateAvailable || view.RecordCount != 5 || bytes.Contains(view.State, []byte("hidden-character-id")) ||
 		bytes.Contains(view.State, []byte(`"planter"`)) || len(view.Truncated) != 0 {
 		t.Fatalf("farm inspection exposed the planter or failed: %s %v", view.State, err)
 	}

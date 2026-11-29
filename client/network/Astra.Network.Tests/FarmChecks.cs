@@ -6,7 +6,7 @@ internal static class FarmChecks
     private const string FirstEmail = "farm-first@example.test";
     private const string SecondEmail = "farm-second@example.test";
     private const string TestPassword = "Local test farm credentials";
-    private static readonly RoomRecordKey Plot = new("farm.plot", "1");
+    private const string Plot = "1";
 
     internal static async Task PlantAsync(string survivor, string source, string checkpoint)
     {
@@ -26,6 +26,8 @@ internal static class FarmChecks
         GameClient.LoadNativeLibrary(Path.Combine(AppContext.BaseDirectory, "astra_native.dll"));
         using var first = Dial(await owner.ReserveAsync(room.Id, a.Id, stop));
         using var second = Dial(await visitor.ReserveAsync(room.Id, b.Id, stop));
+        using var firstFarm = new FarmRoomState(first);
+        using var secondFarm = new FarmRoomState(second);
         await Until(() => first.State == ClientState.Active && second.State == ClientState.Active, stop, first, second);
         var notices = new List<ActionPrediction>();
         first.PredictionChanged += notices.Add;
@@ -38,12 +40,12 @@ internal static class FarmChecks
         Require(planted == retried, "The same plant returned another receipt.");
         await Expect("conflict", () => owner.TendFarmAsync(room.Id, a.Id, "1", "harvest", "too-early", stop));
         await Expect("forbidden", () => visitor.TendFarmAsync(room.Id, a.Id, "1", "harvest", "wrong-character", stop));
-        await WaitForPlotEventAsync(FarmPlotOperation.Planted, stop, first, second);
-        var crop = FarmCrop.FromRecord(first.Records[Plot].Span);
-        Require(crop == FarmCrop.FromRecord(second.Records[Plot].Span), "Both farmers should receive the same plot update.");
+        await WaitForPlotEventAsync(FarmPlotOperation.Planted, stop, (first, firstFarm), (second, secondFarm));
+        var crop = firstFarm.GetPlot(Plot)!;
+        Require(crop == secondFarm.GetPlot(Plot), "Both farmers should receive the same plot update.");
         second.Reconnect();
-        await Until(() => second.State == ClientState.Active && second.Records.ContainsKey(Plot), stop, first, second);
-        Require(FarmCrop.FromRecord(second.Records[Plot].Span) == crop, "A reconnect lost the committed plot.");
+        await Until(() => second.State == ClientState.Active && secondFarm.GetPlot(Plot) != null, stop, first, second);
+        Require(secondFarm.GetPlot(Plot) == crop, "A reconnect lost the committed plot.");
         await File.WriteAllTextAsync(checkpoint, JsonSerializer.Serialize(new SavedFarm(room.Id, room.WorldId!, crop, planted)), stop);
     }
 
@@ -71,8 +73,10 @@ internal static class FarmChecks
         GameClient.LoadNativeLibrary(Path.Combine(AppContext.BaseDirectory, "astra_native.dll"));
         using var first = Dial(await owner.ReserveAsync(farm.Id, a.Id, stop));
         using var second = Dial(await visitor.ReserveAsync(farm.Id, b.Id, stop));
-        await Until(() => first.Records.ContainsKey(Plot) && second.Records.ContainsKey(Plot), stop, first, second);
-        Require(FarmCrop.FromRecord(first.Records[Plot].Span) == saved.Crop, "The crop or its offline growth timestamp was lost.");
+        using var firstFarm = new FarmRoomState(first);
+        using var secondFarm = new FarmRoomState(second);
+        await Until(() => firstFarm.GetPlot(Plot) != null && secondFarm.GetPlot(Plot) != null, stop, first, second);
+        Require(firstFarm.GetPlot(Plot) == saved.Crop, "The crop or its offline growth timestamp was lost.");
         var retriedPlant = await owner.TendFarmAsync(farm.Id, a.Id, "1", "plant", "plant-first", stop);
         Require(retriedPlant == saved.Plant, "Reopening the farm discarded the plant receipt.");
         await Expect("forbidden", () => visitor.TendFarmAsync(farm.Id, b.Id, "1", "harvest", "visitor-harvest", stop));
@@ -84,7 +88,7 @@ internal static class FarmChecks
         Require(harvests[0] == harvests[1] && harvests[0].Reward is { Key: "farm-turnip" } reward && reward.Quantity == expectedQuantity,
             "Concurrent delivery of the same harvest did not reuse the credited receipt.");
         await Expect("conflict", () => owner.TendFarmAsync(farm.Id, a.Id, "2", "harvest", "harvest-first", stop));
-        await WaitForPlotEventAsync(FarmPlotOperation.Harvested, stop, first, second);
+        await WaitForPlotEventAsync(FarmPlotOperation.Harvested, stop, (first, firstFarm), (second, secondFarm));
         Require((await owner.InventoryAsync(a.Id, stop)).Items is [{ Key: "farm-turnip" } item] && item.Quantity == expectedQuantity,
             "Harvest awarded a balance different from the configured reward.");
         Console.WriteLine("Durable farm, record-ordered effects, host failure, offline growth and idempotent configured harvest verified.");
@@ -117,23 +121,24 @@ internal static class FarmChecks
         }
     }
 
-    private static Task WaitForPlotEventAsync(FarmPlotOperation expected, CancellationToken stop, params GameClient[] players)
+    private static Task WaitForPlotEventAsync(FarmPlotOperation expected, CancellationToken stop,
+        params (GameClient Client, FarmRoomState State)[] players)
     {
         var seen = new HashSet<GameClient>();
         return Until(() =>
         {
-            foreach (var player in players)
+            foreach (var (player, farm) in players)
             foreach (var notice in player.Events)
             {
                 Require(FarmPlotChange.Read(notice) is [{ Plot: 1 } change] && change.Operation == expected &&
                     notice.Index == 0 && seen.Add(player),
                     "A farm client received an unexpected or duplicate plot effect.");
                 Require(player.RecordsReady && player.RecordsTick >= notice.Tick &&
-                    player.Records.ContainsKey(Plot) == (expected == FarmPlotOperation.Planted),
+                    (farm.GetPlot(Plot) != null) == (expected == FarmPlotOperation.Planted),
                     "The farm effect escaped before the plot state was committed.");
             }
             return seen.Count == players.Length;
-        }, stop, players);
+        }, stop, players.Select(player => player.Client).ToArray());
     }
 
     private static async Task Expect(string code, Func<Task> attempt)

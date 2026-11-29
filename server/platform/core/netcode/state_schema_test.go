@@ -41,7 +41,7 @@ func TestSchemaFieldPatchesAndLimits(t *testing.T) {
 	if _, err := schema.Bind("north", 0, &struct{ Count float64 }{}); err == nil {
 		t.Fatal("registered a type mismatch")
 	}
-	if _, err := stateContracts([]*StateSchema{schema, schema}); err == nil {
+	if _, err := stateContracts([]*StateSchema{schema, schema}, nil); err == nil {
 		t.Fatal("duplicate collection was accepted")
 	}
 	var contracts []*StateSchema
@@ -50,7 +50,7 @@ func TestSchemaFieldPatchesAndLimits(t *testing.T) {
 		copy.collection = fmt.Sprintf("collection-%d", i)
 		contracts = append(contracts, &copy)
 	}
-	if _, err := stateContracts(contracts); err == nil {
+	if _, err := stateContracts(contracts, nil); err == nil {
 		t.Fatal("accepted an oversized handshake catalogue")
 	}
 }

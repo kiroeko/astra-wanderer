@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Astra.Network;
 using Astra.Network.Wire;
 
@@ -61,8 +62,8 @@ internal static class RoomFixtureChecks
     private static async Task CheckFarmAsync(RoomTestClient client, BackendClient api, string room, string character,
         CancellationToken stop)
     {
-        var plot = client.ObserveRecord(new RoomRecordKey("farm.plot", "1"));
-        var untouched = client.ObserveRecord(new RoomRecordKey("farm.plot", "2"));
+        var plot = client.ObserveRecord(new RoomRecordKey("farm.graph", "farm.crop-1.planter"));
+        var untouched = client.ObserveRecord(new RoomRecordKey("farm.graph", "farm.crop-2.planter"));
         if (plot.Value.HasValue || untouched.Value.HasValue) throw new InvalidDataException("The new farm already had crops.");
         var sequence = client.QueueAction(77, []);
         var rejected = await client.WaitForReceiptAsync(sequence, stop);
@@ -71,7 +72,7 @@ internal static class RoomFixtureChecks
         var planted = await api.TendFarmAsync(room, character, "1", "plant", Guid.NewGuid().ToString("N"), stop);
         if (planted.Plot != "1" || planted.Revision == 0) throw new InvalidDataException("Plant did not commit a farm revision.");
         var change = await client.WaitForRecordChangeAsync(plot,
-            bytes => bytes.HasValue && FarmCrop.FromRecord(bytes.Value.Span).Planter == character, stop);
+            bytes => bytes.HasValue && JsonSerializer.Deserialize<string>(bytes.Value.Span) == character, stop);
         if (change.Tick <= plot.Tick) throw new InvalidDataException("The crop arrived outside a newer committed record patch.");
 
         // A changed room revision cannot satisfy a waiter for a different unchanged key.
@@ -81,7 +82,7 @@ internal static class RoomFixtureChecks
             throw new InvalidDataException("Another plot's patch incorrectly satisfied the wait.");
         }
         catch (TimeoutException error) when (error.Message.Contains(room, StringComparison.Ordinal) &&
-            error.Message.Contains("farm.plot/2", StringComparison.Ordinal) && error.Message.Contains("records=", StringComparison.Ordinal)) { }
+            error.Message.Contains("farm.graph/farm.crop-2.planter", StringComparison.Ordinal) && error.Message.Contains("records=", StringComparison.Ordinal)) { }
 
         using var cancelled = new CancellationTokenSource();
         cancelled.Cancel();
