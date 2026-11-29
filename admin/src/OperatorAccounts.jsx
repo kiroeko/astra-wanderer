@@ -139,6 +139,8 @@ function AccountProfile({ account, level, ownId, can, templates, action, api, on
 function AccountCharacters({ account, characters, api, canGrant, canReconcile, canAnnotate, action, refreshKey }) {
   const { t } = useLocale();
   const [preferred, setPreferred] = useState('');
+  const [repairRevision, setRepairRevision] = useState(0);
+  const assetRevision = `${refreshKey}/${repairRevision}`;
   if (!characters) return null;
   const selected = characters.find((character) => character.id === preferred)?.id ?? characters[0]?.id;
   return <Card title={t('account.characters', { name: account.display_name })} action={selected &&
@@ -146,10 +148,10 @@ function AccountCharacters({ account, characters, api, canGrant, canReconcile, c
       {characters.map((character) => <option key={character.id} value={character.id}>{character.name}</option>)}
     </select>}>
     {selected ? <>
-      <AccountReconciliation account={account.id} characters={characters} api={api} refresh={refreshKey} select={setPreferred}
+      <AccountReconciliation account={account.id} characters={characters} api={api} refresh={assetRevision} select={setPreferred}
         canAnnotate={canAnnotate} action={action} />
       <CharacterAssets key={selected} id={selected} api={api} canGrant={canGrant} canReconcile={canReconcile} canAnnotate={canAnnotate}
-        action={action} refresh={refreshKey} />
+        action={action} refresh={assetRevision} onRepaired={() => setRepairRevision((current) => current + 1)} />
     </> :
       <p className="details">{t('account.noCharacters')}</p>}
   </Card>;

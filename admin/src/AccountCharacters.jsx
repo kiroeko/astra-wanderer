@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Badge, PageStatus, Pagination, queryPath, Table, usePage, usePager } from './OperatorUI.jsx';
 import { LedgerAnnotations } from './LedgerAnnotations.jsx';
-import { formatMessage } from './i18n/catalog.js';
+import { formatMessage, hasMessage } from './i18n/catalog.js';
 import { useLocale } from './i18n/LocaleProvider.jsx';
 import { economicDateInput, economicInterval, exactAmount } from './operatorEconomy.js';
 
@@ -18,45 +18,34 @@ const assetSource = (t, key) => assetSources.has(key) ? t('ledger.source.' + key
 const itemAmount = (t, number, item) => item.key
   ? t('economy.quantity', { key: item.key, count: number(exactAmount(item.quantity)) }) : '—';
 
-const reconciliationStatuses = {
-  balanced: ['green', '账实一致'], drift: ['amber', '发现差额'], unverified: ['red', '证据不足'],
-};
-
-const reconciliationIssues = {
-  balance_without_ledger: '存在余额，但缺少该资产的流水。',
-  ledger_value_out_of_bounds: '流水合计超出资产允许范围。',
-  malformed_ledger: '流水记录的资产类型或数量无效。',
-  grant_evidence: '运营补发收据与流水不符。',
-  room_reward_evidence: '房间奖励收据与流水不符。',
-  purchase_evidence: '购买收据与流水不符。',
-  trade_evidence: '交易收据与流水不符。',
-  tournament_evidence: '赛事奖励记录与流水不符。',
-  farm_evidence: '农场收获记录与流水不符。',
-  loot_evidence: '探索拾取记录与流水不符。',
-  multi_update_evidence: '批量更新收据与流水不符。',
-};
+const reconciliationTones = { balanced: 'green', drift: 'amber', unverified: 'red' };
 
 function ReconciliationStatus({ status }) {
-  const [tone, label] = reconciliationStatuses[status] ?? ['neutral', '状态未知'];
-  return <Badge tone={tone}>{label}</Badge>;
+  const { t } = useLocale();
+  const label = 'reconcile.status.' + status;
+  return <Badge tone={Object.hasOwn(reconciliationTones, status) ? reconciliationTones[status] : 'neutral'}>
+    {t(hasMessage(label) ? label : 'reconcile.status.unknown')}
+  </Badge>;
 }
 
 export function AccountReconciliation({ account, characters, api, refresh, select, canAnnotate, action }) {
+  const { t, number } = useLocale();
   const [open, setOpen] = useState(false);
   const report = usePage(api, open ? `/v1/admin/accounts/${encoded(account)}/reconciliation` : null, refresh);
   return <><section className="details">
     <div className="button-row">
       <button className="secondary" aria-expanded={open} onClick={() => setOpen(!open)}>
-        {open ? '收起账号对账' : '核对账号资产'}
+        {t(open ? 'reconcile.hideAccount' : 'reconcile.openAccount')}
       </button>
-      {open && <button className="secondary" disabled={report.loading} onClick={report.refresh}>刷新账号对账</button>}
+      {open && <button className="secondary" disabled={report.loading} onClick={report.refresh}>{t('reconcile.refreshAccount')}</button>}
     </div>
-    {open && <><PageStatus page={report} />{report.data && <Table headers={['角色', '对账状态', '差额项', '操作']}
-      empty="暂无角色资产。" rows={report.data.characters.map((row) => <tr key={row.character_id}>
+    {open && <><PageStatus page={report} />{report.data && <Table
+      headers={['ranking.character', 'reconcile.status', 'reconcile.differences', 'common.actions'].map((key) => t(key))}
+      empty={t('reconcile.noCharacters')} rows={report.data.characters.map((row) => <tr key={row.character_id}>
         <td><b>{characters.find((item) => item.id === row.character_id)?.name}</b><small className="mono identifier">{row.character_id}</small></td>
         <td><ReconciliationStatus status={row.status} /></td>
-        <td>{row.differences.length}</td>
-        <td><button className="secondary" onClick={() => select(row.character_id)}>查看角色资产</button></td>
+        <td>{number(row.differences.length)}</td>
+        <td><button className="secondary" onClick={() => select(row.character_id)}>{t('reconcile.viewAssets')}</button></td>
       </tr>)} />}</>}
   </section><AccountAssetLedger account={account} api={api} refresh={refresh} canAnnotate={canAnnotate} action={action} /></>;
 }
@@ -117,8 +106,8 @@ function AccountAssetLedger({ account, api, refresh, canAnnotate, action }) {
   </details>;
 }
 
-function CharacterReconciliation({ character, path, api, canReconcile, action, refresh }) {
-  const { t } = useLocale();
+function CharacterReconciliation({ character, path, api, canReconcile, action, refresh, onRepaired }) {
+  const { t, number } = useLocale();
   const [open, setOpen] = useState(false);
   const [stale, setStale] = useState(false);
   const [error, setError] = useState('');
@@ -138,7 +127,7 @@ function CharacterReconciliation({ character, path, api, canReconcile, action, r
     if (!canReconcile || stale || !repairable) return;
     const reason = String(new FormData(event.currentTarget).get('reason') ?? '').trim();
     if (!reason || [...reason].length > 160) {
-      setError('操作原因需要 1 至 160 个字符。');
+      setError('reconcile.invalidReason');
       return;
     }
     setError('');
@@ -147,39 +136,45 @@ function CharacterReconciliation({ character, path, api, canReconcile, action, r
       lastIntent.current = { revision, reason, key: crypto.randomUUID() };
     }
     action({
-      title: '修复角色资产余额', target: `${character.name} · 按流水合计修复 ${differences.length} 项余额`,
-      path, method: 'POST', body: { revision, reason }, requestKey: lastIntent.current.key, destructive: true,
-      onSuccess: ({ adjusted }) => { reload(); return `已按流水修复 ${adjusted} 项余额。`; },
+      title: { key: 'reconcile.repairTitle' },
+      target: { key: 'reconcile.repairTarget', values: { name: character.name, count: differences.length } },
+      path, method: 'POST', body: { revision, reason }, requestKey: lastIntent.current.key, destructive: true, refreshGlobal: false,
+      onSuccess: ({ adjusted }) => { onRepaired(); return { key: 'reconcile.repairComplete', values: { count: adjusted } }; },
       onError: (failure) => {
         if (failure.status !== 409) return false;
         setStale(true);
-        setError('对账结果已变化。请重新对账后再核对修复。');
+        setError('reconcile.stale');
         return true;
       },
     });
   }
 
   return <section>
-    <h3>资产对账</h3>
+    <h3>{t('reconcile.title')}</h3>
     <div className="button-row">
       <button className="secondary" aria-expanded={open} onClick={() => setOpen(!open)}>
-        {open ? '收起角色对账' : '核对角色资产'}
+        {t(open ? 'reconcile.hideCharacter' : 'reconcile.openCharacter')}
       </button>
-      {open && <button className="secondary" disabled={report.loading} onClick={reload}>重新对账</button>}
+      {open && <button className="secondary" disabled={report.loading} onClick={reload}>{t('reconcile.refreshCharacter')}</button>}
       {open && result && <ReconciliationStatus status={result.status} />}
     </div>
     {open && <>
       <PageStatus page={report} />
-      {error && <p className="notice error" role="alert">{error}</p>}
+      {error && <p className="notice error" role="alert">{t(error)}</p>}
       {result && <>
-        {result.issues.length > 0 && <ul>{result.issues.map((issue) => <li key={issue}>{reconciliationIssues[issue] ?? issue}</li>)}</ul>}
-        <Table headers={['类型', '资产键', '实际余额', '流水合计']} empty="暂无余额差额。" rows={result.differences.map((row) =>
-          <tr key={`${row.kind}/${row.asset}`}><td>{row.kind === 'currency' ? '货币' : '物品'}</td>
-            <td>{row.kind === 'currency' ? currencyLabel(t, row.asset) : row.asset}</td><td>{row.actual}</td><td>{row.expected}</td>
+        {result.issues.length > 0 && <ul>{result.issues.map((issue) => {
+          const key = 'reconcile.issue.' + issue;
+          return <li key={issue}>{hasMessage(key) ? t(key) : issue}</li>;
+        })}</ul>}
+        <Table headers={['kind', 'asset', 'actual', 'expected'].map((key) => t('reconcile.' + key))}
+          empty={t('reconcile.noDifferences')} rows={result.differences.map((row) =>
+          <tr key={`${row.kind}/${row.asset}`}><td>{t(row.kind === 'currency' ? 'reconcile.currency' : 'reconcile.item')}</td>
+            <td>{row.kind === 'currency' ? currencyLabel(t, row.asset) : row.asset}</td>
+            <td>{number(exactAmount(row.actual))}</td><td>{number(exactAmount(row.expected))}</td>
         </tr>)} />
         {canReconcile && repairable && !stale && <form className="inline-form" key={result.revision} onSubmit={requestRepair}>
-          <label>修复原因<input name="reason" maxLength={320} required /></label>
-          <button className="danger">核对修复</button>
+          <label>{t('reconcile.reason')}<input name="reason" maxLength={320} required /></label>
+          <button className="danger">{t('reconcile.review')}</button>
         </form>}
       </>}
     </>}
@@ -288,7 +283,7 @@ function AssetGrantForm({ character, path, action, setError }) {
   </form></section>;
 }
 
-export function CharacterAssets({ id, api, canGrant, canReconcile, canAnnotate, action, refresh }) {
+export function CharacterAssets({ id, api, canGrant, canReconcile, canAnnotate, action, refresh, onRepaired }) {
   const { t, time, number, errorText } = useLocale();
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
@@ -343,7 +338,7 @@ export function CharacterAssets({ id, api, canGrant, canReconcile, canAnnotate, 
       </React.Fragment>)} />
       {ledger.length >= 50 && older && <button className="secondary" disabled={paging} onClick={nextPage}>{t('ledger.loadEarlier')}</button>}</section>
     <CharacterReconciliation character={character} path={`${path}/reconciliation`} api={api}
-      canReconcile={canReconcile} action={action} refresh={refresh} />
+      canReconcile={canReconcile} action={action} refresh={refresh} onRepaired={onRepaired} />
     <details><summary>{t('economy.recentRewards')}</summary>
       <Table headers={['ledger.time', 'tournament.mode', 'economy.receipt', 'economy.gold', 'economy.item'].map((key) => t(key))} rows={rewards.map((reward) =>
         <tr key={reward.result_id}><td>{time(reward.at, true)}</td><td>{reward.mode}</td>
