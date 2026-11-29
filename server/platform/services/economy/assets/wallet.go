@@ -147,8 +147,3 @@ func writeWalletBalances(ctx context.Context, tx *sql.Tx, character string, bala
 		ON CONFLICT (character_id, currency_key) DO UPDATE SET balance = EXCLUDED.balance`, character, keys, values)
 	return err
 }
-
-// RestoreBalance repairs a locked projection from an already-committed ledger.
-func RestoreBalance(ctx context.Context, tx *sql.Tx, character, currency string, amount int64) error {
-	return writeWalletBalances(ctx, tx, character, WalletAmounts{currency: amount})
-}

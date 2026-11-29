@@ -22,6 +22,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/services/community/inbox"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoreboards"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/tournaments"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/liveops/configs"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
@@ -54,7 +55,7 @@ type APIOptions struct {
 	ExportGameData      AccountExportGameData
 	ImportGameData      AccountImportGameData
 	PurgeGameData       AccountPurgeGameData
-	AssetEvidence       AssetReconciliationEvidence
+	AssetEvidence       assets.ReconciliationEvidence
 	UDPAuthority        *UDPAuthority
 	OperatorMFA         *OperatorMFA
 	Collections         []StorageCollection
@@ -92,7 +93,7 @@ type API struct {
 	exportGameData            AccountExportGameData
 	importGameData            AccountImportGameData
 	purgeGameData             AccountPurgeGameData
-	assetEvidence             AssetReconciliationEvidence
+	assetEvidence             assets.ReconciliationEvidence
 	accountExports            chan struct{}
 	accountImports            chan struct{}
 	udpAuthority              *UDPAuthority

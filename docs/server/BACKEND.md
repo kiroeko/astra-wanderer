@@ -281,7 +281,7 @@ Go 世界在首次可处理的权威 tick 从 `TickInput.Termination` 读取 `ro
 
 报告有账实一致、存在差额和证据不足三种状态。服务端会核对仍可查的补发、奖励、购买、交易、赛事及玩法收据。农场收据支持核对流水归属、物品和增量方向，数量取自原流水。流水缺失、无效或合计越界时，保留报告供人工检查。管理员可以依据已核验的流水重建存在差额的余额，流水本身作为原始凭据保留。
 
-修复在角色资产锁内重算报告，角色收到新奖励后，旧报告会返回 409。修改和审计在同一 PostgreSQL 事务提交。同一个请求键可跨宿主重试，审计记录原因以及修改前后的金额。[双宿主联测](../../server/scripts/postgres_operator_audits.py)
+修复在角色资产锁内重算报告，角色收到新奖励后，旧报告会返回 409。修改和审计在同一 PostgreSQL 事务提交，审计失败会回滚余额和请求回执。同一个请求键可跨宿主重试，审计记录原因以及修改前后的金额。[资产对账实现](../../server/platform/services/economy/assets/reconciliation.go) · [双宿主回归](../../server/platform/backend/operator_asset_reconcile_postgres_test.go) · [运营联测](../../server/scripts/postgres_operator_audits.py)
 
 运营可分页查找账号，并按权限查看登录标识、角色和好友关系。[账号和社交权限](SOCIAL.md#运营账号和社交关系)
 

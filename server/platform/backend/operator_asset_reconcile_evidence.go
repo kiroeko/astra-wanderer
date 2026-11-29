@@ -5,6 +5,19 @@ import (
 	"database/sql"
 )
 
+// Receipt checks read through the very same transaction as the ledger totals.
+func (a *API) reconciliationEvidence(ctx context.Context, tx *sql.Tx, character string) ([]string, error) {
+	issues, err := readAssetReceiptIssues(ctx, tx, character)
+	if err != nil || a.assetEvidence == nil {
+		return issues, err
+	}
+	gameIssues, err := a.assetEvidence(ctx, tx, character)
+	if err != nil {
+		return issues, err
+	}
+	return append(issues, gameIssues...), nil
+}
+
 // Some domain receipts can disappear when a counterparty is erased. Check
 // surviving receipts against the ledger. MultiUpdate also retains proof for
 // every surviving character, so check those events in both directions.

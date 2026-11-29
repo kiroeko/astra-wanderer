@@ -5,10 +5,12 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -55,9 +57,9 @@ func TestPostgresOperatorAssetReconciliation(t *testing.T) {
 	}
 	path := "/v1/admin/characters/" + character + "/reconciliation"
 	accountPath := "/v1/admin/accounts/" + player.ID + "/reconciliation"
-	read := func(server *httptest.Server, character string) assetReconciliationReport {
+	read := func(server *httptest.Server, character string) assets.ReconciliationReport {
 		t.Helper()
-		var report assetReconciliationReport
+		var report assets.ReconciliationReport
 		guestTestRequest(t, ctx, server, "GET", "/v1/admin/characters/"+character+"/reconciliation", reader.AccessToken, nil, http.StatusOK, &report)
 		return report
 	}
@@ -74,23 +76,23 @@ func TestPostgresOperatorAssetReconciliation(t *testing.T) {
 	exec(`UPDATE item_stacks SET quantity = 2 WHERE character_id = $1 AND item_key = 'ore'`, character)
 	exec(`DELETE FROM item_stacks WHERE character_id = $1 AND item_key = 'crystal'`, character)
 	report := read(second, character)
-	want := []assetReconciliationDifference{
-		{currencyAssetKind, GoldCurrency, "41", "22"},
-		{currencyAssetKind, "ore", "0", "6"},
-		{itemAssetKind, "crystal", "0", "3"},
-		{itemAssetKind, "ore", "2", "4"},
+	want := []assets.ReconciliationDifference{
+		{Kind: "currency", Asset: GoldCurrency, Actual: "41", Expected: "22"},
+		{Kind: "currency", Asset: "ore", Actual: "0", Expected: "6"},
+		{Kind: "item", Asset: "crystal", Actual: "0", Expected: "3"},
+		{Kind: "item", Asset: "ore", Actual: "2", Expected: "4"},
 	}
 	if report.Status != "drift" || !report.Repairable || report.Revision == before.Revision ||
 		!slices.Equal(report.Differences, want) || len(report.Issues) != 0 {
 		t.Fatalf("unexpected drift report: %+v", report)
 	}
 	var group struct {
-		Characters []assetReconciliationReport `json:"characters"`
+		Characters []assets.ReconciliationReport `json:"characters"`
 	}
 	guestTestRequest(t, ctx, first, "GET", accountPath, reader.AccessToken, nil, http.StatusOK, &group)
 	if len(group.Characters) != 2 ||
-		!slices.ContainsFunc(group.Characters, func(c assetReconciliationReport) bool { return c.Revision == report.Revision }) ||
-		!slices.ContainsFunc(group.Characters, func(c assetReconciliationReport) bool { return c.CharacterID == clean && c.Status == "balanced" }) {
+		!slices.ContainsFunc(group.Characters, func(c assets.ReconciliationReport) bool { return c.Revision == report.Revision }) ||
+		!slices.ContainsFunc(group.Characters, func(c assets.ReconciliationReport) bool { return c.CharacterID == clean && c.Status == "balanced" }) {
 		t.Fatalf("account-level report mixed characters or snapshots: %+v", group)
 	}
 
@@ -160,6 +162,29 @@ func TestPostgresOperatorAssetReconciliation(t *testing.T) {
 		t.Fatal("reconciliation did not recheck its revision after the writer committed")
 	}
 	report = read(first, character)
+	// The audit is written after restoring the balances. Reject it for this
+	// target to check that both asset writes and the retry receipt roll back.
+	constraint := "reconciliation_audit_failure_" + strings.ToLower(rand.Text())
+	exec(fmt.Sprintf("ALTER TABLE audit_log ADD CONSTRAINT %s CHECK (action <> 'reconcile_character_assets' OR target <> '%s') NOT VALID", constraint, character))
+	t.Cleanup(func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if _, err := left.db.ExecContext(cleanup, "ALTER TABLE audit_log DROP CONSTRAINT IF EXISTS "+constraint); err != nil {
+			t.Errorf("remove reconciliation audit fixture: %v", err)
+		}
+	})
+	post(second, admin.AccessToken, report.Revision, reason, key, http.StatusInternalServerError, nil)
+	if rolledBack := read(first, character); rolledBack.Revision != report.Revision ||
+		!slices.Equal(rolledBack.Differences, report.Differences) {
+		t.Fatalf("failed audit left repaired balances: before=%+v after=%+v", report, rolledBack)
+	}
+	var failedReceipts int
+	if err := left.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM operator_mutation_receipts WHERE actor_id = $1 AND request_key = $2",
+		admin.ID, key).Scan(&failedReceipts); err != nil || failedReceipts != 0 {
+		t.Fatalf("failed audit left a retry receipt: %d, %v", failedReceipts, err)
+	}
+	exec("ALTER TABLE audit_log DROP CONSTRAINT " + constraint)
+
 	var applied, replay assetReconciliationReceipt
 	post(second, admin.AccessToken, report.Revision, reason, key, http.StatusOK, &applied)
 	post(first, admin.AccessToken, report.Revision, reason, key, http.StatusOK, &replay)
@@ -256,9 +281,9 @@ func TestPostgresReconciliationChecksMultiUpdateEvidence(t *testing.T) {
 		}
 	}
 	path := "/v1/admin/characters/" + character.ID + "/reconciliation"
-	read := func() assetReconciliationReport {
+	read := func() assets.ReconciliationReport {
 		t.Helper()
-		var report assetReconciliationReport
+		var report assets.ReconciliationReport
 		guestTestRequest(t, ctx, host, "GET", path, admin.AccessToken, nil, http.StatusOK, &report)
 		return report
 	}
@@ -274,7 +299,7 @@ func TestPostgresReconciliationChecksMultiUpdateEvidence(t *testing.T) {
 	exec(`INSERT INTO wallets (character_id, currency_key, balance) VALUES ($1, 'shard', 1)`, character.ID)
 	drift := read()
 	if !drift.Repairable ||
-		!slices.Equal(drift.Differences, []assetReconciliationDifference{{currencyAssetKind, "shard", "1", "0"}}) {
+		!slices.Equal(drift.Differences, []assets.ReconciliationDifference{{Kind: "currency", Asset: "shard", Actual: "1", Expected: "0"}}) {
 		t.Fatalf("unexpected projection for a fully spent currency: %+v", drift)
 	}
 	sendAssetReconciliation(t, ctx, host, admin.AccessToken, path, drift.Revision, "Remove the incorrect balance",

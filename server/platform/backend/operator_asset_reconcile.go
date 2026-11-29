@@ -1,14 +1,10 @@
 package backend
 
 import (
-	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
-	"encoding/json"
 	"net/http"
-	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
@@ -16,35 +12,9 @@ import (
 
 const assetReconcilePermission = "characters.reconcile"
 
-const (
-	currencyAssetKind = "currency"
-	itemAssetKind     = "item"
-)
-
 var errAssetReconciliationUnavailable = &HTTPError{
 	Status: http.StatusConflict, Code: "asset_reconciliation_unavailable",
 	Message: "the report has no repairable differences",
-}
-
-// AssetReconciliationEvidence checks the game's own immutable receipts in the
-// reconciliation snapshot. The platform does not depend on game tables.
-type AssetReconciliationEvidence func(context.Context, *sql.Tx, string) ([]string, error)
-
-type assetReconciliationDifference struct {
-	Kind     string `json:"kind"`
-	Asset    string `json:"asset"`
-	Actual   string `json:"actual"`
-	Expected string `json:"expected"`
-}
-
-type assetReconciliationReport struct {
-	AccountID   string                          `json:"account_id"`
-	CharacterID string                          `json:"character_id"`
-	Revision    string                          `json:"revision"`
-	Status      string                          `json:"status"`
-	Repairable  bool                            `json:"repairable"`
-	Differences []assetReconciliationDifference `json:"differences"`
-	Issues      []string                        `json:"issues"`
 }
 
 type assetReconciliationReceipt struct {
@@ -78,7 +48,7 @@ func (a *API) operatorCharacterReconciliation(w http.ResponseWriter, r *http.Req
 	if err != nil {
 		return err
 	}
-	report, err := a.readAssetReconciliation(ctx, tx, owner, character)
+	report, err := assets.ReadReconciliation(ctx, tx, owner, character, GoldCurrency, a.reconciliationEvidence)
 	if err != nil {
 		return err
 	}
@@ -124,16 +94,16 @@ func (a *API) operatorAccountReconciliation(w http.ResponseWriter, r *http.Reque
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	reports := make([]assetReconciliationReport, 0, len(ids))
+	reports := make([]assets.ReconciliationReport, 0, len(ids))
 	for _, character := range ids {
-		report, err := a.readAssetReconciliation(ctx, tx, account, character)
+		report, err := assets.ReadReconciliation(ctx, tx, account, character, GoldCurrency, a.reconciliationEvidence)
 		if err != nil {
 			return err
 		}
 		reports = append(reports, report)
 	}
 	return Respond(w, struct {
-		Characters []assetReconciliationReport `json:"characters"`
+		Characters []assets.ReconciliationReport `json:"characters"`
 	}{reports}, tx.Commit())
 }
 
@@ -178,174 +148,23 @@ func (a *API) reconcileOperatorCharacter(w http.ResponseWriter, r *http.Request,
 		return lockCharacters(ctx, tx, []string{character})
 	}
 	details := struct {
-		Revision    string                          `json:"revision"`
-		Differences []assetReconciliationDifference `json:"differences,omitempty"`
+		Revision    string                            `json:"revision"`
+		Differences []assets.ReconciliationDifference `json:"differences,omitempty"`
 	}{Revision: input.Revision}
 	receipt, err := recordOperatorChange(ctx, a.store, actor, assetReconcilePermission, r.Header.Get("Idempotency-Key"),
 		"reconcile_character_assets", character, input.Reason, &details, func(tx *sql.Tx) (assetReconciliationReceipt, error) {
-			report, err := a.readAssetReconciliation(ctx, tx, owner, character)
-			if err != nil {
-				return assetReconciliationReceipt{}, err
-			}
-			if report.Revision != input.Revision {
+			differences, err := assets.ApplyReconciliation(ctx, tx, owner, character, GoldCurrency, input.Revision, a.reconciliationEvidence)
+			switch err {
+			case assets.ErrReconciliationChanged:
 				return assetReconciliationReceipt{}, ErrConflict
-			}
-			if !report.Repairable {
+			case assets.ErrReconciliationUnavailable:
 				return assetReconciliationReceipt{}, errAssetReconciliationUnavailable
+			case nil:
+				details.Differences = differences
+				return assetReconciliationReceipt{owner, character, len(differences)}, nil
+			default:
+				return assetReconciliationReceipt{}, walletError(err)
 			}
-			for _, difference := range report.Differences {
-				if err := rebuildAssetBalance(ctx, tx, character, difference); err != nil {
-					return assetReconciliationReceipt{}, err
-				}
-			}
-			details.Differences = report.Differences
-			return assetReconciliationReceipt{owner, character, len(report.Differences)}, nil
 		}, guard)
 	return Respond(w, receipt, err)
-}
-
-type assetProjectionEntry struct {
-	assetReconciliationDifference
-	LedgerEntries int64
-}
-
-func (a *API) readAssetReconciliation(ctx context.Context, tx *sql.Tx, owner, character string) (assetReconciliationReport, error) {
-	report := assetReconciliationReport{
-		AccountID: owner, CharacterID: character, Status: "balanced",
-		Differences: make([]assetReconciliationDifference, 0), Issues: make([]string, 0),
-	}
-	rows, err := tx.QueryContext(ctx, assetProjectionStatement, character, maxWalletBalance, maxWalletCurrencies-1, GoldCurrency)
-	if err != nil {
-		return report, err
-	}
-	entries := make([]assetProjectionEntry, 0)
-	var count, latest int64
-	var malformed, missing, outOfBounds bool
-	for rows.Next() {
-		var entry assetProjectionEntry
-		var validBounds bool
-		var malformedLedger bool
-		if err := rows.Scan(&entry.Kind, &entry.Asset, &entry.Actual, &entry.Expected, &entry.LedgerEntries,
-			&count, &latest, &malformedLedger, &validBounds); err != nil {
-			rows.Close()
-			return report, err
-		}
-		malformed = malformed || malformedLedger
-		outOfBounds = outOfBounds || !validBounds
-		if entry.Kind == "" {
-			continue
-		}
-		switch entry.Kind {
-		case currencyAssetKind:
-			malformed = malformed || !validCurrencyKey(entry.Asset)
-		case itemAssetKind:
-			malformed = malformed || !ValidKey(entry.Asset, 64)
-		}
-		missing = missing || (entry.LedgerEntries == 0 && entry.Actual != "0")
-		entries = append(entries, entry)
-		if entry.Actual != entry.Expected {
-			report.Differences = append(report.Differences, entry.assetReconciliationDifference)
-		}
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return report, err
-	}
-	if missing {
-		report.Issues = append(report.Issues, "balance_without_ledger")
-	}
-	if outOfBounds {
-		report.Issues = append(report.Issues, "ledger_value_out_of_bounds")
-	}
-	if malformed {
-		report.Issues = append(report.Issues, "malformed_ledger")
-	}
-	issues, err := readAssetReceiptIssues(ctx, tx, character)
-	if err != nil {
-		return report, err
-	}
-	report.Issues = append(report.Issues, issues...)
-	if a.assetEvidence != nil {
-		issues, err := a.assetEvidence(ctx, tx, character)
-		if err != nil {
-			return report, err
-		}
-		report.Issues = append(report.Issues, issues...)
-	}
-	slices.Sort(report.Issues)
-	report.Issues = slices.Compact(report.Issues)
-	switch {
-	case len(report.Issues) > 0:
-		report.Status = "unverified"
-	case len(report.Differences) > 0:
-		report.Status, report.Repairable = "drift", true
-	}
-	// Rebind the request to the current observed values, ledger totals, ledger
-	// progress and evidence findings. An offsetting pair of newly posted
-	// changes also invalidates the previous report.
-	revisionData, err := json.Marshal(struct {
-		Report        assetReconciliationReport
-		Entries       []assetProjectionEntry
-		Count, Latest int64
-	}{report, entries, count, latest})
-	if err != nil {
-		return report, err
-	}
-	digest := sha256.Sum256(revisionData)
-	report.Revision = hex.EncodeToString(digest[:])
-	return report, nil
-}
-
-const assetProjectionStatement = `WITH ledger AS MATERIALIZED (
-	SELECT id, wallet_delta_count, item_key, item_delta FROM asset_ledger WHERE character_id = $1
-), currency_lines AS MATERIALIZED (
-	SELECT d.ledger_id, d.currency_key, d.delta FROM ledger l
-	JOIN asset_ledger_wallet_deltas d ON d.ledger_id = l.id
-), counts AS (
-	SELECT ledger_id, COUNT(*) AS entries,
-		BOOL_OR(delta = 0 OR delta NOT BETWEEN -($2::bigint) AND $2::bigint) AS malformed
-	FROM currency_lines GROUP BY ledger_id
-), totals AS (
-	SELECT 'currency' AS kind, currency_key AS asset, SUM(delta) AS balance, COUNT(*) AS entries
-	FROM currency_lines GROUP BY currency_key
-	UNION ALL
-	SELECT 'item', item_key, SUM(item_delta), COUNT(*) FILTER (WHERE item_delta <> 0)
-	FROM ledger WHERE item_key <> '' GROUP BY item_key
-), held AS (
-	SELECT 'currency' AS kind, currency_key AS asset, balance FROM wallets WHERE character_id = $1
-	UNION ALL
-	SELECT 'item', item_key, quantity FROM item_stacks WHERE character_id = $1
-), metadata AS (
-	SELECT COUNT(*) AS count, COALESCE(MAX(l.id), 0) AS latest,
-		COALESCE(BOOL_OR((l.item_key = '') <> (l.item_delta = 0)
-			OR (l.wallet_delta_count = 0 AND l.item_delta = 0)
-			OR l.item_delta NOT BETWEEN -($2::bigint) AND $2::bigint
-			OR l.wallet_delta_count <> COALESCE(c.entries, 0)
-			OR COALESCE(c.malformed, FALSE)), FALSE) AS malformed,
-		(SELECT COUNT(*) FROM totals t WHERE t.kind = 'currency' AND t.asset <> $4 AND t.balance > 0)
-			<= $3::bigint AS allowed_currency_count
-	FROM ledger l LEFT JOIN counts c ON c.ledger_id = l.id
-)
-SELECT COALESCE(t.kind, h.kind, ''), COALESCE(t.asset, h.asset, ''),
-	COALESCE(h.balance, 0)::text, COALESCE(t.balance, 0)::text,
-	COALESCE(t.entries, 0), m.count, m.latest, m.malformed,
-	m.allowed_currency_count AND COALESCE(t.balance, 0) BETWEEN 0 AND $2::bigint
-FROM metadata m LEFT JOIN (totals t FULL JOIN held h ON h.kind = t.kind AND h.asset = t.asset) ON TRUE
-ORDER BY COALESCE(t.kind, h.kind) COLLATE "C", COALESCE(t.asset, h.asset) COLLATE "C"`
-
-func rebuildAssetBalance(ctx context.Context, tx *sql.Tx, character string, difference assetReconciliationDifference) error {
-	expected, err := strconv.ParseInt(difference.Expected, 10, 64)
-	if err != nil {
-		return err
-	}
-	if difference.Kind == currencyAssetKind {
-		return walletError(assets.RestoreBalance(ctx, tx, character, difference.Asset, expected))
-	}
-	if expected == 0 {
-		_, err := tx.ExecContext(ctx, `DELETE FROM item_stacks WHERE character_id = $1 AND item_key = $2`, character, difference.Asset)
-		return err
-	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO item_stacks (character_id, item_key, quantity) VALUES ($1, $2, $3)
-		ON CONFLICT (character_id, item_key) DO UPDATE SET quantity = EXCLUDED.quantity`, character, difference.Asset, expected)
-	return err
 }
