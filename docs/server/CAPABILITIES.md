@@ -2,7 +2,7 @@
 
 实现对照本地 Colyseus `8ddb8531` 和 Nakama `e33f5e72`。Astra 复用 GameNetworkingSockets `fb56c96` 的 UDP 加密、可靠消息、拥塞控制和连接保活。表中的验收以 Astra 的 Go、PostgreSQL、C++ 模拟和 Godot 客户端为准。
 
-本页汇总能力差距。逐项开发和验收可查[服务端能力明细](parity/README.md)，其中登记了上游入口、拆层后 Astra 的对应实现及尚待核验的范围。
+本页汇总能力差距。逐项开发和验收可查[服务端能力明细](parity/README.md)，其中登记了上游入口、拆层后 Astra 的对应实现及尚待核验的范围。以当前开放世界项目判断优先级、了解已补的可靠性能力和未验收的上线条件，见[开放世界联机基础设施复核](parity/INFRASTRUCTURE_REVIEW.md)。
 
 下表保留审查时的 Git 基线。持续验收记录已覆盖公开队伍与实时队伍消息、好友在线状态、通用周期分数榜、运营二次验证和密码重置等后续交付。[持续验收表](parity/README.md#已交付的能力)
 
