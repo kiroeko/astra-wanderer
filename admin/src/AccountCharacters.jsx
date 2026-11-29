@@ -287,17 +287,24 @@ export function CharacterAssets({ id, api, canGrant, canReconcile, canAnnotate, 
   const { t, time, number, errorText } = useLocale();
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
+  const [refreshing, setRefreshing] = useState(true);
   const [paging, setPaging] = useState(false);
   const [older, setOlder] = useState(true);
   const [annotationLedger, setAnnotationLedger] = useState('');
+  const snapshotRequest = useRef(null);
   const path = `/v1/admin/characters/${encoded(id)}`;
   useEffect(() => {
-    let active = true;
+    const request = new AbortController();
+    const { signal } = request;
+    snapshotRequest.current = request;
+    setRefreshing(true);
     setError(null);
     setOlder(true);
-    api(path).then((snapshot) => { if (active) setData(snapshot); })
-      .catch((failure) => { if (active) setError(failure); });
-    return () => { active = false; };
+    setPaging(false);
+    api(path, { signal }).then((snapshot) => { if (!signal.aborted) setData(snapshot); })
+      .catch((failure) => { if (!signal.aborted) setError(failure); })
+      .finally(() => { if (!signal.aborted) setRefreshing(false); });
+    return () => request.abort();
   }, [path, api, refresh]);
 
   const errorMessage = error && (error.key ? formatMessage(t, error) : errorText(error));
@@ -305,16 +312,22 @@ export function CharacterAssets({ id, api, canGrant, canReconcile, canAnnotate, 
   const { character, inventory, rewards, ledger } = data;
 
   async function nextPage() {
+    const signal = snapshotRequest.current?.signal;
+    if (!signal || signal.aborted || refreshing) return;
     setPaging(true);
     setError(null);
     const before = ledger.at(-1).id;
     try {
-      const rows = await api(`${path}/ledger?before=${encoded(before)}`);
+      const rows = await api(`${path}/ledger?before=${encoded(before)}`, { signal });
+      if (signal.aborted) return;
       if (rows.length === 0) setOlder(false);
       else setData((current) => current.ledger.at(-1)?.id === before ?
         { ...current, ledger: [...current.ledger, ...rows] } : current);
-    } catch (failure) { setError(failure); }
-    finally { setPaging(false); }
+    } catch (failure) {
+      if (!signal.aborted) setError(failure);
+    } finally {
+      if (!signal.aborted) setPaging(false);
+    }
   }
 
   return <div className="details character-assets">
@@ -336,7 +349,8 @@ export function CharacterAssets({ id, api, canGrant, canReconcile, canAnnotate, 
           <LedgerAnnotations character={id} entry={entry} api={api} canWrite={canAnnotate} action={action} />
         </td></tr>}
       </React.Fragment>)} />
-      {ledger.length >= 50 && older && <button className="secondary" disabled={paging} onClick={nextPage}>{t('ledger.loadEarlier')}</button>}</section>
+      {ledger.length >= 50 && older && <button className="secondary" disabled={refreshing || paging}
+        onClick={nextPage}>{t('ledger.loadEarlier')}</button>}</section>
     <CharacterReconciliation character={character} path={`${path}/reconciliation`} api={api}
       canReconcile={canReconcile} action={action} refresh={refresh} onRepaired={onRepaired} />
     <details><summary>{t('economy.recentRewards')}</summary>
