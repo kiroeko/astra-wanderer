@@ -109,7 +109,7 @@ URL 未配置或 Redis 不可用时，宿主每 750 毫秒按需从 PostgreSQL �
 
 使用已经打包的 `astra.exe check-config` 预检。`serve` 会在监听前校验同一批产物。游戏客户端校验本地安装包后报送清单摘要。服务端在账号密码登录和需要游戏会话的 API 校验摘要，包括发席和远程发席。摘要不匹配时返回 `409 client_release_mismatch`。运营凭 `hosts.config` 可以在「宿主启动配置」或 `GET /v1/admin/host/config?node=节点ID` 核对各节点验证过的摘要。发布校验用于发现错包和保证部署一致，连接安全沿用账号令牌、票据和签名 GNS。
 
-切换发布时先排空旧宿主，再切换登录入口与房间流量。匹配和接管按玩法指纹分隔。可用 `python -B -u server/scripts/test_postgresql.py --release-client <已解压的客户端目录> -- ./game/catalog -run '^TestRealtimeFingerprint'` 验证真实 Windows 包、混用原生库和发席前拒绝。[独立客户端导出](../client/README.md#独立联机发布包)
+切换发布时先排空旧宿主，再切换登录入口与房间流量。匹配和接管按玩法指纹分隔。单包预检可用 `python -B -u server/scripts/test_postgresql.py --release-client <已解压的客户端目录> -- ./game/catalog -run '^TestRealtimeFingerprint'`。[独立客户端导出](../client/README.md#独立联机发布包)
 
 先验证新版匹配节点和房间宿主的指纹一致，再启动可用的新宿主并切换匹配入口。排空旧宿主期间保留原房间和有效旧席位。[宿主排空](BACKEND.md#集群租约与故障恢复)
 
@@ -120,6 +120,21 @@ URL 未配置或 Redis 不可用时，宿主每 750 毫秒按需从 PostgreSQL �
 `host.cpu_profiling` 默认关闭。设为 `true` 后，具有 `hosts.profile` 权限的管理员可在该节点采集短时 Go CPU profile。可在 `check-config` 查看实际开关。[采样与下载接口](HOST_RESOURCES.md#go-cpu-采样)
 
 `network` 的 `poll_interval` 决定服务端网络循环的轮询周期，`join_timeout` 是新连接等待入房的期限，两者及 `host.drain` 使用 Go 的时长字符串，例如 `"2ms"` 或 `"5s"`。`max_rooms`、`max_connections`、`max_messages_per_poll` 控制单个宿主的资源上限。
+
+### 两套 Windows 发行包交叉验收
+
+在两个独立构建目录中分别生成 Windows x64 原生库和 Go 宿主，并以 `client/export-playtest.ps1 -Release <发布键>` 导出各自的客户端 ZIP。每套输入使用导出时原生库的同一份二进制，测试会检查两套客户端清单、Go 程序与原生库的摘要各自不同。保留测试产物可放在临时工作树中，以免影响正式导出目录。
+
+```powershell
+python -B -u server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04 `
+  --release-pair 'C:/builds/a/client.zip' 'C:/builds/a/astra.exe' 'C:/builds/a/astra_native.dll' `
+  --release-pair 'C:/builds/b/client.zip' 'C:/builds/b/astra.exe' 'C:/builds/b/astra_native.dll' `
+  -- ./game/catalog -run '^TestRealtimeFingerprint' -v
+```
+
+验收使用临时 PostgreSQL 和四个实际宿主进程。双向互换原版 Go 程序或 C++ DLL 时，宿主在监听前因部署摘要错配而退出。双向互换客户端包内的 DLL 时，实际导出的客户端拒绝包。两套完整客户端各自能通过发行检查，连到另一套时因清单不符被拒绝。按房间查找触发跨宿主发席时，权威宿主按玩法指纹拒绝另一套发行入口，PostgreSQL 无新增席位。同一套发行入口随后能从其权威宿主领到票。[验收脚本](../../server/scripts/postgres_release.py)
+
+本地复测从 `063208e` 和 `81f2c58` 各构建了一套 Windows 发行包，分别使用 MSVC Release `/O2` 和 `/O1` 编译原生库。Godot 4.7.2 导出的客户端 ZIP 和两套 Go 程序及 DLL 都以实际产物参与双向互换，全部断言通过。部署入口和排空流程按发行环境复测。
 
 ### 实战动作计时
 

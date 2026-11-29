@@ -145,7 +145,10 @@ def main() -> int:
     parser.add_argument("--client", action="store_true", help="build and run native C# client fixtures")
     parser.add_argument("--cluster", action="store_true", help="test the actual Windows host and C# SDK across processes")
     parser.add_argument("--godot", type=Path, help="run Godot scenes against the two-host fixture")
-    parser.add_argument("--release-client", type=Path, help="verify a standalone Windows release against matched and mixed deployments")
+    release = parser.add_mutually_exclusive_group()
+    release.add_argument("--release-client", type=Path, help="verify a standalone Windows release against matched and mixed deployments")
+    release.add_argument("--release-pair", nargs=3, action="append", type=Path, metavar=("CLIENT_ZIP", "SERVER_EXE", "NATIVE_DLL"),
+                         help="repeat twice to verify two independently built Windows releases and all cross-swaps")
     parser.add_argument("--backup", action="store_true", help="verify backup and restore into a separate database")
     parser.add_argument("--certified", action="store_true", help="also verify the signed GNS handshake across two hosts")
     parser.add_argument("--tls-openssl", type=Path, help="OpenSSL executable for the optional HTTPS fixture")
@@ -156,6 +159,8 @@ def main() -> int:
     parser.add_argument("--traefik", type=Path, help="portable Windows Traefik executable for public HTTP/SSE and GNS failover")
     parser.add_argument("go_args", nargs=argparse.REMAINDER, help="Go packages and flags after --")
     args = parser.parse_args()
+    if args.release_pair and (os.name != "nt" or len(args.release_pair) != 2):
+        parser.error("--release-pair requires two sets of Windows artifacts")
     if args.expedition_soak is not None and args.expedition_soak < 30:
         parser.error("--expedition-soak requires at least 30 seconds")
     packages = args.go_args[1:] if args.go_args[:1] == ["--"] else args.go_args
@@ -239,6 +244,9 @@ def run_tests(database: PostgreSQLFixture, directory: Path, args, packages: list
     if args.release_client:
         from postgres_release import check_release
         check_release(directory, native, env, database, args.release_client.resolve(strict=True))
+    if args.release_pair:
+        from postgres_release import check_release_matrix
+        check_release_matrix(directory, env, database, args.release_pair)
     return 0
 
 
