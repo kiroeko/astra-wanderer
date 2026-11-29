@@ -113,10 +113,18 @@ function Console({ session, logout, api }) {
   const [busy, setBusy] = useState(false);
   const dashboardRequest = useRef(0);
   const pageRequest = useRef(0);
+  const screenHeading = useRef(null);
+  const focusHeading = useRef(false);
   const level = roleLevel[session.role] ?? 0;
   const can = (key) => permissions.includes(key);
   const tab = allowedTab(selectedTab, permissions);
   const dashboardPath = node ? `/v1/admin/dashboard/summary?node=${encoded(node)}` : '/v1/admin/dashboard/summary';
+
+  useEffect(() => {
+    if (!focusHeading.current) return;
+    focusHeading.current = false;
+    screenHeading.current?.focus({ preventScroll: true });
+  }, [tab]);
 
   async function refreshRoomNavigation(active, request) {
     const hosts = await api('/v1/admin/nodes');
@@ -243,11 +251,14 @@ function Console({ session, logout, api }) {
   }
 
   return <div className="console">
-    <aside className="sidebar"><Brand /><OperatorNavigation tab={tab} can={can} open={setTab} />
+    <aside className="sidebar"><Brand /><OperatorNavigation tab={tab} can={can} open={(view, moveFocus) => {
+      focusHeading.current = moveFocus;
+      setTab(view);
+    }} />
       <div className="sidebar-foot"><div className="avatar">{Array.from(session.display_name)[0] || 'A'}</div><div><b>{session.display_name}</b><span>{roleLevel[session.role] === undefined ? session.role : t('role.' + session.role)}</span></div>
         <button className="icon-button logout" aria-label={t('app.logout')} onClick={() => logout().catch(() => {})}><LogOut size={18} /></button></div>
     </aside>
-    <main className="mainpane"><header className="topbar"><div><h1>{t(tab ? 'nav.' + tab : 'app.console')}</h1>
+    <main className="mainpane"><header className="topbar"><div><h1 ref={screenHeading} tabIndex={-1}>{t(tab ? 'nav.' + tab : 'app.console')}</h1>
       {tab === 'overview' && <Badge tone={dashboard?.draining ? 'amber' : dashboard ? 'green' : 'neutral'}>{t(dashboard?.draining ? 'app.nodeDraining' : dashboard ? 'app.nodeReady' : 'app.nodePending')}</Badge>}</div>
       <div className="button-row"><LanguageSelect />{tab === 'overview' && nodes.length > 1 && <select aria-label={t('app.nodeSelect')} value={node || dashboard?.node.id || ''}
         onChange={(event) => selectNode(event.target.value)}>

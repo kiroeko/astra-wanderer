@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { X } from 'lucide-react';
-import { Badge, Card, PageStatus, Pagination, Table, queryPath, usePage, usePager } from './OperatorUI.jsx';
+import { Badge, Card, PageStatus, Pagination, Table, queryPath, useDetailFocus, usePage, usePager } from './OperatorUI.jsx';
 import { consoleHref, followConsoleLink } from './consoleLocation.js';
 import { useLocale } from './i18n/LocaleProvider.jsx';
 
@@ -21,7 +21,7 @@ function ResourceLink({ view, id, allowed, navigate }) {
     onClick={(event) => followConsoleLink(event, () => navigate(view, id))}>{id}</a>;
 }
 
-function RewardDetails({ id, api, revision, can, action, navigate, onAccepted }) {
+function RewardDetails({ id, api, revision, can, action, navigate, onAccepted, focusRef, close }) {
   const { t, time, number } = useLocale();
   const path = deliveriesPath + '/' + encodeURIComponent(id);
   const page = usePage(api, path, revision);
@@ -52,8 +52,8 @@ function RewardDetails({ id, api, revision, can, action, navigate, onAccepted })
   }
 
   const leftQueue = page.failure?.status === 404;
-  return <Card title={t('reward.details')} className="reward-detail"
-    action={<button className="icon-button" onClick={() => navigate('rewards')} aria-label={t('reward.closeDetails')}><X size={19} /></button>}>
+  return <Card title={t('reward.details')} className="reward-detail" focusRef={focusRef} accessibleName={t('reward.details')}
+    action={<button className="icon-button" onClick={close} aria-label={t('reward.closeDetails')}><X size={19} /></button>}>
     {leftQueue ? <div className="details">
       <b className="mono identifier">{id}</b>
       <p role="status">{t(accepted ? 'reward.retryLeftQueue' : 'reward.leftQueue')}</p>
@@ -91,6 +91,7 @@ function RewardDetails({ id, api, revision, can, action, navigate, onAccepted })
 export function RewardDeliveries({ api, refreshKey, can, action, activeId, navigate }) {
   const { t, time, number } = useLocale();
   const pager = usePager();
+  const detailFocus = useDetailFocus(activeId);
   const [draft, setDraft] = useState(filters);
   const [applied, setApplied] = useState(filters);
   const [changes, setChanges] = useState(0);
@@ -104,7 +105,7 @@ export function RewardDeliveries({ api, refreshKey, can, action, activeId, navig
   }
 
   return <div className={activeId ? 'split reward-workspace' : 'reward-workspace'}>
-    <Card title={t('reward.queue')}>
+    <Card title={t('reward.queue')} focusRef={detailFocus.directory} accessibleName={t('reward.queue')}>
       <form className="reward-filters" onSubmit={apply}>
         <label>{t('reward.state')}<select value={draft.state} onChange={(event) => setDraft({ ...draft, state: event.target.value })}>
           <option value="">{t('reward.anyState')}</option>
@@ -121,12 +122,16 @@ export function RewardDeliveries({ api, refreshKey, can, action, activeId, navig
             <td className="mono identifier">{entry.id}</td><td>{entry.mode}</td><td><DeliveryState value={entry.state} /></td>
             <td>{number(entry.attempts)}</td><td>{time(entry.retry_at)}</td><td><a className="secondary" href={consoleHref('rewards', entry.id)}
               aria-label={t('reward.openDelivery', { id: entry.id })} aria-current={entry.id === activeId ? 'location' : undefined}
-              onClick={(event) => followConsoleLink(event, () => navigate('rewards', entry.id))}>{t('reward.open')}</a></td>
+              onClick={(event) => followConsoleLink(event, () => {
+                detailFocus.remember(event.currentTarget, entry.id);
+                navigate('rewards', entry.id);
+              })}>{t('reward.open')}</a></td>
           </tr>)} />
         {(pager.previous || page.data.next) && <div className="details account-pages"><Pagination pager={pager} next={page.data.next} /></div>}
       </>}
     </Card>
     {activeId && <RewardDetails key={activeId} id={activeId} api={api} revision={revision} can={can} action={action}
-      navigate={navigate} onAccepted={() => setChanges((value) => value + 1)} />}
+      focusRef={detailFocus.panel} navigate={navigate} close={() => { navigate('rewards'); detailFocus.restore(); }}
+      onAccepted={() => setChanges((value) => value + 1)} />}
   </div>;
 }

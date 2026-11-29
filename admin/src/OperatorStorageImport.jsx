@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Table } from './OperatorUI.jsx';
+import { FilePicker, Table } from './OperatorUI.jsx';
 import { useLocale } from './i18n/LocaleProvider.jsx';
 
 const importPath = '/v1/admin/storage/import';
@@ -97,8 +97,13 @@ export function OperatorStorageImport({ api, collections, onImported }) {
   return <details className="details">
     <summary>{t('storage.import.title')}</summary>
     <form className="inline-form" onSubmit={review}>
-      <label>{t('storage.import.file')}<input type="file" accept=".json,.csv,application/json,text/csv" disabled={busy}
-        onChange={(event) => { setFile(event.target.files[0]); setPreview(null); setReceipt(null); setError(null); }} /></label>
+      <FilePicker label={t('storage.import.file')} chooseLabel={t('storage.import.chooseFile')} accept=".json,.csv,application/json,text/csv"
+        file={file} disabled={busy} onChange={(selected) => {
+          setFile(selected);
+          setPreview(null);
+          setReceipt(null);
+          setError(null);
+        }} />
       <button className="secondary" disabled={busy || !file || !collections.length}>{t('storage.import.preview')}</button>
     </form>
     <p>{t('storage.import.jsonFormat')}</p>

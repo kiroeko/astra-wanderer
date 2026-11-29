@@ -34,17 +34,9 @@ export function hasMessage(key) {
 }
 
 export function describeError(locale, error) {
-  if (error.detail) return error.detail;
   const key = 'error.' + error.code;
   if (Object.hasOwn(catalogs[locale], key)) return translate(locale, key);
-  if (error.status === undefined && error.message) return error.message;
-  return translate(locale, 'error.unknown');
-}
-
-export function legacyErrorMessage(code, detail) {
-  if (detail) return detail;
-  const key = 'error.' + code;
-  return translate(defaultLocale, Object.hasOwn(catalogs[defaultLocale], key) ? key : 'error.unknown');
+  return error.detail || translate(locale, 'error.unknown');
 }
 
 export function formatMessage(t, message) {

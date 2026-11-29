@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { X } from 'lucide-react';
-import { Badge, Card, PageStatus, Pagination, queryPath, Table, usePage, usePager } from './OperatorUI.jsx';
+import { Badge, Card, PageStatus, Pagination, queryPath, Table, useDetailFocus, usePage, usePager } from './OperatorUI.jsx';
 import { RoomInspection } from './RoomInspection.jsx';
 import { consoleHref, followConsoleLink } from './consoleLocation.js';
 import { useLocale } from './i18n/LocaleProvider.jsx';
@@ -55,13 +55,13 @@ function RegionHotspots({ region }) {
   </section>;
 }
 
-function RoomDetails({ id, api, can, action, refreshKey, open, close }) {
+function RoomDetails({ id, api, can, action, refreshKey, open, close, focusRef }) {
   const { t, number } = useLocale();
   const roomPath = path + '/' + encodeURIComponent(id);
   const page = usePage(api, roomPath, refreshKey);
   const room = page.data;
   const canKick = can('rooms.kick');
-  return <Card title={room?.name ?? t('room.details')} action={<div className="button-row">
+  return <Card title={room?.name ?? t('room.details')} focusRef={focusRef} accessibleName={t('room.details')} action={<div className="button-row">
     <button className="secondary" disabled={page.loading} onClick={page.refresh}>{t('room.refreshDetails')}</button>
     <button className="icon-button" onClick={close} aria-label={t('room.closeDetails')}><X size={18} /></button>
   </div>}>
@@ -106,6 +106,7 @@ export function OperatorRoomDirectory({ nodes, can, action, api, refreshKey, act
   const [error, setError] = useState('');
   const [detailRefresh, setDetailRefresh] = useState(0);
   const pager = usePager();
+  const detailFocus = useDetailFocus(activeId);
   const page = usePage(api, queryPath(path, { ...filter, after: pager.cursor }), refreshKey);
 
   function setSearch(next) {
@@ -145,10 +146,15 @@ export function OperatorRoomDirectory({ nodes, can, action, api, refreshKey, act
     setSearch(filters);
   }
 
+  function closeDetails() {
+    open('');
+    detailFocus.restore();
+  }
+
   function roomAction(operation, closesRoom = false) {
     action({ ...operation, onSuccess: () => {
       page.refresh();
-      if (closesRoom) open('');
+      if (closesRoom) closeDetails();
       else setDetailRefresh((previous) => previous + 1);
     } });
   }
@@ -176,7 +182,7 @@ export function OperatorRoomDirectory({ nodes, can, action, api, refreshKey, act
       </form>
     </Card>
     <div className={activeId ? 'split room-workspace' : undefined}>
-      <Card title={t('room.directory')}>
+      <Card title={t('room.directory')} focusRef={detailFocus.directory} accessibleName={t('room.directory')}>
         <PageStatus page={page} />
         {page.data && <Table headers={['nav.rooms', 'room.host', 'room.visibility', 'overview.status', 'overview.seats', 'room.details'].map((key) => t(key))}
           empty={t('room.empty')} rows={page.data.rooms.map((room) => <tr key={room.id} className={room.id === activeId ? 'selected' : undefined}>
@@ -187,12 +193,15 @@ export function OperatorRoomDirectory({ nodes, can, action, api, refreshKey, act
               <small>{t('room.seatSummary', { online: number(room.connected), reserved: number(room.reserved), reconnecting: number(room.reconnecting) })}</small></td>
             <td><a className="secondary" href={consoleHref('rooms', room.id)} aria-label={t('room.openLink', { id: room.id })}
               aria-current={room.id === activeId ? 'location' : undefined}
-              onClick={(event) => followConsoleLink(event, () => open(room.id))}>{t('room.openDetails')}</a></td>
+              onClick={(event) => followConsoleLink(event, () => {
+                detailFocus.remember(event.currentTarget, room.id);
+                open(room.id);
+              })}>{t('room.openDetails')}</a></td>
           </tr>)} />}
         {(pager.previous || page.data?.next) && <div className="details storage-pagination"><Pagination pager={pager} next={page.data?.next} /></div>}
       </Card>
-      {activeId && <RoomDetails key={activeId} id={activeId} api={api} can={can} action={roomAction}
-        refreshKey={String(refreshKey) + '/' + detailRefresh} open={open} close={() => open('')} />}
+      {activeId && <RoomDetails key={activeId} id={activeId} api={api} can={can} action={roomAction} focusRef={detailFocus.panel}
+        refreshKey={String(refreshKey) + '/' + detailRefresh} open={open} close={closeDetails} />}
     </div>
   </>;
 }

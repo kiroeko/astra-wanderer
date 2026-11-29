@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { Card } from './OperatorUI.jsx';
+import { Card, FilePicker } from './OperatorUI.jsx';
 import { hasMessage } from './i18n/catalog.js';
 import { useLocale } from './i18n/LocaleProvider.jsx';
 
@@ -37,7 +37,6 @@ export function AccountArchiveImport({ accountsPath, account, api, action, onClo
   const [previewing, setPreviewing] = useState(false);
   const [prepared, setPrepared] = useState(null);
   const [error, setError] = useState(null);
-  const filePicker = useRef(null);
   const lastIntent = useRef(null);
 
   function sectionNames(names) {
@@ -147,18 +146,13 @@ export function AccountArchiveImport({ accountsPath, account, api, action, onClo
       {account && <p>{t('accountArchive.destination', { name: account.display_name })}
         {' '}<span className="mono identifier">{account.id}</span></p>}
       <form className="inline-form" onSubmit={previewFile}>
-        <input ref={filePicker} type="file" hidden aria-label={t('accountArchive.file')} accept=".json,application/json"
-          disabled={previewing}
-          onChange={(event) => {
-            setFile(event.currentTarget.files?.[0] ?? null);
+        <FilePicker label={t('accountArchive.file')} chooseLabel={t('accountArchive.chooseFile')} accept=".json,application/json"
+          file={file} disabled={previewing} autoFocus onChange={(selected) => {
+            setFile(selected);
             setPrepared(null);
             setError(null);
             lastIntent.current = null;
           }} />
-        <button type="button" className="secondary" disabled={previewing} autoFocus onClick={() => filePicker.current.click()}>
-          {t('accountArchive.chooseFile')}
-        </button>
-        {file && <span className="identifier" role="status">{file.name}</span>}
         <button className="secondary" disabled={!file || previewing}>
           {t(previewing ? 'accountArchive.validating' : 'accountArchive.preview')}
         </button>

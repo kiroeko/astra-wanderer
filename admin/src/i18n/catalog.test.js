@@ -28,7 +28,9 @@ test('confirmation text and API failures can be relocalized after they are store
     const t = (key, fields) => translate(locale, key, fields);
     assert.equal(formatMessage(t, operation), t('app.operationDone', { operation: t('app.drain') }));
     assert.equal(describeError(locale, { code: 'forbidden' }), t('error.forbidden'));
-    assert.equal(describeError(locale, { status: 500, code: 'unexpected', message: 'legacy copy' }), t('error.unknown'));
+    assert.equal(describeError(locale, { code: 'invalid', detail: 'English server diagnostic' }), t('error.invalid'));
+    assert.equal(describeError(locale, { code: 'extension_validation', detail: 'specific detail' }), 'specific detail');
+    assert.equal(describeError(locale, new Error('Unexpected client error')), t('error.unknown'));
   }
 });
 

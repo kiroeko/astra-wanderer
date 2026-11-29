@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Badge, Card, PageStatus, Pagination, queryPath, Table, usePage, usePager } from './OperatorUI.jsx';
+import { Badge, Card, PageStatus, Pagination, queryPath, Table, useDetailFocus, usePage, usePager } from './OperatorUI.jsx';
 import { useLocale } from './i18n/LocaleProvider.jsx';
 import { operatorTimeInput, utcInstant } from './i18n/catalog.js';
 
@@ -33,7 +33,7 @@ function TournamentTable({ items, activeId, open }) {
   const cap = (value) => value > 0 ? number(value) : t('tournament.unlimited');
   return <Table headers={['name', 'mode', 'starts', 'ends', 'entrants', 'attemptLimit', 'status', 'winner'].map((key) => t('tournament.' + key))}
     rows={items.map((item) => <tr key={item.id} className={item.id === activeId ? 'selected' : undefined}>
-      <td><button className="text-button" onClick={() => open(item.id)}>{item.name}</button>
+      <td><button className="text-button" onClick={(event) => open(item.id, event.currentTarget)}>{item.name}</button>
         {item.series_id && <small>{t('tournament.seriesTag')}</small>}</td><td>{item.mode}</td>
       <td>{time(item.starts_at)}</td><td>{time(item.ends_at)}</td><td>{number(item.entrant_count)} / {cap(item.max_entrants)}</td>
       <td>{cap(item.max_attempts)}</td><td><TournamentStatus tournament={item} /></td><td className="mono">{item.winner || '—'}</td>
@@ -135,7 +135,7 @@ function TournamentForm({ modes, action, onChange, series = false }) {
   </form></Card>;
 }
 
-function TournamentDetail({ id, api, refreshKey, writable, action, onChange, close }) {
+function TournamentDetail({ id, api, refreshKey, writable, action, onChange, close, focusRef }) {
   const { t, time, number } = useLocale();
   const page = usePage(api, tournamentPath(id), refreshKey);
   const item = page.data;
@@ -164,7 +164,8 @@ function TournamentDetail({ id, api, refreshKey, writable, action, onChange, clo
       body: { character_id: character, amount: Number(fields.get('amount')), request_id: crypto.randomUUID() }, refreshGlobal: false,
       onSuccess: (receipt) => ({ key: 'tournament.grantReceipt', values: { used: receipt.attempts_used, limit: receipt.max_attempts } }) });
   }
-  return <Card title={item?.name ?? t('tournament.details')} action={<button className="secondary" onClick={close}>{t('common.close')}</button>}>
+  return <Card title={item?.name ?? t('tournament.details')} focusRef={focusRef} accessibleName={t('tournament.details')}
+    action={<button className="secondary" onClick={close}>{t('common.close')}</button>}>
     <PageStatus page={page} />
     {item && <div className="details tournament-detail">
       <dl className="key-values">
@@ -240,17 +241,18 @@ export function Tournaments({ modes, writable, action, api, refreshKey, activeId
   const [filters, setFilters] = useState({});
   const [revision, setRevision] = useState(0);
   const pager = usePager();
+  const detailFocus = useDetailFocus(activeId);
   const current = String(refreshKey) + '/' + revision;
   const page = usePage(api, queryPath(tournamentsPath, { ...filters, after: pager.cursor }), current);
   const changed = () => setRevision((value) => value + 1);
-  function show(id) {
+  function show(id, trigger) {
+    detailFocus.remember(trigger, id);
     open(id);
-    window.scrollTo({ top: 0 });
   }
   return <>
     {activeId && <TournamentDetail key={activeId} id={activeId} api={api} refreshKey={current} writable={writable} action={action}
-      onChange={changed} close={() => open('')} />}
-    <Card title={t('tournament.directory')}>
+      focusRef={detailFocus.panel} onChange={changed} close={() => { open(''); detailFocus.restore(); }} />}
+    <Card title={t('tournament.directory')} focusRef={detailFocus.directory} accessibleName={t('tournament.directory')}>
       <TournamentFilters modes={modes} apply={(next) => { setFilters(next); pager.reset(); page.refresh(); }} />
       <PageStatus page={page} />
       {page.data && <>

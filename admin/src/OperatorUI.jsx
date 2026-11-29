@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useLocale } from './i18n/LocaleProvider.jsx';
 
 export const roleLevel = { player: 0, moderator: 1, operator: 2, admin: 3 };
@@ -14,8 +14,48 @@ export function Table({ headers, rows, empty }) {
   </table></div>;
 }
 
-export function Card({ title, action, children, className = '' }) {
-  return <section className={`card ${className}`}><div className="card-heading"><h2>{title}</h2>{action}</div>{children}</section>;
+export function Card({ title, action, children, className = '', focusRef, accessibleName }) {
+  return <section className={`card ${className}`} ref={focusRef} tabIndex={focusRef ? -1 : undefined} aria-label={accessibleName}>
+    <div className="card-heading"><h2>{title}</h2>{action}</div>{children}
+  </section>;
+}
+
+export function FilePicker({ accept, label, chooseLabel, file, disabled, autoFocus, onChange }) {
+  const picker = useRef(null);
+  return <>
+    <input ref={picker} type="file" hidden aria-label={label} accept={accept} disabled={disabled}
+      onChange={(event) => onChange(event.currentTarget.files?.[0] ?? null)} />
+    <button type="button" className="secondary" disabled={disabled} autoFocus={autoFocus} onClick={() => picker.current.click()}>
+      {chooseLabel}
+    </button>
+    {file && <span className="identifier" role="status">{file.name}</span>}
+  </>;
+}
+
+export function useDetailFocus(selected) {
+  const panel = useRef(null);
+  const directory = useRef(null);
+  const trigger = useRef(null);
+
+  function focusPanel() {
+    panel.current?.focus({ preventScroll: true });
+    panel.current?.scrollIntoView({ block: 'nearest' });
+  }
+
+  useEffect(() => { if (selected) focusPanel(); }, [selected]);
+
+  return {
+    panel, directory,
+    remember(element, id) {
+      trigger.current = element;
+      if (id === selected) focusPanel();
+    },
+    restore() {
+      const previous = trigger.current;
+      trigger.current = null;
+      requestAnimationFrame(() => (previous?.isConnected ? previous : directory.current)?.focus());
+    },
+  };
 }
 
 export function queryPath(path, fields) {
@@ -34,8 +74,8 @@ export function usePage(api, path, refreshKey) {
     let active = true;
     api(path).then((data) => {
       if (active) setResult({ api, path, refreshKey, retry, data });
-    }).catch((error) => {
-      if (active) setResult({ api, path, refreshKey, retry, error: error.message, failure: error });
+    }).catch((failure) => {
+      if (active) setResult({ api, path, refreshKey, retry, failure });
     });
     return () => { active = false; };
   }, [api, path, refreshKey, retry]);
@@ -65,7 +105,7 @@ export function Pagination({ pager, next, label, previousLabel, onMove }) {
 export function PageStatus({ page }) {
   const { t, errorText } = useLocale();
   if (page.loading) return <div className="details"><p role="status">{t('common.loading')}</p></div>;
-  if (!page.error) return null;
-  return <div className="details"><p className="notice error" role="alert">{page.failure ? errorText(page.failure) : page.error}</p>
+  if (!page.failure) return null;
+  return <div className="details"><p className="notice error" role="alert">{errorText(page.failure)}</p>
     <button className="secondary" onClick={page.refresh}>{t('common.retry')}</button></div>;
 }

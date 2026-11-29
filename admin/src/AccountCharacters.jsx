@@ -143,7 +143,7 @@ function CharacterReconciliation({ character, path, api, canReconcile, action, r
       onError: (failure) => {
         if (failure.status !== 409) return false;
         setStale(true);
-        setError('reconcile.stale');
+        setError(failure.code === 'asset_reconciliation_unavailable' ? 'error.asset_reconciliation_unavailable' : 'reconcile.stale');
         return true;
       },
     });

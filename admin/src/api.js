@@ -1,10 +1,9 @@
 import { useCallback, useRef, useState } from 'react';
-import { legacyErrorMessage } from './i18n/catalog.js';
 
 const endpoint = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
 class ApiError extends Error {
   constructor(status, code, detail) {
-    super(legacyErrorMessage(code, detail));
+    super(code ?? 'unknown');
     this.status = status;
     this.code = code ?? 'unknown';
     this.detail = detail;

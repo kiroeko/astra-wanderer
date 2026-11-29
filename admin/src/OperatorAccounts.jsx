@@ -8,7 +8,7 @@ import { AccountArchiveImport } from './AccountArchiveImport.jsx';
 import { AccountSaveSlots } from './AccountSaveSlots.jsx';
 import { AccountGameLogins } from './AccountGameLogins.jsx';
 import { AccountSecurity } from './AccountSecurity.jsx';
-import { Badge, Card, PageStatus, Pagination, queryPath, roleLevel, Table, usePage, usePager } from './OperatorUI.jsx';
+import { Badge, Card, PageStatus, Pagination, queryPath, roleLevel, Table, useDetailFocus, usePage, usePager } from './OperatorUI.jsx';
 import { consoleHref, followConsoleLink } from './consoleLocation.js';
 import { useLocale } from './i18n/LocaleProvider.jsx';
 
@@ -163,6 +163,7 @@ export function AccountDirectory({ level, ownId, can, templates, action, api, re
   const [profileRefresh, setProfileRefresh] = useState(0);
   const [archiveTarget, setArchiveTarget] = useState(null);
   const pager = usePager();
+  const detailFocus = useDetailFocus(activeId);
   const showIdentity = can('accounts.identity');
   const showCharacters = can('characters.read');
   const showACL = can('acl.manage');
@@ -184,7 +185,9 @@ export function AccountDirectory({ level, ownId, can, templates, action, api, re
     setDeletionTracking({ id, receipt });
   }
 
-  function viewAccount(id) {
+  function viewAccount(id, trigger) {
+    if (trigger) detailFocus.remember(trigger, id);
+    if (!id) detailFocus.restore();
     open(id);
     setArchiveTarget((current) => current?.account && current.account.id !== id ? null : current);
   }
@@ -199,7 +202,8 @@ export function AccountDirectory({ level, ownId, can, templates, action, api, re
         setArchiveTarget(null);
       }} />}
     <div className={activeId ? 'split account-directory' : 'account-directory'}>
-    <Card title={t('account.directory')} action={(canImport || canDelete && !deletionTracking) && <div className="button-row">
+    <Card title={t('account.directory')} focusRef={detailFocus.directory} accessibleName={t('account.directory')}
+      action={(canImport || canDelete && !deletionTracking) && <div className="button-row">
       {canImport && <button className="secondary" onClick={() => setArchiveTarget({})}>{t('account.newFromArchive')}</button>}
       {canDelete && !deletionTracking && <button className="secondary" onClick={() => setDeletionTracking({})}>{t('account.deletionProgress')}</button>}
     </div>}>
@@ -221,14 +225,15 @@ export function AccountDirectory({ level, ownId, can, templates, action, api, re
             <td><b>{item.display_name}</b>{item.guest && <small>{t('account.guest')}</small>}<small className="mono identifier">{item.id}</small></td>
             <td>{roleLevel[item.role] === undefined ? item.role : t('role.' + item.role)}</td><td><AccountStatus account={item} /></td>
             <td><a className="secondary" href={consoleHref('accounts', item.id)} aria-current={item.id === activeId ? 'location' : undefined}
-              onClick={(event) => followConsoleLink(event, () => viewAccount(item.id))}>{t('account.open')}</a></td>
+              onClick={(event) => followConsoleLink(event, () => viewAccount(item.id, event.currentTarget))}>{t('account.open')}</a></td>
           </tr>)} />
         {(pager.previous || directory.data.next_cursor) && <div className="details account-pages">
           <Pagination pager={pager} next={directory.data.next_cursor} />
         </div>}
       </>}
     </Card>
-    {activeId && <Card title={account?.display_name ?? t('account.details')} action={<button className="icon-button"
+    {activeId && <Card title={account?.display_name ?? t('account.details')} focusRef={detailFocus.panel}
+      accessibleName={t('account.details')} action={<button className="icon-button"
       aria-label={t('account.closeDetails')} onClick={() => viewAccount('')}><X size={18} /></button>}>
       <PageStatus page={detail} />
       {account && <AccountProfile key={account.id} account={account} level={level} ownId={ownId} can={can}
