@@ -19,11 +19,11 @@ func TestExpeditionProjectileGrantsUseServerTemplate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(c.Layouts) == 0 {
+	if len(c.layouts) == 0 {
 		t.Fatal("default catalog has no expedition maps")
 	}
 	for _, mode := range c.Definitions() {
-		if c.Layouts[mode.Key] == nil {
+		if c.layouts[mode.Key] == nil {
 			continue
 		}
 		t.Run(mode.Key, func(t *testing.T) {

@@ -139,7 +139,7 @@ func describeArena(c *Catalog, settings Settings, declaration modeDeclaration, _
 	if err != nil {
 		return backend.Mode{}, fmt.Errorf("gameplay.combat_attribute_view: %w", err)
 	}
-	admit, checkpoint := game.PositionProgress(declaration.key, game.TemplateCatalog{}, c.Growth)
+	admit, checkpoint := game.PositionProgress(declaration.key, game.TemplateCatalog{}, c.growth)
 	return backend.Mode{Ranked: true,
 		AdmissionData: admit, Checkpoint: checkpoint, Options: netcode.RoomOptions{Actions: native.ArenaActions(),
 			Initial: initial, StateGraphs: []*netcode.StateGraph{native.CombatAttributesSchema},
@@ -174,10 +174,10 @@ func describeExpedition(c *Catalog, _ Settings, declaration modeDeclaration, con
 	if err != nil {
 		return backend.Mode{}, err
 	}
-	admit, checkpoint := game.PositionProgress(layout.Key, c.Templates, c.Growth)
+	admit, checkpoint := game.PositionProgress(layout.Key, c.templates, c.growth)
 	return backend.Mode{Name: layout.Name, Parent: layout.Parent, PublicMap: public,
 		AdmissionData: admit, Checkpoint: checkpoint,
-		PersonalWorld: true, PersonalAdmission: game.PersonalPositionAdmission(c.Templates, c.Growth),
+		PersonalWorld: true, PersonalAdmission: game.PersonalPositionAdmission(c.templates, c.growth),
 		Options: netcode.RoomOptions{Initial: initial, Actions: native.ExpeditionActions(layout.ProjectileSkills()),
 			StateGraphs: []*netcode.StateGraph{exploration.WorldObjectsGraphSchema}}}, nil
 }
@@ -186,7 +186,7 @@ func bindExpeditionEffects(mode *backend.Mode, declaration modeDeclaration, _ *b
 	layout := declaration.layout
 	mode.PendingRoomResults = func(room string) (bool, []netcode.Tick) { return game.PendingPersonalExpeditionResults(effects, room) }
 	mode.PreparePersonalRoom = func(_ context.Context, personal backend.PersonalRoom, options netcode.RoomOptions) (netcode.RoomOptions, error) {
-		options.CommitEvents = game.PersonalExpeditionResults(personal, effects.Submit, native.ArenaDefeatedEvent, native.ArenaNPC, layout)
+		options.CommitEvents = game.PersonalExpeditionResults(personal.ResultSource(), effects.Submit, native.ArenaDefeatedEvent, native.ArenaNPC, layout)
 		options.SignalNames = slices.Clone(declaration.personalSignals)
 		if options.Recovery != nil {
 			options.Recovery.RetrySignals = len(options.SignalNames) != 0

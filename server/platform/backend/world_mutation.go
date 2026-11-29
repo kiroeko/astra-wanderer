@@ -8,21 +8,13 @@ import (
 	"slices"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
 
 // UpdateMemberWorld fences the member's room while committing its world revision.
 // Domain receipts share the revision's transaction.
 // A nil replacement republishes the current revision after commit.
-func (r *Rooms) UpdateMemberWorld(ctx context.Context, room, account, character, mode string, mutate func(*sql.Tx, WorldSnapshot) (json.RawMessage, error)) error {
-	if mutate == nil {
-		return ErrInvalid
-	}
-	return r.UpdateMemberWorldAs(ctx, room, account, character, mode,
-		func(tx *sql.Tx, world WorldSnapshot, _ MemberRoom) (json.RawMessage, error) { return mutate(tx, world) })
-}
-
-func (r *Rooms) UpdateMemberWorldAs(ctx context.Context, room, account, character, mode string,
-	mutate func(*sql.Tx, WorldSnapshot, MemberRoom) (json.RawMessage, error)) error {
+func (r *Rooms) UpdateMemberWorld(ctx context.Context, room, account, character, mode string, mutate func(*sql.Tx, worlds.Snapshot) (json.RawMessage, error)) error {
 	if mutate == nil {
 		return ErrInvalid
 	}
@@ -30,20 +22,45 @@ func (r *Rooms) UpdateMemberWorldAs(ctx context.Context, room, account, characte
 		if member.Room.Mode != mode || member.Room.WorldID == "" {
 			return ErrNotFound
 		}
-		return r.updateWorld(ctx, member, func(tx *sql.Tx, world WorldSnapshot) (json.RawMessage, error) {
+		return r.updateWorld(ctx, member, mutate)
+	})
+}
+
+// UpdateEditableMemberWorld checks the visit and edit grant in the same
+// transaction as the personal world write.
+func (r *Rooms) UpdateEditableMemberWorld(ctx context.Context, room string, caller Identity, character string,
+	mutate func(*sql.Tx, worlds.Snapshot, MemberRoom) (json.RawMessage, error)) error {
+	if mutate == nil {
+		return ErrInvalid
+	}
+	return r.WithMember(room, caller.ID, character, func(member MemberRoom) error {
+		if member.Room.WorldID == "" {
+			return ErrNotFound
+		}
+		return r.updateWorld(ctx, member, func(tx *sql.Tx, world worlds.Snapshot) (json.RawMessage, error) {
+			if err := r.requirePersonalMemberTx(ctx, tx, member, caller, character); err != nil {
+				return nil, err
+			}
+			allowed, err := canEditWorldTx(ctx, tx, world.ID, caller.ID)
+			if err != nil {
+				return nil, err
+			}
+			if !allowed {
+				return nil, ErrForbidden
+			}
 			return mutate(tx, world, member)
 		})
 	})
 }
 
-func (r *Rooms) updateWorld(ctx context.Context, member MemberRoom, mutate func(*sql.Tx, WorldSnapshot) (json.RawMessage, error)) error {
-	world, err := InTx(ctx, r.store, func(tx *sql.Tx) (WorldSnapshot, error) {
+func (r *Rooms) updateWorld(ctx context.Context, member MemberRoom, mutate func(*sql.Tx, worlds.Snapshot) (json.RawMessage, error)) error {
+	world, err := InTx(ctx, r.store, func(tx *sql.Tx) (worlds.Snapshot, error) {
 		if err := r.fenceMemberRoom(ctx, tx, member); err != nil {
-			return WorldSnapshot{}, err
+			return worlds.Snapshot{}, err
 		}
-		world, err := scanWorld(tx.QueryRowContext(ctx, `SELECT `+worldColumns+` FROM world_states WHERE id = $1 FOR UPDATE`, member.Room.WorldID))
+		world, err := worlds.LockTx(ctx, tx, member.Room.WorldID)
 		if err != nil {
-			return WorldSnapshot{}, err
+			return worlds.Snapshot{}, WorldStateError(err)
 		}
 		input := world
 		input.Data = slices.Clone(world.Data)
@@ -54,17 +71,8 @@ func (r *Rooms) updateWorld(ctx context.Context, member MemberRoom, mutate func(
 		if err := member.checkSeat(); err != nil || data == nil {
 			return world, err
 		}
-		if len(data) > netcode.MaxWorldStateBytes || !json.Valid(data) {
-			return WorldSnapshot{}, ErrInvalid
-		}
-		world.Data, world.Revision = data, world.Revision+1
-		var size int
-		err = tx.QueryRowContext(ctx, `UPDATE world_states SET state_data = $1, revision = $2 WHERE id = $3
-			RETURNING octet_length(state_data::text)`, world.Data, world.Revision, world.ID).Scan(&size)
-		if err == nil && size > netcode.MaxWorldStateBytes {
-			return WorldSnapshot{}, ErrInvalid
-		}
-		return world, err
+		updated, err := worlds.SaveTx(ctx, tx, world, data)
+		return updated, WorldStateError(err)
 	})
 	if err != nil {
 		return err

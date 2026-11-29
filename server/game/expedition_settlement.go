@@ -14,6 +14,8 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/outbox"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
 
 const (
@@ -34,12 +36,12 @@ func PendingPersonalExpeditionResults(journal *outbox.Journal, room string) (boo
 }
 
 type personalExpeditionResult struct {
-	Source   backend.PersonalResultSource `json:"source"`
-	Ordinary exploration.GuardRewards     `json:"ordinary"`
-	Critical []encounterResult            `json:"critical,omitempty"`
+	Source   directory.PersonalResultSource `json:"source"`
+	Ordinary exploration.GuardRewards       `json:"ordinary"`
+	Critical []encounterResult              `json:"critical,omitempty"`
 }
 
-func stagePersonalResult(ctx context.Context, submit func(context.Context, outbox.Message) error, source backend.PersonalResultSource,
+func stagePersonalResult(ctx context.Context, submit func(context.Context, outbox.Message) error, source directory.PersonalResultSource,
 	layout *exploration.Layout, kind uint32, batch, ordinaryBatch netcode.RoomEvents, critical []encounterResult) error {
 	rewards, err := exploration.ResolveGuardRewards(ordinaryBatch, kind, *layout.Drop, layout.Key)
 	if errors.Is(err, exploration.ErrDropConflict) {
@@ -105,21 +107,29 @@ func (result personalExpeditionResult) persist(ctx context.Context, tx *sql.Tx) 
 	}
 	ordinary := result.Ordinary
 	authority, err := result.Source.Lock(ctx, tx, ordinary.Epoch, ordinary.Tick)
-	if err != nil || authority == backend.PersonalResultFenced {
+	if err != nil || authority == directory.PersonalResultFenced {
 		return nil, err
 	}
-	saved, err := lockCriticalWorld(ctx, tx, result.Source.World)
+	saved, err := worlds.LockPersonalTx(ctx, tx, result.Source.World)
 	if backend.IsMissing(err) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
+	var projection encounterProjection
+	if len(result.Critical) > 0 {
+		projection, err = readEncounterProjection(saved)
+		if err != nil {
+			return nil, err
+		}
+	}
 	batch := netcode.RoomEvents{Room: ordinary.Room, Epoch: ordinary.Epoch, Tick: ordinary.Tick, OccurredAt: ordinary.OccurredAt}
 	var accepted []encounterResult
 	var declined []netcode.ActorID
 	for _, encounter := range result.Critical {
-		prior, err := encounterDeliveryDecision(ctx, tx, result.Source.World, ordinary.MapKey, batch, encounter)
+		projected := slices.Contains(projection.completed[ordinary.MapKey], encounter.Key)
+		prior, err := encounterDeliveryDecision(ctx, tx, saved.ID, ordinary.MapKey, batch, encounter, projected)
 		if err != nil {
 			return nil, err
 		}
@@ -147,14 +157,14 @@ func (result personalExpeditionResult) persist(ctx context.Context, tx *sql.Tx) 
 		declined = append(declined, encounter.Guard)
 	}
 	if len(accepted) > 0 {
-		if err := commitCriticalEncounters(ctx, tx, result.Source.World, ordinary.MapKey, batch, accepted, saved); err != nil {
+		if err := commitCriticalEncounters(ctx, tx, saved, ordinary.MapKey, batch, accepted, projection); err != nil {
 			return nil, err
 		}
 	}
 	if err := insertPersonalEncounterDrops(ctx, tx, pendingGuardDrops(ordinary)); err != nil {
 		return nil, err
 	}
-	if authority == backend.PersonalResultLive && (len(accepted) > 0 || len(ordinary.Drops) > 0) {
+	if authority == directory.PersonalResultLive && (len(accepted) > 0 || len(ordinary.Drops) > 0) {
 		if err := result.Source.FenceCheckpoint(ctx, tx, ordinary.Tick); err != nil {
 			return nil, err
 		}
@@ -176,20 +186,26 @@ const (
 )
 
 func encounterDeliveryDecision(ctx context.Context, tx *sql.Tx, world, mapKey string, batch netcode.RoomEvents,
-	encounter encounterResult) (encounterDelivery, error) {
+	encounter encounterResult, projected bool) (encounterDelivery, error) {
 	var declined, completed bool
 	err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM exploration_encounter_declines
 		WHERE world_id = $1 AND source_room_id = $2 AND source_epoch = $3::numeric AND source_tick = $4::numeric AND guard_actor = $5),
 		EXISTS (SELECT 1 FROM exploration_encounter_completions WHERE world_id = $1 AND map_key = $6 AND encounter_key = $7)`,
 		world, batch.Room, strconv.FormatUint(batch.Epoch, 10), strconv.FormatUint(uint64(batch.Tick), 10), encounter.Guard,
 		mapKey, encounter.Key).Scan(&declined, &completed)
+	if err != nil {
+		return encounterUndecided, err
+	}
+	if completed != projected {
+		return encounterUndecided, encounterProjectionConflict(world, mapKey, encounter.Key)
+	}
 	if declined {
-		return encounterAlreadyDeclined, err
+		return encounterAlreadyDeclined, nil
 	}
 	if completed {
-		return encounterAlreadyCompleted, err
+		return encounterAlreadyCompleted, nil
 	}
-	return encounterUndecided, err
+	return encounterUndecided, nil
 }
 
 func recordEncounterDecline(ctx context.Context, tx *sql.Tx, world string, batch netcode.RoomEvents, guard netcode.ActorID) error {

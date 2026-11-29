@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
 
 type roomPublishFault struct {
@@ -179,7 +180,7 @@ func TestPostgresRoomCreationRollsBackFailedWorldPreparation(t *testing.T) {
 	t.Cleanup(func() { _ = removeTrigger() })
 	request := roomdirectory.CreateRoom{Name: "Prepared world", Mode: mode.Key}
 	requestID := rand.Text()
-	if _, err := worker.create(ctx, owner.ID, request, requestID, false); err == nil || !strings.Contains(err.Error(), "invalid stored world format") {
+	if _, err := worker.create(ctx, owner.ID, request, requestID, false); !errors.Is(err, worlds.ErrCorrupt) {
 		t.Fatalf("invalid world was published: %v", err)
 	}
 	if _, err := roomdirectory.New(store.db).ByRequest(ctx, owner.ID, requestID, request); !errors.Is(err, roomdirectory.ErrNotFound) {

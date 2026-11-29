@@ -8,6 +8,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
 
 type PersonalWorld struct {
@@ -62,26 +63,15 @@ func (p PersonalRoom) Fence(ctx context.Context, tx *sql.Tx) error {
 	return nil
 }
 
-func (s *Store) openPersonalWorld(ctx context.Context, owner, mode string) (WorldSnapshot, error) {
-	return openPersonalWorld(ctx, s.db, owner, mode)
+func (s *Store) openPersonalWorld(ctx context.Context, owner, mode string) (worlds.Snapshot, error) {
+	return InTx(ctx, s, func(tx *sql.Tx) (worlds.Snapshot, error) {
+		return openPersonalWorld(ctx, tx, owner, mode)
+	})
 }
 
-func openPersonalWorld(ctx context.Context, db interface {
-	rowQuery
-	ExecContext(context.Context, string, ...any) (sql.Result, error)
-}, owner, mode string) (WorldSnapshot, error) {
-	const query = `SELECT ` + worldColumns + ` FROM world_states WHERE owner_id=$1 AND mode_key=$2 AND personal`
-	world, err := scanWorld(db.QueryRowContext(ctx, query, owner, mode))
-	if !errors.Is(err, ErrNotFound) {
-		return world, err
-	}
-	_, err = db.ExecContext(ctx, `INSERT INTO world_states(id,owner_id,mode_key,format_version,state_data,personal)
-		SELECT $1,id,$3,$4,'{}'::jsonb,true FROM accounts WHERE id=$2 AND deletion_requested_at IS NULL
-		ON CONFLICT(owner_id,mode_key) DO NOTHING`, rand.Text(), owner, mode, persistedWorldFormat)
-	if err != nil {
-		return WorldSnapshot{}, err
-	}
-	return scanWorld(db.QueryRowContext(ctx, query, owner, mode))
+func openPersonalWorld(ctx context.Context, tx *sql.Tx, owner, mode string) (worlds.Snapshot, error) {
+	world, err := worlds.OpenTx(ctx, tx, owner, mode, true, []byte("{}"))
+	return world, WorldStateError(err)
 }
 
 func scanPersonalWorld(row rowScanner) (PersonalWorld, error) {
@@ -119,7 +109,7 @@ func (s *Store) listPersonalWorlds(ctx context.Context, account string) ([]Perso
 	return worlds, rows.Err()
 }
 
-func CanEditWorldTx(ctx context.Context, tx *sql.Tx, world, account string) (bool, error) {
+func canEditWorldTx(ctx context.Context, tx *sql.Tx, world, account string) (bool, error) {
 	current, err := scanPersonalWorld(tx.QueryRowContext(ctx, personalWorldsFor+` AND w.id=$2`, account, world))
 	if errors.Is(err, ErrNotFound) {
 		return false, nil

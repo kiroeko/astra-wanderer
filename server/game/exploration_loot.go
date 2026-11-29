@@ -265,7 +265,7 @@ func (s *Service) nearbyLoot(ctx context.Context, place lootLocation, character 
 
 func (s *Service) pickUp(ctx context.Context, place lootLocation, caller backend.Identity, character, dropID string, actor netcode.ActorState, grid netcode.RecordGrid) (PickupReceipt, error) {
 	var reachable func(netcode.ActorState, exploration.Point) bool
-	if layout := s.Layouts[place.mapKey]; layout != nil {
+	if layout := s.layouts[place.mapKey]; layout != nil {
 		var err error
 		reachable, err = s.interactionReachability(ctx, layout, place.member)
 		if err != nil {
@@ -283,14 +283,14 @@ func (s *Service) pickUp(ctx context.Context, place lootLocation, caller backend
 
 func (s *Service) lockLootMember(ctx context.Context, tx *sql.Tx, place lootLocation, caller backend.Identity, character string) (backend.Character, error) {
 	if place.worldID != "" {
-		if s.Rooms == nil || place.member.Room.WorldID != place.worldID {
+		if s.Exploration == nil || place.member.Room.WorldID != place.worldID {
 			return backend.Character{}, backend.ErrForbidden
 		}
-		if err := s.Rooms.FencePersonalAction(ctx, tx, place.member, caller, character); err != nil {
+		if err := s.Exploration.FencePersonalAction(ctx, tx, place.member, caller, character); err != nil {
 			return backend.Character{}, err
 		}
-	} else if s.Rooms != nil {
-		return s.Rooms.LockPublicMemberCharacter(ctx, tx, place.member, caller, character)
+	} else if s.Exploration != nil {
+		return s.Exploration.LockPublicMemberCharacter(ctx, tx, place.member, caller, character)
 	}
 	return backend.LockCharacterInTx(ctx, tx, caller.ID, character)
 }

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/kiroeko/astra-wanderer/server/game"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
@@ -19,7 +20,7 @@ func TestRealtimeFingerprintCoversLinkedMapsIndependently(t *testing.T) {
 	}
 	c := &Catalog{
 		modes:   []backend.Mode{room("field", ""), room("cave", "field"), room("arena", "")},
-		Layouts: map[string]*exploration.Layout{"cave": {Key: "cave", Parent: "field", Camp: exploration.Point{X: 70}}},
+		layouts: map[string]*exploration.Layout{"cave": {Key: "cave", Parent: "field", Camp: exploration.Point{X: 70}}},
 	}
 	read := func(release string) map[string]string {
 		t.Helper()
@@ -34,7 +35,7 @@ func TestRealtimeFingerprintCoversLinkedMapsIndependently(t *testing.T) {
 	if reordered := read("release-a"); !maps.Equal(first, reordered) {
 		t.Fatal("equivalent mode order changed the fingerprint")
 	}
-	c.Layouts["cave"].Camp.X++
+	c.layouts["cave"].Camp.X++
 	second := read("release-a")
 	if second["field"] == first["field"] || second["arena"] != first["arena"] || len(second) != 2 {
 		t.Fatalf("child map changes must affect only the field family: %v, %v", first, second)
@@ -42,6 +43,58 @@ func TestRealtimeFingerprintCoversLinkedMapsIndependently(t *testing.T) {
 	next := read("release-b")
 	if next["field"] == second["field"] || next["arena"] == second["arena"] {
 		t.Fatal("a declared simulation release must change each room family fingerprint")
+	}
+}
+
+func TestCatalogOwnsItsReleaseDefinitions(t *testing.T) {
+	growth := game.DefaultGrowthRules()
+	gap := 4
+	numeric := map[string][]string{"expedition": {"rating"}}
+	text := map[string]map[string][]string{"expedition": {"region": {"west", "east"}}}
+	waits := map[string][]backend.MatchWaitStage{"expedition": {{MaxLevelGap: &gap}}}
+	c, err := Load(Settings{ExpeditionRecovery: true, Growth: &growth}, "", RoomSettings(netcode.DefaultRoomConfig()),
+		nil, numeric, text, nil, waits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fingerprints := func() map[string]string {
+		t.Helper()
+		result, err := c.RealtimeFingerprints("frozen-test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	before := fingerprints()
+	changed := func(modes []backend.Mode) {
+		t.Helper()
+		index := slices.IndexFunc(modes, func(m backend.Mode) bool { return m.Key == "expedition" })
+		if index < 0 {
+			t.Fatal("missing expedition")
+		}
+		m := &modes[index]
+		m.Labels[0], m.NumericProperties[0], m.StringProperties["region"][0] = "changed", "changed", "changed"
+		*m.Matchmaking.WaitStages[0].MaxLevelGap = 42
+		m.Options.Initial[0], m.PublicMap[0] = '!', '!'
+		m.Options.Actions[0].PayloadBytes[0] = 9000
+		*m.Options.StateGraphs[0] = netcode.StateGraph{}
+		m.Options.StateGraphs[0] = nil
+		m.Options.Recovery.RetrySignals = true
+	}
+	changed(c.Definitions())
+	changed(c.Modes(nil, nil, nil))
+	delete(c.RoomConfigs(), "expedition")
+	numeric["expedition"][0] = "changed-in"
+	text["expedition"]["region"][1] = "changed-in"
+	gap = 6
+	growth.Equipment[0].Bonus.Health++
+	if after := fingerprints(); !maps.Equal(after, before) {
+		t.Fatalf("caller changed the published catalog: %v, want %v", after, before)
+	}
+	for _, mode := range c.Definitions() {
+		if mode.Key == "expedition" && (*mode.Matchmaking.WaitStages[0].MaxLevelGap != 4 || mode.Options.Recovery.RetrySignals) {
+			t.Fatalf("caller changed the live matchmaking or recovery declaration: %+v", mode)
+		}
 	}
 }
 
@@ -56,7 +109,7 @@ func TestRealtimeFingerprintCoversTemplateInitialData(t *testing.T) {
 		return catalog
 	}
 	c := load(`{"health":100,"memo":{"x":1,"y":2}}`)
-	publicBefore, err := json.Marshal(c.Templates.Public()[0])
+	publicBefore, err := json.Marshal(c.templates.Public()[0])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +132,7 @@ func TestRealtimeFingerprintCoversTemplateInitialData(t *testing.T) {
 			t.Errorf("%s ignored a change to the starting character attributes", mode)
 		}
 	}
-	publicAfter, err := json.Marshal(changed.Templates.Public()[0])
+	publicAfter, err := json.Marshal(changed.templates.Public()[0])
 	if err != nil || string(publicBefore) != string(publicAfter) {
 		t.Fatalf("the public template contract changed: %s, %s, %v", publicBefore, publicAfter, err)
 	}

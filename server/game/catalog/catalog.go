@@ -5,7 +5,7 @@ package catalog
 import (
 	"encoding/json"
 	"fmt"
-	"slices"
+	"maps"
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/game"
@@ -18,10 +18,10 @@ import (
 
 // Catalog is the validated content shared by check-config and the live host.
 type Catalog struct {
-	Configs      map[string]netcode.RoomConfig
-	Templates    game.TemplateCatalog
-	Growth       game.GrowthRules
-	Layouts      map[string]*exploration.Layout
+	configs      map[string]netcode.RoomConfig
+	templates    game.TemplateCatalog
+	growth       game.GrowthRules
+	layouts      map[string]*exploration.Layout
 	modes        []backend.Mode
 	declarations map[string]modeDeclaration
 }
@@ -45,8 +45,8 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 	if err != nil {
 		return nil, err
 	}
-	c := &Catalog{Configs: configs, Templates: templates, Growth: growth,
-		Layouts: make(map[string]*exploration.Layout), declarations: make(map[string]modeDeclaration)}
+	c := &Catalog{configs: configs, templates: templates, growth: growth,
+		layouts: make(map[string]*exploration.Layout), declarations: make(map[string]modeDeclaration)}
 	availableRecovery := make(map[string]bool)
 	for _, declaration := range declarations {
 		rule := declaration.rules
@@ -87,7 +87,7 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 		}
 		c.declarations[mode.Key] = declaration
 		if declaration.layout != nil {
-			c.Layouts[mode.Key] = declaration.layout
+			c.layouts[mode.Key] = declaration.layout
 		}
 		c.modes = append(c.modes, mode)
 	}
@@ -99,7 +99,7 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 	preferFilled := make(map[string]bool, len(settings.PreferFilledRooms))
 	for _, key := range settings.PreferFilledRooms {
 		_, enabled := configs[key]
-		layout := c.Layouts[key]
+		layout := c.layouts[key]
 		if !enabled || preferFilled[key] || layout != nil && layout.Parent != "" {
 			return nil, fmt.Errorf("gameplay.prefer_filled_rooms requires distinct enabled top-level modes, got %q", key)
 		}
@@ -115,14 +115,30 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 		if props, ok := properties[mode.Key]; ok {
 			mode.NumericProperties = props
 		} else {
-			mode.NumericProperties = slices.Clone(c.declarations[mode.Key].rules.defaultProperties)
+			mode.NumericProperties = c.declarations[mode.Key].rules.defaultProperties
 		}
+		*mode = mode.CloneDefinition()
 	}
 	return c, nil
 }
 
+// RoomConfigs returns independent rate and capacity values for diagnostics.
+func (c *Catalog) RoomConfigs() map[string]netcode.RoomConfig { return maps.Clone(c.configs) }
+
+func (c *Catalog) Templates() game.TemplateCatalog { return c.templates }
+
+func (c *Catalog) NewService(store game.GameplayPersistence, configs game.GameplayConfigs) *game.Service {
+	return game.NewService(store, configs, c.layouts, c.growth, c.templates)
+}
+
 // Definitions adapts the same mode catalog for a matcher with no local simulation.
-func (c *Catalog) Definitions() []backend.Mode { return slices.Clone(c.modes) }
+func (c *Catalog) Definitions() []backend.Mode {
+	modes := make([]backend.Mode, len(c.modes))
+	for i, mode := range c.modes {
+		modes[i] = mode.CloneDefinition()
+	}
+	return modes
+}
 
 func (c *Catalog) ArenaVictory() *backend.Payout {
 	if payout := c.declarations["arena"].payout; payout != nil {

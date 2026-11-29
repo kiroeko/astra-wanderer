@@ -2,60 +2,39 @@ package backend
 
 import (
 	"context"
-	"crypto/rand"
 	"database/sql"
-	"encoding/json"
 	"errors"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
 
-const persistedWorldFormat = 1
-
-type WorldSnapshot struct {
-	ID       string
-	Revision uint64
-	Data     json.RawMessage
+func WorldStateError(err error) error {
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return ErrNotFound
+	case errors.Is(err, worlds.ErrInvalid):
+		return ErrInvalid
+	case errors.Is(err, worlds.ErrConflict):
+		return ErrConflict
+	default:
+		return err
+	}
 }
 
-const worldColumns = `id, revision, format_version, state_data`
-
-func scanWorld(row rowScanner) (WorldSnapshot, error) {
-	var world WorldSnapshot
-	var format uint32
-	var data []byte
-	if err := row.Scan(&world.ID, &world.Revision, &format, &data); err != nil {
-		if IsMissing(err) {
-			return WorldSnapshot{}, ErrNotFound
-		}
-		return WorldSnapshot{}, err
-	}
-	if format != persistedWorldFormat || world.Revision == 0 || len(data) > netcode.MaxWorldStateBytes {
-		return WorldSnapshot{}, errors.New("invalid stored world format")
-	}
-	world.Data = data
-	return world, nil
+func (s *Store) openWorld(ctx context.Context, owner, mode string, initial []byte) (worlds.Snapshot, error) {
+	world, err := InTx(ctx, s, func(tx *sql.Tx) (worlds.Snapshot, error) {
+		return worlds.OpenTx(ctx, tx, owner, mode, false, initial)
+	})
+	return world, WorldStateError(err)
 }
 
-func (s *Store) openWorld(ctx context.Context, owner, mode string, initial []byte) (WorldSnapshot, error) {
-	const query = `SELECT ` + worldColumns + ` FROM world_states WHERE owner_id = $1 AND mode_key = $2`
-	world, err := scanWorld(s.db.QueryRowContext(ctx, query, owner, mode))
-	if !errors.Is(err, ErrNotFound) {
-		return world, err
-	}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO world_states (id, owner_id, mode_key, format_version, state_data)
-		VALUES ($1, $2, $3, $4, $5) ON CONFLICT (owner_id, mode_key) DO NOTHING`, rand.Text(), owner, mode, persistedWorldFormat, initial)
-	if err != nil {
-		return WorldSnapshot{}, err
-	}
-	return scanWorld(s.db.QueryRowContext(ctx, query, owner, mode))
+func (s *Store) world(ctx context.Context, id string) (worlds.Snapshot, error) {
+	world, err := worlds.Read(ctx, s.db, id)
+	return world, WorldStateError(err)
 }
 
-func (s *Store) world(ctx context.Context, id string) (WorldSnapshot, error) {
-	return scanWorld(s.db.QueryRowContext(ctx, `SELECT `+worldColumns+` FROM world_states WHERE id = $1`, id))
-}
-
-func prepareRoomPublication(ctx context.Context, tx *sql.Tx, room *netcode.Room, initial WorldSnapshot) error {
+func prepareRoomPublication(ctx context.Context, tx *sql.Tx, room *netcode.Room, initial worlds.Snapshot) error {
 	if room.Closed() {
 		return netcode.ErrRoomClosed
 	}
@@ -64,9 +43,9 @@ func prepareRoomPublication(ctx context.Context, tx *sql.Tx, room *netcode.Room,
 	}
 	// A retired result may have committed while this runtime was built.
 	// Refresh against the locked world before the room becomes routable.
-	latest, err := scanWorld(tx.QueryRowContext(ctx, `SELECT `+worldColumns+` FROM world_states WHERE id = $1 FOR SHARE`, initial.ID))
+	latest, err := worlds.ReadSharedTx(ctx, tx, initial.ID)
 	if err != nil {
-		return err
+		return WorldStateError(err)
 	}
 	if latest.Revision > initial.Revision {
 		return room.OfferWorldState(latest.Revision, latest.Data)

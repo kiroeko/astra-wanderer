@@ -30,7 +30,7 @@ func TestPostgresGameOperationsReadEffectiveRules(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	service := &Service{Store: store, Configs: store.Configs, Layouts: map[string]*exploration.Layout{
+	service := &Service{Store: store, Configs: store.Configs, layouts: map[string]*exploration.Layout{
 		"overland": {Key: "overland", Name: "Overland"},
 		"vault":    {Key: "vault", Name: "Vault", Parent: "overland"},
 	}}

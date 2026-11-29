@@ -12,6 +12,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/game/farm"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
 
 func TestPostgresFarmSerializesAssetsWithReconciliation(t *testing.T) {
@@ -41,7 +42,7 @@ func TestPostgresFarmSerializesAssetsWithReconciliation(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	world := backend.WorldSnapshot{ID: rand.Text(), Revision: 1, Data: data}
+	world := worlds.Snapshot{ID: rand.Text(), Revision: 1, Data: data}
 	exec(`INSERT INTO world_states (id, owner_id, mode_key, format_version, state_data) VALUES ($1, $2, $3, 1, $4)`,
 		world.ID, account.ID, farm.Mode, data)
 	exec(`INSERT INTO item_stacks (character_id, item_key, quantity) VALUES ($1, 'farm-turnip', 2)`, character.ID)

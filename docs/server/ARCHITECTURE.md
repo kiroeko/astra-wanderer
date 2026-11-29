@@ -74,7 +74,7 @@ server/
       hostlifecycle/ hoststats/ outbox/ livebus/
     services/
       rooms/ identity/ community/
-      competition/ economy/ liveops/
+      competition/ economy/ liveops/ worlds/
     backend/  # HTTP 路由、跨域事务装配及待迁移的领域实现
   game/
     catalog/ combat/ exploration/ farm/ native/
@@ -84,11 +84,13 @@ server/
 | 责任 | 数据与边界 |
 | --- | --- |
 | `platform/core` | 权威循环、连接与传输、宿主控制、可靠投递机制。处理 Actor、tick、载荷和交付承诺。 |
-| `platform/services` | 可复用领域能力。身份负责登录与凭据，房间服务负责目录与席位，竞赛负责周期和成绩，经济负责钱包与账本，社区和运营各自负责其数据与权限。 |
+| `platform/services` | 可复用领域能力。身份负责登录与凭据，房间服务负责目录与席位，世界存储负责持久文档及修订，竞赛负责周期和成绩，经济负责钱包与账本，社区和运营各自负责其数据与权限。 |
 | `server/game` | Astra 的创角模板、状态格式、技能与掉落规则、房间内容和游戏表。自行选择使用哪些平台能力。 |
 | `cmd/astra` | 从启动 JSON 装配共享依赖、平台服务与游戏目录，选择节点角色，管理运行与关闭。 |
 
 Go 依赖由玩法指向平台服务和核心，由平台服务指向核心。引擎调用游戏逻辑时使用核心定义的世界契约。领域间共享事务时由协调者显式调用各自的入口。例子是提交比赛结果后通过竞赛入口记分，通过经济入口持久化发奖义务。平台装配层统一处理 HTTP、授权和需要一起提交的跨域操作。[世界契约](../../server/platform/core/netcode/world.go) · [跨域奖励事务](../../server/platform/backend/economy.go)
+
+玩法按操作取得房间能力。机关只调用带成员与编辑权限校验的世界写入口，农场使用房间成员存档入口。过图通过路由与交接接口提交目的地，拾取和采集通过探索席位校验当前权限。战果后台使用结果来源、回执事务和房间通知函数。启动入口将这些能力接到同一个房间实现，调用依然在本地进行。[玩法依赖](../../server/game/service.go) · [服务端装配](../../server/cmd/astra/main.go)
 
 ### 持久数据的写入归属
 
@@ -98,10 +100,13 @@ Go 依赖由玩法指向平台服务和核心，由平台服务指向核心。�
 | 订阅协议、付款与权益 | `services/economy/subscriptions`，包含回执、状态推进、刷新和渠道对账 | 调用渠道验单与查询，装配玩家授权、运营审计和后台任务。 |
 | 角色实例、存档与版本 | `services/identity/characters`，包含创建、实例查询、修订写入、导入和删除 | 在事务中读取角色，计算成长和拾取的存档变更，再提交角色存档与游戏回执。 |
 | 库存、钱包和账本 | `services/economy/assets` | 由玩法决定消耗或奖励，调用资产入口执行余额变更与流水记录。 |
+| 世界存档 `world_states` | `services/worlds`，包含创建、读取校验、修订写入及按所有者清理 | 调用方校验在线成员、可结算的房间代次或账号生命周期权限，并在同一事务提交玩法回执、奖励和存档。 |
 | 房间目录、宿主租约与恢复检查点 | `services/rooms/directory`，包含检查点归属、恢复接管、发布和结果保留 | 准入包调用目录入口完成席位变更所需的检查点更新。宿主装配运行时，按恢复流程校验并发布。 |
 | 匹配票据、票据成员与队列位置 | `services/rooms/matchmaking`，包含确认、重新排队、组队变更和账号清退的票据规则 | 账号与队伍流程在现有事务和锁顺序内调用匹配入口，再处理本领域的数据及通知。 |
 
 账号导出在同一份 PostgreSQL 快照中读取各领域允许导出的字段，共用行数和字节预算。账号删除在同一事务中调用数据所有方的清理方法。依赖检查覆盖 Go 包方向，写入检查约束已收拢的表，避免业务或 HTTP 处理器再次直接写入这些数据。[账号导出](../../server/platform/backend/account_export.go) · [依赖方向](../../server/platform/core/architecture_test.go) · [写入归属检查](../../server/platform/core/ownership_test.go)
+
+世界存档使用 v1 JSON 对象。存储入口校验写入大小和 PostgreSQL JSONB 的实际大小，以读取时的修订号为前提递增一次。事务失败时，玩法回执、资产和存档一起回滚。玩法负责解释机关、农田和关键遭遇字段。提交后房间接收新修订，新宿主发布房间前重新核对当前存档。[世界存储](../../server/platform/services/worlds/repository.go) · [在线世界变更](../../server/platform/backend/world_mutation.go) · [世界发布](../../server/platform/backend/world_store.go)
 
 拆包时记录每个包的手写生产代码量、直接依赖、路由与数据所有者、后台任务和应用层协作入口。包的规模与需要一起变更的职责对应。可以一起验收的路由、规则、存取和任务随同一领域移动。使用 Go 的导出边界和依赖图验证核心可独立构建，以及平台源码独立于 Astra。项目维持当前唯一的 v1 协议和初始数据库结构。
 

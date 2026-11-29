@@ -14,6 +14,7 @@ import (
 	characterstore "github.com/kiroeko/astra-wanderer/server/platform/services/identity/characters"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/liveops/announcements"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/matchmaking"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
 
 // ErrAccountDeletionPending tells the durable worker to retry after room and
@@ -74,8 +75,10 @@ func (s *Store) purgeAccountData(ctx context.Context, tx *sql.Tx, account string
 		`DELETE FROM password_resets WHERE account_id = $1`,
 		`DELETE FROM platform_identities WHERE account_id = $1`,
 		`DELETE FROM auth_sessions WHERE account_id = $1`,
-		`DELETE FROM world_states WHERE owner_id = $1`,
 	}, account); err != nil {
+		return err
+	}
+	if err := worlds.DeleteOwnedTx(ctx, tx, account); err != nil {
 		return err
 	}
 	if err := characterstore.DeleteOwned(ctx, tx, account); err != nil {

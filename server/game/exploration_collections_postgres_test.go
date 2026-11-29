@@ -24,7 +24,7 @@ func TestPostgresPrivateCollectionClaimsFollowTheCharacterAndWorld(t *testing.T)
 		t.Fatal(err)
 	}
 	layout := &layouts[0]
-	service := Service{Store: store, Layouts: map[string]*exploration.Layout{layout.Key: layout}}
+	service := Service{Store: store, layouts: map[string]*exploration.Layout{layout.Key: layout}}
 	newCharacter := func(name string) backend.Character {
 		t.Helper()
 		account, err := store.CreateAccount(ctx, strings.ToLower(rand.Text())+"@example.test", name, rand.Text(), backend.Player)

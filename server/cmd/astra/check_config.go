@@ -61,8 +61,9 @@ func checkConfig(args []string, output io.Writer) error {
 		MatchmakingWaitStages         []backend.MatchWaitStage `json:"matchmaking_wait_stages,omitempty"`
 		PreferFilledRooms             bool                     `json:"prefer_filled_rooms"`
 	}
-	modes := make(map[string]roomRates, len(settings.catalog.Configs))
-	for key, room := range settings.catalog.Configs {
+	roomConfigs := settings.catalog.RoomConfigs()
+	modes := make(map[string]roomRates, len(roomConfigs))
+	for key, room := range roomConfigs {
 		rate := roomRates{SimulationHz: room.TicksPerSecond,
 			MoveHz:              float64(room.TicksPerSecond) / float64(room.MoveIntervalTicks),
 			SnapshotHz:          float64(room.TicksPerSecond) / float64(room.SnapshotIntervalTicks),
@@ -87,7 +88,7 @@ func checkConfig(args []string, output io.Writer) error {
 				"max_idle_time": pool.MaxIdleTime.String(), "max_lifetime": pool.MaxLifetime.String(),
 			},
 		},
-		"modes": modes, "character_templates": settings.catalog.Templates.Public(), "cluster_enabled": settings.Host.Cluster,
+		"modes": modes, "character_templates": settings.catalog.Templates().Public(), "cluster_enabled": settings.Host.Cluster,
 		"smtp_enabled": services.resetSender != nil, "steam_enabled": len(services.platforms) > 0,
 		"guest_auth_enabled": settings.GuestAuthEnabled, "email_verification_enabled": services.verifyEmailSender != nil,
 		"operator_mfa_configured":         services.operatorMFA != nil,

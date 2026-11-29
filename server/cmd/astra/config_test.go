@@ -54,7 +54,7 @@ func TestServeConfigPrecedenceAndRoomSnapshots(t *testing.T) {
 		n.ReceiveQuota.BytesPerSecond != 1<<20 || n.ReceiveQuota.BurstMessages != 256 {
 		t.Fatalf("network configuration %+v", n)
 	}
-	modes := c.catalog.Configs
+	modes := c.catalog.RoomConfigs()
 	if modes["expedition"].MaxPlayers != 4 || modes["arena"].MaxPlayers != 2 || modes["farm"].MaxPlayers != 12 ||
 		modes["farm"].TicksPerSecond != 120 || modes["expedition"].TicksPerSecond != 30 || modes["expedition"].SnapshotIntervalTicks != 2 ||
 		modes["expedition"].RecordIntervalTicks != 6 || modes["farm"].RecordIntervalTicks != 0 ||
@@ -92,7 +92,7 @@ func TestExpeditionSeatsFollowStartupConfiguration(t *testing.T) {
 		return settings
 	}
 	defaultSettings := read(`{"format_version":1}`)
-	if defaultSettings.catalog.Configs["expedition"].MaxPlayers != 8 || defaultSettings.catalog.Configs["forest-chamber"].MaxPlayers != 2 {
+	if defaultSettings.catalog.RoomConfigs()["expedition"].MaxPlayers != 8 || defaultSettings.catalog.RoomConfigs()["forest-chamber"].MaxPlayers != 2 {
 		t.Fatal("default forest or stone chamber seat count changed")
 	}
 	const configured = `{"format_version":1,"database":{"name":"preview","user":"game"},
@@ -106,7 +106,7 @@ func TestExpeditionSeatsFollowStartupConfiguration(t *testing.T) {
 		}
 		var published exploration.Layout
 		if err := json.Unmarshal(mode.Options.Initial, &published); err != nil || published.Capacity != want ||
-			mode.Options.Config.MaxPlayers != want || settings.catalog.Layouts[mode.Key].Capacity != want {
+			mode.Options.Config.MaxPlayers != want {
 			t.Fatalf("%s seat count disagrees between admission and native room data: %+v, %v", mode.Key, published, err)
 		}
 	}
@@ -128,9 +128,9 @@ func TestExpeditionSeatsFollowStartupConfiguration(t *testing.T) {
 		t.Fatalf("check-config did not report the configured capacity: %+v, %v", report.Modes, err)
 	}
 	boundary := read(`{"format_version":1,"modes":{"expedition":{"max_players":64,"max_actors":80},"forest-chamber":{"max_players":1}}}`)
-	forest, chamber := boundary.catalog.Configs["expedition"], boundary.catalog.Configs["forest-chamber"]
+	forest, chamber := boundary.catalog.RoomConfigs()["expedition"], boundary.catalog.RoomConfigs()["forest-chamber"]
 	if forest.MaxPlayers != 64 || forest.MaxEventsPerTick <= 64 || chamber.MaxPlayers != 1 {
-		t.Fatalf("expected the supported capacity endpoints: %+v", boundary.catalog.Configs)
+		t.Fatalf("expected the supported capacity endpoints: %+v", boundary.catalog.RoomConfigs())
 	}
 }
 
@@ -345,8 +345,8 @@ func TestServeShippedExampleAndFilelessDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := def.catalog.Configs
-	b := example.catalog.Configs
+	a := def.catalog.RoomConfigs()
+	b := example.catalog.RoomConfigs()
 	for key, room := range a {
 		if room != b[key] {
 			t.Fatalf("shipped example changed %s defaults: %+v vs %+v", key, room, b[key])

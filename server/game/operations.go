@@ -38,14 +38,14 @@ func (s *Service) Operations(farmEnabled bool) []backend.Operation {
 			return rules, err
 		}))
 	}
-	if len(s.Layouts) != 0 {
+	if len(s.layouts) != 0 {
 		operations = append(operations, backend.NewOperation(backend.OperationDefinition{
 			ID: "expedition.maps", Summary: "列出当前探索玩法的开放地图",
 			InputSchema: json.RawMessage(backend.EmptyOperationSchema),
 		}, func(_ context.Context, _ backend.OperationCaller, _ backend.EmptyOperationInput) ([]expeditionMapSummary, error) {
-			mapsAvailable := make([]expeditionMapSummary, 0, len(s.Layouts))
-			for _, key := range slices.Sorted(maps.Keys(s.Layouts)) {
-				layout := s.Layouts[key]
+			mapsAvailable := make([]expeditionMapSummary, 0, len(s.layouts))
+			for _, key := range slices.Sorted(maps.Keys(s.layouts)) {
+				layout := s.layouts[key]
 				if layout.Parent == "" {
 					mapsAvailable = append(mapsAvailable, expeditionMapSummary{Key: key, Name: layout.Name})
 				}

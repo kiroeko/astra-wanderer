@@ -68,7 +68,7 @@ func (s *Service) RegisterExplorationRoutes(a GameplayRoutes) {
 		if err := backend.ReadJSON(w, r, &input); err != nil {
 			return err
 		}
-		hostRoom, err := s.Rooms.PassageRoute(r.Context(), room, user, input.Character, portal, request)
+		hostRoom, err := s.Passages.PassageRoute(r.Context(), room, user, input.Character, portal, request)
 		if err != nil {
 			return err
 		}
@@ -89,7 +89,7 @@ func (s *Service) RegisterExplorationRoutes(a GameplayRoutes) {
 }
 
 func (s *Service) groundCollision(w http.ResponseWriter, r *http.Request) error {
-	layout := s.Layouts[r.PathValue("map")]
+	layout := s.layouts[r.PathValue("map")]
 	if layout == nil {
 		return backend.ErrNotFound
 	}

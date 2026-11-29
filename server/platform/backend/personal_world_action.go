@@ -23,11 +23,11 @@ func (r *Rooms) FencePersonalAction(ctx context.Context, tx *sql.Tx, member Memb
 	if err != nil {
 		return err
 	}
-	return r.RequirePersonalMemberTx(ctx, tx, member, caller, character)
+	return r.requirePersonalMemberTx(ctx, tx, member, caller, character)
 }
 
-// RequirePersonalMemberTx is used by writes that already locked the room and world.
-func (r *Rooms) RequirePersonalMemberTx(ctx context.Context, tx *sql.Tx, member MemberRoom, caller Identity, character string) error {
+// requirePersonalMemberTx is used by writes that already locked the room and world.
+func (r *Rooms) requirePersonalMemberTx(ctx context.Context, tx *sql.Tx, member MemberRoom, caller Identity, character string) error {
 	if !member.Room.Personal || caller.ID == "" || caller.SessionID == "" {
 		return ErrForbidden
 	}

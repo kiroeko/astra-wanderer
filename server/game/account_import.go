@@ -3,9 +3,9 @@ package game
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -13,6 +13,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/game/farm"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
 
 // PrepareAccountImportData selects restorable, owned game state from a v1
@@ -104,27 +105,24 @@ func restoreAccountFarm(ctx context.Context, tx *sql.Tx, account string, plots m
 		mapped[plot] = crop
 	}
 
-	const farmWorldQuery = `SELECT id, format_version, state_data FROM world_states
-		WHERE owner_id = $1 AND mode_key = $2 FOR UPDATE`
-	var id string
-	var format uint32
-	var stateData []byte
-	err = tx.QueryRowContext(ctx, farmWorldQuery, account, farm.Mode).Scan(&id, &format, &stateData)
-	if backend.IsMissing(err) {
-		var inserted bool
-		inserted, err = createRestoredFarm(ctx, tx, account, mapped)
-		if err != nil || inserted {
+	saved, err := worlds.LockOwnedTx(ctx, tx, account, farm.Mode, false)
+	if errors.Is(err, sql.ErrNoRows) {
+		data, err := json.Marshal(farm.State{Plots: mapped})
+		if err != nil {
 			return err
 		}
-		err = tx.QueryRowContext(ctx, farmWorldQuery, account, farm.Mode).Scan(&id, &format, &stateData)
+		_, err = worlds.CreateTx(ctx, tx, account, farm.Mode, false, data)
+		if !errors.Is(err, sql.ErrNoRows) {
+			return backend.WorldStateError(err)
+		}
+		// Concurrent world initialization won the slot. Preserve visitor
+		// crops from that document as with any other existing world.
+		saved, err = worlds.LockOwnedTx(ctx, tx, account, farm.Mode, false)
 	}
 	if err != nil {
-		return err
+		return backend.WorldStateError(err)
 	}
-	if format != 1 {
-		return backend.ErrConflict
-	}
-	state, err := farm.Load(stateData)
+	state, err := farm.Load(saved.Data)
 	if err != nil {
 		return err
 	}
@@ -146,9 +144,8 @@ func restoreAccountFarm(ctx context.Context, tx *sql.Tx, account string, plots m
 	if err != nil {
 		return err
 	}
-	updated, err := tx.ExecContext(ctx, `UPDATE world_states SET state_data = $2, revision = revision + 1
-		WHERE id = $1 AND revision BETWEEN 1 AND 18446744073709551614`, id, data)
-	return backend.ChangedSave(updated, err)
+	_, err = worlds.SaveTx(ctx, tx, saved, data)
+	return backend.WorldStateError(err)
 }
 
 func accountFarmCharacters(ctx context.Context, tx *sql.Tx, account string) (map[string]bool, error) {
@@ -166,18 +163,4 @@ func accountFarmCharacters(ctx context.Context, tx *sql.Tx, account string) (map
 		owned[id] = true
 	}
 	return owned, rows.Err()
-}
-
-func createRestoredFarm(ctx context.Context, tx *sql.Tx, account string, plots map[string]farm.Crop) (bool, error) {
-	data, err := json.Marshal(farm.State{Plots: plots})
-	if err != nil {
-		return false, err
-	}
-	inserted, err := tx.ExecContext(ctx, `INSERT INTO world_states (id, owner_id, mode_key, format_version, state_data)
-		VALUES ($1, $2, $3, 1, $4) ON CONFLICT (owner_id, mode_key) DO NOTHING`, rand.Text(), account, farm.Mode, data)
-	if err != nil {
-		return false, err
-	}
-	count, err := inserted.RowsAffected()
-	return count == 1, err
 }

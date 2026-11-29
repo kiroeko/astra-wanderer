@@ -23,7 +23,7 @@ func TestGameplayRuleSelectionAndFullCharacterSave(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	modes := c.catalog.Configs
+	modes := c.catalog.RoomConfigs()
 	if len(modes) != 2 || modes["farm"].MaxPlayers < 1 || modes["arena"].MaxPlayers < 1 {
 		t.Fatalf("wrong enabled modes: %v", modes)
 	}
@@ -32,7 +32,7 @@ func TestGameplayRuleSelectionAndFullCharacterSave(t *testing.T) {
 			t.Fatalf("public discovery preference did not reach mode %q", mode.Key)
 		}
 	}
-	templates := c.catalog.Templates.Public()
+	templates := c.catalog.Templates().Public()
 	if len(templates) != 1 || templates[0].Key != "pilot" || string(templates[0].Initial) != initial {
 		t.Fatalf("template or its extra designer fields changed: %+v", templates)
 	}
@@ -94,7 +94,7 @@ func TestShippedGameplayRulesMatchDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	templates, base := c.catalog.Templates.Definitions(), defaults.catalog.Templates.Definitions()
+	templates, base := c.catalog.Templates().Definitions(), defaults.catalog.Templates().Definitions()
 	if len(templates) != len(base) || *c.catalog.ArenaVictory() != *defaults.catalog.ArenaVictory() {
 		t.Fatal("shipped gameplay differs from built-in defaults", err)
 	}

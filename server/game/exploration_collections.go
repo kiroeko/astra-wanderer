@@ -49,7 +49,7 @@ type CollectionReceipt struct {
 }
 
 func (s *Service) nearbyCollections(ctx context.Context, place lootLocation, character string) ([]CollectionNodeView, error) {
-	nodes := s.Layouts[place.mapKey].CollectionNodesInView(place.member.Actor)
+	nodes := s.layouts[place.mapKey].CollectionNodesInView(place.member.Actor)
 	views := make([]CollectionNodeView, len(nodes))
 	if len(nodes) == 0 {
 		return views, nil
@@ -110,7 +110,7 @@ func collectionTime(value sql.NullTime) *time.Time {
 
 func (s *Service) claimCollection(ctx context.Context, room string, caller backend.Identity, character, key string, generation int64) (CollectionReceipt, error) {
 	var receipt CollectionReceipt
-	err := s.Rooms.WithMember(room, caller.ID, character, func(member backend.MemberRoom) error {
+	err := s.Exploration.WithMember(room, caller.ID, character, func(member backend.MemberRoom) error {
 		place, grid, err := s.lootInteraction(member)
 		if err != nil {
 			return err
@@ -118,7 +118,7 @@ func (s *Service) claimCollection(ctx context.Context, room string, caller backe
 		if place.worldID == "" {
 			return backend.ErrNotFound
 		}
-		layout := s.Layouts[place.mapKey]
+		layout := s.layouts[place.mapKey]
 		node, found := layout.CollectionNode(key)
 		if !found {
 			return backend.ErrNotFound
@@ -131,7 +131,7 @@ func (s *Service) claimCollection(ctx context.Context, room string, caller backe
 		inRange := combat.ReadView(actor).GetHealth() > 0 && grid.InView(actor, 0, node.Position.X, node.Position.Z) &&
 			exploration.WithinRadius(node.Position, actor, node.Radius)
 		receipt, err = backend.InTx(ctx, s.Store, func(tx *sql.Tx) (CollectionReceipt, error) {
-			if err := s.Rooms.FencePersonalAction(ctx, tx, member, caller, character); err != nil {
+			if err := s.Exploration.FencePersonalAction(ctx, tx, member, caller, character); err != nil {
 				return CollectionReceipt{}, err
 			}
 			var opened map[string]bool

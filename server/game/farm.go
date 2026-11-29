@@ -12,6 +12,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/liveops/configs"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
 
 type farmOperation struct {
@@ -70,7 +71,7 @@ func (s *Service) farmAction(ctx context.Context, room, account, plot, request s
 		return FarmReceipt{}, backend.ErrInvalid
 	}
 	var receipt FarmReceipt
-	err := s.Rooms.UpdateMemberWorld(ctx, room, account, input.Character, farm.Mode, func(tx *sql.Tx, world backend.WorldSnapshot) (json.RawMessage, error) {
+	err := s.FarmWorld.UpdateMemberWorld(ctx, room, account, input.Character, farm.Mode, func(tx *sql.Tx, world worlds.Snapshot) (json.RawMessage, error) {
 		previous, err := previousFarmAction(ctx, tx, world.ID, input.Character, request)
 		if err != nil {
 			return nil, err
@@ -108,17 +109,21 @@ func previousFarmAction(ctx context.Context, tx *sql.Tx, world, character, reque
 	return receipt, err
 }
 
-func (s *Service) applyFarmAction(ctx context.Context, tx *sql.Tx, world backend.WorldSnapshot, account, plot, request string, input farmOperation) (FarmReceipt, json.RawMessage, error) {
+func (s *Service) applyFarmAction(ctx context.Context, tx *sql.Tx, world worlds.Snapshot, account, plot, request string, input farmOperation) (FarmReceipt, json.RawMessage, error) {
 	state, err := farm.Load(world.Data)
 	if err != nil {
 		return FarmReceipt{}, nil, err
+	}
+	revision, err := world.NextRevision()
+	if err != nil {
+		return FarmReceipt{}, nil, backend.WorldStateError(err)
 	}
 	var now time.Time
 	if err := tx.QueryRowContext(ctx, `SELECT statement_timestamp()`).Scan(&now); err != nil {
 		return FarmReceipt{}, nil, err
 	}
 	crop, occupied := state.Plots[plot]
-	receipt := FarmReceipt{ID: rand.Text(), Operation: input.Operation, Plot: plot, Revision: world.Revision + 1}
+	receipt := FarmReceipt{ID: rand.Text(), Operation: input.Operation, Plot: plot, Revision: revision}
 	if input.Operation == "plant" {
 		if occupied {
 			return FarmReceipt{}, nil, backend.ErrConflict

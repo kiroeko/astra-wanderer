@@ -5,10 +5,12 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/game/farm"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
 
 type accountGameExport struct {
@@ -86,17 +88,14 @@ func exportGameRows(ctx context.Context, tx *sql.Tx, account string, remainingRo
 }
 
 func exportOwnedFarm(ctx context.Context, tx *sql.Tx, account string) (*accountFarmExport, error) {
-	var world accountFarmExport
-	var raw []byte
-	err := tx.QueryRowContext(ctx, `SELECT id, revision::text, state_data FROM world_states
-		WHERE owner_id = $1 AND mode_key = $2`, account, farm.Mode).Scan(&world.ID, &world.Revision, &raw)
+	saved, err := worlds.ReadOwned(ctx, tx, account, farm.Mode, false)
 	if backend.IsMissing(err) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	state, err := farm.Load(raw)
+	state, err := farm.Load(saved.Data)
 	if err != nil {
 		return nil, err
 	}
@@ -116,7 +115,8 @@ func exportOwnedFarm(ctx context.Context, tx *sql.Tx, account string) (*accountF
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	world.Plots = make(map[string]accountFarmCrop, len(state.Plots))
+	world := accountFarmExport{ID: saved.ID, Revision: strconv.FormatUint(saved.Revision, 10),
+		Plots: make(map[string]accountFarmCrop, len(state.Plots))}
 	for plot, crop := range state.Plots {
 		entry := accountFarmCrop{ReadyAt: crop.ReadyAt.UTC()}
 		if _, ok := owned[crop.Planter]; ok {
@@ -137,7 +137,7 @@ func PurgeAccountData(ctx context.Context, tx *sql.Tx, account string) error {
 	// The platform already holds the departing character locks, fencing new
 	// plantings. Recheck ownership in locked worlds because other players
 	// can still update their farms while the deletion runs.
-	_, err := tx.ExecContext(ctx, `WITH departing AS MATERIALIZED (
+	rows, err := tx.QueryContext(ctx, `WITH departing AS MATERIALIZED (
 		SELECT id FROM characters WHERE account_id = $1
 	), affected AS (
 		SELECT DISTINCT a.world_id FROM departing c
@@ -146,7 +146,7 @@ func PurgeAccountData(ctx context.Context, tx *sql.Tx, account string) error {
 		WHERE a.operation = 'plant' AND w.mode_key = $2 AND w.owner_id <> $1
 			AND w.state_data->'plots'->a.plot->>'planter' = c.id
 	), locked AS MATERIALIZED (
-		SELECT w.id, w.state_data FROM world_states w JOIN affected a ON a.world_id = w.id
+		SELECT w.id, w.revision, w.state_data FROM world_states w JOIN affected a ON a.world_id = w.id
 		ORDER BY w.id FOR UPDATE OF w
 	), removed AS (
 		SELECT w.id, array_agg(p.plot) AS plot_keys FROM locked w
@@ -154,7 +154,27 @@ func PurgeAccountData(ctx context.Context, tx *sql.Tx, account string) error {
 		JOIN departing c ON c.id = p.crop->>'planter'
 		GROUP BY w.id
 	)
-	UPDATE world_states w SET state_data = jsonb_set(w.state_data, '{plots}', (w.state_data->'plots') - r.plot_keys),
-		revision = w.revision + 1 FROM removed r WHERE w.id = r.id`, account, farm.Mode)
-	return err
+	SELECT w.id, w.revision, jsonb_set(w.state_data, '{plots}', (w.state_data->'plots') - r.plot_keys)
+	FROM locked w JOIN removed r ON w.id = r.id ORDER BY w.id`, account, farm.Mode)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var changes []worlds.Change
+	for rows.Next() {
+		var change worlds.Change
+		var data []byte
+		if err := rows.Scan(&change.ID, &change.Revision, &data); err != nil {
+			return err
+		}
+		change.Data = data
+		changes = append(changes, change)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	return backend.WorldStateError(worlds.SaveBatchTx(ctx, tx, changes))
 }

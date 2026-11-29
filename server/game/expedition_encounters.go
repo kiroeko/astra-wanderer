@@ -17,6 +17,8 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/outbox"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
 
 const completedEncounterField = "completed_encounters"
@@ -29,22 +31,21 @@ type encounterResult struct {
 
 // PersonalExpeditionResults accepts a durable delivery before publishing the
 // fight. It never waits on PostgreSQL from the room loop.
-func PersonalExpeditionResults(personal backend.PersonalRoom, submit func(context.Context, outbox.Message) error,
+func PersonalExpeditionResults(source directory.PersonalResultSource, submit func(context.Context, outbox.Message) error,
 	kind uint32, firstGuard netcode.ActorID, layout *exploration.Layout) func(context.Context, netcode.RoomEvents) error {
 	if layout.Drop == nil {
 		return nil
 	}
-	ordinary := guardDropCommitter(submit, kind, *layout.Drop, layout.Key, personal.WorldID)
-	if len(layout.CriticalEncounters) == 0 && !personal.RecoveryEnabled {
+	ordinary := guardDropCommitter(submit, kind, *layout.Drop, layout.Key, source.World)
+	if len(layout.CriticalEncounters) == 0 && !source.Recoverable {
 		return ordinary
 	}
-	source := personal.ResultSource()
 	critical := make(map[netcode.ActorID]string, len(layout.CriticalEncounters))
 	for _, encounter := range layout.CriticalEncounters {
 		critical[firstGuard+netcode.ActorID(encounter.Guard-1)] = encounter.Key
 	}
 	return func(ctx context.Context, batch netcode.RoomEvents) error {
-		if batch.Room != personal.RoomID {
+		if batch.Room != source.Room {
 			return backend.ErrConflict
 		}
 		if !slices.ContainsFunc(batch.Events, func(event netcode.WorldEvent) bool { return event.Kind == kind }) {
@@ -61,7 +62,7 @@ func PersonalExpeditionResults(personal backend.PersonalRoom, submit func(contex
 			}
 			defeat := batch
 			defeat.Events = batch.Events[i : i+1]
-			result, err := resolveCriticalEncounter(personal.WorldID, layout.Key, key, kind, *layout.Drop, defeat)
+			result, err := resolveCriticalEncounter(source.World, layout.Key, key, kind, *layout.Drop, defeat)
 			if err != nil {
 				return err
 			}
@@ -70,7 +71,7 @@ func PersonalExpeditionResults(personal backend.PersonalRoom, submit func(contex
 			}
 			completed = append(completed, result)
 		}
-		if !personal.RecoveryEnabled && len(completed) == 0 {
+		if !source.Recoverable && len(completed) == 0 {
 			return ordinary(ctx, normalBatch)
 		}
 		return stagePersonalResult(ctx, submit, source, layout, kind, batch, normalBatch, completed)
@@ -99,36 +100,43 @@ func resolveCriticalEncounter(worldID, mapKey, encounterKey string, kind uint32,
 	return encounterResult{Key: encounterKey, Guard: defeat.Target, Rewards: rewards}, nil
 }
 
-func lockCriticalWorld(ctx context.Context, tx *sql.Tx, worldID string) ([]byte, error) {
-	var saved []byte
-	err := tx.QueryRowContext(ctx, `SELECT state_data FROM world_states
-		WHERE id = $1 AND personal AND format_version = 1 FOR UPDATE`, worldID).Scan(&saved)
-	return saved, err
+type encounterProjection struct {
+	fields    map[string]json.RawMessage
+	completed map[string][]string
 }
 
-func commitCriticalEncounters(ctx context.Context, tx *sql.Tx, worldID, mapKey string,
-	batch netcode.RoomEvents, completed []encounterResult, saved []byte) error {
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(saved, &fields); err != nil {
-		return err
+func readEncounterProjection(saved worlds.Snapshot) (encounterProjection, error) {
+	projection := encounterProjection{completed: make(map[string][]string)}
+	if err := json.Unmarshal(saved.Data, &projection.fields); err != nil {
+		return encounterProjection{}, err
 	}
-	if fields == nil {
-		return errors.New("invalid expedition world state")
+	if projection.fields == nil {
+		return encounterProjection{}, errors.New("invalid expedition world state")
 	}
-	keys := make(map[string][]string)
-	if saved, found := fields[completedEncounterField]; found {
-		if err := json.Unmarshal(saved, &keys); err != nil {
-			return err
+	if raw, found := projection.fields[completedEncounterField]; found {
+		if err := json.Unmarshal(raw, &projection.completed); err != nil {
+			return encounterProjection{}, err
 		}
-		if keys == nil {
-			return errors.New("invalid completed expedition encounters")
+		if projection.completed == nil {
+			return encounterProjection{}, errors.New("invalid completed expedition encounters")
 		}
 	}
+	return projection, nil
+}
+
+func encounterProjectionConflict(world, mapKey, encounter string) error {
+	return fmt.Errorf("world %s encounter %s/%s: completion receipt and world projection disagree: %w",
+		world, mapKey, encounter, backend.ErrConflict)
+}
+
+func commitCriticalEncounters(ctx context.Context, tx *sql.Tx, saved worlds.Snapshot, mapKey string,
+	batch netcode.RoomEvents, completed []encounterResult, projection encounterProjection) error {
 	added := false
+	keys := projection.completed
 	for _, result := range completed {
 		row, err := tx.ExecContext(ctx, `INSERT INTO exploration_encounter_completions
 			(world_id, map_key, encounter_key, source_room_id, source_epoch, source_tick, completed_at)
-			VALUES ($1,$2,$3,$4,$5::numeric,$6::numeric,$7) ON CONFLICT DO NOTHING`, worldID, mapKey, result.Key,
+			VALUES ($1,$2,$3,$4,$5::numeric,$6::numeric,$7) ON CONFLICT DO NOTHING`, saved.ID, mapKey, result.Key,
 			batch.Room, strconv.FormatUint(batch.Epoch, 10), strconv.FormatUint(uint64(batch.Tick), 10), batch.OccurredAt.Truncate(time.Microsecond))
 		if err != nil {
 			return err
@@ -139,7 +147,7 @@ func commitCriticalEncounters(ctx context.Context, tx *sql.Tx, worldID, mapKey s
 		}
 		projected := slices.Contains(keys[mapKey], result.Key)
 		if projected != (count == 0) {
-			return backend.ErrConflict
+			return encounterProjectionConflict(saved.ID, mapKey, result.Key)
 		}
 		if count == 0 {
 			continue
@@ -158,20 +166,13 @@ func commitCriticalEncounters(ctx context.Context, tx *sql.Tx, worldID, mapKey s
 	if err != nil {
 		return err
 	}
-	fields[completedEncounterField] = encoded
-	data, err := json.Marshal(fields)
+	projection.fields[completedEncounterField] = encoded
+	data, err := json.Marshal(projection.fields)
 	if err != nil {
 		return err
 	}
-	var storedSize int
-	if err := tx.QueryRowContext(ctx, `UPDATE world_states SET state_data = $2, revision = revision + 1
-		WHERE id = $1 RETURNING octet_length(state_data::text)`, worldID, data).Scan(&storedSize); err != nil {
-		return err
-	}
-	if storedSize > netcode.MaxWorldStateBytes {
-		return backend.ErrInvalid
-	}
-	return nil
+	_, err = worlds.SaveTx(ctx, tx, saved, data)
+	return backend.WorldStateError(err)
 }
 
 func insertPersonalEncounterDrops(ctx context.Context, tx *sql.Tx, drops []pendingDrop) error {

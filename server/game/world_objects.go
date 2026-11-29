@@ -9,6 +9,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
 
 type WorldObjectReceipt struct {
@@ -38,33 +39,19 @@ func (s *Service) activateWorldObject(ctx context.Context, room string, caller b
 	if !backend.ValidKey(character, 64) || !backend.ValidKey(objectKey, 64) || !backend.ValidKey(request, 96) {
 		return WorldObjectReceipt{}, backend.ErrInvalid
 	}
-	view, err := s.Rooms.Get(room)
-	if err != nil {
-		return WorldObjectReceipt{}, err
-	}
-	layout := s.Layouts[view.Mode]
-	if layout == nil {
-		return WorldObjectReceipt{}, backend.ErrNotFound
-	}
-	object, found := layout.WorldObject(objectKey)
-	if !found {
-		return WorldObjectReceipt{}, backend.ErrNotFound
-	}
-	catalog, err := layout.CollisionCatalog()
-	if err != nil {
-		return WorldObjectReceipt{}, err
-	}
 	var receipt WorldObjectReceipt
-	err = s.Rooms.UpdateMemberWorldAs(ctx, room, caller.ID, character, layout.Key, func(tx *sql.Tx, world backend.WorldSnapshot, member backend.MemberRoom) (json.RawMessage, error) {
-		if err := s.Rooms.RequirePersonalMemberTx(ctx, tx, member, caller, character); err != nil {
-			return nil, err
+	err := s.EditableWorld.UpdateEditableMemberWorld(ctx, room, caller, character, func(tx *sql.Tx, world worlds.Snapshot, member backend.MemberRoom) (json.RawMessage, error) {
+		layout := s.layouts[member.Room.Mode]
+		if layout == nil {
+			return nil, backend.ErrNotFound
 		}
-		allowed, err := backend.CanEditWorldTx(ctx, tx, world.ID, caller.ID)
+		object, found := layout.WorldObject(objectKey)
+		if !found {
+			return nil, backend.ErrNotFound
+		}
+		catalog, err := layout.CollisionCatalog()
 		if err != nil {
 			return nil, err
-		}
-		if !allowed {
-			return nil, backend.ErrForbidden
 		}
 		prior, err := previousWorldObjectAction(ctx, tx, world.ID, character, request)
 		if err != nil {
@@ -96,8 +83,12 @@ func (s *Service) activateWorldObject(ctx context.Context, room string, caller b
 		if !changed {
 			return nil, backend.ErrConflict
 		}
+		revision, err := world.NextRevision()
+		if err != nil {
+			return nil, backend.WorldStateError(err)
+		}
 		receipt = WorldObjectReceipt{ID: rand.Text(), WorldID: world.ID, MapKey: layout.Key, ObjectKey: object.Key,
-			Active: true, Revision: world.Revision + 1}
+			Active: true, Revision: revision}
 		_, err = tx.ExecContext(ctx, `INSERT INTO expedition_object_actions
 			(id, world_id, character_id, request_id, map_key, object_key, revision)
 			VALUES ($1, $2, $3, $4, $5, $6, $7)`,

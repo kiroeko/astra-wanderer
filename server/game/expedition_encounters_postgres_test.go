@@ -19,6 +19,8 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/outbox"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
 
 func TestPostgresPersonalResultAcceptsDuringSlowStoreAndPreservesDecline(t *testing.T) {
@@ -39,7 +41,7 @@ func TestPostgresPersonalResultAcceptsDuringSlowStoreAndPreservesDecline(t *test
 		t.Fatal(err)
 	}
 	const mapKey, kind, guard = "forest", 4, netcode.ActorID(201)
-	source := backend.PersonalResultSource{World: rand.Text(), Room: rand.Text(), Host: "testhost", Mode: mapKey}
+	source := directory.PersonalResultSource{World: rand.Text(), Room: rand.Text(), Host: "testhost", Mode: mapKey}
 	if _, err := store.DB().ExecContext(ctx, `INSERT INTO world_states (id,owner_id,mode_key,format_version,state_data,personal)
 		VALUES ($1,$2,$3,1,'{}'::jsonb,true)`, source.World, owner.ID, mapKey); err != nil {
 		t.Fatal(err)
@@ -75,7 +77,7 @@ func TestPostgresPersonalResultAcceptsDuringSlowStoreAndPreservesDecline(t *test
 		t.Fatal(err)
 	}
 	defer locked.Rollback()
-	if _, err := lockCriticalWorld(ctx, locked, source.World); err != nil {
+	if _, err := worlds.LockPersonalTx(ctx, locked, source.World); err != nil {
 		t.Fatal(err)
 	}
 	stageCtx, cancel := context.WithTimeout(ctx, time.Second)
@@ -204,12 +206,14 @@ func TestPostgresCriticalEncounterCompletionAndWorldScopedRewards(t *testing.T) 
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = backend.InTx(ctx, store, func(tx *sql.Tx) (struct{}, error) {
-			saved, err := lockCriticalWorld(ctx, tx, world)
-			if err != nil {
-				return struct{}{}, err
-			}
-			return struct{}{}, commitCriticalEncounters(ctx, tx, world, mapKey, batch, []encounterResult{result}, saved)
+		deliver := personalExpeditionResult{
+			Source: directory.PersonalResultSource{World: world, Room: batch.Room, Host: "testhost", Mode: mapKey},
+			Ordinary: exploration.GuardRewards{Room: batch.Room, MapKey: mapKey, WorldID: world,
+				Epoch: batch.Epoch, Tick: batch.Tick, OccurredAt: batch.OccurredAt, ExpiresAt: batch.OccurredAt.Add(time.Minute)},
+			Critical: []encounterResult{result},
+		}
+		_, err = backend.InTx(ctx, store, func(tx *sql.Tx) ([]netcode.ActorID, error) {
+			return deliver.persist(ctx, tx)
 		})
 		return err
 	}
@@ -227,10 +231,19 @@ func TestPostgresCriticalEncounterCompletionAndWorldScopedRewards(t *testing.T) 
 		t.Fatalf("oversize projection must fail the whole settlement: %v", err)
 	}
 	counts(0)
-	if _, err := store.DB().ExecContext(ctx, `UPDATE world_states SET state_data='{"objects":{},"note":"keep"}'
-		WHERE id=$1`, world); err != nil {
-		t.Fatal(err)
+	replaceProjection := func(data string) {
+		t.Helper()
+		if _, err := store.DB().ExecContext(ctx, `UPDATE world_states SET state_data=$2::jsonb
+			WHERE id=$1`, world, data); err != nil {
+			t.Fatal(err)
+		}
 	}
+	replaceProjection(`{"completed_encounters":{"ruins":["warden"]}}`)
+	if err := commit(batch); !errors.Is(err, backend.ErrConflict) {
+		t.Fatalf("projection without its completion receipt must fail: %v", err)
+	}
+	counts(0)
+	replaceProjection(`{"objects":{},"note":"keep"}`)
 	if err := commit(batch); err != nil {
 		t.Fatal(err)
 	}
@@ -264,6 +277,22 @@ func TestPostgresCriticalEncounterCompletionAndWorldScopedRewards(t *testing.T) 
 	if err != nil || revision != 2 || !marked[1] || string(fields["note"]) != `"keep"` || string(fields["objects"]) != `{}` {
 		t.Fatalf("unexpected saved completion at revision %d: %s: %v", revision, state, err)
 	}
+	replaceProjection(`{"objects":{},"note":"keep"}`)
+	retry.Tick++
+	if err := commit(retry); !errors.Is(err, backend.ErrConflict) {
+		t.Fatalf("receipt without its world projection must fail a retry: %v", err)
+	}
+	counts(1)
+	var ordered int
+	if err := store.DB().QueryRowContext(ctx, `SELECT count(*) FROM room_ordered_result_receipts WHERE world_id=$1`,
+		world).Scan(&ordered); err != nil || ordered != 2 {
+		t.Fatalf("inconsistent projection changed the ordered result receipts: %d (%v)", ordered, err)
+	}
+	current, err := worlds.Read(ctx, store.DB(), world)
+	if err != nil || current.Revision != revision {
+		t.Fatalf("inconsistent projection advanced the world revision: %+v (%v)", current, err)
+	}
+	replaceProjection(string(state))
 
 	place := lootLocation{room: replacement, mapKey: mapKey, worldID: otherWorld, localLive: func(string) bool { return false }}
 	grid := netcode.RecordGrid{CellSize: 4000, Radius: 1}

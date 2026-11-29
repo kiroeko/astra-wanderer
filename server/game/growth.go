@@ -134,11 +134,11 @@ func (s *Service) growthView(ctx context.Context, tx *sql.Tx, character backend.
 	if err != nil {
 		return growthView{}, err
 	}
-	profile := s.Growth.profile(saved)
-	template, _ := s.Templates.lookup(character.Template)
+	profile := s.growth.profile(saved)
+	template, _ := s.templates.lookup(character.Template)
 	view := growthView{CharacterID: character.ID, Level: saved.level(), Experience: saved.Experience, Refinement: saved.Growth.Refinement,
-		Equipment: make([]growthGear, 0), Options: make([]growthGearOption, 0, len(s.Growth.Equipment)),
-		Acquisitions: make([]growthAcquisition, 0, len(s.Templates.entries)),
+		Equipment: make([]growthGear, 0), Options: make([]growthGearOption, 0, len(s.growth.Equipment)),
+		Acquisitions: make([]growthAcquisition, 0, len(s.templates.entries)),
 		ChargedBow:   slices.Contains(template.ProjectileActions, exploration.ChargedArrowAction),
 		Stats: growthStats{MaxHealth: *profile.Attributes.MaxHealth, AttackDamage: *profile.Attributes.Damage,
 			AttackRange: *profile.Attributes.Range, MoveSpeed: *profile.Attributes.MoveSpeed, RangedDamageBonus: profile.RangedDamageBonus}}
@@ -150,7 +150,7 @@ func (s *Service) growthView(ctx context.Context, tx *sql.Tx, character backend.
 	for _, stack := range stacks {
 		materials[stack.Key] = stack.Quantity
 	}
-	for _, spec := range s.Growth.Equipment {
+	for _, spec := range s.growth.Equipment {
 		owned := saved.Growth.Owned[spec.Key]
 		view.Options = append(view.Options, growthGearOption{Slot: spec.Slot, Item: spec.Key, Name: spec.Name,
 			Material: spec.Cost.Key, Quantity: spec.Cost.Quantity, Owned: owned.ID != "",
@@ -159,7 +159,7 @@ func (s *Service) growthView(ctx context.Context, tx *sql.Tx, character backend.
 			view.Equipment = append(view.Equipment, growthGear{Slot: spec.Slot, Item: spec.Key, Name: spec.Name, InstanceID: owned.ID})
 		}
 	}
-	for _, spec := range s.Templates.entries {
+	for _, spec := range s.templates.entries {
 		if spec.UnlockCost == nil {
 			continue
 		}
@@ -240,12 +240,12 @@ func (s *Service) equipGrowth(ctx context.Context, tx *sql.Tx, character backend
 	}
 	growth := saved.Growth
 	if item == "" {
-		if !slices.ContainsFunc(s.Growth.Equipment, func(spec EquipmentSpec) bool { return spec.Slot == slot }) && growth.Equipped[slot] == "" {
+		if !slices.ContainsFunc(s.growth.Equipment, func(spec EquipmentSpec) bool { return spec.Slot == slot }) && growth.Equipped[slot] == "" {
 			return growthView{}, backend.ErrInvalid
 		}
 		delete(growth.Equipped, slot)
 	} else {
-		spec, found := s.Growth.equipment(item)
+		spec, found := s.growth.equipment(item)
 		if !found || spec.Slot != slot {
 			return growthView{}, backend.ErrInvalid
 		}
@@ -271,7 +271,7 @@ func (s *Service) equipGrowth(ctx context.Context, tx *sql.Tx, character backend
 }
 
 func (s *Service) acquireGrowth(ctx context.Context, tx *sql.Tx, source backend.Character, request, template string) (acquisitionReceipt, error) {
-	spec, found := s.Templates.lookup(template)
+	spec, found := s.templates.lookup(template)
 	if !found || spec.UnlockCost == nil {
 		return acquisitionReceipt{}, backend.ErrInvalid
 	}

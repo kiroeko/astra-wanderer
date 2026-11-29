@@ -20,11 +20,11 @@ func (s *Service) lootInteraction(member backend.MemberRoom) (lootLocation, netc
 	if !member.HasActor {
 		return lootLocation{}, netcode.RecordGrid{}, backend.ErrForbidden
 	}
-	layout := s.Layouts[member.Room.Mode]
+	layout := s.layouts[member.Room.Mode]
 	if layout == nil {
 		return lootLocation{}, netcode.RecordGrid{}, backend.ErrNotFound
 	}
-	place := lootLocation{room: member.Room.ID, mapKey: layout.Key, member: member, localLive: s.Rooms.LocalRoomActive}
+	place := lootLocation{room: member.Room.ID, mapKey: layout.Key, member: member, localLive: s.Exploration.LocalRoomActive}
 	if member.Room.Personal {
 		place.worldID = member.Room.WorldID
 	}
@@ -34,7 +34,7 @@ func (s *Service) lootInteraction(member backend.MemberRoom) (lootLocation, netc
 func (s *Service) explorationStatus(ctx context.Context, room string, caller backend.Identity, character string) (ExplorationStatus, error) {
 	var place lootLocation
 	var grid netcode.RecordGrid
-	err := s.Rooms.WithMember(room, caller.ID, character, func(member backend.MemberRoom) error {
+	err := s.Exploration.WithMember(room, caller.ID, character, func(member backend.MemberRoom) error {
 		var err error
 		place, grid, err = s.lootInteraction(member)
 		return err
@@ -43,7 +43,7 @@ func (s *Service) explorationStatus(ctx context.Context, room string, caller bac
 		return ExplorationStatus{}, err
 	}
 	if place.worldID != "" {
-		if err := s.Rooms.CheckPersonalMember(ctx, place.member, caller, character); err != nil {
+		if err := s.Exploration.CheckPersonalMember(ctx, place.member, caller, character); err != nil {
 			return ExplorationStatus{}, err
 		}
 	}
@@ -61,7 +61,7 @@ func (s *Service) explorationStatus(ctx context.Context, room string, caller bac
 func (s *Service) collect(ctx context.Context, room string, caller backend.Identity, character, drop string) (PickupReceipt, error) {
 	var place lootLocation
 	var grid netcode.RecordGrid
-	err := s.Rooms.WithMember(room, caller.ID, character, func(member backend.MemberRoom) error {
+	err := s.Exploration.WithMember(room, caller.ID, character, func(member backend.MemberRoom) error {
 		var err error
 		place, grid, err = s.lootInteraction(member)
 		return err
@@ -73,11 +73,11 @@ func (s *Service) collect(ctx context.Context, room string, caller backend.Ident
 }
 
 func (s *Service) traverse(ctx context.Context, from string, caller backend.Identity, character, key, request string) (admission.Grant, error) {
-	return s.Rooms.Transfer(ctx, from, caller, character, key, request, func(member backend.MemberRoom) (backend.LinkedTransfer, error) {
+	return s.Passages.Transfer(ctx, from, caller, character, key, request, func(member backend.MemberRoom) (backend.LinkedTransfer, error) {
 		if !member.HasActor {
 			return backend.LinkedTransfer{}, backend.ErrForbidden
 		}
-		layout := s.Layouts[member.Room.Mode]
+		layout := s.layouts[member.Room.Mode]
 		if layout == nil {
 			return backend.LinkedTransfer{}, backend.ErrNotFound
 		}

@@ -37,7 +37,7 @@ func TestPostgresCharacterGrowthUsesConfirmedMaterialsAndChangesAdmission(t *tes
 		t.Fatal(err)
 	}
 	rules := DefaultGrowthRules()
-	service := &Service{Store: store, Growth: rules, Templates: templates}
+	service := &Service{Store: store, growth: rules, templates: templates}
 	api, err := backend.NewAPI(store, &backend.Rooms{}, backend.APIOptions{Templates: templates.Public()})
 	if err != nil {
 		t.Fatal(err)
@@ -125,7 +125,7 @@ func TestPostgresCharacterGrowthUsesConfirmedMaterialsAndChangesAdmission(t *tes
 		if err != nil {
 			t.Fatal(err)
 		}
-		admit := PersonalPositionAdmission(service.Templates, rules)
+		admit := PersonalPositionAdmission(service.templates, rules)
 		data, err := admit(current, nil)
 		var profile combat.PlayerProfile
 		if err != nil || json.Unmarshal(data, &profile) != nil || profile.Validate() != nil || profile.Attributes.Damage == nil ||

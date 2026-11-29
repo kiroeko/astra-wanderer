@@ -271,14 +271,13 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 		}
 		host.PublicAPI = scheme + listener.Addr().String()
 	}
-	_, farmEnabled := settings.catalog.Configs["farm"]
+	_, farmEnabled := settings.catalog.RoomConfigs()["farm"]
 	if farmEnabled {
 		if err := game.RegisterFarmConfig(startup, store.Configs); err != nil {
 			return err
 		}
 	}
-	gameService := &game.Service{Store: store, Configs: store.Configs, Layouts: settings.catalog.Layouts,
-		Growth: settings.catalog.Growth, Templates: settings.catalog.Templates}
+	gameService := settings.catalog.NewService(store, store.Configs)
 	var applicationMetrics backend.ApplicationMetrics
 	if err := gameService.RegisterMetrics(&applicationMetrics); err != nil {
 		return err
@@ -336,7 +335,7 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 	}
 	api, err := backend.NewAPI(store, rooms, backend.APIOptions{
 		AdminOrigin: host.AdminOrigin, TrustedProxyCIDRs: host.TrustedProxyCIDRs, Logger: logger,
-		Templates: settings.catalog.Templates.Public(),
+		Templates: settings.catalog.Templates().Public(),
 		Rewards:   room.rewards, EffectStats: effectStats, PasswordReset: services.resetSender, UDPAuthority: room.authority, Platforms: services.platforms,
 		GuestAuthEnabled: settings.GuestAuthEnabled, VerifyEmail: services.verifyEmailSender,
 		ExportGameData: game.ExportAccountData, ImportGameData: game.PrepareAccountImportData, PurgeGameData: game.PurgeAccountData,
@@ -361,7 +360,11 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 	if err != nil {
 		return err
 	}
-	gameService.BindRooms(rooms)
+	gameService.Exploration = rooms
+	gameService.FarmWorld = rooms
+	gameService.EditableWorld = rooms
+	gameService.Passages = rooms
+	gameService.BindSettlementSignal(rooms.SignalPersonalResult)
 	gameService.RegisterRoutes(api)
 	server.Handler = api
 	server.ConnState = api.ObserveHTTPConnection

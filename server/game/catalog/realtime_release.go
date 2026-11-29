@@ -92,11 +92,11 @@ func (c *Catalog) RealtimeFingerprints(release string) (map[string]string, error
 			Key: mode.Key, Name: mode.Name, Parent: mode.Parent, Ruleset: mode.Options.Ruleset, Ranked: mode.Ranked,
 			Persistent: mode.Persistent, PersonalWorld: mode.PersonalWorld, Recovery: mode.Options.Recovery != nil, Config: mode.Options.Config,
 			Initial: mode.Options.Initial, Actions: actions, Schemas: schemas, Graphs: graphs, Signals: signals, PersonalSignals: personalSignals,
-			PublicMap: mode.PublicMap, Layouts: c.Layouts[mode.Key], Labels: labels, Properties: properties, Text: text, Payout: declaration.payout,
+			PublicMap: mode.PublicMap, Layouts: c.layouts[mode.Key], Labels: labels, Properties: properties, Text: text, Payout: declaration.payout,
 		})
 	}
 
-	templates := c.Templates.Definitions()
+	templates := c.templates.Definitions()
 	for i := range templates {
 		decoder := json.NewDecoder(bytes.NewReader(templates[i].Initial))
 		decoder.UseNumber()
@@ -121,7 +121,7 @@ func (c *Catalog) RealtimeFingerprints(release string) (map[string]string, error
 			Templates  []game.TemplateSpec
 			Growth     game.GrowthRules
 			Attributes combat.FighterAttributes
-		}{netcode.ProtocolVersion, release, modes, templates, c.Growth, (combat.FighterAttributes{}).Effective()})
+		}{netcode.ProtocolVersion, release, modes, templates, c.growth, (combat.FighterAttributes{}).Effective()})
 		if err != nil {
 			return nil, err
 		}

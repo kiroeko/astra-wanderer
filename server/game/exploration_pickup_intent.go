@@ -64,7 +64,7 @@ func readPickupIntent(ctx context.Context, tx *sql.Tx, character, request string
 }
 
 func (s *Service) preparePickupIntent(ctx context.Context, room string, caller backend.Identity, request string, input pickupIntentInput) error {
-	return s.Rooms.WithMember(room, caller.ID, input.Character, func(member backend.MemberRoom) error {
+	return s.Exploration.WithMember(room, caller.ID, input.Character, func(member backend.MemberRoom) error {
 		place, grid, err := s.lootInteraction(member)
 		if err != nil || input.Epoch != member.AuthorityEpoch() {
 			if err != nil {
@@ -72,7 +72,7 @@ func (s *Service) preparePickupIntent(ctx context.Context, room string, caller b
 			}
 			return backend.ErrConflict
 		}
-		layout := s.Layouts[place.mapKey]
+		layout := s.layouts[place.mapKey]
 		if layout.Drop == nil || uint64(input.Guard-combat.FirstGuardActor) >= uint64(len(layout.Guards)) {
 			return backend.ErrNotFound
 		}
@@ -82,7 +82,7 @@ func (s *Service) preparePickupIntent(ctx context.Context, room string, caller b
 		if err != nil {
 			return err
 		}
-		window := netcode.Tick(s.Rooms.ModeTickRate(place.mapKey) * pickupDefeatWindow)
+		window := netcode.Tick(s.Exploration.ModeTickRate(place.mapKey) * pickupDefeatWindow)
 		_, err = backend.InTx(ctx, s.Store, func(tx *sql.Tx) (struct{}, error) {
 			if _, err := s.lockLootMember(ctx, tx, place, caller, input.Character); err != nil {
 				return struct{}{}, err
@@ -146,12 +146,12 @@ func pickupDefeatTicks(input pickupIntentInput, tick, window netcode.Tick, guard
 
 func (s *Service) resolvePickupIntent(ctx context.Context, room string, caller backend.Identity, character, request string) (pickupIntentResolution, error) {
 	var resolution pickupIntentResolution
-	err := s.Rooms.WithMember(room, caller.ID, character, func(member backend.MemberRoom) error {
+	err := s.Exploration.WithMember(room, caller.ID, character, func(member backend.MemberRoom) error {
 		place, grid, err := s.lootInteraction(member)
 		if err != nil {
 			return err
 		}
-		layout := s.Layouts[place.mapKey]
+		layout := s.layouts[place.mapKey]
 		catalog, err := layout.CollisionCatalog()
 		if err != nil {
 			return err

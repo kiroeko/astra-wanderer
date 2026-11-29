@@ -19,6 +19,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
 
 const (
@@ -62,6 +63,17 @@ type Mode struct {
 	// ReconnectRetention selects a trusted policy from the authoritative
 	// character at admission. Nil uses the mode's default reconnect grace.
 	ReconnectRetention func(Character) netcode.ReconnectRetention
+}
+
+// CloneDefinition copies a mode's mutable declarations for a new owner.
+func (m Mode) CloneDefinition() Mode {
+	m.Labels = slices.Clone(m.Labels)
+	m.NumericProperties = slices.Clone(m.NumericProperties)
+	m.StringProperties = cloneMatchStringProperties(m.StringProperties)
+	m.PublicMap = slices.Clone(m.PublicMap)
+	m.Matchmaking.WaitStages = cloneMatchWaitStages(m.Matchmaking.WaitStages)
+	m.Options = m.Options.CloneDefinition()
+	return m
 }
 
 type ModeView struct {
@@ -182,12 +194,7 @@ func NewRooms(network *netcode.Server, node roomdirectory.Node, modes []Mode) (*
 		if err := ValidateMatchWaitStages(mode.Matchmaking.WaitStages, mode.Options.Config.MaxPlayers); err != nil {
 			return nil, err
 		}
-		mode.PublicMap = slices.Clone(mode.PublicMap)
-		mode.Labels = slices.Clone(mode.Labels)
-		mode.NumericProperties = slices.Clone(mode.NumericProperties)
-		mode.StringProperties = cloneMatchStringProperties(mode.StringProperties)
-		mode.Matchmaking.WaitStages = cloneMatchWaitStages(mode.Matchmaking.WaitStages)
-		rooms.modes[mode.Key] = mode
+		rooms.modes[mode.Key] = mode.CloneDefinition()
 	}
 	for _, mode := range rooms.modes {
 		if mode.Parent != "" {
@@ -309,7 +316,7 @@ func (r *Rooms) createRoom(ctx context.Context, owner string, request roomdirect
 	if parent != "" || mode.PersonalWorld && !request.Personal {
 		options.Recovery = nil
 	}
-	var saved WorldSnapshot
+	var saved worlds.Snapshot
 	roomID := rand.Text()
 	if mode.Persistent {
 		if r.store == nil {
