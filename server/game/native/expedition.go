@@ -211,7 +211,9 @@ func (e *expedition) Step(input netcode.TickInput, history netcode.History) (net
 			}
 		}
 	}
-	return e.frame(applied), nil
+	frame := e.frame(applied)
+	tagPlayerWindups(&frame, input.Commands)
+	return frame, nil
 }
 
 func (e *expedition) respawn(seat int) error {

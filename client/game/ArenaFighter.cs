@@ -21,6 +21,8 @@ public partial class ArenaFighter : Node2D
     private bool _moving;
     private float _phase;
     private float _windup;
+    private ulong _predictedWindup;
+    private ulong _windupAuthorityTick;
     private float _strike;
     private float _hurt;
     private bool _attackBuff;
@@ -39,6 +41,7 @@ public partial class ArenaFighter : Node2D
         _facing = Vector2.Down;
         _direction = 0;
         _windup = _strike = _hurt = 0;
+        ClearPredictedWindup();
         _attackBuff = false;
         _damage.Clear();
     }
@@ -50,6 +53,13 @@ public partial class ArenaFighter : Node2D
         _alive = actor.State.Health > 0;
         _attackBuff = _alive && actor.State.TryGetStatus(AttackBuffStatus, out var buff) && buff.IsActiveAt(renderTick);
         _moving = _alive && travel.LengthSquared() > 0.015f;
+        if (!_alive)
+        {
+            _windup = _strike = 0;
+            ClearPredictedWindup();
+        }
+        if (IsWindingUp || _strike > 0)
+            return;
         if (input is { } direction && direction != Vector2.Zero)
             Face(direction);
         else if (input is null && _moving)
@@ -60,12 +70,49 @@ public partial class ArenaFighter : Node2D
     {
         Face(target - Position);
         _windup = 0.23f;
+        _strike = 0;
+    }
+
+    internal void PredictWindupAt(ulong sequence, Vector2 target)
+    {
+        ClearPredictedWindup();
+        WindupAt(target);
+        _predictedWindup = sequence;
+    }
+
+    internal void ConfirmPredictedWindup(ulong sequence, ulong tick, Vector2? target = null)
+    {
+        if (_predictedWindup != sequence)
+            return;
+        _windupAuthorityTick = tick;
+        if (target is { } position)
+            Face(position - Position);
+    }
+
+    internal void CancelPredictedWindup(ulong sequence)
+    {
+        if (_predictedWindup == sequence)
+            ClearPredictedWindup();
+    }
+
+    internal void SyncPredictedWindup(ActorState state, ulong snapshotTick)
+    {
+        if (_windupAuthorityTick != 0 && snapshotTick >= _windupAuthorityTick && state.AttackImpactTick == 0)
+            ClearPredictedWindup();
+    }
+
+    internal void ClearPredictedWindup()
+    {
+        if (_predictedWindup != 0)
+            _windup = 0;
+        _predictedWindup = _windupAuthorityTick = 0;
     }
 
     internal void StrikeAt(Vector2 target)
     {
         Face(target - Position);
         _windup = 0;
+        ClearPredictedWindup();
         _strike = StrikeDuration;
     }
 
@@ -85,6 +132,8 @@ public partial class ArenaFighter : Node2D
         var angle = Mathf.Atan2(-direction.X, direction.Y);
         _direction = (Mathf.RoundToInt(angle / Mathf.Tau * 8) + 8) % 8;
     }
+
+    internal bool IsWindingUp => _predictedWindup != 0 || _windup > 0;
 
     public override void _Process(double delta)
     {
@@ -114,7 +163,7 @@ public partial class ArenaFighter : Node2D
         var bob = _moving && !hasWalk ? (1 - Mathf.Cos(_phase * 19)) * 1.35f : 0;
         var lunge = _strike > 0 ? 7 * Mathf.Sin(_strike / StrikeDuration * Mathf.Pi) : 0;
         _sprite.Position = _alive ? new Vector2(0, -bob) + _facing * lunge : Vector2.Zero;
-        _sprite.Rotation = _alive ? -_facing.X * (_windup > 0 ? 0.065f : 0) : -0.17f;
+        _sprite.Rotation = _alive ? -_facing.X * (IsWindingUp ? 0.065f : 0) : -0.17f;
         _sprite.Modulate = !_alive ? new Color(0.72f, 0.74f, 0.73f, 0.78f) :
             _hurt > 0 ? new Color(1.32f, 0.72f, 0.68f) :
             Teammate ? new Color(0.84f, 0.97f, 1f) : Colors.White;
@@ -137,7 +186,7 @@ public partial class ArenaFighter : Node2D
         DrawSetTransform(Vector2.Zero);
 
         var angle = _facing.Angle();
-        if (_windup > 0)
+        if (IsWindingUp)
         {
             DrawArc(new Vector2(0, -13), 44, angle - 0.49f, angle + 0.49f, 18,
                 new Color(0.99f, 0.78f, 0.45f, 0.8f), 2, true);

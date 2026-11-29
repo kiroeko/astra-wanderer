@@ -40,6 +40,9 @@ public partial class ArenaClient : Node2D
     private ClientState _previousState;
     private int _previousReconnectAttempt;
     private readonly Dictionary<ulong, ArenaAction> _pending = new();
+    private ulong _pendingMelee;
+    private ulong _meleeQueuedAtTick;
+    private ulong _meleeAcceptedAtTick;
     private bool _sessionFinished;
     private bool _restartPending;
     private uint? _roundRevision;
@@ -92,7 +95,10 @@ public partial class ArenaClient : Node2D
         _client.Update(new MoveDirection(Math.Sign(movement.X), Math.Sign(movement.Y)));
         HandleConnectionState();
         if (_client.State != ClientState.Active)
+        {
+            ResetLocalMelee();
             return;
+        }
 
         if (IsFarm)
         {
@@ -101,6 +107,9 @@ public partial class ArenaClient : Node2D
         }
 
         UpdateFighters(movement);
+        ApplyNotices();
+        if (_client.TryRenderLocal(out var authoritative))
+            _player.SyncPredictedWindup(authoritative.State, _client.LatestTick);
         if (gameInput && Input.IsActionJustPressed("arena_attack"))
             QueueAction(ArenaAction.Melee);
         if (gameInput && Input.IsActionJustPressed("arena_buff"))
@@ -111,7 +120,6 @@ public partial class ArenaClient : Node2D
         if (gameInput && Input.IsActionJustPressed("arena_interact"))
             Interact();
 
-        ApplyNotices();
         _hud.TickFeedback(delta);
     }
 
@@ -277,7 +285,9 @@ public partial class ArenaClient : Node2D
                     Reconnect = clustered ? new ReconnectPolicy { MaxDuration = TimeSpan.FromSeconds(35), MaxAttempts = 8 } : new ReconnectPolicy(),
                 }, prepareReconnect: clustered ? null : PrepareReconnectAsync,
                     resolveReconnect: clustered ? ResolveManagedReconnectAsync : null);
+                _client.PredictedEffectChanged += OnMeleePrediction;
                 _pending.Clear();
+                ResetLocalMelee();
                 _sessionFinished = false;
                 _restartPending = false;
                 _roundRevision = null;
@@ -316,6 +326,7 @@ public partial class ArenaClient : Node2D
         if (_leaving || _preparingUdp || _traversing || _farmBusy && !reconnecting)
             return;
         _client?.Disconnect();
+        ResetLocalMelee();
         _previousState = ClientState.Disconnected;
         if (_managedGrant is { } grant)
         {
@@ -431,6 +442,7 @@ public partial class ArenaClient : Node2D
             _roundSnapshotTick = client.LatestTick;
             _restartPending = false;
             _pending.Clear();
+            ResetLocalMelee();
             _hud.ClearFeedback();
             _player.ResetTo(playerPosition);
         }
@@ -460,6 +472,8 @@ public partial class ArenaClient : Node2D
         UpdateTeammate(teammate, roundChanged);
         var teammateAlive = teammate is { Health: > 0 };
         _sessionFinished = targetDefeated || local.State.Health <= 0 && !teammateAlive;
+        if (_sessionFinished)
+            _player.ClearPredictedWindup();
         var outcome = targetDefeated ? "演练胜利" :
             _sessionFinished ? "演练结束" : local.State.Health <= 0 ? "已倒下 · 观战" : null;
         _hud.UpdateOutcome(outcome, _sessionFinished, _restartPending);
@@ -470,8 +484,7 @@ public partial class ArenaClient : Node2D
         if (roundChanged)
             _camera.ResetSmoothing();
         _hud.UpdateRoomStatus(client.RoundTripMilliseconds, teammate.HasValue ? 2 : 1);
-        _hud.SetMeleeEnabled(!_sessionFinished && local.State.Health > 0 &&
-            local.State.AttackImpactTick == 0 && local.State.AttackReadyTick <= client.LatestTick);
+        _hud.SetMeleeEnabled(!_sessionFinished && CanQueueMelee(client, local.State));
         _hud.SetBuffEnabled(!_sessionFinished && local.State.Health > 0);
     }
 
@@ -503,7 +516,7 @@ public partial class ArenaClient : Node2D
     {
         if (_client is null || _sessionFinished || !_client.TryRenderLocal(out var local) || local.State.Health <= 0)
             return;
-        if (action == ArenaAction.Melee && (local.State.AttackImpactTick != 0 || local.State.AttackReadyTick > _client.LatestTick))
+        if (action == ArenaAction.Melee && !CanQueueMelee(_client, local.State))
             return;
         TryQueueRoundAction(action);
     }
@@ -525,10 +538,40 @@ public partial class ArenaClient : Node2D
         BinaryPrimitives.WriteUInt32LittleEndian(payload, revision);
         if (target != 0)
             BinaryPrimitives.WriteUInt32LittleEndian(payload[4..], target);
-        if (!_client.TryQueueAction((uint)action, payload, out var sequence))
+        var queued = action == ArenaAction.Melee
+            ? _client.TryQueuePredictedAction((uint)action, payload, out var sequence)
+            : _client.TryQueueAction((uint)action, payload, out sequence);
+        if (!queued)
             return false;
         _pending.Add(sequence, action);
+        if (action == ArenaAction.Melee)
+        {
+            _pendingMelee = sequence;
+            _meleeQueuedAtTick = _client.LatestTick;
+            _hud.SetMeleeEnabled(false);
+            var fighter = Fighter(target != 0 ? target : DummyId);
+            if (fighter is not null && _client.TryPredictEffect(PredictionStream.Action, sequence, 0))
+                _player.PredictWindupAt(sequence, fighter.Position);
+        }
         return true;
+    }
+
+    private bool CanQueueMelee(GameClient client, ActorState local) =>
+        _pendingMelee == 0 && _meleeAcceptedAtTick <= client.LatestTick && local.Health > 0 &&
+        local.AttackImpactTick == 0 && local.AttackReadyTick <= client.LatestTick;
+
+    private void ResetLocalMelee()
+    {
+        _pendingMelee = _meleeQueuedAtTick = _meleeAcceptedAtTick = 0;
+        _player.ClearPredictedWindup();
+    }
+
+    private void OnMeleePrediction(EffectPrediction change)
+    {
+        if (change.Origin.Stream == PredictionStream.Action && change.Origin.Ordinal == 0 &&
+            change.Status is PredictionOutputStatus.Rejected or PredictionOutputStatus.Expired or
+                PredictionOutputStatus.Removed)
+            _player.CancelPredictedWindup(change.Origin.Sequence);
     }
 
     private void ApplyNotices()
@@ -537,6 +580,15 @@ public partial class ArenaClient : Node2D
         {
             if (!_pending.Remove(receipt.Sequence, out var action))
                 continue;
+            if (action == ArenaAction.Melee && _pendingMelee == receipt.Sequence)
+            {
+                _pendingMelee = 0;
+                if (receipt.Code == ResultCode.Applied)
+                {
+                    _meleeAcceptedAtTick = receipt.Tick;
+                    _player.ConfirmPredictedWindup(receipt.Sequence, receipt.Tick);
+                }
+            }
             if (action == ArenaAction.Restart)
             {
                 if (receipt.Code != ResultCode.Applied)
@@ -555,23 +607,36 @@ public partial class ArenaClient : Node2D
 
         foreach (var notice in _client.Events)
         {
+            if (notice.Kind == (uint)ArenaEvent.Windup && notice.Tick >= _roundSnapshotTick &&
+                notice.Source == _client.ActorId && notice.Origin is { Stream: PredictionStream.Action, Ordinal: 0 } origin)
+                _player.ConfirmPredictedWindup(origin.Sequence, notice.Tick, Fighter(notice.Target)?.Position);
+        }
+
+        foreach (var notice in _client.PresentationEvents)
+        {
             if (notice.Tick < _roundSnapshotTick)
                 continue;
             var source = Fighter(notice.Source);
             var target = Fighter(notice.Target);
             if (source is null || target is null)
                 continue;
+            // A delayed result from a prior attack may still hurt its target,
+            // but must not replace the controlled player's newer startup.
+            var canAnimate = notice.Source != _client.ActorId || notice.Tick > _meleeQueuedAtTick;
             switch ((ArenaEvent)notice.Kind)
             {
                 case ArenaEvent.Windup:
-                    source.WindupAt(target.Position);
+                    if (canAnimate)
+                        source.WindupAt(target.Position);
                     break;
                 case ArenaEvent.Hit:
-                    source.StrikeAt(target.Position);
+                    if (canAnimate)
+                        source.StrikeAt(target.Position);
                     target.ShowDamage(notice.Value);
                     break;
                 case ArenaEvent.Miss:
-                    source.StrikeAt(target.Position);
+                    if (canAnimate)
+                        source.StrikeAt(target.Position);
                     break;
             }
         }

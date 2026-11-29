@@ -83,8 +83,7 @@ public partial class ArenaClient
         if (respawned)
             _camera.ResetSmoothing();
         _hud.UpdateRoomStatus(client.RoundTripMilliseconds, playerCount);
-        _hud.SetMeleeEnabled(!_sessionFinished && _expeditionTarget != 0 &&
-            local.State.AttackImpactTick == 0 && local.State.AttackReadyTick <= client.LatestTick);
+        _hud.SetMeleeEnabled(!_sessionFinished && _expeditionTarget != 0 && CanQueueMelee(client, local.State));
         _hud.SetBuffEnabled(!_sessionFinished);
     }
 }

@@ -20,6 +20,7 @@ const (
 	ArenaRestart                 = 3
 	ArenaNPC                     = netcode.ActorID(1 << 31)
 	ArenaPlayerCapacity          = 2
+	ArenaWindupEvent             = 1
 	ArenaDefeatedEvent           = 4
 	ArenaAttackBuffStatus uint32 = 1 // Public status ID from the simulation's attack buff definition.
 )
@@ -222,7 +223,27 @@ func (a *arena) Step(input netcode.TickInput, _ netcode.History) (netcode.Frame,
 			}
 		}
 	}
-	return a.frame(raw, applied), nil
+	frame := a.frame(raw, applied)
+	tagPlayerWindups(&frame, input.Commands)
+	return frame, nil
+}
+
+// The simulation reports at most one accepted melee startup per actor per tick.
+// Use its accepted-command mask so duplicate or rejected inputs cannot own a cue.
+func tagPlayerWindups(frame *netcode.Frame, commands []netcode.Command) {
+	for i := range frame.Events {
+		event := &frame.Events[i]
+		if event.Kind != ArenaWindupEvent {
+			continue
+		}
+		for j, command := range commands {
+			if frame.CommandApplied[j] && command.Kind == ArenaMelee &&
+				command.Actor == event.Source && command.Sequence != 0 {
+				event.Origin = command.PredictionOrigin(0)
+				break
+			}
+		}
+	}
 }
 
 func (a *arena) tryRestart(input netcode.TickInput, applied []bool) (netcode.Frame, bool, error) {

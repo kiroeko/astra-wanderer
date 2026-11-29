@@ -45,13 +45,27 @@ func TestNativeArenaCheckpointContinuesPrivateCombat(t *testing.T) {
 			{Actor: 7, Join: true, Initial: []byte(`{"spawn":{"x":2500,"z":0},"attributes":{"max_health":321,"move_units_per_tick":47}}`)},
 			{Actor: 42, Join: true},
 		},
-		Players:  []netcode.PlayerInput{{Actor: 7}, {Actor: 42}},
-		Commands: []netcode.Command{{Actor: 7, Kind: ArenaMelee}, {Actor: 7, Kind: ArenaAttackBuff}},
+		Players: []netcode.PlayerInput{{Actor: 7}, {Actor: 42}},
+		Commands: []netcode.Command{
+			{Actor: 7, Kind: ArenaMelee, Sequence: 3}, {Actor: 7, Kind: ArenaMelee, Sequence: 4}, {Actor: 7, Kind: ArenaAttackBuff, Sequence: 5},
+		},
 	}
 	started := step(original, input)
 	if len(started.Events) != 2 || len(started.Actors[1].Statuses) != 1 ||
 		combat.ReadView(started.Actors[1]).GetMaxHealth() != 321 {
 		t.Fatalf("expected NPC and player windups with an active buff: %+v", started)
+	}
+	if !reflect.DeepEqual(started.CommandApplied, []bool{true, false, true}) {
+		t.Fatalf("duplicate arena melee was applied: %v", started.CommandApplied)
+	}
+	for _, event := range started.Events {
+		if event.Source == 7 {
+			if event.Kind != ArenaWindupEvent || event.Origin == nil || *event.Origin != *input.Commands[0].PredictionOrigin(0) {
+				t.Fatalf("arena windup does not identify the accepted command: %+v", event)
+			}
+		} else if event.Origin != nil {
+			t.Fatalf("an NPC windup acquired a player prediction: %+v", event)
+		}
 	}
 	state, err := original.SaveReplayState()
 	if err != nil {

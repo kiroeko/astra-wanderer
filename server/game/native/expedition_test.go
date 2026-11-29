@@ -302,7 +302,7 @@ func TestExpeditionMeleeUsesAuthoritativeHistoricalPosition(t *testing.T) {
 	player := history[actor]
 	payload := binary.LittleEndian.AppendUint32(nil, player.MotionRevision)
 	payload = binary.LittleEndian.AppendUint32(payload, uint32(ArenaNPC))
-	attack := netcode.Command{Actor: actor, Kind: ArenaMelee, Payload: payload, ViewTick: 1}
+	attack := netcode.Command{Actor: actor, Kind: ArenaMelee, Sequence: 11, Payload: payload, ViewTick: 1}
 	input.Seats = nil
 	input.Tick++
 	input.Commands = []netcode.Command{attack}
@@ -313,9 +313,20 @@ func TestExpeditionMeleeUsesAuthoritativeHistoricalPosition(t *testing.T) {
 	player.X = history[ArenaNPC].X - 350
 	history[actor] = player
 	input.Tick++
+	attack.Sequence = 12
+	duplicate := attack
+	duplicate.Sequence = 13
+	input.Commands = []netcode.Command{attack, duplicate}
 	frame, err = world.Step(input, history)
-	if err != nil || !frame.CommandApplied[0] {
+	if err != nil || !slices.Equal(frame.CommandApplied, []bool{true, false}) {
 		t.Fatalf("valid historical aim did not start the attack: %v %v", frame.CommandApplied, err)
+	}
+	origin := attack.PredictionOrigin(0)
+	if !slices.ContainsFunc(frame.Events, func(event netcode.WorldEvent) bool {
+		return event.Source == actor && event.Target == ArenaNPC && event.Kind == ArenaWindupEvent &&
+			event.Origin != nil && *event.Origin == *origin
+	}) {
+		t.Fatalf("expedition windup does not identify the accepted command: %+v", frame.Events)
 	}
 	input.Commands = nil
 	for range 6 {
@@ -326,7 +337,7 @@ func TestExpeditionMeleeUsesAuthoritativeHistoricalPosition(t *testing.T) {
 		}
 	}
 	if !slices.ContainsFunc(frame.Events, func(event netcode.WorldEvent) bool {
-		return event.Source == actor && event.Target == ArenaNPC && event.Kind == 2 && event.Value == 10
+		return event.Source == actor && event.Target == ArenaNPC && event.Kind == 2 && event.Value == 10 && event.Origin == nil
 	}) {
 		t.Fatalf("the accepted historical attack did not apply damage on its impact tick: %+v", frame.Events)
 	}
