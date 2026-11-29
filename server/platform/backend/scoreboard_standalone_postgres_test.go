@@ -14,6 +14,8 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoreboards"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/staff"
+
+	economyapp "github.com/kiroeko/astra-wanderer/server/platform/application/economy"
 )
 
 func TestPostgresScoreboardsMountWithoutAstraAssembly(t *testing.T) {
@@ -73,7 +75,7 @@ func TestPostgresScoreboardsMountWithoutAstraAssembly(t *testing.T) {
 			if err := scoreboards.LockSubmissionBoardTx(ctx, tx, board.ID); err != nil {
 				return struct{}{}, err
 			}
-			if _, err := lockEconomyCharacters(ctx, tx, []string{character.ID}); err != nil {
+			if _, err := economyapp.LockCharacterOwners(ctx, tx, []string{character.ID}); err != nil {
 				return struct{}{}, err
 			}
 			if _, err := scoreboards.SubmitInWindowTx(ctx, tx, board.ID, character.ID, scoreKey, 0, 100, 7); err != nil {

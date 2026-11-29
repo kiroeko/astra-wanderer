@@ -9,6 +9,8 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/platform/services/community/inbox"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
+
+	economyapp "github.com/kiroeko/astra-wanderer/server/platform/application/economy"
 )
 
 type AssetChange struct {
@@ -66,7 +68,7 @@ func activeCharacterOwner(ctx context.Context, query rowQuery, character string)
 	return owner, err
 }
 
-func assetHistory(ctx context.Context, query economyReader, character string, before uint64) ([]AssetChange, error) {
+func assetHistory(ctx context.Context, query economyapp.Reader, character string, before uint64) ([]AssetChange, error) {
 	if before > math.MaxInt64 {
 		before = 0
 	}
@@ -101,11 +103,11 @@ func (s *Store) grantAssets(ctx context.Context, actor Identity, access [32]byte
 			return assets.GrantReceipt{}, err
 		}
 		characters := []string{character}
-		owners, err := characterOwners(ctx, tx, characters)
+		owners, err := economyapp.CharacterOwners(ctx, tx, characters)
 		if err != nil {
 			return assets.GrantReceipt{}, err
 		}
-		if err := lockEconomyAccounts(ctx, tx, nil, nil, []string{actor.ID, owners[character]}); err != nil {
+		if err := economyapp.LockAccounts(ctx, tx, nil, nil, []string{actor.ID, owners[character]}); err != nil {
 			return assets.GrantReceipt{}, err
 		}
 		if err := requireOperatorPermissions(ctx, tx, actor, "characters.grant"); err != nil {
@@ -114,7 +116,7 @@ func (s *Store) grantAssets(ctx context.Context, actor Identity, access [32]byte
 		if err := lockAccessSession(ctx, tx, actor, access); err != nil {
 			return assets.GrantReceipt{}, err
 		}
-		if err := lockCharacters(ctx, tx, characters); err != nil {
+		if err := economyapp.LockCharacters(ctx, tx, characters); err != nil {
 			return assets.GrantReceipt{}, err
 		}
 		receipt, created, err := assets.PostGrant(ctx, tx, character, GoldCurrency, actor.ID, request, input)

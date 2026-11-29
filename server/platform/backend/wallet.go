@@ -5,6 +5,8 @@ import (
 	"database/sql"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
+
+	economyapp "github.com/kiroeko/astra-wanderer/server/platform/application/economy"
 )
 
 const (
@@ -36,13 +38,4 @@ func creditReward(ctx context.Context, tx *sql.Tx, character, source, receipt st
 	return assetError(assets.CreditReward(ctx, tx, character, GoldCurrency, source, receipt, credits, item))
 }
 
-func assetError(err error) error {
-	switch err {
-	case assets.ErrInvalid, assets.ErrInvalidAnnotation:
-		return ErrInvalid
-	case assets.ErrBalanceLimit, assets.ErrReceiptConflict:
-		return ErrConflict
-	default:
-		return err
-	}
-}
+func assetError(err error) error { return economyapp.AssetError(err) }

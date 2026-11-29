@@ -13,6 +13,8 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/credentials"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/gameaccess"
+
+	economyapp "github.com/kiroeko/astra-wanderer/server/platform/application/economy"
 )
 
 var errPlatformUnavailable = errors.New("platform verification unavailable")
@@ -319,7 +321,7 @@ func (s *Store) redeemPlatformPurchase(ctx context.Context, config PlatformConfi
 			return PlatformReceipt{}, ErrForbidden
 		}
 		out.Character, out.Product, out.Gold, out.Item = character, purchase.Product, product.Gold, product.Item
-		if _, err := lockEconomyCharacters(ctx, tx, []string{character}); err != nil {
+		if _, err := economyapp.LockCharacterOwners(ctx, tx, []string{character}); err != nil {
 			return PlatformReceipt{}, err
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO platform_purchases

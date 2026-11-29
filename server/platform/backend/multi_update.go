@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/services/storage"
+
+	economyapp "github.com/kiroeko/astra-wanderer/server/platform/application/economy"
 )
 
 const (
@@ -311,11 +313,11 @@ func (plan multiUpdatePlan) lockTargets(ctx context.Context, tx *sql.Tx) error {
 	if err := storage.LockBatchTx(ctx, tx, plan.targets); err != nil {
 		return err
 	}
-	owners, err := characterOwners(ctx, tx, plan.characters)
+	owners, err := economyapp.CharacterOwners(ctx, tx, plan.characters)
 	if err != nil {
 		return err
 	}
-	if err := lockEconomyAccounts(ctx, tx, owners, plan.sharedAccounts, plan.exclusiveAccounts); err != nil {
+	if err := economyapp.LockAccounts(ctx, tx, owners, plan.sharedAccounts, plan.exclusiveAccounts); err != nil {
 		return err
 	}
 	// Shared economy locks also serve durable gameplay delivery during account
@@ -330,5 +332,5 @@ func (plan multiUpdatePlan) lockTargets(ctx context.Context, tx *sql.Tx) error {
 			return ErrNotFound
 		}
 	}
-	return lockCharacters(ctx, tx, plan.characters)
+	return economyapp.LockCharacters(ctx, tx, plan.characters)
 }

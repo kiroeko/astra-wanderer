@@ -6,7 +6,9 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	configapp "github.com/kiroeko/astra-wanderer/server/platform/application/configs"
+	economyapp "github.com/kiroeko/astra-wanderer/server/platform/application/economy"
 	relationshipapp "github.com/kiroeko/astra-wanderer/server/platform/application/relationships"
+	"github.com/kiroeko/astra-wanderer/server/platform/application/trading"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/community/chat"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/community/guilds"
@@ -30,6 +32,8 @@ var (
 type Store struct {
 	storage.Repository
 	*relationshipapp.Social
+	*economyapp.Queries
+	*trading.Market
 	Inbox                inbox.Repository
 	Chat                 *chat.Repository
 	Configs              *configs.Repository
@@ -91,8 +95,23 @@ func OpenPostgreSQLWithPool(ctx context.Context, dsn string, pool DatabasePoolCo
 		db.Close()
 		return nil, err
 	}
+	economy, err := economyapp.NewQueries(db)
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	market, err := trading.New(db, GoldCurrency, trading.Effects{
+		AuthorizeOffer: func(ctx context.Context, tx *sql.Tx, seller, buyer string) error {
+			return ensureUnblocked(ctx, tx, orderedPair(seller, buyer))
+		},
+		NotifyOffer: inbox.NotifyTx,
+	})
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
 	publisherContext, stopPublishers := context.WithCancel(context.Background())
-	return &Store{db: db, Repository: storage.New(db), Social: social, Inbox: inbox.New(db), Chat: chatStore,
+	return &Store{db: db, Repository: storage.New(db), Social: social, Queries: economy, Market: market, Inbox: inbox.New(db), Chat: chatStore,
 		Configs: configsStore, configPublication: publication,
 		Guilds:      guilds.New(db, guilds.Effects{Notify: inbox.NotifyTx, InvalidateMembership: invalidateGuildChat}),
 		Scoreboards: scoreboards.New(db), Tournaments: tournaments.New(db), pool: pool, passwords: credentials.NewPasswords(),

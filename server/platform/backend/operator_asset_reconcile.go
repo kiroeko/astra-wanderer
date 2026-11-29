@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
+
+	economyapp "github.com/kiroeko/astra-wanderer/server/platform/application/economy"
 )
 
 const assetReconcilePermission = "characters.reconcile"
@@ -136,7 +138,7 @@ func (a *API) reconcileOperatorCharacter(w http.ResponseWriter, r *http.Request,
 		if err != nil {
 			return err
 		}
-		if err := lockEconomyAccounts(ctx, tx, nil, nil, []string{actor.ID, owner}); err != nil {
+		if err := economyapp.LockAccounts(ctx, tx, nil, nil, []string{actor.ID, owner}); err != nil {
 			return err
 		}
 		if err := requireOperatorPermissions(ctx, tx, actor, assetReconcilePermission); err != nil {
@@ -145,7 +147,7 @@ func (a *API) reconcileOperatorCharacter(w http.ResponseWriter, r *http.Request,
 		if err := lockAccessSession(ctx, tx, actor, access); err != nil {
 			return err
 		}
-		return lockCharacters(ctx, tx, []string{character})
+		return economyapp.LockCharacters(ctx, tx, []string{character})
 	}
 	details := struct {
 		Revision    string                            `json:"revision"`

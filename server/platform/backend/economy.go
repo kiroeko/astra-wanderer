@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -17,6 +16,8 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/seasons"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/tournaments"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
+
+	economyapp "github.com/kiroeko/astra-wanderer/server/platform/application/economy"
 )
 
 type Payout struct {
@@ -32,15 +33,7 @@ func (p Payout) Validate() error {
 	return nil
 }
 
-type Inventory struct {
-	Currencies WalletAmounts `json:"currencies"`
-	Items      []ItemStack   `json:"items"`
-}
-
-type economyReader interface {
-	QueryRowContext(context.Context, string, ...any) *sql.Row
-	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
-}
+type Inventory = economyapp.Inventory
 
 // RoomReward describes one game-defined payout to its recipients. ID identifies
 // the same intent across retries. Source labels the asset ledger; an empty
@@ -61,13 +54,7 @@ type RoomReward struct {
 	OccurredAt       time.Time `json:"occurred_at"`
 }
 
-type RewardReceipt struct {
-	ResultID string    `json:"result_id"`
-	Mode     string    `json:"mode"`
-	Gold     int64     `json:"gold"`
-	Item     ItemStack `json:"item"`
-	At       time.Time `json:"at"`
-}
+type RewardReceipt = economyapp.RewardReceipt
 
 func (result RoomReward) normalized() (RoomReward, error) {
 	result.OccurredAt = result.OccurredAt.UTC().Truncate(time.Microsecond)
@@ -186,10 +173,10 @@ func lockRoomRewardRecipients(ctx context.Context, tx *sql.Tx, characters []stri
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := lockEconomyAccounts(ctx, tx, owners, nil, nil); err != nil {
+	if err := economyapp.LockAccounts(ctx, tx, owners, nil, nil); err != nil {
 		return nil, nil, err
 	}
-	return recipients, owners, lockCharacters(ctx, tx, recipients)
+	return recipients, owners, economyapp.LockCharacters(ctx, tx, recipients)
 }
 
 // A durable result keeps its original digest even if an account was removed
@@ -224,153 +211,12 @@ func roomRewardRecipients(ctx context.Context, tx *sql.Tx, ids []string) ([]stri
 	return recipients, owners, rows.Err()
 }
 
-func (s *Store) Inventory(ctx context.Context, account, character string) (Inventory, error) {
-	// A consistent snapshot keeps wallet and item balances in the same trade revision.
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
-	if err != nil {
-		return Inventory{}, err
-	}
-	defer tx.Rollback()
-	var owner string
-	err = tx.QueryRowContext(ctx, `SELECT a.id FROM accounts a JOIN characters c ON c.account_id = a.id
-		WHERE a.id = $1 AND c.id = $2 AND a.deletion_requested_at IS NULL`, account, character).Scan(&owner)
-	if IsMissing(err) {
-		return Inventory{}, ErrNotFound
-	}
-	if err != nil {
-		return Inventory{}, err
-	}
-	bag, err := readInventory(ctx, tx, character)
-	if err != nil {
-		return Inventory{}, err
-	}
-	return bag, tx.Commit()
-}
-
-func readInventory(ctx context.Context, query economyReader, character string) (Inventory, error) {
-	currencies, err := assets.ReadWallet(ctx, query, character)
-	if err != nil {
-		return Inventory{}, err
-	}
-	items, err := assets.ReadItems(ctx, query, character)
-	if err != nil {
-		return Inventory{}, err
-	}
-	return Inventory{Currencies: currencies, Items: items}, nil
-}
-
-func (s *Store) RewardReceipts(ctx context.Context, account, character string) ([]RewardReceipt, error) {
-	if err := s.ownsCharacter(ctx, account, character); err != nil {
-		return nil, err
-	}
-	return readRewardReceipts(ctx, s.db, character)
-}
-
-func readRewardReceipts(ctx context.Context, query economyReader, character string) ([]RewardReceipt, error) {
-	rows, err := query.QueryContext(ctx, `SELECT b.id, b.mode_key, r.gold, r.item_key, r.quantity, b.committed_at
-		FROM room_reward_receipts r JOIN room_reward_results b ON r.result_id = b.id WHERE character_id = $1
-		ORDER BY b.committed_at DESC, b.id DESC LIMIT 50`, character)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	result := make([]RewardReceipt, 0)
-	for rows.Next() {
-		var reward RewardReceipt
-		if err := rows.Scan(&reward.ResultID, &reward.Mode, &reward.Gold, &reward.Item.Key, &reward.Item.Quantity, &reward.At); err != nil {
-			return nil, err
-		}
-		result = append(result, reward)
-	}
-	return result, rows.Err()
-}
-
 func (s *Store) ownsCharacter(ctx context.Context, account, character string) error {
-	var id string
-	err := s.db.QueryRowContext(ctx, `SELECT id FROM characters WHERE account_id = $1 AND id = $2`, account, character).Scan(&id)
-	if IsMissing(err) {
-		return ErrNotFound
-	}
-	return err
-}
-
-// Character ownership is fixed at creation. Resolve owners before taking any
-// economy locks so account references are always locked ahead of characters.
-func characterOwners(ctx context.Context, tx *sql.Tx, ids []string) (map[string]string, error) {
-	owners := make(map[string]string, len(ids))
-	for _, id := range ids {
-		var owner string
-		if err := tx.QueryRowContext(ctx, `SELECT account_id FROM characters WHERE id = $1`, id).Scan(&owner); err != nil {
-			if IsMissing(err) {
-				return nil, ErrNotFound
-			}
-			return nil, err
-		}
-		owners[id] = owner
-	}
-	return owners, nil
-}
-
-// Explicitly take the account share locks that notification or purchase foreign
-// keys would otherwise acquire after the character locks. Profile changes and
-// storage creates request exclusive locks in the same account ID order.
-func lockEconomyAccounts(ctx context.Context, tx *sql.Tx, owners map[string]string, shared, exclusive []string) error {
-	writeLock := make(map[string]bool, len(owners)+len(shared)+len(exclusive))
-	for _, account := range owners {
-		writeLock[account] = false
-	}
-	for _, account := range shared {
-		writeLock[account] = false
-	}
-	for _, account := range exclusive {
-		writeLock[account] = true
-	}
-	for _, account := range slices.Sorted(maps.Keys(writeLock)) {
-		if writeLock[account] {
-			if err := lockAccounts(ctx, tx, account); err != nil {
-				return err
-			}
-			continue
-		}
-		var locked string
-		if err := tx.QueryRowContext(ctx, `SELECT id FROM accounts WHERE id = $1 FOR SHARE`, account).Scan(&locked); err != nil {
-			if IsMissing(err) {
-				return ErrNotFound
-			}
-			return err
-		}
-	}
-	return nil
-}
-
-func lockEconomyCharacters(ctx context.Context, tx *sql.Tx, ids []string, relatedAccounts ...string) (map[string]string, error) {
-	owners, err := characterOwners(ctx, tx, ids)
-	if err != nil {
-		return nil, err
-	}
-	if err := lockEconomyAccounts(ctx, tx, owners, relatedAccounts, nil); err != nil {
-		return nil, err
-	}
-	return owners, lockCharacters(ctx, tx, ids)
-}
-
-// Every economy transaction locks participating characters in ID order before
-// changing any wallet or item. This also covers creating the first balance row.
-func lockCharacters(ctx context.Context, tx *sql.Tx, ids []string) error {
-	for _, id := range ids {
-		var locked string
-		if err := tx.QueryRowContext(ctx, `SELECT id FROM characters WHERE id = $1 FOR UPDATE`, id).Scan(&locked); err != nil {
-			if IsMissing(err) {
-				return ErrNotFound
-			}
-			return err
-		}
-	}
-	return nil
+	return economyapp.RequireCharacterOwner(ctx, s.db, account, character)
 }
 
 // LockCharacterAssets serializes a game payout with other asset changes.
 // Call it before writing a balance or its ledger in the same transaction.
 func LockCharacterAssets(ctx context.Context, tx *sql.Tx, character string) error {
-	return lockCharacters(ctx, tx, []string{character})
+	return economyapp.LockCharacters(ctx, tx, []string{character})
 }

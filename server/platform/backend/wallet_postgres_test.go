@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"maps"
 	"testing"
+
+	economyapp "github.com/kiroeko/astra-wanderer/server/platform/application/economy"
 )
 
 func TestPostgresWalletCapacityAndLedgerAtomicity(t *testing.T) {
@@ -13,7 +15,7 @@ func TestPostgresWalletCapacityAndLedgerAtomicity(t *testing.T) {
 	character := accountPurgeTestCharacter(t, first, "Wallet capacity")
 	apply := func(store *Store, receipt string, deltas WalletAmounts) error {
 		_, err := InTx(ctx, store, func(tx *sql.Tx) ([]WalletChange, error) {
-			if _, err := lockEconomyCharacters(ctx, tx, []string{character.ID}); err != nil {
+			if _, err := economyapp.LockCharacterOwners(ctx, tx, []string{character.ID}); err != nil {
 				return nil, err
 			}
 			return applyWalletAndRecord(ctx, tx, character.ID, "wallet-fixture", receipt, deltas)

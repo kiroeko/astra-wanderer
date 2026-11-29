@@ -8,6 +8,8 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/platform/services/community/inbox"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/tournaments"
+
+	economyapp "github.com/kiroeko/astra-wanderer/server/platform/application/economy"
 )
 
 const tournamentRewardPrefix = "championship."
@@ -77,7 +79,7 @@ func (s *Store) deliverTournamentPayout(ctx context.Context, intent tournamentPa
 }
 
 func payTournament(ctx context.Context, tx *sql.Tx, tournament, winner string, payout Payout) error {
-	owners, err := lockEconomyCharacters(ctx, tx, []string{winner})
+	owners, err := economyapp.LockCharacterOwners(ctx, tx, []string{winner})
 	if err != nil {
 		return err
 	}

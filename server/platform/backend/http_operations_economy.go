@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
+
+	economyapp "github.com/kiroeko/astra-wanderer/server/platform/application/economy"
 )
 
 type ManagedCharacter struct {
@@ -64,11 +66,11 @@ func (a *API) managedCharacter(w http.ResponseWriter, r *http.Request, _ Identit
 	if err != nil {
 		return err
 	}
-	inventory, err := readInventory(ctx, tx, id)
+	inventory, err := economyapp.ReadInventory(ctx, tx, id)
 	if err != nil {
 		return err
 	}
-	rewards, err := readRewardReceipts(ctx, tx, id)
+	rewards, err := economyapp.ReadRewardReceipts(ctx, tx, id)
 	if err != nil {
 		return err
 	}

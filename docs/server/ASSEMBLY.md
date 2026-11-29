@@ -31,6 +31,8 @@
 
 持久聊天的世界频道与私聊可独立选择。公会、队伍和房间频道各自接成员权限，房间可额外接宿主转发。运营查询和删除可单独挂载，频道修订、审计和删除回执共用同一事务。聊天在场、临时投递、在线通知和实时流的过期清理由宿主按能力显式启动。Astra 仍以一分钟为清理周期，各组任务各有一秒执行预算。[聊天入口](../../server/platform/httpapi/chat/) · [独立聊天回归](../../server/platform/backend/assembly_chat_postgres_test.go) · [过期任务接线](../../server/platform/backend/expiry_workers.go)
 
+角色库存和房间奖励回执分别装配。交易使用同一个市场用例实现报价、接受和取消，可选接入双方账号关系和通知。交易确认与资产变动共用 PostgreSQL 事务。独立回归装配库存和交易，核对角色归属、买方权限和重复接受的账目。[库存入口](../../server/platform/httpapi/economy/) · [交易入口](../../server/platform/httpapi/trading/) · [独立交易回归](../../server/platform/backend/assembly_trade_postgres_test.go)
+
 ## 节点角色
 
 | Astra 节点 | 进程内实时房与 UDP | 本地匹配调度 | 共同生命周期 |

@@ -12,6 +12,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	economyapp "github.com/kiroeko/astra-wanderer/server/platform/application/economy"
 )
 
 func TestPostgresSteamOrderReconciliationAcrossHosts(t *testing.T) {
@@ -194,7 +196,7 @@ func TestPostgresSteamOrderReconciliationAcrossHosts(t *testing.T) {
 		t.Fatalf("order detail lost its original receipt or reversal: %+v", details)
 	}
 	if _, err := InTx(ctx, store, func(tx *sql.Tx) ([]WalletChange, error) {
-		if err := lockCharacters(ctx, tx, []string{spentChar.ID}); err != nil {
+		if err := economyapp.LockCharacters(ctx, tx, []string{spentChar.ID}); err != nil {
 			return nil, err
 		}
 		return applyWalletAndRecord(ctx, tx, spentChar.ID, "fixture", "spend", goldWalletDelta(-14))
@@ -208,7 +210,7 @@ func TestPostgresSteamOrderReconciliationAcrossHosts(t *testing.T) {
 	}
 	assertInventory(spentChar, 1, 2)
 	if _, err := InTx(ctx, peer, func(tx *sql.Tx) ([]WalletChange, error) {
-		if err := lockCharacters(ctx, tx, []string{spentChar.ID}); err != nil {
+		if err := economyapp.LockCharacters(ctx, tx, []string{spentChar.ID}); err != nil {
 			return nil, err
 		}
 		return applyWalletAndRecord(ctx, tx, spentChar.ID, "fixture", "credit", goldWalletDelta(14))

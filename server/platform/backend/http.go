@@ -240,7 +240,9 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 	api.registerRoomListingRoutes()
 	api.registerModeAdmission()
 	api.registerPartyRoutes()
-	api.registerEconomyRoutes()
+	if err := api.registerEconomyRoutes(); err != nil {
+		return nil, err
+	}
 	if err := api.registerSocialRoutes(); err != nil {
 		return nil, err
 	}

@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
+
+	economyapp "github.com/kiroeko/astra-wanderer/server/platform/application/economy"
 )
 
 func TestPostgresOperatorAssetReconciliation(t *testing.T) {
@@ -108,7 +110,7 @@ func TestPostgresOperatorAssetReconciliation(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer writer.Rollback()
-	if _, err := lockEconomyCharacters(ctx, writer, []string{character}); err != nil {
+	if _, err := economyapp.LockCharacterOwners(ctx, writer, []string{character}); err != nil {
 		t.Fatal(err)
 	}
 	var writerPID int
