@@ -62,12 +62,13 @@ def measure(values):
 class Flow:
     received: int = 0
     dropped: int = 0
+    forced_combat_drops: int = 0
     sent_bytes: int = 0
     delays_ms: list[float] = field(default_factory=list)
 
     def summary(self):
         return {
-            "received": self.received, "dropped": self.dropped, "sent": len(self.delays_ms),
+            "received": self.received, "dropped": self.dropped, "forced_combat_drops": self.forced_combat_drops, "sent": len(self.delays_ms),
             "pending_at_end": self.received - self.dropped - len(self.delays_ms),
             "sent_bytes": self.sent_bytes, "relay_delay_ms": measure(self.delays_ms),
         }
@@ -91,6 +92,7 @@ class LabUDPRelay:
         self.scheduled = []
         self.order = itertools.count()
         self.stop = threading.Event()
+        self.combat_started = threading.Event()
         self.failure = None
 
     @property
@@ -158,6 +160,11 @@ class LabUDPRelay:
         profile = self.attacker if seat == "attacker" else HEALTHY
         flow = self.flows[seat, direction]
         flow.received += 1
+        # Even a single short trial exercises a loss after both seats are ready.
+        if profile.loss and direction == "downlink" and self.combat_started.is_set() and flow.forced_combat_drops == 0:
+            flow.forced_combat_drops = 1
+            flow.dropped += 1
+            return
         if profile.loss and self.rng.random() < profile.loss:
             flow.dropped += 1
             return
@@ -336,11 +343,14 @@ def check_trial(args, profile, seed, binary, work, env, label, index):
                     client = clients.enter_context(trace_client(args.godot, seat, trial, origin, room["id"], credentials, env))
                     seen.append(client)
                     await_clients(relay, seen, client[1].exists, 20, f"Godot {seat} did not become ready.")
+                relay.combat_started.set()
                 (trial / "start").touch()
                 await_clients(relay, seen, lambda: all(item[0].poll() == 0 for item in seen), 35,
                               "The Godot seats did not both finish the authoritative attack.")
                 sample = correlate(room["id"], read_trace(authority_trace), read_trace(seen[1][2]), read_trace(seen[0][2]))
         sample["path"] = relay.summary()
+        if profile.loss and sample["path"]["attacker"]["downlink"]["forced_combat_drops"] != 1:
+            raise RuntimeError("The jitter/loss trial did not exercise its scheduled loss during combat.")
         sample["seed"] = seed
         return sample
 
@@ -381,7 +391,7 @@ def run(args, report):
             attacker_flows = [sample["path"]["attacker"] for sample in group["samples"]]
             group["attacker_udp"] = {
                 direction: {field: sum(flow[direction][field] for flow in attacker_flows)
-                            for field in ("received", "dropped", "sent")}
+                            for field in ("received", "dropped", "forced_combat_drops", "sent")}
                 for direction in ("uplink", "downlink")
             }
             group["attacker_udp"]["sum_of_trial_median_one_way_delays_ms"] = measure(
@@ -392,8 +402,6 @@ def run(args, report):
                          if sample["attacker_smoothed_heartbeat_rtt_ms"]]
             if heartbeat:
                 group["attacker_smoothed_heartbeat_rtt_ms"] = measure(heartbeat)
-            if profile.loss and not any(group["attacker_udp"][direction]["dropped"] for direction in ("uplink", "downlink")):
-                raise RuntimeError("The jitter/loss profile did not drop any attacker datagrams.")
 
 
 def main():
