@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 func roomTestHosts(t *testing.T, ctx context.Context, store *Store) (*Rooms, *Rooms, *httptest.Server) {
@@ -39,7 +40,7 @@ func roomTestHostsWithWorker(t *testing.T, ctx context.Context, store *Store, ex
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = network.Close() })
-		rooms, err := NewRooms(network, Node{
+		rooms, err := NewRooms(network, roomdirectory.Node{
 			ID: rand.Text(), API: "http://" + apiServer.Listener.Addr().String(), UDP: "127.0.0.1:7000",
 		}, modes)
 		if err != nil {
@@ -109,7 +110,7 @@ func TestPostgresRoomListingUpdateAcrossHosts(t *testing.T) {
 	first, second, entry := roomTestHosts(t, ctx, store)
 
 	owner, other, operator := roomTestSession(t, ctx, store, Player, "game"), roomTestSession(t, ctx, store, Player, "game"), roomTestSession(t, ctx, store, Operator, "operator")
-	created := CreateRoom{Name: "Fixture room", Mode: "listing", Labels: map[string]string{"phase": "waiting", "zone": "east"}}
+	created := roomdirectory.CreateRoom{Name: "Fixture room", Mode: "listing", Labels: map[string]string{"phase": "waiting", "zone": "east"}}
 	requestID := rand.Text()
 	room, err := second.create(ctx, owner.ID, created, requestID, false)
 	if err != nil {
@@ -129,7 +130,7 @@ func TestPostgresRoomListingUpdateAcrossHosts(t *testing.T) {
 
 	listed := func(viewer Session, filter string, want bool) {
 		t.Helper()
-		var results []RoomView
+		var results []roomdirectory.RoomView
 		roomTestRequest(t, ctx, entry, http.MethodGet, "/v1/rooms?mode=listing"+filter, viewer.AccessToken, "", http.StatusOK, &results)
 		for _, item := range results {
 			if item.ID == room.ID {
@@ -146,7 +147,7 @@ func TestPostgresRoomListingUpdateAcrossHosts(t *testing.T) {
 	revision := func() uint64 {
 		t.Helper()
 		var value uint64
-		if err := store.db.QueryRowContext(ctx, `SELECT revision FROM live_topics WHERE topic = $1`, roomTopic).Scan(&value); err != nil {
+		if err := store.db.QueryRowContext(ctx, `SELECT revision FROM live_topics WHERE topic = $1`, roomdirectory.Topic).Scan(&value); err != nil {
 			t.Fatal(err)
 		}
 		return value
@@ -159,7 +160,7 @@ func TestPostgresRoomListingUpdateAcrossHosts(t *testing.T) {
 	roomTestRequest(t, ctx, entry, http.MethodPatch, route, owner.AccessToken, `{"labels":{"undeclared":"value"}}`, http.StatusBadRequest, nil)
 	roomTestRequest(t, ctx, entry, http.MethodPatch, route, owner.AccessToken, `{}`, http.StatusBadRequest, nil)
 	before := revision()
-	var updated RoomView
+	var updated roomdirectory.RoomView
 	roomTestRequest(t, ctx, entry, http.MethodPatch, route, owner.AccessToken, `{"labels":{"phase":"playing"}}`, http.StatusOK, &updated)
 	if updated.ID != room.ID || updated.Accepting || updated.Labels["phase"] != "playing" || len(updated.Labels) != 1 {
 		t.Fatalf("listing update changed room identity, admission, or failed to replace labels: %+v", updated)
@@ -172,7 +173,7 @@ func TestPostgresRoomListingUpdateAcrossHosts(t *testing.T) {
 		t.Fatal("same update caused a second directory notification")
 	}
 	// A maintenance tick can hold a view sampled before the listing edit.
-	if err := second.directory.patchOccupancy(ctx, store.db, stale); err != nil {
+	if err := roomdirectory.PatchOccupancy(ctx, store.db, second.directory.node.ID, second.directory.incarnation, map[string]roomdirectory.Occupancy{stale.ID: roomdirectory.RoomOccupancy(stale)}); err != nil {
 		t.Fatal(err)
 	}
 	listed(other, "&label.phase=waiting", false)
@@ -207,8 +208,8 @@ func TestPostgresRoomListingUpdateAcrossHosts(t *testing.T) {
 	if _, err := store.db.ExecContext(ctx, `UPDATE room_hosts SET lease_until = clock_timestamp() - INTERVAL '1 second' WHERE id = $1`, second.node.ID); err != nil {
 		t.Fatal(err)
 	}
-	_, err = second.UpdateListing(ctx, room.ID, owner.ID, false, RoomListingUpdate{Labels: map[string]string{"phase": "expired"}})
-	if !errors.Is(err, errHostUnavailable) {
+	_, err = second.UpdateListing(ctx, room.ID, owner.ID, false, roomdirectory.RoomListingUpdate{Labels: map[string]string{"phase": "expired"}})
+	if !errors.Is(err, roomdirectory.ErrUnavailable) {
 		t.Fatalf("expired host was able to update the listing: %v", err)
 	}
 }

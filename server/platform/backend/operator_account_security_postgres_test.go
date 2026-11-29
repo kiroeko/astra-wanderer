@@ -17,6 +17,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/wire"
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -78,7 +79,7 @@ func accountSecurityTestHost(t *testing.T, ctx context.Context, store *Store, cl
 	t.Cleanup(func() { _ = network.Close() })
 	mode := Mode{Key: "security-fixture", Options: netcode.RoomOptions{Config: netcode.DefaultRoomConfig(),
 		NewWorld: func([]byte) (netcode.World, error) { return lateRoomWorld{}, nil }}}
-	rooms, err := NewRooms(network, Node{ID: rand.Text(), API: "http://" + server.Listener.Addr().String(), UDP: "127.0.0.1:7000"}, []Mode{mode})
+	rooms, err := NewRooms(network, roomdirectory.Node{ID: rand.Text(), API: "http://" + server.Listener.Addr().String(), UDP: "127.0.0.1:7000"}, []Mode{mode})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,7 +203,7 @@ func TestPostgresOperatorGameAccessAcrossHosts(t *testing.T) {
 		t.Fatalf("bad cross-host binding visibility: %+v %+v", first, enabled)
 	}
 	originalBinding := first.Bindings[0]
-	created, err := rooms.Create(ctx, owner.ID, CreateRoom{Name: "Account security", Mode: "security-fixture"}, rand.Text())
+	created, err := rooms.Create(ctx, owner.ID, roomdirectory.CreateRoom{Name: "Account security", Mode: "security-fixture"}, rand.Text())
 	if err != nil {
 		t.Fatal(err)
 	}

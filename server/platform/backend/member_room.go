@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 type passageReceipt struct {
@@ -19,7 +20,7 @@ type passageReceipt struct {
 // MemberRoom identifies an authenticated local seat and, when available,
 // its last completed authoritative actor checkpoint.
 type MemberRoom struct {
-	Room     RoomView
+	Room     roomdirectory.RoomView
 	Actor    netcode.ActorState
 	HasActor bool
 	room     *netcode.Room
@@ -32,7 +33,7 @@ func (r *Rooms) connectedPlacement(room, account, character string) (placement, 
 		return placement{}, ErrForbidden
 	}
 	if !r.LeaseActive() {
-		return placement{}, errHostUnavailable
+		return placement{}, roomdirectory.ErrUnavailable
 	}
 	if !slices.ContainsFunc(placed.room.Members(), func(member netcode.RoomMember) bool {
 		return member.Principal == character && member.State == netcode.MemberConnected
@@ -124,22 +125,22 @@ func (r *Rooms) Transfer(ctx context.Context, from string, caller Identity, char
 	return r.beginPassage(ctx, placed, destination, character, key, request, target.PrepareAdmission)
 }
 
-func (r *Rooms) linkedRoom(ctx context.Context, source RoomView, modeKey string) (RoomView, error) {
+func (r *Rooms) linkedRoom(ctx context.Context, source roomdirectory.RoomView, modeKey string) (roomdirectory.RoomView, error) {
 	if source.ParentRoom != "" {
 		parent, err := r.Get(source.ParentRoom)
 		if err == nil && parent.Mode != modeKey {
-			return RoomView{}, ErrConflict
+			return roomdirectory.RoomView{}, ErrConflict
 		}
 		return parent, err
 	}
 	mode, found := r.modes[modeKey]
 	if !found || mode.Parent != source.Mode {
-		return RoomView{}, ErrInvalid
+		return roomdirectory.RoomView{}, ErrInvalid
 	}
-	return r.createRoom(ctx, source.Owner, CreateRoom{Name: mode.Name, Mode: mode.Key, Unlisted: true}, "", false, source.ID, "")
+	return r.createRoom(ctx, source.Owner, roomdirectory.CreateRoom{Name: mode.Name, Mode: mode.Key, Unlisted: true}, "", false, source.ID, "")
 }
 
-func (r *Rooms) beginPassage(ctx context.Context, source placement, destination RoomView, character, key, request string,
+func (r *Rooms) beginPassage(ctx context.Context, source placement, destination roomdirectory.RoomView, character, key, request string,
 	prepare func([]byte) ([]byte, error)) (JoinGrant, error) {
 	target, found := r.localRoom(destination.ID)
 	if !found {

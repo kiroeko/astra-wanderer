@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 func TestPostgresRoomHostLeasesAndAtomicPlacement(t *testing.T) {
@@ -45,11 +46,11 @@ func TestPostgresRoomHostLeasesAndAtomicPlacement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rooms := make([]RoomView, 0, 2)
+	rooms := make([]roomdirectory.RoomView, 0, 2)
 	for _, host := range []*Rooms{first, second} {
-		room := RoomView{ID: rand.Text(), Owner: account.ID, Node: host.node, Capacity: 8, Accepting: true,
-			CreateRoom: CreateRoom{Name: "Cluster fixture", Mode: "arena"}}
-		if err := host.directory.publish(ctx, room, "", ""); err != nil {
+		room := roomdirectory.RoomView{ID: rand.Text(), Owner: account.ID, Node: host.node, Capacity: 8, Accepting: true,
+			CreateRoom: roomdirectory.CreateRoom{Name: "Cluster fixture", Mode: "arena"}}
+		if err := host.directory.publish(ctx, room, "", "", false); err != nil {
 			t.Fatal(err)
 		}
 		rooms = append(rooms, room)
@@ -98,7 +99,7 @@ func TestPostgresRoomHostLeasesAndAtomicPlacement(t *testing.T) {
 	if _, err := store.db.ExecContext(ctx, `UPDATE room_hosts SET lease_until = clock_timestamp() - INTERVAL '1 second' WHERE id = $1`, winner.node.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := winner.directory.renew(ctx); !errors.Is(err, errHostUnavailable) || winner.LeaseActive() {
+	if err := winner.directory.renew(ctx); !errors.Is(err, roomdirectory.ErrUnavailable) || winner.LeaseActive() {
 		t.Fatalf("expired host was not fenced: %v", err)
 	}
 	if _, err := loser.directory.room(ctx, active.ID); !errors.Is(err, ErrNotFound) {
@@ -140,30 +141,30 @@ func TestPostgresRoomPublishReusesExpiredKeysBeforeSweeping(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	views := []RoomView{
-		{ID: rand.Text(), Owner: account.ID, Node: old.node, Capacity: 2, Accepting: true, CreateRoom: CreateRoom{Name: "Request", Mode: "arena"}},
+	views := []roomdirectory.RoomView{
+		{ID: rand.Text(), Owner: account.ID, Node: old.node, Capacity: 2, Accepting: true, CreateRoom: roomdirectory.CreateRoom{Name: "Request", Mode: "arena"}},
 		{ID: rand.Text(), Owner: account.ID, Node: old.node, Capacity: 2, Accepting: true, WorldID: world.ID,
-			CreateRoom: CreateRoom{Name: "Persistent", Mode: "farm"}},
+			CreateRoom: roomdirectory.CreateRoom{Name: "Persistent", Mode: "farm"}},
 	}
 	keys := []string{rand.Text(), ""}
 	next := slices.Clone(views)
 	for index, view := range views {
-		if err := old.directory.publish(ctx, view, keys[index], ""); err != nil {
+		if err := old.directory.publish(ctx, view, keys[index], "", false); err != nil {
 			t.Fatal(err)
 		}
 		next[index].ID, next[index].Node = rand.Text(), replacement.node
-		if err := replacement.directory.publish(ctx, next[index], keys[index], ""); !errors.Is(err, ErrConflict) {
+		if err := replacement.directory.publish(ctx, next[index], keys[index], "", false); !errors.Is(err, ErrConflict) {
 			t.Fatalf("live key was stolen by another host: %v", err)
 		}
 	}
 	checkPlacementWhileRenewing(t, ctx, store, old.node.ID, func() error {
-		return replacement.directory.publish(ctx, next[0], keys[0], "")
+		return replacement.directory.publish(ctx, next[0], keys[0], "", false)
 	})
 	if _, err := store.db.ExecContext(ctx, `UPDATE room_hosts SET lease_until = clock_timestamp() - INTERVAL '1 second' WHERE id = $1`, old.node.ID); err != nil {
 		t.Fatal(err)
 	}
 	for index, view := range next {
-		if err := replacement.directory.publish(ctx, view, keys[index], ""); err != nil {
+		if err := replacement.directory.publish(ctx, view, keys[index], "", false); err != nil {
 			t.Fatalf("expired conflict prevented replacement room before maintenance: %v", err)
 		}
 	}
@@ -194,7 +195,7 @@ func newDirectoryTestHost(t *testing.T, id string) *Rooms {
 		Config:   netcode.DefaultRoomConfig(),
 		NewWorld: func([]byte) (netcode.World, error) { return idleWorld{}, nil },
 	}}}
-	rooms, err := NewRooms(network, Node{ID: id, API: "http://127.0.0.1:7080", UDP: "127.0.0.1:7000"}, modes)
+	rooms, err := NewRooms(network, roomdirectory.Node{ID: id, API: "http://127.0.0.1:7080", UDP: "127.0.0.1:7000"}, modes)
 	if err != nil {
 		t.Fatal(err)
 	}

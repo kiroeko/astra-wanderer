@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 type roomSignalRequest struct {
@@ -31,7 +32,7 @@ func (r *Rooms) Signal(ctx context.Context, id, name string, payload []byte) ([]
 	ctx = withOperationTrace(ctx)
 	if room, found := r.localRoom(id); found {
 		if !r.LeaseActive() {
-			return nil, errHostUnavailable
+			return nil, roomdirectory.ErrUnavailable
 		}
 		slog.DebugContext(ctx, "Dispatch room signal", "room", id, "node", r.node.ID, "trace_id", OperationTraceID(ctx))
 		return room.Signal(ctx, name, payload)
@@ -52,7 +53,7 @@ func (r *Rooms) Signal(ctx context.Context, id, name string, payload []byte) ([]
 		return nil, err
 	}
 	if len(reply.Payload) > netcode.MaxRoomSignalBytes {
-		return nil, errHostUnavailable
+		return nil, roomdirectory.ErrUnavailable
 	}
 	switch reply.Result {
 	case "applied":
@@ -66,7 +67,7 @@ func (r *Rooms) Signal(ctx context.Context, id, name string, payload []byte) ([]
 	case "timeout":
 		return nil, context.DeadlineExceeded
 	default:
-		return nil, errHostUnavailable
+		return nil, roomdirectory.ErrUnavailable
 	}
 }
 
@@ -80,7 +81,7 @@ func (a *API) registerRoomSignalRoute() {
 			return ErrForbidden
 		}
 		if !a.rooms.LeaseActive() {
-			return errHostUnavailable
+			return roomdirectory.ErrUnavailable
 		}
 		room, found := a.rooms.localRoom(r.PathValue("room"))
 		if !found {

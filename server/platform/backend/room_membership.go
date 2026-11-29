@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 const roomMembershipSetup = 4 * time.Second
@@ -128,7 +129,7 @@ func (a *API) streamRoomMembership(w http.ResponseWriter, r *http.Request) error
 		return a.forwardRoomMembership(setup, w, r, view.Node)
 	}
 	if !a.rooms.LeaseActive() {
-		return errHostUnavailable
+		return roomdirectory.ErrUnavailable
 	}
 	initial, self, err := a.rooms.authorizeRoomMembership(room, user, character)
 	if err != nil {
@@ -273,7 +274,7 @@ func (a *API) writeRoomMembership(w http.ResponseWriter, r *http.Request, room *
 	}
 }
 
-func (a *API) forwardRoomMembership(setup context.Context, w http.ResponseWriter, r *http.Request, node Node) error {
+func (a *API) forwardRoomMembership(setup context.Context, w http.ResponseWriter, r *http.Request, node roomdirectory.Node) error {
 	directory := a.rooms.directory
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
@@ -297,12 +298,12 @@ func (a *API) forwardRoomMembership(setup context.Context, w http.ResponseWriter
 	response, err := client.Do(req)
 	stopSetup()
 	if err != nil {
-		return errHostUnavailable
+		return roomdirectory.ErrUnavailable
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
 		if response.StatusCode < 400 {
-			return errHostUnavailable
+			return roomdirectory.ErrUnavailable
 		}
 		w.Header().Set("Content-Type", response.Header.Get("Content-Type"))
 		w.WriteHeader(response.StatusCode)
@@ -310,7 +311,7 @@ func (a *API) forwardRoomMembership(setup context.Context, w http.ResponseWriter
 		return nil
 	}
 	if response.Header.Get("Content-Type") != "text/event-stream" {
-		return errHostUnavailable
+		return roomdirectory.ErrUnavailable
 	}
 	membershipStreamHeaders(w)
 	target := roomMembershipProxy{w: w, writer: http.NewResponseController(w)}

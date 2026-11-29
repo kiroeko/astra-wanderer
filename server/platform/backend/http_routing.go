@@ -15,6 +15,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 const clusterHeader = "X-Astra-Host-Key"
@@ -25,9 +26,9 @@ func (d *roomDirectory) authenticated(r *http.Request) bool {
 	return err == nil && subtle.ConstantTimeCompare(signed, d.key[:]) == 1
 }
 
-func (d *roomDirectory) request(ctx context.Context, node Node, method, path string, body io.Reader) (*http.Request, error) {
+func (d *roomDirectory) request(ctx context.Context, node roomdirectory.Node, method, path string, body io.Reader) (*http.Request, error) {
 	if !validHostOrigin(node.API) {
-		return nil, errHostUnavailable
+		return nil, roomdirectory.ErrUnavailable
 	}
 	req, err := http.NewRequestWithContext(ctx, method, node.API+path, body)
 	if err == nil {
@@ -38,10 +39,10 @@ func (d *roomDirectory) request(ctx context.Context, node Node, method, path str
 
 // The client keeps using one HTTP origin. Only the configured game hosts
 // receive forwarded requests, and downstream handlers recheck permissions.
-func (a *API) forward(w http.ResponseWriter, r *http.Request, node Node) error {
+func (a *API) forward(w http.ResponseWriter, r *http.Request, node roomdirectory.Node) error {
 	d := a.rooms.directory
 	if d.authenticated(r) {
-		return errHostUnavailable
+		return roomdirectory.ErrUnavailable
 	}
 	var body io.Reader
 	if r.Body != nil && r.Body != http.NoBody {
@@ -67,11 +68,11 @@ func (a *API) forward(w http.ResponseWriter, r *http.Request, node Node) error {
 	response, err := d.client.Do(req)
 	if err != nil {
 		a.logger.Warn("Room host request failed", "node", node.ID, "error", err)
-		return errHostUnavailable
+		return roomdirectory.ErrUnavailable
 	}
 	defer response.Body.Close()
 	if response.StatusCode >= 300 && response.StatusCode < 400 {
-		return errHostUnavailable
+		return roomdirectory.ErrUnavailable
 	}
 	for _, header := range []string{"Content-Type", "Content-Disposition", "Retry-After"} {
 		if value := response.Header.Get(header); value != "" {
@@ -106,7 +107,7 @@ func (a *API) routeHost(w http.ResponseWriter, r *http.Request, host string) (bo
 	if a.rooms.directory == nil || !ValidKey(host, 64) {
 		return false, ErrInvalid
 	}
-	node, err := a.rooms.directory.host(r.Context(), host)
+	node, err := a.rooms.directory.projection().Host(r.Context(), host)
 	if err != nil {
 		return false, err
 	}
@@ -131,11 +132,11 @@ type remoteJoinCandidate struct {
 }
 
 type remoteRoomAllocation struct {
-	Owner         string     `json:"owner"`
-	Request       CreateRoom `json:"request"`
-	RequestID     string     `json:"request_id"`
-	Match         bool       `json:"match"`
-	JoinFilterKey string     `json:"join_filter_key,omitempty"`
+	Owner         string                   `json:"owner"`
+	Request       roomdirectory.CreateRoom `json:"request"`
+	RequestID     string                   `json:"request_id"`
+	Match         bool                     `json:"match"`
+	JoinFilterKey string                   `json:"join_filter_key,omitempty"`
 }
 
 func (a *API) registerHostRoutes() {
@@ -229,12 +230,12 @@ func (a *API) registerHostRoutes() {
 	})
 }
 
-func (r *Rooms) allocate(ctx context.Context, owner string, request CreateRoom, requestID string, match bool) (RoomView, error) {
+func (r *Rooms) allocate(ctx context.Context, owner string, request roomdirectory.CreateRoom, requestID string, match bool) (roomdirectory.RoomView, error) {
 	return r.allocateRoom(ctx, owner, request, requestID, match, "", "")
 }
 
-func (r *Rooms) allocateRoom(ctx context.Context, owner string, request CreateRoom, requestID string, match bool,
-	joinFilterKey, preferredRegion string) (RoomView, error) {
+func (r *Rooms) allocateRoom(ctx context.Context, owner string, request roomdirectory.CreateRoom, requestID string, match bool,
+	joinFilterKey, preferredRegion string) (roomdirectory.RoomView, error) {
 	d := r.directory
 	if d == nil {
 		return r.create(ctx, owner, request, requestID, match)
@@ -245,10 +246,10 @@ func (r *Rooms) allocateRoom(ctx context.Context, owner string, request CreateRo
 	request.Name = strings.TrimSpace(request.Name)
 	mode, found := r.modes[request.Mode]
 	if !found || !validName(request.Name) || !mode.validLabels(request.Labels) || !ValidKey(requestID, 96) {
-		return RoomView{}, ErrInvalid
+		return roomdirectory.RoomView{}, ErrInvalid
 	}
 	if mode.Parent != "" {
-		return RoomView{}, ErrForbidden
+		return roomdirectory.RoomView{}, ErrForbidden
 	}
 	if prior, err := r.previousRoom(ctx, owner, requestID, request); !errors.Is(err, ErrNotFound) {
 		return prior, err
@@ -259,21 +260,21 @@ func (r *Rooms) allocateRoom(ctx context.Context, owner string, request CreateRo
 		}
 	}
 	if err := r.checkModeAdmission(ctx, request.Mode); err != nil {
-		return RoomView{}, err
+		return roomdirectory.RoomView{}, err
 	}
 	hosts, err := d.allocationHosts(ctx, HostPlacementRequest{Mode: request.Mode, PreferredRegion: preferredRegion})
 	if err != nil {
-		return RoomView{}, err
+		return roomdirectory.RoomView{}, err
 	}
 	if len(hosts) == 0 {
-		return RoomView{}, netcode.ErrRoomLocked
+		return roomdirectory.RoomView{}, netcode.ErrRoomLocked
 	}
-	last := errHostUnavailable
+	last := roomdirectory.ErrUnavailable
 	for _, host := range hosts {
 		if err := ctx.Err(); err != nil {
-			return RoomView{}, err
+			return roomdirectory.RoomView{}, err
 		}
-		var room RoomView
+		var room roomdirectory.RoomView
 		var createErr error
 		if host.ID == r.node.ID {
 			room, createErr = r.createRoom(ctx, owner, request, requestID, match, "", joinFilterKey)
@@ -284,8 +285,8 @@ func (r *Rooms) allocateRoom(ctx context.Context, owner string, request CreateRo
 		if createErr == nil {
 			return room, nil
 		}
-		if !errors.Is(createErr, errHostUnavailable) && !errors.Is(createErr, netcode.ErrRoomBusy) && !errors.Is(createErr, netcode.ErrRoomLocked) {
-			return RoomView{}, createErr
+		if !errors.Is(createErr, roomdirectory.ErrUnavailable) && !errors.Is(createErr, netcode.ErrRoomBusy) && !errors.Is(createErr, netcode.ErrRoomLocked) {
+			return roomdirectory.RoomView{}, createErr
 		}
 		last = createErr
 		// A transport failure can follow a successful commit on the recipient.
@@ -293,10 +294,10 @@ func (r *Rooms) allocateRoom(ctx context.Context, owner string, request CreateRo
 			return prior, err
 		}
 	}
-	return RoomView{}, last
+	return roomdirectory.RoomView{}, last
 }
 
-func (d *roomDirectory) createOnHost(ctx context.Context, host Node, input remoteRoomAllocation) (RoomView, error) {
+func (d *roomDirectory) createOnHost(ctx context.Context, host roomdirectory.Node, input remoteRoomAllocation) (roomdirectory.RoomView, error) {
 	if deadline, bounded := ctx.Deadline(); bounded {
 		var cancel context.CancelFunc
 		// Retain half the remaining caller budget for durable reconciliation,
@@ -304,10 +305,10 @@ func (d *roomDirectory) createOnHost(ctx context.Context, host Node, input remot
 		ctx, cancel = context.WithTimeout(ctx, time.Until(deadline)/2)
 		defer cancel()
 	}
-	return hostCall[RoomView](ctx, d, host, http.MethodPost, "/internal/v1/rooms", input)
+	return hostCall[roomdirectory.RoomView](ctx, d, host, http.MethodPost, "/internal/v1/rooms", input)
 }
 
-func (r *Rooms) closeAllocated(ctx context.Context, room RoomView) error {
+func (r *Rooms) closeAllocated(ctx context.Context, room roomdirectory.RoomView) error {
 	if room.Node.ID == r.node.ID {
 		return r.forceClose(ctx, room.ID)
 	}
@@ -315,29 +316,29 @@ func (r *Rooms) closeAllocated(ctx context.Context, room RoomView) error {
 	return err
 }
 
-func (r *Rooms) reserveMatch(ctx context.Context, room RoomView, characters []Character) ([]JoinGrant, error) {
+func (r *Rooms) reserveMatch(ctx context.Context, room roomdirectory.RoomView, characters []Character) ([]JoinGrant, error) {
 	return r.reserveHosted(ctx, room, characters, nil)
 }
 
-func (d *roomDirectory) reserveJoinOnHost(ctx context.Context, host Node, character Character, filter JoinRoomFilter) (JoinGrant, error) {
+func (d *roomDirectory) reserveJoinOnHost(ctx context.Context, host roomdirectory.Node, character Character, filter JoinRoomFilter) (JoinGrant, error) {
 	grant, err := hostCall[JoinGrant](ctx, d, host, http.MethodPost, roomJoinCandidatePath, remoteJoinCandidate{
 		Member: admissionMember(character),
 		Filter: filter,
 	})
 	if err == nil && (grant.Character != character.ID || grant.Room.Node.ID != host.ID ||
 		!ValidKey(grant.Room.ID, 64) || !filter.matches(grant.Room) || grant.Ticket == "") {
-		return JoinGrant{}, errHostUnavailable
+		return JoinGrant{}, roomdirectory.ErrUnavailable
 	}
 	return grant, err
 }
 
-func (r *Rooms) reserveHosted(ctx context.Context, room RoomView, characters []Character, filter *JoinRoomFilter) ([]JoinGrant, error) {
+func (r *Rooms) reserveHosted(ctx context.Context, room roomdirectory.RoomView, characters []Character, filter *JoinRoomFilter) ([]JoinGrant, error) {
 	if room.Node.ID == r.node.ID {
 		return r.reserve(ctx, room.ID, characters, filter)
 	}
 	d := r.directory
 	if d == nil {
-		return nil, errHostUnavailable
+		return nil, roomdirectory.ErrUnavailable
 	}
 	members := make([]admissionRef, 0, len(characters))
 	for _, character := range characters {
@@ -349,17 +350,17 @@ func (r *Rooms) reserveHosted(ctx context.Context, room RoomView, characters []C
 		return nil, err
 	}
 	if len(grants) != len(characters) {
-		return nil, errHostUnavailable
+		return nil, roomdirectory.ErrUnavailable
 	}
 	for i, grant := range grants {
 		if grant.Character != characters[i].ID || grant.Room.ID != room.ID || grant.Room.Node.ID != room.Node.ID {
-			return nil, errHostUnavailable
+			return nil, roomdirectory.ErrUnavailable
 		}
 	}
 	return grants, nil
 }
 
-func hostCall[T any](ctx context.Context, directory *roomDirectory, node Node, method, path string, input any) (T, error) {
+func hostCall[T any](ctx context.Context, directory *roomDirectory, node roomdirectory.Node, method, path string, input any) (T, error) {
 	var output T
 	var body io.Reader
 	if input != nil {
@@ -378,14 +379,14 @@ func hostCall[T any](ctx context.Context, directory *roomDirectory, node Node, m
 	}
 	res, err := directory.client.Do(req)
 	if err != nil {
-		return output, errors.Join(errHostUnavailable, err)
+		return output, errors.Join(roomdirectory.ErrUnavailable, err)
 	}
 	defer res.Body.Close()
 	decoder := json.NewDecoder(io.LimitReader(res.Body, 64<<10))
 	switch res.StatusCode {
 	case http.StatusOK:
 		if err := decoder.Decode(&output); err != nil {
-			return output, errHostUnavailable
+			return output, roomdirectory.ErrUnavailable
 		}
 		return output, nil
 	case http.StatusNoContent:
@@ -393,7 +394,7 @@ func hostCall[T any](ctx context.Context, directory *roomDirectory, node Node, m
 	default:
 		var failure struct{ Code string }
 		if err := decoder.Decode(&failure); err != nil {
-			return output, errHostUnavailable
+			return output, roomdirectory.ErrUnavailable
 		}
 		return output, roomRoutingError(failure.Code)
 	}
@@ -422,6 +423,6 @@ func roomRoutingError(code string) error {
 	case "busy":
 		return netcode.ErrRoomBusy
 	default:
-		return errHostUnavailable
+		return roomdirectory.ErrUnavailable
 	}
 }

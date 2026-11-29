@@ -3,6 +3,8 @@ package backend
 import (
 	"context"
 	"net/http"
+
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 const maxRoomLookupIDs = 256
@@ -13,7 +15,7 @@ func (a *API) lookupRooms(w http.ResponseWriter, r *http.Request, user Identity)
 		return err
 	}
 	rooms, err := runGameREST(a, r, user, "rooms.lookup", input,
-		func(ctx context.Context, projected RoomLookupHookInput) ([]RoomView, error) {
+		func(ctx context.Context, projected RoomLookupHookInput) ([]roomdirectory.RoomView, error) {
 			if len(projected.IDs) < 1 || len(projected.IDs) > maxRoomLookupIDs {
 				return nil, ErrInvalid
 			}
@@ -33,8 +35,8 @@ func (a *API) lookupRooms(w http.ResponseWriter, r *http.Request, user Identity)
 	return Respond(w, rooms, err)
 }
 
-func (r *Rooms) lookupBatch(ctx context.Context, viewer string, ids []string) ([]RoomView, error) {
-	result := make([]RoomView, 0, len(ids))
+func (r *Rooms) lookupBatch(ctx context.Context, viewer string, ids []string) ([]roomdirectory.RoomView, error) {
+	result := make([]roomdirectory.RoomView, 0, len(ids))
 	if r.directory == nil {
 		r.mu.RLock()
 		defer r.mu.RUnlock()
@@ -48,9 +50,9 @@ func (r *Rooms) lookupBatch(ctx context.Context, viewer string, ids []string) ([
 		}
 		return result, nil
 	}
-	views, err := r.directory.lookupBatch(ctx, viewer, ids)
+	views, err := r.directory.projection().Lookup(ctx, viewer, ids)
 	if err != nil {
-		return nil, err
+		return nil, directoryError(err)
 	}
 	for _, id := range ids {
 		view, found := views[id]
@@ -66,23 +68,4 @@ func (r *Rooms) lookupBatch(ctx context.Context, viewer string, ids []string) ([
 		result = append(result, view)
 	}
 	return result, nil
-}
-
-func (d *roomDirectory) lookupBatch(ctx context.Context, viewer string, ids []string) (map[string]RoomView, error) {
-	const query = `SELECT r.snapshot` + discoverableRoom + ` AND r.id = ANY($1::varchar[])
-		AND r.parent_room_id IS NULL AND (NOT r.unlisted OR (r.owner_id = $2 AND $2 <> ''))`
-	rows, err := d.store.db.QueryContext(ctx, query, ids, viewer)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	views := make(map[string]RoomView, len(ids))
-	for rows.Next() {
-		view, err := scanRoom(rows)
-		if err != nil {
-			return nil, err
-		}
-		views[view.ID] = view
-	}
-	return views, rows.Err()
 }

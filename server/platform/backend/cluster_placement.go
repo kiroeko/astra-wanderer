@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 type hostPlacementLoad struct {
@@ -30,19 +31,19 @@ func (d *roomDirectory) placementLoad() hostPlacementLoad {
 }
 
 type hostPlacementStatus struct {
-	Node            Node      `json:"node"`
-	Region          string    `json:"region"`
-	Modes           []string  `json:"modes"`
-	Rooms           int       `json:"rooms"`
-	RoomLimit       int       `json:"room_limit"`
-	Connections     int       `json:"connections"`
-	ConnectionLimit int       `json:"connection_limit"`
-	CPUPercent      *float64  `json:"cpu_percent,omitempty"`
-	MemoryPercent   *float64  `json:"memory_percent,omitempty"`
-	Draining        bool      `json:"draining"`
-	Paused          bool      `json:"paused"`
-	Overloaded      bool      `json:"overloaded"`
-	LeaseUntil      time.Time `json:"lease_until"`
+	Node            roomdirectory.Node `json:"node"`
+	Region          string             `json:"region"`
+	Modes           []string           `json:"modes"`
+	Rooms           int                `json:"rooms"`
+	RoomLimit       int                `json:"room_limit"`
+	Connections     int                `json:"connections"`
+	ConnectionLimit int                `json:"connection_limit"`
+	CPUPercent      *float64           `json:"cpu_percent,omitempty"`
+	MemoryPercent   *float64           `json:"memory_percent,omitempty"`
+	Draining        bool               `json:"draining"`
+	Paused          bool               `json:"paused"`
+	Overloaded      bool               `json:"overloaded"`
+	LeaseUntil      time.Time          `json:"lease_until"`
 }
 
 // A nonempty mode queries only eligible destinations. The operator view uses
@@ -75,7 +76,7 @@ func (d *roomDirectory) placementStatuses(ctx context.Context, mode string) ([]h
 	return results, rows.Err()
 }
 
-func (d *roomDirectory) allocationHosts(ctx context.Context, request HostPlacementRequest) ([]Node, error) {
+func (d *roomDirectory) allocationHosts(ctx context.Context, request HostPlacementRequest) ([]roomdirectory.Node, error) {
 	statuses, err := d.placementStatuses(ctx, request.Mode)
 	if err != nil {
 		return nil, err

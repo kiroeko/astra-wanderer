@@ -26,6 +26,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/core/hostlifecycle"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/outbox"
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 func main() {
@@ -287,7 +288,7 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 		modes = settings.catalog.Definitions()
 		host.PublicUDP = ""
 	}
-	rooms, err := backend.NewRooms(room.network, backend.Node{
+	rooms, err := backend.NewRooms(room.network, roomdirectory.Node{
 		ID: host.Node, Role: host.Role, API: host.PublicAPI, UDP: host.PublicUDP, DirectIP: room.directIP, UDPIdentity: room.identity,
 	}, modes)
 	if err != nil {

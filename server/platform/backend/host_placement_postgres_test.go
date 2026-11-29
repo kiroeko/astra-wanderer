@@ -13,6 +13,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/hoststats"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 func placementTestHost(t *testing.T, ctx context.Context, store *Store, key string,
@@ -38,7 +39,7 @@ func placementTestHost(t *testing.T, ctx context.Context, store *Store, key stri
 			}
 		}
 	})
-	rooms, err = NewRooms(network, Node{
+	rooms, err = NewRooms(network, roomdirectory.Node{
 		ID: rand.Text(), API: "http://" + httpServer.Listener.Addr().String(), UDP: "127.0.0.1:7000",
 	}, modes)
 	if err != nil {
@@ -119,7 +120,7 @@ func TestPostgresHostPlacementAdvertisesRanksAndFilters(t *testing.T) {
 	requirePlacementHosts(t, ctx, entry.directory, HostPlacementRequest{Mode: unrelated.Key}, unsupported)
 
 	player := roomTestSession(t, ctx, store, Player, "game")
-	create := CreateRoom{Name: "Capacity fixture", Mode: mode.Key}
+	create := roomdirectory.CreateRoom{Name: "Capacity fixture", Mode: mode.Key}
 	for _, host := range []*Rooms{entry, target} {
 		if _, err := host.create(ctx, player.ID, create, rand.Text(), false); err != nil {
 			t.Fatal(err)
@@ -179,7 +180,7 @@ func TestPostgresHostPlacementRenewalEnforcesResourceLimits(t *testing.T) {
 	}
 	request := HostPlacementRequest{Mode: mode.Key, PreferredRegion: "west"}
 	fresh := remoteRoomAllocation{Owner: player.ID, RequestID: rand.Text(),
-		Request: CreateRoom{Name: "Resource fixture", Mode: mode.Key}}
+		Request: roomdirectory.CreateRoom{Name: "Resource fixture", Mode: mode.Key}}
 	for _, load := range []struct {
 		cpu       float64
 		available uint64
@@ -189,7 +190,7 @@ func TestPostgresHostPlacementRenewalEnforcesResourceLimits(t *testing.T) {
 		if candidates := <-calls; len(candidates) != 1 || candidates[0].Node.ID != entry.node.ID {
 			t.Fatalf("unavailable worker leaked into the configurable policy: %+v", candidates)
 		}
-		if _, err := hostCall[RoomView](ctx, entry.directory, worker.node, http.MethodPost, "/internal/v1/rooms", fresh); !errors.Is(err, netcode.ErrRoomLocked) && !errors.Is(err, netcode.ErrRoomBusy) {
+		if _, err := hostCall[roomdirectory.RoomView](ctx, entry.directory, worker.node, http.MethodPost, "/internal/v1/rooms", fresh); !errors.Is(err, netcode.ErrRoomLocked) && !errors.Is(err, netcode.ErrRoomBusy) {
 			t.Fatalf("authenticated allocation bypassed the destination resource gate: %v", err)
 		}
 	}
@@ -211,7 +212,7 @@ func TestPostgresHostPlacementRenewalEnforcesResourceLimits(t *testing.T) {
 		t.Fatalf("unexpected recovered candidate: %+v", candidate)
 	}
 	setLoad(98, 90)
-	retried, err := hostCall[RoomView](ctx, entry.directory, worker.node, http.MethodPost, "/internal/v1/rooms", fresh)
+	retried, err := hostCall[roomdirectory.RoomView](ctx, entry.directory, worker.node, http.MethodPost, "/internal/v1/rooms", fresh)
 	if err != nil || retried.ID != room.ID {
 		t.Fatalf("an overload changed an already allocated idempotent request: %+v vs %+v, %v", room, retried, err)
 	}
@@ -265,7 +266,7 @@ func TestPostgresHostPlacementOperatorPauseAcrossHosts(t *testing.T) {
 	roomTestRequest(t, ctx, worker, http.MethodPatch, "/v1/admin/accounts/"+reader.ID+"/access", admin.AccessToken,
 		`{"previous":"","template":"`+template.Key+`"}`, http.StatusNoContent, nil)
 
-	active, err := workerRooms.create(ctx, player.ID, CreateRoom{Name: "Room retains admission", Mode: mode.Key}, rand.Text(), false)
+	active, err := workerRooms.create(ctx, player.ID, roomdirectory.CreateRoom{Name: "Room retains admission", Mode: mode.Key}, rand.Text(), false)
 	if err != nil {
 		t.Fatal(err)
 	}

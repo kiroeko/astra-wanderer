@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 func TestPostgresAnalyticsAcrossHosts(t *testing.T) {
@@ -149,7 +151,7 @@ func TestPostgresRoomAnalyticsLifecycle(t *testing.T) {
 			}
 		}
 	}
-	request := CreateRoom{Name: "Observed lifecycle", Mode: "listing"}
+	request := roomdirectory.CreateRoom{Name: "Observed lifecycle", Mode: "listing"}
 	requestID := rand.Text()
 	room, err := first.Create(ctx, owner.ID, request, requestID)
 	if err != nil {
@@ -189,7 +191,7 @@ func TestPostgresRoomAnalyticsLifecycle(t *testing.T) {
 	}
 	check(expired.ID, "directory", roomRemovedAnalytics, roomCreatedAnalytics)
 	local := guestTestHost(t, store, nil)
-	var standalone RoomView
+	var standalone roomdirectory.RoomView
 	roomTestRequest(t, ctx, local, http.MethodPost, "/v1/rooms", owner.AccessToken,
 		`{"name":"Standalone analytics", "mode":"guest-fixture"}`, http.StatusCreated, &standalone)
 	check(standalone.ID, "local", roomCreatedAnalytics)

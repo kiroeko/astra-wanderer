@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 type roomInspectionWorld struct{ idleWorld }
@@ -71,7 +72,7 @@ func TestPostgresRoomInspectionAcrossHosts(t *testing.T) {
 	admin := roomTestSession(t, ctx, store, Admin, "operator")
 	create := func(host *Rooms, mode string) string {
 		t.Helper()
-		view, err := host.create(ctx, owner.ID, CreateRoom{Name: "Shared visible name", Mode: mode, Unlisted: true}, "", false)
+		view, err := host.create(ctx, owner.ID, roomdirectory.CreateRoom{Name: "Shared visible name", Mode: mode, Unlisted: true}, "", false)
 		if err != nil {
 			t.Fatal(err)
 		}

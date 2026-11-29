@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 // RoomAdmissionUpdate changes the policy for new seats. Nil fields are omitted.
@@ -17,12 +18,12 @@ type RoomAdmissionUpdate struct {
 
 // UpdateAdmission changes a local room's admission policy and publishes its
 // latest occupancy. The caller supplies manage only for authorized operations.
-func (r *Rooms) UpdateAdmission(ctx context.Context, roomID, requester string, manage bool, input RoomAdmissionUpdate) (RoomView, error) {
+func (r *Rooms) UpdateAdmission(ctx context.Context, roomID, requester string, manage bool, input RoomAdmissionUpdate) (roomdirectory.RoomView, error) {
 	change := netcode.AdmissionUpdate{Capacity: input.Capacity, Accepting: input.Accepting}
 	if input.ReservationSeconds != nil {
 		seconds := *input.ReservationSeconds
 		if seconds < 1 || seconds > int(netcode.MaxReservationTTL/time.Second) {
-			return RoomView{}, ErrInvalid
+			return roomdirectory.RoomView{}, ErrInvalid
 		}
 		ttl := time.Duration(seconds) * time.Second
 		change.ReservationTTL = &ttl
@@ -34,10 +35,10 @@ func (r *Rooms) UpdateAdmission(ctx context.Context, roomID, requester string, m
 	}
 	r.mu.RUnlock()
 	if err != nil {
-		return RoomView{}, err
+		return roomdirectory.RoomView{}, err
 	}
 	if err := item.room.UpdateAdmission(ctx, change); err != nil {
-		return RoomView{}, err
+		return roomdirectory.RoomView{}, err
 	}
 	// The room already applied the change. Try to publish it even if the
 	// request ended after the operation entered the room loop.
@@ -56,7 +57,7 @@ func (r *Rooms) editableRoomLocked(roomID, requester string, manage bool) (roomI
 		return roomInstance{}, ErrForbidden
 	}
 	if !r.LeaseActive() {
-		return roomInstance{}, errHostUnavailable
+		return roomInstance{}, roomdirectory.ErrUnavailable
 	}
 	return item, nil
 }

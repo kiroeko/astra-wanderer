@@ -6,6 +6,8 @@ import (
 	"slices"
 	"sync"
 	"time"
+
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 type gameSessionRoom struct {
@@ -64,7 +66,7 @@ func (r *realtimeHTTPRegistry) accountSessionCounts(account string, sessions []s
 
 func (a *API) captureGameSessionConnections(ctx context.Context, account string, sessions []string) (map[string]gameSessionHostConnections, error) {
 	if !a.rooms.LeaseActive() {
-		return nil, errHostUnavailable
+		return nil, roomdirectory.ErrUnavailable
 	}
 	roomLinks, err := a.rooms.accountSessionSeatLinks(ctx, account, sessions)
 	if err != nil {

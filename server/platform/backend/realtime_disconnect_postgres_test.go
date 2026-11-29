@@ -17,6 +17,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/core/livebus"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/community/inbox"
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 func TestPostgresRealtimeDisconnectAcrossHosts(t *testing.T) {
@@ -62,7 +63,7 @@ func TestPostgresRealtimeDisconnectAcrossHosts(t *testing.T) {
 		t.Fatalf("free-form disconnect reason was accepted: %v", err)
 	}
 	reject.Store(true)
-	if _, err := request(DisconnectSessionRequested); !errors.Is(err, errHostUnavailable) {
+	if _, err := request(DisconnectSessionRequested); !errors.Is(err, roomdirectory.ErrUnavailable) {
 		t.Fatalf("an unavailable owner did not prevent issuance: %v", err)
 	}
 	reject.Store(false)
@@ -229,9 +230,9 @@ func disconnectTestHost(t *testing.T, ctx context.Context, store *Store, cluster
 	t.Helper()
 	httpServer := httptest.NewUnstartedServer(nil)
 	t.Cleanup(httpServer.Close)
-	node := Node{ID: rand.Text(), API: "http://" + httpServer.Listener.Addr().String(), UDP: udp, DirectIP: udp != ""}
+	node := roomdirectory.Node{ID: rand.Text(), API: "http://" + httpServer.Listener.Addr().String(), UDP: udp, DirectIP: udp != ""}
 	if network == nil {
-		node.Role = NodeMatchmaker
+		node.Role = roomdirectory.NodeMatchmaker
 	}
 	rooms, err := NewRooms(network, node, []Mode{mode})
 	if err != nil {

@@ -16,6 +16,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/wire"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -37,7 +38,7 @@ func TestPostgresModeAdmissionAcrossHosts(t *testing.T) {
 	matcher, matchCharacter := roomTestPlayer(t, ctx, first)
 	expiring, expiringCharacter := roomTestPlayer(t, ctx, first)
 	operator := roomTestSession(t, ctx, first, Operator, "operator")
-	room, err := workerRooms.create(ctx, owner.ID, CreateRoom{Name: "Admission fixture", Mode: mode.Key}, rand.Text(), false)
+	room, err := workerRooms.create(ctx, owner.ID, roomdirectory.CreateRoom{Name: "Admission fixture", Mode: mode.Key}, rand.Text(), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +114,7 @@ func TestPostgresModeAdmissionAcrossHosts(t *testing.T) {
 	if err != nil || rooms != 1 || seats != 2 {
 		t.Fatalf("pause allocated a room or granted a new seat: rooms %d seats %d, %v", rooms, seats, err)
 	}
-	var unrelated RoomView
+	var unrelated roomdirectory.RoomView
 	roomTestRequest(t, ctx, entry, http.MethodPost, "/v1/rooms", visitor.AccessToken,
 		fmt.Sprintf(`{"mode":%q,"name":"Still accepting"}`, otherMode.Key), 201, &unrelated)
 	roomTestRequest(t, ctx, entry, http.MethodPost, "/v1/rooms/"+unrelated.ID+"/reservations", visitor.AccessToken,
@@ -183,7 +184,7 @@ func TestPostgresModeAdmissionFencesInFlightHostAllocation(t *testing.T) {
 	}
 	candidate := make(chan error, 1)
 	go func() {
-		_, err := worker.create(ctx, owner.ID, CreateRoom{Name: "Parked host allocation", Mode: mode.Key}, rand.Text(), false)
+		_, err := worker.create(ctx, owner.ID, roomdirectory.CreateRoom{Name: "Parked host allocation", Mode: mode.Key}, rand.Text(), false)
 		candidate <- err
 	}()
 	analyticsEventually(t, ctx, func() bool {

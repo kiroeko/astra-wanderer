@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 type RealtimeDisconnectReason netcode.SeatLeaveReason
@@ -198,14 +199,14 @@ func (a *API) registerRealtimeDisconnectRouting() {
 
 func (a *API) captureRealtimeConnections(ctx context.Context, owner realtimeSessionTarget) (realtimeDisconnectTargets, error) {
 	if !a.rooms.LeaseActive() {
-		return realtimeDisconnectTargets{}, errHostUnavailable
+		return realtimeDisconnectTargets{}, roomdirectory.ErrUnavailable
 	}
 	links, err := a.rooms.sessionSeatLinks(ctx, owner)
 	return realtimeDisconnectTargets{SSE: a.realtimeHTTP.capture(owner), GNS: links}, err
 }
 
 type realtimeDisconnectHost struct {
-	node        Node
+	node        roomdirectory.Node
 	incarnation string
 	targets     realtimeDisconnectTargets
 }
@@ -251,7 +252,7 @@ func (a *API) planRealtimeDisconnect(ctx context.Context, owner realtimeSessionT
 		return realtimeDisconnectPlan{local: targets}, err
 	}
 	if !directory.active() {
-		return realtimeDisconnectPlan{}, errHostUnavailable
+		return realtimeDisconnectPlan{}, roomdirectory.ErrUnavailable
 	}
 	hosts, err := a.store.realtimeDisconnectHosts(ctx)
 	if err != nil {

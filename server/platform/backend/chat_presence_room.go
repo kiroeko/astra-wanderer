@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 const roomChatWatchLifetime = time.Minute
@@ -84,7 +85,7 @@ func (a *API) registerRoomChatPresenceRoute(d *roomDirectory) {
 
 func (r *Rooms) watchRoomChat(id, character string) (map[string]string, error) {
 	if !r.LeaseActive() {
-		return nil, errHostUnavailable
+		return nil, roomdirectory.ErrUnavailable
 	}
 	watch := &r.chatWatches
 	watch.mu.Lock()

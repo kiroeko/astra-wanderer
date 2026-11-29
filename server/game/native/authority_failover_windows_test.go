@@ -22,6 +22,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/core/gns"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/wire"
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -73,13 +74,13 @@ func TestPostgresNativeArenaContinuesAfterProductionHostLoss(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	var room backend.RoomView
+	var room roomdirectory.RoomView
 	if code, err := nativeRecoveryHTTP(ctx, original+"/v1/rooms", players[0].AccessToken,
-		backend.CreateRoom{Name: "Keep this arena", Mode: "arena"}, &room); err != nil || code != http.StatusCreated {
+		roomdirectory.CreateRoom{Name: "Keep this arena", Mode: "arena"}, &room); err != nil || code != http.StatusCreated {
 		t.Fatalf("create arena: %d %v", code, err)
 	}
 	sockets := testSockets(t)
-	join := func(node backend.Node, ticket, resume []byte) (*gns.Endpoint, netcode.Connection, *wire.Welcome) {
+	join := func(node roomdirectory.Node, ticket, resume []byte) (*gns.Endpoint, netcode.Connection, *wire.Welcome) {
 		t.Helper()
 		endpoint, connection, err := sockets.Dial(node.UDP, true)
 		if err != nil {
@@ -146,7 +147,7 @@ func TestPostgresNativeArenaContinuesAfterProductionHostLoss(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = source.Wait()
-	var recovered backend.RoomView
+	var recovered roomdirectory.RoomView
 	awaitRecovery(t, ctx, func() bool {
 		code, err := nativeRecoveryHTTP(ctx, target+"/v1/rooms/"+room.ID, players[0].AccessToken, nil, &recovered)
 		return err == nil && code == http.StatusOK && recovered.ID == room.ID && recovered.Node.ID != room.Node.ID

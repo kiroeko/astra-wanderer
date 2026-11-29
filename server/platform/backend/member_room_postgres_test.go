@@ -5,6 +5,8 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 func TestPostgresMemberRoomSeatTransferAndReplay(t *testing.T) {
@@ -13,9 +15,9 @@ func TestPostgresMemberRoomSeatTransferAndReplay(t *testing.T) {
 	defer cancel()
 	first, second, _ := roomTestHosts(t, ctx, store)
 	player, character := roomTestPlayer(t, ctx, store)
-	create := func(host *Rooms, name string) RoomView {
+	create := func(host *Rooms, name string) roomdirectory.RoomView {
 		t.Helper()
-		room, err := host.create(ctx, player.ID, CreateRoom{Name: name, Mode: "listing"}, "", false)
+		room, err := host.create(ctx, player.ID, roomdirectory.CreateRoom{Name: name, Mode: "listing"}, "", false)
 		if err != nil {
 			t.Fatal(err)
 		}

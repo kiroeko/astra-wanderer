@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 func (a *API) registerOperatorRoomDirectory() {
@@ -13,13 +14,13 @@ func (a *API) registerOperatorRoomDirectory() {
 	a.operator("GET /v1/admin/rooms/{room}", "rooms.read", a.operatorRoomDetail)
 }
 
-func operatorRoomListQuery(r *http.Request) (RoomDirectoryQuery, error) {
+func operatorRoomListQuery(r *http.Request) (roomdirectory.RoomDirectoryQuery, error) {
 	keys := []string{"id", "node", "mode", "name", "visibility", "min_connected", "max_connected"}
 	labels := make(map[string]string)
 	for key, values := range r.URL.Query() {
 		if label, ok := strings.CutPrefix(key, "label."); ok {
-			if !validLabelKey(label) || len(labels) == maxRoomLabels || len(values) != 1 {
-				return RoomDirectoryQuery{}, ErrInvalid
+			if !roomdirectory.ValidLabelKey(label) || len(labels) == roomdirectory.MaxRoomLabels || len(values) != 1 {
+				return roomdirectory.RoomDirectoryQuery{}, ErrInvalid
 			}
 			keys = append(keys, key)
 			labels[label] = values[0]
@@ -27,11 +28,11 @@ func operatorRoomListQuery(r *http.Request) (RoomDirectoryQuery, error) {
 	}
 	query, limit, err := keysetPageQuery(r, keys...)
 	if err != nil {
-		return RoomDirectoryQuery{}, err
+		return roomdirectory.RoomDirectoryQuery{}, err
 	}
-	filter := RoomDirectoryQuery{
+	filter := roomdirectory.RoomDirectoryQuery{
 		ID: query.Get("id"), Node: query.Get("node"), Mode: query.Get("mode"),
-		Name: query.Get("name"), Visibility: RoomDirectoryVisibility(query.Get("visibility")),
+		Name: query.Get("name"), Visibility: roomdirectory.RoomDirectoryVisibility(query.Get("visibility")),
 		Labels: labels, After: query.Get("after"), Limit: limit,
 	}
 	for key, bound := range map[string]**int{"min_connected": &filter.MinConnected, "max_connected": &filter.MaxConnected} {
@@ -41,7 +42,7 @@ func operatorRoomListQuery(r *http.Request) (RoomDirectoryQuery, error) {
 		raw := query.Get(key)
 		value, err := strconv.Atoi(raw)
 		if err != nil || strconv.Itoa(value) != raw {
-			return RoomDirectoryQuery{}, ErrInvalid
+			return roomdirectory.RoomDirectoryQuery{}, ErrInvalid
 		}
 		*bound = &value
 	}
@@ -105,7 +106,7 @@ func (r *Rooms) operatorRoomDetails(id string) (operatorRoomDetails, error) {
 		return operatorRoomDetails{}, netcode.ErrRoomClosed
 	}
 	if !r.LeaseActive() {
-		return operatorRoomDetails{}, errHostUnavailable
+		return operatorRoomDetails{}, roomdirectory.ErrUnavailable
 	}
 	return detail, nil
 }

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 const (
@@ -22,7 +23,7 @@ func (m *Matchmaker) canSchedule() bool {
 
 func (m *Matchmaker) matchesInline() bool {
 	role := m.rooms.node.Role
-	return (role == "" || role == NodeCombined) && m.canSchedule()
+	return (role == "" || role == roomdirectory.NodeCombined) && m.canSchedule()
 }
 
 func (m *Matchmaker) requestSweep() {

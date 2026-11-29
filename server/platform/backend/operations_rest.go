@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"reflect"
 	"time"
+
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 // REST adapters use their original path, authorization and validation. Only
@@ -38,9 +40,9 @@ func restOperations() []Operation {
 	operations = append(operations, storageRESTOperations()...)
 	operations = append(operations,
 		restOperation[PartyDirectoryQuery, PartyDirectoryPage]("parties.directory"),
-		restOperation[RoomListHookInput, []RoomView]("rooms.list"),
-		restOperation[RoomLookupHookInput, []RoomView]("rooms.lookup"),
-		restOperation[RoomTargetHookInput, RoomView]("rooms.get"),
+		restOperation[RoomListHookInput, []roomdirectory.RoomView]("rooms.list"),
+		restOperation[RoomLookupHookInput, []roomdirectory.RoomView]("rooms.lookup"),
+		restOperation[RoomTargetHookInput, roomdirectory.RoomView]("rooms.get"),
 		restOperation[EmptyOperationInput, MatchQueueOccupancyView]("matchmaking.queues"))
 	return append(operations, rankingRESTOperations()...)
 }

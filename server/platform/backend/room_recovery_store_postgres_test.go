@@ -15,6 +15,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/wire"
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -50,7 +51,7 @@ func (w *recoveryTestWorld) RestoreReplayState(data []byte) error {
 type recoveryDirectoryFixture struct {
 	store            *Store
 	old, left, right *Rooms
-	room, standby    RoomView
+	room, standby    roomdirectory.RoomView
 	requestKey       string
 	players          [2]Session
 	characters       [2]Character
@@ -79,11 +80,11 @@ func prepareRecoveryDirectory(t *testing.T, ctx context.Context, commit func(con
 		f.players[index], f.characters[index] = player, character
 	}
 	var err error
-	f.room, err = old.create(ctx, f.players[0].ID, CreateRoom{Name: "Authority", Mode: mode.Key}, f.requestKey, false)
+	f.room, err = old.create(ctx, f.players[0].ID, roomdirectory.CreateRoom{Name: "Authority", Mode: mode.Key}, f.requestKey, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.standby, err = left.create(ctx, f.players[1].ID, CreateRoom{Name: "Standby", Mode: mode.Key}, "", false)
+	f.standby, err = left.create(ctx, f.players[1].ID, roomdirectory.CreateRoom{Name: "Standby", Mode: mode.Key}, "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +119,7 @@ func expireRecoveryHost(t *testing.T, ctx context.Context, f recoveryDirectoryFi
 	if _, err := f.store.db.ExecContext(ctx, `UPDATE room_hosts SET lease_until = clock_timestamp() - INTERVAL '1 second' WHERE id = $1`, rooms.node.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := rooms.directory.renew(ctx); !errors.Is(err, errHostUnavailable) {
+	if err := rooms.directory.renew(ctx); !errors.Is(err, roomdirectory.ErrUnavailable) {
 		t.Fatalf("previous instance retained authority: %v", err)
 	}
 }
@@ -160,11 +161,16 @@ func TestPostgresRoomCheckpointTransfersOnlyOneExactAuthority(t *testing.T) {
 	if _, err := f.left.directory.loadRecoveryCandidate(ctx, f.room.ID); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("read live source as expired recovery candidate: %v", err)
 	}
+	if err := f.old.refreshOccupancy(ctx); err != nil {
+		t.Fatal(err)
+	}
+	assertDirectoryAuthority(t, ctx, f, f.old)
 	expireRecoveryHost(t, ctx, f, f.old)
+	assertDirectoryAuthority(t, ctx, f, nil)
 	if err := f.left.refreshDirectory(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.old.directory.saveCheckpoint(ctx, f.checkpoint); !errors.Is(err, errHostUnavailable) {
+	if err := f.old.directory.saveCheckpoint(ctx, f.checkpoint); !errors.Is(err, roomdirectory.ErrUnavailable) {
 		t.Fatalf("expired source could still write images: %v", err)
 	}
 	if err := f.old.directory.remove(ctx, f.room.ID); err != nil {
@@ -176,8 +182,8 @@ func TestPostgresRoomCheckpointTransfersOnlyOneExactAuthority(t *testing.T) {
 	if err := f.left.directory.claim(ctx, f.standby.ID, []Character{f.characters[0]}); !errors.Is(err, ErrConflict) {
 		t.Fatalf("retained room lost its unique character placement: %v", err)
 	}
-	if err := f.left.directory.publish(ctx, RoomView{ID: rand.Text(), Owner: f.room.Owner, Node: f.left.node,
-		CreateRoom: f.room.CreateRoom}, f.requestKey, ""); !errors.Is(err, ErrConflict) {
+	if err := f.left.directory.publish(ctx, roomdirectory.RoomView{ID: rand.Text(), Owner: f.room.Owner, Node: f.left.node,
+		CreateRoom: f.room.CreateRoom}, f.requestKey, "", false); !errors.Is(err, ErrConflict) {
 		t.Fatalf("original create key displaced the retained room: %v", err)
 	}
 	var oldIncarnation string
@@ -211,7 +217,7 @@ func TestPostgresRoomCheckpointTransfersOnlyOneExactAuthority(t *testing.T) {
 		attempt := <-results
 		if attempt.err == nil && winner.host == nil {
 			winner = attempt
-		} else if !errors.Is(attempt.err, ErrConflict) && !errors.Is(attempt.err, errHostUnavailable) {
+		} else if !errors.Is(attempt.err, ErrConflict) && !errors.Is(attempt.err, roomdirectory.ErrUnavailable) {
 			t.Fatalf("unexpected competing claim result: %v", attempt.err)
 		}
 	}
@@ -221,9 +227,7 @@ func TestPostgresRoomCheckpointTransfersOnlyOneExactAuthority(t *testing.T) {
 	if replay, err := winner.host.directory.claimRecovery(ctx, candidate, winner.claim.token); err != nil || replay != winner.claim {
 		t.Fatalf("retry lost the original claim: %v, %v", replay, err)
 	}
-	if _, err := f.left.directory.room(ctx, f.room.ID); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("staged room was visible before its runtime was ready: %v", err)
-	}
+	assertDirectoryAuthority(t, ctx, f, nil)
 	if allowed, err := winner.host.directory.recoveryResumeAllowed(ctx, f.room.ID, f.characters[0].ID); err != nil || allowed {
 		t.Fatalf("the staged host accepted a resumed seat: %v %v", allowed, err)
 	}
@@ -234,7 +238,7 @@ func TestPostgresRoomCheckpointTransfersOnlyOneExactAuthority(t *testing.T) {
 		assertPendingResume(t, ctx, f.wires[winner.host], f.room.ID)
 		wrong := winner.claim
 		wrong.token = rand.Text()
-		if err := winner.host.directory.completeRecovery(ctx, wrong, room); !errors.Is(err, errHostUnavailable) {
+		if err := winner.host.directory.completeRecovery(ctx, wrong, room); !errors.Is(err, roomdirectory.ErrUnavailable) {
 			t.Fatalf("wrong receipt published the staged room: %v", err)
 		}
 		return winner.host.directory.completeRecovery(ctx, winner.claim, room)
@@ -252,6 +256,7 @@ func TestPostgresRoomCheckpointTransfersOnlyOneExactAuthority(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(visible, ready) {
 		t.Fatalf("wrong reactivated endpoint: %+v / %+v (%v)", visible, ready, err)
 	}
+	assertDirectoryAuthority(t, ctx, f, winner.host)
 	for _, character := range f.characters {
 		if held, err := f.left.directory.hasSeat(ctx, f.room.ID, character.ID); !held || err != nil {
 			t.Fatalf("transfer did not preserve %s placement: %v %v", character.ID, held, err)
@@ -270,6 +275,31 @@ func TestPostgresRoomCheckpointTransfersOnlyOneExactAuthority(t *testing.T) {
 	}
 	resumes(winner.host, 0, false)
 	resumes(winner.host, 1, true)
+}
+
+// All three projections use the same authority fence, including during a
+// staged transfer to a target with a valid host lease.
+func assertDirectoryAuthority(t *testing.T, ctx context.Context, f recoveryDirectoryFixture, host *Rooms) {
+	t.Helper()
+	repo := f.left.directory.projection()
+	exact, exactErr := repo.Get(ctx, f.room.ID)
+	listed, listErr := repo.Lookup(ctx, f.players[1].ID, []string{f.room.ID})
+	page, pageErr := f.right.SearchClusterRooms(ctx, roomdirectory.RoomDirectoryQuery{ID: f.room.ID})
+	if listErr != nil || pageErr != nil {
+		t.Fatalf("snapshot read error: public=%v operator=%v", listErr, pageErr)
+	}
+	public, found := listed[f.room.ID]
+	if host == nil {
+		if !errors.Is(exactErr, roomdirectory.ErrNotFound) || found || len(page.Rooms) != 0 {
+			t.Fatalf("inactive authority visible: exact=%+v %v public=%+v operator=%+v", exact, exactErr, public, page)
+		}
+		return
+	}
+	if exactErr != nil || exact.ID != f.room.ID || exact.Node.ID != host.node.ID ||
+		!found || public.Node.ID != host.node.ID || len(page.Rooms) != 1 ||
+		page.Rooms[0].Node.ID != host.node.ID || !page.Rooms[0].Listed {
+		t.Fatalf("expected room %s on %s: exact=%+v %v public=%+v operator=%+v", f.room.ID, host.node.ID, exact, exactErr, public, page)
+	}
 }
 
 func TestPostgresRoomCheckpointReassignsFailedStagingAndRefusesRevokedSeat(t *testing.T) {

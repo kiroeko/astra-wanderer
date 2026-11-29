@@ -23,6 +23,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoreboards"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/liveops/configs"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 type CharacterTemplate struct {
@@ -117,7 +118,7 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 	if store == nil || rooms == nil || len(options.Templates) == 0 || !options.HostStartup.Source.valid() || !ValidMetricsScrapeToken(options.MetricsScrapeToken) {
 		return nil, ErrInvalid
 	}
-	if rooms.node.Role != "" && rooms.node.Role != NodeCombined && rooms.directory == nil {
+	if rooms.node.Role != "" && rooms.node.Role != roomdirectory.NodeCombined && rooms.directory == nil {
 		return nil, ErrInvalid
 	}
 	if options.ScoreboardResets != nil && !options.ScoreboardResets.Uses(store.Scoreboards) {
@@ -470,8 +471,8 @@ func (a *API) registerRoomRoutes() {
 		if err != nil {
 			return err
 		}
-		input := RoomListHookInput{query.mode, query.sort, query.labels, query.limit, query.offset, query.minSeats}
-		rooms, err := runGameREST(a, r, user, "rooms.list", input, func(ctx context.Context, projected RoomListHookInput) ([]RoomView, error) {
+		input := RoomListHookInput{query.Mode, query.Sort, query.Labels, query.Limit, query.Offset, query.MinSeats}
+		rooms, err := runGameREST(a, r, user, "rooms.list", input, func(ctx context.Context, projected RoomListHookInput) ([]roomdirectory.RoomView, error) {
 			query, err := projected.query()
 			if err != nil {
 				return nil, err
@@ -482,9 +483,9 @@ func (a *API) registerRoomRoutes() {
 	})
 	a.Protect("GET /v1/rooms/{room}", func(w http.ResponseWriter, r *http.Request, user Identity) error {
 		target := RoomTargetHookInput{r.PathValue("room")}
-		room, err := runGameREST(a, r, user, "rooms.get", target, func(ctx context.Context, projected RoomTargetHookInput) (RoomView, error) {
+		room, err := runGameREST(a, r, user, "rooms.get", target, func(ctx context.Context, projected RoomTargetHookInput) (roomdirectory.RoomView, error) {
 			if projected != target {
-				return RoomView{}, ErrInvalid
+				return roomdirectory.RoomView{}, ErrInvalid
 			}
 			return a.rooms.lookup(ctx, target.RoomID)
 		})
@@ -495,7 +496,7 @@ func (a *API) registerRoomRoutes() {
 		return nil
 	})
 	a.Protect("POST /v1/rooms", func(w http.ResponseWriter, r *http.Request, user Identity) error {
-		var input CreateRoom
+		var input roomdirectory.CreateRoom
 		if err := ReadJSON(w, r, &input); err != nil {
 			return err
 		}
@@ -608,7 +609,7 @@ func (a *API) writeError(w http.ResponseWriter, pattern string, err error) {
 		status, code = http.StatusTooManyRequests, "busy"
 	case errors.Is(err, errPlatformUnavailable):
 		status, code = http.StatusServiceUnavailable, "platform_unavailable"
-	case errors.Is(err, errHostUnavailable):
+	case errors.Is(err, roomdirectory.ErrUnavailable):
 		status, code = http.StatusServiceUnavailable, "host_unavailable"
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		status, code = http.StatusServiceUnavailable, "timeout"

@@ -15,6 +15,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoreboards"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoring"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/seasons"
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 func TestPostgresPublicRankLookupAcrossHosts(t *testing.T) {
@@ -265,7 +266,7 @@ func newScoreboardHTTPTestAPI(t *testing.T, store *Store, host string, resets *s
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { network.Close() })
-	rooms, err := NewRooms(network, Node{ID: host, API: "http://127.0.0.1:7080", UDP: "127.0.0.1:7000"},
+	rooms, err := NewRooms(network, roomdirectory.Node{ID: host, API: "http://127.0.0.1:7080", UDP: "127.0.0.1:7000"},
 		[]Mode{{Key: "idle", Options: netcode.RoomOptions{Config: netcode.DefaultRoomConfig(),
 			NewWorld: func([]byte) (netcode.World, error) { return idleWorld{}, nil }}}})
 	if err != nil {

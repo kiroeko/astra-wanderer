@@ -23,6 +23,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/core/gns"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/wire"
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -64,7 +65,7 @@ func TestBackendHTTPAndManagedUDP(t *testing.T) {
 	arena := netcode.DefaultRoomConfig()
 	arena.MaxPlayers = ArenaPlayerCapacity
 	rewards := backend.NewRewardQueue(store, backend.DefaultRewardCommitTimeout)
-	rooms, err := backend.NewRooms(network, backend.Node{ID: "test", UDP: address, API: "http://127.0.0.1", DirectIP: true},
+	rooms, err := backend.NewRooms(network, roomdirectory.Node{ID: "test", UDP: address, API: "http://127.0.0.1", DirectIP: true},
 		[]backend.Mode{{Key: "arena", Options: netcode.RoomOptions{
 			Config: arena, NewWorld: lib.NewArena,
 			CommitEvents: game.OnDefeat(rewards, "arena", ArenaDefeatedEvent, ArenaNPC, 25, backend.ItemStack{Key: "arena-medal", Quantity: 1}),
@@ -133,8 +134,8 @@ func TestBackendHTTPAndManagedUDP(t *testing.T) {
 	var gameAdmin backend.Session
 	call("POST", "/v1/sessions", "", credentials, &gameAdmin, 201)
 	call("GET", "/v1/admin/dashboard", gameAdmin.AccessToken, nil, nil, 403)
-	var room backend.RoomView
-	call("POST", "/v1/rooms", a.AccessToken, backend.CreateRoom{Name: "双人演练", Mode: "arena"}, &room, 201)
+	var room roomdirectory.RoomView
+	call("POST", "/v1/rooms", a.AccessToken, roomdirectory.CreateRoom{Name: "双人演练", Mode: "arena"}, &room, 201)
 	path := "/v1/rooms/" + room.ID
 	adminRoom := "/v1/admin/rooms/" + room.ID + "/admission"
 	call("PATCH", adminRoom, operator.AccessToken, map[string]bool{"accepting": false}, nil, 204)

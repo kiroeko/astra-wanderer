@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 type signalFixture struct {
@@ -45,7 +46,7 @@ func TestPostgresTrustedRoomSignalAcrossHosts(t *testing.T) {
 	mode.Options.NewWorld = func([]byte) (netcode.World, error) { return new(signalFixture), nil }
 	host.modes["listing"] = mode
 	owner := roomTestSession(t, ctx, store, Player, "game")
-	room, err := host.create(ctx, owner.ID, CreateRoom{Name: "Signal fixture", Mode: mode.Key}, rand.Text(), false)
+	room, err := host.create(ctx, owner.ID, roomdirectory.CreateRoom{Name: "Signal fixture", Mode: mode.Key}, rand.Text(), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +98,7 @@ func TestPostgresOperationTraceCrossesTrustedRoomSignal(t *testing.T) {
 	})
 	entry := httptest.NewUnstartedServer(nil)
 	t.Cleanup(entry.Close)
-	entryRooms, err := NewRooms(nil, Node{ID: rand.Text(), Role: NodeMatchmaker, API: "http://" + entry.Listener.Addr().String()}, []Mode{mode})
+	entryRooms, err := NewRooms(nil, roomdirectory.Node{ID: rand.Text(), Role: roomdirectory.NodeMatchmaker, API: "http://" + entry.Listener.Addr().String()}, []Mode{mode})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +107,7 @@ func TestPostgresOperationTraceCrossesTrustedRoomSignal(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = entryRooms.ReleaseHost(context.Background()) })
 	player := roomTestSession(t, ctx, store, Player, "game")
-	room, err := worker.Create(ctx, player.ID, CreateRoom{Name: "Trace fixture", Mode: mode.Key}, "")
+	room, err := worker.Create(ctx, player.ID, roomdirectory.CreateRoom{Name: "Trace fixture", Mode: mode.Key}, "")
 	if err != nil {
 		t.Fatal(err)
 	}

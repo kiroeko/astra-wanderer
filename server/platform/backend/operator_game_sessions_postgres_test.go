@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/services/community/inbox"
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 func TestPostgresOperatorGameSessionsAcrossHosts(t *testing.T) {
@@ -145,7 +146,7 @@ func TestPostgresOperatorGameSessionStandaloneReceipt(t *testing.T) {
 	options := APIOptions{Templates: []CharacterTemplate{{Key: "fixture", Name: "Fixture", Initial: json.RawMessage(`{}`)}}}
 	start := func() (*API, *httptest.Server) {
 		t.Helper()
-		api, err := NewAPI(store, &Rooms{node: Node{ID: "single"}}, options)
+		api, err := NewAPI(store, &Rooms{node: roomdirectory.Node{ID: "single"}}, options)
 		if err != nil {
 			t.Fatal(err)
 		}

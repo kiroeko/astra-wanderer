@@ -14,6 +14,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/core/gns"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/wire"
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -42,7 +43,7 @@ func TestPostgresRoomMembershipAcrossHostsGNS(t *testing.T) {
 		httpServer := httptest.NewUnstartedServer(nil)
 		t.Cleanup(httpServer.Close)
 		udp := fmt.Sprintf("127.0.0.1:%d", socket.Port())
-		rooms, err := NewRooms(network, Node{ID: rand.Text(), API: "http://" + httpServer.Listener.Addr().String(), UDP: udp, DirectIP: true}, []Mode{mode})
+		rooms, err := NewRooms(network, roomdirectory.Node{ID: rand.Text(), API: "http://" + httpServer.Listener.Addr().String(), UDP: udp, DirectIP: true}, []Mode{mode})
 		if err != nil {
 			t.Fatal(err)
 		}

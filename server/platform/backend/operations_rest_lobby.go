@@ -3,6 +3,8 @@ package backend
 import (
 	"net/url"
 	"strconv"
+
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 type RoomListHookInput struct {
@@ -22,7 +24,7 @@ type RoomTargetHookInput struct {
 	RoomID string `json:"room_id"`
 }
 
-func (input RoomListHookInput) query() (roomQuery, error) {
+func (input RoomListHookInput) query() (roomdirectory.SearchQuery, error) {
 	values := url.Values{
 		"mode": {input.Mode}, "sort": {input.Sort}, "limit": {strconv.Itoa(input.Limit)},
 		"offset": {strconv.Itoa(input.Offset)}, "min_seats": {strconv.Itoa(input.MinSeats)},

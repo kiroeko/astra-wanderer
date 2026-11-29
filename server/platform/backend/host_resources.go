@@ -6,11 +6,12 @@ import (
 	"net/http"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/hoststats"
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 type hostResourcesView struct {
-	Node                 Node `json:"node"`
-	TransportConnections int  `json:"transport_connections"`
+	Node                 roomdirectory.Node `json:"node"`
+	TransportConnections int                `json:"transport_connections"`
 	hoststats.Snapshot
 }
 

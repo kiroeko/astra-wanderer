@@ -21,6 +21,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/game"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 func TestPostgresManagedArenaRecoversAcrossSignedProductionHosts(t *testing.T) {
@@ -86,9 +87,9 @@ func TestPostgresManagedArenaRecoversAcrossSignedProductionHosts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var room backend.RoomView
+	var room roomdirectory.RoomView
 	if code, err := nativeRecoveryHTTP(ctx, origin+"/v1/rooms", session.AccessToken,
-		backend.CreateRoom{Name: "Recover the signed arena", Mode: "arena"}, &room); err != nil || code != http.StatusCreated {
+		roomdirectory.CreateRoom{Name: "Recover the signed arena", Mode: "arena"}, &room); err != nil || code != http.StatusCreated {
 		t.Fatalf("create arena: %d %v", code, err)
 	}
 	survivor, _ := startProductionRecoveryHost(t, ctx, binary, configuration, work, rand.Text())
@@ -126,7 +127,7 @@ func TestPostgresManagedArenaRecoversAcrossSignedProductionHosts(t *testing.T) {
 	lead.write("CRASHED")
 	// Delay the partner's real signed dial until the lead already holds a
 	// restored connection, then leave a full second of stagger between them.
-	var reached backend.RoomView
+	var reached roomdirectory.RoomView
 	awaitRecovery(t, ctx, func() bool {
 		status, err := nativeRecoveryHTTP(ctx, survivor+"/v1/rooms/"+room.ID, session.AccessToken, nil, &reached)
 		return err == nil && status == http.StatusOK && reached.Node.ID != room.Node.ID &&

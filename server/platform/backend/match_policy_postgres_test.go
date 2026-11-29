@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 func useMatchPolicy(key string, policy MatchPolicy) Mode {
@@ -287,7 +288,7 @@ func TestPostgresMatchPolicyExistingRoomKeepsLabelAndOwnershipChecks(t *testing.
 	_, workerRooms, entry, _ := roomTestHostsWithWorker(t, ctx, store, useMatchPolicy(mode, policy))
 	roomOwner := roomTestSession(t, ctx, store, Player, "game")
 	phase := rand.Text()
-	room, err := workerRooms.create(ctx, roomOwner.ID, CreateRoom{Name: "Existing round", Mode: mode, Labels: map[string]string{"phase": phase}}, "", false)
+	room, err := workerRooms.create(ctx, roomOwner.ID, roomdirectory.CreateRoom{Name: "Existing round", Mode: mode, Labels: map[string]string{"phase": phase}}, "", false)
 	if err != nil {
 		t.Fatal(err)
 	}

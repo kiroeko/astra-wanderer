@@ -7,6 +7,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 func TestPostgresRoomAdmissionUpdateAcrossHosts(t *testing.T) {
@@ -17,7 +19,7 @@ func TestPostgresRoomAdmissionUpdateAcrossHosts(t *testing.T) {
 	owner := roomTestSession(t, ctx, store, Player, "game")
 	other := roomTestSession(t, ctx, store, Player, "game")
 	operator := roomTestSession(t, ctx, store, Operator, "operator")
-	room, err := host.create(ctx, owner.ID, CreateRoom{Name: "Admission fixture", Mode: "listing"}, "", false)
+	room, err := host.create(ctx, owner.ID, roomdirectory.CreateRoom{Name: "Admission fixture", Mode: "listing"}, "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -28,13 +30,13 @@ func TestPostgresRoomAdmissionUpdateAcrossHosts(t *testing.T) {
 		roomTestRequest(t, ctx, entry, http.MethodPatch, path, player.AccessToken, payload, status, nil)
 	}
 	listed := func() bool {
-		var results []RoomView
+		var results []roomdirectory.RoomView
 		roomTestRequest(t, ctx, entry, http.MethodGet, "/v1/rooms?mode=listing&min_seats=1",
 			other.AccessToken, "", http.StatusOK, &results)
-		return slices.ContainsFunc(results, func(view RoomView) bool { return view.ID == room.ID })
+		return slices.ContainsFunc(results, func(view roomdirectory.RoomView) bool { return view.ID == room.ID })
 	}
-	view := func() RoomView {
-		var result RoomView
+	view := func() roomdirectory.RoomView {
+		var result roomdirectory.RoomView
 		roomTestRequest(t, ctx, entry, http.MethodGet, roomPath, owner.AccessToken, "", http.StatusOK, &result)
 		return result
 	}
@@ -103,7 +105,7 @@ func TestPostgresRoomAdmissionUpdateAcrossHosts(t *testing.T) {
 	}
 	defer blocker.Rollback()
 	var blockerPID int
-	if err := blocker.QueryRowContext(ctx, `SELECT pg_backend_pid() FROM live_topics WHERE topic = $1 FOR UPDATE`, roomTopic).Scan(&blockerPID); err != nil {
+	if err := blocker.QueryRowContext(ctx, `SELECT pg_backend_pid() FROM live_topics WHERE topic = $1 FOR UPDATE`, roomdirectory.Topic).Scan(&blockerPID); err != nil {
 		t.Fatal(err)
 	}
 	refreshDone, updateDone := make(chan error, 1), make(chan error, 1)

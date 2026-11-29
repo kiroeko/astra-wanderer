@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 func TestPostgresRoomListingRecoveryPreservesAuthorityAndSeats(t *testing.T) {
@@ -31,22 +32,22 @@ func TestPostgresRoomListingRecoveryPreservesAuthorityAndSeats(t *testing.T) {
 	pendingPlayer, pending := roomTestPlayer(t, ctx, store)
 	visitor, visitorCharacter := roomTestPlayer(t, ctx, store)
 	phase, privatePhase := rand.Text(), rand.Text()
-	original := CreateRoom{Name: "Recover same room", Mode: mode.Key, Labels: map[string]string{"phase": rand.Text(), "zone": "west"}}
+	original := roomdirectory.CreateRoom{Name: "Recover same room", Mode: mode.Key, Labels: map[string]string{"phase": rand.Text(), "zone": "west"}}
 	requestKey := rand.Text()
 	recovering, err := ownerRooms.create(ctx, owner.ID, original, requestKey, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	currentLabels := map[string]string{"phase": phase}
-	if _, err := ownerRooms.UpdateListing(ctx, recovering.ID, owner.ID, false, RoomListingUpdate{Labels: currentLabels}); err != nil {
+	if _, err := ownerRooms.UpdateListing(ctx, recovering.ID, owner.ID, false, roomdirectory.RoomListingUpdate{Labels: currentLabels}); err != nil {
 		t.Fatal(err)
 	}
-	private, err := ownerRooms.create(ctx, owner.ID, CreateRoom{Name: "Owner only", Mode: mode.Key,
+	private, err := ownerRooms.create(ctx, owner.ID, roomdirectory.CreateRoom{Name: "Owner only", Mode: mode.Key,
 		Unlisted: true, Labels: map[string]string{"phase": privatePhase}}, "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	sibling, err := ownerRooms.create(ctx, owner.ID, CreateRoom{Name: "Still listed but locked", Mode: mode.Key,
+	sibling, err := ownerRooms.create(ctx, owner.ID, roomdirectory.CreateRoom{Name: "Still listed but locked", Mode: mode.Key,
 		Labels: currentLabels}, "", false)
 	if err != nil {
 		t.Fatal(err)
@@ -55,7 +56,7 @@ func TestPostgresRoomListingRecoveryPreservesAuthorityAndSeats(t *testing.T) {
 	if _, err := ownerRooms.UpdateAdmission(ctx, sibling.ID, owner.ID, false, RoomAdmissionUpdate{Accepting: &accepting}); err != nil {
 		t.Fatal(err)
 	}
-	other, err := entryRooms.create(ctx, visitor.ID, CreateRoom{Name: "Other host", Mode: mode.Key,
+	other, err := entryRooms.create(ctx, visitor.ID, roomdirectory.CreateRoom{Name: "Other host", Mode: mode.Key,
 		Labels: map[string]string{"phase": rand.Text()}}, "", false)
 	if err != nil {
 		t.Fatal(err)
@@ -105,19 +106,19 @@ func TestPostgresRoomListingRecoveryPreservesAuthorityAndSeats(t *testing.T) {
 	}
 	discovery := func(player Session, path, target string, want bool) {
 		t.Helper()
-		var rooms []RoomView
+		var rooms []roomdirectory.RoomView
 		method, body := http.MethodGet, ""
 		if path == "/v1/rooms/lookup" {
 			method, body = http.MethodPost, fmt.Sprintf(`{"ids":[%q]}`, target)
 		}
 		roomTestRequest(t, ctx, entry, method, path, player.AccessToken, body, http.StatusOK, &rooms)
-		hasTarget := slices.ContainsFunc(rooms, func(room RoomView) bool {
+		hasTarget := slices.ContainsFunc(rooms, func(room roomdirectory.RoomView) bool {
 			return room.ID == target
 		})
 		if hasTarget != want {
 			t.Fatalf("%s visibility for %s was %t, want %t", path, target, hasTarget, want)
 		}
-		if index := slices.IndexFunc(rooms, func(room RoomView) bool { return room.ID == target }); index != -1 && target == recovering.ID {
+		if index := slices.IndexFunc(rooms, func(room roomdirectory.RoomView) bool { return room.ID == target }); index != -1 && target == recovering.ID {
 			room := rooms[index]
 			if room.Node.ID != ownerRooms.node.ID || room.Name != original.Name || room.Owner != owner.ID ||
 				!maps.Equal(room.Labels, currentLabels) || room.Capacity != 3 || room.Unlisted {
@@ -146,7 +147,7 @@ func TestPostgresRoomListingRecoveryPreservesAuthorityAndSeats(t *testing.T) {
 	publicVisibility(false)
 	privateVisibility(false)
 	assertAuthority()
-	var byID RoomView
+	var byID roomdirectory.RoomView
 	roomTestRequest(t, ctx, entry, http.MethodGet, "/v1/rooms/"+recovering.ID, visitor.AccessToken, "", http.StatusOK, &byID)
 	if byID.ID != recovering.ID || !maps.Equal(byID.Labels, currentLabels) {
 		t.Fatalf("authoritative lookup changed with discovery: %+v", byID)
@@ -173,11 +174,11 @@ func TestPostgresRoomListingRecoveryPreservesAuthorityAndSeats(t *testing.T) {
 	}
 	revision := func() uint64 {
 		t.Helper()
-		values := map[string]uint64{roomTopic: 0}
+		values := map[string]uint64{roomdirectory.Topic: 0}
 		if err := store.liveVersions(ctx, values); err != nil {
 			t.Fatal(err)
 		}
-		return values[roomTopic]
+		return values[roomdirectory.Topic]
 	}
 	before := revision()
 	if err := ownerRooms.refreshDirectory(ctx); err != nil {
@@ -262,7 +263,7 @@ func TestPostgresRoomListingRecoveryDoesNotRepublishClosedExpiredOrChildRooms(t 
 		t.Fatal(err)
 	}
 	assertMissing(closed, expired, child)
-	var rooms []RoomView
+	var rooms []roomdirectory.RoomView
 	roomTestRequest(t, ctx, entry, http.MethodPost, "/v1/rooms/lookup", owner.AccessToken,
 		fmt.Sprintf(`{"ids":[%q,%q,%q]}`, closed, expired, child), http.StatusOK, &rooms)
 	if len(rooms) != 0 {

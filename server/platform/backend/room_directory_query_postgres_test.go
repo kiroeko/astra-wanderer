@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 func TestPostgresTrustedRoomDirectoryAcrossHosts(t *testing.T) {
@@ -19,9 +21,9 @@ func TestPostgresTrustedRoomDirectoryAcrossHosts(t *testing.T) {
 	a, b, entry, remote := roomTestHostsWithWorker(t, ctx, store, operatorTestChildMode())
 	owner, character := roomTestPlayer(t, ctx, store)
 	zone := strings.ToLower(rand.Text())
-	create := func(host *Rooms, hidden bool) RoomView {
+	create := func(host *Rooms, hidden bool) roomdirectory.RoomView {
 		t.Helper()
-		room, err := host.Create(ctx, owner.ID, CreateRoom{Name: "Shared Directory", Mode: "listing", Unlisted: hidden,
+		room, err := host.Create(ctx, owner.ID, roomdirectory.CreateRoom{Name: "Shared Directory", Mode: "listing", Unlisted: hidden,
 			Labels: map[string]string{"phase": "waiting", "zone": zone}}, "")
 		if err != nil {
 			t.Fatal(err)
@@ -29,7 +31,7 @@ func TestPostgresTrustedRoomDirectoryAcrossHosts(t *testing.T) {
 		return room
 	}
 	local, authority, hidden := create(a, false), create(b, false), create(b, true)
-	child, err := b.createRoom(ctx, owner.ID, CreateRoom{Name: "Linked Directory", Mode: "inner-listing", Unlisted: true}, "", false, authority.ID, "")
+	child, err := b.createRoom(ctx, owner.ID, roomdirectory.CreateRoom{Name: "Linked Directory", Mode: "inner-listing", Unlisted: true}, "", false, authority.ID, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +49,7 @@ func TestPostgresTrustedRoomDirectoryAcrossHosts(t *testing.T) {
 		t.Fatalf("remote unlisted summary: %+v, %v", view, err)
 	}
 
-	search := func(host *Rooms, query RoomDirectoryQuery, want ...string) RoomDirectoryPage {
+	search := func(host *Rooms, query roomdirectory.RoomDirectoryQuery, want ...string) roomdirectory.RoomDirectoryPage {
 		t.Helper()
 		page, err := host.SearchClusterRooms(ctx, query)
 		if err != nil {
@@ -65,8 +67,8 @@ func TestPostgresTrustedRoomDirectoryAcrossHosts(t *testing.T) {
 	expected := []string{local.ID, authority.ID}
 	slices.Sort(expected)
 	zero := 0
-	query := RoomDirectoryQuery{
-		Mode: "listing", Name: " sHARED ", Visibility: RoomDirectoryPublic, Labels: map[string]string{"zone": zone, "phase": "waiting"},
+	query := roomdirectory.RoomDirectoryQuery{
+		Mode: "listing", Name: " sHARED ", Visibility: roomdirectory.RoomDirectoryPublic, Labels: map[string]string{"zone": zone, "phase": "waiting"},
 		MaxConnected: &zero, Limit: 1,
 	}
 	first := search(a, query, expected[0])
@@ -77,25 +79,25 @@ func TestPostgresTrustedRoomDirectoryAcrossHosts(t *testing.T) {
 	if second := search(b, query, expected[1]); second.Next != "" {
 		t.Fatalf("last page issued cursor: %+v", second)
 	}
-	query.Visibility = RoomDirectoryUnlisted
+	query.Visibility = roomdirectory.RoomDirectoryUnlisted
 	if _, err := a.SearchClusterRooms(ctx, query); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("cursor accepted new visibility: %v", err)
 	}
 	query.After, query.Node = "", b.node.ID
 	search(a, query, hidden.ID)
-	search(a, RoomDirectoryQuery{Visibility: RoomDirectoryChild, Node: b.node.ID}, child.ID)
+	search(a, roomdirectory.RoomDirectoryQuery{Visibility: roomdirectory.RoomDirectoryChild, Node: b.node.ID}, child.ID)
 
 	roomTestRequest(t, ctx, entry, http.MethodPost, "/v1/rooms/"+authority.ID+"/reservations", owner.AccessToken,
 		fmt.Sprintf("{%q:%q}", "character_id", character.ID), http.StatusCreated, nil)
 	if err := b.refreshOccupancy(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if page := search(a, RoomDirectoryQuery{ID: authority.ID, MaxConnected: &zero}, authority.ID); page.Rooms[0].Reserved != 1 {
+	if page := search(a, roomdirectory.RoomDirectoryQuery{ID: authority.ID, MaxConnected: &zero}, authority.ID); page.Rooms[0].Reserved != 1 {
 		t.Fatalf("remote reservation not published or counted as connected: %+v", page)
 	}
 	one := 1
-	search(a, RoomDirectoryQuery{ID: authority.ID, MinConnected: &one, MaxConnected: &one})
-	for _, invalid := range []RoomDirectoryQuery{
+	search(a, roomdirectory.RoomDirectoryQuery{ID: authority.ID, MinConnected: &one, MaxConnected: &one})
+	for _, invalid := range []roomdirectory.RoomDirectoryQuery{
 		{ID: "contains spaces"}, {Limit: 101}, {After: "tampered"}, {Visibility: "unsupported"},
 		{MinConnected: &one, MaxConnected: &zero}, {Labels: map[string]string{"Uppercase": "waiting"}},
 	} {
@@ -118,12 +120,12 @@ func TestPostgresTrustedRoomDirectoryAcrossHosts(t *testing.T) {
 	}
 
 	remote.Close()
-	search(a, RoomDirectoryQuery{Node: b.node.ID, Visibility: RoomDirectoryPublic}, authority.ID)
+	search(a, roomdirectory.RoomDirectoryQuery{Node: b.node.ID, Visibility: roomdirectory.RoomDirectoryPublic}, authority.ID)
 	execAccountPurgeFixture(t, store, "UPDATE room_hosts SET lease_until=statement_timestamp() WHERE id=$1", b.node.ID)
 	if _, err := a.GetClusterRoom(ctx, authority.ID); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("expired authority remains in cluster: %v", err)
 	}
-	search(a, RoomDirectoryQuery{Node: b.node.ID})
+	search(a, roomdirectory.RoomDirectoryQuery{Node: b.node.ID})
 }
 
 func TestPostgresRoomDirectoryContextualNameCase(t *testing.T) {
@@ -144,14 +146,14 @@ func TestPostgresRoomDirectoryContextualNameCase(t *testing.T) {
 		t.Run(fixture.name, func(t *testing.T) {
 			var ids []string
 			for _, name := range []string{"ΟΣ", "ΟΣ arch"} {
-				room, err := fixture.host.Create(ctx, owner.ID, CreateRoom{Name: name, Mode: "arena"}, "")
+				room, err := fixture.host.Create(ctx, owner.ID, roomdirectory.CreateRoom{Name: name, Mode: "arena"}, "")
 				if err != nil {
 					t.Fatal(err)
 				}
 				ids = append(ids, room.ID)
 			}
 			slices.Sort(ids)
-			query := RoomDirectoryQuery{Name: "ος", Node: fixture.host.node.ID, Limit: 1}
+			query := roomdirectory.RoomDirectoryQuery{Name: "ος", Node: fixture.host.node.ID, Limit: 1}
 			first, err := fixture.host.SearchClusterRooms(ctx, query)
 			if err != nil || len(first.Rooms) != 1 || first.Rooms[0].ID != ids[0] || first.Next == "" {
 				t.Fatalf("contextual name filter returned %+v: %v", first, err)

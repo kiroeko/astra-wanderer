@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 func TestPostgresEmailVerificationAcrossHosts(t *testing.T) {
@@ -183,7 +184,7 @@ func newEmailProofHost(t *testing.T, ctx context.Context, store *Store, sender E
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = network.Close() })
-	rooms, err := NewRooms(network, Node{ID: rand.Text(), API: "http://" + server.Listener.Addr().String(), UDP: "127.0.0.1:7000"}, []Mode{
+	rooms, err := NewRooms(network, roomdirectory.Node{ID: rand.Text(), API: "http://" + server.Listener.Addr().String(), UDP: "127.0.0.1:7000"}, []Mode{
 		useMatchPolicy("email-proof", MatchPolicy{}),
 	})
 	if err != nil {

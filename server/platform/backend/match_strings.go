@@ -4,16 +4,18 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 const maxMatchStringValues = 16
 
 func ValidateMatchStringProperties(properties map[string][]string) error {
-	if len(properties) > maxRoomLabels {
-		return fmt.Errorf("matchmaking string properties allow up to %d names: %w", maxRoomLabels, ErrInvalid)
+	if len(properties) > roomdirectory.MaxRoomLabels {
+		return fmt.Errorf("matchmaking string properties allow up to %d names: %w", roomdirectory.MaxRoomLabels, ErrInvalid)
 	}
 	for key, values := range properties {
-		if !validLabelKey(key) || len(values) > maxMatchStringValues {
+		if !roomdirectory.ValidLabelKey(key) || len(values) > maxMatchStringValues {
 			return fmt.Errorf("invalid matchmaking string property %q: %w", key, ErrInvalid)
 		}
 		seen := make(map[string]bool, len(values))
@@ -44,7 +46,7 @@ func acceptsMatchString(properties map[string][]string, key, value string) bool 
 }
 
 func normalizeMatchStrings(mode Mode, request *MatchRequest) error {
-	if len(request.StringProperties) > maxRoomLabels || len(request.StringFilters) > maxRoomLabels ||
+	if len(request.StringProperties) > roomdirectory.MaxRoomLabels || len(request.StringFilters) > roomdirectory.MaxRoomLabels ||
 		request.RoomID != "" && (len(request.StringProperties) != 0 || len(request.StringFilters) != 0) {
 		return ErrInvalid
 	}

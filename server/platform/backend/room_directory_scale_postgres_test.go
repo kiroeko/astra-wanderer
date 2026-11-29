@@ -15,6 +15,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 func TestPostgresRoomDirectoryScale(t *testing.T) {
@@ -31,16 +33,16 @@ func TestPostgresRoomDirectoryScale(t *testing.T) {
 			cases := []struct {
 				name   string
 				viewer Session
-				query  roomQuery
+				query  roomdirectory.SearchQuery
 			}{
-				{"public-id", Session{}, roomQuery{mode: fixture.mode, limit: 31}},
-				{"owner-default", owner, roomQuery{mode: fixture.mode, limit: 256}},
-				{"name-deep", owner, roomQuery{mode: fixture.mode, sort: "name", limit: 37, offset: count / 3}},
-				{"fullest", peer, roomQuery{mode: fixture.mode, sort: "fullest", limit: 41}},
-				{"emptiest-open", owner, roomQuery{mode: fixture.mode, sort: "emptiest", limit: 41, minSeats: 3}},
-				{"common-label", owner, roomQuery{mode: fixture.mode, sort: "name", labels: map[string]string{"phase": "waiting"}, limit: 37}},
-				{"rare-labels-open", owner, roomQuery{mode: fixture.mode, sort: "emptiest", labels: map[string]string{"phase": "rare", "zone": "east"}, limit: 29, minSeats: 2}},
-				{"child-hidden", peer, roomQuery{mode: fixture.mode + "-cell", sort: "name", limit: 19}},
+				{"public-id", Session{}, roomdirectory.SearchQuery{Mode: fixture.mode, Limit: 31}},
+				{"owner-default", owner, roomdirectory.SearchQuery{Mode: fixture.mode, Limit: 256}},
+				{"name-deep", owner, roomdirectory.SearchQuery{Mode: fixture.mode, Sort: "name", Limit: 37, Offset: count / 3}},
+				{"fullest", peer, roomdirectory.SearchQuery{Mode: fixture.mode, Sort: "fullest", Limit: 41}},
+				{"emptiest-open", owner, roomdirectory.SearchQuery{Mode: fixture.mode, Sort: "emptiest", Limit: 41, MinSeats: 3}},
+				{"common-label", owner, roomdirectory.SearchQuery{Mode: fixture.mode, Sort: "name", Labels: map[string]string{"phase": "waiting"}, Limit: 37}},
+				{"rare-labels-open", owner, roomdirectory.SearchQuery{Mode: fixture.mode, Sort: "emptiest", Labels: map[string]string{"phase": "rare", "zone": "east"}, Limit: 29, MinSeats: 2}},
+				{"child-hidden", peer, roomdirectory.SearchQuery{Mode: fixture.mode + "-cell", Sort: "name", Limit: 19}},
 			}
 			for _, scenario := range cases {
 				t.Run(scenario.name, func(t *testing.T) {
@@ -58,9 +60,9 @@ func TestPostgresRoomDirectoryScale(t *testing.T) {
 			// Tied name and occupancy groups deliberately span page boundaries.
 			for _, sort := range []string{"name", "fullest", "emptiest"} {
 				for _, viewer := range []Session{owner, peer} {
-					query := roomQuery{mode: fixture.mode, sort: sort, limit: 13}
+					query := roomdirectory.SearchQuery{Mode: fixture.mode, Sort: sort, Limit: 13}
 					for page := 0; page < 4; page++ {
-						query.offset = page * query.limit
+						query.Offset = page * query.Limit
 						assertDirectoryScalePage(t, ctx, first.directory, entry, viewer, query, fixture.page(viewer.ID, query))
 					}
 				}
@@ -75,14 +77,14 @@ func TestPostgresRoomDirectoryScale(t *testing.T) {
 
 type directoryScaleFixture struct {
 	mode    string
-	rooms   []RoomView
+	rooms   []roomdirectory.RoomView
 	expired map[string]bool
 }
 
 func seedDirectoryScale(t *testing.T, ctx context.Context, store *Store, count int, owner, peer string) directoryScaleFixture {
 	t.Helper()
 	prefix := "ds" + strings.ToLower(rand.Text()[:8]) + "-"
-	fixture := directoryScaleFixture{mode: prefix + "main", rooms: make([]RoomView, count), expired: make(map[string]bool)}
+	fixture := directoryScaleFixture{mode: prefix + "main", rooms: make([]roomdirectory.RoomView, count), expired: make(map[string]bool)}
 	t.Cleanup(func() {
 		cleanup, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()
@@ -95,19 +97,19 @@ func seedDirectoryScale(t *testing.T, ctx context.Context, store *Store, count i
 			}
 		}
 	})
-	nodes := make([]Node, (count+49)/50)
+	nodes := make([]roomdirectory.Node, (count+49)/50)
 	for index := range nodes {
-		node := Node{ID: fmt.Sprintf("%sh%03d", prefix, index), Role: NodeCombined,
+		node := roomdirectory.Node{ID: fmt.Sprintf("%sh%03d", prefix, index), Role: roomdirectory.NodeCombined,
 			API: "http://127.0.0.1:7080", UDP: "127.0.0.1:7000", DirectIP: true}
 		nodes[index] = node
 		fixture.expired[node.ID] = index%5 == 2
 	}
 	names := []string{"Court", "Court", "Gate", "Portal", "草原"}
 	for index := range fixture.rooms {
-		room := RoomView{
+		room := roomdirectory.RoomView{
 			ID: fmt.Sprintf("%sr%05d", prefix, index), Owner: fmt.Sprintf("%sa%d", prefix, index/4),
 			Node: nodes[index%len(nodes)], Capacity: 8, Accepting: index%13 != 6, ReservationSeconds: 10,
-			CreateRoom: CreateRoom{
+			CreateRoom: roomdirectory.CreateRoom{
 				Mode: fixture.mode, Name: names[index%len(names)],
 				Unlisted: index%7 == 1, Labels: map[string]string{"phase": "waiting", "zone": "east"},
 			},
@@ -180,19 +182,19 @@ func seedDirectoryScale(t *testing.T, ctx context.Context, store *Store, count i
 	return fixture
 }
 
-func (fixture directoryScaleFixture) page(viewer string, query roomQuery) []string {
-	var visible []RoomView
+func (fixture directoryScaleFixture) page(viewer string, query roomdirectory.SearchQuery) []string {
+	var visible []roomdirectory.RoomView
 	for _, room := range fixture.rooms {
 		if fixture.expired[room.Node.ID] || room.ParentRoom != "" || (room.Unlisted && room.Owner != viewer) ||
-			(query.mode != "" && room.Mode != query.mode) {
+			(query.Mode != "" && room.Mode != query.Mode) {
 			continue
 		}
 		occupied := room.Connected + room.Reserved + room.Reconnecting
-		if query.minSeats > 0 && (!room.Accepting || room.Capacity-occupied < query.minSeats) {
+		if query.MinSeats > 0 && (!room.Accepting || room.Capacity-occupied < query.MinSeats) {
 			continue
 		}
 		matches := true
-		for label, expected := range query.labels {
+		for label, expected := range query.Labels {
 			if room.Labels[label] != expected {
 				matches = false
 				break
@@ -202,9 +204,9 @@ func (fixture directoryScaleFixture) page(viewer string, query roomQuery) []stri
 			visible = append(visible, room)
 		}
 	}
-	slices.SortFunc(visible, func(a, b RoomView) int {
+	slices.SortFunc(visible, func(a, b roomdirectory.RoomView) int {
 		filledA, filledB := a.Connected+a.Reserved+a.Reconnecting, b.Connected+b.Reserved+b.Reconnecting
-		switch query.sort {
+		switch query.Sort {
 		case "name":
 			return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.ID, b.ID))
 		case "fullest":
@@ -215,11 +217,11 @@ func (fixture directoryScaleFixture) page(viewer string, query roomQuery) []stri
 			return cmp.Compare(a.ID, b.ID)
 		}
 	})
-	start := min(query.offset, len(visible))
-	return directoryScaleIDs(visible[start:min(start+query.limit, len(visible))])
+	start := min(query.Offset, len(visible))
+	return directoryScaleIDs(visible[start:min(start+query.Limit, len(visible))])
 }
 
-func directoryScaleIDs(rooms []RoomView) []string {
+func directoryScaleIDs(rooms []roomdirectory.RoomView) []string {
 	ids := make([]string, len(rooms))
 	for index, room := range rooms {
 		ids[index] = room.ID
@@ -227,24 +229,24 @@ func directoryScaleIDs(rooms []RoomView) []string {
 	return ids
 }
 
-func directoryScalePath(query roomQuery) string {
-	values := url.Values{"mode": {query.mode}, "limit": {strconv.Itoa(query.limit)}}
-	if query.sort != "" {
-		values.Set("sort", query.sort)
+func directoryScalePath(query roomdirectory.SearchQuery) string {
+	values := url.Values{"mode": {query.Mode}, "limit": {strconv.Itoa(query.Limit)}}
+	if query.Sort != "" {
+		values.Set("sort", query.Sort)
 	}
-	if query.minSeats > 0 {
-		values.Set("min_seats", strconv.Itoa(query.minSeats))
+	if query.MinSeats > 0 {
+		values.Set("min_seats", strconv.Itoa(query.MinSeats))
 	}
-	if query.offset > 0 {
-		values.Set("offset", strconv.Itoa(query.offset))
+	if query.Offset > 0 {
+		values.Set("offset", strconv.Itoa(query.Offset))
 	}
-	for key, value := range query.labels {
+	for key, value := range query.Labels {
 		values.Set("label."+key, value)
 	}
 	return "/v1/rooms?" + values.Encode()
 }
 
-func searchDirectoryScaleHTTP(ctx context.Context, entry *httptest.Server, viewer Session, path string) ([]RoomView, error) {
+func searchDirectoryScaleHTTP(ctx context.Context, entry *httptest.Server, viewer Session, path string) ([]roomdirectory.RoomView, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, entry.URL+path, nil)
 	if err != nil {
 		return nil, err
@@ -258,14 +260,14 @@ func searchDirectoryScaleHTTP(ctx context.Context, entry *httptest.Server, viewe
 	if response.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("directory HTTP status %d", response.StatusCode)
 	}
-	var results []RoomView
+	var results []roomdirectory.RoomView
 	err = json.NewDecoder(response.Body).Decode(&results)
 	return results, err
 }
 
-func assertDirectoryScalePage(t *testing.T, ctx context.Context, directory *roomDirectory, entry *httptest.Server, viewer Session, query roomQuery, expected []string) {
+func assertDirectoryScalePage(t *testing.T, ctx context.Context, directory *roomDirectory, entry *httptest.Server, viewer Session, query roomdirectory.SearchQuery, expected []string) {
 	t.Helper()
-	results, err := directory.search(ctx, viewer.ID, query)
+	results, err := directory.projection().Search(ctx, viewer.ID, query)
 	if err != nil || !slices.Equal(directoryScaleIDs(results), expected) {
 		t.Fatalf("SQL search %+v: got %v, want %v: %v", query, directoryScaleIDs(results), expected, err)
 	}
@@ -292,9 +294,9 @@ type directoryScalePlanNode struct {
 	Children          []directoryScalePlanNode `json:"Plans"`
 }
 
-func explainDirectoryScale(t *testing.T, ctx context.Context, store *Store, viewer string, query roomQuery) {
+func explainDirectoryScale(t *testing.T, ctx context.Context, store *Store, viewer string, query roomdirectory.SearchQuery) {
 	t.Helper()
-	statement, args := roomSearchStatement(viewer, query)
+	statement, args := roomdirectory.SearchStatement(viewer, query)
 	var data []byte
 	if err := store.db.QueryRowContext(ctx, "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) "+statement, args...).Scan(&data); err != nil {
 		t.Fatal(err)
@@ -328,9 +330,9 @@ func explainDirectoryScale(t *testing.T, ctx context.Context, store *Store, view
 	t.Logf("explain_json=%s", compact)
 }
 
-func measureDirectoryScale(t *testing.T, ctx context.Context, directory *roomDirectory, entry *httptest.Server, viewer Session, query roomQuery, expected []string) {
+func measureDirectoryScale(t *testing.T, ctx context.Context, directory *roomDirectory, entry *httptest.Server, viewer Session, query roomdirectory.SearchQuery, expected []string) {
 	t.Helper()
-	measure := func(name string, search func() ([]RoomView, error)) {
+	measure := func(name string, search func() ([]roomdirectory.RoomView, error)) {
 		var samples [100]time.Duration
 		for index := range samples {
 			start := time.Now()
@@ -342,10 +344,10 @@ func measureDirectoryScale(t *testing.T, ctx context.Context, directory *roomDir
 		}
 		logDirectoryScaleLatency(t, name, samples[:])
 	}
-	measure("sql_and_decode", func() ([]RoomView, error) { return directory.search(ctx, viewer.ID, query) })
+	measure("sql_and_decode", func() ([]roomdirectory.RoomView, error) { return directory.projection().Search(ctx, viewer.ID, query) })
 	if viewer.ID != "" {
 		path := directoryScalePath(query)
-		measure("http_and_decode", func() ([]RoomView, error) { return searchDirectoryScaleHTTP(ctx, entry, viewer, path) })
+		measure("http_and_decode", func() ([]roomdirectory.RoomView, error) { return searchDirectoryScaleHTTP(ctx, entry, viewer, path) })
 	}
 }
 
@@ -359,7 +361,7 @@ func logDirectoryScaleLatency(t *testing.T, name string, samples []time.Duration
 func checkDirectoryScaleAdmission(t *testing.T, ctx context.Context, store *Store, owner, peer Session, fixture directoryScaleFixture) {
 	t.Helper()
 	_, remote, entry, worker := roomTestHostsWithWorker(t, ctx, store)
-	room, err := remote.create(ctx, owner.ID, CreateRoom{Name: "Scale admission", Mode: "listing"}, rand.Text(), false)
+	room, err := remote.create(ctx, owner.ID, roomdirectory.CreateRoom{Name: "Scale admission", Mode: "listing"}, rand.Text(), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -367,7 +369,7 @@ func checkDirectoryScaleAdmission(t *testing.T, ctx context.Context, store *Stor
 	if err != nil {
 		t.Fatal(err)
 	}
-	query := roomQuery{mode: fixture.mode, sort: "name", labels: map[string]string{"phase": "waiting"}, limit: 37}
+	query := roomdirectory.SearchQuery{Mode: fixture.mode, Sort: "name", Labels: map[string]string{"phase": "waiting"}, Limit: 37}
 	path, expected := directoryScalePath(query), fixture.page(peer.ID, query)
 	type readerResult struct {
 		samples []time.Duration
@@ -431,7 +433,7 @@ func TestPostgresJoinOrCreateWithDenseDirectory(t *testing.T) {
 	host, _ := roomTestPlayer(t, ctx, store)
 	entrant, character := roomTestPlayer(t, ctx, store)
 	labels := map[string]string{"phase": rand.Text()}
-	room, err := owner.create(ctx, host.ID, CreateRoom{Name: "Live admission", Mode: "listing", Labels: labels}, "", false)
+	room, err := owner.create(ctx, host.ID, roomdirectory.CreateRoom{Name: "Live admission", Mode: "listing", Labels: labels}, "", false)
 	if err != nil {
 		t.Fatal(err)
 	}

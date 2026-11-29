@@ -6,6 +6,8 @@ import (
 	"io"
 	"sync"
 	"time"
+
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 const (
@@ -67,7 +69,7 @@ func (a *API) RunLive(ctx context.Context) {
 	defer ticker.Stop()
 	timedTopics := map[string]struct{}{presenceTopic: {}}
 	if a.rooms.directory == nil {
-		timedTopics[roomTopic] = struct{}{}
+		timedTopics[roomdirectory.Topic] = struct{}{}
 	}
 	var lastReconcile time.Time
 	var flush <-chan time.Time

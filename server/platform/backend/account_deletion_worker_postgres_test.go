@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"testing"
 	"time"
+
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 func TestPostgresAccountDeletionRecoversOnAnotherHost(t *testing.T) {
@@ -80,9 +82,9 @@ func TestPostgresAccountDeletionWaitsForLeasedRoom(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = host.ReleaseHost(context.Background()) })
 	owner := accountPurgeTestCharacter(t, store, "Departing room owner")
-	room := RoomView{ID: rand.Text(), Owner: owner.AccountID, Node: host.node, Capacity: 4, Accepting: true,
-		CreateRoom: CreateRoom{Name: "Leased room", Mode: "arena"}}
-	if err := host.directory.publish(ctx, room, "", ""); err != nil {
+	room := roomdirectory.RoomView{ID: rand.Text(), Owner: owner.AccountID, Node: host.node, Capacity: 4, Accepting: true,
+		CreateRoom: roomdirectory.CreateRoom{Name: "Leased room", Mode: "arena"}}
+	if err := host.directory.publish(ctx, room, "", "", false); err != nil {
 		t.Fatal(err)
 	}
 	expire := `UPDATE room_hosts SET lease_until = clock_timestamp() - INTERVAL '1 second' WHERE id = $1`

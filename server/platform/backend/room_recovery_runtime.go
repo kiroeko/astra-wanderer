@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 const (
@@ -117,7 +118,7 @@ func (d *roomDirectory) recoveryCandidates(ctx context.Context, after string) ([
 
 func ordinaryRecoveryRace(err error) bool {
 	return err == nil || errors.Is(err, ErrNotFound) || errors.Is(err, ErrConflict) || errors.Is(err, ErrForbidden) ||
-		errors.Is(err, ErrUnauthorized) || errors.Is(err, errHostUnavailable) || errors.Is(err, netcode.ErrRoomClosed) ||
+		errors.Is(err, ErrUnauthorized) || errors.Is(err, roomdirectory.ErrUnavailable) || errors.Is(err, netcode.ErrRoomClosed) ||
 		errors.Is(err, netcode.ErrRoomRecoveryPending) || errors.Is(err, netcode.ErrRoomBusy)
 }
 
@@ -178,7 +179,7 @@ func (r *Rooms) restoreRoom(ctx context.Context, candidate retainedRoomCheckpoin
 		r.placements[id] = placed
 	}
 	r.items[candidate.room] = roomInstance{room: room, owner: candidate.view.Owner, definition: candidate.view.CreateRoom,
-		createRequest: candidate.original, requestID: candidate.requestKey, matchRoom: candidate.view.matchRoom, idleSince: time.Now()}
+		createRequest: candidate.original, requestID: candidate.requestKey, matchRoom: candidate.matchRoom, idleSince: time.Now()}
 	return nil
 }
 

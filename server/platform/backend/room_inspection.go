@@ -6,18 +6,19 @@ import (
 	"strconv"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 type roomInspectionDetails struct {
-	ID           string `json:"id"`
-	Name         string `json:"name"`
-	Mode         string `json:"mode"`
-	Node         Node   `json:"node"`
-	Capacity     int    `json:"capacity"`
-	Connected    int    `json:"connected"`
-	Reconnecting int    `json:"reconnecting"`
-	Reserved     int    `json:"reserved"`
-	Accepting    bool   `json:"accepting"`
+	ID           string             `json:"id"`
+	Name         string             `json:"name"`
+	Mode         string             `json:"mode"`
+	Node         roomdirectory.Node `json:"node"`
+	Capacity     int                `json:"capacity"`
+	Connected    int                `json:"connected"`
+	Reconnecting int                `json:"reconnecting"`
+	Reserved     int                `json:"reserved"`
+	Accepting    bool               `json:"accepting"`
 }
 
 type roomInspection struct {
@@ -70,7 +71,7 @@ func (r *Rooms) inspect(id string, expected uint64, includeState, includeActions
 	}
 	if !r.LeaseActive() {
 		r.mu.RUnlock()
-		return roomInspection{}, errHostUnavailable
+		return roomInspection{}, roomdirectory.ErrUnavailable
 	}
 	draining := r.draining
 	r.mu.RUnlock()
@@ -94,7 +95,7 @@ func (r *Rooms) inspect(id string, expected uint64, includeState, includeActions
 		return roomInspection{}, netcode.ErrRoomClosed
 	}
 	if !r.LeaseActive() {
-		return roomInspection{}, errHostUnavailable
+		return roomInspection{}, roomdirectory.ErrUnavailable
 	}
 	return roomInspection{Room: roomInspectionDetails{ID: id, Name: item.definition.Name, Mode: item.definition.Mode, Node: r.node,
 		Capacity: occupancy.Capacity, Connected: occupancy.Connected, Reconnecting: occupancy.Reconnecting,

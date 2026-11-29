@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 func TestPostgresDashboardSummaryBoundsRemoteRoomPreviews(t *testing.T) {
@@ -24,7 +26,7 @@ func TestPostgresDashboardSummaryBoundsRemoteRoomPreviews(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		view, err := worker.create(ctx, owner.ID, CreateRoom{Name: fmt.Sprintf("Overview room %d", index), Mode: "listing"}, "", false)
+		view, err := worker.create(ctx, owner.ID, roomdirectory.CreateRoom{Name: fmt.Sprintf("Overview room %d", index), Mode: "listing"}, "", false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -32,9 +34,9 @@ func TestPostgresDashboardSummaryBoundsRemoteRoomPreviews(t *testing.T) {
 	}
 	slices.Sort(roomIDs)
 	type overview struct {
-		ActiveRooms int    `json:"active_rooms"`
-		SampledAt   string `json:"sampled_at"`
-		Node        Node   `json:"node"`
+		ActiveRooms int                `json:"active_rooms"`
+		SampledAt   string             `json:"sampled_at"`
+		Node        roomdirectory.Node `json:"node"`
 		Rooms       []dashboardPreview
 	}
 	var first, again overview

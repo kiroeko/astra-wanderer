@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 type occupancyQueryCounter struct {
@@ -75,19 +76,19 @@ func TestPostgresRoomOccupancyBatches(t *testing.T) {
 	revision := func() uint64 {
 		t.Helper()
 		var revision uint64
-		if err := store.db.QueryRowContext(ctx, `SELECT revision FROM live_topics WHERE topic = $1`, roomTopic).Scan(&revision); err != nil {
+		if err := store.db.QueryRowContext(ctx, `SELECT revision FROM live_topics WHERE topic = $1`, roomdirectory.Topic).Scan(&revision); err != nil {
 			t.Fatal(err)
 		}
 		return revision
 	}
-	checkRoom := func(expected RoomView, dirty bool) {
+	checkRoom := func(expected roomdirectory.RoomView, dirty bool) {
 		t.Helper()
-		got, err := scanRoom(store.db.QueryRowContext(ctx, `SELECT snapshot FROM hosted_rooms WHERE id = $1`, expected.ID))
-		want := occupancyPatch(expected)
+		got, err := roomdirectory.ScanRoom(store.db.QueryRowContext(ctx, `SELECT snapshot FROM hosted_rooms WHERE id = $1`, expected.ID))
+		want := roomdirectory.RoomOccupancy(expected)
 		if dirty {
-			want = roomOccupancyPatch{Connected: 11, Reconnecting: 12, Reserved: 13}
+			want = roomdirectory.Occupancy{Connected: 11, Reconnecting: 12, Reserved: 13}
 		}
-		if err != nil || occupancyPatch(got) != want || !got.Unlisted || got.Labels["phase"] != "database" ||
+		if err != nil || roomdirectory.RoomOccupancy(got) != want || !got.Unlisted || got.Labels["phase"] != "database" ||
 			got.ID != expected.ID || got.Name != expected.Name || got.Node != expected.Node || got.Mode != expected.Mode || got.Owner != account.ID {
 			t.Fatalf("occupancy or listing for %s: got %+v, want occupancy %+v, %v", expected.ID, got, want, err)
 		}
@@ -118,7 +119,7 @@ func TestPostgresRoomOccupancyBatches(t *testing.T) {
 		t.Logf("%s: %d rooms, %d SQL calls in %s", label, rooms, queries, time.Since(started))
 	}
 
-	exec(`INSERT INTO live_topics (topic) VALUES ($1) ON CONFLICT DO NOTHING`, roomTopic)
+	exec(`INSERT INTO live_topics (topic) VALUES ($1) ON CONFLICT DO NOTHING`, roomdirectory.Topic)
 	before := revision()
 	measure("stable row by row", rooms, baseline)
 	measure("stable batches", 3*batches, refresh)
@@ -146,7 +147,7 @@ func TestPostgresRoomOccupancyBatches(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer blocked.Rollback()
-	if _, err := blocked.ExecContext(ctx, `SELECT revision FROM live_topics WHERE topic = $1 FOR UPDATE`, roomTopic); err != nil {
+	if _, err := blocked.ExecContext(ctx, `SELECT revision FROM live_topics WHERE topic = $1 FOR UPDATE`, roomdirectory.Topic); err != nil {
 		t.Fatal(err)
 	}
 	work, done := context.WithTimeout(ctx, 100*time.Millisecond)
@@ -175,7 +176,7 @@ func TestPostgresRoomOccupancyBatches(t *testing.T) {
 	if err := refresh(); err != nil {
 		t.Fatal(err)
 	}
-	var firstPatch map[string]roomOccupancyPatch
+	var firstPatch map[string]roomdirectory.Occupancy
 	_, data := counter.measured()
 	if err := json.Unmarshal([]byte(data), &firstPatch); err != nil {
 		t.Fatal(err)
@@ -195,10 +196,10 @@ func TestPostgresRoomOccupancyBatches(t *testing.T) {
 
 	drift(tail.ID)
 	drift(foreign[0].ID)
-	patches := map[string]roomOccupancyPatch{tail.ID: occupancyPatch(tail), foreign[0].ID: occupancyPatch(foreign[0])}
+	patches := map[string]roomdirectory.Occupancy{tail.ID: roomdirectory.RoomOccupancy(tail), foreign[0].ID: roomdirectory.RoomOccupancy(foreign[0])}
 	before = revision()
 	stale := roomDirectory{node: dir.node, incarnation: rand.Text()}
-	if err := stale.patchOccupancies(ctx, store.db, patches); err != nil {
+	if err := roomdirectory.PatchOccupancy(ctx, store.db, stale.node.ID, stale.incarnation, patches); err != nil {
 		t.Fatal(err)
 	}
 	checkRoom(tail, true)
@@ -206,13 +207,13 @@ func TestPostgresRoomOccupancyBatches(t *testing.T) {
 	if revision() != before {
 		t.Fatal("stale incarnation advanced the live topic")
 	}
-	if err := dir.patchOccupancies(ctx, store.db, patches); err != nil {
+	if err := roomdirectory.PatchOccupancy(ctx, store.db, dir.node.ID, dir.incarnation, patches); err != nil {
 		t.Fatal(err)
 	}
 	checkRoom(tail, false)
 	checkRoom(foreign[0], true)
 	exec(`UPDATE room_hosts SET lease_until = clock_timestamp() - interval '1 second' WHERE id = $1`, other.node.ID)
-	if err := other.directory.patchOccupancies(ctx, store.db, patches); err != nil {
+	if err := roomdirectory.PatchOccupancy(ctx, store.db, other.directory.node.ID, other.directory.incarnation, patches); err != nil {
 		t.Fatal(err)
 	}
 	checkRoom(foreign[0], true)
@@ -221,7 +222,7 @@ func TestPostgresRoomOccupancyBatches(t *testing.T) {
 	}
 }
 
-func occupancyScaleHost(t *testing.T, ctx context.Context, store *Store, owner string, count int) (*Rooms, []RoomView) {
+func occupancyScaleHost(t *testing.T, ctx context.Context, store *Store, owner string, count int) (*Rooms, []roomdirectory.RoomView) {
 	t.Helper()
 	config := netcode.DefaultServerConfig(nil)
 	config.RequireReservations, config.MaxRooms = true, count
@@ -234,7 +235,7 @@ func occupancyScaleHost(t *testing.T, ctx context.Context, store *Store, owner s
 		Config:   netcode.DefaultRoomConfig(),
 		NewWorld: func([]byte) (netcode.World, error) { return idleWorld{}, nil },
 	}}
-	node := Node{ID: rand.Text(), API: "http://127.0.0.1:7080", UDP: "127.0.0.1:7000"}
+	node := roomdirectory.Node{ID: rand.Text(), API: "http://127.0.0.1:7080", UDP: "127.0.0.1:7000"}
 	host, err := NewRooms(network, node, []Mode{mode})
 	if err != nil {
 		t.Fatal(err)
@@ -243,7 +244,7 @@ func occupancyScaleHost(t *testing.T, ctx context.Context, store *Store, owner s
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = host.ReleaseHost(context.Background()) })
-	views := make([]RoomView, count)
+	views := make([]roomdirectory.RoomView, count)
 	ids := make([]string, count)
 	for i := range count {
 		id := fmt.Sprintf("%s-%04d", node.ID, i)
@@ -251,7 +252,7 @@ func occupancyScaleHost(t *testing.T, ctx context.Context, store *Store, owner s
 		if err != nil {
 			t.Fatal(err)
 		}
-		item := roomInstance{room: room, definition: CreateRoom{Name: "Occupancy fixture", Mode: mode.Key, Labels: map[string]string{"phase": "runtime"}}, owner: owner}
+		item := roomInstance{room: room, definition: roomdirectory.CreateRoom{Name: "Occupancy fixture", Mode: mode.Key, Labels: map[string]string{"phase": "runtime"}}, owner: owner}
 		host.items[id] = item
 		ids[i], views[i] = id, host.view(item)
 	}
@@ -272,7 +273,7 @@ func occupancyScaleHost(t *testing.T, ctx context.Context, store *Store, owner s
 }
 
 // Compare with the original per-room patch and subsequent live revision update.
-func publishOccupancyRowByRow(ctx context.Context, d *roomDirectory, view RoomView) error {
+func publishOccupancyRowByRow(ctx context.Context, d *roomDirectory, view roomdirectory.RoomView) error {
 	data, err := json.Marshal(map[string]any{
 		"accepting": view.Accepting, "capacity": view.Capacity, "connected": view.Connected,
 		"reconnecting": view.Reconnecting, "reserved": view.Reserved, "reservation_seconds": view.ReservationSeconds,
@@ -284,5 +285,5 @@ func publishOccupancyRowByRow(ctx context.Context, d *roomDirectory, view RoomVi
 		FROM room_hosts h WHERE h.id = r.host_id AND r.id = $2 AND h.id = $3 AND h.incarnation = $4
 		AND h.lease_until > clock_timestamp() AND NOT r.snapshot @> $1::jsonb`,
 		string(data), view.ID, d.node.ID, d.incarnation)
-	return markLiveChange(ctx, d.store.db, roomTopic, result, err)
+	return markLiveChange(ctx, d.store.db, roomdirectory.Topic, result, err)
 }

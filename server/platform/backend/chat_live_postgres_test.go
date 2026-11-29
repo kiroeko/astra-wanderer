@@ -15,6 +15,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/wire"
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 func TestPostgresChatLiveOrderedModes(t *testing.T) {
@@ -166,7 +167,7 @@ func TestPostgresChatLiveRoomUsesCurrentTransportLink(t *testing.T) {
 	_, entry, _ := lateRoomTestHost(t, ctx, entryStore, cluster, mode, "", nil)
 	owner, worker, transport := lateRoomTestHost(t, ctx, workerStore, cluster, mode, "", nil)
 	player, character := roomTestPlayer(t, ctx, entryStore)
-	view, err := owner.create(ctx, player.ID, CreateRoom{Name: "Chat delivery link", Mode: mode.Key}, "", false)
+	view, err := owner.create(ctx, player.ID, roomdirectory.CreateRoom{Name: "Chat delivery link", Mode: mode.Key}, "", false)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 func TestOperatorFactorReference(t *testing.T) {
@@ -37,7 +38,7 @@ func operatorTestHost(t *testing.T, db *Store, mfa *OperatorMFA) *httptest.Serve
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { network.Close() })
-	rooms, err := NewRooms(network, Node{ID: rand.Text(), API: "http://127.0.0.1:8081", UDP: "127.0.0.1:7777"}, []Mode{
+	rooms, err := NewRooms(network, roomdirectory.Node{ID: rand.Text(), API: "http://127.0.0.1:8081", UDP: "127.0.0.1:7777"}, []Mode{
 		{Key: "test", Options: netcode.RoomOptions{NewWorld: func([]byte) (netcode.World, error) { return idleWorld{}, nil },
 			Config: netcode.DefaultRoomConfig()}},
 	})

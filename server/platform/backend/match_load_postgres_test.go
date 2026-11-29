@@ -13,6 +13,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 func TestPostgresMatchHotQueueAcrossWindows(t *testing.T) {
@@ -465,7 +467,7 @@ func matchLoadHost(t *testing.T, ctx context.Context, store *Store, key string, 
 	t.Helper()
 	server := httptest.NewUnstartedServer(nil)
 	t.Cleanup(server.Close)
-	rooms, err := NewRooms(nil, Node{ID: rand.Text(), API: "http://" + server.Listener.Addr().String(), Role: NodeMatchmaker}, modes)
+	rooms, err := NewRooms(nil, roomdirectory.Node{ID: rand.Text(), API: "http://" + server.Listener.Addr().String(), Role: roomdirectory.NodeMatchmaker}, modes)
 	if err != nil {
 		t.Fatal(err)
 	}

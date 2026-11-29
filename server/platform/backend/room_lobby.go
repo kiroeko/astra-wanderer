@@ -14,6 +14,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 const (
@@ -23,7 +25,7 @@ const (
 
 type roomLobby struct {
 	key     string
-	query   roomQuery
+	query   roomdirectory.SearchQuery
 	clients map[*liveClient]struct{} // guarded by liveHub.mu
 
 	mu              sync.Mutex
@@ -47,12 +49,12 @@ func (f *roomLobbyFrame) eventSince(previous uint64) (string, []byte) {
 	return "rooms_snapshot", f.snapshot
 }
 
-func lobbyQueryKey(query roomQuery) string {
+func lobbyQueryKey(query roomdirectory.SearchQuery) string {
 	values := url.Values{
-		"mode": {query.mode}, "sort": {query.sort}, "limit": {strconv.Itoa(query.limit)},
-		"offset": {strconv.Itoa(query.offset)}, "min_seats": {strconv.Itoa(query.minSeats)},
+		"mode": {query.Mode}, "sort": {query.Sort}, "limit": {strconv.Itoa(query.Limit)},
+		"offset": {strconv.Itoa(query.Offset)}, "min_seats": {strconv.Itoa(query.MinSeats)},
 	}
-	for key, value := range query.labels {
+	for key, value := range query.Labels {
 		values.Set("label."+key, value)
 	}
 	return values.Encode()
@@ -71,7 +73,7 @@ func (l *roomLobby) refresh(ctx context.Context, rooms *Rooms, revision uint64, 
 	if err != nil {
 		return nil, false, err
 	}
-	next, err := buildRoomLobbyFrame(visible[:min(len(visible), l.query.limit)], previous)
+	next, err := buildRoomLobbyFrame(visible[:min(len(visible), l.query.Limit)], previous)
 	if err != nil {
 		return nil, false, err
 	}
@@ -83,7 +85,7 @@ func (l *roomLobby) refresh(ctx context.Context, rooms *Rooms, revision uint64, 
 	return next, true, nil
 }
 
-func buildRoomLobbyFrame(rooms []RoomView, previous *roomLobbyFrame) (*roomLobbyFrame, error) {
+func buildRoomLobbyFrame(rooms []roomdirectory.RoomView, previous *roomLobbyFrame) (*roomLobbyFrame, error) {
 	next := &roomLobbyFrame{revision: 1, rooms: make(map[string]json.RawMessage, len(rooms)), order: make([]string, 0, len(rooms))}
 	visible := make([]json.RawMessage, 0, len(rooms))
 	for _, room := range rooms {
@@ -188,11 +190,11 @@ func (a *API) streamRoomLobby(w http.ResponseWriter, r *http.Request) error {
 	defer a.live.unsubscribe(client)
 	var revision uint64
 	if a.rooms.directory != nil {
-		versions := map[string]uint64{roomTopic: 0}
+		versions := map[string]uint64{roomdirectory.Topic: 0}
 		if err := a.store.liveVersions(setup, versions); err != nil {
 			return err
 		}
-		revision = versions[roomTopic]
+		revision = versions[roomdirectory.Topic]
 	}
 	frame, changed, err := client.lobby.refresh(setup, a.rooms, revision, a.rooms.directory == nil)
 	if err != nil {

@@ -6,10 +6,11 @@ import (
 	"testing"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 func TestRegionOperationalMetricsBoundedSeriesAndDashboardDetails(t *testing.T) {
-	first := ManagedRoom{RoomView: RoomView{ID: "private-room"}, Metrics: netcode.RoomMetrics{Region: &netcode.RegionMetrics{
+	first := ManagedRoom{RoomView: roomdirectory.RoomView{ID: "private-room"}, Metrics: netcode.RoomMetrics{Region: &netcode.RegionMetrics{
 		WindowTicks: 30, TickRate: 60, Changes: 12, Events: 4, PatchPackets: 6, PatchBytes: 100, BackpressuredSeatTicks: 3,
 		HotCells:           []netcode.RegionHotCell{{Space: 3, X: -175, Z: 9, Players: 5, Subscribers: 7}},
 		SubscribedHotCells: []netcode.RegionHotCell{{Space: 3, X: -174, Z: 9, Subscribers: 8, Records: 15}},

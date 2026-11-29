@@ -12,6 +12,8 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 const (
@@ -166,9 +168,9 @@ type matchQueueView struct {
 }
 
 type matchQueueReport struct {
-	Node          Node             `json:"node"`
-	WindowSeconds int              `json:"window_seconds"`
-	Queues        []matchQueueView `json:"queues"`
+	Node          roomdirectory.Node `json:"node"`
+	WindowSeconds int                `json:"window_seconds"`
+	Queues        []matchQueueView   `json:"queues"`
 }
 
 func (m *Matchmaker) playerQueueReport(ctx context.Context) (matchQueueOccupancyView, error) {

@@ -17,6 +17,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game/catalog"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 type duration time.Duration
@@ -41,7 +42,7 @@ type hostSettings struct {
 	TrustedProxyCIDRs       []netip.Prefix              `json:"trusted_proxy_cidrs"`
 	AdminOrigin             string                      `json:"admin_origin"`
 	Node                    string                      `json:"node"`
-	Role                    backend.NodeRole            `json:"role"`
+	Role                    roomdirectory.NodeRole      `json:"role"`
 	Cluster                 bool                        `json:"cluster"`
 	Placement               backend.HostPlacementConfig `json:"placement"`
 	ClusterKey              string                      `json:"cluster_key"`
@@ -107,7 +108,7 @@ func defaultServeSettings() serveSettings {
 		Version:  1,
 		Database: databaseSettings{Host: "127.0.0.1", Port: 5432},
 		Redis:    redisSettings{Channel: "astra:live:v1"},
-		Host: hostSettings{HTTP: "127.0.0.1:7080", UDP: "127.0.0.1:7000", Node: "local", Role: backend.NodeCombined, TrustedProxyCIDRs: []netip.Prefix{}, Drain: duration(3 * time.Second), RewardCommitTimeout: duration(backend.DefaultRewardCommitTimeout),
+		Host: hostSettings{HTTP: "127.0.0.1:7080", UDP: "127.0.0.1:7000", Node: "local", Role: roomdirectory.NodeCombined, TrustedProxyCIDRs: []netip.Prefix{}, Drain: duration(3 * time.Second), RewardCommitTimeout: duration(backend.DefaultRewardCommitTimeout),
 			EffectJournalDirectory: "state/effects", EffectJournalMaxPending: 8192},
 		Network: networkSettings{
 			PollInterval: duration(n.PollInterval), JoinTimeout: duration(n.JoinTimeout),
@@ -178,7 +179,7 @@ func loadServeSettings(args []string) (serveSettings, error) {
 	if !c.Host.Role.Valid() {
 		return c, errors.New("host.role must be combined, matchmaker or room")
 	}
-	if c.Host.Role != backend.NodeCombined && !c.Host.Cluster {
+	if c.Host.Role != roomdirectory.NodeCombined && !c.Host.Cluster {
 		return c, errors.New("host.role matchmaker or room requires host.cluster")
 	}
 	if c.Gameplay.ArenaRecovery && !c.Host.Cluster {

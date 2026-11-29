@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 func TestPostgresWorldMutationFencesHostAndRollsBackEffects(t *testing.T) {
@@ -30,7 +31,7 @@ func TestPostgresWorldMutationFencesHostAndRollsBackEffects(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer h.Close()
-	rooms, err := NewRooms(h, Node{ID: rand.Text(), API: "http://127.0.0.1:7080", UDP: "127.0.0.1:7000"}, []Mode{{
+	rooms, err := NewRooms(h, roomdirectory.Node{ID: rand.Text(), API: "http://127.0.0.1:7080", UDP: "127.0.0.1:7000"}, []Mode{{
 		Key: "test", Persistent: true, Options: netcode.RoomOptions{Initial: []byte(`{}`), Config: netcode.DefaultRoomConfig(),
 			NewWorld: func([]byte) (netcode.World, error) { return idleWorld{}, nil }},
 	}})
@@ -42,7 +43,7 @@ func TestPostgresWorldMutationFencesHostAndRollsBackEffects(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { rooms.ReleaseHost(context.Background()) })
-	view, err := rooms.create(ctx, owner.ID, CreateRoom{Name: "World", Mode: "test"}, "", false)
+	view, err := rooms.create(ctx, owner.ID, roomdirectory.CreateRoom{Name: "World", Mode: "test"}, "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +66,7 @@ func TestPostgresWorldMutationFencesHostAndRollsBackEffects(t *testing.T) {
 	if _, err := store.DB().ExecContext(ctx, "UPDATE room_hosts SET lease_until = statement_timestamp() WHERE id = $1", rooms.node.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := rooms.updateWorld(ctx, member, change); !errors.Is(err, errHostUnavailable) {
+	if err := rooms.updateWorld(ctx, member, change); !errors.Is(err, roomdirectory.ErrUnavailable) {
 		t.Fatalf("expired host mutated a persistent world: %v", err)
 	}
 	world, err := store.world(ctx, view.WorldID)

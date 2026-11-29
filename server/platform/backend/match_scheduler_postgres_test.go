@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 func TestPostgresMatchSchedulerUsesDurableConfirmationAcrossRoles(t *testing.T) {
@@ -30,7 +31,7 @@ func TestPostgresMatchSchedulerUsesDurableConfirmationAcrossRoles(t *testing.T) 
 			return MatchRoomPlan{RoomName: "Coordinator planned match"}, nil
 		},
 	})
-	coordinator, err := NewRooms(nil, Node{ID: rand.Text(), API: "http://127.0.0.1:7980", Role: NodeMatchmaker}, []Mode{mode})
+	coordinator, err := NewRooms(nil, roomdirectory.Node{ID: rand.Text(), API: "http://127.0.0.1:7980", Role: roomdirectory.NodeMatchmaker}, []Mode{mode})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -211,7 +211,7 @@
 [event]: ../../../server/platform/backend/tournaments.go#L226
 [storage]: ../../../server/platform/backend/storage.go#L135
 [rooms]: ../../../server/platform/backend/http.go#L352
-[room-search]: ../../../server/platform/backend/room_search.go#L53
+[room-search]: ../../../server/platform/services/rooms/directory/search.go
 [parties]: ../../../server/platform/backend/http_parties.go#L7
 [party-store]: ../../../server/platform/backend/parties.go#L208
 [matchmaker]: ../../../server/platform/backend/matchmaker.go#L17

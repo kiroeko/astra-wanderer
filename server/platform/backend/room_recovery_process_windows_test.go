@@ -19,6 +19,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/core/gns"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/wire"
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -42,7 +43,7 @@ func recoveryNativeHost(t *testing.T, ctx context.Context, store *Store, lib *gn
 		Config: netcode.DefaultRoomConfig(), Recovery: &netcode.RoomRecovery{},
 		NewWorld: func([]byte) (netcode.World, error) { return &recoveryTestWorld{}, nil }}}
 	address := fmt.Sprintf("127.0.0.1:%d", socket.Port())
-	rooms, err := NewRooms(network, Node{ID: rand.Text(), API: "http://" + address, UDP: address, DirectIP: true}, []Mode{mode})
+	rooms, err := NewRooms(network, roomdirectory.Node{ID: rand.Text(), API: "http://" + address, UDP: address, DirectIP: true}, []Mode{mode})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +80,7 @@ func TestPostgresRoomCheckpointSourceProcess(t *testing.T) {
 		character.roomAccess = &roomAccessRef{Session: session.SessionID}
 		players[i] = character
 	}
-	view, err := host.create(ctx, players[0].AccountID, CreateRoom{Name: "Recovery process", Mode: mode.Key}, rand.Text(), false)
+	view, err := host.create(ctx, players[0].AccountID, roomdirectory.CreateRoom{Name: "Recovery process", Mode: mode.Key}, rand.Text(), false)
 	if err != nil {
 		t.Fatal(err)
 	}

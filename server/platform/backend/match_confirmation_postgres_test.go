@@ -11,6 +11,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 func createConfirmationParty(t *testing.T, ctx context.Context, store *Store, entry, worker *httptest.Server) (Session, Session, string) {
@@ -229,7 +231,7 @@ func TestPostgresMatchConfirmationAcrossHosts(t *testing.T) {
 		t.Fatalf("confirmed group did not reserve three seats: %d %v", seats, err)
 	}
 	direct, directCharacter := roomTestPlayer(t, ctx, store)
-	existing, err := workerRooms.create(ctx, direct.ID, CreateRoom{Name: "Direct reservation", Mode: mode}, "", false)
+	existing, err := workerRooms.create(ctx, direct.ID, roomdirectory.CreateRoom{Name: "Direct reservation", Mode: mode}, "", false)
 	if err != nil {
 		t.Fatal(err)
 	}

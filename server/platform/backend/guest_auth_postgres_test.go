@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 const (
@@ -43,9 +44,9 @@ func TestPostgresGuestUpgradePreservesProgressAcrossHosts(t *testing.T) {
 	character, object := saveGuestFixture(t, ctx, left, leftStore, created)
 	assertGuestFixture(t, ctx, right, resumed, character, object)
 	go func() { _ = left.Config.Handler.(*API).rooms.network.Run(ctx) }()
-	var room RoomView
+	var room roomdirectory.RoomView
 	guestTestRequest(t, ctx, left, http.MethodPost, "/v1/rooms", created.AccessToken,
-		CreateRoom{Name: "Guest fixture room", Mode: "guest-fixture"}, http.StatusCreated, &room)
+		roomdirectory.CreateRoom{Name: "Guest fixture room", Mode: "guest-fixture"}, http.StatusCreated, &room)
 	reserve := func() JoinGrant {
 		t.Helper()
 		var grant JoinGrant
@@ -198,7 +199,7 @@ func guestTestHost(t *testing.T, store *Store, configure func(*APIOptions)) *htt
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = network.Close() })
-	rooms, err := NewRooms(network, Node{ID: rand.Text(), API: "http://127.0.0.1:8081", UDP: "127.0.0.1:7777"}, []Mode{useMatchPolicy("guest-fixture", MatchPolicy{})})
+	rooms, err := NewRooms(network, roomdirectory.Node{ID: rand.Text(), API: "http://127.0.0.1:8081", UDP: "127.0.0.1:7777"}, []Mode{useMatchPolicy("guest-fixture", MatchPolicy{})})
 	if err != nil {
 		t.Fatal(err)
 	}

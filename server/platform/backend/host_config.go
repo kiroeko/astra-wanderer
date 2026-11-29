@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 type HostConfigSource string
@@ -93,7 +94,7 @@ type hostFeatureConfig struct {
 }
 
 type hostConfigView struct {
-	Node                       Node                  `json:"node"`
+	Node                       roomdirectory.Node    `json:"node"`
 	Source                     HostConfigSource      `json:"source"`
 	FormatVersion              int                   `json:"format_version,omitempty"`
 	HTTP                       hostHTTPConfig        `json:"http"`
@@ -178,11 +179,11 @@ func reportRate(ticks, interval uint32) float64 {
 	return float64(ticks) / float64(interval)
 }
 
-func (a *API) hostNodes(ctx context.Context) ([]Node, error) {
+func (a *API) hostNodes(ctx context.Context) ([]roomdirectory.Node, error) {
 	if a.rooms.directory == nil {
-		return []Node{a.rooms.node}, nil
+		return []roomdirectory.Node{a.rooms.node}, nil
 	}
-	return a.rooms.directory.hosts(ctx)
+	return a.rooms.directory.projection().Hosts(ctx)
 }
 
 func (a *API) registerHostConfig() {

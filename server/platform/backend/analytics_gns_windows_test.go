@@ -17,6 +17,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/core/gns"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/wire"
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -86,7 +87,7 @@ func TestPostgresSeatAnalyticsGNS(t *testing.T) {
 		stopDispatch()
 		events.Wait()
 	}()
-	rooms, err := NewRooms(network, Node{ID: "native-seat-fixture", API: "http://127.0.0.1:8080",
+	rooms, err := NewRooms(network, roomdirectory.Node{ID: "native-seat-fixture", API: "http://127.0.0.1:8080",
 		UDP: fmt.Sprintf("127.0.0.1:%d", endpoint.Port())}, []Mode{{Key: "fixture", Options: netcode.RoomOptions{
 		Config: roomConfig, NewWorld: func([]byte) (netcode.World, error) { return analyticsGNSWorld{}, nil },
 		ObserveSeats: analytics.Observer("fixture"), Active: online.Load,
@@ -99,7 +100,7 @@ func TestPostgresSeatAnalyticsGNS(t *testing.T) {
 		t.Fatal(err)
 	}
 	owner := roomTestSession(t, ctx, store, Player, "game")
-	view, err := rooms.Create(ctx, owner.ID, CreateRoom{Name: "Lifecycle fixture", Mode: "fixture"}, "")
+	view, err := rooms.Create(ctx, owner.ID, roomdirectory.CreateRoom{Name: "Lifecycle fixture", Mode: "fixture"}, "")
 	if err != nil {
 		t.Fatal(err)
 	}

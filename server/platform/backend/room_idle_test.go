@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 type idleTransport struct{}
@@ -37,13 +38,13 @@ func TestOrdinaryIdleRoomReleasesItsHostSlot(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer server.Close()
-	rooms, err := NewRooms(server, Node{ID: "idle", API: "http://127.0.0.1:7080", UDP: "127.0.0.1:7000"},
+	rooms, err := NewRooms(server, roomdirectory.Node{ID: "idle", API: "http://127.0.0.1:7080", UDP: "127.0.0.1:7000"},
 		[]Mode{{Key: "idle", Options: netcode.RoomOptions{Config: netcode.DefaultRoomConfig(),
 			NewWorld: func([]byte) (netcode.World, error) { return idleWorld{}, nil }}}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	request := CreateRoom{Name: "Unused", Mode: "idle"}
+	request := roomdirectory.CreateRoom{Name: "Unused", Mode: "idle"}
 	view, err := rooms.Create(t.Context(), "owner", request, "")
 	if err != nil {
 		t.Fatal(err)

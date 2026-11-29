@@ -3,12 +3,14 @@ package backend
 import (
 	"context"
 	"net/http"
+
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 type roomSeatLocation struct {
-	State      string `json:"state"`
-	Generation string `json:"authority_generation,omitempty"`
-	Node       *Node  `json:"node,omitempty"`
+	State      string              `json:"state"`
+	Generation string              `json:"authority_generation,omitempty"`
+	Node       *roomdirectory.Node `json:"node,omitempty"`
 }
 
 func (r *Rooms) recoveryGeneration(mode Mode) string {
@@ -31,7 +33,7 @@ func (a *API) locateRoomSeat(w http.ResponseWriter, request *http.Request, user 
 func (s *Store) roomSeatLocation(ctx context.Context, room, character string, user Identity) (roomSeatLocation, error) {
 	var ready, pending bool
 	var generation string
-	var node Node
+	var node roomdirectory.Node
 	// One database view resolves the current authority and fences both full
 	// account revocation and a single revoked login. While staging, the endpoint
 	// is intentionally omitted even if the caller held the original grant.

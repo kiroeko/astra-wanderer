@@ -5,6 +5,8 @@ import (
 	"context"
 	"fmt"
 	"slices"
+
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 // HostPlacementConfig describes this host's location and resource limits for
@@ -39,7 +41,7 @@ type HostPlacementRequest struct {
 // HostCandidate is an eligible host's snapshot. Resource readings may be
 // absent when the platform cannot measure them.
 type HostCandidate struct {
-	Node                         Node
+	Node                         roomdirectory.Node
 	Region                       string
 	Rooms, RoomLimit             int
 	Connections, ConnectionLimit int
@@ -52,7 +54,7 @@ type HostCandidate struct {
 type HostPlacementPolicy func(context.Context, HostPlacementRequest, []HostCandidate) ([]string, error)
 
 func selectPlacementHosts(ctx context.Context, localID string, request HostPlacementRequest,
-	candidates []HostCandidate, policy HostPlacementPolicy) ([]Node, error) {
+	candidates []HostCandidate, policy HostPlacementPolicy) ([]roomdirectory.Node, error) {
 	ordered := slices.Clone(candidates)
 	if policy == nil {
 		slices.SortFunc(ordered, func(a, b HostCandidate) int {
@@ -73,14 +75,14 @@ func selectPlacementHosts(ctx context.Context, localID string, request HostPlace
 				cmp.Compare(a.Node.ID, b.Node.ID),
 			)
 		})
-		hosts := make([]Node, 0, len(ordered))
+		hosts := make([]roomdirectory.Node, 0, len(ordered))
 		for _, candidate := range ordered {
 			hosts = append(hosts, candidate.Node)
 		}
 		return hosts, nil
 	}
 
-	byID := make(map[string]Node, len(ordered))
+	byID := make(map[string]roomdirectory.Node, len(ordered))
 	for i := range ordered {
 		candidate := &ordered[i]
 		byID[candidate.Node.ID] = candidate.Node
@@ -95,7 +97,7 @@ func selectPlacementHosts(ctx context.Context, localID string, request HostPlace
 	if err != nil {
 		return nil, err
 	}
-	hosts := make([]Node, 0, len(ids))
+	hosts := make([]roomdirectory.Node, 0, len(ids))
 	for _, id := range ids {
 		host, eligible := byID[id]
 		if !eligible {
@@ -111,7 +113,7 @@ func callHostPlacement(ctx context.Context, policy HostPlacementPolicy, request 
 	candidates []HostCandidate) (ids []string, err error) {
 	defer func() {
 		if recover() != nil {
-			err = fmt.Errorf("host placement policy panicked: %w", errHostUnavailable)
+			err = fmt.Errorf("host placement policy panicked: %w", roomdirectory.ErrUnavailable)
 		}
 	}()
 	return policy(ctx, request, candidates)

@@ -17,6 +17,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/core/gns"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/wire"
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -62,7 +63,7 @@ func TestPostgresRealtimeDisconnectNativeGNS(t *testing.T) {
 	entry, entryHTTP := disconnectTestHost(t, ctx, first, cluster, mode, nil, "", APIOptions{}, nil)
 	worker, _ := disconnectTestHost(t, ctx, second, cluster, mode, network, udp, APIOptions{Events: handler}, nil)
 	target, sibling := presenceTestSessions(t, ctx, first)
-	room, err := worker.rooms.Create(ctx, target.ID, CreateRoom{Name: "Targeted disconnect", Mode: mode.Key}, rand.Text())
+	room, err := worker.rooms.Create(ctx, target.ID, roomdirectory.CreateRoom{Name: "Targeted disconnect", Mode: mode.Key}, rand.Text())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 func TestPostgresRoomLookupAcrossHosts(t *testing.T) {
@@ -39,7 +41,7 @@ func TestPostgresRoomLookupAcrossHosts(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		var got []RoomView
+		var got []roomdirectory.RoomView
 		roomTestRequest(t, ctx, host, http.MethodPost, path, viewer.AccessToken, string(body), http.StatusOK, &got)
 		if got == nil || !slices.Equal(lookupRoomIDs(got), expected) {
 			t.Fatalf("room discovery got %v, want %v", lookupRoomIDs(got), expected)
@@ -120,14 +122,14 @@ func TestRoomLookupLocalVisibility(t *testing.T) {
 
 func makeLookupRoom(t *testing.T, ctx context.Context, rooms *Rooms, owner, mode, parent string, unlisted bool) string {
 	t.Helper()
-	room, err := rooms.createRoom(ctx, owner, CreateRoom{Name: "Lookup fixture", Mode: mode, Unlisted: unlisted}, "", false, parent, "")
+	room, err := rooms.createRoom(ctx, owner, roomdirectory.CreateRoom{Name: "Lookup fixture", Mode: mode, Unlisted: unlisted}, "", false, parent, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	return room.ID
 }
 
-func lookupRoomIDs(rooms []RoomView) []string {
+func lookupRoomIDs(rooms []roomdirectory.RoomView) []string {
 	ids := make([]string, len(rooms))
 	for index, room := range rooms {
 		ids[index] = room.ID

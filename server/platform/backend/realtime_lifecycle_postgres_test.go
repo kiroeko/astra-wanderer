@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 func waitRealtimeLifecycle(t *testing.T, ctx context.Context, observations <-chan PlatformEvent) PlatformEvent {
@@ -37,7 +38,7 @@ func realtimeLifecycleHost(t *testing.T, ctx context.Context, store *Store, even
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = network.Close() })
-	rooms, err := NewRooms(network, Node{ID: rand.Text(), API: "http://127.0.0.1:8080", UDP: "127.0.0.1:7000"},
+	rooms, err := NewRooms(network, roomdirectory.Node{ID: rand.Text(), API: "http://127.0.0.1:8080", UDP: "127.0.0.1:7000"},
 		[]Mode{useMatchPolicy("fixture", MatchPolicy{})})
 	if err != nil {
 		t.Fatal(err)

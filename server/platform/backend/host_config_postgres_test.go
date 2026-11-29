@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 func TestPostgresHostConfigScopeAndRouting(t *testing.T) {
@@ -43,10 +44,10 @@ func TestPostgresHostConfigScopeAndRouting(t *testing.T) {
 		report.Modes[1].Key != "manual" || report.Modes[1].RecordIntervalTicks != 0 || report.Modes[1].RecordHz != 0 {
 		t.Fatalf("wrong effective settings for selected runtime: %+v", report)
 	}
-	var nodes []Node
+	var nodes []roomdirectory.Node
 	roomTestRequest(t, ctx, entry, http.MethodGet, path+"/nodes", operator.AccessToken, "", 200, &nodes)
 	for _, expected := range []string{first.node.ID, second.node.ID} {
-		if !slices.ContainsFunc(nodes, func(node Node) bool { return node.ID == expected }) {
+		if !slices.ContainsFunc(nodes, func(node roomdirectory.Node) bool { return node.ID == expected }) {
 			t.Fatalf("expected live node %s among %+v", expected, nodes)
 		}
 	}

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 const checkpointRecoveryWindow = 45 * time.Second
@@ -34,12 +35,13 @@ const roomRetainsCheckpoint = `EXISTS (SELECT 1 FROM hosted_room_checkpoints cp
 const hostRetainsCheckpoints = `EXISTS (SELECT 1 FROM hosted_rooms r WHERE r.host_id = h.id AND ` + roomRetainsCheckpoint + `)`
 
 type retainedRoomCheckpoint struct {
+	matchRoom                       bool
 	room, mode, source, incarnation string
 	data                            []byte
 	digest                          [sha256.Size]byte
-	view                            RoomView
+	view                            roomdirectory.RoomView
 	requestKey                      string
-	original                        CreateRoom
+	original                        roomdirectory.CreateRoom
 	recoverUntil                    time.Time
 }
 
@@ -166,7 +168,7 @@ func (d *roomDirectory) loadRecoveryCandidate(ctx context.Context, id string) (r
 		WHERE r.id = $1 AND r.checkpoint_enabled AND `+eligibleRecoverySource+` AND cp.recover_until > clock_timestamp()
 		AND `+recentRecoveryImage, id, checkpointLeaseLagSeconds).
 		Scan(&candidate.room, &candidate.mode, &candidate.source, &candidate.incarnation, &candidate.data, &digest,
-			&snapshot, &candidate.requestKey, &original, &candidate.view.matchRoom, &candidate.recoverUntil)
+			&snapshot, &candidate.requestKey, &original, &candidate.matchRoom, &candidate.recoverUntil)
 	if IsMissing(err) {
 		return retainedRoomCheckpoint{}, ErrNotFound
 	}
@@ -220,7 +222,7 @@ func (d *roomDirectory) claimRecovery(ctx context.Context, candidate retainedRoo
 			return roomRecoveryClaim{}, err
 		}
 		if !slices.Contains(locked, d.node.ID) {
-			return roomRecoveryClaim{}, errHostUnavailable
+			return roomRecoveryClaim{}, roomdirectory.ErrUnavailable
 		}
 		var lease time.Time
 		var capacity int
@@ -241,7 +243,7 @@ func (d *roomDirectory) claimRecovery(ctx context.Context, candidate retainedRoo
 			return claim, nil
 		}
 		if candidate.source != d.node.ID && len(locked) != 2 {
-			return roomRecoveryClaim{}, errHostUnavailable
+			return roomRecoveryClaim{}, roomdirectory.ErrUnavailable
 		}
 		var used int
 		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM hosted_rooms WHERE host_id = $1`, d.node.ID).Scan(&used); err != nil {
@@ -267,7 +269,7 @@ func (d *roomDirectory) claimRecovery(ctx context.Context, candidate retainedRoo
 		if _, err := tx.ExecContext(ctx, `DELETE FROM room_listings WHERE room_id = $1`, candidate.room); err != nil {
 			return roomRecoveryClaim{}, err
 		}
-		return claim, markLive(ctx, tx, roomTopic)
+		return claim, markLive(ctx, tx, roomdirectory.Topic)
 	})
 }
 
@@ -312,7 +314,7 @@ func (d *roomDirectory) publishRecovery(ctx context.Context, claim roomRecoveryC
 		return err
 	}
 	ready := room.Occupancy()
-	occupancy, err := json.Marshal(roomOccupancyPatch{Capacity: ready.Capacity, Connected: ready.Connected, Reconnecting: ready.Reconnecting,
+	occupancy, err := json.Marshal(roomdirectory.Occupancy{Capacity: ready.Capacity, Connected: ready.Connected, Reconnecting: ready.Reconnecting,
 		Reserved: ready.Reserved, Accepting: ready.Accepting, ReservationSeconds: int(ready.ReservationTTL / time.Second)})
 	if err != nil {
 		return err
@@ -376,7 +378,7 @@ func (d *roomDirectory) publishRecovery(ctx context.Context, claim roomRecoveryC
 		if _, err := tx.ExecContext(ctx, `INSERT INTO room_listings (room_id) VALUES ($1) ON CONFLICT (room_id) DO NOTHING`, claim.room); err != nil {
 			return struct{}{}, err
 		}
-		return struct{}{}, markLive(ctx, tx, roomTopic)
+		return struct{}{}, markLive(ctx, tx, roomdirectory.Topic)
 	})
 	return err
 }
@@ -390,7 +392,7 @@ func (d *roomDirectory) dropAbandonedRecoveryStages(ctx context.Context) error {
 			WHERE NOT room.recovery_ready AND cp.recover_until <= clock_timestamp()
 			ORDER BY room.id LIMIT 32 FOR UPDATE OF room SKIP LOCKED
 		) expired WHERE r.id = expired.id AND NOT r.recovery_ready`)
-		return struct{}{}, markLiveChange(ctx, tx, roomTopic, removed, err)
+		return struct{}{}, markLiveChange(ctx, tx, roomdirectory.Topic, removed, err)
 	})
 	return err
 }
@@ -407,7 +409,7 @@ func checkRecoveryResultBoundary(ctx context.Context, tx *sql.Tx, identity netco
 
 func recoveryOwnershipError(err error) error {
 	if IsMissing(err) {
-		return errHostUnavailable
+		return roomdirectory.ErrUnavailable
 	}
 	return err
 }
@@ -418,7 +420,7 @@ func requireRecoveryRow(result sql.Result, err error) error {
 	}
 	changed, err := result.RowsAffected()
 	if err == nil && changed != 1 {
-		return errHostUnavailable
+		return roomdirectory.ErrUnavailable
 	}
 	return err
 }

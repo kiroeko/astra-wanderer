@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 func TestPostgresJoinOrCreateConvergesAcrossHosts(t *testing.T) {
@@ -36,13 +37,13 @@ func TestPostgresJoinOrCreateConvergesAcrossHosts(t *testing.T) {
 	}
 	phase := rand.Text()
 	filter := JoinRoomFilter{Mode: "listing", Labels: map[string]string{"phase": phase, "zone": "west"}}
-	hidden, err := second.create(ctx, players[0].session.ID, CreateRoom{
+	hidden, err := second.create(ctx, players[0].session.ID, roomdirectory.CreateRoom{
 		Name: "Hidden", Mode: filter.Mode, Labels: filter.Labels, Unlisted: true,
 	}, "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	locked, err := second.create(ctx, players[0].session.ID, CreateRoom{
+	locked, err := second.create(ctx, players[0].session.ID, roomdirectory.CreateRoom{
 		Name: "Locked", Mode: filter.Mode, Labels: filter.Labels,
 	}, "", false)
 	if err != nil {
@@ -96,7 +97,7 @@ func TestPostgresJoinOrCreateConvergesAcrossHosts(t *testing.T) {
 			t.Fatalf("same filters allocated different rooms: %+v", granted)
 		}
 	}
-	fresh, err := first.directory.search(ctx, "", roomQuery{mode: filter.Mode, labels: filter.Labels, limit: 32})
+	fresh, err := first.directory.projection().Search(ctx, "", roomdirectory.SearchQuery{Mode: filter.Mode, Labels: filter.Labels, Limit: 32})
 	if err != nil || len(fresh) != 2 {
 		t.Fatalf("search should see exactly the original locked room and one new public room: %v %v", fresh, err)
 	}
@@ -121,7 +122,7 @@ func TestPostgresJoinOrCreateConvergesAcrossHosts(t *testing.T) {
 	}
 	different := map[string]string{"phase": phase, "zone": "east"}
 	split := request(worker, players[7], different, http.StatusCreated)
-	if split.Room.ID == target.ID || split.Room.ID == next.Room.ID || !matchesLabels(split.Room.Labels, different) {
+	if split.Room.ID == target.ID || split.Room.ID == next.Room.ID || !roomdirectory.MatchesLabels(split.Room.Labels, different) {
 		t.Fatalf("a different label group entered the wrong room: %+v", split)
 	}
 }
@@ -133,7 +134,7 @@ func TestPostgresJoinOrCreateFencesLateRemoteCreate(t *testing.T) {
 	first, second, _ := roomTestHosts(t, ctx, store)
 	go func() { _ = first.network.Run(ctx) }()
 	session, character := roomTestPlayer(t, ctx, store)
-	if _, err := first.create(ctx, session.ID, CreateRoom{Name: "Loading host", Mode: "listing"}, "", false); err != nil {
+	if _, err := first.create(ctx, session.ID, roomdirectory.CreateRoom{Name: "Loading host", Mode: "listing"}, "", false); err != nil {
 		t.Fatal(err)
 	}
 
@@ -160,7 +161,7 @@ func TestPostgresJoinOrCreateFencesLateRemoteCreate(t *testing.T) {
 	if err != nil || !lost.Load() || grant.Room.Node.ID != second.node.ID {
 		t.Fatalf("remote-create reply loss did not recover the committed room: %+v %v", grant, err)
 	}
-	rooms, err := first.directory.search(ctx, "", roomQuery{mode: filter.Mode, labels: filter.Labels, limit: 32})
+	rooms, err := first.directory.projection().Search(ctx, "", roomdirectory.SearchQuery{Mode: filter.Mode, Labels: filter.Labels, Limit: 32})
 	if err != nil || len(rooms) != 1 || rooms[0].ID != grant.Room.ID {
 		t.Fatalf("remote reply loss produced a duplicate allocation: %v %v", rooms, err)
 	}
@@ -172,14 +173,14 @@ func TestPostgresJoinOrCreateFencesLateRemoteCreate(t *testing.T) {
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("did not establish then release the canceled coordinator claim: %v", err)
 	}
-	_, err = hostCall[RoomView](ctx, first.directory, second.node, http.MethodPost, "/internal/v1/rooms", remoteRoomAllocation{
+	_, err = hostCall[roomdirectory.RoomView](ctx, first.directory, second.node, http.MethodPost, "/internal/v1/rooms", remoteRoomAllocation{
 		Owner: session.ID, RequestID: lateToken, JoinFilterKey: filter.key(),
-		Request: CreateRoom{Name: "Late request", Mode: filter.Mode, Labels: filter.Labels},
+		Request: roomdirectory.CreateRoom{Name: "Late request", Mode: filter.Mode, Labels: filter.Labels},
 	})
-	if !errors.Is(err, errHostUnavailable) {
+	if !errors.Is(err, roomdirectory.ErrUnavailable) {
 		t.Fatalf("released coordinator published a late duplicate room: %v", err)
 	}
-	rooms, err = first.directory.search(ctx, "", roomQuery{mode: filter.Mode, labels: filter.Labels, limit: 32})
+	rooms, err = first.directory.projection().Search(ctx, "", roomdirectory.SearchQuery{Mode: filter.Mode, Labels: filter.Labels, Limit: 32})
 	if err != nil || len(rooms) != 1 {
 		t.Fatalf("late remote creation changed the durable room directory: %v %v", rooms, err)
 	}
@@ -206,7 +207,7 @@ func TestPostgresJoinOrCreateBatchesFullRoomsAndReusesExpiredSeat(t *testing.T) 
 
 	rooms := make([]string, 0, 3)
 	for range 3 {
-		room, err := second.create(ctx, owner.ID, CreateRoom{Name: "Full room", Mode: mode.Key, Labels: filter.Labels}, "", false)
+		room, err := second.create(ctx, owner.ID, roomdirectory.CreateRoom{Name: "Full room", Mode: mode.Key, Labels: filter.Labels}, "", false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -268,7 +269,7 @@ func TestPostgresJoinOrCreateBatchesFullRoomsAndReusesExpiredSeat(t *testing.T) 
 		t.Fatalf("join probed full rooms individually: candidate calls=%d, targeted calls=%d, admissions=%d",
 			calls, targetedCalls, admissions.Load())
 	}
-	publishedRooms, err := first.directory.search(ctx, "", roomQuery{mode: mode.Key, labels: filter.Labels, limit: 32})
+	publishedRooms, err := first.directory.projection().Search(ctx, "", roomdirectory.SearchQuery{Mode: mode.Key, Labels: filter.Labels, Limit: 32})
 	if err != nil || len(publishedRooms) != len(rooms) {
 		t.Fatalf("stale occupancy led to a new room: %+v, %v", publishedRooms, err)
 	}
@@ -283,12 +284,12 @@ func TestPostgresJoinOrCreateRecoversLostCandidateReply(t *testing.T) {
 	owner, _ := roomTestPlayer(t, ctx, store)
 	_, member := roomTestPlayer(t, ctx, store)
 	filter := JoinRoomFilter{Mode: "listing", Labels: map[string]string{"phase": rand.Text()}}
-	room, err := second.create(ctx, owner.ID, CreateRoom{Name: "Remote", Mode: filter.Mode, Labels: filter.Labels}, "", false)
+	room, err := second.create(ctx, owner.ID, roomdirectory.CreateRoom{Name: "Remote", Mode: filter.Mode, Labels: filter.Labels}, "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// The selected host still owns another eligible room after this listing becomes private.
-	changes, err := second.create(ctx, owner.ID, CreateRoom{Name: "Listing edit", Mode: filter.Mode, Labels: filter.Labels}, "", false)
+	changes, err := second.create(ctx, owner.ID, roomdirectory.CreateRoom{Name: "Listing edit", Mode: filter.Mode, Labels: filter.Labels}, "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -302,7 +303,7 @@ func TestPostgresJoinOrCreateRecoversLostCandidateReply(t *testing.T) {
 			return transport.RoundTrip(request)
 		}
 		private := true
-		if _, err := second.UpdateListing(ctx, changes.ID, owner.ID, false, RoomListingUpdate{Unlisted: &private}); err != nil {
+		if _, err := second.UpdateListing(ctx, changes.ID, owner.ID, false, roomdirectory.RoomListingUpdate{Unlisted: &private}); err != nil {
 			return nil, err
 		}
 		response, err := transport.RoundTrip(request)
@@ -315,11 +316,11 @@ func TestPostgresJoinOrCreateRecoversLostCandidateReply(t *testing.T) {
 		}
 		return nil, io.ErrUnexpectedEOF // The authoritative grant already exists.
 	})
-	if _, err := first.JoinOrCreate(ctx, member, filter, "Lost candidate response"); !errors.Is(err, errHostUnavailable) ||
+	if _, err := first.JoinOrCreate(ctx, member, filter, "Lost candidate response"); !errors.Is(err, roomdirectory.ErrUnavailable) ||
 		lost.Room.ID != room.ID || lost.Ticket == "" {
 		t.Fatalf("ambiguous candidate reply did not stop join after the eligible room reserved: %+v, %v", lost, err)
 	}
-	views, err := first.directory.search(ctx, "", roomQuery{mode: filter.Mode, labels: filter.Labels, limit: 32})
+	views, err := first.directory.projection().Search(ctx, "", roomdirectory.SearchQuery{Mode: filter.Mode, Labels: filter.Labels, Limit: 32})
 	if err != nil || len(views) != 1 || views[0].ID != room.ID {
 		t.Fatalf("lost candidate response created a duplicate public room: %+v, %v", views, err)
 	}
@@ -363,7 +364,7 @@ func TestPostgresJoinExistingOnlyReservesEligibleRooms(t *testing.T) {
 		}
 		return grant
 	}
-	create := func(spec CreateRoom) RoomView {
+	create := func(spec roomdirectory.CreateRoom) roomdirectory.RoomView {
 		t.Helper()
 		room, err := second.create(ctx, owner.ID, spec, "", false)
 		if err != nil {
@@ -380,21 +381,21 @@ func TestPostgresJoinExistingOnlyReservesEligibleRooms(t *testing.T) {
 		}
 	}
 	const join = "/v1/rooms/join"
-	create(CreateRoom{Name: "Private", Mode: mode.Key, Unlisted: true, Labels: filter.Labels})
-	locked := create(CreateRoom{Name: "Locked", Mode: mode.Key, Labels: filter.Labels})
+	create(roomdirectory.CreateRoom{Name: "Private", Mode: mode.Key, Unlisted: true, Labels: filter.Labels})
+	locked := create(roomdirectory.CreateRoom{Name: "Locked", Mode: mode.Key, Labels: filter.Labels})
 	closed := false
 	if _, err := second.UpdateAdmission(ctx, locked.ID, owner.ID, false, RoomAdmissionUpdate{Accepting: &closed}); err != nil {
 		t.Fatal(err)
 	}
-	create(CreateRoom{Name: "Different labels", Mode: mode.Key, Labels: map[string]string{"phase": rand.Text()}})
+	create(roomdirectory.CreateRoom{Name: "Different labels", Mode: mode.Key, Labels: map[string]string{"phase": rand.Text()}})
 	request(entry, firstPlayer, firstCharacter.ID, filter, join, http.StatusNotFound)
 	request(entry, firstPlayer, firstCharacter.ID, JoinRoomFilter{Mode: mode.Key, Labels: map[string]string{"unknown": "invalid"}}, join,
 		http.StatusBadRequest)
 	request(entry, firstPlayer, secondCharacter.ID, filter, join, http.StatusNotFound)
 	countRooms(mode.Key, 3)
 
-	public := create(CreateRoom{Name: "Eligible", Mode: mode.Key, Labels: filter.Labels})
-	childRoom, err := second.createRoom(ctx, owner.ID, CreateRoom{Name: "Linked child", Mode: child.Key, Unlisted: true}, "", false, public.ID, "")
+	public := create(roomdirectory.CreateRoom{Name: "Eligible", Mode: mode.Key, Labels: filter.Labels})
+	childRoom, err := second.createRoom(ctx, owner.ID, roomdirectory.CreateRoom{Name: "Linked child", Mode: child.Key, Unlisted: true}, "", false, public.ID, "")
 	if err != nil || childRoom.ParentRoom != public.ID {
 		t.Fatalf("expected an actual linked room: %v", err)
 	}
@@ -438,7 +439,7 @@ func TestPostgresJoinExistingOnlyReservesEligibleRooms(t *testing.T) {
 	countRooms(mode.Key, 4)
 
 	persistentOwner, _ := roomTestPlayer(t, ctx, store)
-	persistentRoom, err := second.create(ctx, persistentOwner.ID, CreateRoom{Name: "Existing world", Mode: persistent.Key}, "", false)
+	persistentRoom, err := second.create(ctx, persistentOwner.ID, roomdirectory.CreateRoom{Name: "Existing world", Mode: persistent.Key}, "", false)
 	if err != nil || persistentRoom.WorldID == "" {
 		t.Fatalf("failed to create the persistent fixture: %v", err)
 	}
@@ -461,7 +462,7 @@ func TestPostgresJoinExistingReplaysLostCandidateGrant(t *testing.T) {
 	owner, _ := roomTestPlayer(t, ctx, store)
 	player, character := roomTestPlayer(t, ctx, store)
 	filter := JoinRoomFilter{Mode: "listing", Labels: map[string]string{"phase": rand.Text()}}
-	room, err := second.create(ctx, owner.ID, CreateRoom{Name: "Remote", Mode: filter.Mode, Labels: filter.Labels}, "", false)
+	room, err := second.create(ctx, owner.ID, roomdirectory.CreateRoom{Name: "Remote", Mode: filter.Mode, Labels: filter.Labels}, "", false)
 	if err != nil {
 		t.Fatal(err)
 	}

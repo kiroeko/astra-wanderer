@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 func (s *Store) requireRoomAccount(ctx context.Context, account string) error {
@@ -68,21 +69,21 @@ func (s *Store) deleteExpiredAccountPlacements(ctx context.Context, account stri
 				SELECT 1 FROM hosted_rooms r WHERE r.host_id = h.id AND (`+accountRoomFootprint+`))
 			ORDER BY h.id FOR UPDATE SKIP LOCKED
 		) DELETE FROM hosted_rooms r USING expired h WHERE r.host_id = h.id AND (`+accountRoomFootprint+`)`, account)
-		return struct{}{}, markLiveChange(ctx, tx, roomTopic, result, err)
+		return struct{}{}, markLiveChange(ctx, tx, roomdirectory.Topic, result, err)
 	})
 	return err
 }
 
-func (s *Store) deletionRoomHosts(ctx context.Context, account string) ([]Node, error) {
+func (s *Store) deletionRoomHosts(ctx context.Context, account string) ([]roomdirectory.Node, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT h.id, h.api_origin FROM room_hosts h WHERE h.lease_until > clock_timestamp()
 		AND EXISTS (SELECT 1 FROM hosted_rooms r WHERE r.host_id = h.id AND (`+accountRoomFootprint+`)) ORDER BY h.id`, account)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var hosts []Node
+	var hosts []roomdirectory.Node
 	for rows.Next() {
-		var host Node
+		var host roomdirectory.Node
 		if err := rows.Scan(&host.ID, &host.API); err != nil {
 			return nil, err
 		}
@@ -125,10 +126,10 @@ func (a *API) retireAccountRooms(ctx context.Context, account string) error {
 	if err != nil {
 		return err
 	}
-	nodes = slices.DeleteFunc(nodes, func(node Node) bool { return node.ID == a.rooms.node.ID })
+	nodes = slices.DeleteFunc(nodes, func(node roomdirectory.Node) bool { return node.ID == a.rooms.node.ID })
 	for _, node := range nodes {
 		if a.rooms.directory == nil {
-			return errHostUnavailable
+			return roomdirectory.ErrUnavailable
 		}
 		_, err := hostCall[struct{}](ctx, a.rooms.directory, node, http.MethodPost, accountRetireRoomPath+account+"/retire-room-access", nil)
 		if err != nil && !errors.Is(err, ErrNotFound) {

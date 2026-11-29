@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 const (
@@ -28,12 +29,12 @@ type JoinRoomFilter struct {
 	Labels map[string]string `json:"labels,omitempty"`
 }
 
-func (filter JoinRoomFilter) matches(room RoomView) bool {
+func (filter JoinRoomFilter) matches(room roomdirectory.RoomView) bool {
 	return filter.matchesListing(room.CreateRoom, room.ParentRoom)
 }
 
-func (filter JoinRoomFilter) matchesListing(room CreateRoom, parent string) bool {
-	return room.Mode == filter.Mode && parent == "" && !room.Unlisted && matchesLabels(room.Labels, filter.Labels)
+func (filter JoinRoomFilter) matchesListing(room roomdirectory.CreateRoom, parent string) bool {
+	return room.Mode == filter.Mode && parent == "" && !room.Unlisted && roomdirectory.MatchesLabels(room.Labels, filter.Labels)
 }
 
 func (filter JoinRoomFilter) key() string {
@@ -106,14 +107,14 @@ func (r *Rooms) joinOrCreate(ctx context.Context, character Character, filter Jo
 	if !noCandidate {
 		return grant, err
 	}
-	room, err := r.allocateRoom(ctx, character.AccountID, CreateRoom{Name: name, Mode: filter.Mode, Labels: filter.Labels}, token, false, key, "")
+	room, err := r.allocateRoom(ctx, character.AccountID, roomdirectory.CreateRoom{Name: name, Mode: filter.Mode, Labels: filter.Labels}, token, false, key, "")
 	if err != nil {
 		return JoinGrant{}, err
 	}
 	return r.reserveJoinRoom(ctx, room, character, filter)
 }
 
-func (r *Rooms) reserveJoinRoom(ctx context.Context, room RoomView, character Character, filter JoinRoomFilter) (JoinGrant, error) {
+func (r *Rooms) reserveJoinRoom(ctx context.Context, room roomdirectory.RoomView, character Character, filter JoinRoomFilter) (JoinGrant, error) {
 	grants, err := r.reserveHosted(ctx, room, []Character{character}, &filter)
 	if err != nil {
 		return JoinGrant{}, err
@@ -149,7 +150,7 @@ func (r *Rooms) reserveJoinCandidate(ctx context.Context, character Character, f
 	if r.directory == nil {
 		return r.reserveLocalJoinCandidate(ctx, character, filter)
 	}
-	hosts, err := r.directory.joinCandidateHosts(ctx, filter)
+	hosts, err := r.directory.projection().JoinCandidateHosts(ctx, r.directory.node.ID, filter.Mode, filter.Labels)
 	if err != nil {
 		return JoinGrant{}, err
 	}
@@ -203,10 +204,10 @@ func (r *Rooms) reserveLocalJoinCandidate(ctx context.Context, character Charact
 	return JoinGrant{}, ErrNotFound
 }
 
-func (r *Rooms) joinHeldRoom(ctx context.Context, character string) (RoomView, error) {
+func (r *Rooms) joinHeldRoom(ctx context.Context, character string) (roomdirectory.RoomView, error) {
 	if d := r.directory; d != nil {
-		return scanRoom(d.store.db.QueryRowContext(ctx, `SELECT r.snapshot`+liveRoom+
-			` AND r.id = (SELECT room_id FROM hosted_seats WHERE character_id = $1)`, character))
+		view, err := d.projection().HeldRoom(ctx, character)
+		return view, directoryError(err)
 	}
 	r.admitMu.Lock()
 	defer r.admitMu.Unlock()
@@ -218,7 +219,7 @@ func (r *Rooms) joinHeldRoom(ctx context.Context, character string) (RoomView, e
 			}
 		}
 	}
-	return RoomView{}, ErrNotFound
+	return roomdirectory.RoomView{}, ErrNotFound
 }
 
 func (d *roomDirectory) withJoinClaim(ctx context.Context, key, token string, work func() (JoinGrant, error)) (grant JoinGrant, err error) {

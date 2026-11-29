@@ -14,17 +14,18 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/outbox"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/seasons"
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 type ManagedRoom struct {
-	RoomView
+	roomdirectory.RoomView
 	Members []netcode.RoomMember `json:"members"`
 	Metrics netcode.RoomMetrics  `json:"metrics"`
 	Failure string               `json:"failure,omitempty"`
 }
 
 type Dashboard struct {
-	Node           Node                        `json:"node"`
+	Node           roomdirectory.Node          `json:"node"`
 	Draining       bool                        `json:"draining"`
 	Accounts       int                         `json:"accounts"`
 	Online         int                         `json:"online"`

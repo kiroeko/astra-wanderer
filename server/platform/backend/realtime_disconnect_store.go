@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"time"
+
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 const maxPendingRealtimeDisconnects = 128
@@ -58,7 +60,7 @@ func enqueueRealtimeDisconnect(ctx context.Context, tx *sql.Tx, owner realtimeSe
 	var result RealtimeDisconnectResult
 	for _, host := range hosts {
 		if !host.targets.valid() {
-			return RealtimeDisconnectResult{}, errHostUnavailable
+			return RealtimeDisconnectResult{}, roomdirectory.ErrUnavailable
 		}
 		// Serialize bounded control admission and fence recycled host IDs.
 		var active string
@@ -66,7 +68,7 @@ func enqueueRealtimeDisconnect(ctx context.Context, tx *sql.Tx, owner realtimeSe
 			WHERE id = $1 AND incarnation = $2 AND lease_until > clock_timestamp()
 			FOR UPDATE`, host.node.ID, host.incarnation).Scan(&active)
 		if IsMissing(err) {
-			return RealtimeDisconnectResult{}, errHostUnavailable
+			return RealtimeDisconnectResult{}, roomdirectory.ErrUnavailable
 		}
 		if err != nil {
 			return RealtimeDisconnectResult{}, err

@@ -6,8 +6,8 @@ import (
 	"database/sql"
 	"net/mail"
 	"strings"
-	"unicode/utf8"
 
+	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/credentials"
 )
@@ -53,10 +53,7 @@ func normalizeUsername(username string) (string, bool) {
 	return strings.ToLower(username), true
 }
 
-func validName(name string) bool {
-	return name != "" && utf8.ValidString(name) && utf8.RuneCountInString(name) <= 32 &&
-		!strings.ContainsAny(name, "\x00\r\n\t")
-}
+func validName(name string) bool { return keys.ValidDisplayName(name) }
 
 func validPassword(password string) bool { return credentials.ValidPassword(password) }
 

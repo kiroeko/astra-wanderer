@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 func TestOpaqueModeMetadataAndLinkedRooms(t *testing.T) {
@@ -30,7 +31,7 @@ func TestOpaqueModeMetadataAndLinkedRooms(t *testing.T) {
 		NewWorld: func([]byte) (netcode.World, error) { return idleWorld{}, nil }}
 	const metadata = `{"board":{"columns":7,"rows":5}}`
 	public := json.RawMessage(metadata)
-	rooms, err := NewRooms(host, Node{ID: "one", API: "http://127.0.0.1:7080", UDP: "127.0.0.1:7000"}, []Mode{
+	rooms, err := NewRooms(host, roomdirectory.Node{ID: "one", API: "http://127.0.0.1:7080", UDP: "127.0.0.1:7000"}, []Mode{
 		{Key: "lobby", Name: "Lobby", Options: options, PublicMap: public},
 		{Key: "table", Name: "Table", Parent: "lobby", Options: options},
 	})
@@ -41,10 +42,10 @@ func TestOpaqueModeMetadataAndLinkedRooms(t *testing.T) {
 	if modes := rooms.Modes(); len(modes) != 1 || modes[0].Name != "Lobby" {
 		t.Fatalf("public modes: %+v", modes)
 	}
-	if _, err := rooms.Create(ctx, "owner", CreateRoom{Name: "Private table", Mode: "table"}, ""); !errors.Is(err, ErrForbidden) {
+	if _, err := rooms.Create(ctx, "owner", roomdirectory.CreateRoom{Name: "Private table", Mode: "table"}, ""); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("direct entry into a linked mode: %v", err)
 	}
-	lobby, err := rooms.Create(ctx, "owner", CreateRoom{Name: "Open lobby", Mode: "lobby"}, "")
+	lobby, err := rooms.Create(ctx, "owner", roomdirectory.CreateRoom{Name: "Open lobby", Mode: "lobby"}, "")
 	if err != nil {
 		t.Fatal(err)
 	}

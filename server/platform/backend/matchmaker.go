@@ -17,6 +17,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 type MatchRequest struct {
@@ -320,7 +321,7 @@ func (m *Matchmaker) submit(ctx context.Context, user Identity, request MatchReq
 			if err != nil {
 				return err
 			}
-			if room.Mode != request.Mode || !matchesLabels(room.Labels, request.Labels) {
+			if room.Mode != request.Mode || !roomdirectory.MatchesLabels(room.Labels, request.Labels) {
 				return ErrInvalid
 			}
 			ticket.State, ticket.Batch = "allocating", ticket.ID
@@ -816,7 +817,7 @@ func fullMatchPrefix(tickets []*matchTicket, capacity int, now time.Time, stages
 
 func (m *Matchmaker) assign(ctx context.Context, tickets []*matchTicket, capacity int) error {
 	if !m.canSchedule() {
-		return errHostUnavailable
+		return roomdirectory.ErrUnavailable
 	}
 	first := tickets[0]
 	request := first.Data.Request
@@ -824,15 +825,15 @@ func (m *Matchmaker) assign(ctx context.Context, tickets []*matchTicket, capacit
 	for _, ticket := range tickets {
 		fresh, err := matchCharacters(ctx, m.store, ticket.Data.Leader, ticket.Data.Request, capacity)
 		if err != nil {
-			return m.assignmentFailed(ctx, tickets, RoomView{}, err)
+			return m.assignmentFailed(ctx, tickets, roomdirectory.RoomView{}, err)
 		}
 		if len(fresh) != len(ticket.Data.Members) {
-			return m.assignmentFailed(ctx, tickets, RoomView{}, ErrConflict)
+			return m.assignmentFailed(ctx, tickets, roomdirectory.RoomView{}, ErrConflict)
 		}
 		for slot, character := range fresh {
 			member := ticket.Data.Members[slot]
 			if member.Account != character.AccountID || member.Character != character.ID {
-				return m.assignmentFailed(ctx, tickets, RoomView{}, ErrConflict)
+				return m.assignmentFailed(ctx, tickets, roomdirectory.RoomView{}, ErrConflict)
 			}
 			fresh[slot].roomAccess = member.RoomAccess
 		}
@@ -845,7 +846,7 @@ func (m *Matchmaker) assign(ctx context.Context, tickets []*matchTicket, capacit
 		return err
 	}
 	if expired {
-		return m.assignmentFailed(ctx, tickets, RoomView{}, ErrNotFound)
+		return m.assignmentFailed(ctx, tickets, roomdirectory.RoomView{}, ErrNotFound)
 	}
 	if first.State == "preparing" {
 		if err := m.readyBatch(ctx, tickets); err != nil {
@@ -853,10 +854,10 @@ func (m *Matchmaker) assign(ctx context.Context, tickets []*matchTicket, capacit
 		}
 	}
 	if !m.canSchedule() {
-		return errHostUnavailable
+		return roomdirectory.ErrUnavailable
 	}
 	roomID := first.destinationRoom()
-	var room RoomView
+	var room roomdirectory.RoomView
 	var err error
 	if roomID == "" {
 		name := "匹配房间"
@@ -864,18 +865,18 @@ func (m *Matchmaker) assign(ctx context.Context, tickets []*matchTicket, capacit
 			name = first.Data.RoomPlan.RoomName
 		}
 		room, err = m.rooms.allocateRoom(ctx, first.Data.Leader,
-			CreateRoom{Name: name, Mode: request.Mode, Unlisted: true, Labels: request.Labels}, "match-"+first.Batch, true, "", request.Region)
+			roomdirectory.CreateRoom{Name: name, Mode: request.Mode, Unlisted: true, Labels: request.Labels}, "match-"+first.Batch, true, "", request.Region)
 	} else {
 		room, err = m.rooms.lookup(ctx, roomID)
 	}
 	if err != nil {
 		return m.assignmentFailed(ctx, tickets, room, err)
 	}
-	if room.Mode != request.Mode || !matchesLabels(room.Labels, request.Labels) {
+	if room.Mode != request.Mode || !roomdirectory.MatchesLabels(room.Labels, request.Labels) {
 		return m.assignmentFailed(ctx, tickets, room, ErrInvalid)
 	}
 	if !m.canSchedule() {
-		return errHostUnavailable
+		return roomdirectory.ErrUnavailable
 	}
 	grants, err := m.rooms.reserveMatch(ctx, room, characters)
 	if err != nil {
@@ -884,7 +885,7 @@ func (m *Matchmaker) assign(ctx context.Context, tickets []*matchTicket, capacit
 	return m.complete(ctx, tickets, grants)
 }
 
-func (m *Matchmaker) assignmentFailed(ctx context.Context, tickets []*matchTicket, room RoomView, cause error) error {
+func (m *Matchmaker) assignmentFailed(ctx context.Context, tickets []*matchTicket, room roomdirectory.RoomView, cause error) error {
 	if errors.Is(cause, admission.ErrPaused) {
 		return nil // The existing batch can continue on resume until its original deadline.
 	}

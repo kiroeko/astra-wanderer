@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 type PartyJoinPolicy string
@@ -58,11 +60,11 @@ func validPartyPolicy(policy PartyJoinPolicy) bool {
 }
 
 func validPartyLabels(labels map[string]string) bool {
-	if len(labels) > maxRoomLabels {
+	if len(labels) > roomdirectory.MaxRoomLabels {
 		return false
 	}
 	for key, value := range labels {
-		if !validLabelKey(key) || !ValidKey(value, 48) {
+		if !roomdirectory.ValidLabelKey(key) || !ValidKey(value, 48) {
 			return false
 		}
 	}

@@ -11,6 +11,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoreboards"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoring"
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 func TestPostgresAccountPurgePreservesSharedState(t *testing.T) {
@@ -212,7 +213,7 @@ func TestPostgresAccountPurgePreservesSurvivingMatchGrant(t *testing.T) {
 	peer := accountPurgeTestCharacter(t, store, "Staying")
 	ticket, room := rand.Text(), rand.Text()
 	expires := time.Now().Add(time.Minute).UTC().Truncate(time.Microsecond)
-	view := RoomView{ID: room, Owner: peer.AccountID}
+	view := roomdirectory.RoomView{ID: room, Owner: peer.AccountID}
 	data := matchData{FormatVersion: 1, Leader: target.AccountID,
 		Members: []admissionRef{{Account: target.AccountID, Character: target.ID}, {Account: peer.AccountID, Character: peer.ID}},
 		Request: MatchRequest{Mode: "fixture", CharacterID: target.ID},

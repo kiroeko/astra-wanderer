@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"google.golang.org/protobuf/encoding/protowire"
+
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 // UDPAuthority issues GNS certificates for one host. The private key stays
@@ -161,7 +163,7 @@ func (a *API) registerUDPCredentialRoutes() {
 			return ErrNotFound
 		}
 		if !a.rooms.LeaseActive() {
-			return errHostUnavailable
+			return roomdirectory.ErrUnavailable
 		}
 		var input struct {
 			Request []byte `json:"request"`

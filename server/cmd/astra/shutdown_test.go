@@ -24,6 +24,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/core/hostlifecycle"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/outbox"
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 func TestHostShutdownPhases(t *testing.T) {
@@ -63,7 +64,7 @@ func TestHostShutdownPhases(t *testing.T) {
 	client := &http.Client{Timeout: time.Second}
 	defer client.CloseIdleConnections()
 	var host readyHostLog
-	var room backend.RoomView
+	var room roomdirectory.RoomView
 	beforeCalled := make(chan struct{}, 1)
 	afterCalled := make(chan struct{}, 1)
 	beforeError := errors.New("reported shutdown hook failure")

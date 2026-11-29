@@ -17,6 +17,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/wire"
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -39,7 +40,7 @@ func TestPostgresLateMatchRoomAllocation(t *testing.T) {
 
 			type delayedCreate struct {
 				request   remoteRoomAllocation
-				published RoomView
+				published roomdirectory.RoomView
 				err       error
 			}
 			intercepted := make(chan delayedCreate, 1)
@@ -149,7 +150,7 @@ func TestPostgresLateMatchRoomAllocation(t *testing.T) {
 
 			// A late delivery over actual host HTTP reads the winning room
 			// even when it arrives on a different host than the winner.
-			late, err := hostCall[RoomView](ctx, entryRooms.directory, workerRooms.node,
+			late, err := hostCall[roomdirectory.RoomView](ctx, entryRooms.directory, workerRooms.node,
 				http.MethodPost, "/internal/v1/rooms", delayed.request)
 			if err != nil || late.ID != room.ID || late.Node.ID != wantHost.node.ID {
 				t.Fatalf("late delivery allocated against another authority: %+v %v", late, err)
@@ -343,7 +344,7 @@ func lateRoomTestHost(t *testing.T, ctx context.Context, store *Store, key strin
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = network.Close() })
-	rooms, err := NewRooms(network, Node{ID: rand.Text(), API: "http://" + httpServer.Listener.Addr().String(),
+	rooms, err := NewRooms(network, roomdirectory.Node{ID: rand.Text(), API: "http://" + httpServer.Listener.Addr().String(),
 		UDP: "127.0.0.1:7000"}, []Mode{mode})
 	if err != nil {
 		t.Fatal(err)

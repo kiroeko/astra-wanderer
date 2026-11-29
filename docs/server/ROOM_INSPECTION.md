@@ -4,15 +4,15 @@
 
 运营台房间页通过 `GET /v1/admin/rooms` 从共享权威目录分页查询，需要 `rooms.read`。可按 `id`、`node`、`mode`、名称片段 `name`、`visibility`、`min_connected`、`max_connected` 和最多八个 `label.<名称>` 等值条件筛选。`visibility` 可取 `all`、`public`、`unlisted` 或 `child`。返回按房间 ID 排序的 `rooms` 和续页 `next`，使用相同筛选及 `after` 续页。每页默认 32，最多 100。
 
-目录覆盖活跃宿主的公开房、隐藏房和子房。玩家发现投影缺失时，房间仍可在运营目录诊断。租约到期后该房退出目录。列表包含席位计数、可见性和运行摘要。选中房间后，`GET /v1/admin/rooms/{room}` 才访问承载该房间的宿主以读取成员、计时和热点；展开状态仍使用下面的检查入口。运营房间页按需刷新列表和选中详情。[跨宿主及万房回归](../../server/platform/backend/operator_room_directory_postgres_test.go)
+目录覆盖活跃宿主的公开房、隐藏房和子房。玩家发现投影缺失时，房间仍可在运营目录诊断。租约到期或恢复尚未完成时，该房从目录隐藏。恢复完成后，同一个房间 ID 指向新的权威宿主。列表包含席位计数、可见性和运行摘要。选中房间后，`GET /v1/admin/rooms/{room}` 才访问承载该房间的宿主以读取成员、计时和热点；展开状态仍使用下面的检查入口。运营房间页按需刷新列表和选中详情。[跨宿主及万房回归](../../server/platform/backend/operator_room_directory_postgres_test.go)
 
 ## 可信 Go 目录查询
 
-玩法和服务进程可用 `Rooms.GetClusterRoom(ctx, id)` 查询一个房间，用 `Rooms.SearchClusterRooms(ctx, RoomDirectoryQuery{...})` 分页搜索。两者读取同一份权威目录摘要。单机读取本地房间，集群读取当前有效租约内的 PostgreSQL 快照，能够从任一宿主读取其他节点上的房间。精确查询找不到时返回 `ErrNotFound`。已有 `Rooms.Get` 和 `Rooms.List` 保持本地语义。
+玩法和服务进程可用 `Rooms.GetClusterRoom(ctx, id)` 查询一个房间，用 `Rooms.SearchClusterRooms(ctx, directory.RoomDirectoryQuery{...})` 分页搜索。两者读取同一份权威目录摘要。单机读取本地房间，集群读取当前有效租约内的 PostgreSQL 快照，能够从任一宿主读取其他节点上的房间。精确查询找不到时返回 `ErrNotFound`。已有 `Rooms.Get` 和 `Rooms.List` 保持本地语义。
 
 筛选可组合精确房间 ID、宿主 ID、模式名、名称片段、标签等值、可见性以及连接人数上下限。人数边界包含端点，未指定时使用 0 至 64，保留或等待恢复的席位单独计数。`Limit` 默认为 32，最多 100。将返回的 `Next` 填入 `After` 可在任一宿主续页，其他筛选沿用原值。默认包含公开、未列出和子房。`RoomDirectoryPublic` 选择具备公共可见性标志的顶层房，`Listed` 单独表示该房是否已发布到玩家发现目录。
 
-摘要只包含房间定义、宿主标识和席位计数等已发布字段。宿主 HTTP 暂时无法访问时，有效租约的目录摘要仍可读取。运营页面的实时成员和运行详情需要权威房间宿主响应。可信目录接口由 Go 调用，无新增玩家路由。玩法若把结果提供给玩家，应进入已有的玩家发现或显式授权流程。[共享查询](../../server/platform/backend/room_directory_query.go) · [真实双宿主回归](../../server/platform/backend/room_directory_query_postgres_test.go)
+摘要只包含房间定义、宿主标识和席位计数等已发布字段。宿主 HTTP 暂时无法访问时，有效租约的目录摘要仍可读取。运营页面的实时成员和运行详情需要权威房间宿主响应。可信目录接口由 Go 调用，无新增玩家路由。玩法若把结果提供给玩家，应进入已有的玩家发现或显式授权流程。[目录服务](../../server/platform/services/rooms/directory) · [真实双宿主查询](../../server/platform/backend/room_directory_query_postgres_test.go) · [权威迁移回归](../../server/platform/backend/room_recovery_store_postgres_test.go)
 
 参考 Nakama `e33f5e72` 的可信 `MatchGet` 与 `MatchList`。上游返回比赛标识、标签、人数与权威类型，可筛选人数及标签。本项目的房间统一由权威宿主推进，以模式、类型化目录标签和租约查询提供相应行为。[上游 Go 接口](https://github.com/heroiclabs/nakama/blob/e33f5e72c6fe82c45dc62a7a7bcee28a6647378e/server/runtime_go_nakama.go#L1683)
 

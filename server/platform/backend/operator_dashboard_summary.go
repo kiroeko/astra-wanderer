@@ -8,6 +8,8 @@ import (
 	"slices"
 	"sync"
 	"time"
+
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 const (
@@ -64,7 +66,7 @@ func (a *API) operatorDashboardSummary(w http.ResponseWriter, r *http.Request, _
 	previews, active := a.rooms.dashboardPreviews()
 	return Respond(w, struct {
 		dashboardCounts
-		Node        Node               `json:"node"`
+		Node        roomdirectory.Node `json:"node"`
 		Draining    bool               `json:"draining"`
 		Rooms       []dashboardPreview `json:"rooms"`
 		ActiveRooms int                `json:"active_rooms"`

@@ -17,6 +17,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/wire"
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -104,7 +105,7 @@ func checkRoomMembershipAcrossHosts(t *testing.T, startWorker openMembershipWork
 	key := rand.Text() + rand.Text()
 	_, entry, _ := lateRoomTestHost(t, ctx, entryStore, key, mode, "", membershipLifecycleFixture(events))
 	worker, authority, dial := startWorker(t, ctx, workerStore, key, mode, events)
-	room, err := worker.create(ctx, owner.ID, CreateRoom{Name: "Private membership fixture", Mode: mode.Key, Unlisted: true}, "", false)
+	room, err := worker.create(ctx, owner.ID, roomdirectory.CreateRoom{Name: "Private membership fixture", Mode: mode.Key, Unlisted: true}, "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -281,7 +282,7 @@ func checkRoomMembershipAcrossHosts(t *testing.T, startWorker openMembershipWork
 
 	// The same authority lease that fences the simulation also terminates
 	// the roster. Use another room so explicit closure is independently tested.
-	room, err = worker.create(ctx, owner.ID, CreateRoom{Name: "Membership lease fixture", Mode: mode.Key, Unlisted: true}, "", false)
+	room, err = worker.create(ctx, owner.ID, roomdirectory.CreateRoom{Name: "Membership lease fixture", Mode: mode.Key, Unlisted: true}, "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -292,7 +293,7 @@ func checkRoomMembershipAcrossHosts(t *testing.T, startWorker openMembershipWork
 		WHERE id = $1`, worker.node.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := worker.directory.renew(ctx); !errors.Is(err, errHostUnavailable) {
+	if err := worker.directory.renew(ctx); !errors.Is(err, roomdirectory.ErrUnavailable) {
 		t.Fatalf("expire authoritative lease: %v", err)
 	}
 	assertRevoked(fenced, "authority_lost")

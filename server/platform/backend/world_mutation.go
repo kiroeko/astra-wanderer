@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 // UpdateMemberWorld serializes the member's operation with seat changes and
@@ -34,7 +35,7 @@ func (r *Rooms) updateWorld(ctx context.Context, member MemberRoom, mutate func(
 				AND h.id = $3 AND h.incarnation = $4 AND h.lease_until > clock_timestamp() FOR UPDATE OF h, r`,
 				member.Room.ID, member.Room.WorldID, host.node.ID, host.incarnation).Scan(&id)
 			if IsMissing(err) {
-				return WorldSnapshot{}, errHostUnavailable
+				return WorldSnapshot{}, roomdirectory.ErrUnavailable
 			}
 			if err != nil {
 				return WorldSnapshot{}, err

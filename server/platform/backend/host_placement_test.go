@@ -7,11 +7,13 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 func TestHostPlacementDefaultOrder(t *testing.T) {
 	candidate := func(id, region string, rooms, roomLimit, peers, peerLimit int) HostCandidate {
-		return HostCandidate{Node: Node{ID: id}, Region: region, Rooms: rooms, RoomLimit: roomLimit,
+		return HostCandidate{Node: roomdirectory.Node{ID: id}, Region: region, Rooms: rooms, RoomLimit: roomLimit,
 			Connections: peers, ConnectionLimit: peerLimit}
 	}
 	candidates := []HostCandidate{
@@ -23,7 +25,7 @@ func TestHostPlacementDefaultOrder(t *testing.T) {
 		candidate("local", "east", 8, 32, 2, 16),
 		candidate("near-a", "east", 2, 8, 1, 8),
 	}
-	ids := func(hosts []Node) []string {
+	ids := func(hosts []roomdirectory.Node) []string {
 		order := make([]string, 0, len(hosts))
 		for _, host := range hosts {
 			order = append(order, host.ID)
@@ -49,8 +51,8 @@ func TestHostPlacementDefaultOrder(t *testing.T) {
 
 func TestHostPlacementCustomPolicyKeepsDirectoryAuthority(t *testing.T) {
 	request := HostPlacementRequest{Mode: "arena", PreferredRegion: "west"}
-	first := Node{ID: "first", API: "https://first.invalid", UDP: "127.0.0.1:1002"}
-	second := Node{ID: "second", API: "https://second.invalid", UDP: "127.0.0.1:1003"}
+	first := roomdirectory.Node{ID: "first", API: "https://first.invalid", UDP: "127.0.0.1:1002"}
+	second := roomdirectory.Node{ID: "second", API: "https://second.invalid", UDP: "127.0.0.1:1003"}
 	candidates := []HostCandidate{{Node: first}, {Node: second, RoomLimit: 12, CPUPercent: new(45.5), MemoryPercent: new(53.25)}}
 	unavailable := errors.New("policy service unavailable")
 	for _, test := range []struct {
@@ -65,7 +67,7 @@ func TestHostPlacementCustomPolicyKeepsDirectoryAuthority(t *testing.T) {
 		{name: "rejects invented IDs", selected: []string{second.ID, "invented"}, want: ErrInvalid},
 		{name: "rejects duplicates", selected: []string{second.ID, second.ID}, want: ErrInvalid},
 		{name: "propagates errors", returned: unavailable, want: unavailable},
-		{name: "contains panic", want: errHostUnavailable, panics: true},
+		{name: "contains panic", want: roomdirectory.ErrUnavailable, panics: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			hosts, err := selectPlacementHosts(t.Context(), first.ID, request, candidates,
@@ -89,7 +91,7 @@ func TestHostPlacementCustomPolicyKeepsDirectoryAuthority(t *testing.T) {
 				t.Fatal("the policy panic value escaped through the placement error")
 			}
 			if test.want == nil {
-				want := []Node{second, first}
+				want := []roomdirectory.Node{second, first}
 				if !slices.Equal(hosts, want[:len(test.selected)]) {
 					t.Fatalf("policy did not select original endpoints: %+v", hosts)
 				}

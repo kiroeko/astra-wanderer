@@ -15,6 +15,7 @@ import (
 
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 const operatorRoomsPath = "/v1/admin/rooms"
@@ -41,9 +42,9 @@ func TestPostgresOperatorRoomDirectoryAcrossHosts(t *testing.T) {
 	roomTestRequest(t, ctx, worker, http.MethodPatch, "/v1/admin/accounts/"+denied.ID+"/access", admin.AccessToken,
 		fmt.Sprintf(`{"previous":"","template":%q}`, key), http.StatusNoContent, nil)
 	zone := strings.ToLower(rand.Text())
-	create := func(rooms *Rooms, unlisted bool) RoomView {
+	create := func(rooms *Rooms, unlisted bool) roomdirectory.RoomView {
 		t.Helper()
-		view, err := rooms.create(ctx, owner.ID, CreateRoom{Name: "Liminal Boundary", Mode: "listing", Unlisted: unlisted,
+		view, err := rooms.create(ctx, owner.ID, roomdirectory.CreateRoom{Name: "Liminal Boundary", Mode: "listing", Unlisted: unlisted,
 			Labels: map[string]string{"phase": "waiting", "zone": zone}}, "", false)
 		if err != nil {
 			t.Fatal(err)
@@ -51,7 +52,7 @@ func TestPostgresOperatorRoomDirectoryAcrossHosts(t *testing.T) {
 		return view
 	}
 	public, hidden := create(second, false), create(first, true)
-	child, err := second.createRoom(ctx, owner.ID, CreateRoom{Name: "Inner Boundary", Mode: "inner-listing", Unlisted: true,
+	child, err := second.createRoom(ctx, owner.ID, roomdirectory.CreateRoom{Name: "Inner Boundary", Mode: "inner-listing", Unlisted: true,
 		Labels: map[string]string{"phase": "waiting"}}, "", false, public.ID, "")
 	if err != nil {
 		t.Fatal(err)
@@ -65,8 +66,8 @@ func TestPostgresOperatorRoomDirectoryAcrossHosts(t *testing.T) {
 	roomTestRequest(t, ctx, entry, http.MethodGet, detailPath+"/inspect?state=1&epoch=1", reader.AccessToken, "", http.StatusForbidden, nil)
 	roomTestRequest(t, ctx, entry, http.MethodGet, detailPath+"/inspect", reader.AccessToken, "", http.StatusOK, nil)
 
-	var page RoomDirectoryPage
-	list := func(query string, expected ...string) []RoomDirectoryEntry {
+	var page roomdirectory.RoomDirectoryPage
+	list := func(query string, expected ...string) []roomdirectory.RoomDirectoryEntry {
 		t.Helper()
 		roomTestRequest(t, ctx, entry, http.MethodGet, operatorRoomsPath+"?"+query, reader.AccessToken, "", http.StatusOK, &page)
 		actual := make([]string, 0, len(page.Rooms))
@@ -81,7 +82,7 @@ func TestPostgresOperatorRoomDirectoryAcrossHosts(t *testing.T) {
 	}
 	common := "label.zone=" + zone
 	full := list(common, public.ID, hidden.ID)
-	if slices.ContainsFunc(full, func(view RoomDirectoryEntry) bool { return view.Listed == view.Unlisted }) {
+	if slices.ContainsFunc(full, func(view roomdirectory.RoomDirectoryEntry) bool { return view.Listed == view.Unlisted }) {
 		t.Fatalf("listing status wrong: %+v", full)
 	}
 	list(common+"&visibility=unlisted", hidden.ID)
@@ -152,7 +153,7 @@ func TestPostgresOperatorRoomDirectoryAcrossHosts(t *testing.T) {
 	if list("id="+public.ID+"&visibility=public", public.ID)[0].Listed {
 		t.Fatal("operator view hid an authority or falsely reported player discoverability")
 	}
-	var playerRooms []RoomView
+	var playerRooms []roomdirectory.RoomView
 	roomTestRequest(t, ctx, entry, http.MethodGet, "/v1/rooms?mode=listing&"+common, visitor.AccessToken, "", http.StatusOK, &playerRooms)
 	if len(playerRooms) != 0 {
 		t.Fatalf("player directory exposed hidden or unpublished records: %+v", playerRooms)
@@ -188,21 +189,26 @@ func TestPostgresOperatorRoomDirectoryScale(t *testing.T) {
 	config.Tracer = &counter
 	db := stdlib.OpenDB(*config)
 	defer db.Close()
-	rooms := &Rooms{directory: &roomDirectory{store: &Store{db: db}}}
+	projection := roomdirectory.New(db)
+	two, four := 2, 4
 	for _, scenario := range []struct {
 		name   string
-		filter roomDirectoryFilter
+		filter roomdirectory.RoomDirectoryQuery
 	}{
-		{"deep-all", roomDirectoryFilter{Mode: fixture.mode, MaxConnected: 64}},
-		{"deep-labels", roomDirectoryFilter{Visibility: RoomDirectoryPublic, Labels: map[string]string{"phase": "rare", "zone": "east"},
-			MinConnected: 2, MaxConnected: 4}},
-		{"deep-node", roomDirectoryFilter{Node: fixture.rooms[0].Node.ID, MaxConnected: 64}},
+		{"deep-all", roomdirectory.RoomDirectoryQuery{Mode: fixture.mode}},
+		{"deep-labels", roomdirectory.RoomDirectoryQuery{Visibility: roomdirectory.RoomDirectoryPublic, Labels: map[string]string{"phase": "rare", "zone": "east"},
+			MinConnected: &two, MaxConnected: &four}},
+		{"deep-node", roomdirectory.RoomDirectoryQuery{Node: fixture.rooms[0].Node.ID}},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			var expected []string
-			matchesName := scenario.filter.nameMatcher()
+			selection, err := roomdirectory.Prepare(scenario.filter)
+			if err != nil {
+				t.Fatal(err)
+			}
+			matches := selection.LocalMatcher()
 			for _, room := range fixture.rooms {
-				if !fixture.expired[room.Node.ID] && scenario.filter.matches(room, matchesName) {
+				if !fixture.expired[room.Node.ID] && matches(room) {
 					expected = append(expected, room.ID)
 				}
 			}
@@ -211,9 +217,13 @@ func TestPostgresOperatorRoomDirectoryScale(t *testing.T) {
 			if start < 1 {
 				t.Fatal("scale fixture has insufficient matching rooms")
 			}
-			after := expected[start-1]
+			scenario.filter.After, scenario.filter.Limit = selection.Cursor(expected[start-1]), limit
+			selection, err = roomdirectory.Prepare(scenario.filter)
+			if err != nil {
+				t.Fatal(err)
+			}
 			counter.reset()
-			page, err := rooms.roomDirectoryPage(ctx, scenario.filter, after, limit)
+			page, err := projection.Query(ctx, selection)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -228,7 +238,7 @@ func TestPostgresOperatorRoomDirectoryScale(t *testing.T) {
 			if !slices.Equal(actual, expected[start:end]) || (page.Next != "") != (end < len(expected)) {
 				t.Fatalf("deep page got %v, want %v", actual, expected[start:end])
 			}
-			statement, args := roomDirectoryStatement(scenario.filter, after, limit)
+			statement, args := selection.Statement()
 			var raw []byte
 			if err := store.db.QueryRowContext(ctx, `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) `+statement, args...).Scan(&raw); err != nil {
 				t.Fatal(err)
@@ -277,22 +287,22 @@ func TestOperatorRoomDirectoryStandalone(t *testing.T) {
 	mode := Mode{Key: "listing", Name: "Listing", Labels: []string{"phase"}, Options: netcode.RoomOptions{
 		Config: netcode.DefaultRoomConfig(), NewWorld: func([]byte) (netcode.World, error) { return idleWorld{}, nil },
 	}}
-	rooms, err := NewRooms(network, Node{ID: "standalone", API: "http://127.0.0.1:7080", UDP: "127.0.0.1:7000"},
+	rooms, err := NewRooms(network, roomdirectory.Node{ID: "standalone", API: "http://127.0.0.1:7080", UDP: "127.0.0.1:7000"},
 		[]Mode{mode, operatorTestChildMode()})
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx := t.Context()
-	parent, err := rooms.Create(ctx, "owner", CreateRoom{Name: "Standalone hidden", Mode: mode.Key, Unlisted: true}, "")
+	parent, err := rooms.Create(ctx, "owner", roomdirectory.CreateRoom{Name: "Standalone hidden", Mode: mode.Key, Unlisted: true}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	child, err := rooms.createRoom(ctx, "owner", CreateRoom{Name: "Standalone child", Mode: "inner-listing", Unlisted: true,
+	child, err := rooms.createRoom(ctx, "owner", roomdirectory.CreateRoom{Name: "Standalone child", Mode: "inner-listing", Unlisted: true,
 		Labels: map[string]string{"phase": "waiting"}}, "", false, parent.ID, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	filter := RoomDirectoryQuery{Node: "standalone", Visibility: RoomDirectoryChild, Labels: map[string]string{"phase": "waiting"}, Limit: 1}
+	filter := roomdirectory.RoomDirectoryQuery{Node: "standalone", Visibility: roomdirectory.RoomDirectoryChild, Labels: map[string]string{"phase": "waiting"}, Limit: 1}
 	page, err := rooms.SearchClusterRooms(ctx, filter)
 	if err != nil || len(page.Rooms) != 1 || page.Rooms[0].ID != child.ID || page.Rooms[0].Parent != parent.ID || page.Rooms[0].Listed {
 		t.Fatalf("unexpected standalone child page: %+v %v", page, err)

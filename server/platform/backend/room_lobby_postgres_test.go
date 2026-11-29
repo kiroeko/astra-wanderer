@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 func TestPostgresFilteredRoomLobbyAcrossHosts(t *testing.T) {
@@ -24,9 +26,9 @@ func TestPostgresFilteredRoomLobbyAcrossHosts(t *testing.T) {
 	owner := roomTestSession(t, ctx, store, Player, "game")
 	reader := roomTestSession(t, ctx, store, Player, "game")
 	phaseA, phaseB := rand.Text(), rand.Text()
-	create := func(host *Rooms, name, phase string, hidden bool) RoomView {
+	create := func(host *Rooms, name, phase string, hidden bool) roomdirectory.RoomView {
 		t.Helper()
-		room, err := host.create(ctx, owner.ID, CreateRoom{
+		room, err := host.create(ctx, owner.ID, roomdirectory.CreateRoom{
 			Name: name, Mode: "listing", Unlisted: hidden, Labels: map[string]string{"phase": phase},
 		}, "", false)
 		if err != nil {
@@ -64,7 +66,7 @@ func TestPostgresFilteredRoomLobbyAcrossHosts(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := second.UpdateListing(ctx, a.ID, owner.ID, false, RoomListingUpdate{Labels: map[string]string{"phase": phaseB}}); err != nil {
+	if _, err := second.UpdateListing(ctx, a.ID, owner.ID, false, roomdirectory.RoomListingUpdate{Labels: map[string]string{"phase": phaseB}}); err != nil {
 		t.Fatal(err)
 	}
 	for _, stream := range []*bufio.Reader{aStream, aShared} {
@@ -93,7 +95,7 @@ func TestPostgresFilteredRoomLobbyAcrossHosts(t *testing.T) {
 		t.Fatalf("same-filter update should touch only the changed room: %+v", patch)
 	}
 	unlisted := true
-	if _, err := second.UpdateListing(ctx, a.ID, owner.ID, false, RoomListingUpdate{Unlisted: &unlisted}); err != nil {
+	if _, err := second.UpdateListing(ctx, a.ID, owner.ID, false, roomdirectory.RoomListingUpdate{Unlisted: &unlisted}); err != nil {
 		t.Fatal(err)
 	}
 	if patch := readLobbyStream(t, reopened, "rooms_patch"); !slices.Equal(patch.Remove, []string{a.ID}) ||
@@ -102,11 +104,11 @@ func TestPostgresFilteredRoomLobbyAcrossHosts(t *testing.T) {
 	}
 	// Let a host lease expire without a lobby notification. The periodic
 	// comparison on the other host must remove the last visible room.
-	versions := map[string]uint64{roomTopic: 0}
+	versions := map[string]uint64{roomdirectory.Topic: 0}
 	if err := store.liveVersions(ctx, versions); err != nil {
 		t.Fatal(err)
 	}
-	before := versions[roomTopic]
+	before := versions[roomdirectory.Topic]
 	if _, err := store.db.ExecContext(ctx, `UPDATE room_hosts SET lease_until = clock_timestamp() - INTERVAL '1 second' WHERE id = $1`,
 		second.node.ID); err != nil {
 		t.Fatal(err)
@@ -114,14 +116,14 @@ func TestPostgresFilteredRoomLobbyAcrossHosts(t *testing.T) {
 	if patch := readLobbyStream(t, reopened, "rooms_patch"); !slices.Equal(patch.Remove, []string{b.ID}) || len(patch.Upsert) != 0 {
 		t.Fatalf("periodic recovery did not remove the expired listing: %+v", patch)
 	}
-	if err := store.liveVersions(ctx, versions); err != nil || before != versions[roomTopic] {
+	if err := store.liveVersions(ctx, versions); err != nil || before != versions[roomdirectory.Topic] {
 		t.Fatalf("expiry recovery test unexpectedly received a directory topic revision: %v %v", versions, err)
 	}
 }
 
 type roomLobbyTestEvent struct {
-	Rooms  []RoomView
-	Upsert []RoomView
+	Rooms  []roomdirectory.RoomView
+	Upsert []roomdirectory.RoomView
 	Remove []string
 	Order  []string
 }

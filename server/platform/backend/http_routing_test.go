@@ -15,6 +15,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 func forwardTestAPI(client *http.Client) *API {
@@ -64,7 +66,7 @@ func TestForwardUnavailableWithSplitJSON(t *testing.T) {
 	const path = "/v1/rooms/example/reservations"
 	entry := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.Body = &observedForwardBody{ReadCloser: r.Body, reading: reading, eof: eof}
-		if err := api.forward(w, r, Node{ID: "offline", API: "http://127.0.0.1:1"}); err != nil {
+		if err := api.forward(w, r, roomdirectory.Node{ID: "offline", API: "http://127.0.0.1:1"}); err != nil {
 			api.writeError(w, path, err)
 		}
 	}))
@@ -138,7 +140,7 @@ func TestForwardPreservesRequestAndRejectsOversizedJSON(t *testing.T) {
 	}))
 	defer upstream.Close()
 	api := forwardTestAPI(upstream.Client())
-	node := Node{ID: "worker", API: upstream.URL}
+	node := roomdirectory.Node{ID: "worker", API: upstream.URL}
 	const path = "/v1/rooms/example/reservations?node=worker"
 	const jsonBody = "{\n \"character_id\" : \"example\"\n}\n"
 	jsonAtLimit := jsonBody + strings.Repeat(" ", maxJSONBodyBytes-len(jsonBody))

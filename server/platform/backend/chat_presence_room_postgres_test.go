@@ -13,6 +13,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/wire"
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -28,7 +29,7 @@ func TestPostgresRoomChatPresenceRequiresCurrentLink(t *testing.T) {
 	entry, authority := entryHTTP.Config.Handler.(*API), workerHTTP.Config.Handler.(*API)
 	owner, character := roomTestPlayer(t, ctx, entryStore)
 	outsider, _ := roomTestPlayer(t, ctx, entryStore)
-	room, err := worker.create(ctx, owner.ID, CreateRoom{Name: "Channel link fixture", Mode: mode.Key}, "", false)
+	room, err := worker.create(ctx, owner.ID, roomdirectory.CreateRoom{Name: "Channel link fixture", Mode: mode.Key}, "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +139,7 @@ func TestPostgresRoomChatPresenceSurvivesRemoteProbeFailure(t *testing.T) {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if unavailable.Load() && strings.HasSuffix(r.URL.Path, "/chat-presence") {
 				failures.Add(1)
-				api.writeError(w, r.URL.Path, errHostUnavailable)
+				api.writeError(w, r.URL.Path, roomdirectory.ErrUnavailable)
 				return
 			}
 			api.ServeHTTP(w, r)
@@ -146,7 +147,7 @@ func TestPostgresRoomChatPresenceSurvivesRemoteProbeFailure(t *testing.T) {
 	})
 	owner, character := roomTestPlayer(t, ctx, entryStore)
 	peer, companion := roomTestPlayer(t, ctx, entryStore)
-	room, err := worker.create(ctx, owner.ID, CreateRoom{Name: "Channel probe fixture", Mode: mode.Key}, "", false)
+	room, err := worker.create(ctx, owner.ID, roomdirectory.CreateRoom{Name: "Channel probe fixture", Mode: mode.Key}, "", false)
 	if err != nil {
 		t.Fatal(err)
 	}

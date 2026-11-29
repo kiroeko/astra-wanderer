@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
 type terminationFixtureWorld struct{ idleWorld }
@@ -47,15 +48,15 @@ func TestPostgresPlannedRoomTerminationAcrossHosts(t *testing.T) {
 	edge, worker, entry, _ := roomTestHostsWithWorker(t, ctx, store, mode)
 	owner := roomTestSession(t, ctx, store, Player, "game")
 	visitor := roomTestSession(t, ctx, store, Player, "game")
-	create := func(name string) RoomView {
+	create := func(name string) roomdirectory.RoomView {
 		t.Helper()
-		view, err := worker.create(ctx, owner.ID, CreateRoom{Name: name, Mode: mode.Key}, "", false)
+		view, err := worker.create(ctx, owner.ID, roomdirectory.CreateRoom{Name: name, Mode: mode.Key}, "", false)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return view
 	}
-	readEvents := func(view RoomView, reason netcode.RoomTerminationReason) {
+	readEvents := func(view roomdirectory.RoomView, reason netcode.RoomTerminationReason) {
 		t.Helper()
 		page, err := observer.ReadAnalytics(ctx, AnalyticsQuery{Kind: kind, Room: view.ID})
 		if err != nil || len(page.Events) != 1 {
@@ -69,7 +70,7 @@ func TestPostgresPlannedRoomTerminationAcrossHosts(t *testing.T) {
 			t.Fatalf("incorrect durable close effect: %+v / %v", properties, err)
 		}
 	}
-	removed := func(view RoomView) {
+	removed := func(view roomdirectory.RoomView) {
 		t.Helper()
 		var present bool
 		if err := observer.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM hosted_rooms WHERE id = $1)", view.ID).Scan(&present); err != nil || present {
@@ -148,7 +149,7 @@ func TestPostgresPlannedRoomTerminationAcrossHosts(t *testing.T) {
 	if err := worker.Reap(ctx); err != nil {
 		t.Fatal(err)
 	}
-	for _, view := range []RoomView{first, second} {
+	for _, view := range []roomdirectory.RoomView{first, second} {
 		readEvents(view, netcode.RoomTerminationHostShutdown)
 		removed(view)
 	}
