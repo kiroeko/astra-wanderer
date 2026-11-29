@@ -13,11 +13,8 @@ import { invitationPath, staffPath, StaffPanel } from './OperatorStaff.jsx';
 import { allowedTab, OperatorNavigation } from './OperatorNavigation.jsx';
 import { useConsoleLocation } from './consoleLocation.js';
 import { HostConfig, HostResources, MatchQueues } from './OperatorHosts.jsx';
-import { OperatorAnalytics } from './OperatorAnalytics.jsx';
 import { Badge, Card, roleLevel, Table } from './OperatorUI.jsx';
 import { AnnouncementsPanel, NotificationsPanel } from './OperatorNotices.jsx';
-import { OperatorOperations } from './OperatorOperations.jsx';
-import { OperatorPurchases } from './OperatorPurchases.jsx';
 import { OperatorRoomDirectory, RoomStatus, SeatMeter } from './OperatorRoomDirectory.jsx';
 import { RuntimeSettings } from './RuntimeSettings.jsx';
 import './style.css';
@@ -31,6 +28,9 @@ const OperatorAudit = lazy(() => import('./OperatorAudit.jsx').then((module) => 
 const RewardDeliveries = lazy(() => import('./RewardDeliveries.jsx').then((module) => ({ default: module.RewardDeliveries })));
 const AccountDirectory = lazy(() => import('./OperatorAccounts.jsx').then((module) => ({ default: module.AccountDirectory })));
 const StoragePanel = lazy(() => import('./StoragePanel.jsx').then((module) => ({ default: module.StoragePanel })));
+const OperatorAnalytics = lazy(() => import('./OperatorAnalytics.jsx').then((module) => ({ default: module.OperatorAnalytics })));
+const OperatorOperations = lazy(() => import('./OperatorOperations.jsx').then((module) => ({ default: module.OperatorOperations })));
+const OperatorPurchases = lazy(() => import('./OperatorPurchases.jsx').then((module) => ({ default: module.OperatorPurchases })));
 
 const encoded = encodeURIComponent;
 
@@ -289,7 +289,6 @@ function Console({ session, logout, api }) {
           action={openConfirmation} refreshKey={assetRefresh} selected={activeId('notifications')}
           open={(id) => setTab('notifications', id)}
           openAnnouncement={can('announcements.read') ? (id) => setTab('announcements', id) : null} />}
-        {tab === 'purchases' && <OperatorPurchases api={api} refreshKey={assetRefresh} />}
         {tab === 'seasons' && <Seasons seasons={seasons?.mode === mode ? seasons.data : []} modes={modes ?? []} mode={mode} setMode={setMode} writable={can('seasons.write')} action={openConfirmation} />}
         {tab === 'configs' && <>
           {can('runtime.read') && <RuntimeSettings api={api} refreshKey={assetRefresh} writable={can('runtime.write')} action={openConfirmation}
@@ -312,9 +311,13 @@ function Console({ session, logout, api }) {
         {tab === 'host-resources' && <HostResources api={api} canPlace={can('nodes.placement')} canProfile={can('hosts.profile')}
           action={openConfirmation} refreshKey={assetRefresh} />}
         {tab === 'match-queues' && <MatchQueues api={api} />}
-        {tab === 'operations' && <OperatorOperations api={api} action={openConfirmation} refreshKey={assetRefresh}
-          selected={activeId('operations')} open={(id) => setTab('operations', id)} />}
-        {tab === 'analytics' && <OperatorAnalytics api={api} refreshKey={assetRefresh} showAccounts={can('accounts.read')} />}
+        {(tab === 'operations' || tab === 'analytics' || tab === 'purchases') &&
+          <Suspense fallback={<p role="status">{t('common.loading')}</p>}>
+            {tab === 'operations' && <OperatorOperations api={api} action={openConfirmation} refreshKey={assetRefresh}
+              selected={activeId('operations')} open={(id) => setTab('operations', id)} />}
+            {tab === 'analytics' && <OperatorAnalytics api={api} refreshKey={assetRefresh} showAccounts={can('accounts.read')} />}
+            {tab === 'purchases' && <OperatorPurchases api={api} refreshKey={assetRefresh} />}
+          </Suspense>}
         {tab === 'audit' && <Suspense fallback={<p role="status">{t('common.loading')}</p>}>
           <OperatorAudit api={api} refreshKey={assetRefresh} open={setDetails} /></Suspense>}
         {tab === 'acl' && <AccessTemplates page={templatePage} action={openConfirmation} more={moreTemplates} />}
