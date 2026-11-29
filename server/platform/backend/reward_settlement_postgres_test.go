@@ -54,7 +54,7 @@ func TestPostgresWalletBlockDoesNotHoldMatchScores(t *testing.T) {
 	if err != nil || finished.SettledAt == nil || finished.Winner != character.ID {
 		t.Fatalf("wallet payout prevented valid championship: %+v, %v", finished, err)
 	}
-	board, err := store.TournamentBoard(ctx, event.ID, "", 50)
+	board, err := store.Tournaments.Ranks(ctx, event.ID, "", 50)
 	if err != nil || len(board.Ranks) != 1 || board.Ranks[0].Wins != 1 || board.Ranks[0].AttemptsUsed != 1 {
 		t.Fatalf("score was not committed exactly once: %+v, %v", board, err)
 	}

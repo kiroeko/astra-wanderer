@@ -172,12 +172,12 @@ func TestPostgresTournamentCancellationAcrossHosts(t *testing.T) {
 		historical.Winner != "" || !historical.StartsAt.Equal(active.StartsAt) || !historical.EndsAt.Equal(active.EndsAt) || historical.EntrantCount != 1 {
 		t.Fatalf("cancellation rewrote tournament schedule or results: %+v", historical)
 	}
-	var board tournamentRankWindow
+	var board tournaments.RankPage
 	roomTestRequest(t, ctx, f.second, http.MethodGet, "/v1/tournaments/"+active.ID+"/leaderboard", f.viewer.AccessToken, "", 200, &board)
 	if len(board.Ranks) != 1 || board.Ranks[0].Wins != 1 || board.Ranks[0].AttemptsUsed != 1 {
 		t.Fatalf("late reward changed canceled tournament history: %+v", board)
 	}
-	operatorBoard, err := f.reader.operatorTournamentRanks(ctx, active.ID, f.entrant.ID, "", 1)
+	operatorBoard, err := f.reader.Tournaments.OperatorRanks(ctx, active.ID, f.entrant.ID, "", 1)
 	if err != nil || operatorBoard.Editable || operatorBoard.HistoricalEditable || len(operatorBoard.Entries) != 1 {
 		t.Fatalf("canceled history became editable or disappeared: %+v %v", operatorBoard, err)
 	}

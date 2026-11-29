@@ -122,23 +122,23 @@ func TestPostgresTournamentScoringAcrossHosts(t *testing.T) {
 	if noScore.Value != nil || noScore.AttemptsUsed != 0 || noScore.Wins != 0 {
 		t.Fatalf("room victory leaked into explicit score standings: %+v", noScore)
 	}
-	var page tournamentRankWindow
+	var page tournaments.RankPage
 	roomTestRequest(t, ctx, left, http.MethodGet, route+"/leaderboard?limit=2", p1.AccessToken, "", http.StatusOK, &page)
 	if len(page.Ranks) != 2 || page.Ranks[0].Character != c1.ID || page.Ranks[1].Character != c3.ID || page.NextCursor == "" {
 		t.Fatalf("signed rankings or secondary tie order: %+v", page)
 	}
 	cursor := page.NextCursor
-	page = tournamentRankWindow{}
+	page = tournaments.RankPage{}
 	roomTestRequest(t, ctx, right, http.MethodGet, route+"/leaderboard?cursor="+cursor, p1.AccessToken, "", http.StatusOK, &page)
 	if len(page.Ranks) != 1 || page.Ranks[0].Character != c2.ID || page.Ranks[0].Rank != 3 || page.Ranks[0].Value == nil || page.Ranks[0].Score != 0 {
 		t.Fatalf("wrong cross-host continuation: %+v", page)
 	}
-	page = tournamentRankWindow{}
+	page = tournaments.RankPage{}
 	roomTestRequest(t, ctx, right, http.MethodGet, route+"/leaderboard/around/"+c3.ID+"?limit=1", p1.AccessToken, "", http.StatusOK, &page)
 	if len(page.Ranks) != 1 || page.Ranks[0].Character != c3.ID || page.Ranks[0].Rank != 2 || page.PrevCursor == "" || page.NextCursor == "" {
 		t.Fatalf("wrong pair-aware nearby standings: %+v", page)
 	}
-	entries, err := peer.LookupTournamentRanks(ctx, instance.ID, []string{c4.ID, c2.ID, c1.ID})
+	entries, err := peer.Tournaments.LookupRanks(ctx, instance.ID, []string{c4.ID, c2.ID, c1.ID})
 	if err != nil || len(entries) != 2 || entries[0].Character != c1.ID || entries[1].Character != c2.ID || entries[1].Rank != 3 {
 		t.Fatalf("wrong generic rank lookup: %+v %v", entries, err)
 	}
@@ -149,12 +149,12 @@ func TestPostgresTournamentScoringAcrossHosts(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	var operator operatorTournamentRankPage
+	var operator tournaments.OperatorRankPage
 	roomTestRequest(t, ctx, right, http.MethodGet, adminRanks+"?character_id="+c2.ID, admin.AccessToken, "", http.StatusOK, &operator)
 	if !operator.HistoricalEditable || operator.Tournament.Winner != c1.ID || len(operator.Entries) != 1 {
 		t.Fatalf("negative score was not the settled winner: %+v", operator)
 	}
-	status, err := peer.operatorTournamentRanks(ctx, instance.ID, c2.ID, "", 1)
+	status, err := peer.Tournaments.OperatorRanks(ctx, instance.ID, c2.ID, "", 1)
 	if err != nil || len(status.Entries) != 1 {
 		t.Fatalf("could not read score revision: %+v %v", status, err)
 	}
@@ -177,11 +177,11 @@ func TestPostgresTournamentScoringAcrossHosts(t *testing.T) {
 		_ = json.NewDecoder(response.Body).Decode(&problem)
 		t.Fatalf("generic rank correction returned %d: %+v", response.StatusCode, problem)
 	}
-	page, err = peer.TournamentBoard(ctx, instance.ID, "", 1)
+	page, err = peer.Tournaments.Ranks(ctx, instance.ID, "", 1)
 	if err != nil || len(page.Ranks) != 1 || page.Ranks[0].Character != c2.ID || page.Ranks[0].Score != -70 {
 		t.Fatalf("historical correction not published: %+v %v", page, err)
 	}
-	original, err := InTx(ctx, entry, func(tx *sql.Tx) ([]TournamentRank, error) {
+	original, err := InTx(ctx, entry, func(tx *sql.Tx) ([]tournaments.Rank, error) {
 		event := TournamentLifecycleEvent{TournamentID: instance.ID, Schedule: instance.Schedule, Phase: tournaments.Ended}
 		return event.TopEntries(ctx, tx, 3)
 	})

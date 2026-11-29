@@ -94,7 +94,7 @@ func TestPostgresTournamentWaitsForDurableResultsAndSettlesOnce(t *testing.T) {
 	if err := store.ApplyRoomReward(ctx, result); err != nil {
 		t.Fatal(err)
 	}
-	page, err := store.TournamentBoard(ctx, event.ID, "", 100)
+	page, err := store.Tournaments.Ranks(ctx, event.ID, "", 100)
 	board := page.Ranks
 	if err != nil || len(board) != 2 || board[0].Character != winner.ID || board[0].Wins != 1 || board[1].Wins != 0 {
 		t.Fatalf("incorrect tournament scores: %v %v", board, err)

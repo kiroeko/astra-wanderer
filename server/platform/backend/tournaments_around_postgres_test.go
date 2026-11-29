@@ -90,13 +90,13 @@ func TestPostgresTournamentNearbyRanksAcrossHosts(t *testing.T) {
 		}
 		return path + delimiter + "cursor=" + url.QueryEscape(cursor)
 	}
-	readPage := func(host *httptest.Server, instance, character, limit, cursor string) tournamentRankWindow {
+	readPage := func(host *httptest.Server, instance, character, limit, cursor string) tournaments.RankPage {
 		t.Helper()
 		target := path(instance, character, limit)
 		if cursor != "" {
 			target = withCursor(target, cursor)
 		}
-		var result tournamentRankWindow
+		var result tournaments.RankPage
 		roomTestRequest(t, ctx, host, http.MethodGet, target, viewer.AccessToken, "", http.StatusOK, &result)
 		if result.Ranks == nil {
 			t.Fatal("successful nearby lookup returned null")
@@ -106,19 +106,19 @@ func TestPostgresTournamentNearbyRanksAcrossHosts(t *testing.T) {
 		}
 		return result
 	}
-	read := func(host *httptest.Server, instance, character, limit string) []TournamentRank {
+	read := func(host *httptest.Server, instance, character, limit string) []tournaments.Rank {
 		t.Helper()
 		return readPage(host, instance, character, limit, "").Ranks
 	}
-	assertWindow := func(got, want []TournamentRank) {
+	assertWindow := func(got, want []tournaments.Rank) {
 		t.Helper()
 		if !slices.Equal(got, want) {
 			t.Fatalf("nearby window differs from the published board:\ngot  %+v\nwant %+v", got, want)
 		}
 	}
-	board := func(host *httptest.Server, instance string) []TournamentRank {
+	board := func(host *httptest.Server, instance string) []tournaments.Rank {
 		t.Helper()
-		var page tournamentRankWindow
+		var page tournaments.RankPage
 		roomTestRequest(t, ctx, host, http.MethodGet, "/v1/tournaments/"+instance+"/leaderboard",
 			viewer.AccessToken, "", http.StatusOK, &page)
 		return page.Ranks
@@ -135,7 +135,7 @@ func TestPostgresTournamentNearbyRanksAcrossHosts(t *testing.T) {
 		}
 	}
 	topPath := "/v1/tournaments/" + previous.ID + "/leaderboard?limit=2"
-	var top, secondPage tournamentRankWindow
+	var top, secondPage tournaments.RankPage
 	roomTestRequest(t, ctx, hosts[0], http.MethodGet, topPath, viewer.AccessToken, "", http.StatusOK, &top)
 	assertWindow(top.Ranks, active[:2])
 	if top.NextCursor == "" || top.PrevCursor != "" {
@@ -151,7 +151,7 @@ func TestPostgresTournamentNearbyRanksAcrossHosts(t *testing.T) {
 	}
 	roomTestRequest(t, ctx, hosts[1], http.MethodPost, "/v1/tournaments/"+previous.ID+"/leaderboard/lookup",
 		viewer.AccessToken, string(lookup), http.StatusOK, &secondPage)
-	assertWindow(secondPage.Ranks, []TournamentRank{active[2], active[6]})
+	assertWindow(secondPage.Ranks, []tournaments.Rank{active[2], active[6]})
 	roomTestRequest(t, ctx, hosts[0], http.MethodPost, "/v1/tournaments/"+next.ID+"/leaderboard/lookup",
 		viewer.AccessToken, string(lookup), http.StatusOK, &secondPage)
 	assertWindow(secondPage.Ranks, nil)
@@ -228,12 +228,12 @@ func TestPostgresTournamentNearbyRanksAcrossHosts(t *testing.T) {
 		hide      bool
 	}{{ids[0], false}, {ids[1], true}} {
 		if _, err := InTx(ctx, store, func(tx *sql.Tx) (struct{}, error) {
-			var edit *tournamentRankCorrection
+			var edit *tournaments.RankCorrection
 			if !correction.hide {
 				wins := "0"
-				edit = &tournamentRankCorrection{Wins: &wins}
+				edit = &tournaments.RankCorrection{Wins: &wins}
 			}
-			return struct{}{}, updateTournamentRank(ctx, tx, previous.ID, correction.character, 1, edit, true)
+			return struct{}{}, tournaments.UpdateRankTx(ctx, tx, previous.ID, correction.character, 1, edit, true)
 		}); err != nil {
 			t.Fatal(err)
 		}

@@ -2,7 +2,6 @@ package backend
 
 import (
 	"context"
-	"database/sql"
 	"net/http"
 )
 
@@ -50,39 +49,4 @@ func (s *Store) LookupLeaderboard(ctx context.Context, mode, season string, char
 		return nil, err
 	}
 	return readLeaderboardEntries(rows, len(characters))
-}
-
-// LookupTournamentRanks reads the public ranks of the supplied characters in one tournament.
-func (s *Store) LookupTournamentRanks(ctx context.Context, tournament string, characters []string) ([]TournamentRank, error) {
-	if !ValidKey(tournament, 64) || !validRankLookup(characters) {
-		return nil, ErrInvalid
-	}
-	return readTournamentBoard(ctx, s, tournament, func(tx *sql.Tx, maxAttempts uint32) ([]TournamentRank, error) {
-		rows, err := tx.QueryContext(ctx, `WITH boundary AS (
-			SELECT `+publicTournamentRankKeys+publicTournamentRanks+` AND e.character_id = ANY($2::varchar[])
-			ORDER BY e.published_primary DESC, e.published_secondary DESC, e.character_id DESC LIMIT 1
-		), ranked AS (
-			SELECT e.character_id, e.published_wins, e.attempts_used, e.extra_attempts,
-			COALESCE(e.historical_score, e.score) AS score, COALESCE(e.historical_secondary_score, e.secondary_score) AS secondary_score,
-			e.published_primary, e.published_secondary,
-			row_number() OVER (ORDER BY `+publicTournamentRankKeys+`) AS place`+publicTournamentRanks+`
-			AND `+tournamentRankKey+` <= (SELECT published_primary, published_secondary, character_id FROM boundary)
-		) SELECT ranked.character_id, c.name, ranked.published_wins, ranked.attempts_used, ranked.extra_attempts,
-			ranked.score, ranked.secondary_score, ranked.published_primary::text, ranked.published_secondary, ranked.place
-		FROM ranked JOIN characters c ON c.id = ranked.character_id
-		WHERE ranked.character_id = ANY($2::varchar[]) ORDER BY ranked.place`, tournament, characters)
-		if err != nil {
-			return nil, err
-		}
-		defer rows.Close()
-		entries := make([]TournamentRank, 0, len(characters))
-		for rows.Next() {
-			entry, err := scanTournamentRank(rows, maxAttempts, true)
-			if err != nil {
-				return nil, err
-			}
-			entries = append(entries, entry)
-		}
-		return entries, rows.Err()
-	})
 }

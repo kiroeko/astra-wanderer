@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
@@ -50,9 +51,9 @@ func TestPostgresOperatorTournamentRankModeration(t *testing.T) {
 	}
 	host := operatorTestHost(t, peer, nil)
 	path := "/v1/admin/tournaments/" + instance.ID + "/rankings"
-	readEntry := func(character string) operatorTournamentRank {
+	readEntry := func(character string) tournaments.OperatorRank {
 		t.Helper()
-		var page operatorTournamentRankPage
+		var page tournaments.OperatorRankPage
 		roomTestRequest(t, ctx, host, "GET", path+"?character_id="+character, operator.AccessToken, "", 200, &page)
 		if page.Tournament.EntrantCount != 2 || !page.Editable || page.HistoricalEditable || len(page.Entries) != 1 || page.Entries[0].Character != character {
 			t.Fatalf("incorrect tournament rank lookup: %+v", page)
@@ -82,7 +83,7 @@ func TestPostgresOperatorTournamentRankModeration(t *testing.T) {
 	correction := func(revision, wins, reason string) string {
 		return fmt.Sprintf(`{"revision":%q,"wins":%q,"reason":%q}`, revision, wins, reason)
 	}
-	scheduled, err := peer.operatorTournamentRanks(ctx, instance.ID, first.ID, "", 50)
+	scheduled, err := peer.Tournaments.OperatorRanks(ctx, instance.ID, first.ID, "", 50)
 	if err != nil || scheduled.Editable || len(scheduled.Entries) != 1 {
 		t.Fatalf("moderation opened before the start: %+v %v", scheduled, err)
 	}
@@ -112,6 +113,25 @@ func TestPostgresOperatorTournamentRankModeration(t *testing.T) {
 	change(operator, "PUT", first.ID, "role-denied", body, 403)
 	change(admin, "PUT", first.ID, "no-reason", correction(current.Revision, "2", ""), 400)
 	change(admin, "PUT", first.ID, "too-many", correction(current.Revision, "3", "Too many wins"), 400)
+	constraint := "rank_audit_fixture_" + strings.ToLower(rand.Text())
+	if _, err := store.db.ExecContext(ctx, fmt.Sprintf(`ALTER TABLE audit_log ADD CONSTRAINT %s
+        CHECK (action <> 'correct_tournament_rank' OR target <> '%s')`, constraint, instance.ID)); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		work, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		if _, err := peer.db.ExecContext(work, "ALTER TABLE audit_log DROP CONSTRAINT IF EXISTS "+constraint); err != nil {
+			t.Error(err)
+		}
+	})
+	change(admin, "PUT", first.ID, "correction", body, 500)
+	if after := readEntry(first.ID); after != current {
+		t.Fatalf("the rank edit escaped a failed audit: %+v", after)
+	}
+	if _, err := peer.db.ExecContext(ctx, "ALTER TABLE audit_log DROP CONSTRAINT "+constraint); err != nil {
+		t.Fatal(err)
+	}
 	change(admin, "PUT", first.ID, "correction", body, 204)
 	change(admin, "PUT", first.ID, "correction", body, 204)
 	change(admin, "PUT", first.ID, "correction", correction(current.Revision, "1", "Judge review"), 409)
@@ -157,14 +177,14 @@ func TestPostgresOperatorTournamentRankModeration(t *testing.T) {
 	if err != nil || len(modeRanks.Entries) != 1 || modeRanks.Entries[0].Character != first.ID || modeRanks.Entries[0].Wins != 1 {
 		t.Fatalf("disqualification affected competition outside this round: %+v %v", modeRanks, err)
 	}
-	publicPage, err := store.TournamentBoard(ctx, instance.ID, "", 100)
+	publicPage, err := store.Tournaments.Ranks(ctx, instance.ID, "", 100)
 	board := publicPage.Ranks
 	if err != nil || len(board) != 1 || board[0].Character != second.ID || board[0].Rank != 1 {
 		t.Fatalf("incorrect public tournament board: %+v %v", board, err)
 	}
 	active := readEntry(second.ID)
 	at(instance.EndsAt)
-	closed, err := peer.operatorTournamentRanks(ctx, instance.ID, "", "", 50)
+	closed, err := peer.Tournaments.OperatorRanks(ctx, instance.ID, "", "", 50)
 	if err != nil || closed.Editable || closed.HistoricalEditable || closed.Tournament.SettledAt != nil {
 		t.Fatalf("moderation did not close at the finish: %+v %v", closed, err)
 	}
@@ -176,7 +196,7 @@ func TestPostgresOperatorTournamentRankModeration(t *testing.T) {
 		}
 	}
 	change(admin, "DELETE", first.ID, "disqualification", disqualifyBody, 204)
-	settled, err := peer.operatorTournamentRanks(ctx, instance.ID, "", "", 50)
+	settled, err := peer.Tournaments.OperatorRanks(ctx, instance.ID, "", "", 50)
 	if err != nil || settled.Editable || !settled.HistoricalEditable || settled.Tournament.Winner != second.ID || settled.Tournament.SettledAt == nil {
 		t.Fatalf("settled tournament chose wrong winner: %+v %v", settled, err)
 	}
@@ -186,12 +206,12 @@ func TestPostgresOperatorTournamentRankModeration(t *testing.T) {
 	change(admin, "PUT", second.ID, "historical-over-limit", strings.Replace(historicalCorrection, `"wins":"0"`, `"wins":"2"`, 1), 400)
 	change(admin, "PUT", second.ID, "historical-correction", historicalCorrection, 204)
 	change(admin, "PUT", second.ID, "historical-correction", historicalCorrection, 204)
-	publicPage, err = store.TournamentBoard(ctx, instance.ID, "", 100)
+	publicPage, err = store.Tournaments.Ranks(ctx, instance.ID, "", 100)
 	board = publicPage.Ranks
 	if err != nil || len(board) != 1 || board[0].Wins != 0 || board[0].Character != second.ID {
 		t.Fatalf("published board did not use the historical correction: %+v %v", board, err)
 	}
-	publication, err := store.operatorTournamentRanks(ctx, instance.ID, second.ID, "", 50)
+	publication, err := store.Tournaments.OperatorRanks(ctx, instance.ID, second.ID, "", 50)
 	if err != nil || len(publication.Entries) != 1 || publication.Entries[0].Wins != "0" || publication.Entries[0].Revision == active.Revision ||
 		publication.Entries[0].HistoricalHidden || publication.Entries[0].Rank != 1 || publication.Tournament.Winner != second.ID {
 		t.Fatalf("incorrect historical correction: %+v %v", publication, err)
@@ -202,12 +222,12 @@ func TestPostgresOperatorTournamentRankModeration(t *testing.T) {
 	change(admin, "DELETE", second.ID, "historical-stale", hide(active.Revision), 409)
 	change(admin, "DELETE", second.ID, "historical-hide", hide(publication.Entries[0].Revision), 204)
 	change(admin, "DELETE", second.ID, "historical-hide", hide(publication.Entries[0].Revision), 204)
-	publicPage, err = peer.TournamentBoard(ctx, instance.ID, "", 100)
+	publicPage, err = peer.Tournaments.Ranks(ctx, instance.ID, "", 100)
 	board = publicPage.Ranks
 	if err != nil || len(board) != 0 {
 		t.Fatalf("historically hidden entry remained on public board: %+v %v", board, err)
 	}
-	publication, err = peer.operatorTournamentRanks(ctx, instance.ID, second.ID, "", 50)
+	publication, err = peer.Tournaments.OperatorRanks(ctx, instance.ID, second.ID, "", 50)
 	if err != nil || len(publication.Entries) != 1 || !publication.Entries[0].HistoricalHidden || publication.Entries[0].Disqualified ||
 		publication.Entries[0].Rank != 0 || publication.Entries[0].Wins != "0" || publication.Tournament.Winner != second.ID {
 		t.Fatalf("historical hiding changed original tournament facts: %+v %v", publication, err)
@@ -280,7 +300,7 @@ func TestPostgresOperatorTournamentRankPages(t *testing.T) {
 	order = append(order, c.ID)
 	after := ""
 	for i, character := range order {
-		page, err := store.operatorTournamentRanks(ctx, instance.ID, "", after, 1)
+		page, err := store.Tournaments.OperatorRanks(ctx, instance.ID, "", after, 1)
 		if err != nil || len(page.Entries) != 1 || page.Entries[0].Character != character {
 			t.Fatalf("page %d got %+v %v", i, page, err)
 		}
@@ -294,7 +314,7 @@ func TestPostgresOperatorTournamentRankPages(t *testing.T) {
 			t.Fatalf("page %d cursor=%q", i, after)
 		}
 		if i == 0 {
-			if _, err := store.operatorTournamentRanks(ctx, rand.Text(), "", after, 1); !errors.Is(err, ErrInvalid) {
+			if _, err := store.Tournaments.OperatorRanks(ctx, rand.Text(), "", after, 1); !errors.Is(err, tournaments.ErrInvalid) {
 				t.Fatalf("cursor was accepted against the wrong tournament: %v", err)
 			}
 		}

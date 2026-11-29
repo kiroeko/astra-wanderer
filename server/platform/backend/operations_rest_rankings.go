@@ -33,9 +33,6 @@ type TournamentDirectoryHookInput struct {
 	PageHookInput
 }
 
-// TournamentRankPage is the public score projection for one tournament.
-type TournamentRankPage = tournamentRankWindow
-
 func rankingRESTOperations() []Operation {
 	return []Operation{
 		restOperation[RankLookupHookInput, LeaderboardPage]("leaderboards.lookup"),
@@ -48,9 +45,9 @@ func rankingRESTOperations() []Operation {
 		restOperation[RankPageHookInput, scoreboards.Page]("scoreboards.around"),
 		restOperation[RankPageHookInput, scoreboards.WindowsPage]("scoreboards.windows"),
 		restOperation[TournamentDirectoryHookInput, tournaments.Directory]("tournaments.directory"),
-		restOperation[RankPageHookInput, TournamentRankPage]("tournaments.ranks"),
-		restOperation[RankLookupHookInput, TournamentRankPage]("tournaments.lookup"),
-		restOperation[RankPageHookInput, TournamentRankPage]("tournaments.around"),
+		restOperation[RankPageHookInput, tournaments.RankPage]("tournaments.ranks"),
+		restOperation[RankLookupHookInput, tournaments.RankPage]("tournaments.lookup"),
+		restOperation[RankPageHookInput, tournaments.RankPage]("tournaments.around"),
 		restOperation[RankScopeHookInput, EmptyOperationInput]("tournaments.join"),
 	}
 }

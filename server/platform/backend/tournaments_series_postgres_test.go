@@ -109,7 +109,7 @@ func TestPostgresTournamentSeriesReopensAndSettlesIsolatedInstances(t *testing.T
 		t.Fatal(err)
 	}
 	for _, entry := range []struct{ instance, character string }{{one.ID, winner.ID}, {two.ID, challenger.ID}} {
-		page, err := second.TournamentBoard(ctx, entry.instance, "", 100)
+		page, err := second.Tournaments.Ranks(ctx, entry.instance, "", 100)
 		entries := page.Ranks
 		if err != nil || len(entries) != 1 || entries[0].Character != entry.character || entries[0].Wins != 1 {
 			t.Fatalf("rankings leaked across tournament windows: %+v, %v", entries, err)

@@ -36,14 +36,14 @@ type TournamentLifecycleEvent struct {
 }
 
 // TopEntries reads final rankings using the transaction supplied to the end callback.
-func (e TournamentLifecycleEvent) TopEntries(ctx context.Context, tx *sql.Tx, limit int) ([]TournamentRank, error) {
+func (e TournamentLifecycleEvent) TopEntries(ctx context.Context, tx *sql.Tx, limit int) ([]tournaments.Rank, error) {
 	if limit < 1 || limit > 100 {
 		return nil, ErrInvalid
 	}
 	if e.Phase != tournaments.Ended {
 		return nil, ErrConflict
 	}
-	return tournamentRanks(ctx, tx, e.TournamentID, e.Schedule.MaxAttempts, limit)
+	return tournaments.FinalRanksTx(ctx, tx, e.TournamentID, e.Schedule.MaxAttempts, limit)
 }
 
 // RegisterTournamentLifecycleListener registers a stable name for future

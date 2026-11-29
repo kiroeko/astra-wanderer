@@ -6,7 +6,6 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoring"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/tournaments"
 )
 
@@ -30,42 +29,6 @@ func (s *Store) enterTournament(ctx context.Context, tournament, account, charac
 		return err
 	}
 	return s.Tournaments.Enter(ctx, tournament, character)
-}
-
-func tournamentRanks(ctx context.Context, reader economyReader, tournament string, maxAttempts uint32, limit int) ([]TournamentRank, error) {
-	// Lifecycle deliveries may run after the operator edits the public board.
-	rows, err := reader.QueryContext(ctx, `SELECT e.character_id, c.name, e.wins, e.attempts_used, e.extra_attempts,
-		e.score, e.secondary_score, e.rank_primary::text, e.rank_secondary
-		FROM tournament_entries e JOIN characters c ON c.id = e.character_id WHERE e.tournament_id = $1 AND e.ranked
-		ORDER BY e.rank_primary, e.rank_secondary, e.character_id LIMIT $2`, tournament, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	entries := make([]TournamentRank, 0)
-	for rows.Next() {
-		entry, err := scanTournamentRank(rows, maxAttempts, false)
-		if err != nil {
-			return nil, err
-		}
-		entry.Rank = uint64(len(entries) + 1)
-		entries = append(entries, entry)
-	}
-	return entries, rows.Err()
-}
-
-func scanTournamentRank(row rowScanner, maxAttempts uint32, withRank bool) (TournamentRank, error) {
-	var entry TournamentRank
-	var score, secondary *int64
-	fields := []any{&entry.Character, &entry.Name, &entry.Wins, &entry.AttemptsUsed, &entry.ExtraAttempts,
-		&score, &secondary, &entry.position.primary, &entry.position.secondary}
-	if withRank {
-		fields = append(fields, &entry.Rank)
-	}
-	err := row.Scan(fields...)
-	entry.Value = scoring.OptionalValue(score, secondary)
-	entry.MaxAttempts = tournaments.AttemptLimit(maxAttempts, entry.ExtraAttempts)
-	return entry, err
 }
 
 func (s *Store) settleTournaments(ctx context.Context) error {
@@ -123,8 +86,8 @@ func (a *API) registerTournamentRoutes() {
 		}
 		scope := RankScopeHookInput{Resource: r.PathValue("id")}
 		page, err := runRankPageREST(a, r, user, "tournaments.ranks", scope, r.URL.Query().Get("cursor"), limit,
-			func(ctx context.Context, projected PageHookInput) (TournamentRankPage, error) {
-				return a.store.TournamentBoard(ctx, scope.Resource, projected.Cursor, projected.Limit)
+			func(ctx context.Context, projected PageHookInput) (tournaments.RankPage, error) {
+				return a.store.Tournaments.Ranks(ctx, scope.Resource, projected.Cursor, projected.Limit)
 			})
 		return Respond(w, page, err)
 	})
@@ -135,9 +98,9 @@ func (a *API) registerTournamentRoutes() {
 		}
 		scope := RankScopeHookInput{Resource: r.PathValue("id")}
 		page, err := runRankLookupREST(a, r, user, "tournaments.lookup", scope, characters,
-			func(ctx context.Context, projected []string) (TournamentRankPage, error) {
-				entries, err := a.store.LookupTournamentRanks(ctx, scope.Resource, projected)
-				return TournamentRankPage{Ranks: entries}, err
+			func(ctx context.Context, projected []string) (tournaments.RankPage, error) {
+				entries, err := a.store.Tournaments.LookupRanks(ctx, scope.Resource, projected)
+				return tournaments.RankPage{Ranks: entries}, err
 			})
 		return Respond(w, page, err)
 	})
@@ -148,8 +111,8 @@ func (a *API) registerTournamentRoutes() {
 		}
 		scope := RankScopeHookInput{Resource: r.PathValue("id"), Character: r.PathValue("character")}
 		page, err := runRankPageREST(a, r, user, "tournaments.around", scope, r.URL.Query().Get("cursor"), limit,
-			func(ctx context.Context, projected PageHookInput) (TournamentRankPage, error) {
-				return a.store.tournamentBoardAround(ctx, scope.Resource, scope.Character, projected.Cursor, projected.Limit)
+			func(ctx context.Context, projected PageHookInput) (tournaments.RankPage, error) {
+				return a.store.Tournaments.RanksAround(ctx, scope.Resource, scope.Character, projected.Cursor, projected.Limit)
 			})
 		return Respond(w, page, err)
 	})

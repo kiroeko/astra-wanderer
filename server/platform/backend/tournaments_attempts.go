@@ -5,16 +5,8 @@ import (
 	"database/sql"
 	"net/http"
 
-	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoring"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/tournaments"
 )
-
-type TournamentRank struct {
-	LeaderboardEntry
-	*scoring.Value
-	position tournamentScorePosition
-	tournaments.Allowance
-}
 
 func (s *Store) tournamentEntry(ctx context.Context, tournament, account, character string) (tournaments.Entry, error) {
 	if !ValidKey(tournament, 64) || !ValidKey(character, 64) {
