@@ -97,10 +97,10 @@ flowchart LR
 | `services/competition/schedule` | 48 行（cloc） | Go 标准库、gronx | 通用分数榜和周期赛事共用 UTC 时间桶、Cron 校验与时间边界计算。 |
 | `services/competition/scoreboards` | 1,225 行（cloc） | Go 标准库、`core/keys`、竞赛计分和日历包 | 持有独立比分榜的定义、成绩、收据、排名读取、窗口重置和公开成绩修正。HTTP 授权、运营审计和玩法编排由调用方装配。 |
 | `services/competition/tournaments` | 1,741 行（cloc） | Go 标准库、`core/keys`、计分、日历和资产服务 | 持有赛事定义、周期、取消和结算状态、参赛次数、成绩和写入回执、公开与运营榜单及历史更正。后端协调房间结果、赛季记分、奖金发放、权限和审计。[赛事](TOURNAMENTS.md) |
-| `services/economy/assets` | 575 行（cloc） | Go 标准库、`core/keys`、`core/jsondoc` | 持有钱包和库存写入、资产流水、补发回执、流水附注、对账报告和余额修复。调用方取得角色锁并传入事务，组装授权、审计、通知、跨领域收据证据和游戏校验。 |
+| `services/economy/assets` | 575 行（cloc） | Go 标准库、`core/keys`、`core/jsondoc`、`pgx/v5/pgconn` | 持有钱包和库存写入、资产流水、补发回执、流水附注、对账报告和余额修复。调用方取得角色锁并传入事务，组装授权、审计、通知、跨领域收据证据和游戏校验。 |
 | `services/identity` | 685 行（cloc） | Go 标准库、`core/keys`、`services/identity/credentials` | 持有账号和登录模型、会话签发与轮换、密码凭据流程及邮箱验证。HTTP 限流、SMTP、运营授权、审计与宿主实时连接处置由上层装配。 |
 | `services/identity/credentials` | 73 行（cloc） | `x/crypto/argon2` | 密码记录、并发派生预算、访问令牌与一次性口令。 |
-| `services/identity/staff` | 649 行（cloc） | Go 标准库、`core/keys`、`services/identity` | 持有运营角色上限、权限目录与有效授权、模板修订及分派、运营成员撤权、邀请签发与兑换。后端在共享事务中组合审计、存储集合授权和游戏会话影响。[运营权限](OPERATOR_ACCESS.md) |
+| `services/identity/staff` | 649 行（cloc） | Go 标准库、`core/keys`、`services/identity`、`services/identity/credentials` | 持有运营角色上限、权限目录与有效授权、模板修订及分派、运营成员撤权、邀请签发与兑换。后端在共享事务中组合审计、存储集合授权和游戏会话影响。[运营权限](OPERATOR_ACCESS.md) |
 | `services/rooms/admission` | 384 行（cloc） | Go 标准库、`services/rooms/directory` | 持有单模式急停、模式事务锁、整组占位、席位释放和转移、登录代次校验与重连定位。后端协调原生运行时席位和检查点恢复。[单模式准入急停](CONFIGURATION.md#单模式准入急停) |
 | `services/rooms/directory` | 651 行（cloc） | Go 标准库、`core/keys`、`golang.org/x/text` | 持有跨宿主目录读模型、玩家检索与可见性、运营查询游标、房间占用投影，以及接管所需的宿主锁定规则。房间实例、租约和检查点接管由上层协调。 |
 | `services/rooms/matchmaking` | 856 行（cloc） | Go 标准库、`services/rooms/admission` | 持有持久票据、队列游标、投票确认、分房重试、席位回执和实时修订。调度、玩法策略、队伍与账号的复合写入，以及实际房间和席位分配由后端装配。[匹配](MATCHMAKING.md) |
