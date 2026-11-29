@@ -18,4 +18,5 @@ message View {
   // Room ticks for the active windup and when the skill becomes available.
   uint64 charged_release_tick = 10;
   uint64 charged_ready_tick = 11;
+  sint32 ranged_damage_bonus = 12;
 }

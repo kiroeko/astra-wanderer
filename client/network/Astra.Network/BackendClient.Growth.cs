@@ -1,0 +1,30 @@
+namespace Astra.Network;
+
+public sealed record BackendGrowthStats(int MaxHealth, int AttackDamage, int AttackRange, int MoveUnitsPerTick,
+    int RangedDamageBonus);
+
+public sealed record BackendEquippedItem(string Slot, string Item, string Name, string InstanceId);
+public sealed record BackendEquipmentOption(string Slot, string Item, string Name, string Material, long Quantity, bool Owned,
+    bool Available);
+public sealed record BackendCharacterAcquisition(string Template, string Name, string Material, long Quantity, bool Available,
+    bool Owned, int Refinement);
+public sealed record BackendGrowth(string CharacterId, int Level, long Experience, int Refinement,
+    BackendEquippedItem[] Equipment, BackendEquipmentOption[] Options, BackendGrowthStats Stats, bool ChargedBow,
+    BackendCharacterAcquisition[] Acquisitions);
+public sealed record BackendAcquiredCharacter(string CharacterId, string Template, int Refinement, bool Created);
+
+public sealed partial class BackendClient
+{
+    private static string GrowthPath(string character) => $"v1/characters/{Uri.EscapeDataString(character)}/growth";
+
+    public Task<BackendGrowth> GrowthAsync(string character, CancellationToken stop = default) =>
+        AuthorizedAsync<BackendGrowth>(HttpMethod.Get, GrowthPath(character), null, stop);
+
+    public Task<BackendGrowth> EquipAsync(string character, string slot, string item, string requestId,
+        CancellationToken stop = default) => AuthorizedAsync<BackendGrowth>(HttpMethod.Post, GrowthPath(character) + "/equipment",
+        new { Slot = slot, Item = item }, stop, requestId);
+
+    public Task<BackendAcquiredCharacter> AcquireCharacterAsync(string character, string template, string requestId,
+        CancellationToken stop = default) => AuthorizedAsync<BackendAcquiredCharacter>(HttpMethod.Post, GrowthPath(character) + "/acquire",
+        new { Template = template }, stop, requestId);
+}

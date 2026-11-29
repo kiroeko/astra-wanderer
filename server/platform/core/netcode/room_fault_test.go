@@ -244,8 +244,8 @@ func TestRoomStepPanicClosesOnlyItsRoom(t *testing.T) {
 		t.Fatalf("faulting tick or footer made it into the trusted replay: fault=%d tick=%d replay=%+v error=%v",
 			fault.Tick, lastGood, report, replayErr)
 	}
-	if packet := nextPacket(2); packet.GetFailure().GetCode() != wire.FailureCode_FAILURE_CODE_ROOM_CLOSED {
-		t.Fatalf("faulty room client did not get room-closed code: %v", packet)
+	if packet := nextPacket(2); packet.GetFailure().GetCode() != wire.FailureCode_FAILURE_CODE_ROOM_FAILED {
+		t.Fatalf("faulty room client did not get room-failed code: %v", packet)
 	}
 	before, _ := healthy.State()
 	waitForRoomCondition(t, func() bool {
@@ -259,13 +259,19 @@ func TestRoomStepPanicClosesOnlyItsRoom(t *testing.T) {
 	if packet := nextPacket(3); packet.GetFailure().GetCode() != wire.FailureCode_FAILURE_CODE_IDENTITY_IN_USE {
 		t.Fatalf("healthy room did not continue servicing new inputs: %v", packet)
 	}
-	replacement, err := server.AddRoom("failing", RoomOptions{Config: config, NewWorld: makeTestWorld})
+	var authoritative atomic.Bool
+	authoritative.Store(true)
+	replacement, err := server.AddRoom("failing", RoomOptions{Config: config, NewWorld: makeTestWorld, Active: authoritative.Load})
 	if err != nil || replacement == nil {
 		t.Fatalf("name did not become available after removing failed room: %v", err)
 	}
 	join(4, "failing")
 	if packet := nextPacket(4); packet.GetWelcome() == nil {
 		t.Fatalf("replacement room rejected join: %v", packet)
+	}
+	authoritative.Store(false)
+	if packet := nextPacket(4); packet.GetFailure().GetCode() != wire.FailureCode_FAILURE_CODE_ROOM_AUTHORITY_LOST {
+		t.Fatalf("loss of authority did not tell the peer to recover its original seat: %v", packet)
 	}
 }
 

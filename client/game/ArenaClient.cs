@@ -506,6 +506,8 @@ public partial class ArenaClient : Node2D
         FailureCode.RoomFull => "房间已满。",
         FailureCode.RecordViewLimit => "当前席位可见的数据超过同步上限，请联系房间管理员。",
         FailureCode.RoomClosed => "房间已关闭。",
+        FailureCode.RoomFailed => "房间运行异常，已停止连接。",
+        FailureCode.RoomAuthorityLost => "原宿主已失去房间权威。",
         FailureCode.ResumeExpired => "原席位已过期，可以重新进入房间。",
         _ => "连接失败。请检查服务端是否已启动。",
     };

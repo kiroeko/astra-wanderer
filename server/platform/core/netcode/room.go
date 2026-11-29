@@ -182,6 +182,7 @@ type Room struct {
 	plugins            roomPlugins
 	done               chan struct{}
 	err                atomic.Pointer[error]
+	terminalSeatReason SeatLeaveReason    // Set by finishSeats before closing done.
 	cancel             context.CancelFunc // The server registry owns this field.
 	started            atomic.Bool
 	termination        atomic.Pointer[roomTerminationPlan]
@@ -396,6 +397,20 @@ func (r *Room) Closed() bool {
 	}
 }
 
+// closedFailure is only called after Closed reports completion.
+func (r *Room) closedFailure() wire.FailureCode {
+	if plan := r.termination.Load(); plan != nil && plan.reason == RoomTerminationClosed {
+		return wire.FailureCode_FAILURE_CODE_ROOM_CLOSED
+	}
+	if r.terminalSeatReason == SeatAuthorityLost {
+		return wire.FailureCode_FAILURE_CODE_ROOM_AUTHORITY_LOST
+	}
+	if r.terminalSeatReason == SeatRoomFailed {
+		return wire.FailureCode_FAILURE_CODE_ROOM_FAILED
+	}
+	return wire.FailureCode_FAILURE_CODE_ROOM_CLOSED
+}
+
 // Done is closed once the room can no longer publish authoritative state.
 func (r *Room) Done() <-chan struct{} { return r.done }
 
@@ -586,6 +601,7 @@ func (r *Room) finishSeats(err error, seatReason SeatLeaveReason) {
 			}
 		}
 	}
+	r.terminalSeatReason = seatReason
 	close(r.done)
 }
 

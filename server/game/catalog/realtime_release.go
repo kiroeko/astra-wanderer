@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"slices"
 
+	"github.com/kiroeko/astra-wanderer/server/game"
 	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
@@ -35,6 +36,7 @@ type releaseTemplate struct {
 	Name       string
 	Initial    json.RawMessage
 	ChargedBow bool
+	UnlockCost *backend.ItemStack
 }
 
 // RealtimeFingerprints identifies the effective startup contract of each room
@@ -79,9 +81,13 @@ func (c *Catalog) RealtimeFingerprints(release string) (map[string]string, error
 	}
 
 	templates := make([]releaseTemplate, 0, len(c.Templates))
+	costs := make(map[string]*backend.ItemStack, len(c.Growth.Acquisitions))
+	for _, acquisition := range c.Growth.Acquisitions {
+		costs[acquisition.Template.Key] = &acquisition.Cost
+	}
 	for _, template := range c.Templates {
 		templates = append(templates, releaseTemplate{Key: template.Key, Name: template.Name, Initial: template.Initial,
-			ChargedBow: c.chargedBow[template.Key]})
+			ChargedBow: c.ChargedBow[template.Key], UnlockCost: costs[template.Key]})
 	}
 	slices.SortFunc(templates, func(a, b releaseTemplate) int { return cmp.Compare(a.Key, b.Key) })
 	fingerprints := make(map[string]string, len(families))
@@ -97,7 +103,8 @@ func (c *Catalog) RealtimeFingerprints(release string) (map[string]string, error
 			Modes     []releaseMode
 			Templates []releaseTemplate
 			Payout    *backend.Payout
-		}{netcode.ProtocolVersion, release, modes, templates, payout})
+			Growth    game.GrowthRules
+		}{netcode.ProtocolVersion, release, modes, templates, payout, c.Growth})
 		if err != nil {
 			return nil, err
 		}

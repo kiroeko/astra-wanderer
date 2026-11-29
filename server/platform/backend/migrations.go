@@ -90,7 +90,8 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 		return err
 	}
 	retirements, err := s.db.QueryContext(ctx, `SELECT r.room_id, r.world_id, r.mode_key, r.host_id, r.holder_incarnation,
-		r.room_epoch, r.through_tick, r.pending_ordered_ticks, o.tick, o.world_id FROM room_result_retirements r
+		r.room_epoch, r.through_tick, r.pending_ordered_ticks, r.retry_until, r.abandoned_ordered_ticks, r.abandoned_at,
+		o.tick, o.world_id FROM room_result_retirements r
 		LEFT JOIN room_ordered_result_receipts o ON o.room_id = r.room_id AND o.holder_incarnation = r.holder_incarnation LIMIT 0`)
 	if err != nil {
 		return fmt.Errorf("check room result retirement schema: %w", err)

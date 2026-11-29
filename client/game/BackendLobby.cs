@@ -74,6 +74,7 @@ public partial class BackendLobby : Control
         InitializeCommunity();
         InitializePasswordRecovery();
         InitializePersonalWorlds();
+        InitializeGrowth();
     }
 
     public override void _ExitTree()
@@ -135,11 +136,12 @@ public partial class BackendLobby : Control
         _recovery.Visible = session is null && _showRecovery;
         _logout.Visible = session is not null && _roomCommunity is null;
         _back.Text = _roomCommunity is null ? "返回本地试玩" : "返回游戏";
-        _worlds.Visible = session is not null && !_showParty && !_showCommunity && !_showPersonalWorlds;
+        _worlds.Visible = session is not null && !_showParty && !_showCommunity && !_showPersonalWorlds && !_showGrowth;
         _partyPanel.Visible = session is not null && _showParty && !_showCommunity;
         _community.Visible = session is not null && _showCommunity;
         _communityBack.Visible = session is not null && _showCommunity && _roomCommunity is null;
         _personalWorldPanel.Visible = session is not null && _showPersonalWorlds && !_showCommunity;
+        UpdateGrowthPanel(session is not null);
         _identity.Text = session is null ? "" : session.DisplayName;
     }
 
@@ -187,6 +189,7 @@ public partial class BackendLobby : Control
         _backend = next;
         ResetCommunity();
         ResetPersonalWorlds();
+        ResetGrowth();
         var email = _email.Text;
         var password = _password.Text;
         var displayName = _displayName.Text;
@@ -215,11 +218,10 @@ public partial class BackendLobby : Control
         var mode = SelectedMode;
         var modes = await _backend.ModesAsync(stop);
         stop.ThrowIfCancellationRequested();
-        _templateList = templates;
-        _characterList = characters;
+        _templateList = templates.Where(template => !template.RequiresAcquisition).ToArray();
         _modeList = modes;
-        SetOptions(_templates, templates.Select(item => item.Name), templates.Length > 0 ? 0 : -1, "暂无模板");
-        SetOptions(_characters, characters.Select(item => item.Name), Array.FindIndex(characters, item => item.Id == selectedCharacter), "先创建一个角色");
+        SetOptions(_templates, _templateList.Select(item => item.Name), 0, "暂无可创建模板");
+        SetCharacters(characters, selectedCharacter);
         SetRooms(rooms, selectedRoom);
         SetOptions(_modes, modes.Select(item => $"{item.Name ?? ModeName(item.Key)} · {item.Capacity} 人"),
             Array.FindIndex(modes, item => item.Key == mode), "暂无玩法");
@@ -240,6 +242,12 @@ public partial class BackendLobby : Control
         if (picker.ItemCount == 0)
             picker.AddItem(empty);
         picker.Select(Math.Max(0, index));
+    }
+
+    private void SetCharacters(BackendCharacter[] characters, string? selected)
+    {
+        _characterList = characters;
+        SetOptions(_characters, characters.Select(item => item.Name), Array.FindIndex(characters, item => item.Id == selected), "先创建一个角色");
     }
 
     private async Task CreateCharacterAsync(CancellationToken stop)
@@ -298,6 +306,7 @@ public partial class BackendLobby : Control
         _party = null;
         ResetCommunity();
         ResetPersonalWorlds();
+        ResetGrowth();
     }
 
     private BackendCharacter? SelectedCharacter() => _characters.Selected >= 0 && _characters.Selected < _characterList.Length
@@ -332,6 +341,8 @@ public partial class BackendLobby : Control
         BackendException { Code: "interaction_out_of_range" } => "请靠近目标，或检查掉落是否已经过期。",
         BackendException { Code: "collection_unavailable" } => "当前无法领取，请等待采集点刷新。",
         BackendException { Code: "collection_locked" } => "附近的机关尚未开启宝箱。",
+        BackendException { Code: "growth_material_missing" } => "已确认的材料不足。返回林地收集后再试。",
+        BackendException { Code: "growth_refinement_max" } => "这个角色的培养已达上限。",
         BackendException { Code: "invalid_reset_code" } => "重置码无效或已过期。",
         BackendException { Code: "password_recovery_unavailable" } => "当前服务器未开启邮件找回。",
         BackendException { Code: "conflict" } => "请求与当前状态冲突，请刷新后再试。",

@@ -14,7 +14,7 @@ public partial class ArenaClient
 
     private static bool MayRecoverAfterLoss(GameClient client) => client.ServerFailure switch
     {
-        FailureCode.ResumeExpired or FailureCode.RoomNotFound => true,
+        FailureCode.ResumeExpired or FailureCode.RoomNotFound or FailureCode.RoomFailed or FailureCode.RoomAuthorityLost => true,
         null => client.RoomTimedOut || client.ReconnectAttempts > 0 || client.TransportReason is 4001 or 5003,
         _ => false,
     };
@@ -37,7 +37,10 @@ public partial class ArenaClient
 
     private async void RecoverPersonalWorld(BackendGrant previous, BackendGrant current, CancellationTokenSource recovery)
     {
-        _hud.ShowConnection("正在重新进入原世界…", true, false, reconnecting: true);
+        var message = _client?.ServerFailure == FailureCode.RoomFailed
+            ? "房间运行异常，正在重新进入原世界…"
+            : "正在重新进入原世界…";
+        _hud.ShowConnection(message, true, false, reconnecting: true);
         try
         {
             var replacement = await _lobby.RecoverPersonalWorldAsync(previous, recovery.Token);
@@ -59,14 +62,14 @@ public partial class ArenaClient
             var retryable = error is TimeoutException or HttpRequestException;
             if (!retryable)
                 _personalWorldRecoveryBlocked = previous;
-            var message = error switch
+            var failure = error switch
             {
                 TimeoutException or HttpRequestException => "暂时无法重新进入原世界。可以重试，或返回大厅。",
                 BackendException { Status: HttpStatusCode.NotFound or HttpStatusCode.Forbidden } =>
                     "这次联机已无法恢复。请返回大厅。",
                 _ => BackendLobby.Describe(error),
             };
-            _hud.ShowConnection(message, false, retryable);
+            _hud.ShowConnection(failure, false, retryable);
         }
         finally
         {

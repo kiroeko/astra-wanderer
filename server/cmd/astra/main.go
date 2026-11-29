@@ -277,7 +277,7 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 			return err
 		}
 	}
-	gameService := &game.Service{Store: store, Layouts: settings.catalog.Layouts}
+	gameService := &game.Service{Store: store, Layouts: settings.catalog.Layouts, Growth: settings.catalog.Growth, ChargedBow: settings.catalog.ChargedBow}
 	var applicationMetrics backend.ApplicationMetrics
 	if err := gameService.RegisterMetrics(&applicationMetrics); err != nil {
 		return err
@@ -364,6 +364,7 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 	gameService.RegisterFarmRoutes(api)
 	gameService.RegisterExplorationRoutes(api)
 	gameService.RegisterWorldObjectRoutes(api)
+	gameService.RegisterGrowthRoutes(api)
 	server.Handler = api
 	server.ConnState = api.ObserveHTTPConnection
 	finishStartup()

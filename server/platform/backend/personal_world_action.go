@@ -6,14 +6,13 @@ import (
 )
 
 // FencePersonalAction keeps the room placement, world access and seat valid
-// through an independent gameplay transaction. The caller holds WithMember
-// while applying the action and takes character locks after this fence.
+// through an independent gameplay transaction. Take character locks after this fence.
 func (r *Rooms) FencePersonalAction(ctx context.Context, tx *sql.Tx, member MemberRoom, caller Identity, character string) error {
 	if !member.Room.Personal || caller.ID == "" || caller.SessionID == "" {
 		return ErrForbidden
 	}
 	personal := PersonalRoom{Store: r.store, RoomID: member.Room.ID, WorldID: member.Room.WorldID, Mode: member.Room.Mode, rooms: r}
-	if err := personal.Fence(ctx, tx); err != nil {
+	if err := r.fenceMemberRoom(ctx, tx, member); err != nil {
 		return err
 	}
 	var world string
@@ -27,7 +26,7 @@ func (r *Rooms) FencePersonalAction(ctx context.Context, tx *sql.Tx, member Memb
 	return r.RequirePersonalMemberTx(ctx, tx, member, caller, character)
 }
 
-// RequirePersonalMemberTx is used by writes that already locked the host and world.
+// RequirePersonalMemberTx is used by writes that already locked the room and world.
 func (r *Rooms) RequirePersonalMemberTx(ctx context.Context, tx *sql.Tx, member MemberRoom, caller Identity, character string) error {
 	if !member.Room.Personal || caller.ID == "" || caller.SessionID == "" {
 		return ErrForbidden
@@ -37,7 +36,10 @@ func (r *Rooms) RequirePersonalMemberTx(ctx context.Context, tx *sql.Tx, member 
 	if err == nil && !members[character] {
 		return ErrForbidden
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	return member.checkSeat()
 }
 
 // CheckPersonalMember checks an authenticated read against the current visit.
@@ -50,7 +52,10 @@ func (r *Rooms) CheckPersonalMember(ctx context.Context, member MemberRoom, call
 	if err == nil && !members[character] {
 		return ErrForbidden
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	return member.checkSeat()
 }
 
 // ActiveContributors resolves current combat participation after the caller

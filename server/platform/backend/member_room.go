@@ -2,6 +2,7 @@ package backend
 
 import (
 	"context"
+	"database/sql"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -61,54 +62,113 @@ type MemberRoom struct {
 	Actor    netcode.ActorState
 	HasActor bool
 	room     *netcode.Room
+	seat     netcode.RoomMember
 }
 
-// Called with admitMu held.
-func (r *Rooms) connectedPlacement(room, account, character string) (placement, error) {
+// Called with admitMu held. Read the seat and checkpoint once for the action.
+func (r *Rooms) memberRoom(room, account, character string) (MemberRoom, error) {
 	placed := r.placements[character]
 	if placed.room == nil || placed.room.Name() != room || placed.account != account {
-		return placement{}, ErrForbidden
+		return MemberRoom{}, ErrForbidden
 	}
 	if !r.LeaseActive() {
-		return placement{}, roomdirectory.ErrUnavailable
+		return MemberRoom{}, roomdirectory.ErrUnavailable
 	}
-	if !slices.ContainsFunc(placed.room.Members(), func(member netcode.RoomMember) bool {
+	members := placed.room.Members()
+	index := slices.IndexFunc(members, func(member netcode.RoomMember) bool {
 		return member.Principal == character && member.State == netcode.MemberConnected
-	}) {
-		return placement{}, ErrForbidden
-	}
-	return placed, nil
-}
-
-func (r *Rooms) memberRoom(room, account, character string) (MemberRoom, error) {
-	placed, err := r.connectedPlacement(room, account, character)
-	if err != nil {
-		return MemberRoom{}, err
+	})
+	if index < 0 {
+		return MemberRoom{}, ErrForbidden
 	}
 	view, err := r.Get(room)
 	if err != nil {
 		return MemberRoom{}, err
 	}
-	member := MemberRoom{Room: view, room: placed.room}
+	member := MemberRoom{Room: view, room: placed.room, seat: members[index]}
 	if placed.progress != nil {
 		member.Actor, member.HasActor = placed.progress.actor.Latest()
+		member.HasActor = member.HasActor && member.Actor.ID == member.seat.Actor
 	}
 	return member, nil
 }
 
-// WithMember serializes an authenticated operation with local seat transitions.
-// The callback must not call another method that takes the admission lock.
+// WithMember supplies an authenticated seat snapshot. The callback runs outside
+// the admission lock. Durable actions fence the room and seat in their transaction.
 func (r *Rooms) WithMember(room, account, character string, run func(MemberRoom) error) error {
 	if run == nil {
 		return ErrInvalid
 	}
 	r.admitMu.Lock()
-	defer r.admitMu.Unlock()
 	member, err := r.memberRoom(room, account, character)
+	r.admitMu.Unlock()
 	if err != nil {
 		return err
 	}
 	return run(member)
+}
+
+func (m MemberRoom) checkSeat() error {
+	if m.seat.Principal != "" && !slices.Contains(m.room.Members(), m.seat) {
+		return ErrForbidden
+	}
+	return nil
+}
+
+// fenceMemberRoom locks the room's directory row across the write. Taking over
+// or retiring this room must update or delete that row. Lease renewal and work
+// in unrelated rooms can continue while the transaction waits for its assets.
+func (r *Rooms) fenceMemberRoom(ctx context.Context, tx *sql.Tx, member MemberRoom) error {
+	if !r.LeaseActive() {
+		return roomdirectory.ErrUnavailable
+	}
+	if host := r.directory; host != nil {
+		var id string
+		err := tx.QueryRowContext(ctx, `SELECT r.id FROM hosted_rooms r JOIN room_hosts h ON h.id = r.host_id
+			WHERE r.id = $1 AND r.world_id IS NOT DISTINCT FROM NULLIF($2, '') AND r.mode_key = $3 AND r.recovery_ready
+			AND h.id = $4 AND h.incarnation = $5 AND h.lease_until > clock_timestamp() FOR SHARE OF r`,
+			member.Room.ID, member.Room.WorldID, member.Room.Mode, host.node.ID, host.incarnation).Scan(&id)
+		if IsMissing(err) {
+			return roomdirectory.ErrUnavailable
+		}
+		return err
+	}
+	view, err := r.Get(member.Room.ID)
+	if err != nil || view.WorldID != member.Room.WorldID || view.Mode != member.Room.Mode || view.Personal != member.Room.Personal {
+		return roomdirectory.ErrUnavailable
+	}
+	return nil
+}
+
+// LockPublicMemberCharacter locks the character and its room seat for a
+// public-room gameplay transaction, in the same order as a room transfer.
+func (r *Rooms) LockPublicMemberCharacter(ctx context.Context, tx *sql.Tx, member MemberRoom, caller Identity, character string) (Character, error) {
+	if member.Room.Personal || member.seat.Principal != character || character == "" || caller.ID == "" {
+		return Character{}, ErrForbidden
+	}
+	if err := r.fenceMemberRoom(ctx, tx, member); err != nil {
+		return Character{}, err
+	}
+	profile, err := ScanCharacter(tx.QueryRowContext(ctx, `SELECT `+CharacterColumns+` FROM characters
+		WHERE id = $1 AND account_id = $2 FOR UPDATE`, character, caller.ID))
+	if err != nil {
+		return Character{}, err
+	}
+	if r.directory != nil {
+		var principal string
+		err := tx.QueryRowContext(ctx, `SELECT s.character_id FROM hosted_seats s JOIN accounts a ON a.id = $3
+			WHERE s.character_id = $1 AND s.room_id = $2 AND s.access_generation = a.room_access_generation
+			AND a.deletion_requested_at IS NULL AND (a.banned_until IS NULL OR a.banned_until <= clock_timestamp())
+			AND (s.access_session_id IS NULL OR s.access_session_id = $4) FOR SHARE OF s`,
+			character, member.Room.ID, caller.ID, caller.SessionID).Scan(&principal)
+		if IsMissing(err) {
+			return Character{}, ErrForbidden
+		}
+		if err != nil {
+			return Character{}, err
+		}
+	}
+	return profile, member.checkSeat()
 }
 
 func (r *Rooms) LocalRoomActive(id string) bool {

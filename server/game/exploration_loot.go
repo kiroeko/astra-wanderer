@@ -276,24 +276,30 @@ func (s *Service) pickUp(ctx context.Context, place lootLocation, caller backend
 		}
 	}
 	return backend.InTx(ctx, s.Store, func(tx *sql.Tx) (PickupReceipt, error) {
-		if place.worldID != "" {
-			if s.Rooms == nil || place.member.Room.WorldID != place.worldID {
-				return PickupReceipt{}, backend.ErrForbidden
-			}
-			if err := s.Rooms.FencePersonalAction(ctx, tx, place.member, caller, character); err != nil {
-				return PickupReceipt{}, err
-			}
+		profile, err := s.lockLootMember(ctx, tx, place, caller, character)
+		if err != nil {
+			return PickupReceipt{}, err
 		}
-		return claimNearbyLoot(ctx, tx, place, caller.ID, character, dropID, actor, grid, reachable)
+		return claimNearbyLoot(ctx, tx, place, profile, dropID, actor, grid, reachable)
 	})
 }
 
-func claimNearbyLoot(ctx context.Context, tx *sql.Tx, place lootLocation, account, character, dropID string, actor netcode.ActorState,
-	grid netcode.RecordGrid, reachable func(netcode.ActorState, exploration.Point) bool) (PickupReceipt, error) {
-	profile, err := lockLootCharacter(ctx, tx, account, character)
-	if err != nil {
-		return PickupReceipt{}, err
+func (s *Service) lockLootMember(ctx context.Context, tx *sql.Tx, place lootLocation, caller backend.Identity, character string) (backend.Character, error) {
+	if place.worldID != "" {
+		if s.Rooms == nil || place.member.Room.WorldID != place.worldID {
+			return backend.Character{}, backend.ErrForbidden
+		}
+		if err := s.Rooms.FencePersonalAction(ctx, tx, place.member, caller, character); err != nil {
+			return backend.Character{}, err
+		}
+	} else if s.Rooms != nil {
+		return s.Rooms.LockPublicMemberCharacter(ctx, tx, place.member, caller, character)
 	}
+	return lockLootCharacter(ctx, tx, caller.ID, character)
+}
+
+func claimNearbyLoot(ctx context.Context, tx *sql.Tx, place lootLocation, profile backend.Character, dropID string, actor netcode.ActorState,
+	grid netcode.RecordGrid, reachable func(netcode.ActorState, exploration.Point) bool) (PickupReceipt, error) {
 	return claimLoot(ctx, tx, place, profile, dropID, func(drop Loot) bool {
 		return combat.ReadView(actor).GetHealth() > 0 && inPickupRange(actor, drop.Position, grid) &&
 			(reachable == nil || reachable(actor, drop.Position))

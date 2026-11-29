@@ -36,6 +36,7 @@ type View struct {
 	// Room ticks for the active windup and when the skill becomes available.
 	ChargedReleaseTick uint64 `protobuf:"varint,10,opt,name=charged_release_tick,json=chargedReleaseTick,proto3" json:"charged_release_tick,omitempty"`
 	ChargedReadyTick   uint64 `protobuf:"varint,11,opt,name=charged_ready_tick,json=chargedReadyTick,proto3" json:"charged_ready_tick,omitempty"`
+	RangedDamageBonus  int32  `protobuf:"zigzag32,12,opt,name=ranged_damage_bonus,json=rangedDamageBonus,proto3" json:"ranged_damage_bonus,omitempty"`
 	unknownFields      protoimpl.UnknownFields
 	sizeCache          protoimpl.SizeCache
 }
@@ -147,11 +148,18 @@ func (x *View) GetChargedReadyTick() uint64 {
 	return 0
 }
 
+func (x *View) GetRangedDamageBonus() int32 {
+	if x != nil {
+		return x.RangedDamageBonus
+	}
+	return 0
+}
+
 var File_astra_game_v1_combat_proto protoreflect.FileDescriptor
 
 const file_astra_game_v1_combat_proto_rawDesc = "" +
 	"\n" +
-	"\x1aastra/game/v1/combat.proto\x12\rastra.game.v1\"\xaf\x03\n" +
+	"\x1aastra/game/v1/combat.proto\x12\rastra.game.v1\"\xdf\x03\n" +
 	"\x04View\x12\x16\n" +
 	"\x06health\x18\x01 \x01(\x11R\x06health\x12\x1d\n" +
 	"\n" +
@@ -167,7 +175,8 @@ const file_astra_game_v1_combat_proto_rawDesc = "" +
 	"chargedBow\x120\n" +
 	"\x14charged_release_tick\x18\n" +
 	" \x01(\x04R\x12chargedReleaseTick\x12,\n" +
-	"\x12charged_ready_tick\x18\v \x01(\x04R\x10chargedReadyTickBVZ;github.com/kiroeko/astra-wanderer/server/game/combat;combat\xaa\x02\x16Astra.Network.Gameplayb\x06proto3"
+	"\x12charged_ready_tick\x18\v \x01(\x04R\x10chargedReadyTick\x12.\n" +
+	"\x13ranged_damage_bonus\x18\f \x01(\x11R\x11rangedDamageBonusBVZ;github.com/kiroeko/astra-wanderer/server/game/combat;combat\xaa\x02\x16Astra.Network.Gameplayb\x06proto3"
 
 var (
 	file_astra_game_v1_combat_proto_rawDescOnce sync.Once

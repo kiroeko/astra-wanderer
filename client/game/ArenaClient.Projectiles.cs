@@ -84,13 +84,14 @@ public partial class ArenaClient
         var position = SampleWorldPosition(actor);
         var lifetime = (double)skill.LifetimeTicks(client.TickRate) / client.TickRate;
         var cooldown = skill.CooldownTicks(client.TickRate);
+        var damage = Math.Min(1_000_000, skill.Damage + actor.State.RangedDamageBonus);
         if (charged)
         {
             var charge = skill.ChargeTicks(client.TickRate);
             _lastChargeSequence = sequence;
             _chargedReadyTick = issuedTick + charge + cooldown;
             _pending.Add(sequence, ArenaAction.ChargedBow);
-            _chargedDraw = new(sequence, step, (double)charge / client.TickRate, lifetime, skill.Damage);
+            _chargedDraw = new(sequence, step, (double)charge / client.TickRate, lifetime, damage);
             _bowDisplay.ShowLocalCharge(position, step, 0);
             _hud.SetChargedBow(visible: true, enabled: false, charging: true);
         }
@@ -99,7 +100,7 @@ public partial class ArenaClient
             _ordinaryBow.Start(sequence, issuedTick, cooldown);
             _pending.Add(sequence, ArenaAction.Bow);
             _hud.SetBowEnabled(false);
-            _bowDisplay.ShowLocalRelease(sequence, position, step, lifetime, skill.Damage);
+            _bowDisplay.ShowLocalRelease(sequence, position, step, lifetime, damage);
         }
     }
 

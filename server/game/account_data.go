@@ -130,6 +130,9 @@ func exportOwnedFarm(ctx context.Context, tx *sql.Tx, account string) (*accountF
 // PurgeAccountData removes the account's crops from other players' farms
 // before the platform deletes its characters and owned worlds.
 func PurgeAccountData(ctx context.Context, tx *sql.Tx, account string) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM character_growth_actions WHERE account_id = $1`, account); err != nil {
+		return err
+	}
 	// Planting records are created in the same transaction as the plots.
 	// The platform already holds the departing character locks, fencing new
 	// plantings. Recheck ownership in locked worlds because other players

@@ -1,5 +1,13 @@
 -- +goose Up
 
+CREATE TABLE character_growth_actions (
+    account_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    request_id VARCHAR(96) COLLATE "C" NOT NULL,
+    request_data JSONB NOT NULL,
+    response_data JSONB NOT NULL,
+    PRIMARY KEY (account_id, request_id)
+);
+
 CREATE TABLE exploration_drops (
     id VARCHAR(64) COLLATE "C" PRIMARY KEY CHECK (octet_length(id) = char_length(id)),
     room_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(room_id) = char_length(room_id)),

@@ -23,6 +23,8 @@
 
 权威世界可在 `Frame.KickActors` 指定当前已模拟的不同席位。平台在验证后按 Actor ID 处理，事件和回放经同一 tick 提交流程。已提交的离席会撤销原重连令牌，移出房间名单，向原连接返回 `KICKED`。下一 tick 将离席作为正常模拟输入，回放校验离席与已记录的决定一致。C# SDK 将 `KICKED` 视为终止当前席位，持原令牌再次入房得到 `RESUME_EXPIRED`。 [真实 GNS 和 C# 回归](../../server/game/native/room_authority_udp_windows_test.go) · [提交和回放回归](../../server/platform/core/netcode/room_world_kick_test.go)
 
+房间运行故障返回 `ROOM_FAILED`。已到达个人世界的 Godot 客户端凭原会话向后端申请安全重进。房间失去宿主权威时返回 `ROOM_AUTHORITY_LOST`，SDK 先按现有重连流程定位原席。显式关房使用 `ROOM_CLOSED`。 [个人世界恢复](../server/PLAYER_WORLDS.md#断线与宿主更替)
+
 ### 自动重连原席位
 
 Godot 客户端会尝试从短暂断网恢复原席位。嵌入 C# SDK 的调用方可设置 `ClientOptions.Reconnect = new ReconnectPolicy()`，并继续在游戏循环调用 `GameClient.Update`。启用后，已进入的房间遇到应用层静默或 GNS 链路超时，会用原房间、原令牌和原宿主自动重试。重连成功时会收到权威基线，Actor ID 与房间 epoch 保持原值。

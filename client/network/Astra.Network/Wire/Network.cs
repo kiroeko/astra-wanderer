@@ -120,7 +120,7 @@ namespace Astra.Network.Wire {
             "ZRIbChdSRVNVTFRfQ09ERV9VTlNQRUNJRklFRBAAEhcKE1JFU1VMVF9DT0RF",
             "X0FQUExJRUQQARIYChRSRVNVTFRfQ09ERV9SRUpFQ1RFRBACEhcKE1JFU1VM",
             "VF9DT0RFX0VYUElSRUQQAxIhCh1SRVNVTFRfQ09ERV9BTFJFQURZX1BST0NF",
-            "U1NFRBAEEhwKGFJFU1VMVF9DT0RFX09VVF9PRl9PUkRFUhAFKv0CCgtGYWls",
+            "U1NFRBAEEhwKGFJFU1VMVF9DT0RFX09VVF9PRl9PUkRFUhAFKsEDCgtGYWls",
             "dXJlQ29kZRIcChhGQUlMVVJFX0NPREVfVU5TUEVDSUZJRUQQABIZChVGQUlM",
             "VVJFX0NPREVfUFJPVE9DT0wQARIfChtGQUlMVVJFX0NPREVfUk9PTV9OT1Rf",
             "Rk9VTkQQAhIdChlGQUlMVVJFX0NPREVfVU5BVVRIT1JJWkVEEAMSGgoWRkFJ",
@@ -129,9 +129,10 @@ namespace Astra.Network.Wire {
             "TFVSRV9DT0RFX1JPT01fQ0xPU0VEEAcSIAocRkFJTFVSRV9DT0RFX0lERU5U",
             "SVRZX0lOX1VTRRAIEiIKHkZBSUxVUkVfQ09ERV9SRUNPUkRfVklFV19MSU1J",
             "VBAJEh4KGkZBSUxVUkVfQ09ERV9KT0lOX1JFSkVDVEVEEAoSFwoTRkFJTFVS",
-            "RV9DT0RFX0tJQ0tFRBALQldaQGdpdGh1Yi5jb20va2lyb2Vrby9hc3RyYS13",
-            "YW5kZXJlci9zZXJ2ZXIvcGxhdGZvcm0vY29yZS93aXJlO3dpcmWqAhJBc3Ry",
-            "YS5OZXR3b3JrLldpcmViBnByb3RvMw=="));
+            "RV9DT0RFX0tJQ0tFRBALEhwKGEZBSUxVUkVfQ09ERV9ST09NX0ZBSUxFRBAM",
+            "EiQKIEZBSUxVUkVfQ09ERV9ST09NX0FVVEhPUklUWV9MT1NUEA1CV1pAZ2l0",
+            "aHViLmNvbS9raXJvZWtvL2FzdHJhLXdhbmRlcmVyL3NlcnZlci9wbGF0Zm9y",
+            "bS9jb3JlL3dpcmU7d2lyZaoCEkFzdHJhLk5ldHdvcmsuV2lyZWIGcHJvdG8z"));
       descriptor = pbr::FileDescriptor.FromGeneratedCode(descriptorData,
           new pbr::FileDescriptor[] { },
           new pbr::GeneratedClrTypeInfo(new[] {typeof(global::Astra.Network.Wire.InputOriginStream), typeof(global::Astra.Network.Wire.ResultCode), typeof(global::Astra.Network.Wire.FailureCode), }, null, new pbr::GeneratedClrTypeInfo[] {
@@ -196,6 +197,8 @@ namespace Astra.Network.Wire {
     [pbr::OriginalName("FAILURE_CODE_RECORD_VIEW_LIMIT")] RecordViewLimit = 9,
     [pbr::OriginalName("FAILURE_CODE_JOIN_REJECTED")] JoinRejected = 10,
     [pbr::OriginalName("FAILURE_CODE_KICKED")] Kicked = 11,
+    [pbr::OriginalName("FAILURE_CODE_ROOM_FAILED")] RoomFailed = 12,
+    [pbr::OriginalName("FAILURE_CODE_ROOM_AUTHORITY_LOST")] RoomAuthorityLost = 13,
   }
 
   #endregion

@@ -470,7 +470,7 @@ func (d *roomDirectory) publish(ctx context.Context, view roomdirectory.RoomView
 			}
 		}
 		if view.Personal && view.WorldID != "" {
-			if err := waitForRetiredResults(ctx, tx, view.WorldID, view.Mode); err != nil {
+			if err := resolveRetiredResults(ctx, tx, view.WorldID, view.Mode); err != nil {
 				return struct{}{}, err
 			}
 		}

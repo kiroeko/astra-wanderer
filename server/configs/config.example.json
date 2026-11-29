@@ -93,6 +93,7 @@
         "key": "farshot",
         "name": "远射手",
         "charged_bow": true,
+        "unlock_cost": { "key": "forest-mark", "quantity": 2 },
         "initial": {
           "level": 1,
           "attributes": { "max_health": 200, "move_units_per_tick": 80, "attack_damage": 10, "attack_range": 1000 }

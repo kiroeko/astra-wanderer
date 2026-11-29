@@ -10,7 +10,8 @@ type PlayerProfile struct {
 	Attributes FighterAttributes `json:"attributes,omitzero"`
 	Passage    *PassageCombat    `json:"passage,omitempty"`
 	// ChargedBow comes from the admitted character's authored template.
-	ChargedBow bool `json:"charged_bow,omitempty"`
+	ChargedBow        bool  `json:"charged_bow,omitempty"`
+	RangedDamageBonus int32 `json:"ranged_damage_bonus,omitempty"`
 }
 
 // PassageCombat is generated solely by the expedition authority at a source
@@ -44,6 +45,9 @@ type FighterAttributes struct {
 }
 
 func (p PlayerProfile) Validate() error {
+	if p.RangedDamageBonus < 0 || p.RangedDamageBonus > 1_000_000 {
+		return errors.New("ranged damage bonus is outside the supported range")
+	}
 	if p.Passage != nil {
 		if err := p.Passage.Validate(); err != nil {
 			return err

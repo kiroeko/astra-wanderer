@@ -18,7 +18,7 @@ func (m MemberRoom) AuthorityEpoch() uint64 {
 func (r *Rooms) ModeTickRate(mode string) uint32 { return r.modes[mode].Options.Config.TicksPerSecond }
 
 // CompletedActors reads both actors from the same committed authority frame.
-// Call it from WithMember while the managed seat is still bound to this room.
+// Action settlement separately validates that the captured seat is current.
 func (m MemberRoom) CompletedActors(other netcode.ActorID) (netcode.Tick, netcode.ActorState, netcode.ActorState, bool) {
 	if m.room == nil || !m.HasActor || other == m.Actor.ID {
 		return 0, netcode.ActorState{}, netcode.ActorState{}, false

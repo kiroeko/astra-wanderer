@@ -12,6 +12,8 @@ type Service struct {
 	Store           *backend.Store
 	Rooms           *backend.Rooms
 	Layouts         map[string]*exploration.Layout
+	Growth          GrowthRules
+	ChargedBow      map[string]bool
 	metrics         operationMetrics
 	settlementRooms atomic.Pointer[backend.Rooms]
 }

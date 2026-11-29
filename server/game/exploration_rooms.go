@@ -61,19 +61,13 @@ func (s *Service) explorationStatus(ctx context.Context, room string, caller bac
 func (s *Service) collect(ctx context.Context, room string, caller backend.Identity, character, drop string) (PickupReceipt, error) {
 	var place lootLocation
 	var grid netcode.RecordGrid
-	var receipt PickupReceipt
 	err := s.Rooms.WithMember(room, caller.ID, character, func(member backend.MemberRoom) error {
 		var err error
 		place, grid, err = s.lootInteraction(member)
-		if err != nil || place.worldID == "" {
-			return err
-		}
-		// Keep this completed actor bound to the same visit through settlement.
-		receipt, err = s.pickUp(ctx, place, caller, character, drop, member.Actor, grid)
 		return err
 	})
-	if err != nil || place.worldID != "" {
-		return receipt, err
+	if err != nil {
+		return PickupReceipt{}, err
 	}
 	return s.pickUp(ctx, place, caller, character, drop, place.member.Actor, grid)
 }

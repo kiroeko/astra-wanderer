@@ -453,7 +453,11 @@ CREATE TABLE room_result_retirements (
     holder_incarnation VARCHAR(26) COLLATE "C" NOT NULL,
     room_epoch NUMERIC(20,0) NOT NULL CHECK (room_epoch BETWEEN 1 AND 18446744073709551615),
     through_tick BIGINT NOT NULL CHECK (through_tick BETWEEN 1 AND 4503599627370495),
-    pending_ordered_ticks BIGINT[] NOT NULL DEFAULT '{}'
+    pending_ordered_ticks BIGINT[] NOT NULL DEFAULT '{}',
+    retry_until TIMESTAMPTZ NOT NULL DEFAULT (clock_timestamp() + INTERVAL '30 seconds'),
+    abandoned_ordered_ticks BIGINT[] NOT NULL DEFAULT '{}',
+    abandoned_at TIMESTAMPTZ,
+    CHECK ((abandoned_at IS NULL) = (cardinality(abandoned_ordered_ticks) = 0))
 );
 CREATE INDEX room_result_retirements_world ON room_result_retirements (world_id);
 CREATE INDEX room_result_retirements_pending ON room_result_retirements (world_id) WHERE cardinality(pending_ordered_ticks) > 0;

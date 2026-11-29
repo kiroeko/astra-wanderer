@@ -43,7 +43,7 @@ internal static class ExpeditionProjectileCodecChecks
         snapshot.Actors.Add(new Astra.Network.Wire.Actor
         {
             Id = 18,
-            Data = new Astra.Network.Gameplay.View { ChargedBow = true, ChargedReleaseTick = 150 }.ToByteString(),
+            Data = new Astra.Network.Gameplay.View { ChargedBow = true, ChargedReleaseTick = 150, RangedDamageBonus = 7 }.ToByteString(),
         });
         snapshot.Actors.Add(new Astra.Network.Wire.Actor
         {
@@ -51,9 +51,10 @@ internal static class ExpeditionProjectileCodecChecks
             Data = new Astra.Network.Gameplay.View { ChargedBow = true, ChargedReadyTick = 175 }.ToByteString(),
         });
         Require(SnapshotFrame.FromWire(snapshot).Actors is
-            [{ CanUseChargedBow: false }, { CanUseChargedBow: true, ChargedReleaseTick: 150, ChargedReadyTick: 0 },
+            [{ CanUseChargedBow: false, RangedDamageBonus: 0 },
+                { CanUseChargedBow: true, ChargedReleaseTick: 150, ChargedReadyTick: 0, RangedDamageBonus: 7 },
                 { CanUseChargedBow: true, ChargedReleaseTick: 0, ChargedReadyTick: 175 }],
-            "The actor baseline lost template capability, current charge time, or cooldown for a resumed client.");
+            "The actor baseline lost template capability, ranged damage, current charge time, or cooldown for a resumed client.");
 
         var cooldown = new ExpeditionBowCooldown();
         cooldown.Start(20, issuedTick: 100, cooldownTicks: 3);

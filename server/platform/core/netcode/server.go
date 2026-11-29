@@ -374,7 +374,7 @@ func (s *Server) poll(now time.Time) error {
 			continue
 		}
 		if p.room != nil && p.room.Closed() && !p.stop.Load() {
-			p.fail(wire.FailureCode_FAILURE_CODE_ROOM_CLOSED)
+			p.fail(p.room.closedFailure())
 		}
 		if !s.flushAt(p, now) {
 			s.transport.Disconnect(id, p.stop.Load() && !p.gone.Load())
@@ -422,7 +422,7 @@ func (s *Server) receive(p *peer, data []byte, unreliable bool) {
 			return
 		}
 		if p.room.Closed() {
-			p.fail(wire.FailureCode_FAILURE_CODE_ROOM_CLOSED)
+			p.fail(p.room.closedFailure())
 		} else if packet.GetAction() != nil || packet.GetInputs() != nil {
 			p.fail(wire.FailureCode_FAILURE_CODE_OVERLOADED)
 		}
@@ -472,7 +472,7 @@ func (s *Server) routeJoin(p *peer, packet *wire.Packet) {
 	if !room.submit(roomInput{peer: p, packet: packet, admission: admission}) {
 		code := wire.FailureCode_FAILURE_CODE_OVERLOADED
 		if room.Closed() {
-			code = wire.FailureCode_FAILURE_CODE_ROOM_CLOSED
+			code = room.closedFailure()
 		}
 		p.fail(code)
 	}

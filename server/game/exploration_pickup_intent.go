@@ -84,10 +84,7 @@ func (s *Service) preparePickupIntent(ctx context.Context, room string, caller b
 		}
 		window := netcode.Tick(s.Rooms.ModeTickRate(place.mapKey) * pickupDefeatWindow)
 		_, err = backend.InTx(ctx, s.Store, func(tx *sql.Tx) (struct{}, error) {
-			if err := s.fenceIntent(ctx, tx, place, caller, input.Character); err != nil {
-				return struct{}{}, err
-			}
-			if _, err := lockLootCharacter(ctx, tx, caller.ID, input.Character); err != nil {
+			if _, err := s.lockLootMember(ctx, tx, place, caller, input.Character); err != nil {
 				return struct{}{}, err
 			}
 			epoch := strconv.FormatUint(input.Epoch, 10)
@@ -147,13 +144,6 @@ func pickupDefeatTicks(input pickupIntentInput, tick, window netcode.Tick, guard
 	return input.After, tick, nil
 }
 
-func (s *Service) fenceIntent(ctx context.Context, tx *sql.Tx, place lootLocation, caller backend.Identity, character string) error {
-	if place.worldID != "" {
-		return s.Rooms.FencePersonalAction(ctx, tx, place.member, caller, character)
-	}
-	return nil
-}
-
 func (s *Service) resolvePickupIntent(ctx context.Context, room string, caller backend.Identity, character, request string) (pickupIntentResolution, error) {
 	var resolution pickupIntentResolution
 	err := s.Rooms.WithMember(room, caller.ID, character, func(member backend.MemberRoom) error {
@@ -167,10 +157,7 @@ func (s *Service) resolvePickupIntent(ctx context.Context, room string, caller b
 			return err
 		}
 		resolution, err = backend.InTx(ctx, s.Store, func(tx *sql.Tx) (pickupIntentResolution, error) {
-			if err := s.fenceIntent(ctx, tx, place, caller, character); err != nil {
-				return pickupIntentResolution{}, err
-			}
-			profile, err := lockLootCharacter(ctx, tx, caller.ID, character)
+			profile, err := s.lockLootMember(ctx, tx, place, caller, character)
 			if err != nil {
 				return pickupIntentResolution{}, err
 			}

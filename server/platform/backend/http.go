@@ -31,9 +31,10 @@ import (
 )
 
 type CharacterTemplate struct {
-	Key     string          `json:"key"`
-	Name    string          `json:"name"`
-	Initial json.RawMessage `json:"-"`
+	Key                 string          `json:"key"`
+	Name                string          `json:"name"`
+	Initial             json.RawMessage `json:"-"`
+	RequiresAcquisition bool            `json:"requires_acquisition,omitempty"`
 }
 
 func (t CharacterTemplate) Validate() error {

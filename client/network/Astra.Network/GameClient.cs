@@ -402,7 +402,7 @@ public sealed partial class GameClient : IDisposable
             ServerFailure = failure.Code;
             ServerFailureReason = failure.Code == FailureCode.JoinRejected && ValidFailureReason(failure.Reason) ? failure.Reason : null;
             var message = failure.Code == FailureCode.Kicked ? "The room ended this seat." : $"Server refused the connection ({failure.Code}).";
-            if (IsReconnecting && failure.Code == FailureCode.Overloaded)
+            if (failure.Code == FailureCode.RoomAuthorityLost || IsReconnecting && failure.Code == FailureCode.Overloaded)
                 ConnectionLost(message, now, retryable: true);
             else
                 Fail(message);

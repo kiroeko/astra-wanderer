@@ -12,7 +12,10 @@ public sealed record BackendSession(string Id, string DisplayName, string Access
     public override string ToString() => $"Backend account {Id}";
 }
 
-public sealed record BackendTemplate(string Key, string Name);
+public sealed record BackendTemplate(string Key, string Name)
+{
+    public bool RequiresAcquisition { get; init; }
+}
 public sealed record BackendMode(string Key, int Capacity, string? Name = null)
 {
     public bool PersonalWorld { get; init; }

@@ -24,15 +24,16 @@ type Catalog struct {
 	Configs      map[string]netcode.RoomConfig
 	Templates    []backend.CharacterTemplate
 	ArenaVictory *backend.Payout
+	Growth       game.GrowthRules
 	Layouts      map[string]*exploration.Layout
 	modes        []backend.Mode
-	chargedBow   map[string]bool
+	ChargedBow   map[string]bool
 }
 
 func Load(settings Settings, mapPath string, defaults RoomSettings, overrides map[string]json.RawMessage,
 	properties map[string][]string, stringProperties map[string]map[string][]string, confirmationSeconds map[string]int,
 	waitStages map[string][]backend.MatchWaitStage) (*Catalog, error) {
-	templates, chargedBow, err := settings.templates()
+	templates, chargedBow, growth, err := settings.templates()
 	if err != nil {
 		return nil, err
 	}
@@ -48,7 +49,7 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 	if err != nil {
 		return nil, err
 	}
-	c := &Catalog{Configs: configs, Templates: templates, Layouts: make(map[string]*exploration.Layout), chargedBow: chargedBow}
+	c := &Catalog{Configs: configs, Templates: templates, Layouts: make(map[string]*exploration.Layout), ChargedBow: chargedBow, Growth: growth}
 	if _, enabled := configs["arena"]; settings.ArenaRecovery && !enabled {
 		return nil, errors.New("gameplay.arena_recovery requires the arena mode")
 	}
@@ -58,7 +59,7 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 		if err != nil {
 			return nil, fmt.Errorf("gameplay.combat_attribute_view: %w", err)
 		}
-		admit, checkpoint := game.PositionProgress("arena", nil)
+		admit, checkpoint := game.PositionProgress("arena", nil, growth)
 		c.modes = append(c.modes, backend.Mode{Key: "arena", Ranked: true, Labels: []string{"language", "purpose"},
 			AdmissionData: admit, Checkpoint: checkpoint, Options: netcode.RoomOptions{Ruleset: native.ArenaRuleset, Actions: native.ArenaActions(),
 				Initial: initial, StateGraphs: []*netcode.StateGraph{native.CombatAttributesSchema},
@@ -91,10 +92,10 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 			return nil, err
 		}
 		c.Layouts[layout.Key] = layout
-		admit, checkpoint := game.PositionProgress(layout.Key, chargedBow)
+		admit, checkpoint := game.PositionProgress(layout.Key, chargedBow, growth)
 		c.modes = append(c.modes, backend.Mode{Key: layout.Key, Name: layout.Name, Parent: layout.Parent,
 			PublicMap: public, Labels: []string{"language", "purpose"}, AdmissionData: admit, Checkpoint: checkpoint,
-			PersonalWorld: true, PersonalAdmission: game.PersonalPositionAdmission(chargedBow),
+			PersonalWorld: true, PersonalAdmission: game.PersonalPositionAdmission(chargedBow, growth),
 			Options: netcode.RoomOptions{Initial: initial, Ruleset: native.ExpeditionRuleset, Actions: native.ExpeditionActions(),
 				StateGraphs: []*netcode.StateGraph{exploration.WorldObjectsGraphSchema}}})
 		if settings.ExpeditionRecovery && layout.Parent == "" {

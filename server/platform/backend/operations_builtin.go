@@ -33,7 +33,15 @@ func (a *API) builtinOperations() []Operation {
 		return SaveSlotList{Slots: slots}, err
 	})
 	listSaveSlots.method, listSaveSlots.path = http.MethodGet, "/v1/save-slots"
-	characterExample, _ := json.Marshal(CharacterCreateInput{Name: "玩家角色", Template: slices.Sorted(maps.Keys(a.templates))[0]})
+	templateKeys := slices.Sorted(maps.Keys(a.templates))
+	example := templateKeys[0]
+	for _, key := range templateKeys {
+		if !a.templates[key].RequiresAcquisition {
+			example = key
+			break
+		}
+	}
+	characterExample, _ := json.Marshal(CharacterCreateInput{Name: "玩家角色", Template: example})
 	createCharacter := NewOperation(OperationDefinition{
 		ID: "characters.create", Summary: "按已登记的模板创建角色",
 		InputSchema:  json.RawMessage(`{"type":"object","properties":{"name":{"type":"string"},"template":{"type":"string","pattern":"^[A-Za-z0-9_.-]{1,64}$"}},"required":["name","template"],"additionalProperties":false}`),
@@ -42,6 +50,9 @@ func (a *API) builtinOperations() []Operation {
 		template, found := a.templates[input.Template]
 		if !found {
 			return Character{}, ErrInvalid
+		}
+		if template.RequiresAcquisition {
+			return Character{}, ErrForbidden
 		}
 		return a.store.CreateCharacter(ctx, caller.SubjectAccountID, input.Name, template.Key, template.Initial)
 	})

@@ -5,6 +5,7 @@ package backend
 import (
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -73,6 +74,21 @@ func TestPostgresPortalHandoffAcrossFailureBoundaries(t *testing.T) {
 		})
 	}
 	actorReady(source.ID)
+	var originalMember MemberRoom
+	if err := host.WithMember(source.ID, caller.ID, character.ID, func(member MemberRoom) error {
+		originalMember = member
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	readMemberCharacter := func(member MemberRoom) (Character, error) {
+		return InTx(ctx, store, func(tx *sql.Tx) (Character, error) {
+			return host.LockPublicMemberCharacter(ctx, tx, member, caller, character.ID)
+		})
+	}
+	if profile, err := readMemberCharacter(originalMember); err != nil || profile.ID != character.ID {
+		t.Fatalf("connected public seat could not lock its character: %q, %v", profile.ID, err)
+	}
 	assertSeat := func(room string) {
 		t.Helper()
 		var actual string
@@ -140,6 +156,9 @@ func TestPostgresPortalHandoffAcrossFailureBoundaries(t *testing.T) {
 		t.Fatalf("conflicting request payload returned %v", err)
 	}
 	assertSeat(target)
+	if _, err := readMemberCharacter(originalMember); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("the old public seat could still settle after transferring: %v", err)
+	}
 	dialPortalSeat(t, ctx, lib, grant)
 	actorReady(target)
 
@@ -182,6 +201,116 @@ func TestPostgresPortalHandoffAcrossFailureBoundaries(t *testing.T) {
 		t.Fatalf("re-entry failed to preserve the safe position and progression: %s, %v", saved.Save.Data, err)
 	}
 	dialPortalSeat(t, ctx, lib, reentry[0])
+}
+
+func TestPostgresSlowPersonalActionKeepsOtherRoomAdmissionAvailable(t *testing.T) {
+	library := os.Getenv("ASTRA_NATIVE_DLL")
+	if library == "" {
+		t.Skip("set ASTRA_NATIVE_DLL to run actual GNS room links")
+	}
+	store := testPostgresStore(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	lib, err := gns.Load(library)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mode := Mode{Key: "action-isolation", Name: "Personal world", PersonalWorld: true,
+		PersonalAdmission: func(Character, *PersonalPosition) ([]byte, error) { return nil, nil },
+		Options: netcode.RoomOptions{Config: netcode.DefaultRoomConfig(),
+			NewWorld: func([]byte) (netcode.World, error) { return lateRoomWorld{}, nil }},
+		Checkpoint: func(Character, netcode.ActorState) (json.RawMessage, error) { return nil, nil }}
+	child := mode
+	child.Key, child.Name, child.Parent = "action-isolation-child", "Child map", mode.Key
+	host := makePortalTestHost(t, ctx, store, lib, rand.Text()+rand.Text(), mode, child)
+	newWorld := func(ctx context.Context) (Identity, Character, admission.Grant, *disconnectGNSClient) {
+		t.Helper()
+		login, character := roomTestPlayer(t, ctx, store)
+		caller := Identity{Account: login.Account, SessionID: login.SessionID}
+		character.roomAccess = roomAccessFor(caller)
+		view, err := host.create(ctx, caller.ID, roomdirectory.CreateRoom{Name: "Personal world", Mode: mode.Key, Personal: true, Unlisted: true}, "", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		membership, err := store.beginPersonalVisit(ctx, view.WorldID, caller, character.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		grants, err := host.reservePersonal(ctx, view.ID, []Character{character}, nil, &membership.personalReservation)
+		if err != nil {
+			t.Fatal(err)
+		}
+		grant := grants[0]
+		ticket, err := base64.RawURLEncoding.DecodeString(grant.Ticket)
+		if err != nil {
+			t.Fatal(err)
+		}
+		peer := dialDisconnectGNS(t, ctx, lib, grant.Room.Node.UDP, grant.Room.ID, ticket, nil)
+		return caller, character, grant, peer
+	}
+	owner, character, first, _ := newWorld(ctx)
+	blocker, err := store.DB().BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer blocker.Rollback()
+	if _, err := blocker.ExecContext(ctx, `SELECT id FROM characters WHERE id = $1 FOR UPDATE`, character.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	fenced, finished := make(chan struct{}), make(chan error, 1)
+	go func() {
+		finished <- host.WithMember(first.Room.ID, owner.ID, character.ID, func(member MemberRoom) error {
+			_, err := InTx(ctx, store, func(tx *sql.Tx) (struct{}, error) {
+				if err := host.FencePersonalAction(ctx, tx, member, owner, character.ID); err != nil {
+					return struct{}{}, err
+				}
+				close(fenced)
+				// A chest fences the visit before it locks the reward recipient.
+				_, err := tx.ExecContext(ctx, `SELECT id FROM characters WHERE id = $1 FOR UPDATE`, character.ID)
+				return struct{}{}, err
+			})
+			return err
+		})
+	}()
+	select {
+	case <-fenced:
+	case err := <-finished:
+		t.Fatalf("could not start the blocked gameplay transaction: %v", err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	faster, stop := context.WithTimeout(ctx, 3*time.Second)
+	defer stop()
+	if err := host.directory.renew(faster); err != nil {
+		t.Fatalf("slow action blocked host lease renewal: %v", err)
+	}
+	other, explorer, second, peer := newWorld(faster)
+	peer.endpoint.Disconnect(peer.connection, false)
+	source, _ := host.localRoom(second.Room.ID)
+	analyticsEventually(t, faster, func() bool { return source.Occupancy().Reconnecting == 1 })
+	resumed := dialDisconnectGNS(t, faster, lib, second.Room.Node.UDP, second.Room.ID, nil, peer.welcome.ResumeToken)
+	if resumed.welcome.ActorId != peer.welcome.ActorId || resumed.welcome.Baseline.Epoch != peer.welcome.Baseline.Epoch {
+		t.Fatal("another room did not resume the original seat while the reward was stalled")
+	}
+	destination, err := host.Transfer(faster, second.Room.ID, other, explorer.ID, "gate", rand.Text(), func(MemberRoom) (LinkedTransfer, error) {
+		return LinkedTransfer{Mode: child.Key}, nil
+	})
+	if err != nil || destination.Room.ParentRoom != second.Room.ID || destination.Room.WorldID != second.Room.WorldID {
+		t.Fatalf("another room could not cross a portal during the stall: %+v, %v", destination.Room, err)
+	}
+	dialPortalSeat(t, faster, lib, destination)
+	select {
+	case err := <-finished:
+		t.Fatalf("gameplay transaction finished before the injected lock released: %v", err)
+	default:
+	}
+	if err := blocker.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-finished; err != nil {
+		t.Fatalf("blocked action did not finish after the reward became available: %v", err)
+	}
 }
 
 func makePortalTestHost(t *testing.T, ctx context.Context, store *Store, lib *gns.Library, cluster string, modes ...Mode) *Rooms {

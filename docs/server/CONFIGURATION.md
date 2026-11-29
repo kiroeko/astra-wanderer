@@ -212,7 +212,8 @@ Steam 的 `app_id` 填应用编号，`web_key` 填平台密钥，`products` 接�
 | `gameplay.enabled_modes` | 本节点可以承载的玩法键列表。例如 `["arena","farm"]` 仅开放演练和农场。省略列表时启用全部内置玩法及当前地图目录的所有地图。显式列表至少一个键，每个键应存在且唯一。 |
 | `gameplay.prefer_filled_rooms` | 快速加入公开房时优先填充的玩法键数组，例如 `["expedition"]`。仅接受已启用的顶层玩法。默认空数组。`check-config` 为每个玩法显示生效值。 |
 | `host.exploration_config` | 探索地图目录文件的路径。省略时读取随程序编入的地图。启用的室内地图需要同时启用父地图，启用的传送门需要同时启用目的地。 [默认地图目录](../../server/game/exploration/layouts.json) · [地形层和预热配置](../network/WORLD_RESIDENCY.md#作者配置与预算) |
-| `gameplay.character_templates` | 创角界面的完整模板列表。每项包含唯一的 `key`、显示名 `name` 和存档对象 `initial`，可用 `charged_bow: true` 授予探索远射蓄力技能。该字段默认为 `false`。服务端按角色的模板键判定资格。创建角色时服务把所选模板的完整初始数据写入 PostgreSQL，已有角色再次登录时读取自己的存档。 |
+| `gameplay.character_templates` | 角色模板列表。每项包含唯一的 `key`、显示名 `name` 和存档对象 `initial`。`charged_bow: true` 授予探索远射蓄力技能。带 `unlock_cost` 的模板在大厅的角色成长中消耗已确认材料获得，重复获得时培养同一个实例。费用填写物品 `key` 和 `quantity`。至少保留一个可直接创角的模板。 |
+| `gameplay.growth` | 可覆盖整份成长规则。`per_level` 和 `per_refinement` 填 `max_health` 与 `attack_damage` 增量。`equipment` 各项包含 `key`、`name`、`slot`、材料 `cost` 和属性 `bonus`。材料费用包含物品 `key` 和 `quantity`。省略时使用内置配置。 [首版成长规则](FIRST_RELEASE.md#角色成长) |
 | `gameplay.arena_victory` | 演练击败目标 NPC 时，给每名参与角色发放 `gold` 和 `item`。可只写金币或只写物品，例如 `{"gold":40}`。金币和道具数量各不超过 1,000,000，至少一项大于零。 |
 | `gameplay.arena_recovery` | 默认 `false`。在共同部署的演练宿主配置中设为 `true`，且启用 `host.cluster`，可恢复原房间、角色席位和近期战斗状态。各宿主需使用相同玩法配置。接管条件和恢复窗口见 [权威房间检查点](REPLAY.md#权威房间检查点)。 |
 | `gameplay.expedition_recovery` | 默认 `false`。启用时需要 `host.cluster` 和至少一个顶层远征地图。所有匹配入口和宿主使用相同配置后，个人世界的顶层房支持原房间接管。新宿主验证检查点、原席、访问权及已提交世界修订。超出检查点窗口或地图子房丢失时使用安全重进。 [个人世界恢复](PLAYER_WORLDS.md#断线与宿主更替) |
@@ -220,7 +221,7 @@ Steam 的 `app_id` 填应用编号，`web_key` 填平台密钥，`products` 接�
 
 模板 `initial.level` 为 1 至 10,000 的整数。当前战斗世界从 `initial.attributes` 读取 `max_health`（1 至 1,000,000）、`move_units_per_tick`（0 至 2,000）、`attack_damage` 和 `attack_range`（均为 0 至 1,000,000）。省略的战斗属性取相应世界的默认值。模板可以添加其他具名属性和玩法存档字段，例如 `attributes.fishing_luck` 或 `quests`。创角时原样保留这些字段，其计算语义由使用它的玩法定义。探索地图的守卫、阻挡和掉落读取所选地图目录。
 
-省略 `gameplay.character_templates` 时提供海军先锋（`vanguard`）和远射手（`farshot`）。两者初始等级为 1，生命 200、移速 80、攻击 10、范围 1000，远射手拥有探索远射蓄力技能。演练胜利默认发放 25 金币和 1 枚 `arena-medal`。多节点部署时，同一玩法的规则、创角模板和奖励应随同一批配置部署。客户端访问的入口节点决定它可以看到和申请的模式，分配器跳过未启用该模式的候选宿主。
+省略 `gameplay.character_templates` 时，海军先锋（`vanguard`）可直接创建，远射手（`farshot`）消耗两枚 `forest-mark` 获取。两者初始等级为 1，生命 200、移速 80、攻击 10、范围 1000，远射手拥有探索远射蓄力技能。演练胜利默认发放 25 金币和 1 枚 `arena-medal`。多节点部署时，同一玩法的规则、模板、成长和奖励应随同一批配置部署。客户端访问的入口节点决定它可以看到和申请的模式，分配器跳过未启用该模式的候选宿主。
 
 ## 房间频率和容量
 

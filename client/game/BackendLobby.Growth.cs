@@ -1,0 +1,241 @@
+using System.Net;
+using Astra.Network;
+using Godot;
+
+namespace Astra.Game;
+
+public partial class BackendLobby
+{
+    private VBoxContainer _growthPanel = null!;
+    private Button _growthMenu = null!;
+    private Label _growthSummary = null!;
+    private Label _growthEquipment = null!;
+    private HBoxContainer _growthEquipmentControls = null!;
+    private OptionButton _growthSlot = null!;
+    private OptionButton _growthItem = null!;
+    private Button _equipGrowthItem = null!;
+    private Button _unequipGrowthItem = null!;
+    private HBoxContainer _growthAcquisitionControls = null!;
+    private OptionButton _growthAcquisition = null!;
+    private Button _acquireGrowthCharacter = null!;
+    private Button _retryGrowth = null!;
+    private bool _showGrowth;
+    private BackendGrowth? _growth;
+    private string[] _growthSlots = [];
+    private BackendEquipmentOption[] _growthItems = [];
+    private readonly Dictionary<string, PendingGrowth> _pendingGrowth = [];
+
+    private sealed record PendingGrowth(string Key, string? Slot, string Item, string Name);
+
+    private void InitializeGrowth()
+    {
+        _growthMenu = GetNode<Button>("%GrowthMenu");
+        _buttons = [.. _buttons, _growthMenu];
+        _growthMenu.Pressed += () => Run(OpenGrowthAsync);
+        _characters.ItemSelected += _ => UpdateGrowthPanel(_backend?.Session is not null);
+
+        _growthPanel = new VBoxContainer { Name = "CharacterGrowth", Visible = false };
+        _growthPanel.AddThemeConstantOverride("separation", 8);
+        var content = _message.GetParent();
+        content.AddChild(_growthPanel);
+        content.MoveChild(_growthPanel, _message.GetIndex());
+        _growthSummary = new Label { Name = "GrowthSummary", AutowrapMode = TextServer.AutowrapMode.WordSmart };
+        _growthPanel.AddChild(_growthSummary);
+        _growthEquipment = new Label { Name = "GrowthEquipment", AutowrapMode = TextServer.AutowrapMode.WordSmart };
+        _growthPanel.AddChild(_growthEquipment);
+
+        _growthEquipmentControls = AddRow(_growthPanel);
+        _growthSlot = AddPicker(_growthEquipmentControls, "GrowthSlot");
+        _growthSlot.CustomMinimumSize = new Vector2(72, 0);
+        _growthSlot.SizeFlagsHorizontal = SizeFlags.ShrinkBegin;
+        _growthSlot.ItemSelected += _ => ShowGrowthItems();
+        _growthItem = AddPicker(_growthEquipmentControls, "GrowthItem");
+        _growthItem.ItemSelected += _ => UpdateGrowthActions();
+        _equipGrowthItem = AddControlButton(_growthEquipmentControls, "装备", () => Run(stop => EquipGrowthAsync(false, stop)), "EquipGrowthItem");
+        _unequipGrowthItem = AddControlButton(_growthEquipmentControls, "卸下", () => Run(stop => EquipGrowthAsync(true, stop)), "UnequipGrowthItem");
+
+        _growthAcquisitionControls = AddRow(_growthPanel);
+        _growthAcquisition = AddPicker(_growthAcquisitionControls, "GrowthAcquisition");
+        _growthAcquisition.ItemSelected += _ => UpdateGrowthActions();
+        _acquireGrowthCharacter = AddControlButton(_growthAcquisitionControls, "获得角色", () => Run(AcquireGrowthAsync), "AcquireGrowthCharacter");
+
+        var navigation = AddRow(_growthPanel);
+        AddControlButton(navigation, "返回房间列表", () => { _showGrowth = false; UpdatePanels(); }, "GrowthBack");
+        AddControlButton(navigation, "刷新", () => Run(RefreshGrowthAsync), "RefreshGrowth");
+        _retryGrowth = AddControlButton(navigation, "重试上次操作", () => Run(RetryGrowthAsync), "RetryGrowth");
+        _retryGrowth.Hide();
+    }
+
+    private void ResetGrowth()
+    {
+        _showGrowth = false;
+        _growth = null;
+        _pendingGrowth.Clear();
+    }
+
+    private void UpdateGrowthPanel(bool signedIn)
+    {
+        _growthMenu.Disabled = _busy || !signedIn || SelectedCharacter() is null;
+        _growthPanel.Visible = signedIn && _showGrowth && !_showCommunity;
+        if (_growthPanel.Visible)
+            UpdateGrowthActions();
+    }
+
+    private async Task OpenGrowthAsync(CancellationToken stop)
+    {
+        if (SelectedCharacter() is not { } character)
+            return;
+        _showGrowth = true;
+        _growth = null;
+        _growthSummary.Text = character.Name;
+        _growthEquipment.Text = "";
+        _growthEquipmentControls.Hide();
+        _growthAcquisitionControls.Hide();
+        UpdatePanels();
+        await RefreshGrowthAsync(stop);
+    }
+
+    private async Task RefreshGrowthAsync(CancellationToken stop)
+    {
+        if (SelectedCharacter() is not { } character)
+            return;
+        var growth = await _backend!.GrowthAsync(character.Id, stop);
+        stop.ThrowIfCancellationRequested();
+        PresentGrowth(character.Name, growth);
+    }
+
+    private void PresentGrowth(string characterName, BackendGrowth growth)
+    {
+        var previousSlot = Picked(_growthSlot, _growthSlots);
+        var previousAcquisition = Picked(_growthAcquisition, _growth?.Acquisitions ?? [])?.Template;
+        _growth = growth;
+        var stats = growth.Stats;
+        var charged = growth.ChargedBow ? "　远射蓄力" : "";
+        _growthSummary.Text = $"{characterName}　等级 {growth.Level}　经验 {growth.Experience}　培养 {growth.Refinement}\n" +
+            $"生命 {stats.MaxHealth}　近战 {stats.AttackDamage}　远程伤害 +{stats.RangedDamageBonus}{charged}";
+        _growthEquipment.Text = growth.Equipment.Length == 0 ? "当前装备　无" : "当前装备　" + string.Join("　",
+            growth.Equipment.Select(item => $"{SlotName(item.Slot)} · {item.Name}"));
+
+        _growthSlots = growth.Options.Select(option => option.Slot).Concat(growth.Equipment.Select(item => item.Slot))
+            .Distinct(StringComparer.Ordinal).ToArray();
+        _growthEquipmentControls.Visible = _growthSlots.Length > 0;
+        SetOptions(_growthSlot, _growthSlots.Select(SlotName), Array.IndexOf(_growthSlots, previousSlot), "暂无装备槽");
+        _growthAcquisitionControls.Visible = growth.Acquisitions.Length > 0;
+        SetOptions(_growthAcquisition, growth.Acquisitions.Select(item => item.Owned
+            ? $"{item.Name} · 培养 {item.Refinement} · {MaterialCost(item.Material, item.Quantity, item.Available)}"
+            : $"{item.Name} · {MaterialCost(item.Material, item.Quantity, item.Available)}"),
+            Array.FindIndex(growth.Acquisitions, item => item.Template == previousAcquisition), "暂无可获得角色");
+        ShowGrowthItems();
+    }
+
+    private void ShowGrowthItems()
+    {
+        var slot = Picked(_growthSlot, _growthSlots);
+        var equipped = EquippedItem(slot);
+        _growthItems = _growth?.Options.Where(option => option.Slot == slot).ToArray() ?? [];
+        SetOptions(_growthItem, _growthItems.Select(item => item.Owned ? $"{item.Name} · 已拥有" :
+            $"{item.Name} · {MaterialCost(item.Material, item.Quantity, item.Available)}"),
+            Array.FindIndex(_growthItems, item => item.Item == equipped?.Item), "暂无装备");
+        UpdateGrowthActions();
+    }
+
+    private void UpdateGrowthActions()
+    {
+        var pending = SelectedCharacter() is { } character && _pendingGrowth.ContainsKey(character.Id);
+        var blocked = _busy || pending || _growth is null;
+        var option = Picked(_growthItem, _growthItems);
+        var equipped = EquippedItem(Picked(_growthSlot, _growthSlots));
+        _equipGrowthItem.Text = option is { Owned: false } ? "制作并装备" : "装备";
+        _equipGrowthItem.Disabled = blocked || option is null || !(option.Owned || option.Available) || equipped?.Item == option.Item;
+        _unequipGrowthItem.Disabled = blocked || equipped is null;
+        var acquisition = Picked(_growthAcquisition, _growth?.Acquisitions ?? []);
+        _acquireGrowthCharacter.Text = acquisition is { Owned: true } ? "消耗材料培养" : "获得角色";
+        _acquireGrowthCharacter.Disabled = blocked || acquisition is not { Available: true };
+        _retryGrowth.Visible = pending;
+        _retryGrowth.Disabled = _busy;
+    }
+
+    private BackendEquippedItem? EquippedItem(string? slot) => _growth?.Equipment.FirstOrDefault(item => item.Slot == slot);
+
+    private Task EquipGrowthAsync(bool remove, CancellationToken stop)
+    {
+        if (SelectedCharacter() is not { } character || _pendingGrowth.ContainsKey(character.Id) ||
+            Picked(_growthSlot, _growthSlots) is not { } slot)
+            return Task.CompletedTask;
+        var option = Picked(_growthItem, _growthItems);
+        if (!remove && option is null)
+            return Task.CompletedTask;
+        var item = remove ? "" : option!.Item;
+        return ApplyGrowthAsync(character, new(Guid.NewGuid().ToString("N"), slot, item, ""), false, stop);
+    }
+
+    private Task AcquireGrowthAsync(CancellationToken stop)
+    {
+        if (SelectedCharacter() is not { } character || _pendingGrowth.ContainsKey(character.Id) ||
+            Picked(_growthAcquisition, _growth?.Acquisitions ?? []) is not { } choice)
+            return Task.CompletedTask;
+        return ApplyGrowthAsync(character, new(Guid.NewGuid().ToString("N"), null, choice.Template, choice.Name), false, stop);
+    }
+
+    private Task RetryGrowthAsync(CancellationToken stop) =>
+        SelectedCharacter() is { } character && _pendingGrowth.TryGetValue(character.Id, out var pending)
+            ? ApplyGrowthAsync(character, pending, true, stop) : Task.CompletedTask;
+
+    private async Task ApplyGrowthAsync(BackendCharacter character, PendingGrowth mutation, bool retry, CancellationToken stop)
+    {
+        _pendingGrowth[character.Id] = mutation;
+        string confirmation;
+        try
+        {
+            if (mutation.Slot is { } slot)
+            {
+                var growth = await _backend!.EquipAsync(character.Id, slot, mutation.Item, mutation.Key, stop);
+                _pendingGrowth.Remove(character.Id);
+                stop.ThrowIfCancellationRequested();
+                PresentGrowth(character.Name, growth);
+                confirmation = mutation.Item.Length == 0 ? "已卸下装备，下次进房生效。" : "已更换装备，下次进房生效。";
+            }
+            else
+            {
+                var receipt = await _backend!.AcquireCharacterAsync(character.Id, mutation.Item, mutation.Key, stop);
+                _pendingGrowth.Remove(character.Id);
+                confirmation = receipt.Created ? $"已获得{mutation.Name}。返回房间列表可选择出战。" :
+                    $"{mutation.Name}的培养已提升至 {receipt.Refinement}，下次进房生效。";
+            }
+        }
+        catch (BackendException error) when ((int)error.Status < 500 && error.Status is not (HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests))
+        {
+            _pendingGrowth.Remove(character.Id);
+            throw;
+        }
+
+        stop.ThrowIfCancellationRequested();
+        _message.Text = confirmation;
+        try
+        {
+            if (mutation.Slot is null)
+            {
+                var characters = await _backend!.CharactersAsync(stop);
+                stop.ThrowIfCancellationRequested();
+                SetCharacters(characters, character.Id);
+            }
+            if (mutation.Slot is null || retry)
+                await RefreshGrowthAsync(stop);
+        }
+        catch (Exception error) when (!stop.IsCancellationRequested && IsBackendError(error))
+        {
+            _message.Text = $"{confirmation}列表刷新失败，请刷新后查看。";
+        }
+    }
+
+    private static string MaterialCost(string material, long quantity, bool available) =>
+        $"{material} × {quantity}{(available ? "" : "（不足或不可用）")}";
+
+    private static string SlotName(string slot) => slot switch
+    {
+        "weapon" => "武器",
+        "armor" => "护甲",
+        "accessory" => "饰品",
+        _ => slot,
+    };
+}

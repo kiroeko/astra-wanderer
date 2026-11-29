@@ -46,6 +46,7 @@ type Settings struct {
 	EnabledModes        []string            `json:"enabled_modes"`
 	PreferFilledRooms   []string            `json:"prefer_filled_rooms,omitempty"`
 	CharacterTemplates  []CharacterTemplate `json:"character_templates"`
+	Growth              *game.GrowthRules   `json:"growth,omitempty"`
 	ArenaVictory        *backend.Payout     `json:"arena_victory"`
 	ArenaRecovery       bool                `json:"arena_recovery"`
 	ExpeditionRecovery  bool                `json:"expedition_recovery"`
@@ -53,10 +54,11 @@ type Settings struct {
 }
 
 type CharacterTemplate struct {
-	Key        string          `json:"key"`
-	Name       string          `json:"name"`
-	Initial    json.RawMessage `json:"initial"`
-	ChargedBow bool            `json:"charged_bow,omitempty"`
+	Key        string             `json:"key"`
+	Name       string             `json:"name"`
+	Initial    json.RawMessage    `json:"initial"`
+	ChargedBow bool               `json:"charged_bow,omitempty"`
+	UnlockCost *backend.ItemStack `json:"unlock_cost,omitempty"`
 }
 
 func (g Settings) victory() backend.Payout {
@@ -66,37 +68,51 @@ func (g Settings) victory() backend.Payout {
 	return backend.Payout{Gold: 25, Item: backend.ItemStack{Key: "arena-medal", Quantity: 1}}
 }
 
-func (g Settings) templates() ([]backend.CharacterTemplate, map[string]bool, error) {
+func (g Settings) templates() ([]backend.CharacterTemplate, map[string]bool, game.GrowthRules, error) {
+	growth := game.DefaultGrowthRules()
+	if g.Growth != nil {
+		growth = *g.Growth
+	}
 	input := g.CharacterTemplates
 	if input == nil {
 		input = []CharacterTemplate{
 			{Key: "vanguard", Name: "海军先锋", Initial: json.RawMessage(
 				`{"level":1,"attributes":{"max_health":200,"move_units_per_tick":80,"attack_damage":10,"attack_range":1000}}`)},
-			{Key: "farshot", Name: "远射手", ChargedBow: true, Initial: json.RawMessage(
-				`{"level":1,"attributes":{"max_health":200,"move_units_per_tick":80,"attack_damage":10,"attack_range":1000}}`)},
+			{Key: "farshot", Name: "远射手", ChargedBow: true,
+				UnlockCost: &backend.ItemStack{Key: "forest-mark", Quantity: 2}, Initial: json.RawMessage(
+					`{"level":1,"attributes":{"max_health":200,"move_units_per_tick":80,"attack_damage":10,"attack_range":1000}}`)},
 		}
 	}
 	if len(input) == 0 {
-		return nil, nil, errors.New("gameplay.character_templates must offer at least one template")
+		return nil, nil, game.GrowthRules{}, errors.New("gameplay.character_templates must offer at least one template")
 	}
 	seen := make(map[string]bool, len(input))
 	templates := make([]backend.CharacterTemplate, 0, len(input))
 	chargedBow := make(map[string]bool)
 	for i, spec := range input {
-		t := backend.CharacterTemplate{Key: spec.Key, Name: spec.Name, Initial: spec.Initial}
+		t := backend.CharacterTemplate{Key: spec.Key, Name: spec.Name, Initial: spec.Initial, RequiresAcquisition: spec.UnlockCost != nil}
 		if err := game.ValidateTemplate(t); err != nil {
-			return nil, nil, fmt.Errorf("gameplay.character_templates[%d]: %w", i, err)
+			return nil, nil, game.GrowthRules{}, fmt.Errorf("gameplay.character_templates[%d]: %w", i, err)
 		}
 		if seen[t.Key] {
-			return nil, nil, fmt.Errorf("gameplay.character_templates[%d]: duplicate key", i)
+			return nil, nil, game.GrowthRules{}, fmt.Errorf("gameplay.character_templates[%d]: duplicate key", i)
 		}
 		seen[t.Key] = true
 		templates = append(templates, t)
+		if spec.UnlockCost != nil {
+			growth.Acquisitions = append(growth.Acquisitions, game.AcquisitionSpec{Template: t, Cost: *spec.UnlockCost})
+		}
 		if spec.ChargedBow {
 			chargedBow[t.Key] = true
 		}
 	}
-	return templates, chargedBow, nil
+	if len(growth.Acquisitions) == len(templates) {
+		return nil, nil, game.GrowthRules{}, errors.New("gameplay.character_templates must offer a starter without an unlock cost")
+	}
+	if err := growth.Validate(); err != nil {
+		return nil, nil, game.GrowthRules{}, fmt.Errorf("gameplay.growth: %w", err)
+	}
+	return templates, chargedBow, growth, nil
 }
 
 func (g Settings) selectModes(all map[string]netcode.RoomConfig, layouts []exploration.Layout) (map[string]netcode.RoomConfig, error) {

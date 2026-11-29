@@ -98,11 +98,53 @@ func run():
     if role == "a":
         if not await predict_arrow(hud.get_node("%Bow")) or not await predict_charged_arrow(charged_bow):
             return
-    # Let the other engine see both markers before either connection closes.
+    # Finish the continuous-room proof before A deliberately leaves and re-enters.
+    probe.StopWatchingSeam()
+    mark("verified-" + role)
+    if role == "a":
+        if not await wait_for(func(): return marked("verified-b"), "second player stayed in the original room"):
+            return
+        if not await equip_and_reenter(lobby, hud):
+            return
+        mark("growth-verified")
+    elif not await wait_for(func(): return marked("growth-verified"), "first player rejoined with the crafted weapon"):
+        return
+
     probe.set_process(false)
     await create_timer(0.15).timeout
     print("GODOT_SEAM_PASS ", role, " ", probe.Epoch(), " ", probe.Crossed(), " ", probe.Receipts())
     quit(0)
+
+func equip_and_reenter(lobby: Control, hud: Control) -> bool:
+    if not probe.HasCombatStats(6, 0):
+        fail("experience modified an already admitted character")
+        return false
+    hud.get_node("%Leave").pressed.emit()
+    var growth_menu = lobby.get_node("%GrowthMenu")
+    if not await wait_for(func(): return lobby.visible and growth_menu.is_visible_in_tree() \
+            and not growth_menu.disabled, "return to the lobby after collecting material"):
+        return false
+    growth_menu.pressed.emit()
+    var summary = lobby.find_child("GrowthSummary", true, false)
+    var equipment = lobby.find_child("GrowthEquipment", true, false)
+    var equip = lobby.find_child("EquipGrowthItem", true, false)
+    if not await wait_for(func(): return "等级 2" in summary.text and "近战 7" in summary.text \
+            and "远程伤害 +1" in summary.text and not equip.disabled, "level bonus and a confirmed crafting material"):
+        return false
+    equip.pressed.emit()
+    if not await wait_for(func(): return "试炼剑" in equipment.text and "近战 12" in summary.text \
+            and "远程伤害 +6" in summary.text, "craft and equip from the growth panel"):
+        return false
+    var back = lobby.find_child("GrowthBack", true, false)
+    if not await wait_for(func(): return not back.disabled, "growth request completed"):
+        return false
+    back.pressed.emit()
+    lobby.get_node("%RoomCode").text = OS.get_environment("ASTRA_SEAM_ROOM")
+    lobby.get_node("%Join").pressed.emit()
+    if not await wait_for(func(): return not lobby.visible and probe.HasCombatStats(12, 6), "same room uses equipped combat stats"):
+        return false
+    print("GODOT_GROWTH_PASS equip melee=12 ranged_bonus=6")
+    return true
 
 func strike(hud = null) -> bool:
     if not await wait_for(func(): return not melee.disabled and probe.Pending() == 0, "ready melee control"):

@@ -1,0 +1,148 @@
+package game
+
+import (
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/game/combat"
+	"github.com/kiroeko/astra-wanderer/server/game/exploration"
+	"github.com/kiroeko/astra-wanderer/server/platform/backend"
+)
+
+func TestPostgresCharacterGrowthUsesConfirmedMaterialsAndChangesAdmission(t *testing.T) {
+	store := testStore(t)
+	ctx, stop := context.WithTimeout(t.Context(), 15*time.Second)
+	defer stop()
+	template := func(key, name string, required bool) backend.CharacterTemplate {
+		return backend.CharacterTemplate{Key: key, Name: name, Initial: []byte(`{"level":1,"attributes":{"max_health":200,"attack_damage":10},"title":"kept"}`),
+			RequiresAcquisition: required}
+	}
+	starter, archer := template("vanguard", "Vanguard", false), template("farshot", "Farshot", true)
+	rules := DefaultGrowthRules()
+	rules.Acquisitions = []AcquisitionSpec{{Template: archer, Cost: backend.ItemStack{Key: "forest-mark", Quantity: 2}}}
+	service := &Service{Store: store, Growth: rules, ChargedBow: map[string]bool{"farshot": true}}
+	api, err := backend.NewAPI(store, &backend.Rooms{}, backend.APIOptions{Templates: []backend.CharacterTemplate{starter, archer}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	service.RegisterGrowthRoutes(api)
+	host := httptest.NewServer(api)
+	defer host.Close()
+	login := func() (account, token string) {
+		t.Helper()
+		email, password := strings.ToLower(rand.Text())+"@example.test", rand.Text()
+		created, err := store.CreateAccount(ctx, email, "Growth fixture", password, backend.Player)
+		if err != nil {
+			t.Fatal(err)
+		}
+		session, err := store.Login(ctx, email, password)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return created.ID, session.AccessToken
+	}
+	account, token := login()
+	_, stranger := login()
+	request := func(method, path, bearer, key, body string, status int, target any) {
+		t.Helper()
+		req, err := http.NewRequestWithContext(ctx, method, host.URL+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+bearer)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Idempotency-Key", key)
+		response, err := host.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		if response.StatusCode != status {
+			message, _ := io.ReadAll(response.Body)
+			t.Fatalf("%s returned %d, want %d: %s", path, response.StatusCode, status, message)
+		}
+		if target != nil {
+			if err := json.NewDecoder(response.Body).Decode(target); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	request("POST", "/v1/characters", token, "", `{"template":"farshot","name":"Free archer"}`, 403, nil)
+	var character backend.Character
+	request("POST", "/v1/characters", token, "", `{"template":"vanguard","name":"Vanguard"}`, 201, &character)
+	path := "/v1/characters/" + character.ID + "/growth"
+	equipment := `{"slot":"weapon","item":"trail-blade"}`
+	request("GET", path, stranger, "", "", 404, nil)
+	request("POST", path+"/equipment", token, "before-drop", equipment, 409, nil)
+	request("POST", path+"/acquire", token, "too-early", `{"template":"farshot"}`, 409, nil)
+	world := rand.Text()
+	if _, err := store.DB().ExecContext(ctx, `INSERT INTO world_states (id,owner_id,mode_key,format_version,state_data,personal)
+		VALUES ($1,$2,'expedition',1,'{}'::jsonb,true)`, world, account); err != nil {
+		t.Fatal(err)
+	}
+	for _, node := range []exploration.CollectionNode{
+		{Key: "supplies", Kind: "chest", Reward: exploration.Drop{Item: "forest-supply", Quantity: 1, Experience: 25}},
+		{Key: "marks", Kind: "chest", Reward: exploration.Drop{Item: "forest-mark", Quantity: 4, Experience: 100}},
+	} {
+		if _, err := backend.InTx(ctx, store, func(tx *sql.Tx) (CollectionReceipt, error) {
+			return claimCollectionTx(ctx, tx, lootLocation{worldID: world, mapKey: "expedition"}, account, character.ID, node, 1, true, nil)
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var grown, replayed growthView
+	request("POST", path+"/equipment", token, "equip", equipment, 200, &grown)
+	request("POST", path+"/equipment", token, "equip", equipment, 200, &replayed)
+	if grown.Level != 2 || grown.Experience != 125 || grown.Stats.MaxHealth != 205 || grown.Stats.AttackDamage != 16 ||
+		grown.Stats.RangedDamageBonus != 6 || len(grown.Equipment) != 1 || len(replayed.Equipment) != 1 ||
+		grown.Equipment[0].InstanceID == "" || grown.Equipment[0].InstanceID != replayed.Equipment[0].InstanceID {
+		t.Fatalf("incorrect growth or replay: %+v / %+v", grown, replayed)
+	}
+	request("POST", path+"/equipment", token, "equip", `{"slot":"weapon","item":""}`, 409, nil)
+	assertProfile := func(id string, expectedDamage, expectedRanged int32, hasCharged bool) {
+		t.Helper()
+		current, err := store.Character(ctx, account, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		admit := PersonalPositionAdmission(service.ChargedBow, rules)
+		data, err := admit(current, nil)
+		var profile combat.PlayerProfile
+		if err != nil || json.Unmarshal(data, &profile) != nil || profile.Validate() != nil || profile.Attributes.Damage == nil ||
+			*profile.Attributes.Damage != expectedDamage || profile.RangedDamageBonus != expectedRanged || profile.ChargedBow != hasCharged ||
+			!strings.Contains(string(current.Save.Data), `"kept"`) {
+			t.Fatalf("wrong effective combat admission: %s, %v", data, err)
+		}
+	}
+	assertProfile(character.ID, 16, 6, false)
+	request("POST", path+"/equipment", token, "unequip", `{"slot":"weapon","item":""}`, 200, &grown)
+	if grown.Stats.AttackDamage != 11 || len(grown.Equipment) != 0 {
+		t.Fatalf("unequip changed earned level or left attack bonus: %+v", grown)
+	}
+	request("POST", path+"/equipment", token, "reequip", equipment, 200, &grown)
+	if len(grown.Equipment) != 1 || grown.Equipment[0].InstanceID != replayed.Equipment[0].InstanceID {
+		t.Fatalf("equipping the owned item did not preserve its instance: %+v", grown)
+	}
+	var first, retry, duplicate acquisitionReceipt
+	request("POST", path+"/acquire", token, "acquire", `{"template":"farshot"}`, 200, &first)
+	request("POST", path+"/acquire", token, "acquire", `{"template":"farshot"}`, 200, &retry)
+	request("POST", path+"/acquire", token, "refine", `{"template":"farshot"}`, 200, &duplicate)
+	if !first.Created || first != retry || duplicate.Created || duplicate.CharacterID != first.CharacterID || duplicate.Refinement != 1 {
+		t.Fatalf("role acquisition did not create then refine one instance: %+v, %+v, %+v", first, retry, duplicate)
+	}
+	assertProfile(first.CharacterID, 12, 2, true)
+	request("POST", path+"/acquire", token, "no-material", `{"template":"farshot"}`, 409, nil)
+	var inventory, spendCount, spent int
+	if err := store.DB().QueryRowContext(ctx, `SELECT (SELECT sum(quantity) FROM item_stacks WHERE character_id=$1), count(*), -sum(item_delta)
+		FROM asset_ledger WHERE character_id=$1 AND source='growth'`, character.ID).Scan(&inventory, &spendCount, &spent); err != nil || inventory != 0 || spendCount != 3 || spent != 5 {
+		t.Fatalf("materials were not consumed exactly once: inventory=%d, writes=%d, total=%d, %v", inventory, spendCount, spent, err)
+	}
+}

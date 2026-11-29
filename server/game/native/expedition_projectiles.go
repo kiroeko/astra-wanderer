@@ -103,7 +103,9 @@ func (p *expeditionProjectiles) step(e *expedition, input netcode.TickInput, app
 				return nil, nil, false, fmt.Errorf("expedition arrow %d resolved an unknown guard %d", arrow.ID, result.Target)
 			}
 			guard := &targets.guards[index]
-			damage := p.skill(arrow.charged).Damage
+			// A flight belongs to the admission revision. The growth bonus stays
+			// fixed for that revision, including across checkpoint restoration.
+			damage := min(1_000_000, p.skill(arrow.charged).Damage+e.rangedDamageBonus[arrow.seat])
 			switch status := e.lib.damageExpeditionNPC(e.handle, bowOwnerCode(arrow.seat), guard.code, damage); {
 			case status < 0:
 				return nil, nil, false, fmt.Errorf("apply expedition arrow %d to guard %d: native status %d", arrow.ID, guard.code, status)

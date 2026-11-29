@@ -49,6 +49,7 @@ type expedition struct {
 	plannedSeats              []netcode.ActorID
 	profiles                  []nativePlayerProfile
 	chargedBow                []bool
+	rangedDamageBonus         []int32
 	revisions                 []uint32
 	fighters                  []fighterView
 	applied                   []uint32
@@ -135,6 +136,7 @@ func (e *expedition) configureRuntime(seats, npcCapacity, eventCapacity int, rat
 	e.plannedSeats = make([]netcode.ActorID, seats)
 	e.profiles = make([]nativePlayerProfile, seats)
 	e.chargedBow = make([]bool, seats)
+	e.rangedDamageBonus = make([]int32, seats)
 	e.revisions = make([]uint32, seats)
 	e.fighters = make([]fighterView, seats)
 	e.applied = make([]uint32, seats)
@@ -207,6 +209,7 @@ func (e *expedition) changeSeat(change netcode.SeatChange) error {
 		e.players[seat] = 0
 		e.profiles[seat] = nativePlayerProfile{}
 		e.chargedBow[seat] = false
+		e.rangedDamageBonus[seat] = 0
 		e.projectiles.clearSeat(seat)
 		for _, hits := range e.hits {
 			delete(hits, change.Actor)
@@ -227,6 +230,7 @@ func (e *expedition) changeSeat(change netcode.SeatChange) error {
 	}
 	e.players[seat], e.profiles[seat] = change.Actor, profile
 	e.chargedBow[seat] = admission.ChargedBow
+	e.rangedDamageBonus[seat] = admission.RangedDamageBonus
 	e.fighters[seat] = fighterView{}
 	return nil
 }
@@ -410,7 +414,7 @@ func (e *expedition) frameActors() []netcode.ActorState {
 	actors := make([]netcode.ActorState, 0, len(e.players)+int(e.last.npcCount))
 	for seat, id := range e.players {
 		if id != 0 {
-			view := &combat.View{ChargedBow: e.chargedBow[seat]}
+			view := &combat.View{ChargedBow: e.chargedBow[seat], RangedDamageBonus: e.rangedDamageBonus[seat]}
 			if charge := e.projectiles.charges[seat]; charge.owner == id {
 				view.ChargedReleaseTick = uint64(charge.releaseTick)
 			}

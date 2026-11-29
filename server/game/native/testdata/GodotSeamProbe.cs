@@ -79,6 +79,11 @@ public partial class GodotSeamProbe : Node
         return true;
     }
 
+    public void StopWatchingSeam() => _watching = false;
+    public bool HasCombatStats(int damage, int ranged) => _client is { State: ClientState.Active } client &&
+        client.Epoch == _epoch && Find(client.ActorId) is { } actor &&
+        actor.AttackDamage == damage && actor.RangedDamageBonus == ranged;
+
     public int X() => Find(_actor)?.Position.X ?? int.MinValue;
     public int GuardX() => Find(Guard)?.Position.X ?? int.MinValue;
     public int GuardHealth() => Find(Guard)?.Health ?? -1;

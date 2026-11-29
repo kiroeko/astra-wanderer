@@ -64,7 +64,15 @@ func TestPostgresGodotExpeditionPursuitAcrossOneRoomSeam(t *testing.T) {
 	if err := <-barrier; err != nil {
 		t.Fatal(err)
 	}
-	assertSeamPursuitPersistence(t, ctx, store, node, output)
+	proof := assertSeamPursuitPersistence(t, ctx, store, node, output)
+	var equippedPlayer, otherPlayer int64
+	err = store.DB().QueryRowContext(ctx, `SELECT
+		COALESCE((SELECT quantity FROM item_stacks WHERE character_id = $1 AND item_key = 'seam-mark'), 0),
+		COALESCE((SELECT quantity FROM item_stacks WHERE character_id = $2 AND item_key = 'seam-mark'), 0)`,
+		proof[1], proof[2]).Scan(&equippedPlayer, &otherPlayer)
+	if err != nil || equippedPlayer != 0 || otherPlayer != 1 {
+		t.Fatalf("equipment did not consume only the issuing player's confirmed reward: %d %d, %v", equippedPlayer, otherPlayer, err)
+	}
 }
 
 func requireMovementBeforeDropSettlement(ctx context.Context, store *backend.Store, work, node string) error {
@@ -133,6 +141,10 @@ func startSeamPursuitHost(t *testing.T, ctx context.Context, work, dsn, dll stri
 		"gameplay": map[string]any{
 			"enabled_modes":       []string{"expedition", "forest-chamber"},
 			"character_templates": json.RawMessage(seamPursuitTemplates),
+			"growth": game.GrowthRules{PerLevel: game.GrowthBonus{Damage: 1}, Equipment: []game.EquipmentSpec{{
+				Key: "seam-blade", Name: "试炼剑", Slot: "weapon", Cost: backend.ItemStack{Key: "seam-mark", Quantity: 1},
+				Bonus: game.GrowthBonus{Damage: 5},
+			}}},
 		},
 	})
 	if err != nil {
@@ -147,7 +159,7 @@ func startSeamPursuitHost(t *testing.T, ctx context.Context, work, dsn, dll stri
 	return store, host, node
 }
 
-func assertSeamPursuitPersistence(t *testing.T, ctx context.Context, store *backend.Store, node string, output []byte) {
+func assertSeamPursuitPersistence(t *testing.T, ctx context.Context, store *backend.Store, node string, output []byte) []string {
 	t.Helper()
 	var proof []string
 	for line := range strings.SplitSeq(string(output), "\n") {
@@ -176,6 +188,7 @@ func assertSeamPursuitPersistence(t *testing.T, ctx context.Context, store *back
 		t.Fatalf("expected one original room, two seats and two settled drops, got rooms=%d seats=%d drops=%d claimed=%d ledger=%d: %v",
 			rooms, seats, drops, claimed, ledger, err)
 	}
+	return proof
 }
 
 const seamPursuitMap = `{

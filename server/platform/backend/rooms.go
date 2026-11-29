@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -274,6 +275,12 @@ func (r *Rooms) createRoom(ctx context.Context, owner string, request roomdirect
 	count := 0
 	for _, item := range r.items {
 		if item.room.Closed() {
+			// A local room has no directory row to keep a replacement out
+			// while maintenance retires its pending ordered results.
+			if r.directory == nil && request.Personal && item.definition.Personal && item.worldID != "" &&
+				item.owner == owner && item.parentRoom == parent && item.definition.Mode == mode.Key {
+				return roomdirectory.RoomView{}, errPersonalWorldRecovering
+			}
 			continue
 		}
 		if parent != "" && item.parentRoom == parent && item.definition.Mode == request.Mode {
@@ -343,7 +350,9 @@ func (r *Rooms) createRoom(ctx context.Context, owner string, request roomdirect
 			return roomdirectory.RoomView{}, err
 		}
 		if r.directory == nil {
-			if err := waitForRetiredResults(ctx, r.store.db, saved.ID, mode.Key); err != nil {
+			if _, err := InTx(ctx, r.store, func(tx *sql.Tx) (struct{}, error) {
+				return struct{}{}, resolveRetiredResults(ctx, tx, saved.ID, mode.Key)
+			}); err != nil {
 				return roomdirectory.RoomView{}, err
 			}
 			// A retired critical result may have committed after the first read.

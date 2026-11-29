@@ -15,7 +15,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 )
 
-const maxCharactersPerAccount = 8
+const maxCharactersPerAccount = 128
 const characterSaveFormat = 1
 
 type CharacterSave struct {
@@ -61,6 +61,14 @@ func ScanCharacter(row rowScanner) (Character, error) {
 // CreateCharacter accepts initial data from the registered template on the
 // server. Client-supplied values never become the initial character save.
 func (s *Store) CreateCharacter(ctx context.Context, accountID, name, template string, initial json.RawMessage) (Character, error) {
+	return InTx(ctx, s, func(tx *sql.Tx) (Character, error) {
+		return CreateCharacterInTx(ctx, tx, accountID, name, template, initial)
+	})
+}
+
+// CreateCharacterInTx lets trusted game operations create an owned character
+// in the same transaction as the corresponding acquisition receipt and costs.
+func CreateCharacterInTx(ctx context.Context, tx *sql.Tx, accountID, name, template string, initial json.RawMessage) (Character, error) {
 	name = strings.TrimSpace(name)
 	if !validName(name) || !ValidKey(template, 64) {
 		return Character{}, ErrInvalid
@@ -69,13 +77,8 @@ func (s *Store) CreateCharacter(ctx context.Context, accountID, name, template s
 	if err != nil {
 		return Character{}, err
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return Character{}, err
-	}
-	defer tx.Rollback()
 	var lockedAccount string
-	if err := tx.QueryRowContext(ctx, `SELECT id FROM accounts WHERE id = $1 FOR UPDATE`, accountID).Scan(&lockedAccount); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT id FROM accounts WHERE id = $1 AND deletion_requested_at IS NULL FOR UPDATE`, accountID).Scan(&lockedAccount); err != nil {
 		if IsMissing(err) {
 			return Character{}, ErrNotFound
 		}
@@ -94,7 +97,7 @@ func (s *Store) CreateCharacter(ctx context.Context, accountID, name, template s
 	if err != nil {
 		return Character{}, DuplicateRecord(err)
 	}
-	return character, tx.Commit()
+	return character, nil
 }
 
 func (s *Store) Characters(ctx context.Context, accountID string) ([]Character, error) {

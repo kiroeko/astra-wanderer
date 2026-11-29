@@ -275,7 +275,11 @@ func TestPostgresCriticalEncounterCompletionAndWorldScopedRewards(t *testing.T) 
 	id := result.Rewards.Drops[0].ID
 	pickUpInWorld := func() (PickupReceipt, error) {
 		return backend.InTx(ctx, store, func(tx *sql.Tx) (PickupReceipt, error) {
-			return claimNearbyLoot(ctx, tx, place, account.ID, player.ID, id, actor, grid, nil)
+			profile, err := lockLootCharacter(ctx, tx, account.ID, player.ID)
+			if err != nil {
+				return PickupReceipt{}, err
+			}
+			return claimNearbyLoot(ctx, tx, place, profile, id, actor, grid, nil)
 		})
 	}
 	status, err := service.nearbyLoot(ctx, place, player, actor, grid)

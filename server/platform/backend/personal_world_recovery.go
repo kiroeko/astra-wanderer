@@ -47,30 +47,47 @@ const (
 // tick of an intentionally retired room. The live path keeps host and room
 // locked until the result and its checkpoint fence commit.
 func (s PersonalResultSource) Lock(ctx context.Context, tx *sql.Tx, epoch uint64, tick netcode.Tick) (PersonalResultAuthority, error) {
-	if s.Incarnation == "" {
-		return PersonalResultLive, nil
-	}
 	var id string
-	err := tx.QueryRowContext(ctx, `SELECT id FROM room_hosts WHERE id = $1 AND incarnation = $2
+	if s.Incarnation != "" {
+		err := tx.QueryRowContext(ctx, `SELECT id FROM room_hosts WHERE id = $1 AND incarnation = $2
 		AND lease_until > clock_timestamp() FOR SHARE`, s.Host, s.Incarnation).Scan(&id)
-	if err == nil {
-		err = tx.QueryRowContext(ctx, `SELECT id FROM hosted_rooms WHERE id = $1 AND host_id = $2 AND world_id = $3
-			AND mode_key = $4 AND recovery_ready AND checkpoint_enabled = $5 FOR NO KEY UPDATE`,
-			s.Room, s.Host, s.World, s.Mode, s.Recoverable).Scan(&id)
 		if err == nil {
-			return PersonalResultLive, nil
+			err = tx.QueryRowContext(ctx, `SELECT id FROM hosted_rooms WHERE id = $1 AND host_id = $2 AND world_id = $3
+			AND mode_key = $4 AND recovery_ready AND checkpoint_enabled = $5 FOR NO KEY UPDATE`,
+				s.Room, s.Host, s.World, s.Mode, s.Recoverable).Scan(&id)
+			if err == nil {
+				return PersonalResultLive, nil
+			}
+		}
+		if !IsMissing(err) {
+			return PersonalResultFenced, err
 		}
 	}
-	if !IsMissing(err) {
-		return PersonalResultFenced, err
-	}
-	err = tx.QueryRowContext(ctx, `SELECT room_id FROM room_result_retirements WHERE room_id = $1 AND world_id = $2
-		AND mode_key = $3 AND host_id = $4 AND holder_incarnation = $5 AND room_epoch = $6::numeric
-		AND through_tick >= $7`, s.Room, s.World, s.Mode, s.Host, s.Incarnation, strconv.FormatUint(epoch, 10), tick).Scan(&id)
+	// Reopening and settled results both lock the personal world. Check a
+	// retired or local source after taking that lock so a late journal cannot
+	// publish an outcome that the new room already decided to replay.
+	err := tx.QueryRowContext(ctx, `SELECT id FROM world_states WHERE id = $1 AND personal FOR UPDATE`, s.World).Scan(&id)
 	if IsMissing(err) {
 		return PersonalResultFenced, nil
 	}
-	return PersonalResultRetired, err
+	if err != nil {
+		return PersonalResultFenced, err
+	}
+	var allowed bool
+	err = tx.QueryRowContext(ctx, `SELECT world_id = $2 AND mode_key = $3 AND host_id = $4 AND holder_incarnation = $5
+		AND room_epoch = $6::numeric AND through_tick >= $7 AND NOT ($7::bigint = ANY(abandoned_ordered_ticks))
+		FROM room_result_retirements WHERE room_id = $1`,
+		s.Room, s.World, s.Mode, s.Host, s.Incarnation, strconv.FormatUint(epoch, 10), tick).Scan(&allowed)
+	if IsMissing(err) {
+		if s.Incarnation == "" {
+			return PersonalResultLive, nil
+		}
+		return PersonalResultFenced, nil
+	}
+	if err != nil || !allowed {
+		return PersonalResultFenced, err
+	}
+	return PersonalResultRetired, nil
 }
 
 // FenceCheckpoint excludes images from before a successfully settled result.
@@ -109,6 +126,26 @@ func waitForRetiredResults(ctx context.Context, db personalResultReader, world, 
 		return errPersonalWorldRecovering
 	}
 	return err
+}
+
+// resolveRetiredResults gives the old journal its retry window. After that,
+// a new authority may replay the unresolved encounters from saved state.
+// Keep the exact abandoned ticks to fence any late recovery of the old disk.
+func resolveRetiredResults(ctx context.Context, tx *sql.Tx, world, mode string) error {
+	if err := waitForRetiredResults(ctx, tx, world, mode); !errors.Is(err, errPersonalWorldRecovering) {
+		return err
+	}
+	var id string
+	if err := tx.QueryRowContext(ctx, `SELECT id FROM world_states WHERE id = $1 AND personal FOR UPDATE`, world).Scan(&id); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE room_result_retirements SET
+		abandoned_ordered_ticks = pending_ordered_ticks, pending_ordered_ticks = '{}', abandoned_at = clock_timestamp()
+		WHERE world_id = $1 AND mode_key = $2 AND retry_until <= clock_timestamp() AND cardinality(pending_ordered_ticks) > 0`,
+		world, mode); err != nil {
+		return err
+	}
+	return waitForRetiredResults(ctx, tx, world, mode)
 }
 
 func resultTicks(through netcode.Tick, ordered []netcode.Tick) []int64 {

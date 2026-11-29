@@ -31,6 +31,7 @@ public readonly record struct ActorState(
     public int AttackDamage { get; init; }
     public uint AttackRange { get; init; }
     public uint AttackWindupTicks { get; init; }
+    public int RangedDamageBonus { get; init; }
     public bool CanUseChargedBow { get; init; }
     public ulong ChargedReleaseTick { get; init; }
     public ulong ChargedReadyTick { get; init; }
@@ -187,6 +188,7 @@ internal sealed class SnapshotFrame(ulong tick, ActorState[] actors)
             {
                 Statuses = ReadStatuses(actor, snapshot.Tick), Origin = origin, AttackDamage = fighter.AttackDamage,
                 AttackRange = fighter.AttackRange, AttackWindupTicks = fighter.AttackWindupTicks,
+                RangedDamageBonus = fighter.RangedDamageBonus,
                 CanUseChargedBow = fighter.ChargedBow,
                 ChargedReleaseTick = fighter.ChargedReleaseTick, ChargedReadyTick = fighter.ChargedReadyTick,
             };

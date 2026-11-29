@@ -349,7 +349,7 @@ func TestRoomPluginFailureCleansUpEveryInstanceAndKeepsOtherRoomsRunning(t *test
 	}
 	go func() { _ = server.Run(ctx) }()
 	postPluginJoin(transport, 1, broken.Name(), []byte("alice"), nil)
-	if packet := readPluginPacket(t, ctx, transport, 1); packet.GetFailure().GetCode() != wire.FailureCode_FAILURE_CODE_ROOM_CLOSED {
+	if packet := readPluginPacket(t, ctx, transport, 1); packet.GetFailure().GetCode() != wire.FailureCode_FAILURE_CODE_ROOM_FAILED {
 		t.Fatalf("peer saw partial join or diagnostic content: %v", packet)
 	}
 	if err := server.RemoveRoom(broken.Name()); !errors.Is(err, primary) || !errors.Is(err, cleanup) {

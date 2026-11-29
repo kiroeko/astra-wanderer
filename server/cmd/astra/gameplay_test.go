@@ -34,11 +34,11 @@ func TestGameplayRuleSelectionAndFullCharacterSave(t *testing.T) {
 	if len(templates) != 1 || templates[0].Key != "pilot" || string(templates[0].Initial) != initial {
 		t.Fatalf("template or its extra designer fields changed: %+v", templates)
 	}
-	admit, _ := game.PositionProgress("arena", nil)
+	admit, _ := game.PositionProgress("arena", nil, game.DefaultGrowthRules())
 	data, err := admit(backend.Character{Save: backend.CharacterSave{FormatVersion: 1, Data: templates[0].Initial}})
 	var profile combat.PlayerProfile
-	if err != nil || json.Unmarshal(data, &profile) != nil || profile.Attributes.MaxHealth == nil || *profile.Attributes.MaxHealth != 427 {
-		t.Fatal("configured combat attribute did not reach the native profile", err)
+	if err != nil || json.Unmarshal(data, &profile) != nil || profile.Attributes.MaxHealth == nil || *profile.Attributes.MaxHealth != 437 {
+		t.Fatal("configured base health plus two levels of growth did not reach the native profile", err)
 	}
 	if reward := c.catalog.ArenaVictory; reward == nil || reward.Gold != 41 || reward.Item.Quantity != 0 || reward.Validate() != nil {
 		t.Fatal("gold-only victory retained the default item")
@@ -95,7 +95,7 @@ func TestShippedGameplayRulesMatchDefaults(t *testing.T) {
 	}
 	for i, template := range templates {
 		var configured, embedded map[string]any
-		if template.Key != base[i].Key || template.Name != base[i].Name ||
+		if template.Key != base[i].Key || template.Name != base[i].Name || template.RequiresAcquisition != base[i].RequiresAcquisition ||
 			json.Unmarshal(template.Initial, &configured) != nil || json.Unmarshal(base[i].Initial, &embedded) != nil ||
 			!reflect.DeepEqual(configured, embedded) {
 			t.Errorf("example template %q differs from embedded default", template.Key)

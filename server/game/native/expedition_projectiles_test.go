@@ -146,6 +146,40 @@ func TestExpeditionOrdinaryArrowDealsDamageWithoutChargedSkill(t *testing.T) {
 	}
 }
 
+func TestExpeditionArrowKeepsGrowthDamageAfterRestore(t *testing.T) {
+	layout := residencyLayout(0)
+	layout.Blockers = nil
+	layout.Guards = []exploration.Point{{X: 1_600, Z: layout.Camp.Z}}
+	lib := expeditionLibrary(t)
+	world := residencyWorld(t, lib, layout)
+	input := netcode.TickInput{Seats: []netcode.SeatChange{{Actor: 1, Join: true, Initial: []byte(`{"ranged_damage_bonus":6}`)}},
+		Players: []netcode.PlayerInput{{Actor: 1, Observing: true}}}
+	frame := residencyStep(t, world, input)
+	actor := residencyActor(t, frame, 1)
+	input.Seats = nil
+	input.Commands = []netcode.Command{{Actor: 1, Kind: ExpeditionBow, Sequence: 1,
+		Payload: expeditionArrowPayload(actor.MotionRevision, projectile.Point{X: 1})}}
+	frame = residencyStep(t, world, input)
+	if !slices.Equal(frame.CommandApplied, []bool{true}) {
+		t.Fatal("the admitted actor could not launch its arrow")
+	}
+	saved, err := world.SaveReplayState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	resumed := residencyWorld(t, lib, layout)
+	if err := resumed.RestoreReplayState(saved); err != nil {
+		t.Fatal(err)
+	}
+	input.Commands = nil
+	for range 3 {
+		frame = residencyStep(t, resumed, input)
+	}
+	if view := combat.ReadView(residencyActor(t, frame, ArenaNPC)); view.Health != 20 {
+		t.Fatalf("restored arrow did not deal 24 base + 6 growth damage: %d HP", view.Health)
+	}
+}
+
 func TestExpeditionSupportsAuthorizedOrdinaryCadenceWithOverlappingFlights(t *testing.T) {
 	layout := residencyLayout(0)
 	layout.Blockers = nil

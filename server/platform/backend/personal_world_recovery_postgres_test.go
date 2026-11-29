@@ -220,6 +220,82 @@ func TestPostgresPersonalRoomCloseRetainsPublishedResultAuthority(t *testing.T) 
 	}
 }
 
+func TestPostgresPersonalRoomReopensWithoutTheOldResultJournal(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	var pending []netcode.Tick
+	f := preparePersonalRecoveryFixture(t, ctx, false, func(string) (bool, []netcode.Tick) { return true, pending })
+	source := PersonalRoom{WorldID: f.view.WorldID, RoomID: f.view.ID, Mode: f.view.Mode,
+		RecoveryEnabled: true, rooms: f.source}.ResultSource()
+	committed, _ := f.room.State()
+	abandoned := committed + 1
+	pending = []netcode.Tick{committed, abandoned}
+	owner := f.players[0]
+	character := f.characters[0]
+	if err := f.store.ApplyRoomReward(ctx, RoomReward{ID: rand.Text(), Source: "recovery-test", Mode: f.view.Mode,
+		Room: f.view.ID, Epoch: f.room.Epoch(), Tick: uint64(committed), OccurredAt: time.Now(),
+		Characters: []string{character.ID}, Item: ItemStack{Key: "already-awarded", Quantity: 1}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := InTx(ctx, f.store, func(tx *sql.Tx) (struct{}, error) {
+		if _, err := tx.ExecContext(ctx, `UPDATE world_states SET revision = revision + 1,
+			state_data = '{"door_open":true}'::jsonb WHERE id = $1`, source.World); err != nil {
+			return struct{}{}, err
+		}
+		return struct{}{}, source.FinishOrderedResult(ctx, tx, committed)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.source.Close(ctx, f.view.ID, owner.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.source.ReleaseHost(ctx); err != nil {
+		t.Fatal(err)
+	}
+	world, err := f.store.personalWorld(ctx, source.World, owner.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reopen := func() (admission.Grant, error) {
+		return f.replacement.joinPersonalWorld(ctx, world, owner, character, source.Room)
+	}
+	if _, err := reopen(); !errors.Is(err, errPersonalWorldRecovering) {
+		t.Fatalf("old journal lost its retry interval: %v", err)
+	}
+	if _, err := f.store.db.ExecContext(ctx, `UPDATE room_result_retirements SET retry_until = clock_timestamp()
+		WHERE room_id = $1`, source.Room); err != nil {
+		t.Fatal(err)
+	}
+	grant, err := reopen()
+	if err != nil || grant.Room.ID == source.Room || grant.Room.WorldID != source.World {
+		t.Fatalf("database-only safe reentry did not return the same world with a new room: %+v, %v", grant, err)
+	}
+	if replay, err := reopen(); err != nil || replay.Room.ID != grant.Room.ID || replay.Ticket != grant.Ticket {
+		t.Fatalf("retry of safe reentry did not retain the new reservation: %+v, %v", replay, err)
+	}
+	var abandonedAt time.Time
+	var doorOpen, archived, alreadyCommitted bool
+	if err := f.store.db.QueryRowContext(ctx, `SELECT (w.state_data ->> 'door_open')::boolean, r.abandoned_at,
+		r.abandoned_ordered_ticks = ARRAY[$2::bigint] AND cardinality(r.pending_ordered_ticks) = 0,
+		EXISTS (SELECT 1 FROM room_ordered_result_receipts o WHERE o.room_id = r.room_id AND o.tick = $3)
+		FROM room_result_retirements r JOIN world_states w ON w.id = r.world_id WHERE r.room_id = $1`,
+		source.Room, abandoned, committed).Scan(&doorOpen, &abandonedAt, &archived, &alreadyCommitted); err != nil ||
+		!doorOpen || !archived || abandonedAt.IsZero() || !alreadyCommitted {
+		t.Fatalf("reentry lost committed progress or failed to archive the abandoned effect: %v, %v, %v, %v, %v",
+			doorOpen, abandonedAt, archived, alreadyCommitted, err)
+	}
+	inventory, err := f.store.Inventory(ctx, owner.ID, character.ID)
+	if err != nil || len(inventory.Items) != 1 || inventory.Items[0] != (ItemStack{Key: "already-awarded", Quantity: 1}) {
+		t.Fatalf("reentry changed a committed reward: %+v, %v", inventory.Items, err)
+	}
+	authority, err := InTx(ctx, f.store, func(tx *sql.Tx) (PersonalResultAuthority, error) {
+		return source.Lock(ctx, tx, f.room.Epoch(), abandoned)
+	})
+	if err != nil || authority != PersonalResultFenced {
+		t.Fatalf("a recovered old disk could still publish the abandoned battle: %v, %v", authority, err)
+	}
+}
+
 func TestPostgresPersonalLocalRetirementReleasesOnOrderedCommit(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
@@ -239,6 +315,24 @@ func TestPostgresPersonalLocalRetirementReleasesOnOrderedCommit(t *testing.T) {
 	}
 	if err := waitForRetiredResults(ctx, f.store.db, source.World, source.Mode); err != nil {
 		t.Fatalf("local reopen remained fenced after the committed result: %v", err)
+	}
+	source.Room = rand.Text()
+	if err := f.store.retireLocalResults(ctx, source, 1, 2, []netcode.Tick{resultTick}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.db.ExecContext(ctx, `UPDATE room_result_retirements SET retry_until = clock_timestamp()
+		WHERE room_id = $1`, source.Room); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := InTx(ctx, f.store, func(tx *sql.Tx) (struct{}, error) {
+		return struct{}{}, resolveRetiredResults(ctx, tx, source.World, source.Mode)
+	}); err != nil {
+		t.Fatalf("local reopen could not abandon an expired journal intent: %v", err)
+	}
+	if authority, err := InTx(ctx, f.store, func(tx *sql.Tx) (PersonalResultAuthority, error) {
+		return source.Lock(ctx, tx, 1, resultTick)
+	}); err != nil || authority != PersonalResultFenced {
+		t.Fatalf("late local replay escaped the abandoned tick fence: %v, %v", authority, err)
 	}
 }
 
