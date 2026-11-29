@@ -124,16 +124,31 @@ func TestPostgresManagedArenaRecoversAcrossSignedProductionHosts(t *testing.T) {
 	}
 	_ = source.Wait()
 	lead.write("CRASHED")
+	// Delay the partner's real signed dial until the lead already holds a
+	// restored connection, then leave a full second of stagger between them.
+	var reached backend.RoomView
+	awaitRecovery(t, ctx, func() bool {
+		status, err := nativeRecoveryHTTP(ctx, survivor+"/v1/rooms/"+room.ID, session.AccessToken, nil, &reached)
+		return err == nil && status == http.StatusOK && reached.Node.ID != room.Node.ID &&
+			reached.Connected == 1 && reached.Reconnecting == 1
+	})
+	const dialSkew = time.Second
+	select {
+	case <-time.After(dialSkew):
+	case <-ctx.Done():
+		t.Fatal("timed out during the deliberate partner reconnect delay")
+	}
+	partner.write("DIAL")
 	for i, client := range clients {
 		resumed := client.read("RESUMED", 6)
-		if resumed[0] < saved || resumed[1] != seats[i][0] || resumed[2] != seats[i][1] || resumed[3] != wounded ||
+		if resumed[0] != saved+1 || resumed[1] != seats[i][0] || resumed[2] != seats[i][1] || resumed[3] != wounded ||
 			(i == 0 && (resumed[0] >= sourceTick || resumed[4] != buff[1])) {
 			t.Fatalf("the managed seat %d diverged from the durable room %s: %v (source tick %d, checkpoint %d)",
 				i+1, room.ID, resumed, sourceTick, saved)
 		}
 	}
-	t.Logf("both C# clients auto-resumed signed GNS after %s, restoring checkpoint %d before source tick %d",
-		time.Since(crashed).Round(time.Millisecond), saved, sourceTick)
+	t.Logf("both C# clients auto-resumed signed GNS at tick %d after %s with a deliberate %s gap, checkpoint %d and source tick %d",
+		saved+1, time.Since(crashed).Round(time.Millisecond), dialSkew, saved, sourceTick)
 	lead.write("FINISH")
 	lead.read("WON", 0)
 

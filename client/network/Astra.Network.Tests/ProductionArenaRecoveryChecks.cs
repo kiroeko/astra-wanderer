@@ -28,6 +28,7 @@ internal static class ProductionArenaRecoveryChecks
 
         GameClient.LoadNativeLibrary(Path.Combine(AppContext.BaseDirectory, "astra_native.dll"));
         var prepared = source;
+        Task<string?>? allowPartnerDial = null;
         api.PrepareUdpAsync(source, stop).GetAwaiter().GetResult();
         using var client = new GameClient(new ClientOptions
         {
@@ -48,6 +49,8 @@ internal static class ProductionArenaRecoveryChecks
                     Require(node.Id != source.Id && node.UdpIdentity != source.UdpIdentity && node.Udp != source.Udp &&
                         node.Api == player.Origin && location.AuthorityGeneration != grant.AuthorityGeneration,
                         "The survivor did not advertise its own signed endpoint and authority generation.");
+                    if (allowPartnerDial is { } permission)
+                        Require(await permission.WaitAsync(cancellation) == "DIAL", "Expected the deliberate reconnect delay to end.");
                     await api.PrepareUdpAsync(node, cancellation);
                     cancellation.ThrowIfCancellationRequested();
                     prepared = node;
@@ -107,6 +110,7 @@ internal static class ProductionArenaRecoveryChecks
             woundedHealth = GetActor(Npc).Health;
             Require(woundedHealth > 0, "The second seat ended the fight before the checkpoint.");
             Console.WriteLine($"HIT {woundedHealth}");
+            allowPartnerDial = Task.Run(Console.ReadLine, stop);
         }
 
         Wait(() => client.State == ClientState.Active && prepared != source && baselines.Count == 2 &&

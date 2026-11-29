@@ -17,6 +17,8 @@ import (
 
 const MaxRoomCheckpointBytes = 2 << 20
 
+const restoredSeatRendezvous = 2 * time.Second
+
 var ErrRoomRecoveryUnsupported = errors.New("room does not support authority checkpoints")
 var ErrRoomRecoveryPending = errors.New("room is between stable authority checkpoints")
 var errRestoredRoomResumeElapsed = errors.New("restored room had no eligible resume before its deadline")
@@ -29,9 +31,9 @@ type RoomRecovery struct {
 	// Authority identifies the current persistence owner for critical commits.
 	// The platform treats it as opaque. It is never sent to room clients.
 	Authority string
-	// ResumeBy parks a restored room until an original seat resumes. Every
-	// seat also keeps its own remaining resume budget, measured on the room's
-	// monotonic clock. The retained image sets this outer deadline.
+	// ResumeBy parks a restored room for original seats. Previously linked
+	// seats may rendezvous for a short, fixed grace after the first arrives.
+	// Each seat keeps its remaining budget, capped by this outer deadline.
 	ResumeBy time.Time
 	// CheckResume verifies a restored principal after its token matches and
 	// before its first resumed connection. A failed check never opens the seat.
@@ -395,6 +397,23 @@ func (r *Room) waitForOriginalSeat(deadline time.Time) {
 	}
 }
 
+func (r *Room) restoredSeatsReady(now time.Time) bool {
+	if len(r.byPeer) == 0 {
+		return false
+	}
+	if r.resumeTogetherUntil.IsZero() {
+		r.resumeTogetherUntil = now.Add(restoredSeatRendezvous)
+	}
+	if now.Before(r.resumeTogetherUntil) {
+		for _, seat := range r.seats {
+			if seat.resumeTogether && seat.peer == nil {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 func (r *Room) restoreCheckpointSeat(entry checkpointSeat, frame Frame) error {
 	if entry.ID == 0 || entry.ID >= r.nextActor || r.seats[entry.ID] != nil ||
 		!validAdmission(Admission{Principal: entry.Principal}) || r.identities[entry.Principal] != nil ||
@@ -411,7 +430,7 @@ func (r *Room) restoreCheckpointSeat(entry checkpointSeat, frame Frame) error {
 		grace = Tick(r.config.ResumeTicks)
 	}
 	s := &seat{id: entry.ID, principal: entry.Principal, resumeHash: entry.ResumeHash, expires: r.tick + grace,
-		baselineTick: r.tick, moveSequence: entry.MoveSequence, actionSeq: entry.ActionSequence,
+		resumeTogether: entry.Linked, baselineTick: r.tick, moveSequence: entry.MoveSequence, actionSeq: entry.ActionSequence,
 		stepInputs: seatInputs{consumed: entry.InputSequence, received: entry.InputSequence},
 		results:    make([]wire.ActionResult, r.config.ResultHistorySize), linkVersion: entry.LinkVersion,
 		lifecycleSequence: entry.LifecycleSequence, membershipAdmitted: entry.Admitted, membershipHidden: entry.Hidden}

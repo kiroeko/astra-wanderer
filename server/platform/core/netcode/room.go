@@ -113,7 +113,8 @@ type seat struct {
 	resumeHash        [sha256.Size]byte
 	peer              *peer
 	expires           Tick
-	resumeBy          time.Time // For an original seat in a parked restored room.
+	resumeBy          time.Time // Wall-clock deadline for the initial restored link.
+	resumeTogether    bool      // Linked at the authority checkpoint.
 	welcomed          bool
 	baselineTick      Tick
 	move              Direction
@@ -192,27 +193,28 @@ type Room struct {
 	worldState          atomic.Pointer[WorldStateInput]
 
 	// The room loop owns all fields below.
-	tick               Tick
-	nextActor          ActorID
-	seats              map[ActorID]*seat
-	publicRegions      regionViewCache
-	byPeer             map[*peer]*seat
-	byToken            map[[sha256.Size]byte]*seat
-	identities         map[string]*seat
-	reservations       map[[seatTicketBytes]byte]pendingSeat
-	accepting          bool
-	seatLimit          int
-	reservationTTL     time.Duration
-	membersChanged     bool
-	membershipDirty    bool
-	terminationTick    Tick
-	waitingForResume   bool
-	stateRevision      uint64
-	chunkActivity      chunkActivity
-	nextChunks         []ChunkChange
-	nextSeats          []SeatChange
-	actionObservations chan ActionHookResult
-	stopActionObserver context.CancelFunc
+	tick                Tick
+	nextActor           ActorID
+	seats               map[ActorID]*seat
+	publicRegions       regionViewCache
+	byPeer              map[*peer]*seat
+	byToken             map[[sha256.Size]byte]*seat
+	identities          map[string]*seat
+	reservations        map[[seatTicketBytes]byte]pendingSeat
+	accepting           bool
+	seatLimit           int
+	reservationTTL      time.Duration
+	membersChanged      bool
+	membershipDirty     bool
+	terminationTick     Tick
+	waitingForResume    bool
+	resumeTogetherUntil time.Time
+	stateRevision       uint64
+	chunkActivity       chunkActivity
+	nextChunks          []ChunkChange
+	nextSeats           []SeatChange
+	actionObservations  chan ActionHookResult
+	stopActionObserver  context.CancelFunc
 
 	recordInterval       Tick
 	nextRecordPublish    Tick
@@ -697,7 +699,9 @@ func (r *Room) join(ctx context.Context, in roomInput, join *wire.Join, input *T
 		input.Seats = append(input.Seats, SeatChange{Actor: s.id, Join: true, Initial: in.admission.ActorData})
 	} else {
 		copy(s.token[:], join.ResumeToken)
-		s.resumeBy = time.Time{}
+		if !r.waitingForResume {
+			s.resumeBy = time.Time{}
+		}
 	}
 	s.peer = p
 	s.linkVersion++
@@ -767,7 +771,7 @@ func (r *Room) advance(ctx context.Context) (advanceErr error) {
 		if len(r.seats) == 0 {
 			return errRestoredRoomResumeElapsed
 		}
-		if len(r.byPeer) == 0 {
+		if !r.restoredSeatsReady(time.Now()) {
 			r.nextSeats = input.Seats
 			r.updateOccupancy()
 			r.publishMembership()
@@ -775,6 +779,9 @@ func (r *Room) advance(ctx context.Context) (advanceErr error) {
 		}
 		if r.active != nil && !r.active() {
 			return errRoomAuthorityLost
+		}
+		for _, seat := range r.byPeer {
+			seat.resumeBy = time.Time{}
 		}
 		r.waitingForResume = false
 	}

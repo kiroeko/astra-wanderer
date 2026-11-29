@@ -234,3 +234,74 @@ func TestCheckpointWaitsForAuthorizedOriginalSeat(t *testing.T) {
 		t.Fatalf("expired hold should close at checkpoint tick %d, got %d / %v", saved, closed.tick, err)
 	}
 }
+
+func TestCheckpointRestoresLinkedSeatsOnOneBaseline(t *testing.T) {
+	factory := func([]byte) (World, error) {
+		return &authorityTestWorld{Players: make(map[ActorID]ActorState)}, nil
+	}
+	opts := RoomOptions{Config: DefaultRoomConfig(), Ruleset: "checkpoint/v1", NewWorld: factory, Recovery: &RoomRecovery{}}
+	source, err := newRoom("resume-cohort", opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer source.finish(nil)
+	_, first := joinTest(t, source, 1, "first", nil)
+	_, second := joinTest(t, source, 2, "second", nil)
+	offline, _ := joinTest(t, source, 3, "previously-offline", nil)
+	offline.gone.Store(true)
+	advanceTest(t, source, 1)
+	checkpoint, err := source.captureCheckpoint()
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, _ := source.State()
+	opts.Recovery = &RoomRecovery{Checkpoint: checkpoint, ResumeBy: time.Now().Add(time.Minute)}
+
+	for _, missing := range []bool{false, true} {
+		name := "staggered arrival"
+		if missing {
+			name = "bounded wait after reconnect"
+		}
+		t.Run(name, func(t *testing.T) {
+			room, err := newRoom(source.Name(), opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer room.finish(nil)
+			submitResume := func(id Connection, token []byte) *peer {
+				t.Helper()
+				p := newPeer(id, room.config.ReliableQueueSize)
+				enqueue(t, room, p, "", &wire.Packet{Body: &wire.Packet_Join{Join: &wire.Join{
+					Version: ProtocolVersion, Room: room.Name(), ResumeToken: token,
+				}}})
+				advanceTest(t, room, 1)
+				return p
+			}
+
+			lead := submitResume(4, first.ResumeToken)
+			cohortDeadline := room.resumeTogetherUntil
+			advanceTest(t, room, 60)
+			if tick, _ := room.State(); tick != saved || len(lead.reliable) != 0 || cohortDeadline.IsZero() {
+				t.Fatalf("first arrival published before the cohort was ready at tick %d", tick)
+			}
+			if missing {
+				lead.gone.Store(true)
+				advanceTest(t, room, 1)
+				lead = submitResume(5, first.ResumeToken)
+				if room.resumeTogetherUntil != cohortDeadline {
+					t.Fatal("a retried connection extended the cohort deadline")
+				}
+				room.resumeTogetherUntil = time.Now().Add(-time.Millisecond)
+				advanceTest(t, room, 1)
+			} else {
+				partner := submitResume(6, second.ResumeToken)
+				if welcome := recvTest(t, partner).GetWelcome(); welcome == nil || welcome.Baseline.Tick != uint64(saved+1) {
+					t.Fatalf("second arrival did not get the restored baseline: %v", welcome)
+				}
+			}
+			if welcome := recvTest(t, lead).GetWelcome(); welcome == nil || welcome.Baseline.Tick != uint64(saved+1) {
+				t.Fatalf("first arrival did not get the restored baseline: %v", welcome)
+			}
+		})
+	}
+}
