@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/platform/services/community/guilds"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoreboards"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoring"
 )
@@ -89,39 +90,39 @@ func TestPostgresDefinitionLookupsAcrossHosts(t *testing.T) {
 		owner := roomTestSession(t, ctx, first, Player, "game")
 		otherOwner := roomTestSession(t, ctx, second, Player, "game")
 		member := roomTestSession(t, ctx, second, Player, "game")
-		one, err := first.createGuild(ctx, owner.ID, "L-"+rand.Text(), true)
+		one, err := first.Guilds.Create(ctx, owner.ID, "L-"+rand.Text(), true)
 		if err != nil {
 			t.Fatal(err)
 		}
-		two, err := second.createGuild(ctx, otherOwner.ID, "L-"+rand.Text(), false)
+		two, err := second.Guilds.Create(ctx, otherOwner.ID, "L-"+rand.Text(), false)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := second.joinGuild(ctx, one.ID, member.ID); err != nil {
+		if _, err := second.Guilds.Join(ctx, one.ID, member.ID); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := first.db.ExecContext(ctx, `UPDATE guilds SET metadata = '{"operator_only":"private"}', description = 'Public profile' WHERE id = $1`,
 			two.ID); err != nil {
 			t.Fatal(err)
 		}
-		guilds, err := second.LookupGuilds(ctx, []string{two.ID, one.Name, one.ID, two.ID})
-		if err != nil || len(guilds) != 2 || guilds[0].ID != two.ID || guilds[0].Open ||
-			guilds[0].Description != "Public profile" || guilds[1].ID != one.ID || guilds[1].Size != 2 ||
-			len(guilds[0].Members)+len(guilds[1].Members) != 0 {
-			t.Fatalf("exact guild projection changed: %+v %v", guilds, err)
+		foundGuilds, err := second.Guilds.LookupDefinitions(ctx, []string{two.ID, one.Name, one.ID, two.ID})
+		if err != nil || len(foundGuilds) != 2 || foundGuilds[0].ID != two.ID || foundGuilds[0].Open ||
+			foundGuilds[0].Description != "Public profile" || foundGuilds[1].ID != one.ID || foundGuilds[1].Size != 2 ||
+			len(foundGuilds[0].Members)+len(foundGuilds[1].Members) != 0 {
+			t.Fatalf("exact guild projection changed: %+v %v", foundGuilds, err)
 		}
-		encoded, err := json.Marshal(guilds[0])
+		encoded, err := json.Marshal(foundGuilds[0])
 		if err != nil || bytes.Contains(encoded, []byte("operator_only")) || bytes.Contains(encoded, []byte("\"metadata\"")) {
 			t.Fatalf("operator fields leaked into the guild projection: %s %v", encoded, err)
 		}
-		if err := second.deleteOwnGuild(ctx, two.ID, otherOwner.ID); err != nil {
+		if err := second.Guilds.DeleteOwned(ctx, two.ID, otherOwner.ID); err != nil {
 			t.Fatal(err)
 		}
-		guilds, err = first.LookupGuilds(ctx, []string{two.ID, one.ID})
-		if err != nil || len(guilds) != 1 || guilds[0].ID != one.ID {
-			t.Fatalf("deleted guild was returned: %+v %v", guilds, err)
+		foundGuilds, err = first.Guilds.LookupDefinitions(ctx, []string{two.ID, one.ID})
+		if err != nil || len(foundGuilds) != 1 || foundGuilds[0].ID != one.ID {
+			t.Fatalf("deleted guild was returned: %+v %v", foundGuilds, err)
 		}
-		checkDefinitionLookupArguments(t, ctx, second.LookupGuilds, one.ID, ErrInvalid)
+		checkDefinitionLookupArguments(t, ctx, second.Guilds.LookupDefinitions, one.ID, guilds.ErrInvalid)
 	})
 }
 

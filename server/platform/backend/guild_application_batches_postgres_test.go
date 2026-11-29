@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/community/guilds"
 )
 
 func TestPostgresPlayerGuildApplicationBatchAtomic(t *testing.T) {
@@ -16,11 +18,11 @@ func TestPostgresPlayerGuildApplicationBatchAtomic(t *testing.T) {
 	first, second := announcementTestAPI(t, store), announcementTestAPI(t, peer)
 	player := func() Session { return roomTestSession(t, ctx, store, Player, "game") }
 	owner, member, left, right := player(), player(), player(), player()
-	guild, err := store.createGuild(ctx, owner.ID, rand.Text(), true)
+	guild, err := store.Guilds.Create(ctx, owner.ID, rand.Text(), true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := peer.joinGuild(ctx, guild.ID, member.ID); err != nil {
+	if _, err := peer.Guilds.Join(ctx, guild.ID, member.ID); err != nil {
 		t.Fatal(err)
 	}
 	setCapacity := func(capacity int) {
@@ -44,10 +46,10 @@ func TestPostgresPlayerGuildApplicationBatchAtomic(t *testing.T) {
 		requireAnnouncementStatus(t, response, status)
 		return response
 	}
-	submit := func(host *API, actor Session) GuildApplication {
+	submit := func(host *API, actor Session) guilds.Application {
 		t.Helper()
 		response := call(host, actor, http.MethodPost, queue, nil, 200)
-		var item GuildApplication
+		var item guilds.Application
 		if err := json.Unmarshal(response.Body.Bytes(), &item); err != nil || item.ID == "" {
 			t.Fatalf("invalid application: %+v (%v)", item, err)
 		}
@@ -59,9 +61,9 @@ func TestPostgresPlayerGuildApplicationBatchAtomic(t *testing.T) {
 	}
 	review := func(host *API, actor Session, decision string, status int, ids ...string) {
 		t.Helper()
-		call(host, actor, http.MethodPatch, queue, guildApplicationDecisionBatch{IDs: ids, Decision: decision}, status)
+		call(host, actor, http.MethodPatch, queue, guilds.ApplicationDecisionBatch{IDs: ids, Decision: decision}, status)
 	}
-	assertState := func(item GuildApplication, want string) {
+	assertState := func(item guilds.Application, want string) {
 		t.Helper()
 		var state string
 		if err := peer.db.QueryRowContext(ctx, `SELECT state FROM guild_applications WHERE id = $1`, item.ID).Scan(&state); err != nil || state != want {
@@ -82,7 +84,7 @@ func TestPostgresPlayerGuildApplicationBatchAtomic(t *testing.T) {
 	review(first, member, "approve", 403, one.ID, two.ID)
 	review(second, owner, "approve", 400)
 	review(second, owner, "promote", 400, one.ID)
-	tooMany := make([]string, maxGuildMembers+1)
+	tooMany := make([]string, guilds.MaxMembers+1)
 	for i := range tooMany {
 		tooMany[i] = one.ID
 	}
@@ -122,11 +124,11 @@ func TestPostgresOperatorGuildApplicationBatchReceipts(t *testing.T) {
 	if free.ID > occupied.ID {
 		free, occupied = occupied, free
 	}
-	guild, err := store.createGuild(ctx, owner.ID, rand.Text(), false)
+	guild, err := store.Guilds.Create(ctx, owner.ID, rand.Text(), false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := peer.createGuild(ctx, occupied.ID, rand.Text(), false); err != nil {
+	if _, err := peer.Guilds.Create(ctx, occupied.ID, rand.Text(), false); err != nil {
 		t.Fatal(err)
 	}
 	queue := "/v1/admin/guilds/" + guild.ID + "/applications"

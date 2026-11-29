@@ -1,5 +1,7 @@
 package backend
 
+import "github.com/kiroeko/astra-wanderer/server/platform/services/community/guilds"
+
 type GuildTargetHookInput struct {
 	GuildID string `json:"guild_id"`
 }
@@ -22,8 +24,8 @@ type GuildRosterHookInput struct {
 
 type GuildMemberBatchHookInput struct {
 	GuildTargetHookInput
-	AccountIDs []string          `json:"account_ids"`
-	Action     GuildMemberAction `json:"action"`
+	AccountIDs []string            `json:"account_ids"`
+	Action     guilds.MemberAction `json:"action"`
 }
 
 type GuildCreateHookInput struct {
@@ -31,12 +33,10 @@ type GuildCreateHookInput struct {
 	Open bool   `json:"open"`
 }
 
-// GuildProfileFields describes the public profile fields a member may edit.
-type GuildProfileFields = guildProfileFields
-
+// GuildProfileHookInput describes the public profile edit planned by the player.
 type GuildProfileHookInput struct {
 	GuildTargetHookInput
-	GuildProfileFields
+	guilds.ProfileFields
 }
 
 type GuildDirectoryHookInput struct {
@@ -47,8 +47,6 @@ type GuildDirectoryHookInput struct {
 	MinSize  int    `json:"min_size"`
 	MaxSize  int    `json:"max_size"`
 }
-
-type GuildDirectoryPage = guildDirectoryPage
 
 type GuildBanHookInput struct {
 	GuildTargetHookInput
@@ -79,23 +77,23 @@ type GuildApplicationBatchReviewHookInput struct {
 
 func guildRESTOperations() []Operation {
 	return []Operation{
-		restOperation[GuildDirectoryHookInput, GuildDirectoryPage]("guilds.directory"),
-		restOperation[EmptyOperationInput, *Guild]("guilds.current"),
-		restOperation[GuildCreateHookInput, Guild]("guilds.create"),
-		restOperation[GuildProfileHookInput, Guild]("guilds.update"),
-		restOperation[GuildTargetHookInput, Guild]("guilds.join"),
+		restOperation[GuildDirectoryHookInput, guilds.DirectoryPage]("guilds.directory"),
+		restOperation[EmptyOperationInput, *guilds.Guild]("guilds.current"),
+		restOperation[GuildCreateHookInput, guilds.Guild]("guilds.create"),
+		restOperation[GuildProfileHookInput, guilds.Guild]("guilds.update"),
+		restOperation[GuildTargetHookInput, guilds.Guild]("guilds.join"),
 		restOperation[GuildMemberHookInput, EmptyOperationInput]("guilds.invite"),
 		restOperation[GuildRoleHookInput, EmptyOperationInput]("guilds.change_member_role"),
-		restOperation[GuildRosterHookInput, GuildMemberPage]("guilds.members"),
+		restOperation[GuildRosterHookInput, guilds.MemberPage]("guilds.members"),
 		restOperation[GuildMemberBatchHookInput, EmptyOperationInput]("guilds.change_members"),
 		restOperation[GuildMemberHookInput, EmptyOperationInput]("guilds.remove_member"),
 		restOperation[GuildTargetHookInput, EmptyOperationInput]("guilds.delete"),
 		restOperation[GuildBanHookInput, EmptyOperationInput]("guilds.ban"),
 		restOperation[GuildMemberHookInput, EmptyOperationInput]("guilds.unban"),
-		restOperation[GuildPageHookInput, GuildBanPage]("guilds.bans"),
-		restOperation[PageHookInput, GuildApplicationPage]("guilds.applications.mine"),
-		restOperation[GuildTargetHookInput, GuildApplication]("guilds.applications.submit"),
-		restOperation[GuildPageHookInput, GuildApplicationPage]("guilds.applications.list"),
+		restOperation[GuildPageHookInput, guilds.BanPage]("guilds.bans"),
+		restOperation[PageHookInput, guilds.ApplicationPage]("guilds.applications.mine"),
+		restOperation[GuildTargetHookInput, guilds.Application]("guilds.applications.submit"),
+		restOperation[GuildPageHookInput, guilds.ApplicationPage]("guilds.applications.list"),
 		restOperation[GuildApplicationHookInput, EmptyOperationInput]("guilds.applications.withdraw"),
 		restOperation[GuildApplicationReviewHookInput, EmptyOperationInput]("guilds.applications.review"),
 		restOperation[GuildApplicationBatchReviewHookInput, EmptyOperationInput]("guilds.applications.review_batch"),

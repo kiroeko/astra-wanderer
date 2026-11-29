@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/community/guilds"
 )
 
 func TestPostgresOperatorGuildWrites(t *testing.T) {
@@ -28,15 +30,15 @@ func TestPostgresOperatorGuildWrites(t *testing.T) {
 		}
 	}
 	setBan(banned.ID, true)
-	guild, err := store.createGuild(ctx, owner.ID, rand.Text(), false)
+	guild, err := store.Guilds.Create(ctx, owner.ID, rand.Text(), false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	otherGuild, err := store.createGuild(ctx, outsider.ID, rand.Text(), false)
+	otherGuild, err := store.Guilds.Create(ctx, outsider.ID, rand.Text(), false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.inviteGuild(ctx, guild.ID, owner.ID, recruit.ID); err != nil {
+	if err := store.Guilds.Invite(ctx, guild.ID, owner.ID, recruit.ID); err != nil {
 		t.Fatal(err)
 	}
 	const reason = "公会运营测试"
@@ -95,8 +97,8 @@ func TestPostgresOperatorGuildWrites(t *testing.T) {
 	for range 2 {
 		result := <-responses
 		requireAnnouncementStatus(t, result, 200)
-		var receipt operatorGuildAddReceipt
-		if err := json.Unmarshal(result.Body.Bytes(), &receipt); err != nil || receipt != (operatorGuildAddReceipt{Added: 1, Revision: "3"}) {
+		var receipt guilds.AddMembersReceipt
+		if err := json.Unmarshal(result.Body.Bytes(), &receipt); err != nil || receipt != (guilds.AddMembersReceipt{Added: 1, Revision: "3"}) {
 			t.Fatalf("incorrect add receipt %+v: %v", receipt, err)
 		}
 	}
@@ -117,7 +119,7 @@ func TestPostgresOperatorGuildWrites(t *testing.T) {
 	setBan(recruit.ID, false)
 	send(first, operator, "POST", "/owner", "transfer", map[string]any{"revision": "5", "reason": reason, "account_id": recruit.ID}, 204)
 
-	updated, err := peer.currentGuild(ctx, owner.ID)
+	updated, err := peer.Guilds.Current(ctx, owner.ID)
 	if err != nil || updated == nil || updated.Owner != recruit.ID || updated.Name != name || len(updated.Members) != 2 {
 		t.Fatalf("guild state did not reach the second host: %+v (%v)", updated, err)
 	}
@@ -131,7 +133,7 @@ func TestPostgresOperatorGuildWrites(t *testing.T) {
 	send(first, operator, "DELETE", "", "forbidden-disband", map[string]any{"revision": "7", "reason": reason}, 403)
 	send(first, admin, "DELETE", "", "disband", map[string]any{"revision": "7", "reason": reason}, 204)
 	send(second, admin, "DELETE", "", "disband", map[string]any{"revision": "7", "reason": reason}, 204)
-	if found, err := peer.currentGuild(ctx, recruit.ID); err != nil || found != nil {
+	if found, err := peer.Guilds.Current(ctx, recruit.ID); err != nil || found != nil {
 		t.Fatalf("disband left a residual membership: %+v (%v)", found, err)
 	}
 
@@ -170,7 +172,7 @@ func TestPostgresOperatorGuildAddCompetesAcrossHosts(t *testing.T) {
 	responses := make(chan *httptest.ResponseRecorder, 2)
 	start := make(chan struct{})
 	for _, candidate := range each {
-		guild, err := candidate.store.createGuild(ctx, candidate.owner.ID, rand.Text(), false)
+		guild, err := candidate.store.Guilds.Create(ctx, candidate.owner.ID, rand.Text(), false)
 		if err != nil {
 			t.Fatal(err)
 		}

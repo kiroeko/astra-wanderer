@@ -7,6 +7,8 @@ import (
 	"net/url"
 	"testing"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/community/guilds"
 )
 
 func TestPostgresGuildScopedBans(t *testing.T) {
@@ -17,25 +19,25 @@ func TestPostgresGuildScopedBans(t *testing.T) {
 	owner, officer, fellow, member, applicant, outsider := player(), player(), player(), player(), player(), player()
 	operator := roomTestSession(t, ctx, store, Operator, "operator")
 	moderator := roomTestSession(t, ctx, store, Moderator, "operator")
-	guild, err := store.createGuild(ctx, owner.ID, rand.Text(), true)
+	guild, err := store.Guilds.Create(ctx, owner.ID, rand.Text(), true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, err := store.createGuild(ctx, outsider.ID, rand.Text(), true)
+	other, err := store.Guilds.Create(ctx, outsider.ID, rand.Text(), true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, current := range []Session{officer, fellow, member} {
-		if _, err := store.joinGuild(ctx, guild.ID, current.ID); err != nil {
+		if _, err := store.Guilds.Join(ctx, guild.ID, current.ID); err != nil {
 			t.Fatal(err)
 		}
 	}
 	for _, moderator := range []Session{officer, fellow} {
-		if err := store.editGuildMember(ctx, guild.ID, owner.ID, moderator.ID, "officer"); err != nil {
+		if err := store.Guilds.EditMember(ctx, guild.ID, owner.ID, moderator.ID, "officer"); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := store.inviteGuild(ctx, guild.ID, owner.ID, applicant.ID); err != nil {
+	if err := store.Guilds.Invite(ctx, guild.ID, owner.ID, applicant.ID); err != nil {
 		t.Fatal(err)
 	}
 	joinPath := func(group string) string { return "/v1/guilds/" + group + "/join" }
@@ -57,20 +59,20 @@ func TestPostgresGuildScopedBans(t *testing.T) {
 		return recorder
 	}
 	send(first, applicant, "POST", applications(guild.ID), "", nil, 200)
-	ban := func(duration int, accounts ...string) guildBanInput {
-		return guildBanInput{AccountIDs: accounts, DurationSeconds: duration}
+	ban := func(duration int, accounts ...string) guilds.BanInput {
+		return guilds.BanInput{AccountIDs: accounts, DurationSeconds: duration}
 	}
 	send(first, member, "GET", path, "", nil, 403)
 	send(first, moderator, "GET", adminPath, "", nil, 403)
 	send(second, officer, "POST", path, "", ban(600, member.ID, fellow.ID), 403)
 	send(second, owner, "POST", path, "", ban(0, owner.ID), 403)
-	send(second, owner, "POST", path, "", ban(maxGuildBanDurationSeconds+1, applicant.ID), 400)
-	if role, err := guildRole(ctx, peer.db, guild.ID, member.ID); err != nil || role != "member" {
+	send(second, owner, "POST", path, "", ban(guilds.MaxBanSeconds+1, applicant.ID), 400)
+	if role, err := guilds.Role(ctx, peer.db, guild.ID, member.ID); err != nil || role != "member" {
 		t.Fatalf("unauthorized batch partially removed a member: %q (%v)", role, err)
 	}
 
 	send(second, officer, "POST", path, "", ban(600, member.ID, applicant.ID), 204)
-	var firstPage GuildBanPage
+	var firstPage guilds.BanPage
 	list := send(first, owner, "GET", path+"?limit=1", "", nil, 200)
 	if err := json.Unmarshal(list.Body.Bytes(), &firstPage); err != nil || len(firstPage.Bans) != 1 || firstPage.NextCursor == "" {
 		t.Fatalf("ban list did not page: %+v (%v)", firstPage, err)
@@ -81,7 +83,7 @@ func TestPostgresGuildScopedBans(t *testing.T) {
 	}
 	cursor := "?limit=1&after=" + url.QueryEscape(firstPage.NextCursor)
 	send(second, operator, "GET", "/v1/admin/guilds/"+other.ID+"/bans"+cursor, "", nil, 400)
-	var pageTwo GuildBanPage
+	var pageTwo guilds.BanPage
 	list = send(second, operator, "GET", adminPath+cursor, "", nil, 200)
 	if err := json.Unmarshal(list.Body.Bytes(), &pageTwo); err != nil || len(pageTwo.Bans) != 1 ||
 		pageTwo.Bans[0].AccountID == banned.AccountID || pageTwo.NextCursor != "" {
@@ -89,7 +91,7 @@ func TestPostgresGuildScopedBans(t *testing.T) {
 	}
 	send(first, officer, "POST", path, "", ban(600, applicant.ID, member.ID), 204)
 	list = send(first, owner, "GET", path+"?limit=1", "", nil, 200)
-	var repeated GuildBanPage
+	var repeated guilds.BanPage
 	if err := json.Unmarshal(list.Body.Bytes(), &repeated); err != nil || len(repeated.Bans) != 1 || repeated.Bans[0].ExpiresAt == nil ||
 		!repeated.Bans[0].BannedAt.Equal(banned.BannedAt) || !repeated.Bans[0].ExpiresAt.Equal(*banned.ExpiresAt) {
 		t.Fatalf("player retry extended an existing ban: %+v (%v)", repeated, err)
@@ -145,11 +147,14 @@ func TestPostgresGuildScopedBans(t *testing.T) {
 		t.Fatal(err)
 	}
 	list = send(first, owner, "GET", path, "", nil, 200)
-	var empty GuildBanPage
+	var empty guilds.BanPage
 	if err := json.Unmarshal(list.Body.Bytes(), &empty); err != nil || len(empty.Bans) != 0 {
 		t.Fatalf("ban list included expired entries: %+v (%v)", empty, err)
 	}
-	if err := requireGuildAdmissionAllowed(ctx, peer.db, guild.ID, member.ID); err != nil {
+	if err := peer.Guilds.EditMember(ctx, other.ID, member.ID, member.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := peer.Guilds.Join(ctx, guild.ID, member.ID); err != nil {
 		t.Fatalf("expired ban still blocks admission: %v", err)
 	}
 	var audits int

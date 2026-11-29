@@ -99,6 +99,7 @@ flowchart LR
 | `services/identity/credentials` | 73 行（cloc） | `x/crypto/argon2` | 密码记录、并发派生预算、访问令牌与一次性口令。 |
 | `services/rooms/admission` | 68 行（cloc） | Go 标准库 | 持有单模式急停状态、模式级事务锁和准入校验。房间目录和匹配用同一条准入策略，运营 HTTP 层负责授权、幂等和审计。[单模式准入急停](CONFIGURATION.md#单模式准入急停) |
 | `services/community/relationships` | 134 行（cloc） | Go 标准库 | 好友请求、接受、解除、拉黑和关系判定，持有相关持久化写入。上层按固定顺序锁定账号，在同一事务提交收件箱变更或聊天、在线状态唤醒。 |
+| `services/community/guilds` | 1,626 行（cloc） | Go 标准库、`core/keys`、`services/identity`、`services/community/relationships` | 持有公会、成员角色、目录与名册、邀请、申请和禁入。运营和账号删除可在自己的事务内调用公会变更。HTTP 装配授权、审计、收件箱和聊天唤醒。 |
 
 发布在授权事务中调用公告包，只有第一次写入才同时登记审计。投递在同一事务追加玩家通知、提交实时唤醒修订并保存游标。后台任务在调用方保持自己的超时与轮询节奏。双宿主 PostgreSQL 与 Redis 验证了定向和全服投递、续页、幂等、软删除与实时唤醒。[公告与通知](BACKEND.md#运营公告与玩家通知) · [公告包](../../server/platform/services/liveops/announcements) · [双宿主检查](../../server/scripts/postgres_announcement_checks.py)
 

@@ -2,6 +2,8 @@
 
 公会、成员和待接受的邀请由 PostgreSQL 跨宿主保存。每个账号可属于一个公会。会长、干部及普通成员使用同一个成员表。
 
+`services/community/guilds` 持有公会资料、成员席位和角色、邀请、申请、禁入及公开和运营名册。涉及多账号的变更按账号 ID 顺序锁定账号，再锁定公会行。运营授权、审计与幂等收据由后端装配。收件箱通知和公会聊天成员权限唤醒随公会变更提交。账号删除在同一事务内调用公会服务移交会长或解散空公会。[公会服务](../../server/platform/services/community/guilds) · [架构](ARCHITECTURE.md#已迁移的领域包)
+
 ## 玩家入口
 
 | 请求 | 行为 |
@@ -22,7 +24,7 @@
 
 `UpdateGuildProfileAsync` 与 `PATCH` 可修改 `name`、`description`、`language`、`avatar_url` 和 `open`。只提交要改的字段。简介、语言和头像可用空串清空。过期 `revision` 返回 409，可重新读取当前公会，再确定本次修改。人数上限和运营元数据仍由专属运营入口管理。[玩家写入和跨宿主验收](../../server/platform/backend/guild_directory_postgres_test.go)
 
-受信 Go 可用 `Store.LookupGuilds(ctx, ids)` 一次按 ID 读取最多 64 个公会。结果按首次请求顺序去重，省略缺失记录，并返回和玩家目录相同的公开资料及成员总数。成员名单和运营元数据沿用各自的权限入口。[双宿主回归](../../server/platform/backend/definition_lookup_postgres_test.go)
+受信 Go 可用 `store.Guilds.LookupDefinitions(ctx, ids)` 一次按 ID 读取最多 64 个公会。结果按首次请求顺序去重，省略缺失记录，并返回和玩家目录相同的公开资料及成员总数。成员名单和运营元数据沿用各自的权限入口。[双宿主回归](../../server/platform/backend/definition_lookup_postgres_test.go)
 
 ### 名单分页和成批成员操作
 
@@ -35,7 +37,7 @@
 
 每批提交 1 至 64 个账号 ID，重复 ID 合并。升职设置为干部，降职设置为普通成员。批次只作用于当前公会的非会长成员，任一目标不符合条件时整批撤回。成功批次在一个事务中修改所有成员，并更新一次公会修订和频道提示。踢出后玩家仍按公会原有的加入规则办理。普通成员可用原单人入口自行退出。
 
-C# 使用 `GuildMembersAsync` 和 `ChangeGuildMembersAsync`。受信 Go 调用方使用 `Store.GuildMembers` 和 `Store.ChangeGuildMembers`。 [双宿主、所有权变更和 SDK 回归](../../server/platform/backend/guild_members_postgres_test.go)
+C# 使用 `GuildMembersAsync` 和 `ChangeGuildMembersAsync`。受信 Go 调用方使用 `store.Guilds.Members` 和 `store.Guilds.ChangeMembers`。 [双宿主、所有权变更和 SDK 回归](../../server/platform/backend/guild_members_postgres_test.go)
 
 ## 申请和审批
 

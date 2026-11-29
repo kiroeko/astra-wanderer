@@ -164,7 +164,7 @@ func TestPostgresChatPresenceGroupRevocation(t *testing.T) {
 	entry, worker := chatPresenceFixtureHosts(t, ctx, entryStore, workerStore)
 	owner := roomTestSession(t, ctx, entryStore, Player, "game")
 	member := roomTestSession(t, ctx, workerStore, Player, "game")
-	guild, err := entryStore.createGuild(ctx, owner.ID, rand.Text(), true)
+	guild, err := entryStore.Guilds.Create(ctx, owner.ID, rand.Text(), true)
 	if err != nil {
 		t.Fatal(err)
 	}

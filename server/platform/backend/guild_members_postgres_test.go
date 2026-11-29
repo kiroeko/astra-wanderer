@@ -15,6 +15,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/community/guilds"
 )
 
 func TestPostgresGuildRosterAndBulkChangesAcrossHosts(t *testing.T) {
@@ -28,19 +30,19 @@ func TestPostgresGuildRosterAndBulkChangesAcrossHosts(t *testing.T) {
 	selfLeaving := roomTestSession(t, ctx, workerStore, Player, "game")
 	outsider := roomTestSession(t, ctx, workerStore, Player, "game")
 	staff := roomTestSession(t, ctx, workerStore, Admin, "operator")
-	guild, err := entryStore.createGuild(ctx, owner.ID, "Roster "+rand.Text()[:18], true)
+	guild, err := entryStore.Guilds.Create(ctx, owner.ID, "Roster "+rand.Text()[:18], true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, member := range []Session{alice, bob, selfLeaving} {
-		if _, err := workerStore.joinGuild(ctx, guild.ID, member.ID); err != nil {
+		if _, err := workerStore.Guilds.Join(ctx, guild.ID, member.ID); err != nil {
 			t.Fatal(err)
 		}
 	}
 	path := "/v1/guilds/" + guild.ID + "/members"
-	read := func(actor Session, query string, status int) GuildMemberPage {
+	read := func(actor Session, query string, status int) guilds.MemberPage {
 		t.Helper()
-		var page GuildMemberPage
+		var page guilds.MemberPage
 		roomTestRequest(t, ctx, worker, http.MethodGet, path+query, actor.AccessToken, "", status, &page)
 		return page
 	}
@@ -88,11 +90,11 @@ func TestPostgresGuildRosterAndBulkChangesAcrossHosts(t *testing.T) {
 		t.Fatalf("batch promoted with revision %d, wanted %d", after, before+1)
 	}
 	got := read(owner, "?role=officer", http.StatusOK)
-	if len(got.Members) != 2 || !slices.ContainsFunc(got.Members, func(m GuildMember) bool { return m.Account == alice.ID }) ||
-		!slices.ContainsFunc(got.Members, func(m GuildMember) bool { return m.Account == bob.ID }) {
+	if len(got.Members) != 2 || !slices.ContainsFunc(got.Members, func(m guilds.Member) bool { return m.Account == alice.ID }) ||
+		!slices.ContainsFunc(got.Members, func(m guilds.Member) bool { return m.Account == bob.ID }) {
 		t.Fatalf("officer page did not reflect a whole batch: %+v", got)
 	}
-	var adminPage operatorGuildMembers
+	var adminPage guilds.OperatorRoster
 	roomTestRequest(t, ctx, worker, http.MethodGet, adminPath+"?role=officer&limit=1",
 		staff.AccessToken, "", http.StatusOK, &adminPage)
 	if adminPage.Guild.Size != 4 || len(adminPage.Members) != 1 || adminPage.Members[0].Role != "officer" ||
@@ -119,7 +121,7 @@ func TestPostgresGuildRosterAndBulkChangesAcrossHosts(t *testing.T) {
 		t.Fatalf("kick left an unexpected roster: %+v", current)
 	}
 	// Kicking keeps the open-guild join policy available.
-	if _, err := workerStore.joinGuild(ctx, guild.ID, bob.ID); err != nil {
+	if _, err := workerStore.Guilds.Join(ctx, guild.ID, bob.ID); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -132,12 +134,12 @@ func TestPostgresGuildBulkChangesRollbackAndRecheckOwner(t *testing.T) {
 	successor := roomTestSession(t, ctx, first, Player, "game")
 	one := roomTestSession(t, ctx, second, Player, "game")
 	two := roomTestSession(t, ctx, second, Player, "game")
-	guild, err := first.createGuild(ctx, owner.ID, "Fencing "+rand.Text()[:18], true)
+	guild, err := first.Guilds.Create(ctx, owner.ID, "Fencing "+rand.Text()[:18], true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, member := range []Session{successor, one, two} {
-		if _, err := second.joinGuild(ctx, guild.ID, member.ID); err != nil {
+		if _, err := second.Guilds.Join(ctx, guild.ID, member.ID); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -158,11 +160,11 @@ func TestPostgresGuildBulkChangesRollbackAndRecheckOwner(t *testing.T) {
 		defer cancel()
 		_, _ = first.db.ExecContext(cleanup, "ALTER TABLE guild_members DROP CONSTRAINT IF EXISTS "+constraint)
 	})
-	if err := first.ChangeGuildMembers(ctx, guild.ID, owner.ID, targets, GuildPromote); SQLState(err) != "23514" {
+	if err := first.Guilds.ChangeMembers(ctx, guild.ID, owner.ID, targets, guilds.Promote); SQLState(err) != "23514" {
 		t.Fatalf("expected a target constraint to fail the whole batch: %v", err)
 	}
 	for _, target := range targets {
-		if role, err := guildRole(ctx, second.db, guild.ID, target); err != nil || role != "member" {
+		if role, err := guilds.Role(ctx, second.db, guild.ID, target); err != nil || role != "member" {
 			t.Fatalf("failing target partially promoted a sibling: %s %v", role, err)
 		}
 	}
@@ -181,14 +183,14 @@ func TestPostgresGuildBulkChangesRollbackAndRecheckOwner(t *testing.T) {
 	if err := lockAccounts(ctx, transfer, accounts...); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := lockGuild(ctx, transfer, guild.ID); err != nil {
+	if _, err := guilds.LockTx(ctx, transfer, guild.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := applyOperatorGuildTransfer(ctx, transfer, guild.ID, owner.ID, successor.ID); err != nil {
+	if err := first.Guilds.TransferTx(ctx, transfer, guild.ID, owner.ID, successor.ID); err != nil {
 		t.Fatal(err)
 	}
 	result := make(chan error, 1)
-	go func() { result <- first.ChangeGuildMembers(ctx, guild.ID, owner.ID, targets, GuildKick) }()
+	go func() { result <- first.Guilds.ChangeMembers(ctx, guild.ID, owner.ID, targets, guilds.Kick) }()
 	analyticsEventually(t, ctx, func() bool {
 		var waiting bool
 		err := first.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pg_stat_activity
@@ -202,13 +204,13 @@ func TestPostgresGuildBulkChangesRollbackAndRecheckOwner(t *testing.T) {
 	if err := transfer.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	if err := <-result; !errors.Is(err, ErrForbidden) {
+	if err := <-result; !errors.Is(err, guilds.ErrForbidden) {
 		t.Fatalf("a former owner applied a queued command: %v", err)
 	}
 	if got := guildRosterRevision(t, ctx, first, guild.ID); got != before+1 {
 		t.Fatalf("unauthorized batch or transfer recorded wrong revision %d", got)
 	}
-	if err := second.ChangeGuildMembers(ctx, guild.ID, successor.ID, targets, GuildPromote); err != nil {
+	if err := second.Guilds.ChangeMembers(ctx, guild.ID, successor.ID, targets, guilds.Promote); err != nil {
 		t.Fatalf("current owner could not promote remaining targets: %v", err)
 	}
 }

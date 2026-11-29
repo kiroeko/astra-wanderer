@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"net/http"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/community/guilds"
 )
 
 func (a *API) registerOperatorGuildApplicationRoutes() {
@@ -24,28 +26,8 @@ func (a *API) listOperatorGuildApplications(w http.ResponseWriter, r *http.Reque
 	if err != nil {
 		return err
 	}
-	page, err := a.store.operatorGuildApplications(r.Context(), guild, after, limit)
+	page, err := a.store.Guilds.OperatorApplications(r.Context(), guild, after, limit)
 	return Respond(w, page, err)
-}
-
-func (s *Store) operatorGuildApplications(ctx context.Context, guild, after string, limit int) (GuildApplicationPage, error) {
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
-	if err != nil {
-		return GuildApplicationPage{}, err
-	}
-	defer tx.Rollback()
-	var id string
-	if err := tx.QueryRowContext(ctx, `SELECT id FROM guilds WHERE id = $1`, guild).Scan(&id); err != nil {
-		if IsMissing(err) {
-			return GuildApplicationPage{}, ErrNotFound
-		}
-		return GuildApplicationPage{}, err
-	}
-	page, err := readGuildApplicationPage(ctx, tx, guild, "", after, limit)
-	if err != nil {
-		return GuildApplicationPage{}, err
-	}
-	return page, tx.Commit()
 }
 
 func (a *API) submitOperatorGuildApplication(w http.ResponseWriter, r *http.Request, actor Identity) error {
@@ -65,11 +47,11 @@ func (a *API) submitOperatorGuildApplication(w http.ResponseWriter, r *http.Requ
 	}{input.Account}
 	ctx := r.Context()
 	application, err := recordOperatorChange(ctx, a.store, actor, operatorGuildWrite, r.Header.Get("Idempotency-Key"),
-		"submit_guild_application", guild, input.Reason, audit, func(tx *sql.Tx) (GuildApplication, error) {
+		"submit_guild_application", guild, input.Reason, audit, func(tx *sql.Tx) (guilds.Application, error) {
 			if err := lockOperatorGuildApplicationChange(ctx, tx, actor, guild, []string{input.Account}, true); err != nil {
-				return GuildApplication{}, err
+				return guilds.Application{}, err
 			}
-			return submitGuildApplication(ctx, tx, guild, input.Account)
+			return a.store.Guilds.SubmitApplicationTx(ctx, tx, guild, input.Account)
 		})
 	return Respond(w, application, err)
 }
@@ -95,14 +77,14 @@ func (a *API) decideOperatorGuildApplication(w http.ResponseWriter, r *http.Requ
 		"decide_guild_application", guild, input.Reason, audit, func(tx *sql.Tx) (struct{}, error) {
 			// Applicant identity is fixed. Read it before taking any locks so
 			// decisions share the account-before-guild order with player joins.
-			account, err := readGuildApplicationAccount(ctx, tx, guild, id)
+			account, err := guilds.ApplicationAccount(ctx, tx, guild, id)
 			if err != nil {
 				return struct{}{}, err
 			}
 			if err := lockOperatorGuildApplicationChange(ctx, tx, actor, guild, []string{account}, input.Decision == "approve"); err != nil {
 				return struct{}{}, err
 			}
-			return struct{}{}, decideGuildApplication(ctx, tx, guild, id, account, input.Decision)
+			return struct{}{}, a.store.Guilds.DecideApplicationTx(ctx, tx, guild, id, account, input.Decision)
 		})
 	return emptyResponse(w, err)
 }
@@ -110,7 +92,7 @@ func (a *API) decideOperatorGuildApplication(w http.ResponseWriter, r *http.Requ
 func lockOperatorGuildApplicationChange(ctx context.Context, tx *sql.Tx, actor Identity, guild string, applicants []string, admit bool) error {
 	// The audit record references the actor as well. Hold both account locks
 	// in order before locking the guild, regardless of who filed the request.
-	accounts := orderedGuildApplicationAccounts(actor.ID, applicants)
+	accounts := guilds.OrderedAccounts(actor.ID, applicants)
 	var err error
 	if admit {
 		err = lockOperatorGuildAccounts(ctx, tx, accounts)
@@ -124,6 +106,6 @@ func lockOperatorGuildApplicationChange(ctx context.Context, tx *sql.Tx, actor I
 	if err := requireOperatorPermissions(ctx, tx, actor, operatorGuildWrite); err != nil {
 		return err
 	}
-	_, err = lockGuild(ctx, tx, guild)
+	_, err = guilds.LockTx(ctx, tx, guild)
 	return err
 }

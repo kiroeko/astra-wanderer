@@ -10,6 +10,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/community/guilds"
 )
 
 func TestPostgresPlayerGuildProfileAndDirectoryAcrossHosts(t *testing.T) {
@@ -25,9 +27,9 @@ func TestPostgresPlayerGuildProfileAndDirectoryAcrossHosts(t *testing.T) {
 	member := roomTestSession(t, ctx, store, Player, "game")
 	visitor := roomTestSession(t, ctx, store, Player, "game")
 	prefix := "Search-" + rand.Text()[:8]
-	create := func(session Session, name string, open bool) Guild {
+	create := func(session Session, name string, open bool) guilds.Guild {
 		t.Helper()
-		var guild Guild
+		var guild guilds.Guild
 		body, err := json.Marshal(struct {
 			Name string `json:"name"`
 			Open bool   `json:"open"`
@@ -38,10 +40,10 @@ func TestPostgresPlayerGuildProfileAndDirectoryAcrossHosts(t *testing.T) {
 		roomTestRequest(t, ctx, entry, http.MethodPost, "/v1/guilds", session.AccessToken, string(body), http.StatusOK, &guild)
 		return guild
 	}
-	readMine := func(session Session) Guild {
+	readMine := func(session Session) guilds.Guild {
 		t.Helper()
 		var current struct {
-			Guild *Guild `json:"guild"`
+			Guild *guilds.Guild `json:"guild"`
 		}
 		roomTestRequest(t, ctx, worker, http.MethodGet, "/v1/guilds/current", session.AccessToken, "", http.StatusOK, &current)
 		if current.Guild == nil {
@@ -49,14 +51,14 @@ func TestPostgresPlayerGuildProfileAndDirectoryAcrossHosts(t *testing.T) {
 		}
 		return *current.Guild
 	}
-	patch := func(host *httptest.Server, session Session, guild Guild, changes map[string]any, status int) Guild {
+	patch := func(host *httptest.Server, session Session, guild guilds.Guild, changes map[string]any, status int) guilds.Guild {
 		t.Helper()
 		changes["revision"] = guild.Revision
 		body, err := json.Marshal(changes)
 		if err != nil {
 			t.Fatal(err)
 		}
-		var updated Guild
+		var updated guilds.Guild
 		path := "/v1/guilds/" + guild.ID
 		if status != http.StatusOK {
 			roomTestRequest(t, ctx, host, http.MethodPatch, path, session.AccessToken, string(body), status, nil)
@@ -105,9 +107,9 @@ func TestPostgresPlayerGuildProfileAndDirectoryAcrossHosts(t *testing.T) {
 	patch(worker, owner, cleared, map[string]any{"name": second.Name}, http.StatusConflict)
 	query := url.Values{"search": {prefix}, "language": {"ZH-cn"}, "open": {"false"}, "limit": {"1"}}
 	path := func() string { return "/v1/guilds?" + query.Encode() }
-	requestPage := func(host *httptest.Server) guildDirectoryPage {
+	requestPage := func(host *httptest.Server) guilds.DirectoryPage {
 		t.Helper()
-		var page guildDirectoryPage
+		var page guilds.DirectoryPage
 		roomTestRequest(t, ctx, host, http.MethodGet, path(), visitor.AccessToken, "", http.StatusOK, &page)
 		return page
 	}

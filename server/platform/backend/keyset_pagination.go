@@ -1,18 +1,16 @@
 package backend
 
 import (
-	"bytes"
-	"crypto/sha256"
-	"encoding/base64"
 	"net/http"
 	"net/url"
 	"slices"
 	"strconv"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 )
 
 func keysetCursor(scope, id string) string {
-	key := sha256.Sum256([]byte(scope))
-	return base64.RawURLEncoding.EncodeToString(append(key[:], id...))
+	return keys.EncodeCursor(scope, id)
 }
 
 func parseKeysetCursor(scope, cursor string) (string, error) {
@@ -20,20 +18,8 @@ func parseKeysetCursor(scope, cursor string) (string, error) {
 }
 
 func parseKeysetCursorWithLimit(scope, cursor string, maximum int) (string, error) {
-	if cursor == "" {
-		return "", nil
-	}
-	codec := base64.RawURLEncoding.Strict()
-	if len(cursor) > codec.EncodedLen(sha256.Size+maximum) {
-		return "", ErrInvalid
-	}
-	data, err := codec.DecodeString(cursor)
-	if err != nil || len(data) <= sha256.Size || codec.EncodeToString(data) != cursor {
-		return "", ErrInvalid
-	}
-	key := sha256.Sum256([]byte(scope))
-	id := string(data[sha256.Size:])
-	if !bytes.Equal(data[:sha256.Size], key[:]) || !ValidKey(id, maximum) {
+	id, ok := keys.DecodeCursor(scope, cursor, maximum)
+	if !ok {
 		return "", ErrInvalid
 	}
 	return id, nil

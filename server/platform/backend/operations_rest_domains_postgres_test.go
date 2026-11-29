@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"sync/atomic"
 	"testing"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/community/guilds"
 )
 
 func TestPostgresRESTGuildHooksAcrossHosts(t *testing.T) {
@@ -21,14 +23,14 @@ func TestPostgresRESTGuildHooksAcrossHosts(t *testing.T) {
 	var edited, reviewed atomic.Int64
 	configure := func(options *APIOptions) {
 		options.OperationHooks = []OperationHook{
-			NewOperationHook[GuildProfileHookInput, Guild]("guilds.update",
+			NewOperationHook[GuildProfileHookInput, guilds.Guild]("guilds.update",
 				func(_ context.Context, _ OperationCaller, input *GuildProfileHookInput) error {
 					description := "policy description"
 					input.Description = &description
 					return nil
 				},
-				func(ctx context.Context, caller OperationCaller, input GuildProfileHookInput, result Guild) error {
-					saved, err := primary.currentGuild(ctx, caller.ActorAccountID)
+				func(ctx context.Context, caller OperationCaller, input GuildProfileHookInput, result guilds.Guild) error {
+					saved, err := primary.Guilds.Current(ctx, caller.ActorAccountID)
 					if err != nil || saved == nil || saved.ID != input.GuildID || saved.Description != result.Description ||
 						saved.Revision != result.Revision {
 						return errors.New("guild profile was not committed")
@@ -53,25 +55,25 @@ func TestPostgresRESTGuildHooksAcrossHosts(t *testing.T) {
 		}
 	}
 	a, b := guestTestHost(t, primary, configure), guestTestHost(t, peer, configure)
-	var guild Guild
+	var guild guilds.Guild
 	roomTestRequest(t, ctx, a, http.MethodPost, "/v1/guilds", owner.AccessToken, fmt.Sprintf(`{"name":%q}`, label), 200, &guild)
 	path := "/v1/guilds/" + guild.ID
 	editBody := fmt.Sprintf(`{"revision":%q,"description":"original description"}`, guild.Revision)
 	roomTestRequest(t, ctx, a, http.MethodPatch, path, visitor.AccessToken, editBody, 403, nil)
-	var updated Guild
+	var updated guilds.Guild
 	roomTestRequest(t, ctx, b, http.MethodPatch, path, owner.AccessToken, editBody, 200, &updated)
 	roomTestRequest(t, ctx, a, http.MethodPatch, path, owner.AccessToken, editBody, 409, nil)
 	if updated.Description != "policy description" || updated.Revision == guild.Revision || edited.Load() != 1 {
 		t.Fatalf("incorrect profile response or observation: %+v, %d", updated, edited.Load())
 	}
-	var application GuildApplication
+	var application guilds.Application
 	roomTestRequest(t, ctx, a, http.MethodPost, path+"/applications", member.AccessToken, "", 200, &application)
 	reviewPath := path + "/applications/" + application.ID
 	roomTestRequest(t, ctx, b, http.MethodPatch, reviewPath, visitor.AccessToken, `{"decision":"reject"}`, 403, nil)
 	roomTestRequest(t, ctx, b, http.MethodPatch, reviewPath, owner.AccessToken, `{"decision":"reject"}`, 204, nil)
 	roomTestRequest(t, ctx, a, http.MethodPatch, path+"/members/"+member.ID, owner.AccessToken, `{"role":"officer"}`, 400, nil)
 	var current struct {
-		Guild *Guild `json:"guild"`
+		Guild *guilds.Guild `json:"guild"`
 	}
 	roomTestRequest(t, ctx, a, http.MethodGet, "/v1/guilds/current", member.AccessToken, "", 200, &current)
 	if current.Guild == nil || current.Guild.ID != guild.ID || current.Guild.Size != 2 || reviewed.Load() != 1 {

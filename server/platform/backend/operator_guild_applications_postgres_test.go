@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"testing"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/community/guilds"
 )
 
 func TestPostgresOperatorGuildApplications(t *testing.T) {
@@ -18,11 +20,11 @@ func TestPostgresOperatorGuildApplications(t *testing.T) {
 	otherOwner := roomTestSession(t, ctx, store, Player, "game")
 	applicant := roomTestSession(t, ctx, store, Player, "game")
 	banned := roomTestSession(t, ctx, store, Player, "game")
-	guild, err := store.createGuild(ctx, owner.ID, rand.Text(), false)
+	guild, err := store.Guilds.Create(ctx, owner.ID, rand.Text(), false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, err := store.createGuild(ctx, otherOwner.ID, rand.Text(), false)
+	other, err := store.Guilds.Create(ctx, otherOwner.ID, rand.Text(), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +50,7 @@ func TestPostgresOperatorGuildApplications(t *testing.T) {
 	send(first, applicant.AccessToken, "GET", path, "", nil, 403)
 	send(first, operator.AccessToken, "POST", path, "", submission, 400)
 	pendingResult := send(first, operator.AccessToken, "POST", path, "submit", submission, 200)
-	var pending GuildApplication
+	var pending guilds.Application
 	if err := json.Unmarshal(pendingResult.Body.Bytes(), &pending); err != nil || pending.ID == "" ||
 		pending.GuildID != guild.ID || pending.AccountID != applicant.ID || pending.State != "pending" {
 		t.Fatalf("invalid application %+v (%v)", pending, err)
@@ -60,19 +62,19 @@ func TestPostgresOperatorGuildApplications(t *testing.T) {
 	send(second, operator.AccessToken, "POST", path, "submit", map[string]string{"account_id": banned.ID, "reason": reason}, 409)
 	anotherResult := send(second, operator.AccessToken, "POST", path, "submit-banned",
 		map[string]string{"account_id": banned.ID, "reason": reason}, 200)
-	var another GuildApplication
+	var another guilds.Application
 	if err := json.Unmarshal(anotherResult.Body.Bytes(), &another); err != nil || another.ID == "" || another.AccountID != banned.ID {
 		t.Fatalf("invalid second application %+v (%v)", another, err)
 	}
 	firstPage := send(second, operator.AccessToken, "GET", path+"?limit=1", "", nil, 200)
-	var page GuildApplicationPage
+	var page guilds.ApplicationPage
 	if err := json.Unmarshal(firstPage.Body.Bytes(), &page); err != nil || len(page.Applications) != 1 || page.NextCursor == "" {
 		t.Fatalf("expected page of one with cursor: %+v (%v)", page, err)
 	}
 	query := "?limit=1&after=" + url.QueryEscape(page.NextCursor)
 	send(second, operator.AccessToken, "GET", otherPath+query, "", nil, 400)
 	secondPage := send(first, operator.AccessToken, "GET", path+query, "", nil, 200)
-	var rest GuildApplicationPage
+	var rest guilds.ApplicationPage
 	if err := json.Unmarshal(secondPage.Body.Bytes(), &rest); err != nil || len(rest.Applications) != 1 ||
 		rest.NextCursor != "" || rest.Applications[0].ID == page.Applications[0].ID {
 		t.Fatalf("expected a distinct application on second page: %+v (%v)", rest, err)
@@ -84,7 +86,7 @@ func TestPostgresOperatorGuildApplications(t *testing.T) {
 	send(first, operator.AccessToken, "PATCH", path+"/"+pending.ID, "approve", approval, 204)
 	send(second, operator.AccessToken, "PATCH", path+"/"+pending.ID, "approve", approval, 204)
 	send(second, operator.AccessToken, "PATCH", path+"/"+pending.ID, "approve", rejection, 409)
-	if role, err := guildRole(ctx, peer.db, guild.ID, applicant.ID); err != nil || role != "member" {
+	if role, err := guilds.Role(ctx, peer.db, guild.ID, applicant.ID); err != nil || role != "member" {
 		t.Fatalf("approved applicant did not become a member on second host: %s (%v)", role, err)
 	}
 	if _, err := store.db.ExecContext(ctx, `UPDATE accounts SET banned_until = statement_timestamp() + interval '1 day' WHERE id = $1`, banned.ID); err != nil {
@@ -94,7 +96,7 @@ func TestPostgresOperatorGuildApplications(t *testing.T) {
 	send(second, operator.AccessToken, "PATCH", path+"/"+another.ID, "reject", rejection, 204)
 	send(first, operator.AccessToken, "PATCH", path+"/"+another.ID, "reject", rejection, 204)
 	final := send(first, operator.AccessToken, "GET", path, "", nil, 200)
-	var empty GuildApplicationPage
+	var empty guilds.ApplicationPage
 	if err := json.Unmarshal(final.Body.Bytes(), &empty); err != nil || len(empty.Applications) != 0 {
 		t.Fatalf("resolved applications remain in the pending queue: %+v (%v)", empty, err)
 	}

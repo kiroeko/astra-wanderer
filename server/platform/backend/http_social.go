@@ -8,6 +8,7 @@ import (
 	"strconv"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/community/guilds"
 )
 
 func (a *API) registerSocialRoutes() {
@@ -275,7 +276,7 @@ func (a *API) resolveChat(r *http.Request, user Identity) (chatChannel, error) {
 			return chatChannel{}, ErrForbidden
 		}
 	case "guild":
-		if _, err := guildRole(r.Context(), a.store.db, channel.key, user.ID); err != nil {
+		if _, err := guilds.Role(r.Context(), a.store.db, channel.key, user.ID); err != nil {
 			return chatChannel{}, err
 		}
 	}

@@ -4,12 +4,15 @@ import (
 	"context"
 	"database/sql"
 	"encoding/base64"
+	"errors"
 	"math"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/community/guilds"
 )
 
 type chatChannel struct {
@@ -282,7 +285,10 @@ func (s *Store) chatHistory(ctx context.Context, account string, channel chatCha
 
 func checkChatAccess(ctx context.Context, db rowQuery, account string, channel chatChannel) error {
 	if channel.scope == "guild" {
-		_, err := guildRole(ctx, db, channel.key, account)
+		_, err := guilds.Role(ctx, db, channel.key, account)
+		if errors.Is(err, guilds.ErrForbidden) {
+			return ErrForbidden
+		}
 		return err
 	}
 	if channel.peer == "" {

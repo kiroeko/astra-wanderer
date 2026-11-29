@@ -55,7 +55,7 @@ func (a *API) processAccountDeletion(ctx context.Context) error {
 		if err != nil {
 			return struct{}{}, err
 		}
-		if err := purgeAccountData(ctx, tx, account, a.purgeGameData); err != nil {
+		if err := a.store.purgeAccountData(ctx, tx, account, a.purgeGameData); err != nil {
 			return struct{}{}, err
 		}
 		_, err = tx.ExecContext(ctx, `UPDATE account_deletions SET completed_at = statement_timestamp() WHERE account_id = $1`, account)

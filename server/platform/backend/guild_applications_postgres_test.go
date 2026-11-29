@@ -11,6 +11,8 @@ import (
 	"net/url"
 	"testing"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/community/guilds"
 )
 
 func TestPostgresPlayerGuildApplications(t *testing.T) {
@@ -19,23 +21,23 @@ func TestPostgresPlayerGuildApplications(t *testing.T) {
 	first, second := operatorTestHost(t, store, nil), operatorTestHost(t, peer, nil)
 	player := func() Session { return roomTestSession(t, ctx, store, Player, "game") }
 	owner, officer, member, applicant, another, otherOwner := player(), player(), player(), player(), player(), player()
-	guild, err := store.createGuild(ctx, owner.ID, "Review "+rand.Text()[:12], false)
+	guild, err := store.Guilds.Create(ctx, owner.ID, "Review "+rand.Text()[:12], false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, err := peer.createGuild(ctx, otherOwner.ID, "Other "+rand.Text()[:12], false)
+	other, err := peer.Guilds.Create(ctx, otherOwner.ID, "Other "+rand.Text()[:12], false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, invited := range []Session{officer, member} {
-		if err := store.inviteGuild(ctx, guild.ID, owner.ID, invited.ID); err != nil {
+		if err := store.Guilds.Invite(ctx, guild.ID, owner.ID, invited.ID); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := peer.joinGuild(ctx, guild.ID, invited.ID); err != nil {
+		if _, err := peer.Guilds.Join(ctx, guild.ID, invited.ID); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := store.editGuildMember(ctx, guild.ID, owner.ID, officer.ID, "officer"); err != nil {
+	if err := store.Guilds.EditMember(ctx, guild.ID, owner.ID, officer.ID, "officer"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.db.ExecContext(ctx, `UPDATE guilds SET max_members = 4 WHERE id = $1`, guild.ID); err != nil {
@@ -49,9 +51,9 @@ func TestPostgresPlayerGuildApplications(t *testing.T) {
 		t.Helper()
 		roomTestRequest(t, ctx, host, method, endpoint, actor.AccessToken, body, status, out)
 	}
-	apply := func(host *httptest.Server, actor Session, endpoint string) GuildApplication {
+	apply := func(host *httptest.Server, actor Session, endpoint string) guilds.Application {
 		t.Helper()
-		var item GuildApplication
+		var item guilds.Application
 		call(host, actor, http.MethodPost, endpoint, "", 200, &item)
 		if item.ID == "" || item.State != "pending" || item.AccountID != actor.ID || item.DisplayName != actor.DisplayName ||
 			item.CreatedAt.IsZero() || item.DecidedAt != nil {
@@ -87,13 +89,13 @@ func TestPostgresPlayerGuildApplications(t *testing.T) {
 		{actor: officer, endpoint: queue},
 		{actor: applicant, endpoint: own},
 	} {
-		var recent GuildApplicationPage
+		var recent guilds.ApplicationPage
 		call(first, listing.actor, http.MethodGet, listing.endpoint+"?limit=1", "", 200, &recent)
 		if len(recent.Applications) != 1 || recent.NextCursor == "" {
 			t.Fatalf("first page should continue: %+v", recent)
 		}
 		query := "?limit=1&after=" + url.QueryEscape(recent.NextCursor)
-		var next GuildApplicationPage
+		var next guilds.ApplicationPage
 		call(second, listing.actor, http.MethodGet, listing.endpoint+query, "", 200, &next)
 		if len(next.Applications) != 1 || next.NextCursor != "" || next.Applications[0].ID == recent.Applications[0].ID {
 			t.Fatalf("second page repeated a row or missed its end: %+v", next)
@@ -121,7 +123,7 @@ func TestPostgresPlayerGuildApplications(t *testing.T) {
 	checkGuildApplicationNotice(t, peer, applicant.ID, "guild_application_approved", approved)
 	call(first, applicant, http.MethodGet, chat, "", 200, nil)
 	call(second, otherOwner, http.MethodPatch, otherQueue+"/"+otherApplication.ID, approve, 409, nil)
-	var pending GuildApplicationPage
+	var pending guilds.ApplicationPage
 	call(second, applicant, http.MethodGet, own, "", 200, &pending)
 	if pending.Applications == nil || len(pending.Applications) != 0 {
 		t.Fatalf("admission left old application requests pending: %+v", pending)
@@ -139,7 +141,7 @@ func TestPostgresPlayerGuildApplications(t *testing.T) {
 	checkGuildApplicationNotice(t, peer, another.ID, "guild_application_rejected", competing)
 }
 
-func checkGuildApplicationNotice(t *testing.T, store *Store, account, kind string, item GuildApplication) {
+func checkGuildApplicationNotice(t *testing.T, store *Store, account, kind string, item guilds.Application) {
 	t.Helper()
 	notices, err := store.Notifications(t.Context(), account, 0, false)
 	if err != nil {
@@ -183,28 +185,28 @@ func TestPostgresGuildApplicationConcurrentAdmission(t *testing.T) {
 	store, peer := testPostgresStore(t), testPostgresStore(t)
 	player := func() Session { return roomTestSession(t, ctx, store, Player, "game") }
 	owner, officer, first, second := player(), player(), player(), player()
-	guild, err := store.createGuild(ctx, owner.ID, "Concurrent "+rand.Text()[:12], true)
+	guild, err := store.Guilds.Create(ctx, owner.ID, "Concurrent "+rand.Text()[:12], true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.joinGuild(ctx, guild.ID, officer.ID); err != nil {
+	if _, err := store.Guilds.Join(ctx, guild.ID, officer.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.editGuildMember(ctx, guild.ID, owner.ID, officer.ID, "officer"); err != nil {
+	if err := store.Guilds.EditMember(ctx, guild.ID, owner.ID, officer.ID, "officer"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.db.ExecContext(ctx, `UPDATE guilds SET max_members = 3 WHERE id = $1`, guild.ID); err != nil {
 		t.Fatal(err)
 	}
-	apply := func(callContext context.Context, host *Store, applicant string) (GuildApplication, error) {
-		return InTx(callContext, host, func(tx *sql.Tx) (GuildApplication, error) {
+	apply := func(callContext context.Context, host *Store, applicant string) (guilds.Application, error) {
+		return InTx(callContext, host, func(tx *sql.Tx) (guilds.Application, error) {
 			if err := lockAccounts(callContext, tx, applicant); err != nil {
-				return GuildApplication{}, err
+				return guilds.Application{}, err
 			}
-			if _, err := lockGuild(callContext, tx, guild.ID); err != nil {
-				return GuildApplication{}, err
+			if _, err := guilds.LockTx(callContext, tx, guild.ID); err != nil {
+				return guilds.Application{}, err
 			}
-			return submitGuildApplication(callContext, tx, guild.ID, applicant)
+			return host.Guilds.SubmitApplicationTx(callContext, tx, guild.ID, applicant)
 		})
 	}
 
@@ -240,12 +242,12 @@ func TestPostgresGuildApplicationConcurrentAdmission(t *testing.T) {
 	}{{store, owner.ID, one.ID}, {peer, officer.ID, two.ID}} {
 		go func() {
 			<-start
-			results <- review.host.reviewGuildApplication(ctx, review.actor, guild.ID, review.id, "approve")
+			results <- review.host.Guilds.ReviewApplication(ctx, review.actor, guild.ID, review.id, "approve")
 		}()
 	}
 	close(start)
 	left, right := <-results, <-results
-	if !(left == nil && errors.Is(right, ErrConflict) || right == nil && errors.Is(left, ErrConflict)) {
+	if !(left == nil && errors.Is(right, guilds.ErrConflict) || right == nil && errors.Is(left, guilds.ErrConflict)) {
 		t.Fatalf("exactly one application should fill the final seat: %v and %v", left, right)
 	}
 	var size, approved, pending int

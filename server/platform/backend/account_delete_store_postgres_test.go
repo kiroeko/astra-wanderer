@@ -28,11 +28,11 @@ func TestPostgresAccountPurgePreservesSharedState(t *testing.T) {
 	}
 	execAccountPurgeFixture(t, store, `INSERT INTO party_members (party_id, account_id, member_instance) VALUES ($1, $2, $3)`,
 		party.ID, peer.AccountID, rand.Text())
-	guild, err := store.createGuild(ctx, target.AccountID, rand.Text(), true)
+	guild, err := store.Guilds.Create(ctx, target.AccountID, rand.Text(), true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.joinGuild(ctx, guild.ID, peer.AccountID); err != nil {
+	if _, err := store.Guilds.Join(ctx, guild.ID, peer.AccountID); err != nil {
 		t.Fatal(err)
 	}
 	execAccountPurgeFixture(t, store, `INSERT INTO chat_messages (sender_id, scope, channel_key, client_id, body)
@@ -83,7 +83,7 @@ func TestPostgresAccountPurgePreservesSharedState(t *testing.T) {
 	}
 	purge := func(game AccountPurgeGameData) error {
 		_, err := InTx(ctx, store, func(tx *sql.Tx) (struct{}, error) {
-			return struct{}{}, purgeAccountData(ctx, tx, target.AccountID, game)
+			return struct{}{}, store.purgeAccountData(ctx, tx, target.AccountID, game)
 		})
 		return err
 	}
@@ -182,7 +182,7 @@ func TestPostgresAccountPurgeFencesMatchAllocationAndRequeuesPeers(t *testing.T)
 	execAccountPurgeFixture(t, store, `UPDATE accounts SET deletion_requested_at = statement_timestamp() WHERE id = $1`, target.AccountID)
 	purge := func() error {
 		_, err := InTx(ctx, store, func(tx *sql.Tx) (struct{}, error) {
-			return struct{}{}, purgeAccountData(ctx, tx, target.AccountID, nil)
+			return struct{}{}, store.purgeAccountData(ctx, tx, target.AccountID, nil)
 		})
 		return err
 	}
@@ -228,7 +228,7 @@ func TestPostgresAccountPurgePreservesSurvivingMatchGrant(t *testing.T) {
 		VALUES ($1, $3, 0), ($2, $3, 1)`, target.AccountID, peer.AccountID, ticket)
 	execAccountPurgeFixture(t, store, `UPDATE accounts SET deletion_requested_at = statement_timestamp() WHERE id = $1`, target.AccountID)
 	if _, err := InTx(ctx, store, func(tx *sql.Tx) (struct{}, error) {
-		return struct{}{}, purgeAccountData(ctx, tx, target.AccountID, nil)
+		return struct{}{}, store.purgeAccountData(ctx, tx, target.AccountID, nil)
 	}); err != nil {
 		t.Fatal(err)
 	}

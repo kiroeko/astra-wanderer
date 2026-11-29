@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/community/guilds"
 )
 
 func TestPostgresFriendChatAndNotificationVisibility(t *testing.T) {
@@ -188,22 +190,22 @@ func TestPostgresGuildInvitesAndChatCursors(t *testing.T) {
 	defer cancel()
 	owner := roomTestSession(t, ctx, store, Player, "game")
 	member := roomTestSession(t, ctx, store, Player, "game")
-	guild, err := store.createGuild(ctx, owner.ID, "Fleet"+rand.Text()[:10], false)
+	guild, err := store.Guilds.Create(ctx, owner.ID, "Fleet"+rand.Text()[:10], false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.createGuild(ctx, member.ID, strings.ToLower(guild.Name), false); !errors.Is(err, ErrConflict) {
+	if _, err := store.Guilds.Create(ctx, member.ID, strings.ToLower(guild.Name), false); !errors.Is(err, guilds.ErrConflict) {
 		t.Fatalf("duplicate case-insensitive name: %v", err)
 	}
-	directory, err := store.guildDirectory(ctx, guildDirectoryFilter{search: guild.Name, minSize: 1, maxSize: 64}, "", 32)
-	if err != nil || !slices.ContainsFunc(directory.Guilds, func(item Guild) bool { return item.ID == guild.ID }) {
+	directory, err := store.Guilds.Directory(ctx, guilds.DirectoryFilter{Search: guild.Name, MinSize: 1, MaxSize: 64}, "", 32)
+	if err != nil || !slices.ContainsFunc(directory.Guilds, func(item guilds.Guild) bool { return item.ID == guild.ID }) {
 		t.Fatalf("guild directory: %+v, %v", directory, err)
 	}
-	if _, err := store.joinGuild(ctx, guild.ID, member.ID); !errors.Is(err, ErrForbidden) {
+	if _, err := store.Guilds.Join(ctx, guild.ID, member.ID); !errors.Is(err, guilds.ErrForbidden) {
 		t.Fatalf("private guild admitted an uninvited member: %v", err)
 	}
 	for range 2 {
-		if err := store.inviteGuild(ctx, guild.ID, owner.ID, member.ID); err != nil {
+		if err := store.Guilds.Invite(ctx, guild.ID, owner.ID, member.ID); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -212,16 +214,16 @@ func TestPostgresGuildInvitesAndChatCursors(t *testing.T) {
 		t.Fatalf("duplicate invite delivery: %+v, %v", notices, err)
 	}
 	for range 2 {
-		joined, err := store.joinGuild(ctx, guild.ID, member.ID)
+		joined, err := store.Guilds.Join(ctx, guild.ID, member.ID)
 		if err != nil || joined.Size != 2 {
 			t.Fatalf("join or retry: %+v, %v", joined, err)
 		}
 	}
-	if err := store.editGuildMember(ctx, guild.ID, owner.ID, member.ID, "officer"); err != nil {
+	if err := store.Guilds.EditMember(ctx, guild.ID, owner.ID, member.ID, "officer"); err != nil {
 		t.Fatal(err)
 	}
-	current, err := store.currentGuild(ctx, member.ID)
-	if err != nil || current == nil || !slices.ContainsFunc(current.Members, func(m GuildMember) bool {
+	current, err := store.Guilds.Current(ctx, member.ID)
+	if err != nil || current == nil || !slices.ContainsFunc(current.Members, func(m guilds.Member) bool {
 		return m.Account == member.ID && m.Role == "officer"
 	}) {
 		t.Fatalf("updated member: %+v, %v", current, err)
@@ -257,7 +259,7 @@ func TestPostgresGuildInvitesAndChatCursors(t *testing.T) {
 	if _, err := store.changeOwnChat(ctx, owner.ID, channel, math.MaxUint64, nil); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("unknown uint64 message: %v", err)
 	}
-	if err := store.editGuildMember(ctx, guild.ID, owner.ID, member.ID, ""); err != nil {
+	if err := store.Guilds.EditMember(ctx, guild.ID, owner.ID, member.ID, ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.chatHistory(ctx, member.ID, channel, "", latest.Newer, 2); !errors.Is(err, ErrForbidden) {

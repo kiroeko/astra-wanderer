@@ -16,12 +16,6 @@ func (s *Store) LookupTournaments(ctx context.Context, ids []string) ([]Tourname
 		FROM requested JOIN tournaments ON id = target_id`, scanTournament)
 }
 
-// LookupGuilds reads the public guild projection, including current member counts.
-func (s *Store) LookupGuilds(ctx context.Context, ids []string) ([]Guild, error) {
-	return lookupDefinitions(ctx, s, ids, validDefinitionID, guildView+`
-		JOIN requested ON g.id = target_id`, scanGuild)
-}
-
 func validDefinitionID(id string) bool { return ValidKey(id, 64) }
 
 // Lookup batches preserve first-requested order and omit missing definitions.
