@@ -180,7 +180,8 @@ func (r *Rooms) reserveLocalJoinCandidate(ctx context.Context, character Charact
 	candidates := make([]string, 0)
 	if !r.draining && r.LeaseActive() {
 		for id, item := range r.items {
-			if filter.matchesListing(item.definition, item.parentRoom) && item.room.MayReserveNewSeat(now) {
+			if item.control.pending.Load() != nil ||
+				filter.matchesListing(item.definition, item.parentRoom) && item.room.MayReserveNewSeat(now) {
 				candidates = append(candidates, id)
 			}
 		}

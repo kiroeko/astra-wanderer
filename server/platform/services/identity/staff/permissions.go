@@ -22,6 +22,7 @@ var permissionMinimums = map[string]identity.Role{
 	"rewards.read": identity.Operator, "rewards.retry": identity.Admin,
 	"purchases.read": identity.Operator, "purchases.reconcile": identity.Admin,
 	"rooms.read": identity.Moderator, "rooms.kick": identity.Moderator, "rooms.close": identity.Operator,
+	"rooms.resolve": identity.Admin,
 	"rooms.listing": identity.Operator, "rooms.admission": identity.Operator, "rooms.inspect": identity.Operator, "nodes.drain": identity.Operator, "nodes.placement": identity.Operator,
 	"metrics.read": identity.Operator, "hosts.config": identity.Operator, "hosts.profile": identity.Admin, "audit.read": identity.Operator, "chat.read": identity.Moderator, "chat.delete": identity.Moderator,
 	"chat.private": identity.Operator, "chat.purge": identity.Operator,

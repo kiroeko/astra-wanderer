@@ -52,5 +52,13 @@ func (a *API) registerRoomListingRoutes() {
 				return a.handleRoomControl(w, r, actor, kind)
 			})
 	}
+	a.operator("PATCH /v1/admin/rooms/{room}/policy", "rooms.admission",
+		func(w http.ResponseWriter, r *http.Request, actor Identity) error {
+			if err := a.authorizeOperator(r.Context(), actor, "rooms.listing"); err != nil {
+				return err
+			}
+			return a.handleRoomControl(w, r, actor, roomControlPolicy)
+		})
 	a.operator("GET /v1/admin/rooms/{room}/control-operations/{key}", "rooms.read", a.operatorRoomControlStatus)
+	a.registerRoomControlRecovery()
 }

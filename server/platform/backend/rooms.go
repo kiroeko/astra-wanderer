@@ -435,7 +435,12 @@ func (r *Rooms) withLocalOccupancy(view roomdirectory.RoomView) (roomdirectory.R
 		return roomdirectory.RoomView{}, ErrNotFound
 	}
 	// Keep the discovery data from the same SQL snapshot as the filter.
-	return r.withOccupancy(view, item.room), nil
+	live := item.room.Occupancy()
+	view.Connected, view.Reconnecting, view.Reserved = live.Connected, live.Reconnecting, live.Reserved
+	// Keep capacity, visibility and the reservation policy on the same
+	// committed directory snapshot while a new policy is installed locally.
+	view.Accepting = view.Accepting && !r.draining && r.LeaseActive()
+	return view, nil
 }
 
 func (r *Rooms) Draining() bool {
@@ -447,9 +452,15 @@ func (r *Rooms) Draining() bool {
 func (r *Rooms) view(item roomInstance) roomdirectory.RoomView {
 	definition := item.definition
 	definition.Labels = maps.Clone(definition.Labels)
-	return r.withOccupancy(roomdirectory.RoomView{
+	view := r.withOccupancy(roomdirectory.RoomView{
 		ID: item.room.Name(), CreateRoom: definition, Owner: item.owner, ParentRoom: item.parentRoom, WorldID: item.worldID, Node: r.node,
 	}, item.room)
+	if install := item.control.pending.Load(); install != nil {
+		view.Capacity = install.previous.Capacity
+		view.ReservationSeconds = install.previous.ReservationSeconds
+		view.Accepting = install.previous.Accepting && !r.draining && r.LeaseActive()
+	}
+	return view
 }
 
 func (r *Rooms) withOccupancy(view roomdirectory.RoomView, room *netcode.Room) roomdirectory.RoomView {
@@ -466,13 +477,11 @@ func (r *Rooms) Reserve(ctx context.Context, roomID string, characters []Charact
 }
 
 func (r *Rooms) reserve(ctx context.Context, roomID string, characters []Character, filter *JoinRoomFilter) ([]admission.Grant, error) {
-	if filter != nil {
-		release, err := r.lockRoomControl(ctx, roomID)
-		if err != nil {
-			return nil, err
-		}
-		defer release()
+	release, err := r.lockRoomControl(ctx, roomID)
+	if err != nil {
+		return nil, err
 	}
+	defer release()
 	r.admitMu.Lock()
 	defer r.admitMu.Unlock()
 	if err := ctx.Err(); err != nil {

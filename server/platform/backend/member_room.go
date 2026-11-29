@@ -225,7 +225,12 @@ func (r *Rooms) beginPassage(ctx context.Context, source placement, destination 
 	if err := r.checkModeAdmission(ctx, mode.Key); err != nil {
 		return admission.Grant{}, err
 	}
+	release, err := r.tryRoomControl(ctx, destination.ID)
+	if err != nil {
+		return admission.Grant{}, err
+	}
 	reserved, err := target.ReserveSeats(ctx, []netcode.Admission{targetAdmission}, 0)
+	release()
 	if err != nil {
 		return admission.Grant{}, err
 	}

@@ -266,6 +266,7 @@ func (r *Rooms) refreshOccupancy(ctx context.Context) error {
 			return nil
 		}
 		patches := make(map[string]roomdirectory.Occupancy, len(ids))
+		repair := ""
 		locked := make([]chan struct{}, 0, len(ids))
 		for _, id := range ids {
 			item, found := r.items[id]
@@ -274,6 +275,11 @@ func (r *Rooms) refreshOccupancy(ctx context.Context) error {
 			}
 			select {
 			case item.control.lock <- struct{}{}:
+				if item.control.pending.Load() != nil {
+					repair = id
+					<-item.control.lock
+					continue
+				}
 				locked = append(locked, item.control.lock)
 				patches[id] = roomdirectory.RoomOccupancy(r.withOccupancy(roomdirectory.RoomView{}, item.room))
 			default:
@@ -284,19 +290,25 @@ func (r *Rooms) refreshOccupancy(ctx context.Context) error {
 		// Resume beyond this attempt even if it consumes the deadline. The tail
 		// of a large directory should still refresh when an earlier batch is slow.
 		d.occupancyAfter = ids[len(ids)-1]
-		if len(patches) == 0 {
-			continue
+		if len(patches) != 0 {
+			_, err := InTx(ctx, d.store, func(tx *sql.Tx) (struct{}, error) {
+				// The database may still execute a cancelled statement. It can only
+				// publish this batch after a successful patch and explicit commit.
+				return struct{}{}, roomdirectory.PatchOccupancy(ctx, tx, d.node.ID, d.incarnation, patches)
+			})
+			for _, control := range locked {
+				<-control
+			}
+			if err != nil {
+				return err
+			}
 		}
-		_, err := InTx(ctx, d.store, func(tx *sql.Tx) (struct{}, error) {
-			// The database may still execute a cancelled statement. It can only
-			// publish this batch after a successful patch and explicit commit.
-			return struct{}{}, roomdirectory.PatchOccupancy(ctx, tx, d.node.ID, d.incarnation, patches)
-		})
-		for _, control := range locked {
-			<-control
-		}
-		if err != nil {
-			return err
+		if repair != "" {
+			work, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+			if release, err := r.lockRoomControl(work, repair); err == nil {
+				release()
+			}
+			cancel()
 		}
 	}
 	return nil
@@ -317,17 +329,17 @@ func (r *Rooms) publishControlledOccupancy(ctx context.Context, id string) (room
 		return view, err
 	}
 	_, err = InTx(ctx, r.directory.store, func(tx *sql.Tx) (struct{}, error) {
-		return struct{}{}, r.directory.publishOccupancyTx(ctx, tx, view, "")
+		return struct{}{}, r.directory.publishOccupancyTx(ctx, tx, view)
 	})
 	return view, err
 }
 
-func (d *roomDirectory) publishOccupancyTx(ctx context.Context, tx *sql.Tx, view roomdirectory.RoomView, operation string) error {
+func (d *roomDirectory) publishOccupancyTx(ctx context.Context, tx *sql.Tx, view roomdirectory.RoomView) error {
 	if err := d.lockControlledRoom(ctx, tx, view.ID); err != nil {
 		return err
 	}
-	return roomdirectory.PatchOccupancyForControl(ctx, tx, d.node.ID, d.incarnation,
-		map[string]roomdirectory.Occupancy{view.ID: roomdirectory.RoomOccupancy(view)}, operation)
+	return roomdirectory.PatchOccupancy(ctx, tx, d.node.ID, d.incarnation,
+		map[string]roomdirectory.Occupancy{view.ID: roomdirectory.RoomOccupancy(view)})
 }
 
 // Only the affected room row is held during a control write. Lease/authority

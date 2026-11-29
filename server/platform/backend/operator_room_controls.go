@@ -16,9 +16,11 @@ import (
 )
 
 const (
-	roomControlPending = "pending"
-	roomControlApplied = "applied"
-	roomControlStale   = "stale"
+	roomControlPending  = "pending"
+	roomControlApplied  = "applied"
+	roomControlCanceled = "cancelled"
+	roomControlStale    = "stale"
+	roomControlPolicy   = "policy"
 )
 
 var errRoomControlPending = &HTTPError{Status: http.StatusConflict, Code: "room_control_pending",
@@ -36,8 +38,11 @@ type roomControlReceipt struct {
 
 type roomControlRecord struct {
 	roomControlReceipt
+	actor     string
 	authority string
 	hash      []byte
+	input     roomPolicyUpdate
+	previous  roomControlPolicyView
 }
 
 type roomControlInput struct {
@@ -45,7 +50,35 @@ type roomControlInput struct {
 	listing   *roomdirectory.RoomListingUpdate
 }
 
+type roomPolicyUpdate struct {
+	Admission *RoomAdmissionUpdate             `json:"admission"`
+	Listing   *roomdirectory.RoomListingUpdate `json:"listing"`
+}
+
+func (input roomControlInput) policy() roomPolicyUpdate {
+	return roomPolicyUpdate{Admission: input.admission, Listing: input.listing}
+}
+
+func (update roomPolicyUpdate) input() roomControlInput {
+	return roomControlInput{admission: update.Admission, listing: update.Listing}
+}
+
+type roomControlPolicyView struct {
+	Capacity           int               `json:"capacity"`
+	Accepting          bool              `json:"accepting"`
+	ReservationSeconds int               `json:"reservation_seconds"`
+	Labels             map[string]string `json:"labels"`
+	Unlisted           bool              `json:"unlisted"`
+}
+
+func roomControlPolicyOf(view roomdirectory.RoomView) roomControlPolicyView {
+	return roomControlPolicyView{view.Capacity, view.Accepting, view.ReservationSeconds, view.Labels, view.Unlisted}
+}
+
 func (input roomControlInput) data() any {
+	if input.admission != nil && input.listing != nil {
+		return roomPolicyUpdate{Admission: input.admission, Listing: input.listing}
+	}
 	if input.admission != nil {
 		return input.admission
 	}
@@ -60,20 +93,36 @@ func (input roomControlInput) digest(room, kind string) ([32]byte, error) {
 	return sha256.Sum256(body), err
 }
 
+const roomControlColumns = `operation_id, request_key, room_id, control_kind, authority, revision,
+	actor_id, payload_hash, payload, previous_policy, applied_room, cancelled`
+
 func readRoomControl(ctx context.Context, db rowQuery, actor, key string, waitForCommit bool) (roomControlRecord, error) {
-	var record roomControlRecord
-	var applied []byte
-	query := `SELECT operation_id, request_key, room_id, control_kind, authority, revision, payload_hash, applied_room
-		FROM room_control_operations WHERE actor_id = $1 AND request_key = $2`
+	query := `SELECT ` + roomControlColumns + ` FROM room_control_operations WHERE actor_id = $1 AND request_key = $2`
 	if waitForCommit {
 		query += " FOR SHARE"
 	}
-	err := db.QueryRowContext(ctx, query, actor, key).Scan(&record.ID, &record.Key, &record.RoomID, &record.Kind,
-		&record.authority, &record.Revision, &record.hash, &applied)
+	return scanRoomControl(db.QueryRowContext(ctx, query, actor, key))
+}
+
+func scanRoomControl(row interface{ Scan(...any) error }) (roomControlRecord, error) {
+	var record roomControlRecord
+	var payload, previous, applied []byte
+	var cancelled bool
+	err := row.Scan(&record.ID, &record.Key, &record.RoomID, &record.Kind, &record.authority, &record.Revision,
+		&record.actor, &record.hash, &payload, &previous, &applied, &cancelled)
 	if err != nil {
 		return record, err
 	}
+	if err := json.Unmarshal(payload, &record.input); err != nil {
+		return record, err
+	}
+	if err := json.Unmarshal(previous, &record.previous); err != nil {
+		return record, err
+	}
 	record.Status = roomControlPending
+	if cancelled {
+		record.Status = roomControlCanceled
+	}
 	if applied != nil {
 		if err := json.Unmarshal(applied, &record.Room); err != nil {
 			return record, err
@@ -100,7 +149,7 @@ func (r *Rooms) controlStore() *Store {
 func requireNoPendingRoomControl(ctx context.Context, db rowQuery, room, authority string) error {
 	var pending bool
 	err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM room_control_operations
-		WHERE room_id = $1 AND authority = $2 AND applied_room IS NULL)`, room, authority).Scan(&pending)
+		WHERE room_id = $1 AND authority = $2 AND applied_room IS NULL AND NOT cancelled)`, room, authority).Scan(&pending)
 	if err != nil {
 		return err
 	}
@@ -110,17 +159,25 @@ func requireNoPendingRoomControl(ctx context.Context, db rowQuery, room, authori
 	return nil
 }
 
+func roomControlPermissions(kind string) []string {
+	if kind == roomControlPolicy {
+		return []string{"rooms.admission", "rooms.listing"}
+	}
+	return []string{"rooms." + kind}
+}
+
 func authorizeRoomControl(ctx context.Context, tx *sql.Tx, actor Identity, access [32]byte, kind string) error {
-	if err := requireOperatorPermissions(ctx, tx, actor, "rooms."+kind); err != nil {
+	if err := requireOperatorPermissions(ctx, tx, actor, roomControlPermissions(kind)...); err != nil {
 		return err
 	}
 	return lockAccessSession(ctx, tx, actor, access)
 }
 
 func (a *API) beginRoomControl(ctx context.Context, actor Identity, access [32]byte, room, kind, key string,
-	digest [32]byte,
+	digest [32]byte, input roomControlInput,
 ) (roomControlRecord, error) {
 	authority := a.rooms.controlAuthority()
+	before, roomErr := a.rooms.Get(room)
 	return InTx(ctx, a.store, func(tx *sql.Tx) (roomControlRecord, error) {
 		if err := authorizeRoomControl(ctx, tx, actor, access, kind); err != nil {
 			return roomControlRecord{}, err
@@ -155,12 +212,22 @@ func (a *API) beginRoomControl(ctx context.Context, actor Identity, access [32]b
 		if err := requireNoPendingRoomControl(ctx, tx, room, authority); err != nil {
 			return roomControlRecord{}, err
 		}
-		id := rand.Text()
+		if roomErr != nil {
+			return roomControlRecord{}, roomErr
+		}
+		payload, err := json.Marshal(input.policy())
+		if err != nil {
+			return roomControlRecord{}, err
+		}
+		previous, err := json.Marshal(roomControlPolicyOf(before))
+		if err != nil {
+			return roomControlRecord{}, err
+		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO room_control_operations
-			(operation_id, actor_id, request_key, room_id, control_kind, authority, revision, payload_hash)
+			(operation_id, actor_id, request_key, room_id, control_kind, authority, revision, payload_hash, payload, previous_policy)
 			VALUES ($1, $2, $3, $4::varchar, $5, $6::varchar, (
 				SELECT COALESCE(MAX(revision), 0) + 1 FROM room_control_operations WHERE room_id = $4::varchar AND authority = $6::varchar
-			), $7)`, id, actor.ID, key, room, kind, authority, digest[:])
+			), $7, $8, $9)`, rand.Text(), actor.ID, key, room, kind, authority, digest[:], payload, previous)
 		if err != nil {
 			return roomControlRecord{}, DuplicateRecord(err)
 		}
@@ -186,19 +253,14 @@ func (a *API) handleRoomControl(w http.ResponseWriter, request *http.Request, ac
 	if err == nil && (prior.RoomID != room || prior.Kind != kind) {
 		return ErrConflict
 	}
-	if prior.Status != roomControlApplied {
+	if prior.Status != roomControlApplied && prior.Status != roomControlCanceled {
 		if forwarded, err := a.routeOperatorRoom(w, request, room); forwarded || err != nil {
 			return err
 		}
 	}
 
-	var input roomControlInput
-	if kind == "admission" {
-		input.admission = new(RoomAdmissionUpdate)
-	} else {
-		input.listing = new(roomdirectory.RoomListingUpdate)
-	}
-	if err := ReadJSON(w, request, input.data()); err != nil {
+	input, err := readRoomControlInput(w, request, kind)
+	if err != nil {
 		return err
 	}
 	digest, err := input.digest(room, kind)
@@ -208,14 +270,14 @@ func (a *API) handleRoomControl(w http.ResponseWriter, request *http.Request, ac
 	if prior.ID != "" && !bytes.Equal(prior.hash, digest[:]) {
 		return ErrConflict
 	}
-	if prior.Status == roomControlApplied {
-		replay, err := a.beginRoomControl(ctx, actor, access, room, kind, key, digest)
+	if prior.Status == roomControlApplied || prior.Status == roomControlCanceled {
+		replay, err := a.beginRoomControl(ctx, actor, access, room, kind, key, digest, input)
 		if err != nil {
 			return err
 		}
 		// An applied receipt remains queryable even after the room closed.
-		// If its runtime is local, repair an unresolved listing install now.
-		if kind == "listing" && replay.authority == a.rooms.controlAuthority() {
+		// If its runtime is local, repair an unresolved install now.
+		if replay.authority == a.rooms.controlAuthority() {
 			if release, err := a.rooms.lockRoomControl(ctx, room); err == nil {
 				release()
 			}
@@ -232,109 +294,144 @@ func (a *API) handleRoomControl(w http.ResponseWriter, request *http.Request, ac
 	if err != nil {
 		return err
 	}
-	record, err := a.beginRoomControl(ctx, actor, access, room, kind, key, digest)
+	record, err := a.beginRoomControl(ctx, actor, access, room, kind, key, digest, input)
 	if err != nil {
 		return err
 	}
-	if record.Status == roomControlApplied {
+	if record.Status != roomControlPending {
 		return Respond(w, record.roomControlReceipt, nil)
 	}
 	// Keep the authoritative publication attempt alive if the HTTP response
 	// is interrupted. The durable operation remains retryable on failure.
 	work, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	defer cancel()
-	result, err := a.finishRoomControl(work, actor, access, record, runtime, input)
+	result, err := a.finishRoomControl(work, actor, access, record, runtime, nil)
 	return Respond(w, result, err)
 }
 
+func readRoomControlInput(w http.ResponseWriter, request *http.Request, kind string) (roomControlInput, error) {
+	var input roomControlInput
+	switch kind {
+	case roomControlPolicy:
+		var update roomPolicyUpdate
+		if err := ReadJSON(w, request, &update); err != nil {
+			return input, err
+		}
+		if update.Admission == nil || update.Listing == nil {
+			return input, ErrInvalid
+		}
+		return roomControlInput{admission: update.Admission, listing: update.Listing}, nil
+	case "admission":
+		input.admission = new(RoomAdmissionUpdate)
+	case "listing":
+		input.listing = new(roomdirectory.RoomListingUpdate)
+	}
+	return input, ReadJSON(w, request, input.data())
+}
+
 func (a *API) finishRoomControl(ctx context.Context, actor Identity, access [32]byte, record roomControlRecord,
-	runtime roomInstance, input roomControlInput,
+	runtime roomInstance, resolution *roomControlResolution,
 ) (roomControlReceipt, error) {
 	if !a.rooms.LeaseActive() {
 		return roomControlReceipt{}, roomdirectory.ErrUnavailable
-	}
-	if input.admission != nil {
-		if err := applyRoomAdmission(ctx, runtime, *input.admission); err != nil {
-			return roomControlReceipt{}, err
-		}
 	}
 	observed, err := a.rooms.Get(record.RoomID)
 	if err != nil {
 		return roomControlReceipt{}, err
 	}
-	view, err := a.commitRoomControl(ctx, actor, access, record, runtime, observed, input)
+	receipt, err := a.commitRoomControl(ctx, actor, access, record, runtime, observed, resolution)
 	if err != nil {
 		return roomControlReceipt{}, err
 	}
-	if input.listing != nil {
-		a.rooms.installRoomListing(record.RoomID, runtime, view.CreateRoom)
-		runtime.control.pendingListing = nil
+	if receipt.Room != nil {
+		if err := a.rooms.installRoomControl(ctx, record.RoomID, runtime, *receipt.Room, record.input.Admission); err != nil {
+			return roomControlReceipt{}, err
+		}
 	}
-	record.Status, record.Room = roomControlApplied, &view
-	return record.roomControlReceipt, nil
+	return receipt, nil
 }
 
 // The directory projection, audit and immutable receipt commit together.
 // The caller holds the room's control gate.
 func (a *API) commitRoomControl(ctx context.Context, actor Identity, access [32]byte, record roomControlRecord,
-	runtime roomInstance, observed roomdirectory.RoomView, input roomControlInput,
-) (roomdirectory.RoomView, error) {
-	return InTx(ctx, a.store, func(tx *sql.Tx) (roomdirectory.RoomView, error) {
+	runtime roomInstance, observed roomdirectory.RoomView, resolution *roomControlResolution,
+) (roomControlReceipt, error) {
+	input := record.input.input()
+	return InTx(ctx, a.store, func(tx *sql.Tx) (roomControlReceipt, error) {
 		if err := authorizeRoomControl(ctx, tx, actor, access, record.Kind); err != nil {
-			return roomdirectory.RoomView{}, err
+			return roomControlReceipt{}, err
+		}
+		if resolution != nil {
+			if err := requireOperatorPermissions(ctx, tx, actor, "rooms.read", "rooms.resolve"); err != nil {
+				return roomControlReceipt{}, err
+			}
 		}
 		var outstanding string
 		err := tx.QueryRowContext(ctx, `SELECT operation_id FROM room_control_operations WHERE room_id = $1 AND authority = $2
 			ORDER BY revision DESC LIMIT 1 FOR UPDATE`, record.RoomID, record.authority).Scan(&outstanding)
 		if err != nil {
-			return roomdirectory.RoomView{}, err
+			return roomControlReceipt{}, err
 		}
 		if outstanding != record.ID {
-			return roomdirectory.RoomView{}, ErrConflict
+			return roomControlReceipt{}, ErrConflict
 		}
 		directory := a.rooms.directory
 		if directory != nil {
 			if err := directory.lockControlledRoom(ctx, tx, record.RoomID); err != nil {
-				return roomdirectory.RoomView{}, err
+				return roomControlReceipt{}, err
 			}
 		}
-		if err := writeCompletedAudit(ctx, tx, actor.ID, "room_"+record.Kind, record.RoomID, struct {
-			Operation string `json:"operation_id"`
-			Key       string `json:"request_key"`
-			Input     any    `json:"input"`
-		}{record.ID, record.Key, input.data()}); err != nil {
-			return roomdirectory.RoomView{}, err
+		action := "room_" + record.Kind
+		cancel := resolution != nil && resolution.Action == "cancel"
+		if cancel {
+			action = "room_control_cancel"
 		}
-		view, err := a.rooms.publishRoomControlTx(ctx, tx, observed, input, record.ID)
-		if err != nil {
-			return roomdirectory.RoomView{}, err
+		if err := writeCompletedAudit(ctx, tx, actor.ID, action, record.RoomID, struct {
+			Operation   string                 `json:"operation_id"`
+			Key         string                 `json:"request_key"`
+			RequestedBy string                 `json:"requested_by"`
+			Input       any                    `json:"input"`
+			Resolution  *roomControlResolution `json:"resolution,omitempty"`
+		}{record.ID, record.Key, record.actor, input.data(), resolution}); err != nil {
+			return roomControlReceipt{}, err
+		}
+		var body []byte
+		record.Status = roomControlCanceled
+		if !cancel {
+			view, err := a.rooms.publishRoomControlTx(ctx, tx, observed, input)
+			if err != nil {
+				return roomControlReceipt{}, err
+			}
+			body, err = json.Marshal(view)
+			if err != nil {
+				return roomControlReceipt{}, err
+			}
+			record.Status, record.Room = roomControlApplied, &view
 		}
 		// Check the live authority again after any blocked projection/audit.
 		if directory != nil {
 			if err := directory.lockControlledRoom(ctx, tx, record.RoomID); err != nil {
-				return roomdirectory.RoomView{}, err
+				return roomControlReceipt{}, err
 			}
 		}
-		body, err := json.Marshal(view)
+		result, err := tx.ExecContext(ctx, `UPDATE room_control_operations SET applied_room = $2, cancelled = $3
+			WHERE operation_id = $1 AND applied_room IS NULL AND NOT cancelled`, record.ID, body, cancel)
 		if err != nil {
-			return roomdirectory.RoomView{}, err
-		}
-		result, err := tx.ExecContext(ctx, `UPDATE room_control_operations SET applied_room = $3
-			WHERE actor_id = $1 AND request_key = $2 AND applied_room IS NULL`, actor.ID, record.Key, body)
-		if err != nil {
-			return roomdirectory.RoomView{}, err
+			return roomControlReceipt{}, err
 		}
 		count, err := result.RowsAffected()
 		if err != nil {
-			return roomdirectory.RoomView{}, err
+			return roomControlReceipt{}, err
 		}
 		if count != 1 {
-			return roomdirectory.RoomView{}, ErrConflict
+			return roomControlReceipt{}, ErrConflict
 		}
-		if input.listing != nil {
-			runtime.control.pendingListing = &roomListingInstallation{actor: actor.ID, key: record.Key}
+		if !cancel {
+			runtime.control.pending.Store(&roomControlInstallation{
+				actor: record.actor, key: record.Key, admission: input.admission, previous: roomdirectory.RoomOccupancy(observed),
+			})
 		}
-		return view, nil
+		return record.roomControlReceipt, nil
 	})
 }
 
@@ -352,7 +449,8 @@ func (a *API) operatorRoomControlStatus(w http.ResponseWriter, request *http.Req
 		if err != nil {
 			return roomControlRecord{}, err
 		}
-		if err := requireOperatorPermissions(ctx, tx, actor, "rooms.read", "rooms."+record.Kind); err != nil {
+		required := append([]string{"rooms.read"}, roomControlPermissions(record.Kind)...)
+		if err := requireOperatorPermissions(ctx, tx, actor, required...); err != nil {
 			return roomControlRecord{}, err
 		}
 		if record.Status == roomControlPending && record.authority != "" {
