@@ -31,6 +31,18 @@ python -B -u server/scripts/profile_rooms.py --scenario farm --rooms 1 --seats 3
 
 完整的八人战斗、掉落、传送与存档流程可继续用 `profile_expedition.py` 单独验收。[通用压测入口](../../server/scripts/profile_rooms.py) · [八人探索验收](../network/QUALITY.md#八人探索与可见字段容量)
 
+### 战斗、移动与共享写入混合验收
+
+`--scenario mixed` 在同一宿主轮流分配演练、远征和农场房间。演练持续近战，远征负责持续移动，农场通过真实接口种植采收并逐席确认记录已落到客户端。每个席位记录最近 1,024 份输入和动作确认，包含 Actor、权威代次、输入或动作序号、对应 tick 与排队到收到权威结果的毫秒数。报告还包含按玩法统计的 p95、p99、房间步进分布、进程资源和 PostgreSQL 计数。`--redis-fault-seconds` 可在仅供测试的 Redis 连接上制造断流，`--rebuild resume` 在同一测量窗口再次发起原席续接。
+
+```powershell
+python -B -u server/scripts/profile_rooms.py --scenario mixed --rooms 9 --seats 2 --seconds 180 --arrival-ms 140 --rebuild resume --redis-fault-seconds 3 --cpus '4,6' --output "$env:TEMP/astra-mixed-profile.json"
+```
+
+动作回执样本包含权威接受和拒绝，原始记录包含结果。窗口以客户端采样为准。原生可靠队列内部的排队时间仍需独立采样。演练房容量默认两席，混合负载的统一席位数须能为每种玩法分配。[逐层指标口径](../network/QUALITY.md) · [负载报告入口](../../server/scripts/profile_rooms.py)
+
+2026-11-29 在 Windows 本机回环限制 Go 宿主使用两个逻辑 CPU，九房十八席混跑 180 秒。Redis 两条连接在第 45 秒断开约 3 秒，全部席位随后完成一次原席续接。共收到 64,790 份快照和 35,108 次权威输入推进。演练 2,154 份近战回执的 p95 为 22 ms，p99 为 27 ms。三个玩法的输入确认 p99 为 58–59 ms。97,241 个步进样本的 p99 所在直方图区间上界为 0.05 ms，Go 宿主峰值工作集为 71.5 MiB。PostgreSQL 跑在本机隔离容器，实际云机、热点机关数量与跨机器延迟按目标环境测量。
+
 ## 房间目录规模验收
 
 在真实 PostgreSQL 17 中分别写入 1,000 和 10,000 条目录记录，混合公开房、各玩家私密房、子房间、过期宿主、满房和锁房。用独立的内存结果逐页核对身份、筛选、排序与同名同人数时的房间 ID 顺序。每种查询串行测量 100 次，另取 PostgreSQL 的 `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)`。下表是万条目录的本机结果，单位为毫秒。[查询及可见性回归](../../server/platform/backend/room_directory_scale_postgres_test.go)

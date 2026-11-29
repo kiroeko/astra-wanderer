@@ -41,7 +41,7 @@ internal sealed class RoomLoad
         RoomLoad? run = null;
         try
         {
-            if (args.Length != 7 || args[2] is not ("expedition" or "farm") ||
+            if (args.Length != 7 || args[2] is not ("expedition" or "farm" or "arena") ||
                 !int.TryParse(args[3], NumberStyles.None, CultureInfo.InvariantCulture, out var count) || count is < 1 or > 64 ||
                 !int.TryParse(args[4], NumberStyles.None, CultureInfo.InvariantCulture, out var arrival) || arrival > 60_000 ||
                 args[5] is not ("0" or "1") ||
@@ -408,7 +408,7 @@ internal sealed class RoomLoad
     private async Task PumpAsync()
     {
         foreach (var seat in _seats)
-            seat.Pump(_clock.ElapsedMilliseconds, _drive, _mode == "expedition");
+            seat.Pump(_clock.ElapsedMilliseconds, _drive, _mode);
         await Task.Delay(5);
     }
 
@@ -456,7 +456,13 @@ internal sealed class RoomLoad
     }
 
     private sealed record Measurements(int Seat, long Snapshots, ulong Inputs, long Movements, long RecordChanges,
-        ApplicationTraffic Traffic);
+        ApplicationTraffic Traffic)
+    {
+        public LatencySample[] Confirmations { get; init; } = [];
+    }
+
+    private sealed record LatencySample(string Kind, uint Actor, string? Authority, ulong Sequence, ulong Tick,
+        long StartedMs, long DurationMs, string? Result);
 
     private sealed class Seat(BackendClient api, int number) : IDisposable
     {
@@ -473,6 +479,11 @@ internal sealed class RoomLoad
         private ulong _inputs, _lastInputAck;
         private Position? _lastPosition;
         private Measurements _start = new(number, 0, 0, 0, 0, default);
+        private readonly Queue<LatencySample> _confirmations = new();
+        private (ulong Sequence, long Started) _inputProbe, _actionProbe;
+        private long _pumpTime, _measureStarted, _nextInputProbe, _nextActionProbe;
+        private string? _authority;
+        private bool _measuring;
 
         public async Task RegisterAsync(CancellationToken stop)
         {
@@ -484,6 +495,7 @@ internal sealed class RoomLoad
         public void Connect(BackendGrant grant, bool invalidTicket)
         {
             var node = grant.Room.Node;
+            _authority = grant.AuthorityGeneration;
             Client = new(new ClientOptions { AllowDirectIp = node.DirectIp, ExpectedUdpHost = node.DirectIp ? null : node.UdpIdentity, Map = grant.Map });
             Client.AuthorityUpdated += Observe;
             var ticket = grant.GetTicketBytes();
@@ -492,14 +504,14 @@ internal sealed class RoomLoad
             Client.Connect(node.Udp, grant.Room.Id, ticket);
         }
 
-        public void Pump(long milliseconds, bool drive, bool expedition)
+        public void Pump(long milliseconds, bool drive, string mode)
         {
             if (Client is not { } client)
                 return;
             var direction = default(MoveDirection);
             if (drive && client.State == ClientState.Active)
             {
-                if (expedition && _lastPosition is { } position)
+                if (mode == "expedition" && _lastPosition is { } position)
                 {
                     // Sweep near camp so every seat keeps producing movement without winding into blockers.
                     var targetX = (milliseconds / 430 + Number) % 2 == 0 ? -1100 : 100;
@@ -507,16 +519,48 @@ internal sealed class RoomLoad
                     direction = new(Math.Abs(targetX - position.X) > 120 ? Math.Sign(targetX - position.X) : 0,
                         Math.Abs(targetZ - position.Z) > 120 ? Math.Sign(targetZ - position.Z) : 0);
                 }
-                if (milliseconds >= _nextStep && client.TryQueueStepInput(client.PredictedTick, [0x21], out _))
+                else if (mode == "arena" && _lastPosition is { } actor)
+                {
+                    direction = new(Math.Abs(actor.X) > 220 ? -Math.Sign(actor.X) : 0, 0);
+                    if (_measuring && _actionProbe.Sequence == 0 && milliseconds >= _nextActionProbe &&
+                        client.TryQueueAction(1, [], out var action))
+                    {
+                        _actionProbe = (action, milliseconds);
+                        _nextActionProbe = milliseconds + 500;
+                    }
+                }
+                if (milliseconds >= _nextStep && client.TryQueueStepInput(client.PredictedTick, [0x21], out var input))
+                {
                     _nextStep = milliseconds + 90;
+                    if (_measuring && _inputProbe.Sequence == 0 && milliseconds >= _nextInputProbe)
+                    {
+                        _inputProbe = (input, milliseconds);
+                        _nextInputProbe = milliseconds + 1000;
+                    }
+                }
             }
+            _pumpTime = milliseconds;
             client.Update(direction);
+            if (_actionProbe.Sequence != 0)
+                foreach (var result in client.Results)
+                {
+                    if (result.Sequence != _actionProbe.Sequence)
+                        continue;
+                    Record("action", _actionProbe, result.Tick, result.Code.ToString());
+                    _actionProbe = default;
+                    break;
+                }
             if (ExpectActive && client.State is ClientState.Failed or ClientState.Disconnected)
                 throw new LoadFailure(NetworkCode(client), Number);
         }
 
         private void Observe(AuthorityUpdate update)
         {
+            if (_inputProbe.Sequence != 0 && update.ConsumedInputSequence >= _inputProbe.Sequence)
+            {
+                Record("input", _inputProbe, update.Tick, null);
+                _inputProbe = default;
+            }
             if (update.Stream == AuthorityStream.Records)
             {
                 if (!update.Baseline)
@@ -553,14 +597,27 @@ internal sealed class RoomLoad
         private Measurements Totals() => new(Number, _snapshots, _inputs, _movements, _recordChanges,
             _traffic.Total(Client?.ApplicationTraffic ?? default));
 
-        public void MeasureFromNow() => _start = Totals();
+        public void MeasureFromNow()
+        {
+            _start = Totals();
+            _measureStarted = _pumpTime;
+            _measuring = true;
+        }
+
+        private void Record(string kind, (ulong Sequence, long Started) probe, ulong tick, string? result)
+        {
+            if (_confirmations.Count == 1024)
+                _confirmations.Dequeue();
+            _confirmations.Enqueue(new(kind, Client!.ActorId, _authority, probe.Sequence, tick,
+                probe.Started - _measureStarted, _pumpTime - probe.Started, result));
+        }
 
         public Measurements Measurement()
         {
             var current = Totals();
             return new(Number, current.Snapshots - _start.Snapshots, current.Inputs - _start.Inputs,
                 current.Movements - _start.Movements, current.RecordChanges - _start.RecordChanges,
-                TrafficDelta.Subtract(current.Traffic, _start.Traffic));
+                TrafficDelta.Subtract(current.Traffic, _start.Traffic)) { Confirmations = _confirmations.ToArray() };
         }
 
         public void DetachClient()
@@ -572,6 +629,7 @@ internal sealed class RoomLoad
             _traffic.Add(client.ApplicationTraffic);
             Client = null;
             _lastInputAck = 0;
+            _inputProbe = _actionProbe = default;
         }
 
         public void Dispose()

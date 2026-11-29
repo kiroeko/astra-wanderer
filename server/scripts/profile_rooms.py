@@ -20,11 +20,13 @@ import time
 import psutil
 
 from postgres_scenarios import SERVER, game_host, provision_admin, request
+from postgres_live_recovery import tcp_gate
 from profile_expedition import (
     container_snapshot, cpu_list, histogram, postgres_snapshot, reading,
     stop_process, summarize, tick_result,
 )
 from test_postgresql import docker_command, temporary_postgresql, temporary_workspace
+from redis_live_recovery import temporary_redis
 
 
 EVENT_PREFIX = "LOAD "
@@ -73,13 +75,15 @@ def distribution(values):
         return {"count": 0}
     return dict(count=len(ordered), minimum=round(ordered[0], 3), maximum=round(ordered[-1], 3),
                 p50=round(ordered[math.ceil(len(ordered) * .5) - 1], 3),
-                p95=round(ordered[math.ceil(len(ordered) * .95) - 1], 3))
+                p95=round(ordered[math.ceil(len(ordered) * .95) - 1], 3),
+                p99=round(ordered[math.ceil(len(ordered) * .99) - 1], 3))
 
 
 @dataclass
 class Worker:
     index: int
     process: subprocess.Popen
+    mode: str
     registered: int = 0
     ready: dict | None = None
     started: bool = False
@@ -144,11 +148,12 @@ class LoadDriver:
 
     def open_workers(self, origin, sdk, env, stack):
         for index in range(1, self.args.rooms + 1):
-            process = subprocess.Popen(["dotnet", sdk, "room-load", origin, self.args.scenario, str(self.args.seats),
+            mode = self.args.scenario if self.args.scenario != "mixed" else ("arena", "expedition", "farm")[(index - 1) % 3]
+            process = subprocess.Popen(["dotnet", sdk, "room-load", origin, mode, str(self.args.seats),
                                         str(self.args.arrival_ms), str(int(self.args.fail_first)), str(index)], stdin=subprocess.PIPE,
                                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8", errors="replace",
                                        creationflags=subprocess.CREATE_NO_WINDOW, env=env)
-            worker = Worker(index, process)
+            worker = Worker(index, process, mode)
             worker.reader = threading.Thread(target=read_events, args=(worker, self.incoming), daemon=True)
             self.workers.append(worker)
             worker.reader.start()
@@ -206,7 +211,16 @@ class LoadDriver:
                         keys = ("seat", *SEAT_COUNTERS)
                         if not isinstance(seat, dict) or not all(name in seat for name in keys):
                             raise ValueError("invalid seat counters")
-                        rows.append({**{name: integer(seat[name]) for name in keys}, "traffic": metrics_row(seat.get("traffic"), TRAFFIC_KEYS)})
+                        samples = seat.get("confirmations")
+                        if not isinstance(samples, list) or len(samples) > 1024 or not all(
+                                sample["kind"] in ("input", "action") and integer(sample["actor"]) > 0
+                                and (sample.get("authority") is None or key(sample["authority"]))
+                                and integer(sample["sequence"]) > 0 and integer(sample["tick"]) > 0
+                                and milliseconds(sample["started_ms"]) >= 0 and milliseconds(sample["duration_ms"]) >= 0
+                                and (sample.get("result") is None or key(sample["result"])) for sample in samples):
+                            raise ValueError("invalid confirmation timings")
+                        rows.append({**{name: integer(seat[name]) for name in keys}, "traffic": metrics_row(seat.get("traffic"), TRAFFIC_KEYS),
+                                     "confirmations": samples})
                     if len(rows) != self.args.seats or {row["seat"] for row in rows} != set(range(1, self.args.seats + 1)):
                         self.fail("stop", "result_seat_count", worker)
                     worker.result = dict(room_id=room, elapsed_ms=milliseconds(event.get("elapsed_ms")), seats=rows)
@@ -219,7 +233,7 @@ class LoadDriver:
                     self.fail(key(event.get("stage")), key(event.get("code")), worker, **extra)
                 case _:
                     raise ValueError("unknown event")
-        except (ValueError, TypeError, OverflowError):
+        except (KeyError, ValueError, TypeError, OverflowError):
             self.fail("protocol", "invalid_sdk_event", worker)
 
     def poll(self, timeout=0):
@@ -315,7 +329,7 @@ class LoadDriver:
         rooms = []
         for worker in self.workers:
             attempts = sorted(worker.attempts.values(), key=lambda row: (row["started_ms"], row["seat"], row["phase"]))
-            rooms.append({"room_index": worker.index, "registered": worker.registered, "ready": worker.ready,
+            rooms.append({"room_index": worker.index, "mode": worker.mode, "registered": worker.registered, "ready": worker.ready,
                           "started": worker.started, "completed_rebuilds": sorted(worker.phases), "attempts": attempts,
                           "result": worker.result, "left": worker.left, "failures": worker.failures,
                           "exit_code": worker.process.poll()})
@@ -349,6 +363,13 @@ class LoadDriver:
                               "measurement_elapsed_ms": distribution(result["elapsed_ms"] for result in results),
                               **{name: sum(seat[name] for seat in seats) for name in SEAT_COUNTERS},
                               "application_traffic": {name: sum(seat["traffic"][name] for seat in seats) for name in TRAFFIC_KEYS}}
+        for kind in ("input", "action"):
+            latencies = {worker.mode: [] for worker in self.workers}
+            for worker in self.workers:
+                if worker.result:
+                    latencies[worker.mode].extend(sample["duration_ms"] for seat in worker.result["seats"]
+                                                   for sample in seat["confirmations"] if sample["kind"] == kind)
+            self.report["sdk"][kind + "_confirmation_ms"] = {mode: distribution(values) for mode, values in sorted(latencies.items())}
 
 
 def room_metrics(origin, token):
@@ -458,7 +479,7 @@ def stop_measurement(driver, origin, host, observer_token, database, samples, be
                     driver.fail("leave", "timeout", worker)
 
 
-def measure(driver, origin, host, observer_token, database):
+def measure(driver, origin, host, observer_token, database, redis_gate):
     args = driver.args
     begin = boundaries(driver, origin, observer_token, database, "begin")
     started = time.monotonic()
@@ -477,8 +498,23 @@ def measure(driver, origin, host, observer_token, database):
         if not driver.phase("start", lambda worker: worker.started, 10):
             raise ProfileStopped()
         rebuilds = {"none": (), "resume": ("resume",), "fresh": ("fresh",), "both": ("resume", "fresh")}[args.rebuild]
-        for index, rebuild in enumerate(rebuilds, 1):
-            driver.wait_until(started + args.seconds * index / (len(rebuilds) + 1), rebuild)
+        schedule = [(args.seconds * index / (len(rebuilds) + 1), phase) for index, phase in enumerate(rebuilds, 1)]
+        if redis_gate is not None:
+            schedule.append((args.seconds / 4, "redis_outage"))
+        for offset, rebuild in sorted(schedule):
+            driver.wait_until(started + offset, rebuild)
+            if rebuild == "redis_outage":
+                cut = time.monotonic()
+                try:
+                    closed = redis_gate.disconnect()
+                    driver.wait_until(cut + args.redis_fault_seconds, rebuild)
+                finally:
+                    rejected = redis_gate.reconnect()
+                driver.report["redis_outage"] = {"started_seconds": round(cut - started, 3), "elapsed_seconds": round(time.monotonic() - cut, 3),
+                                                  "closed_connections": closed, "denied_dials": rejected}
+                if closed == 0:
+                    driver.fail(rebuild, "no_redis_connection")
+                continue
             if not driver.phase(rebuild, lambda worker: rebuild in worker.phases, 35):
                 raise ProfileStopped()
         driver.wait_until(started + args.seconds, "measurement")
@@ -497,16 +533,23 @@ def run_profile(args, report):
             subprocess.run(["dotnet", "build", SERVER.parent / "client/network/Astra.Network.Tests", "-c", "Release",
                             "--nologo", "-o", sdk.parent, f"-p:AstraNativeDll={args.native}"], check=True, timeout=120, stdout=sys.stderr)
             stage = "postgresql"
-            with temporary_postgresql(docker_command(args.wsl_distro), args.image) as database:
+            with ExitStack() as infrastructure:
+                docker = docker_command(args.wsl_distro)
+                database = infrastructure.enter_context(temporary_postgresql(docker, args.image))
+                redis = infrastructure.enter_context(temporary_redis(docker)) if args.redis_fault_seconds > 0 else None
+                redis_gate = infrastructure.enter_context(tcp_gate(redis.port)) if redis is not None else None
                 config = directory / "isolated.json"
-                config.write_text(json.dumps({
+                settings = {
                     "format_version": 1, "database": {"dsn": database.dsn},
                     "host": {"cluster_key": secrets.token_hex(32), "effect_journal_directory": str(directory / "effects")},
                     "guest_auth_enabled": True, "smtp": {"enabled": False}, "steam": {"enabled": False},
                     "gameplay": {"character_templates": [{"key": "vanguard", "name": "Load runner", "initial": {
                         "level": 1, "attributes": {"max_health": 8000, "move_units_per_tick": 80,
                                                   "attack_damage": 1, "attack_range": 1000}}}]},
-                }), encoding="utf-8")
+                }
+                if redis_gate is not None:
+                    settings["redis"] = {"url": redis.url_for(redis_gate.server_address[1])}
+                config.write_text(json.dumps(settings), encoding="utf-8")
                 env = dict(os.environ)
                 if args.cpus:
                     env["GOMAXPROCS"] = str(len(args.cpus))
@@ -534,7 +577,7 @@ def run_profile(args, report):
                     stage = "join"
                     driver.join()
                     stage = "measurement"
-                    measure(driver, origin, host, observer_token, database)
+                    measure(driver, origin, host, observer_token, database, redis_gate)
     except ProfileStopped:
         pass
     except RUN_ERRORS as error:
@@ -547,13 +590,14 @@ def run_profile(args, report):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--scenario", choices=("expedition", "farm"), required=True)
+    parser.add_argument("--scenario", choices=("expedition", "farm", "arena", "mixed"), required=True)
     parser.add_argument("--rooms", type=int, default=1)
     parser.add_argument("--seats", type=int, default=3, help="requested seats per room")
     parser.add_argument("--seconds", type=int, default=30)
     parser.add_argument("--arrival-ms", type=int, default=250, help="pause before each additional seat's first join, up to 60,000 ms")
     parser.add_argument("--fail-first", action="store_true", help="exercise one rejected first join and its retry per room")
     parser.add_argument("--rebuild", choices=("none", "resume", "fresh", "both"), default="none")
+    parser.add_argument("--redis-fault-seconds", type=float, default=0, help="disconnect a disposable Redis during the measurement")
     parser.add_argument("--wsl-distro", help="run Docker from this WSL distribution")
     parser.add_argument("--native", type=Path, default=SERVER / "out/bridge/Release/astra_native.dll")
     parser.add_argument("--image", default="postgres:17-bookworm")
@@ -565,6 +609,10 @@ def main():
         parser.error("the managed GNS load clients require Windows x64")
     if not (1 <= args.rooms <= 64 and 1 <= args.seats <= 64 and args.seconds > 0 and 0 <= args.arrival_ms <= 60_000):
         parser.error("use 1-64 rooms and seats, positive seconds, and an arrival delay of 0-60,000 milliseconds")
+    if args.scenario == "mixed" and args.rooms < 3:
+        parser.error("mixed load requires at least three rooms for arena, expedition and farm")
+    if not 0 <= args.redis_fault_seconds <= args.seconds / 16:
+        parser.error("Redis disruption must fit between workload phases")
     available = set(psutil.Process().cpu_affinity())
     host_cpus, client_cpus = set(args.cpus or []), set(args.client_cpus or [])
     if not (host_cpus | client_cpus) <= available or host_cpus & client_cpus:
@@ -580,12 +628,14 @@ def main():
         "format_version": 1, "complete": False, "scenario": args.scenario,
         "requested": {"rooms": args.rooms, "seats_per_room": args.seats, "total_seats": args.rooms * args.seats,
                       "seconds": args.seconds, "arrival_ms": args.arrival_ms, "fail_first": args.fail_first, "rebuild": args.rebuild,
+                      "redis_fault_seconds": args.redis_fault_seconds,
                       "client_logical_cpus": args.client_cpus, "recording": False},
         "measurement_scope": {
             "arrival": "join commands to ready barrier; excludes registration and login; attempt offsets use each worker's join command",
             "resources": "single host and disposable PostgreSQL; each counter uses its reported sample interval, with rooms retained at both boundaries",
             "sdk_traffic": "GNS-accepted sends and received complete Astra application messages, excluding HTTP, native headers and retransmissions",
             "sdk_duration": "per-room start to stop; resource sampling also includes time spent crossing those barriers",
+            "confirmations": "up to 1,024 recent samples per seat; client queue to observed authority tick or action receipt",
             "postgresql_counters": "database activity plus instance WAL; container CPU and memory include background work and tmpfs",
         },
         "arrival": {"observed_seconds": None}, "resources": None, "failures": [],

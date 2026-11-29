@@ -94,7 +94,7 @@ URL 未配置或 Redis 不可用时，宿主每 750 毫秒按需从 PostgreSQL �
 
 ### 联机发布产物校验
 
-正式联机发布可在 `host` 中配置 `release_artifacts`。用 `Get-FileHash -Algorithm SHA256` 计算将要实际部署的 `astra.exe`、房间宿主的 `astra_native.dll` 和各客户端包内 `astra-release.json` 的摘要，填入 64 位小写十六进制字符串。`host.release` 使用导出客户端时的发布键。同一发布的各节点填相同的客户端清单集合，每台节点填其平台对应的服务端和原生库摘要。纯匹配节点只校验服务端程序。
+正式联机发布可在 `host` 中配置 `release_artifacts`。用 `Get-FileHash -Algorithm SHA256` 计算将要实际部署的 `astra.exe`、房间宿主的 `astra_native.dll` 和各客户端包内 `astra-release.json` 的摘要，填入 64 个字符的小写十六进制摘要。`host.release` 使用导出客户端时的发布键。同一发布的各节点填相同的客户端清单集合，每台节点填其平台对应的服务端和原生库摘要。纯匹配节点只校验服务端程序。
 
 ```json
 {
@@ -107,7 +107,7 @@ URL 未配置或 Redis 不可用时，宿主每 750 毫秒按需从 PostgreSQL �
 }
 ```
 
-使用已经打包的 `astra.exe check-config` 预检。`serve` 会在监听前校验同一批产物。游戏客户端校验本地安装包后报送清单摘要。服务端按已配置的清单允许登录和游戏 API，包括发席和远程发席。摘要不匹配时返回 `409 client_release_mismatch`。运营凭 `hosts.config` 可以在「宿主启动配置」或 `GET /v1/admin/host/config?node=节点ID` 核对各节点验证过的摘要。发布校验用于发现错包和保证部署一致，连接安全沿用账号令牌、票据和签名 GNS。
+使用已经打包的 `astra.exe check-config` 预检。`serve` 会在监听前校验同一批产物。游戏客户端校验本地安装包后报送清单摘要。服务端在账号密码登录和需要游戏会话的 API 校验摘要，包括发席和远程发席。摘要不匹配时返回 `409 client_release_mismatch`。运营凭 `hosts.config` 可以在「宿主启动配置」或 `GET /v1/admin/host/config?node=节点ID` 核对各节点验证过的摘要。发布校验用于发现错包和保证部署一致，连接安全沿用账号令牌、票据和签名 GNS。
 
 切换发布时先排空旧宿主，再切换登录入口与房间流量。匹配和接管按玩法指纹分隔。可用 `python -B -u server/scripts/test_postgresql.py --release-client <已解压的客户端目录> -- ./game/catalog -run '^TestRealtimeFingerprint'` 验证真实 Windows 包、混用原生库和发席前拒绝。[独立客户端导出](../client/README.md#独立联机发布包)
 
