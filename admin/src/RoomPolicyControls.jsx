@@ -119,7 +119,7 @@ export function RoomPolicyControls({ roomPath, room, can, action, api, refreshRo
       <form className="filter-grid" key={JSON.stringify([room.capacity, room.reservation_seconds, room.accepting, room.labels, room.unlisted])}
         onSubmit={update}>
         {canAdmission && <>
-          <label>{t('room.control.capacity')}<input name="capacity" type="number" min="1" max="64" required defaultValue={room.capacity} /></label>
+          <label>{t('room.control.capacity')}<input name="capacity" type="number" min="1" max={room.max_capacity} required defaultValue={room.capacity} /></label>
           <label>{t('room.control.ttl')}<input name="reservation_seconds" type="number" min="1" max="120" required defaultValue={room.reservation_seconds} /></label>
           {canEditPolicy && <label>{t('room.control.accepting')}<select name="accepting" defaultValue={String(room.accepting === true)}>
             <option value="true" disabled={room.draining}>{t('room.control.accepting.open')}</option>

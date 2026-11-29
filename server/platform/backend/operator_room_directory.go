@@ -60,7 +60,8 @@ func (a *API) operatorRoomList(w http.ResponseWriter, r *http.Request, _ Identit
 
 type operatorRoomDetails struct {
 	ManagedRoom
-	Draining bool `json:"draining"`
+	Draining    bool `json:"draining"`
+	MaxCapacity int  `json:"max_capacity"`
 }
 
 func (a *API) operatorRoomDetail(w http.ResponseWriter, r *http.Request, _ Identity) error {
@@ -102,8 +103,9 @@ func (r *Rooms) operatorRoomDetails(id string) (operatorRoomDetails, error) {
 		return operatorRoomDetails{}, ErrNotFound
 	}
 	view, draining := r.view(item), r.draining
+	maxCapacity := r.modes[item.definition.Mode].Options.Config.MaxPlayers
 	r.mu.RUnlock()
-	detail := operatorRoomDetails{ManagedRoom: ManagedRoom{RoomView: view, Members: item.room.Members(), Metrics: item.room.Metrics()}, Draining: draining}
+	detail := operatorRoomDetails{ManagedRoom: ManagedRoom{RoomView: view, Members: item.room.Members(), Metrics: item.room.Metrics()}, Draining: draining, MaxCapacity: maxCapacity}
 	if detail.Members == nil {
 		detail.Members = []netcode.RoomMember{}
 	}
