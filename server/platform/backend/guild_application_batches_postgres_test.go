@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	guildhttp "github.com/kiroeko/astra-wanderer/server/platform/httpapi/guilds"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/community/guilds"
 )
 
@@ -160,7 +161,7 @@ func TestPostgresOperatorGuildApplicationBatchReceipts(t *testing.T) {
 	}
 	// The failed transaction did not consume the request key; try a valid set.
 	created := submission(second, operator, "submit-batch", 200, laterBanned.ID, free.ID, free.ID)
-	var receipt guildApplicationSubmissionBatch
+	var receipt guildhttp.ApplicationSubmissionBatch
 	if err := json.Unmarshal(created.Body.Bytes(), &receipt); err != nil || len(receipt.Applications) != 2 ||
 		receipt.Applications[0].AccountID >= receipt.Applications[1].AccountID {
 		t.Fatalf("expected normalized submission ordering: %+v (%v)", receipt, err)

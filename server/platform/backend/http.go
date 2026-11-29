@@ -262,7 +262,9 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 	}
 	api.registerRuntimeSettings()
 	api.registerOperatorSegments()
-	api.registerGuildRoutes()
+	if err := api.registerGuildRoutes(); err != nil {
+		return nil, err
+	}
 	api.registerTournamentRoutes()
 	api.registerPlatformRoutes()
 	api.registerSubscriptionRoutes()

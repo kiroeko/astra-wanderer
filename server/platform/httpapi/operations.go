@@ -11,6 +11,8 @@ type PageInput struct {
 	Limit  int    `json:"limit"`
 }
 
+type EmptyInput struct{}
+
 // GameOperation lets a host apply its operation policy while the feature
 // keeps ownership of the query and its input constraints.
 type GameOperation[I, O any] func(context.Context, identity.Identity, I, func(context.Context, I) (O, error)) (O, error)

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	guildhttp "github.com/kiroeko/astra-wanderer/server/platform/httpapi/guilds"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/community/guilds"
 )
 
@@ -124,7 +125,7 @@ func TestPostgresOperatorGuildDirectory(t *testing.T) {
 	get(first, operator, closedPath+"/export", nil, 403, nil)
 	var exportedJSON json.RawMessage
 	get(second, admin, closedPath+"/export", nil, 200, &exportedJSON)
-	var exported operatorGuildExport
+	var exported guildhttp.OperatorGuildExport
 	if err := json.Unmarshal(exportedJSON, &exported); err != nil {
 		t.Fatal(err)
 	}

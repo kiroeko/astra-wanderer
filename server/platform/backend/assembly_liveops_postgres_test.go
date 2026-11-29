@@ -3,6 +3,7 @@ package backend
 import (
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -36,37 +37,7 @@ func TestPostgresStandaloneConfigurationInboxAndStorage(t *testing.T) {
 		t.Fatal(err)
 	}
 	mux := http.NewServeMux()
-	withSession := func(scope, permission string, handle httpapi.AccountEndpoint) http.HandlerFunc {
-		return func(w http.ResponseWriter, r *http.Request) {
-			actor, err := httpapi.AuthenticateBearer(r, func(ctx context.Context, token string) (Identity, error) {
-				return identity.Authenticate(ctx, db, token)
-			})
-			if err == nil && actor.Scope != scope {
-				err = identity.ErrForbidden
-			}
-			if err == nil && permission != "" {
-				err = staff.Authorize(r.Context(), db, actor, permission)
-			}
-			if err == nil {
-				err = handle(w, r, actor)
-			}
-			switch {
-			case errors.Is(err, identity.ErrUnauthorized):
-				w.WriteHeader(http.StatusUnauthorized)
-			case errors.Is(err, identity.ErrForbidden):
-				w.WriteHeader(http.StatusForbidden)
-			case err != nil:
-				t.Errorf("standalone request failed: %v", err)
-				w.WriteHeader(http.StatusInternalServerError)
-			}
-		}
-	}
-	players := func(pattern string, handle httpapi.AccountEndpoint) {
-		mux.Handle(pattern, withSession("game", "", handle))
-	}
-	operators := func(pattern, permission string, handle httpapi.AccountEndpoint) {
-		mux.Handle(pattern, withSession("operator", permission, handle))
-	}
+	players, operators := standalonePolicies(t, db, mux)
 	if err := confighttp.RegisterPlayer(players, configurations); err != nil {
 		t.Fatal(err)
 	}
@@ -137,4 +108,40 @@ func TestPostgresStandaloneConfigurationInboxAndStorage(t *testing.T) {
 			t.Fatalf("expected a single %s audit, got %d: %v", action, count, err)
 		}
 	}
+}
+
+func standalonePolicies(t *testing.T, db *sql.DB, mux *http.ServeMux) (httpapi.Player, httpapi.Operator) {
+	t.Helper()
+	withSession := func(scope, permission string, handle httpapi.AccountEndpoint) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			actor, err := httpapi.AuthenticateBearer(r, func(ctx context.Context, token string) (Identity, error) {
+				return identity.Authenticate(ctx, db, token)
+			})
+			if err == nil && actor.Scope != scope {
+				err = identity.ErrForbidden
+			}
+			if err == nil && permission != "" {
+				err = staff.Authorize(r.Context(), db, actor, permission)
+			}
+			if err == nil {
+				err = handle(w, r, actor)
+			}
+			switch {
+			case errors.Is(err, identity.ErrUnauthorized):
+				w.WriteHeader(http.StatusUnauthorized)
+			case errors.Is(err, identity.ErrForbidden):
+				w.WriteHeader(http.StatusForbidden)
+			case err != nil:
+				t.Errorf("standalone request failed: %v", err)
+				w.WriteHeader(http.StatusInternalServerError)
+			}
+		}
+	}
+	players := func(pattern string, handle httpapi.AccountEndpoint) {
+		mux.Handle(pattern, withSession("game", "", handle))
+	}
+	operators := func(pattern, permission string, handle httpapi.AccountEndpoint) {
+		mux.Handle(pattern, withSession("operator", permission, handle))
+	}
+	return players, operators
 }

@@ -1,4 +1,4 @@
-package backend
+package guilds
 
 import (
 	"context"
@@ -8,7 +8,9 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/kiroeko/astra-wanderer/server/platform/httpapi/httpjson"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/community/guilds"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 )
 
 func guildDirectoryBounds(query url.Values) (int, int, error) {
@@ -21,26 +23,26 @@ func guildDirectoryBounds(query url.Values) (int, int, error) {
 			raw := query.Get(bound.key)
 			value, err := strconv.Atoi(raw)
 			if err != nil || value < 1 || value > guilds.MaxMembers || strconv.Itoa(value) != raw {
-				return 0, 0, ErrInvalid
+				return 0, 0, guilds.ErrInvalid
 			}
 			*bound.target = value
 		}
 	}
 	if minSize > maxSize {
-		return 0, 0, ErrInvalid
+		return 0, 0, guilds.ErrInvalid
 	}
 	return minSize, maxSize, nil
 }
 
-func (a *API) readGuildDirectory(w http.ResponseWriter, r *http.Request, user Identity) error {
-	query, limit, err := keysetPageQuery(r, "search", "language", "open", "min_size", "max_size")
+func (a endpoints) readGuildDirectory(w http.ResponseWriter, r *http.Request, user identity.Identity) error {
+	query, limit, err := httpjson.KeysetPageQuery(r, "search", "language", "open", "min_size", "max_size")
 	if err != nil {
 		return err
 	}
 	filter := guilds.DirectoryFilter{Search: strings.TrimSpace(query.Get("search")), Language: strings.ToLower(query.Get("language"))}
 	if len(filter.Search) > 256 || !utf8.ValidString(filter.Search) || strings.ContainsRune(filter.Search, '\x00') ||
 		!guilds.ValidLanguage(filter.Language) {
-		return ErrInvalid
+		return guilds.ErrInvalid
 	}
 	if query.Has("open") {
 		switch query.Get("open") {
@@ -49,7 +51,7 @@ func (a *API) readGuildDirectory(w http.ResponseWriter, r *http.Request, user Id
 		case "false":
 			filter.Open = new(false)
 		default:
-			return ErrInvalid
+			return guilds.ErrInvalid
 		}
 	}
 	filter.MinSize, filter.MaxSize, err = guildDirectoryBounds(query)
@@ -62,12 +64,12 @@ func (a *API) readGuildDirectory(w http.ResponseWriter, r *http.Request, user Id
 	}
 	input := GuildDirectoryHookInput{PageHookInput{query.Get("after"), limit},
 		filter.Search, filter.Language, query.Get("open"), filter.MinSize, filter.MaxSize}
-	page, err := runGameREST(a, r, user, "guilds.directory", input,
+	page, err := a.ops.Directory.Invoke(r.Context(), user, input,
 		func(ctx context.Context, projected GuildDirectoryHookInput) (guilds.DirectoryPage, error) {
 			page := projected.PageHookInput
 			projected.PageHookInput = input.PageHookInput
 			if projected != input || page.Limit < 1 || page.Limit > 100 {
-				return guilds.DirectoryPage{}, ErrInvalid
+				return guilds.DirectoryPage{}, guilds.ErrInvalid
 			}
 			if page.Cursor != input.Cursor {
 				var err error
@@ -76,7 +78,7 @@ func (a *API) readGuildDirectory(w http.ResponseWriter, r *http.Request, user Id
 					return guilds.DirectoryPage{}, err
 				}
 			}
-			return a.store.Guilds.Directory(ctx, filter, after, page.Limit)
+			return a.store.Directory(ctx, filter, after, page.Limit)
 		})
-	return Respond(w, page, err)
+	return httpjson.OK(w, page, err)
 }

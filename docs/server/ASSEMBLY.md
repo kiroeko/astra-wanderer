@@ -25,6 +25,8 @@
 
 配置发布和持久收件箱可以选择玩家与运营各自的 HTTP 入口。玩家存储从已注册的集合、对象仓储和玩家鉴权装配。该组合已在完整 v1 PostgreSQL 上验证权限拒绝、发布重试、存储写入和索引查询、收件箱处理及单次审计。Astra 的在线通知和模式准入由各自入口接入。[配置入口](../../server/platform/httpapi/configs/routes.go) · [收件箱入口](../../server/platform/httpapi/inbox/) · [存储入口](../../server/platform/httpapi/storage/) · [独立组合回归](../../server/platform/backend/assembly_liveops_postgres_test.go)
 
+公会的玩家和运营路由可分别登记，使用同一份公会仓储与事务用例。收件箱投递和公会聊天失效作为事务内效果接入。独立回归只装配公会，验证邀请、加入、运营读取及未选能力的路由。[公会入口](../../server/platform/httpapi/guilds/routes.go) · [独立公会回归](../../server/platform/backend/assembly_guild_postgres_test.go)
+
 ## 节点角色
 
 | Astra 节点 | 进程内实时房与 UDP | 本地匹配调度 | 共同生命周期 |

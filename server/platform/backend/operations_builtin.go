@@ -6,10 +6,12 @@ import (
 	"maps"
 	"net/http"
 	"slices"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/httpapi"
 )
 
 // EmptyOperationInput is used for operations with no caller-provided fields.
-type EmptyOperationInput struct{}
+type EmptyOperationInput = httpapi.EmptyInput
 
 // EmptyOperationSchema accepts one JSON object with no fields.
 const EmptyOperationSchema = `{"type":"object","additionalProperties":false}`
