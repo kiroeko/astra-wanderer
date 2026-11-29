@@ -29,6 +29,12 @@ type releaseMode struct {
 	Text       map[string][]string
 }
 
+type releaseTemplate struct {
+	Key     string
+	Name    string
+	Initial json.RawMessage
+}
+
 // RealtimeFingerprints identifies the effective startup contract of each room
 // family. A linked map is part of the family's contract before any portal opens.
 // The release name accounts for implementation changes that cannot be hashed
@@ -64,8 +70,11 @@ func (c *Catalog) RealtimeFingerprints(release string) (map[string]string, error
 		})
 	}
 
-	templates := slices.Clone(c.Templates)
-	slices.SortFunc(templates, func(a, b backend.CharacterTemplate) int { return cmp.Compare(a.Key, b.Key) })
+	templates := make([]releaseTemplate, 0, len(c.Templates))
+	for _, template := range c.Templates {
+		templates = append(templates, releaseTemplate{Key: template.Key, Name: template.Name, Initial: template.Initial})
+	}
+	slices.SortFunc(templates, func(a, b releaseTemplate) int { return cmp.Compare(a.Key, b.Key) })
 	fingerprints := make(map[string]string, len(families))
 	for root, modes := range families {
 		slices.SortFunc(modes, func(a, b releaseMode) int { return cmp.Compare(a.Key, b.Key) })
@@ -77,7 +86,7 @@ func (c *Catalog) RealtimeFingerprints(release string) (map[string]string, error
 			Protocol  uint32
 			Release   string
 			Modes     []releaseMode
-			Templates []backend.CharacterTemplate
+			Templates []releaseTemplate
 			Payout    *backend.Payout
 		}{netcode.ProtocolVersion, release, modes, templates, payout})
 		if err != nil {

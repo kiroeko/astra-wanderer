@@ -3,6 +3,7 @@
 package catalog
 
 import (
+	"encoding/json"
 	"maps"
 	"slices"
 	"testing"
@@ -41,5 +42,34 @@ func TestRealtimeFingerprintCoversLinkedMapsIndependently(t *testing.T) {
 	next := read("release-b")
 	if next["field"] == second["field"] || next["arena"] == second["arena"] {
 		t.Fatal("a declared simulation release must change each room family fingerprint")
+	}
+}
+
+func TestRealtimeFingerprintCoversTemplateInitialData(t *testing.T) {
+	c := &Catalog{
+		modes:     []backend.Mode{{Key: "arena"}, {Key: "field"}},
+		Templates: []backend.CharacterTemplate{{Key: "explorer", Name: "Explorer", Initial: json.RawMessage(`{"health":100}`)}},
+	}
+	publicBefore, err := json.Marshal(c.Templates[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := c.RealtimeFingerprints("same-release")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Templates[0].Initial = json.RawMessage(`{"health":101}`)
+	next, err := c.RealtimeFingerprints("same-release")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for mode, original := range first {
+		if original == next[mode] {
+			t.Errorf("%s ignored a change to the starting character attributes", mode)
+		}
+	}
+	publicAfter, err := json.Marshal(c.Templates[0])
+	if err != nil || string(publicBefore) != string(publicAfter) {
+		t.Fatalf("the public template contract changed: %s, %s, %v", publicBefore, publicAfter, err)
 	}
 }
