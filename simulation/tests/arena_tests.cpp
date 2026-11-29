@@ -429,6 +429,50 @@ void expedition_guard_windup_and_defeat_survive_the_residency_boundary() {
             "Reactivating a defeated guard must not revive it or generate a second defeat.");
 }
 
+void expedition_capacity_sets_the_valid_seats_and_input_count() {
+    const auto guard = npc_combatant(1);
+    for (const auto capacity : std::array<std::size_t, 4>{1, 8, 16, arena_player_slot_limit}) {
+        ArenaConfig config;
+        config.player_capacity = capacity;
+        config.stream_npcs = true;
+        config.player.melee.windup_ticks = 0;
+        config.npc.move_units_per_tick = 0;
+        config.npc.melee.range = 0;
+        Arena arena(config);
+        require(arena.player_capacity() == capacity, "The arena must expose its configured player capacity.");
+        const auto last = player_combatant(capacity - 1);
+        const auto spawn = capacity == 1 ? Position{} : Position{250, 0};
+        if (capacity != 1) {
+            arena.spawn_player(last, config.player, spawn);
+        }
+        arena.wake_npc(guard, {400, 0});
+
+        std::vector<PlayerInput> inputs(capacity);
+        inputs.back() = {.move = {1, 0}, .attack = true};
+        arena.step_inputs(inputs);
+        require(arena.fighter(last)->position == Position{spawn.x + config.player.move_units_per_tick, 0},
+                "The final configured seat must receive its own movement input.");
+        require(arena.fighter(guard)->health == config.npc.max_health - config.player.melee.damage &&
+                    std::ranges::any_of(arena.events(), [&](const CombatEvent& event) {
+                        return event.kind == CombatEventKind::attack_hit && event.source == last && event.target == guard;
+                    }),
+                "The final configured seat must battle the same authored NPC ID at every capacity.");
+
+        try {
+            arena.step_inputs(std::span(inputs).first(capacity - 1));
+            require(false, "The input buffer must describe every configured seat.");
+        } catch (const std::invalid_argument&) {
+            require(arena.tick() == 1, "An invalid command count must leave the current tick unchanged.");
+        }
+        arena.step();
+        require(arena.fighter(last)->position == Position{spawn.x + config.player.move_units_per_tick, 0},
+                "A primary-player step must clear other seats' previous inputs.");
+        if (capacity < arena_player_slot_limit) {
+            require(!arena.fighter(player_combatant(capacity)), "A seat beyond the configuration must be absent.");
+        }
+    }
+}
+
 void expedition_accepts_live_collision_tiles() {
     ArenaConfig config;
     config.stream_npcs = true;
@@ -476,6 +520,7 @@ int main() {
     checkpoint_resumes_buffs_and_windup();
     expedition_guards_restore_changed_state_without_stepping_the_cold_population();
     expedition_guard_windup_and_defeat_survive_the_residency_boundary();
+    expedition_capacity_sets_the_valid_seats_and_input_count();
     expedition_accepts_live_collision_tiles();
     player_survives_fifteen_seconds_in_melee_range();
     std::cout << "Astra arena checks passed.\n";

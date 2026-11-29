@@ -52,7 +52,8 @@ func TestExpeditionManyRooms(t *testing.T) {
 	}
 	config := netcode.DefaultServerConfig(nil)
 	config.RequireReservations = true
-	config.MaxConnections = number * ExpeditionPlayerCapacity
+	seats := layouts[index].Capacity
+	config.MaxConnections = number * seats
 
 	sockets := testSockets(t)
 	transport, err := sockets.Listen("127.0.0.1:0", config.MaxConnections, true)
@@ -72,15 +73,17 @@ func TestExpeditionManyRooms(t *testing.T) {
 	address := fmt.Sprintf("127.0.0.1:%d", transport.Port())
 	rooms := make([]*netcode.Room, 0, number)
 	peers := make([]loadPeer, 0, config.MaxConnections)
+	roomConfig := netcode.DefaultRoomConfig()
+	roomConfig.MaxPlayers = seats
 	for n := range number {
 		room, err := server.AddRoom(fmt.Sprintf("load-%d", n), netcode.RoomOptions{
-			Config: netcode.DefaultRoomConfig(), NewWorld: lib.NewExpedition, Initial: initial, Ruleset: ExpeditionRuleset,
+			Config: roomConfig, NewWorld: lib.NewExpedition, Initial: initial, Ruleset: ExpeditionRuleset,
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
 		rooms = append(rooms, room)
-		admissions := make([]netcode.Admission, ExpeditionPlayerCapacity)
+		admissions := make([]netcode.Admission, seats)
 		for i := range admissions {
 			admissions[i].Principal = fmt.Sprintf("load-%d-%d", n, i)
 		}

@@ -12,9 +12,8 @@ static_assert(sizeof(AstraPlayerCommand) == 12);
 static_assert(sizeof(AstraPlayerProfile) == 28);
 static_assert(sizeof(AstraArenaFrame) == 328);
 static_assert(sizeof(AstraExpeditionCommand) == 32);
-static_assert(sizeof(AstraExpeditionFrame) == 1392);
+static_assert(sizeof(AstraExpeditionFrame) == 12);
 static_assert(sizeof(AstraExpeditionNPC) == 48);
-static_assert(ASTRA_EXPEDITION_PLAYERS == arena_max_players);
 
 namespace {
 
@@ -107,17 +106,17 @@ int32_t copy_frame(const Arena& arena, AstraArenaFrame& frame, std::array<uint32
     return 0;
 }
 
-int32_t copy_frame(const Arena& arena, AstraExpeditionFrame& frame, std::span<AstraExpeditionNPC> npcs,
-                   std::array<uint32_t, ASTRA_EXPEDITION_PLAYERS> applied = {}) {
+int32_t copy_frame(const Arena& arena, AstraExpeditionFrame& frame, std::span<AstraFighterView> players,
+                   std::span<uint32_t> applied, std::span<AstraExpeditionNPC> npcs,
+                   std::span<AstraCombatEvent> output) {
     const auto events = arena.events();
     const auto active = arena.active_npcs();
-    if (events.size() > std::size(frame.events) || active.size() > npcs.size()) {
+    if (events.size() > output.size() || active.size() > npcs.size()) {
         return -1;
     }
     frame = {};
-    for (std::size_t i = 0; i < std::size(frame.players); ++i) {
-        frame.players[i] = view(arena, player_combatant(i));
-        frame.applied[i] = applied[i];
+    for (std::size_t i = 0; i < players.size(); ++i) {
+        players[i] = view(arena, player_combatant(i));
     }
     frame.npc_count = static_cast<uint32_t>(active.size());
     frame.npc_steps = static_cast<uint32_t>(arena.last_npc_steps());
@@ -125,10 +124,10 @@ int32_t copy_frame(const Arena& arena, AstraExpeditionFrame& frame, std::span<As
         npcs[i] = {static_cast<uint32_t>(active[i]), view(arena, active[i])};
     }
     for (const auto& event : events) {
-        frame.events[frame.event_count++] = encode_event(event);
+        output[frame.event_count++] = encode_event(event);
         const auto source = static_cast<std::size_t>(event.source);
-        if (event.kind == CombatEventKind::attack_started && source != 1 && source <= ASTRA_EXPEDITION_PLAYERS) {
-            frame.applied[source == 0 ? 0 : source - 1] |= 1U;
+        if (event.kind == CombatEventKind::attack_started && source != 1 && source <= players.size()) {
+            applied[source == 0 ? 0 : source - 1] |= 1U;
         }
     }
     return 0;
@@ -210,14 +209,14 @@ int32_t astra_arena_spawn_player(void* handle, uint32_t seat, const AstraPlayerP
     }
 }
 
-void* astra_expedition_create_map_at_rate(const AstraMapRect* bounds, const AstraMapPoint* camp, int32_t detection_range,
-                                        uint32_t rate) {
+void* astra_expedition_create(const AstraMapRect* bounds, const AstraMapPoint* camp, int32_t detection_range,
+                             uint32_t rate, uint32_t player_count) {
     if (!bounds || !camp || detection_range <= 0 || !valid_rect(decode_rect(*bounds))) {
         return nullptr;
     }
     try {
         ArenaConfig config;
-        config.player_capacity = ASTRA_EXPEDITION_PLAYERS;
+        config.player_capacity = player_count;
         config.bounds = decode_rect(*bounds);
         config.player.spawn = decode_point(*camp);
         config.npc_detection_range = detection_range;
@@ -318,11 +317,14 @@ int32_t astra_step_map_move(int32_t x, int32_t z, int32_t dx, int32_t dz, int32_
 }
 
 int32_t astra_expedition_set_player(void* handle, uint32_t seat, const AstraPlayerProfile* profile) {
-    if (!handle || seat >= ASTRA_EXPEDITION_PLAYERS) {
+    if (!handle) {
         return -1;
     }
     try {
         auto& arena = *static_cast<Arena*>(handle);
+        if (seat >= arena.player_capacity()) {
+            return -1;
+        }
         if (profile) {
             spawn(arena, player_combatant(seat), *profile);
         } else {
@@ -334,26 +336,40 @@ int32_t astra_expedition_set_player(void* handle, uint32_t seat, const AstraPlay
     }
 }
 
-int32_t astra_expedition_state(void* handle, AstraExpeditionFrame* frame, AstraExpeditionNPC* npcs, uint32_t capacity) {
-    if (!handle || !frame || (capacity && !npcs)) {
+int32_t astra_expedition_read_frame(void* handle, AstraExpeditionFrame* frame, AstraFighterView* players,
+                                    uint32_t* applied, uint32_t player_count,
+                                    AstraExpeditionNPC* npcs, uint32_t npc_capacity,
+                                    AstraCombatEvent* events, uint32_t event_capacity) {
+    if (!handle || !frame || !players || !applied || (npc_capacity && !npcs) || (event_capacity && !events)) {
         return -1;
     }
     try {
-        return copy_frame(*static_cast<Arena*>(handle), *frame, {npcs, capacity});
+        const auto& arena = *static_cast<Arena*>(handle);
+        if (player_count != arena.player_capacity()) {
+            return -1;
+        }
+        std::fill_n(applied, player_count, 0U);
+        return copy_frame(arena, *frame, {players, player_count}, {applied, player_count},
+                          {npcs, npc_capacity}, {events, event_capacity});
     } catch (...) {
         return -1;
     }
 }
 
-int32_t astra_expedition_step(void* handle, const AstraExpeditionCommand* commands, AstraExpeditionFrame* frame,
-                             AstraExpeditionNPC* npcs, uint32_t capacity) {
-    if (!handle || !commands || !frame || (capacity && !npcs)) {
+int32_t astra_expedition_step_frame(void* handle, const AstraExpeditionCommand* commands, AstraExpeditionFrame* frame,
+                                    AstraFighterView* players, uint32_t* applied, uint32_t player_count,
+                                    AstraExpeditionNPC* npcs, uint32_t npc_capacity,
+                                    AstraCombatEvent* events, uint32_t event_capacity) {
+    if (!handle || !commands || !frame || !players || !applied || (npc_capacity && !npcs) || (event_capacity && !events)) {
         return -1;
     }
     try {
         auto& arena = *static_cast<Arena*>(handle);
-        std::array<PlayerInput, ASTRA_EXPEDITION_PLAYERS> inputs{};
-        std::array<uint32_t, ASTRA_EXPEDITION_PLAYERS> applied{};
+        if (player_count != arena.player_capacity()) {
+            return -1;
+        }
+        std::array<PlayerInput, arena_player_slot_limit> scratch;
+        auto inputs = std::span(scratch).first(player_count);
         for (std::size_t i = 0; i < inputs.size(); ++i) {
             const auto& command = commands[i];
             const auto fighter = arena.fighter(player_combatant(i));
@@ -367,7 +383,8 @@ int32_t astra_expedition_step(void* handle, const AstraExpeditionCommand* comman
             applied[i] = buff ? 2U : 0U;
         }
         arena.step_inputs(inputs);
-        return copy_frame(arena, *frame, {npcs, capacity}, applied);
+        return copy_frame(arena, *frame, {players, player_count}, {applied, player_count},
+                          {npcs, npc_capacity}, {events, event_capacity});
     } catch (...) {
         return -1;
     }

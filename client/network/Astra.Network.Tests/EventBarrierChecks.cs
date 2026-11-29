@@ -9,6 +9,7 @@ internal static class EventBarrierChecks
         CommitBeforeDelivery();
         BaselineAndReconnect();
         UnreliableDelivery();
+        LargeFramesKeepTheirOriginalIndices();
         RejectMalformedAndOverloadedBatches();
         PredictionOutputsFollowAuthority();
         RollbackDoesNotStartUnseenOutputs();
@@ -119,8 +120,8 @@ internal static class EventBarrierChecks
         var stream = new RoomEventStream();
         stream.Reset(7);
         Reject(() => stream.Receive(Batch(8, null), records));
-        Reject(() => stream.Receive(Batch(8, null, Enumerable.Range(0, 65).Select(i => (uint)i).ToArray()), records));
-        Reject(() => stream.Receive(Batch(8, null, 64), records));
+        Reject(() => stream.Receive(Batch(8, null, Enumerable.Range(0, 545).Select(i => (uint)i).ToArray()), records));
+        Reject(() => stream.Receive(Batch(8, null, 544), records));
         Reject(() => stream.Receive(Batch(8, null, 2, 2), records));
         Reject(() => stream.Receive(Batch(8, null, 2, 1), records));
         Reject(() => stream.Receive(Batch(1UL << 52, null, 0), records));
@@ -160,6 +161,26 @@ internal static class EventBarrierChecks
             }
             Require(stream.Receive(batch, records), "A batch below the byte budget was rejected.");
         }
+    }
+
+    private static void LargeFramesKeepTheirOriginalIndices()
+    {
+        var records = new RoomRecordReplica();
+        records.BeginBaseline(new Welcome { Baseline = new Snapshot { Tick = 1 } });
+        var stream = new RoomEventStream();
+        stream.Reset(1);
+        var full = Batch(2, null, Enumerable.Range(0, 544).Select(i => (uint)i).ToArray());
+        Require(stream.Receive(full, records) && stream.Delivered.Length == 544 && stream.Delivered[^1].Index == 543,
+            "A valid large event batch lost its highest index.");
+
+        stream.ClearDelivered();
+        Require(stream.Receive(Batch(3, null, 63, 128), records) &&
+            stream.Receive(Batch(3, null, 64, 511), records, unreliable: true) &&
+            stream.Receive(Batch(3, 4, 65, 543), records), "Event projections changed lanes at a high frame index.");
+        Require(records.Apply(Part(4, 0, false, "committed")) is { Tick: 4 }, "The record view did not commit.");
+        stream.Release(records);
+        Require(Identities(stream).SequenceEqual([(3UL, 63), (3UL, 128), (3UL, 64), (3UL, 511), (3UL, 65), (3UL, 543)]),
+            "Projected or deferred events lost their original identities.");
     }
 
     private static (ulong Tick, int Index)[] Identities(RoomEventStream stream) =>

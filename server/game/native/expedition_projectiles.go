@@ -42,7 +42,7 @@ type expeditionBowCooldown struct {
 
 type expeditionProjectiles struct {
 	flights   []expeditionArrow
-	cooldowns [ExpeditionPlayerCapacity]expeditionBowCooldown
+	cooldowns []expeditionBowCooldown
 	nextID    uint64
 }
 
@@ -111,7 +111,7 @@ func (p *expeditionProjectiles) step(e *expedition, input netcode.TickInput, app
 				break
 			}
 		}
-		if seat < 0 || e.last.players[seat].health <= 0 ||
+		if seat < 0 || e.fighters[seat].health <= 0 ||
 			binary.LittleEndian.Uint32(command.Payload) != e.revisions[seat] {
 			continue
 		}
@@ -124,7 +124,7 @@ func (p *expeditionProjectiles) step(e *expedition, input netcode.TickInput, app
 			continue
 		}
 		p.nextID++
-		fighter := e.last.players[seat]
+		fighter := e.fighters[seat]
 		arrow := expeditionArrow{
 			Flight: projectile.Flight{ID: p.nextID, Owner: command.Actor, Position: projectile.Point{X: fighter.x, Z: fighter.z},
 				Velocity: velocity, ExpiresAt: input.Tick + netcode.Tick(e.rate*expeditionBowLifetime)},
@@ -265,7 +265,7 @@ func (arrow expeditionArrow) observerEvent(e *expedition, grid netcode.RecordGri
 		if id == 0 {
 			continue
 		}
-		fighter := e.last.players[seat]
+		fighter := e.fighters[seat]
 		observer := netcode.ActorState{ID: id, X: fighter.x, Z: fighter.z}
 		if result.Stop == projectile.Flying &&
 			(grid.InView(observer, arrow.Space, result.Path.From.X, result.Path.From.Z) ||

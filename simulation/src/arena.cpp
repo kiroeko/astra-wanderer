@@ -62,8 +62,19 @@ struct DormantNpc {
 };
 
 constexpr bool is_npc(Combatant id) noexcept {
-    return id == Combatant::npc || static_cast<std::uint32_t>(id) > arena_max_players;
+    return id == Combatant::npc || static_cast<std::uint32_t>(id) >= arena_first_extra_npc_code;
 }
+
+constexpr std::optional<std::size_t> player_slot(Combatant id) noexcept {
+    if (is_npc(id)) {
+        return std::nullopt;
+    }
+    return id == Combatant::player ? 0 : static_cast<std::size_t>(id) - 1;
+}
+
+static_assert(arena_player_slot_limit < arena_first_extra_npc_code);
+// Only the arena's static roster is written into the compact checkpoint format.
+static_assert(arena_first_extra_npc_code + arena_max_npcs - 2 <= std::numeric_limits<std::uint8_t>::max());
 
 std::int32_t clamp_to_int32(std::int64_t value) noexcept {
     return static_cast<std::int32_t>(std::clamp<std::int64_t>(
@@ -402,13 +413,14 @@ struct Arena::State {
           player_template(std::move(description.player)), npc_template(std::move(description.npc)),
           bounds(description.bounds), collision(std::move(description.blockers)),
           npc_detection_range(description.npc_detection_range), stream_npcs(description.stream_npcs) {
-        if (description.player_capacity == 0 || description.player_capacity > arena_max_players ||
+        if (description.player_capacity == 0 || description.player_capacity > arena_player_slot_limit ||
             description.additional_npcs.size() >= arena_max_npcs || npc_detection_range < 0 ||
             (stream_npcs && !description.additional_npcs.empty()) ||
             (bounds && (bounds->minimum.x > bounds->maximum.x || bounds->minimum.z > bounds->maximum.z))) {
             throw std::invalid_argument("Invalid arena bounds or fighter capacity.");
         }
-        player_entities.fill(entt::null);
+        player_entities.resize(description.player_capacity, entt::null);
+        players.reserve(description.player_capacity);
         for (std::size_t i = 0; i < description.player_capacity; ++i) {
             players.push_back(player_combatant(i));
         }
@@ -563,10 +575,11 @@ struct Arena::State {
     }
 
     entt::entity& player_entity(Combatant seat) {
-        if (std::ranges::find(players, seat) == players.end()) {
+        const auto slot = player_slot(seat);
+        if (!slot || *slot >= player_entities.size()) {
             throw std::invalid_argument("Expected a player seat.");
         }
-        return player_entities[static_cast<std::size_t>(seat)];
+        return player_entities[*slot];
     }
 
     void spawn_player(Combatant seat, FighterDescription fighter, std::optional<Position> position) {
@@ -577,7 +590,7 @@ struct Arena::State {
         if (position) {
             fighter.spawn = *position;
         } else if (seat != Combatant::player) {
-            const auto slot = static_cast<int>(seat) - 1;
+            const auto slot = static_cast<int>(*player_slot(seat));
             fighter.spawn.x = clamp_to_int32(static_cast<std::int64_t>(fighter.spawn.x) - 700 * (slot % 3));
             fighter.spawn.z = clamp_to_int32(static_cast<std::int64_t>(fighter.spawn.z) + 900 * (1 + slot / 3));
         }
@@ -629,15 +642,13 @@ struct Arena::State {
     }
 
     void step(std::span<const PlayerInput> inputs) {
-        if (inputs.size() != players.size()) {
-            throw std::invalid_argument("Input count does not match the player capacity.");
-        }
         ++tick;
         events.clear();
         last_npc_steps = 0;
         last_movement_blockers_tested = 0;
 
         actors.advance_to(tick);
+        const PlayerInput idle{};
         for (std::size_t i = 0; i < players.size(); ++i) {
             const auto player = players[i];
             const auto entity = entity_for(player);
@@ -645,7 +656,7 @@ struct Arena::State {
                 continue;
             }
             clamp_health(entity);
-            const auto& input = inputs[i];
+            const auto& input = i < inputs.size() ? inputs[i] : idle;
             auto& intent = registry.get<Intent>(entity);
             intent = {.move = input.move, .attack = input.attack};
             if (input.attack) {
@@ -826,8 +837,8 @@ struct Arena::State {
     }
 
     [[nodiscard]] entt::entity entity_for(Combatant who) const {
-        if (!is_npc(who)) {
-            return player_entities[static_cast<std::size_t>(who)];
+        if (const auto slot = player_slot(who)) {
+            return *slot < player_entities.size() ? player_entities[*slot] : entt::null;
         }
         const auto active = active_npcs.find(who);
         return active != active_npcs.end() ? active->second.entity : entt::null;
@@ -848,8 +859,7 @@ struct Arena::State {
 
     ActorStore actors;
     entt::registry& registry;
-    // Player combatant codes occupy [0, 8] except 1, which is the first NPC.
-    std::array<entt::entity, arena_max_players + 1> player_entities;
+    std::vector<entt::entity> player_entities;
     std::vector<Combatant> players, npcs, combatants;
     std::map<Combatant, ActiveNpc> active_npcs;
     std::map<Combatant, DormantNpc> dormant_npcs;
@@ -973,8 +983,7 @@ void Arena::restore_checkpoint(std::span<const std::uint8_t> bytes) {
 }
 
 void Arena::step(PlayerInput input) {
-    const std::array<PlayerInput, arena_max_players> inputs{input};
-    step_inputs(std::span(inputs).first(state_->players.size()));
+    state_->step(std::span(&input, 1));
 }
 
 void Arena::step_players(const std::array<PlayerInput, 2>& inputs) {
@@ -982,7 +991,14 @@ void Arena::step_players(const std::array<PlayerInput, 2>& inputs) {
 }
 
 void Arena::step_inputs(std::span<const PlayerInput> inputs) {
+    if (inputs.size() != player_capacity()) {
+        throw std::invalid_argument("Input count does not match the player capacity.");
+    }
     state_->step(inputs);
+}
+
+std::size_t Arena::player_capacity() const noexcept {
+    return state_->players.size();
 }
 
 void Arena::set_player_present(Combatant seat, bool present) {

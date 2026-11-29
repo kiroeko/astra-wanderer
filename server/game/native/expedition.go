@@ -16,8 +16,10 @@ import (
 )
 
 const (
-	ExpeditionPlayerCapacity = 8
-	ExpeditionRuleset        = "expedition/v1"
+	ExpeditionRuleset = "expedition/v1"
+	// The native player codes occupy 0 and 2 through 64. The first guard
+	// keeps code 1, and every additional guard uses a code larger than 64.
+	expeditionGuardCodeBase = netcode.MaxRoomPlayers
 )
 
 type expeditionCommand struct {
@@ -27,10 +29,7 @@ type expeditionCommand struct {
 }
 
 type expeditionFrame struct {
-	players                   [ExpeditionPlayerCapacity]fighterView
-	applied                   [ExpeditionPlayerCapacity]uint32
 	npcCount, npcSteps, count uint32
-	events                    [64]arenaEvent
 }
 
 type expeditionNPC struct {
@@ -46,11 +45,17 @@ type expedition struct {
 	layout                    *exploration.Layout
 	catalog                   *exploration.CollisionCatalog
 	handle                    uintptr
-	players                   [ExpeditionPlayerCapacity]netcode.ActorID
-	profiles                  [ExpeditionPlayerCapacity]nativePlayerProfile
-	revisions                 [ExpeditionPlayerCapacity]uint32
+	players                   []netcode.ActorID
+	plannedSeats              []netcode.ActorID
+	profiles                  []nativePlayerProfile
+	revisions                 []uint32
+	fighters                  []fighterView
+	applied                   []uint32
+	commands                  []expeditionCommand
+	firstCommands             [][2]int
 	last                      expeditionFrame
 	npcs                      []expeditionNPC
+	events                    []arenaEvent
 	hits                      map[netcode.ActorID]map[netcode.ActorID]struct{}
 	completedGuards           map[uint32]bool
 	worldEncounterStateLoaded bool
@@ -74,17 +79,58 @@ func (lib *Library) NewExpeditionLayout(layout *exploration.Layout) (netcode.Wor
 		return nil, err
 	}
 	e := &expedition{lib: lib, layout: layout, catalog: catalog}
-	if err := e.SetTickRate(netcode.DefaultRoomConfig().TicksPerSecond); err != nil {
+	config := netcode.DefaultRoomConfig()
+	config.MaxPlayers = layout.Capacity
+	config.MaxActors = max(config.MaxActors, layout.Capacity+1)
+	config.MaxEventsPerTick = max(config.MaxEventsPerTick, ExpeditionEventBudget(config.MaxPlayers, config.MaxActors, len(layout.Guards)))
+	if err := e.ConfigureRoom(config); err != nil {
 		return nil, err
-	}
-	if err := e.ConfigureRoom(netcode.DefaultRoomConfig()); err != nil {
-		return nil, errors.Join(err, e.Close())
 	}
 	return e, nil
 }
 
 func (e *expedition) ConfigureRoom(config netcode.RoomConfig) error {
-	e.npcs = make([]expeditionNPC, config.MaxActors-config.MaxPlayers)
+	if err := config.Validate(); err != nil {
+		return err
+	}
+	return e.configureRuntime(config.MaxPlayers, config.MaxActors-config.MaxPlayers, config.MaxEventsPerTick, config.TicksPerSecond)
+}
+
+func (e *expedition) configureRuntime(seats, npcCapacity, eventCapacity int, rate uint32) error {
+	if e.handle != 0 && len(e.players) == seats && e.rate == rate {
+		if len(e.npcs) == npcCapacity && len(e.events) == eventCapacity {
+			return nil
+		}
+		if e.tick == 0 {
+			e.npcs = make([]expeditionNPC, npcCapacity)
+			e.events = make([]arenaEvent, eventCapacity)
+			return nil
+		}
+	}
+	if e.tick != 0 {
+		return errors.New("cannot reconfigure an expedition in progress")
+	}
+	handle := e.lib.createExpedition(e.layout, rate, seats)
+	if handle == 0 {
+		return errors.New("cannot load the C++ expedition map")
+	}
+	e.Close()
+	e.handle, e.rate = handle, rate
+	e.players = make([]netcode.ActorID, seats)
+	e.plannedSeats = make([]netcode.ActorID, seats)
+	e.profiles = make([]nativePlayerProfile, seats)
+	e.revisions = make([]uint32, seats)
+	e.fighters = make([]fighterView, seats)
+	e.applied = make([]uint32, seats)
+	e.commands = make([]expeditionCommand, seats)
+	e.firstCommands = make([][2]int, seats)
+	e.npcs = make([]expeditionNPC, npcCapacity)
+	e.events = make([]arenaEvent, eventCapacity)
+	e.last = expeditionFrame{}
+	e.residency = expeditionResidency{}
+	e.projectiles = expeditionProjectiles{cooldowns: make([]expeditionBowCooldown, seats)}
+	e.worldObjects = expeditionWorldObjects{}
+	e.hits = make(map[netcode.ActorID]map[netcode.ActorID]struct{})
 	return nil
 }
 
@@ -99,17 +145,7 @@ func (e *expedition) visibleAt(viewer, other netcode.ActorState) bool {
 }
 
 func (e *expedition) SetTickRate(rate uint32) error {
-	handle := e.lib.createExpedition(e.layout, rate)
-	if handle == 0 {
-		return errors.New("cannot load the C++ expedition map")
-	}
-	e.Close()
-	e.handle, e.rate = handle, rate
-	e.last = expeditionFrame{}
-	e.residency = expeditionResidency{}
-	e.worldObjects = expeditionWorldObjects{}
-	e.hits = make(map[netcode.ActorID]map[netcode.ActorID]struct{})
-	return nil
+	return e.configureRuntime(len(e.players), len(e.npcs), len(e.events), rate)
 }
 
 func (e *expedition) TickRate() uint32 { return e.rate }
@@ -123,7 +159,7 @@ func (e *expedition) Close() error {
 }
 
 func (e *expedition) InitialFrame() (netcode.Frame, error) {
-	if e.lib.readExpedition(e.handle, &e.last, e.npcs) != 0 {
+	if e.lib.readExpedition(e.handle, &e.last, e.fighters, e.applied, e.npcs, e.events) != 0 {
 		return netcode.Frame{}, errors.New("cannot read the initial expedition state")
 	}
 	frame := e.frame(nil)
@@ -131,12 +167,12 @@ func (e *expedition) InitialFrame() (netcode.Frame, error) {
 }
 
 func (e *expedition) changeSeat(change netcode.SeatChange) error {
-	seat := slices.Index(e.players[:], change.Actor)
+	seat := slices.Index(e.players, change.Actor)
 	if change.Join {
 		if change.Actor == 0 || seat >= 0 {
 			return errors.New("invalid expedition player admission")
 		}
-		seat = slices.Index(e.players[:], 0)
+		seat = slices.Index(e.players, 0)
 	}
 	if seat < 0 {
 		return errors.New("expedition seat unavailable")
@@ -160,7 +196,7 @@ func (e *expedition) changeSeat(change netcode.SeatChange) error {
 		return err
 	}
 	e.players[seat], e.profiles[seat] = change.Actor, profile
-	e.last.players[seat] = fighterView{}
+	e.fighters[seat] = fighterView{}
 	return nil
 }
 
@@ -194,18 +230,20 @@ func (e *expedition) Step(input netcode.TickInput, history netcode.History) (net
 			return netcode.Frame{}, err
 		}
 	}
-	var commands [ExpeditionPlayerCapacity]expeditionCommand
+	commands := e.commands
+	clear(commands)
 	for _, player := range input.Players {
-		seat := slices.Index(e.players[:], player.Actor)
+		seat := slices.Index(e.players, player.Actor)
 		if seat < 0 || player.Actor == 0 {
 			return netcode.Frame{}, errors.New("unknown expedition player input")
 		}
 		commands[seat].x, commands[seat].z = player.Move.X, player.Move.Z
 	}
 	applied := make([]bool, len(input.Commands))
-	var first [ExpeditionPlayerCapacity][2]int
+	first := e.firstCommands
+	clear(first)
 	for index, command := range input.Commands {
-		seat := slices.Index(e.players[:], command.Actor)
+		seat := slices.Index(e.players, command.Actor)
 		if command.Actor == 0 || seat < 0 || len(command.Payload) < roundRevisionBytes ||
 			binary.LittleEndian.Uint32(command.Payload) != e.revisions[seat] {
 			continue
@@ -223,7 +261,7 @@ func (e *expedition) Step(input netcode.TickInput, history netcode.History) (net
 				first[seat][1] = index + 1
 			}
 		case ArenaRestart:
-			previous := e.last.players[seat]
+			previous := e.fighters[seat]
 			if len(command.Payload) != roundRevisionBytes || previous.maxHealth == 0 || previous.health > 0 {
 				continue
 			}
@@ -235,13 +273,13 @@ func (e *expedition) Step(input netcode.TickInput, history netcode.History) (net
 			applied[index] = true
 		}
 	}
-	if e.lib.stepExpedition(e.handle, &commands, &e.last, e.npcs) != 0 {
+	if e.lib.stepExpedition(e.handle, commands, &e.last, e.fighters, e.applied, e.npcs, e.events) != 0 {
 		return netcode.Frame{}, fmt.Errorf("C++ expedition step failed at tick %d", input.Tick)
 	}
 	for seat, indices := range first {
 		for flag, index := range indices {
 			if index > 0 {
-				applied[index-1] = e.last.applied[seat]&(1<<flag) != 0
+				applied[index-1] = e.applied[seat]&(1<<flag) != 0
 			}
 		}
 	}
@@ -249,7 +287,7 @@ func (e *expedition) Step(input netcode.TickInput, history netcode.History) (net
 	if err != nil {
 		return netcode.Frame{}, err
 	}
-	if damaged && e.lib.readExpedition(e.handle, &e.last, e.npcs) != 0 {
+	if damaged && e.lib.readExpedition(e.handle, &e.last, e.fighters, e.applied, e.npcs, e.events) != 0 {
 		return netcode.Frame{}, fmt.Errorf("cannot read expedition damage at tick %d", input.Tick)
 	}
 	frame := e.frame(applied)
@@ -265,7 +303,7 @@ func (e *expedition) respawn(seat int) error {
 	}
 	profile := e.profiles[seat]
 	profile.fields &^= nativeProfilePosition
-	e.last.players[seat] = fighterView{}
+	e.fighters[seat] = fighterView{}
 	return e.spawn(seat, profile)
 }
 
@@ -280,40 +318,44 @@ func (e *expedition) aim(history netcode.History, command netcode.Command, seat 
 		combat.ReadView(player).GetHealth() <= 0 || combat.ReadView(npc).GetHealth() <= 0 {
 		return false
 	}
-	code := uint32(target - ArenaNPC)
-	if code == 0 {
-		aim.target = 1
-	} else {
-		aim.target = uint32(ExpeditionPlayerCapacity) + code
-	}
+	aim.target = expeditionGuardCode(uint32(target-ArenaNPC) + 1)
 	aim.playerViewX, aim.playerViewZ, aim.npcX, aim.npcZ = player.X, player.Z, npc.X, npc.Z
 	return true
 }
 
 func (e *expedition) actorID(code uint32) netcode.ActorID {
 	switch {
-	case code == 0:
+	case code == 0 && len(e.players) != 0:
 		return e.players[0]
 	case code == 1:
 		return ArenaNPC
-	case code <= ExpeditionPlayerCapacity:
+	case code > 1 && code <= uint32(len(e.players)):
 		return e.players[code-1]
+	case code > expeditionGuardCodeBase:
+		return ArenaNPC + netcode.ActorID(code-expeditionGuardCodeBase)
 	default:
-		return ArenaNPC + netcode.ActorID(code-ExpeditionPlayerCapacity)
+		return 0
 	}
 }
 
+func expeditionGuardCode(ordinal uint32) uint32 {
+	if ordinal == 1 {
+		return 1
+	}
+	return expeditionGuardCodeBase + ordinal - 1
+}
+
 func (e *expedition) frame(applied []bool) netcode.Frame {
-	frame := netcode.Frame{Actors: make([]netcode.ActorState, 0, ExpeditionPlayerCapacity+int(e.last.npcCount)), CommandApplied: applied}
+	frame := netcode.Frame{Actors: make([]netcode.ActorState, 0, len(e.players)+int(e.last.npcCount)), CommandApplied: applied}
 	for seat, id := range e.players {
 		if id != 0 {
-			frame.Actors = append(frame.Actors, fighterState(id, e.last.players[seat], e.revisions[seat], 0, e.tick))
+			frame.Actors = append(frame.Actors, fighterState(id, e.fighters[seat], e.revisions[seat], 0, e.tick))
 		}
 	}
 	for _, npc := range e.npcs[:e.last.npcCount] {
 		frame.Actors = append(frame.Actors, fighterState(e.actorID(npc.code), npc.fighter, 0, 0, e.tick))
 	}
-	for _, event := range e.last.events[:e.last.count] {
+	for _, event := range e.events[:e.last.count] {
 		world := netcode.WorldEvent{
 			Kind: event.kind, Source: e.actorID(event.source), Target: e.actorID(event.target), Value: event.value,
 		}

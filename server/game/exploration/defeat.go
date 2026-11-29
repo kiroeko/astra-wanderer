@@ -21,7 +21,7 @@ func GuardDefeatEvent(event netcode.WorldEvent, point Point, participants []netc
 
 func decodeGuardDefeat(event netcode.WorldEvent) (Point, []netcode.ActorID, bool) {
 	data := event.ServerData
-	if len(event.Payload) != 8 || len(data) < 4 || len(data) > 32 || len(data)%4 != 0 {
+	if len(event.Payload) != 8 || len(data) < 4 || len(data) > 4*netcode.MaxRoomPlayers || len(data)%4 != 0 {
 		return Point{}, nil, false
 	}
 	point := Point{X: int32(binary.LittleEndian.Uint32(event.Payload)), Z: int32(binary.LittleEndian.Uint32(event.Payload[4:]))}

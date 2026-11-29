@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"flag"
 	"os"
@@ -12,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/game/exploration"
 )
 
 func writeServeConfig(t *testing.T, body string) string {
@@ -79,6 +82,58 @@ func TestServeConfigPrecedenceAndRoomSnapshots(t *testing.T) {
 	}
 }
 
+func TestExpeditionSeatsFollowStartupConfiguration(t *testing.T) {
+	read := func(body string) serveSettings {
+		t.Helper()
+		settings, err := loadServeSettings([]string{"-config", writeServeConfig(t, body)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return settings
+	}
+	defaultSettings := read(`{"format_version":1}`)
+	if defaultSettings.catalog.Configs["expedition"].MaxPlayers != 8 || defaultSettings.catalog.Configs["forest-chamber"].MaxPlayers != 2 {
+		t.Fatal("default forest or stone chamber seat count changed")
+	}
+	const configured = `{"format_version":1,"database":{"name":"preview","user":"game"},
+		"modes":{"expedition":{"max_players":16},"forest-chamber":{"max_players":3}}}`
+	settings := read(configured)
+	capacities := map[string]int{"expedition": 16, "forest-chamber": 3}
+	for _, mode := range settings.catalog.Definitions() {
+		want := capacities[mode.Key]
+		if want == 0 {
+			continue
+		}
+		var published exploration.Layout
+		if err := json.Unmarshal(mode.Options.Initial, &published); err != nil || published.Capacity != want ||
+			mode.Options.Config.MaxPlayers != want || settings.catalog.Layouts[mode.Key].Capacity != want {
+			t.Fatalf("%s seat count disagrees between admission and native room data: %+v, %v", mode.Key, published, err)
+		}
+	}
+	if settings.roomFingerprints["expedition"] == defaultSettings.roomFingerprints["expedition"] ||
+		settings.roomFingerprints["arena"] != defaultSettings.roomFingerprints["arena"] {
+		t.Fatal("seat capacity should affect only the matching expedition family fingerprint")
+	}
+	var output bytes.Buffer
+	if err := checkConfig([]string{"-config", writeServeConfig(t, configured)}, &output); err != nil {
+		t.Fatal(err)
+	}
+	var report struct {
+		Modes map[string]struct {
+			MaxPlayers int `json:"max_players"`
+		} `json:"modes"`
+	}
+	if err := json.Unmarshal(output.Bytes(), &report); err != nil || report.Modes["expedition"].MaxPlayers != 16 ||
+		report.Modes["forest-chamber"].MaxPlayers != 3 {
+		t.Fatalf("check-config did not report the configured capacity: %+v, %v", report.Modes, err)
+	}
+	boundary := read(`{"format_version":1,"modes":{"expedition":{"max_players":64,"max_actors":80},"forest-chamber":{"max_players":1}}}`)
+	forest, chamber := boundary.catalog.Configs["expedition"], boundary.catalog.Configs["forest-chamber"]
+	if forest.MaxPlayers != 64 || forest.MaxEventsPerTick <= 64 || chamber.MaxPlayers != 1 {
+		t.Fatalf("expected the supported capacity endpoints: %+v", boundary.catalog.Configs)
+	}
+}
+
 func TestServeRejectsInvalidConfigsBeforeOpeningStore(t *testing.T) {
 	for _, tc := range []struct{ name, body string }{
 		{"missing version", `{}`}, {"unsupported version", `{"format_version":2}`},
@@ -133,6 +188,8 @@ func TestServeRejectsInvalidConfigsBeforeOpeningStore(t *testing.T) {
 		{"match wait becomes stricter", `{"format_version":1,"matchmaking_wait_stages":{"arena":[{"after_seconds":0,"preferred_players":2},{"after_seconds":5,"preferred_players":0,"max_level_gap":1}]}}`},
 		{"unknown match wait field", `{"format_version":1,"matchmaking_wait_stages":{"arena":[{"after_seconds":0,"prefered_players":2}]}}`},
 		{"arena too large", `{"format_version":1,"modes":{"arena":{"max_players":3}}}`},
+		{"expedition exceeds room seat budget", `{"format_version":1,"modes":{"expedition":{"max_players":65,"max_actors":66}}}`},
+		{"expedition without seats", `{"format_version":1,"modes":{"expedition":{"max_players":0}}}`},
 		{"actors cannot hold guards", `{"format_version":1,"modes":{"expedition":{"max_actors":8}}}`},
 		{"override too slow", `{"format_version":1,"modes":{"farm":{"ticks_per_second":0}}}`},
 	} {

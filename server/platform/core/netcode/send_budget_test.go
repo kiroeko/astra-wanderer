@@ -150,7 +150,7 @@ func TestSendBudgetAdmitsLargestRecordDependentEventBatch(t *testing.T) {
 
 	revision := ^uint64(0)
 	batch := &wire.Events{Epoch: revision, Tick: revision, AfterRecordsTick: &revision}
-	for index := range maxWorldEventsPerTick {
+	for index := range defaultRoomEventsPerTick {
 		batch.Items = append(batch.Items, &wire.WorldEvent{
 			Kind: ^uint32(0), Source: ^uint32(0), Target: ^uint32(0), Value: -1 << 31,
 			Payload: make([]byte, MaxActionPayload), Index: uint32(index),

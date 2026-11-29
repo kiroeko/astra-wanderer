@@ -32,8 +32,8 @@ static int32_t restore_combat(void *fn, uintptr_t handle, const uint8_t *data, u
 	return CALL(astra_combat_restore, fn, (void *)handle, data, length);
 }
 static uintptr_t create_expedition(void *fn, const AstraMapRect *bounds, const AstraMapPoint *camp, int32_t detection,
-                                  uint32_t rate) {
-	return (uintptr_t)CALL(astra_expedition_create_map_at_rate, fn, bounds, camp, detection, rate);
+                                  uint32_t rate, uint32_t seats) {
+	return (uintptr_t)CALL(astra_expedition_create, fn, bounds, camp, detection, rate, seats);
 }
 static int32_t set_expedition_collision(void *fn, uintptr_t handle, const AstraMapRect *blocks, uint32_t count, int32_t cell_size) {
 	return CALL(astra_expedition_set_collision, fn, (void *)handle, blocks, count, cell_size);
@@ -54,12 +54,15 @@ static int32_t damage_expedition_npc(void *fn, uintptr_t handle, uint32_t source
 static int32_t set_expedition_player(void *fn, uintptr_t handle, uint32_t seat, const AstraPlayerProfile *profile) {
 	return CALL(astra_expedition_set_player, fn, (void *)handle, seat, profile);
 }
-static int32_t read_expedition(void *fn, uintptr_t handle, AstraExpeditionFrame *frame, AstraExpeditionNPC *npcs, uint32_t capacity) {
-	return CALL(astra_expedition_state, fn, (void *)handle, frame, npcs, capacity);
+static int32_t read_expedition(void *fn, uintptr_t handle, AstraExpeditionFrame *frame,
+                               AstraFighterView *players, uint32_t *applied, uint32_t seats, AstraExpeditionNPC *npcs, uint32_t capacity,
+                               AstraCombatEvent *events, uint32_t event_capacity) {
+	return CALL(astra_expedition_read_frame, fn, (void *)handle, frame, players, applied, seats, npcs, capacity, events, event_capacity);
 }
 static int32_t step_expedition(void *fn, uintptr_t handle, const AstraExpeditionCommand *commands,
-                               AstraExpeditionFrame *frame, AstraExpeditionNPC *npcs, uint32_t capacity) {
-	return CALL(astra_expedition_step, fn, (void *)handle, commands, frame, npcs, capacity);
+                               AstraExpeditionFrame *frame, AstraFighterView *players, uint32_t *applied, uint32_t seats,
+                               AstraExpeditionNPC *npcs, uint32_t capacity, AstraCombatEvent *events, uint32_t event_capacity) {
+	return CALL(astra_expedition_step_frame, fn, (void *)handle, commands, frame, players, applied, seats, npcs, capacity, events, event_capacity);
 }
 */
 import "C"
@@ -104,10 +107,10 @@ func (lib *Library) restoreCombat(handle uintptr, data []byte) int32 {
 	return int32(C.restore_combat(lib.combatRestore, C.uintptr_t(handle), (*C.uint8_t)(unsafe.SliceData(data)), C.uint32_t(len(data))))
 }
 
-func (lib *Library) createExpedition(layout *exploration.Layout, rate uint32) uintptr {
+func (lib *Library) createExpedition(layout *exploration.Layout, rate uint32, seats int) uintptr {
 	return uintptr(C.create_expedition(lib.expeditionCreateMap,
 		(*C.AstraMapRect)(unsafe.Pointer(&layout.Bounds)), (*C.AstraMapPoint)(unsafe.Pointer(&layout.Camp)), C.int32_t(layout.DetectionRange),
-		C.uint32_t(rate)))
+		C.uint32_t(rate), C.uint32_t(seats)))
 }
 
 func (lib *Library) setExpeditionCollision(handle uintptr, blocks []exploration.Rect, cellSize int32) int32 {
@@ -140,12 +143,19 @@ func (lib *Library) setExpeditionPlayer(handle uintptr, seat int, profile *nativ
 		(*C.AstraPlayerProfile)(unsafe.Pointer(profile))))
 }
 
-func (lib *Library) readExpedition(handle uintptr, frame *expeditionFrame, npcs []expeditionNPC) int32 {
+func (lib *Library) readExpedition(handle uintptr, frame *expeditionFrame,
+	fighters []fighterView, applied []uint32, npcs []expeditionNPC, events []arenaEvent) int32 {
 	return int32(C.read_expedition(lib.expeditionState, C.uintptr_t(handle), (*C.AstraExpeditionFrame)(unsafe.Pointer(frame)),
-		(*C.AstraExpeditionNPC)(unsafe.Pointer(unsafe.SliceData(npcs))), C.uint32_t(len(npcs))))
+		(*C.AstraFighterView)(unsafe.Pointer(unsafe.SliceData(fighters))), (*C.uint32_t)(unsafe.SliceData(applied)), C.uint32_t(len(fighters)),
+		(*C.AstraExpeditionNPC)(unsafe.Pointer(unsafe.SliceData(npcs))), C.uint32_t(len(npcs)),
+		(*C.AstraCombatEvent)(unsafe.Pointer(unsafe.SliceData(events))), C.uint32_t(len(events))))
 }
 
-func (lib *Library) stepExpedition(handle uintptr, commands *[ExpeditionPlayerCapacity]expeditionCommand, frame *expeditionFrame, npcs []expeditionNPC) int32 {
-	return int32(C.step_expedition(lib.expeditionStep, C.uintptr_t(handle), (*C.AstraExpeditionCommand)(unsafe.Pointer(commands)),
-		(*C.AstraExpeditionFrame)(unsafe.Pointer(frame)), (*C.AstraExpeditionNPC)(unsafe.Pointer(unsafe.SliceData(npcs))), C.uint32_t(len(npcs))))
+func (lib *Library) stepExpedition(handle uintptr, commands []expeditionCommand, frame *expeditionFrame,
+	fighters []fighterView, applied []uint32, npcs []expeditionNPC, events []arenaEvent) int32 {
+	return int32(C.step_expedition(lib.expeditionStep, C.uintptr_t(handle), (*C.AstraExpeditionCommand)(unsafe.Pointer(unsafe.SliceData(commands))),
+		(*C.AstraExpeditionFrame)(unsafe.Pointer(frame)), (*C.AstraFighterView)(unsafe.Pointer(unsafe.SliceData(fighters))),
+		(*C.uint32_t)(unsafe.SliceData(applied)), C.uint32_t(len(fighters)),
+		(*C.AstraExpeditionNPC)(unsafe.Pointer(unsafe.SliceData(npcs))), C.uint32_t(len(npcs)),
+		(*C.AstraCombatEvent)(unsafe.Pointer(unsafe.SliceData(events))), C.uint32_t(len(events))))
 }

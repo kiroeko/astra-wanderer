@@ -222,7 +222,9 @@ Steam 的 `app_id` 填应用编号，`web_key` 填平台密钥，`products` 接�
 
 探索地图的 `record_grid.cell_size`、`radius` 和 `idle_grace_ticks` 随地图目录在启动时载入。内置林地使用 8,000 单位格宽、1 格订阅半径和 60 tick 的休眠宽限。地图选区与本节的网络发布频率可独立配置。[地图目录中的九宫格配置](../network/OPEN_WORLD_AOI.md#服务器何时让区块休眠)
 
-`room_defaults` 定义所有模式的房间参数。`modes` 按模式键覆盖指定字段。内置模式包括 `arena` 和 `farm`，探索模式使用当前地图目录注册的键。模式名拼错、覆盖后的容量超过玩法上限或实体数无法容纳玩家和地图 NPC，服务会在启动时报告错误。全局默认玩家数先受模式容量限制，再应用显式的模式覆盖。演练最多有 2 个玩家，探索模式的上限来自地图的 `capacity`。
+`room_defaults` 定义所有模式的房间参数。`modes` 按模式键覆盖指定字段。内置模式包括 `arena` 和 `farm`，探索模式使用当前地图目录注册的键。演练最多有 2 个玩家。探索模式省略 `modes.<地图键>.max_players` 时，取地图 `capacity` 与 `room_defaults.max_players` 的较小值。内置林地默认 8 席，石室默认 2 席。
+
+在部署的启动 JSON 中为每张探索地图设置 `max_players`，例如 `"modes": {"expedition": {"max_players": 6}, "forest-chamber": {"max_players": 2}}`。项目默认读取 `server/configs/config.local.json`，用 `-config ./settings.json` 可指定另一份。个人世界的总人数使用顶层房间容量，子地图在总人数以内还有自己的容量。探索配置允许 1 至 64 席。`max_actors` 还需覆盖该地图会同时驻留的守卫。`check-config` 会显示各地图的生效值。容量参与房间族的发布指纹，集群为同一房间族发票及承载模拟的节点使用相同配置。[个人世界席位](PLAYER_WORLDS.md#访客与持久写入)
 
 | 字段 | 单位与用途 |
 | --- | --- |
@@ -236,6 +238,8 @@ Steam 的 `app_id` 填应用编号，`web_key` 填平台密钥，`products` 接�
 | `max_players`、`max_actors`、`max_events_per_tick` | 单房席位、权威实体和单 tick 输出事件上限。 |
 | `inbox_size`、`peer_inbox_size`、`reliable_queue_size`、`result_history_size` | 房间收件容量、单连接积压、可靠发件队列和结果缓存上限。 |
 | `input_queue_size`、`inputs_per_tick` | 每席位逐步输入队列容量和每个权威 tick 消费的最大帧数。容量设为 0 可关闭该通道。 |
+
+远征在启动时按生效席位、守卫容量和在途投射物计算最低 `max_events_per_tick`。当配置的事件数更低时采用这一最低值，给同一步内的命中和结算留出空间。每条可靠发送通道继续受各自的字节预算约束。
 
 默认模拟为 60 Hz，移动间隔 2 tick 即 30 Hz，快照间隔 3 tick 即 20 Hz，每个 tick 都可发布有变化的可靠玩法记录。要让农场使用 30 Hz 模拟、30 Hz 移动发送、15 Hz 快照及 5 Hz 记录发布，可写 `"modes": {"farm": {"ticks_per_second": 30, "move_interval_ticks": 1, "snapshot_interval_ticks": 2, "record_interval_ticks": 6}}`。`check-config` 和运营宿主配置报告同时显示 `record_interval_ticks` 与 `record_hz`。手动发布模式两项均为 `0`，正值的 Hz 是检查发布的频率，记录无变化时不会发送补丁。同一补丁的分片可以跨多个 tick 发送。[记录发布协议](../network/PROTOCOL.md#记录发布节奏)
 

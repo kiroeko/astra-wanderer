@@ -48,10 +48,7 @@ func TestExpeditionArrowRecordAndAudience(t *testing.T) {
 		t.Fatalf("unexpected visible anchor: %+v", change)
 	}
 
-	e := &expedition{players: [ExpeditionPlayerCapacity]netcode.ActorID{1, 2, 3}}
-	e.last.players[0].x = 2
-	e.last.players[1].x = 42
-	e.last.players[2].x = 105
+	e := &expedition{players: []netcode.ActorID{1, 2, 3}, fighters: []fighterView{{x: 2}, {x: 42}, {x: 105}}}
 	grid := netcode.RecordGrid{CellSize: 10}
 	path := projectile.Segment{From: projectile.Point{}, To: projectile.Point{X: 100}}
 	result := projectile.Result{Path: path, Stop: projectile.Flying}

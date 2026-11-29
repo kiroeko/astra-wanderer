@@ -205,6 +205,35 @@ func TestTargetedEventsFilterTheLastFrameIndex(t *testing.T) {
 	expectDirectedEvents(t, bob, 3, 0, world.events, indices...)
 }
 
+func TestTargetedEventProjectionKeepsIndicesAcrossMaskWords(t *testing.T) {
+	config := DefaultRoomConfig()
+	config.MaxEventsPerTick = MaxRoomEventsPerTick
+	world := &recordEventWorld{testWorld: &testWorld{players: make(map[ActorID]ActorState)},
+		positions: map[ActorID]int32{1: 1, 2: 1, 3: 1}}
+	room, err := newRoom("large-directed-events", RoomOptions{Config: config, NewWorld: func([]byte) (World, error) { return world, nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { room.finish(nil) })
+	alice, a := joinTest(t, room, 65, "alice", nil)
+	bob, b := joinTest(t, room, 66, "bob", nil)
+	carol, c := joinTest(t, room, 67, "carol", nil)
+
+	world.events = make([]WorldEvent, config.MaxEventsPerTick)
+	for i := range world.events {
+		world.events[i] = WorldEvent{Kind: 1, Recipients: &EventRecipients{Only: []ActorID{}}}
+	}
+	last := len(world.events) - 1
+	world.events[63] = WorldEvent{Kind: 2}
+	world.events[64] = WorldEvent{Kind: 3, Recipients: &EventRecipients{Only: []ActorID{ActorID(b.ActorId)}}}
+	world.events[128] = WorldEvent{Kind: 4, Recipients: &EventRecipients{Only: []ActorID{ActorID(a.ActorId), ActorID(c.ActorId)}}}
+	world.events[last] = WorldEvent{Kind: 5, Recipients: &EventRecipients{Except: []ActorID{ActorID(b.ActorId)}}}
+	advanceTest(t, room, 1)
+	expectDirectedEvents(t, alice, 4, 0, world.events, 63, 128, last)
+	expectDirectedEvents(t, bob, 4, 0, world.events, 63, 64)
+	expectDirectedEvents(t, carol, 4, 0, world.events, 63, 128, last)
+}
+
 func TestTargetedRecordEventsKeepTheirRecipientsAcrossPendingViews(t *testing.T) {
 	room, world := newRecordEventRoom(t)
 	alice, a := joinTest(t, room, 44, "alice", nil)

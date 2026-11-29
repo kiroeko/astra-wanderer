@@ -55,7 +55,7 @@ type Layout struct {
 	Key                  string                `json:"key"`
 	Name                 string                `json:"name"`
 	Parent               string                `json:"parent,omitempty"`
-	Capacity             int                   `json:"capacity"`
+	Capacity             int                   `json:"capacity"` // Authored default, or the effective value in room initial data.
 	Bounds               Rect                  `json:"bounds"`
 	Camp                 Point                 `json:"camp"`
 	Blockers             []Rect                `json:"blockers"`
@@ -211,7 +211,7 @@ func (m Layout) CollisionCatalog() (*CollisionCatalog, error) {
 }
 
 func (m Layout) compileCollision() (*CollisionCatalog, error) {
-	if !validKey(m.Key) || !validLabel(m.Name) || m.Capacity < 1 || m.Capacity > 8 ||
+	if !validKey(m.Key) || !validLabel(m.Name) || m.Capacity < 1 || m.Capacity > netcode.MaxRoomPlayers ||
 		!m.Bounds.valid() || len(m.Guards) < 1 || len(m.Guards) > maxMapGuards ||
 		len(m.CollisionLayers) >= maxMapLayers || len(m.CollisionTransitions) > maxMapTransitions ||
 		m.DetectionRange < 1 || m.DetectionRange > 32_000 {

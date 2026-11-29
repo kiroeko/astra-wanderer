@@ -47,25 +47,33 @@ func (recipients *EventRecipients) includes(id ActorID) bool {
 	return !excluded
 }
 
-// A frame has at most 64 events. Preserve original indices when projecting.
-func targetedEventMask(events []WorldEvent) uint64 {
-	var mask uint64
+// Keep the mask comparable so observers with identical exclusions can reuse
+// a projection. Bits refer to original frame indices in every event lane.
+type eventIndexMask [(MaxRoomEventsPerTick + 63) / 64]uint64
+
+func (mask *eventIndexMask) contains(index int) bool {
+	return mask[index/64]&(uint64(1)<<(index%64)) != 0
+}
+
+func targetedEventMask(events []WorldEvent) eventIndexMask {
+	var mask eventIndexMask
 	for index := range events {
 		if events[index].Recipients != nil {
-			mask |= uint64(1) << index
+			mask[index/64] |= uint64(1) << (index % 64)
 		}
 	}
 	return mask
 }
 
-func excludedEventMask(events []WorldEvent, targeted uint64, id ActorID) uint64 {
-	var excluded uint64
-	for targeted != 0 {
-		index := bits.TrailingZeros64(targeted)
-		bit := uint64(1) << index
-		targeted &^= bit
-		if !events[index].Recipients.includes(id) {
-			excluded |= bit
+func excludedEventMask(events []WorldEvent, targeted *eventIndexMask, id ActorID) eventIndexMask {
+	var excluded eventIndexMask
+	for word, set := range targeted[:(len(events)+63)/64] {
+		for set != 0 {
+			bit := bits.TrailingZeros64(set)
+			set &= set - 1
+			if !events[word*64+bit].Recipients.includes(id) {
+				excluded[word] |= uint64(1) << bit
+			}
 		}
 	}
 	return excluded

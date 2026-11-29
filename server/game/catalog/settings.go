@@ -122,13 +122,19 @@ func (g Settings) selectModes(all map[string]netcode.RoomConfig, layouts []explo
 func (g Settings) roomConfigs(layouts []exploration.Layout, defaults RoomSettings, overrides map[string]json.RawMessage,
 	properties map[string][]string, stringProperties map[string]map[string][]string, confirmationSeconds map[string]int,
 	waitStages map[string][]backend.MatchWaitStage) (map[string]netcode.RoomConfig, error) {
-	type bounds struct{ capacity, npcs int }
-	modes := map[string]bounds{"arena": {native.ArenaPlayerCapacity, 1}, farm.Mode: {64, 0}}
+	type bounds struct {
+		defaultPlayers, maxPlayers, npcReserve int
+		guards                                 int
+	}
+	modes := map[string]bounds{
+		"arena":   {defaultPlayers: native.ArenaPlayerCapacity, maxPlayers: native.ArenaPlayerCapacity, npcReserve: 1},
+		farm.Mode: {defaultPlayers: netcode.MaxRoomPlayers, maxPlayers: netcode.MaxRoomPlayers},
+	}
 	for _, layout := range layouts {
 		if _, exists := modes[layout.Key]; exists {
 			return nil, fmt.Errorf("duplicate or reserved mode %q", layout.Key)
 		}
-		modes[layout.Key] = bounds{layout.Capacity, 1}
+		modes[layout.Key] = bounds{layout.Capacity, netcode.MaxRoomPlayers, 1, len(layout.Guards)}
 	}
 	for key := range overrides {
 		if _, ok := modes[key]; !ok {
@@ -164,7 +170,7 @@ func (g Settings) roomConfigs(layouts []exploration.Layout, defaults RoomSetting
 	result := make(map[string]netcode.RoomConfig, len(modes))
 	for key, limit := range modes {
 		cfg := defaults
-		cfg.MaxPlayers = min(cfg.MaxPlayers, limit.capacity)
+		cfg.MaxPlayers = min(cfg.MaxPlayers, limit.defaultPlayers)
 		if raw, ok := overrides[key]; ok {
 			decoder := json.NewDecoder(bytes.NewReader(raw))
 			decoder.DisallowUnknownFields()
@@ -172,8 +178,14 @@ func (g Settings) roomConfigs(layouts []exploration.Layout, defaults RoomSetting
 				return nil, fmt.Errorf("mode %s: %w", key, err)
 			}
 		}
-		if cfg.MaxPlayers > limit.capacity || cfg.MaxActors < cfg.MaxPlayers+limit.npcs {
-			return nil, fmt.Errorf("mode %s: player capacity is %d; max_actors must cover players and %d NPCs", key, limit.capacity, limit.npcs)
+		if cfg.MaxPlayers < 1 || cfg.MaxPlayers > limit.maxPlayers {
+			return nil, fmt.Errorf("modes.%s.max_players must be in [1, %d]", key, limit.maxPlayers)
+		}
+		if cfg.MaxActors < cfg.MaxPlayers+limit.npcReserve {
+			return nil, fmt.Errorf("modes.%s.max_actors must cover %d player seats and %d NPC slots", key, cfg.MaxPlayers, limit.npcReserve)
+		}
+		if limit.guards != 0 && cfg.MaxEventsPerTick > 0 {
+			cfg.MaxEventsPerTick = max(cfg.MaxEventsPerTick, native.ExpeditionEventBudget(cfg.MaxPlayers, cfg.MaxActors, limit.guards))
 		}
 		room := netcode.RoomConfig(cfg)
 		if err := room.Validate(); err != nil {

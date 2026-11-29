@@ -1133,6 +1133,7 @@ func (r *Room) publish(ids []ActorID, frame Frame) {
 	filterActors := spatial != nil || r.visible != nil
 	areaEvents := hasPositionedEvents(frame.Events)
 	targeted := targetedEventMask(frame.Events)
+	hasTargeted := targeted != (eventIndexMask{})
 	full := actorNeighborhood{states: frame.Actors}
 	for _, id := range ids {
 		s := r.seats[id]
@@ -1171,9 +1172,9 @@ func (r *Room) publish(ids []ActorID, frame Frame) {
 					s.recordEvents.retain(audience)
 				}
 				if sendEvents {
-					var excluded uint64
-					if targeted != 0 {
-						excluded = excludedEventMask(frame.Events, targeted, id)
+					var excluded eventIndexMask
+					if hasTargeted {
+						excluded = excludedEventMask(frame.Events, &targeted, id)
 					}
 					if !filterActors && areaEvents {
 						// A record-only grid has global actors and local events.

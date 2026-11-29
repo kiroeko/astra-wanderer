@@ -61,6 +61,98 @@ func expeditionTestMap(t *testing.T) []byte {
 	return initial
 }
 
+func TestExpeditionUsesConfiguredSeatCapacityAndStableGuardIDs(t *testing.T) {
+	lib := expeditionLibrary(t)
+	for _, seats := range []int{3, 12, netcode.MaxRoomPlayers} {
+		t.Run(fmt.Sprint(seats), func(t *testing.T) {
+			layout := residencyLayout(0)
+			layout.Guards = append(layout.Guards, exploration.Point{X: 1_220, Z: 850})
+			e := residencyWorld(t, lib, layout)
+			config := netcode.DefaultRoomConfig()
+			config.TicksPerSecond = 30
+			config.MaxPlayers = seats
+			config.MaxActors = seats + len(layout.Guards)
+			if err := e.ConfigureRoom(config); err != nil {
+				t.Fatal(err)
+			}
+			var input netcode.TickInput
+			for index := range seats {
+				id := netcode.ActorID(index + 1)
+				input.Seats = append(input.Seats, netcode.SeatChange{Actor: id, Join: true,
+					Initial: []byte(`{"spawn":{"x":900,"z":500}}`)})
+				input.Players = append(input.Players, netcode.PlayerInput{Actor: id, Observing: true})
+			}
+			frame := residencyStep(t, e, input)
+			if len(frame.Actors) != seats+len(layout.Guards) || e.TickRate() != config.TicksPerSecond {
+				t.Fatalf("configured seats and rate did not reach the runtime: %d actors, %d Hz", len(frame.Actors), e.TickRate())
+			}
+			residencyActor(t, frame, ArenaNPC)
+			residencyActor(t, frame, ArenaNPC+1)
+			last := input.Players[seats-1].Actor
+			fighter := residencyActor(t, frame, last)
+			payload := binary.LittleEndian.AppendUint32(nil, fighter.MotionRevision)
+			payload = binary.LittleEndian.AppendUint32(payload, 1)
+			payload = binary.LittleEndian.AppendUint32(payload, 0)
+			input.Seats = nil
+			input.Commands = []netcode.Command{{Actor: last, Kind: ExpeditionBow, Payload: payload}}
+			frame = residencyStep(t, e, input)
+			if !slices.Equal(frame.CommandApplied, []bool{true}) {
+				t.Fatalf("the last configured seat could not launch a projectile: %v", frame.CommandApplied)
+			}
+			input.Tick = e.tick + 1
+			input.Seats = []netcode.SeatChange{{Actor: last + 1, Join: true}}
+			input.Commands = nil
+			if _, err := e.Step(input, nil); err == nil {
+				t.Fatal("a seat beyond the configured capacity was admitted")
+			}
+		})
+	}
+}
+
+func TestExpeditionCopiesSynchronizedMeleeBeyondSixtyFourEvents(t *testing.T) {
+	const seats = netcode.MaxRoomPlayers
+	layout := residencyLayout(0)
+	e := residencyWorld(t, expeditionLibrary(t), layout)
+	config := netcode.DefaultRoomConfig()
+	config.MaxPlayers, config.MaxActors = seats, seats+len(layout.Guards)
+	config.MaxEventsPerTick = ExpeditionEventBudget(seats, config.MaxActors, len(layout.Guards))
+	if err := e.ConfigureRoom(config); err != nil {
+		t.Fatal(err)
+	}
+	input := netcode.TickInput{Tick: 1}
+	for seat := range seats {
+		id := netcode.ActorID(seat + 1)
+		input.Seats = append(input.Seats, netcode.SeatChange{Actor: id, Join: true,
+			Initial: []byte(`{"spawn":{"x":900,"z":500}}`)})
+		input.Players = append(input.Players, netcode.PlayerInput{Actor: id, Observing: true})
+	}
+	frame := residencyStep(t, e, input)
+	history := make(expeditionHistory, len(frame.Actors))
+	for _, actor := range frame.Actors {
+		history[actor.ID] = actor
+	}
+	input.Seats = nil
+	input.Tick++
+	for _, player := range input.Players {
+		payload := binary.LittleEndian.AppendUint32(nil, history[player.Actor].MotionRevision)
+		payload = binary.LittleEndian.AppendUint32(payload, uint32(ArenaNPC))
+		input.Commands = append(input.Commands, netcode.Command{Actor: player.Actor, Kind: ArenaMelee, Payload: payload, ViewTick: 1})
+	}
+	frame, err := e.Step(input, history)
+	if err != nil || len(frame.CommandApplied) != seats || slices.Contains(frame.CommandApplied, false) {
+		t.Fatalf("synchronized windups were not accepted: %v, %v", frame.CommandApplied, err)
+	}
+	input.Commands = nil
+	for range 6 {
+		frame = residencyStep(t, e, input)
+	}
+	if len(frame.Events) != seats+1 || !slices.ContainsFunc(frame.Events, func(event netcode.WorldEvent) bool {
+		return event.Kind == ArenaDefeatedEvent && event.Target == ArenaNPC
+	}) {
+		t.Fatalf("synchronized impact lost an event or the authoritative defeat: %d events", len(frame.Events))
+	}
+}
+
 func TestExpeditionEightPlayersAndVisibilityOverUDP(t *testing.T) {
 	lib := expeditionLibrary(t)
 	config := netcode.DefaultServerConfig(nil)
@@ -113,7 +205,7 @@ func TestExpeditionEightPlayersAndVisibilityOverUDP(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() { done <- server.Run(ctx) }()
-	admissions := make([]netcode.Admission, ExpeditionPlayerCapacity)
+	admissions := make([]netcode.Admission, layout.Capacity)
 	for i := range admissions {
 		admissions[i].Principal = fmt.Sprintf("expedition-%d", i)
 	}
@@ -221,7 +313,7 @@ func TestExpeditionEightPlayersAndVisibilityOverUDP(t *testing.T) {
 		t.Fatal("NPC visibility did not depend on the receiving position")
 	}
 	_, all := room.State()
-	if len(all) <= ExpeditionPlayerCapacity || len(all) >= ExpeditionPlayerCapacity+len(layout.Guards) ||
+	if len(all) <= layout.Capacity || len(all) >= layout.Capacity+len(layout.Guards) ||
 		slices.ContainsFunc(all, func(actor netcode.ActorState) bool { return actor.ID == ArenaNPC+11 }) {
 		t.Fatalf("authority did not limit guard residency to the two watched areas: %+v", all)
 	}
@@ -263,7 +355,7 @@ func TestExpeditionRewindUsesAuthoredNeighborhood(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := &expedition{layout: &layouts[0]}
+	e := &expedition{layout: &layouts[0], revisions: []uint32{0}}
 	command := netcode.Command{Actor: 1, ViewTick: 7, Payload: make([]byte, 8)}
 	binary.LittleEndian.PutUint32(command.Payload[4:], uint32(ArenaNPC))
 	history := expeditionHistory{1: combat.WithView(netcode.ActorState{ID: 1}, &combat.View{Health: 10})}

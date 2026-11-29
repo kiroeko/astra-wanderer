@@ -48,10 +48,10 @@ func (lib *Library) restoreCombat(handle uintptr, data []byte) int32 {
 	return int32(status)
 }
 
-func (lib *Library) createExpedition(layout *exploration.Layout, rate uint32) uintptr {
+func (lib *Library) createExpedition(layout *exploration.Layout, rate uint32, seats int) uintptr {
 	handle, _, _ := lib.expeditionCreateMap.Call(
 		uintptr(unsafe.Pointer(&layout.Bounds)), uintptr(unsafe.Pointer(&layout.Camp)), uintptr(layout.DetectionRange),
-		uintptr(rate),
+		uintptr(rate), uintptr(seats),
 	)
 	runtime.KeepAlive(layout)
 	return handle
@@ -92,16 +92,29 @@ func (lib *Library) setExpeditionPlayer(handle uintptr, seat int, profile *nativ
 	return int32(status)
 }
 
-func (lib *Library) readExpedition(handle uintptr, frame *expeditionFrame, npcs []expeditionNPC) int32 {
+func (lib *Library) readExpedition(handle uintptr, frame *expeditionFrame,
+	fighters []fighterView, applied []uint32, npcs []expeditionNPC, events []arenaEvent) int32 {
 	status, _, _ := lib.expeditionState.Call(handle, uintptr(unsafe.Pointer(frame)),
-		uintptr(unsafe.Pointer(unsafe.SliceData(npcs))), uintptr(len(npcs)))
+		uintptr(unsafe.Pointer(unsafe.SliceData(fighters))), uintptr(unsafe.Pointer(unsafe.SliceData(applied))), uintptr(len(fighters)),
+		uintptr(unsafe.Pointer(unsafe.SliceData(npcs))), uintptr(len(npcs)),
+		uintptr(unsafe.Pointer(unsafe.SliceData(events))), uintptr(len(events)))
+	runtime.KeepAlive(fighters)
+	runtime.KeepAlive(applied)
 	runtime.KeepAlive(npcs)
+	runtime.KeepAlive(events)
 	return int32(status)
 }
 
-func (lib *Library) stepExpedition(handle uintptr, commands *[ExpeditionPlayerCapacity]expeditionCommand, frame *expeditionFrame, npcs []expeditionNPC) int32 {
-	status, _, _ := lib.expeditionStep.Call(handle, uintptr(unsafe.Pointer(commands)), uintptr(unsafe.Pointer(frame)),
-		uintptr(unsafe.Pointer(unsafe.SliceData(npcs))), uintptr(len(npcs)))
+func (lib *Library) stepExpedition(handle uintptr, commands []expeditionCommand, frame *expeditionFrame,
+	fighters []fighterView, applied []uint32, npcs []expeditionNPC, events []arenaEvent) int32 {
+	status, _, _ := lib.expeditionStep.Call(handle, uintptr(unsafe.Pointer(unsafe.SliceData(commands))), uintptr(unsafe.Pointer(frame)),
+		uintptr(unsafe.Pointer(unsafe.SliceData(fighters))), uintptr(unsafe.Pointer(unsafe.SliceData(applied))), uintptr(len(fighters)),
+		uintptr(unsafe.Pointer(unsafe.SliceData(npcs))), uintptr(len(npcs)),
+		uintptr(unsafe.Pointer(unsafe.SliceData(events))), uintptr(len(events)))
+	runtime.KeepAlive(commands)
+	runtime.KeepAlive(fighters)
+	runtime.KeepAlive(applied)
 	runtime.KeepAlive(npcs)
+	runtime.KeepAlive(events)
 	return int32(status)
 }

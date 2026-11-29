@@ -51,7 +51,8 @@ struct ArenaBounds {
 [[nodiscard]] Position clip_movement(Position from, Position to, const ArenaBounds* bounds,
     std::span<const ArenaBounds> blockers) noexcept;
 
-inline constexpr std::size_t arena_max_players = 8;
+inline constexpr std::size_t arena_player_slot_limit = 64;
+inline constexpr std::uint32_t arena_first_extra_npc_code = 65;
 inline constexpr std::size_t arena_max_npcs = 12;
 inline constexpr BuffType arena_attack_buff_type = 1;
 
@@ -108,13 +109,14 @@ enum class Combatant : std::uint32_t {
     second_player,
 };
 
-// Stable fighter codes retain the two original player codes and first NPC.
+// Stable fighter codes reserve a range for authored NPCs independently of the
+// number of player slots a room uses. The original arena's codes stay intact.
 [[nodiscard]] constexpr Combatant player_combatant(std::size_t slot) noexcept {
     return static_cast<Combatant>(slot == 0 ? 0 : slot + 1);
 }
 
 [[nodiscard]] constexpr Combatant npc_combatant(std::size_t slot) noexcept {
-    return static_cast<Combatant>(slot == 0 ? 1 : arena_max_players + slot);
+    return slot == 0 ? Combatant::npc : static_cast<Combatant>(arena_first_extra_npc_code + (slot - 1));
 }
 
 struct MeleeAim {
@@ -180,6 +182,7 @@ public:
     void step(PlayerInput input = {});
     void step_players(const std::array<PlayerInput, 2>& inputs);
     void step_inputs(std::span<const PlayerInput> inputs);
+    [[nodiscard]] std::size_t player_capacity() const noexcept;
     void set_player_present(Combatant seat, bool present);
     void spawn_player(Combatant seat, const FighterConfig& config, std::optional<Position> position);
     // The host supplies stable NPC IDs and authored spawns as each area becomes active.

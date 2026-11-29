@@ -13,9 +13,11 @@ const (
 	maxPendingRecordEventBytes   = 1 << 20
 	// GameNetworkingSockets promotes messages above 16,500 bytes to reliable.
 	maxUnreliableEventPacketBytes = 16 << 10
-	// Bound the Events envelope and each WorldEvent, including a full prediction
-	// origin and the repeated-message tag and size.
-	maxRecordEventPacketBytes = 40 + maxWorldEventsPerTick*(MaxActionPayload+64)
+	// Leave space for a full prediction origin and the protobuf envelope.
+	eventEnvelopeBytes     = 40
+	eventItemOverheadBytes = 64
+	// Keep the same state-lane headroom for high-count, low-payload batches.
+	maxRecordEventPacketBytes = eventEnvelopeBytes + 64*(MaxActionPayload+eventItemOverheadBytes)
 )
 
 type eventAudience struct {
@@ -70,7 +72,7 @@ type recordEventBatch struct {
 	scoped bool
 }
 
-func (r *Room) projectEvents(events []WorldEvent, audience eventAudience, excluded uint64) eventProjection {
+func (r *Room) projectEvents(events []WorldEvent, audience eventAudience, excluded eventIndexMask) eventProjection {
 	var projection eventProjection
 	immediate := make([]*wire.WorldEvent, 0, len(events))
 	var unreliable *wire.Events
@@ -79,7 +81,7 @@ func (r *Room) projectEvents(events []WorldEvent, audience eventAudience, exclud
 	deferred := &projection.afterRecords
 	deferred.tick = r.tick
 	for index, event := range events {
-		if event.Unreliable && unreliableFull || excluded&(uint64(1)<<index) != 0 || !audience.allows(event.Area, event.Source, event.Target) {
+		if event.Unreliable && unreliableFull || excluded.contains(index) || !audience.allows(event.Area, event.Source, event.Target) {
 			continue
 		}
 		item := &wire.WorldEvent{Kind: event.Kind, Source: uint32(event.Source), Target: uint32(event.Target),

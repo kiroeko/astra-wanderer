@@ -35,8 +35,8 @@ internal static class PersonalWorldRecoveryChecks
             var first = original[0] = await apis[0].OpenPersonalWorldAsync("expedition", accounts[0].Character, stop);
             var world = first.Room.WorldId!;
             var room = first.Room.Id;
-            Require(world is { Length: > 0 } && first.Room.Capacity == 8 && first.Room.Node.Id == fixture.Source &&
-                first.Map is not null && !first.Room.Node.DirectIp, "Expected the signed eight-seat source world.");
+            Require(world is { Length: > 0 } && first.Room.Capacity == accounts.Length && first.Room.Node.Id == fixture.Source &&
+                first.Map is not null && !first.Room.Node.DirectIp, "Expected the signed source world with the configured seats.");
             Require((await apis[0].PersonalWorldsAsync(stop)).Any(value => value.WorldId == world && value.CanEdit),
                 "The owner's world is missing from the authorized list.");
             await ExpectDenied(() => outsider.VisitPersonalWorldAsync(world, fixture.Outsider.Character, stop));
@@ -48,13 +48,21 @@ internal static class PersonalWorldRecoveryChecks
                 original[i] = await apis[i].VisitPersonalWorldAsync(world, accounts[i].Character, stop);
             }
             Require(original.All(value => value.Room.Id == room && value.Room.WorldId == world), "Visitors split across source rooms.");
+            await apis[0].SetPersonalWorldVisitorAsync(world, outsider.Session!.Id, canEdit: false, stop);
+            try
+            {
+                await outsider.VisitPersonalWorldAsync(world, fixture.Outsider.Character, stop);
+                throw new InvalidOperationException("An extra visitor received a ticket past the configured capacity.");
+            }
+            catch (BackendException error) when (error.Code == "room_full") { }
+            await apis[0].RevokePersonalWorldVisitorAsync(world, outsider.Session!.Id, stop);
             await apis[0].PrepareUdpAsync(first.Room.Node, stop);
             for (var i = 0; i < seats.Length; i++)
                 seats[i] = Dial(original[i]);
             await Until(() => seats.All(seat => seat.State == ClientState.Active && seat.RecordsReady &&
                 Actor(seat, CriticalGuard) is { Health: > 0 } && Actor(seat, OrdinaryGuard) is { Health: > 0 } &&
-                seat.ReadVisibleWorldObjects() is [{ Key: Beacon, Active: false }]), "eight admitted signed seats and the inactive beacon");
-            Require(seats.Select(seat => seat.ActorId).Distinct().Count() == 8 && seats.All(seat => seat.Epoch == seats[0].Epoch),
+                seat.ReadVisibleWorldObjects() is [{ Key: Beacon, Active: false }]), "all admitted signed seats and the inactive beacon");
+            Require(seats.Select(seat => seat.ActorId).Distinct().Count() == accounts.Length && seats.All(seat => seat.Epoch == seats[0].Epoch),
                 "The original world has conflicting seats or authority epochs.");
             await GatherAtCamp();
 
@@ -66,7 +74,7 @@ internal static class PersonalWorldRecoveryChecks
             Require(activation == await apis[1].ActivateWorldObjectAsync(room, accounts[1].Character, Beacon, "activate-rally-beacon", stop),
                 "A pending guest request did not recover its original receipt.");
             await Until(() => seats.All(seat => seat.ReadVisibleWorldObjects() is [{ Key: Beacon, Active: true }]),
-                "all eight seats observing the activated beacon");
+                "all seats observing the activated beacon");
 
             var ordinaryHealth = Actor(seats[0], OrdinaryGuard)!.Value.Health;
             for (var i = 0; i < seats.Length; i++)
@@ -103,7 +111,7 @@ internal static class PersonalWorldRecoveryChecks
             var replacement = replacements[0].Room;
             Require(replacement.Id != room && replacement.Node.Id == fixture.Survivor && replacement.Node.UdpIdentity != first.Room.Node.UdpIdentity &&
                 replacements.All(value => value.Room.Id == replacement.Id && value.Room.WorldId == world),
-                "The original eight members did not regroup on a single new signed authority.");
+                "The original members did not regroup on a single new signed authority.");
             await ExpectDenied(() => outsider.RecoverPersonalWorldAsync(world, room, fixture.Outsider.Character, stop));
             await apis[0].PrepareUdpAsync(replacement.Node, stop);
             for (var i = 0; i < seats.Length; i++)
@@ -133,14 +141,14 @@ internal static class PersonalWorldRecoveryChecks
                     $"Seat {i + 1} did not receive exactly one durable reward.");
             }
 
-            await apis[7].LeavePersonalWorldAsync(world, accounts[7].Character, stop);
-            await ExpectDenied(() => apis[7].RecoverPersonalWorldAsync(world, room, accounts[7].Character, stop));
-            var separate = await apis[7].OpenPersonalWorldAsync("expedition", accounts[7].Character, stop);
+            await apis[^1].LeavePersonalWorldAsync(world, accounts[^1].Character, stop);
+            await ExpectDenied(() => apis[^1].RecoverPersonalWorldAsync(world, room, accounts[^1].Character, stop));
+            var separate = await apis[^1].OpenPersonalWorldAsync("expedition", accounts[^1].Character, stop);
             Require(separate.Room.WorldId != world && separate.Room.Id != replacement.Id, "The guest's own world reused the visited branch.");
-            seats[7].Dispose();
-            seats[7] = Dial(separate);
-            await Until(() => seats[7] is { State: ClientState.Active, RecordsReady: true } &&
-                Actor(seats[7], CriticalGuard) is { Health: > 0 } && seats[7].ReadVisibleWorldObjects() is [{ Key: Beacon, Active: false }],
+            seats[^1].Dispose();
+            seats[^1] = Dial(separate);
+            await Until(() => seats[^1] is { State: ClientState.Active, RecordsReady: true } &&
+                Actor(seats[^1], CriticalGuard) is { Health: > 0 } && seats[^1].ReadVisibleWorldObjects() is [{ Key: Beacon, Active: false }],
                 "the former guest's independent world with its own beacon and encounter");
             Console.WriteLine($"PERSONAL_WORLD_PASS {world} {room} {replacement.Id} {oldEpoch} {seats[0].Epoch}");
         }

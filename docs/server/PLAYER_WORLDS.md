@@ -12,7 +12,7 @@ Godot 大厅的「个人世界」可以打开自己的林地世界，也可以�
 
 房主按账号授权访问，也可以随时撤销。授权访客可移动和战斗，可参与完成关键遭遇，并按贡献获得单独的掉落。打开测绘信标需要房主或带 `can_edit` 权限的访客。服务器核验房间权威、世界、角色、权限、生命状态和交互距离。撤销编辑权限只收回世界编辑能力，撤销访问权限还会使席位与恢复资格失效。持久写入在提交时核验权限，宿主也会清理仍留在房间里的撤权席位。
 
-例如 B 在 A 的世界激活信标，结果写入 A 的 `world_id`。B 回到自己的林地时读取自己的信标状态和位置。角色装备和经验仍归角色。已授权访客与房主共用八人上限，包括林地和其子地图里已经保留的席位。普通进房票和房间目录无法授予个人世界访问权。
+例如 B 在 A 的世界激活信标，结果写入 A 的 `world_id`。B 回到自己的林地时读取自己的信标状态和位置。角色装备和经验仍归角色。房主和已授权访客共用顶层房间容量，林地默认八席，已在子地图保留的席位也计入总数。石室还有自己的两席默认容量。普通进房票和房间目录无法授予个人世界访问权。[启动容量设置](CONFIGURATION.md#房间频率和容量)
 
 世界状态使用 `world_states` 的 v1 JSONB 文档和递增修订号，按地图保存已激活物件和已完成关键遭遇。机关收据与文档同事务提交。同一个角色用同一请求键重试，可以取回原结果。客户端按现有九宫格读取机关的权威状态。角色位置按世界、角色、地图另存，供正常进入林地时读取。[世界驻留和预取](../network/WORLD_RESIDENCY.md) · [存档数据](DATA.md)
 
@@ -45,9 +45,9 @@ Godot 大厅的「个人世界」可以打开自己的林地世界，也可以�
 Windows 可使用以下命令启动临时 PostgreSQL，编译正式宿主和 C# 验收客户端，并通过签名 GNS 跑两个宿主进程。
 
 ```powershell
-python -B -u server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04 --client -- ./game/native -run '^TestPostgresPersonalWorldRalliesEightPlayersAcrossSignedProductionHosts$' -v
+python -B -u server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04 --client -- ./game/native -run '^TestPostgresPersonalWorldRallies(EightPlayersAcrossSignedProductionHosts|ConfiguredTwelvePlayers)$' -v
 ```
 
-八个客户端在旧宿主激活信标、击倒关键守卫、留下待领掉落，并打伤一个普通守卫。强停旧进程后，八人回到同一世界的新房，看到已激活信标和满血的普通守卫。验收还会检查关键守卫保持已完成、八份奖励各结算一次、主动离开后旧凭据失效，以及访客自己的世界分支保持独立。[强停及持久化断言](../../server/game/native/personal_world_recovery_windows_test.go) · [八人客户端操作](../../client/network/Astra.Network.Tests/PersonalWorldRecoveryChecks.cs)
+同一场景分别使用默认八席和启动 JSON 配置的十二席。客户端在旧宿主激活信标、击倒关键守卫、留下待领掉落，并打伤一个普通守卫。房满时额外授权访客取票会收到 `room_full`。强停旧进程后，全队回到同一世界的新房，看到已激活信标和满血的普通守卫。验收还会检查关键守卫保持已完成、每席奖励各结算一次、主动离开后旧凭据失效，以及访客自己的世界分支保持独立。[强停及持久化断言](../../server/game/native/personal_world_recovery_windows_test.go) · [客户端操作](../../client/network/Astra.Network.Tests/PersonalWorldRecoveryChecks.cs)
 
 将 `ASTRA_TEST_GODOT_EXE` 设为 Godot .NET 控制台程序的完整路径，再用相同命令运行 `TestPostgresGodotAutomaticallyReentersPersonalWorldAfterHostExit`，可验证试玩大厅、信标交互和强停后自动重进。[Godot 试玩验收脚本](../../server/game/native/testdata/godot-personal-recovery.gd)

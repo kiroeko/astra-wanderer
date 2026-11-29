@@ -53,15 +53,18 @@ func (r *expeditionResidency) update(e *expedition, input netcode.TickInput) ([]
 	demands := make([]exploration.CollisionDemand, 0, 1+len(input.Players)+int(e.last.npcCount))
 	// A seat's first baseline is built in the same tick as its spawn.
 	// The room's observer counts cover it on following ticks.
-	planned := e.players
+	planned := e.plannedSeats
+	if len(input.Seats) != 0 {
+		copy(planned, e.players)
+	}
 	for _, seat := range input.Seats {
 		if !seat.Join {
-			if index := slices.Index(planned[:], seat.Actor); index >= 0 {
+			if index := slices.Index(planned, seat.Actor); index >= 0 {
 				planned[index] = 0
 			}
 			continue
 		}
-		index := slices.Index(planned[:], 0)
+		index := slices.Index(planned, 0)
 		if index < 0 {
 			return nil, fmt.Errorf("expedition seat unavailable")
 		}
@@ -87,11 +90,11 @@ func (r *expeditionResidency) update(e *expedition, input netcode.TickInput) ([]
 	// Observer changes already include the room's independent simulation grace.
 	// Keep the collision set ready before a player or guard moves over a seam.
 	for _, playerInput := range input.Players {
-		seat := slices.Index(e.players[:], playerInput.Actor)
+		seat := slices.Index(e.players, playerInput.Actor)
 		if seat < 0 || (!playerInput.Observing && playerInput.Move == (netcode.Direction{})) {
 			continue
 		}
-		player := e.last.players[seat]
+		player := e.fighters[seat]
 		point := exploration.Point{X: player.x, Z: player.z}
 		cell := grid.ChunkAt(0, player.x, player.z)
 		addExpeditionNeighborhood(e, visible, cell)
@@ -347,12 +350,8 @@ func (r *expeditionResidency) updateGuards(e *expedition, active map[netcode.Chu
 		if len(live) >= len(e.npcs) {
 			return fmt.Errorf("expedition active guard count exceeds max_actors at tick %d", e.tick)
 		}
-		code := id - 1 + ExpeditionPlayerCapacity
-		if id == 1 {
-			code = 1
-		}
 		// The core restores any saved position and HP for this stable id.
-		if e.lib.wakeExpeditionNPC(e.handle, code, e.layout.Guards[id-1]) != 0 {
+		if e.lib.wakeExpeditionNPC(e.handle, expeditionGuardCode(id), e.layout.Guards[id-1]) != 0 {
 			return fmt.Errorf("cannot wake expedition guard %d", id)
 		}
 		live[id] = struct{}{}

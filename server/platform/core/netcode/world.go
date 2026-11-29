@@ -11,16 +11,19 @@ import (
 )
 
 const (
-	ProtocolVersion        = 1
-	MaxPacketBytes         = 64 * 1024
-	MaxActionPayload       = 512
-	MaxActionResponseBytes = 512
-	MaxTicketBytes         = 2048
-	MaxRoomNameBytes       = 64
-	MaxSeatDataBytes       = 16 * 1024
-	resumeTokenBytes       = 32
-	MaxInitialBytes        = 16 << 20 // trusted room configuration and authored map data
-	maxWorldEventsPerTick  = 64
+	ProtocolVersion          = 1
+	MaxPacketBytes           = 64 * 1024
+	MaxActionPayload         = 512
+	MaxActionResponseBytes   = 512
+	MaxTicketBytes           = 2048
+	MaxRoomNameBytes         = 64
+	MaxRoomPlayers           = 64
+	MaxRoomActors            = 256
+	MaxRoomEventsPerTick     = 544
+	MaxSeatDataBytes         = 16 * 1024
+	resumeTokenBytes         = 32
+	MaxInitialBytes          = 16 << 20 // trusted room configuration and authored map data
+	defaultRoomEventsPerTick = 64
 )
 
 type Tick uint64
@@ -256,7 +259,7 @@ func DefaultRoomConfig() RoomConfig {
 		TicksPerSecond: 60, MoveIntervalTicks: 2, SnapshotIntervalTicks: 3, RecordIntervalTicks: 1,
 		MoveTimeoutTicks: 12, ResumeTicks: 900, RewindTicks: 18,
 		MaxActionAgeTicks: 60, MaxActionLeadTicks: 12,
-		MaxPlayers: 8, MaxActors: 64, MaxEventsPerTick: maxWorldEventsPerTick,
+		MaxPlayers: 8, MaxActors: 64, MaxEventsPerTick: defaultRoomEventsPerTick,
 		InboxSize: 512, PeerInboxSize: 32, ReliableQueueSize: 128, ResultHistorySize: 128,
 		InputQueueSize: 32, InputsPerTick: 1,
 		MaxViewExtrapolationTicks: 2,
@@ -282,8 +285,8 @@ func (c RoomConfig) validate() error {
 		c.InputQueueSize > 0 && (c.InputsPerTick < 1 || c.InputsPerTick > c.InputQueueSize) {
 		return errors.New("invalid fixed-step input limits")
 	}
-	if c.MaxPlayers < 1 || c.MaxPlayers > 64 || c.MaxActors < c.MaxPlayers || c.MaxActors > 256 ||
-		c.MaxEventsPerTick < 1 || c.MaxEventsPerTick > maxWorldEventsPerTick ||
+	if c.MaxPlayers < 1 || c.MaxPlayers > MaxRoomPlayers || c.MaxActors < c.MaxPlayers || c.MaxActors > MaxRoomActors ||
+		c.MaxEventsPerTick < 1 || c.MaxEventsPerTick > MaxRoomEventsPerTick ||
 		c.InboxSize < c.MaxPlayers || c.InboxSize > 4096 ||
 		c.PeerInboxSize < 2 || c.PeerInboxSize > min(c.InboxSize, 128) ||
 		c.ReliableQueueSize < c.PeerInboxSize+2 || c.ReliableQueueSize > 1024 ||
@@ -437,6 +440,7 @@ func normalizeFrame(frame Frame, input TickInput, config RoomConfig) (Frame, err
 	}
 	frame.Events = slices.Clone(frame.Events)
 	var eventOrigins predictionOrigins
+	immediateBytes, gatedBytes := eventEnvelopeBytes, eventEnvelopeBytes
 	for i := range frame.Events {
 		event := &frame.Events[i]
 		if event.Kind == 0 || len(event.Payload) > MaxActionPayload {
@@ -444,6 +448,20 @@ func normalizeFrame(frame Frame, input TickInput, config RoomConfig) (Frame, err
 		}
 		if event.Unreliable && event.AfterRecords {
 			return Frame{}, fmt.Errorf("record-dependent world event requires reliable delivery at tick %d", input.Tick)
+		}
+		// Each reliable lane sends one batch per source tick. Validate the
+		// whole projection before any seat can receive it.
+		switch {
+		case event.AfterRecords:
+			gatedBytes += eventItemOverheadBytes + len(event.Payload)
+			if gatedBytes > maxRecordEventPacketBytes {
+				return Frame{}, fmt.Errorf("record-dependent world events exceed packet budget at tick %d", input.Tick)
+			}
+		case !event.Unreliable:
+			immediateBytes += eventItemOverheadBytes + len(event.Payload)
+			if immediateBytes > MaxPacketBytes {
+				return Frame{}, fmt.Errorf("immediate world events exceed packet budget at tick %d", input.Tick)
+			}
 		}
 		if event.Origin != nil {
 			if err := eventOrigins.add(event.Origin); err != nil {
