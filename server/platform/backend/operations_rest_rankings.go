@@ -7,6 +7,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoreboards"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/seasons"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/tournaments"
 )
 
 type RankScopeHookInput struct {
@@ -28,7 +29,7 @@ type RankLookupHookInput struct {
 }
 
 type TournamentDirectoryHookInput struct {
-	Filter TournamentFilter
+	Filter tournaments.Filter
 	PageHookInput
 }
 
@@ -46,7 +47,7 @@ func rankingRESTOperations() []Operation {
 		restOperation[RankPageHookInput, scoreboards.Page]("scoreboards.list"),
 		restOperation[RankPageHookInput, scoreboards.Page]("scoreboards.around"),
 		restOperation[RankPageHookInput, scoreboards.WindowsPage]("scoreboards.windows"),
-		restOperation[TournamentDirectoryHookInput, TournamentDirectory]("tournaments.directory"),
+		restOperation[TournamentDirectoryHookInput, tournaments.Directory]("tournaments.directory"),
 		restOperation[RankPageHookInput, TournamentRankPage]("tournaments.ranks"),
 		restOperation[RankLookupHookInput, TournamentRankPage]("tournaments.lookup"),
 		restOperation[RankPageHookInput, TournamentRankPage]("tournaments.around"),

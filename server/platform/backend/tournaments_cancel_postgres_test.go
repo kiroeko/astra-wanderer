@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/tournaments"
 )
 
 type tournamentCancellationFixture struct {
@@ -42,9 +44,9 @@ func newTournamentCancellationFixture(t *testing.T) tournamentCancellationFixtur
 	}
 }
 
-func (f tournamentCancellationFixture) create(t *testing.T, name string, start, end time.Time) Tournament {
+func (f tournamentCancellationFixture) create(t *testing.T, name string, start, end time.Time) tournaments.Instance {
 	t.Helper()
-	instance, err := f.writer.createTournament(t.Context(), f.admin.ID, TournamentSchedule{
+	instance, err := f.writer.createTournament(t.Context(), f.admin.ID, tournaments.Schedule{
 		Mode: "cancel-" + rand.Text(), Name: name, StartsAt: start, EndsAt: end, RewardGold: 70,
 		RewardItem: ItemStack{Key: "cancel-medal", Quantity: 1}, MaxAttempts: 5,
 	})
@@ -54,7 +56,7 @@ func (f tournamentCancellationFixture) create(t *testing.T, name string, start, 
 	return instance
 }
 
-func requestTournamentCancellation(t *testing.T, host *httptest.Server, actor Session, id, key, reason string, status int) TournamentCancellation {
+func requestTournamentCancellation(t *testing.T, host *httptest.Server, actor Session, id, key, reason string, status int) tournaments.Cancellation {
 	t.Helper()
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, host.URL+"/v1/admin/tournaments/"+id+"/cancel",
 		strings.NewReader(fmt.Sprintf("{\"reason\":%q}", reason)))
@@ -78,7 +80,7 @@ func requestTournamentCancellation(t *testing.T, host *httptest.Server, actor Se
 	if response.StatusCode != status {
 		t.Fatalf("cancel returned %d want %d: %s", response.StatusCode, status, body.String())
 	}
-	var receipt TournamentCancellation
+	var receipt tournaments.Cancellation
 	if status == http.StatusOK {
 		if err := json.Unmarshal(body.Bytes(), &receipt); err != nil || receipt.ID != id || receipt.CanceledAt.IsZero() {
 			t.Fatalf("invalid cancellation receipt: %s %v", body.String(), err)
@@ -137,10 +139,10 @@ func TestPostgresTournamentCancellationAcrossHosts(t *testing.T) {
 	if replay, err := f.writer.RecordTournamentAttempt(ctx, active.ID, f.entrant.ID, "verified-win", true); err != nil || replay != prior {
 		t.Fatalf("original scoring receipt changed: %+v %v", replay, err)
 	}
-	if _, err := f.writer.RecordTournamentAttempt(ctx, active.ID, f.entrant.ID, "after-cancel", true); !errors.Is(err, ErrTournamentCanceled) {
+	if _, err := f.writer.RecordTournamentAttempt(ctx, active.ID, f.entrant.ID, "after-cancel", true); !errors.Is(err, tournaments.ErrCanceled) {
 		t.Fatalf("late result recorded on canceled event: %v", err)
 	}
-	if _, err := f.reader.GrantTournamentAttempts(ctx, active.ID, f.entrant.ID, "after-cancel", 1); !errors.Is(err, ErrTournamentCanceled) {
+	if _, err := f.reader.GrantTournamentAttempts(ctx, active.ID, f.entrant.ID, "after-cancel", 1); !errors.Is(err, tournaments.ErrCanceled) {
 		t.Fatalf("grant attempt on canceled event: %v", err)
 	}
 	if err := f.reader.settlePendingRewards(ctx); err != nil {
@@ -160,7 +162,7 @@ func TestPostgresTournamentCancellationAcrossHosts(t *testing.T) {
 	if err := f.writer.settleTournaments(ctx); err != nil {
 		t.Fatal(err)
 	}
-	var directory TournamentDirectory
+	var directory tournaments.Directory
 	roomTestRequest(t, ctx, f.second, http.MethodGet, "/v1/tournaments?mode="+active.Mode, f.viewer.AccessToken, "", 200, &directory)
 	if len(directory.Tournaments) != 1 {
 		t.Fatalf("canceled instance vanished from history: %+v", directory)
@@ -210,14 +212,14 @@ func TestPostgresTournamentCancellationFencesLifecycleAndSettlement(t *testing.T
 	}
 	active := f.create(t, "Opening callback", now.Add(time.Second), now.Add(9*time.Second))
 	f.at(active.StartsAt)
-	if err := f.writer.enqueueDueTournamentOpenings(ctx); err != nil {
+	if err := f.writer.Tournaments.EnqueueDueOpenings(ctx); err != nil {
 		t.Fatal(err)
 	}
 	effect := func(work context.Context, tx *sql.Tx, event TournamentLifecycleEvent) error {
 		return writeCompletedAudit(work, tx, "runtime", "fixture_lifecycle", event.TournamentID, event.ListenerKey)
 	}
 	first := lifecycleTestDispatcher(t, f.reader, map[string]TournamentLifecycleHandler{completeListener: effect})
-	if ok, err := first.dispatchOne(ctx, tournamentLifecycleJob{active.ID, completeListener, TournamentOpened}); !ok || err != nil {
+	if ok, err := first.dispatchOne(ctx, tournamentLifecycleJob{active.ID, completeListener, tournaments.Opened}); !ok || err != nil {
 		t.Fatalf("failed to commit initial opening callback: %v %v", ok, err)
 	}
 	waiting, release := make(chan struct{}), make(chan struct{})
@@ -235,7 +237,7 @@ func TestPostgresTournamentCancellationFencesLifecycleAndSettlement(t *testing.T
 			}
 		},
 	})
-	job := tournamentLifecycleJob{active.ID, heldListener, TournamentOpened}
+	job := tournamentLifecycleJob{active.ID, heldListener, tournaments.Opened}
 	dispatched := make(chan error, 1)
 	go func() {
 		ok, err := inFlight.dispatchOne(ctx, job)
@@ -314,7 +316,7 @@ func TestPostgresTournamentCancellationFencesLifecycleAndSettlement(t *testing.T
 	if err := f.reader.settlePendingRewards(ctx); err != nil {
 		t.Fatal(err)
 	}
-	instance, err := scanTournament(f.reader.db.QueryRowContext(ctx, `SELECT `+tournamentColumns+` FROM tournaments WHERE id = $1`, cancelRacer.ID))
+	instance, err := f.reader.Tournaments.Get(ctx, cancelRacer.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -328,7 +330,7 @@ func TestPostgresTournamentCancellationFencesLifecycleAndSettlement(t *testing.T
 		if instance.CanceledAt == nil || instance.SettledAt != nil || instance.Winner != "" || items != 0 || inventory.Currencies[GoldCurrency] != 0 {
 			t.Fatalf("settled and canceled concurrently: %+v wallet=%+v", instance, inventory)
 		}
-	case errors.Is(cancelResult, ErrTournamentSettled):
+	case errors.Is(cancelResult, tournaments.ErrSettled):
 		if instance.CanceledAt != nil || instance.SettledAt == nil || instance.Winner != f.entrant.ID ||
 			items != 1 || inventory.Currencies[GoldCurrency] != 70 {
 			t.Fatalf("cancellation rolled back a committed winner: %+v wallet=%+v", instance, inventory)
@@ -357,7 +359,7 @@ func TestPostgresTournamentCancellationFencesLifecycleAndSettlement(t *testing.T
 		t.Fatal(err)
 	}
 	requestTournamentCancellation(t, f.second, f.admin, finished.ID, "cannot-cancel", "Already settled", 409)
-	if _, err := f.reader.CancelTournament(ctx, finished.ID, "Retry irrelevant"); !errors.Is(err, ErrTournamentSettled) {
+	if _, err := f.reader.CancelTournament(ctx, finished.ID, "Retry irrelevant"); !errors.Is(err, tournaments.ErrSettled) {
 		t.Fatalf("trusted cancellation accepted a settled tournament: %v", err)
 	}
 	if err := f.reader.settlePendingRewards(ctx); err != nil {
@@ -375,7 +377,7 @@ func TestPostgresTournamentCancellationKeepsSeriesHistory(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	start := f.now.Add(time.Minute)
-	series, err := f.writer.CreateTournamentSeries(ctx, f.admin.ID, TournamentSeriesDefinition{
+	series, err := f.writer.createTournamentSeries(ctx, f.admin.ID, tournaments.SeriesDefinition{
 		Key: "cancel-series-" + rand.Text(), Mode: "cancel-series-" + rand.Text(), Name: "Recurring cancellation",
 		StartsAt: start, ResetSeconds: 60, DurationSeconds: 20, RewardGold: 8,
 	})
@@ -385,10 +387,10 @@ func TestPostgresTournamentCancellationKeepsSeriesHistory(t *testing.T) {
 	first := tournamentSeriesTestInstance(t, ctx, f.reader, series, start)
 	canceled := requestTournamentCancellation(t, f.second, f.admin, first.ID, "cancel-period", "Skip one occurrence", 200)
 	f.at(start)
-	if err := f.reader.materializeDueTournamentSeries(ctx); err != nil {
+	if err := f.reader.Tournaments.MaterializeDueSeries(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.writer.enqueueDueTournamentOpenings(ctx); err != nil {
+	if err := f.writer.Tournaments.EnqueueDueOpenings(ctx); err != nil {
 		t.Fatal(err)
 	}
 	var queued bool
@@ -403,7 +405,7 @@ func TestPostgresTournamentCancellationKeepsSeriesHistory(t *testing.T) {
 	if err := f.writer.enterTournament(ctx, next.ID, f.viewer.ID, f.entrant.ID); err != nil {
 		t.Fatal(err)
 	}
-	var history TournamentInstancesPage
+	var history tournaments.InstancesPage
 	roomTestRequest(t, ctx, f.second, http.MethodGet, "/v1/tournaments/series/"+series.Key+"/instances",
 		f.viewer.AccessToken, "", 200, &history)
 	foundFirst, foundNext := false, false
@@ -448,7 +450,7 @@ func TestPostgresTournamentCancellationAuditFailureRollsBack(t *testing.T) {
 	if _, err := f.reader.CancelTournament(ctx, instance.ID, "Trusted audit must commit"); err == nil {
 		t.Fatal("trusted cancellation ignored its audit failure")
 	}
-	current, err := scanTournament(f.reader.db.QueryRowContext(ctx, `SELECT `+tournamentColumns+` FROM tournaments WHERE id = $1`, instance.ID))
+	current, err := f.reader.Tournaments.Get(ctx, instance.ID)
 	if err != nil || current.CanceledAt != nil {
 		t.Fatalf("cancellation escaped its failed audit: %+v %v", current, err)
 	}

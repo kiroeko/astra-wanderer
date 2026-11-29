@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/services/community/inbox"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/tournaments"
 )
 
 const tournamentRewardPrefix = "championship."
@@ -21,7 +22,7 @@ func tournamentRewardKey(id string) string { return tournamentRewardPrefix + id 
 
 // stageTournamentPayout records the asset obligation in the same transaction
 // as the final standing. The reward worker fulfills it independently.
-func stageTournamentPayout(ctx context.Context, tx *sql.Tx, event Tournament, winner string) error {
+func stageTournamentPayout(ctx context.Context, tx *sql.Tx, event tournaments.Instance, winner string) error {
 	intent := &tournamentPayoutIntent{Tournament: event.ID, Winner: winner, Payout: Payout{Gold: event.RewardGold, Item: event.RewardItem}}
 	encoded, err := json.Marshal(rewardIntent{FormatVersion: rewardIntentFormat, Championship: intent})
 	if err != nil {

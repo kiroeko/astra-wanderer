@@ -3,6 +3,8 @@ package backend
 import (
 	"net/http"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/tournaments"
 )
 
 func (a *API) registerTournamentSeriesRoutes() {
@@ -11,7 +13,7 @@ func (a *API) registerTournamentSeriesRoutes() {
 		if err != nil {
 			return err
 		}
-		series, err := a.store.ListTournamentSeries(r.Context(), r.URL.Query().Get("after"), limit)
+		series, err := a.store.Tournaments.ListSeries(r.Context(), r.URL.Query().Get("after"), limit)
 		return Respond(w, series, err)
 	}
 	instances := func(w http.ResponseWriter, r *http.Request, _ Identity) error {
@@ -27,7 +29,7 @@ func (a *API) registerTournamentSeriesRoutes() {
 			}
 			before = &parsed
 		}
-		page, err := a.store.TournamentSeriesInstances(r.Context(), r.PathValue("key"), before, limit)
+		page, err := a.store.Tournaments.SeriesInstances(r.Context(), r.PathValue("key"), before, limit)
 		return Respond(w, page, err)
 	}
 	a.Protect("GET /v1/tournaments/series", list)
@@ -35,15 +37,15 @@ func (a *API) registerTournamentSeriesRoutes() {
 	a.operator("GET /v1/admin/tournaments/series", "tournaments.read", list)
 	a.operator("GET /v1/admin/tournaments/series/{key}/instances", "tournaments.read", instances)
 	a.operator("POST /v1/admin/tournaments/series", "tournaments.write", func(w http.ResponseWriter, r *http.Request, user Identity) error {
-		var definition TournamentSeriesDefinition
+		var definition tournaments.SeriesDefinition
 		if err := ReadJSON(w, r, &definition); err != nil {
 			return err
 		}
 		mode, exists := a.rooms.modes[definition.Mode]
-		if !exists || definition.Scoring != TournamentScores && !mode.Ranked {
+		if !exists || definition.Scoring != tournaments.Scores && !mode.Ranked {
 			return ErrInvalid
 		}
-		created, err := a.store.CreateTournamentSeries(r.Context(), user.ID, definition)
+		created, err := a.store.createTournamentSeries(r.Context(), user.ID, definition)
 		return Respond(w, created, err)
 	})
 }

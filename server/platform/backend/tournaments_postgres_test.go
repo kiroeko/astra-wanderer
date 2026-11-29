@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/tournaments"
 )
 
 func TestPostgresTournamentWaitsForDurableResultsAndSettlesOnce(t *testing.T) {
@@ -31,7 +33,7 @@ func TestPostgresTournamentWaitsForDurableResultsAndSettlesOnce(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	at := testPostgresRankClock(t, ctx, store, peer)
 	at(now)
-	event, err := store.createTournament(ctx, winner.AccountID, TournamentSchedule{
+	event, err := store.createTournament(ctx, winner.AccountID, tournaments.Schedule{
 		Mode: "tournament-" + rand.Text(), Name: "锦标赛验收", StartsAt: now.Add(-time.Minute), EndsAt: now.Add(3 * time.Second),
 		RewardGold: 70, RewardItem: ItemStack{Key: "event-medal", Quantity: 2},
 	})
@@ -76,11 +78,11 @@ func TestPostgresTournamentWaitsForDurableResultsAndSettlesOnce(t *testing.T) {
 	if err := store.settleTournament(ctx, event.ID); err != nil {
 		t.Fatal(err)
 	}
-	status, err := scanTournament(store.db.QueryRowContext(ctx, `SELECT `+tournamentColumns+` FROM tournaments WHERE id = $1`, event.ID))
+	status, err := store.Tournaments.Get(ctx, event.ID)
 	if err != nil || status.SettledAt != nil {
 		t.Fatalf("closed before the committed victory could be delivered: %v %v", status, err)
 	}
-	if err := store.enterTournament(ctx, event.ID, winner.AccountID, winner.ID); !errors.Is(err, ErrConflict) {
+	if err := store.enterTournament(ctx, event.ID, winner.AccountID, winner.ID); !errors.Is(err, tournaments.ErrConflict) {
 		t.Fatalf("accepted an entry after the finish: %v", err)
 	}
 	if _, err := store.db.ExecContext(ctx, `UPDATE reward_outbox SET retry_at = statement_timestamp() WHERE result_id = $1`, result.ID); err != nil {
@@ -117,7 +119,7 @@ func TestPostgresTournamentWaitsForDurableResultsAndSettlesOnce(t *testing.T) {
 	if err := store.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM reward_outbox WHERE result_id = $1", unranked.ID).Scan(&stillPending); err != nil || stillPending != 1 {
 		t.Fatalf("unranked pending payout disappeared during tournament close: %d (%v)", stillPending, err)
 	}
-	status, err = scanTournament(store.db.QueryRowContext(ctx, `SELECT `+tournamentColumns+` FROM tournaments WHERE id = $1`, event.ID))
+	status, err = store.Tournaments.Get(ctx, event.ID)
 	if err != nil || status.SettledAt == nil || status.Winner != winner.ID {
 		t.Fatalf("missing final winner: %v %v", status, err)
 	}

@@ -10,6 +10,8 @@ import (
 	"os/exec"
 	"testing"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/tournaments"
 )
 
 func TestPostgresTournamentSeriesReopensAndSettlesIsolatedInstances(t *testing.T) {
@@ -22,11 +24,11 @@ func TestPostgresTournamentSeriesReopensAndSettlesIsolatedInstances(t *testing.T
 	winner, email, password := tournamentSeriesTestCharacter(t, ctx, first, "First winner")
 	challenger, _, _ := tournamentSeriesTestCharacter(t, ctx, second, "Second winner")
 	end := base.Add(time.Hour)
-	definition := TournamentSeriesDefinition{Key: "fixed-" + rand.Text(), Mode: "fixed-mode-" + rand.Text(), Name: "Recurring event",
+	definition := tournaments.SeriesDefinition{Key: "fixed-" + rand.Text(), Mode: "fixed-mode-" + rand.Text(), Name: "Recurring event",
 		StartsAt: base.Add(5 * time.Second), EndsAt: &end, DurationSeconds: 12, ResetSeconds: 30, ResetOffsetSeconds: 5,
 		RewardGold: 70, RewardItem: ItemStack{Key: "series-award", Quantity: 1}}
 	type outcome struct {
-		series TournamentSeries
+		series tournaments.Series
 		err    error
 	}
 	created := make(chan outcome, 2)
@@ -34,7 +36,7 @@ func TestPostgresTournamentSeriesReopensAndSettlesIsolatedInstances(t *testing.T
 	for _, host := range []*Store{first, second} {
 		go func() {
 			<-startWorkers
-			series, err := host.CreateTournamentSeries(ctx, winner.AccountID, definition)
+			series, err := host.createTournamentSeries(ctx, winner.AccountID, definition)
 			created <- outcome{series: series, err: err}
 		}()
 	}
@@ -47,7 +49,7 @@ func TestPostgresTournamentSeriesReopensAndSettlesIsolatedInstances(t *testing.T
 	t.Cleanup(func() { clearTournamentSeriesTestData(t, first, series.ID) })
 	conflicting := definition
 	conflicting.DurationSeconds++
-	if _, err := second.CreateTournamentSeries(ctx, winner.AccountID, conflicting); !errors.Is(err, ErrConflict) {
+	if _, err := second.createTournamentSeries(ctx, winner.AccountID, conflicting); !errors.Is(err, tournaments.ErrConflict) {
 		t.Fatalf("schedule retry changed an immutable definition: %v", err)
 	}
 	var audits int
@@ -59,7 +61,7 @@ func TestPostgresTournamentSeriesReopensAndSettlesIsolatedInstances(t *testing.T
 	if !one.EndsAt.Equal(base.Add(17 * time.Second)) {
 		t.Fatalf("incorrect active duration: %+v", one)
 	}
-	if err := second.enterTournament(ctx, one.ID, winner.AccountID, winner.ID); !errors.Is(err, ErrConflict) {
+	if err := second.enterTournament(ctx, one.ID, winner.AccountID, winner.ID); !errors.Is(err, tournaments.ErrConflict) {
 		t.Fatalf("entrant joined before the active period: %v", err)
 	}
 	at(definition.StartsAt)
@@ -91,7 +93,7 @@ func TestPostgresTournamentSeriesReopensAndSettlesIsolatedInstances(t *testing.T
 		t.Fatal(err)
 	}
 	at(two.StartsAt)
-	if err := second.enterTournament(ctx, one.ID, winner.AccountID, winner.ID); !errors.Is(err, ErrConflict) {
+	if err := second.enterTournament(ctx, one.ID, winner.AccountID, winner.ID); !errors.Is(err, tournaments.ErrConflict) {
 		t.Fatalf("old instance still accepted entries: %v", err)
 	}
 	if err := second.enterTournament(ctx, two.ID, challenger.AccountID, challenger.ID); err != nil {
@@ -127,7 +129,7 @@ func TestPostgresTournamentSeriesReopensAndSettlesIsolatedInstances(t *testing.T
 		t.Fatal(err)
 	}
 	for _, expected := range []struct {
-		instance  Tournament
+		instance  tournaments.Instance
 		character Character
 		gold      int64
 	}{{one, winner, 85}, {two, challenger, 75}} {
@@ -147,7 +149,7 @@ func TestPostgresTournamentSeriesReopensAndSettlesIsolatedInstances(t *testing.T
 		}
 	}
 	at(base.Add(905 * time.Second))
-	if err := first.materializeDueTournamentSeries(ctx); err != nil {
+	if err := first.Tournaments.MaterializeDueSeries(ctx); err != nil {
 		t.Fatal(err)
 	}
 	current := tournamentSeriesTestInstance(t, ctx, second, series, base.Add(905*time.Second))
@@ -172,9 +174,9 @@ func TestPostgresTournamentSeriesCalendarCutoffAndHistory(t *testing.T) {
 	end := april.Add(45 * time.Second)
 	at(starts)
 	operator, _, _ := tournamentSeriesTestCharacter(t, ctx, first, "Calendar operator")
-	definition := TournamentSeriesDefinition{Key: "calendar-" + rand.Text(), Mode: "calendar-mode-" + rand.Text(), Name: "Calendar contest",
+	definition := tournaments.SeriesDefinition{Key: "calendar-" + rand.Text(), Mode: "calendar-mode-" + rand.Text(), Name: "Calendar contest",
 		StartsAt: starts, EndsAt: &end, DurationSeconds: 2 * 86400, ResetCron: "@monthly", RewardGold: 1}
-	series, err := first.CreateTournamentSeries(ctx, operator.AccountID, definition)
+	series, err := first.createTournamentSeries(ctx, operator.AccountID, definition)
 	if err != nil || series.ResetCron != "0 0 1 * *" {
 		t.Fatalf("invalid monthly schedule: %+v, %v", series, err)
 	}
@@ -186,11 +188,11 @@ func TestPostgresTournamentSeriesCalendarCutoffAndHistory(t *testing.T) {
 	if err := second.settleTournaments(ctx); err != nil {
 		t.Fatal(err)
 	}
-	page, err := first.TournamentSeriesInstances(ctx, series.Key, nil, 2)
+	page, err := first.Tournaments.SeriesInstances(ctx, series.Key, nil, 2)
 	if err != nil || len(page.Instances) != 2 || !page.Instances[0].StartsAt.Equal(april) || !page.Instances[0].EndsAt.Equal(end) || page.NextBefore == nil {
 		t.Fatalf("last calendar instance crossed the series cutoff: %+v %v", page, err)
 	}
-	older, err := second.TournamentSeriesInstances(ctx, series.Key, page.NextBefore, 2)
+	older, err := second.Tournaments.SeriesInstances(ctx, series.Key, page.NextBefore, 2)
 	if err != nil || len(older.Instances) != 2 || !older.Instances[0].StartsAt.Equal(february) ||
 		!older.Instances[1].StartsAt.Equal(starts) || older.NextBefore != nil {
 		t.Fatalf("outage lost an empty monthly instance: %+v %v", older, err)
@@ -220,10 +222,14 @@ func tournamentSeriesTestCharacter(t *testing.T, ctx context.Context, store *Sto
 	return character, email, password
 }
 
-func tournamentSeriesTestInstance(t *testing.T, ctx context.Context, store *Store, series TournamentSeries, when time.Time) Tournament {
+func tournamentSeriesTestInstance(t *testing.T, ctx context.Context, store *Store, series tournaments.Series, when time.Time) tournaments.Instance {
 	t.Helper()
-	instance, err := scanTournament(store.db.QueryRowContext(ctx, `SELECT `+tournamentColumns+`
-		FROM tournaments WHERE series_id = $1 AND starts_at = $2`, series.ID, when))
+	var id string
+	if err := store.db.QueryRowContext(ctx, `SELECT id FROM tournaments WHERE series_id = $1 AND starts_at = $2`,
+		series.ID, when).Scan(&id); err != nil {
+		t.Fatalf("instance %s at %s: %v", series.Key, when, err)
+	}
+	instance, err := store.Tournaments.Get(ctx, id)
 	if err != nil || instance.SeriesID != series.ID {
 		t.Fatalf("instance %s at %s: %+v, %v", series.Key, when, instance, err)
 	}

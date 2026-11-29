@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/tournaments"
 )
 
 func TestPostgresOperatorTournamentRankModeration(t *testing.T) {
@@ -34,7 +36,7 @@ func TestPostgresOperatorTournamentRankModeration(t *testing.T) {
 	first, _, _ := tournamentSeriesTestCharacter(t, ctx, store, "First entrant")
 	second, _, _ := tournamentSeriesTestCharacter(t, ctx, store, "Second entrant")
 	waiting, _, _ := tournamentSeriesTestCharacter(t, ctx, peer, "Waiting entrant")
-	instance, err := store.createTournament(ctx, admin.ID, TournamentSchedule{
+	instance, err := store.createTournament(ctx, admin.ID, tournaments.Schedule{
 		Mode: "moderated-" + rand.Text(), Name: "Tournament rank moderation", StartsAt: now.Add(10 * time.Second),
 		EndsAt: now.Add(time.Minute), RewardGold: 50, MaxEntrants: 2, MaxAttempts: 3,
 	})
@@ -128,16 +130,16 @@ func TestPostgresOperatorTournamentRankModeration(t *testing.T) {
 		entry.ExtraAttempts != 2 || entry.Revision == corrected.Revision {
 		t.Fatalf("disqualification lost entry history: %+v", entry)
 	}
-	if err := store.enterTournament(ctx, instance.ID, first.AccountID, first.ID); !errors.Is(err, ErrTournamentEntryDisqualified) {
+	if err := store.enterTournament(ctx, instance.ID, first.AccountID, first.ID); !errors.Is(err, tournaments.ErrEntryDisqualified) {
 		t.Fatalf("disqualified entrant rejoined: %v", err)
 	}
-	if err := store.enterTournament(ctx, instance.ID, waiting.AccountID, waiting.ID); !errors.Is(err, ErrTournamentFull) {
+	if err := store.enterTournament(ctx, instance.ID, waiting.AccountID, waiting.ID); !errors.Is(err, tournaments.ErrFull) {
 		t.Fatalf("disqualification reopened capacity: %v", err)
 	}
-	if _, err := store.GrantTournamentAttempts(ctx, instance.ID, first.ID, "new-grant", 1); !errors.Is(err, ErrTournamentEntryDisqualified) {
+	if _, err := store.GrantTournamentAttempts(ctx, instance.ID, first.ID, "new-grant", 1); !errors.Is(err, tournaments.ErrEntryDisqualified) {
 		t.Fatalf("new grant accepted for disqualified entrant: %v", err)
 	}
-	if _, err := store.RecordTournamentAttempt(ctx, instance.ID, first.ID, "new-win", true); !errors.Is(err, ErrTournamentEntryDisqualified) {
+	if _, err := store.RecordTournamentAttempt(ctx, instance.ID, first.ID, "new-win", true); !errors.Is(err, tournaments.ErrEntryDisqualified) {
 		t.Fatalf("new win accepted for disqualified entrant: %v", err)
 	}
 	if retry, err := store.RecordTournamentAttempt(ctx, instance.ID, first.ID, "initial-win", true); err != nil || retry.AttemptsUsed != 1 {
@@ -215,7 +217,7 @@ func TestPostgresOperatorTournamentRankModeration(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	final := TournamentLifecycleEvent{TournamentID: instance.ID, Phase: TournamentEnded, Schedule: instance.TournamentSchedule}
+	final := TournamentLifecycleEvent{TournamentID: instance.ID, Phase: tournaments.Ended, Schedule: instance.Schedule}
 	finalRanks, err := final.TopEntries(ctx, tx, 10)
 	if err != nil || len(finalRanks) != 1 || finalRanks[0].Character != second.ID || finalRanks[0].Wins != 1 || finalRanks[0].AttemptsUsed != 1 {
 		t.Fatalf("late lifecycle callback lost original standings: %+v %v", finalRanks, err)
@@ -256,7 +258,7 @@ func TestPostgresOperatorTournamentRankPages(t *testing.T) {
 	a, _, _ := tournamentSeriesTestCharacter(t, ctx, store, "Tournament tie A")
 	b, _, _ := tournamentSeriesTestCharacter(t, ctx, store, "Tournament tie B")
 	c, _, _ := tournamentSeriesTestCharacter(t, ctx, store, "Tournament disqualified")
-	instance, err := store.createTournament(ctx, a.AccountID, TournamentSchedule{
+	instance, err := store.createTournament(ctx, a.AccountID, tournaments.Schedule{
 		Mode: "paged-" + rand.Text(), Name: "Page tournament", StartsAt: now.Add(-time.Minute),
 		EndsAt: now.Add(time.Minute), RewardGold: 50,
 	})

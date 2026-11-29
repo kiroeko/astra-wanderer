@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"testing"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/tournaments"
 )
 
 func TestPostgresWalletBlockDoesNotHoldMatchScores(t *testing.T) {
@@ -17,7 +19,7 @@ func TestPostgresWalletBlockDoesNotHoldMatchScores(t *testing.T) {
 	at := testPostgresRankClock(t, ctx, store, peer)
 	at(now)
 	player, character := roomTestPlayer(t, ctx, store)
-	event, err := store.createTournament(ctx, player.ID, TournamentSchedule{
+	event, err := store.createTournament(ctx, player.ID, tournaments.Schedule{
 		Mode: "score-and-pay-" + rand.Text(), Name: "Independent score", StartsAt: now.Add(-time.Minute),
 		EndsAt: now.Add(30 * time.Second), RewardItem: ItemStack{Key: "champion-medal", Quantity: 1},
 	})
@@ -48,7 +50,7 @@ func TestPostgresWalletBlockDoesNotHoldMatchScores(t *testing.T) {
 	if err := peer.settleTournament(ctx, event.ID); err != nil {
 		t.Fatal(err)
 	}
-	finished, err := scanTournament(store.db.QueryRowContext(ctx, `SELECT `+tournamentColumns+` FROM tournaments WHERE id = $1`, event.ID))
+	finished, err := store.Tournaments.Get(ctx, event.ID)
 	if err != nil || finished.SettledAt == nil || finished.Winner != character.ID {
 		t.Fatalf("wallet payout prevented valid championship: %+v, %v", finished, err)
 	}
@@ -86,9 +88,9 @@ func TestPostgresBlockedTournamentsYieldToIndependentSettlement(t *testing.T) {
 	at(now)
 	player, character := roomTestPlayer(t, ctx, store)
 	mode := "close-fairness-" + rand.Text()
-	var first Tournament
+	var first tournaments.Instance
 	for index := range 16 {
-		event, err := store.createTournament(ctx, player.ID, TournamentSchedule{
+		event, err := store.createTournament(ctx, player.ID, tournaments.Schedule{
 			Mode: mode, Name: fmt.Sprintf("Blocked event %02d", index), StartsAt: now.Add(-time.Minute),
 			EndsAt: now.Add(15*time.Second + time.Duration(index)*time.Millisecond), RewardGold: 1,
 		})
@@ -99,9 +101,9 @@ func TestPostgresBlockedTournamentsYieldToIndependentSettlement(t *testing.T) {
 			first = event
 		}
 	}
-	unrelated, err := store.createTournament(ctx, player.ID, TournamentSchedule{
+	unrelated, err := store.createTournament(ctx, player.ID, tournaments.Schedule{
 		Mode: mode, Name: "Independent score event", StartsAt: now.Add(-time.Minute),
-		EndsAt: now.Add(16 * time.Second), RewardGold: 1, TournamentScoring: TournamentScoring{Scoring: TournamentScores},
+		EndsAt: now.Add(16 * time.Second), RewardGold: 1, ScoringPolicy: tournaments.ScoringPolicy{Scoring: tournaments.Scores},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -115,11 +117,11 @@ func TestPostgresBlockedTournamentsYieldToIndependentSettlement(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	blocked, err := scanTournament(store.db.QueryRowContext(ctx, `SELECT `+tournamentColumns+` FROM tournaments WHERE id = $1`, first.ID))
+	blocked, err := store.Tournaments.Get(ctx, first.ID)
 	if err != nil || blocked.SettledAt != nil {
 		t.Fatalf("dependent event closed before score: %+v, %v", blocked, err)
 	}
-	finished, err := scanTournament(store.db.QueryRowContext(ctx, `SELECT `+tournamentColumns+` FROM tournaments WHERE id = $1`, unrelated.ID))
+	finished, err := store.Tournaments.Get(ctx, unrelated.ID)
 	if err != nil || finished.SettledAt == nil {
 		t.Fatalf("earlier events starved independent settlement: %+v, %v", finished, err)
 	}
@@ -136,7 +138,7 @@ func TestPostgresChampionshipPayoutCanRecoverAfterStandingCloses(t *testing.T) {
 	at := testPostgresRankClock(t, ctx, store, peer)
 	at(now)
 	player, character := roomTestPlayer(t, ctx, store)
-	event, err := store.createTournament(ctx, player.ID, TournamentSchedule{
+	event, err := store.createTournament(ctx, player.ID, tournaments.Schedule{
 		Mode: "champion-" + rand.Text(), Name: "Champion payout", StartsAt: now.Add(-time.Minute),
 		EndsAt: now.Add(20 * time.Second), RewardGold: 2, RewardItem: ItemStack{Key: "champion-ribbon", Quantity: 1},
 	})
@@ -165,7 +167,7 @@ func TestPostgresChampionshipPayoutCanRecoverAfterStandingCloses(t *testing.T) {
 	if err != nil || delivery.Tournament != event.ID || delivery.Room != "" || delivery.Failure != "asset_capacity" {
 		t.Fatalf("championship diagnostic: %+v, %v", delivery, err)
 	}
-	closed, err := scanTournament(store.db.QueryRowContext(ctx, `SELECT `+tournamentColumns+` FROM tournaments WHERE id = $1`, event.ID))
+	closed, err := store.Tournaments.Get(ctx, event.ID)
 	if err != nil || closed.SettledAt == nil || closed.Winner != character.ID {
 		t.Fatalf("winner depends on available wallet space: %+v, %v", closed, err)
 	}

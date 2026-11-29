@@ -12,6 +12,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/services/community/guilds"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoreboards"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoring"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/tournaments"
 )
 
 func TestPostgresDefinitionLookupsAcrossHosts(t *testing.T) {
@@ -57,7 +58,7 @@ func TestPostgresDefinitionLookupsAcrossHosts(t *testing.T) {
 		player, character := roomTestPlayer(t, ctx, second)
 		now := time.Now().UTC().Truncate(time.Microsecond)
 		mode := rand.Text()
-		schedule := TournamentSchedule{Mode: mode, Name: "Second tournament", StartsAt: now.Add(-time.Minute),
+		schedule := tournaments.Schedule{Mode: mode, Name: "Second tournament", StartsAt: now.Add(-time.Minute),
 			EndsAt: now.Add(time.Hour), RewardGold: 8, MaxEntrants: 3, MaxAttempts: 2}
 		one, err := first.createTournament(ctx, operator.ID, schedule)
 		if err != nil {
@@ -77,13 +78,13 @@ func TestPostgresDefinitionLookupsAcrossHosts(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		events, err := second.LookupTournaments(ctx, []string{two.ID, mode, one.ID, two.ID})
+		events, err := second.Tournaments.LookupDefinitions(ctx, []string{two.ID, mode, one.ID, two.ID})
 		if err != nil || len(events) != 2 || events[0].ID != two.ID || events[0].CanceledAt == nil ||
 			!events[0].CanceledAt.Equal(canceled.CanceledAt) || events[1].ID != one.ID ||
 			events[1].EntrantCount != 1 || events[1].MaxEntrants != 3 || events[1].MaxAttempts != 2 {
 			t.Fatalf("exact tournament lookup or retained history changed: %+v %v", events, err)
 		}
-		checkDefinitionLookupArguments(t, ctx, second.LookupTournaments, one.ID, ErrInvalid)
+		checkDefinitionLookupArguments(t, ctx, second.Tournaments.LookupDefinitions, one.ID, tournaments.ErrInvalid)
 	})
 
 	t.Run("guilds", func(t *testing.T) {
@@ -137,11 +138,12 @@ func checkDefinitionLookupArguments[T any](t *testing.T, ctx context.Context, lo
 	if found, err := lookup(ctx, []string{rand.Text()}); err != nil || len(found) != 0 {
 		t.Fatalf("unknown ID returned %+v: %v", found, err)
 	}
-	limit := make([]string, maxDefinitionLookup+1)
+	const lookupLimit = 64
+	limit := make([]string, lookupLimit+1)
 	for i := range limit {
 		limit[i] = existing
 	}
-	if found, err := lookup(ctx, limit[:maxDefinitionLookup]); err != nil || len(found) != 1 {
+	if found, err := lookup(ctx, limit[:lookupLimit]); err != nil || len(found) != 1 {
 		t.Fatalf("limit-sized batch did not deduplicate: %+v %v", found, err)
 	}
 	if _, err := lookup(ctx, limit); !errors.Is(err, invalid) {

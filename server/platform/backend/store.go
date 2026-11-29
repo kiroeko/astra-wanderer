@@ -14,6 +14,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/services/community/guilds"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/community/inbox"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoreboards"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/tournaments"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/credentials"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/liveops/configs"
@@ -32,6 +33,7 @@ type Store struct {
 	Configs              *configs.Repository
 	Guilds               guilds.Repository
 	Scoreboards          scoreboards.Repository
+	Tournaments          tournaments.Repository
 	db                   *sql.DB
 	pool                 DatabasePoolConfig
 	passwords            *credentials.Passwords
@@ -115,7 +117,7 @@ func OpenPostgreSQLWithPool(ctx context.Context, dsn string, pool DatabasePoolCo
 			return markLive(ctx, tx, configTopic(key))
 		}),
 		Guilds:      guilds.New(db, guilds.Effects{Notify: inbox.NotifyTx, InvalidateMembership: invalidateGuildChat}),
-		Scoreboards: scoreboards.New(db), pool: pool, passwords: credentials.NewPasswords(),
+		Scoreboards: scoreboards.New(db), Tournaments: tournaments.New(db), pool: pool, passwords: credentials.NewPasswords(),
 		livePublisherConfig: config.Copy(), livePublisherContext: publisherContext, stopLivePublishers: stopPublishers,
 	}, nil
 }

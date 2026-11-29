@@ -8,6 +8,8 @@ import (
 	"net/url"
 	"testing"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/tournaments"
 )
 
 func TestPostgresOperatorTournamentsDirectoryAcrossHosts(t *testing.T) {
@@ -20,9 +22,9 @@ func TestPostgresOperatorTournamentsDirectoryAcrossHosts(t *testing.T) {
 	game := roomTestSession(t, ctx, store, Player, "game")
 	mode := "directory-" + rand.Text()
 	start := time.Now().UTC().Truncate(time.Microsecond).Add(time.Hour)
-	var oldest, newest Tournament
+	var oldest, newest tournaments.Instance
 	for index := range 54 {
-		instance, err := store.createTournament(ctx, operator.ID, TournamentSchedule{
+		instance, err := store.createTournament(ctx, operator.ID, tournaments.Schedule{
 			Mode: mode, Name: fmt.Sprintf("Exploration %02d", index), StartsAt: start.Add(time.Duration(index) * time.Minute),
 			EndsAt: start.Add(2 * time.Hour), RewardGold: 1,
 		})
@@ -36,7 +38,7 @@ func TestPostgresOperatorTournamentsDirectoryAcrossHosts(t *testing.T) {
 	}
 	const path = "/v1/admin/tournaments"
 	filters := url.Values{"mode": {mode}, "name": {"exploration"}, "limit": {"50"}}
-	var first, second TournamentDirectory
+	var first, second tournaments.Directory
 	roomTestRequest(t, ctx, left, http.MethodGet, path+"?"+filters.Encode(), operator.AccessToken, "", http.StatusOK, &first)
 	if len(first.Tournaments) != 50 || first.Tournaments[0].ID != newest.ID || first.NextCursor == "" {
 		t.Fatalf("expected bounded first page with continuation: %+v", first)
@@ -48,7 +50,7 @@ func TestPostgresOperatorTournamentsDirectoryAcrossHosts(t *testing.T) {
 	}
 	filters.Set("name", "other")
 	roomTestRequest(t, ctx, left, http.MethodGet, path+"?"+filters.Encode(), operator.AccessToken, "", http.StatusBadRequest, nil)
-	var exact Tournament
+	var exact tournaments.Instance
 	roomTestRequest(t, ctx, right, http.MethodGet, path+"/"+oldest.ID, operator.AccessToken, "", http.StatusOK, &exact)
 	if exact.ID != oldest.ID {
 		t.Fatalf("wrong exact result: %+v", exact)

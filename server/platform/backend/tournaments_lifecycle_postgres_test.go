@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"testing"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/tournaments"
 )
 
 func TestPostgresTournamentLifecycleDeliveryAndSettlement(t *testing.T) {
@@ -24,10 +26,10 @@ func TestPostgresTournamentLifecycleDeliveryAndSettlement(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	definition := TournamentSeriesDefinition{Key: "hooks-" + rand.Text(), Mode: "hooks-mode-" + rand.Text(), Name: "Lifecycle contest",
+	definition := tournaments.SeriesDefinition{Key: "hooks-" + rand.Text(), Mode: "hooks-mode-" + rand.Text(), Name: "Lifecycle contest",
 		StartsAt: now.Add(5 * time.Second), DurationSeconds: 12, ResetSeconds: 30, MaxEntrants: 2, MaxAttempts: 3,
 		RewardGold: 50, RewardItem: ItemStack{Key: "lifecycle-medal", Quantity: 1}}
-	series, err := first.CreateTournamentSeries(ctx, winner.AccountID, definition)
+	series, err := first.createTournamentSeries(ctx, winner.AccountID, definition)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +49,7 @@ func TestPostgresTournamentLifecycleDeliveryAndSettlement(t *testing.T) {
 			!event.NextStartsAt.Equal(event.Schedule.StartsAt.Truncate(30*time.Second).Add(30*time.Second)) {
 			return fmt.Errorf("incomplete event %+v", event)
 		}
-		if event.Phase == TournamentOpened {
+		if event.Phase == tournaments.Opened {
 			if event.Final != nil || !event.Boundary.Equal(event.Schedule.StartsAt) {
 				return fmt.Errorf("incorrect opening event %+v", event)
 			}
@@ -122,7 +124,7 @@ func TestPostgresTournamentLifecycleDeliveryAndSettlement(t *testing.T) {
 
 	two := tournamentSeriesTestInstance(t, ctx, first, series, now.Add(30*time.Second))
 	at(two.StartsAt)
-	if err := first.enqueueDueTournamentOpenings(ctx); err != nil {
+	if err := first.Tournaments.EnqueueDueOpenings(ctx); err != nil {
 		t.Fatal(err)
 	}
 	stalled, release := make(chan TournamentLifecycleEvent, 1), make(chan struct{})
@@ -153,7 +155,7 @@ func TestPostgresTournamentLifecycleDeliveryAndSettlement(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
-	if original.TournamentID != two.ID || original.Phase != TournamentOpened {
+	if original.TournamentID != two.ID || original.Phase != tournaments.Opened {
 		t.Fatalf("unexpected pending opening %+v", original)
 	}
 	// Platform admission still uses the tournament row while receipt is locked.
@@ -181,12 +183,12 @@ func TestPostgresTournamentLifecycleDeliveryAndSettlement(t *testing.T) {
 	if err := second.settleTournament(ctx, two.ID); err != nil {
 		t.Fatal(err)
 	}
-	var replayPhase []TournamentLifecyclePhase
+	var replayPhase []tournaments.Phase
 	restarted := lifecycleTestDispatcher(t, second, map[string]TournamentLifecycleHandler{
 		primary: func(ctx context.Context, tx *sql.Tx, event TournamentLifecycleEvent) error {
 			replayPhase = append(replayPhase, event.Phase)
-			if event.Phase == TournamentOpened && event.OperationID != original.OperationID ||
-				event.Phase == TournamentEnded && event.OperationID == original.OperationID {
+			if event.Phase == tournaments.Opened && event.OperationID != original.OperationID ||
+				event.Phase == tournaments.Ended && event.OperationID == original.OperationID {
 				return fmt.Errorf("unstable event identity %+v", event)
 			}
 			return apply(ctx, tx, event)
@@ -195,7 +197,7 @@ func TestPostgresTournamentLifecycleDeliveryAndSettlement(t *testing.T) {
 	assertTournamentLifecycleDispatch(t, ctx, restarted, 8, 1)
 	assertTournamentLifecycleDispatch(t, ctx, restarted, 8, 1)
 	assertTournamentLifecycleDispatch(t, ctx, restarted, 8, 0)
-	if len(replayPhase) != 2 || replayPhase[0] != TournamentOpened || replayPhase[1] != TournamentEnded {
+	if len(replayPhase) != 2 || replayPhase[0] != tournaments.Opened || replayPhase[1] != tournaments.Ended {
 		t.Fatalf("end overtook the previous opening: %+v", replayPhase)
 	}
 	if err := second.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM audit_log WHERE action = $1 AND target = $2`,
@@ -218,7 +220,7 @@ func TestPostgresTournamentLifecycleDeliveryAndSettlement(t *testing.T) {
 	assertTournamentLifecycleDispatch(t, ctx, peer, 8, 0)
 	atPeer(two.EndsAt.Add(10 * time.Second))
 	assertTournamentLifecycleDispatch(t, ctx, peer, 8, 1)
-	if err := second.materializeDueTournamentSeries(ctx); err != nil {
+	if err := second.Tournaments.MaterializeDueSeries(ctx); err != nil {
 		t.Fatal(err)
 	}
 	third := tournamentSeriesTestInstance(t, ctx, second, series, now.Add(time.Minute))
@@ -244,7 +246,7 @@ func TestPostgresTournamentLifecycleOneOffCatchup(t *testing.T) {
 	if err := s.RegisterTournamentLifecycleListener(ctx, key); err != nil {
 		t.Fatal(err)
 	}
-	instance, err := s.createTournament(ctx, owner.AccountID, TournamentSchedule{Mode: "one-off-" + rand.Text(), Name: "One-off tournament",
+	instance, err := s.createTournament(ctx, owner.AccountID, tournaments.Schedule{Mode: "one-off-" + rand.Text(), Name: "One-off tournament",
 		StartsAt: now.Add(20 * time.Second), EndsAt: now.Add(40 * time.Second), RewardGold: 5})
 	if err != nil {
 		t.Fatal(err)
@@ -259,11 +261,11 @@ func TestPostgresTournamentLifecycleOneOffCatchup(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	var phases []TournamentLifecyclePhase
+	var phases []tournaments.Phase
 	d := lifecycleTestDispatcher(t, s, map[string]TournamentLifecycleHandler{
 		key: func(_ context.Context, _ *sql.Tx, event TournamentLifecycleEvent) error {
 			if event.TournamentID != instance.ID || event.SeriesID != "" || event.Series != nil || event.NextStartsAt != nil ||
-				event.Schedule != instance.TournamentSchedule {
+				event.Schedule != instance.Schedule {
 				return fmt.Errorf("wrong one-off lifecycle payload %+v", event)
 			}
 			phases = append(phases, event.Phase)
@@ -276,7 +278,7 @@ func TestPostgresTournamentLifecycleOneOffCatchup(t *testing.T) {
 	}
 	assertTournamentLifecycleDispatch(t, ctx, d, 8, 1)
 	assertTournamentLifecycleDispatch(t, ctx, d, 8, 1)
-	if len(phases) != 2 || phases[0] != TournamentOpened || phases[1] != TournamentEnded {
+	if len(phases) != 2 || phases[0] != tournaments.Opened || phases[1] != tournaments.Ended {
 		t.Fatalf("one-off tournament phases: %+v", phases)
 	}
 }

@@ -10,11 +10,8 @@ import (
 )
 
 var (
-	ErrTournamentFull              = &HTTPError{Status: http.StatusConflict, Code: "tournament_full", Message: "The tournament is full."}
 	ErrTournamentAttemptsExhausted = &HTTPError{Status: http.StatusConflict, Code: "tournament_attempts_exhausted",
 		Message: "The tournament attempt allowance is exhausted."}
-	ErrTournamentEntryDisqualified = &HTTPError{Status: http.StatusConflict, Code: "tournament_entry_disqualified",
-		Message: "The entry is disqualified from the tournament."}
 )
 
 type TournamentAllowance struct {

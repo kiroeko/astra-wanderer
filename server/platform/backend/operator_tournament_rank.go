@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoring"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/tournaments"
 )
 
 type operatorTournamentRank struct {
@@ -29,7 +30,7 @@ type operatorTournamentRank struct {
 func (e operatorTournamentRank) hidden() bool { return !e.Ranked }
 
 type operatorTournamentRankPage struct {
-	Tournament         Tournament               `json:"tournament"`
+	Tournament         tournaments.Instance     `json:"tournament"`
 	Entries            []operatorTournamentRank `json:"entries"`
 	Editable           bool                     `json:"editable"`
 	HistoricalEditable bool                     `json:"historical_editable"`
@@ -92,7 +93,7 @@ func (s *Store) operatorTournamentRanks(ctx context.Context, tournament, charact
 		return operatorTournamentRankPage{}, err
 	}
 	defer tx.Rollback()
-	instance, err := scanTournament(tx.QueryRowContext(ctx, `SELECT `+tournamentColumns+` FROM tournaments WHERE id = $1`, tournament))
+	instance, err := tournaments.ReadTx(ctx, tx, tournament)
 	if err != nil {
 		return operatorTournamentRankPage{}, err
 	}
@@ -131,7 +132,7 @@ func (s *Store) operatorTournamentRanks(ctx context.Context, tournament, charact
 	return page, tx.Commit()
 }
 
-func tournamentRankEditable(ctx context.Context, tx *sql.Tx, instance Tournament) (bool, error) {
+func tournamentRankEditable(ctx context.Context, tx *sql.Tx, instance tournaments.Instance) (bool, error) {
 	if instance.SettledAt != nil || instance.CanceledAt != nil {
 		return false, nil
 	}
@@ -238,12 +239,12 @@ func (s *Store) changeOperatorTournamentRank(ctx context.Context, actor Identity
 func updateTournamentRank(ctx context.Context, tx *sql.Tx, tournament, character string, revision int64,
 	correction *tournamentRankCorrection, historical bool) error {
 	// Keep the tournament lock before the entry lock, as on the scoring path.
-	instance, err := scanTournament(tx.QueryRowContext(ctx, `SELECT `+tournamentColumns+` FROM tournaments WHERE id = $1 FOR SHARE`, tournament))
+	instance, err := tournaments.LockTx(ctx, tx, tournament, true)
 	if err != nil {
 		return err
 	}
 	if instance.CanceledAt != nil {
-		return ErrTournamentCanceled
+		return tournaments.ErrCanceled
 	}
 	var attempts uint64
 	var currentRevision int64
@@ -266,7 +267,7 @@ func updateTournamentRank(ctx context.Context, tx *sql.Tx, tournament, character
 		}
 	}
 	if hidden {
-		return ErrTournamentEntryDisqualified
+		return tournaments.ErrEntryDisqualified
 	}
 	if !ranked && (historical || correction != nil) {
 		return ErrNotFound
@@ -275,7 +276,7 @@ func updateTournamentRank(ctx context.Context, tx *sql.Tx, tournament, character
 	var score, secondary *int64
 	if correction != nil {
 		wins, score, secondary = correction.Wins, correction.Score, correction.Secondary
-		if (wins != nil) != (instance.Scoring == TournamentWins) {
+		if (wins != nil) != (instance.Scoring == tournaments.Wins) {
 			return ErrInvalid
 		}
 		if wins != nil {

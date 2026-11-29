@@ -1,6 +1,10 @@
 package backend
 
-import "net/http"
+import (
+	"net/http"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/tournaments"
+)
 
 func (a *API) registerOperatorRankingRoutes() {
 	a.registerOperatorScoreboardRoutes()
@@ -14,6 +18,6 @@ func (a *API) operatorTournamentDirectory(w http.ResponseWriter, r *http.Request
 	if err != nil || limit < 1 || limit > 100 {
 		return ErrInvalid
 	}
-	page, err := a.store.ListTournaments(r.Context(), TournamentFilter{}, r.URL.Query().Get("after"), limit)
+	page, err := a.store.Tournaments.List(r.Context(), tournaments.Filter{}, r.URL.Query().Get("after"), limit)
 	return Respond(w, page, err)
 }

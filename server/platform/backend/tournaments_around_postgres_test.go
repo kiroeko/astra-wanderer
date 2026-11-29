@@ -15,6 +15,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/tournaments"
 )
 
 func TestPostgresTournamentNearbyRanksAcrossHosts(t *testing.T) {
@@ -34,19 +36,19 @@ func TestPostgresTournamentNearbyRanksAcrossHosts(t *testing.T) {
 		t.Cleanup(host.Close)
 	}
 
-	definition := TournamentSeriesDefinition{
+	definition := tournaments.SeriesDefinition{
 		Key: "nearby-" + rand.Text(), Mode: "nearby-mode-" + rand.Text(), Name: "Nearby standings",
 		StartsAt: base.Add(5 * time.Second), DurationSeconds: 12, ResetSeconds: 30, ResetOffsetSeconds: 5,
 		RewardGold: 50,
 	}
-	series, err := store.CreateTournamentSeries(ctx, operator.ID, definition)
+	series, err := store.createTournamentSeries(ctx, operator.ID, definition)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { clearTournamentSeriesTestData(t, store, series.ID) })
 	previous := tournamentSeriesTestInstance(t, ctx, peer, series, definition.StartsAt)
 	at(previous.StartsAt)
-	if err := store.materializeDueTournamentSeries(ctx); err != nil {
+	if err := store.Tournaments.MaterializeDueSeries(ctx); err != nil {
 		t.Fatal(err)
 	}
 	next := tournamentSeriesTestInstance(t, ctx, peer, series, previous.StartsAt.Add(30*time.Second))
@@ -156,13 +158,13 @@ func TestPostgresTournamentNearbyRanksAcrossHosts(t *testing.T) {
 
 	filter := url.Values{"mode": {definition.Mode}, "limit": {"1"},
 		"starts_before": {next.EndsAt.Format(time.RFC3339Nano)}, "ends_after": {previous.StartsAt.Format(time.RFC3339Nano)}}
-	var directory TournamentDirectory
+	var directory tournaments.Directory
 	roomTestRequest(t, ctx, hosts[0], http.MethodGet, "/v1/tournaments?"+filter.Encode(), viewer.AccessToken, "", http.StatusOK, &directory)
 	if len(directory.Tournaments) != 1 || directory.Tournaments[0].ID != next.ID || directory.NextCursor == "" {
 		t.Fatalf("unexpected filtered directory: %+v", directory)
 	}
 	filter.Set("after", directory.NextCursor)
-	directory = TournamentDirectory{}
+	directory = tournaments.Directory{}
 	roomTestRequest(t, ctx, hosts[1], http.MethodGet, "/v1/tournaments?"+filter.Encode(), viewer.AccessToken, "", http.StatusOK, &directory)
 	if len(directory.Tournaments) != 1 || directory.Tournaments[0].ID != previous.ID || directory.NextCursor != "" {
 		t.Fatalf("directory continuation did not return older schedule: %+v", directory)

@@ -6,6 +6,8 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/tournaments"
 )
 
 func TestPostgresTournamentCapacityAndAttemptFencing(t *testing.T) {
@@ -19,9 +21,9 @@ func TestPostgresTournamentCapacityAndAttemptFencing(t *testing.T) {
 	friend, _, _ := tournamentSeriesTestCharacter(t, ctx, first, "Entrant friend")
 	opponent, _, _ := tournamentSeriesTestCharacter(t, ctx, second, "Entrant contender")
 	end := base.Add(2 * time.Minute)
-	def := TournamentSeriesDefinition{Key: "capacity-" + rand.Text(), Mode: "capacity-mode-" + rand.Text(), Name: "Capacity test",
+	def := tournaments.SeriesDefinition{Key: "capacity-" + rand.Text(), Mode: "capacity-mode-" + rand.Text(), Name: "Capacity test",
 		StartsAt: base, EndsAt: &end, ResetSeconds: 30, DurationSeconds: 12, RewardGold: 10, MaxEntrants: 2, MaxAttempts: 1}
-	series, err := first.CreateTournamentSeries(ctx, owner.AccountID, def)
+	series, err := first.createTournamentSeries(ctx, owner.AccountID, def)
 	if err != nil || series.MaxEntrants != 2 || series.MaxAttempts != 1 {
 		t.Fatalf("tournament quota missing: %+v, %v", series, err)
 	}
@@ -48,7 +50,7 @@ func TestPostgresTournamentCapacityAndAttemptFencing(t *testing.T) {
 	if a.err != nil {
 		a, b = b, a
 	}
-	if a.err != nil || !errors.Is(b.err, ErrTournamentFull) {
+	if a.err != nil || !errors.Is(b.err, tournaments.ErrFull) {
 		t.Fatalf("last seat did not admit one entrant: %+v, %+v", a, b)
 	}
 	for _, admitted := range []Character{owner, a.who} {

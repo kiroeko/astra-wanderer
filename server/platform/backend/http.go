@@ -21,6 +21,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/services/community/guilds"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/community/inbox"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoreboards"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/tournaments"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/liveops/configs"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
@@ -582,7 +583,7 @@ func (a *API) writeError(w http.ResponseWriter, pattern string, err error) {
 	status, code := http.StatusInternalServerError, "internal"
 	var appError *HTTPError
 	switch {
-	case errors.Is(err, ErrInvalid), errors.Is(err, identity.ErrInvalidPassword), errors.Is(err, scoreboards.ErrInvalid), errors.Is(err, configs.ErrInvalid), errors.Is(err, guilds.ErrInvalid), errors.Is(err, inbox.ErrInvalid), errors.Is(err, netcode.ErrInvalidAdmission):
+	case errors.Is(err, ErrInvalid), errors.Is(err, tournaments.ErrInvalid), errors.Is(err, identity.ErrInvalidPassword), errors.Is(err, scoreboards.ErrInvalid), errors.Is(err, configs.ErrInvalid), errors.Is(err, guilds.ErrInvalid), errors.Is(err, inbox.ErrInvalid), errors.Is(err, netcode.ErrInvalidAdmission):
 		status, code = http.StatusBadRequest, "invalid"
 	case errors.Is(err, ErrUnauthorized):
 		status, code = http.StatusUnauthorized, "unauthorized"
@@ -596,13 +597,21 @@ func (a *API) writeError(w http.ResponseWriter, pattern string, err error) {
 		status, code = http.StatusServiceUnavailable, "password_recovery_unavailable"
 	case errors.Is(err, ErrForbidden), errors.Is(err, identity.ErrOperatorPasswordTarget), errors.Is(err, guilds.ErrForbidden), errors.Is(err, inbox.ErrForbidden):
 		status, code = http.StatusForbidden, "forbidden"
-	case errors.Is(err, ErrNotFound), errors.Is(err, scoreboards.ErrNotFound), errors.Is(err, configs.ErrNotFound), errors.Is(err, guilds.ErrNotFound), errors.Is(err, inbox.ErrNotFound):
+	case errors.Is(err, ErrNotFound), errors.Is(err, tournaments.ErrNotFound), errors.Is(err, scoreboards.ErrNotFound), errors.Is(err, configs.ErrNotFound), errors.Is(err, guilds.ErrNotFound), errors.Is(err, inbox.ErrNotFound):
 		status, code = http.StatusNotFound, "not_found"
 	case errors.Is(err, netcode.ErrRoomClosed):
 		status, code = http.StatusGone, "room_closed"
 	case errors.Is(err, netcode.ErrRoomFull):
 		status, code = http.StatusConflict, "room_full"
-	case errors.Is(err, netcode.ErrIdentityInUse), errors.Is(err, ErrConflict), errors.Is(err, scoreboards.ErrConflict), errors.Is(err, configs.ErrConflict), errors.Is(err, guilds.ErrConflict), errors.Is(err, inbox.ErrConflict):
+	case errors.Is(err, tournaments.ErrFull):
+		status, code = http.StatusConflict, "tournament_full"
+	case errors.Is(err, tournaments.ErrCanceled):
+		status, code = http.StatusConflict, "tournament_canceled"
+	case errors.Is(err, tournaments.ErrSettled):
+		status, code = http.StatusConflict, "tournament_settled"
+	case errors.Is(err, tournaments.ErrEntryDisqualified):
+		status, code = http.StatusConflict, "tournament_entry_disqualified"
+	case errors.Is(err, netcode.ErrIdentityInUse), errors.Is(err, tournaments.ErrConflict), errors.Is(err, ErrConflict), errors.Is(err, scoreboards.ErrConflict), errors.Is(err, configs.ErrConflict), errors.Is(err, guilds.ErrConflict), errors.Is(err, inbox.ErrConflict):
 		status, code = http.StatusConflict, "conflict"
 	case errors.As(err, &appError):
 		status, code = appError.Status, appError.Code

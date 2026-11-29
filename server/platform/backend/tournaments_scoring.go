@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoring"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/tournaments"
 )
 
 func scorePair(score, secondary *int64) *scoring.Value {
@@ -75,8 +76,7 @@ func (s *Store) mutateTournamentEntry(ctx context.Context, tournament, character
 	return InTx(ctx, s, func(tx *sql.Tx) (tournamentEntryReceipt, error) {
 		// Cancellation, settlement and account purge acquire the instance
 		// before any entry or character rows.
-		instance, err := scanTournament(tx.QueryRowContext(ctx, `SELECT `+tournamentColumns+
-			` FROM tournaments WHERE id = $1 FOR SHARE`, tournament))
+		instance, err := tournaments.LockTx(ctx, tx, tournament, true)
 		if err != nil {
 			return tournamentEntryReceipt{}, err
 		}
@@ -113,7 +113,7 @@ func (s *Store) mutateTournamentEntry(ctx context.Context, tournament, character
 			return tournamentEntryReceipt{}, err
 		}
 		if entry.Disqualified {
-			return tournamentEntryReceipt{}, ErrTournamentEntryDisqualified
+			return tournamentEntryReceipt{}, tournaments.ErrEntryDisqualified
 		}
 		entry.Value = scorePair(score, secondary)
 		result, err := applyTournamentEntryMutation(ctx, tx, instance, character, entry, now, mutation)
@@ -138,9 +138,9 @@ func (s *Store) mutateTournamentEntry(ctx context.Context, tournament, character
 	})
 }
 
-func requireOpenTournament(ctx context.Context, tx *sql.Tx, instance Tournament) (time.Time, error) {
+func requireOpenTournament(ctx context.Context, tx *sql.Tx, instance tournaments.Instance) (time.Time, error) {
 	if instance.CanceledAt != nil {
-		return time.Time{}, ErrTournamentCanceled
+		return time.Time{}, tournaments.ErrCanceled
 	}
 	var now time.Time
 	if err := tx.QueryRowContext(ctx, `SELECT statement_timestamp()`).Scan(&now); err != nil {
@@ -152,7 +152,7 @@ func requireOpenTournament(ctx context.Context, tx *sql.Tx, instance Tournament)
 	return now, nil
 }
 
-func applyTournamentEntryMutation(ctx context.Context, tx *sql.Tx, instance Tournament, character string, entry TournamentEntry,
+func applyTournamentEntryMutation(ctx context.Context, tx *sql.Tx, instance tournaments.Instance, character string, entry TournamentEntry,
 	now time.Time, mutation tournamentEntryMutation) (tournamentEntryReceipt, error) {
 	result := tournamentEntryReceipt{TournamentAllowance: entry.TournamentAllowance}
 	var err error
@@ -165,7 +165,7 @@ func applyTournamentEntryMutation(ctx context.Context, tx *sql.Tx, instance Tour
 		_, err = tx.ExecContext(ctx, `UPDATE tournament_entries SET extra_attempts = $1, revision = revision + 1
 			WHERE tournament_id = $2 AND character_id = $3`, result.ExtraAttempts, instance.ID, character)
 	case "delete-score":
-		if instance.Scoring != TournamentScores {
+		if instance.Scoring != tournaments.Scores {
 			return tournamentEntryReceipt{}, ErrInvalid
 		}
 		if entry.Value != nil {
@@ -174,7 +174,7 @@ func applyTournamentEntryMutation(ctx context.Context, tx *sql.Tx, instance Tour
 			result.Removed = true
 		}
 	case "score", "attempt", "win":
-		if mutation.Action == "score" && instance.Scoring != TournamentScores || mutation.Action == "win" && instance.Scoring != TournamentWins {
+		if mutation.Action == "score" && instance.Scoring != tournaments.Scores || mutation.Action == "win" && instance.Scoring != tournaments.Wins {
 			return tournamentEntryReceipt{}, ErrInvalid
 		}
 		var consumed bool

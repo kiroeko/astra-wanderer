@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoring"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/tournaments"
 )
 
 func TestPostgresTournamentScoringAcrossHosts(t *testing.T) {
@@ -29,16 +30,16 @@ func TestPostgresTournamentScoringAcrossHosts(t *testing.T) {
 	p3, c3 := roomTestPlayer(t, ctx, entry)
 	p4, c4 := roomTestPlayer(t, ctx, entry)
 
-	create := func(name string) Tournament {
+	create := func(name string) tournaments.Instance {
 		t.Helper()
-		var instance Tournament
-		data, err := json.Marshal(TournamentSchedule{Mode: "listing", Name: name, StartsAt: now.Add(-time.Minute), EndsAt: now.Add(2 * time.Minute),
-			RewardGold: 70, MaxAttempts: 3, TournamentScoring: TournamentScoring{Scoring: TournamentScores, Order: scoring.Ascending, Rule: scoring.Best}})
+		var instance tournaments.Instance
+		data, err := json.Marshal(tournaments.Schedule{Mode: "listing", Name: name, StartsAt: now.Add(-time.Minute), EndsAt: now.Add(2 * time.Minute),
+			RewardGold: 70, MaxAttempts: 3, ScoringPolicy: tournaments.ScoringPolicy{Scoring: tournaments.Scores, Order: scoring.Ascending, Rule: scoring.Best}})
 		if err != nil {
 			t.Fatal(err)
 		}
 		roomTestRequest(t, ctx, left, http.MethodPost, "/v1/admin/tournaments", admin.AccessToken, string(data), http.StatusOK, &instance)
-		if instance.Scoring != TournamentScores || instance.Order != scoring.Ascending || instance.Rule != scoring.Best {
+		if instance.Scoring != tournaments.Scores || instance.Order != scoring.Ascending || instance.Rule != scoring.Best {
 			t.Fatalf("wrong score policy: %+v", instance)
 		}
 		return instance
@@ -181,7 +182,7 @@ func TestPostgresTournamentScoringAcrossHosts(t *testing.T) {
 		t.Fatalf("historical correction not published: %+v %v", page, err)
 	}
 	original, err := InTx(ctx, entry, func(tx *sql.Tx) ([]TournamentRank, error) {
-		event := TournamentLifecycleEvent{TournamentID: instance.ID, Schedule: instance.TournamentSchedule, Phase: TournamentEnded}
+		event := TournamentLifecycleEvent{TournamentID: instance.ID, Schedule: instance.Schedule, Phase: tournaments.Ended}
 		return event.TopEntries(ctx, tx, 3)
 	})
 	if err != nil || len(original) != 3 || original[0].Character != c1.ID || original[2].Character != c2.ID || original[2].Score != 0 {
@@ -223,10 +224,10 @@ func TestPostgresTournamentScoringAcrossHosts(t *testing.T) {
 	if err != nil || after != before {
 		t.Fatalf("cancel blocked a successful score replay: %+v %v", after, err)
 	}
-	if _, err := peer.SubmitTournamentScore(ctx, canceled.ID, c1.ID, "new", best); !errors.Is(err, ErrTournamentCanceled) {
+	if _, err := peer.SubmitTournamentScore(ctx, canceled.ID, c1.ID, "new", best); !errors.Is(err, tournaments.ErrCanceled) {
 		t.Fatalf("canceled instance accepted new score: %v", err)
 	}
-	if _, err := peer.DeleteTournamentScore(ctx, canceled.ID, c1.ID, "delete"); !errors.Is(err, ErrTournamentCanceled) {
+	if _, err := peer.DeleteTournamentScore(ctx, canceled.ID, c1.ID, "delete"); !errors.Is(err, tournaments.ErrCanceled) {
 		t.Fatalf("canceled instance accepted score removal: %v", err)
 	}
 }
@@ -239,27 +240,27 @@ func TestPostgresTournamentScoringSeriesAndOverflow(t *testing.T) {
 	clock(now)
 	operator := roomTestSession(t, ctx, a, Admin, "operator")
 	player, character := roomTestPlayer(t, ctx, a)
-	input := TournamentSeriesDefinition{Key: rand.Text(), Name: "Points series", Mode: rand.Text(), StartsAt: now.Add(-time.Second),
+	input := tournaments.SeriesDefinition{Key: rand.Text(), Name: "Points series", Mode: rand.Text(), StartsAt: now.Add(-time.Second),
 		DurationSeconds: 35, ResetSeconds: 60, RewardGold: 1, MaxAttempts: 2,
-		TournamentScoring: TournamentScoring{Scoring: TournamentScores, Order: scoring.Descending, Rule: scoring.Increment}}
-	series, err := a.CreateTournamentSeries(ctx, operator.ID, input)
+		ScoringPolicy: tournaments.ScoringPolicy{Scoring: tournaments.Scores, Order: scoring.Descending, Rule: scoring.Increment}}
+	series, err := a.createTournamentSeries(ctx, operator.ID, input)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if repeat, err := b.CreateTournamentSeries(ctx, operator.ID, input); err != nil || repeat.ID != series.ID {
+	if repeat, err := b.createTournamentSeries(ctx, operator.ID, input); err != nil || repeat.ID != series.ID {
 		t.Fatalf("same series definition did not replay: %+v %v", repeat, err)
 	}
 	changed := input
 	changed.Rule = scoring.Decrement
-	if _, err := b.CreateTournamentSeries(ctx, operator.ID, changed); !errors.Is(err, ErrConflict) {
+	if _, err := b.createTournamentSeries(ctx, operator.ID, changed); !errors.Is(err, tournaments.ErrConflict) {
 		t.Fatalf("series was redefined with another score rule: %v", err)
 	}
-	page, err := b.TournamentSeriesInstances(ctx, series.Key, nil, 10)
+	page, err := b.Tournaments.SeriesInstances(ctx, series.Key, nil, 10)
 	if err != nil || len(page.Instances) != 2 {
 		t.Fatalf("series instances: %+v %v", page, err)
 	}
 	first, second := page.Instances[1], page.Instances[0]
-	if first.TournamentScoring != input.TournamentScoring || second.TournamentScoring != input.TournamentScoring {
+	if first.ScoringPolicy != input.ScoringPolicy || second.ScoringPolicy != input.ScoringPolicy {
 		t.Fatalf("instances did not inherit score policy: %+v %+v", first, second)
 	}
 	if err := b.enterTournament(ctx, first.ID, player.ID, character.ID); err != nil {
