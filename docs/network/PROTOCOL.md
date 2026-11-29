@@ -194,6 +194,8 @@ frame.Events = append(frame.Events, netcode.WorldEvent{
 
 ## 命中回溯
 
+联机模拟的范围以服务端架构文档为准。命中回溯在当前权威步读历史投影，客户端预测重演维护本机预测。整世界回滚属于范围外项目。[联机模拟实现范围](../server/ARCHITECTURE.md#联机模拟实现范围)
+
 - `Action.view` 携带客户端用于远端插值的两帧权威 tick 和比例。比例以 1/65536 为单位，单帧保持用两个相同 tick 和比例 0。宿主通过必填字段 `Welcome.max_view_extrapolation_ticks` 公布外推上限，SDK 取本机设置和房间上限的较小值。外推期间提交最后两帧，插值比例为 0，`extrapolation_fraction` 以 1/65536 tick 表示向前推算的时长。
 - 房间验证比例、历史窗口、当前连接的基线和快照发布节奏。缺少视图采样、采样无效或过期时，按最新完成的权威 tick 处理。
 - `Command.ViewTick` 是所用离散状态的 tick。插值取下界帧状态，跨显隐或传送时保持下界姿态。外推取上界帧状态，仅在两帧都可见且运动版本、场景连续时按两帧速度推算。服务端将外推采样时间限制到最新完成的模拟 tick。`Command.ViewedActor` 用整数计算和取整，玩法可传入与快照相同的可见性规则。
