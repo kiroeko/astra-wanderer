@@ -181,6 +181,9 @@ func loadServeSettings(args []string) (serveSettings, error) {
 	if c.Host.Role != backend.NodeCombined && !c.Host.Cluster {
 		return c, errors.New("host.role matchmaker or room requires host.cluster")
 	}
+	if c.Gameplay.ArenaRecovery && !c.Host.Cluster {
+		return c, errors.New("gameplay.arena_recovery requires host.cluster")
+	}
 	if c.Host.RewardCommitTimeout <= 0 {
 		return c, errors.New("host.reward_commit_timeout must be positive")
 	}

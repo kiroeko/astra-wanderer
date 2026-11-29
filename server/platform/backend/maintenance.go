@@ -80,6 +80,11 @@ func (a *API) RunMaintenance(ctx context.Context) {
 	if a.rewards != nil {
 		jobs = append(jobs, maintenanceJob{failure: "Reward settlement delayed", run: a.FlushRewards, level: slog.LevelError, wake: a.rewards.wake})
 	}
+	if a.rooms.capturesRecoveryCheckpoints() {
+		jobs = append(jobs,
+			maintenanceJob{failure: "Room checkpoint capture delayed", run: a.rooms.captureRecoveryCheckpoints, level: slog.LevelWarn},
+			maintenanceJob{failure: "Room recovery delayed", run: a.rooms.restoreExpiredRooms, level: slog.LevelWarn})
+	}
 
 	var workers sync.WaitGroup
 	for _, job := range jobs {

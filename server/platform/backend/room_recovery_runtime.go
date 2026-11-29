@@ -1,0 +1,202 @@
+package backend
+
+import (
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+)
+
+const (
+	checkpointCaptureBatch = 32
+	checkpointRestoreBatch = 8
+	checkpointTaskTimeout  = 250 * time.Millisecond
+)
+
+func (r *Rooms) capturesRecoveryCheckpoints() bool {
+	return r.network != nil && r.directory != nil && len(r.directory.recoveryModes) != 0
+}
+
+// Capture runs outside both the lease worker and the room tick. Only the
+// synchronous memory snapshot is handled by the room, never the SQL write.
+func (r *Rooms) captureRecoveryCheckpoints(ctx context.Context) error {
+	if !r.LeaseActive() || !r.mu.TryRLock() {
+		return nil
+	}
+	if r.draining {
+		r.mu.RUnlock()
+		return nil
+	}
+	items := make(map[string]*netcode.Room)
+	for id, item := range r.items {
+		if item.parentRoom == "" && item.worldID == "" && r.directory.recoveryModes[item.definition.Mode] != "" &&
+			!item.room.Closed() && !item.room.Terminating() {
+			occupancy := item.room.Occupancy()
+			if occupancy.Connected+occupancy.Reconnecting > 0 && occupancy.Reserved == 0 {
+				items[id] = item.room
+			}
+		}
+	}
+	r.mu.RUnlock()
+	var failures []error
+	ids := slices.Sorted(maps.Keys(items))
+	start, found := slices.BinarySearch(ids, r.checkpointCaptureAfter)
+	if found {
+		start++
+	}
+	for i := 0; i < min(len(ids), checkpointCaptureBatch) && ctx.Err() == nil; i++ {
+		id := ids[(start+i)%len(ids)]
+		r.checkpointCaptureAfter = id
+		work, cancel := context.WithTimeout(ctx, checkpointTaskTimeout)
+		data, err := items[id].Checkpoint(work)
+		if err == nil {
+			err = r.directory.saveCheckpoint(work, data)
+		}
+		cancel()
+		if !ordinaryRecoveryRace(err) {
+			failures = append(failures, fmt.Errorf("capture %s: %w", id, err))
+		}
+	}
+	return errors.Join(failures...)
+}
+
+func (r *Rooms) restoreExpiredRooms(ctx context.Context) error {
+	if r.Draining() {
+		return nil
+	}
+	ids, err := r.directory.recoveryCandidates(ctx, r.checkpointRestoreAfter)
+	if err != nil {
+		return err
+	}
+	var failures []error
+	for _, id := range ids {
+		if ctx.Err() != nil {
+			break
+		}
+		r.checkpointRestoreAfter = id
+		work, cancel := context.WithTimeout(ctx, checkpointTaskTimeout)
+		candidate, err := r.directory.loadRecoveryCandidate(work, id)
+		if err == nil {
+			err = r.restoreRoom(work, candidate)
+		}
+		cancel()
+		if !ordinaryRecoveryRace(err) {
+			failures = append(failures, fmt.Errorf("recover %s: %w", id, err))
+		}
+	}
+	return errors.Join(failures...)
+}
+
+func (d *roomDirectory) recoveryCandidates(ctx context.Context, after string) ([]string, error) {
+	modes := slices.Sorted(maps.Keys(d.recoveryModes))
+	rows, err := d.store.db.QueryContext(ctx, `SELECT r.id FROM hosted_rooms r JOIN room_hosts h ON r.host_id = h.id
+		JOIN hosted_room_checkpoints cp ON cp.room_id = r.id AND cp.holder_incarnation = h.incarnation
+		WHERE r.checkpoint_enabled AND r.mode_key = ANY($1) AND `+eligibleRecoverySource+`
+		AND cp.recover_until > clock_timestamp() AND `+recentRecoveryImage+`
+		ORDER BY (r.id <= $3), r.id LIMIT $4`, modes, checkpointLeaseLagSeconds, after, checkpointRestoreBatch)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+func ordinaryRecoveryRace(err error) bool {
+	return err == nil || errors.Is(err, ErrNotFound) || errors.Is(err, ErrConflict) || errors.Is(err, ErrForbidden) ||
+		errors.Is(err, ErrUnauthorized) || errors.Is(err, errHostUnavailable) || errors.Is(err, netcode.ErrRoomClosed) ||
+		errors.Is(err, netcode.ErrRoomRecoveryPending) || errors.Is(err, netcode.ErrRoomBusy)
+}
+
+func (r *Rooms) restoreRoom(ctx context.Context, candidate retainedRoomCheckpoint) error {
+	mode, exists := r.modes[candidate.mode]
+	if !exists || mode.Options.Recovery == nil || r.directory.recoveryModes[mode.Key] == "" {
+		return ErrInvalid
+	}
+	if !r.admitMu.TryLock() {
+		return netcode.ErrRoomBusy
+	}
+	defer r.admitMu.Unlock()
+	if !r.mu.TryLock() {
+		return netcode.ErrRoomBusy
+	}
+	defer r.mu.Unlock()
+	if r.draining || !r.LeaseActive() || r.items[candidate.room].room != nil || r.network.PeerCount() >= r.network.Limits().MaxConnections {
+		return netcode.ErrRoomBusy
+	}
+	if len(r.placements) == 0 {
+		bookmark, err := r.store.roomAccessBookmark(ctx)
+		if err != nil {
+			return err
+		}
+		r.roomAccessAfter = bookmark
+	}
+
+	options := r.roomOptions(mode)
+	options.Recovery.Checkpoint = candidate.data
+	placements := make(map[string]placement)
+	options.Recovery.Publish = func(room *netcode.Room) error {
+		var claim roomRecoveryClaim
+		token := rand.Text()
+		if err := CommitIdempotent(ctx, checkpointTaskTimeout, func(work context.Context) error {
+			var err error
+			claim, err = r.directory.claimRecovery(work, candidate, token)
+			return err
+		}); err != nil {
+			return err
+		}
+		return CommitIdempotent(ctx, checkpointTaskTimeout, func(work context.Context) error {
+			return r.directory.publishRecovery(work, claim, room, func(tx *sql.Tx, seats []recoverySeatAccess) error {
+				return r.prepareRecoveryPlacements(work, tx, mode, room, seats, placements)
+			})
+		})
+	}
+	room, err := r.network.AddRoom(candidate.room, options)
+	if err != nil {
+		return err
+	}
+	for id, placed := range placements {
+		r.placements[id] = placed
+	}
+	r.items[candidate.room] = roomInstance{room: room, owner: candidate.view.Owner, definition: candidate.view.CreateRoom,
+		createRequest: candidate.original, requestID: candidate.requestKey, matchRoom: candidate.view.matchRoom, idleSince: time.Now()}
+	return nil
+}
+
+func (r *Rooms) prepareRecoveryPlacements(ctx context.Context, tx *sql.Tx, mode Mode, room *netcode.Room,
+	seats []recoverySeatAccess, placements map[string]placement) error {
+	for _, seat := range seats {
+		if r.placements[seat.id].room != nil || r.bans[seat.owner].After(time.Now()) {
+			return ErrConflict
+		}
+		placed := placement{room: room, account: seat.owner,
+			access: roomAccessState{generation: seat.generation, session: seat.session, valid: true}}
+		if mode.Checkpoint != nil {
+			character, err := ScanCharacter(tx.QueryRowContext(ctx, `SELECT `+CharacterColumns+` FROM characters WHERE id = $1 AND account_id = $2`, seat.id, seat.owner))
+			if err != nil {
+				return err
+			}
+			progress := new(netcode.ActorCheckpoint)
+			if err := room.BindRecoveredActor(seat.id, progress); err != nil {
+				return err
+			}
+			placed.progress = &characterProgress{character: character, actor: progress,
+				capture: mode.Checkpoint, nextSave: time.Now().Add(checkpointInterval)}
+		}
+		placements[seat.id] = placed
+	}
+	return nil
+}

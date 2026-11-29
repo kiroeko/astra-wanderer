@@ -407,3 +407,37 @@ func TestPostgresRoomCheckpointAndResultShareCommit(t *testing.T) {
 		t.Fatalf("recovery from before a committed result was permitted: %v", err)
 	}
 }
+
+func TestPostgresRoomCheckpointRetriesAnAbandonedPreparation(t *testing.T) {
+	ctx, stop := context.WithTimeout(t.Context(), 12*time.Second)
+	defer stop()
+	f := prepareRecoveryDirectory(t, ctx, nil)
+	expireRecoveryHost(t, ctx, f, f.old)
+	candidate, err := f.left.directory.loadRecoveryCandidate(ctx, f.room.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.left.directory.claimRecovery(ctx, candidate, rand.Text()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.left.directory.loadRecoveryCandidate(ctx, f.room.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("staged runtime was claimable while the immutable claim was still live: %v", err)
+	}
+	if _, err := f.store.db.ExecContext(ctx, `UPDATE hosted_rooms SET recovery_claim_until = clock_timestamp() - INTERVAL '1 second' WHERE id = $1`, f.room.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.left.restoreExpiredRooms(ctx); err != nil {
+		t.Fatal(err)
+	}
+	room, err := f.left.lookup(ctx, f.room.ID)
+	if err != nil || room.Node != f.left.node || room.Reconnecting != len(f.characters) {
+		t.Fatalf("local sweep did not recover its expired staged claim: %+v %v", room, err)
+	}
+	f.left.admitMu.Lock()
+	defer f.left.admitMu.Unlock()
+	for i, character := range f.characters {
+		if placed := f.left.placements[character.ID]; placed.room == nil || placed.access.session != f.players[i].SessionID {
+			t.Fatalf("local recovery lost the exact access binding for %s", character.ID)
+		}
+	}
+}

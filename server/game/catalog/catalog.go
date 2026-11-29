@@ -47,12 +47,18 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 		return nil, err
 	}
 	c := &Catalog{Configs: configs, Templates: templates, Layouts: make(map[string]*exploration.Layout)}
+	if _, enabled := configs["arena"]; settings.ArenaRecovery && !enabled {
+		return nil, errors.New("gameplay.arena_recovery requires the arena mode")
+	}
 	if _, enabled := configs["arena"]; enabled {
 		c.ArenaVictory = &payout
 		admit, checkpoint := game.PositionProgress("arena")
 		c.modes = append(c.modes, backend.Mode{Key: "arena", Ranked: true, Labels: []string{"language", "purpose"},
 			AdmissionData: admit, Checkpoint: checkpoint, Options: netcode.RoomOptions{Ruleset: native.ArenaRuleset, Actions: native.ArenaActions(),
 				VisibleActor: func(receiver, other netcode.ActorState) bool { return receiver.Space == other.Space }}})
+		if settings.ArenaRecovery {
+			c.modes[len(c.modes)-1].Options.Recovery = &netcode.RoomRecovery{}
+		}
 	}
 	if _, enabled := configs[farm.Mode]; enabled {
 		c.modes = append(c.modes, game.FarmMode())

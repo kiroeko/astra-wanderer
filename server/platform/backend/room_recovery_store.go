@@ -14,6 +14,18 @@ import (
 )
 
 const checkpointRecoveryWindow = 45 * time.Second
+const checkpointMaximumLag = 5 * time.Second
+const recoveryStageWindow = 2 * time.Second
+
+// The checkpoint must be recent relative to the source's latest successful
+// lease renewal. A destination which died before publication may relay the
+// same explicitly staged image until its original retention expires.
+const recentRecoveryImage = `(NOT r.recovery_ready OR cp.recover_until >= h.lease_until + $2 * INTERVAL '1 second')`
+
+const checkpointLeaseLagSeconds = int64((checkpointRecoveryWindow - hostLease - checkpointMaximumLag) / time.Second)
+
+const eligibleRecoverySource = `(h.lease_until <= clock_timestamp() OR
+	(NOT r.recovery_ready AND r.recovery_claim_until <= clock_timestamp()))`
 
 // Retain just enough directory state to recover room and seat ownership after
 // lease expiry. A staged room keeps its checkpoint under the new incarnation.
@@ -25,6 +37,9 @@ type retainedRoomCheckpoint struct {
 	room, mode, source, incarnation string
 	data                            []byte
 	digest                          [sha256.Size]byte
+	view                            RoomView
+	requestKey                      string
+	original                        CreateRoom
 }
 
 type roomRecoveryClaim struct {
@@ -142,12 +157,15 @@ func lockRecoveryHost(ctx context.Context, tx *sql.Tx, id, incarnation string, c
 // authority and may be called by more than one eligible replacement.
 func (d *roomDirectory) loadRecoveryCandidate(ctx context.Context, id string) (retainedRoomCheckpoint, error) {
 	var candidate retainedRoomCheckpoint
-	var digest []byte
-	err := d.store.db.QueryRowContext(ctx, `SELECT r.id, r.mode_key, h.id, h.incarnation, cp.checkpoint, cp.digest
+	var digest, snapshot, original []byte
+	err := d.store.db.QueryRowContext(ctx, `SELECT r.id, r.mode_key, h.id, h.incarnation, cp.checkpoint, cp.digest,
+		r.snapshot, COALESCE(r.request_id,''), COALESCE(r.create_request,'null'::jsonb), r.match_room
 		FROM hosted_rooms r JOIN room_hosts h ON r.host_id = h.id
 		JOIN hosted_room_checkpoints cp ON cp.room_id = r.id AND cp.holder_incarnation = h.incarnation
-		WHERE r.id = $1 AND r.checkpoint_enabled AND h.lease_until <= clock_timestamp() AND cp.recover_until > clock_timestamp()`, id).
-		Scan(&candidate.room, &candidate.mode, &candidate.source, &candidate.incarnation, &candidate.data, &digest)
+		WHERE r.id = $1 AND r.checkpoint_enabled AND `+eligibleRecoverySource+` AND cp.recover_until > clock_timestamp()
+		AND `+recentRecoveryImage, id, checkpointLeaseLagSeconds).
+		Scan(&candidate.room, &candidate.mode, &candidate.source, &candidate.incarnation, &candidate.data, &digest,
+			&snapshot, &candidate.requestKey, &original, &candidate.view.matchRoom)
 	if IsMissing(err) {
 		return retainedRoomCheckpoint{}, ErrNotFound
 	}
@@ -158,6 +176,13 @@ func (d *roomDirectory) loadRecoveryCandidate(ctx context.Context, id string) (r
 	if !bytes.Equal(candidate.digest[:], digest) {
 		return retainedRoomCheckpoint{}, fmt.Errorf("stored room recovery checkpoint checksum differs: %w", ErrConflict)
 	}
+	if err := json.Unmarshal(snapshot, &candidate.view); err != nil || candidate.view.ID != candidate.room ||
+		candidate.view.Mode != candidate.mode || candidate.view.ParentRoom != "" || candidate.view.WorldID != "" {
+		return retainedRoomCheckpoint{}, fmt.Errorf("invalid stored room metadata: %w", ErrConflict)
+	}
+	if err := json.Unmarshal(original, &candidate.original); err != nil {
+		return retainedRoomCheckpoint{}, fmt.Errorf("invalid stored create request: %w", ErrConflict)
+	}
 	return candidate, nil
 }
 
@@ -165,7 +190,7 @@ func (d *roomDirectory) loadRecoveryCandidate(ctx context.Context, id string) (r
 // destination lease locks. Its destination is reserved but remains hidden.
 // The caller prepares an offline runtime before taking this claim.
 func (d *roomDirectory) claimRecovery(ctx context.Context, candidate retainedRoomCheckpoint, token string) (roomRecoveryClaim, error) {
-	if candidate.source == d.node.ID || candidate.digest != sha256.Sum256(candidate.data) || len(token) != 26 || !ValidKey(token, 26) {
+	if candidate.digest != sha256.Sum256(candidate.data) || len(token) != 26 || !ValidKey(token, 26) {
 		return roomRecoveryClaim{}, ErrInvalid
 	}
 	identity, err := netcode.InspectRecoveryCheckpoint(candidate.data)
@@ -191,27 +216,30 @@ func (d *roomDirectory) claimRecovery(ctx context.Context, candidate retainedRoo
 		var existing bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM hosted_rooms r JOIN hosted_room_checkpoints cp ON cp.room_id = r.id
 			WHERE r.id = $1 AND r.host_id = $2 AND r.recovery_claim = $3 AND cp.holder_incarnation = $4 AND cp.digest = $5
-			AND cp.recover_until > clock_timestamp())`, candidate.room, d.node.ID, token, d.incarnation, candidate.digest[:]).Scan(&existing); err != nil {
+			AND cp.recover_until > clock_timestamp() AND (r.recovery_ready OR r.recovery_claim_until > clock_timestamp()))`,
+			candidate.room, d.node.ID, token, d.incarnation, candidate.digest[:]).Scan(&existing); err != nil {
 			return roomRecoveryClaim{}, err
 		}
 		if existing {
 			return claim, nil
 		}
-		if len(locked) != 2 {
+		if candidate.source != d.node.ID && len(locked) != 2 {
 			return roomRecoveryClaim{}, errHostUnavailable
 		}
 		var used int
 		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM hosted_rooms WHERE host_id = $1`, d.node.ID).Scan(&used); err != nil {
 			return roomRecoveryClaim{}, err
 		}
-		if used >= capacity {
+		if used >= capacity && candidate.source != d.node.ID {
 			return roomRecoveryClaim{}, netcode.ErrRoomBusy
 		}
 		if err := d.checkRecoveryCandidate(ctx, tx, candidate, identity); err != nil {
 			return roomRecoveryClaim{}, err
 		}
-		changed, err := tx.ExecContext(ctx, `UPDATE hosted_rooms SET host_id = $1, recovery_ready = FALSE, recovery_claim = $2
-			WHERE id = $3 AND clock_timestamp() < $4`, d.node.ID, token, candidate.room, lease)
+		changed, err := tx.ExecContext(ctx, `UPDATE hosted_rooms SET host_id = $1, recovery_ready = FALSE, recovery_claim = $2,
+			recovery_claim_until = clock_timestamp() + $5 * INTERVAL '1 second' WHERE id = $3 AND clock_timestamp() < $4
+			AND EXISTS (SELECT 1 FROM hosted_room_checkpoints cp WHERE cp.room_id = $3 AND cp.recover_until > clock_timestamp())`,
+			d.node.ID, token, candidate.room, lease, int64(recoveryStageWindow/time.Second))
 		if err := requireRecoveryRow(changed, err); err != nil {
 			return roomRecoveryClaim{}, err
 		}
@@ -232,9 +260,10 @@ func (d *roomDirectory) checkRecoveryCandidate(ctx context.Context, tx *sql.Tx, 
 	err := tx.QueryRowContext(ctx, `SELECT r.owner_id FROM hosted_rooms r JOIN room_hosts h ON r.host_id = h.id
 		JOIN hosted_room_checkpoints cp ON cp.room_id = r.id AND cp.holder_incarnation = h.incarnation
 		WHERE r.id = $1 AND r.mode_key = $2 AND r.checkpoint_enabled AND h.id = $3 AND h.incarnation = $4
-		AND h.lease_until <= clock_timestamp() AND cp.recover_until > clock_timestamp()
-		AND cp.room_epoch = $5 AND cp.tick = $6 AND cp.digest = $7 FOR UPDATE OF r, cp`,
-		candidate.room, candidate.mode, candidate.source, candidate.incarnation, identity.Epoch, identity.Tick, candidate.digest[:]).Scan(&owner)
+		AND `+eligibleRecoverySource+` AND cp.recover_until > clock_timestamp()
+		AND cp.room_epoch = $5 AND cp.tick = $6 AND cp.digest = $7
+		AND (NOT r.recovery_ready OR cp.recover_until >= h.lease_until + $8 * INTERVAL '1 second') FOR UPDATE OF r, cp`,
+		candidate.room, candidate.mode, candidate.source, candidate.incarnation, identity.Epoch, identity.Tick, candidate.digest[:], checkpointLeaseLagSeconds).Scan(&owner)
 	if IsMissing(err) {
 		return ErrConflict
 	}
@@ -253,6 +282,11 @@ func (d *roomDirectory) checkRecoveryCandidate(ctx context.Context, tx *sql.Tx, 
 // completeRecovery exposes the new endpoint from the staged runtime's Publish
 // hook after checking the exact reconstructed image and current seat access.
 func (d *roomDirectory) completeRecovery(ctx context.Context, claim roomRecoveryClaim, room *netcode.Room) error {
+	return d.publishRecovery(ctx, claim, room, nil)
+}
+
+func (d *roomDirectory) publishRecovery(ctx context.Context, claim roomRecoveryClaim, room *netcode.Room,
+	prepare func(*sql.Tx, []recoverySeatAccess) error) error {
 	if room == nil || room.Closed() || room.Name() != claim.room || !room.RestoredFromCheckpoint(claim.digest) {
 		return ErrInvalid
 	}
@@ -273,7 +307,8 @@ func (d *roomDirectory) completeRecovery(ctx context.Context, claim roomRecovery
 		var owner, mode string
 		var published bool
 		if err := tx.QueryRowContext(ctx, `SELECT owner_id, mode_key, recovery_ready FROM hosted_rooms
-			WHERE id = $1 AND host_id = $2 AND recovery_claim = $3 FOR UPDATE`, claim.room, d.node.ID, claim.token).
+			WHERE id = $1 AND host_id = $2 AND recovery_claim = $3
+			AND (recovery_ready OR recovery_claim_until > clock_timestamp()) FOR UPDATE`, claim.room, d.node.ID, claim.token).
 			Scan(&owner, &mode, &published); err != nil {
 			return struct{}{}, recoveryOwnershipError(err)
 		}
@@ -302,13 +337,22 @@ func (d *roomDirectory) completeRecovery(ctx context.Context, claim roomRecovery
 		if err := checkRecoveryResultBoundary(ctx, tx, identity); err != nil {
 			return struct{}{}, err
 		}
-		if err := lockCheckpointSeats(ctx, tx, claim.room, identity.Principals); err != nil {
+		seats, err := readCheckpointSeats(ctx, tx, claim.room, identity.Principals)
+		if err != nil {
 			return struct{}{}, err
 		}
-		result, err := tx.ExecContext(ctx, `UPDATE hosted_rooms r SET recovery_ready = TRUE,
+		if prepare != nil {
+			if err := prepare(tx, seats); err != nil {
+				return struct{}{}, err
+			}
+		}
+		result, err := tx.ExecContext(ctx, `UPDATE hosted_rooms r SET recovery_ready = TRUE, recovery_claim_until = NULL,
 			snapshot = (r.snapshot || $1::jsonb) || jsonb_build_object('node', $2::jsonb)
-			FROM room_hosts h WHERE r.id = $3 AND h.id = r.host_id AND h.incarnation = $4 AND h.lease_until > clock_timestamp()`,
-			string(occupancy), string(endpoint), claim.room, d.incarnation)
+			FROM room_hosts h JOIN hosted_room_checkpoints cp ON cp.holder_incarnation = h.incarnation
+			WHERE r.id = $3 AND h.id = r.host_id AND h.incarnation = $4 AND h.lease_until > clock_timestamp()
+			AND r.recovery_claim = $5 AND r.recovery_claim_until > clock_timestamp()
+			AND cp.room_id = r.id AND cp.recover_until > clock_timestamp()`,
+			string(occupancy), string(endpoint), claim.room, d.incarnation, claim.token)
 		if err := requireRecoveryRow(result, err); err != nil {
 			return struct{}{}, err
 		}
@@ -316,6 +360,20 @@ func (d *roomDirectory) completeRecovery(ctx context.Context, claim roomRecovery
 			return struct{}{}, err
 		}
 		return struct{}{}, markLive(ctx, tx, roomTopic)
+	})
+	return err
+}
+
+// Remove terminal staged rooms even when the last candidate owner remains
+// live. Ready runtimes retain full control over when their rooms close.
+func (d *roomDirectory) dropAbandonedRecoveryStages(ctx context.Context) error {
+	_, err := InTx(ctx, d.store, func(tx *sql.Tx) (struct{}, error) {
+		removed, err := tx.ExecContext(ctx, `DELETE FROM hosted_rooms r USING (
+			SELECT room.id FROM hosted_rooms room JOIN hosted_room_checkpoints cp ON cp.room_id = room.id
+			WHERE NOT room.recovery_ready AND cp.recover_until <= clock_timestamp()
+			ORDER BY room.id LIMIT 32 FOR UPDATE OF room SKIP LOCKED
+		) expired WHERE r.id = expired.id AND NOT r.recovery_ready`)
+		return struct{}{}, markLiveChange(ctx, tx, roomTopic, removed, err)
 	})
 	return err
 }
@@ -371,40 +429,49 @@ func lockRecoverySession(ctx context.Context, tx *sql.Tx, owner, session string)
 	return err
 }
 
+type recoverySeatAccess struct {
+	id, owner, session string
+	generation         int64
+}
+
 func lockCheckpointSeats(ctx context.Context, tx *sql.Tx, room string, principals []string) error {
-	type seatAccess struct{ id, owner, session string }
-	rows, err := tx.QueryContext(ctx, `SELECT s.character_id, a.id, COALESCE(s.access_session_id, ''),
+	_, err := readCheckpointSeats(ctx, tx, room, principals)
+	return err
+}
+
+func readCheckpointSeats(ctx context.Context, tx *sql.Tx, room string, principals []string) ([]recoverySeatAccess, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT s.character_id, a.id, COALESCE(s.access_session_id, ''), s.access_generation,
 		s.access_generation = a.room_access_generation AND a.deletion_requested_at IS NULL
 		AND (a.banned_until IS NULL OR a.banned_until <= clock_timestamp())
 		FROM hosted_seats s JOIN characters c ON c.id = s.character_id JOIN accounts a ON a.id = c.account_id
 		WHERE s.room_id = $1
 		ORDER BY s.character_id FOR SHARE OF s, c, a`, room)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer rows.Close()
-	var seats []seatAccess
+	var seats []recoverySeatAccess
 	for rows.Next() {
-		var entry seatAccess
+		var entry recoverySeatAccess
 		var eligible bool
-		if err := rows.Scan(&entry.id, &entry.owner, &entry.session, &eligible); err != nil {
-			return err
+		if err := rows.Scan(&entry.id, &entry.owner, &entry.session, &entry.generation, &eligible); err != nil {
+			return nil, err
 		}
 		if !eligible {
-			return ErrForbidden
+			return nil, ErrForbidden
 		}
 		seats = append(seats, entry)
 	}
 	if err := rows.Err(); err != nil {
-		return err
+		return nil, err
 	}
-	if len(seats) != len(principals) || !slices.EqualFunc(seats, principals, func(seat seatAccess, principal string) bool { return seat.id == principal }) {
-		return ErrConflict
+	if len(seats) != len(principals) || !slices.EqualFunc(seats, principals, func(seat recoverySeatAccess, principal string) bool { return seat.id == principal }) {
+		return nil, ErrConflict
 	}
 	for _, seat := range seats {
 		if err := lockRecoverySession(ctx, tx, seat.owner, seat.session); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	return nil
+	return seats, nil
 }

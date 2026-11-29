@@ -46,6 +46,7 @@ type Settings struct {
 	EnabledModes       []string            `json:"enabled_modes"`
 	CharacterTemplates []CharacterTemplate `json:"character_templates"`
 	ArenaVictory       *backend.Payout     `json:"arena_victory"`
+	ArenaRecovery      bool                `json:"arena_recovery"`
 }
 
 type CharacterTemplate struct {

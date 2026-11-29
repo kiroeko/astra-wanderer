@@ -197,6 +197,11 @@ func (r *Rooms) refreshDirectory(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if len(d.recoveryModes) != 0 {
+		if err := d.dropAbandonedRecoveryStages(ctx); err != nil {
+			return err
+		}
+	}
 	if _, err := d.store.db.ExecContext(ctx, `DELETE FROM room_join_claims WHERE filter_key IN (
 		SELECT filter_key FROM room_join_claims WHERE expires_at <= statement_timestamp()
 		ORDER BY expires_at, filter_key LIMIT 128 FOR UPDATE SKIP LOCKED
@@ -451,14 +456,14 @@ func (d *roomDirectory) publish(ctx context.Context, view RoomView, requestID, j
 			}
 		}
 		result, err := tx.ExecContext(ctx, `INSERT INTO hosted_rooms (id, host_id, owner_id, mode_key, parent_room_id, world_id,
-			request_id, create_request, unlisted, snapshot, checkpoint_enabled)
-			SELECT $1, h.id, $3, $4, NULLIF($5, ''), NULLIF($6, ''), NULLIF($7, ''), $8::jsonb, $9, $10::jsonb, $13
+			request_id, create_request, unlisted, snapshot, checkpoint_enabled, match_room)
+			SELECT $1, h.id, $3, $4, NULLIF($5, ''), NULLIF($6, ''), NULLIF($7, ''), $8::jsonb, $9, $10::jsonb, $13, $14
 			FROM room_hosts h WHERE h.id = $2 AND h.incarnation = $11 AND h.lease_until > clock_timestamp()
 			AND ($12 = '' OR EXISTS (
 				SELECT 1 FROM room_join_claims WHERE filter_key = $12 AND token = $7 AND expires_at > clock_timestamp()
 			))`, view.ID, d.node.ID, view.Owner, view.Mode,
 			view.ParentRoom, view.WorldID, requestID, original, view.Unlisted, string(data), d.incarnation, joinFilterKey,
-			view.ParentRoom == "" && view.WorldID == "" && d.recoveryModes[view.Mode] != "")
+			view.ParentRoom == "" && view.WorldID == "" && d.recoveryModes[view.Mode] != "", view.matchRoom)
 		if err != nil {
 			return struct{}{}, DuplicateRecord(err)
 		}

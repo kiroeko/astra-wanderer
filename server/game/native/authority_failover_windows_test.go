@@ -1,0 +1,285 @@
+//go:build windows && amd64
+
+package native
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/json"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/game"
+	"github.com/kiroeko/astra-wanderer/server/platform/backend"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/gns"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/wire"
+	"google.golang.org/protobuf/proto"
+)
+
+func TestPostgresNativeArenaContinuesAfterProductionHostLoss(t *testing.T) {
+	dsn, dll := os.Getenv("ASTRA_TEST_POSTGRES_DSN"), os.Getenv("ASTRA_NATIVE_DLL")
+	if dsn == "" || dll == "" {
+		t.Skip("run with a disposable PostgreSQL fixture and the built GNS/C++ bridge")
+	}
+	ctx, stop := context.WithTimeout(t.Context(), 45*time.Second)
+	defer stop()
+	store, err := backend.OpenStore(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if err := store.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := game.Migrate(ctx, store); err != nil {
+		t.Fatal(err)
+	}
+	work := t.TempDir()
+	bin := filepath.Join(work, "astra.exe")
+	build := exec.CommandContext(ctx, "go", "build", "-o", bin, "./cmd/astra")
+	build.Dir = "../.."
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build native host: %v %s", err, output)
+	}
+	mode := map[string]any{"arena_recovery": true, "enabled_modes": []string{"arena"}}
+	node := map[string]any{"http": "127.0.0.1:0", "udp": "127.0.0.1:0", "cluster": true,
+		"cluster_key": rand.Text() + rand.Text(), "dll": dll, "effect_journal_directory": filepath.Join(work, "effects")}
+	config := filepath.Join(work, "configured.json")
+	settings, _ := json.Marshal(map[string]any{"format_version": 1, "database": map[string]string{"dsn": dsn}, "host": node, "gameplay": mode})
+	if err := os.WriteFile(config, settings, 0600); err != nil {
+		t.Fatal(err)
+	}
+	original, source := startProductionRecoveryHost(t, ctx, bin, config, work, rand.Text())
+
+	players := make([]backend.Session, ArenaPlayerCapacity)
+	characters := make([]backend.Character, ArenaPlayerCapacity)
+	for i := range players {
+		email, password := strings.ToLower(rand.Text())+"@example.test", rand.Text()
+		account, err := store.CreateAccount(ctx, email, "Recovery pilot", password, backend.Player)
+		if err != nil {
+			t.Fatal(err)
+		}
+		players[i], err = store.Login(ctx, email, password)
+		if err != nil {
+			t.Fatal(err)
+		}
+		characters[i], err = store.CreateCharacter(ctx, account.ID, "Recovery pilot", "vanguard",
+			json.RawMessage(`{"level":1,"positions":{"arena":{"x":2500,"z":0}},"attributes":{"max_health":10000,"attack_damage":60,"attack_range":1200}}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	var room backend.RoomView
+	if code, err := nativeRecoveryHTTP(ctx, original+"/v1/rooms", players[0].AccessToken,
+		backend.CreateRoom{Name: "Keep this arena", Mode: "arena"}, &room); err != nil || code != http.StatusCreated {
+		t.Fatalf("create arena: %d %v", code, err)
+	}
+	sockets := testSockets(t)
+	join := func(node backend.Node, ticket, resume []byte) (*gns.Endpoint, netcode.Connection, *wire.Welcome) {
+		t.Helper()
+		endpoint, connection, err := sockets.Dial(node.UDP, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { endpoint.Close() })
+		reply := waitForUDP(t, ctx, endpoint, func(event netcode.TransportEvent) bool {
+			if event.Kind == netcode.Connected {
+				sendUDP(t, endpoint, connection, &wire.Packet{Body: &wire.Packet_Join{Join: &wire.Join{
+					Version: netcode.ProtocolVersion, Room: room.ID, Ticket: ticket, ResumeToken: resume,
+				}}})
+			}
+			return event.Kind == netcode.Message
+		}, func(packet *wire.Packet) bool { return packet.GetWelcome() != nil || packet.GetFailure() != nil })
+		if reply.GetWelcome() == nil {
+			t.Fatalf("real host rejected join: %v", reply.GetFailure())
+		}
+		return endpoint, connection, reply.GetWelcome()
+	}
+	wells := make([]*wire.Welcome, ArenaPlayerCapacity)
+	var pilot *gns.Endpoint
+	var link netcode.Connection
+	for i, character := range characters {
+		var grant backend.JoinGrant
+		if code, err := nativeRecoveryHTTP(ctx, original+"/v1/rooms/"+room.ID+"/reservations", players[i].AccessToken,
+			map[string]string{"character_id": character.ID}, &grant); err != nil || code != http.StatusCreated {
+			t.Fatalf("reserve arena seat: %d %v", code, err)
+		}
+		ticket, err := base64.RawURLEncoding.DecodeString(grant.Ticket)
+		if err != nil {
+			t.Fatal(err)
+		}
+		endpoint, conn, welcome := join(room.Node, ticket, nil)
+		wells[i] = welcome
+		if i == 0 {
+			pilot, link = endpoint, conn
+		}
+	}
+	attack := func(endpoint *gns.Endpoint, conn netcode.Connection, action *wire.Action) *wire.ActionResult {
+		t.Helper()
+		sendUDP(t, endpoint, conn, &wire.Packet{Body: &wire.Packet_Action{Action: action}})
+		result := waitForUDP(t, ctx, endpoint, func(event netcode.TransportEvent) bool { return event.Kind == netcode.Message },
+			func(packet *wire.Packet) bool { return packet.GetResult() != nil }).GetResult()
+		if result.GetCode() != wire.ResultCode_RESULT_CODE_APPLIED {
+			t.Fatalf("arena did not apply action %d: %v", action.Kind, result)
+		}
+		return result
+	}
+	base := wells[1].Baseline
+	buffAction := &wire.Action{Epoch: base.Epoch, Sequence: 1, IssuedTick: base.Tick, Kind: ArenaAttackBuff,
+		Payload: binary.LittleEndian.AppendUint32(nil, 0)}
+	buff := attack(pilot, link, buffAction)
+	var saved uint64
+	awaitRecovery(t, ctx, func() bool {
+		err := store.DB().QueryRowContext(ctx, `SELECT tick FROM hosted_room_checkpoints WHERE room_id = $1`, room.ID).Scan(&saved)
+		return err == nil && saved >= buff.Tick
+	})
+	if saved >= buff.Tick+3*uint64(wells[0].TicksPerSecond) {
+		t.Fatalf("source checkpoint missed the active combat buff: latest %d, activation %d", saved, buff.Tick)
+	}
+	target, _ := startProductionRecoveryHost(t, ctx, bin, config, work, rand.Text())
+	crash := time.Now()
+	if err := source.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	_ = source.Wait()
+	var recovered backend.RoomView
+	awaitRecovery(t, ctx, func() bool {
+		code, err := nativeRecoveryHTTP(ctx, target+"/v1/rooms/"+room.ID, players[0].AccessToken, nil, &recovered)
+		return err == nil && code == http.StatusOK && recovered.ID == room.ID && recovered.Node.ID != room.Node.ID
+	})
+	t.Logf("real C++ arena published a new endpoint %s after terminating the source", time.Since(crash).Round(time.Millisecond))
+	var newPilot *gns.Endpoint
+	var newLink netcode.Connection
+	var next *wire.Welcome
+	for i, original := range wells {
+		endpoint, conn, welcome := join(recovered.Node, nil, original.ResumeToken)
+		if welcome.Baseline.Epoch != base.Epoch || welcome.ActorId != original.ActorId || welcome.Baseline.Tick <= saved ||
+			len(welcome.Baseline.Actors) != 3 {
+			t.Fatal("the recovered authority replaced a seat, NPC or epoch")
+		}
+		if i == 0 {
+			newPilot, newLink = endpoint, conn
+			var expiry uint64
+			for _, actor := range welcome.Baseline.Actors {
+				if actor.Id == welcome.ActorId && len(actor.Statuses) == 1 {
+					expiry = actor.Statuses[0].ExpiresAtTick
+				}
+			}
+			if expiry != buff.Tick+3*uint64(original.TicksPerSecond) {
+				t.Fatalf("native buff expiry was lost across hosts: %d", expiry)
+			}
+		}
+		next = welcome
+	}
+	if retry := attack(newPilot, newLink, buffAction); !proto.Equal(retry, buff) {
+		t.Fatalf("replayed buff did not return the original receipt: %v / %v", retry, buff)
+	}
+	attack(newPilot, newLink, &wire.Action{Epoch: base.Epoch, Sequence: 2, IssuedTick: next.Baseline.Tick, Kind: ArenaMelee,
+		Payload: binary.LittleEndian.AppendUint32(nil, 0)})
+	var resultTick, checkpointTick uint64
+	awaitRecovery(t, ctx, func() bool {
+		err := store.DB().QueryRowContext(ctx, `SELECT r.tick, c.tick FROM room_reward_results r JOIN hosted_room_checkpoints c
+			ON r.room_id = c.room_id AND r.room_epoch = c.room_epoch WHERE r.room_id = $1`, room.ID).Scan(&resultTick, &checkpointTick)
+		return err == nil && resultTick > saved && checkpointTick >= resultTick
+	})
+	for _, character := range characters {
+		awaitRecovery(t, ctx, func() bool {
+			bag, err := store.Inventory(ctx, character.AccountID, character.ID)
+			return err == nil && bag.Currencies[backend.GoldCurrency] == 25 && len(bag.Items) == 1 && bag.Items[0].Quantity == 1
+		})
+	}
+}
+
+func startProductionRecoveryHost(t *testing.T, ctx context.Context, binary, config, work, key string) (string, *exec.Cmd) {
+	t.Helper()
+	log := filepath.Join(work, key+".log")
+	file, err := os.Create(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	process := exec.CommandContext(ctx, binary, "serve", "-config", config, "-node", key)
+	process.Stdout, process.Stderr = file, file
+	if err := process.Start(); err != nil {
+		file.Close()
+		t.Fatal(err)
+	}
+	_ = file.Close()
+	t.Cleanup(func() {
+		if process.ProcessState == nil {
+			_ = process.Process.Kill()
+			_ = process.Wait()
+		}
+		if t.Failed() {
+			output, _ := os.ReadFile(log)
+			t.Logf("host %s: %s", key, output)
+		}
+	})
+	var origin string
+	awaitRecovery(t, ctx, func() bool {
+		output, err := os.ReadFile(log)
+		if err != nil {
+			return false
+		}
+		for _, line := range bytes.Split(output, []byte{'\n'}) {
+			var message struct{ Msg, HTTP string }
+			if json.Unmarshal(line, &message) == nil && message.Msg == "Astra ready" {
+				origin = message.HTTP
+				code, err := nativeRecoveryHTTP(ctx, origin+"/readyz", "", nil, nil)
+				return err == nil && code == http.StatusOK
+			}
+		}
+		return false
+	})
+	return origin, process
+}
+
+func awaitRecovery(t *testing.T, ctx context.Context, done func() bool) {
+	t.Helper()
+	for !done() {
+		select {
+		case <-ctx.Done():
+			t.Fatal("timed out waiting for native arena recovery")
+		case <-time.After(30 * time.Millisecond):
+		}
+	}
+}
+
+func nativeRecoveryHTTP(ctx context.Context, url, token string, input, output any) (int, error) {
+	method := http.MethodGet
+	var data []byte
+	if input != nil {
+		method = http.MethodPost
+		var err error
+		if data, err = json.Marshal(input); err != nil {
+			return 0, err
+		}
+	}
+	req, err := http.NewRequestWithContext(ctx, method, url, bytes.NewReader(data))
+	if err != nil {
+		return 0, err
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	if input != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	defer resp.Body.Close()
+	if output != nil && resp.StatusCode < 400 {
+		err = json.NewDecoder(resp.Body).Decode(output)
+	}
+	return resp.StatusCode, err
+}

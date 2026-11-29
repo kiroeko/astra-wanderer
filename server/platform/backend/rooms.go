@@ -88,6 +88,7 @@ type RoomView struct {
 	Reserved           int    `json:"reserved"`
 	Accepting          bool   `json:"accepting"`
 	ReservationSeconds int    `json:"reservation_seconds"`
+	matchRoom          bool   // Persists the local idle policy through a recovery.
 }
 
 type JoinGrant struct {
@@ -144,10 +145,12 @@ type Rooms struct {
 
 	// A character can have one reservation or live seat across local rooms.
 	// Local placement mutations are serialized around tick control and claims.
-	admitMu         sync.Mutex
-	placements      map[string]placement
-	bans            map[string]time.Time
-	roomAccessAfter int64
+	admitMu                sync.Mutex
+	placements             map[string]placement
+	bans                   map[string]time.Time
+	roomAccessAfter        int64
+	checkpointCaptureAfter string // Owned by the checkpoint maintenance lane.
+	checkpointRestoreAfter string // Owned by the transfer maintenance lane.
 }
 
 func NewRooms(network *netcode.Server, node Node, modes []Mode) (*Rooms, error) {
@@ -484,7 +487,7 @@ func (r *Rooms) view(item roomInstance) RoomView {
 	definition := item.definition
 	definition.Labels = maps.Clone(definition.Labels)
 	return r.withOccupancy(RoomView{
-		ID: item.room.Name(), CreateRoom: definition, Owner: item.owner, ParentRoom: item.parentRoom, WorldID: item.worldID, Node: r.node,
+		ID: item.room.Name(), CreateRoom: definition, Owner: item.owner, ParentRoom: item.parentRoom, WorldID: item.worldID, Node: r.node, matchRoom: item.matchRoom,
 	}, item.room)
 }
 

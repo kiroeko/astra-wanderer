@@ -60,7 +60,9 @@ Windows 回归采集一场拥有两名玩家和活跃 Buff 的原生战斗，关
 
 演练击倒产生的结果和该 tick 的私有检查点使用一个 PostgreSQL 事务。事务提交前，房间尚未发送这一步的状态或动作回执。检查点包含该步已裁决的动作，宿主迁移依据原逻辑 epoch 继续。若数据库已有更新的战斗结果，较早镜像不能接管。测试验证劫持旧镜像会失败，并通过约束故障确认奖励事务失败时原检查点保持有效。[结果提交与恢复事务验收](../../server/platform/backend/room_recovery_store_postgres_test.go)
 
-生产配置目前未为任何玩法启用此路径。自动启动接管、动作与输入确认边界以及客户端的新端点发现仍需一起完成。[Windows 跨进程 GNS 回归](../../server/platform/backend/room_recovery_process_windows_test.go)
+启用演练恢复的宿主每两秒采集最多 32 间已有角色入场的演练，按 ID 轮转，另有维护任务每轮尝试最多八间待接管房。普通采集在内存完成，PostgreSQL 由维护任务写入。已经开放过的房间仅能从最近一次源租约续期前五秒以内或之后的检查点接管。目标有两秒完成已领取的准备事务。若其超时，仍有效的镜像可由同一宿主或另一宿主重新领取。托管进程失效时，玩家进入已恢复房间需要重新发现目标地址。[启动配置](CONFIGURATION.md) · [Windows 跨进程 GNS 回归](../../server/platform/backend/room_recovery_process_windows_test.go)
+
+两个实际 `astra.exe` 宿主使用 C++ 演练、原生 GNS 和 PostgreSQL 运行强停验收。旧宿主结束后，玩家可以在新地址用原凭据进入同一逻辑房间，继续战斗，保留 Buff 到期 tick 和已确认动作回执，战斗结果为两名角色各发放一次奖励。该验收用底层 UDP 客户端明确拨到新地址。生产启动配置默认关闭该能力。[原生演练宿主故障验收](../../server/game/native/authority_failover_windows_test.go)
 
 ## 跨宿主接管设计
 

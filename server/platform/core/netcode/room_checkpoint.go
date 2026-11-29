@@ -57,6 +57,25 @@ func (r *Room) RestoredFromCheckpoint(digest [sha256.Size]byte) bool {
 	return digest != [sha256.Size]byte{} && r.restoredCheckpoint == digest
 }
 
+// BindRecoveredActor attaches a progress projection during the unpublished
+// recovery hook. A registered or ordinary room owns its own bindings.
+func (r *Room) BindRecoveredActor(principal string, checkpoint *ActorCheckpoint) error {
+	if r.started.Load() || r.restoredCheckpoint == [sha256.Size]byte{} || checkpoint == nil {
+		return ErrInvalidAdmission
+	}
+	seat := r.identities[principal]
+	if seat == nil {
+		return ErrInvalidAdmission
+	}
+	state, _, found := r.latest.ActorAt(r.tick, seat.id)
+	if !found {
+		return ErrInvalidAdmission
+	}
+	checkpoint.state.Store(&state)
+	seat.checkpoint = checkpoint
+	return nil
+}
+
 type checkpointSimulation struct {
 	Tick    Tick
 	World   []byte
