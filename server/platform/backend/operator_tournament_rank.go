@@ -174,7 +174,7 @@ func readOperatorTournamentRanks(ctx context.Context, tx *sql.Tx, tournament, ch
 			&entry.position.primary, &entry.position.secondary); err != nil {
 			return nil, err
 		}
-		entry.Value = scorePair(score, secondary)
+		entry.Value = scoring.OptionalValue(score, secondary)
 		entries = append(entries, entry)
 	}
 	return entries, rows.Err()
@@ -262,7 +262,7 @@ func updateTournamentRank(ctx context.Context, tx *sql.Tx, tournament, character
 		return ErrConflict
 	}
 	if !historical {
-		if _, err := requireOpenTournament(ctx, tx, instance); err != nil {
+		if _, err := tournaments.RequireOpenTx(ctx, tx, instance); err != nil {
 			return err
 		}
 	}

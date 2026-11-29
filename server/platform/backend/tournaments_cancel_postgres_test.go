@@ -99,7 +99,7 @@ func TestPostgresTournamentCancellationAcrossHosts(t *testing.T) {
 	if err := f.writer.enterTournament(ctx, active.ID, f.viewer.ID, f.entrant.ID); err != nil {
 		t.Fatal(err)
 	}
-	prior, err := f.reader.RecordTournamentAttempt(ctx, active.ID, f.entrant.ID, "verified-win", true)
+	prior, err := f.reader.Tournaments.RecordAttempt(ctx, active.ID, f.entrant.ID, "verified-win", true)
 	if err != nil || prior.AttemptsUsed != 1 {
 		t.Fatalf("seed score: %+v %v", prior, err)
 	}
@@ -136,13 +136,13 @@ func TestPostgresTournamentCancellationAcrossHosts(t *testing.T) {
 			t.Fatalf("wrong cancel admission: %v", failure)
 		}
 	}
-	if replay, err := f.writer.RecordTournamentAttempt(ctx, active.ID, f.entrant.ID, "verified-win", true); err != nil || replay != prior {
+	if replay, err := f.writer.Tournaments.RecordAttempt(ctx, active.ID, f.entrant.ID, "verified-win", true); err != nil || replay != prior {
 		t.Fatalf("original scoring receipt changed: %+v %v", replay, err)
 	}
-	if _, err := f.writer.RecordTournamentAttempt(ctx, active.ID, f.entrant.ID, "after-cancel", true); !errors.Is(err, tournaments.ErrCanceled) {
+	if _, err := f.writer.Tournaments.RecordAttempt(ctx, active.ID, f.entrant.ID, "after-cancel", true); !errors.Is(err, tournaments.ErrCanceled) {
 		t.Fatalf("late result recorded on canceled event: %v", err)
 	}
-	if _, err := f.reader.GrantTournamentAttempts(ctx, active.ID, f.entrant.ID, "after-cancel", 1); !errors.Is(err, tournaments.ErrCanceled) {
+	if _, err := f.reader.Tournaments.GrantAttempts(ctx, active.ID, f.entrant.ID, "after-cancel", 1); !errors.Is(err, tournaments.ErrCanceled) {
 		t.Fatalf("grant attempt on canceled event: %v", err)
 	}
 	if err := f.reader.settlePendingRewards(ctx); err != nil {
@@ -292,7 +292,7 @@ func TestPostgresTournamentCancellationFencesLifecycleAndSettlement(t *testing.T
 	if err := f.writer.enterTournament(ctx, cancelRacer.ID, f.viewer.ID, f.entrant.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.reader.RecordTournamentAttempt(ctx, cancelRacer.ID, f.entrant.ID, "rank-racer", true); err != nil {
+	if _, err := f.reader.Tournaments.RecordAttempt(ctx, cancelRacer.ID, f.entrant.ID, "rank-racer", true); err != nil {
 		t.Fatal(err)
 	}
 	// The scheduled end has passed. Both hosts can claim the still-unsettled row.
@@ -351,7 +351,7 @@ func TestPostgresTournamentCancellationFencesLifecycleAndSettlement(t *testing.T
 	if err := f.writer.enterTournament(ctx, finished.ID, f.viewer.ID, f.entrant.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.reader.RecordTournamentAttempt(ctx, finished.ID, f.entrant.ID, "rank-final", true); err != nil {
+	if _, err := f.reader.Tournaments.RecordAttempt(ctx, finished.ID, f.entrant.ID, "rank-final", true); err != nil {
 		t.Fatal(err)
 	}
 	f.at(finished.EndsAt.Add(5 * time.Second))

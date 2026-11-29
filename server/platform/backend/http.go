@@ -610,6 +610,8 @@ func (a *API) writeError(w http.ResponseWriter, pattern string, err error) {
 		status, code = http.StatusConflict, "tournament_canceled"
 	case errors.Is(err, tournaments.ErrSettled):
 		status, code = http.StatusConflict, "tournament_settled"
+	case errors.Is(err, tournaments.ErrAttemptsExhausted):
+		status, code = http.StatusConflict, "tournament_attempts_exhausted"
 	case errors.Is(err, tournaments.ErrEntryDisqualified):
 		status, code = http.StatusConflict, "tournament_entry_disqualified"
 	case errors.Is(err, netcode.ErrIdentityInUse), errors.Is(err, tournaments.ErrConflict), errors.Is(err, ErrConflict), errors.Is(err, scoreboards.ErrConflict), errors.Is(err, configs.ErrConflict), errors.Is(err, guilds.ErrConflict), errors.Is(err, inbox.ErrConflict):

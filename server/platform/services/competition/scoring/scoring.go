@@ -93,3 +93,11 @@ func Apply(order Order, rule Rule, previous, input Value, exists bool) (Value, b
 	}
 	return current, !exists || current != previous, nil
 }
+
+// OptionalValue reads a complete score pair from nullable columns.
+func OptionalValue(score, secondary *int64) *Value {
+	if score == nil || secondary == nil {
+		return nil
+	}
+	return &Value{Score: *score, Secondary: *secondary}
+}

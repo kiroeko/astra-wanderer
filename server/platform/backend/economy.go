@@ -15,6 +15,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/platform/services/community/inbox"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/seasons"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/tournaments"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 )
 
@@ -111,7 +112,7 @@ func (s *Store) recordRoomResultScores(ctx context.Context, result RoomReward, d
 		if err != nil || scored {
 			return struct{}{}, err
 		}
-		tournaments, err := eligibleTournaments(ctx, tx, result.Mode, result.OccurredAt)
+		targets, err := tournaments.LockWinTargetsTx(ctx, tx, result.Mode, result.OccurredAt)
 		if err != nil {
 			return struct{}{}, err
 		}
@@ -127,8 +128,8 @@ func (s *Store) recordRoomResultScores(ctx context.Context, result RoomReward, d
 			if err := addRankedWin(ctx, tx, result.Mode, season, id); err != nil {
 				return struct{}{}, err
 			}
-			for _, tournament := range tournaments {
-				if _, err := consumeTournamentAttempt(ctx, tx, tournament, id, result.OccurredAt, true); err != nil {
+			for _, target := range targets {
+				if err := target.ApplyWinTx(ctx, tx, id, result.OccurredAt); err != nil {
 					return struct{}{}, err
 				}
 			}

@@ -5,8 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
-	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoring"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/tournaments"
 )
 
@@ -63,28 +63,9 @@ func scanTournamentRank(row rowScanner, maxAttempts uint32, withRank bool) (Tour
 		fields = append(fields, &entry.Rank)
 	}
 	err := row.Scan(fields...)
-	entry.Value = scorePair(score, secondary)
-	entry.MaxAttempts = attemptLimit(maxAttempts, entry.ExtraAttempts)
+	entry.Value = scoring.OptionalValue(score, secondary)
+	entry.MaxAttempts = tournaments.AttemptLimit(maxAttempts, entry.ExtraAttempts)
 	return entry, err
-}
-
-// Scoring and settlement both lock the tournament before its characters.
-func eligibleTournaments(ctx context.Context, tx *sql.Tx, mode string, occurredAt time.Time) ([]tournamentAttemptTarget, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT id, max_attempts FROM tournaments WHERE mode_key = $1 AND starts_at <= $2 AND ends_at > $3
-		AND scoring = 'wins' AND settled_at IS NULL AND canceled_at IS NULL ORDER BY id FOR SHARE`, mode, occurredAt, occurredAt)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var targets []tournamentAttemptTarget
-	for rows.Next() {
-		var target tournamentAttemptTarget
-		if err := rows.Scan(&target.id, &target.maxAttempts); err != nil {
-			return nil, err
-		}
-		targets = append(targets, target)
-	}
-	return targets, rows.Err()
 }
 
 func (s *Store) settleTournaments(ctx context.Context) error {

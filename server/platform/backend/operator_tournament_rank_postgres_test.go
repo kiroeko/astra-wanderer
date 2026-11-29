@@ -89,18 +89,18 @@ func TestPostgresOperatorTournamentRankModeration(t *testing.T) {
 	change(admin, "PUT", first.ID, "scheduled-attempt", correction(scheduled.Entries[0].Revision, "0", "Scheduled round"), 409)
 	at(instance.StartsAt)
 	for _, character := range []Character{first, second} {
-		if _, err := peer.RecordTournamentAttempt(ctx, instance.ID, character.ID, "initial-win", true); err != nil {
+		if _, err := peer.Tournaments.RecordAttempt(ctx, instance.ID, character.ID, "initial-win", true); err != nil {
 			t.Fatal(err)
 		}
 	}
 	before := readEntry(first.ID)
 	change(admin, "PUT", first.ID, "early-historical", fmt.Sprintf(`{"revision":%q,"wins":"0","reason":"Historical only","historical":true}`, before.Revision), 409)
-	if _, err := store.RecordTournamentAttempt(ctx, instance.ID, first.ID, "a-loss", false); err != nil {
+	if _, err := store.Tournaments.RecordAttempt(ctx, instance.ID, first.ID, "a-loss", false); err != nil {
 		t.Fatal(err)
 	}
 	change(admin, "PUT", first.ID, "stale", correction(before.Revision, "2", "Judge review"), 409)
 	afterLoss := readEntry(first.ID)
-	if _, err := store.GrantTournamentAttempts(ctx, instance.ID, first.ID, "extra", 2); err != nil {
+	if _, err := store.Tournaments.GrantAttempts(ctx, instance.ID, first.ID, "extra", 2); err != nil {
 		t.Fatal(err)
 	}
 	current := readEntry(first.ID)
@@ -136,13 +136,13 @@ func TestPostgresOperatorTournamentRankModeration(t *testing.T) {
 	if err := store.enterTournament(ctx, instance.ID, waiting.AccountID, waiting.ID); !errors.Is(err, tournaments.ErrFull) {
 		t.Fatalf("disqualification reopened capacity: %v", err)
 	}
-	if _, err := store.GrantTournamentAttempts(ctx, instance.ID, first.ID, "new-grant", 1); !errors.Is(err, tournaments.ErrEntryDisqualified) {
+	if _, err := store.Tournaments.GrantAttempts(ctx, instance.ID, first.ID, "new-grant", 1); !errors.Is(err, tournaments.ErrEntryDisqualified) {
 		t.Fatalf("new grant accepted for disqualified entrant: %v", err)
 	}
-	if _, err := store.RecordTournamentAttempt(ctx, instance.ID, first.ID, "new-win", true); !errors.Is(err, tournaments.ErrEntryDisqualified) {
+	if _, err := store.Tournaments.RecordAttempt(ctx, instance.ID, first.ID, "new-win", true); !errors.Is(err, tournaments.ErrEntryDisqualified) {
 		t.Fatalf("new win accepted for disqualified entrant: %v", err)
 	}
-	if retry, err := store.RecordTournamentAttempt(ctx, instance.ID, first.ID, "initial-win", true); err != nil || retry.AttemptsUsed != 1 {
+	if retry, err := store.Tournaments.RecordAttempt(ctx, instance.ID, first.ID, "initial-win", true); err != nil || retry.AttemptsUsed != 1 {
 		t.Fatalf("previous attempt receipt changed: %+v %v", retry, err)
 	}
 	reward := RoomReward{ID: rand.Text(), Source: "tournament-test", CountWin: true, Room: rand.Text(), Epoch: 1, Tick: 1,

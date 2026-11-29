@@ -241,7 +241,7 @@ func TestPostgresTournamentNearbyRanksAcrossHosts(t *testing.T) {
 	if err := peer.enterTournament(ctx, next.ID, players[1].AccountID, ids[1]); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := peer.RecordTournamentAttempt(ctx, next.ID, ids[1], "next-period-win", true); err != nil {
+	if _, err := peer.Tournaments.RecordAttempt(ctx, next.ID, ids[1], "next-period-win", true); err != nil {
 		t.Fatal(err)
 	}
 	history := board(hosts[1], previous.ID)

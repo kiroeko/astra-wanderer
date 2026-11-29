@@ -148,7 +148,7 @@ func TestPostgresChampionshipPayoutCanRecoverAfterStandingCloses(t *testing.T) {
 	if err := store.enterTournament(ctx, event.ID, player.ID, character.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := peer.RecordTournamentAttempt(ctx, event.ID, character.ID, rand.Text(), true); err != nil {
+	if _, err := peer.Tournaments.RecordAttempt(ctx, event.ID, character.ID, rand.Text(), true); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.db.ExecContext(ctx, `INSERT INTO wallets (character_id, currency_key, balance) VALUES ($1,'gold',$2)`,

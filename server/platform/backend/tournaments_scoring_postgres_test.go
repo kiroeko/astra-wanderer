@@ -54,15 +54,15 @@ func TestPostgresTournamentScoringAcrossHosts(t *testing.T) {
 		roomTestRequest(t, ctx, right, http.MethodPost, route+"/entries", actor.player.AccessToken,
 			fmt.Sprintf("{%q:%q}", "character_id", actor.character.ID), http.StatusNoContent, nil)
 	}
-	if _, err := entry.SubmitTournamentScore(ctx, instance.ID, "unregistered", "key", scoring.Value{}); !errors.Is(err, ErrNotFound) {
+	if _, err := entry.Tournaments.SubmitScore(ctx, instance.ID, "unregistered", "key", scoring.Value{}); !errors.Is(err, tournaments.ErrNotFound) {
 		t.Fatalf("unregistered character submitted a score: %v", err)
 	}
-	if _, err := entry.RecordTournamentAttempt(ctx, instance.ID, c1.ID, "win", true); !errors.Is(err, ErrInvalid) {
+	if _, err := entry.Tournaments.RecordAttempt(ctx, instance.ID, c1.ID, "win", true); !errors.Is(err, tournaments.ErrInvalid) {
 		t.Fatalf("win input reached an explicit score instance: %v", err)
 	}
-	submit := func(store *Store, character, key string, value scoring.Value) TournamentScoreSubmission {
+	submit := func(store *Store, character, key string, value scoring.Value) tournaments.ScoreSubmission {
 		t.Helper()
-		result, err := store.SubmitTournamentScore(ctx, instance.ID, character, key, value)
+		result, err := store.Tournaments.SubmitScore(ctx, instance.ID, character, key, value)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -79,21 +79,21 @@ func TestPostgresTournamentScoringAcrossHosts(t *testing.T) {
 	if result := submit(peer, c1.ID, "first", best); result != first {
 		t.Fatalf("duplicate score changed its receipt: %+v", result)
 	}
-	if _, err := entry.RecordTournamentAttempt(ctx, instance.ID, c1.ID, "first", false); !errors.Is(err, ErrConflict) {
+	if _, err := entry.Tournaments.RecordAttempt(ctx, instance.ID, c1.ID, "first", false); !errors.Is(err, tournaments.ErrConflict) {
 		t.Fatalf("request key crossed operations: %v", err)
 	}
-	if _, err := peer.SubmitTournamentScore(ctx, instance.ID, c1.ID, "first", scoring.Value{}); !errors.Is(err, ErrConflict) {
+	if _, err := peer.Tournaments.SubmitScore(ctx, instance.ID, c1.ID, "first", scoring.Value{}); !errors.Is(err, tournaments.ErrConflict) {
 		t.Fatalf("request key accepted different input: %v", err)
 	}
 
 	type attempt struct {
-		receipt TournamentScoreSubmission
+		receipt tournaments.ScoreSubmission
 		err     error
 	}
 	results := make(chan attempt, 2)
 	for _, store := range []*Store{entry, peer} {
 		go func() {
-			value, err := store.SubmitTournamentScore(ctx, instance.ID, c2.ID, "same", scoring.Value{})
+			value, err := store.Tournaments.SubmitScore(ctx, instance.ID, c2.ID, "same", scoring.Value{})
 			results <- attempt{value, err}
 		}()
 	}
@@ -104,20 +104,20 @@ func TestPostgresTournamentScoringAcrossHosts(t *testing.T) {
 		}
 	}
 	submit(entry, c3.ID, "first", scoring.Value{Score: 0, Secondary: -1})
-	if removed, err := peer.DeleteTournamentScore(ctx, instance.ID, c3.ID, "remove"); !removed || err != nil {
+	if removed, err := peer.Tournaments.DeleteScore(ctx, instance.ID, c3.ID, "remove"); !removed || err != nil {
 		t.Fatalf("delete did not remove an active score: %v %v", removed, err)
 	}
 	if result := submit(entry, c3.ID, "new", scoring.Value{Score: 0, Secondary: -1}); result.AttemptsUsed != 2 {
 		t.Fatalf("delete refunded attempts: %+v", result)
 	}
-	if removed, err := peer.DeleteTournamentScore(ctx, instance.ID, c3.ID, "remove"); !removed || err != nil {
+	if removed, err := peer.Tournaments.DeleteScore(ctx, instance.ID, c3.ID, "remove"); !removed || err != nil {
 		t.Fatalf("delete replay lost its receipt: %v %v", removed, err)
 	}
 	if err := entry.ApplyRoomReward(ctx, RoomReward{ID: rand.Text(), Source: "contest", CountWin: true, Room: rand.Text(), Epoch: 1, Tick: 1,
 		Mode: instance.Mode, OccurredAt: now, Gold: 5, Characters: []string{c4.ID}}); err != nil {
 		t.Fatal(err)
 	}
-	var noScore TournamentEntry
+	var noScore tournaments.Entry
 	roomTestRequest(t, ctx, left, http.MethodGet, route+"/entries?character_id="+c4.ID, p4.AccessToken, "", http.StatusOK, &noScore)
 	if noScore.Value != nil || noScore.AttemptsUsed != 0 || noScore.Wins != 0 {
 		t.Fatalf("room victory leaked into explicit score standings: %+v", noScore)
@@ -213,21 +213,21 @@ func TestPostgresTournamentScoringAcrossHosts(t *testing.T) {
 	if err := peer.enterTournament(ctx, canceled.ID, p1.ID, c1.ID); err != nil {
 		t.Fatal(err)
 	}
-	before, err := entry.SubmitTournamentScore(ctx, canceled.ID, c1.ID, "first", best)
+	before, err := entry.Tournaments.SubmitScore(ctx, canceled.ID, c1.ID, "first", best)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := peer.CancelTournament(ctx, canceled.ID, "Race was called off"); err != nil {
 		t.Fatal(err)
 	}
-	after, err := peer.SubmitTournamentScore(ctx, canceled.ID, c1.ID, "first", best)
+	after, err := peer.Tournaments.SubmitScore(ctx, canceled.ID, c1.ID, "first", best)
 	if err != nil || after != before {
 		t.Fatalf("cancel blocked a successful score replay: %+v %v", after, err)
 	}
-	if _, err := peer.SubmitTournamentScore(ctx, canceled.ID, c1.ID, "new", best); !errors.Is(err, tournaments.ErrCanceled) {
+	if _, err := peer.Tournaments.SubmitScore(ctx, canceled.ID, c1.ID, "new", best); !errors.Is(err, tournaments.ErrCanceled) {
 		t.Fatalf("canceled instance accepted new score: %v", err)
 	}
-	if _, err := peer.DeleteTournamentScore(ctx, canceled.ID, c1.ID, "delete"); !errors.Is(err, tournaments.ErrCanceled) {
+	if _, err := peer.Tournaments.DeleteScore(ctx, canceled.ID, c1.ID, "delete"); !errors.Is(err, tournaments.ErrCanceled) {
 		t.Fatalf("canceled instance accepted score removal: %v", err)
 	}
 }
@@ -266,25 +266,25 @@ func TestPostgresTournamentScoringSeriesAndOverflow(t *testing.T) {
 	if err := b.enterTournament(ctx, first.ID, player.ID, character.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := a.SubmitTournamentScore(ctx, first.ID, character.ID, "boundary", scoring.Value{Score: scoring.MaxScore}); err != nil {
+	if _, err := a.Tournaments.SubmitScore(ctx, first.ID, character.ID, "boundary", scoring.Value{Score: scoring.MaxScore}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := b.SubmitTournamentScore(ctx, first.ID, character.ID, "overflow", scoring.Value{Score: 1}); !errors.Is(err, ErrConflict) {
+	if _, err := b.Tournaments.SubmitScore(ctx, first.ID, character.ID, "overflow", scoring.Value{Score: 1}); !errors.Is(err, tournaments.ErrConflict) {
 		t.Fatalf("out-of-range final score was accepted: %v", err)
 	}
-	withinBounds, err := a.SubmitTournamentScore(ctx, first.ID, character.ID, "overflow", scoring.Value{Secondary: 1})
+	withinBounds, err := a.Tournaments.SubmitScore(ctx, first.ID, character.ID, "overflow", scoring.Value{Secondary: 1})
 	if err != nil || withinBounds.AttemptsUsed != 2 || withinBounds.Score != scoring.MaxScore || withinBounds.Secondary != 1 {
 		t.Fatalf("failed overflow spent an attempt or claimed its key: %+v %v", withinBounds, err)
 	}
-	if _, err := b.SubmitTournamentScore(ctx, first.ID, character.ID, "over-quota", scoring.Value{}); !errors.Is(err, ErrTournamentAttemptsExhausted) {
+	if _, err := b.Tournaments.SubmitScore(ctx, first.ID, character.ID, "over-quota", scoring.Value{}); !errors.Is(err, tournaments.ErrAttemptsExhausted) {
 		t.Fatalf("over-quota score accepted: %v", err)
 	}
 	clock(second.StartsAt)
 	if err := b.enterTournament(ctx, second.ID, player.ID, character.ID); err != nil {
 		t.Fatal(err)
 	}
-	var result TournamentScoreSubmission
-	result, err = b.SubmitTournamentScore(ctx, second.ID, character.ID, "boundary", scoring.Value{})
+	var result tournaments.ScoreSubmission
+	result, err = b.Tournaments.SubmitScore(ctx, second.ID, character.ID, "boundary", scoring.Value{})
 	if err != nil || result.Score != 0 || result.AttemptsUsed != 1 {
 		t.Fatalf("next instance reused prior scoring state: %+v %v", result, err)
 	}
