@@ -241,7 +241,10 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 	api.registerModeAdmission()
 	api.registerPartyRoutes()
 	api.registerEconomyRoutes()
-	api.registerSocialRoutes()
+	if err := api.registerSocialRoutes(); err != nil {
+		return nil, err
+	}
+	api.registerChatRoutes()
 	if err := api.registerInboxRoutes(); err != nil {
 		return nil, err
 	}

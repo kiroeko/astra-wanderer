@@ -1,33 +1,18 @@
 package backend
 
 import (
-	"context"
-	"encoding/json"
-	"net/http"
-
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi"
+	relationshiphttp "github.com/kiroeko/astra-wanderer/server/platform/httpapi/relationships"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/community/inbox"
 )
 
 type PageHookInput = httpapi.PageInput
 
-type SocialRelationHookInput struct {
-	PageHookInput
-	State string `json:"state"`
-}
-
-type SocialTargetHookInput struct {
-	AccountID string `json:"account_id"`
-}
-
-type SocialSearchHookInput struct {
-	Name string `json:"name"`
-}
-
-type FriendMetadataHookInput struct {
-	SocialTargetHookInput
-	Metadata json.RawMessage `json:"metadata"`
-}
+type SocialRelationHookInput = relationshiphttp.SocialRelationHookInput
+type SocialTargetHookInput = relationshiphttp.SocialTargetHookInput
+type SocialSearchHookInput = relationshiphttp.SocialSearchHookInput
+type FriendMetadataHookInput = relationshiphttp.FriendMetadataHookInput
+type SocialBatchInput = relationshiphttp.SocialBatchInput
 
 type NotificationPageHookInput struct {
 	After  uint64 `json:"after"`
@@ -86,18 +71,5 @@ func socialRESTOperations() []Operation {
 		restOperation[ChatMessageHookInput, ChatMessage]("chat.send"),
 		restOperation[ChatMessageHookInput, ChatMessage]("chat.edit"),
 		restOperation[ChatTargetHookInput, EmptyOperationInput]("chat.remove"),
-	}
-}
-
-func (a *API) socialTargetREST(operation string, execute func(context.Context, string, string) error) accountEndpoint {
-	return func(w http.ResponseWriter, r *http.Request, user Identity) error {
-		input := SocialTargetHookInput{AccountID: r.PathValue("account")}
-		err := runGameRESTEmpty(a, r, user, operation, input, func(ctx context.Context, projected SocialTargetHookInput) error {
-			if projected != input {
-				return ErrInvalid
-			}
-			return execute(ctx, user.ID, input.AccountID)
-		})
-		return emptyResponse(w, err)
 	}
 }

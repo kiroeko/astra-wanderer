@@ -47,7 +47,8 @@ func checkPresenceSession(ctx context.Context, db rowQuery, user Identity) error
 // FollowPresence adds one currently authorized friend to this game session.
 // Following the same friend twice leaves a single watch.
 func (s *Store) FollowPresence(ctx context.Context, user Identity, target string) error {
-	return s.changeRelationship(ctx, user.ID, target, func(tx *sql.Tx, pair relationship) error {
+	return s.Social.WithAccounts(ctx, user.ID, target, func(tx *sql.Tx) error {
+		pair := orderedPair(user.ID, target)
 		if err := checkPresenceSession(ctx, tx, user); err != nil {
 			return err
 		}

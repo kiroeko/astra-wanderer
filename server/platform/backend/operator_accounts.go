@@ -210,7 +210,7 @@ func (a *API) removeOperatorAccountRelation(w http.ResponseWriter, r *http.Reque
 			if err := lockAccounts(ctx, tx, slices.Compact(accounts)...); err != nil {
 				return struct{}{}, err
 			}
-			return struct{}{}, removeFriendRelationship(ctx, tx, orderedPair(id, other), false)
+			return struct{}{}, a.store.Social.RemoveFriendTx(ctx, tx, id, other)
 		})
 	return emptyResponse(w, err)
 }

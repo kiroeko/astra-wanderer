@@ -2,7 +2,6 @@ package backend
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"slices"
 	"strconv"
@@ -11,77 +10,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/services/community/guilds"
 )
 
-func (a *API) registerSocialRoutes() {
-	a.registerSocialDirectoryRoutes()
-	a.registerSocialBatchRoutes()
-	a.Protect("GET /v1/social/accounts", func(w http.ResponseWriter, r *http.Request, user Identity) error {
-		input := SocialSearchHookInput{r.URL.Query().Get("name")}
-		accounts, err := runGameREST(a, r, user, "social.accounts.search", input,
-			func(ctx context.Context, projected SocialSearchHookInput) ([]PublicAccount, error) {
-				return a.store.SearchAccounts(ctx, user.ID, projected.Name)
-			})
-		return Respond(w, accounts, err)
-	})
-	a.Protect("GET /v1/social/friends", func(w http.ResponseWriter, r *http.Request, user Identity) error {
-		friends, err := runGameREST(a, r, user, "social.friends.list", EmptyOperationInput{},
-			func(ctx context.Context, _ EmptyOperationInput) ([]PublicAccount, error) {
-				return a.store.Friends(ctx, user.ID)
-			})
-		return Respond(w, friends, err)
-	})
-	a.Protect("GET /v1/social/friends/{account}/characters", func(w http.ResponseWriter, r *http.Request, user Identity) error {
-		target := SocialTargetHookInput{r.PathValue("account")}
-		list, err := runGameREST(a, r, user, "social.friends.characters", target,
-			func(ctx context.Context, projected SocialTargetHookInput) ([]PublicCharacter, error) {
-				if projected != target {
-					return nil, ErrInvalid
-				}
-				return a.store.FriendCharacters(ctx, user.ID, target.AccountID)
-			})
-		return Respond(w, list, err)
-	})
-	a.Protect("GET /v1/social/friend-requests", func(w http.ResponseWriter, r *http.Request, user Identity) error {
-		requests, err := runGameREST(a, r, user, "social.friends.requests", EmptyOperationInput{},
-			func(ctx context.Context, _ EmptyOperationInput) ([]FriendRequest, error) {
-				return a.store.FriendRequests(ctx, user.ID)
-			})
-		return Respond(w, requests, err)
-	})
-	a.Protect("POST /v1/social/friends/{account}/request", a.socialTargetREST("social.friends.request", a.store.RequestFriend))
-	a.Protect("POST /v1/social/friends/{account}/accept", a.socialTargetREST("social.friends.accept", a.store.AcceptFriend))
-	a.Protect("PUT /v1/social/friends/{account}/metadata", func(w http.ResponseWriter, r *http.Request, user Identity) error {
-		var input struct {
-			Metadata json.RawMessage `json:"metadata"`
-		}
-		if err := ReadJSON(w, r, &input); err != nil {
-			return err
-		}
-		original := FriendMetadataHookInput{SocialTargetHookInput: SocialTargetHookInput{r.PathValue("account")}, Metadata: input.Metadata}
-		return emptyResponse(w, runGameRESTEmpty(a, r, user, "social.friends.metadata", original,
-			func(ctx context.Context, projected FriendMetadataHookInput) error {
-				if projected.AccountID != original.AccountID {
-					return ErrInvalid
-				}
-				return a.store.SetFriendMetadata(ctx, user.ID, original.AccountID, projected.Metadata)
-			}))
-	})
-	a.Protect("DELETE /v1/social/friends/{account}/request", a.socialTargetREST("social.friends.cancel_request",
-		func(ctx context.Context, actor, target string) error {
-			return a.store.RemoveFriend(ctx, actor, target, true)
-		}))
-	a.Protect("DELETE /v1/social/friends/{account}", a.socialTargetREST("social.friends.remove",
-		func(ctx context.Context, actor, target string) error {
-			return a.store.RemoveFriend(ctx, actor, target, false)
-		}))
-	a.Protect("GET /v1/social/blocks", func(w http.ResponseWriter, r *http.Request, user Identity) error {
-		blocks, err := runGameREST(a, r, user, "social.blocks.list", EmptyOperationInput{},
-			func(ctx context.Context, _ EmptyOperationInput) ([]PublicAccount, error) {
-				return a.store.Blocks(ctx, user.ID)
-			})
-		return Respond(w, blocks, err)
-	})
-	a.Protect("POST /v1/social/blocks/{account}", a.socialTargetREST("social.blocks.add", a.store.BlockAccount))
-	a.Protect("DELETE /v1/social/blocks/{account}", a.socialTargetREST("social.blocks.remove", a.store.UnblockAccount))
+func (a *API) registerChatRoutes() {
 	a.Protect("GET /v1/chat/{scope}/{channel}", func(w http.ResponseWriter, r *http.Request, user Identity) error {
 		if r.PathValue("scope") == "room" {
 			if forwarded, err := a.RouteRoom(w, r, r.PathValue("channel")); forwarded || err != nil {

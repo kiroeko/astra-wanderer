@@ -6,6 +6,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	configapp "github.com/kiroeko/astra-wanderer/server/platform/application/configs"
+	relationshipapp "github.com/kiroeko/astra-wanderer/server/platform/application/relationships"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/community/guilds"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/community/inbox"
@@ -27,6 +28,7 @@ var (
 
 type Store struct {
 	storage.Repository
+	*relationshipapp.Social
 	Inbox                inbox.Repository
 	Configs              *configs.Repository
 	configPublication    configapp.Publication
@@ -72,8 +74,18 @@ func OpenPostgreSQLWithPool(ctx context.Context, dsn string, pool DatabasePoolCo
 		db.Close()
 		return nil, err
 	}
+	social, err := relationshipapp.New(db, relationshipapp.Effects{
+		Notify: inbox.NotifyTx,
+		Removed: func(ctx context.Context, tx *sql.Tx, first, second string, removed bool) error {
+			return publishFriendRemoval(ctx, tx, relationship{first, second}, removed)
+		},
+	})
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
 	publisherContext, stopPublishers := context.WithCancel(context.Background())
-	return &Store{db: db, Repository: storage.New(db), Inbox: inbox.New(db),
+	return &Store{db: db, Repository: storage.New(db), Social: social, Inbox: inbox.New(db),
 		Configs: configsStore, configPublication: publication,
 		Guilds:      guilds.New(db, guilds.Effects{Notify: inbox.NotifyTx, InvalidateMembership: invalidateGuildChat}),
 		Scoreboards: scoreboards.New(db), Tournaments: tournaments.New(db), pool: pool, passwords: credentials.NewPasswords(),

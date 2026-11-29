@@ -27,6 +27,8 @@
 
 公会的玩家和运营路由可分别登记，使用同一份公会仓储与事务用例。收件箱投递和公会聊天失效作为事务内效果接入。独立回归只装配公会，验证邀请、加入、运营读取及未选能力的路由。[公会入口](../../server/platform/httpapi/guilds/routes.go) · [独立公会回归](../../server/platform/backend/assembly_guild_postgres_test.go)
 
+好友、申请、屏蔽和关系目录可由独立程序挂载。收件箱和好友关系撤销后的聊天修订、在线关注清理是显式事务内效果。好友角色查询有自己的注册入口。独立回归验证了申请与接受流程，以及只选关系模块时暴露的路由。[关系入口](../../server/platform/httpapi/relationships/players.go) · [独立关系回归](../../server/platform/backend/assembly_relationships_postgres_test.go)
+
 ## 节点角色
 
 | Astra 节点 | 进程内实时房与 UDP | 本地匹配调度 | 共同生命周期 |
