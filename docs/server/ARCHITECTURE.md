@@ -28,14 +28,14 @@ Astra 保留两个 Go 模块和一套 PostgreSQL。平台模块可独立构建�
 | `gns` | 242 | `core/nativeabi`、`core/netcode`。原生桥依赖 GameNetworkingSockets |
 | `hostlifecycle` | 56 | Go 标准库 |
 | `hoststats` | 421 | Go 标准库 |
-| `jsondoc` | 57 | JSON Schema v6 |
+| `jsondoc` | 84 | JSON Schema v6 |
 | `keys` | 52 | Go 标准库 |
 | `livebus` | 126 | `go-redis/v9` |
 | `nativeabi` | 39 | Go 标准库。Linux 通过 cgo 调用动态加载器 |
 | `netcode` | 7,126 | `core/wire`、Protobuf |
 | `outbox` | 426 | bbolt |
 | `wire` | 0 | Protobuf，Go 代码由 v1 协议生成 |
-| 合计 | 8,545 | |
+| 合计 | 8,572 | |
 
 可用 `go -C server/platform build ./core/... ./services/...` 单独构建核心层与通用服务。依赖检查也会读取当前系统未编译的 Go 文件。核心只能引用核心包。通用服务可以引用核心或其他通用服务。平台 HTTP 和事务装配可以引用这两层。[包依赖检查](../../server/platform/core/architecture_test.go) · [原生装配入口](../../server/bridge/CMakeLists.txt)
 
@@ -96,20 +96,22 @@ flowchart LR
 | `services/competition/scoring` | 78 行（cloc） | Go 标准库 | 通用分数榜和赛事共用主分、次分的排序规则、更新和整数边界。 |
 | `services/competition/schedule` | 48 行（cloc） | Go 标准库、gronx | 通用分数榜和周期赛事共用 UTC 时间桶、Cron 校验与时间边界计算。 |
 | `services/competition/scoreboards` | 1,225 行（cloc） | Go 标准库、`core/keys`、竞赛计分和日历包 | 持有独立比分榜的定义、成绩、收据、排名读取、窗口重置和公开成绩修正。HTTP 授权、运营审计和玩法编排由调用方装配。 |
-| `services/economy/assets` | 158 行（cloc） | `core/keys` | 钱包读写、变化规则、投影修复与资产流水写入。调用方提供保留的主币种，获得角色锁后传入同一个事务。运营授权、库存写入与跨领域结算由上层协调。 |
-| `services/identity` | 184 行（cloc） | `services/identity/credentials` | 账号和身份模型、账号行锁、会话签发、认证、轮换与注销。HTTP 钩子、运营授权及跨宿主实时连接处置由上层装配。 |
+| `services/competition/tournaments` | 1,741 行（cloc） | Go 标准库、`core/keys`、计分、日历和资产服务 | 持有赛事定义、周期、取消和结算状态、参赛次数、成绩和写入回执、公开与运营榜单及历史更正。后端协调房间结果、赛季记分、奖金发放、权限和审计。[赛事](TOURNAMENTS.md) |
+| `services/economy/assets` | 575 行（cloc） | Go 标准库、`core/keys`、`core/jsondoc` | 持有钱包和库存写入、资产流水、补发回执、流水附注、对账报告和余额修复。调用方取得角色锁并传入事务，组装授权、审计、通知、跨领域收据证据和游戏校验。 |
+| `services/identity` | 685 行（cloc） | Go 标准库、`core/keys`、`services/identity/credentials` | 持有账号和登录模型、会话签发与轮换、密码凭据流程及邮箱验证。HTTP 限流、SMTP、运营授权、审计与宿主实时连接处置由上层装配。 |
 | `services/identity/credentials` | 73 行（cloc） | `x/crypto/argon2` | 密码记录、并发派生预算、访问令牌与一次性口令。 |
-| `services/rooms/admission` | 68 行（cloc） | Go 标准库 | 持有单模式急停状态、模式级事务锁和准入校验。房间目录和匹配用同一条准入策略，运营 HTTP 层负责授权、幂等和审计。[单模式准入急停](CONFIGURATION.md#单模式准入急停) |
+| `services/rooms/admission` | 91 行（cloc） | Go 标准库 | 持有单模式急停、模式事务锁，以及房间和匹配共用的准入与席位回执类型。运营 HTTP 层负责授权、幂等和审计。[单模式准入急停](CONFIGURATION.md#单模式准入急停) |
 | `services/rooms/directory` | 628 行（cloc） | Go 标准库、`core/keys` | 持有跨宿主目录读模型、玩家检索与可见性、运营查询游标和房间占用投影。房间实例、席位写入、租约和检查点接管由上层协调。 |
+| `services/rooms/matchmaking` | 856 行（cloc） | Go 标准库、`services/rooms/admission` | 持有持久票据、队列游标、投票确认、分房重试、席位回执和实时修订。调度、玩法策略、队伍与账号的复合写入，以及实际房间和席位分配由后端装配。[匹配](MATCHMAKING.md) |
 | `services/community/relationships` | 134 行（cloc） | Go 标准库 | 好友请求、接受、解除、拉黑和关系判定，持有相关持久化写入。上层按固定顺序锁定账号，在同一事务提交收件箱变更或聊天、在线状态唤醒。 |
 | `services/community/guilds` | 1,626 行（cloc） | Go 标准库、`core/keys`、`services/identity`、`services/community/relationships` | 持有公会、成员角色、目录与名册、邀请、申请和禁入。运营和账号删除可在自己的事务内调用公会变更。HTTP 装配授权、审计、收件箱和聊天唤醒。 |
 | `services/community/inbox` | 573 行（cloc） | Go 标准库、`core/keys`、`services/identity` | 持有持久收件箱、批次去重回执、已读及软删除、批量修正和账号清理。写入与主题修订同事务提交。运营授权、审计与实时连接生命周期由后端装配。[持久通知](BACKEND.md#批量业务通知与在线投递) |
 
 发布在授权事务中调用公告包，只有第一次写入才同时登记审计。投递在同一事务追加玩家通知、提交实时唤醒修订并保存游标。后台任务在调用方保持自己的超时与轮询节奏。双宿主 PostgreSQL 与 Redis 验证了定向和全服投递、续页、幂等、软删除与实时唤醒。[公告与通知](BACKEND.md#运营公告与玩家通知) · [公告包](../../server/platform/services/liveops/announcements) · [双宿主检查](../../server/scripts/postgres_announcement_checks.py)
 
-创建赛季时在同一事务锁住对应模式，再检查时间区间。房间成绩在原来的计分事务内按实际结束时间查询赛季。独立比分榜共享榜行锁、窗口和收据规则。运营修正和关闭窗回调可以在调用方提供的事务内提交效果。模式胜场与赛事仍在平台后端，其结算使用各自的规则和数据。[榜单与赛季](LEADERBOARDS.md) · [赛事](TOURNAMENTS.md) · [赛季双宿主检查](../../server/platform/backend/competition_seasons_postgres_test.go)
+创建赛季时在同一事务锁住对应模式，再检查时间区间。房间成绩在计分事务内按实际结束时间查询赛季。独立比分榜共享榜行锁、窗口和收据规则。赛事与独立比分榜分别持有自己的计分和结算规则。房间结果、模式胜场、赛事入分和奖励在需要共享提交时由后端编排。[榜单与赛季](LEADERBOARDS.md) · [赛事](TOURNAMENTS.md) · [赛季双宿主检查](../../server/platform/backend/competition_seasons_postgres_test.go)
 
-按这批代码的快照统计，十四个领域包共 5,921 行手写 Go，`platform/backend` 有 35,196 行，包含领域实现和应用装配。后续以数据所有权与事务边界划分，一次移动一个能独立交付和验证的领域。一个目录保留几百行或几千行取决于代码实际需要一起变更的范围。[交付与剩余范围](IMPROVEMENTS.md)
+按这批代码的快照统计，十六个领域包共 9,465 行手写 Go，`platform/backend` 有 32,193 行，包含领域实现和应用装配。后续以数据所有权与事务边界划分，一次移动一个能独立交付和验证的领域。一个目录保留几百行或几千行取决于代码实际需要一起变更的范围。[交付与剩余范围](IMPROVEMENTS.md)
 
 ## 拆分顺序与验收
 
