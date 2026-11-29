@@ -307,6 +307,7 @@
   "host.cpuMemory": "CPU / memory",
   "host.leaseEnds": "Lease expires",
   "host.placement": "New room placement",
+  "host.modeFingerprints": "Mode release fingerprints",
   "host.standalone": "Standalone host. New rooms start on this host.",
   "host.placementEmpty": "No hosts with an active lease",
   "host.noRegion": "No region configured",

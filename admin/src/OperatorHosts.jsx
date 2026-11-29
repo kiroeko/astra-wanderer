@@ -172,7 +172,14 @@ function HostPlacement({ api, writable, action, refreshKey }) {
         : <Table headers={headers.map((key) => t(key))} empty={t('host.placementEmpty')} rows={snapshot.hosts.map((host) =>
           <tr key={host.node.id}>
             <td className="placement-host"><strong>{host.node.id}</strong><small>{t(`app.node.${host.node.role}`)} · {host.region || t('host.noRegion')}</small>
-              {host.modes?.length > 0 && <small>{host.modes.join(', ')}</small>}</td>
+              {host.modes?.length > 0 && <small>{host.modes.join(', ')}</small>}
+              {Object.keys(host.mode_fingerprints ?? {}).length > 0 && <details>
+                <summary>{t('host.modeFingerprints')}</summary>
+                <dl>{Object.entries(host.mode_fingerprints).sort(([left], [right]) => left.localeCompare(right))
+                  .map(([mode, fingerprint]) => <React.Fragment key={mode}>
+                    <dt>{mode}</dt><dd className="mono">{fingerprint}</dd>
+                  </React.Fragment>)}</dl>
+              </details>}</td>
             <td><PlacementStatus host={host} /></td>
             <td className="mono">{number(host.rooms)} / {number(host.room_limit)}</td>
             <td className="mono">{number(host.connections)} / {number(host.connection_limit)}</td>

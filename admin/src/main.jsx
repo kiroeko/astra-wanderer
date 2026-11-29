@@ -107,6 +107,7 @@ function Console({ session, logout, api }) {
   const [notice, setNotice] = useState(null);
   const [confirmation, setConfirmation] = useState(null);
   const [confirmationError, setConfirmationError] = useState('');
+  const confirmationReturnFocus = useRef(null);
   const [assetRefresh, setAssetRefresh] = useState(0);
   const [accountDeletionTracking, setAccountDeletionTracking] = useState(null);
   const [details, setDetails] = useState(null);
@@ -214,6 +215,7 @@ function Console({ session, logout, api }) {
         code: receipt.code, expires_at: receipt.invitation.expires_at, username: receipt.invitation.username, title: { key: 'app.invitationCode' },
       });
       setNotice({ text: confirmation.onSuccess?.(receipt) ?? { key: 'app.operationDone', values: { operation: confirmation.title } } });
+      confirmationReturnFocus.current = confirmation.focusAfterSuccess?.current ?? null;
       if (confirmation.refreshGlobal !== false && confirmation.requestKey) setAssetRefresh((value) => value + 1);
       setConfirmation(null);
       if (confirmation.refreshGlobal !== false) await refresh();
@@ -341,7 +343,8 @@ function Console({ session, logout, api }) {
         {accessLoaded && !tab && <p className="details">{t('app.noAccess')}</p>}
       </div>
     </main>
-    {(confirmation || details) && <Modal title={confirmation ? formatMessage(t, confirmation.title) : t('app.details')} close={() => { if (!busy) { setConfirmation(null); setDetails(null); } }}>
+    {(confirmation || details) && <Modal title={confirmation ? formatMessage(t, confirmation.title) : t('app.details')}
+      returnFocus={confirmationReturnFocus} close={() => { if (!busy) { setConfirmation(null); setDetails(null); } }}>
       {confirmation ? <><p>{formatMessage(t, confirmation.target)}</p>{confirmation.requestKey && <p>{t('app.reference', { id: confirmation.requestKey })}</p>}
         {confirmationError && <p className="notice error" role="alert">{errorText(confirmationError)}</p>}
         <div className="modal-actions"><button className="secondary" disabled={busy} onClick={() => openConfirmation(null)}>{t('common.cancel')}</button>
@@ -356,14 +359,20 @@ function Console({ session, logout, api }) {
   </div>;
 }
 
-function Modal({ title, close, children }) {
+function Modal({ title, close, children, returnFocus }) {
   const { t } = useLocale();
   const dialog = useRef(null);
   useEffect(() => {
     const element = dialog.current;
     element.showModal();
-    return () => element.close();
-  }, []);
+    return () => {
+      element.close();
+      if (returnFocus?.current) {
+        returnFocus.current.focus();
+        returnFocus.current = null;
+      }
+    };
+  }, [returnFocus]);
   return <dialog ref={dialog} className="modal" aria-label={title} onCancel={(event) => { event.preventDefault(); close(); }}>
     <div className="card-heading">
       <h2>{title}</h2>

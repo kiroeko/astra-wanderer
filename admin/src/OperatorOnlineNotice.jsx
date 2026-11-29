@@ -49,14 +49,13 @@ export function OperatorOnlineNotice({ action }) {
         ? { key: 'onlineNotice.confirmAccounts', values: { title, count: number(accounts.length) } }
         : { key: 'onlineNotice.confirmAll', values: { title } },
       path: '/v1/admin/notifications/online', method: 'POST', body: payload,
-      requestKey: intent.current.key, refreshGlobal: false,
+      requestKey: intent.current.key, refreshGlobal: false, focusAfterSuccess: summary,
       onSuccess: ({ queued_feeds }) => {
         intent.current = null;
         form.current?.reset();
         setAudience('accounts');
         setRecipientIDs('');
         if (panel.current) panel.current.open = false;
-        requestAnimationFrame(() => summary.current?.focus());
         return { key: 'onlineNotice.queued', values: { count: number(queued_feeds) } };
       },
     });

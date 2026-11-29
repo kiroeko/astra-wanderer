@@ -1,6 +1,6 @@
 # 开放世界联机基础设施复核
 
-本次复核以 Astra `fba442b`、Colyseus `8ddb8531`、Nakama `e33f5e72` 和 Colyseus 锁定的 `@colyseus/schema` 5.0.51 为准。运营在线通知另以 `c30ee56` 为证。这里按 PC 原生客户端、即时战斗和八人开放世界实例判断优先级。此前登记的 144 / 144 指当时定义并验收的能力组。后续发现的语义差异、故障场景和上线验收记录在这里及各细项。[逐项登记](README.md) · [功能基线与行数口径](../CAPABILITIES.md)
+本次复核对照本地 Colyseus `8ddb8531`、Nakama `e33f5e72` 和 Colyseus 锁定的 `@colyseus/schema` 5.0.51。这里按 PC 原生客户端、即时战斗和八人开放世界实例判断优先级。此前登记的 144 / 144 指当时定义并验收的能力组。后续发现的语义差异、故障场景和上线验收记录在这里及各细项。[逐项登记](README.md) · [功能基线与行数口径](../CAPABILITIES.md)
 
 ## Astra 的现状
 
@@ -10,8 +10,8 @@
 | 大地图、热点和个人奖励 | 权威位置决定中心格和八邻格，边线交集保留订阅。共享门与谜题发给附近玩家，个人掉落按角色授权。玩法声明实际存在的区块，唤醒和休眠作为确定性输入交给玩法。 | 一个房间只有一个模拟宿主。区块索引降低同房同步量。内置探索仍逐 tick 模拟守卫，地形持久流式加载、同地图跨宿主分区、客户端美术流式加载各有自己的工程边界。[地图空间与高度](../../network/OPEN_WORLD_AOI.md#区块空间与高度) · [热点与容量](../../network/OPEN_WORLD_AOI.md#热点与容量边界) |
 | 宿主退出、断线和地图门 | 演练房已有签名 GNS 双宿主强停测试。两名 C# 客户端从最近检查点回同一房间和原席位，战斗继续并提交胜利。父子地图跨房交接用 PostgreSQL 记录席位提交。真实远征宿主强停后可以从安全的已存位置重新进房。 | 演练恢复到最近检查点，检查点之后尚未持久化的模拟进度可能回退。远征强停用例验证安全重入，仍在运行的远征房才支持原席重连。其他玩法要提供各自的检查点和回放验收。[演练双宿主](../../../server/game/native/managed_authority_failover_windows_test.go) · [传送强停验收](../../../server/game/native/portal_failover_windows_test.go) · [交接事务](../../../server/platform/services/rooms/admission/passage.go) |
 | 房间管理与目录 | 运营改容量、新预留开关和发票期限，与修改标签及可发现性各有入口。以操作者和请求键查询回执，按权威代次校验，有未完成操作时同房其他修改返回冲突。PG 故障测试覆盖回执、审计、续租及其他房间继续操作。 | 两组设置是两个命令。准入可先在运行房间生效，目录策略和审计随后同事务提交。若回执待处理，原操作者以同键、同内容完成，原权威失效后待处理回执成为过期状态。[接口与状态](../BACKEND.md#账号角色和入房) · [两连接池回归](../../../server/platform/backend/operator_room_controls_postgres_test.go) |
-| 发布与选址 | 模式族指纹包含固定 v1、发布键、有效启动规则、动作和地图。匹配筛选与远程建房、发席分别校验目标宿主。父地图和关联的子地图作为同一玩法族。 | 发布键由部署提供，单靠配置指纹无法证明客户端和原生构建来自同一次发布。以本次基线看，演练恢复另有规则标识检查，恢复候选尚需验证完整指纹。[发布检查](../CONFIGURATION.md#宿主和传输) · [玩法族构造](../../../server/game/catalog/realtime_release.go) · [宿主选址回归](../../../server/platform/backend/host_placement_postgres_test.go) |
-| 运营和持久化 | 运营授权、审计、资产、公告与合作解谜进度走明确事务和查询。PostgreSQL 持久化，Redis 可选作实时唤醒，断开时保留 PostgreSQL 补读。临时在线通知的独立提交支持跨宿主入队、原键重试和审计，玩家通过 SDK 订阅。 | `queued_feeds` 统计当下进入短期队列的连接，前台展示、玩家阅读和离线补收各有自己的语义。持久通知继续由收件箱处理。Steam 验单现有账户归属校验和幂等发货，真实商户退款和外部对账仍待发行联测。[Redis 故障恢复](../../../server/scripts/redis_live_recovery.py) · [运营通知协议](../BACKEND.md#运营公告与玩家通知) · [商店边界](NAKAMA_PROVIDERS.md#商店验证持久化和权益) |
+| 发布与选址 | 模式族指纹包含固定 v1、发布键、有效启动规则、动作和地图。匹配筛选、远程建房、发席和演练检查点接管均要求相符。父地图和关联的子地图作为同一玩法族。运营可在宿主资源查看各节点指纹。 | 发布键由部署提供，单靠配置指纹无法证明客户端和原生构建来自同一次发布。[发布检查](../CONFIGURATION.md#宿主和传输) · [玩法族构造](../../../server/game/catalog/realtime_release.go) · [宿主选址回归](../../../server/platform/backend/host_placement_postgres_test.go) · [检查点回归](../../../server/platform/backend/room_recovery_store_postgres_test.go) |
+| 运营和持久化 | 运营授权、审计、资产、公告与合作解谜进度走明确事务和查询。PostgreSQL 持久化，Redis 可选作实时唤醒，断开时保留 PostgreSQL 补读。运营临时在线通知支持跨宿主入队、原键重试和审计，玩家通过 SDK 订阅。 | `queued_feeds` 统计当下进入短期队列的连接。持久通知继续由收件箱处理。Steam 验单现有账户归属校验和幂等发货，真实商户退款和外部对账仍待发行联测。[Redis 故障恢复](../../../server/scripts/redis_live_recovery.py) · [运营通知协议](../BACKEND.md#运营公告与玩家通知) · [商店边界](NAKAMA_PROVIDERS.md#商店验证持久化和权益) |
 
 按 `server/` 下 Git 跟踪的 Go 文件统计，`fba442b` 有 396 个生产文件、56,076 行代码，排除 `*_test.go`、`*.pb.go`、空行和注释，使用 cloc 2.08。C++ 模拟、原生桥、C#、React 和 SQL 单列。Nakama 扣掉 JS、Lua 专有实现的旧统计为 47,510 行。Colyseus 核心行数也需要与独立 Schema 包和配套包一起看。代码规模可用于了解维护成本，差距按双方可观察的行为和失败语义核对。[原统计口径](../CAPABILITIES.md#五万行的对照范围)
 
@@ -34,6 +34,8 @@
 - `server/game` 持有地图和角色配置、怪物技能与谜题的规则装配，以及战利品和赛事的调用策略。共享 C++ simulation 裁决战斗规则，Godot 客户端运行预测和表现。通用层处理“给哪个席位、何时确认、怎样合批”，玩法声明“谁有资格获得奖励、该作何种战斗裁决”。
 
 [模块及依赖](../ARCHITECTURE.md) · [调度边界](../SCHEDULING.md)
+
+已登记的具名 Operation 可共用请求契约、调用权限、钩子和 OpenAPI。探索状态、个人拾取和传送使用鉴权后的专用 HTTP 路由和同一个权威房间入口，暂无 Operation 元数据。后续如需把同一写操作同时暴露给客户端、RPC 和运营台，复用一次业务执行和授权检查，并在登记处说明几个入口的参数和钩子作用范围。[具名接口](../../../server/platform/backend/operations_http.go) · [探索路由](../../../server/game/http_exploration.go)
 
 ## 临近上线的优先级
 
