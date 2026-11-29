@@ -96,6 +96,7 @@ func checkConfig(args []string, output io.Writer) error {
 		summary["effect_journal_max_pending"] = settings.Host.EffectJournalMaxPending
 		summary["host_placement"] = settings.Host.Placement
 		summary["receive_quota"] = settings.Network.ReceiveQuota
+		summary["combat_trace_enabled"] = settings.Host.CombatTraceFile != ""
 	}
 	if payout := settings.catalog.ArenaVictory; payout != nil {
 		summary["arena_victory"] = payout

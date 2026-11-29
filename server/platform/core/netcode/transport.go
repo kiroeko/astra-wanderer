@@ -52,6 +52,7 @@ type peer struct {
 	stop             atomic.Bool
 	gone             atomic.Bool
 	joined           atomic.Bool
+	traceActor       atomic.Uint32 // Set by the room only with tracing enabled.
 	waiting          atomic.Int32
 	reliable         chan []byte
 	pages            chan []byte

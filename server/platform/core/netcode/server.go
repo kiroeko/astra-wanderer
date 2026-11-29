@@ -35,6 +35,8 @@ type ServerConfig struct {
 	MaxMessagesPerPoll int
 	ReceiveQuota       ReceiveQuotaConfig
 	Authorize          Authorizer
+	// ActionTrace records diagnostics until the host stops its room and network loops.
+	ActionTrace *ActionTrace
 	// RequireReservations accepts fresh joins only with tickets issued by the owning Room.
 	RequireReservations bool
 }
@@ -159,6 +161,7 @@ func (s *Server) AddRoom(name string, options RoomOptions) (*Room, error) {
 		return nil, errors.Join(errors.New("server is shutting down"), room.Err())
 	}
 	room.requireReservations = s.config.RequireReservations
+	room.actionTrace = s.config.ActionTrace
 	room.tickDurations = &s.tickDurations[room.epoch%uint64(len(s.tickDurations))]
 	s.rooms[name] = room
 	if s.started {
@@ -376,6 +379,11 @@ func (s *Server) receive(p *peer, data []byte) {
 	}
 	switch packet.Body.(type) {
 	case *wire.Packet_Action, *wire.Packet_Move, *wire.Packet_Ping, *wire.Packet_Inputs:
+		if p.room.actionTrace != nil {
+			if action := packet.GetAction(); action != nil && action.Epoch == p.room.epoch {
+				p.room.traceAction("received", ActorID(p.traceActor.Load()), action.Sequence, 0, action.Kind, 0, time.Now())
+			}
+		}
 		if p.room.submit(roomInput{peer: p, packet: &packet}) {
 			return
 		}
@@ -445,6 +453,9 @@ func (s *Server) flushReliable(p *peer, queue <-chan []byte, staged *[]byte, lim
 		}
 		if !ok {
 			return sent // This queue retains its exact head for the next poll.
+		}
+		if s.config.ActionTrace != nil && queue == p.reliable {
+			p.traceAcceptedControl(*staged)
 		}
 		*staged = nil
 	}

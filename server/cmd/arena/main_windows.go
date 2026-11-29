@@ -8,7 +8,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"github.com/kiroeko/astra-wanderer/server/platform/core/gns"
 	"log"
 	"net"
 	"net/netip"
@@ -18,6 +17,7 @@ import (
 	"strconv"
 
 	"github.com/kiroeko/astra-wanderer/server/game/native"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/gns"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 )
 
@@ -26,13 +26,14 @@ func main() {
 	port := flag.Uint("port", 7000, "UDP port (0 selects a free port)")
 	dll := flag.String("dll", "", "Astra native DLL path")
 	record := flag.String("record", "", "optional path for the room replay recording")
+	trace := flag.String("combat-trace", "", "optional new JSONL path for combat timing diagnostics")
 	flag.Parse()
-	if err := run(*host, *port, *dll, *record); err != nil {
+	if err := run(*host, *port, *dll, *record, *trace); err != nil {
 		log.Fatal(err)
 	}
 }
 
-func run(host string, port uint, dll, record string) error {
+func run(host string, port uint, dll, record, trace string) (runErr error) {
 	ip, err := netip.ParseAddr(host)
 	if err != nil {
 		return fmt.Errorf("invalid bind IP address: %w", err)
@@ -60,6 +61,13 @@ func run(host string, port uint, dll, record string) error {
 			return netcode.Admission{}, errors.New("invalid local development ticket")
 		}
 	})
+	if trace != "" {
+		cfg.ActionTrace, err = netcode.OpenActionTrace(trace, "local-arena")
+		if err != nil {
+			return fmt.Errorf("open combat trace: %w", err)
+		}
+		defer func() { runErr = errors.Join(runErr, cfg.ActionTrace.Close()) }()
+	}
 	transport, err := sockets.Listen(net.JoinHostPort(ip.String(), strconv.FormatUint(uint64(port), 10)), cfg.MaxConnections, true)
 	if err != nil {
 		return err

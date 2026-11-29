@@ -20,16 +20,17 @@ import (
 )
 
 type roomRuntime struct {
-	network    *netcode.Server
-	rewards    *backend.RewardQueue
-	effects    *outbox.Journal
-	analytics  *backend.SeatAnalytics
-	authority  *backend.UDPAuthority
-	udpBind    netip.AddrPort
-	identity   string
-	directIP   bool
-	refreshUDP func() error
-	clearUDP   func() error
+	network     *netcode.Server
+	actionTrace *netcode.ActionTrace
+	rewards     *backend.RewardQueue
+	effects     *outbox.Journal
+	analytics   *backend.SeatAnalytics
+	authority   *backend.UDPAuthority
+	udpBind     netip.AddrPort
+	identity    string
+	directIP    bool
+	refreshUDP  func() error
+	clearUDP    func() error
 }
 
 func (r *roomRuntime) open(settings *serveSettings, address netip.AddrPort, service *game.Service) ([]backend.Mode, error) {
@@ -67,6 +68,13 @@ func (r *roomRuntime) open(settings *serveSettings, address netip.AddrPort, serv
 		}
 	}
 	config := settings.Network.config()
+	if host.CombatTraceFile != "" {
+		r.actionTrace, err = netcode.OpenActionTrace(host.CombatTraceFile, host.Node)
+		if err != nil {
+			return nil, fmt.Errorf("open combat trace: %w", err)
+		}
+		config.ActionTrace = r.actionTrace
+	}
 	transport, err := sockets.Listen(host.UDP, config.MaxConnections, r.directIP)
 	if err != nil {
 		return nil, err
@@ -110,7 +118,8 @@ func (r *roomRuntime) open(settings *serveSettings, address netip.AddrPort, serv
 }
 
 func (r *roomRuntime) closeServices() error {
-	var err error
+	err := r.actionTrace.Close()
+	r.actionTrace = nil
 	if r.analytics != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		if err := r.analytics.Close(ctx); err != nil {
@@ -120,7 +129,7 @@ func (r *roomRuntime) closeServices() error {
 		r.analytics = nil
 	}
 	if r.effects != nil {
-		err = r.effects.Close()
+		err = errors.Join(err, r.effects.Close())
 		r.effects = nil
 	}
 	if r.clearUDP != nil {

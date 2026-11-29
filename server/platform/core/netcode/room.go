@@ -165,6 +165,7 @@ type Room struct {
 	checkRestoredSeat  func(context.Context, string) (bool, error)
 	signals            *signalQueue
 	actions            map[uint32]registeredAction
+	actionTrace        *ActionTrace // Assigned before either loop can process traffic.
 	plugins            roomPlugins
 	done               chan struct{}
 	err                atomic.Pointer[error]
@@ -716,6 +717,9 @@ func (r *Room) join(ctx context.Context, in roomInput, join *wire.Join, input *T
 	s.lastPing = 0
 	s.welcomed = false
 	r.byPeer[p] = s
+	if r.actionTrace != nil {
+		p.traceActor.Store(uint32(s.id))
+	}
 	return runPluginHooks(hooks.after, event, input.Tick)
 }
 
@@ -767,6 +771,11 @@ func (r *Room) advance(ctx context.Context) (advanceErr error) {
 				return err
 			}
 		} else if s := r.byPeer[in.peer]; s != nil && s.welcomed {
+			if r.actionTrace != nil {
+				if action := in.packet.GetAction(); action != nil && action.Epoch == r.epoch {
+					r.traceAction("room_dequeued", s.id, action.Sequence, input.Tick, action.Kind, 0, time.Now())
+				}
+			}
 			r.accept(s, in.packet, &input, &actions)
 		}
 	}
@@ -826,7 +835,18 @@ func (r *Room) advance(ctx context.Context) (advanceErr error) {
 		}
 	}
 	operation = "step world"
+	var simulationStarted time.Time
+	if r.actionTrace != nil && len(input.Commands) != 0 {
+		simulationStarted = time.Now()
+	}
 	frame, err := r.world.Step(input, r.latest)
+	if !simulationStarted.IsZero() {
+		finished := time.Now()
+		for _, command := range input.Commands {
+			r.traceAction("simulation_started", command.Actor, command.Sequence, input.Tick, command.Kind, 0, simulationStarted)
+			r.traceAction("simulation_finished", command.Actor, command.Sequence, input.Tick, command.Kind, 0, finished)
+		}
+	}
 	if err != nil {
 		return fmt.Errorf("step world at tick %d: %w", input.Tick, err)
 	}
@@ -1069,12 +1089,25 @@ func (r *Room) resolveActionView(s *seat, action *wire.Action) (Tick, *RenderVie
 func (r *Room) resolve(s *seat, seq uint64, tick Tick, code wire.ResultCode, payload []byte) {
 	result := &s.results[seq%uint64(len(s.results))]
 	*result = wire.ActionResult{Epoch: r.epoch, Sequence: seq, Tick: uint64(tick), Code: code, Payload: payload}
+	if r.actionTrace != nil {
+		r.traceAction("ruled", s.id, seq, tick, 0, code, time.Now())
+	}
 	r.sendResult(s, result)
 }
 
 func (r *Room) sendResult(s *seat, result *wire.ActionResult) {
 	if s.peer != nil && s.welcomed {
-		s.peer.sendReliable(packetBytes(&wire.Packet{Body: &wire.Packet_Result{Result: result}}))
+		data := packetBytes(&wire.Packet{Body: &wire.Packet_Result{Result: result}})
+		if r.actionTrace == nil {
+			s.peer.sendReliable(data)
+			return
+		}
+		at := time.Now()
+		stage := "receipt_queued"
+		if !s.peer.sendReliable(data) {
+			stage = "receipt_queue_rejected"
+		}
+		r.traceAction(stage, s.id, result.Sequence, Tick(result.Tick), 0, result.Code, at)
 	}
 }
 

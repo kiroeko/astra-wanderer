@@ -54,6 +54,7 @@ type hostSettings struct {
 	UDPCA                   string                      `json:"udp_ca"`
 	ExplorationConfig       string                      `json:"exploration_config"`
 	RecordDirectory         string                      `json:"record_directory"`
+	CombatTraceFile         string                      `json:"combat_trace_file"`
 	EffectJournalDirectory  string                      `json:"effect_journal_directory"`
 	EffectJournalMaxPending int                         `json:"effect_journal_max_pending"`
 	DLL                     string                      `json:"dll"`
@@ -185,6 +186,9 @@ func loadServeSettings(args []string) (serveSettings, error) {
 	if c.Host.Role != roomdirectory.NodeCombined && !c.Host.Cluster {
 		return c, errors.New("host.role matchmaker or room requires host.cluster")
 	}
+	if c.Host.CombatTraceFile != "" && !c.Host.Role.AllowsRooms() {
+		return c, errors.New("host.combat_trace_file requires a room host")
+	}
 	if c.Gameplay.ArenaRecovery && !c.Host.Cluster {
 		return c, errors.New("gameplay.arena_recovery requires host.cluster")
 	}
@@ -274,7 +278,7 @@ func loadConfigFile(path string) (serveSettings, error) {
 		if c.Version != 1 {
 			return c, errors.New("config requires format_version 1")
 		}
-		for _, field := range []*string{&c.Host.UDPCA, &c.Host.ExplorationConfig, &c.Host.DLL, &c.Host.TLSCert, &c.Host.TLSKey, &c.Host.RecordDirectory, &c.Host.EffectJournalDirectory} {
+		for _, field := range []*string{&c.Host.UDPCA, &c.Host.ExplorationConfig, &c.Host.DLL, &c.Host.TLSCert, &c.Host.TLSKey, &c.Host.RecordDirectory, &c.Host.CombatTraceFile, &c.Host.EffectJournalDirectory} {
 			if *field != "" && !filepath.IsAbs(*field) {
 				*field = filepath.Join(filepath.Dir(absolute), *field)
 			}
