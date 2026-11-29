@@ -99,6 +99,7 @@ func TestPostgresNativeArenaContinuesAfterProductionHostLoss(t *testing.T) {
 		if reply.GetWelcome() == nil {
 			t.Fatalf("real host rejected join: %v", reply.GetFailure())
 		}
+		acknowledgeProductionWelcome(t, endpoint, connection, reply.GetWelcome())
 		return endpoint, connection, reply.GetWelcome()
 	}
 	wells := make([]*wire.Welcome, ArenaPlayerCapacity)
@@ -194,6 +195,17 @@ func TestPostgresNativeArenaContinuesAfterProductionHostLoss(t *testing.T) {
 			return err == nil && bag.Currencies[backend.GoldCurrency] == 25 && len(bag.Items) == 1 && bag.Items[0].Quantity == 1
 		})
 	}
+}
+
+func acknowledgeProductionWelcome(t *testing.T, endpoint *gns.Endpoint, connection netcode.Connection, welcome *wire.Welcome) {
+	t.Helper()
+	baseline := welcome.GetBaseline()
+	if !welcome.GetStateLaneRequiresAck() || baseline == nil {
+		t.Fatal("production host did not provide a lane handshake baseline")
+	}
+	sendUDP(t, endpoint, connection, &wire.Packet{Body: &wire.Packet_WelcomeAck{WelcomeAck: &wire.WelcomeAck{
+		Epoch: baseline.GetEpoch(), BaselineTick: baseline.GetTick(),
+	}}})
 }
 
 func buildProductionRecoveryHost(t *testing.T, ctx context.Context, work string) string {

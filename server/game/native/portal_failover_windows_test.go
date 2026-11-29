@@ -109,7 +109,7 @@ func TestPostgresExplorerReentersAfterProductionPortalHostLoss(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = conn.Close() })
-		return waitForUDP(t, ctx, conn, func(event netcode.TransportEvent) bool {
+		reply := waitForUDP(t, ctx, conn, func(event netcode.TransportEvent) bool {
 			if event.Kind == netcode.Connected {
 				sendUDP(t, conn, addr, &wire.Packet{Body: &wire.Packet_Join{Join: &wire.Join{
 					Version: netcode.ProtocolVersion, Room: grant.Room.ID, Ticket: ticket, ResumeToken: resume,
@@ -117,6 +117,10 @@ func TestPostgresExplorerReentersAfterProductionPortalHostLoss(t *testing.T) {
 			}
 			return event.Kind == netcode.Message
 		}, func(packet *wire.Packet) bool { return packet.GetWelcome() != nil || packet.GetFailure() != nil })
+		if welcome := reply.GetWelcome(); welcome != nil {
+			acknowledgeProductionWelcome(t, conn, addr, welcome)
+		}
+		return reply
 	}
 	initial := create(original, "Expedition before crash")
 	savedGrant := reserve(survivor, initial.ID)
