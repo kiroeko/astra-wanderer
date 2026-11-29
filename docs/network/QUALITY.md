@@ -43,6 +43,8 @@ C# 的 `GameClient.ApplicationTraffic` 分别返回收发方向、可靠和不�
 
 ## 同房双席物理弱网验收
 
+同一场真实 Godot 近战的按键、起手绘制、排队、模拟步和权威回执另见[实战动作计时](ACTION_TRACE.md)。该验收用独立的受控 UDP 测试环境测量上下行影响。
+
 `./server/scripts/test-network.ps1` 包含 `TestManagedDegradedLinkUDP`。两个 C# SDK 客户端通过 GNS 进入同一房间和同一 AOI。一席直连，另一席通过 Windows x64 本机的 UDP 转发套接字。房间以 60 Hz 模拟、5 Hz 发布快照。每份常规快照约 38 KB，包含一个有 2,400 个状态的角色，由 GNS 接收三个不可靠应用消息。客户端逐一校验全部状态，只应用完整快照。[双席用例](../../server/game/native/degraded_link_udp_windows_test.go) · [C# 断言](../../client/network/Astra.Network.Tests/DegradedLinkChecks.cs)
 
 转发器仅影响弱网席下行。常态弱网阶段在 35 ms 基准延迟上加入 ±15 ms 的固定序列抖动，每五个数据报丢弃一个，选择部分存活包再延迟 85 ms 以制造乱序。先确认恢复一份新快照，再做两次全量下行断流。健康席在各阶段继续移动、应用快照并收到输入确认。[转发和计数](../../server/game/native/degraded_link_relay_windows_test.go)

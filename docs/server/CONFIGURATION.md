@@ -121,6 +121,12 @@ URL 未配置或 Redis 不可用时，宿主每 750 毫秒按需从 PostgreSQL �
 
 `network` 的 `poll_interval` 决定服务端网络循环的轮询周期，`join_timeout` 是新连接等待入房的期限，两者及 `host.drain` 使用 Go 的时长字符串，例如 `"2ms"` 或 `"5s"`。`max_rooms`、`max_connections`、`max_messages_per_poll` 控制单个宿主的资源上限。
 
+### 实战动作计时
+
+需要诊断时，在房间宿主的 `host.combat_trace_file` 指定一个新 JSONL 文件，目录需已存在。相对路径按配置文件位置解析。每个宿主使用独立文件，文件已存在时启动会报错。开发演练入口 `cmd/arena` 使用 `-combat-trace <文件>`。`check-config` 报告 `combat_trace_enabled`。
+
+采集默认关闭。启用时由后台写入，游戏循环按有限队列交付记录。文件最多保存 65,536 条服务端记录，正常停止时最后一行给出写入数和遗漏数。记录包含房间、epoch、Actor、动作序号、tick 和当前进程的单调时间。客户端采集方式和可重复的弱网验收见[实战动作计时](../network/ACTION_TRACE.md)。
+
 ### 每连接入站限额
 
 `network.receive_quota` 同时限制单连接的消息数和载荷字节数，费用在 protobuf 解码前计算。新连接获得完整的突发额度，已用额度按每秒速率补充。配额与宿主每次轮询上限、房间每连接排队上限分别生效。
