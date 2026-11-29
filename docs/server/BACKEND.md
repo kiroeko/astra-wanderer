@@ -522,9 +522,9 @@ Go 宿主可独立注册 `PlatformConfig.IdentityVerifier` 和 `PlatformConfig.P
 
 已核验的冲销会随原订单持久保留。系统在同一事务写入原金币及物品的反向资产流水、冲销结果、请求回执和审计。资产不足时整笔留待追回，金币和物品余额都保持原值。补足后以新请求键重试，无需再次查询渠道。账号或角色已注销时记录原对象不可用。相同请求继续返回原回执，已冲销订单遇到迟到的「已支付」答复也不会再次发货。详情返回可选 `reversal`，包含冲销原因、追回状态及 UTC 时间。[双宿主退款、拒付与回滚回归](../../server/platform/backend/platform_refunds_postgres_test.go)
 
-Go 宿主可独立配置 `PlatformConfig.OrderVerifier`。它读取已发货订单的结算证据，外部身份使用发货时保留的摘要核对。Steam 测试使用模拟商户和真实 PostgreSQL。持续账单对账和实际商户凭据的验收按发行渠道推进。[渠道能力对照](parity/NAKAMA_PROVIDERS.md)
+Go 宿主可独立配置 `PlatformConfig.OrderVerifier`。它读取已发货订单的结算证据，外部身份使用发货时保留的摘要核对。运营还能发起整单退款，查看订阅账期、自动对账和待处理差异。[退款、订阅与对账](COMMERCE.md) · [渠道能力对照](parity/NAKAMA_PROVIDERS.md)
 
-`recorded_at` 是本服首次成功写入发货收据的时间，与收据及发货在同一事务内提交，重试沿用原值。停用渠道、解绑或账号注销后，可继续查保留的收据。页面只查询已发货记录。接入渠道支付时间、退款或支付中状态时，需要处理对应的渠道事件。[运营台](../admin/README.md) · [双宿主验收](../../server/platform/backend/operator_purchases_postgres_test.go)
+`recorded_at` 是本服首次成功写入发货收据的时间，与收据及发货在同一事务内提交，重试沿用原值。停用渠道、解绑或账号注销后，可继续查保留的收据。订单页按已发货记录查找，尚未兑换的已付款订单可在渠道对账页查找。[运营台](../admin/README.md) · [双宿主验收](../../server/platform/backend/operator_purchases_postgres_test.go)
 
 ## 多房间负载检查
 

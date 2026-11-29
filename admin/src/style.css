@@ -194,6 +194,8 @@ tr.selected td { background: #f1f5ff; }
 .tournament-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(9.5rem, 100%), 1fr)); width: 100%; gap: .75rem; }
 .tournament-detail p { margin: 0; }
 .details { display: grid; justify-items: start; gap: .75rem; padding: 0 1.1rem 1.1rem; }
+.subscription-detail { grid-template-columns: minmax(0, 1fr); }
+.subscription-payments { min-width: 0; width: 100%; }
 .key-values { display: flex; flex-wrap: wrap; gap: .75rem 1.2rem; margin: .12rem 0; font-size: .875rem; }
 .key-values dt { color: var(--muted); }
 .key-values dd { margin: .23rem 0 0; font-weight: 650; }

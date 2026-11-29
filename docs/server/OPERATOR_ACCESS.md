@@ -26,7 +26,7 @@
 
 模式胜场榜与历史赛季也使用 `rankings.read`。角色和账号的资产对账报告使用 `characters.read`，最低角色为运营。确认修复余额使用 `characters.reconcile`，最低角色为管理员。[角色资产对账](BACKEND.md#角色资产对账)
 
-渠道订单的列表和详情使用 `purchases.read`，最低角色为运营。[运营渠道订单](BACKEND.md#运营渠道订单)
+渠道订单、订阅和对账的读取使用 `purchases.read`，最低角色为运营。重新查询或重试使用 `purchases.reconcile`，发起整单退款使用 `purchases.refund`，两类操作也要求读取权限并记录审计。[退款、订阅与对账](COMMERCE.md)
 
 宿主资源读数使用 `metrics.read`，最低角色为运营。开始、读取、停止和下载 CPU 采样使用 `hosts.profile`，最低角色为管理员。[宿主 CPU 采样](HOST_RESOURCES.md#go-cpu-采样)
 

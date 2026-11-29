@@ -33,7 +33,7 @@ HTTP 入口沿用原路径、状态码和响应结构。运行时登记的 REST 
 
 玩家 `POST /v1/events` 使用独立的类型化 `BeforePlayer` 与 `AfterPlayer`。事件前置改写会重新验证，后置在接收成功后运行。频道订阅、在线关注、房间席位及队伍实时动作属于 Nakama 的实时封包钩子范围。Astra 的聊天历史、持久消息发送和编辑已有本表登记，频道名单和在线关注仍通过各自的实时接口。 [玩家事件钩子](PLATFORM_EVENTS.md#go-注册与取消) · [实时消息明细](parity/NAKAMA_PLAYER.md#实时消息)
 
-榜单和赛事写分仍由权威玩法和内部服务承担。Nakama 的玩家计分写删、订阅验证和查询、外部好友导入在 Astra 目前没有对应的玩家入口。认证渠道以实际注册提供方为准。邮件确认、密码找回、导出、角色其他操作、赛事系列和参赛次数、队伍维护、座位及票据变更、运行时流和运营流程暂未接入本表。 [账号、社交、存档和排名回归](../../server/platform/backend/operations_rest_postgres_test.go) · [公会和索引回归](../../server/platform/backend/operations_rest_domains_postgres_test.go) · [身份和游客回归](../../server/platform/backend/operations_rest_identity_postgres_test.go)
+榜单和赛事写分由权威玩法和内部服务承担。玩家计分写删及外部好友导入仍有渠道差异。Steam 订阅查询和取消有独立 REST 入口，渠道付款通过报表同步。邮件确认、密码找回、导出、角色其他操作、赛事系列和参赛次数、队伍维护、座位及票据变更、运行时流和运营流程暂未接入本表。[Steam 订阅](COMMERCE.md#订阅与权益) · [账号、社交、存档和排名回归](../../server/platform/backend/operations_rest_postgres_test.go) · [公会和索引回归](../../server/platform/backend/operations_rest_domains_postgres_test.go) · [身份和游客回归](../../server/platform/backend/operations_rest_identity_postgres_test.go)
 
 ## 运营台
 

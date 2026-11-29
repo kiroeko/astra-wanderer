@@ -148,6 +148,20 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 			gold, item_key, quantity, amount, currency, external_owner_hash, recorded_at FROM platform_purchases LIMIT 0`},
 		{"platform purchase reversals", `SELECT provider_key, order_id, kind, status, confirmed_at, recovered_at
 			FROM platform_purchase_reversals LIMIT 0`},
+		{"provider subscriptions", `SELECT provider_key, subscription_id, account_id, product_key, external_owner_hash, currency, amount,
+			entitlement, period_unit, period_count, billing_status, billing_updated_at, agreement_check_due_at, updated_at, created_at
+			FROM platform_subscriptions LIMIT 0`},
+		{"provider subscription payments", `SELECT provider_key, transaction_id, subscription_id, state, period_start, period_end,
+			updated_at FROM platform_subscription_payments LIMIT 0`},
+		{"unfulfilled platform purchase reversals", `SELECT provider_key, order_id, kind, evidence_hash, confirmed_at
+			FROM platform_unfulfilled_reversals LIMIT 0`},
+		{"platform settlement reports", `SELECT s.cursor_at, s.claim, s.lease_until, s.next_poll_at, s.last_checked_at,
+			s.last_success_at, s.last_error, e.transaction_id, e.source_status, e.source_at, e.evidence_hash, e.evidence, e.outcome,
+			e.state, e.was_issue, e.attempts, e.retry_at FROM platform_report_sources s
+			LEFT JOIN platform_report_entries e ON e.provider_key=s.provider_key LIMIT 0`},
+		{"platform merchant scope", `SELECT provider_key, commerce_scope FROM platform_commerce_scopes LIMIT 0`},
+		{"platform refund requests", `SELECT provider_key, order_id, status, requested_at, updated_at, next_attempt_at,
+			attempt_count, submitted_at, lease_key, lease_until FROM platform_refund_requests LIMIT 0`},
 		{"account deletions", `SELECT account_id, request_hash, requested_at, retry_at, completed_at FROM account_deletions LIMIT 0`},
 		{"deleted characters", `SELECT id FROM deleted_characters LIMIT 0`},
 		{"account email verification", `SELECT account_id, email, token_hash, created_at, expires_at, verified_at

@@ -13,7 +13,9 @@ func TestExternalServicesUseExplicitSettings(t *testing.T) {
 		"format_version":1,
 		"host":{"cluster":true,"cluster_key":"abcdefghijklmnopqrstuvwxyzABCDEF"},
 		"smtp":{"enabled":true,"address":"mail.example.test:587","from":"sender@example.test","user":"relay","password":"fixture-password"},
-		"steam":{"enabled":true,"app_id":12345,"web_key":"fixture-key","products":{"11":{"currency":"USD","amount":199,"gold":17}}}
+		"steam":{"enabled":true,"app_id":12345,"web_key":"fixture-key","products":{"11":{"currency":"USD","amount":199,"gold":17}},
+			"subscriptions":{"12":{"currency":"USD","amount":299,"entitlement":"monthly_supporter","period":"month","frequency":1}},
+			"reconciliation_from":"2024-01-01T00:00:00Z","reconciliation_interval":"30s"}
 	}`)})
 	if err != nil {
 		t.Fatal(err)
@@ -23,6 +25,17 @@ func TestExternalServicesUseExplicitSettings(t *testing.T) {
 		len(services.platforms) != 1 || services.platforms[0].IdentityVerifier == nil || services.platforms[0].PurchaseVerifier == nil ||
 		services.platforms[0].Products["11"].Gold != 17 {
 		t.Fatal("configured services did not resolve", err)
+	}
+	steam := services.platforms[0]
+	if steam.CommerceScope != "12345" || steam.AgreementProvider == nil || steam.RefundRequester == nil ||
+		steam.Subscriptions["12"].Entitlement != "monthly_supporter" || steam.Report.Provider == nil ||
+		steam.Report.StartAt.Year() != 2024 || steam.Report.PollInterval.String() != "30s" {
+		t.Fatal("Steam commerce settings did not resolve")
+	}
+	cfg.Steam.Sandbox = true
+	sandbox, err := cfg.externalServices()
+	if err != nil || sandbox.platforms[0].CommerceScope != "sandbox-12345" {
+		t.Fatalf("Steam sandbox scope was not isolated: %v", err)
 	}
 
 	cfg, err = loadServeSettings([]string{"-config", writeServeConfig(t, `{
@@ -97,6 +110,8 @@ func TestExternalServicesIgnoreOldEnvironmentAndRejectOldFields(t *testing.T) {
 		`"smtp":{"enabled":true,"address":"bad"}`,
 		`"steam":{"enabled":true}`,
 		`"steam":{"enabled":true,"products":{"11":{"amount":1,"gold":10}}}`,
+		`"steam":{"enabled":true,"app_id":12345,"web_key":"fixture-key","reconciliation_interval":"1ms"}`,
+		`"steam":{"enabled":true,"app_id":12345,"web_key":"fixture-key","subscriptions":{"nonnumeric":{"currency":"USD","amount":299,"entitlement":"monthly_supporter","period":"month","frequency":1}}}`,
 		`"steam":{"web_key_env":"ASTRA_STEAM_WEB_KEY"}`,
 	} {
 		cfg, err := loadServeSettings([]string{"-config", writeServeConfig(t, `{"format_version":1,`+body+`}`)})

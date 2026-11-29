@@ -90,6 +90,15 @@ func checkConfig(args []string, output io.Writer) error {
 	if verifiedRelease != nil {
 		summary["verified_release"] = verifiedRelease
 	}
+	if len(services.platforms) != 0 {
+		steam := services.platforms[0]
+		commerce := map[string]any{"sandbox": settings.Steam.Sandbox, "refunds": steam.RefundRequester != nil, "subscriptions": len(steam.Subscriptions),
+			"reconciliation_interval": steam.Report.PollInterval.String()}
+		if !steam.Report.StartAt.IsZero() {
+			commerce["reconciliation_from"] = steam.Report.StartAt.UTC()
+		}
+		summary["steam_commerce"] = commerce
+	}
 	if settings.Host.Role.AllowsRooms() {
 		network := settings.Network.config()
 		summary["udp"] = settings.Host.UDP

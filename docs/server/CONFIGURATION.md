@@ -199,7 +199,7 @@ python -B -u server/scripts/test_postgresql.py --wsl-distro Ubuntu-24.04 --traef
 
 SMTP 的 `address` 填主机和端口，`from` 填发件地址，中继需要支持 STARTTLS。使用认证中继时填写 `smtp.user` 和 `smtp.password`。运营账号用用户名登录和使用管理员发放的重置码都可以在没有 SMTP 时使用。
 
-Steam 的 `app_id` 填应用编号，`web_key` 填平台密钥，`products` 接受以商品编号为键的 JSON 对象，例如 `{"1001":{"currency":"USD","amount":199,"gold":25}}`。空商品目录仅启用身份验证。[平台身份与订单验单](BACKEND.md#平台身份与订单验单)
+Steam 的 `app_id` 填应用编号，`web_key` 填平台密钥，`products` 接受以商品编号为键的 JSON 对象，例如 `{"1001":{"currency":"USD","amount":199,"gold":25}}`。订阅计划、商户沙箱和对账游标也在同一份 JSON 配置。[退款、订阅与对账配置](COMMERCE.md#启动配置) · [平台身份与订单验单](BACKEND.md#平台身份与订单验单)
 
 ## 玩法与角色
 

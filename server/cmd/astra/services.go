@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"strconv"
+	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 )
@@ -33,24 +34,52 @@ func (s smtpSettings) verificationSender() (backend.EmailVerificationSender, err
 }
 
 type steamSettings struct {
-	Enabled  bool                               `json:"enabled"`
-	AppID    uint32                             `json:"app_id"`
-	WebKey   string                             `json:"web_key"`
-	Products map[string]backend.PlatformProduct `json:"products"`
+	Enabled                bool                                        `json:"enabled"`
+	Sandbox                bool                                        `json:"sandbox"`
+	AppID                  uint32                                      `json:"app_id"`
+	WebKey                 string                                      `json:"web_key"`
+	Products               map[string]backend.PlatformProduct          `json:"products"`
+	Subscriptions          map[string]backend.PlatformSubscriptionPlan `json:"subscriptions"`
+	ReconciliationFrom     time.Time                                   `json:"reconciliation_from"`
+	ReconciliationInterval duration                                    `json:"reconciliation_interval"`
 }
 
 func (s steamSettings) platforms() ([]backend.PlatformConfig, error) {
 	if !s.Enabled {
 		return nil, nil
 	}
-	steam, err := backend.NewSteamVerifier(strconv.FormatUint(uint64(s.AppID), 10), s.WebKey)
+	app := strconv.FormatUint(uint64(s.AppID), 10)
+	steam, err := backend.NewSteamVerifierForEnvironment(app, s.WebKey, s.Sandbox)
 	if err != nil {
 		return nil, errors.New("Steam requires a valid application ID and Web API key")
 	}
 	if err := backend.ValidatePlatformProducts(s.Products); err != nil {
 		return nil, errors.New("invalid Steam catalogue price, currency or reward")
 	}
-	config := backend.PlatformConfig{Key: "steam", IdentityVerifier: steam, OrderVerifier: steam, Products: s.Products}
+	if err := backend.ValidatePlatformSubscriptionPlans(s.Subscriptions); err != nil {
+		return nil, errors.New("invalid Steam subscription plan")
+	}
+	for key := range s.Subscriptions {
+		sku, parseErr := strconv.ParseUint(key, 10, 32)
+		if _, duplicate := s.Products[key]; duplicate || parseErr != nil || sku == 0 || key != strconv.FormatUint(sku, 10) {
+			return nil, errors.New("Steam subscriptions require unique numeric product IDs")
+		}
+	}
+	interval := time.Duration(s.ReconciliationInterval)
+	if interval == 0 {
+		interval = time.Minute
+	}
+	report := backend.PlatformReportConfig{Provider: steam, StartAt: s.ReconciliationFrom, PollInterval: interval}
+	if err := report.Validate(); err != nil {
+		return nil, errors.New("invalid Steam reconciliation interval or start date")
+	}
+	scope := app
+	if s.Sandbox {
+		scope = "sandbox-" + app
+	}
+	config := backend.PlatformConfig{Key: "steam", CommerceScope: scope,
+		IdentityVerifier: steam, OrderVerifier: steam, RefundRequester: steam,
+		AgreementProvider: steam, Products: s.Products, Subscriptions: s.Subscriptions, Report: report}
 	if len(s.Products) > 0 {
 		config.PurchaseVerifier = steam
 	}

@@ -90,6 +90,11 @@ func (a *API) RunMaintenance(ctx context.Context) {
 	}
 
 	var workers sync.WaitGroup
+	for _, config := range a.platforms {
+		if config.Report.Provider != nil || config.RefundRequester != nil || config.AgreementProvider != nil {
+			workers.Go(func() { a.runPlatformMaintenance(ctx, config) })
+		}
+	}
 	for _, job := range jobs {
 		workers.Go(func() {
 			runMaintenanceJob(ctx, job.wake, func(work context.Context) {

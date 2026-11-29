@@ -774,6 +774,72 @@ CREATE TABLE platform_purchase_reversals (
     CHECK ((status = 'recovered') = (recovered_at IS NOT NULL))
 );
 
+CREATE TABLE platform_unfulfilled_reversals (
+    provider_key VARCHAR(24) COLLATE "C" NOT NULL,
+    order_id VARCHAR(64) COLLATE "C" NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('refund', 'chargeback')),
+    evidence_hash BYTEA NOT NULL CHECK (octet_length(evidence_hash) = 32),
+    confirmed_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
+    PRIMARY KEY (provider_key, order_id)
+);
+
+CREATE TABLE platform_refund_requests (
+    provider_key VARCHAR(24) COLLATE "C" NOT NULL,
+    order_id VARCHAR(64) COLLATE "C" NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('pending', 'confirmed', 'declined', 'evidence_mismatch')),
+    requested_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
+    updated_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
+    next_attempt_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
+    attempt_count INTEGER NOT NULL DEFAULT 0 CHECK (attempt_count BETWEEN 0 AND 64),
+    submitted_at TIMESTAMPTZ(6),
+    lease_key TEXT,
+    lease_until TIMESTAMPTZ(6),
+    PRIMARY KEY (provider_key, order_id),
+    FOREIGN KEY (provider_key, order_id) REFERENCES platform_purchases (provider_key, order_id),
+    CHECK ((lease_key IS NULL) = (lease_until IS NULL)),
+    CHECK (status = 'pending' OR lease_key IS NULL)
+);
+CREATE INDEX platform_refund_requests_pending ON platform_refund_requests (provider_key, next_attempt_at, order_id) WHERE status = 'pending';
+
+CREATE TABLE platform_subscriptions (
+    provider_key VARCHAR(24) COLLATE "C" NOT NULL,
+    subscription_id VARCHAR(64) COLLATE "C" NOT NULL,
+    account_id VARCHAR(64) COLLATE "C" NOT NULL,
+    product_key VARCHAR(64) COLLATE "C" NOT NULL,
+    external_owner_hash BYTEA NOT NULL CHECK (octet_length(external_owner_hash) IN (0, 32)),
+    currency VARCHAR(3) COLLATE "C" NOT NULL,
+    amount BIGINT NOT NULL CHECK (amount > 0),
+    entitlement VARCHAR(64) COLLATE "C" NOT NULL,
+    period_unit TEXT NOT NULL CHECK (period_unit IN ('day', 'week', 'month', 'year')),
+    period_count INTEGER NOT NULL CHECK (period_count > 0),
+    billing_status TEXT NOT NULL DEFAULT 'unknown' CHECK (billing_status IN ('unknown', 'active', 'canceled', 'processing')),
+    billing_updated_at TIMESTAMPTZ(6),
+    updated_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
+    created_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
+    agreement_check_due_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
+    PRIMARY KEY (provider_key, subscription_id)
+);
+CREATE INDEX platform_subscriptions_recent ON platform_subscriptions (created_at DESC, provider_key DESC, subscription_id DESC);
+CREATE INDEX platform_subscriptions_account_recent ON platform_subscriptions (account_id, created_at DESC, provider_key DESC, subscription_id DESC);
+CREATE INDEX platform_subscriptions_provider_recent ON platform_subscriptions (provider_key, created_at DESC, subscription_id DESC);
+CREATE INDEX platform_subscription_agreement_due ON platform_subscriptions (provider_key, agreement_check_due_at) WHERE octet_length(external_owner_hash) = 32;
+
+CREATE TABLE platform_subscription_payments (
+    provider_key VARCHAR(24) COLLATE "C" NOT NULL,
+    transaction_id VARCHAR(64) COLLATE "C" NOT NULL,
+    subscription_id VARCHAR(64) COLLATE "C" NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('paid', 'refund', 'chargeback')),
+    period_start TIMESTAMPTZ(6) NOT NULL,
+    period_end TIMESTAMPTZ(6) NOT NULL CHECK (period_end > period_start),
+    updated_at TIMESTAMPTZ(6) NOT NULL,
+    PRIMARY KEY (provider_key, transaction_id),
+    FOREIGN KEY (provider_key, subscription_id) REFERENCES platform_subscriptions (provider_key, subscription_id)
+);
+CREATE INDEX platform_subscription_payment_period ON platform_subscription_payments
+    (provider_key, subscription_id, period_start DESC, period_end DESC, transaction_id DESC);
+CREATE INDEX platform_subscription_paid_window ON platform_subscription_payments
+    (provider_key, subscription_id, period_end, period_start) WHERE state = 'paid';
+
 CREATE TABLE trade_offers (
     id VARCHAR(64) COLLATE "C" PRIMARY KEY CHECK (octet_length(id) = char_length(id)),
     seller_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(seller_id) = char_length(seller_id)),
@@ -1489,3 +1555,45 @@ CREATE TRIGGER astra_presence_wake AFTER INSERT OR UPDATE OR DELETE ON presence_
     FOR EACH ROW EXECUTE FUNCTION astra_notify_presence();
 CREATE TRIGGER astra_presence_wake AFTER INSERT OR UPDATE OR DELETE ON presence_follows
     FOR EACH ROW EXECUTE FUNCTION astra_notify_presence();
+
+CREATE TABLE platform_commerce_scopes (
+    provider_key varchar(24) PRIMARY KEY,
+    commerce_scope varchar(96) NOT NULL
+);
+
+CREATE TABLE platform_report_sources (
+    provider_key varchar(24) PRIMARY KEY,
+    cursor_at timestamptz NOT NULL,
+    claim text NOT NULL DEFAULT '',
+    lease_until timestamptz NOT NULL DEFAULT '-infinity',
+    next_poll_at timestamptz NOT NULL DEFAULT '-infinity',
+    last_checked_at timestamptz,
+    last_success_at timestamptz,
+    last_error text NOT NULL DEFAULT ''
+);
+
+CREATE TABLE platform_report_entries (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    provider_key varchar(24) NOT NULL REFERENCES platform_report_sources(provider_key),
+    transaction_id varchar(64) NOT NULL,
+    order_id varchar(64) NOT NULL,
+    subscription_id varchar(64) NOT NULL,
+    source_status varchar(64) NOT NULL,
+    source_at timestamptz NOT NULL,
+    evidence_hash bytea NOT NULL CHECK (octet_length(evidence_hash) = 32),
+    evidence jsonb NOT NULL,
+    state text NOT NULL DEFAULT 'pending' CHECK (state IN ('pending','open','resolved')),
+    outcome varchar(64) NOT NULL DEFAULT 'pending',
+    was_issue boolean NOT NULL DEFAULT false,
+    attempts integer NOT NULL DEFAULT 0,
+    retry_at timestamptz NOT NULL DEFAULT '-infinity',
+    first_seen_at timestamptz NOT NULL DEFAULT statement_timestamp(),
+    updated_at timestamptz NOT NULL DEFAULT statement_timestamp(),
+    UNIQUE(provider_key,transaction_id,source_at,source_status,evidence_hash)
+);
+
+CREATE INDEX platform_report_entries_retry ON platform_report_entries(provider_key,retry_at,id)
+    WHERE state IN ('pending','open');
+CREATE INDEX platform_report_entries_issues ON platform_report_entries(id DESC) WHERE was_issue;
+CREATE INDEX platform_report_entries_open_issue ON platform_report_entries(provider_key,transaction_id,source_at)
+    WHERE state = 'open';

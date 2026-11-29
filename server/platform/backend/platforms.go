@@ -8,6 +8,7 @@ import (
 	"maps"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/credentials"
@@ -28,6 +29,10 @@ type PlatformPurchaseVerifier interface {
 // PlatformOrderVerifier reads merchant settlement status for a fulfilled order.
 type PlatformOrderVerifier interface {
 	VerifyOrder(context.Context, string) (VerifiedPlatformOrder, error)
+}
+
+type PlatformRefundRequester interface {
+	RequestRefund(context.Context, string) error
 }
 
 type PlatformOrderState string
@@ -61,11 +66,16 @@ type PlatformProduct struct {
 }
 
 type PlatformConfig struct {
-	Key              string
-	IdentityVerifier PlatformIdentityVerifier
-	PurchaseVerifier PlatformPurchaseVerifier
-	OrderVerifier    PlatformOrderVerifier
-	Products         map[string]PlatformProduct
+	Key               string
+	CommerceScope     string
+	IdentityVerifier  PlatformIdentityVerifier
+	PurchaseVerifier  PlatformPurchaseVerifier
+	OrderVerifier     PlatformOrderVerifier
+	RefundRequester   PlatformRefundRequester
+	AgreementProvider PlatformAgreementProvider
+	Products          map[string]PlatformProduct
+	Subscriptions     map[string]PlatformSubscriptionPlan
+	Report            PlatformReportConfig
 }
 
 type PlatformReceipt struct {
@@ -81,7 +91,9 @@ func (a *API) registerPlatforms(configs []PlatformConfig) error {
 	platforms := make(map[string]PlatformConfig, len(configs))
 	for _, config := range configs {
 		if _, exists := platforms[config.Key]; exists || !ValidKey(config.Key, 24) ||
-			config.IdentityVerifier == nil && config.PurchaseVerifier == nil && config.OrderVerifier == nil ||
+			config.IdentityVerifier == nil && config.PurchaseVerifier == nil && config.OrderVerifier == nil &&
+				config.AgreementProvider == nil && config.Report.Provider == nil ||
+			config.RefundRequester != nil && config.OrderVerifier == nil ||
 			(config.PurchaseVerifier != nil) != (len(config.Products) > 0) {
 			return ErrInvalid
 		}
@@ -89,10 +101,56 @@ func (a *API) registerPlatforms(configs []PlatformConfig) error {
 			return err
 		}
 		config.Products = maps.Clone(config.Products)
+		if err := ValidatePlatformSubscriptionPlans(config.Subscriptions); err != nil {
+			return err
+		}
+		for key := range config.Subscriptions {
+			if _, exists := config.Products[key]; exists {
+				return ErrInvalid
+			}
+		}
+		if err := config.Report.validate(); err != nil {
+			return err
+		}
+		if config.CommerceScope != "" && !ValidKey(config.CommerceScope, 96) {
+			return ErrInvalid
+		}
+		config.Subscriptions = maps.Clone(config.Subscriptions)
 		platforms[config.Key] = config
 	}
 	a.platforms = platforms
 	return nil
+}
+
+func (a *API) bindPlatformCommerceScopes() error {
+	for _, config := range a.platforms {
+		if config.PurchaseVerifier == nil && config.OrderVerifier == nil &&
+			config.AgreementProvider == nil && config.Report.Provider == nil {
+			continue
+		}
+		scope := config.CommerceScope
+		if scope == "" {
+			scope = config.Key
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+		err := a.store.bindPlatformCommerceScope(ctx, config.Key, scope)
+		cancel()
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Store) bindPlatformCommerceScope(ctx context.Context, provider, scope string) error {
+	var owner string
+	err := s.db.QueryRowContext(ctx, `INSERT INTO platform_commerce_scopes(provider_key,commerce_scope)
+		VALUES($1,$2) ON CONFLICT (provider_key) DO UPDATE SET commerce_scope = EXCLUDED.commerce_scope
+		WHERE platform_commerce_scopes.commerce_scope = EXCLUDED.commerce_scope RETURNING commerce_scope`, provider, scope).Scan(&owner)
+	if IsMissing(err) {
+		return errors.New("platform merchant scope does not match this database")
+	}
+	return err
 }
 
 // ValidatePlatformProducts checks currency, amount and the in-game reward for each purchase.
@@ -214,15 +272,30 @@ func (s *Store) platformLogin(ctx context.Context, provider, external string) (S
 }
 
 func (s *Store) redeemPlatformPurchase(ctx context.Context, config PlatformConfig, purchase VerifiedPurchase, account, character string) (PlatformReceipt, error) {
+	if _, isSubscription := config.Subscriptions[purchase.Product]; isSubscription {
+		return PlatformReceipt{}, ErrForbidden
+	}
 	if err := s.ownsCharacter(ctx, account, character); err != nil {
 		return PlatformReceipt{}, err
 	}
 	return InTx(ctx, s, func(tx *sql.Tx) (PlatformReceipt, error) {
+		if err := lockPlatformOrder(ctx, tx, config.Key, purchase.Order); err != nil {
+			return PlatformReceipt{}, err
+		}
 		if err := lockAccounts(ctx, tx, account); err != nil {
 			return PlatformReceipt{}, err
 		}
 		if err := checkPlatformPurchaseOwner(ctx, tx, config.Key, account, purchase); err != nil {
 			return PlatformReceipt{}, err
+		}
+		var reversed bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM platform_purchase_reversals
+			WHERE provider_key = $1 AND order_id = $2 UNION ALL SELECT 1 FROM platform_unfulfilled_reversals
+			WHERE provider_key = $1 AND order_id = $2)`, config.Key, purchase.Order).Scan(&reversed); err != nil {
+			return PlatformReceipt{}, err
+		}
+		if reversed {
+			return PlatformReceipt{}, errPlatformOrderReversed
 		}
 		out := PlatformReceipt{Provider: config.Key, Order: purchase.Order}
 		var previous, currency string
@@ -234,14 +307,6 @@ func (s *Store) redeemPlatformPurchase(ctx context.Context, config PlatformConfi
 			if previous != account || out.Character != character || out.Product != purchase.Product ||
 				amount != purchase.Amount || currency != purchase.Currency {
 				return PlatformReceipt{}, ErrConflict
-			}
-			var reversed bool
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM platform_purchase_reversals
-				WHERE provider_key = $1 AND order_id = $2)`, config.Key, purchase.Order).Scan(&reversed); err != nil {
-				return PlatformReceipt{}, err
-			}
-			if reversed {
-				return PlatformReceipt{}, errPlatformOrderReversed
 			}
 			return out, nil
 		}

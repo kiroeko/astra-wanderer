@@ -222,6 +222,9 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 	if err := api.registerPlatforms(options.Platforms); err != nil {
 		return nil, err
 	}
+	if err := api.bindPlatformCommerceScopes(); err != nil {
+		return nil, err
+	}
 	rooms.store = store
 	rooms.events = options.Events
 	api.registerAccountRoutes()
@@ -254,6 +257,8 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 	api.registerGuildRoutes()
 	api.registerTournamentRoutes()
 	api.registerPlatformRoutes()
+	api.registerSubscriptionRoutes()
+	api.registerPlatformReportRoutes()
 	api.handle("GET /healthz", func(w http.ResponseWriter, _ *http.Request) error {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 		return nil

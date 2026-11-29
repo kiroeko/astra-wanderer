@@ -45,39 +45,41 @@ type AccountExportProfile struct {
 // AccountExport is the portable v1 player-data snapshot. Each collection has
 // an explicit SQL projection so storage columns added later stay private.
 type AccountExport struct {
-	FormatVersion      uint32               `json:"format_version"`
-	ExportedAt         time.Time            `json:"exported_at"`
-	Account            AccountExportProfile `json:"account"`
-	PlatformIdentities []json.RawMessage    `json:"platform_identities"`
-	Characters         []json.RawMessage    `json:"characters"`
-	StorageObjects     []json.RawMessage    `json:"storage_objects"`
-	SaveSlots          []json.RawMessage    `json:"save_slots"`
-	Worlds             []json.RawMessage    `json:"worlds"`
-	Wallets            []json.RawMessage    `json:"wallets"`
-	Items              []json.RawMessage    `json:"items"`
-	AssetLedger        []json.RawMessage    `json:"asset_ledger"`
-	RoomRewards        []json.RawMessage    `json:"room_rewards"`
-	PlatformPurchases  []json.RawMessage    `json:"platform_purchases"`
-	Trades             []json.RawMessage    `json:"trades"`
-	LeaderboardScores  []json.RawMessage    `json:"leaderboard_scores"`
-	ScoreboardEntries  []json.RawMessage    `json:"scoreboard_entries"`
-	TournamentEntries  []json.RawMessage    `json:"tournament_entries"`
-	Friends            []json.RawMessage    `json:"friends"`
-	FriendRequests     []json.RawMessage    `json:"friend_requests"`
-	BlockedAccounts    []json.RawMessage    `json:"blocked_accounts"`
-	GuildMemberships   []json.RawMessage    `json:"guild_memberships"`
-	GuildInvites       []json.RawMessage    `json:"guild_invites"`
-	GuildApplications  []json.RawMessage    `json:"guild_applications"`
-	GuildBans          []json.RawMessage    `json:"guild_bans"`
-	PartyMemberships   []json.RawMessage    `json:"party_memberships"`
-	PartyInvites       []json.RawMessage    `json:"party_invites"`
-	PartyJoinRequests  []json.RawMessage    `json:"party_join_requests"`
-	PartyData          []json.RawMessage    `json:"party_data"`
-	Messages           []json.RawMessage    `json:"messages"`
-	Notifications      []json.RawMessage    `json:"notifications"`
-	PresenceStatuses   []json.RawMessage    `json:"presence_statuses"`
-	PresenceFollows    []json.RawMessage    `json:"presence_follows"`
-	GameData           json.RawMessage      `json:"game_data,omitempty"`
+	FormatVersion         uint32               `json:"format_version"`
+	ExportedAt            time.Time            `json:"exported_at"`
+	Account               AccountExportProfile `json:"account"`
+	PlatformIdentities    []json.RawMessage    `json:"platform_identities"`
+	Characters            []json.RawMessage    `json:"characters"`
+	StorageObjects        []json.RawMessage    `json:"storage_objects"`
+	SaveSlots             []json.RawMessage    `json:"save_slots"`
+	Worlds                []json.RawMessage    `json:"worlds"`
+	Wallets               []json.RawMessage    `json:"wallets"`
+	Items                 []json.RawMessage    `json:"items"`
+	AssetLedger           []json.RawMessage    `json:"asset_ledger"`
+	RoomRewards           []json.RawMessage    `json:"room_rewards"`
+	PlatformPurchases     []json.RawMessage    `json:"platform_purchases"`
+	PlatformSubscriptions []json.RawMessage    `json:"platform_subscriptions"`
+	SubscriptionPayments  []json.RawMessage    `json:"platform_subscription_payments"`
+	Trades                []json.RawMessage    `json:"trades"`
+	LeaderboardScores     []json.RawMessage    `json:"leaderboard_scores"`
+	ScoreboardEntries     []json.RawMessage    `json:"scoreboard_entries"`
+	TournamentEntries     []json.RawMessage    `json:"tournament_entries"`
+	Friends               []json.RawMessage    `json:"friends"`
+	FriendRequests        []json.RawMessage    `json:"friend_requests"`
+	BlockedAccounts       []json.RawMessage    `json:"blocked_accounts"`
+	GuildMemberships      []json.RawMessage    `json:"guild_memberships"`
+	GuildInvites          []json.RawMessage    `json:"guild_invites"`
+	GuildApplications     []json.RawMessage    `json:"guild_applications"`
+	GuildBans             []json.RawMessage    `json:"guild_bans"`
+	PartyMemberships      []json.RawMessage    `json:"party_memberships"`
+	PartyInvites          []json.RawMessage    `json:"party_invites"`
+	PartyJoinRequests     []json.RawMessage    `json:"party_join_requests"`
+	PartyData             []json.RawMessage    `json:"party_data"`
+	Messages              []json.RawMessage    `json:"messages"`
+	Notifications         []json.RawMessage    `json:"notifications"`
+	PresenceStatuses      []json.RawMessage    `json:"presence_statuses"`
+	PresenceFollows       []json.RawMessage    `json:"presence_follows"`
+	GameData              json.RawMessage      `json:"game_data,omitempty"`
 }
 
 // AccountExportGameData selects the application's approved owned data from
@@ -218,6 +220,13 @@ func (export *AccountExport) sections() []accountExportSection {
 			p.gold, p.item_key, p.quantity, p.amount::text AS amount, p.currency FROM platform_purchases p
 			JOIN characters c ON c.id = p.character_id WHERE p.account_id = $1 AND c.account_id = $1
 			ORDER BY p.provider_key, p.order_id`},
+		{"platform_subscriptions", &export.PlatformSubscriptions, `SELECT provider_key, subscription_id, product_key, currency,
+			amount::text AS amount, entitlement, period_unit, period_count, billing_status, billing_updated_at, created_at, updated_at
+			FROM platform_subscriptions WHERE account_id = $1 ORDER BY provider_key, subscription_id`},
+		{"platform_subscription_payments", &export.SubscriptionPayments, `SELECT p.provider_key, p.subscription_id, p.transaction_id,
+			p.state, p.period_start, p.period_end, p.updated_at FROM platform_subscription_payments p
+			JOIN platform_subscriptions s USING (provider_key, subscription_id)
+			WHERE s.account_id = $1 ORDER BY p.provider_key, p.subscription_id, p.period_start, p.transaction_id`},
 		{"trades", &export.Trades, `SELECT t.id, t.seller_id, t.buyer_id, t.item_key, t.quantity::text AS quantity,
 			t.price::text AS price, t.status, t.created_at, t.expires_at FROM trade_offers t JOIN (
 				SELECT f.id FROM characters c JOIN trade_offers f ON f.seller_id = c.id WHERE c.account_id = $1

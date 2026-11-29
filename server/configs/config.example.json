@@ -47,9 +47,12 @@
   },
   "steam": {
     "enabled": false,
+    "sandbox": false,
     "app_id": 0,
     "web_key": "",
-    "products": {}
+    "products": {},
+    "subscriptions": {},
+    "reconciliation_interval": "1m"
   },
   "network": {
     "poll_interval": "2ms",

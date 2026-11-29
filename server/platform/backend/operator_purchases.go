@@ -25,6 +25,8 @@ type operatorPurchase struct {
 	LedgerID     string                    `json:"ledger_id,omitempty"`
 	CanReconcile bool                      `json:"reconciliation_available,omitempty"`
 	Reversal     *platformPurchaseReversal `json:"reversal,omitempty"`
+	CanRefund    bool                      `json:"refund_available,omitempty"`
+	Refund       *platformRefundRequest    `json:"refund_request,omitempty"`
 }
 
 type operatorPurchasePage struct {
@@ -113,6 +115,7 @@ func (a *API) registerOperatorPurchaseRoutes() {
 	a.operator("GET "+path, "purchases.read", a.listOperatorPurchases)
 	a.operator("GET "+path+"/{provider}/{order}", "purchases.read", a.operatorPurchaseDetail)
 	a.operator("POST "+path+"/{provider}/{order}/reconcile", reconcilePlatformPurchasePermission, a.reconcileOperatorPlatformPurchase)
+	a.operator("POST "+path+"/{provider}/{order}/refund", refundPlatformPurchasePermission, a.requestOperatorPlatformRefund)
 }
 
 func (a *API) listOperatorPurchases(w http.ResponseWriter, r *http.Request, _ Identity) error {
@@ -205,17 +208,35 @@ func (a *API) operatorPurchaseDetail(w http.ResponseWriter, r *http.Request, _ I
 		return ErrInvalid
 	}
 	var entry operatorPurchase
-	err := a.store.db.QueryRowContext(r.Context(), `SELECT `+operatorPurchaseColumns+`, COALESCE(l.id::text, '')
+	var reversal platformPurchaseReversal
+	var refund platformRefundRequest
+	var confirmedAt, requestedAt, updatedAt *time.Time
+	err := a.store.db.QueryRowContext(r.Context(), `SELECT `+operatorPurchaseColumns+`, COALESCE(l.id::text, ''),
+			COALESCE(r.kind, ''), COALESCE(r.status, ''), r.confirmed_at, r.recovered_at,
+			COALESCE(f.status, ''), f.requested_at, f.updated_at
 		FROM platform_purchases p LEFT JOIN asset_ledger l ON l.character_id = p.character_id AND l.source = 'purchase'
 			AND l.receipt_id = p.provider_key || '/' || p.order_id
-		WHERE p.provider_key = $1 AND p.order_id = $2`, provider, order).Scan(append(entry.fields(), &entry.LedgerID)...)
+		LEFT JOIN platform_purchase_reversals r ON r.provider_key = p.provider_key AND r.order_id = p.order_id
+		LEFT JOIN platform_refund_requests f ON f.provider_key = p.provider_key AND f.order_id = p.order_id
+		WHERE p.provider_key = $1 AND p.order_id = $2`, provider, order).Scan(append(entry.fields(), &entry.LedgerID,
+		&reversal.Kind, &reversal.Status, &confirmedAt, &reversal.RecoveredAt, &refund.Status, &requestedAt, &updatedAt)...)
 	if IsMissing(err) {
 		return ErrNotFound
 	}
 	if err != nil {
 		return err
 	}
-	entry.Reversal, err = readPlatformPurchaseReversal(r.Context(), a.store.db, provider, order)
-	entry.CanReconcile = a.platforms[provider].OrderVerifier != nil
-	return Respond(w, entry, err)
+	if confirmedAt != nil {
+		reversal.ConfirmedAt = *confirmedAt
+		entry.Reversal = &reversal
+	}
+	if requestedAt != nil {
+		refund.RequestedAt, refund.UpdatedAt = *requestedAt, *updatedAt
+		entry.Refund = &refund
+	}
+	config := a.platforms[provider]
+	entry.CanReconcile = config.OrderVerifier != nil || entry.Reversal != nil
+	entry.CanRefund = config.RefundRequester != nil && config.OrderVerifier != nil && entry.Reversal == nil &&
+		(entry.Refund == nil || entry.Refund.Status == platformRefundDeclined || entry.Refund.Status == platformRefundEvidenceMismatch)
+	return Respond(w, entry, nil)
 }

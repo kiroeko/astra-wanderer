@@ -33,14 +33,14 @@ Nakama 自带的签名校验、社交 HTTP 适配器和商店请求代码在固�
 | Facebook Instant | 验证签名付款数据并转换为一次性购买记录。 | 按渠道。使用独立付款测试数据验证签名与交易标识。[付款验证][facebook-pay] |
 | Samsung Galaxy Store | 通过 purchase ID 查收据和状态，配置及返回都提供包名时再比对包名。 | 按渠道。当前登记的是一次性购买，不能据此计入 Samsung 订阅或通知。[Samsung 查单][samsung] |
 | 命名 Go IAP 提供器 | 独立于身份提供器。注册时检查唯一名称和存储代码，预留内置商店名/代码。可返回多笔购买或订阅，支持可信 Go 调用传入覆盖参数。还可登记通知端点。 | Astra 可独立注册单笔验单。验单方可证明订单对应同渠道绑定的身份或直接证明 Astra 账号归属。双宿主验证仅登记购买能力的渠道可以安全发货，缺少或冲突的订单归属会拒绝。多笔验单、只验证、订阅及渠道状态通知按发行需求扩展。[Astra 回归](../../../server/platform/backend/platform_capabilities_test.go) · [接口约定][provider-types] · [注册校验][iap-registry] · [多笔验证与去重][generic-buy] |
-| Astra Steam | Nakama 该版本未提供内置 Steam IAP 验证 RPC。Astra 使用 `QueryTxn` 查询已存在的订单，发货要求状态成功、单商品且数量为 1，校验 Steam 账户、角色归属、含税金额及货币。 | 发货回执与资产共用事务，重复兑换只发一次。运营可复核已发货订单，对渠道证实的退款或拒付保留结果并追回游戏资产。付款创建和完成、玩家购买历史以及定时账单对账按发行流程跟踪。[Astra 适配器](../../../server/platform/backend/steam.go) · [订单运营](../BACKEND.md#运营渠道订单) · [C# 入口](../../../client/network/Astra.Network/BackendClient.Platform.cs) |
+| Astra Steam | Nakama 该版本未提供内置 Steam IAP 验证 RPC。Astra 用 `QueryTxn` 核验单商品订单，运营可以发起整单退款。订阅的付款证据由 `GetReport` 自动同步，协议可查询或取消续费。 | 发货、退款补偿和账期各用持久记录抗重复。运营台可查退款请求、订阅付款和对账差异。订阅的购买授权按发行流程接入 Steam。 [退款与权益对账](../COMMERCE.md) · [C# 入口](../../../client/network/Astra.Network/BackendClient.Platform.cs) |
 
 ## 通知与对账能保证什么
 
 - **Apple。** 处理订阅、续订、到期、续费状态变更及退款等通知。一次性购买退款分支能更新购买记录并触发可选回调。这个提交的 Apple **订阅退款**分支构造退款结果后调用订阅回调，该分支中未见通常使用的 `upsertSubscription`。对自己的服务应明确分别验收“收到通知”“权益查询已变化”“补偿入账已完成”。[订阅分支][apple-events] · [两条退款路径][apple-refund]
 - **Google。** 订阅通知将部分类型映射为订阅、续订、到期和取消。作废通知再区分订阅与一次性购买，向 Play 查询后更新相应记录。普通 `OneTimeProductNotification` 分支在固定版本中显式留空。`refund_check_period_min` 已弃用，未找到由该字段驱动的退款轮询任务。[通知分支][google-notice] · [作废订单处理][google-void] · [弃用字段][deprecated]
 - **自定义商店。** 应用负责验证通知原文、头部及查询参数。宿主能消费多条规范化更新，订阅按原始交易 ID 查找，单笔购买通知只处理退款。跨商店 ID 冲突、缺少归属、数据库失败及业务回调失败有不同处理。框架具备 upsert 和回调，不能由此推出重复通知下游戏奖励只执行一次或旧通知永远无法覆盖新状态。[上游通知处理][generic-notice] · [订阅状态写入][sub-store]
-- **Astra Steam。** 兑换时发现退款会拒绝发货。运营可通过单笔渠道结算证据复核原始发货记录，持久登记退款或拒付，并原子追回原先发放的金币和物品。现有测试覆盖双宿主重试、冲销状态单向保留、拒付后的待处理资产和审计失败回滚。真实 Steam 测试应用及全量账单需由发行侧提供。[订单协议](../BACKEND.md#运营渠道订单) · [PostgreSQL 回归](../../../server/platform/backend/platform_refunds_postgres_test.go)
+- **Astra Steam。** 已退款或拒付的凭证阻止发货，已发货订单可原子追回金币和物品。订阅每次扣款单独登记付费窗口和撤销状态。自动对账支持跨宿主恢复和同秒证据修正。渠道回归使用模拟商户，真实 Steam 沙箱需要发行凭据。[订单与订阅协议](../COMMERCE.md) · [PostgreSQL 对账回归](../../../server/platform/backend/platform_reports_postgres_test.go)
 
 ## 可执行的验收边界
 

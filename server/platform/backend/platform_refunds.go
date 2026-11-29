@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/json"
 	"net/http"
 	"time"
 
@@ -70,6 +71,83 @@ func (p fulfilledPlatformPurchase) matches(order string, proof VerifiedPurchase)
 		bytes.Equal(p.ownerHash, platformOwnerHash(proof.ExternalAccountID))
 }
 
+func readFulfilledPlatformPurchase(ctx context.Context, tx rowQuery, provider, order string) (fulfilledPlatformPurchase, error) {
+	var purchase fulfilledPlatformPurchase
+	err := tx.QueryRowContext(ctx, `SELECT account_id, character_id, product_key, currency, external_owner_hash,
+		amount, gold, item_key, quantity FROM platform_purchases WHERE provider_key = $1 AND order_id = $2`, provider, order).
+		Scan(&purchase.account, &purchase.character, &purchase.product, &purchase.currency, &purchase.ownerHash,
+			&purchase.amount, &purchase.gold, &purchase.item.Key, &purchase.item.Quantity)
+	return purchase, err
+}
+
+func lockPlatformOrder(ctx context.Context, tx *sql.Tx, provider, order string) error {
+	_, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "platform-order:"+provider+"/"+order)
+	return err
+}
+
+func (order VerifiedPlatformOrder) validSettlement() bool {
+	p := order.Purchase
+	return (order.State == PlatformOrderPaid || order.State == PlatformOrderRefunded || order.State == PlatformOrderChargedBack) &&
+		ValidKey(p.Order, 64) && ValidKey(p.Product, 64) && validCurrency(p.Currency) && p.Amount > 0 &&
+		(ValidKey(p.ExternalAccountID, 96) && p.AccountID == "" || ValidKey(p.AccountID, 64) && p.ExternalAccountID == "")
+}
+
+// ApplyPlatformOrderReport applies evidence from a trusted settlement adapter.
+// A reversal reported before delivery remains a fence against a stale paid proof.
+func (s *Store) ApplyPlatformOrderReport(ctx context.Context, provider string, evidence VerifiedPlatformOrder) (platformReconciliation, error) {
+	if !ValidKey(provider, 24) || !evidence.validSettlement() {
+		return platformReconciliation{}, ErrInvalid
+	}
+	order := evidence.Purchase.Order
+	return InTx(ctx, s, func(tx *sql.Tx) (platformReconciliation, error) {
+		if err := lockPlatformOrder(ctx, tx, provider, order); err != nil {
+			return platformReconciliation{}, err
+		}
+		purchase, err := readFulfilledPlatformPurchase(ctx, tx, provider, order)
+		if IsMissing(err) {
+			return recordUnfulfilledPlatformOrder(ctx, tx, provider, evidence)
+		}
+		if err != nil {
+			return platformReconciliation{}, err
+		}
+		if !purchase.matches(order, evidence.Purchase) {
+			return platformReconciliation{Outcome: "mismatch"}, nil
+		}
+		if _, err := tx.ExecContext(ctx, `SELECT id FROM accounts WHERE id = $1 FOR NO KEY UPDATE`, purchase.account); err != nil {
+			return platformReconciliation{}, err
+		}
+		return finishPlatformOrderReconciliation(ctx, tx, provider, order, purchase, evidence.State)
+	})
+}
+
+func recordUnfulfilledPlatformOrder(ctx context.Context, tx *sql.Tx, provider string, evidence VerifiedPlatformOrder) (platformReconciliation, error) {
+	const selectHash = `SELECT evidence_hash FROM platform_unfulfilled_reversals WHERE provider_key = $1 AND order_id = $2`
+	purchase := evidence.Purchase
+	// Persist a digest of the immutable order attributes, without retaining a raw account identifier.
+	raw, err := json.Marshal(purchase)
+	if err != nil {
+		return platformReconciliation{}, err
+	}
+	digest := sha256.Sum256(raw)
+	var existing []byte
+	err = tx.QueryRowContext(ctx, selectHash, provider, purchase.Order).Scan(&existing)
+	if err == nil {
+		if !bytes.Equal(existing, digest[:]) {
+			return platformReconciliation{Outcome: "mismatch"}, nil
+		}
+		return platformReconciliation{Outcome: "unfulfilled_reversed"}, nil
+	}
+	if !IsMissing(err) {
+		return platformReconciliation{}, err
+	}
+	if evidence.State == PlatformOrderPaid {
+		return platformReconciliation{Outcome: "unfulfilled"}, nil
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO platform_unfulfilled_reversals (provider_key, order_id, kind, evidence_hash)
+		VALUES ($1, $2, $3, $4)`, provider, purchase.Order, evidence.State, digest[:])
+	return platformReconciliation{Outcome: "unfulfilled_reversed"}, err
+}
+
 func (a *API) reconcileOperatorPlatformPurchase(w http.ResponseWriter, r *http.Request, actor Identity) error {
 	provider, order := r.PathValue("provider"), r.PathValue("order")
 	if !ValidKey(provider, 24) || !ValidKey(order, 64) || r.URL.RawQuery != "" {
@@ -99,11 +177,7 @@ func (a *API) reconcileOperatorPlatformPurchase(w http.ResponseWriter, r *http.R
 
 func reconcilePlatformPurchase(ctx context.Context, tx *sql.Tx, actor Identity, access [32]byte,
 	provider, order string, verifier PlatformOrderVerifier) (platformReconciliation, error) {
-	var purchase fulfilledPlatformPurchase
-	err := tx.QueryRowContext(ctx, `SELECT account_id, character_id, product_key, currency, external_owner_hash,
-		amount, gold, item_key, quantity FROM platform_purchases WHERE provider_key = $1 AND order_id = $2`, provider, order).
-		Scan(&purchase.account, &purchase.character, &purchase.product, &purchase.currency, &purchase.ownerHash,
-			&purchase.amount, &purchase.gold, &purchase.item.Key, &purchase.item.Quantity)
+	purchase, err := readFulfilledPlatformPurchase(ctx, tx, provider, order)
 	if IsMissing(err) {
 		return platformReconciliation{}, ErrNotFound
 	}
@@ -126,12 +200,14 @@ func reconcilePlatformPurchase(ctx context.Context, tx *sql.Tx, actor Identity, 
 			return platformReconciliation{}, err
 		}
 		state = evidence.State
-		if !purchase.matches(order, evidence.Purchase) ||
-			state != PlatformOrderPaid && state != PlatformOrderRefunded && state != PlatformOrderChargedBack {
+		if !evidence.validSettlement() || !purchase.matches(order, evidence.Purchase) {
 			return platformReconciliation{}, ErrConflict
 		}
 	}
-	// Lock accounts before the order and assets. An order and its evidence outlive the player account.
+	if err := lockPlatformOrder(ctx, tx, provider, order); err != nil {
+		return platformReconciliation{}, err
+	}
+	// Lock accounts in ID order. The receipt and its evidence outlive the buyer.
 	pair := orderedPair(actor.ID, purchase.account)
 	if _, err := tx.ExecContext(ctx, `SELECT id FROM accounts WHERE id IN ($1, $2) ORDER BY id FOR NO KEY UPDATE`,
 		pair.first, pair.second); err != nil {
@@ -143,11 +219,14 @@ func reconcilePlatformPurchase(ctx context.Context, tx *sql.Tx, actor Identity, 
 	if err := lockAccessSession(ctx, tx, actor, access); err != nil {
 		return platformReconciliation{}, err
 	}
-	if _, err := tx.ExecContext(ctx, `SELECT order_id FROM platform_purchases WHERE provider_key = $1 AND order_id = $2 FOR UPDATE`,
-		provider, order); err != nil {
-		return platformReconciliation{}, err
-	}
-	reversal, err = readPlatformPurchaseReversal(ctx, tx, provider, order)
+	return finishPlatformOrderReconciliation(ctx, tx, provider, order, purchase, state)
+}
+
+// The caller holds the order gate and locks any extant owner account before
+// changing the reversal and asset balances in the same transaction.
+func finishPlatformOrderReconciliation(ctx context.Context, tx *sql.Tx, provider, order string,
+	purchase fulfilledPlatformPurchase, state PlatformOrderState) (platformReconciliation, error) {
+	reversal, err := readPlatformPurchaseReversal(ctx, tx, provider, order)
 	if err != nil {
 		return platformReconciliation{}, err
 	}
@@ -157,7 +236,7 @@ func reconcilePlatformPurchase(ctx context.Context, tx *sql.Tx, actor Identity, 
 	if reversal != nil {
 		state = reversal.Kind
 		if reversal.Status != reversalInsufficient {
-			return platformReconciliation{Outcome: "reversed", Reversal: reversal}, nil
+			return platformReconciliation{Outcome: "reversed", Reversal: reversal}, confirmPlatformRefundRequest(ctx, tx, provider, order)
 		}
 	}
 	status, err := recoverPlatformPurchase(ctx, tx, provider+"/"+order, purchase)
@@ -170,7 +249,10 @@ func reconcilePlatformPurchase(ctx context.Context, tx *sql.Tx, actor Identity, 
 		ON CONFLICT (provider_key, order_id) DO UPDATE SET status = EXCLUDED.status, recovered_at = EXCLUDED.recovered_at
 		RETURNING kind, status, confirmed_at, recovered_at`, provider, order, state, status).
 		Scan(&result.Kind, &result.Status, &result.ConfirmedAt, &result.RecoveredAt)
-	return platformReconciliation{Outcome: "reversed", Reversal: &result}, err
+	if err != nil {
+		return platformReconciliation{}, err
+	}
+	return platformReconciliation{Outcome: "reversed", Reversal: &result}, confirmPlatformRefundRequest(ctx, tx, provider, order)
 }
 
 func recoverPlatformPurchase(ctx context.Context, tx *sql.Tx, receipt string, purchase fulfilledPlatformPurchase) (string, error) {
