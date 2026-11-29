@@ -129,7 +129,7 @@ func TestPostgresAccountPurgePreservesSharedState(t *testing.T) {
 		Scan(&departedBalances); err != nil || departedBalances != 0 {
 		t.Fatalf("purge kept %d departed currency balances: %v", departedBalances, err)
 	}
-	if _, err := store.Scoreboards.Submit(ctx, board.ID, target.ID, "score", 5, 0); !errors.Is(err, ErrNotFound) {
+	if _, err := store.Scoreboards.Submit(ctx, board.ID, target.ID, "score", 5, 0); !errors.Is(err, scoreboards.ErrNotFound) {
 		t.Fatalf("deleted score was kept in the retry receipt: %v", err)
 	}
 	var pending pendingReward
