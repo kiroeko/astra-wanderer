@@ -281,9 +281,9 @@ func (a *API) restoreOperatorAccount(ctx context.Context, actor Identity, access
 					return empty, err
 				}
 				account = rand.Text()
-				if err := insertAccount(ctx, tx, Account{ID: account, DisplayName: plan.DisplayName, Email: input.Email, Role: Player},
+				if err := identity.InsertAccount(ctx, tx, Account{ID: account, DisplayName: plan.DisplayName, Email: input.Email, Role: Player},
 					record, "", false); err != nil {
-					return empty, err
+					return empty, DuplicateRecord(err)
 				}
 			} else if err := a.checkAccountImportTarget(ctx, tx, account); err != nil {
 				return empty, err

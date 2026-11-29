@@ -17,3 +17,14 @@ func LockAccounts(ctx context.Context, tx *sql.Tx, orderedIDs ...string) error {
 	}
 	return nil
 }
+
+// InsertAccount writes an account with its previously derived password record.
+func InsertAccount(ctx context.Context, writer interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}, account Account, password []byte, template string, mfaRequired bool) error {
+	_, err := writer.ExecContext(ctx, `INSERT INTO accounts
+		(id, email, username, display_name, password_hash, role, operator_acl_key, operator_mfa_required)
+		VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7, ''), $8)`,
+		account.ID, account.Email, account.Username, account.DisplayName, password, account.Role, template, mfaRequired)
+	return err
+}

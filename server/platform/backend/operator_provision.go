@@ -70,7 +70,7 @@ func (s *Store) provisionAdministrator(ctx context.Context, tx *sql.Tx, requeste
 			return Account{}, err
 		}
 		requested.ID = rand.Text()
-		return requested, insertAccount(ctx, tx, requested, record, "", false)
+		return requested, DuplicateRecord(identity.InsertAccount(ctx, tx, requested, record, "", false))
 	}
 	if err != nil {
 		return Account{}, err

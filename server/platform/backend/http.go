@@ -591,6 +591,10 @@ func (a *API) writeError(w http.ResponseWriter, pattern string, err error) {
 		status, code = http.StatusUnauthorized, "unauthorized"
 	case errors.Is(err, identity.ErrInvalidResetCode):
 		status, code = http.StatusBadRequest, "invalid_reset_code"
+	case errors.Is(err, staff.ErrInvalidInvitation):
+		status, code = http.StatusBadRequest, "invalid_operator_invitation"
+	case errors.Is(err, staff.ErrInvitationMFAUnavailable):
+		status, code = http.StatusServiceUnavailable, "mfa_unavailable"
 	case errors.Is(err, identity.ErrInvalidEmailVerificationCode):
 		status, code = http.StatusBadRequest, "invalid_email_verification_code"
 	case errors.Is(err, identity.ErrOperatorPasswordChange):

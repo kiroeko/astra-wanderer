@@ -8,6 +8,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/staff"
 )
 
 func TestPostgresOperatorAccountSearchPermissionsAndAudit(t *testing.T) {
@@ -73,7 +76,7 @@ func TestPostgresOperatorReissueWhileInvitationIsClaimed(t *testing.T) {
 		t.Fatal(err)
 	}
 	actor := Identity{Account: admin, Scope: "operator"}
-	input := operatorInvitationInput{Username: strings.ToLower(rand.Text()), Email: strings.ToLower(rand.Text()) + "@example.test", DisplayName: "Ops", Role: Operator}
+	input := staff.InvitationInput{Username: strings.ToLower(rand.Text()), Email: strings.ToLower(rand.Text()) + "@example.test", DisplayName: "Ops", Role: Operator}
 	if _, err := store.inviteOperator(ctx, actor, input); err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +115,7 @@ func TestPostgresOperatorReissueWhileInvitationIsClaimed(t *testing.T) {
 		}
 	}
 	claimed := Account{ID: rand.Text(), Username: input.Username, Email: input.Email, DisplayName: input.DisplayName, Role: input.Role}
-	if err := insertAccount(ctx, tx, claimed, credential, "", false); err != nil {
+	if err := identity.InsertAccount(ctx, tx, claimed, credential, "", false); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM operator_invitations WHERE username=$1`, input.Username); err != nil {
@@ -121,11 +124,11 @@ func TestPostgresOperatorReissueWhileInvitationIsClaimed(t *testing.T) {
 	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	if err := <-reissued; !errors.Is(err, ErrConflict) {
+	if err := <-reissued; !errors.Is(err, staff.ErrConflict) {
 		t.Fatalf("reissue after claim: %v", err)
 	}
 	input.Template = "missing-template"
-	if _, err := store.inviteOperator(ctx, actor, input); !errors.Is(err, ErrConflict) {
+	if _, err := store.inviteOperator(ctx, actor, input); !errors.Is(err, staff.ErrConflict) {
 		t.Fatalf("an existing recipient must take precedence over an unknown template: %v", err)
 	}
 

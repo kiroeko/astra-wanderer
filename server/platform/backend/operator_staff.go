@@ -64,11 +64,11 @@ func (a *API) registerOperatorStaff() {
 		if err != nil {
 			return err
 		}
-		page, err := a.store.listOperatorInvitations(r.Context(), after, limit)
+		page, err := staff.ListInvitations(r.Context(), a.store.db, after, limit)
 		return Respond(w, page, err)
 	})
 	a.operator("POST "+invitations, "staff.manage", func(w http.ResponseWriter, r *http.Request, actor Identity) error {
-		var input operatorInvitationInput
+		var input staff.InvitationInput
 		if err := ReadJSON(w, r, &input); err != nil {
 			return err
 		}

@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/base32"
 	"encoding/json"
+	"fmt"
 	"net/http/httptest"
 	"os"
 	"slices"
@@ -65,14 +66,14 @@ func TestPostgresOperatorInvitationsAndRevocationAcrossHosts(t *testing.T) {
 	const templates = "/v1/admin/acl/templates"
 	template := staff.Template{Key: strings.ToLower(rand.Text()), Name: "Read chat", Permissions: []string{"chat.read"}}
 	request(first, "POST", templates, adminSession.AccessToken, template, 201, &template)
-	input := operatorInvitationInput{Username: rand.Text(), Email: strings.ToUpper(address()), DisplayName: "Invited staff", Role: Moderator,
+	input := staff.InvitationInput{Username: rand.Text(), Email: strings.ToUpper(address()), DisplayName: "Invited staff", Role: Moderator,
 		Template: template.Key, MFARequired: true}
 	request(first, "POST", invites, adminGame.AccessToken, input, 403, nil)
 	request(withoutKey, "POST", invites, adminSession.AccessToken, input, 503, nil)
 	invalid := input
 	invalid.Role = Admin
 	request(first, "POST", invites, adminSession.AccessToken, invalid, 400, nil)
-	var old, pending operatorInvitationGrant
+	var old, pending staff.InvitationGrant
 	request(first, "POST", invites, adminSession.AccessToken, input, 201, &old)
 	request(second, "POST", invites, adminSession.AccessToken, input, 201, &pending)
 	if old.Invitation.ID == pending.Invitation.ID || old.Code == pending.Code || pending.Invitation.Email != strings.ToLower(input.Email) ||
@@ -80,10 +81,10 @@ func TestPostgresOperatorInvitationsAndRevocationAcrossHosts(t *testing.T) {
 		t.Fatal("reissue must replace code and reference and normalize email")
 	}
 	request(first, "DELETE", invites+"/"+old.Invitation.ID, adminSession.AccessToken, nil, 404, nil)
-	var pendingPage operatorInvitationPage
+	var pendingPage staff.InvitationPage
 	request(second, "GET", invites, adminSession.AccessToken, nil, 200, &pendingPage)
-	if !slices.ContainsFunc(pendingPage.Invitations, func(item operatorInvitation) bool { return item.ID == pending.Invitation.ID }) ||
-		slices.ContainsFunc(pendingPage.Invitations, func(item operatorInvitation) bool { return item.ID == old.Invitation.ID }) {
+	if !slices.ContainsFunc(pendingPage.Invitations, func(item staff.Invitation) bool { return item.ID == pending.Invitation.ID }) ||
+		slices.ContainsFunc(pendingPage.Invitations, func(item staff.Invitation) bool { return item.ID == old.Invitation.ID }) {
 		t.Fatalf("unexpected pending page: %+v", pendingPage)
 	}
 	password := rand.Text()
@@ -100,6 +101,28 @@ func TestPostgresOperatorInvitationsAndRevocationAcrossHosts(t *testing.T) {
 	}
 	if digest, ok := tokenHash(pending.Code); !ok || !bytes.Equal(stored, digest[:]) {
 		t.Fatal("invitation persisted a value other than its token digest")
+	}
+
+	constraint := "invitation_redeem_fixture_" + strings.ToLower(rand.Text())
+	if _, err := store.db.ExecContext(ctx, fmt.Sprintf(`ALTER TABLE audit_log ADD CONSTRAINT %s
+        CHECK (action <> 'redeem_operator_invitation' OR target <> '%s')`, constraint, pending.Invitation.ID)); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		work, stop := context.WithTimeout(context.Background(), time.Second)
+		defer stop()
+		if _, err := peer.db.ExecContext(work, "ALTER TABLE audit_log DROP CONSTRAINT IF EXISTS "+constraint); err != nil {
+			t.Error(err)
+		}
+	})
+	request(first, "POST", redeem, "", accept(pending.Code), 500, nil)
+	var created bool
+	if err := peer.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM accounts WHERE username = $1)`, pending.Invitation.Username).
+		Scan(&created); err != nil || created {
+		t.Fatalf("failed invitation audit left an account visible on the other host: %v, %v", created, err)
+	}
+	if _, err := peer.db.ExecContext(ctx, "ALTER TABLE audit_log DROP CONSTRAINT "+constraint); err != nil {
+		t.Fatal(err)
 	}
 
 	raw, err := json.Marshal(accept(pending.Code))
@@ -164,7 +187,7 @@ func TestPostgresOperatorInvitationsAndRevocationAcrossHosts(t *testing.T) {
 		t.Fatal(err)
 	}
 	request(second, "POST", redeem, "", accept(pending.Code), 400, nil)
-	if err := store.pruneOperatorInvitations(ctx); err != nil {
+	if err := staff.PruneExpiredInvitations(ctx, store.db); err != nil {
 		t.Fatal(err)
 	}
 	request(first, "DELETE", invites+"/"+pending.Invitation.ID, adminSession.AccessToken, nil, 404, nil)

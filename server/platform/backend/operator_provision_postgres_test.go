@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/staff"
 )
 
 func TestPostgresProvisionAdministrators(t *testing.T) {
@@ -114,8 +115,8 @@ func TestPostgresOperatorStaffWithoutEmail(t *testing.T) {
 	var admin Session
 	request(second, "POST", login, "", credential(root.Username, root.Password), 201, &admin)
 	request(first, "POST", login, "", map[string]string{"email": root.Username, "password": root.Password}, 400, nil)
-	invite := operatorInvitationInput{Username: rand.Text(), DisplayName: "Email-free staff", Role: Operator}
-	var grant operatorInvitationGrant
+	invite := staff.InvitationInput{Username: rand.Text(), DisplayName: "Email-free staff", Role: Operator}
+	var grant staff.InvitationGrant
 	request(first, "POST", invitations, admin.AccessToken, invite, 201, &grant)
 	if grant.Invitation.Username != strings.ToLower(invite.Username) || grant.Invitation.Email != "" {
 		t.Fatalf("unexpected email-free invitation: %+v", grant.Invitation)
