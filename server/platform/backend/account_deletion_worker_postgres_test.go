@@ -4,23 +4,57 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"testing"
 	"time"
 
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
 
 func TestPostgresAccountDeletionRecoversOnAnotherHost(t *testing.T) {
 	first, second := testPostgresStore(t), testPostgresStore(t)
 	ctx := t.Context()
 	interrupted := errors.New("host interrupted during game cleanup")
+	neighbor := roomTestSession(t, ctx, first, Player, "game")
+	world, err := first.openWorld(ctx, neighbor.ID, "purge-fixture", json.RawMessage(`{"visited":true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	clearVisit := func(ctx context.Context, tx *sql.Tx, _ string) error {
+		saved, err := worlds.LockTx(ctx, tx, world.ID)
+		if err != nil {
+			return err
+		}
+		_, err = worlds.SaveTx(ctx, tx, saved, json.RawMessage(`{}`))
+		return err
+	}
+	checkWorld := func(revision uint64, visited bool) {
+		t.Helper()
+		saved, err := second.world(ctx, world.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var state struct{ Visited bool }
+		if err := json.Unmarshal(saved.Data, &state); err != nil || saved.Revision != revision || state.Visited != visited {
+			t.Fatalf("unexpected neighbor's world after cleanup: %+v (%v)", saved, err)
+		}
+	}
 	left := guestTestHost(t, first, func(options *APIOptions) {
 		enableGuestFixture(options)
-		options.PurgeGameData = func(context.Context, *sql.Tx, string) error { return interrupted }
+		options.PurgeGameData = func(ctx context.Context, tx *sql.Tx, account string) error {
+			if err := clearVisit(ctx, tx, account); err != nil {
+				return err
+			}
+			return interrupted
+		}
 	})
-	right := guestTestHost(t, second, enableGuestFixture)
+	right := guestTestHost(t, second, func(options *APIOptions) {
+		enableGuestFixture(options)
+		options.PurgeGameData = clearVisit
+	})
 	sessionKey, deletionKey := guestTestKey(), guestTestKey()
 	session := startGuestFixture(t, ctx, left, sessionKey, "Departing player")
 	guestTestRequest(t, ctx, left, http.MethodDelete, "/v1/accounts/me", session.AccessToken, map[string]string{
@@ -30,6 +64,7 @@ func TestPostgresAccountDeletionRecoversOnAnotherHost(t *testing.T) {
 	if err := left.Config.Handler.(*API).processAccountDeletion(ctx); !errors.Is(err, interrupted) {
 		t.Fatalf("first worker did not fail during cleanup: %v", err)
 	}
+	checkWorld(1, true)
 	worker := right.Config.Handler.(*API)
 	if err := worker.processAccountDeletion(ctx); err != nil {
 		t.Fatal(err)
@@ -53,6 +88,7 @@ func TestPostgresAccountDeletionRecoversOnAnotherHost(t *testing.T) {
 	if status.State != "complete" || status.CompletedAt == nil || status.CompletedAt.Before(status.RequestedAt) {
 		t.Fatalf("receipt after retry: %+v", status)
 	}
+	checkWorld(2, false)
 	var exists bool
 	if err := second.DB().QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM accounts WHERE id = $1)", session.ID).
 		Scan(&exists); err != nil || exists {

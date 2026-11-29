@@ -163,6 +163,72 @@ func TestPostgresPersonalResultAcceptsDuringSlowStoreAndPreservesDecline(t *test
 	checkCount("exploration_drops", 2)
 }
 
+func TestPostgresRetiredWorldResultSkipsDepartingRecipient(t *testing.T) {
+	store := testStore(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	createRecipient := func(name string) backend.Character {
+		t.Helper()
+		account, err := store.CreateAccount(ctx, strings.ToLower(rand.Text())+"@example.test", name, rand.Text(), backend.Player)
+		if err != nil {
+			t.Fatal(err)
+		}
+		character, err := store.CreateCharacter(ctx, account.ID, name, "vanguard", json.RawMessage(`{}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return character
+	}
+	active, departing := createRecipient("Active recipient"), createRecipient("Departing recipient")
+	source := directory.PersonalResultSource{World: rand.Text(), Room: rand.Text(), Host: "testhost",
+		Mode: "forest", Incarnation: rand.Text(), Recoverable: true}
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := store.DB().ExecContext(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO world_states (id,owner_id,mode_key,format_version,state_data,personal) VALUES ($1,$2,$3,1,'{}',true)`,
+		source.World, active.AccountID, source.Mode)
+	exec(`INSERT INTO room_result_retirements (room_id,world_id,mode_key,host_id,holder_incarnation,room_epoch,through_tick)
+		VALUES ($1,$2,$3,$4,$5,2,10)`, source.Room, source.World, source.Mode, source.Host, source.Incarnation)
+	// The tombstone is already committed when cleanup takes the character's write lock.
+	exec(`UPDATE accounts SET deletion_requested_at=clock_timestamp() WHERE id=$1`, departing.AccountID)
+	cleanup, err := store.DB().BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup.Rollback()
+	if err := backend.LockCharacterAssets(ctx, cleanup, departing.ID); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	reward := exploration.Drop{Item: "ore", Quantity: 1}
+	result := personalExpeditionResult{Source: source, Ordinary: exploration.GuardRewards{
+		Room: source.Room, WorldID: source.World, MapKey: source.Mode, Epoch: 2, Tick: 10,
+		OccurredAt: now, ExpiresAt: now.Add(time.Minute), Drops: []exploration.PersonalDrop{
+			{ID: rand.Text(), Character: departing.ID, Reward: reward, Guard: 1},
+			{ID: rand.Text(), Character: active.ID, Reward: reward, Guard: 1},
+		},
+	}}
+	data, err := json.Marshal(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := &Service{Store: store}
+	message := outbox.Message{Kind: PersonalExpeditionResultKind, Version: 1, Scope: source.Room, Payload: data}
+	for range 2 {
+		if err := service.PersistPersonalExpeditionResult(ctx, message); err != nil {
+			t.Fatalf("retired result waited for the departing character: %v", err)
+		}
+	}
+	var total, awarded int
+	if err := store.DB().QueryRowContext(ctx, `SELECT count(*), count(*) FILTER (WHERE character_id=$2)
+		FROM exploration_drops WHERE world_id=$1`, source.World, active.ID).Scan(&total, &awarded); err != nil || total != 1 || awarded != 1 {
+		t.Fatalf("expected exactly one durable drop for the active recipient, total=%d awarded=%d (%v)", total, awarded, err)
+	}
+}
+
 func TestPostgresCriticalEncounterCompletionAndWorldScopedRewards(t *testing.T) {
 	store := testStore(t)
 	service := &Service{Store: store}

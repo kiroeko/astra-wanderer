@@ -43,6 +43,12 @@ python -B -u server/scripts/profile_rooms.py --scenario mixed --rooms 9 --seats 
 
 2026-11-29 在 Windows 本机回环限制 Go 宿主使用两个逻辑 CPU，九房十八席混跑 180 秒。Redis 两条连接在第 45 秒断开约 3 秒，全部席位随后完成一次原席续接。共收到 64,790 份快照和 35,108 次权威输入推进。演练 2,154 份近战回执的 p95 为 22 ms，p99 为 27 ms。三个玩法的输入确认 p99 为 58–59 ms。97,241 个步进样本的 p99 所在直方图区间上界为 0.05 ms，Go 宿主峰值工作集为 71.5 MiB。PostgreSQL 跑在本机隔离容器，实际云机、热点机关数量与跨机器延迟按目标环境测量。
 
+### 世界存档投影
+
+`TestPostgresWorldWriteRollsBackAndProjectionConverges` 用已连接的持久房间验证两条路径。直接推送的计时从开始提交请求到房间观察到修订，包含数据库事务。漏推样本由事务写入 PostgreSQL，从提交返回计时，使用正常维护周期补读，由房间 tick 观察到新修订。[投影回归](../../server/platform/backend/world_mutation_postgres_test.go)
+
+在目标负载下按世界 ID 和修订关联提交时间与房间应用时间。分别记录直接推送和维护补读的 P95、P99，以及维护一轮是否在 1 秒预算内结束。每轮为每个有连接的持久房间读取一份文档，含共享存档的父子房。启用 `pg_stat_statements` 的压测库可先在没有世界写入的时段按 `world_states` 主键查询建立读量基线，再和混合负载的查询耗时与数据库连接等待对比。重复超出维护预算、提交到应用的尾延迟超出玩法允许的窗口，或补读挤占其他查询时，重新评估补读方式。[维护配置](../../server/platform/backend/maintenance.go) · [世界补读](../../server/platform/backend/world_store.go)
+
 ### 同房热点、跨区追击与两机长跑
 
 混合远征夹具在同一房间内每 3 个模拟 tick 更新 192 条区域记录。两席留在同一权威代次，先后跨过九宫格边界并追击同一只守卫。第一席断开期间，第二席继续收到热点修订和快照，完成一次近战。第一席恢复原 Actor 并收齐可见记录基线后，两席完成战斗、领取个人掉落、重复领取并读回存档。每个压测进程持续开新房重做这个流程，复用各自的两个角色。Go 构建 overlay 仅用于产生热点记录，实战、GNS、AOI、恢复和奖励路径使用游戏代码。 [负载入口](../../server/scripts/mixed_expedition_soak.py) · [客户端验收](../../client/network/Astra.Network.Tests/ExpeditionMixedSoak.cs)

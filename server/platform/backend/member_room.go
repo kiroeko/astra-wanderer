@@ -146,6 +146,11 @@ func (r *Rooms) LockPublicMemberCharacter(ctx context.Context, tx *sql.Tx, membe
 	if err := r.fenceMemberRoom(ctx, tx, member); err != nil {
 		return Character{}, err
 	}
+	return r.lockPublicMemberCharacterTx(ctx, tx, member, caller, character)
+}
+
+// The caller has fenced the room and established that the seat is public.
+func (r *Rooms) lockPublicMemberCharacterTx(ctx context.Context, tx *sql.Tx, member MemberRoom, caller Identity, character string) (Character, error) {
 	profile, err := LockCharacterInTx(ctx, tx, caller.ID, character)
 	if err != nil {
 		return Character{}, err

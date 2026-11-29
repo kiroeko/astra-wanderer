@@ -36,8 +36,11 @@ type ExplorationAccess interface {
 	LockPublicMemberCharacter(ctx context.Context, tx *sql.Tx, member backend.MemberRoom, caller backend.Identity, character string) (backend.Character, error)
 }
 
+// FarmWorld calls the mutation with the character and saved world locked in
+// the payout and receipt transaction.
 type FarmWorld interface {
-	UpdateMemberWorld(ctx context.Context, room, account, character, mode string, mutate func(*sql.Tx, worlds.Snapshot) (json.RawMessage, error)) error
+	UpdatePublicMemberWorld(ctx context.Context, room string, caller backend.Identity, character, mode string,
+		mutate func(*sql.Tx, worlds.Snapshot) (json.RawMessage, error)) error
 }
 
 type EditableWorld interface {

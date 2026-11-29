@@ -65,6 +65,10 @@ func TestPostgresFarmSerializesAssetsWithReconciliation(t *testing.T) {
 	}
 	result := make(chan error, 1)
 	go func() {
+		if err := backend.LockCharacterAssets(ctx, work, character.ID); err != nil {
+			result <- err
+			return
+		}
 		service := &Service{Store: store, Configs: store.Configs}
 		_, _, err := service.applyFarmAction(ctx, work, world, account.ID, "1", rand.Text(),
 			farmOperation{Operation: "harvest", Character: character.ID})

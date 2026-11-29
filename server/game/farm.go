@@ -60,18 +60,18 @@ func (s *Service) RegisterFarmRoutes(a RoomRoutes) {
 		if err := backend.ReadJSON(w, r, &input); err != nil {
 			return err
 		}
-		receipt, err := s.farmAction(r.Context(), room, user.ID, plot, r.Header.Get("Idempotency-Key"), input)
+		receipt, err := s.farmAction(r.Context(), room, user, plot, r.Header.Get("Idempotency-Key"), input)
 		return backend.Respond(w, receipt, err)
 	})
 }
 
-func (s *Service) farmAction(ctx context.Context, room, account, plot, request string, input farmOperation) (FarmReceipt, error) {
+func (s *Service) farmAction(ctx context.Context, room string, caller backend.Identity, plot, request string, input farmOperation) (FarmReceipt, error) {
 	if !backend.ValidKey(request, 96) || !backend.ValidKey(input.Character, 64) || !farm.ValidPlot(plot) ||
 		input.Operation != "plant" && input.Operation != "harvest" {
 		return FarmReceipt{}, backend.ErrInvalid
 	}
 	var receipt FarmReceipt
-	err := s.FarmWorld.UpdateMemberWorld(ctx, room, account, input.Character, farm.Mode, func(tx *sql.Tx, world worlds.Snapshot) (json.RawMessage, error) {
+	err := s.FarmWorld.UpdatePublicMemberWorld(ctx, room, caller, input.Character, farm.Mode, func(tx *sql.Tx, world worlds.Snapshot) (json.RawMessage, error) {
 		previous, err := previousFarmAction(ctx, tx, world.ID, input.Character, request)
 		if err != nil {
 			return nil, err
@@ -84,7 +84,7 @@ func (s *Service) farmAction(ctx context.Context, room, account, plot, request s
 			return nil, nil
 		}
 		var state json.RawMessage
-		receipt, state, err = s.applyFarmAction(ctx, tx, world, account, plot, request, input)
+		receipt, state, err = s.applyFarmAction(ctx, tx, world, caller.ID, plot, request, input)
 		return state, err
 	})
 	if err != nil {
@@ -109,6 +109,7 @@ func previousFarmAction(ctx context.Context, tx *sql.Tx, world, character, reque
 	return receipt, err
 }
 
+// The public world mutation holds the character lock through the receipt and payout.
 func (s *Service) applyFarmAction(ctx context.Context, tx *sql.Tx, world worlds.Snapshot, account, plot, request string, input farmOperation) (FarmReceipt, json.RawMessage, error) {
 	state, err := farm.Load(world.Data)
 	if err != nil {
@@ -150,9 +151,6 @@ func (s *Service) applyFarmAction(ctx context.Context, tx *sql.Tx, world worlds.
 		delete(state.Plots, plot)
 		reward := backend.ItemStack{Key: "farm-turnip", Quantity: int64(rules.TurnipQuantity)}
 		receipt.Reward = &reward
-		if err := backend.LockCharacterAssets(ctx, tx, input.Character); err != nil {
-			return FarmReceipt{}, nil, err
-		}
 		if err := assets.AddItem(ctx, tx, input.Character, reward); err != nil {
 			return FarmReceipt{}, nil, err
 		}

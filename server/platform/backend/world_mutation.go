@@ -8,21 +8,31 @@ import (
 	"slices"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/worlds"
 )
 
-// UpdateMemberWorld fences the member's room while committing its world revision.
-// Domain receipts share the revision's transaction.
-// A nil replacement republishes the current revision after commit.
-func (r *Rooms) UpdateMemberWorld(ctx context.Context, room, account, character, mode string, mutate func(*sql.Tx, worlds.Snapshot) (json.RawMessage, error)) error {
+// UpdatePublicMemberWorld locks the live writer and their public seat before
+// locking the world. The mutation can write assets and receipts in that transaction.
+func (r *Rooms) UpdatePublicMemberWorld(ctx context.Context, room string, caller Identity, character, mode string,
+	mutate func(*sql.Tx, worlds.Snapshot) (json.RawMessage, error)) error {
 	if mutate == nil {
 		return ErrInvalid
 	}
-	return r.WithMember(room, account, character, func(member MemberRoom) error {
+	return r.WithMember(room, caller.ID, character, func(member MemberRoom) error {
 		if member.Room.Mode != mode || member.Room.WorldID == "" {
 			return ErrNotFound
 		}
-		return r.updateWorld(ctx, member, mutate)
+		if member.Room.Personal {
+			return ErrForbidden
+		}
+		return r.updateWorld(ctx, member, func(tx *sql.Tx) error {
+			if err := r.lockWorldWriter(ctx, tx, member, caller, character); err != nil {
+				return err
+			}
+			_, err := r.lockPublicMemberCharacterTx(ctx, tx, member, caller, character)
+			return err
+		}, mutate)
 	})
 }
 
@@ -37,7 +47,11 @@ func (r *Rooms) UpdateEditableMemberWorld(ctx context.Context, room string, call
 		if member.Room.WorldID == "" {
 			return ErrNotFound
 		}
-		return r.updateWorld(ctx, member, func(tx *sql.Tx, world worlds.Snapshot) (json.RawMessage, error) {
+		if !member.Room.Personal {
+			return ErrForbidden
+		}
+		guard := func(tx *sql.Tx) error { return r.lockWorldWriter(ctx, tx, member, caller, character) }
+		return r.updateWorld(ctx, member, guard, func(tx *sql.Tx, world worlds.Snapshot) (json.RawMessage, error) {
 			if err := r.requirePersonalMemberTx(ctx, tx, member, caller, character); err != nil {
 				return nil, err
 			}
@@ -53,10 +67,40 @@ func (r *Rooms) UpdateEditableMemberWorld(ctx context.Context, room string, call
 	})
 }
 
-func (r *Rooms) updateWorld(ctx context.Context, member MemberRoom, mutate func(*sql.Tx, worlds.Snapshot) (json.RawMessage, error)) error {
+// lockWorldWriter is called after fencing the room, and takes the account
+// before the session as in admission and account revocation.
+func (r *Rooms) lockWorldWriter(ctx context.Context, tx *sql.Tx, member MemberRoom, caller Identity, character string) error {
+	placed := r.placementOf(character)
+	if caller.SessionID == "" || placed.room != member.room || placed.account != caller.ID {
+		return ErrForbidden
+	}
+	var generation int64
+	err := tx.QueryRowContext(ctx, `SELECT room_access_generation FROM accounts WHERE id = $1
+		AND deletion_requested_at IS NULL AND (banned_until IS NULL OR banned_until <= clock_timestamp()) FOR SHARE`,
+		caller.ID).Scan(&generation)
+	if IsMissing(err) {
+		return ErrForbidden
+	}
+	if err != nil {
+		return err
+	}
+	if generation != placed.access.Generation {
+		return ErrForbidden
+	}
+	return directoryError(roomdirectory.LockSessionAccessTx(ctx, tx, caller.ID, caller.SessionID))
+}
+
+// A nil replacement republishes the current revision after commit.
+func (r *Rooms) updateWorld(ctx context.Context, member MemberRoom, beforeWorld func(*sql.Tx) error,
+	mutate func(*sql.Tx, worlds.Snapshot) (json.RawMessage, error)) error {
 	world, err := InTx(ctx, r.store, func(tx *sql.Tx) (worlds.Snapshot, error) {
 		if err := r.fenceMemberRoom(ctx, tx, member); err != nil {
 			return worlds.Snapshot{}, err
+		}
+		if beforeWorld != nil {
+			if err := beforeWorld(tx); err != nil {
+				return worlds.Snapshot{}, err
+			}
 		}
 		world, err := worlds.LockTx(ctx, tx, member.Room.WorldID)
 		if err != nil {

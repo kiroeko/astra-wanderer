@@ -183,7 +183,10 @@ func insertPersonalEncounterDrops(ctx context.Context, tx *sql.Tx, drops []pendi
 	for _, drop := range drops {
 		recipients = append(recipients, drop.character)
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT id FROM characters WHERE id = ANY($1::varchar[]) ORDER BY id FOR KEY SHARE`, recipients)
+	// Deletion holds the departing character's write lock before cleaning
+	// worlds. Exclude its committed tombstone before acquiring recipient locks.
+	rows, err := tx.QueryContext(ctx, `SELECT c.id FROM characters c JOIN accounts a ON a.id = c.account_id
+		WHERE c.id = ANY($1::varchar[]) AND a.deletion_requested_at IS NULL ORDER BY c.id FOR KEY SHARE OF c`, recipients)
 	if err != nil {
 		return err
 	}
