@@ -53,3 +53,14 @@ type RoomView struct {
 	Accepting          bool   `json:"accepting"`
 	ReservationSeconds int    `json:"reservation_seconds"`
 }
+
+type ModeView struct {
+	Key               string              `json:"key"`
+	Capacity          int                 `json:"capacity"`
+	Name              string              `json:"name,omitempty"`
+	Labels            []string            `json:"labels,omitempty"`
+	NumericProperties []string            `json:"numeric_properties,omitempty"`
+	StringProperties  map[string][]string `json:"string_properties,omitempty"`
+	Ranked            bool                `json:"ranked,omitempty"`
+	PersonalWorld     bool                `json:"personal_world,omitempty"`
+}

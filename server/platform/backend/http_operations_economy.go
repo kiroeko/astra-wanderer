@@ -3,10 +3,8 @@ package backend
 import (
 	"database/sql"
 	"net/http"
-	"strconv"
-	"strings"
 
-	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
+	economyhttp "github.com/kiroeko/astra-wanderer/server/platform/httpapi/economy"
 
 	economyapp "github.com/kiroeko/astra-wanderer/server/platform/application/economy"
 )
@@ -18,40 +16,23 @@ type ManagedCharacter struct {
 	Ledger    []AssetChange   `json:"ledger"`
 }
 
-func (a *API) registerOperationsEconomyRoutes() {
+func (a *API) registerOperationsEconomyRoutes() error {
+	if err := economyhttp.RegisterOperatorLedger(a.operator, a.store.assetAdmin); err != nil {
+		return err
+	}
+	if err := economyhttp.RegisterLedgerAnnotations(a.operator, a.store.assetAdmin); err != nil {
+		return err
+	}
+	if err := economyhttp.RegisterReconciliation(a.operator, a.store.assetAdmin, a.reconciliationEvidence); err != nil {
+		return err
+	}
 	a.registerRewardDeliveryRoutes()
-	a.registerAssetReconciliationRoutes()
-	a.registerLedgerAnnotationRoutes()
-	a.operator("GET /v1/admin/accounts/{account}/ledger", "characters.read", a.operatorAccountLedger)
 	a.operator("GET /v1/admin/accounts/{account}/characters", "characters.read", func(w http.ResponseWriter, r *http.Request, _ Identity) error {
 		characters, err := a.store.Characters(r.Context(), r.PathValue("account"))
 		return Respond(w, characters, err)
 	})
 	a.operator("GET /v1/admin/characters/{character}", "characters.read", a.managedCharacter)
-	a.operator("GET /v1/admin/characters/{character}/ledger", "characters.read", func(w http.ResponseWriter, r *http.Request, _ Identity) error {
-		var before uint64
-		if raw := r.URL.Query().Get("before"); raw != "" {
-			var err error
-			if before, err = strconv.ParseUint(raw, 10, 64); err != nil {
-				return ErrInvalid
-			}
-		}
-		items, err := a.store.CharacterAssetLedger(r.Context(), r.PathValue("character"), before)
-		return Respond(w, items, err)
-	})
-	a.operator("POST /v1/admin/characters/{character}/grants", "characters.grant", func(w http.ResponseWriter, r *http.Request, actor Identity) error {
-		var input assets.Grant
-		if err := ReadJSON(w, r, &input); err != nil {
-			return err
-		}
-		_, token, _ := strings.Cut(r.Header.Get("Authorization"), " ")
-		access, valid := tokenHash(token)
-		if !valid {
-			return ErrUnauthorized
-		}
-		receipt, err := a.store.grantAssets(r.Context(), actor, access, r.PathValue("character"), r.Header.Get("Idempotency-Key"), input)
-		return Respond(w, receipt, err)
-	})
+	return nil
 }
 
 func (a *API) managedCharacter(w http.ResponseWriter, r *http.Request, _ Identity) error {
@@ -74,7 +55,7 @@ func (a *API) managedCharacter(w http.ResponseWriter, r *http.Request, _ Identit
 	if err != nil {
 		return err
 	}
-	ledger, err := assetHistory(ctx, tx, id, 0)
+	ledger, err := economyapp.ReadLedger(ctx, tx, id, 0)
 	if err != nil {
 		return err
 	}

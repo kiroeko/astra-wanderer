@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 )
@@ -59,11 +60,15 @@ func TestPostgresMaintenanceSeparatesBlockedRewardsFromLeaseAndSettlement(t *tes
 	jobsDone := make(chan struct{})
 	go func() {
 		defer close(leaseExited)
-		leaseDone <- api.RunHostLease(run)
+		leaseDone <- host.RunHostLease(run, api.logger)
 	}()
 	go func() {
 		defer close(jobsDone)
-		api.RunMaintenance(run)
+		var workers sync.WaitGroup
+		workers.Go(func() { host.RunMaintenance(run, api.logger) })
+		workers.Go(func() { api.RunTournamentSettlements(run) })
+		workers.Go(func() { api.RunRewardDelivery(run) })
+		workers.Wait()
 	}()
 	defer func() {
 		cancel()

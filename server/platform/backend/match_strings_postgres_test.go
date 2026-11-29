@@ -78,7 +78,7 @@ func TestPostgresMatchStringFiltersAcrossHosts(t *testing.T) {
 	}
 	retry.StringFilters["role"] = []string{"scout"}
 	submit(worker, owner, retry, http.StatusConflict)
-	workerMatcher := &worker.Config.Handler.(*API).matcher
+	workerMatcher := worker.Config.Handler.(*API).matcher
 	if ticket, _, err := workerMatcher.queue().TicketFor(ctx, owner.ID); err != nil || ticket == nil ||
 		!slices.Equal(ticket.Data.Request.StringFilters["role"], []string{"fighter", "scout"}) {
 		t.Fatalf("other host did not read the canonical filters from PostgreSQL: %+v %v", ticket, err)

@@ -64,3 +64,8 @@ func (r Seats) CheckAccess(ctx context.Context, members []Member) ([]AccessState
 	}
 	return states, nil
 }
+
+// AllowsSession checks whether a grant may be used by this login.
+func AllowsSession(bound, requested string) bool {
+	return bound == "" || bound == requested
+}

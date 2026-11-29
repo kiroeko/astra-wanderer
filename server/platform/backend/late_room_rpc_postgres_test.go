@@ -295,7 +295,7 @@ func TestPostgresConfirmedAutoRoomLostReservationResponse(t *testing.T) {
 	}
 
 	flushMatchRetry(t, ctx, store, batch)
-	matcher := &entry.Config.Handler.(*API).matcher
+	matcher := entry.Config.Handler.(*API).matcher
 	expectMatchTick(t, ctx, matcher, nil)
 	if attempts := reservations.Load(); attempts != 2 {
 		t.Fatalf("expected one renewed request to the original room owner, got %d reservation requests", attempts)

@@ -16,6 +16,7 @@ import (
 
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory/rediscache"
 )
 
 type mixedDirectoryGroup struct {
@@ -42,7 +43,7 @@ func TestPostgresRoomDirectoryMixedLoadWithRedis(t *testing.T) {
 	}
 	var options [2]HostClusterOptions
 	for i := range options {
-		cache, err := roomdirectory.NewRedisPublicRoomCache(address)
+		cache, err := rediscache.NewRedisPublicRoomCache(address)
 		if err != nil {
 			t.Fatal(err)
 		}

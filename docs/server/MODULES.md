@@ -62,4 +62,4 @@ Invoke-RestMethod "$api/v1/scoreboards/sprint" -Headers @{ Authorization = "Bear
 
 - **空库和真实 HTTP。** 将 `ASTRA_EXAMPLE_TEST_POSTGRES_DSN` 指向一个单独的空测试库，再运行 `go -C server/examples test ./cmd/timetrial -count=1`。用例检查实际安装的表、重复初始化、注册登录、受信记分、查询、运营修正和回执重试，并验证删账号后的级联及请求键保留。测试会在该库留存数据。[空库用例](../../server/examples/cmd/timetrial/postgres_test.go)
 - **跨域事务。** 完整平台的 PostgreSQL 用例验证成绩和发奖可以共享事务，写入失败会一起回滚。[事务用例](../../server/platform/backend/scoreboard_standalone_postgres_test.go)
-- **纯 Go 房间。** 运行 `go -C server/examples test ./duel -count=1`。示例向房间引擎提供自己的世界工厂、验票策略和内存传输，验证双人入房、攻击、重复输入去重和倒地状态。[对战用例](../../server/examples/duel/duel_test.go)
+- **纯 Go 房间。** 运行 `go -C server/examples test ./duel -count=1`。示例使用完整版共用的席位 HTTP 入口，插入自己的世界工厂、验票策略和内存传输。验收登录身份、冒名拒绝、双人领票入房、攻击、重复输入去重、倒地状态和未挂载的路由。[对战用例](../../server/examples/duel/duel_test.go)

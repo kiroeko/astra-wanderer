@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	economyapp "github.com/kiroeko/astra-wanderer/server/platform/application/economy"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/community/inbox"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/seasons"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
@@ -111,16 +112,16 @@ func TestPostgresSettlementAndTradeAreAtomic(t *testing.T) {
 	if err != nil || len(items) != 1 || items[0].Gold != 25 {
 		t.Fatalf("duplicate or missing durable reward: %+v, %v", items, err)
 	}
-	aLedger, err := assetHistory(ctx, restarted.db, a.ID, 0)
+	aLedger, err := economyapp.ReadLedger(ctx, restarted.db, a.ID, 0)
 	if err != nil || len(aLedger) != 2 || aLedger[0].Source != "trade" || aLedger[0].ReceiptID != offer.ID ||
 		!maps.Equal(aLedger[0].CurrencyDeltas, goldWalletDelta(7)) || aLedger[0].Item.Quantity != -1 || aLedger[1].ReceiptID != items[0].ResultID {
 		t.Fatalf("seller ledger differs from settlements: %+v (%v)", aLedger, err)
 	}
-	bLedger, err := assetHistory(ctx, restarted.db, b.ID, 0)
+	bLedger, err := economyapp.ReadLedger(ctx, restarted.db, b.ID, 0)
 	if err != nil || len(bLedger) != 2 || !maps.Equal(bLedger[0].CurrencyDeltas, goldWalletDelta(-7)) || bLedger[0].Item.Quantity != 1 {
 		t.Fatalf("buyer ledger differs from settlements: %+v (%v)", bLedger, err)
 	}
-	earlier, err := assetHistory(ctx, restarted.db, a.ID, aLedger[0].ID)
+	earlier, err := economyapp.ReadLedger(ctx, restarted.db, a.ID, aLedger[0].ID)
 	if err != nil || len(earlier) != 1 || earlier[0].Source != "contest" {
 		t.Fatalf("ledger cursor did not retrieve earlier changes: %+v (%v)", earlier, err)
 	}
@@ -205,7 +206,7 @@ func TestPostgresRewardOutboxRecoversAcrossRestart(t *testing.T) {
 		len(bag.Items) != 1 || bag.Items[0] != result.Item {
 		t.Fatalf("outbox recovery changed the payout: %+v %v", bag, err)
 	}
-	ledger, err := assetHistory(ctx, restarted.db, character.ID, 0)
+	ledger, err := economyapp.ReadLedger(ctx, restarted.db, character.ID, 0)
 	if err != nil || len(ledger) != 1 || ledger[0].Source != "quest" || ledger[0].ReceiptID != result.ID {
 		t.Fatalf("unranked reward ledger: %+v, %v", ledger, err)
 	}
@@ -250,7 +251,7 @@ func TestPostgresAssetGrantAndNotificationRollback(t *testing.T) {
 	}
 	input := assets.Grant{Currencies: WalletAmounts{GoldCurrency: 7, "grant-token": 19},
 		Item: ItemStack{Key: "grant-token", Quantity: 2}, Reason: "Authorized fixture"}
-	if _, err := first.grantAssets(ctx, Identity{Account: account}, access, character.ID, "unauthorized", input); !errors.Is(err, ErrForbidden) {
+	if _, err := first.assetAdmin.Grant(ctx, Identity{Account: account}, access, character.ID, "unauthorized", input); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("player granted their own assets: %v", err)
 	}
 	type outcome struct {
@@ -273,7 +274,7 @@ func TestPostgresAssetGrantAndNotificationRollback(t *testing.T) {
 			t.Errorf("remove grant inbox fixture: %v", err)
 		}
 	})
-	if _, err := first.grantAssets(ctx, operator.Identity, access, character.ID, request, input); SQLState(err) != "23514" {
+	if _, err := first.assetAdmin.Grant(ctx, operator.Identity, access, character.ID, request, input); SQLState(err) != "23514" {
 		t.Fatalf("expected the inbox insert to fail: %v", err)
 	}
 	if inventory, err := peer.Inventory(ctx, account.ID, character.ID); err != nil ||
@@ -295,7 +296,7 @@ func TestPostgresAssetGrantAndNotificationRollback(t *testing.T) {
 	results := make(chan outcome, 2)
 	for _, host := range []*Store{first, peer} {
 		go func() {
-			receipt, err := host.grantAssets(ctx, operator.Identity, access, character.ID, request, input)
+			receipt, err := host.assetAdmin.Grant(ctx, operator.Identity, access, character.ID, request, input)
 			results <- outcome{receipt, err}
 		}()
 	}
@@ -306,14 +307,14 @@ func TestPostgresAssetGrantAndNotificationRollback(t *testing.T) {
 	altered := input
 	altered.Currencies = maps.Clone(input.Currencies)
 	altered.Currencies["grant-token"]++
-	if _, err := peer.grantAssets(ctx, operator.Identity, access, character.ID, request, altered); !errors.Is(err, ErrConflict) {
+	if _, err := peer.assetAdmin.Grant(ctx, operator.Identity, access, character.ID, request, altered); !errors.Is(err, ErrConflict) {
 		t.Fatalf("grant key admitted a different payout: %v", err)
 	}
 	if got, err := first.Inventory(ctx, account.ID, character.ID); err != nil || !maps.Equal(got.Currencies, input.Currencies) ||
 		len(got.Items) != 1 || got.Items[0] != input.Item {
 		t.Fatalf("grant inventory: %+v, %v", got, err)
 	}
-	if ledger, err := assetHistory(ctx, peer.db, character.ID, ^uint64(0)); err != nil || len(ledger) != 1 ||
+	if ledger, err := economyapp.ReadLedger(ctx, peer.db, character.ID, ^uint64(0)); err != nil || len(ledger) != 1 ||
 		ledger[0].ReceiptID != a.receipt.ID || ledger[0].RequestKey != request || ledger[0].Reason != input.Reason ||
 		!maps.Equal(ledger[0].CurrencyDeltas, input.Currencies) || !maps.Equal(a.receipt.Currencies, b.receipt.Currencies) {
 		t.Fatalf("grant ledger: %+v, %v", ledger, err)
@@ -345,7 +346,7 @@ func TestPostgresAssetGrantAndNotificationRollback(t *testing.T) {
 		character.ID, maxWalletBalance); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := peer.grantAssets(ctx, operator.Identity, access, character.ID, "exceeds-wallet", input); !errors.Is(err, ErrConflict) {
+	if _, err := peer.assetAdmin.Grant(ctx, operator.Identity, access, character.ID, "exceeds-wallet", input); !errors.Is(err, ErrConflict) {
 		t.Fatalf("database accepted an over-limit grant: %v", err)
 	}
 	var grants, audits, notices int
@@ -359,7 +360,7 @@ func TestPostgresAssetGrantAndNotificationRollback(t *testing.T) {
 	if err := first.Logout(ctx, operator.Identity); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := peer.grantAssets(ctx, operator.Identity, access, character.ID, request, input); !errors.Is(err, ErrUnauthorized) {
+	if _, err := peer.assetAdmin.Grant(ctx, operator.Identity, access, character.ID, request, input); !errors.Is(err, ErrUnauthorized) {
 		t.Fatalf("revoked bearer could read a grant receipt: %v", err)
 	}
 }

@@ -26,14 +26,14 @@ func TestPostgresTournamentCapacityAndAttemptFencing(t *testing.T) {
 	end := base.Add(2 * time.Minute)
 	def := tournaments.SeriesDefinition{Key: "capacity-" + rand.Text(), Mode: "capacity-mode-" + rand.Text(), Name: "Capacity test",
 		StartsAt: base, EndsAt: &end, ResetSeconds: 30, DurationSeconds: 12, RewardGold: 10, MaxEntrants: 2, MaxAttempts: 1}
-	series, err := first.createTournamentSeries(ctx, owner.AccountID, def)
+	series, err := first.tournamentAdmin.CreateSeries(ctx, owner.AccountID, def)
 	if err != nil || series.MaxEntrants != 2 || series.MaxAttempts != 1 {
 		t.Fatalf("tournament quota missing: %+v, %v", series, err)
 	}
 	t.Cleanup(func() { clearTournamentSeriesTestData(t, first, series.ID) })
 	one := tournamentSeriesTestInstance(t, ctx, second, series, base)
 	two := tournamentSeriesTestInstance(t, ctx, first, series, base.Add(30*time.Second))
-	if err := first.enterTournament(ctx, one.ID, owner.AccountID, owner.ID); err != nil {
+	if err := first.tournamentPlayers.Enter(ctx, one.ID, owner.AccountID, owner.ID); err != nil {
 		t.Fatal(err)
 	}
 	type joining struct {
@@ -46,7 +46,7 @@ func TestPostgresTournamentCapacityAndAttemptFencing(t *testing.T) {
 		who  Character
 	}{{first, friend}, {second, opponent}} {
 		go func() {
-			joins <- joining{racer.who, racer.host.enterTournament(ctx, one.ID, racer.who.AccountID, racer.who.ID)}
+			joins <- joining{racer.who, racer.host.tournamentPlayers.Enter(ctx, one.ID, racer.who.AccountID, racer.who.ID)}
 		}()
 	}
 	a, b := <-joins, <-joins
@@ -57,14 +57,14 @@ func TestPostgresTournamentCapacityAndAttemptFencing(t *testing.T) {
 		t.Fatalf("last seat did not admit one entrant: %+v, %+v", a, b)
 	}
 	for _, admitted := range []Character{owner, a.who} {
-		if err := second.enterTournament(ctx, one.ID, admitted.AccountID, admitted.ID); err != nil {
+		if err := second.tournamentPlayers.Enter(ctx, one.ID, admitted.AccountID, admitted.ID); err != nil {
 			t.Fatalf("idempotent re-entry into a full instance failed: %v", err)
 		}
 	}
 	if one = tournamentSeriesTestInstance(t, ctx, first, series, base); one.EntrantCount != 2 || one.MaxEntrants != 2 || one.MaxAttempts != 1 {
 		t.Fatalf("capacity receipt changed: %+v", one)
 	}
-	if _, err := second.tournamentEntry(ctx, one.ID, b.who.AccountID, b.who.ID); !errors.Is(err, tournaments.ErrNotFound) {
+	if _, err := second.tournamentPlayers.Entry(ctx, one.ID, b.who.AccountID, b.who.ID); !errors.Is(err, tournaments.ErrNotFound) {
 		t.Fatalf("failed entrant obtained a tournament record: %v", err)
 	}
 	if _, err := second.Tournaments.GrantAttempts(ctx, one.ID, b.who.ID, "unjoined", 5); !errors.Is(err, tournaments.ErrNotFound) {
@@ -121,14 +121,14 @@ func TestPostgresTournamentCapacityAndAttemptFencing(t *testing.T) {
 	at(late.OccurredAt)
 	stagePostgresRankTestReward(t, ctx, first, late)
 	at(two.StartsAt)
-	if err := second.enterTournament(ctx, two.ID, b.who.AccountID, b.who.ID); err != nil {
+	if err := second.tournamentPlayers.Enter(ctx, two.ID, b.who.AccountID, b.who.ID); err != nil {
 		t.Fatalf("capacity did not reset on the next instance: %v", err)
 	}
-	if err := first.enterTournament(ctx, two.ID, owner.AccountID, owner.ID); err != nil {
+	if err := first.tournamentPlayers.Enter(ctx, two.ID, owner.AccountID, owner.ID); err != nil {
 		t.Fatal(err)
 	}
 	assertTournamentAllowance(t, ctx, second, two.ID, owner, tournaments.Allowance{MaxAttempts: 1}, 0)
-	if err := first.settleTournaments(ctx); err != nil {
+	if err := first.tournamentSettlement.Sweep(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if current := tournamentSeriesTestInstance(t, ctx, second, series, one.StartsAt); current.SettledAt != nil {
@@ -176,7 +176,7 @@ func TestPostgresTournamentCapacityAndAttemptFencing(t *testing.T) {
 func assertTournamentAllowance(t *testing.T, ctx context.Context, host *Store, board string, character Character,
 	allowance tournaments.Allowance, wins uint64) tournaments.Entry {
 	t.Helper()
-	entry, err := host.tournamentEntry(ctx, board, character.AccountID, character.ID)
+	entry, err := host.tournamentPlayers.Entry(ctx, board, character.AccountID, character.ID)
 	if err != nil || entry.Allowance != allowance || entry.Wins != wins {
 		t.Fatalf("tournament entry %+v, %v, want %+v with %d wins", entry, err, allowance, wins)
 	}
@@ -190,7 +190,7 @@ func TestPostgresTournamentAttemptGrantAuditAcrossHosts(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 	defer cancel()
 	instance := f.create(t, "Audited attempt grant", f.now.Add(-time.Minute), f.now.Add(time.Minute))
-	if err := f.writer.enterTournament(ctx, instance.ID, f.viewer.ID, f.entrant.ID); err != nil {
+	if err := f.writer.tournamentPlayers.Enter(ctx, instance.ID, f.viewer.ID, f.entrant.ID); err != nil {
 		t.Fatal(err)
 	}
 	constraint := "attempt_grant_fixture_" + strings.ToLower(rand.Text())

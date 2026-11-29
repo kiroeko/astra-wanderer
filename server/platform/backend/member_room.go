@@ -197,7 +197,7 @@ func (r *Rooms) Transfer(ctx context.Context, from string, caller Identity, char
 	}
 	defer release()
 	placed := r.placementOf(character)
-	if placed.account == caller.ID && !roomGrantAllowsSession(placed.access.Session, caller.SessionID) {
+	if placed.account == caller.ID && !admission.AllowsSession(placed.access.Session, caller.SessionID) {
 		return admission.Grant{}, ErrForbidden
 	}
 	if placed.account == caller.ID && placed.passage != nil {

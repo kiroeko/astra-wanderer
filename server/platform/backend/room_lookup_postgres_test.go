@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	roomhttp "github.com/kiroeko/astra-wanderer/server/platform/httpapi/rooms"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
@@ -72,13 +73,13 @@ func TestPostgresRoomLookupAcrossHosts(t *testing.T) {
 	} {
 		roomTestRequest(t, ctx, entry, http.MethodPost, path, owner.AccessToken, body, http.StatusBadRequest, nil)
 	}
-	boundary := make([]string, maxRoomLookupIDs)
+	boundary := make([]string, roomhttp.MaxLookupIDs)
 	for index := range boundary {
 		boundary[index] = fmt.Sprintf("%064d", index+1)
 	}
 	boundary[len(boundary)-1] = remotePublic
 	lookup(worker, owner, boundary, []string{remotePublic})
-	overLimit := `{"ids":[` + strings.Repeat(fmt.Sprintf("%q,", remotePublic), maxRoomLookupIDs) + fmt.Sprintf("%q]}", remotePublic)
+	overLimit := `{"ids":[` + strings.Repeat(fmt.Sprintf("%q,", remotePublic), roomhttp.MaxLookupIDs) + fmt.Sprintf("%q]}", remotePublic)
 	roomTestRequest(t, ctx, worker, http.MethodPost, path, owner.AccessToken, overLimit, http.StatusBadRequest, nil)
 
 	roomTestRequest(t, ctx, entry, http.MethodDelete, "/v1/rooms/"+deleted, owner.AccessToken, "", http.StatusNoContent, nil)

@@ -60,21 +60,21 @@ func TestPostgresDefinitionLookupsAcrossHosts(t *testing.T) {
 		mode := rand.Text()
 		schedule := tournaments.Schedule{Mode: mode, Name: "Second tournament", StartsAt: now.Add(-time.Minute),
 			EndsAt: now.Add(time.Hour), RewardGold: 8, MaxEntrants: 3, MaxAttempts: 2}
-		one, err := first.createTournament(ctx, operator.ID, schedule)
+		one, err := first.tournamentAdmin.Create(ctx, operator.ID, schedule)
 		if err != nil {
 			t.Fatal(err)
 		}
 		schedule.Name = "Third tournament"
 		schedule.StartsAt = now.Add(time.Hour)
 		schedule.EndsAt = now.Add(2 * time.Hour)
-		two, err := second.createTournament(ctx, operator.ID, schedule)
+		two, err := second.tournamentAdmin.Create(ctx, operator.ID, schedule)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := second.enterTournament(ctx, one.ID, player.ID, character.ID); err != nil {
+		if err := second.tournamentPlayers.Enter(ctx, one.ID, player.ID, character.ID); err != nil {
 			t.Fatal(err)
 		}
-		canceled, err := first.CancelTournament(ctx, two.ID, "Fixture canceled")
+		canceled, err := first.tournamentAdmin.CancelTrusted(ctx, two.ID, "Fixture canceled")
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -5,9 +5,11 @@ import (
 	"database/sql"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/kiroeko/astra-wanderer/server/platform/application/commerce"
 	configapp "github.com/kiroeko/astra-wanderer/server/platform/application/configs"
 	economyapp "github.com/kiroeko/astra-wanderer/server/platform/application/economy"
 	relationshipapp "github.com/kiroeko/astra-wanderer/server/platform/application/relationships"
+	tournamentapp "github.com/kiroeko/astra-wanderer/server/platform/application/tournaments"
 	"github.com/kiroeko/astra-wanderer/server/platform/application/trading"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/community/chat"
@@ -34,6 +36,10 @@ type Store struct {
 	*relationshipapp.Social
 	*economyapp.Queries
 	*trading.Market
+	assetAdmin           *economyapp.Administration
+	purchases            *commerce.Purchases
+	subscriptions        *commerce.Subscriptions
+	reports              *commerce.Reports
 	Inbox                inbox.Repository
 	Chat                 *chat.Repository
 	Configs              *configs.Repository
@@ -41,6 +47,9 @@ type Store struct {
 	Guilds               guilds.Repository
 	Scoreboards          scoreboards.Repository
 	Tournaments          tournaments.Repository
+	tournamentPlayers    *tournamentapp.Players
+	tournamentAdmin      *tournamentapp.Administration
+	tournamentSettlement *tournamentapp.Settlement
 	db                   *sql.DB
 	pool                 DatabasePoolConfig
 	passwords            *credentials.Passwords
@@ -100,6 +109,11 @@ func OpenPostgreSQLWithPool(ctx context.Context, dsn string, pool DatabasePoolCo
 		db.Close()
 		return nil, err
 	}
+	assetAdmin, err := economyapp.NewAdministration(db, GoldCurrency, notifyAssetGrant)
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
 	market, err := trading.New(db, GoldCurrency, trading.Effects{
 		AuthorizeOffer: func(ctx context.Context, tx *sql.Tx, seller, buyer string) error {
 			return ensureUnblocked(ctx, tx, orderedPair(seller, buyer))
@@ -110,11 +124,44 @@ func OpenPostgreSQLWithPool(ctx context.Context, dsn string, pool DatabasePoolCo
 		db.Close()
 		return nil, err
 	}
+	purchases, err := commerce.NewPurchases(db, GoldCurrency)
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	subscriptions, err := commerce.NewSubscriptions(db)
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	reports, err := commerce.NewReports(db, purchases)
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	tournamentPlayers, err := tournamentapp.NewPlayers(db, func(ctx context.Context, account, character string) error {
+		return economyapp.RequireCharacterOwner(ctx, db, account, character)
+	})
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	tournamentAdmin, err := tournamentapp.NewAdministration(db)
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	tournamentSettlement, err := tournamentapp.NewSettlement(db, pendingTournamentWins, stageTournamentPayout)
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
 	publisherContext, stopPublishers := context.WithCancel(context.Background())
 	return &Store{db: db, Repository: storage.New(db), Social: social, Queries: economy, Market: market, Inbox: inbox.New(db), Chat: chatStore,
-		Configs: configsStore, configPublication: publication,
+		Configs: configsStore, configPublication: publication, assetAdmin: assetAdmin, purchases: purchases, subscriptions: subscriptions, reports: reports,
 		Guilds:      guilds.New(db, guilds.Effects{Notify: inbox.NotifyTx, InvalidateMembership: invalidateGuildChat}),
 		Scoreboards: scoreboards.New(db), Tournaments: tournaments.New(db), pool: pool, passwords: credentials.NewPasswords(),
+		tournamentPlayers: tournamentPlayers, tournamentAdmin: tournamentAdmin, tournamentSettlement: tournamentSettlement,
 		livePublisherConfig: config.Copy(), livePublisherContext: publisherContext, stopLivePublishers: stopPublishers,
 	}, nil
 }

@@ -31,7 +31,7 @@ type PartyJoinResult struct {
 	Request *PartyJoinRequest `json:"request,omitempty"`
 }
 
-func (m *Matchmaker) JoinParty(ctx context.Context, partyID, account string) (PartyJoinResult, error) {
+func (m partyActions) JoinParty(ctx context.Context, partyID, account string) (PartyJoinResult, error) {
 	if !ValidKey(partyID, 64) || !ValidKey(account, 64) {
 		return PartyJoinResult{}, ErrInvalid
 	}
@@ -217,7 +217,7 @@ func (s *Store) PartyJoinRequests(ctx context.Context, partyID, actor string) ([
 	})
 }
 
-func (m *Matchmaker) AcceptPartyJoin(ctx context.Context, partyID, leader, requestID string) error {
+func (m partyActions) AcceptPartyJoin(ctx context.Context, partyID, leader, requestID string) error {
 	if !ValidKey(requestID, 64) {
 		return ErrInvalid
 	}

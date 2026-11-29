@@ -285,7 +285,7 @@ func TestBackendHTTPAndManagedUDP(t *testing.T) {
 		}()
 		go func() {
 			defer close(done)
-			api.RunMaintenance(settlement)
+			api.RunRewardDelivery(settlement)
 		}()
 		output, err := exec.CommandContext(ctx, "dotnet", client, "backend", host.URL).CombinedOutput()
 		stop()

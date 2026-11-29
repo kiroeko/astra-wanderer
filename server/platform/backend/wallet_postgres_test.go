@@ -81,7 +81,7 @@ func TestPostgresWalletCapacityAndLedgerAtomicity(t *testing.T) {
 	if got := read(second); !maps.Equal(got, expected) {
 		t.Fatalf("wallet totals after concurrent spend: %v", got)
 	}
-	ledger, err := assetHistory(ctx, first.db, character.ID, 0)
+	ledger, err := economyapp.ReadLedger(ctx, first.db, character.ID, 0)
 	if err != nil || len(ledger) != 4 || !maps.Equal(ledger[0].CurrencyDeltas, WalletAmounts{"replacement": -5}) ||
 		!maps.Equal(ledger[1].CurrencyDeltas, WalletAmounts{"replacement": 5, "credit-00": -7}) ||
 		!maps.Equal(ledger[3].CurrencyDeltas, seed) {

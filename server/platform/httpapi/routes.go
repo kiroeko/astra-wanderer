@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/credentials"
 )
 
 type Endpoint = func(http.ResponseWriter, *http.Request) error
@@ -26,4 +27,15 @@ func AuthenticateBearer(r *http.Request, authenticate Authenticate) (identity.Id
 		return identity.Identity{}, identity.ErrUnauthorized
 	}
 	return authenticate(r.Context(), token)
+}
+
+// BearerHash identifies the live access credential when a write must recheck it
+// inside the domain transaction. Route authentication runs before this call.
+func BearerHash(r *http.Request) ([32]byte, error) {
+	_, token, _ := strings.Cut(r.Header.Get("Authorization"), " ")
+	hash, valid := credentials.TokenHash(token)
+	if !valid {
+		return hash, identity.ErrUnauthorized
+	}
+	return hash, nil
 }

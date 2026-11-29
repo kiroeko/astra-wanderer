@@ -10,7 +10,7 @@ import (
 )
 
 func (m *Matchmaker) queue() matchmaking.Repository {
-	return matchmaking.New(m.store.db)
+	return matchmaking.New(m.db)
 }
 
 // coordinate holds the shared admission gate during cross-domain decisions.

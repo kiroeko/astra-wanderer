@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	tournamentapp "github.com/kiroeko/astra-wanderer/server/platform/application/tournaments"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/tournaments"
 )
 
@@ -46,7 +47,7 @@ func newTournamentCancellationFixture(t *testing.T) tournamentCancellationFixtur
 
 func (f tournamentCancellationFixture) create(t *testing.T, name string, start, end time.Time) tournaments.Instance {
 	t.Helper()
-	instance, err := f.writer.createTournament(t.Context(), f.admin.ID, tournaments.Schedule{
+	instance, err := f.writer.tournamentAdmin.Create(t.Context(), f.admin.ID, tournaments.Schedule{
 		Mode: "cancel-" + rand.Text(), Name: name, StartsAt: start, EndsAt: end, RewardGold: 70,
 		RewardItem: ItemStack{Key: "cancel-medal", Quantity: 1}, MaxAttempts: 5,
 	})
@@ -96,7 +97,7 @@ func TestPostgresTournamentCancellationAcrossHosts(t *testing.T) {
 	now := f.now
 	future := f.create(t, "Scheduled", now.Add(time.Minute), now.Add(2*time.Minute))
 	active := f.create(t, "Open contest", now.Add(-time.Minute), now.Add(10*time.Second))
-	if err := f.writer.enterTournament(ctx, active.ID, f.viewer.ID, f.entrant.ID); err != nil {
+	if err := f.writer.tournamentPlayers.Enter(ctx, active.ID, f.viewer.ID, f.entrant.ID); err != nil {
 		t.Fatal(err)
 	}
 	prior, err := f.reader.Tournaments.RecordAttempt(ctx, active.ID, f.entrant.ID, "verified-win", true)
@@ -113,11 +114,11 @@ func TestPostgresTournamentCancellationAcrossHosts(t *testing.T) {
 	requestTournamentCancellation(t, f.first, f.admin, active.ID, "", reason, 400)
 	requestTournamentCancellation(t, f.first, f.admin, active.ID, "empty-reason", "  ", 400)
 
-	futureReceipt, err := f.writer.CancelTournament(ctx, future.ID, "Cancel before opening")
+	futureReceipt, err := f.writer.tournamentAdmin.CancelTrusted(ctx, future.ID, "Cancel before opening")
 	if err != nil || futureReceipt.ID != future.ID || !futureReceipt.CanceledAt.Before(future.StartsAt) {
 		t.Fatalf("future cancellation: %+v %v", futureReceipt, err)
 	}
-	if replay, err := f.reader.CancelTournament(ctx, future.ID, "Repeat trusted cancellation"); err != nil ||
+	if replay, err := f.reader.tournamentAdmin.CancelTrusted(ctx, future.ID, "Repeat trusted cancellation"); err != nil ||
 		replay.ID != futureReceipt.ID || !replay.CanceledAt.Equal(futureReceipt.CanceledAt) {
 		t.Fatalf("trusted cancellation recomputed original receipt: %+v %v", replay, err)
 	}
@@ -159,7 +160,7 @@ func TestPostgresTournamentCancellationAcrossHosts(t *testing.T) {
 	}
 
 	f.at(future.EndsAt.Add(5 * time.Second))
-	if err := f.writer.settleTournaments(ctx); err != nil {
+	if err := f.writer.tournamentSettlement.Sweep(ctx); err != nil {
 		t.Fatal(err)
 	}
 	var directory tournaments.Directory
@@ -192,7 +193,7 @@ func TestPostgresTournamentCancellationAcrossHosts(t *testing.T) {
 		var actor, recorded string
 		var count int
 		if err := f.reader.db.QueryRowContext(ctx, `SELECT min(actor_id), min(details->>'reason'), COUNT(*) FROM audit_log
-			WHERE action = $1 AND target = $2 AND outcome = 'success'`, tournamentCancelAction, item.id).
+			WHERE action = $1 AND target = $2 AND outcome = 'success'`, tournamentapp.CancelAction, item.id).
 			Scan(&actor, &recorded, &count); err != nil || count != 1 || actor != item.actor || recorded != item.reason {
 			t.Fatalf("wrong cancellation audit actor=%q reason=%q count=%d err=%v", actor, recorded, count, err)
 		}
@@ -253,7 +254,7 @@ func TestPostgresTournamentCancellationFencesLifecycleAndSettlement(t *testing.T
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
-	receipt, err := f.reader.CancelTournament(ctx, active.ID, "Stop running callback")
+	receipt, err := f.reader.tournamentAdmin.CancelTrusted(ctx, active.ID, "Stop running callback")
 	close(release)
 	if err != nil {
 		t.Fatal(err)
@@ -289,7 +290,7 @@ func TestPostgresTournamentCancellationFencesLifecycleAndSettlement(t *testing.T
 	}
 
 	cancelRacer := f.create(t, "Concurrent finish", now, now.Add(15*time.Second))
-	if err := f.writer.enterTournament(ctx, cancelRacer.ID, f.viewer.ID, f.entrant.ID); err != nil {
+	if err := f.writer.tournamentPlayers.Enter(ctx, cancelRacer.ID, f.viewer.ID, f.entrant.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.reader.Tournaments.RecordAttempt(ctx, cancelRacer.ID, f.entrant.ID, "rank-racer", true); err != nil {
@@ -301,12 +302,12 @@ func TestPostgresTournamentCancellationFencesLifecycleAndSettlement(t *testing.T
 	canceled, settled := make(chan error, 1), make(chan error, 1)
 	go func() {
 		<-start
-		_, err := f.writer.CancelTournament(ctx, cancelRacer.ID, "Race finalizer")
+		_, err := f.writer.tournamentAdmin.CancelTrusted(ctx, cancelRacer.ID, "Race finalizer")
 		canceled <- err
 	}()
 	go func() {
 		<-start
-		settled <- f.reader.settleTournament(ctx, cancelRacer.ID)
+		settled <- f.reader.tournamentSettlement.Settle(ctx, cancelRacer.ID)
 	}()
 	close(start)
 	cancelResult := <-canceled
@@ -339,7 +340,7 @@ func TestPostgresTournamentCancellationFencesLifecycleAndSettlement(t *testing.T
 	default:
 		t.Fatal(cancelResult)
 	}
-	if err := f.writer.settleTournament(ctx, cancelRacer.ID); err != nil {
+	if err := f.writer.tournamentSettlement.Settle(ctx, cancelRacer.ID); err != nil {
 		t.Fatal(err)
 	}
 	nextInventory, err := f.writer.Inventory(ctx, f.viewer.ID, f.entrant.ID)
@@ -348,18 +349,18 @@ func TestPostgresTournamentCancellationFencesLifecycleAndSettlement(t *testing.T
 	}
 
 	finished := f.create(t, "Already finalized", now, now.Add(30*time.Second))
-	if err := f.writer.enterTournament(ctx, finished.ID, f.viewer.ID, f.entrant.ID); err != nil {
+	if err := f.writer.tournamentPlayers.Enter(ctx, finished.ID, f.viewer.ID, f.entrant.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.reader.Tournaments.RecordAttempt(ctx, finished.ID, f.entrant.ID, "rank-final", true); err != nil {
 		t.Fatal(err)
 	}
 	f.at(finished.EndsAt.Add(5 * time.Second))
-	if err := f.writer.settleTournament(ctx, finished.ID); err != nil {
+	if err := f.writer.tournamentSettlement.Settle(ctx, finished.ID); err != nil {
 		t.Fatal(err)
 	}
 	requestTournamentCancellation(t, f.second, f.admin, finished.ID, "cannot-cancel", "Already settled", 409)
-	if _, err := f.reader.CancelTournament(ctx, finished.ID, "Retry irrelevant"); !errors.Is(err, tournaments.ErrSettled) {
+	if _, err := f.reader.tournamentAdmin.CancelTrusted(ctx, finished.ID, "Retry irrelevant"); !errors.Is(err, tournaments.ErrSettled) {
 		t.Fatalf("trusted cancellation accepted a settled tournament: %v", err)
 	}
 	if err := f.reader.settlePendingRewards(ctx); err != nil {
@@ -377,7 +378,7 @@ func TestPostgresTournamentCancellationKeepsSeriesHistory(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	start := f.now.Add(time.Minute)
-	series, err := f.writer.createTournamentSeries(ctx, f.admin.ID, tournaments.SeriesDefinition{
+	series, err := f.writer.tournamentAdmin.CreateSeries(ctx, f.admin.ID, tournaments.SeriesDefinition{
 		Key: "cancel-series-" + rand.Text(), Mode: "cancel-series-" + rand.Text(), Name: "Recurring cancellation",
 		StartsAt: start, ResetSeconds: 60, DurationSeconds: 20, RewardGold: 8,
 	})
@@ -402,7 +403,7 @@ func TestPostgresTournamentCancellationKeepsSeriesHistory(t *testing.T) {
 		t.Fatalf("canceling one occurrence also canceled its following occurrence: %+v", next)
 	}
 	f.at(next.StartsAt)
-	if err := f.writer.enterTournament(ctx, next.ID, f.viewer.ID, f.entrant.ID); err != nil {
+	if err := f.writer.tournamentPlayers.Enter(ctx, next.ID, f.viewer.ID, f.entrant.ID); err != nil {
 		t.Fatal(err)
 	}
 	var history tournaments.InstancesPage
@@ -447,7 +448,7 @@ func TestPostgresTournamentCancellationAuditFailureRollsBack(t *testing.T) {
 		}
 	})
 	requestTournamentCancellation(t, f.first, f.admin, instance.ID, "same-cancel", "Audit must commit", 500)
-	if _, err := f.reader.CancelTournament(ctx, instance.ID, "Trusted audit must commit"); err == nil {
+	if _, err := f.reader.tournamentAdmin.CancelTrusted(ctx, instance.ID, "Trusted audit must commit"); err == nil {
 		t.Fatal("trusted cancellation ignored its audit failure")
 	}
 	current, err := f.reader.Tournaments.Get(ctx, instance.ID)

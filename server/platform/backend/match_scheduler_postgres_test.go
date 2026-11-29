@@ -57,7 +57,7 @@ func TestPostgresMatchSchedulerUsesDurableConfirmationAcrossRoles(t *testing.T) 
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			api.RunMatchmaking(run)
+			api.Matchmaker().Run(run)
 		}()
 		t.Cleanup(stop)
 		return func() {
@@ -92,11 +92,11 @@ func TestPostgresMatchSchedulerUsesDurableConfirmationAcrossRoles(t *testing.T) 
 
 	first, firstCharacter := roomTestPlayer(t, ctx, store)
 	second, secondCharacter := roomTestPlayer(t, ctx, store)
-	a, err := api.matcher.submit(ctx, first.Identity, matchmaking.Request{Mode: modeKey, CharacterID: firstCharacter.ID})
+	a, err := api.matcher.Submit(ctx, first.Identity, matchmaking.Request{Mode: modeKey, CharacterID: firstCharacter.ID})
 	if err != nil || a.State != "queued" {
 		t.Fatalf("submit without scheduler: %+v, %v", a, err)
 	}
-	b, err := api.matcher.submit(ctx, second.Identity, matchmaking.Request{Mode: modeKey, CharacterID: secondCharacter.ID})
+	b, err := api.matcher.Submit(ctx, second.Identity, matchmaking.Request{Mode: modeKey, CharacterID: secondCharacter.ID})
 	if err != nil || b.State != "queued" {
 		t.Fatalf("second submit did not defer grouping: %+v, %v", b, err)
 	}
@@ -136,7 +136,7 @@ func TestPostgresMatchSchedulerBalancesConfirmedBacklogAndFreshGroups(t *testing
 	mode := useMatchPolicy(rand.Text(), MatchPolicy{ConfirmationTimeout: 30 * time.Second})
 	worker, _ := placementTestHost(t, ctx, store, key, HostClusterOptions{}, 8, 16, mode)
 	api, entry := matchLoadHost(t, ctx, store, key, mode)
-	match := &api.matcher
+	match := api.matcher
 	view := ModeView{Key: mode.Key, Capacity: 2}
 
 	type player struct {

@@ -11,6 +11,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	economyapp "github.com/kiroeko/astra-wanderer/server/platform/application/economy"
 )
 
 func TestPostgresMultiUpdateRollsBackAndReplays(t *testing.T) {
@@ -87,7 +89,7 @@ func TestPostgresMultiUpdateRollsBackAndReplays(t *testing.T) {
 		if err != nil || !maps.Equal(bag.Currencies, wallet) {
 			t.Fatalf("wallet %s: %+v, %v", character.ID, bag, err)
 		}
-		ledger, err := assetHistory(ctx, store.db, character.ID, 0)
+		ledger, err := economyapp.ReadLedger(ctx, store.db, character.ID, 0)
 		if err != nil || len(ledger) != entries {
 			t.Fatalf("ledger %s: %+v, %v", character.ID, ledger, err)
 		}

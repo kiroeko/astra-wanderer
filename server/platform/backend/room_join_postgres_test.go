@@ -90,7 +90,7 @@ func TestPostgresJoinOrCreateConvergesAcrossHosts(t *testing.T) {
 	close(start)
 	running.Wait()
 	target := granted[0].Room
-	if target.ID == "" || target.ID == hidden.ID || target.ID == locked.ID || !filter.matches(target) {
+	if target.ID == "" || target.ID == hidden.ID || target.ID == locked.ID || !filter.Matches(target) {
 		t.Fatalf("join-or-create used an ineligible room: %+v", target)
 	}
 	for index, grant := range granted {
@@ -142,7 +142,7 @@ func TestPostgresJoinOrCreateFencesLateRemoteCreate(t *testing.T) {
 	filter := JoinRoomFilter{Mode: "listing", Labels: map[string]string{"phase": rand.Text()}}
 	// A coordinator that crashed no longer controls an expired claim.
 	if _, err := store.db.ExecContext(ctx, `INSERT INTO room_join_claims (filter_key, token, expires_at)
-		VALUES ($1, $2, clock_timestamp() - INTERVAL '1 second')`, filter.key(), rand.Text()); err != nil {
+		VALUES ($1, $2, clock_timestamp() - INTERVAL '1 second')`, filter.Key(), rand.Text()); err != nil {
 		t.Fatal(err)
 	}
 	transport := first.directory.client.Transport
@@ -168,14 +168,14 @@ func TestPostgresJoinOrCreateFencesLateRemoteCreate(t *testing.T) {
 	}
 
 	lateToken := rand.Text()
-	_, err = first.directory.withJoinClaim(ctx, filter.key(), lateToken, func() (admission.Grant, error) {
+	_, err = first.directory.withJoinClaim(ctx, filter.Key(), lateToken, func() (admission.Grant, error) {
 		return admission.Grant{}, context.Canceled
 	})
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("did not establish then release the canceled coordinator claim: %v", err)
 	}
 	_, err = hostCall[roomdirectory.RoomView](ctx, first.directory, second.node, http.MethodPost, "/internal/v1/rooms", remoteRoomAllocation{
-		Owner: session.ID, RequestID: lateToken, JoinFilterKey: filter.key(),
+		Owner: session.ID, RequestID: lateToken, JoinFilterKey: filter.Key(),
 		Request: roomdirectory.CreateRoom{Name: "Late request", Mode: filter.Mode, Labels: filter.Labels},
 	})
 	if !errors.Is(err, roomdirectory.ErrUnavailable) {
@@ -507,7 +507,7 @@ func TestPostgresQuickJoinRanksRegionAndAvailableRooms(t *testing.T) {
 	}
 	preferWest := group
 	preferWest.Region = "west"
-	if preferEast.key() != preferWest.key() {
+	if preferEast.Key() != preferWest.Key() {
 		t.Fatal("regional preferences split the room creation coordination key")
 	}
 	retry := request("/v1/rooms/join-or-create", player, character, preferWest, http.StatusCreated)

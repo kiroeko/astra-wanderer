@@ -29,7 +29,7 @@ func TestOperatorFactorReference(t *testing.T) {
 	}
 }
 
-func operatorTestHost(t *testing.T, db *Store, mfa *OperatorMFA) *httptest.Server {
+func operatorTestHost(t *testing.T, db *Store, mfa *OperatorMFA, platforms ...PlatformConfig) *httptest.Server {
 	t.Helper()
 	config := netcode.DefaultServerConfig(nil)
 	config.RequireReservations = true
@@ -45,7 +45,7 @@ func operatorTestHost(t *testing.T, db *Store, mfa *OperatorMFA) *httptest.Serve
 	if err != nil {
 		t.Fatal(err)
 	}
-	api, err := NewAPI(db, rooms, APIOptions{OperatorMFA: mfa,
+	api, err := NewAPI(db, rooms, APIOptions{OperatorMFA: mfa, Platforms: platforms,
 		Templates: []CharacterTemplate{{Key: "test", Name: "Test", Initial: []byte(`{}`)}}})
 	if err != nil {
 		t.Fatal(err)

@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/platform/application/commerce"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/hoststats"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/outbox"
@@ -87,7 +88,7 @@ type API struct {
 	collections               map[string]StorageCollection
 	platforms                 map[string]PlatformConfig
 	login                     authLimiter
-	matcher                   Matchmaker
+	matcher                   *Matchmaker
 	rewards                   *RewardQueue
 	effectStats               func() outbox.Stats
 	resetSender               PasswordResetSender
@@ -153,13 +154,17 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 	if options.Logger == nil {
 		options.Logger = slog.Default()
 	}
+	matcher, err := NewMatchmaker(store.db, rooms, store.matchCharacters, store.matchQueueSettings, options.Logger)
+	if err != nil {
+		return nil, err
+	}
 	api := &API{
 		store: store, rooms: rooms, mux: http.NewServeMux(), logger: options.Logger,
 		metricsKey:         newMetricsScrapeKey(options.MetricsScrapeToken),
 		applicationMetrics: options.ApplicationMetrics,
 		origin:             options.AdminOrigin, templates: make(map[string]CharacterTemplate, len(options.Templates)),
 		trustedProxyCIDRs:       slices.Clone(options.TrustedProxyCIDRs),
-		matcher:                 Matchmaker{rooms: rooms, store: store, logger: options.Logger, wake: make(chan struct{}, 1)},
+		matcher:                 matcher,
 		rewards:                 options.Rewards,
 		effectStats:             options.EffectStats,
 		resetSender:             options.PasswordReset,
@@ -235,12 +240,20 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 	api.Protect("POST /v1/events", api.submitPlatformEvent)
 	api.registerPasswordResetRoutes()
 	api.registerUDPCredentialRoutes()
-	api.registerRoomRoutes()
+	if err := api.registerRoomRoutes(); err != nil {
+		return nil, err
+	}
 	api.registerRoomMembershipRoute()
 	api.registerRoomListingRoutes()
 	api.registerModeAdmission()
 	api.registerPartyRoutes()
+	if err := api.registerMatchmakingRoutes(); err != nil {
+		return nil, err
+	}
 	if err := api.registerEconomyRoutes(); err != nil {
+		return nil, err
+	}
+	if err := api.registerOperationsEconomyRoutes(); err != nil {
 		return nil, err
 	}
 	if err := api.registerSocialRoutes(); err != nil {
@@ -272,10 +285,22 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 	if err := api.registerGuildRoutes(); err != nil {
 		return nil, err
 	}
-	api.registerTournamentRoutes()
+	if err := api.registerTournamentRoutes(); err != nil {
+		return nil, err
+	}
 	api.registerPlatformRoutes()
-	api.registerSubscriptionRoutes()
-	api.registerPlatformReportRoutes()
+	if err := api.registerPurchaseRoutes(); err != nil {
+		return nil, err
+	}
+	if err := api.registerOperatorPurchaseRoutes(); err != nil {
+		return nil, err
+	}
+	if err := api.registerSubscriptionRoutes(); err != nil {
+		return nil, err
+	}
+	if err := api.registerPlatformReportRoutes(); err != nil {
+		return nil, err
+	}
 	api.handle("GET /healthz", func(w http.ResponseWriter, _ *http.Request) error {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 		return nil
@@ -452,118 +477,6 @@ func (a *API) registerAccountRoutes() {
 	})
 }
 
-func (a *API) registerRoomRoutes() {
-	a.registerPersonalWorldRoutes()
-	a.Protect("GET /v1/rooms/{room}/members/{character}/reconnect", a.locateRoomSeat)
-	a.Protect("POST /v1/rooms/join", a.joinExistingRoom)
-	a.Protect("POST /v1/rooms/join-or-create", a.joinOrCreateRoom)
-	a.Protect("POST /v1/rooms/lookup", a.lookupRooms)
-	a.Protect("GET /v1/rooms/page", a.listRoomPage)
-	a.Protect("GET /v1/modes", func(w http.ResponseWriter, _ *http.Request, _ Identity) error {
-		writeJSON(w, http.StatusOK, a.rooms.Modes())
-		return nil
-	})
-	a.Protect("GET /v1/rooms", func(w http.ResponseWriter, r *http.Request, user Identity) error {
-		query, err := readRoomQuery(r.URL.Query())
-		if err != nil {
-			return err
-		}
-		input := RoomListHookInput{Mode: query.Mode, Sort: query.Sort, Labels: query.Labels, Limit: query.Limit,
-			Offset: query.Offset, MinSeats: query.MinSeats, PublicOnly: query.PublicOnly}
-		rooms, err := runGameREST(a, r, user, "rooms.list", input, func(ctx context.Context, projected RoomListHookInput) ([]roomdirectory.RoomView, error) {
-			query, err := projected.query()
-			if err != nil {
-				return nil, err
-			}
-			if input.PublicOnly || projected.PublicOnly {
-				rooms, _, err := a.rooms.readPublicRoomDirectory(ctx, query, nil)
-				return rooms, err
-			}
-			return a.rooms.search(ctx, user.ID, query)
-		})
-		return Respond(w, rooms, err)
-	})
-	a.Protect("GET /v1/rooms/{room}", func(w http.ResponseWriter, r *http.Request, user Identity) error {
-		target := RoomTargetHookInput{r.PathValue("room")}
-		room, err := runGameREST(a, r, user, "rooms.get", target, func(ctx context.Context, projected RoomTargetHookInput) (roomdirectory.RoomView, error) {
-			if projected != target {
-				return roomdirectory.RoomView{}, ErrInvalid
-			}
-			room, err := a.rooms.lookup(ctx, target.RoomID)
-			if err == nil && room.Personal {
-				_, err = a.store.personalWorld(ctx, room.WorldID, user.ID)
-			}
-			return room, err
-		})
-		if err != nil {
-			return err
-		}
-		writeJSON(w, http.StatusOK, room)
-		return nil
-	})
-	a.Protect("POST /v1/rooms", func(w http.ResponseWriter, r *http.Request, user Identity) error {
-		var input roomdirectory.CreateRoom
-		if err := ReadJSON(w, r, &input); err != nil {
-			return err
-		}
-		if input.Personal {
-			return ErrInvalid
-		}
-		room, err := a.rooms.Create(r.Context(), user.ID, input, r.Header.Get("Idempotency-Key"))
-		if err != nil {
-			return err
-		}
-		writeJSON(w, http.StatusCreated, room)
-		return nil
-	})
-	a.Protect("POST /v1/rooms/{room}/reservations", func(w http.ResponseWriter, r *http.Request, user Identity) error {
-		if forwarded, err := a.RouteRoom(w, r, r.PathValue("room")); forwarded || err != nil {
-			return err
-		}
-		var input struct {
-			Character string `json:"character_id"`
-		}
-		if err := ReadJSON(w, r, &input); err != nil {
-			return err
-		}
-		character, err := a.store.Character(r.Context(), user.ID, input.Character)
-		if err != nil {
-			return err
-		}
-		character.roomAccess = roomAccessFor(user)
-		grants, err := a.rooms.Reserve(r.Context(), r.PathValue("room"), []Character{character})
-		if err != nil {
-			return err
-		}
-		writeJSON(w, http.StatusCreated, grants[0])
-		return nil
-	})
-	a.Protect("DELETE /v1/rooms/{room}/members/{character}", func(w http.ResponseWriter, r *http.Request, user Identity) error {
-		if forwarded, err := a.RouteRoom(w, r, r.PathValue("room")); forwarded || err != nil {
-			return err
-		}
-		character, err := a.store.Character(r.Context(), user.ID, r.PathValue("character"))
-		if err != nil {
-			return err
-		}
-		if err := a.rooms.Leave(r.Context(), r.PathValue("room"), character.ID); err != nil {
-			return err
-		}
-		w.WriteHeader(http.StatusNoContent)
-		return nil
-	})
-	a.Protect("DELETE /v1/rooms/{room}", func(w http.ResponseWriter, r *http.Request, user Identity) error {
-		if forwarded, err := a.RouteRoom(w, r, r.PathValue("room")); forwarded || err != nil {
-			return err
-		}
-		if err := a.rooms.Close(r.Context(), r.PathValue("room"), user.ID, false); err != nil {
-			return err
-		}
-		w.WriteHeader(http.StatusNoContent)
-		return nil
-	})
-}
-
 const maxJSONBodyBytes = httpjson.MaxBodyBytes
 
 func ReadJSON(w http.ResponseWriter, r *http.Request, output any) error {
@@ -581,6 +494,7 @@ var errRateLimited = postgres.ErrLimit
 
 func (a *API) writeError(w http.ResponseWriter, pattern string, err error) {
 	status, code := http.StatusInternalServerError, "internal"
+	message := err.Error()
 	var appError *HTTPError
 	switch {
 	case errors.Is(err, ErrInvalid), errors.Is(err, httpjson.ErrInvalid), errors.Is(err, staff.ErrInvalid), errors.Is(err, tournaments.ErrInvalid), errors.Is(err, identity.ErrInvalidPassword), errors.Is(err, scoreboards.ErrInvalid), errors.Is(err, configs.ErrInvalid), errors.Is(err, guilds.ErrInvalid), errors.Is(err, inbox.ErrInvalid), errors.Is(err, netcode.ErrInvalidAdmission):
@@ -629,6 +543,12 @@ func (a *API) writeError(w http.ResponseWriter, pattern string, err error) {
 		status, code = http.StatusTooManyRequests, "busy"
 	case errors.Is(err, errPlatformUnavailable):
 		status, code = http.StatusServiceUnavailable, "platform_unavailable"
+	case errors.Is(err, errPlatformOrderReversed):
+		status, code, message = http.StatusConflict, "platform_order_reversed", ""
+	case errors.Is(err, commerce.ErrCancellationPending):
+		status, code, message = http.StatusConflict, "platform_subscription_cancel_pending", ""
+	case errors.Is(err, assets.ErrReconciliationUnavailable):
+		status, code = http.StatusConflict, "asset_reconciliation_unavailable"
 	case errors.Is(err, roomdirectory.ErrUnavailable):
 		status, code = http.StatusServiceUnavailable, "host_unavailable"
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
@@ -636,7 +556,6 @@ func (a *API) writeError(w http.ResponseWriter, pattern string, err error) {
 	default:
 		a.logger.Error("HTTP request failed", "route", pattern, "error", err)
 	}
-	message := err.Error()
 	if status == http.StatusInternalServerError {
 		message = "server could not complete the request"
 	}

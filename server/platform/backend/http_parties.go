@@ -3,11 +3,10 @@ package backend
 import (
 	"context"
 	"net/http"
-
-	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/matchmaking"
 )
 
 func (a *API) registerPartyRoutes() {
+	parties := partyActions{store: a.store, withEditableParty: a.matcher.withEditableParty}
 	const live = "GET /v1/parties/live"
 	a.mux.HandleFunc(live, func(w http.ResponseWriter, r *http.Request) {
 		if err := a.streamParty(w, r); err != nil {
@@ -65,7 +64,7 @@ func (a *API) registerPartyRoutes() {
 		return emptyResponse(w, a.store.UpdatePartySettings(r.Context(), r.PathValue("party"), user.ID, body))
 	})
 	a.Protect("POST /v1/parties/{party}/join", func(w http.ResponseWriter, r *http.Request, user Identity) error {
-		result, err := a.matcher.JoinParty(r.Context(), r.PathValue("party"), user.ID)
+		result, err := parties.JoinParty(r.Context(), r.PathValue("party"), user.ID)
 		return Respond(w, result, err)
 	})
 	a.Protect("POST /v1/parties/{party}/data", func(w http.ResponseWriter, r *http.Request, user Identity) error {
@@ -80,7 +79,7 @@ func (a *API) registerPartyRoutes() {
 		return Respond(w, requests, err)
 	})
 	a.Protect("POST /v1/parties/{party}/join-requests/{request}/accept", func(w http.ResponseWriter, r *http.Request, user Identity) error {
-		return emptyResponse(w, a.matcher.AcceptPartyJoin(r.Context(), r.PathValue("party"), user.ID, r.PathValue("request")))
+		return emptyResponse(w, parties.AcceptPartyJoin(r.Context(), r.PathValue("party"), user.ID, r.PathValue("request")))
 	})
 	a.Protect("DELETE /v1/parties/{party}/join-requests/{request}", func(w http.ResponseWriter, r *http.Request, user Identity) error {
 		return emptyResponse(w, a.store.RemovePartyJoinRequest(r.Context(), r.PathValue("party"), user.ID, r.PathValue("request")))
@@ -163,58 +162,12 @@ func (a *API) registerPartyRoutes() {
 		if err := ReadJSON(w, r, &body); err != nil {
 			return err
 		}
-		return emptyResponse(w, a.matcher.TransferPartyLeadership(r.Context(), r.PathValue("party"), user.ID, body.AccountID))
+		return emptyResponse(w, parties.TransferPartyLeadership(r.Context(), r.PathValue("party"), user.ID, body.AccountID))
 	})
 	a.Protect("DELETE /v1/parties/{party}/members/{account}", func(w http.ResponseWriter, r *http.Request, user Identity) error {
-		return emptyResponse(w, a.matcher.RemovePartyMember(r.Context(), r.PathValue("party"), user.ID, r.PathValue("account")))
+		return emptyResponse(w, parties.RemovePartyMember(r.Context(), r.PathValue("party"), user.ID, r.PathValue("account")))
 	})
 	a.Protect("DELETE /v1/parties/{party}", func(w http.ResponseWriter, r *http.Request, user Identity) error {
-		return emptyResponse(w, a.matcher.CloseParty(r.Context(), r.PathValue("party"), user.ID))
+		return emptyResponse(w, parties.CloseParty(r.Context(), r.PathValue("party"), user.ID))
 	})
-	a.Protect("GET /v1/matchmaking/current", func(w http.ResponseWriter, r *http.Request, user Identity) error {
-		status, err := a.matcher.Current(r.Context(), user.ID)
-		status, err = matchGrantForSession(status, err, user.SessionID)
-		return Respond(w, status, err)
-	})
-	a.Protect("POST /v1/matchmaking", func(w http.ResponseWriter, r *http.Request, user Identity) error {
-		var request matchmaking.Request
-		if err := ReadJSON(w, r, &request); err != nil {
-			return err
-		}
-		ticket, err := a.matcher.submit(r.Context(), user, request)
-		ticket, err = matchGrantForSession(ticket, err, user.SessionID)
-		if err != nil {
-			return err
-		}
-		writeJSON(w, http.StatusCreated, ticket)
-		return nil
-	})
-	a.Protect("DELETE /v1/matchmaking/current", func(w http.ResponseWriter, r *http.Request, user Identity) error {
-		if err := a.matcher.Cancel(r.Context(), user.ID); err != nil {
-			return err
-		}
-		w.WriteHeader(http.StatusNoContent)
-		return nil
-	})
-	a.Protect("DELETE /v1/matchmaking/tickets/{ticket}", func(w http.ResponseWriter, r *http.Request, user Identity) error {
-		return emptyResponse(w, a.matcher.CancelTicket(r.Context(), user.ID, r.PathValue("ticket")))
-	})
-	a.Protect("POST /v1/matchmaking/tickets/{ticket}/confirmations/{confirmation}", func(w http.ResponseWriter, r *http.Request, user Identity) error {
-		var body struct {
-			Accept *bool `json:"accept"`
-		}
-		if err := ReadJSON(w, r, &body); err != nil || body.Accept == nil {
-			return ErrInvalid
-		}
-		result, err := a.matcher.DecideConfirmation(r.Context(), user.ID, r.PathValue("ticket"), r.PathValue("confirmation"), *body.Accept)
-		result, err = matchGrantForSession(result, err, user.SessionID)
-		return Respond(w, result, err)
-	})
-}
-
-func matchGrantForSession(status matchmaking.Status, err error, session string) (matchmaking.Status, error) {
-	if err == nil && status.Grant != nil && !roomGrantAllowsSession(status.GrantSession, session) {
-		return matchmaking.Status{}, ErrForbidden
-	}
-	return status, err
 }

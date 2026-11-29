@@ -24,7 +24,7 @@ func TestPostgresOperatorTournamentsDirectoryAcrossHosts(t *testing.T) {
 	start := time.Now().UTC().Truncate(time.Microsecond).Add(time.Hour)
 	var oldest, newest tournaments.Instance
 	for index := range 54 {
-		instance, err := store.createTournament(ctx, operator.ID, tournaments.Schedule{
+		instance, err := store.tournamentAdmin.Create(ctx, operator.ID, tournaments.Schedule{
 			Mode: mode, Name: fmt.Sprintf("Exploration %02d", index), StartsAt: start.Add(time.Duration(index) * time.Minute),
 			EndsAt: start.Add(2 * time.Hour), RewardGold: 1,
 		})

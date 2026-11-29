@@ -31,7 +31,15 @@
 
 持久聊天的世界频道与私聊可独立选择。公会、队伍和房间频道各自接成员权限，房间可额外接宿主转发。运营查询和删除可单独挂载，频道修订、审计和删除回执共用同一事务。聊天在场、临时投递、在线通知和实时流的过期清理由宿主按能力显式启动。Astra 仍以一分钟为清理周期，各组任务各有一秒执行预算。[聊天入口](../../server/platform/httpapi/chat/) · [独立聊天回归](../../server/platform/backend/assembly_chat_postgres_test.go) · [过期任务接线](../../server/platform/backend/expiry_workers.go)
 
-角色库存和房间奖励回执分别装配。交易使用同一个市场用例实现报价、接受和取消，可选接入双方账号关系和通知。交易确认与资产变动共用 PostgreSQL 事务。独立回归装配库存和交易，核对角色归属、买方权限和重复接受的账目。[库存入口](../../server/platform/httpapi/economy/) · [交易入口](../../server/platform/httpapi/trading/) · [独立交易回归](../../server/platform/backend/assembly_trade_postgres_test.go)
+房间的查询、创建、入离房、重连和关闭分别挂载。入房用例提供参与者授权与席位，集群宿主可接权威路由转发。匹配票和队列使用等待组、参与者规则和选址服务，调度器由节点启动。独立匹配测试使用真实 PostgreSQL，纯 Go 对战从 HTTP 领票进入实时引擎。房间目录的 Redis 缓存有自己的适配器。[房间入口](../../server/platform/httpapi/rooms/) · [匹配入口](../../server/platform/httpapi/matchmaking/) · [独立匹配回归](../../server/platform/backend/assembly_match_postgres_test.go) · [纯 Go 对战](../../server/examples/duel/duel_test.go)
+
+角色库存、房间奖励回执、运营账本与发放、账本注释和对账分别挂载。交易确认与资产变动共用 PostgreSQL 事务。运营发放在提交库存及账本的事务中写审计，可接收件箱通知。对账能力接受所选功能提供的回执证据。独立回归核对角色归属、买方权限、重复接受和重复发放。[资产入口](../../server/platform/httpapi/economy/) · [交易入口](../../server/platform/httpapi/trading/) · [独立交易与运营发放回归](../../server/platform/backend/assembly_trade_postgres_test.go)
+
+赛事选手入口依赖参与者归属，运营入口接模式和计分策略。赛事可以单独查询、报名、排期、取消和修正成绩。装配结算任务时，须提供胜场结果检查和派彩记录。排名封存和派彩义务共用事务，发奖冲刷由奖励交付任务处理。[赛事入口](../../server/platform/httpapi/tournaments/) · [结算用例](../../server/platform/application/tournaments/settlement.go) · [独立赛事回归](../../server/platform/backend/assembly_tournament_postgres_test.go)
+
+购买、订阅和运营报表可按供应方能力挂载。发货、退款撤销、订阅授权和回执保留原有事务边界。对账报表消费结算凭证，订阅只根据已结算的支付授予权益。独立支付回归核对验单重复投递、退款请求重试和资产撤回。[支付入口](../../server/platform/httpapi/commerce/) · [支付用例](../../server/platform/application/commerce/) · [独立支付回归](../../server/platform/backend/assembly_commerce_postgres_test.go)
+
+独立的 PostgreSQL 能力回归使用完整 v1 结构来组合路由和任务。正式支持的最小建表组合是账号、运营权限与审计、通用分数榜。Astra 的完整接线同时提供角色模板、账号数据导入导出、操作目录、运营组合页面、房间控制恢复、集群转发与实时订阅。[最小建表组合](MODULES.md)
 
 ## 节点角色
 
@@ -41,4 +49,4 @@
 | `matchmaker` | 由远端房间宿主提供 | 开启 | HTTP、集群租约、远程选址与入房转发 |
 | `room` | 开启 | 由匹配节点提供 | HTTP、集群租约、宿主内部入口与权威房间排空 |
 
-角色选择由宿主启动配置决定，完整版的公共 HTTP 路由仍以现有客户端和运营契约为准。宿主先停匹配，再排空房间并关闭实时订阅和 HTTP。关闭数据库前等待后台任务退出，完成最终回收、奖励冲刷和租约释放后运行停机钩子。[宿主接线](../../server/cmd/astra/main.go) · [三种节点的启动回归](../../server/cmd/astra/assembly_roles_postgres_test.go) · [匹配回归](../../server/platform/backend/match_scheduler_postgres_test.go) · [停机回归](../../server/cmd/astra/shutdown_test.go)
+角色选择由宿主启动配置决定，完整版的公共 HTTP 路由仍以现有客户端和运营契约为准。宿主显式启动房间维护、聊天及存档投影、队伍清理、赛事结算、奖励交付和已配置供应方维护。租约续期独立运行。宿主先停匹配，再排空房间并关闭实时订阅和 HTTP。关闭数据库前等待后台任务退出，完成最终回收、奖励冲刷和租约释放后运行停机钩子。[宿主接线](../../server/cmd/astra/main.go) · [三种节点的启动回归](../../server/cmd/astra/assembly_roles_postgres_test.go) · [匹配回归](../../server/platform/backend/match_scheduler_postgres_test.go) · [停机回归](../../server/cmd/astra/shutdown_test.go)

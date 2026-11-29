@@ -211,8 +211,6 @@ func TestPostgresPlatformSubscriptionPlayerOperatorAndRefresh(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	store, peer := testPostgresStore(t), testPostgresStore(t)
-	left, right := operatorTestHost(t, store, nil), operatorTestHost(t, peer, nil)
-	a, b := left.Config.Handler.(*API), right.Config.Handler.(*API)
 	user, unrelated := roomTestSession(t, ctx, store, Player, "game"), roomTestSession(t, ctx, store, Player, "game")
 	admin := roomTestSession(t, ctx, store, Admin, "operator")
 	provider := strings.ToLower(rand.Text()[:12])
@@ -221,11 +219,8 @@ func TestPostgresPlatformSubscriptionPlayerOperatorAndRefresh(t *testing.T) {
 		Status: PlatformSubscriptionActive,
 	}, loseCancelReply: true}
 	config := PlatformConfig{Key: provider, AgreementProvider: api, Subscriptions: map[string]PlatformSubscriptionPlan{"monthly": fixtureSubscriptionPlan}}
-	for _, app := range []*API{a, b} {
-		if err := app.registerPlatforms([]PlatformConfig{config}); err != nil {
-			t.Fatal(err)
-		}
-	}
+	left, right := operatorTestHost(t, store, nil, config), operatorTestHost(t, peer, nil, config)
+	a, b := left.Config.Handler.(*API), right.Config.Handler.(*API)
 	if err := store.linkPlatform(ctx, user.ID, provider, api.proof.ExternalAccountID); err != nil {
 		t.Fatal(err)
 	}

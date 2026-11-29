@@ -44,8 +44,8 @@ func TestPostgresMatchGroupAcrossHosts(t *testing.T) {
 			return nil, nil
 		}}
 	first, _, entry, worker := roomTestHostsWithWorker(t, ctx, store, useMatchPolicy(key, policy))
-	a := &entry.Config.Handler.(*API).matcher
-	b := &worker.Config.Handler.(*API).matcher
+	a := entry.Config.Handler.(*API).matcher
+	b := worker.Config.Handler.(*API).matcher
 	players := make([]Session, 5)
 	ids := make([]string, len(players))
 	for i := range players {
@@ -167,7 +167,7 @@ func TestPostgresMatchGroupClaimRollsBackWhenLastTicketExpires(t *testing.T) {
 	defer cancel()
 	mode := "group-rollback-" + rand.Text()
 	seedMatchLoad(t, ctx, store, mode, 4)
-	matcher := &Matchmaker{store: store}
+	matcher := &Matchmaker{db: store.db}
 	tickets, err := matcher.queue().Candidates(ctx, mode, "")
 	if err != nil || len(tickets) != 4 {
 		t.Fatalf("load candidate snapshot: %v, %v", tickets, err)

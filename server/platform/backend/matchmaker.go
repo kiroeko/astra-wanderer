@@ -3,6 +3,7 @@ package backend
 import (
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"errors"
 	"log/slog"
 	"maps"
@@ -108,7 +109,9 @@ func sameMatchRequest(a, b matchmaking.Request) bool {
 
 type Matchmaker struct {
 	rooms         *Rooms
-	store         *Store
+	db            *sql.DB
+	members       MatchMembers
+	settings      func(context.Context) (MatchQueueSettings, error)
 	logger        *slog.Logger
 	policyRunning sync.Map
 	queueStats    matchQueueStats
@@ -118,7 +121,27 @@ type Matchmaker struct {
 	modeWorkers   atomic.Int32
 }
 
-func (m *Matchmaker) submit(ctx context.Context, user Identity, request matchmaking.Request) (matchmaking.Status, error) {
+type MatchMembers func(ctx context.Context, leader string, request matchmaking.Request, capacity int) ([]Character, error)
+
+type MatchQueueSettings struct {
+	MaxGroups  int
+	TicketLife time.Duration
+}
+
+// NewMatchmaker builds the durable scheduler without mounting routes or
+// starting workers. Member lookup supplies the game's participant rules.
+func NewMatchmaker(db *sql.DB, rooms *Rooms, members MatchMembers,
+	settings func(context.Context) (MatchQueueSettings, error), logger *slog.Logger) (*Matchmaker, error) {
+	if db == nil || rooms == nil || members == nil || settings == nil {
+		return nil, ErrInvalid
+	}
+	if logger == nil {
+		logger = slog.Default()
+	}
+	return &Matchmaker{rooms: rooms, db: db, members: members, settings: settings, logger: logger, wake: make(chan struct{}, 1)}, nil
+}
+
+func (m *Matchmaker) Submit(ctx context.Context, user Identity, request matchmaking.Request) (matchmaking.Status, error) {
 	mode, exists := m.rooms.modes[request.Mode]
 	capacity := mode.Options.Config.MaxPlayers
 	if !exists || !mode.validLabels(request.Labels) || !validMatchNumbers(mode, request) || request.PartyID != "" && request.CharacterID != "" ||
@@ -155,21 +178,21 @@ func (m *Matchmaker) submit(ctx context.Context, user Identity, request matchmak
 		if m.rooms.directory == nil && m.rooms.Draining() {
 			return netcode.ErrRoomLocked
 		}
-		if err := admission.Check(ctx, m.store.db, mode.Key); err != nil {
+		if err := admission.Check(ctx, m.db, mode.Key); err != nil {
 			return err
 		}
 		count, err := m.queue().CountMode(ctx, request.Mode)
 		if err != nil {
 			return err
 		}
-		settings, err := m.store.runtimeSettings(ctx)
+		settings, err := m.settings(ctx)
 		if err != nil {
 			return err
 		}
-		if count >= settings[matchQueueLimit].Value {
+		if count >= settings.MaxGroups {
 			return netcode.ErrRoomBusy
 		}
-		characters, err := matchCharacters(ctx, m.store, user.ID, request, capacity)
+		characters, err := m.members(ctx, user.ID, request, capacity)
 		if err != nil {
 			return err
 		}
@@ -193,7 +216,7 @@ func (m *Matchmaker) submit(ctx context.Context, user Identity, request matchmak
 		if request.MaxLevelGap != 0 && data.HighLevel-data.LowLevel > request.MaxLevelGap {
 			return ErrConflict
 		}
-		access, err := admission.NewSeats(m.store.db).CheckAccess(ctx, data.Members)
+		access, err := admission.NewSeats(m.db).CheckAccess(ctx, data.Members)
 		if err != nil {
 			return seatError(err)
 		}
@@ -204,7 +227,7 @@ func (m *Matchmaker) submit(ctx context.Context, user Identity, request matchmak
 		if err != nil {
 			return err
 		}
-		lifetime := time.Duration(settings[matchTicketSeconds].Value) * time.Second
+		lifetime := settings.TicketLife
 		ticket := &matchmaking.Ticket{ID: rand.Text(), State: "queued", Created: now, Expires: now.Add(lifetime), Data: data}
 		if request.RoomID != "" {
 			room, err := m.rooms.lookup(ctx, request.RoomID)
@@ -243,7 +266,7 @@ func (m *Matchmaker) submit(ctx context.Context, user Identity, request matchmak
 	return result, err
 }
 
-func matchCharacters(ctx context.Context, store *Store, leader string, request matchmaking.Request, capacity int) ([]Character, error) {
+func (store *Store) matchCharacters(ctx context.Context, leader string, request matchmaking.Request, capacity int) ([]Character, error) {
 	if request.PartyID == "" {
 		character, err := store.Character(ctx, leader, request.CharacterID)
 		if err != nil {
@@ -698,7 +721,7 @@ func (m *Matchmaker) assign(ctx context.Context, tickets []*matchmaking.Ticket, 
 	request := first.Data.Request
 	characters := make([]Character, 0, capacity)
 	for _, ticket := range tickets {
-		fresh, err := matchCharacters(ctx, m.store, ticket.Data.Leader, ticket.Data.Request, capacity)
+		fresh, err := m.members(ctx, ticket.Data.Leader, ticket.Data.Request, capacity)
 		if err != nil {
 			return m.assignmentFailed(ctx, tickets, roomdirectory.RoomView{}, err)
 		}

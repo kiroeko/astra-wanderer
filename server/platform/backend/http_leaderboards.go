@@ -3,8 +3,8 @@ package backend
 import (
 	"context"
 	"net/http"
-	"strconv"
 
+	"github.com/kiroeko/astra-wanderer/server/platform/httpapi/rankings"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/seasons"
 )
 
@@ -14,7 +14,7 @@ func (a *API) registerLeaderboardRoutes() {
 		if _, ok := a.rooms.modes[mode]; !ok {
 			return ErrNotFound
 		}
-		characters, err := readRankLookup(w, r)
+		characters, err := rankings.ReadLookup(w, r)
 		if err != nil {
 			return err
 		}
@@ -48,7 +48,7 @@ func (a *API) registerLeaderboardRoutes() {
 			return ErrNotFound
 		}
 		query := r.URL.Query()
-		limit, err := leaderboardLimit(r, 20)
+		limit, err := rankings.Limit(r, 20)
 		if err != nil {
 			return err
 		}
@@ -65,7 +65,7 @@ func (a *API) registerLeaderboardRoutes() {
 			return ErrNotFound
 		}
 		query := r.URL.Query()
-		limit, err := leaderboardLimit(r, 11)
+		limit, err := rankings.Limit(r, 11)
 		if err != nil {
 			return err
 		}
@@ -79,15 +79,4 @@ func (a *API) registerLeaderboardRoutes() {
 			})
 		return Respond(w, page, err)
 	})
-}
-
-func leaderboardLimit(r *http.Request, fallback int) (int, error) {
-	if raw := r.URL.Query().Get("limit"); raw != "" {
-		limit, err := strconv.Atoi(raw)
-		if err != nil {
-			return 0, ErrInvalid
-		}
-		return limit, nil
-	}
-	return fallback, nil
 }

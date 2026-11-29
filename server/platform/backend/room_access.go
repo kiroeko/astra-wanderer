@@ -13,10 +13,6 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 )
 
-func roomGrantAllowsSession(bound, requested string) bool {
-	return bound == "" || bound == requested
-}
-
 func roomAccessFor(user Identity) *admission.AccessRef {
 	if user.SessionID == "" {
 		return nil

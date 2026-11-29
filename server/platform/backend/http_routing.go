@@ -346,7 +346,7 @@ func (d *roomDirectory) reserveJoinOnHost(ctx context.Context, host roomdirector
 		ModeFingerprint: d.modeFingerprints[filter.Mode],
 	})
 	if err == nil && (grant.Character != character.ID || grant.Room.Node.ID != host.ID ||
-		!ValidKey(grant.Room.ID, 64) || !filter.matches(grant.Room) || grant.Ticket == "") {
+		!ValidKey(grant.Room.ID, 64) || !filter.Matches(grant.Room) || grant.Ticket == "") {
 		return admission.Grant{}, roomdirectory.ErrUnavailable
 	}
 	return grant, err

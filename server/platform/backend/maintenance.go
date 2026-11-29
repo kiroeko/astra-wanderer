@@ -20,8 +20,8 @@ var ErrHostLeaseExpired = errors.New("cluster node lease expired")
 
 // RunHostLease renews this host's authority independently of ordinary
 // maintenance and tells the supervisor when that authority has expired.
-func (a *API) RunHostLease(ctx context.Context) error {
-	directory := a.rooms.directory
+func (r *Rooms) RunHostLease(ctx context.Context, logger *slog.Logger) error {
+	directory := r.directory
 	if directory == nil {
 		<-ctx.Done()
 		return nil
@@ -50,7 +50,7 @@ func (a *API) RunHostLease(ctx context.Context) error {
 			err := directory.renew(work)
 			cancel()
 			if err != nil && ctx.Err() == nil {
-				a.logger.Error("Room host lease renewal failed", "error", err)
+				logger.Error("Room host lease renewal failed", "error", err)
 			}
 			expiry.Reset(time.Until(*directory.deadline.Load()))
 		}
@@ -65,46 +65,81 @@ type maintenanceJob struct {
 	wake    <-chan struct{}
 }
 
-// RunMaintenance runs one worker per maintenance job. Slow queries, room
-// locks, and reward wakes affect their own worker. The caller owns host lease
-// renewal separately and must cancel and join this worker before closing the
-// store or attempting a final drain.
-func (a *API) RunMaintenance(ctx context.Context) {
+// RunMaintenance runs one worker for each installed room maintenance task.
+// Slow queries and room locks affect their own worker. Host lease renewal runs
+// separately. Join this worker before closing the store or draining rooms.
+func (r *Rooms) RunMaintenance(ctx context.Context, logger *slog.Logger) {
 	jobs := []maintenanceJob{
-		{failure: "Room cleanup delayed", run: a.rooms.Reap, level: slog.LevelError},
-		{failure: "Room directory update delayed", run: a.rooms.refreshDirectory, level: slog.LevelError},
-		{failure: "Room chat member update delayed", run: a.rooms.refreshRoomChatPresence, level: slog.LevelError},
-		{failure: "Saved world update delayed", run: a.rooms.refreshWorlds, level: slog.LevelError},
-		{failure: "Tournament settlement delayed", run: a.store.settleTournaments, level: slog.LevelError},
-		{failure: "Party application cleanup delayed", run: a.store.prunePartyApplications, level: slog.LevelWarn},
-		{failure: "Party data cleanup delayed", run: a.store.prunePartyData, level: slog.LevelWarn},
+		{failure: "Room cleanup delayed", run: r.Reap, level: slog.LevelError},
 	}
-	if directory := a.rooms.directory; directory != nil {
-		jobs = append(jobs, maintenanceJob{failure: "Portal handoff cleanup delayed", run: directory.seats().PrunePassages, level: slog.LevelWarn})
-	}
-	if a.rewards != nil {
-		jobs = append(jobs, maintenanceJob{failure: "Reward settlement delayed", run: a.FlushRewards, level: slog.LevelError, wake: a.rewards.wake})
-	}
-	if a.rooms.capturesRecoveryCheckpoints() {
+	if directory := r.directory; directory != nil {
 		jobs = append(jobs,
-			maintenanceJob{failure: "Room checkpoint capture delayed", run: a.rooms.captureRecoveryCheckpoints, level: slog.LevelWarn},
-			maintenanceJob{failure: "Room recovery delayed", run: a.rooms.restoreExpiredRooms, level: slog.LevelWarn})
+			maintenanceJob{failure: "Room directory update delayed", run: r.refreshDirectory, level: slog.LevelError},
+			maintenanceJob{failure: "Portal handoff cleanup delayed", run: directory.seats().PrunePassages, level: slog.LevelWarn})
+	}
+	if r.capturesRecoveryCheckpoints() {
+		jobs = append(jobs,
+			maintenanceJob{failure: "Room checkpoint capture delayed", run: r.captureRecoveryCheckpoints, level: slog.LevelWarn},
+			maintenanceJob{failure: "Room recovery delayed", run: r.restoreExpiredRooms, level: slog.LevelWarn})
 	}
 
+	var workers sync.WaitGroup
+	for _, job := range jobs {
+		workers.Go(func() { job.serve(ctx, logger) })
+	}
+	workers.Wait()
+}
+
+func (job maintenanceJob) serve(ctx context.Context, logger *slog.Logger) {
+	runMaintenanceJob(ctx, job.wake, func(work context.Context) {
+		if err := job.run(work); err != nil && ctx.Err() == nil {
+			logger.Log(ctx, job.level, job.failure, "error", err)
+		}
+	})
+}
+
+func (a *API) RunTournamentSettlements(ctx context.Context) {
+	a.store.tournamentSettlement.Run(ctx, a.logger)
+}
+
+func (a *API) RunRoomChatProjection(ctx context.Context) {
+	job := maintenanceJob{failure: "Room chat member update delayed", run: a.rooms.refreshRoomChatPresence, level: slog.LevelError}
+	job.serve(ctx, a.logger)
+}
+
+func (a *API) RunWorldProjection(ctx context.Context) {
+	job := maintenanceJob{failure: "Saved world update delayed", run: a.rooms.refreshWorlds, level: slog.LevelError}
+	job.serve(ctx, a.logger)
+}
+
+func (a *API) RunPartyMaintenance(ctx context.Context) {
+	var workers sync.WaitGroup
+	for _, job := range []maintenanceJob{
+		{failure: "Party application cleanup delayed", run: a.store.prunePartyApplications, level: slog.LevelWarn},
+		{failure: "Party data cleanup delayed", run: a.store.prunePartyData, level: slog.LevelWarn},
+	} {
+		workers.Go(func() { job.serve(ctx, a.logger) })
+	}
+	workers.Wait()
+}
+
+func (a *API) RunRewardDelivery(ctx context.Context) {
+	if a.rewards != nil {
+		a.rewards.Run(ctx, a.logger)
+	}
+}
+
+func (q *RewardQueue) Run(ctx context.Context, logger *slog.Logger) {
+	job := maintenanceJob{failure: "Reward settlement delayed", run: q.Flush, level: slog.LevelError, wake: q.wake}
+	job.serve(ctx, logger)
+}
+
+func (a *API) RunCommerceMaintenance(ctx context.Context) {
 	var workers sync.WaitGroup
 	for _, config := range a.platforms {
 		if config.Report.Provider != nil || config.RefundRequester != nil || config.AgreementProvider != nil {
 			workers.Go(func() { a.runPlatformMaintenance(ctx, config) })
 		}
-	}
-	for _, job := range jobs {
-		workers.Go(func() {
-			runMaintenanceJob(ctx, job.wake, func(work context.Context) {
-				if err := job.run(work); err != nil && ctx.Err() == nil {
-					a.logger.Log(ctx, job.level, job.failure, "error", err)
-				}
-			})
-		})
 	}
 	workers.Wait()
 }
@@ -114,7 +149,7 @@ func runMaintenanceJob(ctx context.Context, wake <-chan struct{}, run func(conte
 }
 
 // FlushRewards drains available durable rewards. Callers performing final
-// shutdown wait for RunMaintenance to exit before making this final attempt.
+// shutdown wait for RunRewardDelivery to exit before making this final attempt.
 func (a *API) FlushRewards(ctx context.Context) error {
 	if a.rewards == nil {
 		return nil

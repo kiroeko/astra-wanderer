@@ -4,8 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"net/http"
-	"strings"
 
+	"github.com/kiroeko/astra-wanderer/server/platform/httpapi"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/gameaccess"
 )
 
@@ -146,10 +146,5 @@ func lockOperatorGameAccess(ctx context.Context, tx *sql.Tx, actor Identity, acc
 }
 
 func requestBearerHash(r *http.Request) ([32]byte, error) {
-	_, token, _ := strings.Cut(r.Header.Get("Authorization"), " ")
-	hash, valid := tokenHash(token)
-	if !valid {
-		return hash, ErrUnauthorized
-	}
-	return hash, nil
+	return httpapi.BearerHash(r)
 }

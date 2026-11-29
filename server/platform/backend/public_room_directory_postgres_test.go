@@ -11,6 +11,7 @@ import (
 	"time"
 
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory/rediscache"
 )
 
 func TestPostgresPublicRoomDirectoryRedisAcrossHosts(t *testing.T) {
@@ -21,7 +22,7 @@ func TestPostgresPublicRoomDirectoryRedisAcrossHosts(t *testing.T) {
 	store := testPostgresStore(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
 	defer cancel()
-	cache, err := roomdirectory.NewRedisPublicRoomCache(address)
+	cache, err := rediscache.NewRedisPublicRoomCache(address)
 	if err != nil {
 		t.Fatal(err)
 	}

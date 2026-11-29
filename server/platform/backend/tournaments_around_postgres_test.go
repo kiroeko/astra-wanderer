@@ -41,7 +41,7 @@ func TestPostgresTournamentNearbyRanksAcrossHosts(t *testing.T) {
 		StartsAt: base.Add(5 * time.Second), DurationSeconds: 12, ResetSeconds: 30, ResetOffsetSeconds: 5,
 		RewardGold: 50,
 	}
-	series, err := store.createTournamentSeries(ctx, operator.ID, definition)
+	series, err := store.tournamentAdmin.CreateSeries(ctx, operator.ID, definition)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +63,7 @@ func TestPostgresTournamentNearbyRanksAcrossHosts(t *testing.T) {
 	ids := make([]string, len(players))
 	scores := []uint64{math.MaxUint64 - 2, math.MaxUint64 - 3, math.MaxUint64 - 3, math.MaxUint64 - 3, 33, 11, 0, math.MaxUint64 - 1}
 	for index, player := range players {
-		if err := store.enterTournament(ctx, previous.ID, player.AccountID, player.ID); err != nil {
+		if err := store.tournamentPlayers.Enter(ctx, previous.ID, player.AccountID, player.ID); err != nil {
 			t.Fatal(err)
 		}
 		ids[index] = player.ID
@@ -220,7 +220,7 @@ func TestPostgresTournamentNearbyRanksAcrossHosts(t *testing.T) {
 	}
 
 	at(next.StartsAt)
-	if err := store.settleTournament(ctx, previous.ID); err != nil {
+	if err := store.tournamentSettlement.Settle(ctx, previous.ID); err != nil {
 		t.Fatal(err)
 	}
 	for _, correction := range []struct {
@@ -238,7 +238,7 @@ func TestPostgresTournamentNearbyRanksAcrossHosts(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := peer.enterTournament(ctx, next.ID, players[1].AccountID, ids[1]); err != nil {
+	if err := peer.tournamentPlayers.Enter(ctx, next.ID, players[1].AccountID, ids[1]); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := peer.Tournaments.RecordAttempt(ctx, next.ID, ids[1], "next-period-win", true); err != nil {

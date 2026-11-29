@@ -20,7 +20,6 @@ func TestPostgresSteamOrderReconciliationAcrossHosts(t *testing.T) {
 	ctx, stop := context.WithTimeout(t.Context(), 25*time.Second)
 	defer stop()
 	store, peer := testPostgresStore(t), testPostgresStore(t)
-	first, second := operatorTestHost(t, store, nil), operatorTestHost(t, peer, nil)
 	admin := roomTestSession(t, ctx, store, Admin, "operator")
 	reader := roomTestSession(t, ctx, store, Operator, "operator")
 	player := roomTestSession(t, ctx, store, Player, "game")
@@ -76,11 +75,7 @@ func TestPostgresSteamOrderReconciliationAcrossHosts(t *testing.T) {
 	steam.base = merchant.URL
 	config := PlatformConfig{Key: "steam", IdentityVerifier: steam, PurchaseVerifier: steam, OrderVerifier: steam,
 		Products: map[string]PlatformProduct{"6": {Currency: "USD", Amount: 99, Gold: 15, Item: ItemStack{Key: "ore", Quantity: 2}}}}
-	for _, host := range []*httptest.Server{first, second} {
-		if err := host.Config.Handler.(*API).registerPlatforms([]PlatformConfig{config}); err != nil {
-			t.Fatal(err)
-		}
-	}
+	first, second := operatorTestHost(t, store, nil, config), operatorTestHost(t, peer, nil, config)
 	if err := store.linkPlatform(ctx, player.ID, "steam", external); err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +156,7 @@ func TestPostgresSteamOrderReconciliationAcrossHosts(t *testing.T) {
 	})
 	submit(first, admin.AccessToken, order, badAuditKey, http.StatusInternalServerError)
 	assertInventory(firstChar, 15, 2)
-	if state, err := readPlatformPurchaseReversal(ctx, store.db, "steam", order); err != nil || state != nil {
+	if state, err := store.purchases.Detail(ctx, settlementProvider("steam", config), order); err != nil || state.Reversal != nil {
 		t.Fatalf("failed audit left a reversal: %+v %v", state, err)
 	}
 

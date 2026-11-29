@@ -37,7 +37,7 @@ func TestPostgresAssetLedgerAnnotationsAcrossHosts(t *testing.T) {
 	grantInput := assets.Grant{Currencies: WalletAmounts{GoldCurrency: 73, "ore": 12},
 		Item: ItemStack{Key: "token", Quantity: 2}, Reason: "Open ledger annotation fixture"}
 	grantKey := rand.Text()
-	grant, err := left.grantAssets(ctx, admin.Identity, access, character, grantKey, grantInput)
+	grant, err := left.assetAdmin.Grant(ctx, admin.Identity, access, character, grantKey, grantInput)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,7 +175,7 @@ func TestPostgresAssetLedgerAnnotationsAcrossHosts(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(updated, inventory) {
 		t.Fatalf("annotation changed original inventory: %+v, %v", updated, err)
 	}
-	originalReceipt, err := right.grantAssets(ctx, admin.Identity, access, character, grantKey, grantInput)
+	originalReceipt, err := right.assetAdmin.Grant(ctx, admin.Identity, access, character, grantKey, grantInput)
 	if err != nil || !reflect.DeepEqual(originalReceipt, grant) {
 		t.Fatalf("annotation changed original grant receipt: %+v, %v", originalReceipt, err)
 	}

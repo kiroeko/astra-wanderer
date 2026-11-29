@@ -19,7 +19,7 @@ func TestPostgresMatchGateAcrossConnectionPools(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer peerStore.Close()
-	first, peer := Matchmaker{store: store}, Matchmaker{store: peerStore}
+	first, peer := Matchmaker{db: store.db}, Matchmaker{db: peerStore.db}
 
 	held, release := context.WithCancel(ctx)
 	defer release()

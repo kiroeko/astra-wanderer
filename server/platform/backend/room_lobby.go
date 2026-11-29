@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	roomhttp "github.com/kiroeko/astra-wanderer/server/platform/httpapi/rooms"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
@@ -221,7 +222,7 @@ func (a *API) streamRoomLobby(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	query, err := readRoomQuery(r.URL.Query())
+	query, err := roomhttp.ReadSearchQuery(r.URL.Query())
 	if err != nil {
 		return err
 	}

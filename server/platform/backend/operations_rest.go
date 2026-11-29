@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/jsondoc"
+	commercehttp "github.com/kiroeko/astra-wanderer/server/platform/httpapi/commerce"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
@@ -156,22 +157,9 @@ type SessionHookView struct {
 	RefreshExpires time.Time `json:"refresh_expires"`
 }
 
-// PlatformHookInput identifies the configured provider, not the provider's
-// subject or credential. The original provider remains authoritative.
-type PlatformHookInput struct {
-	Provider string `json:"provider"`
-}
-
-type PlatformPurchaseHookInput struct {
-	PlatformHookInput
-	CharacterID string `json:"character_id"`
-}
-
-type PlatformPurchaseHookView struct {
-	Product string    `json:"product"`
-	Gold    int64     `json:"gold"`
-	Item    ItemStack `json:"item"`
-}
+type PlatformHookInput = commercehttp.ProviderInput
+type PlatformPurchaseHookInput = commercehttp.PurchaseInput
+type PlatformPurchaseHookView = commercehttp.PurchaseView
 
 func runAccountREST[I any](a *API, ctx context.Context, id string, caller OperationCaller, input I,
 	execute func(context.Context, I) (Account, error)) (account Account, err error) {

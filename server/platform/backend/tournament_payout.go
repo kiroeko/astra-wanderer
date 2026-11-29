@@ -90,3 +90,12 @@ func payTournament(ctx context.Context, tx *sql.Tx, tournament, winner string, p
 		"tournament_id": tournament, "character_id": winner, "gold": payout.Gold, "item": payout.Item,
 	})
 }
+
+func pendingTournamentWins(ctx context.Context, tx *sql.Tx, t tournaments.Instance) (bool, error) {
+	var pending bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM reward_outbox o
+				LEFT JOIN room_reward_results r ON r.id = o.result_id WHERE o.mode_key = $1 AND o.count_win = TRUE
+				AND o.occurred_at >= $2 AND o.occurred_at < $3 AND r.committed_at IS NULL)`,
+		t.Mode, t.StartsAt, t.EndsAt).Scan(&pending)
+	return pending, err
+}

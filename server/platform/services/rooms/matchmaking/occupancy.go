@@ -3,6 +3,7 @@ package matchmaking
 import (
 	"context"
 	"database/sql"
+	"time"
 )
 
 type QueueOccupancy struct {
@@ -39,4 +40,9 @@ func (r Repository) Occupancy(ctx context.Context) (map[string]QueueOccupancy, e
 		occupancy[key] = counts
 	}
 	return occupancy, rows.Err()
+}
+
+type OccupancyView struct {
+	SampledAt time.Time        `json:"sampled_at"`
+	Queues    []QueueOccupancy `json:"queues"`
 }

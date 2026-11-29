@@ -145,7 +145,7 @@ func TestPostgresTournamentScoringAcrossHosts(t *testing.T) {
 
 	clock(instance.EndsAt.Add(5 * time.Second))
 	for _, store := range []*Store{entry, peer} {
-		if err := store.settleTournament(ctx, instance.ID); err != nil {
+		if err := store.tournamentSettlement.Settle(ctx, instance.ID); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -210,14 +210,14 @@ func TestPostgresTournamentScoringAcrossHosts(t *testing.T) {
 
 	clock(now)
 	canceled := create("Canceled race")
-	if err := peer.enterTournament(ctx, canceled.ID, p1.ID, c1.ID); err != nil {
+	if err := peer.tournamentPlayers.Enter(ctx, canceled.ID, p1.ID, c1.ID); err != nil {
 		t.Fatal(err)
 	}
 	before, err := entry.Tournaments.SubmitScore(ctx, canceled.ID, c1.ID, "first", best)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := peer.CancelTournament(ctx, canceled.ID, "Race was called off"); err != nil {
+	if _, err := peer.tournamentAdmin.CancelTrusted(ctx, canceled.ID, "Race was called off"); err != nil {
 		t.Fatal(err)
 	}
 	after, err := peer.Tournaments.SubmitScore(ctx, canceled.ID, c1.ID, "first", best)
@@ -243,16 +243,16 @@ func TestPostgresTournamentScoringSeriesAndOverflow(t *testing.T) {
 	input := tournaments.SeriesDefinition{Key: rand.Text(), Name: "Points series", Mode: rand.Text(), StartsAt: now.Add(-time.Second),
 		DurationSeconds: 35, ResetSeconds: 60, RewardGold: 1, MaxAttempts: 2,
 		ScoringPolicy: tournaments.ScoringPolicy{Scoring: tournaments.Scores, Order: scoring.Descending, Rule: scoring.Increment}}
-	series, err := a.createTournamentSeries(ctx, operator.ID, input)
+	series, err := a.tournamentAdmin.CreateSeries(ctx, operator.ID, input)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if repeat, err := b.createTournamentSeries(ctx, operator.ID, input); err != nil || repeat.ID != series.ID {
+	if repeat, err := b.tournamentAdmin.CreateSeries(ctx, operator.ID, input); err != nil || repeat.ID != series.ID {
 		t.Fatalf("same series definition did not replay: %+v %v", repeat, err)
 	}
 	changed := input
 	changed.Rule = scoring.Decrement
-	if _, err := b.createTournamentSeries(ctx, operator.ID, changed); !errors.Is(err, tournaments.ErrConflict) {
+	if _, err := b.tournamentAdmin.CreateSeries(ctx, operator.ID, changed); !errors.Is(err, tournaments.ErrConflict) {
 		t.Fatalf("series was redefined with another score rule: %v", err)
 	}
 	page, err := b.Tournaments.SeriesInstances(ctx, series.Key, nil, 10)
@@ -263,7 +263,7 @@ func TestPostgresTournamentScoringSeriesAndOverflow(t *testing.T) {
 	if first.ScoringPolicy != input.ScoringPolicy || second.ScoringPolicy != input.ScoringPolicy {
 		t.Fatalf("instances did not inherit score policy: %+v %+v", first, second)
 	}
-	if err := b.enterTournament(ctx, first.ID, player.ID, character.ID); err != nil {
+	if err := b.tournamentPlayers.Enter(ctx, first.ID, player.ID, character.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := a.Tournaments.SubmitScore(ctx, first.ID, character.ID, "boundary", scoring.Value{Score: scoring.MaxScore}); err != nil {
@@ -280,7 +280,7 @@ func TestPostgresTournamentScoringSeriesAndOverflow(t *testing.T) {
 		t.Fatalf("over-quota score accepted: %v", err)
 	}
 	clock(second.StartsAt)
-	if err := b.enterTournament(ctx, second.ID, player.ID, character.ID); err != nil {
+	if err := b.tournamentPlayers.Enter(ctx, second.ID, player.ID, character.ID); err != nil {
 		t.Fatal(err)
 	}
 	var result tournaments.ScoreSubmission

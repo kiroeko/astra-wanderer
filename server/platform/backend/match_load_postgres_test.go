@@ -38,9 +38,9 @@ func TestPostgresMatchHotQueueAcrossWindows(t *testing.T) {
 		maintenance.Wait()
 	}()
 	for _, host := range []*API{roomAPI, first, second} {
-		maintenance.Go(func() { host.RunMaintenance(ctx) })
+		maintenance.Go(func() { host.rooms.RunMaintenance(ctx, host.logger) })
 		maintenance.Go(func() {
-			if err := host.RunHostLease(ctx); err != nil {
+			if err := host.rooms.RunHostLease(ctx, host.logger); err != nil {
 				t.Error(err)
 			}
 		})
@@ -103,7 +103,7 @@ func TestPostgresMatchHotQueueAcrossWindows(t *testing.T) {
 	for _, scheduler := range []*API{first, second} {
 		schedulers.Go(func() {
 			<-begin
-			scheduler.RunMatchmaking(matchContext)
+			scheduler.Matchmaker().Run(matchContext)
 		})
 	}
 	close(begin)

@@ -5,39 +5,23 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/kiroeko/astra-wanderer/server/platform/httpapi/rankings"
+	tournamenthttp "github.com/kiroeko/astra-wanderer/server/platform/httpapi/tournaments"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoreboards"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/seasons"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/tournaments"
 )
 
-type RankScopeHookInput struct {
-	Resource    string `json:"resource"`
-	Season      string `json:"season,omitempty"`
-	Window      string `json:"window,omitempty"`
-	Character   string `json:"character_id,omitempty"`
-	Participant string `json:"participant_id,omitempty"`
-	FromRank    int64  `json:"from_rank,omitempty"`
-}
-
-type RankPageHookInput struct {
-	RankScopeHookInput
-	PageHookInput
-}
-
-type RankLookupHookInput struct {
-	RankScopeHookInput
-	Characters []string `json:"character_ids"`
-}
+type RankScopeHookInput = rankings.RankScopeHookInput
+type RankPageHookInput = rankings.RankPageHookInput
+type RankLookupHookInput = rankings.RankLookupHookInput
 
 type ScoreboardLookupHookInput struct {
 	RankScopeHookInput
 	Participants []string `json:"participant_ids"`
 }
 
-type TournamentDirectoryHookInput struct {
-	Filter tournaments.Filter
-	PageHookInput
-}
+type TournamentDirectoryHookInput = tournamenthttp.DirectoryInput
 
 func rankingRESTOperations() []Operation {
 	return []Operation{
@@ -78,7 +62,7 @@ func runRankPageOperation[O any](a *API, ctx context.Context, caller OperationCa
 				var zero O
 				return zero, ErrInvalid
 			}
-			return execute(ctx, projected.PageHookInput)
+			return execute(ctx, projected.PageInput)
 		})
 }
 

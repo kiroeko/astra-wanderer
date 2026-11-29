@@ -2,14 +2,13 @@ package backend
 
 import (
 	"context"
-	"net/http"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/httpapi/rankings"
 )
 
 const maxRankLookupCharacters = 64
 
-type rankLookupInput struct {
-	Characters []string `json:"character_ids"`
-}
+type rankLookupInput = rankings.LookupRequest
 
 func validRankLookup(characters []string) bool {
 	if len(characters) == 0 || len(characters) > maxRankLookupCharacters {
@@ -21,14 +20,6 @@ func validRankLookup(characters []string) bool {
 		}
 	}
 	return true
-}
-
-func readRankLookup(w http.ResponseWriter, r *http.Request) ([]string, error) {
-	var input rankLookupInput
-	if err := ReadJSON(w, r, &input); err != nil {
-		return nil, err
-	}
-	return input.Characters, nil
 }
 
 // LookupLeaderboard returns public absolute ranks in board order for the supplied characters.

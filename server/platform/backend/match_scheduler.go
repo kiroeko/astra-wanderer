@@ -52,7 +52,7 @@ func (m *Matchmaker) withModeSweep(ctx context.Context, mode string, work func()
 }
 
 func (m *Matchmaker) admissionOpen(ctx context.Context, mode string) (bool, error) {
-	err := admission.Check(ctx, m.store.db, mode)
+	err := admission.Check(ctx, m.db, mode)
 	if errors.Is(err, admission.ErrPaused) {
 		return false, nil
 	}
@@ -108,7 +108,7 @@ func (m *Matchmaker) tickMode(ctx context.Context, mode ModeView, burst int) err
 			return errors.Join(outcome, ctx.Err())
 		}
 		var now time.Time
-		if err := m.store.db.QueryRowContext(ctx, `SELECT statement_timestamp()`).Scan(&now); err != nil {
+		if err := m.db.QueryRowContext(ctx, `SELECT statement_timestamp()`).Scan(&now); err != nil {
 			return errors.Join(outcome, err)
 		}
 		if policy := m.rooms.modes[mode.Key].Matchmaking; policy.Group != nil {
@@ -192,10 +192,9 @@ func (m *Matchmaker) Tick(ctx context.Context) error {
 	return errors.Join(result, ctx.Err())
 }
 
-// RunMatchmaking schedules modes independently of room maintenance and one
+// Run schedules modes independently of room maintenance and one
 // another. A pending placement only occupies its own mode and one work slot.
-func (a *API) RunMatchmaking(ctx context.Context) {
-	m := &a.matcher
+func (m *Matchmaker) Run(ctx context.Context) {
 	if !m.rooms.node.Role.AllowsMatching() || !m.started.CompareAndSwap(false, true) {
 		return
 	}
@@ -214,7 +213,7 @@ func (a *API) RunMatchmaking(ctx context.Context) {
 			sweep, cancel := context.WithTimeout(ctx, matchSweepBudget)
 			defer cancel()
 			if err := work(sweep); err != nil && ctx.Err() == nil {
-				a.logger.Warn("Matchmaking delayed", "mode", key, "error", err)
+				m.logger.Warn("Matchmaking delayed", "mode", key, "error", err)
 			}
 			completed <- key
 		})

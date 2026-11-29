@@ -76,16 +76,7 @@ func (m Mode) CloneDefinition() Mode {
 	return m
 }
 
-type ModeView struct {
-	Key               string              `json:"key"`
-	Capacity          int                 `json:"capacity"`
-	Name              string              `json:"name,omitempty"`
-	Labels            []string            `json:"labels,omitempty"`
-	NumericProperties []string            `json:"numeric_properties,omitempty"`
-	StringProperties  map[string][]string `json:"string_properties,omitempty"`
-	Ranked            bool                `json:"ranked,omitempty"`
-	PersonalWorld     bool                `json:"personal_world,omitempty"`
-}
+type ModeView = roomdirectory.ModeView
 
 type roomInstance struct {
 	control       *roomControlGate
@@ -266,7 +257,7 @@ func (r *Rooms) createRoom(ctx context.Context, owner string, request roomdirect
 		return roomdirectory.RoomView{}, ErrForbidden
 	}
 	if joinFilterKey != "" && (r.directory == nil || request.Unlisted || parent != "" || matchRoom || mode.Persistent ||
-		joinFilterKey != (JoinRoomFilter{Mode: request.Mode, Labels: request.Labels}).key()) {
+		joinFilterKey != (JoinRoomFilter{Mode: request.Mode, Labels: request.Labels}).Key()) {
 		return roomdirectory.RoomView{}, ErrInvalid
 	}
 	r.createMu.Lock()
@@ -587,7 +578,7 @@ func (r *Rooms) reservePersonal(ctx context.Context, roomID string, characters [
 	item, found := r.items[roomID]
 	draining := r.draining || !r.LeaseActive()
 	r.mu.RUnlock()
-	if !found || filter != nil && !filter.matchesListing(item.definition, item.parentRoom) {
+	if !found || filter != nil && !filter.MatchesListing(item.definition, item.parentRoom) {
 		return nil, ErrNotFound
 	}
 	if item.parentRoom != "" {
@@ -679,7 +670,7 @@ func (r *Rooms) reservePersonal(ctx context.Context, roomID string, characters [
 					return nil, ErrConflict
 				}
 				if members[held].State == netcode.MemberReserved &&
-					!roomGrantAllowsSession(placed.access.Session, access[index].Session) {
+					!admission.AllowsSession(placed.access.Session, access[index].Session) {
 					return nil, ErrForbidden
 				}
 				continue

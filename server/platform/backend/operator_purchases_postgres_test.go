@@ -36,24 +36,11 @@ func (v *purchaseOperatorVerifier) VerifyPurchase(_ context.Context, order strin
 func TestPostgresOperatorPurchaseReceiptsAcrossHosts(t *testing.T) {
 	ctx := t.Context()
 	store, peer := testPostgresStore(t), testPostgresStore(t)
-	first, second := operatorTestHost(t, store, nil), operatorTestHost(t, peer, nil)
 	admin := roomTestSession(t, ctx, store, Admin, "operator")
 	allowed := roomTestSession(t, ctx, store, Operator, "operator")
 	denied := roomTestSession(t, ctx, store, Operator, "operator")
 	player := roomTestSession(t, ctx, store, Player, "game")
 	other := roomTestSession(t, ctx, store, Player, "game")
-	for _, grant := range []struct {
-		subject    Session
-		permission string
-	}{
-		{allowed, "purchases.read"}, {denied, "characters.read"},
-	} {
-		key := "purchase-" + strings.ToLower(rand.Text())
-		roomTestRequest(t, ctx, first, http.MethodPost, "/v1/admin/acl/templates", admin.AccessToken,
-			fmt.Sprintf(`{"key":%q,"name":"Purchase receipt fixture","permissions":[%q]}`, key, grant.permission), http.StatusCreated, nil)
-		roomTestRequest(t, ctx, second, http.MethodPatch, "/v1/admin/accounts/"+grant.subject.ID+"/access", admin.AccessToken,
-			fmt.Sprintf(`{"previous":"","template":%q}`, key), http.StatusNoContent, nil)
-	}
 	character, err := store.CreateCharacter(ctx, player.ID, "Purchase fixture", "test", json.RawMessage(`{}`))
 	if err != nil {
 		t.Fatal(err)
@@ -72,12 +59,20 @@ func TestPostgresOperatorPurchaseReceiptsAcrossHosts(t *testing.T) {
 		Products: map[string]PlatformProduct{"fixture-product": product}}
 	otherConfig := config
 	otherConfig.Key = secondary
-	if err := first.Config.Handler.(*API).registerPlatforms([]PlatformConfig{config, otherConfig}); err != nil {
-		t.Fatal(err)
-	}
-	// The second host has disabled one of the channels whose receipts it reads.
-	if err := second.Config.Handler.(*API).registerPlatforms([]PlatformConfig{config}); err != nil {
-		t.Fatal(err)
+	first := operatorTestHost(t, store, nil, config, otherConfig)
+	// The second host can read receipts of a channel it has not installed.
+	second := operatorTestHost(t, peer, nil, config)
+	for _, grant := range []struct {
+		subject    Session
+		permission string
+	}{
+		{allowed, "purchases.read"}, {denied, "characters.read"},
+	} {
+		key := "purchase-" + strings.ToLower(rand.Text())
+		roomTestRequest(t, ctx, first, http.MethodPost, "/v1/admin/acl/templates", admin.AccessToken,
+			fmt.Sprintf(`{"key":%q,"name":"Purchase receipt fixture","permissions":[%q]}`, key, grant.permission), http.StatusCreated, nil)
+		roomTestRequest(t, ctx, second, http.MethodPatch, "/v1/admin/accounts/"+grant.subject.ID+"/access", admin.AccessToken,
+			fmt.Sprintf(`{"previous":"","template":%q}`, key), http.StatusNoContent, nil)
 	}
 	if err := store.linkPlatform(ctx, player.ID, primary, verifier.external); err != nil {
 		t.Fatal(err)

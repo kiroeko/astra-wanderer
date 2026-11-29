@@ -64,7 +64,6 @@ func TestPlatformCapabilityRegistration(t *testing.T) {
 func TestPostgresPlatformCapabilitiesAreIndependent(t *testing.T) {
 	ctx := t.Context()
 	store, peer := testPostgresStore(t), testPostgresStore(t)
-	first, second := operatorTestHost(t, store, nil), operatorTestHost(t, peer, nil)
 	player := roomTestSession(t, ctx, store, Player, "game")
 	other := roomTestSession(t, ctx, store, Player, "game")
 	buyer, err := store.CreateCharacter(ctx, player.ID, "Store buyer", "test", json.RawMessage(`{}`))
@@ -80,11 +79,7 @@ func TestPostgresPlatformCapabilitiesAreIndependent(t *testing.T) {
 		{Key: "purchase-only", PurchaseVerifier: purchaseOnlyVerifier{owner: player.ID},
 			Products: map[string]PlatformProduct{"pack": {Currency: "USD", Amount: 199, Gold: 9}}},
 	}
-	for _, api := range []*API{first.Config.Handler.(*API), second.Config.Handler.(*API)} {
-		if err := api.registerPlatforms(config); err != nil {
-			t.Fatal(err)
-		}
-	}
+	first, second := operatorTestHost(t, store, nil, config...), operatorTestHost(t, peer, nil, config...)
 
 	const identityPath = "/v1/platforms/identity-only"
 	const purchasePath = "/v1/platforms/purchase-only"

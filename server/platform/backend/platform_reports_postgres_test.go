@@ -25,7 +25,6 @@ func (f *fixtureSettlementReport) PullPlatformSettlement(_ context.Context, sinc
 func TestPostgresPlatformReportRetainsCorrectionsAndRecoversAcrossHosts(t *testing.T) {
 	ctx := t.Context()
 	store, peer := testPostgresStore(t), testPostgresStore(t)
-	first, second := operatorTestHost(t, store, nil), operatorTestHost(t, peer, nil)
 	admin := roomTestSession(t, ctx, store, Admin, "operator")
 	player := roomTestSession(t, ctx, store, Player, "game")
 	const owner = "steam-owner"
@@ -43,19 +42,12 @@ func TestPostgresPlatformReportRetainsCorrectionsAndRecoversAcrossHosts(t *testi
 	config := PlatformConfig{Key: provider, CommerceScope: "481", Products: map[string]PlatformProduct{"pack": {Currency: "USD", Amount: 99, Gold: 25}},
 		PurchaseVerifier: purchaseOnlyVerifier{owner: player.ID}, Subscriptions: map[string]PlatformSubscriptionPlan{"recurring": plan},
 		Report: PlatformReportConfig{Provider: report, StartAt: now.Add(-time.Hour)}}
-	for _, host := range []*API{first.Config.Handler.(*API), second.Config.Handler.(*API)} {
-		if err := host.registerPlatforms([]PlatformConfig{config}); err != nil {
-			t.Fatal(err)
-		}
-		if err := host.bindPlatformCommerceScopes(); err != nil {
-			t.Fatal(err)
-		}
-	}
+	first, second := operatorTestHost(t, store, nil, config), operatorTestHost(t, peer, nil, config)
 	if err := peer.bindPlatformCommerceScope(ctx, provider, "other_app"); err == nil {
 		t.Fatal("another app reused the commerce namespace")
 	}
 	purchase := VerifiedPurchase{Order: "order-1", ExternalAccountID: owner, Product: "pack", Currency: "USD", Amount: 99}
-	if _, err := store.redeemPlatformPurchase(ctx, config, purchase, player.ID, character.ID); err != nil {
+	if _, err := store.purchases.ApplyVerified(ctx, purchaseProvider(config), purchase, player.ID, character.ID); err != nil {
 		t.Fatal(err)
 	}
 	proof := VerifiedSubscriptionPayment{SubscriptionID: "agreement", TransactionID: "subscription-charge", Product: "recurring", ExternalAccountID: owner,
@@ -63,11 +55,11 @@ func TestPostgresPlatformReportRetainsCorrectionsAndRecoversAcrossHosts(t *testi
 	unconfirmed := PlatformSettlementEntry{TransactionID: "order-charge", OrderID: purchase.Order, Status: "PartialRefund", UpdatedAt: now, Unsupported: true}
 	initial := PlatformSettlementEntry{TransactionID: proof.TransactionID, SubscriptionID: proof.SubscriptionID, Status: "Succeeded", UpdatedAt: now, Payment: &proof}
 	report.entries = []PlatformSettlementEntry{unconfirmed, initial, initial}
-	locked, err := store.claimPlatformReport(ctx, config)
-	if err != nil || locked.token == "" {
-		t.Fatalf("acquire report lease: %+v %v", locked, err)
+	if _, err := store.db.ExecContext(ctx, `INSERT INTO platform_report_sources(provider_key,cursor_at,claim,lease_until)
+		VALUES($1,$2,$3,statement_timestamp()+interval '45 seconds')`, provider, config.Report.StartAt, rand.Text()); err != nil {
+		t.Fatal(err)
 	}
-	if err := peer.pullPlatformReport(ctx, config); err != nil || len(report.requestTimes) != 0 {
+	if err := peer.reports.Pull(ctx, reportSource(config)); err != nil || len(report.requestTimes) != 0 {
 		t.Fatalf("peer pulled during an active lease: %v %v", report.requestTimes, err)
 	}
 	makeDue := func() {
@@ -77,10 +69,10 @@ func TestPostgresPlatformReportRetainsCorrectionsAndRecoversAcrossHosts(t *testi
 		}
 	}
 	makeDue()
-	if err := peer.pullPlatformReport(ctx, config); err != nil {
+	if err := peer.reports.Pull(ctx, reportSource(config)); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.deliverPlatformReport(ctx, config); err != nil {
+	if err := store.reports.Deliver(ctx, reportSource(config)); err != nil {
 		t.Fatal(err)
 	}
 	const issuesPath = "/v1/admin/platform-reconciliation/issues"
@@ -111,7 +103,7 @@ func TestPostgresPlatformReportRetainsCorrectionsAndRecoversAcrossHosts(t *testi
 			t.Fatalf("retry response: %d %+v %v", reply.StatusCode, out, decodeErr)
 		}
 	}
-	if err := peer.deliverPlatformReport(ctx, config); err != nil {
+	if err := peer.reports.Deliver(ctx, reportSource(config)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -123,10 +115,10 @@ func TestPostgresPlatformReportRetainsCorrectionsAndRecoversAcrossHosts(t *testi
 		Agreement: &VerifiedSubscriptionAgreement{SubscriptionID: proof.SubscriptionID, ExternalAccountID: owner, Status: PlatformSubscriptionCanceled, UpdatedAt: canceledAt}}
 	report.entries = []PlatformSettlementEntry{corrected, unconfirmed, canceled, initial}
 	makeDue()
-	if err := store.pullPlatformReport(ctx, config); err != nil {
+	if err := store.reports.Pull(ctx, reportSource(config)); err != nil {
 		t.Fatal(err)
 	}
-	if err := peer.deliverPlatformReport(ctx, config); err != nil {
+	if err := peer.reports.Deliver(ctx, reportSource(config)); err != nil {
 		t.Fatal(err)
 	}
 	inventory, err := store.Inventory(ctx, player.ID, character.ID)
@@ -161,7 +153,7 @@ func TestPostgresPlatformReportRetainsCorrectionsAndRecoversAcrossHosts(t *testi
 	}
 	report.err = errPlatformUnavailable
 	makeDue()
-	if err := peer.pullPlatformReport(ctx, config); err != nil {
+	if err := peer.reports.Pull(ctx, reportSource(config)); err != nil {
 		t.Fatal(err)
 	}
 	roomTestRequest(t, ctx, second, http.MethodGet, "/v1/admin/platform-reconciliation", admin.AccessToken, "", http.StatusOK, &sources)

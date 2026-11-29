@@ -36,7 +36,7 @@ func TestPostgresTournamentSeriesReopensAndSettlesIsolatedInstances(t *testing.T
 	for _, host := range []*Store{first, second} {
 		go func() {
 			<-startWorkers
-			series, err := host.createTournamentSeries(ctx, winner.AccountID, definition)
+			series, err := host.tournamentAdmin.CreateSeries(ctx, winner.AccountID, definition)
 			created <- outcome{series: series, err: err}
 		}()
 	}
@@ -49,7 +49,7 @@ func TestPostgresTournamentSeriesReopensAndSettlesIsolatedInstances(t *testing.T
 	t.Cleanup(func() { clearTournamentSeriesTestData(t, first, series.ID) })
 	conflicting := definition
 	conflicting.DurationSeconds++
-	if _, err := second.createTournamentSeries(ctx, winner.AccountID, conflicting); !errors.Is(err, tournaments.ErrConflict) {
+	if _, err := second.tournamentAdmin.CreateSeries(ctx, winner.AccountID, conflicting); !errors.Is(err, tournaments.ErrConflict) {
 		t.Fatalf("schedule retry changed an immutable definition: %v", err)
 	}
 	var audits int
@@ -61,18 +61,18 @@ func TestPostgresTournamentSeriesReopensAndSettlesIsolatedInstances(t *testing.T
 	if !one.EndsAt.Equal(base.Add(17 * time.Second)) {
 		t.Fatalf("incorrect active duration: %+v", one)
 	}
-	if err := second.enterTournament(ctx, one.ID, winner.AccountID, winner.ID); !errors.Is(err, tournaments.ErrConflict) {
+	if err := second.tournamentPlayers.Enter(ctx, one.ID, winner.AccountID, winner.ID); !errors.Is(err, tournaments.ErrConflict) {
 		t.Fatalf("entrant joined before the active period: %v", err)
 	}
 	at(definition.StartsAt)
-	if err := first.settleTournaments(ctx); err != nil {
+	if err := first.tournamentSettlement.Sweep(ctx); err != nil {
 		t.Fatal(err)
 	}
 	two := tournamentSeriesTestInstance(t, ctx, second, series, base.Add(35*time.Second))
 	if two.ID == one.ID {
 		t.Fatal("upcoming period reused the previous instance ID")
 	}
-	if err := first.enterTournament(ctx, one.ID, winner.AccountID, winner.ID); err != nil {
+	if err := first.tournamentPlayers.Enter(ctx, one.ID, winner.AccountID, winner.ID); err != nil {
 		t.Fatal(err)
 	}
 	win := func(occurred time.Time, characters ...string) RoomReward {
@@ -83,7 +83,7 @@ func TestPostgresTournamentSeriesReopensAndSettlesIsolatedInstances(t *testing.T
 	at(delayed.OccurredAt)
 	stagePostgresRankTestReward(t, ctx, first, delayed)
 	at(base.Add(25 * time.Second))
-	if err := second.settleTournaments(ctx); err != nil {
+	if err := second.tournamentSettlement.Sweep(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if updated := tournamentSeriesTestInstance(t, ctx, first, series, one.StartsAt); updated.SettledAt != nil {
@@ -93,10 +93,10 @@ func TestPostgresTournamentSeriesReopensAndSettlesIsolatedInstances(t *testing.T
 		t.Fatal(err)
 	}
 	at(two.StartsAt)
-	if err := second.enterTournament(ctx, one.ID, winner.AccountID, winner.ID); !errors.Is(err, tournaments.ErrConflict) {
+	if err := second.tournamentPlayers.Enter(ctx, one.ID, winner.AccountID, winner.ID); !errors.Is(err, tournaments.ErrConflict) {
 		t.Fatalf("old instance still accepted entries: %v", err)
 	}
-	if err := second.enterTournament(ctx, two.ID, challenger.AccountID, challenger.ID); err != nil {
+	if err := second.tournamentPlayers.Enter(ctx, two.ID, challenger.AccountID, challenger.ID); err != nil {
 		t.Fatal(err)
 	}
 	if err := first.ApplyRoomReward(ctx, win(two.StartsAt, winner.ID, challenger.ID)); err != nil {
@@ -118,7 +118,7 @@ func TestPostgresTournamentSeriesReopensAndSettlesIsolatedInstances(t *testing.T
 	at(two.EndsAt.Add(5 * time.Second))
 	settled := make(chan error, 2)
 	for _, host := range []*Store{first, second} {
-		go func() { settled <- host.settleTournaments(ctx) }()
+		go func() { settled <- host.tournamentSettlement.Sweep(ctx) }()
 	}
 	for range 2 {
 		if err := <-settled; err != nil {
@@ -153,7 +153,7 @@ func TestPostgresTournamentSeriesReopensAndSettlesIsolatedInstances(t *testing.T
 		t.Fatal(err)
 	}
 	current := tournamentSeriesTestInstance(t, ctx, second, series, base.Add(905*time.Second))
-	if err := second.enterTournament(ctx, current.ID, winner.AccountID, winner.ID); err != nil {
+	if err := second.tournamentPlayers.Enter(ctx, current.ID, winner.AccountID, winner.ID); err != nil {
 		t.Fatalf("latest instance waited for the history backlog: %v", err)
 	}
 	var remaining time.Time
@@ -176,7 +176,7 @@ func TestPostgresTournamentSeriesCalendarCutoffAndHistory(t *testing.T) {
 	operator, _, _ := tournamentSeriesTestCharacter(t, ctx, first, "Calendar operator")
 	definition := tournaments.SeriesDefinition{Key: "calendar-" + rand.Text(), Mode: "calendar-mode-" + rand.Text(), Name: "Calendar contest",
 		StartsAt: starts, EndsAt: &end, DurationSeconds: 2 * 86400, ResetCron: "@monthly", RewardGold: 1}
-	series, err := first.createTournamentSeries(ctx, operator.AccountID, definition)
+	series, err := first.tournamentAdmin.CreateSeries(ctx, operator.AccountID, definition)
 	if err != nil || series.ResetCron != "0 0 1 * *" {
 		t.Fatalf("invalid monthly schedule: %+v, %v", series, err)
 	}
@@ -185,7 +185,7 @@ func TestPostgresTournamentSeriesCalendarCutoffAndHistory(t *testing.T) {
 		t.Fatalf("first duration crossed calendar reset: %+v", one)
 	}
 	at(end.Add(time.Hour * 24 * 31))
-	if err := second.settleTournaments(ctx); err != nil {
+	if err := second.tournamentSettlement.Sweep(ctx); err != nil {
 		t.Fatal(err)
 	}
 	page, err := first.Tournaments.SeriesInstances(ctx, series.Key, nil, 2)

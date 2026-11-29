@@ -19,6 +19,7 @@ func TestPostgresStandaloneInventoryAndTrading(t *testing.T) {
 	ctx, db := t.Context(), fixture.DB()
 	seller, sellerCharacter := roomTestPlayer(t, ctx, fixture)
 	buyer, buyerCharacter := roomTestPlayer(t, ctx, fixture)
+	operator := roomTestSession(t, ctx, fixture, Admin, "operator")
 	queries, err := economyapp.NewQueries(db)
 	if err != nil {
 		t.Fatal(err)
@@ -38,11 +39,18 @@ func TestPostgresStandaloneInventoryAndTrading(t *testing.T) {
 		t.Fatal(err)
 	}
 	mux := http.NewServeMux()
-	players, _ := standalonePolicies(t, db, mux)
+	players, operators := standalonePolicies(t, db, mux)
 	if err := economyhttp.RegisterInventory(players, queries.Inventory); err != nil {
 		t.Fatal(err)
 	}
 	if err := tradinghttp.RegisterPlayer(players, market); err != nil {
+		t.Fatal(err)
+	}
+	administration, err := economyapp.NewAdministration(db, GoldCurrency, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := economyhttp.RegisterOperatorLedger(operators, administration); err != nil {
 		t.Fatal(err)
 	}
 	host := httptest.NewServer(mux)
@@ -65,5 +73,16 @@ func TestPostgresStandaloneInventoryAndTrading(t *testing.T) {
 	if offer.Status != "accepted" || bag.Currencies[GoldCurrency] != 15 ||
 		len(bag.Items) != 1 || bag.Items[0] != (assets.ItemStack{Key: "medal", Quantity: 1}) {
 		t.Fatalf("unexpected exchange result: %+v %+v", offer, bag)
+	}
+	grant := "/v1/admin/characters/" + buyerCharacter.ID + "/grants"
+	grantKey := rand.Text()
+	const award = `{"currencies":{"gold":2},"reason":"Replay-safe award"}`
+	roomTestRequest(t, ctx, host, "POST", grant, buyer.AccessToken, award, 403, nil, grantKey)
+	for range 2 {
+		roomTestRequest(t, ctx, host, "POST", grant, operator.AccessToken, award, 200, nil, grantKey)
+	}
+	roomTestRequest(t, ctx, host, "GET", buyerPath+"/inventory", buyer.AccessToken, "", 200, &bag)
+	if bag.Currencies[GoldCurrency] != 17 {
+		t.Fatalf("operator grant applied more than once: %+v", bag)
 	}
 }

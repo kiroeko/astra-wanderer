@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/application/commerce"
 )
 
 type steamSettlementOrder struct {
@@ -32,7 +34,7 @@ type steamSettlementItem struct {
 }
 
 func (r steamSettlementOrder) evidence() (VerifiedPurchase, PlatformOrderState, bool) {
-	if !steamNumber(r.SteamID.String(), 64) || !validCurrency(r.Currency) || len(r.Items) != 1 {
+	if !steamNumber(r.SteamID.String(), 64) || !commerce.ValidCurrency(r.Currency) || len(r.Items) != 1 {
 		return VerifiedPurchase{}, "", false
 	}
 	item := r.Items[0]
@@ -68,7 +70,7 @@ func (s *SteamVerifier) PullPlatformSettlement(ctx context.Context, since time.T
 		} `json:"response"`
 	}
 	err := s.requestJSON(ctx, http.MethodGet, s.transactionPath("GetReport/v5"), url.Values{
-		"type": {"SETTLEMENT"}, "time": {since.UTC().Truncate(time.Second).Format(time.RFC3339)}, "maxresults": {strconv.Itoa(platformReportBatch)},
+		"type": {"SETTLEMENT"}, "time": {since.UTC().Truncate(time.Second).Format(time.RFC3339)}, "maxresults": {strconv.Itoa(commerce.MaxReportEntries)},
 	}, 8<<20, &body)
 	params := body.Response.Params
 	if err != nil || body.Response.Result != "OK" || params == nil ||

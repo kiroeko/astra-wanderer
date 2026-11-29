@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/services/liveops/configs"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/matchmaking"
@@ -57,6 +58,12 @@ func (s *Store) runtimeSettings(ctx context.Context) (map[string]runtimeSetting,
 		result[key] = setting
 	}
 	return result, nil
+}
+
+func (s *Store) matchQueueSettings(ctx context.Context) (MatchQueueSettings, error) {
+	settings, err := s.runtimeSettings(ctx)
+	return MatchQueueSettings{MaxGroups: settings[matchQueueLimit].Value,
+		TicketLife: time.Duration(settings[matchTicketSeconds].Value) * time.Second}, err
 }
 
 func (s *Store) setRuntimeSetting(ctx context.Context, user Identity, request, key string, value int) (runtimeSetting, error) {

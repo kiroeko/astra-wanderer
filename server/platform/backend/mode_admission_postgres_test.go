@@ -62,7 +62,7 @@ func TestPostgresModeAdmissionAcrossHosts(t *testing.T) {
 	}
 
 	// Preserve an already queued placement without letting submit's inline sweep run it.
-	entryMatcher := &entry.Config.Handler.(*API).matcher
+	entryMatcher := entry.Config.Handler.(*API).matcher
 	work := matchmaking.Request{Mode: mode.Key, CharacterID: matchCharacter.ID, RoomID: room.ID}
 	var before matchmaking.Status
 	err = entryMatcher.queue().Gate(ctx, matchmaking.ModeGate(mode.Key), time.Second, func() error {

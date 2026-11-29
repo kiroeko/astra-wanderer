@@ -29,7 +29,7 @@ func TestPostgresTournamentLifecycleDeliveryAndSettlement(t *testing.T) {
 	definition := tournaments.SeriesDefinition{Key: "hooks-" + rand.Text(), Mode: "hooks-mode-" + rand.Text(), Name: "Lifecycle contest",
 		StartsAt: now.Add(5 * time.Second), DurationSeconds: 12, ResetSeconds: 30, MaxEntrants: 2, MaxAttempts: 3,
 		RewardGold: 50, RewardItem: ItemStack{Key: "lifecycle-medal", Quantity: 1}}
-	series, err := first.createTournamentSeries(ctx, winner.AccountID, definition)
+	series, err := first.tournamentAdmin.CreateSeries(ctx, winner.AccountID, definition)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +80,7 @@ func TestPostgresTournamentLifecycleDeliveryAndSettlement(t *testing.T) {
 	at(one.StartsAt)
 	staged := make(chan error, 2)
 	for _, host := range []*Store{first, second} {
-		go func() { staged <- host.settleTournaments(ctx) }()
+		go func() { staged <- host.tournamentSettlement.Sweep(ctx) }()
 	}
 	for range 2 {
 		if err := <-staged; err != nil {
@@ -95,14 +95,14 @@ func TestPostgresTournamentLifecycleDeliveryAndSettlement(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertTournamentLifecycleDispatch(t, ctx, peer, 8, 0)
-	if err := second.enterTournament(ctx, one.ID, winner.AccountID, winner.ID); err != nil {
+	if err := second.tournamentPlayers.Enter(ctx, one.ID, winner.AccountID, winner.ID); err != nil {
 		t.Fatal(err)
 	}
 	reward := RoomReward{ID: rand.Text(), Room: rand.Text(), Mode: definition.Mode, Source: "hook-test", CountWin: true,
 		Epoch: 1, Tick: 1, Characters: []string{winner.ID}, Gold: 2, OccurredAt: now.Add(10 * time.Second)}
 	stagePostgresRankTestReward(t, ctx, first, reward)
 	at(one.EndsAt.Add(5 * time.Second))
-	if err := second.settleTournaments(ctx); err != nil {
+	if err := second.tournamentSettlement.Sweep(ctx); err != nil {
 		t.Fatal(err)
 	}
 	assertTournamentLifecycleDispatch(t, ctx, peer, 8, 0)
@@ -110,7 +110,7 @@ func TestPostgresTournamentLifecycleDeliveryAndSettlement(t *testing.T) {
 		t.Fatal(err)
 	}
 	at(one.EndsAt.Add(10 * time.Second))
-	if err := second.settleTournaments(ctx); err != nil {
+	if err := second.tournamentSettlement.Sweep(ctx); err != nil {
 		t.Fatal(err)
 	}
 	assertTournamentLifecycleDispatch(t, ctx, peer, 8, 3)
@@ -159,7 +159,7 @@ func TestPostgresTournamentLifecycleDeliveryAndSettlement(t *testing.T) {
 		t.Fatalf("unexpected pending opening %+v", original)
 	}
 	// Platform admission still uses the tournament row while receipt is locked.
-	if err := second.enterTournament(ctx, two.ID, winner.AccountID, winner.ID); err != nil {
+	if err := second.tournamentPlayers.Enter(ctx, two.ID, winner.AccountID, winner.ID); err != nil {
 		t.Fatalf("opening listener locked admissions: %v", err)
 	}
 	assertTournamentLifecycleDispatch(t, ctx, peer, 8, 2)
@@ -180,7 +180,7 @@ func TestPostgresTournamentLifecycleDeliveryAndSettlement(t *testing.T) {
 	}
 	atPeer := testPostgresRankClock(t, ctx, second)
 	atPeer(two.EndsAt.Add(5 * time.Second))
-	if err := second.settleTournament(ctx, two.ID); err != nil {
+	if err := second.tournamentSettlement.Settle(ctx, two.ID); err != nil {
 		t.Fatal(err)
 	}
 	var replayPhase []tournaments.Phase
@@ -226,7 +226,7 @@ func TestPostgresTournamentLifecycleDeliveryAndSettlement(t *testing.T) {
 	third := tournamentSeriesTestInstance(t, ctx, second, series, now.Add(time.Minute))
 	atPeer(third.EndsAt.Add(5 * time.Second))
 	// A long outage missed the opening poll. Settling publishes both stages.
-	if err := second.settleTournament(ctx, third.ID); err != nil {
+	if err := second.tournamentSettlement.Settle(ctx, third.ID); err != nil {
 		t.Fatal(err)
 	}
 	assertTournamentLifecycleDispatch(t, ctx, peer, 8, 3)
@@ -246,7 +246,7 @@ func TestPostgresTournamentLifecycleOneOffCatchup(t *testing.T) {
 	if err := s.RegisterTournamentLifecycleListener(ctx, key); err != nil {
 		t.Fatal(err)
 	}
-	instance, err := s.createTournament(ctx, owner.AccountID, tournaments.Schedule{Mode: "one-off-" + rand.Text(), Name: "One-off tournament",
+	instance, err := s.tournamentAdmin.Create(ctx, owner.AccountID, tournaments.Schedule{Mode: "one-off-" + rand.Text(), Name: "One-off tournament",
 		StartsAt: now.Add(20 * time.Second), EndsAt: now.Add(40 * time.Second), RewardGold: 5})
 	if err != nil {
 		t.Fatal(err)
@@ -273,7 +273,7 @@ func TestPostgresTournamentLifecycleOneOffCatchup(t *testing.T) {
 		},
 	})
 	at(instance.EndsAt.Add(5 * time.Second))
-	if err := s.settleTournament(ctx, instance.ID); err != nil {
+	if err := s.tournamentSettlement.Settle(ctx, instance.ID); err != nil {
 		t.Fatal(err)
 	}
 	assertTournamentLifecycleDispatch(t, ctx, d, 8, 1)

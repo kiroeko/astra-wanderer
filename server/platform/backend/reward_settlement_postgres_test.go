@@ -19,14 +19,14 @@ func TestPostgresRoomRewardCommitsScoresAssetsAndReceiptsTogether(t *testing.T) 
 	at := testPostgresRankClock(t, ctx, store, peer)
 	at(now)
 	player, character := roomTestPlayer(t, ctx, store)
-	event, err := store.createTournament(ctx, player.ID, tournaments.Schedule{
+	event, err := store.tournamentAdmin.Create(ctx, player.ID, tournaments.Schedule{
 		Mode: "score-and-pay-" + rand.Text(), Name: "Atomic score", StartsAt: now.Add(-time.Minute),
 		EndsAt: now.Add(30 * time.Second), RewardItem: ItemStack{Key: "champion-medal", Quantity: 1},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.enterTournament(ctx, event.ID, player.ID, character.ID); err != nil {
+	if err := store.tournamentPlayers.Enter(ctx, event.ID, player.ID, character.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.db.ExecContext(ctx, `INSERT INTO wallets (character_id, currency_key, balance) VALUES ($1, 'gold', $2)`,
@@ -59,7 +59,7 @@ func TestPostgresRoomRewardCommitsScoresAssetsAndReceiptsTogether(t *testing.T) 
 		t.Fatalf("failed payout leaked tournament score: %+v, %v", board, err)
 	}
 	at(event.EndsAt.Add(5 * time.Second))
-	if err := peer.settleTournament(ctx, event.ID); err != nil {
+	if err := peer.tournamentSettlement.Settle(ctx, event.ID); err != nil {
 		t.Fatal(err)
 	}
 	pending, err := store.Tournaments.Get(ctx, event.ID)
@@ -77,7 +77,7 @@ func TestPostgresRoomRewardCommitsScoresAssetsAndReceiptsTogether(t *testing.T) 
 	if err := store.ApplyRoomReward(ctx, result); err != nil {
 		t.Fatal(err)
 	}
-	if err := peer.settleTournament(ctx, event.ID); err != nil {
+	if err := peer.tournamentSettlement.Settle(ctx, event.ID); err != nil {
 		t.Fatal(err)
 	}
 	finished, err := store.Tournaments.Get(ctx, event.ID)
@@ -117,7 +117,7 @@ func TestPostgresBlockedTournamentsYieldToIndependentSettlement(t *testing.T) {
 	mode := "close-fairness-" + rand.Text()
 	var first tournaments.Instance
 	for index := range 16 {
-		event, err := store.createTournament(ctx, player.ID, tournaments.Schedule{
+		event, err := store.tournamentAdmin.Create(ctx, player.ID, tournaments.Schedule{
 			Mode: mode, Name: fmt.Sprintf("Blocked event %02d", index), StartsAt: now.Add(-time.Minute),
 			EndsAt: now.Add(15*time.Second + time.Duration(index)*time.Millisecond), RewardGold: 1,
 		})
@@ -128,7 +128,7 @@ func TestPostgresBlockedTournamentsYieldToIndependentSettlement(t *testing.T) {
 			first = event
 		}
 	}
-	unrelated, err := store.createTournament(ctx, player.ID, tournaments.Schedule{
+	unrelated, err := store.tournamentAdmin.Create(ctx, player.ID, tournaments.Schedule{
 		Mode: mode, Name: "Independent score event", StartsAt: now.Add(-time.Minute),
 		EndsAt: now.Add(16 * time.Second), RewardGold: 1, ScoringPolicy: tournaments.ScoringPolicy{Scoring: tournaments.Scores},
 	})
@@ -140,7 +140,7 @@ func TestPostgresBlockedTournamentsYieldToIndependentSettlement(t *testing.T) {
 	stagePostgresRankTestReward(t, ctx, store, result)
 	at(now.Add(22 * time.Second))
 	for _, host := range []*Store{store, peer, store} {
-		if err := host.settleTournaments(ctx); err != nil {
+		if err := host.tournamentSettlement.Sweep(ctx); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -165,14 +165,14 @@ func TestPostgresChampionshipPayoutCanRecoverAfterStandingCloses(t *testing.T) {
 	at := testPostgresRankClock(t, ctx, store, peer)
 	at(now)
 	player, character := roomTestPlayer(t, ctx, store)
-	event, err := store.createTournament(ctx, player.ID, tournaments.Schedule{
+	event, err := store.tournamentAdmin.Create(ctx, player.ID, tournaments.Schedule{
 		Mode: "champion-" + rand.Text(), Name: "Champion payout", StartsAt: now.Add(-time.Minute),
 		EndsAt: now.Add(20 * time.Second), RewardGold: 2, RewardItem: ItemStack{Key: "champion-ribbon", Quantity: 1},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.enterTournament(ctx, event.ID, player.ID, character.ID); err != nil {
+	if err := store.tournamentPlayers.Enter(ctx, event.ID, player.ID, character.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := peer.Tournaments.RecordAttempt(ctx, event.ID, character.ID, rand.Text(), true); err != nil {
@@ -183,7 +183,7 @@ func TestPostgresChampionshipPayoutCanRecoverAfterStandingCloses(t *testing.T) {
 		t.Fatal(err)
 	}
 	at(event.EndsAt.Add(5 * time.Second))
-	if err := peer.settleTournament(ctx, event.ID); err != nil {
+	if err := peer.tournamentSettlement.Settle(ctx, event.ID); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.settlePendingRewards(ctx); !errors.Is(err, errRewardAssetCapacity) {
@@ -216,7 +216,7 @@ func TestPostgresChampionshipPayoutCanRecoverAfterStandingCloses(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := peer.settleTournament(ctx, event.ID); err != nil {
+	if err := peer.tournamentSettlement.Settle(ctx, event.ID); err != nil {
 		t.Fatal(err)
 	}
 	bag, err = peer.Inventory(ctx, player.ID, character.ID)

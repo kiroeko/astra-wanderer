@@ -27,6 +27,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/outbox"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory/rediscache"
 )
 
 func main() {
@@ -301,7 +302,7 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 	if host.Cluster {
 		var publicDirectoryCache roomdirectory.PublicPageCache
 		if settings.Redis.PublicRoomDirectory {
-			cache, err := roomdirectory.NewRedisPublicRoomCache(settings.Redis.URL)
+			cache, err := rediscache.NewRedisPublicRoomCache(settings.Redis.URL)
 			if err != nil {
 				return fmt.Errorf("public room directory: %w", err)
 			}
@@ -387,17 +388,20 @@ func supervise(stop context.Context, logger *slog.Logger, server *http.Server, l
 	defer stopMatching()
 	var workers sync.WaitGroup
 	workers.Go(func() { api.RunLive(liveCtx) })
-	workers.Go(func() { api.RunMatchmaking(matchCtx) })
+	workers.Go(func() { api.Matchmaker().Run(matchCtx) })
+	workers.Go(func() { rooms.RunMaintenance(runCtx, logger) })
 	for _, run := range []func(context.Context){
 		api.RunAuthMaintenance, api.RunAccountDeletions, api.RunAccountReceiptExpiry,
 		api.RunChatExpiry, api.RunOnlineNotificationExpiry, api.RunStreamExpiry, api.RunRealtimeDisconnectExpiry,
-		api.RunScoreboardResets, api.RunTournamentLifecycle, api.RunAnnouncements, api.RunAnalyticsMaintenance, api.RunMaintenance,
+		api.RunScoreboardResets, api.RunTournamentLifecycle, api.RunTournamentSettlements, api.RunAnnouncements, api.RunAnalyticsMaintenance,
+		api.RunPartyMaintenance, api.RunRewardDelivery, api.RunCommerceMaintenance,
+		api.RunRoomChatProjection, api.RunWorldProjection,
 	} {
 		workers.Go(func() { run(runCtx) })
 	}
 	leaseExited := make(chan error, 1)
 	var leaseDone <-chan error = leaseExited
-	workers.Go(func() { leaseExited <- api.RunHostLease(runCtx) })
+	workers.Go(func() { leaseExited <- rooms.RunHostLease(runCtx, logger) })
 	defer func() {
 		cancel()
 		workers.Wait()

@@ -2,38 +2,9 @@ package backend
 
 import (
 	"context"
-	"net/http"
 
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
-
-const maxRoomLookupIDs = 256
-
-func (a *API) lookupRooms(w http.ResponseWriter, r *http.Request, user Identity) error {
-	var input RoomLookupHookInput
-	if err := ReadJSON(w, r, &input); err != nil {
-		return err
-	}
-	rooms, err := runGameREST(a, r, user, "rooms.lookup", input,
-		func(ctx context.Context, projected RoomLookupHookInput) ([]roomdirectory.RoomView, error) {
-			if len(projected.IDs) < 1 || len(projected.IDs) > maxRoomLookupIDs {
-				return nil, ErrInvalid
-			}
-			seen := make(map[string]struct{}, len(projected.IDs))
-			ids := projected.IDs[:0]
-			for _, id := range projected.IDs {
-				if !ValidKey(id, 64) {
-					return nil, ErrInvalid
-				}
-				if _, exists := seen[id]; !exists {
-					seen[id] = struct{}{}
-					ids = append(ids, id)
-				}
-			}
-			return a.rooms.lookupBatch(ctx, user.ID, ids)
-		})
-	return Respond(w, rooms, err)
-}
 
 func (r *Rooms) lookupBatch(ctx context.Context, viewer string, ids []string) ([]roomdirectory.RoomView, error) {
 	result := make([]roomdirectory.RoomView, 0, len(ids))

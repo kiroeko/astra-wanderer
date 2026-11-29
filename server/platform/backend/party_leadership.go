@@ -7,7 +7,12 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/matchmaking"
 )
 
-func (m *Matchmaker) TransferPartyLeadership(ctx context.Context, party, leader, next string) error {
+type partyActions struct {
+	store             *Store
+	withEditableParty func(context.Context, string, func() error) error
+}
+
+func (m partyActions) TransferPartyLeadership(ctx context.Context, party, leader, next string) error {
 	if !ValidKey(next, 64) || next == leader {
 		return ErrInvalid
 	}
@@ -26,7 +31,7 @@ func (m *Matchmaker) TransferPartyLeadership(ctx context.Context, party, leader,
 	})
 }
 
-func (m *Matchmaker) RemovePartyMember(ctx context.Context, party, leader, member string) error {
+func (m partyActions) RemovePartyMember(ctx context.Context, party, leader, member string) error {
 	if !ValidKey(member, 64) || member == leader {
 		return ErrInvalid
 	}
@@ -47,14 +52,14 @@ func (m *Matchmaker) RemovePartyMember(ctx context.Context, party, leader, membe
 	})
 }
 
-func (m *Matchmaker) CloseParty(ctx context.Context, party, leader string) error {
+func (m partyActions) CloseParty(ctx context.Context, party, leader string) error {
 	return m.changePartyAsLeader(ctx, party, leader, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `DELETE FROM parties WHERE id = $1`, party)
 		return err
 	})
 }
 
-func (m *Matchmaker) changePartyAsLeader(ctx context.Context, party, account string, change func(*sql.Tx) error) error {
+func (m partyActions) changePartyAsLeader(ctx context.Context, party, account string, change func(*sql.Tx) error) error {
 	if !ValidKey(party, 64) || !ValidKey(account, 64) {
 		return ErrInvalid
 	}

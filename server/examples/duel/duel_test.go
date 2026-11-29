@@ -4,13 +4,23 @@ import (
 	"cmp"
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"slices"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/wire"
+	"github.com/kiroeko/astra-wanderer/server/platform/httpapi"
+	roomhttp "github.com/kiroeko/astra-wanderer/server/platform/httpapi/rooms"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -88,19 +98,52 @@ func (m *memoryTransport) Send(connection netcode.Connection, data []byte, _ net
 	}
 }
 
+type duelSeats struct {
+	mu      sync.Mutex
+	invites map[string]admission.Grant
+	room    *netcode.Room
+}
+
+func (s *duelSeats) Reserve(_ context.Context, user identity.Identity, room, player string) (admission.Grant, error) {
+	if player != user.ID || room != "duel" {
+		return admission.Grant{}, identity.ErrForbidden
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	grant := admission.Grant{Room: directory.RoomView{ID: room, Capacity: 2}, Character: player,
+		Ticket: rand.Text(), ExpiresAt: time.Now().Add(time.Minute)}
+	s.invites[player] = grant
+	return grant, nil
+}
+
+func (s *duelSeats) admit(room string, ticket []byte) (netcode.Admission, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for player, grant := range s.invites {
+		if string(ticket) == grant.Ticket && room == grant.Room.ID && time.Now().Before(grant.ExpiresAt) {
+			delete(s.invites, player)
+			return netcode.Admission{Principal: player}, nil
+		}
+	}
+	return netcode.Admission{}, netcode.ErrInvalidAdmission
+}
+
+func (s *duelSeats) Leave(ctx context.Context, user identity.Identity, room, player string) error {
+	if player != user.ID || room != "duel" {
+		return identity.ErrForbidden
+	}
+	s.mu.Lock()
+	delete(s.invites, player)
+	s.mu.Unlock()
+	return s.room.Leave(ctx, player)
+}
+
 func TestTwoPlayerDuelWithIndependentWorldAndAdmission(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
 	defer cancel()
 	transport := &memoryTransport{incoming: make(chan netcode.TransportEvent, 16), outgoing: make(chan netcode.TransportEvent, 128)}
-	left, right := rand.Text(), rand.Text()
-	invites := map[string]string{left: "left-player", right: "right-player"}
-	server, err := netcode.NewServer(transport, netcode.DefaultServerConfig(func(room string, ticket []byte) (netcode.Admission, error) {
-		principal := invites[string(ticket)]
-		if room != "duel" || principal == "" {
-			return netcode.Admission{}, netcode.ErrInvalidAdmission
-		}
-		return netcode.Admission{Principal: principal}, nil
-	}))
+	seats := &duelSeats{invites: make(map[string]admission.Grant)}
+	server, err := netcode.NewServer(transport, netcode.DefaultServerConfig(seats.admit))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,6 +155,7 @@ func TestTwoPlayerDuelWithIndependentWorldAndAdmission(t *testing.T) {
 		server.Close()
 		t.Fatal(err)
 	}
+	seats.room = room
 	done := make(chan error, 1)
 	go func() { done <- server.Run(ctx) }()
 	t.Cleanup(func() {
@@ -125,6 +169,63 @@ func TestTwoPlayerDuelWithIndependentWorldAndAdmission(t *testing.T) {
 			t.Error("duel server did not exit")
 		}
 	})
+
+	auth := map[string]string{rand.Text(): "left-player", rand.Text(): "right-player"}
+	mux := http.NewServeMux()
+	player := func(pattern string, handle httpapi.AccountEndpoint) {
+		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+			user, err := httpapi.AuthenticateBearer(r, func(_ context.Context, token string) (identity.Identity, error) {
+				account := auth[token]
+				if account == "" {
+					return identity.Identity{}, identity.ErrUnauthorized
+				}
+				return identity.Identity{Account: identity.Account{ID: account}}, nil
+			})
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusUnauthorized)
+				return
+			}
+			if err := handle(w, r, user); err != nil {
+				status := http.StatusBadRequest
+				if errors.Is(err, identity.ErrForbidden) {
+					status = http.StatusForbidden
+				}
+				http.Error(w, err.Error(), status)
+			}
+		})
+	}
+	if err := roomhttp.RegisterSeats(player, seats, nil); err != nil {
+		t.Fatal(err)
+	}
+	request := func(method, path, token, body string, expected int) *httptest.ResponseRecorder {
+		t.Helper()
+		r := httptest.NewRequestWithContext(ctx, method, path, strings.NewReader(body))
+		r.Header.Set("Authorization", "Bearer "+token)
+		response := httptest.NewRecorder()
+		mux.ServeHTTP(response, r)
+		if response.Code != expected {
+			t.Fatalf("%s %s: got %d, want %d: %s", method, path, response.Code, expected, response.Body)
+		}
+		return response
+	}
+	const reservations = "/v1/rooms/duel/reservations"
+	request(http.MethodPost, reservations, "unknown", `{"character_id":"left-player"}`, http.StatusUnauthorized)
+	request(http.MethodPost, "/v1/matchmaking", "", "{}", http.StatusNotFound)
+	request(http.MethodGet, "/v1/modes", "", "", http.StatusNotFound)
+	tickets := map[string]string{}
+	for token, owner := range auth {
+		request(http.MethodPost, reservations, token, `{"character_id":"someone-else"}`, http.StatusForbidden)
+		body, err := json.Marshal(map[string]string{"character_id": owner})
+		if err != nil {
+			t.Fatal(err)
+		}
+		response := request(http.MethodPost, reservations, token, string(body), http.StatusCreated)
+		var grant admission.Grant
+		if err := json.Unmarshal(response.Body.Bytes(), &grant); err != nil || grant.Ticket == "" || grant.Character != owner {
+			t.Fatalf("reservation: %+v, %v", grant, err)
+		}
+		tickets[owner] = grant.Ticket
+	}
 
 	send := func(id netcode.Connection, packet *wire.Packet) {
 		t.Helper()
@@ -168,7 +269,7 @@ func TestTwoPlayerDuelWithIndependentWorldAndAdmission(t *testing.T) {
 	if denied.Code != wire.FailureCode_FAILURE_CODE_UNAUTHORIZED {
 		t.Fatalf("unknown invite: %v", denied)
 	}
-	a, b := connect(1, left), connect(2, right)
+	a, b := connect(1, tickets["left-player"]), connect(2, tickets["right-player"])
 	if a.ActorId == b.ActorId || len(room.Members()) != 2 {
 		t.Fatalf("the two invitations did not produce distinct seats: %+v", room.Members())
 	}

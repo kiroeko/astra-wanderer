@@ -53,7 +53,7 @@ func TestPostgresMatchConfirmationNeverAllocatesAnExpiredPartialBatch(t *testing
 		t.Fatal("proposal missing")
 	}
 	confirmMatch(t, ctx, entry, first, a.ID, b.Confirmation.ID, true, http.StatusOK)
-	matcher := &worker.Config.Handler.(*API).matcher
+	matcher := worker.Config.Handler.(*API).matcher
 	if err := matcher.coordinate(ctx, 1, func() error {
 		// Simulate the entry point stopping immediately after the last vote
 		// committed, and time passing before another host loads its batch.
@@ -291,7 +291,7 @@ func TestPostgresMatchConfirmationDeclineAndExpiry(t *testing.T) {
 		WHERE batch_id = $1 AND match_state = 'confirming'`, batch); err != nil {
 		t.Fatal(err)
 	}
-	workerMatcher := &worker.Config.Handler.(*API).matcher
+	workerMatcher := worker.Config.Handler.(*API).matcher
 	if err := workerMatcher.coordinate(ctx, 1, func() error { return workerMatcher.queue().Prune(ctx) }); err != nil {
 		t.Fatal(err)
 	}

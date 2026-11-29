@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"net/http"
 	"slices"
 	"sort"
 	"sync"
@@ -141,10 +140,7 @@ func (s *matchQueueStats) observe(mode string, interval int64, seconds []float64
 	metric.wait.observe(interval, seconds)
 }
 
-type matchQueueOccupancyView struct {
-	SampledAt time.Time                    `json:"sampled_at"`
-	Queues    []matchmaking.QueueOccupancy `json:"queues"`
-}
+type matchQueueOccupancyView = matchmaking.OccupancyView
 
 type matchQueueOccupancyCache struct {
 	mu   sync.Mutex
@@ -165,7 +161,7 @@ type matchQueueReport struct {
 	Queues        []matchQueueView   `json:"queues"`
 }
 
-func (m *Matchmaker) playerQueueReport(ctx context.Context) (matchQueueOccupancyView, error) {
+func (m *Matchmaker) Occupancy(ctx context.Context) (matchQueueOccupancyView, error) {
 	cache := &m.queueStats.occupancy
 	cache.mu.Lock()
 	defer cache.mu.Unlock()
@@ -226,28 +222,6 @@ func (s *matchQueueStats) snapshot(queues []matchQueueView, interval int64) {
 			queue.waitTotal, queue.cancelTotal = metric.wait.total, metric.cancel.total
 		}
 	}
-}
-
-func (a *API) registerMatchQueueRoutes() {
-	const path = "/v1/admin/matchmaking/queues"
-	a.Protect("GET /v1/matchmaking/queues", func(w http.ResponseWriter, r *http.Request, user Identity) error {
-		report, err := runGameREST(a, r, user, "matchmaking.queues", EmptyOperationInput{},
-			func(ctx context.Context, _ EmptyOperationInput) (MatchQueueOccupancyView, error) {
-				return a.matcher.playerQueueReport(ctx)
-			})
-		return Respond(w, report, err)
-	})
-	a.operator("GET "+path, "metrics.read", func(w http.ResponseWriter, r *http.Request, _ Identity) error {
-		if forwarded, err := a.routeHost(w, r, r.URL.Query().Get("node")); forwarded || err != nil {
-			return err
-		}
-		queues, err := a.matcher.queueReport(r.Context())
-		return Respond(w, matchQueueReport{Node: a.rooms.node, WindowSeconds: int(matchStatsWindow / time.Second), Queues: queues}, err)
-	})
-	a.operator("GET "+path+"/nodes", "metrics.read", func(w http.ResponseWriter, r *http.Request, _ Identity) error {
-		nodes, err := a.hostNodes(r.Context())
-		return Respond(w, nodes, err)
-	})
 }
 
 func writeMatchQueueMetrics(w io.Writer, queues []matchQueueView) {

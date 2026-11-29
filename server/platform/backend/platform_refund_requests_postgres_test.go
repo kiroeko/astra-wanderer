@@ -3,7 +3,6 @@ package backend
 import (
 	"context"
 	"crypto/rand"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -12,6 +11,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/application/commerce"
 )
 
 type refundOrderFixture struct {
@@ -50,7 +51,6 @@ func TestPostgresRefundRequestSurvivesLostChannelResponseAcrossHosts(t *testing.
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	store, peer := testPostgresStore(t), testPostgresStore(t)
-	front, worker := operatorTestHost(t, store, nil), operatorTestHost(t, peer, nil)
 	admin := roomTestSession(t, ctx, store, Admin, "operator")
 	operator := roomTestSession(t, ctx, store, Operator, "operator")
 	player := roomTestSession(t, ctx, store, Player, "game")
@@ -84,12 +84,8 @@ func TestPostgresRefundRequestSurvivesLostChannelResponseAcrossHosts(t *testing.
 	}
 	config := PlatformConfig{Key: provider, OrderVerifier: merchant, PurchaseVerifier: merchant, RefundRequester: merchant,
 		Products: map[string]PlatformProduct{"coins": {Amount: 50, Currency: "USD", Gold: 7}}}
-	for _, host := range []*httptest.Server{front, worker} {
-		if err := host.Config.Handler.(*API).registerPlatforms([]PlatformConfig{config}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := store.redeemPlatformPurchase(ctx, config, proof, player.ID, character.ID); err != nil {
+	front, worker := operatorTestHost(t, store, nil, config), operatorTestHost(t, peer, nil, config)
+	if _, err := store.purchases.ApplyVerified(ctx, purchaseProvider(config), proof, player.ID, character.ID); err != nil {
 		t.Fatal(err)
 	}
 	detailPath := "/v1/admin/platform-purchases/" + provider + "/" + proof.Order
@@ -256,7 +252,7 @@ func TestPostgresUnfulfilledReversalFencesDelayedPaidProof(t *testing.T) {
 	wrong := proof
 	wrong.Amount++
 	assertReport(peer, wrong, PlatformOrderPaid, "mismatch")
-	if _, err := store.redeemPlatformPurchase(ctx, config, proof, player.ID, character.ID); !errors.Is(err, errPlatformOrderReversed) {
+	if _, err := store.purchases.ApplyVerified(ctx, purchaseProvider(config), proof, player.ID, character.ID); !errors.Is(err, errPlatformOrderReversed) {
 		t.Fatalf("delayed paid evidence could bypass a known reversal: %v", err)
 	}
 	inventory, err := peer.Inventory(ctx, player.ID, character.ID)
@@ -276,45 +272,54 @@ func TestPostgresRefundRequestRecheckPreservesMerchantAcceptance(t *testing.T) {
 	provider := rand.Text()[:24]
 	proof := VerifiedPurchase{Order: rand.Text(), Product: "coins", Currency: "USD", Amount: 75, AccountID: player.ID}
 	config := PlatformConfig{Key: provider, Products: map[string]PlatformProduct{"coins": {Currency: "USD", Amount: 75, Gold: 9}}}
-	if _, err := store.redeemPlatformPurchase(ctx, config, proof, player.ID, character.ID); err != nil {
+	if _, err := store.purchases.ApplyVerified(ctx, purchaseProvider(config), proof, player.ID, character.ID); err != nil {
 		t.Fatal(err)
+	}
+
+	paid := PlatformOrderPaid
+	var submissions atomic.Int32
+	merchant := &refundOrderFixture{proof: proof, request: func(context.Context, string) error {
+		submissions.Add(1)
+		return errPlatformUnavailable
+	}}
+	merchant.state.Store(&paid)
+	settlement := commerce.SettlementProvider{Key: provider, OrderVerifier: merchant, RefundRequester: merchant}
+	operator := roomTestSession(t, ctx, store, Admin, "operator")
+	access, valid := tokenHash(operator.AccessToken)
+	if !valid {
+		t.Fatal("missing live credential")
 	}
 	recheck := func() {
 		t.Helper()
-		if _, err := InTx(ctx, store, func(tx *sql.Tx) (platformRefundRequest, error) {
-			if err := lockPlatformOrder(ctx, tx, provider, proof.Order); err != nil {
-				return platformRefundRequest{}, err
-			}
-			return queuePlatformRefundRequest(ctx, tx, provider, proof.Order)
-		}); err != nil {
+		if _, err := store.purchases.RequestRefund(ctx, operator.Identity, access, settlement, proof.Order, rand.Text(), "Recheck order"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	advance := func() {
+		t.Helper()
+		if _, err := store.db.ExecContext(ctx, `UPDATE platform_refund_requests SET next_attempt_at = statement_timestamp()
+WHERE provider_key = $1 AND order_id = $2`, provider, proof.Order); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.purchases.ProcessRefund(ctx, settlement); err != nil {
 			t.Fatal(err)
 		}
 	}
 	recheck()
-	claim, err := store.claimPlatformRefundRequest(ctx, provider)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if ready, err := store.fencePlatformRefundDispatch(ctx, claim); !ready || err != nil {
-		t.Fatalf("record merchant dispatch before crossing boundary: %v", err)
-	}
-	if err := store.finishPlatformRefundAttempt(ctx, claim, platformRefundPending); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.db.ExecContext(ctx, `UPDATE platform_refund_requests SET next_attempt_at = statement_timestamp()
-		WHERE provider_key = $1 AND order_id = $2`, provider, proof.Order); err != nil {
-		t.Fatal(err)
-	}
-	claim, err = store.claimPlatformRefundRequest(ctx, provider)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := store.finishUnverifiedPlatformRefund(ctx, claim, errPlatformRefundEvidenceMismatch); err != nil {
-		t.Fatal(err)
-	}
+	advance()
+	wrong := proof
+	wrong.Amount++
+	merchant.override.Store(&wrong)
+	advance()
+	merchant.override.Store(nil)
 	recheck()
-	claim, err = store.claimPlatformRefundRequest(ctx, provider)
-	if err != nil || claim.submitted == nil {
-		t.Fatalf("refund recheck forgot an accepted merchant submission: %+v %v", claim, err)
+	advance()
+	var submitted bool
+	if err := store.db.QueryRowContext(ctx, `SELECT submitted_at IS NOT NULL FROM platform_refund_requests
+WHERE provider_key = $1 AND order_id = $2`, provider, proof.Order).Scan(&submitted); err != nil {
+		t.Fatal(err)
+	}
+	if submissions.Load() != 1 || !submitted {
+		t.Fatalf("refund recheck dispatched twice or forgot the previous submission: %d, %v", submissions.Load(), submitted)
 	}
 }

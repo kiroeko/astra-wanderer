@@ -118,12 +118,12 @@ func TestPostgresPlatformIdentityAndExactlyOnceRedemption(t *testing.T) {
 		"17": {Amount: 199, Currency: "USD", Gold: 10, Item: ItemStack{Key: "test-purchase", Quantity: 2}},
 	}}
 	receipt := VerifiedPurchase{Order: orderID, ExternalAccountID: external, Product: "17", Currency: "USD", Amount: 199}
-	if _, err := store.redeemPlatformPurchase(ctx, config, receipt, b.AccountID, b.ID); !errors.Is(err, ErrForbidden) {
+	if _, err := store.purchases.ApplyVerified(ctx, purchaseProvider(config), receipt, b.AccountID, b.ID); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("a different account redeemed the purchase: %v", err)
 	}
 	underpaid := receipt
 	underpaid.Amount--
-	if _, err := store.redeemPlatformPurchase(ctx, config, underpaid, a.AccountID, a.ID); !errors.Is(err, ErrForbidden) {
+	if _, err := store.purchases.ApplyVerified(ctx, purchaseProvider(config), underpaid, a.AccountID, a.ID); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("accepted underpayment: %v", err)
 	}
 	type outcome struct {
@@ -133,7 +133,7 @@ func TestPostgresPlatformIdentityAndExactlyOnceRedemption(t *testing.T) {
 	runs := make(chan outcome, 2)
 	for _, host := range []*Store{store, peer} {
 		go func() {
-			award, err := host.redeemPlatformPurchase(ctx, config, receipt, a.AccountID, a.ID)
+			award, err := host.purchases.ApplyVerified(ctx, purchaseProvider(config), receipt, a.AccountID, a.ID)
 			runs <- outcome{award, err}
 		}()
 	}

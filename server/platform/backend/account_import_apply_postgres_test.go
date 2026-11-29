@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	economyapp "github.com/kiroeko/astra-wanderer/server/platform/application/economy"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/characters"
 )
@@ -196,7 +197,7 @@ func TestPostgresAccountImportRestoresOwnedStateAndLedger(t *testing.T) {
 	if err != nil || !maps.Equal(inventory.Currencies, plan.Wallets[sourceMatch.ID]) || len(inventory.Items) != 2 {
 		t.Fatalf("incorrect absolute asset balances: %+v, %v", inventory, err)
 	}
-	ledger, err := assetHistory(ctx, store.db, match.ID, 0)
+	ledger, err := economyapp.ReadLedger(ctx, store.db, match.ID, 0)
 	if err != nil || len(ledger) != 5 {
 		t.Fatalf("target ledger lost prior entries or omitted import deltas: %+v, %v", ledger, err)
 	}
@@ -273,7 +274,7 @@ func TestPostgresAccountImportRestoresOwnedStateAndLedger(t *testing.T) {
 	if err != nil || !maps.Equal(balances, newWallet) {
 		t.Fatalf("complete wallet replacement lost new balances or retained old balances: %v (%v)", balances, err)
 	}
-	ledger, err = assetHistory(ctx, store.db, match.ID, 0)
+	ledger, err = economyapp.ReadLedger(ctx, store.db, match.ID, 0)
 	if err != nil || len(ledger) == 0 || len(ledger[0].CurrencyDeltas) != 2*maxWalletCurrencies-1 {
 		t.Fatalf("complete wallet replacement did not record one event containing all currency differences: %v (%v)", ledger, err)
 	}

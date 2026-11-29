@@ -130,7 +130,7 @@ func TestPostgresMatchPolicyAcrossHosts(t *testing.T) {
 		entryRooms.node.ID, workerRooms.node.ID); err != nil {
 		t.Fatal(err)
 	}
-	expectMatchTick(t, ctx, &worker.Config.Handler.(*API).matcher, netcode.ErrRoomLocked)
+	expectMatchTick(t, ctx, worker.Config.Handler.(*API).matcher, netcode.ErrRoomLocked)
 	committed := loadMatchPolicyTicket(t, ctx, entry, anchor)
 	if committed.State != "allocating" || committed.Batch != pending.Batch || committed.Data.RoomPlan == nil ||
 		committed.Data.RoomPlan.RoomName != "Policy arena" || calls.Load() != 2 {
@@ -161,7 +161,7 @@ func TestPostgresMatchPolicyAcrossHosts(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	workerMatcher := &worker.Config.Handler.(*API).matcher
+	workerMatcher := worker.Config.Handler.(*API).matcher
 	if err := workerMatcher.tickMode(ctx, ModeView{Key: mode, Capacity: 2}, 2); err != nil {
 		t.Fatal(err)
 	}
@@ -268,7 +268,7 @@ func TestPostgresMatchPolicyPanicDoesNotBlockStockMode(t *testing.T) {
 	if _, err := store.db.ExecContext(ctx, `UPDATE match_tickets SET created_at = statement_timestamp() - INTERVAL '9 seconds' WHERE id = $1`, stock.ID); err != nil {
 		t.Fatal(err)
 	}
-	expectMatchTick(t, ctx, &worker.Config.Handler.(*API).matcher, errMatchPolicyPanic)
+	expectMatchTick(t, ctx, worker.Config.Handler.(*API).matcher, errMatchPolicyPanic)
 	var status matchmaking.Status
 	roomTestRequest(t, ctx, entry, http.MethodGet, "/v1/matchmaking/current", player.AccessToken,
 		"", http.StatusOK, &status)

@@ -4,12 +4,8 @@ import (
 	"cmp"
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"maps"
-	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -24,30 +20,7 @@ const (
 	roomJoinRequestTimeout = 6 * time.Second
 )
 
-// JoinRoomFilter matches a public room of the requested mode and labels.
-// Region is an ordering preference with fallback to the other regions.
-type JoinRoomFilter struct {
-	Mode   string            `json:"mode"`
-	Labels map[string]string `json:"labels,omitempty"`
-	Region string            `json:"region,omitempty"`
-}
-
-func (filter JoinRoomFilter) matches(room roomdirectory.RoomView) bool {
-	return filter.matchesListing(room.CreateRoom, room.ParentRoom)
-}
-
-func (filter JoinRoomFilter) matchesListing(room roomdirectory.CreateRoom, parent string) bool {
-	return room.Mode == filter.Mode && parent == "" && !room.Unlisted && roomdirectory.MatchesLabels(room.Labels, filter.Labels)
-}
-
-func (filter JoinRoomFilter) key() string {
-	// The JSON encoding orders map keys and gives label sets with the same
-	// meaning a single key across hosts. A preference does not split this set.
-	filter.Region = ""
-	data, _ := json.Marshal(filter)
-	digest := sha256.Sum256(data)
-	return hex.EncodeToString(digest[:])
-}
+type JoinRoomFilter = roomdirectory.JoinRoomFilter
 
 func (r *Rooms) joinMode(character Character, filter JoinRoomFilter) (Mode, error) {
 	mode, found := r.modes[filter.Mode]
@@ -105,7 +78,7 @@ func (r *Rooms) JoinOrCreate(ctx context.Context, character Character, filter Jo
 	}
 	ctx, cancel := context.WithTimeout(ctx, roomJoinRequestTimeout)
 	defer cancel()
-	key, token := filter.key(), rand.Text()
+	key, token := filter.Key(), rand.Text()
 	return r.directory.withJoinClaim(ctx, key, token, func() (admission.Grant, error) {
 		return r.joinOrCreate(ctx, character, filter, name, key, token)
 	})
@@ -141,7 +114,7 @@ func (r *Rooms) reserveMatchingRoom(ctx context.Context, character Character, fi
 	held, err := r.joinHeldRoom(ctx, character.ID)
 	r.directoryMetrics.observePhase(heldSeatLookupPhase, started, err)
 	if err == nil {
-		if !filter.matches(held) {
+		if !filter.Matches(held) {
 			return admission.Grant{}, false, ErrConflict
 		}
 		grant, err := r.reserveJoinRoom(ctx, held, character, filter)
@@ -209,7 +182,7 @@ func (r *Rooms) reserveLocalJoinCandidate(ctx context.Context, character Charact
 	if !r.draining && r.LeaseActive() {
 		for id, item := range r.items {
 			if item.control.pending.Load() != nil ||
-				filter.matchesListing(item.definition, item.parentRoom) && item.room.MayReserveNewSeat(now) {
+				filter.MatchesListing(item.definition, item.parentRoom) && item.room.MayReserveNewSeat(now) {
 				room := candidate{id: id}
 				if preferFilled {
 					occ := item.room.Occupancy()
@@ -285,45 +258,4 @@ func (d *roomDirectory) withJoinClaim(ctx context.Context, key, token string, wo
 		case <-time.After(25 * time.Millisecond):
 		}
 	}
-}
-
-func (a *API) joinExistingRoom(w http.ResponseWriter, r *http.Request, user Identity) error {
-	var input struct {
-		JoinRoomFilter
-		Character string `json:"character_id"`
-	}
-	if err := ReadJSON(w, r, &input); err != nil || !ValidKey(input.Character, 64) {
-		return ErrInvalid
-	}
-	character, err := a.store.Character(r.Context(), user.ID, input.Character)
-	if err != nil {
-		return err
-	}
-	character.roomAccess = roomAccessFor(user)
-	grant, err := a.rooms.JoinExisting(r.Context(), character, input.JoinRoomFilter)
-	if err == nil {
-		writeJSON(w, http.StatusCreated, grant)
-	}
-	return err
-}
-
-func (a *API) joinOrCreateRoom(w http.ResponseWriter, r *http.Request, user Identity) error {
-	var input struct {
-		JoinRoomFilter
-		Character string `json:"character_id"`
-		Name      string `json:"name"`
-	}
-	if err := ReadJSON(w, r, &input); err != nil || !ValidKey(input.Character, 64) {
-		return ErrInvalid
-	}
-	character, err := a.store.Character(r.Context(), user.ID, input.Character)
-	if err != nil {
-		return err
-	}
-	character.roomAccess = roomAccessFor(user)
-	grant, err := a.rooms.JoinOrCreate(r.Context(), character, input.JoinRoomFilter, input.Name)
-	if err == nil {
-		writeJSON(w, http.StatusCreated, grant)
-	}
-	return err
 }

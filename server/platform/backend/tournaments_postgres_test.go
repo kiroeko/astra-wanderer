@@ -33,14 +33,14 @@ func TestPostgresTournamentWaitsForDurableResultsAndSettlesOnce(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	at := testPostgresRankClock(t, ctx, store, peer)
 	at(now)
-	event, err := store.createTournament(ctx, winner.AccountID, tournaments.Schedule{
+	event, err := store.tournamentAdmin.Create(ctx, winner.AccountID, tournaments.Schedule{
 		Mode: "tournament-" + rand.Text(), Name: "锦标赛验收", StartsAt: now.Add(-time.Minute), EndsAt: now.Add(3 * time.Second),
 		RewardGold: 70, RewardItem: ItemStack{Key: "event-medal", Quantity: 2},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.enterTournament(ctx, event.ID, winner.AccountID, winner.ID); err != nil {
+	if err := store.tournamentPlayers.Enter(ctx, event.ID, winner.AccountID, winner.ID); err != nil {
 		t.Fatal(err)
 	}
 	result := RoomReward{ID: rand.Text(), Source: "contest", CountWin: true, Room: rand.Text(), Epoch: 9, Tick: 100, Mode: event.Mode, Characters: []string{late.ID, winner.ID},
@@ -71,18 +71,18 @@ func TestPostgresTournamentWaitsForDurableResultsAndSettlesOnce(t *testing.T) {
 	delay(unranked)
 	defer store.db.ExecContext(ctx, "DELETE FROM reward_outbox WHERE result_id = $1", unranked.ID)
 	at(now.Add(2 * time.Millisecond))
-	if err := store.enterTournament(ctx, event.ID, late.AccountID, late.ID); err != nil {
+	if err := store.tournamentPlayers.Enter(ctx, event.ID, late.AccountID, late.ID); err != nil {
 		t.Fatal(err)
 	}
 	at(event.EndsAt.Add(5 * time.Second))
-	if err := store.settleTournament(ctx, event.ID); err != nil {
+	if err := store.tournamentSettlement.Settle(ctx, event.ID); err != nil {
 		t.Fatal(err)
 	}
 	status, err := store.Tournaments.Get(ctx, event.ID)
 	if err != nil || status.SettledAt != nil {
 		t.Fatalf("closed before the committed victory could be delivered: %v %v", status, err)
 	}
-	if err := store.enterTournament(ctx, event.ID, winner.AccountID, winner.ID); !errors.Is(err, tournaments.ErrConflict) {
+	if err := store.tournamentPlayers.Enter(ctx, event.ID, winner.AccountID, winner.ID); !errors.Is(err, tournaments.ErrConflict) {
 		t.Fatalf("accepted an entry after the finish: %v", err)
 	}
 	if _, err := store.db.ExecContext(ctx, `UPDATE reward_outbox SET retry_at = statement_timestamp() WHERE result_id = $1`, result.ID); err != nil {
@@ -101,7 +101,7 @@ func TestPostgresTournamentWaitsForDurableResultsAndSettlesOnce(t *testing.T) {
 	}
 	results := make(chan error, 2)
 	for _, host := range []*Store{store, peer} {
-		go func() { results <- host.settleTournaments(ctx) }()
+		go func() { results <- host.tournamentSettlement.Sweep(ctx) }()
 	}
 	for range 2 {
 		if err := <-results; err != nil {
