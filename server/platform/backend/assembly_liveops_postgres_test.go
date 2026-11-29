@@ -13,13 +13,15 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi"
 	confighttp "github.com/kiroeko/astra-wanderer/server/platform/httpapi/configs"
 	inboxhttp "github.com/kiroeko/astra-wanderer/server/platform/httpapi/inbox"
+	storagehttp "github.com/kiroeko/astra-wanderer/server/platform/httpapi/storage"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/community/inbox"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/staff"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/liveops/configs"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/storage"
 )
 
-func TestPostgresStandaloneConfigAndInbox(t *testing.T) {
+func TestPostgresStandaloneConfigurationInboxAndStorage(t *testing.T) {
 	fixture := testPostgresStore(t)
 	ctx, db := t.Context(), fixture.DB()
 	player := roomTestSession(t, ctx, fixture, Player, "game")
@@ -77,6 +79,20 @@ func TestPostgresStandaloneConfigAndInbox(t *testing.T) {
 	if err := inboxhttp.RegisterOperator(operators, moderation); err != nil {
 		t.Fatal(err)
 	}
+	collection := storage.StorageCollection{Key: "assembly-" + rand.Text(), ClientWritable: true, Indexes: []storage.StorageIndex{
+		{Name: "rank", Path: "rank", Kind: "number"},
+	}}
+	objects := storage.New(db)
+	catalog, err := storage.DefineCollections([]storage.StorageCollection{collection})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := objects.RegisterIndexes(ctx, collection); err != nil {
+		t.Fatal(err)
+	}
+	if err := storagehttp.RegisterPlayer(players, &objects, catalog, storagehttp.PlayerOperations{}); err != nil {
+		t.Fatal(err)
+	}
 	host := httptest.NewServer(mux)
 	defer host.Close()
 	roomTestRequest(t, ctx, host, "GET", "/v1/configs", "", "", 401, nil)
@@ -93,6 +109,14 @@ func TestPostgresStandaloneConfigAndInbox(t *testing.T) {
 	roomTestRequest(t, ctx, host, "GET", "/v1/configs/"+key, player.AccessToken, "", 200, &resolved)
 	if published.ID == "" || published.ID != retry.ID || published.ID != resolved.ID {
 		t.Fatalf("published/replayed/resolved config IDs: %q %q %q", published.ID, retry.ID, resolved.ID)
+	}
+	collectionPath := "/v1/storage/" + collection.Key
+	var object storage.StorageObject
+	roomTestRequest(t, ctx, host, "PUT", collectionPath+"/runner", player.AccessToken, `{"value":{"rank":5}}`, 200, &object)
+	var matches storage.Results
+	roomTestRequest(t, ctx, host, "POST", collectionPath+"/query", player.AccessToken, `{"index":"rank","min":1}`, 200, &matches)
+	if len(matches.Objects) != 1 || matches.Objects[0].Owner != player.ID || matches.Objects[0].Revision != object.Revision {
+		t.Fatalf("indexed view did not match the committed object: %+v", matches)
 	}
 	id, _ := seedOperatorNotification(t, fixture, player.ID, "Independent inbox")
 	var notices []inbox.Notification

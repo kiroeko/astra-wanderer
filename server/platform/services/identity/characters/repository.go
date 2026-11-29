@@ -2,7 +2,6 @@
 package characters
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"database/sql"
@@ -12,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kiroeko/astra-wanderer/server/platform/core/jsondoc"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
@@ -212,11 +212,7 @@ func changedSave(result sql.Result, err error) error {
 }
 
 func ValidSave(save json.RawMessage) bool {
-	if len(save) > 4*netcode.MaxSeatDataBytes || !bytes.HasPrefix(bytes.TrimSpace(save), []byte{'{'}) {
-		return false
-	}
-	var compact bytes.Buffer
-	return json.Compact(&compact, save) == nil && compact.Len() <= netcode.MaxSeatDataBytes
+	return jsondoc.ValidObject(save, netcode.MaxSeatDataBytes)
 }
 
 func EncodeSave(data json.RawMessage) ([]byte, error) {

@@ -1,56 +1,57 @@
-package backend
+package storage
 
 import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"math/big"
-	"net/http"
-	"slices"
 	"strings"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 )
 
 const maxStorageQueryConditions = 8
 const maxStorageQuerySorts = 2
 const maxStorageQueryNumberDigits = 1024
-const storageIndexQueryTimeout = 4 * time.Second
+const IndexQueryTimeout = 4 * time.Second
 
-type storageCondition struct {
+type Condition struct {
 	Index string          `json:"index"`
 	Value json.RawMessage `json:"value,omitempty"`
 	Min   json.RawMessage `json:"min,omitempty"`
 	Max   json.RawMessage `json:"max,omitempty"`
 }
 
-type storageSort struct {
+type Sort struct {
 	Index      string `json:"index"`
 	Descending bool   `json:"descending,omitempty"`
 }
 
-type storageQuery struct {
+type Query struct {
 	// Index and its operands provide the single-field shorthand. All adds
 	// required predicates and Any adds a group of alternative predicates.
-	Index string             `json:"index,omitempty"`
-	Value json.RawMessage    `json:"value,omitempty"`
-	Min   json.RawMessage    `json:"min,omitempty"`
-	Max   json.RawMessage    `json:"max,omitempty"`
-	All   []storageCondition `json:"all,omitempty"`
-	Any   []storageCondition `json:"any,omitempty"`
-	Order []storageSort      `json:"order,omitempty"`
-	Limit int                `json:"limit,omitempty"`
-	After string             `json:"after,omitempty"`
+	Index string          `json:"index,omitempty"`
+	Value json.RawMessage `json:"value,omitempty"`
+	Min   json.RawMessage `json:"min,omitempty"`
+	Max   json.RawMessage `json:"max,omitempty"`
+	All   []Condition     `json:"all,omitempty"`
+	Any   []Condition     `json:"any,omitempty"`
+	Order []Sort          `json:"order,omitempty"`
+	Limit int             `json:"limit,omitempty"`
+	After string          `json:"after,omitempty"`
 }
 
-type storageResults struct {
+type Results struct {
 	Objects []StorageObject `json:"objects"`
 	Next    string          `json:"next,omitempty"`
 }
 
-type storageIndexScope struct {
+type IndexScope struct {
 	Collection    string
 	Owner         string
 	Actor         string
@@ -58,35 +59,6 @@ type storageIndexScope struct {
 	IncludeSystem bool
 	Operator      bool
 	Scoped        bool
-}
-
-func (a *API) queryStorage(w http.ResponseWriter, r *http.Request, user Identity) error {
-	collection, owner, err := a.storageScope(r, user)
-	if err != nil {
-		return err
-	}
-	var query storageQuery
-	if err := ReadJSON(w, r, &query); err != nil {
-		return err
-	}
-	scope := storageIndexScope{Collection: collection.Key, Owner: owner, Actor: user.ID, Viewer: user.ID}
-	hookScope := StorageScopeHookInput{Collection: collection.Key, Owner: owner}
-	page, err := runGameREST(a, r, user, "storage.query", StorageIndexHookInput{hookScope, query},
-		func(ctx context.Context, input StorageIndexHookInput) (StorageIndexHookResults, error) {
-			if input.StorageScopeHookInput != hookScope || !sameStorageQueryFields(query, input.Query) {
-				return storageResults{}, ErrInvalid
-			}
-			read, cancel := context.WithTimeout(ctx, storageIndexQueryTimeout)
-			defer cancel()
-			return queryStorageIndexPage(read, a.store.db, scope, collection.Indexes, input.Query, ErrInvalid)
-		})
-	return Respond(w, page, err)
-}
-
-func sameStorageQueryFields(first, next storageQuery) bool {
-	sameIndex := func(a, b storageCondition) bool { return a.Index == b.Index }
-	return first.Index == next.Index && first.After == next.After && slices.Equal(first.Order, next.Order) &&
-		slices.EqualFunc(first.All, next.All, sameIndex) && slices.EqualFunc(first.Any, next.Any, sameIndex)
 }
 
 func storageOperand(raw json.RawMessage) json.RawMessage {
@@ -109,8 +81,8 @@ type storagePredicate struct {
 	value   any
 }
 
-func prepareStoragePredicate(condition storageCondition, declared map[string]string, unknown error) ([]storagePredicate, error) {
-	if !ValidKey(condition.Index, 48) {
+func prepareStoragePredicate(condition Condition, declared map[string]string, unknown error) ([]storagePredicate, error) {
+	if !keys.Valid(condition.Index, 48) {
 		return nil, ErrInvalid
 	}
 	kind, found := declared[condition.Index]
@@ -171,12 +143,12 @@ type storageIndexCursor struct {
 // can take up to six encoded JSON bytes when it is escaped.
 const maxStorageIndexCursorBytes = 2*256*6 + 512
 
-func storageCursorQueryHash(scope storageIndexScope, query storageQuery) [32]byte {
+func storageCursorQueryHash(scope IndexScope, query Query) [32]byte {
 	query.After = ""
 	// ReadJSON and preparation already validated every raw operand.
 	request, _ := json.Marshal(struct {
-		Scope storageIndexScope
-		Query storageQuery
+		Scope IndexScope
+		Query Query
 	}{scope, query})
 	return sha256.Sum256(request)
 }
@@ -186,14 +158,14 @@ func encodeStorageIndexCursor(cursor storageIndexCursor) string {
 	return base64.RawURLEncoding.EncodeToString(value)
 }
 
-func parseStorageIndexCursor(encoded string, hash [32]byte, scope storageIndexScope, sorts []storageSort, declared map[string]string) (storageIndexCursor, error) {
+func parseStorageIndexCursor(encoded string, hash [32]byte, scope IndexScope, sorts []Sort, declared map[string]string) (storageIndexCursor, error) {
 	var cursor storageIndexCursor
 	if len(encoded) > base64.RawURLEncoding.EncodedLen(maxStorageIndexCursorBytes) {
 		return cursor, ErrInvalid
 	}
 	value, err := base64.RawURLEncoding.Strict().DecodeString(encoded)
 	if err != nil || json.Unmarshal(value, &cursor) != nil || cursor.Query != hash ||
-		!validStorageOwner(cursor.Owner) || !ValidKey(cursor.Key, 64) ||
+		!validStorageOwner(cursor.Owner) || !keys.Valid(cursor.Key, 64) ||
 		cursor.Owner == SystemStorageOwner && !scope.IncludeSystem ||
 		scope.Owner != "*" && cursor.Owner != scope.Owner || len(cursor.Values) != len(sorts) {
 		return storageIndexCursor{}, ErrInvalid
@@ -222,7 +194,7 @@ func storageIndexMatch(alias, name string) string {
 		"(o.collection_key, o.owner_id, o.object_key) AND " + alias + ".index_name = " + name
 }
 
-func storageKeyset(columns []string, sorts []storageSort, values []string, afterPair string) string {
+func storageKeyset(columns []string, sorts []Sort, values []string, afterPair string) string {
 	alternatives := make([]string, 0, len(sorts)+1)
 	prefix := ""
 	for i, column := range columns {
@@ -241,10 +213,10 @@ func storageKeyset(columns []string, sorts []storageSort, values []string, after
 	return "(" + strings.Join(alternatives, " OR ") + ")"
 }
 
-func queryStorageIndexPage(ctx context.Context, db operatorStorageReader, scope storageIndexScope, indexes []StorageIndex, query storageQuery,
+func QueryIndexPage(ctx context.Context, db indexReader, scope IndexScope, indexes []StorageIndex, query Query,
 	unknown error,
-) (storageResults, error) {
-	var result storageResults
+) (Results, error) {
+	var result Results
 	if query.Limit == 0 {
 		query.Limit = 32
 	}
@@ -259,7 +231,7 @@ func queryStorageIndexPage(ctx context.Context, db operatorStorageReader, scope 
 		declared[index.Name] = index.Kind
 	}
 	for i, order := range query.Order {
-		if !ValidKey(order.Index, 48) || i > 0 && order.Index == query.Order[0].Index {
+		if !keys.Valid(order.Index, 48) || i > 0 && order.Index == query.Order[0].Index {
 			return result, ErrInvalid
 		}
 		if _, found := declared[order.Index]; !found {
@@ -311,7 +283,7 @@ func queryStorageIndexPage(ctx context.Context, db operatorStorageReader, scope 
 	}
 	all := query.All
 	if query.Index != "" {
-		all = append([]storageCondition{{Index: query.Index, Value: query.Value, Min: query.Min, Max: query.Max}}, all...)
+		all = append([]Condition{{Index: query.Index, Value: query.Value, Min: query.Min, Max: query.Max}}, all...)
 	} else if len(storageOperand(query.Value))+len(storageOperand(query.Min))+len(storageOperand(query.Max)) != 0 {
 		return result, ErrInvalid
 	}
@@ -400,10 +372,18 @@ func queryStorageIndexPage(ctx context.Context, db operatorStorageReader, scope 
 		}
 		object, err := scanObjectWithColumns(rows, extra...)
 		if err != nil {
-			return storageResults{}, err
+			return Results{}, err
 		}
 		result.Objects = append(result.Objects, object)
 		cursor.Owner, cursor.Key = object.Owner, object.Key
 	}
 	return result, rows.Err()
+}
+
+type indexReader interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
+func (s Repository) QueryIndex(ctx context.Context, scope IndexScope, indexes []StorageIndex, query Query) (Results, error) {
+	return QueryIndexPage(ctx, s.db, scope, indexes, query, ErrInvalid)
 }

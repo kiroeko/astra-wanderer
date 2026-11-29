@@ -250,7 +250,7 @@ func saveGuestFixture(t *testing.T, ctx context.Context, host *httptest.Server, 
 	}
 	var object StorageObject
 	guestTestRequest(t, ctx, host, http.MethodPut, guestFixtureStorage, guest.AccessToken,
-		storageWrite{Value: json.RawMessage(`{"stage":7}`)}, http.StatusOK, &object)
+		map[string]json.RawMessage{"value": json.RawMessage(`{"stage":7}`)}, http.StatusOK, &object)
 	if object.Owner != guest.ID || object.FormatVersion != 1 || object.Revision == "" {
 		t.Fatalf("guest storage did not have stable ownership and a revision: %+v", object)
 	}

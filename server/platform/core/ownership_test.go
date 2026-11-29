@@ -28,6 +28,7 @@ func TestDomainWriteOwnership(t *testing.T) {
 		accessChanges = "platform/services/rooms/accesschanges/"
 		streams       = "platform/services/realtime/streams/"
 		scoreboards   = "platform/services/competition/scoreboards/"
+		storage       = "platform/services/storage/"
 	)
 	owners := map[string]string{
 		"friendships":                    relationships,
@@ -58,6 +59,10 @@ func TestDomainWriteOwnership(t *testing.T) {
 		"scoreboard_participants":        scoreboards,
 		"scoreboard_requests":            scoreboards,
 		"scoreboard_reset_listeners":     scoreboards,
+		"storage_objects":                storage,
+		"storage_index_scopes":           storage,
+		"storage_index_definitions":      storage,
+		"storage_index_values":           storage,
 	}
 	server := filepath.Join("..", "..")
 	for _, directory := range []string{"platform/core", "platform/services", "platform/application", "platform/httpapi", "platform/backend", "game", "cmd"} {

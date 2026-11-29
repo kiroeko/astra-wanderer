@@ -7,6 +7,8 @@ import (
 	"slices"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/staff"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/storage"
 )
 
 const (
@@ -186,7 +188,7 @@ func (a *API) changeOperatorStorageGrant(w http.ResponseWriter, r *http.Request,
 	ctx := r.Context()
 	guard := func(tx *sql.Tx) error {
 		if granting {
-			if err := lockStorageScope(ctx, tx, collection, false); err != nil {
+			if err := storage.LockScopeTx(ctx, tx, collection, false); err != nil {
 				return err
 			}
 		}

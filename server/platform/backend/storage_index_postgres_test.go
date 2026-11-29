@@ -6,12 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"testing"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/storage"
 )
 
 func (s *Store) searchStorage(ctx context.Context, collection, owner, viewer string, index StorageIndex, query storageQuery) (storageResults, error) {
 	query.Index = index.Name
 	scope := storageIndexScope{Collection: collection, Owner: owner, Actor: viewer, Viewer: viewer, IncludeSystem: viewer == ""}
-	return queryStorageIndexPage(ctx, s.db, scope, []StorageIndex{index}, query, ErrInvalid)
+	return storage.QueryIndexPage(ctx, s.db, scope, []StorageIndex{index}, query, ErrInvalid)
 }
 
 func TestPostgresStorageIndexBackfillAndUpdates(t *testing.T) {

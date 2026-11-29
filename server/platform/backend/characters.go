@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
+	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/characters"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 )
@@ -104,15 +105,7 @@ func (s *Store) saveCharacterAtHostedSeat(ctx context.Context, room, host, incar
 }
 
 func ChangedSave(result sql.Result, err error) error {
-	if err != nil {
-		return err
-	}
-	if count, err := result.RowsAffected(); err != nil {
-		return err
-	} else if count == 0 {
-		return ErrConflict
-	}
-	return nil
+	return postgres.ChangedRevision(result, err)
 }
 
 func validSave(data json.RawMessage) bool { return characters.ValidSave(data) }

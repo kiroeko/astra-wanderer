@@ -3,7 +3,6 @@ package backend
 import (
 	"context"
 	"database/sql"
-	"errors"
 
 	"github.com/jackc/pgx/v5"
 	configapp "github.com/kiroeko/astra-wanderer/server/platform/application/configs"
@@ -15,17 +14,19 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/credentials"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/liveops/configs"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/storage"
 )
 
 var (
-	ErrInvalid      = errors.New("invalid request")
+	ErrInvalid      = postgres.ErrInvalid
 	ErrUnauthorized = identity.ErrUnauthorized
 	ErrForbidden    = identity.ErrForbidden
-	ErrNotFound     = errors.New("record not found")
-	ErrConflict     = errors.New("record already exists or has changed")
+	ErrNotFound     = postgres.ErrNotFound
+	ErrConflict     = postgres.ErrConflict
 )
 
 type Store struct {
+	storage.Repository
 	Inbox                inbox.Repository
 	Configs              *configs.Repository
 	configPublication    configapp.Publication
@@ -72,7 +73,7 @@ func OpenPostgreSQLWithPool(ctx context.Context, dsn string, pool DatabasePoolCo
 		return nil, err
 	}
 	publisherContext, stopPublishers := context.WithCancel(context.Background())
-	return &Store{db: db, Inbox: inbox.New(db),
+	return &Store{db: db, Repository: storage.New(db), Inbox: inbox.New(db),
 		Configs: configsStore, configPublication: publication,
 		Guilds:      guilds.New(db, guilds.Effects{Notify: inbox.NotifyTx, InvalidateMembership: invalidateGuildChat}),
 		Scoreboards: scoreboards.New(db), Tournaments: tournaments.New(db), pool: pool, passwords: credentials.NewPasswords(),
@@ -88,22 +89,15 @@ func (s *Store) Close() error {
 func (s *Store) Ping(ctx context.Context) error { return s.db.PingContext(ctx) }
 
 func DuplicateRecord(err error) error {
-	if SQLState(err) == "23505" {
-		return ErrConflict
-	}
-	return err
+	return postgres.DuplicateRecord(err)
 }
 
 // SQLState retrieves a PostgreSQL SQLSTATE through wrapped database errors.
 func SQLState(err error) string {
-	var state interface{ SQLState() string }
-	if errors.As(err, &state) {
-		return state.SQLState()
-	}
-	return ""
+	return postgres.SQLState(err)
 }
 
-func IsMissing(err error) bool { return errors.Is(err, sql.ErrNoRows) }
+func IsMissing(err error) bool { return postgres.IsMissing(err) }
 
 func lockAccounts(ctx context.Context, tx *sql.Tx, orderedIDs ...string) error {
 	err := identity.LockAccounts(ctx, tx, orderedIDs...)

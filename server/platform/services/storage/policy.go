@@ -1,9 +1,11 @@
-package backend
+package storage
 
 import (
 	"context"
 	"crypto/rand"
 	"database/sql"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 )
 
 type StorageReadAccess uint8
@@ -37,24 +39,24 @@ const storageVisible = "($1::text = '' OR (o.owner_id <> '@system' AND (o.read_a
 
 // SetStorageObjectPolicy changes an object's policy and advances its revision
 // without changing its value. Only trusted callers can invoke this API.
-func (s *Store) SetStorageObjectPolicy(ctx context.Context, ref StorageObjectRef, revision string, policy StoragePolicy) (StorageObject, error) {
-	if !ref.valid() || !validObjectRevision(revision) || !validStoragePolicy(ref.Owner, &policy) {
+func (s Repository) SetStorageObjectPolicy(ctx context.Context, ref StorageObjectRef, revision string, policy StoragePolicy) (StorageObject, error) {
+	if !ref.Valid() || !ValidRevision(revision) || !validStoragePolicy(ref.Owner, &policy) {
 		return StorageObject{}, ErrInvalid
 	}
-	return InTx(ctx, s, func(tx *sql.Tx) (StorageObject, error) {
-		if err := lockStorageScope(ctx, tx, ref.Collection, false); err != nil {
+	return postgres.InTx(ctx, s.db, func(tx *sql.Tx) (StorageObject, error) {
+		if err := LockScopeTx(ctx, tx, ref.Collection, false); err != nil {
 			return StorageObject{}, err
 		}
 		result, err := tx.ExecContext(ctx, `UPDATE storage_objects SET read_access = $1, server_write_only = $2, revision = $3
 			WHERE collection_key = $4 AND owner_id = $5 AND object_key = $6 AND revision = $7 AND format_version = $8`,
-			policy.Read, policy.ServerWriteOnly, rand.Text(), ref.Collection, ref.Owner, ref.Key, revision, storageFormat)
-		if err := ChangedSave(result, err); err != nil {
+			policy.Read, policy.ServerWriteOnly, rand.Text(), ref.Collection, ref.Owner, ref.Key, revision, Format)
+		if err := postgres.ChangedRevision(result, err); err != nil {
 			return StorageObject{}, err
 		}
 		if err := refreshStorageIndexValues(ctx, tx, ref.Collection, ref.Owner, ref.Key); err != nil {
 			return StorageObject{}, err
 		}
-		return scanObject(tx.QueryRowContext(ctx, `SELECT `+objectColumns+` FROM storage_objects
+		return ScanObject(tx.QueryRowContext(ctx, `SELECT `+objectColumns+` FROM storage_objects
 			WHERE collection_key = $1 AND owner_id = $2 AND object_key = $3`, ref.Collection, ref.Owner, ref.Key))
 	})
 }
@@ -66,7 +68,7 @@ func requireStorageOwnerWrite(ctx context.Context, tx *sql.Tx, ref StorageObject
 	err := tx.QueryRowContext(ctx, `SELECT read_access, server_write_only FROM storage_objects
 		WHERE collection_key = $1 AND owner_id = $2 AND object_key = $3 FOR UPDATE`,
 		ref.Collection, ref.Owner, ref.Key).Scan(&policy.Read, &policy.ServerWriteOnly)
-	if IsMissing(err) {
+	if postgres.IsMissing(err) {
 		return nil
 	}
 	if err != nil {

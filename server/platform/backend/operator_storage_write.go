@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/storage"
 )
 
 const (
@@ -67,7 +69,7 @@ func (a *API) registerOperatorStorageWrites() {
 
 func (a *API) operatorStorageTarget(r *http.Request) (StorageObjectRef, StorageCollection, error) {
 	ref := StorageObjectRef{Collection: r.PathValue("collection"), Owner: r.PathValue("owner"), Key: r.PathValue("key")}
-	if !ref.valid() {
+	if !ref.Valid() {
 		return ref, StorageCollection{}, ErrInvalid
 	}
 	collection, ok := a.collections[ref.Collection]
@@ -150,7 +152,7 @@ func (s *Store) changeOperatorStorageObject(ctx context.Context, actor Identity,
 		if !validObjectRevision(change.Revision) {
 			return operatorStorageReceipt{}, ErrInvalid
 		}
-	} else if err := validateStorageWrite(write); err != nil {
+	} else if err := storage.ValidateWrite(write); err != nil {
 		return operatorStorageReceipt{}, err
 	}
 	encoded, err := json.Marshal(change)
@@ -159,7 +161,7 @@ func (s *Store) changeOperatorStorageObject(ctx context.Context, actor Identity,
 	}
 	digest := sha256.Sum256(encoded)
 	return InTx(ctx, s, func(tx *sql.Tx) (operatorStorageReceipt, error) {
-		if err := lockStorageBatch(ctx, tx, []storageBatchTarget{{ref: change.StorageObjectRef}}); err != nil {
+		if err := storage.LockBatchTx(ctx, tx, []storageBatchTarget{{Ref: change.StorageObjectRef}}); err != nil {
 			return operatorStorageReceipt{}, err
 		}
 		// Taking the actor and owner locks in account order coordinates the
@@ -193,11 +195,11 @@ func (s *Store) changeOperatorStorageObject(ctx context.Context, actor Identity,
 			return operatorStorageReceipt{}, err
 		}
 		if deleting {
-			if err := deleteStorageObject(ctx, tx, StorageDeleteRequest{StorageObjectRef: change.StorageObjectRef, Revision: change.Revision}); err != nil {
+			if err := storage.DeleteObjectTx(ctx, tx, StorageDeleteRequest{StorageObjectRef: change.StorageObjectRef, Revision: change.Revision}); err != nil {
 				return operatorStorageReceipt{}, err
 			}
 		} else {
-			object, err := putStorageObject(ctx, tx, write)
+			object, err := storage.PutObjectTx(ctx, tx, write)
 			if err != nil {
 				return operatorStorageReceipt{}, err
 			}

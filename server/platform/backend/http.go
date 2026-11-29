@@ -19,6 +19,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/core/outbox"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi"
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi/httpjson"
+	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/community/guilds"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/community/inbox"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoreboards"
@@ -29,6 +30,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/services/liveops/configs"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/storage"
 )
 
 type CharacterTemplate struct {
@@ -157,7 +159,6 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 		applicationMetrics: options.ApplicationMetrics,
 		origin:             options.AdminOrigin, templates: make(map[string]CharacterTemplate, len(options.Templates)),
 		trustedProxyCIDRs:       slices.Clone(options.TrustedProxyCIDRs),
-		collections:             make(map[string]StorageCollection, len(options.Collections)),
 		matcher:                 Matchmaker{rooms: rooms, store: store, logger: options.Logger, wake: make(chan struct{}, 1)},
 		rewards:                 options.Rewards,
 		effectStats:             options.EffectStats,
@@ -201,27 +202,15 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 	if err := api.registerOperations(options.Operations, options.OperationHooks); err != nil {
 		return nil, err
 	}
-	for _, collection := range options.Collections {
-		if _, exists := api.collections[collection.Key]; exists || !ValidKey(collection.Key, 48) {
-			return nil, ErrInvalid
-		}
-		if err := ValidateStorageIndexes(collection.Indexes); err != nil {
-			return nil, err
-		}
-		collection.Indexes = slices.Clone(collection.Indexes)
-		for i := range collection.Indexes {
-			index := &collection.Indexes[i]
-			index.Filter = slices.Clone(index.Filter)
-			for j := range index.Filter {
-				index.Filter[j].Value = slices.Clone(index.Filter[j].Value)
-			}
-		}
-		api.collections[collection.Key] = collection
+	collections, err := storage.DefineCollections(options.Collections)
+	if err != nil {
+		return nil, err
 	}
+	api.collections = collections
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	for _, collection := range options.Collections {
-		if err := store.registerStorageIndexes(ctx, collection); err != nil {
+		if err := store.registerStorageIndexes(ctx, collections[collection.Key]); err != nil {
 			return nil, err
 		}
 	}
@@ -264,7 +253,9 @@ func NewAPI(store *Store, rooms *Rooms, options APIOptions) (*API, error) {
 	api.registerRoomSignalRoute()
 	api.registerLiveRoutes()
 	api.registerStreamRoutes()
-	api.registerStorageRoutes()
+	if err := api.registerStorageRoutes(); err != nil {
+		return nil, err
+	}
 	api.registerSaveSlotRoutes()
 	if err := api.registerConfigRoutes(); err != nil {
 		return nil, err
@@ -577,7 +568,7 @@ func writeJSON(w http.ResponseWriter, status int, body any) {
 	httpjson.Write(w, status, body)
 }
 
-var errRateLimited = errors.New("request limit reached")
+var errRateLimited = postgres.ErrLimit
 
 func (a *API) writeError(w http.ResponseWriter, pattern string, err error) {
 	status, code := http.StatusInternalServerError, "internal"

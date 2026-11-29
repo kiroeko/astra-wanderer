@@ -1,4 +1,4 @@
-package backend
+package storage
 
 import (
 	"bytes"
@@ -11,6 +11,9 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
+	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 )
 
 // A registered scalar JSON field. Path uses dot-separated object keys.
@@ -30,9 +33,9 @@ type StorageIndexFilter struct {
 	Value json.RawMessage `json:"value,omitempty"`
 }
 
-const maxStorageIndexFilters = 8
+const MaxIndexFilters = 8
 const maxStorageIndexFilterValueBytes = 1024
-const maxStorageIndexFilterNumberDigits = 256
+const MaxIndexFilterNumberDigits = 256
 
 func ValidateStorageIndexes(indexes []StorageIndex) error {
 	if len(indexes) > 16 {
@@ -40,13 +43,13 @@ func ValidateStorageIndexes(indexes []StorageIndex) error {
 	}
 	names := make(map[string]bool)
 	for _, index := range indexes {
-		if !ValidKey(index.Name, 48) || names[index.Name] || (index.Kind != "string" && index.Kind != "number") {
+		if !keys.Valid(index.Name, 48) || names[index.Name] || (index.Kind != "string" && index.Kind != "number") {
 			return fmt.Errorf("%w: invalid or duplicate storage index %q", ErrInvalid, index.Name)
 		}
 		if !validStorageIndexPath(index.Path) {
 			return fmt.Errorf("%w: invalid storage index path %q", ErrInvalid, index.Path)
 		}
-		if err := validateStorageIndexFilters(index.Filter); err != nil {
+		if err := ValidateIndexFilters(index.Filter); err != nil {
 			return fmt.Errorf("storage index %q: %w", index.Name, err)
 		}
 		names[index.Name] = true
@@ -63,16 +66,16 @@ func validStorageIndexPath(path string) bool {
 		return false
 	}
 	for _, part := range parts {
-		if !ValidKey(part, 48) {
+		if !keys.Valid(part, 48) {
 			return false
 		}
 	}
 	return true
 }
 
-func validateStorageIndexFilters(filters []StorageIndexFilter) error {
-	if len(filters) > maxStorageIndexFilters {
-		return fmt.Errorf("%w: a storage index supports up to %d filters", ErrInvalid, maxStorageIndexFilters)
+func ValidateIndexFilters(filters []StorageIndexFilter) error {
+	if len(filters) > MaxIndexFilters {
+		return fmt.Errorf("%w: a storage index supports up to %d filters", ErrInvalid, MaxIndexFilters)
 	}
 	seen := make(map[[3]string]bool, len(filters))
 	for _, condition := range filters {
@@ -135,7 +138,7 @@ func validStorageIndexFilterOperand(op string, operand json.RawMessage) bool {
 }
 
 func validStorageIndexFilterNumber(value []byte) bool {
-	return validStorageDecimalWidth(value, maxStorageIndexFilterNumberDigits)
+	return validStorageDecimalWidth(value, MaxIndexFilterNumberDigits)
 }
 
 func validStorageDecimalWidth(value []byte, digits int) bool {
@@ -164,7 +167,7 @@ func canonicalStorageIndexFilters(filters []StorageIndexFilter) ([]byte, error) 
 }
 
 func storageIndexDefinitionError(err error) error {
-	switch SQLState(err) {
+	switch postgres.SQLState(err) {
 	case "22P02", "22P05", "22003":
 		return fmt.Errorf("%w: storage index filter cannot be stored as PostgreSQL JSONB", ErrInvalid)
 	default:
@@ -172,12 +175,12 @@ func storageIndexDefinitionError(err error) error {
 	}
 }
 
-func (s *Store) registerStorageIndexes(ctx context.Context, collection StorageCollection) error {
+func (s Repository) RegisterIndexes(ctx context.Context, collection StorageCollection) error {
 	if err := ValidateStorageIndexes(collection.Indexes); err != nil {
 		return err
 	}
-	_, err := InTx(ctx, s, func(tx *sql.Tx) (struct{}, error) {
-		if err := lockStorageScope(ctx, tx, collection.Key, true); err != nil {
+	_, err := postgres.InTx(ctx, s.db, func(tx *sql.Tx) (struct{}, error) {
+		if err := LockScopeTx(ctx, tx, collection.Key, true); err != nil {
 			return struct{}{}, err
 		}
 		for _, index := range collection.Indexes {
@@ -196,7 +199,7 @@ func (s *Store) registerStorageIndexes(ctx context.Context, collection StorageCo
 				}
 				continue
 			}
-			if !IsMissing(err) {
+			if !postgres.IsMissing(err) {
 				return struct{}{}, storageIndexDefinitionError(err)
 			}
 			if _, err := tx.ExecContext(ctx, `INSERT INTO storage_index_definitions
@@ -216,7 +219,7 @@ func (s *Store) registerStorageIndexes(ctx context.Context, collection StorageCo
 // An index registration locks a collection exclusively during its backfill.
 // Concurrent writers share this lock and maintain every committed definition,
 // including fields registered by another host.
-func lockStorageScope(ctx context.Context, tx *sql.Tx, collection string, exclusive bool) error {
+func LockScopeTx(ctx context.Context, tx *sql.Tx, collection string, exclusive bool) error {
 	clause := "FOR SHARE"
 	if exclusive {
 		clause = "FOR UPDATE"
@@ -224,7 +227,7 @@ func lockStorageScope(ctx context.Context, tx *sql.Tx, collection string, exclus
 	query := "SELECT collection_key FROM storage_index_scopes WHERE collection_key = $1 " + clause
 	var key string
 	err := tx.QueryRowContext(ctx, query, collection).Scan(&key)
-	if !IsMissing(err) {
+	if !postgres.IsMissing(err) {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO storage_index_scopes (collection_key) VALUES ($1)

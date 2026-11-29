@@ -23,7 +23,7 @@
 
 独立入口依赖所需的身份或领域接口。请求注册器负责鉴权、超时和错误响应，完整版把现有的操作钩子接到用例入口。省略一项能力时，与它关联的路由、可调用操作、订阅和任务均由装配方省略。需要空库安装的正式组合使用相应的 v1 建表组件，并验证安装后的真实读写。
 
-配置发布和持久收件箱可以选择玩家与运营各自的 HTTP 入口。该组合已在完整 v1 PostgreSQL 上验证权限拒绝、发布重试、读写和单次审计。Astra 的在线通知和模式准入依赖由各自装配入口接入。[配置入口](../../server/platform/httpapi/configs/routes.go) · [收件箱入口](../../server/platform/httpapi/inbox/) · [独立组合回归](../../server/platform/backend/assembly_liveops_postgres_test.go)
+配置发布和持久收件箱可以选择玩家与运营各自的 HTTP 入口。玩家存储从已注册的集合、对象仓储和玩家鉴权装配。该组合已在完整 v1 PostgreSQL 上验证权限拒绝、发布重试、存储写入和索引查询、收件箱处理及单次审计。Astra 的在线通知和模式准入由各自入口接入。[配置入口](../../server/platform/httpapi/configs/routes.go) · [收件箱入口](../../server/platform/httpapi/inbox/) · [存储入口](../../server/platform/httpapi/storage/) · [独立组合回归](../../server/platform/backend/assembly_liveops_postgres_test.go)
 
 ## 节点角色
 

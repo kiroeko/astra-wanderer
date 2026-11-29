@@ -2,31 +2,16 @@ package backend
 
 import (
 	"encoding/json"
+
+	storagehttp "github.com/kiroeko/astra-wanderer/server/platform/httpapi/storage"
 )
 
-type StorageScopeHookInput struct {
-	Collection string `json:"collection"`
-	Owner      string `json:"owner_id"`
-}
-
-type StorageListHookInput struct {
-	StorageScopeHookInput
-	PageHookInput
-}
-
-type StorageIndexHookQuery = storageQuery
-type StorageIndexHookResults = storageResults
-
-type StorageIndexHookInput struct {
-	StorageScopeHookInput
-	Query StorageIndexHookQuery `json:"query"`
-}
-
-type StorageWriteHookInput struct {
-	StorageObjectRef
-	Revision string          `json:"revision"`
-	Value    json.RawMessage `json:"value"`
-}
+type StorageScopeHookInput = storagehttp.StorageScopeHookInput
+type StorageListHookInput = storagehttp.StorageListHookInput
+type StorageIndexHookQuery = storagehttp.StorageIndexHookQuery
+type StorageIndexHookResults = storagehttp.StorageIndexHookResults
+type StorageIndexHookInput = storagehttp.StorageIndexHookInput
+type StorageWriteHookInput = storagehttp.StorageWriteHookInput
 
 type SaveSlotHookInput struct {
 	Slot int `json:"slot"`
@@ -57,16 +42,4 @@ func storageRESTOperations() []Operation {
 		restOperation[SaveSlotWriteHookInput, SaveSlot]("save_slots.write"),
 		restOperation[SaveSlotDeleteHookInput, EmptyOperationInput]("save_slots.delete"),
 	}
-}
-
-func validStorageHookWrites(original, projected []StorageWriteHookInput) bool {
-	if len(original) != len(projected) {
-		return false
-	}
-	for i, item := range original {
-		if item.StorageObjectRef != projected[i].StorageObjectRef || item.Revision != projected[i].Revision {
-			return false
-		}
-	}
-	return true
 }

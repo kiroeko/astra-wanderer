@@ -50,7 +50,7 @@ func TestPostgresOperatorStorageMutations(t *testing.T) {
 	if previous := operatorStorageTestReceipt(t, send(second, otherAdmin, "PUT", "create", operatorStorageTestUpdate(created.Revision, "other"))); previous.Revision == created.Revision {
 		t.Fatal("request keys must be scoped to the acting admin")
 	}
-	object, err := peer.storageObject(ctx, ref.Collection, ref.Owner, ref.Key, "")
+	object, err := peer.ReadObject(ctx, ref.Collection, ref.Owner, ref.Key, "")
 	if err != nil || !object.Policy.ServerWriteOnly || object.Policy.Read != StorageReadServer {
 		t.Fatalf("write did not persist the requested object policy: %+v (%v)", object, err)
 	}
@@ -69,7 +69,7 @@ func TestPostgresOperatorStorageMutations(t *testing.T) {
 	if replay := operatorStorageTestReceipt(t, <-updates); replay != edited || edited.Revision == object.Revision {
 		t.Fatalf("parallel replay failed: %+v, %+v", replay, edited)
 	}
-	object, err = store.storageObject(ctx, ref.Collection, ref.Owner, ref.Key, "")
+	object, err = store.ReadObject(ctx, ref.Collection, ref.Owner, ref.Key, "")
 	if err != nil || object.Revision != edited.Revision || object.Policy != (StoragePolicy{Read: StorageReadServer, ServerWriteOnly: true}) {
 		t.Fatalf("CAS did not preserve the last policy: %+v (%v)", object, err)
 	}
@@ -106,7 +106,7 @@ func TestPostgresOperatorStorageMutations(t *testing.T) {
 	}
 	operatorStorageStatus(t, send(second, admin, "DELETE", "remove", remove), 204)
 	operatorStorageStatus(t, send(first, admin, "PUT", "remove", operatorStorageTestUpdate(recreated.Revision, "duplicate")), 409)
-	object, err = peer.storageObject(ctx, ref.Collection, ref.Owner, ref.Key, "")
+	object, err = peer.ReadObject(ctx, ref.Collection, ref.Owner, ref.Key, "")
 	if err != nil || object.Revision != recreated.Revision {
 		t.Fatalf("replaying an old deletion mutated the recreated object: %+v (%v)", object, err)
 	}
@@ -164,7 +164,7 @@ func TestPostgresOperatorStorageAuditRollback(t *testing.T) {
 	remove := fmt.Sprintf(`{"revision":%q,"reason":"检查删除的事务回滚"}`, initial.Revision)
 	operatorStorageStatus(t, operatorStorageWriteTestRequest(ctx, host, admin.AccessToken, "PUT", path, "write", update), 500)
 	operatorStorageStatus(t, operatorStorageWriteTestRequest(ctx, host, admin.AccessToken, "DELETE", path, "remove", remove), 500)
-	persisted, err := store.storageObject(ctx, ref.Collection, ref.Owner, ref.Key, "")
+	persisted, err := store.ReadObject(ctx, ref.Collection, ref.Owner, ref.Key, "")
 	if err != nil || persisted.Revision != initial.Revision || !strings.Contains(string(persisted.Value), "original") {
 		t.Fatalf("audit failure left a storage mutation: %+v (%v)", persisted, err)
 	}

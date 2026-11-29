@@ -87,7 +87,7 @@ func TestPostgresOperatorStorageImportAcrossHosts(t *testing.T) {
 	operatorStorageStatus(t, send(1, admin, path, "multi-owner-restore", stale), http.StatusConflict)
 	operatorStorageTestIndex(t, peer, base, "*", "imported", 0)
 	for _, ref := range []StorageObjectRef{{base.Key, owner.ID, "first"}, {base.Key, SystemStorageOwner, "system"}} {
-		if _, err := peer.storageObject(ctx, ref.Collection, ref.Owner, ref.Key, ""); !errors.Is(err, ErrNotFound) {
+		if _, err := peer.ReadObject(ctx, ref.Collection, ref.Owner, ref.Key, ""); !errors.Is(err, ErrNotFound) {
 			t.Fatalf("a failed final CAS left an earlier object: %+v %v", ref, err)
 		}
 	}

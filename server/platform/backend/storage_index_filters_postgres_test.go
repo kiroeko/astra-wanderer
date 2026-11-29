@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/storage"
 )
 
 func TestStorageIndexFilterValidation(t *testing.T) {
@@ -83,7 +85,7 @@ func TestStorageIndexMetadataFilterValidation(t *testing.T) {
 		{"", "account_email", "exists", "", false},
 	} {
 		filter := []StorageIndexFilter{{Path: fixture.path, Field: fixture.field, Op: fixture.op, Value: json.RawMessage(fixture.value)}}
-		err := validateStorageIndexFilters(filter)
+		err := storage.ValidateIndexFilters(filter)
 		if fixture.allowed != (err == nil) {
 			t.Fatalf("unexpected metadata filter validation for %+v: %v", fixture, err)
 		}
@@ -374,10 +376,10 @@ func registerStorageFiltersWithWriter(t *testing.T, ctx context.Context, registr
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	if err := lockStorageScope(ctx, tx, collection.Key, false); err != nil {
+	if err := storage.LockScopeTx(ctx, tx, collection.Key, false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := putStorageObject(ctx, tx, update); err != nil {
+	if _, err := storage.PutObjectTx(ctx, tx, update); err != nil {
 		t.Fatal(err)
 	}
 	var writerPID int

@@ -85,7 +85,7 @@ func TestPostgresOperatorAccountImportIsolatesOtherStorageOwners(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("failed import did not roll back")
 	}
-	current, err := right.storageObject(ctx, collection.Key, target.ID, "original", target.ID)
+	current, err := right.ReadObject(ctx, collection.Key, target.ID, "original", target.ID)
 	if err != nil || current.Revision != original.Revision || !bytes.Equal(current.Value, original.Value) {
 		t.Fatalf("late conflict failed to restore the original storage row: %v", err)
 	}

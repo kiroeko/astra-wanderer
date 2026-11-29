@@ -5,13 +5,11 @@ import (
 	"encoding/json"
 	"net/http"
 
+	"github.com/kiroeko/astra-wanderer/server/platform/httpapi"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/community/inbox"
 )
 
-type PageHookInput struct {
-	Cursor string `json:"cursor"`
-	Limit  int    `json:"limit"`
-}
+type PageHookInput = httpapi.PageInput
 
 type SocialRelationHookInput struct {
 	PageHookInput

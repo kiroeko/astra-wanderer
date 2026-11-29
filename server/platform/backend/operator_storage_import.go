@@ -16,6 +16,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/storage"
 )
 
 const storageImportPermission = "storage.import"
@@ -212,7 +214,7 @@ func (a *API) prepareStorageImport(input storageImportInput, actor string, right
 		accounts: []string{actor}}
 	for i, row := range rows {
 		ref := row.StorageObjectRef
-		if !ref.valid() {
+		if !ref.Valid() {
 			return storageImportPlan{}, storageImportRowError(i, "invalid collection, owner or key")
 		}
 		if !rights.canImportTarget(ref.Collection, ref.Owner) {
@@ -235,16 +237,16 @@ func (a *API) prepareStorageImport(input storageImportInput, actor string, right
 				return storageImportPlan{}, ErrForbidden
 			}
 		}
-		if !utf8.Valid(write.Value) || validateStorageWrite(write) != nil {
+		if !utf8.Valid(write.Value) || storage.ValidateWrite(write) != nil {
 			return storageImportPlan{}, storageImportRowError(i, "invalid value, revision or policy")
 		}
-		plan.writes[i], plan.targets[i] = write, storageBatchTarget{ref: ref, inputIndex: i}
+		plan.writes[i], plan.targets[i] = write, storageBatchTarget{Ref: ref, InputIndex: i}
 		if ref.Owner != SystemStorageOwner {
 			plan.accounts = append(plan.accounts, ref.Owner)
 		}
 		plan.collections = append(plan.collections, ref.Collection)
 	}
-	if err := sortStorageTargets(plan.targets); err != nil {
+	if err := storage.SortTargets(plan.targets); err != nil {
 		return storageImportPlan{}, err
 	}
 	slices.Sort(plan.accounts)
@@ -362,7 +364,7 @@ func (s *Store) applyStorageImport(ctx context.Context, actor Identity, access [
 		return storageImportReceipt{}, ErrConflict
 	}
 	guard := func(tx *sql.Tx) error {
-		if err := lockStorageBatch(ctx, tx, plan.targets); err != nil {
+		if err := storage.LockBatchTx(ctx, tx, plan.targets); err != nil {
 			return err
 		}
 		if err := lockAccounts(ctx, tx, plan.accounts...); err != nil {
@@ -382,11 +384,11 @@ func (s *Store) applyStorageImport(ctx context.Context, actor Identity, access [
 	change := func(tx *sql.Tx) (storageImportReceipt, error) {
 		receipt := storageImportReceipt{Revisions: make([]string, len(plan.writes))}
 		for _, target := range plan.targets {
-			object, err := putStorageObject(ctx, tx, plan.writes[target.inputIndex])
+			object, err := storage.PutObjectTx(ctx, tx, plan.writes[target.InputIndex])
 			if err != nil {
 				return storageImportReceipt{}, err
 			}
-			receipt.Revisions[target.inputIndex] = object.Revision
+			receipt.Revisions[target.InputIndex] = object.Revision
 		}
 		return receipt, nil
 	}

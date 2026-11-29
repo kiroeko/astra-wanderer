@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/storage"
 )
 
 type operatorStorageRecord struct {
@@ -111,7 +113,7 @@ func parseOperatorStorageCursor(filter StorageObjectRef, cursor string) (Storage
 		return StorageObjectRef{}, ErrInvalid
 	}
 	last := StorageObjectRef{Collection: parts[3], Owner: parts[4], Key: parts[5]}
-	if !last.valid() ||
+	if !last.Valid() ||
 		filter.Collection != "" && filter.Collection != last.Collection ||
 		filter.Owner != "" && filter.Owner != last.Owner ||
 		filter.Key != "" && filter.Key != last.Key {
@@ -157,7 +159,7 @@ func (a *API) listOperatorStorage(ctx context.Context, rights operatorStorageRig
 			page.Next = operatorStorageCursor(filter, page.Objects[limit-1].StorageObjectRef)
 			break
 		}
-		object, err := scanObject(rows)
+		object, err := storage.ScanObject(rows)
 		if err != nil {
 			return operatorStoragePage{}, err
 		}
@@ -253,7 +255,7 @@ func (a *API) operatorStorageDetail(w http.ResponseWriter, r *http.Request, righ
 	if err != nil {
 		return err
 	}
-	object, err := a.store.storageObject(r.Context(), ref.Collection, ref.Owner, ref.Key, "")
+	object, err := a.store.ReadObject(r.Context(), ref.Collection, ref.Owner, ref.Key, "")
 	return Respond(w, struct {
 		operatorStorageRecord
 		ValueJSON string `json:"value_json"`
@@ -308,7 +310,7 @@ func (a *API) operatorStorageQuery(w http.ResponseWriter, r *http.Request, actor
 	}
 	scope := storageIndexScope{Collection: collection, Owner: owner, Actor: actor.ID,
 		Operator: true, IncludeSystem: rights.canReadSystem(), Scoped: !rights.has("storage.read")}
-	page, err := queryStorageIndexPage(ctx, tx, scope, indexes, query, ErrNotFound)
+	page, err := storage.QueryIndexPage(ctx, tx, scope, indexes, query, ErrNotFound)
 	if err != nil {
 		return err
 	}

@@ -161,7 +161,7 @@ func TestPostgresAccountImportRestoresOwnedStateAndLedger(t *testing.T) {
 		t.Fatalf("old save writer can overwrite import: %v", err)
 	}
 
-	replacement, err := store.storageObject(ctx, collection.Key, target, "replace", "")
+	replacement, err := store.ReadObject(ctx, collection.Key, target, "replace", "")
 	if err != nil || replacement.Owner != target || replacement.Revision == old.Revision || replacement.Policy != *plan.Storage[0].Policy {
 		t.Fatalf("storage replacement did not use target owner, policy and fresh revision: %+v, %v", replacement, err)
 	}
@@ -170,10 +170,10 @@ func TestPostgresAccountImportRestoresOwnedStateAndLedger(t *testing.T) {
 	if err != nil || len(result.Objects) != 1 || result.Objects[0].Revision != replacement.Revision {
 		t.Fatalf("new storage index value missing: %+v, %v", result, err)
 	}
-	if _, err := store.storageObject(ctx, collection.Key, target, "remove", ""); !errors.Is(err, ErrNotFound) {
+	if _, err := store.ReadObject(ctx, collection.Key, target, "remove", ""); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("omitted storage was not removed: %v", err)
 	}
-	sourceObject, err := store.storageObject(ctx, collection.Key, source, "replace", "")
+	sourceObject, err := store.ReadObject(ctx, collection.Key, source, "replace", "")
 	if err != nil || string(sourceObject.Value) != `{"tag": "previous"}` {
 		t.Fatalf("restore wrote to source storage: %+v, %v", sourceObject, err)
 	}
@@ -228,7 +228,7 @@ func TestPostgresAccountImportRestoresOwnedStateAndLedger(t *testing.T) {
 	if err != nil || after.Revision != updated.Revision {
 		t.Fatalf("failed import advanced the character revision: %+v, %v", after, err)
 	}
-	stillStored, err := store.storageObject(ctx, collection.Key, target, "replace", "")
+	stillStored, err := store.ReadObject(ctx, collection.Key, target, "replace", "")
 	if err != nil || stillStored.Revision != replacement.Revision {
 		t.Fatalf("failed import changed owned storage: %+v, %v", stillStored, err)
 	}
@@ -243,7 +243,7 @@ func TestPostgresAccountImportRestoresOwnedStateAndLedger(t *testing.T) {
 	if _, err := apply(accountImportPlan{}, rand.Text()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.storageObject(ctx, collection.Key, target, "replace", ""); !errors.Is(err, ErrNotFound) {
+	if _, err := store.ReadObject(ctx, collection.Key, target, "replace", ""); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("empty archive did not replace the target's owned storage: %v", err)
 	}
 	if _, err := store.ReadSaveSlot(ctx, target, 0); !errors.Is(err, ErrNotFound) {

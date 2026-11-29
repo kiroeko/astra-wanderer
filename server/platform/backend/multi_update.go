@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/storage"
 )
 
 const (
@@ -166,11 +168,11 @@ func (plan *multiUpdatePlan) prepareStorage() error {
 		Policy   *StoragePolicy `json:"policy,omitempty"`
 	}
 	for i, write := range request.Writes {
-		if !validStorageWrite(write) {
+		if !storage.ValidWrite(write) {
 			return ErrInvalid
 		}
-		ref := write.objectRef()
-		plan.targets = append(plan.targets, storageBatchTarget{ref: ref, inputIndex: i})
+		ref := write.ObjectRef()
+		plan.targets = append(plan.targets, storageBatchTarget{Ref: ref, InputIndex: i})
 		if write.Owner == SystemStorageOwner {
 			continue
 		}
@@ -184,20 +186,20 @@ func (plan *multiUpdatePlan) prepareStorage() error {
 		if !validObjectRevision(deletion.Revision) {
 			return ErrInvalid
 		}
-		plan.targets = append(plan.targets, storageBatchTarget{ref: deletion.StorageObjectRef, inputIndex: len(request.Writes) + i})
+		plan.targets = append(plan.targets, storageBatchTarget{Ref: deletion.StorageObjectRef, InputIndex: len(request.Writes) + i})
 		if deletion.Owner != SystemStorageOwner {
 			plan.sharedAccounts = append(plan.sharedAccounts, deletion.Owner)
 		}
 	}
-	if err := sortStorageTargets(plan.targets); err != nil {
+	if err := storage.SortTargets(plan.targets); err != nil {
 		return err
 	}
 	writes := make([]writePayload, 0, len(request.Writes))
 	deletes := make([]StorageDeleteRequest, 0, len(request.Deletes))
 	for _, target := range plan.targets {
-		if i := target.inputIndex; i < len(request.Writes) {
+		if i := target.InputIndex; i < len(request.Writes) {
 			write := request.Writes[i]
-			writes = append(writes, writePayload{StorageObjectRef: target.ref, Revision: write.Revision, Value: write.Value, Policy: write.Policy})
+			writes = append(writes, writePayload{StorageObjectRef: target.Ref, Revision: write.Revision, Value: write.Value, Policy: write.Policy})
 		} else {
 			deletes = append(deletes, request.Deletes[i-len(request.Writes)])
 		}
@@ -276,18 +278,18 @@ func (plan multiUpdatePlan) apply(ctx context.Context, tx *sql.Tx) (MultiUpdateR
 	}
 	result.Writes = make([]StorageWriteReceipt, 0, len(request.Writes))
 	for _, target := range plan.targets {
-		i := target.inputIndex
+		i := target.InputIndex
 		if i >= len(request.Writes) {
-			if err := deleteStorageObject(ctx, tx, request.Deletes[i-len(request.Writes)]); err != nil {
+			if err := storage.DeleteObjectTx(ctx, tx, request.Deletes[i-len(request.Writes)]); err != nil {
 				return MultiUpdateResult{}, err
 			}
 			continue
 		}
-		object, err := putStorageObject(ctx, tx, request.Writes[i])
+		object, err := storage.PutObjectTx(ctx, tx, request.Writes[i])
 		if err != nil {
 			return MultiUpdateResult{}, err
 		}
-		result.Writes = append(result.Writes, StorageWriteReceipt{StorageObjectRef: target.ref, Revision: object.Revision})
+		result.Writes = append(result.Writes, StorageWriteReceipt{StorageObjectRef: target.Ref, Revision: object.Revision})
 	}
 	result.Wallets = make([]WalletChange, 0, len(request.Wallets))
 	for _, character := range plan.characters {
@@ -306,7 +308,7 @@ func (plan multiUpdatePlan) apply(ctx context.Context, tx *sql.Tx) (MultiUpdateR
 }
 
 func (plan multiUpdatePlan) lockTargets(ctx context.Context, tx *sql.Tx) error {
-	if err := lockStorageBatch(ctx, tx, plan.targets); err != nil {
+	if err := storage.LockBatchTx(ctx, tx, plan.targets); err != nil {
 		return err
 	}
 	owners, err := characterOwners(ctx, tx, plan.characters)

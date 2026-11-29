@@ -68,6 +68,15 @@ func Compile(uri string, document any) (*jsonschema.Schema, error) {
 	return compiler.Compile(uri)
 }
 
+// ValidObject bounds both the supplied JSON and its compact representation.
+func ValidObject(data []byte, maximum int) bool {
+	if len(data) > 4*maximum || !bytes.HasPrefix(bytes.TrimSpace(data), []byte{'{'}) {
+		return false
+	}
+	var compact bytes.Buffer
+	return json.Compact(&compact, data) == nil && compact.Len() <= maximum
+}
+
 // ValidDepth checks the nesting of an already validated JSON value.
 func ValidDepth(encoded []byte, maximum int) bool {
 	depth := 0

@@ -1,4 +1,4 @@
-package backend
+package storage
 
 import (
 	"context"
@@ -8,6 +8,8 @@ import (
 	"math/rand/v2"
 	"slices"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 )
 
 const (
@@ -32,16 +34,16 @@ var errStorageReadChanged = errors.New("storage read set changed")
 // context and keep external side effects out of its computation. maxRetries
 // allows 0 through 8 retries after the first attempt, within a five-second
 // context. A transaction error or unknown commit result is returned as-is.
-func (s *Store) PutStorageObjectsWithRetry(ctx context.Context, refs []StorageObjectRef, maxRetries int,
+func (s Repository) PutStorageObjectsWithRetry(ctx context.Context, refs []StorageObjectRef, maxRetries int,
 	update func(context.Context, []StorageObject) ([]StorageWriteRequest, error)) ([]StorageObject, error) {
-	if len(refs) == 0 || len(refs) > maxStorageBatch || maxRetries < 0 || maxRetries > maxStorageRetries || update == nil {
+	if len(refs) == 0 || len(refs) > MaxBatch || maxRetries < 0 || maxRetries > maxStorageRetries || update == nil {
 		return nil, ErrInvalid
 	}
-	targets := make([]storageBatchTarget, len(refs))
+	targets := make([]BatchTarget, len(refs))
 	for index, ref := range refs {
-		targets[index] = storageBatchTarget{ref: ref, inputIndex: index}
+		targets[index] = BatchTarget{Ref: ref, InputIndex: index}
 	}
-	if err := sortStorageTargets(targets); err != nil {
+	if err := SortTargets(targets); err != nil {
 		return nil, err
 	}
 	refs = slices.Clone(refs)
@@ -68,7 +70,7 @@ func (s *Store) PutStorageObjectsWithRetry(ctx context.Context, refs []StorageOb
 	}
 }
 
-func (s *Store) storageRetryAttempt(ctx context.Context, refs []StorageObjectRef, targets []storageBatchTarget,
+func (s Repository) storageRetryAttempt(ctx context.Context, refs []StorageObjectRef, targets []BatchTarget,
 	update func(context.Context, []StorageObject) ([]StorageWriteRequest, error)) ([]StorageObject, error) {
 	snapshot, err := s.ReadStorageObjects(ctx, refs)
 	if err != nil {
@@ -102,29 +104,29 @@ func (s *Store) storageRetryAttempt(ctx context.Context, refs []StorageObjectRef
 	}
 	writes := make(map[StorageObjectRef]plannedWrite, len(proposed))
 	for i, write := range proposed {
-		ref := write.objectRef()
+		ref := write.ObjectRef()
 		revision, declared := revisions[ref]
 		_, duplicate := writes[ref]
 		if !declared || duplicate || write.Revision != "" && write.Revision != revision {
 			return nil, ErrInvalid
 		}
 		write.Revision = revision
-		if err := validateStorageWrite(write); err != nil {
+		if err := ValidateWrite(write); err != nil {
 			return nil, err
 		}
 		writes[ref] = plannedWrite{request: write, index: i}
 	}
-	return InTx(ctx, s, func(tx *sql.Tx) ([]StorageObject, error) {
+	return postgres.InTx(ctx, s.db, func(tx *sql.Tx) ([]StorageObject, error) {
 		if err := verifyStorageReadSet(ctx, tx, targets, revisions); err != nil {
 			return nil, err
 		}
 		result := make([]StorageObject, len(writes))
 		for _, target := range targets {
-			write, ok := writes[target.ref]
+			write, ok := writes[target.Ref]
 			if !ok {
 				continue
 			}
-			object, err := putStorageObject(ctx, tx, write.request)
+			object, err := PutObjectTx(ctx, tx, write.request)
 			if err != nil {
 				return nil, err
 			}
@@ -134,14 +136,14 @@ func (s *Store) storageRetryAttempt(ctx context.Context, refs []StorageObjectRef
 	})
 }
 
-func verifyStorageReadSet(ctx context.Context, tx *sql.Tx, targets []storageBatchTarget, revisions map[StorageObjectRef]string) error {
-	if err := lockStorageBatch(ctx, tx, targets); err != nil {
+func verifyStorageReadSet(ctx context.Context, tx *sql.Tx, targets []BatchTarget, revisions map[StorageObjectRef]string) error {
+	if err := LockBatchTx(ctx, tx, targets); err != nil {
 		return err
 	}
 	var absentOwners []string
 	for _, target := range targets {
-		if revisions[target.ref] == "" && target.ref.Owner != SystemStorageOwner {
-			absentOwners = append(absentOwners, target.ref.Owner)
+		if revisions[target.Ref] == "" && target.Ref.Owner != SystemStorageOwner {
+			absentOwners = append(absentOwners, target.Ref.Owner)
 		}
 	}
 	slices.Sort(absentOwners)
@@ -152,11 +154,11 @@ func verifyStorageReadSet(ctx context.Context, tx *sql.Tx, targets []storageBatc
 	}
 	for _, target := range targets {
 		var revision string
-		ref := target.ref
+		ref := target.Ref
 		err := tx.QueryRowContext(ctx, `SELECT revision FROM storage_objects
 			WHERE collection_key = $1 AND owner_id = $2 AND object_key = $3 FOR UPDATE`,
 			ref.Collection, ref.Owner, ref.Key).Scan(&revision)
-		if err != nil && !IsMissing(err) {
+		if err != nil && !postgres.IsMissing(err) {
 			return err
 		}
 		if revision != revisions[ref] {

@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/characters"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/storage"
 )
 
 const maxImportedItemQuantity = 1_000_000_000_000
@@ -162,9 +164,9 @@ func (a *API) planImportedStorage(plan *accountImportPlan, rows []json.RawMessag
 			Collection: collection, Owner: plan.SourceAccount, Key: entry.Key, Value: entry.Value,
 			Policy: &StoragePolicy{Read: *entry.ReadAccess, ServerWriteOnly: *entry.ServerWriteOnly},
 		}
-		ref := write.objectRef()
-		if !known || !ref.valid() || refs[ref] || counts[entry.Collection] >= maxObjectsPerOwner ||
-			validateStorageWrite(write) != nil {
+		ref := write.ObjectRef()
+		if !known || !ref.Valid() || refs[ref] || counts[entry.Collection] >= maxObjectsPerOwner ||
+			storage.ValidateWrite(write) != nil {
 			return invalidAccountImportRow("storage_objects", index)
 		}
 		refs[ref] = true
