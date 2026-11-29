@@ -3,6 +3,7 @@
 package catalog
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -82,6 +83,7 @@ func Load(settings Settings, mapPath string, defaults RoomSettings, overrides ma
 		admit, checkpoint := game.PositionProgress(layout.Key)
 		c.modes = append(c.modes, backend.Mode{Key: layout.Key, Name: layout.Name, Parent: layout.Parent,
 			PublicMap: public, Labels: []string{"language", "purpose"}, AdmissionData: admit, Checkpoint: checkpoint,
+			PersonalWorld: true, PersonalAdmission: game.PersonalPositionAdmission,
 			Options: netcode.RoomOptions{Initial: initial, Ruleset: native.ExpeditionRuleset, Actions: native.ExpeditionActions()}})
 	}
 	for i := range c.modes {
@@ -114,6 +116,10 @@ func (c *Catalog) Modes(lib *native.Library, rewards *backend.RewardQueue, effec
 			mode.Options.CommitEvents = game.OnDefeat(rewards, mode.Key, native.ArenaDefeatedEvent, native.ArenaNPC, payout.Gold, payout.Item)
 		} else if layout := c.Layouts[mode.Key]; layout != nil {
 			mode.Options.NewWorld = func([]byte) (netcode.World, error) { return lib.NewExpeditionLayout(layout) }
+			mode.PreparePersonalRoom = func(_ context.Context, personal backend.PersonalRoom, options netcode.RoomOptions) (netcode.RoomOptions, error) {
+				options.CommitEvents = game.PersonalExpeditionResults(personal, effects.Submit, native.ArenaDefeatedEvent, native.ArenaNPC, layout)
+				return options, nil
+			}
 			if layout.Drop != nil {
 				mode.Options.CommitEvents = game.GuardDropCommitter(effects.Submit, native.ArenaDefeatedEvent, *layout.Drop, layout.Key)
 			}

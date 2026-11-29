@@ -60,8 +60,10 @@ type Layout struct {
 	Camp                 Point                 `json:"camp"`
 	Blockers             []Rect                `json:"blockers"`
 	Guards               []Point               `json:"guards"`
+	CriticalEncounters   []CriticalEncounter   `json:"critical_encounters,omitempty"`
 	DetectionRange       int32                 `json:"detection_range"`
 	Portals              []Portal              `json:"portals"`
+	WorldObjects         []WorldObject         `json:"world_objects,omitempty"`
 	RecordGrid           *netcode.RecordGrid   `json:"record_grid,omitempty"`
 	CollisionIdleGrace   *uint32               `json:"collision_idle_grace_ticks,omitempty"`
 	Drop                 *Drop                 `json:"drop,omitempty"`
@@ -219,7 +221,7 @@ func (m Layout) compileCollision() (*CollisionCatalog, error) {
 	if err := grid.Validate(); err != nil {
 		return nil, fmt.Errorf("exploration layout %q: %w", m.Key, err)
 	}
-	if len(m.Portals) > grid.RecordLimit() {
+	if len(m.Portals)+len(m.WorldObjects) > grid.RecordLimit() {
 		return nil, fmt.Errorf("exploration map %q exceeds the regional record budget", m.Key)
 	}
 	collision, err := newCollisionCatalog(m, grid)
@@ -241,8 +243,14 @@ func (m Layout) compileCollision() (*CollisionCatalog, error) {
 		d.Experience < 1 || d.Experience > 10_000) {
 		return nil, fmt.Errorf("invalid drop in %q", m.Key)
 	}
+	if err := m.validateCriticalEncounters(); err != nil {
+		return nil, err
+	}
 	if err := collision.indexPortals(m.Portals); err != nil {
 		return nil, err
+	}
+	if err := collision.indexWorldObjects(m.WorldObjects); err != nil {
+		return nil, fmt.Errorf("exploration map %q: %w", m.Key, err)
 	}
 	return collision, nil
 }
@@ -302,6 +310,9 @@ func Load(path string) ([]Layout, error) {
 				return nil, fmt.Errorf("invalid parent or missing return portal in %q", m.Key)
 			}
 		}
+	}
+	if err := validateWorldObjectBudgets(catalog.Maps); err != nil {
+		return nil, err
 	}
 	return catalog.Maps, nil
 }

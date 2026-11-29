@@ -16,45 +16,62 @@ var errInteractionOutOfRange = &backend.HTTPError{
 	Message: "exploration interaction is unavailable at the current position",
 }
 
-func (s *Service) lootInteraction(room, account, character string) (lootLocation, netcode.ActorState, netcode.RecordGrid, error) {
+func (s *Service) lootInteraction(member backend.MemberRoom) (lootLocation, netcode.RecordGrid, error) {
+	if !member.HasActor {
+		return lootLocation{}, netcode.RecordGrid{}, backend.ErrForbidden
+	}
+	layout := s.Layouts[member.Room.Mode]
+	if layout == nil {
+		return lootLocation{}, netcode.RecordGrid{}, backend.ErrNotFound
+	}
+	place := lootLocation{room: member.Room.ID, mapKey: layout.Key, member: member, localLive: s.Rooms.LocalRoomActive}
+	if member.Room.Personal {
+		place.worldID = member.Room.WorldID
+	}
+	return place, layout.InterestGrid(), nil
+}
+
+func (s *Service) explorationStatus(ctx context.Context, room string, caller backend.Identity, character string) (ExplorationStatus, error) {
 	var place lootLocation
-	var actor netcode.ActorState
 	var grid netcode.RecordGrid
-	// Authorize against the completed tick before starting the independent
-	// player-private inventory transaction outside the admission lock.
-	err := s.Rooms.WithMember(room, account, character, func(member backend.MemberRoom) error {
-		if !member.HasActor {
-			return backend.ErrForbidden
-		}
-		layout := s.Layouts[member.Room.Mode]
-		if layout == nil {
-			return backend.ErrNotFound
-		}
-		place = lootLocation{room: room, mapKey: layout.Key, localLive: s.Rooms.LocalRoomActive}
-		actor, grid = member.Actor, layout.InterestGrid()
-		return nil
+	err := s.Rooms.WithMember(room, caller.ID, character, func(member backend.MemberRoom) error {
+		var err error
+		place, grid, err = s.lootInteraction(member)
+		return err
 	})
-	return place, actor, grid, err
-}
-
-func (s *Service) explorationStatus(ctx context.Context, room, account, character string) (ExplorationStatus, error) {
-	place, actor, grid, err := s.lootInteraction(room, account, character)
 	if err != nil {
 		return ExplorationStatus{}, err
 	}
-	profile, err := s.Store.Character(ctx, account, character)
+	if place.worldID != "" {
+		if err := s.Rooms.CheckPersonalMember(ctx, place.member, caller, character); err != nil {
+			return ExplorationStatus{}, err
+		}
+	}
+	profile, err := s.Store.Character(ctx, caller.ID, character)
 	if err != nil {
 		return ExplorationStatus{}, err
 	}
-	return s.nearbyLoot(ctx, place, profile, actor, grid)
+	return s.nearbyLoot(ctx, place, profile, place.member.Actor, grid)
 }
 
-func (s *Service) collect(ctx context.Context, room, account, character, drop string) (PickupReceipt, error) {
-	place, actor, grid, err := s.lootInteraction(room, account, character)
-	if err != nil {
-		return PickupReceipt{}, err
+func (s *Service) collect(ctx context.Context, room string, caller backend.Identity, character, drop string) (PickupReceipt, error) {
+	var place lootLocation
+	var grid netcode.RecordGrid
+	var receipt PickupReceipt
+	err := s.Rooms.WithMember(room, caller.ID, character, func(member backend.MemberRoom) error {
+		var err error
+		place, grid, err = s.lootInteraction(member)
+		if err != nil || place.worldID == "" {
+			return err
+		}
+		// Keep this completed actor bound to the same visit through settlement.
+		receipt, err = s.pickUp(ctx, place, caller, character, drop, member.Actor, grid)
+		return err
+	})
+	if err != nil || place.worldID != "" {
+		return receipt, err
 	}
-	return s.pickUp(ctx, place, account, character, drop, actor, grid)
+	return s.pickUp(ctx, place, caller, character, drop, place.member.Actor, grid)
 }
 
 func (s *Service) traverse(ctx context.Context, from string, caller backend.Identity, character, key, request string) (admission.Grant, error) {

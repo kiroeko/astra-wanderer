@@ -161,14 +161,18 @@ func (r *expeditionResidency) update(e *expedition, input netcode.TickInput) ([]
 	if err := r.updateGuards(e, active); err != nil {
 		return nil, err
 	}
-	published := r.publishPortals(e.catalog, visible)
+	objects, err := e.worldObjects.step(e.layout, e.catalog, input.WorldState, visible)
+	if err != nil {
+		return nil, err
+	}
+	published := r.publishPortals(e.catalog, visible, len(objects))
 	r.visible = visible
 	r.simulated = active
 	r.status.SimulatedCells, r.status.CollisionTiles, r.status.DormantPositions = len(active), len(r.loaded), len(r.displaced)
-	return published, nil
+	return append(published, objects...), nil
 }
 
-func (r *expeditionResidency) publishPortals(catalog *exploration.CollisionCatalog, visible map[netcode.ChunkID]struct{}) []netcode.RegionChange {
+func (r *expeditionResidency) publishPortals(catalog *exploration.CollisionCatalog, visible map[netcode.ChunkID]struct{}, objectChanges int) []netcode.RegionChange {
 	for cell := range r.visible {
 		if _, stays := visible[cell]; !stays {
 			r.pendingPortals[cell] = 0
@@ -180,7 +184,7 @@ func (r *expeditionResidency) publishPortals(catalog *exploration.CollisionCatal
 		}
 	}
 	// Leave room for simultaneous projectile expiry and launches.
-	const limit = netcode.MaxRegionChangesPerTick - 2*expeditionBowRoomLimit
+	limit := netcode.MaxRegionChangesPerTick - 2*expeditionBowRoomLimit - objectChanges
 	var published []netcode.RegionChange
 	for _, cell := range slices.SortedFunc(maps.Keys(r.pendingPortals), compareExpeditionCells) {
 		if len(published) == limit {
@@ -327,6 +331,9 @@ func (r *expeditionResidency) updateGuards(e *expedition, active map[netcode.Chu
 			continue
 		}
 		e.catalog.ForEachGuard(cell, func(guard exploration.GuardSpawn) {
+			if e.completedGuards[guard.ID] {
+				return
+			}
 			if _, parkedElsewhere := r.displaced[guard.ID]; !parkedElsewhere {
 				candidates[guard.ID] = guard.Position
 			}

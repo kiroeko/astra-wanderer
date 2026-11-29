@@ -24,6 +24,7 @@ type Passage struct {
 	SourceActor    uint32
 	Target         string
 	TargetEpoch    string
+	WorldID        string
 	ReservationEnd time.Time
 }
 
@@ -151,6 +152,12 @@ func (r Seats) CommitPassage(ctx context.Context, p Passage) error {
 		return err
 	}
 	if !committed {
+		if p.WorldID != "" {
+			if _, err := tx.ExecContext(ctx, `UPDATE personal_world_memberships SET previous_room_id = room_id, room_id = $1, updated_at = statement_timestamp()
+				WHERE character_id = $2`, p.Target, p.Character); err != nil {
+				return err
+			}
+		}
 		if _, err := tx.ExecContext(ctx, `UPDATE hosted_seats SET room_id = $1, access_session_id = $3 WHERE character_id = $2`, p.Target, p.Character, p.Session); err != nil {
 			return err
 		}
@@ -174,7 +181,11 @@ func lockPassageAuthority(ctx context.Context, tx *sql.Tx, p Passage) (string, e
 	}
 	err = tx.QueryRowContext(ctx, `SELECT dest.mode_key FROM hosted_rooms src JOIN hosted_rooms dest ON dest.id = $3
 		WHERE src.host_id = $1 AND dest.host_id = $1 AND src.id = $2 AND src.recovery_ready AND dest.recovery_ready
-		AND (src.parent_room_id = dest.id OR dest.parent_room_id = src.id) FOR SHARE OF src, dest`, host, p.Source, p.Target).Scan(&mode)
+		AND (src.parent_room_id = dest.id OR dest.parent_room_id = src.id)
+		AND (NOT EXISTS (SELECT 1 FROM world_states w WHERE w.id IN (src.world_id, dest.world_id) AND w.personal)
+			AND $4 = '' OR $4 <> '' AND src.world_id = $4 AND dest.world_id = $4
+			AND EXISTS (SELECT 1 FROM world_states w WHERE w.id = $4 AND w.personal))
+		FOR SHARE OF src, dest`, host, p.Source, p.Target, p.WorldID).Scan(&mode)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", directory.ErrUnavailable
 	}
@@ -191,7 +202,23 @@ func lockPassageAuthority(ctx context.Context, tx *sql.Tx, p Passage) (string, e
 	if err != nil {
 		return "", err
 	}
-	return mode, LockSessionAccess(ctx, tx, p.Account, p.Session)
+	if err := LockSessionAccess(ctx, tx, p.Account, p.Session); err != nil {
+		return "", err
+	}
+	if p.WorldID != "" {
+		var room string
+		err := tx.QueryRowContext(ctx, `SELECT room_id FROM personal_world_memberships
+			WHERE character_id = $1 AND world_id = $2 AND session_id = $3 AND token <> ''
+			AND room_id IN ($4, $5) AND host_id = $6 AND host_incarnation = $7 FOR UPDATE`,
+			p.Character, p.WorldID, p.Session, p.Source, p.Target, host, p.Authority.Incarnation).Scan(&room)
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", ErrForbidden
+		}
+		if err != nil {
+			return "", err
+		}
+	}
+	return mode, nil
 }
 
 func (r Seats) PrunePassages(ctx context.Context) error {

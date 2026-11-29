@@ -314,12 +314,43 @@ CREATE TABLE world_states (
     format_version BIGINT NOT NULL CHECK (format_version BETWEEN 0 AND 4294967295),
     revision NUMERIC(20, 0) NOT NULL DEFAULT 1 CHECK (revision BETWEEN 0 AND 18446744073709551615),
     state_data JSONB NOT NULL,
+    personal BOOLEAN NOT NULL DEFAULT FALSE,
     updated_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp(),
     CONSTRAINT world_owner_mode UNIQUE (owner_id, mode_key),
     FOREIGN KEY (owner_id) REFERENCES accounts(id)
 );
 CREATE TRIGGER world_states_updated_at BEFORE UPDATE ON world_states
     FOR EACH ROW EXECUTE FUNCTION astra_touch_updated_at();
+
+CREATE TABLE personal_world_visitors (
+    world_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES world_states(id) ON DELETE CASCADE,
+    account_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    can_edit BOOLEAN NOT NULL,
+    PRIMARY KEY (world_id, account_id)
+);
+CREATE INDEX personal_world_visitors_account ON personal_world_visitors (account_id, world_id);
+
+CREATE TABLE personal_world_memberships (
+    character_id VARCHAR(64) COLLATE "C" PRIMARY KEY REFERENCES characters(id) ON DELETE CASCADE,
+    world_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES world_states(id) ON DELETE CASCADE,
+    session_id VARCHAR(64) COLLATE "C" NOT NULL,
+    token VARCHAR(64) COLLATE "C" NOT NULL,
+    room_id VARCHAR(64) COLLATE "C" NOT NULL DEFAULT '',
+    previous_room_id VARCHAR(64) COLLATE "C" NOT NULL DEFAULT '',
+    host_id VARCHAR(64) COLLATE "C" NOT NULL DEFAULT '',
+    host_incarnation VARCHAR(64) COLLATE "C" NOT NULL DEFAULT '',
+    updated_at TIMESTAMPTZ(6) NOT NULL DEFAULT statement_timestamp()
+);
+CREATE INDEX personal_world_memberships_world ON personal_world_memberships (world_id, character_id);
+
+CREATE TABLE personal_world_positions (
+    world_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES world_states(id) ON DELETE CASCADE,
+    character_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+    mode_key VARCHAR(64) COLLATE "C" NOT NULL,
+    x INTEGER NOT NULL,
+    z INTEGER NOT NULL,
+    PRIMARY KEY (world_id, character_id, mode_key)
+);
 
 CREATE TABLE room_hosts (
     id VARCHAR(64) COLLATE "C" PRIMARY KEY CHECK (octet_length(id) = char_length(id)),
@@ -385,7 +416,6 @@ CREATE TABLE hosted_rooms (
     labels JSONB GENERATED ALWAYS AS (COALESCE(snapshot->'labels', '{}'::jsonb)) STORED,
     CONSTRAINT hosted_room_request UNIQUE (owner_id, request_id),
     CONSTRAINT hosted_rooms_passage UNIQUE (parent_room_id, mode_key),
-    CONSTRAINT hosted_rooms_world UNIQUE (world_id),
     CHECK (NOT checkpoint_enabled OR (parent_room_id IS NULL AND world_id IS NULL)),
     CHECK (recovery_ready OR (checkpoint_enabled AND recovery_claim IS NOT NULL AND recovery_claim_until IS NOT NULL)),
     FOREIGN KEY (host_id) REFERENCES room_hosts(id) ON DELETE CASCADE,
@@ -393,6 +423,7 @@ CREATE TABLE hosted_rooms (
     FOREIGN KEY (world_id) REFERENCES world_states(id)
 );
 CREATE INDEX hosted_rooms_mode ON hosted_rooms (unlisted, mode_key, id);
+CREATE UNIQUE INDEX hosted_rooms_world ON hosted_rooms (world_id) WHERE parent_room_id IS NULL;
 CREATE INDEX hosted_rooms_host_id_fk_idx ON hosted_rooms (host_id);
 CREATE INDEX hosted_rooms_labels ON hosted_rooms USING GIN (labels jsonb_path_ops) WHERE parent_room_id IS NULL;
 CREATE INDEX hosted_rooms_public_match ON hosted_rooms (mode_key, host_id) WHERE NOT unlisted AND parent_room_id IS NULL;

@@ -111,8 +111,21 @@ func (r *Rooms) revokeRoomAccessLocked(ctx context.Context, accounts map[string]
 		placed := r.placements[ref.Character]
 		// Account deletion uses its own cleanup, which also discards the
 		// account's checkpoints and closes rooms it owns.
-		if state.Generation < 0 || !state.Revoked && placed.access.Generation == state.Generation {
+		if state.Generation < 0 {
 			continue
+		}
+		if !state.Revoked && placed.access.Generation == state.Generation {
+			if placed.personalWorld == "" {
+				continue
+			}
+			present, err := r.store.hasPersonalPresence(ctx, placed.personalWorld, placed.room.Name(), ref.Character, placed.access.Session)
+			if err != nil {
+				failures = append(failures, err)
+				continue
+			}
+			if present {
+				continue
+			}
 		}
 		if err := placed.room.Leave(ctx, ref.Character); err != nil && !errors.Is(err, netcode.ErrRoomClosed) {
 			failures = append(failures, err)

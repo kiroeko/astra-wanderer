@@ -46,6 +46,10 @@ type Mode struct {
 	// Persistent creates or reopens one saved world per owner and mode.
 	// The world factory receives saved data instead of the configured defaults.
 	Persistent bool
+	// PersonalWorld permits explicitly opening a private, durable world for this map family.
+	PersonalWorld       bool
+	PreparePersonalRoom func(context.Context, PersonalRoom, netcode.RoomOptions) (netcode.RoomOptions, error)
+	PersonalAdmission   func(Character, *PersonalPosition) ([]byte, error)
 	// Checkpoint returns the updated save, or nil when nothing changed.
 	Checkpoint func(Character, netcode.ActorState) (json.RawMessage, error)
 	// ReconnectRetention selects a trusted policy from the authoritative
@@ -79,6 +83,7 @@ type roomInstance struct {
 type placement struct {
 	room                 *netcode.Room
 	account              string
+	personalWorld        string
 	access               admission.AccessState
 	progress             *characterProgress
 	passage              *passageReceipt
@@ -90,6 +95,8 @@ type characterProgress struct {
 	actor     *netcode.ActorCheckpoint
 	capture   func(Character, netcode.ActorState) (json.RawMessage, error)
 	nextSave  time.Time
+	worldID   string
+	modeKey   string
 }
 
 type Rooms struct {
@@ -140,6 +147,9 @@ func NewRooms(network *netcode.Server, node roomdirectory.Node, modes []Mode) (*
 		}
 		if mode.Persistent && (mode.Parent != "" || !validSave(mode.Options.Initial)) ||
 			len(mode.PublicMap) > 0 && !json.Valid(mode.PublicMap) {
+			return nil, ErrInvalid
+		}
+		if mode.PersonalWorld && (mode.Persistent || mode.PersonalAdmission == nil || mode.Options.Recovery != nil) {
 			return nil, ErrInvalid
 		}
 		if !validLabelKeys(mode.Labels) || !validLabelKeys(mode.NumericProperties) {
@@ -226,6 +236,9 @@ func (r *Rooms) createRoom(ctx context.Context, owner string, request roomdirect
 	if mode.Persistent && (matchRoom || parent != "") {
 		return roomdirectory.RoomView{}, ErrForbidden
 	}
+	if request.Personal && (!mode.PersonalWorld || !request.Unlisted || matchRoom) {
+		return roomdirectory.RoomView{}, ErrForbidden
+	}
 	if joinFilterKey != "" && (r.directory == nil || request.Unlisted || parent != "" || matchRoom || mode.Persistent ||
 		joinFilterKey != (JoinRoomFilter{Mode: request.Mode, Labels: request.Labels}).key()) {
 		return roomdirectory.RoomView{}, ErrInvalid
@@ -240,6 +253,16 @@ func (r *Rooms) createRoom(ctx context.Context, owner string, request roomdirect
 			return roomdirectory.RoomView{}, err
 		}
 	}
+	var parentWorld string
+	if parent != "" {
+		if source, ok := r.items[parent]; ok && source.definition.Personal {
+			if source.room.Closed() || !mode.PersonalWorld || source.owner != owner || mode.Parent != source.definition.Mode {
+				return roomdirectory.RoomView{}, ErrForbidden
+			}
+			request.Personal, parentWorld = true, source.worldID
+		}
+	}
+	savedMode := mode.Persistent || request.Personal && parent == ""
 	count := 0
 	for _, item := range r.items {
 		if item.room.Closed() {
@@ -256,7 +279,7 @@ func (r *Rooms) createRoom(ctx context.Context, owner string, request roomdirect
 				}
 				return r.view(item), nil
 			}
-			if mode.Persistent && item.definition.Mode == mode.Key {
+			if savedMode && item.definition.Mode == mode.Key && item.worldID != "" && item.definition.Personal == request.Personal {
 				return reopenWorld(r.view(item), request)
 			}
 		}
@@ -266,7 +289,7 @@ func (r *Rooms) createRoom(ctx context.Context, owner string, request roomdirect
 			return prior, err
 		}
 	}
-	if mode.Persistent && r.directory != nil {
+	if savedMode && r.directory != nil {
 		if prior, err := r.activeWorld(ctx, owner, request); !errors.Is(err, ErrNotFound) {
 			return prior, err
 		}
@@ -285,20 +308,47 @@ func (r *Rooms) createRoom(ctx context.Context, owner string, request roomdirect
 	}
 	options := r.roomOptions(mode)
 	var saved WorldSnapshot
+	var err error
+	roomID := rand.Text()
 	if mode.Persistent {
 		if r.store == nil {
 			return roomdirectory.RoomView{}, ErrInvalid
 		}
-		var err error
 		saved, err = r.store.openWorld(ctx, owner, mode.Key, options.Initial)
 		if err != nil {
 			return roomdirectory.RoomView{}, err
 		}
 		options.Initial = saved.Data
+	} else if request.Personal {
+		if r.store == nil {
+			return roomdirectory.RoomView{}, ErrInvalid
+		}
+		if parentWorld != "" {
+			saved, err = r.store.world(ctx, parentWorld)
+		} else {
+			saved, err = r.store.openPersonalWorld(ctx, owner, mode.Key)
+		}
+		if err != nil {
+			return roomdirectory.RoomView{}, err
+		}
+		if mode.PreparePersonalRoom != nil {
+			options, err = mode.PreparePersonalRoom(ctx, PersonalRoom{
+				Store: r.store, WorldID: saved.ID, RoomID: roomID, Mode: mode.Key, rooms: r,
+			}, options)
+			if err != nil {
+				return roomdirectory.RoomView{}, err
+			}
+		}
 	}
-	room, err := r.network.AddRoom(rand.Text(), options)
+	room, err := r.network.AddRoom(roomID, options)
 	if err != nil {
 		return roomdirectory.RoomView{}, err
+	}
+	if request.Personal {
+		if err := room.OfferWorldState(saved.Revision, saved.Data); err != nil {
+			r.network.RemoveRoom(room.Name())
+			return roomdirectory.RoomView{}, err
+		}
 	}
 	item := roomInstance{control: newRoomControlGate(), room: room, definition: request, createRequest: request, owner: owner, requestID: requestID,
 		matchRoom: matchRoom, parentRoom: parent, worldID: saved.ID, idleSince: time.Now()}
@@ -313,12 +363,12 @@ func (r *Rooms) createRoom(ctx context.Context, owner string, request roomdirect
 					return prior, lookupErr
 				}
 			}
-			if mode.Persistent && errors.Is(err, ErrConflict) {
+			if savedMode && errors.Is(err, ErrConflict) {
 				return r.activeWorld(ctx, owner, request)
 			}
 			return roomdirectory.RoomView{}, err
 		}
-		if mode.Persistent {
+		if saved.ID != "" {
 			latest, err := r.store.world(ctx, saved.ID)
 			if err == nil && latest.Revision > saved.Revision {
 				err = room.OfferWorldState(latest.Revision, latest.Data)
@@ -363,7 +413,7 @@ func (r *Rooms) activeWorld(ctx context.Context, owner string, request roomdirec
 }
 
 func reopenWorld(prior roomdirectory.RoomView, request roomdirectory.CreateRoom) (roomdirectory.RoomView, error) {
-	if prior.Unlisted != request.Unlisted {
+	if prior.Unlisted != request.Unlisted || prior.Personal != request.Personal {
 		return roomdirectory.RoomView{}, ErrConflict
 	}
 	return prior, nil
@@ -481,6 +531,11 @@ func (r *Rooms) Reserve(ctx context.Context, roomID string, characters []Charact
 }
 
 func (r *Rooms) reserve(ctx context.Context, roomID string, characters []Character, filter *JoinRoomFilter) ([]admission.Grant, error) {
+	return r.reservePersonal(ctx, roomID, characters, filter, nil)
+}
+
+func (r *Rooms) reservePersonal(ctx context.Context, roomID string, characters []Character, filter *JoinRoomFilter,
+	personal *personalReservation) ([]admission.Grant, error) {
 	release, err := r.lockRoomControl(ctx, roomID)
 	if err != nil {
 		return nil, err
@@ -507,6 +562,20 @@ func (r *Rooms) reserve(ctx context.Context, roomID string, characters []Charact
 	mode := r.modes[item.definition.Mode]
 	if len(characters) == 0 || len(characters) > mode.Options.Config.MaxPlayers {
 		return nil, netcode.ErrInvalidAdmission
+	}
+	if item.definition.Personal {
+		if personal == nil || personal.WorldID != item.worldID || len(characters) != 1 || filter != nil ||
+			characters[0].roomAccess == nil || !ValidKey(personal.Token, 64) {
+			return nil, ErrForbidden
+		}
+		if err := r.store.validatePersonalReservation(ctx, *personal, characters[0]); err != nil {
+			return nil, err
+		}
+		if err := r.checkPersonalCapacity(item, characters[0].ID); err != nil {
+			return nil, err
+		}
+	} else if personal != nil {
+		return nil, ErrForbidden
 	}
 	if r.store != nil && r.directory == nil {
 		if err := r.store.requireRoomAccount(ctx, item.owner); err != nil {
@@ -590,11 +659,15 @@ func (r *Rooms) reserve(ctx context.Context, roomID string, characters []Charact
 	}
 	for index, character := range characters {
 		if r.placements[character.ID].room == nil {
-			r.placements[character.ID] = placement{room: item.room, account: character.AccountID, access: access[index]}
+			placed := placement{room: item.room, account: character.AccountID, access: access[index]}
+			if personal != nil {
+				placed.personalWorld = personal.WorldID
+			}
+			r.placements[character.ID] = placed
 		}
 	}
 	if r.directory != nil {
-		if r.directory.recoveryModes[mode.Key] != "" {
+		if r.directory.recoveryModes[mode.Key] != "" || personal != nil {
 			for i := range members {
 				bound := r.placements[members[i].Character].access
 				members[i].RoomAccess = &admission.AccessRef{Generation: &bound.Generation, Session: bound.Session}
@@ -610,7 +683,7 @@ func (r *Rooms) reserve(ctx context.Context, roomID string, characters []Charact
 	}
 	admissions := make([]netcode.Admission, len(characters))
 	for index, character := range characters {
-		admission, err := r.admission(ctx, mode, character)
+		admission, err := r.admission(ctx, mode, character, personal)
 		if err != nil {
 			r.releaseAbsent(ctx, item.room, characters)
 			return nil, err
@@ -621,6 +694,17 @@ func (r *Rooms) reserve(ctx context.Context, roomID string, characters []Charact
 	if err != nil {
 		r.releaseAbsent(ctx, item.room, characters)
 		return nil, err
+	}
+	if personal != nil {
+		if err := r.recordPersonalReservation(ctx, roomID, *personal, characters[0]); err != nil {
+			if !allHeld || errors.Is(err, ErrForbidden) {
+				work, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+				defer cancel()
+				_ = item.room.Leave(work, characters[0].ID)
+				r.releaseAbsent(work, item.room, characters)
+			}
+			return nil, err
+		}
 	}
 	return r.reservationGrants(item.room.Name(), mode, characters, reserved), nil
 }
@@ -655,7 +739,7 @@ func (r *Rooms) reservationGrants(roomID string, mode Mode, characters []Charact
 	return grants
 }
 
-func (r *Rooms) admission(ctx context.Context, mode Mode, character Character) (netcode.Admission, error) {
+func (r *Rooms) admission(ctx context.Context, mode Mode, character Character, personal *personalReservation) (netcode.Admission, error) {
 	admission := netcode.Admission{Principal: character.ID}
 	if mode.Checkpoint != nil {
 		placed := r.placements[character.ID]
@@ -671,13 +755,26 @@ func (r *Rooms) admission(ctx context.Context, mode Mode, character Character) (
 			}
 			placed.progress = &characterProgress{character: latest, actor: new(netcode.ActorCheckpoint),
 				capture: mode.Checkpoint, nextSave: time.Now().Add(checkpointInterval)}
+			if personal != nil {
+				placed.progress.worldID, placed.progress.modeKey = personal.WorldID, mode.Key
+			}
 			r.placements[character.ID] = placed
 		}
 		character = placed.progress.character
 		admission.Checkpoint = placed.progress.actor
 	}
 	var err error
-	admission.ActorData, err = mode.actorData(character)
+	if personal == nil {
+		admission.ActorData, err = mode.actorData(character)
+	} else {
+		var point *PersonalPosition
+		if personal.RecoverFrom == "" {
+			point, err = r.store.personalPosition(ctx, personal.WorldID, mode.Key, character.ID)
+		}
+		if err == nil {
+			admission.ActorData, err = mode.PersonalAdmission(character, point)
+		}
+	}
 	admission.Reconnect = mode.reconnectRetention(character)
 	admission.HideMembership = mode.HideRoomMember != nil && mode.HideRoomMember(character)
 	return admission, err
@@ -749,6 +846,10 @@ func (m Mode) actorData(character Character) ([]byte, error) {
 func (r *Rooms) Leave(ctx context.Context, roomID, characterID string) error {
 	r.admitMu.Lock()
 	defer r.admitMu.Unlock()
+	return r.leaveSeat(ctx, roomID, characterID, true)
+}
+
+func (r *Rooms) leaveSeat(ctx context.Context, roomID, characterID string, cancelPersonal bool) error {
 	r.mu.RLock()
 	item, found := r.items[roomID]
 	r.mu.RUnlock()
@@ -757,6 +858,12 @@ func (r *Rooms) Leave(ctx context.Context, roomID, characterID string) error {
 	}
 	if err := item.room.Leave(ctx, characterID); err != nil {
 		return err
+	}
+	if item.definition.Personal && cancelPersonal {
+		if _, err := r.store.db.ExecContext(ctx, `UPDATE personal_world_memberships SET token=''
+			WHERE character_id=$1 AND world_id=$2 AND room_id=$3`, characterID, item.worldID, roomID); err != nil {
+			return err
+		}
 	}
 	if r.placements[characterID].room == item.room {
 		return r.releaseSeat(ctx, roomID, characterID)

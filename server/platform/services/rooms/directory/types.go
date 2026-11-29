@@ -35,6 +35,7 @@ type CreateRoom struct {
 	Name     string            `json:"name"`
 	Mode     string            `json:"mode"`
 	Unlisted bool              `json:"unlisted"`
+	Personal bool              `json:"personal,omitempty"`
 	Labels   map[string]string `json:"labels,omitempty"`
 }
 

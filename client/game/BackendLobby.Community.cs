@@ -68,6 +68,15 @@ public partial class BackendLobby
             Run(stop => ShowCommunityAsync(grant, stop));
     }
 
+    internal void RetireRoomCommunity(BackendGrant grant)
+    {
+        if (!ReferenceEquals(_roomCommunity, grant))
+            return;
+        _roomCommunity = null;
+        _showCommunity = false;
+        Hide();
+    }
+
     private async Task ShowCommunityAsync(BackendGrant? grant, CancellationToken stop)
     {
         _showParty = false;

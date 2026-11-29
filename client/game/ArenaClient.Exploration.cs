@@ -7,20 +7,24 @@ public partial class ArenaClient
     private const int PickupDistance = 1_500;
     private BackendLoot[] _visibleLoot = [];
     private BackendPortal[] _visiblePortals = [];
+    private BackendWorldObject[] _visibleWorldObjects = [];
     private ulong? _portalRecordsTick;
     private double _explorationPollDue;
     private bool _pollingExploration;
     private bool _interacting;
     private bool _traversing;
     private (BackendGrant Grant, string Portal, string Request)? _pendingPassage;
+    private (BackendGrant Grant, string Key, string Request)? _pendingWorldObject;
 
     private void ResetExplorationInteraction()
     {
         _visibleLoot = [];
         _visiblePortals = [];
+        _visibleWorldObjects = [];
         _portalRecordsTick = null;
         _explorationPollDue = 0;
         _pendingPassage = null;
+        _pendingWorldObject = null;
         _hud.UpdateExplorationProgress(null);
         _hud.SetInteraction(null);
     }
@@ -34,15 +38,19 @@ public partial class ArenaClient
             if (_portalRecordsTick != client.RecordsTick)
             {
                 _visiblePortals = client.ReadVisiblePortals();
+                _visibleWorldObjects = client.ReadVisibleWorldObjects();
                 _portalRecordsTick = client.RecordsTick;
                 _ground.SetPortals(_visiblePortals);
+                _ground.SetWorldObjects(_visibleWorldObjects);
             }
         }
         else if (_portalRecordsTick.HasValue)
         {
             _portalRecordsTick = null;
             _visiblePortals = [];
+            _visibleWorldObjects = [];
             _ground.SetPortals(_visiblePortals);
+            _ground.SetWorldObjects(_visibleWorldObjects);
         }
         _explorationPollDue -= delta;
         if (_explorationPollDue <= 0 && !_pollingExploration && !_interacting)
@@ -62,6 +70,8 @@ public partial class ArenaClient
         var loot = NearbyLoot(position);
         if (loot is not null)
             return "拾取";
+        if (NearbyWorldObject(position) is { } target)
+            return $"启动{target.Name}";
         var portal = NearbyPortal(position);
         return portal is null ? null : portal.Name;
     }
@@ -103,6 +113,10 @@ public partial class ArenaClient
         .Where(portal => DistanceSquared(portal.Position, position) <= (long)portal.Radius * portal.Radius)
         .MinBy(portal => DistanceSquared(portal.Position, position));
 
+    private BackendWorldObject? NearbyWorldObject(Position position) => _visibleWorldObjects
+        .Where(item => !item.Active && DistanceSquared(item.Position, position) <= (long)item.Radius * item.Radius)
+        .MinBy(item => DistanceSquared(item.Position, position));
+
     private static long DistanceSquared(Position a, Position b)
     {
         var x = (long)a.X - b.X;
@@ -118,13 +132,18 @@ public partial class ArenaClient
         // A retried transfer may already have retired the old UDP seat.
         var pending = _pendingPassage is { } previous && ReferenceEquals(previous.Grant, grant) ? previous.Portal : null;
         BackendLoot? loot = null;
+        BackendWorldObject? target = null;
         if (pending is null && InteractionPosition(out var position))
         {
             loot = NearbyLoot(position);
             if (loot is null)
-                pending = NearbyPortal(position)?.Key;
+            {
+                target = NearbyWorldObject(position);
+                if (target is null)
+                    pending = NearbyPortal(position)?.Key;
+            }
         }
-        if (loot is null && pending is null)
+        if (loot is null && pending is null && target is null)
             return;
 
         _interacting = true;
@@ -141,6 +160,11 @@ public partial class ArenaClient
                 _hud.ShowFeedback($"获得 {receipt.Item.Key} × {receipt.Item.Quantity}，经验 +{receipt.Experience}");
                 return;
             }
+            if (target is not null)
+            {
+                await ActivateWorldObjectAsync(grant, target);
+                return;
+            }
             await TraverseAsync(grant, pending!);
         }
         catch (Exception error) when (BackendLobby.IsBackendError(error))
@@ -151,7 +175,8 @@ public partial class ArenaClient
             if (error is BackendException { Code: "portal_reentry_required" } && _client?.State is not ClientState.Active)
             {
                 _traversing = false;
-                Leave(text);
+                if (!TryRecoverPersonalWorld(automatic: true))
+                    Leave(text);
                 return;
             }
             if (_client?.State is ClientState.Disconnected or ClientState.Failed)
@@ -164,6 +189,24 @@ public partial class ArenaClient
             _explorationPollDue = 0;
             _interacting = false;
             _traversing = false;
+        }
+    }
+
+    private async Task ActivateWorldObjectAsync(BackendGrant grant, BackendWorldObject target)
+    {
+        if (_pendingWorldObject is not { } request || !ReferenceEquals(request.Grant, grant) || request.Key != target.Key)
+            _pendingWorldObject = request = (grant, target.Key, Guid.NewGuid().ToString("N"));
+        try
+        {
+            await _lobby.ActivateWorldObjectAsync(grant, target.Key, request.Request);
+            _pendingWorldObject = null;
+            if (!_exiting && ReferenceEquals(grant, _managedGrant))
+                _hud.ShowFeedback($"已启动{target.Name}");
+        }
+        catch (BackendException error) when (!RetryPassage(error))
+        {
+            _pendingWorldObject = null;
+            throw;
         }
     }
 

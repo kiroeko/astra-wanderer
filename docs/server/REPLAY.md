@@ -72,6 +72,8 @@ Windows 回归采集一场拥有两名玩家和活跃 Buff 的原生战斗，关
 
 ## 跨宿主接管设计
 
+个人远征另有安全重进流程。宿主更换后重开房间，原队伍从营地开始，已事务提交的机关、关键战斗结果与个人奖励继续生效。下文的权威检查点接管描述演练模式。[个人远征重进](PLAYER_WORLDS.md#断线与宿主更替)
+
 当前支持顶层原生演练的异常终止恢复。房间 ID、逻辑 epoch、角色 ID 及重连凭据属于同一场战斗。宿主标识与启动代次标识当前进程，控制面通过 PostgreSQL 确认唯一写入者。每步模拟和高频 GNS 数据由权威宿主在本机处理。这样的房间内存所有权与 Nakama 对权威对局的安排一致。连接地址按当前宿主分配，客户端重查地址后直接连接，参考 GameLift 对控制面和对局宿主的职责划分。[Nakama 权威对局](https://heroiclabs.com/docs/nakama/concepts/multiplayer/authoritative/) · [GameLift 会话分配](https://docs.aws.amazon.com/gameliftservers/latest/developerguide/gamelift-howitworks.html)
 
 - **保留权威记录。** 有新鲜检查点的房间保留目录和角色席位，直到保留期满或新宿主完成接管。明确关闭的房间走正常关闭流程。超过期限后恢复常规分房和席位回收。

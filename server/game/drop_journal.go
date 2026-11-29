@@ -28,7 +28,8 @@ func (s *Service) PersistGuardDropBatch(ctx context.Context, messages []outbox.M
 		if err := json.Unmarshal(m.Payload, &rewards); err != nil {
 			return err
 		}
-		if rewards.Room != m.Scope || len(rewards.Drops) == 0 {
+		if rewards.Room != m.Scope || len(rewards.Drops) == 0 || rewards.ExpiresAt.IsZero() ||
+			(rewards.WorldID != "" && !backend.ValidKey(rewards.WorldID, 64)) {
 			return errors.New("invalid guard-drop delivery")
 		}
 		pending = append(pending, pendingGuardDrops(rewards)...)
@@ -41,13 +42,17 @@ func pendingGuardDrops(rewards exploration.GuardRewards) []pendingDrop {
 	for _, d := range rewards.Drops {
 		drops = append(drops, pendingDrop{Loot: Loot{ID: d.ID, Position: d.Position,
 			Item: backend.ItemStack{Key: d.Reward.Item, Quantity: d.Reward.Quantity}, Experience: d.Reward.Experience},
-			room: rewards.Room, character: d.Character, mapKey: rewards.MapKey, expiresAt: rewards.ExpiresAt})
+			room: rewards.Room, character: d.Character, mapKey: rewards.MapKey, worldID: rewards.WorldID, expiresAt: rewards.ExpiresAt})
 	}
 	return drops
 }
 
 // GuardDropCommitter binds the exploration rules to the host's durable acceptance function.
 func GuardDropCommitter(submit func(context.Context, outbox.Message) error, kind uint32, drop exploration.Drop, mapKey string) func(context.Context, netcode.RoomEvents) error {
+	return guardDropCommitter(submit, kind, drop, mapKey, "")
+}
+
+func guardDropCommitter(submit func(context.Context, outbox.Message) error, kind uint32, drop exploration.Drop, mapKey, worldID string) func(context.Context, netcode.RoomEvents) error {
 	return func(ctx context.Context, batch netcode.RoomEvents) error {
 		rewards, err := exploration.ResolveGuardRewards(batch, kind, drop, mapKey)
 		if errors.Is(err, exploration.ErrDropConflict) {
@@ -56,6 +61,7 @@ func GuardDropCommitter(submit func(context.Context, outbox.Message) error, kind
 		if err != nil || len(rewards.Drops) == 0 {
 			return err
 		}
+		rewards.WorldID = worldID
 		payload, err := json.Marshal(rewards)
 		if err != nil {
 			return err

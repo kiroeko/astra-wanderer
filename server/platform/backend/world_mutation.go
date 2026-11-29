@@ -18,11 +18,22 @@ func (r *Rooms) UpdateMemberWorld(ctx context.Context, room, account, character,
 	if mutate == nil {
 		return ErrInvalid
 	}
+	return r.UpdateMemberWorldAs(ctx, room, account, character, mode,
+		func(tx *sql.Tx, world WorldSnapshot, _ MemberRoom) (json.RawMessage, error) { return mutate(tx, world) })
+}
+
+func (r *Rooms) UpdateMemberWorldAs(ctx context.Context, room, account, character, mode string,
+	mutate func(*sql.Tx, WorldSnapshot, MemberRoom) (json.RawMessage, error)) error {
+	if mutate == nil {
+		return ErrInvalid
+	}
 	return r.WithMember(room, account, character, func(member MemberRoom) error {
 		if member.Room.Mode != mode || member.Room.WorldID == "" {
 			return ErrNotFound
 		}
-		return r.updateWorld(ctx, member, mutate)
+		return r.updateWorld(ctx, member, func(tx *sql.Tx, world WorldSnapshot) (json.RawMessage, error) {
+			return mutate(tx, world, member)
+		})
 	})
 }
 
@@ -55,7 +66,12 @@ func (r *Rooms) updateWorld(ctx context.Context, member MemberRoom, mutate func(
 			return WorldSnapshot{}, ErrInvalid
 		}
 		world.Data, world.Revision = data, world.Revision+1
-		_, err = tx.ExecContext(ctx, `UPDATE world_states SET state_data = $1, revision = $2 WHERE id = $3`, world.Data, world.Revision, world.ID)
+		var size int
+		err = tx.QueryRowContext(ctx, `UPDATE world_states SET state_data = $1, revision = $2 WHERE id = $3
+			RETURNING octet_length(state_data::text)`, world.Data, world.Revision, world.ID).Scan(&size)
+		if err == nil && size > netcode.MaxWorldStateBytes {
+			return WorldSnapshot{}, ErrInvalid
+		}
 		return world, err
 	})
 	if err != nil {

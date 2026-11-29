@@ -204,7 +204,15 @@ func (r *Rooms) beginPassage(ctx context.Context, source placement, destination 
 		return admission.Grant{}, err
 	}
 	mode := r.modes[destination.Mode]
-	data, err := mode.actorData(profile)
+	var data []byte
+	if destination.Personal {
+		if mode.PersonalAdmission == nil {
+			return admission.Grant{}, ErrInvalid
+		}
+		data, err = mode.PersonalAdmission(profile, nil)
+	} else {
+		data, err = mode.actorData(profile)
+	}
 	if err != nil {
 		return admission.Grant{}, err
 	}
@@ -221,6 +229,9 @@ func (r *Rooms) beginPassage(ctx context.Context, source placement, destination 
 		targetAdmission.Checkpoint = new(netcode.ActorCheckpoint)
 		progress = &characterProgress{character: profile, actor: targetAdmission.Checkpoint, capture: mode.Checkpoint,
 			nextSave: time.Now().Add(checkpointInterval)}
+		if destination.Personal {
+			progress.worldID, progress.modeKey = destination.WorldID, mode.Key
+		}
 	}
 	if err := r.checkModeAdmission(ctx, mode.Key); err != nil {
 		return admission.Grant{}, err
@@ -247,6 +258,9 @@ func (r *Rooms) beginPassage(ctx context.Context, source placement, destination 
 		Character: character, Request: request, Portal: key, Source: source.room.Name(), Target: target.Name(),
 		SourceEpoch: fmt.Sprintf("%016x", source.room.Epoch()), SourceActor: uint32(actor),
 		TargetEpoch: fmt.Sprintf("%016x", target.Epoch()), ReservationEnd: grant.ExpiresAt.Truncate(time.Microsecond),
+	}
+	if destination.Personal {
+		intent.WorldID = destination.WorldID
 	}
 	if r.directory != nil {
 		intent.Authority = r.directory.seatAuthority()
@@ -309,6 +323,10 @@ func (r *Rooms) finishPassage(ctx context.Context, character string, passage *pa
 	}
 	if r.directory != nil {
 		if err := seatError(r.directory.seats().CommitPassage(ctx, passage.intent)); err != nil {
+			return err
+		}
+	} else if intent := passage.intent; intent.WorldID != "" {
+		if err := r.movePersonalPresence(ctx, intent.WorldID, intent.Source, intent.Target, character, intent.Session); err != nil {
 			return err
 		}
 	}

@@ -34,6 +34,7 @@ type Loot struct {
 type pendingDrop struct {
 	Loot
 	room, mapKey, character string
+	worldID                 string
 	expiresAt               time.Time
 }
 
@@ -58,19 +59,26 @@ const dropRowsPerInsert = 128
 func dropInsert(drops []pendingDrop) (string, []any) {
 	var query strings.Builder
 	query.WriteString(`INSERT INTO exploration_drops
-		(id, room_id, map_key, character_id, position_x, position_z, item_key, quantity, experience, expires_at) VALUES `)
-	args := make([]any, 0, 10*len(drops))
+		(id, room_id, map_key, character_id, position_x, position_z, item_key, quantity, experience, expires_at, world_id) VALUES `)
+	args := make([]any, 0, 11*len(drops))
 	for i, d := range drops {
 		if i != 0 {
 			query.WriteByte(',')
 		}
 		start := len(args) + 1
-		fmt.Fprintf(&query, "($%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d)",
-			start, start+1, start+2, start+3, start+4, start+5, start+6, start+7, start+8, start+9)
+		fmt.Fprintf(&query, "($%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,NULLIF($%d,''))",
+			start, start+1, start+2, start+3, start+4, start+5, start+6, start+7, start+8, start+9, start+10)
 		args = append(args, d.ID, d.room, d.mapKey, d.character, d.Position.X, d.Position.Z, d.Item.Key, d.Item.Quantity,
-			d.Experience, d.expiresAt.Truncate(time.Microsecond))
+			d.Experience, dropExpiry(d.expiresAt), d.worldID)
 	}
 	return query.String(), args
+}
+
+func dropExpiry(expiry time.Time) any {
+	if expiry.IsZero() {
+		return nil
+	}
+	return expiry.Truncate(time.Microsecond)
 }
 
 func (s *Service) stageDrops(ctx context.Context, drops []pendingDrop) error {
@@ -115,6 +123,40 @@ func (s *Service) stageDrops(ctx context.Context, drops []pendingDrop) error {
 			_, removed := deleted[drop.character]
 			return removed
 		})
+		if err := rows.Close(); err != nil {
+			return struct{}{}, err
+		}
+		worldIDs := make([]string, 0, len(drops))
+		for _, drop := range drops {
+			if drop.worldID != "" {
+				worldIDs = append(worldIDs, drop.worldID)
+			}
+		}
+		if len(worldIDs) > 0 {
+			worlds, err := tx.QueryContext(ctx, `SELECT id FROM world_states
+				WHERE id = ANY($1::varchar[]) ORDER BY id FOR KEY SHARE`, worldIDs)
+			if err != nil {
+				return struct{}{}, err
+			}
+			defer worlds.Close()
+			live := make(map[string]bool)
+			for worlds.Next() {
+				var id string
+				if err := worlds.Scan(&id); err != nil {
+					return struct{}{}, err
+				}
+				live[id] = true
+			}
+			if err := worlds.Err(); err != nil {
+				return struct{}{}, err
+			}
+			if err := worlds.Close(); err != nil {
+				return struct{}{}, err
+			}
+			drops = slices.DeleteFunc(drops, func(drop pendingDrop) bool {
+				return drop.worldID != "" && !live[drop.worldID]
+			})
+		}
 		for part := range slices.Chunk(drops, dropRowsPerInsert) {
 			query, args := dropInsert(part)
 			// ON CONFLICT preserves the transaction when a replay mixes new
@@ -133,9 +175,10 @@ func (s *Service) stageDrops(ctx context.Context, drops []pendingDrop) error {
 			for _, d := range part {
 				var same bool
 				err := tx.QueryRowContext(ctx, `SELECT room_id = $1 AND map_key = $2 AND character_id = $3 AND position_x = $4 AND position_z = $5
-					AND item_key = $6 AND quantity = $7 AND experience = $8 AND expires_at = $9 FROM exploration_drops WHERE id = $10`,
+					AND item_key = $6 AND quantity = $7 AND experience = $8 AND expires_at IS NOT DISTINCT FROM $9
+					AND world_id IS NOT DISTINCT FROM NULLIF($11,'') FROM exploration_drops WHERE id = $10`,
 					d.room, d.mapKey, d.character, d.Position.X, d.Position.Z, d.Item.Key, d.Item.Quantity, d.Experience,
-					d.expiresAt.Truncate(time.Microsecond), d.ID).Scan(&same)
+					dropExpiry(d.expiresAt), d.ID, d.worldID).Scan(&same)
 				if err != nil {
 					return struct{}{}, err
 				}
@@ -161,15 +204,18 @@ func readProgress(character backend.Character) (ExplorationProgress, error) {
 }
 
 // An expired room can no longer be revisited. Its owner-only drops can still
-// be picked up at the same coordinates in another instance of the same map.
+// be picked up at the same coordinates in another instance of the same world
+// and map. Public maps have no world ID.
 // The directory covers clustered rooms, and localLive also covers standalone rooms.
 type lootLocation struct {
-	room, mapKey string
-	localLive    func(string) bool
+	room, mapKey, worldID string
+	member                backend.MemberRoom
+	localLive             func(string) bool
 }
 
-const lootSourceFilter = `(d.room_id = $1 OR (d.map_key <> '' AND d.map_key = $2 AND NOT EXISTS (
-	SELECT 1 FROM hosted_rooms h WHERE h.id = d.room_id)))`
+const lootSourceFilter = `d.world_id IS NOT DISTINCT FROM NULLIF($3,'') AND
+	(d.room_id = $1 OR (d.map_key <> '' AND d.map_key = $2 AND NOT EXISTS (
+		SELECT 1 FROM hosted_rooms h WHERE h.id = d.room_id)))`
 
 func (l lootLocation) permits(source string) bool {
 	return source == l.room || (l.localLive != nil && !l.localLive(source))
@@ -187,10 +233,10 @@ func (s *Service) nearbyLoot(ctx context.Context, place lootLocation, character 
 		return result, nil
 	}
 	minX, minZ, maxX, maxZ := grid.ViewBounds(actor)
-	rows, err := s.Store.DB().QueryContext(ctx, `SELECT `+columns+` FROM exploration_drops d WHERE d.character_id = $3 AND `+lootSourceFilter+`
-		AND claimed_at IS NULL AND expires_at > statement_timestamp()
-		AND position_x BETWEEN $4 AND $5 AND position_z BETWEEN $6 AND $7 ORDER BY id`,
-		place.room, place.mapKey, character.ID, minX, maxX, minZ, maxZ)
+	rows, err := s.Store.DB().QueryContext(ctx, `SELECT `+columns+` FROM exploration_drops d WHERE d.character_id = $4 AND `+lootSourceFilter+`
+		AND claimed_at IS NULL AND (expires_at IS NULL OR expires_at > statement_timestamp())
+		AND position_x BETWEEN $5 AND $6 AND position_z BETWEEN $7 AND $8 ORDER BY id`,
+		place.room, place.mapKey, place.worldID, character.ID, minX, maxX, minZ, maxZ)
 	if err != nil {
 		return ExplorationStatus{}, err
 	}
@@ -208,35 +254,47 @@ func (s *Service) nearbyLoot(ctx context.Context, place lootLocation, character 
 	return result, rows.Err()
 }
 
-func (s *Service) pickUp(ctx context.Context, place lootLocation, account, character, dropID string, actor netcode.ActorState, grid netcode.RecordGrid) (PickupReceipt, error) {
+func (s *Service) pickUp(ctx context.Context, place lootLocation, caller backend.Identity, character, dropID string, actor netcode.ActorState, grid netcode.RecordGrid) (PickupReceipt, error) {
 	return backend.InTx(ctx, s.Store, func(tx *sql.Tx) (PickupReceipt, error) {
-		profile, err := backend.ScanCharacter(tx.QueryRowContext(ctx, `SELECT `+backend.CharacterColumns+` FROM characters
-			WHERE id = $1 AND account_id = $2 FOR UPDATE`, character, account))
-		if err != nil {
-			return PickupReceipt{}, err
+		if place.worldID != "" {
+			if s.Rooms == nil || place.member.Room.WorldID != place.worldID {
+				return PickupReceipt{}, backend.ErrForbidden
+			}
+			if err := s.Rooms.FencePersonalAction(ctx, tx, place.member, caller, character); err != nil {
+				return PickupReceipt{}, err
+			}
 		}
-		progress, err := readProgress(profile)
-		if err != nil {
-			return PickupReceipt{}, err
-		}
-		receipt := PickupReceipt{Loot: Loot{ID: dropID}, Progress: progress}
-		var claimed, expired bool
-		var source string
-		err = tx.QueryRowContext(ctx, `SELECT d.room_id, position_x, position_z, item_key, quantity, experience, claimed_at IS NOT NULL,
-			expires_at <= statement_timestamp() FROM exploration_drops d WHERE d.id = $4 AND d.character_id = $3 AND `+lootSourceFilter+` FOR UPDATE`,
-			place.room, place.mapKey, character, dropID).Scan(&source, &receipt.Position.X, &receipt.Position.Z, &receipt.Item.Key,
-			&receipt.Item.Quantity, &receipt.Experience, &claimed, &expired)
-		if backend.IsMissing(err) || (err == nil && !place.permits(source)) {
-			return PickupReceipt{}, backend.ErrNotFound
-		}
-		if err != nil || claimed {
-			return receipt, err
-		}
-		if expired || combat.ReadView(actor).GetHealth() <= 0 || !grid.InView(actor, 0, receipt.Position.X, receipt.Position.Z) || !exploration.WithinRadius(receipt.Position, actor, pickupRange) {
-			return PickupReceipt{}, errInteractionOutOfRange
-		}
-		return settlePickup(ctx, tx, profile, receipt)
+		return claimNearbyLoot(ctx, tx, place, caller.ID, character, dropID, actor, grid)
 	})
+}
+
+func claimNearbyLoot(ctx context.Context, tx *sql.Tx, place lootLocation, account, character, dropID string, actor netcode.ActorState, grid netcode.RecordGrid) (PickupReceipt, error) {
+	profile, err := backend.ScanCharacter(tx.QueryRowContext(ctx, `SELECT `+backend.CharacterColumns+` FROM characters
+			WHERE id = $1 AND account_id = $2 FOR UPDATE`, character, account))
+	if err != nil {
+		return PickupReceipt{}, err
+	}
+	progress, err := readProgress(profile)
+	if err != nil {
+		return PickupReceipt{}, err
+	}
+	receipt := PickupReceipt{Loot: Loot{ID: dropID}, Progress: progress}
+	var claimed, expired bool
+	var source string
+	err = tx.QueryRowContext(ctx, `SELECT d.room_id, position_x, position_z, item_key, quantity, experience, claimed_at IS NOT NULL,
+			COALESCE(expires_at <= statement_timestamp(),false) FROM exploration_drops d WHERE d.id = $5 AND d.character_id = $4 AND `+lootSourceFilter+` FOR UPDATE`,
+		place.room, place.mapKey, place.worldID, character, dropID).Scan(&source, &receipt.Position.X, &receipt.Position.Z, &receipt.Item.Key,
+		&receipt.Item.Quantity, &receipt.Experience, &claimed, &expired)
+	if backend.IsMissing(err) || (err == nil && !place.permits(source)) {
+		return PickupReceipt{}, backend.ErrNotFound
+	}
+	if err != nil || claimed {
+		return receipt, err
+	}
+	if expired || combat.ReadView(actor).GetHealth() <= 0 || !grid.InView(actor, 0, receipt.Position.X, receipt.Position.Z) || !exploration.WithinRadius(receipt.Position, actor, pickupRange) {
+		return PickupReceipt{}, errInteractionOutOfRange
+	}
+	return settlePickup(ctx, tx, profile, receipt)
 }
 
 func settlePickup(ctx context.Context, tx *sql.Tx, character backend.Character, receipt PickupReceipt) (PickupReceipt, error) {

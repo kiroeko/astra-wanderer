@@ -23,6 +23,7 @@ func TestPostgresPersonalLootGridVisibilityAndPickup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	caller := backend.Identity{Account: account}
 	player, err := store.CreateCharacter(ctx, account.ID, "旅人", "vanguard", []byte(`{"level":1}`))
 	if err != nil {
 		t.Fatal(err)
@@ -66,7 +67,7 @@ func TestPostgresPersonalLootGridVisibilityAndPickup(t *testing.T) {
 	}
 	reject := func(id string, actor netcode.ActorState, g netcode.RecordGrid, want error) {
 		t.Helper()
-		if _, err := service.pickUp(ctx, place, account.ID, player.ID, id, actor, g); !errors.Is(err, want) {
+		if _, err := service.pickUp(ctx, place, caller, player.ID, id, actor, g); !errors.Is(err, want) {
 			t.Fatalf("pickup %s at (%d,%d) in space %d radius %d: got %v, want %v", id, actor.X, actor.Z, actor.Space, g.Radius, err, want)
 		}
 	}
@@ -84,7 +85,7 @@ func TestPostgresPersonalLootGridVisibilityAndPickup(t *testing.T) {
 	reject(edge.ID, observer, grid, errInteractionOutOfRange) // Only one unit away across the boundary.
 	observer.X = 0
 	visible(observer, grid, edge.ID)
-	receipt, err := service.pickUp(ctx, place, account.ID, player.ID, edge.ID, observer, grid)
+	receipt, err := service.pickUp(ctx, place, caller, player.ID, edge.ID, observer, grid)
 	if err != nil || receipt.ID != edge.ID || receipt.Item != edge.Item || receipt.Progress.Experience != edge.Experience {
 		t.Fatalf("same-cell settlement: %+v, %v", receipt, err)
 	}
@@ -124,7 +125,7 @@ func TestPostgresPersonalLootGridVisibilityAndPickup(t *testing.T) {
 		t.Fatal(err)
 	}
 	visible(observer, grid, diagonal.ID)
-	receipt, err = service.pickUp(ctx, place, account.ID, player.ID, diagonal.ID, observer, grid)
+	receipt, err = service.pickUp(ctx, place, caller, player.ID, diagonal.ID, observer, grid)
 	if err != nil || receipt.Progress.Experience != 2*diagonal.Experience {
 		t.Fatalf("could not recover personal drop after its source room closed: %+v, %v", receipt, err)
 	}

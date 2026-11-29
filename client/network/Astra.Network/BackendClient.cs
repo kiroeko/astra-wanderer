@@ -26,6 +26,7 @@ public sealed record BackendRoom(string Id, string Name, string Mode, BackendNod
     int Connected, int Reconnecting, int Reserved, bool Accepting)
 {
     public string? WorldId { get; init; }
+    public bool Personal { get; init; }
     public Dictionary<string, string>? Labels { get; init; }
 }
 

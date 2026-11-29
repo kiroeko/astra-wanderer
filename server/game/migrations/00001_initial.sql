@@ -4,18 +4,32 @@ CREATE TABLE exploration_drops (
     id VARCHAR(64) COLLATE "C" PRIMARY KEY CHECK (octet_length(id) = char_length(id)),
     room_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(room_id) = char_length(room_id)),
     map_key VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(map_key) = char_length(map_key)),
+    world_id VARCHAR(64) COLLATE "C" REFERENCES world_states(id) ON DELETE CASCADE,
     character_id VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(character_id) = char_length(character_id)),
     position_x INT NOT NULL,
     position_z INT NOT NULL,
     item_key VARCHAR(64) COLLATE "C" NOT NULL CHECK (octet_length(item_key) = char_length(item_key)),
     quantity BIGINT NOT NULL,
     experience BIGINT NOT NULL,
-    expires_at TIMESTAMPTZ(6) NOT NULL,
+    expires_at TIMESTAMPTZ(6) NULL,
     claimed_at TIMESTAMPTZ(6) NULL,
-    FOREIGN KEY (character_id) REFERENCES characters(id) ON DELETE CASCADE
+    FOREIGN KEY (character_id) REFERENCES characters(id) ON DELETE CASCADE,
+    CHECK (expires_at IS NOT NULL OR world_id IS NOT NULL)
 );
 CREATE INDEX exploration_room_drops ON exploration_drops (room_id, character_id, claimed_at, expires_at);
-CREATE INDEX exploration_personal_map_drops ON exploration_drops (character_id, map_key, claimed_at, expires_at);
+CREATE INDEX exploration_personal_map_drops ON exploration_drops (character_id, map_key, world_id, claimed_at, expires_at);
+CREATE INDEX exploration_world_drops ON exploration_drops (world_id) WHERE world_id IS NOT NULL;
+
+CREATE TABLE exploration_encounter_completions (
+    world_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES world_states(id) ON DELETE CASCADE,
+    map_key VARCHAR(64) COLLATE "C" NOT NULL,
+    encounter_key VARCHAR(64) COLLATE "C" NOT NULL,
+    source_room_id VARCHAR(64) COLLATE "C" NOT NULL,
+    source_epoch NUMERIC(20, 0) NOT NULL CHECK (source_epoch BETWEEN 1 AND 18446744073709551615),
+    source_tick NUMERIC(20, 0) NOT NULL CHECK (source_tick BETWEEN 1 AND 18446744073709551615),
+    completed_at TIMESTAMPTZ(6) NOT NULL,
+    PRIMARY KEY (world_id, map_key, encounter_key)
+);
 
 CREATE TABLE farm_actions (
     id VARCHAR(64) COLLATE "C" PRIMARY KEY CHECK (octet_length(id) = char_length(id)),
@@ -32,3 +46,16 @@ CREATE TABLE farm_actions (
     CHECK (operation IN ('plant', 'harvest'))
 );
 CREATE INDEX farm_actions_character_id_fk_idx ON farm_actions (character_id);
+
+CREATE TABLE expedition_object_actions (
+    id VARCHAR(64) COLLATE "C" PRIMARY KEY,
+    world_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES world_states(id) ON DELETE CASCADE,
+    character_id VARCHAR(64) COLLATE "C" NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+    request_id VARCHAR(96) COLLATE "C" NOT NULL,
+    map_key VARCHAR(64) COLLATE "C" NOT NULL,
+    object_key VARCHAR(64) COLLATE "C" NOT NULL,
+    revision NUMERIC(20, 0) NOT NULL CHECK (revision BETWEEN 1 AND 18446744073709551615),
+    CONSTRAINT expedition_object_request UNIQUE (world_id, character_id, request_id),
+    CONSTRAINT expedition_object_activation UNIQUE (world_id, map_key, object_key)
+);
+CREATE INDEX expedition_object_actions_character_id_fk_idx ON expedition_object_actions (character_id);

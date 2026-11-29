@@ -4,13 +4,12 @@ from contextlib import ExitStack
 from pathlib import Path
 import os
 import secrets
-import shutil
 import subprocess
 import sys
 import time
-from xml.sax.saxutils import escape
 
 from postgres_scenarios import request
+from prepare_godot_fixture import prepare
 
 
 SERVER = Path(__file__).resolve().parents[1]
@@ -18,19 +17,8 @@ TESTDATA = SERVER / "game" / "native" / "testdata"
 
 
 def run(godot: Path, host: str, work: Path) -> None:
-    project = work / "scene"
-    shutil.copytree(SERVER.parent / "client" / "game", project, ignore=shutil.ignore_patterns(".godot", "obj", "bin"))
-    shutil.copyfile(TESTDATA / "GodotSeamProbe.cs", project / "GodotSeamProbe.cs")
-    csproj = project / "Astra.Game.csproj"
-    network = SERVER.parent / "client" / "network" / "Astra.Network" / "Astra.Network.csproj"
-    csproj.write_text(csproj.read_text(encoding="utf-8").replace(
-        "../network/Astra.Network/Astra.Network.csproj", escape(network.as_posix())), encoding="utf-8")
-    subprocess.run(["dotnet", "build", csproj, "--nologo"], check=True, timeout=30)
+    project = prepare(godot, work, TESTDATA / "GodotSeamProbe.cs")
     engine = [godot, "--headless", "--path", project]
-    imported = subprocess.run([*engine, "--editor", "--import"], timeout=25, stdout=subprocess.PIPE,
-                              stderr=subprocess.STDOUT, encoding="utf-8", errors="replace")
-    if imported.returncode != 0:
-        raise RuntimeError(f"Godot seam project did not import.\n{imported.stdout}")
 
     participants = []
     room = None

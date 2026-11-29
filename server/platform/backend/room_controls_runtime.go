@@ -106,7 +106,7 @@ func (r *Rooms) prepareRoomControl(id, requester string, manage bool, input room
 		if change.Labels == nil && change.Unlisted == nil || !mode.validLabels(change.Labels) {
 			return roomInstance{}, ErrInvalid
 		}
-		if change.Unlisted != nil && !*change.Unlisted && item.parentRoom != "" {
+		if change.Unlisted != nil && !*change.Unlisted && (item.parentRoom != "" || item.definition.Personal) {
 			return roomInstance{}, ErrForbidden
 		}
 	}

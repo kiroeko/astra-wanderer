@@ -81,6 +81,7 @@ public partial class ArenaClient : Node2D
     public override void _ExitTree()
     {
         _exiting = true;
+        _personalWorldRecovery?.Cancel();
         _client?.Dispose();
         ClearManagedUdp();
         _combatTrace?.Flush();
@@ -97,7 +98,7 @@ public partial class ArenaClient : Node2D
             : Vector2.Zero;
         _client.Update(new MoveDirection(Math.Sign(movement.X), Math.Sign(movement.Y)));
         HandleConnectionState();
-        if (_client.State != ClientState.Active)
+        if (_client is not { State: ClientState.Active })
         {
             ResetLocalMelee();
             _bowDisplay.Clear();
@@ -132,7 +133,7 @@ public partial class ArenaClient : Node2D
 
     private async void Join()
     {
-        if (_preparingUdp || _leaving || _client?.IsReconnecting == true ||
+        if (_preparingUdp || _leaving || _personalWorldRecovery is not null || _client?.IsReconnecting == true ||
             _client?.State is ClientState.Connecting or ClientState.Joining or ClientState.Active)
             return;
 
@@ -143,6 +144,9 @@ public partial class ArenaClient : Node2D
                 Interact();
                 return;
             }
+            if ((ReferenceEquals(grant, _personalWorldRecoveryAttempted) || _personalWorldArrival is not null) &&
+                TryRecoverPersonalWorld())
+                return;
             if (CanResume())
             {
                 if (string.IsNullOrEmpty(grant.AuthorityGeneration) && !grant.Room.Node.DirectIp && _udpExpiresAt <= DateTimeOffset.UtcNow.AddMinutes(1) &&
@@ -150,7 +154,7 @@ public partial class ArenaClient : Node2D
                     return;
                 StartConnection(_lastJoin, resume: true, _lastJoin.Ticket);
             }
-            else
+            else if (_client is null || !MayRecoverAfterLoss(_client) || !TryRecoverPersonalWorld())
                 Leave();
             return;
         }
@@ -174,27 +178,47 @@ public partial class ArenaClient : Node2D
             ticket: join.AutomaticSeat ? FirstPlaytestTicket : join.Ticket);
     }
 
-    private async void JoinManaged(BackendGrant grant, string character)
+    private async void JoinManaged(BackendGrant grant, string character) => await JoinManagedAsync(grant, character);
+
+    private async Task<bool> JoinManagedAsync(BackendGrant grant, string character, CancellationToken stop = default)
     {
         try
         {
             var ticket = grant.GetTicketBytes();
-            _managedGrant = grant;
-            _managedCharacterName = character;
-            _hud.SetManagedConnection(true, character);
+            var restoringWorld = _personalWorldRecovery is not null;
+            if (!restoringWorld)
+                ShowManagedGrant(grant, character);
             var node = grant.Room.Node;
             var join = new JoinDetails(node.Udp, grant.Room.Id, grant.Ticket, node.DirectIp, node.UdpIdentity);
-            if (!node.DirectIp && !await PrepareManagedUdpAsync(node, fresh: true))
-                return;
-            StartConnection(join, resume: false, grant.Ticket, ticket);
+            if (!node.DirectIp && !await PrepareManagedUdpAsync(node, fresh: true, stop))
+                return false;
+            if (_exiting || _leaving || stop.IsCancellationRequested)
+                return false;
+            var previous = _managedGrant;
+            if (restoringWorld)
+                ShowManagedGrant(grant, character);
+            if (StartConnection(join, resume: false, grant.Ticket, ticket))
+                return true;
+            if (restoringWorld)
+                _managedGrant = previous;
+            return false;
         }
         catch (FormatException)
         {
-            _lobby.Open(message: "服务器返回的入房票据无效。");
+            if (!_exiting && !stop.IsCancellationRequested)
+                _lobby.Open(message: "服务器返回的入房票据无效。");
+            return false;
         }
     }
 
-    private async Task<bool> PrepareManagedUdpAsync(BackendNode host, bool fresh)
+    private void ShowManagedGrant(BackendGrant grant, string character)
+    {
+        _managedGrant = grant;
+        _managedCharacterName = character;
+        _hud.SetManagedConnection(true, character);
+    }
+
+    private async Task<bool> PrepareManagedUdpAsync(BackendNode host, bool fresh, CancellationToken stop = default)
     {
         _preparingUdp = true;
         _hud.ShowConnection("正在验证 UDP 宿主…", true, false);
@@ -208,13 +232,15 @@ public partial class ArenaClient : Node2D
                 GameClient.ResetUdpCredentials();
                 _preparedUdp = true;
             }
-            _udpExpiresAt = await _lobby.PrepareUdpAsync(host);
+            _udpExpiresAt = await _lobby.PrepareUdpAsync(host, stop);
+            if (stop.IsCancellationRequested)
+                return false;
             _preparedUdpHost = host;
             return !_exiting;
         }
         catch (Exception error) when (BackendLobby.IsBackendError(error) || IsNativeConnectionError(error))
         {
-            if (!_exiting)
+            if (!_exiting && !stop.IsCancellationRequested)
                 _hud.ShowConnection("无法取得有效的 UDP 证书。请检查账号服务和宿主配置。", false, CanResume());
             return false;
         }
@@ -270,7 +296,7 @@ public partial class ArenaClient : Node2D
         or InvalidOperationException or BadImageFormatException or PlatformNotSupportedException or DllNotFoundException
         or EntryPointNotFoundException;
 
-    private void StartConnection(JoinDetails join, bool resume, string ticket, byte[]? ticketBytes = null)
+    private bool StartConnection(JoinDetails join, bool resume, string ticket, byte[]? ticketBytes = null)
     {
         try
         {
@@ -319,6 +345,7 @@ public partial class ArenaClient : Node2D
             _previousState = ClientState.Connecting;
             _previousReconnectAttempt = 0;
             _hud.ShowConnection("正在连接服务端…", true, false);
+            return true;
         }
         catch (Exception error) when (IsNativeConnectionError(error))
         {
@@ -327,6 +354,7 @@ public partial class ArenaClient : Node2D
                 ? "找不到 astra_native.dll。请先构建服务端原生库。"
                 : "无法连接。请检查地址、房间和本地服务端。";
             _hud.ShowConnection(message, false, CanResume());
+            return false;
         }
     }
 
@@ -334,9 +362,11 @@ public partial class ArenaClient : Node2D
 
     private async void Leave(string successNotice)
     {
-        var reconnecting = _client?.IsReconnecting == true;
-        if (_leaving || _preparingUdp || _traversing || _farmBusy && !reconnecting)
+        var restoringWorld = _personalWorldRecovery is not null;
+        var reconnecting = _client?.IsReconnecting == true || restoringWorld;
+        if (_leaving || _preparingUdp && !restoringWorld || _traversing || _farmBusy && !reconnecting)
             return;
+        _personalWorldRecovery?.Cancel();
         _client?.Disconnect();
         ResetLocalMelee();
         _previousState = ClientState.Disconnected;
@@ -357,6 +387,7 @@ public partial class ArenaClient : Node2D
             if (_exiting)
                 return;
             _managedGrant = null;
+            _personalWorldReached = _personalWorldRecoveryAttempted = _personalWorldRecoveryBlocked = _personalWorldArrival = null;
             _leaving = false;
             _client?.Dispose();
             _client = null;
@@ -393,6 +424,7 @@ public partial class ArenaClient : Node2D
                 _hud.ShowConnection($"正在进入 {_lastJoin.Room}…", true, false);
                 break;
             case ClientState.Active:
+                _personalWorldReached = _managedGrant is { Room: { Personal: true, WorldId.Length: > 0 }, Map: not null } ? _managedGrant : null;
                 _sessionFinished = false;
                 _restartPending = false;
                 if (IsFarm)
@@ -403,14 +435,35 @@ public partial class ArenaClient : Node2D
                 }
                 else
                     _hud.ShowArena(_managedGrant?.Room.Name ?? _lastJoin.Room, IsExpedition);
+                if (ReferenceEquals(_personalWorldArrival, _managedGrant) && _personalWorldArrival is not null)
+                {
+                    _personalWorldArrival = null;
+                    _hud.ShowFeedback("已返回原世界。进行中的战斗已重开。");
+                }
                 break;
             case ClientState.Disconnected:
                 if (_traversing)
                     break;
+                if (MayRecoverAfterLoss(client) && TryRecoverPersonalWorld(automatic: true))
+                    break;
+                if (_personalWorldRecovery is not null)
+                    break;
+                if (_personalWorldArrival is not null && !ReferenceEquals(_personalWorldRecoveryBlocked, _personalWorldReached))
+                {
+                    _hud.ShowConnection("连接新宿主中断。可以重试进入原世界。", false, true);
+                    break;
+                }
                 _hud.ShowConnection(client.TransportReason == UdpIdentityMismatch ? "UDP 宿主身份与入房信息不一致。" :
                     "连接已断开。确认服务端正在运行后重试。", false, CanResume());
                 break;
             case ClientState.Failed:
+                if (_personalWorldRecovery is not null || MayRecoverAfterLoss(client) && TryRecoverPersonalWorld(automatic: true))
+                    break;
+                if (_personalWorldArrival is not null && !ReferenceEquals(_personalWorldRecoveryBlocked, _personalWorldReached))
+                {
+                    _hud.ShowConnection(FailureMessage(client.ServerFailure), false, true);
+                    break;
+                }
                 if (client.ActorId == 0 && _lastJoin.AutomaticSeat && _activeTicket == FirstPlaytestTicket &&
                     client.ServerFailure is FailureCode.IdentityInUse or FailureCode.Unauthorized)
                 {

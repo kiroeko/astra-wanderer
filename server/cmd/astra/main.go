@@ -354,6 +354,7 @@ func serve(stop context.Context, args []string, logger *slog.Logger, hooks hostl
 	gameService.Rooms = rooms
 	gameService.RegisterFarmRoutes(api)
 	gameService.RegisterExplorationRoutes(api)
+	gameService.RegisterWorldObjectRoutes(api)
 	server.Handler = api
 	server.ConnState = api.ObserveHTTPConnection
 	finishStartup()

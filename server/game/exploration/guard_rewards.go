@@ -27,6 +27,7 @@ type PersonalDrop struct {
 type GuardRewards struct {
 	Room       string         `json:"room"`
 	MapKey     string         `json:"map_key"`
+	WorldID    string         `json:"world_id,omitempty"`
 	OccurredAt time.Time      `json:"occurred_at"`
 	ExpiresAt  time.Time      `json:"expires_at"`
 	Drops      []PersonalDrop `json:"drops"`

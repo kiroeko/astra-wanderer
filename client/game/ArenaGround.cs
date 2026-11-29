@@ -9,6 +9,7 @@ public partial class ArenaGround : Node2D
     private bool _expedition;
     private BackendMap? _map;
     private BackendPortal[] _portals = [];
+    private BackendWorldObject[] _worldObjects = [];
     private BackendLoot[] _loot = [];
 
     internal void SetExpedition(bool active, BackendMap? map)
@@ -16,6 +17,7 @@ public partial class ArenaGround : Node2D
         _expedition = active;
         _map = map;
         _portals = [];
+        _worldObjects = [];
         _loot = [];
         QueueRedraw();
     }
@@ -31,6 +33,14 @@ public partial class ArenaGround : Node2D
         if (_loot.SequenceEqual(drops))
             return;
         _loot = drops;
+        QueueRedraw();
+    }
+
+    internal void SetWorldObjects(BackendWorldObject[] objects)
+    {
+        if (_worldObjects.SequenceEqual(objects))
+            return;
+        _worldObjects = objects;
         QueueRedraw();
     }
 
@@ -93,6 +103,14 @@ public partial class ArenaGround : Node2D
             var area = Project(obstacle);
             DrawRect(area, edge);
             DrawRect(area.Grow(-4), edge.Lightened(0.25f), false, 3);
+        }
+        foreach (var item in _worldObjects)
+        {
+            var position = Project(item.Position);
+            var light = item.Active ? new Color("#e7ffd1") : new Color("#eee0a2");
+            DrawCircle(position, 18, edge);
+            DrawArc(position, 14, 0, MathF.Tau, 24, light, 2, true);
+            DrawCircle(position, item.Active ? 9 : 3, light);
         }
         foreach (var drop in _loot)
         {

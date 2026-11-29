@@ -68,7 +68,7 @@ func ScanRoom(row rowScanner) (RoomView, error) {
 }
 
 func (r Repository) ActiveWorld(ctx context.Context, owner, mode string) (RoomView, error) {
-	const query = "SELECT r.snapshot" + LiveRoom + " AND r.owner_id = $1 AND r.mode_key = $2 AND r.world_id IS NOT NULL"
+	const query = "SELECT r.snapshot" + LiveRoom + " AND r.owner_id = $1 AND r.mode_key = $2 AND r.world_id IS NOT NULL AND r.parent_room_id IS NULL"
 	return ScanRoom(r.db.QueryRowContext(ctx, query, owner, mode))
 }
 

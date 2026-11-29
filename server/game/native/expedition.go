@@ -40,20 +40,23 @@ type expeditionNPC struct {
 }
 
 type expedition struct {
-	lib         *Library
-	rate        uint32
-	tick        netcode.Tick
-	layout      *exploration.Layout
-	catalog     *exploration.CollisionCatalog
-	handle      uintptr
-	players     [ExpeditionPlayerCapacity]netcode.ActorID
-	profiles    [ExpeditionPlayerCapacity]nativePlayerProfile
-	revisions   [ExpeditionPlayerCapacity]uint32
-	last        expeditionFrame
-	npcs        []expeditionNPC
-	hits        map[netcode.ActorID]map[netcode.ActorID]struct{}
-	residency   expeditionResidency
-	projectiles expeditionProjectiles
+	lib                       *Library
+	rate                      uint32
+	tick                      netcode.Tick
+	layout                    *exploration.Layout
+	catalog                   *exploration.CollisionCatalog
+	handle                    uintptr
+	players                   [ExpeditionPlayerCapacity]netcode.ActorID
+	profiles                  [ExpeditionPlayerCapacity]nativePlayerProfile
+	revisions                 [ExpeditionPlayerCapacity]uint32
+	last                      expeditionFrame
+	npcs                      []expeditionNPC
+	hits                      map[netcode.ActorID]map[netcode.ActorID]struct{}
+	completedGuards           map[uint32]bool
+	worldEncounterStateLoaded bool
+	residency                 expeditionResidency
+	projectiles               expeditionProjectiles
+	worldObjects              expeditionWorldObjects
 }
 
 func (lib *Library) NewExpedition(initial []byte) (netcode.World, error) {
@@ -104,6 +107,7 @@ func (e *expedition) SetTickRate(rate uint32) error {
 	e.handle, e.rate = handle, rate
 	e.last = expeditionFrame{}
 	e.residency = expeditionResidency{}
+	e.worldObjects = expeditionWorldObjects{}
 	e.hits = make(map[netcode.ActorID]map[netcode.ActorID]struct{})
 	return nil
 }
@@ -173,6 +177,14 @@ func (e *expedition) spawn(seat int, profile nativePlayerProfile) error {
 
 func (e *expedition) Step(input netcode.TickInput, history netcode.History) (netcode.Frame, error) {
 	e.tick = input.Tick
+	if input.WorldState != nil && !e.worldEncounterStateLoaded {
+		completed, err := e.layout.CompletedEncounterGuards(input.WorldState.Data)
+		if err != nil {
+			return netcode.Frame{}, fmt.Errorf("read completed encounters: %w", err)
+		}
+		e.completedGuards = completed
+		e.worldEncounterStateLoaded = true
+	}
 	regional, err := e.residency.update(e, input)
 	if err != nil {
 		return netcode.Frame{}, err

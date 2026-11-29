@@ -90,6 +90,31 @@ func TestExpeditionBlockedSeamDoesNotWakeTheFarGuard(t *testing.T) {
 	}
 }
 
+func TestExpeditionReopensWithoutCompletedCriticalGuard(t *testing.T) {
+	layout := residencyLayout(0)
+	layout.Guards = append(layout.Guards, exploration.Point{X: 1_220, Z: 850})
+	layout.Drop = &exploration.Drop{Item: "ore", Quantity: 1, Experience: 1}
+	layout.CriticalEncounters = []exploration.CriticalEncounter{{Key: "warden", Guard: 1}}
+	lib := expeditionLibrary(t)
+	const player netcode.ActorID = 7
+	run := func(state *netcode.WorldStateInput) netcode.Frame {
+		t.Helper()
+		return residencyStep(t, residencyWorld(t, lib, layout), netcode.TickInput{
+			WorldState: state,
+			Seats:      []netcode.SeatChange{{Actor: player, Join: true}},
+			Players:    []netcode.PlayerInput{{Actor: player, Observing: true}},
+		})
+	}
+	public := run(nil)
+	residencyActor(t, public, ArenaNPC)
+	residencyActor(t, public, ArenaNPC+1)
+	private := run(&netcode.WorldStateInput{Revision: 2, Data: []byte(`{"completed_encounters":{"residency":["warden"]}}`)})
+	residencyActor(t, private, ArenaNPC+1)
+	if slices.ContainsFunc(private.Actors, func(actor netcode.ActorState) bool { return actor.ID == ArenaNPC }) {
+		t.Fatal("replacement room spawned a completed encounter")
+	}
+}
+
 func TestExpeditionColdAuthoredCatalogDoesNotIncreaseNativeWorkingSet(t *testing.T) {
 	lib := expeditionLibrary(t)
 	const player netcode.ActorID = 7

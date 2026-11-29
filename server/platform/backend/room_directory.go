@@ -468,6 +468,8 @@ func (d *roomDirectory) publish(ctx context.Context, view roomdirectory.RoomView
 			FROM room_hosts h WHERE h.id = $2 AND h.incarnation = $11 AND h.lease_until > clock_timestamp()
 			AND ($12 = '' OR EXISTS (
 				SELECT 1 FROM room_join_claims WHERE filter_key = $12 AND token = $7 AND expires_at > clock_timestamp()
+			)) AND ($5 = '' OR $6 = '' OR EXISTS (
+				SELECT 1 FROM hosted_rooms p WHERE p.id = $5 AND p.host_id = h.id AND p.world_id = $6
 			))`, view.ID, d.node.ID, view.Owner, view.Mode,
 			view.ParentRoom, view.WorldID, requestID, original, view.Unlisted, string(data), d.incarnation, joinFilterKey,
 			view.ParentRoom == "" && view.WorldID == "" && d.recoveryModes[view.Mode] != "", matchRoom)

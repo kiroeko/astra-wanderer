@@ -15,7 +15,8 @@ const MaxRoomLabels = 8
 func ValidLabelKey(key string) bool { return keys.Valid(key, 24) && key == strings.ToLower(key) }
 
 func SameRoomRequest(a, b CreateRoom) bool {
-	return a.Name == b.Name && a.Mode == b.Mode && a.Unlisted == b.Unlisted && maps.Equal(a.Labels, b.Labels)
+	return a.Name == b.Name && a.Mode == b.Mode && a.Unlisted == b.Unlisted &&
+		a.Personal == b.Personal && maps.Equal(a.Labels, b.Labels)
 }
 
 func MatchesLabels(labels, wanted map[string]string) bool {

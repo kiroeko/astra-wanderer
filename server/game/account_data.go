@@ -35,7 +35,7 @@ func ExportAccountData(ctx context.Context, tx *sql.Tx, account string) (json.Ra
 	rows, bytes := 100_000, 32<<20
 	var err error
 	archive.ExplorationDrops, err = exportGameRows(ctx, tx, account, &rows, &bytes, `SELECT
-		d.id, d.room_id, d.map_key, d.character_id, d.position_x, d.position_z, d.item_key,
+		d.id, d.room_id, d.map_key, d.world_id, d.character_id, d.position_x, d.position_z, d.item_key,
 		d.quantity, d.experience, d.expires_at, d.claimed_at
 		FROM characters c JOIN exploration_drops d ON d.character_id = c.id
 		WHERE c.account_id = $1 ORDER BY d.id`)

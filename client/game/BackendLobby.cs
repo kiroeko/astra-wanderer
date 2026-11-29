@@ -73,6 +73,7 @@ public partial class BackendLobby : Control
         InitializeParties();
         InitializeCommunity();
         InitializePasswordRecovery();
+        InitializePersonalWorlds();
     }
 
     public override void _ExitTree()
@@ -96,8 +97,9 @@ public partial class BackendLobby : Control
         Show();
     }
 
-    internal Task ReleaseAsync(BackendGrant grant) =>
-        _backend!.LeaveAsync(grant.Room.Id, grant.CharacterId, _lifetime.Token);
+    internal Task ReleaseAsync(BackendGrant grant) => grant is { Room: { Personal: true, WorldId: { Length: > 0 } world }, Map: not null }
+        ? _backend!.LeavePersonalWorldAsync(world, grant.CharacterId, _lifetime.Token)
+        : _backend!.LeaveAsync(grant.Room.Id, grant.CharacterId, _lifetime.Token);
 
     internal async Task<DateTimeOffset> PrepareUdpAsync(BackendNode node, CancellationToken stop = default)
     {
@@ -130,10 +132,11 @@ public partial class BackendLobby : Control
         _recovery.Visible = session is null && _showRecovery;
         _logout.Visible = session is not null && _roomCommunity is null;
         _back.Text = _roomCommunity is null ? "返回本地试玩" : "返回游戏";
-        _worlds.Visible = session is not null && !_showParty && !_showCommunity;
+        _worlds.Visible = session is not null && !_showParty && !_showCommunity && !_showPersonalWorlds;
         _partyPanel.Visible = session is not null && _showParty && !_showCommunity;
         _community.Visible = session is not null && _showCommunity;
         _communityBack.Visible = session is not null && _showCommunity && _roomCommunity is null;
+        _personalWorldPanel.Visible = session is not null && _showPersonalWorlds && !_showCommunity;
         _identity.Text = session is null ? "" : session.DisplayName;
     }
 
@@ -180,6 +183,7 @@ public partial class BackendLobby : Control
         _backend?.Dispose();
         _backend = next;
         ResetCommunity();
+        ResetPersonalWorlds();
         var email = _email.Text;
         var password = _password.Text;
         var displayName = _displayName.Text;
@@ -290,6 +294,7 @@ public partial class BackendLobby : Control
         _showParty = false;
         _party = null;
         ResetCommunity();
+        ResetPersonalWorlds();
     }
 
     private BackendCharacter? SelectedCharacter() => _characters.Selected >= 0 && _characters.Selected < _characterList.Length
@@ -317,6 +322,7 @@ public partial class BackendLobby : Control
         BackendException { Status: HttpStatusCode.Unauthorized } => "请检查邮箱和密码，或重新登录。",
         BackendException { Code: "room_full" } => "房间已满。",
         BackendException { Code: "room_locked" } => "房间暂时不接收新玩家。",
+        BackendException { Code: "world_recovering" } => "原世界正在恢复，请稍后重试。",
         BackendException { Code: "portal_reentry_required" } => "传送已结束。请从大厅重新进入探索，角色将从最近保存的位置继续。",
         BackendException { Code: "client_release_mismatch" } => "客户端版本与服务器不同，请下载当前版本。",
         BackendException { Code: "client_package_invalid" } => "客户端文件校验失败，请重新下载完整安装包。",

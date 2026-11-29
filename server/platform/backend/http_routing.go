@@ -115,10 +115,11 @@ func (a *API) routeHost(w http.ResponseWriter, r *http.Request, host string) (bo
 }
 
 type remotePartyAdmission struct {
-	Mode            string             `json:"mode"`
-	ModeFingerprint string             `json:"mode_fingerprint,omitempty"`
-	Members         []admission.Member `json:"members"`
-	Filter          *JoinRoomFilter    `json:"filter,omitempty"`
+	Mode            string               `json:"mode"`
+	ModeFingerprint string               `json:"mode_fingerprint,omitempty"`
+	Members         []admission.Member   `json:"members"`
+	Filter          *JoinRoomFilter      `json:"filter,omitempty"`
+	Personal        *personalReservation `json:"personal,omitempty"`
 }
 
 type remoteJoinCandidate struct {
@@ -168,6 +169,12 @@ func (a *API) registerHostRoutes() {
 			return ErrForbidden
 		}
 		return emptyResponse(w, a.rooms.forceClose(r.Context(), r.PathValue("room")))
+	})
+	a.handle("DELETE /internal/v1/rooms/{room}/personal-members/{character}/{world}", func(w http.ResponseWriter, r *http.Request) error {
+		if !d.authenticated(r) {
+			return ErrForbidden
+		}
+		return emptyResponse(w, a.rooms.leaveCancelledPersonalSeat(r.Context(), r.PathValue("room"), r.PathValue("character"), r.PathValue("world")))
 	})
 	a.handle("GET /internal/v1/rooms/{room}/connected/{character}", func(w http.ResponseWriter, r *http.Request) error {
 		if !d.authenticated(r) || !a.rooms.connectedTo(r.PathValue("room"), r.PathValue("character")) {
@@ -229,7 +236,7 @@ func (a *API) registerHostRoutes() {
 			member.roomAccess = ref.RoomAccess
 			members = append(members, member)
 		}
-		grants, err := a.rooms.reserve(r.Context(), view.ID, members, input.Filter)
+		grants, err := a.rooms.reservePersonal(r.Context(), view.ID, members, input.Filter, input.Personal)
 		return Respond(w, grants, err)
 	})
 }
@@ -258,7 +265,7 @@ func (r *Rooms) allocateRoom(ctx context.Context, owner string, request roomdire
 	if prior, err := r.previousRoom(ctx, owner, requestID, request); !errors.Is(err, ErrNotFound) {
 		return prior, err
 	}
-	if mode.Persistent && !match {
+	if (mode.Persistent || request.Personal) && !match {
 		if prior, err := r.activeWorld(ctx, owner, request); !errors.Is(err, ErrNotFound) {
 			return prior, err
 		}
@@ -339,8 +346,13 @@ func (d *roomDirectory) reserveJoinOnHost(ctx context.Context, host roomdirector
 }
 
 func (r *Rooms) reserveHosted(ctx context.Context, room roomdirectory.RoomView, characters []Character, filter *JoinRoomFilter) ([]admission.Grant, error) {
+	return r.reserveHostedPersonal(ctx, room, characters, filter, nil)
+}
+
+func (r *Rooms) reserveHostedPersonal(ctx context.Context, room roomdirectory.RoomView, characters []Character,
+	filter *JoinRoomFilter, personal *personalReservation) ([]admission.Grant, error) {
 	if room.Node.ID == r.node.ID {
-		return r.reserve(ctx, room.ID, characters, filter)
+		return r.reservePersonal(ctx, room.ID, characters, filter, personal)
 	}
 	d := r.directory
 	if d == nil {
@@ -351,7 +363,7 @@ func (r *Rooms) reserveHosted(ctx context.Context, room roomdirectory.RoomView, 
 		members = append(members, admissionMember(character))
 	}
 	grants, err := hostCall[[]admission.Grant](ctx, d, room.Node, http.MethodPost, "/internal/v1/rooms/"+room.ID+"/reservations",
-		remotePartyAdmission{Mode: room.Mode, ModeFingerprint: d.modeFingerprints[room.Mode], Members: members, Filter: filter})
+		remotePartyAdmission{Mode: room.Mode, ModeFingerprint: d.modeFingerprints[room.Mode], Members: members, Filter: filter, Personal: personal})
 	if err != nil {
 		return nil, err
 	}
@@ -359,7 +371,8 @@ func (r *Rooms) reserveHosted(ctx context.Context, room roomdirectory.RoomView, 
 		return nil, roomdirectory.ErrUnavailable
 	}
 	for i, grant := range grants {
-		if grant.Character != characters[i].ID || grant.Room.ID != room.ID || grant.Room.Node.ID != room.Node.ID {
+		if grant.Character != characters[i].ID || grant.Room.ID != room.ID || grant.Room.Node.ID != room.Node.ID ||
+			grant.Room.WorldID != room.WorldID {
 			return nil, roomdirectory.ErrUnavailable
 		}
 	}

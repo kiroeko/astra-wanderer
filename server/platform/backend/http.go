@@ -478,6 +478,7 @@ func (a *API) registerAccountRoutes() {
 }
 
 func (a *API) registerRoomRoutes() {
+	a.registerPersonalWorldRoutes()
 	a.Protect("GET /v1/rooms/{room}/members/{character}/reconnect", a.locateRoomSeat)
 	a.Protect("POST /v1/rooms/join", a.joinExistingRoom)
 	a.Protect("POST /v1/rooms/join-or-create", a.joinOrCreateRoom)
@@ -507,7 +508,11 @@ func (a *API) registerRoomRoutes() {
 			if projected != target {
 				return roomdirectory.RoomView{}, ErrInvalid
 			}
-			return a.rooms.lookup(ctx, target.RoomID)
+			room, err := a.rooms.lookup(ctx, target.RoomID)
+			if err == nil && room.Personal {
+				_, err = a.store.personalWorld(ctx, room.WorldID, user.ID)
+			}
+			return room, err
 		})
 		if err != nil {
 			return err
@@ -519,6 +524,9 @@ func (a *API) registerRoomRoutes() {
 		var input roomdirectory.CreateRoom
 		if err := ReadJSON(w, r, &input); err != nil {
 			return err
+		}
+		if input.Personal {
+			return ErrInvalid
 		}
 		room, err := a.rooms.Create(r.Context(), user.ID, input, r.Header.Get("Idempotency-Key"))
 		if err != nil {

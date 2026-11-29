@@ -193,8 +193,12 @@ type productionArenaClient struct {
 }
 
 func newProductionArenaClient(t *testing.T, ctx context.Context, managed string, player productionArenaParticipant) *productionArenaClient {
+	return startProductionManagedClient(t, ctx, managed, "production-arena-recovery", player)
+}
+
+func startProductionManagedClient(t *testing.T, ctx context.Context, managed, scenario string, inputData any) *productionArenaClient {
 	t.Helper()
-	command := exec.CommandContext(ctx, "dotnet", managed, "production-arena-recovery")
+	command := exec.CommandContext(ctx, "dotnet", managed, scenario)
 	input, err := command.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -218,7 +222,7 @@ func newProductionArenaClient(t *testing.T, ctx context.Context, managed string,
 			t.Logf("managed player: %s", &client.errors)
 		}
 	})
-	if err := json.NewEncoder(input).Encode(player); err != nil {
+	if err := json.NewEncoder(input).Encode(inputData); err != nil {
 		t.Fatal(err)
 	}
 	return client
@@ -233,6 +237,20 @@ func (p *productionArenaClient) write(format string, args ...any) {
 
 func (p *productionArenaClient) read(marker string, count int) []uint64 {
 	p.t.Helper()
+	fields := p.readFields(marker, count)
+	values := make([]uint64, len(fields))
+	for i, field := range fields {
+		parsed, err := strconv.ParseUint(field, 10, 64)
+		if err != nil {
+			p.t.Fatal(err)
+		}
+		values[i] = parsed
+	}
+	return values
+}
+
+func (p *productionArenaClient) readFields(marker string, count int) []string {
+	p.t.Helper()
 	for p.output.Scan() {
 		line := p.output.Text()
 		fields := strings.Fields(line)
@@ -243,15 +261,7 @@ func (p *productionArenaClient) read(marker string, count int) []uint64 {
 		if len(fields) != count+1 {
 			p.t.Fatalf("invalid managed test message %q", line)
 		}
-		values := make([]uint64, count)
-		for i, field := range fields[1:] {
-			parsed, err := strconv.ParseUint(field, 10, 64)
-			if err != nil {
-				p.t.Fatal(err)
-			}
-			values[i] = parsed
-		}
-		return values
+		return fields[1:]
 	}
 	err := p.command.Wait()
 	p.t.Fatalf("waiting for managed %s: %v / %v", marker, p.output.Err(), err)

@@ -1,0 +1,233 @@
+package backend
+
+import (
+	"context"
+	"errors"
+	"net/http"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/rooms/admission"
+	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
+)
+
+var errPersonalWorldRecovering = &HTTPError{Status: http.StatusConflict, Code: "world_recovering",
+	Message: "waiting for the previous world host to release authority"}
+
+type personalJoinRequest struct {
+	Character string `json:"character_id"`
+	Room      string `json:"room_id,omitempty"`
+}
+
+func (a *API) registerPersonalWorldRoutes() {
+	const base = "/v1/personal-worlds"
+	a.Protect("GET "+base, func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		worlds, err := a.store.listPersonalWorlds(r.Context(), user.ID)
+		return Respond(w, worlds, err)
+	})
+	a.Protect("POST "+base+"/{mode}/open", a.openOwnPersonalWorld)
+	a.Protect("POST "+base+"/{world}/visit", a.visitPersonalWorld)
+	a.Protect("POST "+base+"/{world}/recover", a.recoverPersonalWorld)
+	a.Protect("PUT "+base+"/{world}/visitors/{account}", a.setPersonalVisitor)
+	a.Protect("DELETE "+base+"/{world}/visitors/{account}", a.removePersonalVisitor)
+	a.Protect("DELETE "+base+"/{world}/presence/{character}", a.leavePersonalWorld)
+}
+
+func (a *API) personalJoinInput(w http.ResponseWriter, r *http.Request, user Identity, recover bool) (Character, string, error) {
+	var input personalJoinRequest
+	if r.URL.RawQuery != "" || ReadJSON(w, r, &input) != nil || !ValidKey(input.Character, 64) ||
+		recover && !ValidKey(input.Room, 64) || !recover && input.Room != "" {
+		return Character{}, "", ErrInvalid
+	}
+	character, err := a.store.Character(r.Context(), user.ID, input.Character)
+	character.roomAccess = roomAccessFor(user)
+	return character, input.Room, err
+}
+
+func (a *API) openOwnPersonalWorld(w http.ResponseWriter, r *http.Request, user Identity) error {
+	character, _, err := a.personalJoinInput(w, r, user, false)
+	if err != nil {
+		return err
+	}
+	mode := a.rooms.modes[r.PathValue("mode")]
+	if !mode.PersonalWorld || mode.Parent != "" {
+		return ErrNotFound
+	}
+	saved, err := a.store.openPersonalWorld(r.Context(), user.ID, mode.Key)
+	if err != nil {
+		return err
+	}
+	world, err := a.store.personalWorld(r.Context(), saved.ID, user.ID)
+	if err != nil {
+		return err
+	}
+	grant, err := a.rooms.joinPersonalWorld(r.Context(), world, user, character, "")
+	return Respond(w, grant, err)
+}
+
+func (a *API) visitPersonalWorld(w http.ResponseWriter, r *http.Request, user Identity) error {
+	return a.joinPersonalWorld(w, r, user, false)
+}
+
+func (a *API) recoverPersonalWorld(w http.ResponseWriter, r *http.Request, user Identity) error {
+	return a.joinPersonalWorld(w, r, user, true)
+}
+
+func (a *API) joinPersonalWorld(w http.ResponseWriter, r *http.Request, user Identity, recover bool) error {
+	worldID := r.PathValue("world")
+	if !ValidKey(worldID, 64) {
+		return ErrInvalid
+	}
+	character, oldRoom, err := a.personalJoinInput(w, r, user, recover)
+	if err != nil {
+		return err
+	}
+	world, err := a.store.personalWorld(r.Context(), worldID, user.ID)
+	if err != nil {
+		return err
+	}
+	grant, err := a.rooms.joinPersonalWorld(r.Context(), world, user, character, oldRoom)
+	return Respond(w, grant, err)
+}
+
+func (r *Rooms) joinPersonalWorld(ctx context.Context, world PersonalWorld, user Identity, character Character,
+	oldRoom string) (admission.Grant, error) {
+	mode := r.modes[world.Mode]
+	if !mode.PersonalWorld || mode.Parent != "" {
+		return admission.Grant{}, ErrNotFound
+	}
+	var membership worldMembership
+	var err error
+	if oldRoom == "" {
+		membership, err = r.beginPersonalVisit(ctx, world.ID, user, character.ID)
+	} else {
+		membership, err = r.store.recoverPersonalVisit(ctx, world.ID, user, character.ID, oldRoom)
+	}
+	if err != nil {
+		return admission.Grant{}, err
+	}
+	if oldRoom != "" {
+		if _, err := r.lookup(ctx, oldRoom); err == nil {
+			return admission.Grant{}, errPersonalWorldRecovering
+		} else if !errors.Is(err, ErrNotFound) && !errors.Is(err, roomdirectory.ErrNotFound) {
+			return admission.Grant{}, err
+		}
+	}
+	name := mode.Name
+	if !validName(name) {
+		name = mode.Key
+	}
+	view, err := r.Create(ctx, world.Owner, roomdirectory.CreateRoom{Name: name, Mode: mode.Key, Unlisted: true, Personal: true}, "")
+	if err != nil {
+		return admission.Grant{}, personalRecoveryError(err, oldRoom)
+	}
+	if view.WorldID != world.ID || !view.Personal {
+		return admission.Grant{}, ErrConflict
+	}
+	if view.ID == oldRoom {
+		return admission.Grant{}, errPersonalWorldRecovering
+	}
+	grants, err := r.reserveHostedPersonal(ctx, view, []Character{character}, nil, &membership.personalReservation)
+	if err != nil {
+		return admission.Grant{}, personalRecoveryError(err, oldRoom)
+	}
+	return grants[0], nil
+}
+
+func (r *Rooms) beginPersonalVisit(ctx context.Context, world string, user Identity, character string) (worldMembership, error) {
+	if r.directory == nil {
+		r.admitMu.Lock()
+		defer r.admitMu.Unlock()
+		placed := r.placements[character]
+		if placed.room != nil && (placed.personalWorld != world || placed.access.Session != user.SessionID) {
+			for _, member := range placed.room.Members() {
+				if member.Principal == character {
+					return worldMembership{}, ErrConflict
+				}
+			}
+		}
+	}
+	return r.store.beginPersonalVisit(ctx, world, user, character)
+}
+
+func personalRecoveryError(err error, oldRoom string) error {
+	if oldRoom != "" && (errors.Is(err, roomdirectory.ErrUnavailable) || errors.Is(err, netcode.ErrRoomBusy) || errors.Is(err, ErrConflict)) {
+		return errPersonalWorldRecovering
+	}
+	return err
+}
+
+func (a *API) setPersonalVisitor(w http.ResponseWriter, r *http.Request, user Identity) error {
+	var input struct {
+		CanEdit *bool `json:"can_edit"`
+	}
+	if ReadJSON(w, r, &input) != nil || input.CanEdit == nil {
+		return ErrInvalid
+	}
+	return a.changePersonalVisitor(w, r, user, input.CanEdit)
+}
+
+func (a *API) removePersonalVisitor(w http.ResponseWriter, r *http.Request, user Identity) error {
+	return a.changePersonalVisitor(w, r, user, nil)
+}
+
+func (a *API) changePersonalVisitor(w http.ResponseWriter, r *http.Request, user Identity, edit *bool) error {
+	world, visitor := r.PathValue("world"), r.PathValue("account")
+	if !ValidKey(world, 64) || !ValidKey(visitor, 64) || user.ID == visitor || r.URL.RawQuery != "" {
+		return ErrInvalid
+	}
+	departures, err := a.store.changePersonalVisitor(r.Context(), world, user.ID, visitor, edit)
+	if err != nil {
+		return err
+	}
+	for _, departure := range departures {
+		if err := a.rooms.releaseWorldDeparture(r.Context(), world, departure); err != nil {
+			return err
+		}
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+func (a *API) leavePersonalWorld(w http.ResponseWriter, r *http.Request, user Identity) error {
+	world, character := r.PathValue("world"), r.PathValue("character")
+	if !ValidKey(world, 64) || !ValidKey(character, 64) || r.URL.RawQuery != "" {
+		return ErrInvalid
+	}
+	if _, err := a.store.Character(r.Context(), user.ID, character); err != nil {
+		return err
+	}
+	departure, err := a.store.cancelPersonalPresence(r.Context(), world, character, user)
+	if err != nil {
+		return err
+	}
+	if err := a.rooms.releaseWorldDeparture(r.Context(), world, departure); err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+func (r *Rooms) releaseWorldDeparture(ctx context.Context, world string, departure worldDeparture) error {
+	if departure.Room == "" {
+		return nil
+	}
+	view, err := r.lookup(ctx, departure.Room)
+	if errors.Is(err, ErrNotFound) || errors.Is(err, roomdirectory.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !view.Personal || view.WorldID != world {
+		return nil
+	}
+	if view.Node.ID == r.node.ID {
+		return r.leaveCancelledPersonalSeat(ctx, departure.Room, departure.Character, world)
+	}
+	_, err = hostCall[struct{}](ctx, r.directory, view.Node, http.MethodDelete,
+		"/internal/v1/rooms/"+departure.Room+"/personal-members/"+departure.Character+"/"+world, nil)
+	if errors.Is(err, ErrNotFound) || errors.Is(err, roomdirectory.ErrNotFound) {
+		return nil
+	}
+	return err
+}

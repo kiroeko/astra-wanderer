@@ -107,14 +107,16 @@ type collisionTransitionIndex struct {
 // CollisionCatalog contains immutable data for one map release. Room worlds
 // share it and materialize only the tiles and spawns they currently need.
 type CollisionCatalog struct {
-	grid        netcode.RecordGrid
-	layerInfo   []CollisionLayerInfo
-	layers      map[uint32]*collisionLayerIndex
-	blockers    []CollisionBlocker
-	guards      map[netcode.ChunkID][]GuardSpawn
-	portals     []netcode.RegionChange
-	portalCells map[netcode.ChunkID][]int
-	transitions []collisionTransitionIndex
+	grid         netcode.RecordGrid
+	layerInfo    []CollisionLayerInfo
+	layers       map[uint32]*collisionLayerIndex
+	blockers     []CollisionBlocker
+	guards       map[netcode.ChunkID][]GuardSpawn
+	portals      []netcode.RegionChange
+	portalCells  map[netcode.ChunkID][]int
+	worldObjects map[string]WorldObject
+	objectCells  map[netcode.ChunkID][]WorldObject
+	transitions  []collisionTransitionIndex
 }
 
 func (c *CollisionCatalog) Grid() netcode.RecordGrid { return c.grid }

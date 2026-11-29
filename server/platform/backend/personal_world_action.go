@@ -1,0 +1,101 @@
+package backend
+
+import (
+	"context"
+	"database/sql"
+)
+
+// FencePersonalAction keeps the room placement, world access and seat valid
+// through an independent gameplay transaction. The caller holds WithMember
+// while applying the action and takes character locks after this fence.
+func (r *Rooms) FencePersonalAction(ctx context.Context, tx *sql.Tx, member MemberRoom, caller Identity, character string) error {
+	if !member.Room.Personal || caller.ID == "" || caller.SessionID == "" {
+		return ErrForbidden
+	}
+	personal := PersonalRoom{Store: r.store, RoomID: member.Room.ID, WorldID: member.Room.WorldID, Mode: member.Room.Mode, rooms: r}
+	if err := personal.Fence(ctx, tx); err != nil {
+		return err
+	}
+	var world string
+	err := tx.QueryRowContext(ctx, `SELECT id FROM world_states WHERE id=$1 AND personal FOR SHARE`, personal.WorldID).Scan(&world)
+	if IsMissing(err) {
+		return ErrForbidden
+	}
+	if err != nil {
+		return err
+	}
+	return r.RequirePersonalMemberTx(ctx, tx, member, caller, character)
+}
+
+// RequirePersonalMemberTx is used by writes that already locked the host and world.
+func (r *Rooms) RequirePersonalMemberTx(ctx context.Context, tx *sql.Tx, member MemberRoom, caller Identity, character string) error {
+	if !member.Room.Personal || caller.ID == "" || caller.SessionID == "" {
+		return ErrForbidden
+	}
+	personal := PersonalRoom{RoomID: member.Room.ID, WorldID: member.Room.WorldID, rooms: r}
+	members, err := personal.activeMembers(ctx, tx, []string{character}, caller, true)
+	if err == nil && !members[character] {
+		return ErrForbidden
+	}
+	return err
+}
+
+// CheckPersonalMember checks an authenticated read against the current visit.
+func (r *Rooms) CheckPersonalMember(ctx context.Context, member MemberRoom, caller Identity, character string) error {
+	if !member.Room.Personal || caller.ID == "" || caller.SessionID == "" {
+		return ErrForbidden
+	}
+	personal := PersonalRoom{RoomID: member.Room.ID, WorldID: member.Room.WorldID, rooms: r}
+	members, err := personal.activeMembers(ctx, r.store.db, []string{character}, caller, false)
+	if err == nil && !members[character] {
+		return ErrForbidden
+	}
+	return err
+}
+
+// ActiveContributors resolves current combat participation after the caller
+// fences the host and locks the world. Read-only visitors can participate.
+func (p PersonalRoom) ActiveContributors(ctx context.Context, tx *sql.Tx, characters []string) (map[string]bool, error) {
+	return p.activeMembers(ctx, tx, characters, Identity{}, true)
+}
+
+type personalMemberQuery interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
+func (p PersonalRoom) activeMembers(ctx context.Context, db personalMemberQuery, characters []string, caller Identity, lock bool) (map[string]bool, error) {
+	if p.rooms == nil {
+		return nil, ErrForbidden
+	}
+	generation := ""
+	if p.rooms.directory != nil {
+		generation = p.rooms.directory.incarnation
+	}
+	query := `SELECT c.id FROM personal_world_memberships m
+		JOIN world_states w ON w.id=m.world_id
+		JOIN characters c ON c.id=m.character_id
+		JOIN accounts o ON o.id=w.owner_id
+		WHERE m.world_id=$1 AND m.room_id=$2 AND m.host_id=$3 AND m.host_incarnation=$4
+			AND m.token<>'' AND m.character_id=ANY($5::varchar[]) AND w.personal AND o.deletion_requested_at IS NULL
+			AND ($6='' OR (c.account_id=$6 AND m.session_id=$7))
+			AND (w.owner_id=c.account_id OR EXISTS (SELECT 1 FROM personal_world_visitors v
+				WHERE v.world_id=w.id AND v.account_id=c.account_id))
+		ORDER BY m.character_id`
+	if lock {
+		query += ` FOR SHARE OF m`
+	}
+	rows, err := db.QueryContext(ctx, query, p.WorldID, p.RoomID, p.rooms.node.ID, generation, characters, caller.ID, caller.SessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	members := make(map[string]bool, len(characters))
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		members[id] = true
+	}
+	return members, rows.Err()
+}
