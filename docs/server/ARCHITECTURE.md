@@ -90,6 +90,7 @@ flowchart LR
 | Go 包 | 手写生产代码 | 直接依赖 | 路由、数据与任务 |
 | --- | ---: | --- | --- |
 | `services/liveops/announcements` | 191 行（cloc） | Go 标准库 | 负责公告文本规则、分页读取、幂等发布、定向公告清理和每批 128 人的持久投递。平台 HTTP 层装配运营授权与脱敏审计。面向玩家的收件箱仍使用现有通知表。 |
+| `services/liveops/configs` | 818 行（cloc） | Go 标准库、`core/keys`、`core/jsondoc`、JSON Schema v6 | 持有配置契约、发布与重置收据、分群规则、运行设置持久化和定时生效记录。HTTP 授权、审计和跨宿主唤醒由后端装配。[配置发布](CONFIGURATION.md#玩法配置发布) |
 | `services/competition/seasons` | 117 行（cloc） | Go 标准库 | 持有赛季表的创建、同模式重叠校验、翻页、按 ID 校验模式和按结算时间归属分数。运营授权与签名游标由平台 HTTP 层装配。 |
 | `services/competition/scoring` | 78 行（cloc） | Go 标准库 | 通用分数榜和赛事共用主分、次分的排序规则、更新和整数边界。 |
 | `services/competition/schedule` | 48 行（cloc） | Go 标准库、gronx | 通用分数榜和周期赛事共用 UTC 时间桶、Cron 校验与时间边界计算。 |

@@ -1,4 +1,4 @@
-package backend
+package configs
 
 import (
 	"bytes"
@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 )
 
 const maxAccountSegments = 64
@@ -56,7 +58,7 @@ func segmentMembership(definition SegmentDefinition) string {
 		AND a.created_at <= segment_time.as_of AND (` + definition.Predicate + `) IS TRUE`
 }
 
-func (s *Store) RegisterSegments(ctx context.Context, definitions []SegmentDefinition) error {
+func (s *Repository) RegisterSegments(ctx context.Context, definitions []SegmentDefinition) error {
 	if len(definitions) == 0 {
 		return nil
 	}
@@ -67,7 +69,7 @@ func (s *Store) RegisterSegments(ctx context.Context, definitions []SegmentDefin
 	for _, definition := range definitions {
 		definition.Description = strings.TrimSpace(definition.Description)
 		definition.Predicate = strings.TrimSpace(definition.Predicate)
-		if !ValidKey(definition.ID, 48) || !utf8.ValidString(definition.Description) ||
+		if !keys.Valid(definition.ID, 48) || !utf8.ValidString(definition.Description) ||
 			utf8.RuneCountInString(definition.Description) > 240 || strings.ContainsRune(definition.Description, '\x00') ||
 			len(definition.Predicate) == 0 || len(definition.Predicate) > 4096 || strings.ContainsRune(definition.Predicate, '\x00') {
 			return ErrInvalid
@@ -85,7 +87,7 @@ func (s *Store) RegisterSegments(ctx context.Context, definitions []SegmentDefin
 	if len(next) > maxAccountSegments {
 		return ErrInvalid
 	}
-	_, err := InTx(ctx, s, func(tx *sql.Tx) (struct{}, error) {
+	_, err := inTx(ctx, s, func(tx *sql.Tx) (struct{}, error) {
 		for _, id := range slices.Sorted(maps.Keys(proposed)) {
 			definition := proposed[id]
 			hash := sha256.Sum256([]byte(definition.Predicate))
@@ -120,7 +122,7 @@ func (s *Store) RegisterSegments(ctx context.Context, definitions []SegmentDefin
 	return nil
 }
 
-func (s *Store) ListSegments() []SegmentInfo {
+func (s *Repository) ListSegments() []SegmentInfo {
 	s.segmentMu.RLock()
 	defer s.segmentMu.RUnlock()
 	items := make([]SegmentInfo, 0, len(s.segments))
@@ -130,8 +132,8 @@ func (s *Store) ListSegments() []SegmentInfo {
 	return items
 }
 
-func (s *Store) segmentDefinition(id string) (SegmentDefinition, error) {
-	if !ValidKey(id, 48) {
+func (s *Repository) segmentDefinition(id string) (SegmentDefinition, error) {
+	if !keys.Valid(id, 48) {
 		return SegmentDefinition{}, ErrInvalid
 	}
 	s.segmentMu.RLock()
@@ -143,7 +145,7 @@ func (s *Store) segmentDefinition(id string) (SegmentDefinition, error) {
 	return definition, nil
 }
 
-func (s *Store) segmentKnown(id string) bool {
+func (s *Repository) segmentKnown(id string) bool {
 	_, err := s.segmentDefinition(id)
 	return err == nil
 }
@@ -165,7 +167,7 @@ func buildSegmentConfigFilter(definitions map[string]SegmentDefinition) string {
 	return query.String()
 }
 
-func (s *Store) segmentConfigFilter() string {
+func (s *Repository) segmentConfigFilter() string {
 	s.segmentMu.RLock()
 	defer s.segmentMu.RUnlock()
 	if s.segmentFilter == "" {
@@ -174,7 +176,7 @@ func (s *Store) segmentConfigFilter() string {
 	return s.segmentFilter
 }
 
-func (s *Store) SegmentCount(ctx context.Context, id string) (SegmentCount, error) {
+func (s *Repository) SegmentCount(ctx context.Context, id string) (SegmentCount, error) {
 	definition, err := s.segmentDefinition(id)
 	if err != nil {
 		return SegmentCount{}, err
@@ -186,8 +188,8 @@ func (s *Store) SegmentCount(ctx context.Context, id string) (SegmentCount, erro
 	return result, err
 }
 
-func (s *Store) SegmentContains(ctx context.Context, id, account string) (bool, error) {
-	if !ValidKey(account, 64) {
+func (s *Repository) SegmentContains(ctx context.Context, id, account string) (bool, error) {
+	if !keys.Valid(account, 64) {
 		return false, ErrInvalid
 	}
 	definition, err := s.segmentDefinition(id)
@@ -201,7 +203,7 @@ func (s *Store) SegmentContains(ctx context.Context, id, account string) (bool, 
 	return member, err
 }
 
-func (s *Store) SegmentMembers(ctx context.Context, id, after string, limit int) (SegmentPage, error) {
+func (s *Repository) SegmentMembers(ctx context.Context, id, after string, limit int) (SegmentPage, error) {
 	if limit < 1 || limit > 100 {
 		return SegmentPage{}, ErrInvalid
 	}
@@ -244,7 +246,7 @@ func (s *Store) SegmentMembers(ctx context.Context, id, after string, limit int)
 // ForEachSegmentBatch walks a bounded, ordered page at a time. The callback
 // runs outside a database transaction. Later pages use current account rows
 // with the initial temporal cutoff.
-func (s *Store) ForEachSegmentBatch(ctx context.Context, id string, limit int, visit func([]SegmentMember) error) error {
+func (s *Repository) ForEachSegmentBatch(ctx context.Context, id string, limit int, visit func([]SegmentMember) error) error {
 	if visit == nil {
 		return ErrInvalid
 	}
@@ -268,7 +270,7 @@ func (s *Store) ForEachSegmentBatch(ctx context.Context, id string, limit int, v
 
 func segmentCursor(id string, at time.Time, last string) string {
 	stamp := strconv.FormatInt(at.UnixMicro(), 36)
-	return stamp + "." + keysetCursor("account-segment:"+id+":"+stamp, last)
+	return stamp + "." + keys.EncodeCursor("account-segment:"+id+":"+stamp, last)
 }
 
 func parseSegmentCursor(id, after string) (string, time.Time, error) {
@@ -284,9 +286,9 @@ func parseSegmentCursor(id, after string) (string, time.Time, error) {
 	if at.Year() > 9999 {
 		return "", time.Time{}, ErrInvalid
 	}
-	last, err := parseKeysetCursor("account-segment:"+id+":"+stamp, cursor)
-	if err != nil {
-		return "", time.Time{}, err
+	last, ok := keys.DecodeCursor("account-segment:"+id+":"+stamp, cursor, 64)
+	if !ok {
+		return "", time.Time{}, ErrInvalid
 	}
 	return last, at, nil
 }

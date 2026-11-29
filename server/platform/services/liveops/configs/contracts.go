@@ -1,4 +1,4 @@
-package backend
+package configs
 
 import (
 	"bytes"
@@ -8,22 +8,22 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
-	"strconv"
-	"strings"
 
+	"github.com/kiroeko/astra-wanderer/server/platform/core/jsondoc"
+	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
-// ConfigDefinition is registered by trusted application code. The default, if
+// Definition is registered by trusted application code. The default, if
 // supplied, is a complete value returned when there is no valid active release.
-type ConfigDefinition struct {
+type Definition struct {
 	Key          string          `json:"key"`
 	Schema       json.RawMessage `json:"schema"`
 	DefaultValue json.RawMessage `json:"default_value,omitempty"`
 }
 
 type configContract struct {
-	definition ConfigDefinition
+	definition Definition
 	schema     *jsonschema.Schema
 }
 
@@ -31,56 +31,11 @@ type configQueryer interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
 
-// A definition can reference its own fragments and the bundled metaschemas.
-type localConfigSchemas struct{}
-
-func (localConfigSchemas) Load(url string) (any, error) {
-	return nil, fmt.Errorf("external schema reference %q", url)
-}
-
-func decodeConfigJSON(data json.RawMessage) (any, error) {
-	value, err := jsonschema.UnmarshalJSON(bytes.NewReader(data))
-	if err != nil {
-		return nil, err
-	}
-	return value, checkConfigNumbers(value)
-}
-
-// Bound exponent work before the schema validator evaluates exact rationals.
-func checkConfigNumbers(value any) error {
-	switch value := value.(type) {
-	case json.Number:
-		text := value.String()
-		if marker := strings.IndexAny(text, "Ee"); marker != -1 {
-			exponent, err := strconv.ParseInt(text[marker+1:], 10, 32)
-			if err != nil || exponent < -324 || exponent > 308 {
-				return fmt.Errorf("number exponent outside supported JSON range")
-			}
-		}
-		if _, err := value.Float64(); err != nil {
-			return fmt.Errorf("number outside supported JSON range")
-		}
-	case map[string]any:
-		for key, member := range value {
-			if err := checkConfigNumbers(member); err != nil {
-				return fmt.Errorf("field %q: %w", key, err)
-			}
-		}
-	case []any:
-		for index, member := range value {
-			if err := checkConfigNumbers(member); err != nil {
-				return fmt.Errorf("array index %d: %w", index, err)
-			}
-		}
-	}
-	return nil
-}
-
-func parseConfigContract(definition ConfigDefinition) (*configContract, error) {
-	if !ValidKey(definition.Key, 48) || len(definition.Schema) > 64<<10 {
+func parseConfigContract(definition Definition) (*configContract, error) {
+	if !keys.Valid(definition.Key, 48) || len(definition.Schema) > 64<<10 {
 		return nil, ErrInvalid
 	}
-	document, err := decodeConfigJSON(definition.Schema)
+	document, err := jsondoc.Decode(definition.Schema)
 	if err != nil {
 		return nil, err
 	}
@@ -88,13 +43,7 @@ func parseConfigContract(definition ConfigDefinition) (*configContract, error) {
 		return nil, fmt.Errorf("%w: schema must be an object", ErrInvalid)
 	}
 	url := "https://astra.invalid/configs/" + definition.Key
-	compiler := jsonschema.NewCompiler()
-	compiler.DefaultDraft(jsonschema.Draft2020)
-	compiler.UseLoader(localConfigSchemas{})
-	if err := compiler.AddResource(url, document); err != nil {
-		return nil, err
-	}
-	schema, err := compiler.Compile(url)
+	schema, err := jsondoc.Compile(url, document)
 	if err != nil {
 		return nil, err
 	}
@@ -104,10 +53,10 @@ func parseConfigContract(definition ConfigDefinition) (*configContract, error) {
 	}
 	contract := &configContract{definition: definition, schema: schema}
 	if len(definition.DefaultValue) != 0 {
-		if !validSave(definition.DefaultValue) {
+		if !validObject(definition.DefaultValue) {
 			return nil, fmt.Errorf("%w: default must be a configuration object", ErrInvalid)
 		}
-		value, err := decodeConfigJSON(definition.DefaultValue)
+		value, err := jsondoc.Decode(definition.DefaultValue)
 		if err != nil {
 			return nil, err
 		}
@@ -123,17 +72,17 @@ func parseConfigContract(definition ConfigDefinition) (*configContract, error) {
 }
 
 func (c *configContract) validate(value json.RawMessage) error {
-	doc, err := decodeConfigJSON(value)
+	doc, err := jsondoc.Decode(value)
 	if err != nil {
 		return err
 	}
 	return c.schema.Validate(doc)
 }
 
-// RegisterConfig installs one immutable definition for the database. Identical
+// Register installs one immutable definition for the database. Identical
 // registrations on additional hosts are safe. A different contract needs a new
 // key so that hosts and published content agree on its interpretation.
-func (s *Store) RegisterConfig(ctx context.Context, definition ConfigDefinition) error {
+func (s *Repository) Register(ctx context.Context, definition Definition) error {
 	contract, err := parseConfigContract(definition)
 	if err != nil {
 		return fmt.Errorf("config %q: %w", definition.Key, err)
@@ -143,7 +92,7 @@ func (s *Store) RegisterConfig(ctx context.Context, definition ConfigDefinition)
 		return err
 	}
 	digest := sha256.Sum256(encoded)
-	_, err = InTx(ctx, s, func(tx *sql.Tx) (struct{}, error) {
+	_, err = inTx(ctx, s, func(tx *sql.Tx) (struct{}, error) {
 		if err := ensureConfigContract(ctx, tx, definition.Key); err != nil {
 			return struct{}{}, err
 		}
@@ -168,7 +117,7 @@ func (s *Store) RegisterConfig(ctx context.Context, definition ConfigDefinition)
 		_, err = tx.ExecContext(ctx, `UPDATE config_contracts SET definition_hash = $1, schema_data = $2, default_data = $3
 			WHERE config_key = $4`, digest[:], string(contract.definition.Schema), defaultValue, definition.Key)
 		if err == nil {
-			err = markLive(ctx, tx, configTopic(definition.Key))
+			err = s.notify(ctx, tx, definition.Key)
 		}
 		return struct{}{}, err
 	})
@@ -186,15 +135,15 @@ func ensureConfigContract(ctx context.Context, tx *sql.Tx, key string) error {
 	return err
 }
 
-func (s *Store) configContract(ctx context.Context, query configQueryer, key string) (*configContract, error) {
+func (s *Repository) configContract(ctx context.Context, query configQueryer, key string) (*configContract, error) {
 	if cached, ok := s.configSchemas.Load(key); ok {
 		return cached.(*configContract), nil
 	}
-	definition := ConfigDefinition{Key: key}
+	definition := Definition{Key: key}
 	var schemaData, defaultData []byte
 	err := query.QueryRowContext(ctx, `SELECT schema_data, default_data FROM config_contracts
 		WHERE config_key = $1 AND schema_data IS NOT NULL`, key).Scan(&schemaData, &defaultData)
-	if IsMissing(err) {
+	if isMissing(err) {
 		// A consumer can register a definition after a free-form key was used.
 		return nil, nil
 	}
@@ -210,16 +159,16 @@ func (s *Store) configContract(ctx context.Context, query configQueryer, key str
 	return cached.(*configContract), nil
 }
 
-func (s *Store) configDefinitions(ctx context.Context) ([]ConfigDefinition, error) {
+func (s *Repository) Definitions(ctx context.Context) ([]Definition, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT config_key, schema_data, default_data FROM config_contracts
 		WHERE schema_data IS NOT NULL ORDER BY config_key`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	definitions := make([]ConfigDefinition, 0)
+	definitions := make([]Definition, 0)
 	for rows.Next() {
-		var definition ConfigDefinition
+		var definition Definition
 		var schemaData, defaultData []byte
 		if err := rows.Scan(&definition.Key, &schemaData, &defaultData); err != nil {
 			return nil, err
@@ -230,10 +179,10 @@ func (s *Store) configDefinitions(ctx context.Context) ([]ConfigDefinition, erro
 	return definitions, rows.Err()
 }
 
-func (c *configContract) defaultRelease() (ConfigRelease, error) {
+func (c *configContract) defaultRelease() (Release, error) {
 	if len(c.definition.DefaultValue) == 0 {
-		return ConfigRelease{}, ErrNotFound
+		return Release{}, ErrNotFound
 	}
-	return ConfigRelease{Key: c.definition.Key, RolloutPercent: 100, FormatVersion: 1,
+	return Release{Key: c.definition.Key, RolloutPercent: 100, FormatVersion: 1,
 		Value: slices.Clone(c.definition.DefaultValue), Default: true}, nil
 }

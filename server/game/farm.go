@@ -11,6 +11,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/game/farm"
 	"github.com/kiroeko/astra-wanderer/server/platform/backend"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/liveops/configs"
 )
 
 func FarmMode() backend.Mode {
@@ -38,7 +39,7 @@ const farmHarvestConfig = "farm-harvest"
 
 // RegisterFarmConfig declares the live balance option consumed at harvest.
 func RegisterFarmConfig(ctx context.Context, store *backend.Store) error {
-	return store.RegisterConfig(ctx, backend.ConfigDefinition{
+	return store.Configs.Register(ctx, configs.Definition{
 		Key: farmHarvestConfig,
 		Schema: json.RawMessage(`{
 			"type": "object",
@@ -144,7 +145,7 @@ func (s *Service) applyFarmAction(ctx context.Context, tx *sql.Tx, world backend
 		if now.Before(crop.ReadyAt) {
 			return FarmReceipt{}, nil, backend.ErrConflict
 		}
-		release, err := s.Store.ReadConfigTx(ctx, tx, account, farmHarvestConfig)
+		release, err := s.Store.Configs.ReadTx(ctx, tx, account, farmHarvestConfig)
 		if err != nil {
 			return FarmReceipt{}, nil, err
 		}

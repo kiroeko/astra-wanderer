@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -16,6 +15,7 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoreboards"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity/credentials"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/liveops/configs"
 )
 
 var (
@@ -27,15 +27,12 @@ var (
 )
 
 type Store struct {
+	Configs              *configs.Repository
 	Guilds               guilds.Repository
 	Scoreboards          scoreboards.Repository
 	db                   *sql.DB
 	pool                 DatabasePoolConfig
 	passwords            *credentials.Passwords
-	configSchemas        sync.Map // string config key -> *configContract
-	segmentMu            sync.RWMutex
-	segments             map[string]SegmentDefinition
-	segmentFilter        string
 	livePublisherConfig  *pgx.ConnConfig
 	livePublisherContext context.Context
 	stopLivePublishers   context.CancelFunc
@@ -111,7 +108,12 @@ func OpenPostgreSQLWithPool(ctx context.Context, dsn string, pool DatabasePoolCo
 		return nil, fmt.Errorf("connect to PostgreSQL: %w", err)
 	}
 	publisherContext, stopPublishers := context.WithCancel(context.Background())
-	return &Store{db: db, Guilds: guilds.New(db, guilds.Effects{Notify: notify, InvalidateMembership: invalidateGuildChat}), Scoreboards: scoreboards.New(db), pool: pool, passwords: credentials.NewPasswords(),
+	return &Store{db: db,
+		Configs: configs.New(db, func(ctx context.Context, tx *sql.Tx, key string) error {
+			return markLive(ctx, tx, configTopic(key))
+		}),
+		Guilds:      guilds.New(db, guilds.Effects{Notify: notify, InvalidateMembership: invalidateGuildChat}),
+		Scoreboards: scoreboards.New(db), pool: pool, passwords: credentials.NewPasswords(),
 		livePublisherConfig: config.Copy(), livePublisherContext: publisherContext, stopLivePublishers: stopPublishers,
 	}, nil
 }

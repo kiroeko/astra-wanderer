@@ -3,11 +3,13 @@ package backend
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/liveops/configs"
 )
 
 const (
-	runtimePrefix      = "/runtime/"
 	matchQueueLimit    = "matchmaking.queue_limit"
 	matchTicketSeconds = "matchmaking.ticket_seconds"
 	maxMatchQueueLimit = 4096
@@ -35,11 +37,10 @@ var runtimeCatalog = map[string]runtimeSetting{
 func (s *Store) runtimeSettings(ctx context.Context) (map[string]runtimeSetting, error) {
 	result := make(map[string]runtimeSetting, len(runtimeCatalog))
 	for key, setting := range runtimeCatalog {
-		var payload []byte
-		err := s.db.QueryRowContext(ctx, `SELECT id::text, value_data FROM config_releases
-            WHERE config_key = $1 ORDER BY effective_at DESC, id DESC LIMIT 1`, runtimePrefix+key).Scan(&setting.Revision, &payload)
+		revision, payload, err := s.Configs.RuntimeValue(ctx, key)
+		setting.Revision = revision
 		switch {
-		case IsMissing(err):
+		case errors.Is(err, configs.ErrNotFound):
 			setting.Value = setting.Default
 		case err != nil:
 			return nil, err
@@ -72,9 +73,7 @@ func (s *Store) setRuntimeSetting(ctx context.Context, user Identity, request, k
 	if err != nil {
 		return runtimeSetting{}, err
 	}
-	release, err := s.writeConfigRelease(ctx, user, request, configPublish{
-		Key: runtimePrefix + key, RolloutPercent: 100, Value: raw,
-	}, "set_runtime_setting")
+	release, err := s.publishRuntimeConfig(ctx, user, request, key, raw)
 	if err != nil {
 		return runtimeSetting{}, err
 	}

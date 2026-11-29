@@ -1,10 +1,10 @@
 package game
 
-import "github.com/kiroeko/astra-wanderer/server/platform/backend"
+import "github.com/kiroeko/astra-wanderer/server/platform/services/liveops/configs"
 
 // AccountSegments supplies the game's account audiences to each host at startup.
-func AccountSegments() []backend.SegmentDefinition {
-	return []backend.SegmentDefinition{
+func AccountSegments() []configs.SegmentDefinition {
+	return []configs.SegmentDefinition{
 		{
 			ID:          "character-owners",
 			Description: "已创建至少一个角色的玩家账号。",

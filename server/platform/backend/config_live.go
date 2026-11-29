@@ -2,62 +2,24 @@ package backend
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
-	"maps"
 	"net/http"
-	"slices"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/liveops/configs"
 )
 
 const configTopicPrefix = "config:"
+
 const maxWatchedConfigs = 16
 
 func configTopic(key string) string { return configTopicPrefix + key }
 
-// Scheduled changes wake watchers once they become effective. The queue flag,
-// release and topic revision live in PostgreSQL so any host can deliver the notice.
-func (s *Store) activateConfigNotices(ctx context.Context) error {
-	_, err := InTx(ctx, s, func(tx *sql.Tx) (struct{}, error) {
-		rows, err := tx.QueryContext(ctx, `SELECT id, config_key FROM config_releases
-			WHERE notice_pending = TRUE AND effective_at <= statement_timestamp()
-			ORDER BY effective_at, id LIMIT 128 FOR UPDATE SKIP LOCKED`)
-		if err != nil {
-			return struct{}{}, err
-		}
-		defer rows.Close()
-		var ids []int64
-		topics := make(map[string]struct{})
-		for rows.Next() {
-			var id int64
-			var key string
-			if err := rows.Scan(&id, &key); err != nil {
-				return struct{}{}, err
-			}
-			ids = append(ids, id)
-			topics[configTopic(key)] = struct{}{}
-		}
-		if err := rows.Err(); err != nil || len(ids) == 0 {
-			return struct{}{}, err
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE config_releases SET notice_pending = FALSE WHERE id = ANY($1)`, ids); err != nil {
-			return struct{}{}, err
-		}
-		for _, topic := range slices.Sorted(maps.Keys(topics)) {
-			if err := markLive(ctx, tx, topic); err != nil {
-				return struct{}{}, err
-			}
-		}
-		return struct{}{}, nil
-	})
-	return err
-}
-
 type configUpdate struct {
-	Key      string         `json:"key"`
-	Release  *ConfigRelease `json:"release"`
-	Snapshot bool           `json:"snapshot"`
+	Key      string           `json:"key"`
+	Release  *configs.Release `json:"release"`
+	Snapshot bool             `json:"snapshot"`
 }
 
 func (a *API) configUpdates(ctx context.Context, account string, keys []string, changed uint32,
@@ -67,8 +29,8 @@ func (a *API) configUpdates(ctx context.Context, account string, keys []string, 
 		if changed&(1<<index) == 0 {
 			continue
 		}
-		release, err := a.store.ReadConfig(ctx, account, key)
-		if err != nil && !errors.Is(err, ErrNotFound) {
+		release, err := a.store.Configs.Read(ctx, account, key)
+		if err != nil && !errors.Is(err, configs.ErrNotFound) {
 			return nil, err
 		}
 		update := configUpdate{Key: key, Snapshot: snapshot}

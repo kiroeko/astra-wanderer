@@ -231,19 +231,21 @@ Steam 的 `app_id` 填应用编号，`web_key` 填平台密钥，`products` 接�
 
 ## 玩法配置发布
 
-玩法通过 `Store.RegisterConfig(ctx, backend.ConfigDefinition{…})` 登记配置键、JSON Schema 和可选的完整默认值。默认使用 JSON Schema 2020-12，定义可引用自身片段和内置的元 schema。发布值与默认值沿用配置对象的大小限制，并使用 PostgreSQL JSONB 支持的数值范围。所有宿主读同一库时使用同一份登记。重复登记相同定义成功，同名不同定义会报冲突。要改变已登记键的结构，请使用新键。
+玩法通过 `store.Configs.Register(ctx, configs.Definition{…})` 登记配置键、JSON Schema 和可选的完整默认值。默认使用 JSON Schema 2020-12，定义可引用自身片段和内置的元 schema。发布值与默认值沿用配置对象的大小限制，并使用 PostgreSQL JSONB 支持的数值范围。所有宿主读同一库时使用同一份登记。重复登记相同定义成功，同名不同定义会报冲突。要改变已登记键的结构，请使用新键。
+
+发布、重置和运行设置由配置服务持久化。运营后端锁定操作者账号后，在同一事务提交配置收据、审计与适用的主题修订。定时生效记录由宿主共同处理，每次最多领取 128 条并按配置键更新修订。Redis 将已提交的修订提示转发给其他宿主，接收宿主按玩家账号从 PostgreSQL 查询适用的值。[配置服务](../../server/platform/services/liveops/configs) · [Redis 双宿主回归](../../server/platform/backend/config_redis_postgres_test.go)
 
 运营在「运营配置」选择已注册键即可查看字段要求和默认值。简单对象可逐字段输入，复杂结构可直接编辑 JSON。服务端校验发布内容及 PostgreSQL 存储后的值，错误会指出字段。通过后写入发布历史和审计。未注册的键继续接受通用 JSON 对象。
 
-玩家从 `GET /v1/configs/{key}` 读取适用的发布。玩法可调用 `Store.ReadConfig`，或在已有数据库事务内使用 `Store.ReadConfigTx`。服务端按生效时间从新到旧查找，同时检查发布的受众条件和账号的稳定灰度桶。没有适用发布或选中值不符合当前契约时返回默认值，响应带 `"default":true` 和空发布 ID。没有默认值时返回 404。运营台通过 `GET /v1/admin/config-definitions` 读取规则和默认值，需要 `configs.read`。
+玩家从 `GET /v1/configs/{key}` 读取适用的发布。玩法可调用 `store.Configs.Read`，或在已有数据库事务内使用 `store.Configs.ReadTx`。服务端按生效时间从新到旧查找，同时检查发布的受众条件和账号的稳定灰度桶。没有适用发布或选中值不符合当前契约时返回默认值，响应带 `"default":true` 和空发布 ID。没有默认值时返回 404。运营台通过 `GET /v1/admin/config-definitions` 读取规则和默认值，需要 `configs.read`。
 
 共耕农场已登记 `farm-harvest`。默认值为 `{"turnip_quantity":1}`，可发布 1 至 20 的整数。服务端在成功采收、写入库存和收据的同一个事务中取该账号的有效值。重复请求返回原收据。模拟频率仍由启动 JSON 决定。[验证用例](../../server/platform/backend/config_contracts_postgres_test.go) · [双宿主与客户端联测](../../server/scripts/test_postgresql.py)
 
 ### 玩家分群
 
-玩法在宿主启动时通过 `Store.RegisterSegments` 注册分群。规则是可信 Go 代码定义的 PostgreSQL 布尔表达式，可读取账号别名 `a`、相关玩法表和统一的 `segment_time.as_of`。外部受众可以由玩法同步到自己的表，再由规则查询。平台核对同库各宿主的规则摘要。修改规则时使用新 ID，仍在使用的发布继续由原 ID 的规则处理。当前游戏登记了已创角玩家、游客和最近七天注册的玩家。[游戏规则](../../server/game/account_segments.go)
+玩法在宿主启动时通过 `store.Configs.RegisterSegments` 注册分群。规则是可信 Go 代码定义的 PostgreSQL 布尔表达式，可读取账号别名 `a`、相关玩法表和统一的 `segment_time.as_of`。外部受众可以由玩法同步到自己的表，再由规则查询。平台核对同库各宿主的规则摘要。修改规则时使用新 ID，仍在使用的发布继续由原 ID 的规则处理。当前游戏登记了已创角玩家、游客和最近七天注册的玩家。[游戏规则](../../server/game/account_segments.go)
 
-分群候选为当前可用的玩家账号。人数、单账号判定和成员目录都直接读取 PostgreSQL。成员分页按账号 ID 续读，并在游标中保持首屏的时间基准。后续页仍读取当前成员状态。可信 Go 可用 `ForEachSegmentBatch` 逐批处理，回调在数据库查询完成后运行。
+分群候选为当前可用的玩家账号。人数、单账号判定和成员目录都直接读取 PostgreSQL。成员分页按账号 ID 续读，并在游标中保持首屏的时间基准。后续页仍读取当前成员状态。可信 Go 可用 `store.Configs.ForEachSegmentBatch` 逐批处理，回调在数据库查询完成后运行。
 
 | 运营入口 | 权限和返回值 |
 | --- | --- |

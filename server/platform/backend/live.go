@@ -201,7 +201,7 @@ func (a *API) refreshLive(ctx context.Context, selected map[string]struct{}, tim
 	}
 	var noticesErr error
 	if configsWatched {
-		noticesErr = a.store.activateConfigNotices(ctx)
+		noticesErr = a.store.Configs.ActivateDue(ctx)
 	}
 	if err := a.store.liveVersions(ctx, topics); err != nil {
 		return true, errors.Join(noticesErr, controlErr, err)

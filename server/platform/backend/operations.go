@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/kiroeko/astra-wanderer/server/platform/core/jsondoc"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
@@ -214,19 +215,13 @@ func compileOperationSchema(id string, raw []byte) (*jsonschema.Schema, error) {
 	if len(raw) > 32<<10 || !validOperationJSON(raw) {
 		return nil, ErrInvalid
 	}
-	document, err := decodeConfigJSON(raw)
+	document, err := jsondoc.Decode(raw)
 	object, isObject := document.(map[string]any)
 	if err != nil || !isObject || object["type"] != "object" || object["additionalProperties"] != false {
 		return nil, ErrInvalid
 	}
 	url := "https://astra.invalid/operations/" + id
-	compiler := jsonschema.NewCompiler()
-	compiler.DefaultDraft(jsonschema.Draft2020)
-	compiler.UseLoader(localConfigSchemas{})
-	if err := compiler.AddResource(url, document); err != nil {
-		return nil, err
-	}
-	return compiler.Compile(url)
+	return jsondoc.Compile(url, document)
 }
 
 func validOperationJSON(raw []byte) bool {
@@ -237,7 +232,7 @@ func (operation *registeredOperation) decodeInput(raw []byte) (any, error) {
 	if len(raw) > maxJSONBodyBytes || !validOperationJSON(raw) {
 		return nil, ErrInvalid
 	}
-	document, err := decodeConfigJSON(raw)
+	document, err := jsondoc.Decode(raw)
 	if err != nil || operation.schema.Validate(document) != nil {
 		return nil, ErrInvalid
 	}

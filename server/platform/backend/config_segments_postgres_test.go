@@ -14,6 +14,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/liveops/configs"
 )
 
 func TestPostgresTargetedConfigRolloutAndFallback(t *testing.T) {
@@ -22,7 +24,7 @@ func TestPostgresTargetedConfigRolloutAndFallback(t *testing.T) {
 	actor := postgresConfigOperator(t, entry)
 	segment := configGuestSegment()
 	for _, store := range []*Store{entry, worker} {
-		if err := store.RegisterSegments(ctx, []SegmentDefinition{segment}); err != nil {
+		if err := store.Configs.RegisterSegments(ctx, []configs.SegmentDefinition{segment}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -48,20 +50,20 @@ func TestPostgresTargetedConfigRolloutAndFallback(t *testing.T) {
 	if rollout == 0 {
 		t.Fatal("could not create a rollout fixture with distinct buckets")
 	}
-	global, err := entry.publishConfig(ctx, actor, "global", configPublish{
+	global, err := entry.publishConfig(ctx, actor, "global", configs.Publication{
 		Key: key, RolloutPercent: 100, Value: json.RawMessage(`{"global":true}`),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	input := configPublish{Key: key, SegmentID: segment.ID, RolloutPercent: rollout, Value: json.RawMessage(`{"guest":true}`)}
+	input := configs.Publication{Key: key, SegmentID: segment.ID, RolloutPercent: rollout, Value: json.RawMessage(`{"guest":true}`)}
 	targeted, err := entry.publishConfig(ctx, actor, "targeted", input)
 	if err != nil || targeted.SegmentID != segment.ID {
 		t.Fatalf("published targeted config: %+v, %v", targeted, err)
 	}
 	assertEffective := func(store *Store, account, want string) {
 		t.Helper()
-		actual, err := store.ReadConfig(ctx, account, key)
+		actual, err := store.Configs.Read(ctx, account, key)
 		if err != nil || actual.ID != want || actual.SegmentID != "" {
 			t.Fatalf("unexpected effective release for %s: %+v, %v", account, actual, err)
 		}
@@ -72,8 +74,8 @@ func TestPostgresTargetedConfigRolloutAndFallback(t *testing.T) {
 		assertEffective(store, registered.ID, global.ID)
 	}
 	assertEffective(unregistered, inside.ID, global.ID)
-	resolved, err := InTx(ctx, worker, func(tx *sql.Tx) (ConfigRelease, error) {
-		return worker.ReadConfigTx(ctx, tx, inside.ID, key)
+	resolved, err := InTx(ctx, worker, func(tx *sql.Tx) (configs.Release, error) {
+		return worker.Configs.ReadTx(ctx, tx, inside.ID, key)
 	})
 	if err != nil || resolved.ID != targeted.ID || resolved.SegmentID != "" {
 		t.Fatalf("gameplay transaction did not resolve the proper projection: %+v, %v", resolved, err)
@@ -81,22 +83,22 @@ func TestPostgresTargetedConfigRolloutAndFallback(t *testing.T) {
 	if saved, err := unregistered.publishConfig(ctx, actor, "targeted", input); err != nil || saved.ID != targeted.ID || saved.SegmentID != segment.ID {
 		t.Fatalf("retry without local registration lost its original committed result: %+v, %v", saved, err)
 	}
-	if _, err := unregistered.publishConfig(ctx, actor, "unknown-here", input); !errors.Is(err, ErrInvalid) {
+	if _, err := unregistered.publishConfig(ctx, actor, "unknown-here", input); !errors.Is(err, configs.ErrInvalid) {
 		t.Fatalf("host lacking the audience accepted a new release: %v", err)
 	}
 	changed := input
 	changed.SegmentID = ""
-	if _, err := worker.publishConfig(ctx, actor, "targeted", changed); !errors.Is(err, ErrConflict) {
+	if _, err := worker.publishConfig(ctx, actor, "targeted", changed); !errors.Is(err, configs.ErrConflict) {
 		t.Fatalf("changing the audience reused an existing request key: %v", err)
 	}
-	if _, err := worker.writeConfigRelease(ctx, actor, "runtime-targeted", configPublish{
-		Key: runtimePrefix + matchTicketSeconds, SegmentID: segment.ID, RolloutPercent: 100, Value: json.RawMessage(`{"value":91}`),
-	}, "set_runtime_setting"); !errors.Is(err, ErrInvalid) {
+	if _, err := worker.publishConfig(ctx, actor, "runtime-targeted", configs.Publication{
+		Key: configs.RuntimePrefix + matchTicketSeconds, SegmentID: segment.ID, RolloutPercent: 100, Value: json.RawMessage(`{"value":91}`),
+	}); !errors.Is(err, configs.ErrInvalid) {
 		t.Fatalf("runtime settings accepted an audience: %v", err)
 	}
 
 	operator := roomTestSession(t, ctx, worker, Operator, "operator")
-	var history []ConfigRelease
+	var history []configs.Release
 	roomTestRequest(t, ctx, host, http.MethodGet, "/v1/admin/configs", operator.AccessToken, "", http.StatusOK, &history)
 	var found bool
 	for _, release := range history {
@@ -122,19 +124,19 @@ func TestPostgresTargetedConfigRolloutAndFallback(t *testing.T) {
 		t.Fatalf("wrong player config page projection: %+v", page.Items)
 	}
 
-	broken := SegmentDefinition{
+	broken := configs.SegmentDefinition{
 		ID: "config-broken-" + strings.ToLower(rand.Text()), Description: "Rule error fixture",
 		Predicate: "1 / (length(a.display_name) - length(a.display_name)) = 0",
 	}
-	if err := entry.RegisterSegments(ctx, []SegmentDefinition{broken}); err != nil {
+	if err := entry.Configs.RegisterSegments(ctx, []configs.SegmentDefinition{broken}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := entry.publishConfig(ctx, actor, "faulty-rule", configPublish{
+	if _, err := entry.publishConfig(ctx, actor, "faulty-rule", configs.Publication{
 		Key: key, SegmentID: broken.ID, RolloutPercent: 100, Value: json.RawMessage(`{"broken":true}`),
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := entry.ReadConfig(ctx, inside.ID, key); SQLState(err) != "22012" {
+	if _, err := entry.Configs.Read(ctx, inside.ID, key); SQLState(err) != "22012" {
 		t.Fatalf("rule evaluation error was masked as a fallback: %v", err)
 	}
 }
@@ -146,17 +148,17 @@ func TestPostgresScheduledTargetedConfigStreamAndReset(t *testing.T) {
 	actor := postgresConfigOperator(t, entry)
 	segment := configGuestSegment()
 	for _, store := range []*Store{entry, worker} {
-		if err := store.RegisterSegments(ctx, []SegmentDefinition{segment}); err != nil {
+		if err := store.Configs.RegisterSegments(ctx, []configs.SegmentDefinition{segment}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	key := rand.Text()
-	if err := entry.RegisterConfig(ctx, ConfigDefinition{
+	if err := entry.Configs.Register(ctx, configs.Definition{
 		Key: key, Schema: json.RawMessage(`{"type":"object"}`), DefaultValue: json.RawMessage(`{"default":true}`),
 	}); err != nil {
 		t.Fatal(err)
 	}
-	global, err := entry.publishConfig(ctx, actor, "initial", configPublish{
+	global, err := entry.publishConfig(ctx, actor, "initial", configs.Publication{
 		Key: key, RolloutPercent: 100, Value: json.RawMessage(`{"global":true}`),
 	})
 	if err != nil {
@@ -166,7 +168,7 @@ func TestPostgresScheduledTargetedConfigStreamAndReset(t *testing.T) {
 	if err := entry.db.QueryRowContext(ctx, `SELECT statement_timestamp() + INTERVAL '1 hour'`).Scan(&future); err != nil {
 		t.Fatal(err)
 	}
-	scheduledInput := configPublish{Key: key, SegmentID: segment.ID, RolloutPercent: 100, EffectiveAt: &future,
+	scheduledInput := configs.Publication{Key: key, SegmentID: segment.ID, RolloutPercent: 100, EffectiveAt: &future,
 		Value: json.RawMessage(`{"guest_only":true}`)}
 	scheduled, err := entry.publishConfig(ctx, actor, "scheduled-segment", scheduledInput)
 	if err != nil {
@@ -222,7 +224,7 @@ func TestPostgresScheduledTargetedConfigStreamAndReset(t *testing.T) {
 	if _, err := entry.upgradeGuest(ctx, guest.Identity, guestKey, strings.ToLower(rand.Text())+"@example.test", rand.Text()); err != nil {
 		t.Fatal(err)
 	}
-	var current ConfigRelease
+	var current configs.Release
 	roomTestRequest(t, ctx, host, http.MethodGet, "/v1/configs/"+key, guest.AccessToken, "", http.StatusOK, &current)
 	if current.ID != global.ID || current.SegmentID != "" {
 		t.Fatalf("next fetch did not resolve the changed membership: %+v", current)
@@ -246,13 +248,13 @@ func TestPostgresScheduledTargetedConfigStreamAndReset(t *testing.T) {
 	expect(registeredStream, "", false, true)
 	remainingGuest := startGuestFixture(t, ctx, host, guestTestKey(), "Still a guest")
 	for _, account := range []Session{guest, registered, remainingGuest} {
-		release, err := worker.ReadConfig(ctx, account.ID, key)
+		release, err := worker.Configs.Read(ctx, account.ID, key)
 		if err != nil || !release.Default || release.ID != "" {
 			t.Fatalf("reset left an effective published release: %+v (%v)", release, err)
 		}
 	}
 }
 
-func configGuestSegment() SegmentDefinition {
-	return SegmentDefinition{ID: "config-guests-" + strings.ToLower(rand.Text()), Description: "Guests", Predicate: "a.guest"}
+func configGuestSegment() configs.SegmentDefinition {
+	return configs.SegmentDefinition{ID: "config-guests-" + strings.ToLower(rand.Text()), Description: "Guests", Predicate: "a.guest"}
 }

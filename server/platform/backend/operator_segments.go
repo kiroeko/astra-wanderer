@@ -3,6 +3,8 @@ package backend
 import (
 	"net/http"
 	"slices"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/liveops/configs"
 )
 
 func (a *API) registerOperatorSegments() {
@@ -18,15 +20,15 @@ func (a *API) operatorSegmentCatalog(w http.ResponseWriter, r *http.Request, _ I
 		return ErrInvalid
 	}
 	return Respond(w, struct {
-		Segments []SegmentInfo `json:"segments"`
-	}{a.store.ListSegments()}, nil)
+		Segments []configs.SegmentInfo `json:"segments"`
+	}{a.store.Configs.ListSegments()}, nil)
 }
 
 func (a *API) operatorSegmentCount(w http.ResponseWriter, r *http.Request, _ Identity) error {
 	if r.URL.RawQuery != "" {
 		return ErrInvalid
 	}
-	count, err := a.store.SegmentCount(r.Context(), r.PathValue("id"))
+	count, err := a.store.Configs.SegmentCount(r.Context(), r.PathValue("id"))
 	return Respond(w, count, err)
 }
 
@@ -43,6 +45,6 @@ func (a *API) operatorSegmentMembers(w http.ResponseWriter, r *http.Request, act
 	if err != nil {
 		return err
 	}
-	page, err := a.store.SegmentMembers(ctx, r.PathValue("id"), query.Get("after"), limit)
+	page, err := a.store.Configs.SegmentMembers(ctx, r.PathValue("id"), query.Get("after"), limit)
 	return Respond(w, page, err)
 }
