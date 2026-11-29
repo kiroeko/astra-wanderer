@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -73,6 +74,9 @@ func prepareRecoveryDirectory(t *testing.T, ctx context.Context, commit func(con
 	old, _, wire := lateRoomTestHost(t, ctx, store, key, mode, "", nil)
 	left, _, leftWire := lateRoomTestHost(t, ctx, store, key, mode, "", nil)
 	right, _, rightWire := lateRoomTestHost(t, ctx, store, key, mode, "", nil)
+	for _, host := range []*Rooms{old, left, right} {
+		setRecoveryTestFingerprint(t, ctx, host, strings.Repeat("a", 64))
+	}
 	f := recoveryDirectoryFixture{store: store, old: old, left: left, right: right, requestKey: rand.Text(), options: mode.Options,
 		wires: map[*Rooms]*lateRoomWire{old: wire, left: leftWire, right: rightWire}}
 	for index := range f.players {
@@ -108,6 +112,15 @@ func prepareRecoveryDirectory(t *testing.T, ctx context.Context, commit func(con
 		t.Fatal(err)
 	}
 	return f
+}
+
+func setRecoveryTestFingerprint(t *testing.T, ctx context.Context, host *Rooms, fingerprint string) {
+	t.Helper()
+	if _, err := host.directory.store.db.ExecContext(ctx, `UPDATE room_hosts SET mode_fingerprints = jsonb_build_object('recovery', $1::text)
+		WHERE id = $2`, fingerprint, host.node.ID); err != nil {
+		t.Fatal(err)
+	}
+	host.directory.modeFingerprints["recovery"] = fingerprint
 }
 
 func expireRecoveryHost(t *testing.T, ctx context.Context, f recoveryDirectoryFixture, rooms *Rooms) {
@@ -486,5 +499,91 @@ func TestPostgresRoomCheckpointRetriesAnAbandonedPreparation(t *testing.T) {
 		if placed := f.left.placements[character.ID]; placed.room == nil || placed.access.Session != f.players[i].SessionID {
 			t.Fatalf("local recovery lost the exact access binding for %s", character.ID)
 		}
+	}
+}
+
+func TestPostgresRoomCheckpointFencesReleaseAcrossStaging(t *testing.T) {
+	ctx, stop := context.WithTimeout(t.Context(), 12*time.Second)
+	defer stop()
+	f := prepareRecoveryDirectory(t, ctx, nil)
+	previous, next := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	setRecoveryTestFingerprint(t, ctx, f.right, next)
+	expireRecoveryHost(t, ctx, f, f.old)
+
+	assertCandidates := func(host *Rooms, want bool) {
+		t.Helper()
+		found, err := host.directory.recoveryCandidates(ctx, "")
+		if err != nil || slices.Contains(found, f.room.ID) != want {
+			t.Fatalf("release %s scanned candidate %s: %v, error %v", host.directory.modeFingerprints[f.room.Mode], f.room.ID, found, err)
+		}
+	}
+	assertCandidates(f.left, true)
+	assertCandidates(f.right, false)
+	if _, err := f.right.directory.loadRecoveryCandidate(ctx, f.room.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("incompatible release loaded a checkpoint: %v", err)
+	}
+	candidate, err := f.left.directory.loadRecoveryCandidate(ctx, f.room.ID)
+	if err != nil || candidate.fingerprint != previous {
+		t.Fatalf("checkpoint lost the release captured by its authority: %q %v", candidate.fingerprint, err)
+	}
+	if _, err := f.right.directory.claimRecovery(ctx, candidate, rand.Text()); !errors.Is(err, ErrConflict) {
+		t.Fatalf("incompatible release acquired the expired room: %v", err)
+	}
+	forged := candidate
+	forged.fingerprint = next
+	if _, err := f.right.directory.claimRecovery(ctx, forged, rand.Text()); !errors.Is(err, ErrConflict) {
+		t.Fatalf("a stale candidate could change the durable release: %v", err)
+	}
+	claim, err := f.left.directory.claimRecovery(ctx, candidate, rand.Text())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Change the published contract while the staged process still has the
+	// original configuration in memory. Both must match before publication.
+	if _, err := f.store.db.ExecContext(ctx, `UPDATE room_hosts SET mode_fingerprints = jsonb_build_object('recovery', $1::text)
+		WHERE id = $2`, next, f.left.node.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.reconstruct(f.left, func(room *netcode.Room) error {
+		return f.left.directory.completeRecovery(ctx, claim, room)
+	}); !errors.Is(err, roomdirectory.ErrUnavailable) {
+		t.Fatalf("a different release advertised a staged checkpoint: %v", err)
+	}
+	assertDirectoryAuthority(t, ctx, f, nil)
+	if _, err := f.store.db.ExecContext(ctx, `UPDATE hosted_rooms SET recovery_claim_until = clock_timestamp() - INTERVAL '1 second'
+		WHERE id = $1`, f.room.ID); err != nil {
+		t.Fatal(err)
+	}
+	assertCandidates(f.right, false)
+	if _, err := f.right.directory.loadRecoveryCandidate(ctx, f.room.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("abandoned preparation inherited the wrong release: %v", err)
+	}
+
+	setRecoveryTestFingerprint(t, ctx, f.left, previous)
+	assertCandidates(f.left, true)
+	if err := f.left.restoreExpiredRooms(ctx); err != nil {
+		t.Fatal(err)
+	}
+	assertDirectoryAuthority(t, ctx, f, f.left)
+}
+
+func TestPostgresSchemaRejectsMissingModeFingerprints(t *testing.T) {
+	store := testPostgresStore(t)
+	ctx, stop := context.WithTimeout(t.Context(), 10*time.Second)
+	defer stop()
+	if _, err := store.db.ExecContext(ctx, `ALTER TABLE room_hosts RENAME COLUMN mode_fingerprints TO test_withheld_mode_fingerprints`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		restore, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if _, err := store.db.ExecContext(restore, `ALTER TABLE room_hosts RENAME COLUMN test_withheld_mode_fingerprints TO mode_fingerprints`); err != nil {
+			t.Error(err)
+		}
+	})
+	err := store.CheckSchema(ctx)
+	if err == nil || SQLState(err) != "42703" || !strings.Contains(err.Error(), "check host placement schema") ||
+		!strings.Contains(err.Error(), "mode_fingerprints") {
+		t.Fatalf("unexpected v1 startup schema check result: %v", err)
 	}
 }

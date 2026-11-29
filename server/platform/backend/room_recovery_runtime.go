@@ -97,11 +97,17 @@ func (r *Rooms) restoreExpiredRooms(ctx context.Context) error {
 
 func (d *roomDirectory) recoveryCandidates(ctx context.Context, after string) ([]string, error) {
 	modes := slices.Sorted(maps.Keys(d.recoveryModes))
+	fingerprints := make([]string, len(modes))
+	for i, mode := range modes {
+		fingerprints[i] = d.modeFingerprints[mode]
+	}
 	rows, err := d.store.db.QueryContext(ctx, `SELECT r.id FROM hosted_rooms r JOIN room_hosts h ON r.host_id = h.id
 		JOIN hosted_room_checkpoints cp ON cp.room_id = r.id AND cp.holder_incarnation = h.incarnation
-		WHERE r.checkpoint_enabled AND r.mode_key = ANY($1) AND `+eligibleRecoverySource+`
+		JOIN unnest($1::text[], $5::text[]) AS supported(mode_key, fingerprint)
+			ON supported.mode_key = r.mode_key AND supported.fingerprint = cp.mode_fingerprint
+		WHERE r.checkpoint_enabled AND `+eligibleRecoverySource+`
 		AND cp.recover_until > clock_timestamp() AND `+recentRecoveryImage+`
-		ORDER BY (r.id <= $3), r.id LIMIT $4`, modes, checkpointLeaseLagSeconds, after, checkpointRestoreBatch)
+		ORDER BY (r.id <= $3), r.id LIMIT $4`, modes, checkpointLeaseLagSeconds, after, checkpointRestoreBatch, fingerprints)
 	if err != nil {
 		return nil, err
 	}
@@ -127,6 +133,9 @@ func (r *Rooms) restoreRoom(ctx context.Context, candidate retainedRoomCheckpoin
 	mode, exists := r.modes[candidate.mode]
 	if !exists || mode.Options.Recovery == nil || r.directory.recoveryModes[mode.Key] == "" {
 		return ErrInvalid
+	}
+	if candidate.fingerprint != r.directory.modeFingerprints[mode.Key] {
+		return ErrConflict
 	}
 	if !r.admitMu.TryLock() {
 		return netcode.ErrRoomBusy

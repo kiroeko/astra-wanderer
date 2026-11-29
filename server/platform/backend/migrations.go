@@ -111,14 +111,14 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 			LEFT JOIN online_notification_deliveries d ON d.subscription_id = s.id LIMIT 0`},
 		{"announcements", `SELECT id, created_by, request_key, audience, account_id, title, body,
 			delivered, created_at, cursor_at, cursor_id, completed_at FROM announcements LIMIT 0`},
-		{"host placement", `SELECT role, placement_paused, region, mode_keys, max_rooms, max_connections,
+		{"host placement", `SELECT role, placement_paused, region, mode_keys, mode_fingerprints, max_rooms, max_connections,
 			connections, cpu_percent, memory_percent, load_high FROM room_hosts LIMIT 0`},
 		{"mode admission", `SELECT mode_key, paused, changed_at FROM mode_admission LIMIT 0`},
 		{"durable room passages", `SELECT source_epoch, source_actor, target_epoch, host_incarnation, access_generation,
 			reservation_expires, retained_until, committed_at FROM room_passages LIMIT 0`},
 		{"room directory labels", `SELECT labels FROM hosted_rooms LIMIT 0`},
 		{"room authority checkpoints", `SELECT r.checkpoint_enabled, r.match_room, r.recovery_ready, r.recovery_claim, r.recovery_claim_until, s.access_generation,
-			s.access_session_id, cp.holder_incarnation, cp.room_epoch, cp.tick, cp.digest, cp.checkpoint, cp.recover_until FROM hosted_rooms r
+			s.access_session_id, cp.holder_incarnation, cp.mode_fingerprint, cp.room_epoch, cp.tick, cp.digest, cp.checkpoint, cp.recover_until FROM hosted_rooms r
 			LEFT JOIN hosted_seats s ON s.room_id = r.id LEFT JOIN hosted_room_checkpoints cp ON cp.room_id = r.id LIMIT 0`},
 		{"analytics", `SELECT e.sequence, e.event_key, e.mode_key, e.room_id, e.account_id, e.properties, e.recorded_at
 			FROM analytics_events e JOIN analytics_event_kinds k ON k.kind = e.kind LIMIT 0`},

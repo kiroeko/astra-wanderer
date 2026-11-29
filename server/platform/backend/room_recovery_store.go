@@ -34,6 +34,7 @@ const hostRetainsCheckpoints = `EXISTS (SELECT 1 FROM hosted_rooms r WHERE r.hos
 type retainedRoomCheckpoint struct {
 	matchRoom                       bool
 	room, mode, source, incarnation string
+	fingerprint                     string
 	data                            []byte
 	digest                          [sha256.Size]byte
 	view                            roomdirectory.RoomView
@@ -44,6 +45,7 @@ type retainedRoomCheckpoint struct {
 
 type roomRecoveryClaim struct {
 	room, token string
+	fingerprint string
 	digest      [sha256.Size]byte
 }
 
@@ -114,12 +116,15 @@ func (d *roomDirectory) saveCheckpoint(ctx context.Context, data []byte) error {
 // The caller has locked the live host generation and its room directory row.
 func saveRoomCheckpoint(ctx context.Context, tx *sql.Tx, image roomCheckpointImage, host, incarnation string) error {
 	result, err := tx.ExecContext(ctx, `INSERT INTO hosted_room_checkpoints
-		(room_id, holder_incarnation, room_epoch, tick, digest, checkpoint, recover_until)
-		SELECT $1, h.incarnation, $3, $4, $5, $6, clock_timestamp() + $7 * INTERVAL '1 second'
-		FROM room_hosts h WHERE h.id = $2 AND h.incarnation = $8 AND h.lease_until > clock_timestamp()
+		(room_id, holder_incarnation, mode_fingerprint, room_epoch, tick, digest, checkpoint, recover_until)
+		SELECT r.id, h.incarnation, COALESCE(h.mode_fingerprints ->> r.mode_key, ''), $3, $4, $5, $6,
+			clock_timestamp() + $7 * INTERVAL '1 second'
+		FROM hosted_rooms r JOIN room_hosts h ON h.id = r.host_id
+		WHERE r.id = $1 AND h.id = $2 AND h.incarnation = $8 AND h.lease_until > clock_timestamp()
 		ON CONFLICT (room_id) DO UPDATE SET tick = EXCLUDED.tick, digest = EXCLUDED.digest,
 		checkpoint = EXCLUDED.checkpoint, recover_until = EXCLUDED.recover_until
 		WHERE hosted_room_checkpoints.holder_incarnation = EXCLUDED.holder_incarnation
+		AND hosted_room_checkpoints.mode_fingerprint = EXCLUDED.mode_fingerprint
 		AND hosted_room_checkpoints.room_epoch = EXCLUDED.room_epoch AND hosted_room_checkpoints.tick < EXCLUDED.tick`,
 		image.Room, host, image.Epoch, image.Tick, image.digest[:], image.data,
 		int64(checkpointRecoveryWindow/time.Second), incarnation)
@@ -131,8 +136,10 @@ func saveRoomCheckpoint(ctx context.Context, tx *sql.Tx, image roomCheckpointIma
 		return err
 	}
 	var previous []byte
-	if err := tx.QueryRowContext(ctx, `SELECT cp.digest FROM hosted_room_checkpoints cp JOIN room_hosts h ON h.id = $2
-		WHERE cp.room_id = $1 AND cp.holder_incarnation = $3 AND h.incarnation = $3
+	if err := tx.QueryRowContext(ctx, `SELECT cp.digest FROM hosted_room_checkpoints cp
+		JOIN hosted_rooms r ON r.id = cp.room_id JOIN room_hosts h ON h.id = r.host_id
+		WHERE cp.room_id = $1 AND h.id = $2 AND h.incarnation = $3 AND cp.holder_incarnation = h.incarnation
+		AND cp.mode_fingerprint = COALESCE(h.mode_fingerprints ->> r.mode_key, '')
 		AND h.lease_until > clock_timestamp() AND cp.recover_until > clock_timestamp()`, image.Room, host, incarnation).Scan(&previous); err != nil {
 		return recoveryOwnershipError(err)
 	}
@@ -158,13 +165,17 @@ func lockRecoveryHost(ctx context.Context, tx *sql.Tx, id, incarnation string, c
 func (d *roomDirectory) loadRecoveryCandidate(ctx context.Context, id string) (retainedRoomCheckpoint, error) {
 	var candidate retainedRoomCheckpoint
 	var digest, snapshot, original []byte
-	err := d.store.db.QueryRowContext(ctx, `SELECT r.id, r.mode_key, h.id, h.incarnation, cp.checkpoint, cp.digest,
+	fingerprints, err := json.Marshal(d.modeFingerprints)
+	if err != nil {
+		return retainedRoomCheckpoint{}, err
+	}
+	err = d.store.db.QueryRowContext(ctx, `SELECT r.id, r.mode_key, h.id, h.incarnation, cp.mode_fingerprint, cp.checkpoint, cp.digest,
 		r.snapshot, COALESCE(r.request_id,''), COALESCE(r.create_request,'null'::jsonb), r.match_room, cp.recover_until
 		FROM hosted_rooms r JOIN room_hosts h ON r.host_id = h.id
 		JOIN hosted_room_checkpoints cp ON cp.room_id = r.id AND cp.holder_incarnation = h.incarnation
 		WHERE r.id = $1 AND r.checkpoint_enabled AND `+eligibleRecoverySource+` AND cp.recover_until > clock_timestamp()
-		AND `+recentRecoveryImage, id, checkpointLeaseLagSeconds).
-		Scan(&candidate.room, &candidate.mode, &candidate.source, &candidate.incarnation, &candidate.data, &digest,
+		AND cp.mode_fingerprint = COALESCE($3::jsonb ->> r.mode_key, '') AND `+recentRecoveryImage, id, checkpointLeaseLagSeconds, string(fingerprints)).
+		Scan(&candidate.room, &candidate.mode, &candidate.source, &candidate.incarnation, &candidate.fingerprint, &candidate.data, &digest,
 			&snapshot, &candidate.requestKey, &original, &candidate.matchRoom, &candidate.recoverUntil)
 	if IsMissing(err) {
 		return retainedRoomCheckpoint{}, ErrNotFound
@@ -209,6 +220,9 @@ func (d *roomDirectory) claimRecovery(ctx context.Context, candidate retainedRoo
 	if candidate.digest != sha256.Sum256(candidate.data) || len(token) != 26 || !ValidKey(token, 26) {
 		return roomRecoveryClaim{}, ErrInvalid
 	}
+	if candidate.fingerprint != d.modeFingerprints[candidate.mode] {
+		return roomRecoveryClaim{}, ErrConflict
+	}
 	identity, err := netcode.InspectRecoveryCheckpoint(candidate.data)
 	if err != nil || identity.Room != candidate.room || len(identity.Principals) == 0 || d.recoveryModes[candidate.mode] != identity.Ruleset {
 		return roomRecoveryClaim{}, ErrInvalid
@@ -224,16 +238,18 @@ func (d *roomDirectory) claimRecovery(ctx context.Context, candidate retainedRoo
 		var lease time.Time
 		var capacity int
 		if err := tx.QueryRowContext(ctx, `SELECT lease_until, max_rooms FROM room_hosts WHERE id = $1 AND incarnation = $2
+			AND COALESCE(mode_fingerprints ->> $3::text, '') = $4
 			AND lease_until > clock_timestamp() AND accepts_rooms AND NOT placement_paused AND NOT load_high AND role <> 'matchmaker'`,
-			d.node.ID, d.incarnation).Scan(&lease, &capacity); err != nil {
+			d.node.ID, d.incarnation, candidate.mode, candidate.fingerprint).Scan(&lease, &capacity); err != nil {
 			return roomRecoveryClaim{}, recoveryOwnershipError(err)
 		}
-		claim := roomRecoveryClaim{room: candidate.room, token: token, digest: candidate.digest}
+		claim := roomRecoveryClaim{room: candidate.room, token: token, fingerprint: candidate.fingerprint, digest: candidate.digest}
 		var existing bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM hosted_rooms r JOIN hosted_room_checkpoints cp ON cp.room_id = r.id
 			WHERE r.id = $1 AND r.host_id = $2 AND r.recovery_claim = $3 AND cp.holder_incarnation = $4 AND cp.digest = $5
-			AND cp.recover_until > clock_timestamp() AND (r.recovery_ready OR r.recovery_claim_until > clock_timestamp()))`,
-			candidate.room, d.node.ID, token, d.incarnation, candidate.digest[:]).Scan(&existing); err != nil {
+			AND cp.mode_fingerprint = $6 AND cp.recover_until > clock_timestamp()
+			AND (r.recovery_ready OR r.recovery_claim_until > clock_timestamp()))`,
+			candidate.room, d.node.ID, token, d.incarnation, candidate.digest[:], candidate.fingerprint).Scan(&existing); err != nil {
 			return roomRecoveryClaim{}, err
 		}
 		if existing {
@@ -277,9 +293,9 @@ func (d *roomDirectory) checkRecoveryCandidate(ctx context.Context, tx *sql.Tx, 
 		JOIN hosted_room_checkpoints cp ON cp.room_id = r.id AND cp.holder_incarnation = h.incarnation
 		WHERE r.id = $1 AND r.mode_key = $2 AND r.checkpoint_enabled AND h.id = $3 AND h.incarnation = $4
 		AND `+eligibleRecoverySource+` AND cp.recover_until > clock_timestamp()
-		AND cp.room_epoch = $5 AND cp.tick = $6 AND cp.digest = $7
+		AND cp.room_epoch = $5 AND cp.tick = $6 AND cp.digest = $7 AND cp.mode_fingerprint = $9
 		AND (NOT r.recovery_ready OR cp.recover_until >= h.lease_until + $8 * INTERVAL '1 second') FOR UPDATE OF r, cp`,
-		candidate.room, candidate.mode, candidate.source, candidate.incarnation, identity.Epoch, identity.Tick, candidate.digest[:], checkpointLeaseLagSeconds).Scan(&owner)
+		candidate.room, candidate.mode, candidate.source, candidate.incarnation, identity.Epoch, identity.Tick, candidate.digest[:], checkpointLeaseLagSeconds, candidate.fingerprint).Scan(&owner)
 	if IsMissing(err) {
 		return ErrConflict
 	}
@@ -322,13 +338,15 @@ func (d *roomDirectory) publishRecovery(ctx context.Context, claim roomRecoveryC
 		}
 		var owner, mode string
 		var published bool
-		if err := tx.QueryRowContext(ctx, `SELECT owner_id, mode_key, recovery_ready FROM hosted_rooms
-			WHERE id = $1 AND host_id = $2 AND recovery_claim = $3
-			AND (recovery_ready OR recovery_claim_until > clock_timestamp()) FOR UPDATE`, claim.room, d.node.ID, claim.token).
-			Scan(&owner, &mode, &published); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT r.owner_id, r.mode_key, r.recovery_ready
+			FROM hosted_rooms r JOIN room_hosts h ON h.id = r.host_id
+			WHERE r.id = $1 AND h.id = $2 AND r.recovery_claim = $3
+			AND COALESCE(h.mode_fingerprints ->> r.mode_key, '') = $4
+			AND (r.recovery_ready OR r.recovery_claim_until > clock_timestamp()) FOR UPDATE OF r`,
+			claim.room, d.node.ID, claim.token, claim.fingerprint).Scan(&owner, &mode, &published); err != nil {
 			return struct{}{}, recoveryOwnershipError(err)
 		}
-		if d.recoveryModes[mode] == "" {
+		if d.recoveryModes[mode] == "" || d.modeFingerprints[mode] != claim.fingerprint {
 			return struct{}{}, ErrInvalid
 		}
 		if published {
@@ -336,8 +354,8 @@ func (d *roomDirectory) publishRecovery(ctx context.Context, claim roomRecoveryC
 		}
 		var data []byte
 		if err := tx.QueryRowContext(ctx, `SELECT checkpoint FROM hosted_room_checkpoints WHERE room_id = $1
-			AND holder_incarnation = $2 AND digest = $3 AND recover_until > clock_timestamp() FOR UPDATE`,
-			claim.room, d.incarnation, claim.digest[:]).Scan(&data); err != nil {
+			AND holder_incarnation = $2 AND digest = $3 AND mode_fingerprint = $4 AND recover_until > clock_timestamp() FOR UPDATE`,
+			claim.room, d.incarnation, claim.digest[:], claim.fingerprint).Scan(&data); err != nil {
 			return struct{}{}, recoveryOwnershipError(err)
 		}
 		identity, err := netcode.InspectRecoveryCheckpoint(data)

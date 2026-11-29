@@ -399,6 +399,7 @@ CREATE INDEX hosted_rooms_public_match ON hosted_rooms (mode_key, host_id) WHERE
 CREATE TABLE hosted_room_checkpoints (
     room_id VARCHAR(64) COLLATE "C" PRIMARY KEY REFERENCES hosted_rooms(id) ON DELETE CASCADE,
     holder_incarnation VARCHAR(26) COLLATE "C" NOT NULL,
+    mode_fingerprint VARCHAR(64) COLLATE "C" NOT NULL CHECK (mode_fingerprint ~ '^([0-9a-f]{64})?$'),
     room_epoch NUMERIC(20, 0) NOT NULL CHECK (room_epoch BETWEEN 1 AND 18446744073709551615),
     tick BIGINT NOT NULL CHECK (tick BETWEEN 1 AND 4503599627370495),
     digest BYTEA NOT NULL CHECK (octet_length(digest) = 32),
