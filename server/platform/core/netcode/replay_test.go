@@ -28,15 +28,15 @@ func TestReplayPrefixChecksEveryCompleteLine(t *testing.T) {
 		want   ReplayReport
 		bad    bool
 	}{
-		{"complete", journal.Bytes(), ReplayReport{3, true}, false},
-		{"footer without newline", bytes.TrimSpace(journal.Bytes()), ReplayReport{3, true}, false},
-		{"missing footer", bytes.Join(lines[:4], nil), ReplayReport{3, false}, false},
-		{"partial final tick", bytes.Join([][]byte{prefix, lines[3][:15]}, nil), ReplayReport{2, false}, false},
-		{"corrupt complete line", bytes.Join([][]byte{prefix, []byte("{\"Input\":\n")}, nil), ReplayReport{2, false}, true},
-		{"corrupt final line", bytes.Join([][]byte{prefix, []byte("{bad")}, nil), ReplayReport{2, false}, true},
+		{"complete", journal.Bytes(), ReplayReport{LastTick: 3, Complete: true}, false},
+		{"footer without newline", bytes.TrimSpace(journal.Bytes()), ReplayReport{LastTick: 3, Complete: true}, false},
+		{"missing footer", bytes.Join(lines[:4], nil), ReplayReport{LastTick: 3}, false},
+		{"partial final tick", bytes.Join([][]byte{prefix, lines[3][:15]}, nil), ReplayReport{LastTick: 2}, false},
+		{"corrupt complete line", bytes.Join([][]byte{prefix, []byte("{\"Input\":\n")}, nil), ReplayReport{LastTick: 2}, true},
+		{"corrupt final line", bytes.Join([][]byte{prefix, []byte("{bad")}, nil), ReplayReport{LastTick: 2}, true},
 		{"tick gap", bytes.Join([][]byte{lines[0], lines[2]}, nil), ReplayReport{}, true},
-		{"incorrect footer", bytes.Join([][]byte{prefix, lines[4]}, nil), ReplayReport{2, false}, true},
-		{"trailing data", bytes.Join([][]byte{journal.Bytes(), lines[3]}, nil), ReplayReport{3, false}, true},
+		{"incorrect footer", bytes.Join([][]byte{prefix, lines[4]}, nil), ReplayReport{LastTick: 2}, true},
+		{"trailing data", bytes.Join([][]byte{journal.Bytes(), lines[3]}, nil), ReplayReport{LastTick: 3}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			visited = nil
@@ -58,7 +58,7 @@ func TestReplayPrefixChecksEveryCompleteLine(t *testing.T) {
 	report, err := ReplayPrefix(bytes.NewReader(bytes.Join([][]byte{prefix, bad}, nil)), makeTestWorld, nil)
 	var divergence *ReplayDivergence
 	if !errors.As(err, &divergence) || divergence.Tick != 3 || divergence.Expected != record.Digest ||
-		len(divergence.Actual) != 64 || report != (ReplayReport{2, false}) {
+		len(divergence.Actual) != 64 || report != (ReplayReport{LastTick: 2}) {
 		t.Fatalf("divergence %+v, report %+v: %v", divergence, report, err)
 	}
 }

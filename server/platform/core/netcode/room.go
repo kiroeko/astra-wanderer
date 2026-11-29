@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -65,6 +66,8 @@ type RoomOptions struct {
 	// Active is checked before each tick. Returning false retires this room.
 	// A host can use it to fence a lost lease without putting I/O in the tick.
 	Active func() bool
+	// Recovery enables completed authority checkpoints for a supported world.
+	Recovery *RoomRecovery
 }
 
 type RoomEvents struct {
@@ -106,6 +109,7 @@ type seat struct {
 	lifecycleSequence uint64
 	checkpoint        *ActorCheckpoint
 	token             [resumeTokenBytes]byte
+	resumeHash        [sha256.Size]byte
 	peer              *peer
 	expires           Tick
 	welcomed          bool
@@ -132,41 +136,44 @@ type seat struct {
 }
 
 type Room struct {
-	name             string
-	epoch            uint64
-	config           RoomConfig
-	stateContracts   *wire.StateContracts
-	projectionFields recordProjectionFields
-	latest           *historyBuffer
-	world            World
-	inbox            chan roomInput
-	journal          *journalWriter
-	commitEvents     func(context.Context, RoomEvents) error
-	observe          func(RoomEvents) error
-	observeSeats     func(SeatLifecycleEvent)
-	visible          func(receiver, other ActorState) bool
-	visibleRecord    func(receiver ActorState, record RoomRecord) bool
-	inspectState     func(RoomInspectionSource) (map[string]any, error)
-	active           func() bool
-	signals          *signalQueue
-	actions          map[uint32]registeredAction
-	plugins          roomPlugins
-	done             chan struct{}
-	err              atomic.Pointer[error]
-	cancel           context.CancelFunc // The server registry owns this field.
-	started          atomic.Bool
-	termination      atomic.Pointer[roomTerminationPlan]
-	terminationWake  chan struct{}
-	steps            atomic.Uint64
-	tickDurations    *tickDurationShard
-	regionTelemetry  regionTelemetry
-	stepNS           atomic.Uint64
-	maxNS            atomic.Uint64
-	late             atomic.Uint64
-	dropped          atomic.Uint64
-	pongReplies      atomic.Uint64
-	viewSamples      atomic.Uint64
-	viewFallbacks    atomic.Uint64
+	name               string
+	epoch              uint64
+	config             RoomConfig
+	stateContracts     *wire.StateContracts
+	projectionFields   recordProjectionFields
+	latest             *historyBuffer
+	world              World
+	inbox              chan roomInput
+	journal            *journalWriter
+	commitEvents       func(context.Context, RoomEvents) error
+	observe            func(RoomEvents) error
+	observeSeats       func(SeatLifecycleEvent)
+	visible            func(receiver, other ActorState) bool
+	visibleRecord      func(receiver ActorState, record RoomRecord) bool
+	inspectState       func(RoomInspectionSource) (map[string]any, error)
+	active             func() bool
+	checkpointRequests chan chan checkpointResponse
+	checkpointRuleset  string
+	checkpointInitial  [sha256.Size]byte
+	signals            *signalQueue
+	actions            map[uint32]registeredAction
+	plugins            roomPlugins
+	done               chan struct{}
+	err                atomic.Pointer[error]
+	cancel             context.CancelFunc // The server registry owns this field.
+	started            atomic.Bool
+	termination        atomic.Pointer[roomTerminationPlan]
+	terminationWake    chan struct{}
+	steps              atomic.Uint64
+	tickDurations      *tickDurationShard
+	regionTelemetry    regionTelemetry
+	stepNS             atomic.Uint64
+	maxNS              atomic.Uint64
+	late               atomic.Uint64
+	dropped            atomic.Uint64
+	pongReplies        atomic.Uint64
+	viewSamples        atomic.Uint64
+	viewFallbacks      atomic.Uint64
 
 	seatObserverFailures   atomic.Uint64
 	actionPolicyBusy       atomic.Bool
@@ -185,7 +192,7 @@ type Room struct {
 	seats              map[ActorID]*seat
 	publicRegions      regionViewCache
 	byPeer             map[*peer]*seat
-	byToken            map[[resumeTokenBytes]byte]*seat
+	byToken            map[[sha256.Size]byte]*seat
 	identities         map[string]*seat
 	reservations       map[[seatTicketBytes]byte]pendingSeat
 	accepting          bool
@@ -228,6 +235,25 @@ func newRoom(name string, options RoomOptions) (*Room, error) {
 		return nil, err
 	}
 	epoch := max(1, binary.LittleEndian.Uint64(epochBytes[:]))
+	var checkpoint *roomCheckpoint
+	var initialHash [sha256.Size]byte
+	if options.Recovery != nil {
+		if options.Ruleset == "" || len(options.Plugins) != 0 || len(options.StateSchemas) != 0 || len(options.SignalNames) != 0 {
+			return nil, ErrRoomRecoveryUnsupported
+		}
+		initialHash = sha256.Sum256(options.Initial)
+		if len(options.Recovery.Checkpoint) != 0 {
+			checkpoint, err = decodeRoomCheckpoint(options.Recovery.Checkpoint)
+			if err != nil {
+				return nil, err
+			}
+			if checkpoint.Room != name || checkpoint.Ruleset != options.Ruleset ||
+				checkpoint.Config != options.Config || checkpoint.Initial != initialHash {
+				return nil, errors.New("authority checkpoint belongs to a different room or ruleset configuration")
+			}
+			epoch = checkpoint.Epoch
+		}
+	}
 	plugins, actions, err := setupRoomPlugins(name, epoch, options.Plugins, actions)
 	if err != nil {
 		return nil, plugins.shutdown(nil, 0, err)
@@ -246,25 +272,40 @@ func newRoom(name string, options RoomOptions) (*Room, error) {
 	if err := runPluginHooks(plugins.create.after, RoomPluginLifecycle{}, 0); err != nil {
 		return nil, plugins.shutdown(world, 0, err)
 	}
-	journal, err := newJournalWriter(name, epoch, options, initial)
-	if err != nil {
-		return nil, plugins.shutdown(world, 0, err)
-	}
 	room := &Room{
 		name: name, epoch: epoch, config: options.Config, stateContracts: contracts, projectionFields: fields,
 		latest: newHistory(options.Config.RewindTicks, initial),
-		world:  world, inbox: make(chan roomInput, options.Config.InboxSize), journal: journal,
+		world:  world, inbox: make(chan roomInput, options.Config.InboxSize),
 		commitEvents: options.CommitEvents, observe: options.ObserveEvents, observeSeats: options.ObserveSeats,
 		visible: options.VisibleActor, visibleRecord: options.VisibleRecord, active: options.Active,
 		inspectState: options.InspectState,
 		signals:      signals, actions: actions, plugins: plugins, done: make(chan struct{}), control: make(chan func(*TickInput) error, 64),
 		nextActor: 1, seats: make(map[ActorID]*seat), byPeer: make(map[*peer]*seat),
-		byToken: make(map[[resumeTokenBytes]byte]*seat), identities: make(map[string]*seat),
+		byToken: make(map[[sha256.Size]byte]*seat), identities: make(map[string]*seat),
 		reservations: make(map[[seatTicketBytes]byte]pendingSeat), accepting: true, seatLimit: options.Config.MaxPlayers,
 		reservationTTL: DefaultReservationTTL, membersChanged: true,
 		membership:      roomMembership{changed: make(chan struct{})},
 		terminationWake: make(chan struct{}, 1),
 		recordInterval:  Tick(options.Config.RecordIntervalTicks), nextRecordPublish: Tick(options.Config.RecordIntervalTicks),
+	}
+	var base *checkpointSimulation
+	if options.Recovery != nil {
+		if _, ok := world.(ReplayCheckpointWorld); !ok || initial.RegionGrid != nil || len(initial.Records) != 0 {
+			return nil, plugins.shutdown(world, 0, ErrRoomRecoveryUnsupported)
+		}
+		room.checkpointRequests = make(chan chan checkpointResponse, 1)
+		room.checkpointRuleset, room.checkpointInitial = options.Ruleset, initialHash
+		if checkpoint != nil {
+			initial, err = room.restoreCheckpoint(checkpoint)
+			if err != nil {
+				return nil, plugins.shutdown(world, 0, err)
+			}
+			base = &checkpoint.Simulation
+		}
+	}
+	room.journal, err = newJournalWriter(name, epoch, options, initial, base)
+	if err != nil {
+		return nil, plugins.shutdown(world, 0, err)
 	}
 	room.updateOccupancy()
 	return room, nil
@@ -350,6 +391,9 @@ func (r *Room) run(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
+		case reply := <-r.checkpointRequests:
+			data, failure := r.captureCheckpoint()
+			reply <- checkpointResponse{data, failure}
 		case <-r.terminationWake:
 			terminationTimer = time.NewTimer(time.Until(r.termination.Load().deadline))
 			terminationDeadline = terminationTimer.C
@@ -540,9 +584,7 @@ func (r *Room) join(in roomInput, join *wire.Join, input *TickInput) error {
 	hooks := &r.plugins.join
 	resuming := len(join.ResumeToken) != 0
 	if resuming {
-		var token [resumeTokenBytes]byte
-		copy(token[:], join.ResumeToken)
-		s = r.byToken[token]
+		s = r.byToken[sha256.Sum256(join.ResumeToken)]
 		if s == nil {
 			p.fail(wire.FailureCode_FAILURE_CODE_RESUME_EXPIRED)
 			return nil
@@ -602,11 +644,14 @@ func (r *Room) join(in roomInput, join *wire.Join, input *TickInput) error {
 		if _, err := rand.Read(s.token[:]); err != nil {
 			return fmt.Errorf("generate session token: %w", err)
 		}
+		s.resumeHash = sha256.Sum256(s.token[:])
 		r.nextActor++
 		r.seats[s.id] = s
 		r.identities[s.principal] = s
-		r.byToken[s.token] = s
+		r.byToken[s.resumeHash] = s
 		input.Seats = append(input.Seats, SeatChange{Actor: s.id, Join: true, Initial: in.admission.ActorData})
+	} else {
+		copy(s.token[:], join.ResumeToken)
 	}
 	s.peer = p
 	s.linkVersion++

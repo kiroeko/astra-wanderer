@@ -70,6 +70,9 @@ func (r *Room) PublishRecordProjectionNow(ctx context.Context) error {
 // Publication is bounded to one revision. Slower or retried writes cannot
 // replace newer data. The room copies the caller's bytes before retaining them.
 func (r *Room) OfferWorldState(revision uint64, data []byte) error {
+	if r.checkpointRequests != nil {
+		return ErrRoomRecoveryUnsupported
+	}
 	if revision == 0 || len(data) > MaxWorldStateBytes {
 		return ErrInvalidWorldState
 	}
@@ -357,7 +360,7 @@ func (r *Room) detachSeat(s *seat, tick Tick, departure RoomPluginDeparture) err
 		delete(r.byPeer, s.peer)
 	}
 	delete(r.seats, s.id)
-	delete(r.byToken, s.token)
+	delete(r.byToken, s.resumeHash)
 	delete(r.identities, s.principal)
 	r.membersChanged = true
 	r.membershipDirty = r.membershipDirty || s.membershipAdmitted

@@ -3,6 +3,7 @@ package netcode
 import (
 	"bufio"
 	"bytes"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -20,7 +21,9 @@ type journalHeader struct {
 	Initial    []byte
 	Digest     string
 	Ruleset    string
-	RegionGrid *RecordGrid `json:",omitempty"`
+	RegionGrid *RecordGrid           `json:",omitempty"`
+	Base       *checkpointSimulation `json:",omitempty"`
+	BaseDigest string                `json:",omitempty"`
 }
 
 type journalRecord struct {
@@ -45,7 +48,7 @@ type recordedStep struct {
 	policies []recordedActionPolicy
 }
 
-func newJournalWriter(room string, epoch uint64, options RoomOptions, frame Frame) (*journalWriter, error) {
+func newJournalWriter(room string, epoch uint64, options RoomOptions, frame Frame, base *checkpointSimulation) (*journalWriter, error) {
 	queueSize := options.RecordQueueSize
 	if queueSize < 0 || queueSize > 1024 || len(options.Ruleset) > 128 {
 		return nil, errors.New("invalid recording options")
@@ -59,7 +62,11 @@ func newJournalWriter(room string, epoch uint64, options RoomOptions, frame Fram
 		if stream != nil || !validRoomName(room) {
 			return nil, errors.New("room needs a valid name and one recording destination")
 		}
-		path := filepath.Join(options.RecordDirectory, fmt.Sprintf("room-%s-%016x.jsonl", room, epoch))
+		name := fmt.Sprintf("room-%s-%016x", room, epoch)
+		if base != nil {
+			name = fmt.Sprintf("%s-from-%d-%s", name, base.Tick, rand.Text())
+		}
+		path := filepath.Join(options.RecordDirectory, name+".jsonl")
 		var err error
 		file, err = os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 		if err != nil {
@@ -71,9 +78,12 @@ func newJournalWriter(room string, epoch uint64, options RoomOptions, frame Fram
 		return nil, nil
 	}
 	journal := &journalWriter{encoder: json.NewEncoder(stream), file: file}
-	if err := journal.encode("write replay header", 0, journalHeader{
-		Version: ProtocolVersion, Config: options.Config, Initial: options.Initial, Digest: frameDigest(frame), Ruleset: options.Ruleset, RegionGrid: frame.RegionGrid,
-	}); err != nil {
+	header := journalHeader{Version: ProtocolVersion, Config: options.Config, Initial: options.Initial,
+		Digest: frameDigest(frame), Ruleset: options.Ruleset, RegionGrid: frame.RegionGrid, Base: base}
+	if base != nil {
+		header.BaseDigest = checkpointDigest(base)
+	}
+	if err := journal.encode("write replay header", 0, header); err != nil {
 		if file != nil {
 			err = errors.Join(err, file.Close(), os.Remove(file.Name()))
 		}
@@ -157,9 +167,19 @@ func frameDigest(frame Frame) string {
 	return hex.EncodeToString(sum[:])
 }
 
+func checkpointDigest(snapshot *checkpointSimulation) string {
+	data, err := json.Marshal(snapshot)
+	if err != nil {
+		panic(err)
+	}
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
 type ReplayReport struct {
-	LastTick Tick
-	Complete bool
+	FirstTick Tick
+	LastTick  Tick
+	Complete  bool
 }
 
 // ReplayDivergence identifies the first output that differs from the recording.
@@ -220,17 +240,35 @@ func openReplay(stream io.Reader, resolve replayResolver) (*replayCursor, error)
 	if err != nil {
 		return nil, err
 	}
+	start := Tick(0)
+	history := newHistory(header.Config.RewindTicks, initial)
+	if header.Base != nil {
+		if checkpointDigest(header.Base) != header.BaseDigest {
+			return nil, errors.Join(errors.New("replay checkpoint digest differs from the header"), world.Close())
+		}
+		stateful, supported := world.(ReplayCheckpointWorld)
+		if !supported || initial.RegionGrid != nil || len(initial.Records) != 0 {
+			return nil, errors.Join(ErrRoomRecoveryUnsupported, world.Close())
+		}
+		start = header.Base.Tick
+		history, initial, err = header.Base.restore(stateful, header.Config)
+		if err != nil {
+			return nil, errors.Join(err, world.Close())
+		}
+	} else if header.BaseDigest != "" {
+		return nil, errors.Join(errors.New("replay header digest requires a checkpoint"), world.Close())
+	}
 	if actual := frameDigest(initial); header.Digest != actual {
-		return nil, errors.Join(&ReplayDivergence{Tick: 0, Expected: header.Digest, Actual: actual}, world.Close())
+		return nil, errors.Join(&ReplayDivergence{Tick: start, Expected: header.Digest, Actual: actual}, world.Close())
 	}
 	if (header.RegionGrid == nil) != (initial.RegionGrid == nil) || header.RegionGrid != nil && *header.RegionGrid != *initial.RegionGrid {
 		return nil, errors.Join(errors.New("replay header regional grid differs from the initial frame"), world.Close())
 	}
-	return &replayCursor{scanner: scanner, header: header, world: world, frame: initial,
-		history: newHistory(header.Config.RewindTicks, initial), offset: int64(len(scanner.Bytes()))}, nil
+	return &replayCursor{scanner: scanner, header: header, world: world, frame: initial, tick: start,
+		history: history, offset: int64(len(scanner.Bytes()))}, nil
 }
 
-// Replay rebuilds the world from tick zero, checks every recorded output and
+// Replay rebuilds the world from the recording's first tick, checks every recorded output and
 // requires a complete recording. An observer may read each frame during its
 // call. Its slices are owned by Replay and must not be modified.
 func Replay(stream io.Reader, factory WorldFactory, observe func(Tick, Frame) error) (Tick, error) {
@@ -265,7 +303,7 @@ func replayResolved(stream io.Reader, resolve replayResolver, observe func(Tick,
 }
 
 func (c *replayCursor) walk(allowPrefix bool, through *Tick, visit func(*replayCursor) error) (ReplayReport, error) {
-	report := ReplayReport{LastTick: c.tick}
+	report := ReplayReport{FirstTick: c.tick, LastTick: c.tick}
 	for {
 		if err := visit(c); err != nil {
 			return report, err

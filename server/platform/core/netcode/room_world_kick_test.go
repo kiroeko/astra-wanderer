@@ -3,6 +3,7 @@ package netcode
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"slices"
 	"testing"
@@ -53,8 +54,7 @@ func TestWorldKickIsInvisibleWhenEffectCommitFails(t *testing.T) {
 		t.Fatalf("did not reach existing effect commit: %+v %v", committed, err)
 	}
 	tick, _ := room.State()
-	var token [resumeTokenBytes]byte
-	copy(token[:], welcome.ResumeToken)
+	token := sha256.Sum256(welcome.ResumeToken)
 	if tick != prior || peer.stop.Load() || journal.Len() != journalSize || len(room.nextSeats) != 0 ||
 		room.byToken[token] != room.seats[fixture.target] || room.Membership(0).Revision != priorMembership.Revision {
 		t.Fatal("failed commit exposed an eviction, frame, or replay record")

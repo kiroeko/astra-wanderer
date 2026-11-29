@@ -72,7 +72,7 @@ func BuildReplayIndex(source io.ReaderAt, size int64, rules ReplayRulesets, inte
 	}
 	index := &ReplayIndex{source: source, size: size, header: c.header, factory: rules[c.header.Ruleset]}
 	report, err := c.walk(false, nil, func(current *replayCursor) error {
-		if current.tick%interval != 0 {
+		if len(index.points) != 0 && current.tick%interval != 0 {
 			return nil
 		}
 		state, err := world.SaveReplayState()
@@ -101,7 +101,7 @@ func (h *historyBuffer) fork() *historyBuffer {
 // following steps through last, including hidden warmup steps before first.
 // The observer receives the inclusive range and must treat frames as read-only.
 func (index *ReplayIndex) ReadRange(first, last Tick, observe func(Tick, Frame) error) (err error) {
-	if first > last || last > index.last {
+	if first < index.points[0].tick || first > last || last > index.last {
 		return errors.New("replay range outside recording")
 	}
 	position := sort.Search(len(index.points), func(i int) bool { return index.points[i].tick > first }) - 1
@@ -111,7 +111,7 @@ func (index *ReplayIndex) ReadRange(first, last Tick, observe func(Tick, Frame) 
 		return err
 	}
 	defer func() { err = errors.Join(err, world.Close()) }()
-	if actual := frameDigest(initial); actual != index.header.Digest {
+	if actual := frameDigest(initial); index.header.Base == nil && actual != index.header.Digest {
 		return &ReplayDivergence{Tick: 0, Expected: index.header.Digest, Actual: actual}
 	}
 	checkpointWorld, ok := world.(ReplayCheckpointWorld)

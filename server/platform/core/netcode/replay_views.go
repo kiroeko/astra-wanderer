@@ -43,10 +43,11 @@ func BuildReplayViews(journal io.Reader, rules ReplayRulesets, directory string,
 func (v *ReplayViews) Report() ReplayReport { return v.report }
 
 func (v *ReplayViews) FrameAt(tick Tick) (Frame, error) {
-	if tick > v.report.LastTick {
+	if tick < v.report.FirstTick || tick > v.report.LastTick {
 		return Frame{}, errors.New("tick outside verified recording")
 	}
-	begin, end := v.offsets[tick], v.offsets[tick+1]
+	offset := tick - v.report.FirstTick
+	begin, end := v.offsets[offset], v.offsets[offset+1]
 	var frame Frame
 	err := json.NewDecoder(io.NewSectionReader(v.file, begin, end-begin)).Decode(&frame)
 	return frame, err
