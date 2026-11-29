@@ -97,6 +97,9 @@ func TestBackendHTTPAndManagedUDP(t *testing.T) {
 		if token != "" {
 			request.Header.Set("Authorization", "Bearer "+token)
 		}
+		if method == http.MethodPatch && strings.HasPrefix(path, "/v1/admin/rooms/") {
+			request.Header.Set("Idempotency-Key", rand.Text())
+		}
 		response, err := host.Client().Do(request)
 		if err != nil {
 			t.Fatal(err)
@@ -140,9 +143,9 @@ func TestBackendHTTPAndManagedUDP(t *testing.T) {
 	call("POST", "/v1/rooms", a.AccessToken, roomdirectory.CreateRoom{Name: "双人演练", Mode: "arena"}, &room, 201)
 	path := "/v1/rooms/" + room.ID
 	adminRoom := "/v1/admin/rooms/" + room.ID + "/admission"
-	call("PATCH", adminRoom, operator.AccessToken, map[string]bool{"accepting": false}, nil, 204)
+	call("PATCH", adminRoom, operator.AccessToken, map[string]bool{"accepting": false}, nil, 200)
 	call("POST", path+"/reservations", a.AccessToken, map[string]string{"character_id": first.ID}, nil, 409)
-	call("PATCH", adminRoom, operator.AccessToken, map[string]bool{"accepting": true}, nil, 204)
+	call("PATCH", adminRoom, operator.AccessToken, map[string]bool{"accepting": true}, nil, 200)
 	var dashboard backend.Dashboard
 	call("GET", "/v1/admin/dashboard", operator.AccessToken, nil, &dashboard, 200)
 	if len(dashboard.Rooms) != 1 || len(dashboard.Modes) == 0 || !dashboard.Rooms[0].Accepting {

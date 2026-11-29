@@ -252,7 +252,7 @@ func occupancyScaleHost(t *testing.T, ctx context.Context, store *Store, owner s
 		if err != nil {
 			t.Fatal(err)
 		}
-		item := roomInstance{room: room, definition: roomdirectory.CreateRoom{Name: "Occupancy fixture", Mode: mode.Key, Labels: map[string]string{"phase": "runtime"}}, owner: owner}
+		item := roomInstance{control: newRoomControlGate(), room: room, definition: roomdirectory.CreateRoom{Name: "Occupancy fixture", Mode: mode.Key, Labels: map[string]string{"phase": "runtime"}}, owner: owner}
 		host.items[id] = item
 		ids[i], views[i] = id, host.view(item)
 	}

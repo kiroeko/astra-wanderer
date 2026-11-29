@@ -24,12 +24,17 @@ func roomTestHosts(t *testing.T, ctx context.Context, store *Store) (*Rooms, *Ro
 
 func roomTestHostsWithWorker(t *testing.T, ctx context.Context, store *Store, extraModes ...Mode) (*Rooms, *Rooms, *httptest.Server, *httptest.Server) {
 	t.Helper()
+	return roomTestHostsOnStores(t, ctx, store, store, extraModes...)
+}
+
+func roomTestHostsOnStores(t *testing.T, ctx context.Context, entryStore, workerStore *Store, extraModes ...Mode) (*Rooms, *Rooms, *httptest.Server, *httptest.Server) {
+	t.Helper()
 	key := rand.Text() + rand.Text()
 	modes := append([]Mode{{Key: "listing", Labels: []string{"phase", "zone"}, Options: netcode.RoomOptions{
 		Config:   netcode.DefaultRoomConfig(),
 		NewWorld: func([]byte) (netcode.World, error) { return idleWorld{}, nil },
 	}}}, extraModes...)
-	createHost := func() (*Rooms, *httptest.Server) {
+	createHost := func(store *Store) (*Rooms, *httptest.Server) {
 		t.Helper()
 		apiServer := httptest.NewUnstartedServer(nil)
 		t.Cleanup(apiServer.Close)
@@ -60,8 +65,8 @@ func roomTestHostsWithWorker(t *testing.T, ctx context.Context, store *Store, ex
 		apiServer.Start()
 		return rooms, apiServer
 	}
-	first, entry := createHost()
-	second, worker := createHost()
+	first, entry := createHost(entryStore)
+	second, worker := createHost(workerStore)
 	go func() { _ = second.network.Run(ctx) }()
 	return first, second, entry, worker
 }
@@ -79,7 +84,7 @@ func roomTestSession(t *testing.T, ctx context.Context, store *Store, role Role,
 	return session
 }
 
-func roomTestRequest(t *testing.T, ctx context.Context, entry *httptest.Server, method, path, token, body string, want int, output any) {
+func roomTestRequest(t *testing.T, ctx context.Context, entry *httptest.Server, method, path, token, body string, want int, output any, key ...string) {
 	t.Helper()
 	req, err := http.NewRequestWithContext(ctx, method, entry.URL+path, strings.NewReader(body))
 	if err != nil {
@@ -87,6 +92,9 @@ func roomTestRequest(t *testing.T, ctx context.Context, entry *httptest.Server, 
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", "application/json")
+	if len(key) != 0 {
+		req.Header.Set("Idempotency-Key", key[0])
+	}
 	resp, err := entry.Client().Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -193,7 +201,7 @@ func TestPostgresRoomListingUpdateAcrossHosts(t *testing.T) {
 		t.Fatalf("original create key failed on the owner node: %v", err)
 	}
 
-	roomTestRequest(t, ctx, entry, http.MethodPatch, adminRoute, operator.AccessToken, `{"unlisted":true}`, http.StatusOK, nil)
+	roomTestRequest(t, ctx, entry, http.MethodPatch, adminRoute, operator.AccessToken, `{"unlisted":true}`, http.StatusOK, nil, rand.Text())
 	listed(other, "", false)
 	listed(other, "&label.phase=playing", false)
 	listed(owner, "&label.phase=playing", true)

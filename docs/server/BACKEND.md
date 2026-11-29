@@ -124,6 +124,10 @@ HTTP 使用 `/v1`。客户端注册 `POST /v1/accounts`，用 `POST /v1/sessions
 
 `PATCH /v1/rooms/{room}/admission` 和运营对应入口可分别设置 `accepting`、`capacity` 和 `reservation_seconds`。容量上限取自开房时的模式配置，票据期限默认 20 秒，可设 1 至 120 秒。降容会停止新预留，已占席位和此前签发的未过期票据仍可使用。提高容量后，手动关闭的房间仍须显式开启。新期限用于后续新发的票据。
 
+运营修改准入或目录时须带 `Idempotency-Key`，长度 1 至 96 个有效键字符。响应包括 `operation_id`、`request_key`、`room_id`、`kind`、`status`、以十进制字符串表示的 `revision`，以及已完成时的 `room`。修订号在同一房间的同一权威宿主代次内递增。同一运营账号用相同键和内容重试会返回原结果，改用同一个键提交不同内容会返回 409。
+
+`GET /v1/admin/rooms/{room}/control-operations/{key}` 可在任意宿主查询自己提交的操作，需要 `rooms.read` 和相应的 `rooms.admission` 或 `rooms.listing`。状态为 `pending`、`applied` 或 `stale`。权威宿主可能先应用准入策略，目录中的策略、完成回执和审计在同一 PostgreSQL 事务提交。回执仍为 `pending` 时，后台目录刷新继续发布人数，房间继续模拟，房主和其他运营修改会返回 409。用原请求键和内容可继续提交。权威代次失效后，旧代次的待处理操作成为 `stale`，无法再写入房间。完成回执保留提交时的房间信息，较新的修改继续生效。[跨宿主和故障回归](../../server/platform/backend/operator_room_controls_postgres_test.go)
+
 `POST /v1/rooms/join-or-create` 接受 `character_id`、`mode`、可选 `labels` 和用于新建房间的 `name`，返回普通入房票据。C# SDK 提供 `JoinOrCreateAsync`。同组筛选请求跨节点协调，先检查角色已有的预留，再按目录找含匹配公开房的存活宿主。先查本宿主，随后按宿主 ID 查询，其内部按房间 ID 检查实时空位、标签和准入状态。确实找不到可用房时才创建。如果发票响应超时，下次请求先检查已提交的席位。房内传送和持久世界有各自的进入流程。[目录规模验收](LOAD_PROFILE.md#房间目录规模验收)
 
 `POST /v1/rooms/join` 接受 `character_id`、`mode` 和可选 `labels`。它只给已存在且接受新席位的公开顶层房间预留席位，包括公开的持久房。无合格房间时返回 `404 not_found`。相同角色重试可取回尚有效的原票。C# SDK 提供 `JoinExistingAsync`。[跨宿主验收](../../server/platform/backend/room_join_postgres_test.go)

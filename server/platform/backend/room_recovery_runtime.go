@@ -179,7 +179,7 @@ func (r *Rooms) restoreRoom(ctx context.Context, candidate retainedRoomCheckpoin
 	for id, placed := range placements {
 		r.placements[id] = placed
 	}
-	r.items[candidate.room] = roomInstance{room: room, owner: candidate.view.Owner, definition: candidate.view.CreateRoom,
+	r.items[candidate.room] = roomInstance{control: newRoomControlGate(), room: room, owner: candidate.view.Owner, definition: candidate.view.CreateRoom,
 		createRequest: candidate.original, requestID: candidate.requestKey, matchRoom: candidate.matchRoom, idleSince: time.Now()}
 	return nil
 }

@@ -7,66 +7,50 @@ import (
 	roomdirectory "github.com/kiroeko/astra-wanderer/server/platform/services/rooms/directory"
 )
 
-// UpdateListing changes the discovery settings of a locally hosted room.
-// The caller supplies manage only after checking operator privileges.
+// UpdateListing changes discovery settings through the room's control guard.
 func (r *Rooms) UpdateListing(ctx context.Context, roomID, requester string, manage bool, update roomdirectory.RoomListingUpdate) (roomdirectory.RoomView, error) {
-	if update.Labels == nil && update.Unlisted == nil {
-		return roomdirectory.RoomView{}, ErrInvalid
-	}
-	// Filtered admission reads the listing under the same guard as seat changes.
-	r.admitMu.Lock()
-	defer r.admitMu.Unlock()
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	item, err := r.editableRoomLocked(roomID, requester, manage)
+	release, err := r.lockRoomControl(ctx, roomID)
 	if err != nil {
 		return roomdirectory.RoomView{}, err
 	}
-	if update.Unlisted != nil && !*update.Unlisted && item.parentRoom != "" {
-		return roomdirectory.RoomView{}, ErrForbidden
+	defer release()
+	item, err := r.prepareRoomControl(roomID, requester, manage, roomControlInput{listing: &update})
+	if err != nil {
+		return roomdirectory.RoomView{}, err
 	}
-	if !r.modes[item.definition.Mode].validLabels(update.Labels) {
-		return roomdirectory.RoomView{}, ErrInvalid
+	if err := r.checkPendingRoomControl(ctx, roomID); err != nil {
+		return roomdirectory.RoomView{}, err
 	}
-	if r.directory == nil {
-		item.definition = update.Apply(item.definition)
-	} else {
-		definition, err := r.directory.projection().UpdateListing(ctx, r.directory.node.ID, r.directory.incarnation, roomID, update)
+	definition := update.Apply(item.definition)
+	if d := r.directory; d != nil {
+		definition, err = d.projection().UpdateListing(ctx, d.node.ID, d.incarnation, roomID, update)
 		if err != nil {
 			return roomdirectory.RoomView{}, err
 		}
-		item.definition = definition
 	}
-	r.items[roomID] = item
-	return r.view(item), nil
+	r.installRoomListing(roomID, item, definition)
+	return r.Get(roomID)
 }
 
 func (a *API) registerRoomListingRoutes() {
-	handler := func(manage bool) accountEndpoint {
-		return func(w http.ResponseWriter, r *http.Request, user Identity) error {
-			id := r.PathValue("room")
-			if forwarded, err := a.RouteRoom(w, r, id); forwarded || err != nil {
-				return err
-			}
-			var input roomdirectory.RoomListingUpdate
-			if err := ReadJSON(w, r, &input); err != nil {
-				return err
-			}
-			if !manage {
-				room, err := a.rooms.UpdateListing(r.Context(), id, user.ID, false, input)
-				return Respond(w, room, err)
-			}
-			var room roomdirectory.RoomView
-			err := a.store.audit(r.Context(), user, "room_listing", id, input, func() error {
-				var err error
-				room, err = a.rooms.UpdateListing(r.Context(), id, user.ID, true, input)
-				return err
-			})
-			return Respond(w, room, err)
+	a.Protect("PATCH /v1/rooms/{room}/listing", func(w http.ResponseWriter, r *http.Request, user Identity) error {
+		id := r.PathValue("room")
+		if forwarded, err := a.RouteRoom(w, r, id); forwarded || err != nil {
+			return err
 		}
+		var input roomdirectory.RoomListingUpdate
+		if err := ReadJSON(w, r, &input); err != nil {
+			return err
+		}
+		room, err := a.rooms.UpdateListing(r.Context(), id, user.ID, false, input)
+		return Respond(w, room, err)
+	})
+	a.Protect("PATCH /v1/rooms/{room}/admission", a.playerRoomAdmission)
+	for _, kind := range []string{"listing", "admission"} {
+		a.operator("PATCH /v1/admin/rooms/{room}/"+kind, "rooms."+kind,
+			func(w http.ResponseWriter, r *http.Request, actor Identity) error {
+				return a.handleRoomControl(w, r, actor, kind)
+			})
 	}
-	a.Protect("PATCH /v1/rooms/{room}/listing", handler(false))
-	a.operator("PATCH /v1/admin/rooms/{room}/listing", "rooms.listing", handler(true))
-	a.Protect("PATCH /v1/rooms/{room}/admission", a.admissionHandler(false))
-	a.operator("PATCH /v1/admin/rooms/{room}/admission", "rooms.admission", a.admissionHandler(true))
+	a.operator("GET /v1/admin/rooms/{room}/control-operations/{key}", "rooms.read", a.operatorRoomControlStatus)
 }

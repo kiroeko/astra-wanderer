@@ -71,6 +71,11 @@ func (a *API) operatorRoomDetail(w http.ResponseWriter, r *http.Request, _ Ident
 	if forwarded, err := a.routeOperatorRoom(w, r, id); forwarded || err != nil {
 		return err
 	}
+	release, err := a.rooms.lockRoomControl(r.Context(), id)
+	if err != nil {
+		return err
+	}
+	defer release()
 	detail, err := a.rooms.operatorRoomDetails(id)
 	return Respond(w, detail, err)
 }

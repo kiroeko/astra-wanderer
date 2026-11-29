@@ -30,10 +30,23 @@ func (r Repository) UpdateListing(ctx context.Context, host, incarnation, id str
 		return CreateRoom{}, err
 	}
 	defer tx.Rollback()
+	next, err := r.UpdateListingTx(ctx, tx, host, incarnation, id, update)
+	if err != nil {
+		return CreateRoom{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return CreateRoom{}, err
+	}
+	return next, nil
+}
+
+// UpdateListingTx applies the listing and its live revision in the caller's
+// transaction.
+func (r Repository) UpdateListingTx(ctx context.Context, tx *sql.Tx, host, incarnation, id string, update RoomListingUpdate) (CreateRoom, error) {
 	// Use the committed listing as the base for a partial update. This
 	// also makes a retry safe when a previous commit lost its response.
 	current, err := ScanRoom(tx.QueryRowContext(ctx, `SELECT r.snapshot`+LiveRoom+
-		` AND r.id = $1 AND h.id = $2 AND h.incarnation = $3 FOR UPDATE`, id, host, incarnation))
+		` AND r.id = $1 AND h.id = $2 AND h.incarnation = $3 FOR UPDATE OF r`, id, host, incarnation))
 	if err == ErrNotFound {
 		return CreateRoom{}, ErrUnavailable
 	}
@@ -42,9 +55,6 @@ func (r Repository) UpdateListing(ctx context.Context, host, incarnation, id str
 	}
 	next := update.Apply(current.CreateRoom)
 	if SameRoomRequest(next, current.CreateRoom) {
-		if err := tx.Commit(); err != nil {
-			return CreateRoom{}, err
-		}
 		return next, nil
 	}
 	// Replacing the top-level labels object also clears keys omitted
@@ -72,9 +82,6 @@ func (r Repository) UpdateListing(ctx context.Context, host, incarnation, id str
 		return CreateRoom{}, ErrUnavailable
 	}
 	if _, err := tx.ExecContext(ctx, "INSERT INTO live_topics (topic) VALUES ($1) ON CONFLICT (topic) DO UPDATE SET revision = live_topics.revision + 1", Topic); err != nil {
-		return CreateRoom{}, err
-	}
-	if err := tx.Commit(); err != nil {
 		return CreateRoom{}, err
 	}
 	return next, nil

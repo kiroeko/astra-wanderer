@@ -61,6 +61,7 @@ type ModeView struct {
 }
 
 type roomInstance struct {
+	control       *roomControlGate
 	room          *netcode.Room
 	definition    roomdirectory.CreateRoom
 	createRequest roomdirectory.CreateRoom
@@ -295,7 +296,7 @@ func (r *Rooms) createRoom(ctx context.Context, owner string, request roomdirect
 	if err != nil {
 		return roomdirectory.RoomView{}, err
 	}
-	item := roomInstance{room: room, definition: request, createRequest: request, owner: owner, requestID: requestID,
+	item := roomInstance{control: newRoomControlGate(), room: room, definition: request, createRequest: request, owner: owner, requestID: requestID,
 		matchRoom: matchRoom, parentRoom: parent, worldID: saved.ID, idleSince: time.Now()}
 	r.items[room.Name()] = item
 	view := r.view(item)
@@ -465,6 +466,13 @@ func (r *Rooms) Reserve(ctx context.Context, roomID string, characters []Charact
 }
 
 func (r *Rooms) reserve(ctx context.Context, roomID string, characters []Character, filter *JoinRoomFilter) ([]admission.Grant, error) {
+	if filter != nil {
+		release, err := r.lockRoomControl(ctx, roomID)
+		if err != nil {
+			return nil, err
+		}
+		defer release()
+	}
 	r.admitMu.Lock()
 	defer r.admitMu.Unlock()
 	if err := ctx.Err(); err != nil {

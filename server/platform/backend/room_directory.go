@@ -40,7 +40,6 @@ type roomDirectory struct {
 	modeFingerprints map[string]string
 	recoveryModes    map[string]string // mode key -> checkpoint-compatible ruleset
 
-	occupancyMu      sync.Mutex
 	occupancySweepMu sync.Mutex
 	occupancyAfter   string // Last room in the attempted batch, protected by occupancySweepMu.
 }
@@ -263,20 +262,22 @@ func (r *Rooms) refreshOccupancy(ctx context.Context) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		// Yield to an immediate publication rather than waiting under the
-		// maintenance deadline. Both paths hold this lock from sampling to commit.
-		if !d.occupancyMu.TryLock() {
-			return nil
-		}
 		if !r.mu.TryRLock() {
-			d.occupancyMu.Unlock()
 			return nil
 		}
 		patches := make(map[string]roomdirectory.Occupancy, len(ids))
+		locked := make([]chan struct{}, 0, len(ids))
 		for _, id := range ids {
 			item, found := r.items[id]
-			if found && !item.room.Closed() {
+			if !found || item.room.Closed() {
+				continue
+			}
+			select {
+			case item.control.lock <- struct{}{}:
+				locked = append(locked, item.control.lock)
 				patches[id] = roomdirectory.RoomOccupancy(r.withOccupancy(roomdirectory.RoomView{}, item.room))
+			default:
+				// Let the room's current edit publish its state first.
 			}
 		}
 		r.mu.RUnlock()
@@ -284,7 +285,6 @@ func (r *Rooms) refreshOccupancy(ctx context.Context) error {
 		// of a large directory should still refresh when an earlier batch is slow.
 		d.occupancyAfter = ids[len(ids)-1]
 		if len(patches) == 0 {
-			d.occupancyMu.Unlock()
 			continue
 		}
 		_, err := InTx(ctx, d.store, func(tx *sql.Tx) (struct{}, error) {
@@ -292,7 +292,9 @@ func (r *Rooms) refreshOccupancy(ctx context.Context) error {
 			// publish this batch after a successful patch and explicit commit.
 			return struct{}{}, roomdirectory.PatchOccupancy(ctx, tx, d.node.ID, d.incarnation, patches)
 		})
-		d.occupancyMu.Unlock()
+		for _, control := range locked {
+			<-control
+		}
 		if err != nil {
 			return err
 		}
@@ -301,31 +303,49 @@ func (r *Rooms) refreshOccupancy(ctx context.Context) error {
 }
 
 func (r *Rooms) publishOccupancy(ctx context.Context, id string) (roomdirectory.RoomView, error) {
-	d := r.directory
-	if d == nil {
-		return r.Get(id)
-	}
-	// Maintenance and immediate admission edits use the same lock to
-	// sample and publish. Neither can later overwrite newer occupancy.
-	d.occupancyMu.Lock()
-	defer d.occupancyMu.Unlock()
-	view, err := r.Get(id)
+	release, err := r.lockRoomControl(ctx, id)
 	if err != nil {
 		return roomdirectory.RoomView{}, err
 	}
-	_, err = InTx(ctx, d.store, func(tx *sql.Tx) (struct{}, error) {
-		var current string
-		err := tx.QueryRowContext(ctx, `SELECT r.id`+roomdirectory.LiveRoom+
-			` AND r.id = $1 AND h.id = $2 AND h.incarnation = $3 FOR UPDATE`, id, d.node.ID, d.incarnation).Scan(&current)
-		if IsMissing(err) {
-			err = roomdirectory.ErrUnavailable
-		}
-		if err != nil {
-			return struct{}{}, err
-		}
-		return struct{}{}, roomdirectory.PatchOccupancy(ctx, tx, d.node.ID, d.incarnation, map[string]roomdirectory.Occupancy{view.ID: roomdirectory.RoomOccupancy(view)})
+	defer release()
+	return r.publishControlledOccupancy(ctx, id)
+}
+
+func (r *Rooms) publishControlledOccupancy(ctx context.Context, id string) (roomdirectory.RoomView, error) {
+	view, err := r.Get(id)
+	if err != nil || r.directory == nil {
+		return view, err
+	}
+	_, err = InTx(ctx, r.directory.store, func(tx *sql.Tx) (struct{}, error) {
+		return struct{}{}, r.directory.publishOccupancyTx(ctx, tx, view, "")
 	})
 	return view, err
+}
+
+func (d *roomDirectory) publishOccupancyTx(ctx context.Context, tx *sql.Tx, view roomdirectory.RoomView, operation string) error {
+	if err := d.lockControlledRoom(ctx, tx, view.ID); err != nil {
+		return err
+	}
+	return roomdirectory.PatchOccupancyForControl(ctx, tx, d.node.ID, d.incarnation,
+		map[string]roomdirectory.Occupancy{view.ID: roomdirectory.RoomOccupancy(view)}, operation)
+}
+
+// Only the affected room row is held during a control write. Lease/authority
+// is also checked in the actual projection statement.
+func (d *roomDirectory) lockControlledRoom(ctx context.Context, tx *sql.Tx, room string) error {
+	var current string
+	// Lock the room first, then use a new statement snapshot to check
+	// the lease in case the lock waited beyond the authority deadline.
+	err := tx.QueryRowContext(ctx, `SELECT id FROM hosted_rooms
+		WHERE id = $1 AND host_id = $2 AND recovery_ready FOR UPDATE`, room, d.node.ID).Scan(&current)
+	if err == nil {
+		err = tx.QueryRowContext(ctx, `SELECT id FROM room_hosts
+			WHERE id = $1 AND incarnation = $2 AND lease_until > clock_timestamp()`, d.node.ID, d.incarnation).Scan(&current)
+	}
+	if IsMissing(err) {
+		return roomdirectory.ErrUnavailable
+	}
+	return err
 }
 
 // ReleaseHost is called after the transport and its rooms have stopped.

@@ -30,6 +30,12 @@ type statementWriter interface {
 
 // PatchOccupancy advances the simulation fields and discovery projection together.
 func PatchOccupancy(ctx context.Context, writer statementWriter, host, incarnation string, patches map[string]Occupancy) error {
+	return PatchOccupancyForControl(ctx, writer, host, incarnation, patches, "")
+}
+
+// PatchOccupancyForControl publishes the admitted operator operation's policy.
+// Other occupancy writes only publish live counts while its receipt is pending.
+func PatchOccupancyForControl(ctx context.Context, writer statementWriter, host, incarnation string, patches map[string]Occupancy, operation string) error {
 	if len(patches) == 0 {
 		return nil
 	}
@@ -42,9 +48,15 @@ func PatchOccupancy(ctx context.Context, writer statementWriter, host, incarnati
 	// Lock dirty or unpublished rooms and skip concurrent edits. Discovery and
 	// occupancy advance together with a single wakeup. The authoritative room
 	// row and its foreign key keep a closed room from being republished.
-	_, err = writer.ExecContext(ctx, `WITH candidates AS MATERIALIZED (
-		SELECT candidate.id, candidate.unpublished, candidate.dirty, p.value
+	_, err = writer.ExecContext(ctx, `WITH patches AS MATERIALIZED (
+		SELECT p.key, CASE WHEN EXISTS (
+			SELECT 1 FROM room_control_operations op WHERE op.room_id = p.key AND op.authority = $3
+			AND op.control_kind = 'admission' AND op.applied_room IS NULL AND op.operation_id <> $5
+		) THEN p.value - 'accepting' - 'capacity' - 'reservation_seconds' ELSE p.value END AS value
 		FROM jsonb_each($1::jsonb) p
+	), candidates AS MATERIALIZED (
+		SELECT candidate.id, candidate.unpublished, candidate.dirty, p.value
+		FROM patches p
 		CROSS JOIN LATERAL (
 			SELECT r.id, (r.parent_room_id IS NULL AND l.room_id IS NULL) AS unpublished,
 				NOT r.snapshot @> p.value AS dirty
@@ -69,6 +81,6 @@ func PatchOccupancy(ctx context.Context, writer statementWriter, host, incarnati
 	INSERT INTO live_topics (topic)
 	SELECT $4 WHERE EXISTS (SELECT 1 FROM changed) OR EXISTS (SELECT 1 FROM published)
 	ON CONFLICT (topic) DO UPDATE SET revision = live_topics.revision + 1`,
-		string(data), host, incarnation, Topic)
+		string(data), host, incarnation, Topic, operation)
 	return err
 }

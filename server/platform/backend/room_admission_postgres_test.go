@@ -2,6 +2,7 @@ package backend
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"net/http"
 	"slices"
@@ -28,6 +29,10 @@ func TestPostgresRoomAdmissionUpdateAcrossHosts(t *testing.T) {
 	adminPath := "/v1/admin/rooms/" + room.ID + "/admission"
 	edit := func(path string, player Session, payload string, status int) {
 		t.Helper()
+		if path == adminPath {
+			roomTestRequest(t, ctx, entry, http.MethodPatch, path, player.AccessToken, payload, status, nil, rand.Text())
+			return
+		}
 		roomTestRequest(t, ctx, entry, http.MethodPatch, path, player.AccessToken, payload, status, nil)
 	}
 	listed := func() bool {
@@ -80,13 +85,13 @@ func TestPostgresRoomAdmissionUpdateAcrossHosts(t *testing.T) {
 	}
 	reserve(other, third, http.StatusConflict)
 
-	edit(adminPath, operator, `{"accepting":false}`, http.StatusNoContent)
+	edit(adminPath, operator, `{"accepting":false}`, http.StatusOK)
 	edit(roomPath+"/admission", owner, `{"capacity":5}`, http.StatusNoContent)
 	if actual := view(); actual.Capacity != 5 || actual.Accepting || listed() {
 		t.Fatalf("growing the room reopened a manually locked room: %+v", actual)
 	}
 	reserve(other, third, http.StatusConflict)
-	edit(adminPath, operator, `{"accepting":true}`, http.StatusNoContent)
+	edit(adminPath, operator, `{"accepting":true}`, http.StatusOK)
 	if !listed() {
 		t.Fatal("remote open-seat query did not observe manual unlock")
 	}
@@ -96,7 +101,7 @@ func TestPostgresRoomAdmissionUpdateAcrossHosts(t *testing.T) {
 		t.Fatalf("new cross-host reservation used the wrong TTL: %v", ttl)
 	}
 	// Hold the live topic so maintenance has sampled the old occupancy and
-	// holds the changed row when the new policy reaches the runtime.
+	// holds the changed row while the new policy waits on the affected room.
 	if _, err := store.db.ExecContext(ctx, `UPDATE hosted_rooms SET snapshot = snapshot || '{"capacity":0}'::jsonb WHERE id = $1`, room.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -132,19 +137,10 @@ func TestPostgresRoomAdmissionUpdateAcrossHosts(t *testing.T) {
 		_, err := host.UpdateAdmission(ctx, room.ID, owner.ID, false, RoomAdmissionUpdate{Capacity: &newCapacity})
 		updateDone <- err
 	}()
-	for {
-		local, err := host.Get(room.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if local.Capacity == newCapacity {
-			break
-		}
-		select {
-		case <-ctx.Done():
-			t.Fatal("room did not apply the pending policy update")
-		case <-time.After(time.Millisecond):
-		}
+	select {
+	case err := <-updateDone:
+		t.Fatalf("policy mutation completed before the room's previous snapshot published: %v", err)
+	case <-time.After(20 * time.Millisecond):
 	}
 	if err := blocker.Rollback(); err != nil {
 		t.Fatal(err)
