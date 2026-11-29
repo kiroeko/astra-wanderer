@@ -21,20 +21,21 @@ Astra 保留两个 Go 模块和一套 PostgreSQL。平台模块可独立构建�
 
 ## 核心层已落地
 
-`server/platform/core` 包含九个生产 Go 包。下表以 Windows 生产构建列出标准库以外的直接依赖。手写 Go 代码行用 cloc 2.08 统计，省略测试、生成代码与 C++ 原生桥。
+`server/platform/core` 包含十个生产 Go 包。下表以 Windows 生产构建列出标准库以外的直接依赖。手写 Go 代码行用 cloc 2.08 统计，省略测试、生成代码与 C++ 原生桥。
 
 | 包 | 手写 Go 代码行 | 直接依赖 |
 | --- | ---: | --- |
 | `gns` | 242 | `core/nativeabi`、`core/netcode`。原生桥依赖 GameNetworkingSockets |
 | `hostlifecycle` | 56 | Go 标准库 |
-| `hoststats` | 502 | Go 标准库 |
-| `keys` | 13 | Go 标准库 |
+| `hoststats` | 421 | Go 标准库 |
+| `jsondoc` | 57 | JSON Schema v6 |
+| `keys` | 42 | Go 标准库 |
 | `livebus` | 126 | `go-redis/v9` |
 | `nativeabi` | 39 | Go 标准库。Linux 通过 cgo 调用动态加载器 |
-| `netcode` | 6,956 | `core/wire`、Protobuf |
+| `netcode` | 7,024 | `core/wire`、Protobuf |
 | `outbox` | 426 | bbolt |
 | `wire` | 0 | Protobuf，Go 代码由 v1 协议生成 |
-| 合计 | 8,360 | |
+| 合计 | 8,433 | |
 
 可用 `go -C server/platform build ./core/... ./services/...` 单独构建核心层与通用服务。依赖检查也会读取当前系统未编译的 Go 文件。核心只能引用核心包。通用服务可以引用核心或其他通用服务。平台 HTTP 和事务装配可以引用这两层。[包依赖检查](../../server/platform/core/architecture_test.go) · [原生装配入口](../../server/bridge/CMakeLists.txt)
 
@@ -48,7 +49,7 @@ server/
   platform/
     go.mod
     core/
-      netcode/ gns/ wire/ keys/ nativeabi/
+      netcode/ gns/ wire/ keys/ jsondoc/ nativeabi/
       hostlifecycle/ hoststats/ outbox/ livebus/
     services/
       rooms/ identity/ community/
@@ -72,7 +73,7 @@ Go 依赖由玩法指向平台服务和核心，由平台服务指向核心。�
 
 ## 运行与扩展
 
-日常试玩可用组合节点。需要横向扩展时，沿用匹配节点与房间节点的角色设置，先独立分配对局宿主资源。房间内动作保持直接的 GNS 数据路径。一个房间的状态只由当前租约代次写入。测试已用检查点将同一场演练切换到新的 UDP 端点。生产接管仍需对齐数据库写入代次、客户端确认与席位重连。AOI 管理房间内哪些对象发给谁，世界实例或区域交接是另一层权威分配，由玩法明确交接时机。[宿主角色](CONFIGURATION.md#宿主和传输) · [跨宿主接管设计](REPLAY.md#跨宿主接管设计) · [开放世界 AOI](../network/OPEN_WORLD_AOI.md)
+日常试玩可用组合节点。需要横向扩展时，沿用匹配节点与房间节点的角色设置，先独立分配对局宿主资源。房间内动作保持直接的 GNS 数据路径。一个房间的状态只由当前租约代次写入。集群可启用原生演练自动接管，备用进程可从 PostgreSQL 检查点继续同一场战斗。AOI 管理房间内哪些对象发给谁，世界实例或区域交接是另一层权威分配，由玩法明确交接时机。[宿主角色](CONFIGURATION.md#宿主和传输) · [跨宿主接管设计](REPLAY.md#跨宿主接管设计) · [开放世界 AOI](../network/OPEN_WORLD_AOI.md)
 
 ```mermaid
 flowchart LR
@@ -106,7 +107,7 @@ flowchart LR
 
 创建赛季时在同一事务锁住对应模式，再检查时间区间。房间成绩在原来的计分事务内按实际结束时间查询赛季。独立比分榜共享榜行锁、窗口和收据规则。运营修正和关闭窗回调可以在调用方提供的事务内提交效果。模式胜场与赛事仍在平台后端，其结算使用各自的规则和数据。[榜单与赛季](LEADERBOARDS.md) · [赛事](TOURNAMENTS.md) · [赛季双宿主检查](../../server/platform/backend/competition_seasons_postgres_test.go)
 
-这批十个领域包共 2,276 行手写 Go。`platform/backend` 仍有约 3.8 万行手写 Go，包含尚未迁移的完整领域和应用装配。后续以数据所有权与事务边界划分，一次移动一个能独立交付和验证的领域。一个目录保留几百行或几千行取决于代码实际需要一起变更的范围。[交付与剩余范围](IMPROVEMENTS.md)
+按表中这批代码的快照统计，十二个领域包共 4,720 行手写 Go，`platform/backend` 有 36,121 行，包含领域实现和应用装配。后续以数据所有权与事务边界划分，一次移动一个能独立交付和验证的领域。一个目录保留几百行或几千行取决于代码实际需要一起变更的范围。[交付与剩余范围](IMPROVEMENTS.md)
 
 ## 拆分顺序与验收
 
