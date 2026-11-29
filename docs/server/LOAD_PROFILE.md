@@ -43,6 +43,52 @@ python -B -u server/scripts/profile_rooms.py --scenario mixed --rooms 9 --seats 
 
 2026-11-29 在 Windows 本机回环限制 Go 宿主使用两个逻辑 CPU，九房十八席混跑 180 秒。Redis 两条连接在第 45 秒断开约 3 秒，全部席位随后完成一次原席续接。共收到 64,790 份快照和 35,108 次权威输入推进。演练 2,154 份近战回执的 p95 为 22 ms，p99 为 27 ms。三个玩法的输入确认 p99 为 58–59 ms。97,241 个步进样本的 p99 所在直方图区间上界为 0.05 ms，Go 宿主峰值工作集为 71.5 MiB。PostgreSQL 跑在本机隔离容器，实际云机、热点机关数量与跨机器延迟按目标环境测量。
 
+### 同房热点、跨区追击与两机长跑
+
+混合远征夹具在同一房间内每 3 个模拟 tick 更新 192 条区域记录。两席留在同一权威代次，先后跨过九宫格边界并追击同一只守卫。第一席断开期间，第二席继续收到热点修订和快照，完成一次近战。第一席恢复原 Actor 并收齐可见记录基线后，两席完成战斗、领取个人掉落、重复领取并读回存档。每个压测进程持续开新房重做这个流程，复用各自的两个角色。Go 构建 overlay 仅用于产生热点记录，实战、GNS、AOI、恢复和奖励路径使用游戏代码。 [负载入口](../../server/scripts/mixed_expedition_soak.py) · [客户端验收](../../client/network/Astra.Network.Tests/ExpeditionMixedSoak.cs)
+
+客户端保留每个动作的序号、权威 tick 和排队到收到回执的耗时。恢复时间从开始续接计到原 Actor 和完整记录基线可用，报告另外保留包含主动断开时长的总中断时间。服务端侧查询 PostgreSQL，核对每轮两条已领取掉落和两条唯一资产流水，以及每个角色最终道具数量和经验。两机验收记录实际 UDP 端点和两端机器信息，P99 阈值可按目标环境传入。一次从同一地址最多启动 5 个双席进程，沿用服务端注册和登录限额。 [奖励校验](../../server/scripts/mixed_expedition_fixture.py)
+
+Windows 本机可先启动临时 PostgreSQL，跑完并自动核对全部结果。
+
+```powershell
+python -B -u server/scripts/mixed_expedition_soak.py local --wsl-distro Ubuntu-24.04 --seconds 30 --workers 2 --output "$env:TEMP/astra-mixed-local.json"
+```
+
+两机验收在宿主机使用专用测试数据库和 JSON 启动配置。按正常部署设置 TLS、公告 HTTPS 地址、客户端可达 UDP 地址、节点 ID 和原生库路径。在宿主机用 Python 3.11 或以上运行准备与核验。准备脚本复制配置，生成地图、宿主和夹具记录，并打印 `migrate` 与 `serve` 命令。测试结束后在有 PostgreSQL 访问权的机器核对从客户端复制回来的报告。数据库连接使用现有 libpq 配置或 PostgreSQL 服务名。
+
+```text
+python -B server/scripts/mixed_expedition_soak.py prepare --config staging.local.json --directory mixed-fixture
+python -B -u server/scripts/mixed_expedition_soak.py run --entry https://staging.example.com --node mixed-soak --seconds 1800 --workers 2 --output client-report.json
+python -B server/scripts/mixed_expedition_soak.py verify --report client-report.json --fixture mixed-fixture/fixture.json --database service=astra_soak --output server-report.json
+```
+
+持有测试叶证书时，可传 `--tls-pin` 指定证书 DER 的 SHA-256。驱动仍验证地址和证书有效期。Windows 可以自动构建验收驱动。已有驱动可用 `--sdk` 指定程序集或自包含可执行文件。
+
+Apple Silicon 可作为第二台压测机。用本机 arm64 的 C/C++ 工具链、CMake、同一前缀下的 protobuf C++ 库与 `protoc`、OpenSSL，以及 [原生宿主相同固定版本的 GNS](../../server/scripts/setup.py) 构建验收桥。EnTT 沿用模拟器的依赖缓存。构建与驱动都可放在临时目录。
+
+```sh
+cmake -S server/bridge -B "$build" -DASTRA_MACOS_ARM64_ACCEPTANCE=ON \
+  -DCMAKE_BUILD_TYPE=Release -DASTRA_GNS_SOURCE="$gns" \
+  -DASTRA_DEP_SOURCE_CACHE="$cache" -DOPENSSL_ROOT_DIR="$openssl" \
+  -DCMAKE_PREFIX_PATH="$protobuf"
+cmake --build "$build" --target astra_native --parallel 4
+dotnet publish client/network/Astra.Network.Tests -c Release -r osx-arm64 --self-contained \
+  -p:AstraNativeDylib="$build/libastra_native.dylib" -o "$output"
+```
+
+将生成的 `Astra.Network.Tests` 作为 `--sdk` 传给 Mac 上的客户端驱动。这个构建入口只供压测客户端使用。
+
+2026-11-29，MacBook Air M4 通过局域网直接连接 Windows x64 宿主的 HTTPS 和签名 GNS UDP 端点。Windows Go 宿主绑定两个逻辑 CPU，PostgreSQL 17 在本机隔离容器中。Mac 两个双席进程同时运行约 721 秒，各完成 153 场。同一场内持续更新 192 条热点记录，客户端共应用 44,706 次完整热点修订，其中 7,971 次在战斗期间。306 场都完成顺序跨区、另一席断线期间的近战、原席恢复及战斗结算。
+
+| 测量 | 样本 | P50 | P95 | P99 | 最大 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 近战入队至权威回执 | 2,754 | 23.15 ms | 29.23 ms | 29.55 ms | 289.23 ms |
+| 开始续接至原席和记录基线可用 | 306 | 52.79 ms | 64.45 ms | 69.80 ms | 70.23 ms |
+| 包含主动断开等待的总中断 | 306 | 904.53 ms | 919.04 ms | 920.99 ms | 925.78 ms |
+
+PostgreSQL 核对 612 份已领取的个人掉落、612 条资产流水，以及 4 个角色各自 153 份道具和 15,300 经验，全部一致。本轮覆盖两台实体机器、四个并发席位和持续结算。公网路由、租用机限额和生产数据库存储仍按实际发行环境测量。
+
 ## 房间目录规模验收
 
 在真实 PostgreSQL 17 中分别写入 1,000 和 10,000 条目录记录，混合公开房、各玩家私密房、子房间、过期宿主、满房和锁房。用独立的内存结果逐页核对身份、筛选、排序与同名同人数时的房间 ID 顺序。每种查询串行测量 100 次，另取 PostgreSQL 的 `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)`。下表是万条目录的本机结果，单位为毫秒。[查询及可见性回归](../../server/platform/backend/room_directory_scale_postgres_test.go)

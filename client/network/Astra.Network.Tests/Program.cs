@@ -831,6 +831,11 @@ if (args.Length > 0 && args[0] == "room-load")
     await RoomLoad.RunAsync(args);
     return;
 }
+if (args.Length > 0 && args[0] == "expedition-mixed-soak")
+{
+    await ExplorationChecks.RunMixedSoakAsync(args);
+    return;
+}
 
 CheckTimelines();
 CheckAdvancedNetcode();

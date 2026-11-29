@@ -8,6 +8,7 @@ internal sealed class NativeTransport : IDisposable
     internal const int MaxPacketBytes = 64 * 1024;
     private static readonly object LoadLock = new();
     private static string? _libraryPath;
+    private static bool _acceptanceMacArm64;
     private static bool _bound;
     private readonly EndpointHandle _endpoint;
     private readonly uint _connection;
@@ -30,10 +31,25 @@ internal sealed class NativeTransport : IDisposable
     internal static void LoadLibrary(string path)
     {
         RequireWindowsX64();
+        LoadExplicitLibrary(path, acceptanceMacArm64: false);
+    }
+
+    // The load fixture can use a temporary C ABI build on a second machine.
+    // The regular GameClient entry point still supports Windows x64 only.
+    internal static void LoadMacArm64ForAcceptance(string path)
+    {
+        if (!OperatingSystem.IsMacOS() || RuntimeInformation.ProcessArchitecture != Architecture.Arm64)
+            throw new PlatformNotSupportedException("The acceptance bridge requires macOS ARM64.");
+        LoadExplicitLibrary(path, acceptanceMacArm64: true);
+    }
+
+    private static void LoadExplicitLibrary(string path, bool acceptanceMacArm64)
+    {
         var fullPath = Path.GetFullPath(path);
         lock (LoadLock)
         {
-            if (string.Equals(fullPath, _libraryPath, StringComparison.OrdinalIgnoreCase))
+            var pathComparison = acceptanceMacArm64 ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+            if (string.Equals(fullPath, _libraryPath, pathComparison))
                 return;
             if (_bound || _libraryPath is not null)
                 throw new InvalidOperationException("Astra native library is already configured.");
@@ -43,6 +59,7 @@ internal sealed class NativeTransport : IDisposable
                 NativeLibrary.SetDllImportResolver(typeof(NativeTransport).Assembly,
                     (name, _, _) => name == Imports.Library ? handle : IntPtr.Zero);
                 _libraryPath = fullPath;
+                _acceptanceMacArm64 = acceptanceMacArm64;
             }
             catch
             {
@@ -68,9 +85,10 @@ internal sealed class NativeTransport : IDisposable
 
     private static void Bind()
     {
-        RequireWindowsX64();
         lock (LoadLock)
         {
+            if (!_acceptanceMacArm64)
+                RequireWindowsX64();
             if (Imports.AbiVersion() != 1)
                 throw new InvalidOperationException("Astra native ABI v1 is required.");
             _bound = true;

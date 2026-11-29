@@ -1,0 +1,37 @@
+package native
+
+import (
+	"encoding/binary"
+	"slices"
+	"strconv"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+)
+
+var mixedSoakIDs = func() [mixedSoakRecords]string {
+	var ids [mixedSoakRecords]string
+	for index := range ids {
+		ids[index] = strconv.Itoa(index)
+	}
+	return ids
+}()
+
+// This file is included only in the temporary soak host by Go's build overlay.
+func (e *expedition) mixedSoakHotspot(frame *netcode.Frame, tick netcode.Tick) {
+	if e.layout.Key != "expedition" || e.layout.Name != mixedSoakMapName || tick%mixedSoakInterval != 0 {
+		return
+	}
+	var data [8]byte
+	binary.LittleEndian.PutUint64(data[:], uint64(tick))
+	frame.RegionChanges = slices.Grow(frame.RegionChanges, mixedSoakRecords)
+	for index, id := range mixedSoakIDs {
+		frame.RegionChanges = append(frame.RegionChanges, netcode.RegionChange{
+			X: 8000 + int32(index),
+			Record: netcode.RoomRecord{
+				Collection: "soak_hotspot",
+				ID:         id,
+				Data:       data[:],
+			},
+		})
+	}
+}

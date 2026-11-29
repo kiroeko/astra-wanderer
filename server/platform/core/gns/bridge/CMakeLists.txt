@@ -1,7 +1,8 @@
 cmake_minimum_required(VERSION 3.28)
 project(astra_gns_bridge LANGUAGES C CXX)
 
-if(NOT (WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux") OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+if(NOT (WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux" OR (NOT PROJECT_IS_TOP_LEVEL AND astra_macos_arm64_acceptance_enabled))
+        OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "The native transport adapter requires 64-bit Windows or Linux")
 endif()
 

@@ -63,6 +63,9 @@ public sealed partial class BackendClient : IDisposable
     private readonly SemaphoreSlim _sessionLock = new(1);
 
     public BackendClient(string origin, string? releaseManifestSha256 = null)
+        : this(origin, releaseManifestSha256, new()) { }
+
+    internal BackendClient(string origin, string? releaseManifestSha256, HttpClientHandler handler)
     {
         if (!Uri.TryCreate(origin, UriKind.Absolute, out var address) ||
             (address.Scheme != Uri.UriSchemeHttps && !(address.Scheme == Uri.UriSchemeHttp && address.IsLoopback)) ||
@@ -71,7 +74,8 @@ public sealed partial class BackendClient : IDisposable
         if (releaseManifestSha256 is not null && (releaseManifestSha256.Length != 64 ||
             releaseManifestSha256.Any(value => value is not (>= '0' and <= '9' or >= 'a' and <= 'f'))))
             throw new ArgumentException("The release manifest must be a lowercase SHA-256 digest.", nameof(releaseManifestSha256));
-        _http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
+        handler.AllowAutoRedirect = false;
+        _http = new HttpClient(handler)
         {
             BaseAddress = address,
             Timeout = TimeSpan.FromSeconds(8),

@@ -9,5 +9,7 @@
     <ProjectReference Include="../Astra.Network/Astra.Network.csproj" />
     <None Include="$(AstraNativeDll)" Link="astra_native.dll" CopyToOutputDirectory="PreserveNewest"
           Condition="'$(AstraNativeDll)' != ''" />
+    <None Include="$(AstraNativeDylib)" Link="libastra_native.dylib" CopyToOutputDirectory="PreserveNewest"
+          Condition="'$(AstraNativeDylib)' != ''" />
   </ItemGroup>
 </Project>
