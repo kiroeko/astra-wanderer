@@ -25,22 +25,12 @@
 
 ### 单房准入的实际边界
 
-| 场景 | 基线的行为与证据 | 与 Colyseus 的差异或验收点 |
+| 场景 | 当前行为 | 接入方式与证据 |
 | --- | --- | --- |
-| 运营单独关闭和重开房间 | `PATCH /v1/admin/rooms/{room}/admission` 校验 Operator 权限、转发到宿主、记录审计并调用 `Room.SetAccepting`。React 运营台已有按钮。宿主排空时拒绝重开。[运营 API][admission] · [运营台][room-ui] | Colyseus 玩法可直接调用 `Room.lock()/unlock()`。Astra 已有房间级框架和运营控制，基线未找到面向房主的公开开关或在 `World.Step` 返回值中直接表达调锁的接口。[上游控制][col-room] |
-| 满员与退出后再开放 | 框架以已占席位和预留数计算容量，整组成功或整组报满。有人离开或票据过期后重新计算。后台另行保存手动 `Accepting`，满员时它仍可为 true。[预留与席位][seats] | Colyseus 将容量自动锁和显式锁分别记账。Astra 查可用性须同时考虑 `Accepting` 及剩余席位。应覆盖满员、显式锁房、释放一个席位后三种组合。[上游控制][col-room] |
-| 发现和指定房匹配 | 大厅 `min_seats` 同时过滤接纳状态与可用席位，常规浏览仍可展示满房或锁房。指定目标房的匹配最终由宿主预留裁决。目录快照可能落后于房间状态。[房间搜索][search] · [匹配分配][matching] | Colyseus 的自动可用房检索明确要求 `locked: false`。Astra 自由匹配会为已配成的队伍分配房间。验收可从第二宿主观察锁房、并发尝试加入，分别核对目录结果与最终裁决。[上游匹配][col-match] |
-| 已发票、席位重连与重试 | 锁定阻止后续单人或整队预留，未过期的既有票仍可兑现。原席位凭重连令牌恢复。开锁前再次调用预留接口会先触发锁检查，即使已有同组票据。[席位控制][seats] · [UDP 加入][join] | 这些请求有不同凭证与过期时间。应分别验旧票成功、票只消费一次、断线在窗口内恢复、过期后拒绝，以及强制踢出后令牌失效。[席位测试][seat-tests] |
-
-[admission]: https://github.com/kiroeko/astra-wanderer/blob/8f53e30d8670d7454a6a2a5a0679e35f07fe65f2/server/backend/http_admin.go#L123
-[room-ui]: https://github.com/kiroeko/astra-wanderer/blob/8f53e30d8670d7454a6a2a5a0679e35f07fe65f2/admin/src/main.jsx#L173
-[seats]: https://github.com/kiroeko/astra-wanderer/blob/8f53e30d8670d7454a6a2a5a0679e35f07fe65f2/server/netcode/room_control.go#L99
-[seat-tests]: https://github.com/kiroeko/astra-wanderer/blob/8f53e30d8670d7454a6a2a5a0679e35f07fe65f2/server/netcode/room_control_test.go
-[join]: https://github.com/kiroeko/astra-wanderer/blob/8f53e30d8670d7454a6a2a5a0679e35f07fe65f2/server/netcode/room.go
-[search]: https://github.com/kiroeko/astra-wanderer/blob/8f53e30d8670d7454a6a2a5a0679e35f07fe65f2/server/backend/room_search.go#L99
-[matching]: https://github.com/kiroeko/astra-wanderer/blob/8f53e30d8670d7454a6a2a5a0679e35f07fe65f2/server/backend/matchmaker.go
-[col-room]: https://github.com/colyseus/colyseus/blob/8ddb8531da217eb100054fd8d869cf109cbc72ce/packages/core/src/Room.ts#L1358
-[col-match]: https://github.com/colyseus/colyseus/blob/8ddb8531da217eb100054fd8d869cf109cbc72ce/packages/core/src/MatchMaker.ts#L358
+| 单房准入与目录策略 | 运营可在同一请求内调整准入、容量、标签和可发现性，返回一个策略修订及回执。 | 房主 HTTP 接口可分别修改准入与目录。玩家的组合开关随世界邀请接入。[当前接口](BACKEND.md#账号角色和入房) · [双宿主策略回归](../../server/platform/backend/operator_room_controls_postgres_test.go) |
+| 满员与退出后再开放 | 权威房间按已占席位和预留数计算容量。有人离开或票据过期后重新计算。手动关闭须明确重开。 | 大厅可用席查询同时检查剩余席位与接纳状态。房间宿主裁决实际预留。[准入回归](../../server/platform/backend/room_admission_postgres_test.go) |
+| 发现和世界访问 | 大厅 `min_seats` 过滤接纳状态与空位，目录隐藏只影响可发现性。 | 私人世界的发票依赖独立访问权限。[个人世界与邀请设计](PLAYER_WORLDS.md#开放访问与结束招募) |
+| 已发票、重连与主动离席 | 关闭准入保留已发未过期票据及现有席位。断线保席默认按模式并可在准入时逐席覆盖。主动离席、权威踢出和到期会使旧凭据失效。 | 验证了旧票仍可消费和同房不同期限。短席到期后长席仍按原期限等待并成功续接。[预留回归](../../server/platform/core/netcode/room_admission_test.go) · [保席回归](../../server/platform/core/netcode/reconnect_retention_test.go) |
 
 ## 五万行的对照范围
 

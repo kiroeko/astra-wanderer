@@ -39,6 +39,17 @@ func TestPerSeatReconnectRetentionAndExactManagedRelease(t *testing.T) {
 		})
 	}
 	release("fixed", firstFixed, false)
+	advanceTest(t, room, 15)
+	staleFixed := newPeer(11, room.config.ReliableQueueSize)
+	enqueue(t, room, staleFixed, "", &wire.Packet{Body: &wire.Packet_Join{Join: &wire.Join{ResumeToken: short.ResumeToken}}})
+	advanceTest(t, room, 1)
+	if failure := recvTest(t, staleFixed).GetFailure(); failure.GetCode() != wire.FailureCode_FAILURE_CODE_RESUME_EXPIRED {
+		t.Fatalf("expired fixed hold accepted its old bearer: %v", failure)
+	}
+	waiting := lookupReconnectHold(t, room, "managed")
+	if waiting != firstManaged || room.Occupancy().Reconnecting != 1 {
+		t.Fatalf("fixed expiry changed the other hold: before %+v, after %+v, occupancy %+v", firstManaged, waiting, room.Occupancy())
+	}
 	resumed, welcome := joinTest(t, room, 3, "", long.ResumeToken)
 	if welcome.ActorId != long.ActorId {
 		t.Fatalf("managed hold joined a different actor: %v", welcome)
@@ -57,13 +68,6 @@ func TestPerSeatReconnectRetentionAndExactManagedRelease(t *testing.T) {
 	release("managed", hold, true)
 	if failure := recvTest(t, staleManaged).GetFailure(); failure.GetCode() != wire.FailureCode_FAILURE_CODE_RESUME_EXPIRED {
 		t.Fatalf("released hold accepted its old bearer: %v", failure)
-	}
-	advanceTest(t, room, 15)
-	staleFixed := newPeer(11, room.config.ReliableQueueSize)
-	enqueue(t, room, staleFixed, "", &wire.Packet{Body: &wire.Packet_Join{Join: &wire.Join{ResumeToken: short.ResumeToken}}})
-	advanceTest(t, room, 1)
-	if failure := recvTest(t, staleFixed).GetFailure(); failure.GetCode() != wire.FailureCode_FAILURE_CODE_RESUME_EXPIRED {
-		t.Fatalf("expired fixed hold accepted its old bearer: %v", failure)
 	}
 	if room.Occupancy().Reconnecting != 0 {
 		t.Fatal("ended holds still occupy capacity")

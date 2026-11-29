@@ -126,6 +126,8 @@ HTTP 使用 `/v1`。客户端注册 `POST /v1/accounts`，用 `POST /v1/sessions
 
 运营可用 `PATCH /v1/admin/rooms/{room}/policy` 一起修改准入与目录。请求包含 `admission` 和 `listing` 两个对象，各需至少一个修改字段，需同时具有 `rooms.admission` 和 `rooms.listing`。例如 `{"admission":{"capacity":6,"accepting":false},"listing":{"unlisted":true}}`。只修改其中一类设置时也可用各自的接口。
 
+组合关闭新准入和公开展示时，已有席位继续游玩和续接，未过期的旧票仍可兑现。目录隐藏只影响发现范围。房主邀请和访问个人世界的权限由玩法在发票时确定。[个人世界与访客设计](PLAYER_WORLDS.md#开放访问与结束招募)
+
 运营修改房间设置时须带 `Idempotency-Key`，长度 1 至 96 个有效键字符。响应包括 `operation_id`、`request_key`、`room_id`、`kind`、`status`、以十进制字符串表示的 `revision`，以及已完成时的 `room`。修订号在同一房间的同一权威宿主代次内递增。同一运营账号用相同键和内容重试会返回原结果，改用同一个键提交不同内容会返回 409。
 
 `GET /v1/admin/rooms/{room}/control-operations/{key}` 可在任意宿主查询自己提交的操作，需要 `rooms.read` 和该操作的修改权限。状态为 `pending`、`applied`、`cancelled` 或 `stale`。目录策略、完成回执和审计先在同一 PostgreSQL 事务提交，随后由房间循环应用准入，再同步更新本机的标签与可见性。抢占新席位和检查房间设置通过同一个房间锁协调，提交中仍可推进模拟并使用已发票据。发生提交失败时旧设置继续使用。提交结果不确定时，宿主根据数据库回执恢复本机设置，再处理新的准入或修改。
