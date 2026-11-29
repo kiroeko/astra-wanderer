@@ -3,6 +3,7 @@ import { Badge, Card, Table } from './OperatorUI.jsx';
 import { StorageCollectionGrants } from './StorageCollectionGrants.jsx';
 import { OperatorStorageImport } from './OperatorStorageImport.jsx';
 import { CollectionSelect, StorageFilters, emptyFilters, searchOptions } from './StorageFilters.jsx';
+import { formatStorageJSON } from './storageJson.js';
 
 const base = '/v1/admin/storage';
 const readLabels = ['继承集合', '仅账号本人', '仅服务端'];
@@ -11,12 +12,6 @@ const systemOwner = '@system';
 const objectID = ({ collection, owner_id, key }) => `${collection}/${owner_id}/${key}`;
 const objectPath = ({ collection, owner_id, key }) =>
   `${base}/objects/${[collection, owner_id, key].map(encodeURIComponent).join('/')}`;
-
-export function formatStorageJSON(text) {
-  if (typeof JSON.rawJSON !== 'function') return text;
-  return JSON.stringify(JSON.parse(text, (_key, value, context) =>
-    typeof value === 'number' ? JSON.rawJSON(context.source) : value), null, 2);
-}
 
 function StorageEditor({ editor, collections, update, onSubmit, cancel, conflicted, policyAccess }) {
   const creating = editor.mode === 'create';

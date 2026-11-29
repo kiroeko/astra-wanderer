@@ -24,12 +24,12 @@ import { OperatorRankings } from './OperatorRankings.jsx';
 import { OperatorSegments } from './OperatorSegments.jsx';
 import { OperatorRoomDirectory, RoomStatus, SeatMeter } from './OperatorRoomDirectory.jsx';
 import { RuntimeSettings } from './RuntimeSettings.jsx';
-import { StoragePanel } from './StoragePanel.jsx';
 import './style.css';
 
 const OperatorAudit = lazy(() => import('./OperatorAudit.jsx').then((module) => ({ default: module.OperatorAudit })));
 const RewardDeliveries = lazy(() => import('./RewardDeliveries.jsx').then((module) => ({ default: module.RewardDeliveries })));
 const AccountDirectory = lazy(() => import('./OperatorAccounts.jsx').then((module) => ({ default: module.AccountDirectory })));
+const StoragePanel = lazy(() => import('./StoragePanel.jsx').then((module) => ({ default: module.StoragePanel })));
 
 const nodeRoleName = { combined: '综合节点', matchmaker: '匹配节点', room: '房间节点' };
 const nodeOptionLabel = (node) => `${node.id} · ${nodeRoleName[node.role]}`;
@@ -591,9 +591,9 @@ function Console({ session, logout, api }) {
         {tab === 'rankings' && <OperatorRankings api={api} modes={modes} writable={can('rankings.write')} deletable={can('rankings.delete')}
           action={openConfirmation} refreshKey={assetRefresh} />}
         {tab === 'host-config' && <HostConfig api={api} />}
-        {tab === 'storage' && <StoragePanel api={api} manageGrants={can('storage.grants')}
+        {tab === 'storage' && <Suspense fallback={<p role="status">{t('common.loading')}</p>}><StoragePanel api={api} manageGrants={can('storage.grants')}
           importEnabled={(can('storage.import') && can('storage.write')) || can('storage.moderate')}
-          action={openConfirmation} refreshKey={assetRefresh} />}
+          action={openConfirmation} refreshKey={assetRefresh} /></Suspense>}
         {tab === 'host-resources' && <HostResources api={api} canPlace={can('nodes.placement')} canProfile={can('hosts.profile')}
           action={openConfirmation} refreshKey={assetRefresh} />}
         {tab === 'match-queues' && <MatchQueues api={api} />}
