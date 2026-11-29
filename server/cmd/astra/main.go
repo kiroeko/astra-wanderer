@@ -386,40 +386,15 @@ func supervise(stop context.Context, logger *slog.Logger, server *http.Server, l
 	matchCtx, stopMatching := context.WithCancel(runCtx)
 	defer stopMatching()
 	var workers sync.WaitGroup
-	workers.Add(8)
-	go func() {
-		defer workers.Done()
-		api.RunLive(liveCtx)
-	}()
-	go func() {
-		defer workers.Done()
-		api.RunAuthMaintenance(runCtx)
-	}()
-	go func() {
-		defer workers.Done()
-		api.RunAccountDeletions(runCtx)
-	}()
-	go func() {
-		defer workers.Done()
-		api.RunScoreboardResets(runCtx)
-	}()
-	go func() {
-		defer workers.Done()
-		api.RunTournamentLifecycle(runCtx)
-	}()
-	go func() {
-		defer workers.Done()
-		api.RunMatchmaking(matchCtx)
-	}()
-	go func() {
-		defer workers.Done()
-		api.RunAnnouncements(runCtx)
-	}()
-	go func() {
-		defer workers.Done()
-		api.RunAnalyticsMaintenance(runCtx)
-	}()
-	workers.Go(func() { api.RunMaintenance(runCtx) })
+	workers.Go(func() { api.RunLive(liveCtx) })
+	workers.Go(func() { api.RunMatchmaking(matchCtx) })
+	for _, run := range []func(context.Context){
+		api.RunAuthMaintenance, api.RunAccountDeletions, api.RunAccountReceiptExpiry,
+		api.RunChatExpiry, api.RunOnlineNotificationExpiry, api.RunStreamExpiry, api.RunRealtimeDisconnectExpiry,
+		api.RunScoreboardResets, api.RunTournamentLifecycle, api.RunAnnouncements, api.RunAnalyticsMaintenance, api.RunMaintenance,
+	} {
+		workers.Go(func() { run(runCtx) })
+	}
 	leaseExited := make(chan error, 1)
 	var leaseDone <-chan error = leaseExited
 	workers.Go(func() { leaseExited <- api.RunHostLease(runCtx) })

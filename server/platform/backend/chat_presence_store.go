@@ -125,13 +125,6 @@ func (s *Store) leaveChatPresence(ctx context.Context, key chatPresenceKey, sess
 	return err
 }
 
-func (s *Store) pruneChatPresence(ctx context.Context) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM chat_channel_presence WHERE presence_id IN (
-		SELECT presence_id FROM chat_channel_presence WHERE expires_at <= statement_timestamp()
-		ORDER BY expires_at LIMIT 1000 FOR UPDATE SKIP LOCKED)`)
-	return err
-}
-
 // Apply authorization to every row, including watchers' own rows. This is one
 // read per batch of channels, regardless of the local subscriber count.
 func (s *Store) readChatPresence(ctx context.Context, keys []chatPresenceKey, rosters map[chatPresenceKey]*chatPresenceRoster) error {

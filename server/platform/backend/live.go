@@ -43,14 +43,7 @@ func markLive(ctx context.Context, db liveWriter, topic string) error {
 }
 
 func markLiveChange(ctx context.Context, db liveWriter, topic string, result sql.Result, err error) error {
-	if err != nil {
-		return err
-	}
-	changed, err := result.RowsAffected()
-	if err != nil || changed == 0 {
-		return err
-	}
-	return markLive(ctx, db, topic)
+	return topics.AdvanceOnChange(ctx, db, topic, result, err)
 }
 
 type liveWatch struct{ topic, event string }
@@ -486,7 +479,7 @@ func (a *API) authorizeLiveChat(r *http.Request, user Identity) (chatChannel, er
 	if err != nil {
 		return chatChannel{}, err
 	}
-	return channel, checkChatAccess(r.Context(), a.store.db, user.ID, channel)
+	return channel, chat.CheckAccess(r.Context(), a.store.db, user.ID, channel.destination())
 }
 
 func (a *API) validateLive(r *http.Request, previous Identity, hasChat bool) error {

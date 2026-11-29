@@ -6,174 +6,81 @@ import (
 	"slices"
 	"strconv"
 
+	chatapp "github.com/kiroeko/astra-wanderer/server/platform/application/chat"
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
+	chathttp "github.com/kiroeko/astra-wanderer/server/platform/httpapi/chat"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/community/chat"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/community/guilds"
 )
 
-func (a *API) registerChatRoutes() {
-	a.Protect("GET /v1/chat/{scope}/{channel}", func(w http.ResponseWriter, r *http.Request, user Identity) error {
-		if r.PathValue("scope") == "room" {
-			if forwarded, err := a.RouteRoom(w, r, r.PathValue("channel")); forwarded || err != nil {
-				return err
-			}
-		}
-		channel, err := a.resolveChat(r, user)
-		if err != nil {
-			return err
-		}
-		query := r.URL.Query()
-		limit := defaultChatPageSize
-		if text := query.Get("limit"); text != "" {
-			limit, err = strconv.Atoi(text)
-			if err != nil {
-				return ErrInvalid
-			}
-		}
-		target := ChatTargetHookInput{Scope: channel.scope, Channel: r.PathValue("channel")}
-		input := ChatHistoryHookInput{ChatTargetHookInput: target, Before: query.Get("before"), After: query.Get("after"), Limit: limit}
-		page, err := runGameREST(a, r, user, "chat.history", input, func(ctx context.Context, projected ChatHistoryHookInput) (ChatPage, error) {
-			if projected.ChatTargetHookInput != target {
-				return ChatPage{}, ErrInvalid
-			}
-			return a.store.chatHistory(ctx, user.ID, channel, projected.Before, projected.After, projected.Limit)
-		})
-		return Respond(w, page, err)
-	})
-	a.Protect("POST /v1/chat/{scope}/{channel}", func(w http.ResponseWriter, r *http.Request, user Identity) error {
-		if r.PathValue("scope") == "room" {
-			if forwarded, err := a.RouteRoom(w, r, r.PathValue("channel")); forwarded || err != nil {
-				return err
-			}
-		}
-		channel, err := a.resolveChat(r, user)
-		if err != nil {
-			return err
-		}
-		var message struct {
-			Body string `json:"body"`
-		}
-		if err := ReadJSON(w, r, &message); err != nil {
-			return err
-		}
-		target := ChatTargetHookInput{Scope: channel.scope, Channel: r.PathValue("channel")}
-		posted, err := runGameREST(a, r, user, "chat.send", ChatMessageHookInput{target, message.Body},
-			func(ctx context.Context, projected ChatMessageHookInput) (ChatMessage, error) {
-				if projected.ChatTargetHookInput != target {
-					return ChatMessage{}, ErrInvalid
-				}
-				return a.store.sendChat(ctx, user, channel, r.Header.Get("Idempotency-Key"), projected.Body)
-			})
-		return Respond(w, posted, err)
-	})
-	a.Protect("PATCH /v1/chat/{scope}/{channel}/{message}", a.changeChat(true))
-	a.Protect("DELETE /v1/chat/{scope}/{channel}/{message}", a.changeChat(false))
+func (a *API) registerChatRoutes() error {
+	moderation, err := chatapp.NewModeration(a.store.db)
+	if err != nil {
+		return err
+	}
+	if err := chathttp.RegisterPlayer(a.Protect, a.store.Chat, a.chatAccess(), chathttp.PlayerOperations{
+		History: bindGameOperation[ChatHistoryHookInput, ChatPage](a, "chat.history"),
+		Send:    bindGameOperation[ChatMessageHookInput, ChatMessage](a, "chat.send"),
+		Edit:    bindGameOperation[ChatMessageHookInput, ChatMessage](a, "chat.edit"),
+		Remove:  bindGameChange[ChatTargetHookInput](a, "chat.remove"),
+	}); err != nil {
+		return err
+	}
+	return chathttp.RegisterOperator(a.operator, moderation)
 }
 
-func (a *API) changeChat(edit bool) accountEndpoint {
-	return func(w http.ResponseWriter, r *http.Request, user Identity) error {
-		if r.PathValue("scope") == "room" {
-			if forwarded, err := a.RouteRoom(w, r, r.PathValue("channel")); forwarded || err != nil {
-				return err
-			}
-		}
-		channel, err := a.resolveChat(r, user)
-		if err != nil {
-			return err
-		}
-		id, err := strconv.ParseUint(r.PathValue("message"), 10, 64)
-		if err != nil || id == 0 {
-			return ErrInvalid
-		}
-		target := ChatTargetHookInput{Scope: channel.scope, Channel: r.PathValue("channel"), MessageID: id}
-		if !edit {
-			return emptyResponse(w, runGameRESTEmpty(a, r, user, "chat.remove", target,
-				func(ctx context.Context, projected ChatTargetHookInput) error {
-					if projected != target {
-						return ErrInvalid
-					}
-					_, err := a.store.changeOwnChat(ctx, user.ID, channel, id, nil)
-					return err
-				}))
-		}
-		var body struct {
-			Body string `json:"body"`
-		}
-		if err := ReadJSON(w, r, &body); err != nil {
-			return err
-		}
-		message, err := runGameREST(a, r, user, "chat.edit", ChatMessageHookInput{target, body.Body},
-			func(ctx context.Context, projected ChatMessageHookInput) (ChatMessage, error) {
-				if projected.ChatTargetHookInput != target {
-					return ChatMessage{}, ErrInvalid
-				}
-				return a.store.changeOwnChat(ctx, user.ID, channel, id, &projected.Body)
-			})
-		return Respond(w, message, err)
-	}
-}
+type operatorChatPage = chatapp.OperatorPage
+type operatorChatRemovalInput = chatapp.RemovalInput
+type operatorChatRemovalReceipt = chatapp.RemovalReceipt
 
 func parseChatChannel(scope, key, account string) (chatChannel, error) {
-	channel := chatChannel{scope: scope, key: key}
-	if !ValidKey(channel.key, 64) {
-		return chatChannel{}, ErrInvalid
-	}
-	switch channel.scope {
-	case "direct":
-		if channel.key == account {
-			return chatChannel{}, ErrInvalid
-		}
-		channel.peer = channel.key
-		channel.key = orderedPair(account, channel.peer).directChatKey()
-	case "world":
-		if channel.key != "global" {
-			return chatChannel{}, ErrInvalid
-		}
-	case "party", "room", "guild":
-	default:
-		return chatChannel{}, ErrInvalid
-	}
-	return channel, nil
+	channel, err := chat.PlayerChannel(scope, key, account)
+	return fromChatChannel(channel), err
 }
 
 func (a *API) resolveChat(r *http.Request, user Identity) (chatChannel, error) {
-	channel, err := parseChatChannel(r.PathValue("scope"), r.PathValue("channel"), user.ID)
-	if err != nil {
-		return chatChannel{}, err
+	channel, err := a.chatAccess().Resolve(r, user)
+	return fromChatChannel(channel), err
+}
+
+func (a *API) chatAccess() chathttp.ChannelAccess {
+	return chathttp.ChannelAccess{
+		Party: func(ctx context.Context, account, channel string) error {
+			party, err := a.store.PartyFor(ctx, account)
+			if err == nil && (party == nil || party.ID != channel) {
+				return ErrForbidden
+			}
+			return err
+		},
+		Guild: func(ctx context.Context, account, channel string) error {
+			_, err := guilds.Role(ctx, a.store.db, channel, account)
+			return err
+		},
+		Room:        a.authorizeRoomChat,
+		ForwardRoom: a.RouteRoom,
 	}
-	switch channel.scope {
-	case "party":
-		party, err := a.store.PartyFor(r.Context(), user.ID)
+}
+
+func (a *API) authorizeRoomChat(r *http.Request, user Identity, channel string) error {
+	character := r.URL.Query().Get("character_id")
+	if err := a.store.ownsCharacter(r.Context(), user.ID, character); err != nil {
+		return err
+	}
+	if a.rooms.directory != nil {
+		view, err := a.rooms.lookup(r.Context(), channel)
 		if err != nil {
-			return chatChannel{}, err
+			return err
 		}
-		if party == nil || party.ID != channel.key {
-			return chatChannel{}, ErrForbidden
-		}
-	case "room":
-		character := r.URL.Query().Get("character_id")
-		if err := a.store.ownsCharacter(r.Context(), user.ID, character); err != nil {
-			return chatChannel{}, err
-		}
-		if a.rooms.directory != nil {
-			view, err := a.rooms.lookup(r.Context(), channel.key)
-			if err != nil {
-				return chatChannel{}, err
-			}
-			if view.Node.ID != a.rooms.node.ID {
-				_, err := hostCall[struct{}](r.Context(), a.rooms.directory, view.Node, http.MethodGet,
-					"/internal/v1/rooms/"+channel.key+"/connected/"+character, nil)
-				return channel, err
-			}
-		}
-		if !a.rooms.connectedTo(channel.key, character) {
-			return chatChannel{}, ErrForbidden
-		}
-	case "guild":
-		if _, err := guilds.Role(r.Context(), a.store.db, channel.key, user.ID); err != nil {
-			return chatChannel{}, err
+		if view.Node.ID != a.rooms.node.ID {
+			_, err := hostCall[struct{}](r.Context(), a.rooms.directory, view.Node, http.MethodGet,
+				"/internal/v1/rooms/"+channel+"/connected/"+character, nil)
+			return err
 		}
 	}
-	return channel, nil
+	if !a.rooms.connectedTo(channel, character) {
+		return ErrForbidden
+	}
+	return nil
 }
 
 func (r *Rooms) connectedTo(roomID, character string) bool {

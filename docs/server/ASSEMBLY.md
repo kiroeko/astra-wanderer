@@ -29,6 +29,8 @@
 
 好友、申请、屏蔽和关系目录可由独立程序挂载。收件箱和好友关系撤销后的聊天修订、在线关注清理是显式事务内效果。好友角色查询有自己的注册入口。独立回归验证了申请与接受流程，以及只选关系模块时暴露的路由。[关系入口](../../server/platform/httpapi/relationships/players.go) · [独立关系回归](../../server/platform/backend/assembly_relationships_postgres_test.go)
 
+持久聊天的世界频道与私聊可独立选择。公会、队伍和房间频道各自接成员权限，房间可额外接宿主转发。运营查询和删除可单独挂载，频道修订、审计和删除回执共用同一事务。聊天在场、临时投递、在线通知和实时流的过期清理由宿主按能力显式启动。Astra 仍以一分钟为清理周期，各组任务各有一秒执行预算。[聊天入口](../../server/platform/httpapi/chat/) · [独立聊天回归](../../server/platform/backend/assembly_chat_postgres_test.go) · [过期任务接线](../../server/platform/backend/expiry_workers.go)
+
 ## 节点角色
 
 | Astra 节点 | 进程内实时房与 UDP | 本地匹配调度 | 共同生命周期 |

@@ -147,7 +147,7 @@ func TestPostgresChatPresenceGlobalHiddenAndLeave(t *testing.T) {
 	}
 	assertChatPresenceFixtureDelta(t, visibleStream.reader, nil, restart.Joins)
 	assertChatPresenceFixtureDelta(t, hiddenStream.reader, nil, restart.Joins)
-	if err := entryStore.pruneChatPresence(ctx); err != nil {
+	if err := entryStore.Chat.PrunePresence(ctx); err != nil {
 		t.Fatal(err)
 	}
 	var found bool

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/kiroeko/astra-wanderer/server/platform/services/community/chat"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/community/inbox"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/community/relationships"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/economy/assets"
@@ -156,14 +157,10 @@ func purgeAccountParty(ctx context.Context, tx *sql.Tx, account string) error {
 }
 
 func purgeAccountCommunication(ctx context.Context, tx *sql.Tx, account string, characters []string) error {
+	if err := chat.RetireAccountTx(ctx, tx, account); err != nil {
+		return err
+	}
 	if err := execDeletionQueries(ctx, tx, []string{
-		`WITH removed AS (DELETE FROM chat_messages WHERE sender_id = $1 RETURNING scope, channel_key)
-			INSERT INTO live_topics (topic) SELECT DISTINCT 'chat:' || scope || ':' || channel_key FROM removed ORDER BY 1
-			ON CONFLICT (topic) DO UPDATE SET revision = live_topics.revision + 1`,
-		`WITH removed AS (DELETE FROM chat_channel_presence WHERE session_id IN (
-			SELECT id FROM auth_sessions WHERE account_id = $1) RETURNING channel_scope, channel_key)
-			INSERT INTO live_topics (topic) SELECT DISTINCT 'chat-members:' || channel_scope || ':' || channel_key FROM removed ORDER BY 1
-			ON CONFLICT (topic) DO UPDATE SET revision = live_topics.revision + 1`,
 		`DELETE FROM account_presence WHERE account_id = $1`,
 	}, account); err != nil {
 		return err

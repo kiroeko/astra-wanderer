@@ -69,9 +69,7 @@ func (a *API) RunAuthMaintenance(ctx context.Context) {
 		case <-cleanup.C:
 			work, cancel := context.WithTimeout(ctx, time.Second)
 			err := identity.PruneExpiredPasswordResets(work, a.store.db)
-			err = errors.Join(err, identity.PruneExpiredEmailVerifications(work, a.store.db), staff.PruneExpiredInvitations(work, a.store.db),
-				a.store.pruneChatPresence(work), a.store.pruneAccountDeletionReceipts(work), a.store.pruneRealtimeStreams(work),
-				a.store.pruneOnlineNotifications(work), a.store.pruneChatLive(work), a.store.pruneRealtimeDisconnects(work))
+			err = errors.Join(err, identity.PruneExpiredEmailVerifications(work, a.store.db), staff.PruneExpiredInvitations(work, a.store.db))
 			cancel()
 			if err != nil && ctx.Err() == nil {
 				a.logger.Warn("Expired authentication grants could not be cleaned up", "error", err)

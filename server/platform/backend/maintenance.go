@@ -6,6 +6,8 @@ import (
 	"log/slog"
 	"sync"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/application/jobs"
 )
 
 const (
@@ -108,22 +110,7 @@ func (a *API) RunMaintenance(ctx context.Context) {
 }
 
 func runMaintenanceJob(ctx context.Context, wake <-chan struct{}, run func(context.Context)) {
-	ticker := time.NewTicker(maintenanceInterval)
-	defer ticker.Stop()
-	for ctx.Err() == nil {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-		case <-wake:
-		}
-		if ctx.Err() != nil {
-			return
-		}
-		work, cancel := context.WithTimeout(ctx, maintenanceBudget)
-		run(work)
-		cancel()
-	}
+	jobs.Periodic(ctx, maintenanceInterval, maintenanceBudget, wake, run)
 }
 
 // FlushRewards drains available durable rewards. Callers performing final

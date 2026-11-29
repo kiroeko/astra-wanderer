@@ -12,6 +12,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/kiroeko/astra-wanderer/server/platform/services/realtime/streams"
 )
 
 func TestPostgresRealtimeStreamsAcrossHosts(t *testing.T) {
@@ -207,7 +209,7 @@ func TestPostgresRealtimeStreamsLeaseAndRetention(t *testing.T) {
 	if count, err := other.RealtimeStreamCount(ctx, stream.ID, true); err != nil || count != 0 {
 		t.Fatalf("a transport lost without cleanup remained active: %d %v", count, err)
 	}
-	if err := other.pruneRealtimeStreams(ctx); err != nil {
+	if err := streams.Prune(ctx, other.DB()); err != nil {
 		t.Fatal(err)
 	}
 	var found bool

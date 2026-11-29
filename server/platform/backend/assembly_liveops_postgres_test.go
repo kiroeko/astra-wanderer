@@ -131,6 +131,8 @@ func standalonePolicies(t *testing.T, db *sql.DB, mux *http.ServeMux) (httpapi.P
 				w.WriteHeader(http.StatusUnauthorized)
 			case errors.Is(err, identity.ErrForbidden):
 				w.WriteHeader(http.StatusForbidden)
+			case errors.Is(err, ErrNotFound):
+				w.WriteHeader(http.StatusNotFound)
 			case err != nil:
 				t.Errorf("standalone request failed: %v", err)
 				w.WriteHeader(http.StatusInternalServerError)

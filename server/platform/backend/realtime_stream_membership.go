@@ -6,8 +6,6 @@ import (
 	"database/sql"
 	"errors"
 	"time"
-
-	"github.com/kiroeko/astra-wanderer/server/platform/services/realtime/streams"
 )
 
 type streamResume struct {
@@ -131,18 +129,4 @@ func (s *Store) changeRealtimeStreamMembership(ctx context.Context, stream, pres
 		return struct{}{}, markLiveChange(ctx, tx, streamTopic(stream), result, err)
 	})
 	return err
-}
-
-func (s *Store) pruneRealtimeStreams(ctx context.Context) error {
-	_, expired := s.db.ExecContext(ctx, `DELETE FROM realtime_streams WHERE id IN (
-		SELECT id FROM realtime_streams WHERE expires_at <= statement_timestamp() ORDER BY expires_at LIMIT 64 FOR UPDATE SKIP LOCKED)`)
-	_, members := s.db.ExecContext(ctx, `DELETE FROM realtime_stream_members WHERE presence_id IN (
-		SELECT presence_id FROM realtime_stream_members WHERE expires_at <= statement_timestamp()
-		ORDER BY expires_at LIMIT 1024 FOR UPDATE SKIP LOCKED)`)
-	messages := streams.PruneMessages(ctx, s.db)
-	_, topics := s.db.ExecContext(ctx, `DELETE FROM live_topics WHERE topic IN (
-		SELECT live.topic FROM live_topics live WHERE live.topic LIKE 'stream:%' AND NOT EXISTS (
-			SELECT 1 FROM realtime_streams s WHERE s.id = substring(live.topic FROM 8))
-		ORDER BY live.topic LIMIT 1024 FOR UPDATE SKIP LOCKED)`)
-	return errors.Join(expired, members, messages, topics)
 }

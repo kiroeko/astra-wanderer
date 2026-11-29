@@ -137,7 +137,7 @@ func TestPostgresBusinessNotificationsOnlineQueueAndLeaseBounds(t *testing.T) {
 	if removed, err := store.BroadcastOnlineNotification(ctx, "expired_only", []byte(`{}`)); err != nil || removed != 0 {
 		t.Fatalf("expired feeds were selected: %d %v", removed, err)
 	}
-	if err := store.pruneOnlineNotifications(ctx); err != nil {
+	if err := inbox.PruneOnline(ctx, store.DB()); err != nil {
 		t.Fatal(err)
 	}
 	awaitNotificationSubscriptions(t, ctx, store, player.ID, 0)

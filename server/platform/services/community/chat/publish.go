@@ -13,16 +13,17 @@ import (
 	"unicode/utf8"
 
 	"github.com/kiroeko/astra-wanderer/server/platform/core/keys"
-	"github.com/kiroeko/astra-wanderer/server/platform/services/community/inbox"
+	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/identity"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/realtime/topics"
 )
 
 var (
-	ErrInvalid     = errors.New("invalid request")
-	ErrNotFound    = errors.New("record not found")
-	ErrConflict    = errors.New("record already exists or has changed")
-	ErrRateLimited = errors.New("request limit reached")
+	ErrInvalid     = postgres.ErrInvalid
+	ErrNotFound    = postgres.ErrNotFound
+	ErrConflict    = postgres.ErrConflict
+	ErrRateLimited = postgres.ErrLimit
+	ErrForbidden   = identity.ErrForbidden
 )
 
 type Channel struct{ Scope, Key, Peer string }
@@ -77,7 +78,7 @@ func DeliveryTopic(scope, key string) string { return "chat-delivery:" + scope +
 // PublishPersistentTx commits a history message, live revision and delivery
 // in one transaction. The caller has locked the sender and authorized the
 // channel; a direct message also requires the peer's account lock.
-func PublishPersistentTx(ctx context.Context, tx *sql.Tx, channel Channel, sender, requestID, text string) (Message, error) {
+func (s Repository) PublishPersistentTx(ctx context.Context, tx *sql.Tx, channel Channel, sender, requestID, text string) (Message, error) {
 	text, err := NormalizeText(text)
 	if err != nil || !keys.Valid(requestID, 96) {
 		return Message{}, ErrInvalid
@@ -95,14 +96,16 @@ func PublishPersistentTx(ctx context.Context, tx *sql.Tx, channel Channel, sende
 	if !errors.Is(err, sql.ErrNoRows) {
 		return Message{}, err
 	}
-	var temporary bool
-	err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM chat_temporary_receipts WHERE sender_id = $1 AND request_key = $2
-		AND created_at > statement_timestamp() - INTERVAL '1 minute')`, sender, requestID).Scan(&temporary)
-	if err != nil {
-		return Message{}, err
-	}
-	if temporary {
-		return Message{}, ErrConflict
+	if s.effects.JoinedDelivery {
+		var temporary bool
+		err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM chat_temporary_receipts WHERE sender_id = $1 AND request_key = $2
+			AND created_at > statement_timestamp() - INTERVAL '1 minute')`, sender, requestID).Scan(&temporary)
+		if err != nil {
+			return Message{}, err
+		}
+		if temporary {
+			return Message{}, ErrConflict
+		}
 	}
 	if err := checkChatSendRate(ctx, tx, sender); err != nil {
 		return Message{}, err
@@ -118,16 +121,16 @@ func PublishPersistentTx(ctx context.Context, tx *sql.Tx, channel Channel, sende
 	if err != nil {
 		return Message{}, err
 	}
-	if channel.Peer != "" {
-		if err := inbox.NotifyTx(ctx, tx, channel.Peer, "chat/"+sender+"/"+requestID, "direct_message", map[string]any{
+	if channel.Peer != "" && s.effects.NotifyDirect != nil {
+		if err := s.effects.NotifyDirect(ctx, tx, channel.Peer, "chat/"+sender+"/"+requestID, "direct_message", map[string]any{
 			"account_id": sender, "message_id": id,
 		}); err != nil {
 			return Message{}, err
 		}
 	}
 	message, err := Read(ctx, tx, id)
-	if err != nil {
-		return Message{}, err
+	if err != nil || !s.effects.JoinedDelivery {
+		return message, err
 	}
 	_, err = queueDelivery(ctx, tx, channel, message, true)
 	return message, err

@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"time"
 
@@ -78,7 +77,7 @@ func (s *Store) sendJoinedChat(ctx context.Context, user Identity, channel chatC
 		receipt ChatLiveSendReceipt
 	}
 	sent, err := InTx(ctx, s, func(tx *sql.Tx) (response, error) {
-		if err := lockChatWriter(ctx, tx, user.ID, channel); err != nil {
+		if err := chat.LockWriterTx(ctx, tx, user.ID, channel.destination()); err != nil {
 			return response{}, err
 		}
 		if err := lockAccessSession(ctx, tx, user, access); err != nil {
@@ -108,26 +107,16 @@ func (s *Store) sendJoinedChat(ctx context.Context, user Identity, channel chatC
 		}
 		switch mode {
 		case chatPersistent:
-			message, err := postPersistentChat(ctx, tx, user, channel, request, text)
+			message, err := s.Chat.PublishPersistentTx(ctx, tx, channel.destination(), user.ID, request, text)
 			return response{message, ChatLiveSendReceipt{Persistent: true, MessageID: message.ID}}, err
 		case chatTemporary:
 			message, sequence, err := chat.PublishTemporaryTx(ctx, tx, channel.destination(), user.ID, user.DisplayName, owner, request, text)
-			return response{message, ChatLiveSendReceipt{Sequence: sequence}}, chatError(err)
+			return response{message, ChatLiveSendReceipt{Sequence: sequence}}, err
 		default:
 			return response{}, ErrForbidden
 		}
 	})
 	return sent.message, sent.receipt, err
-}
-
-func (s *Store) pruneChatLive(ctx context.Context) error {
-	_, messages := s.db.ExecContext(ctx, `DELETE FROM chat_live_deliveries WHERE (scope, channel_key, sequence) IN (
-		SELECT scope, channel_key, sequence FROM chat_live_deliveries WHERE expires_at <= statement_timestamp()
-		ORDER BY expires_at LIMIT 4096 FOR UPDATE SKIP LOCKED)`)
-	_, receipts := s.db.ExecContext(ctx, `DELETE FROM chat_temporary_receipts WHERE (sender_id, request_key) IN (
-		SELECT sender_id, request_key FROM chat_temporary_receipts WHERE created_at <= statement_timestamp() - INTERVAL '1 minute'
-		ORDER BY created_at LIMIT 4096 FOR UPDATE SKIP LOCKED)`)
-	return errors.Join(messages, receipts)
 }
 
 func (a *API) postJoinedChat(w http.ResponseWriter, r *http.Request, user Identity) error {

@@ -8,6 +8,7 @@ import (
 	configapp "github.com/kiroeko/astra-wanderer/server/platform/application/configs"
 	relationshipapp "github.com/kiroeko/astra-wanderer/server/platform/application/relationships"
 	"github.com/kiroeko/astra-wanderer/server/platform/persistence/postgres"
+	"github.com/kiroeko/astra-wanderer/server/platform/services/community/chat"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/community/guilds"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/community/inbox"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/competition/scoreboards"
@@ -30,6 +31,7 @@ type Store struct {
 	storage.Repository
 	*relationshipapp.Social
 	Inbox                inbox.Repository
+	Chat                 *chat.Repository
 	Configs              *configs.Repository
 	configPublication    configapp.Publication
 	Guilds               guilds.Repository
@@ -84,8 +86,13 @@ func OpenPostgreSQLWithPool(ctx context.Context, dsn string, pool DatabasePoolCo
 		db.Close()
 		return nil, err
 	}
+	chatStore, err := chat.New(db, chat.Effects{NotifyDirect: inbox.NotifyTx, JoinedDelivery: true})
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
 	publisherContext, stopPublishers := context.WithCancel(context.Background())
-	return &Store{db: db, Repository: storage.New(db), Social: social, Inbox: inbox.New(db),
+	return &Store{db: db, Repository: storage.New(db), Social: social, Inbox: inbox.New(db), Chat: chatStore,
 		Configs: configsStore, configPublication: publication,
 		Guilds:      guilds.New(db, guilds.Effects{Notify: inbox.NotifyTx, InvalidateMembership: invalidateGuildChat}),
 		Scoreboards: scoreboards.New(db), Tournaments: tournaments.New(db), pool: pool, passwords: credentials.NewPasswords(),

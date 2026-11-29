@@ -2,6 +2,7 @@ package backend
 
 import (
 	"github.com/kiroeko/astra-wanderer/server/platform/httpapi"
+	chathttp "github.com/kiroeko/astra-wanderer/server/platform/httpapi/chat"
 	relationshiphttp "github.com/kiroeko/astra-wanderer/server/platform/httpapi/relationships"
 	"github.com/kiroeko/astra-wanderer/server/platform/services/community/inbox"
 )
@@ -27,22 +28,9 @@ type NotificationHookInput struct {
 	ID uint64 `json:"id"`
 }
 
-type ChatTargetHookInput struct {
-	Scope     string `json:"scope"`
-	Channel   string `json:"channel"`
-	MessageID uint64 `json:"message_id,omitempty"`
-}
-
-type ChatMessageHookInput struct {
-	ChatTargetHookInput
-	Body string `json:"body"`
-}
-
-type ChatHistoryHookInput struct {
-	ChatTargetHookInput
-	Before, After string
-	Limit         int
-}
+type ChatTargetHookInput = chathttp.ChatTargetHookInput
+type ChatMessageHookInput = chathttp.ChatMessageHookInput
+type ChatHistoryHookInput = chathttp.ChatHistoryHookInput
 
 func socialRESTOperations() []Operation {
 	return []Operation{
