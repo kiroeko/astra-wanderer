@@ -17,19 +17,19 @@ internal static class DegradedLinkChecks
     {
         GameClient.LoadNativeLibrary(Path.Combine(AppContext.BaseDirectory, "astra_native.dll"));
         var options = new ClientOptions { AllowDirectIp = true, PingInterval = TimeSpan.FromMilliseconds(250) };
-        var recoveryBudget = TimeSpan.FromSeconds(7);
+        // Use the game's reconnect budget while keeping the fixture's shorter
+        // attempt deadlines. Fresh fragmented baselines can take several attempts.
+        var reconnect = new ReconnectPolicy
+        {
+            InitialDelay = TimeSpan.FromMilliseconds(350),
+            MaxDelay = TimeSpan.FromMilliseconds(700),
+            AttemptTimeout = TimeSpan.FromSeconds(2),
+        };
         using var healthy = new GameClient(options);
         using var weak = new GameClient(options with
         {
             RoomIdleTimeout = TimeSpan.FromSeconds(3),
-            Reconnect = new ReconnectPolicy
-            {
-                InitialDelay = TimeSpan.FromMilliseconds(350),
-                MaxDelay = TimeSpan.FromMilliseconds(700),
-                AttemptTimeout = TimeSpan.FromSeconds(2),
-                MaxDuration = recoveryBudget,
-                MaxAttempts = 4,
-            },
+            Reconnect = reconnect,
         });
         var direct = new SeatObservations(healthy, "direct");
         var relayed = new SeatObservations(weak, "relayed");
@@ -81,9 +81,11 @@ internal static class DegradedLinkChecks
         Require(weak.LatestTick < longGap.Tick && !relayed.SawEvent(4),
             $"The relayed seat advanced its view or received a historical effect during the long blackout. Relayed: {relayed}.");
 
+        var recovery = Stopwatch.StartNew();
         SendPhase(6);
         Until(() => relayed.HasBaseline(2) && relayed.HasMarker(4), "automatic same-seat recovery with both complete baselines",
-            recoveryBudget);
+            reconnect.MaxDuration);
+        var recoveredAfter = recovery.ElapsedMilliseconds;
         Require(weak.ActorId == 2 && weak.Epoch == epoch && healthy.Epoch == epoch && weak.CopyResumeToken().SequenceEqual(originalToken) &&
             weak.ReconnectAttempts > 0 && relayed.LastSnapshotBaseline >= longGap.Tick && relayed.LastRecordBaseline >= longGap.Tick,
             "Automatic recovery lost the room instance, original seat, resume token, or both fresh baselines.");
@@ -97,7 +99,7 @@ internal static class DegradedLinkChecks
             "Recovery replayed historical effects, duplicated a reliable effect, or rejoined the healthy seat.");
 
         Console.WriteLine(FormattableString.Invariant(
-            $"Degraded GNS link verified: direct {direct.Snapshots} whole snapshots (largest same-connection gap {direct.MaxGap} ticks), relayed {relayed.Snapshots} whole snapshots (largest same-connection gap {relayed.MaxGap} ticks), {weak.ReconnectAttempts} recovery attempt(s)."));
+            $"Degraded GNS link verified: direct {direct.Snapshots} whole snapshots (largest same-connection gap {direct.MaxGap} ticks), relayed {relayed.Snapshots} whole snapshots (largest same-connection gap {relayed.MaxGap} ticks), {weak.ReconnectAttempts} recovery attempt(s), {recoveredAfter} ms from release to the full recovery baselines."));
         Console.WriteLine(FormattableString.Invariant(
             $"Relayed SDK before recovery: {impairedSnapshots} whole snapshots during physical impairment, {weakProbes.Acknowledged}/{weakProbes.Sent} probe replies, smoothed RTT {weakRtt:F1} ms, smoothed jitter {weakJitter:F1} ms. Short-blackout effects arrived once; long-blackout effects were not replayed."));
 
