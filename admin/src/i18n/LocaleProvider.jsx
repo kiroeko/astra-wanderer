@@ -17,8 +17,9 @@ export function LocaleProvider({ children }) {
   }, [locale]);
   const language = useMemo(() => {
     const date = new Intl.DateTimeFormat(locale, { dateStyle: 'short', timeStyle: 'short', timeZone: operatorTimeZone });
+    const preciseDate = new Intl.DateTimeFormat(locale, { dateStyle: 'short', timeStyle: 'medium', timeZone: operatorTimeZone });
     const formattedNumber = new Intl.NumberFormat(locale);
-    const time = (value) => value ? date.format(new Date(value)) + ' ' + operatorTimeZone : '—';
+    const time = (value, seconds = false) => value ? (seconds ? preciseDate : date).format(new Date(value)) + ' ' + operatorTimeZone : '—';
     return {
       locale,
       t: (key, values) => translate(locale, key, values),

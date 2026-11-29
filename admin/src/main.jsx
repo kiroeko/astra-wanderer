@@ -15,7 +15,6 @@ import { ChatReview } from './ChatReview.jsx';
 import { ConfigReleaseEditor } from './ConfigReleaseEditor.jsx';
 import { HostCPUProfile } from './HostCPUProfile.jsx';
 import { OperatorAnalytics } from './OperatorAnalytics.jsx';
-import { OperatorAudit } from './OperatorAudit.jsx';
 import { Badge, Card, formatTime, roleLevel, roleName, Table } from './OperatorUI.jsx';
 import { AnnouncementsPanel, NotificationsPanel } from './OperatorNotices.jsx';
 import { OperatorGuilds } from './OperatorGuilds.jsx';
@@ -28,6 +27,7 @@ import { RuntimeSettings } from './RuntimeSettings.jsx';
 import { StoragePanel } from './StoragePanel.jsx';
 import './style.css';
 
+const OperatorAudit = lazy(() => import('./OperatorAudit.jsx').then((module) => ({ default: module.OperatorAudit })));
 const RewardDeliveries = lazy(() => import('./RewardDeliveries.jsx').then((module) => ({ default: module.RewardDeliveries })));
 const AccountDirectory = lazy(() => import('./OperatorAccounts.jsx').then((module) => ({ default: module.AccountDirectory })));
 
@@ -341,7 +341,7 @@ const permissionNames = {
 
 const localizedPermissionKeys = [
   'accounts.sessions.read', 'accounts.sessions.disconnect', 'accounts.sessions.revoke', 'runtime.read', 'runtime.write',
-  'announcements.read', 'announcements.send', 'notifications.read', 'notifications.delete',
+  'announcements.read', 'announcements.send', 'notifications.read', 'notifications.delete', 'audit.read',
 ];
 
 function AccessTemplates({ page, action, more }) {
@@ -599,7 +599,8 @@ function Console({ session, logout, api }) {
         {tab === 'match-queues' && <MatchQueues api={api} />}
         {tab === 'operations' && <OperatorOperations api={api} action={openConfirmation} refreshKey={assetRefresh} />}
         {tab === 'analytics' && <OperatorAnalytics api={api} refreshKey={assetRefresh} showAccounts={can('accounts.read')} />}
-        {tab === 'audit' && <OperatorAudit api={api} refreshKey={assetRefresh} open={setDetails} />}
+        {tab === 'audit' && <Suspense fallback={<p role="status">{t('common.loading')}</p>}>
+          <OperatorAudit api={api} refreshKey={assetRefresh} open={setDetails} /></Suspense>}
         {tab === 'acl' && <AccessTemplates page={templatePage} action={openConfirmation} more={moreTemplates} />}
         {tab === 'staff' && <StaffPanel members={staff} invites={invitations} templates={templatePage.templates}
           action={openConfirmation} ownId={session.id} canManageFactors={can('accounts.mfa')} more={moreStaff} />}
