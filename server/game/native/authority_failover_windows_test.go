@@ -44,12 +44,7 @@ func TestPostgresNativeArenaContinuesAfterProductionHostLoss(t *testing.T) {
 		t.Fatal(err)
 	}
 	work := t.TempDir()
-	bin := filepath.Join(work, "astra.exe")
-	build := exec.CommandContext(ctx, "go", "build", "-o", bin, "./cmd/astra")
-	build.Dir = "../.."
-	if output, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build native host: %v %s", err, output)
-	}
+	bin := buildProductionRecoveryHost(t, ctx, work)
 	mode := map[string]any{"arena_recovery": true, "enabled_modes": []string{"arena"}}
 	node := map[string]any{"http": "127.0.0.1:0", "udp": "127.0.0.1:0", "cluster": true,
 		"cluster_key": rand.Text() + rand.Text(), "dll": dll, "effect_journal_directory": filepath.Join(work, "effects")}
@@ -197,6 +192,17 @@ func TestPostgresNativeArenaContinuesAfterProductionHostLoss(t *testing.T) {
 			return err == nil && bag.Currencies[backend.GoldCurrency] == 25 && len(bag.Items) == 1 && bag.Items[0].Quantity == 1
 		})
 	}
+}
+
+func buildProductionRecoveryHost(t *testing.T, ctx context.Context, work string) string {
+	t.Helper()
+	bin := filepath.Join(work, "astra.exe")
+	build := exec.CommandContext(ctx, "go", "build", "-o", bin, "./cmd/astra")
+	build.Dir = "../.."
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build native host: %v %s", err, output)
+	}
+	return bin
 }
 
 func startProductionRecoveryHost(t *testing.T, ctx context.Context, binary, config, work, key string) (string, *exec.Cmd) {
