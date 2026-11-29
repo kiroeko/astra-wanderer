@@ -6,7 +6,13 @@ import "github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 
 const WorldObjectsGraphCollection = "world_objects.graph"
 
-var WorldObjectsGraphSchema = netcode.MustParseStateGraph([]byte("{\n  \"version\": 1,\n  \"collection\": \"world_objects.graph\",\n  \"root\": \"mechanism\",\n  \"types\": {\n    \"mechanism\": [\n      { \"name\": \"key\", \"type\": \"string\" },\n      { \"name\": \"name\", \"type\": \"string\" },\n      { \"name\": \"x\", \"type\": \"int64\" },\n      { \"name\": \"z\", \"type\": \"int64\" },\n      { \"name\": \"radius\", \"type\": \"int64\" },\n      { \"name\": \"active\", \"type\": \"bool\" }\n    ]\n  }\n}\n"))
+var worldObjectsGraphSchema = *netcode.MustParseStateGraph([]byte("{\n  \"version\": 1,\n  \"collection\": \"world_objects.graph\",\n  \"root\": \"mechanism\",\n  \"types\": {\n    \"mechanism\": [\n      { \"name\": \"key\", \"type\": \"string\" },\n      { \"name\": \"name\", \"type\": \"string\" },\n      { \"name\": \"x\", \"type\": \"int64\" },\n      { \"name\": \"z\", \"type\": \"int64\" },\n      { \"name\": \"radius\", \"type\": \"int64\" },\n      { \"name\": \"active\", \"type\": \"bool\" }\n    ]\n  }\n}\n"))
+
+// WorldObjectsGraphSchema returns a copy of the declaration used by the generated binding.
+func WorldObjectsGraphSchema() *netcode.StateGraph {
+	declaration := worldObjectsGraphSchema
+	return &declaration
+}
 
 type WorldObjectsGraphMechanism struct {
 	ID     string `json:"id"`
@@ -19,5 +25,5 @@ type WorldObjectsGraphMechanism struct {
 }
 
 func (v *WorldObjectsGraphMechanism) BindStateGraph(owner netcode.ActorID) (*netcode.BoundStateGraph, error) {
-	return WorldObjectsGraphSchema.Bind(owner, v)
+	return worldObjectsGraphSchema.Bind(owner, v)
 }

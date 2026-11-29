@@ -8,6 +8,23 @@ import (
 	"github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 )
 
+func TestFarmGraphDeclarationAndBindingStayInSync(t *testing.T) {
+	registered := FarmGraphSchema()
+	fingerprint := registered.Fingerprint()
+	*registered = netcode.StateGraph{}
+	if fresh := FarmGraphSchema(); fresh.Fingerprint() != fingerprint {
+		t.Fatal("changing a registration copy changed the shared declaration")
+	}
+	bound, err := (&FarmGraphFarm{ID: "farm"}).BindStateGraph(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	records, err := bound.AppendRecords(nil)
+	if err != nil || len(records) == 0 || records[0].Collection != FarmGraphCollection {
+		t.Fatalf("generated binding no longer uses the registered collection: %+v (%v)", records, err)
+	}
+}
+
 func TestFarmInspectionExcludesPlanter(t *testing.T) {
 	config := netcode.DefaultServerConfig(nil)
 	config.RequireReservations = true
@@ -18,7 +35,7 @@ func TestFarmInspectionExcludesPlanter(t *testing.T) {
 	t.Cleanup(func() { _ = server.Close() })
 	room, err := server.AddRoom("farm-inspect", netcode.RoomOptions{
 		Config: netcode.DefaultRoomConfig(), NewWorld: NewWorld, InspectState: ProjectInspection,
-		StateGraphs: []*netcode.StateGraph{FarmGraphSchema},
+		StateGraphs: []*netcode.StateGraph{FarmGraphSchema()},
 		Initial:     []byte(`{"plots":{"1":{"planter":"hidden-character-id","ready_at":"2026-11-28T13:30:00+08:00"}}}`),
 	})
 	if err != nil {

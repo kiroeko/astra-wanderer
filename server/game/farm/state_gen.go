@@ -6,7 +6,13 @@ import "github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 
 const FarmGraphCollection = "farm.graph"
 
-var FarmGraphSchema = netcode.MustParseStateGraph([]byte("{\n  \"version\": 1,\n  \"collection\": \"farm.graph\",\n  \"root\": \"farm\",\n  \"types\": {\n    \"farm\": [\n      { \"name\": \"plots\", \"type\": \"map\", \"target\": \"crop\" }\n    ],\n    \"crop\": [\n      { \"name\": \"planter\", \"type\": \"string\" },\n      { \"name\": \"ready_at\", \"type\": \"string\" }\n    ]\n  }\n}\n"))
+var farmGraphSchema = *netcode.MustParseStateGraph([]byte("{\n  \"version\": 1,\n  \"collection\": \"farm.graph\",\n  \"root\": \"farm\",\n  \"types\": {\n    \"farm\": [\n      { \"name\": \"plots\", \"type\": \"map\", \"target\": \"crop\" }\n    ],\n    \"crop\": [\n      { \"name\": \"planter\", \"type\": \"string\" },\n      { \"name\": \"ready_at\", \"type\": \"string\" }\n    ]\n  }\n}\n"))
+
+// FarmGraphSchema returns a copy of the declaration used by the generated binding.
+func FarmGraphSchema() *netcode.StateGraph {
+	declaration := farmGraphSchema
+	return &declaration
+}
 
 type FarmGraphCrop struct {
 	ID      string `json:"id"`
@@ -20,5 +26,5 @@ type FarmGraphFarm struct {
 }
 
 func (v *FarmGraphFarm) BindStateGraph(owner netcode.ActorID) (*netcode.BoundStateGraph, error) {
-	return FarmGraphSchema.Bind(owner, v)
+	return farmGraphSchema.Bind(owner, v)
 }

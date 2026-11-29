@@ -108,13 +108,15 @@ python -B network/generate_state_graphs.py --check
 ```
 
 ```go
-options.StateGraphs = []*netcode.StateGraph{farm.FarmGraphSchema}
+options.StateGraphs = []*netcode.StateGraph{farm.FarmGraphSchema()}
 view := &farm.FarmGraphFarm{ID: "farm", Plots: map[string]*farm.FarmGraphCrop{}}
 binding, err := view.BindStateGraph(0)
 if err != nil { return err }
 // Publish after assigning values and changing entries in this view.
 frame.Records, err = binding.AppendRecords(frame.Records)
 ```
+
+Go 生成的 `FarmGraphSchema()` 为房间注册返回声明副本。生成的 `BindStateGraph` 从同一份私有声明绑定根对象，因此房间发布指纹和运行时绑定来自同一份定义。
 
 Go 在发布时读取该绑定下所有可达节点，自动识别字段、引用和集合变化，并复用未变字段的编码。每席的可靠补丁只发送其视图内实际变化的键。区域对象调用 `AppendRegionChanges` 后只产生这次发布的变更，可在同一 tick 的玩法修改结束后仅发布受影响的根。根下各节点使用同一归属与位置，`VisibleRecord` 收到根 ID 并决定整个根的可见性。区域根离开视野、销毁或失去权限时，其节点与关系一起移除。跨度大的实体分别绑定到各自的区域根，以免把远处对象带入本席视图。
 

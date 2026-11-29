@@ -6,7 +6,13 @@ import "github.com/kiroeko/astra-wanderer/server/platform/core/netcode"
 
 const CombatAttributesCollection = "combat.attributes"
 
-var CombatAttributesSchema = netcode.MustParseStateGraph([]byte("{\n  \"version\": 1,\n  \"collection\": \"combat.attributes\",\n  \"root\": \"character\",\n  \"types\": {\n    \"character\": [\n      { \"name\": \"stats\", \"type\": \"values\" }\n    ]\n  }\n}\n"))
+var combatAttributesSchema = *netcode.MustParseStateGraph([]byte("{\n  \"version\": 1,\n  \"collection\": \"combat.attributes\",\n  \"root\": \"character\",\n  \"types\": {\n    \"character\": [\n      { \"name\": \"stats\", \"type\": \"values\" }\n    ]\n  }\n}\n"))
+
+// CombatAttributesSchema returns a copy of the declaration used by the generated binding.
+func CombatAttributesSchema() *netcode.StateGraph {
+	declaration := combatAttributesSchema
+	return &declaration
+}
 
 type CombatAttributesCharacter struct {
 	ID    string                             `json:"id"`
@@ -14,5 +20,5 @@ type CombatAttributesCharacter struct {
 }
 
 func (v *CombatAttributesCharacter) BindStateGraph(owner netcode.ActorID) (*netcode.BoundStateGraph, error) {
-	return CombatAttributesSchema.Bind(owner, v)
+	return combatAttributesSchema.Bind(owner, v)
 }

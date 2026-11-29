@@ -67,7 +67,7 @@ var rulesets = []rulesetDeclaration{
 		describe: func(*Catalog, Settings, modeDeclaration, netcode.RoomConfig) (backend.Mode, error) {
 			return backend.Mode{Name: "共耕农场", Persistent: true,
 				Options: netcode.RoomOptions{Initial: []byte(`{"plots":{}}`), Actions: []netcode.ActionRegistration{},
-					StateGraphs: []*netcode.StateGraph{farm.FarmGraphSchema}, InspectState: farm.ProjectInspection}}, nil
+					StateGraphs: []*netcode.StateGraph{farm.FarmGraphSchema()}, InspectState: farm.ProjectInspection}}, nil
 		},
 		newWorld: func(_ *native.Library, _ *exploration.Layout, initial []byte) (netcode.World, error) {
 			return farm.NewWorld(initial)
@@ -142,7 +142,7 @@ func describeArena(c *Catalog, settings Settings, declaration modeDeclaration, _
 	admit, checkpoint := game.PositionProgress(declaration.key, game.TemplateCatalog{}, c.growth)
 	return backend.Mode{Ranked: true,
 		AdmissionData: admit, Checkpoint: checkpoint, Options: netcode.RoomOptions{Actions: native.ArenaActions(),
-			Initial: initial, StateGraphs: []*netcode.StateGraph{native.CombatAttributesSchema},
+			Initial: initial, StateGraphs: []*netcode.StateGraph{native.CombatAttributesSchema()},
 			VisibleActor: func(receiver, other netcode.ActorState) bool { return receiver.Space == other.Space }}}, nil
 }
 
@@ -179,7 +179,7 @@ func describeExpedition(c *Catalog, _ Settings, declaration modeDeclaration, con
 		AdmissionData: admit, Checkpoint: checkpoint,
 		PersonalWorld: true, PersonalAdmission: game.PersonalPositionAdmission(c.templates, c.growth),
 		Options: netcode.RoomOptions{Initial: initial, Actions: native.ExpeditionActions(layout.ProjectileSkills()),
-			StateGraphs: []*netcode.StateGraph{exploration.WorldObjectsGraphSchema}}}, nil
+			StateGraphs: []*netcode.StateGraph{exploration.WorldObjectsGraphSchema()}}}, nil
 }
 
 func bindExpeditionEffects(mode *backend.Mode, declaration modeDeclaration, _ *backend.RewardQueue, effects *outbox.Journal) {

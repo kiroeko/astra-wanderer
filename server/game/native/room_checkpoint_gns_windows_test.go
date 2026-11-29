@@ -29,7 +29,7 @@ func TestNativeArenaCheckpointResumesBothSeatsOnNewGNSEndpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	options := netcode.RoomOptions{Config: roomConfig, Ruleset: ArenaRuleset,
-		Initial: initial, StateGraphs: []*netcode.StateGraph{CombatAttributesSchema}, NewWorld: lib.NewArena, Recovery: &netcode.RoomRecovery{}}
+		Initial: initial, StateGraphs: []*netcode.StateGraph{CombatAttributesSchema()}, NewWorld: lib.NewArena, Recovery: &netcode.RoomRecovery{}}
 
 	start := func(opts netcode.RoomOptions) (*netcode.Room, string, func()) {
 		t.Helper()
