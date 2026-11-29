@@ -14,4 +14,4 @@
 | 单登录实时运维 | 已合入独立查询、断开、撤销入口和中英文界面。双宿主 PostgreSQL、Redis、Windows GNS 验证同账号其他登录与席位保持。Chrome 验证分页、宿主失联提示、SSE 重连和失去响应后的重试。 |
 | 单玩法暂停 | 双宿主真实 PostgreSQL 验证新准入停止、有效旧票和对局继续、恢复后重开分配，并覆盖已经开始但尚未提交的分配。中英文后台通过 Chrome 验证权限、审计与响应丢失后的重试。[单模式准入急停](CONFIGURATION.md#单模式准入急停) |
 | Linux/GNS 宿主 | Linux x64 构建已合入。WSL 内以正式匹配进程、房间进程和真实 PostgreSQL、Redis、原生 GNS 客户端验证证书认证、两人与 C++ NPC 快照以及 SIGTERM 停机。[Linux x64 构建](README.md#linux-x64-构建) |
-| 原生战斗整房接管 | 模拟检查点可跨 Windows 和 Linux 续跑。Go 权威房间检查点通过了真实 GNS 换端点测试，保留同一房间、两席、原 Buff 到期 tick 和动作回执。生产自动接管仍需 PostgreSQL 权威迁移、客户端重查与序号对齐、奖励原子边界。[跨宿主接管](REPLAY.md#跨宿主接管设计) |
+| 原生战斗整房接管 | 模拟检查点可跨 Windows 和 Linux 续跑。C++ 演练的真实 GNS 换端点测试保留同一房间、两席、Buff 到期 tick 和动作回执。另用 Go 测试世界和实进程强停验证 PostgreSQL 权威转移及会话隔离。生产自动接管仍需控制器、客户端重查与序号对齐、奖励原子边界。[跨宿主接管](REPLAY.md#跨宿主接管设计) |
